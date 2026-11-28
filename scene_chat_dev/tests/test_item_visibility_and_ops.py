@@ -887,7 +887,34 @@ class ItemVisibilityAndOpsTests(unittest.TestCase):
         self.assertIsInstance(s_list['operation'], dict)
         self.assertIn('operation(unwrapped_single_list)', notes3)
 
-        # (d) StoryService.record_diagnostic writes 日志/story_diagnostics.log and /api/story/diagnostics returns copy_text
+        # (c2) Replay exact 3 Stage 2 quirks from live logs: short event groups, duplicate op item consume + item_id->id, top-level scene_state
+        s_live = {
+            'operation': {'code': 'transfer_item', 'item_id': 'ITEM-010', 'recipient': '苏婉青', 'quantity': 1},
+            'scene_state': {'privacy': 'private_room'},
+            'handoff': '',
+            'resolution': {
+                'category': 'B',
+                'events': [
+                    {'group': 'host', 'target': '系统宿主', 'tags': ['日常_温和累进'], 'evidence': 'a'},
+                    {'group': 'affection', 'target': '苏婉青', 'tags': ['基础安抚'], 'evidence': 'b'},
+                ],
+                'items': [
+                    {'entry': {'action': 'consume', 'item_id': 'ITEM-010', 'name': '手作安神香囊', 'quantity': 1}, 'evidence': 'c'},
+                    {'entry': {'action': 'consume', 'name': '手作安神香囊', 'quantity': 1}, 'evidence': 'd'},
+                    {'entry': {'action': 'consume', 'item_id': 'ITEM-999', 'name': '其他小物', 'quantity': 1}, 'evidence': 'e'},
+                ],
+            },
+        }
+        notes4 = ir._sanitize_settlement_mechanical_noise(s_live, {}, files, self.root)
+        self.assertNotIn('scene_state', s_live)
+        self.assertEqual(s_live['resolution']['scene_state'], {'privacy': 'private_room'})
+        self.assertEqual([e['group'] for e in s_live['resolution']['events']], ['host_events', 'affection_events'])
+        self.assertEqual(len(s_live['resolution']['items']), 1)
+        self.assertEqual(s_live['resolution']['items'][0]['entry']['id'], 'ITEM-999')
+        self.assertNotIn('item_id', s_live['resolution']['items'][0]['entry'])
+        self.assertIn('settlement.scene_state(moved_to_resolution)', notes4)
+
+        # (d) StoryService.record_diagnostic writes 日志/story_diagnostics.log and auto-fills location/cast even when context lacks state
         raw_dual = json.dumps({
             'dual_stage_version': 1,
             'foreground_text': '[A:徐志北] 把香囊递到她手边。',
@@ -897,12 +924,14 @@ class ItemVisibilityAndOpsTests(unittest.TestCase):
             'req-diag-1', stage='stage2_settlement', status='failed',
             error='结算未通过：operation必须是对象',
             job={'action': real_input, 'has_stage1_checkpoint': True},
-            context={'state': {'location': '市中心顶层公寓', 'cast': ['苏婉青']}, 'input': real_input},
+            context={'input': real_input},
             raw_text=raw_dual,
         )
         self.assertTrue((self.root / '日志' / 'story_diagnostics.log').is_file())
         diag = self.service.diagnostics_view(request_id='req-diag-1')
         self.assertEqual(diag['count'], 1)
+        self.assertEqual(diag['entries'][0]['location'], '市中心顶层公寓')
+        self.assertEqual(diag['entries'][0]['cast'], ['苏婉青'])
         self.assertIn('operation必须是对象', diag['copy_text'])
         self.assertIn('bad-op-str', diag['copy_text'])
         self.assertIn('手作安神香囊', diag['copy_text'])

@@ -2669,12 +2669,34 @@ def save_stage1_checkpoint(story, key, job, context, checkpoint):
     return True
 
 
+_EVENT_GROUP_ALIASES = {
+    'host': 'host_events',
+    'affection': 'affection_events',
+    'shame': 'shame_events',
+    'depravity': 'depravity_events',
+    'ds': 'ds_events',
+    'vigilance': 'vigilance_events',
+}
+
+
 def _sanitize_settlement_mechanical_noise(settlement, context, files, root):
     """Deterministically clean strictly unambiguous mechanical/schema noise in Stage 2 settlement JSON.
     Never fabricates evidence, never alters gameplay tags/category, and never guesses semantic truth."""
     cleaned = []
     if not isinstance(settlement, dict):
         return cleaned
+
+    # Hoist misplaced resolution-only keys accidentally placed at top level of settlement.
+    if isinstance(settlement.get('resolution'), dict):
+        for rkey in ('scene_state', 'director_echo', 'intel_used', 'task'):
+            if rkey in settlement:
+                val = settlement.pop(rkey)
+                if val not in (None, '', {}) and settlement['resolution'].get(rkey) in (None, ''):
+                    settlement['resolution'][rkey] = val
+                    cleaned.append(f'settlement.{rkey}(moved_to_resolution)')
+                else:
+                    cleaned.append(f'settlement.{rkey}(dropped_misplaced)')
+
     raw_op = settlement.get('operation')
     if isinstance(raw_op, str):
         op_s = raw_op.strip()
@@ -2730,6 +2752,45 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root):
         res['memory']['chronicle_digest'] = None
         cleaned.append('resolution.memory.chronicle_digest(empty_to_none)')
 
+    # Normalize resolution.items: drop duplicate consume/archive already handled by operation, and rename item_id -> id.
+    res_items = res.get('items')
+    if isinstance(res_items, list) and res_items:
+        op_now = settlement.get('operation')
+        op_item_id = ''
+        op_item_name = ''
+        if isinstance(op_now, dict) and op_now.get('code') in ('transfer_item', 'use_item', 'deploy_item', 'retrieve_item'):
+            op_item_id = str(op_now.get('item_id') or '').strip()
+            if op_item_id:
+                try:
+                    bundle_st_it, _, _ = save_store.load_bundle(root, files)
+                    for bucket in ('active', 'deployed'):
+                        for rec in (bundle_st_it.get('items') or {}).get(bucket, ()):
+                            if isinstance(rec, dict) and rec.get('id') == op_item_id:
+                                op_item_name = str(rec.get('name') or '').strip()
+                                break
+                        if op_item_name:
+                            break
+                except Exception:
+                    op_item_name = ''
+        kept_items = []
+        for idx, item in enumerate(res_items):
+            if isinstance(item, dict) and isinstance(item.get('entry'), dict):
+                entry = item['entry']
+                if 'item_id' in entry and 'id' not in entry:
+                    entry['id'] = entry.pop('item_id')
+                    cleaned.append(f'resolution.items[{idx}].entry(item_id_to_id)')
+                act = str(entry.get('action') or '').strip()
+                eid = str(entry.get('id') or '').strip()
+                ename = str(entry.get('name') or '').strip()
+                if op_item_id and act in ('consume', 'archive') and (
+                    eid == op_item_id or (op_item_name and ename == op_item_name and not eid)
+                ):
+                    cleaned.append(f'resolution.items[{idx}](dropped_duplicate_op_item)')
+                    continue
+            kept_items.append(item)
+        if len(kept_items) != len(res_items):
+            res['items'] = kept_items
+
     # Rule 10: disallow new task when free SYSTEM or an active unfinished task already exists.
     if res.get('task') is not None:
         cat = str(res.get('category') or '').strip()
@@ -2744,12 +2805,18 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root):
             res['task'] = None
             cleaned.append('resolution.task(cleared_disallowed)')
 
-    # Drop strictly no-op monitor-target noise: vigilance_events(target='徐承邺', tags=['无异常回合']).
+    # Normalize short event group aliases & drop strictly no-op monitor-target noise:
+    # vigilance_events(target='徐承邺', tags=['无异常回合']).
     # Non-noop vigilance tags on '徐承邺' are intentionally preserved so strict validation rejects & retries them!
     events = res.get('events')
     if isinstance(events, list):
         kept = []
         for ev in events:
+            if isinstance(ev, dict):
+                grp = ev.get('group')
+                if isinstance(grp, str) and grp.strip() in _EVENT_GROUP_ALIASES:
+                    ev['group'] = _EVENT_GROUP_ALIASES[grp.strip()]
+                    cleaned.append(f"resolution.events.group({grp.strip()}_to_{ev['group']})")
             if (isinstance(ev, dict) and ev.get('group') == 'vigilance_events'
                     and ev.get('target') == '徐承邺'
                     and isinstance(ev.get('tags'), list)
@@ -2774,11 +2841,11 @@ def normalize_dual_stage(story, context, result):
     if not isinstance(settlement, dict):
         raise rr.RoundError('后台结算结果须为JSON对象')
     charged = sp.enabled(story.root)
+    files = story.store._files()
+    sanitized_notes = _sanitize_settlement_mechanical_noise(settlement, context, files, story.root)
     allowed_settle = {'operation', 'handoff', 'checks', 'quality_flags', 'fallback_decision'} | ({'resolution'} if charged else set())
     req_settle = {'operation', 'handoff', 'checks'} | ({'resolution'} if charged else set())
     rr._keys(settlement, allowed_settle, '后台结算结果', req_settle)
-    files = story.store._files()
-    sanitized_notes = _sanitize_settlement_mechanical_noise(settlement, context, files, story.root)
     autofilled_audit = _autofill_settlement_audit_lines(settlement, context)
     if context.get('command') and settlement.get('operation') != context['command']:
         if settlement.get('operation') is not None or not isinstance(settlement.get('handoff'), str) or not settlement.get('handoff').strip():

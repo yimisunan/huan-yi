@@ -2700,7 +2700,7 @@ def _build_free_text_item_hint(text, state, operation_context, preview_cost):
         })
     return {
         'candidates': cands,
-        'rule': '玩家原文提及上述道具且未预挂载operation：仅当本幕正文确实实际使用/部署/赠予/回收/远程查看了其中某1件时，按allowed_ops把对应JSON对象直接填入operation（严禁加前缀或写成字符串；未实际动用则operation写""）。',
+        'rule': '玩家原文提及上述道具且未预挂载operation：仅当本幕正文确实实际使用/部署/赠予/回收/远程查看了其中某1件时，按allowed_ops把对应JSON对象直接填入operation（严禁加前缀或写成字符串；该道具由后端自动扣减/交付，resolution.items严禁重复consume；未实际动用则operation写""）。',
     }
 
 

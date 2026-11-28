@@ -2452,6 +2452,19 @@ class StoryService:
                 except Exception:
                     raw = None
             state_snap = (ctx or {}).get('state') if isinstance((ctx or {}).get('state'), dict) else {}
+            v2_meta = (ctx or {}).get('v2_packet_meta') if isinstance((ctx or {}).get('v2_packet_meta'), dict) else {}
+            diag_loc = str(state_snap.get('location') or v2_meta.get('location') or '')
+            diag_cast = list(state_snap.get('cast') or v2_meta.get('cast') or ())
+            if not diag_loc or not diag_cast:
+                try:
+                    mem_raw = (self.store._files().get(rr.FILES[0]) or b'').decode('utf-8', errors='replace')
+                    if mem_raw:
+                        pres = rr._engine(self.root, self.root).parse_presence_from_memory(mem_raw)
+                        diag_loc = diag_loc or str((pres.get('徐志北') or {}).get('location') or '')
+                        if not diag_cast and diag_loc:
+                            diag_cast = list(ir.scene_cast(pres, mem_raw, diag_loc) or ())
+                except Exception:
+                    pass
             player_input = str((job or {}).get('action') or (ctx or {}).get('input') or '')[:400]
             req_op = (job or {}).get('operation') or (ctx or {}).get('command')
             fg_excerpt = ''
@@ -2487,8 +2500,8 @@ class StoryService:
                 'stage': str(stage or ''),
                 'status': str(status or ''),
                 'error': str(error or '')[:800],
-                'location': str(state_snap.get('location') or ''),
-                'cast': list(state_snap.get('cast') or ()),
+                'location': diag_loc,
+                'cast': diag_cast,
                 'player_input': player_input,
                 'requested_operation': req_op,
                 'has_stage1_checkpoint': bool((job or {}).get('has_stage1_checkpoint')),
