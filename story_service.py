@@ -2120,6 +2120,7 @@ class StoryService:
                     sp.refund(self,state,job,'failed','模型生成失败，预扣已返还：'+str(body['error'])[:500])
                 else: job.update(status='failed', error='模型生成失败：' + str(body['error'])[:500], lease=None)
                 self._write(state)
+                self.record_diagnostic(key, stage='bridge_error', status=job['status'], error=job.get('error', ''), job=job)
                 self._clear_preview(key)
                 pub = {'task': self._public(job)}
                 self.hub.publish('task_state', {'request_id': key, 'status': job['status']})
@@ -2150,6 +2151,7 @@ class StoryService:
                     else: job.update(status='conflict' if isinstance(exc, rr.ConflictError) else 'failed',
                                error='读取校验未通过：' + str(exc), lease=None)
                     self._write(state)
+                    self.record_diagnostic(key, stage='read_audit', status=job['status'], error=job.get('error', ''), job=job, raw_text=text)
                     self._clear_preview(key)
                     pub = {'task': self._public(job)}
                     self.hub.publish('task_state', {'request_id': key, 'status': job['status']})
@@ -2176,6 +2178,10 @@ class StoryService:
                             # Settlement-layer errors (or foreground missing ONLY the decision block after
                             # passing prose & redline guardrails) are safely retryable without re-running foreground.
                             if ir.is_settlement_retryable_error(msg):
+                                self.record_diagnostic(
+                                    key, stage='stage2_auto_retry', status='retryable_settlement',
+                                    error=msg, job=job, context=context, raw_text=text,
+                                )
                                 return {'retryable_settlement': True, 'error': msg, 'task': self._public(job)}
                         validated_payload = None
                 if parsed_dual is not None and isinstance(body.get('conversation_audit'), dict):
@@ -2350,11 +2356,19 @@ class StoryService:
                     current['has_stage1_checkpoint'] = bool(saved_cp)
                     current['resume_stage2'] = False
                     self._write(state)
+                    self.record_diagnostic(
+                        key, stage='stage2_settlement' if saved_cp else 'finish',
+                        status='failed', error=current.get('error', ''), job=current,
+                    )
                 elif current['status'] == 'conflict':
                     ir.clear_stage1_checkpoint(self, key)
                     current['has_stage1_checkpoint'] = False
                     current['resume_stage2'] = False
                     self._write(state)
+                    self.record_diagnostic(
+                        key, stage='finish', status='conflict',
+                        error=current.get('error', ''), job=current,
+                    )
                 pub = {'task': self._public(current)}
             self._clear_preview(key)
             if committed_msgs:
@@ -2397,6 +2411,11 @@ class StoryService:
                     current.setdefault('timing', {})['acceptance_ms'] = max(0, round((time.time() - current['returned_at']) * 1000))
                     current['committed_at'] = time.time()
                 self._write(state)
+            if current['status'] in ('failed', 'conflict'):
+                self.record_diagnostic(
+                    key, stage='commit', status=current['status'],
+                    error=current.get('error', ''), job=current,
+                )
             if current['status'] == 'committed':
                 try:
                     seg = ir.segment(self.root, self.store._files())
@@ -2411,6 +2430,154 @@ class StoryService:
         self.hub.publish('committed' if current['status'] == 'committed' else 'task_state',
                          {'request_id': key, 'status': current['status']})
         return pub
+
+    def record_diagnostic(self, key, *, stage, status, error, job=None, context=None, raw_text=None, traceback_text=''):
+        """Append a compact, secret-free failure diagnostic entry to 日志/story_diagnostics.{log,jsonl}."""
+        try:
+            stamp = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())
+            ctx = context if isinstance(context, dict) else None
+            if ctx is None and key:
+                try:
+                    cpath = self._blob(key, '.context.json')
+                    if cpath.is_file():
+                        ctx = json.loads(cpath.read_bytes())
+                except Exception:
+                    ctx = None
+            raw = raw_text
+            if raw is None and key:
+                try:
+                    rpath = self._blob(key, '.result.txt')
+                    if rpath.is_file():
+                        raw = rpath.read_text(encoding='utf-8')
+                except Exception:
+                    raw = None
+            state_snap = (ctx or {}).get('state') if isinstance((ctx or {}).get('state'), dict) else {}
+            player_input = str((job or {}).get('action') or (ctx or {}).get('input') or '')[:400]
+            req_op = (job or {}).get('operation') or (ctx or {}).get('command')
+            fg_excerpt = ''
+            settle_summary = None
+            if isinstance(raw, str) and raw.strip():
+                try:
+                    parsed_raw = rr.load_request(raw)
+                except Exception:
+                    parsed_raw = None
+                if isinstance(parsed_raw, dict):
+                    if isinstance(parsed_raw.get('foreground_text'), str):
+                        fg_excerpt = parsed_raw['foreground_text'].strip()[:300]
+                    st_raw = parsed_raw.get('settlement') if isinstance(parsed_raw.get('settlement'), dict) else parsed_raw
+                    res_raw = st_raw.get('resolution') if isinstance(st_raw.get('resolution'), dict) else {}
+                    settle_summary = {
+                        'operation': st_raw.get('operation'),
+                        'handoff': st_raw.get('handoff'),
+                        'quality_flags': st_raw.get('quality_flags'),
+                        'resolution_category': res_raw.get('category'),
+                        'resolution_events': res_raw.get('events'),
+                        'resolution_task': res_raw.get('task'),
+                        'resolution_items': res_raw.get('items'),
+                        'resolution_intel_used': res_raw.get('intel_used'),
+                        'resolution_clock': res_raw.get('clock'),
+                        'resolution_sleep': res_raw.get('sleep'),
+                    }
+                    settle_summary = {k: v for k, v in settle_summary.items() if v is not None}
+                else:
+                    fg_excerpt = raw.strip()[:400]
+            entry = {
+                'time': stamp,
+                'request_id': str(key or ''),
+                'stage': str(stage or ''),
+                'status': str(status or ''),
+                'error': str(error or '')[:800],
+                'location': str(state_snap.get('location') or ''),
+                'cast': list(state_snap.get('cast') or ()),
+                'player_input': player_input,
+                'requested_operation': req_op,
+                'has_stage1_checkpoint': bool((job or {}).get('has_stage1_checkpoint')),
+                'settlement_snapshot': settle_summary,
+                'foreground_excerpt': fg_excerpt,
+                'traceback': str(traceback_text or '')[:1600],
+            }
+            settle_str = json.dumps(settle_summary, ensure_ascii=False)[:2400] if settle_summary is not None else '（无）'
+            lines = [
+                f'[{stamp}] [{entry["stage"]}/{entry["status"]}] req={entry["request_id"]}',
+                f'错误：{entry["error"]}',
+                f'场景：{entry["location"] or "未知"} | 在场：{",".join(entry["cast"]) or "未知"} | 主模型留存：{entry["has_stage1_checkpoint"]}',
+                f'玩家输入：{player_input or "（空）"}',
+            ]
+            if req_op:
+                lines.append('预挂载操作：' + json.dumps(req_op, ensure_ascii=False)[:400])
+            lines.append('副模型结算关键字段：' + settle_str)
+            if fg_excerpt:
+                lines.append('正文片段：' + fg_excerpt.replace('\n', ' ')[:260])
+            if entry['traceback']:
+                lines.append('堆栈：\n' + entry['traceback'])
+            block = '\n'.join(lines) + '\n' + ('-' * 60) + '\n'
+
+            log_dir = self.root / '日志'
+            log_path = log_dir / 'story_diagnostics.log'
+            jsonl_path = log_dir / 'story_diagnostics.jsonl'
+            with _ERROR_LOG_LOCK:
+                log_dir.mkdir(parents=True, exist_ok=True)
+                if log_path.is_file() and log_path.stat().st_size > 524288:
+                    log_path.write_bytes(log_path.read_bytes()[-262144:])
+                with log_path.open('a', encoding='utf-8') as out:
+                    out.write(block)
+                rows = []
+                if jsonl_path.is_file():
+                    for ln in jsonl_path.read_text(encoding='utf-8', errors='replace').splitlines():
+                        ln = ln.strip()
+                        if ln:
+                            rows.append(ln)
+                rows.append(json.dumps(entry, ensure_ascii=False))
+                jsonl_path.write_text('\n'.join(rows[-40:]) + '\n', encoding='utf-8')
+        except Exception:
+            pass
+
+    def diagnostics_view(self, request_id='', limit=5):
+        """Return recent diagnostic entries plus a ready-to-paste summary for troubleshooting."""
+        limit = max(1, min(20, int(limit or 5)))
+        req_id = str(request_id or '').strip()
+        jsonl_path = self.root / '日志' / 'story_diagnostics.jsonl'
+        entries = []
+        if jsonl_path.is_file():
+            with _ERROR_LOG_LOCK:
+                raw_lines = jsonl_path.read_text(encoding='utf-8', errors='replace').splitlines()
+            for ln in raw_lines:
+                try:
+                    obj = json.loads(ln)
+                    if isinstance(obj, dict):
+                        entries.append(obj)
+                except Exception:
+                    continue
+        if req_id:
+            matched = [e for e in entries if e.get('request_id') == req_id]
+            picked = matched[-limit:] if matched else entries[-limit:]
+        else:
+            picked = entries[-limit:]
+        parts = []
+        for idx, e in enumerate(picked, 1):
+            settle_s = json.dumps(e.get('settlement_snapshot'), ensure_ascii=False)[:1800] if e.get('settlement_snapshot') else '（无）'
+            seg = [
+                f"### 异常记录 #{idx} [{e.get('time', '')}] ({e.get('stage', '')}/{e.get('status', '')})",
+                f"- 请求ID：`{e.get('request_id', '')}`",
+                f"- 错误：`{e.get('error', '')}`",
+                f"- 场景：{e.get('location') or '未知'} | 在场：{','.join(e.get('cast') or ()) or '未知'}",
+                f"- 玩家输入：{e.get('player_input') or '（空）'}",
+                f"- 副模型结算关键字段：`{settle_s}`",
+            ]
+            if e.get('requested_operation'):
+                seg.append('- 预挂载操作：`' + json.dumps(e.get('requested_operation'), ensure_ascii=False)[:400] + '`')
+            if e.get('foreground_excerpt'):
+                seg.append('- 正文摘录：' + str(e['foreground_excerpt']).replace('\n', ' ')[:240])
+            if e.get('traceback'):
+                seg.append('- 堆栈：\n```\n' + str(e['traceback'])[:1200] + '\n```')
+            parts.append('\n'.join(seg))
+        copy_text = '\n\n'.join(parts) if parts else '暂无异常诊断记录（日志文件：日志/story_diagnostics.log）。'
+        return {
+            'log_file': '日志/story_diagnostics.log',
+            'count': len(picked),
+            'entries': picked,
+            'copy_text': copy_text,
+        }
 
 
 _ERROR_LOG_LOCK = threading.Lock()
@@ -2481,6 +2648,11 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
                     out.write(entry)
             except OSError:
                 pass
+        service.record_diagnostic(
+            '', stage='http_500', status='error',
+            error=f'{request.method} {request.path} -> {type(orig).__name__}: {orig}',
+            traceback_text=tb,
+        )
         return orig
 
     @app.errorhandler(500)
@@ -2645,6 +2817,15 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.get('/api/story/bridge-info')
     def bridge_info():
         return jsonify(service.bridge_info())
+
+    @app.get('/api/story/diagnostics')
+    def diagnostics():
+        req_id = request.args.get('request_id', '')
+        try:
+            limit = int(request.args.get('limit', 5))
+        except (TypeError, ValueError):
+            limit = 5
+        return jsonify(service.diagnostics_view(request_id=req_id, limit=limit))
 
     @app.post('/api/story/bridge/control')
     def bridge_control():

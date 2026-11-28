@@ -796,6 +796,12 @@ match_item_in_text = sc.match_item_in_text
 find_mentioned_items = sc.find_mentioned_items
 
 
+_TRANSFER_VERB_RE = re.compile(
+    r'(?:交|送|递|赠|塞|推|留|拿|带|转|放|摆|搁)(?:给|到|向|进|过|出|去|上|予|在|入|与)'
+    r'|赠予|转交|奉上|送(?:她|你)|给(?:她|你)|递(?:过去|过来|上前)'
+)
+
+
 def _recipient_mentioned_in_text(text, who, cast_here):
     txt = str(text or '')
     if not txt or not who:
@@ -811,7 +817,7 @@ def _recipient_mentioned_in_text(text, who, cast_here):
         ]
         if not other_hits:
             return True
-    if len(cast_here or ()) == 1 and cast_here[0] == who and re.search(r'送她|递给她|给她|交给她|赠予她|递过去', txt):
+    if len(cast_here or ()) == 1 and cast_here[0] == who and re.search(r'她|你|递过去|递上前', txt):
         return True
     return False
 
@@ -881,11 +887,15 @@ def operation(root, files, proposed, text='', explicit=False):
             if proposed['quantity'] > qty:
                 raise rr.RoundError('交付数量超过当前库存')
         item_stub = rec if isinstance(rec, dict) else {'id': proposed['item_id'], 'name': item_name}
-        if not explicit and (not _recipient_mentioned_in_text(text, who, cast_here)
-                             or not re.search(r'交给|送给|递给|赠给|赠予|送出|递过去|送她|给她', text)
-                             or not match_item_in_text(text, item_stub, active_list)
-                             or (qty > 1 and proposed.get('quantity') is None and not re.search(r'整组|全部|所有', text))):
-            raise rr.RoundError('交付缺少玩家明确接收人依据')
+        if not explicit:
+            if not _recipient_mentioned_in_text(text, who, cast_here):
+                raise rr.RoundError('交付缺少玩家明确接收人依据')
+            if not _TRANSFER_VERB_RE.search(text):
+                raise rr.RoundError('交付缺少玩家明确递送/赠予动作依据')
+            if not match_item_in_text(text, item_stub, active_list):
+                raise rr.RoundError('交付缺少玩家原文道具名称依据')
+            if qty > 1 and proposed.get('quantity') is None and not re.search(r'整组|全部|所有', text):
+                raise rr.RoundError('多件库存交付缺少明确数量或整组依据')
         return copy.deepcopy(proposed)
     if code == 'use_item':
         rr._keys(proposed, {'code', 'item_id', 'target'}, 'use_item', {'code', 'item_id'})
@@ -2665,9 +2675,32 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root):
     cleaned = []
     if not isinstance(settlement, dict):
         return cleaned
-    if settlement.get('operation') == '':
+    raw_op = settlement.get('operation')
+    if isinstance(raw_op, str):
+        op_s = raw_op.strip()
+        if not op_s or op_s.lower() in ('无', 'none', 'null', 'nil', 'n/a', 'false'):
+            settlement['operation'] = None
+            cleaned.append('operation(empty_to_none)')
+        else:
+            lb, rb = op_s.find('{'), op_s.rfind('}')
+            if lb != -1 and rb > lb:
+                try:
+                    parsed_op = json.loads(op_s[lb:rb + 1])
+                except Exception:
+                    parsed_op = None
+                if isinstance(parsed_op, dict) and parsed_op:
+                    settlement['operation'] = parsed_op
+                    cleaned.append('operation(unwrapped_json_string)')
+    elif isinstance(raw_op, list):
+        if not raw_op:
+            settlement['operation'] = None
+            cleaned.append('operation(empty_list_to_none)')
+        elif len(raw_op) == 1 and isinstance(raw_op[0], dict) and raw_op[0]:
+            settlement['operation'] = raw_op[0]
+            cleaned.append('operation(unwrapped_single_list)')
+    elif isinstance(raw_op, dict) and not raw_op:
         settlement['operation'] = None
-        cleaned.append('operation(empty_to_none)')
+        cleaned.append('operation(empty_dict_to_none)')
 
     fb = settlement.get('fallback_decision')
     if isinstance(fb, dict) and isinstance(fb.get('options'), list):

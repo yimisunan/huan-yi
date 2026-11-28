@@ -41,9 +41,9 @@
   };
 
   const QUEST_REWARDS = {
-    small: '积分+15 · 经验+8 · 小道具×1',
-    medium: '积分+40 · 经验+25 · 小道具×1',
-    large: '积分+80 · 经验+50 · 小道具×1'
+    small: '积分+20 · 经验+12 · 小道具×1',
+    medium: '积分+45 · 经验+30 · 魅力+1 · 小道具×1',
+    large: '积分+80 · 经验+50 · 魅力+1 · 小道具×1'
   };
 
   const SHOP_CATEGORY_ORDER = ['ai_restock', 'sensual', 'covert', 'daily'];
@@ -1939,6 +1939,7 @@
     const retryBtn = $('curtainRetryBtn');
     const fullRetryBtn = $('curtainFullRetryBtn');
     const dismissBtn = $('curtainDismissBtn');
+    const copyDiagBtn = $('curtainCopyDiagBtn');
     const progEl = $('curtainProgress');
 
     if (showReview) {
@@ -1978,6 +1979,7 @@
       if (retryBtn) retryBtn.hidden = true;
       if (fullRetryBtn) fullRetryBtn.hidden = true;
       if (dismissBtn) dismissBtn.hidden = true;
+      if (copyDiagBtn) copyDiagBtn.hidden = true;
       return;
     }
 
@@ -2007,6 +2009,7 @@
       if (progEl) progEl.hidden = true;
       if (cancelBtn) cancelBtn.hidden = true;
       if (dismissBtn) dismissBtn.hidden = false;
+      if (copyDiagBtn) { copyDiagBtn.hidden = false; copyDiagBtn.disabled = false; }
       return;
     }
 
@@ -2074,6 +2077,7 @@
     if (retryBtn) retryBtn.hidden = true;
     if (fullRetryBtn) fullRetryBtn.hidden = true;
     if (dismissBtn) dismissBtn.hidden = true;
+    if (copyDiagBtn) copyDiagBtn.hidden = true;
   }
 
   function controls() {
@@ -9336,6 +9340,43 @@
       haptic(8);
       curtainTrackedReqId = '';
       updateStageCurtain();
+    };
+  }
+  if ($('curtainCopyDiagBtn')) {
+    $('curtainCopyDiagBtn').onclick = async () => {
+      haptic(8);
+      const btn = $('curtainCopyDiagBtn');
+      const reqId = (snapshot?.task?.request_id || curtainTrackedReqId || '').trim();
+      btn.disabled = true;
+      try {
+        const qs = reqId ? ('?request_id=' + encodeURIComponent(reqId)) : '';
+        const res = await fetch('/api/story/diagnostics' + qs, { cache: 'no-store' });
+        const data = await res.json();
+        const text = (data && typeof data.copy_text === 'string' && data.copy_text.trim())
+          ? data.copy_text
+          : ('【异常摘要】\n错误：' + (snapshot?.task?.error || '未知异常') + '\n请求：' + (reqId || '无'));
+        let copied = false;
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          try { await navigator.clipboard.writeText(text); copied = true; } catch (_) {}
+        }
+        if (!copied) {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', 'readonly');
+          ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+          document.body.appendChild(ta);
+          ta.select();
+          try { copied = document.execCommand('copy'); } catch (_) { copied = false; }
+          ta.remove();
+        }
+        toast(copied
+          ? '已复制异常诊断日志（同时保存在 日志/story_diagnostics.log）'
+          : '剪贴板受限，完整日志已写入 日志/story_diagnostics.log');
+      } catch (err) {
+        toast('读取诊断日志失败：' + (err?.message || err));
+      } finally {
+        btn.disabled = false;
+      }
     };
   }
 

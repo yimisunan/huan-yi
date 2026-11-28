@@ -3101,7 +3101,21 @@ def resolution(root,files,body):
         task_before=engine._parse_task_block(task_baseline_mem)
         if task_before and task_before.get('current') and task_before['current'].get('status')=='进行中':
             raise rr.RoundError('已有进行中任务，不能覆盖')
-        ok_t,err_t=engine._validate_task(task,task_baseline_mem)
+        su_85_unlocked = None
+        if task.get('target') == '苏婉青' and task.get('attr') == '好感':
+            su_aff_tags = (grouped.get('affection_events') or {}).get('苏婉青') or []
+            if (
+                engine._event_tag('AFFECTION_08') in su_aff_tags
+                or engine._event_tag('AFFECTION_09') in su_aff_tags
+            ):
+                su_85_unlocked = True
+            else:
+                try:
+                    st_t, _, _ = save_store.load_bundle(root)
+                    su_85_unlocked = bool((st_t.get('mechanics') or {}).get('su_affection_85_unlocked', False))
+                except Exception:
+                    su_85_unlocked = False
+        ok_t,err_t=engine._validate_task(task,task_baseline_mem,su_85_unlocked=su_85_unlocked)
         if not ok_t:
             raise rr.RoundError(f'任务生成被拒绝：{err_t}')
     if kind=='action' and any(t.startswith('兑换道具_') for t in grouped['host_events']):

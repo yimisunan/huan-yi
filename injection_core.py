@@ -2338,8 +2338,33 @@ def _simulate_panel(content, panel_changes):
     return content
 
 
-def _validate_task(task_issue, content, *, baseline_content=None):
-    """校验新任务：白名单 / 目标>当前 / tier合法 / title与item_desc非空。返回 (ok, err)"""
+def _task_attr_cap(target, attr, cur_val=None, *, memory_file=None, su_85_unlocked=None):
+    """返回任务目标属性当前可达到的硬上限；无上限返回 None。"""
+    if attr in ("体力", "商业嗅觉"):
+        return 100
+    if attr == "好感":
+        if target == "苏婉青":
+            su_base_cap = int(_event_param('AFFECTION_08', 'cur_aff_01'))
+            su_unlock_cap = int(_event_param('AFFECTION_08', 'cap_02'))
+            unlocked = False
+            if su_85_unlocked is not None:
+                unlocked = bool(su_85_unlocked)
+            elif memory_file:
+                try:
+                    stage_root = os.path.dirname(os.path.dirname(os.path.abspath(memory_file)))
+                    st_obj, _, _ = save_store.load_bundle(stage_root)
+                    unlocked = bool((st_obj.get("mechanics") or {}).get("su_affection_85_unlocked", False))
+                except Exception:
+                    unlocked = False
+            if unlocked or (cur_val is not None and cur_val > su_base_cap):
+                return su_unlock_cap
+            return su_base_cap
+        return 100
+    return None
+
+
+def _validate_task(task_issue, content, *, baseline_content=None, memory_file=None, su_85_unlocked=None):
+    """校验新任务：白名单 / 目标>当前且不超过属性当前上限 / tier合法 / title与item_desc非空。返回 (ok, err)"""
     if not isinstance(task_issue, dict):
         return False, "task_issue 非字典"
     title = str(task_issue.get("title") or "").strip()
@@ -2369,6 +2394,9 @@ def _validate_task(task_issue, content, *, baseline_content=None):
         return False, f"读取不到 {target} 的 {attr} 当前值"
     if value <= cur_val:
         return False, f"目标值 {value} 必须大于当前值 {cur_val}"
+    cap = _task_attr_cap(target, attr, cur_val, memory_file=memory_file, su_85_unlocked=su_85_unlocked)
+    if cap is not None and value > cap:
+        return False, f"目标值 {value} 超出 {target}·{attr} 当前上限 {cap}"
     return True, None
 
 
@@ -2435,7 +2463,7 @@ def process_task_system(task_issue, current_round, memory_file, sim_content=None
     if has_active and task_issue:
         raise ValueError("已有进行中任务，不能覆盖")
     if not has_active and task_issue:
-        ok, err = _validate_task(task_issue, content, baseline_content=pre_event_content)
+        ok, err = _validate_task(task_issue, content, baseline_content=pre_event_content, memory_file=memory_file)
         if ok:
             state["current"] = {
                 "id": _next_task_id(state),

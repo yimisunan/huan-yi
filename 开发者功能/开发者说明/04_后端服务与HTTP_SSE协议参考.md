@@ -99,7 +99,7 @@
 | `GET`/`POST` | `/api/tts` | `tts_api` | `text`(1–12000), `voice_script?`, `voice`, `speaker?`, `emotion?`, `tts_model?`, `context_hint?`, `speed_scale?`, `expressive_boost?`, `retake?`, `raw_params?`, `stream?` | 剥离 `【】*`；`drama-3` 启用潜台词自动导演（`hiding:`）、无标签 `context_hint` 兜底与精简高动态参数载荷（省略无用 S2 参数、默认关 `quality-guard`），非 `drama-3` 执行 `[pause]→[break]`、XML 与反义词安全中文降级；`retake: true` 绕过并原子覆写内存/磁盘 LRU（返 `X-TTS-Retake: 1`）；Singleflight + 4 并发槽 |
 | `POST` | `/api/tts/prefetch` | `tts_prefetch_api` | `{items: [{text, voice_script?, voice, speaker?, context_hint?, speed_scale?, expressive_boost?}]}`（须 `X-Voice-Client: 1`） | 批量向后预热接下来 3 句台词（与 `/api/tts` 共享同一 `_prepare_tts_job` 缓存键），闲置槽位并发 2，100ms 快速超时放弃 |
 
-### 3.2 正式互动、档案室、确定性交易、任务、流式推送与桥接路由（`story_service.py`，35 个路由）
+### 3.2 正式互动、档案室、确定性交易、任务、流式推送与桥接路由（`story_service.py`，36 个路由）
 
 > **统一行动与确定性交易分界**：地图移动、道具部分/整组赠予（`transfer_item`）、主动道具使用（`use_item`）、隐蔽装置部署/回收/远程查看（`deploy_item` / `retrieve_item` / `inspect_deployed`）、私密珍藏互动（`keepsake_action`）、剧情内 `【商城定制】` 进货、免费恢复道具与强制休息统一经 `POST /api/story/tasks` 进入 `story_progression.create()`；**档案室存档槽快照/回档/删除、系统商城兑换、动态进货下架、委托奖励领取、经验被动升级、商业情报获取与商业杠杆切换**为 0 体力、0 模型调用的纯确定性事务，经独立路由共用 `RoundStore` WAL 原子落盘并广播 SSE `committed` / `save_reset` / `shop_updated`。
 
@@ -129,17 +129,18 @@
 | 22 | `POST` | `/api/story/intel/acquire` | Client | `{request_id, base_revision, save_epoch, intel_id}` | 确定性 0 体力获取一次性商业情报 |
 | 23 | `POST` | `/api/story/intel/leverage` | Client | `{request_id, base_revision, save_epoch, armed, intel_id?}` | 确定性 0 体力武装/解除商业杠杆 |
 | 24 | `GET` | `/api/story/bridge-info` | 同源 | — | 读取或懒生成 `.round-runtime/story/bridge-key.json` 返回 `{token}`（插件侧缓存复用） |
-| 25 | `POST` | `/api/story/bridge/control` | Client | `{action, ...}` | 下发桥接控制指令并 `wake_worker=True` |
-| 26 | `POST` | `/api/story/worker/control` | Bridge | `{runtime, ack_id?, ack_error?}` | 插件自适应（活跃 6s / 空闲 30s）上报运行态与确认指令结果 |
-| 27 | `GET` | `/api/story/worker/wait` | Bridge | `?since=<int>&timeout=<float>` | Long-Polling 等待剧情任务或控制指令，同步刷新内存保活时间 |
-| 28 | `POST` | `/api/story/worker/claim` | Bridge | `{model?}` | 领取队首 `queued` 剧情任务，签发 120s `lease` 并附带仅哈希 Zone 0 偏好的 `prefs_epoch` |
-| 29 | `POST` | `/api/story/worker/shop-inquiry/claim` | Bridge | `{}` | 兼容 `v2.1.8` 桥接插件的静默空返回路由（恒返 `{"inquiry": null}`，免重装 `.toolpkg`） |
-| 30 | `POST` | `/api/story/worker/<key>/material` | Bridge | `{lease, chat_id, participant_id, synced_zone1_flags?, injected_refs?, injected_guides?, injected_memory_fps?, prev_state_hashes?, ...}` | 颁发 v1 / v2 冻结资料、`settlement_spec` 与待提交 `session_meta`（含 `char_stage`/`unlocked_secrets`） |
-| 31 | `POST` | `/api/story/worker/<key>/stream` | Bridge | `{lease, stage, messages?, revision?}` | 上报瞬时流式预览节点、广播 SSE `story_stream` 并触发分档语音预热 |
-| 32 | `POST` | `/api/story/worker/<key>/heartbeat` | Bridge | `{lease}` | 续期 `lease_until = now + 120` |
-| 33 | `POST` | `/api/story/worker/<key>/preflight` | Bridge | `{lease, text, conversation_audit}` | v1 / 旧回合提交前读审计预检 |
-| 34 | `POST` | `/api/story/worker/<key>/result` | Bridge | `{lease, text?, error?, conversation_audit?, timing?, allow_settlement_retry?}` | 提交最终结果或报错；经机械预清洗、审计、硬校验与两级偏离检测后按 `drift_review_mode` 分流（正常落盘 / `awaiting_review` / `auto_regen` / `soft_only`） |
-| 35 | `POST` | `/api/story/preferences` | Client | `{protagonist_style?, director_pacing?, anchor_history_mode?, drift_review_mode?, voice_playback_enabled?, custom_rules_enabled?, custom_rules_position?, custom_rules_text?, settlement_custom_rules_enabled?, settlement_custom_rules_position?, settlement_custom_rules_text?}` | 保存并广播玩家演播偏好（主角戏份风格、女主意外节奏、开窗回溯模式 `balanced/full`、人设与暗线偏离处理 `ask/auto_regen/soft_only`、客户端静音同步标志及主/副模型独立无字数上限自定义系统级 Rule）至 `.round-runtime/story/prefs.json`（重置存档与同步 GitHub 均自动保留） |
+| 25 | `GET` | `/api/story/diagnostics` | 同源 | `?request_id=<id>&limit=<1..20>` | 读取 `日志/story_diagnostics.jsonl` 返回近期异常记录与可直接粘贴的 Markdown 诊断文本 `copy_text`（同步持久化至自动滚动的 `日志/story_diagnostics.log`） |
+| 26 | `POST` | `/api/story/bridge/control` | Client | `{action, ...}` | 下发桥接控制指令并 `wake_worker=True` |
+| 27 | `POST` | `/api/story/worker/control` | Bridge | `{runtime, ack_id?, ack_error?}` | 插件自适应（活跃 6s / 空闲 30s）上报运行态与确认指令结果 |
+| 28 | `GET` | `/api/story/worker/wait` | Bridge | `?since=<int>&timeout=<float>` | Long-Polling 等待剧情任务或控制指令，同步刷新内存保活时间 |
+| 29 | `POST` | `/api/story/worker/claim` | Bridge | `{model?}` | 领取队首 `queued` 剧情任务，签发 120s `lease` 并附带仅哈希 Zone 0 偏好的 `prefs_epoch` |
+| 30 | `POST` | `/api/story/worker/shop-inquiry/claim` | Bridge | `{}` | 兼容 `v2.1.8` 桥接插件的静默空返回路由（恒返 `{"inquiry": null}`，免重装 `.toolpkg`） |
+| 31 | `POST` | `/api/story/worker/<key>/material` | Bridge | `{lease, chat_id, participant_id, synced_zone1_flags?, injected_refs?, injected_guides?, injected_memory_fps?, prev_state_hashes?, ...}` | 颁发 v1 / v2 冻结资料、`settlement_spec` 与待提交 `session_meta`（含 `char_stage`/`unlocked_secrets`） |
+| 32 | `POST` | `/api/story/worker/<key>/stream` | Bridge | `{lease, stage, messages?, revision?}` | 上报瞬时流式预览节点、广播 SSE `story_stream` 并触发分档语音预热 |
+| 33 | `POST` | `/api/story/worker/<key>/heartbeat` | Bridge | `{lease}` | 续期 `lease_until = now + 120` |
+| 34 | `POST` | `/api/story/worker/<key>/preflight` | Bridge | `{lease, text, conversation_audit}` | v1 / 旧回合提交前读审计预检 |
+| 35 | `POST` | `/api/story/worker/<key>/result` | Bridge | `{lease, text?, error?, conversation_audit?, timing?, allow_settlement_retry?}` | 提交最终结果或报错；经机械预清洗、审计、硬校验与两级偏离检测后按 `drift_review_mode` 分流（正常落盘 / `awaiting_review` / `auto_regen` / `soft_only`），失败与重试均自动写入异常诊断日志 |
+| 36 | `POST` | `/api/story/preferences` | Client | `{protagonist_style?, director_pacing?, anchor_history_mode?, drift_review_mode?, voice_playback_enabled?, custom_rules_enabled?, custom_rules_position?, custom_rules_text?, settlement_custom_rules_enabled?, settlement_custom_rules_position?, settlement_custom_rules_text?}` | 保存并广播玩家演播偏好（主角戏份风格、女主意外节奏、开窗回溯模式 `balanced/full`、人设与暗线偏离处理 `ask/auto_regen/soft_only`、客户端静音同步标志及主/副模型独立无字数上限自定义系统级 Rule）至 `.round-runtime/story/prefs.json`（重置存档与同步 GitHub 均自动保留） |
 
 ### 3.3 隔离实验场景与只读旧档导入路由（`scene_chat.py`，15 个路由）
 

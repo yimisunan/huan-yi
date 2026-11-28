@@ -1189,6 +1189,74 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(len(world_end['deployed_items']), 0)
         self.assertTrue(any(it['id'] == cam_id and it['quantity'] == 1 for it in world_end['items']))
 
+    def test_task_upper_bound_guard_and_frontend_reward_sync(self):
+        import save_store
+        engine = rr._engine(self.root, self.root)
+        mem_path = self.root / rr.FILES[0]
+        mem = mem_path.read_text(encoding='utf-8')
+
+        # 1. Host 体力 / 商业嗅觉 capped at 100; 积分 / 经验值 unbounded
+        mem_near = engine._simulate_panel(mem, {
+            '系统宿主': {'体力': 95, '商业嗅觉': 98, '积分': 120},
+            '沈知韫': {'好感': 98},
+            '苏婉青': {'好感': 84},
+        })
+        base = lambda target, attr, val: {
+            'title': '上限校验', 'target': target, 'attr': attr,
+            'value': val, 'tier': 'small', 'item_desc': '素雅书签',
+        }
+        ok, err = engine._validate_task(base('系统宿主', '体力', 101), mem_near)
+        self.assertFalse(ok)
+        self.assertIn('上限 100', err)
+        ok, err = engine._validate_task(base('系统宿主', '商业嗅觉', 101), mem_near)
+        self.assertFalse(ok)
+        self.assertIn('上限 100', err)
+        ok, _ = engine._validate_task(base('系统宿主', '商业嗅觉', 100), mem_near)
+        self.assertTrue(ok)
+        ok, _ = engine._validate_task(base('系统宿主', '积分', 180), mem_near)
+        self.assertTrue(ok)
+
+        # 2. Heroine 好感 capped at 100; 苏婉青 capped at 85 while locked, 95 once unlocked
+        ok, err = engine._validate_task(base('沈知韫', '好感', 101), mem_near)
+        self.assertFalse(ok)
+        self.assertIn('上限 100', err)
+        ok, _ = engine._validate_task(base('沈知韫', '好感', 100), mem_near)
+        self.assertTrue(ok)
+
+        ok, err = engine._validate_task(base('苏婉青', '好感', 86), mem_near, memory_file=str(mem_path))
+        self.assertFalse(ok)
+        self.assertIn('上限 85', err)
+        ok, _ = engine._validate_task(base('苏婉青', '好感', 85), mem_near, memory_file=str(mem_path))
+        self.assertTrue(ok)
+
+        ok, _ = engine._validate_task(base('苏婉青', '好感', 95), mem_near, su_85_unlocked=True)
+        self.assertTrue(ok)
+        ok, err = engine._validate_task(base('苏婉青', '好感', 96), mem_near, su_85_unlocked=True)
+        self.assertFalse(ok)
+        self.assertIn('上限 95', err)
+
+        # Persisted su_affection_85_unlocked=True in save_state.json automatically raises cap to 95
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['mechanics']['su_affection_85_unlocked'] = True
+        save_store.save_bundle(self.root, st, ly)
+        ok, _ = engine._validate_task(base('苏婉青', '好感', 90), mem_near, memory_file=str(mem_path))
+        self.assertTrue(ok)
+        ok, err = engine._validate_task(base('苏婉青', '好感', 96), mem_near, memory_file=str(mem_path))
+        self.assertFalse(ok)
+        self.assertIn('上限 95', err)
+
+        # 3. Frontend QUEST_REWARDS stays synchronized with backend TASK_REWARDS (+1 魅力 on medium/large)
+        js_src = (ROOT / 'story_client.js').read_text(encoding='utf-8')
+        qblock = re.search(r'const\s+QUEST_REWARDS\s*=\s*\{([^}]+)\}', js_src)
+        self.assertIsNotNone(qblock, 'missing QUEST_REWARDS block')
+        for tier, (pts, exp) in engine.TASK_REWARDS.items():
+            m = re.search(rf"{tier}:\s*'([^']+)'", qblock.group(1))
+            self.assertIsNotNone(m, f'missing QUEST_REWARDS.{tier}')
+            self.assertIn(f'积分+{pts}', m.group(1))
+            self.assertIn(f'经验+{exp}', m.group(1))
+            if tier in ('medium', 'large'):
+                self.assertIn('魅力+1', m.group(1))
+
 
 if __name__ == '__main__':
     unittest.main()

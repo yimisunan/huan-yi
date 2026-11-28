@@ -836,6 +836,83 @@ class ItemVisibilityAndOpsTests(unittest.TestCase):
         self.assertIn('shop_custom_rule', spec_custom['user_context'])
         self.assertIn('道具非修改器', spec_custom['user_context']['shop_custom_rule'])
 
+    # 11. Real-world free-text gifting ('递到她手边'), dict allowed_ops, operation sanitizer & diagnostics log
+    def test_free_text_transfer_pronoun_verb_sanitizer_and_diagnostics(self):
+        import save_store
+        # Move player to 苏婉青's apartment (sole heroine present) and add 手作安神香囊
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['presence']['徐志北'] = {'location': '市中心顶层公寓', 'reason': '造访'}
+        st['presence']['苏婉青'] = {'location': '市中心顶层公寓', 'reason': '常住'}
+        st['items']['active'].append({
+            'id': 'ITEM-010', 'name': '手作安神香囊', 'type': '永久性', 'quantity': 1,
+            'status': '仓库中', 'target': '', 'usage_mode': 'passive_or_gift',
+            'giftable': True, 'desc': '淡雅安神草木香囊', 'system_effect': '',
+        })
+        save_store.save_bundle(self.root, st, ly)
+        files = self.store._files()
+
+        # (a) Exact real-world phrasing '递到她手边' passes implicit transfer_item validation
+        real_input = '笑着应下不再嘴硬，顺手从口袋里取出那枚手作安神香囊递到她手边，说自己顺路带的小玩意，晚上屋里静的时候放在枕边正好能睡得安稳。'
+        op_out = ir.operation(
+            self.root, files,
+            {'code': 'transfer_item', 'item_id': 'ITEM-010', 'recipient': '苏婉青', 'quantity': 1},
+            text=real_input, explicit=False,
+        )
+        self.assertEqual(op_out['code'], 'transfer_item')
+        self.assertEqual(op_out['recipient'], '苏婉青')
+
+        # (b) free_text_item_hint.allowed_ops emits actual dict objects (never prefixed strings)
+        view_now = ir.view(self.store)
+        hint = sc._build_free_text_item_hint(real_input, view_now, None, {'kind': 'action'})
+        self.assertIsInstance(hint, dict)
+        self.assertTrue(hint['candidates'])
+        for op_tpl in hint['candidates'][0]['allowed_ops']:
+            self.assertIsInstance(op_tpl, dict)
+            self.assertIn('code', op_tpl)
+
+        # (c) _sanitize_settlement_mechanical_noise unwraps prefixed JSON string & cleans null-like strings
+        s_prefixed = {'operation': 'transfer_item{"code":"transfer_item","item_id":"ITEM-010","recipient":"苏婉青","quantity":1}'}
+        notes1 = ir._sanitize_settlement_mechanical_noise(s_prefixed, {}, files, self.root)
+        self.assertIsInstance(s_prefixed['operation'], dict)
+        self.assertEqual(s_prefixed['operation']['code'], 'transfer_item')
+        self.assertIn('operation(unwrapped_json_string)', notes1)
+
+        s_null = {'operation': '无'}
+        notes2 = ir._sanitize_settlement_mechanical_noise(s_null, {}, files, self.root)
+        self.assertIsNone(s_null['operation'])
+        self.assertIn('operation(empty_to_none)', notes2)
+
+        s_list = {'operation': [{'code': 'transfer_item', 'item_id': 'ITEM-010', 'recipient': '苏婉青'}]}
+        notes3 = ir._sanitize_settlement_mechanical_noise(s_list, {}, files, self.root)
+        self.assertIsInstance(s_list['operation'], dict)
+        self.assertIn('operation(unwrapped_single_list)', notes3)
+
+        # (d) StoryService.record_diagnostic writes 日志/story_diagnostics.log and /api/story/diagnostics returns copy_text
+        raw_dual = json.dumps({
+            'dual_stage_version': 1,
+            'foreground_text': '[A:徐志北] 把香囊递到她手边。',
+            'settlement': {'operation': 'bad-op-str', 'handoff': '', 'resolution': {'category': 'A', 'events': []}},
+        }, ensure_ascii=False)
+        self.service.record_diagnostic(
+            'req-diag-1', stage='stage2_settlement', status='failed',
+            error='结算未通过：operation必须是对象',
+            job={'action': real_input, 'has_stage1_checkpoint': True},
+            context={'state': {'location': '市中心顶层公寓', 'cast': ['苏婉青']}, 'input': real_input},
+            raw_text=raw_dual,
+        )
+        self.assertTrue((self.root / '日志' / 'story_diagnostics.log').is_file())
+        diag = self.service.diagnostics_view(request_id='req-diag-1')
+        self.assertEqual(diag['count'], 1)
+        self.assertIn('operation必须是对象', diag['copy_text'])
+        self.assertIn('bad-op-str', diag['copy_text'])
+        self.assertIn('手作安神香囊', diag['copy_text'])
+
+        app = Flask('diag-http')
+        ss.register_story_routes(app, self.root)
+        r = app.test_client().get('/api/story/diagnostics?request_id=req-diag-1')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()['count'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

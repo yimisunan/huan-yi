@@ -2680,19 +2680,19 @@ def _build_free_text_item_hint(text, state, operation_context, preview_cost):
         umode = it.get('usage_mode') or f.get('使用模式', '')
         ops = []
         if umode == 'deployable_device':
-            ops.append('deploy_item{"code":"deploy_item","item_id":"' + it['id'] + '","spot":"点位","hidden":true}')
+            ops.append({'code': 'deploy_item', 'item_id': it['id'], 'spot': '点位', 'hidden': True})
         else:
-            ops.append('use_item{"code":"use_item","item_id":"' + it['id'] + '","target":"在场角色或室内氛围"}')
+            ops.append({'code': 'use_item', 'item_id': it['id'], 'target': '在场角色或室内氛围'})
         if giftable:
-            ops.append('transfer_item{"code":"transfer_item","item_id":"' + it['id'] + '","recipient":"在场角色","quantity":1}')
+            ops.append({'code': 'transfer_item', 'item_id': it['id'], 'recipient': '在场角色', 'quantity': 1})
         cands.append({
             'id': it['id'], 'name': it['name'], 'qty': it.get('quantity', 1),
             'usage_mode': umode, 'giftable': giftable, 'allowed_ops': ops,
         })
     for d in matched_deployed[:2]:
-        ops = ['inspect_deployed{"code":"inspect_deployed","item_id":"' + d['id'] + '"}']
+        ops = [{'code': 'inspect_deployed', 'item_id': d['id']}]
         if d.get('location') == cur_loc:
-            ops.append('retrieve_item{"code":"retrieve_item","item_id":"' + d['id'] + '"}')
+            ops.append({'code': 'retrieve_item', 'item_id': d['id']})
         cands.append({
             'id': d['id'], 'name': d['name'], 'status': '已部署',
             'location': d.get('location', ''), 'spot': d.get('spot', ''),
@@ -2700,7 +2700,7 @@ def _build_free_text_item_hint(text, state, operation_context, preview_cost):
         })
     return {
         'candidates': cands,
-        'rule': '玩家原文提及上述道具且未预挂载operation：仅当本幕正文确实实际使用/部署/赠予/回收/远程查看了其中某1件时，按allowed_ops补发合法operation（口头提及未实际动用则operation写""）。',
+        'rule': '玩家原文提及上述道具且未预挂载operation：仅当本幕正文确实实际使用/部署/赠予/回收/远程查看了其中某1件时，按allowed_ops把对应JSON对象直接填入operation（严禁加前缀或写成字符串；未实际动用则operation写""）。',
     }
 
 
