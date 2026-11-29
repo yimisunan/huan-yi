@@ -2,7 +2,7 @@
 
 > **文档性质**：本项目完整工程架构、协议契约、内部实现与维护开发参考手册。
 > **非数据源硬声明**：本目录（`开发者功能/开发者说明/`）仅供人类开发者与工程维护代理阅读，**严禁作为 AI 剧情运行时提示词、世界书条目、知识库或上下文注入**。
-> **适用版本基线**：协议 v3 / 资料交付 v2（`dual_stream_v2` + `single_prefix_v2`） / P3 纯 JSON 三轨自包含存档（`save_store.py`） / Operit 2 故事桥接插件 **v2.3.3**（API `2.0.0`，零角色卡依赖原生自托管 + 零漂移 KV 前缀锁定 + 人设稳态与暗线隔离 + Drama 3 声学全链路解禁）
+> **适用版本基线**：协议 v3 / 资料交付 v2（`dual_stream_v2` + `single_prefix_v2`） / P3 纯 JSON 三轨自包含存档（`save_store.py`） / Operit 2 故事桥接插件 **v2.3.4**（API `2.0.0`，零角色卡依赖原生自托管 + 零漂移 KV 前缀锁定 + 人设稳态与暗线隔离 + Drama 3 声学全链路解禁 + 无污染撤回与旧窗自动清理）
 > **面向玩家的日常使用手册**：见根目录 [`游玩指南.md`](../../游玩指南.md)；历史版本演进归档见 [`开发者功能/修订日志/README.md`](../修订日志/README.md)。
 
 ---
@@ -25,11 +25,11 @@
 | **01** | [`01_系统总架构与模块依赖.md`](01_系统总架构与模块依赖.md) | 系统四端拓扑、分层架构、全仓模块依赖图（含 `save_store.py` 与 `.round-runtime/story/prefs.json` 偏好持久化）、五大入口模式矩阵、一次互动的端到端时序图、运行环境与安全边界 | **所有人必读（入门首篇）** |
 | **02** | [`02_核心引擎与事务存储层.md`](02_核心引擎与事务存储层.md) | `save_store.py` P3 纯 JSON 三轨自包含存档（`save_state.json` + `memory_store.json` + `近期演播.json`；含 `PERSON_REFERENCE_ALIASES` 统一人物别名表、显式词法回调穿透指纹去重、`active_anchors_index` 保留 `known_by`、`intimate` 隐私/衣着/痕迹/3×3 暗流矩阵 + v4 `host_phys`/`body_dev`/`keepsakes`、`deployed` 装置区、`shop.dynamic_catalog` 动态货架与纯暗箱 `npc_mind.resentment`/`last_shift_kind`）与轻量单向渲染、`RoundStore` 单一写者锁与双阶段 WAL 崩溃恢复、`story_compiler.py` **零漂移三区精编、主角行动具身必演、全员暗线隔离、主模型道具可见性与前后台视野对齐**（Zone 0 冻结规则 `8,863 < 9,000` + 主/副模型独立自定义 Rule；Zone 1 剥离场外角色、按 `char_stage` 冻结桶切片心理脊梁并在实际松动 `羞耻<90` × 高好感高欲（`≥30`）无裂痕（`<30`）时放行 `stage2`、按 `unlocked_secrets` 物理脱敏未解锁暗线；Zone 2 指纹去重、主角先演后接 NPC 的情境化 `acting_anchor` 与增量具身/直白口语锚点、中段 `persona_stage_updates` 阶跃补丁、条件化 `painting_unlock_hint`、扩词防误触 `_INTIMATE_TURN_RE`、`_heroine_tension_directive()` 三女主专属 `【表里拉扯】`/`【公开顾忌】`/`【真实裂痕】`、非后缀/括号实词与碰撞候选消歧的 `mentioned_items` 召回、双阶段无数值 `held_intel` 正文与场外提及藏品解耦、对白 `｜潜台词` 清洗、一次性 `persona_drift_correction`、真实阶段 `referenced_offstage`、按需完整 `vigilance_craft_guide`/`intimate_craft_guide`/`【商城定制】`、`anchor_history_mode` 与防复读滑窗；Stage 2 静态 `stage2_system` 缓存分离 **`< 12,000`**（含 `心理破冰_暧昧试探`、恢复的 6 条事件规则、`破局_*` 精确键名、`K01` 定义与 `INTEL` 映射）、动态 Handoff `prev_turn_brief`/`vigilance_brief`/`persona_anchors` 阶段态/`cast_mind` 暗箱情绪/`inter_heroine`/`free_text_item_hint`/`shop_existing_names`；两级 `guardrail_check()` 守卫）、`interaction_runtime.py` `O(limit)` 倒序分页/v2 桥接懒跳过 `live.txt`/自动 GC 与 `室内氛围`/`use_recovery_item`/自由文本实证补发、`story_reading.py` 与 `relationship_query.py`（JSON/JSONL 进程内 `mtime` 缓存） | 后端 / 引擎 / 事务维护者 |
 | **03** | [`03_数值结算与规则推进体系.md`](03_数值结算与规则推进体系.md) | `story_progression.py` 双态三档体力（日常 `5/10/15` / 亲密续演 **`1/2/3`** + `intimate_stamina_floor=10` + `vigor` 精力双池保底 + B 档放行 `C烈度_轻度/中度`）、`体力<=15` 断电硬锁、8 类登记操作（含 `室内氛围`、`inspect_deployed` 与 `keepsake_action`）、独立确定性系统商城（16 件分类商品含对齐后的 `SHOP-014` + 魅力折扣 + 剧情内 `【商城定制】` `T1～T4` 分阶、4 轴解锁与「道具非修改器」硬护栏）、活体导演 **75 拍**（2.1 双轨解耦 + `heroine_cd` 硬保底 + `subtext_leak` 日常遮掩铁律）、反死循环暗箱 `resentment` 裂痕（非 `AFFECTION_02` 单轮 `+15` 封顶、裂痕锁 `≥30`、深/温/普/跨夜 `-20/-12/-8/-12` 快速治愈）与跨夜欲望自然回落 `-20`、`injection_core.py` 全量数值闭环（**86 项事件**、**全属性数值平衡重构**：重标定 `SHAME_01~04` 扣分矩阵 + `intact_defense` 不降档 + `SHAME_01` 策略归零 + 越界/拒绝防双扣 + 全段上涨与温暖日常 `+1` 补底 + `SHAME_19 (>70)` 免免疫与 `c_delta` `-10` 软顶 + 欲望中段渗漏与视觉保底 `+2` + 中大委托 `+1` 魅力 + `Lv.3 DS_10 -22`、**积分/经验四支柱经济节奏**：有效推进保底 + 三轨主 100%/次 50% 协同 + `HOST_07` 独立入账 + `AFFECTION_12` 自动联动 `HOST_01` + 高光里程碑红利、双轴 SES/SIS 张力合成 `compute_tension_profile()`、五重安全闸 `AFFECTION_12` 翻正、v4 主角欲火/控欲、三女主 5 区身体开发、5 阶魅力平衡与私密珍藏盒） | 游戏机制 / 规则 / 数值开发者 |
-| **04** | [`04_后端服务与HTTP_SSE协议参考.md`](04_后端服务与HTTP_SSE协议参考.md) | Flask 引导与 `/api/story/*` + `/api/*` 双同源/CSRF 边界、`_EventHub` + Long-Polling + SSE（含 `epoch` 重同步与 256 环形缓冲）、`DEFAULT_LIVE_LIMIT=10` 懒加载、`compact: true`、`_thumbs/` 缩略图、**36 个 `/api/story/*` 路由**（含 `GET /api/story/diagnostics` 自动滚动诊断日志导出、`POST /api/story/tasks/<key>/review-decision` 沉浸偏离裁决、`POST /api/story/preferences` 主/副模型自定义系统提示词、`anchor_history_mode`、`drift_review_mode`、`v2.3.3` 状态心跳 `prefs_epoch` 与 commit-only `session_meta`、一体化档案室 5 路由）与 **17 个语音路由（含 `POST /api/voice_design`、`retake`/`context_hint`/`voice_script`/`raw_params`）**、`scene_chat` SQLite 隔离 | API / 前后端联调 / 桥接联调开发者 |
-| **05** | [`05_前端剧场与语音引擎架构.md`](05_前端剧场与语音引擎架构.md) | `main_template.html` + `story_client.js` + `story_client.css` 剧场前端（顶部锚定聚焦输入浮层 `#composerSheet`、无弹窗方案 A+B 落笔确认、`#stageCurtain.is-review` 双模式沉浸偏离裁决卡片与 `.is-error` 一键「复制异常日志」`#curtainCopyDiagBtn`、一体化双页签「档案室」、四档合理化闭环徽标、非遮挡双条 Disco 横幅、亲密 `1/2/3` 动态按钮与 `#sceneAtmospherePills`、**现值直显结算卡（`+delta → after`、无 6 项截断全属性与里程碑/预警胶囊、`state_notes` 与 `intel_consumed`/`shop_rejected` 明细）**、同步对齐后端的委托奖励文案、主/副模型自定义 Rule 编辑器、主角 8 项与名册 13 项全属性点按式沉浸释义手记、`sharp`/`playful`/`flustered` 情绪胶囊与三女主 `.msg-retake-btn` 单句重录）、**Drama 3 表现力全链路解禁（`DRAMA3_ROLE_PROFILES`、潜台词自动导演 `hiding:`、无标签 `context_hint` 兜底、`quality-guard` 戏剧释放、付费 TTS 预热门禁与 S2 反义词安全降级）**、`voice_manager.html`（A/B 盲测对照 + `✦ 母带工坊`） | 前端 / UI / 语音引擎开发者 |
-| **06** | [`06_Operit2桥接插件架构.md`](06_Operit2桥接插件架构.md) | **Operit 2 官方知识库与宿主机制** + `local.story.operit_bridge` **v2.3.3** 零角色卡原生自托管架构（`model:chat` + `Tools.Chat.writeExtension/readExtension` + 5 个原生 Prompt/Tool/Worldbook 钩子）、`sanitizeOperitCorePrompt()` 宿主 `AGENTS.md`/工作区样板净化、`buildTailHook()` 清洗对白 `｜潜台词` 与 180 字导演词、`applyCommittedSessionMeta()` 透传 `char_stage`/`unlocked_secrets`、`awaiting_review` 静默 `markLiveDirty`、`prefs_epoch` 感知重卷、`getBridgeToken()` 内存缓存与 6s/30s 动态退避、侧边栏内嵌 `ComposeDslWebView` 剧场（`ui/theater.ui.js`）、工作区 UUID 绑定适配、双端 `CHAT` 槽改绑与三档副模型结算思考自适应（`auto/off/on`）及 `build.py` 静态门禁自动清旧打包 | Operit 2 插件 / 桥接协议开发者 |
+| **04** | [`04_后端服务与HTTP_SSE协议参考.md`](04_后端服务与HTTP_SSE协议参考.md) | Flask 引导与 `/api/story/*` + `/api/*` 双同源/CSRF 边界、`_EventHub` + Long-Polling + SSE（含 `epoch` 重同步与 256 环形缓冲）、`DEFAULT_LIVE_LIMIT=10` 懒加载、`compact: true`、`_thumbs/` 缩略图、**37 个 `/api/story/*` 路由**（含 `POST /api/story/undo` 5 步无污染撤回与原输入回填、`GET /api/story/diagnostics` 自动滚动诊断日志导出、`POST /api/story/tasks/<key>/review-decision` 沉浸偏离裁决、`POST /api/story/preferences` 主/副模型自定义系统提示词、`anchor_history_mode`、`drift_review_mode`、`v2.3.4` 状态心跳 `prefs_epoch`/`auto_delete_old_chats`/`last_cleanup` 与 commit-only `session_meta`、一体化档案室 5 路由）与 **17 个语音路由（含 `POST /api/voice_design`、`retake`/`context_hint`/`voice_script`/`raw_params`）**、`scene_chat` SQLite 隔离 | API / 前后端联调 / 桥接联调开发者 |
+| **05** | [`05_前端剧场与语音引擎架构.md`](05_前端剧场与语音引擎架构.md) | `main_template.html` + `story_client.js` + `story_client.css` 剧场前端（顶部锚定聚焦输入浮层 `#composerSheet`、无弹窗方案 A+B 落笔确认、抉择栏 `#undoTurnBtn` / 档案室快捷撤回与 `#undoConfirmDialog` 无污染撤回确认窗、连接面板旧窗自动删除与一键清扫、`#stageCurtain.is-review` 双模式沉浸偏离裁决卡片与 `.is-error` 一键「复制异常日志」`#curtainCopyDiagBtn`、一体化双页签「档案室」、四档合理化闭环徽标、非遮挡双条 Disco 横幅、亲密 `1/2/3` 动态按钮与 `#sceneAtmospherePills`、**现值直显结算卡（`+delta → after`、无 6 项截断全属性与里程碑/预警胶囊、`state_notes` 与 `intel_consumed`/`shop_rejected` 明细）**、同步对齐后端的委托奖励文案、主/副模型自定义 Rule 编辑器、主角 8 项与名册 13 项全属性点按式沉浸释义手记、`sharp`/`playful`/`flustered` 情绪胶囊与三女主 `.msg-retake-btn` 单句重录）、**Drama 3 表现力全链路解禁（`DRAMA3_ROLE_PROFILES`、潜台词自动导演 `hiding:`、无标签 `context_hint` 兜底、`quality-guard` 戏剧释放、付费 TTS 预热门禁与 S2 反义词安全降级）**、`voice_manager.html`（A/B 盲测对照 + `✦ 母带工坊`） | 前端 / UI / 语音引擎开发者 |
+| **06** | [`06_Operit2桥接插件架构.md`](06_Operit2桥接插件架构.md) | **Operit 2 官方知识库与宿主机制** + `local.story.operit_bridge` **v2.3.4** 零角色卡原生自托管架构（`model:chat` + `Tools.Chat.writeExtension/readExtension` + 5 个原生 Prompt/Tool/Worldbook 钩子）、`sanitizeOperitCorePrompt()` 宿主 `AGENTS.md`/工作区样板净化、`safeDeleteBridgeChat()` 切窗/撤回自动删旧窗与 `cleanupOldBridgeChats()` 一键安全清扫历史废弃旧窗（不动活动会话与个人聊天）、`buildTailHook()` 清洗对白 `｜潜台词` 与 180 字导演词、`applyCommittedSessionMeta()` 透传 `char_stage`/`unlocked_secrets`、`awaiting_review` 静默 `markLiveDirty`、`prefs_epoch` 感知重卷、`getBridgeToken()` 内存缓存与 6s/30s 动态退避、侧边栏内嵌 `ComposeDslWebView` 剧场（`ui/theater.ui.js`）、工作区 UUID 绑定适配、双端 `CHAT` 槽改绑与三档副模型结算思考自适应（`auto/off/on`）及 `build.py` 静态门禁自动清旧打包 | Operit 2 插件 / 桥接协议开发者 |
 | **07** | [`07_数据模型_SSOT与文件格式规范.md`](07_数据模型_SSOT与文件格式规范.md) | 单一事实来源（SSOT）依赖总图与派生视图同步规则、`txt文件/` 全量 JSON Schema（**86 项**事件注册表含 `AFFECTION_12`、`隐秘守卫注册表.json` 4 条暗线与话量基准、75 拍变故库 + `sensual_spark_matrix`、16 件商城、`intimate` 关系称谓库、8 项 `operations` 与 `vigor` 参数）、**P3 纯 JSON 三轨自包含存档（`save_state.json` 含暗箱 `npc_mind.resentment`/`last_shift_kind`、`memory_store.json`、`近期演播.json`）**与 `.round-runtime/save-slots/` 精简存档槽格式 | 设定维护 / 数据结构 / 存档工具开发者 |
-| **08** | [`08_开发维护_测试排障与二次开发指南.md`](08_开发维护_测试排障与二次开发指南.md) | Pydroid 3 与 proot Alpine/Linux 双环境配置、改动与图片热替换生效路径、**45 个核心自动化套件（Python 36 + Node 9）**全量测试清册（含新增 `test_blindspot_remediation.py`、`test_stat_balance_overhaul.py`、`test_economy_pacing.py`）、常见二次开发清单、升级版 `存档清理器.py` 与 10 幕 `存档开局随机盲盒.py` CLI、崩溃恢复与 Git 交付流 | 接手维护 / QA / 二次开发工程师 |
+| **08** | [`08_开发维护_测试排障与二次开发指南.md`](08_开发维护_测试排障与二次开发指南.md) | Pydroid 3 与 proot Alpine/Linux 双环境配置、改动与图片热替换生效路径、**47 个核心自动化套件（Python 37 + Node 10）**全量测试清册（含新增 `test_undo_and_cleanup.py`、`bridge_cleanup.js`、`test_blindspot_remediation.py`、`test_stat_balance_overhaul.py`、`test_economy_pacing.py`）、常见二次开发清单、升级版 `存档清理器.py` 与 10 幕 `存档开局随机盲盒.py` CLI、崩溃恢复与 Git 交付流 | 接手维护 / QA / 二次开发工程师 |
 | **附** | [`世界书关键字配置.txt`](世界书关键字配置.txt) | 24 条知识库世界书正则关键字与常驻配置全量对齐参考表（含按需条目 `narrative.intimate`，仅供参考、非数据源） | 设定维护 / 手动世界书维护者 |
 
 ### 快捷阅读路径
@@ -42,7 +42,7 @@
 
 ### 上游宿主平台与官方知识库（Operit 2）
 
-本项目桥接插件（`local.story.operit_bridge`，**v2.3.3**，API `2.0.0`）与手动世界书导出均面向 **Operit 2** 生态。涉及 Operit 2 宿主 API、ToolPkg 规范、Compose DSL 或原生钩子机制时，请参阅官方权威源（详见 [`06_Operit2桥接插件架构.md`](06_Operit2桥接插件架构.md) §1）：
+本项目桥接插件（`local.story.operit_bridge`，**v2.3.4**，API `2.0.0`）与手动世界书导出均面向 **Operit 2** 生态。涉及 Operit 2 宿主 API、ToolPkg 规范、Compose DSL 或原生钩子机制时，请参阅官方权威源（详见 [`06_Operit2桥接插件架构.md`](06_Operit2桥接插件架构.md) §1）：
 
 - **Operit 2 官方下载页**：https://operit.app/#/v2/download
 - **Operit 2 官方 GitHub 仓库**：https://github.com/AAswordman/Operit2 （`https://github.com/AAswordman/Operit2.git`）
@@ -60,10 +60,10 @@
 huan-yi/                                    # 项目根目录（Android: /storage/emulated/0/互动对话项目/Gemini网页版）
 ├── 语音运行.py                              # 唯一服务端启动入口：Flask 托管 + ?thumb=avatar|plate 缩略图 + Fish/Edge TTS（Drama 3 分角色参数解禁/潜台词自动导演/context_hint/retake 重录/S2 反义词安全降级/POST /api/voice_design 代理）+ CSRF + 静态白名单
 ├── save_store.py                           # P3 纯 JSON 三轨自包含存档存储层：save_state.json + memory_store.json + 近期演播.json 读写、懒/轻量单向 .txt 渲染与旧档迁移
-├── story_service.py                        # 正式互动 HTTP/SSE/Long-Polling 服务（35 路由：含 awaiting_review 偏离裁决 /review-decision、DEFAULT_LIVE_LIMIT=10、compact 演播进度、prefs_epoch 心跳、张力韵律与相邻动作 context_hint 预热）
+├── story_service.py                        # 正式互动 HTTP/SSE/Long-Polling 服务（37 路由：含 POST /api/story/undo 5 步无污染撤回、GET /api/story/diagnostics 诊断导出、awaiting_review 偏离裁决 /review-decision、DEFAULT_LIVE_LIMIT=10、compact 演播进度、prefs_epoch 心跳与桥接旧窗清理控制）
 ├── story_compiler.py                       # 只读确定性精编器：Zone 0 冻结规则 + 零漂移脱敏切片 Zone 1 + Zone 2 统一自然语言化道具/按需召回/指纹去重/潜台词清洗/一次性软纠偏 + Stage 2 独立缓存 stage2_system、自由文本道具提示与两级 guardrail_check
 ├── interaction_runtime.py                  # 正式连续互动协议：O(limit) 倒序分页、房间级 present_actors 历史可见性、v2 桥接跳过 170 KB live.txt 懒生成与自动 GC（保近 3 任务）、一次性 persona-correction.json 与 8 类登记操作（含 室内氛围 / use_recovery_item / 自由文本实证守卫）
-├── story_progression.py                    # 确定性资源与推进：双态三档体力(日常5/10/15·亲密1/2/3 + floor 10 + vigor双池)、断电<=15硬锁、活体导演(75拍+subtext_leak遮掩铁律)、16件商城+剧情内【商城定制】T1~T4分阶锁门与非修改器硬护栏
+├── story_progression.py                    # 确定性资源与推进：双态三档体力(日常5/10/15·亲密1/2/3 + floor 10 + vigor双池)、行动前撤回暂存、断电<=15硬锁、活体导演(75拍+subtext_leak遮掩铁律)、16件商城+剧情内【商城定制】T1~T4分阶锁门与非修改器硬护栏
 ├── round_runtime.py                        # RoundStore 单一写者事务引擎：可重入 POSIX 锁、_ENGINE_CODE_CACHE、2PC WAL、亲密态 B 档放行与 scene_state 校验
 ├── injection_core.py                       # 底层数值与存档引擎：9 大数值系统 + v4 成人深度机制（主角欲火控欲/5区身体开发与特色部位/5阶魅力收支平衡/私密珍藏盒/advance_intimate_state）
 ├── story_reading.py                        # 任务级原文提取投影、过期缓存清理与行级读回执认证器
@@ -71,15 +71,15 @@ huan-yi/                                    # 项目根目录（Android: /storag
 ├── scene_chat.py                           # 隔离实验场景聊天服务（.scene-chat/ SQLite）
 ├── scene_world.py                          # 旧存档只读隔离导入器（兼容 P2/P3 存档结构）
 │
-├── main_template.html                      # 正式剧场首页（顶部聚焦浮层 #composerSheet、收墨撤回坞 #inkCommitDock、#stageCurtain 含 .is-review 沉浸偏离裁决、一体化档案室 #newGameDialog、#sceneAtmospherePills、六大档案中心）
-├── story_client.js                         # 正式剧场前端主逻辑（#stageCurtain.is-review 裁决交互、一体化档案室、方案A+B无弹窗确认、Drama 3 潜台词透传/相邻动作兜底/三女主 .msg-retake-btn 重录/180字导演词隐藏与新情绪胶囊、付费 TTS 预热门禁与 v4 面板）
+├── main_template.html                      # 正式剧场首页（顶部聚焦浮层 #composerSheet、收墨撤回坞 #inkCommitDock、#undoTurnBtn & #undoConfirmDialog 无污染撤回、#stageCurtain 含 .is-review 沉浸偏离裁决、一体化档案室 #newGameDialog、#sceneAtmospherePills、六大档案中心）
+├── story_client.js                         # 正式剧场前端主逻辑（#undoConfirmDialog 撤回回填、桥接旧窗清理联动、#stageCurtain.is-review 裁决交互、一体化档案室、方案A+B无弹窗确认、Drama 3 潜台词透传/相邻动作兜底/三女主 .msg-retake-btn 重录/180字导演词隐藏与新情绪胶囊、付费 TTS 预热门禁与 v4 面板）
 ├── story_client.css                        # 剧场设计系统（.stage-curtain.is-review 琥珀金审校态、.msg-retake-btn 重录按钮与 sharp/playful/flustered 情绪胶囊、一体化档案室、5区开发条与珍藏盒卡片、noir/ivory 双主题）
 ├── voice_client.js                         # 共享语音传输库（支持 context_hint/voice_script/retake/raw_params 与 designVoice()）
 ├── voice_manager.html                      # /admin 声学工坊（音色与 A/B 盲测 / ★ 收藏夹 / 参数微调 / ✦ 母带工坊 4 页签）
 ├── scene_chat.html                         # /scene-chat 极简独立实验页
 │
 ├── 存档开局随机盲盒.py                      # P3 10 幕精修去剧透序幕池（高反差英文导演词开场白、日常 Option B 校准、房内 present_actors 隔离、差异化首环任务、CLI argparse）
-├── 存档清理器.py                            # 2PC P3 新档初始化 + .round-runtime/save-slots/ 精简可回档存档槽管理（CLI --list-backups/--restore/--scenario）
+├── 存档清理器.py                            # 2PC P3 新档初始化 + .round-runtime/save-slots/ 精简可回档存档槽 + .round-runtime/undo-stack/ 5 步 O(1) 滚动撤回栈（CLI --list-backups/--restore/--scenario）
 ├── 一键同步GitHub.py                        # 手机端纯标准库增量同步工具
 │
 ├── txt文件/                                # 权威设定、规则、配置与现用资源（SSOT）
@@ -98,11 +98,11 @@ huan-yi/                                    # 项目根目录（Android: /storag
 ├── 存档/                                   # P3 纯 JSON 三轨自包含累积事实层（save_state.json + memory_store.json + 近期演播.json 与单向渲染只读 .txt）
 ├── data.json & voice_config.json           # 派生运行时快照与角色语音配置
 ├── Operit世界书导出/                       # 手动入口世界书派生产物（24 条同步）
-├── scene_chat_dev/                         # Operit 2 桥接源码（v2.3.3）、成品包与核心回归测试
-│   ├── local.story.operit_bridge/          # 插件 v2.3.3 源码（零角色卡原生自托管 + sanitizeOperitCorePrompt 样板净化 + 潜台词与180字导演词清洗/char_stage透传/awaiting_review洁净切窗 + ui/theater.ui.js 内嵌剧场）
-│   ├── build.py                            # 打包脚本（含零依赖与 JS 语法门禁）→ artifacts/故事桥接-continuous-2.3.3.toolpkg
+├── scene_chat_dev/                         # Operit 2 桥接源码（v2.3.4）、成品包与核心回归测试
+│   ├── local.story.operit_bridge/          # 插件 v2.3.4 源码（零角色卡原生自托管 + sanitizeOperitCorePrompt 样板净化 + 切窗/撤回自动删旧窗与一键清扫 + 潜台词与180字导演词清洗/char_stage透传/awaiting_review洁净切窗 + ui/theater.ui.js 内嵌剧场）
+│   ├── build.py                            # 打包脚本（含零依赖与 JS 语法门禁）→ artifacts/故事桥接-continuous-2.3.4.toolpkg
 │   ├── src/scene_live/ & legacy_visibility.json
-│   └── tests/ & run_tests.sh               # 33 个 Python 单测 + 9 个 Node 桥接测试套件（另加 开发者工具 4 项验收，共 46 项全绿）
+│   └── tests/ & run_tests.sh               # 37 个 Python 单测 + 10 个 Node 桥接测试套件（另加 开发者工具 4 项验收，共 51 项全绿）
 │
 └── 开发者功能/                             # 统一开发文档、变更归档与离线工具（非 AI 数据源，不散落根目录）
     ├── 开发者说明/                          # 【本目录】完整工程开发者说明书体系（含 世界书关键字配置.txt 与 语音引擎升级方案/）

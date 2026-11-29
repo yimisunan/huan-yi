@@ -41,7 +41,9 @@
         {"name":"settlementThinking","type":"boolean","required":false,"description":"兼容旧开关：true等价on，false等价off"},
         {"name":"settlementThinkingMode","type":"string","required":false,"description":"后台结算思考策略：auto智能自适应（首轮免思考，校验重试自动开思考，默认）、off常关（极速）、on常开（深度）"},
         {"name":"maxTurnsPerSession","type":"number","required":false,"description":"同场景会话每满N轮干净切窗以防摘要漂移，默认10（范围2～30）"},
-        {"name":"sanitizeOperitBoilerplate","type":"boolean","required":false,"description":"仅在故事桥接专属会话剥离Operit宿主与工具包模板块，默认true"}
+        {"name":"sanitizeOperitBoilerplate","type":"boolean","required":false,"description":"仅在故事桥接专属会话剥离Operit宿主与工具包模板块，默认true"},
+        {"name":"autoDeleteOldChats","type":"boolean","required":false,"description":"切窗、撤回、回档或新建干净会话时自动删除被替换的旧剧情窗口，默认true"},
+        {"name":"cleanupOldChats","type":"boolean","required":false,"description":"为true时一次性扫描并清理所有闲置的历史废弃剧情窗口（不动当前会话与个人聊天）"}
       ]
     }
   ]

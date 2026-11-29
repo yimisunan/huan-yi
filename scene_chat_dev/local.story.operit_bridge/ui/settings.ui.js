@@ -320,9 +320,33 @@ function StoryBridgeSettingsScreen(ctx) {
             }),
             UI.OutlinedButton({ key: 'btn-reset-session', height: 36, enabled, onClick: () => runAction({ action: 'reset_session' }, '已安排下次行动新建干净会话') },
                 UI.Text({ text: '新建干净会话', fontSize: 13 })),
+            UI.OutlinedButton({
+                key: 'btn-cleanup-old-chats',
+                height: 36,
+                enabled,
+                onClick: async () => {
+                    if (live.current.busy) return;
+                    update({ busy: true, error: '', notice: '' });
+                    try {
+                        const resSnap = await ipcCall({ includeCatalog: true, action: 'cleanup_old_chats' });
+                        const lc = resSnap && resSnap.lastCleanup ? resSnap.lastCleanup : {};
+                        const toastMsg = lc.error
+                            ? ('清理旧窗失败：' + lc.error)
+                            : (lc.deleted > 0
+                                ? ('已清理 ' + lc.deleted + ' 个历史废弃剧情窗口' + (lc.skipped_busy ? '（跳过 ' + lc.skipped_busy + ' 个忙碌/锁定窗口）' : ''))
+                                : '未发现可清理的历史废弃剧情窗口（已保留当前会话与个人聊天）');
+                        applySnapshot(resSnap, { busy: false, notice: lc.error ? '' : toastMsg, error: lc.error || '' });
+                        if (typeof ctx.showToast === 'function') void ctx.showToast(toastMsg);
+                    } catch (err) {
+                        const msg = String(err && err.message ? err.message : err);
+                        update({ busy: false, error: msg });
+                        if (typeof ctx.showToast === 'function') void ctx.showToast(msg);
+                    }
+                },
+            }, UI.Text({ text: '清理历史旧窗', fontSize: 13 })),
             UI.TextButton({ key: 'btn-refresh', height: 36, text: '刷新模型列表', enabled, onClick: () => runAction({ action: 'ui_snapshot', forceRefresh: true }, '已刷新模型与状态', true) }),
         ]));
-        cards.push(section('status-card', '故事桥接 · v' + (snap.version || '2.3.3'), 'Tune', [badge(statusLabel, statusTone)], statusChildren));
+        cards.push(section('status-card', '故事桥接 · v' + (snap.version || '2.3.4'), 'Tune', [badge(statusLabel, statusTone)], statusChildren));
 
         // Build option lists from live catalog
         const modelOptions = models.map(m => ({
@@ -510,6 +534,21 @@ function StoryBridgeSettingsScreen(ctx) {
             chipRow('max-turns-presets', maxTurns, TURN_PRESETS.map(n => ({ value: n, label: n + ' 轮' })), n => {
                 void runAction({ action: 'max_turns', maxTurnsPerSession: n }, '自动切窗轮数已设为 ' + n + ' 轮');
             }),
+            UI.HorizontalDivider({ thickness: 1, color: colors.outlineVariant.copy({ alpha: 0.35 }) }),
+            UI.Row({ fillMaxWidth: true, verticalAlignment: 'center', spacing: 12 }, [
+                UI.Column({ weight: 1, spacing: 2 }, [
+                    UI.Text({ text: '切窗/撤回自动删除废弃旧窗（推荐）', fontSize: 13, fontWeight: '600', color: colors.onSurface }),
+                    muted('换场、撤回、回档或满轮新建干净会话时自动删除被替换的旧剧情窗口，防止 Operit 侧边栏无限堆积；绝不动个人聊天。'),
+                ]),
+                UI.Switch({
+                    key: 'switch-auto-delete-old-chats',
+                    checked: snap.autoDeleteOldChats !== false,
+                    enabled,
+                    onCheckedChange: val => {
+                        void runAction({ action: 'auto_delete_old_chats', autoDeleteOldChats: !!val }, val ? '已开启自动删除废弃旧窗' : '已关闭自动删除废弃旧窗');
+                    },
+                }),
+            ]),
         ];
         cards.push(section('session-card', '会话与防漂移控制', 'History', [], sessionChildren));
 

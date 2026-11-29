@@ -2238,6 +2238,18 @@
     if ($('confirmNewGame')) $('confirmNewGame').disabled = base || archiveBusy;
     if ($('rerollPrologueBtn')) $('rerollPrologueBtn').disabled = base || archiveBusy;
     if ($('saveSlotCreateBtn')) $('saveSlotCreateBtn').disabled = base || archiveBusy;
+    const undoInfo = snapshot?.undo;
+    const undoBtn = $('undoTurnBtn');
+    if (undoBtn) {
+      const canShowUndo = Boolean(undoInfo && undoInfo.available && hasSegment && ready);
+      undoBtn.hidden = !canShowUndo;
+      undoBtn.disabled = base || archiveBusy || !canShowUndo;
+      if (canShowUndo) {
+        const cnt = Number(undoInfo.count || 1);
+        undoBtn.title = '撤回上一幕并切换干净窗口（还可连续撤回 ' + cnt + ' 步）';
+      }
+    }
+    if ($('confirmUndoTurnBtn')) $('confirmUndoTurnBtn').disabled = base || archiveBusy;
 
     const showCheck = !!cache.pending;
     const showResend = !!cache.pending && missing && !mismatch;
@@ -2333,6 +2345,12 @@
       sessionPolicy.value = session?.policy || 'continuous';
     }
     if ($('storySessionReset')) $('storySessionReset').disabled = !!sessionBusy;
+    if ($('storyCleanupOldChats')) $('storyCleanupOldChats').disabled = !!sessionBusy;
+    const autoDelSel = $('storyAutoDeleteOldChats');
+    if (autoDelSel) {
+      autoDelSel.disabled = !!sessionBusy;
+      autoDelSel.value = bridge?.auto_delete_old_chats === false ? 'off' : 'on';
+    }
     const maxTurnsSel = $('storyMaxTurns');
     const curMaxTurns = typeof session?.max_turns === 'number' && session.max_turns >= 2 ? session.max_turns : 10;
     if (maxTurnsSel) {
@@ -2349,6 +2367,10 @@
     const turnNote = typeof session?.turn_count === 'number'
       ? ' · 本会话 ' + session.turn_count + '/' + curMaxTurns + ' 轮'
       : '';
+    const lc = bridge?.last_cleanup;
+    const cleanupNote = (lc && typeof lc === 'object' && lc.at)
+      ? (lc.error ? (' · 上次清理失败：' + lc.error) : (' · 上次清理 ' + (lc.deleted || 0) + ' 个旧窗'))
+      : '';
     const upgradeNote = pluginOutdated
       ? ' · 请导入 scene_chat_dev/artifacts/故事桥接-continuous-' + bridge.expected_plugin_version + '.toolpkg'
       : '';
@@ -2358,6 +2380,7 @@
       : (session.chat_id ? '当前会话 ' + session.chat_id.slice(0, 8) : '下次行动建立新会话')
         + turnNote
         + (session.reset_reason ? ' · ' + session.reset_reason : '')
+        + cleanupNote
         + upgradeNote;
 
     const availModels = Array.isArray(bridge?.available_models) ? bridge.available_models : [];
@@ -8467,6 +8490,84 @@
   $('dockHistoryBtn').onclick = openHistorySheet;
   $('history').onclick = openHistorySheet;
   if ($('playbackHistoryBtn')) $('playbackHistoryBtn').onclick = openHistorySheet;
+  function openUndoConfirmDialog() {
+    const info = snapshot?.undo;
+    if (!info || !info.available) {
+      toast('当前没有可撤回的上一幕');
+      return;
+    }
+    const dlg = $('undoConfirmDialog');
+    if (!dlg) return;
+    const latest = info.latest || {};
+    const cnt = Number(info.count || 1);
+    const targetEl = $('undoConfirmTarget');
+    if (targetEl) {
+      const loc = latest.location ? (' · ' + latest.location) : '';
+      const rnd = latest.round ? ('第 ' + latest.round + ' 回合') : '上一幕前';
+      targetEl.textContent = '将回溯至「' + rnd + loc + '」（当前共留存 ' + cnt + ' 步连续撤回节点）。';
+    }
+    const quoteEl = $('undoConfirmInputQuote');
+    if (quoteEl) {
+      const inp = String(latest.player_input || '').trim();
+      quoteEl.textContent = inp ? ('上一幕行动输入：「' + inp + '」') : '';
+      quoteEl.hidden = !inp;
+    }
+    if ($('undoConfirmError')) $('undoConfirmError').textContent = '';
+    if (!dlg.open) dlg.showModal();
+  }
+
+  if ($('undoTurnBtn')) {
+    $('undoTurnBtn').onclick = () => {
+      if (baseBlocked() || archiveBusy) return;
+      haptic(10);
+      openUndoConfirmDialog();
+    };
+  }
+  if ($('confirmUndoTurnBtn')) {
+    $('confirmUndoTurnBtn').onclick = async () => {
+      if (baseBlocked() || archiveBusy) return;
+      haptic(16);
+      archiveBusy = true;
+      posting = true;
+      if ($('undoConfirmError')) $('undoConfirmError').textContent = '';
+      controls();
+      intentionalEpochSwitch = true;
+      let restoredInput = '';
+      let undoneOk = false;
+      try {
+        const reqId = 'undo-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36));
+        const res = await api('undo', {
+          save_epoch: cache.epoch,
+          confirm: 'undo_last_turn',
+          request_id: reqId
+        });
+        restoredInput = String(res?.restored_input || '').trim();
+        undoneOk = true;
+        if ($('undoConfirmDialog')?.open) $('undoConfirmDialog').close();
+        if ($('newGameDialog')?.open) $('newGameDialog').close();
+      } catch (e) {
+        intentionalEpochSwitch = false;
+        if ($('undoConfirmError')) $('undoConfirmError').textContent = e.message;
+        else error = e.message;
+      } finally {
+        archiveBusy = false;
+        posting = false;
+        await restore({ preserveError: true });
+      }
+      if (undoneOk) {
+        if (restoredInput && $('input')) {
+          $('input').value = restoredInput;
+          deckCollapsed = false;
+          customComposerExpanded = true;
+          controls();
+          requestAnimationFrame(() => { sizing(); });
+          toast('已撤回上一幕，体力与记忆已复原，原输入已放回输入框');
+        } else {
+          toast('已撤回上一幕，体力与记忆已复原，下次行动将切换干净窗口');
+        }
+      }
+    };
+  }
   if ($('deckToggleBtn')) {
     $('deckToggleBtn').onclick = () => {
       haptic(8);
@@ -8910,6 +9011,20 @@
           node('span', 'archive-slot-sub', `${cur.actions || 0} 次行动`)
         );
         liveCard.append(title, node('p', 'archive-slot-vitals', formatHeroinesCompact(cur.panel_summary)));
+        if (snapshot?.undo?.available) {
+          const undoRow = node('div', 'archive-slot-actions');
+          const quickUndoBtn = node('button', 'btn-outline archive-slot-btn',
+            '撤回上一幕（还可撤回 ' + Number(snapshot.undo.count || 1) + ' 步）');
+          quickUndoBtn.type = 'button';
+          quickUndoBtn.disabled = archiveBusy || baseBlocked();
+          quickUndoBtn.onclick = () => {
+            if (archiveBusy || baseBlocked()) return;
+            haptic(10);
+            openUndoConfirmDialog();
+          };
+          undoRow.append(quickUndoBtn);
+          liveCard.append(undoRow);
+        }
       } else {
         liveCard.append(node('p', 'muted', '正在读取当前存档摘要…'));
       }
@@ -9234,8 +9349,22 @@
     { action: 'session_policy', session_policy: event.target.value }, '已请求更新会话方式'
   );
   $('storySessionReset').onclick = () => sendBridgeControl(
-    { action: 'reset_session' }, '已请求下次行动新建会话，旧聊天保留'
+    { action: 'reset_session' }, '已请求下次行动新建干净会话'
   );
+  if ($('storyAutoDeleteOldChats')) {
+    $('storyAutoDeleteOldChats').onchange = event => {
+      const enabled = event.target.value !== 'off';
+      void sendBridgeControl(
+        { action: 'auto_delete_old_chats', auto_delete_old_chats: enabled },
+        enabled ? '已开启切窗/撤回自动删除废弃旧窗' : '已关闭切窗自动删除旧窗'
+      );
+    };
+  }
+  if ($('storyCleanupOldChats')) {
+    $('storyCleanupOldChats').onclick = () => sendBridgeControl(
+      { action: 'cleanup_old_chats' }, '已请求清理 Operit 历史废弃剧情窗口（不动当前会话与个人聊天）'
+    );
+  }
   if ($('storyMaxTurns')) {
     $('storyMaxTurns').onchange = event => {
       const n = Number(event.target.value);

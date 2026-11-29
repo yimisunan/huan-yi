@@ -443,6 +443,7 @@ class StoryService:
             'dual_stage', 'primary_model_mode', 'primary_function_type',
             'settlement_function_type', 'settlement_model', 'settlement_fallback',
             'settlement_thinking', 'settlement_thinking_mode', 'available_models', 'function_bindings',
+            'auto_delete_old_chats', 'last_cleanup',
         ):
             if opt_key in monitor:
                 extra[opt_key] = monitor[opt_key]
@@ -461,6 +462,7 @@ class StoryService:
             'settlement_thinking', 'settlement_thinking_mode', 'primary_model_mode', 'primary_function_type',
             'primary_provider_id', 'primary_model_id',
             'slot', 'provider_id', 'model_id', 'use_as_settlement', 'max_turns',
+            'auto_delete_old_chats',
         }
         rr._keys(body, allowed_keys, '桥接控制', {'action'})
         action = body['action']
@@ -468,6 +470,7 @@ class StoryService:
             'start', 'stop', 'reset_session', 'session_policy', 'dual_stage',
             'settlement_slot', 'settlement_thinking', 'primary_model',
             'bind_function_slot', 'max_turns',
+            'auto_delete_old_chats', 'cleanup_old_chats',
         )
         if action not in valid_actions:
             raise rr.RoundError('桥接控制操作无效')
@@ -570,6 +573,13 @@ class StoryService:
         elif 'max_turns' in body:
             raise rr.RoundError('仅切窗设置接收max_turns')
 
+        if action == 'auto_delete_old_chats':
+            if type(body.get('auto_delete_old_chats')) is not bool:
+                raise rr.RoundError('自动删除旧窗开关须为布尔值')
+            payload['auto_delete_old_chats'] = body['auto_delete_old_chats']
+        elif 'auto_delete_old_chats' in body:
+            raise rr.RoundError('仅旧窗设置接收auto_delete_old_chats')
+
         # Ensure no unexpected leftover keys for actions without extra fields.
         if set(body.keys()) - {'action', *payload.keys()}:
             raise rr.RoundError('桥接控制包含不支持的参数组合')
@@ -577,6 +587,7 @@ class StoryService:
         idle_only_actions = (
             'reset_session', 'session_policy', 'dual_stage', 'settlement_slot',
             'settlement_thinking', 'primary_model', 'bind_function_slot', 'max_turns',
+            'auto_delete_old_chats', 'cleanup_old_chats',
         )
         with self.store._locked():
             state = self._read()
@@ -609,6 +620,7 @@ class StoryService:
             'session', 'dual_stage', 'primary_model_mode', 'primary_function_type',
             'settlement_function_type', 'settlement_model', 'settlement_fallback',
             'settlement_thinking', 'settlement_thinking_mode', 'available_models', 'function_bindings',
+            'auto_delete_old_chats', 'last_cleanup',
         }
         rr._keys(runtime, fields | opt_fields, 'runtime', fields)
         if runtime.get('session') is not None:
@@ -625,6 +637,21 @@ class StoryService:
                     raise rr.RoundError('桥接会话计数无效')
         if 'dual_stage' in runtime and type(runtime['dual_stage']) is not bool:
             raise rr.RoundError('双阶段状态须为布尔值')
+        if 'auto_delete_old_chats' in runtime and type(runtime['auto_delete_old_chats']) is not bool:
+            raise rr.RoundError('自动删旧窗状态须为布尔值')
+        clean_last_cleanup = None
+        if 'last_cleanup' in runtime and runtime['last_cleanup'] is not None:
+            lc = runtime['last_cleanup']
+            if not isinstance(lc, dict):
+                raise rr.RoundError('旧窗清理结果无效')
+            rr._keys(lc, {'deleted', 'skipped_busy', 'matched', 'at', 'error'}, 'last_cleanup', set())
+            clean_last_cleanup = {
+                'deleted': max(0, int(lc.get('deleted', 0) or 0)),
+                'skipped_busy': max(0, int(lc.get('skipped_busy', 0) or 0)),
+                'matched': max(0, int(lc.get('matched', 0) or 0)),
+                'at': int(lc.get('at', 0) or 0),
+                'error': str(lc.get('error', '') or '')[:200],
+            }
         if 'settlement_fallback' in runtime and type(runtime['settlement_fallback']) is not bool:
             raise rr.RoundError('后台结算回退标记须为布尔值')
         if 'settlement_thinking' in runtime and type(runtime['settlement_thinking']) is not bool:
@@ -694,11 +721,14 @@ class StoryService:
                 clean_runtime['available_models'] = clean_available_models
             if clean_function_bindings is not None:
                 clean_runtime['function_bindings'] = clean_function_bindings
+            if clean_last_cleanup is not None:
+                clean_runtime['last_cleanup'] = clean_last_cleanup
             changed = any(prev.get(k) != clean_runtime.get(k) for k in (
                 'phase', 'running', 'busy', 'last_error', 'plugin_version', 'model',
                 'session', 'dual_stage', 'primary_model_mode', 'primary_function_type',
                 'settlement_function_type', 'settlement_model', 'settlement_fallback',
                 'settlement_thinking', 'settlement_thinking_mode', 'available_models', 'function_bindings',
+                'auto_delete_old_chats', 'last_cleanup',
             ))
             state['bridge_monitor'] = {**clean_runtime, 'received_at': time.time()}
             state['bridge_model'] = model
@@ -1011,6 +1041,124 @@ class StoryService:
                 'save_epoch': epoch,
             }
 
+    @staticmethod
+    def _undo_key_hash(key):
+        return hashlib.sha256(str(key).encode('utf-8')).hexdigest()[:32]
+
+    def _stage_pending_undo(self, key, *, player_input='', selection=None, operation=None, current_round=0):
+        try:
+            cleaner = self._load_cleaner_module()
+            pend_root = self.root / cleaner.UNDO_PENDING
+            if pend_root.is_dir():
+                for child in list(pend_root.iterdir()):
+                    if child.is_dir():
+                        shutil.rmtree(child, ignore_errors=True)
+            cleaner.stage_undo_snapshot(
+                self.root,
+                self._undo_key_hash(key),
+                player_input=player_input,
+                selection=selection,
+                operation=operation,
+                current_round=current_round,
+            )
+        except Exception:
+            pass
+
+    def _promote_pending_undo(self, key):
+        try:
+            cleaner = self._load_cleaner_module()
+            cleaner.promote_undo_snapshot(self.root, self._undo_key_hash(key))
+        except Exception:
+            pass
+
+    def _discard_pending_undo(self, key):
+        try:
+            cleaner = self._load_cleaner_module()
+            cleaner.discard_undo_pending(self.root, self._undo_key_hash(key))
+        except Exception:
+            pass
+
+    def undo_summary(self):
+        try:
+            cleaner = self._load_cleaner_module()
+            items = cleaner.list_undo_snapshots(self.root)
+        except Exception:
+            items = []
+        latest = items[0] if items else None
+        return {
+            'available': bool(latest),
+            'count': len(items),
+            'max_steps': 5,
+            'latest': {
+                'id': latest.get('id', ''),
+                'round': int(latest.get('round') or 0),
+                'location': str(latest.get('location') or latest.get('scene_title') or ''),
+                'player_input': str(latest.get('player_input') or '')[:120],
+                'created_at': str(latest.get('created_at') or ''),
+            } if latest else None,
+        }
+
+    def undo_last_turn(self, body):
+        self.start()
+        rr._keys(
+            body,
+            {'save_epoch', 'confirm', 'request_id'},
+            'undo_last_turn',
+            {'save_epoch', 'confirm'},
+        )
+        if body['confirm'] != 'undo_last_turn':
+            raise rr.RoundError('撤回确认信息无效')
+        req_id = body.get('request_id')
+        if req_id is not None and (not isinstance(req_id, str) or not re.fullmatch(r'[A-Za-z0-9-]{1,100}', req_id)):
+            raise rr.RoundError('撤回请求编号无效')
+        experimental = getattr(self, 'experimental', None)
+        from contextlib import nullcontext
+        exp_ctx = experimental.lock if experimental is not None else nullcontext()
+        with exp_ctx:
+            with self.store._locked():
+                epoch = self._save_epoch()
+                ep = self.store._path('.round-runtime/save-epoch.json')
+                cleaner = self._load_cleaner_module()
+                if req_id and ep.exists() and json.loads(ep.read_bytes()).get('request_id') == req_id:
+                    return {
+                        'status': 'undone',
+                        'save_epoch': epoch,
+                        'replayed': True,
+                        'restored_input': '',
+                        'undo': self.undo_summary(),
+                        'summary': cleaner.current_save_summary(self.root),
+                    }
+                if epoch != body['save_epoch']:
+                    raise rr.ConflictError('当前存档已改变，请刷新后重新确认撤回')
+                state = self._read()
+                self._expire(state)
+                self._assert_idle_for_save_mutation(state, experimental, '撤回上一幕')
+                # Keep live bridge telemetry intact across tasks.json reset so UI does not blink offline.
+                keep_bridge = {
+                    k: state[k]
+                    for k in ('bridge_monitor', 'bridge_seen', 'bridge_model', 'bridge_control')
+                    if k in state
+                }
+                try:
+                    res = cleaner.restore_latest_undo(self.root, request_id=req_id)
+                except ValueError as exc:
+                    raise rr.RoundError(str(exc)) from exc
+                except RuntimeError as exc:
+                    raise rr.ConflictError(str(exc)) from exc
+                if keep_bridge:
+                    fresh_state = self._read()
+                    fresh_state.update(keep_bridge)
+                    self._write(fresh_state)
+                self._clear_preview()
+                ir.clear_persona_correction(self.root)
+                result = {
+                    **res,
+                    'replayed': False,
+                    'undo': self.undo_summary(),
+                }
+        self.hub.publish('save_reset', {'save_epoch': result['save_epoch'], 'reason': 'undo'})
+        return result
+
     DEFAULT_LIVE_LIMIT = 10
 
     def _public_segment(self, value, current, progress):
@@ -1065,6 +1213,7 @@ class StoryService:
                         preview = dict(raw_preview)
             return {'world': world, 'settlement':settlement, 'playback': progress, 'history': history,
                     'has_older': has_older, 'stream_preview': preview,
+                    'undo': self.undo_summary(),
                     'preferences': ir.load_story_prefs(self.root),
                     'revision': rr._revision(files), 'state_version': self.store._ledger()['sequence'],
                     **self._status(state)}
@@ -2336,6 +2485,7 @@ class StoryService:
                         current.setdefault('timing', {})['acceptance_ms'] = max(0, round((time.time() - current['returned_at']) * 1000))
                         current['committed_at'] = time.time()
                     self._write(state)
+                    self._promote_pending_undo(key)
                     self._gc_runtime_artifacts(state)
                     try:
                         seg = ir.segment(self.root, self.store._files())
@@ -2417,6 +2567,7 @@ class StoryService:
                     error=current.get('error', ''), job=current,
                 )
             if current['status'] == 'committed':
+                self._promote_pending_undo(key)
                 try:
                     seg = ir.segment(self.root, self.store._files())
                     if seg and seg.get('messages'):
@@ -2712,6 +2863,10 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/saves/restore')
     def story_saves_restore():
         return jsonify(service.restore_save(body()))
+
+    @app.post('/api/story/undo')
+    def story_undo():
+        return jsonify(service.undo_last_turn(body()))
 
     @app.delete('/api/story/saves/<slot_id>')
     def story_saves_delete(slot_id):

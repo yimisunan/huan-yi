@@ -8,11 +8,12 @@ let busy = null;
 let lastError = '';
 let monitorTimer = null, monitorBusy = false, starting = null;
 let controlSupported = null, sessionReady = false;
-const PLUGIN_VERSION = '2.3.3';
+const PLUGIN_VERSION = '2.3.4';
 const SETTINGS_ROUTE = 'toolpkg:local.story.operit_bridge:ui:settings';
 const THEATER_ROUTE = 'toolpkg:local.story.operit_bridge:ui:theater';
 const BRIDGE_PARTICIPANT_ID = 'model:chat';
 const BRIDGE_EXT_MARKER = 'local.story.operit_bridge';
+const BRIDGE_CHAT_TITLES = new Set(['故事生成 · 项目工作区', '场景交流 · 项目工作区']);
 const DEFAULT_MAX_TURNS = 10;
 const MAX_PLAYER_DIALOGUE_PER_TURN = 3;
 const KNOWN_FUNCTION_SLOTS = ['CHAT', 'SUMMARY', 'TRANSLATION', 'TITLE_GENERATION', 'MEMORY', 'GREP', 'ROLE_RESPONSE_PLANNER'];
@@ -559,13 +560,110 @@ function workerPath(task, action) {
     return (task.entry_mode === 'scene_chat' ? '/api/story/scene/worker/' : '/api/story/worker/') + task.request_id + '/' + action;
 }
 
+function collectProtectedChatIds(config) {
+    const ids = new Set();
+    if (!config || typeof config !== 'object') return ids;
+    const candidates = [
+        config.chatId,
+        config.liveSession && config.liveSession.chatId,
+        config.sceneSession && config.sceneSession.chatId,
+        config.inFlight && config.inFlight.chat_id,
+    ];
+    for (const cid of candidates) {
+        if (typeof cid === 'string' && cid.trim()) ids.add(cid.trim());
+    }
+    return ids;
+}
+
+async function safeDeleteBridgeChat(chatId, protectedIds = null, options = {}) {
+    const cid = typeof chatId === 'string' ? chatId.trim() : '';
+    if (!cid) return { deleted: false, reason: 'invalid' };
+    if (protectedIds && protectedIds.has(cid)) return { deleted: false, reason: 'protected' };
+    if (typeof Tools === 'undefined' || !Tools.Chat || typeof Tools.Chat.deleteChat !== 'function') {
+        return { deleted: false, reason: 'unsupported' };
+    }
+    try {
+        if (typeof Tools.Chat.agentStatus === 'function') {
+            const st = await Tools.Chat.agentStatus(cid).catch(() => null);
+            if (st && st.isIdle === false) return { deleted: false, reason: 'busy' };
+        }
+        if (!options.assumeOwned) {
+            const owned = await resolveBridgeChatState(cid);
+            if (!owned) return { deleted: false, reason: 'not_owned' };
+        }
+        boundChatCache.delete(cid);
+        bridgeChatRegistry.delete(cid);
+        nonBridgeChatCache.delete(cid);
+        await Tools.Chat.deleteChat(cid);
+        return { deleted: true };
+    } catch (err) {
+        return { deleted: false, reason: 'error', error: String(err && err.message ? err.message : err) };
+    }
+}
+
+async function cleanupOldBridgeChats(config) {
+    const at = Date.now();
+    if (typeof Tools === 'undefined' || !Tools.Chat || typeof Tools.Chat.deleteChat !== 'function') {
+        const res = { deleted: 0, skipped_busy: 0, matched: 0, at, error: '当前 Operit 版本不支持删除聊天接口' };
+        config.lastCleanup = res;
+        await PluginConfig.flush(config);
+        return res;
+    }
+    let rawList = null;
+    try {
+        if (typeof Tools.Chat.listAll === 'function') {
+            rawList = await Tools.Chat.listAll();
+        } else if (typeof Tools.Chat.listChats === 'function') {
+            rawList = await Tools.Chat.listChats({ limit: 200 });
+        } else {
+            throw new Error('当前 Operit 版本不支持列举聊天接口');
+        }
+    } catch (err) {
+        const res = { deleted: 0, skipped_busy: 0, matched: 0, at, error: String(err && err.message ? err.message : err).slice(0, 200) };
+        config.lastCleanup = res;
+        await PluginConfig.flush(config);
+        return res;
+    }
+    const chats = Array.isArray(rawList) ? rawList : (rawList && Array.isArray(rawList.chats) ? rawList.chats : []);
+    const protectedIds = collectProtectedChatIds(config);
+    let matched = 0, deleted = 0, skippedBusy = 0;
+    for (const item of chats) {
+        if (!item || typeof item !== 'object') continue;
+        const cid = String(item.id || item.chatId || '').trim();
+        if (!cid || protectedIds.has(cid)) continue;
+        const title = String(item.title || '').trim();
+        let owned = BRIDGE_CHAT_TITLES.has(title);
+        if (!owned) {
+            const extState = await resolveBridgeChatState(cid);
+            owned = Boolean(extState);
+        }
+        if (!owned) continue;
+        matched += 1;
+        if (item.locked === true || item.isLocked === true) {
+            skippedBusy += 1;
+            continue;
+        }
+        const delRes = await safeDeleteBridgeChat(cid, protectedIds, { assumeOwned: true });
+        if (delRes.deleted) deleted += 1;
+        else if (delRes.reason === 'busy') skippedBusy += 1;
+    }
+    const summary = { deleted, skipped_busy: skippedBusy, matched, at, error: '' };
+    config.lastCleanup = summary;
+    await PluginConfig.flush(config);
+    return summary;
+}
+
 async function sceneSession(config, model, task) {
     const identity = JSON.stringify([task.scene_id, task.source_version, model.key, "handoff-empty-string-v1"]);
     let state = config.sceneSession;
     if (!state || state.identity !== identity || state.observedChars + task.packet_bytes > 120000) {
+        const prevSceneChatId = state && state.chatId ? state.chatId : '';
         state = { identity, chatId: '', participantId: state ? state.participantId : '', observedChars: 0 };
         config.sceneSession = state;
         await PluginConfig.flush(config);
+        if (prevSceneChatId && config.autoDeleteOldChats !== false) {
+            await safeDeleteBridgeChat(prevSceneChatId, collectProtectedChatIds(config), { assumeOwned: true }).catch(() => {});
+        }
     }
     const child = { workspacePath: config.workspacePath, chatId: state.chatId, participantId: state.participantId };
     const session = await ensureSession(child, model, true, async () => {
@@ -637,12 +735,16 @@ function applyCommittedSessionMeta(liveState, meta) {
 async function resetLiveSession(config, reason) {
     const state = config.liveSession || {};
     if (config.inFlight || config.outbox || state.chatId && !(await Tools.Chat.agentStatus(state.chatId)).isIdle) throw new Error('请等待当前生成和提交结束后重建会话');
-    if (state.chatId) boundChatCache.delete(state.chatId);
+    const prevOldChatId = state.chatId || '';
+    if (prevOldChatId) boundChatCache.delete(prevOldChatId);
     config.liveSession = { ...state, chatId: '', observedChars: 0, turnCount: 0, lastCommittedSeq: 0,
         interactionScope: '', dirty: false, zone1Flags: null, injectedRefs: [], injectedGuides: [],
         injectedMemoryFps: [], stateHashes: null,
         generation: (state.generation || 0) + 1, resetReason: reason };
     await PluginConfig.flush(config);
+    if (prevOldChatId && config.autoDeleteOldChats !== false) {
+        await safeDeleteBridgeChat(prevOldChatId, collectProtectedChatIds(config), { assumeOwned: true }).catch(() => {});
+    }
 }
 
 function stripDialogueSubtext(text) {
@@ -683,9 +785,10 @@ async function liveSession(config, model, task) {
     let isFresh = !state || !state.chatId;
     if (reason) {
         if (state && state.chatId && !(await Tools.Chat.agentStatus(state.chatId)).isIdle) throw new Error('旧正式会话尚未结束，不能切换');
-        if (state && state.chatId) {
-            boundChatCache.delete(state.chatId);
-            bridgeChatRegistry.delete(state.chatId);
+        const prevOldChatId = state && state.chatId ? state.chatId : '';
+        if (prevOldChatId) {
+            boundChatCache.delete(prevOldChatId);
+            bridgeChatRegistry.delete(prevOldChatId);
         }
         const sameIdentity = Boolean(state && state.identity === identity);
         state = { identity, chatId: '', participantId: BRIDGE_PARTICIPANT_ID, observedChars: 0,
@@ -697,6 +800,9 @@ async function liveSession(config, model, task) {
             generation: ((state && state.generation) || 0) + 1, resetReason: reason };
         config.liveSession = state;
         await PluginConfig.flush(config);
+        if (prevOldChatId && config.autoDeleteOldChats !== false) {
+            await safeDeleteBridgeChat(prevOldChatId, collectProtectedChatIds(config), { assumeOwned: true }).catch(() => {});
+        }
         isFresh = true;
     }
     state.serviceEpoch = task.service_epoch;
@@ -1964,7 +2070,9 @@ function settings() {
         dualStageEnabled: true, settlementFunctionType: 'SUMMARY', settlementThinking: false,
         settlementThinkingMode: 'auto',
         maxTurnsPerSession: DEFAULT_MAX_TURNS,
-        sanitizeOperitBoilerplate: true
+        sanitizeOperitBoilerplate: true,
+        autoDeleteOldChats: true,
+        lastCleanup: null
     });
     return settingsPromise;
 }
@@ -2234,10 +2342,14 @@ async function work() {
     let session;
     let response;
     if (status.save_epoch && config.legacySaveEpoch && config.legacySaveEpoch !== status.save_epoch && config.chatId) {
-        boundChatCache.delete(config.chatId);
-        bridgeChatRegistry.delete(config.chatId);
+        const prevLegacyChatId = config.chatId;
+        boundChatCache.delete(prevLegacyChatId);
+        bridgeChatRegistry.delete(prevLegacyChatId);
         config.chatId = '';
         await PluginConfig.flush(config);
+        if (config.autoDeleteOldChats !== false) {
+            await safeDeleteBridgeChat(prevLegacyChatId, collectProtectedChatIds(config), { assumeOwned: true }).catch(() => {});
+        }
     }
     const postWithToken = async (path, payload) => {
         try {
@@ -2358,6 +2470,8 @@ function runtimeReport(config) {
         settlement_fallback: !!settlementFallback,
         settlement_thinking: settleThinkMode === 'on',
         settlement_thinking_mode: settleThinkMode,
+        auto_delete_old_chats: config.autoDeleteOldChats !== false,
+        ...(config.lastCleanup ? { last_cleanup: config.lastCleanup } : {}),
         available_models: models.map(m => ({ provider_id: m.provider_id, provider_name: m.provider_name, model_id: m.model_id })),
         function_bindings: bindings.map(b => ({ function_type: b.function_type, provider_id: b.provider_id, provider_name: b.provider_name, model_id: b.model_id })) };
 }
@@ -2415,6 +2529,7 @@ async function monitor() {
                     modelId: command.model_id,
                     useAsSettlement: command.use_as_settlement,
                     maxTurnsPerSession: command.max_turns,
+                    autoDeleteOldChats: command.auto_delete_old_chats,
                     _fromMonitor: true
                 });
             } catch (failure) { error = String(failure.message || failure).slice(0, 500); lastError = error; }
@@ -2571,10 +2686,24 @@ async function receive(input = {}) {
         if (busy || starting) throw new Error('请等待当前行动结束后重建会话');
         await resetLiveSession(config, '玩家手动重建');
         if (config.chatId) {
-            boundChatCache.delete(config.chatId);
+            const prevLegacyChatId = config.chatId;
+            boundChatCache.delete(prevLegacyChatId);
             config.chatId = '';
             await PluginConfig.flush(config);
+            if (config.autoDeleteOldChats !== false) {
+                await safeDeleteBridgeChat(prevLegacyChatId, collectProtectedChatIds(config), { assumeOwned: true }).catch(() => {});
+            }
         }
+        mutated = true;
+    } else if (action === 'auto_delete_old_chats') {
+        assertIdleForSettings(config, '调整旧窗自动删除开关');
+        if (typeof input.autoDeleteOldChats !== 'boolean') throw new Error('自动删除旧窗开关须为布尔值');
+        config.autoDeleteOldChats = input.autoDeleteOldChats;
+        await PluginConfig.flush(config);
+        mutated = true;
+    } else if (action === 'cleanup_old_chats') {
+        assertIdleForSettings(config, '清理历史旧窗');
+        await cleanupOldBridgeChats(config);
         mutated = true;
     } else if (action === 'session_policy') {
         assertIdleForSettings(config, '调整会话方式');
@@ -2676,6 +2805,10 @@ async function receive(input = {}) {
             if (typeof input.sanitizeOperitBoilerplate !== 'boolean') throw new Error('宿主样板净化开关须为布尔值');
             config.sanitizeOperitBoilerplate = input.sanitizeOperitBoilerplate;
         }
+        if (input.autoDeleteOldChats !== undefined) {
+            if (typeof input.autoDeleteOldChats !== 'boolean') throw new Error('自动删除旧窗开关须为布尔值');
+            config.autoDeleteOldChats = input.autoDeleteOldChats;
+        }
         await PluginConfig.flush(config);
         mutated = true;
     } else if (action === 'configure') {
@@ -2728,9 +2861,16 @@ async function receive(input = {}) {
             if (typeof input.sanitizeOperitBoilerplate !== 'boolean') throw new Error('sanitizeOperitBoilerplate须为布尔值');
             config.sanitizeOperitBoilerplate = input.sanitizeOperitBoilerplate;
         }
+        if (input.autoDeleteOldChats !== undefined) {
+            if (typeof input.autoDeleteOldChats !== 'boolean') throw new Error('autoDeleteOldChats须为布尔值');
+            config.autoDeleteOldChats = input.autoDeleteOldChats;
+        }
         if (input.resetSession === true) {
             await resetLiveSession(config, '玩家手动重建');
             config.chatId = ''; config.sceneSession = null;
+        }
+        if (input.cleanupOldChats === true) {
+            await cleanupOldBridgeChats(config);
         }
         await PluginConfig.flush(config);
         mutated = true;
@@ -2760,6 +2900,8 @@ async function receive(input = {}) {
         settlementModel: settlementModelInfo, settlementFallback: !!settlementFallback,
         maxTurnsPerSession: liveMaxTurns(config),
         sanitizeOperitBoilerplate: config.sanitizeOperitBoilerplate !== false,
+        autoDeleteOldChats: config.autoDeleteOldChats !== false,
+        lastCleanup: config.lastCleanup || null,
         pendingResult: config.outbox !== null, lastError,
         mode: 'operit_session', workspacePath: config.workspacePath, endpoint: config.endpoint,
         liveSession: liveSessionView(config),
@@ -2834,8 +2976,20 @@ async function bridgeCommand(event) {
         const state = await receive({ action: 'max_turns', maxTurnsPerSession: n });
         return { stdout: '已将同场景防漂移切窗轮数设为 ' + n + ' 轮。', json: state };
     }
+    if (action === 'auto-delete') {
+        if (args.length !== 2 || !['on', 'off'].includes(args[1])) return { stdout: '用法：/storybridge auto-delete on | off' };
+        const state = await receive({ action: 'auto_delete_old_chats', autoDeleteOldChats: args[1] === 'on' });
+        return { stdout: args[1] === 'on' ? '已开启切窗/撤回自动删除废弃旧窗。' : '已关闭切窗自动删除旧窗。', json: state };
+    }
+    if (action === 'cleanup') {
+        if (args.length !== 1) return { stdout: '用法：/storybridge cleanup' };
+        const state = await receive({ action: 'cleanup_old_chats' });
+        const lc = state.lastCleanup || {};
+        if (lc.error) return { stdout: '清理旧窗失败：' + lc.error, json: state };
+        return { stdout: '已清理 ' + (lc.deleted || 0) + ' 个历史废弃剧情窗口' + (lc.skipped_busy ? '（跳过 ' + lc.skipped_busy + ' 个忙碌/锁定窗口）' : '') + '。', json: state };
+    }
     if (args.length > 1 || !['start', 'stop', 'status', 'reset-session'].includes(action)) {
-        return { stdout: '用法：/storybridge start | stop | status | reset-session | session <方式> | mode <dual|single> | settlement <槽位> | thinking <auto|off|on> | max-turns <2-30>' };
+        return { stdout: '用法：/storybridge start | stop | status | reset-session | cleanup | auto-delete <on|off> | session <方式> | mode <dual|single> | settlement <槽位> | thinking <auto|off|on> | max-turns <2-30>' };
     }
     const state = await receive({ action: action === 'reset-session' ? 'reset_session' : action });
     return { stdout: controlMessage(state), json: state };
@@ -2849,10 +3003,17 @@ async function bridgeInput(event) {
     const actions = { '启动故事桥接': 'start', '开启故事桥接': 'start', '启用故事桥接': 'start',
         '启动故事桥接服务': 'start', '开启故事桥接服务': 'start', '启用故事桥接服务': 'start',
         '故事桥接服务开启': 'start', '停止故事桥接': 'stop', '暂停故事桥接': 'stop',
-        '查看故事桥接状态': 'status', '查询故事桥接状态': 'status', '重建故事会话': 'reset_session' };
+        '查看故事桥接状态': 'status', '查询故事桥接状态': 'status', '重建故事会话': 'reset_session',
+        '清理故事旧窗': 'cleanup_old_chats', '清理历史旧窗': 'cleanup_old_chats' };
     if (!Object.prototype.hasOwnProperty.call(actions, text)) return { action: 'Allow' };
     try {
         const state = await receive({ action: actions[text] });
+        if (actions[text] === 'cleanup_old_chats') {
+            const lc = state.lastCleanup || {};
+            const msg = lc.error ? ('清理旧窗失败：' + lc.error)
+                : ('已清理 ' + (lc.deleted || 0) + ' 个历史废弃剧情窗口' + (lc.skipped_busy ? '（跳过 ' + lc.skipped_busy + ' 个忙碌/锁定窗口）' : '') + '。');
+            return { action: 'Consume', message: msg, clearInput: true };
+        }
         return { action: 'Consume', message: controlMessage(state), clearInput: true };
     } catch (error) {
         return { action: 'Block', message: '桥接未启动：' + String(error.message || error) + '。请检查本地服务与工作区配置。' };
@@ -2932,8 +3093,8 @@ function registerToolPkg() {
         ToolPkg.registerPromptEstimateFinalizeHook({ id: 'story_bridge_prompt_estimate_finalize', function: finalizeStoryPrompt });
     }
     ToolPkg.registerCoreCommand({ id: 'story_bridge_control', name: 'storybridge', title: '故事桥接',
-        description: '启动、暂停或检查故事桥接，不经过模型生成。',
-        usage: '/storybridge start | stop | status | reset-session | session <continuous|service_restart|per_action> | mode <dual|single> | settlement <SUMMARY> | thinking <auto|off|on> | max-turns <2-30>', function: bridgeCommand });
+        description: '启动、暂停、清理历史旧窗或检查故事桥接，不经过模型生成。',
+        usage: '/storybridge start | stop | status | reset-session | cleanup | auto-delete <on|off> | session <continuous|service_restart|per_action> | mode <dual|single> | settlement <SUMMARY> | thinking <auto|off|on> | max-turns <2-30>', function: bridgeCommand });
     ToolPkg.registerChatInputHook({ id: 'story_bridge_control_input', function: bridgeInput });
     ToolPkg.registerAppLifecycleHook({ id: 'story_create', event: 'application_on_create', function: restore });
     ToolPkg.registerAppLifecycleHook({ id: 'story_foreground', event: 'application_on_foreground', function: restore });
@@ -2953,6 +3114,8 @@ exports.filterStoryTools = filterStoryTools;
 exports.interceptStoryToolCall = interceptStoryToolCall;
 exports.finalizeStoryPrompt = finalizeStoryPrompt;
 exports.resolveBridgeChatState = resolveBridgeChatState;
+exports.safeDeleteBridgeChat = safeDeleteBridgeChat;
+exports.cleanupOldBridgeChats = cleanupOldBridgeChats;
 exports.bridgeCommand = bridgeCommand;
 exports.bridgeInput = bridgeInput;
 exports.receive = receive;

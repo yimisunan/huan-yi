@@ -24,6 +24,9 @@ TX = '.round-runtime/reset-journal.json'
 EPOCH = '.round-runtime/save-epoch.json'
 BACKUPS = '.round-runtime/reset-backups'
 SAVE_SLOTS = '.round-runtime/save-slots'
+UNDO_STACK = '.round-runtime/undo-stack'
+UNDO_PENDING = '.round-runtime/undo-pending'
+MAX_UNDO_STEPS = 5
 MAX_RESET_BACKUPS = 10
 LEGACY_RETIRED_ROSTER = '存档/次要NPC名册.txt'
 LEGACY_MEMORY_LAYERS = save_store.LEGACY_MEMORY_LAYERS_PATH
@@ -39,6 +42,10 @@ SLIM_SLOT_FILES = (
 )
 SLIM_SLOT_DIRS = (
     '.round-runtime/interaction',
+)
+UNDO_SNAPSHOT_FILES = (
+    *SLIM_SLOT_FILES,
+    '.round-runtime/interaction/playback.json',
 )
 _STORY_BLOB_RE = re.compile(
     r'[0-9a-f]{64}\.(?:context\.json|result\.txt|read-audit\.json|assembled\.json|delivery\.json|stage1\.json)'
@@ -622,11 +629,274 @@ def restore_save_slot(root, slot_id, *, auto_backup_current=True, request_id=Non
             raise RuntimeError('回档中断，恢复副本已保留；停止服务后运行 --recover') from exc
         raise
     finish_record(root, record)
+    clear_undo_state(root)
     return {
         'status': 'restored',
         'slot_id': slot_id,
         'save_epoch': new_epoch,
         'auto_backup': auto_backup,
+        'summary': current_save_summary(root),
+    }
+
+
+def _latest_interaction_seq(root):
+    """O(N_filenames) scan without opening files to find max 12-digit interaction segment sequence."""
+    inter_dir = safe(root, '.round-runtime/interaction')
+    if not inter_dir.is_dir():
+        return 0
+    best = 0
+    for child in inter_dir.iterdir():
+        name = child.name
+        if len(name) == 17 and name.endswith('.json') and name[:12].isdigit():
+            val = int(name[:12])
+            if val > best:
+                best = val
+    return best
+
+
+def clear_undo_state(root):
+    """Remove pending and committed undo snapshots when switching saves or starting a new game."""
+    root = project_root(root)
+    for rel in (UNDO_PENDING, UNDO_STACK):
+        p = safe(root, rel)
+        if p.exists():
+            try:
+                remove(p)
+            except OSError:
+                pass
+
+
+def stage_undo_snapshot(root, key_hash, *, player_input='', selection=None, operation=None, current_round=0):
+    """Capture an O(1) 8-file pre-turn snapshot into .round-runtime/undo-pending/<key_hash>/ before stamina deduction."""
+    root = project_root(root)
+    if not key_hash or not re.fullmatch(r'[A-Za-z0-9_-]{8,80}', str(key_hash)):
+        raise ValueError('撤回暂存标识无效')
+    pending_dir = safe(root, UNDO_PENDING + '/' + str(key_hash))
+    if pending_dir.exists():
+        shutil.rmtree(pending_dir, ignore_errors=True)
+    files_root = pending_dir / 'files'
+    files_root.mkdir(parents=True, exist_ok=True)
+    manifest = {}
+    try:
+        for rel in UNDO_SNAPSHOT_FILES:
+            src = safe(root, rel)
+            if not src.is_file():
+                continue
+            inv = inventory(root, rel)
+            copy_saved(src, files_root / rel)
+            manifest[rel] = inv
+        summary = current_save_summary(root)
+        meta = {
+            'version': 1,
+            'key_hash': str(key_hash),
+            'created_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            'last_segment_seq': _latest_interaction_seq(root),
+            'player_input': str(player_input or '')[:2000],
+            'selection': selection if isinstance(selection, dict) else None,
+            'operation': operation if isinstance(operation, dict) else None,
+            'round': int(current_round or summary.get('round') or 0),
+            'scene_title': str(summary.get('scene_title') or summary.get('location') or ''),
+            'location': str(summary.get('location') or ''),
+            'files_manifest': manifest,
+        }
+        write_json(pending_dir / 'undo_meta.json', meta)
+        return {k: v for k, v in meta.items() if k != 'files_manifest'}
+    except BaseException:
+        shutil.rmtree(pending_dir, ignore_errors=True)
+        raise
+
+
+def discard_undo_pending(root, key_hash):
+    root = project_root(root)
+    if not key_hash or not re.fullmatch(r'[A-Za-z0-9_-]{8,80}', str(key_hash)):
+        return
+    p = safe(root, UNDO_PENDING + '/' + str(key_hash))
+    if p.exists():
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _prune_undo_stack(root, keep=MAX_UNDO_STEPS):
+    stack_dir = safe(root, UNDO_STACK)
+    if not stack_dir.is_dir():
+        return
+    entries = sorted(
+        (d for d in stack_dir.iterdir() if d.is_dir() and not d.is_symlink() and (d / 'undo_meta.json').is_file()),
+        key=lambda p: p.name,
+    )
+    for old in entries[:-keep]:
+        shutil.rmtree(old, ignore_errors=True)
+    sync_dir(stack_dir)
+
+
+def promote_undo_snapshot(root, key_hash):
+    """Promote a staged pre-turn snapshot into .round-runtime/undo-stack/ right after commit (O(1) rename)."""
+    root = project_root(root)
+    if not key_hash or not re.fullmatch(r'[A-Za-z0-9_-]{8,80}', str(key_hash)):
+        return None
+    pending_dir = safe(root, UNDO_PENDING + '/' + str(key_hash))
+    meta_path = pending_dir / 'undo_meta.json'
+    if not pending_dir.is_dir() or not meta_path.is_file():
+        return None
+    stack_dir = safe(root, UNDO_STACK)
+    stack_dir.mkdir(parents=True, exist_ok=True)
+    undo_id = datetime.now().strftime('%Y%m%d_%H%M%S_') + f'{int(datetime.now().microsecond):06d}_' + uuid.uuid4().hex[:6]
+    dst = stack_dir / undo_id
+    meta = json.loads(meta_path.read_text(encoding='utf-8'))
+    meta['id'] = undo_id
+    write_json(meta_path, meta)
+    os.replace(pending_dir, dst)
+    sync_dir(stack_dir)
+    _prune_undo_stack(root, MAX_UNDO_STEPS)
+    return {k: v for k, v in meta.items() if k != 'files_manifest'}
+
+
+def list_undo_snapshots(root):
+    """List available undo steps (newest first), excluding files_manifest."""
+    root = project_root(root)
+    stack_dir = safe(root, UNDO_STACK)
+    if not stack_dir.is_dir():
+        return []
+    out = []
+    for child in sorted(stack_dir.iterdir(), key=lambda p: p.name, reverse=True):
+        if not child.is_dir() or child.is_symlink():
+            continue
+        mp = child / 'undo_meta.json'
+        if not mp.is_file():
+            continue
+        try:
+            meta = json.loads(mp.read_text(encoding='utf-8'))
+        except Exception:
+            continue
+        item = {k: v for k, v in meta.items() if k != 'files_manifest'}
+        item['id'] = item.get('id') or child.name
+        out.append(item)
+    return out
+
+
+def restore_latest_undo(root, *, request_id=None):
+    """Atomically roll back to the latest O(1) pre-turn undo snapshot under 2PC WAL and rotate save_epoch."""
+    root = project_root(root)
+    if safe(root, TX).exists():
+        raise RuntimeError('存在未完成清理，请先运行 --recover')
+    stack_dir = safe(root, UNDO_STACK)
+    if not stack_dir.is_dir():
+        raise ValueError('当前没有可撤回的上一幕')
+    candidates = sorted(
+        (d for d in stack_dir.iterdir() if d.is_dir() and not d.is_symlink() and (d / 'undo_meta.json').is_file()),
+        key=lambda p: p.name,
+        reverse=True,
+    )
+    if not candidates:
+        raise ValueError('当前没有可撤回的上一幕')
+    snap_dir = candidates[0]
+    meta = json.loads((snap_dir / 'undo_meta.json').read_text(encoding='utf-8'))
+    manifest = meta.get('files_manifest') or {}
+    files_root = snap_dir / 'files'
+    restore_sources = {}
+    for rel, expected_inv in manifest.items():
+        if rel not in UNDO_SNAPSHOT_FILES:
+            raise RuntimeError('撤回快照含非法路径：' + rel)
+        src = files_root / rel
+        if not src.is_file():
+            raise RuntimeError('撤回快照缺失文件：' + rel)
+        if expected_inv is not None and inventory(root, str(src.relative_to(root))) != expected_inv:
+            raise RuntimeError('撤回快照校验和失败：' + rel)
+        restore_sources[rel] = src
+    if save_store.SAVE_STATE_PATH not in restore_sources and save_store.RENDERED_MEMORY_PATH not in restore_sources:
+        raise RuntimeError('撤回快照缺少核心存档文件')
+    last_seg_seq = int(meta.get('last_segment_seq') or 0)
+
+    # 2PC WAL safeguard (identical durability guarantee to restore_save_slot)
+    entries = plan_reset(root)
+    existing_paths = {item['path'] for item in entries}
+    for rel in restore_sources:
+        if rel not in existing_paths:
+            entries.append({'path': rel, 'before': inventory(root, rel)})
+    ident = datetime.now().strftime('%Y%m%d_%H%M%S_') + uuid.uuid4().hex
+    backup = safe(root, BACKUPS + '/' + ident)
+    backup.mkdir(parents=True)
+    record = {
+        'version': 1,
+        'id': ident,
+        'phase': 'prepared',
+        'keep_backup': False,
+        'slim_slot_path': None,
+        'entries': entries,
+    }
+    try:
+        for index, item in enumerate(entries):
+            if item['before'] is not None:
+                saved_rel = BACKUPS + '/' + ident + '/slot-' + str(index)
+                copy_saved(safe(root, item['path']), safe(root, saved_rel))
+                if inventory(root, saved_rel) != item['before']:
+                    raise RuntimeError('撤回前事务快照不完整，已中止撤回')
+        for item in entries:
+            if inventory(root, item['path']) != item['before']:
+                raise RuntimeError('撤回前文件发生变化，已中止撤回')
+        write_json(backup / 'manifest.json', record)
+        write_json(safe(root, TX), record)
+    except BaseException:
+        if not safe(root, TX).exists():
+            shutil.rmtree(backup, ignore_errors=True)
+        raise
+
+    new_epoch = uuid.uuid4().hex
+    try:
+        # 1. Clear stale task blobs, reading caches, and journals while keeping historical interaction segments <= last_seg_seq
+        for item in entries:
+            rel = item['path']
+            if rel in restore_sources or rel in (EPOCH, '.round-runtime/interaction'):
+                continue
+            target = safe(root, rel)
+            if target.exists():
+                remove(target)
+
+        # 2. Trim only newly added interaction segment files with seq > last_seg_seq
+        inter_dir = safe(root, '.round-runtime/interaction')
+        if inter_dir.is_dir():
+            for child in list(inter_dir.iterdir()):
+                cname = child.name
+                if len(cname) == 17 and cname.endswith('.json') and cname[:12].isdigit():
+                    if int(cname[:12]) > last_seg_seq:
+                        remove(child)
+            if '.round-runtime/interaction/playback.json' not in restore_sources:
+                pb = inter_dir / 'playback.json'
+                if pb.exists():
+                    remove(pb)
+
+        # 3. Restore all 8 snapshot files atomically
+        for rel, src in restore_sources.items():
+            dst = safe(root, rel)
+            if dst.is_dir():
+                remove(dst)
+            atomic(dst, src.read_bytes())
+
+        # 4. Verify & re-sync P3 bundle views
+        st, ly, rc = save_store.load_bundle(root)
+        save_store.save_bundle(root, st, ly, rc)
+
+        write_json(safe(root, EPOCH), {'version': 1, 'epoch': new_epoch, 'request_id': request_id or f'undo-{snap_dir.name}'})
+        record['phase'] = 'committed'
+        write_json(safe(root, TX), record)
+    except BaseException:
+        try:
+            restore_record(root, read_record(root))
+        except Exception as exc:
+            raise RuntimeError('撤回中断，恢复副本已保留；停止服务后运行 --recover') from exc
+        raise
+    finish_record(root, record)
+    shutil.rmtree(snap_dir, ignore_errors=True)
+    pend_dir = safe(root, UNDO_PENDING)
+    if pend_dir.exists():
+        shutil.rmtree(pend_dir, ignore_errors=True)
+    remaining = list_undo_snapshots(root)
+    return {
+        'status': 'undone',
+        'undo_id': meta.get('id') or snap_dir.name,
+        'save_epoch': new_epoch,
+        'restored_input': str(meta.get('player_input') or ''),
+        'restored_selection': meta.get('selection'),
+        'undo_remaining': len(remaining),
         'summary': current_save_summary(root),
     }
 
@@ -650,7 +920,7 @@ def read_record(root):
             *TEMPLATES, LEGACY_RETIRED_ROSTER, LEGACY_MEMORY_LAYERS, 'data.json',
             '.round-runtime/state.json', '.round-runtime/journal.json', EPOCH,
             '.round-runtime/story/tasks.json', '.round-runtime/story/shop_inquiries.json',
-            'txt文件/.story-reading', '.round-runtime/interaction', '.scene-chat',
+            'txt文件/.story-reading', '.round-runtime/interaction', '.round-runtime/interaction/playback.json', '.scene-chat',
         )
         allowed = allowed or bool(re.fullmatch(r'\.round-runtime/story/' + _STORY_BLOB_RE.pattern, rel))
         allowed = allowed or bool(re.fullmatch(r'\.round-runtime/story/' + _STORY_TMP_RE.pattern, rel))
@@ -821,6 +1091,7 @@ def _reset_files(root, keep_backup=True, request_id=None, scenario_id=None, no_p
             raise RuntimeError('清理中断，恢复副本已保留；停止服务后运行 --recover') from exc
         raise
     retained = finish_record(root, record)
+    clear_undo_state(root)
     return {'status': 'reset', 'backup': retained, 'slot': slim_slot, 'entries': len(entries)}
 
 

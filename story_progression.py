@@ -4154,6 +4154,15 @@ def create(service,body,retry_key=None,resume_stage2=False):
              'resume_stage2':use_stage2_resume,'has_stage1_checkpoint':use_stage2_resume}
         job.pop('refund',None);job.pop('receipt',None);job.pop('generation_model',None);job.pop('review',None)
         service._blob(key,'.assembled.json').unlink(missing_ok=True)
+        if retry_key is None and cost['kind'] != 'item' and str((selected or {}).get('option_id') or '') != 'BEGIN':
+            if hasattr(service, '_stage_pending_undo'):
+                service._stage_pending_undo(
+                    key,
+                    player_input=action,
+                    selection=selected,
+                    operation=body.get('operation'),
+                    current_round=job['current_round'],
+                )
         reserve(service,tasks,job,files,cost)
     try:
         prepared={'base_revision':job['working_revision'],'current_round':job['current_round'],
@@ -4238,6 +4247,8 @@ def cancel(service,key):
         tasks=service._read();job=tasks['jobs'].get(key)
         if not job:raise rr.RoundError('任务不存在')
         ir.clear_stage1_checkpoint(service, key)
+        if hasattr(service, '_discard_pending_undo'):
+            service._discard_pending_undo(key)
         job['has_stage1_checkpoint'] = False
         job['resume_stage2'] = False
         job.pop('review', None)

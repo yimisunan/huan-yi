@@ -1,8 +1,8 @@
 # 06 · Operit 2 桥接插件架构
 
 > **非数据源声明**：本文件为开发者架构参考文档，严禁作为 AI 剧情运行时提示词或世界书注入。
-> **源码唯一入口**：[`scene_chat_dev/local.story.operit_bridge/`](../../scene_chat_dev/local.story.operit_bridge/)（版本 **2.3.3**，Operit API `2.0.0`，插件 ID `local.story.operit_bridge`，子包 `story_bridge`，**零外部插件依赖**）。
-> **成品与构建**：[`scene_chat_dev/build.py`](../../scene_chat_dev/build.py) → `scene_chat_dev/artifacts/故事桥接-continuous-2.3.3.toolpkg`（含零 `character_cards` 依赖与全量 JS 语法门禁，验包通过后自动清理旧版 `.toolpkg`）。
+> **源码唯一入口**：[`scene_chat_dev/local.story.operit_bridge/`](../../scene_chat_dev/local.story.operit_bridge/)（版本 **2.3.4**，Operit API `2.0.0`，插件 ID `local.story.operit_bridge`，子包 `story_bridge`，**零外部插件依赖**）。
+> **成品与构建**：[`scene_chat_dev/build.py`](../../scene_chat_dev/build.py) → `scene_chat_dev/artifacts/故事桥接-continuous-2.3.4.toolpkg`（含零 `character_cards` 依赖与全量 JS 语法门禁，验包通过后自动清理旧版 `.toolpkg`）。
 
 ---
 
@@ -81,11 +81,11 @@ Operit 2 通过 `ToolPkgLoader`（`loadToolPkgFromExternalFile`）加载 `.toolp
 
 | 文件 | 角色与运行时 | 核心职责 |
 |---|---|---|
-| [`manifest.json`](../../scene_chat_dev/local.story.operit_bridge/manifest.json) | 包声明 | `toolpkg_id: "local.story.operit_bridge"`、`version: "2.3.3"`、`api_version: "2.0.0"`、`installation_scope: "device"`、**`requires: []`（零外部依赖）**、声明子包 `story_bridge -> tools.js` |
-| [`main.js`](../../scene_chat_dev/local.story.operit_bridge/main.js) | Main Runtime（~2,960 行） | `PluginConfig` 持久化、IPC 通道 `story.bridge.control`、`waitLoop()` Long-Polling、`getBridgeToken()` 令牌缓存与 `monitor()` 6s/30s 空闲退避、工作区 UUID 自动匹配/创建绑定、`writeExtension/readExtension` + 5 原生钩子（含 `sanitizeOperitCorePrompt`）、`prefs_epoch` 重卷与 commit-only `session_meta`（透传 `zone1_flags.char_stage` / `unlocked_secrets`）、`buildTailHook()` 剥离未说出口 `｜潜台词` 与 180 字导演括号（含单阶段 `singleTailHook`）、`res.task.receipt.state_version` 精确 `actualSeq`、Python 同构流式解析清洗、`awaiting_review` 洁净标脏切窗、v2 双阶段/单阶段执行、Outbox 抗断网投递与 `/storybridge` 命令 |
-| [`tools.js`](../../scene_chat_dev/local.story.operit_bridge/tools.js) | Subpackage Tool Runtime（60 行） | 暴露 `start` / `stop` / `status` / `configure`（含 `sanitizeOperitBoilerplate`）给 Operit 工具层，经私有 IPC 转发至 Main Runtime |
+| [`manifest.json`](../../scene_chat_dev/local.story.operit_bridge/manifest.json) | 包声明 | `toolpkg_id: "local.story.operit_bridge"`、`version: "2.3.4"`、`api_version: "2.0.0"`、`installation_scope: "device"`、**`requires: []`（零外部依赖）**、声明子包 `story_bridge -> tools.js` |
+| [`main.js`](../../scene_chat_dev/local.story.operit_bridge/main.js) | Main Runtime（~3,080 行） | `PluginConfig` 持久化、IPC 通道 `story.bridge.control`、`waitLoop()` Long-Polling、`getBridgeToken()` 令牌缓存与 `monitor()` 6s/30s 空闲退避、工作区 UUID 自动匹配/创建绑定、`writeExtension/readExtension` + 5 原生钩子（含 `sanitizeOperitCorePrompt`）、`prefs_epoch` 重卷与 commit-only `session_meta`（透传 `zone1_flags.char_stage` / `unlocked_secrets`）、`buildTailHook()` 剥离未说出口 `｜潜台词` 与 180 字导演括号（含单阶段 `singleTailHook`）、`res.task.receipt.state_version` 精确 `actualSeq`、Python 同构流式解析清洗、`awaiting_review` 洁净标脏切窗、**`safeDeleteBridgeChat()` 切窗/撤回自动删旧窗与 `cleanupOldBridgeChats()` 一键安全清扫历史废弃桥接窗口**、v2 双阶段/单阶段执行、Outbox 抗断网投递与 `/storybridge` 命令（含 `cleanup` / `auto-delete`） |
+| [`tools.js`](../../scene_chat_dev/local.story.operit_bridge/tools.js) | Subpackage Tool Runtime（62 行） | 暴露 `start` / `stop` / `status` / `configure`（含 `sanitizeOperitBoilerplate`、`autoDeleteOldChats`、`cleanupOldChats`）给 Operit 工具层，经私有 IPC 转发至 Main Runtime |
 | [`ui/theater.ui.js`](../../scene_chat_dev/local.story.operit_bridge/ui/theater.ui.js) | Compose DSL WebView Runtime（~185 行） | 内嵌 `ComposeDslWebView` 全屏剧场入口（默认 `http://127.0.0.1:5000`），加载完成后零多余遮挡，断连重试时即时重载并异步刷新最新端口 |
-| [`ui/settings.ui.js`](../../scene_chat_dev/local.story.operit_bridge/ui/settings.ui.js) | Compose DSL UI Runtime（~600 行） | 原生 Material 3 设置界面：顶部含「打开内嵌剧场」快捷按钮，支持 `CHAT` 主模型槽一键改绑、副模型独立选槽/改绑/三档思考自适应、会话策略、防漂移切窗轮数（默认 `10` 及强/弱模型调优指引）、**「净化 Operit 宿主样板」开关**与工作区快捷选择 |
+| [`ui/settings.ui.js`](../../scene_chat_dev/local.story.operit_bridge/ui/settings.ui.js) | Compose DSL UI Runtime（~640 行） | 原生 Material 3 设置界面：顶部含「打开内嵌剧场」「新建干净会话」「清理历史旧窗」快捷按钮，支持 `CHAT` 主模型槽一键改绑、副模型独立选槽/改绑/三档思考自适应、会话策略、防漂移切窗轮数（默认 `10`）、**「切窗/撤回自动删除废弃旧窗」开关**、**「净化 Operit 宿主样板」开关**与工作区快捷选择 |
 | [`README.md`](../../scene_chat_dev/local.story.operit_bridge/README.md) | 插件说明 | 打包随附版本与协议摘要 |
 
 ```mermaid
@@ -94,10 +94,10 @@ flowchart LR
         THEATER["ui/theater.ui.js\n(ComposeDslWebView 剧场)"]
         UI["ui/settings.ui.js\n(Compose DSL 设置页)"]
         TOOLS["tools.js & /storybridge"]
-        MAIN["main.js v2.3.3 (Main Runtime)\nwaitLoop() + adaptive monitor() + executeSessionV2()"]
+        MAIN["main.js v2.3.4 (Main Runtime)\nwaitLoop() + adaptive monitor() + executeSessionV2()"]
         HOOKS["5 原生 Hooks\nSystemPrompt(+Sanitize) / ToolFilter / ToolIntercept / Finalize"]
         EXT["Chat Private Extension\n(writeExtension / readExtension)"]
-        CHAT["Tools.Chat (model:chat)\nsendMessageStreaming / call"]
+        CHAT["Tools.Chat (model:chat)\nsendMessageStreaming / call / deleteChat / listAll"]
         SETTINGS["Tools.SoftwareSettings &\nTools.Models"]
     end
 
@@ -108,7 +108,7 @@ flowchart LR
     TOOLS -->|"IPC"| MAIN
     MAIN <-->|"持久化前缀 & 白名单"| EXT
     HOOKS -.->|"按 chatId 水合"| EXT
-    MAIN <-->|"主(CHAT)/副(SUMMARY等)模型调用"| CHAT
+    MAIN <-->|"主(CHAT)/副(SUMMARY等)模型调用 & 旧窗清理"| CHAT
     MAIN <-->|"workspace bind / model function-*"| SETTINGS
     MAIN <-->|"HTTP + X-Story-Bridge(Cached)\n/worker/wait · /worker/control · /worker/*"| FLASK
 ```
@@ -119,7 +119,7 @@ flowchart LR
 
 ### 3.1 `PluginConfig` 持久化与内存缓存
 - 通过 `PluginConfig.use('story_bridge', defaults)` 落盘：
-  - 连接与模式：`enabled`, `endpoint` (`http://127.0.0.1:5000`), `workspacePath`, `dualStageEnabled` (默认 `true`), `liveSessionPolicy` (`'continuous'`), `maxTurnsPerSession` (默认 `10`, 范围 `2..30`), **`sanitizeOperitBoilerplate` (默认 `true`)**。
+  - 连接与模式：`enabled`, `endpoint` (`http://127.0.0.1:5000`), `workspacePath`, `dualStageEnabled` (默认 `true`), `liveSessionPolicy` (`'continuous'`), `maxTurnsPerSession` (默认 `10`, 范围 `2..30`), **`sanitizeOperitBoilerplate` (默认 `true`)**，**`autoDeleteOldChats` (默认 `true`)**，`lastCleanup`。
   - 主/副模型：主模型统一跟随 Operit `CHAT` 功能槽（支持双端直接改绑 `CHAT` 槽），副模型独立配置 `settlementFunctionType` (`'SUMMARY'`)、`settlementThinking` (`false`)、`settlementThinkingMode` (`'auto'`)。
   - 会话与容错：`liveSession`（含 `chatId`, `participantId: 'model:chat'`, `turnCount`, `lastCommittedSeq`, `interactionScope`, `prefsEpoch`, `dirty`, `zone0Sha`, `zone1Sha`, `zone1Flags`（含 `char_stage` 与 `unlocked_secrets`）, `injectedRefs`, `injectedGuides`, `injectedMemoryFps`, `stateHashes`, `syncedPrefixSig`, `generation`, `resetReason`, `serviceEpoch`, `lastRequestId`）、`sceneSession`、`inFlight`、`outbox`、`lastRejection`、`controlAck`/`controlError`。
 - **30 秒 TTL 缓存与令牌缓存**：`modelInfo` / `settlementModelInfo` / `modelCatalogCache` 改绑槽位时立即全量失效；`bridgeTokenCache`（`getBridgeToken()`）跨 `monitor()`/`waitLoop()`/`work()` 复用桥接密钥，仅在 `401/403`、端点变动或 `service_epoch` 重启时自动失效重取。
@@ -140,21 +140,22 @@ flowchart LR
    - **Stage 2（后台无状态结算与沉浸裁决门禁）**：由副模型槽（默认 `SUMMARY`，未绑定回退 `CHAT`）调用无状态 `Tools.Chat.call`（`auto` 智能自适应思考，失败重试自动提权思考；120s 超时）→ `normalizeSettlementJson()` → `POST /worker/<id>/result` 经 `RoundStore` 原子落盘；遇 `retryable_settlement: true` 推 `settling_retry` 并原地重试 Stage 2（不重跑前台）；若后端命中两级人设/暗线守卫并返回 `status: 'awaiting_review'`，桥接立即执行 `markLiveDirty('awaiting_review')` 且不推进会话计数与 `session_meta`（若玩家在剧场点击「回溯重演」，下一单直接在 100% 洁净新窗重跑，零泄密残影污染）；**仅当响应 `task.status === 'committed'` 时**才调用 `applyCommittedSessionMeta()` 将本轮 `session_meta`（含 `zone1_flags.char_stage` / `unlocked_secrets`）合并持久化。
 3. **分支 B · `single_prefix_v2`（单阶段精简备选）**：主模型单次输出 6 键裸 JSON（首错自动追加 1 次 `format_repair`），同样仅在 `deliver()` 确认 `committed` 后持久化 `session_meta`，命中 `awaiting_review` 时同步标脏不落盘。
 
-### 崩溃恢复、自动切窗与旧协议兼容
+### 崩溃恢复、自动切窗、废弃旧窗清理与旧协议兼容
 - **中断保护（`interruptedSession()`）**：Operit 进程被杀重启时自动终止残留会话、标记 `dirty = true` 并写入 `config.outbox` 退还体力，绝不偷跑重试。
-- **会话策略与自动切窗（`liveSession()`）**：支持 `continuous`（默认）、`service_restart`、`per_action`；首次连接、身份变更、**`prefs_epoch` 变更（仅 Zone 0 相关偏好）**、`dirty == true`（含 `awaiting_review` 标脏）、场景/阵容变化（`interactionScope`）、达 `maxTurns`（默认 `10`）、策略触发或检测到外部删窗时自动新建干净会话（`isFresh = true`）。
+- **会话策略、自动切窗与自动删旧窗（`liveSession()` / `safeDeleteBridgeChat()`）**：支持 `continuous`（默认）、`service_restart`、`per_action`；首次连接、身份变更（含撤回/回档旋转 `save_epoch`）、**`prefs_epoch` 变更（仅 Zone 0 相关偏好）**、`dirty == true`（含 `awaiting_review` 标脏）、场景/阵容变化（`interactionScope`）、达 `maxTurns`（默认 `10`）、策略触发或检测到外部删窗时自动新建干净会话（`isFresh = true`）；开启 `autoDeleteOldChats`（默认 `true`）后，切窗/重建完成时自动调用 `Tools.Chat.deleteChat` 安全删除被替换的旧桥接窗口，防止 Operit 侧边栏堆积。
+- **历史旧窗一键安全清扫（`cleanupOldBridgeChats()`）**：扫描 `Tools.Chat.listAll()`（回退 `listChats`），仅匹配桥接专属标题（`故事生成 · 项目工作区` / `场景交流 · 项目工作区`）或携带 `local.story.operit_bridge` 扩展标记的闲置窗口，严格跳过当前活跃会话、忙碌/锁定窗口及全部用户个人聊天。
 
 ---
 
 ## 5. 构建与发布流程（`scene_chat_dev/build.py`）
 
 ```bash
-# 1. 全套 9 组 Node 桥接回归测试（含自托管钩子、宿主样板净化、潜台词剥离/awaiting_review切窗、session_meta/退避与内嵌 WebView 剧场 UI 测试）
+# 1. 全套 10 组 Node 桥接回归测试（含自托管钩子、宿主样板净化、潜台词剥离/awaiting_review切窗、旧窗自动删除与批量清扫及内嵌 WebView 剧场 UI 测试）
 for f in scene_chat_dev/tests/bridge_*.js; do node "$f" || exit 1; done
 
 # 2. 打包为唯一 .toolpkg：自动校验零 character_cards 依赖、全量 JS 语法、ui/theater.ui.js 入包与 zip 完整性，并自动清理旧版 .toolpkg
 python3 scene_chat_dev/build.py
-# 输出: ARCHIVE_OK .../scene_chat_dev/artifacts/故事桥接-continuous-2.3.3.toolpkg
+# 输出: ARCHIVE_OK .../scene_chat_dev/artifacts/故事桥接-continuous-2.3.4.toolpkg
 ```
 
 > **版本升级规范**：每次改动桥接源码均须递增 `manifest.json` 的 `version`，同步更新 `main.js` 中的 `PLUGIN_VERSION`、`ui/settings.ui.js` 的兜底版本、`README.md` 与根目录 `.gitignore` 末尾的白名单豁免行（`!/scene_chat_dev/artifacts/故事桥接-continuous-<version>.toolpkg`），执行 `build.py`（自动清理旧包），再在 Operit 2 中同 ID 覆盖导入新包。后端 `story_service._bridge_view()` 会动态透出仓库 `manifest.json` 的 `expected_plugin_version`，前端检测到已连接插件落后于最新版时会自动提示导入路径。

@@ -376,6 +376,10 @@
             </span>
             <h2 id="decisionPrompt"></h2>
             <span id="decisionCue" class="decision-cue" hidden aria-hidden="true"></span>
+            <button id="undoTurnBtn" type="button" class="deck-peek-btn" hidden aria-label="撤回上一幕" title="撤回上一幕并切换干净窗口">
+              <svg viewBox="0 0 24 24" class="chip-svg" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>撤回</span>
+            </button>
             <button id="deckToggleBtn" type="button" class="deck-peek-btn" aria-label="收起抉择查看剧情">
               <span>看剧情</span>
               <svg viewBox="0 0 24 24" class="chip-svg" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -724,9 +728,19 @@
               <option value="30">每 30 轮自动开干净新会话</option>
             </select>
           </div>
-          <p id="storySessionHelp" class="muted">重试沿用当前会话；新会话携带正式记忆与已接受剧情，失败草稿不入档。</p>
+          <div class="picker-block">
+            <label for="storyAutoDeleteOldChats">切窗/撤回后废弃旧窗处理</label>
+            <select id="storyAutoDeleteOldChats">
+              <option value="on">自动删除被替换的废弃旧窗（推荐，防侧边栏堆积）</option>
+              <option value="off">保留全部历史窗口</option>
+            </select>
+          </div>
+          <p id="storySessionHelp" class="muted">重试沿用当前会话；换场、撤回或满轮时新会话携带正式记忆，废弃旧窗可自动清理，绝不动个人聊天。</p>
           <p id="storySessionStatus" class="muted" role="status"></p>
-          <div class="world-actions flush"><button id="storySessionReset" type="button" class="btn-outline">下次行动新建会话</button></div>
+          <div class="world-actions flush">
+            <button id="storySessionReset" type="button" class="btn-outline">下次行动新建会话</button>
+            <button id="storyCleanupOldChats" type="button" class="btn-outline">清理历史旧窗</button>
+          </div>
         </div>
       </details>
 
@@ -800,6 +814,34 @@
       </div>
       <div id="archiveLiveCard" class="archive-live-card" aria-live="polite"></div>
       <div id="archiveSlotList" class="archive-slot-list" aria-live="polite"></div>
+    </div>
+  </dialog>
+
+  <!-- Undo Last Turn Confirmation Dialog -->
+  <dialog id="undoConfirmDialog" class="sheet-dialog" aria-labelledby="undoConfirmHeading">
+    <div class="sheet-handle" aria-hidden="true"><span></span></div>
+    <div class="dialog-head">
+      <div class="dialog-title-group">
+        <span class="eyebrow">时光回溯 · 无污染撤回</span>
+        <h2 id="undoConfirmHeading">撤回上一幕？</h2>
+      </div>
+      <button type="button" class="close-btn" data-close aria-label="关闭">
+        <svg viewBox="0 0 24 24" class="hud-svg"><path d="M6 6 18 18M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body sheet-pad">
+      <p id="undoConfirmTarget" class="muted"></p>
+      <blockquote id="undoConfirmInputQuote" class="stage-curtain-quote" hidden></blockquote>
+      <ul class="muted" style="padding-left:1.2em;line-height:1.65;margin:10px 0 14px">
+        <li>存档、记忆、体力、积分、道具与演播进度将精确回到上一幕行动前；</li>
+        <li>Operit 2 下次行动会自动切换至干净新会话并清理废弃旧窗，避免异常剧情污染上下文；</li>
+        <li>原行动输入会自动放回输入框，方便微调后重新发送；已消耗的 API 费用无法退回。</li>
+      </ul>
+      <p id="undoConfirmError" class="status-warn" role="status"></p>
+      <div class="confirm-actions">
+        <button type="button" class="btn-outline" data-close>保留本幕</button>
+        <button id="confirmUndoTurnBtn" type="button" class="cta-gold">确认撤回上一幕</button>
+      </div>
     </div>
   </dialog>
 
