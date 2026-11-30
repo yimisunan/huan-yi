@@ -519,6 +519,82 @@ def _extract_json_object_text(raw_text):
     raise rr.RoundError('AI进货返回不是合法 JSON 对象')
 
 
+_PROSE_SHOP_SPLIT_RE = re.compile(
+    r'(?=[【\[]\s*(?:品级\s*)?T[1-4](?:[^】\]]{0,10})?[】\]])'
+)
+_PROSE_SHOP_ITEM_RE = re.compile(
+    r'^[【\[]\s*(?:品级\s*)?(T[1-4])(?:[^】\]]{0,10})?[】\]]\s*'
+    r'[「《『"\']?([^（(\[【：:\r\n｜|—\-]{2,32})[」》』"\']?\s*'
+    r'(?:[（(]([^）)\r\n]{0,100})[）)]\s*[：:—\-]?\s*|[：:—\-]\s*)(.+)$',
+    re.S,
+)
+_PROSE_SHOP_PRICE_RE = re.compile(r'(\d{1,3})\s*(?:积分|分)')
+_PROSE_SHOP_DEFAULT_PRICE = {'T1': 22, 'T2': 44, 'T3': 85, 'T4': 180}
+
+
+def extract_shop_adds_from_prose(messages):
+    """Deterministic fallback extractor for 【T1~T4】 custom shop items when Stage 2 omits/truncates scene_state.shop_adds."""
+    if not isinstance(messages, list) or not messages:
+        return []
+    found = []
+    seen = set()
+    ordered = [m for m in messages if isinstance(m, dict) and m.get('kind') in ('narration', 'action')] + [
+        m for m in messages if isinstance(m, dict) and m.get('kind') not in ('narration', 'action')
+    ]
+    for msg in ordered:
+        text = str(msg.get('text') or '').strip()
+        if not text or not re.search(r'[【\[]\s*(?:品级\s*)?T[1-4]', text):
+            continue
+        for seg in _PROSE_SHOP_SPLIT_RE.split(text):
+            chunk = seg.strip().rstrip('｜|').strip()
+            if not chunk:
+                continue
+            m = _PROSE_SHOP_ITEM_RE.match(chunk)
+            if not m:
+                continue
+            grade = m.group(1).upper()
+            name = _clean_single_line(m.group(2)).strip(' ：:，,。·—-')[:32]
+            meta = _clean_single_line(m.group(3) or '')
+            desc = _clean_single_line(m.group(4)).rstrip('｜|').strip()[:180]
+            if len(name) < 2 or len(desc) < 6:
+                continue
+            key = name.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            pm = _PROSE_SHOP_PRICE_RE.search(meta) or _PROSE_SHOP_PRICE_RE.search(desc)
+            price = int(pm.group(1)) if pm else _PROSE_SHOP_DEFAULT_PRICE.get(grade, 22)
+            combined = f'{name} {desc}'
+            is_deploy = bool(re.search(r'监控|针孔|窃听|偷拍|嗅探|监听|追踪器|无线投屏|扩香机|隐藏安装|贴近吸附', combined))
+            if is_deploy or re.search(r'防窥|窥视|指纹|显影|暗查|隐蔽|反光微镜|情报|密录|偷窥', combined):
+                category = 'covert'
+            elif re.search(r'丝绒|丝袜|黑丝|白丝|开档|绷带|护踝|净肤|湿巾|精油|香薰|香氛|眼罩|按摩|足弓|脚踝|酥麻|贴肉|蕾丝|睡裙|睡袍|情趣|挑逗|微醺', combined):
+                category = 'sensual'
+            else:
+                category = 'daily'
+            if is_deploy:
+                usage_mode = 'deployable_device'
+            elif re.search(r'湿巾|净肤巾|精油|按摩油|喷雾|贴片|香片|香囊|糖果|含片|花茶|安神茶|果茶|果酒|饮品|一次性|消耗品', name) or re.search(r'湿巾|净肤巾|精油|按摩油|喷雾|涂抹|擦拭后丢弃|一次性消耗', combined):
+                usage_mode = 'consumable_target'
+            elif re.search(r'礼盒|连裤|丝袜|黑丝|白丝|睡裙|披肩|首饰|项链|发簪|耳坠', name) or re.search(r'赠予|送出|礼盒装', combined):
+                usage_mode = 'gift'
+            else:
+                usage_mode = 'reusable_tool'
+            found.append({
+                'name': name,
+                'grade': grade,
+                'category': category,
+                'usage_mode': usage_mode,
+                'price': price,
+                'pack_qty': 2 if usage_mode == 'consumable_target' else 1,
+                'desc': desc,
+                'system_effect': '',
+            })
+            if len(found) >= 3:
+                return found
+    return found
+
+
 def apply_scene_shop_adds(st, root, shop_adds, *, query=''):
     """Validate and append in-story custom shop items (from scene_state.shop_adds) into st['shop']['dynamic_catalog']."""
     if not isinstance(shop_adds, list) or not shop_adds:
@@ -609,7 +685,7 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         if usage_mode != 'deployable_device' and eff.startswith('deploy_device:'):
             usage_mode = 'deployable_device'
             category = 'covert'
-        # Infer deterministic T1-T4 custom item grade (prevents Turn-1 OP item / low-price cheese)
+        # Infer deterministic T1-T4 custom item grade by actual effect strength (allow genuine T1 daily/light-sensual/physical-covert items!)
         try:
             raw_price = int(entry.get('price'))
         except (TypeError, ValueError):
@@ -630,9 +706,7 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         ):
             min_grade = 'T3'
         elif (
-            category in ('sensual', 'covert')
-            or eff.startswith('buff:')
-            or usage_mode == 'consumable_target'
+            bturns_now >= 2
             or SHOP_GRADE_T2_RE.search(combined_text)
             or raw_price >= 32
         ):
@@ -3966,15 +4040,30 @@ def apply_staged(store,engine,stage,body,files,parsed):
             st_final.setdefault('mechanics',{})['charm_scene_used']=True
     shop_added=[]
     shop_rejected=[]
-    if kind=='action' and isinstance(scene_state,dict) and scene_state.get('shop_adds'):
+    if kind=='action':
         shop_q=detect_shop_custom_request(str(body.get('input') or body.get('action') or ''))
         if shop_q:
-            sa_res=apply_scene_shop_adds(st_final,store.root,scene_state['shop_adds'],query=shop_q)
-            shop_added=[{
-                'id':it['id'],'name':it['name'],'price':it['price'],'category':it['category'],
-                'grade':it.get('grade','T1'),'grade_label':it.get('grade_label','T1 寻常'),
-            } for it in sa_res['added']]
-            shop_rejected=list(sa_res['rejected'])
+            raw_shop_adds=list(scene_state.get('shop_adds') or []) if isinstance(scene_state,dict) else []
+            prose_shop_adds=extract_shop_adds_from_prose(body.get('messages') or value.get('messages') or [])
+            if not raw_shop_adds:
+                raw_shop_adds=prose_shop_adds
+            elif prose_shop_adds and len(raw_shop_adds)<3:
+                existing_raw_names={str(x.get('name') or '').strip().casefold() for x in raw_shop_adds if isinstance(x,dict)}
+                for pit in prose_shop_adds:
+                    if str(pit.get('name') or '').strip().casefold() not in existing_raw_names:
+                        raw_shop_adds.append(pit)
+                        existing_raw_names.add(str(pit.get('name') or '').strip().casefold())
+                        if len(raw_shop_adds)>=3:
+                            break
+            if raw_shop_adds:
+                sa_res=apply_scene_shop_adds(st_final,store.root,raw_shop_adds,query=shop_q)
+                shop_added=[{
+                    'id':it['id'],'name':it['name'],'price':it['price'],'category':it['category'],
+                    'grade':it.get('grade','T1'),'grade_label':it.get('grade_label','T1 寻常'),
+                } for it in sa_res['added']]
+                shop_rejected=list(sa_res['rejected'])
+            else:
+                shop_rejected=['本轮未检测到可入库的【T1~T4】定制商品条目，可重试或明确想要的道具方向']
     before_values=panel_values(engine,before)
     if kind!='item':
         aff_deltas={

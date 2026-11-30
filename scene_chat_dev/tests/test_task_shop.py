@@ -1257,6 +1257,103 @@ class TaskAndShopTests(unittest.TestCase):
             if tier in ('medium', 'large'):
                 self.assertIn('魅力+1', m.group(1))
 
+    def test_shop_custom_t1_fidelity_and_prose_fallback_e2e(self):
+        """Genuine T1 covert/light-sensual custom items stay T1 unlocked, and missing Stage 2 shop_adds falls back to prose extraction."""
+        self._begin()
+        self._set_host_attr('积分', 120)
+        self._set_host_attr('商业嗅觉', 4)
+        self._set_host_attr('魅力', 72)
+
+        # Turn 1: Stage 2 submits T1 covert pen (28) + T2 card (48) + T3 sniffer (95) -> T1 pen MUST stay T1 & unlocked!
+        req1 = self._make_req('CUSTOM', text='（【商城定制】有没有能查看平板加密信息的道具）')
+        self.service.create(req1)
+        task1 = self.service.claim()['task']
+        resp1 = self._make_response(
+            task1, category='A', time='09:20',
+            text=(
+                '【T1】防窥镜面钢笔（参考积分：28分｜当前已解锁可购）：黑曜哑光金属笔身，笔帽顶端嵌有高折射隐蔽反光微镜，借角度差窥见斜后方平板屏面。｜'
+                '【T2】桌面温感指纹显影卡套（参考积分：48分｜需T2解锁）：内嵌静电影印微膜，轻按屏幕短暂显影近期指腹油脂轨迹。｜'
+                '【T3】便携式无线投屏嗅探器（参考积分：95分｜需T3解锁）：伪装成转接头，贴近吸附可静默镜像加密邮箱复核摘要。'
+            ),
+        )
+        payload1 = json.loads(resp1['text'])
+        payload1['resolution']['memory']['fact'] = '向系统商城发起第一次定制进货，展示三件不同阶位道具。'
+        payload1['resolution']['scene_state'] = {
+            'shop_adds': [
+                {
+                    'name': '防窥镜面钢笔', 'grade': 'T1', 'category': 'covert', 'usage_mode': 'reusable_tool',
+                    'price': 28, 'desc': '黑曜哑光金属笔身，笔帽顶端嵌有高折射隐蔽反光微镜，借角度差窥见斜后方平板屏面。', 'system_effect': '',
+                },
+                {
+                    'name': '桌面温感指纹显影卡套', 'grade': 'T2', 'category': 'covert', 'usage_mode': 'reusable_tool',
+                    'price': 48, 'desc': '内嵌静电影印微膜，轻按屏幕短暂显影近期指腹油脂轨迹。', 'system_effect': '',
+                },
+                {
+                    'name': '便携式无线投屏嗅探器', 'grade': 'T3', 'category': 'covert', 'usage_mode': 'deployable_device',
+                    'price': 95, 'desc': '伪装成转接头，贴近吸附可静默镜像加密邮箱复核摘要。', 'system_effect': 'deploy_device:camera',
+                },
+            ],
+        }
+        resp1['text'] = json.dumps(payload1, ensure_ascii=False)
+        c1 = self.service.result(task1['request_id'], resp1)
+        self.assertEqual(c1['task']['status'], 'committed', c1)
+        self._play_all()
+        added1 = (self.service.interaction_snapshot().get('settlement') or {}).get('shop_added') or []
+        self.assertEqual([(x['name'], x['grade'], x['price']) for x in added1], [
+            ('防窥镜面钢笔', 'T1', 28),
+            ('桌面温感指纹显影卡套', 'T2', 48),
+            ('便携式无线投屏嗅探器', 'T3', 95),
+        ])
+
+        # Turn 2: Player asks again; foreground lists 3 items (2 T1 sensual + 1 T2 gift), Stage 2 OMITS shop_adds completely!
+        # Prose fallback MUST extract all 3 items cleanly and keep both T1 sensual items unlocked!
+        req2 = self._make_req('CUSTOM', text='（【商城定制】再次询问有没有更好的，适合我现阶段可以使用的）')
+        self.service.create(req2)
+        task2 = self.service.claim()['task']
+        resp2 = self._make_response(
+            task2, category='A', time='09:25',
+            text=(
+                '【T1】黑绒弹力护踝绷带（参考积分：26分｜当前已解锁可购）：外层混织细腻黑丝绒，借固护脚踝防抽筋之名缠绕足弓，微紧包裹放大脚底酥麻。｜'
+                '【T1】冰感茶萃净肤巾（参考积分：18分｜当前已解锁可购）：表面如寻常湿巾，擦过皮肤留下微凉薄爽触感，冷热交替慢擦搅乱呼吸。｜'
+                '【T2】系带暗纹开档连裤黑丝（参考积分：46分｜需T2解锁）：极薄高弹哑光黑丝配脚踝细带，兼顾体面穿搭与暗处贴近便利。'
+            ),
+        )
+        payload2 = json.loads(resp2['text'])
+        payload2['resolution']['memory']['fact'] = '再次向系统商城定制现阶段可用道具，展示三件新品。'
+        resp2['text'] = json.dumps(payload2, ensure_ascii=False)
+        # Intentionally leave scene_state without shop_adds (exact SEG 14 failure mode)
+        c2 = self.service.result(task2['request_id'], resp2)
+        self.assertEqual(c2['task']['status'], 'committed', c2)
+        self._play_all()
+        sett2 = self.service.interaction_snapshot().get('settlement') or {}
+        added2 = sett2.get('shop_added') or []
+        self.assertEqual([(x['name'], x['grade'], x['price']) for x in added2], [
+            ('黑绒弹力护踝绷带', 'T1', 26),
+            ('冰感茶萃净肤巾', 'T1', 18),
+            ('系带暗纹开档连裤黑丝', 'T2', 46),
+        ])
+
+        app = Flask(__name__)
+        register_story_routes(app, self.root)
+        shop = app.test_client().get('/api/story/shop').get_json()
+        by_name = {x['name']: x for x in shop['items'] if x['source'] == 'ai_restock'}
+        self.assertTrue(by_name['防窥镜面钢笔']['unlocked'])
+        self.assertTrue(by_name['黑绒弹力护踝绷带']['unlocked'])
+        self.assertTrue(by_name['冰感茶萃净肤巾']['unlocked'])
+        self.assertFalse(by_name['系带暗纹开档连裤黑丝']['unlocked'])
+
+        # Turn 3: 【商城定制】 with neither Stage 2 shop_adds nor formatted prose items -> visible shop_rejected warning (never silent!)
+        req3 = self._make_req('CUSTOM', text='（【商城定制】再看看还有什么）')
+        self.service.create(req3)
+        task3 = self.service.claim()['task']
+        resp3 = self._make_response(task3, category='A', time='09:30', text='脑海掠过一丝微光，暂时没有浮现明确器物条目。')
+        c3 = self.service.result(task3['request_id'], resp3)
+        self.assertEqual(c3['task']['status'], 'committed', c3)
+        self._play_all()
+        sett3 = self.service.interaction_snapshot().get('settlement') or {}
+        self.assertEqual(sett3.get('shop_added'), [])
+        self.assertTrue(sett3.get('shop_rejected'), 'Expected visible warning instead of silent empty return')
+
 
 if __name__ == '__main__':
     unittest.main()
