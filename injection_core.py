@@ -799,14 +799,15 @@ def process_desire_stamina_system(
     host_vigor=100,
     edging_streak=0,
     coy_chars=None,
+    shame_events=None,
 ):
     """
     语义化规则包：生理体力与欲望高潮后台计算引擎
     接管欲望自然渗漏、复合感官刺激、招牌敏感带协同、欲拒还迎禁忌拉扯悸动、刺激上限(80)、临界突破(100，含体液锁定期与魅力协同)、
-    隐私潜行肾上腺素、同源高潮增速调制(含1.50x软顶/耐力见底阻尼/极限控场/内射惯性)、场景切换回落、被动Lv.3双倍消耗、
-    体力消耗、三阶体液锁定、自慰暗中纾解与自动高潮清算。
+    隐私潜行肾上腺素、同源高潮增速调制(含1.50x软顶/耐力见底阻尼/极限控场/内射惯性)与亲密高潮/体力确定性保底联动、
+    场景切换回落、被动Lv.3消耗放大、体力消耗、三阶体液锁定、自慰暗中纾解与自动高潮清算。
     """
-    if (not ds_events and not creampie_chars and not active_cast and not coy_chars) or not os.path.exists(memory_file):
+    if (not ds_events and not creampie_chars and not active_cast and not coy_chars and not shame_events) or not os.path.exists(memory_file):
         return {}
         
     with open(memory_file, "r", encoding="utf-8") as f:
@@ -818,6 +819,7 @@ def process_desire_stamina_system(
     charm_info = charm_tier_info(host_charm)
     bd_map = body_dev if isinstance(body_dev, dict) else {}
     acts_map = body_acts if isinstance(body_acts, dict) else {}
+    shame_map = shame_events if isinstance(shame_events, dict) else {}
     coy_set = set(coy_chars or ())
     iter_items = list((ds_events or {}).items())
     seen_chars = {c for c, _ in iter_items}
@@ -829,12 +831,25 @@ def process_desire_stamina_system(
         if c_coy not in seen_chars:
             iter_items.append((c_coy, []))
             seen_chars.add(c_coy)
+    for c_sh in shame_map.keys():
+        if c_sh in save_store.HEROINES and c_sh not in seen_chars:
+            iter_items.append((c_sh, []))
+            seen_chars.add(c_sh)
     passive_only_chars = set()
     for c_cast in (active_cast or ()):
         if c_cast in save_store.HEROINES and c_cast not in seen_chars:
             iter_items.append((c_cast, []))
             seen_chars.add(c_cast)
             passive_only_chars.add(c_cast)
+
+    t_sh01 = _event_tag('SHAME_01')
+    t_sh02 = _event_tag('SHAME_02')
+    t_sh03 = _event_tag('SHAME_03')
+    t_sh04 = _event_tag('SHAME_04')
+    t_sh06 = _event_tag('SHAME_06')
+    t_sh07 = _event_tag('SHAME_07')
+    t_sh12 = _event_tag('SHAME_12')
+    active_c_shame_set = {t_sh01, t_sh02, t_sh03, t_sh04, t_sh06, t_sh07}
     
     for char_name, tags in iter_items:
         if not isinstance(tags, list):
@@ -862,13 +877,15 @@ def process_desire_stamina_system(
         cur_passive = int(match_pas.group(1)) if match_pas else 0
         drain_mult = 2 if cur_passive >= 3 else 1
         char_acts = list(acts_map.get(char_name) or ())
+        char_shame_tags = set(shame_map.get(char_name) or ())
+        has_active_c_shame = bool(char_shame_tags & active_c_shame_set)
         sig_zone = save_store.HEROINE_SIGNATURE_ZONES.get(char_name)
         sig_hit = bool(sig_zone and sig_zone in char_acts)
         is_coy = char_name in coy_set
         
         seepage_gain = 3 if (cur_shame < 40 and cur_aff > 75) else (2 if (cur_shame < 55 and cur_aff > 70) else 0)
         seepage_eligible = seepage_gain > 0
-        if char_name in passive_only_chars and not seepage_eligible and not sig_hit and not is_coy:
+        if char_name in passive_only_chars and not seepage_eligible and not char_acts and not is_coy and not has_active_c_shame:
             continue
 
         new_des = cur_des
@@ -889,32 +906,36 @@ def process_desire_stamina_system(
         has_sleep_reset = False
         has_self_relief = False
         has_active_arousal = False
+        has_explicit_stamina = False
+        has_phys_stim = False
         
         for tag in tags:
             # 欲望
             if tag == _event_tag('DS_01'): sensory_visual = _event_param('DS_01', 'sensory_visual_01'); has_active_arousal = True
             elif tag == _event_tag('DS_02'): sensory_smell = _event_param('DS_02', 'sensory_smell_01'); has_active_arousal = True
             elif tag == _event_tag('DS_03'): sensory_audio = _event_param('DS_03', 'sensory_audio_01'); has_active_arousal = True
-            elif tag == _event_tag('DS_04'): new_des += _event_param('DS_04', 'new_des_01'); has_active_arousal = True
+            elif tag == _event_tag('DS_04'): new_des += _event_param('DS_04', 'new_des_01'); has_active_arousal = True; has_phys_stim = True
             elif tag == _event_tag('DS_05'):
                 new_des -= _event_param('DS_05', 'new_des_01')
                 has_scene_decay = True
             # 体力
-            elif tag == _event_tag('DS_08'): new_sta -= _event_param('DS_08', 'new_sta_01') * drain_mult
-            elif tag == _event_tag('DS_09'): new_sta -= _event_param('DS_09', 'new_sta_01') * drain_mult
+            elif tag == _event_tag('DS_08'): new_sta -= _event_param('DS_08', 'new_sta_01') * drain_mult; has_explicit_stamina = True
+            elif tag == _event_tag('DS_09'): new_sta -= _event_param('DS_09', 'new_sta_01') * drain_mult; has_explicit_stamina = True
             elif tag == _event_tag('DS_10'):
                 resist_base = _event_param('DS_10', 'new_sta_01')
                 new_sta -= int(round(resist_base * 1.5)) if cur_passive >= 3 else resist_base
-            elif tag == _event_tag('DS_11'): new_sta -= _event_param('DS_11', 'new_sta_01')
-            elif tag == _event_tag('DS_12'): new_sta += _event_param('DS_12', 'new_sta_01')
+                has_explicit_stamina = True
+            elif tag == _event_tag('DS_11'): new_sta -= _event_param('DS_11', 'new_sta_01'); has_explicit_stamina = True
+            elif tag == _event_tag('DS_12'): new_sta += _event_param('DS_12', 'new_sta_01'); has_explicit_stamina = True
             elif tag == _event_tag('DS_13'):
                 new_sta += _event_param('DS_13', 'new_sta_01')
                 has_sleep_reset = True
+                has_explicit_stamina = True
             # 高潮与自慰暗中纾解
             elif tag == _event_tag('DS_14'): raw_org_add += _event_param('DS_14', 'new_org_01'); has_active_arousal = True
             elif tag == _event_tag('DS_15'): raw_org_add += _event_param('DS_15', 'new_org_01'); has_active_arousal = True
             elif tag == _event_tag('DS_16'): raw_org_add += _event_param('DS_16', 'new_org_01'); has_active_arousal = True
-            elif tag == _event_tag('DS_18'): has_self_relief = True
+            elif tag == _event_tag('DS_18'): has_self_relief = True; has_explicit_stamina = True
             
         # 3. 多通道复合感官刺激（主通道全额 + 次通道 50% 协同，单回合上限 +5；羞耻 > 80 时视觉保留 +2 底线，欲拒还迎或官能 Buff 全额放行）
         char_buffs = parsed_buffs.get(char_name) or []
@@ -966,6 +987,34 @@ def process_desire_stamina_system(
             new_des = max(semen_floor, new_des)
             print(f" [欲望引擎] 🔒 {char_name} 处于/触发【体液锁定({lock_turns}回合)】，欲望被强制钳制在不低于 {semen_floor}。")
 
+        # 5.2 亲密互动高潮确定性保底：副模型漏打 DS_14/15/16 时，按实际越界烈度/物理/部位刺激与当前欲望自动补底（不与显式标签叠加）
+        is_heavy_c = bool((t_sh04 in char_shame_tags) or (t_sh06 in char_shame_tags) or (t_sh07 in char_shame_tags) or (creampie_chars and char_name in creampie_chars))
+        is_deep_c = (t_sh03 in char_shame_tags)
+        is_mid_c = (t_sh02 in char_shame_tags)
+        is_light_or_touch = bool((t_sh01 in char_shame_tags) or has_phys_stim or char_acts)
+        org_fallback_src = ''
+        if (
+            raw_org_add == 0
+            and not has_scene_decay
+            and not has_sleep_reset
+            and not has_self_relief
+            and _event_tag('DS_17') not in tags
+            and t_sh12 not in char_shame_tags
+        ):
+            eff_des_fb = min(100, max(0, new_des))
+            if is_heavy_c:
+                raw_org_add = 25
+                org_fallback_src = '重度/内射亲密保底'
+            elif is_deep_c:
+                raw_org_add = 18
+                org_fallback_src = '深度敏感刺激保底'
+            elif is_mid_c and (eff_des_fb >= 35 or has_phys_stim or bool(char_acts)):
+                raw_org_add = 15 if sig_hit else 12
+                org_fallback_src = '中度亲密/招牌刺激保底' if sig_hit else '中度亲密刺激保底'
+            elif is_light_or_touch and eff_des_fb >= 40:
+                raw_org_add = 10 if sig_hit else 8
+                org_fallback_src = '情动招牌敏感带保底' if sig_hit else '情动肢体抚弄保底'
+
         # 5.5 共享同源高潮增速调制（含 1.50x 软顶、耐力<15 阻尼、连控>=3 加成与累计内射惯性）
         if raw_org_add > 0:
             eff_des = min(100, max(0, new_des))
@@ -984,8 +1033,9 @@ def process_desire_stamina_system(
             )
             mod_org_add = int(round(raw_org_add * org_mult))
             new_org += mod_org_add
+            fb_note = f"[{org_fallback_src}] " if org_fallback_src else ""
             print(
-                f" [生理引擎] {char_name} 高潮累积耦合调制：原始+{raw_org_add} × {org_mult:.2f} "
+                f" [生理引擎] {char_name} {fb_note}高潮累积耦合调制：原始+{raw_org_add} × {org_mult:.2f} "
                 f"(欲望{eff_des}/堕落{cur_dep}/魅力+{org_det['charm_bonus']:.2f}/开发+{org_det['dev_bonus']:.2f}"
                 f"/控场+{org_det['edge_bonus']:.2f}/耐力{org_det['vigor_penalty']:+.2f}/内射+{org_det['creampie_bonus']:.2f}) -> +{mod_org_add}"
             )
@@ -997,7 +1047,9 @@ def process_desire_stamina_system(
             print(f" [生理引擎] {char_name} 安稳睡眠恢复，残余高潮值清零。")
             
         # 6. 高潮核爆清算 或 自慰暗中纾解（体液锁定生效期间欲望受当前分阶底线钳制）
+        triggered_climax = False
         if _event_tag('DS_17') in tags or new_org >= _event_param('DS_17', 'new_org_01'):
+            triggered_climax = True
             if isinstance(climax_out, set):
                 climax_out.add(char_name)
             new_org = _event_param('DS_17', 'new_org_02')
@@ -1013,6 +1065,21 @@ def process_desire_stamina_system(
             if semen_locked:
                 new_des = max(semen_floor, new_des)
             print(f" [生理引擎] 🌙 {char_name} 触发【自慰_暗中纾解】，高潮释放归零，欲望回落 {new_des}，体力扣除 8 -> {new_sta}。")
+
+        # 6.5 亲密/越界体力自然消耗保底（仅当本轮未触发显式体力标签/高潮清算/自慰时按刺激烈度自然扣除，防女主连战多轮体力纹丝不动）
+        if not has_explicit_stamina and not triggered_climax and not has_self_relief:
+            intimate_sta_cost = 0
+            if is_heavy_c:
+                intimate_sta_cost = 6
+            elif is_deep_c:
+                intimate_sta_cost = 4
+            elif is_mid_c:
+                intimate_sta_cost = 3
+            elif is_light_or_touch:
+                intimate_sta_cost = 2
+            if intimate_sta_cost > 0:
+                new_sta -= intimate_sta_cost
+                print(f" [生理引擎] 💦 {char_name} 亲密/肢体互动自然消耗体力 -{intimate_sta_cost} -> {max(0, new_sta)}。")
             
         # 7. 极限夹紧
         new_des = min(100, max(0, new_des))
@@ -4158,8 +4225,10 @@ def _execute_injection_internal(current_round, story_nodes, memory_deltas, panel
             panel_changes.setdefault(char, {})["好感"] = new_val
         _sync_pipeline_mem()
 
-    if ds_events:
-        computed_ds = process_desire_stamina_system(ds_events, MEMORY_FILE, creampie_chars=_creampie_chars)
+    if ds_events or shame_events:
+        computed_ds = process_desire_stamina_system(
+            ds_events, MEMORY_FILE, creampie_chars=_creampie_chars, shame_events=shame_events,
+        )
         for char, stats in computed_ds.items():
             panel_changes.setdefault(char, {})["欲望"] = stats["欲望"]
             panel_changes[char]["体力"] = stats["体力"]
@@ -4384,13 +4453,13 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
                     _flush_sim()
                     print(f" 💗 [好感引擎] {who_warm} 触发【温暖日常补底】（{action_category}档无越界+日常信任/共振）：好感 {cur_aff_w} -> {next_aff_w}")
     auto_climax = set()
-    if norm_events['ds_events'] or creampie_chars or heroine_cast or coy_chars:
+    if norm_events['ds_events'] or creampie_chars or heroine_cast or coy_chars or shame:
         for who, values in process_desire_stamina_system(
             norm_events['ds_events'], MEMORY_FILE, creampie_chars=creampie_chars,
             active_cast=heroine_cast, host_charm=host_charm, privacy=eff_privacy,
             climax_out=auto_climax, body_dev=body_dev_now, body_acts=body_acts,
             host_desire=host_desire_now, host_vigor=host_vigor_now, edging_streak=edging_streak_now,
-            coy_chars=coy_chars,
+            coy_chars=coy_chars, shame_events=shame,
         ).items():
             panels.setdefault(who, {}).update({k: values[k] for k in ('欲望', '体力', '高潮')})
         climax_tag = _event_tag('DS_17')

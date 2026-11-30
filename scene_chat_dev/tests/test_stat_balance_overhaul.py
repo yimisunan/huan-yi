@@ -208,6 +208,68 @@ class StatBalanceOverhaulTests(unittest.TestCase):
         self.assertIn('心理破冰_暧昧试探', s2)
         self.assertLess(len(s2), 12000, f'Stage 2 over budget: {len(s2)}')
 
+    def test_06_intimate_heroine_stamina_and_orgasm_fallback(self):
+        # 1) Daily / verbal teasing (SHAME_19 + DS_01 visual only): zero stamina drain, zero orgasm leak
+        self._init_save(heroine_patch={'沈知韫': {'好感': 85, '羞耻': 90, '欲望': 30, '堕落': 0, '体力': 100, '高潮': 0}})
+        res_daily = ic.process_desire_stamina_system(
+            {'沈知韫': [ic._event_tag('DS_01')]}, ic.MEMORY_FILE,
+            active_cast=['沈知韫'], shame_events={'沈知韫': [ic._event_tag('SHAME_19')]},
+        )
+        self.assertEqual(res_daily['沈知韫']['体力'], 100)
+        self.assertEqual(res_daily['沈知韫']['高潮'], 0)
+
+        # 2) Moderate intimate play (SHAME_02 + signature body_acts, Stage 2 omitted DS_14 & DS_08):
+        #    stamina naturally drops -3 (100 -> 97) and orgasm builds up > 0
+        self._init_save(heroine_patch={'沈知韫': {'好感': 88, '羞耻': 83, '欲望': 50, '堕落': 0, '体力': 100, '高潮': 0}})
+        res_mid = ic.process_desire_stamina_system(
+            {}, ic.MEMORY_FILE,
+            active_cast=['沈知韫'], privacy='under_cover',
+            body_acts={'沈知韫': ['foot']}, coy_chars=['沈知韫'],
+            shame_events={'沈知韫': [ic._event_tag('SHAME_02')]},
+        )
+        self.assertEqual(res_mid['沈知韫']['体力'], 97)
+        self.assertGreater(res_mid['沈知韫']['高潮'], 0)
+
+        # 3) Deep / Heavy intimate play (SHAME_03 / SHAME_04) with empty ds_events
+        self._init_save(heroine_patch={'沈知韫': {'好感': 88, '羞耻': 60, '欲望': 70, '堕落': 10, '体力': 90, '高潮': 10}})
+        res_deep = ic.process_desire_stamina_system(
+            {}, ic.MEMORY_FILE, active_cast=['沈知韫'],
+            shame_events={'沈知韫': [ic._event_tag('SHAME_03')]},
+        )
+        self.assertEqual(res_deep['沈知韫']['体力'], 86)  # 90 - 4
+        self.assertGreater(res_deep['沈知韫']['高潮'], 20)
+
+        res_heavy = ic.process_desire_stamina_system(
+            {}, ic.MEMORY_FILE, active_cast=['沈知韫'],
+            shame_events={'沈知韫': [ic._event_tag('SHAME_04')]},
+        )
+        self.assertEqual(res_heavy['沈知韫']['体力'], 84)  # 90 - 6
+        self.assertGreater(res_heavy['沈知韫']['高潮'], res_deep['沈知韫']['高潮'])
+
+        # 4) Explicit DS_14 + DS_08 present: NO double orgasm addition and NO double stamina deduction
+        self._init_save(heroine_patch={'沈知韫': {'好感': 88, '羞耻': 80, '欲望': 50, '堕落': 0, '体力': 100, '高潮': 0}})
+        res_exp_no_shame = ic.process_desire_stamina_system(
+            {'沈知韫': [ic._event_tag('DS_14'), ic._event_tag('DS_08')]}, ic.MEMORY_FILE,
+            active_cast=['沈知韫'],
+        )
+        res_exp_with_shame = ic.process_desire_stamina_system(
+            {'沈知韫': [ic._event_tag('DS_14'), ic._event_tag('DS_08')]}, ic.MEMORY_FILE,
+            active_cast=['沈知韫'], shame_events={'沈知韫': [ic._event_tag('SHAME_02')]},
+        )
+        self.assertEqual(res_exp_with_shame['沈知韫']['体力'], res_exp_no_shame['沈知韫']['体力'])  # 98, not 95
+        self.assertEqual(res_exp_with_shame['沈知韫']['高潮'], res_exp_no_shame['沈知韫']['高潮'])
+
+        # 5) Auto climax clearance: ONLY -15 climax stamina drain, NO extra intimate drain stacked
+        self._init_save(heroine_patch={'沈知韫': {'好感': 90, '羞耻': 40, '欲望': 90, '堕落': 40, '体力': 80, '高潮': 85}})
+        climax_hit = set()
+        res_clx = ic.process_desire_stamina_system(
+            {}, ic.MEMORY_FILE, active_cast=['沈知韫'],
+            climax_out=climax_hit, shame_events={'沈知韫': [ic._event_tag('SHAME_04')]},
+        )
+        self.assertIn('沈知韫', climax_hit)
+        self.assertEqual(res_clx['沈知韫']['高潮'], 0)
+        self.assertEqual(res_clx['沈知韫']['体力'], 65)  # 80 - 15 ONLY
+
 
 if __name__ == '__main__':
     unittest.main()
