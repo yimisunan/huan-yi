@@ -1548,7 +1548,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='faithful'
                 '进行中任务严禁驱动剧情；仅当delta携带milestone_echo时允许1句低侵入氛围轻顿且禁提系统词。'
                 '若cost_preview.kind=="action"且tasks.current为空或status=="已完成"，结合task_whitelist_current按task_schema六键续接新任务（value严格大于当前值）；进行中或SYSTEM时resolution.task写""。'
                 '仅当玩家在正文中明确亮牌动用 delta.held_intel 中某条情报时才填 resolution.intel_used；action回合可选填 resolution.director_echo 维护未完线头、暗钟与角色心绪印象(mind_updates)，严禁编造。'
-                '可选填 resolution.scene_state（无变化省略或写""）：{"intimate_active":true/false,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["当前房内实际在场女主"],"attire_updates":{},"trace_adds":{},"inter_heroine_deltas":{},"body_acts":{},"host_release":true,"keepsake_adds":[],"keepsake_updates":[],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}（所有子键可选；shop_adds 仅当 delta.shop_custom_directive 生效时按正文新推道具填写；unlock_secrets 仅当徐念薇在场且正文确已揭开蒙布旧画或点破画展赞助受阻时填写）。'
+                '可选填 resolution.scene_state（无变化省略或写""）：{"intimate_active":true/false,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["当前房内实际在场女主"],"attire_updates":{},"trace_adds":{},"inter_heroine_deltas":{},"body_acts":{},"host_release":true,"keepsake_adds":[],"keepsake_updates":[],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}（所有子键可选；shop_adds 仅当 delta.shop_custom_directive 生效时按定制诉求填写；unlock_secrets 仅当徐念薇在场且正文确已揭开蒙布旧画或点破画展赞助受阻时填写）。'
             )
 
         parts = [protocol, codex, global_kb]
@@ -2417,11 +2417,9 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             'rule': (
                 f'玩家本轮以【商城定制】显式向深渊天平系统商城请求定制进货（当前已解锁最高阶：{cur_grade}）。'
                 '此过程仅在徐志北脑海私密闪现，在场NPC绝对听不见、看不见且绝不察觉，现实动作与对话照常流畅衔接。'
-                '请穿插1～2句简短[N]私密内心系统提示，紧密贴合当前局面、人物与玩家诉求（策略/社交/官能/私密穿搭/隐秘装备题材均自由不设限），'
-                '推出1～3件不与existing_names重名的新道具，每件固定按「【T1~T4】道具名（参考积分：XX分｜当前已解锁可购 或 需T2/T3/T4解锁）：用途说明」格式展示：'
-                'T1寻常小物(10~30分,开局即用,支持日常/轻感官/纯物理小工具,限无或1回合轻效且非监控装置)、T2进阶利器(32~60分,精油/香薰/丝袜蕾丝/眼罩/2回合中效/公关厚礼)、T3稀缺重器(65~120分,可部署监控/窃听/深控/核心筹码)、T4深渊禁品(150~260分,高危强催化/终阶筹码)；'
-                '【道具不是修改器铁律】严禁设计直接增减属性的道具（如直接加好感/减羞耻/加堕落/加魅力/加商业嗅觉/加积分/回体力精力/清警惕），文案与名称亦严禁含“药水/丹药/修改器/直接降羞耻/直接加好感”等禁词（否则会被后台拒收），仅可设计间接/辅助效果（营造氛围、感官放大、话题破冰、降低防备与越界缓和、隐秘情报或监控筹码）来帮助玩家靠互动赢得推进；'
-                f'必须优先包含至少1～2件属于{cur_grade}（或以下）当前立即可买可用的实用款（若玩家明示只要现阶段可用则主力出{cur_grade}款，切勿把带监控/精油/丝袜/蕾丝的高阶物强标T1）；超阶道具照常标T2/T3/T4上架待解锁；仅作上架展示，本幕不得直接凭空塞进主角手里。'
+                '请仅穿插1句简短[N]脑海私密系统涟漪（例如「脑海深处静静掠过一道只有你能察觉的深渊天平系统涟漪：已捕捉到你的定制诉求，适配筹码已同步核定并更新至系统商城货架，稍后可直接前往查看。」），'
+                '【严禁正文列清单】严禁在剧情正文中逐条罗列任何【T1~T4】道具名、参考积分、解锁状态或详细商品说明（具体上架商品、品级、积分定价与解锁条件统一由后台权威核定后在下方结算回执与系统商城同步展示，避免聊天正文与实际货架不同步）；'
+                '本幕仅作系统更新提示，不得凭空把尚未兑换的新道具直接塞进主角手里。'
             ),
         }
 
@@ -2831,7 +2829,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '13. 段末抉择兜底：foreground_decision_missing为false时省略fallback_decision；true时补{"prompt":"<=300字","options":[{"id":"A","text":"<=500字"},{"id":"B","text":"<=500字"},{"id":"C","text":"<=500字"}]}。\n'
             '14. resolution.scene_state（可选，无变化省略/""）：仅隐私/子区/衣着/痕迹/女主暗流/部位开发/释放/贴身衣物/【商城定制】/画室旧画揭破或进出亲密态时填：'
             '{"intimate_active":bool,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["房内同席"],"attire_updates":{"女主":{"outfit":"名或default","state":"neat|disheveled|half_undressed|wet|torn"}},"trace_adds":{"女主":[{"kind":"吻痕|指印|潮红|发丝凌乱","desc":"<=60字","turns":4,"visible":true}]},"inter_heroine_deltas":{"A->B":1或-1},"body_acts":{"女主":["oral|hand|chest|foot|core"]},"host_release":true,"keepsake_adds":[{"owner":"女主","name":"名","kind":"panties|stockings|bra|nightwear|accessory","method":"stolen|taken_intimate|gifted","condition":"fresh_warm|stained_damp|faded","desc":"<=60字"}],"keepsake_updates":[{"id":"KS-号","owner_aware":true,"condition":"stained_damp"}],"shop_adds":[{"name":"名","grade":"T1-T4","category":"sensual|covert|daily","usage_mode":"gift|consumable_target|reusable_tool|deployable_device","price":10-260,"pack_qty":1-3,"desc":"说明","system_effect":""或"buff:名:1-3:效"或"deploy_device:camera|audio|aroma","max_per_save":1-3}],"unlock_secrets":["SECRET-XNW-PAINTING"]}'
-            '（子键均可选；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true按正文摘录且避开shop_existing_names；徐念薇在场且正文揭破旧画/画展时务必填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n\n'
+            '（子键均可选；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true按诉求生成且避开shop_existing_names；徐念薇在场且正文揭破旧画/画展时务必填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n\n'
             '【合法事件标签白名单】\n'
             + json.dumps(catalog, ensure_ascii=False, separators=(',', ':'))
             + '\n\n【事件触发判定精简规则】\n'
@@ -2992,18 +2990,32 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     if shop_custom_query:
         shop_cat_s2 = sp.load_shop_catalog(root, optional=True)
         existing_s2_names = [it['name'] for it in shop_cat_s2.get('items', [])]
+        cur_grade_s2 = 'T1'
         try:
             st_s2, _, _ = save_store.load_bundle(root)
             existing_s2_names.extend(
                 it.get('name', '') for it in ((st_s2.get('shop') or {}).get('dynamic_catalog') or [])
                 if isinstance(it, dict) and it.get('name')
             )
+            panels_s2 = st_s2.get('panels') or {}
+            host_s2 = panels_s2.get('系统宿主') or {}
+            biz_s2 = int(host_s2.get('商业嗅觉', 0) or 0)
+            charm_s2 = int(host_s2.get('魅力', 70) or 70)
+            dep_s2 = max((int((panels_s2.get(h) or {}).get('堕落', 0) or 0) for h in save_store.HEROINES), default=0)
+            cur_grade_s2 = sp.host_unlocked_shop_grade(biz_s2, dep_s2, charm_s2)
         except Exception:
             pass
         user_context['shop_custom_requested'] = True
         user_context['shop_custom_query'] = shop_custom_query
+        user_context['shop_unlocked_grade'] = cur_grade_s2
         user_context['shop_existing_names'] = existing_s2_names[-30:]
-        user_context['shop_custom_rule'] = '本轮已触发【商城定制】，必须逐件摘录 foreground_messages 中新展示的全部【T1~T4】定制商品填入 resolution.scene_state.shop_adds（严禁留空，grade与price严格照抄正文）；道具非修改器：严禁直接增减属性/数值，仅限间接辅助；避开 shop_existing_names 重名项。'
+        user_context['shop_custom_rule'] = (
+            f'本轮已触发【商城定制】（诉求见 shop_custom_query，当前已解锁最高阶：{cur_grade_s2}）。'
+            '前台正文仅作简短系统涟漪不列商品清单，必须由你结合本轮剧情与玩家诉求直接构思 1～3 件不与 shop_existing_names 重名的新道具填入 resolution.scene_state.shop_adds（严禁留空；若前台正文已提及具体道具则优先沿用）；'
+            f'必须优先包含至少 1～2 件属于 {cur_grade_s2}（或以下）的立即可用款（T1=10~30分无门槛、T2=32~60分、T3=65~120分、T4=150~260分；若玩家只要现阶段可用则主力出 {cur_grade_s2} 款）；'
+            '纯物理小工具（如反光镜面钢笔、复写活页本、护踝绷带、净肤巾等非电子布设物）须设 grade:"T1"、usage_mode:"reusable_tool"或"consumable_target"、system_effect:""，严禁误标 deployable_device 或 deploy_device:*；'
+            '道具非修改器：严禁直接增减属性/数值，仅限间接辅助。'
+        )
     return {
         'system_prompt': system_prompt,
         'system_sha256': _digest_text(system_prompt),

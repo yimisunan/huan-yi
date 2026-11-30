@@ -1258,20 +1258,20 @@ class TaskAndShopTests(unittest.TestCase):
                 self.assertIn('魅力+1', m.group(1))
 
     def test_shop_custom_t1_fidelity_and_prose_fallback_e2e(self):
-        """Genuine T1 covert/light-sensual custom items stay T1 unlocked, and missing Stage 2 shop_adds falls back to prose extraction."""
+        """Genuine T1 tools survive Stage 2 deployable_device hallucination + negation text, prose spec lines are scrubbed on commit, and dual-stage empty shop_adds triggers repair."""
         self._begin()
         self._set_host_attr('积分', 120)
         self._set_host_attr('商业嗅觉', 4)
         self._set_host_attr('魅力', 72)
 
-        # Turn 1: Stage 2 submits T1 covert pen (28) + T2 card (48) + T3 sniffer (95) -> T1 pen MUST stay T1 & unlocked!
+        # Turn 1: Stage 2 hallucinates deployable_device + deploy_device:camera on a pure physical T1 mirror pen whose desc contains negated '不带电子窃听或录摄功能'
         req1 = self._make_req('CUSTOM', text='（【商城定制】有没有能查看平板加密信息的道具）')
         self.service.create(req1)
         task1 = self.service.claim()['task']
         resp1 = self._make_response(
             task1, category='A', time='09:20',
             text=(
-                '【T1】防窥镜面钢笔（参考积分：28分｜当前已解锁可购）：黑曜哑光金属笔身，笔帽顶端嵌有高折射隐蔽反光微镜，借角度差窥见斜后方平板屏面。｜'
+                '【T1】防窥镜面钢笔（参考积分：28分｜当前已解锁可购）：黑曜哑光金属笔身，笔帽顶端嵌有高折射隐蔽反光微镜，纯物理光学小工具，不带电子窃听或录摄功能。｜'
                 '【T2】桌面温感指纹显影卡套（参考积分：48分｜需T2解锁）：内嵌静电影印微膜，轻按屏幕短暂显影近期指腹油脂轨迹。｜'
                 '【T3】便携式无线投屏嗅探器（参考积分：95分｜需T3解锁）：伪装成转接头，贴近吸附可静默镜像加密邮箱复核摘要。'
             ),
@@ -1281,8 +1281,9 @@ class TaskAndShopTests(unittest.TestCase):
         payload1['resolution']['scene_state'] = {
             'shop_adds': [
                 {
-                    'name': '防窥镜面钢笔', 'grade': 'T1', 'category': 'covert', 'usage_mode': 'reusable_tool',
-                    'price': 28, 'desc': '黑曜哑光金属笔身，笔帽顶端嵌有高折射隐蔽反光微镜，借角度差窥见斜后方平板屏面。', 'system_effect': '',
+                    'name': '防窥镜面钢笔', 'grade': 'T1', 'category': 'covert', 'usage_mode': 'deployable_device',
+                    'price': 28, 'desc': '黑曜哑光金属笔身，笔帽顶端嵌有高折射隐蔽反光微镜，纯物理光学小工具，不带电子窃听或录摄功能。',
+                    'system_effect': 'deploy_device:camera',
                 },
                 {
                     'name': '桌面温感指纹显影卡套', 'grade': 'T2', 'category': 'covert', 'usage_mode': 'reusable_tool',
@@ -1298,12 +1299,21 @@ class TaskAndShopTests(unittest.TestCase):
         c1 = self.service.result(task1['request_id'], resp1)
         self.assertEqual(c1['task']['status'], 'committed', c1)
         self._play_all()
-        added1 = (self.service.interaction_snapshot().get('settlement') or {}).get('shop_added') or []
-        self.assertEqual([(x['name'], x['grade'], x['price']) for x in added1], [
-            ('防窥镜面钢笔', 'T1', 28),
-            ('桌面温感指纹显影卡套', 'T2', 48),
-            ('便携式无线投屏嗅探器', 'T3', 95),
+        snap1 = self.service.interaction_snapshot()
+        added1 = (snap1.get('settlement') or {}).get('shop_added') or []
+        self.assertEqual([(x['name'], x['grade'], x['price'], x['unlocked']) for x in added1], [
+            ('防窥镜面钢笔', 'T1', 28, True),
+            ('桌面温感指纹显影卡套', 'T2', 48, False),
+            ('便携式无线投屏嗅探器', 'T3', 95, False),
         ])
+        self.assertTrue(added1[1]['unlock_text'])
+        self.assertTrue(added1[2]['unlock_text'])
+        # Unverified 【T1~T4】 spec menus must be scrubbed from committed chat messages to guarantee zero chat/shop desync
+        seg1_msgs = ((snap1.get('history') or [])[-1]).get('messages') or []
+        joined1 = '\n'.join(m.get('text', '') for m in seg1_msgs)
+        self.assertNotIn('【T1】', joined1)
+        self.assertNotIn('【T3】', joined1)
+        self.assertIn('系统商城', joined1)
 
         # Turn 2: Player asks again; foreground lists 3 items (2 T1 sensual + 1 T2 gift), Stage 2 OMITS shop_adds completely!
         # Prose fallback MUST extract all 3 items cleanly and keep both T1 sensual items unlocked!
@@ -1327,10 +1337,10 @@ class TaskAndShopTests(unittest.TestCase):
         self._play_all()
         sett2 = self.service.interaction_snapshot().get('settlement') or {}
         added2 = sett2.get('shop_added') or []
-        self.assertEqual([(x['name'], x['grade'], x['price']) for x in added2], [
-            ('黑绒弹力护踝绷带', 'T1', 26),
-            ('冰感茶萃净肤巾', 'T1', 18),
-            ('系带暗纹开档连裤黑丝', 'T2', 46),
+        self.assertEqual([(x['name'], x['grade'], x['price'], x['unlocked']) for x in added2], [
+            ('黑绒弹力护踝绷带', 'T1', 26, True),
+            ('冰感茶萃净肤巾', 'T1', 18, True),
+            ('系带暗纹开档连裤黑丝', 'T2', 46, False),
         ])
 
         app = Flask(__name__)
@@ -1338,11 +1348,13 @@ class TaskAndShopTests(unittest.TestCase):
         shop = app.test_client().get('/api/story/shop').get_json()
         by_name = {x['name']: x for x in shop['items'] if x['source'] == 'ai_restock'}
         self.assertTrue(by_name['防窥镜面钢笔']['unlocked'])
+        self.assertEqual(by_name['防窥镜面钢笔']['usage_mode'], 'reusable_tool')
+        self.assertEqual(by_name['防窥镜面钢笔']['system_effect'], '')
         self.assertTrue(by_name['黑绒弹力护踝绷带']['unlocked'])
         self.assertTrue(by_name['冰感茶萃净肤巾']['unlocked'])
         self.assertFalse(by_name['系带暗纹开档连裤黑丝']['unlocked'])
 
-        # Turn 3: 【商城定制】 with neither Stage 2 shop_adds nor formatted prose items -> visible shop_rejected warning (never silent!)
+        # Turn 3: Single-stage 【商城定制】 with neither Stage 2 shop_adds nor prose items -> visible shop_rejected warning (never silent!)
         req3 = self._make_req('CUSTOM', text='（【商城定制】再看看还有什么）')
         self.service.create(req3)
         task3 = self.service.claim()['task']
@@ -1353,6 +1365,58 @@ class TaskAndShopTests(unittest.TestCase):
         sett3 = self.service.interaction_snapshot().get('settlement') or {}
         self.assertEqual(sett3.get('shop_added'), [])
         self.assertTrue(sett3.get('shop_rejected'), 'Expected visible warning instead of silent empty return')
+
+        # Turn 4 (Dual-stage E2E): Stage 1 writes ONLY a brief system ripple (no spec menu).
+        # Attempt 1: Stage 2 omits shop_adds -> retryable_settlement=True with clear shop_adds error (bridge auto-retries Stage 2!).
+        # Attempt 2: Stage 2 designs a T1 tool directly -> commits cleanly with 100% SSOT match between receipt & shop!
+        req4 = self._make_req('CUSTOM', text='（【商城定制】再定制一件日常实用道具）')
+        self.service.create(req4)
+        task4 = self.service.claim()['task']
+        base4 = self._make_response(task4, category='A', time='09:35', text='脑海掠过系统涟漪。')
+        payload4 = json.loads(base4['text'])
+        fg4 = (
+            '[N] 脑海深处静静掠过一道深渊天平系统涟漪：已收到你的定制诉求，适配筹码已同步更新至系统商城货架。\n'
+            '---DECISION---\n'
+            'PROMPT: 接下来怎么做？\n'
+            'A: 静观其变\n'
+            'B: 递杯温水\n'
+            'C: 顺势靠近\n'
+        )
+        bad_settle4 = {
+            'operation': payload4['operation'],
+            'handoff': payload4['handoff'],
+            'checks': payload4['checks'],
+            'resolution': payload4['resolution'],
+        }
+        r4_retry = self.service.result(task4['request_id'], {
+            **base4,
+            'allow_settlement_retry': True,
+            'text': json.dumps({'dual_stage_version': 1, 'foreground_text': fg4, 'settlement': bad_settle4}, ensure_ascii=False),
+        })
+        self.assertTrue(r4_retry.get('retryable_settlement'), r4_retry)
+        self.assertEqual((r4_retry.get('task') or {}).get('status'), 'generating')
+        self.assertIn('shop_adds', str(r4_retry.get('error') or ''))
+
+        good_settle4 = json.loads(json.dumps(bad_settle4, ensure_ascii=False))
+        good_settle4['resolution']['scene_state'] = {
+            'shop_adds': [
+                {
+                    'name': '便携静音鞋底贴', 'grade': 'T1', 'category': 'daily', 'usage_mode': 'reusable_tool',
+                    'price': 16, 'desc': '贴在皮鞋底部的超薄防滑静音垫片，夜间在走廊走动几乎不发出脚步声。', 'system_effect': '',
+                },
+            ],
+        }
+        r4_ok = self.service.result(task4['request_id'], {
+            **base4,
+            'allow_settlement_retry': True,
+            'text': json.dumps({'dual_stage_version': 1, 'foreground_text': fg4, 'settlement': good_settle4}, ensure_ascii=False),
+        })
+        self.assertEqual((r4_ok.get('task') or {}).get('status'), 'committed', r4_ok)
+        self._play_all()
+        sett4 = self.service.interaction_snapshot().get('settlement') or {}
+        self.assertEqual([(x['name'], x['grade'], x['price'], x['unlocked']) for x in (sett4.get('shop_added') or [])], [
+            ('便携静音鞋底贴', 'T1', 16, True),
+        ])
 
 
 if __name__ == '__main__':

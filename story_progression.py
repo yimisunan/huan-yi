@@ -37,6 +37,18 @@ SHOP_GRADE_T3_RE = re.compile(
 SHOP_GRADE_T2_RE = re.compile(
     r'精油|香薰|香氛|丝袜|睡裙|蕾丝|情趣|眼罩|冰玉|公关礼盒|厚礼|定制礼|微醺|桃露'
 )
+_SHOP_NEGATION_RE = re.compile(
+    r'(?:不带|不含|并非|绝非|不是|无任何|不具|不具备|没有|切勿|严禁|禁止|非电子)[^，。；、！？\r\n]{0,18}'
+)
+_REAL_DEPLOYABLE_RE = re.compile(
+    r'监控|针孔|窃听|偷拍|嗅探|监听|追踪器|微型摄像|无线投屏|录音笔|拾音器|扩香机|香薰机|隐藏安装|隐蔽安装|布设装置'
+)
+
+
+def _strip_negated_clauses(text):
+    return _SHOP_NEGATION_RE.sub('', str(text or ''))
+
+
 VALID_SYSTEM_EFFECT_RE = re.compile(
     r'^(?:host_stamina:[1-9]\d{0,3}|buff:[^:\r\n|]{2,12}:[1-4]:[^:\r\n|]{4,60}|deploy_device:(?:camera|audio|aroma))$'
 )
@@ -565,18 +577,19 @@ def extract_shop_adds_from_prose(messages):
             pm = _PROSE_SHOP_PRICE_RE.search(meta) or _PROSE_SHOP_PRICE_RE.search(desc)
             price = int(pm.group(1)) if pm else _PROSE_SHOP_DEFAULT_PRICE.get(grade, 22)
             combined = f'{name} {desc}'
-            is_deploy = bool(re.search(r'监控|针孔|窃听|偷拍|嗅探|监听|追踪器|无线投屏|扩香机|隐藏安装|贴近吸附', combined))
-            if is_deploy or re.search(r'防窥|窥视|指纹|显影|暗查|隐蔽|反光微镜|情报|密录|偷窥', combined):
+            pos_combined = _strip_negated_clauses(combined)
+            is_deploy = bool(_REAL_DEPLOYABLE_RE.search(pos_combined) or re.search(r'贴近吸附', pos_combined))
+            if is_deploy or re.search(r'防窥|窥视|指纹|显影|暗查|隐蔽|反光微镜|反光镜片|情报|密录|偷窥', pos_combined):
                 category = 'covert'
-            elif re.search(r'丝绒|丝袜|黑丝|白丝|开档|绷带|护踝|净肤|湿巾|精油|香薰|香氛|眼罩|按摩|足弓|脚踝|酥麻|贴肉|蕾丝|睡裙|睡袍|情趣|挑逗|微醺', combined):
+            elif re.search(r'丝绒|丝袜|黑丝|白丝|开档|绷带|护踝|净肤|湿巾|精油|香薰|香氛|眼罩|按摩|足弓|脚踝|酥麻|贴肉|蕾丝|睡裙|睡袍|情趣|挑逗|微醺', pos_combined):
                 category = 'sensual'
             else:
                 category = 'daily'
             if is_deploy:
                 usage_mode = 'deployable_device'
-            elif re.search(r'湿巾|净肤巾|精油|按摩油|喷雾|贴片|香片|香囊|糖果|含片|花茶|安神茶|果茶|果酒|饮品|一次性|消耗品', name) or re.search(r'湿巾|净肤巾|精油|按摩油|喷雾|涂抹|擦拭后丢弃|一次性消耗', combined):
+            elif re.search(r'湿巾|净肤巾|精油|按摩油|喷雾|贴片|香片|香囊|糖果|含片|花茶|安神茶|果茶|果酒|饮品|一次性|消耗品', name) or re.search(r'湿巾|净肤巾|精油|按摩油|喷雾|涂抹|擦拭后丢弃|一次性消耗', pos_combined):
                 usage_mode = 'consumable_target'
-            elif re.search(r'礼盒|连裤|丝袜|黑丝|白丝|睡裙|披肩|首饰|项链|发簪|耳坠', name) or re.search(r'赠予|送出|礼盒装', combined):
+            elif re.search(r'礼盒|连裤|丝袜|黑丝|白丝|睡裙|披肩|首饰|项链|发簪|耳坠', name) or re.search(r'赠予|送出|礼盒装', pos_combined):
                 usage_mode = 'gift'
             else:
                 usage_mode = 'reusable_tool'
@@ -593,6 +606,66 @@ def extract_shop_adds_from_prose(messages):
             if len(found) >= 3:
                 return found
     return found
+
+
+_PROSE_SHOP_SPEC_LEAD_RE = re.compile(r'[【\[]\s*(?:品级\s*)?T[1-4](?:[^】\]]{0,10})?[】\]]')
+_PROSE_SHOP_INTRO_RE = re.compile(r'(?:深渊天平|系统商城|商城已(?:临时)?(?:检索|上架|更新)|定制(?:商品|筹码|货架))')
+
+
+def sanitize_shop_prose_messages(messages, *, shop_added=None, shop_rejected=None):
+    """Strip unverified 【T1~T4】 spec listings from foreground narration so chat text can never contradict the real shop."""
+    if not isinstance(messages, list) or not messages:
+        return messages
+    has_spec = any(
+        isinstance(m, dict)
+        and m.get('kind') in ('narration', 'action')
+        and _PROSE_SHOP_SPEC_LEAD_RE.search(str(m.get('text') or ''))
+        for m in messages
+    )
+    if not has_spec:
+        return messages
+
+    added_n = len(shop_added) if isinstance(shop_added, list) else 0
+    if added_n > 0:
+        notice = f'深渊天平系统已完成本轮定制核定并上架 {added_n} 件商品至系统商城，实际品级、积分与解锁条件请见下方结算回执或系统商城。'
+    elif shop_rejected:
+        notice = '深渊天平系统已完成本轮定制核定，具体拦截原因请见下方结算回执。'
+    else:
+        notice = '深渊天平系统已完成本轮定制核定，具体上架清单请前往系统商城查看。'
+
+    cleaned = []
+    inserted_notice = False
+    for msg in messages:
+        if not isinstance(msg, dict) or msg.get('kind') not in ('narration', 'action'):
+            cleaned.append(msg)
+            continue
+        text = str(msg.get('text') or '')
+        m_lead = _PROSE_SHOP_SPEC_LEAD_RE.search(text)
+        if not m_lead:
+            cleaned.append(msg)
+            continue
+        prefix = text[:m_lead.start()].strip()
+        if prefix and len(prefix) >= 6:
+            prefix_clean = re.sub(r'[：:]\s*$', '。', prefix)
+            if not inserted_notice:
+                prefix_clean = prefix_clean + ('' if prefix_clean.endswith(('。', '！', '？')) else '。') + notice
+                inserted_notice = True
+            new_msg = dict(msg)
+            new_msg['text'] = prefix_clean
+            cleaned.append(new_msg)
+        else:
+            # Pure 【T1~T4】 spec bubble: drop it, and tidy a preceding system-intro bubble ending with '：'
+            if not inserted_notice:
+                if cleaned and cleaned[-1].get('kind') == 'narration' and _PROSE_SHOP_INTRO_RE.search(str(cleaned[-1].get('text') or '')):
+                    prev = dict(cleaned[-1])
+                    prev_text = re.sub(r'[（(][^）)]*(?:仅作上架展示|尚未购入持有)[^）)]*[）)]\s*', '', str(prev.get('text') or '')).strip()
+                    prev_text = re.sub(r'[：:]\s*$', '。', prev_text)
+                    prev['text'] = prev_text + ('' if prev_text.endswith(('。', '！', '？')) else '。') + notice
+                    cleaned[-1] = prev
+                else:
+                    cleaned.append({'kind': 'narration', 'speaker': '', 'text': notice})
+                inserted_notice = True
+    return cleaned or messages
 
 
 def apply_scene_shop_adds(st, root, shop_adds, *, query=''):
@@ -678,13 +751,6 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
                 eff = f'buff:{bname}:{bturns}:{bdesc}'
             elif raw_eff.startswith('deploy_device:'):
                 eff = raw_eff
-        if usage_mode == 'deployable_device' and not eff.startswith('deploy_device:'):
-            eff = 'deploy_device:audio' if re.search(r'录音|拾音|窃听|麦克风', combined_text) else (
-                'deploy_device:aroma' if re.search(r'扩香|香薰机|香氛机', combined_text) else 'deploy_device:camera'
-            )
-        if usage_mode != 'deployable_device' and eff.startswith('deploy_device:'):
-            usage_mode = 'deployable_device'
-            category = 'covert'
         # Infer deterministic T1-T4 custom item grade by actual effect strength (allow genuine T1 daily/light-sensual/physical-covert items!)
         try:
             raw_price = int(entry.get('price'))
@@ -693,21 +759,40 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         ai_grade = str(entry.get('grade') or '').strip().upper()
         if ai_grade not in SHOP_GRADE_ORDER:
             ai_grade = 'T1'
+        pos_text = _strip_negated_clauses(f'{name} {desc}')
+        pos_combined = _strip_negated_clauses(combined_text)
+        # Auto-correct Stage 2 hallucinated deployable_device / deploy_device:* on pure physical T1 tools (e.g. optical mirror pen)
+        if (
+            ai_grade == 'T1'
+            and raw_price <= 30
+            and (usage_mode == 'deployable_device' or eff.startswith('deploy_device:'))
+            and not _REAL_DEPLOYABLE_RE.search(pos_text)
+            and not SHOP_GRADE_T3_RE.search(pos_text)
+        ):
+            usage_mode = 'reusable_tool'
+            eff = ''
+        if usage_mode == 'deployable_device' and not eff.startswith('deploy_device:'):
+            eff = 'deploy_device:audio' if re.search(r'录音|拾音|窃听|麦克风', pos_combined) else (
+                'deploy_device:aroma' if re.search(r'扩香|香薰机|香氛机', pos_combined) else 'deploy_device:camera'
+            )
+        if usage_mode != 'deployable_device' and eff.startswith('deploy_device:'):
+            usage_mode = 'deployable_device'
+            category = 'covert'
         bturns_now = int(eff.split(':', 3)[2]) if eff.startswith('buff:') else 0
         min_grade = 'T1'
-        if SHOP_GRADE_T4_RE.search(combined_text) or raw_price >= 150:
+        if SHOP_GRADE_T4_RE.search(pos_combined) or raw_price >= 150:
             min_grade = 'T4'
         elif (
             usage_mode == 'deployable_device'
             or eff.startswith('deploy_device:')
             or bturns_now >= 3
-            or SHOP_GRADE_T3_RE.search(combined_text)
+            or SHOP_GRADE_T3_RE.search(pos_combined)
             or raw_price >= 65
         ):
             min_grade = 'T3'
         elif (
             bturns_now >= 2
-            or SHOP_GRADE_T2_RE.search(combined_text)
+            or SHOP_GRADE_T2_RE.search(pos_combined)
             or raw_price >= 32
         ):
             min_grade = 'T2'
@@ -4057,13 +4142,32 @@ def apply_staged(store,engine,stage,body,files,parsed):
                             break
             if raw_shop_adds:
                 sa_res=apply_scene_shop_adds(st_final,store.root,raw_shop_adds,query=shop_q)
-                shop_added=[{
-                    'id':it['id'],'name':it['name'],'price':it['price'],'category':it['category'],
-                    'grade':it.get('grade','T1'),'grade_label':it.get('grade_label','T1 寻常'),
-                } for it in sa_res['added']]
+                panels_shop_now=st_final.get('panels') or {}
+                host_shop_now=panels_shop_now.get('系统宿主') or {}
+                biz_now=int(host_shop_now.get('商业嗅觉',0) or 0)
+                charm_now=int(host_shop_now.get('魅力',70) or 70)
+                affs_now={h:int((panels_shop_now.get(h) or {}).get('好感',0) or 0) for h in save_store.HEROINES}
+                deps_now={h:int((panels_shop_now.get(h) or {}).get('堕落',0) or 0) for h in save_store.HEROINES}
+                max_dep_now=max(deps_now.values()) if deps_now else 0
+                for it in sa_res['added']:
+                    u_info=evaluate_unlock_req(
+                        it.get('unlock_req'), biz_now, affs_now,
+                        max_depravity=max_dep_now, host_charm=charm_now,
+                    )
+                    shop_added.append({
+                        'id':it['id'],'name':it['name'],'price':it['price'],'category':it['category'],
+                        'grade':it.get('grade','T1'),'grade_label':it.get('grade_label','T1 寻常'),
+                        'desc':str(it.get('desc') or ''),
+                        'unlocked':bool(u_info.get('unlocked',True)),
+                        'unlock_text':'' if u_info.get('unlocked',True) else str(u_info.get('hint') or u_info.get('reason') or ''),
+                    })
                 shop_rejected=list(sa_res['rejected'])
             else:
                 shop_rejected=['本轮未检测到可入库的【T1~T4】定制商品条目，可重试或明确想要的道具方向']
+            if isinstance(body.get('messages'), list):
+                body['messages']=sanitize_shop_prose_messages(
+                    body['messages'], shop_added=shop_added, shop_rejected=shop_rejected,
+                )
     before_values=panel_values(engine,before)
     if kind!='item':
         aff_deltas={

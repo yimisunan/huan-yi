@@ -2831,7 +2831,7 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root):
     return cleaned
 
 
-def normalize_dual_stage(story, context, result):
+def normalize_dual_stage(story, context, result, *, raw_input=''):
     """Merge dual-stage foreground script + background SUMMARY settlement into canonical result."""
     if not isinstance(result, dict) or result.get('dual_stage_version') != 1:
         return result, {}
@@ -2891,6 +2891,17 @@ def normalize_dual_stage(story, context, result):
             raw_fb, valid_locations, location, aliases=location_aliases(story.root)
         )
         used_fallback_decision = True
+    eff_input = str(raw_input or context.get('action') or context.get('text') or '')
+    if charged and sp.detect_shop_custom_request(eff_input):
+        ss_chk = (settlement.get('resolution') or {}).get('scene_state')
+        has_s2_adds = isinstance(ss_chk, dict) and bool(ss_chk.get('shop_adds'))
+        has_prose_adds = bool(sp.extract_shop_adds_from_prose(fg['messages']))
+        if not has_s2_adds and not has_prose_adds:
+            raise rr.RoundError(
+                '本轮触发了【商城定制】，但 resolution.scene_state.shop_adds 为空；'
+                '请结合 shop_custom_query 与当前剧情直接构思 1～3 件不重名的适配新道具填入 '
+                'resolution.scene_state.shop_adds（优先包含当前已解锁品级立即可用款）'
+            )
     merged = {
         'messages': fg['messages'],
         'decision': resolved_decision,
@@ -2916,7 +2927,9 @@ def normalize_dual_stage(story, context, result):
 
 
 def assemble(story, key, job, result, context, audit):
-    result, extra_audit = normalize_dual_stage(story, context, result)
+    result, extra_audit = normalize_dual_stage(
+        story, context, result, raw_input=str((job or {}).get('action') or ''),
+    )
     charged = sp.enabled(story.root)
     fields = {'messages','decision','operation','handoff','checks'} | ({'resolution'} if charged else set())
     rr._keys(result, fields, '互动结果', fields)

@@ -4207,6 +4207,13 @@
       note.append(icon('bag', 'chip-svg'), node('span', '', s.item.name + ' × 1 · 恢复 ' + s.item.recovery + ' · 剩余额度 ' + s.item_budget));
       body.append(note);
     }
+    if (shopAdded.length) {
+      const quickShop = shopAdded.map(it => {
+        const tag = it.unlocked === false ? '未解锁' : (it.unlocked === true ? '可购' : '');
+        return (it.grade ? ('[' + it.grade + '] ') : '') + '「' + it.name + '」' + it.price + '分' + (tag ? ('·' + tag) : '');
+      }).join(' ／ ');
+      body.append(node('p', 'round-receipt', '商城定制已同步：' + quickShop));
+    }
     if (s.closed_round) body.append(node('p', 'round-receipt', '记忆回合 ' + s.closed_round + ' 已收束入档'));
     if (s.phase === 'resting') body.append(node('p', 'round-receipt', '体力已低于阈值，请完成休整后再行动'));
     if (s.sleep_completed) body.append(node('p', 'round-receipt', '体力已恢复至满值 · 恢复道具额度已重置'));
@@ -4244,7 +4251,18 @@
       detail.append(node('p', lvl, prefix + n.text));
     }
     if (shopAdded.length) {
-      detail.append(node('p', '', '商城定制上架：' + shopAdded.map(it => (it.grade ? ('[' + it.grade + '] ') : '') + '「' + it.name + '」(' + it.price + '分)').join('、')));
+      const shopSum = shopAdded.map(it => {
+        const stLabel = it.unlocked === false
+          ? ('未解锁' + (it.unlock_text ? ('·' + it.unlock_text) : ''))
+          : (it.unlocked === true ? '可立即兑换' : '');
+        return (it.grade ? ('[' + it.grade + '] ') : '') + '「' + it.name + '」' + it.price + '分' + (stLabel ? ('（' + stLabel + '）') : '');
+      }).join('、');
+      detail.append(node('p', 'is-milestone', '✦ 商城定制上架：' + shopSum));
+      for (const it of shopAdded) {
+        if (it && it.desc) {
+          detail.append(node('p', '', '· 「' + it.name + '」：' + it.desc));
+        }
+      }
     }
     if (Array.isArray(s.shop_rejected) && s.shop_rejected.length) {
       const rejText = s.shop_rejected.map(r => (typeof r === 'string' ? r : (r.name ? (r.name + '：' + (r.reason || '')) : (r.reason || JSON.stringify(r))))).filter(Boolean).join('；');
