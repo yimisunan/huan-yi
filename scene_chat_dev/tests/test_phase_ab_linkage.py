@@ -410,7 +410,7 @@ class PhaseABLinkageTests(unittest.TestCase):
         # Echo persisted in TXT
         echoes = sp.parse_shop_echo_block(mem_path.read_text(encoding='utf-8'))['echoes']
         self.assertTrue(any(e['kind'] == 'passive_upgraded' for e in echoes))
-        # Insufficient EXP for Lv.3 (110 EXP) fails cleanly
+        # Insufficient EXP for Lv.3 (90 EXP) fails cleanly
         with self.assertRaises(rr.RoundError):
             self.svc.upgrade_passive({
                 'request_id': 'pas-3', 'base_revision': r2['snapshot']['revision'],

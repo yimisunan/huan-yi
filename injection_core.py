@@ -352,7 +352,7 @@ SYNCED_CLIMAX_ECON_REWARD = (10, 8)
 KEEPSAKE_NEW_ECON_REWARD = (6, 4)
 
 
-def process_host_system(host_events, shame_events, memory_file, *, action_floor=None):
+def process_host_system(host_events, shame_events, memory_file, *, action_floor=None, host_skills=None):
     """
     宿主核心引擎：三轨主次协同结算、连续守护独立入账、有效行动保底、动态体力代偿与魅力精进
     """
@@ -420,6 +420,12 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
                 seen_econ_tags.add(tag)
                 track3["pts"] += _event_param('HOST_11', 'track3_pts_01'); track3["exp"] += _event_param('HOST_11', 'track3_exp_02'); track3["biz"] += _event_param('HOST_11', 'track3_biz_03')
 
+    h_skills = set(host_skills or ())
+    if 'biz_radar' in h_skills and (track3["pts"] > 0 or track3["biz"] > 0):
+        track3["biz"] += 2
+        if track3["pts"] > 0:
+            track3["pts"] += max(1, int(round(track3["pts"] * 0.15)))
+        print(" 📈 [宿主专长·商战嗅觉增幅] 商业嗅觉额外 +2，商业轨道积分 +15%。")
     tracks = sorted([track1, track2, track3], key=lambda t: (t["pts"], t["exp"]), reverse=True)
     best_track = tracks[0]
     strategist_bonus = (cur_biz >= 80)
@@ -825,6 +831,7 @@ def process_desire_stamina_system(
     edging_streak=0,
     coy_chars=None,
     shame_events=None,
+    nap_bonus=0,
 ):
     """
     语义化规则包：生理体力与欲望高潮后台计算引擎
@@ -951,7 +958,7 @@ def process_desire_stamina_system(
                 new_sta -= int(round(resist_base * 1.5)) if cur_passive >= 3 else resist_base
                 has_explicit_stamina = True
             elif tag == _event_tag('DS_11'): new_sta -= _event_param('DS_11', 'new_sta_01'); has_explicit_stamina = True
-            elif tag == _event_tag('DS_12'): new_sta += _event_param('DS_12', 'new_sta_01'); has_explicit_stamina = True
+            elif tag == _event_tag('DS_12'): new_sta += (_event_param('DS_12', 'new_sta_01') + int(nap_bonus or 0)); has_explicit_stamina = True
             elif tag == _event_tag('DS_13'):
                 new_sta += _event_param('DS_13', 'new_sta_01')
                 has_sleep_reset = True
@@ -1150,7 +1157,7 @@ def compute_tension_profile(
     dep = max(0, min(100, int(cur_dep or 0)))
     pas = max(0, int(cur_passive or 0))
     res = max(0, min(100, int(resentment or 0)))
-    aff_floor = COY_AFF_FLOORS.get(char_name, 60)
+    aff_floor = max(20, COY_AFF_FLOORS.get(char_name, 60) - (5 if pas >= 3 else 0))
 
     approach = min(
         100,
@@ -1278,7 +1285,7 @@ def process_affection_system(
             has_mid_c = (_event_tag('SHAME_02') in s_tags)
             coercive_aff = {_event_tag('AFFECTION_01'), _event_tag('AFFECTION_02')}
             coercive_shame = {_event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13')}
-            aff_floor = COY_AFF_FLOORS.get(char_name, 60)
+            aff_floor = max(20, COY_AFF_FLOORS.get(char_name, 60) - (5 if cur_passive >= 3 else 0))
             is_crowded_public = (privacy == 'open_public') and (len(cast_list) >= 2 or '徐承邺' in cast_list)
 
             block_reason = ''
@@ -2041,6 +2048,8 @@ def _apply_vigilance_tags(
     enforce_channel_gate=False,
     host_biz=0,
     leverage_active=False,
+    host_skills=None,
+    heroine_passives=None,
 ):
     """按语义标签、人物敏感度、感知渠道门禁与商战反制结算警惕/发现程度；目击(发现>=3)后警惕下限锁定、降警惕标签无效。"""
     xcy_abroad = vig.get("位置", "外地") in ("", "外地") and ("徐承邺" not in (active_cast or ()))
@@ -2048,7 +2057,9 @@ def _apply_vigilance_tags(
     ev_map = event_evidences if isinstance(event_evidences, dict) else {}
     traces_map = traces if isinstance(traces, dict) else {}
     counter_intel = int(host_biz or 0) >= 80
-    lev_suppress_budget = 10 if leverage_active else 0
+    h_skills_vig = set(host_skills or ())
+    h_pas_map = heroine_passives if isinstance(heroine_passives, dict) else {}
+    lev_suppress_budget = (14 if 'biz_leverage_plus' in h_skills_vig else 10) if leverage_active else 0
     direct_gains = {}
     heroine_spill_sources = []
 
@@ -2105,7 +2116,7 @@ def _apply_vigilance_tags(
                     print(f" 🕶️ [监视矩阵] 苏婉青已反水掩护，拦截其作为眼线对 {target} 的汇报。")
                     continue
                 base = _event_param('VIGILANCE_04', 't_01')
-                add = max(1, int(round(base * mult)))
+                add = max(1, int(round(base * mult * (0.75 if int(h_pas_map.get(target, 0) or 0) >= 4 else 1.0))))
                 if counter_intel and add > 1:
                     ci_cut = max(1, int(round(add * 0.15)))
                     add = max(1, add - ci_cut)
@@ -2202,6 +2213,8 @@ def process_vigilance_system(
     enforce_channel_gate=False,
     host_biz=0,
     leverage_active=False,
+    host_skills=None,
+    heroine_passives=None,
 ):
     """
     徐承邺监视矩阵全自动结算：
@@ -2230,6 +2243,8 @@ def process_vigilance_system(
         enforce_channel_gate=enforce_channel_gate,
         host_biz=host_biz,
         leverage_active=leverage_active,
+        host_skills=host_skills,
+        heroine_passives=heroine_passives,
     )
 
     # 死亡查岗衔接：查岗未抓实锤 → 该次越界目标警惕 -10（虚惊回落）
@@ -2240,9 +2255,10 @@ def process_vigilance_system(
 
     # 分人物时间衰减：苏婉青 -1.5/h、沈知韫/徐志北 -2/h、徐念薇 -3/h；目击锁定目标不衰减
     hours = 1 if elapsed_hours is None else max(0, int(elapsed_hours))
+    stealth_bonus_decay = 1.0 if 'stealth_cover' in set(host_skills or ()) else 0.0
     for name, t in vig["目标"].items():
         if t["发现"] < 3 and hours > 0 and t["警惕"] > 0:
-            rate = float((VIGILANCE_PROFILE.get(name) or {}).get("decay_per_hour", 2.0))
+            rate = float((VIGILANCE_PROFILE.get(name) or {}).get("decay_per_hour", 2.0)) + stealth_bonus_decay
             decay = max(1, int(rate * hours))
             t["警惕"] = max(0, t["警惕"] - decay)
         if t["警惕"] == 0 and t["发现"] < 3:
@@ -4318,7 +4334,7 @@ def _execute_injection_internal(current_round, story_nodes, memory_deltas, panel
 def apply_story_events(events, task_issue, memory_round, *, business_leverage=False,
                        current_day=None, active_cast=None, pre_event_content=None,
                        insomnia_targets=None, defer_task=False, privacy=None, body_acts=None,
-                       action_category=None, effective_progress=False):
+                       action_category=None, effective_progress=False, host_skills=None):
     """Settle accepted event tags with deterministic cross-window mechanics persistence (in-memory pipeline: depravity -> shame -> affection -> ds -> host)."""
     state, layers, _ = save_store.load_bundle(BASE_DIR)
     intl_now = state.get('intimate') or {}
@@ -4326,6 +4342,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
     host_charm = int(((state.get('panels') or {}).get('系统宿主') or {}).get('魅力', 70) or 70)
     body_dev_now = intl_now.get('body_dev') if isinstance(intl_now.get('body_dev'), dict) else {}
     hp_now = intl_now.get('host_phys') if isinstance(intl_now.get('host_phys'), dict) else {}
+    eff_host_skills = list(host_skills) if host_skills is not None else list((state.get('mechanics') or {}).get('host_skills') or [])
     host_desire_now = int(hp_now.get('desire', 0) or 0)
     host_vigor_now = int(hp_now.get('vigor', 100) if hp_now.get('vigor') is not None else 100)
     edging_streak_now = int(hp_now.get('edging_streak', 0) or 0)
@@ -4483,6 +4500,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             norm_events['ds_events'], MEMORY_FILE, creampie_chars=creampie_chars,
             active_cast=heroine_cast, host_charm=host_charm, privacy=eff_privacy,
             climax_out=auto_climax, body_dev=body_dev_now, body_acts=body_acts,
+            nap_bonus=(10 if 'vitality_pacing' in eff_host_skills else 0),
             host_desire=host_desire_now, host_vigor=host_vigor_now, edging_streak=edging_streak_now,
             coy_chars=coy_chars, shame_events=shame,
         ).items():
@@ -4545,6 +4563,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         host = process_host_system(
             norm_events['host_events'], shame, MEMORY_FILE,
             action_floor=action_floor,
+            host_skills=eff_host_skills,
         )
         if host:
             panels.setdefault('系统宿主', {}).update(host)
@@ -4796,7 +4815,9 @@ def apply_interaction_operation(operation, *, clock_str=''):
             raise ValueError('要查看的已部署装置不存在')
         dev = save_store.normalize_item_dict(deployed[idx])
         if dev.get('hidden', True):
-            dev['detected_risk'] = min(100, int(dev.get('detected_risk') or 0) + 5)
+            h_skills_op = set(((state.get('mechanics') or {}).get('host_skills') or []))
+            risk_step = 3 if 'stealth_cover' in h_skills_op else 5
+            dev['detected_risk'] = min(100, int(dev.get('detected_risk') or 0) + risk_step)
         dev['usage_record'] = _merge_usage(dev.get('usage_record'), f"{stamp}远程回看({dev.get('location')}·{dev.get('spot') or '隐蔽处'})")
         deployed[idx] = dev
         save_store.save_bundle(BASE_DIR, state, layers)
@@ -5056,7 +5077,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         for z in focus_zones:
             old_val = int(bd[hname].get(z, 0) or 0)
             old_lv = body_dev_level(old_val)
-            gain = int(round(base_gain * (1.35 if z == sig_zone else 1.0)))
+            h_pas_str = str(((state.get('panels') or {}).get(hname) or {}).get('被动', '0'))
+            h_pas_lv = int((re.search(r'(\d+)', h_pas_str) or [0, 0])[1])
+            gain = int(round(base_gain * (1.35 if z == sig_zone else 1.0) * (1.20 if h_pas_lv >= 3 else 1.0)))
             new_val = min(100, old_val + gain)
             bd[hname][z] = new_val
             new_lv = body_dev_level(new_val)
@@ -5181,7 +5204,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     w_gain += 6
                 if hname in climax_h_set:
                     w_gain += 22
-                w_gain = int(round(w_gain * fertile_mult))
+                pas_h_w = int((re.search(r'(\d+)', str(h_pan.get('被动', '0'))) or [0, 0])[1])
+                w_gain = int(round(w_gain * fertile_mult * (1.25 if pas_h_w >= 3 else 1.0)))
                 cur_w = min(100, cur_w + w_gain)
                 if has_fluid_lock:
                     cur_w = max(cur_w, 35)
@@ -5248,22 +5272,33 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             tier_v_drain = int(vc.get(str(category or 'A'), 2) or 2)
             cur_h_vig = max(0, cur_h_vig - tier_v_drain)
         elif int(elapsed_hours or 0) > 0:
-            cur_h_vig = min(100, cur_h_vig + int(elapsed_hours) * 8)
+            h_skills_int = set(((state.get('mechanics') or {}).get('host_skills') or []))
+            vig_rec_rate = 12 if 'vitality_pacing' in h_skills_int else 8
+            cur_h_vig = min(100, cur_h_vig + int(elapsed_hours) * vig_rec_rate)
 
         if adrenaline_vigor:
             cur_h_vig = min(100, cur_h_vig + 25)
 
         if host_released:
-            if (cur_h_climax >= 75 or cur_h_des >= 85) and climax_hit:
+            any_lv4_present = any(
+                int((re.search(r'(\d+)', str((panels_now.get(hn) or {}).get('被动', '0'))) or [0, 0])[1]) >= 4
+                for hn in in_room_set if hn in save_store.HEROINES
+            )
+            sync_climax_floor = 65 if any_lv4_present else 75
+            if (cur_h_climax >= sync_climax_floor or cur_h_des >= 85) and climax_hit:
                 synced_climax = True
             prev_rel = int(hp.get('release_count', 0) or 0)
             rel_cost = int(charm_info.get('release_vigor_cost', vc.get('release', 12)))
+            if any_lv4_present:
+                rel_cost = max(4, rel_cost - 2)
             if intl.get('scene_active') and prev_rel >= 1:
                 rel_cost += 3
             cur_h_vig = max(0, cur_h_vig - rel_cost)
             cur_h_des = 20 if intl.get('scene_active') else 10
             cur_h_climax = 0
-            cur_h_ref = 2 if (intl.get('scene_active') and prev_rel >= 1) else 1
+            h_skills_rel = set(((state.get('mechanics') or {}).get('host_skills') or []))
+            raw_ref = 2 if (intl.get('scene_active') and prev_rel >= 1) else 1
+            cur_h_ref = 1 if 'vitality_pacing' in h_skills_rel else raw_ref
             hp['release_count'] = prev_rel + 1
             hp['edging_streak'] = 0
         else:
@@ -5362,6 +5397,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     stealth_alert = False
     if intl.get('privacy') in ('thin_wall', 'under_cover'):
         noise_add = (35 if climax_hit else 0) + max_shame_noise
+        if noise_add > 0 and 'stealth_cover' in set(((state.get('mechanics') or {}).get('host_skills') or [])):
+            noise_add = max(1, int(round(noise_add * 0.75)))
         if noise_add > 0:
             intl['noise_risk'] = min(100, int(intl.get('noise_risk', 0) or 0) + noise_add)
         else:

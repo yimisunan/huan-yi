@@ -349,6 +349,7 @@ def default_mechanics():
     return {
         'su_affection_85_unlocked': False,
         'secrets_unlocked': [],
+        'host_skills': [],
         'nap_last_day': {name: 0 for name in HEROINES},
         'insomnia_applied': {name: False for name in HEROINES},
         'first_triggers': {name: [] for name in HEROINES},
@@ -1472,6 +1473,10 @@ def normalize_state(raw):
         mech['secrets_unlocked'] = list(dict.fromkeys(
             str(x).strip() for x in raw_mech['secrets_unlocked'] if isinstance(x, str) and x.strip()
         ))
+    if isinstance(raw_mech.get('host_skills'), list):
+        mech['host_skills'] = list(dict.fromkeys(
+            str(x).strip() for x in raw_mech['host_skills'] if isinstance(x, str) and x.strip()
+        ))
     raw_nap = raw_mech.get('nap_last_day') if isinstance(raw_mech.get('nap_last_day'), dict) else {}
     for name in HEROINES:
         mech['nap_last_day'][name] = max(0, _parse_int(raw_nap.get(name), 0))
@@ -1689,7 +1694,7 @@ def normalize_state(raw):
         base['intel']['su_ab_contacts'] = max(0, _parse_int(ri.get('su_ab_contacts'), 0))
         armed = str(ri.get('leverage_armed') or '')
         base['intel']['leverage_armed'] = armed if armed in base['intel']['held'] else ''
-        base['intel']['leverage_charges'] = max(0, min(3, _parse_int(ri.get('leverage_charges'), 0)))
+        base['intel']['leverage_charges'] = max(0, min(4, _parse_int(ri.get('leverage_charges'), 0)))
     if isinstance(raw.get('director'), dict):
         base['director'].update(copy.deepcopy(raw['director']))
     raw_mind = raw.get('npc_mind') if isinstance(raw.get('npc_mind'), dict) else {}

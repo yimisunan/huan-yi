@@ -805,7 +805,7 @@ class StoryCompilerTests(unittest.TestCase):
 
         # 2. Passive EXP curve 20/50/110/220
         tiers = sp.passive_levels(ROOT)
-        self.assertEqual([t['cost'] for t in tiers], [0, 20, 50, 110, 220])
+        self.assertEqual([t['cost'] for t in tiers], [0, 20, 50, 90, 150])
 
         # 3. Charm <68 penalty tier + fluid lock creampie >=3 floor (62 vs 58)
         low_c = ic.charm_tier_info(64)

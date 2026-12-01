@@ -605,6 +605,30 @@
     return '第' + clock.day + '天 · ' + (weekday ? (weekday + ' ') : '') + clock.time;
   }
 
+  async function unlockHostSkill(skill) {
+    if (!skill || !skill.id || !canTransactDeterministic()) return;
+    haptic(14);
+    shopBusy = true;
+    renderWorld(true);
+    try {
+      const res = await api('skill/unlock', {
+        request_id: makeReqId('hskill'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch,
+        skill_id: skill.id
+      });
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      toast('已解锁全局专长「' + skill.name + '」（-' + skill.cost + ' EXP）');
+    } catch (e) {
+      toast(e.message || '解锁未完成，已刷新状态');
+      await restore();
+    } finally {
+      shopBusy = false;
+      renderWorld(true);
+    }
+  }
+
   async function upgradePassiveSkill(target) {
     if (!target || !canTransactDeterministic()) return;
     haptic(14);
@@ -1050,7 +1074,7 @@
     if (!st) return null;
     const hud = node('div', 'gaze-vitals-hud');
     const tagsRow = node('div', 'gaze-vitals-tags');
-    const passiveNames = ['无被动', '洞察之瞳', '认知欺诈滤镜', '疲劳诱导', '防线支配'];
+    const passiveNames = ['无被动', '洞察之瞳', '认知欺诈滤镜', '心防瓦解', '深渊支配'];
     tagsRow.append(node('span', 'gaze-vital-chip is-passive', `被动 Lv.${st.passiveLv} · ${passiveNames[st.passiveLv] || '洞察'}`));
     tagsRow.append(node('span', 'gaze-vital-chip' + (st.stamina <= 15 ? ' is-alert' : ''), `体力 ${st.stamina}`));
     if (st.pregnant) {
@@ -4799,8 +4823,8 @@
       '被动': {
         title: '定向支配被动',
         subtitle: '以主角经验值刻下的专属心理支配阶梯',
-        effect: 'Lv.1 洞察之瞳（捕捉生理伪装与破绽）；Lv.2 认知欺诈滤镜（越界掉好感减半，叠加封顶 75% 且保底 -1）；Lv.3 疲劳诱导（焦虑 / 劳作 / 抗拒消耗翻倍，且目标体力 <60 时活跃 C 羞耻额外 -1）；Lv.4 防线支配（羞耻上限侵蚀 ×0.7、活跃 C 额外降羞 -2、高羞耻完好防线豁免与同质化穿透）。',
-        gain: '消耗主角「经验值」在下方被动卡片零体力逐阶解锁（20 / 50 / 110 / 220），每次升阶同时永久奖主角 +1 魅力。',
+        effect: 'Lv.1 洞察之瞳（捕捉生理伪装与破绽）；Lv.2 认知欺诈滤镜（越界掉好感减半，叠加封顶 75% 且保底 -1）；Lv.3 心防瓦解（耗体加速、暗箱裂痕治愈 +50%、湿润 +25%、开发 +20%、欲拒还迎底线 -5）；Lv.4 深渊支配（侵蚀 ×0.7、私密礼赠免强拒、同频绝顶门槛放宽至临界 65 且释放耐力 -2、非目击警惕增幅 -25%）。',
+        gain: '消耗主角「经验值」在下方被动卡片零体力逐阶解锁（20 / 50 / 90 / 150），每次升阶同时永久奖主角 +1 魅力。',
         loss: '永久生效，不会降级。'
       },
       '生理周期': {
@@ -5096,6 +5120,46 @@
       }
       cCard.append(cBody);
       pane.append(cCard);
+    }
+
+    // 3a-2. Host Global EXP Skills Card (Plan B: Commerce / Stealth / Pacing / Insight)
+    if (Array.isArray(w.host_skills) && w.host_skills.length) {
+      const unlockedCnt = w.host_skills.filter(s => s.unlocked).length;
+      const skSec = node('details', 'hub-fold intel-section');
+      const skHead = node('summary', 'hub-fold-summary');
+      const skTitle = node('div', 'hub-fold-title');
+      skTitle.append(
+        node('strong', '', '宿主全局专长（经验解锁）'),
+        node('span', 'muted', '已掌握 ' + unlockedCnt + ' / ' + w.host_skills.length + ' 项 · 当前可用 ' + expVal + ' EXP')
+      );
+      const skRight = node('span', 'fold-right');
+      skRight.append(node('span', 'quest-badge', '全局生效'), node('span', 'fold-caret', '▾'));
+      skHead.append(skTitle, skRight);
+      skSec.append(skHead);
+
+      const skBody = node('div', 'hub-fold-body');
+      for (const sk of w.host_skills) {
+        const row = node('div', 'intel-card' + (sk.unlocked ? ' is-held' : ''));
+        const top = node('div', 'intel-top');
+        top.append(
+          node('strong', 'intel-name', sk.name),
+          node('span', 'intel-req', sk.track + ' · ' + sk.cost + ' EXP')
+        );
+        row.append(top, node('p', 'intel-desc', sk.effect));
+        if (sk.unlocked) {
+          row.append(node('span', 'intel-status is-held', '✓ 已激活（全存档生效）'));
+        } else {
+          const canBuySk = expVal >= Number(sk.cost) && canTransactDeterministic();
+          const btn = node('button', 'btn-jade', shopBusy ? '解锁中…' : ('解锁专长 · ' + sk.cost + ' EXP'));
+          btn.type = 'button';
+          btn.disabled = !canBuySk;
+          btn.onclick = () => void unlockHostSkill(sk);
+          row.append(btn);
+        }
+        skBody.append(row);
+      }
+      skSec.append(skBody);
+      pane.append(skSec);
     }
 
     // 3b. Commercial Sense, One-Time Intel & Business Leverage Card (Collapsible)

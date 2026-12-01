@@ -187,9 +187,22 @@ PASSIVE_LEVELS = (
     {'level': 0, 'tag': 'Lv.0', 'name': '凡人体质', 'cost': 0, 'effect': '无被动增益；越界面临正常防御或反击'},
     {'level': 1, 'tag': 'Lv.1', 'name': '洞察之瞳', 'cost': 20, 'effect': '精准捕捉目标生理伪装、心虚停顿与微小动摇'},
     {'level': 2, 'tag': 'Lv.2', 'name': '认知欺诈滤镜', 'cost': 50, 'effect': 'C烈度越界好感惩罚减半（叠加封顶75%且保底-1）；目标潜意识优先合理化宿主行为'},
-    {'level': 3, 'tag': 'Lv.3', 'name': '疲劳诱导', 'cost': 110, 'effect': '目标焦虑/劳作/剧烈抗拒体力消耗翻倍；且目标体力<60时活跃C羞耻额外-1'},
-    {'level': 4, 'tag': 'Lv.4', 'name': '防线支配', 'cost': 220, 'effect': '全景测绘；羞耻侵蚀加深(×0.7)、活跃C额外降防-2、高羞耻完好防线豁免与同质化穿透'},
+    {'level': 3, 'tag': 'Lv.3', 'name': '心防瓦解', 'cost': 90, 'effect': '焦虑/劳作/抗拒耗体加速；暗箱裂痕治愈+50%；湿润度+25%与身体开发+20%；欲拒还迎底线放宽-5；体力<60时活跃C羞耻-1'},
+    {'level': 4, 'tag': 'Lv.4', 'name': '深渊支配', 'cost': 150, 'effect': '侵蚀加深(×0.7)与同质化穿透；私密礼赠免强拒；同频绝顶门槛放宽(climax≥65)且释放耐力-2；非目击警惕增幅-25%'},
 )
+
+HOST_SKILLS = (
+    {'id': 'biz_radar', 'name': '商战嗅觉增幅', 'track': '商业线', 'cost': 45, 'effect': '触发商业事件(HOST_09~11)时商业嗅觉额外 +2，商业轨道积分产出 +15%'},
+    {'id': 'biz_leverage_plus', 'name': '筹码杠杆扩容', 'track': '商业线', 'cost': 75, 'effect': '商业杠杆开启门槛由嗅觉 60 降至 45；单条情报护盾增至 4 次且非目击警惕压制上限提至 14'},
+    {'id': 'stealth_cover', 'name': '暗线风声掩护', 'track': '隐秘反侦察', 'cost': 65, 'effect': '全局非目击警惕每小时额外衰减 +1；隔墙声响风险 -25%；远程查看隐蔽装置风险增量降至 +3'},
+    {'id': 'vitality_pacing', 'name': '精力调息统筹', 'track': '节奏续航', 'cost': 55, 'effect': '日常小憩恢复 +25；射后不应期封顶 1 轮；非亲密跨时耐力恢复提至 +12/h'},
+    {'id': 'social_insight', 'name': '局势与微表情读心', 'track': '心理决策', 'cost': 40, 'effect': '前台显式预警在场角色暗箱裂痕风险与私密礼赠接受倾向；完成任意委托额外 +10% 积分'},
+)
+
+
+def host_skills_view(st=None):
+    unlocked = set((((st or {}).get('mechanics') or {}).get('host_skills') or []))
+    return [{**sk, 'unlocked': sk['id'] in unlocked} for sk in HOST_SKILLS]
 
 
 def passive_levels(root):
@@ -1041,7 +1054,7 @@ def parse_intel_block(content):
             out['leverage_armed'] = im.group(0)
     lcm = re.search(r'^商业杠杆护盾：[^\n]*?(\d+)', block, re.M)
     if lcm:
-        out['leverage_charges'] = max(0, min(3, int(lcm.group(1))))
+        out['leverage_charges'] = max(0, min(4, int(lcm.group(1))))
     return out
 
 
@@ -1054,7 +1067,7 @@ def write_intel_block(content, intel_state, catalog=None):
     armed = str(intel_state.get('leverage_armed') or '')
     if armed not in held:
         armed = ''
-    charges = max(0, min(3, int(intel_state.get('leverage_charges', 0) or 0)))
+    charges = max(0, min(4, int(intel_state.get('leverage_charges', 0) or 0)))
     def fmt_id(iid):
         return f'{iid}({name_map[iid]})' if iid in name_map else iid
     lines = [
@@ -1581,6 +1594,10 @@ def advance_npc_mind(
                         res_heal += 8
                 if overnight or day_crossed:
                     res_heal += 12
+            if res_heal > 0:
+                h_pas_m = int((re.search(r'(\d+)', str(((st_final.get('panels') or {}).get(name) or {}).get('被动', '0'))) or [0, 0])[1])
+                if h_pas_m >= 3:
+                    res_heal = int(round(res_heal * 1.5))
             slot['resentment'] = max(0, min(100, cur_res + res_gain - res_heal))
 
             # 4c. Affection trend & semantic shift classification (prevents coy_fluster from poisoning next turn as annoyance)
@@ -3832,10 +3849,11 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 if leverage_armed not in intel_state['consumed']:
                     intel_state['consumed'].append(leverage_armed)
                 intel_state['leverage_armed']=''
-                intel_state['leverage_charges']=2
+                init_rem=3 if 'biz_leverage_plus' in set(((st_pre.get('mechanics') or {}).get('host_skills') or [])) else 2
+                intel_state['leverage_charges']=init_rem
                 intel_dirty=True
                 iname=next((it['name'] for it in intel_catalog['items'] if it['id']==leverage_armed),leverage_armed)
-                leverage_triggered={'intel_id':leverage_armed,'intel_name':iname,'targets':lev_meta.get('targets',[]),'remaining_charges':2}
+                leverage_triggered={'intel_id':leverage_armed,'intel_name':iname,'targets':lev_meta.get('targets',[]),'remaining_charges':init_rem}
         su_targeted = (
             (value.get('conditions') or {}).get('npc') == '苏婉青'
             or any(m.get('kind') == 'dialogue' and m.get('speaker') == '苏婉青' for m in body.get('messages', []))
@@ -3896,6 +3914,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
         if task_reward:
             tmem=memory_path.read_text(encoding='utf-8')
             thost=engine._read_host_panel(str(memory_path)) or {'积分':0,'经验值':0,'体力':100,'商业嗅觉':0}
+            if 'social_insight' in set(((st_pre.get('mechanics') or {}).get('host_skills') or [])) and task_reward.get('积分'):
+                task_reward['积分']=int(round(task_reward['积分']*1.10))
             for rk,rv in task_reward.items():
                 thost[rk]=thost.get(rk,0)+rv
             rr._atomic(memory_path,engine._simulate_panel(tmem,{'系统宿主':thost}).encode('utf-8'))
@@ -4033,6 +4053,11 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 enforce_channel_gate=True,
                 host_biz=host_biz_now,
                 leverage_active=bool(leverage_triggered),
+                host_skills=list((st_vig_now.get('mechanics') or {}).get('host_skills') or []),
+                heroine_passives={
+                    hn: int((re.search(r'(\d+)', str(((st_vig_now.get('panels') or {}).get(hn) or {}).get('被动', '0'))) or [0, 0])[1])
+                    for hn in save_store.HEROINES
+                },
             )
         if kind=='action':
             dir_mem=memory_path.read_text(encoding='utf-8')
@@ -4887,6 +4912,59 @@ def upgrade_passive_skill(service,body):
             shutil.rmtree(stage)
 
 
+def unlock_host_skill(service,body):
+    """Deterministic zero-stamina, zero-LLM global host skill EXP unlock via RoundStore WAL."""
+    with service.store._locked():
+        guard=_guard_deterministic_tx(service,body,{'request_id','base_revision','save_epoch','skill_id'},'宿主专长解锁')
+        if guard['replayed']:
+            return {'status':'committed','receipt':guard['receipt'],'replayed':True}
+        skill_id=str(body['skill_id'] or '').strip()
+        skill=next((s for s in HOST_SKILLS if s['id']==skill_id),None)
+        if skill is None:
+            raise rr.RoundError('未知宿主全局专长：'+skill_id)
+        files=guard['files']
+        stage=Path(tempfile.mkdtemp(prefix='work-',dir=service.store.runtime))
+        try:
+            for name,raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage/name,raw)
+            engine=rr._engine(service.root,stage)
+            memory_path=stage/rr.FILES[0]
+            memory=memory_path.read_text(encoding='utf-8')
+            st_cur,ly_cur,_=save_store.load_bundle(service.root,files)
+            cur_skills=list((st_cur.get('mechanics') or {}).get('host_skills') or [])
+            if skill_id in cur_skills:
+                raise rr.RoundError(f"宿主专长「{skill['name']}」已解锁")
+            cost_exp=int(skill['cost'])
+            exp_before=engine._read_attr_value(memory,'系统宿主','经验值')
+            if exp_before is None:
+                raise rr.RoundError('正式存档缺少宿主经验值字段')
+            if exp_before<cost_exp:
+                raise rr.RoundError(f"当前经验值不足（解锁「{skill['name']}」需 {cost_exp}，现有 {exp_before}）")
+            exp_after=exp_before-cost_exp
+            memory=engine._simulate_panel(memory,{'系统宿主':{'经验值':exp_after}})
+            memory=append_echo(memory,'host_skill_unlocked',skill_id,f"解锁宿主全局专长「{skill['name']}」（-{cost_exp}经验）")
+            rr._atomic(memory_path,memory.encode('utf-8'))
+            st_cur.setdefault('panels',{}).setdefault('系统宿主',{})['经验值']=exp_after
+            st_cur['shop']=save_store.harvest_engine_txt_mutations(st_cur,memory_text=memory).get('shop',st_cur.get('shop'))
+            cur_skills=list((st_cur.get('mechanics') or {}).get('host_skills') or [])
+            if skill_id not in cur_skills:
+                cur_skills.append(skill_id)
+            st_cur.setdefault('mechanics',{})['host_skills']=cur_skills
+            save_store.save_bundle(stage,st_cur,ly_cur)
+            receipt=_publish_deterministic_stage(service,guard,stage,{
+                'kind':'host_skill_unlock',
+                'skill_id':skill_id,
+                'skill_name':skill['name'],
+                'cost_exp':cost_exp,
+                'exp_before':exp_before,
+                'exp_after':exp_after,
+            })
+            return {'status':'committed','receipt':receipt,'replayed':False}
+        finally:
+            shutil.rmtree(stage)
+
+
 def acquire_intel(service,body):
     """Deterministic zero-stamina acquisition of an unlocked one-time commercial intel item."""
     with service.store._locked():
@@ -4960,8 +5038,11 @@ def toggle_business_leverage(service,body):
             istate=parse_intel_block(memory)
             biz=engine._read_attr_value(memory,'系统宿主','商业嗅觉')
             biz=0 if biz is None else biz
+            st_lev,_,_=save_store.load_bundle(service.root,files)
+            h_skills_lev=set(((st_lev.get('mechanics') or {}).get('host_skills') or []))
             if action=='arm':
-                min_biz=int(catalog.get('leverage_min_biz',60))
+                base_min_biz=int(catalog.get('leverage_min_biz',60))
+                min_biz=min(base_min_biz,45) if 'biz_leverage_plus' in h_skills_lev else base_min_biz
                 if biz<min_biz:
                     raise rr.RoundError(f'启用商业杠杆需要商业嗅觉 ≥ {min_biz}（当前 {biz}）')
                 if not isinstance(intel_id,str) or intel_id not in istate['held']:

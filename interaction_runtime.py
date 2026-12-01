@@ -748,10 +748,15 @@ def view(store, files=None):
             'visual_assets': scan_visual_assets(store.root),
             'vigilance': parse_public_vigilance(memory, save_state=bundle_state),
             'passive_tiers': [dict(x) for x in sp.passive_levels(store.root)],
+            'host_skills': sp.host_skills_view(bundle_state),
             'secrets_unlocked': list(mech.get('secrets_unlocked', [])),
             'intel': {
                 **intel_state,
-                'leverage_min_biz': intel_cat.get('leverage_min_biz', 60),
+                'leverage_min_biz': (
+                    min(int(intel_cat.get('leverage_min_biz', 60)), 45)
+                    if 'biz_leverage_plus' in set(mech.get('host_skills') or [])
+                    else intel_cat.get('leverage_min_biz', 60)
+                ),
                 'catalog': intel_cat.get('items', []),
             },
             'tasks': engine._parse_task_block(memory),
@@ -1505,8 +1510,18 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
             )
             tension_quadrant = tp.get('quadrant', 'neutral')
         public_multi = (privacy == 'open_public' and len(cast_here) >= 2)
+        rec_passive_lv = 0
+        if recipient in save_store.HEROINES:
+            raw_pas_str = str(((bundle_state.get('panels') or {}).get(recipient) or {}).get('被动', '0'))
+            m_pas = re.search(r'(\d+)', raw_pas_str)
+            rec_passive_lv = int(m_pas.group(1)) if m_pas else 0
         if is_intimate_gift:
-            if tension_quadrant in ('resentful', 'true_reject') or (public_multi and tension_quadrant != 'yielding'):
+            if rec_passive_lv >= 4 and tension_quadrant != 'resentful' and not public_multi:
+                react_guide = (
+                    f"该物品属私密贴身礼赠，但你对 {recipient} 已具备「深渊支配 Lv.4」心理压制，"
+                    "她虽略感羞赧或矜持犹豫，仍会顺从或半推半就收下（无须强硬拒收）。"
+                )
+            elif tension_quadrant in ('resentful', 'true_reject') or (public_multi and tension_quadrant != 'yielding'):
                 react_guide = (
                     f"该物品属明显越界的私密贴身礼赠，且当前 {recipient} 防线严密/存在反感或有他人在场，"
                     "请严格贴合角色性格与当前态势演出惊愕、冷脸斥责或尴尬当场推回礼盒（严禁强行欣然收下）。"

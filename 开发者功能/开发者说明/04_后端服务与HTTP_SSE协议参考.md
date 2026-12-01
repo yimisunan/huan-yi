@@ -101,7 +101,7 @@
 
 ### 3.2 正式互动、档案室、确定性交易、任务、流式推送与桥接路由（`story_service.py`，36 个路由）
 
-> **统一行动与确定性交易分界**：地图移动、道具部分/整组赠予（`transfer_item`）、主动道具使用（`use_item`）、隐蔽装置部署/回收/远程查看（`deploy_item` / `retrieve_item` / `inspect_deployed`）、私密珍藏互动（`keepsake_action`）、剧情内 `【商城定制】` 进货、免费恢复道具与强制休息统一经 `POST /api/story/tasks` 进入 `story_progression.create()`；**档案室存档槽快照/回档/删除、系统商城兑换、动态进货下架、委托奖励领取、经验被动升级、商业情报获取与商业杠杆切换**为 0 体力、0 模型调用的纯确定性事务，经独立路由共用 `RoundStore` WAL 原子落盘并广播 SSE `committed` / `save_reset` / `shop_updated`。
+> **统一行动与确定性交易分界**：地图移动、道具部分/整组赠予（`transfer_item`）、主动道具使用（`use_item`）、隐蔽装置部署/回收/远程查看（`deploy_item` / `retrieve_item` / `inspect_deployed`）、私密珍藏互动（`keepsake_action`）、剧情内 `【商城定制】` 进货、免费恢复道具与强制休息统一经 `POST /api/story/tasks` 进入 `story_progression.create()`；**档案室存档槽快照/回档/删除、系统商城兑换、动态进货下架、委托奖励领取、经验被动升级、宿主全局专长解锁（`POST /api/story/skill/unlock`）、商业情报获取与商业杠杆切换**为 0 体力、0 模型调用的纯确定性事务，经独立路由共用 `RoundStore` WAL 原子落盘并广播 SSE `committed` / `save_reset` / `shop_updated`。
 
 | # | 方法 | 路径 | 鉴权 | 关键参数 / Body | 核心行为与返回 |
 |---|---|---|---|---|---|

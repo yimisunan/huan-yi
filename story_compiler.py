@@ -984,8 +984,8 @@ def _heroine_passive_desc(lv_num, *, remote=False):
         return f'认知欺诈滤镜生效(她潜意识会优先替你的反常靠近找合理解释{eye})'
     if lv_num == 3:
         eye = '且你能敏锐洞察她的防线裂口' if not remote else ''
-        return f'疲劳诱导生效(焦灼、劳作或抗拒会令她心神更快倦怠松懈，潜意识仍易替你合理化{eye})'
-    return '防线支配生效(你几乎一眼看穿她的虚实，高压之下她高羞耻矜持防线亦会被直接穿透溃散)'
+        return f'心防瓦解生效(焦灼抗拒更快令她松懈，芥蒂更易平复且生理湿润与敏锐度显著放大{eye})'
+    return '深渊支配生效(你几乎一眼看穿她的虚实，她对你的越界与私密示好难生强拒，高羞耻矜持防线极易溃散)'
 
 
 def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, include_points=False, intel_catalog=None, text=''):
@@ -1183,6 +1183,20 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             flags.append('身下尚干爽未濡湿(严禁提前描写流淫水或湿透)')
         if w_val >= 60 and shame >= 75:
             flags.append('【高羞耻生理背叛反差】嘴上与理智仍死守端庄，身下却已不受控地湿透')
+
+        h_skills_sc = set(mech.get('host_skills') or [])
+        for sk_it in ((state or {}).get('host_skills') or []):
+            if isinstance(sk_it, dict) and sk_it.get('unlocked') and sk_it.get('id'):
+                h_skills_sc.add(str(sk_it['id']))
+            elif isinstance(sk_it, str) and sk_it:
+                h_skills_sc.add(sk_it)
+        if (not remote) and ('social_insight' in h_skills_sc):
+            if resentment >= 30:
+                flags.append('【微表情读心预警】她心底积压着明显芥蒂与抵触，此刻切忌硬推越界或赠予私密贴身物')
+            elif resentment >= 15:
+                flags.append('【微表情读心提示】她尚留有轻微顾虑与心结，宜先温和安抚缓和气氛')
+            elif tension_prof.get('quadrant') == 'yielding' or lv_num >= 4:
+                flags.append('【微表情读心提示】她对你的近距示好与贴身礼赠接受度颇高')
 
         if desire >= 85:
             flags.append('欲望处于高位滞留(呼吸与克制极难维持)')

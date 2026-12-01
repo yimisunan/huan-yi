@@ -586,6 +586,70 @@ class AdultSystemsV4Tests(unittest.TestCase):
         self.assertEqual(st['intimate']['host_phys']['release_count'], 1)
         self.assertGreaterEqual(st['intimate']['host_phys']['refractory'], 1)
 
+    def test_08_dual_track_xp_skills_plan_a_and_b(self):
+        # 1. Passive costs calibrated to 20/50/90/150
+        tiers = sp.passive_levels(self.root)
+        self.assertEqual([t['cost'] for t in tiers], [0, 20, 50, 90, 150])
+
+        # 2. Unlock global host skills via WAL service route (biz_radar + biz_leverage_plus + stealth_cover + social_insight)
+        import shutil
+        (self.root / 'txt文件').mkdir(exist_ok=True)
+        shutil.copy2(ROOT / 'txt文件/商业情报目录.json', self.root / 'txt文件/商业情报目录.json')
+        st, ly, rc = self._load()
+        st['panels']['系统宿主']['经验值'] = 300
+        st['panels']['系统宿主']['商业嗅觉'] = 46
+        st['intel']['held'] = ['INTEL-001']
+        st['npc_mind']['沈知韫']['resentment'] = 32
+        st['panels']['沈知韫']['被动'] = 'Lv.3'
+        self._save(st, ly, rc)
+
+        from flask import Flask
+        app = Flask('xp-skills')
+        ss.register_story_routes(app, self.root)
+        client = app.test_client()
+
+        snap0 = client.get('/api/story/live').get_json()
+        rev = snap0['revision']
+        ep = snap0['save_epoch']
+        for i, sid in enumerate(('biz_radar', 'biz_leverage_plus', 'stealth_cover', 'social_insight'), 1):
+            r = client.post(
+                '/api/story/skill/unlock',
+                headers={'X-Story-Client': '1'},
+                json={'request_id': f'sk-{i}', 'base_revision': rev, 'save_epoch': ep, 'skill_id': sid},
+            )
+            self.assertEqual(r.status_code, 200, r.get_json())
+            rev = r.get_json()['snapshot']['revision']
+
+        # biz_leverage_plus lowers arming threshold from 60 to 45 -> biz=46 succeeds!
+        snap1 = client.get('/api/story/live').get_json()
+        self.assertEqual(snap1['world']['intel']['leverage_min_biz'], 45)
+        r_arm = client.post(
+            '/api/story/intel/leverage',
+            headers={'X-Story-Client': '1'},
+            json={'request_id': 'arm-46', 'base_revision': snap1['revision'], 'save_epoch': snap1['save_epoch'], 'action': 'arm', 'intel_id': 'INTEL-001'},
+        )
+        self.assertEqual(r_arm.status_code, 200, r_arm.get_json())
+
+        # biz_radar boosts HOST_09 biz (+2 extra -> 6) and track3 pts (+15%)
+        res_h = ic.process_host_system([ic._event_tag('HOST_09')], {}, str(self.root / rr.FILES[0]), host_skills=['biz_radar'])
+        self.assertGreaterEqual(res_h.get('商业嗅觉', 0), 6)
+
+        # Lv.3 heals resentment +50% (base 20 -> 30)
+        st_m, _, _ = self._load()
+        sp.advance_npc_mind(
+            st_m, {}, active_cast=['沈知韫'], action_category='A',
+            events={'affection_events': {'沈知韫': [ic._event_tag('AFFECTION_10')]}, 'shame_events': {}, 'ds_events': {}, 'host_events': []},
+            engine=ic,
+        )
+        self.assertEqual(st_m['npc_mind']['沈知韫']['resentment'], 2)
+
+        # social_insight surfaces resentment warning in qualitative brief
+        mem_txt = (self.root / save_store.RENDERED_MEMORY_PATH).read_text(encoding='utf-8')
+        v_now = ir.view(rr.RoundStore(self.root), _files_snapshot(self.root))
+        v_now['npc_mind'] = {'沈知韫': {'resentment': 32}}
+        brief = sc.compile_state_qualitative_brief(v_now, mem_txt)
+        self.assertIn('微表情读心预警', brief)
+
 if __name__ == '__main__':
     unittest.main()
 

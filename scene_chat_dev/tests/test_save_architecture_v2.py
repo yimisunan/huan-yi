@@ -645,7 +645,7 @@ class SaveArchitectureV2Tests(unittest.TestCase):
 
         # (9a) Dynamic EXP costs from 互动运行配置.json
         tiers = sp.passive_levels(self.tmp)
-        self.assertEqual([t['cost'] for t in tiers], [0, 20, 50, 110, 220])
+        self.assertEqual([t['cost'] for t in tiers], [0, 20, 50, 90, 150])
 
         # (9b) Nap max once per day (+15) + Insomnia non-stacking (-5) + Overnight +40 stamina for non-insomniac heroines
         st, ly, _ = save_store.load_bundle(self.tmp)
