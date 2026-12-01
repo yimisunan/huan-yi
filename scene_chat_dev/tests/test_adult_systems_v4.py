@@ -761,6 +761,96 @@ class AdultSystemsV4Tests(unittest.TestCase):
         self.assertLess(st_noise['intimate']['noise_risk'], 60)
         self.assertTrue(meta_noise.get('stealth_alert'))
 
+    def test_10_climax_gating_and_daily_ds04_guard(self):
+        # 1. Turn 1 daily Option B slip accident (DS_01 + stray DS_04, no SHAME_02+, no body_acts):
+        #    MUST NOT enter intimate scene_active, MUST NOT drain vigor, MUST keep climax == 0.
+        st1 = save_store.default_state()
+        ic.advance_intimate_state(
+            st1,
+            {'shame_events': {}, 'ds_events': {'沈知韫': ['刺激_视觉', '刺激_物理']}, 'host_events': []},
+            active_cast=['沈知韫'],
+            category='B',
+            prose_text='她脚踝一崴滑开半侧肩线，停在将撞未撞的临界半拍。',
+        )
+        self.assertFalse(st1['intimate']['scene_active'])
+        self.assertEqual(st1['intimate']['session_beats'], 0)
+        self.assertEqual(st1['intimate']['host_phys']['climax'], 0)
+        self.assertEqual(st1['intimate']['host_phys']['vigor'], 100)
+        self.assertGreater(st1['intimate']['host_phys']['desire'], 0)
+
+        # 2. Light tease (SHAME_01) inside active scene without body_acts: desire rises, climax stays 0
+        st2 = save_store.default_state()
+        st2['intimate']['scene_active'] = True
+        st2['intimate']['host_phys']['desire'] = 40
+        ic.advance_intimate_state(
+            st2,
+            {'shame_events': {'沈知韫': ['C烈度_轻度']}, 'ds_events': {}, 'host_events': []},
+            active_cast=['沈知韫'],
+            category='C',
+        )
+        self.assertEqual(st2['intimate']['host_phys']['climax'], 0)
+
+        # 3. Mid intimate (SHAME_02) without body_acts: 0 when low desire (<35), gentle +4..+7 when desire>=35
+        st3_low = save_store.default_state()
+        st3_low['intimate']['scene_active'] = True
+        st3_low['intimate']['host_phys']['desire'] = 10
+        ic.advance_intimate_state(
+            st3_low,
+            {'shame_events': {'沈知韫': ['C烈度_中度']}, 'ds_events': {}, 'host_events': []},
+            active_cast=['沈知韫'],
+            category='B',
+        )
+        self.assertEqual(st3_low['intimate']['host_phys']['climax'], 0)
+
+        st3_warm = save_store.default_state()
+        st3_warm['intimate']['scene_active'] = True
+        st3_warm['intimate']['host_phys']['desire'] = 40
+        ic.advance_intimate_state(
+            st3_warm,
+            {'shame_events': {'沈知韫': ['C烈度_中度']}, 'ds_events': {}, 'host_events': []},
+            active_cast=['沈知韫'],
+            category='B',
+        )
+        self.assertGreaterEqual(st3_warm['intimate']['host_phys']['climax'], 4)
+        self.assertLessEqual(st3_warm['intimate']['host_phys']['climax'], 8)
+
+        # 4. Deep intimate (SHAME_03) & heavy sex (SHAME_04) progress smoothly (deep < heavy)
+        st4_deep = save_store.default_state()
+        st4_deep['intimate']['scene_active'] = True
+        st4_deep['intimate']['host_phys']['desire'] = 50
+        ic.advance_intimate_state(
+            st4_deep,
+            {'shame_events': {'沈知韫': ['C烈度_深度']}, 'ds_events': {}, 'host_events': []},
+            active_cast=['沈知韫'],
+            category='C',
+        )
+        st4_heavy = save_store.default_state()
+        st4_heavy['intimate']['scene_active'] = True
+        st4_heavy['intimate']['host_phys']['desire'] = 50
+        ic.advance_intimate_state(
+            st4_heavy,
+            {'shame_events': {'沈知韫': ['C烈度_重度']}, 'ds_events': {}, 'host_events': []},
+            active_cast=['沈知韫'],
+            category='C',
+            body_acts={'沈知韫': ['core']},
+        )
+        self.assertGreaterEqual(st4_deep['intimate']['host_phys']['climax'], 15)
+        self.assertLessEqual(st4_deep['intimate']['host_phys']['climax'], 24)
+        self.assertGreater(st4_heavy['intimate']['host_phys']['climax'], st4_deep['intimate']['host_phys']['climax'])
+
+        # 5. Stage 2 static spec includes anti-false-DS_04 and disheveled shoulder-slip guidance within 12K budget
+        mem_txt = (self.root / save_store.RENDERED_MEMORY_PATH).read_text(encoding='utf-8')
+        store = rr.RoundStore(self.root)
+        v = ir.view(store, _files_snapshot(self.root))
+        spec = sc.build_settlement_spec(
+            self.root, v, {}, '测试', {}, None, '', {}, {}, mem_txt, {}, {}, ''
+        )
+        sys_p = spec['system_prompt']
+        self.assertIn('将撞未撞/纯走光/礼貌递物扶人禁打', sys_p)
+        self.assertIn('disheveled(滑肩/散乱)', sys_p)
+        self.assertLess(len(sys_p), 12000)
+
 if __name__ == '__main__':
     unittest.main()
+
 

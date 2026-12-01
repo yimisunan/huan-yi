@@ -5067,7 +5067,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
 
     # 3. 依据本轮事件判定亲密进行态、宿主释放、肾上腺素与自动身体余韵痕迹
     intimate_shame_tags = {_event_tag('SHAME_02'), _event_tag('SHAME_03'), _event_tag('SHAME_04'), _event_tag('SHAME_06'), _event_tag('SHAME_07')}
-    intimate_ds_tags = {_event_tag('DS_04'), _event_tag('DS_06'), _event_tag('DS_07'), _event_tag('DS_14'), _event_tag('DS_15'), _event_tag('DS_16'), _event_tag('DS_17')}
+    ds04_tag = _event_tag('DS_04')
+    intimate_ds_core_tags = {_event_tag('DS_06'), _event_tag('DS_07'), _event_tag('DS_14'), _event_tag('DS_15'), _event_tag('DS_16'), _event_tag('DS_17')}
+    intimate_ds_tags = intimate_ds_core_tags | {ds04_tag}
     climax_tag = _event_tag('DS_17')
     creampie_tags = {_event_tag('SHAME_06'), _event_tag('SHAME_07')}
     release_shame_tags = {_event_tag('SHAME_05'), _event_tag('SHAME_06'), _event_tag('SHAME_07')}
@@ -5078,6 +5080,10 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     sensory_ds_tags = {_event_tag('DS_01'), _event_tag('DS_02'), _event_tag('DS_03')}
 
     triggered_intimate = False
+    ds04_hit = False
+    has_heavy_sex = False
+    has_deep_intimate = False
+    has_mid_intimate = False
     climax_hit = False
     host_released = False
     shame_backlash_hit = False
@@ -5094,8 +5100,10 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     for hname in save_store.HEROINES:
         stags = set(shame_ev.get(hname) or ())
         dtags = set(ds_ev.get(hname) or ())
-        if (stags & intimate_shame_tags) or (dtags & intimate_ds_tags):
+        if (stags & intimate_shame_tags) or (dtags & intimate_ds_core_tags):
             triggered_intimate = True
+        if ds04_tag in dtags:
+            ds04_hit = True
         if stags & release_shame_tags:
             host_released = True
         if stags & charm_backlash_shame_tags:
@@ -5107,13 +5115,16 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         if _event_tag('SHAME_04') in stags or (stags & creampie_tags):
             max_desire_c_gain = max(max_desire_c_gain, 28)
             heroine_c_intensity[hname] = 'heavy'
+            has_heavy_sex = True
         elif _event_tag('SHAME_03') in stags:
             max_desire_c_gain = max(max_desire_c_gain, 22)
             heroine_c_intensity[hname] = 'deep'
+            has_deep_intimate = True
         elif _event_tag('SHAME_02') in stags:
             max_desire_c_gain = max(max_desire_c_gain, 14)
             heroine_c_intensity[hname] = 'mid'
-        elif _event_tag('SHAME_01') in stags or _event_tag('DS_04') in dtags:
+            has_mid_intimate = True
+        elif _event_tag('SHAME_01') in stags or ds04_tag in dtags:
             max_desire_c_gain = max(max_desire_c_gain, 8)
             heroine_c_intensity[hname] = 'light'
         if stags & high_noise_shame:
@@ -5257,7 +5268,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             if upd.get('condition') in save_store.KEEPSAKE_CONDITIONS:
                 target_k['condition'] = upd['condition']
 
-    # 5. 更新亲密进行态与慢燃拍数
+    # 5. 更新亲密进行态与慢燃拍数（日常 A/B 档仅单独 DS_04 且无实质部位互动时不误拉入亲密场）
+    if ds04_hit and (was_scene_active or str(category or '').upper() == 'C' or any(resolved_body_acts.values())):
+        triggered_intimate = True
     if sleep_kind != 'overnight' and not location_changed:
         explicit_active = ss.get('intimate_active') if 'intimate_active' in ss and type(ss.get('intimate_active')) is bool else None
         if triggered_intimate or explicit_active is True:
@@ -5305,7 +5318,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             cur_w = 20 if has_fluid_lock else 0
         else:
             h_acts = list(acts_by_h.get(hname) or [])
-            h_ds_active = any(t in intimate_ds_tags for t in (ds_ev.get(hname) or ()))
+            h_ds_active = any(t in intimate_ds_core_tags for t in (ds_ev.get(hname) or ())) or (
+                ds04_tag in (ds_ev.get(hname) or ()) and (intl.get('scene_active') or triggered_intimate or bool(h_acts))
+            )
             h_core_dev = int((bd.get(hname) or {}).get('core', 0) or 0)
             p_raw = phys_info.get(hname)
             p_phase = str(p_raw.get('phase') if isinstance(p_raw, dict) else (p_raw or ''))
@@ -5372,18 +5387,25 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             elif category == 'A':
                 cur_h_des = max(0, cur_h_des - 6)
 
-        # 仅实质身体刺激推进主角射精临界 climax（纯视觉/把玩珍藏绝不虚涨临界）
-        has_physical_stim = bool(
-            any(acts_by_h.values())
-            or service_desire_bonus > 0
-            or (intl.get('scene_active') and max_desire_c_gain >= 6)
-        )
-        if has_physical_stim:
-            base_climax_gain = max(10, max_desire_c_gain * 2 + service_desire_bonus)
-            if onstage_max_wet >= 80:
-                base_climax_gain += 6
-            elif onstage_max_wet >= 50:
-                base_climax_gain += 3
+        # 仅实质性亲密刺激按档位推进主角射精临界 climax（纯感官/轻度挑逗/日常误标 DS_04 严禁虚涨临界）
+        has_core_act = any('core' in (zs or ()) for zs in acts_by_h.values())
+        has_service_act = service_desire_bonus > 0
+        base_climax_gain = 0
+        if has_heavy_sex:
+            base_climax_gain = 24 + (4 if has_core_act else 0) + min(6, service_desire_bonus // 2)
+        elif has_deep_intimate:
+            base_climax_gain = 15 + (4 if has_core_act else 0) + min(6, service_desire_bonus // 2)
+        elif has_core_act or has_service_act:
+            base_climax_gain = 12 if has_core_act else min(14, 8 + service_desire_bonus)
+        elif has_mid_intimate and intl.get('scene_active') and cur_h_des >= 35:
+            base_climax_gain = 5
+
+        if base_climax_gain > 0:
+            if base_climax_gain >= 10:
+                if onstage_max_wet >= 80:
+                    base_climax_gain += 6
+                elif onstage_max_wet >= 50:
+                    base_climax_gain += 3
             des_mult = 0.85 + (cur_h_des / 200.0)
             ref_mult = 0.5 if cur_h_ref > 0 else 1.0
             cur_h_climax = min(100, cur_h_climax + max(1, int(round(base_climax_gain * des_mult * ref_mult))))
