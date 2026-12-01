@@ -78,6 +78,43 @@ SHOP_CUSTOM_TAG_RE = re.compile(
 _SHOP_BRACKET_SPAN_RE = re.compile(r'[（(]([^）)]*)[）)]')
 
 
+_GIFT_REJECT_PROSE_RE = re.compile(
+    r'推了回去|推回(?:你|他|桌|礼盒|手边|怀里)|退回(?:去|给|礼盒)?|还给你|拿回去|收回去|绝不收|不会收|别拿这种东西|不要这种东西|拒收|当场拒绝|原封不动(?:地)?推'
+)
+_GIFT_ACCEPT_PROSE_RE = re.compile(
+    r'收下|接过(?:礼盒|袋子|丝袜|睡裙|它|过来|手)|还是收了|揣进|放进(?:包|抽屉|衣柜)|留着吧'
+)
+
+
+def _is_transfer_gift_rejected(op, scene_state, events, messages, *, coy_chars=None, engine=None):
+    """Dual-guard check determining whether a transfer_item gift was rejected by the recipient."""
+    if not isinstance(op, dict) or op.get('code') != 'transfer_item':
+        return False
+    if isinstance(scene_state, dict) and scene_state.get('gift_rejected') is True:
+        return True
+    recipient = str(op.get('recipient') or '').strip()
+    if recipient and recipient in (coy_chars or ()):
+        return False
+    # Event-based hard rejection (explicit refusal/avalanche events on recipient)
+    if recipient and isinstance(events, dict):
+        aff_tags = set((events.get('affection_events') or {}).get(recipient) or [])
+        hard_rej_tags = {'阻止侵犯_成功', '暴力下流_雪崩'}
+        if engine is not None:
+            try:
+                hard_rej_tags.add(engine._event_tag('AFFECTION_01'))
+                hard_rej_tags.add(engine._event_tag('AFFECTION_02'))
+            except Exception:
+                pass
+        if aff_tags & hard_rej_tags:
+            return True
+    # Prose fallback: strong rejection wording without acceptance reversal
+    if isinstance(messages, list) and messages:
+        joined = '\n'.join(str(m.get('text') or '') for m in messages if isinstance(m, dict))
+        if _GIFT_REJECT_PROSE_RE.search(joined) and not _GIFT_ACCEPT_PROSE_RE.search(joined):
+            return True
+    return False
+
+
 def detect_shop_custom_request(text):
     """Detect explicit in-story custom shop restock tag (e.g. 【商城定制】) and return trimmed query or None."""
     if not isinstance(text, str) or not text.strip():
@@ -3917,9 +3954,26 @@ def apply_staged(store,engine,stage,body,files,parsed):
             updated_memory_text=append_echo(updated_memory_text,'task_completed',completed_task_info['id'],summary)
         if updated_memory_text!=memory_text_now:
             rr._atomic(memory_path,updated_memory_text.encode('utf-8'))
+    gift_rejected_info=None
     if body['operation'] and kind!='item':
-        op_clock=_clock_label({'clock':parsed['clock']})
-        rr._engine_call(engine.apply_interaction_operation,body['operation'],clock_str=op_clock)
+        op_now=body['operation']
+        ss_pre=value.get('scene_state') if isinstance(value.get('scene_state'),dict) else {}
+        if _is_transfer_gift_rejected(
+            op_now, ss_pre, events, body.get('messages') or value.get('messages') or [],
+            coy_chars=coy_chars, engine=engine,
+        ):
+            rej_item=next(
+                (it for it in ((st_pre.get('items') or {}).get('active') or []) if isinstance(it,dict) and it.get('id')==op_now.get('item_id')),
+                None,
+            )
+            gift_rejected_info={
+                'item_id':str(op_now.get('item_id') or ''),
+                'item_name':str((rej_item or {}).get('name') or op_now.get('item_id') or '该物品'),
+                'recipient':str(op_now.get('recipient') or ''),
+            }
+        else:
+            op_clock=_clock_label({'clock':parsed['clock']})
+            rr._engine_call(engine.apply_interaction_operation,op_now,clock_str=op_clock)
     item_receipt=None
     if kind=='item':
         item_receipt=parsed['cost']['item']
@@ -4267,6 +4321,11 @@ def apply_staged(store,engine,stage,body,files,parsed):
              for key,old in before_values.items() for name,attr in (key,) if key in after_values and after_values[key]!=old]
     extra_changes,state_notes=collect_state_deltas(st_pre_snap,st_final,intimate_meta=intimate_meta)
     changes.extend(extra_changes)
+    if gift_rejected_info:
+        state_notes.append({
+            'level': 'warn',
+            'text': f"「{gift_rejected_info['item_name']}」被{gift_rejected_info['recipient']}拒收退回，已保留在行囊中",
+        })
     receipt={'request_id':body['request_id'],'kind':kind,'reserved':parsed['cost']['total'],'refunded':parsed['refund'],
              'items_changed':(files[rr.FILES[1]] or b'')!=(stage/rr.FILES[1]).read_bytes(),
              'task_after':engine._parse_task_block(after_memory),
@@ -4278,7 +4337,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
              'memory_round':runtime['memory_round'],
              'closed_round':runtime['last_closed'] if closed else None,'phase':runtime['phase'],'item_budget':20-runtime['item_recovered'],
              'sleep_completed':parsed['sleep']['kind']=='overnight','_scene_known_by':scene_known_by,
-             'intimate_meta':intimate_meta,'shop_added':shop_added,'shop_rejected':shop_rejected}
+             'intimate_meta':intimate_meta,'shop_added':shop_added,'shop_rejected':shop_rejected,'gift_rejected':gift_rejected_info}
     return runtime,receipt
 
 

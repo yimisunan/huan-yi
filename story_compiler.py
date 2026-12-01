@@ -3016,6 +3016,12 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '纯物理小工具（如反光镜面钢笔、复写活页本、护踝绷带、净肤巾等非电子布设物）须设 grade:"T1"、usage_mode:"reusable_tool"或"consumable_target"、system_effect:""，严禁误标 deployable_device 或 deploy_device:*；'
             '道具非修改器：严禁直接增减属性/数值，仅限间接辅助。'
         )
+    if isinstance(resolved_op, dict) and resolved_op.get('code') == 'transfer_item':
+        user_context['transfer_gift_rule'] = (
+            '本轮执行了道具赠予（transfer_item）。请核对前台正文：'
+            '若接收人明确拒收、当场推回或退还该礼物（并未收下），必须在 resolution.scene_state.gift_rejected 填 true；'
+            '若已收下（含嘴硬半推半就收下或暂留手边）则省略或填 false。'
+        )
     return {
         'system_prompt': system_prompt,
         'system_sha256': _digest_text(system_prompt),

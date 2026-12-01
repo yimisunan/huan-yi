@@ -943,5 +943,81 @@ class ItemVisibilityAndOpsTests(unittest.TestCase):
         self.assertEqual(r.get_json()['count'], 1)
 
 
+    def test_intimate_gift_state_reaction_and_rejection_loop(self):
+        # 1. Foreground _describe_operation_context differentiates high-defense rejection vs yielding acceptance
+        silk_item = {
+            'id': 'ITEM-777', 'name': '高定超薄暗纹丝袜礼盒', 'category': 'sensual',
+            'desc': '意大利工坊 8D 超薄哑光丝袜礼盒，附脚踝暗纹提花与蕾丝防滑边。',
+            'quantity': 1, 'giftable': True,
+        }
+        tea_item = {
+            'id': 'ITEM-778', 'name': '手工茉莉冷萃茶包', 'category': 'daily',
+            'desc': '清淡不甜腻的日常小礼。',
+            'quantity': 1, 'giftable': True,
+        }
+        bundle_strict = {
+            'items': {'active': [silk_item, tea_item], 'deployed': []},
+            'panels': {'徐念薇': {'好感': 30, '羞耻': 96, '欲望': 0, '堕落': 0, '被动': 0}},
+            'npc_mind': {'徐念薇': {'resentment': 0}},
+            'buffs': {},
+            'intimate': {'privacy': 'locked_private'},
+        }
+        ctx_rej = ir._describe_operation_context(
+            {'code': 'transfer_item', 'item_id': 'ITEM-777', 'recipient': '徐念薇', 'quantity': 1},
+            {'cast': ['徐念薇']},
+            bundle_strict,
+            '',
+        )
+        self.assertTrue(ctx_rej['is_intimate_gift'])
+        self.assertEqual(ctx_rej['tension_quadrant'], 'true_reject')
+        self.assertIn('推回礼盒', ctx_rej['instruction'])
+        self.assertIn('严禁强行欣然收下', ctx_rej['instruction'])
+
+        # Daily gift to same heroine stays normal (not intimate gift)
+        ctx_tea = ir._describe_operation_context(
+            {'code': 'transfer_item', 'item_id': 'ITEM-778', 'recipient': '徐念薇', 'quantity': 1},
+            {'cast': ['徐念薇']},
+            bundle_strict,
+            '',
+        )
+        self.assertFalse(ctx_tea['is_intimate_gift'])
+        self.assertNotIn('严禁强行欣然收下', ctx_tea['instruction'])
+
+        # Yielding heroine in private room gets positive acceptance guide
+        bundle_yield = {
+            'items': {'active': [silk_item], 'deployed': []},
+            'panels': {'徐念薇': {'好感': 85, '羞耻': 40, '欲望': 60, '堕落': 45, '被动': 2}},
+            'npc_mind': {'徐念薇': {'resentment': 0}},
+            'buffs': {},
+            'intimate': {'privacy': 'locked_private'},
+        }
+        ctx_ok = ir._describe_operation_context(
+            {'code': 'transfer_item', 'item_id': 'ITEM-777', 'recipient': '徐念薇', 'quantity': 1},
+            {'cast': ['徐念薇']},
+            bundle_yield,
+            '',
+        )
+        self.assertTrue(ctx_ok['is_intimate_gift'])
+        self.assertEqual(ctx_ok['tension_quadrant'], 'yielding')
+        self.assertIn('欣然收下', ctx_ok['instruction'])
+
+        # 2. Dual-guard _is_transfer_gift_rejected: explicit flag, prose fallback, and coy_chars protection
+        op_silk = {'code': 'transfer_item', 'item_id': 'ITEM-777', 'recipient': '徐念薇', 'quantity': 1}
+        self.assertTrue(sp._is_transfer_gift_rejected(op_silk, {'gift_rejected': True}, {}, []))
+        self.assertTrue(sp._is_transfer_gift_rejected(
+            op_silk, {}, {},
+            [{'kind': 'dialogue', 'speaker': '徐念薇', 'text': '把礼盒原封不动地推了回去，冷声道：拿回去。'}],
+        ))
+        # Coy acceptance must NOT be falsely treated as rejected
+        self.assertFalse(sp._is_transfer_gift_rejected(
+            op_silk, {}, {},
+            [{'kind': 'dialogue', 'speaker': '徐念薇', 'text': '嘴上嗔怪着推了回去，耳尖却发红，最终还是收下了。'}],
+            coy_chars={'徐念薇'},
+        ))
+        self.assertFalse(sp._is_transfer_gift_rejected(
+            op_silk, {}, {},
+            [{'kind': 'narration', 'speaker': '', 'text': '她微微垂眸，将丝袜礼盒轻轻接过收下。'}],
+        ))
+
 if __name__ == '__main__':
     unittest.main()

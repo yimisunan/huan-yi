@@ -1477,12 +1477,67 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
         if not item:
             return None
         qty = resolved.get('quantity') or item.get('quantity', 1)
+        recipient = str(resolved.get('recipient') or '')
+        cat = str(item.get('category') or '').strip().lower()
+        item_blob = f"{item.get('name', '')} {item.get('desc', '')}"
+        is_intimate_gift = (
+            cat == 'sensual'
+            or bool(re.search(r'丝袜|黑丝|白丝|睡裙|睡衣|内衣|内裤|底裤|蕾丝|束缚|项圈|情趣|吊带|香露|催情', item_blob))
+        )
+        tension_quadrant = 'neutral'
+        cast_here = list(state.get('cast') or []) if isinstance(state, dict) else []
+        privacy = str(((bundle_state.get('intimate') or {}).get('privacy') or 'open_public'))
+        if recipient in save_store.HEROINES:
+            import injection_core as ic_mod
+            hp = (bundle_state.get('panels') or {}).get(recipient) or {}
+            mind = (bundle_state.get('npc_mind') or {}).get(recipient) or {}
+            buffs_map = (bundle_state.get('buffs') or {}).get(recipient) or []
+            tp = ic_mod.compute_tension_profile(
+                recipient,
+                cur_aff=hp.get('好感', 50),
+                cur_shame=hp.get('羞耻', 100),
+                cur_des=hp.get('欲望', 0),
+                cur_dep=hp.get('堕落', 0),
+                cur_passive=hp.get('被动', 0),
+                privacy=privacy,
+                has_buff=bool(buffs_map),
+                resentment=mind.get('resentment', 0),
+            )
+            tension_quadrant = tp.get('quadrant', 'neutral')
+        public_multi = (privacy == 'open_public' and len(cast_here) >= 2)
+        if is_intimate_gift:
+            if tension_quadrant in ('resentful', 'true_reject') or (public_multi and tension_quadrant != 'yielding'):
+                react_guide = (
+                    f"该物品属明显越界的私密贴身礼赠，且当前 {recipient} 防线严密/存在反感或有他人在场，"
+                    "请严格贴合角色性格与当前态势演出惊愕、冷脸斥责或尴尬当场推回礼盒（严禁强行欣然收下）。"
+                )
+            elif tension_quadrant == 'coy_tension':
+                react_guide = (
+                    f"该物品属私密贴身礼赠，当前 {recipient} 处于欲拒还迎张力态，"
+                    "可刻画耳根发烫、嘴上嗔怪没分寸或不合适，但未真推开而半推半就收下或先搁在手边。"
+                )
+            elif tension_quadrant == 'yielding':
+                react_guide = (
+                    f"该物品属私密贴身礼赠，当前 {recipient} 防线已松动且关系到位，"
+                    "可自然流露隐秘悸动并欣然收下，顺势谈及质感贴合度或留待独处试穿。"
+                )
+            else:
+                react_guide = (
+                    f"该物品属私密贴身礼赠，请结合 {recipient} 当前好感、羞耻与场合隐私审慎演绎回应；"
+                    "若防线仍高或场合不宜则婉拒退回，不可生硬顺从。"
+                )
+        elif tension_quadrant == 'resentful':
+            react_guide = f"当前 {recipient} 对主角心存明显裂痕与防备，请按人设体现冷淡疏离，可直接拒收推回或冷处理。"
+        else:
+            react_guide = "请具体描写递交时的手部接触、拆看反应与角色性格回应。"
         return {
             'kind': 'transfer_item',
             'item': {'id': item['id'], 'name': item['name'], 'desc': item.get('desc', '')},
-            'recipient': resolved.get('recipient', ''),
+            'recipient': recipient,
             'quantity': qty,
-            'instruction': f"玩家将「{item['name']}」×{qty} 亲手赠予在场的 {resolved.get('recipient', '')}（{item.get('desc', '')[:80]}）；请具体描写递交时的手部接触、拆看反应与角色性格回应。",
+            'is_intimate_gift': is_intimate_gift,
+            'tension_quadrant': tension_quadrant,
+            'instruction': f"玩家试图将「{item['name']}」×{qty} 亲手赠予在场的 {recipient}（{item.get('desc', '')[:80]}）；{react_guide}",
         }
     if code == 'keepsake_action':
         ks_list = (bundle_state.get('intimate') or {}).get('keepsakes') or []
