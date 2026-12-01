@@ -63,16 +63,16 @@ huan-yi/                                    # 项目根目录（Android: /storag
 ├── story_service.py                        # 正式互动 HTTP/SSE/Long-Polling 服务（37 路由：含 POST /api/story/undo 5 步无污染撤回、GET /api/story/diagnostics 诊断导出、awaiting_review 偏离裁决 /review-decision、DEFAULT_LIVE_LIMIT=10、compact 演播进度、prefs_epoch 心跳与桥接旧窗清理控制）
 ├── story_compiler.py                       # 只读确定性精编器：Zone 0 冻结规则 + 零漂移脱敏切片 Zone 1 + Zone 2 统一自然语言化道具/按需召回/指纹去重/潜台词清洗/一次性软纠偏 + Stage 2 独立缓存 stage2_system、自由文本道具提示与两级 guardrail_check
 ├── interaction_runtime.py                  # 正式连续互动协议：O(limit) 倒序分页、房间级 present_actors 历史可见性、v2 桥接跳过 170 KB live.txt 懒生成与自动 GC（保近 3 任务）、一次性 persona-correction.json 与 8 类登记操作（含 室内氛围 / use_recovery_item / 自由文本实证守卫）
-├── story_progression.py                    # 确定性资源与推进：双态三档体力(日常5/10/15·亲密1/2/3 + floor 10 + vigor双池)、行动前撤回暂存、断电<=15硬锁、活体导演(75拍+subtext_leak遮掩铁律)、16件商城+剧情内【商城定制】T1~T4分阶锁门与非修改器硬护栏
+├── story_progression.py                    # 确定性资源与推进：双态三档体力(日常5/10/15·亲密1/2/3 + floor 10 + vigor双池)、行动前撤回暂存、断电<=15硬锁、活体导演(75拍+subtext_leak遮掩铁律)、23件商城+剧情内【商城定制】T1~T4分阶解耦锁门、偏好礼确定性加值与非修改器硬护栏
 ├── round_runtime.py                        # RoundStore 单一写者事务引擎：可重入 POSIX 锁、_ENGINE_CODE_CACHE、2PC WAL、亲密态 B 档放行与 scene_state 校验
-├── injection_core.py                       # 底层数值与存档引擎：9 大数值系统 + v4 成人深度机制（主角欲火控欲/5区身体开发与特色部位/5阶魅力收支平衡/私密珍藏盒/advance_intimate_state）
+├── injection_core.py                       # 底层数值与存档引擎：9 大数值系统 + v4 成人深度机制（主角欲火控欲/5区身体开发与特色部位/5阶魅力收支平衡/私密珍藏盒/三级官能Buff与同室扩香光环/camera_pro低风险/advance_intimate_state）
 ├── story_reading.py                        # 任务级原文提取投影、过期缓存清理与行级读回执认证器
 ├── relationship_query.py                   # 方向性亲属称谓查询（含 intimate 私密层）、进程内 mtime JSON/JSONL 缓存与 known_by 秘密隔离视图生成器
 ├── scene_chat.py                           # 隔离实验场景聊天服务（.scene-chat/ SQLite）
 ├── scene_world.py                          # 旧存档只读隔离导入器（兼容 P2/P3 存档结构）
 │
 ├── main_template.html                      # 正式剧场首页（顶部聚焦浮层 #composerSheet、收墨撤回坞 #inkCommitDock、#undoTurnBtn & #undoConfirmDialog 无污染撤回、#stageCurtain 含 .is-review 沉浸偏离裁决、一体化档案室 #newGameDialog、#sceneAtmospherePills、六大档案中心）
-├── story_client.js                         # 正式剧场前端主逻辑（#undoConfirmDialog 撤回回填、桥接旧窗清理联动、#stageCurtain.is-review 裁决交互、一体化档案室、方案A+B无弹窗确认、Drama 3 潜台词透传/相邻动作兜底/三女主 .msg-retake-btn 重录/180字导演词隐藏与新情绪胶囊、付费 TTS 预热门禁与 v4 面板）
+├── story_client.js                         # 正式剧场前端主逻辑（#undoConfirmDialog 撤回回填、桥接旧窗清理联动、#stageCurtain.is-review 裁决交互、一体化档案室、商城品级/可兑快捷筛选与💝偏好徽章、方案A+B无弹窗确认、Drama 3 潜台词透传/相邻动作兜底/三女主 .msg-retake-btn 重录/180字导演词隐藏与新情绪胶囊、付费 TTS 预热门禁与 v4 面板）
 ├── story_client.css                        # 剧场设计系统（.stage-curtain.is-review 琥珀金审校态、.msg-retake-btn 重录按钮与 sharp/playful/flustered 情绪胶囊、一体化档案室、5区开发条与珍藏盒卡片、noir/ivory 双主题）
 ├── voice_client.js                         # 共享语音传输库（支持 context_hint/voice_script/retake/raw_params 与 designVoice()）
 ├── voice_manager.html                      # /admin 声学工坊（音色与 A/B 盲测 / ★ 收藏夹 / 参数微调 / ✦ 母带工坊 4 页签）
@@ -86,7 +86,7 @@ huan-yi/                                    # 项目根目录（Android: /storag
 │   ├── 互动运行配置.json                    # 唯一运行参数源（locations、aliases、intimate_continuation_costs 1/2/3 + floor 10 + vigor_*、8 项 operations、director 双轨保底与三档节奏预设）
 │   ├── 隐秘守卫注册表.json                  # 全员暗线秘密与话量基准唯一 SSOT（S01～S04 surface_cover/unlocked_branch/leak_patterns/裁决文案 + 4 人 voice_budgets）
 │   ├── 世界变故库.json                      # 活体世界导演 2.1 统一数据源（75 拍：含脱敏 T1 手机亮屏、T2 min_biz 门控、12 条 sensual_hook、31 条 erotic_accident、sensual_spark_matrix）
-│   ├── 系统商城目录.json                    # 16 件分类商品目录（含可复用 SHOP-013、已对齐引擎的 SHOP-014、pack_qty 与 unlock_req）
+│   ├── 系统商城目录.json                    # 23 件分类商品目录（T1~T4 统一价带、三级官能 Buff、aroma/camera_pro 装置、preferred_by 偏好礼、永久 T4 SHOP-023、pack_qty 与 unlock_req）
 │   ├── 商业情报目录.json                    # 商业嗅觉一次性情报唯一目录
 │   ├── 事件注册表.json                      # 6 组 86 个事件标签与算分参数唯一原源（含 HOST_16 魅力精进、AFFECTION_12 与 SHAME_02 校准）
 │   ├── 关系称谓库.json & 查询.jsonl         # 血缘/社会/法理事实、秘密知情名单与四场合（含 intimate）称谓查询

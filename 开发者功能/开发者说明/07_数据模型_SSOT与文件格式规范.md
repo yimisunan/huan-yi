@@ -141,10 +141,10 @@ flowchart LR
 - 每条固定 13 键：`id`, `name`, `content`, `keywords[]`, `useRegex`, `caseSensitive`, `constantActive`, `enabled`, `priority`, `scanDepth`, `position`, `role`, `injectDepth`。
 - 索引 key 通过正文内 `※索引key※ <prefix>.<name>` 声明（缺标时回退 `name.split('（', 1)[0]`）。共 **8 条 `constantActive: true`**（`lore.命名锁`, `lore.驻地`, `narrative.pace`, `narrative.sensory`, `narrative.dialogue_tts`, `sys.breakout`, `sys.task`, `char.徐志北`）+ **16 条按需/门控条目**（含双通道门控条目 `narrative.intimate` 与 `narrative.vigilance`）。
 
-### 2.5 `txt文件/系统商城目录.json`（3 档 3 类 16 件商品 + 动态货架）
+### 2.5 `txt文件/系统商城目录.json`（4 阶 3 类 23 件商品 + 动态货架）
 - 顶层：`{"version": 1, "tiers": {"low"|"mid"|"high": {"label", "min_price", "max_price"}}, "categories": {"sensual"|"covert"|"daily": {"label"}}, "items": [ShopItem, ...]}`。
-- 单商品固定键：`id`（`^SHOP-\d+$` / 动态 `^DYN-\d+$`）、`name`、`tier`（`low: 1–10`、`mid: 11–50`、`high: 60–999999`）、`price`、`type`、`desc`、`duration`、`expire_rule`、`system_effect`（`""` / `host_stamina:<正整数>` / `buff:<名>:<1-4>:<说明>` / `deploy_device:<camera|audio|aroma>`）、`giftable`（布尔）、`max_per_save`（`null` 或正整数）；可选字段 `category`（`sensual`/`covert`/`daily`）、`usage_mode`（`gift`/`consumable_host`/`consumable_target`/`reusable_tool`/`deployable_device`；`SHOP-013` 为带 `buff:感官缚束:2` 的 `reusable_tool`）、`pack_qty`（单次兑换入囊件数）、`unlock_req`（4 轴 `{min_biz, min_any_affection, min_max_depravity, min_charm, mode}` 叠加门槛：`SHOP-011~014` 绑定魅力/最高堕落/嗅觉混合梯队，杜绝高开局好感穿透）。
-- **硬红线校验**：`story_progression.load_shop_catalog()` 与 `validate_dynamic_shop_items()` 强制禁止毒品/迷药/催情药剂/烟草/精神控制及篡改时效的文案或效果。
+- 单商品固定键：`id`（`^SHOP-\d+$` / 动态 `^DYN-\d+$`）、`name`、`grade`（`T1: 4–20`、`T2: 22–48`、`T3: 55–95`、`T4: 110–180`）、`tier`（`low: 1–20`、`mid: 21–48`、`high: 49–999999`，缺省由 `grade` 自动推导）、`price`、`type`、`desc`、`duration`、`expire_rule`、`system_effect`（`""` / `host_stamina:<正整数>` / `buff:<名>:<1-4>:[L1|L2|L3:]<说明>` / `deploy_device:<camera|camera_pro|audio|aroma>`）、`giftable`（布尔）、`max_per_save`（`null` 或正整数）；可选字段 `category`（`sensual`/`covert`/`daily`）、`usage_mode`（`gift`/`consumable_host`/`consumable_target`/`reusable_tool`/`deployable_device`；含 `SHOP-013`、`SHOP-023` 等带官能 Buff 的永久 `reusable_tool`）、`pack_qty`（单次兑换入囊件数）、`preferred_by`（女主偏好名单子集，命中时 `transfer_item` 触发确定性「投其所好」加值）、`unlock_req`（4 轴 `{min_biz, min_any_affection, min_max_depravity, min_charm, mode}` 叠加门槛，杜绝高开局好感穿透）。
+- **硬红线校验**：`story_progression.load_shop_catalog()` 与 `validate_dynamic_shop_items()` 强制禁止毒品/迷药/烟草/精神控制、篡改时效与直接数值修改器的文案或效果（校验 `name+desc` 前先剥离否定子句）。
 
 ### 2.6 `txt文件/商业情报目录.json`（3 条一次性商业情报）
 - 顶层：`{"version": 1, "leverage_min_biz": 60, "items": [IntelItem, ...]}`。

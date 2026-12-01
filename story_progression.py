@@ -18,24 +18,24 @@ SHOP_ANCHOR = '【商城与回响状态】'
 SHOP_CATALOG_DEFAULT = 'txt文件/系统商城目录.json'
 SHOP_RECENT_LIMIT = 8
 SHOP_ECHO_LIMIT = 4
-SHOP_TIER_RANGES = {'low': (1, 10), 'mid': (11, 59), 'high': (60, 999999)}
+SHOP_TIER_RANGES = {'low': (1, 20), 'mid': (21, 48), 'high': (49, 999999)}
 SHOP_DYNAMIC_LIMIT = 30
 SHOP_GRADES = ('T1', 'T2', 'T3', 'T4')
 SHOP_GRADE_ORDER = {'T1': 1, 'T2': 2, 'T3': 3, 'T4': 4}
 SHOP_GRADE_META = {
-    'T1': {'label': 'T1 · 寻常小物', 'short': 'T1 寻常', 'min_price': 10, 'max_price': 30, 'max_per_save': 3},
-    'T2': {'label': 'T2 · 进阶利器', 'short': 'T2 进阶', 'min_price': 32, 'max_price': 60, 'max_per_save': 3},
-    'T3': {'label': 'T3 · 稀缺重器', 'short': 'T3 稀缺', 'min_price': 65, 'max_price': 120, 'max_per_save': 2},
-    'T4': {'label': 'T4 · 深渊禁品', 'short': 'T4 深渊禁品', 'min_price': 150, 'max_price': 260, 'max_per_save': 1},
+    'T1': {'label': 'T1 · 日常轻氛', 'short': 'T1 日常', 'min_price': 4, 'max_price': 20, 'max_per_save': 5},
+    'T2': {'label': 'T2 · 专属进阶', 'short': 'T2 进阶', 'min_price': 22, 'max_price': 48, 'max_per_save': 3},
+    'T3': {'label': 'T3 · 稀缺重器', 'short': 'T3 稀缺', 'min_price': 55, 'max_price': 95, 'max_per_save': 2},
+    'T4': {'label': 'T4 · 终局臻品', 'short': 'T4 终局', 'min_price': 110, 'max_price': 180, 'max_per_save': 1},
 }
 SHOP_GRADE_T4_RE = re.compile(
-    r'催情|迷情|媚药|发情|失神|遥控|无线震动|跳蛋|项圈|贞操|调教套|奴役|深渊禁|扭转全局|彻底压制|一举定局|绝杀筹码|核心把柄|致命黑料|顶级秘药|强效催化|绝对顺从|强制服从'
+    r'深渊禁|扭转全局|彻底压制|一举定局|绝杀筹码|核心把柄|致命黑料|绝对顺从|强制服从|全息中控|抗反窃听|终局调教|深渊感官锁|顶级禁药'
 )
 SHOP_GRADE_T3_RE = re.compile(
-    r'针孔|窃听|偷拍|监听|追踪器|隐蔽监控|微型摄像|拘束|手铐|束缚带|捆绑|情趣器具|高阶|稀缺|核心人脉|商业筹码|重磅筹码|催化滴剂|暗中调查|破防'
+    r'催情|迷情|媚药|发情|失神|强效催化|顶级秘药|遥控|无线震动|跳蛋|项圈|贞操|调教套|针孔|窃听|偷拍|监听|追踪器|隐蔽监控|微型摄像|扩香机|香薰机|拘束|手铐|束缚带|捆绑|情趣器具|高阶|稀缺|核心人脉|商业筹码|重磅筹码|暗中调查|破防'
 )
 SHOP_GRADE_T2_RE = re.compile(
-    r'精油|香薰|香氛|丝袜|睡裙|蕾丝|情趣|眼罩|冰玉|公关礼盒|厚礼|定制礼|微醺|桃露'
+    r'高定丝袜|暗纹丝袜|丝袜礼盒|真丝睡裙|睡裙礼盒|情趣|眼罩|冰玉|公关礼盒|厚礼|定制礼盒|微醺|桃露|催化滴剂|助兴喷雾'
 )
 _SHOP_NEGATION_RE = re.compile(
     r'(?:不带|不含|不会|绝不|不能|并不|不可|不直接|并非|绝非|不是|无任何|不具|不具备|未带|未含|没有|切勿|切莫|严禁|禁止|非电子)[^，。；、！？\r\n]{0,24}'
@@ -50,7 +50,7 @@ def _strip_negated_clauses(text):
 
 
 VALID_SYSTEM_EFFECT_RE = re.compile(
-    r'^(?:host_stamina:[1-9]\d{0,3}|buff:[^:\r\n|]{2,12}:[1-4]:[^:\r\n|]{4,60}|deploy_device:(?:camera|audio|aroma))$'
+    r'^(?:host_stamina:[1-9]\d{0,3}|buff:[^:\r\n|]{2,12}:[1-4]:(?:(?:L[1-3]):)?[^:\r\n|]{4,60}|deploy_device:(?:camera|camera_pro|audio|aroma))$'
 )
 SHOP_FORBIDDEN_DURATION_RE = re.compile(
     r'(?:延长|冻结|缩短|设定|暂停|修改|刷新|重置|清除).{0,6}(?:持续时间|状态时间|时效|倒计时|冷却|体液锁定|BUFF)'
@@ -438,11 +438,11 @@ def host_unlocked_shop_grade(host_biz, max_depravity=0, host_charm=70):
     biz = int(host_biz or 0)
     dep = int(max_depravity or 0)
     charm = int(host_charm or 70)
-    if biz >= 60 or (dep >= 55 and charm >= 85):
+    if biz >= 55 or (dep >= 48 and charm >= 82):
         return 'T4'
-    if biz >= 35 or (dep >= 28 and charm >= 78):
+    if biz >= 30 or (dep >= 24 and charm >= 76):
         return 'T3'
-    if biz >= 15 or dep >= 10 or charm >= 75:
+    if biz >= 12 or dep >= 8 or charm >= 75:
         return 'T2'
     return 'T1'
 
@@ -484,6 +484,31 @@ def evaluate_unlock_req(unlock_req, host_biz, heroine_affs, *, max_depravity=0, 
     }
 
 
+def _parse_buff_effect(eff_str):
+    """Parse 'buff:name:turns:[L1|L2|L3:]desc' into (name, turns, level, desc) or None."""
+    s = str(eff_str or '').strip()
+    if not s.startswith('buff:'):
+        return None
+    parts = s.split(':', 4)
+    if len(parts) < 4 or not parts[2].isdigit():
+        return None
+    bname = parts[1].strip()
+    bturns = max(1, int(parts[2]))
+    if len(parts) == 5 and parts[3].strip().upper() in ('L1', 'L2', 'L3'):
+        blevel = parts[3].strip().upper()
+        bdesc = parts[4].strip()
+    else:
+        rest = ':'.join(parts[3:]).strip()
+        m_lv = re.match(r'^\[(L[1-3])\]\s*(.*)$', rest)
+        if m_lv:
+            blevel = m_lv.group(1).upper()
+            bdesc = m_lv.group(2).strip()
+        else:
+            blevel = ''
+            bdesc = rest
+    return bname, bturns, blevel, bdesc
+
+
 def load_shop_catalog(root, optional=False):
     """Load and strictly validate the authoritative deterministic shop catalog."""
     rel = shop_catalog_path(root)
@@ -498,8 +523,8 @@ def load_shop_catalog(root, optional=False):
         raise rr.RoundError('系统商城目录版本或结构无效')
     seen_ids = set()
     seen_names = set()
-    required_item = {'id', 'name', 'tier', 'price', 'type', 'desc', 'duration', 'expire_rule', 'system_effect', 'giftable', 'max_per_save'}
-    optional_item = {'category', 'usage_mode', 'pack_qty', 'unlock_req', 'grade'}
+    required_item = {'id', 'name', 'price', 'type', 'desc', 'duration', 'expire_rule', 'system_effect', 'giftable', 'max_per_save'}
+    optional_item = {'tier', 'category', 'usage_mode', 'pack_qty', 'unlock_req', 'grade', 'preferred_by'}
     normalized = []
     for entry in raw['items']:
         rr._keys(entry, required_item | optional_item, '商城商品', required_item)
@@ -511,14 +536,28 @@ def load_shop_catalog(root, optional=False):
         if name in seen_names:
             raise rr.RoundError('商城商品名称重复: ' + name)
         seen_names.add(name)
-        tier = entry['tier']
-        if tier not in SHOP_TIER_RANGES:
-            raise rr.RoundError('商城商品档位非法: ' + str(tier))
         price = entry['price']
         rr._integer(price, 'shop.price', 1)
-        lo, hi = SHOP_TIER_RANGES[tier]
-        if not lo <= price <= hi:
-            raise rr.RoundError(f'商城商品 {sid} 价格 {price} 与档位 {tier}({lo}~{hi}) 不符')
+        raw_grade = str(entry.get('grade') or '').strip().upper()
+        if raw_grade:
+            if raw_grade not in SHOP_GRADE_ORDER:
+                raise rr.RoundError('商城商品品级非法: ' + raw_grade)
+            grade = raw_grade
+            gmeta = SHOP_GRADE_META[grade]
+            if not gmeta['min_price'] <= price <= gmeta['max_price']:
+                raise rr.RoundError(f'商城商品 {sid} 价格 {price} 与品级 {grade}({gmeta["min_price"]}~{gmeta["max_price"]}) 不符')
+        else:
+            grade = 'T1' if price <= 20 else ('T2' if price <= 48 else ('T3' if price <= 95 else 'T4'))
+        raw_tier = entry.get('tier')
+        if raw_tier is not None:
+            if raw_tier not in SHOP_TIER_RANGES:
+                raise rr.RoundError('商城商品档位非法: ' + str(raw_tier))
+            lo, hi = SHOP_TIER_RANGES[raw_tier]
+            if not lo <= price <= hi:
+                raise rr.RoundError(f'商城商品 {sid} 价格 {price} 与档位 {raw_tier}({lo}~{hi}) 不符')
+            tier = raw_tier
+        else:
+            tier = 'low' if grade == 'T1' else ('mid' if grade == 'T2' else 'high')
         item_type = rr._text(entry['type'], 'shop.type', 40).strip()
         desc = rr._text(entry['desc'], 'shop.desc', 240).strip()
         duration = rr._text(entry['duration'], 'shop.duration', 20).strip()
@@ -541,13 +580,16 @@ def load_shop_catalog(root, optional=False):
         usage_mode = save_store.infer_usage_mode(eff, entry['giftable'], entry.get('usage_mode', ''))
         if entry.get('usage_mode') and entry['usage_mode'] not in save_store.VALID_USAGE_MODES:
             raise rr.RoundError('商城商品使用模式非法: ' + str(entry['usage_mode']))
-        raw_grade = str(entry.get('grade') or '').strip().upper()
-        if raw_grade:
-            if raw_grade not in SHOP_GRADE_ORDER:
-                raise rr.RoundError('商城商品品级非法: ' + raw_grade)
-            grade = raw_grade
-        else:
-            grade = 'T1' if price <= 30 else ('T2' if price <= 60 else ('T3' if price <= 120 else 'T4'))
+        raw_pref = entry.get('preferred_by')
+        preferred_by = []
+        if raw_pref is not None:
+            if not isinstance(raw_pref, list):
+                raise rr.RoundError('商城商品 preferred_by 须为列表: ' + sid)
+            for who in raw_pref:
+                if not isinstance(who, str) or who not in save_store.HEROINES:
+                    raise rr.RoundError('商城商品 preferred_by 包含非法角色: ' + str(who))
+                if who not in preferred_by:
+                    preferred_by.append(who)
         unlock_req = _normalize_unlock_req(entry.get('unlock_req'))
         for field_text in (name, desc, expire_rule):
             if SHOP_FORBIDDEN_DURATION_RE.search(field_text):
@@ -559,7 +601,7 @@ def load_shop_catalog(root, optional=False):
             'type': item_type, 'desc': desc, 'duration': duration,
             'expire_rule': expire_rule, 'system_effect': eff,
             'giftable': entry['giftable'], 'max_per_save': cap,
-            'unlock_req': unlock_req, 'source': 'static',
+            'unlock_req': unlock_req, 'preferred_by': preferred_by, 'source': 'static',
         })
     tiers = raw.get('tiers') if isinstance(raw.get('tiers'), dict) else {}
     categories = raw.get('categories') if isinstance(raw.get('categories'), dict) else {}
@@ -601,7 +643,7 @@ _PROSE_SHOP_ITEM_RE = re.compile(
     re.S,
 )
 _PROSE_SHOP_PRICE_RE = re.compile(r'(\d{1,3})\s*(?:积分|分)')
-_PROSE_SHOP_DEFAULT_PRICE = {'T1': 22, 'T2': 44, 'T3': 85, 'T4': 180}
+_PROSE_SHOP_DEFAULT_PRICE = {'T1': 14, 'T2': 30, 'T3': 72, 'T4': 145}
 
 
 def extract_shop_adds_from_prose(messages):
@@ -806,22 +848,28 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
             category = 'covert' if usage_mode == 'deployable_device' else 'sensual'
         # Validate and sanitize system_effect (never allow host_stamina on AI restocked items)
         eff = ''
+        blevel_now = ''
+        bturns_now = 0
         if raw_eff.startswith('host_stamina:'):
             eff = ''
         elif raw_eff and VALID_SYSTEM_EFFECT_RE.fullmatch(raw_eff):
             if raw_eff.startswith('buff:'):
-                parts = raw_eff.split(':', 3)
-                bname = parts[1].strip()[:12]
-                bturns = max(1, min(3, int(parts[2])))
-                bdesc = parts[3].strip()[:55]
-                eff = f'buff:{bname}:{bturns}:{bdesc}'
+                parsed_b = _parse_buff_effect(raw_eff)
+                if parsed_b:
+                    bname, bturns, blevel, bdesc = parsed_b
+                    bname = bname[:12]
+                    bturns = max(1, min(3, bturns))
+                    bdesc = bdesc[:55]
+                    blevel_now = blevel
+                    bturns_now = bturns
+                    eff = f'buff:{bname}:{bturns}:{blevel}:{bdesc}' if blevel else f'buff:{bname}:{bturns}:{bdesc}'
             elif raw_eff.startswith('deploy_device:'):
                 eff = raw_eff
         # Infer deterministic T1-T4 custom item grade by actual effect strength (allow genuine T1 daily/light-sensual/physical-covert items!)
         try:
             raw_price = int(entry.get('price'))
         except (TypeError, ValueError):
-            raw_price = 24
+            raw_price = 16
         ai_grade = str(entry.get('grade') or '').strip().upper()
         if ai_grade not in SHOP_GRADE_ORDER:
             ai_grade = 'T1'
@@ -830,7 +878,7 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         # Auto-correct Stage 2 hallucinated deployable_device / deploy_device:* on pure physical T1 tools (e.g. optical mirror pen)
         if (
             ai_grade == 'T1'
-            and raw_price <= 30
+            and raw_price <= 20
             and (usage_mode == 'deployable_device' or eff.startswith('deploy_device:'))
             and not _REAL_DEPLOYABLE_RE.search(pos_text)
             and not SHOP_GRADE_T3_RE.search(pos_text)
@@ -839,47 +887,59 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
             eff = ''
         if usage_mode == 'deployable_device' and not eff.startswith('deploy_device:'):
             eff = 'deploy_device:audio' if re.search(r'录音|拾音|窃听|麦克风', pos_combined) else (
-                'deploy_device:aroma' if re.search(r'扩香|香薰机|香氛机', pos_combined) else 'deploy_device:camera'
+                'deploy_device:aroma' if re.search(r'扩香|香薰机|香氛机', pos_combined) else (
+                    'deploy_device:camera_pro' if re.search(r'全息中控|抗反窃听', pos_combined) else 'deploy_device:camera'
+                )
             )
         if usage_mode != 'deployable_device' and eff.startswith('deploy_device:'):
             usage_mode = 'deployable_device'
             category = 'covert'
-        bturns_now = int(eff.split(':', 3)[2]) if eff.startswith('buff:') else 0
         min_grade = 'T1'
-        if SHOP_GRADE_T4_RE.search(pos_combined) or raw_price >= 150:
+        if SHOP_GRADE_T4_RE.search(pos_combined) or eff == 'deploy_device:camera_pro' or raw_price >= 110:
             min_grade = 'T4'
         elif (
             usage_mode == 'deployable_device'
             or eff.startswith('deploy_device:')
             or bturns_now >= 3
+            or blevel_now == 'L3'
             or SHOP_GRADE_T3_RE.search(pos_combined)
-            or raw_price >= 65
+            or raw_price >= 55
         ):
             min_grade = 'T3'
         elif (
             bturns_now >= 2
+            or blevel_now == 'L2'
             or SHOP_GRADE_T2_RE.search(pos_combined)
-            or raw_price >= 32
+            or raw_price >= 22
         ):
             min_grade = 'T2'
         grade = ai_grade if SHOP_GRADE_ORDER[ai_grade] >= SHOP_GRADE_ORDER[min_grade] else min_grade
         gmeta = SHOP_GRADE_META[grade]
 
-        # Enforce grade-specific system_effect bounds
-        if grade == 'T1':
-            if eff.startswith('deploy_device:'):
-                grade = 'T3'
-                gmeta = SHOP_GRADE_META[grade]
-            elif eff.startswith('buff:'):
-                parts = eff.split(':', 3)
-                eff = f'buff:{parts[1]}:1:{parts[3]}'
-        elif grade == 'T2' and eff.startswith('buff:') and bturns_now > 2:
-            parts = eff.split(':', 3)
-            eff = f'buff:{parts[1]}:2:{parts[3]}'
+        # Enforce grade-specific system_effect bounds (duration & buff tier L1/L2/L3)
+        if grade == 'T1' and eff.startswith('deploy_device:'):
+            grade = 'T3'
+            gmeta = SHOP_GRADE_META[grade]
+        if eff.startswith('buff:'):
+            parsed_b = _parse_buff_effect(eff)
+            if parsed_b:
+                bname, bturns, blevel, bdesc = parsed_b
+                if grade == 'T1':
+                    bturns, blevel = 1, 'L1'
+                elif grade == 'T2':
+                    bturns = min(2, bturns)
+                    blevel = 'L2' if blevel in ('L2', 'L3') else 'L1'
+                elif grade == 'T3':
+                    bturns = min(3, bturns)
+                    blevel = blevel if blevel in ('L2', 'L3') else 'L2'
+                else:
+                    bturns = min(3, bturns)
+                    blevel = 'L3'
+                eff = f'buff:{bname}:{bturns}:{blevel}:{bdesc}'
 
-        # Deterministic price clamping + tier alignment per grade
+        # Deterministic price clamping + derived tier alignment per grade
         price = max(gmeta['min_price'], min(gmeta['max_price'], raw_price))
-        tier = 'low' if price <= 10 else ('mid' if price <= 59 else 'high')
+        tier = 'low' if grade == 'T1' else ('mid' if grade == 'T2' else 'high')
 
         try:
             pack_qty = int(entry.get('pack_qty') or 1)
@@ -892,7 +952,7 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
             max_cap = gmeta['max_per_save']
         max_cap = max(1, min(gmeta['max_per_save'], max_cap))
 
-        # Sanitize & floor-enforce 4-axis unlock_req per grade (prevents Turn-1 95-affection bypass)
+        # Sanitize & floor-enforce category-aware unlock_req per grade (prevents Turn-1 95-affection bypass while unblocking daily gifts)
         req_in = entry.get('unlock_req') if isinstance(entry.get('unlock_req'), dict) else {}
         def _clamp_req(k, hi=100):
             try:
@@ -907,31 +967,59 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         if mode_req not in ('all', 'any'):
             mode_req = 'all'
 
-        is_strategic_or_covert = (category in ('covert', 'daily') or usage_mode == 'deployable_device')
+        is_covert_or_device = (category == 'covert' or usage_mode == 'deployable_device')
+        is_daily = (category == 'daily' and not is_covert_or_device)
         if grade == 'T2':
-            # Reachable via any one of biz/depravity/charm progression axes
-            if min_biz < 15 and min_dep < 10 and min_charm < 75:
-                min_biz = max(min_biz, 15)
-                min_dep = max(min_dep, 10)
-                min_charm = max(min_charm, 75)
-                min_aff = 0
-                mode_req = 'any'
+            min_aff = 0
+            if is_covert_or_device:
+                min_biz = max(min_biz, 12)
+                min_dep = 0
+                min_charm = 0
+                mode_req = 'all'
+            elif is_daily:
+                if min_biz < 12 and min_charm < 75:
+                    min_biz = max(min_biz, 12)
+                    min_charm = max(min_charm, 75)
+                    min_dep = 0
+                    mode_req = 'any'
+            else:
+                if min_biz < 12 and min_dep < 8 and min_charm < 75:
+                    min_biz = max(min_biz, 12)
+                    min_dep = max(min_dep, 8)
+                    min_charm = max(min_charm, 75)
+                    mode_req = 'any'
         elif grade == 'T3':
             min_aff = 0
-            mode_req = 'all'
-            if is_strategic_or_covert:
-                min_biz = max(min_biz, 35)
-            else:
-                min_dep = max(min_dep, 28)
+            if is_covert_or_device:
+                min_biz = max(min_biz, 30)
+                min_dep = 0
+                min_charm = 0
+                mode_req = 'all'
+            elif is_daily:
+                min_biz = max(min_biz, 25)
                 min_charm = max(min_charm, 78)
+                min_dep = 0
+                mode_req = 'any'
+            else:
+                min_dep = max(min_dep, 24)
+                min_charm = max(min_charm, 76)
+                mode_req = 'all'
         elif grade == 'T4':
             min_aff = 0
-            mode_req = 'all'
-            if is_strategic_or_covert:
-                min_biz = max(min_biz, 60)
+            if is_covert_or_device:
+                min_biz = max(min_biz, 55)
+                min_dep = 0
+                min_charm = 0
+                mode_req = 'all'
+            elif is_daily:
+                min_biz = max(min_biz, 50)
+                min_charm = max(min_charm, 84)
+                min_dep = 0
+                mode_req = 'any'
             else:
-                min_dep = max(min_dep, 55)
-                min_charm = max(min_charm, 85)
+                min_dep = max(min_dep, 48)
+                min_charm = max(min_charm, 82)
+                mode_req = 'all'
 
         unlock_req = None
         if min_biz > 0 or min_aff > 0 or min_dep > 0 or min_charm > 0:
@@ -3766,6 +3854,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
     scene_known_by=['徐志北',*present_actors] if kind!='item' else ['徐志北']
     prose_joined='\n'.join(str(m.get('text') or '') for m in (body.get('messages') or []) if isinstance(m,dict))
     resolved_body_acts={}
+    gift_rejected_info=None
+    gift_bonus_info=None
+    op_handled_early=False
     if kind=='action':
         # 0. 若本轮玩家通过 use_item 启用带 buff: 效果的道具，先预挂 (turns+1) 回合使本轮结算即刻享受缓冲，随后 update_persistent_buffs 统一 -1 落定为满额 turns
         op_now=body.get('operation')
@@ -3774,13 +3865,14 @@ def apply_staged(store,engine,stage,body,files,parsed):
             op_item=next((it for it in (st_op.get('items',{}).get('active') or []) if it.get('id')==op_now.get('item_id')),None)
             eff_str=str((op_item or {}).get('system_effect') or '')
             if eff_str.startswith('buff:'):
-                bparts=eff_str.split(':',3)
-                if len(bparts)==4 and bparts[2].isdigit():
-                    bname,bturns,bdesc=bparts[1].strip(),max(1,int(bparts[2])),bparts[3].strip()
+                parsed_b=_parse_buff_effect(eff_str)
+                if parsed_b:
+                    bname,bturns,blevel,bdesc=parsed_b
+                    eff_txt=f'[{blevel}] {bdesc}' if blevel else bdesc
                     op_target=str(op_now.get('target') or '').strip()
                     recipients=[op_target] if op_target in save_store.HEROINES else [c for c in present_actors if c in save_store.HEROINES]
                     if recipients:
-                        pre_buff_map={who:f'[{bname}] 剩余时效: {bturns + 1}回合 (效果: {bdesc})' for who in recipients}
+                        pre_buff_map={who:f'[{bname}] 剩余时效: {bturns + 1}回合 (效果: {eff_txt})' for who in recipients}
                         rr._atomic(memory_path,_inject_buff_no_tick(memory_path.read_text(encoding='utf-8'),pre_buff_map).encode('utf-8'))
         # Lifecycle units are accepted paid actions, independently of memory rounds.
         action=runtime['action_index']+1
@@ -3819,7 +3911,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
         resolved_body_acts=engine.infer_body_acts_from_prose(
             prose_joined, events, explicit_acts=(scene_state or {}).get('body_acts') if isinstance(scene_state,dict) else None,
         )
-        # 1. 先结算常规事件（延迟任务结算，待 intel_used 数值生效后统一判任务完成）
+        # 1. 先结算常规事件（延迟任务结算，待 intel_used 与偏好赠礼数值生效后统一判任务完成）
         ev_meta=rr._engine_call(
             engine.apply_story_events,events,value['task'],runtime['memory_round'],
             business_leverage=use_leverage,current_day=parsed['clock']['day'],
@@ -3907,6 +3999,64 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     sec_list.append(iid)
                     save_store.save_bundle(stage,st_s,ly_s)
             intel_consumed={'id':iid,'name':icfg['name'],'target':itarget,'effect_summary':icfg['effect_summary']}
+        # 2.5 先行处理道具赠予（transfer_item）：双保险拒收退回留囊；若收下且命中 preferred_by 则确定性结算「投其所好」好感加成（可同回合触发好感委托）
+        if isinstance(op_now,dict) and op_now.get('code')=='transfer_item':
+            op_handled_early=True
+            ss_pre=value.get('scene_state') if isinstance(value.get('scene_state'),dict) else {}
+            rec_name_op=str(op_now.get('recipient') or '')
+            rec_pas_lv=int((re.search(r'(\d+)', str(((st_pre.get('panels') or {}).get(rec_name_op) or {}).get('被动', '0'))) or [0, 0])[1])
+            gift_item_pre=next(
+                (it for it in ((st_pre.get('items') or {}).get('active') or []) if isinstance(it,dict) and it.get('id')==op_now.get('item_id')),
+                None,
+            )
+            if _is_transfer_gift_rejected(
+                op_now, ss_pre, events, body.get('messages') or value.get('messages') or [],
+                coy_chars=coy_chars, engine=engine, target_passive=rec_pas_lv,
+            ):
+                gift_rejected_info={
+                    'item_id':str(op_now.get('item_id') or ''),
+                    'item_name':str((gift_item_pre or {}).get('name') or op_now.get('item_id') or '该物品'),
+                    'recipient':rec_name_op,
+                }
+            else:
+                op_clock=_clock_label({'clock':parsed['clock']})
+                rr._engine_call(engine.apply_interaction_operation,op_now,clock_str=op_clock)
+                if rec_name_op in save_store.HEROINES and isinstance(gift_item_pre,dict):
+                    g_name=str(gift_item_pre.get('name') or '')
+                    pref_list=list(gift_item_pre.get('preferred_by') or [])
+                    g_grade=str(gift_item_pre.get('grade') or '').strip().upper()
+                    if not pref_list or not g_grade:
+                        static_cat=load_shop_catalog(store.root,optional=True)
+                        cat_match=next((x for x in (static_cat.get('items') or []) if x.get('name')==g_name),None)
+                        if cat_match:
+                            if not pref_list:
+                                pref_list=list(cat_match.get('preferred_by') or [])
+                            if not g_grade:
+                                g_grade=str(cat_match.get('grade') or '').strip().upper()
+                    if rec_name_op in pref_list:
+                        is_t2_plus=(g_grade in ('T2','T3','T4'))
+                        aff_add=2 if is_t2_plus else 1
+                        res_drop=3 if is_t2_plus else 0
+                        cur_mem_g=memory_path.read_text(encoding='utf-8')
+                        st_g,_,_=save_store.load_bundle(stage)
+                        su_unlk_g=bool((st_g.get('mechanics') or {}).get('su_affection_85_unlocked'))
+                        old_aff_g=engine._read_attr_value(cur_mem_g,rec_name_op,'好感')
+                        actual_aff_delta=0
+                        if old_aff_g is not None:
+                            cap_g=(95 if (su_unlk_g or old_aff_g>85) else 85) if rec_name_op=='苏婉青' else 100
+                            new_aff_g=min(cap_g,old_aff_g+aff_add)
+                            actual_aff_delta=new_aff_g-old_aff_g
+                            if actual_aff_delta>0:
+                                rr._atomic(memory_path,engine._simulate_panel(cur_mem_g,{rec_name_op:{'好感':new_aff_g}}).encode('utf-8'))
+                        gift_bonus_info={
+                            'item_id':str(op_now.get('item_id') or ''),
+                            'item_name':g_name or str(op_now.get('item_id') or ''),
+                            'recipient':rec_name_op,
+                            'grade':g_grade or 'T1',
+                            'aff_delta':actual_aff_delta,
+                            'resentment_drop':res_drop,
+                            'resentment_delta':0,
+                        }
         # 3. 统一结算任务完成与新任务挂载（保留未领 pending_items 队列）
         post_ev_mem=memory_path.read_text(encoding='utf-8')
         task_reward=rr._engine_call(
@@ -3985,28 +4135,10 @@ def apply_staged(store,engine,stage,body,files,parsed):
             updated_memory_text=append_echo(updated_memory_text,'task_completed',completed_task_info['id'],summary)
         if updated_memory_text!=memory_text_now:
             rr._atomic(memory_path,updated_memory_text.encode('utf-8'))
-    gift_rejected_info=None
-    if body['operation'] and kind!='item':
+    if body['operation'] and kind!='item' and not op_handled_early:
         op_now=body['operation']
-        ss_pre=value.get('scene_state') if isinstance(value.get('scene_state'),dict) else {}
-        rec_name_op=str(op_now.get('recipient') or '')
-        rec_pas_lv=int((re.search(r'(\d+)', str(((st_pre.get('panels') or {}).get(rec_name_op) or {}).get('被动', '0'))) or [0, 0])[1])
-        if _is_transfer_gift_rejected(
-            op_now, ss_pre, events, body.get('messages') or value.get('messages') or [],
-            coy_chars=coy_chars, engine=engine, target_passive=rec_pas_lv,
-        ):
-            rej_item=next(
-                (it for it in ((st_pre.get('items') or {}).get('active') or []) if isinstance(it,dict) and it.get('id')==op_now.get('item_id')),
-                None,
-            )
-            gift_rejected_info={
-                'item_id':str(op_now.get('item_id') or ''),
-                'item_name':str((rej_item or {}).get('name') or op_now.get('item_id') or '该物品'),
-                'recipient':str(op_now.get('recipient') or ''),
-            }
-        else:
-            op_clock=_clock_label({'clock':parsed['clock']})
-            rr._engine_call(engine.apply_interaction_operation,op_now,clock_str=op_clock)
+        op_clock=_clock_label({'clock':parsed['clock']})
+        rr._engine_call(engine.apply_interaction_operation,op_now,clock_str=op_clock)
     item_receipt=None
     if kind=='item':
         item_receipt=parsed['cost']['item']
@@ -4301,6 +4433,14 @@ def apply_staged(store,engine,stage,body,files,parsed):
             pre_values=before_values,
             engine=engine,
         )
+        if gift_bonus_info and int(gift_bonus_info.get('resentment_drop') or 0) > 0:
+            rec_gb=gift_bonus_info['recipient']
+            mind_gb=st_final.setdefault('npc_mind',{}).setdefault(rec_gb,{})
+            old_res_gb=max(0,int(mind_gb.get('resentment',0) or 0))
+            if old_res_gb>0:
+                new_res_gb=max(0,old_res_gb-int(gift_bonus_info['resentment_drop']))
+                mind_gb['resentment']=new_res_gb
+                gift_bonus_info['resentment_delta']=new_res_gb-old_res_gb
         # S03_XU_PAINTING (SECRET-XNW-PAINTING) 双通道自然解锁：
         # 通道A：导演世界变故命中 BEAT-T2-STUDIO-PAINTING-QUESTION 或 BEAT-T2-EXHIBITION-CALL 确定性解锁；
         # 通道B：Stage 2 scene_state.unlock_secrets 申请非 INTEL-* 个人心防暗线，经在场角色+地点/好感+正文实证核验后持久化。
@@ -4365,6 +4505,16 @@ def apply_staged(store,engine,stage,body,files,parsed):
             'level': 'warn',
             'text': f"「{gift_rejected_info['item_name']}」被{gift_rejected_info['recipient']}拒收退回，已保留在行囊中",
         })
+    if gift_bonus_info and (int(gift_bonus_info.get('aff_delta') or 0) > 0 or int(gift_bonus_info.get('resentment_delta') or 0) < 0):
+        gb_bits=[]
+        if int(gift_bonus_info.get('aff_delta') or 0) > 0:
+            gb_bits.append(f"好感 +{gift_bonus_info['aff_delta']}")
+        if int(gift_bonus_info.get('resentment_delta') or 0) < 0:
+            gb_bits.append(f"暗箱裂痕 {gift_bonus_info['resentment_delta']}")
+        state_notes.append({
+            'level': 'positive',
+            'text': f"🎁 投其所好：「{gift_bonus_info['item_name']}」正合{gift_bonus_info['recipient']}心意（{'，'.join(gb_bits)}）",
+        })
     receipt={'request_id':body['request_id'],'kind':kind,'reserved':parsed['cost']['total'],'refunded':parsed['refund'],
              'items_changed':(files[rr.FILES[1]] or b'')!=(stage/rr.FILES[1]).read_bytes(),
              'task_after':engine._parse_task_block(after_memory),
@@ -4376,7 +4526,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
              'memory_round':runtime['memory_round'],
              'closed_round':runtime['last_closed'] if closed else None,'phase':runtime['phase'],'item_budget':20-runtime['item_recovered'],
              'sleep_completed':parsed['sleep']['kind']=='overnight','_scene_known_by':scene_known_by,
-             'intimate_meta':intimate_meta,'shop_added':shop_added,'shop_rejected':shop_rejected,'gift_rejected':gift_rejected_info}
+             'intimate_meta':intimate_meta,'shop_added':shop_added,'shop_rejected':shop_rejected,'gift_rejected':gift_rejected_info,
+             'gift_bonus':gift_bonus_info}
     return runtime,receipt
 
 
@@ -4702,6 +4853,7 @@ def redeem_shop_item(service,body):
                 'name':product['name'],
                 'type':product['type'],
                 'category':product.get('category','daily'),
+                'grade':product.get('grade',''),
                 'usage_mode':usage_mode,
                 'desc':product['desc'],
                 'quantity':pack_qty,
@@ -4714,6 +4866,7 @@ def redeem_shop_item(service,body):
                 'remark':f"系统商城兑换（{product['id']}）· 消耗{eff_price}积分{disc_note} · {clock_str}",
                 'system_effect':product.get('system_effect',''),
                 'giftable':bool(product.get('giftable',False)),
+                'preferred_by':list(product.get('preferred_by') or []),
                 'action':'add',
             }
             rr._engine_call(engine.update_item_catalog,memory_round,[entry])

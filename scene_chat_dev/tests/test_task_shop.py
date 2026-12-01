@@ -175,32 +175,39 @@ class TaskAndShopTests(unittest.TestCase):
     # 1. Shop catalog schema & red-line validation
     def test_shop_catalog_valid_and_rejects_redline_violations(self):
         catalog = sp.load_shop_catalog(self.root, optional=False)
-        self.assertEqual(len(catalog['items']), 22)
+        self.assertEqual(len(catalog['items']), 23)
         self.assertEqual({it['tier'] for it in catalog['items']}, {'low', 'mid', 'high'})
         self.assertEqual({it['category'] for it in catalog['items']}, {'daily', 'sensual', 'covert'})
         by_id = {it['id']: it for it in catalog['items']}
         self.assertEqual(by_id['SHOP-009']['usage_mode'], 'consumable_target')
         self.assertEqual(by_id['SHOP-009']['pack_qty'], 3)
+        self.assertIsNone(by_id['SHOP-009']['max_per_save'])
         self.assertEqual(by_id['SHOP-013']['usage_mode'], 'reusable_tool')
         self.assertEqual(by_id['SHOP-015']['usage_mode'], 'deployable_device')
         self.assertEqual(by_id['SHOP-015']['unlock_req']['min_biz'], 25)
-        self.assertEqual(by_id['SHOP-007']['price'], 58)
-        self.assertEqual(by_id['SHOP-008']['price'], 68)
+        self.assertEqual(by_id['SHOP-007']['price'], 28)
+        self.assertEqual(by_id['SHOP-008']['price'], 32)
+        self.assertEqual(by_id['SHOP-008']['preferred_by'], ['沈知韫'])
         self.assertTrue(all(it.get('grade') in sp.SHOP_GRADES for it in catalog['items']))
         self.assertEqual(by_id['SHOP-017']['grade'], 'T1')
         self.assertEqual(by_id['SHOP-018']['max_per_save'], None)
         self.assertEqual(by_id['SHOP-019']['system_effect'], 'deploy_device:aroma')
         self.assertEqual(by_id['SHOP-020']['grade'], 'T3')
         self.assertEqual(by_id['SHOP-021']['grade'], 'T4')
-        self.assertEqual(by_id['SHOP-022']['grade'], 'T4')
-        self.assertEqual(by_id['SHOP-022']['unlock_req']['min_max_depravity'], 55)
+        self.assertEqual(by_id['SHOP-021']['system_effect'], 'deploy_device:camera_pro')
+        self.assertEqual(by_id['SHOP-022']['grade'], 'T3')
+        self.assertEqual(by_id['SHOP-022']['price'], 82)
+        self.assertEqual(by_id['SHOP-022']['unlock_req']['min_max_depravity'], 25)
+        self.assertEqual(by_id['SHOP-023']['grade'], 'T4')
+        self.assertEqual(by_id['SHOP-023']['price'], 155)
+        self.assertEqual(by_id['SHOP-023']['unlock_req']['min_max_depravity'], 48)
 
         base = json.loads((self.root / 'txt文件/系统商城目录.json').read_text(encoding='utf-8'))
         catalog_path = self.root / 'txt文件/系统商城目录.json'
 
-        # Invalid tier price band
+        # Invalid grade price band
         bad_price = copy.deepcopy(base)
-        bad_price['items'][0]['price'] = 25  # low must be 1..10
+        bad_price['items'][0]['price'] = 25  # T1 must be 4..20
         catalog_path.write_text(json.dumps(bad_price, ensure_ascii=False), encoding='utf-8')
         with self.assertRaises(rr.RoundError):
             sp.load_shop_catalog(self.root, optional=False)
@@ -244,8 +251,8 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(res['status'], 'committed')
         self.assertFalse(res['replayed'])
         self.assertEqual(res['receipt']['points_before'], 35)
-        self.assertEqual(res['receipt']['points_after'], 27)
-        self.assertEqual(self._read_host_attr('积分'), 27)
+        self.assertEqual(res['receipt']['points_after'], 30)
+        self.assertEqual(self._read_host_attr('积分'), 30)
         self.assertEqual(self._read_host_attr('体力'), 50)  # zero stamina spent!
         after_interaction = json.loads((self.root / 'data.json').read_text(encoding='utf-8')).get('interaction')
         self.assertEqual(after_interaction, before_interaction)
@@ -266,22 +273,22 @@ class TaskAndShopTests(unittest.TestCase):
         # Idempotent replay with same request_id
         again = self.service.redeem_shop(req)
         self.assertTrue(again['replayed'])
-        self.assertEqual(self._read_host_attr('积分'), 27)
+        self.assertEqual(self._read_host_attr('积分'), 30)
 
         # Reusing same request_id with different item_id raises ConflictError
         with self.assertRaises(rr.ConflictError):
             self.service.redeem_shop({**req, 'item_id': 'SHOP-002'})
 
-        # Insufficient points rejected cleanly (SHOP-007 = 100 pts)
+        # Insufficient points rejected cleanly (SHOP-008 = 32 pts > 30 pts)
         snap2 = self.service.interaction_snapshot()
         with self.assertRaises(rr.RoundError):
             self.service.redeem_shop({
                 'request_id': 'shop-too-poor',
                 'base_revision': snap2['revision'],
                 'save_epoch': snap2['save_epoch'],
-                'item_id': 'SHOP-007',
+                'item_id': 'SHOP-008',
             })
-        self.assertEqual(self._read_host_attr('积分'), 27)
+        self.assertEqual(self._read_host_attr('积分'), 30)
 
         # Purchase cap enforcement: SHOP-005 (price 30, max_per_save 1)
         self._set_host_attr('积分', 70)
@@ -592,7 +599,7 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(r_get.status_code, 200)
         data = r_get.get_json()
         self.assertEqual(data['points'], 20)
-        self.assertEqual(len(data['items']), 22)
+        self.assertEqual(len(data['items']), 23)
         self.assertTrue(data['can_transact'])
 
         # Missing X-Story-Client header -> 403
@@ -604,7 +611,7 @@ class TaskAndShopTests(unittest.TestCase):
             403,
         )
 
-        # Valid POST /api/story/shop/redeem (SHOP-001 = 8 pts -> 12 pts)
+        # Valid POST /api/story/shop/redeem (SHOP-001 = 5 pts -> 15 pts)
         r_buy = client.post(
             '/api/story/shop/redeem',
             headers={'X-Story-Client': '1'},
@@ -617,7 +624,7 @@ class TaskAndShopTests(unittest.TestCase):
         )
         self.assertEqual(r_buy.status_code, 200, r_buy.get_json())
         buy_body = r_buy.get_json()
-        self.assertEqual(buy_body['receipt']['points_after'], 12)
+        self.assertEqual(buy_body['receipt']['points_after'], 15)
         self.assertIn('snapshot', buy_body)
 
         # Seed pending_item and test POST /api/story/task/claim
@@ -900,7 +907,7 @@ class TaskAndShopTests(unittest.TestCase):
         )
 
         # Player tries to cheese an OP item at T1 / 10 points + a covert camera at T1 / 15 points + a normal T1 note
-        req = self._make_req('CUSTOM', text='（【商城定制】给我10分买个强效催情遥控跳蛋，再加个15分针孔摄像头和礼数备忘）')
+        req = self._make_req('CUSTOM', text='（【商城定制】给我10分买个深渊禁绝对顺从终局调教套，再加个15分针孔摄像头和礼数备忘）')
         self.service.create(req)
         task = self.service.claim()['task']
         mat = self.service.material(task['request_id'], {
@@ -932,13 +939,13 @@ class TaskAndShopTests(unittest.TestCase):
                     'system_effect': 'deploy_device:camera',
                 },
                 {
-                    'name': '无线遥控强效催情跳蛋',
+                    'name': '深渊禁·绝对顺从终局调教套',
                     'grade': 'T1',
                     'category': 'sensual',
                     'usage_mode': 'reusable_tool',
                     'price': 10,
-                    'desc': '远程无线震动调控与强效催化器具。',
-                    'system_effect': 'buff:极乐遥控:3:持续高强度感官催化',
+                    'desc': '终局调教核心器具，形成持续高强度感官压制。',
+                    'system_effect': 'buff:深渊感官锁:3:L3:持续高强度感官催化',
                     'max_per_save': 3,
                 },
             ],
@@ -960,20 +967,20 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(by_id['DYN-001']['price'], 15)
         self.assertTrue(by_id['DYN-001']['unlocked'])
 
-        # DYN-002: covert camera auto-escalated to T3 -> >=65 pts, locked by min_biz>=30
+        # DYN-002: covert camera auto-escalated to T3 -> >=55 pts, locked by min_biz>=30
         self.assertEqual(by_id['DYN-002']['grade'], 'T3')
-        self.assertGreaterEqual(by_id['DYN-002']['price'], 65)
+        self.assertGreaterEqual(by_id['DYN-002']['price'], 55)
         self.assertLessEqual(by_id['DYN-002']['max_per_save'], 2)
         self.assertFalse(by_id['DYN-002']['unlocked'])
-        self.assertEqual(by_id['DYN-002']['unlock_req'].get('min_biz'), 35)
+        self.assertEqual(by_id['DYN-002']['unlock_req'].get('min_biz'), 30)
 
-        # DYN-003: OP sensual toy auto-escalated to T4 -> >=150 pts, max_per_save=1, LOCKED even with Shen Zhiyun aff=95!
+        # DYN-003: OP sensual toy auto-escalated to T4 -> >=110 pts, max_per_save=1, LOCKED even with Shen Zhiyun aff=95!
         self.assertEqual(by_id['DYN-003']['grade'], 'T4')
-        self.assertGreaterEqual(by_id['DYN-003']['price'], 150)
+        self.assertGreaterEqual(by_id['DYN-003']['price'], 110)
         self.assertEqual(by_id['DYN-003']['max_per_save'], 1)
         self.assertFalse(by_id['DYN-003']['unlocked'])
-        self.assertEqual(by_id['DYN-003']['unlock_req'].get('min_max_depravity'), 55)
-        self.assertEqual(by_id['DYN-003']['unlock_req'].get('min_charm'), 85)
+        self.assertEqual(by_id['DYN-003']['unlock_req'].get('min_max_depravity'), 48)
+        self.assertEqual(by_id['DYN-003']['unlock_req'].get('min_charm'), 82)
 
         # Attempting to redeem locked T4 on Turn 1 is deterministically rejected
         r_blocked = client.post(
@@ -989,10 +996,10 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(r_blocked.status_code, 400)
         self.assertIn('最高堕落', r_blocked.get_json()['error'])
 
-        # Once player genuinely progresses to max_depravity=65 and host_charm=86, T4 unlocks & redeems cleanly (with 85折!)
-        self._set_host_attr('魅力', 86)
+        # Once player genuinely progresses to max_depravity=50 and host_charm=84, T4 unlocks & redeems cleanly (with 85折!)
+        self._set_host_attr('魅力', 84)
         mem_path.write_text(
-            engine._simulate_panel(mem_path.read_text(encoding='utf-8'), {'沈知韫': {'堕落': 65}}),
+            engine._simulate_panel(mem_path.read_text(encoding='utf-8'), {'沈知韫': {'堕落': 50}}),
             encoding='utf-8',
         )
         shop_late = client.get('/api/story/shop').get_json()
@@ -1281,7 +1288,7 @@ class TaskAndShopTests(unittest.TestCase):
         resp1 = self._make_response(
             task1, category='A', time='09:20',
             text=(
-                '【T1】防窥镜面钢笔（参考积分：28分｜当前已解锁可购）：黑曜哑光金属笔身，笔帽顶端嵌有高折射隐蔽反光微镜，纯物理光学小工具，不带电子窃听或录摄功能。｜'
+                '【T1】防窥镜面钢笔（参考积分：18分｜当前已解锁可购）：黑曜哑光金属笔身，笔帽顶端嵌有高折射隐蔽反光微镜，纯物理光学小工具，不带电子窃听或录摄功能。｜'
                 '【T2】桌面温感指纹显影卡套（参考积分：48分｜需T2解锁）：内嵌静电影印微膜，轻按屏幕短暂显影近期指腹油脂轨迹。｜'
                 '【T3】便携式无线投屏嗅探器（参考积分：95分｜需T3解锁）：伪装成转接头，贴近吸附可静默镜像加密邮箱复核摘要。'
             ),
@@ -1292,7 +1299,7 @@ class TaskAndShopTests(unittest.TestCase):
             'shop_adds': [
                 {
                     'name': '防窥镜面钢笔', 'grade': 'T1', 'category': 'covert', 'usage_mode': 'deployable_device',
-                    'price': 28, 'desc': '黑曜哑光金属笔身，笔帽顶端嵌有高折射隐蔽反光微镜，纯物理光学小工具，不带电子窃听或录摄功能。',
+                    'price': 18, 'desc': '黑曜哑光金属笔身，笔帽顶端嵌有高折射隐蔽反光微镜，纯物理光学小工具，不带电子窃听或录摄功能。',
                     'system_effect': 'deploy_device:camera',
                 },
                 {
@@ -1312,7 +1319,7 @@ class TaskAndShopTests(unittest.TestCase):
         snap1 = self.service.interaction_snapshot()
         added1 = (snap1.get('settlement') or {}).get('shop_added') or []
         self.assertEqual([(x['name'], x['grade'], x['price'], x['unlocked']) for x in added1], [
-            ('防窥镜面钢笔', 'T1', 28, True),
+            ('防窥镜面钢笔', 'T1', 18, True),
             ('桌面温感指纹显影卡套', 'T2', 48, False),
             ('便携式无线投屏嗅探器', 'T3', 95, False),
         ])
@@ -1333,7 +1340,7 @@ class TaskAndShopTests(unittest.TestCase):
         resp2 = self._make_response(
             task2, category='A', time='09:25',
             text=(
-                '【T1】黑绒弹力护踝绷带（参考积分：26分｜当前已解锁可购）：外层混织细腻黑丝绒，借固护脚踝防抽筋之名缠绕足弓，微紧包裹放大脚底酥麻。｜'
+                '【T1】黑绒弹力护踝绷带（参考积分：16分｜当前已解锁可购）：外层混织细腻黑丝绒，借固护脚踝防抽筋之名缠绕足弓，微紧包裹放大脚底酥麻。｜'
                 '【T1】冰感茶萃净肤巾（参考积分：18分｜当前已解锁可购）：表面如寻常湿巾，擦过皮肤留下微凉薄爽触感，冷热交替慢擦搅乱呼吸。｜'
                 '【T2】系带暗纹开档连裤黑丝（参考积分：46分｜需T2解锁）：极薄高弹哑光黑丝配脚踝细带，兼顾体面穿搭与暗处贴近便利。'
             ),
@@ -1348,7 +1355,7 @@ class TaskAndShopTests(unittest.TestCase):
         sett2 = self.service.interaction_snapshot().get('settlement') or {}
         added2 = sett2.get('shop_added') or []
         self.assertEqual([(x['name'], x['grade'], x['price'], x['unlocked']) for x in added2], [
-            ('黑绒弹力护踝绷带', 'T1', 26, True),
+            ('黑绒弹力护踝绷带', 'T1', 16, True),
             ('冰感茶萃净肤巾', 'T1', 18, True),
             ('系带暗纹开档连裤黑丝', 'T2', 46, False),
         ])
@@ -1444,12 +1451,21 @@ class TaskAndShopTests(unittest.TestCase):
                         'system_effect': '',
                     },
                     {
-                        'name': '禁区55分进阶件',
+                        'name': '进阶温润玉石手串',
+                        'grade': 'T2',
+                        'category': 'sensual',
+                        'usage_mode': 'reusable_tool',
+                        'price': 45,
+                        'desc': '温润玉石手串，适合夜间氛围破冰。',
+                        'system_effect': '',
+                    },
+                    {
+                        'name': '稀缺55分高阶件',
                         'grade': 'T2',
                         'category': 'sensual',
                         'usage_mode': 'reusable_tool',
                         'price': 55,
-                        'desc': '温润玉石手串，适合夜间氛围破冰。',
+                        'desc': '高阶定制玉石饰物，适合深度氛围推进。',
                         'system_effect': '',
                     },
                 ],
@@ -1457,11 +1473,15 @@ class TaskAndShopTests(unittest.TestCase):
             existing_names=[],
             next_seq=1,
         )
-        self.assertEqual(len(ok['items']), 2)
+        self.assertEqual(len(ok['items']), 3)
         self.assertEqual(ok['items'][0]['name'], '静雅沉香礼盒')
-        # 51..59 price gap eliminated: 55 stays 55 and maps to mid
-        self.assertEqual(ok['items'][1]['price'], 55)
+        # T2 stays in 22..48 (mid); 55 auto-escalates to T3 (high) cleanly without price gaps
+        self.assertEqual(ok['items'][1]['grade'], 'T2')
+        self.assertEqual(ok['items'][1]['price'], 45)
         self.assertEqual(ok['items'][1]['tier'], 'mid')
+        self.assertEqual(ok['items'][2]['grade'], 'T3')
+        self.assertEqual(ok['items'][2]['price'], 55)
+        self.assertEqual(ok['items'][2]['tier'], 'high')
 
         with self.assertRaises(rr.RoundError):
             sp.validate_dynamic_shop_items(
@@ -1564,6 +1584,376 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(del_res['removed_id'], 'DYN-001')
         st_after_del, _, _ = save_store.load_bundle(self.root, self.service.store._files())
         self.assertNotIn('DYN-001', (st_after_del.get('shop') or {}).get('redeemed') or {})
+
+    # 13. P0: L1/L2/L3 sensual buff tier differentiation & SHOP-020 / SHOP-022 / SHOP-023 regex bug fix
+    def test_p0_buff_tiers_l1_l2_l3_and_shop020_shop022_active(self):
+        self._begin()
+        engine = rr._engine(self.root, self.root)
+
+        # 1. Regex + level detection fixes SHOP-020 (丝绒支配 -> L2), SHOP-022 (夜阑沉沦 -> L3), SHOP-023 (深渊感官锁 -> L3)
+        self.assertEqual(engine._sensual_buff_level([{'name': '微醺催情', 'effect': '[L1] 亲密氛围微醺助力'}]), 1)
+        self.assertEqual(engine._sensual_buff_level([{'name': '丝绒支配', 'effect': '[L2] 羞耻防线松动与感官催化'}]), 2)
+        self.assertEqual(engine._sensual_buff_level([{'name': '夜阑沉沦', 'effect': '[L3] 强效感官放大与防线软化'}]), 3)
+        self.assertEqual(engine._sensual_buff_level([{'name': '深渊感官锁', 'effect': '[L3] 强效感官放大与高潮助推'}]), 3)
+        # Legacy saves without [L1/L2/L3] prefix still resolve cleanly by name/effect keywords
+        self.assertEqual(engine._sensual_buff_level([{'name': '丝绒支配', 'effect': '旧档无前缀描述'}]), 2)
+        self.assertEqual(engine._sensual_buff_level([{'name': '夜阑沉沦', 'effect': '旧档无前缀描述'}]), 3)
+        self.assertTrue(engine._has_sensual_buff([{'name': '丝绒支配', 'effect': '旧档'}]))
+        self.assertTrue(engine._has_sensual_buff([{'name': '夜阑沉沦', 'effect': '旧档'}]))
+        self.assertEqual(engine._sensual_buff_level([], aroma_active=True), 1)
+
+        # Helper to run isolated panel checks with a given active buff on 沈知韫
+        mem_path = self.root / rr.FILES[0]
+
+        def _with_buff(buff_line):
+            import save_store
+            st, ly, _ = save_store.load_bundle(self.root, self.service.store._files())
+            st['panels']['沈知韫'].update({'好感': 50, '羞耻': 60, '欲望': 40, '堕落': 10, '体力': 100})
+            st['buffs'] = {
+                '沈知韫': [{'name': buff_line[0], 'turns': 2, 'effect': buff_line[1]}] if buff_line else [],
+                '苏婉青': [],
+                '徐念薇': [],
+            }
+            rendered = save_store.render_bundle_bytes(st, ly)
+            mem_path.write_bytes(rendered[rr.FILES[0]])
+            (self.root / '存档/save_state.json').write_bytes(rendered['存档/save_state.json'])
+
+        t_s1 = engine._event_tag('SHAME_01')
+        t_s2 = engine._event_tag('SHAME_02')
+        t_s3 = engine._event_tag('SHAME_03')
+        t_s4 = engine._event_tag('SHAME_04')
+
+        # 2. DS engine: L2 adds +2 desire even without active stimulation; L3 adds +8 desire & lowers breakthrough floor by 10
+        _with_buff(('微醺催情', '[L1] 轻氛'))
+        ds_l1 = engine.process_desire_stamina_system({'沈知韫': []}, str(mem_path), active_cast=['沈知韫'])
+        self.assertEqual((ds_l1.get('沈知韫') or {}).get('欲望', 40), 40)
+
+        _with_buff(('丝绒支配', '[L2] 中度催化'))
+        ds_l2 = engine.process_desire_stamina_system({'沈知韫': []}, str(mem_path), active_cast=['沈知韫'])
+        self.assertEqual((ds_l2.get('沈知韫') or {}).get('欲望', 40), 42)
+
+        _with_buff(('夜阑沉沦', '[L3] 强效催化'))
+        ds_l3 = engine.process_desire_stamina_system({'沈知韫': []}, str(mem_path), active_cast=['沈知韫'])
+        self.assertEqual((ds_l3.get('沈知韫') or {}).get('欲望', 40), 48)
+
+        # 3. Shame engine: L3 gives extra -1 shame on active C (SHAME_01), whereas L2 does not
+        _with_buff(('丝绒支配', '[L2] 中度催化'))
+        sh_l2 = engine.process_shame_system({'沈知韫': [t_s1]}, str(mem_path), privacy='private_solo')
+        _with_buff(('夜阑沉沦', '[L3] 强效催化'))
+        sh_l3 = engine.process_shame_system({'沈知韫': [t_s1]}, str(mem_path), privacy='private_solo')
+        self.assertEqual(sh_l3['沈知韫'], sh_l2['沈知韫'] - 1)
+
+        # 4. Affection engine: L3 halves deep C (SHAME_03) penalty, whereas L2 does not; SHAME_04 is never halved
+        _with_buff(('丝绒支配', '[L2] 中度催化'))
+        aff_l2_s3 = engine.process_affection_system({}, {'沈知韫': [t_s3]}, str(mem_path), privacy='private_solo', active_cast=['沈知韫'])
+        _with_buff(('夜阑沉沦', '[L3] 强效催化'))
+        aff_l3_s3 = engine.process_affection_system({}, {'沈知韫': [t_s3]}, str(mem_path), privacy='private_solo', active_cast=['沈知韫'])
+        self.assertGreater(aff_l3_s3['沈知韫'], aff_l2_s3['沈知韫'])
+
+        _with_buff(('丝绒支配', '[L2] 中度催化'))
+        aff_l2_s4 = engine.process_affection_system({}, {'沈知韫': [t_s4]}, str(mem_path), privacy='private_solo', active_cast=['沈知韫'])
+        _with_buff(('夜阑沉沦', '[L3] 强效催化'))
+        aff_l3_s4 = engine.process_affection_system({}, {'沈知韫': [t_s4]}, str(mem_path), privacy='private_solo', active_cast=['沈知韫'])
+        self.assertEqual(aff_l3_s4['沈知韫'], aff_l2_s4['沈知韫'])
+
+        # 5. Intimate wetness scaling: L1(+5) < L2(+8) < L3(+12), and room aroma grants L1(+5)
+        import save_store
+        wet_results = {}
+        for label, buffs, deployed_items in [
+            ('none', [], []),
+            ('L1', [{'name': '微醺催情', 'turns': 2, 'effect': '[L1] 轻氛'}], []),
+            ('L2', [{'name': '丝绒支配', 'turns': 2, 'effect': '[L2] 催化'}], []),
+            ('L3', [{'name': '夜阑沉沦', 'turns': 2, 'effect': '[L3] 强效'}], []),
+            ('aroma', [], [{'id': 'ITEM-99', 'name': '无线香薰扩香机', 'status': '已部署', 'location': '徐家主宅', 'system_effect': 'deploy_device:aroma'}]),
+        ]:
+            st_w = save_store.default_state()
+            st_w['panels']['沈知韫']['欲望'] = 50
+            st_w['buffs'] = {'沈知韫': buffs, '苏婉青': [], '徐念薇': []}
+            st_w['items']['deployed'] = deployed_items
+            st_w['intimate']['scene_active'] = True
+            st_w['intimate']['wetness']['沈知韫'] = 10
+            engine.advance_intimate_state(
+                st_w,
+                {'shame_events': {}, 'ds_events': {'沈知韫': [engine._event_tag('DS_04')]}, 'host_events': []},
+                scene_state={'privacy': 'private_solo'},
+                active_cast=['沈知韫'],
+                building_cast=['沈知韫'],
+                category='C',
+                location='徐家主宅',
+            )
+            wet_results[label] = st_w['intimate']['wetness']['沈知韫']
+        self.assertEqual(wet_results['L1'] - wet_results['none'], 5)
+        self.assertEqual(wet_results['aroma'] - wet_results['none'], 5)
+        self.assertEqual(wet_results['L2'] - wet_results['none'], 8)
+        self.assertEqual(wet_results['L3'] - wet_results['none'], 12)
+
+    # 14. P0: Aroma room aura (co-located only) & camera_pro reduced deploy/inspect risk
+    def test_p0_aroma_room_aura_and_camera_pro_low_risk(self):
+        self._begin()
+        engine = rr._engine(self.root, self.root)
+        import save_store
+        mem_path = self.root / rr.FILES[0]
+        t_s2 = engine._event_tag('SHAME_02')
+
+        # Put 沈知韫 in 徐家主宅 (co-located with aroma), 苏婉青 in 市中心顶层公寓 (off-location), both at aff=40, shame=75
+        st, ly, _ = save_store.load_bundle(self.root, self.service.store._files())
+        st['panels']['沈知韫'].update({'好感': 40, '羞耻': 75, '堕落': 0})
+        st['panels']['苏婉青'].update({'好感': 40, '羞耻': 75, '堕落': 0})
+        st['presence']['徐志北'] = {'location': '徐家主宅', 'reason': '在家'}
+        st['presence']['沈知韫'] = {'location': '徐家主宅', 'reason': '同室'}
+        st['presence']['苏婉青'] = {'location': '市中心顶层公寓', 'reason': '异地'}
+        st['items']['deployed'] = [
+            {
+                'id': 'ITEM-A1',
+                'name': '无线香薰扩香机',
+                'status': '已部署',
+                'location': '徐家主宅',
+                'spot': '床头暗格',
+                'hidden': True,
+                'detected_risk': 0,
+                'system_effect': 'deploy_device:aroma',
+                'usage_mode': 'deployable_device',
+                'category': 'covert',
+            },
+        ]
+        st['items']['active'] = [
+            {
+                'id': 'ITEM-C1',
+                'name': '微型隐蔽摄像头',
+                'status': '仓库中',
+                'quantity': 1,
+                'system_effect': 'deploy_device:camera',
+                'usage_mode': 'deployable_device',
+                'category': 'covert',
+            },
+            {
+                'id': 'ITEM-CP',
+                'name': '全息安防中控（微型）',
+                'status': '仓库中',
+                'quantity': 1,
+                'system_effect': 'deploy_device:camera_pro',
+                'usage_mode': 'deployable_device',
+                'category': 'covert',
+            },
+        ]
+        save_store.save_bundle(self.root, st, ly)
+
+        # 1. Aroma room aura halves SHAME_02 affection penalty for co-located 沈知韫 only, not off-location 苏婉青
+        aff_res = engine.process_affection_system(
+            {},
+            {'沈知韫': [t_s2], '苏婉青': [t_s2]},
+            str(mem_path),
+            privacy='private_solo',
+            active_cast=['沈知韫', '苏婉青'],
+            aroma_targets={'沈知韫'},
+        )
+        aff_shen = aff_res.get('沈知韫', 40)
+        aff_su = aff_res.get('苏婉青', 40)
+        self.assertGreater(aff_shen, aff_su)
+
+        # 2. camera vs camera_pro deploy risk with witnesses (12 vs 4), inspect risk (+5/+3 vs +1/0), and aroma inspect (0 risk)
+        d_cam = engine.apply_interaction_operation({
+            'code': 'deploy_item', 'item_id': 'ITEM-C1', 'spot': '书柜夹层', 'hidden': True,
+        })
+        self.assertEqual(d_cam['detected_risk'], 12)
+
+        d_pro = engine.apply_interaction_operation({
+            'code': 'deploy_item', 'item_id': 'ITEM-CP', 'spot': '吊灯暗槽', 'hidden': True,
+        })
+        self.assertEqual(d_pro['detected_risk'], 4)
+
+        i_cam = engine.apply_interaction_operation({'code': 'inspect_deployed', 'item_id': 'ITEM-C1'})
+        self.assertEqual(i_cam['detected_risk'], 17)  # 12 + 5
+
+        i_pro = engine.apply_interaction_operation({'code': 'inspect_deployed', 'item_id': 'ITEM-CP'})
+        self.assertEqual(i_pro['detected_risk'], 5)  # 4 + 1
+
+        # Grant stealth_cover skill -> camera inspect adds +3 (17->20), camera_pro inspect adds +0 (5->5)
+        st_sk, ly_sk, _ = save_store.load_bundle(self.root)
+        st_sk['mechanics']['host_skills'] = ['stealth_cover']
+        save_store.save_bundle(self.root, st_sk, ly_sk)
+
+        i_cam_stealth = engine.apply_interaction_operation({'code': 'inspect_deployed', 'item_id': 'ITEM-C1'})
+        self.assertEqual(i_cam_stealth['detected_risk'], 20)  # 17 + 3
+        i_pro_stealth = engine.apply_interaction_operation({'code': 'inspect_deployed', 'item_id': 'ITEM-CP'})
+        self.assertEqual(i_pro_stealth['detected_risk'], 5)  # 5 + 0
+
+        i_aroma = engine.apply_interaction_operation({'code': 'inspect_deployed', 'item_id': 'ITEM-A1'})
+        self.assertEqual(i_aroma['detected_risk'], 0)
+        st_after, _, _ = save_store.load_bundle(self.root)
+        aroma_dev = next(d for d in st_after['items']['deployed'] if d['id'] == 'ITEM-A1')
+        self.assertIn('查验扩香状态', str(aroma_dev.get('usage_record') or ''))
+
+    # 15. P2: Preferred gift deterministic bonus (+1/+2 & -3 resentment), Su Wanqing 85 cap guard, rejection & non-preferred guard
+    def test_p2_preferred_gift_bonus_rejection_and_cap_guard(self):
+        self._begin()
+        self._set_host_attr('积分', 300)
+        self._set_host_attr('商业嗅觉', 20)
+        self._set_host_attr('魅力', 78)
+        import save_store
+
+        app = Flask(__name__)
+        register_story_routes(app, self.root)
+        client = app.test_client()
+
+        def _redeem(item_id, tag):
+            shop = client.get('/api/story/shop').get_json()
+            r = client.post(
+                '/api/story/shop/redeem',
+                headers={'X-Story-Client': '1'},
+                json={'request_id': tag, 'base_revision': shop['revision'], 'save_epoch': shop['save_epoch'], 'item_id': item_id},
+            )
+            self.assertEqual(r.status_code, 200, r.get_json())
+            return r.get_json()['receipt']['item_id']
+
+        # Prepare baseline: all 3 heroines co-located with 徐志北; 沈知韫 aff=50, 徐念薇 aff=50, 苏婉青 aff=60
+        st, ly, _ = save_store.load_bundle(self.root, self.service.store._files())
+        player_loc = (st.get('presence') or {}).get('徐志北', {}).get('location') or '徐家主宅'
+        for h in ('沈知韫', '徐念薇', '苏婉青'):
+            st['presence'][h] = {'location': player_loc, 'reason': '同场在座'}
+        st['panels']['沈知韫']['好感'] = 50
+        st['panels']['徐念薇']['好感'] = 50
+        st['panels']['苏婉青']['好感'] = 60
+        after = dict(self.service.store._files())
+        after.update(save_store.render_bundle_bytes(st, ly))
+        self.service.store._commit_files(after)
+
+        def _do_transfer(item_id, recipient, *, rejected=False, time_str='09:10'):
+            op = {'code': 'transfer_item', 'item_id': item_id, 'recipient': recipient}
+            req = self._make_req('CUSTOM', text=f'将道具递给{recipient}。')
+            req['operation'] = op
+            self.service.create(req)
+            task = self.service.claim()['task']
+            resp = self._make_response(
+                task,
+                category='A',
+                time=time_str,
+                text=(f'{recipient}神色一冷，原封不动地把礼盒推了回去。' if rejected else f'{recipient}欣然接过礼盒收下。'),
+                operation=op,
+            )
+            committed = self.service.result(task['request_id'], resp)
+            self.assertEqual(committed['task']['status'], 'committed', committed)
+            self._play_all()
+            return self.service.interaction_snapshot().get('settlement') or {}
+
+        # Case 1: T1 preferred gift (SHOP-002 -> 沈知韫) -> +1 aff, 0 resentment drop
+        id_t1_a = _redeem('SHOP-002', 'pref-t1-a')
+        s1 = _do_transfer(id_t1_a, '沈知韫', time_str='09:10')
+        self.assertEqual((s1.get('gift_bonus') or {}).get('aff_delta'), 1)
+        st1, _, _ = save_store.load_bundle(self.root, self.service.store._files())
+        self.assertEqual(st1['panels']['沈知韫']['好感'], 51)
+        self.assertTrue(any('投其所好' in str(n.get('text') or '') for n in (s1.get('state_notes') or [])))
+
+        # Case 2: Non-preferred gift (SHOP-002 -> 徐念薇) -> 0 deterministic bonus
+        id_t1_b = _redeem('SHOP-002', 'pref-t1-b')
+        s2 = _do_transfer(id_t1_b, '徐念薇', time_str='09:20')
+        self.assertIsNone(s2.get('gift_bonus'))
+        st2, _, _ = save_store.load_bundle(self.root, self.service.store._files())
+        self.assertEqual(st2['panels']['徐念薇']['好感'], 50)
+
+        # Case 3: T2 preferred gift (SHOP-011 -> 苏婉青) -> +2 aff, -3 resentment (set fresh resentment=20 before turn)
+        st2_pre, ly2_pre, _ = save_store.load_bundle(self.root, self.service.store._files())
+        st2_pre['npc_mind']['苏婉青']['resentment'] = 20
+        after_pre3 = dict(self.service.store._files())
+        after_pre3.update(save_store.render_bundle_bytes(st2_pre, ly2_pre))
+        self.service.store._commit_files(after_pre3)
+        id_t2_a = _redeem('SHOP-011', 'pref-t2-a')
+        s3 = _do_transfer(id_t2_a, '苏婉青', time_str='09:30')
+        self.assertEqual((s3.get('gift_bonus') or {}).get('aff_delta'), 2)
+        self.assertEqual((s3.get('gift_bonus') or {}).get('resentment_delta'), -3)
+        st3, _, _ = save_store.load_bundle(self.root, self.service.store._files())
+        self.assertEqual(st3['panels']['苏婉青']['好感'], 62)
+        self.assertLessEqual(st3['npc_mind']['苏婉青']['resentment'], 17)
+
+        # Case 4: Rejected T2 preferred gift -> 0 bonus & item remains in active inventory
+        id_t2_b = _redeem('SHOP-011', 'pref-t2-b')
+        s4 = _do_transfer(id_t2_b, '苏婉青', rejected=True, time_str='09:40')
+        self.assertIsNone(s4.get('gift_bonus'))
+        st4, _, _ = save_store.load_bundle(self.root, self.service.store._files())
+        self.assertEqual(st4['panels']['苏婉青']['好感'], 62)
+        self.assertTrue(any(it.get('id') == id_t2_b for it in st4['items']['active']))
+
+        # Case 5: Su Wanqing 85 cap guard (set aff=84, not unlocked -> T2 preferred gift caps at 85, aff_delta == 1)
+        # Re-use id_t2_b which stayed in active inventory after rejection!
+        st4['panels']['苏婉青']['好感'] = 84
+        st4['mechanics']['su_affection_85_unlocked'] = False
+        after4 = dict(self.service.store._files())
+        after4.update(save_store.render_bundle_bytes(st4, ly))
+        self.service.store._commit_files(after4)
+        s5 = _do_transfer(id_t2_b, '苏婉青', time_str='09:50')
+        self.assertEqual((s5.get('gift_bonus') or {}).get('aff_delta'), 1)
+        st5, _, _ = save_store.load_bundle(self.root, self.service.store._files())
+        self.assertEqual(st5['panels']['苏婉青']['好感'], 85)
+
+    # 16. P2: Decoupled T3/T4 dynamic custom grading + daily gift charm unlock gate + redline preservation
+    def test_p2_dynamic_custom_decoupled_grading_and_daily_gate(self):
+        validated = sp.validate_dynamic_shop_items(
+            {
+                'items': [
+                    {
+                        'name': '无线遥控强效催情跳蛋',
+                        'grade': 'T1',
+                        'category': 'sensual',
+                        'usage_mode': 'reusable_tool',
+                        'price': 20,
+                        'desc': '远程无线震动调控与强效催化器具。',
+                        'system_effect': 'buff:极乐遥控:3:L3:持续高强度感官催化',
+                    },
+                    {
+                        'name': '百年沉香茶具礼盒',
+                        'grade': 'T3',
+                        'category': 'daily',
+                        'usage_mode': 'gift',
+                        'price': 68,
+                        'desc': '名家手制沉香茶具，适合重要家宴致意。',
+                        'system_effect': '',
+                    },
+                ],
+            },
+            existing_names=[],
+            next_seq=1,
+        )
+        by_name = {x['name']: x for x in validated['items']}
+
+        # Ordinary aphrodisiac/vibrator lands in T3 (not T4!), price clamped to 55..95, dep>=24 & charm>=76
+        toy = by_name['无线遥控强效催情跳蛋']
+        self.assertEqual(toy['grade'], 'T3')
+        self.assertGreaterEqual(toy['price'], 55)
+        self.assertLessEqual(toy['price'], 95)
+        self.assertEqual(toy['unlock_req'].get('min_max_depravity'), 24)
+        self.assertEqual(toy['unlock_req'].get('min_charm'), 76)
+
+        # Daily T3 gift uses mode='any' (min_biz=25 OR min_charm=78) so charm=78 unlocks even with biz=0 & dep=0
+        tea = by_name['百年沉香茶具礼盒']
+        self.assertEqual(tea['grade'], 'T3')
+        self.assertEqual(tea['unlock_req'].get('mode'), 'any')
+        self.assertEqual(tea['unlock_req'].get('min_biz'), 25)
+        self.assertEqual(tea['unlock_req'].get('min_charm'), 78)
+        ok_charm = sp.evaluate_unlock_req(tea['unlock_req'], 0, {'沈知韫': 50}, max_depravity=0, host_charm=78)
+        self.assertTrue(ok_charm['unlocked'])
+        ok_low = sp.evaluate_unlock_req(tea['unlock_req'], 0, {'沈知韫': 95}, max_depravity=0, host_charm=70)
+        self.assertFalse(ok_low['unlocked'])
+
+        # Anti-modifier redline still strictly rejects direct stat hacks
+        with self.assertRaises(rr.RoundError):
+            sp.validate_dynamic_shop_items(
+                {
+                    'items': [
+                        {
+                            'name': '违禁速成药水',
+                            'grade': 'T2',
+                            'category': 'daily',
+                            'usage_mode': 'gift',
+                            'price': 30,
+                            'desc': '饮用后立刻提升商业嗅觉+15。',
+                            'system_effect': '',
+                        }
+                    ]
+                },
+                existing_names=[],
+                next_seq=1,
+            )
+
 
 if __name__ == '__main__':
     unittest.main()

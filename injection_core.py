@@ -143,21 +143,36 @@ def _render_event_table(group, include_parameters=True):
 
 
 _SENSUAL_BUFF_RE = re.compile(
-    r'温热精油|暖香微醺|微醺燥热|感官放大|精油|香薰|催情|微醺|燥热|酥麻|情趣|暖香|迷情'
+    r'温热精油|暖香微醺|微醺燥热|感官放大|丝绒支配|夜阑沉沦|深渊感官锁|精油|香薰|催情|微醺|燥热|酥麻|情趣|暖香|迷情|束缚|催化|升温'
 )
+_SENSUAL_BUFF_L3_RE = re.compile(r'\[L3\]|夜阑沉沦|深渊感官锁')
+_SENSUAL_BUFF_L2_RE = re.compile(r'\[L2\]|感官放大|微醺燥热|丝绒支配')
 
 
-def _has_sensual_buff(char_buffs):
-    """True when any active persistent buff on the heroine is a sensual/arousal amplifier (static SHOP or AI-restocked DYN-*)."""
+def _sensual_buff_level(char_buffs, *, aroma_active=False):
+    """Return effective sensual/arousal buff tier (0..3) from active buffs plus optional room aroma aura."""
+    level = 1 if aroma_active else 0
     if not isinstance(char_buffs, list):
-        return False
+        return level
     for b in char_buffs:
         if not isinstance(b, dict):
             continue
-        blob = f"{b.get('name', '')} {b.get('effect', '')}"
-        if _SENSUAL_BUFF_RE.search(blob):
-            return True
-    return False
+        name = str(b.get('name', '') or '')
+        if '体液锁定' in name:
+            continue
+        blob = f"{name} {b.get('effect', '') or ''}"
+        if _SENSUAL_BUFF_L3_RE.search(blob):
+            level = max(level, 3)
+        elif _SENSUAL_BUFF_L2_RE.search(blob):
+            level = max(level, 2)
+        elif '[L1]' in blob or _SENSUAL_BUFF_RE.search(blob):
+            level = max(level, 1)
+    return level
+
+
+def _has_sensual_buff(char_buffs, *, aroma_active=False):
+    """True when any active persistent buff on the heroine (or room aroma aura) is a sensual/arousal amplifier."""
+    return _sensual_buff_level(char_buffs, aroma_active=aroma_active) >= 1
 
 
 CHARM_TIERS = (
@@ -520,11 +535,11 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
         "商业嗅觉": cur_biz
     }
 
-def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None):
+def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None):
     """
     语义化规则包：羞耻系统后台自动化物理计算引擎
     将 AI 前端的打标（如 'C烈度_轻度', '首次', '内射_首次核爆' 等）转换为绝对数值计算，
-    支持堕落乘数、被动 Lv.3 疲倦破防、被动 Lv.4 防线支配、高魅力破防、招牌敏感带穿透、隐私潜行压迫加成、首杀附加、同质化免疫与堕落侵蚀上限夹紧。
+    支持堕落乘数、被动 Lv.3 疲倦破防、被动 Lv.4 防线支配、高魅力破防、L3 强效催化、招牌敏感带穿透、隐私潜行压迫加成、首杀附加、同质化免疫与堕落侵蚀上限夹紧。
     """
     if not shame_events or not os.path.exists(memory_file):
         return {}
@@ -536,6 +551,8 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
     is_stealth_taboo = privacy in ('thin_wall', 'under_cover')
     charm_info = charm_tier_info(host_charm)
     acts_map = body_acts if isinstance(body_acts, dict) else {}
+    parsed_buffs_all = parse_persistent_buffs(content)
+    aroma_set = set(aroma_targets or ())
     
     for char_name, tags in shame_events.items() if shame_events else []:
         if not tags or not isinstance(tags, list):
@@ -598,7 +615,7 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
         if c_delta == 0 and special_delta == 0 and _event_tag('SHAME_10') not in tags:
             continue
 
-        # 2.5 被动 Lv.3 疲倦破防、Lv.4 防线支配、高魅力破防、招牌敏感带命中与空间隐私潜行压迫
+        # 2.5 被动 Lv.3 疲倦破防、Lv.4 防线支配、高魅力破防、L3强效催化、招牌敏感带命中与空间隐私潜行压迫
         if cur_passive >= 3 and current_sta < 60 and c_delta < 0:
             c_delta -= 1
             print(f" [羞耻引擎] 😮‍💨 {char_name} 触发【被动 Lv.3 疲劳诱导·体倦动摇】(体力{current_sta}<60)，羞耻额外 -1。")
@@ -608,6 +625,10 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
         if charm_info['shame_extra_drop'] > 0 and c_delta < 0:
             c_delta -= charm_info['shame_extra_drop']
             print(f" [羞耻引擎] ✨ 宿主魅力({charm_info['charm']}·{charm_info['name']})压场：羞耻防线额外 -{charm_info['shame_extra_drop']}。")
+        buff_lv = _sensual_buff_level(parsed_buffs_all.get(char_name) or [], aroma_active=(char_name in aroma_set))
+        if buff_lv >= 3 and c_delta < 0:
+            c_delta -= 1
+            print(f" [羞耻引擎] 🌺 {char_name} 触发【L3 强效催化 BUFF】：深层克制松动，羞耻额外 -1。")
         sig_zone = save_store.HEROINE_SIGNATURE_ZONES.get(char_name)
         char_acts = acts_map.get(char_name) or ()
         if sig_zone and sig_zone in char_acts and c_delta < 0:
@@ -832,10 +853,11 @@ def process_desire_stamina_system(
     coy_chars=None,
     shame_events=None,
     nap_bonus=0,
+    aroma_targets=None,
 ):
     """
     语义化规则包：生理体力与欲望高潮后台计算引擎
-    接管欲望自然渗漏、复合感官刺激、招牌敏感带协同、欲拒还迎禁忌拉扯悸动、刺激上限(80)、临界突破(100，含体液锁定期与魅力协同)、
+    接管欲望自然渗漏、复合感官刺激、三级官能Buff与扩香光环、招牌敏感带协同、欲拒还迎禁忌拉扯悸动、刺激上限(80)、临界突破(100，含体液锁定期与魅力协同)、
     隐私潜行肾上腺素、同源高潮增速调制(含1.50x软顶/耐力见底阻尼/极限控场/内射惯性)与亲密高潮/体力确定性保底联动、
     场景切换回落、被动Lv.3消耗放大、体力消耗、三阶体液锁定、自慰暗中纾解与自动高潮清算。
     """
@@ -847,6 +869,7 @@ def process_desire_stamina_system(
         
     computed_changes = {}
     parsed_buffs = parse_persistent_buffs(content)
+    aroma_set = set(aroma_targets or ())
     is_stealth_taboo = privacy in ('thin_wall', 'under_cover')
     charm_info = charm_tier_info(host_charm)
     bd_map = body_dev if isinstance(body_dev, dict) else {}
@@ -914,10 +937,12 @@ def process_desire_stamina_system(
         sig_zone = save_store.HEROINE_SIGNATURE_ZONES.get(char_name)
         sig_hit = bool(sig_zone and sig_zone in char_acts)
         is_coy = char_name in coy_set
+        char_buffs = parsed_buffs.get(char_name) or []
+        char_buff_lv = _sensual_buff_level(char_buffs, aroma_active=(char_name in aroma_set))
         
         seepage_gain = 3 if (cur_shame < 40 and cur_aff > 75) else (2 if (cur_shame < 55 and cur_aff > 70) else 0)
         seepage_eligible = seepage_gain > 0
-        if char_name in passive_only_chars and not seepage_eligible and not char_acts and not is_coy and not has_active_c_shame:
+        if char_name in passive_only_chars and not seepage_eligible and not char_acts and not is_coy and not has_active_c_shame and char_buff_lv < 2:
             continue
 
         new_des = cur_des
@@ -969,14 +994,24 @@ def process_desire_stamina_system(
             elif tag == _event_tag('DS_16'): raw_org_add += _event_param('DS_16', 'new_org_01'); has_active_arousal = True
             elif tag == _event_tag('DS_18'): has_self_relief = True; has_explicit_stamina = True
             
-        # 3. 多通道复合感官刺激（主通道全额 + 次通道 50% 协同，单回合上限 +5；羞耻 > 80 时视觉保留 +2 底线，欲拒还迎或官能 Buff 全额放行）
-        char_buffs = parsed_buffs.get(char_name) or []
+        # 3. 多通道复合感官刺激（主通道全额 + 次通道 50% 协同，单回合上限 +5；羞耻 > 80 时视觉保留 +2 底线，欲拒还迎或 L1+ 官能 Buff 全额放行）
         if cur_shame > 80 and sensory_visual > 0:
-            if not _has_sensual_buff(char_buffs) and not is_coy:
+            if char_buff_lv < 1 and not is_coy:
                 sensory_visual = min(sensory_visual, 2)
         s_vals = sorted([sensory_visual, sensory_smell, sensory_audio], reverse=True)
         sensory_add = min(5, int(round(s_vals[0] + 0.5 * (s_vals[1] + s_vals[2]))))
         new_des += sensory_add
+
+        # 3.2 三级官能 Buff 欲望催化（L2: +2 感官升温；L3: +8 强效催化，场景回落或睡眠回合不触发）
+        if not has_scene_decay and not has_sleep_reset:
+            if char_buff_lv >= 3:
+                new_des += 8
+                has_active_arousal = True
+                print(f" [欲望引擎] 🌺 {char_name} 触发【L3 强效催化 BUFF】，欲望额外 +8。")
+            elif char_buff_lv >= 2:
+                new_des += 2
+                has_active_arousal = True
+                print(f" [欲望引擎] 🕯️ {char_name} 触发【L2 进阶催化 BUFF】，欲望额外 +2。")
 
         # 3.5 欲拒还迎禁忌拉扯悸动 (+3)、空间隐私潜行肾上腺素 (+2)、招牌敏感带命中 (+3) 与高魅力压迫协同 (+2)
         if is_coy:
@@ -997,8 +1032,10 @@ def process_desire_stamina_system(
             new_des += 2
             print(f" [欲望引擎] ✨ 宿主魅力({host_charm})≥75，【临界突破_魅力压迫】额外附带 +2 压迫增幅。")
         
-        # 4. 物理刺激上限拦截 (80) 与 临界突破 (100；魅力<68门限75、常规70、魅力>=75门限60)
+        # 4. 物理刺激上限拦截 (80) 与 临界突破 (100；魅力<68门限75、常规70、魅力>=75门限60；L3强效催化额外放宽-10)
         bt_floor = int(charm_info.get('bt_floor', 70)) if has_charm_bt else 70
+        if char_buff_lv >= 3:
+            bt_floor = max(45, bt_floor - 10)
         if has_breakthrough and (cur_des >= bt_floor or new_des >= bt_floor):
             new_des = _event_param('DS_06', 'new_des_01')
             print(f" [欲望引擎] {char_name} 触发【临界突破】，欲望强行贯穿阈值直达 100！")
@@ -1204,11 +1241,12 @@ def process_affection_system(
     active_cast=None,
     ds_events=None,
     coy_out=None,
+    aroma_targets=None,
 ):
     """
     语义化规则包：好感度畸变与阻滞计算引擎
     监听 SHAME_EVENTS 中的越界行为，结合当前面板实现自动掉分、高羞耻完好防线修正、合理化闭环、
-    五重安全闸欲拒还迎表里翻正、意外撞破自渎把柄折半、高魅力破冰加成与越界缓和及被动 Lv.2 减半。
+    五重安全闸欲拒还迎表里翻正、三级官能Buff与扩香光环缓和、意外撞破自渎把柄折半、高魅力破冰加成与越界缓和及被动 Lv.2 减半。
     处理苏婉青的 85 分背德天花板持久化锁死，以及商业杠杆（C烈度越界好感惩罚减半，可与被动 Lv.2 叠加）。
     """
     if not affection_events and not shame_events:
@@ -1239,6 +1277,7 @@ def process_affection_system(
         
     computed_changes = {}
     parsed_buffs_all = parse_persistent_buffs(content)
+    aroma_set = set(aroma_targets or ())
     res_map = resentment_map if isinstance(resentment_map, dict) else {}
     cast_list = list(active_cast or ())
     ds_map = ds_events if isinstance(ds_events, dict) else {}
@@ -1276,7 +1315,8 @@ def process_affection_system(
         if not isinstance(s_tags, list): s_tags = []
         if not isinstance(d_tags, list): d_tags = []
         char_buffs = parsed_buffs_all.get(char_name) or []
-        has_sensual = _has_sensual_buff(char_buffs)
+        buff_lv = _sensual_buff_level(char_buffs, aroma_active=(char_name in aroma_set))
+        has_sensual = buff_lv >= 1
 
         # 0. 五重确定性安全硬闸：评估「欲拒还迎_嘴硬心软」是否真正满足表里翻正资格
         coy_qualified = False
@@ -1285,7 +1325,12 @@ def process_affection_system(
             has_mid_c = (_event_tag('SHAME_02') in s_tags)
             coercive_aff = {_event_tag('AFFECTION_01'), _event_tag('AFFECTION_02')}
             coercive_shame = {_event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13')}
-            aff_floor = max(20, COY_AFF_FLOORS.get(char_name, 60) - (5 if cur_passive >= 3 else 0))
+            aff_floor = max(
+                20,
+                COY_AFF_FLOORS.get(char_name, 60)
+                - (5 if cur_passive >= 3 else 0)
+                - (5 if buff_lv >= 2 else 0),
+            )
             is_crowded_public = (privacy == 'open_public') and (len(cast_list) >= 2 or '徐承邺' in cast_list)
 
             block_reason = ''
@@ -1348,11 +1393,14 @@ def process_affection_system(
             print(f" [好感引擎] 🔥 {char_name} 触发【意外撞破_私密自渎·身体诚实闭环】：越界好感惩罚减半 {violation_drop} -> {halved_caught}")
             violation_drop = halved_caught
 
-        # 官能辅助道具 BUFF（含静态 SHOP、AI 动态进货 DYN-* 与眼罩滚轮）：轻/中度越界（SHAME_01/02）好感惩罚减半
-        if violation_drop < 0 and (_event_tag('SHAME_01') in s_tags or _event_tag('SHAME_02') in s_tags):
-            if has_sensual:
+        # 官能辅助道具 BUFF / 室内扩香光环：L1/L2 缓和轻中度越界(SHAME_01/02)减半；L3 强效催化同步缓和深度越界(SHAME_03)减半
+        if violation_drop < 0:
+            is_light_mid_c = (_event_tag('SHAME_01') in s_tags or _event_tag('SHAME_02') in s_tags)
+            is_deep_c_only = (_event_tag('SHAME_03') in s_tags and _event_tag('SHAME_04') not in s_tags)
+            if (is_light_mid_c and buff_lv >= 1) or (is_deep_c_only and buff_lv >= 3):
                 halved_buff = int(violation_drop / 2)
-                print(f" [好感引擎] 🕯️ {char_name} 触发【官能辅助 BUFF 缓和】：轻中度越界好感惩罚减半 {violation_drop} -> {halved_buff}")
+                tier_lbl = f'L{buff_lv}'
+                print(f" [好感引擎] 🕯️ {char_name} 触发【官能辅助 {tier_lbl} BUFF 缓和】：越界好感惩罚减半 {violation_drop} -> {halved_buff}")
                 violation_drop = halved_buff
 
         # 高魅力越界缓和（75+轻中度减罚 25%/40%/50%；95+深重度减罚 20%）
@@ -3324,11 +3372,22 @@ def _normalize_item(item, current_round):
         giftable = not bool(sys_eff)
     usage_mode = save_store.infer_usage_mode(sys_eff, giftable, item.get('usage_mode', ''))
 
+    raw_pref = item.get('preferred_by')
+    if isinstance(raw_pref, str):
+        pref_list = [x.strip() for x in re.split(r'[、,，/\s]+', raw_pref) if x.strip() in save_store.HEROINES]
+    elif isinstance(raw_pref, (list, tuple)):
+        pref_list = [str(x).strip() for x in raw_pref if str(x).strip() in save_store.HEROINES]
+    else:
+        pref_list = []
+    raw_grade = str(item.get('grade') or '').strip().upper()
+    grade = raw_grade if raw_grade in ('T1', 'T2', 'T3', 'T4') else ''
+
     return {
         "id": str(item.get('id', '')).strip(),
         "name": item_name,
         "type": str(item.get('type', '临时性（消耗品）')).strip() or '临时性（消耗品）',
         "category": flat(item.get('category', '')),
+        "grade": grade,
         "usage_mode": usage_mode,
         "desc": flat(item.get('desc', '')),
         "quantity": max(1, _int_of(item.get('quantity', 1), 1)),
@@ -3347,6 +3406,7 @@ def _normalize_item(item, current_round):
         "remark": flat(item.get('remark', '')),
         "system_effect": sys_eff,
         "giftable": giftable,
+        "preferred_by": list(dict.fromkeys(pref_list)),
         "_timer": has_timer,
         "_turns": turns if has_timer else 0,
     }
@@ -4441,8 +4501,26 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
                 panels.setdefault(who, {})['内射'] = cur_cnt + inc
             if _event_tag('SHAME_20') in (tags or ()):
                 masturbation_out[who] = 2
+    player_loc_ev = str(((state.get('presence') or {}).get('徐志北') or {}).get('location') or '')
+    has_local_aroma = bool(player_loc_ev) and any(
+        isinstance(d, dict)
+        and d.get('location') == player_loc_ev
+        and str(d.get('system_effect') or '').strip() == 'deploy_device:aroma'
+        for d in ((state.get('items') or {}).get('deployed') or ())
+    )
+    heroine_cast = [c for c in (active_cast or ()) if c in save_store.HEROINES]
+    aroma_candidates = heroine_cast or [
+        h for h in save_store.HEROINES
+        if ((state.get('presence') or {}).get(h) or {}).get('location') == player_loc_ev
+    ]
+    aroma_targets = set(aroma_candidates) if has_local_aroma else set()
+    if aroma_targets:
+        mech_notes.append(f"🕯️ 室内扩香装置光环生效（{player_loc_ev}）：{'、'.join(sorted(aroma_targets))}享 L1 轻度嗅觉缓和")
+
+    if shame:
         for who, val in process_shame_system(
             shame, MEMORY_FILE, privacy=eff_privacy, host_charm=host_charm, body_acts=body_acts,
+            aroma_targets=aroma_targets,
         ).items():
             panels.setdefault(who, {})['羞耻'] = val
         _flush_sim()
@@ -4460,12 +4538,11 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             unlock_out=unlock_out, host_charm=host_charm,
             resentment_map=resentment_map, privacy=eff_privacy,
             active_cast=active_cast, ds_events=norm_events['ds_events'],
-            coy_out=coy_chars,
+            coy_out=coy_chars, aroma_targets=aroma_targets,
         ).items():
             panels.setdefault(who, {})['好感'] = val
         _flush_sim()
 
-    heroine_cast = [c for c in (active_cast or ()) if c in save_store.HEROINES]
     # 温暖日常好感补底：A/B 档无越界与负面事件、副模型记了日常_信任建立/情感共振却漏标正面好感时，为单在场女主补 +1（限 <90 且守住苏婉青天花板）
     if (
         str(action_category or '').upper() in ('A', 'B')
@@ -4502,7 +4579,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             climax_out=auto_climax, body_dev=body_dev_now, body_acts=body_acts,
             nap_bonus=(10 if 'vitality_pacing' in eff_host_skills else 0),
             host_desire=host_desire_now, host_vigor=host_vigor_now, edging_streak=edging_streak_now,
-            coy_chars=coy_chars, shame_events=shame,
+            coy_chars=coy_chars, shame_events=shame, aroma_targets=aroma_targets,
         ).items():
             panels.setdefault(who, {}).update({k: values[k] for k in ('欲望', '体力', '高潮')})
         climax_tag = _event_tag('DS_17')
@@ -4781,7 +4858,9 @@ def apply_interaction_operation(operation, *, clock_str=''):
         dev['spot'] = spot
         dev['hidden'] = hidden
         dev['installed_clock'] = clock_str.strip() if isinstance(clock_str, str) else ''
-        dev['detected_risk'] = 12 if (hidden and witnesses_here) else 0
+        dev_eff = str(dev.get('system_effect') or '').strip()
+        is_camera_pro = (dev_eff == 'deploy_device:camera_pro' or '全息安防中控' in str(dev.get('name') or ''))
+        dev['detected_risk'] = (4 if is_camera_pro else 12) if (hidden and witnesses_here) else 0
         dev['usage_record'] = _merge_usage(dev.get('usage_record'), f"{stamp}{'暗中' if hidden else '公开'}部署于{place}·{spot}")
         deployed.insert(0, save_store.normalize_item_dict(dev))
         save_store.save_bundle(BASE_DIR, state, layers)
@@ -4814,11 +4893,18 @@ def apply_interaction_operation(operation, *, clock_str=''):
         if idx is None:
             raise ValueError('要查看的已部署装置不存在')
         dev = save_store.normalize_item_dict(deployed[idx])
-        if dev.get('hidden', True):
+        dev_eff = str(dev.get('system_effect') or '').strip()
+        is_aroma_dev = (dev_eff == 'deploy_device:aroma')
+        is_camera_pro = (dev_eff == 'deploy_device:camera_pro' or '全息安防中控' in str(dev.get('name') or ''))
+        if dev.get('hidden', True) and not is_aroma_dev:
             h_skills_op = set(((state.get('mechanics') or {}).get('host_skills') or []))
-            risk_step = 3 if 'stealth_cover' in h_skills_op else 5
+            if is_camera_pro:
+                risk_step = 0 if 'stealth_cover' in h_skills_op else 1
+            else:
+                risk_step = 3 if 'stealth_cover' in h_skills_op else 5
             dev['detected_risk'] = min(100, int(dev.get('detected_risk') or 0) + risk_step)
-        dev['usage_record'] = _merge_usage(dev.get('usage_record'), f"{stamp}远程回看({dev.get('location')}·{dev.get('spot') or '隐蔽处'})")
+        inspect_verb = '查验扩香状态' if is_aroma_dev else '远程回看'
+        dev['usage_record'] = _merge_usage(dev.get('usage_record'), f"{stamp}{inspect_verb}({dev.get('location')}·{dev.get('spot') or '隐蔽处'})")
         deployed[idx] = dev
         save_store.save_bundle(BASE_DIR, state, layers)
         return {'code': code, 'item_id': dev['id'], 'item_name': dev['name'], 'location': dev.get('location', ''), 'spot': dev.get('spot', ''), 'detected_risk': dev['detected_risk']}
@@ -5175,6 +5261,13 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     in_room_set = set(active_cast or intl.get('present_actors') or ())
     acts_by_h = body_acts if isinstance(body_acts, dict) else {}
     climax_h_set = {h for h, tags in ds_ev.items() if any('高潮' in str(t) for t in (tags or ()))}
+    cur_loc_w = str(location or ((state.get('presence') or {}).get('徐志北') or {}).get('location') or '')
+    has_aroma_here = bool(cur_loc_w) and any(
+        isinstance(d, dict)
+        and d.get('location') == cur_loc_w
+        and str(d.get('system_effect') or '').strip() == 'deploy_device:aroma'
+        for d in ((state.get('items') or {}).get('deployed') or ())
+    )
     onstage_max_wet = 0
     for hname in save_store.HEROINES:
         cur_w = max(0, min(100, int(wet_map.get(hname, 0) or 0)))
@@ -5182,11 +5275,11 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         h_des_now = max(0, min(100, int(h_pan.get('欲望', 0) or 0)))
         h_buffs = buffs_all.get(hname) or []
         has_fluid_lock = any(isinstance(b, dict) and '体液锁定' in str(b.get('name') or '') for b in h_buffs)
-        has_sens_buff = any(isinstance(b, dict) and str(b.get('name') or '') for b in h_buffs)
+        in_room = hname in in_room_set
+        sens_buff_lv = _sensual_buff_level(h_buffs, aroma_active=(in_room and has_aroma_here))
         if sleep_kind == 'overnight':
             cur_w = 20 if has_fluid_lock else 0
         else:
-            in_room = hname in in_room_set
             h_acts = list(acts_by_h.get(hname) or [])
             h_core_dev = int((bd.get(hname) or {}).get('core', 0) or 0)
             p_raw = phys_info.get(hname)
@@ -5200,8 +5293,12 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     w_gain += 18 + (6 if h_core_dev >= 50 else (3 if h_core_dev >= 20 else 0))
                 elif h_acts:
                     w_gain += 8
-                if has_sens_buff:
-                    w_gain += 6
+                if sens_buff_lv >= 3:
+                    w_gain += 12
+                elif sens_buff_lv >= 2:
+                    w_gain += 8
+                elif sens_buff_lv >= 1:
+                    w_gain += 5
                 if hname in climax_h_set:
                     w_gain += 22
                 pas_h_w = int((re.search(r'(\d+)', str(h_pan.get('被动', '0'))) or [0, 0])[1])

@@ -92,7 +92,7 @@
   let armedChoice = null, inkCommit = null;
   let activeHubTab = 'host', selectedChar = '', selectedMapPlace = '', historyFilter = 'all';
   let inspectedHostStat = '', inspectedCharStat = '';
-  let activeBagSubTab = '', activeShopCat = 'all', activeSystemSubTab = 'display', activeActionTab = 'move';
+  let activeBagSubTab = '', activeShopCat = 'all', activeShopFilter = 'all', activeSystemSubTab = 'display', activeActionTab = 'move';
   let settlementFolded = true, settlementDismissedId = '', deckCollapsed = false, customComposerExpanded = false, lastUiMode = '';
   let activeStream = null, speakingMessageId = '', lastVectorLocation = '';
   let streamPreview = null, earlyStreamPreview = null, handoffPreview = null, sse = null, sseOpen = false, sseRetryTimer = null;
@@ -489,10 +489,19 @@
     if (!s) return '';
     let m = /^host_stamina:([1-9]\d*)$/.exec(s);
     if (m) return '体力 +' + m[1];
-    m = /^buff:([^:]{1,20}):([1-9]\d*)(?::(.*))?$/.exec(s);
-    if (m) return '增益：' + m[1] + '（' + m[2] + '回合）';
-    m = /^(?:deploy_device|device):(camera|audio|aroma)$/.exec(s);
-    if (m) return m[1] === 'camera' ? '远程隐蔽画面' : (m[1] === 'audio' ? '远程隐蔽拾音' : '定时扩香装置');
+    m = /^buff:([^:]{1,20}):([1-9]\d*)(?::(L[1-3]):(.*)|:(.*))?$/.exec(s);
+    if (m) {
+      const lv = m[3] || '';
+      const lvText = lv === 'L3' ? 'L3 强效 · ' : (lv === 'L2' ? 'L2 催化 · ' : (lv === 'L1' ? 'L1 轻氛 · ' : '增益：'));
+      return lvText + m[1] + '（' + m[2] + '回合）';
+    }
+    m = /^(?:deploy_device|device):(camera_pro|camera|audio|aroma)$/.exec(s);
+    if (m) {
+      if (m[1] === 'camera_pro') return '抗扫描加密监控';
+      if (m[1] === 'camera') return '远程隐蔽画面';
+      if (m[1] === 'audio') return '远程隐蔽拾音';
+      return '同室被动扩香光环';
+    }
     m = /^costume:(.+)$/.exec(s);
     if (m) return '穿搭效果：' + m[1];
     return '';
@@ -6236,13 +6245,19 @@
       const staminaMatch = /^host_stamina:([1-9]\d*)$/.exec(eff);
       const canGift = item.giftable !== false && item.fields?.['可赠予'] !== '否';
       const usageMode = item.usage_mode || item.fields?.['使用模式']
-        || (staminaMatch ? 'consumable_host' : (/^(?:deploy_device|device):(camera|audio|aroma)$/.test(eff) ? 'deployable_device' : (canGift ? 'gift' : 'reusable_tool')));
+        || (staminaMatch ? 'consumable_host' : (/^(?:deploy_device|device):(camera_pro|camera|audio|aroma)$/.test(eff) ? 'deployable_device' : (canGift ? 'gift' : 'reusable_tool')));
 
       tags.append(node('span', 'item-tag', status));
       if (USAGE_MODE_LABELS[usageMode]) {
         tags.append(node('span', 'item-tag' + (usageMode === 'deployable_device' ? ' is-device' : ''), USAGE_MODE_LABELS[usageMode]));
       } else if (item.fields?.['类型']) {
         tags.append(node('span', 'item-tag', item.fields['类型']));
+      }
+      const prefText = Array.isArray(item.preferred_by) && item.preferred_by.length
+        ? item.preferred_by.join(' / ')
+        : String(item.fields?.['偏好对象'] || '').trim();
+      if (prefText) {
+        tags.append(node('span', 'item-tag is-effect', '💝 偏好：' + prefText));
       }
       if (item.remaining_turns !== null && item.remaining_turns !== undefined) {
         tags.append(node('span', 'item-tag is-timer', '剩余 ' + item.remaining_turns + ' 行动'));
@@ -6329,25 +6344,40 @@
       );
       card.append(top);
 
+      const devEff = String(dev.system_effect || '').trim();
+      const isAroma = devEff === 'deploy_device:aroma';
+      const isAudio = devEff === 'deploy_device:audio';
+      const isCamPro = devEff === 'deploy_device:camera_pro';
       const tags = node('div', 'item-tags');
       tags.append(node('span', 'item-tag', dev.hidden !== false ? '隐蔽部署' : '明面摆放'));
       if (dev.installed_clock) tags.append(node('span', 'item-tag', '部署于 ' + dev.installed_clock));
-      const effLabel = describeSystemEffect(dev.system_effect);
+      const effLabel = describeSystemEffect(devEff);
       if (effLabel) tags.append(node('span', 'item-tag is-effect', effLabel));
+      if (isAroma) tags.append(node('span', 'item-tag', '同室自动生效'));
       card.append(tags);
 
       if (dev.desc) card.append(node('p', 'item-desc', dev.desc));
 
       const acts = node('div', 'item-card-actions');
-      const inspectBtn = node('button', 'btn-gold', '📱 远程查看画面');
+      const btnText = isAroma ? '🕯️ 查验扩香状态'
+        : (isAudio ? '🎧 远程回听拾音'
+          : (isCamPro ? '🛡️ 加密终端回看' : '📱 远程查看画面'));
+      const attachLabel = (isAroma ? '🕯️ 查验「' : (isAudio ? '🎧 远程回听「' : '📱 远程查看「'))
+        + dev.name + '」（' + (dev.location || '') + '）';
+      const defaultAct = isAroma
+        ? ('（掏出手机确认留在「' + (dev.location || '') + ' · ' + (dev.spot || '隐蔽点位') + '」的' + dev.name + '雾化运行状态与香氛余量）')
+        : (isAudio
+          ? ('（戴上耳机打开加密音频端，远程回听留在「' + (dev.location || '') + ' · ' + (dev.spot || '隐蔽点位') + '」的' + dev.name + '实时拾音）')
+          : ('（拿出手机打开加密监控端，远程查看留在「' + (dev.location || '') + ' · ' + (dev.spot || '隐蔽点位') + '」的' + dev.name + '实时画面）'));
+      const inspectBtn = node('button', 'btn-gold', btnText);
       inspectBtn.type = 'button';
       inspectBtn.disabled = ordinaryBlocked() || !afford(custCost);
       inspectBtn.onclick = () => {
         haptic(10);
         attachOperationToComposer({
           operation: { code: 'inspect_deployed', item_id: dev.id },
-          label: '📱 远程查看「' + dev.name + '」（' + (dev.location || '') + '）',
-          defaultAction: '（拿出手机打开加密监控端，远程查看留在「' + (dev.location || '') + ' · ' + (dev.spot || '隐蔽点位') + '」的' + dev.name + '实时画面）'
+          label: attachLabel,
+          defaultAction: defaultAct
         });
       };
       acts.append(inspectBtn);
@@ -6553,7 +6583,7 @@
     const iqHead = node('summary', 'hub-fold-summary');
     const dynCount = shopCatalog?.dynamic_count ?? (shopCatalog?.items || []).filter(it => it.source === 'ai_restock').length;
     const dynLimit = shopCatalog?.dynamic_limit ?? 30;
-    const unlockedGradeLabel = shopCatalog?.unlocked_grade_label || 'T1 · 寻常小物';
+    const unlockedGradeLabel = shopCatalog?.unlocked_grade_label || 'T1 · 日常轻氛';
     const iqTitleWrap = node('div', 'hub-fold-title');
     iqTitleWrap.append(
       node('strong', '', '剧情内定制进货 · 【商城定制】'),
@@ -6605,6 +6635,18 @@
         ? 'ai_restock'
         : (['sensual', 'covert', 'daily'].includes(it.category) ? it.category : 'daily');
 
+      const matchesShopFilter = it => {
+        if (activeShopFilter === 'all') return true;
+        if (activeShopFilter === 'buyable') {
+          const bought = redeemedMap[it.id] ?? it.redeemed_count ?? 0;
+          const cap = it.max_per_save;
+          const soldOut = cap !== null && cap !== undefined && bought >= cap;
+          const effPrice = Number(it.effective_price ?? it.price);
+          return !soldOut && it.unlocked !== false && points >= effPrice;
+        }
+        return String(it.grade || 'T1').toUpperCase() === activeShopFilter;
+      };
+
       const presentCats = SHOP_CATEGORY_ORDER
         .map(k => ({
           key: k,
@@ -6638,7 +6680,39 @@
         pane.append(catBar);
       }
 
-      const visibleCats = activeShopCat === 'all' ? presentCats : presentCats.filter(g => g.key === activeShopCat);
+      const filterDefs = [
+        ['all', '全部品级'],
+        ['buyable', '可立即兑'],
+        ['T1', 'T1'],
+        ['T2', 'T2'],
+        ['T3', 'T3'],
+        ['T4', 'T4'],
+      ];
+      const filterBar = node('div', 'sub-pill-bar');
+      filterBar.setAttribute('role', 'tablist');
+      for (const [fk, flabel] of filterDefs) {
+        const fb = node('button', 'sub-pill-btn' + (activeShopFilter === fk ? ' is-active' : ''));
+        fb.type = 'button';
+        fb.setAttribute('aria-selected', String(activeShopFilter === fk));
+        fb.append(node('span', '', flabel));
+        fb.onclick = () => { haptic(6); activeShopFilter = fk; renderWorld(true); };
+        filterBar.append(fb);
+      }
+      pane.append(filterBar);
+
+      const baseCats = activeShopCat === 'all' ? presentCats : presentCats.filter(g => g.key === activeShopCat);
+      const visibleCats = baseCats
+        .map(g => ({ ...g, items: g.items.filter(matchesShopFilter) }))
+        .filter(g => g.items.length > 0);
+      if (!visibleCats.length) {
+        const emptyFilter = node('section', 'empty-card');
+        emptyFilter.append(icon('shop'), node('p', '', '当前筛选条件下暂无符合商品'));
+        const resetF = node('button', 'btn-outline', '查看全部商品');
+        resetF.type = 'button';
+        resetF.onclick = () => { activeShopFilter = 'all'; activeShopCat = 'all'; renderWorld(true); };
+        emptyFilter.append(resetF);
+        pane.append(emptyFilter);
+      }
       for (const { key: catKey, label: catTitle, items: catItems } of visibleCats) {
         const group = node('section', 'shop-tier-group');
         const tHead = node('div', 'shop-tier-head');
@@ -6684,6 +6758,9 @@
           }
           const effLabel = describeSystemEffect(item.system_effect);
           if (effLabel) tags.append(node('span', 'item-tag is-effect', effLabel));
+          if (Array.isArray(item.preferred_by) && item.preferred_by.length) {
+            tags.append(node('span', 'item-tag is-effect', '💝 偏好：' + item.preferred_by.join(' / ')));
+          }
           if (item.giftable && item.usage_mode !== 'gift') tags.append(node('span', 'item-tag', '可赠予'));
           if (cap !== null && cap !== undefined) {
             tags.append(node('span', 'item-tag' + (soldOut ? ' is-soldout' : ''), soldOut ? ('已售罄 ' + bought + '/' + cap) : ('限兑 ' + bought + '/' + cap)));
@@ -7431,6 +7508,7 @@
       tab: activeHubTab,
       bagSub: activeBagSubTab,
       shopCat: activeShopCat,
+      shopFilter: activeShopFilter,
       sysSub: activeSystemSubTab,
       char: selectedChar,
       place: selectedMapPlace,

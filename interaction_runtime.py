@@ -1380,7 +1380,26 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
         dev_loc = dev.get('location', '')
         remote_cast = scene_cast(state.get('presence') or {}, mem_text, dev_loc)
         eff = str(dev.get('system_effect') or '')
-        feed_kind = '远程监听实时录音' if 'audio' in eff else ('远程感知室内状态' if 'aroma' in eff else '加密手机端远程查看针孔实时画面')
+        if 'aroma' in eff:
+            instr = (
+                f"玩家正通过手机端查验暗藏于【{dev_loc} · {dev.get('spot') or '隐蔽角落'}】的定时扩香装置「{dev['name']}」的运行状态与香氛余量。"
+                "该装置仅在同室互动时自动缓释香氛、无监控画面或拾音功能；请用 1~2 句 [N]/[A:徐志北] 自然描写确认雾化运行正常与余量状态（严禁凭空透视远程人物画面或输出远程对话）。"
+            )
+            return {
+                'kind': 'inspect_deployed',
+                'device': {
+                    'id': dev['id'], 'name': dev['name'], 'location': dev_loc,
+                    'spot': dev.get('spot') or '隐蔽角落', 'hidden': bool(dev.get('hidden', True)),
+                    'installed_clock': dev.get('installed_clock', ''), 'desc': dev.get('desc', ''),
+                },
+                'remote_location': dev_loc,
+                'remote_cast': [],
+                'instruction': instr,
+            }
+        feed_kind = (
+            '远程监听实时录音' if 'audio' in eff
+            else ('抗反窃听加密终端远程查看广角实时画面' if 'camera_pro' in eff else '加密手机端远程查看针孔实时画面')
+        )
         return {
             'kind': 'inspect_deployed',
             'device': {
@@ -1489,6 +1508,8 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
             cat == 'sensual'
             or bool(re.search(r'丝袜|黑丝|白丝|睡裙|睡衣|内衣|内裤|底裤|蕾丝|束缚|项圈|情趣|吊带|香露|催情', item_blob))
         )
+        pref_list = list(item.get('preferred_by') or [])
+        is_preferred_gift = bool(recipient and recipient in pref_list)
         tension_quadrant = 'neutral'
         cast_here = list(state.get('cast') or []) if isinstance(state, dict) else []
         privacy = str(((bundle_state.get('intimate') or {}).get('privacy') or 'open_public'))
@@ -1545,12 +1566,15 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
             react_guide = f"当前 {recipient} 对主角心存明显裂痕与防备，请按人设体现冷淡疏离，可直接拒收推回或冷处理。"
         else:
             react_guide = "请具体描写递交时的手部接触、拆看反应与角色性格回应。"
+        if is_preferred_gift and tension_quadrant not in ('resentful', 'true_reject'):
+            react_guide += f"（该礼正合 {recipient} 平日品味偏好，收下时可自然流露惊喜与受用神色。）"
         return {
             'kind': 'transfer_item',
             'item': {'id': item['id'], 'name': item['name'], 'desc': item.get('desc', '')},
             'recipient': recipient,
             'quantity': qty,
             'is_intimate_gift': is_intimate_gift,
+            'is_preferred_gift': is_preferred_gift,
             'tension_quadrant': tension_quadrant,
             'instruction': f"玩家试图将「{item['name']}」×{qty} 亲手赠予在场的 {recipient}（{item.get('desc', '')[:80]}）；{react_guide}",
         }

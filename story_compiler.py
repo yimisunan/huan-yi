@@ -1803,19 +1803,21 @@ def humanize_item_effect(raw_eff):
     if s.startswith('host_stamina:'):
         return '提振宿主精神、缓和疲惫'
     if s.startswith('buff:'):
-        parts = s.split(':', 3)
-        if len(parts) == 4:
-            bname = parts[1].strip()
-            bturns = parts[2].strip()
-            bdesc = _strip_buff_math_jargon(parts[3].strip()) or '感官与氛围升温'
-            return f'持续{bturns}轮「{bname}」：{bdesc}'
+        parsed = sp._parse_buff_effect(s)
+        if parsed:
+            bname, bturns, blevel, bdesc_raw = parsed
+            bdesc = _strip_buff_math_jargon(bdesc_raw) or '感官与氛围升温'
+            lv_prefix = {'L1': '轻度氛围·', 'L2': '进阶催化·', 'L3': '强效催化·'}.get(blevel, '')
+            return f'持续{bturns}轮「{lv_prefix}{bname}」：{bdesc}'
         return _strip_buff_math_jargon(s)
+    if s == 'deploy_device:camera_pro':
+        return '抗反窃听加密广角实时画面回传'
     if s == 'deploy_device:camera':
         return '隐蔽广角实时画面回传'
     if s == 'deploy_device:audio':
         return '隐蔽声控实时拾音监听'
     if s == 'deploy_device:aroma':
-        return '隐蔽室内扩香与氛围感知'
+        return '隐蔽室内定时扩香（同室自动缓和戒备）'
     return _strip_buff_math_jargon(s)
 
 
@@ -3065,7 +3067,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         user_context['shop_custom_rule'] = (
             f'本轮已触发【商城定制】（诉求见 shop_custom_query，当前已解锁最高阶：{cur_grade_s2}）。'
             '前台正文仅作简短系统涟漪不列商品清单，必须由你结合本轮剧情与玩家诉求直接构思 1～3 件不与 shop_existing_names 重名的新道具填入 resolution.scene_state.shop_adds（严禁留空；若前台正文已提及具体道具则优先沿用）；'
-            f'必须优先包含至少 1～2 件属于 {cur_grade_s2}（或以下）的立即可用款（T1=10~30分无门槛、T2=32~60分、T3=65~120分、T4=150~260分；若玩家只要现阶段可用则主力出 {cur_grade_s2} 款）；'
+            f'必须优先包含至少 1～2 件属于 {cur_grade_s2}（或以下）的立即可用款（T1=4~20分无门槛、T2=22~48分、T3=55~95分、T4=110~180分；若玩家只要现阶段可用则主力出 {cur_grade_s2} 款）；'
             '纯物理小工具（如反光镜面钢笔、复写活页本、护踝绷带、净肤巾等非电子布设物）须设 grade:"T1"、usage_mode:"reusable_tool"或"consumable_target"、system_effect:""，严禁误标 deployable_device 或 deploy_device:*；'
             '道具非修改器：严禁直接增减属性/数值，仅限间接辅助。'
         )

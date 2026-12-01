@@ -1796,11 +1796,22 @@ def normalize_item_dict(it):
         hidden = hidden_raw.strip() not in ('否', 'false', 'False', '0')
     else:
         hidden = True
+    raw_pref = it.get('preferred_by')
+    if isinstance(raw_pref, str):
+        pref_list = [x.strip() for x in re.split(r'[、,，/\s]+', raw_pref) if x.strip() in HEROINES]
+    elif isinstance(raw_pref, (list, tuple)):
+        pref_list = [str(x).strip() for x in raw_pref if str(x).strip() in HEROINES]
+    else:
+        pref_list = []
+    pref_list = list(dict.fromkeys(pref_list))
+    raw_grade = str(it.get('grade') or '').strip().upper()
+    grade = raw_grade if raw_grade in ('T1', 'T2', 'T3', 'T4') else ''
     return {
         'id': str(it.get('id') or '').strip(),
         'name': str(it.get('name') or '未命名道具').strip(),
         'type': str(it.get('type') or '永久性').strip(),
         'category': str(it.get('category') or '').strip(),
+        'grade': grade,
         'usage_mode': usage_mode,
         'desc': str(it.get('desc') or '未填写').strip(),
         'quantity': max(1, _parse_int(it.get('quantity'), 1)),
@@ -1820,6 +1831,7 @@ def normalize_item_dict(it):
         'remark': str(it.get('remark') or it.get('note') or '无').strip() or '无',
         'system_effect': sys_eff,
         'giftable': giftable,
+        'preferred_by': pref_list,
     }
 
 
@@ -1854,6 +1866,7 @@ def _parse_legacy_items(item_text):
                 'name': name,
                 'type': fields.get('类型', '永久性'),
                 'category': fields.get('分类', ''),
+                'grade': fields.get('品级', ''),
                 'usage_mode': fields.get('使用模式', ''),
                 'desc': fields.get('描述', '未填写'),
                 'quantity': _parse_int(fields.get('数量'), 1),
@@ -1873,6 +1886,7 @@ def _parse_legacy_items(item_text):
                 'remark': fields.get('备注', '无'),
                 'system_effect': sys_eff,
                 'giftable': giftable,
+                'preferred_by': fields.get('偏好对象', ''),
             }))
         return found
 
@@ -2468,6 +2482,8 @@ def _format_item_record(it):
     ]
     if it.get('category'):
         lines.append(f"【分类】：{it['category']}")
+    if it.get('grade'):
+        lines.append(f"【品级】：{it['grade']}")
     lines.extend([
         f"【使用模式】：{it['usage_mode']}",
         f"【描述】：{it['desc']}",
@@ -2493,6 +2509,8 @@ def _format_item_record(it):
         f"【系统效果】：{it['system_effect']}",
         f"【可赠予】：{'是' if it['giftable'] else '否'}",
     ])
+    if it.get('preferred_by'):
+        lines.append(f"【偏好对象】：{'、'.join(it['preferred_by'])}")
     return '\n'.join(lines)
 
 
@@ -2536,9 +2554,9 @@ def render_items_txt(state):
         + '\n\n==================================================\n'
         '▼ 格式模板区 ▼（由 save_store 维护，只读说明）\n'
         '==================================================\n\n'
-        '字段顺序：道具名称 / 道具ID / 类型 / 分类 / 使用模式 / 描述 / 数量 / 获得回合 / 当前状态 / 位置 / 安装点位 / 隐蔽部署 / 部署时间 / 暴露风险 / 使用对象 / 时效 / 剩余时效 / 过期规则 / 使用记录 / 备注 / 系统效果 / 可赠予。\n'
+        '字段顺序：道具名称 / 道具ID / 类型 / 分类 / 品级 / 使用模式 / 描述 / 数量 / 获得回合 / 当前状态 / 位置 / 安装点位 / 隐蔽部署 / 部署时间 / 暴露风险 / 使用对象 / 时效 / 剩余时效 / 过期规则 / 使用记录 / 备注 / 系统效果 / 可赠予 / 偏好对象。\n'
         '使用模式：gift / consumable_host / consumable_target / reusable_tool / deployable_device。\n'
-        '系统效果：host_stamina:正整数 / buff:名称:回合:效果 / deploy_device:camera|audio|aroma。\n'
+        '系统效果：host_stamina:正整数 / buff:名称:回合:[L1|L2|L3:]效果 / deploy_device:camera|camera_pro|audio|aroma。\n'
     )
 
 
