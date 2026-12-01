@@ -2139,8 +2139,13 @@
 
     const pg = progression(), res = task?.reservation, sg = staminaGuard();
     const hpStatus = snapshot?.world?.intimate?.host_phys;
-    const vigorTxt = (isIntimateActive() || (hpStatus && Number(hpStatus.vigor) < 100))
-      ? (' · 耐力 ' + (hpStatus?.vigor ?? sg.vigor ?? 100) + (sg.active ? '(护航)' : ''))
+    const climaxNum = Number(hpStatus?.climax || 0);
+    const refNum = Number(hpStatus?.refractory || 0);
+    const climaxTxt = climaxNum > 0
+      ? (' · 临界 ' + climaxNum + (climaxNum >= 100 ? '(待决)' : climaxNum >= 80 ? '(边缘)' : ''))
+      : (refNum > 0 ? ' · 不应期' : '');
+    const vigorTxt = (isIntimateActive() || (hpStatus && Number(hpStatus.vigor) < 100) || climaxNum > 0 || refNum > 0)
+      ? (' · 耐力 ' + (hpStatus?.vigor ?? sg.vigor ?? 100) + (sg.active ? '(护航)' : '') + climaxTxt)
       : '';
     $('resourceStatus').textContent = pg
       ? (res?.status === 'held'
@@ -3906,7 +3911,7 @@
     if (attr === '体力' || attr === '亲密耐力') return { icon: 'energy', cls: 'is-jade' };
     if (attr === '羞耻') return { icon: 'shield', cls: 'is-shield' };
     if (attr === '欲望' || attr === '宿主欲望' || attr === '堕落') return { icon: 'flame', cls: 'is-heart' };
-    if (attr === '高潮' || attr === '内射') return { icon: 'droplet', cls: 'is-heart' };
+    if (attr === '高潮' || attr === '内射' || attr === '射精临界') return { icon: 'droplet', cls: 'is-heart' };
     if (attr === '警惕' || attr === '发现等级') return { icon: 'eye', cls: 'is-vigilance' };
     if (typeof attr === 'string' && attr.endsWith('开发')) return { icon: 'flame', cls: 'is-charm' };
     return { icon: 'sparkle', cls: '' };
@@ -3938,7 +3943,7 @@
       return 10;
     }
     if (attr === '警惕' || attr === '发现等级') return 11;
-    if (attr === '亲密耐力' || attr === '宿主欲望') return 12;
+    if (attr === '亲密耐力' || attr === '宿主欲望' || attr === '射精临界') return 12;
     if (attr === '魅力' || attr === '商业嗅觉') return 13;
     if (attr === '积分' || attr === '经验值') return 14;
     return 15;

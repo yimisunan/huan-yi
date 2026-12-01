@@ -235,6 +235,31 @@ def charm_tier_info(charm):
     return dict(CHARM_TIERS[0], charm=val)
 
 
+def wetness_tier_info(score):
+    val = max(0, min(100, int(score or 0)))
+    if val >= 80:
+        return {'level': 3, 'label': '泛滥湿透', 'val': val}
+    if val >= 50:
+        return {'level': 2, 'label': '明显泛水', 'val': val}
+    if val >= 20:
+        return {'level': 1, 'label': '微微濡湿', 'val': val}
+    return {'level': 0, 'label': '干爽平静', 'val': val}
+
+
+def host_climax_tier_info(climax, refractory=0):
+    val = max(0, min(100, int(climax or 0)))
+    ref = max(0, int(refractory or 0))
+    if ref > 0 and val < 40:
+        return {'level': 0, 'label': '射后不应期', 'val': val, 'refractory': ref}
+    if val >= 100:
+        return {'level': 3, 'label': '满槽待决', 'val': val, 'refractory': ref}
+    if val >= 80:
+        return {'level': 2, 'label': '临射边缘', 'val': val, 'refractory': ref}
+    if val >= 40:
+        return {'level': 1, 'label': '快感攀升', 'val': val, 'refractory': ref}
+    return {'level': 0, 'label': '平稳', 'val': val, 'refractory': ref}
+
+
 def body_dev_level(score):
     val = max(0, min(100, int(score or 0)))
     if val >= 80:
@@ -4834,7 +4859,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                            sleep_kind='none', location_changed=False, category='A', host_charm=None,
                            prose_text='', clock_str='', location='', elapsed_hours=0,
                            operation=None, vigor_costs=None, body_acts=None,
-                           charm_gained_this_turn=False):
+                           charm_gained_this_turn=False,
+                           physiology_map=None):
     """Deterministically advance save_state['intimate'] (privacy/stealth/attire/traces/inter_heroine/host_phys/body_dev/keepsakes/session beats & device risk)."""
     intl = state.setdefault('intimate', save_store.default_intimate())
     hp = intl.setdefault('host_phys', save_store.default_host_phys())
@@ -5117,13 +5143,73 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
 
     # 5.5 宿主欲望（Desire）与亲密耐力（Vigor）双池推进、同频共振与魅力增减平衡
     cur_h_des = max(0, min(100, int(hp.get('desire', 0) or 0)))
+    # 5.45 女主确定性生理湿润度（wetness 0-100，联动欲望/部位开发/生理周期/官能Buff/衣着浸湿/痕迹）
+    wet_map = intl.setdefault('wetness', {h: 0 for h in save_store.HEROINES})
+    phys_info = physiology_map if isinstance(physiology_map, dict) else {}
+    panels_now = state.get('panels') if isinstance(state.get('panels'), dict) else {}
+    buffs_all = state.get('buffs') if isinstance(state.get('buffs'), dict) else {}
+    attire_map = intl.setdefault('attire', {h: {'outfit': 'default', 'state': 'neat', 'gifted_items': []} for h in save_store.HEROINES})
+    in_room_set = set(active_cast or intl.get('present_actors') or ())
+    acts_by_h = body_acts if isinstance(body_acts, dict) else {}
+    climax_h_set = {h for h, tags in ds_ev.items() if any('高潮' in str(t) for t in (tags or ()))}
+    onstage_max_wet = 0
+    for hname in save_store.HEROINES:
+        cur_w = max(0, min(100, int(wet_map.get(hname, 0) or 0)))
+        h_pan = panels_now.get(hname) if isinstance(panels_now.get(hname), dict) else {}
+        h_des_now = max(0, min(100, int(h_pan.get('欲望', 0) or 0)))
+        h_buffs = buffs_all.get(hname) or []
+        has_fluid_lock = any(isinstance(b, dict) and '体液锁定' in str(b.get('name') or '') for b in h_buffs)
+        has_sens_buff = any(isinstance(b, dict) and str(b.get('name') or '') for b in h_buffs)
+        if sleep_kind == 'overnight':
+            cur_w = 20 if has_fluid_lock else 0
+        else:
+            in_room = hname in in_room_set
+            h_acts = list(acts_by_h.get(hname) or [])
+            h_core_dev = int((bd.get(hname) or {}).get('core', 0) or 0)
+            p_raw = phys_info.get(hname)
+            p_phase = str(p_raw.get('phase') if isinstance(p_raw, dict) else (p_raw or ''))
+            fertile_mult = 1.25 if any(k in p_phase for k in ('危险', '排卵')) else 1.0
+            if in_room and (intl.get('scene_active') or triggered_intimate or h_acts or h_des_now >= 25):
+                w_gain = 0
+                if h_des_now >= 25:
+                    w_gain += max(3, int((h_des_now - 20) * 0.22))
+                if 'core' in h_acts:
+                    w_gain += 18 + (6 if h_core_dev >= 50 else (3 if h_core_dev >= 20 else 0))
+                elif h_acts:
+                    w_gain += 8
+                if has_sens_buff:
+                    w_gain += 6
+                if hname in climax_h_set:
+                    w_gain += 22
+                w_gain = int(round(w_gain * fertile_mult))
+                cur_w = min(100, cur_w + w_gain)
+                if has_fluid_lock:
+                    cur_w = max(cur_w, 35)
+                if cur_w >= 70:
+                    att_slot = attire_map.setdefault(hname, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
+                    if att_slot.get('state') in ('neat', 'disheveled', ''):
+                        att_slot['state'] = 'wet'
+                if cur_w >= 75:
+                    _upsert_trace(hname, '湿润水痕', '贴身衣物与大腿内侧明显洇湿拉丝', 3, visible=False)
+            elif not intl.get('scene_active') and h_des_now < 25:
+                floor_w = 20 if has_fluid_lock else 0
+                cur_w = max(floor_w, cur_w - 15)
+        wet_map[hname] = cur_w
+        if hname in in_room_set and cur_w > onstage_max_wet:
+            onstage_max_wet = cur_w
+
+    # 5.5 主角三池分工（欲火 desire / 射精临界 climax / 耐力 vigor + 不应期 refractory）
     cur_h_vig = max(0, min(100, int(hp.get('vigor', 100) or 0)))
+    cur_h_climax = max(0, min(100, int(hp.get('climax', 0) or 0)))
+    cur_h_ref = max(0, min(2, int(hp.get('refractory', 0) or 0)))
     vc = vigor_costs if isinstance(vigor_costs, dict) else {'A': 2, 'B': 4, 'C': 7, 'release': 12}
     op_code = (operation or {}).get('code') if isinstance(operation, dict) else ''
     synced_climax = False
     if sleep_kind == 'overnight':
         hp['vigor'] = 100
         hp['desire'] = 25 if cur_h_des >= 70 else 0
+        hp['climax'] = 0
+        hp['refractory'] = 0
         hp['edging_streak'] = 0
     else:
         des_gain = max_desire_c_gain + (5 if sensory_hit else 0) + service_desire_bonus
@@ -5139,6 +5225,24 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             elif category == 'A':
                 cur_h_des = max(0, cur_h_des - 6)
 
+        # 仅实质身体刺激推进主角射精临界 climax（纯视觉/把玩珍藏绝不虚涨临界）
+        has_physical_stim = bool(
+            any(acts_by_h.values())
+            or service_desire_bonus > 0
+            or (intl.get('scene_active') and max_desire_c_gain >= 6)
+        )
+        if has_physical_stim:
+            base_climax_gain = max(10, max_desire_c_gain * 2 + service_desire_bonus)
+            if onstage_max_wet >= 80:
+                base_climax_gain += 6
+            elif onstage_max_wet >= 50:
+                base_climax_gain += 3
+            des_mult = 0.85 + (cur_h_des / 200.0)
+            ref_mult = 0.5 if cur_h_ref > 0 else 1.0
+            cur_h_climax = min(100, cur_h_climax + max(1, int(round(base_climax_gain * des_mult * ref_mult))))
+        elif not intl.get('scene_active'):
+            cur_h_climax = max(0, cur_h_climax - 40)
+
         # 亲密进行态按档位温和消耗独立耐力（与日间体力彻底解耦）
         if intl.get('scene_active') or was_scene_active or triggered_intimate:
             tier_v_drain = int(vc.get(str(category or 'A'), 2) or 2)
@@ -5150,23 +5254,34 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             cur_h_vig = min(100, cur_h_vig + 25)
 
         if host_released:
-            if cur_h_des >= 85 and climax_hit:
+            if (cur_h_climax >= 75 or cur_h_des >= 85) and climax_hit:
                 synced_climax = True
+            prev_rel = int(hp.get('release_count', 0) or 0)
             rel_cost = int(charm_info.get('release_vigor_cost', vc.get('release', 12)))
+            if intl.get('scene_active') and prev_rel >= 1:
+                rel_cost += 3
             cur_h_vig = max(0, cur_h_vig - rel_cost)
             cur_h_des = 20 if intl.get('scene_active') else 10
-            hp['release_count'] = int(hp.get('release_count', 0) or 0) + 1
+            cur_h_climax = 0
+            cur_h_ref = 2 if (intl.get('scene_active') and prev_rel >= 1) else 1
+            hp['release_count'] = prev_rel + 1
             hp['edging_streak'] = 0
-        elif cur_h_des >= 85:
-            next_edge = min(20, int(hp.get('edging_streak', 0) or 0) + 1)
-            hp['edging_streak'] = next_edge
-            # 极限控场（连续 >=3 轮蓄满边缘）：强控压迫伴随耐力焦灼，每轮额外 -2 耐力
-            if next_edge >= 3:
-                cur_h_vig = max(0, cur_h_vig - 2)
         else:
-            hp['edging_streak'] = 0
+            if cur_h_ref > 0:
+                cur_h_ref = max(0, cur_h_ref - 1)
+            if cur_h_climax >= 80 or (intl.get('scene_active') and cur_h_des >= 85):
+                next_edge = min(20, int(hp.get('edging_streak', 0) or 0) + 1)
+                hp['edging_streak'] = next_edge
+                if cur_h_climax >= 100:
+                    cur_h_vig = max(0, cur_h_vig - 4)
+                elif next_edge >= 3:
+                    cur_h_vig = max(0, cur_h_vig - 2)
+            else:
+                hp['edging_streak'] = 0
 
         hp['desire'] = max(0, min(100, cur_h_des))
+        hp['climax'] = max(0, min(100, cur_h_climax))
+        hp['refractory'] = max(0, min(2, cur_h_ref))
         hp['vigor'] = max(0, min(100, cur_h_vig))
 
     hp['fetishes'] = derive_host_fetishes(bd, ks_list)

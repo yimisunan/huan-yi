@@ -3427,7 +3427,7 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
     # 1. Host intimate dual-pool (亲密耐力 / 宿主欲望)
     hpb = ib.get('host_phys') if isinstance(ib.get('host_phys'), dict) else {}
     hpa = ia.get('host_phys') if isinstance(ia.get('host_phys'), dict) else {}
-    for key, label, default_val in (('vigor', '亲密耐力', 100), ('desire', '宿主欲望', 0)):
+    for key, label, default_val in (('vigor', '亲密耐力', 100), ('desire', '宿主欲望', 0), ('climax', '射精临界', 0)):
         old_v = int(hpb.get(key, default_val) if hpb.get(key) is not None else default_val)
         new_v = int(hpa.get(key, default_val) if hpa.get(key) is not None else default_val)
         if new_v != old_v:
@@ -3438,6 +3438,15 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
                 'after': new_v,
                 'delta': new_v - old_v,
             })
+    wb = ib.get('wetness') if isinstance(ib.get('wetness'), dict) else {}
+    wa = ia.get('wetness') if isinstance(ia.get('wetness'), dict) else {}
+    for hname in save_store.HEROINES:
+        ow = int(wb.get(hname, 0) or 0)
+        nw = int(wa.get(hname, 0) or 0)
+        if nw >= 80 and ow < 80:
+            notes.append({'level': 'milestone', 'text': f'{hname}生理反应升阶：泛滥湿透'})
+        elif nw >= 50 and ow < 50:
+            notes.append({'level': 'info', 'text': f'{hname}生理反应升阶：明显泛水'})
 
     # 2. Heroine 5-zone body development (口舌/纤手/胸乳/玉足/深处开发)
     bdb = ib.get('body_dev') if isinstance(ib.get('body_dev'), dict) else {}
@@ -4184,6 +4193,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             vigor_costs=res_cfg.get('vigor_costs'),
             body_acts=resolved_body_acts,
             charm_gained_this_turn=charm_gained_now,
+            physiology_map=engine.physiology_cycle_info((runtime.get('clock') or {}).get('day', 1)) if hasattr(engine, 'physiology_cycle_info') else None,
         )
         if parsed['sleep']['kind']=='overnight' or moved_now:
             st_final.setdefault('mechanics',{})['charm_scene_used']=False

@@ -1011,13 +1011,24 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         charm_part = f'，个人气场：{ctier["name"]}（{ctier["brief"]}）' if charm >= 75 and ctier.get('brief') else ''
         hp = intl.get('host_phys') if isinstance(intl.get('host_phys'), dict) else {}
         h_des = int(hp.get('desire', 0) or 0)
+        h_climax = int(hp.get('climax', 0) or 0)
+        h_ref = int(hp.get('refractory', 0) or 0)
         h_vig = int(hp.get('vigor', 100) if hp.get('vigor') is not None else 100)
         h_edge = int(hp.get('edging_streak', 0) or 0)
         h_fets = [f for f in (hp.get('fetishes') or []) if isinstance(f, str) and f.strip()]
         phys_parts = []
-        if h_des >= 85 and h_edge >= 3:
+        if h_climax >= 100:
+            phys_parts.append('宿主射精临界已满(一触即发，严禁代打擅自射精，须在段末交由玩家自主选择顺势释放或咬牙强忍)')
+        elif h_climax >= 80:
+            edge_tag = f'，已连蓄{h_edge}轮' if h_edge >= 2 else ''
+            phys_parts.append(f'宿主临射边缘(小腹发紧克制控场{edge_tag}，严禁代打擅自射精)')
+        elif h_climax >= 40:
+            phys_parts.append('宿主快感明显攀升(刺激累积中)')
+        if h_ref > 0:
+            phys_parts.append('宿主处于射后不应期(敏锐略缓、宜温存缓冲)')
+        if h_des >= 85 and h_edge >= 3 and h_climax < 80:
             phys_parts.append(f'宿主极限控场(已连蓄{h_edge}轮，侵略张力极强且耐力承压，严禁代打擅自射精)')
-        elif h_des >= 85:
+        elif h_des >= 85 and h_climax < 80:
             phys_parts.append('宿主欲望蓄满临界(边缘控场，严禁代打擅自射精，须由玩家自主决断克制或释放)')
         elif h_des >= 60:
             phys_parts.append('宿主欲火灼烫(呼吸沉热、侵略感抬升)')
@@ -1160,6 +1171,18 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 for b in char_buffs
             )
             flags.append('生效持久化状态：' + b_desc)
+
+        w_val = int((intl.get('wetness') or {}).get(name, 0) or 0)
+        if w_val >= 80:
+            flags.append('身下生理湿润：已泛滥湿透(淫水顺腿根滑落、彻底浸湿贴身衣物)')
+        elif w_val >= 50:
+            flags.append('身下生理湿润：明显湿润泛水(贴身布料洇湿黏腻、动静间带水声)')
+        elif w_val >= 20:
+            flags.append('身下生理湿润：贴身处已微微濡湿(指尖触及略感滑润)')
+        elif intl.get('scene_active'):
+            flags.append('身下尚干爽未濡湿(严禁提前描写流淫水或湿透)')
+        if w_val >= 60 and shame >= 75:
+            flags.append('【高羞耻生理背叛反差】嘴上与理智仍死守端庄，身下却已不受控地湿透')
 
         if desire >= 85:
             flags.append('欲望处于高位滞留(呼吸与克制极难维持)')

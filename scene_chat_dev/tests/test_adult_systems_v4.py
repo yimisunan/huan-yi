@@ -527,6 +527,65 @@ class AdultSystemsV4Tests(unittest.TestCase):
         self.assertEqual(st_back['intimate']['keepsakes'][0]['name'], '浅粉蕾丝贴身内裤')
 
 
+    def test_07_dual_physiology_climax_and_wetness_loop(self):
+        st, ly, rc = self._load()
+        # 1. Pure visual / keepsake play increases desire but MUST NOT raise climax
+        st['intimate']['scene_active'] = False
+        st['intimate']['host_phys']['desire'] = 60
+        st['intimate']['host_phys']['climax'] = 0
+        ic.advance_intimate_state(
+            st,
+            {'shame_events': {}, 'ds_events': {}, 'host_events': []},
+            active_cast=['沈知韫'],
+            category='A',
+            prose_text='独处时偷闻贴身衣物，呼吸灼热。',
+            operation={'code': 'keepsake_action'},
+        )
+        self.assertEqual(st['intimate']['host_phys']['climax'], 0)
+
+        # 2. Active intimate stimulation with fertile phase & high desire advances wetness -> attire=wet & boosts climax
+        st['panels']['沈知韫']['欲望'] = 75
+        st['panels']['沈知韫']['羞耻'] = 80
+        st['intimate']['scene_active'] = True
+        st['intimate']['wetness']['沈知韫'] = 45
+        st['intimate']['host_phys']['desire'] = 80
+        st['intimate']['host_phys']['climax'] = 72
+        ic.advance_intimate_state(
+            st,
+            {'shame_events': {'沈知韫': ['C烈度_深度']}, 'ds_events': {}, 'host_events': []},
+            active_cast=['沈知韫'],
+            category='C',
+            body_acts={'沈知韫': ['core']},
+            physiology_map={'沈知韫': {'phase': '排卵危险期'}},
+        )
+        # Wetness crosses >=70 -> attire automatically becomes wet & trace added
+        self.assertGreaterEqual(st['intimate']['wetness']['沈知韫'], 75)
+        self.assertEqual(st['intimate']['attire']['沈知韫']['state'], 'wet')
+        # Host climax climbs to 100 (full pending) WITHOUT auto-releasing (Volume 0 Rule A)
+        self.assertEqual(st['intimate']['host_phys']['climax'], 100)
+        self.assertEqual(st['intimate']['host_phys']['release_count'], 0)
+
+        # 3. Compiler brief reflects both full climax (no auto-ejaculate) & high-shame wet contradiction
+        self._save(st, ly, rc)
+        mem_txt = (self.root / save_store.RENDERED_MEMORY_PATH).read_text(encoding='utf-8')
+        store = rr.RoundStore(self.root)
+        v = ir.view(store, _files_snapshot(self.root))
+        brief = sc.compile_state_qualitative_brief(v, mem_txt)
+        self.assertIn('射精临界已满', brief)
+        self.assertIn('高羞耻生理背叛反差', brief)
+
+        # 4. Explicit host_release resets climax->0, increments release_count, sets refractory>=1
+        ic.advance_intimate_state(
+            st,
+            {'shame_events': {'沈知韫': ['内射_常规']}, 'ds_events': {}, 'host_events': []},
+            scene_state={'host_release': True},
+            active_cast=['沈知韫'],
+            category='C',
+        )
+        self.assertEqual(st['intimate']['host_phys']['climax'], 0)
+        self.assertEqual(st['intimate']['host_phys']['release_count'], 1)
+        self.assertGreaterEqual(st['intimate']['host_phys']['refractory'], 1)
+
 if __name__ == '__main__':
     unittest.main()
 

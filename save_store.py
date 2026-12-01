@@ -259,6 +259,8 @@ KEEPSAKE_ACTION_LABELS = {
 def default_host_phys():
     return {
         'desire': 0,
+        'climax': 0,
+        'refractory': 0,
         'vigor': 100,
         'release_count': 0,
         'edging_streak': 0,
@@ -336,6 +338,7 @@ def default_intimate():
         'traces': {name: [] for name in HEROINES},
         'inter_heroine': {pair: 0 for pair in INTER_HEROINE_PAIRS},
         'host_phys': default_host_phys(),
+        'wetness': {name: 0 for name in HEROINES},
         'body_dev': default_body_dev(),
         'keepsakes': [],
         'next_keepsake_seq': 1,
@@ -1564,9 +1567,15 @@ def normalize_state(raw):
     raw_hp = raw_int.get('host_phys') if isinstance(raw_int.get('host_phys'), dict) else {}
     hp = intl['host_phys']
     hp['desire'] = max(0, min(100, _parse_int(raw_hp.get('desire'), 0)))
+    hp['climax'] = max(0, min(100, _parse_int(raw_hp.get('climax'), 0)))
+    hp['refractory'] = max(0, min(2, _parse_int(raw_hp.get('refractory'), 0)))
     hp['vigor'] = max(0, min(100, _parse_int(raw_hp.get('vigor'), 100)))
     hp['release_count'] = max(0, _parse_int(raw_hp.get('release_count'), 0))
     hp['edging_streak'] = max(0, min(20, _parse_int(raw_hp.get('edging_streak'), 0)))
+    raw_wet = raw_int.get('wetness') if isinstance(raw_int.get('wetness'), dict) else {}
+    intl.setdefault('wetness', {name: 0 for name in HEROINES})
+    for name in HEROINES:
+        intl['wetness'][name] = max(0, min(100, _parse_int(raw_wet.get(name), 0)))
     raw_fet = raw_hp.get('fetishes')
     if isinstance(raw_fet, list):
         hp['fetishes'] = list(dict.fromkeys(
