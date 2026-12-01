@@ -6483,9 +6483,10 @@
           card.append(top);
 
           const tags = node('div', 'item-tags');
-          if (item.source === 'ai_restock') {
+          if (item.grade || item.source === 'ai_restock') {
             const gCode = String(item.grade || 'T1').toLowerCase();
-            const gLabel = item.grade_label || (item.grade ? (item.grade + ' 定制') : '剧情定制');
+            const baseLabel = item.grade_label || (item.grade ? (item.grade + ' 品级') : '剧情定制');
+            const gLabel = item.source === 'ai_restock' && !baseLabel.includes('定制') ? (baseLabel + ' · 定制') : baseLabel;
             tags.append(node('span', 'item-tag is-grade-' + gCode, gLabel));
           }
           if (USAGE_MODE_LABELS[item.usage_mode]) {

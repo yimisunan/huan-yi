@@ -175,7 +175,7 @@ class TaskAndShopTests(unittest.TestCase):
     # 1. Shop catalog schema & red-line validation
     def test_shop_catalog_valid_and_rejects_redline_violations(self):
         catalog = sp.load_shop_catalog(self.root, optional=False)
-        self.assertEqual(len(catalog['items']), 16)
+        self.assertEqual(len(catalog['items']), 22)
         self.assertEqual({it['tier'] for it in catalog['items']}, {'low', 'mid', 'high'})
         self.assertEqual({it['category'] for it in catalog['items']}, {'daily', 'sensual', 'covert'})
         by_id = {it['id']: it for it in catalog['items']}
@@ -184,6 +184,16 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(by_id['SHOP-013']['usage_mode'], 'reusable_tool')
         self.assertEqual(by_id['SHOP-015']['usage_mode'], 'deployable_device')
         self.assertEqual(by_id['SHOP-015']['unlock_req']['min_biz'], 25)
+        self.assertEqual(by_id['SHOP-007']['price'], 58)
+        self.assertEqual(by_id['SHOP-008']['price'], 68)
+        self.assertTrue(all(it.get('grade') in sp.SHOP_GRADES for it in catalog['items']))
+        self.assertEqual(by_id['SHOP-017']['grade'], 'T1')
+        self.assertEqual(by_id['SHOP-018']['max_per_save'], None)
+        self.assertEqual(by_id['SHOP-019']['system_effect'], 'deploy_device:aroma')
+        self.assertEqual(by_id['SHOP-020']['grade'], 'T3')
+        self.assertEqual(by_id['SHOP-021']['grade'], 'T4')
+        self.assertEqual(by_id['SHOP-022']['grade'], 'T4')
+        self.assertEqual(by_id['SHOP-022']['unlock_req']['min_max_depravity'], 55)
 
         base = json.loads((self.root / 'txt文件/系统商城目录.json').read_text(encoding='utf-8'))
         catalog_path = self.root / 'txt文件/系统商城目录.json'
@@ -582,7 +592,7 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(r_get.status_code, 200)
         data = r_get.get_json()
         self.assertEqual(data['points'], 20)
-        self.assertEqual(len(data['items']), 16)
+        self.assertEqual(len(data['items']), 22)
         self.assertTrue(data['can_transact'])
 
         # Missing X-Story-Client header -> 403
@@ -955,14 +965,14 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertGreaterEqual(by_id['DYN-002']['price'], 65)
         self.assertLessEqual(by_id['DYN-002']['max_per_save'], 2)
         self.assertFalse(by_id['DYN-002']['unlocked'])
-        self.assertEqual(by_id['DYN-002']['unlock_req'].get('min_biz'), 30)
+        self.assertEqual(by_id['DYN-002']['unlock_req'].get('min_biz'), 35)
 
         # DYN-003: OP sensual toy auto-escalated to T4 -> >=150 pts, max_per_save=1, LOCKED even with Shen Zhiyun aff=95!
         self.assertEqual(by_id['DYN-003']['grade'], 'T4')
         self.assertGreaterEqual(by_id['DYN-003']['price'], 150)
         self.assertEqual(by_id['DYN-003']['max_per_save'], 1)
         self.assertFalse(by_id['DYN-003']['unlocked'])
-        self.assertEqual(by_id['DYN-003']['unlock_req'].get('min_max_depravity'), 60)
+        self.assertEqual(by_id['DYN-003']['unlock_req'].get('min_max_depravity'), 55)
         self.assertEqual(by_id['DYN-003']['unlock_req'].get('min_charm'), 85)
 
         # Attempting to redeem locked T4 on Turn 1 is deterministically rejected

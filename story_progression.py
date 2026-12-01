@@ -386,9 +386,9 @@ def host_unlocked_shop_grade(host_biz, max_depravity=0, host_charm=70):
     biz = int(host_biz or 0)
     dep = int(max_depravity or 0)
     charm = int(host_charm or 70)
-    if biz >= 55 or (dep >= 60 and charm >= 85):
+    if biz >= 60 or (dep >= 55 and charm >= 85):
         return 'T4'
-    if biz >= 30 or (dep >= 30 and charm >= 78):
+    if biz >= 35 or (dep >= 28 and charm >= 78):
         return 'T3'
     if biz >= 15 or dep >= 10 or charm >= 75:
         return 'T2'
@@ -447,7 +447,7 @@ def load_shop_catalog(root, optional=False):
     seen_ids = set()
     seen_names = set()
     required_item = {'id', 'name', 'tier', 'price', 'type', 'desc', 'duration', 'expire_rule', 'system_effect', 'giftable', 'max_per_save'}
-    optional_item = {'category', 'usage_mode', 'pack_qty', 'unlock_req'}
+    optional_item = {'category', 'usage_mode', 'pack_qty', 'unlock_req', 'grade'}
     normalized = []
     for entry in raw['items']:
         rr._keys(entry, required_item | optional_item, '商城商品', required_item)
@@ -489,12 +489,20 @@ def load_shop_catalog(root, optional=False):
         usage_mode = save_store.infer_usage_mode(eff, entry['giftable'], entry.get('usage_mode', ''))
         if entry.get('usage_mode') and entry['usage_mode'] not in save_store.VALID_USAGE_MODES:
             raise rr.RoundError('商城商品使用模式非法: ' + str(entry['usage_mode']))
+        raw_grade = str(entry.get('grade') or '').strip().upper()
+        if raw_grade:
+            if raw_grade not in SHOP_GRADE_ORDER:
+                raise rr.RoundError('商城商品品级非法: ' + raw_grade)
+            grade = raw_grade
+        else:
+            grade = 'T1' if price <= 30 else ('T2' if price <= 60 else ('T3' if price <= 120 else 'T4'))
         unlock_req = _normalize_unlock_req(entry.get('unlock_req'))
         for field_text in (name, desc, expire_rule):
             if SHOP_FORBIDDEN_DURATION_RE.search(field_text):
                 raise rr.RoundError('商城商品违反红线（禁止修改状态持续时间）: ' + sid)
         normalized.append({
-            'id': sid, 'name': name, 'tier': tier, 'category': category,
+            'id': sid, 'name': name, 'tier': tier, 'grade': grade,
+            'grade_label': SHOP_GRADE_META[grade]['short'], 'category': category,
             'usage_mode': usage_mode, 'pack_qty': pack_qty, 'price': price,
             'type': item_type, 'desc': desc, 'duration': duration,
             'expire_rule': expire_rule, 'system_effect': eff,
@@ -860,17 +868,17 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
             min_aff = 0
             mode_req = 'all'
             if is_strategic_or_covert:
-                min_biz = max(min_biz, 30)
+                min_biz = max(min_biz, 35)
             else:
-                min_dep = max(min_dep, 30)
+                min_dep = max(min_dep, 28)
                 min_charm = max(min_charm, 78)
         elif grade == 'T4':
             min_aff = 0
             mode_req = 'all'
             if is_strategic_or_covert:
-                min_biz = max(min_biz, 55)
+                min_biz = max(min_biz, 60)
             else:
-                min_dep = max(min_dep, 60)
+                min_dep = max(min_dep, 55)
                 min_charm = max(min_charm, 85)
 
         unlock_req = None

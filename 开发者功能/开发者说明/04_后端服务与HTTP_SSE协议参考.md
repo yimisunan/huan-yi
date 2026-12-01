@@ -122,7 +122,7 @@
 | 15 | `POST` | `/api/story/tasks/<key>/cancel` | Client | `{}` | 取消任务（含 `awaiting_review`），清预览并调用 `sp.refund()` 全额退还预扣体力、丢弃撤回暂存 |
 | 16 | `POST` | `/api/story/tasks/<key>/retry` | Client | `{model_key?}` | 沿用原 `request_id` 与输入重试失败/中断/冲突任务 |
 | 17 | `POST` | `/api/story/tasks/<key>/review-decision` | Client | `{decision: "regenerate"\|"accept_with_correction"\|"accept"\|"cancel"}` | 对 `awaiting_review` 偏离任务执行玩家裁决：`regenerate` 全额退款重扣并带定向纠偏提示重排 `queued`；`accept_with_correction` 0 模型费原子落盘并写入一次性 `.round-runtime/story/persona-correction.json`；`accept` 仅落盘；`cancel` 全额退还预扣 |
-| 18 | `GET` | `/api/story/shop` | 同源 | — | 合并静态 16 件商品与 `save_state.json["shop"]["dynamic_catalog"]` 动态货架，附带 4 轴 `unlock_req`（嗅觉/好感/最高堕落/魅力）、`unlocked_grade`（`T1～T4`）、魅力折扣、`points` 与 `can_transact` |
+| 18 | `GET` | `/api/story/shop` | 同源 | — | 合并静态 22 件商品（含 `T1–T4` 品级）与 `save_state.json["shop"]["dynamic_catalog"]` 动态货架，附带 4 轴 `unlock_req`（嗅觉/好感/最高堕落/魅力）、`unlocked_grade`（`T1～T4`）、魅力折扣、`points` 与 `can_transact` |
 | 19 | `POST` | `/api/story/shop/redeem` | Client | `{request_id, base_revision, save_epoch, item_id}` | 确定性 0 体力兑换静态 `SHOP-*` 或动态 `DYN-*` 商品入囊（强制校验 4 轴 `unlock_req`、魅力折扣与 `pack_qty`），广播 SSE `committed` |
 | 20 | `DELETE` | `/api/story/shop/dynamic/<item_id>` | Client | `?save_epoch=...` 或 JSON `{save_epoch?}` | 确定性下架并移除 `save_state.json["shop"]["dynamic_catalog"]` 中指定 `DYN-*` 商品，广播 SSE `shop_updated` |
 | 21 | `POST` | `/api/story/task/claim` | Client | `{request_id, base_revision, save_epoch}` | 确定性 0 体力按 FIFO 顺序领取 `tasks.pending_items` 队列队首待发奖励入囊 |

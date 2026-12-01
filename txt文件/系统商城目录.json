@@ -9,7 +9,7 @@
     "mid": {
       "label": "中阶好物",
       "min_price": 11,
-      "max_price": 50
+      "max_price": 59
     },
     "high": {
       "label": "高阶臻品",
@@ -48,7 +48,8 @@
       "expire_rule": "消耗归零后归档",
       "system_effect": "host_stamina:10",
       "giftable": false,
-      "max_per_save": null
+      "max_per_save": null,
+      "grade": "T1"
     },
     {
       "id": "SHOP-002",
@@ -63,7 +64,8 @@
       "expire_rule": "无",
       "system_effect": "",
       "giftable": true,
-      "max_per_save": 3
+      "max_per_save": 3,
+      "grade": "T1"
     },
     {
       "id": "SHOP-003",
@@ -78,7 +80,8 @@
       "expire_rule": "消耗归零后归档",
       "system_effect": "host_stamina:20",
       "giftable": false,
-      "max_per_save": null
+      "max_per_save": null,
+      "grade": "T1"
     },
     {
       "id": "SHOP-004",
@@ -93,7 +96,8 @@
       "expire_rule": "无",
       "system_effect": "",
       "giftable": true,
-      "max_per_save": 2
+      "max_per_save": 2,
+      "grade": "T1"
     },
     {
       "id": "SHOP-005",
@@ -108,7 +112,8 @@
       "expire_rule": "无",
       "system_effect": "",
       "giftable": true,
-      "max_per_save": 1
+      "max_per_save": 1,
+      "grade": "T1"
     },
     {
       "id": "SHOP-006",
@@ -123,22 +128,24 @@
       "expire_rule": "无",
       "system_effect": "",
       "giftable": true,
-      "max_per_save": 1
+      "max_per_save": 1,
+      "grade": "T2"
     },
     {
       "id": "SHOP-007",
       "name": "古董银质袖扣礼盒",
-      "tier": "high",
+      "tier": "mid",
       "category": "daily",
       "usage_mode": "gift",
-      "price": 100,
+      "price": 58,
       "type": "永久性",
       "desc": "低调精致的银质工艺袖扣礼盒，分量与质感兼备，适合在重要场合体面递交。",
       "duration": "无",
       "expire_rule": "无",
       "system_effect": "",
       "giftable": true,
-      "max_per_save": 1
+      "max_per_save": 1,
+      "grade": "T2"
     },
     {
       "id": "SHOP-008",
@@ -146,14 +153,15 @@
       "tier": "high",
       "category": "daily",
       "usage_mode": "gift",
-      "price": 120,
+      "price": 68,
       "type": "永久性",
       "desc": "陈香温润的福鼎老白茶礼盒，无论主宅品茗或商务会客皆显郑重，可赠予同席人物。",
       "duration": "无",
       "expire_rule": "无",
       "system_effect": "",
       "giftable": true,
-      "max_per_save": 1
+      "max_per_save": 1,
+      "grade": "T3"
     },
     {
       "id": "SHOP-009",
@@ -169,7 +177,8 @@
       "expire_rule": "消耗归零后归档",
       "system_effect": "buff:温热精油:2:触感升温与按摩破冰，轻中度越界好感惩罚减半",
       "giftable": false,
-      "max_per_save": 3
+      "max_per_save": 3,
+      "grade": "T1"
     },
     {
       "id": "SHOP-010",
@@ -185,7 +194,8 @@
       "expire_rule": "消耗归零后归档",
       "system_effect": "buff:暖香微醺:2:室内嗅觉渐变升温，在场女主防备缓松且视觉刺激不衰减",
       "giftable": false,
-      "max_per_save": 3
+      "max_per_save": 3,
+      "grade": "T1"
     },
     {
       "id": "SHOP-011",
@@ -206,7 +216,8 @@
         "min_max_depravity": 5,
         "min_charm": 75,
         "mode": "any"
-      }
+      },
+      "grade": "T2"
     },
     {
       "id": "SHOP-012",
@@ -227,7 +238,8 @@
         "min_max_depravity": 12,
         "min_charm": 78,
         "mode": "any"
-      }
+      },
+      "grade": "T2"
     },
     {
       "id": "SHOP-013",
@@ -248,7 +260,8 @@
         "min_biz": 12,
         "min_max_depravity": 18,
         "mode": "any"
-      }
+      },
+      "grade": "T2"
     },
     {
       "id": "SHOP-014",
@@ -269,7 +282,8 @@
         "min_biz": 15,
         "min_max_depravity": 10,
         "mode": "all"
-      }
+      },
+      "grade": "T2"
     },
     {
       "id": "SHOP-015",
@@ -288,7 +302,8 @@
       "max_per_save": 3,
       "unlock_req": {
         "min_biz": 25
-      }
+      },
+      "grade": "T3"
     },
     {
       "id": "SHOP-016",
@@ -307,6 +322,130 @@
       "max_per_save": 2,
       "unlock_req": {
         "min_biz": 20
+      },
+      "grade": "T2"
+    },
+    {
+      "id": "SHOP-017",
+      "name": "暗纹防窥折镜名片夹",
+      "tier": "mid",
+      "grade": "T1",
+      "category": "covert",
+      "usage_mode": "reusable_tool",
+      "pack_qty": 1,
+      "price": 22,
+      "type": "永久性",
+      "desc": "拉丝黑钛名片夹内嵌微弧防眩折镜，纯物理光学结构无任何电子元件，置放桌面时可不着痕迹留意身后动静与桌边文件角落。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "",
+      "giftable": false,
+      "max_per_save": 1
+    },
+    {
+      "id": "SHOP-018",
+      "name": "年份冰酒私享礼盒",
+      "tier": "mid",
+      "grade": "T2",
+      "category": "daily",
+      "usage_mode": "consumable_target",
+      "pack_qty": 1,
+      "price": 46,
+      "type": "临时性（消耗品）",
+      "desc": "小批酿造的晚收雷司令冰酒，果香清冽绵甜、酒意柔和不上头，适合晚间私席对饮，自然缓和客套与戒备。",
+      "duration": "无",
+      "expire_rule": "消耗归零后归档",
+      "system_effect": "buff:微醺叙话:2:晚间对饮气氛缓和，轻度试探防备松动",
+      "giftable": false,
+      "max_per_save": null,
+      "unlock_req": {
+        "min_biz": 15,
+        "min_charm": 75,
+        "mode": "any"
+      }
+    },
+    {
+      "id": "SHOP-019",
+      "name": "隐蔽式无声扩香胶囊机",
+      "tier": "high",
+      "grade": "T3",
+      "category": "covert",
+      "usage_mode": "deployable_device",
+      "pack_qty": 1,
+      "price": 88,
+      "type": "永久性",
+      "desc": "伪装成极简空气净化摆件的静音定时微雾扩香装置，可暗中布设于卧房、书房或画室角落，低频缓释暖调荷尔蒙香氛，长效软化室内戒备。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "deploy_device:aroma",
+      "giftable": false,
+      "max_per_save": 2,
+      "unlock_req": {
+        "min_biz": 35
+      }
+    },
+    {
+      "id": "SHOP-020",
+      "name": "黑金蕾丝束缚丝带礼组",
+      "tier": "high",
+      "grade": "T3",
+      "category": "sensual",
+      "usage_mode": "reusable_tool",
+      "pack_qty": 1,
+      "price": 96,
+      "type": "永久性",
+      "desc": "高支桑蚕丝缎带配手工黑金睫毛蕾丝护腕，触感柔滑却自带支配反差，可反复随身携带用于私密升温与轻度束缚互动。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "buff:丝绒支配:3:触感反差与轻度束缚放大悸动，轻中度越界好感惩罚减半",
+      "giftable": false,
+      "max_per_save": 1,
+      "unlock_req": {
+        "min_max_depravity": 28,
+        "min_charm": 78,
+        "mode": "all"
+      }
+    },
+    {
+      "id": "SHOP-021",
+      "name": "定制级加密全息安防中控",
+      "tier": "high",
+      "grade": "T4",
+      "category": "covert",
+      "usage_mode": "deployable_device",
+      "pack_qty": 1,
+      "price": 180,
+      "type": "永久性",
+      "desc": "伪装成高端路由器的多频段加密隐蔽监控中控，抗常规反窃听扫描，布设后可长程回看关键场所动态，作为深局商战与暗线博弈的终局筹码。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "deploy_device:camera",
+      "giftable": false,
+      "max_per_save": 1,
+      "unlock_req": {
+        "min_biz": 60
+      }
+    },
+    {
+      "id": "SHOP-022",
+      "name": "深渊秘调·夜阑催情香露",
+      "tier": "high",
+      "grade": "T4",
+      "category": "sensual",
+      "usage_mode": "consumable_target",
+      "pack_qty": 2,
+      "price": 210,
+      "type": "临时性（消耗品）",
+      "desc": "深渊天平高阶私藏的浓缩夜阑草本香露，一盒2剂；点于温热肌肤或熏入夜茶后迅速催生绵长燥热与感官放大，极易瓦解深层克制而不失神智。",
+      "duration": "无",
+      "expire_rule": "消耗归零后归档",
+      "system_effect": "buff:夜阑沉沦:4:极强嗅觉与体表升温催化，视觉羞耻穿透且越界防备大幅缓松",
+      "giftable": false,
+      "max_per_save": 2,
+      "unlock_req": {
+        "min_max_depravity": 55,
+        "min_charm": 85,
+        "mode": "all"
       }
     }
   ]
