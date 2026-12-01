@@ -1045,7 +1045,7 @@ def validate(root, request, files):
     for m in messages:
         rr._keys(m, {'kind', 'speaker', 'text'}, 'message', {'kind', 'speaker', 'text'})
         rr._text(m['text'], 'message.text', 4000)
-        if m['kind'] not in ('dialogue', 'action', 'narration'):
+        if m['kind'] not in ('dialogue', 'action', 'narration', 'thought'):
             raise rr.RoundError('消息类型无效')
         if m['kind'] == 'narration':
             if m['speaker'] != '':
@@ -1054,7 +1054,7 @@ def validate(root, request, files):
             raise rr.RoundError('角色不在场或模型代写玩家台词：'+m['kind']+' / '+str(m['speaker']))
         elif m['speaker'] in allowed:
             pass
-        elif modern and m['kind'] == 'action' and m['speaker'] == '徐志北':
+        elif modern and m['kind'] in ('action', 'thought') and m['speaker'] == '徐志北':
             pass
         elif allow_player_dlg and m['kind'] == 'dialogue' and m['speaker'] == '徐志北':
             player_dlg_count += 1

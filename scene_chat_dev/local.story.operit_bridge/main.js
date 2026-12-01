@@ -754,7 +754,7 @@ function stripDialogueSubtext(text) {
 
 function buildTailHook(messages) {
     if (!Array.isArray(messages) || !messages.length) return '';
-    const tail = messages.slice(-2).map(m => {
+    const tail = messages.filter(m => m && m.kind !== 'thought').slice(-2).map(m => {
         if (!m || !m.text) return '';
         const raw = m.kind === 'dialogue' ? stripDialogueSubtext(String(m.text)) : String(m.text);
         const txt = raw.replace(/\s+/g, ' ').trim().slice(0, 110);
@@ -898,9 +898,9 @@ function finalMessage(receipt, snapshots, mode = false, inline = false) {
     return { text, tools, timestamp: snapshot.messageTimestamp };
 }
 
-const STREAM_TAG_RE = /^(?:[-*•>]\s*)*(?:\*\*)?(?:(?:旁白|叙述|人物动作|动作|角色对白|对白|台词)\s*[:：]\s*)?\[(N|A|D)(?:[:：]([^\]]+))?\](?:\*\*)?\s*(.*)$/;
+const STREAM_TAG_RE = /^(?:[-*•>]\s*)*(?:\*\*)?(?:(?:旁白|叙述|人物动作|动作|角色对白|对白|台词|内心独白|内心|心声|独白)\s*[:：]\s*)?\[(N|A|D|T)(?:[:：]([^\]]+))?\](?:\*\*)?\s*(.*)$/;
 const STREAM_BARE_NARRATION_RE = /^(?:[-*•>]\s*)*(?:\*\*)?(?:(?:旁白|叙述)\s*[:：]|\[(?:旁白|叙述)\])(?:\*\*)?\s*(.+)$/;
-const STREAM_INLINE_SPLIT_RE = /(?:\s+|(?<=[。！？!?；;”"」』）)]))\s*(?=(?:\*\*)?(?:(?:旁白|叙述|人物动作|动作|角色对白|对白|台词)\s*[:：]\s*)?\[(?:N|(?:A|D)[:：][^\]]+)\])/;
+const STREAM_INLINE_SPLIT_RE = /(?:\s+|(?<=[。！？!?；;”"」』）)]))\s*(?=(?:\*\*)?(?:(?:旁白|叙述|人物动作|动作|角色对白|对白|台词|内心独白|内心|心声|独白)\s*[:：]\s*)?\[(?:N|(?:A|D|T)[:：][^\]]+)\])/;
 const STREAM_DECISION_SPLIT_RE = /(?:^|\r?\n)\s*(?:#{1,6}\s*)?(?:\*\*)?(?:[-—–=]{2,}\s*\r?\n(?:\s*\r?\n)?\s*(?:#{1,6}\s*)?(?:\*\*)?(?:DECISION|段末抉择|抉择)\s*[-—–=]*(?:\*\*)?|[-—–=]{2,}\s*(?:DECISION|段末抉择|抉择)\s*[-—–=]*(?:\*\*)?|(?:DECISION|段末抉择|抉择)\s*[-—–=]{2,}(?:\*\*)?|【\s*(?:DECISION|段末抉择|抉择)\s*】(?:\*\*)?|#{1,6}\s*(?:\*\*)?(?:DECISION|段末抉择|抉择)(?:\*\*)?|(?:DECISION|段末抉择)(?:\*\*)?)(?:\s*[（(][^)\n）]{0,20}[)）])?\s*[:：]?\s*(?=\r?\n|$)/i;
 const STREAM_INLINE_DECISION_RE = /\s*(?:\*\*)?[-—–=]{2,}\s*DECISION\s*[-—–=]{2,}(?:\*\*)?\s*/i;
 const STREAM_BARE_DIVIDER_RE = /^\s*[-—–=*_]{3,}\s*$/;
@@ -914,7 +914,7 @@ const STREAM_VALID_DRAMA3_XML = new Set([
     'whisper', 'emphasis', 'soft', 'fast', 'slow', 'stress', 'forceful',
     'chinese', 'english', 'japanese', 'korean', 'cantonese', 'french', 'german', 'spanish',
 ]);
-const STREAM_FULLWIDTH_TAG_RE = /［(N|A|D)(?:[:：]([^］\r\n]{1,24}))?］/g;
+const STREAM_FULLWIDTH_TAG_RE = /［(N|A|D|T)(?:[:：]([^］\r\n]{1,24}))?］/g;
 const STREAM_FULLWIDTH_MOVE_RE = /［MOVE[:：]\s*([^］\r\n]+?)\s*］/gi;
 const STREAM_MARKDOWN_FENCE_RE = /```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n?```/g;
 const STREAM_OUTER_QUOTES_RE = /^(?:“([^“”]+)”|"([^"]+)"|「([^「」]+)」|『([^『』]+)』)\s*$/;
@@ -967,6 +967,18 @@ function normalizeStreamNodeJs(kind, speaker, rawBody) {
     if (kind === 'action') {
         const cleaned = stripAllVoiceAndXmlJs(text) || text;
         return [{ kind: 'action', speaker, text: cleaned }];
+    }
+    if (kind === 'thought') {
+        let cleaned = stripAllVoiceAndXmlJs(text) || text;
+        const qm = cleaned.match(STREAM_OUTER_QUOTES_RE);
+        if (qm) {
+            const inner = (qm[1] || qm[2] || qm[3] || qm[4] || '').trim();
+            if (inner) cleaned = inner;
+        }
+        if (cleaned.length >= 2 && ((cleaned.startsWith('（') && cleaned.endsWith('）')) || (cleaned.startsWith('(') && cleaned.endsWith(')')))) {
+            cleaned = cleaned.slice(1, -1).trim() || cleaned;
+        }
+        return [{ kind: 'thought', speaker, text: cleaned }];
     }
     if (speaker === '徐志北') {
         text = stripAllVoiceAndXmlJs(text) || text;
@@ -1067,7 +1079,7 @@ function parseStreamMessages(rawText, allowedSpeakers = null, complete = false, 
             const m = line.match(STREAM_TAG_RE);
             if (m) {
                 const code = m[1], speaker = (m[2] || '').trim(), text = m[3].trim();
-                const kind = code === 'N' ? 'narration' : (code === 'A' ? 'action' : 'dialogue');
+                const kind = code === 'N' ? 'narration' : (code === 'A' ? 'action' : (code === 'T' ? 'thought' : 'dialogue'));
                 const who = code === 'N' ? '' : speaker;
                 if (!text) {
                     pendingHeader = { kind, speaker: who };
@@ -1105,7 +1117,7 @@ function parseStreamMessages(rawText, allowedSpeakers = null, complete = false, 
     for (const rm of rawMessages) {
         for (const node of normalizeStreamNodeJs(rm.kind, rm.speaker, rm.text)) {
             if (!node.text || node.text.length > 4000) continue;
-            if (node.kind === 'action') {
+            if (node.kind === 'action' || node.kind === 'thought') {
                 if (node.speaker && (!allow || allow.has(node.speaker) || node.speaker === '徐志北')) {
                     messages.push(node);
                 }

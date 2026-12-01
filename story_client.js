@@ -73,7 +73,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   let cache = { epoch: '', draft: '', pending: null, voice: true };
-  let prefs = { theme: 'noir', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'curtain', confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32 };
+  let prefs = { theme: 'noir', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'curtain', thoughtMode: 'soft', confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32 };
   let snapshot = null, online = false, posting = false, polling = false, progressing = false;
   let storageOK = true, error = '', missing = false, mismatch = false;
   let portraitName = '', signature = '', worldSignature = '', lastSpeaker = '', backdropTarget = '';
@@ -217,6 +217,7 @@
     if (typeof p.cinemaPlates === 'boolean') prefs.cinemaPlates = p.cinemaPlates;
     if (typeof p.readingDof === 'boolean') prefs.readingDof = p.readingDof;
     if (p.displayMode === 'curtain' || p.displayMode === 'stream') prefs.displayMode = p.displayMode;
+    if (p.thoughtMode === 'soft' || p.thoughtMode === 'peek' || p.thoughtMode === 'host_only') prefs.thoughtMode = p.thoughtMode;
     if (p.confirmMode === 'inline' || p.confirmMode === 'critical' || p.confirmMode === 'off') {
       prefs.confirmMode = p.confirmMode;
     } else if (legacyConfirmOff) {
@@ -2856,6 +2857,7 @@
     if (!m || m.isPlayerInput || !String(m.text || '').trim()) return '';
     const cfg = cfgOverride || (typeof voiceConfigCache !== 'undefined' ? voiceConfigCache : null);
     const settings = cfg?.__settings__ || {};
+    if (m.kind === 'thought') return '';
     if (m.kind === 'narration') return '旁白';
     if (m.kind === 'dialogue') {
       if (VOICED_SPEAKERS.has(m.speaker)) return m.speaker;
@@ -3440,10 +3442,13 @@
 
   function entry(kind, speaker, text, id, opts = {}) {
     const isPlayer = speaker === '徐志北';
+    const isThought = kind === 'thought';
     const isNpcAction = !isPlayer && kind === 'action';
+    const isCompactHead = isNpcAction || isThought;
+    const isPeekFolded = Boolean(isThought && !isPlayer && !opts.inHistory && prefs.thoughtMode === 'peek');
     const whisper = !isPlayer && kind === 'dialogue' && isWhisperLine(text);
-    const charHasImg = Boolean(speaker && (kind === 'dialogue' || kind === 'action') && hasCharacterPortrait(speaker));
-    const noAvatarCls = (!isPlayer && (kind === 'dialogue' || kind === 'action') && !charHasImg) ? ' no-avatar' : '';
+    const charHasImg = Boolean(speaker && (kind === 'dialogue' || kind === 'action' || isThought) && hasCharacterPortrait(speaker));
+    const noAvatarCls = (!isPlayer && (kind === 'dialogue' || kind === 'action' || isThought) && !charHasImg) ? ' no-avatar' : '';
     const focusHero = (!isPlayer && kind === 'narration') ? primaryPortraitHero(snapshot?.world) : '';
     const isLiveTurn = !opts.inHistory && !opts.isHistoricTurn;
     const cStats = (isLiveTurn && !isPlayer && speaker && PEOPLE.includes(speaker))
@@ -3451,7 +3456,7 @@
       : (isLiveTurn && focusHero ? getLiveCharStats(focusHero) : null);
     const el = node(
       'article',
-      'msg ' + kind + (isPlayer ? ' player' : '') + noAvatarCls + (whisper ? ' is-whisper' : '') + (opts.isPreview ? ' is-preview' : '') + (opts.isHistoricTurn ? ' is-historic' : '')
+      'msg ' + kind + (isPlayer ? ' player' : '') + noAvatarCls + (whisper ? ' is-whisper' : '') + (isPeekFolded ? ' is-peek-folded' : '') + (opts.isPreview ? ' is-preview' : '') + (opts.isHistoricTurn ? ' is-historic' : '')
     );
     el.dataset.messageId = id;
     el.dataset.renderKey = 'msg:' + id;
@@ -3464,7 +3469,7 @@
       else if (cStats.shame < 40) el.dataset.defense = 'melted';
       else if (cStats.shame > 80) el.dataset.defense = 'guarded';
     }
-    el.setAttribute('aria-label', kind === 'narration' ? '旁白' : speaker + (kind === 'action' ? '的动作' : '的对白'));
+    el.setAttribute('aria-label', kind === 'narration' ? '旁白' : speaker + (kind === 'action' ? '的动作' : (isThought ? '的心声' : '的对白')));
 
     if (kind === 'narration') {
       const showFullMark = opts.showNarrationMark !== false || Boolean(opts.previewTag);
@@ -3501,7 +3506,7 @@
       h.append(icon('scroll', 'chip-svg'), node('span', '', speaker));
       el.append(h);
     } else {
-      if (charHasImg && !isNpcAction) {
+      if (charHasImg && !isCompactHead) {
         const im = node('img', 'avatar');
         const thumb = resolveCharacterAsset(speaker, { slot: 'into' });
         im.src = withThumb(thumb?.url || image(speaker, 'into.png'), 'avatar');
@@ -3518,10 +3523,10 @@
         }
         el.append(im);
       }
-      const h = node('div', isNpcAction ? 'message-heading action-heading' : 'message-heading');
-      if (isNpcAction) {
+      const h = node('div', isCompactHead ? ('message-heading ' + (isThought ? 'thought-heading' : 'action-heading')) : 'message-heading');
+      if (isCompactHead) {
         if (charHasImg) {
-          const mini = node('img', 'action-mini-avatar');
+          const mini = node('img', isThought ? 'action-mini-avatar thought-mini-avatar' : 'action-mini-avatar');
           const thumb = resolveCharacterAsset(speaker, { slot: 'into' });
           mini.src = withThumb(thumb?.url || image(speaker, 'into.png'), 'avatar');
           mini.alt = '';
@@ -3542,6 +3547,7 @@
       }
       h.append(nameSpan);
       if (kind === 'action') h.append(node('span', 'kind-label', '动作'));
+      if (isThought) h.append(node('span', 'kind-label thought-label', '心声'));
       if (whisper) h.append(node('span', 'whisper-pill', '耳语'));
       if (kind === 'dialogue' && !opts.inHistory && isDrama3Speaker(speaker)) {
         const d3 = node('span', 'voice-d3-pill', 'D3');
@@ -3653,6 +3659,19 @@
       appendPlayerRichText(textEl, text);
     } else {
       appendNpcRichText(textEl, text, speaker, kind, cStats);
+    }
+    if (isPeekFolded) {
+      const peekBtn = node('button', 'thought-peek-bar', '…… ' + (speaker || '她') + '心绪微动 · 轻触窥视心声');
+      peekBtn.type = 'button';
+      peekBtn.setAttribute('aria-expanded', 'false');
+      peekBtn.onclick = e => {
+        e.stopPropagation();
+        haptic(6);
+        el.classList.remove('is-peek-folded');
+        peekBtn.setAttribute('aria-expanded', 'true');
+        peekBtn.remove();
+      };
+      el.append(peekBtn);
     }
     el.append(textEl);
     return el;
@@ -3803,7 +3822,7 @@
       let cacheKey = '';
       if (canCacheTurn) {
         const seenSig = Array.from(seenCharSlot.entries()).map(([k, v]) => k + '=' + v).join(',');
-        cacheKey = t.id + '|' + t.messages.length + '|' + (t.handoff || '') + '|' + (t.settlement ? '1' : '0')
+        cacheKey = t.id + '|' + t.messages.length + '|' + (t.handoff || '') + '|' + (t.settlement ? '1' : '0') + '|' + (prefs.thoughtMode || 'soft')
           + '|' + turnLoc + '|' + prevKind + '|' + lastPlateLoc + '|' + seenSig;
         const cached = segmentDomCache.get(cacheKey);
         if (cached) {
@@ -3850,6 +3869,7 @@
       turnMessages.forEach((m, i) => {
         if (filter === 'settlement') return;
         if (filter === 'dialogue' && m.kind !== 'dialogue') return;
+        if (!inHistory && prefs.thoughtMode === 'host_only' && m.kind === 'thought' && m.speaker !== '徐志北') return;
 
         if (includePlates && (m.kind === 'dialogue' || m.kind === 'action') && m.speaker && m.speaker !== '徐志北' && hasCharacterPortrait(m.speaker)) {
           const asset = resolveCharacterAsset(m.speaker, {
@@ -3920,6 +3940,7 @@
       }
       const visible = streamPreview.messages.slice(0, Math.max(1, streamPreview.revealed || 1));
       visible.forEach((m, i) => {
+        if (!inHistory && prefs.thoughtMode === 'host_only' && m.kind === 'thought' && m.speaker !== '徐志北') return;
         const showNarrationMark = m.kind !== 'narration' ? true : prevKind !== 'narration';
         const isLast = i === visible.length - 1;
         const previewTag = isLast
@@ -6792,6 +6813,14 @@
           signature = '';
           render();
           controls();
+        }),
+        mkSwitchRow('角色心声展现', '直显柔雾一眼辨表里；迷雾窥视点按揭开；仅看主角纯现实博弈', [['soft', '直显柔雾'], ['peek', '迷雾窥视'], ['host_only', '仅看主角']], prefs.thoughtMode || 'soft', v => {
+          prefs.thoughtMode = v;
+          savePrefs();
+          segmentDomCache.clear();
+          signature = '';
+          render();
+          toast(v === 'soft' ? '心声设为直显柔雾' : (v === 'peek' ? '心声设为迷雾窥视（轻触展开）' : '已隐藏NPC心声（编年史可复盘）'));
         }),
         mkSwitchRow('主角戏份风格', '忠实演绎允许简短主角发言与具身反应；仅动作感官禁主角台词', [['faithful', '忠实演绎'], ['silent', '仅动作感官']], curProtagStyle, async v => {
           if (backendPrefBusy) return;

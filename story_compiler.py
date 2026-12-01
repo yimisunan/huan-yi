@@ -57,14 +57,14 @@ _LEGACY_ONLY_LABEL_RE = re.compile(r'\n*【唯一合法表述】[^\n]*')
 _MULTI_NL_RE = re.compile(r'\n{3,}')
 
 _LINE_TAG_RE = re.compile(
-    r'^\s*(?:[-*•>]\s*)*(?:\*\*)?(?:(?:旁白|叙述|人物动作|动作|角色对白|对白|台词)\s*[:：]\s*)?'
-    r'\[(N|A|D)(?:[:：]([^\]]+))?\](?:\*\*)?\s*(.*)$'
+    r'^\s*(?:[-*•>]\s*)*(?:\*\*)?(?:(?:旁白|叙述|人物动作|动作|角色对白|对白|台词|内心独白|内心|心声|独白)\s*[:：]\s*)?'
+    r'\[(N|A|D|T)(?:[:：]([^\]]+))?\](?:\*\*)?\s*(.*)$'
 )
 _BARE_NARRATION_RE = re.compile(
     r'^\s*(?:[-*•>]\s*)*(?:\*\*)?(?:(?:旁白|叙述)\s*[:：]|\[(?:旁白|叙述)\])(?:\*\*)?\s*(.+)$'
 )
 _INLINE_TAG_SPLIT_RE = re.compile(
-    r'(?:\s+|(?<=[。！？!?；;”"」』）)]))\s*(?=(?:\*\*)?(?:(?:旁白|叙述|人物动作|动作|角色对白|对白|台词)\s*[:：]\s*)?\[(?:N|(?:A|D)[:：][^\]]+)\])'
+    r'(?:\s+|(?<=[。！？!?；;”"」』）)]))\s*(?=(?:\*\*)?(?:(?:旁白|叙述|人物动作|动作|角色对白|对白|台词|内心独白|内心|心声|独白)\s*[:：]\s*)?\[(?:N|(?:A|D|T)[:：][^\]]+)\])'
 )
 _DECISION_SEP_RE = re.compile(
     r'^\s*(?:#{1,6}\s*)?(?:\*\*)?'
@@ -628,12 +628,13 @@ def strip_dialogue_subtext(text):
     return _SUBTEXT_PAIR_RE.sub(lambda m: m.group(1), text)
 
 
-def sanitize_history_for_context(history):
-    """Return a shallow-copied history list with unspoken ｜subtext removed from dialogue nodes."""
+def sanitize_history_for_context(history, *, keep_thought_turns=2):
+    """Return a shallow-copied history list with unspoken ｜subtext removed and [T:] thoughts privacy-isolated."""
     if not isinstance(history, (list, tuple)):
         return history
+    total = len(history)
     out = []
-    for item in history:
+    for idx, item in enumerate(history):
         if not isinstance(item, dict):
             out.append(item)
             continue
@@ -641,9 +642,23 @@ def sanitize_history_for_context(history):
         if not isinstance(msgs, list):
             out.append(item)
             continue
+        is_recent = (total - idx) <= max(0, int(keep_thought_turns))
         changed = False
         new_msgs = []
         for m in msgs:
+            if isinstance(m, dict) and m.get('kind') == 'thought':
+                changed = True
+                if not is_recent:
+                    continue
+                who = str(m.get('speaker') or '').strip()
+                raw_t = strip_dialogue_subtext(str(m.get('text') or '')).strip()
+                if not raw_t:
+                    continue
+                prefix = f'[仅{who}本人内心·在场他人绝对不可听见] ' if who else '[仅本人内心·在场他人绝对不可听见] '
+                nm = dict(m)
+                nm['text'] = raw_t if raw_t.startswith('[仅') else (prefix + raw_t)
+                new_msgs.append(nm)
+                continue
             if isinstance(m, dict) and m.get('kind') == 'dialogue' and isinstance(m.get('text'), str) and '｜' in m['text']:
                 cleaned = strip_dialogue_subtext(m['text'])
                 if cleaned != m['text']:
@@ -1554,6 +1569,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='faithful'
                 '   [N] 旁白叙述（单行≤4000字，禁任何声学或 XML 标签）\n'
                 + action_line_rule
                 + dialogue_line_rule +
+                '   [T:角色姓名] 未说出口心声（在场cast或徐志北；禁声学/XML标签及外层引号；遇试探/拉扯先想后说：先[T:]写真实权衡自辩，再[A:]/[D:]演体面克制；单幕≤3条，禁他人跨脑回应）\n'
                 '   格式示意（仅示语法，禁照抄内容）：\n'
                 '   [A:沈知韫] 她把对账单往桌角一推，纸边撞到茶碟轻轻一响。\n'
                 '   [D:沈知韫] [tired sigh, warm yet guarded] 这么晚还没睡？[pause] [softening slightly] <soft>手怎么这么凉。</soft>\n'
@@ -2826,7 +2842,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '日常态(intimate_mode=false)A/B禁C烈度_*；亲密态(intimate_mode=true)A仍禁C烈度_*，B按正文允许C烈度_轻度/中度（深度/重度仍须C档）。'
             'custom按实际判A/B/C；system固定SYSTEM。严禁口算数值。\n'
             '3. 事件与依据：events含group/target/tags/evidence（仅白名单原名）；'
-            'evidence须为foreground_messages某条text逐字子串（含｛表层｜潜台词｝可引原串或表层，禁改字/引decision）；'
+            'evidence须为foreground_messages某条text逐字子串（含｛表层｜潜台词｝可引原串或表层，禁改字/引decision；kind=="thought"仅可佐证心理状态变化，严禁把未说出口的[T:]误判为公开口头表态或目击证据）；'
             'host_events的target固定"系统宿主"（优雅掌控_魅力精进每场景限1次）；'
             '【监视目标防错铁律】vigilance_events的target限被监视者("沈知韫"/"苏婉青"/"徐念薇"/"徐志北")，严禁填"徐承邺"；无警惕变化时省略；'
             'shame/depravity/ds/affection严禁填徐承邺（死亡查岗_沉沦期填在场女主）；inspect_deployed时允许对remote_cast结算自慰_暗中纾解/堕落_私密自渎/意外撞破_私密自渎，其余target须在场。目标体力<=15且无括号强行授权禁C烈度_深度/重度。SYSTEM禁附事件/任务/物品。'
@@ -3181,7 +3197,7 @@ _DRAMA3_XML_VALID_NAMES = frozenset({
     'chinese', 'english', 'japanese', 'korean', 'cantonese', 'french', 'german', 'spanish',
 })
 _ANY_XML_TAG_RE = re.compile(r'<(/?)([a-zA-Z][a-zA-Z0-9_-]{1,24})(?:\s+[^>\r\n]{1,64})?>')
-_FULLWIDTH_TAG_RE = re.compile(r'［(N|A|D)(?:[:：]([^］\r\n]{1,24}))?］')
+_FULLWIDTH_TAG_RE = re.compile(r'［(N|A|D|T)(?:[:：]([^］\r\n]{1,24}))?］')
 _FULLWIDTH_MOVE_RE = re.compile(r'［(?i:MOVE)[:：]\s*([^］\r\n]+?)\s*］')
 _MARKDOWN_FENCE_BLOCK_RE = re.compile(r'```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n?```')
 _OUTER_QUOTES_ONLY_RE = re.compile(
@@ -3250,6 +3266,16 @@ def _normalize_stream_node(kind, who, body):
     if kind == 'action':
         cleaned = _ANY_XML_TAG_RE.sub('', _DRAMA3_XML_STRIP_RE.sub('', _ANY_VOICE_BRACKET_RE.sub('', text))).strip() or text
         return [{'kind': 'action', 'speaker': who, 'text': cleaned}]
+    if kind == 'thought':
+        cleaned = _ANY_XML_TAG_RE.sub('', _DRAMA3_XML_STRIP_RE.sub('', _ANY_VOICE_BRACKET_RE.sub('', text))).strip() or text
+        qm = _OUTER_QUOTES_ONLY_RE.match(cleaned)
+        if qm:
+            inner = (qm.group(1) or qm.group(2) or qm.group(3) or qm.group(4) or '').strip()
+            if inner:
+                cleaned = inner
+        if len(cleaned) >= 2 and ((cleaned[0] == '（' and cleaned[-1] == '）') or (cleaned[0] == '(' and cleaned[-1] == ')')):
+            cleaned = cleaned[1:-1].strip() or cleaned
+        return [{'kind': 'thought', 'speaker': who, 'text': cleaned}]
     # kind == 'dialogue'
     if who == '徐志北':
         # Protagonist dialogue stays clean & tag-free (default muted, optional clean voice); strip any stray bracket/XML tags.
@@ -3401,7 +3427,7 @@ def parse_stream_story(raw_text, allowed_speakers=None, partial=False,
             m = _LINE_TAG_RE.match(line)
             if m:
                 code, who, body = m.group(1), (m.group(2) or '').strip(), m.group(3).strip()
-                kind = 'narration' if code == 'N' else ('action' if code == 'A' else 'dialogue')
+                kind = {'N': 'narration', 'A': 'action', 'D': 'dialogue', 'T': 'thought'}[code]
                 speaker = '' if code == 'N' else who
                 if not body:
                     pending_header = (kind, speaker)
@@ -3446,7 +3472,7 @@ def parse_stream_story(raw_text, allowed_speakers=None, partial=False,
                     if not allow_player_dialogue or player_dialogue_seen >= max_player_dialogue:
                         continue
                     player_dialogue_seen += 1
-            if m['kind'] == 'action' and allowed is not None and m['speaker'] not in (allowed | {'徐志北'}):
+            if m['kind'] in ('action', 'thought') and (not m['speaker'] or (allowed is not None and m['speaker'] not in (allowed | {'徐志北'}))):
                 continue
             safe.append(m)
         return {'messages': safe, 'has_decision': in_decision}
@@ -3471,6 +3497,9 @@ def parse_stream_story(raw_text, allowed_speakers=None, partial=False,
         elif m['kind'] == 'action':
             if allowed is not None and m['speaker'] not in (allowed | {'徐志北'}):
                 raise rr.RoundError('动作角色不在场：action / ' + str(m['speaker']))
+        elif m['kind'] == 'thought':
+            if not m['speaker'] or (allowed is not None and m['speaker'] not in (allowed | {'徐志北'})):
+                raise rr.RoundError('心声角色不在场：thought / ' + str(m['speaker']))
 
     prompt, opts, opt_ops = _parse_decision_lines(
         decision_lines,

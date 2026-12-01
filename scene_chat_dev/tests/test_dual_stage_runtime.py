@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 sys.dont_write_bytecode = True
 
 import round_runtime as rr
+import story_compiler as sc
 import story_service as ss
 
 COPY_FILES = [
@@ -794,6 +795,65 @@ class DualStageRuntimeTests(unittest.TestCase):
         self.assertEqual(r_full['task']['status'], 'queued')
         self.assertFalse(r_full['task'].get('resume_stage2'))
         self.assertFalse(r_full['task'].get('has_stage1_checkpoint'))
+
+
+
+    def test_thought_track_parsing_isolation_and_tts_skip(self):
+        """[T:角色] parses cleanly, ignores player dialogue cap, isolates history, and skips TTS prewarm."""
+        raw = (
+            "[N] 书房里只剩台灯亮着。\n"
+            "[T:沈知韫] [whisper] （他忽然问起南城那块地，绝对不止是随口一提。）\n"
+            "[A:沈知韫] 她把对账单往桌角推了半寸。\n"
+            "[D:沈知韫] [soft] 这么晚了，怎么还想着公司的事？\n"
+            "[T:徐志北] “果然在试探我的底牌。”\n"
+            "---DECISION---\n"
+            "PROMPT: 书房空气微滞，你打算怎么接招？\n"
+            "A: 顺势把话题引回日常，观察她眼神变化\n"
+            "B: 端过桌边温茶递到她手边，拉近半步追问\n"
+            "C: 直接亮出昨晚查到的对账差额试探她底线\n"
+        )
+        parsed = sc.parse_stream_story(
+            raw,
+            allowed_speakers={'沈知韫'},
+            partial=False,
+            allow_player_dialogue=False,  # silent mode still allows [T:徐志北]!
+        )
+        msgs = parsed['messages']
+        kinds = [(m['kind'], m['speaker']) for m in msgs]
+        self.assertEqual(
+            kinds,
+            [
+                ('narration', ''),
+                ('thought', '沈知韫'),
+                ('action', '沈知韫'),
+                ('dialogue', '沈知韫'),
+                ('thought', '徐志北'),
+            ],
+        )
+        # Voice tags, outer quotes and outer parentheses must be stripped from [T:]
+        self.assertEqual(msgs[1]['text'], '他忽然问起南城那块地，绝对不止是随口一提。')
+        self.assertEqual(msgs[4]['text'], '果然在试探我的底牌。')
+
+        # History privacy isolation: >2 turns old thoughts pruned; recent <=2 turns prefixed
+        hist = [
+            {'messages': [{'kind': 'thought', 'speaker': '沈知韫', 'text': '三幕前的旧心声'}, {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '旧台词'}]},
+            {'messages': [{'kind': 'thought', 'speaker': '沈知韫', 'text': '两幕前的近心声'}]},
+            {'messages': [{'kind': 'thought', 'speaker': '徐志北', 'text': '上一幕的心声'}]},
+        ]
+        sanitized = sc.sanitize_history_for_context(hist, keep_thought_turns=2)
+        self.assertEqual([m['kind'] for m in sanitized[0]['messages']], ['dialogue'])
+        self.assertTrue(sanitized[1]['messages'][0]['text'].startswith('[仅沈知韫本人内心·在场他人绝对不可听见] '))
+        self.assertTrue(sanitized[2]['messages'][0]['text'].startswith('[仅徐志北本人内心·在场他人绝对不可听见] '))
+
+        # TTS prewarm must completely skip thought nodes
+        prewarmed = []
+        svc = ss.StoryService(self.root, tts_prewarmer=lambda items: prewarmed.extend(items))
+        svc._trigger_tts_prewarm(
+            [{'kind': 'thought', 'speaker': '沈知韫', 'text': '这段心里话绝不能被TTS预热'}],
+            dedup_prefix='test_thought_skip',
+            stage='settling',
+        )
+        self.assertEqual(prewarmed, [])
 
 
 if __name__ == '__main__':

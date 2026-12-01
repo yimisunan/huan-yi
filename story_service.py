@@ -220,6 +220,8 @@ class StoryService:
             text = (voice_script or m.get('text') or '').strip()
             if not text:
                 continue
+            if kind == 'thought':
+                continue
             if kind == 'narration':
                 voice_who = '旁白'
             elif kind == 'dialogue':

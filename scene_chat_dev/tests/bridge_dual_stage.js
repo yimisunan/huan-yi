@@ -594,6 +594,38 @@ async function run() {
     assert.equal(parsedMsgs[3].speaker, '徐志北');
     assert.ok(!parsedMsgs[3].text.includes('[轻笑]') && !parsedMsgs[3].text.includes('<whisper>'), '[D:徐志北] must strip all voice/XML tags');
     console.log('PASS v2.3.3 task.receipt.state_version actualSeq and Python-parity stream parser hardening');
+    await testThoughtTrackBridgeParity();
+}
+
+
+async function testThoughtTrackBridgeParity() {
+    const h = createHarness();
+    const raw = [
+        '[N] 灯光压低。',
+        '心声：[T:沈知韫] [soft] （不能让他看出我在防备。）',
+        '［T:徐志北］ “她指尖收紧了。”',
+        '[D:沈知韫] 没事，早点休息。',
+        '---DECISION---',
+        'PROMPT: 选一个动作',
+        'A: 点头告退',
+        'B: 顺手替她合上文件夹',
+        'C: 直接追问那份遗嘱',
+    ].join('\n');
+    const res = vm.runInContext(
+        `parseStreamMessages(${JSON.stringify(raw)}, new Set(['沈知韫']), true, false)`,
+        h
+    );
+    const msgs = Array.isArray(res) ? res : (res && res.messages) || [];
+    assert.equal(msgs.length, 4, 'Bridge parser must keep [N], 2x[T], [D]');
+    assert.equal(msgs[1].kind, 'thought');
+    assert.equal(msgs[1].speaker, '沈知韫');
+    assert.equal(msgs[1].text, '不能让他看出我在防备。');
+    assert.equal(msgs[2].kind, 'thought');
+    assert.equal(msgs[2].speaker, '徐志北');
+    assert.equal(msgs[2].text, '她指尖收紧了。');
+    const tailHook = vm.runInContext(`buildTailHook(${JSON.stringify(msgs)})`, h);
+    assert.ok(!tailHook.includes('不能让他看出我在防备'), 'buildTailHook must not leak private thoughts');
+    console.log('PASS thought track [T:] bridge parser parity & tailHook isolation');
 }
 
 run().catch(e => { console.error(e); process.exitCode = 1; });
