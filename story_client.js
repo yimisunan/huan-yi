@@ -4623,7 +4623,7 @@
     return svg;
   }
 
-  const HOST_VITAL_GUIDE_KEYS = new Set(['体力', '亲密耐力', '宿主欲望', '道具恢复额度']);
+  const HOST_VITAL_GUIDE_KEYS = new Set(['体力', '亲密耐力', '宿主欲望', '射精临界', '道具恢复额度']);
   const CHAR_BAR_GUIDE_KEYS = new Set(['好感', '羞耻', '体力', '欲望', '堕落']);
 
   const STAT_GUIDE = {
@@ -4665,6 +4665,20 @@
             : ctx.desire >= 85 ? '已入控欲边缘（对方高潮 +10%）'
             : ctx.desire >= 60 ? '欲火灼烫，距控欲边缘还差 ' + (85 - ctx.desire) : '气息平稳';
           return '当前 ' + ctx.desire + ' / 100 · ' + tag;
+        }
+      },
+      '射精临界': {
+        title: '射精临界（快感累积）',
+        subtitle: '单场实质刺激推升的临界进度（严守宿主主权）',
+        effect: '仅实质身体刺激推进（纯看或把玩珍藏不虚涨），受宿主欲火倍率、女主湿润顺滑（+3/+6）与不应期调制。80–99 进临射边缘，蓄满 100 进入满槽待决，引擎绝不代主角强射；显式释放后归零并进入 1～2 轮射后不应期。',
+        gain: '身体接触、核心部位刺激与对方高湿润顺滑都会加速累积。',
+        loss: '选择释放后立即归零；退出亲密场后快速回落（-40/轮），整夜入睡清零。',
+        live: ctx => {
+          const c = Number(ctx.climax || 0);
+          const r = Number(ctx.refractory || 0);
+          if (r > 0 && c < 40) return '当前 ' + c + ' / 100 · 处于射后不应期（剩 ' + r + ' 轮，增速减半）';
+          const st = c >= 100 ? '满槽待决（须由你自主定夺释放或强忍）' : c >= 80 ? '临射边缘（可卡控场或顺势同频）' : c >= 40 ? '快感攀升中' : '气息平稳';
+          return '当前 ' + c + ' / 100 · ' + st;
         }
       },
       '道具恢复额度': {
@@ -4822,6 +4836,13 @@
         gain: '仅在未孕状态下发生深层内释时进行隐秘检定（常规 10%，高堕落 >80 或绝顶同拍达 40%；安全期 ×0.25、危险期 ×2）；命中后先经 2 天早孕潜伏期，跨日自动显影确诊。',
         loss: '一旦显影确诊为持久剧情状态，不会自行消退。'
       },
+      '生理湿润': {
+        title: '生理湿润度',
+        subtitle: '身体随情动与刺激自然流露的真实反应',
+        effect: '分四阶演进：0–19 干爽平静、20–49 微微濡湿、50–79 明显泛水、80–100 泛滥湿透。达 ≥70 自动浸湿贴身衣物（attire=wet），达 ≥75 留存短效湿润水痕；高羞耻却已泛水时触发强生理反差，并为主角临界额外提供 +3 / +6 顺滑加速。',
+        gain: '在场情欲升温（欲望≥25）、肢体/深处刺激、官能 Buff 与高潮均会推进，危险期/排卵期与 Lv.3 心防瓦解额外加速。',
+        loss: '脱离亲密且欲望回落后自然消退（体液锁定期保留底线 20），整夜安睡归零。'
+      },
       '孕育状态': {
         title: '早孕潜伏期',
         subtitle: '尚未察觉却已在体内悄然生根的微兆',
@@ -4953,8 +4974,11 @@
     const hp = w?.intimate?.host_phys || {};
     const vigorVal = Number.isFinite(Number(hp.vigor)) ? Number(hp.vigor) : sg.vigor;
     const desireVal = Number.isFinite(Number(hp.desire)) ? Number(hp.desire) : 0;
-    const desireTag = desireVal >= 85 ? ' · 临界蓄满' : (desireVal >= 60 ? ' · 欲火灼烫' : '');
+    const climaxVal = Number.isFinite(Number(hp.climax)) ? Number(hp.climax) : 0;
+    const refVal = Number.isFinite(Number(hp.refractory)) ? Number(hp.refractory) : 0;
+    const desireTag = desireVal >= 85 ? ' · 欲火高炽' : (desireVal >= 60 ? ' · 欲火灼烫' : '');
     const vigorTag = sg.active ? (' · 护航锁底' + sg.floor) : (vigorVal <= 15 ? ' · 耐力见底' : '');
+    const climaxTag = climaxVal >= 100 ? ' · 满槽待决' : (climaxVal >= 80 ? ' · 临射边缘' : (refVal > 0 ? ' · 不应期' : ''));
     const charmVal = host.stats['魅力']?.num ?? w.host_charm_tier?.charm ?? 70;
     const bizVal = host.stats['商业嗅觉']?.num ?? 0;
     const ptsVal = host.stats['积分']?.num ?? 0;
@@ -4973,6 +4997,8 @@
       stamina: staminaVal,
       vigor: vigorVal,
       desire: desireVal,
+      climax: climaxVal,
+      refractory: refVal,
       edgingStreak: Number(hp.edging_streak ?? 0),
       budget: budgetVal,
       charm: charmVal,
@@ -5016,6 +5042,9 @@
       mkVitalRow('体力', '当前体力', staminaVal + ' / 100', staminaVal, staminaVal < 20 ? 'var(--crimson)' : 'linear-gradient(90deg, var(--jade), var(--gold-bright))'),
       mkVitalRow('亲密耐力', '亲密耐力（精力）', vigorVal + ' / 100' + vigorTag, vigorVal, vigorVal <= 15 ? 'var(--crimson)' : 'linear-gradient(90deg, #6e59a8, #b694f6)'),
       mkVitalRow('宿主欲望', '宿主欲望', desireVal + ' / 100' + desireTag, desireVal, desireVal >= 85 ? 'linear-gradient(90deg, #b83b5e, #ff7096)' : 'linear-gradient(90deg, #8e4658, #d87a8f)'),
+      ...((climaxVal > 0 || refVal > 0 || isIntimateActive()) ? [
+        mkVitalRow('射精临界', '射精临界（快感）', climaxVal + ' / 100' + climaxTag, climaxVal, climaxVal >= 80 ? 'linear-gradient(90deg, #b83b5e, #ff7096)' : 'linear-gradient(90deg, #6e59a8, #b694f6)')
+      ] : []),
       mkVitalRow('道具恢复额度', '道具恢复额度', budgetVal + ' / 20', (budgetVal / 20) * 100, 'linear-gradient(90deg, var(--gold-deep), var(--gold-bright))')
     );
     const note = node('p', 'muted', '轻点任一体能条或下方属性卡，查看沉浸作用与增减途径。');
@@ -5541,6 +5570,11 @@
         if (Number(phys.unrelieved_streak) > 0) {
           chips.append(mkStatusChip('欲求积压', '欲求积压', phys.unrelieved_streak + ' 段'));
         }
+      }
+      const wetVal = Number(w?.intimate?.wetness?.[name] || 0);
+      if (PEOPLE.includes(name) && (wetVal >= 20 || w?.intimate?.scene_active)) {
+        const wetLbl = wetVal >= 80 ? '泛滥湿透' : (wetVal >= 50 ? '明显泛水' : (wetVal >= 20 ? '微微濡湿' : '干爽平静'));
+        chips.append(mkStatusChip('生理湿润', '生理湿润', wetLbl + ' (' + wetVal + ')'));
       }
       body.append(chips);
       if (renderedChipKeys.has(inspectedCharStat) && STAT_GUIDE.char[inspectedCharStat]) {
