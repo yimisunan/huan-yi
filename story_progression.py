@@ -86,7 +86,7 @@ _GIFT_ACCEPT_PROSE_RE = re.compile(
 )
 
 
-def _is_transfer_gift_rejected(op, scene_state, events, messages, *, coy_chars=None, engine=None):
+def _is_transfer_gift_rejected(op, scene_state, events, messages, *, coy_chars=None, engine=None, target_passive=0):
     """Dual-guard check determining whether a transfer_item gift was rejected by the recipient."""
     if not isinstance(op, dict) or op.get('code') != 'transfer_item':
         return False
@@ -107,7 +107,9 @@ def _is_transfer_gift_rejected(op, scene_state, events, messages, *, coy_chars=N
                 pass
         if aff_tags & hard_rej_tags:
             return True
-    # Prose fallback: strong rejection wording without acceptance reversal
+    # Prose fallback: strong rejection wording without acceptance reversal (Lv.4 深渊支配免除正文误判)
+    if int(target_passive or 0) >= 4:
+        return False
     if isinstance(messages, list) and messages:
         joined = '\n'.join(str(m.get('text') or '') for m in messages if isinstance(m, dict))
         if _GIFT_REJECT_PROSE_RE.search(joined) and not _GIFT_ACCEPT_PROSE_RE.search(joined):
@@ -3987,9 +3989,11 @@ def apply_staged(store,engine,stage,body,files,parsed):
     if body['operation'] and kind!='item':
         op_now=body['operation']
         ss_pre=value.get('scene_state') if isinstance(value.get('scene_state'),dict) else {}
+        rec_name_op=str(op_now.get('recipient') or '')
+        rec_pas_lv=int((re.search(r'(\d+)', str(((st_pre.get('panels') or {}).get(rec_name_op) or {}).get('被动', '0'))) or [0, 0])[1])
         if _is_transfer_gift_rejected(
             op_now, ss_pre, events, body.get('messages') or value.get('messages') or [],
-            coy_chars=coy_chars, engine=engine,
+            coy_chars=coy_chars, engine=engine, target_passive=rec_pas_lv,
         ):
             rej_item=next(
                 (it for it in ((st_pre.get('items') or {}).get('active') or []) if isinstance(it,dict) and it.get('id')==op_now.get('item_id')),

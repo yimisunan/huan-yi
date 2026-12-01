@@ -2093,7 +2093,7 @@ def _apply_vigilance_tags(
                     print(f" 🔒 [监视矩阵·感知门禁] 徐承邺在外地且无外部传导渠道，拦截 {target} 密室「异常行迹」（不涨警惕）。")
                     continue
                 base = _event_param('VIGILANCE_03', 't_01')
-                add = max(1, int(round(base * mult)))
+                add = max(1, int(round(base * mult * (0.75 if int(h_pas_map.get(target, 0) or 0) >= 4 else 1.0))))
                 if isinstance(traces_map.get(target), list) and len(traces_map[target]) > 0:
                     add += VIGILANCE_TRACE_BONUS
                     print(f" 🔎 [监视矩阵] {target} 身上/现场仍有未清理痕迹，异常行迹额外兑现 +{VIGILANCE_TRACE_BONUS} 警惕。")

@@ -694,7 +694,8 @@
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       if (action === 'arm') {
-        toast('已预备商业杠杆「' + (res?.receipt?.intel_name || intelId) + '」（下次 C 烈度展开 3 次越界护盾并压制非目击警惕）');
+        const hasLevPlus = Array.isArray(snapshot?.world?.host_skills) && snapshot.world.host_skills.some(s => s.id === 'biz_leverage_plus' && s.unlocked);
+        toast('已预备商业杠杆「' + (res?.receipt?.intel_name || intelId) + '」（下次 C 烈度展开 ' + (hasLevPlus ? 4 : 3) + ' 次越界护盾并压制非目击警惕）');
       } else {
         toast('已取消商业杠杆预备');
       }
@@ -1065,7 +1066,8 @@
       phys,
       micro,
       buffs,
-      hasFluidLock
+      hasFluidLock,
+      wetness: Number(w?.intimate?.wetness?.[name] || 0)
     };
   }
 
@@ -1089,6 +1091,13 @@
     }
     if (st.creampie > 0) {
       tagsRow.append(node('span', 'gaze-vital-chip is-desire', `内射 ${st.creampie}次`));
+    }
+    if (st.wetness >= 80) {
+      tagsRow.append(node('span', 'gaze-vital-chip is-desire', '泛滥湿透'));
+    } else if (st.wetness >= 50) {
+      tagsRow.append(node('span', 'gaze-vital-chip is-desire', '明显泛水'));
+    } else if (st.wetness >= 20) {
+      tagsRow.append(node('span', 'gaze-vital-chip', '微微濡湿'));
     }
     if (st.hasFluidLock) {
       const flFloor = st.phys?.fluid_lock_floor ? ` ≥${st.phys.fluid_lock_floor}` : '';
@@ -4681,7 +4690,7 @@
       '经验值': {
         title: '掌控经验值',
         subtitle: '沉淀于心智博弈中的支配阅历',
-        effect: '用于在「人物名册」为每位女主零体力解锁定向被动（Lv.1 需 20、Lv.2 需 50、Lv.3 需 110、Lv.4 需 220），每次成功升阶还会永久提升主角 +1 魅力。',
+        effect: '用于在「人物名册」为每位女主零体力解锁定向被动（Lv.1 需 20、Lv.2 需 50、Lv.3 需 90、Lv.4 需 150），每次成功升阶还会永久提升主角 +1 魅力；亦可在主角档案解锁「宿主全局专长」（商业/隐秘/续航/读心，40–75 EXP）。',
         gain: '与积分同源，随每轮互动三轨择优同步积累（商业嗅觉 ≥ 80 时额外 +15%），完成委托任务也可获赠 +8～+50。',
         loss: '在人物名册解锁女主定向被动阶梯时按门槛消耗。',
         live: ctx => {
@@ -4708,7 +4717,7 @@
       '商业嗅觉': {
         title: '商业嗅觉',
         subtitle: '看穿资本暗流与筹码结构的敏锐眼光（上限 100）',
-        effect: '五阶递进：10（解锁初阶情报与隐秘货架）；30（跻身牌桌，解锁眼线情报与 T3 货架）；60（解锁「商业杠杆」，消耗 1 条情报展开 3 次越界护盾：每次 C 烈度掉分减半并压制当轮非目击警惕 -10）；80（深局棋手：三轨积分与经验收益 +15%，且信息反制减缓非目击警惕 15%）；100（全盘继承者视野）。',
+        effect: '五阶递进：10（解锁初阶情报与隐秘货架）；30（跻身牌桌，解锁眼线情报）；60（解锁「商业杠杆」，消耗 1 条情报展开 3 次越界护盾并压制非目击警惕 -10；解锁「筹码杠杆扩容」专长后门槛降至 45 且扩至 4 次 / 压制 -14）；80（深局棋手：三轨积分与经验收益 +15%，信息反制减缓非目击警惕 15%）；100（全盘继承者视野）。',
         gain: '在涉及商业情报、资本布局、股权筹码与职场博弈的行动中按深度独立结算 +4 / +8 / +20（不再被更高积分的情感轨道吞没）。',
         loss: '一旦沉淀不会随时间自然衰减；武装「商业杠杆」仅消耗对应一次性情报，不扣嗅觉数值。',
         live: ctx => {
@@ -5194,16 +5203,19 @@
       }
       iBody.append(tierStrip);
 
+      const hasLevPlusBanner = Array.isArray(w.host_skills) && w.host_skills.some(s => s.id === 'biz_leverage_plus' && s.unlocked);
+      const levCapTxt = hasLevPlusBanner ? '14' : '10';
+      const levCountTxt = hasLevPlusBanner ? '4' : '3';
       if (levCharges > 0) {
         const shieldBanner = node('div', 'leverage-banner');
-        shieldBanner.append(node('span', '', '商业杠杆护盾生效中：剩余 ' + levCharges + ' 次（后续 C 烈度自动减半越界掉好感并压制至多 10 点非目击警惕，非 C 烈度不消耗）'));
+        shieldBanner.append(node('span', '', '商业杠杆护盾生效中：剩余 ' + levCharges + ' 次（后续 C 烈度自动减半越界掉好感并压制至多 ' + levCapTxt + ' 点非目击警惕，非 C 烈度不消耗）'));
         iBody.append(shieldBanner);
       }
 
       if (armedId) {
         const armedItem = intel.catalog.find(x => x.id === armedId);
         const banner = node('div', 'leverage-banner');
-        banner.append(node('span', '', '商业杠杆已预备：「' + (armedItem ? armedItem.name : armedId) + '」（下次 C 烈度展开 3 次越界护盾并压制非目击警惕，非 C 烈度不浪费）'));
+        banner.append(node('span', '', '商业杠杆已预备：「' + (armedItem ? armedItem.name : armedId) + '」（下次 C 烈度展开 ' + levCountTxt + ' 次越界护盾并压制至多 ' + levCapTxt + ' 点非目击警惕，非 C 烈度不浪费）'));
         const disarmBtn = node('button', 'btn-outline', '取消预备');
         disarmBtn.type = 'button';
         disarmBtn.disabled = !canTransactDeterministic();

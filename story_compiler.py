@@ -2606,7 +2606,7 @@ def _extract_transfer_source_bodies(memory_text, transfers):
 
 
 def _compact_intimate_for_settlement(intl, cast):
-    """Strip pure backend numeric matrices (body_dev/host_phys/session_orgasms) Stage 2 never reads,
+    """Strip pure backend numeric matrices (body_dev/host_phys/wetness/session_orgasms) Stage 2 never reads,
     while preserving scene_active, privacy, sub_location, present_actors, attire, traces, keepsakes,
     and active inter_heroine suspicion state."""
     if not isinstance(intl, dict):
