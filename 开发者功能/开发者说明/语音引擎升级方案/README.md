@@ -1,44 +1,38 @@
-# Fish Audio 语音引擎深度升级方案（2026 官方文档核查版）
+# Fish Audio 语音引擎参考速查（已落地归档）
 
-> 核查日期：2026-11-19  
-> 官方权威文档来源：`https://docs.fish.audio/`（API Reference `/v1/tts`、Drama 3、Models Overview、Migrate from S1、Fine-grained Control、Realtime Streaming、Text to Speech Stream with Timestamps、Voice Design、Pricing & Rate Limits）
-
-本文件夹汇总了针对 **「深渊天平」安卓本地互动叙事引擎** 的 Fish Audio 官方最新能力调研、参数勘误与可落地进阶方案。
-
-## 已直接落地至当前主程序与调音台的升级
-
-以下零侵入、向后兼容的新参数已同步接入根目录 [`语音运行.py`](../../../语音运行.py)、[`voice_client.js`](../../../voice_client.js) 与 [`voice_manager.html`](../../../voice_manager.html)（旧版 `voice_config.json` 无需手工迁移即可直接运行）：
-
-1. **新增官方旗舰模型选择**：在 `s2.1-pro` / `s2.1-pro-free` 基础上新增 **`drama-3`**（可自然语言导演、支持局部词语标签）与 `s2-pro`。
-2. **关键勘误标注**：官方 `Migrate from S1` 明确声明 `repetition_penalty` **仅对已弃用的 S1 生效，在 `s2.1-pro` / `s2.1-pro-free` 上已被忽略**；调音台已显式提醒，避免继续浪费时间微调无效参数。
-3. **动态响度控制 `prosody.normalize_loudness`**：此前后端硬编码 `True`，导致 `[whispers]` / 轻声喘息被自动拉平回大音量；现已开放每角色独立开关，关闭后可真实保留贴耳低语与气声动态范围。
-4. **音频编码、码率与采样率 (`format` / `mp3_bitrate` / `opus_bitrate` / `sample_rate`)**：支持 `mp3`（64/128/192 kbps）、`opus`（48 kHz 高效省流）、`wav`（无损母带）。
-5. **文本规范化与语言 (`normalize` / `language`)**：支持显式指定 `zh-CN` 防止短中文数字/日期（如 `15:30`、`第1天`）误判规范化规则。
-6. **进阶控制与质量守卫 (`max_new_tokens` / `early_stop_threshold` / `features: ["quality-guard"]` / `pronunciation_dictionary`)**：防止长情绪戏被截断、可选开启质量守卫、支持挂载云端发音词典。
-7. **调音台快捷导演测试栏**：内置 S2.1 `[bracket]`、Drama 3 `<whisper>`/`<emphasis>`/`<slow>` 与中文音素 `<|phoneme_start|>yun4<|phoneme_end|>` 一键插入试听。
+> **状态说明**：原 `2026-11-19` 语音升级调研草案（原 `01`～`04` 提案文件）所涵盖的核心能力均**已全部落地至现役主程序**（[`语音运行.py`](../../../语音运行.py)、[`voice_client.js`](../../../voice_client.js)、[`story_client.js`](../../../story_client.js) 与 [`voice_manager.html`](../../../voice_manager.html)）。现将原 4 份过时提案合并归档为此单一速查手册，过时调参建议（如旧 S2 低温度方案）已按现役实现校准；系统架构与路由详情见 [`05_前端剧场与语音引擎架构.md`](../05_前端剧场与语音引擎架构.md)。
 
 ---
 
-## 本目录进阶方案索引
+## 1. 现役模型分档与参数边界
 
-| 文件 | 适用场景 | 实施优先级 | 成本影响 |
+| 档位（`/api/voice_tier`） | 三女主模型 | 旁白 / 动作 / 徐志北 | 关键参数约定 |
 |---|---|---|---|
-| [`01_参数与模型全景指南.md`](01_参数与模型全景指南.md) | 查清 2026 `/v1/tts` 全量参数、避开无效参数陷阱、按人设选型调参 | ★★★★★ 立即可用 | 零增费（合理混用 `s2.1-pro-free` 可降本） |
-| [`02_Drama3导演语法与中文注音方案.md`](02_Drama3导演语法与中文注音方案.md) | 升级情感表演粒度（局部耳语/重音/停顿）+ 根治「沈知韫 / 徐承邺」等生僻字多音字误读 | ★★★★★ 强烈推荐 | 音素注音 $0；Drama 3 促销 $10/M 字节（原价 $50） |
-| [`03_流式低延迟与时间戳字幕同步方案.md`](03_流式低延迟与时间戳字幕同步方案.md) | 消灭点按后等待黑窗（MSE 流式 + 下一节点预取 + SSE 时间戳卡拉 OK 高亮 + 多角色合批） | ★★★★☆ 体验飞跃 | 零增费（同单价） |
-| [`04_VoiceDesign角色定制音色方案.md`](04_VoiceDesign角色定制音色方案.md) | 用自然语言直接定制四位主角专属高质量音色，无需四处找公开撞声 | ★★★★☆ 强烈推荐 | 极低（$0.01 / 次，每次可出 2~4 候选） |
-| [`开发者功能/开发者工具/voice_design_generator.py`](../../开发者工具/voice_design_generator.py) | 一键调用 `/v1/voice-design` 批量试生成角色音色样本的独立工具脚本 | 按需手动运行 | 按次计费（需 `FISH_API_KEY`） |
-| [`txt文件/character_phoneme_map.json`](../../../txt文件/character_phoneme_map.json) | 面向本作角色名与常见多音字的中文带声调拼音注音映射表（已接入 `语音运行.py`） | 已自动接入预处理 | $0 |
+| `free`（默认） | `s2.1-pro-free` | `s2.1-pro-free` | `latency: "balanced"`、`chunk_length: 180`、`language: "zh-CN"`、`S2_ROLE_PROFILES` |
+| `pro` | `s2.1-pro` | `s2.1-pro-free` | 同上高并发商业档 |
+| `drama`（旗舰） | **`drama-3`** | `s2.1-pro-free` | 套用 `DRAMA3_ROLE_PROFILES`（沈 `0.94/0.90/1.00`·苏 `0.98/0.93/1.00`·徐 `0.92/0.88/1.02`、`volume=0.0`），`_build_fish_payload()` 自动省略官方在 Drama 3 上忽略的 `chunk_length`/`min_chunk_length`/`condition_on_previous_chunks`/`early_stop_threshold`/`repetition_penalty`，默认关闭 `quality-guard` |
+
+> **关键陷阱**：`repetition_penalty` 仅对已弃用的 S1 生效，在 `s2.1-pro*` / `drama-3` 中均无作用；调音台支持 `raw_params: true` 对照盲测。
 
 ---
 
-## 推荐组合策略（针对本项目最优性价比）
+## 2. Drama 3 导演语法与 S2 自动降级
 
-- **日常演播（高性价比）**：
-  - **旁白**：`s2.1-pro-free`（$0 免费）+ `latency: "balanced"` + `language: "zh-CN"` + `mp3 128k`
-  - **沈知韫 / 徐念薇**：`s2.1-pro`（或 `s2.1-pro-free`）+ `normalize_loudness: true` + `temperature: 0.58~0.64`
-  - **苏婉青 / 亲密低语场景**：`s2.1-pro` + **`normalize_loudness: false`**（关键！）+ `speed: 0.92`
-- **关键冲突 / 高压情感高光戏**：
-  - 临时或专项切至 **`drama-3`**，利用 `<whisper>…</whisper>`、`<slow>…</slow>`、`[sigh]` 与中文/英文自然语言执导，表演细腻度远超传统句首情绪标签。
-- **安卓端播放响应优化**：
-  - 启用 `story_client.js` 内的 HTTP MSE 流式播放与下一节点有限预取（详见 `03_流式低延迟与时间戳字幕同步方案.md`），可将首字出声延迟压至 ~300–500ms。
+- **句首/句中导演括号**：支持英文优先或自然中文 `[...]` 导演提示（最长 180 字符；前端对白气泡自动隐藏并映射为情绪胶囊）；`drama-3` 自动将 `｛表层｜潜台词｝` 右侧并入 `[...; hiding: 潜台词]`，无标签裸句自动注入相邻动作 `[acting cue: ...]`。
+- **7 种词级成对 XML 标签**（仅限三女主 `[D:]`，严禁用于 `[N]`/`[A:]`/`[D:徐志北]`）：
+  `<whisper>` / `<soft>` / `<emphasis>` / `<stress>` / `<slow>` / `<fast>` / `<shout>`
+- **非 `drama-3` 无损降级**：`s2.1-pro*` 自动将 `[pause]→[break]`、`[long pause]→[long-break]`、XML 标签转为 S2 英文控制词并剥离潜台词；`edge-tts` 彻底剥离全部声学、潜台词、音素与 XML 标签。
+
+---
+
+## 3. 中文多音字与专有词注音
+
+- **本地自动注音表**：[`txt文件/character_phoneme_map.json`](../../../txt文件/character_phoneme_map.json)（仅维护高频易错人名，如 `沈知韫 yùn`、`徐承邺 yè`），由 `语音运行.py` `_apply_fish_phonemes()` 仅对 Fish 后端注入 `<|phoneme_start|>...<|phoneme_end|>`。
+- **Fish 云端 Pronunciation Dictionary**：可在 Fish Audio 控制台创建词典并将 Dictionary ID 填入 `/admin` 参数页 `pronunciation_dictionary` 字段，支持在服务端统一修正自定义生僻词读音。
+
+---
+
+## 4. Voice Design 角色音色定制
+
+- **在线母带工坊**：在 `/admin` 切换至 **`✦ 母带工坊`** 页签，使用内置的沈知韫 / 苏婉青 / 徐念薇音色描述模板，经 `POST /api/voice_design`（代理 Fish `POST /v1/voice-design`，`model: voice-design-1`）生成 2～4 组候选 WAV 试听并下载上传克隆。
+- **离线批处理参考脚本**：[`开发者功能/开发者工具/voice_design_generator.py`](../../开发者工具/voice_design_generator.py)（需环境变量 `FISH_API_KEY`）。
