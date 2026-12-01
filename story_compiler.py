@@ -2413,7 +2413,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             'host_charm': host_charm_shop,
             'max_depravity': max_dep_shop,
             'unlocked_grade': cur_grade,
-            'existing_names': existing_shop_names[-30:],
+            'existing_names': list(dict.fromkeys(n for n in existing_shop_names if n)),
             'rule': (
                 f'玩家本轮以【商城定制】显式向深渊天平系统商城请求定制进货（当前已解锁最高阶：{cur_grade}）。'
                 '此过程仅在徐志北脑海私密闪现，在场NPC绝对听不见、看不见且绝不察觉，现实动作与对话照常流畅衔接。'
@@ -3008,7 +3008,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         user_context['shop_custom_requested'] = True
         user_context['shop_custom_query'] = shop_custom_query
         user_context['shop_unlocked_grade'] = cur_grade_s2
-        user_context['shop_existing_names'] = existing_s2_names[-30:]
+        user_context['shop_existing_names'] = list(dict.fromkeys(n for n in existing_s2_names if n))
         user_context['shop_custom_rule'] = (
             f'本轮已触发【商城定制】（诉求见 shop_custom_query，当前已解锁最高阶：{cur_grade_s2}）。'
             '前台正文仅作简短系统涟漪不列商品清单，必须由你结合本轮剧情与玩家诉求直接构思 1～3 件不与 shop_existing_names 重名的新道具填入 resolution.scene_state.shop_adds（严禁留空；若前台正文已提及具体道具则优先沿用）；'

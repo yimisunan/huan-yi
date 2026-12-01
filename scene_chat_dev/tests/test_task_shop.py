@@ -1419,5 +1419,141 @@ class TaskAndShopTests(unittest.TestCase):
         ])
 
 
+    def test_shop_audit_fixes_negation_dedup_pricing_and_eviction(self):
+        # 1. Negated disclaimer in desc must NOT trigger false-positive redline rejection; real violations still fail
+        ok = sp.validate_dynamic_shop_items(
+            {
+                'items': [
+                    {
+                        'name': '静雅沉香礼盒',
+                        'grade': 'T1',
+                        'category': 'daily',
+                        'usage_mode': 'gift',
+                        'price': 20,
+                        'desc': '手制沉香线香礼盒，仅作氛围烘托，不会直接增加好感度或恢复体力，绝不修改属性数值。',
+                        'system_effect': '',
+                    },
+                    {
+                        'name': '禁区55分进阶件',
+                        'grade': 'T2',
+                        'category': 'sensual',
+                        'usage_mode': 'reusable_tool',
+                        'price': 55,
+                        'desc': '温润玉石手串，适合夜间氛围破冰。',
+                        'system_effect': '',
+                    },
+                ],
+            },
+            existing_names=[],
+            next_seq=1,
+        )
+        self.assertEqual(len(ok['items']), 2)
+        self.assertEqual(ok['items'][0]['name'], '静雅沉香礼盒')
+        # 51..59 price gap eliminated: 55 stays 55 and maps to mid
+        self.assertEqual(ok['items'][1]['price'], 55)
+        self.assertEqual(ok['items'][1]['tier'], 'mid')
+
+        with self.assertRaises(rr.RoundError):
+            sp.validate_dynamic_shop_items(
+                {
+                    'items': [
+                        {
+                            'name': '违规属性丹',
+                            'grade': 'T1',
+                            'category': 'daily',
+                            'usage_mode': 'gift',
+                            'price': 20,
+                            'desc': '使用后立刻提升好感度+10。',
+                            'system_effect': '',
+                        }
+                    ]
+                },
+                existing_names=[],
+                next_seq=1,
+            )
+
+        # 2. sanitize_shop_prose_messages also strips spec listings accidentally placed in dialogue bubbles
+        sanitized = sp.sanitize_shop_prose_messages(
+            [
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '【T1】测试小物（20积分）：一段不该出现在聊天窗的清单。'},
+            ],
+            shop_added=[{'name': '测试小物'}],
+        )
+        self.assertFalse(any('【T1】测试小物' in str(m.get('text') or '') for m in sanitized))
+
+        # 3. apply_scene_shop_adds surfaces evicted names when exceeding SHOP_DYNAMIC_LIMIT (30)
+        st = {
+            'shop': {
+                'redeemed': {},
+                'recent': [],
+                'echoes': [],
+                'dynamic_catalog': [
+                    {'id': f'DYN-{i:03d}', 'name': f'旧动态品{i:02d}', 'price': 15}
+                    for i in range(1, sp.SHOP_DYNAMIC_LIMIT + 1)
+                ],
+                'next_dyn_seq': sp.SHOP_DYNAMIC_LIMIT + 1,
+            }
+        }
+        res_evict = sp.apply_scene_shop_adds(
+            st,
+            self.root,
+            [
+                {
+                    'name': '新挤入小物',
+                    'grade': 'T1',
+                    'category': 'daily',
+                    'usage_mode': 'gift',
+                    'price': 18,
+                    'desc': '新定制的一枚素银书签，便于作为日常小礼。',
+                    'system_effect': '',
+                }
+            ],
+        )
+        self.assertEqual(len(st['shop']['dynamic_catalog']), sp.SHOP_DYNAMIC_LIMIT)
+        self.assertEqual(res_evict.get('evicted'), ['旧动态品01'])
+
+        # 4. Compiler existing_names no longer truncates static items when dynamic_catalog > 14
+        import save_store
+        files = self.service.store._files()
+        st_cur, ly_cur, _ = save_store.load_bundle(self.root, files)
+        st_cur['shop']['dynamic_catalog'] = [
+            {'id': f'DYN-{i:03d}', 'name': f'占位动态道具{i:02d}', 'price': 15, 'tier': 'mid', 'category': 'daily'}
+            for i in range(1, 22)
+        ]
+        st_cur['shop']['next_dyn_seq'] = 22
+        after = dict(files)
+        after.update(save_store.render_bundle_bytes(st_cur, ly_cur))
+        self.service.store._commit_files(after)
+        import story_compiler as sc
+        delta = sc.build_user_delta(
+            self.root,
+            {'panels': {}, 'items': {'active': []}},
+            {'text': ''},
+            [],
+            False,
+            '【商城定制】想要一个小道具',
+            {'location': '书房', 'cast': ['沈知韫']},
+            {},
+            {},
+            {'kind': 'action', 'cost': 5},
+            {'memory_round': 1},
+            (after[rr.FILES[0]] or b'').decode('utf-8'),
+        )
+        delta_obj = json.loads(delta) if isinstance(delta, str) else delta
+        existing_in_prompt = ((delta_obj.get('shop_custom_directive') or {}).get('existing_names') or [])
+        # First static item SHOP-001 清神薄荷糖 must still be present alongside all 21 dynamic items
+        self.assertIn('清神薄荷糖', existing_in_prompt)
+        self.assertIn('占位动态道具21', existing_in_prompt)
+
+        # 5. Deleting a dynamic item cleans up its redeemed count
+        st_cur['shop']['redeemed']['DYN-001'] = 2
+        after2 = dict(after)
+        after2.update(save_store.render_bundle_bytes(st_cur, ly_cur))
+        self.service.store._commit_files(after2)
+        del_res = sp.delete_dynamic_shop_item(self.service, 'DYN-001')
+        self.assertEqual(del_res['removed_id'], 'DYN-001')
+        st_after_del, _, _ = save_store.load_bundle(self.root, self.service.store._files())
+        self.assertNotIn('DYN-001', (st_after_del.get('shop') or {}).get('redeemed') or {})
+
 if __name__ == '__main__':
     unittest.main()

@@ -18,7 +18,7 @@ SHOP_ANCHOR = '【商城与回响状态】'
 SHOP_CATALOG_DEFAULT = 'txt文件/系统商城目录.json'
 SHOP_RECENT_LIMIT = 8
 SHOP_ECHO_LIMIT = 4
-SHOP_TIER_RANGES = {'low': (1, 10), 'mid': (11, 50), 'high': (60, 999999)}
+SHOP_TIER_RANGES = {'low': (1, 10), 'mid': (11, 59), 'high': (60, 999999)}
 SHOP_DYNAMIC_LIMIT = 30
 SHOP_GRADES = ('T1', 'T2', 'T3', 'T4')
 SHOP_GRADE_ORDER = {'T1': 1, 'T2': 2, 'T3': 3, 'T4': 4}
@@ -38,7 +38,7 @@ SHOP_GRADE_T2_RE = re.compile(
     r'精油|香薰|香氛|丝袜|睡裙|蕾丝|情趣|眼罩|冰玉|公关礼盒|厚礼|定制礼|微醺|桃露'
 )
 _SHOP_NEGATION_RE = re.compile(
-    r'(?:不带|不含|并非|绝非|不是|无任何|不具|不具备|没有|切勿|严禁|禁止|非电子)[^，。；、！？\r\n]{0,18}'
+    r'(?:不带|不含|不会|绝不|不能|并不|不可|不直接|并非|绝非|不是|无任何|不具|不具备|未带|未含|没有|切勿|切莫|严禁|禁止|非电子)[^，。；、！？\r\n]{0,24}'
 )
 _REAL_DEPLOYABLE_RE = re.compile(
     r'监控|针孔|窃听|偷拍|嗅探|监听|追踪器|微型摄像|无线投屏|录音笔|拾音器|扩香机|香薰机|隐藏安装|隐蔽安装|布设装置'
@@ -618,7 +618,6 @@ def sanitize_shop_prose_messages(messages, *, shop_added=None, shop_rejected=Non
         return messages
     has_spec = any(
         isinstance(m, dict)
-        and m.get('kind') in ('narration', 'action')
         and _PROSE_SHOP_SPEC_LEAD_RE.search(str(m.get('text') or ''))
         for m in messages
     )
@@ -636,7 +635,7 @@ def sanitize_shop_prose_messages(messages, *, shop_added=None, shop_rejected=Non
     cleaned = []
     inserted_notice = False
     for msg in messages:
-        if not isinstance(msg, dict) or msg.get('kind') not in ('narration', 'action'):
+        if not isinstance(msg, dict):
             cleaned.append(msg)
             continue
         text = str(msg.get('text') or '')
@@ -692,10 +691,16 @@ def apply_scene_shop_adds(st, root, shop_adds, *, query=''):
         )
     except rr.RoundError as exc:
         return {'added': [], 'rejected': [str(exc)]}
-    merged_dyn = (existing_dyn + validated['items'])[-SHOP_DYNAMIC_LIMIT:]
+    combined_dyn = existing_dyn + validated['items']
+    evicted_items = combined_dyn[:-SHOP_DYNAMIC_LIMIT] if len(combined_dyn) > SHOP_DYNAMIC_LIMIT else []
+    merged_dyn = combined_dyn[-SHOP_DYNAMIC_LIMIT:]
     shop_obj['dynamic_catalog'] = merged_dyn
     shop_obj['next_dyn_seq'] = validated['next_dyn_seq']
-    return {'added': validated['items'], 'rejected': validated['rejected_reasons']}
+    return {
+        'added': validated['items'],
+        'rejected': validated['rejected_reasons'],
+        'evicted': [str(it.get('name') or it.get('id') or '') for it in evicted_items if isinstance(it, dict)],
+    }
 
 
 def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=''):
@@ -724,7 +729,8 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
             continue
         raw_eff = _clean_single_line(entry.get('system_effect') or '')
         combined_text = f'{name} {desc} {raw_eff}'
-        if SHOP_FORBIDDEN_DURATION_RE.search(combined_text) or SHOP_FORBIDDEN_DYN_RE.search(combined_text):
+        forbidden_scan_text = f'{_strip_negated_clauses(f"{name} {desc}")} {raw_eff}'
+        if SHOP_FORBIDDEN_DURATION_RE.search(forbidden_scan_text) or SHOP_FORBIDDEN_DYN_RE.search(forbidden_scan_text):
             rejected.append(f'{name}:触碰防崩与非修改器底线（自定义道具仅可间接辅助，严禁直接增减属性数值或篡改时效）')
             continue
         usage_mode = str(entry.get('usage_mode') or '').strip()
@@ -811,11 +817,9 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
             parts = eff.split(':', 3)
             eff = f'buff:{parts[1]}:2:{parts[3]}'
 
-        # Deterministic price clamping + tier alignment per grade (avoiding 51..59 gap)
+        # Deterministic price clamping + tier alignment per grade
         price = max(gmeta['min_price'], min(gmeta['max_price'], raw_price))
-        if 51 <= price <= 59:
-            price = 60
-        tier = 'low' if price <= 10 else ('mid' if price <= 50 else 'high')
+        tier = 'low' if price <= 10 else ('mid' if price <= 59 else 'high')
 
         try:
             pack_qty = int(entry.get('pack_qty') or 1)
@@ -4149,19 +4153,26 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 affs_now={h:int((panels_shop_now.get(h) or {}).get('好感',0) or 0) for h in save_store.HEROINES}
                 deps_now={h:int((panels_shop_now.get(h) or {}).get('堕落',0) or 0) for h in save_store.HEROINES}
                 max_dep_now=max(deps_now.values()) if deps_now else 0
+                charm_disc_now=float((engine.charm_tier_info(charm_now) or {}).get('shop_discount',1.0) or 1.0)
                 for it in sa_res['added']:
                     u_info=evaluate_unlock_req(
                         it.get('unlock_req'), biz_now, affs_now,
                         max_depravity=max_dep_now, host_charm=charm_now,
                     )
+                    base_p=int(it['price'])
+                    eff_p=max(1,int(round(base_p*charm_disc_now))) if charm_disc_now<1.0 else base_p
                     shop_added.append({
-                        'id':it['id'],'name':it['name'],'price':it['price'],'category':it['category'],
+                        'id':it['id'],'name':it['name'],'price':eff_p,'base_price':base_p,'effective_price':eff_p,
+                        'charm_discount':charm_disc_now,'category':it['category'],
                         'grade':it.get('grade','T1'),'grade_label':it.get('grade_label','T1 寻常'),
                         'desc':str(it.get('desc') or ''),
                         'unlocked':bool(u_info.get('unlocked',True)),
                         'unlock_text':'' if u_info.get('unlocked',True) else str(u_info.get('hint') or u_info.get('reason') or ''),
                     })
                 shop_rejected=list(sa_res['rejected'])
+                evicted_names=[n for n in (sa_res.get('evicted') or []) if n]
+                if evicted_names:
+                    shop_rejected.append(f"动态货架已达 {SHOP_DYNAMIC_LIMIT} 件上限，最早条目已自动移出：{'、'.join(evicted_names)}")
             else:
                 shop_rejected=['本轮未检测到可入库的【T1~T4】定制商品条目，可重试或明确想要的道具方向']
             if isinstance(body.get('messages'), list):
@@ -4563,7 +4574,8 @@ def redeem_shop_item(service,body):
             points=engine._read_attr_value(memory,'系统宿主','积分')
             if points is None:
                 raise rr.RoundError('正式存档缺少宿主积分字段')
-            host_charm=engine._read_attr_value(memory,'系统宿主','魅力')
+            panel_charm=((st_cur.get('panels') or {}).get('系统宿主') or {}).get('魅力')
+            host_charm=panel_charm if panel_charm is not None else engine._read_attr_value(memory,'系统宿主','魅力')
             charm_info=engine.charm_tier_info(70 if host_charm is None else host_charm)
             charm_disc=float(charm_info.get('shop_discount',1.0))
             base_price=int(product['price'])
@@ -4631,48 +4643,6 @@ def redeem_shop_item(service,body):
             shutil.rmtree(stage)
 
 
-def persist_dynamic_shop_items(service, raw_payload, *, query='', expected_save_epoch=None):
-    """Validate AI restock output and atomically append DYN-* items to save_state.json via RoundStore WAL."""
-    with service.store._locked():
-        if expected_save_epoch and expected_save_epoch != service._save_epoch():
-            raise rr.ConflictError('存档已切换，本次AI进货已作废')
-        tasks = service._read()
-        service._expire(tasks)
-        if any(j['status'] in ACTIVE_JOB_STATUSES for j in tasks['jobs'].values()):
-            raise rr.ConflictError('当前有剧情行动正在处理，请待本段结算完成后再重新询货')
-        files = service.store._files()
-        catalog = load_shop_catalog(service.root, optional=True)
-        st, ly, _ = save_store.load_bundle(service.root, files)
-        existing_dyn = list((st.get('shop') or {}).get('dynamic_catalog') or [])
-        existing_names = [it['name'] for it in catalog.get('items', [])] + [
-            it.get('name', '') for it in existing_dyn if isinstance(it, dict) and it.get('name')
-        ]
-        next_seq = int((st.get('shop') or {}).get('next_dyn_seq') or 1)
-        validated = validate_dynamic_shop_items(raw_payload, existing_names, next_seq, query=query)
-        merged_dyn = (existing_dyn + validated['items'])[-SHOP_DYNAMIC_LIMIT:]
-        st['shop']['dynamic_catalog'] = merged_dyn
-        st['shop']['next_dyn_seq'] = validated['next_dyn_seq']
-        ledger = service.store._ledger()
-        sequence = ledger['sequence'] + 1
-        after = dict(files)
-        data = json.loads(after.get('data.json') or b'{}')
-        data['state_version'] = sequence
-        after['data.json'] = rr._json(data)
-        st['runtime']['last_sequence'] = max(int(st['runtime'].get('last_sequence') or 0), sequence)
-        after.update(save_store.render_bundle_bytes(st, ly, data_dict=data))
-        revision = rr._revision(after)
-        ledger['sequence'] = sequence
-        after[rr.META] = rr._json(ledger)
-        service.store._commit_files(after)
-        return {
-            'shopkeeper_reply': validated['shopkeeper_reply'],
-            'added_items': validated['items'],
-            'rejected_reasons': validated['rejected_reasons'],
-            'revision': revision,
-            'state_version': sequence,
-        }
-
-
 def delete_dynamic_shop_item(service, item_id, *, save_epoch=None):
     """Atomically remove an AI-restocked DYN-* item from save_state.json via RoundStore WAL."""
     if not isinstance(item_id, str) or not re.fullmatch(r'DYN-\d+', item_id):
@@ -4691,6 +4661,8 @@ def delete_dynamic_shop_item(service, item_id, *, save_epoch=None):
         if len(kept) == len(dyn):
             raise rr.RoundError('动态货架中未找到该商品：' + item_id)
         st['shop']['dynamic_catalog'] = kept
+        if isinstance(st['shop'].get('redeemed'), dict):
+            st['shop']['redeemed'].pop(item_id, None)
         ledger = service.store._ledger()
         sequence = ledger['sequence'] + 1
         after = dict(files)

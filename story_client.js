@@ -516,6 +516,7 @@
 
   async function deleteDynamicShopItem(item) {
     if (!item || !item.id || !canTransactDeterministic()) return;
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm('确认从动态货架下架「' + (item.name || item.id) + '」吗？')) return;
     haptic(10);
     shopBusy = true;
     renderWorld(true);
@@ -6336,7 +6337,8 @@
     }
     const hostPoints = panels['系统宿主']?.stats?.['积分']?.num ?? 0;
     const hostBiz = shopCatalog?.host_biz ?? (panels['系统宿主']?.stats?.['商业嗅觉']?.num ?? 0);
-    const maxAff = shopCatalog?.max_affection ?? Math.max(0, ...PEOPLE.map(n => panels[n]?.stats?.['好感']?.num ?? 0));
+    const maxDep = shopCatalog?.max_depravity ?? Math.max(0, ...PEOPLE.map(n => panels[n]?.stats?.['堕落']?.num ?? 0));
+    const hostCharm = shopCatalog?.host_charm ?? (panels['系统宿主']?.stats?.['魅力']?.num ?? 70);
     const points = shopCatalog && shopCatalog.revision === snapshot?.revision ? shopCatalog.points : hostPoints;
     const charmDisc = Number(shopCatalog?.charm_discount ?? w?.host_charm_tier?.shop_discount ?? 1);
     const discPct = Math.round(charmDisc * 100);
@@ -6350,7 +6352,7 @@
     balMain.append(
       balLabel,
       node('div', 'shop-balance-num', String(points)),
-      node('div', 'shop-balance-sub', '商业嗅觉 ' + hostBiz + ' · 最高好感 ' + maxAff + discLabel + ' · 0 体力即时入囊')
+      node('div', 'shop-balance-sub', '商业嗅觉 ' + hostBiz + ' · 最高堕落 ' + maxDep + ' · 魅力 ' + hostCharm + discLabel + ' · 0 体力即时入囊')
     );
     const bagBtn = node('button', 'btn-outline', '查看行囊');
     bagBtn.type = 'button';
