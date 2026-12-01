@@ -4965,6 +4965,14 @@
     if (pg?.runtime?.memory_round) {
       pills.append(node('span', 'meta-chip', '第 ' + pg.runtime.memory_round + ' 记忆回合'));
     }
+    const relCountHero = Number(w?.intimate?.host_phys?.release_count || 0);
+    if (relCountHero > 0) {
+      pills.append(node('span', 'meta-chip', '累计释放 ' + relCountHero + ' 次'));
+    }
+    const secUnlockedList = Array.isArray(w?.secrets_unlocked) ? w.secrets_unlocked : [];
+    if (secUnlockedList.length > 0) {
+      pills.append(node('span', 'meta-chip', '已破暗线 ' + secUnlockedList.length + ' 项'));
+    }
     idBox.append(pills);
     hero.append(av, idBox);
     pane.append(hero);
@@ -4976,7 +4984,8 @@
     const desireVal = Number.isFinite(Number(hp.desire)) ? Number(hp.desire) : 0;
     const climaxVal = Number.isFinite(Number(hp.climax)) ? Number(hp.climax) : 0;
     const refVal = Number.isFinite(Number(hp.refractory)) ? Number(hp.refractory) : 0;
-    const desireTag = desireVal >= 85 ? ' · 欲火高炽' : (desireVal >= 60 ? ' · 欲火灼烫' : '');
+    const edgeVal = Number(hp.edging_streak || 0);
+    const desireTag = (desireVal >= 85 && edgeVal > 0) ? (' · 控场连蓄' + edgeVal + '轮') : (desireVal >= 85 ? ' · 欲火高炽' : (desireVal >= 60 ? ' · 欲火灼烫' : ''));
     const vigorTag = sg.active ? (' · 护航锁底' + sg.floor) : (vigorVal <= 15 ? ' · 耐力见底' : '');
     const climaxTag = climaxVal >= 100 ? ' · 满槽待决' : (climaxVal >= 80 ? ' · 临射边缘' : (refVal > 0 ? ' · 不应期' : ''));
     const charmVal = host.stats['魅力']?.num ?? w.host_charm_tier?.charm ?? 70;
@@ -5595,6 +5604,49 @@
         bRow.append(badge);
       }
       body.append(bRow);
+    }
+
+    // Unlocked Secrets, Cross-Heroine Undercurrents & Delivered Intimate Gifts (Zero-noise when empty)
+    if (PEOPLE.includes(name)) {
+      const secretOwnerMap = {
+        'INTEL-001': { owner: '沈知韫', label: '深圳分部账目' },
+        'INTEL-002': { owner: '苏婉青', label: '眼线身份已破' },
+        'INTEL-003': { owner: '徐承邺', label: '收购盲区' },
+        'SECRET-XNW-PAINTING': { owner: '徐念薇', label: '画室蒙布旧画' }
+      };
+      const charSecrets = (Array.isArray(w?.secrets_unlocked) ? w.secrets_unlocked : [])
+        .map(k => secretOwnerMap[k])
+        .filter(x => x && x.owner === name);
+      const ihMap = w?.intimate?.inter_heroine || {};
+      const ihLabels = { 1: '暗生疑心', 2: '已察端倪', 3: '默契共谋' };
+      const ihItems = Object.entries(ihMap)
+        .filter(([pair, lv]) => Number(lv) >= 1 && pair.split('->')[0] === name)
+        .map(([pair, lv]) => ({ other: pair.split('->')[1], label: ihLabels[Number(lv)] || ('阶 ' + lv) }));
+
+      if (charSecrets.length || ihItems.length) {
+        const metaRow = node('div', 'buff-row');
+        for (const s of charSecrets) {
+          const b = node('span', 'buff-badge');
+          b.append(node('b', '', '已破暗线'), node('span', '', s.label));
+          metaRow.append(b);
+        }
+        for (const ih of ihItems) {
+          const b = node('span', 'buff-badge');
+          b.append(node('b', '', '对' + ih.other), node('span', '', ih.label));
+          metaRow.append(b);
+        }
+        body.append(metaRow);
+      }
+
+      const giftList = Array.isArray(w?.delivered_intimate_gifts?.[name]) ? w.delivered_intimate_gifts[name] : [];
+      if (giftList.length) {
+        const gRow = node('div', 'fetish-chip-row');
+        gRow.append(node('span', 'muted', '已收私密礼：'));
+        for (const g of giftList.slice(-6)) {
+          gRow.append(node('span', 'fetish-chip', String(g)));
+        }
+        body.append(gRow);
+      }
     }
 
     // 5-Zone Body Development & Signature Sensitive Zone Card (Heroines only · Collapsible)
