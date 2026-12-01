@@ -74,6 +74,7 @@
 
   let cache = { epoch: '', draft: '', pending: null, voice: true };
   let prefs = { theme: 'noir', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'curtain', thoughtMode: 'soft', confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32 };
+  const revealedThoughtIds = new Set();
   let snapshot = null, online = false, posting = false, polling = false, progressing = false;
   let storageOK = true, error = '', missing = false, mismatch = false;
   let portraitName = '', signature = '', worldSignature = '', lastSpeaker = '', backdropTarget = '';
@@ -654,7 +655,8 @@
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       const rc = res?.receipt || {};
-      toast('已对 ' + target + ' 解锁 ' + (rc.level_after || '') + '「' + (rc.skill_name || '定向被动') + '」（-' + (rc.cost_exp ?? '') + ' 经验）');
+      const charmTxt = Number(rc.charm_gain) > 0 ? (' · 魅力 +' + rc.charm_gain) : '';
+      toast('已对 ' + target + ' 解锁 ' + (rc.level_after || '') + '「' + (rc.skill_name || '定向被动') + '」（-' + (rc.cost_exp ?? '') + ' 经验' + charmTxt + '）');
     } catch (e) {
       toast(e.message || '被动解锁未完成，已刷新状态');
       await restore();
@@ -3454,7 +3456,7 @@
     const isThought = kind === 'thought';
     const isNpcAction = !isPlayer && kind === 'action';
     const isCompactHead = isNpcAction || isThought;
-    const isPeekFolded = Boolean(isThought && !isPlayer && !opts.inHistory && prefs.thoughtMode === 'peek');
+    const isPeekFolded = Boolean(isThought && !isPlayer && !opts.inHistory && prefs.thoughtMode === 'peek' && !revealedThoughtIds.has(id));
     const whisper = !isPlayer && kind === 'dialogue' && isWhisperLine(text);
     const charHasImg = Boolean(speaker && (kind === 'dialogue' || kind === 'action' || isThought) && hasCharacterPortrait(speaker));
     const noAvatarCls = (!isPlayer && (kind === 'dialogue' || kind === 'action' || isThought) && !charHasImg) ? ' no-avatar' : '';
@@ -3468,7 +3470,9 @@
       'msg ' + kind + (isPlayer ? ' player' : '') + noAvatarCls + (whisper ? ' is-whisper' : '') + (isPeekFolded ? ' is-peek-folded' : '') + (opts.isPreview ? ' is-preview' : '') + (opts.isHistoricTurn ? ' is-historic' : '')
     );
     el.dataset.messageId = id;
-    el.dataset.renderKey = 'msg:' + id;
+    el.dataset.renderKey = isThought
+      ? ('msg:' + id + ':tm:' + (prefs.thoughtMode || 'soft') + (revealedThoughtIds.has(id) ? ':open' : ''))
+      : ('msg:' + id);
     el.dataset.msgTextSig = kind + '|' + (speaker || '') + '|' + String(text || '').slice(0, 120) + '|' + String(text || '').length;
     if (speaker) el.dataset.speaker = speaker;
     if (cStats && isLiveTurn) {
@@ -3676,6 +3680,8 @@
       peekBtn.onclick = e => {
         e.stopPropagation();
         haptic(6);
+        revealedThoughtIds.add(id);
+        el.dataset.renderKey = 'msg:' + id + ':tm:' + (prefs.thoughtMode || 'soft') + ':open';
         el.classList.remove('is-peek-folded');
         peekBtn.setAttribute('aria-expanded', 'true');
         peekBtn.remove();
@@ -4124,7 +4130,8 @@
       const list = [];
       if (im.synced_climax) {
         const p = node('span', 'reward-pill is-heart');
-        p.append(icon('sparkle'), node('span', '', '同频绝顶 · 魅力+1'));
+        const cGain = Number(im.charm_milestone_gain || 0);
+        p.append(icon('sparkle'), node('span', '', cGain > 0 ? '同频绝顶 · 魅力+1' : '同频绝顶'));
         list.push(p);
       }
       const ksAdded = Array.isArray(im.keepsakes_added) ? im.keepsakes_added : [];
@@ -4298,7 +4305,10 @@
     }
     const detailNotes = stateNotes.slice();
     if (!Array.isArray(s.state_notes)) {
-      if (im.synced_climax) detailNotes.push({ level: 'milestone', text: '达成同频绝顶（主角额外魅力 +1）' });
+      if (im.synced_climax) {
+        const cGain = Number(im.charm_milestone_gain || 0);
+        detailNotes.push({ level: 'milestone', text: cGain > 0 ? '达成同频绝顶（主角额外魅力 +1）' : '达成同频绝顶' });
+      }
       for (const m of (Array.isArray(im.dev_milestones) ? im.dev_milestones : [])) {
         if (m && m.heroine) detailNotes.push({ level: 'milestone', text: m.heroine + ' ' + (m.label || m.zone || '部位') + '开发突破 Lv.' + m.level });
       }
@@ -4675,7 +4685,7 @@
         title: '亲密耐力（精力）',
         subtitle: '深水纠缠中的持久续航与护航盾',
         effect: '决定亲密阶段的持久承压：耐力 ≥ 15 时可替当前体力托底（锁底 10 不断电）；魅力越高，每次释放消耗的耐力越少（<68 需 14，68–74 需 12，75 降为 11，85 降为 9，95 降为 8）。若耐力跌破 15，不仅失去锁底护航，且动作发沉令对方高潮推进倍率 -15%。',
-        gain: '安稳整夜入睡后满额回满 100；非亲密跨小时自然回补（+8/小时）；使用体力 / 精力补给道具可同步回补 +15～+25；强肾上腺素突破可提振 +25。',
+        gain: '安稳整夜入睡后满额回满 100；非亲密跨小时自然回补（+8/小时，解锁「精力吐纳」专长升至 +12/小时）；使用体力 / 精力补给道具可同步回补 +15～+25；强肾上腺素突破可提振 +25。',
         loss: '亲密持续推进与临界释放会持续消耗耐力；连续 3 轮以上卡「极限控场」每轮额外消耗 -2；彻底力竭会折损 1 点魅力。',
         live: ctx => {
           const cost = ctx.charm >= 95 ? 8 : ctx.charm >= 85 ? 9 : ctx.charm >= 75 ? 11 : ctx.charm >= 68 ? 12 : 14;
@@ -4723,7 +4733,7 @@
         title: '系统积分',
         subtitle: '深渊天平结算出的硬通货',
         effect: '用于在「系统商城」零体力兑换感官助兴器物、隐蔽布防装置、恢复补给及剧情定制稀缺品；魅力 ≥ 75 享 9 折，≥ 85 享 85 折。',
-        gain: '每段有效互动按「情欲侵蚀 / 日常守护 / 商业权力」三轨择优结算（商业嗅觉 ≥ 80 时三轨收益额外 +15%），完成委托任务亦可一键领赏 +15～+80。',
+        gain: '每段有效互动按「情欲侵蚀 / 日常守护 / 商业权力」三轨协同结算（主轨 100% + 次轨 50%；商业嗅觉 ≥ 80 时三轨收益额外 +15%），完成委托任务亦可领赏 +20～+80（解锁「洞察人心」专长再 +10%）。',
         loss: '在系统商城兑换道具时按折后标价扣除。',
         live: ctx => {
           const disc = ctx.charm >= 85 ? '当前享 85 折' : ctx.charm >= 75 ? '当前享 9 折' : '魅力达 75 起解锁商城折扣';
@@ -4735,12 +4745,12 @@
         title: '掌控经验值',
         subtitle: '沉淀于心智博弈中的支配阅历',
         effect: '用于在「人物名册」为每位女主零体力解锁定向被动（Lv.1 需 20、Lv.2 需 50、Lv.3 需 90、Lv.4 需 150），每次成功升阶还会永久提升主角 +1 魅力；亦可在主角档案解锁「宿主全局专长」（商业/隐秘/续航/读心，40–75 EXP）。',
-        gain: '与积分同源，随每轮互动三轨择优同步积累（商业嗅觉 ≥ 80 时额外 +15%），完成委托任务也可获赠 +8～+50。',
-        loss: '在人物名册解锁女主定向被动阶梯时按门槛消耗。',
+        gain: '与积分同源，随每轮互动三轨协同（主 100% + 次 50%，商业嗅觉 ≥ 80 时额外 +15%）同步积累，完成委托任务也可获赠 +12～+50（解锁「洞察人心」专长再 +10%）。',
+        loss: '在人物名册解锁女主定向被动阶梯，或在主角档案解锁「宿主全局专长」时按门槛消耗。',
         live: ctx => {
           const ready = ctx.readyPassives || [];
           if (ready.length) return '当前 ' + ctx.exp + ' · 可立即为 ' + ready.join('、') + ' 升阶被动';
-          return '当前 ' + ctx.exp + ' · 攒足门槛即可零体力解锁被动';
+          return '当前 ' + ctx.exp + ' · 攒足门槛即可零体力解锁被动或专长';
         },
         action: () => ({ label: '前往名册解锁被动 →', run: () => openHub('roster') })
       },
@@ -4762,13 +4772,14 @@
         title: '商业嗅觉',
         subtitle: '看穿资本暗流与筹码结构的敏锐眼光（上限 100）',
         effect: '五阶递进：10（解锁初阶情报与隐秘货架）；30（跻身牌桌，解锁眼线情报）；60（解锁「商业杠杆」，消耗 1 条情报展开 3 次越界护盾并压制非目击警惕 -10；解锁「筹码杠杆扩容」专长后门槛降至 45 且扩至 4 次 / 压制 -14）；80（深局棋手：三轨积分与经验收益 +15%，信息反制减缓非目击警惕 15%）；100（全盘继承者视野）。',
-        gain: '在涉及商业情报、资本布局、股权筹码与职场博弈的行动中按深度独立结算 +4 / +8 / +20（不再被更高积分的情感轨道吞没）。',
+        gain: '在涉及商业情报、资本布局、股权筹码与职场博弈的行动中按深度独立结算 +4 / +8 / +20（解锁「商业雷达」专长额外 +2，不再被更高积分的情感轨道吞没）。',
         loss: '一旦沉淀不会随时间自然衰减；武装「商业杠杆」仅消耗对应一次性情报，不扣嗅觉数值。',
         live: ctx => {
+          const levMin = ctx.hasLevPlus ? 45 : 60;
           const lv = ctx.biz >= 100 ? '全盘视野（+15%收益 · 反制警惕）'
             : ctx.biz >= 80 ? '深局棋手（三轨 +15% · 非目击警惕 -15%）'
-            : ctx.biz >= 60 ? '可武装商业杠杆（距 80 阶深局棋手还差 ' + (80 - ctx.biz) + '）'
-            : ctx.biz >= 30 ? '已跻身牌桌，距杠杆还差 ' + (60 - ctx.biz)
+            : ctx.biz >= levMin ? '可武装商业杠杆（距 80 阶深局棋手还差 ' + (80 - ctx.biz) + '）'
+            : ctx.biz >= 30 ? '已跻身牌桌，距杠杆（' + levMin + '）还差 ' + (levMin - ctx.biz)
             : ctx.biz >= 10 ? '初探暗流，距 30 阶还差 ' + (30 - ctx.biz)
             : '尚未入门（距 10 阶还差 ' + (10 - ctx.biz) + '）';
           return '当前 ' + ctx.biz + ' / 100 · ' + lv;
@@ -4779,15 +4790,15 @@
       '好感': {
         title: '好感度',
         subtitle: '信任、偏爱与越界试探时的心理缓冲垫',
-        effect: '决定她对你的亲近意愿与容错空间：好感 > 60 且羞耻已松动时，轻中度越界会转为自我合理化而不再掉分；但若高羞耻（≥85）且低堕落（<15）且被动不足 Lv.4，防线完好状态下亲情好感不会豁免越界惩罚。',
-        gain: '日常安抚（<50）、自然社交回馈（<60）、深度交心共振（全段 +1～+2）、危机并肩破局（+3）、贴心赠礼与深层心理掌控均可稳步提升。',
-        loss: '防线尚高时强行越界、遭抗拒硬闯或粗暴冒犯会明显掉分；高魅力、感官 Buff、被动 Lv.2、把柄与商业杠杆均可减伤，但多重叠加总减免封顶 75% 且未达合理化闭环时保底至少 -1。',
+        effect: '决定她对你的亲近意愿与容错空间：好感 > 60 且羞耻已松动时，轻中度越界会转为自我合理化而不再掉分；但若高羞耻（≥90）且低堕落（<10）且被动不足 Lv.4，防线完好状态下亲情好感不会触发零掉分闭环。',
+        gain: '日常安抚（<60 +2 / ≥60 +1）、自然社交回馈（<80 +1）、深度交心共振（<85 +3 / ≥85 +2）、危机并肩破局（+4）、贴心赠礼与深层心理掌控均可稳步提升。',
+        loss: '防线尚高时强行越界、遭抗拒硬闯或粗暴冒犯会明显掉分；高魅力、感官 Buff、被动 Lv.2、把柄与商业杠杆均可减伤，轻度越界充分铺垫可免罚归 0，中/深/重度总减免封顶 75% 且保底至少 -1。',
         live: ctx => {
           const notes = ['当前 ' + ctx.aff + ' / 100'];
           if (ctx.name === '苏婉青') {
             notes.push(ctx.aff >= 85 ? '已触及或突破 85 门槛（需真相揭露 / 温柔侵蚀放宽至 95）' : '默认封顶 85（可通过真相揭露或温柔侵蚀破限至 95）');
-          } else if (ctx.shame >= 85 && ctx.dep < 15 && ctx.passiveLv < 4) {
-            notes.push('当前防线完好：高好感暂不豁免越界掉分，宜先破冰降羞（<85）或升至被动 Lv.4');
+          } else if (ctx.shame >= 90 && ctx.dep < 10 && ctx.passiveLv < 4) {
+            notes.push('当前防线完好：高好感暂不豁免越界掉分，宜先破冰降羞（<90）或升至被动 Lv.4');
           } else if (ctx.aff > 60) {
             notes.push('已入高好感缓冲段，配合降羞可大幅压低越界摩擦');
           }
@@ -4797,9 +4808,9 @@
       '羞耻': {
         title: '羞耻防线',
         subtitle: '矜持、伦理束缚与心理底线（越低越失守）',
-        effect: '羞耻越高，对亲密越界的抵触越重；走低后逐步松开距离与言辞底线，且低于 40（配合好感 >75）会持续自然渗漏欲望。上限受当前堕落即时动态压制（100 − 堕落×0.6，Lv.4 为 ×0.7），确诊怀孕后永久锁顶 ≤ 35。',
+        effect: '羞耻越高，对亲密越界的抵触越重；走低后逐步松开距离与言辞底线，且低于 55（好感 >70）开始微渗欲望、低于 40（好感 >75）明显自动渗漏欲望。上限受当前堕落即时动态压制（100 − 堕落×0.6，Lv.4 为 ×0.7），确诊怀孕后永久锁顶 ≤ 35。',
         gain: '骤然清醒回神时的耻感反弹（+15），以及早中期低堕落（<30）安稳跨夜的小幅回稳（+1），均不会突破当前羞耻上限。',
-        loss: '暧昧破冰（羞耻 >75 时 -3）、近身越界与亲密加深（-2～-6，偷情遮蔽态、堕落 >60、被动 Lv.3 疲倦破防或 Lv.4 均会放大）、撞破私密自渎（-6）、命中招牌部位及临界释放都会持续削弱；连续机械重复同烈度会触发同质化免疫。',
+        loss: '暧昧破冰（羞耻 >70 时 -3）、近身越界与亲密加深（-2～-6，偷情遮蔽态、堕落 >60、同场撞破暗流、被动 Lv.3 疲倦破防或 Lv.4 均会放大）、撞破私密自渎（-6）、命中招牌部位及临界释放都会持续削弱；连续机械重复同烈度会触发同质化免疫。',
         live: ctx => {
           const cap = ctx.shameCap;
           return '当前 ' + ctx.shame + ' · 当前天花板 ' + cap + (ctx.isPreg ? '（孕期永久锁顶 ≤35）' : ('（受堕落 ' + ctx.dep + ' 压制）'));
@@ -4809,13 +4820,14 @@
         title: '情欲燥热',
         subtitle: '感官沉溺与理智融化的即时火候',
         effect: '直接放大高潮累积倍率并动摇羞耻防线；常规刺激最多推至 80，须凭主角魅力压迫（魅力 ≥ 75 门限 60、常规 70、<68 升至 75）或心理羞辱冲破 100 临界。',
-        gain: '视 / 嗅 / 听多通道感官撩拨（单轮协同至多 +5）、直接肢体刺激（+10）、隔墙遮蔽偷情紧张感（+2）、感官类 Buff 协同、命中招牌部位（+3），以及低羞耻（<40）+ 高好感（>75）自动渗漏（+3）。',
+        gain: '视 / 嗅 / 听多通道感官撩拨（单轮协同至多 +5）、直接肢体刺激（+10）、隔墙遮蔽偷情紧张感（+2）、感官类 Buff 协同、命中招牌部位（+3），以及中段渗漏（羞耻 <55 + 好感 >70，+1）与低羞高好感自动渗漏（羞耻 <40 + 好感 >75，+3）。',
         loss: '切换场景自然回落（-15）、绝顶清算回落至 35、暗中自渎回落至 40；若挂有「持续_体液锁定」则按浓烈 / 温热 / 余温三阶强制保底（85 / 72 / 58，累计内射 ≥3 次末段升至 62）。',
         live: ctx => {
           const tags = ['当前 ' + ctx.des + ' / 100'];
           if (ctx.hasFluidLock) tags.push('体液锁定保底生效中');
           else if (ctx.des >= 80) tags.push('已抵 80 临界，需魅力压迫或心理羞辱破百');
           if (ctx.shame < 40 && ctx.aff > 75) tags.push('已触发低羞高好感自动渗漏（+3/段）');
+          else if (ctx.shame < 55 && ctx.aff > 70) tags.push('已触发暗流微渗（+1/段）');
           return tags.join(' · ');
         }
       },
@@ -4835,20 +4847,20 @@
         title: '对方体力',
         subtitle: '精力余量与生理断电红线',
         effect: '衡量对方当前的承压与抗拒气力；跌至 ≤ 15 时会触发「生理断电」软倒余韵，无力再维持强硬防备（被动达 Lv.3 且体力 <60 时羞耻防线亦会额外动摇 -1）。',
-        gain: '白日小憩恢复 +15（每人每日限 1 次）；虚脱期（体力 ≤25）选择温和日常照料可缓气回补 +5（至 30）；安稳整夜入睡恢复 +40（夜间自渎为 +32；确诊怀孕后整夜体力上限为 88）。',
-        loss: '焦虑紧绷（-2）、日常劳作（-5）、剧烈抗拒（-15）、在场高欲空耗（-5）、暗中自渎（-8）与绝顶痉挛（-15）均会消耗；被动达 Lv.3 后焦虑 / 劳作 / 抗拒消耗翻倍。',
+        gain: '白日小憩恢复 +15（每人每日限 1 次，解锁「精力吐纳」专长升至 +25）；虚脱期（体力 ≤25）选择温和日常照料可缓气回补 +5（至 30）；安稳整夜入睡恢复 +40（夜间自渎为 +32；确诊怀孕后整夜体力上限为 88）。',
+        loss: '焦虑紧绷（-2）、日常劳作（-5）、剧烈抗拒（-15，被动达 Lv.3 时放大至 ×1.5）、在场高欲空耗（-5）、暗中自渎（-8）与绝顶痉挛（-15）均会消耗。',
         live: ctx => {
           const tags = ['当前 ' + ctx.stamina + ' / 100'];
           if (ctx.stamina <= 15) tags.push('已触发低体力软倒红线（≤15），温和日常照料可缓气回体');
           else if (ctx.stamina < 60 && ctx.passiveLv >= 3) tags.push('体倦动摇（<60）：活跃 C 羞耻额外 -1');
-          if (ctx.passiveLv >= 3) tags.push('被动 Lv.3 生效：劳作与抗拒消耗翻倍');
+          if (ctx.passiveLv >= 3) tags.push('被动 Lv.3 生效：剧烈抗拒耗体 ×1.5');
           return tags.join(' · ');
         }
       },
       '高潮': {
         title: '高潮累积',
         subtitle: '濒临失控的感官峰谷进度',
-        effect: '蓄满 100 即触发绝顶清算：瞬间清空高潮、扣除对方 15 点体力、欲望回落至 35（受锁底保护），大幅击穿羞耻防线；若与主角同拍释放则达成同频绝顶，奖主角 +1 魅力。',
+        effect: '蓄满 100 即触发绝顶清算：瞬间清空高潮、扣除对方 15 点体力、欲望回落至 35（受锁底保护），大幅击穿羞耻防线；若与主角同拍释放则达成同频绝顶（每场首次奖主角 +1 魅力）。',
         gain: '亲密刺激按轻 / 中 / 重度基础推进 +15 / +30 / +50，并受欲望、堕落、身体部位开发阶梯、主角控欲边缘（+10%/+15%）、高阶魅力与累计内射惯性（≥3 次 +5%）多重调制（总倍率区间 0.45×～1.50×；主角耐力 <15 时 -15%）。',
         loss: '停止推进并切换场景时回落 -30；安稳睡眠或跨夜后残余高潮归零。'
       },
@@ -4870,8 +4882,8 @@
         title: '生理湿润度',
         subtitle: '身体随情动与刺激自然流露的真实反应',
         effect: '分四阶演进：0–19 干爽平静、20–49 微微濡湿、50–79 明显泛水、80–100 泛滥湿透。达 ≥70 自动浸湿贴身衣物（attire=wet），达 ≥75 留存短效湿润水痕；高羞耻却已泛水时触发强生理反差，并为主角临界额外提供 +3 / +6 顺滑加速。',
-        gain: '在场情欲升温（欲望≥25）、肢体/深处刺激、官能 Buff 与高潮均会推进，危险期/排卵期与 Lv.3 心防瓦解额外加速。',
-        loss: '脱离亲密且欲望回落后自然消退（体液锁定期保留底线 20），整夜安睡归零。'
+        gain: '亲密在场、肢体/深处刺激、高阶官能 Buff 与高潮均会推进，危险期/排卵期（×1.25）与 Lv.3 心防瓦解（×1.25）额外加速。',
+        loss: '脱离亲密且无持续刺激后自然消退（体液锁定期保留底线 20），整夜安睡归零。'
       },
       '孕育状态': {
         title: '早孕潜伏期',
@@ -4883,14 +4895,14 @@
       '被动': {
         title: '定向支配被动',
         subtitle: '以主角经验值刻下的专属心理支配阶梯',
-        effect: 'Lv.1 洞察之瞳（捕捉生理伪装与破绽）；Lv.2 认知欺诈滤镜（越界掉好感减半，叠加封顶 75% 且保底 -1）；Lv.3 心防瓦解（耗体加速、暗箱裂痕治愈 +50%、湿润 +25%、开发 +20%、欲拒还迎底线 -5）；Lv.4 深渊支配（侵蚀 ×0.7、私密礼赠免强拒、同频绝顶门槛放宽至临界 65 且释放耐力 -2、非目击警惕增幅 -25%）。',
+        effect: 'Lv.1 洞察之瞳（捕捉生理伪装与破绽）；Lv.2 认知欺诈滤镜（越界掉好感减半，中深重叠加封顶 75% 且保底 -1）；Lv.3 心防瓦解（剧烈抗拒耗体 ×1.5、体倦 <60 活跃 C 降羞 -1、裂痕治愈 +50%、湿润 +25%、开发 +20%、欲拒还迎底线 -5）；Lv.4 深渊支配（侵蚀系数 ×0.7 升级即时压实、活跃 C 降羞 -2、同质化回合2保留 75%、豁免完好防线拦截、私密礼赠免强拒、同频临界降至 65 且释放耐力 -2、非目击警惕 -25%）。',
         gain: '消耗主角「经验值」在下方被动卡片零体力逐阶解锁（20 / 50 / 90 / 150），每次升阶同时永久奖主角 +1 魅力。',
         loss: '永久生效，不会降级。'
       },
       '生理周期': {
         title: '生理周期',
         subtitle: '十日一轮的自然节律相位',
-        effect: '直接修正深层内释时的受孕检定倍率：安全期降为 0.25×（保底 2%），常规期为 1×，危险期翻倍至 2×（配合高堕落或绝顶极易受孕）。',
+        effect: '直接修正深层内释时的受孕检定倍率：安全期降为 0.25×（保底 2%），常规期为 1×，危险期翻倍至 2×（且危险期亲密湿润增速 ×1.25，配合高堕落或绝顶极易受孕）。',
         gain: '随游戏日历按每位女主各自固定相位自然推进（每 10 天一轮）。',
         loss: '自然周期循环，不受单次互动直接改写。'
       },
@@ -4905,8 +4917,8 @@
         title: '徐承邺监视态势',
         subtitle: '分渠道感知 · 分人物敏感度 · 五阶递进压迫',
         effect: '五阶推进：0–19 无察；20–39 起疑（远程消息/电话试探）；40–64 查岗（妻子苏婉青 40 起就有 15% 概率折返公寓，母妹 50 起 10% 回主宅）；65–84 紧盯（高频返城 30%–40%）；85+ 摊牌搜证（65% 在场）。母亲沈知韫在警惕 <45 时存在伦理盲区，徐承邺只会疑心争家业而不疑母子私情；发现 ≥3 目击锁定后警戒底线锁死 ≥50。',
-        gain: '遵循「无现实渠道不涨警惕」铁律：徐承邺在外地且密室独处无来电/旁人时绝不凭空涨警惕；仅在当场察觉、来电/消息露馅或第三方外传时触发。按关系加权：妻子苏婉青 ×1.4（极敏，揭穿眼线且高好感低羞耻反水后降为 ×1.0）、母亲沈知韫 ×1.0、妹妹徐念薇 ×0.65（易掩护，但目击按满额）；身上留有未清理痕迹额外 +3，同场女主涨警惕时徐志北连带分担 30%。',
-        loss: '未目击锁定前每完整游戏小时自然回落：苏婉青 -1.5/h（最慢）、沈知韫/徐志北 -2/h、徐念薇 -3/h（最快）；合理解释、转移注意、查岗化解（-5～-15）可主动压低，归零后清除疑点记录。一旦目击锁定，一切衰减与解释均失效。'
+        gain: '遵循「无现实渠道不涨警惕」铁律：徐承邺在外地且密室独处无来电/旁人时绝不凭空涨警惕；仅在当场察觉、来电/消息露馅或第三方外传时触发。按关系加权：妻子苏婉青 ×1.4（极敏，揭穿眼线且高好感低羞耻反水后降为 ×1.0）、母亲沈知韫 ×1.0、妹妹徐念薇 ×0.65（易掩护，但目击按满额）；身上留有可见痕迹额外 +3，同场女主涨警惕时徐志北连带分担 30%。',
+        loss: '未目击锁定前每完整游戏小时自然回落：苏婉青 -1.5/h（最慢）、沈知韫/徐志北 -2/h、徐念薇 -3/h（最快；解锁「隐匿掩护」专长额外 -1/h）；合理解释、转移注意、查岗化解（-5～-15）可主动压低，归零后清除疑点记录。一旦目击锁定，一切衰减与解释均失效。'
       }
     }
   };
@@ -5032,6 +5044,7 @@
         if (nextT && expVal >= nextT.cost) readyPassives.push(hName);
       }
     }
+    const hasLevPlusHost = Array.isArray(w.host_skills) && w.host_skills.some(s => s.id === 'biz_leverage_plus' && s.unlocked);
     const hostGuideCtx = {
       stamina: staminaVal,
       vigor: vigorVal,
@@ -5046,7 +5059,8 @@
       exp: expVal,
       sg,
       cTier: w.host_charm_tier,
-      readyPassives
+      readyPassives,
+      hasLevPlus: hasLevPlusHost
     };
     const toggleHostInspect = key => {
       haptic(8);
@@ -5265,13 +5279,14 @@
       iSec.append(iHead);
 
       const iBody = node('div', 'hub-fold-body');
+      const hasLevPlusBanner = Array.isArray(w.host_skills) && w.host_skills.some(s => s.id === 'biz_leverage_plus' && s.unlocked);
+      const levBarTh = hasLevPlusBanner ? 45 : 60;
       const tierStrip = node('div', 'intel-tier-strip is-five');
-      for (const [th, lbl] of [[10, '10 入门'], [30, '30 被看见'], [60, '60 杠杆'], [80, '80 深局'], [100, '100 视野']]) {
+      for (const [th, lbl] of [[10, '10 入门'], [30, '30 被看见'], [levBarTh, levBarTh + ' 杠杆'], [80, '80 深局'], [100, '100 视野']]) {
         tierStrip.append(node('span', 'intel-tier-pill' + (bizVal >= th ? ' is-reached' : ''), lbl));
       }
       iBody.append(tierStrip);
 
-      const hasLevPlusBanner = Array.isArray(w.host_skills) && w.host_skills.some(s => s.id === 'biz_leverage_plus' && s.unlocked);
       const levCapTxt = hasLevPlusBanner ? '14' : '10';
       const levCountTxt = hasLevPlusBanner ? '4' : '3';
       if (levCharges > 0) {
@@ -5648,10 +5663,18 @@
         .map(k => secretOwnerMap[k])
         .filter(x => x && x.owner === name);
       const ihMap = w?.intimate?.inter_heroine || {};
-      const ihLabels = { 1: '暗生疑心', 2: '已察端倪', 3: '默契共谋' };
+      const ihLabels = { 1: '暗生疑心', 2: '撞破掌握', 3: '默契共谋' };
       const ihItems = Object.entries(ihMap)
         .filter(([pair, lv]) => Number(lv) >= 1 && pair.split('->')[0] === name)
         .map(([pair, lv]) => ({ other: pair.split('->')[1], label: ihLabels[Number(lv)] || ('阶 ' + lv) }));
+
+      const insightHint = w?.social_insight_hints?.[name];
+      if (insightHint && insightHint.label) {
+        const toneCls = ['coy', 'caution', 'warn', 'warm', 'open'].includes(insightHint.tone) ? (' is-' + insightHint.tone) : '';
+        const iBadge = node('div', 'social-insight-badge' + toneCls);
+        iBadge.append(node('span', '', '洞察直觉 · ' + insightHint.label));
+        body.append(iBadge);
+      }
 
       if (charSecrets.length || ihItems.length) {
         const metaRow = node('div', 'buff-row');
@@ -6196,6 +6219,19 @@
           chips.append(b);
         }
         box.append(chips);
+        const giftTarget = bagPickerState.recipient || castHere[0];
+        const giftInsight = w?.social_insight_hints?.[giftTarget];
+        if (giftInsight && giftInsight.label) {
+          const toneCls = ['coy', 'caution', 'warn', 'warm', 'open'].includes(giftInsight.tone) ? (' is-' + giftInsight.tone) : '';
+          const gBadge = node('div', 'social-insight-badge' + toneCls);
+          gBadge.append(node('span', '', giftTarget + ' · 洞察直觉：' + giftInsight.label));
+          box.append(gBadge);
+        }
+        if (Array.isArray(item.preferred_by) && item.preferred_by.includes(giftTarget)) {
+          const prefBadge = node('div', 'social-insight-badge is-warm');
+          prefBadge.append(node('span', '', '✦ 投其所好 · ' + giftTarget + '偏好此礼'));
+          box.append(prefBadge);
+        }
         if (maxQty > 1) {
           const qtyRow = node('div', 'bag-picker-qty');
           qtyRow.append(node('span', '', '赠予数量：'));
@@ -7813,7 +7849,7 @@
       }
     }
     if (heroCast.length >= 2 && im.inter_heroine) {
-      const stages = { 1: '暗生疑心', 2: '已察端倪', 3: '默契共谋' };
+      const stages = { 1: '暗生疑心', 2: '撞破掌握', 3: '默契共谋' };
       let maxStage = 0;
       for (const [pair, lv] of Object.entries(im.inter_heroine)) {
         const [a, b] = pair.split('->');
@@ -8068,7 +8104,7 @@
       if (intimateOn) return { text: '亲密加深 · 轻中度放行', tone: 'rose' };
       if (present.some(s => s.phys?.masturbation_trace > 0)) return { text: '自渎心虚 · 羞耻易溃', tone: 'rose' };
       if (present.some(s => s.phys?.pregnancy_stage === 'latent')) return { text: '早孕慵懒 · 防备松弛', tone: 'rose' };
-      if (present.some(s => s.shame > 75)) return { text: '暧昧破冰 · 羞耻松动', tone: 'rose' };
+      if (present.some(s => s.shame > 70)) return { text: '暧昧破冰 · 羞耻松动', tone: 'rose' };
       if (present.some(s => s.micro.confusion_debt)) return { text: '心绪未平 · 易触动摇', tone: 'rose' };
       if (primary.affection >= 60) return { text: '亲近默契 · 自然贴近', tone: 'gold' };
       return null;
@@ -8085,9 +8121,9 @@
         return (order[b.level] || 0) - (order[a.level] || 0);
       })[0];
       if (bestRat) return { text: bestRat.text, tone: bestRat.tone };
-      if (present.some(s => s.passiveLv >= 4)) return { text: '防线支配 Lv.4 · 豁免完好截断', tone: 'gold' };
+      if (present.some(s => s.passiveLv >= 4)) return { text: '深渊支配 Lv.4 · 豁免完好截断', tone: 'gold' };
       if (present.some(s => s.passiveLv >= 2)) return { text: '认知滤镜 · 惩罚减半', tone: 'gold' };
-      if (present.some(s => s.shame >= 85 && s.depravity < 15 && s.passiveLv < 4)) return { text: '防线完好 · 强推易掉好感', tone: 'alert' };
+      if (present.some(s => s.shame >= 90 && s.depravity < 10 && s.passiveLv < 4)) return { text: '防线完好 · 强推易掉好感', tone: 'alert' };
       return null;
     }
     return null;
@@ -8267,6 +8303,7 @@
       lastEffectSegmentId = '';
       shopCatalog = null;
       shopError = '';
+      revealedThoughtIds.clear();
       stopVoice();
       clearAudioCache();
       audioMessage = null;
@@ -8429,6 +8466,9 @@
   }
 
   async function advance(tapCoords = null) {
+    const isHiddenNpcThought = m => Boolean(
+      prefs.thoughtMode === 'host_only' && m && m.kind === 'thought' && m.speaker !== '徐志北'
+    );
     if (hasPreviewNodes()) {
       if (Date.now() - lastTap < 250) return;
       if (streamPreview.revealed < streamPreview.messages.length) {
@@ -8438,11 +8478,19 @@
         unlock();
         stopVoice();
         streamPreview.revealed += 1;
+        while (
+          streamPreview.revealed < streamPreview.messages.length
+          && isHiddenNpcThought(streamPreview.messages[streamPreview.revealed - 1])
+        ) {
+          streamPreview.revealed += 1;
+        }
         render();
         latest();
         const idx = streamPreview.revealed - 1;
         const m = streamPreview.messages[idx];
-        if (m) void speak(withContextHint(m, streamPreview.messages, idx), 'preview:' + streamPreview.request_id + ':' + idx);
+        if (m && !isHiddenNpcThought(m)) {
+          void speak(withContextHint(m, streamPreview.messages, idx), 'preview:' + streamPreview.request_id + ':' + idx);
+        }
         schedulePrefetchWindow(streamPreview.messages, 'preview:' + streamPreview.request_id, idx + 1);
       }
       return;
@@ -8457,15 +8505,32 @@
     error = '';
     controls();
     const p = snapshot.playback;
-    const revealed = Math.min(p.total, p.revealed + 1);
-    const completed = p.revealed === p.total;
+    let revealed = Math.min(p.total, p.revealed + 1);
+    let completed = p.revealed === p.total;
     try {
-      const fresh = await api('live/progress', { save_epoch: cache.epoch, segment_id: p.segment_id, revealed, completed, compact: true });
+      let fresh = await api('live/progress', { save_epoch: cache.epoch, segment_id: p.segment_id, revealed, completed, compact: true });
+      let stepGuard = 0;
+      while (!completed && prefs.thoughtMode === 'host_only' && stepGuard < 12) {
+        stepGuard += 1;
+        const seg = (fresh?.history || []).find(t => t.id === p.segment_id) || fresh?.history?.[0];
+        const newlyRevealed = seg?.messages?.[revealed - 1];
+        if (!isHiddenNpcThought(newlyRevealed)) break;
+        if (revealed < p.total) {
+          revealed += 1;
+          fresh = await api('live/progress', { save_epoch: cache.epoch, segment_id: p.segment_id, revealed, completed: false, compact: true });
+        } else {
+          completed = true;
+          fresh = await api('live/progress', { save_epoch: cache.epoch, segment_id: p.segment_id, revealed: p.total, completed: true, compact: true });
+          break;
+        }
+      }
       absorb(fresh);
       latest();
       if (!completed) {
         const turn = current(), m = turn?.messages[revealed - 1];
-        if (m) void speak(withContextHint(m, turn.messages, revealed - 1), turn.id + ':' + (revealed - 1));
+        if (m && !isHiddenNpcThought(m)) {
+          void speak(withContextHint(m, turn.messages, revealed - 1), turn.id + ':' + (revealed - 1));
+        }
         if (turn?.messages) schedulePrefetchWindow(turn.messages, turn.id, revealed);
       }
     } catch (e) {

@@ -626,6 +626,11 @@ def view(store, files=None):
                       'giftable': bool(giftable),
                       'usage_mode': usage_mode,
                       'category': rec.get('category', ''),
+                      'grade': str(rec.get('grade') or fields.get('品级', '') or '').strip(),
+                      'preferred_by': list(rec.get('preferred_by') or [
+                          x.strip() for x in re.split(r'[、,，/\s]+', str(fields.get('偏好对象') or ''))
+                          if x.strip() in save_store.HEROINES
+                      ]),
                       'fields': fields})
     deployed_items = [
         {
@@ -723,6 +728,44 @@ def view(store, files=None):
         glist = list(((intl_snap.get('attire') or {}).get(hname) or {}).get('gifted_items') or [])
         if glist:
             delivered_intimate_gifts[hname] = glist
+    social_insight_hints = {}
+    if 'social_insight' in set(mech.get('host_skills') or []):
+        priv_v = str((intl_snap or {}).get('privacy') or 'open_public')
+        has_aroma_v = bool(location) and any(
+            isinstance(d, dict)
+            and d.get('location') == location
+            and str(d.get('system_effect') or '').strip() == 'deploy_device:aroma'
+            for d in ((bundle_state.get('items') or {}).get('deployed') or ())
+        )
+        for hn in save_store.HEROINES:
+            hp_v = (bundle_state.get('panels') or {}).get(hn) or {}
+            mind_v = (bundle_state.get('npc_mind') or {}).get(hn) or {}
+            res_v = max(0, int(mind_v.get('resentment', 0) or 0))
+            in_loc_v = ((presence.get(hn) or {}).get('location') == location)
+            has_sens_v = engine._sensual_buff_level(parsed_buffs.get(hn) or [], aroma_active=(in_loc_v and has_aroma_v)) >= 1
+            tp_v = engine.compute_tension_profile(
+                hn,
+                cur_aff=hp_v.get('好感', 50),
+                cur_shame=hp_v.get('羞耻', 100),
+                cur_des=hp_v.get('欲望', 0),
+                cur_dep=hp_v.get('堕落', 0),
+                cur_passive=hp_v.get('被动', 0),
+                privacy=priv_v,
+                has_buff=has_sens_v,
+                resentment=res_v,
+            )
+            q_v = tp_v.get('quadrant', 'neutral')
+            pas_v = int((re.search(r'(\d+)', str(hp_v.get('被动', '0'))) or [0, 0])[1])
+            if res_v >= 30:
+                social_insight_hints[hn] = {'tone': 'warn', 'label': '情绪芥蒂明显 · 宜先安抚，慎送私密礼'}
+            elif res_v >= 15:
+                social_insight_hints[hn] = {'tone': 'caution', 'label': '心存微芥 · 宜温言递梯，暂避越界试探'}
+            elif q_v == 'true_reject' and pas_v < 4:
+                social_insight_hints[hn] = {'tone': 'caution', 'label': '防线严密 · 私密贴身礼易遭当场退回'}
+            elif q_v == 'coy_tension':
+                social_insight_hints[hn] = {'tone': 'open', 'label': '嘴硬心软 · 独处适度试探易半推半就'}
+            elif q_v == 'yielding' or pas_v >= 4:
+                social_insight_hints[hn] = {'tone': 'open', 'label': '心防松动 · 礼赠与亲密推进接受度高'}
     return {'progression': progression, 'weekday': weekday, 'location': location, 'cast': cast,
             'presence': presence, 'panels': panels, 'items': items,
             'deployed_items': deployed_items,
@@ -749,6 +792,7 @@ def view(store, files=None):
             'vigilance': parse_public_vigilance(memory, save_state=bundle_state),
             'passive_tiers': [dict(x) for x in sp.passive_levels(store.root)],
             'host_skills': sp.host_skills_view(bundle_state),
+            'social_insight_hints': social_insight_hints,
             'secrets_unlocked': list(mech.get('secrets_unlocked', [])),
             'intel': {
                 **intel_state,
@@ -1518,6 +1562,14 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
             hp = (bundle_state.get('panels') or {}).get(recipient) or {}
             mind = (bundle_state.get('npc_mind') or {}).get(recipient) or {}
             buffs_map = (bundle_state.get('buffs') or {}).get(recipient) or []
+            p_loc_op = str((((bundle_state.get('presence') or {}).get('徐志北') or {}).get('location')) or '')
+            has_aroma_op = bool(p_loc_op) and any(
+                isinstance(d, dict)
+                and d.get('location') == p_loc_op
+                and str(d.get('system_effect') or '').strip() == 'deploy_device:aroma'
+                for d in ((bundle_state.get('items') or {}).get('deployed') or ())
+            )
+            has_sens_op = ic_mod._sensual_buff_level(buffs_map, aroma_active=has_aroma_op) >= 1
             tp = ic_mod.compute_tension_profile(
                 recipient,
                 cur_aff=hp.get('好感', 50),
@@ -1526,7 +1578,7 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
                 cur_dep=hp.get('堕落', 0),
                 cur_passive=hp.get('被动', 0),
                 privacy=privacy,
-                has_buff=bool(buffs_map),
+                has_buff=has_sens_op,
                 resentment=mind.get('resentment', 0),
             )
             tension_quadrant = tp.get('quadrant', 'neutral')
@@ -1697,20 +1749,26 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
             unseen_here = [a for a in history_audience if a not in last_kb]
             if shared_here and unseen_here:
                 tail_bits = []
-                for m in (last_turn.get('messages') or [])[-2:]:
-                    if isinstance(m, dict) and m.get('text'):
-                        t_clean = re.sub(r'\s+', ' ', str(m['text'])).strip()[:90]
-                        if m.get('kind') == 'dialogue' and m.get('speaker'):
-                            tail_bits.append(f"{m['speaker']}：「{t_clean}」")
-                        elif m.get('kind') == 'action' and m.get('speaker'):
-                            tail_bits.append(f"{m['speaker']}：{t_clean}")
-                        else:
-                            tail_bits.append(t_clean)
+                visible_last = [
+                    m for m in (last_turn.get('messages') or [])
+                    if isinstance(m, dict) and m.get('kind') != 'thought' and m.get('text')
+                ]
+                for m in visible_last[-2:]:
+                    raw_t = sc.strip_dialogue_subtext(str(m['text']))
+                    t_clean = re.sub(r'\s+', ' ', raw_t).strip()[:90]
+                    if not t_clean:
+                        continue
+                    if m.get('kind') == 'dialogue' and m.get('speaker'):
+                        tail_bits.append(f"{m['speaker']}：「{t_clean}」")
+                    elif m.get('kind') == 'action' and m.get('speaker'):
+                        tail_bits.append(f"{m['speaker']}：{t_clean}")
+                    else:
+                        tail_bits.append(t_clean)
                 if tail_bits:
                     recent_room_continuity = {
                         'only_known_by': ['徐志北', *shared_here],
                         'unseen_by': unseen_here,
-                        'tail': ' | '.join(tail_bits)[:220],
+                        'tail': tail_bits,
                         'rule': f"上一幕紧接此前发生于同地，仅 {'、'.join(shared_here)} 与徐志北亲历；{'、'.join(unseen_here)} 刚入场毫不知情，严禁当众说破或让其凭空知晓。",
                     }
     included = {meta[0] for meta, _ in recent if meta[0] is not None}

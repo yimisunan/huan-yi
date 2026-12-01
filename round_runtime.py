@@ -593,7 +593,7 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
         'intimate_active', 'privacy', 'sub_location', 'present_actors',
         'attire_updates', 'trace_adds', 'inter_heroine_deltas',
         'body_acts', 'host_release', 'keepsake_adds', 'keepsake_updates',
-        'shop_adds', 'unlock_secrets',
+        'shop_adds', 'unlock_secrets', 'gift_rejected',
     }
     _keys(raw, allowed_keys, 'scene_state')
     out = {}
@@ -605,6 +605,10 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
         if type(raw['host_release']) is not bool:
             raise RoundError('scene_state.host_release须为布尔值')
         out['host_release'] = raw['host_release']
+    if 'gift_rejected' in raw and raw['gift_rejected'] not in (None, ''):
+        if type(raw['gift_rejected']) is not bool:
+            raise RoundError('scene_state.gift_rejected须为布尔值')
+        out['gift_rejected'] = raw['gift_rejected']
     if 'privacy' in raw and raw['privacy'] not in (None, ''):
         priv = str(raw['privacy']).strip()
         if priv not in save_store.PRIVACY_LEVELS:
@@ -761,6 +765,10 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
                 entry['unlock_req'] = item['unlock_req']
             if isinstance(item.get('giftable'), bool):
                 entry['giftable'] = item['giftable']
+            if isinstance(item.get('preferred_by'), list):
+                pby = list(dict.fromkeys(str(x).strip() for x in item['preferred_by'] if isinstance(x, str) and str(x).strip() in save_store.HEROINES))
+                if pby:
+                    entry['preferred_by'] = pby
             clean_sa.append(entry)
         if clean_sa:
             out['shop_adds'] = clean_sa

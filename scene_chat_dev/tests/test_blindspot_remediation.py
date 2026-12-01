@@ -384,6 +384,67 @@ class BlindspotRemediationTests(unittest.TestCase):
         self.assertIn('逼近断崖', brief)
         self.assertIn('2日观察期', brief)
 
+    def test_r3_xu_chengye_list_vigilance_and_hidden_trace_filter(self):
+        import injection_core as ic
+
+        # 1. Stage 1 brief & Stage 2 vig_brief_s2 handle list-format vigilance.targets (real ir.view() shape)
+        st_vig = _make_state(
+            cast=['徐承邺', '苏婉青'],
+            vigilance={
+                'position': '市中心顶层公寓',
+                'targets': [
+                    {'name': '苏婉青', 'vigilance': 72, 'discovery': 1, 'stage_label': '紧盯', 'reason': '手机记录异常'},
+                ],
+            },
+        )
+        brief = sc.compile_state_qualitative_brief(st_vig, '')
+        self.assertIn('审视紧绷', brief)
+        self.assertIn('手机记录异常', brief)
+
+        spec = sc.build_settlement_spec(
+            ROOT, st_vig, {}, '和徐承邺打招呼', None, None, None,
+            {'kind': 'action', 'cost': 5}, {'memory_round': 1, 'last_closed': 0, 'phase': 'ready'},
+            '', {'kind': 'action', 'conditions_required': True, 'intimate_mode': False, 'category_policy': {'mode': 'custom'}},
+            {}, {'requested': None},
+        )
+        hot_list = (spec['user_context'].get('vigilance_brief') or {}).get('hot') or []
+        self.assertTrue(any('苏婉青:72' in str(x) for x in hot_list), f'Expected 苏婉青:72 in {hot_list}')
+
+        # 2. Hidden traces (visible=False) must NOT add VIGILANCE_TRACE_BONUS (+3); visible=True trace DOES
+        import pathlib
+        import re
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            st_v = ss.default_state()
+            st_v['vigilance']['位置'] = '徐家主宅'
+            st_v['vigilance']['目标']['沈知韫']['警惕'] = 10
+            ss.save_bundle(td_p, st_v, ss.default_memory_store())
+            mem_p = td_p / '存档' / '全局记忆库.txt'
+            base_mem = mem_p.read_text(encoding='utf-8')
+            res_hidden = ic.process_vigilance_system(
+                {'沈知韫': ['异常行迹']},
+                {},
+                str(mem_p),
+                roll_home=False,
+                active_cast=['沈知韫', '徐承邺'],
+                traces={'沈知韫': [{'kind': '指印', 'desc': '裙底内侧隐痕', 'turns': 3, 'visible': False}]},
+                scene_privacy='open_public',
+            )
+            mem_p.write_text(base_mem, encoding='utf-8')
+            res_visible = ic.process_vigilance_system(
+                {'沈知韫': ['异常行迹']},
+                {},
+                str(mem_p),
+                roll_home=False,
+                active_cast=['沈知韫', '徐承邺'],
+                traces={'沈知韫': [{'kind': '吻痕', 'desc': '锁骨外露红痕', 'turns': 3, 'visible': True}]},
+                scene_privacy='open_public',
+            )
+            v_hidden = int(re.search(r'警惕\s*(\d+)', res_hidden['徐承邺_沈知韫']).group(1))
+            v_visible = int(re.search(r'警惕\s*(\d+)', res_visible['徐承邺_沈知韫']).group(1))
+            self.assertEqual(v_visible - v_hidden, 3)
+
 
 if __name__ == '__main__':
     unittest.main()

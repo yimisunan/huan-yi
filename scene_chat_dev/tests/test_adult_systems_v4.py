@@ -650,6 +650,117 @@ class AdultSystemsV4Tests(unittest.TestCase):
         brief = sc.compile_state_qualitative_brief(v_now, mem_txt)
         self.assertIn('微表情读心预警', brief)
 
+    def test_r2_r8_r9_physiology_cycle_wetness_session_releases_and_inter_heroine(self):
+        import injection_core as ic
+        import save_store
+
+        # R2a: physiology_cycle_info matches fertile phase & yields 1.25x wetness on fertile day
+        fertile_day = next(d for d in range(1, 15) if ic.determine_cycle_phase('沈知韫', d) == '危险期')
+        normal_day = next(d for d in range(1, 15) if ic.determine_cycle_phase('沈知韫', d) == '常规期')
+        cinfo_f = ic.physiology_cycle_info(fertile_day)
+        self.assertEqual(cinfo_f['沈知韫']['phase'], '危险期')
+        self.assertEqual(ic.physiology_cycle_info(normal_day)['沈知韫']['phase'], '常规期')
+
+        def _run_wet(day, ds_tags, *, scene_active=True, des=80):
+            st = save_store.default_state()
+            st['panels']['沈知韫']['欲望'] = des
+            st['panels']['沈知韫']['羞耻'] = 40
+            st['intimate']['scene_active'] = scene_active
+            st['intimate']['wetness']['沈知韫'] = 30
+            ic.advance_intimate_state(
+                st,
+                {'shame_events': {}, 'ds_events': {'沈知韫': ds_tags} if ds_tags else {}},
+                active_cast=['沈知韫'],
+                physiology_map=ic.physiology_cycle_info(day),
+                prose_text='',
+            )
+            return st['intimate']['wetness']['沈知韫']
+
+        wet_fertile = _run_wet(fertile_day, [])
+        wet_normal = _run_wet(normal_day, [])
+        self.assertGreater(wet_fertile, wet_normal)
+
+        # R2b: DS_14 (高潮_轻度累积) must NOT trigger +22 climax spike; DS_17 (触发高潮_绝顶清算) does
+        wet_ds14 = _run_wet(normal_day, ['高潮_轻度累积'])
+        wet_ds17 = _run_wet(normal_day, ['触发高潮_绝顶清算'])
+        self.assertGreaterEqual(wet_ds17 - wet_ds14, 15)
+
+        # R2c: Non-intimate high-desire without acts/DS/buff must NOT gain wetness and must decay
+        wet_non_int = _run_wet(normal_day, [], scene_active=False, des=85)
+        self.assertLess(wet_non_int, 30)
+
+        # R8: session_releases resets on location_changed even when lifetime release_count >= 1
+        st_rel = save_store.default_state()
+        st_rel['intimate']['scene_active'] = True
+        st_rel['intimate']['host_phys']['release_count'] = 3
+        st_rel['intimate']['host_phys']['session_releases'] = 1
+        st_rel['intimate']['host_phys']['vigor'] = 80
+        # Turn 1: move to new location -> resets session_releases to 0
+        ic.advance_intimate_state(
+            st_rel,
+            {'shame_events': {}, 'ds_events': {}},
+            active_cast=['沈知韫'],
+            location_changed=True,
+            physiology_map=ic.physiology_cycle_info(normal_day),
+            prose_text='',
+        )
+        self.assertEqual(st_rel['intimate']['host_phys']['session_releases'], 0)
+        # Turn 2: first release in new intimate scene incurs base vigor (12, not +3) & raw_ref=1 despite release_count=3
+        st_rel['intimate']['scene_active'] = True
+        st_rel['intimate']['host_phys']['vigor'] = 80
+        ic.advance_intimate_state(
+            st_rel,
+            {'shame_events': {}, 'ds_events': {}},
+            scene_state={'intimate_active': True, 'host_release': True},
+            active_cast=['沈知韫'],
+            location_changed=False,
+            physiology_map=ic.physiology_cycle_info(normal_day),
+            prose_text='',
+        )
+        self.assertEqual(st_rel['intimate']['host_phys']['session_releases'], 1)
+        self.assertEqual(st_rel['intimate']['host_phys']['refractory'], 1)
+        self.assertEqual(st_rel['intimate']['host_phys']['vigor'], 66)  # 80 - 2(A) - 12(base release, not +3)
+
+        # R9a: inter_heroine >= 2 grants extra -1 shame on active C
+        mem_s = self.root / '存档' / '全局记忆库.txt'
+        st_s, ly_s, _ = save_store.load_bundle(self.root)
+        st_s['panels']['沈知韫']['羞耻'] = 60
+        st_s['panels']['沈知韫']['堕落'] = 20
+        st_s['panels']['沈知韫']['好感'] = 75
+        st_s['panels']['沈知韫']['体力'] = 80
+        st_s['panels']['沈知韫']['被动'] = 0
+        save_store.save_bundle(self.root, st_s, ly_s)
+        sh_base = ic.process_shame_system(
+            {'沈知韫': ['C烈度_轻度']},
+            str(mem_s),
+            inter_heroine_active=False,
+        )['沈知韫']
+        sh_ih = ic.process_shame_system(
+            {'沈知韫': ['C烈度_轻度']},
+            str(mem_s),
+            inter_heroine_active=True,
+        )['沈知韫']
+        self.assertEqual(sh_ih, sh_base - 1)
+
+        # R9b: inter_heroine >= 2 lowers stealth_alert noise threshold from 60 to 50
+        st_noise = save_store.default_state()
+        st_noise['intimate']['scene_active'] = True
+        st_noise['intimate']['privacy'] = 'thin_wall'
+        st_noise['intimate']['present_actors'] = ['沈知韫']
+        st_noise['intimate']['noise_risk'] = 42
+        st_noise['intimate']['inter_heroine'] = {'徐念薇->沈知韫': 2}
+        meta_noise = ic.advance_intimate_state(
+            st_noise,
+            {'shame_events': {'沈知韫': ['C烈度_中度']}, 'ds_events': {}},
+            active_cast=['沈知韫'],
+            building_cast=['沈知韫', '徐念薇'],
+            physiology_map=ic.physiology_cycle_info(normal_day),
+            prose_text='',
+        )
+        self.assertGreaterEqual(st_noise['intimate']['noise_risk'], 50)
+        self.assertLess(st_noise['intimate']['noise_risk'], 60)
+        self.assertTrue(meta_noise.get('stealth_alert'))
+
 if __name__ == '__main__':
     unittest.main()
 

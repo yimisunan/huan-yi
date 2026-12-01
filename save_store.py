@@ -263,6 +263,7 @@ def default_host_phys():
         'refractory': 0,
         'vigor': 100,
         'release_count': 0,
+        'session_releases': 0,
         'edging_streak': 0,
         'fetishes': [],
     }
@@ -1576,6 +1577,7 @@ def normalize_state(raw):
     hp['refractory'] = max(0, min(2, _parse_int(raw_hp.get('refractory'), 0)))
     hp['vigor'] = max(0, min(100, _parse_int(raw_hp.get('vigor'), 100)))
     hp['release_count'] = max(0, _parse_int(raw_hp.get('release_count'), 0))
+    hp['session_releases'] = max(0, _parse_int(raw_hp.get('session_releases'), 0))
     hp['edging_streak'] = max(0, min(20, _parse_int(raw_hp.get('edging_streak'), 0)))
     raw_wet = raw_int.get('wetness') if isinstance(raw_int.get('wetness'), dict) else {}
     intl.setdefault('wetness', {name: 0 for name in HEROINES})
@@ -2135,7 +2137,7 @@ def migrate_from_legacy_texts(memory_text='', items_text='', data_dict=None, bas
                     intel['leverage_armed'] = aid.group(0)
             lcm2 = re.search(r'^商业杠杆护盾：[^\n]*?(\d+)', ib, re.M)
             if lcm2:
-                intel['leverage_charges'] = max(0, min(3, int(lcm2.group(1))))
+                intel['leverage_charges'] = max(0, min(4, int(lcm2.group(1))))
             state['intel'] = intel
 
         # 10. Director

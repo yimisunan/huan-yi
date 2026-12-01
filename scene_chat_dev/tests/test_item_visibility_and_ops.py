@@ -1019,5 +1019,50 @@ class ItemVisibilityAndOpsTests(unittest.TestCase):
             [{'kind': 'narration', 'speaker': '', 'text': '她微微垂眸，将丝袜礼盒轻轻接过收下。'}],
         ))
 
+    def test_r1_r7_r8_gift_rejected_whitelist_backpack_preferred_by_and_zone0_budget(self):
+        import save_store
+
+        # R1: scene_state.gift_rejected passes validation for bool and rejects non-bool
+        ok_t = rr._validate_scene_state({'gift_rejected': True}, ['沈知韫'])
+        ok_f = rr._validate_scene_state({'gift_rejected': False}, ['沈知韫'])
+        self.assertTrue(ok_t['gift_rejected'])
+        self.assertFalse(ok_f['gift_rejected'])
+        with self.assertRaises(rr.RoundError):
+            rr._validate_scene_state({'gift_rejected': 'yes'}, ['沈知韫'])
+
+        # R7: Zone 0 static prompt stays strictly under 9,000 chars
+        z0 = sc.build_zone0_global(self.root, mode='dual_stream_v2')
+        self.assertLess(len(z0), 9000, f'Zone 0 exceeded 9000 chars: {len(z0)}')
+
+        # R8a: validate_dynamic_shop_items preserves valid HEROINES subset in preferred_by
+        payload = json.dumps({
+            'shopkeeper_reply': '已为您备货',
+            'items': [{
+                'name': '山茶花手工护手霜',
+                'category': 'daily',
+                'usage_mode': 'gift',
+                'desc': '温和润手的淡雅山茶花护手霜，适合日常赠礼拉近关系。',
+                'system_effect': '',
+                'price': 16,
+                'grade': 'T1',
+                'preferred_by': ['徐念薇', '非法角色'],
+            }],
+        }, ensure_ascii=False)
+        res = sp.validate_dynamic_shop_items(payload, existing_names=[], next_seq=1, query='护手霜')
+        self.assertEqual(res['items'][0]['preferred_by'], ['徐念薇'])
+
+        # R8b: ir.view() exposes grade and preferred_by on backpack items
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['items']['active'].append({
+            'id': 'ITEM-888', 'name': '山茶花手工护手霜', 'type': '永久性', 'quantity': 1,
+            'status': '仓库中', 'target': '', 'usage_mode': 'gift', 'giftable': True,
+            'grade': 'T1', 'preferred_by': ['徐念薇'], 'desc': '护手霜', 'system_effect': '',
+        })
+        save_store.save_bundle(self.root, st, ly)
+        v = ir.view(self.store)
+        it_view = next(i for i in v['items'] if i['id'] == 'ITEM-888')
+        self.assertEqual(it_view.get('grade'), 'T1')
+        self.assertEqual(it_view.get('preferred_by'), ['徐念薇'])
+
 if __name__ == '__main__':
     unittest.main()

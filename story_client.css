@@ -3156,8 +3156,9 @@ html[data-theme="ivory"] .msg.thought .thought-label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 44px;
   margin-top: 2px;
-  padding: 4px 11px;
+  padding: 6px 14px;
   border-radius: 999px;
   border: 1px dashed rgba(216, 180, 118, 0.45);
   background: rgba(216, 180, 118, 0.07);
@@ -3179,6 +3180,23 @@ html[data-theme="ivory"] .thought-peek-bar {
 }
 .msg.thought.is-peek-folded > .text {
   display: none;
+}
+.msg.thought[data-arousal="high"] {
+  border-left-color: rgba(232, 134, 146, 0.72);
+  background: linear-gradient(90deg, rgba(224, 114, 132, 0.11), rgba(224, 114, 132, 0.02) 78%, transparent);
+}
+.msg.thought[data-arousal="peak"] {
+  border-left-color: rgba(242, 112, 146, 0.9);
+  background: linear-gradient(90deg, rgba(228, 92, 128, 0.16), rgba(228, 92, 128, 0.03) 82%, transparent);
+  box-shadow: inset 2px 0 12px -4px rgba(236, 102, 136, 0.24);
+}
+html[data-theme="ivory"] .msg.thought[data-arousal="high"] {
+  border-left-color: rgba(186, 68, 86, 0.65);
+  background: linear-gradient(90deg, rgba(186, 68, 86, 0.09), rgba(186, 68, 86, 0.018) 78%, transparent);
+}
+html[data-theme="ivory"] .msg.thought[data-arousal="peak"] {
+  border-left-color: rgba(196, 54, 82, 0.82);
+  background: linear-gradient(90deg, rgba(196, 54, 82, 0.13), rgba(196, 54, 82, 0.025) 82%, transparent);
 }
 
 /* Elevated Spoken Dialogue Bubble (Crisp Portrait + Solid Bar + Speech Cue) */
@@ -3933,30 +3951,30 @@ html[data-theme="ivory"] .micro-state-chip.is-climax,
 html[data-theme="ivory"] .micro-state-chip.is-pregnant { color: #8f295b; }
 html[data-theme="ivory"] .micro-state-chip.is-alert { color: #9e2626; }
 
-.msg[data-arousal="high"] > .text {
+.msg:not(.thought)[data-arousal="high"] > .text {
   border-left-color: rgba(228, 146, 132, 0.62);
   box-shadow: 0 4px 18px rgba(214, 112, 102, 0.11);
 }
-.msg[data-arousal="peak"] > .text {
+.msg:not(.thought)[data-arousal="peak"] > .text {
   border-left-color: rgba(236, 126, 148, 0.85);
   box-shadow: 0 0 24px rgba(224, 102, 128, 0.18), inset 0 1px 0 rgba(255, 210, 218, 0.12);
 }
-.msg[data-defense="blackout"] > .text {
+.msg:not(.thought)[data-defense="blackout"] > .text {
   opacity: 0.86;
   border-left-style: dotted;
 }
-.msg[data-defense="melted"] > .text {
+.msg:not(.thought)[data-defense="melted"] > .text {
   border-left-color: rgba(214, 178, 120, 0.72);
   box-shadow: 0 2px 14px rgba(214, 178, 120, 0.12), inset 0 1px 0 rgba(246, 226, 184, 0.08);
 }
-.msg[data-defense="guarded"] > .text {
+.msg:not(.thought)[data-defense="guarded"] > .text {
   border-left-color: rgba(164, 172, 182, 0.42);
 }
-html[data-theme="ivory"] .msg[data-defense="melted"] > .text {
+html[data-theme="ivory"] .msg:not(.thought)[data-defense="melted"] > .text {
   border-left-color: rgba(176, 124, 52, 0.72);
   box-shadow: 0 2px 12px rgba(176, 124, 52, 0.12);
 }
-html[data-theme="ivory"] .msg[data-defense="guarded"] > .text {
+html[data-theme="ivory"] .msg:not(.thought)[data-defense="guarded"] > .text {
   border-left-color: rgba(118, 124, 134, 0.44);
 }
 
@@ -6239,5 +6257,69 @@ html[data-theme="ivory"] .vigilance-stage-pill.is-tier-4 {
   color: #9e2f38;
   background: rgba(178, 56, 66, 0.12);
 }
+
+/* ── 洞察人心 · 纯定性心防直觉徽标（零数值泄露） ── */
+.social-insight-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font: 500 11px/1.35 var(--font-sans);
+  letter-spacing: 0.2px;
+  border: 1px solid rgba(214, 178, 120, 0.34);
+  background: rgba(214, 178, 120, 0.1);
+  color: var(--gold-bright);
+  width: fit-content;
+}
+.social-insight-badge.is-coy,
+.social-insight-badge.is-caution {
+  border-color: rgba(232, 142, 166, 0.44);
+  background: rgba(224, 114, 146, 0.14);
+  color: #f4bccb;
+}
+.social-insight-badge.is-warn {
+  border-color: rgba(224, 114, 120, 0.46);
+  background: rgba(186, 68, 76, 0.16);
+  color: #f6b0b4;
+}
+.social-insight-badge.is-warm,
+.social-insight-badge.is-open {
+  border-color: rgba(126, 203, 164, 0.4);
+  background: rgba(75, 143, 111, 0.14);
+  color: #a4dfc0;
+}
+html[data-theme="ivory"] .social-insight-badge { color: #855a18; background: rgba(184, 138, 68, 0.1); }
+html[data-theme="ivory"] .social-insight-badge.is-coy,
+html[data-theme="ivory"] .social-insight-badge.is-caution { color: #9c3152; background: rgba(186, 68, 98, 0.1); }
+html[data-theme="ivory"] .social-insight-badge.is-warn { color: #9e2f38; background: rgba(178, 56, 66, 0.11); }
+html[data-theme="ivory"] .social-insight-badge.is-warm,
+html[data-theme="ivory"] .social-insight-badge.is-open { color: #1f6b49; background: rgba(47, 133, 90, 0.11); }
+
+@media (max-width: 600px) {
+  .msg.thought {
+    margin: 7px 0 7px 4px;
+    padding: 6px 10px 7px;
+  }
+  .msg.thought.player {
+    margin-left: 8px;
+  }
+  .msg.thought > .text {
+    font-size: calc(var(--story-size) - 0.6px);
+    line-height: 1.76;
+  }
+  .thought-peek-bar {
+    width: 100%;
+    justify-content: center;
+    padding: 8px 12px;
+    font-size: 12.5px;
+  }
+  .subtext-ruby > .subtext-rt {
+    font-size: 0.72em;
+    line-height: 1.35;
+    white-space: normal;
+  }
+}
+
 
 

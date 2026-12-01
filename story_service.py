@@ -2122,7 +2122,7 @@ class StoryService:
             if not isinstance(m, dict):
                 continue
             kind, speaker, text = m.get('kind'), m.get('speaker', ''), m.get('text', '')
-            if kind not in ('dialogue', 'action', 'narration') or not isinstance(speaker, str) or not isinstance(text, str):
+            if kind not in ('dialogue', 'action', 'narration', 'thought') or not isinstance(speaker, str) or not isinstance(text, str):
                 continue
             text = ir.sc.strip_preview_decision_leak(text.strip())
             if not text or len(text) > 4000:
@@ -2136,7 +2136,7 @@ class StoryService:
                     player_dlg_seen += 1
                 elif speaker not in allowed_cast:
                     continue
-            elif kind == 'action' and speaker not in (allowed_cast | {'徐志北'}):
+            elif kind in ('action', 'thought') and speaker not in (allowed_cast | {'徐志北'}):
                 continue
             clean_msgs.append({'kind': kind, 'speaker': speaker, 'text': text})
         preview = {'request_id': key, 'stage': stage, 'messages': clean_msgs,

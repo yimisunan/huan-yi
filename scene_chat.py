@@ -128,7 +128,7 @@ class SceneService:
             if isinstance(prev_msgs, list):
                 import re as _re_sub
                 for m in prev_msgs:
-                    if isinstance(m, dict) and isinstance(m.get('text'), str) and m['text']:
+                    if isinstance(m, dict) and m.get('kind') != 'thought' and isinstance(m.get('text'), str) and m['text']:
                         # Strip unspoken ｜subtext inside ｛surface｜subtext｝ so private inner thoughts never pull refs.
                         surface = _re_sub.sub(r'[｛{]([^｝}|｜]*)[｜|][^｝}]*[｝}]', r'\1', m['text'])
                         inputs.append(surface)

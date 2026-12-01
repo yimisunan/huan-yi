@@ -109,7 +109,7 @@ flowchart LR
   "passive": {
     "status": "active",
     "cost_stamina": 0,
-    "costs": {"1": 20, "2": 50, "3": 110, "4": 220}
+    "costs": {"1": 20, "2": 50, "3": 90, "4": 150}
   },
   "director": {
     "status": "active",
@@ -143,12 +143,12 @@ flowchart LR
 
 ### 2.5 `txt文件/系统商城目录.json`（4 阶 3 类 23 件商品 + 动态货架）
 - 顶层：`{"version": 1, "tiers": {"low"|"mid"|"high": {"label", "min_price", "max_price"}}, "categories": {"sensual"|"covert"|"daily": {"label"}}, "items": [ShopItem, ...]}`。
-- 单商品固定键：`id`（`^SHOP-\d+$` / 动态 `^DYN-\d+$`）、`name`、`grade`（`T1: 4–20`、`T2: 22–48`、`T3: 55–95`、`T4: 110–180`）、`tier`（`low: 1–20`、`mid: 21–48`、`high: 49–999999`，缺省由 `grade` 自动推导）、`price`、`type`、`desc`、`duration`、`expire_rule`、`system_effect`（`""` / `host_stamina:<正整数>` / `buff:<名>:<1-4>:[L1|L2|L3:]<说明>` / `deploy_device:<camera|camera_pro|audio|aroma>`）、`giftable`（布尔）、`max_per_save`（`null` 或正整数）；可选字段 `category`（`sensual`/`covert`/`daily`）、`usage_mode`（`gift`/`consumable_host`/`consumable_target`/`reusable_tool`/`deployable_device`；含 `SHOP-013`、`SHOP-023` 等带官能 Buff 的永久 `reusable_tool`）、`pack_qty`（单次兑换入囊件数）、`preferred_by`（女主偏好名单子集，命中时 `transfer_item` 触发确定性「投其所好」加值）、`unlock_req`（4 轴 `{min_biz, min_any_affection, min_max_depravity, min_charm, mode}` 叠加门槛，杜绝高开局好感穿透）。
+- 单商品固定键：`id`（`^SHOP-\d+$` / 动态 `^DYN-\d+$`）、`name`、`grade`（`T1: 4–20`、`T2: 22–48`、`T3: 55–95`、`T4: 110–180`）、`tier`（`low: 1–20`、`mid: 21–48`、`high: 49–999999`，缺省由 `grade` 自动推导）、`price`、`type`、`desc`、`duration`、`expire_rule`、`system_effect`（`""` / `host_stamina:<正整数>` / `buff:<名>:<1-4>:[L1|L2|L3:]<说明>` / `deploy_device:<camera|camera_pro|audio|aroma>`）、`giftable`（布尔）、`max_per_save`（`null` 或正整数）；可选字段 `category`（`sensual`/`covert`/`daily`）、`usage_mode`（`gift`/`consumable_host`/`consumable_target`/`reusable_tool`/`deployable_device`；含 `SHOP-013`、`SHOP-023` 等带官能 Buff 的永久 `reusable_tool`）、`pack_qty`（单次兑换入囊件数）、`preferred_by`（女主偏好名单子集，命中时 `transfer_item` 触发确定性「投其所好」加值，动态 `shop_adds` 同样校验保留）、`unlock_req`（4 轴 `{min_biz, min_any_affection, min_max_depravity, min_charm, mode}` 叠加门槛，杜绝高开局好感穿透）。
 - **硬红线校验**：`story_progression.load_shop_catalog()` 与 `validate_dynamic_shop_items()` 强制禁止毒品/迷药/烟草/精神控制、篡改时效与直接数值修改器的文案或效果（校验 `name+desc` 前先剥离否定子句）。
 
 ### 2.6 `txt文件/商业情报目录.json`（3 条一次性商业情报）
 - 顶层：`{"version": 1, "leverage_min_biz": 60, "items": [IntelItem, ...]}`。
-- 单情报固定键：`id`（`^INTEL-\d+$`：`INTEL-001` 深圳账目异常 / `INTEL-002` 苏婉青眼线身份 / `INTEL-003` 徐承邺收购盲区）、`name`、`min_biz`（`10/30/60`）、`min_su_ab_contacts`（`0/3/0`）、`desc`、`effect_summary`（含 60+ 商业杠杆 3 次越界护盾与非目击警惕压制说明）、`effects`（按目标角色映射 `{attr, delta}` 或 `{host_bonus: {积分, 经验值, 商业嗅觉}}`）。
+- 单情报固定键：`id`（`^INTEL-\d+$`：`INTEL-001` 深圳账目异常 / `INTEL-002` 苏婉青眼线身份 / `INTEL-003` 徐承邺收购盲区）、`name`、`min_biz`（`10/30/60`）、`min_su_ab_contacts`（`0/3/0`）、`desc`、`effect_summary`（含 60+ 商业杠杆展开 3 次越界护盾——解锁 `biz_leverage_plus` 商业杠杆精通后增至 4 次——与非目击警惕压制说明）、`effects`（按目标角色映射 `{attr, delta}` 或 `{host_bonus: {积分, 经验值, 商业嗅觉}}`）。
 
 ### 2.7 `txt文件/世界变故库.json`（v2 · 活体世界导演统一数据源）
 - 顶层：`{"version": 2, "channels": {...}, "spark_matrix": {...}, "sensual_spark_matrix": {...}, "offstage_clocks": {...}, "beats": [WorldBeat, ...]}`。
@@ -202,7 +202,7 @@ flowchart LR
 
 `存档/` 为完全自包含的累积事实层，单目录迁移即可在无 `.round-runtime/` 与 `data.json` 时零 500 恢复运行态：
 
-- **`存档/save_state.json`（唯一机器状态真相）**：包含 `version: 2`、`panels`（开局默认：沈知韫 `好感 82 / 羞耻 100`、徐念薇 `好感 30 / 羞耻 96`、苏婉青 `好感 40 / 羞耻 92`，无徐承邺面板）、`presence`、`micro_states`、`buffs`、`counters`、**`mechanics`**、**`intimate`（`sub_location`、`privacy`、`clothing_state`、`intimate_beat`、`present_actors`、`active_scene_location`，及 v4 持久化子结构 `host_phys`、`body_dev`、`keepsakes`、`session_charm_gained`）**、`vigilance`、`tasks`（含 `pending_items` 队列）、`items`（`next_seq` + **`active` / `deployed` / `delivered`（封顶 40）/ `history`（封顶 50）四分仓** + `giftable` / `category` / `usage_mode` / `spot` / `hidden` / `installed_clock` / **`detected_risk`**）、`shop`（`redeemed` / `recent` / `echoes` / **`dynamic_catalog`** / `next_dyn_seq`）、`intel`（含 `held` / `consumed` / `su_ab_contacts` / `leverage_armed` / **`leverage_charges` `0..3`**）、`director`（含 **`sensual_drought`** / **`heroine_cd`**）、**`npc_mind`（4 人 `沈知韫/苏婉青/徐念薇/徐承邺` 的持久化暗箱心智：`mood`/`mood_ttl`/`preoccupation`/`impressions[<=2]`/`aff_delta_last`/`resentment (0..100)`/`last_shift_kind`（`''/coy_fluster/warm_gain/true_friction`），仅喂给 AI 与结算引擎，严禁暴露至前端）**、`lifecycle`、`runtime` 及 **`rendered_sha256`**（SHA-256 匹配时零解析直读 JSON，仅当遗留引擎沙盒改动 `.txt` 时经窄边界 `harvest_engine_txt_mutations()` 收割变动字段，严格不碰 `memory_store.json` 或 JSON 原生子系统）。
+- **`存档/save_state.json`（唯一机器状态真相）**：包含 `version: 2`、`panels`（开局默认：沈知韫 `好感 82 / 羞耻 100`、徐念薇 `好感 30 / 羞耻 96`、苏婉青 `好感 40 / 羞耻 92`，无徐承邺面板）、`presence`、`micro_states`、`buffs`、`counters`、**`mechanics`**（含 `host_skills` 5 项全局专长）、**`intimate`（`sub_location`、`privacy`、`clothing_state`、`intimate_beat`、`present_actors`、`active_scene_location`、`inter_heroine`，及 v4 持久化子结构 `host_phys`（含 `climax`/`refractory`/`session_releases`）、`body_dev`、`wetness`、`keepsakes`、`session_charm_gained`；Stage 2 `scene_state` 同步校验布尔 `gift_rejected`）**、`vigilance`、`tasks`（含 `pending_items` 队列）、`items`（`next_seq` + **`active` / `deployed` / `delivered`（封顶 40）/ `history`（封顶 50）四分仓** + `grade` / `preferred_by` / `giftable` / `category` / `usage_mode` / `spot` / `hidden` / `installed_clock` / **`detected_risk`**）、`shop`（`redeemed` / `recent` / `echoes` / **`dynamic_catalog`** / `next_dyn_seq`）、`intel`（含 `held` / `consumed` / `su_ab_contacts` / `leverage_armed` / **`leverage_charges` `0..4`**）、`director`（含 **`sensual_drought`** / **`heroine_cd`**）、**`npc_mind`（4 人 `沈知韫/苏婉青/徐念薇/徐承邺` 的持久化暗箱心智：`mood`/`mood_ttl`/`preoccupation`/`impressions[<=2]`/`aff_delta_last`/`resentment (0..100)`/`last_shift_kind`（`''/coy_fluster/warm_gain/true_friction`），仅喂给 AI 与结算引擎，严禁暴露至前端）**、`lifecycle`、`runtime` 及 **`rendered_sha256`**（SHA-256 匹配时零解析直读 JSON，仅当遗留引擎沙盒改动 `.txt` 时经窄边界 `harvest_engine_txt_mutations()` 收割变动字段，严格不碰 `memory_store.json` 或 JSON 原生子系统）。
 - **`存档/memory_store.json`（v2 三轨结构化记忆真相，取代旧 `存档/四层记忆.json`）**：
   - `version: 2`、`prologue_active`、`next_anchor_seq` / `next_episode_seq` / `next_chronicle_seq`；
   - `anchors`（上限 60）与 `resolved_anchors`（上限 40）：永久事实/约定/转折/线索/秘密锚点，单条含 `id`/`kind`/`importance`/`day`/`entities`/`known_by`/`text`，经 K01 绝密硬守卫自动剥离越权知情者；

@@ -855,6 +855,113 @@ class DualStageRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(prewarmed, [])
 
+    def test_r4_r5_r7_thought_stream_isolation_k01_and_intimate_guide(self):
+        import interaction_runtime as ir
+        import scene_chat
+        import story_progression as sp
+
+        # R4: stream_chunk accepts kind=='thought' without dropping it
+        live0 = self.client.get('/api/story/live').get_json()
+        self.client.post('/api/story/tasks', headers=self.cli_headers, json={
+            'request_id': 'req-thought-stream-1',
+            'base_revision': live0['revision'],
+            'save_epoch': live0['save_epoch'],
+            'entry_mode': 'live_interaction',
+            'action': '继续当前剧情',
+            'selection': {'segment_id': '', 'option_id': 'BEGIN'},
+        })
+        c1 = self.client.post('/api/story/worker/claim', headers=self.wrk_headers,
+                              json={'model': self.model}).get_json()['task']
+        speaker = live0['world']['cast'][0] if live0['world']['cast'] else '沈知韫'
+        r_chunk = self.client.post(
+            f"/api/story/worker/{c1['request_id']}/stream",
+            headers=self.wrk_headers,
+            json={
+                'lease': c1['lease'],
+                'stage': 'streaming',
+                'revision': 1,
+                'messages': [
+                    {'kind': 'thought', 'speaker': speaker, 'text': '我怎么会心跳这么快？'},
+                    {'kind': 'dialogue', 'speaker': speaker, 'text': '坐吧。'},
+                ],
+            },
+        )
+        self.assertEqual(r_chunk.status_code, 200, r_chunk.get_json())
+        pv = self.client.get('/api/story/live').get_json().get('stream_preview') or {}
+        self.assertEqual([(m['kind'], m['speaker']) for m in pv.get('messages', [])], [('thought', speaker), ('dialogue', speaker)])
+
+        # R5a: scene_chat.SceneService.references() ignores unspoken thought messages
+        sc_svc = scene_chat.SceneService(self.root, self.service)
+        refs = sc_svc.references(
+            '刚才发生了什么',
+            [{'input': '', 'messages': [{'kind': 'thought', 'speaker': '沈知韫', 'text': '苏婉青刚才在门口，他绝对猜到南城那笔账了。'}]}],
+        )
+        self.assertNotIn('苏婉青', refs)
+
+        # R5b: _is_transfer_gift_rejected ignores refusal words inside kind=='thought'
+        op_gift = {'code': 'transfer_item', 'item_id': 'ITEM-999', 'recipient': '徐念薇', 'quantity': 1}
+        self.assertFalse(sp._is_transfer_gift_rejected(
+            op_gift, {}, {},
+            [
+                {'kind': 'thought', 'speaker': '徐念薇', 'text': '我真想直接拒绝退回去，可手却没动。'},
+                {'kind': 'action', 'speaker': '徐念薇', 'text': '她垂眸指尖一顿，还是把盒子收进抽屉。'},
+            ],
+        ))
+
+        # R5c: K01 guardrail blocks non-secret-holder thought, allows secret-holder thought
+        with self.assertRaises(rr.RoundError):
+            sc.guardrail_check(
+                self.root,
+                '工作室',
+                ['徐念薇'],
+                [{'kind': 'thought', 'speaker': '徐念薇', 'text': '难道他真是亡夫遗嘱里的唯一合法继承人？'}],
+            )
+        ok_holder = sc.guardrail_check(
+            self.root,
+            '徐家主宅',
+            ['沈知韫', '徐念薇'],
+            [{'kind': 'thought', 'speaker': '沈知韫', 'text': '亡夫遗嘱里他是唯一合法继承人，这件事还不能漏。'}],
+        )
+        self.assertTrue(ok_holder['ok'])
+
+        # R5d & R7: build_user_delta keeps 3 thought turns in intimate mode, 2 in daily mode, and safely handles string tail
+        view = ir.view(self.service.store)
+        hist4 = [
+            {'messages': [{'kind': 'thought', 'speaker': '沈知韫', 'text': f'心声{i}'}, {'kind': 'dialogue', 'speaker': '沈知韫', 'text': f'台词{i}'}]}
+            for i in range(4)
+        ]
+        view_daily = {**view, 'intimate': {**(view.get('intimate') or {}), 'scene_active': False}}
+        view_int = {**view, 'intimate': {**(view.get('intimate') or {}), 'scene_active': True}}
+        d_daily_raw = sc.build_user_delta(
+            self.root, view_daily, {'text': ''}, hist4, hist4, '测试', {'option_id': 'CUSTOM'}, None,
+            {'raw': '测试', 'brackets': []}, {'kind': 'action', 'before': 100}, {'clock': {'day': 1, 'time': '10:00'}},
+            '', include_full_anchor=True, recent_room_continuity={'location': '徐家主宅', 'tail': '上次｛表面｜暗想｝'},
+        )
+        d_int_raw = sc.build_user_delta(
+            self.root, view_int, {'text': ''}, hist4, hist4, '测试', {'option_id': 'CUSTOM'}, None,
+            {'raw': '测试', 'brackets': []}, {'kind': 'action', 'before': 100}, {'clock': {'day': 1, 'time': '10:00'}},
+            '', include_full_anchor=True,
+        )
+        d_daily = json.loads(d_daily_raw) if isinstance(d_daily_raw, str) else d_daily_raw
+        d_int = json.loads(d_int_raw) if isinstance(d_int_raw, str) else d_int_raw
+        h_daily = d_daily.get('accepted_history') or d_daily.get('recent_history') or []
+        h_int = d_int.get('accepted_history') or d_int.get('recent_history') or []
+        daily_thoughts = [m for t in h_daily for m in t['messages'] if m['kind'] == 'thought']
+        int_thoughts = [m for t in h_int for m in t['messages'] if m['kind'] == 'thought']
+        self.assertEqual(len(daily_thoughts), 2)
+        self.assertEqual(len(int_thoughts), 3)
+        self.assertEqual(d_daily['recent_room_continuity']['tail'], ['上次表面'])
+
+        # R7: narrative.intimate carries erotic first-person inner monologue guide & review payload formats [心声·...]
+        kb = json.loads((self.root / 'txt文件' / '知识库' / '叙事判断.json').read_text(encoding='utf-8'))
+        int_entry = next(e for e in kb['data']['entries'] if 'narrative.intimate' in e['name'])
+        self.assertIn('女主第一人称情色内心戏', int_entry['content'])
+        rev = sc.build_review_payload(
+            [{'kind': 'persona_ooc', 'character': '沈知韫', 'summary': 's', 'correction_hint': 'h'}],
+            [{'kind': 'thought', 'speaker': '沈知韫', 'text': '我的呼吸怎么乱成这样'}],
+        )
+        self.assertTrue(any(line.startswith('[心声·沈知韫]') for line in rev['excerpt']))
+
 
 if __name__ == '__main__':
     unittest.main()

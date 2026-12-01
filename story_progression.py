@@ -86,6 +86,11 @@ _GIFT_ACCEPT_PROSE_RE = re.compile(
 )
 
 
+def _visible_prose_messages(messages):
+    """Return only externally visible messages (exclude unspoken kind=='thought' inner monologues)."""
+    return [m for m in (messages or ()) if isinstance(m, dict) and m.get('kind') != 'thought']
+
+
 def _is_transfer_gift_rejected(op, scene_state, events, messages, *, coy_chars=None, engine=None, target_passive=0):
     """Dual-guard check determining whether a transfer_item gift was rejected by the recipient."""
     if not isinstance(op, dict) or op.get('code') != 'transfer_item':
@@ -107,11 +112,11 @@ def _is_transfer_gift_rejected(op, scene_state, events, messages, *, coy_chars=N
                 pass
         if aff_tags & hard_rej_tags:
             return True
-    # Prose fallback: strong rejection wording without acceptance reversal (Lv.4 深渊支配免除正文误判)
+    # Prose fallback: strong rejection wording without acceptance reversal (Lv.4 深渊支配免除正文误判；不扫未说出口心声)
     if int(target_passive or 0) >= 4:
         return False
     if isinstance(messages, list) and messages:
-        joined = '\n'.join(str(m.get('text') or '') for m in messages if isinstance(m, dict))
+        joined = '\n'.join(str(m.get('text') or '') for m in _visible_prose_messages(messages))
         if _GIFT_REJECT_PROSE_RE.search(joined) and not _GIFT_ACCEPT_PROSE_RE.search(joined):
             return True
     return False
@@ -1038,7 +1043,12 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         seq += 1
         seen_names.add(name.casefold())
         is_cons = (usage_mode == 'consumable_target')
-        clean_items.append({
+        raw_pby = entry.get('preferred_by')
+        pref_by = list(dict.fromkeys(
+            str(x).strip() for x in (raw_pby if isinstance(raw_pby, list) else [])
+            if isinstance(x, str) and str(x).strip() in save_store.HEROINES
+        ))
+        item_rec = {
             'id': did,
             'name': name,
             'grade': grade,
@@ -1058,7 +1068,10 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
             'unlock_req': unlock_req,
             'source': 'ai_restock',
             'query': _clean_single_line(query)[:80],
-        })
+        }
+        if pref_by:
+            item_rec['preferred_by'] = pref_by
+        clean_items.append(item_rec)
         if len(clean_items) >= 3:
             break
 
@@ -3189,14 +3202,15 @@ def resolution(root,files,body):
     if start is not None and (end<start or end-start>7*1440):
         raise rr.RoundError('游戏时间须连续向前，单次不得跳过七天')
     texts='\n'.join(m['text'] for m in body['messages'])
+    visible_texts='\n'.join(m['text'] for m in _visible_prose_messages(body['messages']))
     sleep=value['sleep']
     rr._keys(sleep,{'kind','start','evidence'},'sleep',{'kind','start','evidence'})
     if sleep['kind'] not in ('none','interrupted','overnight','collapse'):
         raise rr.RoundError('睡眠状态非法')
     if sleep['kind']!='none':
         rr._text(sleep['evidence'],'sleep.evidence',500)
-        if not _evidence_matches(sleep['evidence'],texts):
-            raise rr.RoundError('休息依据必须引用本段实际正文')
+        if not _evidence_matches(sleep['evidence'],visible_texts):
+            raise rr.RoundError('休息依据必须引用本段实际可见正文（不可仅引用未说出口心声）')
     elif sleep['start'] is not None or sleep['evidence']!='':
         raise rr.RoundError('无睡眠不应携带伪起点或依据')
     if sleep['kind']=='overnight':
@@ -3338,7 +3352,14 @@ def resolution(root,files,body):
                 valid_cast = '、'.join(sorted(active_cast)) or '无'
                 raise rr.RoundError(f'事件对象不在本段实际场内：{target}（当前合法在场角色：{valid_cast}；请核对target或删除场外人物事件）')
         rr._text(event['evidence'],'event.evidence',1200)
-        if not _evidence_matches(event['evidence'],texts):
+        require_visible = (
+            group == 'vigilance_events'
+            or (group == 'affection_events' and engine._event_tag('AFFECTION_01') in tags)
+        )
+        ev_haystack = visible_texts if require_visible else texts
+        if not _evidence_matches(event['evidence'],ev_haystack):
+            if require_visible:
+                raise rr.RoundError('监视或明确阻止侵犯事件必须引用本段实际可见正文（严禁以未说出口的 [T:] 心声作依据）')
             raise rr.RoundError('事件必须引用本段实际正文，不以选项或计划作已发生依据（请从 foreground_messages 的 text 中原样逐字截取子串作为 evidence）')
         if group=='ds_events' and ds09_tag in tags and re.search(r'失眠|彻夜未眠|一夜未睡|没合眼|睡不着|通宵未眠', event['evidence']):
             insomnia_targets.add(target)
@@ -3366,8 +3387,8 @@ def resolution(root,files,body):
         rr._keys(intel_used_raw,{'id','target','evidence'},'intel_used',{'id','target','evidence'})
         iid=intel_used_raw['id'];itarget=intel_used_raw['target']
         rr._text(intel_used_raw['evidence'],'intel_used.evidence',500)
-        if not _evidence_matches(intel_used_raw['evidence'],texts):
-            raise rr.RoundError('情报使用必须引用本段实际正文依据')
+        if not _evidence_matches(intel_used_raw['evidence'],visible_texts):
+            raise rr.RoundError('情报使用必须引用本段实际可见正文依据（不可仅引用未说出口心声）')
         catalog=load_intel_catalog(root,optional=False)
         item_cfg=next((x for x in catalog['items'] if x['id']==iid),None)
         if item_cfg is None:
@@ -3668,10 +3689,11 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
                 'text': f"{m['heroine']} {z_lbl}开发突破 Lv.{m.get('level', 1)}",
             })
     if im.get('synced_climax'):
+        cm_gain = int(im.get('charm_milestone_gain') or 0)
         notes.append({
             'kind': 'synced_climax',
             'level': 'milestone',
-            'text': '达成同频绝顶（主角额外魅力 +1）',
+            'text': '达成同频绝顶（主角额外魅力 +1）' if cm_gain > 0 else '达成同频绝顶',
         })
     for ks in (im.get('keepsakes_added') or []):
         if isinstance(ks, dict) and ks.get('name'):
@@ -3852,8 +3874,14 @@ def apply_staged(store,engine,stage,body,files,parsed):
     )
     # 记录本幕实际发生时的房间级同席知情者（隔离同栋楼未入室角色，防止私密戏泄密）
     scene_known_by=['徐志北',*present_actors] if kind!='item' else ['徐志北']
-    prose_joined='\n'.join(str(m.get('text') or '') for m in (body.get('messages') or []) if isinstance(m,dict))
+    prose_joined='\n'.join(str(m.get('text') or '') for m in _visible_prose_messages(body.get('messages') or []))
     resolved_body_acts={}
+    ev_mech_notes=[]
+    use_leverage=False
+    existing_charges=0
+    leverage_armed=''
+    intel_state={}
+    intel_catalog={}
     gift_rejected_info=None
     gift_bonus_info=None
     op_handled_early=False
@@ -3923,6 +3951,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
         )
         if isinstance(ev_meta,dict) and isinstance(ev_meta.get('normalized_events'),dict):
             events=ev_meta['normalized_events']
+        ev_mech_notes = [str(n).strip() for n in ((ev_meta or {}).get('mechanics_notes') or []) if isinstance(n, str) and str(n).strip()]
         coy_chars = (ev_meta or {}).get('coy_chars') or []
         auto_climax = (ev_meta or {}).get('auto_climax') or []
         if auto_climax and isinstance(states, dict) and isinstance(lifecycle, dict):
@@ -4130,7 +4159,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
         memory_text_now=memory_path.read_text(encoding='utf-8')
         updated_memory_text=consume_echoes(memory_text_now,delivered_echo_ids)
         if task_completed and completed_task_info:
-            pts,exp=engine.TASK_REWARDS.get(completed_task_info.get('tier','small'),engine.TASK_REWARDS['small'])
+            base_pts,base_exp=engine.TASK_REWARDS.get(completed_task_info.get('tier','small'),engine.TASK_REWARDS['small'])
+            pts=int((task_reward or {}).get('积分') or base_pts)
+            exp=int((task_reward or {}).get('经验值') or base_exp)
             summary=f"「{completed_task_info['title']}」已达成（积分+{pts}，经验+{exp}；待领奖励：{completed_task_info['item_desc']}）"
             updated_memory_text=append_echo(updated_memory_text,'task_completed',completed_task_info['id'],summary)
         if updated_memory_text!=memory_text_now:
@@ -4167,10 +4198,32 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     ev_s=str(ev_item.get('evidence') or '').strip()
                     if ev_t and ev_s:
                         vig_evidences[ev_t]=(vig_evidences.get(ev_t,'')+' '+ev_s).strip()
-            scene_prose_all=' '.join(str(m.get('text') or '') for m in (body.get('messages') or []) if isinstance(m,dict))
+            scene_prose_all=' '.join(str(m.get('text') or '') for m in _visible_prose_messages(body.get('messages') or []))
             st_vig_now,_,_=save_store.load_bundle(stage,sync_txt_drift=True)
             intl_vig=st_vig_now.get('intimate') or {}
             host_biz_now=int(((st_vig_now.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉',0) or 0)
+            h_skills_vig_now=list((st_vig_now.get('mechanics') or {}).get('host_skills') or [])
+            non_witness_vig_tags={engine._event_tag('VIGILANCE_03'),engine._event_tag('VIGILANCE_04')}
+            vig_has_non_witness=any(
+                t in non_witness_vig_tags
+                for tlist in ((events.get('vigilance_events') or {}).values())
+                for t in (tlist or ())
+            )
+            vig_leverage_active=bool(leverage_triggered) or (bool(use_leverage) and vig_has_non_witness)
+            if vig_leverage_active and not leverage_triggered and kind=='action':
+                # 纯非目击警惕压制场景：若尚未部署护盾则消耗预备情报展开护盾；若已有护盾余量则以当前护盾态势生效不重复扣减好感护盾次数
+                if existing_charges<=0 and leverage_armed:
+                    intel_state['held']=[x for x in intel_state.get('held',[]) if x!=leverage_armed]
+                    if leverage_armed not in intel_state.get('consumed',[]):
+                        intel_state.setdefault('consumed',[]).append(leverage_armed)
+                    intel_state['leverage_armed']=''
+                    init_rem=3 if 'biz_leverage_plus' in set(h_skills_vig_now) else 2
+                    intel_state['leverage_charges']=init_rem
+                    iname=next((it['name'] for it in (intel_catalog.get('items') or []) if it['id']==leverage_armed),leverage_armed)
+                    leverage_triggered={'intel_id':leverage_armed,'intel_name':iname,'targets':sorted((events.get('vigilance_events') or {}).keys()),'remaining_charges':init_rem}
+                    rr._atomic(memory_path,write_intel_block(memory_path.read_text(encoding='utf-8'),intel_state,intel_catalog).encode('utf-8'))
+                else:
+                    leverage_triggered={'intel_id':'SHIELD','intel_name':'商业杠杆护盾','targets':sorted((events.get('vigilance_events') or {}).keys()),'remaining_charges':existing_charges}
             rr._engine_call(
                 engine.process_vigilance_system,
                 events['vigilance_events'],
@@ -4182,14 +4235,14 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 ds_events=events.get('ds_events'),
                 event_evidences=vig_evidences,
                 scene_prose=scene_prose_all,
-                scene_privacy=str(intl_vig.get('privacy') or ''),
+                scene_privacy=str(eff_privacy or intl_vig.get('privacy') or ''),
                 traces=intl_vig.get('traces') or {},
                 intel_state=st_vig_now.get('intel') or {},
                 su_stats=(st_vig_now.get('panels') or {}).get('苏婉青') or {},
                 enforce_channel_gate=True,
                 host_biz=host_biz_now,
-                leverage_active=bool(leverage_triggered),
-                host_skills=list((st_vig_now.get('mechanics') or {}).get('host_skills') or []),
+                leverage_active=vig_leverage_active,
+                host_skills=h_skills_vig_now,
                 heroine_passives={
                     hn: int((re.search(r'(\d+)', str(((st_vig_now.get('panels') or {}).get(hn) or {}).get('被动', '0'))) or [0, 0])[1])
                     for hn in save_store.HEROINES
@@ -4500,6 +4553,19 @@ def apply_staged(store,engine,stage,body,files,parsed):
              for key,old in before_values.items() for name,attr in (key,) if key in after_values and after_values[key]!=old]
     extra_changes,state_notes=collect_state_deltas(st_pre_snap,st_final,intimate_meta=intimate_meta)
     changes.extend(extra_changes)
+    for mn_txt in ev_mech_notes:
+        if any(k in mn_txt for k in ('暗箱', '裂痕', '发现几率')):
+            continue
+        state_notes.append({'kind': 'mechanics', 'level': 'info', 'text': mn_txt})
+    op_fin = body.get('operation') if isinstance(body.get('operation'), dict) else {}
+    if op_fin.get('code') == 'keepsake_action' and op_fin.get('action') in ('return_secret', 'confront'):
+        ks_id_op = str(op_fin.get('keepsake_id') or '')
+        ks_pre_obj = next((k for k in ((st_pre_snap.get('intimate') or {}).get('keepsakes') or []) if isinstance(k, dict) and k.get('id') == ks_id_op), None)
+        ks_name_op = (ks_pre_obj or {}).get('name') or ks_id_op
+        if op_fin.get('action') == 'return_secret':
+            state_notes.append({'kind': 'keepsake_action', 'level': 'info', 'text': f"已悄悄放回私密珍藏「{ks_name_op}」"})
+        elif op_fin.get('action') == 'confront':
+            state_notes.append({'kind': 'keepsake_action', 'level': 'info', 'text': f"已当面出示私密珍藏「{ks_name_op}」（失主已知情）"})
     if gift_rejected_info:
         state_notes.append({
             'level': 'warn',
@@ -4510,7 +4576,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
         if int(gift_bonus_info.get('aff_delta') or 0) > 0:
             gb_bits.append(f"好感 +{gift_bonus_info['aff_delta']}")
         if int(gift_bonus_info.get('resentment_delta') or 0) < 0:
-            gb_bits.append(f"暗箱裂痕 {gift_bonus_info['resentment_delta']}")
+            gb_bits.append('心防芥蒂缓和')
         state_notes.append({
             'level': 'positive',
             'text': f"🎁 投其所好：「{gift_bonus_info['item_name']}」正合{gift_bonus_info['recipient']}心意（{'，'.join(gb_bits)}）",
@@ -5043,9 +5109,18 @@ def upgrade_passive_skill(service,body):
             if charm_before is not None and charm_before<100:
                 host_patch['魅力']=min(100,charm_before+1)
                 charm_gain=host_patch['魅力']-charm_before
+            target_patch={'被动':next_info['tag']}
+            shame_clamped=None
+            if cur_lv+1>=4:
+                cur_sh=engine._read_attr_value(memory,target,'羞耻')
+                cur_dp=engine._read_attr_value(memory,target,'堕落') or 0
+                new_cap=max(0,100-int(cur_dp*0.7))
+                if cur_sh is not None and cur_sh>new_cap:
+                    target_patch['羞耻']=new_cap
+                    shame_clamped={'before':cur_sh,'after':new_cap}
             memory=engine._simulate_panel(memory,{
                 '系统宿主':host_patch,
-                target:{'被动':next_info['tag']},
+                target:target_patch,
             })
             charm_note=f"，魅力+{charm_gain}" if charm_gain else ""
             memory=append_echo(
@@ -5063,6 +5138,7 @@ def upgrade_passive_skill(service,body):
                 'exp_before':exp_before,
                 'exp_after':exp_after,
                 'charm_gain':charm_gain,
+                'shame_clamped':shame_clamped,
             })
             return {'status':'committed','receipt':receipt,'replayed':False}
         finally:

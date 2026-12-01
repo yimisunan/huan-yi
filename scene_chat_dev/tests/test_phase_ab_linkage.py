@@ -562,6 +562,93 @@ class PhaseABLinkageTests(unittest.TestCase):
         self.assertEqual(r4.status_code, 200)
         self.assertEqual(r4.get_json()['snapshot']['world']['intel']['leverage_armed'], '')
 
+    def test_r6_r8_r9_biz_radar_leverage_vigilance_social_insight_and_lv4_clamp(self):
+        import save_store
+
+        # R6a: biz_radar adds +2 AFTER base 20 clamp on HOST_11 (商业_战略突破) -> 22
+        mem_file = self.tmp / '存档' / '全局记忆库.txt'
+        st0, ly0, _ = save_store.load_bundle(self.tmp)
+        st0['panels']['系统宿主']['商业嗅觉'] = 0
+        save_store.save_bundle(self.tmp, st0, ly0)
+        res_radar = ic.process_host_system(
+            ['商业_战略突破'],
+            {},
+            str(mem_file),
+            host_skills=['biz_radar'],
+        )
+        self.assertEqual(res_radar['商业嗅觉'], 22)
+
+        # R6b: Leverage suppresses non-witness vigilance even with zero affection drop (violation_drop == 0)
+        st, ly, _ = save_store.load_bundle(self.tmp)
+        st['panels']['系统宿主']['商业嗅觉'] = 65
+        st['panels']['系统宿主']['经验值'] = 300
+        st['intel']['held'] = ['INTEL-001']
+        st['intel']['leverage_charges'] = 2
+        st['vigilance']['位置'] = '徐家主宅'
+        st['vigilance']['目标']['沈知韫']['警惕'] = 10
+        save_store.save_bundle(self.tmp, st, ly)
+        vig_no_lev = ic.process_vigilance_system(
+            {'沈知韫': ['异常行迹']},
+            {},
+            str(mem_file),
+            roll_home=False,
+            active_cast=['沈知韫', '徐承邺'],
+            scene_privacy='open_public',
+            host_biz=65,
+            leverage_active=False,
+        )
+        # Reset vigilance back to 10 and run with leverage_active=True
+        st['vigilance']['目标']['沈知韫']['警惕'] = 10
+        save_store.save_bundle(self.tmp, st, ly)
+        vig_with_lev = ic.process_vigilance_system(
+            {'沈知韫': ['异常行迹']},
+            {},
+            str(mem_file),
+            roll_home=False,
+            active_cast=['沈知韫', '徐承邺'],
+            scene_privacy='open_public',
+            host_biz=65,
+            leverage_active=True,
+        )
+        v_no = int(re.search(r'警惕\s*(\d+)', vig_no_lev['徐承邺_沈知韫']).group(1))
+        v_lev = int(re.search(r'警惕\s*(\d+)', vig_with_lev['徐承邺_沈知韫']).group(1))
+        self.assertLess(v_lev, v_no)
+
+        # R8: social_insight unlocked exposes purely qualitative social_insight_hints (zero digits) and true_reject brief warning
+        st, ly, _ = save_store.load_bundle(self.tmp)
+        st['mechanics']['host_skills'] = ['social_insight']
+        st['npc_mind']['沈知韫'] = {'mood': '', 'mood_ttl': 0, 'preoccupation': '', 'impressions': [], 'resentment': 55}
+        st['panels']['沈知韫']['好感'] = 55
+        st['panels']['沈知韫']['羞耻'] = 90
+        save_store.save_bundle(self.tmp, st, ly)
+        v = ir.view(self.svc.store)
+        hints = v.get('social_insight_hints') or {}
+        self.assertIn('沈知韫', hints)
+        self.assertIn('label', hints['沈知韫'])
+        self.assertFalse(re.search(r'\d', hints['沈知韫']['label']), f'Raw number leaked into hint: {hints}')
+        brief = sc.compile_state_qualitative_brief(v, mem_file.read_text(encoding='utf-8'))
+        self.assertIn('微表情读心预警', brief)
+        self.assertIn('极易遭当场退回', brief)
+
+        # R9: upgrade_passive_skill to Lv.4 immediately clamps target's 羞耻 to 100 - int(dep * 0.7)
+        st, ly, _ = save_store.load_bundle(self.tmp)
+        st['panels']['系统宿主']['经验值'] = 500
+        st['panels']['沈知韫']['被动'] = 3
+        st['panels']['沈知韫']['堕落'] = 50
+        st['panels']['沈知韫']['羞耻'] = 70  # Lv.3 cap = 100 - 30 = 70; Lv.4 cap = 100 - 35 = 65
+        save_store.save_bundle(self.tmp, st, ly)
+        complete_current_playback(self.svc)
+        snap = self.svc.interaction_snapshot()
+        res_lv4 = sp.upgrade_passive_skill(self.svc, {
+            'request_id': 'req-r9-lv4-clamp',
+            'base_revision': snap['revision'],
+            'save_epoch': snap['save_epoch'],
+            'target': '沈知韫',
+        })
+        self.assertEqual(res_lv4['receipt']['level_after'], 'Lv.4')
+        st_after, _, _ = save_store.load_bundle(self.tmp)
+        self.assertEqual(st_after['panels']['沈知韫']['羞耻'], 65)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
