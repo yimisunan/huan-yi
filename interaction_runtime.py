@@ -2852,7 +2852,10 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root):
     raw_op = settlement.get('operation')
     if isinstance(raw_op, str):
         op_s = raw_op.strip()
-        if not op_s or op_s.lower() in ('无', 'none', 'null', 'nil', 'n/a', 'false'):
+        if not op_s or op_s.lower() in (
+            '无', '无操作', 'none', 'null', 'nil', 'n/a', 'false',
+            'no_op', 'noop', 'action', 'a', 'b', 'c', 'custom', 'system', 'rest', 'begin',
+        ):
             settlement['operation'] = None
             cleaned.append('operation(empty_to_none)')
         else:
@@ -2891,6 +2894,16 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root):
         if res.get(opt_field) == '':
             res[opt_field] = None
             cleaned.append(f'resolution.{opt_field}(empty_to_none)')
+    if isinstance(res.get('scene_state'), dict):
+        ss_obj = res['scene_state']
+        for dkey in ('attire_updates', 'trace_adds', 'inter_heroine_deltas', 'body_acts'):
+            if dkey in ss_obj and ss_obj[dkey] in ([], ''):
+                ss_obj[dkey] = {}
+                cleaned.append(f'resolution.scene_state.{dkey}(empty_to_dict)')
+        for lkey in ('present_actors', 'keepsake_adds', 'keepsake_updates', 'shop_adds', 'unlock_secrets'):
+            if lkey in ss_obj and ss_obj[lkey] in ({}, ''):
+                ss_obj[lkey] = []
+                cleaned.append(f'resolution.scene_state.{lkey}(empty_to_list)')
     if res.get('conditions') == '':
         res['conditions'] = None
         cleaned.append('resolution.conditions(empty_to_none)')
@@ -2957,18 +2970,61 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root):
             res['task'] = None
             cleaned.append('resolution.task(cleared_disallowed)')
 
-    # Normalize short event group aliases & drop strictly no-op monitor-target noise:
+    # Normalize short event group aliases, re-route uniquely-owned cross-group registry tags,
+    # deduplicate repeated (group, target, tag) entries, and drop strictly no-op monitor-target noise:
     # vigilance_events(target='徐承邺', tags=['无异常回合']).
     # Non-noop vigilance tags on '徐承邺' are intentionally preserved so strict validation rejects & retries them!
     events = res.get('events')
     if isinstance(events, list):
-        kept = []
+        unique_tag_owner = {}
+        try:
+            eng = rr._engine(root, root)
+            reg_groups = (eng._load_event_registry() or {}).get('groups') or {}
+            tag_owners = {}
+            for gname, gentries in reg_groups.items():
+                for gitem in (gentries or ()):
+                    tname = gitem.get('tag') if isinstance(gitem, dict) else None
+                    if isinstance(tname, str) and tname:
+                        tag_owners.setdefault(tname, set()).add(gname)
+            unique_tag_owner = {t: next(iter(gs)) for t, gs in tag_owners.items() if len(gs) == 1}
+        except Exception:
+            unique_tag_owner = {}
+
+        expanded = []
         for ev in events:
             if isinstance(ev, dict):
                 grp = ev.get('group')
                 if isinstance(grp, str) and grp.strip() in _EVENT_GROUP_ALIASES:
                     ev['group'] = _EVENT_GROUP_ALIASES[grp.strip()]
                     cleaned.append(f"resolution.events.group({grp.strip()}_to_{ev['group']})")
+                grp_now = ev.get('group')
+                raw_tags = ev.get('tags')
+                if (isinstance(grp_now, str) and grp_now != 'host_events'
+                        and isinstance(raw_tags, list) and raw_tags and unique_tag_owner):
+                    same_tags = []
+                    rerouted = {}
+                    for t in raw_tags:
+                        owner_grp = unique_tag_owner.get(t) if isinstance(t, str) else None
+                        if owner_grp and owner_grp != grp_now and owner_grp != 'host_events':
+                            rerouted.setdefault(owner_grp, []).append(t)
+                            cleaned.append(f'resolution.events.reroute({t}:{grp_now}_to_{owner_grp})')
+                        else:
+                            same_tags.append(t)
+                    if rerouted:
+                        if same_tags:
+                            ev['tags'] = same_tags
+                            expanded.append(ev)
+                        for rgrp, rtags in rerouted.items():
+                            moved = copy.deepcopy(ev)
+                            moved['group'] = rgrp
+                            moved['tags'] = rtags
+                            expanded.append(moved)
+                        continue
+            expanded.append(ev)
+
+        kept = []
+        seen_tags = set()
+        for ev in expanded:
             if (isinstance(ev, dict) and ev.get('group') == 'vigilance_events'
                     and ev.get('target') == '徐承邺'
                     and isinstance(ev.get('tags'), list)
@@ -2976,8 +3032,25 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root):
                     and set(ev['tags']) <= {'无异常回合'}):
                 cleaned.append('resolution.events.vigilance(dropped_noop_monitor_target)')
                 continue
+            if (isinstance(ev, dict) and isinstance(ev.get('group'), str)
+                    and isinstance(ev.get('target'), str) and isinstance(ev.get('tags'), list)):
+                grp_k = ev['group']
+                tgt_k = ev['target']
+                dedup_tags = []
+                for t in ev['tags']:
+                    if isinstance(t, str):
+                        sig = (grp_k, tgt_k, t)
+                        if sig in seen_tags:
+                            cleaned.append(f'resolution.events.dedup({grp_k}:{tgt_k}:{t})')
+                            continue
+                        seen_tags.add(sig)
+                    dedup_tags.append(t)
+                if not dedup_tags and ev['tags']:
+                    continue
+                if len(dedup_tags) != len(ev['tags']):
+                    ev['tags'] = dedup_tags
             kept.append(ev)
-        if len(kept) != len(events):
+        if kept != events:
             res['events'] = kept
 
     return cleaned

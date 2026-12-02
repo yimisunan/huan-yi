@@ -3363,8 +3363,15 @@ def resolution(root,files,body):
             raise rr.RoundError('事件必须引用本段实际正文，不以选项或计划作已发生依据（请从 foreground_messages 的 text 中原样逐字截取子串作为 evidence）')
         if group=='ds_events' and ds09_tag in tags and re.search(r'失眠|彻夜未眠|一夜未睡|没合眼|睡不着|通宵未眠', event['evidence']):
             insomnia_targets.add(target)
-        if group=='host_events':grouped[group].extend(tags)
-        else:grouped[group].setdefault(target,[]).extend(tags)
+        if group=='host_events':
+            for t in tags:
+                if t not in grouped[group]:
+                    grouped[group].append(t)
+        else:
+            bucket=grouped[group].setdefault(target,[])
+            for t in tags:
+                if t not in bucket:
+                    bucket.append(t)
     rr._validate_event_fields(Path(root),engine,grouped)
     if kind == 'action':
         player_in_txt = str(body.get('input') or body.get('action') or '')

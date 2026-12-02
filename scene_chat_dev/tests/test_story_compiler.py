@@ -1363,6 +1363,52 @@ class StoryCompilerTests(unittest.TestCase):
         )
         self.assertFalse(any('辈分称谓纠偏' in w for w in res_ok['warnings']), res_ok)
 
+    def test_stage2_sanitizer_handles_operation_echo_dup_tags_reroute_and_empty_scene_state(self):
+        import interaction_runtime as ir
+        import save_store as _ss
+
+        st_cur, ms_cur, _ = _ss.load_bundle(ROOT)
+        mock_files = {
+            _ss.SAVE_STATE_PATH: json.dumps(st_cur, ensure_ascii=False).encode('utf-8'),
+            _ss.MEMORY_STORE_PATH: json.dumps(ms_cur, ensure_ascii=False).encode('utf-8'),
+        }
+        ctx_mock = {'action': '测试', 'operation': None}
+
+        # Reproduces logs [33], [34], [36], [38]:
+        # - operation: "C" (category echo instead of "")
+        # - scene_state.body_acts: [] (empty list instead of {})
+        # - shame_events duplicating C烈度_深度 across 2 entries + misplacing 刺激_物理 (ds_events) inside shame_events
+        settle = {
+            'operation': 'C',
+            'resolution': {
+                'category': 'C',
+                'scene_state': {'body_acts': [], 'attire_updates': '', 'keepsake_adds': {}},
+                'events': [
+                    {'group': 'shame_events', 'target': '沈知韫', 'tags': ['C烈度_深度', '刺激_物理'], 'evidence': '片段1'},
+                    {'group': 'shame_events', 'target': '沈知韫', 'tags': ['C烈度_深度'], 'evidence': '片段2'},
+                    {'group': 'ds_events', 'target': '沈知韫', 'tags': ['刺激_物理', '消耗_剧烈抗拒'], 'evidence': '片段3'},
+                ],
+            },
+        }
+        cleaned = ir._sanitize_settlement_mechanical_noise(settle, ctx_mock, mock_files, ROOT)
+        self.assertIsNone(settle['operation'])
+        self.assertEqual(settle['resolution']['scene_state']['body_acts'], {})
+        self.assertEqual(settle['resolution']['scene_state']['attire_updates'], {})
+        self.assertEqual(settle['resolution']['scene_state']['keepsake_adds'], [])
+
+        evs = settle['resolution']['events']
+        shame_tags = [t for e in evs if e['group'] == 'shame_events' and e['target'] == '沈知韫' for t in e['tags']]
+        ds_tags = [t for e in evs if e['group'] == 'ds_events' and e['target'] == '沈知韫' for t in e['tags']]
+        self.assertEqual(shame_tags, ['C烈度_深度'])
+        self.assertEqual(ds_tags, ['刺激_物理', '消耗_剧烈抗拒'])
+        self.assertTrue(any('reroute(刺激_物理' in c for c in cleaned), cleaned)
+        self.assertTrue(any('dedup(' in c for c in cleaned), cleaned)
+
+        # Non-category bogus string in operation (e.g. "move_player") MUST NOT be silently cleared
+        bad_op = {'operation': 'move_player', 'resolution': {'category': 'C', 'events': []}}
+        ir._sanitize_settlement_mechanical_noise(bad_op, ctx_mock, mock_files, ROOT)
+        self.assertEqual(bad_op['operation'], 'move_player')
+
 
 if __name__ == '__main__':
     unittest.main()

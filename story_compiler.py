@@ -2902,7 +2902,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '{"op":"add","kind":"promise|milestone|secret|clue|relationship","importance":1-5,"text":"<=100字","private_host":false,"known_by":["可选精准知情角色"]} / '
             '{"op":"update","id":"A-号","text":"<=100字"} / {"op":"resolve","id":"A-号","note":"<=40字"}；'
             'chronicle_digest仅在含chronicle_archive_request时填{"public":"<=260字","views":{"角色":"<=140字"}}，禁将私密混入public或泄K01绝密（K01=徐志北系亡夫遗嘱唯一合法继承人，仅沈知韫知情）。\n'
-            '7. operation：requested非空且未拒绝则原样返回（拒写""并在handoff说明）；requested空但含free_text_item_hint且正文确已动用时按hint补发。\n'
+            '7. operation：requested非空且未拒绝则原样返回（拒写""并在handoff说明）；requested空但含free_text_item_hint且正文确已动用时按hint补发；无操作一律写""（严禁填"A"/"B"/"C"等档位字母）。同一(group,target)下禁报重复标签。\n'
             '8. checks：intent/knowledge/action/pace 四条具体单行依据，禁“已读取/通过/同上”。\n'
             '9. quality_flags：无问题[]；违括号显形/反派滤镜/代打/选项同质化(对照prev_turn_brief.prev_options记"option_stagnation")简列；'
             '明显OOC对照persona_anchors及当前阶段记"persona_ooc:<角色>:<≤24字>"（仅严重偏离，禁长段直白剖析仅约束[D:]开口台词，[T:]私密心声与stage2/3亲密态自然放宽勿误报）；'

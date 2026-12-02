@@ -5,6 +5,7 @@
 
 | 文档 | 覆盖时期 | 精炼摘要 |
 |---|---|---|
+| [2026.12-02-Stage2副模型结算机械噪声清洗加固（operation档位回显、跨组标签归位与重复标签去重）.md](2026.12-02-Stage2副模型结算机械噪声清洗加固（operation档位回显、跨组标签归位与重复标签去重）.md) | 2026-12-02（现行） | 针对实机日志排查加固 Stage 2 `_sanitize_settlement_mechanical_noise()` 与 `story_progression` 合并逻辑：`operation` 档位字母回显（`A`/`B`/`C`/`CUSTOM` 等）归 `None`、`scene_state` 空容器对齐（`body_acts:[]→{}`）、唯一归属跨组注册标签自动归位、同 `(group,target,tag)` 双保险保序去重及 Stage 2 提示词防呆 |
 | [2026.12-02-徐念薇二姐辈分称谓全链路锁死与倒置守卫修复.md](2026.12-02-徐念薇二姐辈分称谓全链路锁死与倒置守卫修复.md) | 2026-12-02（现行） | 消除 `narrative.vigilance` / `VIGILANCE_PROFILE` / 前端 `STAT_GUIDE` 裸写「妹妹」导致的视角歧义；Zone 0 `char.徐志北` 与 `lore.驻地` 及 `_build_available_destinations()` 锁死「二姐徐念薇」辈分；`guardrail_check(..., decision=None)` 新增 `_detect_xnw_kinship_inversion()` 实时拦截非徐承邺视角误称妹妹并同步重建 Operit 世界书 |
 | [2026.12-01-主界面剧场游戏化重构与零资源WebAudio触感音效系统.md](2026.12-01-主界面剧场游戏化重构与零资源WebAudio触感音效系统.md) | 2026-12-01（现行） | 主界面去后台化剧场视觉重构（胶片/宣纸微颗粒与亲密/警觉动态边晕、铭刻氛围带、天平落印结算缎带、两层全宽抉择头与鎏金抉择笺、典籍底座与双主题精调）+ 零资源 Web Audio 程序化触感音效引擎（`createUiSoundEngine`/`uiCue` 11 类拟真音色、鎏金/纸韵双质感、人声期自动柔化与「声景与音效」试听面板，47/47 全绿） |
 | [2026.12-01-全属性联动、情色第一人称心声与技能体系R1至R9审计修复.md](2026.12-01-全属性联动、情色第一人称心声与技能体系R1至R9审计修复.md) | 2026-12-01（现行） | 全属性联动、`[T:]` 情色第一人称内心戏与技能体系 R1–R9（P0–P2）全链路修复：`gift_rejected` 白名单、排卵期 `1.25×` 湿润与精准 `DS_17`、`visible!=False` 痕迹与 `eff_privacy`、`[T:]` 流式/窥视保活/零空点/K01 与 `_visible_prose_messages()` 隔离、`narrative.intimate` `[T:]` 专轨、`biz_radar +2` 破软顶、杠杆护盾解耦、`social_insight` 零数值泄露徽标、`inter_heroine>=2` 收益与被动 Lv.4 即刻夹紧（47/47 全绿） |
