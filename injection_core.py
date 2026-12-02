@@ -1965,7 +1965,7 @@ VIGILANCE_PROFILE = {
         "ethical_blindspot_below": 45,  # <45 时先入为主疑「争家业/偏心」，不疑母子私情
     },
     "徐念薇": {
-        "role_label": "妹妹 · 易掩护",
+        "role_label": "二姐(承邺养妹) · 易掩护",
         "gain_mult": 0.65,      # 异常行迹 +6 / 眼线 +3
         "witness_gain": 15,     # 目击/实锤绕过日常折扣按满额结算
         "decay_per_hour": 3.0,  # 最快衰减

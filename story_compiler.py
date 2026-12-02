@@ -295,7 +295,7 @@ def compile_relationships(root, cast, references=()):
         },
         'beliefs': beliefs,
         'forms': forms,
-        'rule': '称谓为合法候选（f正式/r放松/b商务/i私密亲密，未单列场合沿用f或r；s自称/a称呼），承接上下文可用我/你或省略；常规/公开场对母亲/姐姐/嫂子/大哥严禁直呼名字，i私密称谓仅对独处或失守的对应特定对象单独生效、禁扩散至同场旁观亲属；绝密仅限known_only_by本人，严禁向unknown_by_present泄露或碰巧知晓。',
+        'rule': '称谓为合法候选（f正式/r放松/b商务/i私密亲密，未单列场合沿用f或r；s自称/a称呼），可用我/你或省略；徐念薇系徐志北二姐/养姐，禁误称妹妹；常规/公开场对母亲/姐姐/嫂子/大哥禁直呼名字，i私密称谓仅对独处或失守对象生效、禁扩散；绝密仅限known_only_by，禁向unknown_by_present泄露。',
     }
 
 
@@ -1740,10 +1740,10 @@ def _build_available_destinations(root, current_location, weekday, clock):
         except ValueError:
             hour = None
     hints = {
-        '徐家主宅': '母子常住/徐念薇夜间周末回宅',
+        '徐家主宅': '母子常住/二姐徐念薇夜间周末回宅',
         '公司': '沈知韫工作日08-15:59' if is_workday else '周末多空',
-        '大学': '徐念薇工作日08-16:59' if (is_workday and (hour is None or 8 <= hour < 17)) else '美院',
-        '工作室': '徐念薇校外画室' + ('/工作日17:00-21:59' if is_workday else ''),
+        '大学': '二姐徐念薇工作日08-16:59' if (is_workday and (hour is None or 8 <= hour < 17)) else '美院',
+        '工作室': '二姐徐念薇校外画室' + ('/工作日17:00-21:59' if is_workday else ''),
         '市中心顶层公寓': '苏婉青常住',
     }
     return [f'{loc}({hints[loc]})' if loc in hints else loc for loc in locations if loc != current_location]
@@ -3593,13 +3593,55 @@ _NARRATION_REVEAL_RE = re.compile(
 _HOST_INNER_RE = re.compile(
     r'心里|心中|暗自|暗忖|暗想|心底|脑海|念头|不动声色|没有说破|未曾说破|不能说破|只字未提'
 )
+_XNW_CHENGYE_QUALIFIER_RE = re.compile(
+    r'(?:徐?承邺|大哥|养兄|长兄)(?:的|这位|那位|那个)?(?:养妹|妹妹|小妹)|兄妹'
+)
+_XNW_SISTER_INVERSION_RE = re.compile(r'妹妹|养妹|小妹')
+_XNW_CONTEXT_HINT_RE = re.compile(r'念薇|画室|工作室|美院|二姐')
+
+
+def _detect_xnw_kinship_inversion(cast_set, messages, decision=None):
+    """Detect non-徐承邺 prose or decision options that mislabel 二姐徐念薇 as 妹妹/养妹/小妹."""
+    xnw_present = '徐念薇' in cast_set
+    candidates = []
+    for m in (messages or ()):
+        if not isinstance(m, dict):
+            continue
+        speaker = str(m.get('speaker') or '').strip()
+        if speaker == '徐承邺':
+            continue
+        txt = str(m.get('text') or '').strip()
+        if txt:
+            candidates.append((m.get('kind') or 'text', speaker, txt))
+    if isinstance(decision, dict):
+        pr = str(decision.get('prompt') or '').strip()
+        if pr:
+            candidates.append(('decision.prompt', '', pr))
+        for opt in (decision.get('options') or ()):
+            if isinstance(opt, dict):
+                ot = str(opt.get('text') or '').strip()
+                if ot:
+                    candidates.append((f"decision.{opt.get('id') or 'opt'}", '', ot))
+    for source, speaker, raw in candidates:
+        cleaned = _XNW_CHENGYE_QUALIFIER_RE.sub('', raw)
+        m_inv = _XNW_SISTER_INVERSION_RE.search(cleaned)
+        if not m_inv:
+            continue
+        if _XNW_CONTEXT_HINT_RE.search(cleaned) or (xnw_present and source in ('dialogue', 'action', 'narration', 'thought')):
+            return {
+                'source': source,
+                'speaker': speaker,
+                'term': m_inv.group(0),
+                'excerpt': raw[:80],
+            }
+    return None
 
 
 def guardrail_check(root, location, cast, messages, memory_text='', *,
                     secrets_unlocked=(), allow_player_dialogue=False,
                     max_player_dialogue=MAX_PLAYER_DIALOGUE_PER_TURN,
-                    panels=None, intimate_active=False):
-    """Zero-cost deterministic checks protecting speaker sovereignty, info-gap secrets, and residence locks."""
+                    panels=None, intimate_active=False, decision=None):
+    """Zero-cost deterministic checks protecting speaker sovereignty, info-gap secrets, kinship, and residence locks."""
     root = Path(root)
     warnings = []
     cast_set = set(cast or [])
@@ -3758,6 +3800,22 @@ def guardrail_check(root, location, cast, messages, memory_text='', *,
                 warnings.append(
                     f'人设话量软提示：{cname}在日常低好感态本幕发言偏密（{len(spoken)}句/{total_chars}字），可留意是否偏向话多外化。'
                 )
+
+    # 6. Kinship seniority guard: 徐念薇 is 徐志北's elder sister (二姐/养姐), never 妹妹.
+    kin_hit = _detect_xnw_kinship_inversion(cast_set, messages, decision)
+    if kin_hit:
+        warnings.append(
+            f'辈分称谓纠偏：徐念薇是徐志北的二姐/养姐（长志北数月），检测到 {kin_hit["source"]} 误写为「{kin_hit["term"]}」。'
+        )
+        review_signals.append({
+            'kind': 'persona_ooc',
+            'char': '徐念薇',
+            'source': 'guardrail',
+            'title': '辈分称谓倒置，待你裁夺',
+            'reason': f'将二姐徐念薇误写为「{kin_hit["term"]}」（徐念薇长志北数月，系徐志北养姐/二姐）',
+            'excerpt': kin_hit['excerpt'],
+            'recovery_hint': '徐念薇是徐志北的二姐/养姐（长志北数月），严禁在徐志北/沈知韫视角、旁白或抉择选项中将她写成「妹妹/养妹/小妹」；请一律改称「二姐/姐姐」。',
+        })
 
     res = {'ok': True, 'warnings': warnings}
     if review_signals:

@@ -1309,6 +1309,60 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertEqual(len(settle_real_err['resolution']['events']), 1,
                          'Non-noop monitor-target vigilance event must NOT be stripped so strict validator rejects it')
 
+    def test_xunianwei_elder_sister_kinship_lock_and_guardrail(self):
+        # 1. Offstage cast (only 沈知韫 present) still includes R10 (徐念薇是徐志北的养姐、二姐) & seniority lock
+        rels = sc.compile_relationships(ROOT, cast=['沈知韫'])
+        self.assertTrue(any('徐念薇是徐志北的养姐、二姐' in s for s in rels['shared']), rels['shared'])
+        self.assertIn('徐念薇系徐志北二姐', rels['rule'])
+        self.assertIn('禁误称妹妹', rels['rule'])
+
+        # 2. Destination hints explicitly mark 二姐徐念薇
+        dests = sc._build_available_destinations(ROOT, '徐家主宅', '周一', {'day': 1, 'time': '16:55'})
+        joined_dests = ' | '.join(dests)
+        self.assertIn('二姐徐念薇校外画室', joined_dests)
+        self.assertIn('二姐徐念薇', joined_dests)
+
+        # 3. Vigilance profile & Zone 0 disambiguate 承邺养妹 vs 宿主二姐
+        import injection_core as ic
+        self.assertIn('二姐', ic.VIGILANCE_PROFILE['徐念薇']['role_label'])
+        zone0 = sc.build_zone0_global(ROOT, mode='dual_stream_v2')
+        self.assertIn('徐念薇（20岁养姐/二姐', zone0)
+
+        # 4. Guardrail catches real-world regression from 存档.zip (decision option calling 徐念薇 妹妹)
+        bad_decision = {
+            'prompt': '天色将近五点，你打算？',
+            'options': [
+                {'id': 'A', 'text': '留在主宅陪母亲喝茶。'},
+                {'id': 'B', 'text': '谢过母亲的提点，动身去徐念薇的校外画室探望妹妹。'},
+                {'id': 'C', 'text': '上楼回房整理账本。'},
+            ],
+        }
+        res_bad = sc.guardrail_check(
+            ROOT, '徐家主宅', ['沈知韫'],
+            [{'kind': 'narration', 'speaker': '', 'text': '窗外渐暗。'}],
+            decision=bad_decision,
+        )
+        self.assertTrue(any('辈分称谓纠偏' in w for w in res_bad['warnings']), res_bad)
+        self.assertTrue(any(sig.get('char') == '徐念薇' for sig in res_bad.get('review_signals') or ()), res_bad)
+
+        # 5. Legitimate elder-brother framing (徐承邺 speaking or explicit 承邺养妹) MUST NOT false-positive
+        res_ok = sc.guardrail_check(
+            ROOT, '徐家主宅', ['沈知韫', '徐承邺'],
+            [
+                {'kind': 'dialogue', 'speaker': '徐承邺', 'text': '念薇这妹妹整天泡在画室。'},
+                {'kind': 'narration', 'speaker': '', 'text': '徐念薇虽是徐承邺的养妹，却是徐志北的二姐。'},
+            ],
+            decision={
+                'prompt': '此刻你打算？',
+                'options': [
+                    {'id': 'A', 'text': '动身去二姐徐念薇的校外画室看看。'},
+                    {'id': 'B', 'text': '留下来继续陪母亲。'},
+                    {'id': 'C', 'text': '给大嫂发条消息。'},
+                ],
+            },
+        )
+        self.assertFalse(any('辈分称谓纠偏' in w for w in res_ok['warnings']), res_ok)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -3111,6 +3111,7 @@ def assemble(story, key, job, result, context, audit):
         allow_player_dialogue=(protagonist_style == 'faithful'),
         panels=bundle_state.get('panels'),
         intimate_active=intimate_active,
+        decision=result.get('decision'),
     )
     accepted_audit = {**audit, **extra_audit, 'checks': result['checks']}
     if context.get('delivered_echo_ids'):
