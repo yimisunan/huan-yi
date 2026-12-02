@@ -63,10 +63,12 @@
 - 推送事件类型：`story_stream`（流式预览帧）、`committed`（事务落盘完成）、`task_state`（任务状态变更）、`bridge_state`（桥接运行态/模型/配置变化）、`save_reset`（新档重置完成）。
 
 ### 2.4 纯内存 `_stream_preview`、付费语音预热门禁与 `allow_settlement_retry` 协议
-- **纯内存预览与分级语音预热（[`stream_chunk()`](../../story_service.py) & [`_trigger_tts_prewarm()`](../../story_service.py)）**：
-  - 仅在任务为 `live_interaction` 且处于 `generating`、持有合法租约时接受 `POST /api/story/worker/<key>/stream`。
-  - 要求单调 `revision >= 0`（旧帧忽略）、`stage ∈ {'thinking', 'streaming', 'settling'}`，并按 `context['cast']` 过滤非法说话人与超长句（≤4000 字传输防呆）；流式到达触发 `_trigger_tts_prewarm(..., stage=stage)`：默认免费档 `voice_tier: "free"` 保持 100% 原样（`streaming`/`settling` 均预热前 3 句），切换付费档时自动启用保护门禁（客户端静音跳过、跳过 `streaming` 待 `settling` 再预热且限前 2 句），并同构附带 `context_hint`（相邻同角色动作兜底）、`voice_script`（若存在）与张力 `expressive_boost`。
-  - 数据仅存 `self._stream_preview` 内存字典，**绝不写入 `tasks.json` 或 `RoundStore`**；在 `new_game`、`claim`、租约超时、失败、取消或 `_finish()` 结束时立即 `_clear_preview()`。
+- **纯内存预览、Stage 1 前置门禁与早期断点保底（[`stream_chunk()`](../../story_service.py) & [`_trigger_tts_prewarm()`](../../story_service.py)）**：
+  - 仅在任务为 `live_interaction` 且处于 `generating`、持有合法租约时接受 `POST /api/story/worker/<key>/stream`（可选附带 `stage1_checkpoint`）。
+  - 要求单调 `revision >= 0`（旧帧忽略）、`stage ∈ {'thinking', 'streaming', 'settling', 'settling_retry'}`，并按 `context['cast']` 过滤非法说话人与超长句（≤4000 字传输防呆）。
+  - **零延迟前置护栏门禁与提前保底**：当 `stage ∈ {'settling', 'settling_retry'}` 时，若携带 `stage1_checkpoint` 立即调用 `ir.save_stage1_checkpoint()` 原子落盘并置位 `has_stage1_checkpoint = True`（防止 Stage 2 途中崩溃或断网丢稿，且 `submit_result()` 收到无断点的裸错误上报时自动经 `ir.load_stage1_checkpoint()` 校验并保留已有早期断点）；同时对清洗后的 `clean_msgs` 执行 `< 2ms` 一级 `guardrail_check()`，将 `stage1_ready`（布尔）与 `stage1_guard_error` 写入预览帧、SSE `story_stream` 及接口返回，未过检时阻止前端「先幕后结」揭幕与 `settling` 语音预热。
+  - 流式到达触发 `_trigger_tts_prewarm(..., stage=stage)`：默认免费档 `voice_tier: "free"` 保持 100% 原样（`streaming` 与过检 `settling` 预热前 3 句），切换付费档时自动启用保护门禁（客户端静音跳过、跳过 `streaming` 待过检 `settling` 再预热且限前 2 句），并同构附带 `context_hint`（相邻同角色动作兜底）、`voice_script`（若存在）与张力 `expressive_boost`。
+  - 预览帧数据仅存 `self._stream_preview` 内存字典，**绝不写入 `tasks.json` 或 `RoundStore`**；在 `new_game`、`claim`、租约超时、失败、取消或 `_finish()` 结束时立即 `_clear_preview()`。
 - **后台结算原地重试协议（[`result()`](../../story_service.py)）**：
   - 双阶段第 1、2 次提交携带 `allow_settlement_retry: true` 与 `dual_stage_version: 1`；服务端先经 `_sanitize_settlement_mechanical_noise()` 清洗无歧义机械噪声，再试运行 `ir.assemble()` 与 `ir.validate()`。
   - 若抛 `RoundError`（非 `ConflictError`）且错误原因**不含** Stage 1 前台/红线不可重试关键字（例外：错误含 `可补充 fallback_decision` 时允许补全），**保留 `generating` 状态、租约与预扣不退**，返回 HTTP `200 {"retryable_settlement": true, "error": "...", "task": ...}` 供桥接原地重跑 Stage 2；命中 Stage 1 不可重试错则立刻结束不烧 Stage 2 额度。

@@ -645,6 +645,320 @@ console.log('UI_SOUND_ENGINE_OK', JSON.stringify({ oscCount, noiseCount, resumed
         self.assertEqual(proc.returncode, 0, f'UI sound probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}')
         self.assertIn('UI_SOUND_ENGINE_OK', proc.stdout)
 
+    def test_staged_reveal_pipeline_contracts_and_state_machine(self):
+        import subprocess
+
+        html = (REPO / 'main_template.html').read_text(encoding='utf-8')
+        css = (REPO / 'story_client.css').read_text(encoding='utf-8')
+        js = (REPO / 'story_client.js').read_text(encoding='utf-8')
+
+        for dom_id in (
+            'bgSettlePill', 'inlineSettleSheet', 'inlineSettleBadge',
+            'inlineSettleTitle', 'inlineSettleSub', 'inlineSettleCloseBtn',
+            'inlineSettleLogDetails', 'inlineSettleLogPre',
+            'inlineSettleRetryBtn', 'inlineSettleFullRetryBtn', 'inlineSettleCopyDiagBtn',
+        ):
+            self.assertIn(f'id="{dom_id}"', html, f'Missing staged reveal DOM id: {dom_id}')
+        for css_marker in (
+            '13. Staged Reveal Background Settle Pill & Inline Recovery Sheet',
+            '.bg-settle-pill', '.inline-settle-sheet', 'white-space: nowrap',
+        ):
+            self.assertIn(css_marker, css, f'Missing staged reveal CSS marker: {css_marker}')
+        for js_marker in (
+            "displayMode: 'staged'", '先幕后结', '全等幕布',
+            'function armStagedReveal(', 'function prewarmFirstLineForCurtain(',
+            'function syncBgSettleUI(', 'autoComplete = false',
+        ):
+            self.assertIn(js_marker, js, f'Missing staged reveal JS marker: {js_marker}')
+
+        probe = r"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+const html = fs.readFileSync(process.argv[1], 'utf8');
+const js = fs.readFileSync(process.argv[2], 'utf8');
+const voiceJs = fs.readFileSync(process.argv[3], 'utf8');
+
+class ClassList {
+  constructor() { this.set = new Set(); }
+  add(...xs) { xs.forEach(x => x && this.set.add(x)); }
+  remove(...xs) { xs.forEach(x => this.set.delete(x)); }
+  toggle(x, force) {
+    if (force === undefined) { if (this.set.has(x)) { this.set.delete(x); return false; } this.set.add(x); return true; }
+    if (force) this.set.add(x); else this.set.delete(x);
+    return !!force;
+  }
+  contains(x) { return this.set.has(x); }
+}
+class Elem {
+  constructor(tag, id = '') {
+    this.tagName = String(tag || 'DIV').toUpperCase();
+    this.id = id;
+    this.classList = new ClassList();
+    this.style = { setProperty() {}, removeProperty() {} };
+    this.dataset = {};
+    this.attrs = {};
+    this.children = [];
+    this.parentElement = null;
+    this.hidden = false;
+    this.disabled = false;
+    this.open = false;
+    this.value = '';
+    this._text = '';
+    this.listeners = {};
+    this.scrollTop = 0; this.scrollHeight = 400; this.clientHeight = 400;
+  }
+  get textContent() { return this._text; }
+  set textContent(v) { this._text = String(v ?? ''); }
+  get className() { return [...this.classList.set].join(' '); }
+  set className(v) { this.classList.set = new Set(String(v || '').split(/\s+/).filter(Boolean)); }
+  get childElementCount() { return this.children.length; }
+  get options() { return this.children; }
+  get firstElementChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children[this.children.length - 1] || null; }
+  setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'class') this.className = v; }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  append(...ns) { ns.forEach(n => { if (n && typeof n === 'object') { n.parentElement = this; this.children.push(n); } }); }
+  insertBefore(n, ref) {
+    if (!n || typeof n !== 'object') return;
+    n.parentElement = this;
+    const idx = ref ? this.children.indexOf(ref) : -1;
+    if (idx >= 0) this.children.splice(idx, 0, n);
+    else this.children.push(n);
+  }
+  removeChild(n) { const i = this.children.indexOf(n); if (i >= 0) this.children.splice(i, 1); }
+  replaceChildren(...ns) { this.children = []; this.append(...ns); }
+  addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+  removeEventListener() {}
+  querySelectorAll() { return []; }
+  querySelector() { return null; }
+  closest() { return null; }
+  cloneNode() { return new Elem(this.tagName); }
+  setSelectionRange() {}
+  getBoundingClientRect() { return { top: 0, bottom: 40, left: 0, right: 320, width: 320, height: 40 }; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  focus() {}
+  select() {}
+  remove() { if (this.parentElement) this.parentElement.removeChild(this); }
+  scrollTo() {}
+  load() {}
+  pause() {}
+  play() { return Promise.resolve(); }
+  set src(v) { this._src = v; }
+  get src() { return this._src || ''; }
+}
+
+const byId = new Map();
+for (const m of html.matchAll(/<([a-zA-Z0-9-]+)[^>]*\bid="([^"]+)"/g)) {
+  const el = new Elem(m[1], m[2]);
+  if (m[2] === 'stageCurtain' || m[2] === 'inlineSettleSheet' || m[2] === 'bgSettlePill') el.hidden = true;
+  byId.set(m[2], el);
+}
+
+const baseWorld = {
+  location: '徐家主宅',
+  cast: ['沈知韫'],
+  presence: { '徐志北': '徐家主宅', '沈知韫': '徐家主宅' },
+  interaction: { count: 1, actions: 1 },
+  items: [],
+  characters: [],
+  host: { name: '徐志北', attributes: {} },
+  policy: { locations: ['徐家主宅', '公司'] },
+  progression: { stamina: 90, max_stamina: 100, points: 20, item_budget: 2, runtime: { phase: 'day', day: 1, time: '09:00', clock: { day: 1, time: '09:00' } }, costs: { A: 5, B: 10, C: 15 } },
+  visual_assets: { scenes: {}, characters: {} },
+};
+
+const prevTurn = {
+  id: 'seg-1', sequence: 1, action: '进入客厅',
+  messages: [{ kind: 'narration', speaker: '', text: '清晨阳光落在窗台。' }],
+  decision: { prompt: '下一步？', options: [{ id: 'A', label: 'A', text: '上前打招呼' }] },
+};
+
+const newMsgs = [
+  { kind: 'narration', speaker: '', text: '茶香在微风里轻轻漾开。' },
+  { kind: 'narration', speaker: '', text: '她把温热的瓷杯推到你手边。' },
+];
+
+const snapshots = [
+  // 0: streaming (curtain MUST stay up)
+  {
+    interaction_protocol: 3, save_epoch: 'ep-1', revision: 'rev-1', state_version: 1,
+    bridge_connected: true, playback: { segment_id: 'seg-1', revealed: 1, total: 1, completed: true },
+    history: [prevTurn], world: baseWorld,
+    task: { request_id: 'req-1', status: 'generating', action: '上前打招呼', selection: { option_id: 'A' } },
+    stream_preview: { request_id: 'req-1', stage: 'streaming', revision: 1, messages: [newMsgs[0]], stage1_ready: false },
+  },
+  // 1: settling with stage1_ready=false (guardrail blocked -> curtain MUST stay up)
+  {
+    interaction_protocol: 3, save_epoch: 'ep-1', revision: 'rev-1', state_version: 2,
+    bridge_connected: true, playback: { segment_id: 'seg-1', revealed: 1, total: 1, completed: true },
+    history: [prevTurn], world: baseWorld,
+    task: { request_id: 'req-1', status: 'generating', action: '上前打招呼', selection: { option_id: 'A' } },
+    stream_preview: { request_id: 'req-1', stage: 'settling', revision: 2, messages: newMsgs, stage1_ready: false, stage1_guard_error: 'K01泄露' },
+  },
+  // 2: settling with stage1_ready=true -> curtain lifts, reader sees line 1, pill shows settling
+  {
+    interaction_protocol: 3, save_epoch: 'ep-1', revision: 'rev-1', state_version: 3,
+    bridge_connected: true, playback: { segment_id: 'seg-1', revealed: 1, total: 1, completed: true },
+    history: [prevTurn], world: baseWorld,
+    task: { request_id: 'req-1', status: 'generating', action: '上前打招呼', selection: { option_id: 'A' } },
+    stream_preview: { request_id: 'req-1', stage: 'settling', revision: 3, messages: newMsgs, stage1_ready: true },
+  },
+  // 3: mid-read Stage-2 failure -> preview retained, NO curtain drop, pill switches to error
+  {
+    interaction_protocol: 3, save_epoch: 'ep-1', revision: 'rev-1', state_version: 4,
+    bridge_connected: true, playback: { segment_id: 'seg-1', revealed: 1, total: 1, completed: true },
+    history: [prevTurn], world: baseWorld,
+    task: { request_id: 'req-1', status: 'failed', action: '上前打招呼', error: '副模型JSON格式错误', has_stage1_checkpoint: true },
+  },
+  // 4: after resume_stage2 retry queued/generating -> still no curtain flash
+  {
+    interaction_protocol: 3, save_epoch: 'ep-1', revision: 'rev-1', state_version: 5,
+    bridge_connected: true, playback: { segment_id: 'seg-1', revealed: 1, total: 1, completed: true },
+    history: [prevTurn], world: baseWorld,
+    task: { request_id: 'req-1', status: 'generating', action: '上前打招呼', resume_stage2: true, has_stage1_checkpoint: true },
+    stream_preview: { request_id: 'req-1', stage: 'settling', revision: 4, messages: newMsgs, stage1_ready: true },
+  },
+  // 5: Stage 2 committed while user waited at chapter end -> triggers two-step catchUpPlayback
+  {
+    interaction_protocol: 3, save_epoch: 'ep-1', revision: 'rev-2', state_version: 6,
+    bridge_connected: true, playback: { segment_id: 'seg-2', revealed: 1, total: 2, completed: false },
+    history: [prevTurn, { id: 'seg-2', sequence: 2, action: '上前打招呼', messages: newMsgs, decision: prevTurn.decision }],
+    world: baseWorld,
+    task: { request_id: 'req-1', status: 'committed', action: '上前打招呼' },
+  },
+];
+
+let snapIdx = 0;
+const progressCalls = [];
+const retryCalls = [];
+const storage = new Map([['abyss_ui_prefs_v1', JSON.stringify({ displayMode: 'stream' })]]);
+
+const docEl = new Elem('html');
+const bodyEl = new Elem('body');
+const sandbox = {
+  console, setTimeout, clearTimeout, setInterval, clearInterval, URL,
+  addEventListener: () => {}, removeEventListener: () => {},
+  innerWidth: 390, innerHeight: 844,
+  crypto: { randomUUID: () => 'uuid-test-1' },
+  navigator: { vibrate: () => {} },
+  matchMedia: () => ({ matches: true, addEventListener() {} }),
+  requestAnimationFrame: fn => setTimeout(fn, 0),
+  cancelAnimationFrame: id => clearTimeout(id),
+  localStorage: {
+    getItem: k => storage.has(k) ? storage.get(k) : null,
+    setItem: (k, v) => storage.set(k, String(v)),
+    removeItem: k => storage.delete(k),
+  },
+  document: {
+    hidden: false, documentElement: docEl, body: bodyEl,
+    getElementById: id => byId.get(id) || null,
+    createElement: tag => new Elem(tag),
+    createElementNS: (_ns, tag) => new Elem(tag),
+    createTextNode: txt => ({ nodeType: 3, textContent: String(txt) }),
+    querySelectorAll: () => [], querySelector: () => null, addEventListener: () => {},
+  },
+  fetch: async (url, init = {}) => {
+    const u = String(url);
+    if (u.startsWith('/api/story/live/progress')) {
+      const body = JSON.parse(init.body || '{}');
+      progressCalls.push(body);
+      const out = {
+        compact: true, save_epoch: 'ep-1', revision: 'rev-2', state_version: 7 + progressCalls.length,
+        playback: { segment_id: body.segment_id, revealed: body.revealed, total: 2, completed: !!body.completed },
+        history: [{ id: 'seg-2', sequence: 2, action: '上前打招呼', messages: newMsgs, decision: prevTurn.decision }],
+        world: baseWorld,
+      };
+      return { ok: true, status: 200, json: async () => out, text: async () => JSON.stringify(out) };
+    }
+    if (u.includes('/retry')) {
+      retryCalls.push(JSON.parse(init.body || '{}'));
+      snapIdx = 4;
+      return { ok: true, status: 200, json: async () => ({ task: snapshots[4].task }), text: async () => '{}' };
+    }
+    if (u.startsWith('/api/story/diagnostics')) {
+      const d = { copy_text: '【诊断】副模型JSON格式错误' };
+      return { ok: true, status: 200, json: async () => d, text: async () => JSON.stringify(d) };
+    }
+    if (u.startsWith('/api/story/live')) {
+      const s = snapshots[snapIdx];
+      return { ok: true, status: 200, json: async () => s, text: async () => JSON.stringify(s) };
+    }
+    return { ok: true, status: 200, json: async () => ({}), text: async () => '{}' };
+  },
+  EventSource: undefined, AbortController,
+  Headers: typeof Headers !== 'undefined' ? Headers : class {},
+  Response: typeof Response !== 'undefined' ? Response : class {},
+};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+const ctx = vm.createContext(sandbox);
+vm.runInContext(voiceJs, ctx);
+vm.runInContext(js, ctx);
+
+const wait = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  await wait(80);
+  // Step 0: legacy 'stream' migrated to 'staged'; streaming keeps curtain UP
+  assert.strictEqual(byId.get('stageCurtain').hidden, false, 'Curtain must stay UP during streaming');
+  // Step 1: stage1_ready=false keeps curtain UP
+  snapIdx = 1;
+  await byId.get('refresh').onclick();
+  await wait(60);
+  assert.strictEqual(byId.get('stageCurtain').hidden, false, 'Curtain must stay UP when stage1_ready=false');
+  // Step 2: stage1_ready=true lifts curtain (narration has 0ms audio wait) & shows settling pill
+  snapIdx = 2;
+  await byId.get('refresh').onclick();
+  await wait(80);
+  assert.strictEqual(byId.get('stageCurtain').hidden, true, 'Curtain must lift after stage1_ready=true');
+  assert.strictEqual(byId.get('bgSettlePill').hidden, false, 'bgSettlePill must show while settling');
+  assert.ok(byId.get('bgSettlePill').classList.contains('is-settling'), 'bgSettlePill should have is-settling');
+  // Step 3: mid-read failure retains preview, keeps curtain HIDDEN, flips pill to is-error
+  snapIdx = 3;
+  await byId.get('refresh').onclick();
+  await wait(60);
+  assert.strictEqual(byId.get('stageCurtain').hidden, true, 'Curtain must NOT drop over mid-read error');
+  assert.ok(byId.get('bgSettlePill').classList.contains('is-error'), 'bgSettlePill must switch to is-error');
+  // Tapping pill opens inlineSettleSheet; clicking retry sends resume_stage2: true
+  byId.get('bgSettlePill').onclick();
+  assert.strictEqual(byId.get('inlineSettleSheet').hidden, false, 'inlineSettleSheet must open on pill click');
+  byId.get('inlineSettleRetryBtn').onclick();
+  await wait(90);
+  assert.strictEqual(retryCalls.length, 1, 'Retry API should be called once');
+  assert.strictEqual(retryCalls[0].resume_stage2, true, 'Inline retry must pass resume_stage2: true');
+  assert.strictEqual(byId.get('stageCurtain').hidden, true, 'Stage-2 retry must NOT flash curtain');
+  // Advance to last line (line 2) and tap again to set waitingAtPreviewEnd
+  await wait(270);
+  await byId.get('advance').onclick();
+  await wait(270);
+  await byId.get('advance').onclick();
+  assert.ok(byId.get('advanceLabel').textContent.includes('自动展开抉择'), 'Waiting end label expected');
+  // Step 5: Stage 2 commits -> two-step live/progress (catchup=true,completed=false THEN completed=true)
+  snapIdx = 5;
+  await byId.get('refresh').onclick();
+  await wait(120);
+  assert.strictEqual(progressCalls.length, 2, 'Expected 2-step catchup+complete calls, got ' + JSON.stringify(progressCalls));
+  assert.strictEqual(progressCalls[0].catchup, true);
+  assert.strictEqual(progressCalls[0].completed, false);
+  assert.strictEqual(progressCalls[0].revealed, 2);
+  assert.strictEqual(progressCalls[1].completed, true);
+  assert.strictEqual(progressCalls[1].revealed, 2);
+  console.log('STAGED_REVEAL_E2E_OK', JSON.stringify({ retryCalls, progressCalls }));
+  process.exit(0);
+})().catch(err => {
+  console.error('STAGED_REVEAL_E2E_FAIL', err);
+  process.exit(1);
+});
+"""
+        proc = subprocess.run(
+            ['node', '-e', probe, str(REPO / 'main_template.html'), str(REPO / 'story_client.js'), str(REPO / 'voice_client.js')],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, f'Staged reveal E2E failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}')
+        self.assertIn('STAGED_REVEAL_E2E_OK', proc.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

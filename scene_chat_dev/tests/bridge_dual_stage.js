@@ -205,6 +205,9 @@ async function run() {
     assert.equal(h1.state.chatCalls[1].enableThinking, true, 'Auto mode attempt 2 must auto-escalate enableThinking=true');
     assert(h1.state.chatCalls[1].turns[1].content.includes('evidence需为正文子串'));
     assert.deepEqual(h1.state.streamPushes.map(p => p.stage), ['thinking', 'streaming', 'settling', 'settling_retry']);
+    const settlingPush = h1.state.streamPushes.find(p => p.stage === 'settling');
+    assert.ok(settlingPush && settlingPush.stage1_checkpoint && settlingPush.stage1_checkpoint.foreground_text, 'settling push must attach early stage1_checkpoint');
+    assert.ok(settlingPush.stage1_checkpoint.base_audit, 'early stage1_checkpoint must include base_audit');
     assert.equal(h1.state.streamPushes[h1.state.streamPushes.length - 1].messages.length, 2);
     assert.equal(h1.config.liveSession.turnCount, 1);
     assert.equal(h1.config.liveSession.lastCommittedSeq, 1);

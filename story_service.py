@@ -2108,7 +2108,7 @@ class StoryService:
     def stream_chunk(self, key, body):
         """Accept transient in-memory streaming preview nodes; never persists to RoundStore."""
         self.start()
-        rr._keys(body, {'lease', 'stage', 'messages', 'revision'}, '流式预览', {'lease', 'stage'})
+        rr._keys(body, {'lease', 'stage', 'messages', 'revision', 'stage1_checkpoint'}, '流式预览', {'lease', 'stage'})
         stage = body['stage']
         if stage not in ('thinking', 'streaming', 'settling', 'settling_retry'):
             raise rr.RoundError('流式阶段无效')
@@ -2126,6 +2126,16 @@ class StoryService:
             context = json.loads(self._blob(key, '.context.json').read_bytes())
             allowed_cast = set(context.get('cast', []))
             allow_player_dlg = ir.load_story_prefs(self.root)['protagonist_style'] == 'faithful'
+            # Early Stage-1 durability: persist stage1_checkpoint as soon as Stage 1 finishes
+            # so network drop or bridge kill mid-Stage-2 never loses the already-revealed chapter.
+            if stage in ('settling', 'settling_retry') and isinstance(body.get('stage1_checkpoint'), dict):
+                try:
+                    saved_cp = ir.save_stage1_checkpoint(self, key, job, context, body['stage1_checkpoint'])
+                    if saved_cp and not job.get('has_stage1_checkpoint'):
+                        job['has_stage1_checkpoint'] = True
+                        self._write(state)
+                except Exception:
+                    pass
         clean_msgs = []
         player_dlg_seen = 0
         for m in raw_msgs:
@@ -2149,8 +2159,29 @@ class StoryService:
             elif kind in ('action', 'thought') and speaker not in (allowed_cast | {'徐志北'}):
                 continue
             clean_msgs.append({'kind': kind, 'speaker': speaker, 'text': text})
+        stage1_ready = False
+        stage1_guard_error = ''
+        if stage in ('settling', 'settling_retry') and clean_msgs:
+            try:
+                ir.sc.guardrail_check(
+                    self.root,
+                    context.get('location', ''),
+                    list(context.get('cast', [])),
+                    clean_msgs,
+                    '',
+                    secrets_unlocked=tuple(context.get('secrets_unlocked') or ()),
+                    allow_player_dialogue=allow_player_dlg,
+                    intimate_active=bool(context.get('intimate_active')),
+                )
+                stage1_ready = True
+            except rr.RoundError as exc:
+                stage1_ready = False
+                stage1_guard_error = str(exc)
         preview = {'request_id': key, 'stage': stage, 'messages': clean_msgs,
-                   'revision': revision, 'updated_at': time.time()}
+                   'revision': revision, 'updated_at': time.time(),
+                   'stage1_ready': stage1_ready}
+        if stage1_guard_error:
+            preview['stage1_guard_error'] = stage1_guard_error
         with self._stream_lock:
             old = self._stream_preview.get(key)
             if old and revision < old.get('revision', 0):
@@ -2158,8 +2189,14 @@ class StoryService:
             self._stream_preview[key] = preview
         self.hub.publish('story_stream', preview)
         if clean_msgs and stage in ('streaming', 'settling'):
-            self._trigger_tts_prewarm(clean_msgs[:5], dedup_prefix=key, stage=stage)
-        return {'ok': True, 'count': len(clean_msgs)}
+            if stage == 'streaming' or stage1_ready:
+                self._trigger_tts_prewarm(clean_msgs[:5], dedup_prefix=key, stage=stage)
+        return {
+            'ok': True,
+            'count': len(clean_msgs),
+            'stage1_ready': stage1_ready,
+            'stage1_guard_error': stage1_guard_error,
+        }
 
     def heartbeat(self, key, lease):
         with self.store._locked():
@@ -2272,12 +2309,15 @@ class StoryService:
                 raise rr.ConflictError('已有待提交结果，不能替换为错误')
             if body.get('error'):
                 saved_cp = False
-                if job.get('entry_mode') == ir.MODE and isinstance(body.get('stage1_checkpoint'), dict):
-                    try:
-                        context = json.loads(self._blob(key, '.context.json').read_bytes())
-                        saved_cp = ir.save_stage1_checkpoint(self, key, job, context, body['stage1_checkpoint'])
-                    except Exception:
-                        saved_cp = False
+                if job.get('entry_mode') == ir.MODE:
+                    if isinstance(body.get('stage1_checkpoint'), dict):
+                        try:
+                            context = json.loads(self._blob(key, '.context.json').read_bytes())
+                            saved_cp = ir.save_stage1_checkpoint(self, key, job, context, body['stage1_checkpoint'])
+                        except Exception:
+                            saved_cp = False
+                    elif job.get('has_stage1_checkpoint') and ir.load_stage1_checkpoint(self, key, job):
+                        saved_cp = True
                 if not saved_cp:
                     ir.clear_stage1_checkpoint(self, key)
                 job['has_stage1_checkpoint'] = bool(saved_cp)

@@ -1345,17 +1345,24 @@ async function executeSessionV2(config, task, model, session) {
                     while (pendingPreview) {
                         const next = pendingPreview;
                         pendingPreview = null;
+                        const baseBody = {
+                            lease: task.lease, stage: next.stage, messages: next.messages, revision: next.revision
+                        };
                         try {
-                            await http(workerPath(task, 'stream'), {
-                                lease: task.lease, stage: next.stage, messages: next.messages, revision: next.revision
-                            }, token, 8);
-                        } catch (_) {}
+                            await http(workerPath(task, 'stream'),
+                                next.stage1Checkpoint ? { ...baseBody, stage1_checkpoint: next.stage1Checkpoint } : baseBody,
+                                token, 8);
+                        } catch (err) {
+                            if (next.stage1Checkpoint) {
+                                try { await http(workerPath(task, 'stream'), baseBody, token, 8); } catch (_) {}
+                            }
+                        }
                     }
                 })().finally(() => { previewFlushPromise = null; });
                 return previewFlushPromise;
             };
-            const pushPreview = (stage, messages) => {
-                pendingPreview = { stage, messages, revision: ++streamRev };
+            const pushPreview = (stage, messages, stage1Checkpoint = null) => {
+                pendingPreview = { stage, messages, revision: ++streamRev, stage1Checkpoint };
                 return drainPreview();
             };
             const resumeCp = (material.stage1_checkpoint && typeof material.stage1_checkpoint === 'object'
@@ -1390,7 +1397,6 @@ async function executeSessionV2(config, task, model, session) {
                     workspace: auditWorkspaceValue(config) || prevAudit.workspace || '',
                     delivery: delivered,
                 };
-                await pushPreview('settling', finalPreviewMsgs);
             } else {
                 const snapshots = new Map();
                 let receipt = null;
@@ -1441,7 +1447,6 @@ async function executeSessionV2(config, task, model, session) {
                 catch (err) { await markLiveDirty(config); throw err; }
                 genMs = Math.max(0, Date.now() - passStarted);
                 finalPreviewMsgs = parseStreamMessages(fg.text, allowedSpeakers, true, allowPlayerDialogue);
-                await pushPreview('settling', finalPreviewMsgs);
                 if (config.liveSession) {
                     config.liveSession.observedChars = (config.liveSession.observedChars || 0)
                         + material.input_text.length + fg.text.length + fg.tools.reduce((n, t) => n + t.result_text.length, 0);
@@ -1462,6 +1467,7 @@ async function executeSessionV2(config, task, model, session) {
                 generation_ms: genMs,
                 base_audit: baseAudit,
             };
+            await pushPreview('settling', finalPreviewMsgs, stage1Checkpoint);
 
             const settleTarget = await resolveSettlementModel(config, model);
             const settleThinkMode = effectiveSettlementThinkingMode(config);

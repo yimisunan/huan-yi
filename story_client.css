@@ -2308,8 +2308,8 @@ html[data-theme="ivory"] .btn-gold {
 .pref-row-label strong { display: block; font-size: 13.5px; color: var(--ink); }
 .pref-row-label span { font-size: 11px; color: var(--muted); }
 
-.seg-switch { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--bg-elev); border: 1px solid var(--line); gap: 3px; }
-.seg-switch button { min-height: 32px; padding: 3px 10px; border-radius: 7px; font-size: 11.5px; color: var(--muted); }
+.seg-switch { display: inline-flex; flex-shrink: 0; align-items: stretch; padding: 3px; border-radius: 10px; background: var(--bg-elev); border: 1px solid var(--line); gap: 3px; }
+.seg-switch button { min-height: 32px; padding: 4px 10px; border-radius: 7px; font-size: 11.5px; line-height: 1.25; white-space: nowrap; color: var(--muted); }
 .seg-switch button[aria-pressed="true"] { background: var(--gold-soft); color: var(--gold-bright); font-weight: 600; }
 
 .btn-outline {
@@ -7073,11 +7073,215 @@ html[data-theme="ivory"] .char-stage-card {
   .game-settlement::after,
   .story-option::before,
   .story-option.is-armed::after,
-  .story-option.is-holding::after {
+  .story-option.is-holding::after,
+  .bg-settle-pill.is-error,
+  .bg-settle-pill.is-settling::before {
     animation: none !important;
     transition: none !important;
   }
 }
+
+/* ==========================================================================
+   13. Staged Reveal Background Settle Pill & Inline Recovery Sheet
+   ========================================================================== */
+.bg-settle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(216, 180, 118, 0.28);
+  background: rgba(24, 19, 14, 0.72);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease, transform 0.14s ease;
+}
+.bg-settle-pill[hidden] { display: none; }
+.bg-settle-pill:active { transform: scale(0.96); }
+.bg-settle-pill.is-settling {
+  color: var(--gold-bright);
+  border-color: rgba(216, 180, 118, 0.34);
+  cursor: default;
+}
+.bg-settle-pill.is-settling::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gold-bright);
+  animation: bgSettlePulse 1.4s ease-in-out infinite;
+}
+.bg-settle-pill.is-done {
+  color: #8ee0b5;
+  border-color: rgba(110, 214, 158, 0.42);
+  background: rgba(18, 42, 30, 0.78);
+  cursor: default;
+}
+.bg-settle-pill.is-error {
+  color: #ffd7d7;
+  border-color: rgba(232, 92, 92, 0.68);
+  background: linear-gradient(135deg, rgba(110, 24, 28, 0.92), rgba(74, 16, 20, 0.92));
+  box-shadow: 0 0 0 1px rgba(232, 92, 92, 0.22), 0 4px 12px rgba(130, 20, 26, 0.35);
+  font-weight: 600;
+  animation: bgSettleAlertPulse 2.1s ease-in-out infinite;
+}
+.bg-settle-pill.is-review {
+  color: #ffe6b3;
+  border-color: rgba(230, 178, 86, 0.66);
+  background: linear-gradient(135deg, rgba(84, 58, 18, 0.9), rgba(56, 38, 12, 0.9));
+  font-weight: 600;
+}
+html[data-theme="ivory"] .bg-settle-pill {
+  background: rgba(249, 243, 232, 0.92);
+  border-color: rgba(154, 116, 56, 0.32);
+  color: #6b5740;
+}
+html[data-theme="ivory"] .bg-settle-pill.is-settling {
+  color: #8a6223;
+}
+html[data-theme="ivory"] .bg-settle-pill.is-done {
+  color: #1f6b47;
+  border-color: rgba(45, 138, 92, 0.42);
+  background: rgba(232, 247, 239, 0.95);
+}
+html[data-theme="ivory"] .bg-settle-pill.is-error {
+  color: #8f1d22;
+  border-color: rgba(196, 58, 64, 0.56);
+  background: linear-gradient(135deg, #fff1f1, #fde3e4);
+  box-shadow: 0 3px 10px rgba(176, 42, 48, 0.16);
+}
+html[data-theme="ivory"] .bg-settle-pill.is-review {
+  color: #7d4e0e;
+  border-color: rgba(196, 138, 42, 0.54);
+  background: linear-gradient(135deg, #fff8eb, #fbedd0);
+}
+@keyframes bgSettlePulse {
+  0%, 100% { opacity: 0.38; transform: scale(0.84); }
+  50% { opacity: 1; transform: scale(1.12); }
+}
+@keyframes bgSettleAlertPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(232, 92, 92, 0.38), 0 4px 12px rgba(130, 20, 26, 0.32); }
+  50% { box-shadow: 0 0 0 4px rgba(232, 92, 92, 0), 0 4px 14px rgba(168, 28, 36, 0.44); }
+}
+
+.inline-settle-sheet {
+  margin: 0 0 8px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  border: 1px solid rgba(232, 92, 92, 0.44);
+  background: linear-gradient(165deg, rgba(36, 18, 18, 0.96), rgba(20, 14, 14, 0.97));
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 224, 224, 0.08);
+  color: var(--ink);
+}
+.inline-settle-sheet[hidden] { display: none; }
+html[data-theme="ivory"] .inline-settle-sheet {
+  border-color: rgba(196, 58, 64, 0.38);
+  background: linear-gradient(165deg, #fffaf8, #fdf2ef);
+  box-shadow: 0 8px 22px rgba(120, 36, 36, 0.12), inset 0 1px 0 #ffffff;
+}
+.inline-settle-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.inline-settle-badge {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(226, 78, 84, 0.22);
+  border: 1px solid rgba(232, 92, 92, 0.65);
+  color: #ff9c9c;
+  font-weight: 700;
+  font-size: 13px;
+}
+html[data-theme="ivory"] .inline-settle-badge {
+  background: #fde4e5;
+  color: #a42228;
+}
+.inline-settle-copy {
+  flex: 1;
+  min-width: 0;
+}
+.inline-settle-copy strong {
+  display: block;
+  font-size: 13.5px;
+  font-family: var(--font-serif);
+  color: #ffd4d4;
+}
+html[data-theme="ivory"] .inline-settle-copy strong {
+  color: #8c1e24;
+}
+.inline-settle-copy p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--muted);
+  word-break: break-word;
+}
+.inline-settle-close {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid rgba(216, 180, 118, 0.2);
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.inline-settle-log-details {
+  margin-top: 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(216, 180, 118, 0.18);
+  background: rgba(10, 8, 8, 0.56);
+  overflow: hidden;
+}
+html[data-theme="ivory"] .inline-settle-log-details {
+  border-color: rgba(154, 116, 56, 0.22);
+  background: rgba(244, 236, 224, 0.72);
+}
+.inline-settle-log-details > summary {
+  padding: 7px 10px;
+  font-size: 11.5px;
+  color: var(--gold-bright);
+  cursor: pointer;
+  user-select: none;
+}
+html[data-theme="ivory"] .inline-settle-log-details > summary {
+  color: #825c22;
+}
+.inline-settle-log-pre {
+  margin: 0;
+  padding: 8px 10px 10px;
+  max-height: 180px;
+  overflow: auto;
+  border-top: 1px solid rgba(216, 180, 118, 0.14);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.48;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.inline-settle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.inline-settle-actions .cta-gold {
+  flex: 1 1 170px;
+}
+
 
 
 

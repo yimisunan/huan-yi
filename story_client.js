@@ -73,7 +73,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   let cache = { epoch: '', draft: '', pending: null, voice: true };
-  let prefs = { theme: 'noir', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'curtain', thoughtMode: 'soft', confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
+  let prefs = { theme: 'noir', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', thoughtMode: 'soft', confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
   const revealedThoughtIds = new Set();
   let snapshot = null, online = false, posting = false, polling = false, progressing = false;
   let storageOK = true, error = '', missing = false, mismatch = false;
@@ -97,6 +97,10 @@
   let settlementFolded = true, settlementDismissedId = '', deckCollapsed = false, customComposerExpanded = false, lastUiMode = '';
   let activeStream = null, speakingMessageId = '', lastVectorLocation = '';
   let streamPreview = null, earlyStreamPreview = null, handoffPreview = null, sse = null, sseOpen = false, sseRetryTimer = null;
+  let stagedRevealReqId = '', stagedPrewarmingReqId = '', stagedPrewarmToken = 0;
+  let retainedPreview = null, resumeRetainedContext = null, waitingAtPreviewEnd = false;
+  let inlineSettleOpen = false, reviewOverlayRequested = false, inlineSettleDiagLoadedReqId = '';
+  let bgSettleToastText = '', bgSettleToastTimer = null;
   let lastSseSeq = 0, sseRetryAttempt = 0, initialSyncDone = false;
   let fishKeyStatusPromise = null, fishKeyConfigured = null, fishMissingToastShown = false;
   let restoreTimer = null, restoreQueued = false, prefetchTimer = null, catchingUp = false;
@@ -217,7 +221,8 @@
     if (typeof p.backdrop === 'boolean') prefs.backdrop = p.backdrop;
     if (typeof p.cinemaPlates === 'boolean') prefs.cinemaPlates = p.cinemaPlates;
     if (typeof p.readingDof === 'boolean') prefs.readingDof = p.readingDof;
-    if (p.displayMode === 'curtain' || p.displayMode === 'stream') prefs.displayMode = p.displayMode;
+    if (p.displayMode === 'staged' || p.displayMode === 'curtain') prefs.displayMode = p.displayMode;
+    else if (p.displayMode === 'stream') prefs.displayMode = 'staged';
     if (p.thoughtMode === 'soft' || p.thoughtMode === 'peek' || p.thoughtMode === 'host_only') prefs.thoughtMode = p.thoughtMode;
     if (p.confirmMode === 'inline' || p.confirmMode === 'critical' || p.confirmMode === 'off') {
       prefs.confirmMode = p.confirmMode;
@@ -855,10 +860,274 @@
     return '';
   }
 
-  const isCurtainMode = () => prefs.displayMode !== 'stream';
+  const isFullCurtainMode = () => prefs.displayMode === 'curtain';
+  const isStagedMode = () => prefs.displayMode !== 'curtain';
+  const isCurtainMode = isFullCurtainMode;
   const active = () => ['preparing', 'queued', 'generating', 'validating', 'awaiting_review', 'refund_pending'].includes(snapshot?.task?.status);
   const hasPreview = () => !!(streamPreview && active() && streamPreview.request_id === snapshot?.task?.request_id);
-  const hasPreviewNodes = () => !isCurtainMode() && hasPreview() && Array.isArray(streamPreview.messages) && streamPreview.messages.length > 0;
+  const hasStagedActivePreview = () => isStagedMode() && hasPreview()
+    && stagedRevealReqId === streamPreview.request_id
+    && Array.isArray(streamPreview.messages) && streamPreview.messages.length > 0;
+  const hasRetainedPreview = () => isStagedMode()
+    && Boolean(retainedPreview && Array.isArray(retainedPreview.messages) && retainedPreview.messages.length > 0);
+  const activeReaderPreview = () => hasStagedActivePreview()
+    ? streamPreview
+    : (hasRetainedPreview() ? retainedPreview : null);
+  const hasPreviewNodes = () => Boolean(activeReaderPreview());
+  const isHiddenNpcThoughtMsg = m => Boolean(
+    prefs.thoughtMode === 'host_only' && m && m.kind === 'thought' && m.speaker !== '徐志北'
+  );
+  function firstVisibleMessageIndex(msgs) {
+    if (!Array.isArray(msgs) || !msgs.length) return 0;
+    const idx = msgs.findIndex(m => !isHiddenNpcThoughtMsg(m));
+    return idx >= 0 ? idx : 0;
+  }
+  function clearStagedState({ keepToast = false } = {}) {
+    stagedRevealReqId = '';
+    stagedPrewarmingReqId = '';
+    stagedPrewarmToken += 1;
+    retainedPreview = null;
+    resumeRetainedContext = null;
+    waitingAtPreviewEnd = false;
+    inlineSettleOpen = false;
+    reviewOverlayRequested = false;
+    inlineSettleDiagLoadedReqId = '';
+    if (!keepToast) {
+      bgSettleToastText = '';
+      if (bgSettleToastTimer !== null) {
+        clearTimeout(bgSettleToastTimer);
+        bgSettleToastTimer = null;
+      }
+    }
+  }
+  function showBgSettleDoneToast(text = '天平已落印 ✓') {
+    bgSettleToastText = text;
+    if (bgSettleToastTimer !== null) clearTimeout(bgSettleToastTimer);
+    syncBgSettleUI();
+    bgSettleToastTimer = setTimeout(() => {
+      bgSettleToastTimer = null;
+      bgSettleToastText = '';
+      syncBgSettleUI();
+    }, 2200);
+  }
+  function migratePreviewAudioKeys(fromReqId, toPrefix) {
+    if (!fromReqId || !toPrefix) return false;
+    const oldPrefix = 'preview:' + fromReqId + ':';
+    if (oldPrefix === toPrefix) return false;
+    for (const [k, v] of [...audioCache.entries()]) {
+      if (k.startsWith(oldPrefix)) {
+        audioCache.set(toPrefix + k.slice(oldPrefix.length), v);
+      }
+    }
+    let migratedSpeaking = false;
+    if (speakingMessageId && speakingMessageId.startsWith(oldPrefix)) {
+      speakingMessageId = toPrefix + speakingMessageId.slice(oldPrefix.length);
+      migratedSpeaking = true;
+    }
+    if (audioMessage && audioMessage.id && audioMessage.id.startsWith(oldPrefix)) {
+      audioMessage.id = toPrefix + audioMessage.id.slice(oldPrefix.length);
+    }
+    return migratedSpeaking;
+  }
+  async function prewarmFirstLineForCurtain(msgs, reqId, firstIdx = 0, timeoutMs = 2600) {
+    if (!cache.voice || !gesture || document.hidden || !Array.isArray(msgs) || !msgs[firstIdx]) return false;
+    try {
+      const config = await loadVoiceConfig();
+      if (!config || !cache.voice || document.hidden) return false;
+      const m = withContextHint(msgs[firstIdx], msgs, firstIdx);
+      const who = resolveVoiceSpeaker(m, config);
+      if (!who) return false;
+      const cfg = resolveEffectiveVoiceCfg(who, config);
+      if (!cfg) return false;
+      const isEdge = String(cfg.voice).startsWith('edge:');
+      if (!isEdge && !(await ensureFishKeyReady())) return false;
+      const prosodyMod = computeProsodyMod(m, who);
+      const contextHint = String(m.context_hint || '');
+      const id = 'preview:' + reqId + ':' + firstIdx;
+      const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint);
+      const existing = audioCache.get(cacheKey);
+      if (existing && urls.has(existing)) return true;
+      const extra = {};
+      if (contextHint) extra.context_hint = contextHint;
+      if (m.voice_script) extra.voice_script = m.voice_script;
+      const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, '', who, prosodyMod, extra);
+      const blob = await Promise.race([
+        VoiceClient.requestAudio(payload, { channel: 'live', maxBytes: 16 * 1024 * 1024 }).catch(() => null),
+        new Promise(resolve => setTimeout(() => resolve(null), timeoutMs))
+      ]);
+      if (blob && cache.voice && !document.hidden) {
+        const blobUrl = urls.add(blob);
+        audioCache.set(cacheKey, blobUrl);
+        for (const [key, value] of audioCache) if (!urls.has(value)) audioCache.delete(key);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+  function armStagedReveal(pv) {
+    if (!isStagedMode() || !pv || !pv.request_id) return;
+    if (!['settling', 'settling_retry'].includes(pv.stage)) return;
+    if (!Array.isArray(pv.messages) || !pv.messages.length) return;
+    if (pv.stage1_ready === false) return;
+    if (stagedRevealReqId === pv.request_id) {
+      controls();
+      return;
+    }
+    if (resumeRetainedContext || retainedPreview) {
+      const carry = resumeRetainedContext || retainedPreview;
+      if (carry?.request_id && carry.request_id !== pv.request_id) {
+        migratePreviewAudioKeys(carry.request_id, 'preview:' + pv.request_id + ':');
+      }
+      const keepRev = Math.min(pv.messages.length, Math.max(1, carry?.revealed || 1));
+      if (streamPreview && streamPreview.request_id === pv.request_id) {
+        streamPreview.revealed = keepRev;
+      }
+      stagedRevealReqId = pv.request_id;
+      stagedPrewarmingReqId = '';
+      retainedPreview = null;
+      resumeRetainedContext = null;
+      inlineSettleOpen = false;
+      reviewOverlayRequested = false;
+      render();
+      controls();
+      return;
+    }
+    if (stagedPrewarmingReqId === pv.request_id) return;
+    const token = ++stagedPrewarmToken;
+    stagedPrewarmingReqId = pv.request_id;
+    updateStageCurtain();
+    void (async () => {
+      const firstIdx = firstVisibleMessageIndex(pv.messages);
+      await prewarmFirstLineForCurtain(pv.messages, pv.request_id, firstIdx, 2600);
+      if (token !== stagedPrewarmToken || !isStagedMode()) return;
+      if (!streamPreview || streamPreview.request_id !== pv.request_id || !active()) {
+        if (stagedPrewarmingReqId === pv.request_id) stagedPrewarmingReqId = '';
+        return;
+      }
+      stagedPrewarmingReqId = '';
+      stagedRevealReqId = pv.request_id;
+      streamPreview.revealed = Math.min(streamPreview.messages.length, Math.max(streamPreview.revealed || 0, firstIdx + 1));
+      waitingAtPreviewEnd = false;
+      uiCue('curtain_lift');
+      render();
+      controls();
+      latest();
+      const idx = Math.max(0, streamPreview.revealed - 1);
+      const firstMsg = streamPreview.messages[idx];
+      if (firstMsg && !isHiddenNpcThoughtMsg(firstMsg)) {
+        const firstId = 'preview:' + pv.request_id + ':' + idx;
+        if (speakingMessageId !== firstId) {
+          void speak(withContextHint(firstMsg, streamPreview.messages, idx), firstId);
+        }
+      }
+      if (streamPreview.messages.length > idx + 1) {
+        schedulePrefetchWindow(streamPreview.messages, 'preview:' + pv.request_id, idx + 1);
+      }
+    })();
+  }
+  async function loadInlineSettleDiagnostics(reqId) {
+    const pre = $('inlineSettleLogPre');
+    if (!pre) return;
+    const key = String(reqId || '').trim();
+    if (key && inlineSettleDiagLoadedReqId === key && pre.textContent && !pre.textContent.startsWith('正在读取')) return;
+    pre.textContent = '正在读取失败诊断日志…';
+    try {
+      const qs = key ? ('?request_id=' + encodeURIComponent(key)) : '';
+      const res = await fetch('/api/story/diagnostics' + qs, { cache: 'no-store' });
+      const data = await res.json();
+      const text = (data && typeof data.copy_text === 'string' && data.copy_text.trim())
+        ? data.copy_text
+        : ('【异常摘要】\n错误：' + (retainedPreview?.error || snapshot?.task?.error || '未知异常') + '\n请求：' + (key || '无'));
+      pre.textContent = text;
+      inlineSettleDiagLoadedReqId = key;
+    } catch (err) {
+      pre.textContent = '读取诊断日志失败：' + (err?.message || err) + '\n错误摘要：' + (retainedPreview?.error || snapshot?.task?.error || '未知异常');
+    }
+  }
+  function syncBgSettleUI() {
+    const pill = $('bgSettlePill');
+    const sheet = $('inlineSettleSheet');
+    const isAct = active();
+    const hasRet = hasRetainedPreview();
+    const hasActPv = hasStagedActivePreview();
+
+    if (pill) {
+      pill.classList.remove('is-settling', 'is-done', 'is-error', 'is-review');
+      if (hasRet && !isAct && ['failed', 'interrupted'].includes(retainedPreview.status)) {
+        pill.hidden = false;
+        pill.classList.add('is-error');
+        pill.textContent = '! 结算受阻';
+        pill.title = '后台结算受阻 · 点击查看失败日志或重试';
+        pill.setAttribute('aria-label', '后台结算受阻，点击查看失败日志或重试');
+      } else if (hasRet && retainedPreview.status === 'awaiting_review') {
+        pill.hidden = false;
+        pill.classList.add('is-review');
+        pill.textContent = '! 脉络待定';
+        pill.title = '脉络待定 · 点击展开审阅裁夺';
+        pill.setAttribute('aria-label', '脉络待定，点击展开审阅裁夺');
+      } else if (hasRet && isAct) {
+        pill.hidden = false;
+        pill.classList.add('is-settling');
+        pill.textContent = '⟳ 后台重结中…';
+        pill.title = '正在后台仅重跑副模型结算，可继续阅读';
+        pill.setAttribute('aria-label', '后台重结中');
+      } else if (hasActPv) {
+        const retrying = streamPreview.stage === 'settling_retry';
+        pill.hidden = false;
+        pill.classList.add('is-settling');
+        pill.textContent = retrying ? '⟳ 深度校准中…' : '⟳ 后台结算中…';
+        pill.title = retrying ? '副模型正在深度校准因果细节' : '副模型正在后台结算入档，读完后无缝显示选项';
+        pill.setAttribute('aria-label', retrying ? '后台深度校准中' : '后台结算中');
+      } else if (bgSettleToastText) {
+        pill.hidden = false;
+        pill.classList.add('is-done');
+        pill.textContent = bgSettleToastText;
+        pill.title = '后台结算已完成入档';
+        pill.setAttribute('aria-label', bgSettleToastText);
+      } else {
+        pill.hidden = true;
+      }
+    }
+
+    if (sheet) {
+      const canShowSheet = Boolean(
+        inlineSettleOpen && hasRet && !isAct && ['failed', 'interrupted'].includes(retainedPreview.status)
+      );
+      if (!canShowSheet) {
+        sheet.hidden = true;
+        if ($('inlineSettleLogDetails')) $('inlineSettleLogDetails').open = false;
+      } else {
+        sheet.hidden = false;
+        const hasCp = Boolean(retainedPreview.has_stage1_checkpoint || snapshot?.task?.has_stage1_checkpoint);
+        if ($('inlineSettleBadge')) {
+          $('inlineSettleBadge').textContent = '!';
+        }
+        if ($('inlineSettleTitle')) {
+          $('inlineSettleTitle').textContent = hasCp
+            ? '仅副模型结算未能通过 · 主剧情已保底'
+            : '本次后台结算中断 · 已退还体力';
+        }
+        if ($('inlineSettleSub')) {
+          const errText = retainedPreview.error || snapshot?.task?.error || '后台结算未通过校验';
+          $('inlineSettleSub').textContent = hasCp
+            ? (errText + ' · 主模型已完稿剧情已保底留存，点击下方可免主模型费仅重试副模型结算。')
+            : (errText + ' · 预扣体力已全额退还，可查看失败日志后重试。');
+        }
+        const busy = baseBlocked();
+        if ($('inlineSettleRetryBtn')) {
+          $('inlineSettleRetryBtn').textContent = hasCp ? '仅重试结算（免主模型费）' : '重试本次推演';
+          $('inlineSettleRetryBtn').disabled = busy;
+        }
+        if ($('inlineSettleFullRetryBtn')) {
+          $('inlineSettleFullRetryBtn').hidden = !hasCp;
+          $('inlineSettleFullRetryBtn').disabled = busy;
+        }
+        if ($('inlineSettleCopyDiagBtn')) {
+          $('inlineSettleCopyDiagBtn').disabled = false;
+        }
+      }
+    }
+  }
   const baseBlocked = () => posting || polling || progressing || catchingUp || !online || !storageOK || ![2, 3].includes(snapshot?.interaction_protocol) || !!cache.pending || !!inkCommit || active();
   const canDecide = () => !!snapshot?.playback?.segment_id && snapshot.playback.completed;
   const blocked = () => baseBlocked() || !canDecide();
@@ -2335,14 +2604,18 @@
     if (!curtain) return;
     const isAct = active();
     const task = snapshot?.task;
-    const useCurtain = isCurtainMode();
+    const fullCurtain = isFullCurtainMode();
+    const stagedMode = isStagedMode();
+    const readerOnScreen = hasPreviewNodes();
     const isSubmitting = posting && !!cache.pending;
 
-    const showReview = !isSubmitting && !!task && task.status === 'awaiting_review';
-    const showActive = !showReview && useCurtain && (isAct || isSubmitting);
-    const showError = !showReview && useCurtain && !isAct && !isSubmitting && task
+    const isReviewTask = !isSubmitting && !!task && task.status === 'awaiting_review';
+    const showReview = isReviewTask && (fullCurtain || !hasRetainedPreview() || reviewOverlayRequested);
+    const showActive = !showReview && (isAct || isSubmitting) && (fullCurtain || (stagedMode && !readerOnScreen));
+    const showError = !showReview && !isAct && !isSubmitting && task
       && ['failed', 'interrupted'].includes(task.status)
-      && !!curtainTrackedReqId && task.request_id === curtainTrackedReqId;
+      && !!curtainTrackedReqId && task.request_id === curtainTrackedReqId
+      && (fullCurtain || !hasRetainedPreview());
 
     if (!showReview && !showActive && !showError) {
       if (!curtain.hidden && curtainHideTimer === null) {
@@ -2483,8 +2756,27 @@
     const pvCount = hasPreview() && Array.isArray(streamPreview.messages) ? streamPreview.messages.length : 0;
     const queueIssue = queuedBridgeIssue(snapshot);
     const isStage2Resume = Boolean(task && task.resume_stage2);
+    const isPrewarmingFirstLine = stagedMode && Boolean(reqId) && stagedPrewarmingReqId === reqId;
 
-    if (pvStage === 'settling_retry') {
+    if (isPrewarmingFirstLine) {
+      setSteps(3);
+      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '声韵预热 · 即刻揭幕';
+      if ($('curtainTitle')) $('curtainTitle').textContent = '主幕已成 · 预热首句声韵中……';
+      if ($('curtainSub')) $('curtainSub').textContent = '剧情已完稿并通过校验，首句语音就绪后即刻揭幕，副模型将在后台继续结算。';
+      if (progEl) {
+        progEl.textContent = pvCount ? ('共 ' + pvCount + ' 句 · 首句语音就绪即揭幕') : '首句语音预热中';
+        progEl.hidden = false;
+      }
+    } else if (stagedMode && (pvStage === 'settling' || pvStage === 'settling_retry') && streamPreview?.stage1_ready === false) {
+      setSteps(2);
+      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '格式核验 · 安全护栏';
+      if ($('curtainTitle')) $('curtainTitle').textContent = '主幕核验中……';
+      if ($('curtainSub')) $('curtainSub').textContent = '正在核验主幕格式与护栏，通过后即刻揭幕。';
+      if (progEl) {
+        progEl.textContent = pvCount ? ('已落笔 ' + pvCount + ' 句 · 格式核验中') : '格式核验中';
+        progEl.hidden = false;
+      }
+    } else if (pvStage === 'settling_retry') {
       setSteps(3);
       if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '二次核验 · 深度校准';
       if ($('curtainTitle')) $('curtainTitle').textContent = '细核因果 · 校准细节中……';
@@ -2516,7 +2808,9 @@
       setSteps(2);
       if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '执笔生景 · 静候成幕';
       if ($('curtainTitle')) $('curtainTitle').textContent = '微幕渐成 · 同步预热声韵';
-      if ($('curtainSub')) $('curtainSub').textContent = '正在延续你的抉择展开这一幕，待结算完毕后完整揭幕。';
+      if ($('curtainSub')) $('curtainSub').textContent = stagedMode
+        ? '主模型正在完稿本幕并预热声韵，完稿核验通过后即刻揭幕。'
+        : '正在延续你的抉择展开这一幕，待结算完毕后完整揭幕。';
       if (progEl) {
         progEl.textContent = '已落笔 ' + pvCount + ' 句 · 后台同步预热语音';
         progEl.hidden = false;
@@ -2652,21 +2946,37 @@
     });
 
     const advLabel = $('advanceLabel') || $('advance');
-    if (previewOn) {
-      const pvTotal = streamPreview.messages.length;
-      const pvRev = Math.min(pvTotal, streamPreview.revealed || 0);
+    const readerPv = activeReaderPreview();
+    if (previewOn && readerPv) {
+      const pvTotal = readerPv.messages.length;
+      const pvRev = Math.min(pvTotal, readerPv.revealed || 0);
+      const isRetainedErr = readerPv === retainedPreview && !isAct && ['failed', 'interrupted'].includes(readerPv.status);
+      const isRetainedRev = readerPv === retainedPreview && readerPv.status === 'awaiting_review';
+      const isRetainedResuming = readerPv === retainedPreview && isAct;
       $('playbackBar').hidden = false;
       $('advance').hidden = false;
-      $('advance').disabled = pvRev >= pvTotal;
-      advLabel.textContent = pvRev < pvTotal
-        ? '轻触继续预览'
-        : streamPreview.stage === 'settling_retry' ? '深度校准因果中…'
-        : streamPreview.stage === 'settling' ? '后台结算入档中…' : '正在流式演播…';
-      $('playbackCount').textContent = pvRev + ' / ' + pvTotal + (
-        streamPreview.stage === 'settling_retry' ? ' · 校准中'
-        : streamPreview.stage === 'settling' ? ' · 结算中' : ' · 流式'
-      );
-      updatePlaybackPips({ segment_id: 'preview:' + streamPreview.request_id, revealed: pvRev, total: pvTotal });
+      $('advance').disabled = false;
+      if (pvRev < pvTotal) {
+        advLabel.textContent = '轻触继续剧情';
+      } else if (isRetainedErr) {
+        advLabel.textContent = '后台结算受阻 · 点此查看日志并重试';
+      } else if (isRetainedRev) {
+        advLabel.textContent = '脉络待定 · 点此审阅裁夺';
+      } else if (isRetainedResuming) {
+        advLabel.textContent = waitingAtPreviewEnd
+          ? '本幕已读毕 · 后台重结落印后自动展开抉择…'
+          : '本幕已读毕 · 后台正在重结入档…';
+      } else if (readerPv.stage === 'settling_retry') {
+        advLabel.textContent = waitingAtPreviewEnd
+          ? '本幕已读毕 · 深度校准落印后自动展开抉择…'
+          : '本幕已读毕 · 正在深度校准因果细节…';
+      } else {
+        advLabel.textContent = waitingAtPreviewEnd
+          ? '本幕已读毕 · 天平落印后自动展开抉择…'
+          : '本幕已读毕 · 天平正在落印结算因果…';
+      }
+      $('playbackCount').textContent = pvRev + ' / ' + pvTotal;
+      updatePlaybackPips({ segment_id: 'preview:' + readerPv.request_id, revealed: pvRev, total: pvTotal });
     } else {
       $('playbackBar').hidden = !hasSegment || ready;
       $('advance').hidden = !hasSegment || p.completed;
@@ -2680,6 +2990,7 @@
         : '';
       if (hasSegment) updatePlaybackPips(p);
     }
+    syncBgSettleUI();
 
     $('voiceToggle').setAttribute('aria-pressed', String(cache.voice));
     $('voiceToggle').setAttribute('aria-label', cache.voice ? '关闭语音' : '开启语音');
@@ -2739,7 +3050,7 @@
     const protoBad = online && ![2, 3].includes(snapshot?.interaction_protocol);
     const bridgeWarn = hasSegment && ready && online && !snapshot?.bridge_connected;
     const showStatusStrip = Boolean(
-      isAct || !online || error || task?.error || cache.pending || protoBad || bridgeWarn || needsAudioUnlock
+      (!previewOn && (isAct || task?.error)) || !online || error || cache.pending || protoBad || bridgeWarn || needsAudioUnlock
     );
     if ($('statusWrap')) $('statusWrap').hidden = !showStatusStrip;
 
@@ -2751,13 +3062,11 @@
       : pvStage === 'thinking'
       ? '模型思考中 · 正在构思微幕剧情……'
       : pvStage === 'streaming'
-        ? (isCurtainMode()
-          ? '幕帷演播中 · 已落笔 ' + streamPreview.messages.length + ' 句（预热语音中）'
-          : '流式演播中 · 已生成 ' + streamPreview.messages.length + ' 句（可先轻触阅读）')
+        ? '幕帷演播中 · 已落笔 ' + streamPreview.messages.length + ' 句（完稿后预热语音揭幕）'
       : pvStage === 'settling_retry'
         ? '副模型正在深度校对因果与记忆……'
       : pvStage === 'settling'
-        ? '前台演播完毕 · 后台结算入档中……'
+        ? '主幕已成 · 后台结算入档中……'
       : task?.status === 'generating'
         ? '天平演算中 · 正在承接你的抉择推演剧情……'
       : task?.status === 'validating'
@@ -4377,22 +4686,28 @@
       }
     });
 
-    if (filter === 'all' && hasPreviewNodes()) {
-      const reqId = streamPreview.request_id;
-      const task = snapshot?.task;
-      if (task?.action && task.selection?.option_id !== 'BEGIN') {
-        out.push(entry('action', '徐志北', task.action, 'preview:' + reqId + ':input', { isPreview: true, inHistory, isPlayerInput: true }));
+    const readerPv = filter === 'all' ? activeReaderPreview() : null;
+    if (readerPv) {
+      const reqId = readerPv.request_id;
+      const pvAction = readerPv.action || snapshot?.task?.action || '';
+      const pvSelection = readerPv.selection || snapshot?.task?.selection || null;
+      if (pvAction && pvSelection?.option_id !== 'BEGIN') {
+        out.push(entry('action', '徐志北', pvAction, 'preview:' + reqId + ':input', { isPreview: true, inHistory, isPlayerInput: true }));
         prevKind = 'player';
       }
-      const visible = streamPreview.messages.slice(0, Math.max(1, streamPreview.revealed || 1));
+      const visible = readerPv.messages.slice(0, Math.max(1, readerPv.revealed || 1));
+      const isRetainedErr = readerPv === retainedPreview && !active() && ['failed', 'interrupted'].includes(readerPv.status);
+      const isRetainedRev = readerPv === retainedPreview && readerPv.status === 'awaiting_review';
       visible.forEach((m, i) => {
         if (!inHistory && prefs.thoughtMode === 'host_only' && m.kind === 'thought' && m.speaker !== '徐志北') return;
         const showNarrationMark = m.kind !== 'narration' ? true : prevKind !== 'narration';
         const isLast = i === visible.length - 1;
         const previewTag = isLast
-          ? (streamPreview.stage === 'settling_retry' ? '校准中' : streamPreview.stage === 'settling' ? '结算中' : '流式预览')
+          ? (isRetainedErr ? '结算受阻'
+            : isRetainedRev ? '脉络待定'
+            : readerPv.stage === 'settling_retry' ? '校准中' : '结算中')
           : '';
-        const contextHint = m.kind === 'dialogue' ? findAdjacentActionHint(streamPreview.messages, i, m.speaker) : '';
+        const contextHint = m.kind === 'dialogue' ? findAdjacentActionHint(readerPv.messages, i, m.speaker) : '';
         out.push(entry(m.kind, m.speaker, m.text, 'preview:' + reqId + ':' + i, {
           showNarrationMark, isPreview: true, previewTag, inHistory, contextHint, voiceScript: m.voice_script || ''
         }));
@@ -7372,12 +7687,19 @@
       uiGroup.append(
         mkSwitchRow('视觉主题', '暗夜黑金剧场 / 昼间暖纸护眼', [['noir', '黑金'], ['ivory', '暖纸']], prefs.theme, v => { prefs.theme = v; savePrefs(); }),
         mkSwitchRow('正文字号', '适应移动端阅读舒适度', [['normal', '标准'], ['large', '大字']], prefs.font, v => { prefs.font = v; savePrefs(); }),
-        mkSwitchRow('演播呈现方式', '沉浸幕布待结算完成揭幕，杜绝闪屏；即时流式边写边看', [['curtain', '沉浸幕布'], ['stream', '即时流式']], prefs.displayMode, v => {
+        mkSwitchRow('演播呈现方式', '先幕后结待主剧情完稿校验并预热首句语音即揭幕，副模型后台结算；全等幕布待全部落盘后再揭幕', [['staged', '先幕后结'], ['curtain', '全等幕布']], prefs.displayMode, v => {
           prefs.displayMode = v;
           savePrefs();
+          if (v === 'curtain') {
+            stagedPrewarmingReqId = '';
+            stagedPrewarmToken += 1;
+          } else if (hasPreview() && ['settling', 'settling_retry'].includes(streamPreview.stage) && streamPreview.stage1_ready !== false) {
+            armStagedReveal(streamPreview);
+          }
           signature = '';
           render();
           controls();
+          toast(v === 'staged' ? '已设为先幕后结（主幕完稿即揭幕）' : '已设为全等幕布（全程落盘后揭幕）');
         }),
         mkSwitchRow('角色心声展现', '直显柔雾一眼辨表里；迷雾窥视点按揭开；仅看主角纯现实博弈', [['soft', '直显柔雾'], ['peek', '迷雾窥视'], ['host_only', '仅看主角']], prefs.thoughtMode || 'soft', v => {
           prefs.thoughtMode = v;
@@ -7387,7 +7709,7 @@
           render();
           toast(v === 'soft' ? '心声设为直显柔雾' : (v === 'peek' ? '心声设为迷雾窥视（轻触展开）' : '已隐藏NPC心声（编年史可复盘）'));
         }),
-        mkSwitchRow('主角戏份风格', '忠实演绎允许简短主角发言与具身反应；仅动作感官禁主角台词', [['faithful', '忠实演绎'], ['silent', '仅动作感官']], curProtagStyle, async v => {
+        mkSwitchRow('主角戏份风格', '忠实演绎允许简短主角发言与具身反应；仅动作禁主角台词只留动作感官', [['faithful', '忠实演绎'], ['silent', '仅动作']], curProtagStyle, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
@@ -8429,12 +8751,14 @@
     if ($('hudMenuDot')) $('hudMenuDot').hidden = !hasBagNotice;
 
     let pvSig = '';
-    if (hasPreviewNodes()) {
-      const pvVisCount = Math.min(streamPreview.messages.length, Math.max(1, streamPreview.revealed || 1));
-      const pvLast = streamPreview.messages[pvVisCount - 1];
-      const pvTagKey = streamPreview.stage === 'settling_retry' ? 'retry'
-        : streamPreview.stage === 'settling' ? 'settle' : 'stream';
-      pvSig = '|pv:' + streamPreview.request_id + ':' + pvTagKey + ':' + pvVisCount
+    const readerPvForSig = activeReaderPreview();
+    if (readerPvForSig) {
+      const pvVisCount = Math.min(readerPvForSig.messages.length, Math.max(1, readerPvForSig.revealed || 1));
+      const pvLast = readerPvForSig.messages[pvVisCount - 1];
+      const pvTagKey = readerPvForSig === retainedPreview
+        ? ('ret:' + (readerPvForSig.status || 'err') + ':' + (active() ? 'act' : 'idle'))
+        : (readerPvForSig.stage === 'settling_retry' ? 'retry' : 'settle');
+      pvSig = '|pv:' + readerPvForSig.request_id + ':' + pvTagKey + ':' + pvVisCount
         + ':' + (pvLast ? (pvLast.kind + ':' + (pvLast.speaker || '') + ':' + String(pvLast.text || '').length) : '');
     }
     const hpSig = handoffPreview
@@ -8454,7 +8778,7 @@
       patchMessageTimeline($('messages'), nodes);
       const msgTotal = nodes.filter(el => el.classList && el.classList.contains('msg')).length;
       $('messageCount').textContent = String(msgTotal);
-      const pvVisible = hasPreviewNodes() ? streamPreview.messages.slice(0, Math.max(1, streamPreview.revealed || 1)) : [];
+      const pvVisible = readerPvForSig ? readerPvForSig.messages.slice(0, Math.max(1, readerPvForSig.revealed || 1)) : [];
       const pvSpeaker = pvVisible.filter(m => m.speaker).at(-1)?.speaker || '';
       lastSpeaker = pvSpeaker || history.flatMap(t => t.messages).filter(m => m.speaker).at(-1)?.speaker || '';
       updateSpeakingUI();
@@ -8752,46 +9076,57 @@
     const prev = streamPreview && streamPreview.request_id === pv.request_id ? streamPreview : null;
     if (prev && rev < prev.revision) return;
     const prevRevealed = prev ? prev.revealed : 0;
-    const prevCount = prev ? prev.messages.length : 0;
-    const revealed = prev ? Math.max(prevRevealed, msgs.length > 0 && prevRevealed === 0 ? 1 : 0) : (msgs.length > 0 ? 1 : 0);
+    const firstIdx = firstVisibleMessageIndex(msgs);
+    const revealed = prev
+      ? Math.max(prevRevealed, msgs.length > 0 && prevRevealed === 0 ? (firstIdx + 1) : 0)
+      : (msgs.length > 0 ? (firstIdx + 1) : 0);
     streamPreview = {
       request_id: pv.request_id,
       stage: pv.stage || 'streaming',
       messages: msgs,
       revision: rev,
-      revealed: Math.min(msgs.length, revealed)
+      revealed: Math.min(msgs.length, revealed),
+      stage1_ready: pv.stage1_ready !== false,
+      stage1_guard_error: typeof pv.stage1_guard_error === 'string' ? pv.stage1_guard_error : '',
+      action: snapshot?.task?.action || prev?.action || '',
+      selection: snapshot?.task?.selection || prev?.selection || null
     };
     if (!fromSnapshot) {
-      if (isCurtainMode()) {
+      if (isFullCurtainMode()) {
         controls();
+      } else if (['settling', 'settling_retry'].includes(streamPreview.stage) && msgs.length > 0 && streamPreview.stage1_ready !== false) {
+        armStagedReveal(streamPreview);
       } else {
-        render();
-        if (prevRevealed === 0 && streamPreview.revealed === 1 && msgs[0]) {
-          void speak(msgs[0], 'preview:' + pv.request_id + ':0');
-        }
-        if (streamPreview.revealed > 0 && msgs.length > streamPreview.revealed && prevCount <= streamPreview.revealed) {
-          schedulePrefetchWindow(msgs, 'preview:' + pv.request_id, streamPreview.revealed);
-        }
+        controls();
       }
     }
   }
 
-  async function catchUpPlayback(epoch, segmentId, fromRevealed, toRevealed) {
-    if (catchingUp || toRevealed <= fromRevealed) return;
+  async function catchUpPlayback(epoch, segmentId, fromRevealed, toRevealed, { autoComplete = false } = {}) {
+    if (catchingUp || (toRevealed <= fromRevealed && !autoComplete)) return;
     catchingUp = true;
     try {
       let lastFresh = null;
-      if (cache.epoch === epoch && snapshot?.playback?.segment_id === segmentId) {
+      if (toRevealed > fromRevealed && cache.epoch === epoch && snapshot?.playback?.segment_id === segmentId) {
         lastFresh = await api('live/progress', {
           save_epoch: epoch, segment_id: segmentId, revealed: toRevealed, completed: false, catchup: true, compact: true
         });
       }
+      if (autoComplete && cache.epoch === epoch && (lastFresh?.playback?.segment_id || snapshot?.playback?.segment_id) === segmentId) {
+        const finalTotal = lastFresh?.playback?.total || snapshot?.playback?.total || toRevealed;
+        lastFresh = await api('live/progress', {
+          save_epoch: epoch, segment_id: segmentId, revealed: finalTotal, completed: true, compact: true
+        });
+        uiCue('settle');
+      }
       handoffPreview = null;
       if (lastFresh) {
         absorb(lastFresh);
-        const turn = current();
-        if (turn?.messages) {
-          schedulePrefetchWindow(turn.messages, turn.id, toRevealed);
+        if (!autoComplete) {
+          const turn = current();
+          if (turn?.messages) {
+            schedulePrefetchWindow(turn.messages, turn.id, toRevealed);
+          }
         }
       } else {
         render();
@@ -8823,7 +9158,16 @@
     const prevSegmentId = snapshot?.playback?.segment_id;
     const prevWasActive = active();
     const prevPreview = streamPreview;
-    const prevPreviewRevealed = prevPreview ? (prevPreview.revealed || 0) : 0;
+    const prevStagedRevealed = Boolean(
+      isStagedMode() && prevPreview && stagedRevealReqId === prevPreview.request_id
+      && Array.isArray(prevPreview.messages) && prevPreview.messages.length > 0
+    );
+    const prevRetained = retainedPreview;
+    const prevResumeCarry = resumeRetainedContext;
+    const prevReader = prevStagedRevealed
+      ? prevPreview
+      : (prevRetained && Array.isArray(prevRetained.messages) && prevRetained.messages.length > 0 ? prevRetained : null);
+    const prevWaitingEnd = waitingAtPreviewEnd;
     const prevEpoch = cache.epoch;
     const epochChanged = Boolean(prevEpoch && prevEpoch !== fresh.save_epoch);
     if (epochChanged) {
@@ -8838,6 +9182,7 @@
       streamPreview = null;
       earlyStreamPreview = null;
       handoffPreview = null;
+      clearStagedState({ keepToast: false });
       curtainTrackedReqId = '';
       lastEffectSegmentId = '';
       shopCatalog = null;
@@ -8853,10 +9198,16 @@
         error = '已切换至新档，旧进度与行动已隔离。';
       }
     }
-    const freshActive = ['preparing', 'queued', 'generating', 'validating', 'refund_pending'].includes(fresh.task?.status);
+    const freshStatus = fresh.task?.status || '';
+    const freshActive = ['preparing', 'queued', 'generating', 'validating', 'refund_pending'].includes(freshStatus);
+    const freshReview = freshStatus === 'awaiting_review';
+    const freshFailed = ['failed', 'interrupted'].includes(freshStatus);
     let seamlessVoiceHandoff = false;
     let catchUpTarget = 0;
-    let shouldSpeakFirstPreview = false;
+    let catchUpAutoComplete = false;
+    let shouldArmStagedReveal = false;
+    let shouldShowSettleDoneToast = false;
+    let midReadAlertKind = '';
 
     if (freshActive) {
       const candidatePv = fresh.stream_preview
@@ -8865,44 +9216,94 @@
         earlyStreamPreview = null;
       }
       if (candidatePv) {
-        const hadSameReq = prevPreview && prevPreview.request_id === candidatePv.request_id;
-        const beforeRev = hadSameReq ? prevPreviewRevealed : 0;
         applyStreamPreview(candidatePv, true);
-        if (!isCurtainMode() && beforeRev === 0 && streamPreview && streamPreview.revealed === 1 && streamPreview.messages[0]) {
-          shouldSpeakFirstPreview = true;
+        if (isStagedMode() && streamPreview && ['settling', 'settling_retry'].includes(streamPreview.stage)
+            && streamPreview.messages.length > 0 && streamPreview.stage1_ready !== false) {
+          shouldArmStagedReveal = true;
         }
       }
     } else {
       earlyStreamPreview = null;
-      if (!isCurtainMode() && prevPreview && fresh.playback?.segment_id && fresh.playback.segment_id !== prevSegmentId) {
-        const segId = fresh.playback.segment_id;
-        const prefix = 'preview:' + prevPreview.request_id + ':';
-        for (const [k, v] of [...audioCache.entries()]) {
-          if (k.startsWith(prefix)) {
-            const idx = k.slice(prefix.length);
-            audioCache.set(segId + ':' + idx, v);
+      const committedNewSeg = Boolean(fresh.playback?.segment_id && fresh.playback.segment_id !== prevSegmentId);
+      if (committedNewSeg) {
+        if (isStagedMode() && prevReader) {
+          const segId = fresh.playback.segment_id;
+          if (migratePreviewAudioKeys(prevReader.request_id, segId + ':')) seamlessVoiceHandoff = true;
+          if (prevPreview && prevPreview.request_id && prevPreview.request_id !== prevReader.request_id) {
+            if (migratePreviewAudioKeys(prevPreview.request_id, segId + ':')) seamlessVoiceHandoff = true;
           }
+          const segTotal = fresh.playback.total || 1;
+          const readerRev = Math.min(Math.max(1, prevReader.revealed || 1), segTotal);
+          if (!fresh.playback.completed) {
+            if (prevWaitingEnd) {
+              catchUpTarget = segTotal;
+              catchUpAutoComplete = true;
+              handoffPreview = {
+                segmentId: segId,
+                request_id: prevReader.request_id,
+                messages: prevReader.messages.slice(),
+                revealed: segTotal
+              };
+            } else if (readerRev > (fresh.playback.revealed || 0)) {
+              catchUpTarget = readerRev;
+              handoffPreview = {
+                segmentId: segId,
+                request_id: prevReader.request_id,
+                messages: prevReader.messages.slice(),
+                revealed: readerRev
+              };
+            }
+          }
+          shouldShowSettleDoneToast = !prevWaitingEnd;
         }
-        if (speakingMessageId && speakingMessageId.startsWith(prefix)) {
-          const idx = speakingMessageId.slice(prefix.length);
-          speakingMessageId = segId + ':' + idx;
-          if (audioMessage && audioMessage.id.startsWith(prefix)) audioMessage.id = segId + ':' + idx;
-          seamlessVoiceHandoff = true;
-        }
-        if (prevPreview.revealed >= 1 && fresh.playback.revealed < prevPreview.revealed && !fresh.playback.completed) {
-          catchUpTarget = Math.min(prevPreview.revealed, fresh.playback.total || 1);
-          handoffPreview = {
-            segmentId: segId,
-            request_id: prevPreview.request_id,
-            messages: prevPreview.messages.slice(),
-            revealed: catchUpTarget
+        streamPreview = null;
+        clearStagedState({ keepToast: true });
+      } else if (isStagedMode() && (freshFailed || freshReview)) {
+        const reqId = fresh.task?.request_id || '';
+        const revealedThisReq = Boolean(prevStagedRevealed && prevPreview && prevPreview.request_id === reqId);
+        const retainedSource = revealedThisReq
+          ? prevPreview
+          : (prevRetained && prevRetained.messages?.length ? prevRetained
+            : (prevResumeCarry && prevResumeCarry.messages?.length ? prevResumeCarry : null));
+        if (retainedSource && Array.isArray(retainedSource.messages) && retainedSource.messages.length > 0) {
+          if (retainedSource.request_id && reqId && retainedSource.request_id !== reqId) {
+            migratePreviewAudioKeys(retainedSource.request_id, 'preview:' + reqId + ':');
+          }
+          const wasSameRetained = Boolean(prevRetained && prevRetained.request_id === reqId && prevRetained.status === freshStatus);
+          retainedPreview = {
+            request_id: reqId || retainedSource.request_id,
+            status: freshStatus,
+            stage: prevPreview?.stage || retainedSource.stage || 'settling',
+            messages: retainedSource.messages.slice(),
+            revealed: Math.min(retainedSource.messages.length, Math.max(1, retainedSource.revealed || 1)),
+            action: fresh.task?.action || retainedSource.action || '',
+            selection: fresh.task?.selection || retainedSource.selection || null,
+            error: fresh.task?.error || '',
+            has_stage1_checkpoint: Boolean(fresh.task?.has_stage1_checkpoint)
           };
+          curtainTrackedReqId = '';
+          stagedRevealReqId = '';
+          stagedPrewarmingReqId = '';
+          stagedPrewarmToken += 1;
+          resumeRetainedContext = null;
+          waitingAtPreviewEnd = false;
+          if (!wasSameRetained) {
+            inlineSettleDiagLoadedReqId = '';
+            midReadAlertKind = freshReview ? 'review' : 'error';
+          }
+        } else {
+          clearStagedState({ keepToast: false });
+        }
+        streamPreview = null;
+      } else {
+        streamPreview = null;
+        if (!fresh.task || freshStatus === 'cancelled') {
+          clearStagedState({ keepToast: false });
         }
       }
-      streamPreview = null;
     }
 
-    if (prevSegmentId !== fresh.playback?.segment_id && !seamlessVoiceHandoff) {
+    if (prevSegmentId !== fresh.playback?.segment_id && !seamlessVoiceHandoff && !prevReader) {
       stopVoice();
       audioMessage = null;
     }
@@ -8931,15 +9332,9 @@
     if (olderCursor === null && typeof fresh.has_older === 'boolean') hasOlder = fresh.has_older;
     save();
     render();
-    if (shouldSpeakFirstPreview && streamPreview?.messages?.[0]) {
-      const firstId = 'preview:' + streamPreview.request_id + ':0';
-      if (speakingMessageId !== firstId) {
-        void speak(streamPreview.messages[0], firstId);
-      }
-      if (streamPreview.messages.length > 1) {
-        schedulePrefetchWindow(streamPreview.messages, 'preview:' + streamPreview.request_id, 1);
-      }
-    } else if (!freshActive && prevWasActive && fresh.playback?.segment_id && fresh.playback.segment_id !== prevSegmentId && !seamlessVoiceHandoff) {
+    if (shouldArmStagedReveal && streamPreview) {
+      armStagedReveal(streamPreview);
+    } else if (!freshActive && prevWasActive && fresh.playback?.segment_id && fresh.playback.segment_id !== prevSegmentId && !seamlessVoiceHandoff && !prevReader) {
       const committedTurn = history.find(t => t.id === fresh.playback.segment_id);
       const revIdx = Math.max(0, (fresh.playback.revealed || 1) - 1);
       if (committedTurn?.messages?.[revIdx]) {
@@ -8947,11 +9342,27 @@
         schedulePrefetchWindow(committedTurn.messages, committedTurn.id, revIdx + 1);
       }
     }
+    if (shouldShowSettleDoneToast) {
+      showBgSettleDoneToast('天平已落印 ✓');
+    }
+    if (midReadAlertKind === 'error') {
+      uiCue('warn', { force: true });
+      toast('后台结算受阻，可继续读完或点底部「! 结算受阻」查看日志');
+    } else if (midReadAlertKind === 'review') {
+      uiCue('warn', { force: true });
+      toast('脉络待裁夺，可继续读完或点底部「! 脉络待定」审阅');
+    }
     if ($('worldDialog')?.open && activeHubTab === 'shop' && (!shopCatalog || shopCatalog.revision !== fresh.revision)) {
       void loadShop();
     }
-    if (catchUpTarget > fresh.playback.revealed) {
-      void catchUpPlayback(fresh.save_epoch, fresh.playback.segment_id, fresh.playback.revealed, catchUpTarget);
+    if (fresh.playback?.segment_id && (catchUpTarget > (fresh.playback.revealed || 0) || catchUpAutoComplete)) {
+      void catchUpPlayback(
+        fresh.save_epoch,
+        fresh.playback.segment_id,
+        fresh.playback.revealed || 0,
+        Math.max(catchUpTarget, fresh.playback.revealed || 0),
+        { autoComplete: catchUpAutoComplete }
+      );
     }
   }
 
@@ -9005,33 +9416,49 @@
   }
 
   async function advance(tapCoords = null) {
-    const isHiddenNpcThought = m => Boolean(
-      prefs.thoughtMode === 'host_only' && m && m.kind === 'thought' && m.speaker !== '徐志北'
-    );
-    if (hasPreviewNodes()) {
+    const isHiddenNpcThought = isHiddenNpcThoughtMsg;
+    const readerPv = activeReaderPreview();
+    if (readerPv) {
       if (Date.now() - lastTap < 250) return;
-      if (streamPreview.revealed < streamPreview.messages.length) {
+      if (readerPv.revealed < readerPv.messages.length) {
         lastTap = Date.now();
         haptic(10);
         uiCue('advance');
         if (tapCoords) spawnTapRipple(tapCoords.x, tapCoords.y);
         unlock();
         stopVoice();
-        streamPreview.revealed += 1;
+        readerPv.revealed += 1;
         while (
-          streamPreview.revealed < streamPreview.messages.length
-          && isHiddenNpcThought(streamPreview.messages[streamPreview.revealed - 1])
+          readerPv.revealed < readerPv.messages.length
+          && isHiddenNpcThought(readerPv.messages[readerPv.revealed - 1])
         ) {
-          streamPreview.revealed += 1;
+          readerPv.revealed += 1;
         }
         render();
         latest();
-        const idx = streamPreview.revealed - 1;
-        const m = streamPreview.messages[idx];
+        const idx = readerPv.revealed - 1;
+        const m = readerPv.messages[idx];
         if (m && !isHiddenNpcThought(m)) {
-          void speak(withContextHint(m, streamPreview.messages, idx), 'preview:' + streamPreview.request_id + ':' + idx);
+          void speak(withContextHint(m, readerPv.messages, idx), 'preview:' + readerPv.request_id + ':' + idx);
         }
-        schedulePrefetchWindow(streamPreview.messages, 'preview:' + streamPreview.request_id, idx + 1);
+        schedulePrefetchWindow(readerPv.messages, 'preview:' + readerPv.request_id, idx + 1);
+      } else {
+        lastTap = Date.now();
+        haptic(10);
+        if (readerPv === retainedPreview && !active() && ['failed', 'interrupted'].includes(readerPv.status)) {
+          inlineSettleOpen = true;
+          uiCue('sheet_open');
+          syncBgSettleUI();
+        } else if (readerPv === retainedPreview && readerPv.status === 'awaiting_review') {
+          reviewOverlayRequested = true;
+          uiCue('sheet_open');
+          updateStageCurtain();
+        } else {
+          waitingAtPreviewEnd = true;
+          uiCue('tap');
+          controls();
+          toast('天平正在落印结算，完成后将自动展开选项');
+        }
       }
       return;
     }
@@ -9698,17 +10125,38 @@
   async function runRetry(resumeStage2) {
     if (baseBlocked() || !snapshot?.task?.request_id) return;
     haptic(12);
+    if (resumeStage2 && retainedPreview && Array.isArray(retainedPreview.messages) && retainedPreview.messages.length > 0) {
+      resumeRetainedContext = {
+        request_id: retainedPreview.request_id,
+        messages: retainedPreview.messages.slice(),
+        revealed: retainedPreview.revealed || 1,
+        action: retainedPreview.action || '',
+        selection: retainedPreview.selection || null
+      };
+      inlineSettleOpen = false;
+      inlineSettleDiagLoadedReqId = '';
+    } else if (!resumeStage2) {
+      clearStagedState({ keepToast: false });
+      curtainTrackedReqId = '';
+    }
     posting = true;
     controls();
     const payload = resumeStage2 ? { resume_stage2: true } : { resume_stage2: false };
     try { await api('tasks/' + encodeURIComponent(snapshot.task.request_id) + '/retry', payload); }
-    catch (e) { error = e.message; }
+    catch (e) {
+      resumeRetainedContext = null;
+      error = e.message;
+    }
     finally { posting = false; await restore({ preserveError: true }); }
   }
   async function runReviewDecision(decision) {
     const task = snapshot?.task;
     if (posting || polling || !online || !task || task.status !== 'awaiting_review' || !task.request_id) return;
     haptic(12);
+    reviewOverlayRequested = false;
+    if (decision === 'regenerate' || decision === 'cancel') {
+      clearStagedState({ keepToast: false });
+    }
     posting = true;
     error = '';
     controls();
@@ -10390,41 +10838,94 @@
       updateStageCurtain();
     };
   }
-  if ($('curtainCopyDiagBtn')) {
-    $('curtainCopyDiagBtn').onclick = async () => {
-      haptic(8);
-      const btn = $('curtainCopyDiagBtn');
-      const reqId = (snapshot?.task?.request_id || curtainTrackedReqId || '').trim();
-      btn.disabled = true;
-      try {
-        const qs = reqId ? ('?request_id=' + encodeURIComponent(reqId)) : '';
-        const res = await fetch('/api/story/diagnostics' + qs, { cache: 'no-store' });
-        const data = await res.json();
-        const text = (data && typeof data.copy_text === 'string' && data.copy_text.trim())
-          ? data.copy_text
-          : ('【异常摘要】\n错误：' + (snapshot?.task?.error || '未知异常') + '\n请求：' + (reqId || '无'));
-        let copied = false;
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          try { await navigator.clipboard.writeText(text); copied = true; } catch (_) {}
-        }
-        if (!copied) {
-          const ta = document.createElement('textarea');
-          ta.value = text;
-          ta.setAttribute('readonly', 'readonly');
-          ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
-          document.body.appendChild(ta);
-          ta.select();
-          try { copied = document.execCommand('copy'); } catch (_) { copied = false; }
-          ta.remove();
-        }
-        toast(copied
-          ? '已复制异常诊断日志（同时保存在 日志/story_diagnostics.log）'
-          : '剪贴板受限，完整日志已写入 日志/story_diagnostics.log');
-      } catch (err) {
-        toast('读取诊断日志失败：' + (err?.message || err));
-      } finally {
-        btn.disabled = false;
+  async function copyDiagnosticsText(btn, reqId) {
+    const cleanReqId = String(reqId || '').trim();
+    if (btn) btn.disabled = true;
+    try {
+      const qs = cleanReqId ? ('?request_id=' + encodeURIComponent(cleanReqId)) : '';
+      const res = await fetch('/api/story/diagnostics' + qs, { cache: 'no-store' });
+      const data = await res.json();
+      const text = (data && typeof data.copy_text === 'string' && data.copy_text.trim())
+        ? data.copy_text
+        : ('【异常摘要】\n错误：' + (retainedPreview?.error || snapshot?.task?.error || '未知异常') + '\n请求：' + (cleanReqId || '无'));
+      let copied = false;
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try { await navigator.clipboard.writeText(text); copied = true; } catch (_) {}
       }
+      if (!copied) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', 'readonly');
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+        document.body.appendChild(ta);
+        ta.select();
+        try { copied = document.execCommand('copy'); } catch (_) { copied = false; }
+        ta.remove();
+      }
+      toast(copied
+        ? '已复制异常诊断日志（同时保存在 日志/story_diagnostics.log）'
+        : '剪贴板受限，完整日志已写入 日志/story_diagnostics.log');
+    } catch (err) {
+      toast('读取诊断日志失败：' + (err?.message || err));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+  if ($('curtainCopyDiagBtn')) {
+    $('curtainCopyDiagBtn').onclick = () => {
+      haptic(8);
+      void copyDiagnosticsText($('curtainCopyDiagBtn'), snapshot?.task?.request_id || curtainTrackedReqId || '');
+    };
+  }
+  if ($('bgSettlePill')) {
+    $('bgSettlePill').onclick = () => {
+      haptic(8);
+      if (hasRetainedPreview() && !active() && ['failed', 'interrupted'].includes(retainedPreview.status)) {
+        inlineSettleOpen = !inlineSettleOpen;
+        uiCue(inlineSettleOpen ? 'sheet_open' : 'sheet_close');
+        syncBgSettleUI();
+      } else if (hasRetainedPreview() && retainedPreview.status === 'awaiting_review') {
+        reviewOverlayRequested = true;
+        uiCue('sheet_open');
+        updateStageCurtain();
+      } else if (hasStagedActivePreview() || (hasRetainedPreview() && active())) {
+        toast('副模型正在后台结算入档，读完本幕后无缝展示结算与选项');
+      } else if (bgSettleToastText) {
+        toast('后台结算已完成入档，读至段末即可展开抉择');
+      }
+    };
+  }
+  if ($('inlineSettleCloseBtn')) {
+    $('inlineSettleCloseBtn').onclick = () => {
+      haptic(6);
+      inlineSettleOpen = false;
+      uiCue('sheet_close');
+      syncBgSettleUI();
+    };
+  }
+  if ($('inlineSettleLogDetails')) {
+    $('inlineSettleLogDetails').addEventListener('toggle', () => {
+      if ($('inlineSettleLogDetails').open) {
+        const reqId = retainedPreview?.request_id || snapshot?.task?.request_id || '';
+        void loadInlineSettleDiagnostics(reqId);
+      }
+    });
+  }
+  if ($('inlineSettleRetryBtn')) {
+    $('inlineSettleRetryBtn').onclick = () => {
+      const hasCp = Boolean(retainedPreview?.has_stage1_checkpoint || snapshot?.task?.has_stage1_checkpoint);
+      void runRetry(hasCp);
+    };
+  }
+  if ($('inlineSettleFullRetryBtn')) {
+    $('inlineSettleFullRetryBtn').onclick = () => {
+      void runRetry(false);
+    };
+  }
+  if ($('inlineSettleCopyDiagBtn')) {
+    $('inlineSettleCopyDiagBtn').onclick = () => {
+      haptic(8);
+      void copyDiagnosticsText($('inlineSettleCopyDiagBtn'), retainedPreview?.request_id || snapshot?.task?.request_id || '');
     };
   }
 

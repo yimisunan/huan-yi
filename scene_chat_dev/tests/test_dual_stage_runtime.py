@@ -962,6 +962,133 @@ class DualStageRuntimeTests(unittest.TestCase):
         )
         self.assertTrue(any(line.startswith('[心声·沈知韫]') for line in rev['excerpt']))
 
+    def test_staged_reveal_settling_guardrail_gate_and_early_checkpoint(self):
+        """stream_chunk(stage='settling') runs Tier-1 guardrail gate and persists early stage1_checkpoint before Stage 2 finishes."""
+        prewarmed = []
+        self.service._tts_prewarmer = lambda items: prewarmed.extend(items)
+        live0 = self.client.get('/api/story/live').get_json()
+        speaker = live0['world']['cast'][0] if live0['world']['cast'] else '沈知韫'
+        self.client.post('/api/story/tasks', headers=self.cli_headers, json={
+            'request_id': 'req-staged-gate-1',
+            'base_revision': live0['revision'],
+            'save_epoch': live0['save_epoch'],
+            'entry_mode': 'live_interaction',
+            'action': '继续当前剧情',
+            'selection': {'segment_id': '', 'option_id': 'BEGIN'},
+        })
+        c1 = self.client.post('/api/story/worker/claim', headers=self.wrk_headers,
+                              json={'model': self.model}).get_json()['task']
+        m1 = self.client.post(f"/api/story/worker/{c1['request_id']}/material",
+                              headers=self.wrk_headers, json={
+                                  'lease': c1['lease'], 'chat_id': 'chat-sg-1', 'participant_id': 'card-sg-1',
+                                  'delivery_version': 2, 'protocol_mode': 'dual_stream_v2',
+                                  'synced_zone0_sha256': '', 'synced_zone1_sha256': '',
+                                  'last_committed_sequence': 0, 'is_fresh_session': True,
+                              }).get_json()
+        audit1 = self._audit(m1, chat_id='chat-sg-1', card_id='card-sg-1', stamp=1710000300)
+
+        # 1. Streaming stage must keep stage1_ready=False
+        r_stream = self.client.post(
+            f"/api/story/worker/{c1['request_id']}/stream",
+            headers=self.wrk_headers,
+            json={
+                'lease': c1['lease'],
+                'stage': 'streaming',
+                'revision': 1,
+                'messages': [{'kind': 'narration', 'speaker': '', 'text': '窗外微风吹过。'}],
+            },
+        ).get_json()
+        self.assertFalse(r_stream.get('stage1_ready'))
+
+        # 2. Settling stage with K01 secret leak must fail Tier-1 gate (stage1_ready=False, no TTS prewarm)
+        prewarmed.clear()
+        bad_speaker = next((c for c in live0['world']['cast'] if c != '沈知韫'), speaker)
+        r_bad = self.client.post(
+            f"/api/story/worker/{c1['request_id']}/stream",
+            headers=self.wrk_headers,
+            json={
+                'lease': c1['lease'],
+                'stage': 'settling',
+                'revision': 2,
+                'messages': [
+                    {'kind': 'dialogue', 'speaker': bad_speaker, 'text': '难道他真是亡夫遗嘱里的唯一合法继承人？'},
+                ],
+            },
+        ).get_json()
+        self.assertFalse(r_bad.get('stage1_ready'))
+        self.assertTrue(bool(r_bad.get('stage1_guard_error')))
+        self.assertEqual(prewarmed, [])
+        pv_bad = self.client.get('/api/story/live').get_json().get('stream_preview') or {}
+        self.assertFalse(pv_bad.get('stage1_ready'))
+
+        # 3. Clean settling stage with early stage1_checkpoint passes Tier-1 gate, sets has_stage1_checkpoint=True immediately, and triggers TTS prewarm
+        fg_text = (
+            f'[N] 客厅里的微风轻轻掠过窗纱。\n'
+            f'[D:{speaker}] 先坐下喝口热茶吧。\n'
+            '---DECISION---\n'
+            'PROMPT: 你准备怎么回应？\n'
+            'A: 接过茶杯轻声致谢。\n'
+            'B: 顺势询问家里近况。\n'
+            'C: 靠近几步低声试探。\n'
+        )
+        clean_msgs = [
+            {'kind': 'narration', 'speaker': '', 'text': '客厅里的微风轻轻掠过窗纱。'},
+            {'kind': 'dialogue', 'speaker': speaker, 'text': '先坐下喝口热茶吧。'},
+        ]
+        r_good = self.client.post(
+            f"/api/story/worker/{c1['request_id']}/stream",
+            headers=self.wrk_headers,
+            json={
+                'lease': c1['lease'],
+                'stage': 'settling',
+                'revision': 3,
+                'messages': clean_msgs,
+                'stage1_checkpoint': {
+                    'foreground_text': fg_text,
+                    'foreground_messages': clean_msgs,
+                    'generation_ms': 980,
+                    'base_audit': audit1,
+                },
+            },
+        ).get_json()
+        self.assertTrue(r_good.get('stage1_ready'))
+        self.assertEqual(r_good.get('stage1_guard_error'), '')
+        self.assertGreaterEqual(len(prewarmed), 1)
+        live_mid = self.client.get('/api/story/live').get_json()
+        self.assertTrue(live_mid['stream_preview'].get('stage1_ready'))
+        self.assertTrue(live_mid['task'].get('has_stage1_checkpoint'))
+
+        # 4. Even if Stage 2 dies and worker reports bare error WITHOUT resending stage1_checkpoint, early checkpoint persists for free Stage-2 resume!
+        r_err = self.client.post(
+            f"/api/story/worker/{c1['request_id']}/result",
+            headers=self.wrk_headers,
+            json={
+                'lease': c1['lease'],
+                'error': '后台结算网络中断',
+            },
+        ).get_json()
+        self.assertEqual(r_err['task']['status'], 'failed')
+        self.assertTrue(r_err['task'].get('has_stage1_checkpoint'))
+
+        r_retry = self.client.post(
+            f"/api/story/tasks/{c1['request_id']}/retry",
+            headers=self.cli_headers,
+            json={'resume_stage2': True},
+        ).get_json()
+        self.assertEqual(r_retry['task']['status'], 'queued')
+        self.assertTrue(r_retry['task'].get('resume_stage2'))
+        c2 = self.client.post('/api/story/worker/claim', headers=self.wrk_headers,
+                              json={'model': self.model}).get_json()['task']
+        m2 = self.client.post(f"/api/story/worker/{c2['request_id']}/material",
+                              headers=self.wrk_headers, json={
+                                  'lease': c2['lease'], 'chat_id': 'chat-sg-1', 'participant_id': 'card-sg-1',
+                                  'delivery_version': 2, 'protocol_mode': 'dual_stream_v2',
+                                  'synced_zone0_sha256': '', 'synced_zone1_sha256': '',
+                                  'last_committed_sequence': 0, 'is_fresh_session': False,
+                              }).get_json()
+        self.assertIn('stage1_checkpoint', m2)
+        self.assertEqual(m2['stage1_checkpoint']['foreground_text'], fg_text)
+
 
 if __name__ == '__main__':
     unittest.main()

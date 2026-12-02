@@ -340,11 +340,33 @@
           <button id="rest" type="button" class="cta-gold full-btn" hidden>继续休息 · 免费</button>
         </div>
 
+        <!-- Non-Blocking Inline Settlement Recovery Sheet (Preserves Reading Stage on Stage-2 Failure) -->
+        <section id="inlineSettleSheet" class="inline-settle-sheet" hidden aria-live="polite">
+          <div class="inline-settle-head">
+            <span id="inlineSettleBadge" class="inline-settle-badge" aria-hidden="true">!</span>
+            <div class="inline-settle-copy">
+              <strong id="inlineSettleTitle">后台结算受阻</strong>
+              <p id="inlineSettleSub"></p>
+            </div>
+            <button id="inlineSettleCloseBtn" type="button" class="inline-settle-close" aria-label="收起恢复面板">×</button>
+          </div>
+          <details id="inlineSettleLogDetails" class="inline-settle-log-details">
+            <summary id="inlineSettleLogSummary">查看失败诊断日志</summary>
+            <pre id="inlineSettleLogPre" class="inline-settle-log-pre">展开后将自动加载失败诊断日志……</pre>
+          </details>
+          <div class="inline-settle-actions">
+            <button id="inlineSettleRetryBtn" type="button" class="cta-gold compact-cta">仅重跑副模型（免主模型费）</button>
+            <button id="inlineSettleFullRetryBtn" type="button" class="btn-outline compact-btn">重演本幕</button>
+            <button id="inlineSettleCopyDiagBtn" type="button" class="btn-outline compact-btn">复制日志</button>
+          </div>
+        </section>
+
         <!-- Whisper-Thin Single-Row Visual Novel Playback Bar (48px) -->
         <div id="playbackBar" class="playback-dock" hidden>
           <div class="playback-progress-meta">
             <div id="playbackPips" class="playback-pips" aria-hidden="true"></div>
             <span id="playbackCount" class="playback-count"></span>
+            <button id="bgSettlePill" type="button" class="bg-settle-pill" hidden aria-live="polite"></button>
             <span id="audioStatus" class="audio-status" role="status"></span>
           </div>
           <div class="playback-main-row">
