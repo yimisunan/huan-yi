@@ -157,13 +157,60 @@ class StatBalanceOverhaulTests(unittest.TestCase):
         self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 0)
 
     def test_04_shame_soft_cap_shame19_immunity_and_ds_balance(self):
-        # 1. SHAME_19 (>70) is NOT zeroed out by SHAME_16 (同质化免疫_回合3)
+        # 1. SHAME_19 (>70) calibrated to -1, NOT zeroed out by SHAME_16, and enforces 1-turn per-character cooldown
         self._init_save(heroine_patch={'沈知韫': {'羞耻': 74, '堕落': 0}})
+        used_map = {}
         sh19 = ic.process_shame_system(
             {'沈知韫': [ic._event_tag('SHAME_19'), ic._event_tag('SHAME_16')]},
             ic.MEMORY_FILE,
+            shame19_last_action={},
+            current_action=5,
+            shame19_used_out=used_map,
         )
-        self.assertEqual(sh19['沈知韫'], 71)  # -3 preserved despite SHAME_16
+        self.assertEqual(sh19['沈知韫'], 73)  # -1 preserved despite SHAME_16
+        self.assertEqual(used_map.get('沈知韫'), 5)
+        # Next consecutive action (6 - 5 <= 1) is blocked by cooldown
+        sh19_cd = ic.process_shame_system(
+            {'沈知韫': [ic._event_tag('SHAME_19')]},
+            ic.MEMORY_FILE,
+            shame19_last_action=used_map,
+            current_action=6,
+        )
+        self.assertEqual(sh19_cd, {})
+        # After 1-turn gap (7 - 5 == 2), SHAME_19 can trigger again
+        sh19_ok = ic.process_shame_system(
+            {'沈知韫': [ic._event_tag('SHAME_19')]},
+            ic.MEMORY_FILE,
+            shame19_last_action=used_map,
+            current_action=7,
+        )
+        self.assertEqual(sh19_ok['沈知韫'], 73)
+
+        # 1b. AFFECTION_12 6th gate blocks pure daily non-flirt/non-intimate turns (zero coy_out, zero desire bonus)
+        self._init_save(heroine_patch={'沈知韫': {'好感': 85, '羞耻': 100, '欲望': 0, '堕落': 0, '体力': 100}})
+        coy_daily = set()
+        aff_daily = ic.process_affection_system(
+            {'沈知韫': [ic._event_tag('AFFECTION_12')]},
+            {},
+            ic.MEMORY_FILE,
+            privacy='semi_open',
+            active_cast=['沈知韫'],
+            ds_events={},
+            coy_out=coy_daily,
+            intimate_active=False,
+        )
+        self.assertEqual(coy_daily, set())
+        self.assertEqual(aff_daily, {})
+
+        # 1c. Solo non-intimate DS_04 downgrades to +4 desire with zero stamina drain
+        ds_solo = ic.process_desire_stamina_system(
+            {'沈知韫': [ic._event_tag('DS_04')]},
+            ic.MEMORY_FILE,
+            active_cast=['沈知韫'],
+            intimate_active=False,
+        )
+        self.assertEqual(ds_solo['沈知韫']['欲望'], 4)
+        self.assertEqual(ds_solo['沈知韫']['体力'], 100)
 
         # 2. Late-game multiplier avalanche is clamped by -10 soft cap on regular c_delta
         self._init_save(

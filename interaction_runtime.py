@@ -2831,9 +2831,22 @@ _EVENT_GROUP_ALIASES = {
 }
 
 
-def _sanitize_settlement_mechanical_noise(settlement, context, files, root):
-    """Deterministically clean strictly unambiguous mechanical/schema noise in Stage 2 settlement JSON.
-    Never fabricates evidence, never alters gameplay tags/category, and never guesses semantic truth."""
+_EXPLICIT_FLIRT_OR_EROTIC_RE = re.compile(
+    r'亲吻|吻|舔|吮|揉捏|爱抚|摩挲|挑逗|撩拨|调情|暧昧|贴身|紧贴|压近|'
+    r'耳侧低语|耳边低语|咬耳朵|轻咬|钻进|伸进|探进|解开|褪|脱衣|脱下|'
+    r'丝袜|胸|乳|大腿内侧|腰窝|臀|私密|情欲|勾引|诱惑|色情|吻痕|抱紧|拥入怀|揽进怀|'
+    r'抚摸|轻抚|滑过腰|捏住下巴|挑起下巴|指腹摩挲|贴上[^\n。！？]{0,4}唇'
+)
+_POLITE_OR_ACCIDENTAL_RE = re.compile(
+    r'礼仪|礼貌|照料|照顾|拢回|拢披肩|拢了拢|披肩|挪椅|藤椅|椅子|递茶|倒茶|递水|递物|端茶|'
+    r'扶|搀|发夹|发卡|袖扣|扣眼|勾住|钩住|挂进|不小心|意外|误碰|擦过手背|客套|递给|帮她|替她|'
+    r'添茶|拿药|盖被|关窗|挡风|避风|收拾|整理|接过'
+)
+
+
+def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, raw_input=''):
+    """Deterministically clean unambiguous mechanical/schema noise and daily A/B boundary mis-tags
+    in Stage 2 settlement JSON without adding an extra LLM retry round-trip."""
     cleaned = []
     if not isinstance(settlement, dict):
         return cleaned
@@ -3050,6 +3063,72 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root):
                 if len(dedup_tags) != len(ev['tags']):
                     ev['tags'] = dedup_tags
             kept.append(ev)
+        # Daily A/B boundary sanitizer: in non-intimate daily turns, silently drop polite-care/accidental
+        # false positives on DS_04 (刺激_物理), SHAME_19 (心理破冰_暧昧试探), and orphan AFFECTION_12 (欲拒还迎_嘴硬心软).
+        cat_now = str(res.get('category') or '').strip().upper()
+        intimate_now = False
+        try:
+            bundle_st_bd, _, _ = save_store.load_bundle(root, files)
+            intimate_now = bool((bundle_st_bd.get('intimate') or {}).get('scene_active'))
+        except Exception:
+            intimate_now = False
+        if not intimate_now and cat_now in ('A', 'B') and kept:
+            player_action_txt = str(raw_input or (context or {}).get('action') or (context or {}).get('text') or '')
+            daily_kept = []
+            for ev in kept:
+                if (isinstance(ev, dict) and isinstance(ev.get('group'), str)
+                        and isinstance(ev.get('tags'), list) and ev['tags']):
+                    grp_d = ev['group']
+                    ev_txt = str(ev.get('evidence') or '')
+                    haystack = f'{player_action_txt}\n{ev_txt}'
+                    has_explicit_flirt = bool(_EXPLICIT_FLIRT_OR_EROTIC_RE.search(haystack))
+                    has_polite_or_accidental = bool(_POLITE_OR_ACCIDENTAL_RE.search(haystack))
+                    new_tags = []
+                    for t in ev['tags']:
+                        if grp_d == 'ds_events' and t == '刺激_物理':
+                            if cat_now == 'A' or (not has_explicit_flirt):
+                                cleaned.append(f'resolution.events.daily_boundary(dropped_刺激_物理_on_{cat_now})')
+                                continue
+                        elif grp_d == 'shame_events' and t == '心理破冰_暧昧试探':
+                            if cat_now == 'A' or (not has_explicit_flirt and has_polite_or_accidental):
+                                cleaned.append(f'resolution.events.daily_boundary(dropped_心理破冰_暧昧试探_on_{cat_now})')
+                                continue
+                        new_tags.append(t)
+                    if not new_tags:
+                        continue
+                    if len(new_tags) != len(ev['tags']):
+                        ev = dict(ev, tags=new_tags)
+                daily_kept.append(ev)
+
+            # Drop orphan 欲拒还迎_嘴硬心软 on non-intimate daily A/B turns when target has no remaining flirt/intimate tag
+            # and neither player action nor evidence expresses explicit flirting/erotic touch.
+            flirt_context_tags = {
+                'C烈度_轻度', 'C烈度_中度', 'C烈度_深度', 'C烈度_重度',
+                '心理破冰_暧昧试探', '意外撞破_私密自渎',
+                '刺激_视觉', '刺激_嗅觉', '刺激_听觉', '刺激_物理',
+                '高潮_轻度累积', '高潮_中度累积', '高潮_重度累积', '触发高潮_绝顶清算',
+            }
+            targets_with_flirt = set()
+            for ev in daily_kept:
+                if isinstance(ev, dict) and isinstance(ev.get('target'), str) and isinstance(ev.get('tags'), list):
+                    if set(ev['tags']) & flirt_context_tags:
+                        targets_with_flirt.add(ev['target'])
+            final_daily = []
+            for ev in daily_kept:
+                if (isinstance(ev, dict) and ev.get('group') == 'affection_events'
+                        and isinstance(ev.get('target'), str) and isinstance(ev.get('tags'), list)
+                        and '欲拒还迎_嘴硬心软' in ev['tags']
+                        and ev['target'] not in targets_with_flirt):
+                    haystack = f"{player_action_txt}\n{str(ev.get('evidence') or '')}"
+                    if not _EXPLICIT_FLIRT_OR_EROTIC_RE.search(haystack):
+                        rem = [t for t in ev['tags'] if t != '欲拒还迎_嘴硬心软']
+                        cleaned.append(f'resolution.events.daily_boundary(dropped_orphan_欲拒还迎_嘴硬心软_on_{cat_now})')
+                        if not rem:
+                            continue
+                        ev = dict(ev, tags=rem)
+                final_daily.append(ev)
+            kept = final_daily
+
         if kept != events:
             res['events'] = kept
 
@@ -3067,7 +3146,9 @@ def normalize_dual_stage(story, context, result, *, raw_input=''):
         raise rr.RoundError('后台结算结果须为JSON对象')
     charged = sp.enabled(story.root)
     files = story.store._files()
-    sanitized_notes = _sanitize_settlement_mechanical_noise(settlement, context, files, story.root)
+    sanitized_notes = _sanitize_settlement_mechanical_noise(
+        settlement, context, files, story.root, raw_input=raw_input
+    )
     allowed_settle = {'operation', 'handoff', 'checks', 'quality_flags', 'fallback_decision'} | ({'resolution'} if charged else set())
     req_settle = {'operation', 'handoff', 'checks'} | ({'resolution'} if charged else set())
     rr._keys(settlement, allowed_settle, '后台结算结果', req_settle)

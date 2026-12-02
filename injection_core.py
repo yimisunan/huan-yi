@@ -241,6 +241,28 @@ _BODY_ACT_PATTERNS = {
     ),
 }
 
+_MALE_DIRECT_STIM_SERVICE_RE = re.compile(
+    r'口交|深喉|吞精|手交|套弄|撸动|乳交|胸推|足交|'
+    r'(?:含住|含入|吞含|舔|吮|吮吸|握住|攥住|夹住|揉搓|撸|套弄|把玩|踩|磨蹭)[^\n。！？]{0,8}(?:鸡巴|肉棒|龟头|阳具|性器|下身|硬挺|胀痛|肉柱|分身)|'
+    r'(?:鸡巴|肉棒|龟头|阳具|性器|肉柱)[^\n。！？]{0,10}(?:被含|被舔|被吮|被握|被撸|被套弄|被夹|被踩|被蹭|磨蹭|埋进(?:胸|双乳|乳沟)|抵在(?:唇|嘴|足心|脚心|胸))'
+)
+_MALE_DIRECT_STIM_CORE_RE = re.compile(
+    r'内射|外射|素股|抽插|顶弄|深处撞击|整根(?:没入|进出|顶|插|操)|'
+    r'(?:插入|进入|插进|顶进|捅进|操进|肏进|干进)[^\n。！？]{0,8}(?:体内|深处|花|湿热|小穴|穴口|骚逼|嫩逼|逼)|'
+    r'(?:鸡巴|肉棒|龟头|阳具|肉柱)[^\n。！？]{0,10}(?:顶进|插进|操进|捅进|没入|抵住|进出|抽插|埋进|撞|操|肏)'
+)
+
+
+def detect_male_direct_stim(prose_text):
+    """区分针对主角生殖器的直接刺激（侍奉/核心性交）与主角单方面亲吻/爱抚女主部位（防早泄）。"""
+    text = str(prose_text or '')
+    if not text.strip():
+        return {'service': False, 'core': False}
+    return {
+        'service': bool(_MALE_DIRECT_STIM_SERVICE_RE.search(text)),
+        'core': bool(_MALE_DIRECT_STIM_CORE_RE.search(text)),
+    }
+
 
 def charm_tier_info(charm):
     val = max(0, min(100, int(charm or 0)))
@@ -536,11 +558,11 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
         "商业嗅觉": cur_biz
     }
 
-def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, inter_heroine_active=False):
+def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, inter_heroine_active=False, shame19_last_action=None, current_action=None, shame19_used_out=None):
     """
     语义化规则包：羞耻系统后台自动化物理计算引擎
     将 AI 前端的打标（如 'C烈度_轻度', '首次', '内射_首次核爆' 等）转换为绝对数值计算，
-    支持堕落乘数、被动 Lv.3 疲倦破防、被动 Lv.4 防线支配、高魅力破防、L3 强效催化、招牌敏感带穿透、同场修罗场破防、隐私潜行压迫加成、首杀附加、同质化免疫与堕落侵蚀上限夹紧。
+    支持堕落乘数、被动 Lv.3 疲倦破防、被动 Lv.4 防线支配、高魅力破防、L3 强效催化、招牌敏感带穿透、同场修罗场破防、隐私潜行压迫加成、首杀附加、心理破冰单角色冷却、同质化免疫与堕落侵蚀上限夹紧。
     """
     if not shame_events or not os.path.exists(memory_file):
         return {}
@@ -604,7 +626,22 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
             elif tag == _event_tag('SHAME_04'): c_delta -= (_event_param('SHAME_04', 'base_delta_01') if is_first else _event_param('SHAME_04', 'base_delta_02'))
             elif tag == _event_tag('SHAME_19'):
                 if current_shame > _event_param('SHAME_19', 'cur_shame_01'):
-                    special_delta -= _event_param('SHAME_19', 'base_delta_02')
+                    last_act = None
+                    if isinstance(shame19_last_action, dict) and char_name in shame19_last_action:
+                        try:
+                            last_act = int(shame19_last_action.get(char_name))
+                        except (TypeError, ValueError):
+                            last_act = None
+                    if (
+                        current_action is not None
+                        and last_act is not None
+                        and (int(current_action) - last_act) <= 1
+                    ):
+                        print(f" [羞耻引擎] ⏳ {char_name} 心理破冰冷却中（上次动作 {last_act}，当前 {current_action}，须间隔 1 轮或升级行动）。")
+                    else:
+                        special_delta -= _event_param('SHAME_19', 'base_delta_02')
+                        if isinstance(shame19_used_out, dict) and current_action is not None:
+                            shame19_used_out[char_name] = int(current_action)
             elif tag == _event_tag('SHAME_05'): special_delta -= _event_param('SHAME_05', 'base_delta_01')
             elif tag == _event_tag('SHAME_06'): special_delta -= _event_param('SHAME_06', 'base_delta_01')
             elif tag == _event_tag('SHAME_07'): special_delta -= _event_param('SHAME_07', 'base_delta_01')
@@ -866,6 +903,7 @@ def process_desire_stamina_system(
     shame_events=None,
     nap_bonus=0,
     aroma_targets=None,
+    intimate_active=False,
 ):
     """
     语义化规则包：生理体力与欲望高潮后台计算引擎
@@ -946,6 +984,7 @@ def process_desire_stamina_system(
         char_acts = list(acts_map.get(char_name) or ())
         char_shame_tags = set(shame_map.get(char_name) or ())
         has_active_c_shame = bool(char_shame_tags & active_c_shame_set)
+        is_full_phys_stim = bool(intimate_active or has_active_c_shame or bool(char_acts))
         sig_zone = save_store.HEROINE_SIGNATURE_ZONES.get(char_name)
         sig_hit = bool(sig_zone and sig_zone in char_acts)
         is_coy = char_name in coy_set
@@ -983,7 +1022,14 @@ def process_desire_stamina_system(
             if tag == _event_tag('DS_01'): sensory_visual = _event_param('DS_01', 'sensory_visual_01'); has_active_arousal = True
             elif tag == _event_tag('DS_02'): sensory_smell = _event_param('DS_02', 'sensory_smell_01'); has_active_arousal = True
             elif tag == _event_tag('DS_03'): sensory_audio = _event_param('DS_03', 'sensory_audio_01'); has_active_arousal = True
-            elif tag == _event_tag('DS_04'): new_des += _event_param('DS_04', 'new_des_01'); has_active_arousal = True; has_phys_stim = True
+            elif tag == _event_tag('DS_04'):
+                if is_full_phys_stim:
+                    new_des += _event_param('DS_04', 'new_des_01')
+                else:
+                    new_des += 4
+                    print(f" [欲望引擎] 🫧 {char_name} 非亲密态单发【刺激_物理】降档为轻度暧昧触碰（欲望 +4，不计亲密体力消耗）。")
+                has_active_arousal = True
+                has_phys_stim = True
             elif tag == _event_tag('DS_05'):
                 new_des -= _event_param('DS_05', 'new_des_01')
                 has_scene_decay = True
@@ -1072,7 +1118,7 @@ def process_desire_stamina_system(
         is_heavy_c = bool((t_sh04 in char_shame_tags) or (t_sh06 in char_shame_tags) or (t_sh07 in char_shame_tags) or (creampie_chars and char_name in creampie_chars))
         is_deep_c = (t_sh03 in char_shame_tags)
         is_mid_c = (t_sh02 in char_shame_tags)
-        is_light_or_touch = bool((t_sh01 in char_shame_tags) or has_phys_stim or char_acts)
+        is_light_or_touch = bool((t_sh01 in char_shame_tags) or (has_phys_stim and is_full_phys_stim) or char_acts)
         org_fallback_src = ''
         if (
             raw_org_add == 0
@@ -1254,11 +1300,12 @@ def process_affection_system(
     ds_events=None,
     coy_out=None,
     aroma_targets=None,
+    intimate_active=False,
 ):
     """
     语义化规则包：好感度畸变与阻滞计算引擎
     监听 SHAME_EVENTS 中的越界行为，结合当前面板实现自动掉分、高羞耻完好防线修正、合理化闭环、
-    五重安全闸欲拒还迎表里翻正、三级官能Buff与扩香光环缓和、意外撞破自渎把柄折半、高魅力破冰加成与越界缓和及被动 Lv.2 减半。
+    六重安全闸欲拒还迎表里翻正、三级官能Buff与扩香光环缓和、意外撞破自渎把柄折半、高魅力破冰加成与越界缓和及被动 Lv.2 减半。
     处理苏婉青的 85 分背德天花板持久化锁死，以及商业杠杆（C烈度越界好感惩罚减半，可与被动 Lv.2 叠加）。
     """
     if not affection_events and not shame_events:
@@ -1330,13 +1377,24 @@ def process_affection_system(
         buff_lv = _sensual_buff_level(char_buffs, aroma_active=(char_name in aroma_set))
         has_sensual = buff_lv >= 1
 
-        # 0. 五重确定性安全硬闸：评估「欲拒还迎_嘴硬心软」是否真正满足表里翻正资格
+        # 0. 六重确定性安全硬闸：评估「欲拒还迎_嘴硬心软」是否真正满足表里翻正资格
         coy_qualified = False
         if coy_tag in a_tags:
             has_deep_heavy = (_event_tag('SHAME_03') in s_tags or _event_tag('SHAME_04') in s_tags)
             has_mid_c = (_event_tag('SHAME_02') in s_tags)
             coercive_aff = {_event_tag('AFFECTION_01'), _event_tag('AFFECTION_02')}
             coercive_shame = {_event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13')}
+            flirt_shame_tags = {
+                _event_tag('SHAME_01'), _event_tag('SHAME_02'), _event_tag('SHAME_03'),
+                _event_tag('SHAME_04'), _event_tag('SHAME_19'), _event_tag('SHAME_20'),
+            }
+            flirt_ds_tags = {
+                _event_tag('DS_01'), _event_tag('DS_02'), _event_tag('DS_03'), _event_tag('DS_04'),
+                _event_tag('DS_14'), _event_tag('DS_15'), _event_tag('DS_16'), _event_tag('DS_17'),
+            }
+            has_flirt_or_intimate_context = bool(
+                intimate_active or (set(s_tags) & flirt_shame_tags) or (set(d_tags) & flirt_ds_tags)
+            )
             aff_floor = max(
                 20,
                 COY_AFF_FLOORS.get(char_name, 60)
@@ -1356,6 +1414,8 @@ def process_affection_system(
                 block_reason = '存在强迫/剧烈抗拒/解离或生理断电'
             elif is_crowded_public and (has_mid_c or has_deep_heavy):
                 block_reason = '公开多人场禁中深度欲拒还迎翻正'
+            elif not has_flirt_or_intimate_context:
+                block_reason = '缺少明确暧昧或亲密试探语境（纯日常互动不触发欲拒还迎）'
 
             if not block_reason:
                 coy_qualified = True
@@ -4410,10 +4470,14 @@ def _execute_injection_internal(current_round, story_nodes, memory_deltas, panel
 def apply_story_events(events, task_issue, memory_round, *, business_leverage=False,
                        current_day=None, active_cast=None, pre_event_content=None,
                        insomnia_targets=None, defer_task=False, privacy=None, body_acts=None,
-                       action_category=None, effective_progress=False, host_skills=None):
+                       action_category=None, effective_progress=False, host_skills=None,
+                       action_index=None):
     """Settle accepted event tags with deterministic cross-window mechanics persistence (in-memory pipeline: depravity -> shame -> affection -> ds -> host)."""
     state, layers, _ = save_store.load_bundle(BASE_DIR)
     intl_now = state.get('intimate') or {}
+    intimate_active_now = bool(intl_now.get('scene_active'))
+    shame19_last_map = dict((state.get('mechanics') or {}).get('shame19_last_action') or {})
+    shame19_used_out = {}
     eff_privacy = str(privacy or intl_now.get('privacy') or 'open_public')
     host_charm = int(((state.get('panels') or {}).get('系统宿主') or {}).get('魅力', 70) or 70)
     body_dev_now = intl_now.get('body_dev') if isinstance(intl_now.get('body_dev'), dict) else {}
@@ -4543,6 +4607,8 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         for who, val in process_shame_system(
             shame, MEMORY_FILE, privacy=eff_privacy, host_charm=host_charm, body_acts=body_acts,
             aroma_targets=aroma_targets, inter_heroine_active=inter_heroine_active,
+            shame19_last_action=shame19_last_map, current_action=action_index,
+            shame19_used_out=shame19_used_out,
         ).items():
             panels.setdefault(who, {})['羞耻'] = val
         _flush_sim()
@@ -4561,6 +4627,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             resentment_map=resentment_map, privacy=eff_privacy,
             active_cast=active_cast, ds_events=norm_events['ds_events'],
             coy_out=coy_chars, aroma_targets=aroma_targets,
+            intimate_active=intimate_active_now,
         ).items():
             panels.setdefault(who, {})['好感'] = val
         _flush_sim()
@@ -4602,6 +4669,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             nap_bonus=(10 if 'vitality_pacing' in eff_host_skills else 0),
             host_desire=host_desire_now, host_vigor=host_vigor_now, edging_streak=edging_streak_now,
             coy_chars=coy_chars, shame_events=shame, aroma_targets=aroma_targets,
+            intimate_active=intimate_active_now,
         ).items():
             panels.setdefault(who, {}).update({k: values[k] for k in ('欲望', '体力', '高潮')})
         climax_tag = _event_tag('DS_17')
@@ -4678,7 +4746,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             new_mast[hname] = max(0, int(prev_mast.get(hname, 0) or 0) - 1)
     mast_changed = (new_mast != prev_mast)
 
-    if unlock_out.get('su_affection_85_unlocked') or dep_caps_out or latent_out or mast_changed:
+    if unlock_out.get('su_affection_85_unlocked') or dep_caps_out or latent_out or mast_changed or shame19_used_out:
         st2, ly2, _ = save_store.load_bundle(BASE_DIR)
         if unlock_out.get('su_affection_85_unlocked'):
             st2['mechanics']['su_affection_85_unlocked'] = True
@@ -4688,6 +4756,8 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             st2['mechanics'].setdefault('pregnancy_latent_until', {}).update(latent_out)
         if mast_changed:
             st2['mechanics']['masturbation_trace'] = new_mast
+        if shame19_used_out:
+            st2['mechanics'].setdefault('shame19_last_action', {}).update(shame19_used_out)
         save_store.save_bundle(BASE_DIR, st2, ly2)
     if not defer_task:
         reward = process_task_system(
@@ -5113,19 +5183,22 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         if (dtags & sensory_ds_tags) or (_event_tag('SHAME_20') in stags):
             sensory_hit = True
         if _event_tag('SHAME_04') in stags or (stags & creampie_tags):
-            max_desire_c_gain = max(max_desire_c_gain, 28)
+            max_desire_c_gain = max(max_desire_c_gain, 22)
             heroine_c_intensity[hname] = 'heavy'
             has_heavy_sex = True
         elif _event_tag('SHAME_03') in stags:
-            max_desire_c_gain = max(max_desire_c_gain, 22)
+            max_desire_c_gain = max(max_desire_c_gain, 16)
             heroine_c_intensity[hname] = 'deep'
             has_deep_intimate = True
         elif _event_tag('SHAME_02') in stags:
-            max_desire_c_gain = max(max_desire_c_gain, 14)
+            max_desire_c_gain = max(max_desire_c_gain, 10)
             heroine_c_intensity[hname] = 'mid'
             has_mid_intimate = True
-        elif _event_tag('SHAME_01') in stags or ds04_tag in dtags:
-            max_desire_c_gain = max(max_desire_c_gain, 8)
+        elif _event_tag('SHAME_01') in stags:
+            max_desire_c_gain = max(max_desire_c_gain, 5)
+            heroine_c_intensity[hname] = 'light'
+        elif ds04_tag in dtags:
+            max_desire_c_gain = max(max_desire_c_gain, 5 if (was_scene_active or triggered_intimate) else 3)
             heroine_c_intensity[hname] = 'light'
         if stags & high_noise_shame:
             max_shame_noise = max(max_shame_noise, 20)
@@ -5182,12 +5255,15 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 ih[pair] = max(0, min(3, int(ih.get(pair, 0) or 0) + step))
 
     # 4.5 身体开发度与招牌敏感带成长（轻中 +4 / 深重 +8，招牌 ×1.35 -> +5/+11，单轮至多结算 2 个重点部位）
+    # 注意：女主部位开发与「主角生殖器受直接侍奉刺激」彻底解耦，避免主角单方面亲吻/揉胸/抚足导致早泄
     resolved_body_acts = body_acts if isinstance(body_acts, dict) else infer_body_acts_from_prose(
         prose_text, events, explicit_acts=ss.get('body_acts')
     )
+    male_stim = detect_male_direct_stim(prose_text)
+    male_service_hit = bool(male_stim.get('service'))
     dev_milestones = []
     dev_econ_milestones = []
-    service_desire_bonus = 0
+    max_service_dev_lv = 0
     for hname, zones in resolved_body_acts.items():
         if hname not in save_store.HEROINES or not isinstance(zones, list):
             continue
@@ -5212,7 +5288,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 if new_lv >= 2:
                     dev_milestones.append({'heroine': hname, 'zone': z, 'label': z_label, 'level': new_lv})
             if z in ('oral', 'hand', 'chest', 'foot'):
-                service_desire_bonus = max(service_desire_bonus, 4 + new_lv * 2)
+                max_service_dev_lv = max(max_service_dev_lv, new_lv)
+    service_desire_bonus = min(6, 3 + max_service_dev_lv) if male_service_hit else 0
 
     # 4.6 私密贴身收藏登记与更新（keepsake_adds / keepsake_updates）
     keepsakes_added = []
@@ -5374,7 +5451,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         hp['edging_streak'] = 0
         hp['session_releases'] = 0
     else:
-        des_gain = max_desire_c_gain + (5 if sensory_hit else 0) + service_desire_bonus
+        des_gain = max_desire_c_gain + (3 if sensory_hit else 0) + service_desire_bonus
         if keepsakes_added and any(k.get('method') == 'stolen' for k in keepsakes_added):
             des_gain += 10
         if des_gain > 0:
@@ -5387,28 +5464,43 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             elif category == 'A':
                 cur_h_des = max(0, cur_h_des - 6)
 
-        # 仅实质性亲密刺激按档位推进主角射精临界 climax（纯感官/轻度挑逗/日常误标 DS_04 严禁虚涨临界）
-        has_core_act = any('core' in (zs or ()) for zs in acts_by_h.values())
-        has_service_act = service_desire_bonus > 0
+        # 仅针对主角下身的实质性刺激（核心性交/对方口手胸足直接侍奉）显著推进射精临界 climax；
+        # 单方面亲吻或爱抚女主胸/足/锁骨高欲下仅微幅抬升且封顶 25/40，彻底根除「早泄男」体感。
+        has_core_act = any('core' in (zs or ()) for zs in acts_by_h.values()) or bool(male_stim.get('core'))
         base_climax_gain = 0
+        climax_cap = 100
         if has_heavy_sex:
-            base_climax_gain = 24 + (4 if has_core_act else 0) + min(6, service_desire_bonus // 2)
-        elif has_deep_intimate:
-            base_climax_gain = 15 + (4 if has_core_act else 0) + min(6, service_desire_bonus // 2)
-        elif has_core_act or has_service_act:
-            base_climax_gain = 12 if has_core_act else min(14, 8 + service_desire_bonus)
-        elif has_mid_intimate and intl.get('scene_active') and cur_h_des >= 35:
-            base_climax_gain = 5
+            base_climax_gain = 14 + (2 if has_core_act else 0) + min(3, service_desire_bonus // 2)
+        elif has_core_act:
+            base_climax_gain = 12 + min(2, service_desire_bonus // 2)
+        elif male_service_hit:
+            base_climax_gain = min(12, 8 + min(4, service_desire_bonus))
+        elif has_deep_intimate and intl.get('scene_active') and cur_h_des >= 60 and cur_h_climax < 40:
+            base_climax_gain = 2
+            climax_cap = 40
+        elif has_mid_intimate and intl.get('scene_active') and cur_h_des >= 50 and cur_h_climax < 25:
+            base_climax_gain = 1
+            climax_cap = 25
 
         if base_climax_gain > 0:
-            if base_climax_gain >= 10:
+            if has_heavy_sex or has_core_act:
                 if onstage_max_wet >= 80:
-                    base_climax_gain += 6
-                elif onstage_max_wet >= 50:
                     base_climax_gain += 3
-            des_mult = 0.85 + (cur_h_des / 200.0)
+                elif onstage_max_wet >= 50:
+                    base_climax_gain += 1
+            des_mult = 0.90 + (cur_h_des / 400.0)
             ref_mult = 0.5 if cur_h_ref > 0 else 1.0
-            cur_h_climax = min(100, cur_h_climax + max(1, int(round(base_climax_gain * des_mult * ref_mult))))
+            delta_climax = max(1, int(round(base_climax_gain * des_mult * ref_mult)))
+            cur_h_climax = min(climax_cap, cur_h_climax + delta_climax)
+        elif (
+            intl.get('scene_active')
+            and str(category or '').upper() == 'A'
+            and not has_heavy_sex
+            and not has_deep_intimate
+            and not has_core_act
+            and not male_service_hit
+        ):
+            cur_h_climax = max(0, cur_h_climax - 12)
         elif not intl.get('scene_active'):
             cur_h_climax = max(0, cur_h_climax - 40)
 

@@ -301,13 +301,13 @@
         "tag": "心理破冰_暧昧试探",
         "parameters": {
           "cur_shame_01": 70,
-          "base_delta_02": 3
+          "base_delta_02": 1
         },
         "parameter_usage": {
           "cur_shame_01": "cur_shame 比较阈值",
           "base_delta_02": "base_delta 扣减"
         },
-        "description": "心理破冰_暧昧试探；高羞耻期(>70)安全言语暧昧或轻度拉近破冰，不吃重复免疫且不扣好感，数值不由模型计算。",
+        "description": "心理破冰_暧昧试探；高羞耻期(>70)明确言语暧昧或主动越界拉近破冰(-1，不扣好感，日常A档禁用且同角色享1轮冷却；正常礼仪照料与社交微窘绝对禁打)，数值不由模型计算。",
         "pattern": null,
         "shared_parameters": []
       },
@@ -512,7 +512,7 @@
         "parameter_usage": {
           "new_des_01": "new_des 增加"
         },
-        "description": "刺激_物理；触发条件见对应sys条目，数值不由模型计算。",
+        "description": "刺激_物理；仅限已发生的明确色情/亲密肢体抚触（日常礼仪照料、拢衣递物、意外钩挂/擦碰绝对禁打；非亲密态单独触发降档计+4），数值不由模型计算。",
         "pattern": null,
         "shared_parameters": []
       },
@@ -882,7 +882,7 @@
           "desire_bonus_02": "new_des 禁忌拉扯悸动附加",
           "resentment_block_03": "resentment 真实反感硬拦截阈值"
         },
-        "description": "欲拒还迎_嘴硬心软；台面嘴硬轻拒/借故岔开，但内隐呼吸发软/泛红/未真推开且通过后端五重安全闸时触发好感反升与悸动，数值不由模型计算。",
+        "description": "欲拒还迎_嘴硬心软；在明确暧昧/亲密试探语境下，台面嘴硬轻拒/借故岔开，但内隐呼吸发软/泛红/未真推开且通过后端六重安全闸时触发好感反升与悸动（纯日常长辈拌嘴与礼仪客套严禁打标），数值不由模型计算。",
         "pattern": null,
         "shared_parameters": []
       }

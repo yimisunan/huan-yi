@@ -63,7 +63,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
         st, ly, rc = self._load()
         st['panels']['系统宿主']['魅力'] = 70
         st['intimate']['scene_active'] = True
-        st['intimate']['host_phys'] = {'desire': 75, 'vigor': 90, 'release_count': 0, 'edging_streak': 0, 'fetishes': []}
+        st['intimate']['host_phys'] = {'desire': 80, 'vigor': 90, 'release_count': 0, 'edging_streak': 0, 'fetishes': []}
 
         # High desire push without release -> reaches 100 edging state; NEVER auto-releases (Track A sovereignty)
         meta1 = ic.advance_intimate_state(
@@ -330,8 +330,8 @@ class AdultSystemsV4Tests(unittest.TestCase):
         # 2 stolen/panties+stockings items automatically derive host fetish tags
         self.assertIn('足踝黑丝控', st['intimate']['host_phys']['fetishes'])
         self.assertIn('贴身私藏癖', st['intimate']['host_phys']['fetishes'])
-        # Stolen keepsake bumps host desire (+10 on top of C light +8)
-        self.assertGreaterEqual(st['intimate']['host_phys']['desire'], 18)
+        # Stolen keepsake bumps host desire (+10 on top of C light +5)
+        self.assertGreaterEqual(st['intimate']['host_phys']['desire'], 15)
         self._save(st, ly, rc)
 
         # 3. Validate keepsake_action operations & preconditions
@@ -549,7 +549,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
         st['intimate']['scene_active'] = True
         st['intimate']['wetness']['沈知韫'] = 45
         st['intimate']['host_phys']['desire'] = 80
-        st['intimate']['host_phys']['climax'] = 72
+        st['intimate']['host_phys']['climax'] = 85
         ic.advance_intimate_state(
             st,
             {'shame_events': {'沈知韫': ['C烈度_深度']}, 'ds_events': {}, 'host_events': []},
@@ -790,7 +790,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
         )
         self.assertEqual(st2['intimate']['host_phys']['climax'], 0)
 
-        # 3. Mid intimate (SHAME_02) without body_acts: 0 when low desire (<35), gentle +4..+7 when desire>=35
+        # 3. Mid intimate (SHAME_02) without male direct stim: 0 when desire<50, gentle +1 (cap 25) when desire>=50
         st3_low = save_store.default_state()
         st3_low['intimate']['scene_active'] = True
         st3_low['intimate']['host_phys']['desire'] = 10
@@ -804,29 +804,47 @@ class AdultSystemsV4Tests(unittest.TestCase):
 
         st3_warm = save_store.default_state()
         st3_warm['intimate']['scene_active'] = True
-        st3_warm['intimate']['host_phys']['desire'] = 40
+        st3_warm['intimate']['host_phys']['desire'] = 50
         ic.advance_intimate_state(
             st3_warm,
             {'shame_events': {'沈知韫': ['C烈度_中度']}, 'ds_events': {}, 'host_events': []},
             active_cast=['沈知韫'],
             category='B',
         )
-        self.assertGreaterEqual(st3_warm['intimate']['host_phys']['climax'], 4)
-        self.assertLessEqual(st3_warm['intimate']['host_phys']['climax'], 8)
+        self.assertGreaterEqual(st3_warm['intimate']['host_phys']['climax'], 1)
+        self.assertLessEqual(st3_warm['intimate']['host_phys']['climax'], 3)
 
-        # 4. Deep intimate (SHAME_03) & heavy sex (SHAME_04) progress smoothly (deep < heavy)
-        st4_deep = save_store.default_state()
-        st4_deep['intimate']['scene_active'] = True
-        st4_deep['intimate']['host_phys']['desire'] = 50
+        # 4. One-way deep fondling vs direct male service vs heavy core intercourse (anti-premature-climax curve)
+        st4_oneway = save_store.default_state()
+        st4_oneway['intimate']['scene_active'] = True
+        st4_oneway['intimate']['host_phys']['desire'] = 70
         ic.advance_intimate_state(
-            st4_deep,
+            st4_oneway,
             {'shame_events': {'沈知韫': ['C烈度_深度']}, 'ds_events': {}, 'host_events': []},
             active_cast=['沈知韫'],
             category='C',
+            prose_text='他低头轻吻她的锁骨，掌心缓缓揉捏着双乳，又抚过她黑丝脚踝。',
         )
+        # Heroine body_dev STILL grows on chest/foot, while protagonist climax stays <= 3 (no premature climax!)
+        self.assertGreater(st4_oneway['intimate']['body_dev']['沈知韫']['chest'], 0)
+        self.assertLessEqual(st4_oneway['intimate']['host_phys']['climax'], 3)
+
+        st4_service = save_store.default_state()
+        st4_service['intimate']['scene_active'] = True
+        st4_service['intimate']['host_phys']['desire'] = 60
+        ic.advance_intimate_state(
+            st4_service,
+            {'shame_events': {'沈知韫': ['C烈度_深度']}, 'ds_events': {}, 'host_events': []},
+            active_cast=['沈知韫'],
+            category='C',
+            prose_text='她红着眼眶俯下身，纤手握住滚烫的肉棒缓缓套弄，湿软唇瓣含住龟头轻轻吮吸。',
+        )
+        self.assertGreaterEqual(st4_service['intimate']['host_phys']['climax'], 10)
+        self.assertLessEqual(st4_service['intimate']['host_phys']['climax'], 16)
+
         st4_heavy = save_store.default_state()
         st4_heavy['intimate']['scene_active'] = True
-        st4_heavy['intimate']['host_phys']['desire'] = 50
+        st4_heavy['intimate']['host_phys']['desire'] = 60
         ic.advance_intimate_state(
             st4_heavy,
             {'shame_events': {'沈知韫': ['C烈度_重度']}, 'ds_events': {}, 'host_events': []},
@@ -834,9 +852,10 @@ class AdultSystemsV4Tests(unittest.TestCase):
             category='C',
             body_acts={'沈知韫': ['core']},
         )
-        self.assertGreaterEqual(st4_deep['intimate']['host_phys']['climax'], 15)
-        self.assertLessEqual(st4_deep['intimate']['host_phys']['climax'], 24)
-        self.assertGreater(st4_heavy['intimate']['host_phys']['climax'], st4_deep['intimate']['host_phys']['climax'])
+        self.assertGreaterEqual(st4_heavy['intimate']['host_phys']['climax'], 15)
+        self.assertLessEqual(st4_heavy['intimate']['host_phys']['climax'], 24)
+        self.assertGreater(st4_heavy['intimate']['host_phys']['climax'], st4_service['intimate']['host_phys']['climax'])
+        self.assertGreater(st4_service['intimate']['host_phys']['climax'], st4_oneway['intimate']['host_phys']['climax'])
 
         # 5. Stage 2 static spec includes anti-false-DS_04 and disheveled shoulder-slip guidance within 12K budget
         mem_txt = (self.root / save_store.RENDERED_MEMORY_PATH).read_text(encoding='utf-8')
@@ -849,6 +868,127 @@ class AdultSystemsV4Tests(unittest.TestCase):
         self.assertIn('将撞未撞/纯走光/礼貌递物扶人禁打', sys_p)
         self.assertIn('disheveled(滑肩/散乱)', sys_p)
         self.assertLess(len(sys_p), 12000)
+
+    def test_11_forensic_seq7_daily_boundary_and_anti_premature_endurance(self):
+        # 1. Forensic SEQ 7 replay: fixed B polite mother-son care ("挪藤椅 + 拢披肩 + 发夹勾袖扣")
+        #    Even if Stage 2 erroneously emits DS_04 + SHAME_19 + AFFECTION_12, sanitizer silently strips all 3!
+        mock_files = _files_snapshot(self.root)
+        raw_action = 'B. 10体力·礼仪接触 — 起身把藤椅挪到避风处，替她把滑落的披肩拢回肩上，指尖不小心擦过鬓角发夹勾住了袖扣。'
+        settle_seq7 = {
+            'operation': None,
+            'handoff': '',
+            'checks': {},
+            'resolution': {
+                'category': 'B',
+                'events': [
+                    {'group': 'ds_events', 'target': '沈知韫', 'tags': ['刺激_物理'], 'evidence': '替她把滑落的披肩拢回肩上，袖扣不慎勾住鬓角珍珠发夹'},
+                    {'group': 'shame_events', 'target': '沈知韫', 'tags': ['心理破冰_暧昧试探'], 'evidence': '她耳根微红别过脸去，轻声道谢说不必麻烦'},
+                    {'group': 'affection_events', 'target': '沈知韫', 'tags': ['欲拒还迎_嘴硬心软'], 'evidence': '嘴上说着不必麻烦，却也没有推开帮忙拢披肩的手'},
+                ],
+            },
+        }
+        cleaned = ir._sanitize_settlement_mechanical_noise(
+            settle_seq7, {'action': raw_action}, mock_files, self.root, raw_input=raw_action
+        )
+        self.assertEqual(settle_seq7['resolution']['events'], [])
+        self.assertTrue(any('dropped_刺激_物理_on_B' in c for c in cleaned), cleaned)
+        self.assertTrue(any('dropped_心理破冰_暧昧试探_on_B' in c for c in cleaned), cleaned)
+        self.assertTrue(any('dropped_orphan_欲拒还迎_嘴硬心软_on_B' in c for c in cleaned), cleaned)
+
+        # Daily A turn unconditionally strips SHAME_19 and DS_04 even with flirt-like wording
+        settle_daily_a = {
+            'operation': None,
+            'resolution': {
+                'category': 'A',
+                'events': [
+                    {'group': 'shame_events', 'target': '沈知韫', 'tags': ['心理破冰_暧昧试探'], 'evidence': '暧昧低语逗得她耳根发红'},
+                    {'group': 'ds_events', 'target': '沈知韫', 'tags': ['刺激_物理'], 'evidence': '贴身递过茶杯'},
+                ],
+            },
+        }
+        ir._sanitize_settlement_mechanical_noise(
+            settle_daily_a, {'action': '陪她喝茶聊天'}, mock_files, self.root, raw_input='陪她喝茶聊天'
+        )
+        self.assertEqual(settle_daily_a['resolution']['events'], [])
+
+        # Legitimate flirt B turn (explicit 轻吻/耳边低语/摩挲) preserves tags!
+        settle_flirt_b = {
+            'operation': None,
+            'resolution': {
+                'category': 'B',
+                'events': [
+                    {'group': 'shame_events', 'target': '沈知韫', 'tags': ['心理破冰_暧昧试探'], 'evidence': '俯身在她耳边低语暧昧挑逗'},
+                    {'group': 'ds_events', 'target': '沈知韫', 'tags': ['刺激_物理'], 'evidence': '指腹摩挲着她微颤的腰窝'},
+                ],
+            },
+        }
+        ir._sanitize_settlement_mechanical_noise(
+            settle_flirt_b, {'action': '俯身耳边低语并轻抚腰侧'}, mock_files, self.root, raw_input='俯身耳边低语并轻抚腰侧'
+        )
+        self.assertEqual(len(settle_flirt_b['resolution']['events']), 2)
+
+        # 2. Multi-turn anti-premature-climax endurance verification:
+        # 2a. 8 consecutive turns of one-way fondling her chest/collarbone/foot NEVER exceeds climax 40
+        st_fondle = save_store.default_state()
+        st_fondle['intimate']['scene_active'] = True
+        st_fondle['intimate']['host_phys']['desire'] = 90
+        for _ in range(8):
+            ic.advance_intimate_state(
+                st_fondle,
+                {'shame_events': {'沈知韫': ['C烈度_深度']}, 'ds_events': {}, 'host_events': []},
+                active_cast=['沈知韫'],
+                category='C',
+                prose_text='他埋首吻遍她锁骨与双乳，指尖沿着黑丝脚踝一路轻揉。',
+            )
+        self.assertLessEqual(st_fondle['intimate']['host_phys']['climax'], 40)
+
+        # 2b. Mid-session A-tier edging pause drops climax by -12 inside active intimate scene
+        before_pause = st_fondle['intimate']['host_phys']['climax']
+        st_fondle['intimate']['host_phys']['climax'] = max(before_pause, 30)
+        ic.advance_intimate_state(
+            st_fondle,
+            {'shame_events': {}, 'ds_events': {}, 'host_events': []},
+            active_cast=['沈知韫'],
+            category='A',
+            prose_text='他停下动作轻抚她鬓角，放缓呼吸平复躁动。',
+        )
+        self.assertEqual(st_fondle['intimate']['host_phys']['climax'], max(0, max(before_pause, 30) - 12))
+
+        # 2c. Direct oral/hand service takes 7-9 turns from 0 -> 100
+        st_svc = save_store.default_state()
+        st_svc['intimate']['scene_active'] = True
+        st_svc['intimate']['host_phys']['desire'] = 60
+        svc_turns = 0
+        while st_svc['intimate']['host_phys']['climax'] < 100 and svc_turns < 15:
+            svc_turns += 1
+            ic.advance_intimate_state(
+                st_svc,
+                {'shame_events': {'沈知韫': ['C烈度_深度']}, 'ds_events': {}, 'host_events': []},
+                active_cast=['沈知韫'],
+                category='C',
+                prose_text='她跪坐身前，用口交深喉与纤手套弄他的肉棒。',
+            )
+        self.assertGreaterEqual(svc_turns, 7)
+        self.assertLessEqual(svc_turns, 10)
+
+        # 2d. Heavy core intercourse takes 5-7 turns from 0 -> 100
+        st_sex = save_store.default_state()
+        st_sex['intimate']['scene_active'] = True
+        st_sex['intimate']['host_phys']['desire'] = 60
+        st_sex['panels']['沈知韫']['欲望'] = 80
+        sex_turns = 0
+        while st_sex['intimate']['host_phys']['climax'] < 100 and sex_turns < 15:
+            sex_turns += 1
+            ic.advance_intimate_state(
+                st_sex,
+                {'shame_events': {'沈知韫': ['C烈度_重度']}, 'ds_events': {}, 'host_events': []},
+                active_cast=['沈知韫'],
+                category='C',
+                body_acts={'沈知韫': ['core']},
+                prose_text='他整根没入湿热深处持续抽插顶弄。',
+            )
+        self.assertGreaterEqual(sex_turns, 5)
+        self.assertLessEqual(sex_turns, 7)
 
 if __name__ == '__main__':
     unittest.main()

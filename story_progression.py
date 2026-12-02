@@ -3955,6 +3955,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             privacy=eff_privacy,body_acts=resolved_body_acts,
             action_category=value.get('category'),
             effective_progress=bool((value.get('conditions') or {}).get('effective_progress')),
+            action_index=action,
         )
         if isinstance(ev_meta,dict) and isinstance(ev_meta.get('normalized_events'),dict):
             events=ev_meta['normalized_events']
