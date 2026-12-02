@@ -73,7 +73,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   let cache = { epoch: '', draft: '', pending: null, voice: true };
-  let prefs = { theme: 'noir', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'curtain', thoughtMode: 'soft', confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32 };
+  let prefs = { theme: 'noir', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'curtain', thoughtMode: 'soft', confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
   const revealedThoughtIds = new Set();
   let snapshot = null, online = false, posting = false, polling = false, progressing = false;
   let storageOK = true, error = '', missing = false, mismatch = false;
@@ -228,6 +228,11 @@
     if (Number.isFinite(Number(p.ambientVolume))) {
       prefs.ambientVolume = Math.max(0.05, Math.min(0.85, Number(p.ambientVolume)));
     }
+    if (typeof p.uiSfx === 'boolean') prefs.uiSfx = p.uiSfx;
+    if (Number.isFinite(Number(p.uiSfxVolume))) {
+      prefs.uiSfxVolume = Math.max(0.1, Math.min(1, Number(p.uiSfxVolume)));
+    }
+    if (p.uiSfxStyle === 'gilded' || p.uiSfxStyle === 'paper') prefs.uiSfxStyle = p.uiSfxStyle;
   } catch (_) {}
 
   function reducedMotion() {
@@ -252,6 +257,402 @@
   function haptic(ms = 10) {
     if (!prefs.haptics || reducedMotion()) return;
     try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {}
+  }
+
+  /* ========================================================================
+     Zero-Asset Web Audio Procedural Game Foley Engine (触感拟真音效)
+     Pure Web Audio API synthesis: 0 external files, 0 network latency,
+     auto-unlocks on first gesture, softly ducks during Fish/Edge TTS.
+     ======================================================================== */
+  function createUiSoundEngine(getOpts) {
+    let ctx = null;
+    let master = null;
+    let noiseBuf = null;
+    let lastStamp = 0;
+    let lastKind = '';
+
+    function getCtor() {
+      return (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext))
+        || (typeof globalThis !== 'undefined' && (globalThis.AudioContext || globalThis.webkitAudioContext))
+        || null;
+    }
+
+    function ensureContext() {
+      if (ctx) {
+        if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+          try { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+        }
+        return ctx;
+      }
+      const Ctor = getCtor();
+      if (!Ctor) return null;
+      try {
+        ctx = new Ctor();
+        const comp = typeof ctx.createDynamicsCompressor === 'function' ? ctx.createDynamicsCompressor() : null;
+        master = ctx.createGain();
+        master.gain.value = 0.55;
+        if (comp) {
+          comp.threshold.value = -14;
+          comp.knee.value = 18;
+          comp.ratio.value = 4;
+          comp.attack.value = 0.003;
+          comp.release.value = 0.12;
+          master.connect(comp);
+          comp.connect(ctx.destination);
+        } else {
+          master.connect(ctx.destination);
+        }
+        if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+          const p = ctx.resume();
+          if (p && p.catch) p.catch(() => {});
+        }
+      } catch (_) {
+        ctx = null;
+        master = null;
+        return null;
+      }
+      return ctx;
+    }
+
+    function ensureNoise(c) {
+      if (noiseBuf && noiseBuf.sampleRate === c.sampleRate) return noiseBuf;
+      try {
+        const len = Math.max(1024, Math.floor((c.sampleRate || 44100) * 0.28));
+        const buf = c.createBuffer(1, len, c.sampleRate || 44100);
+        const ch = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.65));
+        }
+        noiseBuf = buf;
+      } catch (_) {
+        return null;
+      }
+      return noiseBuf;
+    }
+
+    function tone(c, dst, opts) {
+      const {
+        type = 'sine',
+        f0 = 440,
+        f1 = f0,
+        start = 0,
+        dur = 0.08,
+        gain = 0.14,
+        attack = 0.004,
+        filterFreq = 0
+      } = opts;
+      const t0 = c.currentTime + start;
+      const osc = c.createOscillator();
+      const g = c.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(24, f0), t0);
+      if (f1 !== f0) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(24, f1), t0 + Math.max(0.012, dur));
+      }
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(Math.max(0.0005, gain), t0 + attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + Math.max(attack + 0.01, dur));
+      if (filterFreq > 0 && typeof c.createBiquadFilter === 'function') {
+        const flt = c.createBiquadFilter();
+        flt.type = 'lowpass';
+        flt.frequency.setValueAtTime(filterFreq, t0);
+        osc.connect(flt);
+        flt.connect(g);
+      } else {
+        osc.connect(g);
+      }
+      g.connect(dst);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.025);
+    }
+
+    function brush(c, dst, opts) {
+      const nb = ensureNoise(c);
+      if (!nb) return;
+      const {
+        start = 0,
+        dur = 0.04,
+        gain = 0.09,
+        f0 = 1200,
+        f1 = f0,
+        q = 1.6,
+        filterType = 'bandpass'
+      } = opts;
+      const t0 = c.currentTime + start;
+      const src = c.createBufferSource();
+      src.buffer = nb;
+      const flt = c.createBiquadFilter();
+      flt.type = filterType;
+      flt.frequency.setValueAtTime(Math.max(80, f0), t0);
+      if (f1 !== f0) {
+        flt.frequency.exponentialRampToValueAtTime(Math.max(80, f1), t0 + Math.max(0.015, dur));
+      }
+      flt.Q.value = q;
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(Math.max(0.0005, gain), t0 + Math.min(0.012, dur * 0.25));
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + Math.max(0.018, dur));
+      src.connect(flt);
+      flt.connect(g);
+      g.connect(dst);
+      src.start(t0);
+      src.stop(t0 + dur + 0.02);
+    }
+
+    function trigger(kind = 'tap', extra = {}) {
+      const cfg = (typeof getOpts === 'function' ? getOpts() : null) || {};
+      if (cfg.enabled === false) return false;
+      if (typeof document !== 'undefined' && document.hidden) return false;
+      const nowMs = Date.now();
+      if (!extra.force && nowMs - lastStamp < 42 && (kind === lastKind || kind === 'tap')) {
+        return false;
+      }
+      const c = ensureContext();
+      if (!c || !master) return false;
+      lastStamp = nowMs;
+      lastKind = kind;
+
+      const baseVol = Math.max(0.1, Math.min(1, Number(cfg.volume ?? 0.55)));
+      const duck = cfg.speaking ? 0.68 : 1;
+      const style = cfg.style === 'paper' ? 'paper' : 'gilded';
+      const isPaper = style === 'paper';
+      const jitter = 0.97 + Math.random() * 0.06;
+      const vol = +(baseVol * duck * (isPaper ? 0.86 : 1)).toFixed(3);
+      try {
+        master.gain.setValueAtTime(vol, c.currentTime);
+      } catch (_) {
+        master.gain.value = vol;
+      }
+
+      try {
+        switch (kind) {
+          case 'advance':
+            // Warm parchment leaf brush + soft ivory body tap
+            brush(c, master, {
+              dur: isPaper ? 0.036 : 0.028,
+              gain: isPaper ? 0.14 : 0.1,
+              f0: (isPaper ? 1650 : 1350) * jitter,
+              f1: (isPaper ? 2400 : 980) * jitter,
+              q: isPaper ? 1.4 : 1.9
+            });
+            tone(c, master, {
+              type: 'triangle',
+              f0: (isPaper ? 680 : 820) * jitter,
+              f1: (isPaper ? 420 : 480) * jitter,
+              dur: 0.038,
+              gain: isPaper ? 0.085 : 0.115,
+              attack: 0.002,
+              filterFreq: 1900
+            });
+            break;
+
+          case 'tab':
+            // Tactile walnut / ivory detent slide
+            tone(c, master, {
+              type: 'triangle',
+              f0: 520 * jitter,
+              f1: 720 * jitter,
+              dur: 0.052,
+              gain: 0.125,
+              attack: 0.003,
+              filterFreq: 1800
+            });
+            tone(c, master, {
+              type: 'sine',
+              f0: 250 * jitter,
+              f1: 185 * jitter,
+              dur: 0.04,
+              gain: 0.09,
+              attack: 0.002
+            });
+            break;
+
+          case 'sheet_open':
+            // Velvet folio opening sweep + subtle warm glint
+            brush(c, master, { dur: 0.115, gain: 0.12, f0: 360, f1: 1280, q: 1.3 });
+            tone(c, master, {
+              type: 'sine',
+              f0: isPaper ? 440 : 523.25,
+              f1: isPaper ? 523.25 : 659.25,
+              start: 0.025,
+              dur: 0.11,
+              gain: isPaper ? 0.065 : 0.095,
+              attack: 0.008
+            });
+            break;
+
+          case 'sheet_close':
+            // Soft closing folio brush
+            brush(c, master, { dur: 0.09, gain: 0.11, f0: 980, f1: 310, q: 1.4 });
+            tone(c, master, {
+              type: 'sine',
+              f0: 380,
+              f1: 240,
+              dur: 0.065,
+              gain: 0.075,
+              attack: 0.004
+            });
+            break;
+
+          case 'choice_arm':
+            // Antique brass scale beam pivot clink + muted weight thock
+            tone(c, master, {
+              type: 'sine',
+              f0: 230 * jitter,
+              f1: 135 * jitter,
+              dur: 0.055,
+              gain: 0.14,
+              attack: 0.002
+            });
+            tone(c, master, {
+              type: 'triangle',
+              f0: (isPaper ? 587.33 : 659.25) * jitter,
+              f1: (isPaper ? 587.33 : 659.25) * jitter,
+              start: 0.006,
+              dur: 0.095,
+              gain: isPaper ? 0.09 : 0.13,
+              attack: 0.003
+            });
+            if (!isPaper) {
+              tone(c, master, {
+                type: 'sine',
+                f0: 1318.5 * jitter,
+                f1: 1318.5 * jitter,
+                start: 0.01,
+                dur: 0.085,
+                gain: 0.055,
+                attack: 0.003
+              });
+            }
+            break;
+
+          case 'choice_commit':
+            // Signature "天平落印": deep wax-seal stamp + warm gilded triad bloom
+            tone(c, master, {
+              type: 'sine',
+              f0: 148,
+              f1: 48,
+              dur: 0.145,
+              gain: 0.24,
+              attack: 0.003
+            });
+            brush(c, master, { dur: 0.032, gain: 0.11, f0: 900, f1: 420, q: 1.2 });
+            tone(c, master, {
+              type: 'triangle',
+              f0: 523.25,
+              f1: 523.25,
+              start: 0.014,
+              dur: 0.24,
+              gain: isPaper ? 0.1 : 0.135,
+              attack: 0.005,
+              filterFreq: 2100
+            });
+            tone(c, master, {
+              type: 'sine',
+              f0: 783.99,
+              f1: 783.99,
+              start: 0.032,
+              dur: 0.29,
+              gain: isPaper ? 0.075 : 0.11,
+              attack: 0.008
+            });
+            if (!isPaper) {
+              tone(c, master, {
+                type: 'sine',
+                f0: 987.77,
+                f1: 987.77,
+                start: 0.056,
+                dur: 0.34,
+                gain: 0.075,
+                attack: 0.01
+              });
+            }
+            break;
+
+          case 'undo':
+            // Gentle descending recall chime
+            tone(c, master, { type: 'sine', f0: 783.99, f1: 760, dur: 0.1, gain: 0.11, attack: 0.005 });
+            tone(c, master, { type: 'triangle', f0: 587.33, f1: 523.25, start: 0.058, dur: 0.14, gain: 0.11, attack: 0.006, filterFreq: 1600 });
+            break;
+
+          case 'settle':
+            // Crystalline scale balance single bell
+            tone(c, master, { type: 'sine', f0: 880, f1: 880, dur: 0.22, gain: 0.11, attack: 0.004 });
+            if (!isPaper) {
+              tone(c, master, { type: 'sine', f0: 1760, f1: 1760, start: 0.008, dur: 0.15, gain: 0.04, attack: 0.004 });
+            }
+            break;
+
+          case 'reward':
+            // Lush golden harp ascending arpeggio (shop buy / reward claim / milestone)
+            [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+              tone(c, master, {
+                type: idx === 0 ? 'triangle' : 'sine',
+                f0: freq,
+                f1: freq,
+                start: idx * 0.052,
+                dur: 0.26 + idx * 0.04,
+                gain: (isPaper ? 0.085 : 0.115) * (1 - idx * 0.1),
+                attack: 0.006,
+                filterFreq: 2600
+              });
+            });
+            break;
+
+          case 'warn':
+            // Muted low cello/brass tension double pulse
+            tone(c, master, { type: 'sawtooth', f0: 196, f1: 164, dur: 0.11, gain: 0.12, attack: 0.006, filterFreq: 380 });
+            tone(c, master, { type: 'sawtooth', f0: 164, f1: 138, start: 0.095, dur: 0.14, gain: 0.11, attack: 0.006, filterFreq: 340 });
+            break;
+
+          case 'curtain_lift':
+            // Silky theatrical reveal lift
+            brush(c, master, { dur: 0.15, gain: 0.095, f0: 480, f1: 1550, q: 1.5 });
+            tone(c, master, { type: 'sine', f0: 659.25, f1: 659.25, start: 0.04, dur: 0.22, gain: 0.075, attack: 0.012 });
+            break;
+
+          case 'tap':
+          default:
+            // Precision brass watch-crown / wood detent click
+            brush(c, master, { dur: 0.016, gain: 0.08, f0: 2100 * jitter, f1: 1500 * jitter, q: 2.0 });
+            tone(c, master, {
+              type: 'sine',
+              f0: (isPaper ? 1020 : 1380) * jitter,
+              f1: (isPaper ? 680 : 860) * jitter,
+              dur: 0.028,
+              gain: isPaper ? 0.075 : 0.105,
+              attack: 0.0015
+            });
+            break;
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function suspend() {
+      if (ctx && ctx.state === 'running' && typeof ctx.suspend === 'function') {
+        try { const p = ctx.suspend(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+      }
+    }
+
+    function warmup() {
+      ensureContext();
+    }
+
+    return { trigger, suspend, warmup };
+  }
+
+  const uiSound = createUiSoundEngine(() => ({
+    enabled: prefs.uiSfx,
+    volume: prefs.uiSfxVolume,
+    style: prefs.uiSfxStyle,
+    speaking: isSpeaking
+  }));
+
+  function uiCue(kind = 'tap', opts = {}) {
+    return uiSound.trigger(kind, opts);
   }
 
   function toast(message) {
@@ -565,6 +966,7 @@
   async function redeemShopItem(item) {
     if (!item || !canTransactDeterministic()) return;
     haptic(14);
+    uiCue('tap');
     shopBusy = true;
     renderWorld(true);
     try {
@@ -576,9 +978,11 @@
       });
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
+      uiCue('reward', { force: true });
       toast('已兑换「' + (res?.receipt?.item_name || item.name) + '」入囊（-' + (res?.receipt?.price ?? item.price) + ' 积分）');
       await loadShop(true);
     } catch (e) {
+      uiCue('warn', { force: true });
       toast(e.message || '兑换未完成，已刷新状态');
       await restore();
       await loadShop(true);
@@ -591,6 +995,7 @@
   async function claimTaskReward() {
     if (!canTransactDeterministic()) return;
     haptic(14);
+    uiCue('tap');
     shopBusy = true;
     renderWorld(true);
     try {
@@ -601,8 +1006,10 @@
       });
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
+      uiCue('reward', { force: true });
       toast('已领取委托奖励「' + (res?.receipt?.item_name || '纪念小物') + '」入囊');
     } catch (e) {
+      uiCue('warn', { force: true });
       toast(e.message || '领取未完成，已刷新状态');
       await restore();
     } finally {
@@ -619,6 +1026,7 @@
   async function unlockHostSkill(skill) {
     if (!skill || !skill.id || !canTransactDeterministic()) return;
     haptic(14);
+    uiCue('tap');
     shopBusy = true;
     renderWorld(true);
     try {
@@ -630,8 +1038,10 @@
       });
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
+      uiCue('reward', { force: true });
       toast('已解锁全局专长「' + skill.name + '」（-' + skill.cost + ' EXP）');
     } catch (e) {
+      uiCue('warn', { force: true });
       toast(e.message || '解锁未完成，已刷新状态');
       await restore();
     } finally {
@@ -643,6 +1053,7 @@
   async function upgradePassiveSkill(target) {
     if (!target || !canTransactDeterministic()) return;
     haptic(14);
+    uiCue('tap');
     shopBusy = true;
     renderWorld(true);
     try {
@@ -656,8 +1067,10 @@
       else await restore();
       const rc = res?.receipt || {};
       const charmTxt = Number(rc.charm_gain) > 0 ? (' · 魅力 +' + rc.charm_gain) : '';
+      uiCue('reward', { force: true });
       toast('已对 ' + target + ' 解锁 ' + (rc.level_after || '') + '「' + (rc.skill_name || '定向被动') + '」（-' + (rc.cost_exp ?? '') + ' 经验' + charmTxt + '）');
     } catch (e) {
+      uiCue('warn', { force: true });
       toast(e.message || '被动解锁未完成，已刷新状态');
       await restore();
     } finally {
@@ -1552,6 +1965,7 @@
     const bd = $('composerSheetBackdrop');
     if (!sheet || !bd) return;
     composerSheetOpen = true;
+    uiCue('sheet_open');
     syncDraftInputs($('input')?.value ?? cache.draft ?? '');
     renderSheetContextPeek();
     renderSheetAttachBar();
@@ -1580,6 +1994,7 @@
   function closeComposerSheet() {
     if (!composerSheetOpen) return;
     composerSheetOpen = false;
+    uiCue('sheet_close');
     if ($('composerSheet')) $('composerSheet').hidden = true;
     if ($('composerSheetBackdrop')) $('composerSheetBackdrop').hidden = true;
     document.body.classList.remove('sheet-composer-open');
@@ -1593,6 +2008,7 @@
     const inp = targetOverride || activeComposerInput();
     if (!inp) return;
     haptic(6);
+    uiCue('tap');
     const val = inp.value || '';
     const start = inp.selectionStart ?? val.length;
     const end = inp.selectionEnd ?? start;
@@ -3065,6 +3481,7 @@
   }
 
   function unlock() {
+    uiSound.warmup();
     if (gesture) {
       syncAmbientSoundscape();
       return;
@@ -4172,7 +4589,7 @@
     const mark = node('span', 'reward-mark');
     mark.append(icon(s.sleep_completed ? 'moon' : s.phase === 'resting' ? 'clock' : 'scales'));
 
-    const shortTitle = s.sleep_completed ? '安稳醒来' : s.phase === 'resting' ? '体力已尽' : '已结算';
+    const shortTitle = s.sleep_completed ? '安稳醒来' : s.phase === 'resting' ? '体力已尽' : '天平落印';
     const badgeText = s.kind === 'item' ? '道具恢复' : s.kind === 'rest' ? '免费休息' : '-' + s.net_cost + '⚡';
     left.append(mark, node('span', 'settlement-summary-title', shortTitle), node('span', 'settlement-badge', badgeText));
 
@@ -4232,6 +4649,7 @@
       foldBtn.type = 'button';
       foldBtn.onclick = () => {
         haptic(8);
+        if (typeof uiCue === 'function') uiCue(settlementFolded ? 'sheet_open' : 'sheet_close');
         settlementFolded = !settlementFolded;
         body.classList.toggle('is-folded', settlementFolded);
         box.classList.toggle('is-expanded', !settlementFolded);
@@ -4244,6 +4662,7 @@
       dismissBtn.append(icon('close', 'chip-svg'));
       dismissBtn.onclick = () => {
         haptic(6);
+        if (typeof uiCue === 'function') uiCue('sheet_close');
         settlementDismissedId = dismissKey;
         $('settlement').hidden = true;
         sizing();
@@ -4410,6 +4829,7 @@
       box.hidden = settlementDismissedId === key;
       return;
     }
+    const hadPrev = Boolean(box.dataset.id);
     box.dataset.id = key;
     settlementDismissedId = '';
     settlementFolded = true;
@@ -4417,6 +4837,22 @@
     box.replaceChildren();
     if (s) {
       box.append(settlementCard(s, true, key));
+      if (initialSyncDone && gesture && hadPrev) {
+        const im = s.intimate_meta || {};
+        const notes = Array.isArray(s.state_notes) ? s.state_notes : [];
+        const hasMilestone = Boolean(
+          s.task_completed || im.synced_climax
+          || (Array.isArray(im.dev_milestones) && im.dev_milestones.length)
+          || (Array.isArray(im.keepsakes_added) && im.keepsakes_added.length)
+          || (Array.isArray(s.shop_added) && s.shop_added.length)
+          || notes.some(n => n && n.level === 'milestone')
+        );
+        const hasWarn = Boolean(
+          im.stealth_alert || s.phase === 'resting'
+          || notes.some(n => n && n.level === 'warn')
+        );
+        uiCue(hasMilestone ? 'reward' : (hasWarn ? 'warn' : 'settle'));
+      }
     } else if (refund) {
       const card = node('section', 'settlement-card game-settlement returned');
       const ribbon = node('div', 'settlement-ribbon');
@@ -4431,6 +4867,7 @@
       dismissBtn.append(icon('close', 'chip-svg'));
       dismissBtn.onclick = () => {
         haptic(6);
+        uiCue('sheet_close');
         settlementDismissedId = key;
         box.hidden = true;
         sizing();
@@ -4438,6 +4875,7 @@
       ribbon.append(left, dismissBtn);
       card.append(ribbon);
       box.append(card);
+      if (initialSyncDone && gesture && hadPrev) uiCue('undo');
     }
   }
 
@@ -6866,7 +7304,7 @@
     const sysTabs = [
       ['display', '剧场显示'],
       ['voice', '语音与密钥'],
-      ['ambient', '背景音景'],
+      ['ambient', '声景与音效'],
       ['bridge', '连接维护']
     ];
     for (const [k, label] of sysTabs) {
@@ -7429,8 +7867,83 @@
       return pane;
     }
 
-    // Sub-tab 3: Local Offline Ambient Soundscape
+    // Sub-tab 3: Tactile UI SFX & Local Offline Ambient Soundscape
     if (subKey === 'ambient') {
+      const sfxGroup = node('section', 'pref-group');
+      sfxGroup.append(node('h3', '', '界面触感音效（离线程序合成）'));
+      sfxGroup.append(
+        mkSwitchRow(
+          '界面点按音效',
+          '翻页演播、天平蓄力、蜡印落定、开匣与领奖的拟真声学反馈；播报人声时自动柔化',
+          [[true, '开启'], [false, '静音']],
+          prefs.uiSfx,
+          v => {
+            prefs.uiSfx = v;
+            savePrefs();
+            if (v) uiCue('choice_arm', { force: true });
+          }
+        )
+      );
+      sfxGroup.append(
+        mkSwitchRow(
+          '声学质感',
+          '鎏金典籍偏温润铜铃与厚实落印，轻盈纸韵偏清脆翻页与极简木叩',
+          [['gilded', '鎏金典籍'], ['paper', '轻盈纸韵']],
+          prefs.uiSfxStyle,
+          v => {
+            prefs.uiSfxStyle = v;
+            savePrefs();
+            if (prefs.uiSfx) uiCue('choice_commit', { force: true });
+          }
+        )
+      );
+      const sfxVolRow = node('div', 'pref-row');
+      const sfxVolLbl = node('div', 'pref-row-label');
+      const sfxPct = Math.round((Number(prefs.uiSfxVolume) || 0.55) * 100);
+      const sfxValSpan = node('span', '', `当前音效音量：${sfxPct}%（零外部文件，即时零延迟）`);
+      sfxVolLbl.append(node('strong', '', '触感音效音量'), sfxValSpan);
+      const sfxVolCtrl = node('div', 'audio-vol-wrap');
+      const sfxVolSlider = node('input', 'audio-vol-slider');
+      sfxVolSlider.type = 'range';
+      sfxVolSlider.min = '10';
+      sfxVolSlider.max = '100';
+      sfxVolSlider.step = '5';
+      sfxVolSlider.value = String(sfxPct);
+      sfxVolSlider.oninput = () => {
+        const pct = Math.max(10, Math.min(100, Number(sfxVolSlider.value) || 55));
+        prefs.uiSfxVolume = +(pct / 100).toFixed(2);
+        sfxValSpan.textContent = `当前音效音量：${pct}%（零外部文件，即时零延迟）`;
+        savePrefs();
+      };
+      sfxVolSlider.onchange = () => {
+        if (prefs.uiSfx) uiCue('choice_arm', { force: true });
+      };
+      sfxVolCtrl.append(sfxVolSlider);
+      sfxVolRow.append(sfxVolLbl, sfxVolCtrl);
+      sfxGroup.append(sfxVolRow);
+
+      const demoRow = node('div', 'pref-row sfx-demo-row');
+      const demoLbl = node('div', 'pref-row-label');
+      demoLbl.append(node('strong', '', '即时试听'), node('span', '', '轻点体验当前风格下的核心拟真声效'));
+      const demoBtns = node('div', 'sfx-demo-actions');
+      for (const [cueKey, cueTitle] of [['advance', '翻页'], ['choice_commit', '落印'], ['reward', '奖励']]) {
+        const btn = node('button', 'btn-outline is-tiny sfx-demo-btn', cueTitle);
+        btn.type = 'button';
+        btn.dataset.sfxHandled = '1';
+        btn.onclick = () => {
+          haptic(10);
+          if (!prefs.uiSfx) {
+            toast('当前已静音，请先开启界面点按音效');
+            return;
+          }
+          uiCue(cueKey, { force: true });
+        };
+        demoBtns.append(btn);
+      }
+      demoRow.append(demoLbl, demoBtns);
+      sfxGroup.append(demoRow);
+      pane.append(sfxGroup);
+
       const ambGroup = node('section', 'pref-group');
       ambGroup.append(node('h3', '', '本地背景音景'));
       ambGroup.append(
@@ -7623,13 +8136,16 @@
   }
 
   function openHub(tab = 'host', charName = '') {
+    const dlg = $('worldDialog');
+    const wasOpen = Boolean(dlg?.open);
     haptic(8);
+    uiCue(wasOpen ? 'tab' : 'sheet_open');
     activeHubTab = tab;
     if (charName) selectedChar = charName;
     worldSignature = '';
     if (tab === 'shop') void loadShop();
     renderWorld(true);
-    if (!$('worldDialog').open) $('worldDialog').showModal();
+    if (!wasOpen && dlg) dlg.showModal();
   }
 
   function openConnectionDialog() {
@@ -7887,6 +8403,10 @@
     $('revision').textContent = w ? w.interaction.count + ' 段已存剧情' : '';
     renderSceneVector(w?.location || '');
     renderSceneAtmospherePills(w);
+    const maxVigNow = Math.max(0, ...(w?.vigilance?.targets || []).map(t => Number(t.vigilance) || 0));
+    const stealthNow = Boolean(w?.intimate && (w.intimate.privacy === 'thin_wall' || w.intimate.privacy === 'under_cover') && Number(w.intimate.noise_risk || 0) >= 40);
+    document.body.classList.toggle('is-intimate-stage', Boolean(intimateOn));
+    document.body.classList.toggle('is-vigilant-stage', !intimateOn && (maxVigNow >= 45 || stealthNow));
 
     // Dock & Topbar notification dots
     const hasBagNotice = !!(w?.tasks?.current || w?.tasks?.pending_item || w?.items?.length > 0 || w?.intimate?.keepsakes?.length > 0);
@@ -8028,6 +8548,7 @@
           const b = node('button', 'story-option' + (intimateOn ? ' is-intimate-opt' : ''));
           b.type = 'button';
           b.dataset.option = opt.id;
+          b.dataset.sfxHandled = '1';
 
           const seal = node('span', 'option-seal', opt.id);
           const body = node('span', 'option-body');
@@ -8042,7 +8563,11 @@
           if (resonance) {
             head.append(node('span', 'option-resonance-badge is-' + resonance.tone, resonance.text));
           }
-          body.append(head, node('span', 'option-text', opt.text));
+          const displayOptText = String(opt.text || '')
+            .replace(/^\s*[（(]\s*\d+\s*体力\s*[）)]\s*/, '')
+            .replace(/\s*[（(]\s*\d+\s*体力\s*[）)]\s*$/, '')
+            .trim() || String(opt.text || '');
+          body.append(head, node('span', 'option-text', displayOptText));
           b.append(seal, body);
 
           if (progression()) {
@@ -8474,6 +8999,7 @@
       if (streamPreview.revealed < streamPreview.messages.length) {
         lastTap = Date.now();
         haptic(10);
+        uiCue('advance');
         if (tapCoords) spawnTapRipple(tapCoords.x, tapCoords.y);
         unlock();
         stopVoice();
@@ -8498,6 +9024,7 @@
     if (baseBlocked() || !snapshot?.playback?.segment_id || snapshot.playback.completed || Date.now() - lastTap < 300) return;
     lastTap = Date.now();
     haptic(10);
+    uiCue('advance');
     if (tapCoords) spawnTapRipple(tapCoords.x, tapCoords.y);
     unlock();
     stopVoice();
@@ -8592,6 +9119,7 @@
   function armChoice(opt, btn) {
     disarmChoice();
     if (!btn || !opt) return;
+    uiCue('choice_arm', { force: true });
     btn.classList.add('is-armed');
     $('choices')?.classList.add('has-armed');
     const head = btn.querySelector('.option-head');
@@ -8640,6 +9168,7 @@
         disarmChoice();
         haptic(10);
         setTimeout(() => haptic(22), 60);
+        uiCue('choice_commit', { force: true });
         void enqueue(opt.text, opt.operation || null, opt.id);
       }, CHOICE_HOLD_MS);
     });
@@ -8661,12 +9190,14 @@
       if (!needsChoiceConfirm(opt)) {
         disarmChoice();
         haptic(14);
+        uiCue('choice_commit', { force: true });
         void enqueue(opt.text, opt.operation || null, opt.id);
         return;
       }
       if (armedChoice && armedChoice.optId === opt.id && armedChoice.btn === b) {
         disarmChoice();
         haptic(18);
+        uiCue('choice_commit', { force: true });
         void enqueue(opt.text, opt.operation || null, opt.id);
         return;
       }
@@ -8704,6 +9235,7 @@
       $('input')?.focus();
     }
     haptic(10);
+    uiCue('undo', { force: true });
     toast('已收回，可继续修改');
   }
 
@@ -8713,12 +9245,14 @@
     clearInkCommit();
     controls();
     haptic(16);
+    uiCue('choice_commit', { force: true });
     void enqueue(ready.text, ready.op || null, ready.optionId || 'CUSTOM');
   }
 
   function stageInkCommit({ text, rawDraft, op = null, optionId = 'CUSTOM', source = 'inline', attached = null, cost = 15 }) {
     clearInkCommit();
     disarmChoice();
+    uiCue('tap');
     const dock = $('inkCommitDock');
     if (!dock) {
       void enqueue(text, op, optionId);
@@ -8840,24 +9374,27 @@
   document.querySelectorAll('#worldTabs .hub-tab').forEach(btn => {
     btn.onclick = () => {
       haptic(8);
+      uiCue('tab');
       activeHubTab = btn.dataset.tab;
       if (activeHubTab === 'shop') void loadShop();
       renderWorld(true);
     };
   });
 
-  const openHistorySheet = () => { haptic(8); renderHistoryDialog(); $('historyDialog').showModal(); };
+  const openHistorySheet = () => { haptic(8); uiCue('sheet_open'); renderHistoryDialog(); $('historyDialog').showModal(); };
   $('dockHistoryBtn').onclick = openHistorySheet;
   $('history').onclick = openHistorySheet;
   if ($('playbackHistoryBtn')) $('playbackHistoryBtn').onclick = openHistorySheet;
   function openUndoConfirmDialog() {
     const info = snapshot?.undo;
     if (!info || !info.available) {
+      uiCue('warn');
       toast('当前没有可撤回的上一幕');
       return;
     }
     const dlg = $('undoConfirmDialog');
     if (!dlg) return;
+    uiCue('sheet_open');
     const latest = info.latest || {};
     const cnt = Number(info.count || 1);
     const targetEl = $('undoConfirmTarget');
@@ -8887,6 +9424,7 @@
     $('confirmUndoTurnBtn').onclick = async () => {
       if (baseBlocked() || archiveBusy) return;
       haptic(16);
+      uiCue('undo', { force: true });
       archiveBusy = true;
       posting = true;
       if ($('undoConfirmError')) $('undoConfirmError').textContent = '';
@@ -8907,6 +9445,7 @@
         if ($('newGameDialog')?.open) $('newGameDialog').close();
       } catch (e) {
         intentionalEpochSwitch = false;
+        uiCue('warn', { force: true });
         if ($('undoConfirmError')) $('undoConfirmError').textContent = e.message;
         else error = e.message;
       } finally {
@@ -8931,6 +9470,7 @@
   if ($('deckToggleBtn')) {
     $('deckToggleBtn').onclick = () => {
       haptic(8);
+      uiCue('sheet_close');
       deckCollapsed = true;
       controls();
       sizing();
@@ -8939,6 +9479,7 @@
   if ($('deckCollapsedBar')) {
     $('deckCollapsedBar').onclick = () => {
       haptic(8);
+      uiCue('sheet_open');
       deckCollapsed = false;
       controls();
       requestAnimationFrame(() => {
@@ -8955,6 +9496,7 @@
         return;
       }
       customComposerExpanded = !customComposerExpanded;
+      uiCue(customComposerExpanded ? 'sheet_open' : 'sheet_close');
       controls();
       requestAnimationFrame(() => {
         sizing();
@@ -8965,6 +9507,7 @@
   document.querySelectorAll('#historyFilters .filter-pill').forEach(btn => {
     btn.onclick = () => {
       haptic(6);
+      uiCue('tab');
       historyFilter = btn.dataset.filter;
       renderHistoryDialog();
     };
@@ -8977,16 +9520,18 @@
   };
 
   // Wire Gameplay & Action Controls
-  $('rest').onclick = () => { haptic(14); void enqueue('继续休息', null, 'REST'); };
+  $('rest').onclick = () => { haptic(14); uiCue('choice_commit', { force: true }); void enqueue('继续休息', null, 'REST'); };
   $('useRecovery').onclick = () => {
     if ($('useRecovery').disabled) return;
     haptic(14);
+    uiCue('reward', { force: true });
     void enqueue('使用恢复道具 ' + $('recoveryItem').value, { code: 'use_recovery_item', item_id: $('recoveryItem').value });
   };
   $('recoveryItem').onchange = controls;
   $('cancelTask').onclick = async () => {
     if (posting || !snapshot?.task) return;
     haptic(12);
+    uiCue('warn', { force: true });
     posting = true;
     controls();
     try { await api('tasks/' + encodeURIComponent(snapshot.task.request_id) + '/cancel', {}); toast('已取消并退还预扣'); }
@@ -8994,7 +9539,7 @@
     finally { posting = false; await restore({ preserveError: true }); }
   };
   $('advance').onclick = () => void advance();
-  $('begin').onclick = () => { haptic(14); void enqueue('继续当前剧情', null, 'BEGIN'); };
+  $('begin').onclick = () => { haptic(14); uiCue('choice_commit', { force: true }); void enqueue('继续当前剧情', null, 'BEGIN'); };
   $('voiceToggle').onclick = toggleVoice;
   $('replayVoice').onclick = () => {
     if (!audioMessage) return;
@@ -9971,17 +10516,42 @@
 
   // Close Buttons & Backdrop Tap-to-Dismiss on Sheets
   document.querySelectorAll('[data-close]').forEach(b => {
-    b.onclick = () => { haptic(6); b.closest('dialog').close(); };
+    b.onclick = () => { haptic(6); uiCue('sheet_close'); b.closest('dialog').close(); };
   });
   document.querySelectorAll('dialog.sheet-dialog').forEach(dlg => {
     dlg.addEventListener('click', e => {
-      if (e.target === dlg) { haptic(6); dlg.close(); }
+      if (e.target === dlg) { haptic(6); uiCue('sheet_close'); dlg.close(); }
     });
   });
+
+  // Global Delegated Tactile SFX Fallback (Guarantees Zero Dead/Silent Buttons; 42ms Anti-Double-Fire Built Into Engine)
+  document.addEventListener('click', e => {
+    const el = e.target?.closest?.('button, summary, [role="tab"]');
+    if (!el || el.disabled || el.dataset?.sfxHandled === '1') return;
+    if (el.id === 'advance' || el.classList.contains('story-option')) return;
+    if (
+      el.getAttribute('role') === 'tab'
+      || el.classList.contains('hub-tab')
+      || el.classList.contains('sub-pill')
+      || el.classList.contains('filter-pill')
+      || el.classList.contains('archive-filter-pill')
+      || el.classList.contains('roster-pill')
+      || el.classList.contains('custom-rule-tab')
+    ) {
+      uiCue('tab');
+      return;
+    }
+    uiCue('tap');
+  }, { passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) uiSound.suspend();
+  });
+
   // Top Peek Drawer, Gaze Lens & Hold-to-Gaze Global Controls
   if ($('topPeekClose')) {
     $('topPeekClose').onclick = () => {
       haptic(6);
+      uiCue('sheet_close');
       topPeekOpen = false;
       renderTopPeekDrawer();
     };
@@ -9989,6 +10559,7 @@
   if ($('gazeLensClose')) {
     $('gazeLensClose').onclick = () => {
       haptic(6);
+      uiCue('sheet_close');
       closeGazeLens();
     };
   }
@@ -9996,6 +10567,7 @@
     $('gazeLens').addEventListener('click', e => {
       if (e.target === $('gazeLens') && gazeLensLocked) {
         haptic(6);
+        uiCue('sheet_close');
         closeGazeLens();
       }
     });

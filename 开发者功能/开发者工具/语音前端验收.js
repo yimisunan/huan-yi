@@ -274,8 +274,8 @@ async function run() {
     assert.equal(storyCtx.rationalizationTier({ affection: 75, shame: 88, depravity: 5, passiveLv: 2 }), null);
     assert.equal(storyCtx.rationalizationTier({ affection: 55, shame: 35, depravity: 20, passiveLv: 2 }), null);
 
-    assert.ok(!storySource.includes("'绝对掌控'"), 'Lv.4 passive name must be 防线支配, not 绝对掌控');
-    assert.match(storySource, /'防线支配'/);
+    assert.ok(!storySource.includes("'绝对掌控'"), 'Lv.4 passive name must be 深渊支配, not 绝对掌控');
+    assert.match(storySource, /'深渊支配'/);
     assert.match(storySource, /if \(npcStam <= 15\)/);
     assert.match(storySource, /const physChecks = \[\];[\s\S]*?const passiveChecks = \[\];/);
     assert.match(storySource, /const prevEpoch = cache\.epoch;[\s\S]*?shopCatalog = null;[\s\S]*?clearAudioCache\(\);[\s\S]*?if \(intentionalEpochSwitch\)/);
@@ -296,8 +296,8 @@ async function run() {
     assert.match(storySource, /pill-after/);
     const cssSource = fs.readFileSync(path.join(root, 'story_client.css'), 'utf8');
     assert.equal((cssSource.match(/\{/g) || []).length, (cssSource.match(/\}/g) || []).length, 'story_client.css braces must be balanced');
-    assert.match(cssSource, /\.msg\[data-defense="melted"\]/);
-    assert.match(cssSource, /\.msg\[data-defense="guarded"\]/);
+    assert.match(cssSource, /\.msg(?::not\(\.thought\))?\[data-defense="melted"\]/);
+    assert.match(cssSource, /\.msg(?::not\(\.thought\))?\[data-defense="guarded"\]/);
     assert.match(cssSource, /\.archive-dialog/);
     assert.match(cssSource, /\.audio-vol-slider/);
     assert.match(cssSource, /\.reward-pill \.pill-after/);

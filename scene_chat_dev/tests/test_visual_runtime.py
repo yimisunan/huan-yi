@@ -548,6 +548,104 @@ setTimeout(() => {
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_ui_sound_engine_procedural_synthesis_and_game_ui_contracts(self):
+        import subprocess
+
+        html = (REPO / 'main_template.html').read_text(encoding='utf-8')
+        css = (REPO / 'story_client.css').read_text(encoding='utf-8')
+        js = (REPO / 'story_client.js').read_text(encoding='utf-8')
+
+        for marker in ('ambient-grain', 'ambient-mood-rim', 'decision-meta-row', 'decision-eyebrow-label'):
+            self.assertIn(marker, html, f'Missing theatrical UI HTML marker: {marker}')
+            self.assertIn(marker, css, f'Missing theatrical UI CSS rule: {marker}')
+        for css_marker in ('12. Game-Native Theatrical UI Overhaul', '.sfx-demo-btn', '.story-option.is-armed::after'):
+            self.assertIn(css_marker, css, f'Missing CSS overhaul marker: {css_marker}')
+        self.assertIn('function createUiSoundEngine(', js)
+        self.assertIn('function uiCue(', js)
+        self.assertNotIn('function playSfx(', js)
+
+        probe = r"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const start = src.indexOf('  function createUiSoundEngine(');
+const end = src.indexOf('  const uiSound = createUiSoundEngine(');
+assert.ok(start > 0 && end > start, 'createUiSoundEngine bounds not found');
+
+let oscCount = 0, noiseCount = 0, lastGain = 0, resumed = 0, suspended = 0;
+class MockParam {
+  constructor() { this.value = 0; }
+  setValueAtTime(v) { this.value = v; lastGain = v; }
+  linearRampToValueAtTime() {}
+  exponentialRampToValueAtTime() {}
+}
+class MockAudioContext {
+  constructor() { this.currentTime = 0; this.sampleRate = 44100; this.state = 'suspended'; this.destination = {}; }
+  resume() { this.state = 'running'; resumed++; return Promise.resolve(); }
+  suspend() { this.state = 'suspended'; suspended++; return Promise.resolve(); }
+  createGain() { return { gain: new MockParam(), connect() {} }; }
+  createDynamicsCompressor() {
+    return { threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 }, connect() {} };
+  }
+  createBuffer(ch, len, sr) {
+    const arr = new Float32Array(len);
+    return { sampleRate: sr, getChannelData: () => arr };
+  }
+  createOscillator() {
+    oscCount++;
+    return { type: 'sine', frequency: new MockParam(), connect() {}, start() {}, stop() {} };
+  }
+  createBufferSource() {
+    noiseCount++;
+    return { buffer: null, connect() {}, start() {}, stop() {} };
+  }
+  createBiquadFilter() {
+    return { type: 'lowpass', frequency: new MockParam(), Q: { value: 1 }, connect() {} };
+  }
+}
+
+const sandbox = {
+  window: { AudioContext: MockAudioContext },
+  document: { hidden: false },
+  Date, Math, Number, Float32Array,
+};
+vm.runInNewContext(src.slice(start, end) + '\nthis.createUiSoundEngine = createUiSoundEngine;', sandbox);
+
+const opts = { enabled: true, volume: 0.6, style: 'gilded', speaking: false };
+const eng = sandbox.createUiSoundEngine(() => opts);
+const cues = ['advance', 'tap', 'tab', 'sheet_open', 'sheet_close', 'choice_arm', 'choice_commit', 'undo', 'settle', 'reward', 'warn', 'curtain_lift'];
+for (const k of cues) {
+  assert.strictEqual(eng.trigger(k, { force: true }), true, 'Cue failed: ' + k);
+}
+assert.ok(oscCount >= 18, 'Expected oscillators synthesized, got ' + oscCount);
+assert.ok(noiseCount >= 6, 'Expected noise bursts synthesized, got ' + noiseCount);
+assert.ok(resumed >= 1, 'AudioContext should auto-resume');
+
+// Test paper style + TTS ducking + mute gating + suspend
+opts.style = 'paper';
+opts.speaking = true;
+assert.strictEqual(eng.trigger('choice_commit', { force: true }), true);
+opts.enabled = false;
+assert.strictEqual(eng.trigger('tap', { force: true }), false);
+eng.suspend();
+assert.ok(suspended >= 1, 'AudioContext should suspend cleanly');
+
+// Test graceful degradation without AudioContext
+const noAudioBox = { window: {}, document: { hidden: false }, Date, Math, Number };
+vm.runInNewContext(src.slice(start, end) + '\nthis.createUiSoundEngine = createUiSoundEngine;', noAudioBox);
+const fallbackEng = noAudioBox.createUiSoundEngine(() => ({ enabled: true, volume: 0.5, style: 'gilded', speaking: false }));
+assert.strictEqual(fallbackEng.trigger('choice_commit', { force: true }), false);
+console.log('UI_SOUND_ENGINE_OK', JSON.stringify({ oscCount, noiseCount, resumed, suspended }));
+"""
+        proc = subprocess.run(
+            ['node', '-e', probe, str(REPO / 'story_client.js')],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, f'UI sound probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}')
+        self.assertIn('UI_SOUND_ENGINE_OK', proc.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
+

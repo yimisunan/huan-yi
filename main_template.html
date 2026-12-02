@@ -17,6 +17,8 @@
   <div class="ambient-stage" id="ambientStage" aria-hidden="true">
     <img id="stageBackdrop" class="stage-backdrop" alt="" decoding="async">
     <div class="ambient-vignette"></div>
+    <div class="ambient-grain" aria-hidden="true"></div>
+    <div class="ambient-mood-rim" aria-hidden="true"></div>
     <div id="ambientRain" class="ambient-rain" aria-hidden="true"></div>
     <!-- Location-Reactive Architectural Linework SVG -->
     <div id="sceneVectorLayer" class="scene-vector-layer"></div>
@@ -371,19 +373,26 @@
         <!-- Collapsible Decision Choices Panel -->
         <section id="decisionPanel" class="decision-deck" aria-labelledby="decisionPrompt" hidden>
           <div class="decision-header">
-            <span id="decisionOrnament" class="decision-ornament" aria-hidden="true">
-              <svg viewBox="0 0 22 12" width="22" height="12"><path d="M0 6h6m10 0h6M11 1.5 14.5 6 11 10.5 7.5 6Z" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
-            </span>
+            <div class="decision-meta-row">
+              <div class="decision-meta-left">
+                <span id="decisionOrnament" class="decision-ornament" aria-hidden="true">
+                  <svg viewBox="0 0 22 12" width="22" height="12"><path d="M0 6h6m10 0h6M11 1.5 14.5 6 11 10.5 7.5 6Z" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+                </span>
+                <span class="decision-eyebrow-label" aria-hidden="true">落子抉择</span>
+                <span id="decisionCue" class="decision-cue" hidden aria-hidden="true"></span>
+              </div>
+              <div class="decision-meta-actions">
+                <button id="undoTurnBtn" type="button" class="deck-peek-btn" hidden aria-label="撤回上一幕" title="撤回上一幕并切换干净窗口">
+                  <svg viewBox="0 0 24 24" class="chip-svg" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span>撤回</span>
+                </button>
+                <button id="deckToggleBtn" type="button" class="deck-peek-btn" aria-label="收起抉择查看剧情">
+                  <span>看剧情</span>
+                  <svg viewBox="0 0 24 24" class="chip-svg" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+            </div>
             <h2 id="decisionPrompt"></h2>
-            <span id="decisionCue" class="decision-cue" hidden aria-hidden="true"></span>
-            <button id="undoTurnBtn" type="button" class="deck-peek-btn" hidden aria-label="撤回上一幕" title="撤回上一幕并切换干净窗口">
-              <svg viewBox="0 0 24 24" class="chip-svg" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>撤回</span>
-            </button>
-            <button id="deckToggleBtn" type="button" class="deck-peek-btn" aria-label="收起抉择查看剧情">
-              <span>看剧情</span>
-              <svg viewBox="0 0 24 24" class="chip-svg" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
           </div>
           <div id="choices" class="choice-stack"></div>
         </section>
@@ -479,8 +488,8 @@
     <div class="sheet-handle" aria-hidden="true"><span></span></div>
     <div class="dialog-head">
       <div class="dialog-title-group">
-        <span class="eyebrow">深渊天平 · 档案</span>
-        <h2 id="worldHeading">档案中心</h2>
+        <span class="eyebrow">深渊典籍 · 私人档案匣</span>
+        <h2 id="worldHeading">档案典籍</h2>
       </div>
       <button type="button" class="close-btn" data-close aria-label="关闭">
         <svg viewBox="0 0 24 24" class="hud-svg"><path d="M6 6 18 18M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -493,7 +502,7 @@
       <button type="button" class="hub-tab" role="tab" data-tab="map" aria-selected="false">地图</button>
       <button type="button" class="hub-tab" role="tab" data-tab="bag" aria-selected="false">委托·行囊</button>
       <button type="button" class="hub-tab" role="tab" data-tab="shop" aria-selected="false">商城</button>
-      <button type="button" class="hub-tab" role="tab" data-tab="system" aria-selected="false">系统</button>
+      <button type="button" class="hub-tab" role="tab" data-tab="system" aria-selected="false">设定</button>
     </div>
 
     <div id="worldContent" class="hub-body"></div>
@@ -508,7 +517,7 @@
     <div class="sheet-handle" aria-hidden="true"><span></span></div>
     <div class="dialog-head">
       <div class="dialog-title-group">
-        <span class="eyebrow">自由行动</span>
+        <span class="eyebrow">临场行止</span>
         <h2 id="actionHeading">出行与赠礼</h2>
       </div>
       <button type="button" class="close-btn" data-close aria-label="关闭">

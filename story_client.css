@@ -6321,5 +6321,763 @@ html[data-theme="ivory"] .social-insight-badge.is-open { color: #1f6b49; backgro
   }
 }
 
+/* ==========================================================================
+   12. Game-Native Theatrical UI Overhaul (暗金剧场 · 典籍漆面 & 象牙书卷)
+       Replaces flat SaaS/admin surfaces with tactile VN/RPG stage craft
+   ========================================================================== */
+
+/* 12.1 Zero-Asset Film/Parchment Micro-Grain & Dynamic Mood Rim Glow */
+.ambient-grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.042;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.9'/%3E%3C/svg%3E");
+  background-size: 140px 140px;
+}
+html[data-theme="ivory"] .ambient-grain {
+  opacity: 0.032;
+  mix-blend-mode: multiply;
+}
+
+.ambient-mood-rim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.8s ease, background 0.8s ease;
+}
+body.is-intimate-stage .ambient-mood-rim {
+  opacity: 1;
+  background:
+    radial-gradient(ellipse 92% 28% at 50% 0%, rgba(224, 118, 144, 0.14), transparent 72%),
+    radial-gradient(ellipse 88% 34% at 50% 100%, rgba(196, 86, 116, 0.14), transparent 70%);
+}
+body.is-vigilant-stage .ambient-mood-rim {
+  opacity: 1;
+  background:
+    radial-gradient(ellipse 92% 30% at 50% 0%, rgba(196, 82, 82, 0.15), transparent 72%),
+    radial-gradient(ellipse 88% 32% at 50% 100%, rgba(114, 144, 178, 0.12), transparent 72%);
+}
+html[data-theme="ivory"] body.is-intimate-stage .ambient-mood-rim {
+  background:
+    radial-gradient(ellipse 92% 26% at 50% 0%, rgba(186, 72, 98, 0.09), transparent 72%),
+    radial-gradient(ellipse 88% 30% at 50% 100%, rgba(176, 68, 94, 0.08), transparent 70%);
+}
+
+/* 12.2 Theatrical Top Stage HUD */
+.topbar {
+  background: linear-gradient(180deg, rgba(19, 15, 12, 0.94), rgba(14, 11, 9, 0.86));
+  border-bottom-color: rgba(216, 180, 118, 0.16);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.36), inset 0 -1px 0 rgba(242, 218, 169, 0.08);
+}
+.topbar::after {
+  content: "";
+  position: absolute;
+  inset: auto 12% -1px 12%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(242, 218, 169, 0.45), transparent);
+  pointer-events: none;
+}
+html[data-theme="ivory"] .topbar {
+  background: linear-gradient(180deg, rgba(251, 247, 240, 0.95), rgba(245, 239, 229, 0.88));
+  border-bottom-color: rgba(138, 102, 46, 0.18);
+  box-shadow: 0 3px 14px rgba(42, 32, 18, 0.07);
+}
+html[data-theme="ivory"] .topbar::after {
+  background: linear-gradient(90deg, transparent, rgba(154, 116, 56, 0.38), transparent);
+}
+.location-title {
+  letter-spacing: 0.9px;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.35);
+}
+html[data-theme="ivory"] .location-title {
+  text-shadow: none;
+}
+.stamina-ring-btn,
+.hud-icon-btn {
+  background: linear-gradient(155deg, rgba(38, 31, 25, 0.92), rgba(22, 18, 14, 0.94));
+  border-color: rgba(216, 180, 118, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 244, 222, 0.1), 0 2px 8px rgba(0, 0, 0, 0.32);
+}
+html[data-theme="ivory"] .stamina-ring-btn,
+html[data-theme="ivory"] .hud-icon-btn {
+  background: linear-gradient(155deg, #fffdf9, #efe7da);
+  border-color: rgba(138, 102, 46, 0.26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 2px 6px rgba(42, 32, 18, 0.08);
+}
+
+/* 12.3 Engraved Theatre Atmosphere Ribbon (Replaces Jira/SaaS Rounded Pills) */
+.scene-atmosphere-pills {
+  gap: 0;
+  padding: 5px 14px;
+  background: linear-gradient(180deg, rgba(16, 13, 10, 0.88), rgba(13, 10, 8, 0.64));
+  border-bottom: 1px solid rgba(216, 180, 118, 0.13);
+  box-shadow: inset 0 1px 0 rgba(242, 218, 169, 0.06);
+}
+html[data-theme="ivory"] .scene-atmosphere-pills {
+  background: linear-gradient(180deg, rgba(246, 240, 230, 0.92), rgba(244, 239, 230, 0.72));
+  border-bottom-color: rgba(138, 102, 46, 0.16);
+}
+.scene-atmosphere-pills .privacy-pill,
+.scene-atmosphere-pills .trace-chip {
+  position: relative;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  padding: 1px 9px;
+  font: 500 11px/1.45 var(--font-serif);
+  letter-spacing: 0.45px;
+  color: var(--ink-soft);
+}
+.scene-atmosphere-pills > * + *::before {
+  content: "◆";
+  position: absolute;
+  left: -3px;
+  top: 50%;
+  transform: translateY(-50%) scale(0.56);
+  color: var(--gold);
+  opacity: 0.48;
+  pointer-events: none;
+}
+.scene-atmosphere-pills .privacy-pill {
+  color: var(--gold-bright);
+}
+.scene-atmosphere-pills .privacy-pill.is-intimate {
+  color: #f6bdcf;
+  text-shadow: 0 0 12px rgba(236, 126, 156, 0.35);
+}
+.scene-atmosphere-pills .privacy-pill.is-thin_wall,
+.scene-atmosphere-pills .privacy-pill.is-under_cover {
+  color: #f3b2a6;
+  text-shadow: 0 0 10px rgba(232, 134, 122, 0.32);
+}
+.scene-atmosphere-pills .trace-chip.is-desire-peak {
+  background: rgba(196, 68, 102, 0.18);
+  border: 1px solid rgba(242, 128, 162, 0.42);
+  border-radius: 6px;
+  padding: 1px 8px;
+  margin-left: 6px;
+  color: #ffd0df;
+}
+.scene-atmosphere-pills .trace-chip.is-desire-peak::before {
+  display: none;
+}
+.scene-atmosphere-pills .trace-chip.is-host-phys {
+  color: #d9c5a2;
+  background: transparent;
+  border: 0;
+}
+.scene-atmosphere-pills .trace-chip.is-tension {
+  color: #b7d7ec;
+}
+html[data-theme="ivory"] .scene-atmosphere-pills .privacy-pill {
+  color: #7d571e;
+  background: transparent;
+}
+html[data-theme="ivory"] .scene-atmosphere-pills .privacy-pill.is-intimate,
+html[data-theme="ivory"] .scene-atmosphere-pills .privacy-pill.is-thin_wall,
+html[data-theme="ivory"] .scene-atmosphere-pills .privacy-pill.is-under_cover {
+  color: #8f2a42;
+  text-shadow: none;
+  background: transparent;
+}
+html[data-theme="ivory"] .scene-atmosphere-pills .trace-chip {
+  color: #6f453d;
+  background: transparent;
+}
+html[data-theme="ivory"] .scene-atmosphere-pills .trace-chip.is-host-phys {
+  color: #735426;
+}
+html[data-theme="ivory"] .scene-atmosphere-pills .trace-chip.is-desire-peak {
+  background: rgba(176, 56, 86, 0.1);
+  border-color: rgba(176, 56, 86, 0.35);
+  color: #8f294a;
+}
+
+/* 12.4 Diegetic "天平落印" Settlement Ribbon & Watchmaker Ledger */
+.settlement-float {
+  padding: 5px 12px 2px;
+}
+.game-settlement {
+  border-radius: 10px;
+  padding: 6px 11px;
+  background: linear-gradient(165deg, rgba(31, 25, 20, 0.96) 0%, rgba(20, 16, 13, 0.96) 100%);
+  border: 1px solid rgba(216, 180, 118, 0.28);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(246, 224, 179, 0.12);
+  overflow: hidden;
+}
+html[data-theme="ivory"] .game-settlement {
+  background: linear-gradient(165deg, rgba(255, 252, 245, 0.98), rgba(244, 237, 225, 0.96));
+  border-color: rgba(154, 116, 56, 0.3);
+  box-shadow: 0 6px 18px rgba(42, 32, 18, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.game-settlement::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(112deg, transparent 36%, rgba(246, 224, 179, 0.11) 50%, transparent 64%);
+  transform: translateX(-115%);
+  animation: gilded-sheen 1.15s var(--ease-spring) 0.08s both;
+  pointer-events: none;
+}
+@keyframes gilded-sheen {
+  to { transform: translateX(115%); }
+}
+.reward-mark {
+  width: 24px;
+  height: 24px;
+  background: radial-gradient(circle at 32% 30%, rgba(242, 218, 169, 0.28), rgba(139, 104, 54, 0.18));
+  border-color: rgba(216, 180, 118, 0.46);
+  box-shadow: inset 0 1px 0 rgba(255, 248, 232, 0.25), 0 0 10px rgba(216, 180, 118, 0.16);
+}
+.settlement-summary-title {
+  font: 600 12.5px/1.2 var(--font-serif);
+  letter-spacing: 0.9px;
+  color: var(--gold-bright);
+}
+html[data-theme="ivory"] .settlement-summary-title {
+  color: #7c561e;
+}
+.settlement-badge {
+  border-radius: 5px;
+  padding: 1px 6px;
+  background: rgba(216, 180, 118, 0.1);
+  border-color: rgba(216, 180, 118, 0.24);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.settlement-fold-btn {
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-family: var(--font-serif);
+  letter-spacing: 0.4px;
+  background: rgba(216, 180, 118, 0.08);
+  border-color: rgba(216, 180, 118, 0.24);
+}
+/* Replace boxy fintech 3-KPI table with understated engraved watchmaker ledger */
+.fee-line {
+  margin: 6px 0 6px;
+  padding: 4px 2px;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  border-top: 1px dashed rgba(216, 180, 118, 0.18);
+  border-bottom: 1px dashed rgba(216, 180, 118, 0.18);
+}
+.fee-line > span {
+  border-right: 0;
+  gap: 5px;
+}
+.fee-line small {
+  font-size: 10px;
+  letter-spacing: 0.5px;
+  opacity: 0.85;
+}
+.fee-line b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.reward-pill {
+  border-radius: 6px;
+  padding: 2px 7px;
+  box-shadow: inset 0 1px 0 rgba(255, 248, 232, 0.08);
+}
+.reward-pill.is-mini {
+  border-radius: 5px;
+}
+.settlement-action-pill {
+  border-radius: 7px;
+  box-shadow: inset 0 1px 0 rgba(255, 248, 232, 0.14);
+}
+
+/* 12.5 Two-Tier Full-Width Decision Header & Sculpted Gilded Choice Plaques */
+#composer {
+  background: linear-gradient(180deg, rgba(18, 14, 11, 0.92), rgba(12, 10, 8, 0.98));
+  border-top: 1px solid rgba(216, 180, 118, 0.2);
+  box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(246, 224, 179, 0.08);
+}
+html[data-theme="ivory"] #composer {
+  background: linear-gradient(180deg, rgba(250, 245, 236, 0.95), rgba(244, 238, 227, 0.98));
+  border-top-color: rgba(138, 102, 46, 0.22);
+  box-shadow: 0 -6px 22px rgba(42, 32, 18, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.decision-deck {
+  margin: 2px 0 8px;
+}
+.decision-header {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+.decision-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+.decision-meta-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.decision-eyebrow-label {
+  font: 600 10px/1 var(--font-serif);
+  letter-spacing: 2px;
+  color: var(--gold);
+  opacity: 0.78;
+}
+.decision-meta-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.decision-header h2 {
+  width: 100%;
+  font: 600 14.8px/1.48 var(--font-serif);
+  letter-spacing: 0.35px;
+  color: var(--ink);
+  padding: 0 2px;
+}
+html[data-theme="noir"] .decision-header h2 {
+  color: #f6ebd8;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.4);
+}
+.deck-peek-btn {
+  min-height: 26px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(216, 180, 118, 0.06);
+  border: 1px solid rgba(216, 180, 118, 0.2);
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+.deck-peek-btn:hover {
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
+
+.choice-stack {
+  gap: 7px;
+}
+
+.story-option {
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 9px 11px;
+  min-height: 50px;
+  border-radius: 10px;
+  background:
+    linear-gradient(160deg, rgba(36, 30, 24, 0.94) 0%, rgba(23, 19, 15, 0.96) 100%);
+  border: 1px solid rgba(216, 180, 118, 0.2);
+  border-left: 2.5px solid var(--opt-accent, var(--gold));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 246, 228, 0.08);
+  transition: transform 0.16s var(--ease-spring), border-color 0.22s ease, box-shadow 0.22s ease, background 0.22s ease;
+}
+html[data-theme="ivory"] .story-option {
+  background: linear-gradient(160deg, #fffdf9 0%, #f5eee2 100%);
+  border-color: rgba(138, 102, 46, 0.22);
+  border-left: 2.5px solid var(--opt-accent, var(--gold));
+  box-shadow: 0 3px 10px rgba(42, 32, 18, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+.story-option::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(108deg, transparent 30%, rgba(246, 224, 179, 0.08) 50%, transparent 70%);
+  transform: translateX(-110%);
+  transition: transform 0.55s var(--ease-spring);
+  pointer-events: none;
+}
+.story-option:hover::before,
+.story-option.is-armed::before {
+  transform: translateX(110%);
+}
+.story-option:hover {
+  border-color: rgba(216, 180, 118, 0.44);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 246, 228, 0.14);
+}
+.story-option:active:not(:disabled) {
+  transform: scale(0.982);
+}
+
+/* Embossed Octagonal / Diamond-Cut Letter Seal */
+.option-seal {
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  background: radial-gradient(circle at 30% 25%, rgba(255, 248, 232, 0.1), rgba(0, 0, 0, 0.22));
+  border: 1px solid color-mix(in srgb, var(--opt-accent, var(--gold)) 68%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 238, 0.16), 0 2px 6px rgba(0, 0, 0, 0.28);
+  font: 700 13.5px/1 var(--font-serif);
+  transition: transform 0.22s var(--ease-spring), background 0.22s ease, box-shadow 0.22s ease;
+}
+html[data-theme="ivory"] .option-seal {
+  background: radial-gradient(circle at 30% 25%, #fffefb, #eee4d3);
+  box-shadow: inset 0 1px 0 #ffffff, 0 1px 4px rgba(42, 32, 18, 0.1);
+}
+
+/* De-cluttered Choice Metadata (Engraved Whisper Style Instead of Bubbly SaaS Pills) */
+.option-head {
+  gap: 6px;
+  margin-bottom: 1px;
+}
+.option-label {
+  font: 600 10.5px/1.2 var(--font-serif);
+  letter-spacing: 0.7px;
+  opacity: 0.92;
+}
+.option-resonance-badge {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  font-size: 10.5px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0.25px;
+  opacity: 0.86;
+}
+.option-resonance-badge::before {
+  content: "· ";
+  opacity: 0.55;
+}
+.option-move-badge {
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 10px;
+}
+.option-text {
+  font: 400 13.8px/1.46 var(--font-sans);
+  color: var(--ink);
+}
+.option-cost {
+  border-radius: 7px;
+  padding: 3px 7px;
+  background: rgba(15, 12, 10, 0.52);
+  border: 1px solid rgba(216, 180, 118, 0.22);
+  font-size: 11px;
+}
+html[data-theme="ivory"] .option-cost {
+  background: rgba(235, 226, 210, 0.7);
+  border-color: rgba(138, 102, 46, 0.24);
+}
+
+/* Armed & Wax-Seal Holding Feedback */
+.story-option.is-armed {
+  border-color: var(--opt-accent, var(--gold-bright)) !important;
+  background: linear-gradient(155deg, rgba(48, 38, 28, 0.98), rgba(28, 22, 17, 0.98));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--opt-accent, var(--gold)) 42%, transparent), 0 8px 24px rgba(0, 0, 0, 0.45);
+  transform: translateY(-1px);
+}
+html[data-theme="ivory"] .story-option.is-armed {
+  background: linear-gradient(155deg, #fffdf8, #f2e6d1);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--opt-accent, var(--gold)) 42%, transparent), 0 6px 18px rgba(42, 32, 18, 0.13);
+}
+.story-option.is-armed .option-seal {
+  background: var(--opt-accent, var(--gold));
+  color: #16110c;
+  transform: scale(1.06);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--opt-accent, var(--gold)) 55%, transparent);
+}
+.story-option.is-armed::after,
+.story-option.is-holding::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--opt-accent, var(--gold)), var(--gold-bright), var(--opt-accent, var(--gold)));
+  transform-origin: left;
+  animation: choice-charge 0.55s var(--ease-spring) both;
+}
+@keyframes choice-charge {
+  from { transform: scaleX(0); opacity: 0.4; }
+  to { transform: scaleX(1); opacity: 1; }
+}
+.option-arm-hint {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--gold);
+  color: #17120c;
+  font: 700 10px/1.3 var(--font-serif);
+  letter-spacing: 0.6px;
+  animation: pill-pop 0.22s var(--ease-spring) both;
+}
+
+/* 12.6 Elevated Playback Bar & Custom Input Trigger */
+.pip {
+  height: 3px;
+  border-radius: 2px;
+}
+.advance-btn {
+  border-radius: 10px;
+  font-family: var(--font-serif);
+  letter-spacing: 1.6px;
+  background: linear-gradient(145deg, rgba(216, 180, 118, 0.22), rgba(139, 104, 54, 0.16));
+  border: 1px solid rgba(216, 180, 118, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 248, 232, 0.22), 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+.advance-btn:active:not(:disabled) {
+  transform: scale(0.975);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+.playback-util-btn {
+  border-radius: 10px;
+  background: linear-gradient(155deg, rgba(34, 28, 23, 0.9), rgba(22, 18, 15, 0.94));
+  border-color: rgba(216, 180, 118, 0.2);
+}
+html[data-theme="ivory"] .playback-util-btn {
+  background: linear-gradient(155deg, #fffdf9, #efe7da);
+  border-color: rgba(138, 102, 46, 0.22);
+}
+.custom-form-toggle {
+  border-radius: 9px;
+  border-style: solid;
+  border-color: rgba(216, 180, 118, 0.2);
+  background: linear-gradient(180deg, rgba(28, 23, 19, 0.72), rgba(20, 16, 13, 0.78));
+  font-family: var(--font-serif);
+  letter-spacing: 0.4px;
+}
+html[data-theme="ivory"] .custom-form-toggle {
+  background: linear-gradient(180deg, #fffdf9, #f3ece0);
+  border-color: rgba(138, 102, 46, 0.24);
+}
+.deck-collapsed-bar {
+  border-radius: 10px;
+  font-family: var(--font-serif);
+  letter-spacing: 0.8px;
+  box-shadow: inset 0 1px 0 rgba(255, 248, 232, 0.16), 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+
+/* 12.7 Story Stage Depth, Ornamental Brackets & Tactile Dialogue */
+.msg > .message-heading {
+  font-family: var(--font-serif);
+  font-size: 12px;
+  letter-spacing: 0.8px;
+}
+.msg > .text {
+  border-radius: 3px 13px 13px 13px;
+  border-color: rgba(216, 180, 118, 0.16);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 248, 232, 0.06);
+}
+html[data-theme="ivory"] .msg > .text {
+  border-color: rgba(138, 102, 46, 0.16);
+  box-shadow: 0 4px 14px rgba(42, 32, 18, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.msg.player > .text {
+  border-radius: 13px 3px 13px 13px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 248, 232, 0.14);
+}
+
+/* Art-Deco Gilded Corner Brackets on Stage Curtain & Empty Stage */
+.empty-stage,
+.stage-curtain-card {
+  position: relative;
+  border-radius: 16px;
+  border: 1px solid rgba(216, 180, 118, 0.32);
+  background:
+    linear-gradient(165deg, rgba(30, 24, 19, 0.96), rgba(18, 14, 11, 0.98));
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(246, 224, 179, 0.14);
+}
+html[data-theme="ivory"] .empty-stage,
+html[data-theme="ivory"] .stage-curtain-card {
+  background: linear-gradient(165deg, #fffdf8, #f2eadc);
+  border-color: rgba(154, 116, 56, 0.34);
+  box-shadow: 0 14px 36px rgba(42, 32, 18, 0.14), inset 0 1px 0 #ffffff;
+}
+.empty-stage::before,
+.empty-stage::after,
+.stage-curtain-card::before,
+.stage-curtain-card::after {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  border-color: var(--gold);
+  opacity: 0.65;
+}
+.empty-stage::before,
+.stage-curtain-card::before {
+  top: 9px;
+  left: 9px;
+  border-top: 1.5px solid var(--gold);
+  border-left: 1.5px solid var(--gold);
+}
+.empty-stage::after,
+.stage-curtain-card::after {
+  right: 9px;
+  bottom: 9px;
+  border-right: 1.5px solid var(--gold);
+  border-bottom: 1.5px solid var(--gold);
+}
+
+/* 12.8 Sculpted Game Dock ("典籍底座") */
+.game-dock {
+  position: relative;
+  padding: 4px 8px max(5px, env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(21, 17, 14, 0.96), rgba(12, 10, 8, 0.99));
+  border-top: 1px solid rgba(216, 180, 118, 0.2);
+}
+.game-dock::before {
+  content: "";
+  position: absolute;
+  inset: -1px 18% auto 18%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(242, 218, 169, 0.52), transparent);
+  pointer-events: none;
+}
+html[data-theme="ivory"] .game-dock {
+  background: linear-gradient(180deg, #f7f1e7, #eee5d6);
+  border-top-color: rgba(138, 102, 46, 0.22);
+}
+.dock-btn {
+  gap: 2px;
+  min-height: 40px;
+  border-radius: 9px;
+  font-family: var(--font-serif);
+  letter-spacing: 0.6px;
+  color: var(--muted);
+  transition: transform 0.16s var(--ease-spring), color 0.18s ease, background 0.18s ease;
+}
+.dock-btn:hover {
+  color: var(--gold-bright);
+  background: rgba(216, 180, 118, 0.08);
+}
+.dock-btn:active {
+  transform: translateY(-2px) scale(0.95);
+  background: rgba(216, 180, 118, 0.14);
+  color: var(--gold-bright);
+}
+.dock-btn .dock-svg {
+  transition: transform 0.2s var(--ease-spring);
+}
+.dock-btn:active .dock-svg {
+  transform: scale(1.12);
+}
+
+/* 12.9 De-Nested "深渊典籍" Game Menu Sheets & SFX Audition Controls */
+.sheet-dialog {
+  background: linear-gradient(180deg, #191511 0%, #120f0c 100%);
+  border-top: 1px solid rgba(216, 180, 118, 0.36);
+  box-shadow: 0 -18px 54px rgba(0, 0, 0, 0.74), inset 0 1px 0 rgba(246, 224, 179, 0.14);
+}
+html[data-theme="ivory"] .sheet-dialog {
+  background: linear-gradient(180deg, #faf5ec 0%, #f2eadc 100%);
+  border-top-color: rgba(154, 116, 56, 0.36);
+  box-shadow: 0 -12px 36px rgba(42, 32, 18, 0.16), inset 0 1px 0 #ffffff;
+}
+.sheet-handle span {
+  width: 44px;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--gold), transparent);
+  opacity: 0.75;
+}
+.dialog-head {
+  border-bottom: 1px solid rgba(216, 180, 118, 0.12);
+  margin-bottom: 8px;
+}
+.hub-tabs {
+  border-radius: 10px;
+  background: rgba(12, 10, 8, 0.55);
+  border-color: rgba(216, 180, 118, 0.2);
+}
+html[data-theme="ivory"] .hub-tabs {
+  background: rgba(232, 222, 206, 0.7);
+}
+.hub-tab {
+  border-radius: 7px;
+  font-family: var(--font-serif);
+  letter-spacing: 0.5px;
+}
+.pref-group {
+  border-radius: 12px;
+  border-color: rgba(216, 180, 118, 0.18);
+  background: linear-gradient(165deg, rgba(30, 24, 19, 0.76), rgba(21, 17, 14, 0.84));
+  box-shadow: inset 0 1px 0 rgba(255, 248, 232, 0.06);
+}
+html[data-theme="ivory"] .pref-group {
+  background: linear-gradient(165deg, #fffdf9, #f5eee2);
+  border-color: rgba(138, 102, 46, 0.18);
+}
+.pref-group > h3 {
+  font-family: var(--font-serif);
+  letter-spacing: 0.8px;
+  color: var(--gold-bright);
+}
+html[data-theme="ivory"] .pref-group > h3 {
+  color: #7c561e;
+}
+.sfx-demo-row {
+  align-items: center;
+}
+.sfx-demo-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sfx-demo-btn {
+  border-radius: 7px;
+  border-color: rgba(216, 180, 118, 0.34);
+  color: var(--gold-bright);
+  font-family: var(--font-serif);
+  letter-spacing: 0.4px;
+}
+html[data-theme="ivory"] .sfx-demo-btn {
+  color: #7c561e;
+  border-color: rgba(154, 116, 56, 0.38);
+}
+.host-hero-card,
+.vitals-card,
+.char-stage-card {
+  border-radius: 14px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 248, 232, 0.08);
+}
+html[data-theme="ivory"] .host-hero-card,
+html[data-theme="ivory"] .vitals-card,
+html[data-theme="ivory"] .char-stage-card {
+  box-shadow: 0 4px 14px rgba(42, 32, 18, 0.07), inset 0 1px 0 #ffffff;
+}
+.cta-gold {
+  border-radius: 10px;
+  font-family: var(--font-serif);
+  letter-spacing: 1px;
+}
+
+@media (max-width: 859px) {
+  .decision-header h2 {
+    font-size: 14.2px;
+    line-height: 1.44;
+  }
+  .story-option {
+    padding: 8px 10px;
+    min-height: 48px;
+  }
+  .option-seal {
+    width: 30px;
+    height: 30px;
+    font-size: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-settlement::after,
+  .story-option::before,
+  .story-option.is-armed::after,
+  .story-option.is-holding::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 
 
