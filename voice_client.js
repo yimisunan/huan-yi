@@ -81,6 +81,8 @@
                 if (Math.abs(sc - 1) >= 0.005) body.speed_scale = +sc.toFixed(2);
                 const eb = number(prosodyMod.expressive_boost, 0, 0, 0.12);
                 if (eb >= 0.01) body.expressive_boost = +eb.toFixed(2);
+                const il = Math.round(number(prosodyMod.intimate_level, 0, -1, 3));
+                if (il !== 0) body.intimate_level = il;
             }
             if (extra && typeof extra === 'object') {
                 if (typeof extra.context_hint === 'string' && extra.context_hint.trim()) {

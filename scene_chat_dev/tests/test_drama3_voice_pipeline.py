@@ -299,6 +299,146 @@ class TestDrama3VoicePipeline(unittest.TestCase):
         self.assertEqual(ss.StoryService._find_adjacent_action_hint(msgs, 1, '沈知韫'), '她把签字笔轻轻扣在文件夹上。')
         self.assertEqual(ss.StoryService._find_adjacent_action_hint(msgs, 3, '沈知韫'), '')
 
+    def test_intimate_vocal_continuity_s2_quality_guard_and_four_tier_parity(self):
+        captured = []
+
+        def fake_fish(payload, tts_model, **_kwargs):
+            captured.append((tts_model, dict(payload)))
+            return b'ID3-intimate'
+
+        with patch.object(voice_mod, '_fish_audio', side_effect=fake_fish):
+            # 1. Seg 5 [9]: <fast> inside intimate/gasping line must NOT wipe [choked up] into crisp [speaking fast]
+            r1 = self.client.post('/api/tts', json={
+                'text': '[sharp gasp] 嘶——[choked up] <fast>别动。</fast>',
+                'speaker': '沈知韫',
+                'tts_model': 's2.1-pro-free',
+                'intimate_level': 1,
+            })
+            self.assertEqual(r1.status_code, 200)
+            p1 = captured[-1][1]
+            self.assertIn('[hurried, breathless] 别动。', p1['text'])
+            self.assertNotIn('[speaking fast]', p1['text'])
+            self.assertNotIn('features', p1, 'S2.1 intimate line must release quality-guard')
+
+            # 2. Seg 6 [5]: follow-up clause after period must carry continuity cue instead of snapping to neutral
+            r2 = self.client.post('/api/tts', json={
+                'text': '[muffled, breaking] 嗯——[gasp] [voice cracking] 出去。出、去……',
+                'speaker': '沈知韫',
+                'tts_model': 's2.1-pro-free',
+                'intimate_level': 2,
+            })
+            self.assertEqual(r2.status_code, 200)
+            p2 = captured[-1][1]['text']
+            self.assertIn('出去。[breathy, panting, voice trembling] 出、去……', p2)
+
+            # 3. Seg 6 [13]: L2 active thrusting preserves cold/biting attitude while blending breathless floor & avoiding [break]
+            r3 = self.client.post('/api/tts', json={
+                'text': '[hoarse, cold] 感觉。[pause] [low, biting] 感觉我白养了你二十年。',
+                'speaker': '沈知韫',
+                'tts_model': 's2.1-pro-free',
+                'intimate_level': 2,
+            })
+            self.assertEqual(r3.status_code, 200)
+            p3 = captured[-1][1]['text']
+            self.assertIn('[hoarse, cold, breathless, panting lightly]', p3)
+            self.assertIn('[low, biting, breathless, panting]', p3)
+            self.assertNotIn('[break]', p3)
+            self.assertNotIn('[moaning', p3, 'L2 resistance must not force sweet moaning')
+
+            # 4. L1 early stage-1 cold shock with explicit tag must NOT be polluted into moaning
+            r4 = self.client.post('/api/tts', json={
+                'text': '[shocked, razor cold] 徐志北。',
+                'speaker': '沈知韫',
+                'tts_model': 's2.1-pro-free',
+                'intimate_level': 1,
+            })
+            self.assertEqual(r4.status_code, 200)
+            p4 = captured[-1][1]['text']
+            self.assertEqual(p4, '[shocked, razor cold] 徐志北。')
+
+            # 5. L3 long intimate sentence gets mid-clause breath reinforcement on S2.1
+            r5 = self.client.post('/api/tts', json={
+                'text': '[moaning softly, breathless] 嗯啊……志北你别顶那么深，我整个人都在发抖快撑不住了啊……',
+                'speaker': '苏婉青',
+                'tts_model': 's2.1-pro-free',
+                'intimate_level': 3,
+            })
+            self.assertEqual(r5.status_code, 200)
+            p5 = captured[-1][1]['text']
+            self.assertIn('[moaning softly]', p5)
+
+            # 6. Afterglow (-1, stam <= 15) applies soft whisper without heavy panting
+            r6 = self.client.post('/api/tts', json={
+                'text': '别闹了。先歇会儿。',
+                'speaker': '苏婉青',
+                'tts_model': 's2.1-pro-free',
+                'intimate_level': -1,
+            })
+            self.assertEqual(r6.status_code, 200)
+            p6 = captured[-1][1]['text']
+            self.assertIn('[exhausted, soft breathy whisper] 别闹了。', p6)
+            self.assertIn('[soft breathy whisper] 先歇会儿。', p6)
+            self.assertNotIn('panting', p6)
+
+            # 7. Daily dialogue on S2.1 stays 100% untouched with quality-guard ON
+            r7 = self.client.post('/api/tts', json={
+                'text': '[warm, calm] 晚饭做好了。过来吃吧。',
+                'speaker': '苏婉青',
+                'tts_model': 's2.1-pro-free',
+            })
+            self.assertEqual(r7.status_code, 200)
+            p7 = captured[-1][1]
+            self.assertEqual(p7['text'], '[warm, calm] 晚饭做好了。过来吃吧。')
+            self.assertEqual(p7.get('features'), ['quality-guard'])
+
+            # 8. Narrator / non-heroine never receives intimate continuity injection
+            r8 = self.client.post('/api/tts', json={
+                'text': '她喘了口气。房间很安静。',
+                'speaker': '旁白',
+                'tts_model': 's2.1-pro-free',
+                'intimate_level': 3,
+            })
+            self.assertEqual(r8.status_code, 200)
+            self.assertEqual(captured[-1][1]['text'], '她喘了口气。房间很安静。')
+
+        # 9. Expanded Chinese moan/panting aliases map cleanly for S2.1
+        self.assertEqual(
+            voice_mod._normalize_s2_chinese_aliases('[呻吟, 边喘边说] 慢一点……'),
+            '[moaning softly, breathy, panting while speaking, breathy] 慢一点……',
+        )
+        self.assertIn('sobbing, panting', voice_mod._normalize_s2_chinese_aliases('[哭喘着求饶] 别这样……'))
+
+        # 10. Four-tier intimate_level parity in story_service._compute_prewarm_prosody
+        svc = ss.StoryService.__new__(ss.StoryService)
+        self.assertEqual(
+            svc._compute_prewarm_prosody('别碰我。', '沈知韫', {
+                'panels': {'沈知韫': {'欲望': 20, '高潮': 10, '体力': 80}},
+                'intimate': {'scene_active': True, 'session_beats': 0},
+            }),
+            {'expressive_boost': 0.05, 'intimate_level': 1},
+        )
+        self.assertEqual(
+            svc._compute_prewarm_prosody('别这样……', '沈知韫', {
+                'panels': {'沈知韫': {'欲望': 50, '高潮': 20, '体力': 70}},
+                'intimate': {'scene_active': True, 'session_beats': 2},
+            }),
+            {'speed_scale': 0.97, 'expressive_boost': 0.08, 'intimate_level': 2},
+        )
+        self.assertEqual(
+            svc._compute_prewarm_prosody('[moaning] 啊……', '苏婉青', {
+                'panels': {'苏婉青': {'欲望': 60, '高潮': 40, '体力': 60}},
+                'intimate': {'scene_active': True, 'session_beats': 2},
+            }),
+            {'speed_scale': 0.96, 'expressive_boost': 0.10, 'intimate_level': 3},
+        )
+        self.assertEqual(
+            svc._compute_prewarm_prosody('好累……', '苏婉青', {
+                'panels': {'苏婉青': {'欲望': 80, '高潮': 50, '体力': 14}},
+                'intimate': {'scene_active': True, 'session_beats': 4},
+            }),
+            {'speed_scale': 0.94, 'expressive_boost': 0.08, 'intimate_level': -1},
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

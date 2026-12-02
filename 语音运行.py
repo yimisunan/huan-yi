@@ -421,21 +421,66 @@ _DRAMA3_TO_S2_TAG_PAIRS = (
     (re.compile(r'<fast>(.*?)</fast>', flags=re.I | re.S), 'speaking fast'),
     (re.compile(r'<forceful>(.*?)</forceful>', flags=re.I | re.S), 'firm tone'),
 )
+_DRAMA3_TO_S2_INTIMATE_TAG_PAIRS = (
+    (re.compile(r'<whisper>(.*?)</whisper>', flags=re.I | re.S), 'breathy whisper'),
+    (re.compile(r'<soft>(.*?)</soft>', flags=re.I | re.S), 'soft breathy whisper'),
+    (re.compile(r'<slow>(.*?)</slow>', flags=re.I | re.S), 'slow, breathless'),
+    (re.compile(r'<fast>(.*?)</fast>', flags=re.I | re.S), 'hurried, breathless'),
+    (re.compile(r'<forceful>(.*?)</forceful>', flags=re.I | re.S), 'firm, breathless'),
+)
 _D3_PAUSE_TO_S2_RE = (
     (re.compile(r'\[\s*long[\s_-]+pause\s*\]', flags=re.I), '[long-break]'),
     (re.compile(r'\[\s*pause\s*\]', flags=re.I), '[break]'),
 )
+_INTIMATE_ACTIVE_MOAN_PANT_RE = re.compile(
+    r'\[[^\]\r\n]*(?:moan|groan|pant|gasp|whimper|chok|sob|breathless|breathy|ragged|muffled|'
+    r'clenched\s*teeth|holding\s*back\s*moan|voice\s*crack|voice\s*break|'
+    r'呻吟|低吟|轻哼|呜咽|娇喘|气喘|喘息|哭喘|抽气|哽咽|哭腔|带喘|夹着喘|边喘)[^\]\r\n]*\]',
+    flags=re.I,
+)
+_INTIMATE_BREATH_WORD_RE = re.compile(
+    r'(?:moan|groan|pant|gasp|whimper|breathy|breathless|shaky|trembl|chok|sob|breath|'
+    r'voice\s*crack|voice\s*break|ragged|muffled|exhausted|whisper|'
+    r'呻吟|低吟|轻哼|呜咽|娇喘|气喘|喘|抽气|哽咽|哭腔|颤|破音)',
+    flags=re.I,
+)
+_INTIMATE_MOAN_WORD_RE = re.compile(
+    r'(?:moan|groan|whimper|呻吟|低吟|轻哼|呜咽|娇喘)',
+    flags=re.I,
+)
+_SENTENCE_SPLIT_RE = re.compile(r'([。！？!?]+)')
+_MID_CLAUSE_PAUSE_RE = re.compile(r'(……|——|[，,、])')
 
 
-def _degrade_drama3_for_s2(text):
-    """将 Drama 3 配对 XML 与 [pause] 点标签无损降级为 S2.1/S2 原生可识别的英文控制标签。"""
+def _normalize_intimate_level(value):
+    """规范化亲密声演强度档位：-1(断电余韵) / 0(日常) / 1(初防压喘) / 2(抽送边喘边说) / 3(深陷临界)。"""
+    if value is None or isinstance(value, bool):
+        return 0
+    try:
+        lvl = int(float(value))
+    except (TypeError, ValueError):
+        return 0
+    return max(-1, min(3, lvl))
+
+
+def _degrade_drama3_for_s2(text, *, intimate_level=0):
+    """将 Drama 3 配对 XML 与 [pause] 点标签无损降级为 S2.1/S2 原生可识别的英文控制标签；亲密态保留气息连续性。"""
     if not text or ('<' not in text and '[' not in text):
         return text
+    lvl = _normalize_intimate_level(intimate_level)
+    intimate_ctx = (lvl != 0) or bool(_INTIMATE_ACTIVE_MOAN_PANT_RE.search(text))
     out = text
-    for pat, repl in _D3_PAUSE_TO_S2_RE:
-        out = pat.sub(repl, out)
+    if intimate_ctx:
+        pause_repl = '[panting]' if lvl >= 2 else '[breath]'
+        long_pause_repl = '[shaky breath]' if lvl >= 1 else '[breath]'
+        out = _D3_PAUSE_TO_S2_RE[0][0].sub(long_pause_repl, out)
+        out = _D3_PAUSE_TO_S2_RE[1][0].sub(pause_repl, out)
+    else:
+        for pat, repl in _D3_PAUSE_TO_S2_RE:
+            out = pat.sub(repl, out)
     if '<' in out:
-        for pattern, s2_tag in _DRAMA3_TO_S2_TAG_PAIRS:
+        tag_pairs = _DRAMA3_TO_S2_INTIMATE_TAG_PAIRS if intimate_ctx else _DRAMA3_TO_S2_TAG_PAIRS
+        for pattern, s2_tag in tag_pairs:
             def _convert(match, tag=s2_tag):
                 inner = (match.group(1) or '').strip()
                 if not inner:
@@ -446,6 +491,150 @@ def _degrade_drama3_for_s2(text):
     # 折叠紧邻重复的同类控制标签（如 [whispering] [whispering]）
     out = re.sub(r'(\[[^\]\r\n]{1,40}\])\s*\1', r'\1', out)
     return out.strip()
+
+
+_LEADING_TAG_RUN_RE = re.compile(r'^(?:\s*\[[^\]\r\n]{1,180}\])+\s*')
+
+
+def _merge_cue_into_leading_bracket(segment, suffix):
+    """将生理呼吸底色温和融入紧贴口语的末位前导方括号导演词，避免前导 [panting] 被紧邻 [low, biting] 覆盖。"""
+    run = _LEADING_TAG_RUN_RE.match(segment)
+    if not run:
+        return f'[{suffix}] {segment.lstrip()}'
+    prefix_block = segment[:run.end()]
+    rest = segment[run.end():].lstrip()
+    matches = list(_BRACKET_TAG_RE.finditer(prefix_block))
+    if not matches:
+        return f'[{suffix}] {segment.lstrip()}'
+    last = matches[-1]
+    existing = last.group(1).strip()
+    if not existing:
+        replaced = prefix_block[:last.start()] + f'[{suffix}]' + prefix_block[last.end():]
+        return f'{replaced.rstrip()} {rest}'.strip()
+    if len(existing) + len(suffix) + 2 <= 165:
+        replaced = prefix_block[:last.start()] + f'[{existing}, {suffix}]' + prefix_block[last.end():]
+        return f'{replaced.rstrip()} {rest}'.strip()
+    return segment
+
+
+def _reinforce_long_intimate_clause(segment, cue_tag):
+    """S2.1 亲密长句中段防回平：单句尾段无标签连续中文 ≥16 字时，在自然逗号/省略号处穿插 1 个轻喘锚点。"""
+    last_tag_end = 0
+    tag_count = 0
+    for m in _BRACKET_TAG_RE.finditer(segment):
+        tag_count += 1
+        last_tag_end = m.end()
+    if tag_count >= 2:
+        return segment
+    head = segment[:last_tag_end]
+    tail = segment[last_tag_end:]
+    cjk_total = len(_CJK_RE.findall(tail))
+    if cjk_total < 16:
+        return segment
+    target_cjk = cjk_total // 2
+    best_pos = None
+    best_dist = 999
+    for pm in _MID_CLAUSE_PAUSE_RE.finditer(tail):
+        cjk_before = len(_CJK_RE.findall(tail[:pm.end()]))
+        cjk_after = cjk_total - cjk_before
+        if cjk_before >= 6 and cjk_after >= 4:
+            dist = abs(cjk_before - target_cjk)
+            if dist < best_dist:
+                best_dist = dist
+                best_pos = pm.end()
+    if best_pos is None:
+        return segment
+    return f'{head}{tail[:best_pos]} [{cue_tag}] {tail[best_pos:].lstrip()}'
+
+
+def _apply_intimate_vocal_continuity(text, *, tts_model, intimate_level=0, speaker=''):
+    """亲密声演连续性守护器：防止跨句号回弹平静基线、补齐抽送期生理呼吸底色，仅作用于发往 TTS 的合成文本。"""
+    s = str(text or '').strip()
+    if not s:
+        return s
+    if speaker and speaker not in VOICED_HEROINES:
+        return s
+    lvl = _normalize_intimate_level(intimate_level)
+    has_intimate_tag = bool(_INTIMATE_ACTIVE_MOAN_PANT_RE.search(s))
+    if lvl == 0 and not has_intimate_tag:
+        return s
+
+    # 1. 断电余韵（体力 <= 15）：虚软气音耳语，不混入激烈喘息
+    if lvl == -1:
+        parts = _SENTENCE_SPLIT_RE.split(s)
+        out_parts = []
+        for idx in range(0, len(parts), 2):
+            seg = parts[idx]
+            punct = parts[idx + 1] if idx + 1 < len(parts) else ''
+            stripped = seg.strip()
+            if stripped and _CJK_RE.search(_BRACKET_TAG_RE.sub('', stripped)):
+                if not _BRACKET_TAG_RE.search(stripped):
+                    cue = 'exhausted, soft breathy whisper' if idx == 0 else 'soft breathy whisper'
+                    seg = f'[{cue}] {stripped}'
+            out_parts.append(seg + punct)
+        return re.sub(r'\s{2,}', ' ', ''.join(out_parts)).strip()
+
+    # 2. 跨句防重置 + 亲密抽送生理底色兜底
+    parts = _SENTENCE_SPLIT_RE.split(s)
+    out_parts = []
+    carry_active = lvl >= 2
+    carry_is_moan = lvl >= 3 or bool(_INTIMATE_MOAN_WORD_RE.search(s))
+    is_s2_family = str(tts_model or '').strip() != 'drama-3'
+
+    for idx in range(0, len(parts), 2):
+        seg = parts[idx]
+        punct = parts[idx + 1] if idx + 1 < len(parts) else ''
+        stripped = seg.strip()
+        spoken_only = _BRACKET_TAG_RE.sub('', stripped).strip()
+        has_spoken = bool(_CJK_RE.search(spoken_only) or re.search(r'[A-Za-z0-9]', spoken_only))
+        if not stripped or not has_spoken:
+            out_parts.append(seg + punct)
+            continue
+
+        tags_in_seg = _BRACKET_TAG_RE.findall(stripped)
+        lead_run = _LEADING_TAG_RUN_RE.match(stripped)
+        lead_tags = _BRACKET_TAG_RE.findall(stripped[:lead_run.end()]) if lead_run else []
+        effective_lead_has_breath = bool(lead_tags and _INTIMATE_BREATH_WORD_RE.search(lead_tags[-1]))
+        seg_has_breath = any(_INTIMATE_BREATH_WORD_RE.search(t) for t in tags_in_seg)
+        seg_has_intimate = bool(_INTIMATE_ACTIVE_MOAN_PANT_RE.search(stripped))
+        seg_has_moan = any(_INTIMATE_MOAN_WORD_RE.search(t) for t in tags_in_seg)
+
+        if not tags_in_seg:
+            if idx == 0:
+                if lvl >= 3:
+                    stripped = f'[moaning softly, panting, breathless] {stripped}'
+                elif lvl == 2:
+                    stripped = f'[panting while speaking, breathy] {stripped}'
+                elif lvl == 1:
+                    stripped = f'[breathless, shaky breath] {stripped}'
+            elif carry_active:
+                if lvl >= 3 or carry_is_moan:
+                    carry_cue = 'moaning softly, breathy, panting' if lvl >= 3 else 'breathy, panting'
+                elif lvl == 2:
+                    carry_cue = 'breathy, panting, voice trembling'
+                else:
+                    carry_cue = 'breathless, voice trembling'
+                stripped = f'[{carry_cue}] {stripped}'
+        elif lvl >= 2 and (not effective_lead_has_breath if lead_tags else not seg_has_breath):
+            # 抽送/深陷期保留角色原情绪词（如 cold/biting），同时温和融合生理气喘底色防冷静断层
+            if idx == 0:
+                floor = 'panting, voice trembling' if lvl >= 3 else 'breathless, panting lightly'
+            else:
+                floor = 'moaning softly, breathless' if lvl >= 3 else 'breathless, panting'
+            stripped = _merge_cue_into_leading_bracket(stripped, floor)
+
+        if is_s2_family and lvl >= 2:
+            mid_cue = 'moaning softly' if (lvl >= 3 or carry_is_moan or seg_has_moan) else 'panting'
+            stripped = _reinforce_long_intimate_clause(stripped, mid_cue)
+
+        if seg_has_intimate or seg_has_breath or lvl >= 2:
+            carry_active = True
+        if seg_has_moan or lvl >= 3:
+            carry_is_moan = True
+
+        out_parts.append(stripped + punct)
+
+    return re.sub(r'\s{2,}', ' ', ''.join(out_parts)).strip()
 
 
 _S2_CN_TAG_ALIAS_MAP = {
@@ -489,7 +678,17 @@ _S2_CN_TAG_ALIAS_MAP = {
     '试探': 'tentative soft tone',
     '喘息': 'breathless panting',
     '轻喘': 'soft panting',
-    '娇喘': 'soft breathless panting',
+    '娇喘': 'moaning softly, breathless panting',
+    '呻吟': 'moaning softly, breathy',
+    '低吟': 'soft low moaning, breathy',
+    '轻哼': 'soft breathy moan',
+    '呜咽': 'whimpering, breathy',
+    '气喘': 'panting, breathless',
+    '哭喘': 'sobbing, panting, voice trembling',
+    '边喘边说': 'panting while speaking, breathy',
+    '夹着喘': 'speaking through panting, breathy',
+    '带喘': 'breathy, panting',
+    '喘着气': 'breathless, panting',
     '抽气': 'gasp',
     '换气': 'breath',
     '沙哑': 'husky low voice',
@@ -513,6 +712,10 @@ _S2_CN_KEYWORD_RULES = (
     # 高张力 / 失控 / 否定词必须优先于“克制/压低”，避免“克制不住”被反义误杀成 low restrained voice
     (re.compile(r'克制不住|压不住|绷不住|忍不住|快绷不住|守不住'), 'barely holding back'),
     (re.compile(r'破音|发涩|嗓子发紧|音色发紧'), 'voice cracking'),
+    (re.compile(r'哭喘'), 'sobbing, panting, voice trembling'),
+    (re.compile(r'边喘边说|夹着喘|带喘|喘着说'), 'panting while speaking, breathy'),
+    (re.compile(r'呻吟|低吟|娇喘|轻哼'), 'moaning softly, breathy'),
+    (re.compile(r'呜咽'), 'whimpering, breathy'),
     (re.compile(r'哽咽|哭腔|含泪|抽泣|泣声|委屈|鼻音'), 'choked up'),
     (re.compile(r'耳语|气音|气声|贴耳|凑近耳'), 'whispering'),
     (re.compile(r'喘|呼吸急|急促|换气|气息乱'), 'breathless panting'),
@@ -1313,13 +1516,14 @@ def _fish_reference_id(voice_id):
     return FISH_DEFAULT_VOICE_ID
 
 
-def _build_fish_payload(text, voice_id, cfg=None, tts_model=None, *, expressive_boost=0.0, raw_params=False):
+def _build_fish_payload(text, voice_id, cfg=None, tts_model=None, *, expressive_boost=0.0, raw_params=False, intimate_level=0):
     """Fish Audio /v1/tts：构建完整官方 v1 参数载荷（兼容 drama-3 / s2.1-pro / s2.1-pro-free / s2-pro）。"""
     raw_cfg = cfg if isinstance(cfg, dict) else {}
     fish_cfg = _normalize_fish_cfg(raw_cfg)
     fmt = fish_cfg["format"]
     model = str(tts_model or raw_cfg.get("tts_model") or FISH_TTS_MODEL).strip()
     boost = _clamp_float(expressive_boost, 0.0, 0.0, 0.12)
+    intimate_lvl = _normalize_intimate_level(intimate_level)
     if model == "drama-3":
         # Drama 3 官方推荐 temp=0.90~1.00, top_p=0.88~0.95；chunk_length / repetition_penalty 等参数对 Drama 3 无效。
         temp = float(fish_cfg["temperature"])
@@ -1364,7 +1568,13 @@ def _build_fish_payload(text, voice_id, cfg=None, tts_model=None, *, expressive_
         if boost >= 0.01:
             payload["temperature"] = round(min(0.92, float(payload["temperature"]) + boost), 2)
             payload["top_p"] = round(min(0.90, float(payload["top_p"]) + boost * 0.65), 2)
-        use_guard = bool(fish_cfg["quality_guard"])
+        # 亲密态或含显式呻吟/喘息/抽气/破音标签时，临时放行 quality-guard 以保留真实气声动态；日常态保持不变
+        has_intimate_acoustics = (
+            intimate_lvl != 0
+            or boost >= 0.04
+            or bool(_INTIMATE_ACTIVE_MOAN_PANT_RE.search(text or ''))
+        )
+        use_guard = bool(fish_cfg["quality_guard"]) and not has_intimate_acoustics
     if fmt == "mp3":
         payload["mp3_bitrate"] = fish_cfg["mp3_bitrate"]
     elif fmt == "opus":
@@ -2271,6 +2481,7 @@ def _prepare_tts_job(data):
             base_spd = _clamp_float(runtime_cfg.get('speed'), FISH_DEFAULT_STYLE['speed'], 0.5, 2.0)
             runtime_cfg['speed'] = round(_clamp_float(base_spd * speed_scale, base_spd, 0.5, 2.0), 2)
         expressive_boost = _clamp_float((data or {}).get('expressive_boost'), 0.0, 0.0, 0.12)
+        intimate_level = _normalize_intimate_level((data or {}).get('intimate_level'))
         raw_params = _normalize_bool((data or {}).get('raw_params'), False)
         tts_model = _normalize_fish_tts_model(
             (data or {}).get('tts_model') or matched.get('tts_model') or _get_current_fish_tts_model()
@@ -2281,8 +2492,14 @@ def _prepare_tts_job(data):
             text = _apply_context_hint_for_drama3(text, (data or {}).get('context_hint'))
         else:
             text = _SUBTEXT_RUBY_RE.sub(r'\1', raw_input).strip()
-            text = _degrade_drama3_for_s2(text)
+            text = _degrade_drama3_for_s2(text, intimate_level=intimate_level)
             text = _normalize_s2_chinese_aliases(text)
+        text = _apply_intimate_vocal_continuity(
+            text,
+            tts_model=tts_model,
+            intimate_level=intimate_level,
+            speaker=speaker,
+        )
         emotion = str((data or {}).get('emotion') or '').strip()
         existing_tags = len(re.findall(r'\[[^\]\r\n]{1,180}\]', text))
         if emotion and len(emotion) <= 48 and existing_tags < 2:
@@ -2298,7 +2515,8 @@ def _prepare_tts_job(data):
             raise TtsError('没有可朗读的文本。', 400)
         payload = _build_fish_payload(
             text, voice_id, runtime_cfg, tts_model=tts_model,
-            expressive_boost=expressive_boost, raw_params=raw_params
+            expressive_boost=expressive_boost, raw_params=raw_params,
+            intimate_level=intimate_level,
         )
         fmt_meta = FISH_AUDIO_FORMATS.get(payload.get('format', 'mp3'), FISH_AUDIO_FORMATS['mp3'])
         audio_mime = fmt_meta['mime']

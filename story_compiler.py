@@ -2581,12 +2581,17 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         action_blob = f"{text or ''}\n{sel_text_now or ''}"
         body_sensory_now = bool(_PLAYER_BODY_SENSORY_RE.search(action_blob))
         action_embodiment_now = bool(body_sensory_now or _PLAYER_ACTION_EMBODIMENT_RE.search(action_blob))
+        intimate_voice_cue = (
+            '亲密[D:]须边喘边说、把轻哼/抽气揉进词句缝隙，跨句号续句须重挂气喘/呻吟持续标签，严禁前句呻吟后句平静或用[pause]断气；'
+            if intimate_active_now else ''
+        )
         if cast:
             if body_sensory_now or intimate_active_now:
                 acting_anchor = (
                     '演法锚点：开场先将player_input自然演成[A:徐志北]/[N]具体动作与第一手触感'
                     '（触及身体部位须直写部位实名、重量、软弹、温湿度与主角体感，性器官与性行为用直白粗俗口语词禁委婉），'
-                    '再接入在场人物带着各自余绪与分寸的实时反应。'
+                    + intimate_voice_cue
+                    + '再接入在场人物带着各自余绪与分寸的实时反应。'
                 )
             elif action_embodiment_now:
                 acting_anchor = (
@@ -2626,7 +2631,11 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             # Zone 0 already freezes line-tag syntax; Turn 2+ carries compact embodiment + speaker lock + dynamic cues.
             protag_cue = '允≤3句简短[D:徐志北](零标签)；' if style == 'faithful' else '禁[D:徐志北]；'
             if body_sensory_now or intimate_active_now:
-                embody_cue = '开场先将player_input演成[A:徐志北]/[N]具身动作与部位实名触感（性描写用直白粗俗口语词禁委婉），再接NPC实时反应；'
+                embody_cue = (
+                    '开场先将player_input演成[A:徐志北]/[N]具身动作与部位实名触感（性描写用直白粗俗口语词禁委婉），'
+                    + intimate_voice_cue
+                    + '再接NPC实时反应；'
+                )
             else:
                 embody_cue = '先将player_input自然演成[A:徐志北]/[N]动作与体感再接NPC反应；'
             dyn_format = (embody_cue + protag_cue + lateral_hint + decision_clause).strip()

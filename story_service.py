@@ -96,12 +96,12 @@ class StoryService:
         self._prewarmed_keys = set()
 
     _PREWARM_PEAK_TAG_RE = re.compile(
-        r'<whisper>|\[(?:[^\]\r\n]*(?:shaky|trembl|crack|chok|sob|breathless|pant|plead|gasp|破音|哽咽|哭腔|发颤|喘息|抽气)[^\]\r\n]*)\]',
+        r'<whisper>|\[(?:[^\]\r\n]*(?:shaky|trembl|crack|chok|sob|breathless|breathy|pant|moan|groan|whimper|plead|gasp|ragged|muffled|破音|哽咽|哭腔|发颤|喘息|气喘|娇喘|呻吟|低吟|呜咽|哭喘|带喘|抽气)[^\]\r\n]*)\]',
         re.I,
     )
     _PREWARM_TENSION_TAG_RE = re.compile(
         r'<whisper>|<soft>|<forceful>|<fast>|[｛{][^｜|}\r\n]+[｜|][^｝}\r\n]+[｝}]|'
-        r'\[(?:[^\]\r\n]*(?:sharp|cutting|sarcas|deadpan|amused|playful|fluster|caught off guard|cover up|defensive|shaky|trembl|crack|husky|whisper|breathless|pant|chok|sob|plead|dangerously|voice drops|耳语|气音|气声|喘|颤|沙哑|发紧|发虚|发涩|破音|冷锋|嘲讽|慌乱|打岔|哽咽)[^\]\r\n]*)\]',
+        r'\[(?:[^\]\r\n]*(?:sharp|cutting|sarcas|deadpan|amused|playful|fluster|caught off guard|cover up|defensive|shaky|trembl|crack|husky|whisper|breathless|breathy|pant|moan|groan|whimper|chok|sob|plead|gasp|ragged|muffled|dangerously|voice drops|耳语|气音|气声|喘|呻吟|低吟|呜咽|轻哼|颤|沙哑|发紧|发虚|发涩|破音|冷锋|嘲讽|慌乱|打岔|哽咽)[^\]\r\n]*)\]',
         re.I,
     )
     _PREWARM_STRIP_BRACKET_RE = re.compile(r'\[[^\]\r\n]{1,180}\]')
@@ -155,15 +155,25 @@ class StoryService:
         except (TypeError, ValueError):
             stam = 100
         intl = (state_bundle or {}).get('intimate') if isinstance(state_bundle, dict) else {}
+        intimate_active = bool((intl or {}).get('scene_active')) if isinstance(intl, dict) else False
         intimate_beat = int((intl or {}).get('session_beats', 0) or 0) if isinstance(intl, dict) else 0
+        is_intimate = intimate_active or intimate_beat >= 1
         s = text or ''
         has_peak_tag = bool(self._PREWARM_PEAK_TAG_RE.search(s))
         has_tension_tag = has_peak_tag or bool(self._PREWARM_TENSION_TAG_RE.search(s))
         if stam <= 15:
+            if is_intimate:
+                return {'speed_scale': 0.94, 'expressive_boost': 0.08, 'intimate_level': -1}
             return {'speed_scale': 0.95, 'expressive_boost': 0.08}
+        if is_intimate:
+            if orgasm >= 70 or desire >= 85 or has_peak_tag:
+                return {'speed_scale': 0.96, 'expressive_boost': 0.10, 'intimate_level': 3}
+            if orgasm >= 35 or desire >= 45 or intimate_beat >= 2:
+                return {'speed_scale': 0.97, 'expressive_boost': 0.08, 'intimate_level': 2}
+            return {'expressive_boost': 0.05, 'intimate_level': 1}
         if orgasm >= 70 or desire >= 85 or has_peak_tag:
             return {'expressive_boost': 0.08}
-        if intimate_beat >= 1 or has_tension_tag:
+        if has_tension_tag:
             return {'expressive_boost': 0.04}
         return {}
 
@@ -246,7 +256,7 @@ class StoryService:
                 continue
             prosody = self._compute_prewarm_prosody(text, voice_who, state_bundle) if kind == 'dialogue' else {}
             ctx_hint = self._find_adjacent_action_hint(messages, idx, speaker) if (kind == 'dialogue' and voice_who in ('沈知韫', '苏婉青', '徐念薇')) else ''
-            p_sig = f"{prosody.get('speed_scale', '')}:{prosody.get('expressive_boost', '')}:{ctx_hint[:16]}"
+            p_sig = f"{prosody.get('speed_scale', '')}:{prosody.get('expressive_boost', '')}:{prosody.get('intimate_level', 0)}:{ctx_hint[:16]}"
             sig = f'{dedup_prefix}:{voice_cfg_rev}:{voice_who}:{p_sig}:{hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]}'
             with self._stream_lock:
                 if sig in self._prewarmed_keys:

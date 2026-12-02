@@ -1409,6 +1409,54 @@ class StoryCompilerTests(unittest.TestCase):
         ir._sanitize_settlement_mechanical_noise(bad_op, ctx_mock, mock_files, ROOT)
         self.assertEqual(bad_op['operation'], 'move_player')
 
+    def test_intimate_vocal_anchor_injected_only_when_intimate_active(self):
+        # 1. Knowledge base narrative.intimate carries anti-split moan-while-speaking choreography & 4-tier ladder
+        kb = json.loads((ROOT / 'txt文件/知识库/叙事判断.json').read_text(encoding='utf-8'))
+        entries = {e['name'].split('（')[0]: e['content'] for e in kb['data']['entries']}
+        self.assertIn('边喘边说', entries['narrative.intimate'])
+        self.assertIn('L1 压抑漏气', entries['narrative.intimate'])
+        self.assertIn('L2 边喘边说', entries['narrative.intimate'])
+        self.assertIn('L3 娇喘破碎', entries['narrative.intimate'])
+        self.assertNotIn('撞碎用破折号或句号硬断', entries['narrative.intimate'])
+        self.assertIn('[moaning]', entries['narrative.dialogue_tts'])
+
+        # 2. build_user_delta injects intimate vocal anchor ONLY when intimate.scene_active is True
+        mem_txt = (ROOT / '存档/全局记忆库.txt').read_text(encoding='utf-8')
+        base_state = {
+            'location': '徐家主宅', 'cast': ['沈知韫'],
+            'panels': [
+                '[宿主] 体力 90 | 精力 100 | 魅力 60',
+                '[沈知韫] 位置 徐家主宅 | 体力 80 | 好感 40 | 羞耻 60 | 欲望 55 | 堕落 15 | 警惕 10',
+            ],
+            'presence': {'沈知韫': {'location': '徐家主宅'}},
+            'intimate': {'scene_active': True, 'session_beats': 2, 'privacy': 'locked_private', 'present_actors': ['沈知韫']},
+            'tasks': [], 'items': [], 'deployed_items': [],
+        }
+        proj = {'text': mem_txt, 'meta': {}}
+        delta_intl = sc.build_user_delta(
+            ROOT, base_state, proj, [], [], '继续动作', None,
+            None, None, None, {}, mem_txt,
+            include_full_anchor=True, mode='dual_stream_v2', protagonist_style='faithful',
+        )
+        self.assertIn('亲密[D:]须边喘边说', delta_intl)
+        delta_intl_t2 = sc.build_user_delta(
+            ROOT, base_state, proj, [], [], '继续动作', None,
+            None, None, None, {}, mem_txt,
+            include_full_anchor=False, mode='dual_stream_v2', protagonist_style='faithful',
+        )
+        self.assertIn('亲密[D:]须边喘边说', delta_intl_t2)
+
+        daily_state = {
+            **base_state,
+            'intimate': {**base_state['intimate'], 'scene_active': False, 'session_beats': 0},
+        }
+        delta_daily = sc.build_user_delta(
+            ROOT, daily_state, proj, [], [], '聊聊近况', None,
+            None, None, None, {}, mem_txt,
+            include_full_anchor=True, mode='dual_stream_v2', protagonist_style='faithful',
+        )
+        self.assertNotIn('亲密[D:]须边喘边说', delta_daily)
+
 
 if __name__ == '__main__':
     unittest.main()

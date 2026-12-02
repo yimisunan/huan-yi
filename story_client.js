@@ -3170,8 +3170,8 @@
     }
   }
 
-  const VOICE_PEAK_TAG_RE = /<whisper>|\[(?:[^\]\r\n]*(?:shaky|trembl|crack|chok|sob|breathless|pant|plead|gasp|破音|哽咽|哭腔|发颤|喘息|抽气)[^\]\r\n]*)\]/i;
-  const VOICE_TENSION_TAG_RE = /<whisper>|<soft>|<forceful>|<fast>|[｛{][^｜|}\r\n]+[｜|][^｝}\r\n]+[｝}]|\[(?:[^\]\r\n]*(?:sharp|cutting|sarcas|deadpan|amused|playful|fluster|caught off guard|cover up|defensive|shaky|trembl|crack|husky|whisper|breathless|pant|chok|sob|plead|dangerously|voice drops|耳语|气音|气声|喘|颤|沙哑|发紧|发虚|发涩|破音|冷锋|嘲讽|慌乱|打岔|哽咽)[^\]\r\n]*)\]/i;
+  const VOICE_PEAK_TAG_RE = /<whisper>|\[(?:[^\]\r\n]*(?:shaky|trembl|crack|chok|sob|breathless|breathy|pant|moan|groan|whimper|plead|gasp|ragged|muffled|破音|哽咽|哭腔|发颤|喘息|气喘|娇喘|呻吟|低吟|呜咽|哭喘|带喘|抽气)[^\]\r\n]*)\]/i;
+  const VOICE_TENSION_TAG_RE = /<whisper>|<soft>|<forceful>|<fast>|[｛{][^｜|}\r\n]+[｜|][^｝}\r\n]+[｝}]|\[(?:[^\]\r\n]*(?:sharp|cutting|sarcas|deadpan|amused|playful|fluster|caught off guard|cover up|defensive|shaky|trembl|crack|husky|whisper|breathless|breathy|pant|moan|groan|whimper|chok|sob|plead|gasp|ragged|muffled|dangerously|voice drops|耳语|气音|气声|喘|呻吟|低吟|呜咽|轻哼|颤|沙哑|发紧|发虚|发涩|破音|冷锋|嘲讽|慌乱|打岔|哽咽)[^\]\r\n]*)\]/i;
 
   function findAdjacentActionHint(messages, index, speaker) {
     if (!Array.isArray(messages) || !speaker || index <= 0) return '';
@@ -3208,17 +3208,31 @@
     const desire = stats['欲望']?.num ?? 0;
     const orgasm = stats['高潮']?.num ?? 0;
     const stam = stats['体力']?.num ?? 100;
+    const intimateActive = Boolean(w?.intimate?.scene_active);
     const intimateBeat = Number(w?.intimate?.session_beats || 0);
+    const isIntimate = intimateActive || intimateBeat >= 1;
     const txt = String(m.voice_script || m.text || '');
     const hasPeakTag = VOICE_PEAK_TAG_RE.test(txt);
     const hasTensionTag = hasPeakTag || VOICE_TENSION_TAG_RE.test(txt);
     if (stam <= 15) {
+      if (isIntimate) {
+        return { speed_scale: 0.94, expressive_boost: 0.08, intimate_level: -1 };
+      }
       return { speed_scale: 0.95, expressive_boost: 0.08 };
+    }
+    if (isIntimate) {
+      if (orgasm >= 70 || desire >= 85 || hasPeakTag) {
+        return { speed_scale: 0.96, expressive_boost: 0.10, intimate_level: 3 };
+      }
+      if (orgasm >= 35 || desire >= 45 || intimateBeat >= 2) {
+        return { speed_scale: 0.97, expressive_boost: 0.08, intimate_level: 2 };
+      }
+      return { expressive_boost: 0.05, intimate_level: 1 };
     }
     if (orgasm >= 70 || desire >= 85 || hasPeakTag) {
       return { expressive_boost: 0.08 };
     }
-    if (intimateBeat >= 1 || hasTensionTag) {
+    if (hasTensionTag) {
       return { expressive_boost: 0.04 };
     }
     return null;
@@ -3338,8 +3352,8 @@
   function audioCacheKey(id, who, cfg, settings, prosodyMod = null, contextHint = '') {
     const voiceTag = String(cfg?.voice || '');
     let key = id + '|' + who + '|' + voiceTag + '|' + resolveVoiceModelKey(who, cfg, settings);
-    if (prosodyMod && (prosodyMod.speed_scale || prosodyMod.expressive_boost)) {
-      key += '|p:' + (prosodyMod.speed_scale || 1) + ':' + (prosodyMod.expressive_boost || 0);
+    if (prosodyMod && (prosodyMod.speed_scale || prosodyMod.expressive_boost || prosodyMod.intimate_level)) {
+      key += '|p:' + (prosodyMod.speed_scale || 1) + ':' + (prosodyMod.expressive_boost || 0) + ':' + (prosodyMod.intimate_level || 0);
     }
     if (contextHint) {
       key += '|ctx:' + String(contextHint).slice(0, 24);
