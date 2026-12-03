@@ -767,6 +767,105 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         self.assertEqual(z0_a, z0_b)
         self.assertNotIn('欲拒还迎_嘴硬心软', z0_a)
 
+    def test_sensual_grounding_telemetry_diff_and_pacing_lock(self):
+        """Scenario 11: Read-only telemetry, lowered somatic thresholds, anti-freeze qual_hash, stage2 high-arousal unlock, and per-turn sensual_pacing_lock."""
+        mem = self._patch_save_panels({
+            '沈知韫': {'好感': 85, '羞耻': 92, '欲望': 65, '堕落': 0, '体力': 90, '被动': 2},
+        })
+        foot_state = {
+            'location': '徐家主宅',
+            'cast': ['沈知韫'],
+            'panels': [
+                '[系统宿主] 体力 90 | 商业嗅觉 0 | 魅力 70',
+                '[沈知韫] 好感 85 | 羞耻 92 | 欲望 65 | 堕落 0 | 高潮 32 | 体力 90 | 被动 Lv.2',
+            ],
+            'npc_mind': {'沈知韫': {'aff_delta_last': 0, 'resentment': 0, 'last_shift_kind': 'coy_fluster'}},
+            'intimate': {
+                'privacy': 'semi_open',
+                'scene_active': True,
+                'session_beats': 6,
+                'wetness': {'沈知韫': 57},
+                'body_dev': {'沈知韫': {'foot': 15}},
+            },
+        }
+        brief = sc.compile_state_qualitative_brief(foot_state, mem)
+        # Read-only telemetry visible to model without blind spots
+        self.assertIn('后台体感刻度(仅导演标尺、严禁写进正文)', brief)
+        self.assertIn('好感85｜欲望65/100｜羞耻92/100｜堕落0/100｜高潮32%｜湿润57%｜部位开发[玉足15]', brief)
+        # All lowered somatic thresholds surfaced and prioritized ahead of outer CEO facade
+        self.assertIn('【当下主导生理态势·须正面写透且严禁借长篇公事谈话冲淡】', brief)
+        self.assertIn('高羞耻生理背叛反差', brief)
+        self.assertIn('欲火明显升温', brief)
+        self.assertIn('高潮进度32%', brief)
+        self.assertIn('玉足★(已反复揉热渐生敏感记忆', brief)
+        self.assertLess(brief.index('【当下主导生理态势'), brief.index('【外层体面心理壳】'))
+
+        # High-arousal intimate scene unlocks stage2 even when shame is 92, while high resentment stays stage1
+        flags_hot = sc.compute_zone1_persona_flags(foot_state, mem)
+        self.assertEqual(flags_hot['char_stage']['沈知韫'], 'stage2')
+        rift_foot = copy.deepcopy(foot_state)
+        rift_foot['npc_mind']['沈知韫']['resentment'] = 30
+        self.assertEqual(sc.compute_zone1_persona_flags(rift_foot, mem)['char_stage']['沈知韫'], 'stage1')
+
+        # Anti-freeze qual_hash check: incremental climb from turn N -> N+1 MUST NOT be diff-skipped
+        prev_state = copy.deepcopy(foot_state)
+        prev_state['panels'][1] = '[沈知韫] 好感 85 | 羞耻 92 | 欲望 58 | 堕落 0 | 高潮 24 | 体力 90 | 被动 Lv.2'
+        prev_state['intimate']['wetness']['沈知韫'] = 50
+        prev_state['intimate']['body_dev']['沈知韫']['foot'] = 12
+        proj = {'text': '【L1】当前回合', 'current': None, 'index': [], 'transfers': {}, 'recalled_old_entries': [], 'limits': {'round_chars': 600}}
+        out_prev = {}
+        sc.build_user_delta(
+            ROOT, prev_state, proj, history=[], new_history_only=[],
+            text='（继续轻揉她的脚心）', selected=None, resolved_op=None, intent_evidence=None,
+            preview_cost={'before': 90, 'reserved': 8},
+            runtime={'clock': {'day': 2, 'time': '21:05'}, 'memory_round': 3, 'phase': 'ready'},
+            memory_text=mem, include_full_anchor=True, mode='dual_stream_v2',
+            session_delta_out=out_prev,
+        )
+        delta_next = json.loads(sc.build_user_delta(
+            ROOT, foot_state, proj, history=[], new_history_only=[],
+            text='（继续沿着足弓按揉她的玉足）', selected=None, resolved_op=None, intent_evidence=None,
+            preview_cost={'before': 82, 'reserved': 8},
+            runtime={'clock': {'day': 2, 'time': '21:10'}, 'memory_round': 3, 'phase': 'ready'},
+            memory_text=mem, include_full_anchor=False, mode='dual_stream_v2',
+            prev_state_hashes=out_prev['state_hashes'],
+            zone1_flags=flags_hot,
+            injected_guides=['intimate'],
+        ))
+        self.assertIn('qualitative_state', delta_next)
+        self.assertNotIn('qualitative_state', delta_next.get('unchanged_from_prev_turn') or ())
+        self.assertIn('sensual_pacing_lock', delta_next)
+        self.assertIn('严禁转入冷静多句商战/公事/家宴闲聊', delta_next['sensual_pacing_lock'])
+
+        # Calm daily turn must NOT inject sensual_pacing_lock
+        calm_state = {
+            'location': '徐家主宅',
+            'cast': ['沈知韫'],
+            'panels': [
+                '[系统宿主] 体力 100 | 商业嗅觉 10 | 魅力 70',
+                '[沈知韫] 好感 80 | 羞耻 95 | 欲望 10 | 堕落 0 | 高潮 0 | 体力 100 | 被动 Lv.0',
+            ],
+            'intimate': {'privacy': 'open_public', 'scene_active': False, 'wetness': {'沈知韫': 0}, 'body_dev': {'沈知韫': {}}},
+        }
+        delta_calm = json.loads(sc.build_user_delta(
+            ROOT, calm_state, proj, history=[], new_history_only=[],
+            text='妈，早上吃什么？', selected=None, resolved_op=None, intent_evidence=None,
+            preview_cost={'before': 100, 'reserved': 2},
+            runtime={'clock': {'day': 1, 'time': '08:10'}, 'memory_round': 1, 'phase': 'ready'},
+            memory_text=mem, include_full_anchor=False, mode='dual_stream_v2',
+        ))
+        self.assertNotIn('sensual_pacing_lock', delta_calm)
+
+        # Zone 0 budget and upgraded beauty portraits
+        z0_f = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='faithful')
+        z0_s = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='silent')
+        self.assertLess(len(z0_f), 9200)
+        self.assertLess(len(z0_s), 9200)
+        self.assertIn('让玩家真切看见「她有多美」', z0_f)
+        z1_shen = sc.build_zone1_scene(ROOT, foot_state, ['沈知韫'], memory_text=mem, frozen_flags=flags_hot)
+        self.assertIn('【外貌·美人肖像与敏感锚点】', z1_shen)
+        self.assertIn('纤细脚踝与绝色玉足', z1_shen)
+
 
 if __name__ == '__main__':
     unittest.main()

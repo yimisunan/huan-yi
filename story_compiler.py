@@ -681,6 +681,9 @@ def compute_zone1_persona_flags(state, memory_text=''):
     """Compute coarse session-freezable persona stage buckets and unlocked secret keys for Zone 1."""
     panel_map = _parse_panel_map((state or {}).get('panels', []))
     mind_map = (state or {}).get('npc_mind') if isinstance((state or {}).get('npc_mind'), dict) else {}
+    intl = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
+    intl_active = bool(intl.get('scene_active'))
+    wet_map = intl.get('wetness') if isinstance(intl.get('wetness'), dict) else {}
     cast = (state or {}).get('cast', [])
     char_stage = {}
     for name in cast:
@@ -695,12 +698,23 @@ def compute_zone1_persona_flags(state, memory_text=''):
         dep = int(dep_m.group(0)) if dep_m else 0
         aff = int(aff_m.group(0)) if aff_m else 0
         desire = int(des_m.group(0)) if des_m else 0
+        wet = int(wet_map.get(name, 0) or 0)
         resentment = int(((mind_map.get(name) or {}).get('resentment') or 0))
         coy_floor = ic.COY_AFF_FLOORS.get(name, 65)
+        coy_unlock = (
+            resentment < 30
+            and aff >= coy_floor
+            and (
+                (shame < 90 and desire >= 30)
+                or desire >= 55
+                or (intl_active and desire >= 45)
+                or (desire >= 45 and wet >= 40)
+            )
+        )
         if dep >= 35 or shame < 45:
             char_stage[name] = 'stage3'
         elif (
-            (shame >= 75 and dep < 15 and not (shame < 90 and aff >= coy_floor and desire >= 30 and resentment < 30))
+            (shame >= 75 and dep < 15 and not coy_unlock)
             or (shame >= 70 and dep < 15 and desire < 30 and aff < coy_floor)
         ):
             char_stage[name] = 'stage1'
@@ -1210,16 +1224,33 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             flags.append('生效持久化状态：' + b_desc)
 
         w_val = int((intl.get('wetness') or {}).get(name, 0) or 0)
+        bd_all = intl.get('body_dev') if isinstance(intl.get('body_dev'), dict) else {}
+        h_bd = bd_all.get(name) if isinstance(bd_all.get(name), dict) else {}
+        sig_z = save_store.HEROINE_SIGNATURE_ZONES.get(name)
+
+        # Compact read-only telemetry so the main model perceives every incremental climb (also prevents qual_hash diff freeze).
+        dev_telemetry = [
+            f"{save_store.BODY_ZONE_LABELS.get(z, z)}{int(h_bd.get(z, 0) or 0)}"
+            for z in save_store.BODY_ZONES
+            if int(h_bd.get(z, 0) or 0) > 0
+        ]
+        dev_t_part = f'｜部位开发[{"/".join(dev_telemetry)}]' if dev_telemetry else ''
+        telemetry_str = (
+            f'后台体感刻度(仅导演标尺、严禁写进正文)：'
+            f'好感{aff}｜欲望{desire}/100｜羞耻{shame}/100｜堕落{dep}/100｜高潮{orgasm}%｜湿润{w_val}%{dev_t_part}'
+        )
+
+        somatic_lead = []
         if w_val >= 80:
-            flags.append('身下生理湿润：已泛滥湿透(淫水顺腿根滑落、彻底浸湿贴身衣物)')
+            somatic_lead.append('身下生理湿润：已泛滥湿透(淫水顺腿根滑落、彻底浸湿贴身衣物)')
         elif w_val >= 50:
-            flags.append('身下生理湿润：明显湿润泛水(贴身布料洇湿黏腻、动静间带水声)')
+            somatic_lead.append('身下生理湿润：明显湿润泛水(贴身布料洇湿黏腻、动静间带水声)')
         elif w_val >= 20:
-            flags.append('身下生理湿润：贴身处已微微濡湿(指尖触及略感滑润)')
+            somatic_lead.append('身下生理湿润：贴身处已微微濡湿(指尖触及略感滑润)')
         elif intl.get('scene_active'):
-            flags.append('身下尚干爽未濡湿(严禁提前描写流淫水或湿透)')
-        if w_val >= 60 and shame >= 75:
-            flags.append('【高羞耻生理背叛反差】嘴上与理智仍死守端庄，身下却已不受控地湿透')
+            somatic_lead.append('身下尚干爽未濡湿(严禁提前描写流淫水或湿透)')
+        if (w_val >= 40 or desire >= 55) and shame >= 75:
+            somatic_lead.append('【高羞耻生理背叛反差】嘴上与理智仍死守端庄，身下却已不受控地发烫濡湿、脚趾/指尖微颤，极度反差')
 
         h_skills_sc = set(mech.get('host_skills') or [])
         for sk_it in ((state or {}).get('host_skills') or []):
@@ -1238,20 +1269,27 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 flags.append('【微表情读心提示】她对你的近距示好与贴身礼赠接受度颇高')
 
         if desire >= 85:
-            flags.append('欲望处于高位滞留(呼吸与克制极难维持)')
-        elif desire >= 80:
-            flags.append('欲望触及高位瓶颈(需更高心理压迫或诱因方能突破)')
+            somatic_lead.append('欲望处于高位滞留(全身发烫紧绷、呼吸与克制极难维持)')
         elif desire >= 70:
-            flags.append('欲望明显躁动(情绪易失衡空耗)')
-        elif desire >= 40:
-            flags.append('情欲已起微澜(肢体与声息敏锐度抬升)')
-        if orgasm >= 70:
-            flags.append(f'临近生理峰值(高潮累积{orgasm}%)')
+            somatic_lead.append('情潮灼烧难耐(呼吸紊乱、嗓音易颤漏喘，体面自持摇摇欲坠)')
+        elif desire >= 50:
+            somatic_lead.append('欲火明显升温(体温发烫、敏感带与腿根发软，声息紧绷难再维持平日冷静语调)')
+        elif desire >= 30:
+            somatic_lead.append('情欲已起微澜(肢体与声息敏锐度抬升)')
+        elif desire >= 15:
+            flags.append('隐约泛起燥意(对靠近与触碰已生微妙感知)')
+
+        if orgasm >= 85:
+            somatic_lead.append(f'濒临生理绝顶(高潮累积{orgasm}%，全身痉挛发颤、随时在加码刺激下崩泄)')
+        elif orgasm >= 70:
+            somatic_lead.append(f'临近生理峰值(高潮累积{orgasm}%，呼吸失控、声线发抖难以端住体面)')
         elif orgasm >= 35:
-            flags.append(f'生理快感持续累积中(高潮进度{orgasm}%)')
+            somatic_lead.append(f'生理快感持续叠高(高潮进度{orgasm}%，腿根发软微颤、喉间压不住轻吟)')
+        elif orgasm >= 15:
+            somatic_lead.append(f'快感已在敏感带与小腹攒聚发麻(高潮进度{orgasm}%，须写出呼吸打乱、脚趾或指尖无意识蜷紧等递进反应)')
         s_org = int(sess_orgasms.get(name, 0) or 0)
         if s_org >= 1:
-            flags.append(f'本场已达高潮{s_org}次(余韵敏锐且耐受下降)')
+            somatic_lead.append(f'本场已达高潮{s_org}次(余韵敏锐且耐受下降)')
 
         if npc_st <= 15:
             flags.append('身心透支进入生理断电期(除非玩家输入含括号强行授权如（强行继续/不管断电），否则严禁深/重度推进，须转入照料、低声安抚或余韵收束)')
@@ -1286,22 +1324,21 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if tr_txt:
                 flags.append('身体留痕/余韵：' + tr_txt)
 
-        bd_all = intl.get('body_dev') if isinstance(intl.get('body_dev'), dict) else {}
-        h_bd = bd_all.get(name) if isinstance(bd_all.get(name), dict) else {}
-        sig_z = save_store.HEROINE_SIGNATURE_ZONES.get(name)
         dev_items = []
         for z in save_store.BODY_ZONES:
             sc = int(h_bd.get(z, 0) or 0)
+            star = '★' if z == sig_z else ''
             if sc >= 20:
                 lv = ic.body_dev_level(sc)
-                star = '★' if z == sig_z else ''
                 dev_items.append(f"{save_store.BODY_ZONE_LABELS.get(z, z)}{star}({ic.BODY_DEV_LEVEL_LABELS.get(lv, '')})")
+            elif sc >= 8:
+                dev_items.append(f"{save_store.BODY_ZONE_LABELS.get(z, z)}{star}(已反复揉热渐生敏感记忆，再触反应更快更酥)")
         if dev_items:
             sig_lbl = save_store.BODY_ZONE_LABELS.get(sig_z, '')
-            flags.append(f'身体熟悉度(招牌敏感带={sig_lbl})：' + '、'.join(dev_items))
+            somatic_lead.append(f'身体熟悉度(招牌敏感带={sig_lbl})：' + '、'.join(dev_items))
         elif intl.get('scene_active') and sig_z:
             sig_lbl = save_store.BODY_ZONE_LABELS.get(sig_z, '')
-            flags.append(f'招牌敏感带={sig_lbl}(针对触碰更易破防升温)')
+            somatic_lead.append(f'招牌敏感带={sig_lbl}(针对触碰更易破防升温)')
 
         if not remote:
             ms = micro_map.get(name) or {}
@@ -1345,11 +1382,22 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             flags.append('自渎余韵(近期曾暗中自慰泄欲，面对宿主易心虚闪躲或腿根发软)')
         if int(phys.get('unrelieved_streak', 0) or 0) >= 1:
             flags.append('高欲久未纾解，气息与心神暗藏燥意')
+
+        high_arousal = bool(intl.get('scene_active') or desire >= 50 or w_val >= 40 or orgasm >= 15)
         prefix = f'【远程监控对象态势】{name}' if remote else f'{name}当下心理与边界'
         core_txt = '；'.join(core_parts)
-        if flags:
-            return f'{prefix}：{core_txt}（{"；".join(flags)}）。'
-        return f'{prefix}：{core_txt}。'
+        if high_arousal and somatic_lead:
+            lead_txt = '；'.join(somatic_lead)
+            tail_txt = f'（{"；".join(flags)}）' if flags else ''
+            return (
+                f'{prefix}：{telemetry_str}\n'
+                f'  【当下主导生理态势·须正面写透且严禁借长篇公事谈话冲淡】{lead_txt}。\n'
+                f'  【外层体面心理壳】{core_txt}{tail_txt}。'
+            )
+        all_flags = somatic_lead + flags
+        if all_flags:
+            return f'{prefix}：{telemetry_str}；{core_txt}（{"；".join(all_flags)}）。'
+        return f'{prefix}：{telemetry_str}；{core_txt}。'
 
     vig_pub = (state or {}).get('vigilance') if isinstance((state or {}).get('vigilance'), dict) else {}
     vig_targets_raw = vig_pub.get('targets')
@@ -2423,6 +2471,30 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         if intimate_body:
             delta['intimate_craft_guide'] = intimate_body
             newly_injected_guides.append('intimate')
+    if cast:
+        _pm_sens = _parse_panel_map((state or {}).get('panels', []))
+        _wet_sens = intl_now.get('wetness') if isinstance(intl_now.get('wetness'), dict) else {}
+        _high_arousal_now = False
+        for _cname in cast:
+            if _cname not in PEOPLE:
+                continue
+            _st_c = _pm_sens.get(_cname, {})
+            _dm = re.match(r'-?\d+', str(_st_c.get('欲望', '0')))
+            _om = re.match(r'-?\d+', str(_st_c.get('高潮', '0')))
+            if (
+                (int(_dm.group(0)) if _dm else 0) >= 50
+                or (int(_om.group(0)) if _om else 0) >= 15
+                or int(_wet_sens.get(_cname, 0) or 0) >= 40
+            ):
+                _high_arousal_now = True
+                break
+        if intimate_active_now or need_intl_now or _high_arousal_now:
+            delta['sensual_pacing_lock'] = (
+                '当前处于近距感官/亲密升温拍：'
+                '1) 以女主被注视与触碰部位的形体美感、手下温热软滑触感、不可控生理破绽及[T:]灵肉撕裂为主角([A]/[N]/[T]占≥65%)；'
+                '2) 对照qualitative_state中当下最高涨的欲望/湿润/高潮/部位开发刻度写出比上轮更深的失守递进(严禁泄数字)；'
+                '3) [D:]收束为受身体刺激打断的短句、压喘或半句强撑，严禁转入冷静多句商战/公事/家宴闲聊，声演须带气紧/发颤/漏喘而非[measured]/[dry]。'
+            )
     rhythm_hist = history or new_history_only
     prose_hint = analyze_recent_prose_rhythm(
         rhythm_hist,
