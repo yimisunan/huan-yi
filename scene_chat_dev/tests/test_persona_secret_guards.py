@@ -410,7 +410,7 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
         can_res = svc.review_decision('req-rev-cancel', {'decision': 'cancel'})
         self.assertEqual(can_res['task']['status'], 'cancelled')
         self.assertEqual(sp.stamina(self.tmp, svc.store._files()), stamina_before_cancel)
-        self.assertEqual(stamina_initial - 5, stamina_before_cancel)
+        self.assertEqual(stamina_initial - sp.COSTS['A'], stamina_before_cancel)
 
     def test_07_auto_regen_caps_at_one_and_soft_only_commits_directly(self):
         svc, model_obj = self._init_wanqing_service()

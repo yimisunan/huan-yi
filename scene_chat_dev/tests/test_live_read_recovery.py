@@ -61,7 +61,7 @@ class RetryAndControlChecks(unittest.TestCase):
   self.service.retry(task['request_id']);context=json.loads(self.service._blob(task['request_id'],'.context.json').read_text());envelope=json.loads(context['turns'][0]['content']);packet=json.loads((self.root/context['packet']['path']).read_text())
   self.assertIn('实际缺少行：17',envelope['previous_validation_error']);self.assertIn('实际缺少行：17',packet['previous_validation_error'])
   self.assertEqual(packet['input'],request['action']);self.assertTrue(packet['accepted_history']);self.assertTrue(packet['player_private_state']['memory'])
-  self.assertEqual(self.helper.energy(),balance-5);self.service.retry(task['request_id']);self.assertEqual(self.helper.energy(),balance-5)
+  self.assertEqual(self.helper.energy(),balance-sp.COSTS['A']);self.service.retry(task['request_id']);self.assertEqual(self.helper.energy(),balance-sp.COSTS['A'])
   claim=self.service.claim()['task'];self.assertIn('实际缺少行：17',claim['previous_validation_error']);self.assertEqual(claim['live_reading_revision'],2);self.assertTrue(claim['service_epoch'])
  def test_web_session_control_and_runtime_visibility_busy_rejection(self):
   app=Flask('session-controls');register_story_routes(app,self.root);client=app.test_client()

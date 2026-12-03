@@ -137,7 +137,7 @@ def selection(root, files, proposed, text, command=None, *, allow_handoff_drop=F
     rr._keys(proposed, {'segment_id', 'option_id'}, 'selection', {'segment_id', 'option_id'})
     if sp.enabled(root) and row is not None:
         runtime = sp.state(root, files)
-        resting = runtime['phase'] == 'resting' or sp.stamina(root, files) < 5
+        resting = runtime['phase'] == 'resting' or sp.stamina(root, files) < sp.MIN_ACTION_COST
         if resting:
             if (not state['completed'] or proposed != {'segment_id':row['id'], 'option_id':'REST'} or text != '继续休息' or command):
                 raise rr.ConflictError('本段读完后须进入免费强制休息')

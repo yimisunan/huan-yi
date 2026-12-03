@@ -49,7 +49,7 @@ class PrologueChecks(unittest.TestCase):
   row=ir.segment(self.root,self.store._files());body={'request_id':'first-choice','entry_mode':ir.MODE,'save_epoch':snap['save_epoch'],'base_revision':snap['revision'],'action':row['decision']['options'][0]['text'],'selection':{'segment_id':row['id'],'option_id':'A'}}
   with self.assertRaises(rr.ConflictError):self.service.create(body)
   for i in range(1,4):self.service.playback_progress({'save_epoch':snap['save_epoch'],'segment_id':row['id'],'revealed':i,'completed':False})
-  self.service.playback_progress({'save_epoch':snap['save_epoch'],'segment_id':row['id'],'revealed':3,'completed':True});self.service.create(body);self.assertEqual(sp.stamina(self.root,self.store._files()),95);self.assertEqual(sp.state(self.root,self.store._files())['last_closed'],0)
+  self.service.playback_progress({'save_epoch':snap['save_epoch'],'segment_id':row['id'],'revealed':3,'completed':True});self.service.create(body);self.assertEqual(sp.stamina(self.root,self.store._files()),100-sp.COSTS['A']);self.assertEqual(sp.state(self.root,self.store._files())['last_closed'],0)
  def test_idempotent_prologue_never_overwrites_an_existing_game(self):
   self.initialize();before=self.store._files();progress=(self.root/ir.PLAYBACK).read_bytes();self.assertTrue(self.initialize()['replayed']);self.assertEqual(before,self.store._files());self.assertEqual(progress,(self.root/ir.PLAYBACK).read_bytes())
   with self.store._locked():

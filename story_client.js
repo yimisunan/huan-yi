@@ -6,7 +6,7 @@
   const PEOPLE = ['沈知韫', '苏婉青', '徐念薇'];
   const LABELS = { A: '日常互动', B: '社交接触', C: '主动行为' };
   const INTIMATE_LABELS = { A: '缓拍温存', B: '肢体加深', C: '强势冲刺' };
-  const COSTS = { A: 5, B: 10, C: 15 };
+  const COSTS = { A: 2, B: 5, C: 8 };
   const PRIVACY_LABELS = {
     open_public: '',
     semi_open: '半私密',
@@ -1133,7 +1133,7 @@
   const blocked = () => baseBlocked() || !canDecide();
   const current = () => history.find(t => t.id === snapshot?.playback?.segment_id);
   const progression = () => snapshot?.world?.progression;
-  const resting = () => !!progression() && (progression().runtime.phase === 'resting' || (snapshot?.task?.reservation?.status !== 'held' && progression().stamina < 5));
+  const resting = () => !!progression() && (progression().runtime.phase === 'resting' || (snapshot?.task?.reservation?.status !== 'held' && progression().stamina < COSTS.A));
   const pureRecovery = () => /^\s*使用恢复道具\s*[：:]?\s*ITEM-\d+\s*[。！!]?\s*$/.test($('input').value);
   const afford = n => !progression() || progression().stamina >= n;
   const ordinaryBlocked = () => blocked() || resting();
@@ -5438,9 +5438,9 @@
       '体力': {
         title: '当前体力',
         subtitle: '日常周旋与亲密拉扯的体能底盘',
-        effect: '支撑每次行动消耗：日常轻 / 中 / 重度分别消耗 5 / 10 / 15；进入亲密纠缠第 2 拍起折减为 1 / 2 / 3，且只要亲密耐力 ≥ 15，体力最多锁底 10 不会中途断电。',
-        gain: '安稳整夜入睡后满额恢复至 100；使用恢复类道具回补（受每日额度约束）；触发首次深层突破等强肾上腺素节点时可即时回涌 +30。',
-        loss: '每次有效行动均按烈度扣减；若体力与耐力双双耗竭会触发力竭状态，并折损 1 点魅力。',
+        effect: '支撑每次行动消耗：日常轻 / 中 / 重度分别消耗 2 / 5 / 8（自定义暂扣 8 退差）；进入亲密纠缠第 2 拍起折减为 1 / 2 / 3，且只要亲密耐力 ≥ 15，体力最多锁底 10 不会中途断电。',
+        gain: '非亲密态下游戏时钟每跨完整 1 小时自然微缓气 +4（解锁「精力调息统筹」专长升至 +6/h，单次跨时封顶 +24）；安稳整夜入睡后满额恢复至 100；使用恢复类道具回补（两整夜间上限 20）；触发首次深层突破等强肾上腺素节点时可即时回涌 +30。',
+        loss: '每次有效行动均按烈度扣减；若体力低于 2 进入强制休整，或体力与耐力双双耗竭会触发力竭状态并折损 1 点魅力。',
         live: ctx => {
           const parts = ['当前 ' + ctx.stamina + ' / 100'];
           if (ctx.sg?.active) parts.push('亲密护航生效中（锁底 ' + ctx.sg.floor + ' 不断电）');
@@ -6151,7 +6151,7 @@
     const summary = node('section', 'host-chronicle-strip');
     summary.append(
       node('strong', '', w.interaction.count + ' 段已存剧情 · ' + w.interaction.actions + ' 次行动'),
-      node('span', 'muted', pg ? '跨零点或体力 < 5 自动收束回合' : '正式演播存档')
+      node('span', 'muted', pg ? '跨零点或体力 < 2 自动收束回合' : '正式演播存档')
     );
     pane.append(summary);
 

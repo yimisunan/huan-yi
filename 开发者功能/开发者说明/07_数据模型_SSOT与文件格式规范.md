@@ -67,20 +67,21 @@ flowchart LR
   "resource": {
     "status": "active", "version": 2, "scheme": "fixed_tiers",
     "attribute": "体力",
-    "costs": {"A": 5, "B": 10, "C": 15},
+    "costs": {"A": 2, "B": 5, "C": 8},
     "intimate_continuation_costs": {"A": 1, "B": 2, "C": 3},
     "intimate_stamina_floor": 10,
     "vigor_maximum": 100,
     "vigor_min_floor_guard": 15,
     "vigor_costs": {"A": 2, "B": 4, "C": 7, "release": 12},
-    "custom_reserve": 15, "maximum": 100, "minimum_action": 5,
+    "hourly_stamina_recovery": {"base": 4, "vitality_pacing": 6, "max_per_step": 24},
+    "custom_reserve": 8, "maximum": 100, "minimum_action": 2,
     "item_recovery_percent": 20,
     "recovery_cycle": "between_completed_overnight_sleeps",
     "overnight": "restore_to_maximum"
   },
   "progression": {
     "clock": "game_day_and_HH:MM",
-    "close_memory": "cross_midnight_or_final_stamina_below_5",
+    "close_memory": "cross_midnight_or_final_stamina_below_2",
     "actions": "accepted_paid_story_actions",
     "legacy_timers": "...", "stage_threshold": null, "game_minutes": null
   },

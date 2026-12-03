@@ -57,27 +57,27 @@ class ProgressionChecks(unittest.TestCase):
   self.begin()
   for letter in ('A','B','C'):
    before=self.energy();request=self.request(letter);self.service.create(request);self.assertEqual(self.energy(),before-sp.COSTS[letter]);self.service.create(request);self.assertEqual(self.energy(),before-sp.COSTS[letter]);task=self.service.claim()['task'];body=self.response(task,category=letter,time='22:10');result=self.service.result(task['request_id'],body);self.assertEqual(result['task']['status'],'committed',result);self.play()
-  before=self.energy();self.service.create(self.request('CUSTOM','问问明天的天气'));self.assertEqual(self.energy(),before-15);task=self.service.claim()['task'];result=self.service.result(task['request_id'],self.response(task,category='A',time='22:15'));self.assertEqual(result['task']['status'],'committed',result);self.assertEqual(self.energy(),before-5);self.play();self.assertEqual(self.service.interaction_snapshot()['settlement']['refunded'],10)
+  before=self.energy();self.service.create(self.request('CUSTOM','问问明天的天气'));self.assertEqual(self.energy(),before-sp.CUSTOM_RESERVE_COST);task=self.service.claim()['task'];result=self.service.result(task['request_id'],self.response(task,category='A',time='22:15'));self.assertEqual(result['task']['status'],'committed',result);self.assertEqual(self.energy(),before-sp.COSTS['A']);self.play();self.assertEqual(self.service.interaction_snapshot()['settlement']['refunded'],sp.CUSTOM_RESERVE_COST-sp.COSTS['A'])
  def test_model_switch_queue_retry_and_active_attempt(self):
   def model(name):
    return {'function_type':'CHAT','provider_id':'fixture','provider_name':'fixture','model_id':name,'key':json.dumps(['CHAT','fixture',name],separators=(',',':')),'pricing_configured':False}
   first,second,third=map(model,('first','second','third'))
   self.begin();request=self.request('A');request['model_key']=first['key']
-  self.service.create(request);self.assertEqual(self.energy(),95)
+  self.service.create(request);self.assertEqual(self.energy(),100-sp.COSTS['A'])
   task=self.service.claim({'model':second})['task'];self.assertEqual(task['model_key'],second['key'])
   self.assertEqual(self.service._read()['jobs'][task['request_id']]['generation_model'],second)
   self.service.claim({'model':third})
   self.assertEqual(self.service._read()['jobs'][task['request_id']]['generation_model'],second)
   self.service.result(task['request_id'],{'lease':task['lease'],'error':'retry test'})
   self.assertEqual(self.energy(),100)
-  self.service.retry(task['request_id']);self.assertEqual(self.energy(),95)
+  self.service.retry(task['request_id']);self.assertEqual(self.energy(),100-sp.COSTS['A'])
   self.assertNotIn('generation_model',self.service._read()['jobs'][task['request_id']])
   retried=self.service.claim({'model':third})['task'];self.assertEqual(retried['model_key'],third['key'])
   self.assertNotEqual(retried['lease'],task['lease'])
   with self.assertRaises(rr.ConflictError):self.service.result(task['request_id'],{'lease':task['lease'],'error':'stale'})
   sp.cancel(self.service,task['request_id']);self.assertEqual(self.energy(),100)
  def test_failure_cancel_retry_and_late_result(self):
-  self.begin();request=self.request('CUSTOM','谈谈今天');self.service.create(request);task=self.service.claim()['task'];late=self.response(task,category='A');self.service.result(task['request_id'],{'lease':task['lease'],'error':'offline failure'});self.assertEqual(self.energy(),100);self.service.retry(task['request_id']);self.assertEqual(self.energy(),85)
+  self.begin();request=self.request('CUSTOM','谈谈今天');self.service.create(request);task=self.service.claim()['task'];late=self.response(task,category='A');self.service.result(task['request_id'],{'lease':task['lease'],'error':'offline failure'});self.assertEqual(self.energy(),100);self.service.retry(task['request_id']);self.assertEqual(self.energy(),100-sp.CUSTOM_RESERVE_COST)
   with self.assertRaises(rr.ConflictError):self.service.result(task['request_id'],late)
   result=sp.cancel(self.service,task['request_id']);self.assertEqual(result['task']['status'],'cancelled');self.assertEqual(self.energy(),100);sp.cancel(self.service,task['request_id']);self.assertEqual(self.energy(),100)
  def test_timeout_and_preparing_restart_refund(self):
@@ -88,8 +88,8 @@ class ProgressionChecks(unittest.TestCase):
   with self.store._locked():state=self.service._read();state['jobs'][request['request_id']]['status']='preparing';self.service._write(state)
   other=StoryService(self.root);other.start();self.assertEqual(sp.stamina(self.root,other.store._files()),100)
  def test_final_threshold_not_temporary_hold_and_forced_sleep(self):
-  self.begin();self.edit_energy(15);self.service.create(self.request('CUSTOM','只聊一句'));self.assertEqual(self.energy(),0);task=self.service.claim()['task'];res=self.service.result(task['request_id'],self.response(task,category='A',time='22:10'));self.assertEqual(res['task']['status'],'committed',res);self.assertEqual(self.energy(),10);self.play()
-  self.edit_energy(8);self.accept(time='23:00');self.assertEqual(self.energy(),3);self.play();runtime=sp.state(self.root,self.store._files());self.assertEqual(runtime['phase'],'resting');closed=runtime['last_closed']
+  self.begin();self.edit_energy(sp.CUSTOM_RESERVE_COST);self.service.create(self.request('CUSTOM','只聊一句'));self.assertEqual(self.energy(),0);task=self.service.claim()['task'];res=self.service.result(task['request_id'],self.response(task,category='A',time='22:10'));self.assertEqual(res['task']['status'],'committed',res);self.assertEqual(self.energy(),sp.CUSTOM_RESERVE_COST-sp.COSTS['A']);self.play()
+  self.edit_energy(3);self.accept(time='22:20');self.assertEqual(self.energy(),1);self.play();runtime=sp.state(self.root,self.store._files());self.assertEqual(runtime['phase'],'resting');closed=runtime['last_closed']
   with self.assertRaises(rr.ConflictError):self.service.create(self.request('A'))
   text='他在夜里安稳睡下，次日七点醒来。';self.accept(option='REST',category='SYSTEM',day=2,time='07:00',text=text,sleep={'kind':'overnight','start':{'day':1,'time':'23:00'},'evidence':text});self.assertEqual(self.energy(),100);self.play();runtime=sp.state(self.root,self.store._files());self.assertEqual(runtime['last_closed'],closed);self.assertEqual(runtime['phase'],'ready')
  def test_midnight_and_memory_append_do_not_close_twice(self):
@@ -101,15 +101,15 @@ class ProgressionChecks(unittest.TestCase):
  def test_item_full_missing_unregistered_and_mixed_are_rejected(self):
   self.begin();self.item()
   with self.assertRaises(rr.RoundError):self.service.create(self.request('CUSTOM','使用恢复道具 ITEM-001'))
-  self.edit_energy(10)
+  self.edit_energy(sp.CUSTOM_RESERVE_COST-2)
   with self.assertRaises(rr.RoundError):self.service.create(self.request('CUSTOM','使用恢复道具 ITEM-001 并和她聊聊'))
   with self.assertRaises(rr.RoundError):self.service.create(self.request('CUSTOM','使用恢复道具 ITEM-999'))
-  self.assertEqual(self.energy(),10)
+  self.assertEqual(self.energy(),sp.CUSTOM_RESERVE_COST-2)
  def test_events_real_diff_and_old_base_cost_deduplicated(self):
-  self.begin();text='他认真听完今天的安排，她点了点头。';event=[{'group':'host_events','target':'系统宿主','tags':['日常_信任建立','体力_日常消耗'],'evidence':text}];self.accept(time='22:10',text=text,events=event);self.assertEqual(self.energy(),95);self.assertIn('积分 5',(self.root/rr.FILES[0]).read_text());self.play();receipt=self.service.interaction_snapshot()['settlement'];self.assertEqual(receipt['net_cost'],5);self.assertTrue(any(x['attribute']=='积分' and x['delta']==5 for x in receipt['changes']))
+  self.begin();text='他认真听完今天的安排，她点了点头。';event=[{'group':'host_events','target':'系统宿主','tags':['日常_信任建立','体力_日常消耗'],'evidence':text}];self.accept(time='22:10',text=text,events=event);self.assertEqual(self.energy(),100-sp.COSTS['A']);self.assertIn('积分 5',(self.root/rr.FILES[0]).read_text());self.play();receipt=self.service.interaction_snapshot()['settlement'];self.assertEqual(receipt['net_cost'],sp.COSTS['A']);self.assertTrue(any(x['attribute']=='积分' and x['delta']==5 for x in receipt['changes']))
  def test_bad_result_refunds_and_no_premature_receipt(self):
   self.begin();request=self.request('A');self.service.create(request);task=self.service.claim()['task'];body=self.response(task,category='A');value=json.loads(body['text']);value['resolution']['clock']['day']=0;body['text']=json.dumps(value);result=self.service.result(task['request_id'],body);self.assertEqual(result['task']['status'],'failed');self.assertEqual(self.energy(),100)
-  self.accept(time='22:10');snapshot=self.service.interaction_snapshot();self.assertIsNone(snapshot['settlement']);self.assertNotIn('settlement',snapshot['history'][-1]);self.play();self.assertEqual(self.service.interaction_snapshot()['settlement']['stamina_after'],95)
+  self.accept(time='22:10');snapshot=self.service.interaction_snapshot();self.assertIsNone(snapshot['settlement']);self.assertNotIn('settlement',snapshot['history'][-1]);self.play();self.assertEqual(self.service.interaction_snapshot()['settlement']['stamina_after'],100-sp.COSTS['A'])
  def test_prepared_journal_rolls_back_held_balance_and_job(self):
   self.begin();before=self.store._files();request=self.request('C');original=self.store._publish;calls=0
   def fail_once(values):
@@ -123,10 +123,10 @@ class ProgressionChecks(unittest.TestCase):
  def test_http_cancel_boundary_and_system_effect_stays_in_catalog(self):
   self.begin();request=self.request('A');self.service.create(request);app=Flask('accounting-http');service=register_story_routes(app,self.root);client=app.test_client();url='/api/story/tasks/'+request['request_id']+'/cancel';self.assertEqual(client.post(url,json={}).status_code,403);self.assertEqual(client.post(url,json={},headers={'X-Story-Client':'1'}).status_code,200);self.assertEqual(self.energy(),100)
  def test_short_or_interrupted_rest_never_refills(self):
-  self.begin();self.edit_energy(8);self.accept(time='23:00');self.play();text='短暂睡了一会儿，他被声响惊醒。';self.accept(option='REST',category='SYSTEM',time='23:20',text=text,sleep={'kind':'interrupted','start':{'day':1,'time':'23:00'},'evidence':text});self.assertEqual(self.energy(),3);self.play();self.assertEqual(sp.state(self.root,self.store._files())['phase'],'resting')
+  self.begin();self.edit_energy(3);self.accept(time='22:20');self.play();text='短暂睡了一会儿，他被声响惊醒。';self.accept(option='REST',category='SYSTEM',time='23:30',text=text,sleep={'kind':'interrupted','start':{'day':1,'time':'22:20'},'evidence':text});self.assertEqual(self.energy(),1);self.play();self.assertEqual(sp.state(self.root,self.store._files())['phase'],'resting')
 
  def test_early_morning_sleep_and_task_rewards_remain_once(self):
-  self.begin(time='01:00');self.edit_energy(8);self.accept(time='01:05');self.play()
+  self.begin(time='01:00');self.edit_energy(3);self.accept(time='01:05');self.play()
   text='他凌晨一点睡下，早晨八点醒来。'
   self.accept(option='REST',category='SYSTEM',day=1,time='08:00',text=text,sleep={'kind':'overnight','start':{'day':1,'time':'01:05'},'evidence':text});self.play();self.assertEqual(self.energy(),100);self.assertEqual(sp.state(self.root,self.store._files())['last_closed'],1)
   engine=rr._engine(self.root,self.root)
@@ -157,6 +157,62 @@ class ProgressionChecks(unittest.TestCase):
   after=self.store._files();tasks=self.service._read();ledger=self.store._ledger();record={'version':1,'phase':'committed','before':{},'after':{}}
   values={**after,rr.META:rr._json(ledger),sp.TASKS:rr._json(tasks)}
   for name,value in values.items():record['before'][name]=None;record['after'][name]=base64.b64encode(value).decode() if value is not None else None
-  rr._atomic(self.root/'.round-runtime/journal.json',rr._json(record));rr._atomic(self.root/sp.TASKS,rr._json({'version':1,'latest':None,'jobs':{},'bridge_seen':0}));self.store.recover();self.assertEqual(self.energy(),95);self.assertEqual(self.service._read()['jobs'][task['request_id']]['status'],'committed');self.service.result(task['request_id'],body) if False else None
+  rr._atomic(self.root/'.round-runtime/journal.json',rr._json(record));rr._atomic(self.root/sp.TASKS,rr._json({'version':1,'latest':None,'jobs':{},'bridge_seen':0}));self.store.recover();self.assertEqual(self.energy(),100-sp.COSTS['A']);self.assertEqual(self.service._read()['jobs'][task['request_id']]['status'],'committed');self.service.result(task['request_id'],body) if False else None
+
+class DailyStaminaPacingChecks(unittest.TestCase):
+ def setUp(self):
+  self.helper=ProgressionChecks()
+  self.helper.setUp()
+ def tearDown(self):
+  self.helper.tearDown()
+ def test_daily_endurance_and_hourly_stamina_recovery(self):
+  import save_store
+  h=self.helper
+  # 1. Slow-time full day: 30 mixed A/B/C turns (total raw cost 132 > 100) from 08:00 to 22:30 stays healthy via hourly breathing
+  h.begin(time='08:00')
+  pattern=['A','A','B','B','C']
+  cur_min=8*60
+  for idx in range(30):
+   cat=pattern[idx%len(pattern)]
+   cur_min+=29
+   hh,mm=divmod(cur_min,60)
+   h.accept(option=cat,category=cat,time=f'{hh:02d}:{mm:02d}')
+   h.play()
+  self.assertGreater(h.energy(),0)
+  self.assertEqual(sp.state(h.root,h.store._files())['phase'],'ready')
+
+  # 2. Single 8-hour daytime jump caps hourly recovery at +24 (never bypasses overnight sleep to 100)
+  h.edit_energy(50)
+  st,ms,rc=save_store.load_bundle(h.root)
+  st['runtime']['clock']={'day':1,'time':'09:00'}
+  save_store.save_bundle(h.root,st,ms,rc)
+  data=json.loads((h.root/'data.json').read_text(encoding='utf-8'))
+  data['story_runtime']['clock']={'day':1,'time':'09:00'}
+  (h.root/'data.json').write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
+  h.accept(option='A',category='A',time='17:00')
+  h.play()
+  # 50 - 2 (A) + 24 (cap for 8h) = 72
+  self.assertEqual(h.energy(),72)
+  notes=h.service.interaction_snapshot()['settlement'].get('state_notes') or []
+  self.assertTrue(any('跨时缓气回体 +24' in str(n.get('text','')) for n in notes))
+
+  # 3. vitality_pacing skill raises non-intimate hourly recovery from +4/h to +6/h
+  st,ms,rc=save_store.load_bundle(h.root)
+  st.setdefault('mechanics',{})['host_skills']=['vitality_pacing']
+  save_store.save_bundle(h.root,st,ms,rc)
+  h.accept(option='A',category='A',time='19:00')
+  h.play()
+  # 72 - 2 (A) + 12 (2h * 6/h) = 82
+  self.assertEqual(h.energy(),82)
+
+  # 4. Active intimate scene suppresses daytime hourly stamina recovery
+  st,ms,rc=save_store.load_bundle(h.root)
+  st.setdefault('intimate',{})['scene_active']=True
+  st['intimate']['session_beats']=2
+  save_store.save_bundle(h.root,st,ms,rc)
+  h.accept(option='A',category='A',time='21:00')
+  h.play()
+  # Intimate discount A=1, no daytime hourly recovery -> 82 - 1 = 81
+  self.assertEqual(h.energy(),81)
 
 if __name__=='__main__':unittest.main()

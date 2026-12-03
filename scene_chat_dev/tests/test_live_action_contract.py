@@ -36,9 +36,9 @@ class ActionContractChecks(unittest.TestCase):
   self.begin_apartment();before=self.helper.energy();task=self.task('回到家里，看看妈妈在不在家');context=json.loads(self.service._blob(task['request_id'],'.context.json').read_text());envelope=json.loads(context['turns'][0]['content']);packet=json.loads((self.root/context['packet']['path']).read_text());move={'code':'move_player','destination':'徐家主宅'}
   self.assertEqual(context['command'],move);self.assertEqual(envelope['operation_context']['requested'],move);self.assertEqual(envelope['operation_context']['input_evidence']['destination_text'],'家里');self.assertEqual(packet['scenario']['location'],'徐家主宅');self.assertEqual(packet['scenario']['cast'],['沈知韫']);self.assertTrue(envelope['resolution_policy']['conditions_required'])
   body=self.reply(task,operation=move);self.assertTrue(self.service.preflight(task['request_id'],body)['ready']);result=self.service.result(task['request_id'],body);self.assertEqual(result['task']['status'],'committed',result)
-  after=self.store._files();presence=rr._engine(self.root,self.root).parse_presence_from_memory(after[rr.FILES[0]].decode());self.assertEqual(presence['徐志北']['location'],'徐家主宅');self.assertEqual(presence['苏婉青']['location'],'市中心顶层公寓');self.assertEqual(self.helper.energy(),before-5)
+  after=self.store._files();presence=rr._engine(self.root,self.root).parse_presence_from_memory(after[rr.FILES[0]].decode());self.assertEqual(presence['徐志北']['location'],'徐家主宅');self.assertEqual(presence['苏婉青']['location'],'市中心顶层公寓');self.assertEqual(self.helper.energy(),before-sp.COSTS['A'])
   with self.assertRaises(rr.ConflictError):self.service.result(task['request_id'],body)
-  self.assertEqual(self.store._files(),after);self.assertEqual(self.helper.energy(),before-5)
+  self.assertEqual(self.store._files(),after);self.assertEqual(self.helper.energy(),before-sp.COSTS['A'])
  def test_paid_missing_or_renamed_conditions_rejected_then_valid_object_passes(self):
   self.begin_apartment();task=self.task('问问今天的安排')
   for value in [None,'',[],{'intensity':'A','progress':False,'scene':'市中心顶层公寓','npc':None,'action_change':False,'stress_count':0,'breakout':[]}]:
@@ -53,7 +53,7 @@ class ActionContractChecks(unittest.TestCase):
  def test_missing_conditions_failure_refunds_once_and_retry_keeps_error(self):
   self.begin_apartment();before=self.helper.energy();task=self.task('先确认一下今天安排');body=self.reply(task,conditions=None)
   result=self.service.result(task['request_id'],body);self.assertEqual(result['task']['status'],'failed');self.assertIn('resolution.conditions',result['task']['error']);self.assertEqual(self.helper.energy(),before)
-  self.service.retry(task['request_id']);retry=self.service.claim()['task'];self.assertIn('resolution.conditions',retry['previous_validation_error']);self.assertEqual(self.helper.energy(),before-15)
+  self.service.retry(task['request_id']);retry=self.service.claim()['task'];self.assertIn('resolution.conditions',retry['previous_validation_error']);self.assertEqual(self.helper.energy(),before-sp.CUSTOM_RESERVE_COST)
   with self.assertRaises(rr.ConflictError):self.service.result(task['request_id'],body)
 
 if __name__=='__main__':unittest.main()

@@ -23,9 +23,9 @@
     "scheme": "fixed_tiers",
     "attribute": "体力",
     "costs": {
-      "A": 5,
-      "B": 10,
-      "C": 15
+      "A": 2,
+      "B": 5,
+      "C": 8
     },
     "intimate_continuation_costs": {
       "A": 1,
@@ -42,16 +42,21 @@
       "C": 7,
       "release": 12
     },
-    "custom_reserve": 15,
+    "hourly_stamina_recovery": {
+      "base": 4,
+      "vitality_pacing": 6,
+      "max_per_step": 24
+    },
+    "custom_reserve": 8,
     "maximum": 100,
-    "minimum_action": 5,
+    "minimum_action": 2,
     "item_recovery_percent": 20,
     "recovery_cycle": "between_completed_overnight_sleeps",
     "overnight": "restore_to_maximum"
   },
   "progression": {
     "clock": "game_day_and_HH:MM",
-    "close_memory": "cross_midnight_or_final_stamina_below_5",
+    "close_memory": "cross_midnight_or_final_stamina_below_2",
     "actions": "accepted_paid_story_actions",
     "legacy_timers": "BUFF/道具/微状态/守护/破局按有效行动；任务按实际面板；监视按人物分档衰减（苏1.5/沈徐2/薇3），每有效行动一次回宅判定",
     "stage_threshold": null,

@@ -63,7 +63,7 @@ huan-yi/                                    # 项目根目录（Android: /storag
 ├── story_service.py                        # 正式互动 HTTP/SSE/Long-Polling 服务（37 路由：含 POST /api/story/undo 5 步无污染撤回、GET /api/story/diagnostics 诊断导出、awaiting_review 偏离裁决 /review-decision、DEFAULT_LIVE_LIMIT=10、compact 演播进度、prefs_epoch 心跳与桥接旧窗清理控制）
 ├── story_compiler.py                       # 只读确定性精编器：Zone 0 冻结规则 + 零漂移脱敏切片 Zone 1 + Zone 2 统一自然语言化道具/按需召回/指纹去重/潜台词清洗/一次性软纠偏 + Stage 2 独立缓存 stage2_system、自由文本道具提示与两级 guardrail_check
 ├── interaction_runtime.py                  # 正式连续互动协议：O(limit) 倒序分页、房间级 present_actors 历史可见性、v2 桥接跳过 170 KB live.txt 懒生成与自动 GC（保近 3 任务）、一次性 persona-correction.json 与 8 类登记操作（含 室内氛围 / use_recovery_item / 自由文本实证守卫）
-├── story_progression.py                    # 确定性资源与推进：双态三档体力(日常5/10/15·亲密1/2/3 + floor 10 + vigor双池)、行动前撤回暂存、断电<=15硬锁、活体导演(75拍+subtext_leak遮掩铁律)、23件商城+剧情内【商城定制】T1~T4分阶解耦锁门、偏好礼确定性加值与非修改器硬护栏
+├── story_progression.py                    # 确定性资源与推进：双态三档体力(日常2/5/8·亲密1/2/3 + floor 10 + vigor双池 + 非亲密跨整点微缓气+4/+6h)、行动前撤回暂存、断电<=15硬锁、活体导演(75拍+subtext_leak遮掩铁律)、23件商城+剧情内【商城定制】T1~T4分阶解耦锁门、偏好礼确定性加值与非修改器硬护栏
 ├── round_runtime.py                        # RoundStore 单一写者事务引擎：可重入 POSIX 锁、_ENGINE_CODE_CACHE、2PC WAL、亲密态 B 档放行与 scene_state 校验
 ├── injection_core.py                       # 底层数值与存档引擎：9 大数值系统 + v4 成人深度机制（主角欲火控欲/5区身体开发与特色部位/5阶魅力收支平衡/私密珍藏盒/三级官能Buff与同室扩香光环/camera_pro低风险/advance_intimate_state）
 ├── story_reading.py                        # 任务级原文提取投影、过期缓存清理与行级读回执认证器

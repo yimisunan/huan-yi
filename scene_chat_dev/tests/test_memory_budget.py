@@ -43,8 +43,8 @@ class MemoryBudgetChecks(ProgressionChecks):
             self.play()
         self.assertEqual(self.layers(),before)
         self.assertEqual(len(ir.records(self.store)),21)
-        self.assertEqual(self.energy(),0)
-        self.assertEqual(sp.state(self.root,self.store._files())['last_closed'],1)
+        self.assertEqual(self.energy(),100-20*sp.COSTS['A'])
+        self.assertEqual(sp.state(self.root,self.store._files())['last_closed'],0)
 
     def test_duplicate_facts_do_not_grow_and_plan_keeps_pending_status(self):
         self.begin(time='09:00')

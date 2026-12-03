@@ -11,7 +11,9 @@ import time
 import round_runtime as rr
 import save_store
 
-COSTS = {'A': 5, 'B': 10, 'C': 15}
+COSTS = {'A': 2, 'B': 5, 'C': 8}
+MIN_ACTION_COST = COSTS['A']
+CUSTOM_RESERVE_COST = COSTS['C']
 TASKS = '.round-runtime/story/tasks.json'
 PURE_ITEM = re.compile(r'\s*使用恢复道具\s*[：:]?\s*(ITEM-\d+)\s*[。！!]?\s*')
 SHOP_ANCHOR = '【商城与回响状态】'
@@ -202,7 +204,7 @@ HOST_SKILLS = (
     {'id': 'biz_radar', 'name': '商战嗅觉增幅', 'track': '商业线', 'cost': 45, 'effect': '触发商业事件(HOST_09~11)时商业嗅觉额外 +2，商业轨道积分产出 +15%'},
     {'id': 'biz_leverage_plus', 'name': '筹码杠杆扩容', 'track': '商业线', 'cost': 75, 'effect': '商业杠杆开启门槛由嗅觉 60 降至 45；单条情报护盾增至 4 次且非目击警惕压制上限提至 14'},
     {'id': 'stealth_cover', 'name': '暗线风声掩护', 'track': '隐秘反侦察', 'cost': 65, 'effect': '全局非目击警惕每小时额外衰减 +1；隔墙声响风险 -25%；远程查看隐蔽装置风险增量降至 +3'},
-    {'id': 'vitality_pacing', 'name': '精力调息统筹', 'track': '节奏续航', 'cost': 55, 'effect': '日常小憩恢复 +25；射后不应期封顶 1 轮；非亲密跨时耐力恢复提至 +12/h'},
+    {'id': 'vitality_pacing', 'name': '精力调息统筹', 'track': '节奏续航', 'cost': 55, 'effect': '日常小憩恢复 +25；射后不应期封顶 1 轮；非亲密跨时宿主体力恢复提至 +6/h、亲密耐力提至 +12/h'},
     {'id': 'social_insight', 'name': '局势与微表情读心', 'track': '心理决策', 'cost': 40, 'effect': '前台显式预警在场角色暗箱裂痕风险与私密礼赠接受倾向；完成任意委托额外 +10% 积分'},
 )
 
@@ -1921,14 +1923,14 @@ def format_surprise_directive(director_roll, catalog=None):
         sd['category'] = cat
         sd['choice_hook_guide'] = (
             '段末---DECISION---的PROMPT与B/C选项须直接锚定本次突发意外作为切入点（禁跳回无关日常寒暄）：'
-            'A（5体力）绅士避嫌或替她保住体面解围；'
-            'B（10体力）借本次意外合法近身协助（如递巾帮拭、扶稳肩臂、代解缠绕、帮遮破绽——严守日常B礼仪边界，却实质拉近距离松动防线）；'
-            'C（15体力）趁着失衡/窘境借势压近、贴耳低语或顺水推舟越界试探。'
+            'A（2体力）绅士避嫌或替她保住体面解围；'
+            'B（5体力）借本次意外合法近身协助（如递巾帮拭、扶稳肩臂、代解缠绕、帮遮破绽——严守日常B礼仪边界，却实质拉近距离松动防线）；'
+            'C（8体力）趁着失衡/窘境借势压近、贴耳低语或顺水推舟越界试探。'
             if is_erotic else
             '段末---DECISION---的PROMPT与B/C选项须直接承接此刻微距契机（禁跳回平淡家常）：'
-            'A（5体力）不动声色收回视线稳住对话；'
-            'B（10体力）借递物/照料顺势靠近半步轻声点破或试探反应；'
-            'C（15体力）主动压近距离或直球撩拨借势推进。'
+            'A（2体力）不动声色收回视线稳住对话；'
+            'B（5体力）借递物/照料顺势靠近半步轻声点破或试探反应；'
+            'C（8体力）主动压近距离或直球撩拨借势推进。'
         )
     if director_roll.get('linked_seed'):
         sd['linked_foreshadowing'] = director_roll['linked_seed']
@@ -2877,9 +2879,9 @@ def config(root):
     value = rr.load_request((Path(root)/'txt文件/互动运行配置.json').read_text(encoding='utf-8'))
     r = value['resource']
     if (value['version'] != 2 or r.get('status') != 'active' or r.get('scheme') != 'fixed_tiers'
-            or r.get('costs') != COSTS or r.get('custom_reserve') != 15
+            or r.get('costs') != COSTS or r.get('custom_reserve') != CUSTOM_RESERVE_COST
             or r.get('attribute') != '体力' or r.get('maximum') != 100
-            or r.get('item_recovery_percent') != 20 or r.get('minimum_action') != 5):
+            or r.get('item_recovery_percent') != 20 or r.get('minimum_action') != MIN_ACTION_COST):
         raise rr.RoundError('固定三档配置非法，禁止隐式降级或重复旧基础费')
     return value
 
@@ -3041,7 +3043,7 @@ def quote(root, files, selected, text, command=None):
             raise rr.RoundError('免费道具只能提交纯使用命令，不可混入额外行动')
     if match:
         item={'code':'use_recovery_item','item_id':match[1]}
-    if runtime['phase']=='resting' or current < 5:
+    if runtime['phase']=='resting' or current < MIN_ACTION_COST:
         if option not in ('REST','BEGIN') or item:
             raise rr.RoundError('体力不足或正在强制休息，普通行动暂停')
         kind='rest'
@@ -4186,9 +4188,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
     data_before=json.loads((files.get('data.json') or b'{}').decode('utf-8'))
     crossed=parsed['runtime']['clock'] is not None and parsed['clock']['day']>parsed['runtime']['clock']['day']
     weekday=derive_weekday(data_before,memory_path.read_text(encoding='utf-8'),parsed['clock'],save_state=st_pre)
+    hours=0
+    clock_hour_ticks=0
     if kind!='item':
         old_clock=runtime['clock'];new_clock=parsed['clock']
         hours=max(0,(minute(new_clock)-minute(old_clock))//60) if old_clock else 0
+        clock_hour_ticks=max(0,(minute(new_clock)//60)-(minute(old_clock)//60)) if old_clock else 0
         runtime['clock']=new_clock
         cur_presence=engine.parse_presence_from_memory(memory_path.read_text(encoding='utf-8'))
         player_loc_now=cur_presence['徐志北']['location']
@@ -4371,9 +4376,26 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 st_ov['panels'][ch][ak]=av
         save_store.save_bundle(stage,st_ov,ly_ov)
         runtime['item_recovered']=0
+    # 非亲密跨完整整点宿主自然微缓气：+4/h（vitality_pacing 专长 +6/h），单次跨时封顶 +24，不绕过整夜满血机制
+    if (kind=='action' and clock_hour_ticks>=1
+            and parsed['sleep']['kind'] not in ('overnight','collapse')
+            and runtime['phase']!='resting'
+            and not bool(intl_pre.get('scene_active'))
+            and not bool((scene_state or {}).get('intimate_active'))):
+        rec_cfg=(config(store.root).get('resource') or {}).get('hourly_stamina_recovery') or {}
+        h_skills_hr=set(((st_pre.get('mechanics') or {}).get('host_skills') or []))
+        hr_rate=int(rec_cfg.get('vitality_pacing',6) if 'vitality_pacing' in h_skills_hr else rec_cfg.get('base',4))
+        hr_cap=max(0,int(rec_cfg.get('max_per_step',24) or 24))
+        cur_mem_hr=memory_path.read_text(encoding='utf-8')
+        cur_sta_hr=engine._read_attr_value(cur_mem_hr,'系统宿主','体力')
+        if cur_sta_hr is not None and cur_sta_hr<100 and hr_rate>0 and hr_cap>0:
+            gain_hr=min(hr_cap,clock_hour_ticks*hr_rate,100-cur_sta_hr)
+            if gain_hr>0:
+                rr._atomic(memory_path,engine._simulate_panel(cur_mem_hr,{'系统宿主':{'体力':cur_sta_hr+gain_hr}}).encode('utf-8'))
+                ev_mech_notes.append(f'跨时缓气回体 +{gain_hr}（{clock_hour_ticks}小时）')
     final=engine._read_attr_value(memory_path.read_text(encoding='utf-8'),'系统宿主','体力')
     guard_pre=parsed.get('stamina_guard') if isinstance(parsed.get('stamina_guard'),dict) else stamina_guard_info(store.root,files)
-    low=(final<5 and not (guard_pre.get('active') and final>=5)) or parsed['sleep']['kind']=='collapse'
+    low=(final<MIN_ACTION_COST and not (guard_pre.get('active') and final>=MIN_ACTION_COST)) or parsed['sleep']['kind']=='collapse'
     was_resting=runtime['phase']=='resting'
     closed=False
     if not was_resting and (crossed or low):
@@ -4381,7 +4403,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
     if kind=='rest' or low:
         if not closed and not was_resting and kind=='rest':
             runtime['last_closed']=runtime['memory_round'];runtime['memory_round']+=1;runtime['closed_by']=body['request_id'];closed=True
-        runtime['phase']='ready' if parsed['sleep']['kind']=='overnight' and final>=5 else 'resting'
+        runtime['phase']='ready' if parsed['sleep']['kind']=='overnight' and final>=MIN_ACTION_COST else 'resting'
     else:runtime['phase']='ready'
     # 最终统一同步 P3 纯 JSON 真相（save_state.json + memory_store.json）与单向可读视图
     st_final,ms_final,_=save_store.load_bundle(stage,sync_txt_drift=True)
