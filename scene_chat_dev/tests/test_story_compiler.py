@@ -495,8 +495,10 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertIn('char.徐志北', z0_f)
         self.assertNotIn('※索引key※', z0_f)
         self.assertNotIn('系统推演：当前可选行动', z0_f)
-        self.assertIn('[D:徐志北] 所以妈是不打算把南城那块地交给他？', z0_f)
-        self.assertNotIn('[D:徐志北] 所以妈是不打算把南城那块地交给他？', z0_s)
+        self.assertIn('[D:徐志北] 行，我晚上顺路开出去停。', z0_f)
+        self.assertNotIn('[D:徐志北] 行，我晚上顺路开出去停。', z0_s)
+        self.assertIn('[D:晚辈] 晚上我顺路挪过去。', z0_f)
+        self.assertNotIn('[D:晚辈] 晚上我顺路挪过去。', z0_s)
 
         state3 = dict(self.state, cast=['沈知韫', '苏婉青', '徐念薇'])
         z1_f = sc.build_zone1_scene(ROOT, state3, state3['cast'], [], self.memory_text, mode='dual_stream_v2', protagonist_style='faithful')
@@ -1456,6 +1458,99 @@ class StoryCompilerTests(unittest.TestCase):
             include_full_anchor=True, mode='dual_stream_v2', protagonist_style='faithful',
         )
         self.assertNotIn('亲密[D:]须边喘边说', delta_daily)
+
+    def test_prose_rhythm_radar_detects_real_save_slop_patterns(self):
+        # 1. Forensic replay of real SEQ 2-5 slop patterns: prop echoes (披肩/袖口), verbatim clause echo,
+        #    89% [pause] broadcaster habit, 0 back-to-back dialogues (1动1说), repeated openings & question endings.
+        slop_history = [
+            {'id': 's2', 'messages': [
+                {'kind': 'action', 'speaker': '徐志北', 'text': '他没急着答，湿袖口搭在栏杆上。'},
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '就是问问。'},
+                {'kind': 'action', 'speaker': '沈知韫', 'text': '她把披肩往颈后拉高了些，脚踝在拖鞋里换了个姿势。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[measured] 棘手谈不上。[pause] [dry] 先看下去再说。'},
+                {'kind': 'action', 'speaker': '沈知韫', 'text': '她手指在披肩边缘捻了两下。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[cool] 你今天问这些，倒不像随口。[pause] [quiet] 那你说说，这笔字该不该签？'},
+            ]},
+            {'id': 's3', 'messages': [
+                {'kind': 'action', 'speaker': '徐志北', 'text': '他没立刻开口，把湿袖口从栏杆上拿下来。'},
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '大哥想让您放心。'},
+                {'kind': 'action', 'speaker': '沈知韫', 'text': '披肩滑到手肘，脚踝在拖鞋里换了个姿势，手指在披肩边上捻了捻。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[quiet] 这两样不是一回事。[pause] [dry] 人还在外地，话先到了。'},
+                {'kind': 'action', 'speaker': '沈知韫', 'text': '她抬手把披肩拉回肩上，袖口扫过桌角。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[cool] 就这么一句让他放心，够不够替他签？[pause] [light] 你觉得呢？'},
+            ]},
+        ]
+        hint = sc.analyze_recent_prose_rhythm(slop_history, current_cast=['沈知韫'], intimate_active=False)
+        self.assertIn('披肩', hint)
+        self.assertIn('没急着/没立刻开口', hint)
+        self.assertIn('[pause]', hint)
+        self.assertIn('1动1说', hint)
+
+        # 2. Chinese "鱼八股" density (不是…是… & ultra-short staccato triplets) + question ending streak
+        fish_history = [
+            {'id': 'f1', 'messages': [
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[dry] 这不是体面，这是算计。嗯。行。走吧。'},
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '我只是提醒一句。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[cool] 那你打算怎么办？'},
+            ]},
+            {'id': 'f2', 'messages': [
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '先看明天消息。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[dry] 不是我多心，是账对不上。你觉得够了吗？'},
+            ]},
+        ]
+        fish_hint = sc.analyze_recent_prose_rhythm(fish_history, current_cast=['沈知韫'], intimate_active=False)
+        self.assertIn('追问句收尾', fish_hint)
+        self.assertIn('不是…是…', fish_hint)
+
+        # 3. Clean natural prose with varied openings, consecutive [D], no prop echoes -> zero noise!
+        clean_history = [
+            {'id': 'c1', 'messages': [
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[matter-of-fact] 物业说车库明天洗地，车挪到东门去。'},
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '行，晚上我顺路挪过去。'},
+                {'kind': 'action', 'speaker': '沈知韫', 'text': '她把钥匙挂回玄关第二个钩，转身进了书房。'},
+            ]},
+            {'id': 'c2', 'messages': [
+                {'kind': 'narration', 'speaker': '', 'text': '客厅电视低低放着晚间财经新闻，阿姨端了切好的橙子放上餐桌。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[warm] 刚切好的，顺手拿两瓣。'},
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '妈你忙完了？'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[dry] 差不多了，剩下的明天进公司再看。'},
+            ]},
+        ]
+        self.assertEqual(sc.analyze_recent_prose_rhythm(clean_history, current_cast=['沈知韫'], intimate_active=False), '')
+
+        # 4. Deterministic rhythm variation roulette fires on daily continuation turns, suppressed on surprise/intimate
+        cue1 = sc._pick_rhythm_variation_cue(clean_history, scene_turns=2, intimate_active=False, has_surprise=False, has_breakout=False)
+        self.assertTrue(bool(cue1))
+        self.assertEqual(sc._pick_rhythm_variation_cue(clean_history, scene_turns=2, intimate_active=True), '')
+        self.assertEqual(sc._pick_rhythm_variation_cue(clean_history, scene_turns=2, has_surprise=True), '')
+
+        # 5. Markdown **bold** sanitizer: heroine short bold -> <emphasis>, narration/action/protagonist -> stripped plain
+        raw_md = (
+            '[N] 灯光下**气氛**微凉。\n'
+            '[A:沈知韫] 她把**快递单**压在桌角。\n'
+            '[D:沈知韫] [quiet] 让**我**放心，还是让他自己放心。\n'
+            '[D:徐志北] 我只是**顺口**问问。\n'
+            '---DECISION---\n'
+            'PROMPT: 接下来怎么接？\n'
+            'A: 转移话题\n'
+            'B: 替她倒杯水\n'
+            'C: 直接追问底细\n'
+        )
+        parsed_md = sc.parse_stream_story(raw_md, allowed_speakers=['沈知韫'], partial=False, allow_player_dialogue=True)
+        msgs_md = parsed_md['messages']
+        self.assertEqual(msgs_md[0]['text'], '灯光下气氛微凉。')
+        self.assertEqual(msgs_md[1]['text'], '她把快递单压在桌角。')
+        self.assertIn('让<emphasis>我</emphasis>放心', msgs_md[2]['text'])
+        self.assertNotIn('**', msgs_md[2]['text'])
+        self.assertEqual(msgs_md[3]['text'], '我只是顺口问问。')
+
+        # 6. Zone 0 base removes plot-bleed exemplar strings ("南城那块地"/"账得算清") & adapts to silent mode cleanly
+        z0_faithful = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='faithful')
+        z0_silent = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='silent')
+        self.assertNotIn('南城那块地', z0_faithful)
+        self.assertNotIn('账得算清', z0_faithful)
+        self.assertIn('打破句句 `[pause]` 播音腔', z0_faithful)
+        self.assertNotIn('[D:徐志北] 行，我晚上顺路开出去停', z0_silent)
 
 
 if __name__ == '__main__':

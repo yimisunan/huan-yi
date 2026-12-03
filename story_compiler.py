@@ -213,8 +213,8 @@ def _strip_kb_noise(content, keep_event_hint=False, mode='foreground',
             text = _LEGACY_ONLY_LABEL_RE.sub('', text)
         if normalize_protagonist_style(protagonist_style) == 'silent':
             text = text.replace(
-                '[D:徐志北] 所以妈是不打算把南城那块地交给他？',
-                '[A:徐志北] 他把茶杯往桌内推了半寸，抬头问起南城那块地是不是不打算交给大哥。',
+                '[D:晚辈] 晚上我顺路挪过去。',
+                '[A:晚辈] 他点头应下，顺手把车钥匙收进口袋。',
             )
     elif mode == 'settlement':
         text = _LEGACY_STAMINA_COMP_RE.sub('', text)
@@ -1601,9 +1601,14 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='faithful'
                 + action_line_rule
                 + dialogue_line_rule +
                 '   [T:角色姓名] 未说出口第一人称心声（在场cast或徐志北；禁声学/XML标签及外层引号；日常先想后说≤3条、亲密场可写至4条撕裂内心戏，禁跨脑回应）\n'
-                '   格式示意（仅示语法，禁照抄内容）：\n'
-                '   [A:沈知韫] 她把对账单往桌角一推，纸边撞到茶碟轻轻一响。\n'
-                '   [D:沈知韫] [tired sigh, warm yet guarded] 这么晚还没睡？[pause] [softening slightly] <soft>手怎么这么凉。</soft>\n'
+                '   格式示意（仅示语法，禁照抄内容；短句单标签直出，不必句句插[pause]）：\n'
+                '   [A:沈知韫] 她把快递单撕下半联，随手压在镇纸底下。\n'
+                '   [D:沈知韫] [matter-of-fact] 物业说车库明天洗地，车挪到东门去。\n'
+                + (
+                    '   [D:徐志北] 行，我晚上顺路开出去停。\n'
+                    if style == 'faithful'
+                    else '   [D:沈知韫] [dry] 钥匙挂玄关第二个钩，别又拿错成老款那把。\n'
+                ) +
                 '   段末三轴抉择块（正文结束另起完整单行 ---DECISION---，三条选项须实质互异）：\n'
                 '   ---DECISION---\n'
                 '   PROMPT: 点明本幕刚浮现的具体变数或两难（≤300字，禁空话）\n'
@@ -1758,6 +1763,28 @@ _CLICHE_MOTIF_PATTERNS = (
     ('锁骨特写', re.compile(r'锁骨')),
     ('沐浴露/洗发水香', re.compile(r'沐浴露|洗发水')),
     ('嘴角/唇角微动', re.compile(r'嘴角|唇角')),
+    ('没急着/没立刻开口', re.compile(r'没(?:急着|立刻|马上)(?:答|开口|接话|应|回)')),
+)
+
+_DYNAMIC_PROP_LEXICON_RE = re.compile(
+    r'披肩|袖口|袖子|毛巾|拖鞋|藤椅|栏杆|碎发|耳后|发夹|茶杯|茶盏|咖啡杯|酒杯|玻璃杯|'
+    r'手机|屏幕|文件|报表|账单|抱枕|窗帘|画笔|画刀|画布|烟灰缸|打火机|领口|纽扣|扣子|'
+    r'高跟鞋|丝袜|裙摆|衣角|手帕|桌角|门框|门把|水滴|水汽|玻璃门|茶几|沙发|雨滴|雨声|'
+    r'衣摆|衣领|发梢|脚踝|腕表|戒指|项链|耳环|餐巾|筷子|勺子|汤匙|茶壶|水壶|平板|'
+    r'键盘|鼠标|眼镜|镜框|枕头|被角|床单|靠垫'
+)
+_ANTITHESIS_SLOP_RE = re.compile(
+    r'不是[^，。！？\n]{1,18}[，,]?\s*(?:而是|是)[^，。！？\n]{1,18}|这不是[^。！？\n]{1,14}[。，]\s*这是'
+)
+_STACCATO_SLOP_RE = re.compile(r'(?:^|[。！？\n])[^，。！？\n]{1,4}。(?:[^，。！？\n]{1,4}。){2,}')
+_PAUSE_TAG_RE = re.compile(r'\[pause\]', re.IGNORECASE)
+_CLAUSE_SPLIT_RE = re.compile(r'[，,。！？!?；;、\n]+')
+_RHYTHM_VARIATION_LENSES = (
+    ('object', '本幕可从手边物件的声响或阻力切入，日常句平淡直陈，不必每句加心理注解。'),
+    ('dialogue', '本幕对白可放快节奏，自然接话处直接连发两句[D]，不必每句前后都垫动作。'),
+    ('busy', '本幕可让在场人物先自顾忙手头琐事随口搭话，话锋自然留白不刻意抛考题。'),
+    ('plain', '本幕保持松弛白描，三成以上普通动作与回答直落地面，不强凹金句或微表情特写。'),
+    ('interrupt', '本幕可带一点生活毛边（如半截话咽回、临时改口或顺手岔开），破除工整问答感。'),
 )
 
 
@@ -1786,6 +1813,154 @@ def _extract_recent_cliche_motifs(history):
         ordered = [label for label, _ in _CLICHE_MOTIF_PATTERNS if label in union_hits]
         return ordered[:4]
     return []
+
+
+def _extract_dynamic_prop_echoes(recent_turns):
+    """Detect scene-local props or verbatim action clauses recycled across >=2 of the last 4 turns."""
+    if len(recent_turns) < 2:
+        return [], []
+    prop_turns = {}
+    prop_counts = {}
+    clause_turns = {}
+    for idx, turn in enumerate(recent_turns):
+        na_texts = []
+        for m in turn.get('messages') or ():
+            if isinstance(m, dict) and m.get('kind') in ('narration', 'action') and isinstance(m.get('text'), str):
+                na_texts.append(m['text'])
+        blob = '\n'.join(na_texts)
+        if not blob:
+            continue
+        for tok in _DYNAMIC_PROP_LEXICON_RE.findall(blob):
+            prop_counts[tok] = prop_counts.get(tok, 0) + 1
+            prop_turns.setdefault(tok, set()).add(idx)
+        for seg in _CLAUSE_SPLIT_RE.split(blob):
+            clean_seg = seg.strip().strip('｛｝{}')
+            if 6 <= len(clean_seg) <= 18 and '｜' not in clean_seg:
+                clause_turns.setdefault(clean_seg, set()).add(idx)
+
+    hot_props = [
+        tok for tok, tset in prop_turns.items()
+        if len(tset) >= 2 and prop_counts.get(tok, 0) >= 3
+    ]
+    hot_props.sort(key=lambda t: (-len(prop_turns[t]), -prop_counts[t], t))
+
+    echo_clauses = [
+        cl for cl, tset in clause_turns.items()
+        if len(tset) >= 2
+    ]
+    echo_clauses.sort(key=lambda c: (-len(clause_turns[c]), -len(c), c))
+    return hot_props[:3], echo_clauses[:1]
+
+
+def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=False):
+    """Zero-latency Python stylometry radar across recent committed turns (placed in Zone 2 delta)."""
+    if not isinstance(history, (list, tuple)) or not history:
+        return ''
+    recent_turns = [t for t in history if isinstance(t, dict)][-4:]
+    if not recent_turns:
+        return ''
+
+    parts = []
+    # 1. Classic stage clichés + dynamic local prop/clause echoes
+    classic_cliches = _extract_recent_cliche_motifs(recent_turns[-2:])
+    hot_props, echo_clauses = _extract_dynamic_prop_echoes(recent_turns)
+    avoid_items = []
+    for item in (*classic_cliches, *hot_props, *echo_clauses):
+        if item not in avoid_items:
+            avoid_items.append(item)
+    if avoid_items:
+        parts.append(
+            f'近几幕反复用过[{" / ".join(avoid_items[:4])}]，本幕请切离这些小动作或物件，改写全新细节或直接推进对话。'
+        )
+
+    last2 = recent_turns[-2:]
+    struct_cues = []
+
+    # 2. Broadcaster [pause] overload in heroine dialogue
+    if not intimate_active:
+        heroine_d_total = 0
+        heroine_d_pause = 0
+        for turn in last2:
+            for m in turn.get('messages') or ():
+                if (
+                    isinstance(m, dict)
+                    and m.get('kind') == 'dialogue'
+                    and m.get('speaker') in ('沈知韫', '苏婉青', '徐念薇')
+                    and isinstance(m.get('text'), str)
+                ):
+                    heroine_d_total += 1
+                    if _PAUSE_TAG_RE.search(m['text']):
+                        heroine_d_pause += 1
+        if heroine_d_total >= 4 and (heroine_d_pause / heroine_d_total) >= 0.65:
+            struct_cues.append('近两幕多数台词机械插[pause]，本幕短句请单标签一气说完，仅在真语锋拐弯处用1次停顿。')
+
+    # 3. Rigid 1-action-1-dialogue stage-script cadence (zero dialogue->dialogue pairs)
+    total_d = 0
+    consec_d = 0
+    for turn in last2:
+        msgs = [m for m in (turn.get('messages') or ()) if isinstance(m, dict)]
+        prev_kind = ''
+        for m in msgs:
+            k = m.get('kind')
+            if k == 'dialogue':
+                total_d += 1
+                if prev_kind == 'dialogue':
+                    consec_d += 1
+            prev_kind = k
+    if total_d >= 6 and consec_d == 0:
+        struct_cues.append('近两幕全为1动1说交替，本幕可在自然接话或交锋处连发2句[D]，不必每句前后都垫动作。')
+
+    # 4. Monotonous opening structure & rhetorical test-question ending streak
+    if len(last2) == 2:
+        openings = []
+        end_questions = 0
+        for turn in last2:
+            msgs = [m for m in (turn.get('messages') or ()) if isinstance(m, dict) and isinstance(m.get('text'), str)]
+            if msgs:
+                openings.append((msgs[0].get('kind'), msgs[0].get('speaker', '')))
+                last_d = next((m for m in reversed(msgs) if m.get('kind') == 'dialogue'), None)
+                if last_d:
+                    plain_d = _ANY_XML_TAG_RE.sub('', _ANY_VOICE_BRACKET_RE.sub('', last_d['text'])).strip()
+                    if plain_d.endswith(('？', '?')):
+                        end_questions += 1
+        if len(openings) == 2 and openings[0] == openings[1] and openings[0][0] in ('action', 'narration'):
+            struct_cues.append('近两幕起手结构相同，本幕请换从对方先开口、物件声响或直入对白切入。')
+        if end_questions == 2:
+            struct_cues.append('近两幕皆以追问句收尾，本幕请改落在动作、转身忙手头事或自然留白。')
+
+    # 5. Chinese "鱼八股" density (不是…而是/是… & ultra-short staccato triplets)
+    slop_hits = 0
+    for turn in last2:
+        blob = '\n'.join(
+            str(m.get('text') or '')
+            for m in (turn.get('messages') or ())
+            if isinstance(m, dict)
+        )
+        slop_hits += len(_ANTITHESIS_SLOP_RE.findall(blob)) + len(_STACCATO_SLOP_RE.findall(blob))
+    if slop_hits >= 2:
+        struct_cues.append('近两幕「不是…是…」或极短句连发偏多，本幕请改用自然长短错落直陈句。')
+
+    # Keep total hint compact (at most 3 directives total) so Zone 2 stays crisp and high-attention.
+    max_struct = 2 if parts else 3
+    parts.extend(struct_cues[:max_struct])
+    return ' '.join(parts)
+
+
+def _pick_rhythm_variation_cue(history, *, scene_turns=0, intimate_active=False, has_surprise=False, has_breakout=False):
+    """Deterministically rotate a lightweight positive opening/pacing lens when no surprise/breakout competes."""
+    if has_surprise or has_breakout or intimate_active or int(scene_turns or 0) < 1:
+        return ''
+    valid_hist = [t for t in (history or ()) if isinstance(t, dict)]
+    if not valid_hist:
+        return ''
+    prev_msgs = [m for m in (valid_hist[-1].get('messages') or ()) if isinstance(m, dict)]
+    prev_first_kind = prev_msgs[0].get('kind', '') if prev_msgs else ''
+    candidates = [
+        (tag, text) for tag, text in _RHYTHM_VARIATION_LENSES
+        if not (prev_first_kind == 'dialogue' and tag == 'dialogue')
+    ] or list(_RHYTHM_VARIATION_LENSES)
+    idx = (len(valid_hist) + int(scene_turns or 0)) % len(candidates)
+    return candidates[idx][1]
 
 
 ANCHOR_HISTORY_MODES = ('balanced', 'full')
@@ -2248,11 +2423,23 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         if intimate_body:
             delta['intimate_craft_guide'] = intimate_body
             newly_injected_guides.append('intimate')
-    recent_cliches = _extract_recent_cliche_motifs(history or new_history_only)
-    if recent_cliches:
-        delta['fresh_detail_hint'] = (
-            f'近两幕已用过[{" / ".join(recent_cliches)}]，本幕请换用全新的日常动作或生活杂务细节，勿重复同一小动作。'
-        )
+    rhythm_hist = history or new_history_only
+    prose_hint = analyze_recent_prose_rhythm(
+        rhythm_hist,
+        current_cast=cast,
+        intimate_active=intimate_active_now,
+    )
+    if prose_hint:
+        delta['fresh_detail_hint'] = prose_hint
+    rhythm_cue = _pick_rhythm_variation_cue(
+        rhythm_hist,
+        scene_turns=scene_turns,
+        intimate_active=intimate_active_now,
+        has_surprise=bool(sd),
+        has_breakout=bool(breakout_hint),
+    )
+    if rhythm_cue:
+        delta['rhythm_cue'] = rhythm_cue
 
     held_view = []
     for i in (state.get('items') or []):
@@ -3310,18 +3497,45 @@ def _unwrap_stream_markdown_fence(text):
     return text
 
 
+_MD_BOLD_RE = re.compile(r'\*\*([^\n*]{1,32}?)\*\*')
+_HEROINE_SPEAKER_SET = frozenset({'沈知韫', '苏婉青', '徐念薇'})
+
+
+def _clean_stray_markdown_bold(text, *, kind, speaker):
+    """Strip leaked Markdown **bold** from story prose; convert 1-6 char emphasis in heroine [D:] to <emphasis>."""
+    if '**' not in (text or ''):
+        return text
+
+    def _repl(m):
+        inner = m.group(1)
+        clean_in = inner.strip()
+        if (
+            kind == 'dialogue'
+            and speaker in _HEROINE_SPEAKER_SET
+            and 1 <= len(clean_in) <= 6
+            and not re.search(r'[<>[\]{}｜|。！？\n]', clean_in)
+        ):
+            return f'<emphasis>{clean_in}</emphasis>'
+        return inner
+
+    return _MD_BOLD_RE.sub(_repl, text)
+
+
 def _normalize_stream_node(kind, who, body):
     text = (body or '').strip()
     if not text:
         return []
     if kind == 'narration':
         cleaned = _ANY_XML_TAG_RE.sub('', _DRAMA3_XML_STRIP_RE.sub('', _ANY_VOICE_BRACKET_RE.sub('', text))).strip() or text
+        cleaned = _clean_stray_markdown_bold(cleaned, kind='narration', speaker='')
         return [{'kind': 'narration', 'speaker': '', 'text': cleaned}]
     if kind == 'action':
         cleaned = _ANY_XML_TAG_RE.sub('', _DRAMA3_XML_STRIP_RE.sub('', _ANY_VOICE_BRACKET_RE.sub('', text))).strip() or text
+        cleaned = _clean_stray_markdown_bold(cleaned, kind='action', speaker=who)
         return [{'kind': 'action', 'speaker': who, 'text': cleaned}]
     if kind == 'thought':
         cleaned = _ANY_XML_TAG_RE.sub('', _DRAMA3_XML_STRIP_RE.sub('', _ANY_VOICE_BRACKET_RE.sub('', text))).strip() or text
+        cleaned = _clean_stray_markdown_bold(cleaned, kind='thought', speaker=who)
         qm = _OUTER_QUOTES_ONLY_RE.match(cleaned)
         if qm:
             inner = (qm.group(1) or qm.group(2) or qm.group(3) or qm.group(4) or '').strip()
@@ -3336,6 +3550,7 @@ def _normalize_stream_node(kind, who, body):
         text = _ANY_XML_TAG_RE.sub('', _DRAMA3_XML_STRIP_RE.sub('', _ANY_VOICE_BRACKET_RE.sub('', text))).strip() or text
     else:
         text = _strip_unknown_xml_tags(text).strip() or text
+    text = _clean_stray_markdown_bold(text, kind='dialogue', speaker=who)
     tm = _LEADING_VOICE_TAGS_RE.match(text)
     leading_tags = (tm.group(1) or '').strip() if tm else ''
     rest = (tm.group(2) or '').strip() if tm else text
@@ -3361,6 +3576,7 @@ def _normalize_stream_node(kind, who, body):
         starts_first_second = bool(re.match(r'^(?:我|你|您|咱们|我们|你们)(?:们|[，,。、\s]|$)', act_raw))
         if speech_raw and is_third_person_lead and not starts_first_second and not act_raw.startswith(('｛', '{', '[')):
             act_clean = _ANY_XML_TAG_RE.sub('', _DRAMA3_XML_STRIP_RE.sub('', _ANY_VOICE_BRACKET_RE.sub('', act_raw))).strip()
+            act_clean = _clean_stray_markdown_bold(act_clean, kind='action', speaker=who)
             act_clean = act_clean.rstrip('，,、；;：: ')
             if act_clean and act_clean[-1] not in '。！？!?…':
                 act_clean += '。'
