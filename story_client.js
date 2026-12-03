@@ -9690,7 +9690,7 @@
     void enqueue(ready.text, ready.op || null, ready.optionId || 'CUSTOM');
   }
 
-  function stageInkCommit({ text, rawDraft, op = null, optionId = 'CUSTOM', source = 'inline', attached = null, cost = 15 }) {
+  function stageInkCommit({ text, rawDraft, op = null, optionId = 'CUSTOM', source = 'inline', attached = null, cost = customReserveCost() }) {
     clearInkCommit();
     disarmChoice();
     uiCue('tap');
@@ -9746,11 +9746,21 @@
 
   async function enqueue(text, op = null, optionId = 'CUSTOM') {
     if (baseBlocked() || !text.trim() || (optionId !== 'BEGIN' && !canDecide())) return;
-    if (optionId !== 'REST' && optionId !== 'BEGIN' && (
-      resting() || !afford(optionId === 'CUSTOM'
-        ? (/^\s*使用恢复道具\s*[：:]?\s*ITEM-\d+\s*[。！!]?\s*$/.test(text) ? 0 : 15)
-        : optionCost(optionId))
-    )) return;
+    if (optionId !== 'REST' && optionId !== 'BEGIN') {
+      const neededCost = optionId === 'CUSTOM'
+        ? (/^\s*使用恢复道具\s*[：:]?\s*ITEM-\d+\s*[。！!]?\s*$/.test(text) ? 0 : customReserveCost())
+        : optionCost(optionId);
+      if (resting() || !afford(neededCost)) {
+        if (optionId === 'CUSTOM' && !op && !cache.draft) {
+          cache.draft = text;
+          syncDraftInputs(text);
+          save();
+        }
+        controls();
+        toast(resting() ? '体力已尽，请先进入休息过渡' : ('当前体力不足以暂扣 ' + neededCost + ' 体力'));
+        return;
+      }
+    }
     const selected = { segment_id: optionId === 'BEGIN' ? '' : snapshot.playback.segment_id, option_id: optionId };
     unlock();
     cache.pending = {

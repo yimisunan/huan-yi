@@ -302,6 +302,12 @@ async function run() {
     assert.match(cssSource, /\.audio-vol-slider/);
     assert.match(cssSource, /\.reward-pill \.pill-after/);
 
+    assert.match(storySource, /function stageInkCommit\([^)]*cost\s*=\s*customReserveCost\(\)/);
+    const enqueueSrc = storySource.match(/async function enqueue\([\s\S]*?\n  \}/);
+    assert.ok(enqueueSrc, 'story_client.js missing enqueue()');
+    assert.match(enqueueSrc[0], /customReserveCost\(\)/, 'enqueue() must use customReserveCost() for CUSTOM reserve check');
+    assert.doesNotMatch(enqueueSrc[0], /\?\s*0\s*:\s*15\b/, 'enqueue() must not hardcode 15 stamina reserve');
+
     console.log('PASS story_client & main_template: 4-speaker allowlist, Drama 3 director tag hiding, cache invalidation, ambient soundscape/ducking/prosody, Scheme A+B confirm & v3 Archive Center');
     console.log('All frontend checks passed; external requests: 0');
 }
