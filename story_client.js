@@ -1686,7 +1686,7 @@
           url: slots[slotKey],
           slot: slotKey,
           label: tagText || VISUAL_SLOT_LABELS[slotKey] || slotKey,
-          pos: slotKey === 'into' || slotKey.startsWith('mood_') ? '50% 22%' : '50% 16%'
+          pos: slotKey === 'into' || slotKey.startsWith('mood_') ? '50% 16%' : '50% 6%'
         }
       : null;
 
@@ -2608,7 +2608,11 @@
     if (!el || typeof el.querySelector !== 'function') return;
     const obs = ensurePlateObserver();
     if (!obs) return;
-    const img = el.classList?.contains('cinema-plate-img') ? el : el.querySelector('.cinema-plate-img');
+    const img = el.classList?.contains('cinema-plate-backdrop') || el.classList?.contains('cinema-plate-img')
+      ? el
+      : (el.classList?.contains('is-char')
+          ? el.querySelector('.cinema-plate-backdrop')
+          : el.querySelector('.cinema-plate-img'));
     if (img && img.dataset?.plateObserved !== '1') {
       img.dataset.plateObserved = '1';
       try { obs.observe(img); } catch (_) {}
@@ -2662,17 +2666,18 @@
     const center = rect.top + rect.height / 2;
     const targets = plateObserver
       ? Array.from(visiblePlates)
-      : Array.from(stream.querySelectorAll('.cinema-plate-img'));
+      : Array.from(stream.querySelectorAll('.cinema-plate.is-scene .cinema-plate-img, .cinema-plate.is-char .cinema-plate-backdrop'));
     for (const img of targets) {
       if (!img || !img.parentElement || (img.isConnected === false)) {
         visiblePlates.delete(img);
         continue;
       }
+      const isBackdrop = img.classList?.contains('cinema-plate-backdrop');
       const r = img.parentElement.getBoundingClientRect();
       if (r.bottom < rect.top - 40 || r.top > rect.bottom + 40) continue;
       const rel = ((r.top + r.height / 2) - center) / rect.height;
       const shift = Math.max(-12, Math.min(12, rel * 22));
-      img.style.transform = 'scale(1.08) translateY(' + shift.toFixed(1) + 'px)';
+      img.style.transform = (isBackdrop ? 'scale(1.24) translateY(' : 'scale(1.08) translateY(') + shift.toFixed(1) + 'px)';
     }
   }
 
@@ -4326,20 +4331,35 @@
     const btn = node('button', 'cinema-plate is-char');
     btn.type = 'button';
     btn.dataset.plateId = 'char:' + turnId + ':' + speaker + ':' + asset.slot;
+    const plateSrc = withThumb(asset.url, 'plate');
     const frame = node('div', 'cinema-plate-frame');
+    const bg = node('img', 'cinema-plate-backdrop');
+    bg.src = plateSrc;
+    bg.alt = '';
+    bg.setAttribute('aria-hidden', 'true');
+    bg.loading = 'lazy';
+    bg.decoding = 'async';
     const im = node('img', 'cinema-plate-img');
-    im.src = withThumb(asset.url, 'plate');
+    im.src = plateSrc;
     im.alt = speaker + '剧照';
-    im.style.objectPosition = asset.pos || '50% 18%';
     im.loading = 'lazy';
     im.decoding = 'async';
-    const tag = node('span', 'cinema-plate-tag', asset.label || '登场定格');
-    const cap = node('div', 'cinema-plate-caption');
-    const titles = node('div', 'cinema-plate-titles');
-    titles.append(node('strong', '', speaker), node('span', '', subText || (CHAR_META[speaker]?.role || '同席聚焦')));
-    cap.append(titles, node('span', 'cinema-plate-hint', '按住/轻触细赏'));
-    frame.append(im, node('div', 'cinema-plate-scrim'), tag, cap);
-    btn.append(frame);
+    frame.append(bg, node('div', 'cinema-plate-scrim'), im);
+
+    const foot = node('div', 'cinema-plate-foot');
+    const meta = node('div', 'cinema-plate-meta');
+    const heading = node('div', 'cinema-plate-heading');
+    heading.append(
+      node('strong', 'cinema-plate-name', speaker),
+      node('span', 'cinema-plate-badge', asset.label || '登场定格')
+    );
+    meta.append(
+      heading,
+      node('span', 'cinema-plate-sub', subText || (CHAR_META[speaker]?.role || '同席聚焦'))
+    );
+    foot.append(meta, node('span', 'cinema-plate-hint', '按住/轻触细赏'));
+
+    btn.append(frame, foot);
     bindHoldGaze(btn, speaker, { slot: asset.slot });
     return btn;
   }
