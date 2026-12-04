@@ -866,6 +866,58 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         self.assertIn('【外貌·美人肖像与敏感锚点】', z1_shen)
         self.assertIn('纤细脚踝与绝色玉足', z1_shen)
 
+    def test_embodied_2p_pov_gaze_anchor_and_prose_drift_radars(self):
+        # 1. Even in calm daily mode (欲望=0, intimate_active=False), Zone 2 injects pov_gaze_anchor for present heroines
+        proj = {'text': '', 'current': None, 'index': [], 'transfers': {}, 'limits': {}}
+        mem = (self.root / rr.FILES[0]).read_text(encoding='utf-8')
+        daily_state = {
+            'location': '公司',
+            'cast': ['沈知韫'],
+            'panels': [
+                '[系统宿主] 体力 95 | 商业嗅觉 16 | 魅力 72',
+                '[沈知韫] 好感 86 | 羞耻 96 | 欲望 0 | 堕落 0 | 高潮 0 | 体力 95 | 被动 Lv.1',
+            ],
+            'intimate': {'privacy': 'locked_private', 'scene_active': False, 'wetness': {'沈知韫': 0}, 'body_dev': {'沈知韫': {}}},
+        }
+        delta_daily = json.loads(sc.build_user_delta(
+            ROOT, daily_state, proj, history=[], new_history_only=[],
+            text='妈，这份文件第三页我核完了。', selected=None, resolved_op=None, intent_evidence=None,
+            preview_cost={'before': 95, 'reserved': 2},
+            runtime={'clock': {'day': 1, 'time': '20:10'}, 'memory_round': 1, 'phase': 'ready'},
+            memory_text=mem, include_full_anchor=False, mode='dual_stream_v2',
+        ))
+        self.assertIn('pov_gaze_anchor', delta_daily)
+        self.assertIn('第二人称「你」', delta_daily['pov_gaze_anchor'])
+        self.assertIn('沈知韫', delta_daily['pov_gaze_anchor'])
+        self.assertIn('青筋', delta_daily['pov_gaze_anchor'])
+
+        # 2. Replay exact 存档.zip SEQ 17 prose -> radar catches BOTH 3rd-person "他" drift AND clinical-ugly grit words
+        seq17_hist = [{
+            'id': 'seq-17',
+            'messages': [
+                {'kind': 'action', 'speaker': '徐志北', 'text': '他蹲下去，掌心托住那只脚的足跟。'},
+                {'kind': 'narration', 'speaker': '', 'text': '她一屁股坐进椅面，脚背的皮肤薄得能看见青筋，踝骨那儿凸出一个尖，那半截脚背就悬在他掌心上方。'},
+                {'kind': 'action', 'speaker': '徐志北', 'text': '他没放，拇指从足跟往上压进足心里揉。'},
+            ],
+        }]
+        hint_seq17 = sc.analyze_recent_prose_rhythm(seq17_hist, current_cast=['沈知韫'], intimate_active=True)
+        self.assertIn('第二人称「你」', hint_seq17)
+        self.assertIn('枯涩出戏词', hint_seq17)
+        self.assertIn('青筋', hint_seq17)
+
+        # 3. 3 consecutive sterile office turns (in 2nd-person 你, no figure description) trigger figure-gaze drought radar
+        sterile_3 = [
+            {'id': f'st-{i}', 'messages': [
+                {'kind': 'action', 'speaker': '徐志北', 'text': f'你把第{i}页文件推过去。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[dry] 这笔账明天上午八点半复核。'},
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '好的，我记下了。'},
+            ]}
+            for i in range(1, 4)
+        ]
+        hint_drought = sc.analyze_recent_prose_rhythm(sterile_3, current_cast=['沈知韫'], intimate_active=False)
+        self.assertIn('女主身材视觉吸引', hint_drought)
+        self.assertNotIn('第三人称', hint_drought)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1616,8 +1616,8 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='faithful'
         if mode == 'dual_stream_v2':
             if style == 'faithful':
                 protagonist_rule = (
-                    '   - 主角具身在场（忠实演绎·行动必演）：开场先以 [A:徐志北]/[N] 将玩家本轮行动与身体感知自然演进画面（动作轨迹+接触部位具体触感与主角体感，禁跳过动作直接切NPC），允许输出 1～3 句贴合原意图的简短 [D:徐志北] 口语（≤40字、默认静音可在语音设置开启配音，禁任何声学/XML标签）；'
-                    '称呼沿用玩家原输入称谓（不擅自直呼母亲/姐姐/嫂子名字），括号无声示意不改写喊话，不代增新决定、承诺、烈度升级或未授权反派滤镜。\n'
+                    '   - 主角具身在场（忠实演绎·「你」视角必演）：[N]/[A:徐志北]全程用第二人称「你」锚定随身视距与体感（严禁写成第三人称「他/徐志北」），开场先演玩家行动轨迹与触感，允许 ≤3 句贴合原意图的简短 [D:徐志北]（≤40字、禁声学/XML标签）；'
+                    '称呼沿用玩家原词，括号无声示意不改写喊话，不代增决定、承诺、烈度升级或未授权反派滤镜。\n'
                 )
                 action_line_rule = (
                     '   [A:角色姓名] 归属明确的具体动作（在场人物或徐志北；禁任何声学/XML标签；高羞耻身体露馅时可用 ｛表面端庄｜本能破绽｝）\n'
@@ -1627,7 +1627,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='faithful'
                 )
             else:
                 protagonist_rule = (
-                    '   - 主角具身在场（仅动作感官·行动必演）：严禁输出 [D:徐志北]；开场先以 [A:徐志北]/[N] 将玩家本轮行动、间接追问与身体接触第一手触感自然演进画面，禁跳过主角动作写成隐身摄像机。\n'
+                    '   - 主角具身在场（仅动作感官·「你」视角必演）：严禁输出 [D:徐志北]；[N]/[A:徐志北]全程用第二人称「你」演进玩家行动、间接追问与第一手触感，禁写成第三人称「他」或隐身摄像机。\n'
                 )
                 action_line_rule = (
                     '   [A:角色姓名] 归属明确的具体动作（在场人物或徐志北；玩家提问亦用 [A:徐志北]/[N] 间接表达，严禁 [D:徐志北]；禁任何声学/XML标签；高羞耻身体露馅可用 ｛表面端庄｜本能破绽｝）\n'
@@ -1988,9 +1988,55 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
     if slop_hits >= 2:
         struct_cues.append('近两幕「不是…是…」或极短句连发偏多，本幕请改用自然长短错落直陈句。')
 
-    # Keep total hint compact (at most 3 directives total) so Zone 2 stays crisp and high-attention.
+    # Keep existing rhythm hints intact (at most 2-3), then append high-priority POV / beauty guardrails.
     max_struct = 2 if parts else 3
     parts.extend(struct_cues[:max_struct])
+
+    # 6. 3rd-person protagonist pronoun drift detector ("他/徐志北" in [A:徐志北] or protagonist-referent [N])
+    last_turn = recent_turns[-1]
+    last_msgs = [m for m in (last_turn.get('messages') or ()) if isinstance(m, dict) and isinstance(m.get('text'), str)]
+    protag_3p_hits = 0
+    protag_2p_hits = 0
+    xu_cy_present = '徐承邺' in set(current_cast or ())
+    _protag_n_3p_re = re.compile(r'徐志北|在他掌心|在他手|在他肩|在他颈|在他耳|朝他这边|落到他脸上|落在他脸上|他蹲|他站着|他抬手|他没放')
+    for m in last_msgs:
+        k = m.get('kind')
+        sp_name = str(m.get('speaker') or '')
+        txt = m['text']
+        if k == 'action' and sp_name == '徐志北':
+            protag_3p_hits += len(re.findall(r'他|徐志北', txt))
+            protag_2p_hits += txt.count('你')
+        elif k == 'narration':
+            protag_2p_hits += txt.count('你')
+            if not xu_cy_present:
+                protag_3p_hits += len(_protag_n_3p_re.findall(txt))
+    if protag_3p_hits >= 2 and protag_2p_hits < protag_3p_hits:
+        parts.append('上幕将主角写成第三人称「他/徐志北」，本幕[N]与[A:徐志北]务必切回第二人称「你」随身主观视距（你的视线/你伸手/你掌心），彻底消除上帝视角摄像机感。')
+
+    # 7. Clinical/unflattering grit words & 3-turn heroine figure-gaze drought detector
+    heroines_in_cast = [c for c in (current_cast or ()) if c in PEOPLE]
+    if heroines_in_cast:
+        _clinical_ugly_re = re.compile(r'青筋|骨节分明|骨节显得|一屁股|凸出一个尖|凸出一块|浅筋一条条')
+        _figure_allure_re = re.compile(r'曲线|丰盈|饱满|圆润|弧度|深沟|乳沟|细腰|腰臀|臀线|大腿|小腿|玉足|雪白|冷白|白皙|黑丝|锁骨|酥胸|丰腴|曼妙|修长|纤细')
+        ugly_hits = []
+        for turn in last2:
+            for m in (turn.get('messages') or ()):
+                if isinstance(m, dict) and m.get('kind') in ('narration', 'action') and isinstance(m.get('text'), str):
+                    for hit in _clinical_ugly_re.findall(m['text']):
+                        if hit not in ugly_hits:
+                            ugly_hits.append(hit)
+        if ugly_hits:
+            parts.append(f'近幕出现枯涩出戏词[{"/".join(ugly_hits[:3])}]，本幕严禁把美人写老写瘪，请从你的眼下机位刻画丰盈曲线、雪白肤质、衣料绷紧弧度或黑丝美腿玉足的视觉吸引力。')
+        elif len(recent_turns) >= 3:
+            last3_blob = '\n'.join(
+                str(m.get('text') or '')
+                for turn in recent_turns[-3:]
+                for m in (turn.get('messages') or ())
+                if isinstance(m, dict) and m.get('kind') in ('narration', 'action')
+            )
+            if not _figure_allure_re.search(last3_blob):
+                parts.append('近几幕缺少从你眼下机位捕获的女主身材视觉吸引，本幕请借动作与光线自然写实 1～2 笔勾住你视线的曲线、肤质或腿腰胸细节。')
+
     return ' '.join(parts)
 
 
@@ -2472,6 +2518,20 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             delta['intimate_craft_guide'] = intimate_body
             newly_injected_guides.append('intimate')
     if cast:
+        _heroines_here = [c for c in cast if c in PEOPLE]
+        if _heroines_here:
+            _gaze_focus_map = {
+                '沈知韫': '沈知韫（收腰衬衫胸前饱满弧度、包臀裙/缎裙绷出的丰腴腰臀线、超薄黑丝美腿与雪白玉足）',
+                '苏婉青': '苏婉青（深领雪白锁骨与饱满36D深沟弧度、纤细软腰与丰盈臀线）',
+                '徐念薇': '徐念薇（冷白修长美腿、细窄腰臀轮廓、细腻冷白玉手与纤细腕骨）',
+            }
+            _focus_str = '；'.join(_gaze_focus_map[h] for h in _heroines_here if h in _gaze_focus_map)
+            delta['pov_gaze_anchor'] = (
+                '【第二人称「你」随身视距与美人显影】'
+                '1) [N]与[A:徐志北]全程用第二人称「你」锚定你的眼下机位、掌心与体温（严禁把主角写成第三人称「他/徐志北」或上帝视角穿墙看桌底），[T:徐志北]用「我」；'
+                f'2) 依你此刻俯视/平视/半蹲仰视的真实机位，每幕自然捕入 1～2 笔直击你眼球的身材曲线、衣料绷紧弧度或肤质光泽（重点：{_focus_str}），连带半拍视线停顿或心头一热；'
+                '3) 严禁用「青筋」「骨节分明」「踝骨凸出个尖」「一屁股坐下」等枯涩词把美人写丑。'
+            )
         _pm_sens = _parse_panel_map((state or {}).get('panels', []))
         _wet_sens = intl_now.get('wetness') if isinstance(intl_now.get('wetness'), dict) else {}
         _high_arousal_now = False
@@ -2714,6 +2774,25 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     if unchanged_blocks:
         delta['unchanged_from_prev_turn'] = unchanged_blocks
 
+    _item_op_codes_z2 = (
+        'use_item', 'transfer_item', 'deploy_item', 'retrieve_item',
+        'inspect_deployed', 'use_recovery_item', 'batch_item_actions',
+    )
+    _has_explicit_item_op = (
+        isinstance(resolved_op, dict) and resolved_op.get('code') in _item_op_codes_z2
+    ) or (
+        isinstance(operation_context, dict) and bool(operation_context.get('requested'))
+        and isinstance(operation_context.get('detail'), dict)
+        and operation_context['detail'].get('kind') in _item_op_codes_z2
+    )
+    if held_view and not _has_explicit_item_op and not find_mentioned_items(turn_probe_text, held_view):
+        delta['held_items_guard'] = (
+            '【随身道具静置红线】held_items 中的道具当前全部静置在你的随身口袋/包内。'
+            '本轮未在 operation_context 下达道具操作且 player_input 未点名使用/赠予/布控，'
+            '严禁擅自掏出、拧开、倒抹、递出、点亮或提前推进到道具使用阶段，也严禁把背包里的发夹/书签/名片夹等凭空安到NPC身上；'
+            '若觉得后续顺手可用，只允许写进段末 ---DECISION--- 选项供玩家决定。'
+        )
+
     if isinstance(recent_room_continuity, dict) and recent_room_continuity.get('tail'):
         raw_tail = recent_room_continuity.get('tail')
         tail_seq = [raw_tail] if isinstance(raw_tail, str) else list(raw_tail or ())
@@ -2730,9 +2809,16 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         delta['recent_room_continuity'] = {**recent_room_continuity, 'tail': cleaned_tail}
 
     if pending_echoes:
+        _has_item_echo = any(
+            isinstance(e, dict) and e.get('kind') in ('shop_redeemed', 'task_reward_claimed', 'item_combined')
+            for e in pending_echoes
+        )
+        _echo_rule = '一次性特定时刻微回响：仅允许在自然间隙或收束处用1句氛围/感官/内心轻顿带过，禁直呼任务/委托/商城/积分/系统词，禁扭转玩家意图，禁泄露给NPC。'
+        if _has_item_echo and not _has_explicit_item_op:
+            _echo_rule += '（新入囊道具仅静置随身未启用，严禁在本幕擅自掏出、涂抹或提前推进到使用阶段）'
         delta['milestone_echo'] = {
             'events': [{'kind': e['kind'], 'summary': e['summary']} for e in pending_echoes],
-            'rule': '一次性特定时刻微回响：仅允许在自然间隙或收束处用1句氛围/感官/内心轻顿带过，禁直呼任务/委托/商城/积分/系统词，禁扭转玩家意图，禁泄露给NPC。',
+            'rule': _echo_rule,
         }
 
     shop_custom_query = sp.detect_shop_custom_request(text) if (preview_cost or {}).get('kind') == 'action' else None
@@ -3172,7 +3258,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '{"op":"add","kind":"promise|milestone|secret|clue|relationship","importance":1-5,"text":"<=100字","private_host":false,"known_by":["可选精准知情角色"]} / '
             '{"op":"update","id":"A-号","text":"<=100字"} / {"op":"resolve","id":"A-号","note":"<=40字"}；'
             'chronicle_digest仅在含chronicle_archive_request时填{"public":"<=260字","views":{"角色":"<=140字"}}，禁将私密混入public或泄K01绝密（K01=徐志北系亡夫遗嘱唯一合法继承人，仅沈知韫知情）。\n'
-            '7. operation：requested非空且未拒绝则原样返回（拒写""并在handoff说明）；requested空但含free_text_item_hint且正文确已动用时按hint补发；无操作一律写""（严禁填"A"/"B"/"C"等档位字母）。同一(group,target)下禁报重复标签。\n'
+            '7. operation：requested非空且未拒绝则原样返回（拒写""并在handoff说明）；requested空但含free_text_item_hint且正文确已动用时按hint补发；若requested为空且无free_text_item_hint，operation一律写""（哪怕前台正文误写掏出/涂抹/递出背包道具也严禁补发道具operation，仅记quality_flags:"premature_item_use:<道具名>"，且严禁填"A"/"B"/"C"等档位字母）。同一(group,target)下禁报重复标签。\n'
             '8. checks：intent/knowledge/action/pace 四条具体单行依据，禁“已读取/通过/同上”。\n'
             '9. quality_flags：无问题[]；违括号显形/反派滤镜/代打/选项同质化(对照prev_turn_brief.prev_options记"option_stagnation")简列；'
             '明显OOC对照persona_anchors及当前阶段记"persona_ooc:<角色>:<≤24字>"（仅严重偏离，禁长段直白剖析仅约束[D:]开口台词，[T:]私密心声与stage2/3亲密态自然放宽勿误报）；'
@@ -3180,7 +3266,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '10. 任务续接与道具增量：仅当 context.cost_preview.kind=="action" 且 (context.tasks.current 为空或 status=="已完成") 时，'
             '参考 task_whitelist_current 续接1个自然可达新任务入 resolution.task：'
             '{"title":"简短标题","target":"系统宿主|沈知韫|徐念薇|苏婉青","attr":"宿主限积分/经验值/商业嗅觉/体力，女主仅好感","value":严格大于当前值的正整数,"tier":"small|medium|large","item_name":"2~10字实物名词(禁场景记录句/标点)","item_desc":"10~40字外观质感说明"}（例：积分+6~20，好感+2~5）；否则写""。禁编造事件凑任务。'
-            '无兑换/任务待发资格禁填action=="add"，无正文逐字依据resolution.items写[]；确有依据填{"entry":{"name":"名","action":"add|consume|archive",...},"evidence":"正文子串"}。\n'
+            '无兑换/任务待发资格禁填action=="add"，无requested与free_text_item_hint禁对背包道具填consume/archive，无正文逐字依据resolution.items写[]；确有依据填{"entry":{"name":"名","action":"add|consume|archive",...},"evidence":"正文子串"}。\n'
             '11. 商业情报亮牌：仅正文明确亮牌动用held_intel时填resolution.intel_used={"id":"INTEL-00X","target":"合法对象","evidence":"正文子串"}，否则省略或""。\n'
             '12. 活体世界回响（可选）：仅action填resolution.director_echo（无变化省略/""）：'
             '{"new_thread":{"who":["名"],"topic":"<=28字","tension":"soft|hard"}或"","close_thread":"编号或""","clock_nudges":{"CLK_XXX":1或-1}或{},"used_channel":"媒介或\\"\\"","mind_updates":{"在场角色":{"mood":"<=32字","preoccupation":"<=36字","impression":"<=36字"}}}；'

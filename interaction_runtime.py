@@ -2973,6 +2973,108 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
         settlement['operation'] = None
         cleaned.append('operation(empty_dict_to_none)')
 
+    # Deterministically suppress hallucinated Stage 2 item operations when player neither attached an explicit
+    # command nor named the item in raw_input (prevents Stage 1 premature item-use hallucinations from crashing Stage 2).
+    dropped_item_ids = set()
+    dropped_item_names = set()
+    _item_op_codes = (
+        'use_item', 'transfer_item', 'deploy_item', 'retrieve_item',
+        'inspect_deployed', 'keepsake_action', 'batch_item_actions',
+    )
+    _op_candidate = settlement.get('operation')
+    _raw_in_txt = str(raw_input or '').strip()
+    if (
+        isinstance(_op_candidate, dict)
+        and _op_candidate.get('code') in _item_op_codes
+        and not (isinstance(context, dict) and context.get('command'))
+        and _raw_in_txt
+    ):
+        try:
+            _bst_guard, _, _ = save_store.load_bundle(root, files)
+            _act_pool = [it for it in ((_bst_guard.get('items') or {}).get('active') or ()) if isinstance(it, dict)]
+            _dep_pool = [it for it in ((_bst_guard.get('items') or {}).get('deployed') or ()) if isinstance(it, dict)]
+            _ks_pool = [it for it in ((_bst_guard.get('intimate') or {}).get('keepsakes') or ()) if isinstance(it, dict)]
+            _player_loc = str(((_bst_guard.get('presence') or {}).get('徐志北') or {}).get('location') or '')
+
+            def _sub_op_grounded(sub):
+                if not isinstance(sub, dict):
+                    return False
+                sc_code = sub.get('code')
+                iid = str(sub.get('item_id') or '').strip()
+                if sc_code in ('use_item', 'transfer_item', 'deploy_item'):
+                    rec = next((it for it in _act_pool if it.get('id') == iid), None)
+                    return bool(rec and match_item_in_text(_raw_in_txt, rec, _act_pool))
+                if sc_code == 'retrieve_item':
+                    local_devs = [d for d in _dep_pool if d.get('location') == _player_loc]
+                    dev = next((d for d in local_devs if d.get('id') == iid), None)
+                    if not dev:
+                        return False
+                    has_v = bool(re.search(r'拆除|回收|拆下|拆掉|收回来|取回|拿回|摘下|取下', _raw_in_txt))
+                    return bool(match_item_in_text(_raw_in_txt, dev, local_devs) or (has_v and len(local_devs) == 1))
+                if sc_code == 'inspect_deployed':
+                    dev = next((d for d in _dep_pool if d.get('id') == iid), None)
+                    if not dev:
+                        return False
+                    has_v = bool(re.search(r'远程|监控|画面|针孔|摄像头|录音|监听|窃听|回看|回听|查看.*装置|看一眼.*画面', _raw_in_txt))
+                    return bool(match_item_in_text(_raw_in_txt, dev, _dep_pool) or (has_v and len(_dep_pool) == 1))
+                if sc_code == 'keepsake_action':
+                    ks_id = str(sub.get('keepsake_id') or '').strip()
+                    ks = next((k for k in _ks_pool if k.get('id') == ks_id), None)
+                    if not ks:
+                        return False
+                    kname = str(ks.get('name') or '').strip()
+                    return bool((ks_id and ks_id in _raw_in_txt) or (kname and kname in _raw_in_txt))
+                return True
+
+            def _collect_dropped(sub):
+                if not isinstance(sub, dict):
+                    return
+                iid = str(sub.get('item_id') or '').strip()
+                if iid:
+                    dropped_item_ids.add(iid)
+                    for pool in (_act_pool, _dep_pool):
+                        rec = next((it for it in pool if it.get('id') == iid), None)
+                        if rec and rec.get('name'):
+                            dropped_item_names.add(str(rec['name']).strip())
+
+            if _op_candidate.get('code') == 'batch_item_actions':
+                raw_subs = _op_candidate.get('actions')
+                if isinstance(raw_subs, list):
+                    kept_subs = []
+                    for sub in raw_subs:
+                        if _sub_op_grounded(sub):
+                            kept_subs.append(sub)
+                        else:
+                            _collect_dropped(sub)
+                    if len(kept_subs) != len(raw_subs):
+                        if not kept_subs:
+                            settlement['operation'] = None
+                            cleaned.append('operation(dropped_unrequested_hallucinated_item_op)')
+                        elif len(kept_subs) == 1:
+                            settlement['operation'] = kept_subs[0]
+                            cleaned.append('operation(trimmed_unrequested_batch_item_op)')
+                        else:
+                            settlement['operation'] = {'code': 'batch_item_actions', 'actions': kept_subs}
+                            cleaned.append('operation(trimmed_unrequested_batch_item_op)')
+                        qf = settlement.get('quality_flags')
+                        if not isinstance(qf, list):
+                            qf = []
+                            settlement['quality_flags'] = qf
+                        if 'premature_item_op_suppressed' not in qf:
+                            qf.append('premature_item_op_suppressed')
+            elif not _sub_op_grounded(_op_candidate):
+                _collect_dropped(_op_candidate)
+                settlement['operation'] = None
+                cleaned.append('operation(dropped_unrequested_hallucinated_item_op)')
+                qf = settlement.get('quality_flags')
+                if not isinstance(qf, list):
+                    qf = []
+                    settlement['quality_flags'] = qf
+                if 'premature_item_op_suppressed' not in qf:
+                    qf.append('premature_item_op_suppressed')
+        except Exception:
+            pass
+
     fb = settlement.get('fallback_decision')
     if isinstance(fb, dict) and isinstance(fb.get('options'), list):
         for idx, opt in enumerate(fb['options']):
@@ -3011,7 +3113,7 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
         res['memory']['chronicle_digest'] = None
         cleaned.append('resolution.memory.chronicle_digest(empty_to_none)')
 
-    # Normalize resolution.items: drop duplicate consume/archive already handled by operation, and rename item_id -> id.
+    # Normalize resolution.items: drop duplicate consume/archive already handled by operation (or dropped hallucinated op), and rename item_id -> id.
     res_items = res.get('items')
     if isinstance(res_items, list) and res_items:
         op_now = settlement.get('operation')
@@ -3041,8 +3143,10 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
                 act = str(entry.get('action') or '').strip()
                 eid = str(entry.get('id') or '').strip()
                 ename = str(entry.get('name') or '').strip()
-                if op_item_id and act in ('consume', 'archive') and (
-                    eid == op_item_id or (op_item_name and ename == op_item_name and not eid)
+                if act in ('consume', 'archive') and (
+                    (op_item_id and (eid == op_item_id or (op_item_name and ename == op_item_name and not eid)))
+                    or (dropped_item_ids and eid in dropped_item_ids)
+                    or (dropped_item_names and ename in dropped_item_names)
                 ):
                     cleaned.append(f'resolution.items[{idx}](dropped_duplicate_op_item)')
                     continue

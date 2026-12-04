@@ -1420,5 +1420,89 @@ class ItemVisibilityAndOpsTests(unittest.TestCase):
         b_buffs = {b['name']: b for b in st_b.get('buffs', {}).get('沈知韫', [])}
         self.assertIn('凝神安香', b_buffs)
 
+    def test_premature_item_use_guard_and_stage2_self_healing(self):
+        import save_store
+
+        self._run_dual_turn(option_id='BEGIN')
+        self._play_all()
+
+        # Replicate real-world 存档.zip state: player just redeemed SHOP-009 热感幽兰按摩精油 ×3
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['items']['active'].append({
+            'id': 'ITEM-805', 'name': '热感幽兰按摩精油', 'type': '临时性（消耗品）', 'quantity': 3,
+            'status': '仓库中', 'target': '未使用', 'usage_mode': 'consumable_target', 'giftable': False,
+            'grade': 'T1', 'desc': '入肤即微微生热的冷压幽兰与甜杏仁按摩油，一盒3份；揉按足弓时顺滑生热。',
+            'system_effect': 'buff:温热精油:2:L1:触感升温与按摩破冰',
+        })
+        save_store.save_bundle(self.root, st, ly)
+
+        view_now = ir.view(self.store)
+        mem_txt = (self.root / rr.FILES[0]).read_text(encoding='utf-8')
+        echoes = [{'kind': 'shop_redeemed', 'summary': '商城兑换「热感幽兰按摩精油」×3（-10积分，ITEM-805）'}]
+
+        # 1. Zone 2 injects held_items_guard & milestone_echo dormancy lock when player does NOT name the item
+        delta_unreq = json.loads(sc.build_user_delta(
+            self.root, view_now, {'text': '', 'current': None, 'index': [], 'transfers': {}, 'limits': {}},
+            [], [], '手不放，从脚背继续轻揉上脚踝和小腿肚', {'segment_id': '', 'option_id': 'CUSTOM'},
+            None, None, {'before': 80, 'reserved': 8},
+            {'clock': {'day': 1, 'time': '20:48'}, 'memory_round': 1, 'phase': 'ready'},
+            mem_txt, include_full_anchor=False, mode='dual_stream_v2', pending_echoes=echoes,
+        ))
+        self.assertIn('held_items_guard', delta_unreq)
+        self.assertIn('静置', delta_unreq['held_items_guard'])
+        self.assertIn('严禁在本幕擅自掏出', delta_unreq['milestone_echo']['rule'])
+
+        # When player DOES name the oil in free text, held_items_guard is lifted
+        delta_req = json.loads(sc.build_user_delta(
+            self.root, view_now, {'text': '', 'current': None, 'index': [], 'transfers': {}, 'limits': {}},
+            [], [], '从口袋摸出热感幽兰按摩精油倒在掌心抹上她足背', {'segment_id': '', 'option_id': 'CUSTOM'},
+            None, None, {'before': 80, 'reserved': 8},
+            {'clock': {'day': 1, 'time': '20:48'}, 'memory_round': 1, 'phase': 'ready'},
+            mem_txt, include_full_anchor=False, mode='dual_stream_v2', pending_echoes=echoes,
+        ))
+        self.assertNotIn('held_items_guard', delta_req)
+
+        # 2. Full dual-stage self-healing: player did NOT ask for oil, but Stage 1 hallucinated it and Stage 2
+        #    erroneously emitted use_item + resolution.items consume -> MUST commit cleanly without crashing or consuming!
+        _, res_healed = self._run_dual_turn(
+            option_id='CUSTOM',
+            action='手不放，从脚背继续轻揉上脚踝和小腿肚',
+            operation=None,
+            fg_text='[A:徐志北] 你顺手从兜里摸出热感幽兰按摩精油抹在她足背揉按。\n[D:沈知韫] [tight, breathless] 别乱按……\n---DECISION---\nP:接下来？\nA:放开她的脚\nB:顺着小腿继续揉\nC:顺势把她拉近',
+            settlement_override={
+                'operation': {'code': 'use_item', 'item_id': 'ITEM-805', 'target': '沈知韫'},
+                'resolution': {
+                    'items': [{
+                        'entry': {'action': 'consume', 'id': 'ITEM-805', 'name': '热感幽兰按摩精油', 'quantity': 1},
+                        'evidence': '你顺手从兜里摸出热感幽兰按摩精油抹在她足背揉按。',
+                    }],
+                },
+            },
+            is_fresh=True,
+        )
+        self.assertEqual(res_healed['task']['status'], 'committed', res_healed)
+        self._play_all()
+        st_after_heal, _, _ = save_store.load_bundle(self.root)
+        oil_after_heal = next(it for it in st_after_heal['items']['active'] if it['id'] == 'ITEM-805')
+        self.assertEqual(oil_after_heal['quantity'], 3)
+        self.assertNotIn('温热精油', [b['name'] for b in st_after_heal.get('buffs', {}).get('沈知韫', [])])
+
+        # 3. Genuine free-text usage when player explicitly names the oil STILL consumes 1 and applies buff normally
+        _, res_legit = self._run_dual_turn(
+            option_id='CUSTOM',
+            action='从口袋拿出热感幽兰按摩精油，倒在掌心替沈知韫细细揉按足背',
+            operation=None,
+            fg_text='[A:徐志北] 你拧开热感幽兰按摩精油倒在掌心，温热油液顺着她雪白足背化开。\n[D:沈知韫] [shaky breath] 怎么热热的……\n---DECISION---\nP:接下来？\nA:替她擦净\nB:顺着足弓慢揉\nC:顺势压近膝弯',
+            settlement_override={
+                'operation': {'code': 'use_item', 'item_id': 'ITEM-805', 'target': '沈知韫'},
+            },
+            is_fresh=True,
+        )
+        self.assertEqual(res_legit['task']['status'], 'committed', res_legit)
+        st_after_legit, _, _ = save_store.load_bundle(self.root)
+        oil_after_legit = next(it for it in st_after_legit['items']['active'] if it['id'] == 'ITEM-805')
+        self.assertEqual(oil_after_legit['quantity'], 2)
+        self.assertIn('温热精油', [b['name'] for b in st_after_legit.get('buffs', {}).get('沈知韫', [])])
+
 if __name__ == '__main__':
     unittest.main()
