@@ -1452,7 +1452,8 @@
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       uiCue('reward', { force: true });
-      toast('已解锁全局专长「' + skill.name + '」（-' + skill.cost + ' EXP）');
+      const charmMsg = Number(res?.receipt?.charm_gain || 0) > 0 ? ('，魅力 +' + res.receipt.charm_gain) : '';
+      toast('已解锁全局专长「' + skill.name + '」（-' + skill.cost + ' EXP' + charmMsg + '）');
     } catch (e) {
       uiCue('warn', { force: true });
       toast(e.message || '解锁未完成，已刷新状态');
@@ -1532,7 +1533,7 @@
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       if (action === 'arm') {
-        const hasLevPlus = Array.isArray(snapshot?.world?.host_skills) && snapshot.world.host_skills.some(s => s.id === 'biz_leverage_plus' && s.unlocked);
+        const hasLevPlus = Array.isArray(snapshot?.world?.host_skills) && snapshot.world.host_skills.some(s => (s.id === 'biz_mastery' || s.id === 'biz_leverage_plus') && s.unlocked);
         toast('已预备商业杠杆「' + (res?.receipt?.intel_name || intelId) + '」（下次 C 烈度展开 ' + (hasLevPlus ? 4 : 3) + ' 次越界护盾并压制非目击警惕）');
       } else {
         toast('已取消商业杠杆预备');
@@ -4704,7 +4705,7 @@
       if (st.passiveLv >= 4) {
         passiveChecks.push({
           tier: 'deception',
-          badge: '防线支配 Lv.4 · 压迫生效',
+          badge: '深渊支配 Lv.4 · 压迫生效',
           text: `${who}的防线侵蚀加深（0.7×上限），且完好防线好感截断已被支配压迫豁免（羞耻 ${st.shame}）。`
         });
       }
@@ -4721,7 +4722,7 @@
       if (st.passiveLv >= 3 && (hadStaDrop || st.stamina <= 45)) {
         passiveChecks.push({
           tier: 'fatigue',
-          badge: '疲劳诱导 Lv.3 · 躯体代偿',
+          badge: '心防瓦解 Lv.3 · 躯体压迫',
           text: `交感神经高负荷紧绷正加倍抽空${who}的体力（当前体力 ${st.stamina} / 100）。`
         });
       }
@@ -5655,7 +5656,7 @@
         title: '当前体力',
         subtitle: '日常周旋与亲密拉扯的体能底盘',
         effect: '支撑每次行动消耗：日常轻 / 中 / 重度分别消耗 2 / 5 / 8（自定义暂扣 8 退差）；进入亲密纠缠第 2 拍起折减为 1 / 2 / 3，且只要亲密耐力 ≥ 15，体力最多锁底 10 不会中途断电。',
-        gain: '非亲密态下游戏时钟每跨完整 1 小时自然微缓气 +4（解锁「精力调息统筹」专长升至 +6/h，单次跨时封顶 +24）；安稳整夜入睡后满额恢复至 100；使用恢复类道具回补（两整夜间上限 20）；触发首次深层突破等强肾上腺素节点时可即时回涌 +30。',
+        gain: '非亲密态下游戏时钟每跨完整 1 小时自然微缓气 +4（解锁「精力调息统筹」专长升至 +6/h 且单次封顶 30，短暂休整/打断休息额外 +15）；默认单次跨时封顶 +24；安稳整夜入睡后满额恢复至 100；使用恢复类道具回补（两整夜间上限 20）；触发首次深层突破等强肾上腺素节点时可即时回涌 +30。',
         loss: '每次有效行动均按烈度扣减；若体力低于 2 进入强制休整，或体力与耐力双双耗竭会触发力竭状态并折损 1 点魅力。',
         live: ctx => {
           const parts = ['当前 ' + ctx.stamina + ' / 100'];
@@ -5668,7 +5669,7 @@
         title: '亲密耐力（精力）',
         subtitle: '深水纠缠中的持久续航与护航盾',
         effect: '决定亲密阶段的持久承压：耐力 ≥ 15 时可替当前体力托底（锁底 10 不断电）；魅力越高，每次释放消耗的耐力越少（<68 需 14，68–74 需 12，75 降为 11，85 降为 9，95 降为 8）。若耐力跌破 15，不仅失去锁底护航，且动作发沉令对方高潮推进倍率 -15%。',
-        gain: '安稳整夜入睡后满额回满 100；非亲密跨小时自然回补（+8/小时，解锁「精力吐纳」专长升至 +12/小时）；使用体力 / 精力补给道具可同步回补 +15～+25；强肾上腺素突破可提振 +25。',
+        gain: '安稳整夜入睡后满额回满 100；非亲密跨小时自然回补（+8/小时，解锁「精力调息统筹」专长升至 +12/小时、释放耗耐 -2 且连战免 +3 惩罚）；使用体力 / 精力补给道具可同步回补 +15～+25；强肾上腺素突破可提振 +25。',
         loss: '亲密持续推进与临界释放会持续消耗耐力；连续 3 轮以上卡「极限控场」每轮额外消耗 -2；彻底力竭会折损 1 点魅力。',
         live: ctx => {
           const cost = ctx.charm >= 95 ? 8 : ctx.charm >= 85 ? 9 : ctx.charm >= 75 ? 11 : ctx.charm >= 68 ? 12 : 14;
@@ -5716,7 +5717,7 @@
         title: '系统积分',
         subtitle: '深渊天平结算出的硬通货',
         effect: '用于在「系统商城」零体力兑换感官助兴器物、隐蔽布防装置、恢复补给及剧情定制稀缺品；魅力 ≥ 75 享 9 折，≥ 85 享 85 折。',
-        gain: '每段有效互动按「情欲侵蚀 / 日常守护 / 商业权力」三轨协同结算（主轨 100% + 次轨 50%；商业嗅觉 ≥ 80 时三轨收益额外 +15%），完成委托任务亦可领赏 +20～+80（解锁「洞察人心」专长再 +10%）。',
+        gain: '每段有效互动按「情欲侵蚀 / 日常守护 / 商业权力」三轨协同结算（主轨 100% + 次轨 50%；商业嗅觉 ≥ 80 时三轨收益额外 +15%），完成委托任务亦可领赏 +20～+80（解锁「局势斡旋」专长再 +15%）。',
         loss: '在系统商城兑换道具时按折后标价扣除。',
         live: ctx => {
           const disc = ctx.charm >= 85 ? '当前享 85 折' : ctx.charm >= 75 ? '当前享 9 折' : '魅力达 75 起解锁商城折扣';
@@ -5727,8 +5728,8 @@
       '经验值': {
         title: '掌控经验值',
         subtitle: '沉淀于心智博弈中的支配阅历',
-        effect: '用于在「人物名册」为每位女主零体力解锁定向被动（Lv.1 需 20、Lv.2 需 50、Lv.3 需 90、Lv.4 需 150），每次成功升阶还会永久提升主角 +1 魅力；亦可在主角档案解锁「宿主全局专长」（商业/隐秘/续航/读心，40–75 EXP）。',
-        gain: '与积分同源，随每轮互动三轨协同（主 100% + 次 50%，商业嗅觉 ≥ 80 时额外 +15%）同步积累，完成委托任务也可获赠 +12～+50（解锁「洞察人心」专长再 +10%）。',
+        effect: '用于在「人物名册」为每位女主零体力解锁定向被动（Lv.1 需 20、Lv.2 需 50、Lv.3 需 90、Lv.4 需 150），亦可在主角档案解锁 4 项「宿主全局专长」（商战/社交/隐秘/续航，45–60 EXP）；每次成功解锁被动或专长均永久提升主角 +1 魅力。',
+        gain: '与积分同源，随每轮互动三轨协同（主 100% + 次 50%，商业嗅觉 ≥ 80 时额外 +15%）同步积累，完成委托任务也可获赠 +12～+50（解锁「局势斡旋」专长再 +15%）。',
         loss: '在人物名册解锁女主定向被动阶梯，或在主角档案解锁「宿主全局专长」时按门槛消耗。',
         live: ctx => {
           const ready = ctx.readyPassives || [];
@@ -5741,7 +5742,7 @@
         title: '主角魅力',
         subtitle: '无声改写气场、容错与吸引力的个人磁力（底线 60）',
         effect: '五阶递进：<68（气场受挫：释放耐力增至 14、魅力突破门限升至 75）；68–74（清俊克制基准）；75（锋芒初显：正好感 +1、轻中越界减伤 25%、门限降 60、商城 9 折）；85（磁吸掌控：轻中减伤 40%、额外降羞 -1、高潮 +8%、商城 85 折）；95（深渊魅影：正好感 +2、轻中 50% / 深重 20% 减伤、额外降羞 -2、高潮 +15%）。',
-        gain: '情欲温水攻心（同场限 1 次）、升级任意女主被动（+1）、女主身体任意部位首次突破 Lv.2 或 Lv.3（+1）、与女主达成同频绝顶（单场限 1 次）；单轮常规净增上限 +1。',
+        gain: '情欲温水攻心（同场限 1 次）、升级任意女主被动或解锁宿主全局专长（+1）、女主身体任意部位首次突破 Lv.2 或 Lv.3（+1）、与女主达成同频绝顶（单场限 1 次）；单轮常规净增上限 +1。',
         loss: '单轮最多折损 -2 且不低于 60：遭徐承邺目击撞破（-2）、引发强烈羞耻反噬（-1）、自身彻底力竭（-1），或对高羞耻低堕落女主冒进亮出私密珍藏对峙（-1）。',
         live: ctx => {
           const ct = ctx.cTier;
@@ -5754,8 +5755,8 @@
       '商业嗅觉': {
         title: '商业嗅觉',
         subtitle: '看穿资本暗流与筹码结构的敏锐眼光（上限 100）',
-        effect: '五阶递进：10（解锁初阶情报与隐秘货架）；30（跻身牌桌，解锁眼线情报）；60（解锁「商业杠杆」，消耗 1 条情报展开 3 次越界护盾并压制非目击警惕 -10；解锁「筹码杠杆扩容」专长后门槛降至 45 且扩至 4 次 / 压制 -14）；80（深局棋手：三轨积分与经验收益 +15%，信息反制减缓非目击警惕 15%）；100（全盘继承者视野）。',
-        gain: '在涉及商业情报、资本布局、股权筹码与职场博弈的行动中按深度独立结算 +4 / +8 / +20（解锁「商业雷达」专长额外 +2，不再被更高积分的情感轨道吞没）。',
+        effect: '五阶递进：10（解锁初阶情报与隐秘货架）；30（跻身牌桌，解锁眼线情报）；60（解锁「商业杠杆」，消耗 1 条情报展开 3 次越界护盾并压制非目击警惕 -10；解锁「商战统御」专长后门槛降至 45 且扩至 4 次 / 压制 -14）；80（深局棋手：三轨积分与经验收益 +15%，信息反制减缓非目击警惕 15%）；100（全盘继承者视野）。',
+        gain: '在涉及商业情报、资本布局、股权筹码与职场博弈的行动中按深度独立结算 +4 / +8 / +20（解锁「商战统御」专长额外 +2 且积分/经验双 +15%，嗅觉满 80 后自动折算为 +3 积分/+3 经验，不再被更高积分的情感轨道吞没）。',
         loss: '一旦沉淀不会随时间自然衰减；武装「商业杠杆」仅消耗对应一次性情报，不扣嗅觉数值。',
         live: ctx => {
           const levMin = ctx.hasLevPlus ? 45 : 60;
@@ -5830,7 +5831,7 @@
         title: '对方体力',
         subtitle: '精力余量与生理断电红线',
         effect: '衡量对方当前的承压与抗拒气力；跌至 ≤ 15 时会触发「生理断电」软倒余韵，无力再维持强硬防备（被动达 Lv.3 且体力 <60 时羞耻防线亦会额外动摇 -1）。',
-        gain: '白日小憩恢复 +15（每人每日限 1 次，解锁「精力吐纳」专长升至 +25）；虚脱期（体力 ≤25）选择温和日常照料可缓气回补 +5（至 30）；安稳整夜入睡恢复 +40（夜间自渎为 +32；确诊怀孕后整夜体力上限为 88）。',
+        gain: '白日小憩恢复 +15（每人每日限 1 次）；虚脱期（体力 ≤25）选择温和日常照料可缓气回补 +5（至 30）；安稳整夜入睡恢复 +40（夜间自渎为 +32；确诊怀孕后整夜体力上限为 88）。',
         loss: '焦虑紧绷（-2）、日常劳作（-5）、剧烈抗拒（-15，被动达 Lv.3 时放大至 ×1.5）、在场高欲空耗（-5）、暗中自渎（-8）与绝顶痉挛（-15）均会消耗。',
         live: ctx => {
           const tags = ['当前 ' + ctx.stamina + ' / 100'];
@@ -5878,7 +5879,7 @@
       '被动': {
         title: '定向支配被动',
         subtitle: '以主角经验值刻下的专属心理支配阶梯',
-        effect: 'Lv.1 洞察之瞳（捕捉动态破绽与隐性余韵、高羞耻>70试探破冰额外降羞-1、凝视镜显示战术雷达、迷雾模式自动揭开心声）；Lv.2 认知欺诈滤镜（越界掉好感减半，中深重叠加封顶 75% 且保底 -1）；Lv.3 心防瓦解（剧烈抗拒耗体 ×1.5、体倦 <60 活跃 C 降羞 -1、裂痕治愈 +50%、湿润 +25%、开发 +20%、欲拒还迎底线 -5）；Lv.4 深渊支配（侵蚀系数 ×0.7 升级即时压实、活跃 C 降羞 -2、同质化回合2保留 75%、豁免完好防线拦截、私密礼赠免强拒、同频临界降至 65 且释放耐力 -2、非目击警惕 -25%）。',
+        effect: 'Lv.1 洞察之瞳（捕捉动态破绽与隐性余韵、高羞耻>70试探破冰额外降羞-1、凝视镜显示战术雷达、迷雾模式自动揭开心声）；Lv.2 认知欺诈滤镜（越界掉好感减半，与道具/杠杆共享 75% 减免封顶且保底 -1）；Lv.3 心防瓦解（焦虑/劳作耗体 ×2、剧烈抗拒耗体 ×1.5、体倦 <60 活跃 C 降羞 -1、湿润 +25%、开发 +20%、欲拒还迎底线 -5）；Lv.4 深渊支配（侵蚀系数 ×0.7 升级即时压实、活跃 C 降羞 -2、同质化回合2保留 75%、豁免完好防线拦截、私密礼赠免强拒、同频临界降至 65）。',
         gain: '消耗主角「经验值」在下方被动卡片零体力逐阶解锁（20 / 50 / 90 / 150），每次升阶同时永久奖主角 +1 魅力。',
         loss: '永久生效，不会降级。'
       },
@@ -6027,7 +6028,7 @@
         if (nextT && expVal >= nextT.cost) readyPassives.push(hName);
       }
     }
-    const hasLevPlusHost = Array.isArray(w.host_skills) && w.host_skills.some(s => s.id === 'biz_leverage_plus' && s.unlocked);
+    const hasLevPlusHost = Array.isArray(w.host_skills) && w.host_skills.some(s => (s.id === 'biz_mastery' || s.id === 'biz_leverage_plus') && s.unlocked);
     const hostGuideCtx = {
       stamina: staminaVal,
       vigor: vigorVal,
@@ -6262,7 +6263,7 @@
       iSec.append(iHead);
 
       const iBody = node('div', 'hub-fold-body');
-      const hasLevPlusBanner = Array.isArray(w.host_skills) && w.host_skills.some(s => s.id === 'biz_leverage_plus' && s.unlocked);
+      const hasLevPlusBanner = Array.isArray(w.host_skills) && w.host_skills.some(s => (s.id === 'biz_mastery' || s.id === 'biz_leverage_plus') && s.unlocked);
       const levBarTh = hasLevPlusBanner ? 45 : 60;
       const tierStrip = node('div', 'intel-tier-strip is-five');
       for (const [th, lbl] of [[10, '10 入门'], [30, '30 被看见'], [levBarTh, levBarTh + ' 杠杆'], [80, '80 深局'], [100, '100 视野']]) {
@@ -6655,7 +6656,7 @@
       if (insightHint && insightHint.label) {
         const toneCls = ['coy', 'caution', 'warn', 'warm', 'open'].includes(insightHint.tone) ? (' is-' + insightHint.tone) : '';
         const iBadge = node('div', 'social-insight-badge' + toneCls);
-        iBadge.append(node('span', '', '洞察直觉 · ' + insightHint.label));
+        iBadge.append(node('span', '', '局势研判 · ' + insightHint.label));
         body.append(iBadge);
       }
 
@@ -6760,7 +6761,7 @@
       const pTitle = node('div', 'hub-fold-title');
       pTitle.append(
         node('strong', '', '定向被动 · ' + curTier.tag + ' ' + curTier.name),
-        node('span', 'muted', nextTier ? (canUnlockNow ? ('可解锁下一阶 ' + nextTier.tag) : ('下阶需 ' + nextTier.cost + ' 经验')) : '已达最高阶防线支配')
+        node('span', 'muted', nextTier ? (canUnlockNow ? ('可解锁下一阶 ' + nextTier.tag) : ('下阶需 ' + nextTier.cost + ' 经验')) : '已达最高阶深渊支配')
       );
       const pRight = node('span', 'fold-right');
       pRight.append(node('span', 'item-tag' + (canUnlockNow ? ' is-effect' : ''), '经验 ' + hostExp), node('span', 'fold-caret', '▾'));
@@ -6792,7 +6793,7 @@
         nextBox.append(pActs);
         pBody.append(nextBox);
       } else {
-        pBody.append(node('span', 'item-tag is-effect', '已达最高阶防线支配'));
+        pBody.append(node('span', 'item-tag is-effect', '已达最高阶深渊支配'));
       }
       pCard.append(pBody);
       body.append(pCard);
@@ -7235,7 +7236,7 @@
         if (giftInsight && giftInsight.label) {
           const toneCls = ['coy', 'caution', 'warn', 'warm', 'open'].includes(giftInsight.tone) ? (' is-' + giftInsight.tone) : '';
           const gBadge = node('div', 'social-insight-badge' + toneCls);
-          gBadge.append(node('span', '', giftTarget + ' · 洞察直觉：' + giftInsight.label));
+          gBadge.append(node('span', '', giftTarget + ' · 局势研判：' + giftInsight.label));
           box.append(gBadge);
         }
         if (Array.isArray(item.preferred_by) && item.preferred_by.includes(giftTarget)) {

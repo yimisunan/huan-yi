@@ -50,6 +50,29 @@ PRESENCE_ORDER = ('沈知韫', '徐念薇', '苏婉青', '徐志北')
 PANEL_ORDER = ('系统宿主', '沈知韫', '徐念薇', '苏婉青')
 VIGILANCE_TARGETS = ('沈知韫', '苏婉青', '徐念薇', '徐志北')
 MICRO_STATES = ('momentary_ease', 'residual_tension', 'confusion_debt')
+LEGACY_HOST_SKILL_MAP = {
+    'biz_radar': 'biz_mastery',
+    'biz_leverage_plus': 'biz_mastery',
+}
+
+
+def normalize_host_skills(skills):
+    """Migrate legacy host skill IDs (e.g. biz_radar/biz_leverage_plus -> biz_mastery) and deduplicate."""
+    if not isinstance(skills, (list, tuple, set)):
+        return []
+    out = []
+    seen = set()
+    for raw in skills:
+        if not isinstance(raw, str):
+            continue
+        sid = raw.strip()
+        if not sid:
+            continue
+        sid = LEGACY_HOST_SKILL_MAP.get(sid, sid)
+        if sid not in seen:
+            seen.add(sid)
+            out.append(sid)
+    return out
 DEFAULT_PRESENCE = {
     '沈知韫': ('徐家主宅', '常住'),
     '徐念薇': ('大学', '工作日在大学'),
@@ -1475,9 +1498,7 @@ def normalize_state(raw):
             str(x).strip() for x in raw_mech['secrets_unlocked'] if isinstance(x, str) and x.strip()
         ))
     if isinstance(raw_mech.get('host_skills'), list):
-        mech['host_skills'] = list(dict.fromkeys(
-            str(x).strip() for x in raw_mech['host_skills'] if isinstance(x, str) and x.strip()
-        ))
+        mech['host_skills'] = normalize_host_skills(raw_mech['host_skills'])
     raw_nap = raw_mech.get('nap_last_day') if isinstance(raw_mech.get('nap_last_day'), dict) else {}
     for name in HEROINES:
         mech['nap_last_day'][name] = max(0, _parse_int(raw_nap.get(name), 0))

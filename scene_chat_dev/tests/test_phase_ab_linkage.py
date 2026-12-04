@@ -565,7 +565,7 @@ class PhaseABLinkageTests(unittest.TestCase):
     def test_r6_r8_r9_biz_radar_leverage_vigilance_social_insight_and_lv4_clamp(self):
         import save_store
 
-        # R6a: biz_radar adds +2 AFTER base 20 clamp on HOST_11 (商业_战略突破) -> 22
+        # R6a: biz_mastery adds +2 AFTER base 20 clamp on HOST_11 (商业_战略突破) -> 22
         mem_file = self.tmp / '存档' / '全局记忆库.txt'
         st0, ly0, _ = save_store.load_bundle(self.tmp)
         st0['panels']['系统宿主']['商业嗅觉'] = 0
@@ -574,7 +574,7 @@ class PhaseABLinkageTests(unittest.TestCase):
             ['商业_战略突破'],
             {},
             str(mem_file),
-            host_skills=['biz_radar'],
+            host_skills=['biz_mastery'],
         )
         self.assertEqual(res_radar['商业嗅觉'], 22)
 
@@ -627,7 +627,7 @@ class PhaseABLinkageTests(unittest.TestCase):
         self.assertIn('label', hints['沈知韫'])
         self.assertFalse(re.search(r'\d', hints['沈知韫']['label']), f'Raw number leaked into hint: {hints}')
         brief = sc.compile_state_qualitative_brief(v, mem_file.read_text(encoding='utf-8'))
-        self.assertIn('微表情读心预警', brief)
+        self.assertIn('局势斡旋研判', brief)
         self.assertIn('极易遭当场退回', brief)
 
         # R9: upgrade_passive_skill to Lv.4 immediately clamps target's 羞耻 to 100 - int(dep * 0.7)

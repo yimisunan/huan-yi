@@ -46,7 +46,8 @@
     "hourly_stamina_recovery": {
       "base": 4,
       "vitality_pacing": 6,
-      "max_per_step": 24
+      "max_per_step": 24,
+      "vitality_pacing_max_per_step": 30
     },
     "custom_reserve": 8,
     "maximum": 100,

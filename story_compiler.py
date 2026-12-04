@@ -1050,7 +1050,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 h_skills_host_sc.add(str(sk_it['id']))
             elif isinstance(sk_it, str) and sk_it:
                 h_skills_host_sc.add(sk_it)
-        has_lev_plus_sc = 'biz_leverage_plus' in h_skills_host_sc
+        has_lev_plus_sc = bool({'biz_mastery', 'biz_leverage_plus'} & h_skills_host_sc)
         hp = intl.get('host_phys') if isinstance(intl.get('host_phys'), dict) else {}
         h_des = int(hp.get('desire', 0) or 0)
         h_climax = int(hp.get('climax', 0) or 0)
@@ -1281,13 +1281,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 h_skills_sc.add(sk_it)
         if (not remote) and ('social_insight' in h_skills_sc):
             if resentment >= 30:
-                flags.append('【微表情读心预警】她心底积压着明显芥蒂与抵触，此刻切忌硬推越界或赠予私密贴身物')
+                flags.append('【局势斡旋研判】她心底积压着明显芥蒂与抵触，此刻切忌硬推越界或赠予私密贴身物')
             elif resentment >= 15:
-                flags.append('【微表情读心提示】她尚留有轻微顾虑与心结，宜先温和安抚缓和气氛')
+                flags.append('【局势斡旋研判】她尚留有轻微顾虑与心结，宜先温和安抚缓和气氛')
             elif tension_prof.get('quadrant') == 'true_reject' and lv_num < 4:
-                flags.append('【微表情读心预警】她此刻防线严密、尚未动摇，直接硬推或赠予私密贴身物极易遭当场退回')
+                flags.append('【局势斡旋研判】她此刻防线严密、尚未动摇，直接硬推或赠予私密贴身物极易遭当场退回')
             elif tension_prof.get('quadrant') == 'yielding' or lv_num >= 4:
-                flags.append('【微表情读心提示】她对你的近距示好与贴身礼赠接受度颇高')
+                flags.append('【局势斡旋研判】她对你的近距示好与贴身礼赠接受度颇高')
 
         if desire >= 85:
             somatic_lead.append('欲望处于高位滞留(全身发烫紧绷、呼吸与克制极难维持)')

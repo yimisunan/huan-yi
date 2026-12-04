@@ -73,7 +73,7 @@ flowchart LR
     "vigor_maximum": 100,
     "vigor_min_floor_guard": 15,
     "vigor_costs": {"A": 2, "B": 4, "C": 7, "release": 12},
-    "hourly_stamina_recovery": {"base": 4, "vitality_pacing": 6, "max_per_step": 24},
+    "hourly_stamina_recovery": {"base": 4, "vitality_pacing": 6, "max_per_step": 24, "vitality_pacing_max_per_step": 30},
     "custom_reserve": 8, "maximum": 100, "minimum_action": 2,
     "item_recovery_percent": 20,
     "recovery_cycle": "between_completed_overnight_sleeps",
@@ -149,7 +149,7 @@ flowchart LR
 
 ### 2.6 `txt文件/商业情报目录.json`（3 条一次性商业情报）
 - 顶层：`{"version": 1, "leverage_min_biz": 60, "items": [IntelItem, ...]}`。
-- 单情报固定键：`id`（`^INTEL-\d+$`：`INTEL-001` 深圳账目异常 / `INTEL-002` 苏婉青眼线身份 / `INTEL-003` 徐承邺收购盲区）、`name`、`min_biz`（`10/30/60`）、`min_su_ab_contacts`（`0/3/0`）、`desc`、`effect_summary`（含 60+ 商业杠杆展开 3 次越界护盾——解锁 `biz_leverage_plus` 商业杠杆精通后增至 4 次——与非目击警惕压制说明）、`effects`（按目标角色映射 `{attr, delta}` 或 `{host_bonus: {积分, 经验值, 商业嗅觉}}`）。
+- 单情报固定键：`id`（`^INTEL-\d+$`：`INTEL-001` 深圳账目异常 / `INTEL-002` 苏婉青眼线身份 / `INTEL-003` 徐承邺收购盲区）、`name`、`min_biz`（`10/30/60`）、`min_su_ab_contacts`（`0/3/0`）、`desc`、`effect_summary`（含 60+ 商业杠杆展开 3 次越界护盾——解锁 `biz_mastery` 商战统御后增至 4 次——与非目击警惕压制说明）、`effects`（按目标角色映射 `{attr, delta}` 或 `{host_bonus: {积分, 经验值, 商业嗅觉}}`）。
 
 ### 2.7 `txt文件/世界变故库.json`（v2 · 活体世界导演统一数据源）
 - 顶层：`{"version": 2, "channels": {...}, "spark_matrix": {...}, "sensual_spark_matrix": {...}, "offstage_clocks": {...}, "beats": [WorldBeat, ...]}`。

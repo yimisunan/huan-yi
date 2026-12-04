@@ -591,12 +591,13 @@ class AdultSystemsV4Tests(unittest.TestCase):
         tiers = sp.passive_levels(self.root)
         self.assertEqual([t['cost'] for t in tiers], [0, 20, 50, 90, 150])
 
-        # 2. Unlock global host skills via WAL service route (biz_radar + biz_leverage_plus + stealth_cover + social_insight)
+        # 2. Unlock global host skills via WAL service route (4 refined skills: biz_mastery, stealth_cover, social_insight, vitality_pacing)
         import shutil
         (self.root / 'txt文件').mkdir(exist_ok=True)
         shutil.copy2(ROOT / 'txt文件/商业情报目录.json', self.root / 'txt文件/商业情报目录.json')
         st, ly, rc = self._load()
         st['panels']['系统宿主']['经验值'] = 300
+        st['panels']['系统宿主']['魅力'] = 70
         st['panels']['系统宿主']['商业嗅觉'] = 46
         st['intel']['held'] = ['INTEL-001']
         st['npc_mind']['沈知韫']['resentment'] = 32
@@ -609,18 +610,31 @@ class AdultSystemsV4Tests(unittest.TestCase):
         client = app.test_client()
 
         snap0 = client.get('/api/story/live').get_json()
+        self.assertEqual(len(snap0['world']['host_skills']), 4)
         rev = snap0['revision']
         ep = snap0['save_epoch']
-        for i, sid in enumerate(('biz_radar', 'biz_leverage_plus', 'stealth_cover', 'social_insight'), 1):
+        for i, sid in enumerate(('biz_mastery', 'stealth_cover', 'social_insight', 'vitality_pacing'), 1):
             r = client.post(
                 '/api/story/skill/unlock',
                 headers={'X-Story-Client': '1'},
                 json={'request_id': f'sk-{i}', 'base_revision': rev, 'save_epoch': ep, 'skill_id': sid},
             )
             self.assertEqual(r.status_code, 200, r.get_json())
-            rev = r.get_json()['snapshot']['revision']
+            j = r.get_json()
+            self.assertEqual(j['receipt'].get('charm_gain'), 1)
+            rev = j['snapshot']['revision']
 
-        # biz_leverage_plus lowers arming threshold from 60 to 45 -> biz=46 succeeds!
+        # Unlocking 4 global skills grants +4 charm (70 -> 74)
+        st_ch, _, _ = self._load()
+        self.assertEqual(st_ch['panels']['系统宿主']['魅力'], 74)
+
+        # Legacy save migration: biz_radar + biz_leverage_plus normalize & deduplicate into biz_mastery
+        self.assertEqual(
+            save_store.normalize_host_skills(['biz_radar', 'biz_leverage_plus', 'stealth_cover', 'biz_mastery']),
+            ['biz_mastery', 'stealth_cover'],
+        )
+
+        # biz_mastery lowers arming threshold from 60 to 45 -> biz=46 succeeds!
         snap1 = client.get('/api/story/live').get_json()
         self.assertEqual(snap1['world']['intel']['leverage_min_biz'], 45)
         r_arm = client.post(
@@ -630,11 +644,23 @@ class AdultSystemsV4Tests(unittest.TestCase):
         )
         self.assertEqual(r_arm.status_code, 200, r_arm.get_json())
 
-        # biz_radar boosts HOST_09 biz (+2 extra -> 6) and track3 pts (+15%)
-        res_h = ic.process_host_system([ic._event_tag('HOST_09')], {}, str(self.root / rr.FILES[0]), host_skills=['biz_radar'])
-        self.assertGreaterEqual(res_h.get('商业嗅觉', 0), 6)
+        # biz_mastery boosts HOST_09 biz (+2 extra) and track3 pts/exp (+15%) when biz < 80
+        res_h = ic.process_host_system([ic._event_tag('HOST_09')], {}, str(self.root / rr.FILES[0]), host_skills=['biz_mastery'])
+        self.assertGreaterEqual(res_h.get('商业嗅觉', 0), 46 + 6)
 
-        # Lv.3 heals resentment +50% (base 20 -> 30)
+        # biz_mastery anti-dead-end: when biz >= 80, converts extra biz into +3 pts / +3 exp
+        st_hi, ly_hi, rc_hi = self._load()
+        st_hi['panels']['系统宿主']['商业嗅觉'] = 85
+        st_hi['panels']['系统宿主']['积分'] = 0
+        st_hi['panels']['系统宿主']['经验值'] = 0
+        self._save(st_hi, ly_hi, rc_hi)
+        res_base_hi = ic.process_host_system([ic._event_tag('HOST_09')], {}, str(self.root / rr.FILES[0]), host_skills=[])
+        res_mas_hi = ic.process_host_system([ic._event_tag('HOST_09')], {}, str(self.root / rr.FILES[0]), host_skills=['biz_mastery'])
+        self.assertGreaterEqual(res_mas_hi['积分'], res_base_hi['积分'] + 4)
+        self.assertGreaterEqual(res_mas_hi['经验值'], res_base_hi['经验值'] + 4)
+        self.assertEqual(res_mas_hi['商业嗅觉'], res_base_hi['商业嗅觉'])
+
+        # social_insight heals resentment +50% (base 20 -> 30)
         st_m, _, _ = self._load()
         sp.advance_npc_mind(
             st_m, {}, active_cast=['沈知韫'], action_category='A',
@@ -643,12 +669,65 @@ class AdultSystemsV4Tests(unittest.TestCase):
         )
         self.assertEqual(st_m['npc_mind']['沈知韫']['resentment'], 2)
 
-        # social_insight surfaces resentment warning in qualitative brief
+        # social_insight surfaces 局势斡旋研判 warning in qualitative brief
         mem_txt = (self.root / save_store.RENDERED_MEMORY_PATH).read_text(encoding='utf-8')
         v_now = ir.view(rr.RoundStore(self.root), _files_snapshot(self.root))
         v_now['npc_mind'] = {'沈知韫': {'resentment': 32}}
         brief = sc.compile_state_qualitative_brief(v_now, mem_txt)
-        self.assertIn('微表情读心预警', brief)
+        self.assertIn('局势斡旋研判', brief)
+
+        # vitality_pacing does NOT buff heroine DS_12 nap (+15 only), and waives host repeat-release +3 penalty / reduces cost -2 / caps refractory at 1
+        st_vp = save_store.default_state()
+        st_vp['mechanics']['host_skills'] = ['vitality_pacing']
+        st_vp['intimate']['scene_active'] = True
+        st_vp['intimate']['host_phys']['vigor'] = 80
+        st_vp['intimate']['host_phys']['session_releases'] = 1
+        st_vp['intimate']['host_phys']['climax'] = 90
+        ic.advance_intimate_state(
+            st_vp,
+            {'shame_events': {'沈知韫': [ic._event_tag('SHAME_05')]}, 'ds_events': {}},
+            active_cast=['沈知韫'],
+            category='C',
+            prose_text='',
+        )
+        # C tier vigor drain 7 + release cost (base 12 - 2 = 10, no +3 penalty) -> 80 - 17 = 63; refractory capped at 1
+        self.assertEqual(st_vp['intimate']['host_phys']['vigor'], 63)
+        self.assertEqual(st_vp['intimate']['host_phys']['refractory'], 1)
+
+        # vitality_pacing must NOT buff heroine DS_12 nap (+15 only, no +10 reverse heal)
+        st_nap, ly_nap, rc_nap = self._load()
+        st_nap['panels']['沈知韫']['体力'] = 50
+        st_nap['mechanics']['host_skills'] = ['vitality_pacing']
+        self._save(st_nap, ly_nap, rc_nap)
+        mem_file_str = str(self.root / rr.FILES[0])
+        res_nap = ic.process_desire_stamina_system(
+            {'沈知韫': [ic._event_tag('DS_12')]}, mem_file_str, nap_bonus=0,
+        )
+        self.assertEqual(res_nap['沈知韫']['体力'], 65)
+
+        # stealth_cover owns non-witness vigilance -25% (moved out of Lv.4 passive)
+        def _vig_base():
+            return {
+                '位置': '徐家主宅',
+                '目标': {
+                    '沈知韫': {'警惕': 0, '发现': 0, '发现几率': 0, '动因': ''},
+                    '苏婉青': {'警惕': 0, '发现': 0, '发现几率': 0, '动因': ''},
+                    '徐念薇': {'警惕': 0, '发现': 0, '发现几率': 0, '动因': ''},
+                    '徐志北': {'警惕': 0, '发现': 0, '发现几率': 0, '动因': ''},
+                },
+            }
+        v_lv4_only = _vig_base()
+        ic._apply_vigilance_tags(
+            v_lv4_only, {'沈知韫': [ic._event_tag('VIGILANCE_03')]},
+            active_cast=['沈知韫', '徐承邺'], host_skills=[], heroine_passives={'沈知韫': 4},
+        )
+        v_stealth = _vig_base()
+        ic._apply_vigilance_tags(
+            v_stealth, {'沈知韫': [ic._event_tag('VIGILANCE_03')]},
+            active_cast=['沈知韫', '徐承邺'], host_skills=['stealth_cover'], heroine_passives={'沈知韫': 0},
+        )
+        self.assertEqual(v_lv4_only['目标']['沈知韫']['警惕'], 10)
+        self.assertEqual(v_stealth['目标']['沈知韫']['警惕'], 8)
 
     def test_r2_r8_r9_physiology_cycle_wetness_session_releases_and_inter_heroine(self):
         import injection_core as ic

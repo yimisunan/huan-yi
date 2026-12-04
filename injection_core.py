@@ -459,11 +459,18 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
 
     h_skills = set(host_skills or ())
     biz_radar_bonus = 0
-    if 'biz_radar' in h_skills and (track3["pts"] > 0 or track3["biz"] > 0):
-        biz_radar_bonus = 2
+    if bool({'biz_mastery', 'biz_radar'} & h_skills) and (track3["pts"] > 0 or track3["biz"] > 0):
         if track3["pts"] > 0:
             track3["pts"] += max(1, int(round(track3["pts"] * 0.15)))
-        print(" 📈 [宿主专长·商战嗅觉增幅] 商业嗅觉额外 +2，商业轨道积分 +15%。")
+        if track3["exp"] > 0:
+            track3["exp"] += max(1, int(round(track3["exp"] * 0.15)))
+        if cur_biz >= 80:
+            track3["pts"] += 3
+            track3["exp"] += 3
+            print(" 📈 [宿主专长·商战统御] 嗅觉已满80（深局棋手），额外嗅觉自动折算为积分 +3、经验 +3，商业轨道积分/经验 +15%。")
+        else:
+            biz_radar_bonus = 2
+            print(" 📈 [宿主专长·商战统御] 商业嗅觉额外 +2，商业轨道积分/经验 +15%。")
     tracks = sorted([track1, track2, track3], key=lambda t: (t["pts"], t["exp"]), reverse=True)
     best_track = tracks[0]
     strategist_bonus = (cur_biz >= 80)
@@ -656,13 +663,13 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
         if c_delta == 0 and special_delta == 0 and _event_tag('SHAME_10') not in tags:
             continue
 
-        # 2.5 被动 Lv.3 疲倦破防、Lv.4 防线支配、高魅力破防、L3强效催化、招牌敏感带命中、修罗场撞破破防与空间隐私潜行压迫
+        # 2.5 被动 Lv.3 心防瓦解、Lv.4 深渊支配、高魅力破防、L3强效催化、招牌敏感带命中、修罗场撞破破防与空间隐私潜行压迫
         if cur_passive >= 3 and current_sta < 60 and c_delta < 0:
             c_delta -= 1
-            print(f" [羞耻引擎] 😮‍💨 {char_name} 触发【被动 Lv.3 疲劳诱导·体倦动摇】(体力{current_sta}<60)，羞耻额外 -1。")
+            print(f" [羞耻引擎] 😮‍💨 {char_name} 触发【被动 Lv.3 心防瓦解·体倦动摇】(体力{current_sta}<60)，羞耻额外 -1。")
         if cur_passive >= 4 and c_delta < 0:
             c_delta -= 2
-            print(f" [羞耻引擎] 👑 {char_name} 触发【被动 Lv.4 防线支配】：精准命中防线弱点，羞耻额外 -2。")
+            print(f" [羞耻引擎] 👑 {char_name} 触发【被动 Lv.4 深渊支配】：精准命中防线弱点，羞耻额外 -2。")
         if charm_info['shame_extra_drop'] > 0 and c_delta < 0:
             c_delta -= charm_info['shame_extra_drop']
             print(f" [羞耻引擎] ✨ 宿主魅力({charm_info['charm']}·{charm_info['name']})压场：羞耻防线额外 -{charm_info['shame_extra_drop']}。")
@@ -1008,7 +1015,7 @@ def process_desire_stamina_system(
             new_des += seepage_gain
             print(f" [欲望引擎] {char_name} 触发【好感渗漏】，欲望底层暗流自动 +{seepage_gain}。")
             
-        # 2. 标签解析（被动 Lv.3 疲劳诱导：焦虑/劳作 ×2，剧烈抗拒 ×1.5 防两回合瞬间断电）
+        # 2. 标签解析（被动 Lv.3 心防瓦解：焦虑/劳作 ×2，剧烈抗拒 ×1.5 防两回合瞬间断电）
         sensory_visual = 0
         sensory_smell = 0
         sensory_audio = 0
@@ -2182,7 +2189,7 @@ def _apply_vigilance_tags(
     counter_intel = int(host_biz or 0) >= 80
     h_skills_vig = set(host_skills or ())
     h_pas_map = heroine_passives if isinstance(heroine_passives, dict) else {}
-    lev_suppress_budget = (14 if 'biz_leverage_plus' in h_skills_vig else 10) if leverage_active else 0
+    lev_suppress_budget = (14 if bool({'biz_mastery', 'biz_leverage_plus'} & h_skills_vig) else 10) if leverage_active else 0
     direct_gains = {}
     heroine_spill_sources = []
 
@@ -2216,7 +2223,7 @@ def _apply_vigilance_tags(
                     print(f" 🔒 [监视矩阵·感知门禁] 徐承邺在外地且无外部传导渠道，拦截 {target} 密室「异常行迹」（不涨警惕）。")
                     continue
                 base = _event_param('VIGILANCE_03', 't_01')
-                add = max(1, int(round(base * mult * (0.75 if int(h_pas_map.get(target, 0) or 0) >= 4 else 1.0))))
+                add = max(1, int(round(base * mult * (0.75 if 'stealth_cover' in h_skills_vig else 1.0))))
                 visible_traces_t = [
                     tr for tr in (traces_map.get(target) if isinstance(traces_map.get(target), list) else [])
                     if isinstance(tr, dict) and tr.get('visible', True) is not False
@@ -2243,7 +2250,7 @@ def _apply_vigilance_tags(
                     print(f" 🕶️ [监视矩阵] 苏婉青已反水掩护，拦截其作为眼线对 {target} 的汇报。")
                     continue
                 base = _event_param('VIGILANCE_04', 't_01')
-                add = max(1, int(round(base * mult * (0.75 if int(h_pas_map.get(target, 0) or 0) >= 4 else 1.0))))
+                add = max(1, int(round(base * mult * (0.75 if 'stealth_cover' in h_skills_vig else 1.0))))
                 if counter_intel and add > 1:
                     ci_cut = max(1, int(round(add * 0.15)))
                     add = max(1, add - ci_cut)
@@ -4744,7 +4751,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             norm_events['ds_events'], MEMORY_FILE, creampie_chars=creampie_chars,
             active_cast=heroine_cast, host_charm=host_charm, privacy=eff_privacy,
             climax_out=auto_climax, body_dev=body_dev_now, body_acts=body_acts,
-            nap_bonus=(10 if 'vitality_pacing' in eff_host_skills else 0),
+            nap_bonus=0,
             host_desire=host_desire_now, host_vigor=host_vigor_now, edging_streak=edging_streak_now,
             coy_chars=coy_chars, shame_events=shame, aroma_targets=aroma_targets,
             intimate_active=intimate_active_now,
@@ -5615,17 +5622,18 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 synced_climax = True
             prev_rel = int(hp.get('release_count', 0) or 0)
             prev_session_rel = int(hp.get('session_releases', 0) or 0)
+            h_skills_rel = set(((state.get('mechanics') or {}).get('host_skills') or []))
+            has_vp_rel = 'vitality_pacing' in h_skills_rel
             rel_cost = int(charm_info.get('release_vigor_cost', vc.get('release', 12)))
-            if any_lv4_present:
+            if has_vp_rel:
                 rel_cost = max(4, rel_cost - 2)
-            if intl.get('scene_active') and prev_session_rel >= 1:
+            if intl.get('scene_active') and prev_session_rel >= 1 and not has_vp_rel:
                 rel_cost += 3
             cur_h_vig = max(0, cur_h_vig - rel_cost)
             cur_h_des = 20 if intl.get('scene_active') else 10
             cur_h_climax = 0
-            h_skills_rel = set(((state.get('mechanics') or {}).get('host_skills') or []))
             raw_ref = 2 if (intl.get('scene_active') and prev_session_rel >= 1) else 1
-            cur_h_ref = 1 if 'vitality_pacing' in h_skills_rel else raw_ref
+            cur_h_ref = 1 if has_vp_rel else raw_ref
             hp['release_count'] = prev_rel + 1
             hp['session_releases'] = prev_session_rel + 1 if intl.get('scene_active') else 0
             hp['edging_streak'] = 0

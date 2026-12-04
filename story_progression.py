@@ -196,16 +196,15 @@ PASSIVE_LEVELS = (
     {'level': 0, 'tag': 'Lv.0', 'name': '凡人体质', 'cost': 0, 'effect': '无被动增益；越界面临正常防御或反击'},
     {'level': 1, 'tag': 'Lv.1', 'name': '洞察之瞳', 'cost': 20, 'effect': '捕捉动态破绽与隐性余韵；高羞耻(>70)暧昧试探破冰额外降羞-1；凝视镜显示破防战术雷达，迷雾模式自动揭开其心声'},
     {'level': 2, 'tag': 'Lv.2', 'name': '认知欺诈滤镜', 'cost': 50, 'effect': 'C烈度越界好感惩罚减半（叠加封顶75%且保底-1）；目标潜意识优先合理化宿主行为'},
-    {'level': 3, 'tag': 'Lv.3', 'name': '心防瓦解', 'cost': 90, 'effect': '焦虑/劳作/抗拒耗体加速；暗箱裂痕治愈+50%；湿润度+25%与身体开发+20%；欲拒还迎底线放宽-5；体力<60时活跃C羞耻-1'},
-    {'level': 4, 'tag': 'Lv.4', 'name': '深渊支配', 'cost': 150, 'effect': '侵蚀加深(×0.7)与同质化穿透；私密礼赠免强拒；同频绝顶门槛放宽(climax≥65)且释放耐力-2；非目击警惕增幅-25%'},
+    {'level': 3, 'tag': 'Lv.3', 'name': '心防瓦解', 'cost': 90, 'effect': '焦虑/劳作耗体×2、剧烈抗拒耗体×1.5；湿润度+25%与身体开发+20%；欲拒还迎底线放宽-5；体力<60时活跃C羞耻-1'},
+    {'level': 4, 'tag': 'Lv.4', 'name': '深渊支配', 'cost': 150, 'effect': '侵蚀加深(×0.7)与同质化二轮穿透(75%)；豁免高羞耻完好防线拦截；私密礼赠免强拒；同频绝顶门槛放宽(climax≥65)'},
 )
 
 HOST_SKILLS = (
-    {'id': 'biz_radar', 'name': '商战嗅觉增幅', 'track': '商业线', 'cost': 45, 'effect': '触发商业事件(HOST_09~11)时商业嗅觉额外 +2，商业轨道积分产出 +15%'},
-    {'id': 'biz_leverage_plus', 'name': '筹码杠杆扩容', 'track': '商业线', 'cost': 75, 'effect': '商业杠杆开启门槛由嗅觉 60 降至 45；单条情报护盾增至 4 次且非目击警惕压制上限提至 14'},
-    {'id': 'stealth_cover', 'name': '暗线风声掩护', 'track': '隐秘反侦察', 'cost': 65, 'effect': '全局非目击警惕每小时额外衰减 +1；隔墙声响风险 -25%；远程查看隐蔽装置风险增量降至 +3'},
-    {'id': 'vitality_pacing', 'name': '精力调息统筹', 'track': '节奏续航', 'cost': 55, 'effect': '日常小憩恢复 +25；射后不应期封顶 1 轮；非亲密跨时宿主体力恢复提至 +6/h、亲密耐力提至 +12/h'},
-    {'id': 'social_insight', 'name': '局势与微表情读心', 'track': '心理决策', 'cost': 40, 'effect': '前台显式预警在场角色暗箱裂痕风险与私密礼赠接受倾向；完成任意委托额外 +10% 积分'},
+    {'id': 'biz_mastery', 'name': '商战统御', 'track': '商业线', 'cost': 60, 'effect': '商业事件(HOST_09~11)嗅觉+2且积分/经验双+15%（嗅觉满80后自动折算+3分/+3经）；杠杆门槛60→45、护盾增至4次且非目击警惕压制提至14'},
+    {'id': 'social_insight', 'name': '局势斡旋', 'track': '社交控场', 'cost': 45, 'effect': '完成任意委托积分与经验双+15%；暗箱裂痕安抚治愈+50%；前台名册与赠礼显式标注局势研判（芥蒂预警与私密礼退回风险）'},
+    {'id': 'stealth_cover', 'name': '暗线风声掩护', 'track': '隐秘反侦察', 'cost': 60, 'effect': '全局非目击警惕每小时额外衰减+1、异常行迹警惕增幅-25%；隔墙声响风险-25%；远程查看装置风险降档（普通+3/全息+0）'},
+    {'id': 'vitality_pacing', 'name': '精力调息统筹', 'track': '节奏续航', 'cost': 50, 'effect': '非亲密跨整点回体+6/h(封顶30)、亲密耐力+12/h；短暂休整/打断休息额外+15宿主体力；释放耐力-2、亲密连战免+3惩罚且不应期封顶1轮'},
 )
 
 
@@ -1700,8 +1699,8 @@ def advance_npc_mind(
                 if overnight or day_crossed:
                     res_heal += 12
             if res_heal > 0:
-                h_pas_m = int((re.search(r'(\d+)', str(((st_final.get('panels') or {}).get(name) or {}).get('被动', '0'))) or [0, 0])[1])
-                if h_pas_m >= 3:
+                h_skills_mind = set(((st_final.get('mechanics') or {}).get('host_skills') or []))
+                if 'social_insight' in h_skills_mind:
                     res_heal = int(round(res_heal * 1.5))
             slot['resentment'] = max(0, min(100, cur_res + res_gain - res_heal))
 
@@ -4011,7 +4010,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 if leverage_armed not in intel_state['consumed']:
                     intel_state['consumed'].append(leverage_armed)
                 intel_state['leverage_armed']=''
-                init_rem=3 if 'biz_leverage_plus' in set(((st_pre.get('mechanics') or {}).get('host_skills') or [])) else 2
+                init_rem=3 if bool({'biz_mastery','biz_leverage_plus'} & set(((st_pre.get('mechanics') or {}).get('host_skills') or []))) else 2
                 intel_state['leverage_charges']=init_rem
                 intel_dirty=True
                 iname=next((it['name'] for it in intel_catalog['items'] if it['id']==leverage_armed),leverage_armed)
@@ -4175,8 +4174,11 @@ def apply_staged(store,engine,stage,body,files,parsed):
         if task_reward:
             tmem=memory_path.read_text(encoding='utf-8')
             thost=engine._read_host_panel(str(memory_path)) or {'积分':0,'经验值':0,'体力':100,'商业嗅觉':0}
-            if 'social_insight' in set(((st_pre.get('mechanics') or {}).get('host_skills') or [])) and task_reward.get('积分'):
-                task_reward['积分']=int(round(task_reward['积分']*1.10))
+            if 'social_insight' in set(((st_pre.get('mechanics') or {}).get('host_skills') or [])):
+                if task_reward.get('积分'):
+                    task_reward['积分']=int(round(task_reward['积分']*1.15))
+                if task_reward.get('经验值'):
+                    task_reward['经验值']=int(round(task_reward['经验值']*1.15))
             for rk,rv in task_reward.items():
                 thost[rk]=thost.get(rk,0)+rv
             rr._atomic(memory_path,engine._simulate_panel(tmem,{'系统宿主':thost}).encode('utf-8'))
@@ -4300,7 +4302,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     if leverage_armed not in intel_state.get('consumed',[]):
                         intel_state.setdefault('consumed',[]).append(leverage_armed)
                     intel_state['leverage_armed']=''
-                    init_rem=3 if 'biz_leverage_plus' in set(h_skills_vig_now) else 2
+                    init_rem=3 if bool({'biz_mastery','biz_leverage_plus'} & set(h_skills_vig_now)) else 2
                     intel_state['leverage_charges']=init_rem
                     iname=next((it['name'] for it in (intel_catalog.get('items') or []) if it['id']==leverage_armed),leverage_armed)
                     leverage_triggered={'intel_id':leverage_armed,'intel_name':iname,'targets':sorted((events.get('vigilance_events') or {}).keys()),'remaining_charges':init_rem}
@@ -4446,16 +4448,26 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 st_ov['panels'][ch][ak]=av
         save_store.save_bundle(stage,st_ov,ly_ov)
         runtime['item_recovered']=0
-    # 非亲密跨完整整点宿主自然微缓气：+4/h（vitality_pacing 专长 +6/h），单次跨时封顶 +24，不绕过整夜满血机制
+    # 短暂休整/打断休息（sleep.kind == 'interrupted'）解锁精力调息统筹时为宿主额外回体 +15
+    h_skills_hr=set(((st_pre.get('mechanics') or {}).get('host_skills') or []))
+    if parsed['sleep']['kind']=='interrupted' and 'vitality_pacing' in h_skills_hr:
+        cur_mem_nap=memory_path.read_text(encoding='utf-8')
+        cur_sta_nap=engine._read_attr_value(cur_mem_nap,'系统宿主','体力')
+        if cur_sta_nap is not None and cur_sta_nap<100:
+            gain_nap=min(15,100-cur_sta_nap)
+            if gain_nap>0:
+                rr._atomic(memory_path,engine._simulate_panel(cur_mem_nap,{'系统宿主':{'体力':cur_sta_nap+gain_nap}}).encode('utf-8'))
+                ev_mech_notes.append(f'精力调息统筹·短暂休整回体 +{gain_nap}')
+    # 非亲密跨完整整点宿主自然微缓气：+4/h（vitality_pacing 专长 +6/h，封顶 30），默认封顶 +24，不绕过整夜满血机制
     if (kind=='action' and clock_hour_ticks>=1
             and parsed['sleep']['kind'] not in ('overnight','collapse')
             and runtime['phase']!='resting'
             and not bool(intl_pre.get('scene_active'))
             and not bool((scene_state or {}).get('intimate_active'))):
         rec_cfg=(config(store.root).get('resource') or {}).get('hourly_stamina_recovery') or {}
-        h_skills_hr=set(((st_pre.get('mechanics') or {}).get('host_skills') or []))
-        hr_rate=int(rec_cfg.get('vitality_pacing',6) if 'vitality_pacing' in h_skills_hr else rec_cfg.get('base',4))
-        hr_cap=max(0,int(rec_cfg.get('max_per_step',24) or 24))
+        has_vp_hr='vitality_pacing' in h_skills_hr
+        hr_rate=int(rec_cfg.get('vitality_pacing',6) if has_vp_hr else rec_cfg.get('base',4))
+        hr_cap=max(0,int((rec_cfg.get('vitality_pacing_max_per_step',30) if has_vp_hr else rec_cfg.get('max_per_step',24)) or 24))
         cur_mem_hr=memory_path.read_text(encoding='utf-8')
         cur_sta_hr=engine._read_attr_value(cur_mem_hr,'系统宿主','体力')
         if cur_sta_hr is not None and cur_sta_hr<100 and hr_rate>0 and hr_cap>0:
@@ -5484,10 +5496,11 @@ def unlock_host_skill(service,body):
         guard=_guard_deterministic_tx(service,body,{'request_id','base_revision','save_epoch','skill_id'},'宿主专长解锁')
         if guard['replayed']:
             return {'status':'committed','receipt':guard['receipt'],'replayed':True}
-        skill_id=str(body['skill_id'] or '').strip()
+        raw_skill_id=str(body['skill_id'] or '').strip()
+        skill_id={'biz_radar':'biz_mastery','biz_leverage_plus':'biz_mastery'}.get(raw_skill_id,raw_skill_id)
         skill=next((s for s in HOST_SKILLS if s['id']==skill_id),None)
         if skill is None:
-            raise rr.RoundError('未知宿主全局专长：'+skill_id)
+            raise rr.RoundError('未知宿主全局专长：'+raw_skill_id)
         files=guard['files']
         stage=Path(tempfile.mkdtemp(prefix='work-',dir=service.store.runtime))
         try:
@@ -5508,10 +5521,19 @@ def unlock_host_skill(service,body):
             if exp_before<cost_exp:
                 raise rr.RoundError(f"当前经验值不足（解锁「{skill['name']}」需 {cost_exp}，现有 {exp_before}）")
             exp_after=exp_before-cost_exp
-            memory=engine._simulate_panel(memory,{'系统宿主':{'经验值':exp_after}})
-            memory=append_echo(memory,'host_skill_unlocked',skill_id,f"解锁宿主全局专长「{skill['name']}」（-{cost_exp}经验）")
+            charm_before=engine._read_attr_value(memory,'系统宿主','魅力')
+            host_patch={'经验值':exp_after}
+            charm_gain=0
+            if charm_before is not None and charm_before<100:
+                host_patch['魅力']=min(100,charm_before+1)
+                charm_gain=host_patch['魅力']-charm_before
+            memory=engine._simulate_panel(memory,{'系统宿主':host_patch})
+            charm_note=f"，魅力+{charm_gain}" if charm_gain else ""
+            memory=append_echo(memory,'host_skill_unlocked',skill_id,f"解锁宿主全局专长「{skill['name']}」（-{cost_exp}经验{charm_note}）")
             rr._atomic(memory_path,memory.encode('utf-8'))
             st_cur.setdefault('panels',{}).setdefault('系统宿主',{})['经验值']=exp_after
+            if charm_gain:
+                st_cur['panels']['系统宿主']['魅力']=host_patch['魅力']
             st_cur['shop']=save_store.harvest_engine_txt_mutations(st_cur,memory_text=memory).get('shop',st_cur.get('shop'))
             cur_skills=list((st_cur.get('mechanics') or {}).get('host_skills') or [])
             if skill_id not in cur_skills:
@@ -5525,6 +5547,7 @@ def unlock_host_skill(service,body):
                 'cost_exp':cost_exp,
                 'exp_before':exp_before,
                 'exp_after':exp_after,
+                'charm_gain':charm_gain,
             })
             return {'status':'committed','receipt':receipt,'replayed':False}
         finally:
@@ -5608,7 +5631,7 @@ def toggle_business_leverage(service,body):
             h_skills_lev=set(((st_lev.get('mechanics') or {}).get('host_skills') or []))
             if action=='arm':
                 base_min_biz=int(catalog.get('leverage_min_biz',60))
-                min_biz=min(base_min_biz,45) if 'biz_leverage_plus' in h_skills_lev else base_min_biz
+                min_biz=min(base_min_biz,45) if bool({'biz_mastery','biz_leverage_plus'} & h_skills_lev) else base_min_biz
                 if biz<min_biz:
                     raise rr.RoundError(f'启用商业杠杆需要商业嗅觉 ≥ {min_biz}（当前 {biz}）')
                 if not isinstance(intel_id,str) or intel_id not in istate['held']:

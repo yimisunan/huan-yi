@@ -276,6 +276,10 @@ async function run() {
 
     assert.ok(!storySource.includes("'绝对掌控'"), 'Lv.4 passive name must be 深渊支配, not 绝对掌控');
     assert.match(storySource, /'深渊支配'/);
+    assert.match(storySource, /深渊支配 Lv\.4 · 压迫生效/);
+    assert.match(storySource, /心防瓦解 Lv\.3 · 躯体压迫/);
+    assert.match(storySource, /局势研判/);
+    assert.match(storySource, /biz_mastery/);
     assert.match(storySource, /if \(npcStam <= 15\)/);
     assert.match(storySource, /const physChecks = \[\];[\s\S]*?const passiveChecks = \[\];/);
     assert.match(storySource, /const prevEpoch = cache\.epoch;[\s\S]*?shopCatalog = null;[\s\S]*?clearAudioCache\(\);[\s\S]*?if \(intentionalEpochSwitch\)/);

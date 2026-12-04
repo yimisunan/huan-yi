@@ -131,9 +131,9 @@
 | 21a | `POST` | `/api/story/item/combine` | Client | `{request_id, base_revision, save_epoch, base_item_id, material_item_id, custom_name?}` | 确定性 0 体力 2PC WAL 融合两件活跃道具（各耗 1 份，保留 `giftable`、继承最强合规 `buff:`、记录 `fused_from`；拦截恢复剂融合与装置并入礼物） |
 | 21b | `POST` | `/api/story/item/rename` | Client | `{request_id, base_revision, save_epoch, item_id, new_name}` | 确定性 0 体力 2PC WAL 轻量重命名活跃仓库道具（1～16 字净名，便于整理旧档长名） |
 | 22 | `POST` | `/api/story/passive/upgrade` | Client | `{request_id, base_revision, save_epoch, target}` | 确定性 0 体力将目标女主被动升阶 `Lv.N→Lv.(N+1)`（`20/50/90/150 EXP`，升 Lv.4 即刻按 `0.7` 夹紧羞耻上限并奖 `+1` 魅力） |
-| 23 | `POST` | `/api/story/skill/unlock` | Client | `{request_id, base_revision, save_epoch, skill_id}` | 确定性 0 体力解锁 5 项宿主全局专长（`biz_radar`/`biz_leverage_plus`/`stealth_cover`/`vitality_pacing`/`social_insight`） |
+| 23 | `POST` | `/api/story/skill/unlock` | Client | `{request_id, base_revision, save_epoch, skill_id}` | 确定性 0 体力解锁 4 项宿主全局专长（`biz_mastery`/`social_insight`/`stealth_cover`/`vitality_pacing`，兼容旧别名 `biz_radar`/`biz_leverage_plus` 自动归一至 `biz_mastery`，解锁同步奖 `+1` 魅力） |
 | 24 | `POST` | `/api/story/intel/acquire` | Client | `{request_id, base_revision, save_epoch, intel_id}` | 确定性 0 体力获取一次性商业情报 |
-| 25 | `POST` | `/api/story/intel/leverage` | Client | `{request_id, base_revision, save_epoch, armed, intel_id?}` | 确定性 0 体力武装/解除商业杠杆（3 次护盾，解锁 `biz_leverage_plus` 增至 4 次） |
+| 25 | `POST` | `/api/story/intel/leverage` | Client | `{request_id, base_revision, save_epoch, armed, intel_id?}` | 确定性 0 体力武装/解除商业杠杆（3 次护盾，解锁 `biz_mastery` 增至 4 次） |
 | 26 | `GET` | `/api/story/bridge-info` | 同源 | — | 读取或懒生成 `.round-runtime/story/bridge-key.json` 返回 `{token}`（插件侧缓存复用） |
 | 27 | `GET` | `/api/story/diagnostics` | 同源 | `?request_id=<id>&limit=<1..20>` | 读取 `日志/story_diagnostics.jsonl` 返回近期异常记录与可直接粘贴的 Markdown 诊断文本 `copy_text`（同步持久化至自动滚动的 `日志/story_diagnostics.log`） |
 | 28 | `POST` | `/api/story/bridge/control` | Client | `{action, ...}` | 下发桥接控制指令（含 `auto_delete_old_chats` 与 `cleanup_old_chats`）并 `wake_worker=True` |

@@ -799,7 +799,7 @@ def view(store, files=None):
                 **intel_state,
                 'leverage_min_biz': (
                     min(int(intel_cat.get('leverage_min_biz', 60)), 45)
-                    if 'biz_leverage_plus' in set(mech.get('host_skills') or [])
+                    if bool({'biz_mastery', 'biz_leverage_plus'} & set(mech.get('host_skills') or []))
                     else intel_cat.get('leverage_min_biz', 60)
                 ),
                 'catalog': intel_cat.get('items', []),
