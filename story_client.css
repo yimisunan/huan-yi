@@ -2309,13 +2309,41 @@ html[data-theme="ivory"] .btn-gold {
 /* Hub Tab 6: System */
 .pref-group { padding: 13px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); display: grid; gap: 11px; }
 .pref-group h3 { margin: 0; font-size: 12.5px; letter-spacing: 0.8px; color: var(--gold); }
-.pref-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.pref-row-label strong { display: block; font-size: 13.5px; color: var(--ink); }
-.pref-row-label span { font-size: 11px; color: var(--muted); }
+.pref-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.pref-row + .pref-row { padding-top: 10px; border-top: 1px solid var(--line); }
+.pref-row-label { flex: 1 1 165px; min-width: 0; }
+.pref-row-label strong { display: block; font-size: 13.5px; line-height: 1.35; color: var(--ink); }
+.pref-row-label span { display: block; margin-top: 3px; font-size: 11.5px; line-height: 1.5; color: var(--muted); }
 
-.seg-switch { display: inline-flex; flex-shrink: 0; align-items: stretch; padding: 3px; border-radius: 10px; background: var(--bg-elev); border: 1px solid var(--line); gap: 3px; }
+.seg-switch { display: inline-flex; flex-shrink: 0; align-items: stretch; max-width: 100%; padding: 3px; border-radius: 10px; background: var(--bg-elev); border: 1px solid var(--line); gap: 3px; }
 .seg-switch button { min-height: 32px; padding: 4px 10px; border-radius: 7px; font-size: 11.5px; line-height: 1.25; white-space: nowrap; color: var(--muted); }
 .seg-switch button[aria-pressed="true"] { background: var(--gold-soft); color: var(--gold-bright); font-weight: 600; }
+
+@media (max-width: 560px) {
+  .pref-row:has(.seg-switch button:nth-child(3)) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .pref-row:has(.seg-switch button:nth-child(3)) .pref-row-label {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .pref-row:has(.seg-switch button:nth-child(3)) .seg-switch {
+    display: flex;
+    width: 100%;
+  }
+  .pref-row:has(.seg-switch button:nth-child(3)) .seg-switch button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 5px 6px;
+    text-align: center;
+  }
+  .pref-row > .audio-vol-wrap {
+    flex: 1 1 150px;
+    max-width: 100%;
+  }
+}
 
 .btn-outline {
   display: inline-flex;
