@@ -2303,12 +2303,47 @@
     return $('input');
   }
 
+  function getSheetInputCap(el) {
+    const sheet = $('composerSheet');
+    const wrap = el?.parentElement;
+    if (sheet && !sheet.hidden && typeof window.getComputedStyle === 'function') {
+      const cs = window.getComputedStyle(sheet);
+      const vvh = Math.round(window.visualViewport?.height || window.innerHeight || 0);
+      const parsedMax = parseFloat(cs.maxHeight);
+      const maxSheetH = (Number.isFinite(parsedMax) && parsedMax > 0)
+        ? parsedMax
+        : (vvh > 0 ? Math.min(380, Math.max(180, vvh - 18)) : 380);
+      const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      const gap = parseFloat(cs.rowGap || cs.gap) || 7;
+      let fixedH = 0;
+      let visCount = 0;
+      for (const child of Array.from(sheet.children || [])) {
+        if (child.hidden) continue;
+        visCount += 1;
+        if (child === wrap) continue;
+        fixedH += child.offsetHeight || 0;
+      }
+      const wrapCs = wrap ? window.getComputedStyle(wrap) : null;
+      const wrapExtra = wrapCs
+        ? (parseFloat(wrapCs.paddingTop) || 0) + (parseFloat(wrapCs.paddingBottom) || 0)
+          + (parseFloat(wrapCs.borderTopWidth) || 0) + (parseFloat(wrapCs.borderBottomWidth) || 0)
+        : 14;
+      const avail = Math.floor(maxSheetH - padY - Math.max(0, visCount - 1) * gap - fixedH - wrapExtra);
+      if (Number.isFinite(avail) && avail >= 48) {
+        return Math.min(240, avail);
+      }
+    }
+    return 210;
+  }
+
   function syncInputHeight(el = $('input')) {
     if (!el || !el.style) return;
     el.style.height = 'auto';
-    const cap = el === $('sheetInput') ? 210 : 180;
-    const h = el.scrollHeight || 36;
-    el.style.height = Math.min(h, cap) + 'px';
+    const isSheet = el === $('sheetInput');
+    const cap = isSheet ? getSheetInputCap(el) : 180;
+    const h = el.scrollHeight || (isSheet ? 92 : 36);
+    const floor = isSheet ? Math.min(92, cap) : 36;
+    el.style.height = Math.max(floor, Math.min(h, cap)) + 'px';
   }
 
   function syncDraftInputs(val, sourceEl = null) {
@@ -10487,6 +10522,7 @@
     $('sheetContextPeek').onclick = () => {
       haptic(4);
       $('sheetContextPeek').classList.toggle('is-expanded');
+      if (composerSheetOpen && $('sheetInput')) syncInputHeight($('sheetInput'));
     };
   }
   if ($('sheetInput')) {
@@ -11577,6 +11613,9 @@
     if (kbOpen && topPeekOpen) {
       topPeekOpen = false;
       renderTopPeekDrawer();
+    }
+    if (composerSheetOpen && $('sheetInput')) {
+      syncInputHeight($('sheetInput'));
     }
     sizing();
   }
