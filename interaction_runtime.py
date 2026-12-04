@@ -164,9 +164,9 @@ PERSONA_CORRECTION_PATH = '.round-runtime/story/persona-correction.json'
 
 
 def load_story_prefs(root):
-    """Load runtime story preferences (defaults: faithful protagonist, standard director pacing, balanced anchor history, ask on drift, custom rules off)."""
+    """Load runtime story preferences (defaults: natural protagonist, standard director pacing, balanced anchor history, ask on drift, custom rules off)."""
     defaults = {
-        'protagonist_style': 'faithful',
+        'protagonist_style': 'natural',
         'director_pacing': 'standard',
         'anchor_history_mode': 'balanced',
         'drift_review_mode': 'ask',
@@ -186,7 +186,7 @@ def load_story_prefs(root):
         if not isinstance(raw, dict):
             return dict(defaults)
         return {
-            'protagonist_style': sc.normalize_protagonist_style(raw.get('protagonist_style', 'faithful')),
+            'protagonist_style': sc.normalize_protagonist_style(raw.get('protagonist_style', 'natural')),
             'director_pacing': sp.normalize_director_pacing(raw.get('director_pacing', 'standard')),
             'anchor_history_mode': sc.normalize_anchor_history_mode(raw.get('anchor_history_mode', 'balanced')),
             'drift_review_mode': sc.normalize_drift_review_mode(raw.get('drift_review_mode', 'ask')),
@@ -215,8 +215,8 @@ def save_story_prefs(root, updates):
     cur = load_story_prefs(root)
     if 'protagonist_style' in updates:
         val = updates['protagonist_style']
-        if val not in ('faithful', 'silent'):
-            raise rr.RoundError('主角戏份风格须为 faithful 或 silent')
+        if val not in sc.PROTAGONIST_STYLES:
+            raise rr.RoundError('主角戏份风格须为 natural、faithful 或 silent')
         cur['protagonist_style'] = val
     if 'director_pacing' in updates:
         val = updates['director_pacing']
@@ -1127,7 +1127,9 @@ def validate(root, request, files):
     messages = request['messages']
     if not isinstance(messages, list) or not 1 <= len(messages) <= (1000 if modern else 12):
         raise rr.RoundError('剧情须为非空节点数组，传输最多1000节点；不作为正文篇幅预算')
-    allow_player_dlg = modern and load_story_prefs(root)['protagonist_style'] == 'faithful'
+    cur_protag_style = load_story_prefs(root)['protagonist_style']
+    allow_player_dlg = modern and cur_protag_style != 'silent'
+    max_player_dlg = sc.max_player_dialogue_for_style(cur_protag_style)
     player_dlg_count = 0
     for m in messages:
         rr._keys(m, {'kind', 'speaker', 'text'}, 'message', {'kind', 'speaker', 'text'})
@@ -1145,9 +1147,9 @@ def validate(root, request, files):
             pass
         elif allow_player_dlg and m['kind'] == 'dialogue' and m['speaker'] == '徐志北':
             player_dlg_count += 1
-            if player_dlg_count > sc.MAX_PLAYER_DIALOGUE_PER_TURN:
+            if player_dlg_count > max_player_dlg:
                 raise rr.RoundError(
-                    f'主角代写台词过多（单幕上限 {sc.MAX_PLAYER_DIALOGUE_PER_TURN} 句），请精简至贴合玩家意图的 1～2 句简短发言'
+                    f'主角台词超出单幕防呆上限（{max_player_dlg} 句），请聚焦本轮核心交锋并及时交还玩家抉择'
                 )
         else:
             raise rr.RoundError('角色不在场或模型代写玩家台词：'+m['kind']+' / '+str(m['speaker']))
@@ -2110,11 +2112,17 @@ def material_delivery(story, key, job, chat_id, participant_id):
         if isinstance(resolution.get('conditions'), dict):
             resolution['conditions']['npc'] = ''
     v1_protag_style = load_story_prefs(story.root)['protagonist_style']
-    v1_player_dlg_rule = (
-        'dialogue.speaker只能取material.scenario.cast中的实际在场人物（忠实演绎模式下另允许≤3句贴合玩家原意图的简短徐志北dialogue，单句≤40字、禁标签、不代做新决定或升级）'
-        if v1_protag_style == 'faithful'
-        else 'dialogue.speaker只能取material.scenario.cast中的实际在场人物，严禁写徐志北或场外人物，不代写玩家台词'
-    )
+    v1_max_dlg = sc.max_player_dialogue_for_style(v1_protag_style)
+    if v1_protag_style == 'natural':
+        v1_player_dlg_rule = (
+            f'dialogue.speaker只能取material.scenario.cast中的实际在场人物（自然流畅模式下允许围绕当前意图自然交锋的徐志北dialogue，防呆上限{v1_max_dlg}句、禁标签、不代做新决定或未授权升级）'
+        )
+    elif v1_protag_style == 'faithful':
+        v1_player_dlg_rule = (
+            f'dialogue.speaker只能取material.scenario.cast中的实际在场人物（克制忠实模式下另允许≤{v1_max_dlg}句紧扣玩家原意图的徐志北dialogue，禁标签、不代做新决定或升级）'
+        )
+    else:
+        v1_player_dlg_rule = 'dialogue.speaker只能取material.scenario.cast中的实际在场人物，严禁写徐志北或场外人物，不代写玩家台词'
     payload = {'entry_mode': MODE, 'material_delivery': 'program_inline_v1',
                'request_id': key, 'envelope': envelope, 'material': json.loads(raw),
                'required_sources': supplements,
@@ -2412,6 +2420,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         'delivery_version': 2,
         'protocol_mode': protocol_mode,
         'protagonist_style': protagonist_style,
+        'max_player_dialogue': sc.max_player_dialogue_for_style(protagonist_style),
         'zone0_global': zone0_global,
         'zone0_sha256': zone0_sha,
         'zone1_scene': zone1_scene,
@@ -2846,6 +2855,8 @@ def save_stage1_checkpoint(story, key, job, context, checkpoint):
             if dest not in candidate_locs:
                 candidate_locs.insert(0, dest)
         protagonist_style = load_story_prefs(story.root)['protagonist_style']
+        allow_player_dlg = (protagonist_style != 'silent')
+        max_player_dlg = sc.max_player_dialogue_for_style(protagonist_style)
         bundle_state, _, _ = save_store.load_bundle(story.root, files)
         held_intel_ids = list((sp.parse_intel_block(mem_text) or {}).get('held') or ())
         secrets_unlocked = list(dict.fromkeys([
@@ -2864,12 +2875,14 @@ def save_stage1_checkpoint(story, key, job, context, checkpoint):
                     location_aliases=location_aliases(story.root),
                     current_location=loc,
                     allow_missing_decision=True,
-                    allow_player_dialogue=(protagonist_style == 'faithful'),
+                    allow_player_dialogue=allow_player_dlg,
+                    max_player_dialogue=max_player_dlg,
                 )
                 sc.guardrail_check(
                     story.root, loc, allowed_cast, fg['messages'],
                     memory_text=mem_text, secrets_unlocked=secrets_unlocked,
-                    allow_player_dialogue=(protagonist_style == 'faithful'),
+                    allow_player_dialogue=allow_player_dlg,
+                    max_player_dialogue=max_player_dlg,
                 )
                 parsed_fg = fg
                 break
@@ -3364,6 +3377,8 @@ def normalize_dual_stage(story, context, result, *, raw_input=''):
         location = op['destination']
     allowed_cast = scene_cast(presence, mem_text, location)
     protagonist_style = load_story_prefs(story.root)['protagonist_style']
+    allow_player_dlg = (protagonist_style != 'silent')
+    max_player_dlg = sc.max_player_dialogue_for_style(protagonist_style)
     fg = sc.parse_stream_story(
         result['foreground_text'],
         allowed_speakers=allowed_cast,
@@ -3372,7 +3387,8 @@ def normalize_dual_stage(story, context, result, *, raw_input=''):
         location_aliases=location_aliases(story.root),
         current_location=location,
         allow_missing_decision=True,
-        allow_player_dialogue=(protagonist_style == 'faithful'),
+        allow_player_dialogue=allow_player_dlg,
+        max_player_dialogue=max_player_dlg,
     )
     resolved_decision = fg['decision']
     used_fallback_decision = False
@@ -3383,7 +3399,8 @@ def normalize_dual_stage(story, context, result, *, raw_input=''):
         sc.guardrail_check(
             story.root, location, allowed_cast, fg['messages'],
             memory_text=mem_text, secrets_unlocked=secrets_unlocked,
-            allow_player_dialogue=(protagonist_style == 'faithful'),
+            allow_player_dialogue=allow_player_dlg,
+            max_player_dialogue=max_player_dlg,
         )
         raw_fb = settlement.get('fallback_decision')
         if raw_fb in (None, ''):
@@ -3457,11 +3474,14 @@ def assemble(story, key, job, result, context, audit):
     bundle_state, _, _ = save_store.load_bundle(story.root, files)
     effective_unlocked = _effective_guardrail_secrets(bundle_state, result, context)
     protagonist_style = load_story_prefs(story.root)['protagonist_style']
+    allow_player_dlg = (protagonist_style != 'silent')
+    max_player_dlg = sc.max_player_dialogue_for_style(protagonist_style)
     intimate_active = bool((bundle_state.get('intimate') or {}).get('scene_active'))
     guard = sc.guardrail_check(
         story.root, eff_loc, eff_cast, result['messages'],
         memory_text=mem_text, secrets_unlocked=effective_unlocked,
-        allow_player_dialogue=(protagonist_style == 'faithful'),
+        allow_player_dialogue=allow_player_dlg,
+        max_player_dialogue=max_player_dlg,
         panels=bundle_state.get('panels'),
         intimate_active=intimate_active,
         decision=result.get('decision'),

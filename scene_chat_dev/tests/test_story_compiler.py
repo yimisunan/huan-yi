@@ -200,23 +200,43 @@ class StoryCompilerTests(unittest.TestCase):
         with self.assertRaises(rr.RoundError):
             sc.parse_stream_story(bad_player, allowed_speakers=['沈知韫'], partial=False)
 
-        # Faithful mode allows up to 3 concise muted [D:徐志北] lines and strips any stray Fish tags.
+        # Natural (up to 10) & Faithful (up to 5) modes allow [D:徐志北] and strip any stray Fish tags.
         ok_player = (
             '[A:徐志北] 你接过热茶。\n'
             '[D:徐志北] [whisper] 谢谢，刚巧有些渴了。\n'
             '[D:沈知韫] 慢点喝。\n'
             '---DECISION---\nPROMPT: p\nA: a\nB: b\nC: c'
         )
-        parsed_faithful = sc.parse_stream_story(ok_player, allowed_speakers=['沈知韫'], partial=False, allow_player_dialogue=True)
+        parsed_faithful = sc.parse_stream_story(
+            ok_player, allowed_speakers=['沈知韫'], partial=False,
+            allow_player_dialogue=True, max_player_dialogue=sc.max_player_dialogue_for_style('faithful'),
+        )
         self.assertEqual(parsed_faithful['messages'][1], {'kind': 'dialogue', 'speaker': '徐志北', 'text': '谢谢，刚巧有些渴了。'})
 
-        too_many_player = (
-            '[D:徐志北] 一。\n[D:徐志北] 二。\n[D:徐志北] 三。\n[D:徐志北] 四。\n'
-            '---DECISION---\nPROMPT: p\nA: a\nB: b\nC: c'
+        six_player = (
+            ''.join(f'[D:徐志北] 第{i}句。\n' for i in range(1, 7))
+            + '---DECISION---\nPROMPT: p\nA: a\nB: b\nC: c'
+        )
+        # 6 lines pass in natural (cap 10), rejected in faithful (cap 5)
+        parsed_nat = sc.parse_stream_story(
+            six_player, allowed_speakers=['沈知韫'], partial=False,
+            allow_player_dialogue=True, max_player_dialogue=sc.max_player_dialogue_for_style('natural'),
+        )
+        self.assertEqual(sum(1 for m in parsed_nat['messages'] if m['speaker'] == '徐志北'), 6)
+        with self.assertRaises(rr.RoundError) as ctx_faithful_many:
+            sc.parse_stream_story(
+                six_player, allowed_speakers=['沈知韫'], partial=False,
+                allow_player_dialogue=True, max_player_dialogue=sc.max_player_dialogue_for_style('faithful'),
+            )
+        self.assertIn('主角台词超出单幕防呆上限', str(ctx_faithful_many.exception))
+
+        eleven_player = (
+            ''.join(f'[D:徐志北] 第{i}句。\n' for i in range(1, 12))
+            + '---DECISION---\nPROMPT: p\nA: a\nB: b\nC: c'
         )
         with self.assertRaises(rr.RoundError) as ctx_many:
-            sc.parse_stream_story(too_many_player, allowed_speakers=['沈知韫'], partial=False, allow_player_dialogue=True)
-        self.assertIn('主角代写台词过多', str(ctx_many.exception))
+            sc.parse_stream_story(eleven_player, allowed_speakers=['沈知韫'], partial=False, allow_player_dialogue=True)
+        self.assertIn('主角台词超出单幕防呆上限', str(ctx_many.exception))
 
         bad_offstage = '[D:苏婉青] 场外发言。\n---DECISION---\nPROMPT: p\nA: a\nB: b\nC: c'
         with self.assertRaises(rr.RoundError):
@@ -489,24 +509,31 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertIn('<whisper>别声张。</whisper>', msgs[3]['text'])
 
     def test_zone0_zone1_whitelist_harmony_slimming_and_silent_rewrite(self):
+        z0_n = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='natural')
         z0_f = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='faithful')
         z0_s = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='silent')
-        self.assertLess(len(z0_f), 9200)
+        self.assertLess(len(z0_n), 9000)
+        self.assertLess(len(z0_f), 9000)
+        self.assertLess(len(z0_s), 9000)
+        self.assertIn('自主神经生理本能反应', z0_n)
         self.assertIn('char.徐志北', z0_f)
         self.assertNotIn('※索引key※', z0_f)
         self.assertNotIn('系统推演：当前可选行动', z0_f)
+        self.assertIn('[D:徐志北] 行，我晚上顺路开出去停。', z0_n)
         self.assertIn('[D:徐志北] 行，我晚上顺路开出去停。', z0_f)
         self.assertNotIn('[D:徐志北] 行，我晚上顺路开出去停。', z0_s)
         self.assertIn('[D:晚辈] 晚上我顺路挪过去。', z0_f)
         self.assertNotIn('[D:晚辈] 晚上我顺路挪过去。', z0_s)
 
         state3 = dict(self.state, cast=['沈知韫', '苏婉青', '徐念薇'])
+        z1_n = sc.build_zone1_scene(ROOT, state3, state3['cast'], [], self.memory_text, mode='dual_stream_v2', protagonist_style='natural')
         z1_f = sc.build_zone1_scene(ROOT, state3, state3['cast'], [], self.memory_text, mode='dual_stream_v2', protagonist_style='faithful')
         z1_s = sc.build_zone1_scene(ROOT, state3, state3['cast'], [], self.memory_text, mode='dual_stream_v2', protagonist_style='silent')
         self.assertLess(len(z1_f), 6800)
         self.assertNotIn('<<< char.徐志北', z1_f)
         self.assertNotIn('※索引key※', z1_f)
-        self.assertIn('另允许 ≤3 句贴合玩家原意图的简短 [D:徐志北]', z1_f)
+        self.assertIn('自然流畅模式下允许围绕当前意图自然交锋的 [D:徐志北]', z1_n)
+        self.assertIn('克制忠实模式下另允许 ≤5 句紧扣玩家原意图的 [D:徐志北]', z1_f)
         self.assertIn('严禁 [D:徐志北]', z1_s)
 
         proj = {'text': '【L1】测试', 'current': None, 'index': [], 'transfers': {}, 'limits': {'round_chars': 600}}
@@ -517,7 +544,8 @@ class StoryCompilerTests(unittest.TestCase):
             memory_text=self.memory_text, resolution_policy={'category_policy': 'fixed_option', 'required_category': 'A'},
             output_contract={'operation': '', 'handoff': '', 'checks': {}, 'resolution': {}}, operation_context={},
         )
-        self.assertLess(len(spec['system_prompt']), 12500)
+        self.assertLess(len(spec['system_prompt']), 12000)
+        self.assertIn('不受控生理起反应', spec['system_prompt'])
         self.assertNotIn('SHAME_EVENTS', spec['system_prompt'])
         self.assertNotIn('运行时数据层', spec['system_prompt'])
 

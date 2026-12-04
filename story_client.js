@@ -8107,7 +8107,8 @@
       return row;
     };
 
-    const curProtagStyle = snapshot?.preferences?.protagonist_style === 'silent' ? 'silent' : 'faithful';
+    const rawProtagStyle = snapshot?.preferences?.protagonist_style;
+    const curProtagStyle = ['natural', 'faithful', 'silent'].includes(rawProtagStyle) ? rawProtagStyle : 'natural';
     const curDirectorPacing = ['slow', 'standard', 'frequent'].includes(snapshot?.preferences?.director_pacing)
       ? snapshot.preferences.director_pacing
       : 'standard';
@@ -8145,13 +8146,18 @@
           render();
           toast(v === 'soft' ? '心声设为直显柔雾' : (v === 'peek' ? '心声设为迷雾窥视（轻触展开）' : '已隐藏NPC心声（编年史可复盘）'));
         }),
-        mkSwitchRow('主角戏份风格', '忠实演绎允许简短主角发言与具身反应；仅动作禁主角台词只留动作感官', [['faithful', '忠实演绎'], ['silent', '仅动作']], curProtagStyle, async v => {
+        mkSwitchRow('主角戏份风格', '自然流畅允许连贯对话、全幕动作与真实生理/内心反应；克制忠实收紧至≤5句原意台词；仅动作禁主角台词', [['natural', '自然流畅'], ['faithful', '克制忠实'], ['silent', '仅动作']], curProtagStyle, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
             const res = await api('preferences', { protagonist_style: v });
             if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
-            toast(v === 'faithful' ? '已设为忠实演绎（下幕生效）' : '已设为仅动作感官（下幕生效）');
+            const protagLabels = {
+              natural: '已设为自然流畅（连贯演戏与生理反应，下幕生效）',
+              faithful: '已设为克制忠实（≤5句紧扣原意，下幕生效）',
+              silent: '已设为仅动作感官（下幕生效）',
+            };
+            toast(protagLabels[v] || '主角戏份风格已更新（下幕生效）');
             renderWorld(true);
           } catch (err) {
             toast('保存偏好失败：' + (err?.message || err));

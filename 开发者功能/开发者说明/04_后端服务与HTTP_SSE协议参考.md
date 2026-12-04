@@ -141,12 +141,12 @@
 | 30 | `GET` | `/api/story/worker/wait` | Bridge | `?since=<int>&timeout=<float>` | Long-Polling 等待剧情任务或控制指令，同步刷新内存保活时间 |
 | 31 | `POST` | `/api/story/worker/claim` | Bridge | `{model?}` | 领取队首 `queued` 剧情任务，签发 120s `lease` 并附带仅哈希 Zone 0 偏好的 `prefs_epoch` |
 | 32 | `POST` | `/api/story/worker/shop-inquiry/claim` | Bridge | `{}` | 兼容 `v2.1.8` 桥接插件的静默空返回路由（恒返 `{"inquiry": null}`，免重装 `.toolpkg`） |
-| 33 | `POST` | `/api/story/worker/<key>/material` | Bridge | `{lease, chat_id, participant_id, synced_zone1_flags?, injected_refs?, injected_guides?, injected_memory_fps?, prev_state_hashes?, ...}` | 颁发 v1 / v2 冻结资料、`settlement_spec` 与待提交 `session_meta`（含 `char_stage`/`unlocked_secrets`） |
+| 33 | `POST` | `/api/story/worker/<key>/material` | Bridge | `{lease, chat_id, participant_id, synced_zone1_flags?, injected_refs?, injected_guides?, injected_memory_fps?, prev_state_hashes?, ...}` | 颁发 v1 / v2 冻结资料（含 `protagonist_style` 与动态 `max_player_dialogue`: `10/5/0`）、`settlement_spec` 与待提交 `session_meta`（含 `char_stage`/`unlocked_secrets`） |
 | 34 | `POST` | `/api/story/worker/<key>/stream` | Bridge | `{lease, stage, messages?, revision?}` | 上报瞬时流式预览节点（含合法 `[T:]` 心声）、广播 SSE `story_stream` 并触发分档语音预热 |
 | 35 | `POST` | `/api/story/worker/<key>/heartbeat` | Bridge | `{lease}` | 续期 `lease_until = now + 120` |
 | 36 | `POST` | `/api/story/worker/<key>/preflight` | Bridge | `{lease, text, conversation_audit}` | v1 / 旧回合提交前读审计预检 |
 | 37 | `POST` | `/api/story/worker/<key>/result` | Bridge | `{lease, text?, error?, conversation_audit?, timing?, allow_settlement_retry?}` | 提交最终结果或报错；经机械预清洗、审计、硬校验与两级偏离检测后按 `drift_review_mode` 分流（正常落盘 / `awaiting_review` / `auto_regen` / `soft_only`），失败与重试均自动写入异常诊断日志 |
-| 38 | `POST` | `/api/story/preferences` | Client | `{protagonist_style?, director_pacing?, anchor_history_mode?, drift_review_mode?, voice_playback_enabled?, custom_rules_enabled?, custom_rules_position?, custom_rules_text?, settlement_custom_rules_enabled?, settlement_custom_rules_position?, settlement_custom_rules_text?}` | 保存并广播玩家演播偏好至 `.round-runtime/story/prefs.json`（重置存档与同步 GitHub 均自动保留） |
+| 38 | `POST` | `/api/story/preferences` | Client | `{protagonist_style?, director_pacing?, anchor_history_mode?, drift_review_mode?, voice_playback_enabled?, custom_rules_enabled?, custom_rules_position?, custom_rules_text?, settlement_custom_rules_enabled?, settlement_custom_rules_position?, settlement_custom_rules_text?}` | 保存并广播玩家演播偏好至 `.round-runtime/story/prefs.json`（含三档 `protagonist_style`: `natural`/`faithful`/`silent`；重置存档与同步 GitHub 均自动保留） |
 
 ### 3.3 隔离实验场景与只读旧档导入路由（`scene_chat.py`，15 个路由）
 

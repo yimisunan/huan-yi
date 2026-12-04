@@ -343,8 +343,15 @@ class DualStageRuntimeTests(unittest.TestCase):
                                         ],
                                     }).get_json()
         self.assertEqual(p_silent['count'], 2)
-        # Restore faithful mode for remainder of test.
-        self.client.post('/api/story/preferences', headers=self.cli_headers, json={'protagonist_style': 'faithful'})
+        # Verify three-tier preferences (faithful / natural / reject invalid) and restore default natural for Turn 2 zone0_sha256 parity.
+        pref_f = self.client.post('/api/story/preferences', headers=self.cli_headers, json={'protagonist_style': 'faithful'})
+        self.assertEqual(pref_f.status_code, 200)
+        self.assertEqual(pref_f.get_json()['preferences']['protagonist_style'], 'faithful')
+        pref_bad = self.client.post('/api/story/preferences', headers=self.cli_headers, json={'protagonist_style': 'invalid_mode'})
+        self.assertNotEqual(pref_bad.status_code, 200)
+        pref_nat = self.client.post('/api/story/preferences', headers=self.cli_headers, json={'protagonist_style': 'natural'})
+        self.assertEqual(pref_nat.status_code, 200)
+        self.assertEqual(pref_nat.get_json()['preferences']['protagonist_style'], 'natural')
         # Stale revision ignored.
         p_stale = self.client.post(f"/api/story/worker/{claimed['request_id']}/stream",
                                    headers=self.wrk_headers, json={

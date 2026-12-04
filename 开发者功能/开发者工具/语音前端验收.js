@@ -280,6 +280,9 @@ async function run() {
     assert.match(storySource, /心防瓦解 Lv\.3 · 躯体压迫/);
     assert.match(storySource, /局势研判/);
     assert.match(storySource, /biz_mastery/);
+    assert.match(storySource, /\['natural',\s*'自然流畅'\]/);
+    assert.match(storySource, /\['faithful',\s*'克制忠实'\]/);
+    assert.match(storySource, /\['natural',\s*'自然流畅'\],\s*\['faithful',\s*'克制忠实'\],\s*\['silent',\s*'仅动作'\]/);
     assert.match(storySource, /if \(npcStam <= 15\)/);
     assert.match(storySource, /const physChecks = \[\];[\s\S]*?const passiveChecks = \[\];/);
     assert.match(storySource, /const prevEpoch = cache\.epoch;[\s\S]*?shopCatalog = null;[\s\S]*?clearAudioCache\(\);[\s\S]*?if \(intentionalEpochSwitch\)/);

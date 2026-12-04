@@ -592,7 +592,11 @@ def compile_codex_runtime(root):
     body = body.replace('禁止只写在 craft_note / SYSTEM_LOG。', '禁止省略或仅作后台概括。')
     body = re.sub(r'\n-\s*craft_note\s*可标注[^\n]*', '', body)
     body = re.sub(r'\n*正式连续入口\s*`?entry_mode=live_interaction`?[^\n]*\n*', '\n\n', body)
-    body = re.sub(r'### 0\. 卷零专用术语[\s\S]*?(?=### 1\. 轨 A)', '', body)
+    body = re.sub(
+        r'### 0\. 卷零专用术语[\s\S]*?(?=### 1\. 轨 A)',
+        '【界定】同意图连带微动作（接物/稳手/避让/应对突发）与自主神经生理本能反应均属轨B，绝不判换意图或反派滤镜；仅擅自做新决定或未授权升级接触/脱衣/射精属违轨。\n\n',
+        body,
+    )
     body = re.sub(r'\n+---\n+', '\n\n', body)
     return _sc_cache_set(key, _clean_text(body))
 
@@ -1558,7 +1562,9 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
     return '\n'.join(notes)
 
 
-MAX_PLAYER_DIALOGUE_PER_TURN = 3
+PROTAGONIST_STYLES = ('natural', 'faithful', 'silent')
+PLAYER_DIALOGUE_LIMITS = {'natural': 10, 'faithful': 5, 'silent': 0}
+MAX_PLAYER_DIALOGUE_PER_TURN = PLAYER_DIALOGUE_LIMITS['natural']
 
 
 CUSTOM_RULES_POSITIONS = ('append', 'prepend')
@@ -1566,7 +1572,12 @@ DRIFT_REVIEW_MODES = ('ask', 'auto_regen', 'soft_only')
 
 
 def normalize_protagonist_style(value):
-    return 'silent' if str(value or '').strip().lower() == 'silent' else 'faithful'
+    val = str(value or '').strip().lower()
+    return val if val in PROTAGONIST_STYLES else 'natural'
+
+
+def max_player_dialogue_for_style(style):
+    return PLAYER_DIALOGUE_LIMITS[normalize_protagonist_style(style)]
 
 
 def normalize_drift_review_mode(value):
@@ -1603,7 +1614,7 @@ def _apply_custom_rules_section(base_text, cfg, *, enabled_key, position_key, te
     return _clean_text(f'{base_text}\n\n{block}')
 
 
-def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='faithful', custom_rules=None):
+def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural', custom_rules=None):
     """Build globally frozen Zone 0 system prompt (injected via Operit native system prompt hook)."""
     style = normalize_protagonist_style(protagonist_style)
     root_p = Path(root)
@@ -1635,26 +1646,37 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='faithful'
         )
 
         if mode == 'dual_stream_v2':
-            if style == 'faithful':
+            if style == 'natural':
                 protagonist_rule = (
-                    '   - 主角具身在场（忠实演绎·「你」视角必演）：[N]/[A:徐志北]全程用第二人称「你」锚定随身视距与体感（严禁写成第三人称「他/徐志北」），开场先演玩家行动轨迹与触感，允许 ≤3 句贴合原意图的简短 [D:徐志北]（≤40字、禁声学/XML标签）；'
-                    '称呼沿用玩家原词，括号无声示意不改写喊话，不代增决定、承诺、烈度升级或未授权反派滤镜。\n'
+                    '   - 主角具身在场（自然流畅·「你」视角）：[N]/[A:徐志北]全程用「你」（禁第三人称「他/徐志北」）；全幕（含中后段突发变故）保持连带动作、情绪与不受控生理本能反应；'
+                    '[D:徐志北]可顺戏流自然交锋（防呆≤10句、零标签），禁代做新重大决定、承诺、转场或未授权升级；称谓沿用原词与辈分铁律。\n'
                 )
                 action_line_rule = (
-                    '   [A:角色姓名] 归属明确的具体动作（在场人物或徐志北；禁任何声学/XML标签；高羞耻身体露馅时可用 ｛表面端庄｜本能破绽｝）\n'
+                    '   [A:角色姓名] 具体动作（在场人物或徐志北；禁声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
                 )
                 dialogue_line_rule = (
-                    '   [D:角色姓名] 纯开口台词（仅限在场cast或≤3句忠实 [D:徐志北]；禁场外对白、禁外层引号“...”及第三人称动作旁白；三女主按 narrative.dialogue_tts 使用精炼英文/双语导演提示 [...]、句中情绪转折、原生点标签 [pause]/[sigh]/[small laugh] 与词级标签 <whisper>/<soft>/<emphasis>/<stress>/<slow>/<fast>/<forceful>，及必要 ｛表层｜潜台词｝）\n'
+                    '   [D:角色姓名] 纯开口台词（限在场cast或自然连贯的 [D:徐志北]；禁场外对白、外层引号及动作旁白；三女主按 narrative.dialogue_tts 用导演词 [...]、原生点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
+                )
+            elif style == 'faithful':
+                protagonist_rule = (
+                    '   - 主角具身在场（克制忠实·「你」视角）：[N]/[A:徐志北]全程用「你」（禁第三人称「他/徐志北」），全幕保留必要连带动作与自然生理反应，允 ≤5 句紧扣原意图的 [D:徐志北]（零标签）；'
+                    '称呼沿用原词，禁代增决定、承诺、升级或未授权反派滤镜。\n'
+                )
+                action_line_rule = (
+                    '   [A:角色姓名] 具体动作（在场人物或徐志北；禁声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
+                )
+                dialogue_line_rule = (
+                    '   [D:角色姓名] 纯开口台词（限在场cast或≤5句忠实 [D:徐志北]；禁场外对白、外层引号及动作旁白；三女主按 narrative.dialogue_tts 用导演词 [...]、原生点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
                 )
             else:
                 protagonist_rule = (
-                    '   - 主角具身在场（仅动作感官·「你」视角必演）：严禁输出 [D:徐志北]；[N]/[A:徐志北]全程用第二人称「你」演进玩家行动、间接追问与第一手触感，禁写成第三人称「他」或隐身摄像机。\n'
+                    '   - 主角具身在场（仅动作感官·「你」视角）：严禁 [D:徐志北]；[N]/[A:徐志北]全程用「你」演进玩家行动、间接追问、触感与自然生理反应，禁第三人称「他」或摄像机。\n'
                 )
                 action_line_rule = (
-                    '   [A:角色姓名] 归属明确的具体动作（在场人物或徐志北；玩家提问亦用 [A:徐志北]/[N] 间接表达，严禁 [D:徐志北]；禁任何声学/XML标签；高羞耻身体露馅可用 ｛表面端庄｜本能破绽｝）\n'
+                    '   [A:角色姓名] 具体动作（在场人物或徐志北；玩家提问亦用 [A:徐志北]/[N] 间接表达，严禁 [D:徐志北]；禁声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
                 )
                 dialogue_line_rule = (
-                    '   [D:角色姓名] 纯开口台词（严格限在场cast，严禁 [D:徐志北] 或场外对白；禁外层引号“...”及第三人称动作旁白；三女主按 narrative.dialogue_tts 使用精炼英文/双语导演提示 [...]、句中转折、原生 [pause]/[sigh] 与词级标签 <whisper>/<soft>/<emphasis>/<stress>/<slow>/<fast>/<forceful>，及必要 ｛表层｜潜台词｝）\n'
+                    '   [D:角色姓名] 纯开口台词（限在场cast，严禁 [D:徐志北] 或场外对白；禁外层引号及动作旁白；三女主按 narrative.dialogue_tts 用导演词 [...]、原生点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
                 )
             protocol = (
                 '【前台演播协议 · 文字沉浸流式剧场（dual_stream_v2）】\n'
@@ -1669,13 +1691,13 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='faithful'
                 '   [N] 旁白叙述（单行≤4000字，禁任何声学或 XML 标签）\n'
                 + action_line_rule
                 + dialogue_line_rule +
-                '   [T:角色姓名] 未说出口第一人称心声（在场cast或徐志北；禁声学/XML标签及外层引号；日常先想后说≤3条、亲密场可写至4条撕裂内心戏，禁跨脑回应）\n'
+                '   [T:角色姓名] 未说出口第一人称心声（禁声学/XML标签及外层引号、禁跨脑回应）：在场女主日常≤3条/亲密≤4条；主角 [T:徐志北] 独立享有每幕 1～2 条真实瞬时心声（忌长篇说教）\n'
                 '   格式示意（仅示语法，禁照抄内容；短句单标签直出，不必句句插[pause]）：\n'
                 '   [A:沈知韫] 她把快递单撕下半联，随手压在镇纸底下。\n'
                 '   [D:沈知韫] [matter-of-fact] 物业说车库明天洗地，车挪到东门去。\n'
                 + (
                     '   [D:徐志北] 行，我晚上顺路开出去停。\n'
-                    if style == 'faithful'
+                    if style != 'silent'
                     else '   [D:沈知韫] [dry] 钥匙挂玄关第二个钩，别又拿错成老款那把。\n'
                 ) +
                 '   段末三轴抉择块（正文结束另起完整单行 ---DECISION---，三条选项须实质互异）：\n'
@@ -1688,11 +1710,16 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='faithful'
                 '3. 只读工具边界：精编设定与状态已由程序冻结交付，勿重读规则文件；仅当玩家追问极早旧史时按 delta 许可路径行号调用 read_file_part 补查。不写文件、不执行命令。'
             )
         else:
-            single_player_rule = (
-                'messages中每幕须含徐志北具身动作与五感承接，忠实演绎模式下允许最多3句严格贴合玩家原意图的简短dialogue(speaker=="徐志北"，建议≤40字、禁任何声学/XML标签、称呼沿用玩家原输入且禁将无声眼神示意改写喊话、禁新增决定或烈度升级)，'
-                if style == 'faithful'
-                else 'messages中严禁出现kind=="dialogue"且speaker=="徐志北"（玩家追问用kind=="action",speaker=="徐志北"或narration间接动作表达，每幕至少2处主角具身动作），'
-            )
+            if style == 'natural':
+                single_player_rule = (
+                    'messages中每幕须含徐志北全幕具身动作与生理体感承接，自然流畅模式下允许顺戏流自然交锋的dialogue(speaker=="徐志北"，防呆≤10句、零标签、沿用原称呼且禁代做新决定或未授权升级)，'
+                )
+            elif style == 'faithful':
+                single_player_rule = (
+                    'messages中每幕须含徐志北具身动作与五感承接，克制忠实模式下允许≤5句紧扣玩家原意图的dialogue(speaker=="徐志北"，零标签、沿用原称呼且禁代做新决定或升级)，'
+                )
+            else:
+                single_player_rule = 'messages中严禁出现kind=="dialogue"且speaker=="徐志北"（玩家追问用kind=="action",speaker=="徐志北"或narration间接动作表达，每幕至少2处主角具身动作），'
             protocol = (
                 '【单阶段精简协议（single_prefix_v2）】\n'
                 '你是深渊天平正式互动生成者。系统提示词已由程序完整冻结交付全局规则、当前在场人物设定与关系知情边界；'
@@ -1725,7 +1752,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='faithful'
 
 
 def build_zone1_scene(root, state, cast, references=(), memory_text='', extra_text='',
-                      mode='dual_stream_v2', protagonist_style='faithful', *, frozen_flags=None):
+                      mode='dual_stream_v2', protagonist_style='natural', *, frozen_flags=None):
     """Build scene-scoped semi-static Zone 1 system prompt (byte-invariant across turns in same scene/session)."""
     style = normalize_protagonist_style(protagonist_style)
     # Zone 1 gating relies ONLY on session-frozen flags (or persistent state when no frozen_flags provided)
@@ -1749,10 +1776,15 @@ def build_zone1_scene(root, state, cast, references=(), memory_text='', extra_te
     rels = compile_relationships(root, cast, references)
     location = (state or {}).get('location', '')
     offstage = [c['name'] for c in chars if c['scope'] == 'referenced_background_offstage']
-    if style == 'faithful' and cast:
+    if style == 'natural' and cast:
         speaker_line = (
             f'实际在场可发言白名单(dialogue.speaker)：{json.dumps(cast, ensure_ascii=False)}'
-            '（忠实演绎模式下另允许 ≤3 句贴合玩家原意图的简短 [D:徐志北]）'
+            '（自然流畅模式下允许围绕当前意图自然交锋的 [D:徐志北]，零标签、禁代做新决定或未授权升级）'
+        )
+    elif style == 'faithful' and cast:
+        speaker_line = (
+            f'实际在场可发言白名单(dialogue.speaker)：{json.dumps(cast, ensure_ascii=False)}'
+            '（克制忠实模式下另允许 ≤5 句紧扣玩家原意图的 [D:徐志北]，零标签）'
         )
     else:
         speaker_line = (
@@ -2311,7 +2343,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                      required_sources=(), output_contract=None, resolution_policy=None,
                      operation_context=None, pending_echoes=(), weekday='',
                      breakout_hint=None, intel_catalog=None, director_roll=None,
-                     protagonist_style='faithful', memory_view=None,
+                     protagonist_style='natural', memory_view=None,
                      continuity_hook='', recent_room_continuity=None,
                      references=(), injected_refs=(), zone1_flags=None,
                      injected_guides=(), session_delta_out=None,
@@ -2548,9 +2580,9 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             }
             _focus_str = '；'.join(_gaze_focus_map[h] for h in _heroines_here if h in _gaze_focus_map)
             delta['pov_gaze_anchor'] = (
-                '【第二人称「你」随身视距与美人显影】'
-                '1) [N]与[A:徐志北]全程用第二人称「你」锚定你的眼下机位、掌心与体温（严禁把主角写成第三人称「他/徐志北」或上帝视角穿墙看桌底），[T:徐志北]用「我」；'
-                f'2) 依你此刻俯视/平视/半蹲仰视的真实机位，每幕自然捕入 1～2 笔直击你眼球的身材曲线、衣料绷紧弧度或肤质光泽（重点：{_focus_str}），连带半拍视线停顿或心头一热；'
+                '【第二人称「你」随身视距、美人显影与生理本能】'
+                '1) [N]与[A:徐志北]全程用第二人称「你」锚定眼下机位、掌心与体温（禁第三人称「他/徐志北」或穿墙上帝视角），[T:徐志北]用「我」；'
+                f'2) 依俯视/平视/半蹲仰视的真实机位，每幕自然捕入 1～2 笔直击眼球的身材曲线、衣料绷紧弧度或肤质光泽（重点：{_focus_str}），并自然写出主角不受意志控制的生理本能反应（轻距写视线滞留、喉干呼吸沉；近距强诱惑或意外贴触可写心跳发重、小腹燥热或下身不受控发紧发胀与理智克制的拉扯，绝不代越界）；'
                 '3) 严禁用「青筋」「骨节分明」「踝骨凸出个尖」「一屁股坐下」等枯涩词把美人写丑。'
             )
         _pm_sens = _parse_panel_map((state or {}).get('panels', []))
@@ -2962,12 +2994,12 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 )
             elif action_embodiment_now:
                 acting_anchor = (
-                    '演法锚点：开场先将player_input自然演成[A:徐志北]/[N]具体动作与现场触感（禁跳过主角动作直接切NPC），'
+                    '演法锚点：将player_input自然演成[A:徐志北]/[N]具体动作与现场触感（全幕中后段遇互动或变故亦保持主角连带动作、生理本能与瞬时心声在场），'
                     '再接入在场人物带着各自手头事、未散余绪与分寸摩擦的实时回应。'
                 )
             else:
                 acting_anchor = (
-                    '演法锚点：先将player_input自然落进画面与徐志北的动作/话锋，同时让在场人物活出各自手头事、'
+                    '演法锚点：将player_input自然落进画面与徐志北的动作/话锋（全幕保持主角连带微动作、自然生理反应与独立心声在场），同时让在场人物活出各自手头事、'
                     '未散余绪与分寸摩擦实时回应（允许斜向回应与合理误判），切忌把主角写成后台指令工具人。'
                 )
         else:
@@ -2983,20 +3015,31 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         else:
             decision_clause = f'文末完整单行---DECISION---后接PROMPT:与A:/B:/C:三项互异抉择。{multi_hint}'
         if include_full_anchor:
-            if style == 'faithful':
+            if style == 'natural':
                 delta['output_format'] = (
-                    '逐行以[N]/[A:名]/[D:在场角色名]起头：动作与对白依角色性格穿插（争锋或外放可连发[D]，内敛/清冷角色保持短句留白与动作回避）；'
-                    '允许≤3句贴合原意图的简短[D:徐志北]（单句≤40字、零标签）；[D:名]只写纯台词（禁动作旁白或外层引号），三女主按需轻点导演[...]与词级标签。'
+                    '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头：动作与对白依性格自然交锋（内敛角色守短句留白）；'
+                    '[D:徐志北]可顺戏流自然接话追问（防呆≤10句、零标签，禁代做新决定或未授权升级），[T:徐志北]独立享有1～2条真实心声；[D:名]只写纯台词（禁动作旁白或外层引号），三女主按需轻点导演[...]与词级标签。'
+                    + lateral_hint + acting_anchor + decision_clause
+                )
+            elif style == 'faithful':
+                delta['output_format'] = (
+                    '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头：动作与对白依角色性格穿插（内敛角色保持短句留白与动作回避）；'
+                    '允许≤5句紧扣原意图的[D:徐志北]（零标签），[T:徐志北]独立享有1条简短心声；[D:名]只写纯台词（禁动作旁白或外层引号），三女主按需轻点导演[...]与词级标签。'
                     + lateral_hint + acting_anchor + decision_clause
                 )
             else:
                 delta['output_format'] = (
-                    '逐行以[N]/[A:名]/[D:在场角色名]起头（严禁[D:徐志北]，以[A:徐志北]/[N]呈现主角动作与提问；[D:名]只写纯台词禁动作旁白或外层引号，依角色性格控制话量与留白）。'
+                    '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头（严禁[D:徐志北]，以[A:徐志北]/[N]呈现主角全幕动作、体感与提问；[D:名]只写纯台词禁动作旁白或外层引号，依角色性格控制话量与留白）。'
                     + lateral_hint + acting_anchor + decision_clause
                 )
         else:
             # Zone 0 already freezes line-tag syntax; Turn 2+ carries compact embodiment + speaker lock + dynamic cues.
-            protag_cue = '允≤3句简短[D:徐志北](零标签)；' if style == 'faithful' else '禁[D:徐志北]；'
+            if style == 'natural':
+                protag_cue = '顺戏流自然写[D:徐志北](防呆≤10句、零标签)与全幕连带动作/生理反应/1~2条[T:徐志北]；'
+            elif style == 'faithful':
+                protag_cue = '允≤5句贴合原意[D:徐志北](零标签)及全幕连带动作/生理反应；'
+            else:
+                protag_cue = '禁[D:徐志北]，全程以[A:徐志北]/[N]呈现行动与生理反应；'
             if body_sensory_now or intimate_active_now:
                 embody_cue = (
                     '开场先将player_input演成[A:徐志北]/[N]具身动作与部位实名触感（性描写用直白粗俗口语词禁委婉），'
@@ -3259,7 +3302,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '【监视目标防错铁律】vigilance_events的target限被监视者("沈知韫"/"苏婉青"/"徐念薇"/"徐志北")，严禁填"徐承邺"；无警惕变化时省略；'
             'shame/depravity/ds/affection严禁填徐承邺（死亡查岗_沉沦期填在场女主）；inspect_deployed时允许对remote_cast结算自慰_暗中纾解/堕落_私密自渎/意外撞破_私密自渎，其余target须在场。目标体力<=15且无括号强行授权禁C烈度_深度/重度。SYSTEM禁附事件/任务/物品。'
             '「首次」「深度操控_首次」「内射_首次核爆」「同质化免疫_回合2/3」「小憩单日限次」「失眠防叠加」「状态_空耗惩罚」「生理_危险期」均由后端自动派生拦截，只需标注基础事件。'
-            '【日常礼仪防误标】正常母子/姐弟礼仪照料、拢衣挪椅、发夹衣角意外勾挂或社交微窘耳红一律禁打心理破冰_暧昧试探/刺激_物理/欲拒还迎_嘴硬心软。'
+            '【日常礼仪防误标】正常母子/姐弟礼仪照料、拢衣挪椅、发夹衣角意外勾挂、社交微窘耳红或主角单方面视觉吸引/不受控生理起反应（无实际越界触碰）一律禁打心理破冰_暧昧试探/C烈度_*/刺激_物理/欲拒还迎_嘴硬心软。'
             '多档标签判准速查（严禁自造白名单外标签）：'
             '心理破冰_暧昧试探(仅羞耻>70且有主动言语撩拨/明确越界拉近时打-1，日常A档与纯社交窘迫禁打)、'
             'C烈度_轻度(挑逗/近压/非敏试探)、C烈度_中度(亲吻/隔衣贴合/轻敏触)、C烈度_深度(褪衣/敏带抚弄/口交，仅限C档)、C烈度_重度(性交/强破，仅限C档)；'
@@ -3281,7 +3324,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             'chronicle_digest仅在含chronicle_archive_request时填{"public":"<=260字","views":{"角色":"<=140字"}}，禁将私密混入public或泄K01绝密（K01=徐志北系亡夫遗嘱唯一合法继承人，仅沈知韫知情）。\n'
             '7. operation：requested非空且未拒绝则原样返回（拒写""并在handoff说明）；requested空但含free_text_item_hint且正文确已动用时按hint补发；若requested为空且无free_text_item_hint，operation一律写""（哪怕前台正文误写掏出/涂抹/递出背包道具也严禁补发道具operation，仅记quality_flags:"premature_item_use:<道具名>"，且严禁填"A"/"B"/"C"等档位字母）。同一(group,target)下禁报重复标签。\n'
             '8. checks：intent/knowledge/action/pace 四条具体单行依据，禁“已读取/通过/同上”。\n'
-            '9. quality_flags：无问题[]；违括号显形/反派滤镜/代打/选项同质化(对照prev_turn_brief.prev_options记"option_stagnation")简列；'
+            '9. quality_flags：无问题[]；违括号显形/未授权反派滤镜/擅自代做重大决定或物理升级/选项同质化(对照prev_turn_brief.prev_options记"option_stagnation")简列（自然接话/连带微动作/不受控生理起反应不算代打或反派滤镜）；'
             '明显OOC对照persona_anchors及当前阶段记"persona_ooc:<角色>:<≤24字>"（仅严重偏离，禁长段直白剖析仅约束[D:]开口台词，[T:]私密心声与stage2/3亲密态自然放宽勿误报）；'
             '暗线穿帮对照unlocked_secrets（映射：INTEL-001=深圳走账/沈,INTEL-002=眼线盯梢/苏,INTEL-003=并购漏洞/徐承邺,SECRET-XNW-PAINTING=画展旧画/念薇）记"secret_premature_leak:<角色>:<≤24字>"（知情者自身未出口的[T:]私密心声不算穿帮）。\n'
             '10. 任务续接与道具增量：仅当 context.cost_preview.kind=="action" 且 (context.tasks.current 为空或 status=="已完成") 时，'
@@ -3943,7 +3986,7 @@ def parse_stream_story(raw_text, allowed_speakers=None, partial=False,
                     raise rr.RoundError('角色不在场或代写玩家台词：dialogue / 徐志北')
                 player_dialogue_count += 1
                 if player_dialogue_count > max_player_dialogue:
-                    raise rr.RoundError(f'主角代写台词过多（单幕上限 {max_player_dialogue} 句），请精简至贴合玩家意图的 1～2 句简短发言')
+                    raise rr.RoundError(f'主角台词超出单幕防呆上限（{max_player_dialogue} 句），请聚焦本轮核心交锋并及时交还玩家抉择')
         elif m['kind'] == 'action':
             if allowed is not None and m['speaker'] not in (allowed | {'徐志北'}):
                 raise rr.RoundError('动作角色不在场：action / ' + str(m['speaker']))
@@ -4063,7 +4106,7 @@ def guardrail_check(root, location, cast, messages, memory_text='', *,
                 player_dlg_count += 1
                 if player_dlg_count > max_player_dialogue:
                     raise rr.RoundError(
-                        f'红线拦截：主角代写台词过多（单幕上限 {max_player_dialogue} 句）'
+                        f'红线拦截：主角台词超出单幕防呆上限（{max_player_dialogue} 句）'
                     )
             else:
                 raise rr.RoundError('红线拦截：角色不在场或代写玩家台词 (' + str(m['speaker']) + ')')

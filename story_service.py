@@ -385,7 +385,7 @@ class StoryService:
     def _prefs_epoch(self):
         prefs = ir.load_story_prefs(self.root)
         z0_slice = {
-            'protagonist_style': prefs.get('protagonist_style', 'faithful'),
+            'protagonist_style': prefs.get('protagonist_style', 'natural'),
             'custom_rules_enabled': bool(prefs.get('custom_rules_enabled', False)),
             'custom_rules_position': prefs.get('custom_rules_position', 'append'),
             'custom_rules_text': prefs.get('custom_rules_text', ''),
@@ -2135,7 +2135,9 @@ class StoryService:
                 raise rr.ConflictError('仅生成中的正式任务可推送流式预览')
             context = json.loads(self._blob(key, '.context.json').read_bytes())
             allowed_cast = set(context.get('cast', []))
-            allow_player_dlg = ir.load_story_prefs(self.root)['protagonist_style'] == 'faithful'
+            protag_style = ir.load_story_prefs(self.root)['protagonist_style']
+            allow_player_dlg = (protag_style != 'silent')
+            max_player_dlg = ir.sc.max_player_dialogue_for_style(protag_style)
             # Early Stage-1 durability: persist stage1_checkpoint as soon as Stage 1 finishes
             # so network drop or bridge kill mid-Stage-2 never loses the already-revealed chapter.
             if stage in ('settling', 'settling_retry') and isinstance(body.get('stage1_checkpoint'), dict):
@@ -2161,7 +2163,7 @@ class StoryService:
                 speaker = ''
             elif kind == 'dialogue':
                 if speaker == '徐志北':
-                    if not allow_player_dlg or player_dlg_seen >= ir.sc.MAX_PLAYER_DIALOGUE_PER_TURN:
+                    if not allow_player_dlg or player_dlg_seen >= max_player_dlg:
                         continue
                     player_dlg_seen += 1
                 elif speaker not in allowed_cast:
@@ -2181,6 +2183,7 @@ class StoryService:
                     '',
                     secrets_unlocked=tuple(context.get('secrets_unlocked') or ()),
                     allow_player_dialogue=allow_player_dlg,
+                    max_player_dialogue=max_player_dlg,
                     intimate_active=bool(context.get('intimate_active')),
                 )
                 stage1_ready = True

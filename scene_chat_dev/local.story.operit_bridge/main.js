@@ -15,7 +15,7 @@ const BRIDGE_PARTICIPANT_ID = 'model:chat';
 const BRIDGE_EXT_MARKER = 'local.story.operit_bridge';
 const BRIDGE_CHAT_TITLES = new Set(['故事生成 · 项目工作区', '场景交流 · 项目工作区']);
 const DEFAULT_MAX_TURNS = 10;
-const MAX_PLAYER_DIALOGUE_PER_TURN = 3;
+const MAX_PLAYER_DIALOGUE_PER_TURN = 10;
 const KNOWN_FUNCTION_SLOTS = ['CHAT', 'SUMMARY', 'TRANSLATION', 'TITLE_GENERATION', 'MEMORY', 'GREP', 'ROLE_RESPONSE_PLANNER'];
 
 function effectiveSettlementThinkingMode(config) {
@@ -1052,7 +1052,7 @@ function detectUnmarkedDecisionTailJs(lines) {
     return splitIdx;
 }
 
-function parseStreamMessages(rawText, allowedSpeakers = null, complete = false, allowPlayerDialogue = false) {
+function parseStreamMessages(rawText, allowedSpeakers = null, complete = false, allowPlayerDialogue = false, maxPlayerDialogue = MAX_PLAYER_DIALOGUE_PER_TURN) {
     if (typeof rawText !== 'string' || !rawText) return [];
     let src = unwrapStreamFenceJs(normalizeFullwidthScriptTagsJs(rawText.trim()));
     let decIdx = src.search(STREAM_DECISION_SPLIT_RE);
@@ -1122,8 +1122,9 @@ function parseStreamMessages(rawText, allowedSpeakers = null, complete = false, 
                     messages.push(node);
                 }
             } else if (node.kind === 'dialogue') {
+                const maxCap = Number.isInteger(maxPlayerDialogue) && maxPlayerDialogue >= 0 ? maxPlayerDialogue : MAX_PLAYER_DIALOGUE_PER_TURN;
                 if (node.speaker === '徐志北') {
-                    if (allowPlayerDialogue && playerDialogueCount < MAX_PLAYER_DIALOGUE_PER_TURN) {
+                    if (allowPlayerDialogue && playerDialogueCount < maxCap) {
                         playerDialogueCount += 1;
                         messages.push(node);
                     }
@@ -1337,6 +1338,9 @@ async function executeSessionV2(config, task, model, session) {
             }
             const allowedSpeakers = Array.isArray(material.allowed_speakers) ? material.allowed_speakers : [];
             const allowPlayerDialogue = material.protagonist_style !== 'silent';
+            const maxPlayerDialogue = Number.isInteger(material.max_player_dialogue) && material.max_player_dialogue >= 0
+                ? material.max_player_dialogue
+                : (material.protagonist_style === 'faithful' ? 5 : (allowPlayerDialogue ? MAX_PLAYER_DIALOGUE_PER_TURN : 0));
             let streamRev = 0, lastPushedCount = -1, lastPushAt = 0, thinkingSent = false;
             let pendingPreview = null, previewFlushPromise = null;
             const drainPreview = () => {
@@ -1383,7 +1387,7 @@ async function executeSessionV2(config, task, model, session) {
                 genPasses = 0;
                 finalPreviewMsgs = Array.isArray(resumeCp.foreground_messages) && resumeCp.foreground_messages.length
                     ? resumeCp.foreground_messages
-                    : parseStreamMessages(fg.text, allowedSpeakers, true, allowPlayerDialogue);
+                    : parseStreamMessages(fg.text, allowedSpeakers, true, allowPlayerDialogue, maxPlayerDialogue);
                 const prevAudit = resumeCp.base_audit;
                 const prevUserTs = (prevAudit.delivery && Number.isSafeInteger(prevAudit.delivery.user_message_timestamp))
                     ? prevAudit.delivery.user_message_timestamp
@@ -1416,7 +1420,7 @@ async function executeSessionV2(config, task, model, session) {
                         const md = tail.filter(p => p.kind === 'markdown' && p.content).map(p => p.content).join('');
                         const hasThinking = tail.some(p => p.kind === 'thinking' || p.kind === 'reasoning');
                         if (md) {
-                            const parsed = parseStreamMessages(md, allowedSpeakers, false, allowPlayerDialogue);
+                            const parsed = parseStreamMessages(md, allowedSpeakers, false, allowPlayerDialogue, maxPlayerDialogue);
                             const now = Date.now();
                             if (parsed.length > lastPushedCount || (parsed.length > 0 && now - lastPushAt >= 180)) {
                                 lastPushedCount = parsed.length;
@@ -1446,7 +1450,7 @@ async function executeSessionV2(config, task, model, session) {
                 try { fg = extractRawForeground(receipt, snapshots); }
                 catch (err) { await markLiveDirty(config); throw err; }
                 genMs = Math.max(0, Date.now() - passStarted);
-                finalPreviewMsgs = parseStreamMessages(fg.text, allowedSpeakers, true, allowPlayerDialogue);
+                finalPreviewMsgs = parseStreamMessages(fg.text, allowedSpeakers, true, allowPlayerDialogue, maxPlayerDialogue);
                 if (config.liveSession) {
                     config.liveSession.observedChars = (config.liveSession.observedChars || 0)
                         + material.input_text.length + fg.text.length + fg.tools.reduce((n, t) => n + t.result_text.length, 0);

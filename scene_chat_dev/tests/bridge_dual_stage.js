@@ -260,13 +260,15 @@ async function run() {
     assert.equal(report.settlement_thinking_mode, 'auto');
     console.log('PASS SUMMARY unbound graceful auto-fallback to CHAT with auto thinking mode');
 
-    // 3b. Verify parseStreamMessages allowPlayerDialogue caps at 3 and strips Fish tags on 徐志北.
-    const faithfulSample = '[D:徐志北] [whisper] 第一句。\n[D:徐志北] 第二句。\n[D:徐志北] 第三句。\n[D:徐志北] 第四句超限。\n[D:苏婉青] 场外。\n[D:沈知韫] 明白。\n';
-    const parsedFaithful = h1.parseStreamMessages(faithfulSample, ['沈知韫'], true, true);
-    assert.equal(parsedFaithful.filter(m => m.speaker === '徐志北').length, 3);
-    assert.equal(parsedFaithful[0].text, '第一句。', 'Fish tags on muted 徐志北 dialogue must be stripped');
-    assert.equal(parsedFaithful.some(m => m.speaker === '苏婉青'), false);
-    const parsedSilent = h1.parseStreamMessages(faithfulSample, ['沈知韫'], true, false);
+    // 3b. Verify parseStreamMessages honors dynamic maxPlayerDialogue (natural 10 / faithful 5 / silent 0) and strips Fish tags on 徐志北.
+    const sixSample = '[D:徐志北] [whisper] 第一句。\n[D:徐志北] 第二句。\n[D:徐志北] 第三句。\n[D:徐志北] 第四句。\n[D:徐志北] 第五句。\n[D:徐志北] 第六句。\n[D:苏婉青] 场外。\n[D:沈知韫] 明白。\n';
+    const parsedNatural = h1.parseStreamMessages(sixSample, ['沈知韫'], true, true, 10);
+    assert.equal(parsedNatural.filter(m => m.speaker === '徐志北').length, 6);
+    assert.equal(parsedNatural[0].text, '第一句。', 'Fish tags on muted 徐志北 dialogue must be stripped');
+    assert.equal(parsedNatural.some(m => m.speaker === '苏婉青'), false);
+    const parsedFaithful = h1.parseStreamMessages(sixSample, ['沈知韫'], true, true, 5);
+    assert.equal(parsedFaithful.filter(m => m.speaker === '徐志北').length, 5);
+    const parsedSilent = h1.parseStreamMessages(sixSample, ['沈知韫'], true, false, 0);
     assert.equal(parsedSilent.filter(m => m.speaker === '徐志北').length, 0);
 
     // 4. Single-stage slim mode (dualStageEnabled=false): no /preflight, returns body with __meta.
