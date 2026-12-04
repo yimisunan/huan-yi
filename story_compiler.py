@@ -1215,6 +1215,27 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         pas_desc = _heroine_passive_desc(lv_num, remote=remote)
         if pas_desc:
             flags.append(pas_desc)
+        if (not remote) and lv_num >= 1:
+            micro_now = micro_map.get(name) if isinstance(micro_map.get(name), dict) else {}
+            tr_raw = traces_map.get(name) if isinstance(traces_map.get(name), list) else []
+            eye_cues = []
+            if micro_now.get('confusion_debt'):
+                eye_cues.append('心绪失守余波(语调与逻辑刚乱半拍，追问最易露馅)')
+            if micro_now.get('residual_tension'):
+                eye_cues.append('余韵未平(身体仍留紧绷酥麻惯性，故作镇定一戳就破)')
+            if micro_now.get('momentary_ease'):
+                eye_cues.append('戒备微松(呼吸刚放软半分，顺势递话最易接纳)')
+            if any(isinstance(t, dict) and t.get('kind') and not t.get('visible') for t in tr_raw):
+                eye_cues.append('身藏隐性留痕/余韵(面对目光下意识心虚躲闪)')
+            if not eye_cues:
+                if shame >= 90 and dep < 10 and lv_num < 4:
+                    eye_cues.append('防线表面完好(忌硬闯硬推，宜借言辞暧昧试探破冰)')
+                elif shame > 70:
+                    eye_cues.append('高羞耻破冰窗口(言辞试探可精准戳穿她嘴硬心虚的停顿)')
+                elif shame < 55 and aff > 70:
+                    eye_cues.append('矜持松动暗涌(身体与呼吸已比理智先一步诚实)')
+            if eye_cues:
+                flags.append('洞察之瞳实时捕捉：' + '；'.join(eye_cues[:2]))
 
         if char_buffs:
             b_desc = '、'.join(

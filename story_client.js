@@ -4404,7 +4404,13 @@
     const isThought = kind === 'thought';
     const isNpcAction = !isPlayer && kind === 'action';
     const isCompactHead = isNpcAction || isThought;
-    const isPeekFolded = Boolean(isThought && !isPlayer && !opts.inHistory && prefs.thoughtMode === 'peek' && !revealedThoughtIds.has(id));
+    const speakerPassiveLv = (!isPlayer && isThought && speaker && PEOPLE.includes(speaker))
+      ? (getLiveCharStats(speaker)?.passiveLv || 0)
+      : 0;
+    const isPeekFolded = Boolean(
+      isThought && !isPlayer && !opts.inHistory && prefs.thoughtMode === 'peek'
+      && speakerPassiveLv < 1 && !revealedThoughtIds.has(id)
+    );
     const whisper = !isPlayer && kind === 'dialogue' && isWhisperLine(text);
     const charHasImg = Boolean(speaker && (kind === 'dialogue' || kind === 'action' || isThought) && hasCharacterPortrait(speaker));
     const noAvatarCls = (!isPlayer && (kind === 'dialogue' || kind === 'action' || isThought) && !charHasImg) ? ' no-avatar' : '';
@@ -4720,19 +4726,21 @@
         });
       }
       if (st.passiveLv >= 1) {
-        let insight = '';
-        if (st.shame > 80) {
-          insight = `${who}表面仍维持着矜持防线（羞耻 ${st.shame}），但微绷的肩线与视线停顿已被你的洞察之瞳捕捉。`;
-        } else if (st.shame >= 40) {
-          insight = `${who}的羞耻防线已现松动裂隙（羞耻 ${st.shame}），呼吸的细微凌乱比言辞更诚实。`;
-        } else {
-          insight = `${who}的心理防线近乎瓦解（羞耻 ${st.shame}），残存的客套只剩最后一层薄纱。`;
+        if (hadShameDrop && st.shame >= 65) {
+          passiveChecks.push({
+            tier: 'insight',
+            badge: '洞察之瞳 · 破冰戳破',
+            text: `${who}的矜持掩饰被当场看穿，羞耻防线额外松动（当前羞耻 ${st.shame}）。`
+          });
+        } else if (st.micro?.confusion_debt || st.micro?.residual_tension) {
+          passiveChecks.push({
+            tier: 'insight',
+            badge: '洞察之瞳 · 破绽捕捉',
+            text: st.micro.confusion_debt
+              ? `${who}心绪失守、语调微乱，正是顺势追击的破防窗口。`
+              : `${who}余韵未平、指尖微颤，故作镇定一戳即破。`
+          });
         }
-        passiveChecks.push({
-          tier: 'insight',
-          badge: `洞察之瞳 Lv.${st.passiveLv} · 检定成功`,
-          text: insight
-        });
       }
 
       // Pair top physiology cue + top passive cue so neither occludes the other (up to 2 total)
@@ -5870,7 +5878,7 @@
       '被动': {
         title: '定向支配被动',
         subtitle: '以主角经验值刻下的专属心理支配阶梯',
-        effect: 'Lv.1 洞察之瞳（捕捉生理伪装与破绽）；Lv.2 认知欺诈滤镜（越界掉好感减半，中深重叠加封顶 75% 且保底 -1）；Lv.3 心防瓦解（剧烈抗拒耗体 ×1.5、体倦 <60 活跃 C 降羞 -1、裂痕治愈 +50%、湿润 +25%、开发 +20%、欲拒还迎底线 -5）；Lv.4 深渊支配（侵蚀系数 ×0.7 升级即时压实、活跃 C 降羞 -2、同质化回合2保留 75%、豁免完好防线拦截、私密礼赠免强拒、同频临界降至 65 且释放耐力 -2、非目击警惕 -25%）。',
+        effect: 'Lv.1 洞察之瞳（捕捉动态破绽与隐性余韵、高羞耻>70试探破冰额外降羞-1、凝视镜显示战术雷达、迷雾模式自动揭开心声）；Lv.2 认知欺诈滤镜（越界掉好感减半，中深重叠加封顶 75% 且保底 -1）；Lv.3 心防瓦解（剧烈抗拒耗体 ×1.5、体倦 <60 活跃 C 降羞 -1、裂痕治愈 +50%、湿润 +25%、开发 +20%、欲拒还迎底线 -5）；Lv.4 深渊支配（侵蚀系数 ×0.7 升级即时压实、活跃 C 降羞 -2、同质化回合2保留 75%、豁免完好防线拦截、私密礼赠免强拒、同频临界降至 65 且释放耐力 -2、非目击警惕 -25%）。',
         gain: '消耗主角「经验值」在下方被动卡片零体力逐阶解锁（20 / 50 / 90 / 150），每次升阶同时永久奖主角 +1 魅力。',
         loss: '永久生效，不会降级。'
       },

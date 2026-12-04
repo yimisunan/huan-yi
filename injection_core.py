@@ -640,6 +640,9 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
                         print(f" [羞耻引擎] ⏳ {char_name} 心理破冰冷却中（上次动作 {last_act}，当前 {current_action}，须间隔 1 轮或升级行动）。")
                     else:
                         special_delta -= _event_param('SHAME_19', 'base_delta_02')
+                        if cur_passive >= 1:
+                            special_delta -= 1
+                            print(f" [羞耻引擎] 👁️ {char_name} 触发【被动 Lv.1 洞察之瞳·破冰戳破】(羞耻{current_shame}>{_event_param('SHAME_19', 'cur_shame_01')})，试探降羞额外 -1。")
                         if isinstance(shame19_used_out, dict) and current_action is not None:
                             shame19_used_out[char_name] = int(current_action)
             elif tag == _event_tag('SHAME_05'): special_delta -= _event_param('SHAME_05', 'base_delta_01')

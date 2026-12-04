@@ -72,8 +72,8 @@ huan-yi/                                    # 项目根目录（Android: /storag
 ├── scene_world.py                          # 旧存档只读隔离导入器（兼容 P2/P3 存档结构）
 │
 ├── main_template.html                      # 正式剧场首页（顶部聚焦浮层 #composerSheet、收墨撤回坞 #inkCommitDock、#undoTurnBtn & #undoConfirmDialog 无污染撤回、#stageCurtain 含 .is-review 沉浸偏离裁决、一体化档案室 #newGameDialog、#sceneAtmospherePills、六大档案中心）
-├── story_client.js                         # 正式剧场前端主逻辑（#undoConfirmDialog 撤回回填、桥接旧窗清理联动、#stageCurtain.is-review 裁决交互、一体化档案室、商城品级/可兑快捷筛选与💝偏好徽章、方案A+B无弹窗确认、Drama 3 潜台词透传/相邻动作兜底/三女主 .msg-retake-btn 重录/180字导演词隐藏与新情绪胶囊、付费 TTS 预热门禁与 v4 面板）
-├── story_client.css                        # 剧场设计系统（.stage-curtain.is-review 琥珀金审校态、.msg-retake-btn 重录按钮与 sharp/playful/flustered 情绪胶囊、一体化档案室、5区开发条与珍藏盒卡片、noir/ivory 双主题）
+├── story_client.js                         # 正式剧场前端主逻辑（#undoConfirmDialog 撤回回填、桥接旧窗清理联动、#stageCurtain.is-review 裁决交互、一体化档案室、商城品级/可兑快捷筛选与💝偏好徽章、方案A+B无弹窗确认、Drama 3 潜台词透传/相邻动作兜底/三女主 .msg-retake-btn 重录/180字导演词隐藏与新情绪胶囊、全身立绘虚化底画框、动态高度聚焦输入框、Lv.1洞察雷达与迷雾自动读心、付费 TTS 预热门禁与 v4 面板）
+├── story_client.css                        # 剧场设计系统（.stage-curtain.is-review 琥珀金审校态、.msg-retake-btn 重录按钮与 sharp/playful/flustered 情绪胶囊、虚化背景全身剧照卡与外置底栏、移动端设定三选项纵向排布、聚焦输入框防溢出、一体化档案室、5区开发条与珍藏盒卡片、noir/ivory 双主题）
 ├── voice_client.js                         # 共享语音传输库（支持 context_hint/voice_script/retake/raw_params 与 designVoice()）
 ├── voice_manager.html                      # /admin 声学工坊（音色与 A/B 盲测 / ★ 收藏夹 / 参数微调 / ✦ 母带工坊 4 页签）
 ├── scene_chat.html                         # /scene-chat 极简独立实验页
