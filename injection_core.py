@@ -2595,6 +2595,75 @@ def _task_attr_cap(target, attr, cur_val=None, *, memory_file=None, su_85_unlock
     return None
 
 
+_TASK_SCENE_LEAD_RE = re.compile(
+    r'^(?:(?:厨房|客厅|卧室|书房|玄关|餐厅|阳台|浴室|车里|画室|办公室|茶几|餐桌|桌面|台面|灶台|灶边|桌角|床头|沙发|地上|柜子|窗台|门边|角落|抽屉|衣柜|托盘)'
+    r'[^，。；！？、]{0,12}?(?:多出来的?|放着的?|摆着的?|留着的?|落下的?|搁着的?|上的?|里的?|角的?|边的?))+'
+)
+_TASK_QUANTIFIER_LEAD_RE = re.compile(
+    r'^(?:那|这)?(?:一?[只个块张瓶盒包袋把支枚条件事份对副束罐碟碗杯盏串卷册本幅件]+)(?:[^，。；！？、]{0,10}?的)?'
+)
+
+
+def normalize_task_reward_fields(raw_name='', raw_desc='', task_id='TASK-001'):
+    """Deterministically normalize task reward into (concise physical item_name, clean item_desc without double periods)."""
+    rn = re.sub(r'[\r\n]+', ' ', str(raw_name or '')).strip()
+    rd = re.sub(r'[\r\n]+', ' ', str(raw_desc or '')).strip()
+    # Support packed 'name::desc' or 'name｜desc' format inside pending_items queue
+    if not rn and ('::' in rd or '｜' in rd):
+        sep = '::' if '::' in rd else '｜'
+        p1, p2 = rd.split(sep, 1)
+        if p1.strip() and p2.strip():
+            rn, rd = p1.strip(), p2.strip()
+    # Strip trailing punctuation so we never produce double periods like "。。"
+    rd_clean = re.sub(r'[。！？；，,.;!?\s]+$', '', rd).strip()
+    rn_clean = re.sub(r'^[「『《【"\']|[」』》】"\']$', '', re.sub(r'[。！？；，,.;!?\s]+$', '', rn)).strip()
+
+    def _extract_short_noun(text):
+        s = re.sub(r'[。！？；，,.;!?\s]+$', '', str(text or '')).strip()
+        if not s:
+            return ''
+        # Take first clause if multi-clause observation
+        parts = [p.strip() for p in re.split(r'[，。；！？,.;!?]+', s) if p.strip()]
+        head = parts[0] if parts else s
+        # Strip leading scene-observation prefixes like "厨房台面上多出来的一只..." / "灶台角那只..."
+        stripped = _TASK_SCENE_LEAD_RE.sub('', head).strip()
+        if stripped:
+            head = stripped
+        # If still long or starts with classifier+modifier ("一只印着灶号的小素纸包"), strip classifier phrase
+        if len(head) > 10 or re.match(r'^(?:那|这)?一?[只个块张瓶盒包袋把支枚条份]', head):
+            q_strip = _TASK_QUANTIFIER_LEAD_RE.sub('', head).strip()
+            if len(q_strip) >= 2:
+                head = q_strip
+        # If second clause names concrete contents inside a generic container ("里头裹着两小块试蒸的米糕")
+        if len(parts) >= 2 and head in ('纸包', '小纸包', '小素纸包', '素纸包', '礼盒', '小盒', '木盒', '布袋', '小袋', '罐子', '瓷罐'):
+            m_inner = re.search(r'(?:裹着|装着|盛着|放着|夹着|系着)(?:一?[两三几小大块颗枚片粒份支把条个只]+)?(?:[^，。]{0,6}?的)?([\u4e00-\u9fff]{2,6})', parts[1])
+            if m_inner:
+                core = m_inner.group(1).strip()
+                if core and core not in head:
+                    head = f'{core}{head[-2:]}' if len(core) + 2 <= 10 else core
+        head = re.sub(r'^(?:一只|一个|一块|一张|一瓶|一盒|一包|一袋|那只|那个|这只|这个|里头的|里面的)', '', head).strip()
+        if len(head) > 12:
+            if '的' in head:
+                tail = head.rsplit('的', 1)[-1].strip()
+                if 2 <= len(tail) <= 12:
+                    head = tail
+            if len(head) > 12:
+                head = head[:12].rstrip('的，。、')
+        return head
+
+    if not rn_clean or len(rn_clean) > 12 or re.search(r'[，。；！？,]', rn_clean) or _TASK_SCENE_LEAD_RE.search(rn_clean):
+        candidate = _extract_short_noun(rn_clean or rd_clean)
+        name = candidate if len(candidate) >= 2 else (rn_clean[:12] or rd_clean[:12] or f'{task_id}小物')
+    else:
+        name = rn_clean
+
+    if not rd_clean or rd_clean == name:
+        desc = f'质感细致的{name}，可随身留用或赠予在场人物。'
+    else:
+        desc = f'{rd_clean}。'
+    return name, desc
+
+
 def _validate_task(task_issue, content, *, baseline_content=None, memory_file=None, su_85_unlocked=None):
     """校验新任务：白名单 / 目标>当前且不超过属性当前上限 / tier合法 / title与item_desc非空。返回 (ok, err)"""
     if not isinstance(task_issue, dict):
@@ -2603,6 +2672,7 @@ def _validate_task(task_issue, content, *, baseline_content=None, memory_file=No
     target = str(task_issue.get("target") or "").strip()
     attr = str(task_issue.get("attr") or "").strip()
     tier = str(task_issue.get("tier") or "").strip()
+    item_name = str(task_issue.get("item_name") or "").strip()
     item_desc = str(task_issue.get("item_desc") or "").strip()
     if not title:
         return False, "title 为空"
@@ -2612,7 +2682,7 @@ def _validate_task(task_issue, content, *, baseline_content=None, memory_file=No
         return False, f"属性 {attr} 不在 {target} 白名单"
     if tier not in TASK_REWARDS:
         return False, f"档位 {tier} 非法（small/medium/large）"
-    if not item_desc:
+    if not item_desc and not item_name:
         return False, "item_desc 为空"
     try:
         value = int(task_issue.get("value"))
@@ -2697,14 +2767,19 @@ def process_task_system(task_issue, current_round, memory_file, sim_content=None
     if not has_active and task_issue:
         ok, err = _validate_task(task_issue, content, baseline_content=pre_event_content, memory_file=memory_file)
         if ok:
+            next_tid = _next_task_id(state)
+            raw_in = str(task_issue.get("item_name") or "").strip()
+            raw_id = str(task_issue.get("item_desc") or "").strip()
+            clean_name, clean_desc = normalize_task_reward_fields(raw_in, raw_id, task_id=next_tid)
+            packed_item_desc = f"{clean_name}::{clean_desc[:-1]}" if clean_desc.endswith("。") else f"{clean_name}::{clean_desc}"
             state["current"] = {
-                "id": _next_task_id(state),
+                "id": next_tid,
                 "title": str(task_issue["title"]).strip(),
                 "target": str(task_issue["target"]).strip(),
                 "attr": str(task_issue["attr"]).strip(),
                 "value": int(task_issue["value"]),
                 "tier": str(task_issue["tier"]).strip(),
-                "item_desc": str(task_issue["item_desc"]).strip(),
+                "item_desc": packed_item_desc if raw_in else (packed_item_desc if (len(raw_id) > 12 or re.search(r'[，。；！？,]', raw_id)) else clean_name),
                 "status": "进行中",
                 "issue_round": current_round,
                 "complete_round": None,
@@ -4778,22 +4853,24 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
     }
 
 
-def consume_story_recovery_item(item_id, recovery, memory_round):
-    """Consume precisely one held registered item via save_store; append usage even for a remaining stack and replenish vigor."""
+def consume_story_recovery_item(item_id, recovery, memory_round, quantity=1):
+    """Consume quantity held registered recovery items via save_store; append usage even for a remaining stack and replenish vigor."""
     state, layers, _ = save_store.load_bundle(BASE_DIR)
     active = state['items']['active']
     idx = next((i for i, it in enumerate(active) if it.get('id') == item_id), None)
     if idx is None:
         raise ValueError('恢复道具已不存在')
     item = active[idx]
-    if item.get('status') != '仓库中' or int(item.get('quantity', 0)) < 1:
+    cur_qty = int(item.get('quantity', 0) or 0)
+    use_qty = max(1, int(quantity or 1))
+    if item.get('status') != '仓库中' or cur_qty < use_qty:
         raise ValueError('恢复道具库存不合法')
     cur_sta = int(state['panels']['系统宿主']['体力'])
     if recovery <= 0 or cur_sta + recovery > 100:
         raise ValueError('实际恢复量无效')
-    vigor_gain = 15 if recovery <= 10 else 25
-    usage = '游戏回合' + str(memory_round) + ' - 使用1份，宿主体力恢复' + str(recovery) + '（亲密耐力+' + str(vigor_gain) + '）'
-    if int(item['quantity']) == 1:
+    vigor_gain = min(50, (15 if recovery <= 10 else 25) + max(0, use_qty - 1) * 10)
+    usage = f'游戏回合{memory_round} - 使用{use_qty}份，宿主体力恢复{recovery}（亲密耐力+{vigor_gain}）'
+    if cur_qty <= use_qty:
         done = copy.deepcopy(active.pop(idx))
         done['status'] = '已消耗'
         done['remaining_turns'] = None
@@ -4801,7 +4878,7 @@ def consume_story_recovery_item(item_id, recovery, memory_round):
         done['usage_record'] = _merge_usage(done.get('usage_record'), usage)
         state['items']['history'].insert(0, done)
     else:
-        item['quantity'] = int(item['quantity']) - 1
+        item['quantity'] = cur_qty - use_qty
         item['usage_record'] = _merge_usage(item.get('usage_record'), usage)
     state['panels']['系统宿主']['体力'] = cur_sta + recovery
     hp = state.setdefault('intimate', save_store.default_intimate()).setdefault('host_phys', save_store.default_host_phys())
@@ -4831,6 +4908,12 @@ def apply_interaction_operation(operation, *, clock_str=''):
     """Apply a prevalidated operation inside a RoundStore staging directory. Returns optional metadata dict."""
     code = operation['code']
     stamp = (clock_str.strip() + ' - ') if isinstance(clock_str, str) and clock_str.strip() else ''
+    if code == 'batch_item_actions':
+        results = []
+        for sub_op in (operation.get('actions') or []):
+            if isinstance(sub_op, dict) and sub_op.get('code') in ('transfer_item', 'use_item'):
+                results.append(apply_interaction_operation(sub_op, clock_str=clock_str))
+        return {'code': code, 'results': results}
     if code == 'move_player':
         update_presence({'徐志北': {'location': operation['destination'], 'reason': '玩家明确前往'}})
         return {'code': code, 'destination': operation['destination']}
@@ -4884,16 +4967,18 @@ def apply_interaction_operation(operation, *, clock_str=''):
         if idx is None:
             raise ValueError('待使用道具已不存在')
         item = save_store.normalize_item_dict(active[idx])
-        if item.get('status') != '仓库中' or int(item.get('quantity', 0)) < 1:
+        cur_qty = int(item.get('quantity', 0) or 0)
+        if item.get('status') != '仓库中' or cur_qty < 1:
             raise ValueError('该道具当前不可使用')
         mode = item.get('usage_mode', 'gift')
         target = str(operation.get('target') or '').strip()
         target_label = target or '当前场景'
         is_consumable = (mode == 'consumable_target') or (mode == 'consumable_host') or ('消耗品' in str(item.get('type', '')) and mode != 'reusable_tool')
-        usage_note = f"{stamp}对{target_label}使用1份" if is_consumable else f"{stamp}在行动中使用（对象：{target_label}）"
+        req_qty = operation.get('quantity')
+        use_qty = max(1, min(cur_qty, int(req_qty))) if (is_consumable and req_qty is not None) else 1
+        usage_note = f"{stamp}对{target_label}使用{use_qty}份" if is_consumable else f"{stamp}在行动中使用（对象：{target_label}）"
         if is_consumable:
-            cur_qty = int(item.get('quantity', 1))
-            if cur_qty <= 1:
+            if cur_qty <= use_qty:
                 done = copy.deepcopy(active.pop(idx))
                 done['status'] = '已消耗'
                 done['target'] = target or done.get('target', '未使用')
@@ -4902,7 +4987,7 @@ def apply_interaction_operation(operation, *, clock_str=''):
                 done['usage_record'] = _merge_usage(done.get('usage_record'), usage_note)
                 state['items']['history'].insert(0, save_store.normalize_item_dict(done))
             else:
-                item['quantity'] = cur_qty - 1
+                item['quantity'] = cur_qty - use_qty
                 item['usage_record'] = _merge_usage(item.get('usage_record'), usage_note)
                 active[idx] = item
         else:
@@ -4915,6 +5000,7 @@ def apply_interaction_operation(operation, *, clock_str=''):
             'item_name': item['name'],
             'usage_mode': mode,
             'target': target,
+            'quantity': use_qty,
             'system_effect': item.get('system_effect', ''),
         }
     if code == 'deploy_item':

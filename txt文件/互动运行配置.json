@@ -12,6 +12,7 @@
     "transfer_item",
     "use_recovery_item",
     "use_item",
+    "batch_item_actions",
     "deploy_item",
     "retrieve_item",
     "inspect_deployed",

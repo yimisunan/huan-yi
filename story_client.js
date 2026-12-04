@@ -1134,7 +1134,8 @@
   const current = () => history.find(t => t.id === snapshot?.playback?.segment_id);
   const progression = () => snapshot?.world?.progression;
   const resting = () => !!progression() && (progression().runtime.phase === 'resting' || (snapshot?.task?.reservation?.status !== 'held' && progression().stamina < COSTS.A));
-  const pureRecovery = () => /^\s*使用恢复道具\s*[：:]?\s*ITEM-\d+\s*[。！!]?\s*$/.test($('input').value);
+  const PURE_RECOVERY_RE = /^\s*使用恢复道具\s*[：:]?\s*ITEM-\d+(?:\s*[×xX*]\s*[1-9]\d*)?\s*[。！!]?\s*$/;
+  const pureRecovery = () => PURE_RECOVERY_RE.test($('input').value);
   const afford = n => !progression() || progression().stamina >= n;
   const ordinaryBlocked = () => blocked() || resting();
   const canTransactDeterministic = () => online && !posting && !polling && !progressing && !catchingUp
@@ -1178,12 +1179,93 @@
     return '';
   }
 
-  function attachOperationToComposer({ operation, label, defaultAction }) {
-    pendingItemAttachment = { operation, label, defaultAction: defaultAction || '' };
-    bagPickerState = null;
-    if (!($('input')?.value || '').trim() && defaultAction) {
-      syncDraftInputs(defaultAction);
-      save();
+  function buildCombinedDefaultAction(items) {
+    if (!Array.isArray(items) || !items.length) return '';
+    if (items.length === 1) return items[0].defaultAction || '';
+    const parts = items.map(it => String(it.defaultAction || it.label || '').replace(/^[（(]|[）)]$/g, '').trim()).filter(Boolean);
+    return parts.length ? ('（' + parts.join('，并顺手') + '）') : '';
+  }
+
+  function rebuildBatchAttachment(items) {
+    const clean = (items || []).filter(x => x && x.operation);
+    if (!clean.length) return null;
+    if (clean.length === 1) {
+      return { operation: clean[0].operation, label: clean[0].label, defaultAction: clean[0].defaultAction || '', items: [clean[0]] };
+    }
+    return {
+      operation: { code: 'batch_item_actions', actions: clean.map(x => x.operation) },
+      label: '🎒 组合道具（' + clean.length + ' 项）',
+      defaultAction: buildCombinedDefaultAction(clean),
+      items: clean
+    };
+  }
+
+  function removeAttachedItemAt(idx) {
+    if (!pendingItemAttachment) return;
+    if (Array.isArray(pendingItemAttachment.items) && pendingItemAttachment.items.length > 1) {
+      const next = pendingItemAttachment.items.filter((_, i) => i !== idx);
+      pendingItemAttachment = rebuildBatchAttachment(next);
+    } else {
+      pendingItemAttachment = null;
+    }
+    renderSheetAttachBar();
+    renderWorld(true);
+    controls();
+  }
+
+  function attachOperationToComposer({ operation, label, defaultAction, append = false }) {
+    const isBatchable = operation && (operation.code === 'transfer_item' || operation.code === 'use_item');
+    const existingList = (
+      pendingItemAttachment && Array.isArray(pendingItemAttachment.items)
+      && pendingItemAttachment.items.every(x => x?.operation && (x.operation.code === 'transfer_item' || x.operation.code === 'use_item'))
+    ) ? pendingItemAttachment.items.slice() : [];
+
+    if (isBatchable && (append || existingList.length > 0)) {
+      if (existingList.length >= 4) {
+        toast('单轮最多组合挂载 4 项道具动作');
+        return;
+      }
+      const stockMap = new Map((snapshot?.world?.items || []).map(it => [it.id, Number(it.quantity) || 1]));
+      const nextEntry = { operation, label, defaultAction: defaultAction || '' };
+      const candidate = [...existingList, nextEntry];
+      const usedById = new Map();
+      for (const ent of candidate) {
+        const op = ent.operation;
+        const stock = stockMap.get(op.item_id) || 1;
+        const q = Math.max(1, Number(op.quantity) || 1);
+        const sum = (usedById.get(op.item_id) || 0) + q;
+        if (sum > stock) {
+          toast('该道具累计挂载数量已达库存上限（现有 ' + stock + ' 份）');
+          return;
+        }
+        usedById.set(op.item_id, sum);
+      }
+      pendingItemAttachment = rebuildBatchAttachment(candidate);
+      bagPickerState = null;
+      if (append) {
+        renderSheetAttachBar();
+        renderWorld(true);
+        controls();
+        toast('已加入本轮道具组合（当前 ' + candidate.length + '/4 项），可继续添加或一键去发送');
+        return;
+      }
+      const combinedDraft = pendingItemAttachment.defaultAction || '';
+      if (combinedDraft) {
+        syncDraftInputs(combinedDraft);
+        save();
+      }
+    } else {
+      pendingItemAttachment = {
+        operation,
+        label,
+        defaultAction: defaultAction || '',
+        items: isBatchable ? [{ operation, label, defaultAction: defaultAction || '' }] : null
+      };
+      bagPickerState = null;
+      if (!($('input')?.value || '').trim() && defaultAction) {
+        syncDraftInputs(defaultAction);
+        save();
+      }
     }
     renderSheetAttachBar();
     if ($('worldDialog')?.open) $('worldDialog').close();
@@ -1280,6 +1362,68 @@
     } catch (e) {
       uiCue('warn', { force: true });
       toast(e.message || '领取未完成，已刷新状态');
+      await restore();
+    } finally {
+      shopBusy = false;
+      renderWorld(true);
+    }
+  }
+
+  async function combineItems({ base_item_id, material_item_id, custom_name = '' }) {
+    if (!base_item_id || !material_item_id || !canTransactDeterministic()) return;
+    haptic(16);
+    uiCue('tap');
+    shopBusy = true;
+    renderWorld(true);
+    try {
+      const payload = {
+        request_id: makeReqId('fuse'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch,
+        base_item_id,
+        material_item_id
+      };
+      const cleanName = String(custom_name || '').trim();
+      if (cleanName) payload.custom_name = cleanName;
+      const res = await api('item/combine', payload);
+      bagPickerState = null;
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      uiCue('reward', { force: true });
+      toast('⚗️ 融合成功：获得「' + (res?.receipt?.item_name || '改制道具') + '」');
+    } catch (e) {
+      uiCue('warn', { force: true });
+      toast(e.message || '融合未完成，已刷新状态');
+      await restore();
+    } finally {
+      shopBusy = false;
+      renderWorld(true);
+    }
+  }
+
+  async function renameItem({ item_id, new_name }) {
+    const cleanName = String(new_name || '').trim();
+    if (!item_id || !cleanName || !canTransactDeterministic()) return;
+    haptic(10);
+    uiCue('tap');
+    shopBusy = true;
+    renderWorld(true);
+    try {
+      const res = await api('item/rename', {
+        request_id: makeReqId('rname'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch,
+        item_id,
+        new_name: cleanName
+      });
+      bagPickerState = null;
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      uiCue('tap');
+      toast('已重命名为「' + (res?.receipt?.new_name || cleanName) + '」');
+    } catch (e) {
+      uiCue('warn', { force: true });
+      toast(e.message || '重命名未完成');
       await restore();
     } finally {
       shopBusy = false;
@@ -2215,18 +2359,27 @@
     }
     bar.hidden = false;
     bar.replaceChildren();
-    const pill = node('span', 'sheet-attach-pill');
-    pill.append(node('span', '', pendingItemAttachment.label || '已挂载道具'));
-    const rm = node('button', '', '×');
-    rm.type = 'button';
-    rm.setAttribute('aria-label', '取消挂载道具');
-    rm.onclick = () => {
-      pendingItemAttachment = null;
-      renderSheetAttachBar();
-      controls();
-    };
-    pill.append(rm);
-    bar.append(pill);
+    const list = (Array.isArray(pendingItemAttachment.items) && pendingItemAttachment.items.length)
+      ? pendingItemAttachment.items
+      : [pendingItemAttachment];
+    list.forEach((ent, idx) => {
+      const pill = node('span', 'sheet-attach-pill');
+      pill.append(node('span', '', ent.label || '已挂载道具'));
+      const rm = node('button', '', '×');
+      rm.type = 'button';
+      rm.setAttribute('aria-label', '取消挂载道具');
+      rm.onclick = () => {
+        if (Array.isArray(pendingItemAttachment?.items) && pendingItemAttachment.items.length) {
+          removeAttachedItemAt(idx);
+        } else {
+          pendingItemAttachment = null;
+          renderSheetAttachBar();
+          controls();
+        }
+      };
+      pill.append(rm);
+      bar.append(pill);
+    });
   }
 
   function openComposerSheet(opts = {}) {
@@ -6890,6 +7043,10 @@
       if (bagPickerState.mode === 'use') {
         const targets = [...castHere, '室内氛围'];
         if (!targets.includes(bagPickerState.target)) bagPickerState.target = targets[0] || '室内氛围';
+        const isConsumable = usageMode === 'consumable_target';
+        const maxQty = isConsumable ? Math.max(1, Math.min(5, Number(item.quantity) || 1)) : 1;
+        const curQty = Math.max(1, Math.min(maxQty, Number(bagPickerState.qty) || 1));
+        bagPickerState.qty = curQty;
         box.append(node('div', 'bag-picker-title', '选择作用目标'));
         const chips = node('div', 'bag-picker-chips');
         for (const t of targets) {
@@ -6902,24 +7059,48 @@
           chips.append(b);
         }
         box.append(chips);
+        if (isConsumable && maxQty > 1) {
+          const qtyRow = node('div', 'bag-picker-qty');
+          qtyRow.append(node('span', '', '使用数量：'));
+          const minusBtn = node('button', 'bag-picker-chip', '−');
+          minusBtn.type = 'button';
+          minusBtn.disabled = curQty <= 1;
+          minusBtn.onclick = () => { bagPickerState = { ...bagPickerState, qty: Math.max(1, curQty - 1) }; renderWorld(true); };
+          const plusBtn = node('button', 'bag-picker-chip', '+');
+          plusBtn.type = 'button';
+          plusBtn.disabled = curQty >= maxQty;
+          plusBtn.onclick = () => { bagPickerState = { ...bagPickerState, qty: Math.min(maxQty, curQty + 1) }; renderWorld(true); };
+          qtyRow.append(minusBtn, node('strong', '', curQty + ' / ' + maxQty), plusBtn);
+          box.append(qtyRow);
+        }
+        const buildUsePayload = () => {
+          const tgt = bagPickerState.target || '室内氛围';
+          const qty = isConsumable ? (bagPickerState.qty || 1) : 1;
+          const op = { code: 'use_item', item_id: item.id, target: tgt };
+          if (qty > 1) op.quantity = qty;
+          const qtyTag = qty > 1 ? ('×' + qty) : '';
+          const qtyText = qty > 1 ? (qty + '份') : '';
+          return {
+            operation: op,
+            label: '🧴 使用「' + item.name + qtyTag + '」→ ' + tgt,
+            defaultAction: tgt === '室内氛围'
+              ? ('（拿出' + qtyText + item.name + '，在屋内启用营造氛围）')
+              : ('（拿出' + qtyText + item.name + '，自然地对' + tgt + '使用）')
+          };
+        };
         const foot = node('div', 'bag-picker-foot');
         const confirmBtn = node('button', 'btn-gold', '挂载并写行动' + custBadge);
         confirmBtn.type = 'button';
         confirmBtn.disabled = ordinaryBlocked() || !afford(custCost);
-        confirmBtn.onclick = () => {
-          const tgt = bagPickerState.target || '室内氛围';
-          attachOperationToComposer({
-            operation: { code: 'use_item', item_id: item.id, target: tgt },
-            label: '🧴 使用「' + item.name + '」→ ' + tgt,
-            defaultAction: tgt === '室内氛围'
-              ? ('（拿出' + item.name + '，在屋内启用营造氛围）')
-              : ('（拿出' + item.name + '，自然地对' + tgt + '使用）')
-          });
-        };
+        confirmBtn.onclick = () => attachOperationToComposer({ ...buildUsePayload(), append: false });
+        const addBtn = node('button', 'btn-outline', '+ 加入本轮组合');
+        addBtn.type = 'button';
+        addBtn.disabled = ordinaryBlocked() || !afford(custCost);
+        addBtn.onclick = () => attachOperationToComposer({ ...buildUsePayload(), append: true });
         const cancelBtn = node('button', 'btn-outline', '取消');
         cancelBtn.type = 'button';
         cancelBtn.onclick = () => { bagPickerState = null; renderWorld(true); };
-        foot.append(confirmBtn, cancelBtn);
+        foot.append(confirmBtn, addBtn, cancelBtn);
         box.append(foot);
       } else if (bagPickerState.mode === 'deploy') {
         box.append(node('div', 'bag-picker-title', '安装位置（当前：' + (w.location || '当前地点') + '）'));
@@ -7013,23 +7194,125 @@
           qtyRow.append(minusBtn, node('strong', '', curQty + ' / ' + maxQty), plusBtn);
           box.append(qtyRow);
         }
+        const buildGiftPayload = () => {
+          const who = bagPickerState.recipient || castHere[0];
+          const qty = bagPickerState.qty || 1;
+          return {
+            operation: { code: 'transfer_item', item_id: item.id, recipient: who, quantity: qty },
+            label: '🎁 赠予「' + item.name + (qty > 1 ? ('×' + qty) : '') + '」→ ' + who,
+            defaultAction: '（把' + (qty > 1 ? (qty + '份') : '') + item.name + '递给' + who + '）'
+          };
+        };
         const foot = node('div', 'bag-picker-foot');
         const confirmBtn = node('button', 'btn-gold', '挂载赠予行动' + custBadge);
         confirmBtn.type = 'button';
         confirmBtn.disabled = ordinaryBlocked() || !afford(custCost);
-        confirmBtn.onclick = () => {
-          const who = bagPickerState.recipient || castHere[0];
-          const qty = bagPickerState.qty || 1;
-          attachOperationToComposer({
-            operation: { code: 'transfer_item', item_id: item.id, recipient: who, quantity: qty },
-            label: '🎁 赠予「' + item.name + (qty > 1 ? ('×' + qty) : '') + '」→ ' + who,
-            defaultAction: '（把' + (qty > 1 ? (qty + '份') : '') + item.name + '递给' + who + '）'
+        confirmBtn.onclick = () => attachOperationToComposer({ ...buildGiftPayload(), append: false });
+        const addBtn = node('button', 'btn-outline', '+ 加入本轮组合');
+        addBtn.type = 'button';
+        addBtn.disabled = ordinaryBlocked() || !afford(custCost);
+        addBtn.onclick = () => attachOperationToComposer({ ...buildGiftPayload(), append: true });
+        const cancelBtn = node('button', 'btn-outline', '取消');
+        cancelBtn.type = 'button';
+        cancelBtn.onclick = () => { bagPickerState = null; renderWorld(true); };
+        foot.append(confirmBtn, addBtn, cancelBtn);
+        box.append(foot);
+      } else if (bagPickerState.mode === 'combine') {
+        const baseIsDev = usageMode === 'deployable_device' || /^(?:deploy_device|device):/.test(String(item.fields?.['系统效果'] || ''));
+        const partners = (heldItems || []).filter(other => {
+          if (!other || other.id === item.id) return false;
+          const oEff = String(other.fields?.['系统效果'] || '');
+          if (/^host_stamina:/.test(oEff)) return false;
+          const oDev = other.usage_mode === 'deployable_device' || /^(?:deploy_device|device):/.test(oEff);
+          if (oDev) return false;
+          return true;
+        });
+        // Sort complementary partners (e.g. buff/consumable liner paired with gift sachet) first
+        const isComp = o => {
+          const oEff = String(o.fields?.['系统效果'] || '');
+          const selfHasEff = String(item.fields?.['系统效果'] || '').startsWith('buff:');
+          return selfHasEff ? (o.giftable !== false && !oEff.startsWith('buff:')) : (oEff.startsWith('buff:') || o.usage_mode === 'consumable_target');
+        };
+        partners.sort((a, b) => Number(isComp(b)) - Number(isComp(a)));
+        if (!partners.length) {
+          box.append(node('div', 'bag-picker-title', '当前行囊中没有可与之融合的辅道具'));
+        } else {
+          if (!partners.some(p => p.id === bagPickerState.materialId)) {
+            bagPickerState.materialId = partners[0].id;
+            bagPickerState.customName = '';
+          }
+          const picked = partners.find(p => p.id === bagPickerState.materialId) || partners[0];
+          box.append(node('div', 'bag-picker-title', '选择要融入「' + item.name + '」的辅道具（零体力即时融合）'));
+          const chips = node('div', 'bag-picker-chips');
+          for (const p of partners) {
+            const label = (isComp(p) ? '✦ ' : '') + p.name + (p.quantity > 1 ? (' ×' + p.quantity) : '');
+            const b = node('button', 'bag-picker-chip' + (p.id === picked.id ? ' is-active' : ''), label);
+            b.type = 'button';
+            b.onclick = () => {
+              bagPickerState = { ...bagPickerState, materialId: p.id, customName: '' };
+              renderWorld(true);
+            };
+            chips.append(b);
+          }
+          box.append(chips);
+
+          const pEff = String(picked.fields?.['系统效果'] || '');
+          const bEff = String(item.fields?.['系统效果'] || '');
+          const effPreview = describeSystemEffect(pEff.startsWith('buff:') ? pEff : bEff);
+          const preview = node('div', 'bag-fusion-preview');
+          preview.append(node('div', '', '主件：「' + item.name + '」 + 辅件：「' + picked.name + '」（各消耗 1 份）'));
+          const pTags = node('div', 'item-tags');
+          if (!baseIsDev && item.giftable !== false) pTags.append(node('span', 'item-tag is-fused', '保留可赠予'));
+          if (effPreview) pTags.append(node('span', 'item-tag is-effect', '暗藏效果：' + effPreview));
+          if (!effPreview) pTags.append(node('span', 'item-tag', '质感与用途融合'));
+          preview.append(pTags);
+          box.append(preview);
+
+          const nameInput = node('input', 'bag-picker-input');
+          nameInput.type = 'text';
+          nameInput.maxLength = 20;
+          nameInput.placeholder = '自定义融合名（留空自动命名，如：手作安神香囊·暖沉方）';
+          nameInput.value = bagPickerState.customName || '';
+          nameInput.oninput = () => { bagPickerState.customName = nameInput.value; };
+          box.append(nameInput);
+
+          const foot = node('div', 'bag-picker-foot');
+          const confirmBtn = node('button', 'btn-gold', shopBusy ? '融合中…' : '确认融合 · 零体力');
+          confirmBtn.type = 'button';
+          confirmBtn.disabled = shopBusy || !canTransactDeterministic();
+          confirmBtn.onclick = () => combineItems({
+            base_item_id: item.id,
+            material_item_id: picked.id,
+            custom_name: String(nameInput.value || bagPickerState.customName || '').trim()
           });
+          const cancelBtn = node('button', 'btn-outline', '取消');
+          cancelBtn.type = 'button';
+          cancelBtn.onclick = () => { bagPickerState = null; renderWorld(true); };
+          foot.append(confirmBtn, cancelBtn);
+          box.append(foot);
+        }
+      } else if (bagPickerState.mode === 'rename') {
+        box.append(node('div', 'bag-picker-title', '重命名道具（整理旧档长名称 · 零体力）'));
+        const nameInput = node('input', 'bag-picker-input');
+        nameInput.type = 'text';
+        nameInput.maxLength = 20;
+        nameInput.placeholder = '输入 1～20 字简洁实物名';
+        nameInput.value = bagPickerState.newName !== undefined ? bagPickerState.newName : String(item.name || '').slice(0, 20);
+        nameInput.oninput = () => { bagPickerState.newName = nameInput.value; };
+        box.append(nameInput);
+        const foot = node('div', 'bag-picker-foot');
+        const saveBtn = node('button', 'btn-gold', shopBusy ? '保存中…' : '保存新名 · 零体力');
+        saveBtn.type = 'button';
+        saveBtn.disabled = shopBusy || !canTransactDeterministic();
+        saveBtn.onclick = () => {
+          const val = String(nameInput.value || '').trim();
+          if (!val) { toast('请输入新道具名称'); return; }
+          renameItem({ item_id: item.id, new_name: val });
         };
         const cancelBtn = node('button', 'btn-outline', '取消');
         cancelBtn.type = 'button';
         cancelBtn.onclick = () => { bagPickerState = null; renderWorld(true); };
-        foot.append(confirmBtn, cancelBtn);
+        foot.append(saveBtn, cancelBtn);
         box.append(foot);
       }
       return box;
@@ -7056,6 +7339,11 @@
       } else if (item.fields?.['类型']) {
         tags.append(node('span', 'item-tag', item.fields['类型']));
       }
+      if (Array.isArray(item.fused_from) && item.fused_from.length) {
+        tags.append(node('span', 'item-tag is-fused', '✦ 融合改装'));
+      } else if (String(item.fields?.['备注'] || '').startsWith('委托奖励')) {
+        tags.append(node('span', 'item-tag', '委托奖励'));
+      }
       const prefText = Array.isArray(item.preferred_by) && item.preferred_by.length
         ? item.preferred_by.join(' / ')
         : String(item.fields?.['偏好对象'] || '').trim();
@@ -7077,13 +7365,17 @@
       card.append(tags);
 
       if (item.fields?.['描述']) {
-        card.append(node('p', 'item-desc', item.fields['描述']));
+        const cleanDesc = String(item.fields['描述']).replace(/。{2,}/g, '。');
+        card.append(node('p', 'item-desc', cleanDesc));
       }
 
       const owned = status === '仓库中' && ['', '无', '未使用', '徐志北'].includes(item.fields?.['使用对象'] || '');
       if (owned) {
         const acts = node('div', 'item-card-actions');
         if (staminaMatch) {
+          const singleRec = Number(staminaMatch[1]) || 10;
+          const room = pg ? Math.min(pg.item_budget || 0, Math.max(0, 100 - (pg.stamina || 0))) : 0;
+          const maxUseRec = Math.min(Number(item.quantity) || 1, 5, Math.max(1, Math.ceil(room / singleRec)));
           const useBtn = node('button', 'btn-jade', '使用恢复 · 免费');
           useBtn.type = 'button';
           useBtn.disabled = ordinaryBlocked() || !pg || pg.item_budget <= 0 || pg.stamina >= 100;
@@ -7094,6 +7386,18 @@
             await enqueue('使用恢复道具 ' + item.id, { code: 'use_recovery_item', item_id: item.id });
           };
           acts.append(useBtn);
+          if (Number(item.quantity) > 1 && maxUseRec >= 2 && room > singleRec) {
+            const multiBtn = node('button', 'btn-outline', '连用 ×' + maxUseRec + ' · 免费');
+            multiBtn.type = 'button';
+            multiBtn.disabled = useBtn.disabled;
+            multiBtn.onclick = async () => {
+              if (multiBtn.disabled) return;
+              haptic(14);
+              $('worldDialog').close();
+              await enqueue('使用恢复道具 ' + item.id + ' ×' + maxUseRec, { code: 'use_recovery_item', item_id: item.id, quantity: maxUseRec });
+            };
+            acts.append(multiBtn);
+          }
         }
         if (usageMode === 'consumable_target' || usageMode === 'reusable_tool') {
           const isOpen = bagPickerState?.itemId === item.id && bagPickerState?.mode === 'use';
@@ -7102,7 +7406,7 @@
           btn.disabled = ordinaryBlocked() || !afford(custCost);
           btn.onclick = () => {
             haptic(8);
-            bagPickerState = isOpen ? null : { mode: 'use', itemId: item.id, target: castHere[0] || '室内氛围' };
+            bagPickerState = isOpen ? null : { mode: 'use', itemId: item.id, target: castHere[0] || '室内氛围', qty: 1 };
             renderWorld(true);
           };
           acts.append(btn);
@@ -7131,6 +7435,29 @@
           };
           acts.append(giftBtn);
         }
+        if (!staminaMatch && (heldItems || []).some(o => o && o.id !== item.id && !/^host_stamina:/.test(String(o.fields?.['系统效果'] || '')) && o.usage_mode !== 'deployable_device')) {
+          const isOpen = bagPickerState?.itemId === item.id && bagPickerState?.mode === 'combine';
+          const fuseBtn = node('button', isOpen ? 'btn-gold' : 'btn-outline', '⚗️ 融合');
+          fuseBtn.type = 'button';
+          fuseBtn.disabled = shopBusy || !canTransactDeterministic();
+          fuseBtn.onclick = () => {
+            haptic(8);
+            bagPickerState = isOpen ? null : { mode: 'combine', itemId: item.id, materialId: '', customName: '' };
+            renderWorld(true);
+          };
+          acts.append(fuseBtn);
+        }
+        const isRenOpen = bagPickerState?.itemId === item.id && bagPickerState?.mode === 'rename';
+        const renBtn = node('button', isRenOpen ? 'btn-gold' : 'btn-outline', '✏️ 改名');
+        renBtn.type = 'button';
+        renBtn.disabled = shopBusy || !canTransactDeterministic();
+        renBtn.onclick = () => {
+          haptic(6);
+          bagPickerState = isRenOpen ? null : { mode: 'rename', itemId: item.id, newName: String(item.name || '').slice(0, 20) };
+          renderWorld(true);
+        };
+        acts.append(renBtn);
+
         if (acts.children.length) card.append(acts);
         const pickerEl = renderInlinePicker(item, usageMode);
         if (pickerEl) card.append(pickerEl);
@@ -7300,6 +7627,51 @@
     };
 
     if (subKey === 'held') {
+      const batchItems = Array.isArray(pendingItemAttachment?.items) ? pendingItemAttachment.items : [];
+      if (batchItems.length) {
+        const tray = node('section', 'bag-batch-tray');
+        const head = node('div', 'bag-batch-tray-head');
+        head.append(node('strong', '', '本轮已挂载组合（' + batchItems.length + '/4）'));
+        const clearBtn = node('button', 'btn-text', '清空');
+        clearBtn.type = 'button';
+        clearBtn.onclick = () => {
+          pendingItemAttachment = null;
+          renderSheetAttachBar();
+          renderWorld(true);
+          controls();
+        };
+        head.append(clearBtn);
+        tray.append(head);
+
+        const pills = node('div', 'bag-batch-tray-pills');
+        batchItems.forEach((ent, idx) => {
+          const chip = node('span', 'sheet-attach-pill');
+          chip.append(node('span', '', ent.label || '已挂载道具'));
+          const rm = node('button', 'sheet-attach-clear', '×');
+          rm.type = 'button';
+          rm.setAttribute('aria-label', '移除此项');
+          rm.onclick = () => removeAttachedItemAt(idx);
+          chip.append(rm);
+          pills.append(chip);
+        });
+        tray.append(pills);
+
+        const goBtn = node('button', 'btn-gold', '去写行动并发送（' + batchItems.length + ' 项）');
+        goBtn.type = 'button';
+        goBtn.onclick = () => {
+          haptic(10);
+          const defAct = pendingItemAttachment?.defaultAction || '';
+          if (defAct && (!($('input')?.value || '').trim() || batchItems.length > 1)) {
+            syncDraftInputs(defAct);
+            save();
+          }
+          renderSheetAttachBar();
+          if ($('worldDialog')?.open) $('worldDialog').close();
+          openComposerSheet({ focus: true });
+        };
+        tray.append(goBtn);
+        pane.append(tray);
+      }
       if (heldItems.length) {
         const grid = node('section', 'item-grid');
         for (const item of heldItems) grid.append(renderItemCard(item));
@@ -9748,7 +10120,7 @@
     if (baseBlocked() || !text.trim() || (optionId !== 'BEGIN' && !canDecide())) return;
     if (optionId !== 'REST' && optionId !== 'BEGIN') {
       const neededCost = optionId === 'CUSTOM'
-        ? (/^\s*使用恢复道具\s*[：:]?\s*ITEM-\d+\s*[。！!]?\s*$/.test(text) ? 0 : customReserveCost())
+        ? (PURE_RECOVERY_RE.test(text) ? 0 : customReserveCost())
         : optionCost(optionId);
       if (resting() || !afford(neededCost)) {
         if (optionId === 'CUSTOM' && !op && !cache.draft) {
@@ -10020,7 +10392,7 @@
     if (baseBlocked() || (!rawDraft.trim() && !attached)) return;
     haptic(14);
     const finalText = rawDraft.trim() || (attached?.defaultAction || '');
-    const isPureRec = !attached && /^\s*使用恢复道具\s*[：:]?\s*ITEM-\d+\s*[。！!]?\s*$/.test(finalText);
+    const isPureRec = !attached && PURE_RECOVERY_RE.test(finalText);
     const cost = isPureRec ? 0 : customReserveCost();
     const op = attached?.operation || null;
 

@@ -308,7 +308,18 @@ async function run() {
     assert.match(enqueueSrc[0], /customReserveCost\(\)/, 'enqueue() must use customReserveCost() for CUSTOM reserve check');
     assert.doesNotMatch(enqueueSrc[0], /\?\s*0\s*:\s*15\b/, 'enqueue() must not hardcode 15 stamina reserve');
 
-    console.log('PASS story_client & main_template: 4-speaker allowlist, Drama 3 director tag hiding, cache invalidation, ambient soundscape/ducking/prosody, Scheme A+B confirm & v3 Archive Center');
+    // Verify item fusion, rename, multi-quantity recovery & batch item tray contracts
+    assert.match(storySource, /api\('item\/combine'/);
+    assert.match(storySource, /api\('item\/rename'/);
+    assert.match(storySource, /code:\s*'batch_item_actions'/);
+    assert.match(storySource, /bag-batch-tray/);
+    assert.match(storySource, /PURE_RECOVERY_RE/);
+    assert.match(cssSource, /\.bag-batch-tray/);
+    assert.match(cssSource, /\.bag-fusion-preview/);
+    assert.match(cssSource, /\.item-tag\.is-fused/);
+    assert.match(cssSource, /\.item-qty-pill\s*\{[^}]*white-space:\s*nowrap/);
+
+    console.log('PASS story_client & main_template: 4-speaker allowlist, Drama 3 director tag hiding, cache invalidation, ambient soundscape/ducking/prosody, Scheme A+B confirm, v3 Archive Center & item fusion/batch tray');
     console.log('All frontend checks passed; external requests: 0');
 }
 run().catch(error => { console.error(error.stack); process.exitCode = 1; });

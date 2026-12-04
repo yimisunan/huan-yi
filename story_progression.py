@@ -15,7 +15,7 @@ COSTS = {'A': 2, 'B': 5, 'C': 8}
 MIN_ACTION_COST = COSTS['A']
 CUSTOM_RESERVE_COST = COSTS['C']
 TASKS = '.round-runtime/story/tasks.json'
-PURE_ITEM = re.compile(r'\s*使用恢复道具\s*[：:]?\s*(ITEM-\d+)\s*[。！!]?\s*')
+PURE_ITEM = re.compile(r'\s*使用恢复道具\s*[：:]?\s*(ITEM-\d+)(?:\s*[×xX*]\s*([1-9]\d*))?\s*[。！!]?\s*')
 SHOP_ANCHOR = '【商城与回响状态】'
 SHOP_CATALOG_DEFAULT = 'txt文件/系统商城目录.json'
 SHOP_RECENT_LIMIT = 8
@@ -2947,19 +2947,23 @@ def minute(clock):
     return (clock['day']-1)*1440+hour*60+part
 
 
-def item_quote(root, files, item_id):
+def item_quote(root, files, item_id, quantity=1):
     if not isinstance(item_id,str) or not re.fullmatch(r'ITEM-\d+',item_id):
         raise rr.RoundError('恢复道具ID无效')
+    req_qty = max(1, min(5, int(quantity or 1)))
     engine=rr._engine(Path(root),Path(root))
     text=(files[rr.FILES[1]] or b'').decode()
     found=engine._find_item_block(text,item_id=item_id)
     if not found:
         raise rr.RoundError('没有该活跃库存，未消耗道具')
     fields=engine._parse_item_block(found['block'])
+    stock_qty = int(fields['数量']) if fields['数量'].isdigit() else 0
     if (fields['当前状态']!='仓库中' or fields['使用对象'] not in ('','无','未使用','徐志北')
-            or not fields['数量'].isdigit() or int(fields['数量']) < 1
+            or stock_qty < 1
             or re.fullmatch(r'0\s*(?:回合|次|分钟)?',fields['剩余时效'])):
         raise rr.RoundError('该道具未持有或已过期，未消耗')
+    if req_qty > stock_qty:
+        raise rr.RoundError(f'恢复道具库存不足（请求{req_qty}份，现有{stock_qty}份）')
     effect=re.fullmatch(r'host_stamina:([1-9]\d{0,3})',fields.get('系统效果',''))
     if not effect:
         raise rr.RoundError('该道具未登记宿主体力恢复效果，不能猜测数值')
@@ -2968,11 +2972,15 @@ def item_quote(root, files, item_id):
         if not timer or int(timer[1]) < 1:
             raise rr.RoundError('道具有效时效未核实，未消耗')
     runtime=state(root,files)
-    gain=min(int(effect[1]),20-runtime['item_recovered'],100-stamina(root,files))
-    if gain <= 0:
+    single_eff=int(effect[1])
+    room=min(20-runtime['item_recovered'],100-stamina(root,files))
+    if room <= 0:
         raise rr.RoundError('体力已满或两次整夜间恢复额度已用完，未消耗道具')
+    needed_qty = max(1, (room + single_eff - 1) // single_eff)
+    actual_qty = min(req_qty, stock_qty, needed_qty)
+    gain=min(single_eff * actual_qty, room)
     return {'item_id':item_id,'name':re.search(r'【道具名称】：([^\n]+)',found['block'])[1].strip(),
-            'effect':int(effect[1]),'recovery':gain,'quantity':1,'remaining_budget':20-runtime['item_recovered']-gain}
+            'effect':single_eff,'recovery':gain,'quantity':actual_qty,'remaining_budget':20-runtime['item_recovered']-gain}
 
 
 def active_costs(root, files=None):
@@ -3038,11 +3046,14 @@ def quote(root, files, selected, text, command=None):
     match=PURE_ITEM.fullmatch(text) if option=='CUSTOM' else None
     item=command if command and command.get('code')=='use_recovery_item' else None
     if item:
-        rr._keys(item,{'code','item_id'},'use_recovery_item',{'code','item_id'})
+        rr._keys(item,{'code','item_id','quantity'},'use_recovery_item',{'code','item_id'})
+        if 'quantity' in item and item['quantity'] is not None:
+            rr._integer(item['quantity'],'use_recovery_item.quantity',1)
         if option!='CUSTOM' or not match or match[1]!=item['item_id']:
             raise rr.RoundError('免费道具只能提交纯使用命令，不可混入额外行动')
     if match:
-        item={'code':'use_recovery_item','item_id':match[1]}
+        qty_m = int(match[2]) if match[2] else (int(item.get('quantity') or 1) if isinstance(item, dict) else 1)
+        item={'code':'use_recovery_item','item_id':match[1],'quantity':qty_m}
     if runtime['phase']=='resting' or current < MIN_ACTION_COST:
         if option not in ('REST','BEGIN') or item:
             raise rr.RoundError('体力不足或正在强制休息，普通行动暂停')
@@ -3062,7 +3073,7 @@ def quote(root, files, selected, text, command=None):
            'before':current,'after':current-amount,'policy_version':2,'option_id':option,
            'intimate_discount': tier_costs != COSTS,
            'stamina_guard': guard['active'], 'stamina_floor': guard['floor'], 'vigor_before': guard['vigor']}
-    if kind=='item':value['item']=item_quote(root,files,item['item_id'])
+    if kind=='item':value['item']=item_quote(root,files,item['item_id'],quantity=item.get('quantity',1))
     return value
 
 
@@ -3431,12 +3442,16 @@ def resolution(root,files,body):
         raise rr.RoundError('道具增量须为数组')
     # 前置校验任务与道具，使格式/业务校验错误可由 allow_settlement_retry 自动纠正而非落入 apply_staged 崩溃
     if value['task'] is not None:
-        task=value['task'];rr._keys(task,{'title','target','attr','value','tier','item_desc'},'task',{'title','target','attr','value','tier','item_desc'})
+        task=value['task'];rr._keys(task,{'title','target','attr','value','tier','item_name','item_desc'},'task',{'title','target','attr','value','tier','item_desc'})
         rr._integer(task['value'],'task.value',1)
         for key in ('title','target','attr','tier','item_desc'):
             rr._text(task[key],'task.'+key,300)
             if '|' in task[key]:
                 raise rr.RoundError(f'任务字段 task.{key} 不能包含竖线分隔符 |')
+        if task.get('item_name') is not None and str(task.get('item_name')).strip():
+            rr._text(str(task['item_name']).strip(),'task.item_name',60)
+            if '|' in str(task['item_name']):
+                raise rr.RoundError('任务字段 task.item_name 不能包含竖线分隔符 |')
         task_baseline_mem = memory_raw
         if isinstance(reservation, dict) and reservation.get('before_memory'):
             try:
@@ -3893,24 +3908,38 @@ def apply_staged(store,engine,stage,body,files,parsed):
     intel_catalog={}
     gift_rejected_info=None
     gift_bonus_info=None
+    gift_buff_triggered=[]
     op_handled_early=False
     if kind=='action':
-        # 0. 若本轮玩家通过 use_item 启用带 buff: 效果的道具，先预挂 (turns+1) 回合使本轮结算即刻享受缓冲，随后 update_persistent_buffs 统一 -1 落定为满额 turns
+        # 0. 若本轮玩家通过 use_item 或 batch_item_actions 启用带 buff: 效果的道具，先预挂 (turns+1) 回合使本轮结算即刻享受缓冲，随后 update_persistent_buffs 统一 -1 落定为满额 turns
         op_now=body.get('operation')
-        if isinstance(op_now,dict) and op_now.get('code')=='use_item':
+        use_ops_pre = []
+        if isinstance(op_now, dict):
+            if op_now.get('code') == 'use_item':
+                use_ops_pre.append(op_now)
+            elif op_now.get('code') == 'batch_item_actions':
+                use_ops_pre.extend(
+                    sub for sub in (op_now.get('actions') or [])
+                    if isinstance(sub, dict) and sub.get('code') == 'use_item'
+                )
+        if use_ops_pre:
             st_op,_,_=save_store.load_bundle(stage)
-            op_item=next((it for it in (st_op.get('items',{}).get('active') or []) if it.get('id')==op_now.get('item_id')),None)
-            eff_str=str((op_item or {}).get('system_effect') or '')
-            if eff_str.startswith('buff:'):
-                parsed_b=_parse_buff_effect(eff_str)
-                if parsed_b:
-                    bname,bturns,blevel,bdesc=parsed_b
-                    eff_txt=f'[{blevel}] {bdesc}' if blevel else bdesc
-                    op_target=str(op_now.get('target') or '').strip()
-                    recipients=[op_target] if op_target in save_store.HEROINES else [c for c in present_actors if c in save_store.HEROINES]
-                    if recipients:
-                        pre_buff_map={who:f'[{bname}] 剩余时效: {bturns + 1}回合 (效果: {eff_txt})' for who in recipients}
-                        rr._atomic(memory_path,_inject_buff_no_tick(memory_path.read_text(encoding='utf-8'),pre_buff_map).encode('utf-8'))
+            active_op_items = st_op.get('items',{}).get('active') or []
+            for u_op in use_ops_pre:
+                op_item=next((it for it in active_op_items if it.get('id')==u_op.get('item_id')),None)
+                eff_str=str((op_item or {}).get('system_effect') or '')
+                if eff_str.startswith('buff:'):
+                    parsed_b=_parse_buff_effect(eff_str)
+                    if parsed_b:
+                        bname,bturns,blevel,bdesc=parsed_b
+                        use_qty = max(1, min(5, int(u_op.get('quantity') or 1)))
+                        eff_turns = min(4, bturns + max(0, use_qty - 1))
+                        eff_txt=f'[{blevel}] {bdesc}' if blevel else bdesc
+                        op_target=str(u_op.get('target') or '').strip()
+                        recipients=[op_target] if op_target in save_store.HEROINES else [c for c in present_actors if c in save_store.HEROINES]
+                        if recipients:
+                            pre_buff_map={who:f'[{bname}] 剩余时效: {eff_turns + 1}回合 (效果: {eff_txt})' for who in recipients}
+                            rr._atomic(memory_path,_inject_buff_no_tick(memory_path.read_text(encoding='utf-8'),pre_buff_map).encode('utf-8'))
         # Lifecycle units are accepted paid actions, independently of memory rounds.
         action=runtime['action_index']+1
         pre_mem=memory_path.read_text(encoding='utf-8')
@@ -4038,35 +4067,50 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     sec_list.append(iid)
                     save_store.save_bundle(stage,st_s,ly_s)
             intel_consumed={'id':iid,'name':icfg['name'],'target':itarget,'effect_summary':icfg['effect_summary']}
-        # 2.5 先行处理道具赠予（transfer_item）：双保险拒收退回留囊；若收下且命中 preferred_by 则确定性结算「投其所好」好感加成（可同回合触发好感委托）
-        if isinstance(op_now,dict) and op_now.get('code')=='transfer_item':
+        # 2.5 先行处理道具赠予与批量道具组合（transfer_item / batch_item_actions）：
+        # 双保险拒收退回留囊；若收下命中 preferred_by 结算「投其所好」好感加成（同轮同目标封顶 +3 好感 / -4 芥蒂）；
+        # 若收下的融合/改制礼物自带 buff: 暗料效果，同步为接收人挂载该持久化状态。
+        if isinstance(op_now,dict) and op_now.get('code') in ('transfer_item','batch_item_actions'):
             op_handled_early=True
+            op_clock=_clock_label({'clock':parsed['clock']})
+            sub_ops = [op_now] if op_now.get('code')=='transfer_item' else [
+                sub for sub in (op_now.get('actions') or []) if isinstance(sub, dict) and sub.get('code') in ('transfer_item', 'use_item')
+            ]
             ss_pre=value.get('scene_state') if isinstance(value.get('scene_state'),dict) else {}
-            rec_name_op=str(op_now.get('recipient') or '')
-            rec_pas_lv=int((re.search(r'(\d+)', str(((st_pre.get('panels') or {}).get(rec_name_op) or {}).get('被动', '0'))) or [0, 0])[1])
-            gift_item_pre=next(
-                (it for it in ((st_pre.get('items') or {}).get('active') or []) if isinstance(it,dict) and it.get('id')==op_now.get('item_id')),
-                None,
-            )
-            if _is_transfer_gift_rejected(
-                op_now, ss_pre, events, body.get('messages') or value.get('messages') or [],
-                coy_chars=coy_chars, engine=engine, target_passive=rec_pas_lv,
-            ):
-                gift_rejected_info={
-                    'item_id':str(op_now.get('item_id') or ''),
-                    'item_name':str((gift_item_pre or {}).get('name') or op_now.get('item_id') or '该物品'),
-                    'recipient':rec_name_op,
-                }
-            else:
-                op_clock=_clock_label({'clock':parsed['clock']})
-                rr._engine_call(engine.apply_interaction_operation,op_now,clock_str=op_clock)
+            static_cat_cache=None
+            aff_cap_by_rec={}
+            res_cap_by_rec={}
+            for sub_op in sub_ops:
+                if sub_op.get('code')=='use_item':
+                    rr._engine_call(engine.apply_interaction_operation,sub_op,clock_str=op_clock)
+                    continue
+                rec_name_op=str(sub_op.get('recipient') or '')
+                rec_pas_lv=int((re.search(r'(\d+)', str(((st_pre.get('panels') or {}).get(rec_name_op) or {}).get('被动', '0'))) or [0, 0])[1])
+                st_cur_sub,_,_=save_store.load_bundle(stage)
+                gift_item_pre=next(
+                    (it for it in ((st_cur_sub.get('items') or {}).get('active') or []) if isinstance(it,dict) and it.get('id')==sub_op.get('item_id')),
+                    None,
+                )
+                if _is_transfer_gift_rejected(
+                    sub_op, ss_pre, events, body.get('messages') or value.get('messages') or [],
+                    coy_chars=coy_chars, engine=engine, target_passive=rec_pas_lv,
+                ):
+                    if gift_rejected_info is None:
+                        gift_rejected_info={
+                            'item_id':str(sub_op.get('item_id') or ''),
+                            'item_name':str((gift_item_pre or {}).get('name') or sub_op.get('item_id') or '该物品'),
+                            'recipient':rec_name_op,
+                        }
+                    continue
+                rr._engine_call(engine.apply_interaction_operation,sub_op,clock_str=op_clock)
                 if rec_name_op in save_store.HEROINES and isinstance(gift_item_pre,dict):
                     g_name=str(gift_item_pre.get('name') or '')
                     pref_list=list(gift_item_pre.get('preferred_by') or [])
                     g_grade=str(gift_item_pre.get('grade') or '').strip().upper()
                     if not pref_list or not g_grade:
-                        static_cat=load_shop_catalog(store.root,optional=True)
-                        cat_match=next((x for x in (static_cat.get('items') or []) if x.get('name')==g_name),None)
+                        if static_cat_cache is None:
+                            static_cat_cache=load_shop_catalog(store.root,optional=True)
+                        cat_match=next((x for x in (static_cat_cache.get('items') or []) if x.get('name')==g_name),None)
                         if cat_match:
                             if not pref_list:
                                 pref_list=list(cat_match.get('preferred_by') or [])
@@ -4074,28 +4118,54 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                 g_grade=str(cat_match.get('grade') or '').strip().upper()
                     if rec_name_op in pref_list:
                         is_t2_plus=(g_grade in ('T2','T3','T4'))
-                        aff_add=2 if is_t2_plus else 1
-                        res_drop=3 if is_t2_plus else 0
-                        cur_mem_g=memory_path.read_text(encoding='utf-8')
-                        st_g,_,_=save_store.load_bundle(stage)
-                        su_unlk_g=bool((st_g.get('mechanics') or {}).get('su_affection_85_unlocked'))
-                        old_aff_g=engine._read_attr_value(cur_mem_g,rec_name_op,'好感')
+                        used_aff = aff_cap_by_rec.get(rec_name_op, 0)
+                        used_res = res_cap_by_rec.get(rec_name_op, 0)
+                        aff_add=min(2 if is_t2_plus else 1, max(0, 3 - used_aff))
+                        res_drop=min(3 if is_t2_plus else 0, max(0, 4 - used_res))
                         actual_aff_delta=0
-                        if old_aff_g is not None:
-                            cap_g=(95 if (su_unlk_g or old_aff_g>85) else 85) if rec_name_op=='苏婉青' else 100
-                            new_aff_g=min(cap_g,old_aff_g+aff_add)
-                            actual_aff_delta=new_aff_g-old_aff_g
-                            if actual_aff_delta>0:
-                                rr._atomic(memory_path,engine._simulate_panel(cur_mem_g,{rec_name_op:{'好感':new_aff_g}}).encode('utf-8'))
-                        gift_bonus_info={
-                            'item_id':str(op_now.get('item_id') or ''),
-                            'item_name':g_name or str(op_now.get('item_id') or ''),
-                            'recipient':rec_name_op,
-                            'grade':g_grade or 'T1',
-                            'aff_delta':actual_aff_delta,
-                            'resentment_drop':res_drop,
-                            'resentment_delta':0,
-                        }
+                        if aff_add > 0:
+                            cur_mem_g=memory_path.read_text(encoding='utf-8')
+                            st_g,_,_=save_store.load_bundle(stage)
+                            su_unlk_g=bool((st_g.get('mechanics') or {}).get('su_affection_85_unlocked'))
+                            old_aff_g=engine._read_attr_value(cur_mem_g,rec_name_op,'好感')
+                            if old_aff_g is not None:
+                                cap_g=(95 if (su_unlk_g or old_aff_g>85) else 85) if rec_name_op=='苏婉青' else 100
+                                new_aff_g=min(cap_g,old_aff_g+aff_add)
+                                actual_aff_delta=new_aff_g-old_aff_g
+                                if actual_aff_delta>0:
+                                    rr._atomic(memory_path,engine._simulate_panel(cur_mem_g,{rec_name_op:{'好感':new_aff_g}}).encode('utf-8'))
+                        aff_cap_by_rec[rec_name_op] = used_aff + actual_aff_delta
+                        res_cap_by_rec[rec_name_op] = used_res + res_drop
+                        if actual_aff_delta > 0 or res_drop > 0:
+                            if gift_bonus_info is None:
+                                gift_bonus_info={
+                                    'item_id':str(sub_op.get('item_id') or ''),
+                                    'item_name':g_name or str(sub_op.get('item_id') or ''),
+                                    'recipient':rec_name_op,
+                                    'grade':g_grade or 'T1',
+                                    'aff_delta':actual_aff_delta,
+                                    'resentment_drop':res_drop,
+                                    'resentment_delta':0,
+                                }
+                            else:
+                                gift_bonus_info['aff_delta']=int(gift_bonus_info.get('aff_delta') or 0)+actual_aff_delta
+                                gift_bonus_info['resentment_drop']=int(gift_bonus_info.get('resentment_drop') or 0)+res_drop
+                    # 若被收下的礼赠（如融合改装香囊/饮品）携带 buff: 暗料效果，自动为接收人生效满额回合
+                    g_eff=str(gift_item_pre.get('system_effect') or '').strip()
+                    if g_eff.startswith('buff:'):
+                        parsed_gb=_parse_buff_effect(g_eff)
+                        if parsed_gb:
+                            gb_name,gb_turns,gb_lv,gb_desc=parsed_gb
+                            gb_txt=f'[{gb_lv}] {gb_desc}' if gb_lv else gb_desc
+                            gb_map={rec_name_op:f'[{gb_name}] 剩余时效: {gb_turns + 1}回合 (效果: {gb_txt})'}
+                            rr._atomic(memory_path,_inject_buff_no_tick(memory_path.read_text(encoding='utf-8'),gb_map).encode('utf-8'))
+                            gift_buff_triggered.append({
+                                'item_name':g_name or str(sub_op.get('item_id') or ''),
+                                'recipient':rec_name_op,
+                                'buff_name':gb_name,
+                                'turns':gb_turns,
+                                'level':gb_lv,
+                            })
         # 3. 统一结算任务完成与新任务挂载（保留未领 pending_items 队列）
         post_ev_mem=memory_path.read_text(encoding='utf-8')
         task_reward=rr._engine_call(
@@ -4183,7 +4253,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
     item_receipt=None
     if kind=='item':
         item_receipt=parsed['cost']['item']
-        rr._engine_call(engine.consume_story_recovery_item,item_receipt['item_id'],item_receipt['recovery'],runtime['memory_round'])
+        rr._engine_call(engine.consume_story_recovery_item,item_receipt['item_id'],item_receipt['recovery'],runtime['memory_round'],quantity=item_receipt.get('quantity',1))
         runtime['item_recovered']+=item_receipt['recovery']
     data_before=json.loads((files.get('data.json') or b'{}').decode('utf-8'))
     crossed=parsed['runtime']['clock'] is not None and parsed['clock']['day']>parsed['runtime']['clock']['day']
@@ -4611,6 +4681,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
             'level': 'positive',
             'text': f"🎁 投其所好：「{gift_bonus_info['item_name']}」正合{gift_bonus_info['recipient']}心意（{'，'.join(gb_bits)}）",
         })
+    if gift_buff_triggered:
+        for gb in gift_buff_triggered:
+            state_notes.append({
+                'level': 'positive',
+                'text': f"✨ 融合暗料生效：「{gb['item_name']}」已悄然在{gb['recipient']}身上生效【{gb['buff_name']}】（持续 {gb['turns']} 行动）",
+            })
     receipt={'request_id':body['request_id'],'kind':kind,'reserved':parsed['cost']['total'],'refunded':parsed['refund'],
              'items_changed':(files[rr.FILES[1]] or b'')!=(stage/rr.FILES[1]).read_bytes(),
              'task_after':engine._parse_task_block(after_memory),
@@ -4623,7 +4699,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
              'closed_round':runtime['last_closed'] if closed else None,'phase':runtime['phase'],'item_budget':20-runtime['item_recovered'],
              'sleep_completed':parsed['sleep']['kind']=='overnight','_scene_known_by':scene_known_by,
              'intimate_meta':intimate_meta,'shop_added':shop_added,'shop_rejected':shop_rejected,'gift_rejected':gift_rejected_info,
-             'gift_bonus':gift_bonus_info}
+             'gift_bonus':gift_bonus_info,'gift_buff_triggered':gift_buff_triggered}
     return runtime,receipt
 
 
@@ -4695,7 +4771,10 @@ def create(service,body,retry_key=None,resume_stage2=False):
         if service._save_epoch()!=body['save_epoch'] or rr._revision(files)!=revision:raise rr.ConflictError('存档或选择已更新，请恢复当前段落')
         ir.selection(service.root,files,selected,action,command)
         cost=quote(service.root,files,selected,action,command)
-        if cost['kind']=='item':command={'code':'use_recovery_item','item_id':cost['item']['item_id']}
+        if cost['kind']=='item':
+            command={'code':'use_recovery_item','item_id':cost['item']['item_id']}
+            if int(cost['item'].get('quantity') or 1) > 1:
+                command['quantity']=int(cost['item']['quantity'])
         if command:ir.operation(service.root,files,command,action,True)
         use_stage2_resume = bool(retry_key is not None and resume_stage2 and cost['kind'] != 'item')
         if use_stage2_resume:
@@ -4735,7 +4814,9 @@ def create(service,body,retry_key=None,resume_stage2=False):
             if cost['kind']=='item':
                 runtime=state(service.root,service.store._files())
                 clock=runtime['clock'] or {'day':1,'time':'12:00'}
-                text='使用'+cost['item']['name']+'后，体力恢复了'+str(cost['item']['recovery'])+'点。'
+                rec_qty_n = int(cost['item'].get('quantity') or 1)
+                qty_lbl = f' ×{rec_qty_n}' if rec_qty_n > 1 else ''
+                text='使用'+cost['item']['name']+qty_lbl+'后，体力恢复了'+str(cost['item']['recovery'])+'点。'
                 row=ir.segment(service.root,service.store._files())
                 decision=copy.deepcopy(row['decision'])
                 result={'messages':[{'kind':'narration','speaker':'','text':text}],'decision':decision,'operation':command,'handoff':'',
@@ -4829,9 +4910,9 @@ def _clock_label(runtime):
     return '当前'
 
 
-def _guard_deterministic_tx(service,body,required_keys,op_label):
+def _guard_deterministic_tx(service,body,required_keys,op_label,optional_keys=()):
     service.start()
-    rr._keys(body,required_keys,op_label,required_keys)
+    rr._keys(body,set(required_keys)|set(optional_keys),op_label,set(required_keys))
     key=body['request_id']
     if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}',key):
         raise rr.RoundError('请求编号无效')
@@ -5057,14 +5138,14 @@ def claim_task_reward(service,body):
             if not pm:
                 raise rr.RoundError('待发道具记录格式无法解析：'+str(pending))
             task_id,item_desc=pm.group(1),pm.group(2).strip()
-            item_name=_clean_single_line(item_desc)[:40] or f'{task_id}纪念小物'
+            item_name,clean_desc=engine.normalize_task_reward_fields('',item_desc,task_id=task_id)
             runtime=state(service.root,files) if enabled(service.root) else {'memory_round':1,'clock':None}
             memory_round=max(1,int(runtime.get('memory_round') or 1))
             clock_str=_clock_label(runtime)
             entry={
                 'name':item_name,
                 'type':'永久性',
-                'desc':f'完成悬赏委托（{task_id}）所获奖励小物：{item_desc}。',
+                'desc':clean_desc,
                 'quantity':1,
                 'status':'仓库中',
                 'location':'随身',
@@ -5097,6 +5178,228 @@ def claim_task_reward(service,body):
                 'item_id':catalog_item_id,
                 'item_name':item_name,
                 'remaining_pending_count':len(pending_list),
+            })
+            return {'status':'committed','receipt':receipt,'replayed':False}
+        finally:
+            shutil.rmtree(stage)
+
+
+def _auto_fused_item_name(base_name, mat_name):
+    """Build a crisp <=18-char fused item name (e.g. '手作安神香囊' + '替换香囊内胆·暖沉方' -> '手作安神香囊·暖沉方')."""
+    bn = _clean_single_line(base_name)[:12]
+    mn = _clean_single_line(mat_name)
+    if '·' in mn:
+        suffix = mn.rsplit('·', 1)[-1].strip()[:6]
+    elif '（' in mn and '）' in mn:
+        suffix = mn.split('（', 1)[-1].split('）', 1)[0].strip()[:6]
+    else:
+        suffix = re.sub(r'^(?:替换|定制|特制|专用|便携|隐藏|迷你|手工|手作)', '', mn).strip()[:6] or mn[:6]
+    if suffix and suffix not in bn and len(bn) + 1 + len(suffix) <= 18:
+        return f'{bn}·{suffix}'
+    return f'{bn[:13]}·改制'
+
+
+def combine_items(service, body):
+    """Deterministic zero-stamina, zero-LLM 2PC WAL backpack fusion of two held items (e.g., sachet + stealth liner)."""
+    with service.store._locked():
+        guard=_guard_deterministic_tx(
+            service,body,
+            {'request_id','base_revision','save_epoch','base_item_id','material_item_id'},
+            '道具融合',
+            optional_keys=('custom_name',),
+        )
+        if guard['replayed']:
+            return {'status':'committed','receipt':guard['receipt'],'replayed':True}
+        base_id=str(body.get('base_item_id') or '').strip()
+        mat_id=str(body.get('material_item_id') or '').strip()
+        if not re.fullmatch(r'ITEM-\d+',base_id) or not re.fullmatch(r'ITEM-\d+',mat_id):
+            raise rr.RoundError('待融合道具编号无效')
+        if base_id==mat_id:
+            raise rr.RoundError('请选择两件不同的道具进行融合')
+        raw_custom=_clean_single_line(body.get('custom_name') or '')
+        if raw_custom and (len(raw_custom)>20 or '|' in raw_custom):
+            raise rr.RoundError('融合命名须为 1～20 字单行文本且不含竖线')
+        files=guard['files']
+        stage=Path(tempfile.mkdtemp(prefix='work-',dir=service.store.runtime))
+        try:
+            for name,raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage/name,raw)
+            engine=rr._engine(service.root,stage)
+            st_obj,layers,_=save_store.load_bundle(stage,sync_txt_drift=True)
+            active=st_obj['items']['active']
+            base_idx=next((i for i,it in enumerate(active) if it.get('id')==base_id),None)
+            mat_idx=next((i for i,it in enumerate(active) if it.get('id')==mat_id),None)
+            if base_idx is None or mat_idx is None:
+                raise rr.RoundError('待融合道具已不存在或不在仓库中')
+            base_it=save_store.normalize_item_dict(active[base_idx])
+            mat_it=save_store.normalize_item_dict(active[mat_idx])
+            for label,it in (('主道具',base_it),('辅道具',mat_it)):
+                if it.get('status')!='仓库中' or int(it.get('quantity',0))<1:
+                    raise rr.RoundError(f'{label}当前不可用于融合')
+            base_eff=str(base_it.get('system_effect') or '').strip()
+            mat_eff=str(mat_it.get('system_effect') or '').strip()
+            if base_eff.startswith('host_stamina:') or mat_eff.startswith('host_stamina:'):
+                raise rr.RoundError('宿主体力恢复剂不支持与其他道具融合，请直接使用恢复体力')
+            base_is_dev=(base_it.get('usage_mode')=='deployable_device' or base_eff.startswith('deploy_device:'))
+            mat_is_dev=(mat_it.get('usage_mode')=='deployable_device' or mat_eff.startswith('deploy_device:'))
+            if mat_is_dev and not base_is_dev:
+                raise rr.RoundError('不可将隐蔽监控/录音等场景装置融合进随身礼物，请直接通过装置部署入口安装')
+            if base_is_dev and mat_is_dev:
+                raise rr.RoundError('两件场景装置不可互相融合')
+            # Pick strongest buff strictly within engine caps (turns <= 3, level L3 > L2 > L1)
+            merged_eff=''
+            if base_is_dev:
+                merged_eff=base_eff
+            else:
+                pb_base=_parse_buff_effect(base_eff) if base_eff.startswith('buff:') else None
+                pb_mat=_parse_buff_effect(mat_eff) if mat_eff.startswith('buff:') else None
+                lv_rank={'':0,'L1':1,'L2':2,'L3':3}
+                if pb_base and pb_mat:
+                    pick = pb_mat if (lv_rank.get(pb_mat[2],0),pb_mat[1]) >= (lv_rank.get(pb_base[2],0),pb_base[1]) else pb_base
+                    bturns=max(1,min(3,max(pb_base[1],pb_mat[1])))
+                    blevel=pb_mat[2] if lv_rank.get(pb_mat[2],0)>=lv_rank.get(pb_base[2],0) else pb_base[2]
+                    merged_eff=f'buff:{pick[0]}:{bturns}:{blevel}:{pick[3]}' if blevel else f'buff:{pick[0]}:{bturns}:{pick[3]}'
+                elif pb_mat:
+                    merged_eff=mat_eff
+                elif pb_base:
+                    merged_eff=base_eff
+            fused_name=raw_custom or _auto_fused_item_name(base_it['name'],mat_it['name'])
+            base_desc=re.sub(r'[。！？\s]+$','',str(base_it.get('desc') or '')).strip()
+            mat_desc=re.sub(r'[。！？\s]+$','',str(mat_it.get('desc') or '')).strip()
+            fused_desc=f"以「{base_it['name']}」为主体，融入「{mat_it['name']}」改制而成"
+            if mat_desc and mat_desc!='未填写':
+                fused_desc+=f"（{mat_desc[:70]}）"
+            if base_desc and base_desc!='未填写' and base_desc not in fused_desc:
+                fused_desc+=f"；外观仍保持{base_it['name']}质感"
+            fused_desc+='。'
+            # Merge grade & preferred_by
+            g_b=str(base_it.get('grade') or '').upper()
+            g_m=str(mat_it.get('grade') or '').upper()
+            merged_grade=g_m if SHOP_GRADE_ORDER.get(g_m,0)>SHOP_GRADE_ORDER.get(g_b,0) else (g_b or g_m)
+            merged_pref=list(dict.fromkeys(list(base_it.get('preferred_by') or [])+list(mat_it.get('preferred_by') or [])))
+            merged_giftable=bool(base_it.get('giftable',True)) if not base_is_dev else False
+            if base_is_dev:
+                merged_mode='deployable_device'
+            elif merged_giftable:
+                merged_mode='gift'
+            elif merged_eff.startswith('buff:'):
+                merged_mode='consumable_target'
+            else:
+                merged_mode=base_it.get('usage_mode') or 'reusable_tool'
+            merged_cat=mat_it.get('category') or base_it.get('category') or ('sensual' if merged_eff.startswith('buff:') else 'daily')
+            runtime=state(service.root,files) if enabled(service.root) else {'memory_round':1,'clock':None}
+            memory_round=max(1,int(runtime.get('memory_round') or 1))
+            clock_str=_clock_label(runtime)
+            # Consume 1 of each source item (higher index first so pop order stays safe)
+            for idx_pop in sorted([base_idx,mat_idx],reverse=True):
+                src=save_store.normalize_item_dict(active[idx_pop])
+                note=f'{clock_str} - 融合成「{fused_name}」消耗1份'
+                if int(src.get('quantity',1))<=1:
+                    done=copy.deepcopy(active.pop(idx_pop))
+                    done['status']='已消耗'
+                    done['remaining_turns']=None
+                    done['remaining']='无'
+                    done['usage_record']=engine._merge_usage(done.get('usage_record'),note)
+                    st_obj['items']['history'].insert(0,save_store.normalize_item_dict(done))
+                else:
+                    src['quantity']=int(src['quantity'])-1
+                    src['usage_record']=engine._merge_usage(src.get('usage_record'),note)
+                    active[idx_pop]=src
+            new_id=engine._alloc_state_item_id(st_obj['items'])
+            fused_sources=list(dict.fromkeys(
+                (list(base_it.get('fused_from') or [base_it['name']]))
+                + (list(mat_it.get('fused_from') or [mat_it['name']]))
+            ))[:4]
+            new_item=save_store.normalize_item_dict({
+                'id':new_id,
+                'name':fused_name,
+                'type':'消耗品' if (merged_mode=='consumable_target' or merged_eff.startswith('buff:')) else base_it.get('type','永久性'),
+                'category':merged_cat,
+                'grade':merged_grade,
+                'usage_mode':merged_mode,
+                'desc':fused_desc,
+                'quantity':1,
+                'obtain_round':str(memory_round),
+                'status':'仓库中',
+                'location':'随身',
+                'target':'未使用',
+                'duration':'无',
+                'remaining':'无',
+                'remaining_turns':None,
+                'expire_rule':'无',
+                'usage_record':f"{clock_str} - 由「{base_it['name']}」+「{mat_it['name']}」融合改制",
+                'remark':f"融合改制（{base_it['name']} + {mat_it['name']}）· {clock_str}",
+                'system_effect':merged_eff,
+                'giftable':merged_giftable,
+                'preferred_by':merged_pref,
+                'fused_from':fused_sources,
+            })
+            active.insert(0,new_item)
+            save_store.save_bundle(stage,st_obj,layers)
+            memory_path=stage/rr.FILES[0]
+            memory=memory_path.read_text(encoding='utf-8')
+            memory=append_echo(
+                memory,'item_combined',new_id,
+                f"将「{base_it['name']}」与「{mat_it['name']}」融合改制为「{fused_name}」（{new_id}）",
+            )
+            rr._atomic(memory_path,memory.encode('utf-8'))
+            receipt=_publish_deterministic_stage(service,guard,stage,{
+                'kind':'item_combine',
+                'item_id':new_id,
+                'item_name':fused_name,
+                'base_item_id':base_id,
+                'base_item_name':base_it['name'],
+                'material_item_id':mat_id,
+                'material_item_name':mat_it['name'],
+                'system_effect':merged_eff,
+                'giftable':merged_giftable,
+            })
+            return {'status':'committed','receipt':receipt,'replayed':False}
+        finally:
+            shutil.rmtree(stage)
+
+
+def rename_item(service, body):
+    """Deterministic zero-stamina, zero-LLM 2PC WAL rename of an owned active backpack item (helps tidy legacy long names)."""
+    with service.store._locked():
+        guard=_guard_deterministic_tx(
+            service,body,
+            {'request_id','base_revision','save_epoch','item_id','new_name'},
+            '重命名道具',
+        )
+        if guard['replayed']:
+            return {'status':'committed','receipt':guard['receipt'],'replayed':True}
+        item_id=str(body.get('item_id') or '').strip()
+        if not re.fullmatch(r'ITEM-\d+',item_id):
+            raise rr.RoundError('道具编号无效')
+        new_name=_clean_single_line(body.get('new_name') or '')
+        if not new_name or len(new_name)>20 or '|' in new_name:
+            raise rr.RoundError('新道具名称须为 1～20 字单行文本且不含竖线')
+        files=guard['files']
+        stage=Path(tempfile.mkdtemp(prefix='work-',dir=service.store.runtime))
+        try:
+            for name,raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage/name,raw)
+            st_obj,layers,_=save_store.load_bundle(stage,sync_txt_drift=True)
+            active=st_obj['items']['active']
+            idx=next((i for i,it in enumerate(active) if it.get('id')==item_id),None)
+            if idx is None:
+                raise rr.RoundError('未找到该活跃道具')
+            cur_it=save_store.normalize_item_dict(active[idx])
+            old_name=cur_it['name']
+            cur_it['name']=new_name
+            # Also clean any legacy double periods in description when tidying
+            if isinstance(cur_it.get('desc'),str):
+                cur_it['desc']=re.sub(r'。{2,}','。',cur_it['desc']).strip()
+            active[idx]=cur_it
+            save_store.save_bundle(stage,st_obj,layers)
+            receipt=_publish_deterministic_stage(service,guard,stage,{
+                'kind':'item_rename',
+                'item_id':item_id,
+                'old_name':old_name,
+                'new_name':new_name,
             })
             return {'status':'committed','receipt':receipt,'replayed':False}
         finally:

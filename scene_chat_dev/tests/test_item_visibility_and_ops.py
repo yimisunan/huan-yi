@@ -1064,5 +1064,361 @@ class ItemVisibilityAndOpsTests(unittest.TestCase):
         self.assertEqual(it_view.get('grade'), 'T1')
         self.assertEqual(it_view.get('preferred_by'), ['徐念薇'])
 
+    def test_task_reward_physicalization_and_rename_item(self):
+        import save_store
+
+        # 1. Deterministic sanitizer on real-world long scene-observation strings
+        samples = [
+            ('厨房台面上多出来的一只素白杯垫', ''),
+            ('灶台角那只素白杯垫，边角翘着，背面洇了半圈水痕', ''),
+            ('一只印着灶号的小素纸包，里头裹着两小块试蒸的米糕。', ''),
+        ]
+        for raw_name, raw_desc in samples:
+            name, desc = ic.normalize_task_reward_fields(raw_name, raw_desc, task_id='TASK-002')
+            self.assertGreaterEqual(len(name), 2, (raw_name, name))
+            self.assertLessEqual(len(name), 12, (raw_name, name))
+            self.assertNotIn('厨房台面上', name)
+            self.assertNotIn('灶台角', name)
+            self.assertNotIn('。。', desc)
+            self.assertNotIn('。。', name)
+
+        # 2. Explicit 7-key item_name + item_desc through process_task_system -> claim_task_reward
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['tasks']['pending_items'] = ['TASK-009 | 素白粗陶杯垫::一只素白粗陶杯垫，边角微翘，背面留着半圈温茶水痕 |完成回合3']
+        save_store.save_bundle(self.root, st, ly)
+
+        live = self.client.get('/api/story/live').get_json()
+        self._stamp += 1
+        r = self.client.post('/api/story/task/claim', headers=self.cli_headers, json={
+            'request_id': f'claim-phys-{self._stamp}',
+            'base_revision': live['revision'],
+            'save_epoch': live['save_epoch'],
+        })
+        self.assertEqual(r.status_code, 200, r.get_json())
+        claimed_rcpt = r.get_json()['receipt']
+        self.assertEqual(claimed_rcpt['item_name'], '素白粗陶杯垫')
+        st_claimed, _, _ = save_store.load_bundle(self.root)
+        claimed_item = next(it for it in st_claimed['items']['active'] if it['id'] == claimed_rcpt['item_id'])
+        self.assertEqual(claimed_item['name'], '素白粗陶杯垫')
+        self.assertNotIn('完成悬赏委托', claimed_item['desc'])
+        self.assertNotIn('。。', claimed_item['desc'])
+
+        # 3. Lightweight item rename (0 stamina, WAL idempotent, rejects empty/too long)
+        live2 = self.client.get('/api/story/live').get_json()
+        bad = self.client.post('/api/story/item/rename', headers=self.cli_headers, json={
+            'request_id': f'ren-bad-{self._stamp}',
+            'base_revision': live2['revision'],
+            'save_epoch': live2['save_epoch'],
+            'item_id': claimed_item['id'],
+            'new_name': '这名字超过了十六个字的严格长度限制一定会被拦截',
+        })
+        self.assertEqual(bad.status_code, 400)
+
+        ren_req = f'ren-ok-{self._stamp}'
+        ok1 = self.client.post('/api/story/item/rename', headers=self.cli_headers, json={
+            'request_id': ren_req,
+            'base_revision': live2['revision'],
+            'save_epoch': live2['save_epoch'],
+            'item_id': claimed_item['id'],
+            'new_name': '素白茶垫',
+        })
+        self.assertEqual(ok1.status_code, 200, ok1.get_json())
+        self.assertEqual(ok1.get_json()['receipt']['new_name'], '素白茶垫')
+        # Idempotent replay
+        ok2 = self.client.post('/api/story/item/rename', headers=self.cli_headers, json={
+            'request_id': ren_req,
+            'base_revision': live2['revision'],
+            'save_epoch': live2['save_epoch'],
+            'item_id': claimed_item['id'],
+            'new_name': '素白茶垫',
+        })
+        self.assertEqual(ok2.status_code, 200, ok2.get_json())
+        self.assertTrue(ok2.get_json().get('replayed'))
+
+    def test_item_combine_wal_and_stealth_gift_buff_inheritance(self):
+        import save_store
+
+        # Complete opening turn first so playback is ready for custom operations
+        self._run_dual_turn(option_id='BEGIN')
+        self._play_all()
+
+        liner_eff = 'buff:暖沉微醺:3:L1:气味浅暖，压在安神药香下不易辨出'
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['items']['active'].extend([
+            {
+                'id': 'ITEM-501', 'name': '手作安神香囊', 'type': '永久性', 'quantity': 1,
+                'status': '仓库中', 'target': '', 'usage_mode': 'gift', 'giftable': True,
+                'grade': 'T1', 'preferred_by': ['沈知韫'],
+                'desc': '苏绣素绢缝制的安神香囊，可替换内胆。', 'system_effect': '',
+            },
+            {
+                'id': 'ITEM-502', 'name': '替换香囊内胆·暖沉方', 'type': '消耗性', 'quantity': 2,
+                'status': '仓库中', 'target': '', 'usage_mode': 'consumable_target', 'giftable': False,
+                'grade': 'T2', 'preferred_by': [],
+                'desc': '可塞入手作安神香囊的替换内胆，气味浅暖，压在安神药香下不易辨出。',
+                'system_effect': liner_eff,
+            },
+            {
+                'id': 'ITEM-503', 'name': '清心薄荷含片', 'type': '消耗性', 'quantity': 2,
+                'status': '仓库中', 'target': '', 'usage_mode': 'consumable_host', 'giftable': False,
+                'desc': '恢复体力。', 'system_effect': 'host_stamina:+15',
+            },
+            {
+                'id': 'ITEM-504', 'name': '微型声波听诊贴片', 'type': '消耗性', 'quantity': 1,
+                'status': '仓库中', 'target': '', 'usage_mode': 'deployable_device', 'giftable': False,
+                'desc': '可布控窃听装置。', 'system_effect': 'deploy_device:audio',
+            },
+        ])
+        save_store.save_bundle(self.root, st, ly)
+
+        live = self.client.get('/api/story/live').get_json()
+        # Guardrail 1: recovery item cannot fuse
+        r_rec = self.client.post('/api/story/item/combine', headers=self.cli_headers, json={
+            'request_id': 'comb-bad-rec',
+            'base_revision': live['revision'],
+            'save_epoch': live['save_epoch'],
+            'base_item_id': 'ITEM-501',
+            'material_item_id': 'ITEM-503',
+        })
+        self.assertEqual(r_rec.status_code, 400)
+
+        # Guardrail 2: deployable_device cannot fuse into gift
+        r_dev = self.client.post('/api/story/item/combine', headers=self.cli_headers, json={
+            'request_id': 'comb-bad-dev',
+            'base_revision': live['revision'],
+            'save_epoch': live['save_epoch'],
+            'base_item_id': 'ITEM-501',
+            'material_item_id': 'ITEM-504',
+        })
+        self.assertEqual(r_dev.status_code, 400)
+
+        # Valid fusion: gift + consumable_target -> fused gift with inherited stealth buff
+        stam_before = live['world']['progression']['stamina']
+        r_ok = self.client.post('/api/story/item/combine', headers=self.cli_headers, json={
+            'request_id': 'comb-sachet-1',
+            'base_revision': live['revision'],
+            'save_epoch': live['save_epoch'],
+            'base_item_id': 'ITEM-501',
+            'material_item_id': 'ITEM-502',
+        })
+        self.assertEqual(r_ok.status_code, 200, r_ok.get_json())
+        rcpt = r_ok.get_json()['receipt']
+        fused_id = rcpt['item_id']
+        self.assertEqual(rcpt['item_name'], '手作安神香囊·暖沉方')
+        self.assertTrue(rcpt['giftable'])
+        self.assertEqual(rcpt['system_effect'], liner_eff)
+
+        live_after_comb = self.client.get('/api/story/live').get_json()
+        self.assertEqual(live_after_comb['world']['progression']['stamina'], stam_before)
+
+        # Idempotent replay returns same fused item without double-consuming
+        r_rep = self.client.post('/api/story/item/combine', headers=self.cli_headers, json={
+            'request_id': 'comb-sachet-1',
+            'base_revision': live['revision'],
+            'save_epoch': live['save_epoch'],
+            'base_item_id': 'ITEM-501',
+            'material_item_id': 'ITEM-502',
+        })
+        self.assertEqual(r_rep.status_code, 200, r_rep.get_json())
+        self.assertTrue(r_rep.get_json().get('replayed'))
+
+        # Verify inventory counts & frontend fused_from exposure
+        v = ir.view(self.store)
+        by_id = {it['id']: it for it in v['items']}
+        self.assertNotIn('ITEM-501', by_id)
+        self.assertEqual(by_id['ITEM-502']['quantity'], 1)
+        fused = by_id[fused_id]
+        self.assertEqual(fused['name'], '手作安神香囊·暖沉方')
+        self.assertEqual(fused['usage_mode'], 'gift')
+        self.assertEqual(fused['fused_from'], ['手作安神香囊', '替换香囊内胆·暖沉方'])
+
+        # Verify Stage 1 operation_context stealth dark-line instruction
+        st_now, _, _ = save_store.load_bundle(self.root)
+        op_gift = {'code': 'transfer_item', 'item_id': fused_id, 'recipient': '沈知韫', 'quantity': 1}
+        ctx = ir._describe_operation_context(op_gift, {'cast': ['沈知韫']}, st_now, '')
+        self.assertIn('内藏', ctx['instruction'])
+
+        # Rejected gift: must NOT consume fused item and must NOT trigger stealth buff
+        _, res_rej = self._run_dual_turn(
+            option_id='CUSTOM',
+            action=f'（将改好内胆的{fused["name"]}递给沈知韫）',
+            operation=op_gift,
+            fg_text='[D:沈知韫]先收回去吧，我书房里香够多了。\n[A:沈知韫]她轻轻把香囊推回你手边。\n---DECISION---\nP:接下来？\nA:收起香囊\nB:换个话题\nC:顺势轻握她的手',
+            settlement_override={'operation': op_gift, 'scene_state': {'gift_rejected': True}},
+            is_fresh=True,
+        )
+        self.assertEqual(res_rej['task']['status'], 'committed', res_rej)
+        self._play_all()
+        st_after_rej, _, _ = save_store.load_bundle(self.root)
+        self.assertTrue(any(it['id'] == fused_id for it in st_after_rej['items']['active']))
+        rej_buffs = [b['name'] for b in st_after_rej.get('buffs', {}).get('沈知韫', [])]
+        self.assertNotIn('暖沉微醺', rej_buffs)
+
+        # Accepted gift: consumes fused item AND activates stealth buff:暖沉微醺 with exact 3 turns
+        _, res_acc = self._run_dual_turn(
+            option_id='CUSTOM',
+            action=f'（把{fused["name"]}轻轻放进沈知韫掌心，说是新配的安神香）',
+            operation=op_gift,
+            fg_text='[D:沈知韫]有心了，这味道倒比先前的暖些。\n[A:沈知韫]她指尖摩挲着素绢香囊，收进袖袋里。\n---DECISION---\nP:接下来？\nA:陪她喝茶\nB:顺势靠近\nC:低声试探',
+            settlement_override={'operation': op_gift},
+            is_fresh=True,
+        )
+        self.assertEqual(res_acc['task']['status'], 'committed', res_acc)
+        st_after_acc, _, _ = save_store.load_bundle(self.root)
+        self.assertFalse(any(it['id'] == fused_id for it in st_after_acc['items']['active']))
+        shen_buffs = {b['name']: b for b in st_after_acc.get('buffs', {}).get('沈知韫', [])}
+        self.assertIn('暖沉微醺', shen_buffs)
+        self.assertEqual(shen_buffs['暖沉微醺']['turns'], 3)
+
+    def test_multi_quantity_use_item_and_recovery_capping(self):
+        import save_store
+
+        self._run_dual_turn(option_id='BEGIN')
+        self._play_all()
+
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['items']['active'].extend([
+            {
+                'id': 'ITEM-601', 'name': '暖沉熏香片', 'type': '消耗性', 'quantity': 3,
+                'status': '仓库中', 'target': '', 'usage_mode': 'consumable_target', 'giftable': False,
+                'desc': '点燃后令室内气味柔和放松。', 'system_effect': 'buff:暖沉微醺:3:L1:气味柔和放松',
+            },
+            {
+                'id': 'ITEM-602', 'name': '参茶含片', 'type': '消耗性', 'quantity': 3,
+                'status': '仓库中', 'target': '', 'usage_mode': 'consumable_host', 'giftable': False,
+                'desc': '快速恢复宿主体力。', 'system_effect': 'host_stamina:10',
+            },
+        ])
+        save_store.save_bundle(self.root, st, ly)
+
+        # 1. Multi-quantity use_item (qty=2): consumes 2 and stacks buff duration capped at 4
+        op_use2 = {'code': 'use_item', 'item_id': 'ITEM-601', 'target': '沈知韫', 'quantity': 2}
+        _, res_use = self._run_dual_turn(
+            option_id='CUSTOM',
+            action='（连点两片暖沉熏香片，让室内香气更沉稳）',
+            operation=op_use2,
+            settlement_override={'operation': op_use2},
+            is_fresh=True,
+        )
+        self.assertEqual(res_use['task']['status'], 'committed', res_use)
+        self._play_all()
+        st_u, _, _ = save_store.load_bundle(self.root)
+        it_601 = next(it for it in st_u['items']['active'] if it['id'] == 'ITEM-601')
+        self.assertEqual(it_601['quantity'], 1)
+        u_buffs = {b['name']: b for b in st_u.get('buffs', {}).get('沈知韫', [])}
+        self.assertEqual(u_buffs['暖沉微醺']['turns'], 4)
+
+        # 2. Recovery capping: when stamina=90 (room=10), requesting qty=3 caps to actual qty=1
+        st_u['panels']['系统宿主']['体力'] = 90
+        st_u['runtime']['item_recovered'] = 0
+        save_store.save_bundle(self.root, st_u, ly)
+        files = self.store._files()
+        q1 = sp.item_quote(self.root, files, 'ITEM-602', quantity=3)
+        self.assertEqual(q1['quantity'], 1)
+        self.assertEqual(q1['recovery'], 10)
+
+        # 3. Multi-quantity recovery execution (fast-path deterministic commit, 0 LLM calls):
+        #    stamina=50, qty=2 -> restores 20, consumes 2, 0 stamina cost
+        st_u['panels']['系统宿主']['体力'] = 50
+        st_u['runtime']['item_recovered'] = 0
+        save_store.save_bundle(self.root, st_u, ly)
+        live_rec = self.client.get('/api/story/live').get_json()
+        self._stamp += 30
+        op_rec2 = {'code': 'use_recovery_item', 'item_id': 'ITEM-602', 'quantity': 2}
+        r_rec = self.client.post('/api/story/tasks', headers=self.cli_headers, json={
+            'request_id': f'item-rec-{self._stamp}',
+            'base_revision': live_rec['revision'],
+            'save_epoch': live_rec['save_epoch'],
+            'entry_mode': 'live_interaction',
+            'action': '使用恢复道具 ITEM-602 ×2',
+            'selection': {'segment_id': live_rec['playback']['segment_id'], 'option_id': 'CUSTOM'},
+            'operation': op_rec2,
+        })
+        self.assertEqual(r_rec.status_code, 200, r_rec.get_json())
+        self.assertEqual(r_rec.get_json()['task']['status'], 'committed', r_rec.get_json())
+        st_r, _, _ = save_store.load_bundle(self.root)
+        it_602 = next(it for it in st_r['items']['active'] if it['id'] == 'ITEM-602')
+        self.assertEqual(it_602['quantity'], 1)
+        self.assertEqual(st_r['panels']['系统宿主']['体力'], 70)
+
+    def test_batch_item_actions_e2e_and_guardrails(self):
+        import save_store
+
+        self._run_dual_turn(option_id='BEGIN')
+        self._play_all()
+
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['items']['active'].extend([
+            {
+                'id': 'ITEM-701', 'name': '碧螺春礼盒', 'type': '永久性', 'quantity': 1,
+                'status': '仓库中', 'target': '', 'usage_mode': 'gift', 'giftable': True,
+                'grade': 'T2', 'preferred_by': ['沈知韫'],
+                'desc': '沈知韫偏爱的清香新茶。', 'system_effect': '',
+            },
+            {
+                'id': 'ITEM-702', 'name': '白玉镇纸', 'type': '永久性', 'quantity': 1,
+                'status': '仓库中', 'target': '', 'usage_mode': 'gift', 'giftable': True,
+                'grade': 'T2', 'preferred_by': ['沈知韫'],
+                'desc': '温润素雅的书房镇纸。', 'system_effect': '',
+            },
+            {
+                'id': 'ITEM-703', 'name': '安神香烛', 'type': '消耗性', 'quantity': 1,
+                'status': '仓库中', 'target': '', 'usage_mode': 'consumable_target', 'giftable': False,
+                'desc': '室内安神香烛。', 'system_effect': 'buff:凝神安香:2:L1:室内安神静气',
+            },
+        ])
+        st['panels']['沈知韫']['好感'] = 50
+        st['npc_mind']['沈知韫']['resentment'] = 20
+        save_store.save_bundle(self.root, st, ly)
+
+        # Guardrail 1: >4 actions rejected
+        with self.assertRaises(rr.RoundError):
+            ir.operation(self.root, self.store._files(), {
+                'code': 'batch_item_actions',
+                'actions': [
+                    {'code': 'transfer_item', 'item_id': 'ITEM-701', 'recipient': '沈知韫', 'quantity': 1},
+                ] * 5,
+            })
+
+        # Guardrail 2: cumulative stock overflow rejected (ITEM-701 only has qty=1)
+        with self.assertRaises(rr.RoundError):
+            ir.operation(self.root, self.store._files(), {
+                'code': 'batch_item_actions',
+                'actions': [
+                    {'code': 'transfer_item', 'item_id': 'ITEM-701', 'recipient': '沈知韫', 'quantity': 1},
+                    {'code': 'transfer_item', 'item_id': 'ITEM-701', 'recipient': '沈知韫', 'quantity': 1},
+                ],
+            })
+
+        # Valid 3-action batch: 2 preferred gifts to 沈知韫 + 1 use_item in 1 turn
+        op_batch = {
+            'code': 'batch_item_actions',
+            'actions': [
+                {'code': 'transfer_item', 'item_id': 'ITEM-701', 'recipient': '沈知韫', 'quantity': 1},
+                {'code': 'transfer_item', 'item_id': 'ITEM-702', 'recipient': '沈知韫', 'quantity': 1},
+                {'code': 'use_item', 'item_id': 'ITEM-703', 'target': '沈知韫', 'quantity': 1},
+            ],
+        }
+        _, res_batch = self._run_dual_turn(
+            option_id='CUSTOM',
+            action='（将碧螺春礼盒与白玉镇纸一并摆在茶几上送给沈知韫，并顺手点起安神香烛）',
+            operation=op_batch,
+            fg_text='[D:沈知韫]怎么一口气备了两样，倒费心了。\n[A:沈知韫]她含笑收下茶盒与镇纸，室内的香烛气味也渐渐散开。\n---DECISION---\nP:接下来？\nA:陪她泡茶\nB:顺势坐近些\nC:轻搭她的肩',
+            settlement_override={'operation': op_batch},
+            is_fresh=True,
+        )
+        self.assertEqual(res_batch['task']['status'], 'committed', res_batch)
+        st_b, _, _ = save_store.load_bundle(self.root)
+        active_ids = {it['id'] for it in st_b['items']['active']}
+        self.assertNotIn('ITEM-701', active_ids)
+        self.assertNotIn('ITEM-702', active_ids)
+        self.assertNotIn('ITEM-703', active_ids)
+        # Preferred-gift cap per recipient per turn: max +3 aff (2+2 capped to 3)
+        # and max -4 gift resentment drop (plus -8 normal A-turn heal => 20 - 8 - 4 = 8, NOT uncapped 6)
+        self.assertEqual(st_b['panels']['沈知韫']['好感'], 53)
+        self.assertEqual(st_b['npc_mind']['沈知韫']['resentment'], 8)
+        b_buffs = {b['name']: b for b in st_b.get('buffs', {}).get('沈知韫', [])}
+        self.assertIn('凝神安香', b_buffs)
+
 if __name__ == '__main__':
     unittest.main()

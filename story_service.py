@@ -1371,6 +1371,16 @@ class StoryService:
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'task_claim'})
         return {**result, 'snapshot': self.interaction_snapshot()}
 
+    def combine_items(self, body):
+        result = sp.combine_items(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'item_combine'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
+    def rename_item(self, body):
+        result = sp.rename_item(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'item_rename'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
     def upgrade_passive(self, body):
         result = sp.upgrade_passive_skill(self, body)
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'passive_upgrade'})
@@ -3026,6 +3036,14 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/task/claim')
     def task_claim():
         return jsonify(service.claim_task_reward(body()))
+
+    @app.post('/api/story/item/combine')
+    def item_combine():
+        return jsonify(service.combine_items(body()))
+
+    @app.post('/api/story/item/rename')
+    def item_rename():
+        return jsonify(service.rename_item(body()))
 
     @app.post('/api/story/passive/upgrade')
     def passive_upgrade():

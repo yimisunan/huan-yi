@@ -631,6 +631,7 @@ def view(store, files=None):
                           x.strip() for x in re.split(r'[、,，/\s]+', str(fields.get('偏好对象') or ''))
                           if x.strip() in save_store.HEROINES
                       ]),
+                      'fused_from': list(rec.get('fused_from') or []),
                       'fields': fields})
     deployed_items = [
         {
@@ -877,16 +878,17 @@ def operation(root, files, proposed, text='', explicit=False):
         return None
     rr._keys(
         proposed,
-        {'code', 'destination', 'item_id', 'recipient', 'quantity', 'target', 'spot', 'hidden', 'keepsake_id', 'action_type'},
+        {'code', 'destination', 'item_id', 'recipient', 'quantity', 'target', 'spot', 'hidden', 'keepsake_id', 'action_type', 'actions'},
         'operation',
         {'code'},
     )
     if proposed['code'] == 'use_recovery_item' and sp.enabled(root):
-        rr._keys(proposed, {'code', 'item_id'}, 'use_recovery_item', {'code', 'item_id'})
+        rr._keys(proposed, {'code', 'item_id', 'quantity'}, 'use_recovery_item', {'code', 'item_id'})
         match = sp.PURE_ITEM.fullmatch(text)
         if not match or match[1] != proposed['item_id']:
             raise rr.RoundError('道具操作必须是明确ID的纯使用恢复指令')
-        sp.item_quote(root, files, proposed['item_id'])
+        qty_rec = int(proposed.get('quantity') or (match[2] if match[2] else 1))
+        sp.item_quote(root, files, proposed['item_id'], quantity=qty_rec)
         return copy.deepcopy(proposed)
     engine = rr._engine(root, root)
     mem_text = files[rr.FILES[0]].decode('utf-8')
@@ -947,7 +949,7 @@ def operation(root, files, proposed, text='', explicit=False):
                 raise rr.RoundError('多件库存交付缺少明确数量或整组依据')
         return copy.deepcopy(proposed)
     if code == 'use_item':
-        rr._keys(proposed, {'code', 'item_id', 'target'}, 'use_item', {'code', 'item_id'})
+        rr._keys(proposed, {'code', 'item_id', 'target', 'quantity'}, 'use_item', {'code', 'item_id'})
         if not isinstance(proposed['item_id'], str) or not re.fullmatch(r'ITEM-\d+', proposed['item_id']):
             raise rr.RoundError('道具编号无效')
         bundle_state, _, _ = save_store.load_bundle(root, files)
@@ -957,6 +959,12 @@ def operation(root, files, proposed, text='', explicit=False):
             raise rr.RoundError('该活跃道具不存在或不可使用')
         if rec.get('usage_mode') == 'consumable_host' or str(rec.get('system_effect', '')).startswith('host_stamina:'):
             raise rr.RoundError('宿主体力恢复道具请通过免费恢复入口使用')
+        cur_qty = int(rec.get('quantity', 1) or 1)
+        req_qty = proposed.get('quantity')
+        if req_qty is not None:
+            rr._integer(req_qty, 'use_item.quantity', 1)
+            if req_qty > min(cur_qty, 5):
+                raise rr.RoundError('使用数量超过当前库存或单次上限（最多5份）')
         target = str(proposed.get('target') or '').strip()
         if target and target not in ('室内', '室内氛围', '当前场景', '全员') and target not in cast_here:
             raise rr.RoundError('道具作用目标必须实际在场')
@@ -965,7 +973,42 @@ def operation(root, files, proposed, text='', explicit=False):
         out = {'code': 'use_item', 'item_id': proposed['item_id']}
         if target:
             out['target'] = target
+        if req_qty is not None and req_qty > 1:
+            out['quantity'] = int(req_qty)
         return out
+    if code == 'batch_item_actions':
+        rr._keys(proposed, {'code', 'actions'}, 'batch_item_actions', {'code', 'actions'})
+        raw_actions = proposed.get('actions')
+        if not isinstance(raw_actions, list) or len(raw_actions) < 1 or len(raw_actions) > 4:
+            raise rr.RoundError('单轮批量道具动作须包含 1～4 项子操作')
+        bundle_state, _, _ = save_store.load_bundle(root, files)
+        active_map = {
+            it.get('id'): it for it in (bundle_state['items'].get('active') or [])
+            if isinstance(it, dict) and it.get('id')
+        }
+        used_qty_by_id = {}
+        validated_actions = []
+        for sub in raw_actions:
+            if not isinstance(sub, dict) or sub.get('code') not in ('transfer_item', 'use_item'):
+                raise rr.RoundError('批量道具动作仅支持赠予（transfer_item）与使用（use_item）')
+            v_sub = operation(root, files, sub, text, explicit)
+            iid = v_sub['item_id']
+            rec = active_map.get(iid)
+            if not rec:
+                raise rr.RoundError(f'批量道具中的 {iid} 不存在')
+            cur_stock = max(1, int(rec.get('quantity', 1) or 1))
+            if v_sub['code'] == 'transfer_item':
+                sub_qty = int(v_sub.get('quantity') or cur_stock)
+            else:
+                um = str(rec.get('usage_mode') or '')
+                is_cons = (um == 'consumable_target') or ('消耗品' in str(rec.get('type', '')) and um != 'reusable_tool')
+                sub_qty = int(v_sub.get('quantity') or 1) if is_cons else 0
+            if sub_qty > 0:
+                used_qty_by_id[iid] = used_qty_by_id.get(iid, 0) + sub_qty
+                if used_qty_by_id[iid] > cur_stock:
+                    raise rr.RoundError(f"批量操作中「{rec.get('name', iid)}」累计数量({used_qty_by_id[iid]})超过当前库存({cur_stock})")
+            validated_actions.append(v_sub)
+        return {'code': 'batch_item_actions', 'actions': validated_actions}
     if code == 'deploy_item':
         rr._keys(proposed, {'code', 'item_id', 'spot', 'hidden'}, 'deploy_item', {'code', 'item_id'})
         if not isinstance(proposed['item_id'], str) or not re.fullmatch(r'ITEM-\d+', proposed['item_id']):
@@ -1493,20 +1536,42 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
                 + "悄然拆除收回随身。"
             ),
         }
+    if code == 'batch_item_actions':
+        sub_contexts = []
+        instructions = []
+        for sub_op in (resolved.get('actions') or []):
+            if isinstance(sub_op, dict) and sub_op.get('code') in ('transfer_item', 'use_item'):
+                sc_ctx = _describe_operation_context(sub_op, state, bundle_state, mem_text)
+                if isinstance(sc_ctx, dict):
+                    sub_contexts.append(sc_ctx)
+                    if sc_ctx.get('instruction'):
+                        instructions.append(sc_ctx['instruction'])
+        if not sub_contexts:
+            return None
+        return {
+            'kind': 'batch_item_actions',
+            'count': len(sub_contexts),
+            'items': sub_contexts,
+            'instruction': (
+                f"玩家在本轮行动中一并执行了 {len(sub_contexts)} 项道具交互（须自然融在同一幕流畅连贯的动作与反应里，切忌生硬拆成流水账）：\n"
+                + '\n'.join(f'{i + 1}. {ins}' for i, ins in enumerate(instructions))
+            ),
+        }
     if code == 'use_recovery_item':
         item = next((it for it in active_list if it.get('id') == resolved.get('item_id')), None)
         if not item:
             return None
         cur_qty = max(1, int(item.get('quantity', 1) or 1))
-        after_qty = max(0, cur_qty - 1)
-        qty_note = '最后1份用尽' if after_qty == 0 else f'消耗1份，用后余{after_qty}份'
+        use_qty = max(1, min(cur_qty, int(resolved.get('quantity') or 1)))
+        after_qty = max(0, cur_qty - use_qty)
+        qty_note = f'最后{use_qty}份用尽' if after_qty == 0 else f'消耗{use_qty}份，用后余{after_qty}份'
         desc_txt = str(item.get('desc') or '').strip()[:120]
         return {
             'kind': 'use_recovery_item',
-            'item': {'id': item['id'], 'name': item['name'], 'desc': desc_txt},
+            'item': {'id': item['id'], 'name': item['name'], 'desc': desc_txt, 'quantity': use_qty},
             'quantity_after': after_qty,
             'instruction': (
-                f"玩家原地顺手服用/使用了随身提神物品「{item['name']}」（{desc_txt}；{qty_note}）以缓和疲惫、提振精神。"
+                f"玩家原地顺手服用/使用了 {use_qty} 份随身提神物品「{item['name']}」（{desc_txt}；{qty_note}）以缓和疲惫、提振精神。"
                 "请以1～2句简短日常感官动作（口感、清凉/苦香、呼吸微定）自然带过；"
                 "严禁推进游戏时间、严禁凭空推进新剧情或触发数值跳步。"
             ),
@@ -1521,22 +1586,24 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
         umode = str(item.get('usage_mode') or '')
         is_reusable = (umode == 'reusable_tool')
         cur_qty = max(1, int(item.get('quantity', 1) or 1))
+        use_qty = 1 if is_reusable else max(1, min(cur_qty, int(resolved.get('quantity') or 1)))
         if is_reusable:
             use_boundary = '随身永久工具，用后保留'
-        elif cur_qty <= 1:
-            use_boundary = '消耗品，本次最后1份用尽'
+        elif cur_qty <= use_qty:
+            use_boundary = f'消耗品，本次最后{use_qty}份用尽'
         else:
-            use_boundary = f'消耗品，消耗1份，用后余{cur_qty - 1}份'
+            use_boundary = f'消耗品，消耗{use_qty}份，用后余{cur_qty - use_qty}份'
         desc_txt = str(item.get('desc') or '').strip()[:140]
+        qty_prefix = f'{use_qty}份' if use_qty > 1 else ''
         return {
             'kind': 'use_item',
             'item': {
                 'id': item['id'], 'name': item['name'], 'usage_mode': umode,
-                'desc': desc_txt, 'effect': eff_human, 'consumption': use_boundary,
+                'quantity': use_qty, 'desc': desc_txt, 'effect': eff_human, 'consumption': use_boundary,
             },
             'target': target,
             'instruction': (
-                f"玩家在本轮行动中正式动用随身道具「{item['name']}」（目标：{target}；{use_boundary}；质感与用法：{desc_txt}）。"
+                f"玩家在本轮行动中正式动用随身道具「{qty_prefix}{item['name']}」（目标：{target}；{use_boundary}；质感与用法：{desc_txt}）。"
                 + (f"该道具触发【{eff_human}】，请将触感、气味、温热/潮红与神态松动自然融入本幕互动（禁直呼机制或数值词）。" if eff_human else "请将道具实物触感与用法自然融入本幕互动。")
             ),
         }
@@ -1620,9 +1687,23 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
             react_guide = "请具体描写递交时的手部接触、拆看反应与角色性格回应。"
         if is_preferred_gift and tension_quadrant not in ('resentful', 'true_reject'):
             react_guide += f"（该礼正合 {recipient} 平日品味偏好，收下时可自然流露惊喜与受用神色。）"
+        gift_eff = str(item.get('system_effect') or '').strip()
+        gift_eff_human = humanize_item_effect(gift_eff) if gift_eff.startswith('buff:') else ''
+        fused_from = list(item.get('fused_from') or [])
+        if fused_from or gift_eff_human:
+            src_note = f"由「{' + '.join(fused_from)}」暗中改制融合，" if fused_from else ''
+            eff_note = f"内藏【{gift_eff_human}】；" if gift_eff_human else ''
+            react_guide += (
+                f"【宿主私下改装暗线·禁NPC凭空读心看穿】该礼{src_note}{eff_note}"
+                "外表看似寻常礼赠，若对方收下并凑近嗅闻/贴身接触，可自然写出细微温热、气息发软或防备渐松的隐秘质感（严禁直呼机制词或当场拆穿暗料）。"
+            )
         return {
             'kind': 'transfer_item',
-            'item': {'id': item['id'], 'name': item['name'], 'desc': item.get('desc', '')},
+            'item': {
+                'id': item['id'], 'name': item['name'], 'desc': item.get('desc', ''),
+                **({'fused_from': fused_from} if fused_from else {}),
+                **({'effect': gift_eff_human} if gift_eff_human else {}),
+            },
             'recipient': recipient,
             'quantity': qty,
             'is_intimate_gift': is_intimate_gift,
@@ -3153,8 +3234,22 @@ def normalize_dual_stage(story, context, result, *, raw_input=''):
     req_settle = {'operation', 'handoff', 'checks'} | ({'resolution'} if charged else set())
     rr._keys(settlement, allowed_settle, '后台结算结果', req_settle)
     autofilled_audit = _autofill_settlement_audit_lines(settlement, context)
-    if context.get('command') and settlement.get('operation') != context['command']:
-        if settlement.get('operation') is not None or not isinstance(settlement.get('handoff'), str) or not settlement.get('handoff').strip():
+    if context.get('command'):
+        def _canon_op(val):
+            if not isinstance(val, dict):
+                return val
+            d = {}
+            for k, v in val.items():
+                if k == 'quantity' and v == 1:
+                    continue
+                if k == 'actions' and isinstance(v, list):
+                    d[k] = [_canon_op(x) for x in v]
+                else:
+                    d[k] = v
+            return d
+        if _canon_op(settlement.get('operation')) == _canon_op(context['command']):
+            settlement['operation'] = copy.deepcopy(context['command'])
+        elif settlement.get('operation') is not None or not isinstance(settlement.get('handoff'), str) or not settlement.get('handoff').strip():
             raise rr.RoundError('后台结算未保留玩家明确操作；不能执行时须明确待处理且不提交操作')
     mem_text = files[rr.FILES[0]].decode('utf-8')
     presence = rr._engine(story.root, story.root).parse_presence_from_memory(mem_text)

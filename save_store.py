@@ -1808,7 +1808,14 @@ def normalize_item_dict(it):
     pref_list = list(dict.fromkeys(pref_list))
     raw_grade = str(it.get('grade') or '').strip().upper()
     grade = raw_grade if raw_grade in ('T1', 'T2', 'T3', 'T4') else ''
-    return {
+    raw_fused = it.get('fused_from')
+    if isinstance(raw_fused, (list, tuple)):
+        fused_from = [str(x).strip()[:24] for x in raw_fused if str(x).strip()][:4]
+    elif isinstance(raw_fused, str) and raw_fused.strip():
+        fused_from = [x.strip()[:24] for x in re.split(r'[+＋、,，|｜]+', raw_fused) if x.strip()][:4]
+    else:
+        fused_from = []
+    out = {
         'id': str(it.get('id') or '').strip(),
         'name': str(it.get('name') or '未命名道具').strip(),
         'type': str(it.get('type') or '永久性').strip(),
@@ -1835,6 +1842,9 @@ def normalize_item_dict(it):
         'giftable': giftable,
         'preferred_by': pref_list,
     }
+    if fused_from:
+        out['fused_from'] = fused_from
+    return out
 
 
 def _parse_legacy_items(item_text):

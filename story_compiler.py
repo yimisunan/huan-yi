@@ -2805,7 +2805,8 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             'attr': '系统宿主限积分/经验值/商业嗅觉/体力，三女主仅好感',
             'value': '严格大于当前值的正整数',
             'tier': 'small|medium|large',
-            'item_desc': '非空小物描述',
+            'item_name': '2~10字简洁实物名词（如素白瓷杯垫/手作安神香囊，禁写场景记录句或标点）',
+            'item_desc': '10~40字实物外观质感与用途说明',
         }
         if isinstance(memory_view, dict):
             delta['memory_store_context'] = {
@@ -3178,7 +3179,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '暗线穿帮对照unlocked_secrets（映射：INTEL-001=深圳走账/沈,INTEL-002=眼线盯梢/苏,INTEL-003=并购漏洞/徐承邺,SECRET-XNW-PAINTING=画展旧画/念薇）记"secret_premature_leak:<角色>:<≤24字>"（知情者自身未出口的[T:]私密心声不算穿帮）。\n'
             '10. 任务续接与道具增量：仅当 context.cost_preview.kind=="action" 且 (context.tasks.current 为空或 status=="已完成") 时，'
             '参考 task_whitelist_current 续接1个自然可达新任务入 resolution.task：'
-            '{"title":"简短标题","target":"系统宿主|沈知韫|徐念薇|苏婉青","attr":"宿主限积分/经验值/商业嗅觉/体力，女主仅好感","value":严格大于当前值的正整数,"tier":"small|medium|large","item_desc":"非空小物描述"}（例：积分+6~20，好感+2~5）；否则写""。禁编造事件凑任务。'
+            '{"title":"简短标题","target":"系统宿主|沈知韫|徐念薇|苏婉青","attr":"宿主限积分/经验值/商业嗅觉/体力，女主仅好感","value":严格大于当前值的正整数,"tier":"small|medium|large","item_name":"2~10字实物名词(禁场景记录句/标点)","item_desc":"10~40字外观质感说明"}（例：积分+6~20，好感+2~5）；否则写""。禁编造事件凑任务。'
             '无兑换/任务待发资格禁填action=="add"，无正文逐字依据resolution.items写[]；确有依据填{"entry":{"name":"名","action":"add|consume|archive",...},"evidence":"正文子串"}。\n'
             '11. 商业情报亮牌：仅正文明确亮牌动用held_intel时填resolution.intel_used={"id":"INTEL-00X","target":"合法对象","evidence":"正文子串"}，否则省略或""。\n'
             '12. 活体世界回响（可选）：仅action填resolution.director_echo（无变化省略/""）：'

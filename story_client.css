@@ -2206,13 +2206,18 @@ html[data-theme="ivory"] .hub-tab[aria-selected="true"] { background: #2b241d; c
 .item-card { padding: 12px 13px; border-radius: 15px; background: var(--surface); border: 1px solid var(--line); display: grid; gap: 6px; }
 .item-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .item-card-name { font-size: 14px; font-weight: 600; color: var(--ink); }
-.item-qty-pill { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--gold-soft); color: var(--gold-bright); font-variant-numeric: tabular-nums; }
+.item-qty-pill { flex-shrink: 0; white-space: nowrap; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--gold-soft); color: var(--gold-bright); font-variant-numeric: tabular-nums; }
 .item-tags { display: flex; flex-wrap: wrap; gap: 5px; }
 .item-tag { font-size: 10.5px; padding: 2px 7px; border-radius: 7px; background: var(--bg-elev); border: 1px solid var(--line); color: var(--muted); }
 .item-tag.is-effect { color: var(--jade); border-color: rgba(109, 181, 146, 0.35); }
+.item-tag.is-fused { color: var(--gold-bright); border-color: rgba(214, 178, 120, 0.45); background: rgba(214, 178, 120, 0.12); }
 .item-tag.is-soldout { color: var(--crimson); border-color: rgba(208, 97, 97, 0.35); background: var(--crimson-soft); }
 .item-desc { margin: 0; font-size: 12px; line-height: 1.58; color: var(--ink-soft); }
 .item-card-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 2px; }
+.bag-batch-tray { display: grid; gap: 8px; margin-bottom: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(214, 178, 120, 0.42); background: rgba(214, 178, 120, 0.08); }
+.bag-batch-tray-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--gold-bright, var(--gold)); }
+.bag-batch-tray-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.bag-fusion-preview { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; border: 1px dashed rgba(214, 178, 120, 0.38); background: rgba(0, 0, 0, 0.14); font-size: 12px; color: var(--ink-soft); }
 
 .btn-gold {
   display: inline-flex;
