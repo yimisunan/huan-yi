@@ -136,7 +136,7 @@ class LivingDirectorV2Tests(unittest.TestCase):
                 self.assertTrue(ph['soft_omen'] and ph['hard_landing'])
 
         beats = cat['beats']
-        self.assertEqual(len(beats), 75)
+        self.assertEqual(len(beats), 78)
         erotic_beats = [b for b in beats if b.get('category') == 'erotic_accident']
         self.assertEqual(len(erotic_beats), 31)
         self.assertIn('sensual_spark_matrix', cat)
@@ -652,7 +652,7 @@ class LivingDirectorV2Tests(unittest.TestCase):
     def test_10_dual_track_hard_pity_calm_streak_pacing_and_cue(self):
         cat = sp.load_world_beats(self.tmp)
         sensual = [b for b in cat['beats'] if b.get('category') == 'sensual_hook']
-        self.assertEqual(len(sensual), 12)
+        self.assertEqual(len(sensual), 15)
         mem = (self.tmp / rr.FILES[0]).read_text(encoding='utf-8')
         state_view = {'location': '徐家主宅', 'cast': ['沈知韫'], 'items': []}
         runtime_eve = {'clock': {'day': 1, 'time': '21:30'}}
@@ -668,9 +668,9 @@ class LivingDirectorV2Tests(unittest.TestCase):
         self.assertEqual(ds_quiet['calm_streak'], 1)
         self.assertEqual(ds_quiet['sensual_drought'], 1)
 
-        # 2. Hard pity guarantees heroine beat at drought >= 4 EVEN when routine global_cooldown > 0
+        # 2. Hard pity guarantees heroine beat at drought >= 3 (standard) EVEN when routine global_cooldown > 0
         m_pity = sp.write_director_block(mem, {
-            'global_cooldown': 2, 'turns_since_beat': 0, 'sensual_drought': 4, 'heroine_cd': 0,
+            'global_cooldown': 2, 'turns_since_beat': 0, 'sensual_drought': 3, 'heroine_cd': 0,
         })
         roll_pity = sp.roll_director_beat(
             self.tmp, state_view, m_pity, runtime_eve, '周二',
@@ -683,13 +683,14 @@ class LivingDirectorV2Tests(unittest.TestCase):
         sd = sp.format_surprise_directive(roll_pity)
         self.assertIn('choice_hook_guide', sd)
 
-        # 3. Slow pacing (pity=6) does NOT hard-pity at drought=4; frequent (pity=3) hard-pities at drought=3
+        # 3. Slow pacing (pity=5) does NOT hard-pity at drought=4; frequent (pity=2) hard-pities at drought=2
+        m_slow_4 = sp.write_director_block(mem, {'global_cooldown': 2, 'sensual_drought': 4, 'heroine_cd': 0})
         roll_slow = sp.roll_director_beat(
-            self.tmp, state_view, m_pity, runtime_eve, '周二',
+            self.tmp, state_view, m_slow_4, runtime_eve, '周二',
             rng=FixedRng([0.99, 0.99]), pacing_mode='slow',
         )
         self.assertFalse(roll_slow['triggered'])
-        m_freq = sp.write_director_block(mem, {'global_cooldown': 2, 'sensual_drought': 3, 'heroine_cd': 0})
+        m_freq = sp.write_director_block(mem, {'global_cooldown': 2, 'sensual_drought': 2, 'heroine_cd': 0})
         roll_freq = sp.roll_director_beat(
             self.tmp, state_view, m_freq, runtime_eve, '周二',
             rng=FixedRng([0.99, 0.5]), pacing_mode='frequent',

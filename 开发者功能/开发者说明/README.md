@@ -85,7 +85,7 @@ huan-yi/                                    # 项目根目录（Android: /storag
 ├── txt文件/                                # 权威设定、规则、配置与现用资源（SSOT）
 │   ├── 互动运行配置.json                    # 唯一运行参数源（locations、aliases、intimate_continuation_costs 1/2/3 + floor 10 + vigor_*、8 项 operations、director 双轨保底与三档节奏预设）
 │   ├── 隐秘守卫注册表.json                  # 全员暗线秘密与话量基准唯一 SSOT（S01～S04 surface_cover/unlocked_branch/leak_patterns/裁决文案 + 4 人 voice_budgets）
-│   ├── 世界变故库.json                      # 活体世界导演 2.1 统一数据源（75 拍：含脱敏 T1 手机亮屏、T2 min_biz 门控、12 条 sensual_hook、31 条 erotic_accident、sensual_spark_matrix）
+│   ├── 世界变故库.json                      # 活体世界导演 2.1 统一数据源（78 拍：含脱敏 T1 手机亮屏、T2 min_biz 门控、15 条 sensual_hook、31 条 erotic_accident、6 条冷启动 max_shame=100 解锁、sensual_spark_matrix）
 │   ├── 系统商城目录.json                    # 23 件分类商品目录（T1~T4 统一价带、三级官能 Buff、aroma/camera_pro 装置、preferred_by 偏好礼、永久 T4 SHOP-023、pack_qty 与 unlock_req）
 │   ├── 商业情报目录.json                    # 商业嗅觉一次性情报唯一目录
 │   ├── 事件注册表.json                      # 6 组 86 个事件标签与算分参数唯一原源（含 HOST_16 魅力精进、AFFECTION_12 与 SHAME_02 校准）

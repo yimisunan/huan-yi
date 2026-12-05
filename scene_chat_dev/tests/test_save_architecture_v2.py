@@ -1051,7 +1051,7 @@ class SaveArchitectureV2Tests(unittest.TestCase):
         self.assertLessEqual(len([p for p in reading_root.iterdir() if p.is_dir()]), 3)
         self.assertLessEqual(len(list(story_root.glob('*.context.json'))), 3)
 
-        # C. Gemini 4 implicit KV cache stability lock: mid-scene calm desire (0->50) & vigilance (0->15) keep Zone 0 + Zone 1 byte-identical
+        # C. Mid-scene calm desire (0->30, below 35 intimate threshold) & vigilance (0->15) keep Zone 0 + Zone 1 byte-identical
         st0, ly0, _ = save_store.load_bundle(self.tmp)
         mem0 = save_store.render_memory_txt(st0, ly0)
         view0 = ir.view(svc.store)
@@ -1059,18 +1059,18 @@ class SaveArchitectureV2Tests(unittest.TestCase):
         z1_a = sc.build_zone1_scene(self.tmp, view0, view0['cast'], (), memory_text=mem0, mode='dual_stream_v2')
 
         st1 = copy.deepcopy(st0)
-        st1['panels']['沈知韫']['欲望'] = 50
+        st1['panels']['沈知韫']['欲望'] = 30
         st1['vigilance']['目标']['沈知韫']['警惕'] = 15
         mem1 = save_store.render_memory_txt(st1, ly0)
         view1 = dict(view0)
         view1['panels'] = [
-            re.sub(r'欲望\s+\d+', '欲望 50', p) if p.startswith('[沈知韫]') else p
+            re.sub(r'欲望\s+\d+', '欲望 30', p) if p.startswith('[沈知韫]') else p
             for p in view0['panels']
         ]
         z0_b = sc.build_zone0_global(self.tmp, mode='dual_stream_v2')
         z1_b = sc.build_zone1_scene(self.tmp, view1, view1['cast'], (), memory_text=mem1, mode='dual_stream_v2')
         self.assertEqual(z0_a, z0_b)
-        self.assertEqual(z1_a, z1_b, 'Zone 1 prefix drifted during calm mid-scene desire(0->50)/vigilance(0->15) change!')
+        self.assertEqual(z1_a, z1_b, 'Zone 1 prefix drifted during calm mid-scene desire(0->30)/vigilance(0->15) change!')
         self.assertLess(len(z0_a), 9200)
         self.assertLess(len(z1_a), 6800)
 

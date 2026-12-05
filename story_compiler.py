@@ -213,8 +213,8 @@ def _strip_kb_noise(content, keep_event_hint=False, mode='foreground',
             text = _LEGACY_ONLY_LABEL_RE.sub('', text)
         if normalize_protagonist_style(protagonist_style) == 'silent':
             text = text.replace(
-                '[D:晚辈] 晚上我顺路挪过去。',
-                '[A:晚辈] 他点头应下，顺手把车钥匙收进口袋。',
+                '[D:晚辈] 行，我知道了，待会儿吃完饭我顺路下去停好，钥匙还是挂玄关第二个钩子吧？',
+                '[A:晚辈] 你点点头应下，顺手把玄关钩子上的车钥匙摘下来揣进兜里。',
             )
     elif mode == 'settlement':
         text = _LEGACY_STAMINA_COMP_RE.sub('', text)
@@ -448,8 +448,8 @@ def _needs_vigilance_rules(state, memory_text='', extra_text=''):
 
 
 def _needs_intimate_zone1(state, memory_text=''):
-    """Session-stable persistent gating for narrative.intimate in Zone 1 (protects Gemini 4 implicit KV cache;
-    transient single-turn arousal spikes inject intimate_craft_guide in Zone 2 without busting Zone 1)."""
+    """Scene-level gating for narrative.intimate in Zone 1 (activates smoothly once arousal/intimacy ramps up,
+    while calm daily scenes rely on the enriched always-on narrative.sensory)."""
     if bool(((state or {}).get('intimate') or {}).get('scene_active')):
         return True
     cast = (state or {}).get('cast', [])
@@ -465,7 +465,7 @@ def _needs_intimate_zone1(state, memory_text=''):
         des = int(des_m.group(0)) if des_m else 0
         dep = int(dep_m.group(0)) if dep_m else 0
         shame = int(shame_m.group(0)) if shame_m else 100
-        if des >= 60 or dep >= 15 or shame <= 80:
+        if des >= 35 or dep >= 10 or shame <= 85:
             return True
         if any('体液锁定' in (b.get('name', '') + b.get('effect', '')) for b in buff_map.get(name, [])):
             return True
@@ -951,7 +951,7 @@ def _heroine_affection_desc(name, aff):
         if aff >= 88:
             return '对你已生极深依赖与偏爱，话里行间藏着舍不得拒绝的软意，常先顺着你退半步'
         if aff >= 80:
-            return '对你天然偏护信任、日常容错率极高（偶有冒失多半先替你找台阶或轻声包容），但仍保留董事长省字定调的分寸，绝不轻易向晚辈长篇倾诉愧疚或苦衷'
+            return '对你天然偏护信任、日常容错率极高（偶有冒失多半先替你找台阶或轻声包容），聊家常或独处时语气温软自然，自带从容长辈分寸与熟女反差，不变成苦情倒苦水'
         if aff >= 70:
             return '对你亲近信任、日常容错率高，偶有小别扭多半轻声包容'
         if aff >= 55:
@@ -967,7 +967,7 @@ def _heroine_affection_desc(name, aff):
         if aff >= 65:
             return '私下已把你当自己人看待，虽仍嘴硬冷面，真有事会主动替你说话或分享画室近况'
         if aff >= 50:
-            return '嘴上仍爱挑刺短答，但戒心已松，嫌弃之余会顺手留门或照料细节'
+            return '嘴上仍爱挑刺反呛，但戒心已松，嫌弃之余会顺手留门或照料细节'
         if aff >= 35:
             return '对你维持礼貌距离、懒得客套，未熟稔前拒绝敷衍应酬'
         return '对你表面冷淡客套、耐性很低，话不投机便会冷言呛回或直接晾着你'
@@ -1648,91 +1648,92 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
         if mode == 'dual_stream_v2':
             if style == 'natural':
                 protagonist_rule = (
-                    '   - 主角具身在场（自然流畅·「你」视角）：[N]/[A:徐志北]全程用「你」（禁第三人称「他/徐志北」）；全幕（含中后段突发变故）保持连带动作、情绪与不受控生理本能反应；'
-                    '[D:徐志北]可顺戏流自然交锋（防呆≤10句、零标签），禁代做新重大决定、承诺、转场或未授权升级；称谓沿用原词与辈分铁律。\n'
+                    '   - 主角鲜活在场（自然流畅·「你」视角）：[N]/[A:徐志北]全程用「你」，全幕保持连带身体动作、鲜明自主神经生理本能反应与 1～3 条零滤镜 [T:徐志北] 心声；'
+                    '顺着戏流自然完成 2～4 个来回的完整口语复句交锋（[D:徐志北] 零标签、防呆≤10句），红线收口在「不代做新重大决定、新承诺、转场与未授权肢体越界」，称呼沿用玩家原词。\n'
                 )
                 action_line_rule = (
-                    '   [A:角色姓名] 具体动作（在场人物或徐志北；禁声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
+                    '   [A:角色姓名] 具体动作（在场人物或徐志北；零声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
                 )
                 dialogue_line_rule = (
-                    '   [D:角色姓名] 纯开口台词（限在场cast或自然连贯的 [D:徐志北]；禁场外对白、外层引号及动作旁白；三女主按 narrative.dialogue_tts 用导演词 [...]、原生点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
+                    '   [D:角色姓名] 纯开口台词（限在场cast或自然连贯的 [D:徐志北]；无外层引号及动作旁白；三女主按 narrative.dialogue_tts 使用导演词 [...]、点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
                 )
             elif style == 'faithful':
                 protagonist_rule = (
-                    '   - 主角具身在场（克制忠实·「你」视角）：[N]/[A:徐志北]全程用「你」（禁第三人称「他/徐志北」），全幕保留必要连带动作与自然生理反应，允 ≤5 句紧扣原意图的 [D:徐志北]（零标签）；'
-                    '称呼沿用原词，禁代增决定、承诺、升级或未授权反派滤镜。\n'
+                    '   - 主角具身在场（克制忠实·「你」视角）：[N]/[A:徐志北]全程用「你」，全幕保留连带身体动作、自然自主神经生理本能反应与 1～2 条零滤镜 [T:徐志北] 心声，允许 ≤5 句紧扣原意图的 [D:徐志北]（零标签）；'
+                    '称呼沿用原词，不代做新重大决定、承诺、转场或未授权越界。\n'
                 )
                 action_line_rule = (
-                    '   [A:角色姓名] 具体动作（在场人物或徐志北；禁声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
+                    '   [A:角色姓名] 具体动作（在场人物或徐志北；零声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
                 )
                 dialogue_line_rule = (
-                    '   [D:角色姓名] 纯开口台词（限在场cast或≤5句忠实 [D:徐志北]；禁场外对白、外层引号及动作旁白；三女主按 narrative.dialogue_tts 用导演词 [...]、原生点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
+                    '   [D:角色姓名] 纯开口台词（限在场cast或≤5句忠实 [D:徐志北]；无外层引号及动作旁白；三女主按 narrative.dialogue_tts 使用导演词 [...]、点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
                 )
             else:
                 protagonist_rule = (
-                    '   - 主角具身在场（仅动作感官·「你」视角）：严禁 [D:徐志北]；[N]/[A:徐志北]全程用「你」演进玩家行动、间接追问、触感与自然生理反应，禁第三人称「他」或摄像机。\n'
+                    '   - 主角具身在场（仅动作感官·「你」视角）：不输出 [D:徐志北]；[N]/[A:徐志北]全程用「你」演进玩家行动、间接追问、触感与自主神经生理本能反应，保持第一视角代入感。\n'
                 )
                 action_line_rule = (
-                    '   [A:角色姓名] 具体动作（在场人物或徐志北；玩家提问亦用 [A:徐志北]/[N] 间接表达，严禁 [D:徐志北]；禁声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
+                    '   [A:角色姓名] 具体动作（在场人物或徐志北；玩家提问用 [A:徐志北]/[N] 间接表达，不输出 [D:徐志北]；零声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
                 )
                 dialogue_line_rule = (
-                    '   [D:角色姓名] 纯开口台词（限在场cast，严禁 [D:徐志北] 或场外对白；禁外层引号及动作旁白；三女主按 narrative.dialogue_tts 用导演词 [...]、原生点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
+                    '   [D:角色姓名] 纯开口台词（仅限在场cast，不输出 [D:徐志北] 或场外对白；无外层引号及动作旁白；三女主按 narrative.dialogue_tts 使用导演词 [...]、点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
                 )
             protocol = (
-                '【前台演播协议 · 文字沉浸流式剧场（dual_stream_v2）】\n'
-                '你是深渊天平前台叙事演播者，专注真实活人对话、人物主体性、自然节奏、信息差与 Drama 3 导演声演；'
-                '数值与结算交由后台完成，正文禁输出 JSON、面板数值、事件标签、SYSTEM_LOG 或审计表。\n'
+                '【前台演播协议 · 第一视角沉浸流式剧场（dual_stream_v2）】\n'
+                '你是深渊天平前台叙事演播者，专注都市恋爱/情色视觉小说般的流利白话、直白肉感诱惑、鲜活口语交锋、身份反差与 Drama 3 声演；'
+                '数值与结算由后台完成，正文保持纯净剧情，不夹杂 JSON、面板数值、事件标签或系统审计词。\n'
                 '1. 创作与流转：\n'
-                '   - 篇幅由戏核自然呼吸决定（单行防呆上限4000字）：重场写透，日常快节奏亦可干脆短答；一幕一位移（变完回不去），打破礼貌寒暄循环（对内敛/清冷/守密角色而言，一次目光躲闪、半句咽回或借琐事岔开本身即是高张力位移，严禁逼其直白自剖或提前道破暗线）；动作与对白依角色性格穿插（争锋或外放角色可连发 [D]，内敛/清冷角色严格守角色卡的话量与留白边界，宁用 [A] 微动作承接不凑长台词）。\n'
+                '   - 篇幅与推进（单行防呆上限4000字）：以沉浸爽快感为准，做到一幕一位移——每幕必须落地实质事件推进、信息松口、气氛升温或清晰诱惑信号；动作与完整口语复句自然穿插，告别文言散文腔与电报式碎短句。\n'
                 + protagonist_rule +
-                '   - 外部变数（仅当 delta 携带 surprise_directive 时生效）：将其化作真实客观动静织入并触发反应；thread_spark 顺着锚点融合双词意象；offstage_clock 且 owner_in_scene=false 时禁瞬移现身或输出 [D:姓名]，只经物件/转述浮现；若携带 choice_hook_guide（女主突发意外/微距契机），须在需要主角伸手或表态的临界半拍定格，段末 PROMPT 与 B/C 必须直接锚定该意外作为切入点（B 合法近身协助解围、C 借势压近试探，禁跳回无关寒暄）；避开 banned_channels，禁提机制词，不代作应对决定。\n'
-                '   - 特定时刻微回响（仅当 delta 携带 milestone_echo 时生效）：自然间隙用 1 句克制氛围或内心轻顿带过，禁提系统/任务/商城/积分词，不扭转玩家意图。\n'
-                '2. 逐行流式格式（禁 JSON/代码块/列表符/中文前缀“旁白：/对白：”，每行直接以英文方括号标签起头）：\n'
-                '   [N] 旁白叙述（单行≤4000字，禁任何声学或 XML 标签）\n'
+                '   - 外部变数（当 delta 携带 surprise_directive 时生效）：化作真实客观动静自然织入并触发反应；thread_spark 顺锚点融合意象；offstage_clock 且 owner_in_scene=false 时不瞬移现身，只经物件或转述浮现；携带 choice_hook_guide（女主突发意外/微距契机）时，在需要主角伸手或表态的临界半拍定格，段末 PROMPT 与 B/C 直接锚定该契机（B 合法近身协助解围、C 借势压近试探）；避开 banned_channels，不提机制词。\n'
+                '   - 特定时刻微回响（当 delta 携带 milestone_echo 时生效）：自然间隙用 1 句氛围或内心轻顿带过，不提系统/任务/商城/积分词。\n'
+                '2. 逐行流式格式（直接以英文方括号标签起头，不用 JSON/代码块/列表符或中文前缀）：\n'
+                '   [N] 旁白叙述（单行≤4000字，零声学/XML标签）\n'
                 + action_line_rule
                 + dialogue_line_rule +
-                '   [T:角色姓名] 未说出口第一人称心声（禁声学/XML标签及外层引号、禁跨脑回应）：在场女主日常≤3条/亲密≤4条；主角 [T:徐志北] 独立享有每幕 1～2 条真实瞬时心声（忌长篇说教）\n'
-                '   格式示意（仅示语法，禁照抄内容；短句单标签直出，不必句句插[pause]）：\n'
-                '   [A:沈知韫] 她把快递单撕下半联，随手压在镇纸底下。\n'
-                '   [D:沈知韫] [matter-of-fact] 物业说车库明天洗地，车挪到东门去。\n'
+                '   [T:角色姓名] 第一人称零滤镜瞬时心声（零声学/XML标签及外层引号，旁人听不见；写当下直觉念头、私欲或鲜活吐槽，不写上帝视角局势点评）：在场女主日常≤3条/亲密≤4条；主角 [T:徐志北] 每幕独立享有 1～3 条\n'
+                '   格式示意（仅示语法与自然口语，禁照抄内容）：\n'
+                '   [A:沈知韫] 她顺手把冷掉的杯子推开半寸，抬眼瞥了你一下，眼尾带着几分漫不经心的笑意。\n'
+                '   [D:沈知韫] [amused, warm] 这么晚还专门跑一趟，外头风那么大也不多穿件外套，先过来坐下喘口气吧。\n'
                 + (
-                    '   [D:徐志北] 行，我晚上顺路开出去停。\n'
+                    '   [D:徐志北] 我顺路过来看看你忙完没有，外头其实没那么冷，倒是你这儿空调开得太低了。\n'
                     if style != 'silent'
-                    else '   [D:沈知韫] [dry] 钥匙挂玄关第二个钩，别又拿错成老款那把。\n'
+                    else '   [A:徐志北] 你顺手把带过来的保温袋搁在桌边，拉过椅子在她对面坐下。\n'
                 ) +
-                '   段末三轴抉择块（正文结束另起完整单行 ---DECISION---，三条选项须实质互异）：\n'
+                '   [T:徐志北] 嘴上嫌我多跑一趟，眼神倒是比刚进门那会儿软了不少。\n'
+                '   段末三轴抉择块（正文结束另起完整单行 ---DECISION---，三条选项须实质互异、爽快清晰）：\n'
                 '   ---DECISION---\n'
-                '   PROMPT: 点明本幕刚浮现的具体变数或两难（≤300字，禁空话）\n'
-                '   A: 或 A[MOVE:登记地点]: 日常互动（2体力，中性无接触）— 信息撬动/暗线换轨或自然离场转场（≤500字）\n'
-                '   B: 或 B[MOVE:登记地点]: 社交接触（5体力，礼仪接触）— 破冰试探或借突发意外合法近身解围（≤500字）\n'
-                '   C: 或 C[MOVE:登记地点]: 主动行为（8体力）— 破局亮牌/正面戳破/借意外或成熟氛围主动压近推进（≤500字）\n'
-                '   转场标记：选项实质包含离开当前地点前往 delta.available_destinations 中另一开放地点时，须在字母后标 [MOVE:登记地点]（禁填当前或未开放地点）。\n'
-                '3. 只读工具边界：精编设定与状态已由程序冻结交付，勿重读规则文件；仅当玩家追问极早旧史时按 delta 许可路径行号调用 read_file_part 补查。不写文件、不执行命令。'
+                '   PROMPT: 点明本幕刚浮现的具体变数、诱惑契机或两难（≤300字）\n'
+                '   A: 或 A[MOVE:登记地点]: 日常互动（2体力，中性无接触）— 推进信息/换话题推进或自然转场（≤500字）\n'
+                '   B: 或 B[MOVE:登记地点]: 社交接触（5体力，礼仪接触）— 破冰升温或借突发意外合法近身解围（≤500字）\n'
+                '   C: 或 C[MOVE:登记地点]: 主动行为（8体力）— 破局亮牌/借暧昧或诱惑信号主动压近试探（≤500字）\n'
+                '   转场标记：选项实质包含离开当前地点前往 delta.available_destinations 中另一开放地点时，在字母后标 [MOVE:登记地点]。\n'
+                '3. 只读工具边界：设定与状态已由程序交付，无需重读规则文件；仅当玩家追问极早旧史时按 delta 许可路径行号调用 read_file_part 补查。不写文件、不执行命令。'
             )
         else:
             if style == 'natural':
                 single_player_rule = (
-                    'messages中每幕须含徐志北全幕具身动作与生理体感承接，自然流畅模式下允许顺戏流自然交锋的dialogue(speaker=="徐志北"，防呆≤10句、零标签、沿用原称呼且禁代做新决定或未授权升级)，'
+                    'messages中每幕须含徐志北全幕[A:徐志北]具身动作、鲜明自主神经生理本能反应与1～3条零滤镜心声，自然流畅模式下鼓励顺戏流自然完成2～4个来回的口语复句dialogue(speaker=="徐志北"，防呆≤10句、零标签、沿用原称呼且不代做新重大决定或未授权升级)，'
                 )
             elif style == 'faithful':
                 single_player_rule = (
-                    'messages中每幕须含徐志北具身动作与五感承接，克制忠实模式下允许≤5句紧扣玩家原意图的dialogue(speaker=="徐志北"，零标签、沿用原称呼且禁代做新决定或升级)，'
+                    'messages中每幕须含徐志北具身动作与五感承接，克制忠实模式下允许≤5句紧扣玩家原意图的dialogue(speaker=="徐志北"，零标签、沿用原称呼且不代做新决定或升级)，'
                 )
             else:
-                single_player_rule = 'messages中严禁出现kind=="dialogue"且speaker=="徐志北"（玩家追问用kind=="action",speaker=="徐志北"或narration间接动作表达，每幕至少2处主角具身动作），'
+                single_player_rule = 'messages中不出现kind=="dialogue"且speaker=="徐志北"（玩家追问用kind=="action",speaker=="徐志北"或narration间接动作表达，每幕至少2处主角具身动作），'
             protocol = (
                 '【单阶段精简协议（single_prefix_v2）】\n'
-                '你是深渊天平正式互动生成者。系统提示词已由程序完整冻结交付全局规则、当前在场人物设定与关系知情边界；'
-                '每轮user消息仅提供最新增量状态、记忆与玩家行动。不要重读已交付设定，仅确需极早旧史时按许可精确行号补查。\n'
+                '你是深渊天平正式互动生成者。系统提示词已由程序交付全局规则、当前在场人物设定与关系知情边界；'
+                '每轮user消息提供最新增量状态、记忆与玩家行动。无需重读已交付设定，仅确需极早旧史时按许可精确行号补查。\n'
                 '最终只输出单个合法裸JSON对象，键恰为当前delta.output_contract所列（messages/decision/operation/handoff/checks/resolution）。'
                 + single_player_rule +
-                'dialogue.text只写纯台词禁混入第三人称动作旁白或外层引号；thought写角色未说出口第一人称心声（禁声学/XML标签及外层引号）。'
-                '无操作operation、无待处理handoff、无任务resolution.task、无睡眠起点resolution.sleep.start及无对象conditions.npc明确写空字符串""（decision.options内无转场时省略operation键，切勿写operation:""），不得省略顶层值。'
+                'dialogue.text只写纯台词不混入第三人称动作旁白或外层引号；thought写角色未说出口第一人称零滤镜心声（零声学/XML标签及外层引号）。'
+                '无操作operation、无待处理handoff、无任务resolution.task、无睡眠起点resolution.sleep.start及无对象conditions.npc明确写空字符串""（decision.options内无转场时省略operation键，不写operation:""），不得省略顶层值。'
                 '普通付费action必须交完整7字段conditions；固定A/B/C不得重新判档（日常态固定A/B禁C烈度_*；亲密进行态A禁C烈度_*、B允许C烈度_轻度/中度）；host_events对象固定为“系统宿主”；vigilance_events.target只能填被徐承邺监视的人（沈知韫/苏婉青/徐念薇/徐志北），严禁填徐承邺本人；「首次/同质化免疫_回合2/3/小憩限次/空耗惩罚/生理周期」由后端确定性派生拦截；不写文件、不执行命令。\n'
                 'memory 填 {"fact":"<=160字新因果事实或空串","anchor_ops":[],"chronicle_digest":""}：长期重要承诺/关系转折用 anchor_ops(add/update/resolve) 原子维护；仅当 delta 携带 chronicle_archive_request 时交 chronicle_digest。\n'
-                '进行中任务严禁驱动剧情；仅当delta携带milestone_echo时允许1句低侵入氛围轻顿且禁提系统词。'
+                '进行中任务不驱动剧情；仅当delta携带milestone_echo时用1句低侵入氛围轻顿且不提系统词。'
                 '若cost_preview.kind=="action"且tasks.current为空或status=="已完成"，结合task_whitelist_current按task_schema六键续接新任务（value严格大于当前值）；进行中或SYSTEM时resolution.task写""。'
-                '仅当玩家在正文中明确亮牌动用 delta.held_intel 中某条情报时才填 resolution.intel_used；action回合可选填 resolution.director_echo 维护未完线头、暗钟与角色心绪印象(mind_updates)，严禁编造。'
+                '仅当玩家在正文中明确亮牌动用 delta.held_intel 中某条情报时才填 resolution.intel_used；action回合可选填 resolution.director_echo 维护未完线头、暗钟与角色心绪印象(mind_updates)，不编造。'
                 '可选填 resolution.scene_state（无变化省略或写""）：{"intimate_active":true/false,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["当前房内实际在场女主"],"attire_updates":{},"trace_adds":{},"inter_heroine_deltas":{},"body_acts":{},"host_release":true,"keepsake_adds":[],"keepsake_updates":[],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}（所有子键可选；shop_adds 仅当 delta.shop_custom_directive 生效时按定制诉求填写；unlock_secrets 仅当徐念薇在场且正文确已揭开蒙布旧画或点破画展赞助受阻时填写）。'
             )
 
@@ -1880,12 +1881,16 @@ _ANTITHESIS_SLOP_RE = re.compile(
 _STACCATO_SLOP_RE = re.compile(r'(?:^|[。！？\n])[^，。！？\n]{1,4}。(?:[^，。！？\n]{1,4}。){2,}')
 _PAUSE_TAG_RE = re.compile(r'\[pause\]', re.IGNORECASE)
 _CLAUSE_SPLIT_RE = re.compile(r'[，,。！？!?；;、\n]+')
+_OMNISCIENT_THOUGHT_RE = re.compile(
+    r'往往(?:其实|说明|是)|说明真有事|递了(?:个)?台阶|开了一条缝|缝开了|就看我是|'
+    r'试探边界|借着[^，。！？\n]{0,8}试探|稳住局面|先拿话探|留了余地|心里早有数|多半是在掂量|摆明了是在'
+)
+_SUBTEXT_SURFACE_RE = re.compile(r'｛([^｜{}]+)｜[^｝{}]*｝')
 _RHYTHM_VARIATION_LENSES = (
-    ('object', '本幕可从手边物件的声响或阻力切入，日常句平淡直陈，不必每句加心理注解。'),
-    ('dialogue', '本幕对白可放快节奏，自然接话处直接连发两句[D]，不必每句前后都垫动作。'),
-    ('busy', '本幕可让在场人物先自顾忙手头琐事随口搭话，话锋自然留白不刻意抛考题。'),
-    ('plain', '本幕保持松弛白描，三成以上普通动作与回答直落地面，不强凹金句或微表情特写。'),
-    ('interrupt', '本幕可带一点生活毛边（如半截话咽回、临时改口或顺手岔开），破除工整问答感。'),
+    ('allure', '本幕可从她某个不经意却极勾人的体态动作或衣料绷紧细节切入，先稳稳吊起视觉与感官张力，再自然带出对话。'),
+    ('banter', '本幕可直接由自然流畅的口语交锋起手，顺势来回接上两三句有血有肉的试探与调侃，动作与神态穿插在话头缝隙里。'),
+    ('proximity', '本幕可借递物件、俯身看东西或擦肩让路的自然由头拉近半步身距，让吐息、体香与身份反差把气氛烘热。'),
+    ('spark', '本幕可让在场女主主动抛出一个带点私心、试探或俏皮意味的小话头或小要求，给足情绪钩子与互动空间。'),
 )
 
 
@@ -1941,7 +1946,7 @@ def _extract_dynamic_prop_echoes(recent_turns):
 
     hot_props = [
         tok for tok, tset in prop_turns.items()
-        if len(tset) >= 2 and prop_counts.get(tok, 0) >= 3
+        if len(tset) >= 2 and prop_counts.get(tok, 0) >= 4
     ]
     hot_props.sort(key=lambda t: (-len(prop_turns[t]), -prop_counts[t], t))
 
@@ -2041,7 +2046,7 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
     if slop_hits >= 2:
         struct_cues.append('近两幕「不是…是…」或极短句连发偏多，本幕请改用自然长短错落直陈句。')
 
-    # Keep existing rhythm hints intact (at most 2-3), then append high-priority POV / beauty guardrails.
+    # Keep existing rhythm hints intact (at most 2-3), then append high-priority POV / beauty / agency guardrails.
     max_struct = 2 if parts else 3
     parts.extend(struct_cues[:max_struct])
 
@@ -2090,6 +2095,50 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
             if not _figure_allure_re.search(last3_blob):
                 parts.append('近几幕缺少从你眼下机位捕获的女主身材视觉吸引，本幕请借动作与光线自然写实 1～2 笔勾住你视线的曲线、肤质或腿腰胸细节。')
 
+    # 8. Telegraphic choppy dialogue detector (sentence-level; daily scenes only, intimate gasps are intentionally short)
+    if not intimate_active:
+        d_lens = []
+        for turn in last2:
+            for m in (turn.get('messages') or ()):
+                if isinstance(m, dict) and m.get('kind') == 'dialogue' and isinstance(m.get('text'), str):
+                    plain_d = _SUBTEXT_SURFACE_RE.sub(r'\1', m['text'])
+                    plain_d = _ANY_XML_TAG_RE.sub('', _ANY_VOICE_BRACKET_RE.sub('', plain_d))
+                    for sent in re.split(r'[。！？!?]+', plain_d):
+                        s = re.sub(r'[\s，、；：,;:「」『』“”"\'（）()]', '', sent)
+                        if s:
+                            d_lens.append(len(s))
+        if len(d_lens) >= 6:
+            avg_d_len = sum(d_lens) / len(d_lens)
+            short_d_ratio = sum(1 for n in d_lens if n <= 8) / len(d_lens)
+            if avg_d_len <= 9.5 or short_d_ratio >= 0.50:
+                parts.append('近两幕对白偏碎偏短（电报体），本幕请放开写自然流利的现代口语复句（每句可自然带出语气词、试探、解释或小调侃），让来回接话有真实呼吸感。')
+
+    # 9. Protagonist under-presence / missing [A:徐志北] detector (gated on real turn length >= 600 chars)
+    last2_total_chars = 0
+    protag_explicit_chars = 0
+    protag_a_count = 0
+    for turn in last2:
+        for m in (turn.get('messages') or ()):
+            if isinstance(m, dict) and isinstance(m.get('text'), str):
+                tlen = len(m['text'].strip())
+                last2_total_chars += tlen
+                if m.get('speaker') == '徐志北' and m.get('kind') in ('action', 'dialogue', 'thought'):
+                    protag_explicit_chars += tlen
+                    if m.get('kind') == 'action':
+                        protag_a_count += 1
+    if last2_total_chars >= 600 and (protag_a_count == 0 or (protag_explicit_chars / last2_total_chars) < 0.11):
+        parts.append('近两幕主角存在感偏弱或缺少[A:徐志北]，本幕请把你写活：落出具体连带动作[A:徐志北]、鲜明生理本能反应、2～4句自然口语接话与1～3条零滤镜[T:徐志北]心声。')
+
+    # 10. Omniscient / guidebook-commentary [T:] thought detector
+    omni_t_hits = 0
+    for turn in last2:
+        for m in (turn.get('messages') or ()):
+            if isinstance(m, dict) and m.get('kind') == 'thought' and isinstance(m.get('text'), str):
+                if _OMNISCIENT_THOUGHT_RE.search(m['text']):
+                    omni_t_hits += 1
+    if omni_t_hits >= 1:
+        parts.append('近幕[T:]心声偏像旁观者点评局势，本幕[T:]请写当下最直白、零滤镜的个人直觉、私心悸动或鲜活吐槽，像人脑子里刚闪过的真念头。')
+
     return ' '.join(parts)
 
 
@@ -2104,7 +2153,7 @@ def _pick_rhythm_variation_cue(history, *, scene_turns=0, intimate_active=False,
     prev_first_kind = prev_msgs[0].get('kind', '') if prev_msgs else ''
     candidates = [
         (tag, text) for tag, text in _RHYTHM_VARIATION_LENSES
-        if not (prev_first_kind == 'dialogue' and tag == 'dialogue')
+        if not (prev_first_kind == 'dialogue' and tag == 'banter')
     ] or list(_RHYTHM_VARIATION_LENSES)
     idx = (len(valid_hist) + int(scene_turns or 0)) % len(candidates)
     return candidates[idx][1]
@@ -2580,10 +2629,10 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             }
             _focus_str = '；'.join(_gaze_focus_map[h] for h in _heroines_here if h in _gaze_focus_map)
             delta['pov_gaze_anchor'] = (
-                '【第二人称「你」随身视距、美人显影与生理本能】'
-                '1) [N]与[A:徐志北]全程用第二人称「你」锚定眼下机位、掌心与体温（禁第三人称「他/徐志北」或穿墙上帝视角），[T:徐志北]用「我」；'
-                f'2) 依俯视/平视/半蹲仰视的真实机位，每幕自然捕入 1～2 笔直击眼球的身材曲线、衣料绷紧弧度或肤质光泽（重点：{_focus_str}），并自然写出主角不受意志控制的生理本能反应（轻距写视线滞留、喉干呼吸沉；近距强诱惑或意外贴触可写心跳发重、小腹燥热或下身不受控发紧发胀与理智克制的拉扯，绝不代越界）；'
-                '3) 严禁用「青筋」「骨节分明」「踝骨凸出个尖」「一屁股坐下」等枯涩词把美人写丑。'
+                '【第二人称「你」随身视距、肉感显影与生理悸动】'
+                '1) [N]与[A:徐志北]全程用第二人称「你」贴紧眼下机位、掌心温度与身体距离，[T:徐志北]用「我」；'
+                f'2) 顺着俯视、平视或半蹲仰视的真实视线，把眼前美人的曼妙身段、衣料绷紧弧度、雪白肌肤光泽与禁欲身份反差写活写勾人（重点：{_focus_str}），同时自然写出你藏不住的生理悸动——目光黏在曲线上移不开、喉头发紧、小腹泛起躁意或近距贴触时下身不受控发烫发硬，与理智拉扯得越真越带感；'
+                '3) 保持美人细腻饱满的视觉质感，不用「青筋」「骨节分明」「踝骨凸出个尖」「一屁股坐下」等枯涩出戏词。'
             )
         _pm_sens = _parse_panel_map((state or {}).get('panels', []))
         _wet_sens = intl_now.get('wetness') if isinstance(intl_now.get('wetness'), dict) else {}
@@ -2994,13 +3043,13 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 )
             elif action_embodiment_now:
                 acting_anchor = (
-                    '演法锚点：将player_input自然演成[A:徐志北]/[N]具体动作与现场触感（全幕中后段遇互动或变故亦保持主角连带动作、生理本能与瞬时心声在场），'
-                    '再接入在场人物带着各自手头事、未散余绪与分寸摩擦的实时回应。'
+                    '演法锚点：先将player_input自然演成[A:徐志北]/[N]具体动作与现场触感，全幕持续写出你的连带动作、生理悸动与零滤镜[T:徐志北]心声，'
+                    '再顺势接出在场人物带着鲜活情绪、身份反差与暧昧张力的实时回应。'
                 )
             else:
                 acting_anchor = (
-                    '演法锚点：将player_input自然落进画面与徐志北的动作/话锋（全幕保持主角连带微动作、自然生理反应与独立心声在场），同时让在场人物活出各自手头事、'
-                    '未散余绪与分寸摩擦实时回应（允许斜向回应与合理误判），切忌把主角写成后台指令工具人。'
+                    '演法锚点：先将player_input自然落进画面与你的动作/口语交锋，全幕保持[A:徐志北]连带动作、自然生理悸动与1～3条零滤镜[T:徐志北]心声在场，'
+                    '同时让在场人物主动带出各自手头事、情绪余波、身份反差与明确互动钩子，绝不把主角写成后台指令工具人。'
                 )
         else:
             acting_anchor = ''
@@ -3017,29 +3066,31 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         if include_full_anchor:
             if style == 'natural':
                 delta['output_format'] = (
-                    '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头：动作与对白依性格自然交锋（内敛角色守短句留白）；'
-                    '[D:徐志北]可顺戏流自然接话追问（防呆≤10句、零标签，禁代做新决定或未授权升级），[T:徐志北]独立享有1～2条真实心声；[D:名]只写纯台词（禁动作旁白或外层引号），三女主按需轻点导演[...]与词级标签。'
+                    '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头：动作、视觉肉感与流利现代口语复句自然交锋；'
+                    '[D:徐志北]顺戏流自然完成2～4个来回的完整口语接话（零标签、防呆≤10句，不代做新重大决定或未授权升级），[T:徐志北]独立享有1～3条零滤镜真念头；'
+                    '[D:名]只写纯台词（无外层引号及动作旁白），三女主按需轻点导演[...]与词级标签。'
                     + lateral_hint + acting_anchor + decision_clause
                 )
             elif style == 'faithful':
                 delta['output_format'] = (
-                    '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头：动作与对白依角色性格穿插（内敛角色保持短句留白与动作回避）；'
-                    '允许≤5句紧扣原意图的[D:徐志北]（零标签），[T:徐志北]独立享有1条简短心声；[D:名]只写纯台词（禁动作旁白或外层引号），三女主按需轻点导演[...]与词级标签。'
+                    '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头：动作、视觉质感与流利现代口语自然穿插；'
+                    '允许≤5句紧扣原意图的完整口语[D:徐志北]（零标签），[T:徐志北]独立享有1～2条零滤镜心声；'
+                    '[D:名]只写纯台词（无外层引号及动作旁白），三女主按需轻点导演[...]与词级标签。'
                     + lateral_hint + acting_anchor + decision_clause
                 )
             else:
                 delta['output_format'] = (
-                    '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头（严禁[D:徐志北]，以[A:徐志北]/[N]呈现主角全幕动作、体感与提问；[D:名]只写纯台词禁动作旁白或外层引号，依角色性格控制话量与留白）。'
+                    '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头（不输出[D:徐志北]，全程以[A:徐志北]/[N]呈现主角连带动作、触感、生理悸动与追问，[T:徐志北]享有1～2条零滤镜心声；[D:名]只写纯台词无动作旁白或外层引号，用自然流利现代口语对话）。'
                     + lateral_hint + acting_anchor + decision_clause
                 )
         else:
             # Zone 0 already freezes line-tag syntax; Turn 2+ carries compact embodiment + speaker lock + dynamic cues.
             if style == 'natural':
-                protag_cue = '顺戏流自然写[D:徐志北](防呆≤10句、零标签)与全幕连带动作/生理反应/1~2条[T:徐志北]；'
+                protag_cue = '顺戏流自然写2～4个来回的完整口语[D:徐志北](防呆≤10句、零标签)与全幕[A:徐志北]连带动作/生理悸动/1～3条零滤镜[T:徐志北]；'
             elif style == 'faithful':
-                protag_cue = '允≤5句贴合原意[D:徐志北](零标签)及全幕连带动作/生理反应；'
+                protag_cue = '允≤5句贴合原意的自然口语[D:徐志北](零标签)及全幕[A:徐志北]连带动作/生理悸动/1～2条[T:徐志北]；'
             else:
-                protag_cue = '禁[D:徐志北]，全程以[A:徐志北]/[N]呈现行动与生理反应；'
+                protag_cue = '不输出[D:徐志北]，全程以[A:徐志北]/[N]呈现连带动作、生理悸动与1～2条[T:徐志北]；'
             if body_sensory_now or intimate_active_now:
                 embody_cue = (
                     '开场先将player_input演成[A:徐志北]/[N]具身动作与部位实名触感（性描写用直白粗俗口语词禁委婉），'
@@ -3047,7 +3098,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                     + '再接NPC实时反应；'
                 )
             else:
-                embody_cue = '先将player_input自然演成[A:徐志北]/[N]动作与体感再接NPC反应；'
+                embody_cue = '先将player_input自然演成[A:徐志北]/[N]动作与体感，再顺势接出流利口语交锋与女主实时反应；'
             dyn_format = (embody_cue + protag_cue + lateral_hint + decision_clause).strip()
             if dyn_format:
                 delta['output_format'] = dyn_format

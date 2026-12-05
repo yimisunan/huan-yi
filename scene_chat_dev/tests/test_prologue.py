@@ -29,8 +29,14 @@ class PrologueChecks(unittest.TestCase):
    self.assertEqual(value['clock']['day'],1)
    self.assertEqual(len(value['messages']),3)
    body=value['messages'][0]['text']
+   act_txt=value['messages'][1]['text']
+   dlg_txt=value['messages'][2]['text']
    self.assertNotIn('角色设定',body)
    self.assertNotIn('席间礼貌与暗流并存',body)
+   self.assertIn('你',body,f"{scenario['id']} narration must use 2nd-person 你")
+   self.assertNotIn('徐志北',body,f"{scenario['id']} narration must not use 3rd-person 徐志北")
+   self.assertNotIn('徐志北',act_txt,f"{scenario['id']} action must not use 3rd-person 徐志北")
+   self.assertNotIn('[pause]',dlg_txt,f"{scenario['id']} opening dialogue must not seed mechanical [pause]")
    for bad in banned_cliches:
     self.assertNotIn(bad,body,f"{scenario['id']} still contains banned cliché {bad}")
    self.assertTrue(any(tok in body for tok in ('足背','脚踝','36D','腕骨','指节','锁骨','后颈')))

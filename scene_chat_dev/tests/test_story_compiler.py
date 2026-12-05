@@ -519,11 +519,12 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertIn('char.徐志北', z0_f)
         self.assertNotIn('※索引key※', z0_f)
         self.assertNotIn('系统推演：当前可选行动', z0_f)
-        self.assertIn('[D:徐志北] 行，我晚上顺路开出去停。', z0_n)
-        self.assertIn('[D:徐志北] 行，我晚上顺路开出去停。', z0_f)
-        self.assertNotIn('[D:徐志北] 行，我晚上顺路开出去停。', z0_s)
-        self.assertIn('[D:晚辈] 晚上我顺路挪过去。', z0_f)
-        self.assertNotIn('[D:晚辈] 晚上我顺路挪过去。', z0_s)
+        self.assertIn('[D:徐志北] 我顺路过来看看你忙完没有', z0_n)
+        self.assertIn('[D:徐志北] 我顺路过来看看你忙完没有', z0_f)
+        self.assertNotIn('[D:徐志北] 我顺路过来看看你忙完没有', z0_s)
+        self.assertNotIn('[D:晚辈] 行，我知道了', z0_s)
+        self.assertIn('正面节奏示范', z0_f)
+        self.assertIn('正面质感示范', z0_f)
 
         state3 = dict(self.state, cast=['沈知韫', '苏婉青', '徐念薇'])
         z1_n = sc.build_zone1_scene(ROOT, state3, state3['cast'], [], self.memory_text, mode='dual_stream_v2', protagonist_style='natural')
@@ -1067,7 +1068,7 @@ class StoryCompilerTests(unittest.TestCase):
         # 3 & 4. Pillar 3 & 4: Zone 0 anti-puppetry, Zone 2 cast_mind (cast-only), scene_entry_residue (turn 1 only), lateral hint
         z0 = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='faithful')
         self.assertLess(len(z0), 9200)
-        for token in ('活人演法与建设性摩擦', '斜向回应', '心智理论与合理误判', '多人同场横向空气'):
+        for token in ('活人演法与自然交锋', '斜向回应', '合理误判', '彼此直接搭话'):
             self.assertIn(token, z0)
 
         z1 = sc.build_zone1_scene(ROOT, state3, state3['cast'], [], mem_txt, mode='dual_stream_v2')
@@ -1578,7 +1579,62 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertNotIn('南城那块地', z0_faithful)
         self.assertNotIn('账得算清', z0_faithful)
         self.assertIn('打破句句 `[pause]` 播音腔', z0_faithful)
-        self.assertNotIn('[D:徐志北] 行，我晚上顺路开出去停', z0_silent)
+        self.assertNotIn('[D:徐志北] 我顺路过来看看你忙完没有', z0_silent)
+
+    def test_phase3_radars_and_intimate_threshold(self):
+        # 1. Replay 最新存档.zip Seg 2-4 failure pattern: telegraphic <=8 char dialogue,
+        #    0 [A:徐志北] & low protagonist explicit share (<11% across >=600 chars), and omniscient [T:] thought.
+        save_like_hist = [
+            {'id': 'seg2', 'messages': [
+                {'kind': 'narration', 'speaker': '', 'text': '落地窗外的城市灯火映在办公室深色桌面，整间屋子只剩空调出风口极轻的气流声与文件翻页时纸张摩擦的微响。你站在办公桌斜前方，视线落在她收腰白衬衫绷出的饱满弧度与桌上摊开的几份报批文件之间，暖黄台灯光顺着她雪白颈线滑进领口，屋里安静得只剩腕表秒针轻轻走动。'},
+                {'kind': 'action', 'speaker': '沈知韫', 'text': '她没抬头，指尖沿着合同一侧的压痕慢慢滑过，把最后一页往桌边推了半寸，真丝衬衫的袖口顺着细白腕骨滑落一点，露出一截纤细白皙的手腕，连同包臀裙下若隐若现的曲线也跟着挪动了半分。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[cool] 东西放着。十一点半。十二点。看情况。'},
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '嗯，好。车呢？谁开？'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[dry] 怎么？查岗？'},
+                {'kind': 'thought', 'speaker': '徐志北', 'text': '她这样反问，往往其实是递了个台阶，也开了一条缝，就看我是顺着往下问还是就此收手。'},
+            ]},
+            {'id': 'seg3', 'messages': [
+                {'kind': 'narration', 'speaker': '', 'text': '台灯暖黄的光线压在她眼睫下，映得侧脸轮廓精致得近乎冷艳。屋里静了几秒，桌角那只玻璃杯里的温水早凉透了，杯壁凝着几颗细小水珠。你站在原处没挪步，能闻到她身上若有若无的冷香随着空调微风一点点飘过来，勾得人心头莫名发紧，连带着呼吸都跟着慢了半拍。'},
+                {'kind': 'action', 'speaker': '沈知韫', 'text': '她往靠背里微微一仰，双腿在桌下自然交叠，超薄黑丝包裹着修长匀称的小腿线，高跟鞋尖轻轻点了一下地毯，目光重新落回你脸上，神色依旧看不出半点松动。'},
+                {'kind': 'narration', 'speaker': '', 'text': '窗外远处写字楼的霓虹灯牌明暗交替，把办公桌边缘拉出一道细长的影子。她垂在椅背边的手轻轻敲了两下真皮扶手，既没有起身送客，也没有再把桌上那份合同往你这边挪一寸，整间办公室像被按下了静音键。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[measured] 先回去吧。'},
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '那我先走了。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[quiet] 门带上。'},
+                {'kind': 'thought', 'speaker': '沈知韫', 'text': '他今天来得突兀，说明真有事，多半是在掂量这笔账该怎么开口。'},
+            ]},
+        ]
+        hint_daily = sc.analyze_recent_prose_rhythm(save_like_hist, current_cast=['沈知韫'], intimate_active=False)
+        self.assertIn('电报体', hint_daily)
+        self.assertIn('缺少[A:徐志北]', hint_daily)
+        self.assertIn('旁观者点评局势', hint_daily)
+
+        # Intimate active suppresses telegraphic dialogue cue (breathy short gasps are intentional)
+        hint_intl = sc.analyze_recent_prose_rhythm(save_like_hist, current_cast=['沈知韫'], intimate_active=True)
+        self.assertNotIn('电报体', hint_intl)
+        self.assertIn('缺少[A:徐志北]', hint_intl)
+        self.assertIn('旁观者点评局势', hint_intl)
+
+        # 2. Dynamic prop echo threshold raised to >= 4: 3 mentions across 2 turns should NOT be flagged
+        mild_prop_hist = [
+            {'id': 'p1', 'messages': [{'kind': 'action', 'speaker': '沈知韫', 'text': '她翻开桌上的文件看了一行。'}]},
+            {'id': 'p2', 'messages': [{'kind': 'action', 'speaker': '沈知韫', 'text': '她把两份文件合拢放到文件架旁。'}]},
+        ]
+        hot_props, _ = sc._extract_dynamic_prop_echoes(mild_prop_hist)
+        self.assertNotIn('文件', hot_props)
+
+        # 3. _needs_intimate_zone1 relaxed threshold: des>=35 / dep>=10 / shame<=85 loads intimate craft
+        warm_state = {
+            'cast': ['沈知韫'],
+            'panels': ['[沈知韫] 好感 86 | 羞耻 96 | 欲望 36 | 堕落 0 | 高潮 0 | 体力 95 | 被动 Lv.1'],
+            'intimate': {'scene_active': False},
+        }
+        calm_state = {
+            'cast': ['沈知韫'],
+            'panels': ['[沈知韫] 好感 86 | 羞耻 96 | 欲望 10 | 堕落 0 | 高潮 0 | 体力 95 | 被动 Lv.1'],
+            'intimate': {'scene_active': False},
+        }
+        self.assertTrue(sc._needs_intimate_zone1(warm_state, ''))
+        self.assertFalse(sc._needs_intimate_zone1(calm_state, ''))
 
 
 if __name__ == '__main__':

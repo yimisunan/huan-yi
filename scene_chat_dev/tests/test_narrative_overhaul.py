@@ -151,7 +151,7 @@ class NarrativeOverhaulTests(unittest.TestCase):
             "const src = fs.readFileSync('scene_chat_dev/local.story.operit_bridge/main.js', 'utf8');"
             "const start = src.indexOf('const STREAM_TAG_RE');"
             "const end = src.indexOf('function normalizeSettlementJson');"
-            "const fn = new Function(src.slice(start, end) + '; return parseStreamMessages;')();"
+            "const fn = new Function('const MAX_PLAYER_DIALOGUE_PER_TURN = 10;\\n' + src.slice(start, end) + '; return parseStreamMessages;')();"
             "const longN = '书桌上的灯影微微晃动，'.repeat(140);"
             "const longD = '我今天确实还有几份对账单没看完，'.repeat(95);"
             "const out = fn('[N] ' + longN + '\\n[D:沈知韫] ' + longD + '\\n---DECISION---\\n', ['沈知韫'], true);"
@@ -764,7 +764,7 @@ class NarrativeOverhaulTests(unittest.TestCase):
         # 1. Zone 0 stays strictly under 9,200 chars and includes protagonist action-first embodiment
         z0 = sc.build_zone0_global(self.tmp, mode='dual_stream_v2', protagonist_style='faithful')
         self.assertLess(len(z0), 9200, f'Zone 0 exceeded budget: {len(z0)}')
-        self.assertIn('行动必演', z0)
+        self.assertIn('鲜活在场与自然互动', z0)
         self.assertIn('具体部位实名与第一手触感', z0)
 
         # 2. Colloquial body/explicit inputs trigger _needs_intimate_turn & inject intimate_craft_guide in Zone 2

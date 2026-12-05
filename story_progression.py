@@ -160,7 +160,7 @@ DIRECTOR_DEFAULTS = {
     'catalog': DIRECTOR_CATALOG_DEFAULT,
     'base_prob': 0.08,
     'max_prob': 0.85,
-    'stagnation_curve': [0.0, 0.07, 0.16, 0.28, 0.44, 0.62],
+    'stagnation_curve': [0.04, 0.14, 0.28, 0.44, 0.60, 0.75],
     'global_cooldown': 1,
     'soft_cooldown_penalty': 0.25,
     'tier_weights': {'tier1': 50, 'tier2': 38, 'tier3': 12, 'tier4': 22},
@@ -170,13 +170,13 @@ DIRECTOR_DEFAULTS = {
     'max_thread_age': 12,
     'channel_cooldown_window': 4,
     'clock_tick_interval': 3,
-    'heroine_pity_turns': 4,
+    'heroine_pity_turns': 3,
     'heroine_beat_cooldown': 1,
     'erotic_category_cooldown': 2,
     'pacing_presets': {
-        'slow': {'heroine_pity_turns': 6, 'heroine_beat_cooldown': 2, 'erotic_category_cooldown': 3, 'heroine_prob_mult': 0.75},
-        'standard': {'heroine_pity_turns': 4, 'heroine_beat_cooldown': 1, 'erotic_category_cooldown': 2, 'heroine_prob_mult': 1.0},
-        'frequent': {'heroine_pity_turns': 3, 'heroine_beat_cooldown': 1, 'erotic_category_cooldown': 1, 'heroine_prob_mult': 1.35},
+        'slow': {'heroine_pity_turns': 5, 'heroine_beat_cooldown': 2, 'erotic_category_cooldown': 3, 'heroine_prob_mult': 0.75},
+        'standard': {'heroine_pity_turns': 3, 'heroine_beat_cooldown': 1, 'erotic_category_cooldown': 2, 'heroine_prob_mult': 1.0},
+        'frequent': {'heroine_pity_turns': 2, 'heroine_beat_cooldown': 1, 'erotic_category_cooldown': 1, 'heroine_prob_mult': 1.35},
     },
 }
 DIRECTOR_VALID_PEOPLE = ('沈知韫', '徐念薇', '苏婉青', '徐承邺', '徐志北')
@@ -1872,7 +1872,7 @@ def format_surprise_directive(director_roll, catalog=None):
         if is_heroine_spark:
             sd['sub_mode'] = 'heroine_spark'
             sd['choice_hook_guide'] = (
-                '段末---DECISION---须围绕此刻女主露出的微距破绽展开：A 绅士稳住或顺势带过；B 合法近身照料/顺手解围拉近距离；C 借势压近或主动试探推进。'
+                '段末---DECISION---直接顺着眼前女主的暧昧破绽或诱惑契机来写：A 稳住场面自然带过；B 借递物照料顺手解围把距离拉近半步；C 顺势压近、挑明调侃或主动试探推进。'
             )
         if banned:
             sd['banned_channels'] = banned
@@ -1907,9 +1907,9 @@ def format_surprise_directive(director_roll, catalog=None):
         'tier': director_roll.get('tier', 'tier1'),
         'objective_event': director_roll.get('objective_event', ''),
         'rule': (
-            '本幕真实突发的女主贴身/香艳意外：细腻刻画视觉、气味、体温与女主在当前羞耻值下的真实慌乱、掩饰或生理失控反应，必须在需要徐志北立刻伸手/接茬/决定进退的临界半拍戛然而止，把主动权交给段末decision；禁提系统/随机/概率/导演词，禁替主角做决定，严守K01知情边界。'
+            '本幕真实突发的贴身/香艳意外：直白细腻地写活眼前的肉感视觉、体香体温、衣料滑落与女主当下真实的慌乱、强撑或生理失守，在最需要你伸手、开口或决定进退的半拍定格，把爽快的抉择交给段末---DECISION---；不提系统/导演词，不替主角做决定，严守K01知情边界。'
             if is_erotic else (
-                '本幕真实发生的日常魅力微距契机：自然织入在场女主的标志性形体细节（美足/美手/36D）、近距气味与徐志北的生理克制反应，在呼吸交错或视线撞上的半拍停住并把拉近距离/顺势试探的选择权交给段末decision；禁提系统/随机/概率/导演词，禁替主角做决定，严守K01知情边界。'
+                '本幕真实发生的近距诱惑契机：自然写活眼前美人勾人的身段线条（黑丝美腿玉足/36D饱满曲线/冷白玉手细腰）、呼吸与体香，以及你压不住的生理悸动，在视线撞上或身距贴近的半拍把主动权交给段末---DECISION---；不提系统/导演词，不替主角做决定，严守K01知情边界。'
                 if is_sensual else (
                     '本幕真实发生的客观微兆：只露出客观物件/声响微兆，当事人若被察觉必须按人设本能用无害日常敷衍遮掩，严禁借此主动坦白或交底；禁提系统/随机/概率/导演词，禁替主角做决定，严守K01知情边界。'
                     if is_subtext_leak else
@@ -1921,15 +1921,15 @@ def format_surprise_directive(director_roll, catalog=None):
     if is_erotic or is_sensual:
         sd['category'] = cat
         sd['choice_hook_guide'] = (
-            '段末---DECISION---的PROMPT与B/C选项须直接锚定本次突发意外作为切入点（禁跳回无关日常寒暄）：'
-            'A（2体力）绅士避嫌或替她保住体面解围；'
-            'B（5体力）借本次意外合法近身协助（如递巾帮拭、扶稳肩臂、代解缠绕、帮遮破绽——严守日常B礼仪边界，却实质拉近距离松动防线）；'
-            'C（8体力）趁着失衡/窘境借势压近、贴耳低语或顺水推舟越界试探。'
+            '段末---DECISION---的PROMPT与B/C选项直接接住这场突发意外（不切回无关客套）：'
+            'A（2体力）顺手圆场或替她留住体面；'
+            'B（5体力）借意外名正言顺近身帮手（递纸巾帮拭、扶稳肩臂、帮理衣角或代解缠绕——守日常礼仪分寸，却实打实把距离拉近、让气氛升温）；'
+            'C（8体力）趁她失衡或窘迫借势压近、贴耳调侃或大胆试探越界。'
             if is_erotic else
-            '段末---DECISION---的PROMPT与B/C选项须直接承接此刻微距契机（禁跳回平淡家常）：'
-            'A（2体力）不动声色收回视线稳住对话；'
-            'B（5体力）借递物/照料顺势靠近半步轻声点破或试探反应；'
-            'C（8体力）主动压近距离或直球撩拨借势推进。'
+            '段末---DECISION---的PROMPT与B/C选项直接接住此刻眼前勾人的近距契机（不绕回平淡寒暄）：'
+            'A（2体力）不动声色移开视线，顺势把话往下推进；'
+            'B（5体力）借递物、斟茶或照料凑近半步，带点打趣或关切试探她的反应；'
+            'C（8体力）顺着诱惑信号直接压近距离，直球撩拨或大胆试探。'
         )
     if director_roll.get('linked_seed'):
         sd['linked_foreshadowing'] = director_roll['linked_seed']
@@ -2164,7 +2164,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     w_t3_base = float(track_cfg.get('preset_beat', 25))
     active_heroine_pool = heroine_candidates or (heroine_pity_fallback if pity_ready else [])
     if w_t3_base > 0 and has_heroine_here and not intimate_active and heroine_cd <= 0 and active_heroine_pool:
-        heroine_curve = (0.06, 0.14, 0.26, 0.42, 0.58)
+        heroine_curve = (0.12, 0.26, 0.45, 0.65, 0.80)
         if pity_ready:
             p_heroine = 1.0
         else:
@@ -2205,7 +2205,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
 
     # 2. Routine World Director Track (Entropy curve + tension + context + mature seeds + ready clocks)
     base = float(cfg.get('base_prob', 0.08))
-    curve = cfg.get('stagnation_curve') or [0.0, 0.07, 0.16, 0.28, 0.44, 0.62]
+    curve = cfg.get('stagnation_curve') or [0.04, 0.14, 0.28, 0.44, 0.60, 0.75]
     k = min(max(0, int(dstate['calm_streak'])), len(curve) - 1)
     p_stag = float(curve[k])
     if any(int(counters.get(bk, 0)) >= lim for bk, lim in rr.BREAKOUT_LIMITS.items()):

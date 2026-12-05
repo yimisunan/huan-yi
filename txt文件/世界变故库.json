@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "description": "深渊天平活体世界导演 2.1 统一数据源：整合 8 类媒介通道枚举、25×25 组合意象火花矩阵（含 PbtA 软/硬动作）、4 条场外角色进度暗钟及 75 条精选支点事件（含同室共处破冰意外与多阶女主契机），由后端双轨节奏与显著性路由调度，仅注入客观外部变数与近距意外，绝不替玩家做决定、绝不泄露未解锁绝密。",
+  "description": "深渊天平活体世界导演 2.1 统一数据源：整合 8 类媒介通道枚举、25×25 组合意象火花矩阵（含 PbtA 软/硬动作）、4 条场外角色进度暗钟及 78 条精选支点事件（含同室共处破冰意外与多阶女主契机），由后端双轨节奏与显著性路由调度，仅注入客观外部变数与近距意外，绝不替玩家做决定、绝不泄露未解锁绝密。",
   "channels": {
     "phone_msg": "手机来电/微信/推送消息",
     "door_visit": "敲门/突然来访/门外闯入",
@@ -1713,7 +1713,7 @@
       "min_vigilance": 0,
       "min_biz": 0,
       "min_affection": 30,
-      "max_shame": 98,
+      "max_shame": 100,
       "min_desire": 0,
       "min_depravity": 0,
       "requires_unrelieved": false,
@@ -2282,7 +2282,7 @@
       "min_vigilance": 0,
       "min_biz": 0,
       "min_affection": 55,
-      "max_shame": 98,
+      "max_shame": 100,
       "min_desire": 0,
       "min_depravity": 0,
       "requires_unrelieved": false,
@@ -2292,7 +2292,7 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "连轴奔波了一整天，沈知韫靠在沙发/办公椅边小腿忽然抽紧，忍痛轻嘶一声下意识褪下半只高跟鞋/拖鞋低头按揉脚踝——超薄丝袜或冷白肌肤包裹的修长足弓与纤细脚踝全暴露在灯光下，她抬眼撞上徐志北的目光，指尖一顿，脸颊漫上克制不住的微红。"
+      "objective_event": "连轴奔波了一整天，沈知韫靠在沙发/办公椅边小腿忽然抽紧，忍痛轻嘶一声下意识褪下半只高跟鞋/拖鞋低头按揉脚踝——超薄黑丝或雪白肌肤包裹的修长足弓与纤细脚踝全暴露在灯光下，她抬眼撞上你的目光，指尖一顿，脸颊漫上克制不住的微红。"
     },
     {
       "id": "BEAT-T2-EROTIC-SU-RAIN-SOAKED",
@@ -2314,7 +2314,7 @@
       "min_vigilance": 0,
       "min_biz": 0,
       "min_affection": 38,
-      "max_shame": 98,
+      "max_shame": 100,
       "min_desire": 0,
       "min_depravity": 0,
       "requires_unrelieved": false,
@@ -2344,7 +2344,7 @@
       "min_vigilance": 0,
       "min_biz": 0,
       "min_affection": 32,
-      "max_shame": 98,
+      "max_shame": 100,
       "min_desire": 0,
       "min_depravity": 0,
       "requires_unrelieved": false,
@@ -2373,7 +2373,7 @@
       "min_vigilance": 0,
       "min_biz": 0,
       "min_affection": 60,
-      "max_shame": 98,
+      "max_shame": 100,
       "min_desire": 0,
       "min_depravity": 0,
       "requires_unrelieved": false,
@@ -2383,7 +2383,7 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "两人正凑近低声交谈，走廊外忽然传来管家或大姑妈由远及近的脚步与说话声——沈知韫眉心一紧，为免被撞见落人口实，本能拉着徐志北一同侧身退进书柜盲区/半掩帘后，狭窄缝隙里两人肩胸几乎严丝合缝贴在一处，屏息听着门外脚步在门口停顿半秒。"
+      "objective_event": "两人正凑近低声交谈，走廊外忽然传来管家或大姑妈由远及近的脚步与说话声——沈知韫眉心一紧，为免被撞见落人口实，本能拉着你一同侧身退进书柜盲区/半掩帘后，狭窄缝隙里两人肩胸几乎严丝合缝贴在一处，屏息听着门外脚步在门口停顿半秒。"
     },
     {
       "id": "BEAT-T2-EROTIC-HIDE-FOOTSTEPS-SU",
@@ -2402,7 +2402,7 @@
       "min_vigilance": 0,
       "min_biz": 0,
       "min_affection": 38,
-      "max_shame": 98,
+      "max_shame": 100,
       "min_desire": 0,
       "min_depravity": 0,
       "requires_unrelieved": false,
@@ -2412,7 +2412,95 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "茶室或偏厅边刚有几分暧昧近距，外头走廊骤然响起旁人走近的动静——苏婉青吓得小脸一白，慌忙拽住徐志北衣袖一起闪进屏风侧后，狭小角落里她丰盈温软的身躯隔着薄衫紧贴着主角胸膛剧烈起伏，一只微凉的手本能捂住自己快要溢出的急喘。"
+      "objective_event": "茶室或偏厅边刚有几分暧昧近距，外头走廊骤然响起旁人走近的动静——苏婉青吓得小脸一白，慌忙拽住你衣袖一起闪进屏风侧后，狭小角落里她丰盈温软的身躯隔着薄衫紧贴着你胸膛剧烈起伏，一只微凉的手本能捂住自己快要溢出的急喘。"
+    },
+    {
+      "id": "BEAT-T0-SENSUAL-SHEN-OFFICE-BUTTON",
+      "tier": "tier1",
+      "category": "sensual_hook",
+      "channel": "sensory_slip",
+      "locations": [
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 25,
+      "max_shame": 100,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 18,
+      "cooldown": 7,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "办公室暖气渐足，沈知韫俯身核对案头摊开的并购蓝图时，指尖顺手解开了收腰白衬衫最上面一颗扣子——微倾的姿态令雪白锁骨与紧绷衣襟下若隐若现的饱满沟壑直接落进你的平视视线，冷调幽兰香混着温热体温扑面而来；她抬眼撞见你的目光，嘴角挑起一丝若有若无的笑意却没有立刻合拢领口。"
+    },
+    {
+      "id": "BEAT-T0-SENSUAL-SHEN-OFFICE-STOCKING",
+      "tier": "tier1",
+      "category": "sensual_hook",
+      "channel": "object_trace",
+      "locations": [
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 25,
+      "max_shame": 100,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 18,
+      "cooldown": 7,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "沈知韫从真皮老板椅起身去落地柜取密件，黑色高腰包臀短裙随着她微微踮脚伸手的动作往上提了半寸，绷出极其丰腴饱满的腰臀弧度；转身靠坐回桌沿时她自然交叠双腿，超薄黑丝包裹的修长小腿与裙摆边缘若隐若现的大腿雪肤在暖黄台灯下泛着细腻柔光，高跟鞋尖轻轻勾着鞋跟晃了晃。"
+    },
+    {
+      "id": "BEAT-T0-SENSUAL-SHEN-OFFICE-COLLAR-TEA",
+      "tier": "tier1",
+      "category": "sensual_hook",
+      "channel": "sensory_slip",
+      "locations": [
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 25,
+      "max_shame": 100,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 17,
+      "cooldown": 7,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "深夜办公室的落地窗映着城央灯火，沈知韫靠回真皮椅背摘下发簪轻揉微酸的脖颈，乌黑长发披散下来衬得后颈与耳垂雪白细腻；她微微仰头舒了口气，收腰白衬衫胸前被饱满曲线撑开一道微妙缝隙，连带着桌下脱了半只高跟鞋的精致黑丝玉足也无意识轻蹭了一下你的鞋边。"
     }
   ]
 }
