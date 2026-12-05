@@ -326,7 +326,77 @@ async function run() {
     assert.match(cssSource, /\.item-tag\.is-fused/);
     assert.match(cssSource, /\.item-qty-pill\s*\{[^}]*white-space:\s*nowrap/);
 
-    console.log('PASS story_client & main_template: 4-speaker allowlist, Drama 3 director tag hiding, cache invalidation, ambient soundscape/ducking/prosody, Scheme A+B confirm, v3 Archive Center & item fusion/batch tray');
+    // Verify character greeting voice system (prefs, stage selector, fallback chain, anti-repeat, night weight, UI hooks)
+    assert.ok(mainHtml.includes('id="portraitVoiceBtn"'), 'main_template.html missing #portraitVoiceBtn');
+    assert.match(storySource, /charGreetings:\s*true/);
+    assert.match(storySource, /charGreetingVolume:\s*0\.9/);
+    assert.match(storySource, /GREETING_COOLDOWN_MS\s*=\s*20000/);
+    assert.match(storySource, /function resolveGreetingStage\(/);
+    assert.match(storySource, /function pickGreetingClip\(/);
+    assert.match(storySource, /function playCharGreeting\(/);
+    assert.match(storySource, /function stopCharGreeting\(/);
+    assert.match(storySource, /!isSpeaking\s*&&\s*!isGreetingSpeaking/);
+    assert.match(storySource, /addEventListener\('close',\s*\(\)\s*=>\s*stopCharGreeting\(\)\)/);
+    assert.match(cssSource, /\.char-banner-actions\s*\{/);
+    assert.match(cssSource, /\.greeting-voice-btn\.is-playing/);
+
+    const greetCtx = vm.createContext({
+        audioAssets: {
+            greetings: {
+                '沈知韫': {
+                    s1: [{ id: 's1_01', url: '/g/s1_01.mp3' }, { id: 's1_02', url: '/g/s1_02.mp3' }],
+                    s2: [{ id: 's2_01', url: '/g/s2_01.mp3' }],
+                    s3: [],
+                    night: [{ id: 'night_01', url: '/g/night_01.mp3' }],
+                    default: [{ id: 'def_01', url: '/g/def_01.mp3' }],
+                },
+            },
+        },
+        snapshot: { world: { panels: [] } },
+        greetingLastUrl: Object.create(null),
+        parsePanels(panels) {
+            return panels || {};
+        },
+    });
+    for (const fnName of ['isGreetingNightClock', 'getGreetingBuckets', 'countGreetingClips', 'resolveGreetingStage', 'pickGreetingClip']) {
+        const m = storySource.match(new RegExp(`function ${fnName}\\([\\s\\S]*?\\n  \\}`));
+        assert.ok(m, `story_client.js missing ${fnName}()`);
+        vm.runInContext(m[0], greetCtx);
+    }
+    assert.equal(greetCtx.isGreetingNightClock('23:15'), true);
+    assert.equal(greetCtx.isGreetingNightClock('03:00'), true);
+    assert.equal(greetCtx.isGreetingNightClock('14:30'), false);
+    // Stage logic mirrors story_compiler.compute_zone1_persona_flags: high initial affection with intact shame stays s1
+    assert.equal(greetCtx.resolveGreetingStage('沈知韫', { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 0 }, '羞耻': { num: 100 }, '欲望': { num: 4 } } } } }), 's1');
+    assert.equal(greetCtx.resolveGreetingStage('苏婉青', { panels: { '苏婉青': { stats: { '好感': { num: 40 }, '堕落': { num: 0 }, '羞耻': { num: 92 }, '欲望': { num: 0 } } } } }), 's1');
+    // s2 when shame softens (<75) or depravity >=15 or coy_unlock triggers
+    assert.equal(greetCtx.resolveGreetingStage('沈知韫', { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 0 }, '羞耻': { num: 68 }, '欲望': { num: 10 } } } } }), 's2');
+    assert.equal(greetCtx.resolveGreetingStage('沈知韫', { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 20 }, '羞耻': { num: 82 }, '欲望': { num: 10 } } } } }), 's2');
+    assert.equal(greetCtx.resolveGreetingStage('沈知韫', { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 0 }, '羞耻': { num: 82 }, '欲望': { num: 35 } } } } }), 's2');
+    // s3 when depravity >= 35 or shame < 45
+    assert.equal(greetCtx.resolveGreetingStage('沈知韫', { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 35 }, '羞耻': { num: 70 }, '欲望': { num: 10 } } } } }), 's3');
+    assert.equal(greetCtx.resolveGreetingStage('沈知韫', { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 10 }, '羞耻': { num: 40 }, '欲望': { num: 10 } } } } }), 's3');
+    // s3 empty falls back to s2
+    const fbClip = greetCtx.pickGreetingClip('沈知韫', {
+        world: { panels: { '沈知韫': { stats: { '好感': { num: 85 }, '堕落': { num: 40 }, '羞耻': { num: 40 } } } }, progression: { runtime: { clock: { time: '14:00' } } } },
+        randomFn: () => 0.5,
+    });
+    assert.equal(fbClip.id, 's2_01', 'empty s3 bucket should fall back to s2');
+    // night weighted pick when clock is 23:00 and random < 0.35
+    const nightClip = greetCtx.pickGreetingClip('沈知韫', {
+        world: { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 0 }, '羞耻': { num: 100 } } } }, progression: { runtime: { clock: { time: '23:00' } } } },
+        randomFn: () => 0.1,
+    });
+    assert.equal(nightClip.id, 'night_01', 'night clock with roll < 0.35 should prefer night bucket');
+    // anti-repeat excludes greetingLastUrl when pool has >=2 clips
+    greetCtx.greetingLastUrl['沈知韫'] = '/g/s1_01.mp3';
+    const nextClip = greetCtx.pickGreetingClip('沈知韫', {
+        world: { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 0 }, '羞耻': { num: 100 } } } }, progression: { runtime: { clock: { time: '14:00' } } } },
+        randomFn: () => 0.0,
+    });
+    assert.equal(nextClip.id, 's1_02', 'anti-repeat should skip previously played clip in multi-clip bucket');
+
+    console.log('PASS story_client & main_template: 4-speaker allowlist, Drama 3 director tag hiding, cache invalidation, ambient soundscape/ducking/prosody, character greetings, Scheme A+B confirm, v3 Archive Center & item fusion/batch tray');
     console.log('All frontend checks passed; external requests: 0');
 }
 run().catch(error => { console.error(error.stack); process.exitCode = 1; });

@@ -546,6 +546,60 @@ class VoiceServiceChecks(unittest.TestCase):
         exhausted = svc._compute_prewarm_prosody('别碰了。', '沈知韫', {'panels': {'沈知韫': {'体力': 12}}})
         self.assertEqual(exhausted, {'speed_scale': 0.95, 'expressive_boost': 0.08})
 
+    def test_greeting_audio_assets_scan_and_serve(self):
+        # 1. Empty / missing greetings dir returns empty dict without affecting ambient
+        amb_dir = self.directory / 'txt文件' / 'audio' / 'ambient'
+        amb_dir.mkdir(parents=True, exist_ok=True)
+        (amb_dir / 'calm_home.mp3').write_bytes(b'ID3-ambient')
+
+        with patch.object(module, 'BASE_DIR', str(self.directory)):
+            module._AUDIO_ASSETS_CACHE.clear()
+            r0 = self.client.get('/api/audio_assets')
+            self.assertEqual(r0.status_code, 200)
+            b0 = r0.get_json()
+            self.assertIn('calm_home', b0['ambient'])
+            self.assertEqual(b0['greetings'], {})
+            self.assertEqual(b0['greetings_root'], 'txt文件/audio/greetings/')
+
+            # 2. Populate grouped files for two heroines and verify hot cache invalidation + URL encoding
+            shen_dir = self.directory / 'txt文件' / 'audio' / 'greetings' / '沈知韫'
+            su_dir = self.directory / 'txt文件' / 'audio' / 'greetings' / '苏婉青'
+            shen_dir.mkdir(parents=True, exist_ok=True)
+            su_dir.mkdir(parents=True, exist_ok=True)
+            (shen_dir / 's1_01.mp3').write_bytes(b'ID3-shen-s1')
+            (shen_dir / 'stage2-a.mp3').write_bytes(b'ID3-shen-s2')
+            (shen_dir / 'night_01.mp3').write_bytes(b'ID3-shen-night')
+            (shen_dir / 'hello.mp3').write_bytes(b'ID3-shen-def')
+            (shen_dir / '.hidden.mp3').write_bytes(b'ID3-ignore')
+            (shen_dir / 'readme.txt').write_text('ignore', encoding='utf-8')
+            (su_dir / 's3_01.mp3').write_bytes(b'ID3-su-s3')
+
+            r1 = self.client.get('/api/audio_assets')
+            self.assertEqual(r1.status_code, 200)
+            b1 = r1.get_json()
+            shen_g = b1['greetings']['沈知韫']
+            self.assertEqual([x['id'] for x in shen_g['s1']], ['s1_01'])
+            self.assertEqual([x['id'] for x in shen_g['s2']], ['stage2-a'])
+            self.assertEqual([x['id'] for x in shen_g['s3']], [])
+            self.assertEqual([x['id'] for x in shen_g['night']], ['night_01'])
+            self.assertEqual([x['id'] for x in shen_g['default']], ['hello'])
+            self.assertEqual([x['id'] for x in b1['greetings']['苏婉青']['s3']], ['s3_01'])
+
+            # 3. Incremental addition invalidates directory signature automatically
+            (su_dir / 's1_02.mp3').write_bytes(b'ID3-su-s1')
+            r2 = self.client.get('/api/audio_assets')
+            self.assertEqual(r2.status_code, 200)
+            self.assertEqual([x['id'] for x in r2.get_json()['greetings']['苏婉青']['s1']], ['s1_02'])
+
+            # 4. Static audio route serves nested greeting MP3 and blocks traversal / non-audio
+            url_s1 = shen_g['s1'][0]['url']
+            dl = self.client.get(url_s1)
+            self.assertEqual(dl.status_code, 200)
+            self.assertEqual(dl.data, b'ID3-shen-s1')
+            self.assertEqual(self.client.get('/txt文件/audio/greetings/沈知韫/readme.txt').status_code, 404)
+            self.assertEqual(self.client.get('/txt文件/audio/greetings/沈知韫/.hidden.mp3').status_code, 404)
+            self.assertEqual(self.client.get('/txt文件/audio/greetings/../../voice_config.json').status_code, 404)
+
 
 if __name__ == '__main__':
     protected = ['voice_config.json', 'data.json', '存档/全局记忆库.txt', 'injection_core.py']

@@ -1607,7 +1607,22 @@ PUBLIC_FILES = {
 IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.avif'}
 AUDIO_EXTENSIONS = {'.mp3', '.ogg', '.opus', '.wav', '.m4a', '.webm'}
 _AUDIO_EXT_PRIORITY = {'.mp3': 6, '.ogg': 5, '.opus': 5, '.m4a': 4, '.wav': 3, '.webm': 2}
+_GREETING_BUCKETS = ('s1', 's2', 's3', 'night', 'default')
+_GREETING_BUCKET_PATTERNS = (
+    ('s1', re.compile(r'^(?:s1|stage1)(?:$|[_-])', re.I)),
+    ('s2', re.compile(r'^(?:s2|stage2)(?:$|[_-])', re.I)),
+    ('s3', re.compile(r'^(?:s3|stage3)(?:$|[_-])', re.I)),
+    ('night', re.compile(r'^night(?:$|[_-])', re.I)),
+)
 _AUDIO_ASSETS_CACHE = {}
+
+
+def _classify_greeting_bucket(stem):
+    text = str(stem or '').strip()
+    for bucket, pat in _GREETING_BUCKET_PATTERNS:
+        if pat.match(text):
+            return bucket
+    return 'default'
 
 
 def _audio_dir_sig(audio_root):
@@ -1616,6 +1631,19 @@ def _audio_dir_sig(audio_root):
         amb = audio_root / 'ambient'
         if amb.is_dir():
             items.append(('ambient', amb.stat().st_mtime_ns))
+            for p in sorted(amb.iterdir(), key=lambda x: x.name):
+                if p.is_file() and not p.name.startswith('.') and p.suffix.lower() in AUDIO_EXTENSIONS:
+                    items.append(('ambient/' + p.name, p.stat().st_mtime_ns))
+        greet = audio_root / 'greetings'
+        if greet.is_dir():
+            items.append(('greetings', greet.stat().st_mtime_ns))
+            for sub in sorted(greet.iterdir(), key=lambda x: x.name):
+                if not sub.is_dir() or sub.name.startswith('.'):
+                    continue
+                items.append(('greetings/' + sub.name, sub.stat().st_mtime_ns))
+                for p in sorted(sub.iterdir(), key=lambda x: x.name):
+                    if p.is_file() and not p.name.startswith('.') and p.suffix.lower() in AUDIO_EXTENSIONS:
+                        items.append(('greetings/' + sub.name + '/' + p.name, p.stat().st_mtime_ns))
         return tuple(items)
     except OSError:
         return None
@@ -1646,11 +1674,52 @@ def _scan_audio_bucket(audio_root, subdir):
     return bucket
 
 
+def _scan_greeting_assets(audio_root):
+    greetings = {}
+    root_dir = audio_root / 'greetings'
+    if not root_dir.is_dir():
+        return greetings
+    for char_dir in sorted(root_dir.iterdir(), key=lambda x: x.name):
+        if not char_dir.is_dir() or char_dir.name.startswith('.'):
+            continue
+        dedup = {}
+        for path in char_dir.iterdir():
+            if not path.is_file() or path.name.startswith('.'):
+                continue
+            ext = path.suffix.lower()
+            prio = _AUDIO_EXT_PRIORITY.get(ext, 0)
+            if not prio:
+                continue
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            key = path.stem
+            rank = (st.st_mtime_ns, prio)
+            prev = dedup.get(key)
+            if prev is None or rank > prev[0]:
+                url = (
+                    '/txt文件/audio/greetings/'
+                    + url_quote(char_dir.name, safe='') + '/'
+                    + url_quote(path.name, safe='')
+                    + f'?v={int(st.st_mtime)}'
+                )
+                dedup[key] = (rank, url)
+        if not dedup:
+            continue
+        grouped = {b: [] for b in _GREETING_BUCKETS}
+        for key in sorted(dedup.keys()):
+            bucket = _classify_greeting_bucket(key)
+            grouped[bucket].append({'id': key, 'url': dedup[key][1]})
+        greetings[char_dir.name] = grouped
+    return greetings
+
+
 def scan_audio_assets(root=None):
-    """自动扫描 txt文件/audio/ambient/ 本地循环氛围背景音（零配置即放即用）。"""
+    """自动扫描 txt文件/audio/ambient/ 与 txt文件/audio/greetings/ 本地音频资产（零配置即放即用）。"""
     base = Path(root or BASE_DIR).resolve()
     audio_root = (base / 'txt文件' / 'audio').resolve()
-    empty = {'ambient': {}}
+    empty = {'ambient': {}, 'greetings': {}}
     if not audio_root.is_dir():
         return empty
     sig = _audio_dir_sig(audio_root)
@@ -1660,7 +1729,11 @@ def scan_audio_assets(root=None):
         return cached[1]
 
     ambient_raw = _scan_audio_bucket(audio_root, 'ambient')
-    result = {'ambient': {k: v[1] for k, v in ambient_raw.items()}}
+    greetings = _scan_greeting_assets(audio_root)
+    result = {
+        'ambient': {k: v[1] for k, v in ambient_raw.items()},
+        'greetings': greetings,
+    }
     if sig is not None:
         _AUDIO_ASSETS_CACHE[cache_key] = (sig, result)
     return result
@@ -1752,11 +1825,13 @@ def admin():
 
 @app.route('/api/audio_assets', methods=['GET'])
 def audio_assets_api():
-    """返回本地背景音景资产清单（txt文件/audio/ambient/）。"""
+    """返回本地音频资产清单（txt文件/audio/ambient/ 背景音景与 txt文件/audio/greetings/ 角色入场语音）。"""
     assets = scan_audio_assets(BASE_DIR)
     return jsonify({
         'ambient': assets['ambient'],
+        'greetings': assets['greetings'],
         'audio_root': 'txt文件/audio/ambient/',
+        'greetings_root': 'txt文件/audio/greetings/',
     })
 
 
@@ -2661,10 +2736,14 @@ def open_browser():
 
 
 def _ensure_audio_dirs():
-    """启动时自动创建本地背景音景目录与 .nomedia（防止安卓系统音乐 App 扫描游戏背景音）。"""
+    """启动时自动创建本地音频目录与 .nomedia（防止安卓系统音乐 App 扫描游戏音频）。"""
     audio_root = Path(BASE_DIR) / 'txt文件' / 'audio'
     try:
         (audio_root / 'ambient').mkdir(parents=True, exist_ok=True)
+        greetings_root = audio_root / 'greetings'
+        greetings_root.mkdir(parents=True, exist_ok=True)
+        for role in VOICED_HEROINES:
+            (greetings_root / role).mkdir(parents=True, exist_ok=True)
         nomedia = audio_root / '.nomedia'
         if not nomedia.exists():
             nomedia.write_text('', encoding='utf-8')

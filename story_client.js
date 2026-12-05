@@ -73,7 +73,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   let cache = { epoch: '', draft: '', pending: null, voice: true };
-  let prefs = { theme: 'noir', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', thoughtMode: 'soft', confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
+  let prefs = { theme: 'noir', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', thoughtMode: 'soft', confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, charGreetings: true, charGreetingVolume: 0.9, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
   const revealedThoughtIds = new Set();
   let snapshot = null, online = false, posting = false, polling = false, progressing = false;
   let storageOK = true, error = '', missing = false, mismatch = false;
@@ -87,9 +87,13 @@
   let archiveArmKey = '', archiveArmTimer = null;
   let audioSerial = 0, audioMessage = null, audioStatus = '', isSpeaking = false;
   let gesture = false, configPromise = null, voiceConfigCache = null, activeVoiceTier = 'free', lastTap = 0;
-  let audioAssets = { ambient: {} };
+  let audioAssets = { ambient: {}, greetings: {} };
   let audioAssetsLoaded = false, ambientTrackKey = '', ambientActiveIdx = 0;
   let ambientPlayers = null, ambientFadeRaf = 0, ambientDuckTimer = null, ambientDucked = false;
+  let greetingAudio = null, greetingSerial = 0, isGreetingSpeaking = false, greetingSpeaker = '';
+  const greetingLastPlayedAt = Object.create(null);
+  const greetingLastUrl = Object.create(null);
+  const GREETING_COOLDOWN_MS = 20000;
   let armedChoice = null, inkCommit = null;
   let activeHubTab = 'host', selectedChar = '', selectedMapPlace = '', historyFilter = 'all';
   let inspectedHostStat = '', inspectedCharStat = '';
@@ -233,6 +237,10 @@
     if (Number.isFinite(Number(p.ambientVolume))) {
       prefs.ambientVolume = Math.max(0.05, Math.min(0.85, Number(p.ambientVolume)));
     }
+    if (typeof p.charGreetings === 'boolean') prefs.charGreetings = p.charGreetings;
+    if (Number.isFinite(Number(p.charGreetingVolume))) {
+      prefs.charGreetingVolume = Math.max(0.2, Math.min(1, Number(p.charGreetingVolume)));
+    }
     if (typeof p.uiSfx === 'boolean') prefs.uiSfx = p.uiSfx;
     if (Number.isFinite(Number(p.uiSfxVolume))) {
       prefs.uiSfxVolume = Math.max(0.1, Math.min(1, Number(p.uiSfxVolume)));
@@ -252,6 +260,8 @@
     updateBackdrop();
     applyReadingFocus();
     syncAmbientSoundscape();
+    if (!prefs.charGreetings) stopCharGreeting();
+    else if (greetingAudio) greetingAudio.volume = Math.max(0.2, Math.min(1, Number(prefs.charGreetingVolume) || 0.9));
   }
 
   function savePrefs() {
@@ -3472,6 +3482,9 @@
       openGazeLens(name, { isHold: false });
       return;
     }
+    const dlg = $('portraitDialog');
+    const wasOpen = Boolean(dlg?.open);
+    const prevName = portraitName;
     const meta = CHAR_META[name] || { role: '' };
     const slots = getCharacterSlots(name);
     const requestedSlot = file ? String(file).replace(/\.[a-z0-9]+$/i, '') : '';
@@ -3515,7 +3528,12 @@
         return b;
       }));
     }
-    if (!$('portraitDialog').open) $('portraitDialog').showModal();
+    syncGreetingButtonsUI();
+    if (!wasOpen && dlg) dlg.showModal();
+    if (!wasOpen || prevName !== name) {
+      if (prevName && prevName !== name) stopCharGreeting();
+      playCharGreeting(name, { manual: false });
+    }
   }
 
   function ensureAmbientPlayers() {
@@ -3538,10 +3556,15 @@
       const res = await VoiceClient.getAudioAssets();
       if (res && typeof res === 'object') {
         audioAssets = {
-          ambient: res.ambient && typeof res.ambient === 'object' ? res.ambient : {}
+          ambient: res.ambient && typeof res.ambient === 'object' ? res.ambient : {},
+          greetings: res.greetings && typeof res.greetings === 'object' ? res.greetings : {}
         };
         audioAssetsLoaded = true;
         syncAmbientSoundscape();
+        syncGreetingButtonsUI();
+        if ($('worldDialog')?.open && (activeHubTab === 'roster' || activeHubTab === 'system')) {
+          renderWorld(true);
+        }
       }
     } catch (_) {}
     return audioAssets;
@@ -3663,7 +3686,7 @@
       ambientDuckTimer = setTimeout(() => {
         ambientDuckTimer = null;
         ambientDucked = false;
-        if (!isSpeaking && prefs.ambientAudio && !document.hidden && ambientPlayers) {
+        if (!isSpeaking && !isGreetingSpeaking && prefs.ambientAudio && !document.hidden && ambientPlayers) {
           const active = ambientPlayers[ambientActiveIdx];
           if (active && !active.paused) {
             rampAmbientVolumes(active, ambientPlayers[1 - ambientActiveIdx], ambientTargetVolume(), 520);
@@ -3671,6 +3694,206 @@
         }
       }, 420);
     }
+  }
+
+  function isGreetingNightClock(timeStr) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(timeStr || ''));
+    if (!m) return false;
+    const h = Number(m[1]);
+    return h >= 22 || h < 5;
+  }
+
+  function getGreetingBuckets(name) {
+    const raw = audioAssets?.greetings?.[name];
+    return raw && typeof raw === 'object' ? raw : null;
+  }
+
+  function countGreetingClips(name) {
+    const b = getGreetingBuckets(name);
+    if (!b) return 0;
+    let total = 0;
+    for (const k of ['s1', 's2', 's3', 'night', 'default']) {
+      if (Array.isArray(b[k])) total += b[k].length;
+    }
+    return total;
+  }
+
+  function countAllGreetingClips() {
+    const map = audioAssets?.greetings || {};
+    let total = 0;
+    for (const name of Object.keys(map)) total += countGreetingClips(name);
+    return total;
+  }
+
+  function hasGreetingClips(name) {
+    return countGreetingClips(name) > 0;
+  }
+
+  function resolveGreetingStage(name, w = snapshot?.world) {
+    const panels = parsePanels(w?.panels || []);
+    const stats = panels?.[name]?.stats || {};
+    const numOr = (v, fallback) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : fallback);
+    const shame = numOr(stats['羞耻']?.num, 100);
+    const dep = numOr(stats['堕落']?.num, 0);
+    const aff = numOr(stats['好感']?.num, 0);
+    const desire = numOr(stats['欲望']?.num, 0);
+    const intl = w?.intimate && typeof w.intimate === 'object' ? w.intimate : {};
+    const intlActive = Boolean(intl.scene_active || w?.progression?.intimate_mode);
+    const wet = numOr(intl?.wetness?.[name], 0);
+    const resentment = numOr(w?.npc_mind?.[name]?.resentment, 0);
+    const coyFloors = { '沈知韫': 65, '苏婉青': 45, '徐念薇': 42 };
+    const coyFloor = coyFloors[name] ?? 65;
+    const coyUnlock = (
+      resentment < 30
+      && aff >= coyFloor
+      && (
+        (shame < 90 && desire >= 30)
+        || desire >= 55
+        || (intlActive && desire >= 45)
+        || (desire >= 45 && wet >= 40)
+      )
+    );
+    if (dep >= 35 || shame < 45) return 's3';
+    if (
+      (shame >= 75 && dep < 15 && !coyUnlock)
+      || (shame >= 70 && dep < 15 && desire < 30 && aff < coyFloor)
+    ) {
+      return 's1';
+    }
+    return 's2';
+  }
+
+  function pickGreetingClip(name, { world = snapshot?.world, randomFn = Math.random } = {}) {
+    const buckets = getGreetingBuckets(name);
+    if (!buckets) return null;
+    const stage = resolveGreetingStage(name, world);
+    const orderMap = {
+      s3: ['s3', 's2', 's1', 'default', 'night'],
+      s2: ['s2', 's1', 'default', 's3', 'night'],
+      s1: ['s1', 'default', 's2', 's3', 'night']
+    };
+    const order = [...(orderMap[stage] || orderMap.s1)];
+    const nightClips = Array.isArray(buckets.night) ? buckets.night : [];
+    const clockTime = world?.progression?.runtime?.clock?.time || '';
+    if (nightClips.length > 0 && isGreetingNightClock(clockTime) && randomFn() < 0.35) {
+      const idx = order.indexOf('night');
+      if (idx >= 0) order.splice(idx, 1);
+      order.unshift('night');
+    }
+    let pool = [];
+    for (const key of order) {
+      const list = Array.isArray(buckets[key]) ? buckets[key].filter(it => it && it.url) : [];
+      if (list.length > 0) {
+        pool = list;
+        break;
+      }
+    }
+    if (!pool.length) return null;
+    const prevUrl = greetingLastUrl[name] || '';
+    const candidates = pool.length > 1 && prevUrl
+      ? pool.filter(it => it.url !== prevUrl)
+      : pool;
+    const pickPool = candidates.length ? candidates : pool;
+    const picked = pickPool[Math.floor(Math.max(0, Math.min(0.999999, randomFn())) * pickPool.length)];
+    return picked || pickPool[0];
+  }
+
+  function syncGreetingButtonsUI() {
+    document.querySelectorAll('.greeting-voice-btn[data-greeting-char]').forEach(btn => {
+      const who = btn.dataset.greetingChar || '';
+      const active = isGreetingSpeaking && greetingSpeaker === who;
+      btn.classList.toggle('is-playing', active);
+      btn.setAttribute('aria-pressed', String(active));
+      const lbl = btn.querySelector('.greeting-voice-label');
+      if (lbl) lbl.textContent = active ? '播音中' : '听一声';
+    });
+    const pBtn = $('portraitVoiceBtn');
+    if (pBtn) {
+      const show = Boolean(portraitName && hasGreetingClips(portraitName));
+      pBtn.hidden = !show;
+      const active = show && isGreetingSpeaking && greetingSpeaker === portraitName;
+      pBtn.classList.toggle('is-playing', active);
+      pBtn.setAttribute('aria-pressed', String(active));
+      const lbl = pBtn.querySelector('.portrait-voice-label');
+      if (lbl) lbl.textContent = active ? '播音中' : '听一声';
+    }
+  }
+
+  function ensureGreetingPlayer() {
+    if (greetingAudio) return greetingAudio;
+    const a = new Audio();
+    a.preload = 'auto';
+    greetingAudio = a;
+    return greetingAudio;
+  }
+
+  function stopCharGreeting({ resumeAmbient = true } = {}) {
+    greetingSerial++;
+    const wasPlaying = isGreetingSpeaking;
+    isGreetingSpeaking = false;
+    greetingSpeaker = '';
+    if (greetingAudio) {
+      try {
+        greetingAudio.onended = null;
+        greetingAudio.onerror = null;
+        greetingAudio.pause();
+        greetingAudio.removeAttribute('src');
+        greetingAudio.load();
+      } catch (_) {}
+    }
+    syncGreetingButtonsUI();
+    if (resumeAmbient && wasPlaying && !isSpeaking) {
+      duckAmbient(false);
+    }
+  }
+
+  function playCharGreeting(name, { manual = false } = {}) {
+    if (!name || document.hidden || !hasGreetingClips(name)) return false;
+    if (manual && isGreetingSpeaking && greetingSpeaker === name) {
+      stopCharGreeting();
+      return false;
+    }
+    if (!manual) {
+      if (!prefs.charGreetings || isSpeaking) return false;
+      const lastAt = greetingLastPlayedAt[name] || 0;
+      if (Date.now() - lastAt < GREETING_COOLDOWN_MS) return false;
+    } else if (isSpeaking) {
+      stopVoice();
+    }
+    const clip = pickGreetingClip(name);
+    if (!clip || !clip.url) return false;
+    stopCharGreeting({ resumeAmbient: false });
+    const serial = greetingSerial;
+    const player = ensureGreetingPlayer();
+    player.volume = Math.max(0.2, Math.min(1, Number(prefs.charGreetingVolume) || 0.9));
+    greetingLastUrl[name] = clip.url;
+    if (!manual) greetingLastPlayedAt[name] = Date.now();
+    isGreetingSpeaking = true;
+    greetingSpeaker = name;
+    duckAmbient(true);
+    syncGreetingButtonsUI();
+    const finish = () => {
+      if (serial !== greetingSerial) return;
+      isGreetingSpeaking = false;
+      greetingSpeaker = '';
+      syncGreetingButtonsUI();
+      if (!isSpeaking) duckAmbient(false);
+    };
+    player.onended = finish;
+    player.onerror = finish;
+    player.src = clip.url;
+    try {
+      const pr = player.play();
+      if (pr && typeof pr.catch === 'function') {
+        pr.catch(() => {
+          if (serial === greetingSerial) finish();
+        });
+      }
+    } catch (_) {
+      finish();
+      return false;
+    }
+    return true;
   }
 
   const VOICE_PEAK_TAG_RE = /<whisper>|\[(?:[^\]\r\n]*(?:shaky|trembl|crack|chok|sob|breathless|breathy|pant|moan|groan|whimper|plead|gasp|ragged|muffled|破音|哽咽|哭腔|发颤|喘息|气喘|娇喘|呻吟|低吟|呜咽|哭喘|带喘|抽气)[^\]\r\n]*)\]/i;
@@ -4012,6 +4235,7 @@
 
   async function speak(m, id, opts = {}) {
     stopVoice();
+    stopCharGreeting({ resumeAmbient: false });
     if (!m || m.isPlayerInput || !String(m.voice_script || m.text || '').trim()) {
       audioMessage = null;
       audioStatus = '';
@@ -6426,8 +6650,13 @@
       btn.append(thumbWrap, info);
       btn.onclick = () => {
         haptic(8);
+        const changed = selectedChar !== name;
         selectedChar = name;
         renderWorld(true);
+        if (changed) {
+          stopCharGreeting();
+          playCharGreeting(name, { manual: false });
+        }
       };
       rail.append(btn);
     }
@@ -6463,11 +6692,33 @@
       titleBox.append(sub);
       overlay.append(titleBox);
 
+      const bannerActions = node('div', 'char-banner-actions');
+      if (hasGreetingClips(name)) {
+        const playingNow = isGreetingSpeaking && greetingSpeaker === name;
+        const voiceBtn = node('button', 'greeting-voice-btn' + (playingNow ? ' is-playing' : ''));
+        voiceBtn.type = 'button';
+        voiceBtn.dataset.greetingChar = name;
+        voiceBtn.dataset.sfxHandled = '1';
+        voiceBtn.setAttribute('aria-pressed', String(playingNow));
+        voiceBtn.setAttribute('aria-label', '播放' + name + '角色语音');
+        voiceBtn.append(
+          icon('volume', 'voice-btn-svg'),
+          node('span', 'greeting-voice-label', playingNow ? '播音中' : '听一声')
+        );
+        voiceBtn.onclick = () => {
+          haptic(8);
+          playCharGreeting(name, { manual: true });
+        };
+        bannerActions.append(voiceBtn);
+      }
       if (Object.keys(slots).length > 0) {
         const openBtn = node('button', 'portrait-open-btn', '展开立绘');
         openBtn.type = 'button';
         openBtn.onclick = () => { haptic(10); showPortrait(name, slots.fullbody ? 'fullbody' : ''); };
-        overlay.append(openBtn);
+        bannerActions.append(openBtn);
+      }
+      if (bannerActions.childElementCount > 0) {
+        overlay.append(bannerActions);
       }
       banner.append(img, scrim, overlay);
       card.append(banner);
@@ -8786,6 +9037,73 @@
       assetRow.append(assetLbl, assetRefreshBtn);
       ambGroup.append(assetRow);
       pane.append(ambGroup);
+
+      const greetGroup = node('section', 'pref-group');
+      greetGroup.append(node('h3', '', '角色入场语音'));
+      greetGroup.append(
+        mkSwitchRow(
+          '点开角色播放语音',
+          '切入「人物羁绊」或展开立绘时按防线/堕落三阶段播报本地预录语音（剧情播报中自动礼让，20 秒内不重复）',
+          [[true, '开启'], [false, '静音']],
+          prefs.charGreetings,
+          v => { prefs.charGreetings = v; savePrefs(); }
+        )
+      );
+      const gVolRow = node('div', 'pref-row');
+      const gVolLbl = node('div', 'pref-row-label');
+      const gVolPct = Math.round((Number(prefs.charGreetingVolume) || 0.9) * 100);
+      const gVolSpan = node('span', '', `当前角色语音音量：${gVolPct}%（起播时自动压低背景音）`);
+      gVolLbl.append(node('strong', '', '角色语音音量'), gVolSpan);
+      const gVolCtrl = node('div', 'audio-vol-wrap');
+      const gVolSlider = node('input', 'audio-vol-slider');
+      gVolSlider.type = 'range';
+      gVolSlider.min = '20';
+      gVolSlider.max = '100';
+      gVolSlider.step = '5';
+      gVolSlider.value = String(gVolPct);
+      gVolSlider.oninput = () => {
+        const pct = Math.max(20, Math.min(100, Number(gVolSlider.value) || 90));
+        prefs.charGreetingVolume = +(pct / 100).toFixed(2);
+        gVolSpan.textContent = `当前角色语音音量：${pct}%（起播时自动压低背景音）`;
+        savePrefs();
+      };
+      gVolCtrl.append(gVolSlider);
+      gVolRow.append(gVolLbl, gVolCtrl);
+      greetGroup.append(gVolRow);
+
+      const gMap = audioAssets?.greetings || {};
+      const gNames = Object.keys(gMap).filter(k => countGreetingClips(k) > 0);
+      const gTotal = countAllGreetingClips();
+      const gSummary = gNames.map(k => `${k} ${countGreetingClips(k)} 条`).join(' · ');
+      const gAssetRow = node('div', 'pref-row');
+      const gAssetLbl = node('div', 'pref-row-label');
+      gAssetLbl.append(
+        node('strong', '', gTotal > 0 ? `已挂载角色入场语音（共 ${gTotal} 条）` : '等待放入角色入场语音'),
+        node(
+          'span',
+          '',
+          gTotal > 0
+            ? `已加载：${gSummary}（目录：txt文件/audio/greetings/<角色名>/）`
+            : '将预录音频（支持 s1_/s2_/s3_/night_ 前缀或任意 .mp3/.ogg/.wav）放入 txt文件/audio/greetings/<角色名>/ 后点刷新即刻生效。'
+        )
+      );
+      const gRefreshBtn = node('button', 'btn-outline', '刷新检测');
+      gRefreshBtn.type = 'button';
+      gRefreshBtn.onclick = async () => {
+        haptic(8);
+        gRefreshBtn.disabled = true;
+        try {
+          await loadAudioAssets(true);
+          const n = countAllGreetingClips();
+          toast(n > 0 ? `检测到 ${n} 条角色入场语音` : '暂未在 txt文件/audio/greetings/ 检测到音频文件');
+          renderWorld(true);
+        } finally {
+          gRefreshBtn.disabled = false;
+        }
+      };
+      gAssetRow.append(gAssetLbl, gRefreshBtn);
+      greetGroup.append(gAssetRow);
+      pane.append(greetGroup);
       return pane;
     }
 
@@ -8916,6 +9234,8 @@
   function openHub(tab = 'host', charName = '') {
     const dlg = $('worldDialog');
     const wasOpen = Boolean(dlg?.open);
+    const prevTab = activeHubTab;
+    const prevChar = selectedChar;
     haptic(8);
     uiCue(wasOpen ? 'tab' : 'sheet_open');
     activeHubTab = tab;
@@ -8924,6 +9244,14 @@
     if (tab === 'shop') void loadShop();
     renderWorld(true);
     if (!wasOpen && dlg) dlg.showModal();
+    if (tab === 'roster') {
+      if (!wasOpen || prevTab !== 'roster' || prevChar !== selectedChar) {
+        if (prevChar && prevChar !== selectedChar) stopCharGreeting();
+        playCharGreeting(selectedChar, { manual: false });
+      }
+    } else {
+      stopCharGreeting();
+    }
   }
 
   function openConnectionDialog() {
@@ -10268,9 +10596,15 @@
     btn.onclick = () => {
       haptic(8);
       uiCue('tab');
+      const prevTab = activeHubTab;
       activeHubTab = btn.dataset.tab;
       if (activeHubTab === 'shop') void loadShop();
       renderWorld(true);
+      if (activeHubTab === 'roster') {
+        if (prevTab !== 'roster') playCharGreeting(selectedChar, { manual: false });
+      } else {
+        stopCharGreeting();
+      }
     };
   });
 
@@ -10405,6 +10739,15 @@
       renderHistoryDialog();
     };
   });
+
+  if ($('portraitVoiceBtn')) {
+    $('portraitVoiceBtn').dataset.sfxHandled = '1';
+    $('portraitVoiceBtn').onclick = () => {
+      if (!portraitName) return;
+      haptic(8);
+      playCharGreeting(portraitName, { manual: true });
+    };
+  }
 
   $('portraitStatsBtn').onclick = () => {
     const target = portraitName;
@@ -11491,6 +11834,12 @@
       if (e.target === dlg) { haptic(6); uiCue('sheet_close'); dlg.close(); }
     });
   });
+  if ($('worldDialog')) {
+    $('worldDialog').addEventListener('close', () => stopCharGreeting());
+  }
+  if ($('portraitDialog')) {
+    $('portraitDialog').addEventListener('close', () => stopCharGreeting());
+  }
 
   // Global Delegated Tactile SFX Fallback (Guarantees Zero Dead/Silent Buttons; 42ms Anti-Double-Fire Built Into Engine)
   document.addEventListener('click', e => {
@@ -11648,6 +11997,7 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       stopVoice();
+      stopCharGreeting();
       pauseAmbient();
       closeSSE();
     } else {
@@ -11666,6 +12016,7 @@
       clearInkCommit();
     }
     stopVoice();
+    stopCharGreeting();
     pauseAmbient();
     closeSSE();
     urls.clear();
