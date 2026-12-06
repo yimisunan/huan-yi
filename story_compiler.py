@@ -118,6 +118,7 @@ _OPT_LINE_RE = re.compile(
 )
 _OPT_INLINE_MOVE_RE = re.compile(r'^\s*\[(?i:MOVE)[:：]\s*([^\]]+?)\s*\]\s*')
 _OPT_TRAILING_MOVE_RE = re.compile(r'\s*\[(?i:MOVE)[:：]\s*([^\]]+?)\s*\]\s*[。.]?\s*$')
+_OPT_ANY_MOVE_RE = re.compile(r'\s*\[(?i:MOVE)[:：]\s*([^\]]+?)\s*\]\s*')
 _DEFAULT_DECISION_PROMPT = '此刻，你准备怎么回应？'
 _INTIMATE_TURN_RE = re.compile(
     r'强吻|亲吻|舌吻|拥吻|轻吻|热吻|吻(?:上|住|下|向|过|了|进|着|落|她|在)|抚摸|爱抚|轻揉|揉捏|按摩|按揉|摩挲|轻抚|抚过|贴近|凑近|抱紧|抱住|抱起|搂住|搂腰|掐腰|揽住|拉进怀里|依偎|贴住|靠在怀里|压倒|推倒|扑倒|按倒|壁咚|坐到腿上|抱上床|抱进卧室|上床|反锁房门|反锁|关灯|'
@@ -295,7 +296,7 @@ def compile_relationships(root, cast, references=()):
         },
         'beliefs': beliefs,
         'forms': forms,
-        'rule': '称谓为合法候选（f正式/r放松/b商务/i私密亲密，未单列场合沿用f或r；s自称/a称呼），可用我/你或省略；徐念薇系徐志北二姐/养姐，禁误称妹妹；常规/公开场对母亲/姐姐/嫂子/大哥禁直呼名字，i私密称谓仅对独处或失守对象生效、禁扩散；绝密仅限known_only_by，禁向unknown_by_present泄露。',
+        'rule': '称谓为合法候选（f正式/r放松/b商务/i私密亲密，未单列沿用f或r；s自称/a称呼），勿句句机械复读，但每幕亲属对白须按场合自然带出1～2声称呼或自称（妈/沈董、嫂子/小叔、姐/二姐、大哥/哥）避免通篇裸「你」；徐念薇系徐志北二姐/养姐禁误称妹妹；常规场对母/姐/嫂/兄禁直呼名，i私密称谓仅对独处失守对象生效；绝密仅限known_only_by禁向unknown_by_present泄露。',
     }
 
 
@@ -1652,7 +1653,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                     '顺着戏流自然完成 2～4 个来回的完整口语复句交锋（[D:徐志北] 零标签、防呆≤10句），红线收口在「不代做新重大决定、新承诺、转场与未授权肢体越界」，称呼沿用玩家原词。\n'
                 )
                 action_line_rule = (
-                    '   [A:角色姓名] 具体动作（在场人物或徐志北；零声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
+                    '   [A:角色姓名] 具体动作（谁动写谁，切到「你」另起[A:徐志北]；零声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
                 )
                 dialogue_line_rule = (
                     '   [D:角色姓名] 纯开口台词（限在场cast或自然连贯的 [D:徐志北]；无外层引号及动作旁白；三女主按 narrative.dialogue_tts 使用导演词 [...]、点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
@@ -1663,7 +1664,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                     '称呼沿用原词，不代做新重大决定、承诺、转场或未授权越界。\n'
                 )
                 action_line_rule = (
-                    '   [A:角色姓名] 具体动作（在场人物或徐志北；零声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
+                    '   [A:角色姓名] 具体动作（谁动写谁，切到「你」另起[A:徐志北]；零声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
                 )
                 dialogue_line_rule = (
                     '   [D:角色姓名] 纯开口台词（限在场cast或≤5句忠实 [D:徐志北]；无外层引号及动作旁白；三女主按 narrative.dialogue_tts 使用导演词 [...]、点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
@@ -1673,7 +1674,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                     '   - 主角具身在场（仅动作感官·「你」视角）：不输出 [D:徐志北]；[N]/[A:徐志北]全程用「你」演进玩家行动、间接追问、触感与自主神经生理本能反应，保持第一视角代入感。\n'
                 )
                 action_line_rule = (
-                    '   [A:角色姓名] 具体动作（在场人物或徐志北；玩家提问用 [A:徐志北]/[N] 间接表达，不输出 [D:徐志北]；零声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
+                    '   [A:角色姓名] 具体动作（谁动写谁，切到「你」另起[A:徐志北]，不输出 [D:徐志北]；零声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
                 )
                 dialogue_line_rule = (
                     '   [D:角色姓名] 纯开口台词（仅限在场cast，不输出 [D:徐志北] 或场外对白；无外层引号及动作旁白；三女主按 narrative.dialogue_tts 使用导演词 [...]、点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
@@ -1707,7 +1708,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                 '   A: 或 A[MOVE:登记地点]: 日常互动（2体力，中性无接触）— 推进信息/换话题推进或自然转场（≤500字）\n'
                 '   B: 或 B[MOVE:登记地点]: 社交接触（5体力，礼仪接触）— 破冰升温或借突发意外合法近身解围（≤500字）\n'
                 '   C: 或 C[MOVE:登记地点]: 主动行为（8体力）— 破局亮牌/借暧昧或诱惑信号主动压近试探（≤500字）\n'
-                '   转场标记：选项实质包含离开当前地点前往 delta.available_destinations 中另一开放地点时，在字母后标 [MOVE:登记地点]。\n'
+                '   转场标记：选项实质包含离开当前地点前往 delta.available_destinations 中另一开放地点时，紧跟字母标 A[MOVE:登记地点]:（勿嵌在句中）。\n'
                 '3. 只读工具边界：设定与状态已由程序交付，无需重读规则文件；仅当玩家追问极早旧史时按 delta 许可路径行号调用 read_file_part 补查。不写文件、不执行命令。'
             )
         else:
@@ -2138,6 +2139,64 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
                     omni_t_hits += 1
     if omni_t_hits >= 1:
         parts.append('近幕[T:]心声偏像旁观者点评局势，本幕[T:]请写当下最直白、零滤镜的个人直觉、私心悸动或鲜活吐槽，像人脑子里刚闪过的真念头。')
+
+    # 11. Kinship address drought detector (all 4 core family relationships: mother/sister-in-law/elder-sister/elder-brother)
+    if len(last2) >= 2 and current_cast:
+        _kinship_specs = (
+            ('沈知韫', re.compile(r'妈|母亲|沈董|知韫|儿子'), '「妈」（公场「沈董」）'),
+            ('苏婉青', re.compile(r'嫂子|嫂嫂|小叔|婉青'), '「嫂子 / 小叔」'),
+            ('徐念薇', re.compile(r'二姐|姐姐|(?<!大)姐|念薇'), '「姐 / 二姐」'),
+            ('徐承邺', re.compile(r'大哥|承邺哥|(?<!大)哥|徐总'), '「大哥 / 哥」（公场「徐总」）'),
+        )
+        cast_set = set(current_cast)
+        missing_kin_cues = []
+        for rel_name, kin_rx, sample_hint in _kinship_specs:
+            if rel_name not in cast_set:
+                continue
+            rel_d_lines = []
+            for turn in last2:
+                for m in (turn.get('messages') or ()):
+                    if (
+                        isinstance(m, dict)
+                        and m.get('kind') == 'dialogue'
+                        and m.get('speaker') in ('徐志北', rel_name)
+                        and isinstance(m.get('text'), str)
+                    ):
+                        rel_d_lines.append(m['text'])
+            if len(rel_d_lines) >= 8 and not any(kin_rx.search(t) for t in rel_d_lines):
+                missing_kin_cues.append(f'{rel_name}({sample_hint})')
+        if missing_kin_cues:
+            parts.append(
+                f'近两幕与{"、".join(missing_kin_cues[:2])}对白全用裸「你」，本幕请在打招呼、话锋转折或暧昧反差处自然带出1～2声符合场合的亲属称呼或自称，放大身份张力（勿句句机械复读）。'
+            )
+
+    # 12. Sensual visual motif / simile near-duplicate repetition detector across recent 3 turns
+    if len(recent_turns) >= 2:
+        _sensual_motif_clusters = (
+            ('黑丝透肤/粉白光', re.compile(r'黑丝|丝网|丝袜'), re.compile(r'雪白|粉白|温润的粉|透出|透成')),
+            ('高跟鞋半脱/悬晃', re.compile(r'高跟鞋|细跟|鞋尖|鞋腔|鞋后跟'), re.compile(r'半脱|半褪|悬着|挂在|晃|脱离足尖|悬空')),
+            ('衬衫扣/领口绷褶', re.compile(r'衬衫|衣襟|扣子'), re.compile(r'绷|褶|阴影|深沟|沟壑')),
+            ('吊带滑肩/36D深沟', re.compile(r'吊带|肩带'), re.compile(r'滑|36D|深沟|抽褶')),
+            ('碎发贴颈/腕骨颜料', re.compile(r'碎发|后颈|腕骨'), re.compile(r'贴|颜料|炭灰')),
+            ('耳根/耳垂泛红', re.compile(r'耳根|耳尖|耳垂'), re.compile(r'红|粉|烫')),
+        )
+        repeated_motifs = []
+        for label, rx_a, rx_b in _sensual_motif_clusters:
+            hit_turns = 0
+            for turn in recent_turns[-3:]:
+                na_blob = '\n'.join(
+                    str(m.get('text') or '')
+                    for m in (turn.get('messages') or ())
+                    if isinstance(m, dict) and m.get('kind') in ('narration', 'action')
+                )
+                if na_blob and rx_a.search(na_blob) and rx_b.search(na_blob):
+                    hit_turns += 1
+            if hit_turns >= 2:
+                repeated_motifs.append(label)
+        if repeated_motifs:
+            parts.append(
+                f'近两幕反复写了同套感官比喻[{" / ".join(repeated_motifs[:2])}]，本幕请切换全新部位或改写体温、触感、气味、衣料声响与神态反差，避免近似句式复读。'
+            )
 
     return ' '.join(parts)
 
@@ -2622,16 +2681,35 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     if cast:
         _heroines_here = [c for c in cast if c in PEOPLE]
         if _heroines_here:
-            _gaze_focus_map = {
-                '沈知韫': '沈知韫（收腰衬衫胸前饱满弧度、包臀裙/缎裙绷出的丰腴腰臀线、超薄黑丝美腿与雪白玉足）',
-                '苏婉青': '苏婉青（深领雪白锁骨与饱满36D深沟弧度、纤细软腰与丰盈臀线）',
-                '徐念薇': '徐念薇（冷白修长美腿、细窄腰臀轮廓、细腻冷白玉手与纤细腕骨）',
+            _gaze_facets_map = {
+                '沈知韫': (
+                    '超薄黑丝包裹的修长小腿、纤细脚踝与玉足鞋尖微动',
+                    '收腰衬衫领口绷紧的成熟饱满胸线、雪白锁骨与冷调幽兰香',
+                    '高腰包臀裙/缎裙绷出的丰腴腰臀弧度、交叠腿根与衣料光泽',
+                    '高挽盘发下的雪白后颈、耳垂潮红与掌权者威严松动瞬间',
+                ),
+                '苏婉青': (
+                    '深领蕾丝下丰盈饱满的36D胸线、雪白深沟与细肩带勒痕',
+                    '修身裙/吊带勾出的纤细软腰、丰盈圆润臀线与俯身弧度',
+                    '暖甜沐浴体香、温润雪颈、泛红耳根与局促抿唇眼神',
+                    '柔软裙摆下白皙匀称的小腿、凉拖脚踝与柔顺垂落发丝',
+                ),
+                '徐念薇': (
+                    '冷白修长玉手、清瘦精致腕骨与指尖微动/颜料痕迹',
+                    '高脚凳/裙摆下冷白修长美腿与收腰勾出的纤韧腰臀轮廓',
+                    '散落碎发的冷白后颈、清瘦锁骨与清冽皂香/松节油气味',
+                    '清冷眉眼一瞬失神、极易透红的耳尖与嘴硬紧绷时的呼吸轻乱',
+                ),
             }
-            _focus_str = '；'.join(_gaze_focus_map[h] for h in _heroines_here if h in _gaze_focus_map)
+            _gaze_seed = len(history or new_history_only or ()) + int(delta.get('scene_turns_in_place') or 0)
+            _focus_str = '；'.join(
+                f'{h}（本幕优先切入角度：{_gaze_facets_map[h][_gaze_seed % len(_gaze_facets_map[h])]}）'
+                for h in _heroines_here if h in _gaze_facets_map
+            )
             delta['pov_gaze_anchor'] = (
-                '【第二人称「你」随身视距、肉感显影与生理悸动】'
+                '【第二人称「你」随身视距、轮换肉感显影与生理悸动】'
                 '1) [N]与[A:徐志北]全程用第二人称「你」贴紧眼下机位、掌心温度与身体距离，[T:徐志北]用「我」；'
-                f'2) 顺着俯视、平视或半蹲仰视的真实视线，把眼前美人的曼妙身段、衣料绷紧弧度、雪白肌肤光泽与禁欲身份反差写活写勾人（重点：{_focus_str}），同时自然写出你藏不住的生理悸动——目光黏在曲线上移不开、喉头发紧、小腹泛起躁意或近距贴触时下身不受控发烫发硬，与理智拉扯得越真越带感；'
+                f'2) 顺着俯视、平视或半蹲仰视的真实视线，把眼前美人的曼妙身段、衣料绷紧、肌肤光泽与禁欲身份反差写活写勾人（{_focus_str}；避免连续两幕重复同套比喻或只盯同一部位），同时自然写出你藏不住的生理悸动——目光黏在曲线上移不开、喉头发紧、小腹泛起躁意或近距贴触时下身不受控发烫发硬，与理智拉扯得越真越带感；'
                 '3) 保持美人细腻饱满的视觉质感，不用「青筋」「骨节分明」「踝骨凸出个尖」「一屁股坐下」等枯涩出戏词。'
             )
         _pm_sens = _parse_panel_map((state or {}).get('panels', []))
@@ -3355,7 +3433,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '「首次」「深度操控_首次」「内射_首次核爆」「同质化免疫_回合2/3」「小憩单日限次」「失眠防叠加」「状态_空耗惩罚」「生理_危险期」均由后端自动派生拦截，只需标注基础事件。'
             '【日常礼仪防误标】正常母子/姐弟礼仪照料、拢衣挪椅、发夹衣角意外勾挂、社交微窘耳红或主角单方面视觉吸引/不受控生理起反应（无实际越界触碰）一律禁打心理破冰_暧昧试探/C烈度_*/刺激_物理/欲拒还迎_嘴硬心软。'
             '多档标签判准速查（严禁自造白名单外标签）：'
-            '心理破冰_暧昧试探(仅羞耻>70且有主动言语撩拨/明确越界拉近时打-1，日常A档与纯社交窘迫禁打)、'
+            '心理破冰_暧昧试探(仅羞耻>70且有主动言语撩拨，或B/C档发生带撩拨意味的敏感近触[如隔丝袜握足/贴触腕腰颈]并引发耳红发抖屏息心慌时打-1，纯礼仪照料与A档禁打)、'
             'C烈度_轻度(挑逗/近压/非敏试探)、C烈度_中度(亲吻/隔衣贴合/轻敏触)、C烈度_深度(褪衣/敏带抚弄/口交，仅限C档)、C烈度_重度(性交/强破，仅限C档)；'
             '高潮_轻度累积(敏感带爱抚/挑逗喘息发软)、高潮_中度累积(持续密集快感)、高潮_重度累积(临近绝顶痉挛)、触发高潮_绝顶清算(明确绝顶)；'
             '刺激_视觉(凝视/暴露)、刺激_嗅觉(贴颈/体香)、刺激_听觉(耳语/喘息)、刺激_物理(仅已发生的明确色情/亲密抚触；日常A档、拢衣挪椅、发夹袖扣意外勾挂及将撞未撞/纯走光/礼貌递物扶人禁打)；'
@@ -3795,6 +3873,42 @@ def _clean_stray_markdown_bold(text, *, kind, speaker):
     return _MD_BOLD_RE.sub(_repl, text)
 
 
+_PROTAG_ACT_LEAD_RE = re.compile(
+    r'^你(?:没|伸|探|站|坐|起身|俯|蹲|半蹲|抬|握|接|推|拉|扣|扶|转|走|停|笑|凑|把|顺势|就势|顺手|低头|抬头|手掌|手指|指尖|双手|一步|向前|上前|迈|按|捏|端|拿|放|靠|贴|搂|抱|压|轻|缓|径直|直接|慢慢|微|先|这|才|一)'
+)
+
+
+def _split_mixed_protagonist_action(who, text):
+    """Split a non-protagonist [A:who] node if a sentence boundary cleanly transitions into a protagonist '你' action."""
+    if not who or who == '徐志北' or not text or len(text) < 12 or '你' not in text:
+        return [{'kind': 'action', 'speaker': who, 'text': text}]
+    in_quote = 0
+    opens = '“「『"'
+    closes = '”」』"'
+    n = len(text)
+    for i, ch in enumerate(text):
+        if ch in opens and not (ch == '"' and in_quote > 0):
+            in_quote += 1
+            continue
+        if ch in closes and in_quote > 0:
+            in_quote -= 1
+            continue
+        if in_quote > 0:
+            continue
+        if ch in '。！？!?…':
+            j = i + 1
+            while j < n and text[j] in '。！？!?… \t':
+                j += 1
+            prefix = text[:j].strip()
+            suffix = text[j:].strip()
+            if len(prefix) >= 4 and len(suffix) >= 6 and _PROTAG_ACT_LEAD_RE.match(suffix):
+                return [
+                    {'kind': 'action', 'speaker': who, 'text': prefix},
+                    {'kind': 'action', 'speaker': '徐志北', 'text': suffix},
+                ]
+    return [{'kind': 'action', 'speaker': who, 'text': text}]
+
+
 def _normalize_stream_node(kind, who, body):
     text = (body or '').strip()
     if not text:
@@ -3806,7 +3920,7 @@ def _normalize_stream_node(kind, who, body):
     if kind == 'action':
         cleaned = _ANY_XML_TAG_RE.sub('', _DRAMA3_XML_STRIP_RE.sub('', _ANY_VOICE_BRACKET_RE.sub('', text))).strip() or text
         cleaned = _clean_stray_markdown_bold(cleaned, kind='action', speaker=who)
-        return [{'kind': 'action', 'speaker': who, 'text': cleaned}]
+        return _split_mixed_protagonist_action(who, cleaned)
     if kind == 'thought':
         cleaned = _ANY_XML_TAG_RE.sub('', _DRAMA3_XML_STRIP_RE.sub('', _ANY_VOICE_BRACKET_RE.sub('', text))).strip() or text
         cleaned = _clean_stray_markdown_bold(cleaned, kind='thought', speaker=who)
@@ -3898,6 +4012,11 @@ def _parse_decision_lines(decision_lines, valid_destinations=None, location_alia
                     if tm:
                         raw_move = tm.group(1)
                         opt_text = _clean_decision_field(opt_text[:tm.start()])
+                    else:
+                        am = _OPT_ANY_MOVE_RE.search(opt_text)
+                        if am:
+                            raw_move = am.group(1)
+                            opt_text = _clean_decision_field((opt_text[:am.start()] + opt_text[am.end():]).strip())
             opts[letter] = opt_text
             op = _resolve_option_move(raw_move, valid_destinations, location_aliases, current_location)
             if op:
@@ -3918,6 +4037,13 @@ def _parse_decision_lines(decision_lines, valid_destinations=None, location_alia
                     if op:
                         opt_ops[active_field] = op
                     merged_opt = _clean_decision_field(merged_opt[:tm.start()])
+                else:
+                    am = _OPT_ANY_MOVE_RE.search(merged_opt)
+                    if am:
+                        op = _resolve_option_move(am.group(1), valid_destinations, location_aliases, current_location)
+                        if op:
+                            opt_ops[active_field] = op
+                        merged_opt = _clean_decision_field((merged_opt[:am.start()] + merged_opt[am.end():]).strip())
             opts[active_field] = merged_opt
         elif active_field == 'prompt':
             prompt = _clean_decision_field((prompt + ' ' + line).strip())

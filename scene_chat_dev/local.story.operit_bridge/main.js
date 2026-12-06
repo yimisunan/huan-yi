@@ -957,6 +957,42 @@ function unwrapStreamFenceJs(text) {
     return src.replace(/^\s*```[a-zA-Z0-9_-]*\r?\n/, '').replace(/\r?\n?```\s*$/, '');
 }
 
+const STREAM_PROTAG_ACT_LEAD_RE = /^你(?:没|伸|探|站|坐|起身|俯|蹲|半蹲|抬|握|接|推|拉|扣|扶|转|走|停|笑|凑|把|顺势|就势|顺手|低头|抬头|手掌|手指|指尖|双手|一步|向前|上前|迈|按|捏|端|拿|放|靠|贴|搂|抱|压|轻|缓|径直|直接|慢慢|微|先|这|才|一)/;
+
+function splitMixedProtagonistActionJs(speaker, text) {
+    if (!speaker || speaker === '徐志北' || !text || text.length < 12 || !text.includes('你')) {
+        return [{ kind: 'action', speaker, text }];
+    }
+    let inQuote = 0;
+    const opens = '“「『"';
+    const closes = '”」』"';
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (opens.includes(ch) && !(ch === '"' && inQuote > 0)) {
+            inQuote++;
+            continue;
+        }
+        if (closes.includes(ch) && inQuote > 0) {
+            inQuote--;
+            continue;
+        }
+        if (inQuote > 0) continue;
+        if ('。！？!?…'.includes(ch)) {
+            let j = i + 1;
+            while (j < text.length && '。！？!?… \t'.includes(text[j])) j++;
+            const prefix = text.slice(0, j).trim();
+            const suffix = text.slice(j).trim();
+            if (prefix.length >= 4 && suffix.length >= 6 && STREAM_PROTAG_ACT_LEAD_RE.test(suffix)) {
+                return [
+                    { kind: 'action', speaker, text: prefix },
+                    { kind: 'action', speaker: '徐志北', text: suffix },
+                ];
+            }
+        }
+    }
+    return [{ kind: 'action', speaker, text }];
+}
+
 function normalizeStreamNodeJs(kind, speaker, rawBody) {
     let text = String(rawBody || '').trim();
     if (!text) return [];
@@ -966,7 +1002,7 @@ function normalizeStreamNodeJs(kind, speaker, rawBody) {
     }
     if (kind === 'action') {
         const cleaned = stripAllVoiceAndXmlJs(text) || text;
-        return [{ kind: 'action', speaker, text: cleaned }];
+        return splitMixedProtagonistActionJs(speaker, cleaned);
     }
     if (kind === 'thought') {
         let cleaned = stripAllVoiceAndXmlJs(text) || text;

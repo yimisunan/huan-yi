@@ -1636,6 +1636,112 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertTrue(sc._needs_intimate_zone1(warm_state, ''))
         self.assertFalse(sc._needs_intimate_zone1(calm_state, ''))
 
+    def test_kinship_drought_sensual_rotation_mixed_action_split_and_mid_move(self):
+        # 1. Kinship address drought radar across all 4 core family lines (mother / sister-in-law / elder-sister / elder-brother)
+        bare_you_hist = [
+            {'id': 'k1', 'messages': [
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '你这咖啡都凉透了，别老拿凉咖啡顶着晚饭。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[dry] 你倒是查得清楚，连我抽屉里放什么都知道。'},
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '上回你喝两口就说太咸，这回我先尝过了。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[warm] 行了，坐下吧，站着我仰头说话累。'},
+            ]},
+            {'id': 'k2', 'messages': [
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '你这只鞋挂了一晚上，我看着难受。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[wary] 干什么，就喝个汤还得起身巡场子。'},
+                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '那你刚才干嘛往回缩，明天我还接着送。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[teasing] 明天还送？你确定你坚持得了。'},
+            ]},
+        ]
+        kin_hint = sc.analyze_recent_prose_rhythm(bare_you_hist, current_cast=['沈知韫'], intimate_active=False)
+        self.assertIn('全用裸「你」', kin_hint)
+        self.assertIn('沈知韫', kin_hint)
+
+        # Adding natural kinship address suppresses the drought cue immediately
+        natural_kin_hist = json.loads(json.dumps(bare_you_hist, ensure_ascii=False))
+        natural_kin_hist[0]['messages'][0]['text'] = '妈，你这咖啡都凉透了，别老拿凉咖啡顶着晚饭。'
+        self.assertNotIn('全用裸「你」', sc.analyze_recent_prose_rhythm(natural_kin_hist, current_cast=['沈知韫'], intimate_active=False))
+
+        # Verify sister-in-law & elder-sister drought cues work symmetrically
+        su_hist = json.loads(json.dumps(bare_you_hist, ensure_ascii=False))
+        for t in su_hist:
+            for m in t['messages']:
+                if m['speaker'] == '沈知韫':
+                    m['speaker'] = '苏婉青'
+        self.assertIn('苏婉青', sc.analyze_recent_prose_rhythm(su_hist, current_cast=['苏婉青'], intimate_active=False))
+
+        # 2. Sensual motif near-duplicate repetition radar catches real save Seg 1/2/4 black-silk/heel repeats
+        repeat_sensual_hist = [
+            {'id': 'r1', 'messages': [
+                {'kind': 'narration', 'speaker': '', 'text': '超薄的黑丝绷在足背上，把底下雪白皮肉全透出来，泛着温润的粉白光，细跟鞋虚虚挂在足尖上一晃。'},
+            ]},
+            {'id': 'r2', 'messages': [
+                {'kind': 'narration', 'speaker': '', 'text': '超薄黑丝从脚背绷上去，底下雪白的皮肉透成温润粉白光，尖头细跟鞋半褪着悬空轻晃。'},
+            ]},
+        ]
+        rep_hint = sc.analyze_recent_prose_rhythm(repeat_sensual_hist, current_cast=['沈知韫'], intimate_active=False)
+        self.assertIn('黑丝透肤/粉白光', rep_hint)
+        self.assertIn('高跟鞋半脱/悬晃', rep_hint)
+
+        # 3. 4-facet deterministic rotation in pov_gaze_anchor yields 4 distinct focal cues across consecutive turns
+        proj = {'text': '', 'current': None, 'index': [], 'transfers': {}, 'limits': {}}
+        st_shen = dict(self.state, location='公司', cast=['沈知韫'])
+        gaze_anchors = set()
+        for n_hist in range(4):
+            fake_hist = [{'id': f'h{i}', 'messages': []} for i in range(n_hist)]
+            d_obj = json.loads(sc.build_user_delta(
+                ROOT, st_shen, proj, fake_hist, [], '聊聊近况', None,
+                None, None, None, {'clock': {'day': 1, 'time': '20:00'}, 'memory_round': 1, 'phase': 'ready'},
+                self.memory_text, include_full_anchor=False, mode='dual_stream_v2', protagonist_style='natural',
+            ))
+            gaze_anchors.add(d_obj.get('pov_gaze_anchor', ''))
+        self.assertEqual(len(gaze_anchors), 4)
+
+        # 4. Deterministic [A:non-protagonist] mixed protagonist action auto-split (Python + JS parity)
+        raw_mixed = (
+            '[A:沈知韫] 她把碗放下，那只脚却还悬着。你没起身，手掌就势从鞋后跟挪上去，覆在她绷起的足背上。\n'
+            '[A:沈知韫] 她抬眼看着你，把碗往你手边推了半寸。\n'
+            '[D:沈知韫] [soft] 别总站着，过来坐。\n'
+            '---DECISION---\n'
+            'PROMPT: 她看着你。\n'
+            'A: 不追问，顺势告退[MOVE:徐家主宅]，临走只留一句“汤记得喝完”。\n'
+            'B: 替她把凉咖啡端开\n'
+            'C: 顺势坐到她手边\n'
+        )
+        parsed = sc.parse_stream_story(
+            raw_mixed, allowed_speakers=['沈知韫'], partial=False,
+            valid_destinations=['徐家主宅', '公司', '市中心顶层公寓', '工作室', '大学'],
+            current_location='公司', allow_player_dialogue=True,
+        )
+        msgs = parsed['messages']
+        self.assertEqual(msgs[0], {'kind': 'action', 'speaker': '沈知韫', 'text': '她把碗放下，那只脚却还悬着。'})
+        self.assertEqual(msgs[1], {'kind': 'action', 'speaker': '徐志北', 'text': '你没起身，手掌就势从鞋后跟挪上去，覆在她绷起的足背上。'})
+        # Non-protagonist action merely mentioning "你" as object MUST NOT be split
+        self.assertEqual(msgs[2], {'kind': 'action', 'speaker': '沈知韫', 'text': '她抬眼看着你，把碗往你手边推了半寸。'})
+
+        # 5. Mid-sentence [MOVE:徐家主宅] extracts move_player operation AND strips raw tag from button text
+        opt_a = parsed['decision']['options'][0]
+        self.assertEqual(opt_a.get('operation'), {'code': 'move_player', 'destination': '徐家主宅'})
+        self.assertNotIn('[MOVE:', opt_a['text'])
+        self.assertIn('顺势告退，临走只留一句', opt_a['text'])
+
+        # 6. JS bridge normalizeStreamNodeJs parity check
+        import subprocess
+        js_code = (
+            "const fs = require('fs');"
+            "const src = fs.readFileSync('scene_chat_dev/local.story.operit_bridge/main.js', 'utf8');"
+            "const start = src.indexOf('const STREAM_TAG_RE');"
+            "const end = src.indexOf('function normalizeSettlementJson');"
+            "const fn = new Function('const MAX_PLAYER_DIALOGUE_PER_TURN = 10;\\n' + src.slice(start, end) + '; return parseStreamMessages;')();"
+            "const out = fn('[A:沈知韫] 她把碗放下，那只脚却还悬着。你没起身，手掌就势从鞋后跟挪上去。\\n[A:沈知韫] 她抬眼看着你，把碗推了半寸。\\n', ['沈知韫'], true, true);"
+            "console.log(JSON.stringify(out));"
+        )
+        proc = subprocess.run(['node', '-e', js_code], cwd=str(ROOT), capture_output=True, text=True, check=True)
+        js_msgs = json.loads(proc.stdout.strip())
+        self.assertEqual(len(js_msgs), 3)
+        self.assertEqual(js_msgs[0]['speaker'], '沈知韫')
+        self.assertEqual(js_msgs[1]['speaker'], '徐志北')
+        self.assertEqual(js_msgs[2]['speaker'], '沈知韫')
+
 
 if __name__ == '__main__':
     unittest.main()
