@@ -134,13 +134,14 @@ flowchart LR
 
 ### 2.3 `txt文件/关系称谓库.json` 与 `关系称谓查询.jsonl`
 - 原库精确 8 键：`version: 1`、`entities`（`{short, status: "active"|"deceased"|"category"}`）、`types`（`{layer: "blood"|"social"|"legal", roles: []|[r1,r2]}`）、`facts`（`{type, subject, object, known_by: "*"|[entity...], text}`，同层无序实体对禁止重复或反向双写）、`roles`（`{label, self:{formal,relaxed,business,intimate}, address:{formal,relaxed,business,intimate}}`）、`title_rules`（支持可选 `target: "self" | "address"` 精准指定合入自称或称呼候选）、`beliefs`（`{holder, text}`）、`selection`（`{optional: true, rule}`）。
-- 当前数据基线：7 个实体（5 活跃：沈知韫/苏婉青/徐念薇/徐承邺/徐志北；1 已故：徐家亡父；1 类别：次要NPC）、12 条公开事实 `R01–R12` + 1 条私有绝密 `K01`（`known_by: ["沈知韫"]`）、**5 条身份称谓规则**（`次要NPC → 苏婉青`：`少奶奶`/`苏女士`；`→ 沈知韫`：`沈董`/`董事长`；`→ 徐念薇`：`徐小姐`/`二小姐`；`→ 徐承邺`：`大少爷`/`徐总`/`徐先生`；`→ 徐志北`：`二少爷`/`徐少爷`/`徐先生`）、3 条信念 `B01–B03`，以及针对三女主私密失防语境的 `intimate` 场合专属称谓表。`relationship_query.py` 内置 `ELDER_ROLES` 与 `SENIOR_ADDRESS_ROLES`（纳入养姐/养兄/嫂子），常规场合自动剔除尊长及 `次要NPC` 直呼简称，常规自称仅晚辈面向长辈附带简称，`intimate` 场合保留显式失防称谓且仅对独处/失守的特定对象单独生效。
+- 当前数据基线：7 个实体（5 活跃：沈知韫/苏婉青/徐念薇/徐承邺/徐志北；1 已故：徐家亡父；1 类别：次要NPC）、12 条公开事实 `R01–R12` + 1 条私有绝密 `K01`（`known_by: ["沈知韫", "徐志北"]`，瑞士不可撤销遗嘱与 21 岁资质审核底盘）、**5 条身份称谓规则**（`次要NPC → 苏婉青`：`少奶奶`/`苏女士`；`→ 沈知韫`：`沈董`/`董事长`；`→ 徐念薇`：`徐小姐`/`二小姐`；`→ 徐承邺`：`大少爷`/`徐总`/`徐先生`；`→ 徐志北`：`二少爷`/`徐少爷`/`徐先生`）、3 条信念 `B01–B03`，以及针对三女主私密失防语境的 `intimate` 场合专属称谓表。`relationship_query.py` 内置 `ELDER_ROLES` 与 `SENIOR_ADDRESS_ROLES`（纳入养姐/养兄/嫂子），常规场合自动剔除尊长及 `次要NPC` 直呼简称，常规自称仅晚辈面向长辈附带简称，`intimate` 场合保留显式失防称谓且仅对独处/失守的特定对象单独生效。
 - 派生 `关系称谓查询.jsonl` 共 **42 行**：第 1 行为含 `source.sha256` 与 `resolver.sha256` 的元数据头；第 2–37 行为 36 条 `lore.称谓.<speaker>.<listener|未明确>`；第 38–42 行为 5 条 `lore.知情.<person>`。
 
 ### 2.4 `txt文件/知识库/*.json`（4 库 24 条，ST-v1 格式）
 - 容器结构：`{version: 1, type: "lorebook", data: {id, name, description, enabled, entries: [...]}}`。
 - 每条固定 13 键：`id`, `name`, `content`, `keywords[]`, `useRegex`, `caseSensitive`, `constantActive`, `enabled`, `priority`, `scanDepth`, `position`, `role`, `injectDepth`。
 - 索引 key 通过正文内 `※索引key※ <prefix>.<name>` 声明（缺标时回退 `name.split('（', 1)[0]`）。共 **8 条 `constantActive: true`**（`lore.命名锁`, `lore.驻地`, `narrative.pace`, `narrative.sensory`, `narrative.dialogue_tts`, `sys.breakout`, `sys.task`, `char.徐志北`）+ **16 条按需/门控条目**（含双通道门控条目 `narrative.intimate` 与 `narrative.vigilance`）。
+- **人物与世界观定基（情色/官能体验为主、商战逻辑为辅）**：年龄与身份基线锁定为 `沈知韫 40 岁（外貌 28–29，代掌集团女董事长，16 岁识徐父、20 岁生志北、26 岁丧夫、28 岁代掌并收养 13 岁承邺与 11 岁念薇作挡箭牌，外冷强控内护犊且暗中反制苏婉青）`、`徐志北 20 岁（大学生，距 21 岁瑞士遗嘱资质审核剩一年，8 岁起遭十二年冷落、藏锋示弱，每轮行动仍严格归属玩家主权）`、`徐承邺 25 岁（搬离主宅在外资本围剿逼宫的被蒙蔽野心家，低警觉期不抢戏）`、`苏婉青 24 岁（独居顶层公寓 + 按夫遥控高频回主宅稳住婆婆的双场地清醒聪慧眼线）`、`徐念薇 23 岁（长志北三岁、美院硕士/独立画家，最先察觉志北藏锋与苏婉青眼线身份的沉默观察者）`；三位女主发型与穿搭与 `txt文件/image/{沈知韫,苏婉青,徐念薇}/{into,fullbody,fullbody2}.png` 严格图文对齐（含沈知韫白七分袖深V衬衫+黑开叉短裙+黑漆皮红底尖头高跟鞋、徐念薇蝴蝶结高扎半马尾长发与画室方领泡泡袖长裙、苏婉青白镂空开衫与米白蝴蝶结凉拖）。
 
 ### 2.5 `txt文件/系统商城目录.json`（4 阶 3 类 23 件商品 + 动态货架）
 - 顶层：`{"version": 1, "tiers": {"low"|"mid"|"high": {"label", "min_price", "max_price"}}, "categories": {"sensual"|"covert"|"daily": {"label"}}, "items": [ShopItem, ...]}`。
@@ -156,11 +157,11 @@ flowchart LR
 - `channels`（8 类规范媒介通道）：`phone_msg`、`door_visit`、`object_trace`、`sensory_slip`、`third_party`、`schedule_clash`、`conversation_twist`、`offstage_ripple`。
 - `spark_matrix` & `sensual_spark_matrix`：25×25 常规生活张力火花矩阵 + 专属私密情欲张力火花矩阵（由 `load_world_beats()` 透传），配 `moves.soft`（6 条）与 `moves.hard`（5 条）。
 - `offstage_clocks`：4 条角色暗钟（`CLK_XCY` / `CLK_SZY` / `CLK_XNW` / `CLK_SWQ`），每条含 `owner`、`max_segments=4`、`soft_at=3`、`k01_guard` 与 2 个循环阶段 `phases[{label, channel_hint, soft_omen, hard_landing}]`。
-- `beats`（**75 条**精选支点事件，含常规支点 + 1 条 `covert_risk` 装置风控 + **12 条 Tier-0 `category: "sensual_hook"` 感官契机** + **31 条 `category: "erotic_accident"` 四阶香艳突发意外**）：单条含 `id`、`tier`（`tier0`–`tier4`）、`category`、`channel`、`locations[]`、`required_cast[]`、`time_slots[]`、`min_vigilance`、`min_biz`、可选生理门控与 `requires_door_catch` 防瞬移字段、`weight`、`cooldown`、`once`、`seed_to_add`、`requires_seed`、`objective_event`。
+- `beats`（**78 条**精选支点事件，含常规支点 + 1 条 `covert_risk` 装置风控 + **15 条 Tier-0 `category: "sensual_hook"` 感官契机** + **31 条 `category: "erotic_accident"` 四阶香艳突发意外**）：单条含 `id`、`tier`（`tier0`–`tier4`）、`category`、`channel`、`locations[]`、`required_cast[]`、`time_slots[]`、`min_vigilance`、`min_biz`、可选生理门控与 `requires_door_catch` 防瞬移字段、`weight`、`cooldown`、`once`、`seed_to_add`、`requires_seed`、`objective_event`。
 
 ### 2.8 `txt文件/隐秘守卫注册表.json` 与运行时纠偏缓冲（全员暗线隔离与话量预算 SSOT）
 - **权威文件**：`txt文件/隐秘守卫注册表.json`（`version: 1`），由 `story_compiler.load_secret_guard_registry()` 按 `(mtime_ns, size)` 线程安全热缓存加载：
-  - `secrets`（4 条全员暗线条目，按 ID 键控）：`S01_SU_SPY`（苏婉青，共持者徐承邺，`unlock_key: "INTEL-002"`）、`S02_SHEN_LEDGER`（沈知韫，`unlock_key: "INTEL-001"`）、`S03_XU_PAINTING`（徐念薇，`unlock_key: "SECRET-XNW-PAINTING"`）、`S04_CHENGYE_MERGER`（徐承邺，`unlock_key: "INTEL-003"`）。
+  - `secrets`（4 条全员暗线条目，按 ID 键控）：`S01_SU_SPY`（苏婉青，共持者徐承邺/沈知韫，`unlock_key: "INTEL-002"`）、`S02_SHEN_LEDGER`（沈知韫，`unlock_key: "INTEL-001"`）、`S03_XU_PAINTING`（徐念薇，`unlock_key: "SECRET-XNW-PAINTING"`）、`S04_CHENGYE_MERGER`（徐承邺，`unlock_key: "INTEL-003"`）。
   - 单条结构：`owner`、`co_holders[]`、`unlock_key`、`severity`（`"review"`）、`surface_cover`（未解锁时注入 Zone 1 的正面掩护描写，零含敏感词防「粉红大象效应」）、`unlocked_branch`（解锁后注入 Zone 1 的显式摊牌态描写）、`leak_patterns[]`（两级守卫硬级正则集）、`immersive_title` / `immersive_summary`（前端 `#stageCurtain.is-review` 沉浸裁决文案）、`correction_hint`（一次性纠偏提示）。
   - `voice_budgets`（4 位主要角色 `苏婉青/徐念薇/沈知韫/徐承邺`）：单条含 `style` 与 `daily_hint`，供编译期 `Zone 1` 与运行时软级监测共用。
 - **一次性纠偏运行时缓冲**：`.round-runtime/story/persona-correction.json`（受 `.gitignore` 忽略，由 `story_service.save_persona_correction()` / `pop_persona_correction()` 管理）。玩家在 `awaiting_review` 裁决窗选择「沿用本段，下幕自然收束」（`accept_with_correction`）或策略切为 `soft_only` 时，写入 `{hints[], reasons[], created_at}`；下一幕取料 `POST /worker/<id>/material` 注入 `Zone 2` 末尾后立即消费删除（不污染 `Zone 0/1` KV 前缀）。

@@ -1357,7 +1357,7 @@ class StoryCompilerTests(unittest.TestCase):
         import injection_core as ic
         self.assertIn('二姐', ic.VIGILANCE_PROFILE['徐念薇']['role_label'])
         zone0 = sc.build_zone0_global(ROOT, mode='dual_stream_v2')
-        self.assertIn('徐念薇（20岁养姐/二姐', zone0)
+        self.assertIn('徐念薇（23岁养姐/二姐', zone0)
 
         # 4. Guardrail catches real-world regression from 存档.zip (decision option calling 徐念薇 妹妹)
         bad_decision = {

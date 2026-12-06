@@ -27,11 +27,11 @@
   const INNER_RING_C = 2 * Math.PI * 41;
 
   const CHAR_META = {
-    '徐志北': { role: '主角 · 系统宿主', accent: '#d6b278', hasPortrait: true, fullbody: false },
-    '沈知韫': { role: '集团董事长', accent: '#e5c388', hasPortrait: true, fullbody: true },
-    '苏婉青': { role: '顶层公寓女主人', accent: '#e49c8d', hasPortrait: true, fullbody: true },
-    '徐念薇': { role: '徐家二姐 · 艺术学院在读', accent: '#9bc0d6', hasPortrait: true, fullbody: true },
-    '徐承邺': { role: '徐家长子', accent: '#aba396', hasPortrait: false, fullbody: false }
+    '徐志北': { role: '主角 · 20岁', accent: '#d6b278', hasPortrait: true, fullbody: false },
+    '沈知韫': { role: '徐氏代掌人 · 40岁', accent: '#e5c388', hasPortrait: true, fullbody: true },
+    '苏婉青': { role: '徐家少奶奶 · 24岁', accent: '#e49c8d', hasPortrait: true, fullbody: true },
+    '徐念薇': { role: '徐家二姐 · 23岁独立画家', accent: '#9bc0d6', hasPortrait: true, fullbody: true },
+    '徐承邺': { role: '徐家养长子 · 25岁', accent: '#aba396', hasPortrait: false, fullbody: false }
   };
 
   const QUEST_TIERS = {
@@ -1844,13 +1844,13 @@
       return {
         name,
         seal: '邺',
-        role: '徐家长子 · 27岁',
+        role: '徐家养长子 · 25岁',
         tags: [
           (pos === '徐家主宅' || pos === '徐家住宅') ? '此刻在主宅' : ('行踪：' + pos),
           '最高警惕 ' + maxVig,
           '发现阶段 ' + maxDisc
         ],
-        summary: '徐家养子，被母亲娇惯长大却极度渴望证明接班能力。对家里暗流敏感多疑，回宅时气压沉了下来。'
+        summary: '13岁被收养的徐家养子，主动搬离主宅在外资本围剿逼宫，急于靠实绩堂堂正正接权；自始至终不知瑞士遗嘱，对弟弟彻底轻视。'
       };
     }
 

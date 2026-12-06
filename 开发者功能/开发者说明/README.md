@@ -78,7 +78,7 @@ huan-yi/                                    # 项目根目录（Android: /storag
 ├── voice_manager.html                      # /admin 声学工坊（音色与 A/B 盲测 / ★ 收藏夹 / 参数微调 / ✦ 母带工坊 4 页签）
 ├── scene_chat.html                         # /scene-chat 极简独立实验页
 │
-├── 存档开局随机盲盒.py                      # P3 10 幕精修去剧透序幕池（高反差英文导演词开场白、日常 Option B 校准、房内 present_actors 隔离、差异化首环任务、CLI argparse）
+├── 存档开局随机盲盒.py                      # P3 10 幕精修去剧透序幕池（对齐三女主图文穿搭与定稿世界观、冷壳克制/高张力英文导演词开场白、日常 Option B 校准、房内 present_actors 隔离、差异化首环任务、CLI argparse）
 ├── 存档清理器.py                            # 2PC P3 新档初始化 + .round-runtime/save-slots/ 精简可回档存档槽 + .round-runtime/undo-stack/ 5 步 O(1) 滚动撤回栈（CLI --list-backups/--restore/--scenario）
 ├── 一键同步GitHub.py                        # 手机端纯标准库增量同步工具
 │

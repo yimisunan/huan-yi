@@ -948,42 +948,42 @@ def _parse_buffs_inline(memory_text):
 def _heroine_affection_desc(name, aff):
     if name == '沈知韫':
         if aff >= 95:
-            return '对你几乎毫无保留地纵容与牵挂，心里把你摆在极重的位置'
+            return '彻底卸下十二年守墓人冷漠面具，对你毫无保留地纵容、偏爱与独占，心里只装得下你一人'
         if aff >= 88:
-            return '对你已生极深依赖与偏爱，话里行间藏着舍不得拒绝的软意，常先顺着你退半步'
+            return '严苛保护壳已裂开大半，对你显露极深依赖、隐秘控制欲与舍不得拒绝的软意，常先顺着你退半步'
         if aff >= 80:
-            return '对你天然偏护信任、日常容错率极高（偶有冒失多半先替你找台阶或轻声包容），聊家常或独处时语气温软自然，自带从容长辈分寸与熟女反差，不变成苦情倒苦水'
+            return '表面仍端着严苛冷艳的长辈保护壳与克制威严，实则底层对你天然偏护信任、日常容错率极高且暗藏怕你独立抽身的控制欲；独处疲惫卸防时易漏熟女反差与默许试探，不变成苦情倒苦水'
         if aff >= 70:
-            return '对你亲近信任、日常容错率高，偶有小别扭多半轻声包容'
+            return '台面冷淡严苛、习惯以懂事分寸施压，心底却暗护着你、日常容错率高，偶有冒失多半冷声轻斥却不真发火'
         if aff >= 55:
-            return '对你温和关照、愿多聊几句近况，但长辈底线分明'
+            return '对你表面严苛疏离、公事公办地过问作息，长辈保护壳与底线分明'
         if aff >= 40:
-            return '对你礼貌照拂却留着明显分寸，谈话多停在面上'
-        return '对你客套疏离、心存戒备，言行保持长辈威严与距离'
+            return '对你冷淡克制、刻意保持距离，谈话多停在敲打与规矩面上'
+        return '对你极度冷峻疏离、心存戒备，言行满是上位者威严与距离'
     if name == '徐念薇':
         if aff >= 90:
-            return '卸下大部分尖刺与防备，对你极度坦诚且带着不肯明说的执拗偏爱'
+            return '卸下独立疏离的硬壳，对你极度坦诚且带着不肯明说的执拗偏爱'
         if aff >= 78:
             return '对你产生明显依赖与偏心，清冷外壳下藏着怕被敷衍的敏感与占有欲'
         if aff >= 65:
-            return '私下已把你当自己人看待，虽仍嘴硬冷面，真有事会主动替你说话或分享画室近况'
+            return '私下已把你当同病相怜的自己人，虽仍冷面克制，真有事会暗中替你预警或留门'
         if aff >= 50:
-            return '嘴上仍爱挑刺反呛，但戒心已松，嫌弃之余会顺手留门或照料细节'
+            return '嘴上仍维持疏离锋芒、暗中审视你是否还在装睡，但戒心已松，嫌弃之余会顺手照料细节'
         if aff >= 35:
-            return '对你维持礼貌距离、懒得客套，未熟稔前拒绝敷衍应酬'
-        return '对你表面冷淡客套、耐性很低，话不投机便会冷言呛回或直接晾着你'
+            return '对你维持礼貌疏离、安静旁观，暗中隐约察觉你的懦弱并不简单'
+        return '对你表面冷淡疏离、沉默旁观，偶一句冷话直戳要害却不愿多掺和'
     if name == '苏婉青':
         if aff >= 86:
-            return '心防与顾忌已彻底向你倾斜，甘愿站在你这边甚至暗中替你周全'
+            return '彻底看清退路并向你倾斜，甘愿站在你这边暗中替你周全、做你最贴心的活棋'
         if aff >= 78:
-            return '对你心生强烈眷恋与信任，只在名分与婚姻处境上仍留着最后一层迟疑'
+            return '对你心生强烈眷恋并看清你深不可测，只在名分与处境上留着最后一层清醒迟疑'
         if aff >= 65:
-            return '对你颇为亲近依赖，常在不经意间卸下大房少奶奶的拘谨向你倾诉'
+            return '对你颇为亲近依赖，柔顺试探里渐渐卸下大房少奶奶拘谨、暗动另寻出路之心'
         if aff >= 50:
-            return '对你已熟稔不少、偶露轻快俏皮，独处时会悄悄希望你多坐一会儿'
+            return '对你已熟稔不少、娇柔里带清醒权衡，独处时会悄悄希望你多坐一会儿'
         if aff >= 35:
-            return '对你礼貌周全中带着审慎试探与距离感，待人柔和却分寸极清'
-        return '对你客气周全却藏着明显拘谨与防备，言谈事事留后路'
+            return '对你礼貌温和中带着隐忍克制与察言观色，初时只当同情边缘小叔子'
+        return '对你客气周全却藏着明显拘谨与清醒防备，言谈事事留后路'
     return '态度平和自然'
 
 
@@ -1009,11 +1009,15 @@ def _heroine_depravity_desc(dep):
     return ''
 
 
-def _heroine_passive_desc(lv_num, *, remote=False):
+def _heroine_passive_desc(lv_num, *, remote=False, char_name=''):
     if lv_num <= 0:
         return ''
     if lv_num == 1:
-        return '' if remote else '洞察之瞳生效(你极易捕捉她眼神躲闪、呼吸停顿与言不由衷的微妙破绽)'
+        if remote:
+            return ''
+        if char_name == '沈知韫':
+            return '洞察之瞳生效(她城府极深难以一眼看透全貌，但你仍能精准捕捉她极细微的呼吸停顿、足弓绷紧与言不由衷破绽)'
+        return '洞察之瞳生效(你极易捕捉她眼神躲闪、呼吸停顿与言不由衷的微妙破绽)'
     if lv_num == 2:
         eye = '；你亦能捕捉她细微的心虚破绽' if not remote else ''
         return f'认知欺诈滤镜生效(她潜意识会优先替你的反常靠近找合理解释{eye})'
@@ -1217,7 +1221,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 core_parts.append(tension_dir)
 
         flags = []
-        pas_desc = _heroine_passive_desc(lv_num, remote=remote)
+        pas_desc = _heroine_passive_desc(lv_num, remote=remote, char_name=name)
         if pas_desc:
             flags.append(pas_desc)
         if (not remote) and lv_num >= 1:
@@ -4427,20 +4431,20 @@ def guardrail_check(root, location, cast, messages, memory_text='', *,
                     f'人设话量软提示：{cname}在日常低好感态本幕发言偏密（{len(spoken)}句/{total_chars}字），可留意是否偏向话多外化。'
                 )
 
-    # 6. Kinship seniority guard: 徐念薇 is 徐志北's elder sister (二姐/养姐), never 妹妹.
+    # 6. Kinship seniority guard: 徐念薇 is 徐志北's elder sister (二姐/养姐, 23yo vs 20yo), never 妹妹.
     kin_hit = _detect_xnw_kinship_inversion(cast_set, messages, decision)
     if kin_hit:
         warnings.append(
-            f'辈分称谓纠偏：徐念薇是徐志北的二姐/养姐（长志北数月），检测到 {kin_hit["source"]} 误写为「{kin_hit["term"]}」。'
+            f'辈分称谓纠偏：徐念薇是徐志北的二姐/养姐（长志北三岁），检测到 {kin_hit["source"]} 误写为「{kin_hit["term"]}」。'
         )
         review_signals.append({
             'kind': 'persona_ooc',
             'char': '徐念薇',
             'source': 'guardrail',
             'title': '辈分称谓倒置，待你裁夺',
-            'reason': f'将二姐徐念薇误写为「{kin_hit["term"]}」（徐念薇长志北数月，系徐志北养姐/二姐）',
+            'reason': f'将二姐徐念薇误写为「{kin_hit["term"]}」（徐念薇长志北三岁，系徐志北养姐/二姐）',
             'excerpt': kin_hit['excerpt'],
-            'recovery_hint': '徐念薇是徐志北的二姐/养姐（长志北数月），严禁在徐志北/沈知韫视角、旁白或抉择选项中将她写成「妹妹/养妹/小妹」；请一律改称「二姐/姐姐」。',
+            'recovery_hint': '徐念薇是徐志北的二姐/养姐（长志北三岁），严禁在徐志北/沈知韫视角、旁白或抉择选项中将她写成「妹妹/养妹/小妹」；请一律改称「二姐/姐姐」。',
         })
 
     res = {'ok': True, 'warnings': warnings}

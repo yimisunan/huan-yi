@@ -174,7 +174,7 @@ def default_npc_mind():
         '沈知韫': {
             'mood': '',
             'mood_ttl': 0,
-            'preoccupation': '批阅集团季度例行报表，顺便留意志北近来的作息与定力',
+            'preoccupation': '距志北21岁终审只剩一年，一边稳住养子在外的资本围剿，一边在严苛保护壳下暗自掂量亲生子的定力',
             'impressions': [],
             'aff_delta_last': 0,
             'resentment': 0,
@@ -183,7 +183,7 @@ def default_npc_mind():
         '苏婉青': {
             'mood': '',
             'mood_ttl': 0,
-            'preoccupation': '盘算周五去主宅请安带什么点心合婆婆口味，独处时略感冷清',
+            'preoccupation': '盘算回主宅周旋稳住婆婆的礼数与丈夫的远程要求，独守空房的倦意里已隐隐看清局势',
             'impressions': [],
             'aff_delta_last': 0,
             'resentment': 0,
@@ -192,7 +192,7 @@ def default_npc_mind():
         '徐念薇': {
             'mood': '',
             'mood_ttl': 0,
-            'preoccupation': '青年画展二稿配色一直卡着，不想被家里催着掺和徐家事务',
+            'preoccupation': '在画室独自赶画避开徐家争斗，暗中却愈发觉得志北这些年的怯懦并不像表面那样简单',
             'impressions': [],
             'aff_delta_last': 0,
             'resentment': 0,
@@ -201,7 +201,7 @@ def default_npc_mind():
         '徐承邺': {
             'mood': '',
             'mood_ttl': 0,
-            'preoccupation': '外地并购谈判拉锯中，急着在母亲面前做出亮眼实绩',
+            'preoccupation': '在外高调资本围剿徐氏核心产业，急于用真战绩向沈知韫证明自己理应堂堂正正接权',
             'impressions': [],
             'aff_delta_last': 0,
             'resentment': 0,
