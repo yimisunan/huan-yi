@@ -8256,6 +8256,897 @@ html[data-theme="ivory"] .family-graph-title-wrap strong {
   color: var(--muted);
 }
 
+/* ==========================================================================
+   NEON BOUDOIR (方案二 · 霓夜感官) × GALGAME SINGLE-BEAT FOCAL STAGE
+   ========================================================================== */
+
+html[data-theme="neon"] {
+  color-scheme: dark;
+  --bg: #07060d;
+  --bg-elev: #0e0a1a;
+  --surface: #130e24;
+  --surface-2: #1c1433;
+  --surface-3: #261b44;
+  --surface-glass: rgba(11, 8, 22, 0.86);
+  --surface-card: rgba(24, 15, 40, 0.84);
+  --ink: #f6f2ff;
+  --ink-soft: #d4c8e8;
+  --muted: #9384b0;
+  --gold: #f472b6;
+  --gold-bright: #fbcfe8;
+  --gold-deep: #be185d;
+  --gold-soft: rgba(217, 70, 239, 0.16);
+  --gold-glow: rgba(244, 63, 94, 0.34);
+  --jade: #38bdf8;
+  --jade-soft: rgba(56, 189, 248, 0.16);
+  --rose: #fb7185;
+  --rose-soft: rgba(244, 63, 94, 0.18);
+  --crimson: #f43f5e;
+  --crimson-soft: rgba(244, 63, 94, 0.22);
+  --mist: #60a5fa;
+  --plum: #d946ef;
+  --line: rgba(217, 70, 239, 0.2);
+  --line-strong: rgba(244, 114, 182, 0.42);
+  --shadow-soft: 0 8px 26px rgba(0, 0, 0, 0.48);
+  --shadow-card: 0 14px 36px rgba(0, 0, 0, 0.58), 0 0 22px rgba(217, 70, 239, 0.08);
+  --shadow-sheet: 0 -16px 52px rgba(4, 2, 10, 0.78);
+  --aura-color: #d946ef;
+}
+
+html[data-theme="neon"][data-mood="intimate"],
+html[data-theme="neon"] body.is-intimate-stage {
+  --aura-color: #f43f5e;
+}
+
+html[data-theme="neon"] .msg[data-speaker="沈知韫"] { --char-accent: #fbbf24; }
+html[data-theme="neon"] .msg[data-speaker="苏婉青"] { --char-accent: #f43f5e; }
+html[data-theme="neon"] .msg[data-speaker="徐念薇"] { --char-accent: #38bdf8; }
+html[data-theme="neon"] .msg[data-speaker="徐承邺"] { --char-accent: #a78bfa; }
+
+/* Ambient Neon Vignette, Scanline & Heartbeat Mood Rim */
+.neon-scanline {
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 110px;
+  background: linear-gradient(180deg, transparent, rgba(217, 70, 239, 0.12), transparent);
+  pointer-events: none;
+  z-index: 3;
+  animation: neon-scan-sweep 7.2s linear infinite;
+}
+html[data-theme="neon"] .neon-scanline { display: block; }
+
+@keyframes neon-scan-sweep {
+  0% { transform: translateY(-120%); opacity: 0; }
+  35% { opacity: 0.36; }
+  100% { transform: translateY(820%); opacity: 0; }
+}
+
+@keyframes neon-rim-heartbeat {
+  0%, 100% { opacity: var(--neon-rim-min, 0.14); }
+  14% { opacity: var(--neon-rim-max, 0.44); }
+  28% { opacity: var(--neon-rim-min, 0.16); }
+  42% { opacity: var(--neon-rim-mid, 0.34); }
+  70% { opacity: var(--neon-rim-min, 0.12); }
+}
+
+html[data-theme="neon"] .ambient-vignette {
+  background:
+    radial-gradient(ellipse 92% 40% at 50% 0%, rgba(217, 70, 239, 0.14), transparent 72%),
+    radial-gradient(ellipse 75% 42% at 85% 90%, rgba(244, 63, 94, 0.1), transparent 70%),
+    linear-gradient(180deg, rgba(7, 6, 13, 0.48) 0%, rgba(7, 6, 13, 0.84) 52%, rgba(7, 6, 13, 0.96) 100%);
+}
+
+html[data-theme="neon"] .ambient-mood-rim {
+  opacity: 1;
+  box-shadow:
+    inset 0 0 58px rgba(217, 70, 239, 0.36),
+    inset 0 0 20px rgba(244, 63, 94, 0.28);
+  animation: neon-rim-heartbeat 2.5s ease-in-out infinite;
+}
+
+html[data-theme="neon"] body.is-intimate-stage .ambient-mood-rim,
+html[data-theme="neon"][data-mood="intimate"] .ambient-mood-rim {
+  --neon-rim-min: 0.24;
+  --neon-rim-mid: 0.56;
+  --neon-rim-max: 0.82;
+  box-shadow:
+    inset 0 0 72px rgba(244, 63, 94, 0.62),
+    inset 0 0 26px rgba(217, 70, 239, 0.44);
+  animation-duration: 1.25s;
+}
+
+html[data-theme="neon"] .topbar {
+  background: linear-gradient(180deg, rgba(16, 10, 30, 0.94), rgba(9, 7, 18, 0.88));
+  border-bottom: 1px solid rgba(217, 70, 239, 0.22);
+}
+
+html[data-theme="neon"] .tap-ripple {
+  color: #f472b6;
+  filter: drop-shadow(0 0 8px rgba(217, 70, 239, 0.75));
+}
+
+/* C-Tier Commit Stage Micro-Impact */
+@keyframes stage-micro-shake {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-2.5px, 1.5px); }
+  40% { transform: translate(2.5px, -1.5px); }
+  60% { transform: translate(-1.8px, -1px); }
+  80% { transform: translate(1.8px, 1px); }
+}
+.layout.anim-stage-shake {
+  animation: stage-micro-shake 0.34s ease-out;
+}
+
+/* ==========================================================================
+   Galgame Full-Bleed Portrait & Live Physiological Telemetry Stage
+   ========================================================================== */
+
+.galgame-stage {
+  position: relative;
+  flex: none;
+  width: 100%;
+  height: clamp(195px, 37dvh, 315px);
+  overflow: hidden;
+  background: #0a0714;
+  border-bottom: 1px solid rgba(217, 70, 239, 0.28);
+  transition: height 0.38s var(--ease-spring);
+  cursor: pointer;
+  z-index: 4;
+}
+
+.galgame-stage.is-expanded {
+  height: clamp(320px, 60dvh, 520px);
+}
+
+body.mode-decision .galgame-stage:not(.is-expanded) {
+  height: clamp(134px, 22dvh, 188px);
+}
+
+body.mode-empty .galgame-stage,
+body.kb-open .galgame-stage,
+html[data-stage-mode="stream"] .galgame-stage {
+  display: none !important;
+}
+
+@media (min-width: 860px) {
+  .galgame-stage {
+    display: none !important;
+  }
+}
+
+.galgame-visual {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.galgame-hero-bg {
+  position: absolute;
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  object-fit: cover;
+  filter: blur(26px) saturate(1.25) brightness(0.42);
+  opacity: 0.72;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.galgame-hero-img {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 14%;
+  opacity: 0;
+  transform: scale(1.03);
+  transition: opacity 0.45s ease, transform 0.6s var(--ease-spring);
+  z-index: 1;
+  display: block;
+}
+.galgame-hero-img.is-loaded {
+  opacity: 1;
+  transform: scale(1);
+}
+.galgame-stage.is-expanded .galgame-hero-img.is-loaded {
+  object-fit: contain;
+  object-position: 50% 50%;
+}
+
+.galgame-empty-crest {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: radial-gradient(circle at 50% 42%, rgba(217, 70, 239, 0.2), rgba(7, 6, 13, 0.94) 70%);
+}
+.galgame-crest-glyph {
+  font-size: 30px;
+  color: #f472b6;
+  text-shadow: 0 0 18px rgba(217, 70, 239, 0.6);
+}
+.galgame-crest-label {
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  color: rgba(244, 230, 255, 0.72);
+}
+
+.galgame-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(7, 6, 13, 0.72) 0%, rgba(7, 6, 13, 0.08) 32%, rgba(7, 6, 13, 0.22) 64%, rgba(7, 6, 13, 0.96) 100%);
+}
+
+.galgame-scan {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(255, 255, 255, 0.018) 0px,
+    rgba(255, 255, 255, 0.018) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+  opacity: 0.45;
+}
+
+.galgame-overlay-top {
+  position: absolute;
+  top: 8px;
+  left: 11px;
+  right: 11px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.galgame-id-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(11, 8, 22, 0.68);
+  border: 1px solid rgba(217, 70, 239, 0.3);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.galgame-privacy-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(244, 63, 94, 0.28);
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  color: #fecdd3;
+  flex: none;
+}
+
+.galgame-hero-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+}
+
+.galgame-hero-role {
+  font-size: 10.5px;
+  color: rgba(220, 204, 245, 0.72);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.galgame-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.galgame-bpm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(14, 9, 26, 0.76);
+  border: 1px solid rgba(244, 63, 94, 0.42);
+  backdrop-filter: blur(10px);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fda4af;
+  font-variant-numeric: tabular-nums;
+}
+.galgame-bpm-pill small {
+  font-size: 9px;
+  opacity: 0.72;
+  font-weight: 600;
+}
+.galgame-bpm-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f43f5e;
+  box-shadow: 0 0 8px #f43f5e;
+  animation: gal-bpm-pulse 1.3s ease-in-out infinite;
+}
+.galgame-bpm-pill.is-high .galgame-bpm-dot {
+  animation-duration: 0.65s;
+}
+@keyframes gal-bpm-pulse {
+  0%, 100% { transform: scale(0.85); opacity: 0.6; }
+  30% { transform: scale(1.3); opacity: 1; }
+}
+
+.galgame-chip-btn,
+.galgame-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: rgba(14, 9, 26, 0.74);
+  border: 1px solid rgba(217, 70, 239, 0.34);
+  color: #f3e8ff;
+  font-size: 11px;
+  font-weight: 500;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.galgame-icon-btn {
+  width: 28px;
+  padding: 0;
+}
+.galgame-chip-btn:active,
+.galgame-icon-btn:active {
+  border-color: #f472b6;
+  background: rgba(217, 70, 239, 0.28);
+}
+
+.galgame-overlay-bottom {
+  position: absolute;
+  bottom: 8px;
+  left: 11px;
+  right: 11px;
+  z-index: 4;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.galgame-telemetry-bars {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(74px, 112px));
+  gap: 6px;
+  flex: 1 1 auto;
+  max-width: 230px;
+}
+
+.galgame-meter {
+  padding: 4px 7px;
+  border-radius: 8px;
+  background: rgba(10, 7, 20, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(8px);
+}
+.galgame-meter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: rgba(244, 224, 255, 0.84);
+  margin-bottom: 3px;
+}
+.galgame-meter-head b {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  color: #fff;
+}
+.galgame-meter-track {
+  height: 3.5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.galgame-meter-track i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 99px;
+  transition: width 0.55s var(--ease-spring);
+}
+.galgame-meter.is-shame .galgame-meter-track i {
+  background: linear-gradient(90deg, #f43f5e, #fb7185);
+  box-shadow: 0 0 8px rgba(244, 63, 94, 0.65);
+}
+.galgame-meter.is-desire .galgame-meter-track i {
+  background: linear-gradient(90deg, #d946ef, #a855f7);
+  box-shadow: 0 0 8px rgba(217, 70, 239, 0.65);
+}
+
+.galgame-bottom-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.galgame-outfits {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(10, 7, 20, 0.78);
+  border: 1px solid rgba(217, 70, 239, 0.34);
+}
+.galgame-outfits button {
+  min-height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: rgba(235, 220, 255, 0.78);
+}
+.galgame-outfits button[aria-pressed="true"] {
+  background: linear-gradient(135deg, #d946ef, #f43f5e);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   Single-Beat Focal Stage Mode (Galgame Reading Deck)
+   ========================================================================== */
+
+html[data-stage-mode="galgame"] #stream {
+  background: linear-gradient(180deg, rgba(15, 10, 28, 0.92) 0%, rgba(8, 6, 16, 0.97) 100%);
+  border-top: 1px solid rgba(244, 114, 182, 0.24);
+  box-shadow: 0 -14px 36px rgba(0, 0, 0, 0.62);
+  padding: 10px 14px 8px;
+}
+
+html[data-stage-mode="galgame"] #older,
+html[data-stage-mode="galgame"] #jump {
+  display: none !important;
+}
+
+html[data-stage-mode="galgame"] .stream-spacer {
+  height: 10px;
+}
+
+html[data-stage-mode="galgame"] #messages > :not(.is-gal-current):not(.is-gal-prev) {
+  display: none !important;
+}
+
+/* Previous Beat Ghost Context Strip (Tap to Open Full History) */
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev {
+  display: block !important;
+  margin: 0 0 8px !important;
+  padding: 6px 10px !important;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(217, 70, 239, 0.14);
+  opacity: 0.56;
+  transform: none;
+  cursor: pointer;
+  transition: opacity 0.2s ease, border-color 0.2s ease;
+}
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev:hover,
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev:active {
+  opacity: 0.86;
+  border-color: rgba(244, 114, 182, 0.4);
+}
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev > .avatar,
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev .msg-head-actions,
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev .voice-mood-strip,
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev .micro-state-chip,
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev .narration-mark,
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev .subtext-rt {
+  display: none !important;
+}
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev > .message-heading {
+  font-size: 10px;
+  margin-bottom: 2px;
+  opacity: 0.82;
+}
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev > .message-heading::after {
+  content: "· 上句（轻触看手记）";
+  margin-left: auto;
+  font-weight: 400;
+  color: var(--muted);
+}
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev > .text {
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  font-size: 12px !important;
+  line-height: 1.5 !important;
+  color: var(--ink-soft) !important;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev::after {
+  display: none !important;
+}
+
+/* Current Focal Beat Cinematic Entrance */
+@keyframes gal-beat-arrive {
+  0% { opacity: 0; transform: translateY(8px) scale(0.99); filter: blur(2.5px); }
+  100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+}
+
+html[data-stage-mode="galgame"] #messages > .msg.is-gal-current {
+  margin: 4px 0 6px;
+  animation: gal-beat-arrive 0.36s var(--ease-spring) both;
+}
+
+/* ==========================================================================
+   Neon Boudoir De-Bubbled Kinetic Editorial Message Typography
+   ========================================================================== */
+
+/* Dialogue Card: Remove Chat Bubble, Add Speaker Watermark & Neon Voice Rail */
+html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) {
+  position: relative;
+  display: block;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 4px 16px 16px 14px;
+  background: linear-gradient(135deg, rgba(28, 17, 46, 0.88), rgba(15, 11, 28, 0.94));
+  border: 1px solid rgba(217, 70, 239, 0.26);
+  border-left: 3px solid var(--char-accent, #f43f5e);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.46), 0 0 22px rgba(244, 63, 94, 0.08);
+  overflow: hidden;
+}
+
+html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff)::after {
+  content: attr(data-speaker);
+  position: absolute;
+  right: 8px;
+  top: -6px;
+  font: 800 34px/1 var(--font-serif);
+  letter-spacing: 2px;
+  color: var(--char-accent, #d946ef);
+  opacity: 0.075;
+  pointer-events: none;
+  user-select: none;
+}
+
+html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) > .avatar {
+  display: none;
+}
+
+html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) > .message-heading {
+  position: relative;
+  z-index: 2;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+}
+
+html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) > .text {
+  position: relative;
+  z-index: 2;
+  display: block;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
+  font: var(--story-size)/1.82 var(--font-sans);
+  color: #fff;
+}
+
+html[data-theme="neon"] .msg.player:not(.action):not(.thought) {
+  margin-left: 0;
+  border-left: 3px solid #38bdf8;
+  border-color: rgba(56, 189, 248, 0.34);
+  background: linear-gradient(135deg, rgba(14, 34, 58, 0.84), rgba(14, 16, 36, 0.92));
+}
+html[data-theme="neon"] .msg.player:not(.action):not(.thought) > .message-heading {
+  justify-content: flex-start;
+  color: #7dd3fc;
+}
+
+/* Narration: Editorial Midnight Column + Neon Sensory Anchors */
+html[data-theme="neon"] .msg.narration {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border-left: 2px solid rgba(217, 70, 239, 0.45);
+  background: linear-gradient(90deg, rgba(217, 70, 239, 0.06), transparent 72%);
+  border-radius: 0 10px 10px 0;
+}
+html[data-theme="neon"] .msg.narration > .text {
+  color: #e6dcf7;
+  font: var(--narration-size)/1.88 var(--font-sans);
+}
+html[data-theme="neon"] .sensory-anchor {
+  color: #fde68a;
+  background: linear-gradient(180deg, transparent 60%, rgba(244, 63, 94, 0.38) 60%);
+  padding: 0 2px;
+  border-radius: 2px;
+  text-shadow: 0 0 10px rgba(244, 63, 94, 0.42);
+}
+
+/* Action Beat: Sleek Obsidian Pill */
+html[data-theme="neon"] .msg.action {
+  display: block;
+  margin: 10px 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(192, 132, 252, 0.2);
+}
+html[data-theme="neon"] .msg.action > .avatar { display: none; }
+html[data-theme="neon"] .msg.action > .message-heading {
+  margin-bottom: 4px;
+  color: #fcd34d;
+  font-size: 11.5px;
+}
+html[data-theme="neon"] .msg.action > .text {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: #d6c8eb;
+  font: var(--narration-size)/1.78 var(--font-sans);
+}
+
+/* Inner Thought: Electric Indigo Private Strip */
+html[data-theme="neon"] .msg.thought {
+  display: block;
+  margin: 10px 0;
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(12, 34, 62, 0.65), rgba(24, 18, 56, 0.62));
+  border: 1px solid rgba(56, 189, 248, 0.32);
+}
+html[data-theme="neon"] .msg.thought > .avatar { display: none; }
+html[data-theme="neon"] .msg.thought > .message-heading {
+  color: #7dd3fc;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  margin-bottom: 4px;
+}
+html[data-theme="neon"] .msg.thought > .text {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-style: italic;
+  color: #e0f2fe;
+}
+
+/* Interactive Dual-Track Subtext Decoder (Clickable Neon Chip) */
+html[data-theme="neon"] .subtext-ruby {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  vertical-align: baseline;
+  margin: 2px 2px;
+  cursor: pointer;
+}
+html[data-theme="neon"] .subtext-ruby > .subtext-surface {
+  border-bottom: 1.5px dashed rgba(244, 114, 182, 0.78);
+  padding-bottom: 1px;
+  color: #fff;
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+html[data-theme="neon"] .subtext-ruby:hover > .subtext-surface {
+  color: #fbcfe8;
+  border-bottom-color: #f43f5e;
+}
+html[data-theme="neon"] .subtext-ruby > .subtext-rt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  font: italic 500 11.5px/1.45 var(--font-sans);
+  letter-spacing: 0.2px;
+  background: rgba(244, 63, 94, 0.16);
+  border: 1px solid rgba(251, 113, 133, 0.44);
+  color: #fecdd3;
+  transition: filter 0.28s ease, opacity 0.28s ease, background 0.25s ease;
+}
+html[data-theme="neon"] .subtext-ruby > .subtext-rt::before {
+  content: "潜台词";
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(244, 63, 94, 0.34);
+  color: #fff1f2;
+}
+html[data-theme="neon"] .subtext-ruby:not(.is-decoded) > .subtext-rt {
+  filter: blur(4.2px);
+  opacity: 0.52;
+  background: rgba(217, 70, 239, 0.12);
+  border-color: rgba(217, 70, 239, 0.3);
+}
+
+/* Enhanced Kinetic Sensory Word FX under Neon Boudoir */
+html[data-theme="neon"] .fx-moan {
+  color: #fda4af;
+  text-shadow: 0 0 12px rgba(244, 63, 94, 0.58);
+}
+html[data-theme="neon"] .fx-fluid {
+  color: #f9a8d4;
+  text-decoration: underline wavy rgba(244, 114, 182, 0.72);
+  text-shadow: 0 0 12px rgba(217, 70, 239, 0.55);
+}
+html[data-theme="neon"] .fx-spasm,
+html[data-theme="neon"] .npc-prose-body.fx-tremble {
+  color: #fecdd3;
+  text-shadow: 0 0 12px rgba(244, 63, 94, 0.55);
+}
+html[data-theme="neon"] .speaking-wave i {
+  background: linear-gradient(180deg, #38bdf8, #d946ef, #f43f5e);
+}
+
+/* ==========================================================================
+   Neon Boudoir Asymmetric Decision Deck & Playback Controls
+   ========================================================================== */
+
+html[data-theme="neon"] #composer {
+  background: linear-gradient(180deg, rgba(10, 7, 20, 0.92), rgba(7, 6, 13, 0.99));
+  border-top: 1px solid rgba(217, 70, 239, 0.24);
+}
+
+html[data-theme="neon"] .advance-btn {
+  background: linear-gradient(90deg, rgba(192, 38, 211, 0.86), rgba(244, 63, 94, 0.88), rgba(219, 39, 119, 0.86));
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  color: #fff;
+  box-shadow: 0 4px 20px rgba(217, 70, 239, 0.36);
+}
+
+html[data-theme="neon"] .story-option {
+  background: rgba(20, 14, 36, 0.88);
+  border: 1px solid rgba(217, 70, 239, 0.24);
+}
+html[data-theme="neon"] .story-option[data-option="A"] {
+  --opt-accent: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.36);
+  background: linear-gradient(135deg, rgba(12, 30, 52, 0.78), rgba(14, 16, 34, 0.9));
+}
+html[data-theme="neon"] .story-option[data-option="B"] {
+  --opt-accent: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.38);
+  background: linear-gradient(135deg, rgba(44, 28, 14, 0.72), rgba(22, 14, 30, 0.9));
+}
+html[data-theme="neon"] .story-option[data-option="C"] {
+  --opt-accent: #f43f5e;
+  border-color: rgba(244, 63, 94, 0.65);
+  background: linear-gradient(135deg, rgba(136, 19, 55, 0.52), rgba(88, 28, 135, 0.48));
+  box-shadow: 0 4px 22px rgba(244, 63, 94, 0.22);
+}
+
+@keyframes neon-c-shimmer {
+  0% { transform: translateX(-130%) skewX(-18deg); }
+  100% { transform: translateX(280%) skewX(-18deg); }
+}
+
+html[data-theme="neon"] .story-option[data-option="C"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 34%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
+  pointer-events: none;
+  animation: neon-c-shimmer 3.4s ease-in-out infinite;
+}
+
+@media (max-width: 859px) {
+  html[data-theme="neon"] .choice-stack {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  html[data-theme="neon"] .choice-stack .story-option {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 8px 10px;
+    align-content: start;
+  }
+  html[data-theme="neon"] .choice-stack .story-option .option-seal {
+    display: none;
+  }
+  html[data-theme="neon"] .choice-stack .story-option .option-cost {
+    justify-self: end;
+    position: absolute;
+    top: 7px;
+    right: 8px;
+  }
+  html[data-theme="neon"] .choice-stack .story-option .option-head {
+    padding-right: 42px;
+  }
+  html[data-theme="neon"] .choice-stack .story-option[data-option="C"] {
+    grid-column: 1 / -1;
+    padding: 9px 12px;
+  }
+}
+
+html[data-theme="neon"] .atl-trigger-pill.is-stage-switch {
+  background: linear-gradient(135deg, rgba(217, 70, 239, 0.28), rgba(244, 63, 94, 0.24));
+  border-color: rgba(244, 114, 182, 0.56);
+  color: #fdf2f8;
+}
+
+/* ==========================================================================
+   Floating Neon Sensory Stat Stamps
+   ========================================================================== */
+
+.sensory-stamp-host {
+  position: fixed;
+  top: calc(var(--top) + 56px);
+  right: 12px;
+  z-index: 38;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+
+@keyframes sensory-stamp-rise {
+  0% { opacity: 0; transform: translateY(14px) scale(0.88); }
+  16% { opacity: 1; transform: translateY(0) scale(1.02); }
+  78% { opacity: 0.96; transform: translateY(-20px) scale(1); }
+  100% { opacity: 0; transform: translateY(-38px) scale(0.95); }
+}
+
+.sensory-stamp {
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: #fff;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+  animation: sensory-stamp-rise 2.35s var(--ease-spring) forwards;
+}
+.sensory-stamp.is-rose {
+  background: rgba(244, 63, 94, 0.34);
+  border: 1px solid rgba(251, 113, 133, 0.62);
+}
+.sensory-stamp.is-fuchsia {
+  background: rgba(217, 70, 239, 0.32);
+  border: 1px solid rgba(232, 121, 249, 0.58);
+}
+.sensory-stamp.is-cyan {
+  background: rgba(56, 189, 248, 0.28);
+  border: 1px solid rgba(125, 211, 252, 0.55);
+}
+
 
 
 

@@ -180,12 +180,13 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   let cache = { epoch: '', draft: '', pending: null, voice: true };
-  let prefs = { theme: 'noir', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', thoughtMode: 'soft', confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, charGreetings: true, charGreetingVolume: 0.9, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
+  let prefs = { theme: 'neon', stageMode: 'galgame', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', thoughtMode: 'soft', confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, charGreetings: true, charGreetingVolume: 0.9, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
   const revealedThoughtIds = new Set();
   let snapshot = null, online = false, posting = false, polling = false, progressing = false;
   let storageOK = true, error = '', missing = false, mismatch = false;
   let portraitName = '', signature = '', worldSignature = '', lastSpeaker = '', backdropTarget = '';
   let desktopFocusName = '', topPeekOpen = false, gazeLensLocked = false, parallaxRaf = 0;
+  let galgameExpanded = false, galgameOutfitFile = '', galgameHeroTarget = '', galgameHeroSrc = '';
   let gazeHoldActive = false, gazeHoldCleanup = null;
   let history = [], hasOlder = false, olderCursor = null, resetRequest = null;
   let intentionalEpochSwitch = false;
@@ -326,7 +327,13 @@
 
   try {
     const p = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
-    if (p.theme === 'noir' || p.theme === 'ivory') prefs.theme = p.theme;
+    if (p.uiRev === 'neon_gal_v1') {
+      if (p.theme === 'neon' || p.theme === 'noir' || p.theme === 'ivory') prefs.theme = p.theme;
+      if (p.stageMode === 'galgame' || p.stageMode === 'stream') prefs.stageMode = p.stageMode;
+    } else {
+      prefs.theme = p.theme === 'ivory' ? 'ivory' : 'neon';
+      prefs.stageMode = 'galgame';
+    }
     if (p.font === 'normal' || p.font === 'large') prefs.font = p.font;
     if (typeof p.haptics === 'boolean') prefs.haptics = p.haptics;
     if (typeof p.backdrop === 'boolean') prefs.backdrop = p.backdrop;
@@ -361,18 +368,22 @@
 
   function applyPrefs() {
     document.documentElement.dataset.theme = prefs.theme;
+    document.documentElement.dataset.stageMode = prefs.stageMode || 'galgame';
     document.documentElement.dataset.font = prefs.font;
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) metaTheme.setAttribute('content', prefs.theme === 'ivory' ? '#f4efe6' : '#0c0a09');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', prefs.theme === 'ivory' ? '#f4efe6' : (prefs.theme === 'neon' ? '#07060d' : '#0c0a09'));
+    }
     updateBackdrop();
     applyReadingFocus();
+    if (typeof renderGalgameStage === 'function') renderGalgameStage(snapshot?.world);
     syncAmbientSoundscape();
     if (!prefs.charGreetings) stopCharGreeting();
     else if (greetingAudio) greetingAudio.volume = Math.max(0.2, Math.min(1, Number(prefs.charGreetingVolume) || 0.9));
   }
 
   function savePrefs() {
-    try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (_) {}
+    try { localStorage.setItem(PREF_KEY, JSON.stringify({ ...prefs, uiRev: 'neon_gal_v1' })); } catch (_) {}
     applyPrefs();
   }
 
@@ -2310,6 +2321,186 @@
     }
   }
 
+  function applyGalgameFocalState() {
+    const msgBox = $('messages');
+    if (!msgBox) return;
+    const isGal = (prefs.stageMode || 'galgame') === 'galgame';
+    const children = Array.from(msgBox.children || []);
+    for (const el of children) {
+      el.classList?.remove('is-gal-current', 'is-gal-prev');
+    }
+    if (!isGal) return;
+    const msgs = children.filter(el => el?.classList?.contains('msg'));
+    if (!msgs.length) return;
+    const cur = msgs[msgs.length - 1];
+    cur.classList.add('is-gal-current');
+    if (msgs.length >= 2) {
+      const prev = msgs[msgs.length - 2];
+      prev.classList.add('is-gal-prev');
+    }
+  }
+
+  function renderGalgameStage(w = snapshot?.world) {
+    const stage = $('galgameStage');
+    if (!stage) return;
+    const hasStory = Boolean(snapshot?.playback?.segment_id || hasPreviewNodes());
+    const enabled = (prefs.stageMode || 'galgame') === 'galgame' && hasStory;
+    stage.hidden = !enabled;
+    if (!enabled) return;
+
+    const cast = Array.isArray(w?.cast) ? w.cast : [];
+    const focalMsg = $('messages')?.querySelector('.msg.is-gal-current');
+    const focalSpeaker = focalMsg?.dataset?.speaker || lastSpeaker || '';
+    const hero = (focalSpeaker && PEOPLE.includes(focalSpeaker) && hasCharacterPortrait(focalSpeaker))
+      ? focalSpeaker
+      : (primaryPortraitHero(w) || (cast.find(n => PEOPLE.includes(n)) || ''));
+    const still = resolveSceneStill(w?.location);
+
+    if (hero !== galgameHeroTarget) {
+      galgameHeroTarget = hero;
+      galgameOutfitFile = '';
+    }
+
+    stage.dataset.hero = hero || '';
+    stage.classList.toggle('is-expanded', galgameExpanded);
+
+    const heroImg = $('galgameHeroImg');
+    const heroBg = $('galgameHeroBg');
+    const emptyCrest = $('galgameEmptyCrest');
+    const outfitsEl = $('galgameOutfits');
+    const fullBtn = $('galgameFullPortraitBtn');
+
+    let targetSrc = '';
+    let targetPos = '50% 16%';
+    let isPortrait = false;
+    if (hero && hasCharacterPortrait(hero)) {
+      isPortrait = true;
+      const asset = resolveCharacterAsset(hero);
+      const chosenUrl = galgameOutfitFile ? image(hero, galgameOutfitFile) : (asset?.url || image(hero, 'fullbody2.png'));
+      targetSrc = withThumb(chosenUrl, 'plate');
+      targetPos = galgameOutfitFile === 'into.png' ? '50% 14%' : (asset?.pos || '50% 14%');
+    } else if (still?.url) {
+      targetSrc = withThumb(still.url, 'plate');
+      targetPos = '50% 48%';
+    }
+
+    if (targetSrc) {
+      if (galgameHeroSrc !== targetSrc) {
+        galgameHeroSrc = targetSrc;
+        heroImg.classList.remove('is-loaded');
+        heroImg.onload = () => heroImg.classList.add('is-loaded');
+        heroImg.onerror = () => {
+          heroImg.classList.remove('is-loaded');
+          if (emptyCrest) emptyCrest.hidden = false;
+        };
+        heroImg.src = targetSrc;
+        heroBg.src = targetSrc;
+      } else if (heroImg.complete && heroImg.naturalWidth) {
+        heroImg.classList.add('is-loaded');
+      }
+      heroImg.style.objectPosition = targetPos;
+      heroImg.classList.toggle('is-scene-still', !isPortrait);
+      if (emptyCrest) emptyCrest.hidden = true;
+    } else {
+      galgameHeroSrc = '';
+      heroImg.removeAttribute('src');
+      heroBg.removeAttribute('src');
+      heroImg.classList.remove('is-loaded');
+      if (emptyCrest) {
+        emptyCrest.hidden = false;
+        if ($('galgameEmptyLabel')) $('galgameEmptyLabel').textContent = (w?.location || '霓夜剧场') + (hero ? (' · ' + hero) : '');
+      }
+    }
+
+    if ($('galgameHeroName')) {
+      $('galgameHeroName').textContent = hero || (w?.location || '当前现场');
+    }
+    if ($('galgameHeroRole')) {
+      const meta = hero ? CHAR_META[hero] : null;
+      $('galgameHeroRole').textContent = meta?.role || (w?.cast?.length ? ('同席：' + w.cast.join(' · ')) : '独处现场');
+    }
+
+    const im = (w?.intimate && typeof w.intimate === 'object') ? w.intimate : {};
+    const privTag = $('galgamePrivacyTag');
+    if (privTag) {
+      const privMap = { locked_private: 'LOCKED', private: 'PRIVATE', thin_wall: 'THIN WALL', under_cover: 'STEALTH', public: 'PUBLIC' };
+      const pTxt = privMap[im.privacy] || (im.scene_active ? 'INTIMATE' : '');
+      privTag.hidden = !pTxt;
+      privTag.textContent = pTxt;
+      privTag.dataset.level = im.privacy || (im.scene_active ? 'intimate' : '');
+    }
+
+    const cStats = hero ? getLiveCharStats(hero) : null;
+    const barsWrap = $('galgameTelemetryBars');
+    const bpmValEl = $('galgameBpmVal');
+    const bpmPill = $('galgameBpmPill');
+    if (cStats) {
+      const shame = Math.max(0, Math.min(100, Number(cStats.shame) || 0));
+      const desire = Math.max(0, Math.min(100, Number(cStats.desire) || 0));
+      const depravity = Math.max(0, Math.min(100, Number(cStats.depravity) || 0));
+      const useDesire = Boolean(im.scene_active || desire > depravity);
+      const secVal = useDesire ? desire : depravity;
+      const bpm = Math.round(Math.max(68, Math.min(148,
+        72 + desire * 0.34 + depravity * 0.16 + (100 - shame) * 0.12
+        + (im.scene_active ? 14 : 0)
+        + (cStats.micro?.residual_tension ? 8 : 0)
+        + (cStats.hasFluidLock ? 10 : 0)
+      )));
+      if (bpmValEl) bpmValEl.textContent = String(bpm);
+      if (bpmPill) bpmPill.classList.toggle('is-high', bpm >= 108);
+      if (barsWrap) barsWrap.hidden = false;
+      if ($('galgameShameVal')) $('galgameShameVal').textContent = shame + '%';
+      if ($('galgameShameFill')) $('galgameShameFill').style.width = shame + '%';
+      if ($('galgameDesireLbl')) $('galgameDesireLbl').textContent = useDesire ? '欲望' : '沉沦';
+      if ($('galgameDesireVal')) $('galgameDesireVal').textContent = secVal + '%';
+      if ($('galgameDesireFill')) $('galgameDesireFill').style.width = secVal + '%';
+    } else {
+      if (bpmValEl) bpmValEl.textContent = im.scene_active ? '106' : '76';
+      if (bpmPill) bpmPill.classList.toggle('is-high', Boolean(im.scene_active));
+      if (barsWrap) barsWrap.hidden = true;
+    }
+
+    if (outfitsEl) {
+      outfitsEl.hidden = !(galgameExpanded && isPortrait);
+      outfitsEl.querySelectorAll('button[data-gal-outfit]').forEach(btn => {
+        const isAct = (galgameOutfitFile || 'fullbody2.png') === btn.dataset.galOutfit;
+        btn.setAttribute('aria-pressed', String(isAct));
+      });
+    }
+    if (fullBtn) {
+      fullBtn.hidden = !(galgameExpanded && (isPortrait || !!still));
+    }
+  }
+
+  function spawnSensoryStamps(s) {
+    const host = $('sensoryStampHost');
+    if (!host || !s || reducedMotion()) return;
+    const labels = [];
+    const changes = Array.isArray(s.changes) ? s.changes : [];
+    for (const ch of changes) {
+      if (!ch || !ch.attribute || !Number.isFinite(Number(ch.delta)) || Number(ch.delta) === 0) continue;
+      const d = Number(ch.delta);
+      const sign = d > 0 ? '+' : '';
+      const who = ch.target && ch.target !== '徐志北' ? (ch.target.slice(-2) + '·') : '';
+      const tone = (ch.attribute === '羞耻' || ch.attribute === '欲望' || ch.attribute === '沉沦')
+        ? 'is-rose'
+        : (ch.attribute === '好感' ? 'is-fuchsia' : 'is-cyan');
+      labels.push({ text: `${who}${ch.attribute} ${sign}${d}`, tone });
+      if (labels.length >= 4) break;
+    }
+    if (!labels.length && Array.isArray(s.state_notes)) {
+      for (const n of s.state_notes.slice(0, 2)) {
+        if (n?.label || n?.text) labels.push({ text: n.label || n.text, tone: 'is-fuchsia' });
+      }
+    }
+    labels.forEach((item, idx) => {
+      const pill = node('div', 'sensory-stamp ' + item.tone, item.text);
+      pill.style.animationDelay = (idx * 150) + 'ms';
+      host.append(pill);
+      setTimeout(() => pill.remove(), 2500 + idx * 150);
+    });
+  }
+
   function renderDesktopSideFocus() {
     const box = $('sideFocusCard');
     if (!box) return;
@@ -2773,12 +2964,13 @@
   }
 
   function applyReadingFocus() {
+    applyGalgameFocalState();
     const msgBox = $('messages');
     const stream = $('stream');
     if (!msgBox || !stream) return;
     for (const prev of lastFocusedBeats) prev.classList?.remove('is-focus-beat');
     lastFocusedBeats = [];
-    if (!prefs.readingDof) {
+    if (!prefs.readingDof || (prefs.stageMode || 'galgame') === 'galgame') {
       msgBox.classList.remove('is-dof-on');
       return;
     }
@@ -4749,11 +4941,30 @@
       if (!chunk) continue;
       const subMatch = /^[｛{]([^｜|}\r\n]+)[｜|]([^｝}\r\n]+)[｝}]$/.exec(chunk);
       if (subMatch) {
-        const ruby = node('ruby', 'subtext-ruby');
+        const ruby = node('ruby', 'subtext-ruby' + ((prefs.thoughtMode || 'soft') === 'peek' ? '' : ' is-decoded'));
+        ruby.tabIndex = 0;
+        ruby.setAttribute('role', 'button');
+        ruby.setAttribute('aria-label', '点击透视或收起潜台词');
+        ruby.title = '点击透视 / 收起潜台词';
+        const surfaceTxt = subMatch[1].trim();
+        const innerTxt = subMatch[2].trim();
         ruby.append(
-          node('span', 'subtext-surface', subMatch[1].trim()),
-          node('rt', 'subtext-rt', subMatch[2].trim())
+          node('span', 'subtext-surface', surfaceTxt),
+          node('rt', 'subtext-rt', innerTxt)
         );
+        const toggleSub = ev => {
+          ev.stopPropagation();
+          haptic(6);
+          uiCue('tap');
+          ruby.classList.toggle('is-decoded');
+        };
+        ruby.onclick = toggleSub;
+        ruby.onkeydown = ev => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            toggleSub(ev);
+          }
+        };
         bodySpan.append(ruby);
       } else {
         appendEnrichedSegment(bodySpan, chunk, kind, charStats, anchorState, loreSeen, speaker);
@@ -5893,6 +6104,7 @@
           || notes.some(n => n && n.level === 'warn')
         );
         uiCue(hasMilestone ? 'reward' : (hasWarn ? 'warn' : 'settle'));
+        spawnSensoryStamps(s);
       }
     } else if (refund) {
       const card = node('section', 'settlement-card game-settlement returned');
@@ -8780,7 +8992,16 @@
       const uiGroup = node('section', 'pref-group');
       uiGroup.append(node('h3', '', '核心阅读与演播'));
       uiGroup.append(
-        mkSwitchRow('视觉主题', '暗夜黑金剧场 / 昼间暖纸护眼', [['noir', '黑金'], ['ivory', '暖纸']], prefs.theme, v => { prefs.theme = v; savePrefs(); }),
+        mkSwitchRow('视觉主题', '霓夜感官（默认）/ 暗夜黑金 / 昼间暖纸', [['neon', '霓夜'], ['noir', '黑金'], ['ivory', '暖纸']], prefs.theme, v => { prefs.theme = v; savePrefs(); }),
+        mkSwitchRow('舞台阅读模式', '单句焦点为类 Galgame 立绘 + 遥测剧场；连续长文支持上下自由回滚', [['galgame', '单句焦点'], ['stream', '连续长文']], prefs.stageMode || 'galgame', v => {
+          prefs.stageMode = v;
+          galgameExpanded = false;
+          savePrefs();
+          render();
+          controls();
+          latest(true);
+          toast(v === 'galgame' ? '已切换至单句焦点 Galgame 舞台' : '已切换至连续长文流');
+        }),
         mkSwitchRow('正文字号', '适应移动端阅读舒适度', [['normal', '标准'], ['large', '大字']], prefs.font, v => { prefs.font = v; savePrefs(); }),
         mkSwitchRow('演播呈现方式', '先幕后结待主剧情完稿校验并预热首句语音即揭幕，副模型后台结算；全等幕布待全部落盘后再揭幕', [['staged', '先幕后结'], ['curtain', '全等幕布']], prefs.displayMode, v => {
           prefs.displayMode = v;
@@ -10203,7 +10424,8 @@
         pills.push({ cls: 'trace-chip is-tension', text: `同场暗流 · ${stages[maxStage]}` });
       }
     }
-    const sig = pills.map(x => x.cls + ':' + x.text).join('|') + '|atl:1';
+    const modeSig = prefs.stageMode || 'galgame';
+    const sig = pills.map(x => x.cls + ':' + x.text).join('|') + '|atl:1|sm:' + modeSig;
     if (host.dataset.sig === sig) {
       host.hidden = false;
       return;
@@ -10216,8 +10438,25 @@
       ev.stopPropagation();
       openSceneBriefDialog();
     };
+    const items = [atlBtn];
+    if (modeSig === 'stream') {
+      const galBtn = node('button', 'atl-trigger-pill is-stage-switch', '✦ 焦点舞台');
+      galBtn.type = 'button';
+      galBtn.setAttribute('aria-label', '切回单句焦点 Galgame 舞台');
+      galBtn.onclick = ev => {
+        ev.stopPropagation();
+        haptic(8);
+        prefs.stageMode = 'galgame';
+        galgameExpanded = false;
+        savePrefs();
+        render();
+        controls();
+        toast('已切换至单句焦点 Galgame 舞台');
+      };
+      items.push(galBtn);
+    }
     host.replaceChildren(
-      atlBtn,
+      ...items,
       ...pills.slice(0, 5).map(x => node('span', x.cls, x.text))
     );
     host.hidden = false;
@@ -10355,8 +10594,10 @@
     }
     renderDesktopSideFocus();
 
-    // Mobile Topbar Gaze Pill & Top Peek Drawer
+    // Mobile Topbar Gaze Pill, Top Peek Drawer & Neon Galgame Focal Stage
     renderTopPeekDrawer();
+    applyGalgameFocalState();
+    renderGalgameStage(w);
 
     updateBackdrop();
 
@@ -11094,6 +11335,18 @@
     b.addEventListener('mouseleave', () => { clearHold(); tiltOff(); });
     b.addEventListener('blur', () => { clearHold(); tiltOff(); });
 
+    const fireCommitImpact = () => {
+      if (opt.id === 'C' && !reducedMotion()) {
+        const lay = document.querySelector('.layout');
+        if (lay) {
+          lay.classList.remove('anim-stage-shake');
+          void lay.offsetWidth;
+          lay.classList.add('anim-stage-shake');
+          setTimeout(() => lay.classList.remove('anim-stage-shake'), 380);
+        }
+      }
+    };
+
     b.addEventListener('pointerdown', e => {
       if (e.button > 0 || baseBlocked()) return;
       holdFired = false;
@@ -11112,6 +11365,7 @@
         haptic(10);
         setTimeout(() => haptic(22), 60);
         uiCue('choice_commit', { force: true });
+        fireCommitImpact();
         void enqueue(opt.text, opt.operation || null, opt.id);
       }, CHOICE_HOLD_MS);
     });
@@ -11134,6 +11388,7 @@
         disarmChoice();
         haptic(14);
         uiCue('choice_commit', { force: true });
+        fireCommitImpact();
         void enqueue(opt.text, opt.operation || null, opt.id);
         return;
       }
@@ -11141,6 +11396,7 @@
         disarmChoice();
         haptic(18);
         uiCue('choice_commit', { force: true });
+        fireCommitImpact();
         void enqueue(opt.text, opt.operation || null, opt.id);
         return;
       }
@@ -11521,7 +11777,14 @@
   };
 
   $('stream').addEventListener('click', e => {
-    if (e.target.closest('button,a,input,textarea,select,summary,details,.is-ink-drying') || getSelection()?.toString()) return;
+    const prevBeat = e.target.closest('.msg.is-gal-prev');
+    if (prevBeat && (prefs.stageMode || 'galgame') === 'galgame' && !e.target.closest('button,a,.subtext-ruby')) {
+      haptic(8);
+      renderHistoryDialog();
+      if ($('historyDialog') && !$('historyDialog').open) $('historyDialog').showModal();
+      return;
+    }
+    if (e.target.closest('button,a,input,textarea,select,summary,details,.is-ink-drying,.subtext-ruby') || getSelection()?.toString()) return;
     if ($('lorePopover') && !$('lorePopover').hidden) {
       closeLorePopover();
       return;
@@ -11534,6 +11797,71 @@
       void advance();
     }
   });
+
+  // Neon Boudoir Galgame Stage Interactive Bindings
+  if ($('galgameStage')) {
+    $('galgameStage').addEventListener('click', e => {
+      if (e.target.closest('button,a')) return;
+      if (galgameExpanded) {
+        haptic(6);
+        galgameExpanded = false;
+        renderGalgameStage(snapshot?.world);
+        return;
+      }
+      void advance({ x: e.clientX, y: e.clientY });
+    });
+  }
+  if ($('galgameExpandBtn')) {
+    $('galgameExpandBtn').onclick = e => {
+      e.stopPropagation();
+      haptic(8);
+      galgameExpanded = !galgameExpanded;
+      renderGalgameStage(snapshot?.world);
+    };
+  }
+  if ($('galgameModeToggle')) {
+    $('galgameModeToggle').onclick = e => {
+      e.stopPropagation();
+      haptic(8);
+      prefs.stageMode = (prefs.stageMode || 'galgame') === 'galgame' ? 'stream' : 'galgame';
+      galgameExpanded = false;
+      savePrefs();
+      render();
+      controls();
+      latest(true);
+      toast(prefs.stageMode === 'galgame' ? '已切换至单句焦点 Galgame 舞台' : '已切换至连续长文流');
+    };
+  }
+  if ($('galgameHistoryBtn')) {
+    $('galgameHistoryBtn').onclick = e => {
+      e.stopPropagation();
+      haptic(8);
+      renderHistoryDialog();
+      if ($('historyDialog') && !$('historyDialog').open) $('historyDialog').showModal();
+    };
+  }
+  if ($('galgameFullPortraitBtn')) {
+    $('galgameFullPortraitBtn').onclick = e => {
+      e.stopPropagation();
+      haptic(8);
+      const hero = galgameHeroTarget || primaryPortraitHero(snapshot?.world);
+      if (hero && hasCharacterPortrait(hero)) {
+        showPortrait(hero, galgameOutfitFile || '');
+      } else if (snapshot?.world?.location) {
+        openSceneLens(snapshot.world.location);
+      }
+    };
+  }
+  if ($('galgameOutfits')) {
+    $('galgameOutfits').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-gal-outfit]');
+      if (!btn) return;
+      e.stopPropagation();
+      haptic(8);
+      galgameOutfitFile = btn.dataset.galOutfit || '';
+      renderGalgameStage(snapshot?.world);
+    });
+  }
 
   async function submitDraftFromComposer(source = 'inline') {
     const rawDraft = source === 'sheet' ? ($('sheetInput')?.value || '') : ($('input')?.value || '');

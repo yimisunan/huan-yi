@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="noir" data-time-of-day="day" data-font="normal" data-location="">
+<html lang="zh-CN" data-theme="neon" data-stage-mode="galgame" data-time-of-day="day" data-font="normal" data-location="">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-  <meta name="theme-color" content="#0c0a09">
+  <meta name="theme-color" content="#07060d">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="description" content="深渊天平 · 沉浸式互动剧情演播">
@@ -19,6 +19,7 @@
     <div class="ambient-vignette"></div>
     <div class="ambient-grain" aria-hidden="true"></div>
     <div class="ambient-mood-rim" aria-hidden="true"></div>
+    <div class="neon-scanline" aria-hidden="true"></div>
     <div id="ambientRain" class="ambient-rain" aria-hidden="true"></div>
     <!-- Location-Reactive Architectural Linework SVG -->
     <div id="sceneVectorLayer" class="scene-vector-layer"></div>
@@ -173,6 +174,61 @@
 
     <!-- Slim Dedicated Scene Atmosphere Sub-Bar (Above #stream, Never Overlaps Text) -->
     <div id="sceneAtmospherePills" class="scene-atmosphere-pills" hidden aria-live="polite"></div>
+
+    <!-- Neon Boudoir Galgame Portrait & Live Telemetry Stage (Single-Beat Focal Mode) -->
+    <section id="galgameStage" class="galgame-stage" hidden aria-label="人物立绘与感官遥测舞台">
+      <div class="galgame-visual">
+        <img id="galgameHeroBg" class="galgame-hero-bg" alt="" decoding="async">
+        <img id="galgameHeroImg" class="galgame-hero-img" alt="" decoding="async">
+        <div id="galgameEmptyCrest" class="galgame-empty-crest" hidden aria-hidden="true">
+          <span class="galgame-crest-glyph">⚖</span>
+          <span id="galgameEmptyLabel" class="galgame-crest-label">霓夜剧场 · 现场直连</span>
+        </div>
+        <div class="galgame-scrim" aria-hidden="true"></div>
+        <div class="galgame-scan" aria-hidden="true"></div>
+
+        <div class="galgame-overlay-top">
+          <div class="galgame-id-group">
+            <span id="galgamePrivacyTag" class="galgame-privacy-tag" hidden>LOCKED</span>
+            <strong id="galgameHeroName" class="galgame-hero-name">同席凝视</strong>
+            <span id="galgameHeroRole" class="galgame-hero-role"></span>
+          </div>
+          <div class="galgame-top-actions">
+            <div id="galgameBpmPill" class="galgame-bpm-pill" aria-label="实时心率">
+              <i class="galgame-bpm-dot" aria-hidden="true"></i>
+              <span id="galgameBpmVal">82</span>
+              <small>BPM</small>
+            </div>
+            <button id="galgameModeToggle" type="button" class="galgame-chip-btn" title="切换单句焦点舞台与连续长文流">长文</button>
+            <button id="galgameExpandBtn" type="button" class="galgame-icon-btn" aria-label="展开或收起人物立绘" title="展开/收起立绘">
+              <svg viewBox="0 0 24 24" class="chip-svg" aria-hidden="true"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="galgame-overlay-bottom">
+          <div id="galgameTelemetryBars" class="galgame-telemetry-bars">
+            <div class="galgame-meter is-shame">
+              <div class="galgame-meter-head"><span>羞耻</span><b id="galgameShameVal">--</b></div>
+              <div class="galgame-meter-track"><i id="galgameShameFill"></i></div>
+            </div>
+            <div class="galgame-meter is-desire">
+              <div class="galgame-meter-head"><span id="galgameDesireLbl">沉沦</span><b id="galgameDesireVal">--</b></div>
+              <div class="galgame-meter-track"><i id="galgameDesireFill"></i></div>
+            </div>
+          </div>
+          <div class="galgame-bottom-actions">
+            <div id="galgameOutfits" class="galgame-outfits" hidden role="group" aria-label="快速切换立绘装束">
+              <button type="button" data-gal-outfit="fullbody.png">外出</button>
+              <button type="button" data-gal-outfit="fullbody2.png">居家</button>
+              <button type="button" data-gal-outfit="into.png">特写</button>
+            </div>
+            <button id="galgameFullPortraitBtn" type="button" class="galgame-chip-btn" hidden>全幅 ↗</button>
+            <button id="galgameHistoryBtn" type="button" class="galgame-chip-btn">手记</button>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <!-- Pure Unobstructed Story Reading Stage -->
     <main id="stream" tabindex="0" aria-label="轻触阅读现场剧情">
@@ -544,6 +600,9 @@
 
   <!-- Ephemeral Floating Toast Host (Zero Layout Shift) -->
   <div id="toastHost" class="toast-host" aria-live="polite"></div>
+
+  <!-- Floating Neon Sensory Stat Stamps Host -->
+  <div id="sensoryStampHost" class="sensory-stamp-host" aria-hidden="true"></div>
 
   <!-- Unified Game Hub Bottom Sheet -->
   <dialog id="worldDialog" class="sheet-dialog hub-dialog" aria-labelledby="worldHeading">
