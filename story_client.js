@@ -1808,6 +1808,91 @@
     return Object.values(buffs).flat().filter(Boolean);
   }
 
+  function getActiveStageContext(w = snapshot?.world) {
+    const baseLoc = w?.location || '';
+    const baseCast = Array.isArray(w?.cast) ? w.cast : [];
+    const activePv = typeof activeReaderPreview === 'function' ? activeReaderPreview() : null;
+    const curTurn = typeof current === 'function' ? current() : null;
+    const inFlightSeg = !activePv && Boolean(snapshot?.playback?.segment_id && !snapshot.playback.completed && curTurn);
+
+    let activeOp = null;
+    if (activePv) {
+      activeOp = activePv.operation
+        || (snapshot?.task?.request_id === activePv.request_id ? snapshot.task.operation : null)
+        || (cache?.pending?.request_id === activePv.request_id ? cache.pending.operation : null)
+        || null;
+      if (!activeOp && activePv.selection?.option_id && Array.isArray(curTurn?.decision?.options)) {
+        const picked = curTurn.decision.options.find(o => o && o.id === activePv.selection.option_id);
+        if (picked?.operation) activeOp = picked.operation;
+      }
+    } else if (inFlightSeg) {
+      activeOp = curTurn?.operation || null;
+    }
+
+    let loc = baseLoc;
+    if (inFlightSeg && curTurn?.after_location) {
+      loc = curTurn.after_location;
+    } else if (activeOp?.code === 'move_player' && activeOp.destination) {
+      loc = activeOp.destination;
+    }
+    const moved = Boolean(loc && baseLoc && loc !== baseLoc);
+
+    let visMsgs = [];
+    if (activePv) {
+      const rev = Math.max(1, Number(activePv.revealed) || 1);
+      visMsgs = Array.isArray(activePv.messages) ? activePv.messages.slice(0, rev) : [];
+    } else if (curTurn && Array.isArray(curTurn.messages)) {
+      visMsgs = curTurn.messages;
+    }
+
+    const visSpeakers = [];
+    const seenVis = new Set();
+    for (const m of visMsgs) {
+      const spk = String(m?.speaker || '').trim();
+      if (spk && spk !== '徐志北' && !seenVis.has(spk)) {
+        seenVis.add(spk);
+        visSpeakers.push(spk);
+      }
+    }
+
+    let lastVisPortraitHero = '';
+    for (let i = visMsgs.length - 1; i >= 0; i--) {
+      const spk = String(visMsgs[i]?.speaker || '').trim();
+      if (spk && PEOPLE.includes(spk) && hasCharacterPortrait(spk)) {
+        lastVisPortraitHero = spk;
+        break;
+      }
+    }
+
+    let cast = [];
+    if (moved) {
+      const seeded = [];
+      if (inFlightSeg && Array.isArray(curTurn?.messages_known_by) && curTurn.messages_known_by.length) {
+        for (const n of curTurn.messages_known_by) {
+          if (n && n !== '徐志北') seeded.push(n);
+        }
+      } else if (w?.presence && typeof w.presence === 'object') {
+        for (const [n, info] of Object.entries(w.presence)) {
+          if (n && n !== '徐志北' && info?.location === loc) seeded.push(n);
+        }
+      }
+      cast = [...new Set([...seeded, ...visSpeakers])];
+    } else if (activePv || inFlightSeg) {
+      cast = [...new Set([...baseCast, ...visSpeakers])];
+    } else {
+      cast = baseCast.slice();
+    }
+
+    return {
+      location: loc,
+      cast,
+      moved,
+      visMsgs,
+      lastVisPortraitHero,
+      isTransitional: Boolean(activePv || inFlightSeg)
+    };
+  }
+
   function resolveCharacterAsset(name, opts = {}) {
     if (!hasCharacterPortrait(name)) return null;
     const slots = getCharacterSlots(name);
@@ -1827,7 +1912,7 @@
       if (exact) return exact;
     }
 
-    const loc = opts.location || w?.location || '';
+    const loc = opts.location || getActiveStageContext(w).location || w?.location || '';
     const tStr = opts.time || w?.progression?.runtime?.clock?.time || '';
     const tod = timeOfDay(tStr).phase;
     const isHome = (name === '苏婉青' && loc === '市中心顶层公寓')
@@ -1915,11 +2000,12 @@
     const w = snapshot?.world;
     document.documentElement.dataset.mood = deriveAtmosphereMood(w);
     syncAmbientSoundscape();
-    const still = prefs.backdrop ? resolveSceneStill(w?.location) : null;
+    const stageLoc = getActiveStageContext(w).location;
+    const still = prefs.backdrop ? resolveSceneStill(stageLoc) : null;
 
     if (rain) {
       const tod = timeOfDay(w?.progression?.runtime?.clock?.time || '').phase;
-      const loc = w?.location || '';
+      const loc = stageLoc || '';
       const shouldRain = Boolean(prefs.backdrop && !reducedMotion() && (tod === 'night' || tod === 'dusk') && (loc === '徐家主宅' || loc === '市中心顶层公寓'));
       rain.classList.toggle('is-raining', shouldRain);
     }
@@ -2254,7 +2340,9 @@
   }
 
   function primaryPortraitHero(w) {
-    const cast = w?.cast || [];
+    const stageCtx = getActiveStageContext(w);
+    if (stageCtx.lastVisPortraitHero) return stageCtx.lastVisPortraitHero;
+    const cast = stageCtx.cast || [];
     if (lastSpeaker && cast.includes(lastSpeaker) && hasCharacterPortrait(lastSpeaker)) return lastSpeaker;
     return cast.find(n => hasCharacterPortrait(n)) || '';
   }
@@ -2263,8 +2351,10 @@
     const drawer = $('topPeekDrawer');
     if (!drawer) return;
     const w = snapshot?.world;
+    const stageCtx = getActiveStageContext(w);
+    const stageLoc = stageCtx.location;
     const hero = primaryPortraitHero(w);
-    const still = resolveSceneStill(w?.location);
+    const still = resolveSceneStill(stageLoc);
 
     const hudCast = $('hudCast');
     if (hudCast) {
@@ -2293,11 +2383,11 @@
     const img = $('topPeekImg');
     const expandBtn = $('topPeekExpand');
     if (hero) {
-      const asset = resolveCharacterAsset(hero);
+      const asset = resolveCharacterAsset(hero, { location: stageLoc });
       img.src = withThumb(asset?.url || image(hero, 'into.png'), 'plate');
       img.style.objectPosition = asset?.pos || '50% 16%';
       $('topPeekTitle').textContent = hero;
-      $('topPeekSub').textContent = (w?.location ? w.location + ' · ' : '') + (asset?.label || '剧照');
+      $('topPeekSub').textContent = (stageLoc ? stageLoc + ' · ' : '') + (asset?.label || '剧照');
       expandBtn.hidden = false;
       expandBtn.onclick = () => {
         haptic(8);
@@ -2308,19 +2398,19 @@
     } else if (still) {
       img.src = withThumb(still.url, 'plate');
       img.style.objectPosition = '50% 50%';
-      $('topPeekTitle').textContent = w?.location || '当前场景';
-      $('topPeekSub').textContent = w?.cast?.length ? ('同席：' + w.cast.join('、')) : '此刻独处 · 电影空镜';
+      $('topPeekTitle').textContent = stageLoc || '当前场景';
+      $('topPeekSub').textContent = stageCtx.cast.length ? ('同席：' + stageCtx.cast.join('、')) : '此刻独处 · 电影空镜';
       expandBtn.hidden = false;
       expandBtn.onclick = () => {
         haptic(8);
         topPeekOpen = false;
         renderTopPeekDrawer();
-        openSceneLens(w?.location);
+        openSceneLens(stageLoc);
       };
     } else {
       topPeekOpen = false;
       drawer.classList.remove('is-open');
-      openSceneLens(w?.location);
+      openSceneLens(stageLoc);
     }
   }
 
@@ -2354,13 +2444,15 @@
     document.body.classList.toggle('is-galgame-gaze', Boolean(enabled && galgameExpanded));
     if (!enabled) return;
 
-    const cast = Array.isArray(w?.cast) ? w.cast : [];
+    const stageCtx = getActiveStageContext(w);
+    const stageLoc = stageCtx.location;
+    const cast = stageCtx.cast;
     const focalMsg = $('messages')?.querySelector('.msg.is-gal-current');
     const focalSpeaker = focalMsg?.dataset?.speaker || lastSpeaker || '';
     const hero = (focalSpeaker && PEOPLE.includes(focalSpeaker) && hasCharacterPortrait(focalSpeaker))
       ? focalSpeaker
-      : (primaryPortraitHero(w) || (cast.find(n => PEOPLE.includes(n)) || ''));
-    const still = resolveSceneStill(w?.location);
+      : (stageCtx.lastVisPortraitHero || primaryPortraitHero(w) || (cast.find(n => PEOPLE.includes(n)) || ''));
+    const still = resolveSceneStill(stageLoc);
 
     if (hero !== galgameHeroTarget) {
       galgameHeroTarget = hero;
@@ -2382,7 +2474,7 @@
     let resolvedOutfitFile = 'fullbody2.png';
     if (hero && hasCharacterPortrait(hero)) {
       isPortrait = true;
-      const asset = resolveCharacterAsset(hero);
+      const asset = resolveCharacterAsset(hero, { location: stageLoc });
       if (asset?.slot) resolvedOutfitFile = asset.slot + '.png';
       const chosenUrl = galgameOutfitFile ? image(hero, galgameOutfitFile) : (asset?.url || image(hero, 'fullbody2.png'));
       targetSrc = withThumb(chosenUrl, 'plate');
@@ -2416,19 +2508,19 @@
       heroImg.classList.remove('is-loaded');
       if (emptyCrest) {
         emptyCrest.hidden = false;
-        if ($('galgameEmptyLabel')) $('galgameEmptyLabel').textContent = (w?.location || '霓夜剧场') + (hero ? (' · ' + hero) : '');
+        if ($('galgameEmptyLabel')) $('galgameEmptyLabel').textContent = (stageLoc || '霓夜剧场') + (hero ? (' · ' + hero) : '');
       }
     }
 
     if ($('galgameHeroName')) {
-      $('galgameHeroName').textContent = hero || (w?.location || '当前现场');
+      $('galgameHeroName').textContent = hero || (stageLoc || '当前现场');
     }
     if ($('galgameHeroRole')) {
       const meta = hero ? CHAR_META[hero] : null;
-      $('galgameHeroRole').textContent = meta?.role || (w?.cast?.length ? ('同席：' + w.cast.join(' · ')) : '独处现场');
+      $('galgameHeroRole').textContent = meta?.role || (cast.length ? ('同席：' + cast.join(' · ')) : '独处现场');
     }
 
-    const im = (w?.intimate && typeof w.intimate === 'object') ? w.intimate : {};
+    const im = (!stageCtx.moved && w?.intimate && typeof w.intimate === 'object') ? w.intimate : {};
     const privTag = $('galgamePrivacyTag');
     if (privTag) {
       const privMap = {
@@ -2526,16 +2618,18 @@
       box.replaceChildren();
       return;
     }
-    const cast = w.cast || [];
+    const stageCtx = getActiveStageContext(w);
+    const stageLoc = stageCtx.location;
+    const cast = stageCtx.cast || [];
     const focus = (desktopFocusName && cast.includes(desktopFocusName))
       ? desktopFocusName
       : (primaryPortraitHero(w) || cast[0] || '');
 
-    const still = resolveSceneStill(w.location);
+    const still = resolveSceneStill(stageLoc);
     box.replaceChildren();
 
     if (focus && hasCharacterPortrait(focus)) {
-      const asset = resolveCharacterAsset(focus);
+      const asset = resolveCharacterAsset(focus, { location: stageLoc });
       const btn = node('button', 'side-focus-portrait');
       btn.type = 'button';
       const im = node('img');
@@ -2556,8 +2650,8 @@
     const dossier = focus
       ? buildNpcDossierData(focus)
       : {
-          name: w.location || '此刻独处',
-          seal: (w.location || '静').slice(0, 1),
+          name: stageLoc || '此刻独处',
+          seal: (stageLoc || '静').slice(0, 1),
           role: w.progression?.runtime?.clock ? formatGameClock(w.progression.runtime.clock, w.weekday || '') : '当前场景',
           summary: '此刻四下安静，无人同席。可轻触查看场景空镜或移步前往他处。'
         };
@@ -2567,7 +2661,7 @@
     if (still?.url) {
       const im = node('img');
       im.src = withThumb(still.url, 'plate');
-      im.alt = w.location || '';
+      im.alt = stageLoc || '';
       im.loading = 'lazy';
       im.decoding = 'async';
       head.append(im);
@@ -2579,7 +2673,7 @@
     btn.onclick = () => {
       haptic(8);
       if (focus) openGazeLens(focus, { isHold: false });
-      else openSceneLens(w.location);
+      else openSceneLens(stageLoc);
     };
     box.append(btn);
   }
@@ -10384,8 +10478,11 @@
       seen.add(name);
       list.push({ name, sourceTag });
     };
-    const imCast = Array.isArray(w?.intimate?.present_actors) && w.intimate.present_actors.length
-      ? w.intimate.present_actors : (w?.cast || []);
+    const stageCtx = getActiveStageContext(w);
+    const imCast = stageCtx.isTransitional
+      ? stageCtx.cast
+      : (Array.isArray(w?.intimate?.present_actors) && w.intimate.present_actors.length
+        ? w.intimate.present_actors : stageCtx.cast);
     for (const c of imCast) pushChar(c, '此刻同场');
 
     // Scan latest committed turn for mentioned offstage family members (Active Time Lore style)
@@ -10414,8 +10511,9 @@
     if (!body || !w) return;
     body.replaceChildren();
     const unlocked = getUnlockedSecretSet(w);
+    const stageCtx = getActiveStageContext(w);
     const clk = w?.progression?.runtime?.clock;
-    const whenStr = [clk ? formatGameClock(clk, w?.weekday || '') : (w?.weekday || ''), w?.location || '', w?.intimate?.sub_location || '']
+    const whenStr = [clk ? formatGameClock(clk, w?.weekday || '') : (w?.weekday || ''), stageCtx.location || '', stageCtx.moved ? '' : (w?.intimate?.sub_location || '')]
       .filter((v, i, arr) => v && arr.indexOf(v) === i).join(' · ');
 
     // 1. Protagonist Premise Card
@@ -10626,10 +10724,13 @@
         ? `亲密护航 · A ${optionCost('A', w)} · B ${optionCost('B', w)} · C ${optionCost('C', w)} 体力${sg.active ? `（锁底${sg.floor} · 耐力${sg.vigor}）` : ''} · 自定义暂扣${custCost}退差`
         : `A ${c.A} · B ${c.B} · C ${c.C} 体力 · 自定义暂扣${custCost}退差`)
       : '按设定与存档推进 · 本段读完后抉择';
-    $('sceneTitle').textContent = w?.location || '正在回到现场';
-    $('sceneMeta').textContent = w ? (w.cast.length ? w.cast.join(' · ') + ' 在场' : '此刻独处') : '读取存档中…';
+    const stageCtx = getActiveStageContext(w);
+    const stageLoc = stageCtx.location;
+    const stageCast = stageCtx.cast;
+    $('sceneTitle').textContent = stageLoc || '正在回到现场';
+    $('sceneMeta').textContent = w ? (stageCast.length ? stageCast.join(' · ') + ' 在场' : '此刻独处') : '读取存档中…';
     $('revision').textContent = w ? w.interaction.count + ' 段已存剧情' : '';
-    renderSceneVector(w?.location || '');
+    renderSceneVector(stageLoc || '');
     renderSceneAtmospherePills(w);
     maybeAutoOpenPrologueFolio();
     if ($('sceneBriefDialog')?.open && w) renderSceneBriefDialog(w);
@@ -10640,7 +10741,7 @@
 
     // Dock & Topbar notification dots
     const hasBagNotice = !!(w?.tasks?.current || w?.tasks?.pending_item || w?.items?.length > 0 || w?.intimate?.keepsakes?.length > 0);
-    if ($('dockRosterDot')) $('dockRosterDot').hidden = !(w?.cast?.length > 0);
+    if ($('dockRosterDot')) $('dockRosterDot').hidden = !(stageCast.length > 0);
     if ($('dockBagDot')) $('dockBagDot').hidden = !hasBagNotice;
     if ($('hudMenuDot')) $('hudMenuDot').hidden = !hasBagNotice;
 
@@ -10690,7 +10791,7 @@
     $('empty').hidden = !!p?.segment_id || hasPreviewNodes();
 
     // Desktop Side Cast List (Zero-404: Portrait thumb or Editorial Seal Badge) + Flip Focus Card
-    const names = w?.cast || [];
+    const names = stageCast;
     const castEl = $('cast');
     const namesKey = names.map(n => n + ':' + (hasCharacterPortrait(n) ? '1' : '0')).join('|');
     if (castEl && castEl.dataset.names !== namesKey) {
@@ -10985,7 +11086,8 @@
       stage1_ready: pv.stage1_ready !== false,
       stage1_guard_error: typeof pv.stage1_guard_error === 'string' ? pv.stage1_guard_error : '',
       action: snapshot?.task?.action || prev?.action || '',
-      selection: snapshot?.task?.selection || prev?.selection || null
+      selection: snapshot?.task?.selection || prev?.selection || null,
+      operation: snapshot?.task?.operation || prev?.operation || null
     };
     if (!fromSnapshot) {
       if (isFullCurtainMode()) {
@@ -11180,6 +11282,7 @@
             revealed: Math.min(retainedSource.messages.length, Math.max(1, retainedSource.revealed || 1)),
             action: fresh.task?.action || retainedSource.action || '',
             selection: fresh.task?.selection || retainedSource.selection || null,
+            operation: fresh.task?.operation || retainedSource.operation || null,
             error: fresh.task?.error || '',
             has_stage1_checkpoint: Boolean(fresh.task?.has_stage1_checkpoint)
           };

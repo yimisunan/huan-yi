@@ -2756,7 +2756,7 @@ def append_recent_segment(recent, segment_row, playback_state=None):
     out = copy.deepcopy(recent) if isinstance(recent, dict) else default_recent()
     segs = [s for s in (out.get('segments') or []) if isinstance(s, dict) and s.get('id') != segment_row.get('id')]
     # Keep full segment payload needed for history, known_by, decision, playback & settlement recovery; strip heavy/unused blobs.
-    compact = {k: copy.deepcopy(v) for k, v in segment_row.items() if k not in ('audit', 'before_world', 'after_location', 'resolution')}
+    compact = {k: copy.deepcopy(v) for k, v in segment_row.items() if k not in ('audit', 'before_world', 'resolution')}
     segs.append(compact)
     segs.sort(key=lambda s: int(s.get('sequence', 0)))
     out['segments'] = segs[-MAX_RECENT_SEGMENTS:]

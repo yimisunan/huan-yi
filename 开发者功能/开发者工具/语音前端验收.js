@@ -466,6 +466,50 @@ async function run() {
     assert.equal(errTo.name, 'TimeoutError', 'requestStream timeout must throw TimeoutError, not AbortError');
     sTo.dispose();
 
+    // Regression: mid-playback move_player turn uses destination location, destination cast & home outfit (not stale before_world)
+    const stageMoveCtx = vm.createContext({
+        PEOPLE: ['沈知韫', '苏婉青', '徐念薇'],
+        VISUAL_SLOT_LABELS: { fullbody: '外出立绘', fullbody2: '居家立绘', into: '近景特写' },
+        snapshot: {
+            world: {
+                location: '市中心顶层公寓',
+                cast: ['苏婉青'],
+                presence: { '徐志北': { location: '市中心顶层公寓' }, '苏婉青': { location: '市中心顶层公寓' }, '沈知韫': { location: '徐家主宅' } },
+                progression: { runtime: { clock: { day: 1, time: '21:41' } } },
+                panels: [], micro_states: {}, buffs: {}, vigilance: { targets: [] },
+            },
+            playback: { segment_id: 'seg-move-1', revealed: 2, total: 5, completed: false },
+            task: null,
+        },
+        cache: { pending: null },
+        lastSpeaker: '徐志北',
+        activeReaderPreview: () => null,
+        current: () => ({
+            id: 'seg-move-1',
+            operation: { code: 'move_player', destination: '徐家主宅' },
+            messages_known_by: ['徐志北', '沈知韫'],
+            messages: [
+                { kind: 'dialogue', speaker: '沈知韫', text: '回来了？' },
+                { kind: 'thought', speaker: '徐志北', text: '她在家穿着真丝吊带。' },
+            ],
+        }),
+        hasCharacterPortrait: n => ['沈知韫', '苏婉青', '徐念薇'].includes(n),
+        getCharacterSlots: n => ({ fullbody: `/img/${n}/fullbody.png`, fullbody2: `/img/${n}/fullbody2.png` }),
+        timeOfDay: () => ({ phase: 'night' }),
+        parsePanels: () => ({}),
+        characterBuffList: () => [],
+    });
+    for (const fnName of ['getActiveStageContext', 'resolveCharacterAsset', 'primaryPortraitHero']) {
+        const m = storySource.match(new RegExp(`function ${fnName}\\([\\s\\S]*?\\n  \\}`));
+        assert.ok(m, `story_client.js missing ${fnName}()`);
+        vm.runInContext(m[0], stageMoveCtx);
+    }
+    const moveStage = stageMoveCtx.getActiveStageContext(stageMoveCtx.snapshot.world);
+    assert.equal(moveStage.location, '徐家主宅', 'mid-playback move_player must resolve destination location');
+    assert.deepEqual(Array.from(moveStage.cast), ['沈知韫'], 'mid-playback move_player must resolve destination room cast');
+    assert.equal(stageMoveCtx.primaryPortraitHero(stageMoveCtx.snapshot.world), '沈知韫', 'hero must stay on 沈知韫 during 徐志北 thought');
+    assert.equal(stageMoveCtx.resolveCharacterAsset('沈知韫').slot, 'fullbody2', '沈知韫 at destination 徐家主宅 must resolve home outfit fullbody2');
+
     console.log('PASS story_client & main_template: 4-speaker allowlist, Drama 3 director tag hiding, cache invalidation, ambient soundscape/ducking/prosody, character greetings, Scheme A+B confirm, v3 Archive Center & item fusion/batch tray');
     console.log('All frontend checks passed; external requests: 0');
 }

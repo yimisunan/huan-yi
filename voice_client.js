@@ -189,7 +189,7 @@
             if (channels.get(channel) === job) channels.delete(channel);
         }
     }
-    async function requestStream(payload, { channel = 'story', onReady } = {}) {
+    async function requestStream(payload, { channel = 'story', onReady, timeoutMs = TTS_TIMEOUT_MS } = {}) {
         const fmt = String(payload.format || 'mp3').toLowerCase();
         if (fmt !== 'mp3' || !global.MediaSource || !MediaSource.isTypeSupported('audio/mpeg') || String(payload.voice || '').startsWith('edge:')) return null;
         cancel(channel);
@@ -199,7 +199,7 @@
         const media = new MediaSource();
         const url = URL.createObjectURL(media);
         let reader, disposed = false, first = true;
-        const timer = setTimeout(() => { job.timedOut = true; controller.abort(); }, TTS_TIMEOUT_MS);
+        const timer = setTimeout(() => { job.timedOut = true; controller.abort(); }, timeoutMs);
         const dispose = () => {
             if (disposed) return;
             disposed = true; controller.abort(); clearTimeout(timer);
