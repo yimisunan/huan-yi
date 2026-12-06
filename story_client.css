@@ -8615,6 +8615,7 @@ html[data-theme="neon"] .tap-ripple {
   }
 
   /* Hide focal prose cleanly while Decision Cards are open so cards NEVER clip */
+  html[data-stage-mode="galgame"] body.mode-decision.is-deck-open #galgameBuffBar,
   html[data-stage-mode="galgame"] body.mode-decision.is-deck-open #galgameTelemetryStrip,
   html[data-stage-mode="galgame"] body.mode-decision.is-deck-open #messages {
     display: none !important;
@@ -8628,6 +8629,73 @@ html[data-theme="neon"] .tap-ripple {
   html[data-stage-mode="galgame"] body:not(.mode-empty) .stream-spacer {
     height: 4px;
     flex: none;
+  }
+
+  /* Inline Scrollable Buff & Status Bar Directly Above Telemetry (Zero Height When Empty) */
+  html[data-stage-mode="galgame"] body:not(.mode-empty) #galgameBuffBar:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 16px 18px 2px;
+    background: linear-gradient(180deg, rgba(7, 5, 12, 0) 0%, rgba(7, 5, 12, 0.52) 100%);
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex: none;
+  }
+  html[data-stage-mode="galgame"] body:not(.mode-empty) #galgameBuffBar::-webkit-scrollbar {
+    display: none;
+  }
+  html[data-stage-mode="galgame"] body:not(.mode-empty) #galgameBuffBar:not([hidden]) + #galgameTelemetryStrip:not([hidden]) {
+    padding-top: 6px;
+    background: linear-gradient(180deg, rgba(7, 5, 12, 0.52) 0%, rgba(7, 5, 12, 0.78) 100%);
+  }
+  .galgame-buff-pill {
+    flex: none;
+    white-space: nowrap;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.3px;
+    line-height: 1.5;
+    background: rgba(168, 120, 210, 0.22);
+    border: 1px solid rgba(208, 166, 242, 0.38);
+    color: #edd8ff;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+  .galgame-buff-pill.is-intimate {
+    background: rgba(217, 72, 109, 0.26);
+    border-color: rgba(242, 138, 168, 0.44);
+    color: #ffd0de;
+  }
+  .galgame-buff-pill.is-aroma {
+    background: rgba(114, 184, 152, 0.22);
+    border-color: rgba(152, 224, 190, 0.4);
+    color: #cff6e2;
+  }
+  .galgame-buff-pill.is-attire,
+  .galgame-buff-pill.is-trace {
+    background: rgba(232, 182, 146, 0.2);
+    border-color: rgba(242, 204, 168, 0.38);
+    color: #f8dfc6;
+  }
+  .galgame-buff-pill.is-micro {
+    background: rgba(224, 154, 114, 0.22);
+    border-color: rgba(244, 186, 148, 0.4);
+    color: #fce0ca;
+  }
+  .galgame-buff-pill.is-ease {
+    background: rgba(126, 186, 216, 0.2);
+    border-color: rgba(162, 212, 240, 0.38);
+    color: #d6effc;
+  }
+  .galgame-buff-pill.is-host,
+  .galgame-buff-pill.is-peak {
+    background: rgba(228, 86, 112, 0.3);
+    border-color: rgba(255, 146, 168, 0.5);
+    color: #ffd9e2;
   }
 
   /* Whisper-Thin 1-Line Telemetry Hairline Directly Above Dialogue */
@@ -8738,47 +8806,114 @@ html[data-theme="neon"] .tap-ripple {
     animation: gal-beat-arrive 0.32s var(--ease-spring) both;
   }
 
-  /* Strip Noisy Badge Soup & Legacy Quotation Brackets in Galgame Focal View */
+  /* Strip Noisy Badge Soup & Legacy Quotation Brackets in Galgame Focal View (KEEP clear 对白/动作/旁白/心声 labels!) */
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current::after,
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .avatar,
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .voice-d3-pill,
-  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .kind-label,
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .msg-micro-btn,
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .speaker-rel-pill,
-  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .narration-mark,
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .narration-diamond,
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .action-dot,
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .text::before,
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .text::after {
     display: none !important;
     content: none !important;
   }
 
+  /* 4-Track Visual Differentiation: 对白(绯玫/冰蓝) · 动作(香槟金) · 旁白(银紫) · 心声(柔冰蓝虚线) */
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .message-heading {
-    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 7px;
     font-size: 14px;
     font-weight: 600;
-    letter-spacing: 1px;
+    letter-spacing: 0.8px;
     color: var(--char-accent, #ecc9a4);
   }
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .kind-label {
+    display: inline-flex !important;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+    line-height: 1.5;
+  }
+  html[data-stage-mode="galgame"] #messages > .msg.dialogue.is-gal-current .kind-label.dialogue-label {
+    background: rgba(226, 107, 136, 0.22);
+    border: 1px solid rgba(238, 138, 166, 0.42);
+    color: #ffd0de;
+  }
+  html[data-stage-mode="galgame"] #messages > .msg.dialogue.player.is-gal-current .kind-label.dialogue-label {
+    background: rgba(138, 180, 216, 0.2);
+    border-color: rgba(164, 206, 240, 0.4);
+    color: #cce6fc;
+  }
+  html[data-stage-mode="galgame"] #messages > .msg.action.is-gal-current .kind-label {
+    background: rgba(236, 201, 164, 0.18);
+    border: 1px solid rgba(236, 201, 164, 0.4);
+    color: #f4d8b6;
+  }
+  html[data-stage-mode="galgame"] #messages > .msg.thought.is-gal-current .kind-label.thought-label {
+    background: rgba(130, 186, 236, 0.2);
+    border: 1px solid rgba(154, 206, 248, 0.44);
+    color: #b8ddff;
+  }
+  html[data-stage-mode="galgame"] #messages > .msg.narration.is-gal-current > .narration-mark {
+    display: flex !important;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    margin: 0 0 7px !important;
+    padding: 0 !important;
+  }
+  html[data-stage-mode="galgame"] #messages > .msg.narration.is-gal-current > .narration-mark > span:not(.msg-head-actions):not(.stream-preview-tag),
+  html[data-stage-mode="galgame"] #messages > .msg.narration.is-gal-current > .narration-mark.is-compact::before {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.8px;
+    line-height: 1.5;
+    background: rgba(196, 184, 214, 0.18);
+    border: 1px solid rgba(212, 200, 230, 0.36);
+    color: #dcd2ec;
+  }
+  html[data-stage-mode="galgame"] #messages > .msg.narration.is-gal-current > .narration-mark.is-compact::before {
+    content: "旁白";
+  }
+
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .text {
     background: none !important;
     border: 0 !important;
+    border-left: 2.5px solid rgba(230, 120, 149, 0.58) !important;
     box-shadow: none !important;
-    padding: 0 !important;
+    padding: 1px 0 1px 11px !important;
     font: 16px/1.86 var(--font-sans) !important;
     color: #fcf7f9 !important;
     text-shadow: 0 1px 10px rgba(0, 0, 0, 0.65);
   }
+  html[data-stage-mode="galgame"] #messages > .msg.dialogue.player.is-gal-current > .text {
+    border-left-color: rgba(138, 180, 216, 0.62) !important;
+  }
   html[data-stage-mode="galgame"] #messages > .msg.narration.is-gal-current > .text {
+    border-left: 2px solid rgba(196, 184, 214, 0.42) !important;
     font: 15.5px/1.9 var(--font-serif) !important;
     color: #ece0e8 !important;
   }
   html[data-stage-mode="galgame"] #messages > .msg.action.is-gal-current > .text {
+    border-left: 2px solid rgba(236, 201, 164, 0.5) !important;
     font: 15px/1.85 var(--font-serif) !important;
-    color: #dfd1db !important;
+    color: #e6d8cc !important;
   }
   html[data-stage-mode="galgame"] #messages > .msg.thought.is-gal-current > .text {
+    border-left: 2px dashed rgba(140, 194, 242, 0.56) !important;
     font: italic 15px/1.84 var(--font-serif) !important;
-    color: #d6e4f2 !important;
+    color: #cfe3f6 !important;
   }
 
   /* 4. Spacious, Unclipped Bottom Deck & Single-Column Full-Width Choices */
@@ -8806,6 +8941,71 @@ html[data-theme="neon"] .tap-ripple {
 /* ==========================================================================
    NEON BOUDOIR REFINED EDITORIAL TYPOGRAPHY (Stream Mode & Shared Styling)
    ========================================================================== */
+
+/* Keep explicit 对白 pill hidden outside Galgame focal stage & hide #galgameBuffBar in stream/wide mode */
+.kind-label.dialogue-label {
+  display: none;
+}
+html:not([data-stage-mode="galgame"]) #galgameBuffBar {
+  display: none !important;
+}
+@media (min-width: 860px) {
+  #galgameBuffBar {
+    display: none !important;
+  }
+}
+
+/* Scene Brief Dialog (#sceneBriefDialog): Active Buffs & Scene Status Cards */
+.atl-buff-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 14px;
+}
+.atl-buff-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: rgba(168, 120, 210, 0.1);
+  border: 1px solid rgba(208, 166, 242, 0.24);
+  font-size: 12.5px;
+}
+.atl-buff-row.is-intimate,
+.atl-buff-row.is-peak {
+  background: rgba(217, 72, 109, 0.12);
+  border-color: rgba(236, 134, 162, 0.28);
+}
+.atl-buff-row.is-aroma {
+  background: rgba(114, 184, 152, 0.1);
+  border-color: rgba(152, 224, 190, 0.26);
+}
+.atl-buff-row.is-attire,
+.atl-buff-row.is-trace,
+.atl-buff-row.is-micro {
+  background: rgba(232, 182, 146, 0.1);
+  border-color: rgba(242, 204, 168, 0.24);
+}
+.atl-buff-row strong {
+  flex: none;
+  color: var(--ink);
+  font-weight: 600;
+}
+.atl-buff-row span {
+  color: var(--ink-soft);
+  text-align: right;
+  font-size: 11.5px;
+}
+.atl-buff-empty {
+  padding: 8px 11px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  border: 1px dashed var(--line);
+  color: var(--ink-soft);
+  font-size: 12px;
+}
 
 /* Remove harsh legacy brackets in Neon theme everywhere */
 html[data-theme="neon"] .msg.dialogue:not(.player) > .text::before,

@@ -2441,6 +2441,8 @@
     const enabled = (prefs.stageMode || 'galgame') === 'galgame' && hasStory;
     stage.hidden = !enabled;
     if (strip) strip.hidden = !enabled;
+    const existingBuffBar = $('galgameBuffBar');
+    if (existingBuffBar && !enabled) existingBuffBar.hidden = true;
     document.body.classList.toggle('is-galgame-gaze', Boolean(enabled && galgameExpanded));
     if (!enabled) return;
 
@@ -2579,6 +2581,115 @@
     if (fullBtn) {
       fullBtn.hidden = !(galgameExpanded && (isPortrait || !!still));
     }
+
+    // Inline Galgame Buff & Status Strip (sits directly above telemetry strip, hidden when empty)
+    if (strip && strip.parentNode) {
+      let buffBar = $('galgameBuffBar');
+      if (!buffBar) {
+        buffBar = node('div', 'galgame-buff-bar');
+        buffBar.id = 'galgameBuffBar';
+        buffBar.setAttribute('aria-label', '当前生效状态与 Buff');
+        strip.parentNode.insertBefore(buffBar, strip);
+      }
+      const items = collectActiveStageBuffs(w, stageCtx, hero);
+      const barSig = items.map(x => x.tone + ':' + x.label).join('|');
+      if (!items.length) {
+        buffBar.hidden = true;
+        if (buffBar.dataset.sig) {
+          buffBar.dataset.sig = '';
+          buffBar.replaceChildren();
+        }
+      } else {
+        buffBar.hidden = false;
+        if (buffBar.dataset.sig !== barSig) {
+          buffBar.dataset.sig = barSig;
+          buffBar.replaceChildren(...items.map(it => {
+            const btn = node('button', 'galgame-buff-pill ' + it.tone, it.label);
+            btn.type = 'button';
+            btn.title = it.detail ? (it.label + '：' + it.detail) : it.label;
+            btn.onclick = ev => {
+              ev.stopPropagation();
+              openSceneBriefDialog();
+            };
+            return btn;
+          }));
+        }
+      }
+    }
+  }
+
+  function collectActiveStageBuffs(w, stageCtx = getActiveStageContext(w), focusHero = '') {
+    if (!w || typeof w !== 'object') return [];
+    const im = (!stageCtx.moved && w.intimate && typeof w.intimate === 'object') ? w.intimate : {};
+    const heroCast = (stageCtx.cast || []).filter(n => PEOPLE.includes(n));
+    const watchHeroes = focusHero && PEOPLE.includes(focusHero)
+      ? [focusHero, ...heroCast.filter(n => n !== focusHero)]
+      : heroCast;
+    const multiHero = watchHeroes.length > 1;
+    const out = [];
+    const seen = new Set();
+    const push = (label, detail, tone) => {
+      if (!label || seen.has(label)) return;
+      seen.add(label);
+      out.push({ label, detail: detail || '', tone: tone || 'is-buff' });
+    };
+
+    if (im.scene_active) {
+      const beat = Math.max(1, Number(im.session_beats) || 1);
+      const c = activeCosts(w);
+      const disc = (c.B < COSTS.B || c.C < COSTS.C) ? ` · ${c.A}/${c.B}/${c.C}⚡` : '';
+      push(`♥ 亲密第${beat}拍${disc}`, '亲密慢燃护航中，互动体力折减生效', 'is-intimate');
+    }
+
+    for (const who of watchHeroes) {
+      const pfx = multiHero ? (who.slice(-2) + '·') : '';
+      for (const b of characterBuffList(w, who)) {
+        if (!b || !b.name) continue;
+        const turnsTxt = Number.isFinite(Number(b.turns)) ? `·${b.turns}轮` : '';
+        const isFluid = String(b.name).includes('体液锁定');
+        push(`✦ ${pfx}${b.name}${turnsTxt}`, b.effect || (isFluid ? '持续体液锁定中' : '持续生效中'), isFluid ? 'is-intimate' : 'is-buff');
+      }
+    }
+
+    const deployed = Array.isArray(w.deployed_items) ? w.deployed_items : [];
+    for (const dev of deployed) {
+      if (!dev || dev.location !== stageCtx.location) continue;
+      const dtype = String(dev.device_type || dev.type || '').toLowerCase();
+      const eff = String(dev.effect || dev.system_effect || '');
+      if (dtype === 'aroma' || /扩香|熏香|催情|香/.test(String(dev.name || '') + eff)) {
+        push(`❀ ${dev.name || '扩香装置'}`, eff || '同室扩香光环生效中', 'is-aroma');
+      }
+    }
+
+    for (const who of watchHeroes) {
+      const pfx = multiHero ? (who.slice(-2) + '·') : '';
+      const micro = w.micro_states?.[who] || {};
+      if (micro.residual_tension) push(`${pfx}余韵未平`, '生理余韵尚在，情感与感官更易触动', 'is-micro');
+      else if (micro.confusion_debt) push(`${pfx}心绪失守`, '理智出现缝隙，防线承压动摇', 'is-micro');
+      else if (micro.momentary_ease) push(`${pfx}戒备微松`, '当下态度缓和，适合顺势拉近', 'is-ease');
+
+      const att = im.attire?.[who];
+      const attLabel = att ? (ATTIRE_STATE_LABELS[att.state] || '') : '';
+      if (attLabel) push(`${pfx}${attLabel}`, att.outfit && att.outfit !== 'default' ? att.outfit : '衣着状态变化', 'is-attire');
+
+      const traces = Array.isArray(im.traces?.[who]) ? im.traces[who] : [];
+      for (const tr of traces.slice(0, 2)) {
+        if (tr?.kind) push(`${pfx}${tr.kind}`, tr.desc || '身上留有明显痕迹', 'is-trace');
+      }
+
+      const wet = Number(im.wetness?.[who] || 0);
+      if (wet >= 50) push(`${pfx}${wet >= 80 ? '泛滥湿透' : '明显泛水'}`, `生理湿润 ${wet}`, 'is-intimate');
+    }
+
+    const hp = im.host_phys;
+    if (hp && typeof hp === 'object') {
+      const hDes = Number(hp.desire) || 0;
+      const hClimax = Number(hp.climax) || 0;
+      if (hClimax >= 75) push(`临射 ${hClimax}%`, '已临近边缘临界，由你掌控节奏', 'is-peak');
+      else if (im.scene_active || hDes >= 40) push(`宿主欲 ${hDes}`, `耐力 ${Number.isFinite(Number(hp.vigor)) ? hp.vigor : 100}`, hDes >= 85 ? 'is-peak' : 'is-host');
+    }
+
+    return out;
   }
 
   function spawnSensoryStamps(s) {
@@ -5413,6 +5524,7 @@
         };
         h.append(relChip);
       }
+      if (kind === 'dialogue') h.append(node('span', 'kind-label dialogue-label', '对白'));
       if (kind === 'action') h.append(node('span', 'kind-label', '动作'));
       if (isThought) h.append(node('span', 'kind-label thought-label', '心声'));
       if (whisper) h.append(node('span', 'whisper-pill', '耳语'));
@@ -10547,6 +10659,26 @@
     hostActs.append(replayBtn, graphBtn);
     hostCard.append(hostActs);
     body.append(hostCard);
+
+    // 1.5 Active Buffs & Live Scene Status (Accessible directly from Galgame stage!)
+    const activeBuffs = collectActiveStageBuffs(w, stageCtx, primaryPortraitHero(w));
+    const buffSecTitle = node('div', 'atl-section-title');
+    buffSecTitle.append(
+      node('strong', '', '当前 Buff 与现场状态'),
+      node('span', 'muted', activeBuffs.length ? `共 ${activeBuffs.length} 项生效中` : '当前无持续 Buff')
+    );
+    body.append(buffSecTitle);
+    if (activeBuffs.length) {
+      const buffList = node('div', 'atl-buff-list');
+      for (const b of activeBuffs) {
+        const bRow = node('div', 'atl-buff-row ' + b.tone);
+        bRow.append(node('strong', '', b.label), node('span', '', b.detail || '生效中'));
+        buffList.append(bRow);
+      }
+      body.append(buffList);
+    } else {
+      body.append(node('div', 'atl-buff-empty', '当前场景与在场角色暂无生效中的持续 Buff、扩香光环或微状态。'));
+    }
 
     // 2. Relevant Characters for THIS Scene (In-Scene + Mentioned)
     const relChars = collectCurrentSceneRelevantChars(w);
