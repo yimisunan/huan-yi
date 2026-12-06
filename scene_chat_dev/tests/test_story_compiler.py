@@ -1742,6 +1742,54 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertEqual(js_msgs[1]['speaker'], '徐志北')
         self.assertEqual(js_msgs[2]['speaker'], '沈知韫')
 
+    def test_mother_obsession_optional_cue_and_anti_checklist_cooldown(self):
+        # 1. Silent when Shen Zhiyun is not present
+        self.assertEqual(
+            sc._pick_mother_obsession_cue([], current_cast=['苏婉青'], player_text='问起大哥和公司近况'),
+            '',
+        )
+        # 2. Silent on plain neutral chat with no contextual trigger
+        self.assertEqual(
+            sc._pick_mother_obsession_cue([], current_cast=['沈知韫'], player_text='拉开窗帘看外头雨势'),
+            '',
+        )
+        # 3. Fires optional non-mandatory cue when contextual trigger hits & not on cooldown
+        cue_div = sc._pick_mother_obsession_cue(
+            [], current_cast=['沈知韫'], player_text='顺口问起大哥在外的并购动向',
+        )
+        self.assertIn('对母隐秘占有·可选微显', cue_div)
+        self.assertIn('非必写', cue_div)
+        cue_crack = sc._pick_mother_obsession_cue(
+            [{'messages': [{'kind': 'action', 'speaker': '沈知韫', 'text': '她疲惫地按了按眉心，耳根泛红。'}]}],
+            current_cast=['沈知韫'],
+            player_text='走近半步看着她',
+        )
+        self.assertIn('对母隐秘占有·可选微显', cue_crack)
+        self.assertIn('软肋', cue_crack)
+
+        # 4. 2-turn cooldown suppresses cue if either of the last 2 turns already surfaced obsession
+        hist_one_hit = [
+            {'messages': [{'kind': 'thought', 'speaker': '徐志北', 'text': '凭什么外人能分走她的目光，真想撕碎她那层冷漠面具。'}]},
+            {'messages': [{'kind': 'narration', 'speaker': '', 'text': '书房灯光安静地洒在桌面。'}]},
+        ]
+        self.assertEqual(
+            sc._pick_mother_obsession_cue(
+                hist_one_hit, current_cast=['沈知韫'], player_text='问起大哥与公司账目',
+            ),
+            '',
+        )
+        # Radar #13 stays silent on single hit (only triggers anti-checklist dampening on 2 consecutive hits)
+        hint_one = sc.analyze_recent_prose_rhythm(hist_one_hit, current_cast=['沈知韫'])
+        self.assertNotIn('打卡式复读', hint_one)
+
+        # 5. Radar #13 activates when 2 consecutive turns both contain maternal-obsession motifs
+        hist_two_hits = [
+            {'messages': [{'kind': 'thought', 'speaker': '徐志北', 'text': '十二年的冷落又涌上心头，真想扯下她这副冷漠面具。'}]},
+            {'messages': [{'kind': 'narration', 'speaker': '', 'text': '你压下心底那股偏执的独占欲，只想让她眼里只有我。'}]},
+        ]
+        hint_two = sc.analyze_recent_prose_rhythm(hist_two_hits, current_cast=['沈知韫'])
+        self.assertIn('打卡式复读', hint_two)
+
 
 if __name__ == '__main__':
     unittest.main()

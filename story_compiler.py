@@ -2202,7 +2202,101 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
                 f'近两幕反复写了同套感官比喻[{" / ".join(repeated_motifs[:2])}]，本幕请切换全新部位或改写体温、触感、气味、衣料声响与神态反差，避免近似句式复读。'
             )
 
+    # 13. Maternal-obsession anti-checklist cooldown radar (prevents repetitive grudge/obsession monologues when with Shen Zhiyun)
+    if '沈知韫' in set(current_cast or ()) and len(last2) >= 2:
+        obs_hit_turns = 0
+        for turn in last2:
+            obs_blob = '\n'.join(
+                str(m.get('text') or '')
+                for m in (turn.get('messages') or ())
+                if isinstance(m, dict)
+                and (
+                    m.get('kind') == 'narration'
+                    or (m.get('kind') == 'thought' and m.get('speaker') == '徐志北')
+                )
+            )
+            if obs_blob and _MOTHER_OBSESSION_MOTIF_RE.search(obs_blob):
+                obs_hit_turns += 1
+        if obs_hit_turns >= 2:
+            parts.append(
+                '近两幕[N]/[T:徐志北]连续写了恋母执念/旧怨念头，本幕请留白收敛、专注眼下真实触感与自然对话，严禁每幕打卡式复读「十二年冷落/撕面具/独占」套话。'
+            )
+
     return ' '.join(parts)
+
+
+_MOTHER_OBSESSION_MOTIF_RE = re.compile(
+    r'十二年.*?(?:冷落|疏离|欠|委屈)|'
+    r'(?:撕碎|扯下|剥开|撕开).*?(?:面具|冷壳|外壳|伪装)|'
+    r'(?:病态|扭曲|阴暗|偏执).*?(?:占有|独占|执念|贪念)|'
+    r'(?:只属于我|眼里只有我|独属于我|归我一人|分走她的目光|欠我的母爱|独占欲|占有欲)|'
+    r'为你好.*?(?:面具|借口|冷漠|壳)'
+)
+
+_MOTHER_OBS_TRIGGERS = (
+    (
+        'divided_attention',
+        re.compile(r'承邺|大哥|公司|公事|并购|分部|账目|忙|早点睡|规矩|懂事|别闹|轮不到|外人|苏婉青|念薇'),
+        '【对母隐秘占有·可选微显】若眼下对话触及她分神他人/公事或摆出疏离长辈腔，可在[N]或[T:徐志北]轻笔掠过一瞬被分走目光的酸涩独占欲或嫌她推远自己的偏执刺痛（表面仍按玩家意图克制）；非必写，若当下氛围轻松或不贴合直接留白，切忌复读「十二年冷落/撕面具」套话。',
+    ),
+    (
+        'cold_shell_crack',
+        re.compile(r'疲惫|倦|叹|眉心|耳红|泛红|发颤|轻颤|屏息|失神|卸|滑落|鞋|脚踝|足背|慌|乱|咬唇|低喘|发软'),
+        '【对母隐秘占有·可选微显】若沈知韫此刻露出倦态卸防、耳红失神或被你逼乱呼吸，可在[N]或[T:徐志北]顺势透出一瞬隐秘的病态快感——爱看这位平日高不可攀的母亲只在自己面前卸下冷壳、露出软肋（半句点睛即可，绝不代打越界）；非必写，氛围不合可留白，禁复读旧怨套话。',
+    ),
+    (
+        'scarce_warmth',
+        re.compile(r'喝|汤|水|披肩|毛巾|冷|凉|坐|歇|吃|小心|别着凉|陪妈|手边|看你|关切|心软|轻声'),
+        '【对母隐秘占有·可选微显】若她此刻流露难得的关切、叮嘱或近身松动，可在[N]或[T:徐志北]自然交织一瞬童年匮乏的母爱贪恋与成年男人发烫的独占欲——既贪她这一声温柔，又嫌这份分寸远远不够（点到即止，不改玩家意图）；非必写，氛围不合可留白，禁复读套话。',
+    ),
+)
+
+
+def _pick_mother_obsession_cue(
+    history,
+    *,
+    current_cast=(),
+    player_text='',
+    scene_turns=0,
+    intimate_active=False,
+    high_arousal=False,
+):
+    """Emit an optional, non-mandatory, cooldown-gated micro-cue for protagonist's morbid maternal possessiveness.
+
+    Never forces every-turn output: requires Shen Zhiyun present, zero hits across the last 2 turns (2-turn cooldown),
+    and a genuine contextual trigger in the current input/recent mother beat or active sensual arousal.
+    """
+    if '沈知韫' not in set(current_cast or ()):
+        return ''
+    valid_hist = [t for t in (history or ()) if isinstance(t, dict)]
+    for turn in valid_hist[-2:]:
+        obs_blob = '\n'.join(
+            str(m.get('text') or '')
+            for m in (turn.get('messages') or ())
+            if isinstance(m, dict)
+            and (
+                m.get('kind') == 'narration'
+                or (m.get('kind') == 'thought' and m.get('speaker') == '徐志北')
+            )
+        )
+        if obs_blob and _MOTHER_OBSESSION_MOTIF_RE.search(obs_blob):
+            return ''
+
+    ctx_parts = [str(player_text or '')]
+    if valid_hist:
+        for m in (valid_hist[-1].get('messages') or ()):
+            if isinstance(m, dict) and m.get('speaker') == '沈知韫' and m.get('kind') in ('action', 'dialogue'):
+                ctx_parts.append(str(m.get('text') or ''))
+    ctx_blob = '\n'.join(ctx_parts)
+
+    matched = []
+    for tag, rx, cue_text in _MOTHER_OBS_TRIGGERS:
+        if (tag == 'cold_shell_crack' and (intimate_active or high_arousal)) or (ctx_blob and rx.search(ctx_blob)):
+            matched.append(cue_text)
+    if not matched:
+        return ''
+    idx = (len(valid_hist) + int(scene_turns or 0)) % len(matched)
+    return matched[idx]
 
 
 def _pick_rhythm_variation_cue(history, *, scene_turns=0, intimate_active=False, has_surprise=False, has_breakout=False):
@@ -2682,6 +2776,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         if intimate_body:
             delta['intimate_craft_guide'] = intimate_body
             newly_injected_guides.append('intimate')
+    _high_arousal_now = False
     if cast:
         _heroines_here = [c for c in cast if c in PEOPLE]
         if _heroines_here:
@@ -2718,7 +2813,6 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             )
         _pm_sens = _parse_panel_map((state or {}).get('panels', []))
         _wet_sens = intl_now.get('wetness') if isinstance(intl_now.get('wetness'), dict) else {}
-        _high_arousal_now = False
         for _cname in cast:
             if _cname not in PEOPLE:
                 continue
@@ -2756,6 +2850,16 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     )
     if rhythm_cue:
         delta['rhythm_cue'] = rhythm_cue
+    mother_obs_cue = _pick_mother_obsession_cue(
+        rhythm_hist,
+        current_cast=cast,
+        player_text=text,
+        scene_turns=scene_turns,
+        intimate_active=intimate_active_now,
+        high_arousal=_high_arousal_now,
+    )
+    if mother_obs_cue:
+        delta['mother_obsession_cue'] = mother_obs_cue
 
     held_view = []
     for i in (state.get('items') or []):
@@ -3454,12 +3558,12 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             'anchor_ops（<=3条，对照带私密/知情标的active_anchors维护，无变化[]）：'
             '{"op":"add","kind":"promise|milestone|secret|clue|relationship","importance":1-5,"text":"<=100字","private_host":false,"known_by":["可选精准知情角色"]} / '
             '{"op":"update","id":"A-号","text":"<=100字"} / {"op":"resolve","id":"A-号","note":"<=40字"}；'
-            'chronicle_digest仅在含chronicle_archive_request时填{"public":"<=260字","views":{"角色":"<=140字"}}，禁将私密混入public或泄K01绝密（K01=徐志北系亡夫遗嘱唯一合法继承人，仅沈知韫知情）。\n'
+            'chronicle_digest仅在含chronicle_archive_request时填{"public":"<=260字","views":{"角色":"<=140字"}}，禁将私密混入public或泄K01绝密（K01=徐志北系亡夫遗嘱唯一合法继承人，仅沈知韫与徐志北知情）。\n'
             '7. operation：requested非空且未拒绝则原样返回（拒写""并在handoff说明）；requested空但含free_text_item_hint且正文确已动用时按hint补发；若requested为空且无free_text_item_hint，operation一律写""（哪怕前台正文误写掏出/涂抹/递出背包道具也严禁补发道具operation，仅记quality_flags:"premature_item_use:<道具名>"，且严禁填"A"/"B"/"C"等档位字母）。同一(group,target)下禁报重复标签。\n'
             '8. checks：intent/knowledge/action/pace 四条具体单行依据，禁“已读取/通过/同上”。\n'
-            '9. quality_flags：无问题[]；违括号显形/未授权反派滤镜/擅自代做重大决定或物理升级/选项同质化(对照prev_turn_brief.prev_options记"option_stagnation")简列（2～4来回自然口语交锋/连带动作/不受控生理起反应/1～3条[T:徐志北]心声均不算代打或反派滤镜）；'
+            '9. quality_flags：无问题[]；违括号显形/未授权反派滤镜/擅自代做重大决定或物理升级/选项同质化(对照prev_turn_brief.prev_options记"option_stagnation")简列（2～4来回口语交锋/连带动作/生理起反应/1～3条[T:徐志北]及对母隐秘占有念头均不算代打或反派滤镜）；'
             '明显OOC对照persona_anchors及当前阶段记"persona_ooc:<角色>:<≤24字>"（仅严重性格崩坏或辈分倒置时记录；流畅多句口语交锋、主动抛话头、俏皮反撩、[T:]私密心声及stage2/3亲密态均属活人正常表现勿误报）；'
-            '暗线穿帮对照unlocked_secrets（映射：INTEL-001=深圳走账/沈,INTEL-002=眼线盯梢/苏,INTEL-003=并购漏洞/徐承邺,SECRET-XNW-PAINTING=画展旧画/念薇）记"secret_premature_leak:<角色>:<≤24字>"（知情者自身未出口的[T:]私密心声不算穿帮）。\n'
+            '暗线穿帮对照unlocked_secrets（映射：INTEL-001=深圳走账/沈,INTEL-002=眼线盯梢/苏,INTEL-003=并购漏洞/徐承邺,SECRET-XNW-PAINTING=蒙布旧画/念薇）记"secret_premature_leak:<角色>:<≤24字>"（知情者自身未出口的[T:]私密心声不算穿帮）。\n'
             '10. 任务续接与道具增量：仅当 context.cost_preview.kind=="action" 且 (context.tasks.current 为空或 status=="已完成") 时，'
             '参考 task_whitelist_current 续接1个自然可达新任务入 resolution.task：'
             '{"title":"简短标题","target":"系统宿主|沈知韫|徐念薇|苏婉青","attr":"宿主限积分/经验值/商业嗅觉/体力，女主仅好感","value":严格大于当前值的正整数,"tier":"small|medium|large","item_name":"2~10字实物名词(禁场景记录句/标点)","item_desc":"10~40字外观质感说明"}（例：积分+6~20，好感+2~5）；否则写""。禁编造事件凑任务。'
