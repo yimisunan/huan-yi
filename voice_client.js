@@ -88,6 +88,9 @@
                 if (typeof extra.context_hint === 'string' && extra.context_hint.trim()) {
                     body.context_hint = extra.context_hint.trim().slice(0, 60);
                 }
+                if (typeof extra.subtext_hint === 'string' && extra.subtext_hint.trim()) {
+                    body.subtext_hint = extra.subtext_hint.trim().slice(0, 60);
+                }
                 if (typeof extra.voice_script === 'string' && extra.voice_script.trim()) {
                     body.voice_script = extra.voice_script.trim();
                 }
@@ -291,6 +294,9 @@
             if (it.expressive_boost !== undefined) row.expressive_boost = it.expressive_boost;
             if (typeof it.context_hint === 'string' && it.context_hint.trim()) {
                 row.context_hint = it.context_hint.trim().slice(0, 60);
+            }
+            if (typeof it.subtext_hint === 'string' && it.subtext_hint.trim()) {
+                row.subtext_hint = it.subtext_hint.trim().slice(0, 60);
             }
             if (typeof it.voice_script === 'string' && it.voice_script.trim()) {
                 row.voice_script = it.voice_script.trim();

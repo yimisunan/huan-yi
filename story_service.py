@@ -107,6 +107,9 @@ class StoryService:
     _PREWARM_STRIP_BRACKET_RE = re.compile(r'\[[^\]\r\n]{1,180}\]')
     _PREWARM_STRIP_XML_RE = re.compile(r'</?[a-zA-Z0-9_-]{1,24}>')
     _PREWARM_SUBTEXT_RE = re.compile(r'[｛{]([^｜|}\r\n]+)[｜|][^｝}\r\n]+[｝}]')
+    _PREWARM_ACTION_CUE_RE = re.compile(
+        r'呼吸|气息|喉|耳根|耳朵|发红|泛红|泛粉|脚趾|蜷|僵|抽|颤|攥|抓紧|别过脸|移开|避开|咬唇|压低|轻笑|笑意|冷意|瞪|愣|停在|缩|烫|咽|叹|眉|眼尾|指节|指尖'
+    )
 
     @staticmethod
     def _has_usable_voice_slot(slot_cfg):
@@ -114,6 +117,25 @@ class StoryService:
             return False
         v = str(slot_cfg.get('voice') or '').strip()
         return (v.startswith('edge:') and len(v) > 5) or (v.startswith('fish:') and len(v) > 5)
+
+    @classmethod
+    def _clean_prewarm_hint_text(cls, raw):
+        cleaned = cls._PREWARM_SUBTEXT_RE.sub(r'\1', str(raw or ''))
+        cleaned = cls._PREWARM_STRIP_BRACKET_RE.sub('', cleaned)
+        cleaned = cls._PREWARM_STRIP_XML_RE.sub('', cleaned)
+        return re.sub(r'\s+', ' ', cleaned).strip()
+
+    @staticmethod
+    def _trim_hint_clause(text, max_len):
+        s = str(text or '').strip()
+        if len(s) <= max_len:
+            return s
+        sub = s[:max_len]
+        for sep in ('，', ',', '、', '；', ';'):
+            pos = sub.rfind(sep)
+            if pos >= 14:
+                return sub[:pos].strip()
+        return sub.strip()
 
     @classmethod
     def _find_adjacent_action_hint(cls, messages, index, speaker):
@@ -126,15 +148,61 @@ class StoryService:
             p_kind = prev.get('kind')
             p_who = (prev.get('speaker') or '').strip()
             if p_kind == 'action' and p_who == speaker:
-                raw = str(prev.get('text') or '')
-                cleaned = cls._PREWARM_SUBTEXT_RE.sub(r'\1', raw)
-                cleaned = cls._PREWARM_STRIP_BRACKET_RE.sub('', cleaned)
-                cleaned = cls._PREWARM_STRIP_XML_RE.sub('', cleaned)
-                cleaned = re.sub(r'\s+', ' ', cleaned).strip()
-                return cleaned[:32]
+                cleaned = cls._clean_prewarm_hint_text(prev.get('text') or '')
+                if len(cleaned) <= 32:
+                    return cleaned
+                sents = [seg.strip() for seg in re.split(r'[。！？!?]+', cleaned) if seg.strip()]
+                best_sent = ''
+                best_score = 0
+                for sent in sents:
+                    score = len(cls._PREWARM_ACTION_CUE_RE.findall(sent))
+                    if score > 0 and score >= best_score:
+                        best_score = score
+                        best_sent = sent
+                if best_sent:
+                    return cls._trim_hint_clause(best_sent, 32)
+                return cls._trim_hint_clause(cleaned, 32)
             if p_kind == 'dialogue' or (p_kind == 'action' and p_who and p_who != speaker):
                 break
         return ''
+
+    @classmethod
+    def _find_adjacent_thought_hint(cls, messages, index, speaker):
+        if not speaker or not messages:
+            return ''
+        raw = ''
+        for j in range(index - 1, max(-1, index - 3), -1):
+            prev = messages[j]
+            if not isinstance(prev, dict):
+                continue
+            p_kind = prev.get('kind')
+            p_who = (prev.get('speaker') or '').strip()
+            if p_kind == 'thought' and p_who == speaker:
+                raw = str(prev.get('text') or '')
+                break
+            if p_kind == 'dialogue' or (p_kind in ('action', 'thought') and p_who and p_who != speaker):
+                break
+        if not raw and index + 1 < len(messages):
+            nxt = messages[index + 1]
+            if isinstance(nxt, dict) and nxt.get('kind') == 'thought' and (nxt.get('speaker') or '').strip() == speaker:
+                raw = str(nxt.get('text') or '')
+        if not raw:
+            return ''
+        cleaned = cls._clean_prewarm_hint_text(raw).rstrip('。！？…')
+        if not cleaned:
+            return ''
+        if len(cleaned) <= 30:
+            return cleaned
+        sents = [seg.strip() for seg in re.split(r'[。！？!?]+', cleaned) if seg.strip()]
+        if not sents:
+            return cls._trim_hint_clause(cleaned, 30)
+        first = sents[0]
+        if 12 < len(first) <= 30:
+            return first
+        if len(first) <= 12 and len(sents) >= 2:
+            joined = f'{first}，{sents[1]}'
+            return cls._trim_hint_clause(joined, 30)
+        return cls._trim_hint_clause(first, 30)
 
     def _compute_prewarm_prosody(self, text, who, state_bundle):
         if who not in ('沈知韫', '苏婉青', '徐念薇'):
@@ -255,8 +323,10 @@ class StoryService:
             else:
                 continue
             prosody = self._compute_prewarm_prosody(text, voice_who, state_bundle) if kind == 'dialogue' else {}
-            ctx_hint = self._find_adjacent_action_hint(messages, idx, speaker) if (kind == 'dialogue' and voice_who in ('沈知韫', '苏婉青', '徐念薇')) else ''
-            p_sig = f"{prosody.get('speed_scale', '')}:{prosody.get('expressive_boost', '')}:{prosody.get('intimate_level', 0)}:{ctx_hint[:16]}"
+            is_heroine_dialogue = kind == 'dialogue' and voice_who in ('沈知韫', '苏婉青', '徐念薇')
+            ctx_hint = self._find_adjacent_action_hint(messages, idx, speaker) if is_heroine_dialogue else ''
+            sub_hint = self._find_adjacent_thought_hint(messages, idx, speaker) if is_heroine_dialogue else ''
+            p_sig = f"{prosody.get('speed_scale', '')}:{prosody.get('expressive_boost', '')}:{prosody.get('intimate_level', 0)}:{ctx_hint[:16]}:{sub_hint[:16]}"
             sig = f'{dedup_prefix}:{voice_cfg_rev}:{voice_who}:{p_sig}:{hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]}'
             with self._stream_lock:
                 if sig in self._prewarmed_keys:
@@ -269,6 +339,8 @@ class StoryService:
                 item['voice_script'] = voice_script
             if ctx_hint:
                 item['context_hint'] = ctx_hint
+            if sub_hint:
+                item['subtext_hint'] = sub_hint
             if prosody:
                 item.update(prosody)
             candidates.append(item)

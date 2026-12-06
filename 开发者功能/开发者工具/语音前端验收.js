@@ -221,8 +221,9 @@ async function run() {
     // Verify audioCache model-keying + invalidation on tier switch + Scheme A/B confirmation hooks + Drama 3 retake & subtext forwarding
     assert.match(storySource, /function clearAudioCache\(\)[\s\S]*?audioCache\.clear\(\)/);
     assert.match(storySource, /function invalidateVoiceConfig\(\)[\s\S]*?clearAudioCache\(\)/);
-    assert.match(storySource, /function audioCacheKey\(id,\s*who,\s*cfg,\s*settings,\s*prosodyMod\s*=\s*null,\s*contextHint\s*=\s*''\)/);
+    assert.match(storySource, /function audioCacheKey\(id,\s*who,\s*cfg,\s*settings,\s*prosodyMod\s*=\s*null,\s*contextHint\s*=\s*'',\s*subtextHint\s*=\s*''\)/);
     assert.match(storySource, /function findAdjacentActionHint\(messages,\s*index,\s*speaker\)/);
+    assert.match(storySource, /function findAdjacentThoughtHint\(messages,\s*index,\s*speaker\)/);
     assert.match(storySource, /msg-retake-btn/);
     assert.match(storySource, /voice-d3-pill/);
     assert.match(storySource, /confirmMode:\s*'inline'/);
@@ -230,17 +231,18 @@ async function run() {
     assert.match(storySource, /function stageInkCommit\(/);
     assert.match(storySource, /function recallInkCommit\(/);
 
-    // Verify VoiceClient extras (context_hint, retake, raw_params, voice_script), designVoice API & voice_manager studio tools
+    // Verify VoiceClient extras (context_hint, subtext_hint, retake, raw_params, voice_script), designVoice API & voice_manager studio tools
     assert.equal(typeof csrfCtx.client.getAudioAssets, 'function', 'VoiceClient.getAudioAssets must be exported');
     assert.equal(typeof csrfCtx.client.designVoice, 'function', 'VoiceClient.designVoice must be exported');
     const prosPayload = csrfCtx.client.buildPayload(
         '测试', { voice: 'fish:abc', speed: 1.0 }, {}, '', '沈知韫',
         { speed_scale: 0.95, expressive_boost: 0.08 },
-        { context_hint: '她轻轻合上文件', retake: true, raw_params: true, voice_script: '[sharp] 测试' }
+        { context_hint: '她轻轻合上文件', subtext_hint: '心跳怎么乱成这样', retake: true, raw_params: true, voice_script: '[sharp] 测试' }
     );
     assert.equal(prosPayload.speed_scale, 0.95);
     assert.equal(prosPayload.expressive_boost, 0.08);
     assert.equal(prosPayload.context_hint, '她轻轻合上文件');
+    assert.equal(prosPayload.subtext_hint, '心跳怎么乱成这样');
     assert.equal(prosPayload.retake, true);
     assert.equal(prosPayload.raw_params, true);
     assert.equal(prosPayload.voice_script, '[sharp] 测试');

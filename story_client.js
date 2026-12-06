@@ -1071,12 +1071,14 @@
       if (!isEdge && !(await ensureFishKeyReady())) return false;
       const prosodyMod = computeProsodyMod(m, who);
       const contextHint = String(m.context_hint || '');
+      const subtextHint = String(m.subtext_hint || '');
       const id = 'preview:' + reqId + ':' + firstIdx;
-      const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint);
+      const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint);
       const existing = audioCache.get(cacheKey);
       if (existing && urls.has(existing)) return true;
       const extra = {};
       if (contextHint) extra.context_hint = contextHint;
+      if (subtextHint) extra.subtext_hint = subtextHint;
       if (m.voice_script) extra.voice_script = m.voice_script;
       const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, '', who, prosodyMod, extra);
       const blob = await Promise.race([
@@ -4202,6 +4204,28 @@
   const VOICE_PEAK_TAG_RE = /<whisper>|\[(?:[^\]\r\n]*(?:shaky|trembl|crack|chok|sob|breathless|breathy|pant|moan|groan|whimper|plead|gasp|ragged|muffled|破音|哽咽|哭腔|发颤|喘息|气喘|娇喘|呻吟|低吟|呜咽|哭喘|带喘|抽气)[^\]\r\n]*)\]/i;
   const VOICE_TENSION_TAG_RE = /<whisper>|<soft>|<forceful>|<fast>|[｛{][^｜|}\r\n]+[｜|][^｝}\r\n]+[｝}]|\[(?:[^\]\r\n]*(?:sharp|cutting|sarcas|deadpan|amused|playful|fluster|caught off guard|cover up|defensive|shaky|trembl|crack|husky|whisper|breathless|breathy|pant|moan|groan|whimper|chok|sob|plead|gasp|ragged|muffled|dangerously|voice drops|耳语|气音|气声|喘|呻吟|低吟|呜咽|轻哼|颤|沙哑|发紧|发虚|发涩|破音|冷锋|嘲讽|慌乱|打岔|哽咽)[^\]\r\n]*)\]/i;
 
+  const ACTION_CUE_RE = /(呼吸|气息|喉|耳根|耳朵|发红|泛红|泛粉|脚趾|蜷|僵|抽|颤|攥|抓紧|别过脸|移开|避开|咬唇|压低|轻笑|笑意|冷意|瞪|愣|停在|缩|烫|咽|叹|眉|眼尾|指节|指尖)/g;
+
+  function cleanTtsHintText(raw) {
+    return String(raw || '')
+      .replace(/[｛{]([^｜|}\r\n]+)[｜|][^｝}\r\n]+[｝}]/g, '$1')
+      .replace(/\[[^\]\r\n]{1,180}\]/g, '')
+      .replace(/<\/?[a-zA-Z0-9_-]{1,24}>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function trimTtsHintClause(text, maxLen) {
+    const s = String(text || '').trim();
+    if (s.length <= maxLen) return s;
+    const sub = s.slice(0, maxLen);
+    for (const sep of ['，', ',', '、', '；', ';']) {
+      const pos = sub.lastIndexOf(sep);
+      if (pos >= 14) return sub.slice(0, pos).trim();
+    }
+    return sub.trim();
+  }
+
   function findAdjacentActionHint(messages, index, speaker) {
     if (!Array.isArray(messages) || !speaker || index <= 0) return '';
     for (let j = index - 1; j >= Math.max(0, index - 2); j--) {
@@ -4210,23 +4234,71 @@
       const pKind = prev.kind;
       const pWho = String(prev.speaker || '').trim();
       if (pKind === 'action' && pWho === speaker) {
-        const cleaned = String(prev.text || '')
-          .replace(/[｛{]([^｜|}\r\n]+)[｜|][^｝}\r\n]+[｝}]/g, '$1')
-          .replace(/\[[^\]\r\n]{1,180}\]/g, '')
-          .replace(/<\/?[a-zA-Z0-9_-]{1,24}>/g, '')
-          .replace(/\s+/g, ' ')
-          .trim();
-        return cleaned.slice(0, 32);
+        const cleaned = cleanTtsHintText(prev.text);
+        if (cleaned.length <= 32) return cleaned;
+        const sents = cleaned.split(/[。！？!?]+/).map(s => s.trim()).filter(Boolean);
+        let bestSent = '';
+        let bestScore = 0;
+        for (const sent of sents) {
+          const hits = sent.match(ACTION_CUE_RE);
+          const score = hits ? hits.length : 0;
+          if (score > 0 && score >= bestScore) {
+            bestScore = score;
+            bestSent = sent;
+          }
+        }
+        return trimTtsHintClause(bestSent || cleaned, 32);
       }
       if (pKind === 'dialogue' || (pKind === 'action' && pWho && pWho !== speaker)) break;
     }
     return '';
   }
 
+  function findAdjacentThoughtHint(messages, index, speaker) {
+    if (!Array.isArray(messages) || !speaker) return '';
+    let raw = '';
+    for (let j = index - 1; j >= Math.max(0, index - 2); j--) {
+      const prev = messages[j];
+      if (!prev || typeof prev !== 'object') continue;
+      const pKind = prev.kind;
+      const pWho = String(prev.speaker || '').trim();
+      if (pKind === 'thought' && pWho === speaker) {
+        raw = String(prev.text || '');
+        break;
+      }
+      if (pKind === 'dialogue' || ((pKind === 'action' || pKind === 'thought') && pWho && pWho !== speaker)) break;
+    }
+    if (!raw && index + 1 < messages.length) {
+      const nxt = messages[index + 1];
+      if (nxt && typeof nxt === 'object' && nxt.kind === 'thought' && String(nxt.speaker || '').trim() === speaker) {
+        raw = String(nxt.text || '');
+      }
+    }
+    if (!raw) return '';
+    const cleaned = cleanTtsHintText(raw).replace(/[。！？…]+$/g, '');
+    if (!cleaned) return '';
+    if (cleaned.length <= 30) return cleaned;
+    const sents = cleaned.split(/[。！？!?]+/).map(s => s.trim()).filter(Boolean);
+    if (!sents.length) return trimTtsHintClause(cleaned, 30);
+    const first = sents[0];
+    if (first.length > 12 && first.length <= 30) return first;
+    if (first.length <= 12 && sents.length >= 2) {
+      return trimTtsHintClause(first + '，' + sents[1], 30);
+    }
+    return trimTtsHintClause(first, 30);
+  }
+
   function withContextHint(m, messages, index) {
-    if (!m || m.kind !== 'dialogue' || !VOICED_SPEAKERS.has(m.speaker) || m.context_hint) return m;
-    const hint = findAdjacentActionHint(messages, index, m.speaker);
-    return hint ? { ...m, context_hint: hint } : m;
+    if (!m || m.kind !== 'dialogue' || !VOICED_SPEAKERS.has(m.speaker)) return m;
+    const hint = m.context_hint || findAdjacentActionHint(messages, index, m.speaker);
+    const subtext = m.subtext_hint || findAdjacentThoughtHint(messages, index, m.speaker);
+    if (!hint && !subtext) return m;
+    if (hint === m.context_hint && subtext === m.subtext_hint) return m;
+    return {
+      ...m,
+      ...(hint ? { context_hint: hint } : {}),
+      ...(subtext ? { subtext_hint: subtext } : {})
+    };
   }
 
   function computeProsodyMod(m, who) {
@@ -4378,7 +4450,7 @@
     return String(cfg?.tts_model || (FREE_DEFAULT_VOICE_ROLES.has(who) ? 's2.1-pro-free' : (settings?.fish_tts_model || 's2.1-pro-free'))).trim() || 's2.1-pro-free';
   }
 
-  function audioCacheKey(id, who, cfg, settings, prosodyMod = null, contextHint = '') {
+  function audioCacheKey(id, who, cfg, settings, prosodyMod = null, contextHint = '', subtextHint = '') {
     const voiceTag = String(cfg?.voice || '');
     let key = id + '|' + who + '|' + voiceTag + '|' + resolveVoiceModelKey(who, cfg, settings);
     if (prosodyMod && (prosodyMod.speed_scale || prosodyMod.expressive_boost || prosodyMod.intimate_level)) {
@@ -4386,6 +4458,9 @@
     }
     if (contextHint) {
       key += '|ctx:' + String(contextHint).slice(0, 24);
+    }
+    if (subtextHint) {
+      key += '|sub:' + String(subtextHint).slice(0, 24);
     }
     return key;
   }
@@ -4470,12 +4545,14 @@
         if (!cfg) return;
         const prosodyMod = computeProsodyMod(m, who);
         const contextHint = String(m.context_hint || '');
-        const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint);
+        const subtextHint = String(m.subtext_hint || '');
+        const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint);
         const existing = audioCache.get(cacheKey);
         if (existing && urls.has(existing)) return;
         if (!String(cfg.voice).startsWith('edge:') && !(await ensureFishKeyReady())) return;
         const extra = {};
         if (contextHint) extra.context_hint = contextHint;
+        if (subtextHint) extra.subtext_hint = subtextHint;
         if (m.voice_script) extra.voice_script = m.voice_script;
         const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, '', who, prosodyMod, extra);
         const blob = await VoiceClient.requestAudio(payload, { channel: 'prefetch', maxBytes: 16 * 1024 * 1024 });
@@ -4513,6 +4590,7 @@
           text: v.m.voice_script || v.m.text,
           speaker: v.who,
           ...(v.m.context_hint ? { context_hint: v.m.context_hint } : {}),
+          ...(v.m.subtext_hint ? { subtext_hint: v.m.subtext_hint } : {}),
           ...(v.m.voice_script ? { voice_script: v.m.voice_script } : {}),
           ...(v.prosodyMod || {})
         })));
@@ -4592,7 +4670,8 @@
       const isD3 = modelKey === 'drama-3';
       const prosodyMod = computeProsodyMod(m, who);
       const contextHint = String(m.context_hint || '');
-      const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint);
+      const subtextHint = String(m.subtext_hint || '');
+      const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint);
       if (isRetake) {
         audioCache.delete(cacheKey);
       }
@@ -4636,6 +4715,7 @@
         }
         const extra = {};
         if (contextHint) extra.context_hint = contextHint;
+        if (subtextHint) extra.subtext_hint = subtextHint;
         if (m.voice_script) extra.voice_script = m.voice_script;
         if (isRetake) extra.retake = true;
         const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, '', who, prosodyMod, extra);
@@ -5252,6 +5332,7 @@
             speaker,
             text,
             ...(opts.contextHint ? { context_hint: opts.contextHint } : {}),
+            ...(opts.subtextHint ? { subtext_hint: opts.subtextHint } : {}),
             ...(opts.voiceScript ? { voice_script: opts.voiceScript } : {})
           };
           const replay = node('button', 'msg-replay-btn');
@@ -5573,9 +5654,10 @@
           && !seenSpeakerInTurn.has(m.speaker)
         );
         if (showRelationChip) seenSpeakerInTurn.add(m.speaker);
-        const contextHint = m.kind === 'dialogue' ? findAdjacentActionHint(t.messages, i, m.speaker) : '';
+        const contextHint = m.kind === 'dialogue' ? findAdjacentActionHint(turnMessages, i, m.speaker) : '';
+        const subtextHint = m.kind === 'dialogue' ? findAdjacentThoughtHint(turnMessages, i, m.speaker) : '';
         pushNode(entry(m.kind, m.speaker, m.text, t.id + ':' + i, {
-          showNarrationMark, showRelationChip, inHistory, isHistoricTurn, contextHint,
+          showNarrationMark, showRelationChip, inHistory, isHistoricTurn, contextHint, subtextHint,
           voiceScript: m.voice_script || '', loreSeen: turnLoreSeen
         }));
         prevKind = m.kind;
@@ -5635,8 +5717,9 @@
             : readerPv.stage === 'settling_retry' ? '校准中' : '结算中')
           : '';
         const contextHint = m.kind === 'dialogue' ? findAdjacentActionHint(readerPv.messages, i, m.speaker) : '';
+        const subtextHint = m.kind === 'dialogue' ? findAdjacentThoughtHint(readerPv.messages, i, m.speaker) : '';
         out.push(entry(m.kind, m.speaker, m.text, 'preview:' + reqId + ':' + i, {
-          showNarrationMark, isPreview: true, previewTag, inHistory, contextHint, voiceScript: m.voice_script || ''
+          showNarrationMark, isPreview: true, previewTag, inHistory, contextHint, subtextHint, voiceScript: m.voice_script || ''
         }));
         prevKind = m.kind;
       });

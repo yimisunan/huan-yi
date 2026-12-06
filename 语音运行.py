@@ -401,17 +401,52 @@ def _extract_subtext_for_drama3(raw_text):
     return f'[hiding: {subtext_cue}] {surface_only}', True
 
 
-def _apply_context_hint_for_drama3(text, context_hint):
-    """Drama 3 专属：仅当台词本身不含任何 [...] 导演词时，用紧邻同角色 [A] 动作作为轻演播兜底。"""
+def _apply_context_hint_for_drama3(text, context_hint, subtext_hint=''):
+    """Drama 3 专属：融合紧邻同角色 [A] 生理微动作与 [T] 心声潜台词，零负担放大 35B 戏剧表演层次。"""
     s = str(text or '').strip()
-    if not s or not context_hint:
+    if not s:
         return s
+    ctx = _clean_inline_cue(context_hint, max_len=32) if context_hint else ''
+    sub = _clean_inline_cue(subtext_hint, max_len=30) if subtext_hint else ''
+    if not ctx and not sub:
+        return s
+
+    lead = _LEADING_BRACKET_RE.match(s)
+    if lead:
+        existing = lead.group(1).strip()
+        rest = s[lead.end():].lstrip()
+        if not existing:
+            parts = []
+            if ctx:
+                parts.append(f'acting cue: {ctx}')
+            if sub:
+                parts.append(f'hiding: {sub}')
+            return f'[{"; ".join(parts)}] {rest}'.strip() if parts else s
+        merged = existing
+        # 仅当原有句首导演词偏单薄（≤28字符且不含分号复合结构）时，温和并入相邻微动作；已有丰满导演词不画蛇添足
+        if ctx and ';' not in merged and '；' not in merged and len(merged) <= 28:
+            if ctx not in merged and len(merged) + len(ctx) + 2 <= 145:
+                merged = f'{merged}; {ctx}'
+        # 只要尚无 hiding: 潜台词，就把相邻 [T:角色] 心声自动融合为 Drama 3 原生 hiding: 潜台词
+        if sub and 'hiding:' not in merged.lower():
+            if len(merged) + len(sub) + 10 <= 155:
+                merged = f'{merged}; hiding: {sub}'
+        if merged != existing:
+            return f'[{merged}] {rest}'.strip()
+        return s
+
     if _BRACKET_TAG_RE.search(s):
+        # 句首无框但句中已有标签：仅在有心声潜台词时于句首补轻潜台词框
+        if sub and 'hiding:' not in s.lower():
+            return f'[hiding: {sub}] {s}'
         return s
-    cue = _clean_inline_cue(context_hint, max_len=32)
-    if not cue:
-        return s
-    return f'[acting cue: {cue}] {s}'
+
+    # 完全无标签裸句
+    if ctx and sub:
+        return f'[acting cue: {ctx}; hiding: {sub}] {s}'
+    if ctx:
+        return f'[acting cue: {ctx}] {s}'
+    return f'[hiding: {sub}] {s}'
 
 
 _DRAMA3_TO_S2_TAG_PAIRS = (
@@ -1546,9 +1581,18 @@ def _build_fish_payload(text, voice_id, cfg=None, tts_model=None, *, expressive_
             "top_p": round(top_p, 2),
             "max_new_tokens": fish_cfg["max_new_tokens"],
         }
-        # 戏剧表演默认关闭 quality-guard 以保留耳语/破音/笑声；仅当调用方显式开启时附加
-        use_guard = bool(fish_cfg["quality_guard"]) if "quality_guard" in raw_cfg else False
+        # 戏剧表演默认关闭 quality-guard 以保留耳语/破音/笑声；仅当 raw_params=True 对照测试时透传
+        use_guard = bool(fish_cfg["quality_guard"]) if (raw_params and "quality_guard" in raw_cfg) else False
+        # 极短句（≤10 字，如“徐志北。”、“我让你起来。”）在标准语速下容易一口气滑过，默认微降 5% 留出情绪呼吸空间
+        drama3_speed = fish_cfg["speed"]
+        if not raw_params and drama3_speed >= 0.98 and '<slow>' not in (text or '').lower():
+            spoken_plain = _BRACKET_TAG_RE.sub('', text or '')
+            spoken_plain = _DRAMA3_XML_RE.sub('', spoken_plain)
+            spoken_plain = re.sub(r'[\s，。！？…、；：""\'\'（）—·,.!?;:\-]+', '', spoken_plain)
+            if 1 <= len(spoken_plain) <= 10:
+                drama3_speed = round(max(0.90, drama3_speed * 0.95), 2)
     else:
+        drama3_speed = fish_cfg["speed"]
         payload = {
             "text": text,
             "format": fmt,
@@ -1592,7 +1636,7 @@ def _build_fish_payload(text, voice_id, cfg=None, tts_model=None, *, expressive_
     if ref_id:
         payload["reference_id"] = ref_id
     payload["prosody"] = {
-        "speed": fish_cfg["speed"],
+        "speed": drama3_speed,
         "volume": fish_cfg["volume"],
         "normalize_loudness": fish_cfg["normalize_loudness"]
     }
@@ -2564,7 +2608,11 @@ def _prepare_tts_job(data):
         resolved_tts_model = tts_model
         if tts_model == 'drama-3':
             text, _ = _extract_subtext_for_drama3(raw_input)
-            text = _apply_context_hint_for_drama3(text, (data or {}).get('context_hint'))
+            text = _apply_context_hint_for_drama3(
+                text,
+                (data or {}).get('context_hint'),
+                (data or {}).get('subtext_hint'),
+            )
         else:
             text = _SUBTEXT_RUBY_RE.sub(r'\1', raw_input).strip()
             text = _degrade_drama3_for_s2(text, intimate_level=intimate_level)

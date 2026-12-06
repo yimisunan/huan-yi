@@ -350,7 +350,10 @@ class VoiceServiceChecks(unittest.TestCase):
             self.assertNotIn('手心都在发凉', p_s2['text'])
             self.assertIn('没事，只是有点累', p_s2['text'])
 
-            # 2. context_hint applies ONLY to untagged Drama 3 lines; ignored when line already has [...].
+            # 2. Drama 3 context_hint + subtext_hint fusion:
+            #    - Bare line gets [acting cue: ...]
+            #    - Thin stub tag (<=28 chars) merges micro-action + adjacent thought into [stub; action; hiding: thought]
+            #    - Already-rich compound brief (>28 chars or containing ';') keeps original direction untouched
             r_ctx_plain = self.client.post('/api/tts', json={
                 'text': '把文件放下。',
                 'voice': 'fish:test',
@@ -359,15 +362,30 @@ class VoiceServiceChecks(unittest.TestCase):
             })
             self.assertEqual(r_ctx_plain.status_code, 200)
             self.assertTrue(captured[-1][1]['text'].startswith('[acting cue: 她指节发白，合上文件夹] '))
+            self.assertEqual(captured[-1][1]['prosody']['speed'], 0.95)
 
             r_ctx_tagged = self.client.post('/api/tts', json={
                 'text': '[cool irony] 把文件放下。',
                 'voice': 'fish:test',
                 'tts_model': 'drama-3',
                 'context_hint': '她指节发白，合上文件夹',
+                'subtext_hint': '心里早慌得不行，偏要端着架子',
             })
             self.assertEqual(r_ctx_tagged.status_code, 200)
             self.assertNotIn('acting cue:', captured[-1][1]['text'])
+            self.assertIn('[cool irony; 她指节发白，合上文件夹; hiding: 心里早慌得不行，偏要端着架子]', captured[-1][1]['text'])
+
+            r_ctx_rich = self.client.post('/api/tts', json={
+                'text': '[cool irony, deliberately slow; hiding: already scripted subtext] 把这份红签文件先放到左手边去吧。',
+                'voice': 'fish:test',
+                'tts_model': 'drama-3',
+                'context_hint': '她指节发白，合上文件夹',
+                'subtext_hint': '不应该覆盖已有潜台词',
+            })
+            self.assertEqual(r_ctx_rich.status_code, 200)
+            self.assertNotIn('她指节发白', captured[-1][1]['text'])
+            self.assertNotIn('不应该覆盖', captured[-1][1]['text'])
+            self.assertEqual(captured[-1][1]['prosody']['speed'], 1.0)
 
             # 3. retake=True bypasses & overwrites memory + disk cache cleanly with X-TTS-Retake header.
             req_take = {'text': '[warm teasing] 重录测试台词。', 'voice': 'fish:test', 'tts_model': 'drama-3'}
