@@ -8,7 +8,7 @@ let busy = null;
 let lastError = '';
 let monitorTimer = null, monitorBusy = false, starting = null;
 let controlSupported = null, sessionReady = false;
-const PLUGIN_VERSION = '2.3.4';
+const PLUGIN_VERSION = '2.3.5';
 const SETTINGS_ROUTE = 'toolpkg:local.story.operit_bridge:ui:settings';
 const THEATER_ROUTE = 'toolpkg:local.story.operit_bridge:ui:theater';
 const BRIDGE_PARTICIPANT_ID = 'model:chat';

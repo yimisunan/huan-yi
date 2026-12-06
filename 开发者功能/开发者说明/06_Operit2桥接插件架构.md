@@ -1,8 +1,8 @@
 # 06 · Operit 2 桥接插件架构
 
 > **非数据源声明**：本文件为开发者架构参考文档，严禁作为 AI 剧情运行时提示词或世界书注入。
-> **源码唯一入口**：[`scene_chat_dev/local.story.operit_bridge/`](../../scene_chat_dev/local.story.operit_bridge/)（版本 **2.3.4**，Operit API `2.0.0`，插件 ID `local.story.operit_bridge`，子包 `story_bridge`，**零外部插件依赖**）。
-> **成品与构建**：[`scene_chat_dev/build.py`](../../scene_chat_dev/build.py) → `scene_chat_dev/artifacts/故事桥接-continuous-2.3.4.toolpkg`（含零 `character_cards` 依赖与全量 JS 语法门禁，验包通过后自动清理旧版 `.toolpkg`）。
+> **源码唯一入口**：[`scene_chat_dev/local.story.operit_bridge/`](../../scene_chat_dev/local.story.operit_bridge/)（版本 **2.3.5**，Operit API `2.0.0`，插件 ID `local.story.operit_bridge`，子包 `story_bridge`，**零外部插件依赖**）。
+> **成品与构建**：[`scene_chat_dev/build.py`](../../scene_chat_dev/build.py) → `scene_chat_dev/artifacts/故事桥接-continuous-2.3.5.toolpkg`（含零 `character_cards` 依赖与全量 JS 语法门禁，验包通过后自动清理旧版 `.toolpkg`）。
 
 ---
 
@@ -81,7 +81,7 @@ Operit 2 通过 `ToolPkgLoader`（`loadToolPkgFromExternalFile`）加载 `.toolp
 
 | 文件 | 角色与运行时 | 核心职责 |
 |---|---|---|
-| [`manifest.json`](../../scene_chat_dev/local.story.operit_bridge/manifest.json) | 包声明 | `toolpkg_id: "local.story.operit_bridge"`、`version: "2.3.4"`、`api_version: "2.0.0"`、`installation_scope: "device"`、**`requires: []`（零外部依赖）**、声明子包 `story_bridge -> tools.js` |
+| [`manifest.json`](../../scene_chat_dev/local.story.operit_bridge/manifest.json) | 包声明 | `toolpkg_id: "local.story.operit_bridge"`、`version: "2.3.5"`、`api_version: "2.0.0"`、`installation_scope: "device"`、**`requires: []`（零外部依赖）**、声明子包 `story_bridge -> tools.js` |
 | [`main.js`](../../scene_chat_dev/local.story.operit_bridge/main.js) | Main Runtime（~3,080 行） | `PluginConfig` 持久化、IPC 通道 `story.bridge.control`、`waitLoop()` Long-Polling、`getBridgeToken()` 令牌缓存与 `monitor()` 6s/30s 空闲退避、工作区 UUID 自动匹配/创建绑定、`writeExtension/readExtension` + 5 原生钩子（含 `sanitizeOperitCorePrompt`）、`prefs_epoch` 重卷与 commit-only `session_meta`（透传 `zone1_flags.char_stage` / `unlocked_secrets`）、`buildTailHook()` 剥离未说出口 `｜潜台词` 与 180 字导演括号（含单阶段 `singleTailHook`）、`res.task.receipt.state_version` 精确 `actualSeq`、Python 同构流式解析清洗（动态读取 `material.max_player_dialogue` 适配三档 `protagonist_style` `10/5/0` 上限）、`awaiting_review` 洁净标脏切窗、**`safeDeleteBridgeChat()` 切窗/撤回自动删旧窗与 `cleanupOldBridgeChats()` 一键安全清扫历史废弃桥接窗口**、v2 双阶段/单阶段执行、Outbox 抗断网投递与 `/storybridge` 命令（含 `cleanup` / `auto-delete`） |
 | [`tools.js`](../../scene_chat_dev/local.story.operit_bridge/tools.js) | Subpackage Tool Runtime（62 行） | 暴露 `start` / `stop` / `status` / `configure`（含 `sanitizeOperitBoilerplate`、`autoDeleteOldChats`、`cleanupOldChats`）给 Operit 工具层，经私有 IPC 转发至 Main Runtime |
 | [`ui/theater.ui.js`](../../scene_chat_dev/local.story.operit_bridge/ui/theater.ui.js) | Compose DSL WebView Runtime（~185 行） | 内嵌 `ComposeDslWebView` 全屏剧场入口（默认 `http://127.0.0.1:5000`），加载完成后零多余遮挡，断连重试时即时重载并异步刷新最新端口 |
@@ -94,7 +94,7 @@ flowchart LR
         THEATER["ui/theater.ui.js\n(ComposeDslWebView 剧场)"]
         UI["ui/settings.ui.js\n(Compose DSL 设置页)"]
         TOOLS["tools.js & /storybridge"]
-        MAIN["main.js v2.3.4 (Main Runtime)\nwaitLoop() + adaptive monitor() + executeSessionV2()"]
+        MAIN["main.js v2.3.5 (Main Runtime)\nwaitLoop() + adaptive monitor() + executeSessionV2()"]
         HOOKS["5 原生 Hooks\nSystemPrompt(+Sanitize) / ToolFilter / ToolIntercept / Finalize"]
         EXT["Chat Private Extension\n(writeExtension / readExtension)"]
         CHAT["Tools.Chat (model:chat)\nsendMessageStreaming / call / deleteChat / listAll"]
@@ -155,7 +155,7 @@ for f in scene_chat_dev/tests/bridge_*.js; do node "$f" || exit 1; done
 
 # 2. 打包为唯一 .toolpkg：自动校验零 character_cards 依赖、全量 JS 语法、ui/theater.ui.js 入包与 zip 完整性，并自动清理旧版 .toolpkg
 python3 scene_chat_dev/build.py
-# 输出: ARCHIVE_OK .../scene_chat_dev/artifacts/故事桥接-continuous-2.3.4.toolpkg
+# 输出: ARCHIVE_OK .../scene_chat_dev/artifacts/故事桥接-continuous-2.3.5.toolpkg
 ```
 
 > **版本升级规范**：每次改动桥接源码均须递增 `manifest.json` 的 `version`，同步更新 `main.js` 中的 `PLUGIN_VERSION`、`ui/settings.ui.js` 的兜底版本、`README.md` 与根目录 `.gitignore` 末尾的白名单豁免行（`!/scene_chat_dev/artifacts/故事桥接-continuous-<version>.toolpkg`），执行 `build.py`（自动清理旧包），再在 Operit 2 中同 ID 覆盖导入新包。后端 `story_service._bridge_view()` 会动态透出仓库 `manifest.json` 的 `expected_plugin_version`，前端检测到已连接插件落后于最新版时会自动提示导入路径。
