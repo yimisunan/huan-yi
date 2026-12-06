@@ -27,12 +27,119 @@
   const INNER_RING_C = 2 * Math.PI * 41;
 
   const CHAR_META = {
-    '徐志北': { role: '主角 · 20岁', accent: '#d6b278', hasPortrait: true, fullbody: false },
-    '沈知韫': { role: '徐氏代掌人 · 40岁', accent: '#e5c388', hasPortrait: true, fullbody: true },
-    '苏婉青': { role: '徐家少奶奶 · 24岁', accent: '#e49c8d', hasPortrait: true, fullbody: true },
-    '徐念薇': { role: '徐家二姐 · 23岁独立画家', accent: '#9bc0d6', hasPortrait: true, fullbody: true },
-    '徐承邺': { role: '徐家养长子 · 25岁', accent: '#aba396', hasPortrait: false, fullbody: false }
+    '徐志北': {
+      role: '主角 · 20岁',
+      relation: '你 · 徐家亲生独子',
+      shortBadge: '你',
+      accent: '#d6b278',
+      hasPortrait: true,
+      fullbody: false,
+      firstGlance: '二十岁徐家亲生独子，藏锋低调，距遗嘱审核仅余一年。',
+      dossierLine: '你（徐志北），20岁大学生，徐家唯一亲生独子。8岁起遭生母十二年刻意冷落，人前藏锋低调；亡父瑞士不可撤销遗嘱写明满21岁通过审核即可继承家业，而你心底真正压抑的，是对冷艳生母的隐秘占有执念。'
+    },
+    '沈知韫': {
+      role: '徐氏代掌人 · 40岁',
+      relation: '亲生母亲',
+      shortBadge: '生母',
+      accent: '#e5c388',
+      hasPortrait: true,
+      fullbody: true,
+      firstGlance: '台面冷艳严苛的掌权生母，独处卸防时藏着极强熟女反差。',
+      dossierLine: '你的亲生母亲（40岁，外貌似二十八九），徐氏集团代掌董事长。26岁丧夫、28岁独掌集团并收养徐承邺与徐念薇作台前挡箭牌；对你常以严苛冷漠筑壳，实则内里护犊极深。',
+      secretKey: 'INTEL-001',
+      secretReveal: '深圳分部账目存在私下调度，且她早已看穿并暗中反利用宅内眼线。'
+    },
+    '苏婉青': {
+      role: '徐家少奶奶 · 24岁',
+      relation: '大嫂 · 养兄之妻',
+      shortBadge: '大嫂',
+      accent: '#e49c8d',
+      hasPortrait: true,
+      fullbody: true,
+      firstGlance: '养兄徐承邺之妻，独守顶层公寓、常回主宅请安的温软少奶奶。',
+      dossierLine: '你的大嫂（24岁），养兄徐承邺之妻。婚后徐承邺搬离主宅在外忙资本扩张、对她日渐冷漠，她平日独居市中心顶层公寓，按规矩每周回徐家主宅向母亲请安。',
+      secretKey: 'INTEL-002',
+      secretReveal: '实为徐承邺安插在主宅盯梢婆婆的眼线，却不知沈知韫早已看穿；她本人亦渐生清醒权衡之心。'
+    },
+    '徐念薇': {
+      role: '徐家二姐 · 23岁独立画家',
+      relation: '二姐 · 养姐',
+      shortBadge: '二姐',
+      accent: '#9bc0d6',
+      hasPortrait: true,
+      fullbody: true,
+      firstGlance: '长你三岁的清冷养姐，美院硕士/独立画家，沉默敏锐。',
+      dossierLine: '你的二姐（23岁，11岁与徐承邺同批被收养，长你三岁），美院硕士兼独立青年画家，校外租有私人画室。平日清冷疏离、不涉商战，却总在安静处洞悉人心。',
+      secretKey: 'SECRET-XNW-PAINTING',
+      secretReveal: '画室角落蒙布旧画藏着她未曾示人的隐秘执念，且她早已隐约察觉你并非表面那般怯懦。'
+    },
+    '徐承邺': {
+      role: '徐家养长子 · 25岁',
+      relation: '大哥 · 养兄',
+      shortBadge: '大哥',
+      accent: '#aba396',
+      hasPortrait: false,
+      fullbody: false,
+      firstGlance: '13岁被收养的长兄，搬离主宅在外资本围剿逼宫。',
+      dossierLine: '你的养兄（大哥，25岁，13岁被收养），苏婉青之夫。主动搬离主宅、常年在资本市场围剿集团核心产业逼宫，急于靠实绩接权；他不知瑞士遗嘱真相，向来轻视你。',
+      secretKey: 'INTEL-003',
+      secretReveal: '其外部并购盘子暗藏合规与估值盲区，可成为反制他逼宫的关键筹码。'
+    }
   };
+
+  const LORE_GLOSSARY = {
+    '沈知韫': { kind: 'char', charName: '沈知韫', title: '沈知韫', badge: '亲生母亲 · 40岁', summary: CHAR_META['沈知韫'].dossierLine, secretKey: 'INTEL-001', secretReveal: CHAR_META['沈知韫'].secretReveal },
+    '苏婉青': { kind: 'char', charName: '苏婉青', title: '苏婉青', badge: '大嫂 · 24岁', summary: CHAR_META['苏婉青'].dossierLine, secretKey: 'INTEL-002', secretReveal: CHAR_META['苏婉青'].secretReveal },
+    '徐念薇': { kind: 'char', charName: '徐念薇', title: '徐念薇', badge: '二姐(养姐) · 23岁', summary: CHAR_META['徐念薇'].dossierLine, secretKey: 'SECRET-XNW-PAINTING', secretReveal: CHAR_META['徐念薇'].secretReveal },
+    '徐承邺': { kind: 'char', charName: '徐承邺', title: '徐承邺', badge: '大哥(养兄) · 25岁', summary: CHAR_META['徐承邺'].dossierLine, secretKey: 'INTEL-003', secretReveal: CHAR_META['徐承邺'].secretReveal },
+    '瑞士遗嘱': { kind: 'lore', title: '瑞士不可撤销遗嘱', badge: '核心局势 · 仅你与生母知情', summary: '亡父生前立于瑞士的不可撤销遗嘱：你满 21 岁通过家族话事人资质审核后，将唯一合法继承徐氏集团控制权。如今距审核仅剩最后一年，外人（包括徐承邺）一无所知。' },
+    '徐家主宅': { kind: 'place', title: '徐家主宅', badge: '常住据点', summary: '徐家老宅别墅，你与亲生母亲沈知韫常住于此；二姐徐念薇周末归宅，大嫂苏婉青按周五请安窗与周日家宴窗往返。' },
+    '顶层公寓': { kind: 'place', title: '市中心顶层公寓', badge: '苏婉青独居', summary: '徐承邺与苏婉青的婚房。徐承邺常年在外扩张极少归家，大嫂苏婉青平日独自留守于此，空间私密冷清。' },
+    '校外画室': { kind: 'place', title: '校外私人画室（工作室）', badge: '徐念薇据点', summary: '二姐徐念薇在老街校外租下的独立画室，弥漫松节油与纸墨清香，是她工作日傍晚独处作画的私密领地。' },
+    '深圳分部': { kind: 'lore', title: '深圳对账与分部事务', badge: '集团暗流', summary: '沈知韫近来深夜频频复核的集团红签要务，牵涉徐氏华南资金线与外部资本围剿的暗中角力。', secretKey: 'INTEL-001', secretReveal: '深圳分部账目存在沈知韫暗中留出的独立资金调度，可作为撬动信任或商战博弈的突破口。' }
+  };
+
+  const LORE_ALIAS_MAP = {
+    '沈知韫': '沈知韫',
+    '苏婉青': '苏婉青',
+    '徐念薇': '徐念薇',
+    '徐承邺': '徐承邺',
+    '承邺': '徐承邺',
+    '瑞士遗嘱': '瑞士遗嘱',
+    '徐家主宅': '徐家主宅',
+    '主宅': '徐家主宅',
+    '市中心顶层公寓': '顶层公寓',
+    '顶层公寓': '顶层公寓',
+    '校外画室': '校外画室',
+    '深圳对账': '深圳分部',
+    '深圳分部': '深圳分部'
+  };
+
+  const LORE_TERM_RE = /(市中心顶层公寓|徐家主宅|校外画室|顶层公寓|瑞士遗嘱|深圳对账|深圳分部|沈知韫|苏婉青|徐念薇|徐承邺|承邺|主宅)/g;
+
+  function getUnlockedSecretSet(w) {
+    const out = new Set();
+    if (Array.isArray(w?.secrets_unlocked)) {
+      for (const k of w.secrets_unlocked) if (k) out.add(String(k));
+    }
+    if (Array.isArray(w?.intel?.consumed)) {
+      for (const k of w.intel.consumed) if (k) out.add(String(k));
+    }
+    return out;
+  }
+
+  function resolveLoreEntry(rawKey, w) {
+    const canonical = LORE_ALIAS_MAP[rawKey] || rawKey;
+    const base = LORE_GLOSSARY[canonical];
+    if (!base) return null;
+    const unlocked = getUnlockedSecretSet(w);
+    const hasSecret = Boolean(base.secretKey && base.secretReveal && unlocked.has(base.secretKey));
+    return {
+      key: canonical,
+      ...base,
+      unlockedSecret: hasSecret ? base.secretReveal : ''
+    };
+  }
 
   const QUEST_TIERS = {
     small: '日常委托',
@@ -4434,7 +4541,136 @@
   const FLUID_TOKEN_RE = /^(?:湿透|濡湿|泥泞|蜜汁|爱液|滑腻|水声|粘腻|黏腻|滚烫|余温)$/;
   const SPASM_TOKEN_RE = /^(?:痉挛|抽搐|战栗|轻颤|发软|蜷起|失焦|绷紧)$/;
 
-  function appendEnrichedSegment(target, segText, kind, charStats, anchorState) {
+  let lorePopoverAnchor = null;
+
+  function closeLorePopover() {
+    const pop = $('lorePopover');
+    if (pop) {
+      pop.hidden = true;
+      pop.replaceChildren();
+    }
+    if (lorePopoverAnchor) {
+      lorePopoverAnchor.classList.remove('is-active');
+      lorePopoverAnchor = null;
+    }
+  }
+
+  function openLorePopover(rawKey, anchorEl) {
+    const pop = $('lorePopover');
+    if (!pop) return;
+    const entryObj = resolveLoreEntry(rawKey, snapshot?.world);
+    if (!entryObj) return;
+    if (lorePopoverAnchor === anchorEl && !pop.hidden) {
+      closeLorePopover();
+      return;
+    }
+    closeLorePopover();
+    lorePopoverAnchor = anchorEl || null;
+    if (anchorEl) anchorEl.classList.add('is-active');
+
+    const head = node('div', 'lore-pop-head');
+    const titleWrap = node('div', 'lore-pop-titles');
+    titleWrap.append(
+      node('strong', 'lore-pop-title', entryObj.title),
+      node('span', 'lore-pop-badge', entryObj.badge || '背景速览')
+    );
+    const closeBtn = node('button', 'lore-pop-close', '×');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', '关闭词条');
+    closeBtn.onclick = ev => {
+      ev.stopPropagation();
+      closeLorePopover();
+    };
+    head.append(titleWrap, closeBtn);
+    pop.append(head);
+
+    pop.append(node('p', 'lore-pop-body', entryObj.summary));
+
+    if (entryObj.unlockedSecret) {
+      const sec = node('div', 'lore-pop-secret');
+      sec.append(
+        node('span', 'lore-pop-secret-tag', '✦ 已揭破暗线'),
+        node('p', '', entryObj.unlockedSecret)
+      );
+      pop.append(sec);
+    }
+
+    if (entryObj.charName && entryObj.charName !== '徐志北') {
+      const foot = node('div', 'lore-pop-foot');
+      const jumpBtn = node('button', 'lore-pop-jump', '查看 ' + entryObj.charName + ' 完整档案 →');
+      jumpBtn.type = 'button';
+      jumpBtn.onclick = ev => {
+        ev.stopPropagation();
+        haptic(8);
+        closeLorePopover();
+        openHub('roster', entryObj.charName);
+      };
+      foot.append(jumpBtn);
+      pop.append(foot);
+    }
+
+    pop.hidden = false;
+    // Position cleanly inside viewport near anchor
+    const vw = window.innerWidth || 390;
+    const vh = window.innerHeight || 844;
+    const popRect = pop.getBoundingClientRect();
+    const popW = Math.min(316, vw - 24);
+    pop.style.width = popW + 'px';
+    const realH = pop.getBoundingClientRect().height || popRect.height || 140;
+    if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+      const r = anchorEl.getBoundingClientRect();
+      let left = r.left + r.width / 2 - popW / 2;
+      left = Math.max(12, Math.min(vw - popW - 12, left));
+      let top = r.bottom + 8;
+      if (top + realH > vh - 86) {
+        top = Math.max(54, r.top - realH - 8);
+      }
+      pop.style.left = Math.round(left) + 'px';
+      pop.style.top = Math.round(top) + 'px';
+    } else {
+      pop.style.left = Math.round((vw - popW) / 2) + 'px';
+      pop.style.top = Math.round(Math.max(68, vh * 0.24)) + 'px';
+    }
+  }
+
+  function appendTextWithLoreGlosses(target, plainText, loreSeen, skipSpeaker) {
+    if (!plainText) return;
+    if (!loreSeen) {
+      target.append(document.createTextNode(plainText));
+      return;
+    }
+    LORE_TERM_RE.lastIndex = 0;
+    let lastIdx = 0;
+    let match;
+    while ((match = LORE_TERM_RE.exec(plainText)) !== null) {
+      const tok = match[0];
+      const canon = LORE_ALIAS_MAP[tok] || tok;
+      if (loreSeen.has(canon) || (skipSpeaker && canon === skipSpeaker)) {
+        continue;
+      }
+      if (match.index > lastIdx) {
+        target.append(document.createTextNode(plainText.slice(lastIdx, match.index)));
+      }
+      loreSeen.add(canon);
+      const btn = node('button', 'lore-gloss', tok);
+      btn.type = 'button';
+      btn.dataset.loreKey = canon;
+      btn.setAttribute('aria-label', '查看「' + tok + '」简介');
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        haptic(6);
+        openLorePopover(canon, btn);
+      };
+      target.append(btn);
+      lastIdx = match.index + tok.length;
+    }
+    LORE_TERM_RE.lastIndex = 0;
+    if (lastIdx < plainText.length) {
+      target.append(document.createTextNode(plainText.slice(lastIdx)));
+    }
+  }
+
+  function appendEnrichedSegment(target, segText, kind, charStats, anchorState, loreSeen, speaker) {
     if (!segText) return;
     const highArousal = (charStats?.desire ?? 0) >= 65 || (charStats?.orgasm ?? 0) >= 50 || Boolean(charStats?.hasFluidLock);
     const parts = String(segText).split(SENSORY_TOKEN_RE);
@@ -4452,7 +4688,7 @@
         target.append(node('span', 'sensory-anchor', part));
       } else {
         SENSORY_TOKEN_RE.lastIndex = 0;
-        target.append(document.createTextNode(part));
+        appendTextWithLoreGlosses(target, part, loreSeen, kind === 'narration' ? '' : speaker);
       }
       SENSORY_TOKEN_RE.lastIndex = 0;
     }
@@ -4472,7 +4708,7 @@
     return parts.length > 0 && parts.every(p => ZH_VOICE_TAG_TOKEN_RE.test(p));
   }
 
-  function appendNpcRichText(container, rawText, speaker, kind, charStats) {
+  function appendNpcRichText(container, rawText, speaker, kind, charStats, loreSeen) {
     const raw = String(rawText || '');
     const tagMatches = [...raw.matchAll(/\[([^\]\r\n]+)\]/g)];
     const moods = [];
@@ -4520,20 +4756,20 @@
         );
         bodySpan.append(ruby);
       } else {
-        appendEnrichedSegment(bodySpan, chunk, kind, charStats, anchorState);
+        appendEnrichedSegment(bodySpan, chunk, kind, charStats, anchorState, loreSeen, speaker);
       }
     }
     container.append(bodySpan);
   }
 
-  function appendPlayerRichText(container, rawText) {
+  function appendPlayerRichText(container, rawText, loreSeen) {
     const parts = String(rawText || '').split(/([（(][^）)]+[）)])/g);
     for (const part of parts) {
       if (!part) continue;
       if (/^[（(].+[）)]$/.test(part)) {
         container.append(node('span', 'player-bracket', part));
       } else {
-        container.append(document.createTextNode(part));
+        appendTextWithLoreGlosses(container, part, loreSeen, '徐志北');
       }
     }
   }
@@ -4587,7 +4823,7 @@
     return btn;
   }
 
-  function buildCharPlate(speaker, asset, subText, turnId) {
+  function buildCharPlate(speaker, asset, subText, turnId, plateOpts = {}) {
     const btn = node('button', 'cinema-plate is-char');
     btn.type = 'button';
     btn.dataset.plateId = 'char:' + turnId + ':' + speaker + ':' + asset.slot;
@@ -4606,17 +4842,23 @@
     im.decoding = 'async';
     frame.append(bg, node('div', 'cinema-plate-scrim'), im);
 
+    const cMeta = CHAR_META[speaker] || {};
     const foot = node('div', 'cinema-plate-foot');
     const meta = node('div', 'cinema-plate-meta');
     const heading = node('div', 'cinema-plate-heading');
-    heading.append(
-      node('strong', 'cinema-plate-name', speaker),
-      node('span', 'cinema-plate-badge', asset.label || '登场定格')
-    );
+    heading.append(node('strong', 'cinema-plate-name', speaker));
+    if (cMeta.relation) {
+      heading.append(node('span', 'cinema-plate-relation', cMeta.relation));
+    }
+    heading.append(node('span', 'cinema-plate-badge', asset.label || '登场定格'));
+    const combinedSub = [cMeta.role, subText].filter(Boolean).join(' · ') || '同席聚焦';
     meta.append(
       heading,
-      node('span', 'cinema-plate-sub', subText || (CHAR_META[speaker]?.role || '同席聚焦'))
+      node('span', 'cinema-plate-sub', combinedSub)
     );
+    if (plateOpts.isFirstEver && cMeta.firstGlance) {
+      meta.append(node('span', 'cinema-plate-glance', cMeta.firstGlance));
+    }
     foot.append(meta, node('span', 'cinema-plate-hint', '按住/轻触细赏'));
 
     btn.append(frame, foot);
@@ -4738,6 +4980,17 @@
         bindHoldGaze(nameSpan, speaker, { whisper });
       }
       h.append(nameSpan);
+      if (opts.showRelationChip && !isPlayer && !opts.inHistory && CHAR_META[speaker]?.shortBadge) {
+        const relChip = node('button', 'speaker-rel-pill', CHAR_META[speaker].shortBadge);
+        relChip.type = 'button';
+        relChip.title = (CHAR_META[speaker].relation || '') + ' · 轻触速览';
+        relChip.onclick = ev => {
+          ev.stopPropagation();
+          haptic(6);
+          openLorePopover(speaker, relChip);
+        };
+        h.append(relChip);
+      }
       if (kind === 'action') h.append(node('span', 'kind-label', '动作'));
       if (isThought) h.append(node('span', 'kind-label thought-label', '心声'));
       if (whisper) h.append(node('span', 'whisper-pill', '耳语'));
@@ -4848,9 +5101,9 @@
 
     const textEl = node('div', 'text');
     if (isPlayer) {
-      appendPlayerRichText(textEl, text);
+      appendPlayerRichText(textEl, text, opts.loreSeen);
     } else {
-      appendNpcRichText(textEl, text, speaker, kind, cStats);
+      appendNpcRichText(textEl, text, speaker, kind, cStats, opts.loreSeen);
     }
     if (isPeekFolded) {
       const peekBtn = node('button', 'thought-peek-bar', '…… ' + (speaker || '她') + '心绪微动 · 轻触窥视心声');
@@ -5005,6 +5258,7 @@
     let prevKind = '';
     let lastPlateLoc = '';
     const seenCharSlot = new Map();
+    const everSeenCharPlate = new Set();
 
     history.forEach((t, tIdx) => {
       const isLastTurn = tIdx === history.length - 1;
@@ -5018,8 +5272,9 @@
       let cacheKey = '';
       if (canCacheTurn) {
         const seenSig = Array.from(seenCharSlot.entries()).map(([k, v]) => k + '=' + v).join(',');
+        const everSig = Array.from(everSeenCharPlate).sort().join(',');
         cacheKey = t.id + '|' + t.messages.length + '|' + (t.handoff || '') + '|' + (t.settlement ? '1' : '0') + '|' + (prefs.thoughtMode || 'soft')
-          + '|' + turnLoc + '|' + prevKind + '|' + lastPlateLoc + '|' + seenSig;
+          + '|' + turnLoc + '|' + prevKind + '|' + lastPlateLoc + '|' + seenSig + '|' + everSig;
         const cached = segmentDomCache.get(cacheKey);
         if (cached) {
           segmentDomCache.delete(cacheKey);
@@ -5029,6 +5284,10 @@
           lastPlateLoc = cached.endPlateLoc;
           seenCharSlot.clear();
           for (const [k, v] of cached.endSeen) seenCharSlot.set(k, v);
+          if (Array.isArray(cached.endEverSeen)) {
+            everSeenCharPlate.clear();
+            for (const k of cached.endEverSeen) everSeenCharPlate.add(k);
+          }
           return;
         }
       }
@@ -5038,6 +5297,8 @@
         if (canCacheTurn) turnNodes.push(el);
         out.push(el);
       };
+      const turnLoreSeen = inHistory ? null : new Set();
+      const seenSpeakerInTurn = new Set();
 
       if (includePlates && turnLoc && turnLoc !== lastPlateLoc) {
         const still = resolveSceneStill(turnLoc, turnClock?.time);
@@ -5052,7 +5313,7 @@
       }
 
       if (filter === 'all' && t.selection?.option_id !== 'BEGIN') {
-        pushNode(entry(t.input_kind === 'action' ? 'action' : 'dialogue', '徐志北', t.input, t.id + ':input', { inHistory, isPlayerInput: true }));
+        pushNode(entry(t.input_kind === 'action' ? 'action' : 'dialogue', '徐志北', t.input, t.id + ':input', { inHistory, isPlayerInput: true, loreSeen: turnLoreSeen }));
         prevKind = 'player';
       }
 
@@ -5078,20 +5339,29 @@
             const prevSlot = seenCharSlot.get(m.speaker);
             const shouldInsert = !prevSlot || (isLastTurn && prevSlot !== asset.slot);
             if (shouldInsert) {
-              const sub = [turnLoc, clockStr].filter(Boolean).join(' · ') || (CHAR_META[m.speaker]?.role || '');
-              const cp = buildCharPlate(m.speaker, asset, sub, t.id + ':' + i);
-              cp.dataset.renderKey = 'cplate:' + t.id + ':' + i + ':' + m.speaker + ':' + asset.slot;
+              const sub = [turnLoc, clockStr].filter(Boolean).join(' · ');
+              const isFirstEver = !everSeenCharPlate.has(m.speaker);
+              const cp = buildCharPlate(m.speaker, asset, sub, t.id + ':' + i, { isFirstEver });
+              cp.dataset.renderKey = 'cplate:' + t.id + ':' + i + ':' + m.speaker + ':' + asset.slot + (isFirstEver ? ':first' : '');
               pushNode(cp);
               seenCharSlot.set(m.speaker, asset.slot);
+              everSeenCharPlate.add(m.speaker);
               prevKind = 'plate';
             }
           }
         }
 
         const showNarrationMark = m.kind !== 'narration' ? true : prevKind !== 'narration';
+        const showRelationChip = Boolean(
+          m.speaker && m.speaker !== '徐志北'
+          && (m.kind === 'dialogue' || m.kind === 'action')
+          && !seenSpeakerInTurn.has(m.speaker)
+        );
+        if (showRelationChip) seenSpeakerInTurn.add(m.speaker);
         const contextHint = m.kind === 'dialogue' ? findAdjacentActionHint(t.messages, i, m.speaker) : '';
         pushNode(entry(m.kind, m.speaker, m.text, t.id + ':' + i, {
-          showNarrationMark, inHistory, isHistoricTurn, contextHint, voiceScript: m.voice_script || ''
+          showNarrationMark, showRelationChip, inHistory, isHistoricTurn, contextHint,
+          voiceScript: m.voice_script || '', loreSeen: turnLoreSeen
         }));
         prevKind = m.kind;
       });
@@ -5122,7 +5392,8 @@
           nodes: turnNodes,
           endPrevKind: prevKind,
           endPlateLoc: lastPlateLoc,
-          endSeen: Array.from(seenCharSlot.entries())
+          endSeen: Array.from(seenCharSlot.entries()),
+          endEverSeen: Array.from(everSeenCharPlate)
         });
       }
     });
@@ -6599,6 +6870,140 @@
     return pane;
   }
 
+  let familyGraphOpen = true;
+
+  function buildFamilyGraphCard(w) {
+    const unlocked = getUnlockedSecretSet(w);
+    const castNow = new Set(w?.cast || []);
+    const wrap = node('details', 'family-graph-card');
+    wrap.open = familyGraphOpen;
+    wrap.ontoggle = () => {
+      familyGraphOpen = wrap.open;
+    };
+
+    const sum = node('summary', 'family-graph-summary');
+    const sumLeft = node('div', 'family-graph-title-wrap');
+    sumLeft.append(
+      node('strong', '', '徐家五人关系图谱'),
+      node('span', 'muted', '点选人物直达档案 · 遗嘱审核余 1 年')
+    );
+    sum.append(sumLeft, node('span', 'family-graph-caret', '展开/收起'));
+    wrap.append(sum);
+
+    const svg = svgEl('svg', {
+      viewBox: '0 0 360 184',
+      class: 'family-graph-svg',
+      role: 'img',
+      'aria-label': '徐家五人关系图谱：沈知韫、徐念薇、徐承邺、苏婉青与主角徐志北'
+    });
+
+    const edges = [
+      // Blood mother-son (gold solid)
+      { x1: 180, y1: 38, x2: 128, y2: 138, cls: 'fg-edge is-blood', lx: 142, ly: 86, label: '亲生母子' },
+      // Adopted siblings (subtle dashed)
+      { x1: 180, y1: 38, x2: 64, y2: 88, cls: 'fg-edge is-adopt', lx: 108, ly: 54, label: '收养' },
+      { x1: 180, y1: 38, x2: 294, y2: 86, cls: 'fg-edge is-adopt', lx: 250, ly: 54, label: '收养' },
+      // Married couple (rose solid; highlights when INTEL-002 unlocked)
+      {
+        x1: 294, y1: 86, x2: 268, y2: 146,
+        cls: 'fg-edge is-spouse' + (unlocked.has('INTEL-002') ? ' is-secret-lit' : ''),
+        lx: 306, ly: 118,
+        label: unlocked.has('INTEL-002') ? '夫妻·眼线' : '夫妻'
+      },
+      // Protagonist to elder sister & sister-in-law (soft hairlines)
+      { x1: 128, y1: 138, x2: 64, y2: 88, cls: 'fg-edge is-kin', lx: 84, ly: 124, label: '姐弟' },
+      { x1: 128, y1: 138, x2: 268, y2: 146, cls: 'fg-edge is-kin', lx: 198, ly: 156, label: '嫂叔' }
+    ];
+
+    for (const e of edges) {
+      svg.append(svgEl('line', { x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, class: e.cls }));
+      const lbl = svgEl('text', { x: e.lx, y: e.ly, class: 'fg-edge-label', 'text-anchor': 'middle' });
+      lbl.textContent = e.label;
+      svg.append(lbl);
+    }
+
+    const nodes = [
+      { name: '沈知韫', x: 180, y: 38, sub: '生母·40·代掌', secret: 'INTEL-001', tone: 'gold' },
+      { name: '徐念薇', x: 64, y: 88, sub: '二姐·23·养姐', secret: 'SECRET-XNW-PAINTING', tone: 'mist' },
+      { name: '徐承邺', x: 294, y: 86, sub: '大哥·25·养兄', secret: 'INTEL-003', tone: 'stone' },
+      { name: '苏婉青', x: 268, y: 146, sub: '大嫂·24·少奶奶', secret: 'INTEL-002', tone: 'rose' },
+      { name: '徐志北', x: 128, y: 138, sub: '你·20·独子', secret: '', tone: 'host' }
+    ];
+
+    for (const nd of nodes) {
+      const isSelected = nd.name === selectedChar;
+      const isHost = nd.name === '徐志北';
+      const isHere = castNow.has(nd.name);
+      const secLit = Boolean(nd.secret && unlocked.has(nd.secret));
+
+      const g = svgEl('g', {
+        class: 'fg-node is-' + nd.tone + (isSelected ? ' is-selected' : '') + (isHere ? ' is-here' : ''),
+        tabindex: '0',
+        role: 'button',
+        'aria-label': nd.name + '（' + nd.sub + '）'
+      });
+
+      if (isSelected || isHost) {
+        g.append(svgEl('circle', { cx: nd.x, cy: nd.y, r: isHost ? 22 : 21, class: 'fg-node-halo' }));
+      }
+      g.append(svgEl('circle', { cx: nd.x, cy: nd.y, r: isHost ? 17 : 16, class: 'fg-node-core' }));
+
+      const txt = svgEl('text', { x: nd.x, y: nd.y + 4, class: 'fg-node-name', 'text-anchor': 'middle' });
+      txt.textContent = isHost ? '你' : nd.name.slice(1);
+      g.append(txt);
+
+      const fullLbl = svgEl('text', {
+        x: nd.x,
+        y: nd.y + (nd.y < 60 ? -22 : 29),
+        class: 'fg-node-sub',
+        'text-anchor': 'middle'
+      });
+      fullLbl.textContent = (isHost ? '徐志北 · ' : nd.name + ' · ') + nd.sub.split('·')[0];
+      g.append(fullLbl);
+
+      if (isHere && !isHost) {
+        g.append(svgEl('circle', { cx: nd.x + 12, cy: nd.y - 12, r: 3.4, class: 'fg-here-dot' }));
+      }
+      if (secLit) {
+        g.append(svgEl('circle', { cx: nd.x - 12, cy: nd.y - 12, r: 3.4, class: 'fg-secret-dot' }));
+      }
+
+      const activate = () => {
+        haptic(8);
+        if (isHost) {
+          openHub('host');
+          return;
+        }
+        const changed = selectedChar !== nd.name;
+        selectedChar = nd.name;
+        renderWorld(true);
+        if (changed) {
+          stopCharGreeting();
+          playCharGreeting(nd.name, { manual: false });
+        }
+      };
+      g.addEventListener('click', activate);
+      g.addEventListener('keydown', ev => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          activate();
+        }
+      });
+      svg.append(g);
+    }
+
+    wrap.append(svg);
+
+    const legend = node('div', 'family-graph-legend');
+    legend.append(
+      node('span', 'fg-leg-item', '● 绿点：此刻同场'),
+      node('span', 'fg-leg-item', '● 绯点：暗线已揭'),
+      node('span', 'fg-leg-item', '— 金线：唯一遗嘱继承')
+    );
+    wrap.append(legend);
+    return wrap;
+  }
+
   function renderRosterTab(w, panels) {
     const pane = node('div', 'hub-pane');
     const rosterNames = [
@@ -6611,6 +7016,8 @@
     if (!rosterNames.includes(selectedChar)) {
       selectedChar = (w.cast && w.cast[0]) || rosterNames[0] || '沈知韫';
     }
+
+    pane.append(buildFamilyGraphCard(w));
 
     // Horizontal Character Selector Rail
     const rail = node('div', 'roster-rail');
@@ -9420,15 +9827,328 @@
     }
   }
 
+  const PROLOGUE_WORLD_SEEN_KEY = 'abyss.prologue.world_seen.v1';
+  const PROLOGUE_REQ_SEEN_PREFIX = 'abyss.prologue.req_seen.';
+  let prologueFolioSlide = 0;
+  let prologueFolioReqId = '';
+  let prologueFolioManual = false;
+
+  function hasSeenWorldPrologue() {
+    try { return localStorage.getItem(PROLOGUE_WORLD_SEEN_KEY) === '1'; } catch (_) { return false; }
+  }
+  function markWorldPrologueSeen() {
+    try { localStorage.setItem(PROLOGUE_WORLD_SEEN_KEY, '1'); } catch (_) {}
+  }
+  function hasSeenPrologueReq(reqId) {
+    if (!reqId) return false;
+    try { return localStorage.getItem(PROLOGUE_REQ_SEEN_PREFIX + reqId) === '1'; } catch (_) { return false; }
+  }
+  function markPrologueReqSeen(reqId) {
+    if (!reqId) return;
+    try { localStorage.setItem(PROLOGUE_REQ_SEEN_PREFIX + reqId, '1'); } catch (_) {}
+  }
+
+  function buildPrologueFolioSlides(w) {
+    const pro = w?.prologue || {};
+    const loc = w?.location || '徐家主宅';
+    const subLoc = pro.sub_location || w?.intimate?.sub_location || '';
+    const clk = w?.progression?.runtime?.clock;
+    const weekday = pro.weekday || w?.weekday || '';
+    const timeStr = clk?.time || '';
+    const whenWhere = [weekday && timeStr ? `${weekday} ${timeStr}` : (weekday || timeStr), loc, subLoc && subLoc !== loc ? subLoc : '']
+      .filter(Boolean).join(' · ');
+
+    const castHere = (Array.isArray(w?.intimate?.present_actors) && w.intimate.present_actors.length)
+      ? w.intimate.present_actors
+      : (Array.isArray(w?.cast) ? w.cast : []);
+    const presentNames = castHere.filter(n => n && n !== '徐志北');
+    const castDesc = presentNames.length === 1
+      ? (() => {
+        const who = presentNames[0];
+        const m = CHAR_META[who] || {};
+        return `门后之人：${who}（${m.relation || '登场人物'}${m.role ? ' · ' + m.role : ''}）`;
+      })()
+      : presentNames.length > 1
+        ? ('同席之人：' + presentNames.map(who => `${CHAR_META[who]?.shortBadge || ''}${who}`).join(' · '))
+        : '推开这扇门，今夜的故事正候你落笔。';
+
+    return [
+      {
+        seal: '遗',
+        kicker: '卷首 · 其一 · 遗嘱与最后一年',
+        title: '你叫徐志北，今年二十岁',
+        text: '你是徐氏豪门唯一的亲生独子。亡父留在瑞士的不可撤销遗嘱写明：满二十一岁通过审核，千亿商业帝国终将归你——如今，只剩最后一年。'
+      },
+      {
+        seal: '壳',
+        kicker: '卷首 · 其二 · 十二年冷壳',
+        title: '宅中无人看透你的藏锋',
+        text: '自八岁起，亲生母亲沈知韫冷落了你整整十二年。她以代掌董事长之姿独撑徐家，收养的大哥徐承邺、二姐徐念薇被推在台前；人人都当你是混日子的庸常少爷——没人知道，你从不在乎那顶皇冠，只想亲手撕碎她「为你好」的冰冷外壳。'
+      },
+      {
+        seal: '幕',
+        kicker: '卷首 · 其三 · 今夜帷幕',
+        title: pro.title || '幕启 · 推门入戏',
+        text: '台面波澜暗涌，门内香气已近。今夜你想扮弱试探、借势周旋，还是步步逼近——每一句落笔，皆由你定夺。',
+        sceneMeta: {
+          whenWhere: whenWhere || loc,
+          castDesc,
+          firstGlance: presentNames.length === 1 ? (CHAR_META[presentNames[0]]?.firstGlance || '') : '三美同席的豪门家宴，暗流藏于温热茶雾之间。'
+        }
+      }
+    ];
+  }
+
+  function renderPrologueFolio() {
+    const folio = $('prologueFolio');
+    if (!folio || folio.hidden) return;
+    const slides = buildPrologueFolioSlides(snapshot?.world);
+    const idx = Math.max(0, Math.min(slides.length - 1, prologueFolioSlide));
+    prologueFolioSlide = idx;
+    const s = slides[idx];
+
+    if ($('prologueFolioSeal')) $('prologueFolioSeal').textContent = s.seal || '徐';
+    if ($('prologueFolioKicker')) $('prologueFolioKicker').textContent = s.kicker;
+    if ($('prologueFolioTitle')) $('prologueFolioTitle').textContent = s.title;
+    if ($('prologueFolioText')) $('prologueFolioText').textContent = s.text;
+
+    const sceneCard = $('prologueFolioSceneCard');
+    if (sceneCard) {
+      sceneCard.replaceChildren();
+      if (s.sceneMeta) {
+        sceneCard.hidden = false;
+        sceneCard.append(
+          node('div', 'folio-scene-where', s.sceneMeta.whenWhere),
+          node('div', 'folio-scene-cast', s.sceneMeta.castDesc)
+        );
+        if (s.sceneMeta.firstGlance) {
+          sceneCard.append(node('div', 'folio-scene-glance', s.sceneMeta.firstGlance));
+        }
+      } else {
+        sceneCard.hidden = true;
+      }
+    }
+
+    const dots = $('prologueFolioDots');
+    if (dots) {
+      dots.querySelectorAll('.folio-dot').forEach((d, i) => {
+        d.classList.toggle('is-active', i === idx);
+        d.classList.toggle('is-done', i < idx);
+      });
+    }
+
+    const prevBtn = $('prologueFolioPrev');
+    if (prevBtn) prevBtn.hidden = idx === 0;
+    const nextBtn = $('prologueFolioNext');
+    if (nextBtn) {
+      nextBtn.textContent = idx < slides.length - 1
+        ? `轻触继续 · ${idx + 1} / ${slides.length}`
+        : '推门入戏';
+    }
+    const links = $('prologueFolioLinks');
+    if (links) links.hidden = idx < slides.length - 1;
+
+    const bodyEl = $('prologueFolioBody');
+    if (bodyEl) {
+      bodyEl.classList.remove('is-stepping');
+      void bodyEl.offsetWidth;
+      bodyEl.classList.add('is-stepping');
+    }
+  }
+
+  function openPrologueFolio(startSlide = 0, { manual = false } = {}) {
+    const folio = $('prologueFolio');
+    if (!folio) return;
+    closeLorePopover();
+    prologueFolioManual = Boolean(manual);
+    prologueFolioReqId = String(snapshot?.world?.prologue?.request_id || '');
+    prologueFolioSlide = Math.max(0, Math.min(2, Number(startSlide) || 0));
+    folio.hidden = false;
+    document.body.classList.add('has-prologue-folio');
+    renderPrologueFolio();
+  }
+
+  function closePrologueFolio({ revealFirst = false } = {}) {
+    const folio = $('prologueFolio');
+    if (!folio || folio.hidden) return;
+    folio.hidden = true;
+    document.body.classList.remove('has-prologue-folio');
+    markWorldPrologueSeen();
+    const reqId = prologueFolioReqId || String(snapshot?.world?.prologue?.request_id || '');
+    if (reqId) markPrologueReqSeen(reqId);
+    prologueFolioManual = false;
+    if (revealFirst) {
+      const p = snapshot?.playback;
+      if (p?.segment_id && !p.completed && Number(p.revealed || 0) === 0 && !progressing && !baseBlocked()) {
+        setTimeout(() => { void advance(); }, 90);
+      }
+    }
+  }
+
+  function maybeAutoOpenPrologueFolio() {
+    const folio = $('prologueFolio');
+    if (!folio || !folio.hidden) return;
+    const w = snapshot?.world;
+    const p = snapshot?.playback;
+    if (!w || !p?.segment_id) return;
+    const actions = Number(w?.interaction?.actions ?? 0);
+    const revealed = Number(p?.revealed ?? 0);
+    const reqId = String(w?.prologue?.request_id || '');
+    if (actions > 0 || revealed > 0 || !reqId) return;
+    if (hasSeenPrologueReq(reqId)) return;
+    if (hasPreviewNodes() || active()) return;
+    // Returning player who rerolled blindbox jumps straight to Screen 3 ("今夜帷幕"); fresh player reads 1 -> 2 -> 3
+    const startIdx = hasSeenWorldPrologue() ? 2 : 0;
+    openPrologueFolio(startIdx, { manual: false });
+  }
+
+  function collectCurrentSceneRelevantChars(w) {
+    const seen = new Set();
+    const list = [];
+    const pushChar = (name, sourceTag) => {
+      if (!name || name === '徐志北' || seen.has(name) || !CHAR_META[name]) return;
+      seen.add(name);
+      list.push({ name, sourceTag });
+    };
+    const imCast = Array.isArray(w?.intimate?.present_actors) && w.intimate.present_actors.length
+      ? w.intimate.present_actors : (w?.cast || []);
+    for (const c of imCast) pushChar(c, '此刻同场');
+
+    // Scan latest committed turn for mentioned offstage family members (Active Time Lore style)
+    const latestTurn = history.length ? history[history.length - 1] : null;
+    if (latestTurn) {
+      const blob = [
+        String(latestTurn.input || ''),
+        ...(latestTurn.messages || []).map(m => String(m?.text || '')),
+        ...((latestTurn.decision?.options || []).map(o => String(o?.text || '')))
+      ].join('\n');
+      const mentionPatterns = [
+        ['沈知韫', /沈知韫|沈董|母亲|婆婆|(?<![姐大])妈/],
+        ['苏婉青', /苏婉青|婉青|嫂子|大嫂|少奶奶/],
+        ['徐念薇', /徐念薇|念薇|二姐|姐姐/],
+        ['徐承邺', /徐承邺|承邺|大哥|养兄/]
+      ];
+      for (const [who, rx] of mentionPatterns) {
+        if (rx.test(blob)) pushChar(who, '本幕提及');
+      }
+    }
+    return list;
+  }
+
+  function renderSceneBriefDialog(w) {
+    const body = $('sceneBriefBody');
+    if (!body || !w) return;
+    body.replaceChildren();
+    const unlocked = getUnlockedSecretSet(w);
+    const clk = w?.progression?.runtime?.clock;
+    const whenStr = [clk ? formatGameClock(clk, w?.weekday || '') : (w?.weekday || ''), w?.location || '', w?.intimate?.sub_location || '']
+      .filter((v, i, arr) => v && arr.indexOf(v) === i).join(' · ');
+
+    // 1. Protagonist Premise Card
+    const hostCard = node('section', 'atl-card is-host');
+    const hostHead = node('div', 'atl-card-head');
+    hostHead.append(
+      node('strong', '', '你 · 徐志北（20岁 · 徐家亲生独子）'),
+      node('span', 'atl-tag is-gold', '审核余 1 年')
+    );
+    hostCard.append(
+      hostHead,
+      node('p', 'atl-where', whenStr || '徐家主宅'),
+      node('p', 'atl-desc', '亡父瑞士不可撤销遗嘱写明你满 21 岁通过审核即可继承家业；母亲沈知韫冷落你十二年并收养兄姐挡在台前，而你藏锋示弱，只想撕碎她的冰冷外壳。')
+    );
+    const hostActs = node('div', 'atl-card-actions');
+    const replayBtn = node('button', 'text-link-btn', '重温 3 屏卷首序言');
+    replayBtn.type = 'button';
+    replayBtn.onclick = () => {
+      haptic(8);
+      $('sceneBriefDialog')?.close();
+      openPrologueFolio(0, { manual: true });
+    };
+    const graphBtn = node('button', 'text-link-btn', '查看徐家五人关系图谱 →');
+    graphBtn.type = 'button';
+    graphBtn.onclick = () => {
+      haptic(8);
+      familyGraphOpen = true;
+      $('sceneBriefDialog')?.close();
+      openHub('roster');
+    };
+    hostActs.append(replayBtn, graphBtn);
+    hostCard.append(hostActs);
+    body.append(hostCard);
+
+    // 2. Relevant Characters for THIS Scene (In-Scene + Mentioned)
+    const relChars = collectCurrentSceneRelevantChars(w);
+    const secTitle = node('div', 'atl-section-title');
+    secTitle.append(
+      node('strong', '', '本幕相关人物'),
+      node('span', 'muted', relChars.length ? `共 ${relChars.length} 位 · 仅展示已公开与已揭破信息` : '此刻独处，可在下方查看全员图谱')
+    );
+    body.append(secTitle);
+
+    for (const { name, sourceTag } of relChars) {
+      const m = CHAR_META[name] || {};
+      const card = node('article', 'atl-card');
+      const row = node('div', 'atl-char-row');
+      if (hasCharacterPortrait(name)) {
+        const av = node('img', 'atl-avatar');
+        av.src = withThumb(image(name, 'into.png'), 'avatar');
+        av.alt = '';
+        av.loading = 'lazy';
+        av.decoding = 'async';
+        row.append(av);
+      } else {
+        row.append(node('span', 'atl-seal', name.slice(0, 1)));
+      }
+      const info = node('div', 'atl-char-info');
+      const head = node('div', 'atl-card-head');
+      head.append(
+        node('strong', '', `${name} · ${m.relation || ''}`),
+        node('span', 'atl-tag ' + (sourceTag === '此刻同场' ? 'is-here' : 'is-ref'), sourceTag)
+      );
+      const locInfo = w?.presence?.[name]?.location || (name === '徐承邺' ? (w?.vigilance?.position || '外地') : '');
+      info.append(
+        head,
+        node('div', 'atl-sub', [m.role, locInfo ? ('所在：' + locInfo) : ''].filter(Boolean).join(' · '))
+      );
+      row.append(info);
+      card.append(row);
+      if (m.dossierLine) card.append(node('p', 'atl-desc', m.dossierLine));
+      if (m.secretKey && m.secretReveal && unlocked.has(m.secretKey)) {
+        const sec = node('div', 'atl-secret');
+        sec.append(node('span', 'atl-secret-tag', '✦ 已揭破暗线'), node('p', '', m.secretReveal));
+        card.append(sec);
+      }
+      const jump = node('button', 'atl-jump-btn', `打开 ${name} 详细档案与立绘 →`);
+      jump.type = 'button';
+      jump.onclick = () => {
+        haptic(8);
+        $('sceneBriefDialog')?.close();
+        openHub('roster', name);
+      };
+      card.append(jump);
+      body.append(card);
+    }
+  }
+
+  function openSceneBriefDialog() {
+    const dlg = $('sceneBriefDialog');
+    if (!dlg || !snapshot?.world) return;
+    closeLorePopover();
+    haptic(8);
+    uiCue('sheet_open');
+    renderSceneBriefDialog(snapshot.world);
+    if (!dlg.open) dlg.showModal();
+  }
+
   function renderSceneAtmospherePills(w) {
     const host = $('sceneAtmospherePills');
     if (!host) return;
-    const im = w?.intimate;
-    if (!im || typeof im !== 'object') {
+    if (!w || typeof w !== 'object') {
       host.hidden = true;
       host.replaceChildren();
       return;
     }
+    const im = (w.intimate && typeof w.intimate === 'object') ? w.intimate : {};
     const pills = [];
     const privLabel = PRIVACY_LABELS[im.privacy] || '';
     if (privLabel) {
@@ -9483,14 +10203,24 @@
         pills.push({ cls: 'trace-chip is-tension', text: `同场暗流 · ${stages[maxStage]}` });
       }
     }
-    const sig = pills.map(x => x.cls + ':' + x.text).join('|');
+    const sig = pills.map(x => x.cls + ':' + x.text).join('|') + '|atl:1';
     if (host.dataset.sig === sig) {
-      host.hidden = pills.length === 0;
+      host.hidden = false;
       return;
     }
     host.dataset.sig = sig;
-    host.replaceChildren(...pills.slice(0, 6).map(x => node('span', x.cls, x.text)));
-    host.hidden = pills.length === 0;
+    const atlBtn = node('button', 'atl-trigger-pill', '◈ 局势·人物');
+    atlBtn.type = 'button';
+    atlBtn.setAttribute('aria-label', '查看本幕局势与相关人物速览');
+    atlBtn.onclick = ev => {
+      ev.stopPropagation();
+      openSceneBriefDialog();
+    };
+    host.replaceChildren(
+      atlBtn,
+      ...pills.slice(0, 5).map(x => node('span', x.cls, x.text))
+    );
+    host.hidden = false;
   }
 
   function render() {
@@ -9509,6 +10239,8 @@
     $('revision').textContent = w ? w.interaction.count + ' 段已存剧情' : '';
     renderSceneVector(w?.location || '');
     renderSceneAtmospherePills(w);
+    maybeAutoOpenPrologueFolio();
+    if ($('sceneBriefDialog')?.open && w) renderSceneBriefDialog(w);
     const maxVigNow = Math.max(0, ...(w?.vigilance?.targets || []).map(t => Number(t.vigilance) || 0));
     const stealthNow = Boolean(w?.intimate && (w.intimate.privacy === 'thin_wall' || w.intimate.privacy === 'under_cover') && Number(w.intimate.noise_risk || 0) >= 40);
     document.body.classList.toggle('is-intimate-stage', Boolean(intimateOn));
@@ -10790,6 +11522,10 @@
 
   $('stream').addEventListener('click', e => {
     if (e.target.closest('button,a,input,textarea,select,summary,details,.is-ink-drying') || getSelection()?.toString()) return;
+    if ($('lorePopover') && !$('lorePopover').hidden) {
+      closeLorePopover();
+      return;
+    }
     void advance({ x: e.clientX, y: e.clientY });
   });
   $('stream').addEventListener('keydown', e => {
@@ -11120,8 +11856,10 @@
           btn.classList.toggle('is-selected', selected);
           btn.setAttribute('aria-pressed', String(selected));
           const head = node('div', 'archive-sc-head');
+          const heroShort = CHAR_META[sc.heroine]?.shortBadge;
+          const heroLabel = heroShort ? `${sc.heroine} · ${heroShort}` : (sc.heroine || '主线');
           head.append(
-            node('span', 'archive-sc-hero', sc.heroine || '主线'),
+            node('span', 'archive-sc-hero', heroLabel),
             node('span', 'archive-sc-meta', `${sc.weekday || ''} ${sc.time || ''} · ${sc.location || ''}`.trim())
           );
           const titleRow = node('div', 'archive-sc-title-row');
@@ -12020,6 +12758,91 @@
     pauseAmbient();
     closeSSE();
     urls.clear();
+  });
+
+  if ($('prologueFolioNext')) {
+    $('prologueFolioNext').onclick = ev => {
+      ev.stopPropagation();
+      haptic(10);
+      if (prologueFolioSlide < 2) {
+        uiCue('tap');
+        prologueFolioSlide += 1;
+        renderPrologueFolio();
+      } else {
+        uiCue('choice_commit', { force: true });
+        closePrologueFolio({ revealFirst: !prologueFolioManual });
+      }
+    };
+  }
+  if ($('prologueFolioPrev')) {
+    $('prologueFolioPrev').onclick = ev => {
+      ev.stopPropagation();
+      haptic(6);
+      if (prologueFolioSlide > 0) {
+        uiCue('tap');
+        prologueFolioSlide -= 1;
+        renderPrologueFolio();
+      }
+    };
+  }
+  if ($('prologueFolioSkip')) {
+    $('prologueFolioSkip').onclick = ev => {
+      ev.stopPropagation();
+      haptic(8);
+      uiCue('tap');
+      closePrologueFolio({ revealFirst: !prologueFolioManual });
+    };
+  }
+  if ($('prologueFolioBody')) {
+    $('prologueFolioBody').onclick = ev => {
+      if (ev.target.closest('button')) return;
+      if (prologueFolioSlide < 2) {
+        haptic(6);
+        uiCue('tap');
+        prologueFolioSlide += 1;
+        renderPrologueFolio();
+      }
+    };
+  }
+  if ($('prologueFolioFamilyBtn')) {
+    $('prologueFolioFamilyBtn').onclick = ev => {
+      ev.stopPropagation();
+      haptic(8);
+      familyGraphOpen = true;
+      closePrologueFolio({ revealFirst: false });
+      openHub('roster');
+    };
+  }
+  if ($('prologueFolioRerollBtn')) {
+    $('prologueFolioRerollBtn').onclick = ev => {
+      ev.stopPropagation();
+      haptic(8);
+      closePrologueFolio({ revealFirst: false });
+      openArchiveDialog('newgame');
+    };
+  }
+  if ($('replayPrologueFolioBtn')) {
+    $('replayPrologueFolioBtn').onclick = ev => {
+      ev.stopPropagation();
+      haptic(8);
+      $('newGameDialog')?.close();
+      openPrologueFolio(0, { manual: true });
+    };
+  }
+  document.addEventListener('click', ev => {
+    const pop = $('lorePopover');
+    if (pop && !pop.hidden && !pop.contains(ev.target) && !ev.target.closest('.lore-gloss,.speaker-rel-pill')) {
+      closeLorePopover();
+    }
+  });
+  $('stream')?.addEventListener('scroll', () => {
+    if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
+  }, { passive: true });
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') {
+      if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
+      else if ($('prologueFolio') && !$('prologueFolio').hidden) closePrologueFolio({ revealFirst: false });
+    }
   });
 
   initAmbientRain();

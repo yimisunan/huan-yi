@@ -294,6 +294,46 @@
       </div>
     </div>
 
+    <!-- 3-Screen Diegetic Prologue Folio (Fresh Save World & Cast Orientation, Skippable) -->
+    <section id="prologueFolio" class="prologue-folio" hidden role="dialog" aria-modal="true" aria-labelledby="prologueFolioTitle">
+      <div class="prologue-folio-backdrop" aria-hidden="true"></div>
+      <div class="prologue-folio-card" id="prologueFolioCard">
+        <div class="prologue-folio-top">
+          <div class="prologue-folio-dots" id="prologueFolioDots" aria-hidden="true">
+            <span class="folio-dot is-active"></span>
+            <span class="folio-dot"></span>
+            <span class="folio-dot"></span>
+          </div>
+          <button id="prologueFolioSkip" type="button" class="prologue-folio-skip">跳过 ✕</button>
+        </div>
+
+        <div class="prologue-folio-seal" aria-hidden="true">
+          <span id="prologueFolioSeal">徐</span>
+        </div>
+
+        <div class="prologue-folio-body" id="prologueFolioBody">
+          <span class="eyebrow prologue-folio-kicker" id="prologueFolioKicker">卷首 · 其一</span>
+          <h2 id="prologueFolioTitle" class="prologue-folio-title">你叫徐志北，今年二十岁</h2>
+          <p id="prologueFolioText" class="prologue-folio-text"></p>
+          <div id="prologueFolioSceneCard" class="prologue-folio-scene-card" hidden></div>
+        </div>
+
+        <div class="prologue-folio-foot">
+          <button id="prologueFolioPrev" type="button" class="btn-outline prologue-folio-prev" hidden>上一页</button>
+          <button id="prologueFolioNext" type="button" class="cta-gold prologue-folio-next">轻触继续 · 1 / 3</button>
+        </div>
+
+        <div id="prologueFolioLinks" class="prologue-folio-links" hidden>
+          <button id="prologueFolioFamilyBtn" type="button" class="text-link-btn">先看徐家关系图</button>
+          <span class="folio-link-sep" aria-hidden="true">·</span>
+          <button id="prologueFolioRerollBtn" type="button" class="text-link-btn">🎲 换一幕开局</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Inline First-Occurrence Lore Gloss Popover (Zero-Jump Contextual Clarification) -->
+    <div id="lorePopover" class="lore-popover" hidden role="dialog" aria-label="人物与背景速览"></div>
+
     <!-- Non-Blocking Floating Settlement Ribbon / Expandable SVG Ledger -->
     <section id="settlement" class="settlement-float" aria-label="本次结算" aria-live="polite" hidden></section>
 
@@ -604,6 +644,21 @@
     <div id="historyList" class="history-body"></div>
   </dialog>
 
+  <!-- Active Time Lore: Current Scene Situation & Relevant Cast Drawer -->
+  <dialog id="sceneBriefDialog" class="sheet-dialog scene-brief-dialog" aria-labelledby="sceneBriefHeading">
+    <div class="sheet-handle" aria-hidden="true"><span></span></div>
+    <div class="dialog-head">
+      <div class="dialog-title-group">
+        <span class="eyebrow">即时卷宗 · 本幕相关</span>
+        <h2 id="sceneBriefHeading">本幕局势与人物</h2>
+      </div>
+      <button type="button" class="close-btn" data-close aria-label="关闭">
+        <svg viewBox="0 0 24 24" class="hud-svg"><path d="M6 6 18 18M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div id="sceneBriefBody" class="scene-brief-body"></div>
+  </dialog>
+
   <!-- Full-Bleed Cinematic Portrait Viewer -->
   <dialog id="portraitDialog" class="portrait-dialog" aria-labelledby="portraitName">
     <div class="portrait-stage" id="portraitFrame">
@@ -826,15 +881,18 @@
         <summary>指定女主与开局场景（10 幕可选）</summary>
         <div id="archiveHeroFilter" class="archive-filter-bar" role="group" aria-label="按女主筛选开局">
           <button type="button" class="archive-filter-pill is-active" data-hero="all">全部</button>
-          <button type="button" class="archive-filter-pill" data-hero="沈知韫">沈知韫</button>
-          <button type="button" class="archive-filter-pill" data-hero="苏婉青">苏婉青</button>
-          <button type="button" class="archive-filter-pill" data-hero="徐念薇">徐念薇</button>
+          <button type="button" class="archive-filter-pill" data-hero="沈知韫">沈知韫 · 生母</button>
+          <button type="button" class="archive-filter-pill" data-hero="苏婉青">苏婉青 · 大嫂</button>
+          <button type="button" class="archive-filter-pill" data-hero="徐念薇">徐念薇 · 二姐</button>
           <button type="button" class="archive-filter-pill" data-hero="全员家宴">全员家宴</button>
         </div>
         <div id="archiveScenarioGrid" class="archive-scenario-grid" aria-live="polite"></div>
       </details>
 
-      <p id="archiveNewGameNote" class="muted archive-footnote">确认开启新档前，当前进度会自动存入轻量存档槽，随时可在「存档槽」页签一键回档。</p>
+      <div class="archive-meta-row">
+        <p id="archiveNewGameNote" class="muted archive-footnote">确认开启新档前，当前进度会自动存入轻量存档槽，随时可在「存档槽」页签一键回档。</p>
+        <button id="replayPrologueFolioBtn" type="button" class="text-link-btn archive-replay-folio-btn">重温卷首序言</button>
+      </div>
       <div class="confirm-actions">
         <button type="button" class="btn-outline" data-close>取消</button>
         <button id="confirmNewGame" type="button" class="cta-gold">开启随机盲盒新档</button>
