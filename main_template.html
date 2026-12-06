@@ -175,56 +175,31 @@
     <!-- Slim Dedicated Scene Atmosphere Sub-Bar (Above #stream, Never Overlaps Text) -->
     <div id="sceneAtmospherePills" class="scene-atmosphere-pills" hidden aria-live="polite"></div>
 
-    <!-- Neon Boudoir Galgame Portrait & Live Telemetry Stage (Single-Beat Focal Mode) -->
-    <section id="galgameStage" class="galgame-stage" hidden aria-label="人物立绘与感官遥测舞台">
+    <!-- Full-Bleed Unobstructed Galgame Portrait Canvas (Zero Face Obstruction) -->
+    <section id="galgameStage" class="galgame-stage" hidden aria-label="全幅人物立绘舞台">
       <div class="galgame-visual">
         <img id="galgameHeroBg" class="galgame-hero-bg" alt="" decoding="async">
         <img id="galgameHeroImg" class="galgame-hero-img" alt="" decoding="async">
         <div id="galgameEmptyCrest" class="galgame-empty-crest" hidden aria-hidden="true">
           <span class="galgame-crest-glyph">⚖</span>
-          <span id="galgameEmptyLabel" class="galgame-crest-label">霓夜剧场 · 现场直连</span>
+          <span id="galgameEmptyLabel" class="galgame-crest-label">深渊天平 · 现场直连</span>
         </div>
         <div class="galgame-scrim" aria-hidden="true"></div>
-        <div class="galgame-scan" aria-hidden="true"></div>
 
-        <div class="galgame-overlay-top">
-          <div class="galgame-id-group">
-            <span id="galgamePrivacyTag" class="galgame-privacy-tag" hidden>LOCKED</span>
+        <!-- Pure CG Gaze Bar (Visible ONLY When User Taps Eye Icon to Admire Fullscreen CG) -->
+        <div id="galgameGazeBar" class="galgame-gaze-bar">
+          <div class="galgame-gaze-id">
             <strong id="galgameHeroName" class="galgame-hero-name">同席凝视</strong>
             <span id="galgameHeroRole" class="galgame-hero-role"></span>
           </div>
-          <div class="galgame-top-actions">
-            <div id="galgameBpmPill" class="galgame-bpm-pill" aria-label="实时心率">
-              <i class="galgame-bpm-dot" aria-hidden="true"></i>
-              <span id="galgameBpmVal">82</span>
-              <small>BPM</small>
-            </div>
-            <button id="galgameModeToggle" type="button" class="galgame-chip-btn" title="切换单句焦点舞台与连续长文流">长文</button>
-            <button id="galgameExpandBtn" type="button" class="galgame-icon-btn" aria-label="展开或收起人物立绘" title="展开/收起立绘">
-              <svg viewBox="0 0 24 24" class="chip-svg" aria-hidden="true"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
-            </button>
-          </div>
-        </div>
-
-        <div class="galgame-overlay-bottom">
-          <div id="galgameTelemetryBars" class="galgame-telemetry-bars">
-            <div class="galgame-meter is-shame">
-              <div class="galgame-meter-head"><span>羞耻</span><b id="galgameShameVal">--</b></div>
-              <div class="galgame-meter-track"><i id="galgameShameFill"></i></div>
-            </div>
-            <div class="galgame-meter is-desire">
-              <div class="galgame-meter-head"><span id="galgameDesireLbl">沉沦</span><b id="galgameDesireVal">--</b></div>
-              <div class="galgame-meter-track"><i id="galgameDesireFill"></i></div>
-            </div>
-          </div>
-          <div class="galgame-bottom-actions">
+          <div class="galgame-gaze-controls">
             <div id="galgameOutfits" class="galgame-outfits" hidden role="group" aria-label="快速切换立绘装束">
               <button type="button" data-gal-outfit="fullbody.png">外出</button>
               <button type="button" data-gal-outfit="fullbody2.png">居家</button>
               <button type="button" data-gal-outfit="into.png">特写</button>
             </div>
-            <button id="galgameFullPortraitBtn" type="button" class="galgame-chip-btn" hidden>全幅 ↗</button>
-            <button id="galgameHistoryBtn" type="button" class="galgame-chip-btn">手记</button>
+            <button id="galgameFullPortraitBtn" type="button" class="galgame-chip-btn" hidden>高清 ↗</button>
+            <button id="galgameGazeCloseBtn" type="button" class="galgame-chip-btn is-primary">返回剧情</button>
           </div>
         </div>
       </div>
@@ -282,6 +257,28 @@
         <h2>幕启 · 故事从此刻继续</h2>
         <p>轻触画面逐句演播，读完本段后落下你的抉择。</p>
         <button id="begin" type="button" class="cta-gold">继续当前剧情</button>
+      </div>
+
+      <!-- Whisper-Thin Galgame Telemetry Hairline (Sits Cleanly Above Dialogue, Never Over Face) -->
+      <div id="galgameTelemetryStrip" class="galgame-telemetry-strip" hidden>
+        <div class="galgame-hairline-left">
+          <span id="galgamePrivacyTag" class="galgame-privacy-tag" hidden>LOCKED</span>
+          <span id="galgameBpmPill" class="galgame-bpm-inline" aria-label="实时心率">
+            <i class="galgame-bpm-dot" aria-hidden="true"></i>
+            <span id="galgameBpmVal">82</span>
+          </span>
+          <span id="galgameTelemetryBars" class="galgame-inline-stats">
+            <span class="gal-stat-item is-shame">羞耻 <b id="galgameShameVal">--</b><i id="galgameShameFill" class="sr-only"></i></span>
+            <span class="gal-stat-sep">·</span>
+            <span class="gal-stat-item is-desire"><span id="galgameDesireLbl">沉沦</span> <b id="galgameDesireVal">--</b><i id="galgameDesireFill" class="sr-only"></i></span>
+          </span>
+        </div>
+        <div class="galgame-hairline-right">
+          <button id="galgameBriefBtn" type="button" class="galgame-text-btn" title="本幕局势与人物">局势</button>
+          <button id="galgameModeToggle" type="button" class="galgame-text-btn" title="切换连续长文流">长文</button>
+          <button id="galgameExpandBtn" type="button" class="galgame-text-btn" title="隐藏文字纯赏立绘">赏绘</button>
+          <button id="galgameHistoryBtn" type="button" class="galgame-text-btn" hidden>手记</button>
+        </div>
       </div>
 
       <div id="messages" role="log" aria-live="polite" aria-relevant="additions"></div>

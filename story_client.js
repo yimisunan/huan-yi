@@ -2342,10 +2342,13 @@
 
   function renderGalgameStage(w = snapshot?.world) {
     const stage = $('galgameStage');
+    const strip = $('galgameTelemetryStrip');
     if (!stage) return;
     const hasStory = Boolean(snapshot?.playback?.segment_id || hasPreviewNodes());
     const enabled = (prefs.stageMode || 'galgame') === 'galgame' && hasStory;
     stage.hidden = !enabled;
+    if (strip) strip.hidden = !enabled;
+    document.body.classList.toggle('is-galgame-gaze', Boolean(enabled && galgameExpanded));
     if (!enabled) return;
 
     const cast = Array.isArray(w?.cast) ? w.cast : [];
@@ -2371,17 +2374,17 @@
     const fullBtn = $('galgameFullPortraitBtn');
 
     let targetSrc = '';
-    let targetPos = '50% 16%';
+    let targetPos = '50% 8%';
     let isPortrait = false;
     if (hero && hasCharacterPortrait(hero)) {
       isPortrait = true;
       const asset = resolveCharacterAsset(hero);
       const chosenUrl = galgameOutfitFile ? image(hero, galgameOutfitFile) : (asset?.url || image(hero, 'fullbody2.png'));
       targetSrc = withThumb(chosenUrl, 'plate');
-      targetPos = galgameOutfitFile === 'into.png' ? '50% 14%' : (asset?.pos || '50% 14%');
+      targetPos = galgameOutfitFile === 'into.png' ? '50% 10%' : '50% 8%';
     } else if (still?.url) {
       targetSrc = withThumb(still.url, 'plate');
-      targetPos = '50% 48%';
+      targetPos = '50% 45%';
     }
 
     if (targetSrc) {
@@ -3354,6 +3357,7 @@
 
     const showDecisions = ready && !rest && !previewOn;
     const isCollapsed = showDecisions && deckCollapsed;
+    document.body.classList.toggle('is-deck-open', Boolean(showDecisions && !isCollapsed));
     const optCount = current()?.decision?.options?.length || 0;
     const hasChoices = showDecisions && optCount > 0;
     const hasDraft = Boolean(($('input')?.value || '').trim());
@@ -11817,6 +11821,21 @@
       haptic(8);
       galgameExpanded = !galgameExpanded;
       renderGalgameStage(snapshot?.world);
+    };
+  }
+  if ($('galgameGazeCloseBtn')) {
+    $('galgameGazeCloseBtn').onclick = e => {
+      e.stopPropagation();
+      haptic(6);
+      galgameExpanded = false;
+      renderGalgameStage(snapshot?.world);
+    };
+  }
+  if ($('galgameBriefBtn')) {
+    $('galgameBriefBtn').onclick = e => {
+      e.stopPropagation();
+      haptic(8);
+      openSceneBriefDialog();
     };
   }
   if ($('galgameModeToggle')) {

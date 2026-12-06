@@ -8257,692 +8257,632 @@ html[data-theme="ivory"] .family-graph-title-wrap strong {
 }
 
 /* ==========================================================================
-   NEON BOUDOIR (方案二 · 霓夜感官) × GALGAME SINGLE-BEAT FOCAL STAGE
+   NEON BOUDOIR (方案二 · 霓夜感官) × FULL-BLEED GALGAME CINEMA STAGE (v2)
+   Unobstructed Edge-to-Edge CG · Borderless Cinema Dialogue · Spacious Deck
    ========================================================================== */
 
 html[data-theme="neon"] {
   color-scheme: dark;
-  --bg: #07060d;
-  --bg-elev: #0e0a1a;
-  --surface: #130e24;
-  --surface-2: #1c1433;
-  --surface-3: #261b44;
-  --surface-glass: rgba(11, 8, 22, 0.86);
-  --surface-card: rgba(24, 15, 40, 0.84);
-  --ink: #f6f2ff;
-  --ink-soft: #d4c8e8;
-  --muted: #9384b0;
-  --gold: #f472b6;
-  --gold-bright: #fbcfe8;
-  --gold-deep: #be185d;
-  --gold-soft: rgba(217, 70, 239, 0.16);
-  --gold-glow: rgba(244, 63, 94, 0.34);
-  --jade: #38bdf8;
-  --jade-soft: rgba(56, 189, 248, 0.16);
-  --rose: #fb7185;
-  --rose-soft: rgba(244, 63, 94, 0.18);
-  --crimson: #f43f5e;
-  --crimson-soft: rgba(244, 63, 94, 0.22);
-  --mist: #60a5fa;
-  --plum: #d946ef;
-  --line: rgba(217, 70, 239, 0.2);
-  --line-strong: rgba(244, 114, 182, 0.42);
-  --shadow-soft: 0 8px 26px rgba(0, 0, 0, 0.48);
-  --shadow-card: 0 14px 36px rgba(0, 0, 0, 0.58), 0 0 22px rgba(217, 70, 239, 0.08);
-  --shadow-sheet: 0 -16px 52px rgba(4, 2, 10, 0.78);
-  --aura-color: #d946ef;
+  --bg: #07060c;
+  --bg-elev: #0e0b16;
+  --surface: #14101f;
+  --surface-2: #1c162b;
+  --surface-3: #261e38;
+  --surface-glass: rgba(9, 7, 15, 0.84);
+  --surface-card: rgba(18, 13, 28, 0.82);
+  --ink: #faf4f7;
+  --ink-soft: #d6c9d6;
+  --muted: #93869c;
+  --gold: #e4a3b5;
+  --gold-bright: #f8d4de;
+  --gold-deep: #9c3153;
+  --gold-soft: rgba(226, 107, 136, 0.14);
+  --gold-glow: rgba(226, 107, 136, 0.28);
+  --jade: #8ab4d8;
+  --jade-soft: rgba(138, 180, 216, 0.14);
+  --rose: #e67895;
+  --rose-soft: rgba(226, 107, 136, 0.16);
+  --crimson: #d9486d;
+  --crimson-soft: rgba(217, 72, 109, 0.18);
+  --mist: #8ab4d8;
+  --plum: #b873b0;
+  --line: rgba(255, 224, 236, 0.12);
+  --line-strong: rgba(236, 156, 182, 0.3);
+  --shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.44);
+  --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.56);
+  --shadow-sheet: 0 -14px 48px rgba(4, 2, 10, 0.78);
+  --aura-color: #c95b84;
 }
 
 html[data-theme="neon"][data-mood="intimate"],
 html[data-theme="neon"] body.is-intimate-stage {
-  --aura-color: #f43f5e;
+  --aura-color: #d9486d;
 }
 
-html[data-theme="neon"] .msg[data-speaker="沈知韫"] { --char-accent: #fbbf24; }
-html[data-theme="neon"] .msg[data-speaker="苏婉青"] { --char-accent: #f43f5e; }
-html[data-theme="neon"] .msg[data-speaker="徐念薇"] { --char-accent: #38bdf8; }
-html[data-theme="neon"] .msg[data-speaker="徐承邺"] { --char-accent: #a78bfa; }
+/* Refined Luxury Character Accents (Soft Champagne / Dusty Rose / Moonlight) */
+html[data-theme="neon"] .msg[data-speaker="沈知韫"] { --char-accent: #ecc9a4; }
+html[data-theme="neon"] .msg[data-speaker="苏婉青"] { --char-accent: #eb8ba3; }
+html[data-theme="neon"] .msg[data-speaker="徐念薇"] { --char-accent: #9cc6e6; }
+html[data-theme="neon"] .msg[data-speaker="徐承邺"] { --char-accent: #b8b0cc; }
 
-/* Ambient Neon Vignette, Scanline & Heartbeat Mood Rim */
+/* Subtle Ambient Scanline & Heartbeat Vignette Rim */
 .neon-scanline {
   display: none;
   position: absolute;
   left: 0;
   right: 0;
   top: 0;
-  height: 110px;
-  background: linear-gradient(180deg, transparent, rgba(217, 70, 239, 0.12), transparent);
+  height: 90px;
+  background: linear-gradient(180deg, transparent, rgba(226, 107, 136, 0.06), transparent);
   pointer-events: none;
   z-index: 3;
-  animation: neon-scan-sweep 7.2s linear infinite;
+  animation: neon-scan-sweep 9s linear infinite;
 }
 html[data-theme="neon"] .neon-scanline { display: block; }
 
 @keyframes neon-scan-sweep {
   0% { transform: translateY(-120%); opacity: 0; }
-  35% { opacity: 0.36; }
+  35% { opacity: 0.24; }
   100% { transform: translateY(820%); opacity: 0; }
 }
 
 @keyframes neon-rim-heartbeat {
-  0%, 100% { opacity: var(--neon-rim-min, 0.14); }
-  14% { opacity: var(--neon-rim-max, 0.44); }
-  28% { opacity: var(--neon-rim-min, 0.16); }
-  42% { opacity: var(--neon-rim-mid, 0.34); }
-  70% { opacity: var(--neon-rim-min, 0.12); }
+  0%, 100% { opacity: var(--neon-rim-min, 0.08); }
+  16% { opacity: var(--neon-rim-max, 0.28); }
+  32% { opacity: var(--neon-rim-min, 0.1); }
+  48% { opacity: var(--neon-rim-mid, 0.22); }
+  74% { opacity: var(--neon-rim-min, 0.06); }
 }
 
 html[data-theme="neon"] .ambient-vignette {
   background:
-    radial-gradient(ellipse 92% 40% at 50% 0%, rgba(217, 70, 239, 0.14), transparent 72%),
-    radial-gradient(ellipse 75% 42% at 85% 90%, rgba(244, 63, 94, 0.1), transparent 70%),
-    linear-gradient(180deg, rgba(7, 6, 13, 0.48) 0%, rgba(7, 6, 13, 0.84) 52%, rgba(7, 6, 13, 0.96) 100%);
+    radial-gradient(ellipse 90% 38% at 50% 0%, rgba(201, 91, 132, 0.1), transparent 72%),
+    linear-gradient(180deg, rgba(7, 6, 12, 0.42) 0%, rgba(7, 6, 12, 0.84) 54%, rgba(7, 6, 12, 0.96) 100%);
 }
 
 html[data-theme="neon"] .ambient-mood-rim {
   opacity: 1;
-  box-shadow:
-    inset 0 0 58px rgba(217, 70, 239, 0.36),
-    inset 0 0 20px rgba(244, 63, 94, 0.28);
-  animation: neon-rim-heartbeat 2.5s ease-in-out infinite;
+  box-shadow: inset 0 0 48px rgba(217, 72, 109, 0.34);
+  animation: neon-rim-heartbeat 2.8s ease-in-out infinite;
 }
 
 html[data-theme="neon"] body.is-intimate-stage .ambient-mood-rim,
 html[data-theme="neon"][data-mood="intimate"] .ambient-mood-rim {
-  --neon-rim-min: 0.24;
-  --neon-rim-mid: 0.56;
-  --neon-rim-max: 0.82;
-  box-shadow:
-    inset 0 0 72px rgba(244, 63, 94, 0.62),
-    inset 0 0 26px rgba(217, 70, 239, 0.44);
-  animation-duration: 1.25s;
-}
-
-html[data-theme="neon"] .topbar {
-  background: linear-gradient(180deg, rgba(16, 10, 30, 0.94), rgba(9, 7, 18, 0.88));
-  border-bottom: 1px solid rgba(217, 70, 239, 0.22);
+  --neon-rim-min: 0.2;
+  --neon-rim-mid: 0.46;
+  --neon-rim-max: 0.72;
+  box-shadow: inset 0 0 68px rgba(217, 72, 109, 0.56);
+  animation-duration: 1.3s;
 }
 
 html[data-theme="neon"] .tap-ripple {
-  color: #f472b6;
-  filter: drop-shadow(0 0 8px rgba(217, 70, 239, 0.75));
+  color: #f4b6c8;
+  filter: drop-shadow(0 0 6px rgba(226, 107, 136, 0.55));
 }
 
-/* C-Tier Commit Stage Micro-Impact */
 @keyframes stage-micro-shake {
   0%, 100% { transform: translate(0, 0); }
-  20% { transform: translate(-2.5px, 1.5px); }
-  40% { transform: translate(2.5px, -1.5px); }
-  60% { transform: translate(-1.8px, -1px); }
-  80% { transform: translate(1.8px, 1px); }
+  20% { transform: translate(-2.2px, 1.2px); }
+  40% { transform: translate(2.2px, -1.2px); }
+  60% { transform: translate(-1.4px, -0.8px); }
+  80% { transform: translate(1.4px, 0.8px); }
 }
 .layout.anim-stage-shake {
-  animation: stage-micro-shake 0.34s ease-out;
+  animation: stage-micro-shake 0.32s ease-out;
 }
 
 /* ==========================================================================
-   Galgame Full-Bleed Portrait & Live Physiological Telemetry Stage
+   FULL-BLEED GALGAME CINEMA STAGE (Mobile < 860px · Zero Face Obstruction)
    ========================================================================== */
 
 .galgame-stage {
-  position: relative;
-  flex: none;
-  width: 100%;
-  height: clamp(195px, 37dvh, 315px);
-  overflow: hidden;
-  background: #0a0714;
-  border-bottom: 1px solid rgba(217, 70, 239, 0.28);
-  transition: height 0.38s var(--ease-spring);
-  cursor: pointer;
-  z-index: 4;
+  display: none;
 }
 
-.galgame-stage.is-expanded {
-  height: clamp(320px, 60dvh, 520px);
+.galgame-telemetry-strip {
+  display: none;
 }
 
-body.mode-decision .galgame-stage:not(.is-expanded) {
-  height: clamp(134px, 22dvh, 188px);
-}
+@media (max-width: 859px) {
+  /* 1. Full-Bleed Edge-to-Edge Portrait Background */
+  html[data-stage-mode="galgame"] .galgame-stage:not([hidden]) {
+    display: block;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: var(--vvh, 100%);
+    z-index: 0;
+    overflow: hidden;
+    background: #07060c;
+    pointer-events: auto;
+  }
 
-body.mode-empty .galgame-stage,
-body.kb-open .galgame-stage,
-html[data-stage-mode="stream"] .galgame-stage {
-  display: none !important;
-}
-
-@media (min-width: 860px) {
-  .galgame-stage {
+  html[data-stage-mode="galgame"] body.mode-empty .galgame-stage,
+  html[data-stage-mode="galgame"] body.kb-open .galgame-stage {
     display: none !important;
+  }
+
+  .galgame-visual {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .galgame-hero-bg {
+    position: absolute;
+    inset: -10%;
+    width: 120%;
+    height: 120%;
+    object-fit: cover;
+    filter: blur(28px) saturate(1.1) brightness(0.45);
+    opacity: 0.75;
+    pointer-events: none;
+  }
+
+  .galgame-hero-img {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 8%;
+    opacity: 0;
+    transform: scale(1.02);
+    transition: opacity 0.48s ease, transform 0.55s var(--ease-spring), filter 0.38s ease;
+    display: block;
+    z-index: 1;
+  }
+  .galgame-hero-img.is-loaded {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  /* Gently dim & soften full-bleed CG when Decision Choices are open */
+  html[data-stage-mode="galgame"] body.mode-decision.is-deck-open .galgame-hero-img.is-loaded {
+    filter: brightness(0.36) blur(4px) saturate(0.92);
+    transform: scale(1.04);
+  }
+
+  /* Pure Fullscreen CG Gaze Mode */
+  html[data-stage-mode="galgame"] body.is-galgame-gaze .galgame-stage {
+    z-index: 30;
+  }
+  html[data-stage-mode="galgame"] body.is-galgame-gaze .galgame-hero-img.is-loaded {
+    object-fit: contain;
+    object-position: 50% 48%;
+    filter: none;
+    transform: scale(1);
+  }
+
+  .galgame-empty-crest {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: radial-gradient(circle at 50% 38%, rgba(201, 91, 132, 0.14), #07060c 72%);
+  }
+  .galgame-crest-glyph {
+    font-size: 30px;
+    color: var(--gold);
+    opacity: 0.72;
+  }
+  .galgame-crest-label {
+    font-size: 11px;
+    letter-spacing: 0.22em;
+    color: var(--muted);
+  }
+
+  /* Silky Cinema Scrim: Top 55% Crystal Clear Over Face, Bottom Smooth Fade */
+  .galgame-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    background:
+      linear-gradient(180deg, rgba(6, 5, 11, 0.62) 0%, rgba(6, 5, 11, 0) 15%, rgba(6, 5, 11, 0) 52%, rgba(7, 5, 12, 0.78) 74%, rgba(7, 5, 12, 0.96) 92%, #07060c 100%);
+    transition: opacity 0.35s ease;
+  }
+  html[data-stage-mode="galgame"] body.is-galgame-gaze .galgame-scrim {
+    background: linear-gradient(180deg, transparent 74%, rgba(6, 5, 11, 0.88) 100%);
+  }
+
+  /* Pure CG Gaze Bar (Hidden During Normal Reading, Shown Only in Gaze Mode) */
+  .galgame-gaze-bar {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    opacity: 0;
+    transform: translateY(14px);
+    pointer-events: none;
+    transition: opacity 0.28s ease, transform 0.32s var(--ease-spring);
+  }
+  html[data-stage-mode="galgame"] body.is-galgame-gaze .galgame-gaze-bar {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+  .galgame-gaze-id {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .galgame-hero-name {
+    font: 600 18px/1.2 var(--font-serif);
+    color: #fff;
+    letter-spacing: 1px;
+  }
+  .galgame-hero-role {
+    font-size: 11.5px;
+    color: rgba(242, 224, 232, 0.72);
+  }
+  .galgame-gaze-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .galgame-outfits {
+    display: inline-flex;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 999px;
+    background: rgba(12, 9, 20, 0.78);
+    border: 1px solid rgba(255, 224, 236, 0.16);
+    backdrop-filter: blur(12px);
+  }
+  .galgame-outfits button {
+    min-height: 28px;
+    padding: 0 11px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    color: rgba(245, 232, 238, 0.78);
+  }
+  .galgame-outfits button[aria-pressed="true"] {
+    background: rgba(226, 107, 136, 0.36);
+    color: #fff;
+    font-weight: 600;
+  }
+  .galgame-chip-btn {
+    min-height: 32px;
+    padding: 0 13px;
+    border-radius: 999px;
+    background: rgba(12, 9, 20, 0.78);
+    border: 1px solid rgba(255, 224, 236, 0.18);
+    color: #faf0f4;
+    font-size: 12px;
+    backdrop-filter: blur(12px);
+  }
+  .galgame-chip-btn.is-primary {
+    background: rgba(196, 58, 96, 0.42);
+    border-color: rgba(244, 168, 190, 0.48);
+  }
+
+  /* 2. Single Floating Transparent Topbar (Zero Stacked Bars!) */
+  html[data-theme="neon"] .topbar {
+    background: linear-gradient(180deg, rgba(12, 9, 20, 0.92), rgba(8, 6, 14, 0.86));
+    border-bottom-color: rgba(255, 224, 236, 0.12);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.36);
+  }
+  html[data-theme="neon"] .topbar::after {
+    background: linear-gradient(90deg, transparent, rgba(226, 107, 136, 0.36), transparent);
+  }
+  html[data-stage-mode="galgame"] body:not(.mode-empty) .topbar {
+    background: linear-gradient(180deg, rgba(6, 5, 11, 0.68) 0%, rgba(6, 5, 11, 0) 100%);
+    border-bottom: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    transition: opacity 0.28s ease;
+  }
+  html[data-stage-mode="galgame"] body:not(.mode-empty) .topbar::after {
+    display: none;
+  }
+  html[data-stage-mode="galgame"] body:not(.mode-empty) .hud-cast,
+  html[data-stage-mode="galgame"] body:not(.mode-empty) #sceneAtmospherePills {
+    display: none !important;
+  }
+
+  /* Fade UI cleanly away during Pure CG Gaze Mode */
+  html[data-stage-mode="galgame"] body.is-galgame-gaze .topbar,
+  html[data-stage-mode="galgame"] body.is-galgame-gaze #stream,
+  html[data-stage-mode="galgame"] body.is-galgame-gaze #settlement,
+  html[data-stage-mode="galgame"] body.is-galgame-gaze #composer {
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+
+  /* 3. Bottom-Docked Breathable Borderless Cinema Dialogue Area */
+  html[data-stage-mode="galgame"] body:not(.mode-empty) #stream {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    background: transparent;
+    padding: 0;
+    overflow-y: auto;
+    transition: opacity 0.25s ease;
+  }
+
+  /* Hide focal prose cleanly while Decision Cards are open so cards NEVER clip */
+  html[data-stage-mode="galgame"] body.mode-decision.is-deck-open #galgameTelemetryStrip,
+  html[data-stage-mode="galgame"] body.mode-decision.is-deck-open #messages {
+    display: none !important;
+  }
+
+  html[data-stage-mode="galgame"] #older,
+  html[data-stage-mode="galgame"] #jump {
+    display: none !important;
+  }
+
+  html[data-stage-mode="galgame"] body:not(.mode-empty) .stream-spacer {
+    height: 4px;
+    flex: none;
+  }
+
+  /* Whisper-Thin 1-Line Telemetry Hairline Directly Above Dialogue */
+  html[data-stage-mode="galgame"] body:not(.mode-empty) #galgameTelemetryStrip:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 18px 18px 6px;
+    background: linear-gradient(180deg, rgba(7, 5, 12, 0) 0%, rgba(7, 5, 12, 0.78) 100%);
+    font-size: 11px;
+    color: rgba(232, 214, 224, 0.72);
+    flex: none;
+  }
+  .galgame-hairline-left,
+  .galgame-hairline-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .galgame-privacy-tag {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: rgba(217, 72, 109, 0.24);
+    border: 1px solid rgba(236, 134, 162, 0.36);
+    color: #fbc4d4;
+  }
+  .galgame-bpm-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    color: rgba(244, 178, 196, 0.88);
+    font-variant-numeric: tabular-nums;
+  }
+  .galgame-bpm-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #e25d80;
+    box-shadow: 0 0 6px #e25d80;
+    animation: gal-bpm-pulse 1.5s ease-in-out infinite;
+  }
+  .galgame-bpm-inline.is-high .galgame-bpm-dot {
+    animation-duration: 0.7s;
+  }
+  @keyframes gal-bpm-pulse {
+    0%, 100% { transform: scale(0.85); opacity: 0.55; }
+    30% { transform: scale(1.3); opacity: 1; }
+  }
+  .galgame-inline-stats {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .gal-stat-item b {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-weight: 600;
+    color: rgba(255, 240, 245, 0.9);
+  }
+  .gal-stat-sep { opacity: 0.35; }
+  .galgame-text-btn {
+    min-height: 24px;
+    padding: 0 4px;
+    font-size: 11px;
+    color: rgba(236, 206, 218, 0.74);
+    letter-spacing: 0.3px;
+  }
+  .galgame-text-btn:active {
+    color: #fff;
+  }
+
+  /* Pure Single-Beat Focus: Show ONLY Current Focal Line (Zero Previous-Box Sandwich!) */
+  html[data-stage-mode="galgame"] body:not(.mode-empty) #messages {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 6px 18px 10px;
+    background: linear-gradient(180deg, rgba(7, 5, 12, 0.78) 0%, rgba(7, 5, 12, 0.96) 100%);
+    flex: none;
+  }
+  html[data-stage-mode="galgame"] #messages > :not(.is-gal-current) {
+    display: none !important;
+  }
+
+  @keyframes gal-beat-arrive {
+    0% { opacity: 0; transform: translateY(6px); }
+    100% { opacity: 1; transform: translateY(0); }
+  }
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current {
+    margin: 0 !important;
+    padding: 8px 0 4px !important;
+    background: none !important;
+    border: 0 !important;
+    border-top: 1px solid rgba(255, 224, 236, 0.13) !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    animation: gal-beat-arrive 0.32s var(--ease-spring) both;
+  }
+
+  /* Strip Noisy Badge Soup & Legacy Quotation Brackets in Galgame Focal View */
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current::after,
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .avatar,
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .voice-d3-pill,
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .kind-label,
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .msg-micro-btn,
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .speaker-rel-pill,
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .narration-mark,
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .text::before,
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .text::after {
+    display: none !important;
+    content: none !important;
+  }
+
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .message-heading {
+    margin-bottom: 6px;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    color: var(--char-accent, #ecc9a4);
+  }
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .text {
+    background: none !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    font: 16px/1.86 var(--font-sans) !important;
+    color: #fcf7f9 !important;
+    text-shadow: 0 1px 10px rgba(0, 0, 0, 0.65);
+  }
+  html[data-stage-mode="galgame"] #messages > .msg.narration.is-gal-current > .text {
+    font: 15.5px/1.9 var(--font-serif) !important;
+    color: #ece0e8 !important;
+  }
+  html[data-stage-mode="galgame"] #messages > .msg.action.is-gal-current > .text {
+    font: 15px/1.85 var(--font-serif) !important;
+    color: #dfd1db !important;
+  }
+  html[data-stage-mode="galgame"] #messages > .msg.thought.is-gal-current > .text {
+    font: italic 15px/1.84 var(--font-serif) !important;
+    color: #d6e4f2 !important;
+  }
+
+  /* 4. Spacious, Unclipped Bottom Deck & Single-Column Full-Width Choices */
+  html[data-stage-mode="galgame"] #composer {
+    position: relative;
+    z-index: 6;
+    background: rgba(7, 5, 12, 0.96);
+    border-top: 0;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    max-height: 44dvh;
+    transition: opacity 0.25s ease;
+  }
+  html[data-stage-mode="galgame"] body.mode-decision #composer {
+    max-height: 76dvh;
+    background: linear-gradient(180deg, rgba(10, 7, 16, 0.86) 0%, rgba(7, 5, 12, 0.98) 18%);
+    border-top: 1px solid rgba(255, 224, 236, 0.12);
+  }
+  html[data-stage-mode="galgame"] #settlement {
+    position: relative;
+    z-index: 6;
   }
 }
 
-.galgame-visual {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  isolation: isolate;
-}
-
-.galgame-hero-bg {
-  position: absolute;
-  inset: -12%;
-  width: 124%;
-  height: 124%;
-  object-fit: cover;
-  filter: blur(26px) saturate(1.25) brightness(0.42);
-  opacity: 0.72;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.galgame-hero-img {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: 50% 14%;
-  opacity: 0;
-  transform: scale(1.03);
-  transition: opacity 0.45s ease, transform 0.6s var(--ease-spring);
-  z-index: 1;
-  display: block;
-}
-.galgame-hero-img.is-loaded {
-  opacity: 1;
-  transform: scale(1);
-}
-.galgame-stage.is-expanded .galgame-hero-img.is-loaded {
-  object-fit: contain;
-  object-position: 50% 50%;
-}
-
-.galgame-empty-crest {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  background: radial-gradient(circle at 50% 42%, rgba(217, 70, 239, 0.2), rgba(7, 6, 13, 0.94) 70%);
-}
-.galgame-crest-glyph {
-  font-size: 30px;
-  color: #f472b6;
-  text-shadow: 0 0 18px rgba(217, 70, 239, 0.6);
-}
-.galgame-crest-label {
-  font-size: 11px;
-  letter-spacing: 0.22em;
-  color: rgba(244, 230, 255, 0.72);
-}
-
-.galgame-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  background:
-    linear-gradient(180deg, rgba(7, 6, 13, 0.72) 0%, rgba(7, 6, 13, 0.08) 32%, rgba(7, 6, 13, 0.22) 64%, rgba(7, 6, 13, 0.96) 100%);
-}
-
-.galgame-scan {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  background: repeating-linear-gradient(
-    0deg,
-    rgba(255, 255, 255, 0.018) 0px,
-    rgba(255, 255, 255, 0.018) 1px,
-    transparent 1px,
-    transparent 4px
-  );
-  opacity: 0.45;
-}
-
-.galgame-overlay-top {
-  position: absolute;
-  top: 8px;
-  left: 11px;
-  right: 11px;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.galgame-id-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: rgba(11, 8, 22, 0.68);
-  border: 1px solid rgba(217, 70, 239, 0.3);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
-.galgame-privacy-tag {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(244, 63, 94, 0.28);
-  border: 1px solid rgba(251, 113, 133, 0.55);
-  color: #fecdd3;
-  flex: none;
-}
-
-.galgame-hero-name {
-  font-size: 13px;
-  font-weight: 700;
-  color: #fff;
-  letter-spacing: 0.5px;
-  white-space: nowrap;
-}
-
-.galgame-hero-role {
-  font-size: 10.5px;
-  color: rgba(220, 204, 245, 0.72);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.galgame-top-actions {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-}
-
-.galgame-bpm-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(14, 9, 26, 0.76);
-  border: 1px solid rgba(244, 63, 94, 0.42);
-  backdrop-filter: blur(10px);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  font-weight: 700;
-  color: #fda4af;
-  font-variant-numeric: tabular-nums;
-}
-.galgame-bpm-pill small {
-  font-size: 9px;
-  opacity: 0.72;
-  font-weight: 600;
-}
-.galgame-bpm-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #f43f5e;
-  box-shadow: 0 0 8px #f43f5e;
-  animation: gal-bpm-pulse 1.3s ease-in-out infinite;
-}
-.galgame-bpm-pill.is-high .galgame-bpm-dot {
-  animation-duration: 0.65s;
-}
-@keyframes gal-bpm-pulse {
-  0%, 100% { transform: scale(0.85); opacity: 0.6; }
-  30% { transform: scale(1.3); opacity: 1; }
-}
-
-.galgame-chip-btn,
-.galgame-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 28px;
-  padding: 0 9px;
-  border-radius: 999px;
-  background: rgba(14, 9, 26, 0.74);
-  border: 1px solid rgba(217, 70, 239, 0.34);
-  color: #f3e8ff;
-  font-size: 11px;
-  font-weight: 500;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-.galgame-icon-btn {
-  width: 28px;
-  padding: 0;
-}
-.galgame-chip-btn:active,
-.galgame-icon-btn:active {
-  border-color: #f472b6;
-  background: rgba(217, 70, 239, 0.28);
-}
-
-.galgame-overlay-bottom {
-  position: absolute;
-  bottom: 8px;
-  left: 11px;
-  right: 11px;
-  z-index: 4;
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.galgame-telemetry-bars {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(74px, 112px));
-  gap: 6px;
-  flex: 1 1 auto;
-  max-width: 230px;
-}
-
-.galgame-meter {
-  padding: 4px 7px;
-  border-radius: 8px;
-  background: rgba(10, 7, 20, 0.74);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(8px);
-}
-.galgame-meter-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 9.5px;
-  color: rgba(244, 224, 255, 0.84);
-  margin-bottom: 3px;
-}
-.galgame-meter-head b {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-weight: 700;
-  color: #fff;
-}
-.galgame-meter-track {
-  height: 3.5px;
-  border-radius: 99px;
-  background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-}
-.galgame-meter-track i {
-  display: block;
-  height: 100%;
-  width: 0%;
-  border-radius: 99px;
-  transition: width 0.55s var(--ease-spring);
-}
-.galgame-meter.is-shame .galgame-meter-track i {
-  background: linear-gradient(90deg, #f43f5e, #fb7185);
-  box-shadow: 0 0 8px rgba(244, 63, 94, 0.65);
-}
-.galgame-meter.is-desire .galgame-meter-track i {
-  background: linear-gradient(90deg, #d946ef, #a855f7);
-  box-shadow: 0 0 8px rgba(217, 70, 239, 0.65);
-}
-
-.galgame-bottom-actions {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-}
-
-.galgame-outfits {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px;
-  border-radius: 999px;
-  background: rgba(10, 7, 20, 0.78);
-  border: 1px solid rgba(217, 70, 239, 0.34);
-}
-.galgame-outfits button {
-  min-height: 24px;
-  padding: 0 7px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  color: rgba(235, 220, 255, 0.78);
-}
-.galgame-outfits button[aria-pressed="true"] {
-  background: linear-gradient(135deg, #d946ef, #f43f5e);
-  color: #fff;
-  font-weight: 600;
-}
-
 /* ==========================================================================
-   Single-Beat Focal Stage Mode (Galgame Reading Deck)
+   NEON BOUDOIR REFINED EDITORIAL TYPOGRAPHY (Stream Mode & Shared Styling)
    ========================================================================== */
 
-html[data-stage-mode="galgame"] #stream {
-  background: linear-gradient(180deg, rgba(15, 10, 28, 0.92) 0%, rgba(8, 6, 16, 0.97) 100%);
-  border-top: 1px solid rgba(244, 114, 182, 0.24);
-  box-shadow: 0 -14px 36px rgba(0, 0, 0, 0.62);
-  padding: 10px 14px 8px;
+/* Remove harsh legacy brackets in Neon theme everywhere */
+html[data-theme="neon"] .msg.dialogue:not(.player) > .text::before,
+html[data-theme="neon"] .msg.dialogue:not(.player) > .text::after {
+  content: none !important;
 }
 
-html[data-stage-mode="galgame"] #older,
-html[data-stage-mode="galgame"] #jump {
-  display: none !important;
-}
-
-html[data-stage-mode="galgame"] .stream-spacer {
-  height: 10px;
-}
-
-html[data-stage-mode="galgame"] #messages > :not(.is-gal-current):not(.is-gal-prev) {
-  display: none !important;
-}
-
-/* Previous Beat Ghost Context Strip (Tap to Open Full History) */
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev {
-  display: block !important;
-  margin: 0 0 8px !important;
-  padding: 6px 10px !important;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(217, 70, 239, 0.14);
-  opacity: 0.56;
-  transform: none;
-  cursor: pointer;
-  transition: opacity 0.2s ease, border-color 0.2s ease;
-}
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev:hover,
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev:active {
-  opacity: 0.86;
-  border-color: rgba(244, 114, 182, 0.4);
-}
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev > .avatar,
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev .msg-head-actions,
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev .voice-mood-strip,
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev .micro-state-chip,
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev .narration-mark,
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev .subtext-rt {
-  display: none !important;
-}
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev > .message-heading {
-  font-size: 10px;
-  margin-bottom: 2px;
-  opacity: 0.82;
-}
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev > .message-heading::after {
-  content: "· 上句（轻触看手记）";
-  margin-left: auto;
-  font-weight: 400;
-  color: var(--muted);
-}
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev > .text {
-  background: none !important;
-  border: 0 !important;
-  box-shadow: none !important;
-  padding: 0 !important;
-  font-size: 12px !important;
-  line-height: 1.5 !important;
-  color: var(--ink-soft) !important;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-prev::after {
-  display: none !important;
-}
-
-/* Current Focal Beat Cinematic Entrance */
-@keyframes gal-beat-arrive {
-  0% { opacity: 0; transform: translateY(8px) scale(0.99); filter: blur(2.5px); }
-  100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
-}
-
-html[data-stage-mode="galgame"] #messages > .msg.is-gal-current {
-  margin: 4px 0 6px;
-  animation: gal-beat-arrive 0.36s var(--ease-spring) both;
-}
-
-/* ==========================================================================
-   Neon Boudoir De-Bubbled Kinetic Editorial Message Typography
-   ========================================================================== */
-
-/* Dialogue Card: Remove Chat Bubble, Add Speaker Watermark & Neon Voice Rail */
-html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) {
+/* Stream Mode Clean Card Styling (When User Toggles "长文") */
+html[data-theme="neon"][data-stage-mode="stream"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) {
   position: relative;
   display: block;
   margin: 12px 0;
   padding: 12px 14px;
-  border-radius: 4px 16px 16px 14px;
-  background: linear-gradient(135deg, rgba(28, 17, 46, 0.88), rgba(15, 11, 28, 0.94));
-  border: 1px solid rgba(217, 70, 239, 0.26);
-  border-left: 3px solid var(--char-accent, #f43f5e);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.46), 0 0 22px rgba(244, 63, 94, 0.08);
-  overflow: hidden;
+  border-radius: 4px 14px 14px 12px;
+  background: rgba(19, 14, 30, 0.88);
+  border: 1px solid rgba(255, 224, 236, 0.12);
+  border-left: 2.5px solid var(--char-accent, #e67895);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
 }
-
-html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff)::after {
-  content: attr(data-speaker);
-  position: absolute;
-  right: 8px;
-  top: -6px;
-  font: 800 34px/1 var(--font-serif);
-  letter-spacing: 2px;
-  color: var(--char-accent, #d946ef);
-  opacity: 0.075;
-  pointer-events: none;
-  user-select: none;
-}
-
-html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) > .avatar {
+html[data-theme="neon"][data-stage-mode="stream"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) > .avatar {
   display: none;
 }
-
-html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) > .message-heading {
-  position: relative;
-  z-index: 2;
+html[data-theme="neon"][data-stage-mode="stream"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) > .message-heading {
   margin-bottom: 6px;
   font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.6px;
+  font-weight: 600;
 }
-
-html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) > .text {
-  position: relative;
-  z-index: 2;
+html[data-theme="neon"][data-stage-mode="stream"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) > .text {
   display: block;
   background: none;
   border: 0;
   box-shadow: none;
-  border-radius: 0;
   padding: 0;
-  font: var(--story-size)/1.82 var(--font-sans);
-  color: #fff;
+  color: #faf4f7;
 }
-
-html[data-theme="neon"] .msg.player:not(.action):not(.thought) {
+html[data-theme="neon"][data-stage-mode="stream"] .msg.player:not(.action):not(.thought) {
   margin-left: 0;
-  border-left: 3px solid #38bdf8;
-  border-color: rgba(56, 189, 248, 0.34);
-  background: linear-gradient(135deg, rgba(14, 34, 58, 0.84), rgba(14, 16, 36, 0.92));
+  border-left: 2.5px solid #8ab4d8;
+  background: rgba(15, 26, 44, 0.78);
 }
-html[data-theme="neon"] .msg.player:not(.action):not(.thought) > .message-heading {
+html[data-theme="neon"][data-stage-mode="stream"] .msg.player:not(.action):not(.thought) > .message-heading {
   justify-content: flex-start;
-  color: #7dd3fc;
+  color: #9cc6e6;
 }
-
-/* Narration: Editorial Midnight Column + Neon Sensory Anchors */
-html[data-theme="neon"] .msg.narration {
+html[data-theme="neon"][data-stage-mode="stream"] .msg.narration {
   margin: 10px 0;
+  padding: 6px 12px;
+  border-left: 2px solid rgba(226, 107, 136, 0.35);
+}
+html[data-theme="neon"][data-stage-mode="stream"] .msg.action {
+  display: block;
+  margin: 9px 0;
   padding: 8px 12px;
-  border-left: 2px solid rgba(217, 70, 239, 0.45);
-  background: linear-gradient(90deg, rgba(217, 70, 239, 0.06), transparent 72%);
-  border-radius: 0 10px 10px 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 224, 236, 0.08);
 }
-html[data-theme="neon"] .msg.narration > .text {
-  color: #e6dcf7;
-  font: var(--narration-size)/1.88 var(--font-sans);
+html[data-theme="neon"][data-stage-mode="stream"] .msg.action > .avatar,
+html[data-theme="neon"][data-stage-mode="stream"] .msg.thought > .avatar {
+  display: none;
 }
-html[data-theme="neon"] .sensory-anchor {
-  color: #fde68a;
-  background: linear-gradient(180deg, transparent 60%, rgba(244, 63, 94, 0.38) 60%);
-  padding: 0 2px;
-  border-radius: 2px;
-  text-shadow: 0 0 10px rgba(244, 63, 94, 0.42);
+html[data-theme="neon"][data-stage-mode="stream"] .msg.action > .text,
+html[data-theme="neon"][data-stage-mode="stream"] .msg.thought > .text {
+  background: none;
+  border: 0;
+  padding: 0;
 }
-
-/* Action Beat: Sleek Obsidian Pill */
-html[data-theme="neon"] .msg.action {
+html[data-theme="neon"][data-stage-mode="stream"] .msg.thought {
   display: block;
-  margin: 10px 0;
+  margin: 9px 0;
   padding: 9px 12px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(192, 132, 252, 0.2);
-}
-html[data-theme="neon"] .msg.action > .avatar { display: none; }
-html[data-theme="neon"] .msg.action > .message-heading {
-  margin-bottom: 4px;
-  color: #fcd34d;
-  font-size: 11.5px;
-}
-html[data-theme="neon"] .msg.action > .text {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: #d6c8eb;
-  font: var(--narration-size)/1.78 var(--font-sans);
+  border-radius: 10px;
+  background: rgba(18, 28, 48, 0.56);
+  border: 1px solid rgba(138, 180, 216, 0.22);
 }
 
-/* Inner Thought: Electric Indigo Private Strip */
-html[data-theme="neon"] .msg.thought {
-  display: block;
-  margin: 10px 0;
-  padding: 10px 13px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, rgba(12, 34, 62, 0.65), rgba(24, 18, 56, 0.62));
-  border: 1px solid rgba(56, 189, 248, 0.32);
-}
-html[data-theme="neon"] .msg.thought > .avatar { display: none; }
-html[data-theme="neon"] .msg.thought > .message-heading {
-  color: #7dd3fc;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  margin-bottom: 4px;
-}
-html[data-theme="neon"] .msg.thought > .text {
-  background: none;
-  border: 0;
-  padding: 0;
-  font-style: italic;
-  color: #e0f2fe;
-}
-
-/* Interactive Dual-Track Subtext Decoder (Clickable Neon Chip) */
+/* Interactive Dual-Track Subtext Decoder (Refined Velvet Rose) */
 html[data-theme="neon"] .subtext-ruby {
   display: inline-flex;
   flex-direction: column;
@@ -8952,14 +8892,9 @@ html[data-theme="neon"] .subtext-ruby {
   cursor: pointer;
 }
 html[data-theme="neon"] .subtext-ruby > .subtext-surface {
-  border-bottom: 1.5px dashed rgba(244, 114, 182, 0.78);
+  border-bottom: 1px dashed rgba(230, 120, 149, 0.72);
   padding-bottom: 1px;
   color: #fff;
-  transition: color 0.2s ease, border-color 0.2s ease;
-}
-html[data-theme="neon"] .subtext-ruby:hover > .subtext-surface {
-  color: #fbcfe8;
-  border-bottom-color: #f43f5e;
 }
 html[data-theme="neon"] .subtext-ruby > .subtext-rt {
   display: inline-flex;
@@ -8967,145 +8902,164 @@ html[data-theme="neon"] .subtext-ruby > .subtext-rt {
   gap: 5px;
   margin-top: 4px;
   padding: 3px 9px;
-  border-radius: 7px;
-  font: italic 500 11.5px/1.45 var(--font-sans);
-  letter-spacing: 0.2px;
-  background: rgba(244, 63, 94, 0.16);
-  border: 1px solid rgba(251, 113, 133, 0.44);
-  color: #fecdd3;
-  transition: filter 0.28s ease, opacity 0.28s ease, background 0.25s ease;
+  border-radius: 6px;
+  font: italic 400 12px/1.45 var(--font-sans);
+  background: rgba(176, 40, 78, 0.2);
+  border: 1px solid rgba(230, 120, 149, 0.36);
+  color: #f9cbd7;
+  transition: filter 0.25s ease, opacity 0.25s ease;
 }
 html[data-theme="neon"] .subtext-ruby > .subtext-rt::before {
-  content: "潜台词";
+  content: "心声";
   font-style: normal;
   font-size: 9.5px;
-  font-weight: 700;
+  font-weight: 600;
   padding: 0 4px;
   border-radius: 3px;
-  background: rgba(244, 63, 94, 0.34);
-  color: #fff1f2;
+  background: rgba(217, 72, 109, 0.34);
+  color: #fff0f4;
 }
 html[data-theme="neon"] .subtext-ruby:not(.is-decoded) > .subtext-rt {
-  filter: blur(4.2px);
-  opacity: 0.52;
-  background: rgba(217, 70, 239, 0.12);
-  border-color: rgba(217, 70, 239, 0.3);
+  filter: blur(4px);
+  opacity: 0.48;
 }
 
-/* Enhanced Kinetic Sensory Word FX under Neon Boudoir */
-html[data-theme="neon"] .fx-moan {
-  color: #fda4af;
-  text-shadow: 0 0 12px rgba(244, 63, 94, 0.58);
+/* Refined Sensory Word FX */
+html[data-theme="neon"] .sensory-anchor {
+  color: #f7d9b5;
+  background: linear-gradient(180deg, transparent 68%, rgba(217, 72, 109, 0.34) 68%);
+  padding: 0 2px;
+  border-radius: 2px;
 }
-html[data-theme="neon"] .fx-fluid {
-  color: #f9a8d4;
-  text-decoration: underline wavy rgba(244, 114, 182, 0.72);
-  text-shadow: 0 0 12px rgba(217, 70, 239, 0.55);
-}
+html[data-theme="neon"] .fx-moan,
 html[data-theme="neon"] .fx-spasm,
 html[data-theme="neon"] .npc-prose-body.fx-tremble {
-  color: #fecdd3;
-  text-shadow: 0 0 12px rgba(244, 63, 94, 0.55);
+  color: #f9c2d1;
+  text-shadow: 0 0 10px rgba(217, 72, 109, 0.45);
+}
+html[data-theme="neon"] .fx-fluid {
+  color: #f7c5d8;
+  text-decoration: underline wavy rgba(230, 120, 149, 0.62);
 }
 html[data-theme="neon"] .speaking-wave i {
-  background: linear-gradient(180deg, #38bdf8, #d946ef, #f43f5e);
+  background: linear-gradient(180deg, #f8d4de, #d9486d);
+}
+html[data-theme="neon"] .voice-mood-tag {
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(226, 107, 136, 0.14);
+  border: 1px solid rgba(236, 156, 182, 0.28);
+  color: #f4c6d4;
 }
 
 /* ==========================================================================
-   Neon Boudoir Asymmetric Decision Deck & Playback Controls
+   REFINED VELVET-GLASS PLAYBACK BAR & SINGLE-COLUMN FULL-WIDTH CHOICES
    ========================================================================== */
 
-html[data-theme="neon"] #composer {
-  background: linear-gradient(180deg, rgba(10, 7, 20, 0.92), rgba(7, 6, 13, 0.99));
-  border-top: 1px solid rgba(217, 70, 239, 0.24);
+html[data-theme="neon"] .advance-btn {
+  background: linear-gradient(90deg, rgba(132, 32, 66, 0.44), rgba(168, 42, 82, 0.52), rgba(124, 30, 62, 0.44));
+  border: 1px solid rgba(238, 152, 178, 0.4);
+  color: #fff3f7;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 224, 236, 0.16);
 }
 
-html[data-theme="neon"] .advance-btn {
-  background: linear-gradient(90deg, rgba(192, 38, 211, 0.86), rgba(244, 63, 94, 0.88), rgba(219, 39, 119, 0.86));
-  border: 1px solid rgba(251, 113, 133, 0.55);
-  color: #fff;
-  box-shadow: 0 4px 20px rgba(217, 70, 239, 0.36);
+html[data-theme="neon"] .choice-stack {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 860px) {
+  html[data-theme="neon"] .choice-stack {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 html[data-theme="neon"] .story-option {
-  background: rgba(20, 14, 36, 0.88);
-  border: 1px solid rgba(217, 70, 239, 0.24);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 10px 13px;
+  min-height: 46px;
+  border-radius: 12px;
+  background: rgba(18, 14, 28, 0.84);
+  border: 1px solid rgba(255, 224, 236, 0.12);
+  overflow: hidden;
 }
+
+html[data-theme="neon"] .story-option .option-seal {
+  display: none;
+}
+
+html[data-theme="neon"] .story-option .option-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 48px;
+}
+
+html[data-theme="neon"] .story-option .option-cost {
+  position: absolute;
+  top: 9px;
+  right: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 224, 236, 0.14);
+}
+
+html[data-theme="neon"] .story-option .option-text {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #f7eff3;
+}
+
 html[data-theme="neon"] .story-option[data-option="A"] {
-  --opt-accent: #38bdf8;
-  border-color: rgba(56, 189, 248, 0.36);
-  background: linear-gradient(135deg, rgba(12, 30, 52, 0.78), rgba(14, 16, 34, 0.9));
+  --opt-accent: #8ab4d8;
+  border-left: 2.5px solid #8ab4d8;
+  background: linear-gradient(135deg, rgba(16, 28, 44, 0.78), rgba(14, 12, 24, 0.88));
 }
 html[data-theme="neon"] .story-option[data-option="B"] {
-  --opt-accent: #fbbf24;
-  border-color: rgba(251, 191, 36, 0.38);
-  background: linear-gradient(135deg, rgba(44, 28, 14, 0.72), rgba(22, 14, 30, 0.9));
+  --opt-accent: #e4ba88;
+  border-left: 2.5px solid #e4ba88;
+  background: linear-gradient(135deg, rgba(38, 26, 18, 0.72), rgba(16, 12, 24, 0.88));
 }
 html[data-theme="neon"] .story-option[data-option="C"] {
-  --opt-accent: #f43f5e;
-  border-color: rgba(244, 63, 94, 0.65);
-  background: linear-gradient(135deg, rgba(136, 19, 55, 0.52), rgba(88, 28, 135, 0.48));
-  box-shadow: 0 4px 22px rgba(244, 63, 94, 0.22);
+  --opt-accent: #e26486;
+  border-color: rgba(226, 100, 134, 0.44);
+  border-left: 3px solid #e26486;
+  background: linear-gradient(135deg, rgba(96, 18, 46, 0.52), rgba(32, 12, 30, 0.88));
+  box-shadow: 0 6px 22px rgba(140, 24, 62, 0.22);
 }
 
 @keyframes neon-c-shimmer {
-  0% { transform: translateX(-130%) skewX(-18deg); }
-  100% { transform: translateX(280%) skewX(-18deg); }
+  0% { transform: translateX(-140%) skewX(-18deg); }
+  100% { transform: translateX(300%) skewX(-18deg); }
 }
-
 html[data-theme="neon"] .story-option[data-option="C"]::after {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 34%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
+  width: 28%;
+  background: linear-gradient(90deg, transparent, rgba(255, 228, 238, 0.1), transparent);
   pointer-events: none;
-  animation: neon-c-shimmer 3.4s ease-in-out infinite;
-}
-
-@media (max-width: 859px) {
-  html[data-theme="neon"] .choice-stack {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-  }
-  html[data-theme="neon"] .choice-stack .story-option {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-    padding: 8px 10px;
-    align-content: start;
-  }
-  html[data-theme="neon"] .choice-stack .story-option .option-seal {
-    display: none;
-  }
-  html[data-theme="neon"] .choice-stack .story-option .option-cost {
-    justify-self: end;
-    position: absolute;
-    top: 7px;
-    right: 8px;
-  }
-  html[data-theme="neon"] .choice-stack .story-option .option-head {
-    padding-right: 42px;
-  }
-  html[data-theme="neon"] .choice-stack .story-option[data-option="C"] {
-    grid-column: 1 / -1;
-    padding: 9px 12px;
-  }
+  animation: neon-c-shimmer 4.2s ease-in-out infinite;
 }
 
 html[data-theme="neon"] .atl-trigger-pill.is-stage-switch {
-  background: linear-gradient(135deg, rgba(217, 70, 239, 0.28), rgba(244, 63, 94, 0.24));
-  border-color: rgba(244, 114, 182, 0.56);
-  color: #fdf2f8;
+  background: rgba(168, 42, 82, 0.28);
+  border-color: rgba(236, 146, 174, 0.44);
+  color: #fdf2f6;
 }
 
 /* ==========================================================================
-   Floating Neon Sensory Stat Stamps
+   Floating Refined Sensory Stat Stamps
    ========================================================================== */
 
 .sensory-stamp-host {
   position: fixed;
-  top: calc(var(--top) + 56px);
+  top: calc(var(--top) + 12px);
   right: 12px;
   z-index: 38;
   display: flex;
@@ -9116,37 +9070,34 @@ html[data-theme="neon"] .atl-trigger-pill.is-stage-switch {
 }
 
 @keyframes sensory-stamp-rise {
-  0% { opacity: 0; transform: translateY(14px) scale(0.88); }
-  16% { opacity: 1; transform: translateY(0) scale(1.02); }
-  78% { opacity: 0.96; transform: translateY(-20px) scale(1); }
-  100% { opacity: 0; transform: translateY(-38px) scale(0.95); }
+  0% { opacity: 0; transform: translateY(12px) scale(0.92); }
+  16% { opacity: 1; transform: translateY(0) scale(1); }
+  80% { opacity: 0.94; transform: translateY(-18px); }
+  100% { opacity: 0; transform: translateY(-34px) scale(0.96); }
 }
 
 .sensory-stamp {
   padding: 4px 11px;
   border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
   letter-spacing: 0.3px;
-  color: #fff;
+  color: #fff4f7;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
-  animation: sensory-stamp-rise 2.35s var(--ease-spring) forwards;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+  animation: sensory-stamp-rise 2.2s var(--ease-spring) forwards;
 }
 .sensory-stamp.is-rose {
-  background: rgba(244, 63, 94, 0.34);
-  border: 1px solid rgba(251, 113, 133, 0.62);
+  background: rgba(168, 34, 72, 0.42);
+  border: 1px solid rgba(236, 134, 162, 0.48);
 }
 .sensory-stamp.is-fuchsia {
-  background: rgba(217, 70, 239, 0.32);
-  border: 1px solid rgba(232, 121, 249, 0.58);
+  background: rgba(124, 42, 114, 0.4);
+  border: 1px solid rgba(216, 148, 210, 0.45);
 }
 .sensory-stamp.is-cyan {
-  background: rgba(56, 189, 248, 0.28);
-  border: 1px solid rgba(125, 211, 252, 0.55);
+  background: rgba(34, 88, 128, 0.42);
+  border: 1px solid rgba(146, 198, 232, 0.45);
 }
-
-
-
 
