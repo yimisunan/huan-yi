@@ -454,7 +454,7 @@ def parse_public_vigilance(memory_text, save_state=None):
     role_meta = {
         '苏婉青': ('妻子 · 反水掩护' if su_defected else '妻子 · 极敏', 1.5),
         '沈知韫': ('母亲 · 伦理盲区', 2.0),
-        '徐念薇': ('妹妹 · 易掩护', 3.0),
+        '徐念薇': ('承邺养妹 · 易掩护', 3.0),
         '徐志北': ('养弟 · 连带汇聚', 2.0),
     }
     targets = []
@@ -788,6 +788,11 @@ def view(store, files=None):
             },
             'buffs': parsed_buffs,
             'micro_states': parse_micro_states(memory),
+            'npc_mind': {
+                k: {'resentment': int((v or {}).get('resentment') or 0)}
+                for k, v in (bundle_state.get('npc_mind') or {}).items()
+                if isinstance(v, dict)
+            },
             'physiology': physiology,
             'visual_assets': scan_visual_assets(store.root),
             'vigilance': parse_public_vigilance(memory, save_state=bundle_state),

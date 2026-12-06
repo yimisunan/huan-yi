@@ -1582,6 +1582,7 @@
     let activePreviewCharacter = '';
     let activePreviewExt = 'mp3';
     let previewPending = false;
+    let previewPendingChar = '';
     let savedConfigSnapshot = '';
     let configReady = false;
     let savingConfig = false;
@@ -1810,10 +1811,10 @@
     };
 
     const STUDIO_AVATAR_FALLBACKS = {
-        '沈知韫': ['/txt文件/image/沈知韫/默认.webp', '/txt文件/image/沈知韫/居家.webp', '/txt文件/image/沈知韫/商务.webp'],
-        '苏婉青': ['/txt文件/image/苏婉青/默认.webp', '/txt文件/image/苏婉青/居家.webp', '/txt文件/image/苏婉青/外出.webp'],
-        '徐念薇': ['/txt文件/image/徐念薇/默认.webp', '/txt文件/image/徐念薇/居家.webp', '/txt文件/image/徐念薇/工作室.webp'],
-        '徐志北': ['/txt文件/image/徐志北/默认.webp'],
+        '沈知韫': ['/txt文件/image/沈知韫/fullbody.png', '/txt文件/image/沈知韫/fullbody2.png'],
+        '苏婉青': ['/txt文件/image/苏婉青/fullbody.png', '/txt文件/image/苏婉青/fullbody2.png'],
+        '徐念薇': ['/txt文件/image/徐念薇/fullbody.png', '/txt文件/image/徐念薇/fullbody2.png'],
+        '徐志北': [],
     };
 
     function handleStudioAvatarError(img, char, isPager) {
@@ -1937,7 +1938,18 @@
         }
     }
 
+    function notifyVoiceConfigUpdated() {
+        try {
+            if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.setItem === 'function') {
+                localStorage.setItem('abyss_voice_cfg_ts', String(Date.now()));
+            }
+        } catch (_) {}
+    }
+
     async function applyStudioVoiceTier(tier) {
+        if (isDirty() && typeof confirm === 'function' && !confirm('当前存在未保存的参数草稿，切换全局档位将覆盖未保存修改。是否继续？')) {
+            return;
+        }
         if (tier === 'drama' && !confirm('旗舰导演档（Drama 3）按字符计费较高（促销后约 $50 / 百万字节，仅对三大女主启用，旁白/动作/主角仍免费）。确认切换？')) {
             return;
         }
@@ -1950,7 +1962,9 @@
                 savedConfigSnapshot = JSON.stringify(sanitizeConfigForSave(configData));
                 renderEditor();
                 updateStudioTierUI();
+                updateSaveState();
             }
+            notifyVoiceConfigUpdated();
             setManagerStatus(res.msg || '语音品质档位已切换并保存。');
         } catch (err) {
             setManagerStatus(err.message || '档位切换失败', true);
@@ -2082,15 +2096,53 @@
     };
     bindAudioVu();
 
+    let syncingExternalConfig = false;
+    async function syncExternalVoiceConfig() {
+        if (!configReady || savingConfig || syncingExternalConfig) return;
+        syncingExternalConfig = true;
+        try {
+            const latest = await VoiceClient.requestJson('/api/config?t=' + Date.now(), { cache: 'no-store' });
+            if (!latest || typeof latest !== 'object') return;
+            const latestSnap = JSON.stringify(sanitizeConfigForSave(latest));
+            if (latestSnap === savedConfigSnapshot) return;
+            if (isDirty()) {
+                setManagerStatus('检测到主页或其他页面已修改语音配置，当前页存在未保存草稿，请谨慎保存或刷新同步。', true);
+                return;
+            }
+            configData = latest;
+            window.fishTtsModel = (configData.__settings__ && configData.__settings__.fish_tts_model) || 's2.1-pro-free';
+            savedConfigSnapshot = latestSnap;
+            renderEditor();
+            updateStudioTierUI();
+            updateSaveState();
+            setManagerStatus('已自动同步最新语音配置。');
+        } catch (_) {
+            // 忽略后台静默同步失败
+        } finally {
+            syncingExternalConfig = false;
+        }
+    }
+
     initializeManager();
     window.addEventListener('beforeunload', event => {
         if (isDirty()) { event.preventDefault(); event.returnValue = ''; }
     });
+    window.addEventListener('storage', event => {
+        if (event && event.key === 'abyss_voice_cfg_ts') void syncExternalVoiceConfig();
+    });
+    window.addEventListener('focus', () => { void syncExternalVoiceConfig(); });
+    if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) void syncExternalVoiceConfig();
+        });
+    }
     window.addEventListener('pagehide', () => {
         previewSequence++; VoiceClient.cancel('preview');
         const audio = document.getElementById('tester-audio');
         if (audio && audio.pause) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
-        previewAudioUrls.clear(); activeTestObjectUrl = null;
+        previewAudioUrls.clear();
+        if (designAudioStore && typeof designAudioStore.clear === 'function') designAudioStore.clear();
+        activeTestObjectUrl = null;
     });
 
     function insertPreviewCue(char, text) {
@@ -2365,7 +2417,7 @@
                         <div class="param-section">
                             <div class="param-section-head"><span>1. 韵律与动态响度（最常用）</span><small>影响语速、响度与贴耳低语质感</small></div>
                             <div class="param-grid">
-                                <div class="slider-row"><div class="slider-header"><span>语速 speed</span><span class="slider-val" id="fish-speed-val-${attrChar}">${fishCfg.speed.toFixed(2)}</span></div><input type="range" min="0.5" max="2.0" step="0.05" value="${fishCfg.speed}" oninput="updateFishParam('${jsChar}', 'speed', this.value, 'fish-speed-val-${jsChar}', 2)"></div>
+                                <div class="slider-row"><div class="slider-header"><span>语速 speed</span><span class="slider-val" id="fish-speed-val-${attrChar}">${fishCfg.speed.toFixed(2)}</span></div><input type="range" min="0.5" max="2.0" step="0.01" value="${fishCfg.speed}" oninput="updateFishParam('${jsChar}', 'speed', this.value, 'fish-speed-val-${jsChar}', 2)"></div>
                                 <div class="slider-row"><div class="slider-header"><span>音量增益 volume (dB)</span><span class="slider-val" id="fish-volume-val-${attrChar}">${fishCfg.volume.toFixed(1)}</span></div><input type="range" min="-20" max="20" step="0.5" value="${fishCfg.volume}" oninput="updateFishParam('${jsChar}', 'volume', this.value, 'fish-volume-val-${jsChar}', 1)"></div>
                             </div>
                             <div class="toggle-grid">
@@ -2384,13 +2436,13 @@
                             <summary><span>2. 表现力、采样与响应延迟</span><span class="param-fold-sum-val">${escapeHtml(sampleSummary)} ▾</span></summary>
                             <div class="param-fold-body">
                                 <div class="param-grid">
-                                    <div class="slider-row"><div class="slider-header"><span>表现力 temperature</span><span class="slider-val" id="fish-temperature-val-${attrChar}">${fishCfg.temperature.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${fishCfg.temperature}" oninput="updateFishParam('${jsChar}', 'temperature', this.value, 'fish-temperature-val-${jsChar}', 2)"><small class="param-help">${isDrama3 ? 'Drama 3 官方推荐 0.90–1.00；过低会变平发呆。' : 'S2.1 推荐 0.78–0.88；越低越稳，越高起伏越大。'}</small></div>
-                                    <div class="slider-row"><div class="slider-header"><span>核采样 top_p</span><span class="slider-val" id="fish-top-p-val-${attrChar}">${fishCfg.top_p.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${fishCfg.top_p}" oninput="updateFishParam('${jsChar}', 'top_p', this.value, 'fish-top-p-val-${jsChar}', 2)"><small class="param-help">${isDrama3 ? 'Drama 3 官方推荐 0.88–0.95。' : 'S2.1 推荐 0.80–0.88；过低容易声音发呆。'}</small></div>
+                                    <div class="slider-row"><div class="slider-header"><span>表现力 temperature</span><span class="slider-val" id="fish-temperature-val-${attrChar}">${fishCfg.temperature.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${fishCfg.temperature}" oninput="updateFishParam('${jsChar}', 'temperature', this.value, 'fish-temperature-val-${jsChar}', 2)"><small class="param-help">${isDrama3 ? 'Drama 3 推荐 0.90–1.00；低于 0.80 时后端常规演播会自动抬升至 0.92。' : 'S2.1 推荐 0.78–0.88；越低越稳，越高起伏越大。'}</small></div>
+                                    <div class="slider-row"><div class="slider-header"><span>核采样 top_p</span><span class="slider-val" id="fish-top-p-val-${attrChar}">${fishCfg.top_p.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${fishCfg.top_p}" oninput="updateFishParam('${jsChar}', 'top_p', this.value, 'fish-top-p-val-${jsChar}', 2)"><small class="param-help">${isDrama3 ? 'Drama 3 推荐 0.88–0.95；低于 0.82 时后端常规演播会自动抬升至 0.88。' : 'S2.1 推荐 0.80–0.88；过低容易声音发呆。'}</small></div>
                                     <div class="slider-row" style="${isDrama3 ? 'opacity:0.55;' : ''}"><div class="slider-header"><span>分块长度 chunk_length ${isDrama3 ? '<span class="warn-chip">Drama 3 已忽略</span>' : ''}</span><span class="slider-val" id="fish-chunk-val-${attrChar}">${fishCfg.chunk_length}</span></div><input type="range" min="100" max="300" step="10" value="${fishCfg.chunk_length}" ${isDrama3 ? 'disabled' : ''} oninput="updateFishParam('${jsChar}', 'chunk_length', this.value, 'fish-chunk-val-${jsChar}', 0)"><small class="param-help">${isDrama3 ? 'Drama 3 内部自动切块，发包时已省略。' : '100–300；小块出声快，大块语境连贯。'}</small></div>
                                     <div class="slider-row" style="${isDrama3 ? 'opacity:0.55;' : ''}"><div class="slider-header"><span>最小分块 min_chunk_length ${isDrama3 ? '<span class="warn-chip">Drama 3 已忽略</span>' : ''}</span><span class="slider-val" id="fish-min-chunk-val-${attrChar}">${fishCfg.min_chunk_length}</span></div><input type="range" min="0" max="100" step="5" value="${fishCfg.min_chunk_length}" ${isDrama3 ? 'disabled' : ''} oninput="updateFishParam('${jsChar}', 'min_chunk_length', this.value, 'fish-min-chunk-val-${jsChar}', 0)"><small class="param-help">${isDrama3 ? 'Drama 3 发包时已自动省略。' : '末段短句最小阈值，不超过分块长度。'}</small></div>
                                 </div>
                                 <div class="form-group" style="margin-top:12px;margin-bottom:0;">
-                                    <label>延迟与稳定模式 latency</label>
+                                    <label>延迟与稳定模式 latency${isDrama3 ? ' <span class="warn-chip">Drama 3 将 balanced 自动升为 normal</span>' : ''}</label>
                                     <select onchange="updateFishLatency('${jsChar}', this.value)">
                                         <option value="normal" ${fishCfg.latency === 'normal' ? 'selected' : ''}>normal（最高音质与稳定度 · 叙事首选）</option>
                                         <option value="balanced" ${fishCfg.latency === 'balanced' ? 'selected' : ''}>balanced（~300ms 首包 · 交互均衡）</option>
@@ -2451,9 +2503,9 @@
                                         <input type="range" min="1.0" max="2.0" step="0.01" value="${fishCfg.repetition_penalty}" ${repIgnored ? 'disabled' : ''} oninput="updateFishParam('${jsChar}', 'repetition_penalty', this.value, 'fish-repetition-val-${jsChar}', 2)">
                                         <small class="param-help">${repIgnored ? 'S2.1 与 Drama 3 后端发包已自动省略。' : '仅对旧版 S1/S2 兼容模型生效。'}</small>
                                     </div>
-                                    <label class="toggle-card" style="align-self:start;">
-                                        <input type="checkbox" ${fishCfg.quality_guard ? 'checked' : ''} onchange="updateFishBool('${jsChar}', 'quality_guard', this.checked, false)">
-                                        <div><strong>质量守卫 quality-guard</strong><span>${isDrama3 ? '戏剧表演<strong>建议关闭</strong>，避免把气声、哽咽和轻笑磨平。' : '自动拦截异常破音/吞字（S2.1 推荐开启）。'}</span></div>
+                                    <label class="toggle-card" style="align-self:start;${isDrama3 ? 'opacity:0.55;' : ''}">
+                                        <input type="checkbox" ${!isDrama3 && fishCfg.quality_guard ? 'checked' : ''} ${isDrama3 ? 'disabled' : ''} onchange="updateFishBool('${jsChar}', 'quality_guard', this.checked, false)">
+                                        <div><strong>质量守卫 quality-guard ${isDrama3 ? '<span class="warn-chip">Drama 3 常规恒关</span>' : ''}</strong><span>${isDrama3 ? 'Drama 3 常规演播恒关闭护栏以保留气声、哽咽和轻笑（仅 A/B 对照测试透传）。' : '自动拦截异常破音/吞字（S2.1 推荐开启）。'}</span></div>
                                     </label>
                                 </div>
                                 <div class="param-grid" style="margin-top:12px;">
@@ -2566,7 +2618,7 @@
 
     function gotoPage(n) {
         captureEditorDraft();
-        previewSequence++; previewPending = false; VoiceClient.cancel('preview');
+        previewSequence++; previewPending = false; previewPendingChar = ''; VoiceClient.cancel('preview');
         const names = editablePageNames();
         if (!names.length) { currentPage = 0; return; }
         currentPage = Math.max(0, Math.min(names.length - 1, parseInt(n, 10) || 0));
@@ -2692,8 +2744,8 @@
             if (!cfg || typeof cfg !== 'object') continue;
             cfg.emotion = "";
             if (cfg.voice && String(cfg.voice).startsWith('edge:')) {
-                if (cfg.rate === undefined || cfg.rate === '' || cfg.rate === '+5%') cfg.rate = '-8%';
-                if (cfg.pitch === undefined || cfg.pitch === '' || cfg.pitch === '-2Hz') cfg.pitch = '-4Hz';
+                if (cfg.rate === undefined || cfg.rate === '') cfg.rate = '-8%';
+                if (cfg.pitch === undefined || cfg.pitch === '') cfg.pitch = '-4Hz';
                 if (!cfg.volume) cfg.volume = '+0%';
                 if (Array.isArray(cfg.voice_ids) && cfg.voice_ids.length) {
                     cfg.voice_ids = normalizeFishVoiceIds(cfg.voice_ids);
@@ -3223,6 +3275,18 @@
             setTesterStatus('A/B 对比仅适用于 Fish Audio 音色，请先切回 Fish 音色。');
             return;
         }
+        const curTier = String((configData.__settings__ && configData.__settings__.voice_tier) || '').trim();
+        if (curTier !== 'drama') {
+            let confirmed = false;
+            try { confirmed = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('abyss_ab_d3_ok') === '1'; } catch (_) {}
+            if (!confirmed && typeof confirm === 'function') {
+                if (!confirm('高反差 A/B 对比两组均使用付费 Drama 3 模型且绕过缓存（retake），按字符计费较高。确认试听？')) {
+                    setTesterStatus('已取消 A/B 对比试听。');
+                    return;
+                }
+                try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('abyss_ab_d3_ok', '1'); } catch (_) {}
+            }
+        }
         const isLegacy = mode === 'legacy';
         const overrideCfg = isLegacy
             ? { ...baseCfg, tts_model: 'drama-3', temperature: 0.70, top_p: 0.76, speed: 0.93, volume: 3.0, normalize_loudness: false, quality_guard: true, latency: 'normal' }
@@ -3230,6 +3294,7 @@
         const text = isLegacy ? item.legacy : item.drama;
         const sequence = ++previewSequence;
         previewPending = true;
+        previewPendingChar = '';
         revealStudioPlayer();
         setTesterStatus(`正在合成 ${char} · ${isLegacy ? 'A 组旧保守平调' : 'B 组 Drama 3 满血戏感'}…`);
         const payload = VoiceClient.buildPayload(
@@ -3253,7 +3318,7 @@
             if (sequence !== previewSequence) return;
             setTesterStatus(error.name === 'AbortError' ? '已取消语音等待。' : `A/B 生成失败：${error.message}`);
         } finally {
-            if (sequence === previewSequence) previewPending = false;
+            if (sequence === previewSequence) { previewPending = false; previewPendingChar = ''; }
         }
     }
 
@@ -3423,17 +3488,22 @@
         const textArea = document.getElementById('test-text-' + char);
         const draftText = editorDrafts.get('test-text-' + char);
         let text = textArea ? textArea.value.trim() : ((draftText && draftText.trim()) || sampleTexts[char] || sampleTexts.default);
-        text = text.replace(/[\(（【].*?[\)）】]|\*.*?\*/g, '').trim();
+        text = text.replace(/\([^()]*\)|（[^（）]*）|【[^【】]*】|\*[^*]*\*/g, '').trim();
         if (!text) { setTesterStatus('请输入需要试听的文本。'); return; }
-        const button = Array.from(document.querySelectorAll('button.btn-test[data-test-char]')).find(b => b.dataset.testChar === char) || null;
+        const allTestButtons = Array.from(document.querySelectorAll('button.btn-test[data-test-char]'));
+        const button = allTestButtons.find(b => b.dataset.testChar === char) || null;
         if (previewPending) {
-            previewSequence++; previewPending = false; VoiceClient.cancel('preview');
-            if (button) button.textContent = '试听与生成';
-            setTesterStatus('已取消等待，可继续调整参数。');
-            return;
+            const wasSameChar = !overrideVoice && previewPendingChar === char;
+            previewSequence++; previewPending = false; previewPendingChar = ''; VoiceClient.cancel('preview');
+            allTestButtons.forEach(b => { b.textContent = '试听与生成'; });
+            if (wasSameChar) {
+                setTesterStatus('已取消等待，可继续调整参数。');
+                return;
+            }
         }
         const sequence = ++previewSequence;
         previewPending = true;
+        previewPendingChar = overrideVoice ? '' : char;
         revealStudioPlayer();
         if (button) button.textContent = '生成中 · 点击取消';
         setTesterStatus(`正在合成 ${char} 的试听音频…`);
@@ -3462,7 +3532,7 @@
             if (sequence !== previewSequence) return;
             setTesterStatus(error.name === 'AbortError' ? '已取消语音等待。' : `生成失败：${error.message}`);
         } finally {
-            if (sequence === previewSequence) { previewPending = false; if (button) button.textContent = '试听与生成'; }
+            if (sequence === previewSequence) { previewPending = false; previewPendingChar = ''; if (button) button.textContent = '试听与生成'; }
         }
     }
 
@@ -3480,6 +3550,7 @@
             savedConfigSnapshot = JSON.stringify(sanitizeConfigForSave(result.config));
             if (!editedDuringSave) configData = result.config;
             updateStudioTierUI();
+            notifyVoiceConfigUpdated();
             setManagerStatus(editedDuringSave ? '已保存提交时的配置，后续修改尚未保存。' : '全部配置已保存。');
         } catch (error) { setManagerStatus(error.message, true); }
         finally { savingConfig = false; updateSaveState(); }

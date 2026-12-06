@@ -4,7 +4,7 @@
 
 职责：
   - 为空白新档随机抽取或按指定 ID 写入一条合规「序幕锚点」，经 save_store 与 RoundStore 原子落盘
-    存档/save_state.json、存档/四层记忆.json、存档/近期演播.json 与单向渲染视图及 data.json
+    存档/save_state.json、存档/memory_store.json、存档/近期演播.json 与单向渲染视图及 data.json
   - 按房间级 present_actors 精确隔离 known_by，杜绝同栋楼门外目击泄密
   - 绝不覆盖已有进度档（如需重开，请运行 存档清理器.py 或在网页端「档案室」操作）
 

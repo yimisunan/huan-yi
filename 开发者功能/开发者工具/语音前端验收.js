@@ -398,6 +398,74 @@ async function run() {
     });
     assert.equal(nextClip.id, 's1_02', 'anti-repeat should skip previously played clip in multi-clip bucket');
 
+    // Phase 1/2 regressions: prefetchBatch intimate_level passthrough & clamp, Edge rate/pitch preservation, requestStream TimeoutError & HTTP 429 status fidelity
+    await csrfCtx.client.prefetchBatch([
+        { text: '亲密预热', speaker: '沈知韫', intimate_level: 2 },
+        { text: '越界夹紧', speaker: '苏婉青', intimate_level: 9 },
+    ]);
+    const pfIntReq = sentHeaders.filter(r => r.url === '/api/tts/prefetch').pop();
+    const pfIntItems = JSON.parse(pfIntReq.body).items;
+    assert.equal(pfIntItems[0].intimate_level, 2, 'prefetchBatch must forward intimate_level');
+    assert.equal(pfIntItems[1].intimate_level, 3, 'prefetchBatch must clamp intimate_level to <= 3');
+
+    vm.runInContext(`
+        configData['旁白'] = { voice: 'edge:zh-CN-YunyangNeural', rate: '+5%', pitch: '-2Hz', volume: '+0%', emotion: '' };
+    `, mgrTest);
+    const sanitizedEdge = vm.runInContext("sanitizeConfigForSave(configData)['旁白']", mgrTest);
+    assert.equal(sanitizedEdge.rate, '+5%', 'sanitizeConfigForSave must not clobber user Edge rate +5%');
+    assert.equal(sanitizedEdge.pitch, '-2Hz', 'sanitizeConfigForSave must not clobber user Edge pitch -2Hz');
+
+    class MockSourceBuffer {
+        constructor() { this.updating = false; this.listeners = {}; }
+        addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+        appendBuffer() { setImmediate(() => (this.listeners.updateend || []).forEach(f => f())); }
+    }
+    class MockMediaSource {
+        constructor() {
+            this.readyState = 'open'; this.ended = []; this.listeners = {};
+            setImmediate(() => (this.listeners.sourceopen || []).forEach(f => f()));
+        }
+        addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+        addSourceBuffer() { return new MockSourceBuffer(); }
+        endOfStream(reason) { this.ended.push(reason || 'ok'); this.readyState = 'ended'; }
+        static isTypeSupported() { return true; }
+    }
+    let lastStreamMs = null;
+    const stream429Ctx = vm.createContext({
+        console, setTimeout, clearTimeout, AbortController, DOMException, Blob,
+        MediaSource: class extends MockMediaSource { constructor() { super(); lastStreamMs = this; } },
+        URL: { createObjectURL: () => 'blob:stream-429', revokeObjectURL: () => {} },
+        fetch: async () => ({
+            ok: false, status: 429,
+            headers: { get: () => 'application/json' },
+            text: async () => JSON.stringify({ error: 'rate limited' }),
+        }),
+        globalThis: null,
+    });
+    stream429Ctx.globalThis = stream429Ctx;
+    vm.runInContext(clientSource, stream429Ctx);
+    const s429 = await stream429Ctx.VoiceClient.requestStream({ text: '测试' }, { channel: 'live', timeoutMs: 2000 });
+    const err429 = await s429.done.catch(e => e);
+    assert.equal(err429.status, 429, 'requestStream must preserve HTTP 429 status');
+    assert.equal(lastStreamMs.ended.length, 0, 'requestStream must not endOfStream(network) before first audio chunk');
+    s429.dispose();
+
+    const streamToCtx = vm.createContext({
+        console, setTimeout, clearTimeout, AbortController, DOMException, Blob,
+        MediaSource: MockMediaSource,
+        URL: { createObjectURL: () => 'blob:stream-to', revokeObjectURL: () => {} },
+        fetch: (_u, opts) => new Promise((_res, rej) => {
+            opts.signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')), { once: true });
+        }),
+        globalThis: null,
+    });
+    streamToCtx.globalThis = streamToCtx;
+    vm.runInContext(clientSource, streamToCtx);
+    const sTo = await streamToCtx.VoiceClient.requestStream({ text: '超时测试' }, { channel: 'live', timeoutMs: 20 });
+    const errTo = await sTo.done.catch(e => e);
+    assert.equal(errTo.name, 'TimeoutError', 'requestStream timeout must throw TimeoutError, not AbortError');
+    sTo.dispose();
+
     console.log('PASS story_client & main_template: 4-speaker allowlist, Drama 3 director tag hiding, cache invalidation, ambient soundscape/ducking/prosody, character greetings, Scheme A+B confirm, v3 Archive Center & item fusion/batch tray');
     console.log('All frontend checks passed; external requests: 0');
 }

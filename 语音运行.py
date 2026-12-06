@@ -815,16 +815,19 @@ def _normalize_s2_chinese_aliases(text):
 def _infer_voice_tier(cfg):
     if not isinstance(cfg, dict):
         return 'free'
-    heroine_models = {
-        str((cfg.get(name) or {}).get('tts_model') or FISH_TTS_MODEL).strip()
-        for name in VOICED_HEROINES
-    }
-    narrator_cfg = cfg.get('旁白') or {}
-    narrator_is_free_fish = (
-        not str(narrator_cfg.get('voice') or '').startswith('edge:')
-        and str(narrator_cfg.get('tts_model') or FISH_FREE_TTS_MODEL).strip() == FISH_FREE_TTS_MODEL
-    )
-    if len(heroine_models) == 1 and narrator_is_free_fish:
+    heroine_models = set()
+    for name in VOICED_HEROINES:
+        h_cfg = cfg.get(name) or {}
+        if str(h_cfg.get('voice') or '').strip().startswith('edge:'):
+            return 'custom'
+        heroine_models.add(str(h_cfg.get('tts_model') or FISH_TTS_MODEL).strip())
+    for role_name in FREE_DEFAULT_ROLES:
+        r_cfg = cfg.get(role_name) or {}
+        if str(r_cfg.get('voice') or '').strip().startswith('edge:'):
+            continue
+        if str(r_cfg.get('tts_model') or FISH_FREE_TTS_MODEL).strip() != FISH_FREE_TTS_MODEL:
+            return 'custom'
+    if len(heroine_models) == 1:
         hm = next(iter(heroine_models))
         for tier_id, spec in VOICE_TIERS.items():
             if spec['heroine_model'] == hm:
@@ -1438,7 +1441,10 @@ def _list_edge_voices_sync():
 
 def _run_edge_tts(text, voice_id, rate, pitch, volume, output_file):
     import asyncio
-    import edge_tts
+    try:
+        import edge_tts
+    except ImportError:
+        return None, '未安装 edge-tts 依赖（请运行 pip install edge-tts）'
 
     async def synthesize():
         last_error = 'Edge TTS 无音频返回'
@@ -1454,12 +1460,15 @@ def _run_edge_tts(text, voice_id, rate, pitch, volume, output_file):
                 return candidate, None
             except Exception as exc:
                 last_error = str(exc)
+        print(f"⚠️ Edge TTS 全部候选音色合成失败 ({voice_id}): {last_error}")
         return None, last_error
 
     try:
         return asyncio.run(asyncio.wait_for(synthesize(), timeout=45))
     except Exception as exc:
-        return None, str(exc) or 'Edge TTS 等待超时'
+        err = str(exc) or 'Edge TTS 等待超时'
+        print(f"⚠️ Edge TTS 执行异常 ({voice_id}): {err}")
+        return None, err
 
 def _get_current_fish_tts_model():
     try:
@@ -1948,22 +1957,23 @@ def voice_tier_api():
     spec = VOICE_TIERS[tier]
     role_profiles = DRAMA3_ROLE_PROFILES if spec['heroine_model'] == 'drama-3' else S2_ROLE_PROFILES
     try:
-        cfg = _load_config()
-        cfg.setdefault('__settings__', {})
-        cfg['__settings__']['fish_tts_model'] = spec['heroine_model']
-        cfg['__settings__']['voice_tier'] = tier
-        for heroine in VOICED_HEROINES:
-            if isinstance(cfg.get(heroine), dict) and not _is_edge_voice(cfg[heroine].get('voice', '')):
-                cfg[heroine]['tts_model'] = spec['heroine_model']
-                prof = role_profiles.get(heroine)
-                if prof:
-                    cfg[heroine].update(prof)
-        for role_name in FREE_DEFAULT_ROLES:
-            if isinstance(cfg.get(role_name), dict) and not _is_edge_voice(cfg[role_name].get('voice', '')):
-                cfg[role_name]['tts_model'] = spec['narrator_model']
-        if isinstance(cfg.get('default'), dict) and not _is_edge_voice(cfg['default'].get('voice', '')):
-            cfg['default']['tts_model'] = FISH_FREE_TTS_MODEL
-        cleaned = _save_config(cfg)
+        with FILE_WRITE_LOCK:
+            cfg = _load_config()
+            cfg.setdefault('__settings__', {})
+            cfg['__settings__']['fish_tts_model'] = spec['heroine_model']
+            cfg['__settings__']['voice_tier'] = tier
+            for heroine in VOICED_HEROINES:
+                if isinstance(cfg.get(heroine), dict) and not _is_edge_voice(cfg[heroine].get('voice', '')):
+                    cfg[heroine]['tts_model'] = spec['heroine_model']
+                    prof = role_profiles.get(heroine)
+                    if prof:
+                        cfg[heroine].update(prof)
+            for role_name in FREE_DEFAULT_ROLES:
+                if isinstance(cfg.get(role_name), dict) and not _is_edge_voice(cfg[role_name].get('voice', '')):
+                    cfg[role_name]['tts_model'] = spec['narrator_model']
+            if isinstance(cfg.get('default'), dict) and not _is_edge_voice(cfg['default'].get('voice', '')):
+                cfg['default']['tts_model'] = FISH_FREE_TTS_MODEL
+            cleaned = _save_config(cfg)
         return jsonify({
             'status': 'success',
             'tier': tier,
@@ -2074,24 +2084,25 @@ def voice_routing_api():
     if not patch_keys:
         return jsonify({'error': '未提供合法的语音路由字段。'}), 400
     try:
-        cfg = _load_config()
-        settings = cfg.setdefault('__settings__', {})
-        if 'protagonist_voice_enabled' in payload:
-            val = payload['protagonist_voice_enabled']
-            if not isinstance(val, bool):
-                return jsonify({'error': 'protagonist_voice_enabled 必须为布尔值。'}), 400
-            settings['protagonist_voice_enabled'] = val
-        if 'action_voice_mode' in payload:
-            mode = str(payload['action_voice_mode'] or '').strip().lower()
-            if mode not in VALID_ACTION_VOICE_MODES:
-                return jsonify({'error': 'action_voice_mode 仅允许 follow_narrator / separate / muted。'}), 400
-            settings['action_voice_mode'] = mode
-        if 'action_voice_scope' in payload:
-            scope = str(payload['action_voice_scope'] or '').strip().lower()
-            if scope not in VALID_ACTION_VOICE_SCOPES:
-                return jsonify({'error': 'action_voice_scope 仅允许 all / heroines。'}), 400
-            settings['action_voice_scope'] = scope
-        cleaned = _save_config(cfg)
+        with FILE_WRITE_LOCK:
+            cfg = _load_config()
+            settings = cfg.setdefault('__settings__', {})
+            if 'protagonist_voice_enabled' in payload:
+                val = payload['protagonist_voice_enabled']
+                if not isinstance(val, bool):
+                    return jsonify({'error': 'protagonist_voice_enabled 必须为布尔值。'}), 400
+                settings['protagonist_voice_enabled'] = val
+            if 'action_voice_mode' in payload:
+                mode = str(payload['action_voice_mode'] or '').strip().lower()
+                if mode not in VALID_ACTION_VOICE_MODES:
+                    return jsonify({'error': 'action_voice_mode 仅允许 follow_narrator / separate / muted。'}), 400
+                settings['action_voice_mode'] = mode
+            if 'action_voice_scope' in payload:
+                scope = str(payload['action_voice_scope'] or '').strip().lower()
+                if scope not in VALID_ACTION_VOICE_SCOPES:
+                    return jsonify({'error': 'action_voice_scope 仅允许 all / heroines。'}), 400
+                settings['action_voice_scope'] = scope
+            cleaned = _save_config(cfg)
         out_settings = cleaned.get('__settings__', {})
         return jsonify({
             'status': 'success',

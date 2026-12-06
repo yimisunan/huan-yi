@@ -618,6 +618,76 @@ class VoiceServiceChecks(unittest.TestCase):
             self.assertEqual(self.client.get('/txt文件/audio/greetings/沈知韫/.hidden.mp3').status_code, 404)
             self.assertEqual(self.client.get('/txt文件/audio/greetings/../../voice_config.json').status_code, 404)
 
+    def test_voice_tier_edge_narrator_paid_free_role_and_concurrent_writes(self):
+        # 1. Edge narrator + uniform heroines must resolve to free / pro / drama (not custom)
+        for expected_tier, heroine_model in (
+            ('free', 's2.1-pro-free'),
+            ('pro', 's2.1-pro'),
+            ('drama', 'drama-3'),
+        ):
+            cfg = {
+                '__settings__': {'fish_tts_model': heroine_model},
+                '旁白': {'voice': 'edge:zh-CN-YunyangNeural', 'rate': '+0%', 'pitch': '-2Hz'},
+                '动作': {'voice': '', 'tts_model': 's2.1-pro-free'},
+                '徐志北': {'voice': 'edge:zh-CN-YunxiNeural'},
+                '沈知韫': {'voice': 'fish:shen', 'tts_model': heroine_model},
+                '苏婉青': {'voice': 'fish:su', 'tts_model': heroine_model},
+                '徐念薇': {'voice': 'fish:wei', 'tts_model': heroine_model},
+            }
+            self.assertEqual(module._infer_voice_tier(cfg), expected_tier)
+
+        # 2. Paid model on 动作 or 徐志北 must be reported as 'custom' (cannot bypass paid gate)
+        for free_role in ('动作', '徐志北'):
+            cfg_paid_free = {
+                '__settings__': {'fish_tts_model': 's2.1-pro-free'},
+                '旁白': {'voice': 'fish:narr', 'tts_model': 's2.1-pro-free'},
+                '动作': {'voice': 'fish:act', 'tts_model': 's2.1-pro-free'},
+                '徐志北': {'voice': 'fish:mc', 'tts_model': 's2.1-pro-free'},
+                '沈知韫': {'voice': 'fish:shen', 'tts_model': 's2.1-pro-free'},
+                '苏婉青': {'voice': 'fish:su', 'tts_model': 's2.1-pro-free'},
+                '徐念薇': {'voice': 'fish:wei', 'tts_model': 's2.1-pro-free'},
+            }
+            cfg_paid_free[free_role]['tts_model'] = 'drama-3'
+            self.assertEqual(module._infer_voice_tier(cfg_paid_free), 'custom')
+
+        # 3. Concurrent /api/voice_tier and /api/voice_routing writes preserve both mutations atomically
+        errors = []
+        def set_tier():
+            try:
+                c = module.app.test_client()
+                for _ in range(8):
+                    r = c.post('/api/voice_tier', headers={'X-Voice-Client': '1'}, json={'tier': 'pro'})
+                    if r.status_code != 200:
+                        errors.append(f'tier:{r.status_code}')
+            except Exception as exc:
+                errors.append(str(exc))
+
+        def set_routing():
+            try:
+                c = module.app.test_client()
+                for _ in range(8):
+                    r = c.post('/api/voice_routing', headers={'X-Voice-Client': '1'}, json={
+                        'protagonist_voice_enabled': True,
+                        'action_voice_mode': 'separate',
+                        'action_voice_scope': 'heroines',
+                    })
+                    if r.status_code != 200:
+                        errors.append(f'routing:{r.status_code}')
+            except Exception as exc:
+                errors.append(str(exc))
+
+        t1 = threading.Thread(target=set_tier)
+        t2 = threading.Thread(target=set_routing)
+        t1.start(); t2.start()
+        t1.join(); t2.join()
+        self.assertEqual(errors, [])
+        final_cfg = module._load_config()
+        self.assertEqual(module._infer_voice_tier(final_cfg), 'pro')
+        s = final_cfg.get('__settings__', {})
+        self.assertTrue(s.get('protagonist_voice_enabled'))
+        self.assertEqual(s.get('action_voice_mode'), 'separate')
+        self.assertEqual(s.get('action_voice_scope'), 'heroines')
+
 
 if __name__ == '__main__':
     protected = ['voice_config.json', 'data.json', '存档/全局记忆库.txt', 'injection_core.py']

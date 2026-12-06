@@ -1374,7 +1374,11 @@ class StoryCompilerTests(unittest.TestCase):
             decision=bad_decision,
         )
         self.assertTrue(any('辈分称谓纠偏' in w for w in res_bad['warnings']), res_bad)
-        self.assertTrue(any(sig.get('char') == '徐念薇' for sig in res_bad.get('review_signals') or ()), res_bad)
+        self.assertTrue(any(sig.get('character') == '徐念薇' and sig.get('code') == 'GUARD_XNW_KINSHIP' for sig in res_bad.get('review_signals') or ()), res_bad)
+        rev_bad = sc.build_review_payload(res_bad.get('review_signals'), [{'kind': 'narration', 'speaker': '', 'text': '窗外渐暗。'}])
+        self.assertIsNotNone(rev_bad)
+        self.assertIn('妹妹', rev_bad['summary'])
+        self.assertIn('二姐', rev_bad['correction_hint'])
 
         # 5. Legitimate elder-brother framing (徐承邺 speaking or explicit 承邺养妹) MUST NOT false-positive
         res_ok = sc.guardrail_check(
@@ -1578,7 +1582,8 @@ class StoryCompilerTests(unittest.TestCase):
         z0_silent = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='silent')
         self.assertNotIn('南城那块地', z0_faithful)
         self.assertNotIn('账得算清', z0_faithful)
-        self.assertIn('打破句句 `[pause]` 播音腔', z0_faithful)
+        self.assertIn('禁机械播音腔', z0_faithful)
+        self.assertIn('禁句句 `[pause]`', z0_faithful)
         self.assertNotIn('[D:徐志北] 我顺路过来看看你忙完没有', z0_silent)
 
     def test_phase3_radars_and_intimate_threshold(self):
@@ -1789,6 +1794,75 @@ class StoryCompilerTests(unittest.TestCase):
         ]
         hint_two = sc.analyze_recent_prose_rhythm(hist_two_hits, current_cast=['沈知韫'])
         self.assertIn('打卡式复读', hint_two)
+
+    def test_phase1_phase2_persona_and_guardrail_regressions(self):
+        import round_runtime as rr
+
+        # 1. Stage 2 static system_prompt carries full-cast kinship/residence/K01 baseline within 12K budget
+        proj = {
+            'messages': [
+                {'kind': 'narration', 'speaker': '', 'text': '书房灯光安静落下。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '坐吧。'},
+            ],
+            'decision': {
+                'prompt': '此刻你打算？',
+                'options': [
+                    {'id': 'A', 'text': '日常闲聊'},
+                    {'id': 'B', 'text': '替她斟茶'},
+                    {'id': 'C', 'text': '起身靠近'},
+                ],
+            },
+        }
+        spec = sc.build_settlement_spec(
+            ROOT, self.state, proj, text='坐下', selected={'segment_id': 's1', 'option_id': 'A'},
+            resolved_op=None, intent_evidence=None, preview_cost={'kind': 'action', 'before': 100, 'reserved': 2},
+            runtime={'clock': {'day': 1, 'time': '09:10'}, 'memory_round': 1, 'phase': 'ready'},
+            memory_text=self.memory_text, resolution_policy={'category_policy': 'fixed_option', 'required_category': 'A'},
+            output_contract={'operation': '', 'handoff': '', 'checks': {}, 'resolution': {}}, operation_context={},
+        )
+        s2_sys = spec['system_prompt']
+        self.assertLess(len(s2_sys), 12000)
+        for token in ('念薇23二姐', '长3岁禁称妹妹', '亡夫遗嘱唯一合法继承人'):
+            self.assertIn(token, s2_sys)
+        anchors = (spec.get('user_context') or {}).get('persona_anchors') or {}
+        self.assertIn('40岁生母/代掌董事长·常住主宅', anchors.get('沈知韫', ''))
+
+        # 2. Tier-2 secret regex catches action & narration leaks while exempting thought & host-inner narration
+        res_act = sc.guardrail_check(
+            ROOT, '徐家主宅', ['苏婉青'],
+            [{'kind': 'action', 'speaker': '苏婉青', 'text': '她把手机屏幕往桌边一推，上面正是替承邺打听主宅动向的聊天记录。'}],
+            secrets_unlocked=(),
+        )
+        self.assertTrue(any(sig.get('code') == 'S01_SU_SPY' for sig in (res_act.get('review_signals') or ())), res_act)
+
+        res_nar = sc.guardrail_check(
+            ROOT, '徐家主宅', ['苏婉青'],
+            [{'kind': 'narration', 'speaker': '', 'text': '苏婉青刚刚发完那条向承邺汇报主宅动向的短信，屏幕还亮着。'}],
+            secrets_unlocked=(),
+        )
+        self.assertTrue(any(sig.get('code') == 'S01_SU_SPY' for sig in (res_nar.get('review_signals') or ())), res_nar)
+
+        res_exempt = sc.guardrail_check(
+            ROOT, '徐家主宅', ['苏婉青'],
+            [
+                {'kind': 'thought', 'speaker': '苏婉青', 'text': '要是被发现替承邺打听主宅动向就完了。'},
+                {'kind': 'narration', 'speaker': '', 'text': '你心里清楚苏婉青平时可能替承邺打听，却不动声色地把茶推了过去。'},
+            ],
+            secrets_unlocked=(),
+        )
+        self.assertFalse(any(sig.get('code') == 'S01_SU_SPY' for sig in (res_exempt.get('review_signals') or ())), res_exempt)
+
+        # 3. S02_SHEN_LEDGER solo scene surface_cover preserves 反利用 without raw taboo keyword 眼线
+        z1_shen = sc.build_zone1_scene(ROOT, self.state, ['沈知韫'], memory_text=self.memory_text)
+        self.assertIn('反利用', z1_shen)
+        self.assertNotIn('眼线', z1_shen)
+
+        # 4. Offstage [T:场外角色] is rejected directly by guardrail_check
+        with self.assertRaises(rr.RoundError):
+            sc.guardrail_check(
+                ROOT, '徐家主宅', ['沈知韫'],
+                [{'kind': 'thought', 'speaker': '徐念薇', 'text': '我在画室里突然想到家里。'}],
+            )
 
 
 if __name__ == '__main__':

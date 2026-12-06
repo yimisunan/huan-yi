@@ -260,7 +260,13 @@ class StoryService:
             voice_cfg_rev = '0'
         v_settings = voice_cfg.get('__settings__') if isinstance(voice_cfg.get('__settings__'), dict) else {}
         voice_tier = str(v_settings.get('voice_tier') or 'free').strip().lower()
-        is_paid_tier = voice_tier not in ('', 'free')
+        has_paid_role_model = any(
+            isinstance(voice_cfg.get(rname), dict)
+            and not str(voice_cfg[rname].get('voice') or '').strip().startswith('edge:')
+            and str(voice_cfg[rname].get('tts_model') or 's2.1-pro-free').strip() not in ('', 's2.1-pro-free')
+            for rname in ('沈知韫', '苏婉青', '徐念薇', '旁白', '动作', '徐志北')
+        )
+        is_paid_tier = (voice_tier not in ('', 'free')) or has_paid_role_model
         if is_paid_tier:
             # Paid TTS safeguard (free tier stays 100% untouched):
             # 1) Never burn paid credits while client voice playback is muted;
@@ -281,6 +287,16 @@ class StoryService:
         action_scope = str(v_settings.get('action_voice_scope') or 'all').strip().lower()
         if action_scope not in ('all', 'heroines'):
             action_scope = 'all'
+
+        def _is_explicit_empty_slot(who):
+            if who == '动作':
+                act_cfg = voice_cfg.get('动作')
+                if isinstance(act_cfg, dict) and str(act_cfg.get('voice') or '').strip():
+                    return not self._has_usable_voice_slot(act_cfg)
+                narr_cfg = voice_cfg.get('旁白')
+                return isinstance(narr_cfg, dict) and not self._has_usable_voice_slot(narr_cfg)
+            role_cfg = voice_cfg.get(who)
+            return isinstance(role_cfg, dict) and not self._has_usable_voice_slot(role_cfg)
 
         state_bundle = None
         try:
@@ -321,6 +337,8 @@ class StoryService:
                     continue
                 voice_who = '动作' if action_mode == 'separate' else '旁白'
             else:
+                continue
+            if _is_explicit_empty_slot(voice_who):
                 continue
             prosody = self._compute_prewarm_prosody(text, voice_who, state_bundle) if kind == 'dialogue' else {}
             is_heroine_dialogue = kind == 'dialogue' and voice_who in ('沈知韫', '苏婉青', '徐念薇')

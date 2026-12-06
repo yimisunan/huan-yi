@@ -2688,7 +2688,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         new_ref_names = [n for n in offstage_names if n not in seen_refs_set]
         seen_active_refs = [n for n in offstage_names if n in seen_refs_set]
         if new_ref_names:
-            ref_unlocked = tuple(zone1_flags.get('unlocked_secrets') or ()) if isinstance(zone1_flags, dict) and 'unlocked_secrets' in zone1_flags else tuple(pflags_now_delta['unlocked_secrets'])
+            ref_unlocked = tuple(pflags_now_delta['unlocked_secrets'])
             ref_stage_map = compute_zone1_persona_flags({**(state or {}), 'cast': new_ref_names}, memory_text)['char_stage']
             ref_chars = compile_characters(
                 root, [], new_ref_names, include_host=False,
@@ -3508,7 +3508,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     channels_enum_json = json.dumps(channels_enum, ensure_ascii=False, separators=(',', ':'))
 
     sys_cache_key = (
-        'settlement_sys_base_v2',
+        'settlement_sys_base_v3',
         channels_enum_json,
         _stat_sig(root_p / 'txt文件/事件注册表.json'),
         _stat_sig(root_p / 'txt文件/知识库/系统标签类.json'),
@@ -3558,7 +3558,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             'anchor_ops（<=3条，对照带私密/知情标的active_anchors维护，无变化[]）：'
             '{"op":"add","kind":"promise|milestone|secret|clue|relationship","importance":1-5,"text":"<=100字","private_host":false,"known_by":["可选精准知情角色"]} / '
             '{"op":"update","id":"A-号","text":"<=100字"} / {"op":"resolve","id":"A-号","note":"<=40字"}；'
-            'chronicle_digest仅在含chronicle_archive_request时填{"public":"<=260字","views":{"角色":"<=140字"}}，禁将私密混入public或泄K01绝密（K01=徐志北系亡夫遗嘱唯一合法继承人，仅沈知韫与徐志北知情）。\n'
+            'chronicle_digest仅在含chronicle_archive_request时填{"public":"<=260字","views":{"角色":"<=140字"}}，禁将私密混入public或泄K01(见全员基准)。\n'
             '7. operation：requested非空且未拒绝则原样返回（拒写""并在handoff说明）；requested空但含free_text_item_hint且正文确已动用时按hint补发；若requested为空且无free_text_item_hint，operation一律写""（哪怕前台正文误写掏出/涂抹/递出背包道具也严禁补发道具operation，仅记quality_flags:"premature_item_use:<道具名>"，且严禁填"A"/"B"/"C"等档位字母）。同一(group,target)下禁报重复标签。\n'
             '8. checks：intent/knowledge/action/pace 四条具体单行依据，禁“已读取/通过/同上”。\n'
             '9. quality_flags：无问题[]；违括号显形/未授权反派滤镜/擅自代做重大决定或物理升级/选项同质化(对照prev_turn_brief.prev_options记"option_stagnation")简列（2～4来回口语交锋/连带动作/生理起反应/1～3条[T:徐志北]及对母隐秘占有念头均不算代打或反派滤镜）；'
@@ -3575,7 +3575,8 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '13. 段末抉择兜底：foreground_decision_missing为false时省略fallback_decision；true时补{"prompt":"<=300字","options":[{"id":"A","text":"<=500字"},{"id":"B","text":"<=500字"},{"id":"C","text":"<=500字"}]}。\n'
             '14. resolution.scene_state（可选，无变化省略/""）：仅隐私/子区/衣着/痕迹/女主暗流/部位开发/释放/贴身衣物/【商城定制】/赠礼拒收/画室旧画揭破或进出亲密态时填：'
             '{"intimate_active":bool,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["房内同席"],"attire_updates":{"女主":{"outfit":"名或default","state":"neat|disheveled(滑肩/散乱)|half_undressed(明确褪衣)|wet|torn"}},"trace_adds":{"女主":[{"kind":"吻痕|指印|潮红|发丝凌乱","desc":"<=60字","turns":4,"visible":true}]},"inter_heroine_deltas":{"A->B":1或-1},"body_acts":{"女主":["oral|hand|chest|foot|core"]},"host_release":true,"gift_rejected":false,"keepsake_adds":[{"owner":"女主","name":"名","kind":"panties|stockings|bra|nightwear|accessory","method":"stolen|taken_intimate|gifted","condition":"fresh_warm|stained_damp|faded","desc":"<=60字"}],"keepsake_updates":[{"id":"KS-号","owner_aware":true,"condition":"stained_damp"}],"shop_adds":[{"name":"名","grade":"T1-T4","category":"sensual|covert|daily","usage_mode":"gift|consumable_target|reusable_tool|deployable_device","price":4-180,"pack_qty":1-3,"desc":"说明","system_effect":""或"buff:名:1-3:L1-L3:效"或"deploy_device:camera|camera_pro|audio|aroma","preferred_by":["可选偏好女主"],"max_per_save":1-5}],"unlock_secrets":["SECRET-XNW-PAINTING"]}'
-            '（子键均可选；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true按诉求生成且避开shop_existing_names；徐念薇在场且正文揭破旧画/画展时务必填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n\n'
+            '（子键均可选；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true按诉求生成且避开shop_existing_names；徐念薇在场且正文揭破旧画/画展时务必填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n'
+            '15. 全员基准：志北20生子(K01亡夫遗嘱唯一合法继承人,仅母子知)/知韫40生母(主宅)/承邺25养兄/婉青24大嫂(公寓)/念薇23二姐(工作室,长3岁禁称妹妹);选项A日常2/B接触5/C主动8。\n\n'
             '【合法事件标签白名单】\n'
             + json.dumps(catalog, ensure_ascii=False, separators=(',', ':'))
             + '\n\n【事件触发判定精简规则】\n'
@@ -3656,12 +3657,19 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         'stage2': 'stage2拉扯(允许半推半就与试探增多)',
         'stage3': 'stage3深陷(亲密态允许情感外露与主动互动，勿按初防误报OOC)',
     }
+    role_identity_s2 = {
+        '沈知韫': '40岁生母/代掌董事长·常住主宅',
+        '苏婉青': '24岁大嫂/少奶奶·独居顶层公寓',
+        '徐念薇': '23岁二姐/养姐(长志北3岁禁称妹妹)·校外工作室',
+        '徐承邺': '25岁养兄/大哥(苏婉青之夫)·不知K01',
+    }
     persona_anchors = {}
     for cname in cast_s2:
         if isinstance(vb_map, dict) and isinstance(vb_map.get(cname), dict):
             st_key = (pflags_s2.get('char_stage') or {}).get(cname, '')
             st_note = f'｜当前阶段:{stage_labels_s2.get(st_key, st_key)}' if st_key else ''
-            persona_anchors[cname] = f"{vb_map[cname].get('style', '')}｜{vb_map[cname].get('daily_hint', '')}{st_note}"
+            id_note = f"{role_identity_s2[cname]}｜" if cname in role_identity_s2 else ''
+            persona_anchors[cname] = f"{id_note}{vb_map[cname].get('style', '')}｜{vb_map[cname].get('daily_hint', '')}{st_note}"
     unlocked_s2 = sorted({
         str(x).strip()
         for x in (((state or {}).get('mechanics') or {}).get('secrets_unlocked') or ())
@@ -4397,6 +4405,8 @@ def guardrail_check(root, location, cast, messages, memory_text='', *,
                 raise rr.RoundError('红线拦截：角色不在场或代写玩家台词 (' + str(m['speaker']) + ')')
         if m['kind'] == 'action' and m['speaker'] not in (cast_set | {'徐志北'}):
             raise rr.RoundError('红线拦截：场外角色动作 (' + str(m['speaker']) + ')')
+        if m['kind'] == 'thought' and m['speaker'] not in (cast_set | {'徐志北'}):
+            raise rr.RoundError('红线拦截：场外角色心声 (' + str(m['speaker']) + ')')
 
     # 2. Information-gap secret boundary from authoritative 关系称谓库.json (per-speaker + action/narration check).
     reg = RelationshipRegistry(root)
@@ -4483,13 +4493,28 @@ def guardrail_check(root, location, cast, messages, memory_text='', *,
                 continue
             matched_info = None
             for m in messages:
-                if m.get('kind') != 'dialogue':
+                mkind = m.get('kind')
+                if mkind == 'thought':
                     continue
-                spk = str(m.get('speaker') or '').strip()
-                if spk not in watch_speakers:
+                raw_txt = str(m.get('text') or '')
+                if not raw_txt:
                     continue
-                # Inspect spoken surface only; right-hand ｜subtext is unspoken inner thought.
-                surface = strip_dialogue_subtext(str(m.get('text') or ''))
+                if mkind in ('dialogue', 'action'):
+                    spk = str(m.get('speaker') or '').strip()
+                    if spk not in watch_speakers:
+                        continue
+                    # Inspect visible/spoken surface only; right-hand ｜subtext is unspoken inner thought.
+                    surface = strip_dialogue_subtext(raw_txt)
+                elif mkind == 'narration':
+                    if _HOST_INNER_RE.search(raw_txt):
+                        continue
+                    mentioned_watchers = [w for w in watch_speakers if w in raw_txt]
+                    if not mentioned_watchers and owner not in watch_speakers:
+                        continue
+                    spk = mentioned_watchers[0] if mentioned_watchers else owner
+                    surface = strip_dialogue_subtext(raw_txt)
+                else:
+                    continue
                 for rx in compiled:
                     hit = rx.search(surface)
                     if hit:
@@ -4542,13 +4567,14 @@ def guardrail_check(root, location, cast, messages, memory_text='', *,
             f'辈分称谓纠偏：徐念薇是徐志北的二姐/养姐（长志北三岁），检测到 {kin_hit["source"]} 误写为「{kin_hit["term"]}」。'
         )
         review_signals.append({
+            'code': 'GUARD_XNW_KINSHIP',
             'kind': 'persona_ooc',
-            'char': '徐念薇',
+            'character': '徐念薇',
             'source': 'guardrail',
             'title': '辈分称谓倒置，待你裁夺',
-            'reason': f'将二姐徐念薇误写为「{kin_hit["term"]}」（徐念薇长志北三岁，系徐志北养姐/二姐）',
+            'summary': f'将二姐徐念薇误写为「{kin_hit["term"]}」（徐念薇长志北三岁，系徐志北养姐/二姐）。',
+            'correction_hint': '徐念薇是徐志北的二姐/养姐（长志北三岁），严禁在徐志北/沈知韫视角、旁白或抉择选项中将她写成「妹妹/养妹/小妹」；请一律改称「二姐/姐姐」。',
             'excerpt': kin_hit['excerpt'],
-            'recovery_hint': '徐念薇是徐志北的二姐/养姐（长志北三岁），严禁在徐志北/沈知韫视角、旁白或抉择选项中将她写成「妹妹/养妹/小妹」；请一律改称「二姐/姐姐」。',
         })
 
     res = {'ok': True, 'warnings': warnings}
@@ -4656,7 +4682,8 @@ def build_review_payload(signals, messages, *, regen_count=0):
     for sig in (signals or ()):
         if not isinstance(sig, dict):
             continue
-        key = (sig.get('kind', ''), sig.get('character', ''))
+        char_name = str(sig.get('character') or sig.get('char') or '').strip()
+        key = (sig.get('kind', ''), char_name)
         if key in seen:
             continue
         seen.add(key)
@@ -4671,12 +4698,13 @@ def build_review_payload(signals, messages, *, regen_count=0):
     hints = []
     flagged_chars = set()
     for s in deduped[:3]:
-        if s.get('character'):
-            flagged_chars.add(str(s['character']))
-        sm = str(s.get('summary') or '').strip()
+        ch = str(s.get('character') or s.get('char') or '').strip()
+        if ch:
+            flagged_chars.add(ch)
+        sm = str(s.get('summary') or s.get('reason') or '').strip()
         if sm and sm not in summaries:
             summaries.append(sm)
-        ht = str(s.get('correction_hint') or '').strip()
+        ht = str(s.get('correction_hint') or s.get('recovery_hint') or '').strip()
         if ht and ht not in hints:
             hints.append(ht)
     combined_summary = ' '.join(summaries)[:220]
@@ -4724,7 +4752,7 @@ def build_review_payload(signals, messages, *, regen_count=0):
             {
                 'code': str(s.get('code') or ''),
                 'kind': str(s.get('kind') or ''),
-                'character': str(s.get('character') or ''),
+                'character': str(s.get('character') or s.get('char') or ''),
                 'source': str(s.get('source') or ''),
             }
             for s in deduped[:4]

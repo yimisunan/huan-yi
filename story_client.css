@@ -1826,7 +1826,7 @@ body.mode-playback .game-dock {
   top: calc(var(--top) + 10px);
   left: 50%;
   transform: translateX(-50%);
-  z-index: 30;
+  z-index: 34;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -5134,7 +5134,7 @@ html[data-theme="ivory"] .shop-inquiry-card {
 .shop-inquiry-note {
   margin: 0;
   font-size: 11.5px;
-  color: var(--ink-muted, var(--ink-soft));
+  color: var(--ink-soft);
 }
 .shop-inquiry-reply {
   display: grid;
@@ -8813,7 +8813,7 @@ html[data-theme="neon"] .msg.dialogue:not(.player) > .text::after {
   content: none !important;
 }
 
-/* Stream Mode Clean Card Styling (When User Toggles "长文") */
+/* Stream Mode Clean Card Styling (When User Toggles "长文", or Desktop/Tablet >= 860px where Galgame stage auto-falls back to continuous stream) */
 html[data-theme="neon"][data-stage-mode="stream"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) {
   position: relative;
   display: block;
@@ -8880,6 +8880,76 @@ html[data-theme="neon"][data-stage-mode="stream"] .msg.thought {
   border-radius: 10px;
   background: rgba(18, 28, 48, 0.56);
   border: 1px solid rgba(138, 180, 216, 0.22);
+}
+
+@media (min-width: 860px) {
+  html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) {
+    position: relative;
+    display: block;
+    margin: 12px 0;
+    padding: 12px 14px;
+    border-radius: 4px 14px 14px 12px;
+    background: rgba(19, 14, 30, 0.88);
+    border: 1px solid rgba(255, 224, 236, 0.12);
+    border-left: 2.5px solid var(--char-accent, #e67895);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+  }
+  html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) > .avatar {
+    display: none;
+  }
+  html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) > .message-heading {
+    margin-bottom: 6px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  html[data-theme="neon"] .msg:not(.narration):not(.action):not(.thought):not(.handoff) > .text {
+    display: block;
+    background: none;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+    color: #faf4f7;
+  }
+  html[data-theme="neon"] .msg.player:not(.action):not(.thought) {
+    margin-left: 0;
+    border-left: 2.5px solid #8ab4d8;
+    background: rgba(15, 26, 44, 0.78);
+  }
+  html[data-theme="neon"] .msg.player:not(.action):not(.thought) > .message-heading {
+    justify-content: flex-start;
+    color: #9cc6e6;
+  }
+  html[data-theme="neon"] .msg.narration {
+    margin: 10px 0;
+    padding: 6px 12px;
+    border-left: 2px solid rgba(226, 107, 136, 0.35);
+  }
+  html[data-theme="neon"] .msg.action {
+    display: block;
+    margin: 9px 0;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 224, 236, 0.08);
+  }
+  html[data-theme="neon"] .msg.action > .avatar,
+  html[data-theme="neon"] .msg.thought > .avatar {
+    display: none;
+  }
+  html[data-theme="neon"] .msg.action > .text,
+  html[data-theme="neon"] .msg.thought > .text {
+    background: none;
+    border: 0;
+    padding: 0;
+  }
+  html[data-theme="neon"] .msg.thought {
+    display: block;
+    margin: 9px 0;
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: rgba(18, 28, 48, 0.56);
+    border: 1px solid rgba(138, 180, 216, 0.22);
+  }
 }
 
 /* Interactive Dual-Track Subtext Decoder (Refined Velvet Rose) */

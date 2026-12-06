@@ -194,12 +194,12 @@
         if (fmt !== 'mp3' || !global.MediaSource || !MediaSource.isTypeSupported('audio/mpeg') || String(payload.voice || '').startsWith('edge:')) return null;
         cancel(channel);
         const controller = new AbortController();
-        const job = { controller };
+        const job = { controller, timedOut: false };
         channels.set(channel, job);
         const media = new MediaSource();
         const url = URL.createObjectURL(media);
-        let reader, disposed = false;
-        const timer = setTimeout(() => controller.abort(), TTS_TIMEOUT_MS);
+        let reader, disposed = false, first = true;
+        const timer = setTimeout(() => { job.timedOut = true; controller.abort(); }, TTS_TIMEOUT_MS);
         const dispose = () => {
             if (disposed) return;
             disposed = true; controller.abort(); clearTimeout(timer);
@@ -222,7 +222,6 @@
                 reader = response.body.getReader();
                 await opened;
                 const buffer = media.addSourceBuffer('audio/mpeg');
-                let first = true;
                 while (true) {
                     const part = await reader.read();
                     if (part.done) break;
@@ -246,7 +245,12 @@
                 if (first) throw new Error('音频为空。');
                 if (media.readyState === 'open') media.endOfStream();
             } catch (error) {
-                if (media.readyState === 'open') { try { media.endOfStream('network'); } catch (_) {} }
+                if (!first && media.readyState === 'open') { try { media.endOfStream('network'); } catch (_) {} }
+                if (job.timedOut) {
+                    const timeout = new Error('语音生成等待超时，请稍后重试。');
+                    timeout.name = 'TimeoutError';
+                    throw timeout;
+                }
                 throw error;
             } finally {
                 clearTimeout(timer);
@@ -292,6 +296,9 @@
             };
             if (it.speed_scale !== undefined) row.speed_scale = it.speed_scale;
             if (it.expressive_boost !== undefined) row.expressive_boost = it.expressive_boost;
+            if (it.intimate_level !== undefined && it.intimate_level !== null && Number.isFinite(Number(it.intimate_level))) {
+                row.intimate_level = Math.max(-1, Math.min(3, Math.trunc(Number(it.intimate_level))));
+            }
             if (typeof it.context_hint === 'string' && it.context_hint.trim()) {
                 row.context_hint = it.context_hint.trim().slice(0, 60);
             }

@@ -213,7 +213,7 @@
   let retainedPreview = null, resumeRetainedContext = null, waitingAtPreviewEnd = false;
   let inlineSettleOpen = false, reviewOverlayRequested = false, inlineSettleDiagLoadedReqId = '';
   let bgSettleToastText = '', bgSettleToastTimer = null;
-  let lastSseSeq = 0, sseRetryAttempt = 0, initialSyncDone = false;
+  let lastSseSeq = 0, sseRetryAttempt = 0, initialSyncDone = false, voicePrefBootSynced = false;
   let fishKeyStatusPromise = null, fishKeyConfigured = null, fishMissingToastShown = false;
   let restoreTimer = null, restoreQueued = false, prefetchTimer = null, catchingUp = false;
   let curtainTrackedReqId = '', curtainHideTimer = null, backendPrefBusy = false;
@@ -1831,7 +1831,8 @@
     const tStr = opts.time || w?.progression?.runtime?.clock?.time || '';
     const tod = timeOfDay(tStr).phase;
     const isHome = (name === '苏婉青' && loc === '市中心顶层公寓')
-      || ((name === '沈知韫' || name === '徐念薇') && loc === '徐家主宅');
+      || ((name === '沈知韫' || name === '徐念薇') && loc === '徐家主宅')
+      || (name === '徐念薇' && loc === '工作室');
     const isNight = tod === 'night' || tod === 'dusk' || tod === 'dawn';
 
     if (opts.preferMood !== false && w && PEOPLE.includes(name)) {
@@ -2378,12 +2379,14 @@
     let targetSrc = '';
     let targetPos = '50% 8%';
     let isPortrait = false;
+    let resolvedOutfitFile = 'fullbody2.png';
     if (hero && hasCharacterPortrait(hero)) {
       isPortrait = true;
       const asset = resolveCharacterAsset(hero);
+      if (asset?.slot) resolvedOutfitFile = asset.slot + '.png';
       const chosenUrl = galgameOutfitFile ? image(hero, galgameOutfitFile) : (asset?.url || image(hero, 'fullbody2.png'));
       targetSrc = withThumb(chosenUrl, 'plate');
-      targetPos = galgameOutfitFile === 'into.png' ? '50% 10%' : '50% 8%';
+      targetPos = (galgameOutfitFile || resolvedOutfitFile) === 'into.png' ? '50% 10%' : '50% 8%';
     } else if (still?.url) {
       targetSrc = withThumb(still.url, 'plate');
       targetPos = '50% 45%';
@@ -2428,7 +2431,15 @@
     const im = (w?.intimate && typeof w.intimate === 'object') ? w.intimate : {};
     const privTag = $('galgamePrivacyTag');
     if (privTag) {
-      const privMap = { locked_private: 'LOCKED', private: 'PRIVATE', thin_wall: 'THIN WALL', under_cover: 'STEALTH', public: 'PUBLIC' };
+      const privMap = {
+        locked_private: 'LOCKED',
+        private: 'PRIVATE',
+        thin_wall: 'THIN WALL',
+        under_cover: 'STEALTH',
+        semi_open: 'SEMI-OPEN',
+        open_public: 'PUBLIC',
+        public: 'PUBLIC'
+      };
       const pTxt = privMap[im.privacy] || (im.scene_active ? 'INTIMATE' : '');
       privTag.hidden = !pTxt;
       privTag.textContent = pTxt;
@@ -2467,8 +2478,9 @@
 
     if (outfitsEl) {
       outfitsEl.hidden = !(galgameExpanded && isPortrait);
+      const activeOutfitFile = galgameOutfitFile || resolvedOutfitFile;
       outfitsEl.querySelectorAll('button[data-gal-outfit]').forEach(btn => {
-        const isAct = (galgameOutfitFile || 'fullbody2.png') === btn.dataset.galOutfit;
+        const isAct = activeOutfitFile === btn.dataset.galOutfit;
         btn.setAttribute('aria-pressed', String(isAct));
       });
     }
@@ -2487,7 +2499,7 @@
       const d = Number(ch.delta);
       const sign = d > 0 ? '+' : '';
       const who = ch.target && ch.target !== '徐志北' ? (ch.target.slice(-2) + '·') : '';
-      const tone = (ch.attribute === '羞耻' || ch.attribute === '欲望' || ch.attribute === '沉沦')
+      const tone = (ch.attribute === '羞耻' || ch.attribute === '欲望' || ch.attribute === '堕落' || ch.attribute === '沉沦')
         ? 'is-rose'
         : (ch.attribute === '好感' ? 'is-fuchsia' : 'is-cyan');
       labels.push({ text: `${who}${ch.attribute} ${sign}${d}`, tone });
@@ -4159,7 +4171,7 @@
       return false;
     }
     if (!manual) {
-      if (!prefs.charGreetings || isSpeaking) return false;
+      if (!cache.voice || !prefs.charGreetings || isSpeaking) return false;
       const lastAt = greetingLastPlayedAt[name] || 0;
       if (Date.now() - lastAt < GREETING_COOLDOWN_MS) return false;
     } else if (isSpeaking) {
@@ -4485,7 +4497,18 @@
     ].join('|');
   }
 
+  let lastVoiceCfgSyncTs = '';
+  try { lastVoiceCfgSyncTs = localStorage.getItem('abyss_voice_cfg_ts') || ''; } catch (_) {}
+  function notifyVoiceConfigUpdated() {
+    const ts = String(Date.now());
+    lastVoiceCfgSyncTs = ts;
+    try {
+      localStorage.setItem('abyss_voice_cfg_ts', ts);
+    } catch (_) {}
+  }
+
   function invalidateVoiceConfig() {
+    stopVoice();
     configPromise = null;
     voiceConfigCache = null;
     fishKeyStatusPromise = null;
@@ -4501,10 +4524,14 @@
         voiceConfigCache = cfg || null;
         activeVoiceTier = cfg?.__settings__?.voice_tier || 'free';
         const nextSig = voiceConfigCache ? voiceRoutingSig(voiceConfigCache) : '';
-        if ((prevTier !== activeVoiceTier || prevSig !== nextSig) && history.length) {
+        const voiceChanged = prevTier !== activeVoiceTier || prevSig !== nextSig;
+        if (voiceChanged && history.length) {
           segmentDomCache.clear();
           signature = '';
           render();
+        }
+        if (voiceChanged && $('worldDialog')?.open && activeHubTab === 'system' && activeSystemSubTab === 'voice') {
+          renderWorld(true);
         }
         return cfg;
       })
@@ -4601,9 +4628,9 @@
     }).catch(() => {});
   }
 
-  function unlock() {
+  function unlock(force = false) {
     uiSound.warmup();
-    if (gesture) {
+    if (gesture && !force) {
       syncAmbientSoundscape();
       return;
     }
@@ -4633,6 +4660,7 @@
     const isRetake = opts && opts.retake === true;
     audioMessage = { m, id };
     if (!cache.voice || !gesture) {
+      if (cache.voice && !gesture) audioStatus = '点“启用语音”继续听读';
       controls();
       return;
     }
@@ -4770,6 +4798,7 @@
       isSpeaking = false;
       speakingMessageId = '';
       updateSpeakingUI();
+      if (e?.name === 'NotAllowedError') gesture = false;
       if (serial === audioSerial && e?.name !== 'AbortError') {
         audioStatus = e?.name === 'NotAllowedError' ? '点“启用语音”继续听读' : (e?.status === 503 ? '请在系统设置配置 Fish 密钥' : '语音暂不可用');
       }
@@ -5185,10 +5214,14 @@
       'article',
       'msg ' + kind + (isPlayer ? ' player' : '') + noAvatarCls + (whisper ? ' is-whisper' : '') + (isPeekFolded ? ' is-peek-folded' : '') + (opts.isPreview ? ' is-preview' : '') + (opts.isHistoricTurn ? ' is-historic' : '')
     );
+    const canVoiceMsg = !opts.isPlayerInput && (kind === 'narration' || kind === 'dialogue' || kind === 'action')
+      && Boolean(resolveVoiceSpeaker({ kind, speaker: kind === 'narration' ? '' : speaker, text, isPlayerInput: opts.isPlayerInput }));
+    const isD3Msg = kind === 'dialogue' && !opts.inHistory && isDrama3Speaker(speaker);
+    const voiceRenderTag = ':vr:' + (canVoiceMsg ? '1' : '0') + (isD3Msg ? 'd' : '') + (opts.isPreview ? 'p' : '');
     el.dataset.messageId = id;
     el.dataset.renderKey = isThought
       ? ('msg:' + id + ':tm:' + (prefs.thoughtMode || 'soft') + (revealedThoughtIds.has(id) ? ':open' : ''))
-      : ('msg:' + id);
+      : ('msg:' + id + voiceRenderTag);
     el.dataset.msgTextSig = kind + '|' + (speaker || '') + '|' + String(text || '').slice(0, 120) + '|' + String(text || '').length;
     if (speaker) el.dataset.speaker = speaker;
     if (cStats && isLiveTurn) {
@@ -7782,7 +7815,7 @@
       const fallbackRole = {
         '苏婉青': '妻子 · 极敏',
         '沈知韫': '母亲 · 伦理盲区',
-        '徐念薇': '妹妹 · 易掩护',
+        '徐念薇': '承邺养妹 · 易掩护',
         '徐志北': '养弟 · 连带汇聚'
       };
       const vList = node('div', 'vigilance-list');
@@ -9388,7 +9421,8 @@
 
       const tierRow = node('div', 'pref-row');
       const tierLbl = node('div', 'pref-row-label');
-      const tierDesc = node('span', '', '三女主随分档切换模型；旁白、动作与主角恒走免费档（$0）。');
+      const defaultTierDesc = '三女主随分档切换模型；旁白、动作与主角恒走免费档（$0）。';
+      const tierDesc = node('span', '', defaultTierDesc);
       tierLbl.append(node('strong', '', '语音品质分档'), tierDesc);
       const tierSwitch = node('div', 'seg-switch');
       const tierDefs = [
@@ -9401,6 +9435,9 @@
         for (const [tid, btn] of tierButtons) {
           btn.setAttribute('aria-pressed', String(tid === activeTier));
         }
+        tierDesc.textContent = activeTier === 'custom'
+          ? '当前为自定义逐角色模型配置（点右侧任一档位可一键统一；旁白/动作/主角恒免费）。'
+          : defaultTierDesc;
       };
 
       const protagRow = node('div', 'pref-row');
@@ -9434,7 +9471,7 @@
         for (const [val, btn] of actScopeButtons) btn.setAttribute('aria-pressed', String(val === aScope));
         const hasProtagVoice = hasUsableVoiceSlot(cfg?.['徐志北']);
         const hints = [];
-        if (curProtagStyle === 'silent') hints.push('当前为「仅动作感官」模式，切回「忠实演绎」后方有主角台词');
+        if (curProtagStyle === 'silent') hints.push('当前为「仅动作感官」模式，切回「自然流畅」或「克制忠实」后方有主角台词');
         if (pOn && !hasProtagVoice) hints.push('尚未在声学工坊为徐志北绑定音色');
         if (!hints.length) {
           hints.push(hasProtagVoice ? '已绑定徐志北音色；开启后朗读 AI [D:徐志北]（恒免费）' : '开启后朗读 AI [D:徐志北]；可在声学工坊选定男声音色');
@@ -9448,6 +9485,7 @@
           const res = await VoiceClient.setVoiceRouting(patch);
           invalidateVoiceConfig();
           if (res && res.config) voiceConfigCache = res.config;
+          notifyVoiceConfigUpdated();
           segmentDomCache.clear();
           signature = '';
           render();
@@ -9505,8 +9543,9 @@
           try {
             const res = await VoiceClient.setVoiceTier(tid);
             invalidateVoiceConfig();
-            activeVoiceTier = res.tier || tid;
             if (res.config) voiceConfigCache = res.config;
+            activeVoiceTier = res.config?.__settings__?.voice_tier || res.tier || tid;
+            notifyVoiceConfigUpdated();
             segmentDomCache.clear();
             signature = '';
             render();
@@ -9882,6 +9921,7 @@
       bagPickerState,
       shopRev: shopCatalog?.revision || '',
       shopCount: shopCatalog?.items?.length || 0,
+      voiceSig: voiceConfigCache ? voiceRoutingSig(voiceConfigCache) : activeVoiceTier,
       bridge: snapshot?.bridge_connected,
       model: snapshot?.bridge_model?.model_id,
       w: w ? {
@@ -10038,6 +10078,8 @@
 
   function syncPreviewChrome(existingEl, freshEl) {
     if (!existingEl || !freshEl || existingEl === freshEl) return;
+    const prevMsgId = existingEl.dataset?.messageId || '';
+    const wasPreview = Boolean(existingEl.classList && existingEl.classList.contains('is-preview'));
     if (freshEl.dataset?.renderKey) existingEl.dataset.renderKey = freshEl.dataset.renderKey;
     if (freshEl.dataset?.messageId) existingEl.dataset.messageId = freshEl.dataset.messageId;
     if (freshEl.dataset?.msgTextSig) existingEl.dataset.msgTextSig = freshEl.dataset.msgTextSig;
@@ -10054,6 +10096,30 @@
         ? (existingEl.querySelector('.message-heading') || existingEl.querySelector('.narration-mark'))
         : null;
       if (host && typeof host.append === 'function') host.append(newTag);
+    }
+    const nextMsgId = existingEl.dataset?.messageId || '';
+    if (wasPreview && !wantPreview) {
+      const oldActions = existingEl.querySelector ? existingEl.querySelector('.msg-head-actions') : null;
+      const newActions = freshEl.querySelector ? freshEl.querySelector('.msg-head-actions') : null;
+      if (oldActions && newActions && typeof oldActions.replaceWith === 'function') {
+        oldActions.replaceWith(newActions);
+      } else if (!oldActions && newActions) {
+        const host = existingEl.querySelector
+          ? (existingEl.querySelector('.message-heading') || existingEl.querySelector('.narration-mark'))
+          : null;
+        if (host && typeof host.append === 'function') host.append(newActions);
+      } else if (oldActions && !newActions && typeof oldActions.remove === 'function') {
+        oldActions.remove();
+      }
+      if (prevMsgId && nextMsgId && prevMsgId !== nextMsgId) {
+        if (speakingMessageId === prevMsgId) {
+          speakingMessageId = nextMsgId;
+          updateSpeakingUI();
+        }
+        if (audioMessage && audioMessage.id === prevMsgId) {
+          audioMessage.id = nextMsgId;
+        }
+      }
     }
   }
 
@@ -10972,6 +11038,12 @@
 
   function absorb(fresh) {
     initialSyncDone = true;
+    if (!voicePrefBootSynced && typeof fresh?.preferences?.voice_playback_enabled === 'boolean') {
+      voicePrefBootSynced = true;
+      if (fresh.preferences.voice_playback_enabled !== Boolean(cache.voice)) {
+        syncVoicePlaybackPref(Boolean(cache.voice));
+      }
+    }
     if (fresh && fresh.compact && snapshot && snapshot.save_epoch === fresh.save_epoch) {
       fresh = {
         ...snapshot,
@@ -11649,6 +11721,7 @@
     syncVoicePlaybackPref(cache.voice);
     if (!cache.voice) {
       stopVoice();
+      stopCharGreeting();
       toast('语音已静音');
     } else {
       toast('语音已开启');
@@ -11855,7 +11928,7 @@
   $('replayVoice').onclick = () => {
     if (!audioMessage) return;
     haptic(8);
-    unlock();
+    unlock(true);
     const wasMuted = !cache.voice;
     cache.voice = true;
     save();
@@ -13162,6 +13235,18 @@
     setTimeout(viewport, 360);
   });
   document.addEventListener('focusout', () => setTimeout(viewport, 120));
+  const syncCrossTabVoiceConfig = () => {
+    let ts = '';
+    try { ts = localStorage.getItem('abyss_voice_cfg_ts') || ''; } catch (_) {}
+    if (!ts || ts === lastVoiceCfgSyncTs) return;
+    lastVoiceCfgSyncTs = ts;
+    invalidateVoiceConfig();
+    void loadVoiceConfig().catch(() => null);
+  };
+  window.addEventListener('storage', ev => {
+    if (ev && ev.key === 'abyss_voice_cfg_ts') syncCrossTabVoiceConfig();
+  });
+  window.addEventListener('focus', syncCrossTabVoiceConfig);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       stopVoice();
@@ -13169,6 +13254,7 @@
       pauseAmbient();
       closeSSE();
     } else {
+      try { lastVoiceCfgSyncTs = localStorage.getItem('abyss_voice_cfg_ts') || lastVoiceCfgSyncTs; } catch (_) {}
       invalidateVoiceConfig();
       void loadVoiceConfig().catch(() => null);
       void loadAudioAssets(true).catch(() => null);
