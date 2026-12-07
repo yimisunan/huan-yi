@@ -1469,12 +1469,12 @@
     }
   }
 
-  async function loadShop(force = false) {
+  async function loadShop(force = false, { silentStart = false } = {}) {
     if (shopLoading) return;
     if (!force && shopCatalog && shopCatalog.revision === snapshot?.revision && shopCatalog.save_epoch === cache.epoch) return;
     shopLoading = true;
     shopError = '';
-    if ($('worldDialog')?.open && activeHubTab === 'shop') renderWorld(true);
+    if (!silentStart && $('worldDialog')?.open && activeHubTab === 'shop') renderWorld(true);
     try {
       shopCatalog = await api('shop');
     } catch (e) {
@@ -9156,7 +9156,7 @@
   function renderShopTab(w, panels) {
     const pane = node('div', 'hub-pane');
     if (!shopCatalog && !shopLoading && !shopError) {
-      void loadShop();
+      void loadShop(false, { silentStart: true });
     }
     const hostPoints = panels['系统宿主']?.stats?.['积分']?.num ?? 0;
     const hostBiz = shopCatalog?.host_biz ?? (panels['系统宿主']?.stats?.['商业嗅觉']?.num ?? 0);
@@ -10385,7 +10385,7 @@
     activeHubTab = tab;
     if (charName) selectedChar = charName;
     worldSignature = '';
-    if (tab === 'shop') void loadShop();
+    if (tab === 'shop') void loadShop(false, { silentStart: true });
     renderWorld(true);
     if (!wasOpen && dlg) dlg.showModal();
     if (tab === 'roster') {
@@ -12174,7 +12174,7 @@
       uiCue('tab');
       const prevTab = activeHubTab;
       activeHubTab = btn.dataset.tab;
-      if (activeHubTab === 'shop') void loadShop();
+      if (activeHubTab === 'shop') void loadShop(false, { silentStart: true });
       renderWorld(true);
       if (activeHubTab === 'roster') {
         if (prevTab !== 'roster') playCharGreeting(selectedChar, { manual: false });
