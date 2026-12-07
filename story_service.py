@@ -2490,12 +2490,17 @@ class StoryService:
         }
 
     def heartbeat(self, key, lease):
+        now = time.time()
+        self._last_worker_wait_at = now
         with self.store._locked():
             state = self._read()
             job = self._leased(state, key, lease)
             if job['status'] == 'generating':
-                job['lease_until'] = time.time() + LEASE_SECONDS
-            state['bridge_seen'] = time.time()
+                job['lease_until'] = now + LEASE_SECONDS
+            state['bridge_seen'] = now
+            mon = state.get('bridge_monitor')
+            if isinstance(mon, dict):
+                mon['received_at'] = now
             self._write(state)
             return {'status': job['status']}
 
@@ -2952,8 +2957,9 @@ class StoryService:
                     raw = None
             state_snap = (ctx or {}).get('state') if isinstance((ctx or {}).get('state'), dict) else {}
             v2_meta = (ctx or {}).get('v2_packet_meta') if isinstance((ctx or {}).get('v2_packet_meta'), dict) else {}
-            diag_loc = str(state_snap.get('location') or v2_meta.get('location') or '')
-            diag_cast = list(state_snap.get('cast') or v2_meta.get('cast') or ())
+            v2_scen = v2_meta.get('scenario') if isinstance(v2_meta.get('scenario'), dict) else {}
+            diag_loc = str(state_snap.get('location') or v2_scen.get('location') or v2_meta.get('location') or (ctx or {}).get('location') or '')
+            diag_cast = list(state_snap.get('cast') or v2_scen.get('cast') or v2_meta.get('cast') or (ctx or {}).get('cast') or ())
             if not diag_loc or not diag_cast:
                 try:
                     mem_raw = (self.store._files().get(rr.FILES[0]) or b'').decode('utf-8', errors='replace')

@@ -192,14 +192,80 @@ def estimate_tokens(text: str) -> int:
     return int(ascii_chars / 3.4 + non_ascii * 0.9) + 16
 
 
+def _split_long_line_safely(line: str, limit: int) -> list[str]:
+    """Split a single line exceeding `limit` UTF-8 bytes, preferring safe JSON/clause delimiters."""
+    # Prefer delimiter-aligned splits for minified JSON or dense rule lines before char fallback.
+    delims = ('},', '],', '",', ',', '。', '；', ' ')
+    out: list[str] = []
+    rest = line
+    while len(rest.encode('utf-8')) > limit:
+        # Find longest prefix <= limit bytes
+        acc = 0
+        cut = 0
+        for idx, ch in enumerate(rest):
+            cb = len(ch.encode('utf-8'))
+            if acc + cb > limit:
+                break
+            acc += cb
+            cut = idx + 1
+        if cut <= 0:
+            cut = 1
+        window = rest[:cut]
+        min_keep = max(1, int(cut * 0.55))
+        best = -1
+        for d in delims:
+            pos = window.rfind(d)
+            if pos >= min_keep:
+                best = pos + len(d)
+                break
+        split_at = best if best > 0 else cut
+        out.append(rest[:split_at])
+        rest = rest[split_at:]
+    if rest:
+        out.append(rest)
+    return out
+
+
+def _is_md_boundary_line(line: str) -> bool:
+    s = line.lstrip()
+    if not s:
+        return True
+    return s.startswith(('# ', '## ', '### ', '#### ', '【', '---'))
+
+
 def split_markdown_by_bytes(text: str, max_bytes: int) -> list[str]:
-    """Split text on line boundaries so each UTF-8 chunk stays <= max_bytes."""
+    """Split markdown on semantic section/blank-line boundaries so each UTF-8 chunk stays <= max_bytes."""
     limit = max(2048, int(max_bytes))
     if len(text.encode('utf-8')) <= limit:
         return [text]
     chunks: list[str] = []
     cur_lines: list[str] = []
     cur_bytes = 0
+
+    def _flush_with_preferred_break() -> None:
+        nonlocal cur_lines, cur_bytes
+        if not cur_lines:
+            return
+        # Look back up to the last 35% of lines for a clean heading/blank-line boundary
+        # so lists/paragraphs aren't sliced mid-item unless necessary.
+        if len(cur_lines) >= 4:
+            min_bytes = int(limit * 0.60)
+            running = 0
+            best_idx = -1
+            for i, ln in enumerate(cur_lines):
+                if i > 0 and running >= min_bytes and _is_md_boundary_line(ln):
+                    best_idx = i
+                running += len(ln.encode('utf-8'))
+            if 0 < best_idx < len(cur_lines):
+                chunks.append(''.join(cur_lines[:best_idx]))
+                tail = cur_lines[best_idx:]
+                cur_lines = tail
+                cur_bytes = sum(len(x.encode('utf-8')) for x in tail)
+                return
+        chunks.append(''.join(cur_lines))
+        cur_lines = []
+        cur_bytes = 0
+
     for line in text.splitlines(keepends=True):
         lb = len(line.encode('utf-8'))
         if lb > limit:
@@ -207,29 +273,21 @@ def split_markdown_by_bytes(text: str, max_bytes: int) -> list[str]:
                 chunks.append(''.join(cur_lines))
                 cur_lines = []
                 cur_bytes = 0
-            # Hard-split an abnormally long single line safely on characters.
-            piece = []
-            pb = 0
-            for ch in line:
-                cb = len(ch.encode('utf-8'))
-                if pb + cb > limit and piece:
-                    chunks.append(''.join(piece))
-                    piece = [ch]
-                    pb = cb
-                else:
-                    piece.append(ch)
-                    pb += cb
-            if piece:
-                cur_lines = [''.join(piece)]
-                cur_bytes = pb
+            pieces = _split_long_line_safely(line, limit)
+            if len(pieces) > 1:
+                chunks.extend(pieces[:-1])
+            if pieces:
+                cur_lines = [pieces[-1]]
+                cur_bytes = len(pieces[-1].encode('utf-8'))
             continue
         if cur_bytes + lb > limit and cur_lines:
-            chunks.append(''.join(cur_lines))
-            cur_lines = [line]
-            cur_bytes = lb
-        else:
-            cur_lines.append(line)
-            cur_bytes += lb
+            _flush_with_preferred_break()
+            if cur_bytes + lb > limit and cur_lines:
+                chunks.append(''.join(cur_lines))
+                cur_lines = []
+                cur_bytes = 0
+        cur_lines.append(line)
+        cur_bytes += lb
     if cur_lines:
         chunks.append(''.join(cur_lines))
     return chunks
@@ -291,11 +349,13 @@ def prepare_stage2_rules(
     used_tokens = 0
     written_files = 0
     overflow_parts: list[str] = []
+    overflowed = False
     for prefix, content, must_inline in sections:
         parts = split_markdown_by_bytes(content, eff_chunk_bytes)
         for idx, part in enumerate(parts, 1):
             est = estimate_tokens(part)
-            if not must_inline and used_tokens + est > rules_token_budget:
+            if not must_inline and (overflowed or used_tokens + est > rules_token_budget):
+                overflowed = True
                 overflow_parts.append(part)
                 continue
             fname = f'{prefix}_p{idx:02d}.md' if len(parts) > 1 else f'{prefix}.md'
@@ -411,12 +471,14 @@ def prepare_stage1_rules(
     used_tokens = 0
     written_files = 0
     overflow_parts: list[str] = []
+    overflowed = False
 
     for prefix, content, must_inline in sections:
         parts = split_markdown_by_bytes(content, eff_chunk_bytes)
         for idx, part in enumerate(parts, 1):
             est = estimate_tokens(part)
-            if not must_inline and used_tokens + est > rules_token_budget:
+            if not must_inline and (overflowed or used_tokens + est > rules_token_budget):
+                overflowed = True
                 overflow_parts.append(part)
                 continue
             fname = f'{prefix}_p{idx:02d}.md' if len(parts) > 1 else f'{prefix}.md'
@@ -710,6 +772,8 @@ class AgyPersistentSession:
         assistant_ts = max(user_ts + 1, int(time.time() * 1000))
         elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
         self.turns_completed += 1
+        if not self.conversation_id and self.proc is not None and self.proc.poll() is None:
+            self.conversation_id = f'agy-{int(time.time())}'
         return {
             'text': final_text,
             'conversation_id': self.conversation_id or f'agy-{int(time.time())}',
@@ -776,6 +840,12 @@ def normalize_settlement_json(raw_text: str) -> dict:
     if not isinstance(raw_text, str) or not raw_text.strip():
         raise ValueError('副模型返回为空')
     cleaned = _THINK_TAG_RE.sub('', raw_text).strip()
+    # Handle DeepSeek/OpenAI-compat gateways that omit the opening <think> tag and emit `...reasoning...</think>{json}`
+    close_think = re.search(r'</think(?:ing)?>', cleaned, re.I)
+    if close_think:
+        after = cleaned[close_think.end():].strip()
+        if after:
+            cleaned = after
     candidates = [cleaned]
     for m in _FENCE_RE.finditer(cleaned):
         body = m.group(1).strip()
@@ -784,13 +854,20 @@ def normalize_settlement_json(raw_text: str) -> dict:
     for cand in list(candidates):
         candidates.extend(extract_balanced_json_objects(cand))
 
+    parsed_dicts: list[dict] = []
     for cand in candidates:
         try:
             obj = json.loads(cand)
             if isinstance(obj, dict):
-                return obj
+                parsed_dicts.append(obj)
         except Exception:
             continue
+    # Prefer a dict matching Stage 2 settlement schema (`resolution` / `checks`) over stray small `{}` snippets
+    for obj in parsed_dicts:
+        if 'resolution' in obj or 'checks' in obj:
+            return obj
+    if parsed_dicts:
+        return parsed_dicts[0]
     raise ValueError(f'副模型未返回合法 JSON 对象（前160字：{cleaned[:160]}）')
 
 
@@ -840,6 +917,7 @@ def call_settlement_api(
     user_content: str,
     *,
     enable_thinking: bool = False,
+    max_tokens_override: int | None = None,
 ) -> str:
     """Call user's standalone secondary API directly (OpenAI-compatible / Gemini / Anthropic)."""
     protocol = str(settle_cfg.get('protocol') or 'openai').strip().lower()
@@ -848,7 +926,7 @@ def call_settlement_api(
     model_id = str(settle_cfg.get('model_id') or '').strip()
     timeout = float(settle_cfg.get('timeout_seconds') or 120)
     temperature = settle_cfg.get('temperature', 0.2)
-    max_tokens = int(settle_cfg.get('max_tokens') or 4096)
+    max_tokens = int(max_tokens_override or settle_cfg.get('max_tokens') or 4096)
     extra_headers = dict(settle_cfg.get('extra_headers') or {})
     extra_body = dict(settle_cfg.get('extra_body') or {})
 
@@ -880,7 +958,9 @@ def call_settlement_api(
         choices = res.get('choices') or []
         if not choices:
             raise RuntimeError(f'副模型 OpenAI 响应缺少 choices: {str(res)[:240]}')
-        msg = choices[0].get('message') or {}
+        choice0 = choices[0] if isinstance(choices[0], dict) else {}
+        finish_reason = str(choice0.get('finish_reason') or '').strip().lower()
+        msg = choice0.get('message') or {}
         content = msg.get('content')
         if isinstance(content, list):
             text = ''.join(
@@ -890,6 +970,16 @@ def call_settlement_api(
             )
         else:
             text = str(content or '')
+        if not text.strip():
+            rc = str(msg.get('reasoning_content') or msg.get('reasoning') or '').strip()
+            if rc:
+                raise RuntimeError(f'副模型思考耗尽输出配额(max_tokens={max_tokens}, finish_reason={finish_reason or "unknown"})，正文为空')
+        if finish_reason == 'length':
+            _log(f'警告：副模型 OpenAI 输出触及 max_tokens={max_tokens} 截断上限（finish_reason=length）')
+            try:
+                normalize_settlement_json(text)
+            except Exception as trunc_exc:
+                raise RuntimeError(f'副模型输出因 max_tokens={max_tokens} 截断导致 JSON 不完整: {trunc_exc}') from trunc_exc
         return text
 
     if protocol == 'gemini':
@@ -977,25 +1067,24 @@ def call_settlement_via_agy_oneshot(
 
 
 def build_tail_hook(messages: list[dict]) -> str:
-    """Build cross-window continuity tail hook (mirrors Operit bridge main.js)."""
+    """Build cross-window continuity tail hook (surface beats only; never leaks [T:] thoughts or subtext)."""
     if not messages:
         return ''
+    surface_msgs = [
+        item for item in messages
+        if isinstance(item, dict) and item.get('kind') != 'thought' and str(item.get('text') or '').strip()
+    ]
     lines = []
-    for item in messages[-4:]:
-        if not isinstance(item, dict):
-            continue
+    for item in surface_msgs[-4:]:
         kind = item.get('kind')
         speaker = str(item.get('speaker') or '').strip()
-        text = str(item.get('text') or '').strip()
+        text = sc.strip_dialogue_subtext(str(item.get('text') or '').strip())
         if not text:
             continue
         if kind == 'dialogue':
-            text = sc.strip_dialogue_subtext(text)
             lines.append(f'[D:{speaker}]{text}')
         elif kind == 'action':
             lines.append(f'[A:{speaker}]{text}')
-        elif kind == 'thought':
-            lines.append(f'[T:{speaker}]{text}')
         else:
             lines.append(f'[N]{text}')
     return '\n'.join(lines)[-800:]
@@ -1194,7 +1283,7 @@ class AgyStoryWorker:
                 return _http_json(self._url(path), method=method, body=body, headers=headers, timeout=timeout)
             raise
 
-    def _reset_session(self, reason: str) -> None:
+    def _reset_session(self, reason: str, *, keep_tail_hook: bool = False, clear_seq: bool = False) -> None:
         if self.session is not None:
             self.session.close()
             self.session = None
@@ -1208,6 +1297,10 @@ class AgyStoryWorker:
         self.live_meta['injected_guides'] = []
         self.live_meta['memory_fps'] = []
         self.live_meta['state_hashes'] = {}
+        if not keep_tail_hook:
+            self.live_meta['last_tail_hook'] = ''
+        if clear_seq:
+            self.live_meta['last_committed_seq'] = 0
         self.live_meta['dirty'] = True
         _log(f'已重置 Stage 1 会话：{reason}')
 
@@ -1338,12 +1431,15 @@ class AgyStoryWorker:
             _log(f'热重载配置文件失败，保留旧配置: {exc}')
             self._cfg_stat = cur_stat
             return
+        if self.busy:
+            return
         old_p = self.cfg.get('primary') or {}
         new_p = new_cfg.get('primary') or {}
         primary_changed = (
             old_p.get('model_id') != new_p.get('model_id')
             or bool(old_p.get('include_project_rules', True)) != bool(new_p.get('include_project_rules', True))
             or old_p.get('rules_token_budget') != new_p.get('rules_token_budget')
+            or old_p.get('rule_chunk_bytes') != new_p.get('rule_chunk_bytes')
         )
         old_s = self.cfg.get('settlement') or {}
         new_s = new_cfg.get('settlement') or {}
@@ -1393,32 +1489,60 @@ class AgyStoryWorker:
         model_id = str(self.cfg['primary'].get('model_id') or 'gemini-4-neon-high')
         include_pr = bool(self.cfg['primary'].get('include_project_rules', True))
         pr_digest = compute_project_rules_digest() if include_pr else ''
+        save_epoch = str(task.get('save_epoch') or '')
+        interaction_scope = str(task.get('interaction_scope') or '')
+        prev_save_epoch = str(self.live_meta.get('save_epoch') or '')
+        prev_scope = str(self.live_meta.get('interaction_scope') or '')
         identity = json.dumps([
-            task.get('save_epoch', ''),
+            save_epoch,
+            interaction_scope,
             task.get('prefs_epoch', ''),
             model_id,
             include_pr,
             pr_digest,
         ], ensure_ascii=False)
 
+        save_changed = bool(prev_save_epoch and save_epoch and prev_save_epoch != save_epoch)
+        scope_changed = bool(prev_scope and interaction_scope and prev_scope != interaction_scope)
+
         if self.live_meta.get('dirty') or self.session is None or not self.session.is_alive():
             if self.session is not None:
                 self.session.close()
                 self.session = None
+            if save_changed:
+                self.live_meta['last_tail_hook'] = ''
+                self.live_meta['last_committed_seq'] = 0
+            elif scope_changed:
+                self.live_meta['last_tail_hook'] = ''
+            self.live_meta['save_epoch'] = save_epoch
+            self.live_meta['interaction_scope'] = interaction_scope
             self.live_meta['identity'] = identity
             return True
         if policy == 'per_action':
-            self._reset_session('单次独立会话策略')
+            self._reset_session('单次独立会话策略', keep_tail_hook=False, clear_seq=save_changed)
+            self.live_meta['save_epoch'] = save_epoch
+            self.live_meta['interaction_scope'] = interaction_scope
             self.live_meta['identity'] = identity
             return True
         if self.live_meta.get('identity') != identity:
-            self._reset_session('存档、自定义规则或主模型配置变化')
+            if save_changed:
+                self._reset_session('存档或时间线切换', keep_tail_hook=False, clear_seq=True)
+            elif scope_changed:
+                self._reset_session('场景、在场角色或已解锁暗线变更', keep_tail_hook=False)
+            else:
+                self._reset_session('自定义规则或主模型配置变化', keep_tail_hook=True)
+            self.live_meta['save_epoch'] = save_epoch
+            self.live_meta['interaction_scope'] = interaction_scope
             self.live_meta['identity'] = identity
             return True
         if int(self.live_meta.get('turn_count') or 0) >= max_turns:
-            self._reset_session(f'达到防漂移自动切窗上限（{max_turns}轮）')
+            self._reset_session(f'达到防漂移自动切窗上限（{max_turns}轮）', keep_tail_hook=True)
+            self.live_meta['save_epoch'] = save_epoch
+            self.live_meta['interaction_scope'] = interaction_scope
             self.live_meta['identity'] = identity
             return True
+        self.live_meta['save_epoch'] = save_epoch
+        self.live_meta['interaction_scope'] = interaction_scope
         return False
 
     def _execute_live_task(self, task: dict) -> None:
@@ -1500,12 +1624,18 @@ class AgyStoryWorker:
 
             z0_sha = str(material.get('zone0_sha256') or '')
             z1_sha = str(material.get('zone1_sha256') or '')
-            # If zone0 or zone1 changed mid-session (e.g., player moved rooms or cast changed),
-            # rotate the persistent agy session so system rules update cleanly while keeping
-            # `provisional_chat_id` bound to this lease's `.delivery.json` receipt.
+            # If zone0 or zone1 still changed mid-session (e.g., server-side rule edit or non-scope delta),
+            # rotate the persistent agy session AND re-fetch material with is_fresh=True so zone1_flags,
+            # injected_refs, injected_guides, memory_fps, and `.delivery.json` chat_id are freshly rebuilt.
             if not is_fresh and (z0_sha != self.live_meta.get('zone0_sha') or z1_sha != self.live_meta.get('zone1_sha')):
-                self._reset_session('场景或全局前缀变更，切新会话重注规则')
+                self._reset_session('场景或全局前缀变更，切新会话重注规则', keep_tail_hook=False)
                 is_fresh = True
+                provisional_chat_id = f'agy:pending-{key[:16]}'
+                material = _fetch_material(True, provisional_chat_id)
+                if not material or material.get('delivery_version') != 2:
+                    raise RuntimeError('服务端返回的 v2 资料交付无效')
+                z0_sha = str(material.get('zone0_sha256') or '')
+                z1_sha = str(material.get('zone1_sha256') or '')
 
             allowed_speakers = list(material.get('allowed_speakers') or [])
             protag_style = str(material.get('protagonist_style') or 'natural')
@@ -1731,12 +1861,31 @@ class AgyStoryWorker:
             settle_started = time.monotonic()
             last_settle_err = ''
             fg_dec_tail = extract_decision_tail(fg_text)
-            fg_dec_missing = not bool(fg_dec_tail)
+            try:
+                _parsed_dec_check = sc.parse_stream_story(
+                    fg_text,
+                    allowed_speakers=allowed_speakers,
+                    partial=False,
+                    allow_missing_decision=True,
+                    allow_player_dialogue=allow_player_dlg,
+                    max_player_dialogue=max_player_dlg,
+                ).get('decision')
+            except Exception:
+                _parsed_dec_check = None
+            fg_dec_missing = (_parsed_dec_check is None)
+            base_settle_max_tokens = int(settle_cfg.get('max_tokens') or 4096)
 
             for attempt in range(1, 4):
                 if cancel_event.is_set():
                     raise RuntimeError('__TASK_CANCELLED__')
+                if 'fallback_decision' in last_settle_err:
+                    fg_dec_missing = True
                 effective_thinking = (think_mode == 'on') or (think_mode == 'auto' and attempt > 1)
+                eff_max_tokens = (
+                    max(base_settle_max_tokens, 6144)
+                    if (attempt > 1 and ('max_tokens' in last_settle_err or '截断' in last_settle_err or '思考耗尽' in last_settle_err))
+                    else base_settle_max_tokens
+                )
                 eff_settle_model = (
                     resolve_agy_settlement_model(base_agy_settle_model, attempt, think_mode)
                     if settle_proto == 'antigravity'
@@ -1773,6 +1922,7 @@ class AgyStoryWorker:
                             settle_system,
                             settle_user_str,
                             enable_thinking=effective_thinking,
+                            max_tokens_override=eff_max_tokens,
                         )
                     settlement_obj = normalize_settlement_json(raw_settle)
                 except Exception as exc:
@@ -1834,6 +1984,8 @@ class AgyStoryWorker:
                 if res.get('retryable_settlement') is True and attempt < 3:
                     last_settle_err = str(res.get('error') or '后台结算校验未通过')
                     _log(f'Stage 2 第 {attempt}/3 次服务端退回重试: {last_settle_err}')
+                    if settle_proto == 'antigravity':
+                        self._close_stage2_session('副模型校验退回，清空会话重试')
                     continue
 
                 res_task = res.get('task') or {}

@@ -1424,7 +1424,7 @@ def bounded_history(candidates, limits):
     chosen=[];used=2
     for path,safe in reversed(candidates):
         size=len(json.dumps(safe,ensure_ascii=False,separators=(',',':')))+1
-        if len(chosen)>=limits['history_turns'] or used+size>limits['history_chars']:
+        if len(chosen)>=limits['history_turns'] or (chosen and used+size>limits['history_chars']):
             break
         chosen.append((path,safe));used+=size
     return list(reversed(chosen))
@@ -1607,6 +1607,7 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
             'item': {
                 'id': item['id'], 'name': item['name'], 'usage_mode': umode,
                 'quantity': use_qty, 'desc': desc_txt, 'effect': eff_human, 'consumption': use_boundary,
+                **({'has_buff': True} if eff.startswith('buff:') else {}),
             },
             'target': target,
             'instruction': (
@@ -1710,6 +1711,7 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
                 'id': item['id'], 'name': item['name'], 'desc': item.get('desc', ''),
                 **({'fused_from': fused_from} if fused_from else {}),
                 **({'effect': gift_eff_human} if gift_eff_human else {}),
+                **({'has_buff': True} if gift_eff.startswith('buff:') else {}),
             },
             'recipient': recipient,
             'quantity': qty,
@@ -1814,12 +1816,14 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
     candidates = []
     for (path, turn), input_visible, reply_visible in visible_rows[-limits['history_turns']:]:
         safe = {k: turn[k] for k in ('id', 'input', 'input_kind', 'messages', 'handoff', 'operation', 'location', 'known_by')}
+        if isinstance(turn.get('decision'), dict):
+            safe['decision'] = turn['decision']
         safe.update(input_known_by=turn.get('input_known_by', turn.get('known_by', [])),
                     messages_known_by=turn.get('messages_known_by', turn.get('known_by', [])))
         if not input_visible:
             safe['input'] = ''
         if not reply_visible:
-            safe.update(messages=[], handoff='', operation=None)
+            safe.update(messages=[], handoff='', operation=None, decision=None)
         seq_num = int(turn.get('sequence', 0)) if isinstance(turn.get('sequence'), int) else (int(path.stem) if path is not None else 0)
         candidates.append(((path, seq_num), safe))
     recent = bounded_history(candidates, limits)
@@ -1923,6 +1927,22 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
         dstate = sp.parse_director_block(memory)
         st_cnt = (dstate['scene_turns'] + 1) if dstate['scene_location'] == effective['location'] else 1
         director_roll = {'triggered': False, 'probability': 0.0, 'scene_turns_in_place': st_cnt}
+    if isinstance(director_roll, dict) and director_roll.get('triggered'):
+        _dir_actors = []
+        for _dk in ('clock_owner', 'target', 'owner'):
+            _dv = str(director_roll.get(_dk) or '').strip()
+            if _dv in save_store.ACTORS:
+                _dir_actors.append(_dv)
+        _who_v = director_roll.get('who')
+        if isinstance(_who_v, str) and _who_v.strip() in save_store.ACTORS:
+            _dir_actors.append(_who_v.strip())
+        elif isinstance(_who_v, list):
+            for _item_w in _who_v:
+                if isinstance(_item_w, str) and _item_w.strip() in save_store.ACTORS:
+                    _dir_actors.append(_item_w.strip())
+        for _da in _dir_actors:
+            if _da not in effective['cast'] and not any(r['name'] == _da for r in refs):
+                refs.append({'name': _da, 'matched_aliases': [], 'basis': 'director_roll'})
     cache=sr.CACHE+'/'+hashlib.sha256(key.encode()).hexdigest()[:32]
     archive_index=cache+'/history-index.json'
     rr._atomic(story.store._path(archive_index),rr._json({'paths':omitted_archive}))
@@ -2040,6 +2060,7 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
             'allowed_memory_reads':projection['all_refs']+projection['allowed'], 'required_memory_reads':projection['required'],
             'required_history_reads':required_history,
             'command': resolved, 'cast': effective['cast'], 'location': effective['location'],
+            'secrets_unlocked': all_unlocked_scope, 'intimate_active': intimate_mode_now,
             'references': refs, 'last_committed_sequence': last_seq, 'recent_sequences': recent_seqs,
             'archive_index': archive_index, 'memory_index': memory_index, 'omitted_archive': omitted_archive,
             'selection': selected, 'previous_validation_error':previous_error,
@@ -2257,14 +2278,29 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         last_seen_seq = 0
     raw_synced_flags = opts.get('synced_zone1_flags')
     pflags_now = sc.compute_zone1_persona_flags(effective_state, memory_text)
+    can_reuse_synced_flags = False
     if (not is_fresh) and isinstance(raw_synced_flags, dict) and 'vig' in raw_synced_flags and 'intl' in raw_synced_flags:
         synced_stage = raw_synced_flags.get('char_stage')
         synced_sec = raw_synced_flags.get('unlocked_secrets')
+        stage_keys_match = (
+            isinstance(synced_stage, dict)
+            and set(synced_stage.keys()) == set(pflags_now['char_stage'].keys())
+        )
+        synced_sec_norm = (
+            [str(x).strip() for x in synced_sec if str(x).strip()]
+            if isinstance(synced_sec, list) else None
+        )
+        sec_match = (
+            synced_sec_norm is not None
+            and set(synced_sec_norm) == set(pflags_now['unlocked_secrets'])
+        )
+        can_reuse_synced_flags = stage_keys_match and sec_match
+    if can_reuse_synced_flags:
         zone1_flags = {
             'vig': bool(raw_synced_flags.get('vig')),
             'intl': bool(raw_synced_flags.get('intl')),
-            'char_stage': dict(synced_stage) if isinstance(synced_stage, dict) else pflags_now['char_stage'],
-            'unlocked_secrets': [str(x).strip() for x in synced_sec if str(x).strip()] if isinstance(synced_sec, list) else list(pflags_now['unlocked_secrets']),
+            'char_stage': dict(synced_stage),
+            'unlocked_secrets': list(synced_sec_norm),
         }
     else:
         zone1_flags = {
@@ -2273,10 +2309,6 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             'char_stage': pflags_now['char_stage'],
             'unlocked_secrets': list(pflags_now['unlocked_secrets']),
         }
-    injected_refs = [x for x in (opts.get('injected_refs') or ()) if isinstance(x, str) and x] if not is_fresh else []
-    injected_guides = [x for x in (opts.get('injected_guides') or ()) if isinstance(x, str) and x] if not is_fresh else []
-    injected_memory_fps = [x for x in (opts.get('injected_memory_fps') or ()) if isinstance(x, str) and x] if not is_fresh else []
-    prev_state_hashes = opts.get('prev_state_hashes') if (not is_fresh and isinstance(opts.get('prev_state_hashes'), dict)) else None
     anchor_history_mode = story_prefs.get('anchor_history_mode', 'balanced')
 
     zone0_global = sc.build_zone0_global(
@@ -2299,6 +2331,10 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         or (bool(synced_z0) and synced_z0 != zone0_sha)
         or (bool(synced_z1) and synced_z1 != zone1_sha)
     )
+    injected_refs = [x for x in (opts.get('injected_refs') or ()) if isinstance(x, str) and x] if not include_full_anchor else []
+    injected_guides = [x for x in (opts.get('injected_guides') or ()) if isinstance(x, str) and x] if not include_full_anchor else []
+    injected_memory_fps = [x for x in (opts.get('injected_memory_fps') or ()) if isinstance(x, str) and x] if not include_full_anchor else []
+    prev_state_hashes = opts.get('prev_state_hashes') if (not include_full_anchor and isinstance(opts.get('prev_state_hashes'), dict)) else None
 
     history = packet_data.get('accepted_history', [])
     recent_seqs = context.get('recent_sequences', [])
@@ -2315,9 +2351,11 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         cast=cast, location=effective_state['location'], is_single=(protocol_mode == 'single_prefix_v2'),
     )
     room_actors_v2 = [a for a in (eff_intl_v2.get('present_actors') or []) if a in cast] or list(cast)
+    sel_query_txt = str((packet_data.get('selection') or {}).get('text') or '').strip() if isinstance(packet_data.get('selection'), dict) else ''
+    mem_query_v2 = (f'{text_input} {sel_query_txt}').strip()
     mem_view = save_store.retrieve_memory_view(
         layers_bundle,
-        query=text_input,
+        query=mem_query_v2,
         cast=cast,
         present_actors=room_actors_v2,
         location=effective_state['location'],
@@ -2327,7 +2365,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
     )
     raw_chook = opts.get('continuity_hook')
     continuity_hook = (
-        sc.strip_dialogue_subtext(re.sub(r'[\r\n]+', ' ', str(raw_chook)).strip())[:280]
+        sc.strip_dialogue_subtext(re.sub(r'[\r\n]+', ' ', str(raw_chook)).strip())[-280:]
         if isinstance(raw_chook, str) and raw_chook.strip() else ''
     )
     is_action_turn = (not charged or (packet_data.get('cost_preview') or {}).get('kind') == 'action')
@@ -2396,6 +2434,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             settlement_custom_rules=story_prefs,
             memory_view=mem_view,
             history=history,
+            protagonist_style=protagonist_style,
         )
 
     record = {
@@ -2407,20 +2446,35 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         'input_sha256': rr._digest(user_delta.encode('utf-8')),
         'settlement_system_sha256': settlement_spec['system_sha256'] if settlement_spec else '',
         'chat_id': chat_id, 'participant_id': participant_id, 'sources': sources,
+        'is_fresh_session': bool(is_fresh),
     }
     existing = story._blob(key, '.delivery.json')
     if existing.is_file():
         old = json.loads(existing.read_bytes())
         if old.get('lease_sha256') == record['lease_sha256']:
-            if any(old.get(field) != record[field] for field in
-                   ('version', 'protocol_mode', 'request_id', 'context_sha256',
-                    'zone0_sha256', 'zone1_sha256', 'input_sha256', 'chat_id', 'participant_id', 'sources')):
-                raise rr.ConflictError('同一租约的资料或会话已经改变')
-            record = old
+            allow_stale_to_fresh = (old.get('is_fresh_session') is False and bool(is_fresh))
+            if not allow_stale_to_fresh:
+                if any(old.get(field) != record[field] for field in
+                       ('version', 'protocol_mode', 'request_id', 'context_sha256',
+                        'zone0_sha256', 'zone1_sha256', 'input_sha256', 'chat_id', 'participant_id', 'sources')):
+                    raise rr.ConflictError('同一租约的资料或会话已经改变')
+                record = old
     rr._atomic(existing, rr._json(record))
     merged_injected_refs = sorted(set(injected_refs) | set(session_delta.get('newly_injected_refs') or ()))
-    merged_injected_guides = sorted(set(injected_guides) | set(session_delta.get('newly_injected_guides') or ()))
-    merged_memory_fps = sorted(set(injected_memory_fps) | set(mem_view.get('selected_fingerprints') or ()))[-256:]
+    new_guides_list = list(session_delta.get('newly_injected_guides') or ())
+    updated_stage_chars = {
+        g.split(':', 2)[1] for g in new_guides_list
+        if isinstance(g, str) and g.startswith('stage:') and len(g.split(':', 2)) == 3
+    }
+    kept_old_guides = [
+        g for g in injected_guides
+        if not (isinstance(g, str) and g.startswith('stage:') and len(g.split(':', 2)) == 3 and g.split(':', 2)[1] in updated_stage_chars)
+    ]
+    merged_injected_guides = sorted(set(kept_old_guides) | set(new_guides_list))
+    merged_memory_fps = list(dict.fromkeys([
+        *injected_memory_fps,
+        *(mem_view.get('selected_fingerprints') or ()),
+    ]))[-256:]
     res_payload = {
         'delivery_version': 2,
         'protocol_mode': protocol_mode,
@@ -2749,7 +2803,9 @@ _FOREGROUND_NON_RETRYABLE_TAGS = (
     '角色不在场或代写玩家台词',
     '角色不在场或模型代写玩家台词',
     '主角代写台词过多',
+    '主角台词超出单幕防呆上限',
     '动作角色不在场',
+    '心声角色不在场',
     '旁白不能携带说话人',
     '旁白不带说话人',
     'message.text',
@@ -2778,8 +2834,13 @@ def _effective_guardrail_secrets(bundle_state, settlement_or_result=None, contex
                     extra.append(x.strip())
     droll = (context or {}).get('director_roll') if isinstance(context, dict) else None
     if isinstance(droll, dict):
-        bid = str(droll.get('beat_id') or ((droll.get('beat') or {}).get('id') if isinstance(droll.get('beat'), dict) else '') or '').strip()
-        if bid in ('BEAT-T2-STUDIO-PAINTING-QUESTION', 'BEAT-T2-EXHIBITION-CALL'):
+        bid = str(
+            droll.get('event_id')
+            or droll.get('beat_id')
+            or ((droll.get('beat') or {}).get('id') if isinstance(droll.get('beat'), dict) else '')
+            or ''
+        ).strip()
+        if bid in ('BEAT-T2-STUDIO-PAINTING-QUESTION', 'BEAT-T2-STUDIO-MENTOR-CALL'):
             extra.append('SECRET-XNW-PAINTING')
     return list(dict.fromkeys([*base, *extra]))
 
@@ -3273,12 +3334,13 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
         # Daily A/B boundary sanitizer: in non-intimate daily turns, silently drop polite-care/accidental
         # false positives on DS_04 (刺激_物理), SHAME_19 (心理破冰_暧昧试探), and orphan AFFECTION_12 (欲拒还迎_嘴硬心软).
         cat_now = str(res.get('category') or '').strip().upper()
-        intimate_now = False
-        try:
-            bundle_st_bd, _, _ = save_store.load_bundle(root, files)
-            intimate_now = bool((bundle_st_bd.get('intimate') or {}).get('scene_active'))
-        except Exception:
-            intimate_now = False
+        intimate_now = bool((res.get('scene_state') or {}).get('intimate_active')) if isinstance(res.get('scene_state'), dict) else False
+        if not intimate_now:
+            try:
+                bundle_st_bd, _, _ = save_store.load_bundle(root, files)
+                intimate_now = bool((bundle_st_bd.get('intimate') or {}).get('scene_active'))
+            except Exception:
+                intimate_now = False
         if not intimate_now and cat_now in ('A', 'B') and kept:
             player_action_txt = str(raw_input or (context or {}).get('action') or (context or {}).get('text') or '')
             daily_kept = []

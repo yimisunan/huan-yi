@@ -260,19 +260,27 @@ def _norm_evidence_text(text, subtext_mode=None):
     return re.sub(r'\s+', ' ', stripped).strip()
 
 
-def _evidence_matches(evidence, texts):
+def _evidence_matches(evidence, texts, *, allow_subtext=True):
     if not isinstance(evidence, str) or not evidence.strip():
         return False
-    if evidence in texts:
+    if allow_subtext and evidence in texts:
         return True
-    for mode in (None, 'surface', 'subtext'):
+    modes = (None, 'surface', 'subtext') if allow_subtext else ('surface', None)
+    for mode in modes:
         ne = _norm_evidence_text(evidence, mode)
-        if len(ne) >= 2 and (
-            ne in _norm_evidence_text(texts, mode)
-            or ne in _norm_evidence_text(texts, 'surface')
-            or ne in _norm_evidence_text(texts, 'subtext')
-        ):
-            return True
+        if len(ne) < 2:
+            continue
+        if allow_subtext:
+            if (
+                ne in _norm_evidence_text(texts, mode)
+                or ne in _norm_evidence_text(texts, 'surface')
+                or ne in _norm_evidence_text(texts, 'subtext')
+            ):
+                return True
+        else:
+            # Strict surface-only match: unspoken ｜subtext inside ｛表层｜潜台词｝ cannot prove outward acts.
+            if ne in _norm_evidence_text(texts, 'surface'):
+                return True
     return False
 
 
@@ -3221,7 +3229,7 @@ def resolution(root,files,body):
         raise rr.RoundError('睡眠状态非法')
     if sleep['kind']!='none':
         rr._text(sleep['evidence'],'sleep.evidence',500)
-        if not _evidence_matches(sleep['evidence'],visible_texts):
+        if not _evidence_matches(sleep['evidence'],visible_texts,allow_subtext=False):
             raise rr.RoundError('休息依据必须引用本段实际可见正文（不可仅引用未说出口心声）')
     elif sleep['start'] is not None or sleep['evidence']!='':
         raise rr.RoundError('无睡眠不应携带伪起点或依据')
@@ -3369,7 +3377,7 @@ def resolution(root,files,body):
             or (group == 'affection_events' and engine._event_tag('AFFECTION_01') in tags)
         )
         ev_haystack = visible_texts if require_visible else texts
-        if not _evidence_matches(event['evidence'],ev_haystack):
+        if not _evidence_matches(event['evidence'],ev_haystack,allow_subtext=not require_visible):
             if require_visible:
                 raise rr.RoundError('监视或明确阻止侵犯事件必须引用本段实际可见正文（严禁以未说出口的 [T:] 心声作依据）')
             raise rr.RoundError('事件必须引用本段实际正文，不以选项或计划作已发生依据（请从 foreground_messages 的 text 中原样逐字截取子串作为 evidence）')
@@ -3406,7 +3414,7 @@ def resolution(root,files,body):
         rr._keys(intel_used_raw,{'id','target','evidence'},'intel_used',{'id','target','evidence'})
         iid=intel_used_raw['id'];itarget=intel_used_raw['target']
         rr._text(intel_used_raw['evidence'],'intel_used.evidence',500)
-        if not _evidence_matches(intel_used_raw['evidence'],visible_texts):
+        if not _evidence_matches(intel_used_raw['evidence'],visible_texts,allow_subtext=False):
             raise rr.RoundError('情报使用必须引用本段实际可见正文依据（不可仅引用未说出口心声）')
         catalog=load_intel_catalog(root,optional=False)
         item_cfg=next((x for x in catalog['items'] if x['id']==iid),None)
@@ -3485,7 +3493,7 @@ def resolution(root,files,body):
     for item in value['items']:
         rr._keys(item,{'entry','evidence'},'item',{'entry','evidence'})
         rr._text(item['evidence'],'item.evidence',500)
-        if not _evidence_matches(item['evidence'],texts):raise rr.RoundError('道具变更缺正文依据')
+        if not _evidence_matches(item['evidence'],visible_texts,allow_subtext=False):raise rr.RoundError('道具变更缺可见正文依据（严禁仅引用未说出口的 [T:] 心声或潜台词）')
         entry=item['entry'];rr._keys(entry,{'id','name','type','desc','quantity','status','location','target','duration','expire_rule','usage_record','remark','action','system_effect','giftable'},'item.entry',{'name','action'})
         for field,text in entry.items():
             if field=='quantity':rr._integer(text,'item.quantity',1)
@@ -4607,13 +4615,18 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 mind_gb['resentment']=new_res_gb
                 gift_bonus_info['resentment_delta']=new_res_gb-old_res_gb
         # S03_XU_PAINTING (SECRET-XNW-PAINTING) 双通道自然解锁：
-        # 通道A：导演世界变故命中 BEAT-T2-STUDIO-PAINTING-QUESTION 或 BEAT-T2-EXHIBITION-CALL 确定性解锁；
+        # 通道A：导演世界变故命中 BEAT-T2-STUDIO-PAINTING-QUESTION 或 BEAT-T2-STUDIO-MENTOR-CALL 确定性解锁；
         # 通道B：Stage 2 scene_state.unlock_secrets 申请非 INTEL-* 个人心防暗线，经在场角色+地点/好感+正文实证核验后持久化。
         sec_list_final=st_final.setdefault('mechanics',{}).setdefault('secrets_unlocked',[])
         droll_audit=(body.get('audit') or {}).get('director_roll') if isinstance(body.get('audit'),dict) else None
         if isinstance(droll_audit,dict):
-            d_beat_id=str(droll_audit.get('beat_id') or ((droll_audit.get('beat') or {}).get('id') if isinstance(droll_audit.get('beat'),dict) else '') or '').strip()
-            if d_beat_id in ('BEAT-T2-STUDIO-PAINTING-QUESTION','BEAT-T2-EXHIBITION-CALL') and 'SECRET-XNW-PAINTING' not in sec_list_final:
+            d_beat_id=str(
+                droll_audit.get('event_id')
+                or droll_audit.get('beat_id')
+                or ((droll_audit.get('beat') or {}).get('id') if isinstance(droll_audit.get('beat'),dict) else '')
+                or ''
+            ).strip()
+            if d_beat_id in ('BEAT-T2-STUDIO-PAINTING-QUESTION','BEAT-T2-STUDIO-MENTOR-CALL') and 'SECRET-XNW-PAINTING' not in sec_list_final:
                 sec_list_final.append('SECRET-XNW-PAINTING')
         if kind=='action' and isinstance(scene_state,dict) and scene_state.get('unlock_secrets'):
             import story_compiler as sc
@@ -4670,13 +4683,14 @@ def apply_staged(store,engine,stage,body,files,parsed):
             continue
         state_notes.append({'kind': 'mechanics', 'level': 'info', 'text': mn_txt})
     op_fin = body.get('operation') if isinstance(body.get('operation'), dict) else {}
-    if op_fin.get('code') == 'keepsake_action' and op_fin.get('action') in ('return_secret', 'confront'):
+    ks_act_fin = str(op_fin.get('action_type') or op_fin.get('action') or '').strip()
+    if op_fin.get('code') == 'keepsake_action' and ks_act_fin in ('return_secret', 'confront'):
         ks_id_op = str(op_fin.get('keepsake_id') or '')
         ks_pre_obj = next((k for k in ((st_pre_snap.get('intimate') or {}).get('keepsakes') or []) if isinstance(k, dict) and k.get('id') == ks_id_op), None)
         ks_name_op = (ks_pre_obj or {}).get('name') or ks_id_op
-        if op_fin.get('action') == 'return_secret':
+        if ks_act_fin == 'return_secret':
             state_notes.append({'kind': 'keepsake_action', 'level': 'info', 'text': f"已悄悄放回私密珍藏「{ks_name_op}」"})
-        elif op_fin.get('action') == 'confront':
+        elif ks_act_fin == 'confront':
             state_notes.append({'kind': 'keepsake_action', 'level': 'info', 'text': f"已当面出示私密珍藏「{ks_name_op}」（失主已知情）"})
     if gift_rejected_info:
         state_notes.append({

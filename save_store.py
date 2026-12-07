@@ -94,18 +94,18 @@ PERSON_REFERENCE_ALIASES = {
     '沈知韫': (
         '沈知韫', '知韫', '母亲', '妈妈', '我妈', '咱妈', '你妈', '他妈',
         '找妈', '跟妈', '给妈', '向妈', '叫妈', '喊妈', '妈那边', '妈那里', '妈在',
-        '夫人', '董事长', '沈董', '沈总', '婆婆',
+        '妈睡', '妈回来', '妈今天', '妈刚才', '夫人', '董事长', '沈董', '沈总', '婆婆',
     ),
     '徐念薇': (
         '徐念薇', '念薇', '小薇', '二姐', '姐姐', '我姐', '咱姐', '你姐',
-        '找姐', '跟姐', '给姐', '姐那边', '姐那里', '二小姐', '徐小姐',
+        '找姐', '跟姐', '给姐', '姐那边', '姐那里', '姐回来', '姐在', '二小姐', '徐小姐', '画室',
     ),
     '苏婉青': (
-        '苏婉青', '婉青', '嫂子', '嫂嫂', '大嫂', '表嫂', '少奶奶', '苏女士',
+        '苏婉青', '婉青', '嫂子', '嫂嫂', '大嫂', '表嫂', '少奶奶', '苏女士', '大房', '顶层公寓',
     ),
     '徐承邺': (
         '徐承邺', '承邺', '大哥', '哥哥', '我哥', '咱哥', '你哥', '他哥',
-        '找哥', '跟哥', '哥那边', '哥那里', '长兄', '徐总', '大少爷', '养兄', '老公', '丈夫',
+        '找哥', '跟哥', '哥那边', '哥那里', '哥打来', '哥回来', '哥在', '长兄', '徐总', '大少爷', '养兄', '老公', '丈夫',
     ),
     '徐志北': ('徐志北', '志北', '小叔', '小少爷'),
 }
@@ -527,8 +527,12 @@ def _extract_entities_from_text(text, extra=()):
     return found
 
 
+_KEY_SINGLE_NOUNS = frozenset('画药汤锁袜鞋钱车床裙门茶酒信账')
+
+
 def _extract_tokens(text):
-    chunks = re.findall(r'[A-Za-z0-9_]{2,}|[\u4e00-\u9fff]{2,}', str(text or ''))
+    raw = str(text or '')
+    chunks = re.findall(r'[A-Za-z0-9_]{2,}|[\u4e00-\u9fff]{2,}', raw)
     tokens = set()
     for ch in chunks:
         if ch.isascii():
@@ -538,6 +542,9 @@ def _extract_tokens(text):
                 bg = ch[i:i + 2]
                 if bg not in _STOP_BIGRAMS:
                     tokens.add(bg)
+    for c in raw:
+        if c in _KEY_SINGLE_NOUNS:
+            tokens.add(c)
     return tokens
 
 
@@ -554,7 +561,10 @@ def _guard_k01_known_by(text, known_by, secrets_unlocked=()):
     if 'K01' in set(secrets_unlocked or ()):
         return list(known_by)
     if _K01_SECRET_RE.search(str(text or '')):
-        return [w for w in known_by if w in ('沈知韫',)] or ['沈知韫']
+        kept = [w for w in known_by if w in ('徐志北', '沈知韫')]
+        if '徐志北' not in kept:
+            kept.insert(0, '徐志北')
+        return kept
     return list(known_by)
 
 
@@ -917,12 +927,15 @@ def _append_chronicle_chapter(ms, batch, *, public_text='', views=None, secrets_
             snippet = _clean_mem_line(ep.get('summary') or '', 42)
             if not snippet:
                 continue
-            if len(kb) >= 3:
+            if set(kb) >= set(_VALID_MEMORY_ACTORS):
                 pub_bits.append(f"D{ep['day']}:{snippet}")
             else:
                 others = [w for w in kb if w != '徐志北']
-                key = others[0] if len(others) == 1 else '徐志北'
-                priv_bits.setdefault(key, []).append(f"D{ep['day']}:{snippet}")
+                if others:
+                    for w in others:
+                        priv_bits.setdefault(w, []).append(f"D{ep['day']}:{snippet}")
+                else:
+                    priv_bits.setdefault('徐志北', []).append(f"D{ep['day']}:{snippet}")
         pub = ('；'.join(pub_bits))[:260] or f"第{d0}-{d1}天阶段经历归档（共{len(batch)}幕）。"
         for k, arr in priv_bits.items():
             clean_views[k] = ('；'.join(arr))[:140]
@@ -1633,7 +1646,7 @@ def normalize_state(raw):
             if m_ks:
                 max_ks_seq = max(max_ks_seq, int(m_ks.group(1)))
             clean_ks.append(norm_k)
-    intl['keepsakes'] = clean_ks[:24]
+    intl['keepsakes'] = clean_ks[-24:]
     intl['next_keepsake_seq'] = max(_parse_int(raw_int.get('next_keepsake_seq'), 1), max_ks_seq + 1)
     # Vigilance
     raw_vig = raw.get('vigilance') if isinstance(raw.get('vigilance'), dict) else {}
@@ -2480,7 +2493,7 @@ def render_memory_txt(state, mem_layers):
         if ks_list:
             ks_rows = [
                 f"{k['id']}·{k['owner']}的{k['name']}({KEEPSAKE_METHOD_LABELS.get(k.get('method', ''), '留存')}/{KEEPSAKE_CONDITION_LABELS.get(k.get('condition', ''), '余香')}/{'失主已知' if k.get('owner_aware') else '失主未觉'})"
-                for k in ks_list[:12]
+                for k in ks_list[-24:]
             ]
             lines.append('  私密贴身珍藏：' + '；'.join(ks_rows))
         lines.append('')
