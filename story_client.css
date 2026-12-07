@@ -8429,6 +8429,10 @@ html[data-theme="neon"] .tap-ripple {
   display: none;
 }
 
+.galgame-thought-rail {
+  display: none;
+}
+
 @media (max-width: 859px) {
   /* 1. Full-Bleed Edge-to-Edge Portrait Background */
   html[data-stage-mode="galgame"] .galgame-stage:not([hidden]) {
@@ -8661,9 +8665,13 @@ html[data-theme="neon"] .tap-ripple {
   }
 
   /* Hide focal prose cleanly while Decision Cards are open so cards NEVER clip */
+  html[data-stage-mode="galgame"] body.mode-decision.is-deck-open #galgameThoughtRail,
   html[data-stage-mode="galgame"] body.mode-decision.is-deck-open #galgameBuffBar,
   html[data-stage-mode="galgame"] body.mode-decision.is-deck-open #galgameTelemetryStrip,
-  html[data-stage-mode="galgame"] body.mode-decision.is-deck-open #messages {
+  html[data-stage-mode="galgame"] body.mode-decision.is-deck-open #messages,
+  html[data-stage-mode="galgame"] body.is-galgame-gaze #galgameThoughtRail,
+  html[data-stage-mode="galgame"] body.mode-empty #galgameThoughtRail,
+  html[data-stage-mode="galgame"] body.kb-open #galgameThoughtRail {
     display: none !important;
   }
 
@@ -8675,6 +8683,225 @@ html[data-theme="neon"] .tap-ripple {
   html[data-stage-mode="galgame"] body:not(.mode-empty) .stream-spacer {
     height: 4px;
     flex: none;
+  }
+
+  /* Side-Rail Heroine/NPC Thought Overlay Above Buff/Telemetry (Never Blocks Main Beat or Portrait Face) */
+  @keyframes gal-thought-arrive {
+    0% { opacity: 0; transform: translateY(5px); }
+    100% { opacity: 1; transform: translateY(0); }
+  }
+  html[data-stage-mode="galgame"] body:not(.mode-empty) #galgameThoughtRail:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    width: 100%;
+    padding: 4px 14px 4px;
+    flex: none;
+    position: relative;
+    z-index: 2;
+    pointer-events: none;
+  }
+  .gal-thought-pill,
+  .gal-thought-bubble {
+    --thought-accent: #9acdf8;
+  }
+  .gal-thought-pill[data-speaker="沈知韫"],
+  .gal-thought-bubble[data-speaker="沈知韫"] {
+    --thought-accent: #e5c388;
+  }
+  .gal-thought-pill[data-speaker="苏婉青"],
+  .gal-thought-bubble[data-speaker="苏婉青"] {
+    --thought-accent: #e49c8d;
+  }
+  .gal-thought-pill[data-speaker="徐念薇"],
+  .gal-thought-bubble[data-speaker="徐念薇"] {
+    --thought-accent: #9bc0d6;
+  }
+  .gal-thought-pill {
+    pointer-events: auto;
+    align-self: flex-end;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: calc(100% - 8px);
+    min-height: 30px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    border: 1px dashed rgba(154, 206, 248, 0.46);
+    border-left: 2px solid var(--thought-accent, #9acdf8);
+    background: linear-gradient(135deg, rgba(16, 22, 40, 0.82), rgba(14, 10, 26, 0.88));
+    color: #d8ebfc;
+    font: 500 11.5px/1.4 var(--font-sans);
+    letter-spacing: 0.25px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+    cursor: pointer;
+    animation: gal-thought-arrive 0.22s var(--ease-spring) both;
+    transition: transform 0.14s ease, border-color 0.18s ease, background 0.18s ease;
+  }
+  .gal-thought-pill:active {
+    transform: scale(0.97);
+  }
+  .gal-thought-bubble {
+    pointer-events: auto;
+    align-self: stretch;
+    width: 100%;
+    max-height: 24dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 11px 9px;
+    border-radius: 12px;
+    border: 1px dashed rgba(154, 206, 248, 0.44);
+    border-left: 2.5px dashed var(--thought-accent, #9acdf8);
+    background: linear-gradient(155deg, rgba(16, 22, 40, 0.86), rgba(14, 10, 26, 0.91));
+    color: #d6e9fb;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.44);
+    animation: gal-thought-arrive 0.24s var(--ease-spring) both;
+  }
+  .gal-thought-bubble.is-insight {
+    border-color: rgba(229, 195, 136, 0.52);
+  }
+  .gal-thought-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+  .gal-thought-head-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .gal-thought-icon {
+    font-size: 11px;
+    line-height: 1;
+    opacity: 0.88;
+  }
+  .gal-thought-speaker {
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.35px;
+    color: var(--thought-accent, #d8ebfc);
+  }
+  .gal-thought-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 9.5px;
+    font-weight: 600;
+    line-height: 1.55;
+    letter-spacing: 0.4px;
+    background: rgba(130, 186, 236, 0.16);
+    border: 1px dashed rgba(154, 206, 248, 0.44);
+    color: #b8ddff;
+  }
+  .gal-thought-insight-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 9.5px;
+    font-weight: 600;
+    line-height: 1.55;
+    letter-spacing: 0.4px;
+    background: rgba(229, 195, 136, 0.18);
+    border: 1px solid rgba(229, 195, 136, 0.46);
+    color: #f4d9a6;
+  }
+  .gal-thought-collapse-btn {
+    flex: none;
+    padding: 1px 8px;
+    min-height: 22px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(224, 236, 248, 0.78);
+    font: 500 10.5px/1.3 var(--font-sans);
+    cursor: pointer;
+  }
+  .gal-thought-collapse-btn:active {
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+  }
+  .gal-thought-body {
+    font: 13.5px/1.68 var(--font-serif);
+    letter-spacing: 0.2px;
+    color: #d8ecff;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.42);
+    word-break: break-word;
+  }
+  .gal-thought-body .lore-gloss {
+    color: #f4dfb4;
+    border-bottom-color: rgba(244, 223, 180, 0.58);
+  }
+  /* Noir theme harmony */
+  html[data-theme="noir"] .gal-thought-pill {
+    border-color: rgba(182, 202, 226, 0.42);
+    background: linear-gradient(135deg, rgba(18, 20, 28, 0.86), rgba(11, 12, 18, 0.92));
+    color: #dce8f5;
+  }
+  html[data-theme="noir"] .gal-thought-bubble {
+    border-color: rgba(182, 202, 226, 0.4);
+    background: linear-gradient(155deg, rgba(18, 20, 28, 0.88), rgba(10, 12, 18, 0.93));
+    color: #dce8f5;
+  }
+  html[data-theme="noir"] .gal-thought-body {
+    color: #dce8f5;
+  }
+  /* Ivory theme harmony (high-contrast translucent parchment slip over dark portrait stage) */
+  html[data-theme="ivory"] .gal-thought-pill[data-speaker="沈知韫"],
+  html[data-theme="ivory"] .gal-thought-bubble[data-speaker="沈知韫"] {
+    --thought-accent: #8f692c;
+  }
+  html[data-theme="ivory"] .gal-thought-pill[data-speaker="苏婉青"],
+  html[data-theme="ivory"] .gal-thought-bubble[data-speaker="苏婉青"] {
+    --thought-accent: #b05b4b;
+  }
+  html[data-theme="ivory"] .gal-thought-pill[data-speaker="徐念薇"],
+  html[data-theme="ivory"] .gal-thought-bubble[data-speaker="徐念薇"] {
+    --thought-accent: #42728d;
+  }
+  html[data-theme="ivory"] .gal-thought-pill {
+    border-color: rgba(96, 134, 168, 0.56);
+    background: linear-gradient(135deg, rgba(250, 245, 236, 0.92), rgba(240, 233, 220, 0.95));
+    color: #2f261d;
+    box-shadow: 0 4px 14px rgba(24, 18, 12, 0.24);
+  }
+  html[data-theme="ivory"] .gal-thought-bubble {
+    border-color: rgba(96, 134, 168, 0.54);
+    background: linear-gradient(155deg, rgba(250, 245, 236, 0.93), rgba(240, 233, 220, 0.96));
+    color: #2c241c;
+    box-shadow: 0 8px 22px rgba(24, 18, 12, 0.26);
+  }
+  html[data-theme="ivory"] .gal-thought-bubble.is-insight {
+    border-color: rgba(154, 116, 56, 0.62);
+  }
+  html[data-theme="ivory"] .gal-thought-tag {
+    background: rgba(66, 114, 141, 0.12);
+    border-color: rgba(66, 114, 141, 0.44);
+    color: #355f78;
+  }
+  html[data-theme="ivory"] .gal-thought-insight-badge {
+    background: rgba(154, 116, 56, 0.14);
+    border-color: rgba(154, 116, 56, 0.48);
+    color: #7c5620;
+  }
+  html[data-theme="ivory"] .gal-thought-collapse-btn {
+    border-color: rgba(74, 58, 38, 0.22);
+    background: rgba(74, 58, 38, 0.07);
+    color: #5a4936;
+  }
+  html[data-theme="ivory"] .gal-thought-body {
+    color: #2c241c;
+    text-shadow: none;
+  }
+  html[data-theme="ivory"] .gal-thought-body .lore-gloss {
+    color: #7d5620;
+    border-bottom-color: rgba(143, 105, 44, 0.56);
   }
 
   /* Inline Scrollable Buff & Status Bar Directly Above Telemetry (Zero Height When Empty) */
@@ -8861,7 +9088,8 @@ html[data-theme="neon"] .tap-ripple {
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .narration-diamond,
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .action-dot,
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .text::before,
-  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .text::after {
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .text::after,
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .thought-peek-bar {
     display: none !important;
     content: none !important;
   }
@@ -8992,11 +9220,13 @@ html[data-theme="neon"] .tap-ripple {
 .kind-label.dialogue-label {
   display: none;
 }
-html:not([data-stage-mode="galgame"]) #galgameBuffBar {
+html:not([data-stage-mode="galgame"]) #galgameBuffBar,
+html:not([data-stage-mode="galgame"]) #galgameThoughtRail {
   display: none !important;
 }
 @media (min-width: 860px) {
-  #galgameBuffBar {
+  #galgameBuffBar,
+  #galgameThoughtRail {
     display: none !important;
   }
 }

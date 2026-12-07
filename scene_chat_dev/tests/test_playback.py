@@ -137,4 +137,35 @@ class PlaybackChecks(unittest.TestCase):
   self.assertIsInstance(end['world'],dict)
   self.assertEqual(len(end['history'][0]['decision']['options']),3)
 
+ def test_trailing_npc_thought_count_tracks_non_host_thoughts_without_leaking_text(self):
+  req=self.request('seg-thoughts')
+  req['messages']=[
+   {'kind':'thought','speaker':'沈知韫','text':'开场心声'},
+   {'kind':'dialogue','speaker':'沈知韫','text':'先坐吧。'},
+   {'kind':'thought','speaker':'沈知韫','text':'紧随心声1'},
+   {'kind':'thought','speaker':'徐志北','text':'主角自己的心声不计入'},
+   {'kind':'thought','speaker':'沈知韫','text':'句尾心声2'},
+  ]
+  self.store.submit(req)
+  snap0=self.service.interaction_snapshot()
+  self.assertEqual(snap0['history'][0]['messages'],[])
+  self.assertEqual(snap0['history'][0]['trailing_npc_thought_count'],1)
+  # Jump past opening NPC thought to main beat (revealed=2) via catchup
+  step1=self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-thoughts','revealed':2,'completed':False,'catchup':True,'compact':True})
+  self.assertEqual(len(step1['history'][0]['messages']),2)
+  # Next item is 沈知韫 thought (count=1), stopped before 徐志北 thought
+  self.assertEqual(step1['history'][0]['trailing_npc_thought_count'],1)
+  # Pack trailing NPC thought (revealed=3) -> next is 徐志北 thought so count=0
+  step2=self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-thoughts','revealed':3,'completed':False,'compact':True})
+  self.assertEqual(step2['history'][0]['trailing_npc_thought_count'],0)
+  # Advance to 徐志北 thought (revealed=4) -> trailing 沈知韫 thought at end gives count=1
+  step3=self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-thoughts','revealed':4,'completed':False,'compact':True})
+  self.assertEqual(step3['history'][0]['trailing_npc_thought_count'],1)
+  # Pack trailing end thought (revealed=5) -> count=0, then complete cleanly
+  step4=self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-thoughts','revealed':5,'completed':False,'compact':True})
+  self.assertEqual(step4['history'][0]['trailing_npc_thought_count'],0)
+  done=self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-thoughts','revealed':5,'completed':True,'compact':True})
+  self.assertTrue(done['playback']['completed'])
+  self.assertNotIn('trailing_npc_thought_count',done['history'][0])
+
 if __name__=='__main__':unittest.main(verbosity=2)

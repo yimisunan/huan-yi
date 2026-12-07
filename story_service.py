@@ -1455,7 +1455,17 @@ class StoryService:
         public = {k: v for k, v in value.items() if k not in ('audit', 'before_world', 'resolution')}
         in_progress = bool(current and value['id'] == current['id'] and not progress['completed'])
         if in_progress:
-            public['messages'] = public['messages'][:progress['revealed']]
+            all_messages = public.get('messages') or []
+            revealed = max(0, min(len(all_messages), int(progress.get('revealed') or 0)))
+            trailing_npc = 0
+            while revealed + trailing_npc < len(all_messages):
+                nxt = all_messages[revealed + trailing_npc]
+                if isinstance(nxt, dict) and nxt.get('kind') == 'thought' and nxt.get('speaker') != '徐志北':
+                    trailing_npc += 1
+                else:
+                    break
+            public['messages'] = all_messages[:revealed]
+            public['trailing_npc_thought_count'] = trailing_npc
             public['handoff'] = ''
             public.pop('decision', None)
             public.pop('settlement', None)

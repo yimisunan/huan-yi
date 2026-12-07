@@ -182,6 +182,9 @@
   let cache = { epoch: '', draft: '', pending: null, voice: true };
   let prefs = { theme: 'neon', stageMode: 'galgame', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', thoughtMode: 'soft', confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, charGreetings: true, charGreetingVolume: 0.9, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
   const revealedThoughtIds = new Set();
+  const collapsedThoughtIds = new Set();
+  let galgameAttachedThoughts = [];
+  let lastViewportMobile = null;
   let snapshot = null, online = false, posting = false, polling = false, progressing = false;
   let storageOK = true, error = '', missing = false, mismatch = false;
   let portraitName = '', signature = '', worldSignature = '', lastSpeaker = '', backdropTarget = '';
@@ -1043,13 +1046,57 @@
     ? streamPreview
     : (hasRetainedPreview() ? retainedPreview : null);
   const hasPreviewNodes = () => Boolean(activeReaderPreview());
+  const isNpcThoughtMsg = m => Boolean(
+    m && m.kind === 'thought' && m.speaker !== '徐志北'
+  );
+  const isGalgameMobileActive = () => Boolean(
+    (prefs.stageMode || 'galgame') === 'galgame' && isMobileViewport()
+  );
   const isHiddenNpcThoughtMsg = m => Boolean(
-    prefs.thoughtMode === 'host_only' && m && m.kind === 'thought' && m.speaker !== '徐志北'
+    prefs.thoughtMode === 'host_only' && isNpcThoughtMsg(m)
+  );
+  const isSkippedFocalBeatMsg = m => Boolean(
+    isHiddenNpcThoughtMsg(m) || (isGalgameMobileActive() && isNpcThoughtMsg(m))
   );
   function firstVisibleMessageIndex(msgs) {
     if (!Array.isArray(msgs) || !msgs.length) return 0;
-    const idx = msgs.findIndex(m => !isHiddenNpcThoughtMsg(m));
+    const idx = msgs.findIndex(m => !isSkippedFocalBeatMsg(m));
     return idx >= 0 ? idx : 0;
+  }
+  function countTrailingNpcThoughts(msgs, startIdx) {
+    if (!Array.isArray(msgs) || startIdx < 0) return 0;
+    let count = 0;
+    while (startIdx + count < msgs.length && isNpcThoughtMsg(msgs[startIdx + count])) {
+      count += 1;
+    }
+    return count;
+  }
+  function packGalgameRevealed(msgs, baseRevealed) {
+    if (!Array.isArray(msgs) || !msgs.length) return 0;
+    let rev = Math.max(1, Math.min(msgs.length, Number(baseRevealed) || 1));
+    if (!isGalgameMobileActive()) return rev;
+    while (rev < msgs.length && isNpcThoughtMsg(msgs[rev - 1])) {
+      rev += 1;
+    }
+    if (!isNpcThoughtMsg(msgs[rev - 1])) {
+      rev += countTrailingNpcThoughts(msgs, rev);
+    }
+    return Math.min(msgs.length, rev);
+  }
+  function resolveFocalAudioIndex(msgs, revealedCount) {
+    if (!Array.isArray(msgs) || !msgs.length) return -1;
+    const end = Math.min(msgs.length, Math.max(0, Number(revealedCount) || 0)) - 1;
+    if (end < 0) return -1;
+    if (isGalgameMobileActive()) {
+      for (let i = end; i >= 0; i -= 1) {
+        if (!isNpcThoughtMsg(msgs[i])) return i;
+      }
+    } else if (prefs.thoughtMode === 'host_only') {
+      for (let i = end; i >= 0; i -= 1) {
+        if (!isHiddenNpcThoughtMsg(msgs[i])) return i;
+      }
+    }
+    return end;
   }
   function clearStagedState({ keepToast = false } = {}) {
     stagedRevealReqId = '';
@@ -1141,6 +1188,13 @@
     if (!Array.isArray(pv.messages) || !pv.messages.length) return;
     if (pv.stage1_ready === false) return;
     if (stagedRevealReqId === pv.request_id) {
+      if (isGalgameMobileActive() && streamPreview && streamPreview.request_id === pv.request_id) {
+        const packed = packGalgameRevealed(streamPreview.messages, Math.max(1, streamPreview.revealed || 1));
+        if (packed !== streamPreview.revealed) {
+          streamPreview.revealed = packed;
+          render();
+        }
+      }
       controls();
       return;
     }
@@ -1149,7 +1203,8 @@
       if (carry?.request_id && carry.request_id !== pv.request_id) {
         migratePreviewAudioKeys(carry.request_id, 'preview:' + pv.request_id + ':');
       }
-      const keepRev = Math.min(pv.messages.length, Math.max(1, carry?.revealed || 1));
+      const baseCarryRev = Math.min(pv.messages.length, Math.max(1, carry?.revealed || 1));
+      const keepRev = isGalgameMobileActive() ? packGalgameRevealed(pv.messages, baseCarryRev) : baseCarryRev;
       if (streamPreview && streamPreview.request_id === pv.request_id) {
         streamPreview.revealed = keepRev;
       }
@@ -1177,22 +1232,25 @@
       }
       stagedPrewarmingReqId = '';
       stagedRevealReqId = pv.request_id;
-      streamPreview.revealed = Math.min(streamPreview.messages.length, Math.max(streamPreview.revealed || 0, firstIdx + 1));
+      const baseFirstRev = Math.min(streamPreview.messages.length, Math.max(streamPreview.revealed || 0, firstIdx + 1));
+      streamPreview.revealed = isGalgameMobileActive()
+        ? packGalgameRevealed(streamPreview.messages, baseFirstRev)
+        : baseFirstRev;
       waitingAtPreviewEnd = false;
       uiCue('curtain_lift');
       render();
       controls();
       latest();
-      const idx = Math.max(0, streamPreview.revealed - 1);
-      const firstMsg = streamPreview.messages[idx];
+      const focusIdx = resolveFocalAudioIndex(streamPreview.messages, streamPreview.revealed);
+      const firstMsg = focusIdx >= 0 ? streamPreview.messages[focusIdx] : null;
       if (firstMsg && !isHiddenNpcThoughtMsg(firstMsg)) {
-        const firstId = 'preview:' + pv.request_id + ':' + idx;
+        const firstId = 'preview:' + pv.request_id + ':' + focusIdx;
         if (speakingMessageId !== firstId) {
-          void speak(withContextHint(firstMsg, streamPreview.messages, idx), firstId);
+          void speak(withContextHint(firstMsg, streamPreview.messages, focusIdx), firstId);
         }
       }
-      if (streamPreview.messages.length > idx + 1) {
-        schedulePrefetchWindow(streamPreview.messages, 'preview:' + pv.request_id, idx + 1);
+      if (streamPreview.messages.length > streamPreview.revealed) {
+        schedulePrefetchWindow(streamPreview.messages, 'preview:' + pv.request_id, streamPreview.revealed);
       }
     })();
   }
@@ -2455,23 +2513,228 @@
     }
   }
 
+  const isNpcThoughtEl = el => Boolean(
+    el && el.classList?.contains('msg') && el.classList?.contains('thought') && !el.classList?.contains('player')
+  );
+  function msgTurnPrefix(el) {
+    const id = String(el?.dataset?.messageId || '');
+    const idx = id.lastIndexOf(':');
+    return idx > 0 ? id.slice(0, idx) : '';
+  }
+  function isPlayerInputEl(el) {
+    return String(el?.dataset?.messageId || '').endsWith(':input');
+  }
+  function collectAttachedNpcThoughts(msgs, curIdx) {
+    if (!Array.isArray(msgs) || curIdx < 0 || curIdx >= msgs.length) return [];
+    if (prefs.thoughtMode === 'host_only') return [];
+    const cur = msgs[curIdx];
+    if (!cur || isNpcThoughtEl(cur)) return [];
+    const curTurn = msgTurnPrefix(cur);
+    const leading = [];
+    const trailing = [];
+
+    for (let i = curIdx + 1; i < msgs.length; i += 1) {
+      const el = msgs[i];
+      if (msgTurnPrefix(el) !== curTurn || !isNpcThoughtEl(el)) break;
+      if (el._thoughtMeta) trailing.push(el._thoughtMeta);
+    }
+
+    if (!isPlayerInputEl(cur)) {
+      let hasEarlierMainBeat = false;
+      for (let i = curIdx - 1; i >= 0; i -= 1) {
+        const el = msgs[i];
+        if (msgTurnPrefix(el) !== curTurn) break;
+        if (isPlayerInputEl(el)) continue;
+        if (!isNpcThoughtEl(el)) {
+          hasEarlierMainBeat = true;
+          break;
+        }
+      }
+      if (!hasEarlierMainBeat) {
+        for (let i = curIdx - 1; i >= 0; i -= 1) {
+          const el = msgs[i];
+          if (msgTurnPrefix(el) !== curTurn) break;
+          if (isNpcThoughtEl(el) && el._thoughtMeta) {
+            leading.unshift(el._thoughtMeta);
+          } else if (!isPlayerInputEl(el)) {
+            break;
+          }
+        }
+      }
+    }
+    return [...leading, ...trailing];
+  }
+
+  function ensureGalgameThoughtRail() {
+    const anchor = $('galgameBuffBar') || $('galgameTelemetryStrip');
+    if (!anchor || !anchor.parentNode) return $('galgameThoughtRail');
+    let rail = $('galgameThoughtRail');
+    if (!rail) {
+      rail = node('div', 'galgame-thought-rail');
+      rail.id = 'galgameThoughtRail';
+      rail.setAttribute('aria-label', '角色心声旁轨');
+      rail.hidden = true;
+    }
+    if (rail.parentNode !== anchor.parentNode || rail.nextSibling !== anchor) {
+      anchor.parentNode.insertBefore(rail, anchor);
+    }
+    return rail;
+  }
+
+  function syncStreamThoughtRevealed(thoughtId) {
+    const msgBox = $('messages');
+    if (!msgBox || !thoughtId) return;
+    const target = Array.from(msgBox.children || []).find(el => el?.dataset?.messageId === thoughtId);
+    if (!target) return;
+    target.dataset.renderKey = 'msg:' + thoughtId + ':tm:' + (prefs.thoughtMode || 'soft') + ':open';
+    target.classList.remove('is-peek-folded');
+    const btn = target.querySelector('.thought-peek-bar');
+    if (btn) btn.remove();
+  }
+
+  function renderGalgameThoughtRail(items = galgameAttachedThoughts) {
+    const rail = ensureGalgameThoughtRail();
+    if (!rail) return;
+    const hasStory = Boolean(snapshot?.playback?.segment_id || hasPreviewNodes());
+    const mode = prefs.thoughtMode || 'soft';
+    const activeRail = isGalgameMobileActive() && hasStory && mode !== 'host_only' && Array.isArray(items) && items.length > 0;
+    if (!activeRail) {
+      rail.hidden = true;
+      if (rail.dataset.sig) {
+        rail.dataset.sig = '';
+        rail.replaceChildren();
+      }
+      return;
+    }
+    const resolved = items.map(it => {
+      const speaker = it.speaker || '';
+      const cStats = (speaker && PEOPLE.includes(speaker)) ? getLiveCharStats(speaker) : null;
+      const passiveLv = cStats?.passiveLv || 0;
+      const autoInsight = mode === 'peek' && passiveLv >= 1;
+      const expanded = mode === 'soft'
+        ? !collapsedThoughtIds.has(it.id)
+        : (autoInsight ? !collapsedThoughtIds.has(it.id) : revealedThoughtIds.has(it.id));
+      return { ...it, speaker, cStats, autoInsight, expanded };
+    });
+    const sig = mode + '|' + resolved.map(x =>
+      x.id + ':' + (x.expanded ? '1' : '0') + ':' + (x.autoInsight ? 'i1' : 'i0') + ':' + x.text.length
+    ).join('|');
+    rail.hidden = false;
+    if (rail.dataset.sig === sig) return;
+    rail.dataset.sig = sig;
+    const railLoreSeen = new Set();
+    const frag = [];
+    for (const item of resolved) {
+      if (!item.expanded) {
+        const pillLabel = mode === 'soft'
+          ? `💭 ${item.speaker || '她'} · 心声（已收起）`
+          : `💭 ${item.speaker || '她'} · 心绪微动（选看）`;
+        const pill = node('button', 'gal-thought-pill', pillLabel);
+        pill.type = 'button';
+        pill.dataset.thoughtId = item.id;
+        if (item.speaker) pill.dataset.speaker = item.speaker;
+        pill.setAttribute('aria-expanded', 'false');
+        pill.onclick = ev => {
+          ev.stopPropagation();
+          haptic(6);
+          uiCue('tap');
+          revealedThoughtIds.add(item.id);
+          collapsedThoughtIds.delete(item.id);
+          syncStreamThoughtRevealed(item.id);
+          renderGalgameThoughtRail(galgameAttachedThoughts);
+        };
+        frag.push(pill);
+      } else {
+        const bubble = node('section', 'gal-thought-bubble' + (item.autoInsight ? ' is-insight' : ''));
+        bubble.dataset.thoughtId = item.id;
+        if (item.speaker) bubble.dataset.speaker = item.speaker;
+        bubble.setAttribute('aria-label', (item.speaker || '她') + '的心声');
+        bubble.onclick = ev => {
+          ev.stopPropagation();
+          if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
+        };
+        const head = node('div', 'gal-thought-head');
+        const headLeft = node('div', 'gal-thought-head-left');
+        headLeft.append(
+          node('span', 'gal-thought-icon', '💭'),
+          node('span', 'gal-thought-speaker', item.speaker || '她'),
+          node('span', 'gal-thought-tag', '心声')
+        );
+        if (item.autoInsight) {
+          headLeft.append(node('span', 'gal-thought-insight-badge', '洞悉'));
+        }
+        const closeBtn = node('button', 'gal-thought-collapse-btn', '收起');
+        closeBtn.type = 'button';
+        closeBtn.setAttribute('aria-label', '收起心声浮泡');
+        closeBtn.onclick = ev => {
+          ev.stopPropagation();
+          haptic(6);
+          uiCue('tap');
+          if (mode === 'peek' && !item.autoInsight) {
+            revealedThoughtIds.delete(item.id);
+          } else {
+            collapsedThoughtIds.add(item.id);
+          }
+          renderGalgameThoughtRail(galgameAttachedThoughts);
+        };
+        head.append(headLeft, closeBtn);
+        const body = node('div', 'gal-thought-body');
+        appendNpcRichText(body, item.text, item.speaker, 'thought', item.cStats, railLoreSeen);
+        bubble.append(head, body);
+        frag.push(bubble);
+      }
+    }
+    rail.replaceChildren(...frag);
+  }
+
   function applyGalgameFocalState() {
     const msgBox = $('messages');
-    if (!msgBox) return;
+    if (!msgBox) {
+      galgameAttachedThoughts = [];
+      renderGalgameThoughtRail([]);
+      return;
+    }
     const isGal = (prefs.stageMode || 'galgame') === 'galgame';
+    const isGalMobile = isGalgameMobileActive();
     const children = Array.from(msgBox.children || []);
     for (const el of children) {
       el.classList?.remove('is-gal-current', 'is-gal-prev');
     }
-    if (!isGal) return;
-    const msgs = children.filter(el => el?.classList?.contains('msg'));
-    if (!msgs.length) return;
-    const cur = msgs[msgs.length - 1];
-    cur.classList.add('is-gal-current');
-    if (msgs.length >= 2) {
-      const prev = msgs[msgs.length - 2];
-      prev.classList.add('is-gal-prev');
+    if (!isGal) {
+      galgameAttachedThoughts = [];
+      renderGalgameThoughtRail([]);
+      return;
     }
+    const msgs = children.filter(el => el?.classList?.contains('msg'));
+    if (!msgs.length) {
+      galgameAttachedThoughts = [];
+      renderGalgameThoughtRail([]);
+      return;
+    }
+    let curIdx = msgs.length - 1;
+    if (isGalMobile) {
+      let foundMain = -1;
+      for (let i = msgs.length - 1; i >= 0; i -= 1) {
+        if (!isNpcThoughtEl(msgs[i])) {
+          foundMain = i;
+          break;
+        }
+      }
+      if (foundMain >= 0) curIdx = foundMain;
+    }
+    const cur = msgs[curIdx];
+    cur.classList.add('is-gal-current');
+    if (curIdx > 0) {
+      let prevIdx = curIdx - 1;
+      if (isGalMobile) {
+        while (prevIdx >= 0 && isNpcThoughtEl(msgs[prevIdx])) prevIdx -= 1;
+      }
+      if (prevIdx >= 0) {
+        msgs[prevIdx].classList.add('is-gal-prev');
+      }
+    }
+    galgameAttachedThoughts = isGalMobile ? collectAttachedNpcThoughts(msgs, curIdx) : [];
+    renderGalgameThoughtRail(galgameAttachedThoughts);
   }
 
   function renderGalgameStage(w = snapshot?.world) {
@@ -2485,7 +2748,10 @@
     const existingBuffBar = $('galgameBuffBar');
     if (existingBuffBar && !enabled) existingBuffBar.hidden = true;
     document.body.classList.toggle('is-galgame-gaze', Boolean(enabled && galgameExpanded));
-    if (!enabled) return;
+    if (!enabled) {
+      renderGalgameThoughtRail([]);
+      return;
+    }
 
     const stageCtx = getActiveStageContext(w);
     const stageLoc = stageCtx.location;
@@ -2657,6 +2923,7 @@
         }
       }
     }
+    renderGalgameThoughtRail(galgameAttachedThoughts);
   }
 
   function collectActiveStageBuffs(w, stageCtx = getActiveStageContext(w), focusHero = '') {
@@ -5594,6 +5861,9 @@
     const isD3Msg = kind === 'dialogue' && !opts.inHistory && isDrama3Speaker(speaker);
     const voiceRenderTag = ':vr:' + (canVoiceMsg ? '1' : '0') + (isD3Msg ? 'd' : '') + (opts.isPreview ? 'p' : '');
     el.dataset.messageId = id;
+    if (isThought && !isPlayer) {
+      el._thoughtMeta = { id, speaker: speaker || '', text: String(text || '') };
+    }
     el.dataset.renderKey = isThought
       ? ('msg:' + id + ':tm:' + (prefs.thoughtMode || 'soft') + (revealedThoughtIds.has(id) ? ':open' : ''))
       : ('msg:' + id + voiceRenderTag);
@@ -9493,6 +9763,7 @@
           prefs.stageMode = v;
           galgameExpanded = false;
           savePrefs();
+          if (v === 'galgame') syncGalgameBeatOnSwitch();
           render();
           controls();
           latest(true);
@@ -9513,7 +9784,7 @@
           controls();
           toast(v === 'staged' ? '已设为先幕后结（主幕完稿即揭幕）' : '已设为全等幕布（全程落盘后揭幕）');
         }),
-        mkSwitchRow('角色心声展现', '直显柔雾一眼辨表里；迷雾窥视点按揭开；仅看主角纯现实博弈', [['soft', '直显柔雾'], ['peek', '迷雾窥视'], ['host_only', '仅看主角']], prefs.thoughtMode || 'soft', v => {
+        mkSwitchRow('角色心声展现', '单句焦点下女主心声挂载于立绘上方旁轨（不占主拍）；直显柔雾同屏对照，迷雾窥视点胶囊选看，仅看主角隐藏旁轨', [['soft', '直显柔雾'], ['peek', '迷雾窥视'], ['host_only', '仅看主角']], prefs.thoughtMode || 'soft', v => {
           prefs.thoughtMode = v;
           savePrefs();
           segmentDomCache.clear();
@@ -11025,6 +11296,7 @@
         prefs.stageMode = 'galgame';
         galgameExpanded = false;
         savePrefs();
+        syncGalgameBeatOnSwitch();
         render();
         controls();
         toast('已切换至单句焦点 Galgame 舞台');
@@ -11399,9 +11671,12 @@
     if (prev && rev < prev.revision) return;
     const prevRevealed = prev ? prev.revealed : 0;
     const firstIdx = firstVisibleMessageIndex(msgs);
-    const revealed = prev
+    let revealed = prev
       ? Math.max(prevRevealed, msgs.length > 0 && prevRevealed === 0 ? (firstIdx + 1) : 0)
       : (msgs.length > 0 ? (firstIdx + 1) : 0);
+    if (isGalgameMobileActive() && revealed > 0 && msgs.length > 0) {
+      revealed = packGalgameRevealed(msgs, revealed);
+    }
     streamPreview = {
       request_id: pv.request_id,
       stage: pv.stage || 'streaming',
@@ -11415,11 +11690,14 @@
       operation: snapshot?.task?.operation || prev?.operation || null
     };
     if (!fromSnapshot) {
+      const previewRevealedChanged = stagedRevealReqId === pv.request_id && streamPreview.revealed !== prevRevealed;
       if (isFullCurtainMode()) {
         controls();
       } else if (['settling', 'settling_retry'].includes(streamPreview.stage) && msgs.length > 0 && streamPreview.stage1_ready !== false) {
+        if (previewRevealedChanged) render();
         armStagedReveal(streamPreview);
       } else {
+        if (previewRevealedChanged) render();
         controls();
       }
     }
@@ -11434,6 +11712,23 @@
         lastFresh = await api('live/progress', {
           save_epoch: epoch, segment_id: segmentId, revealed: toRevealed, completed: false, catchup: true, compact: true
         });
+        if (!autoComplete && isGalgameMobileActive() && lastFresh?.playback && !lastFresh.playback.completed) {
+          const seg = (lastFresh.history || []).find(t => t.id === segmentId) || lastFresh.history?.[0];
+          const trailing = Math.max(0, Number(seg?.trailing_npc_thought_count) || 0);
+          const curRev = lastFresh.playback.revealed || toRevealed;
+          const total = lastFresh.playback.total || curRev;
+          if (trailing > 0 && curRev < total) {
+            const packedRev = Math.min(total, curRev + trailing);
+            lastFresh = await api('live/progress', {
+              save_epoch: epoch,
+              segment_id: segmentId,
+              revealed: packedRev,
+              completed: false,
+              catchup: packedRev > curRev + 1,
+              compact: true
+            });
+          }
+        }
       }
       if (autoComplete && cache.epoch === epoch && (lastFresh?.playback?.segment_id || snapshot?.playback?.segment_id) === segmentId) {
         const finalTotal = lastFresh?.playback?.total || snapshot?.playback?.total || toRevealed;
@@ -11517,6 +11812,8 @@
       shopCatalog = null;
       shopError = '';
       revealedThoughtIds.clear();
+      collapsedThoughtIds.clear();
+      galgameAttachedThoughts = [];
       stopVoice();
       clearAudioCache();
       audioMessage = null;
@@ -11650,8 +11947,12 @@
     }
     if (!audioMessage && fresh.playback?.revealed) {
       const turn = history.find(t => t.id === fresh.playback.segment_id);
-      const i = fresh.playback.revealed - 1;
-      if (turn?.messages[i]) audioMessage = { m: withContextHint(turn.messages[i], turn.messages, i), id: turn.id + ':' + i };
+      if (turn?.messages?.length) {
+        const i = resolveFocalAudioIndex(turn.messages, Math.min(turn.messages.length, fresh.playback.revealed));
+        if (i >= 0 && turn.messages[i]) {
+          audioMessage = { m: withContextHint(turn.messages[i], turn.messages, i), id: turn.id + ':' + i };
+        }
+      }
     }
     if (prevSegmentId && fresh.playback?.segment_id && fresh.playback.segment_id !== prevSegmentId) {
       const settledTurn = history.find(t => t.id === fresh.playback.segment_id);
@@ -11666,10 +11967,11 @@
       armStagedReveal(streamPreview);
     } else if (!freshActive && prevWasActive && fresh.playback?.segment_id && fresh.playback.segment_id !== prevSegmentId && !seamlessVoiceHandoff && !prevReader) {
       const committedTurn = history.find(t => t.id === fresh.playback.segment_id);
-      const revIdx = Math.max(0, (fresh.playback.revealed || 1) - 1);
-      if (committedTurn?.messages?.[revIdx]) {
+      const revCount = Math.min(committedTurn?.messages?.length || 0, fresh.playback.revealed || 1);
+      const revIdx = committedTurn?.messages?.length ? resolveFocalAudioIndex(committedTurn.messages, revCount) : -1;
+      if (revIdx >= 0 && committedTurn?.messages?.[revIdx]) {
         void speak(withContextHint(committedTurn.messages[revIdx], committedTurn.messages, revIdx), committedTurn.id + ':' + revIdx);
-        schedulePrefetchWindow(committedTurn.messages, committedTurn.id, revIdx + 1);
+        schedulePrefetchWindow(committedTurn.messages, committedTurn.id, Math.max(revIdx + 1, revCount));
       }
     }
     if (shouldShowSettleDoneToast) {
@@ -11745,6 +12047,33 @@
     }
   }
 
+  function syncGalgameBeatOnSwitch() {
+    if (!isGalgameMobileActive()) return;
+    const readerPv = activeReaderPreview();
+    if (readerPv && Array.isArray(readerPv.messages) && readerPv.messages.length > 0) {
+      const packed = packGalgameRevealed(readerPv.messages, Math.max(1, readerPv.revealed || 1));
+      if (packed !== readerPv.revealed) {
+        readerPv.revealed = packed;
+      }
+      return;
+    }
+    const p = snapshot?.playback;
+    if (!p || !p.segment_id || p.completed || !p.revealed || p.revealed >= p.total) return;
+    const seg = current();
+    if (!seg || !Array.isArray(seg.messages) || !seg.messages.length) return;
+    const trailingNpc = Math.max(0, Number(seg.trailing_npc_thought_count) || 0);
+    const hasMainBeat = seg.messages.some(m => !isNpcThoughtMsg(m));
+    let target = p.revealed;
+    if (!hasMainBeat) {
+      target = Math.min(p.total, p.revealed + trailingNpc + 1);
+    } else if (trailingNpc > 0) {
+      target = Math.min(p.total, p.revealed + trailingNpc);
+    }
+    if (target > p.revealed) {
+      void catchUpPlayback(cache.epoch, p.segment_id, p.revealed, target);
+    }
+  }
+
   async function advance(tapCoords = null) {
     const isHiddenNpcThought = isHiddenNpcThoughtMsg;
     const readerPv = activeReaderPreview();
@@ -11758,20 +12087,24 @@
         unlock();
         stopVoice();
         readerPv.revealed += 1;
-        while (
-          readerPv.revealed < readerPv.messages.length
-          && isHiddenNpcThought(readerPv.messages[readerPv.revealed - 1])
-        ) {
-          readerPv.revealed += 1;
+        if (isGalgameMobileActive()) {
+          readerPv.revealed = packGalgameRevealed(readerPv.messages, readerPv.revealed);
+        } else {
+          while (
+            readerPv.revealed < readerPv.messages.length
+            && isHiddenNpcThought(readerPv.messages[readerPv.revealed - 1])
+          ) {
+            readerPv.revealed += 1;
+          }
         }
         render();
         latest();
-        const idx = readerPv.revealed - 1;
-        const m = readerPv.messages[idx];
+        const focusIdx = resolveFocalAudioIndex(readerPv.messages, readerPv.revealed);
+        const m = focusIdx >= 0 ? readerPv.messages[focusIdx] : null;
         if (m && !isHiddenNpcThought(m)) {
-          void speak(withContextHint(m, readerPv.messages, idx), 'preview:' + readerPv.request_id + ':' + idx);
+          void speak(withContextHint(m, readerPv.messages, focusIdx), 'preview:' + readerPv.request_id + ':' + focusIdx);
         }
-        schedulePrefetchWindow(readerPv.messages, 'preview:' + readerPv.request_id, idx + 1);
+        schedulePrefetchWindow(readerPv.messages, 'preview:' + readerPv.request_id, readerPv.revealed);
       } else {
         lastTap = Date.now();
         haptic(10);
@@ -11803,31 +12136,90 @@
     error = '';
     controls();
     const p = snapshot.playback;
-    let revealed = Math.min(p.total, p.revealed + 1);
+    const galMobile = isGalgameMobileActive();
+    const curSegBefore = current();
     let completed = p.revealed === p.total;
+    let revealed = Math.min(p.total, p.revealed + 1);
+    let initialCatchup = false;
+    if (!completed && galMobile) {
+      const leadingNpc = Math.max(0, Number(curSegBefore?.trailing_npc_thought_count) || 0);
+      if (leadingNpc > 0) {
+        revealed = Math.min(p.total, p.revealed + leadingNpc + 1);
+        initialCatchup = revealed > p.revealed + 1;
+      }
+    }
     try {
-      let fresh = await api('live/progress', { save_epoch: cache.epoch, segment_id: p.segment_id, revealed, completed, compact: true });
+      let fresh = await api('live/progress', {
+        save_epoch: cache.epoch,
+        segment_id: p.segment_id,
+        revealed,
+        completed,
+        ...(initialCatchup ? { catchup: true } : {}),
+        compact: true
+      });
       let stepGuard = 0;
-      while (!completed && prefs.thoughtMode === 'host_only' && stepGuard < 12) {
-        stepGuard += 1;
-        const seg = (fresh?.history || []).find(t => t.id === p.segment_id) || fresh?.history?.[0];
-        const newlyRevealed = seg?.messages?.[revealed - 1];
-        if (!isHiddenNpcThought(newlyRevealed)) break;
-        if (revealed < p.total) {
-          revealed += 1;
-          fresh = await api('live/progress', { save_epoch: cache.epoch, segment_id: p.segment_id, revealed, completed: false, compact: true });
-        } else {
-          completed = true;
-          fresh = await api('live/progress', { save_epoch: cache.epoch, segment_id: p.segment_id, revealed: p.total, completed: true, compact: true });
+      if (!completed && galMobile) {
+        while (stepGuard < 12) {
+          stepGuard += 1;
+          const seg = (fresh?.history || []).find(t => t.id === p.segment_id) || fresh?.history?.[0];
+          const newlyRevealed = seg?.messages?.[revealed - 1];
+          const trailingNpc = Math.max(0, Number(seg?.trailing_npc_thought_count) || 0);
+          if (isNpcThoughtMsg(newlyRevealed)) {
+            if (revealed >= p.total) break;
+            const nextRev = Math.min(p.total, revealed + trailingNpc + 1);
+            const useCatchup = nextRev > revealed + 1;
+            revealed = nextRev;
+            fresh = await api('live/progress', {
+              save_epoch: cache.epoch,
+              segment_id: p.segment_id,
+              revealed,
+              completed: false,
+              ...(useCatchup ? { catchup: true } : {}),
+              compact: true
+            });
+            continue;
+          }
+          if (trailingNpc > 0 && revealed < p.total) {
+            const nextRev = Math.min(p.total, revealed + trailingNpc);
+            const useCatchup = nextRev > revealed + 1;
+            revealed = nextRev;
+            fresh = await api('live/progress', {
+              save_epoch: cache.epoch,
+              segment_id: p.segment_id,
+              revealed,
+              completed: false,
+              ...(useCatchup ? { catchup: true } : {}),
+              compact: true
+            });
+          }
           break;
+        }
+      } else {
+        while (!completed && prefs.thoughtMode === 'host_only' && stepGuard < 12) {
+          stepGuard += 1;
+          const seg = (fresh?.history || []).find(t => t.id === p.segment_id) || fresh?.history?.[0];
+          const newlyRevealed = seg?.messages?.[revealed - 1];
+          if (!isHiddenNpcThought(newlyRevealed)) break;
+          if (revealed < p.total) {
+            revealed += 1;
+            fresh = await api('live/progress', { save_epoch: cache.epoch, segment_id: p.segment_id, revealed, completed: false, compact: true });
+          } else {
+            completed = true;
+            fresh = await api('live/progress', { save_epoch: cache.epoch, segment_id: p.segment_id, revealed: p.total, completed: true, compact: true });
+            break;
+          }
         }
       }
       absorb(fresh);
       latest();
       if (!completed) {
-        const turn = current(), m = turn?.messages[revealed - 1];
+        const turn = current();
+        const focusIdx = turn?.messages?.length
+          ? resolveFocalAudioIndex(turn.messages, Math.min(turn.messages.length, revealed))
+          : -1;
+        const m = focusIdx >= 0 ? turn.messages[focusIdx] : null;
         if (m && !isHiddenNpcThought(m)) {
-          void speak(withContextHint(m, turn.messages, revealed - 1), turn.id + ':' + (revealed - 1));
+          void speak(withContextHint(m, turn.messages, focusIdx), turn.id + ':' + focusIdx);
         }
         if (turn?.messages) schedulePrefetchWindow(turn.messages, turn.id, revealed);
       }
@@ -12372,7 +12764,7 @@
       if ($('historyDialog') && !$('historyDialog').open) $('historyDialog').showModal();
       return;
     }
-    if (e.target.closest('button,a,input,textarea,select,summary,details,.is-ink-drying,.subtext-ruby') || getSelection()?.toString()) return;
+    if (e.target.closest('button,a,input,textarea,select,summary,details,.is-ink-drying,.subtext-ruby,.gal-thought-bubble,.gal-thought-pill') || getSelection()?.toString()) return;
     if ($('lorePopover') && !$('lorePopover').hidden) {
       closeLorePopover();
       return;
@@ -12429,6 +12821,7 @@
       prefs.stageMode = (prefs.stageMode || 'galgame') === 'galgame' ? 'stream' : 'galgame';
       galgameExpanded = false;
       savePrefs();
+      if (prefs.stageMode === 'galgame') syncGalgameBeatOnSwitch();
       render();
       controls();
       latest(true);
@@ -13788,6 +14181,17 @@
     }
     if (composerSheetOpen && $('sheetInput')) {
       syncInputHeight($('sheetInput'));
+    }
+    const curMobile = isMobileViewport();
+    if (lastViewportMobile !== null && curMobile !== lastViewportMobile) {
+      lastViewportMobile = curMobile;
+      if (curMobile && (prefs.stageMode || 'galgame') === 'galgame') {
+        syncGalgameBeatOnSwitch();
+      }
+      applyGalgameFocalState();
+      renderGalgameStage(snapshot?.world);
+    } else if (lastViewportMobile === null) {
+      lastViewportMobile = curMobile;
     }
     sizing();
   }
