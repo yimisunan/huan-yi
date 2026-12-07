@@ -7,7 +7,7 @@
      若遇 API 限流或指定 --full-zip / --zip，自动平滑回退到整包 ZIP 模式；
   2. 完整支持 GitHub 的「新增 / 修改 / 删除」三类同步，并校验每个下载文件的 SHA-1 指纹；
   3. 硬保护根目录 .git/（Git 仓库）及本地存档与运行数据（data.json、存档/*、
-     voice_config.json、.cache/fish_api_key.json、.round-runtime/、.scene-chat/、语音仓库/、.env 等），绝不覆盖或删除；
+     voice_config.json、.cache/fish_api_key.json、agy_worker_config.json、.round-runtime/、.scene-chat/、语音仓库/、.env 等），绝不覆盖或删除；
   4. 覆盖或删除前自动备份到 .sync-backup/<时间戳>/（保留最近 5 份），支持 --rollback 一键撤销。
 
 Pydroid 3 用法：
@@ -66,6 +66,7 @@ LOCAL_ONLY_FILES = frozenset({
     TOKEN_FILE,
     '.fish_api_key',
     '.cache/fish_api_key.json',
+    'agy_worker_config.json',
     '.env',
     '.env.local',
 })
