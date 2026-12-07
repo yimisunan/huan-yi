@@ -220,6 +220,43 @@
   let customRuleTab = 'primary', customRuleFoldOpen = false;
   let customRuleDrafts = { primary: null, settlement: null };
   let bridgePrimaryTargetSig = '', bridgePrimarySyncedKey = '', bridgeSettleSlotSig = '', bridgeBindModelSig = '', bridgeBindSyncedKey = '';
+  let agyConfigCache = null, agyConfigLoading = false, agyConfigBusy = false, agyFormSyncedSig = '';
+  const AGY_PROTOCOL_LABELS = { openai: 'OpenAI 兼容', gemini: 'Gemini 原生', anthropic: 'Anthropic' };
+  const AGY_FALLBACK_MODELS = [
+    'gemini-4-neon-high', 'gemini-4-neon-xhigh', 'gemini-4-neon-medium', 'gemini-4-neon-low',
+    'gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low',
+    'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low',
+    'claude-opus-5-5-high', 'claude-opus-5-5-medium', 'claude-opus-5-5-low',
+    'claude-sonnet-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-low'
+  ].map(id => ({ provider_id: 'antigravity', provider_name: 'Antigravity CLI', model_id: id }));
+
+  function isAgyBridgeMode(state = snapshot) {
+    const b = state?.bridge;
+    const bm = state?.bridge_model || b?.model;
+    const pver = String(b?.plugin_version || '');
+    if (pver.endsWith('-agy') || bm?.provider_id === 'antigravity') return true;
+    if (b?.present && pver && !pver.endsWith('-agy')) return false;
+    return Boolean(agyConfigCache?.config_exists);
+  }
+
+  async function loadAgyConfig(force = false) {
+    if (agyConfigLoading && !force) return agyConfigCache;
+    agyConfigLoading = true;
+    try {
+      const data = await api('agy-config');
+      if (data && typeof data === 'object') {
+        agyConfigCache = data;
+        agyFormSyncedSig = '';
+        controls();
+        if ($('worldDialog')?.open && activeHubTab === 'system') renderWorld();
+      }
+      return agyConfigCache;
+    } catch (_) {
+      return agyConfigCache;
+    } finally {
+      agyConfigLoading = false;
+    }
+  }
   let shopCatalog = null, shopBusy = false, shopLoading = false, shopError = '';
 
   function isIntimateActive(w = snapshot?.world) {
@@ -979,12 +1016,16 @@
   function queuedBridgeIssue(state) {
     if (state?.task?.status !== 'queued') return '';
     const b = state.bridge;
+    const isAgy = isAgyBridgeMode(state);
+    const name = isAgy ? 'Antigravity 引擎' : 'Operit 桥接';
     const controlError = b?.control?.status === 'failed' ? b.control.error : '';
-    if (b?.last_error || controlError) return '行动尚未开始 · 桥接错误：' + (b.last_error || controlError);
-    if (!b?.present) return '行动尚未开始 · Operit 桥接未连接，请在 Operit 开启故事桥接；可取消退还。';
-    if (b.phase === 'starting') return '行动尚未开始 · Operit 桥接正在启动……';
-    if (!b.running || b.phase === 'paused') return '行动尚未开始 · Operit 桥接未启动或已暂停；可取消退还。';
-    if (b.phase === 'error') return '行动尚未开始 · Operit 桥接运行异常，请查看连接详情。';
+    if (b?.last_error || controlError) return '行动尚未开始 · ' + name + '错误：' + (b.last_error || controlError);
+    if (!b?.present) return isAgy
+      ? '行动尚未开始 · Antigravity 引擎未连接，请点手机桌面「深渊天平-一键启动」或启动 agy_story_worker.py；可取消退还。'
+      : '行动尚未开始 · Operit 桥接未连接，请在 Operit 开启故事桥接；可取消退还。';
+    if (b.phase === 'starting') return '行动尚未开始 · ' + name + '正在启动……';
+    if (!b.running || b.phase === 'paused') return '行动尚未开始 · ' + name + '未启动或已暂停；可取消退还。';
+    if (b.phase === 'error') return '行动尚未开始 · ' + name + '运行异常，请查看连接详情。';
     return '';
   }
 
@@ -3817,6 +3858,7 @@
 
     const bridge = snapshot?.bridge;
     const bridgeOnline = !!snapshot?.bridge_connected;
+    const isAgy = isAgyBridgeMode(snapshot);
     const isOlderSemver = (cur, target) => {
       if (!cur || !target || cur === target) return false;
       const a = String(cur).split('.').map(n => parseInt(n, 10) || 0);
@@ -3827,24 +3869,38 @@
       }
       return false;
     };
-    const pluginOutdated = !!(
+    const pluginOutdated = !isAgy && !!(
       bridge?.plugin_version
       && bridge?.expected_plugin_version
       && isOlderSemver(bridge.plugin_version, bridge.expected_plugin_version)
     );
+    for (const el of document.querySelectorAll('#connectionDialog .agy-only-block')) el.hidden = !isAgy;
+    for (const el of document.querySelectorAll('#connectionDialog .operit-only-block')) el.hidden = isAgy;
+    if ($('connectionEyebrow')) $('connectionEyebrow').textContent = isAgy ? 'Antigravity 独立引擎' : '本地服务';
+    if ($('connectionTitle')) $('connectionTitle').textContent = isAgy ? '引擎与模型设置' : '连接与桥接';
+    if ($('bridgeStart')) $('bridgeStart').textContent = isAgy ? '恢复接单' : '启动桥接';
+    if ($('bridgeStop')) $('bridgeStop').textContent = isAgy ? '暂停接单' : '暂停桥接';
+    if ($('connectionFooterHint')) {
+      $('connectionFooterHint').textContent = isAgy
+        ? '当前使用 Termux Antigravity 独立引擎（已脱离 Operit 2）；手机桌面点「深渊天平-一键启动 / 一键停止」单点启停，网页端修改配置会实时热重载。'
+        : '保持 Operit 小窗可见；也可直接在 Operit 左侧插件栏打开「故事桥接」原生设置页，双端参数实时同步。';
+    }
     $('bridgeDot')?.classList.toggle('is-online', bridgeOnline);
-    $('bridgeInfo').textContent = (bridgeOnline ? '桥接已连接' : '桥接未连接')
-      + (snapshot?.bridge_model ? ' · ' + snapshot.bridge_model.model_id : '')
+    $('bridgeInfo').textContent = (isAgy
+      ? (bridgeOnline ? 'Antigravity 引擎已连接' : 'Antigravity 引擎未连接')
+      : (bridgeOnline ? '桥接已连接' : '桥接未连接'))
+      + (snapshot?.bridge_model ? ' · ' + snapshot.bridge_model.model_id : (isAgy && agyConfigCache?.primary?.model_id ? ' · ' + agyConfigCache.primary.model_id : ''))
       + (bridge?.plugin_version ? ' (v' + bridge.plugin_version + ')' : '')
       + (pluginOutdated ? ' · 有新版 v' + bridge.expected_plugin_version + ' 待在 Operit 导入' : '')
       + (bridge?.last_error ? ' · ' + bridge.last_error : '');
     const session = bridge?.session;
     const waiting = bridge?.control?.status === 'requested';
     const sessionBusy = posting || isAct || bridge?.busy || waiting || !bridge?.present || !session;
+    const agyEditableBusy = posting || isAct || agyConfigBusy || bridge?.busy;
     const sessionPolicy = $('storySessionPolicy');
     if (sessionPolicy) {
-      sessionPolicy.disabled = !!sessionBusy;
-      sessionPolicy.value = session?.policy || 'continuous';
+      sessionPolicy.disabled = isAgy ? !!agyEditableBusy : !!sessionBusy;
+      sessionPolicy.value = (isAgy && !bridge?.present ? agyConfigCache?.session?.policy : session?.policy) || 'continuous';
     }
     if ($('storySessionReset')) $('storySessionReset').disabled = !!sessionBusy;
     if ($('storyCleanupOldChats')) $('storyCleanupOldChats').disabled = !!sessionBusy;
@@ -3854,7 +3910,9 @@
       autoDelSel.value = bridge?.auto_delete_old_chats === false ? 'off' : 'on';
     }
     const maxTurnsSel = $('storyMaxTurns');
-    const curMaxTurns = typeof session?.max_turns === 'number' && session.max_turns >= 2 ? session.max_turns : 10;
+    const curMaxTurns = (isAgy && !bridge?.present && typeof agyConfigCache?.session?.max_turns === 'number')
+      ? agyConfigCache.session.max_turns
+      : (typeof session?.max_turns === 'number' && session.max_turns >= 2 ? session.max_turns : 10);
     if (maxTurnsSel) {
       const turnVal = String(curMaxTurns);
       if (!Array.from(maxTurnsSel.options).some(o => o.value === turnVal)) {
@@ -3863,29 +3921,36 @@
         opt.textContent = '每 ' + turnVal + ' 轮自动开干净新会话';
         maxTurnsSel.append(opt);
       }
-      maxTurnsSel.disabled = !!sessionBusy;
+      maxTurnsSel.disabled = isAgy ? !!agyEditableBusy : !!sessionBusy;
       maxTurnsSel.value = turnVal;
+    }
+    if ($('storySessionHelp')) {
+      $('storySessionHelp').textContent = isAgy
+        ? '重试沿用当前常驻 agy 会话；换场、撤回、修改 HTML 自定义规则或增删 .agent/rules/ 文件时会自动切换干净新会话并回收旧进程。'
+        : '重试沿用当前会话；换场、撤回或满轮时新会话携带正式记忆，废弃旧窗可自动清理，绝不动个人聊天。';
     }
     const turnNote = typeof session?.turn_count === 'number'
       ? ' · 本会话 ' + session.turn_count + '/' + curMaxTurns + ' 轮'
       : '';
     const lc = bridge?.last_cleanup;
-    const cleanupNote = (lc && typeof lc === 'object' && lc.at)
+    const cleanupNote = (!isAgy && lc && typeof lc === 'object' && lc.at)
       ? (lc.error ? (' · 上次清理失败：' + lc.error) : (' · 上次清理 ' + (lc.deleted || 0) + ' 个旧窗'))
       : '';
     const upgradeNote = pluginOutdated
       ? ' · 请导入 scene_chat_dev/artifacts/故事桥接-continuous-' + bridge.expected_plugin_version + '.toolpkg'
       : '';
     if ($('storySessionStatus')) $('storySessionStatus').textContent = bridge?.control?.status === 'failed' ? bridge.control.error
-      : waiting ? '正在应用桥接设置…'
-      : !session ? '会话控制需要新版桥接与 Python 服务。'
-      : (session.chat_id ? '当前会话 ' + session.chat_id.slice(0, 8) : '下次行动建立新会话')
+      : waiting ? '正在应用设置…'
+      : !session ? (isAgy ? '引擎未在线（离线修改会话策略与轮数仍会保存至本地配置，启动后生效）。' : '会话控制需要新版桥接与 Python 服务。')
+      : (session.chat_id ? '当前会话 ' + session.chat_id.slice(0, 14) : '下次行动建立新会话')
         + turnNote
         + (session.reset_reason ? ' · ' + session.reset_reason : '')
         + cleanupNote
         + upgradeNote;
 
-    const availModels = Array.isArray(bridge?.available_models) ? bridge.available_models : [];
+    const availModels = Array.isArray(bridge?.available_models) && bridge.available_models.length
+      ? bridge.available_models
+      : (isAgy ? AGY_FALLBACK_MODELS : []);
     const funcBindings = Array.isArray(bridge?.function_bindings) ? bridge.function_bindings : [];
     const bindingBySlot = new Map(funcBindings.map(b => [b.function_type, b]));
     const slotOptionText = slot => {
@@ -3911,36 +3976,83 @@
       return sig;
     };
 
-    const hasCatalogApi = typeof bridge?.primary_model_mode === 'string';
+    const hasCatalogApi = isAgy || typeof bridge?.primary_model_mode === 'string';
     const primaryTargetSel = $('storyPrimaryTarget');
     const primaryBindBtn = $('storyBindPrimaryBtn');
-    if ($('storyPrimaryBadge')) $('storyPrimaryBadge').textContent = 'CHAT 槽';
+    if ($('storyPrimaryBadge')) $('storyPrimaryBadge').textContent = isAgy ? 'Antigravity CLI' : 'CHAT 槽';
+    if ($('storyPrimaryTargetLabel')) {
+      $('storyPrimaryTargetLabel').textContent = isAgy ? '切换 Antigravity 前景主模型' : '直接修改「CHAT」槽绑定的主模型';
+    }
+    if (primaryBindBtn) primaryBindBtn.textContent = isAgy ? '应用' : '绑定';
+    if ($('storyPrimaryHint')) {
+      $('storyPrimaryHint').textContent = isAgy
+        ? '前景演播由 Termux 本地 Antigravity CLI 常驻流式会话直驱，剧场 HTML 主模型自定义规则实时生效。'
+        : '原生自托管模式已剥离角色卡依赖，前景演播默认跟随 Operit 的 CHAT 功能槽（保存后同步更新全局 CHAT 槽；也可在 Operit 单聊输入框临时切模型）。';
+    }
     if (primaryTargetSel) {
       const primaryOpts = availModels.length
-        ? availModels.map(m => ({ value: pairKey(m.provider_id, m.model_id), label: m.model_id + ' · ' + m.provider_name }))
-        : [{ value: '', label: hasCatalogApi ? '未检测到 Operit 已配置模型' : '升级 v2.2.0 桥接插件后可改绑' }];
+        ? availModels.map(m => ({ value: pairKey(m.provider_id, m.model_id), label: isAgy ? m.model_id : (m.model_id + ' · ' + m.provider_name) }))
+        : [{ value: '', label: hasCatalogApi ? '未检测到已配置模型' : '升级 v2.2.0 桥接插件后可改绑' }];
       const curChatBind = bindingBySlot.get('CHAT');
       const curChatPair = curChatBind
         ? pairKey(curChatBind.provider_id, curChatBind.model_id)
-        : pairKey(snapshot?.bridge_model?.provider_id, snapshot?.bridge_model?.model_id);
+        : (snapshot?.bridge_model?.model_id
+          ? pairKey(snapshot.bridge_model.provider_id, snapshot.bridge_model.model_id)
+          : (isAgy && agyConfigCache?.primary?.model_id ? pairKey('antigravity', agyConfigCache.primary.model_id) : ''));
       const shouldResetPrimary = bridgePrimarySyncedKey !== curChatPair;
       bridgePrimaryTargetSig = syncSelectOptions(primaryTargetSel, primaryOpts, bridgePrimaryTargetSig, shouldResetPrimary ? curChatPair : '');
       if (shouldResetPrimary) bridgePrimarySyncedKey = curChatPair;
-      primaryTargetSel.disabled = !!sessionBusy || !hasCatalogApi || !availModels.length;
-      if (primaryBindBtn) primaryBindBtn.disabled = !!sessionBusy || !hasCatalogApi || !availModels.length || !primaryTargetSel.value;
+      primaryTargetSel.disabled = isAgy ? !!agyEditableBusy : (!!sessionBusy || !hasCatalogApi || !availModels.length);
+      if (primaryBindBtn) primaryBindBtn.disabled = (isAgy ? !!agyEditableBusy : (!!sessionBusy || !hasCatalogApi || !availModels.length)) || !primaryTargetSel.value;
+    }
+    if (isAgy && agyConfigCache?.primary) {
+      const prToggle = $('agyProjectRulesToggle');
+      if (prToggle) {
+        prToggle.value = agyConfigCache.primary.include_project_rules === false ? 'off' : 'on';
+        prToggle.disabled = !!agyEditableBusy;
+      }
+      const chipsHost = $('agyProjectRulesChips');
+      if (chipsHost) {
+        const files = Array.isArray(agyConfigCache.primary.project_rules_files) ? agyConfigCache.primary.project_rules_files : [];
+        const sig = (agyConfigCache.primary.include_project_rules === false ? '0:' : '1:') + files.join('|');
+        if (chipsHost.dataset.sig !== sig) {
+          chipsHost.dataset.sig = sig;
+          chipsHost.textContent = '';
+          if (agyConfigCache.primary.include_project_rules === false) {
+            chipsHost.append(node('span', 'agy-rule-chip is-empty', '已关闭 .agent/rules/ 同步'));
+          } else if (!files.length) {
+            chipsHost.append(node('span', 'agy-rule-chip is-empty', '.agent/rules/ 当前无 .md 文件'));
+          } else {
+            chipsHost.append(node('span', 'agy-rule-chip is-empty', '当前自动读取：'));
+            for (const fn of files) chipsHost.append(node('span', 'agy-rule-chip', fn));
+          }
+        }
+      }
     }
     if ($('storyPrimaryStatus')) {
       const bm = snapshot?.bridge_model;
-      $('storyPrimaryStatus').textContent = !bridge?.present ? '桥接未连接，请在 Operit 开启故事桥接。'
-        : !hasCatalogApi ? '导入 v2.2.0 故事桥接插件后，可在此与 Operit 插件设置页双端切换主/副模型。'
-        : bm ? '当前主模型：' + bm.model_id + ' · ' + bm.provider_name + '（CHAT 槽 · 原生自托管）'
-        : '主模型未解析，请先在 Operit 绑定 CHAT 功能槽模型。';
+      if (isAgy) {
+        const curMid = bm?.model_id || agyConfigCache?.primary?.model_id || 'gemini-4-neon-high';
+        $('storyPrimaryStatus').textContent = bridge?.present
+          ? '当前主模型：' + curMid + ' · Antigravity CLI（常驻流式）'
+          : '已配置主模型：' + curMid + '（引擎未在线，启动「深渊天平-一键启动」后生效）';
+      } else {
+        $('storyPrimaryStatus').textContent = !bridge?.present ? '桥接未连接，请在 Operit 开启故事桥接。'
+          : !hasCatalogApi ? '导入 v2.2.0 故事桥接插件后，可在此与 Operit 插件设置页双端切换主/副模型。'
+          : bm ? '当前主模型：' + bm.model_id + ' · ' + bm.provider_name + '（CHAT 槽 · 原生自托管）'
+          : '主模型未解析，请先在 Operit 绑定 CHAT 功能槽模型。';
+      }
     }
 
     const dualSel = $('storyDualStage');
     const hasDualFlag = typeof bridge?.dual_stage === 'boolean';
-    const isDual = bridge?.dual_stage !== false;
-    if ($('storyDualBadge')) $('storyDualBadge').textContent = isDual ? '双阶段流式' : '单阶段精简';
+    const isDual = isAgy ? true : (bridge?.dual_stage !== false);
+    const agySettle = agyConfigCache?.settlement;
+    if ($('storyDualBadge')) {
+      $('storyDualBadge').textContent = isAgy
+        ? (AGY_PROTOCOL_LABELS[agySettle?.protocol] || '独立 API 直连')
+        : (isDual ? '双阶段流式' : '单阶段精简');
+    }
     if (dualSel) {
       dualSel.disabled = !!sessionBusy || !hasDualFlag;
       dualSel.value = isDual ? 'dual' : 'single';
@@ -3949,7 +4061,7 @@
 
     const settleSlot = bridge?.settlement_function_type || 'SUMMARY';
     const settleSlotSel = $('storySettlementSlot');
-    if (settleSlotSel) {
+    if (!isAgy && settleSlotSel) {
       const slotOpts = Array.from(new Set([...BRIDGE_BASE_SLOTS, ...funcBindings.map(b => b.function_type)]))
         .map(slot => ({ value: slot, label: slotOptionText(slot) }));
       bridgeSettleSlotSig = syncSelectOptions(settleSlotSel, slotOpts, bridgeSettleSlotSig, settleSlot);
@@ -3957,8 +4069,8 @@
     }
     const bindModelSel = $('storyBindSlotModel');
     const bindBtn = $('storyBindSlotBtn');
-    if ($('storyBindSlotLabel')) $('storyBindSlotLabel').textContent = '直接修改「' + settleSlot + '」槽绑定的模型';
-    if (bindModelSel) {
+    if (!isAgy && $('storyBindSlotLabel')) $('storyBindSlotLabel').textContent = '直接修改「' + settleSlot + '」槽绑定的模型';
+    if (!isAgy && bindModelSel) {
       const modelOpts = availModels.length
         ? availModels.map(m => ({ value: pairKey(m.provider_id, m.model_id), label: m.model_id + ' · ' + m.provider_name }))
         : [{ value: '', label: hasCatalogApi ? '未检测到 Operit 已配置模型' : '升级 v2.1.0 桥接插件后可改绑' }];
@@ -3967,23 +4079,57 @@
       const syncMarker = settleSlot + '|' + curBindPair;
       const shouldResetVal = bridgeBindSyncedKey !== syncMarker;
       bridgeBindModelSig = syncSelectOptions(bindModelSel, modelOpts, bridgeBindModelSig, shouldResetVal ? curBindPair : '');
-      if (shouldResetVal && curBindPair) bridgeBindSyncedKey = syncMarker;
-      else if (shouldResetVal && !curBindPair) bridgeBindSyncedKey = syncMarker;
+      if (shouldResetVal) bridgeBindSyncedKey = syncMarker;
       bindModelSel.disabled = !!sessionBusy || !hasCatalogApi || !availModels.length;
       if (bindBtn) bindBtn.disabled = !!sessionBusy || !hasCatalogApi || !availModels.length || !bindModelSel.value;
     }
-    const settleThinkMode = ['auto', 'off', 'on'].includes(bridge?.settlement_thinking_mode)
-      ? bridge.settlement_thinking_mode
-      : (bridge?.settlement_thinking ? 'on' : 'auto');
+
+    if (isAgy && agySettle) {
+      const cfgSig = JSON.stringify([agySettle.protocol, agySettle.base_url, agySettle.model_id, agySettle.api_key_masked, agySettle.thinking_mode]);
+      if (agyFormSyncedSig !== cfgSig) {
+        agyFormSyncedSig = cfgSig;
+        if ($('agySettleProtocol')) $('agySettleProtocol').value = agySettle.protocol || 'openai';
+        if ($('agySettleBaseUrl')) $('agySettleBaseUrl').value = agySettle.base_url || '';
+        if ($('agySettleModelId')) $('agySettleModelId').value = agySettle.model_id || '';
+        if ($('agySettleApiKey')) {
+          $('agySettleApiKey').placeholder = agySettle.api_key_configured
+            ? '已保存：' + agySettle.api_key_masked + '（留空保持不变）'
+            : '请输入副模型 API Key';
+        }
+      }
+      for (const id of ['agySettleProtocol', 'agySettleBaseUrl', 'agySettleModelId', 'agySettleApiKey', 'agySaveSettleBtn', 'agyTestSettleBtn']) {
+        if ($(id)) $(id).disabled = !!agyEditableBusy;
+      }
+    }
+
+    const settleThinkMode = isAgy
+      ? (['auto', 'off', 'on'].includes(agySettle?.thinking_mode)
+        ? agySettle.thinking_mode
+        : (['auto', 'off', 'on'].includes(bridge?.settlement_thinking_mode) ? bridge.settlement_thinking_mode : 'auto'))
+      : (['auto', 'off', 'on'].includes(bridge?.settlement_thinking_mode)
+        ? bridge.settlement_thinking_mode
+        : (bridge?.settlement_thinking ? 'on' : 'auto'));
     const thinkSel = $('storySettlementThinkingMode');
     if (thinkSel) {
       thinkSel.value = settleThinkMode;
-      thinkSel.disabled = !!sessionBusy || !hasCatalogApi;
+      thinkSel.disabled = isAgy ? !!agyEditableBusy : (!!sessionBusy || !hasCatalogApi);
+    }
+    if ($('storySettlementThinkHint')) {
+      $('storySettlementThinkHint').textContent = isAgy
+        ? '首轮默认免思考极速结算，遇校验失败重试自动提权开启思考；剧场 HTML 副模型自定义规则同步生效。'
+        : 'Operit 2 接口仅提供思考开关；若需细调思考深度可在 Operit 模型参数页配置。';
     }
 
     const settleEl = $('storySettlementStatus');
     if (settleEl) {
-      if (!bridge?.present) settleEl.textContent = '桥接未连接，请在 Operit 开启故事桥接。';
+      if (isAgy) {
+        const smId = agySettle?.model_id || bridge?.settlement_model?.model_id || '';
+        const protoLbl = AGY_PROTOCOL_LABELS[agySettle?.protocol] || 'OpenAI 兼容';
+        const thinkLabel = settleThinkMode === 'auto' ? '·智能思考' : settleThinkMode === 'on' ? '·深度思考' : '·非思考';
+        settleEl.textContent = smId
+          ? '当前副模型（' + protoLbl + thinkLabel + '）：' + smId + (agySettle?.api_key_configured ? ' · 密钥已保存' : ' · ⚠️ 未填 API Key')
+          : '尚未填写副模型 ID 与 API Key，请在上方配置后点「保存副模型配置」。';
+      } else if (!bridge?.present) settleEl.textContent = '桥接未连接，请在 Operit 开启故事桥接。';
       else if (!hasDualFlag) settleEl.textContent = '导入 v2.1.4 故事桥接插件后可启用双阶段流式与副模型后台结算。';
       else if (!isDual) settleEl.textContent = '当前使用单阶段精简模式（v2 前缀缓存，单次返回完整 JSON）。';
       else {
@@ -10067,15 +10213,26 @@
       return pane;
     }
 
-    // Sub-tab 4: Bridge & Maintenance
+    // Sub-tab 4: Engine & Maintenance
+    const isAgy = isAgyBridgeMode(snapshot);
+    if (!agyConfigCache && !agyConfigLoading) void loadAgyConfig();
     const srvGroup = node('section', 'pref-group');
-    srvGroup.append(node('h3', '', '本地服务与桥接'));
+    srvGroup.append(node('h3', '', isAgy ? 'Antigravity 独立引擎与维护' : '本地服务与桥接'));
 
     const bRow = node('div', 'pref-row');
     const bLbl = node('div', 'pref-row-label');
+    const curPrimary = snapshot?.bridge_model?.model_id || agyConfigCache?.primary?.model_id || '';
+    const curSettle = agyConfigCache?.settlement?.model_id || snapshot?.bridge?.settlement_model?.model_id || '';
+    const subDesc = isAgy
+      ? (curPrimary
+        ? ('主模型：' + curPrimary + (curSettle ? ' · 副模型：' + curSettle : ' · 副模型待配置'))
+        : '请在手机桌面点「深渊天平-一键启动」拉起 Termux 引擎')
+      : (snapshot?.bridge_model ? ('当前模型：' + snapshot.bridge_model.model_id) : '请在 Operit 保持故事桥接开启');
     bLbl.append(
-      node('strong', '', snapshot?.bridge_connected ? 'Operit 桥接已就绪' : 'Operit 桥接未连接'),
-      node('span', '', snapshot?.bridge_model ? ('当前模型：' + snapshot.bridge_model.model_id) : '请在 Operit 保持故事桥接开启')
+      node('strong', '', isAgy
+        ? (snapshot?.bridge_connected ? 'Antigravity 引擎已就绪' : 'Antigravity 引擎未连接')
+        : (snapshot?.bridge_connected ? 'Operit 桥接已就绪' : 'Operit 桥接未连接')),
+      node('span', '', subDesc)
     );
     const dot = node('span', 'status-beacon' + (snapshot?.bridge_connected ? ' is-online' : ''));
     bRow.append(bLbl, dot);
@@ -10088,7 +10245,7 @@
     syncBtn.type = 'button';
     syncBtn.onclick = async () => { haptic(8); await restore(); toast('已同步最新进度'); };
 
-    const diagBtn = node('button', 'btn-outline', '桥接控制与诊断');
+    const diagBtn = node('button', 'btn-outline', isAgy ? '引擎与模型设置' : '桥接控制与诊断');
     diagBtn.type = 'button';
     diagBtn.onclick = () => {
       haptic(8);
@@ -10225,8 +10382,13 @@
       bridge: snapshot?.bridge,
       model: snapshot?.bridge_model
     }, null, 2);
+    if ($('agySettleTestResult')) {
+      $('agySettleTestResult').textContent = '';
+      $('agySettleTestResult').classList.remove('is-ok', 'is-err');
+    }
     controls();
     $('connectionDialog').showModal();
+    void loadAgyConfig(true);
   }
 
   function latest(instant = false) {
@@ -12984,9 +13146,36 @@
     return { provider_id: val.slice(0, idx), model_id: val.slice(idx + 2) };
   }
 
-  $('storySessionPolicy').onchange = event => sendBridgeControl(
-    { action: 'session_policy', session_policy: event.target.value }, '已请求更新会话方式'
-  );
+  async function saveAgyConfigPatch(patch, okMessage) {
+    if (agyConfigBusy || posting) return null;
+    agyConfigBusy = true; haptic(10); controls();
+    try {
+      const updated = await api('agy-config', patch);
+      if (updated && typeof updated === 'object') {
+        agyConfigCache = updated;
+        agyFormSyncedSig = '';
+      }
+      if (okMessage) toast(okMessage);
+      return updated;
+    } catch (e) {
+      error = e.message;
+      toast('保存失败：' + e.message);
+      return null;
+    } finally {
+      agyConfigBusy = false;
+      await restore({ preserveError: true });
+    }
+  }
+
+  $('storySessionPolicy').onchange = event => {
+    const val = event.target.value;
+    if (isAgyBridgeMode()) {
+      void saveAgyConfigPatch({ session: { policy: val } }, '已更新会话策略（热重载生效）');
+      if (snapshot?.bridge?.present) void sendBridgeControl({ action: 'session_policy', session_policy: val });
+      return;
+    }
+    void sendBridgeControl({ action: 'session_policy', session_policy: val }, '已请求更新会话方式');
+  };
   $('storySessionReset').onclick = () => sendBridgeControl(
     { action: 'reset_session' }, '已请求下次行动新建干净会话'
   );
@@ -13008,20 +13197,102 @@
     $('storyMaxTurns').onchange = event => {
       const n = Number(event.target.value);
       if (!Number.isInteger(n) || n < 2 || n > 30) return;
+      if (isAgyBridgeMode()) {
+        void saveAgyConfigPatch({ session: { max_turns: n } }, '防漂移自动切窗已设为每 ' + n + ' 轮');
+        if (snapshot?.bridge?.present) void sendBridgeControl({ action: 'max_turns', max_turns: n });
+        return;
+      }
       void sendBridgeControl({ action: 'max_turns', max_turns: n }, '已请求将防漂移切窗设为每 ' + n + ' 轮');
     };
   }
   if ($('storyBindPrimaryBtn')) {
     $('storyBindPrimaryBtn').onclick = () => {
       const parsed = parseModelPair($('storyPrimaryTarget')?.value);
-      if (!parsed) { error = '请先选择要绑定到 CHAT 槽的主模型。'; controls(); return; }
+      if (!parsed) { error = '请先选择要切换的主模型。'; controls(); return; }
       bridgePrimarySyncedKey = '';
+      if (isAgyBridgeMode()) {
+        void saveAgyConfigPatch({ primary: { model_id: parsed.model_id } }, '已切换 Antigravity 主模型为 ' + parsed.model_id);
+        return;
+      }
       void sendBridgeControl({
         action: 'bind_function_slot',
         slot: 'CHAT',
         provider_id: parsed.provider_id,
         model_id: parsed.model_id,
       }, '已将 CHAT 槽主模型绑定为 ' + parsed.model_id);
+    };
+  }
+  if ($('agyProjectRulesToggle')) {
+    $('agyProjectRulesToggle').onchange = event => {
+      const enabled = event.target.value !== 'off';
+      void saveAgyConfigPatch(
+        { primary: { include_project_rules: enabled } },
+        enabled ? '已开启 .agent/rules/ 自动同步（下回合切新会话生效）' : '已关闭 .agent/rules/ 同步'
+      );
+    };
+  }
+  if ($('agyToggleKeyVis')) {
+    $('agyToggleKeyVis').onclick = () => {
+      const inp = $('agySettleApiKey');
+      if (!inp) return;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      $('agyToggleKeyVis').textContent = show ? '隐藏' : '显示';
+    };
+  }
+  if ($('agySaveSettleBtn')) {
+    $('agySaveSettleBtn').onclick = async () => {
+      const protocol = $('agySettleProtocol')?.value || 'openai';
+      const base_url = ($('agySettleBaseUrl')?.value || '').trim();
+      const model_id = ($('agySettleModelId')?.value || '').trim();
+      const api_key = ($('agySettleApiKey')?.value || '').trim();
+      const thinking_mode = $('storySettlementThinkingMode')?.value || 'auto';
+      const payload = { protocol, base_url, model_id, thinking_mode };
+      if (api_key) payload.api_key = api_key;
+      const saved = await saveAgyConfigPatch({ settlement: payload }, '副模型配置已保存并触发热重载');
+      if (saved && $('agySettleApiKey')) $('agySettleApiKey').value = '';
+    };
+  }
+  if ($('agyTestSettleBtn')) {
+    $('agyTestSettleBtn').onclick = async () => {
+      if (agyConfigBusy) return;
+      const resEl = $('agySettleTestResult');
+      agyConfigBusy = true; haptic(8); controls();
+      if (resEl) {
+        resEl.classList.remove('is-ok', 'is-err');
+        resEl.textContent = '正在测试副模型连通性…';
+      }
+      try {
+        const body = {
+          protocol: $('agySettleProtocol')?.value || 'openai',
+          base_url: ($('agySettleBaseUrl')?.value || '').trim(),
+          model_id: ($('agySettleModelId')?.value || '').trim(),
+          api_key: ($('agySettleApiKey')?.value || '').trim(),
+        };
+        const out = await VoiceClient.requestJson('/api/story/agy-config/test-settlement', {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'X-Story-Client': '1', 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }, 35000);
+        if (resEl) {
+          if (out?.ok) {
+            resEl.classList.add('is-ok');
+            resEl.textContent = '✅ 连通正常 · ' + (out.latency_ms || 0) + 'ms · ' + (out.model_id || body.model_id);
+          } else {
+            resEl.classList.add('is-err');
+            resEl.textContent = '❌ 连通失败：' + (out?.error || '未知错误');
+          }
+        }
+      } catch (e) {
+        if (resEl) {
+          resEl.classList.add('is-err');
+          resEl.textContent = '❌ 测试请求异常：' + e.message;
+        }
+      } finally {
+        agyConfigBusy = false;
+        controls();
+      }
     };
   }
   if ($('storyPrimaryTarget')) {
@@ -13062,8 +13333,12 @@
     $('storySettlementThinkingMode').onchange = event => {
       const mode = ['auto', 'off', 'on'].includes(event.target.value) ? event.target.value : 'auto';
       const msg = mode === 'auto'
-        ? '已请求设为智能自适应思考（重试自动升档）'
-        : mode === 'on' ? '已请求设为副模型常开深度思考' : '已请求设为副模型常关非思考（最快）';
+        ? '已设为智能自适应思考（重试自动升档）'
+        : mode === 'on' ? '已设为副模型常开深度思考' : '已设为副模型常关非思考（最快）';
+      if (isAgyBridgeMode()) {
+        void saveAgyConfigPatch({ settlement: { thinking_mode: mode } }, msg);
+        return;
+      }
       void sendBridgeControl({
         action: 'settlement_thinking',
         settlement_thinking_mode: mode,
@@ -13605,6 +13880,7 @@
   render();
   void loadVoiceConfig().catch(() => null);
   void loadAudioAssets().catch(() => null);
+  void loadAgyConfig().catch(() => null);
   connectSSE();
   void restore();
   setInterval(() => { if (!document.hidden && !sseOpen) void restore(); }, 15000);

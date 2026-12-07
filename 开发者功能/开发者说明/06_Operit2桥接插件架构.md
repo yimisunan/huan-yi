@@ -172,7 +172,7 @@ python3 scene_chat_dev/build.py
    - 复用 `story_compiler.parse_stream_story()` 实时解析流式增量推送 `/worker/<key>/stream`，完整保留流式演播、TTS 预热与 `stage1_checkpoint` 断点保底；提交审计携带 `api: "agy_local_worker"`，经 `interaction_runtime.LIVE_BRIDGE_APIS` 核验落盘。
 2. **Stage 2 后台副模型（`call_settlement_api()`）**：
    - 原生支持 `openai`（`/chat/completions`）、`gemini`（`:generateContent`）与 `anthropic`（`/v1/messages`）三种独立 API 协议，原样发送 `settlement_spec.system_prompt`（含剧场 HTML 副模型自定义规则）与 `settleUser`；内置标准客户端 `User-Agent` 防 Cloudflare `Error 1010`，完整复刻 `auto`/`on`/`off` 思考模式、JSON 容错提取与 3 次自动重试。
-3. **网页端控制与稳定性加固**：
-   - 自动拉取 `agy models` 上报 `available_models`，支持在剧场网页端直接切换主模型、调整副模型思考模式、修改防漂移轮数与重置会话；
+3. **网页端专属控制界面、实时热重载与稳定性加固**：
+   - 自动拉取 `agy models` 上报 `available_models`，剧场前端 `#connectionDialog` 与「系统设置 → 连接与维护」自动识别 Antigravity 模式（隐藏 Operit 专属槽位绑定与旧窗清理控件，若切回 Operit 2 则自动恢复）：支持在网页直接切换主模型、开关 `.agent/rules/*.md` 同步并实时预览已载入规则文件徽标、直配副模型协议 / Base URL / Model ID / 脱敏 API Key / 思考策略、一键测试副模型连通（`GET/POST /api/story/agy-config`、`POST /api/story/agy-config/test-settlement`）；Worker 监听 `agy_worker_config.json` `mtime` 变更实时热重载（主模型或规则变更自动切新会话）。
    - 启动时经 `resolve_agy_bin()` 校验可执行 `agy` 绝对路径，采用 Termux 原生 ext4 `tempfile.gettempdir()/agy_story_worker.lock` 单实例 `flock` 防止双开抢单，并在心跳/流式推送遇 `HTTP 409`（玩家取消任务）时秒级中止当前 `agy` 子进程释放待命。
-   - 配套配置模板见 [`agy_worker_config.example.json`](../../agy_worker_config.example.json)（实机密钥写于受 `.gitignore` 保护的 `agy_worker_config.json`），支持 `python3 agy_story_worker.py --check` 一键自检。
+   - 配套配置模板见 [`agy_worker_config.example.json`](../../agy_worker_config.example.json)（实机密钥写于受 `.gitignore` 与 `一键同步GitHub.py` 双重硬保护的 `agy_worker_config.json`），支持 `python3 agy_story_worker.py --check` 一键自检。

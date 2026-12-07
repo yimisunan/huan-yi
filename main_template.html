@@ -772,8 +772,8 @@
     <div class="sheet-handle" aria-hidden="true"><span></span></div>
     <div class="dialog-head">
       <div class="dialog-title-group">
-        <span class="eyebrow">本地服务</span>
-        <h2>连接与桥接</h2>
+        <span id="connectionEyebrow" class="eyebrow">本地服务</span>
+        <h2 id="connectionTitle">连接与桥接</h2>
       </div>
       <button type="button" class="close-btn" data-close aria-label="关闭">
         <svg viewBox="0 0 24 24" class="hud-svg"><path d="M6 6 18 18M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -790,19 +790,29 @@
         <a href="/admin" target="_blank" rel="noopener" class="btn-outline">声学工坊</a>
       </div>
 
-      <details class="bridge-group-card bridge-fold">
+      <details class="bridge-group-card bridge-fold" open>
         <summary class="bridge-group-head">
           <h3>主模型 · 前景演播</h3>
-          <span class="fold-right"><span id="storyPrimaryBadge" class="cost-chip">CHAT 槽</span><span class="fold-caret" aria-hidden="true">▾</span></span>
+          <span class="fold-right"><span id="storyPrimaryBadge" class="cost-chip">Antigravity CLI</span><span class="fold-caret" aria-hidden="true">▾</span></span>
         </summary>
         <div class="bridge-fold-body">
           <div class="picker-block">
-            <label id="storyPrimaryTargetLabel" for="storyPrimaryTarget">直接修改「CHAT」槽绑定的主模型</label>
+            <label id="storyPrimaryTargetLabel" for="storyPrimaryTarget">切换前景演播主模型</label>
             <div class="action-row">
               <select id="storyPrimaryTarget"></select>
-              <button id="storyBindPrimaryBtn" type="button" class="btn-outline compact-btn">绑定</button>
+              <button id="storyBindPrimaryBtn" type="button" class="btn-outline compact-btn">应用</button>
             </div>
-            <p class="muted">原生自托管模式已剥离角色卡依赖，前景演播默认跟随 Operit 的 CHAT 功能槽（保存后同步更新全局 CHAT 槽；也可在 Operit 单聊输入框临时切模型）。</p>
+            <p id="storyPrimaryHint" class="muted">前景演播由 Termux 本地 Antigravity CLI 常驻流式会话直驱，剧场 HTML 自定义规则实时生效。</p>
+          </div>
+          <div id="agyPrimaryRulesBlock" class="bridge-subgrid agy-only-block" hidden>
+            <div class="picker-block">
+              <label for="agyProjectRulesToggle">项目规则目录（.agent/rules/）同步</label>
+              <select id="agyProjectRulesToggle">
+                <option value="on">开启 · 自动读取项目 .agent/rules/*.md（增删改自动生效 · 推荐）</option>
+                <option value="off">关闭 · 仅使用剧场内置与 HTML 自定义规则</option>
+              </select>
+            </div>
+            <div id="agyProjectRulesChips" class="agy-rule-chips" aria-label="当前生效的规则文件"></div>
           </div>
           <p id="storyPrimaryStatus" class="muted" role="status"></p>
         </div>
@@ -814,36 +824,71 @@
           <span class="fold-right"><span id="storyDualBadge" class="cost-chip">双阶段流式</span><span class="fold-caret" aria-hidden="true">▾</span></span>
         </summary>
         <div class="bridge-fold-body">
-          <div class="picker-block">
-            <label for="storyDualStage">演播与结算模式</label>
-            <select id="storyDualStage" aria-describedby="storySettlementStatus">
-              <option value="dual">双阶段流式（主模型演播 + 副模型后台结算 · 推荐）</option>
-              <option value="single">单阶段精简（v2 前缀缓存 · 单次 JSON）</option>
-            </select>
-          </div>
-          <div id="storySettlementControls" class="bridge-subgrid">
+          <div id="operitSettlementBlock" class="bridge-subgrid operit-only-block">
             <div class="picker-block">
-              <label for="storySettlementSlot">副模型功能槽</label>
-              <select id="storySettlementSlot"></select>
-            </div>
-            <div class="picker-block">
-              <label id="storyBindSlotLabel" for="storyBindSlotModel">直接修改该功能槽绑定的模型</label>
-              <div class="action-row">
-                <select id="storyBindSlotModel"></select>
-                <button id="storyBindSlotBtn" type="button" class="btn-outline compact-btn">绑定</button>
-              </div>
-              <p class="muted">会直接更新 Operit 全局该功能槽绑定；若不想动默认摘要，可先改选 TRANSLATION 或 TITLE_GENERATION。</p>
-            </div>
-            <div class="picker-block">
-              <label for="storySettlementThinkingMode">副模型思考策略</label>
-              <select id="storySettlementThinkingMode">
-                <option value="auto">智能自适应（首轮极速免思考，重试自动开思考 · 推荐）</option>
-                <option value="off">常关（极速非思考）</option>
-                <option value="on">常开（深度思考，最稳但稍慢）</option>
+              <label for="storyDualStage">演播与结算模式</label>
+              <select id="storyDualStage" aria-describedby="storySettlementStatus">
+                <option value="dual">双阶段流式（主模型演播 + 副模型后台结算 · 推荐）</option>
+                <option value="single">单阶段精简（v2 前缀缓存 · 单次 JSON）</option>
               </select>
-              <p class="muted">Operit 2 接口仅提供思考开关；若需细调思考深度可在 Operit 模型参数页配置。</p>
+            </div>
+            <div id="storySettlementControls" class="bridge-subgrid">
+              <div class="picker-block">
+                <label for="storySettlementSlot">副模型功能槽</label>
+                <select id="storySettlementSlot"></select>
+              </div>
+              <div class="picker-block">
+                <label id="storyBindSlotLabel" for="storyBindSlotModel">直接修改该功能槽绑定的模型</label>
+                <div class="action-row">
+                  <select id="storyBindSlotModel"></select>
+                  <button id="storyBindSlotBtn" type="button" class="btn-outline compact-btn">绑定</button>
+                </div>
+                <p class="muted">会直接更新 Operit 全局该功能槽绑定；若不想动默认摘要，可先改选 TRANSLATION 或 TITLE_GENERATION。</p>
+              </div>
             </div>
           </div>
+
+          <div id="agySettlementBlock" class="bridge-subgrid agy-only-block" hidden>
+            <div class="picker-block">
+              <label for="agySettleProtocol">副模型 API 协议</label>
+              <select id="agySettleProtocol">
+                <option value="openai">OpenAI 兼容（/v1/chat/completions）</option>
+                <option value="gemini">Gemini 原生（:generateContent）</option>
+                <option value="anthropic">Anthropic（/v1/messages）</option>
+              </select>
+            </div>
+            <div class="picker-block">
+              <label for="agySettleBaseUrl">API Base URL</label>
+              <input id="agySettleBaseUrl" class="agy-input" type="url" inputmode="url" placeholder="https://example.com/v1" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="picker-block">
+              <label for="agySettleModelId">副模型 ID</label>
+              <input id="agySettleModelId" class="agy-input" type="text" placeholder="例如 deepseek-v4.1-flash / gemini-2.5-flash" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="picker-block">
+              <label for="agySettleApiKey">API Key（仅存本机，不回传明文）</label>
+              <div class="action-row">
+                <input id="agySettleApiKey" class="agy-input" type="password" placeholder="输入新的 API Key（留空保持不变）" autocomplete="new-password" spellcheck="false">
+                <button id="agyToggleKeyVis" type="button" class="btn-outline compact-btn" aria-label="切换密钥显示">显示</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="picker-block">
+            <label for="storySettlementThinkingMode">副模型思考策略</label>
+            <select id="storySettlementThinkingMode">
+              <option value="auto">智能自适应（首轮极速免思考，重试自动开思考 · 推荐）</option>
+              <option value="off">常关（极速非思考）</option>
+              <option value="on">常开（深度思考，最稳但稍慢）</option>
+            </select>
+            <p id="storySettlementThinkHint" class="muted">重试结算失败时可自动开启思考纠偏；剧场 HTML 副模型自定义规则实时生效。</p>
+          </div>
+
+          <div id="agySettlementActions" class="world-actions flush agy-only-block" hidden>
+            <button id="agySaveSettleBtn" type="button" class="btn-primary compact-btn">保存副模型配置</button>
+            <button id="agyTestSettleBtn" type="button" class="btn-outline compact-btn">测试连通</button>
+          </div>
+          <p id="agySettleTestResult" class="muted agy-test-result agy-only-block" role="status" hidden></p>
           <p id="storySettlementStatus" class="muted" role="status"></p>
         </div>
       </details>
@@ -874,23 +919,23 @@
               <option value="30">每 30 轮自动开干净新会话</option>
             </select>
           </div>
-          <div class="picker-block">
+          <div class="picker-block operit-only-block">
             <label for="storyAutoDeleteOldChats">切窗/撤回后废弃旧窗处理</label>
             <select id="storyAutoDeleteOldChats">
               <option value="on">自动删除被替换的废弃旧窗（推荐，防侧边栏堆积）</option>
               <option value="off">保留全部历史窗口</option>
             </select>
           </div>
-          <p id="storySessionHelp" class="muted">重试沿用当前会话；换场、撤回或满轮时新会话携带正式记忆，废弃旧窗可自动清理，绝不动个人聊天。</p>
+          <p id="storySessionHelp" class="muted">重试沿用当前会话；换场、撤回、改规则或满轮时自动建立干净新会话。</p>
           <p id="storySessionStatus" class="muted" role="status"></p>
           <div class="world-actions flush">
             <button id="storySessionReset" type="button" class="btn-outline">下次行动新建会话</button>
-            <button id="storyCleanupOldChats" type="button" class="btn-outline">清理历史旧窗</button>
+            <button id="storyCleanupOldChats" type="button" class="btn-outline operit-only-block">清理历史旧窗</button>
           </div>
         </div>
       </details>
 
-      <p class="muted sheet-pad">保持 Operit 小窗可见；也可直接在 Operit 左侧插件栏打开「故事桥接」原生设置页，双端参数实时同步。</p>
+      <p id="connectionFooterHint" class="muted sheet-pad">当前使用 Termux Antigravity 独立引擎；手机桌面点击「深渊天平-一键启动 / 一键停止」即可启停，配置保存后实时热重载。</p>
       <details class="tech-details">
         <summary>查看技术诊断参数</summary>
         <pre id="connectionText"></pre>
@@ -983,7 +1028,7 @@
       <blockquote id="undoConfirmInputQuote" class="stage-curtain-quote" hidden></blockquote>
       <ul class="muted" style="padding-left:1.2em;line-height:1.65;margin:10px 0 14px">
         <li>存档、记忆、体力、积分、道具与演播进度将精确回到上一幕行动前；</li>
-        <li>Operit 2 下次行动会自动切换至干净新会话并清理废弃旧窗，避免异常剧情污染上下文；</li>
+        <li>下次行动会自动切换至干净新会话，避免异常剧情污染上下文；</li>
         <li>原行动输入会自动放回输入框，方便微调后重新发送；已消耗的 API 费用无法退回。</li>
       </ul>
       <p id="undoConfirmError" class="status-warn" role="status"></p>

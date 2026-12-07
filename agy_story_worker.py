@@ -895,6 +895,7 @@ class AgyStoryWorker:
     def __init__(self, config_path: Path):
         self.config_path = config_path
         self.cfg = load_config(config_path)
+        self._cfg_stat = self._read_cfg_stat()
         self.agy_bin = resolve_agy_bin(self.cfg['primary'].get('agy_bin', 'agy'))
         self.plugin_version = read_expected_plugin_version()
         self.available_models = fetch_agy_models(self.agy_bin)
@@ -1068,31 +1069,31 @@ class AgyStoryWorker:
                 self._reset_session('网页手动重置会话')
             elif action == 'session_policy':
                 self.cfg['session']['policy'] = cmd['session_policy']
-                save_config(self.config_path, self.cfg)
+                self._save_cfg_local()
                 self._reset_session(f'切换会话策略: {cmd["session_policy"]}')
             elif action == 'max_turns':
                 self.cfg['session']['max_turns'] = int(cmd['max_turns'])
-                save_config(self.config_path, self.cfg)
+                self._save_cfg_local()
             elif action == 'settlement_thinking':
                 mode = cmd.get('settlement_thinking_mode') or ('on' if cmd.get('settlement_thinking') else 'off')
                 self.cfg['settlement']['thinking_mode'] = mode
-                save_config(self.config_path, self.cfg)
+                self._save_cfg_local()
                 _log(f'副模型思考模式切换为: {mode}')
             elif action == 'primary_model':
                 new_model = str(cmd.get('primary_model_id') or '').strip()
                 if new_model:
                     self.cfg['primary']['model_id'] = new_model
-                    save_config(self.config_path, self.cfg)
+                    self._save_cfg_local()
                     self._reset_session(f'网页切换主模型: {new_model}')
             elif action == 'bind_function_slot':
                 slot = str(cmd.get('slot') or '')
                 new_model = str(cmd.get('model_id') or '').strip()
                 if slot == 'CHAT' and new_model:
                     self.cfg['primary']['model_id'] = new_model
-                    save_config(self.config_path, self.cfg)
+                    self._save_cfg_local()
                     self._reset_session(f'网页改绑主模型: {new_model}')
                 else:
-                    err = '副模型请在 agy_worker_config.json 中配置独立 API'
+                    err = '副模型请在「副模型 · 独立 API」区直接保存配置'
             elif action in ('dual_stage', 'settlement_slot', 'auto_delete_old_chats', 'cleanup_old_chats'):
                 # No-op compatibility for Operit-specific toggles
                 pass
@@ -1102,7 +1103,46 @@ class AgyStoryWorker:
             err = str(exc)[:480]
         return cmd_id, err
 
+    def _read_cfg_stat(self) -> tuple[int, int]:
+        try:
+            st = self.config_path.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return (0, 0)
+
+    def _save_cfg_local(self) -> None:
+        save_config(self.config_path, self.cfg)
+        self._cfg_stat = self._read_cfg_stat()
+
+    def _maybe_reload_config(self) -> None:
+        cur_stat = self._read_cfg_stat()
+        if cur_stat == self._cfg_stat or cur_stat == (0, 0):
+            return
+        try:
+            new_cfg = load_config(self.config_path)
+        except Exception as exc:
+            _log(f'热重载配置文件失败，保留旧配置: {exc}')
+            self._cfg_stat = cur_stat
+            return
+        old_p = self.cfg.get('primary') or {}
+        new_p = new_cfg.get('primary') or {}
+        primary_changed = (
+            old_p.get('model_id') != new_p.get('model_id')
+            or bool(old_p.get('include_project_rules', True)) != bool(new_p.get('include_project_rules', True))
+            or old_p.get('rules_token_budget') != new_p.get('rules_token_budget')
+        )
+        self.cfg = new_cfg
+        self._cfg_stat = cur_stat
+        _log(
+            f'已热重载配置: 主模型={new_p.get("model_id")}, '
+            f'project_rules={new_p.get("include_project_rules")}, '
+            f'副模型={(new_cfg.get("settlement") or {}).get("model_id") or "(未配置)"}'
+        )
+        if primary_changed and not self.busy:
+            self._reset_session('网页热更新主模型或规则配置')
+
     def report_control(self, ack_id: str | None = None, ack_error: str = '') -> None:
+        self._maybe_reload_config()
         body: dict = {'runtime': self._build_runtime_report()}
         if ack_id:
             body['ack_id'] = ack_id

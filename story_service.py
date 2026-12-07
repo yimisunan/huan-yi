@@ -557,6 +557,164 @@ class StoryService:
                 'session': monitor.get('session'), **extra,
                 'phase': monitor['phase'] if present else 'offline', 'control': command}
 
+    def _agy_config_path(self):
+        return self.root / 'agy_worker_config.json'
+
+    @staticmethod
+    def _mask_secret(raw):
+        s = str(raw or '').strip()
+        if not s:
+            return ''
+        if len(s) <= 8:
+            return s[:2] + '••••'
+        return s[:4] + '••••' + s[-4:]
+
+    def agy_config_view(self):
+        import agy_story_worker as agy_w
+        cfg_path = self._agy_config_path()
+        cfg = agy_w.load_config(cfg_path)
+        p = cfg.get('primary') or {}
+        s = cfg.get('session') or {}
+        st = cfg.get('settlement') or {}
+        rule_files = [name for name, _body in agy_w.collect_project_rule_files()]
+        api_key = str(st.get('api_key') or '').strip()
+        return {
+            'config_exists': cfg_path.is_file(),
+            'primary': {
+                'model_id': str(p.get('model_id') or 'gemini-4-neon-high'),
+                'include_project_rules': bool(p.get('include_project_rules', True)),
+                'rules_token_budget': int(p.get('rules_token_budget') or 16500),
+                'turn_timeout_seconds': int(p.get('turn_timeout_seconds') or 300),
+                'project_rules_files': rule_files,
+            },
+            'session': {
+                'policy': str(s.get('policy') or 'continuous'),
+                'max_turns': int(s.get('max_turns') or 12),
+            },
+            'settlement': {
+                'protocol': str(st.get('protocol') or 'openai').lower(),
+                'base_url': str(st.get('base_url') or ''),
+                'model_id': str(st.get('model_id') or ''),
+                'provider_name': str(st.get('provider_name') or '副模型 API'),
+                'thinking_mode': str(st.get('thinking_mode') or 'auto'),
+                'temperature': st.get('temperature', 0.2),
+                'max_tokens': int(st.get('max_tokens') or 4096),
+                'api_key_configured': bool(api_key),
+                'api_key_masked': self._mask_secret(api_key),
+            },
+        }
+
+    def update_agy_config(self, body):
+        import agy_story_worker as agy_w
+        if not isinstance(body, dict):
+            raise rr.RoundError('Antigravity 配置载荷必须为 JSON 对象')
+        allowed_top = {'primary', 'session', 'settlement'}
+        if set(body) - allowed_top:
+            raise rr.RoundError('Antigravity 配置包含未知字段')
+        cfg_path = self._agy_config_path()
+        with self.store._locked():
+            cfg = agy_w.load_config(cfg_path)
+            if isinstance(body.get('primary'), dict):
+                pin = body['primary']
+                if 'model_id' in pin:
+                    mid = str(pin['model_id'] or '').strip()
+                    if not mid or len(mid) > 128:
+                        raise rr.RoundError('主模型标识无效')
+                    cfg['primary']['model_id'] = mid
+                if 'include_project_rules' in pin:
+                    if type(pin['include_project_rules']) is not bool:
+                        raise rr.RoundError('项目规则同步开关须为布尔值')
+                    cfg['primary']['include_project_rules'] = pin['include_project_rules']
+            if isinstance(body.get('session'), dict):
+                sin = body['session']
+                if 'policy' in sin:
+                    pol = str(sin['policy'] or '')
+                    if pol not in ('continuous', 'service_restart', 'per_action'):
+                        raise rr.RoundError('会话策略无效')
+                    cfg['session']['policy'] = pol
+                if 'max_turns' in sin:
+                    mt = sin['max_turns']
+                    if type(mt) is not int or not 2 <= mt <= 30:
+                        raise rr.RoundError('自动切窗轮数须为 2～30 的整数')
+                    cfg['session']['max_turns'] = mt
+            if isinstance(body.get('settlement'), dict):
+                stin = body['settlement']
+                if 'protocol' in stin:
+                    proto = str(stin['protocol'] or '').strip().lower()
+                    if proto not in ('openai', 'gemini', 'anthropic'):
+                        raise rr.RoundError('副模型协议须为 openai / gemini / anthropic')
+                    cfg['settlement']['protocol'] = proto
+                if 'base_url' in stin:
+                    bu = str(stin['base_url'] or '').strip()
+                    if len(bu) > 512 or (bu and not re.match(r'^https?://', bu, re.I)):
+                        raise rr.RoundError('副模型 API Base URL 须以 http:// 或 https:// 开头')
+                    cfg['settlement']['base_url'] = bu
+                if 'model_id' in stin:
+                    sm = str(stin['model_id'] or '').strip()
+                    if len(sm) > 256:
+                        raise rr.RoundError('副模型名称过长')
+                    cfg['settlement']['model_id'] = sm
+                if 'provider_name' in stin:
+                    pn = str(stin['provider_name'] or '').strip()
+                    if len(pn) > 80:
+                        raise rr.RoundError('副模型渠道名称过长')
+                    cfg['settlement']['provider_name'] = pn or '副模型 API'
+                if 'thinking_mode' in stin:
+                    tm = str(stin['thinking_mode'] or '').strip().lower()
+                    if tm not in ('auto', 'off', 'on'):
+                        raise rr.RoundError('副模型思考模式须为 auto / off / on')
+                    cfg['settlement']['thinking_mode'] = tm
+                if stin.get('clear_api_key') is True:
+                    cfg['settlement']['api_key'] = ''
+                elif 'api_key' in stin:
+                    ak = str(stin['api_key'] or '').strip()
+                    if ak:
+                        if len(ak) > 512:
+                            raise rr.RoundError('副模型 API Key 过长')
+                        cfg['settlement']['api_key'] = ak
+            agy_w.save_config(cfg_path, cfg)
+        self.hub.publish('bridge_control', {'action': 'reload_agy_config'}, wake_worker=True)
+        return self.agy_config_view()
+
+    def test_agy_settlement(self, body):
+        import agy_story_worker as agy_w
+        cfg = agy_w.load_config(self._agy_config_path())
+        scfg = dict(cfg.get('settlement') or {})
+        if isinstance(body, dict):
+            over = body.get('settlement') if isinstance(body.get('settlement'), dict) else body
+            for k in ('protocol', 'base_url', 'model_id', 'provider_name'):
+                if isinstance(over.get(k), str) and over[k].strip():
+                    scfg[k] = over[k].strip()
+            if isinstance(over.get('api_key'), str) and over['api_key'].strip():
+                scfg['api_key'] = over['api_key'].strip()
+        scfg['timeout_seconds'] = min(30, int(scfg.get('timeout_seconds') or 30))
+        t0 = time.monotonic()
+        try:
+            raw = agy_w.call_settlement_api(
+                scfg,
+                'You are a JSON echo validator. Return ONLY valid JSON: {"ok": true}',
+                'Return {"ok": true}',
+                enable_thinking=False,
+            )
+            parsed = agy_w.normalize_settlement_json(raw)
+            ms = max(1, int((time.monotonic() - t0) * 1000))
+            return {
+                'ok': True,
+                'latency_ms': ms,
+                'protocol': str(scfg.get('protocol') or 'openai').lower(),
+                'model_id': str(scfg.get('model_id') or ''),
+                'echo': parsed,
+            }
+        except Exception as exc:
+            ms = max(1, int((time.monotonic() - t0) * 1000))
+            return {
+                'ok': False,
+                'latency_ms': ms,
+                'protocol': str(scfg.get('protocol') or 'openai').lower(),
+                'model_id': str(scfg.get('model_id') or ''),
+                'error': str(exc)[:420],
+            }
+
     def bridge_control(self, body):
         self.start()
         allowed_keys = {
@@ -3170,6 +3328,18 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/bridge/control')
     def bridge_control():
         return jsonify(service.bridge_control(body()))
+
+    @app.get('/api/story/agy-config')
+    def agy_config_get():
+        return jsonify(service.agy_config_view())
+
+    @app.post('/api/story/agy-config')
+    def agy_config_post():
+        return jsonify(service.update_agy_config(body()))
+
+    @app.post('/api/story/agy-config/test-settlement')
+    def agy_config_test():
+        return jsonify(service.test_agy_settlement(body() if request.get_data() else {}))
 
     @app.post('/api/story/worker/control')
     def worker_control():

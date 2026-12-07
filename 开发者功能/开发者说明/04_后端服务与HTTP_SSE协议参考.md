@@ -137,6 +137,9 @@
 | 26 | `GET` | `/api/story/bridge-info` | 同源 | — | 读取或懒生成 `.round-runtime/story/bridge-key.json` 返回 `{token}`（插件侧缓存复用） |
 | 27 | `GET` | `/api/story/diagnostics` | 同源 | `?request_id=<id>&limit=<1..20>` | 读取 `日志/story_diagnostics.jsonl` 返回近期异常记录与可直接粘贴的 Markdown 诊断文本 `copy_text`（同步持久化至自动滚动的 `日志/story_diagnostics.log`） |
 | 28 | `POST` | `/api/story/bridge/control` | Client | `{action, ...}` | 下发桥接控制指令（含 `auto_delete_old_chats` 与 `cleanup_old_chats`）并 `wake_worker=True` |
+| 28a | `GET` | `/api/story/agy-config` | 同源 | — | 读取 `agy_worker_config.json` 脱敏视图（绝不回传明文 `api_key`，仅返回掩码与实时 `.agent/rules/*.md` 列表） |
+| 28b | `POST` | `/api/story/agy-config` | Client | `{primary?, session?, settlement?}` | 校验并原子保存 `agy_worker_config.json`，唤醒运行中的 `agy_story_worker.py` 实时热重载 |
+| 28c | `POST` | `/api/story/agy-config/test-settlement` | Client | `{protocol?, base_url?, model_id?, api_key?}` | 使用已保存或表单临时参数执行副模型 JSON 连通自检，返回 `{ok, latency_ms, model_id, error?}` |
 | 29 | `POST` | `/api/story/worker/control` | Bridge | `{runtime, ack_id?, ack_error?}` | 插件自适应（活跃 6s / 空闲 30s）上报运行态（含 `auto_delete_old_chats`/`last_cleanup`）与确认指令结果 |
 | 30 | `GET` | `/api/story/worker/wait` | Bridge | `?since=<int>&timeout=<float>` | Long-Polling 等待剧情任务或控制指令，同步刷新内存保活时间 |
 | 31 | `POST` | `/api/story/worker/claim` | Bridge | `{model?}` | 领取队首 `queued` 剧情任务，签发 120s `lease` 并附带仅哈希 Zone 0 偏好的 `prefs_epoch` |
