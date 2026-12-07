@@ -42,6 +42,8 @@ import story_compiler as sc  # noqa: E402
 DEFAULT_CONFIG_PATH = ROOT / 'agy_worker_config.json'
 STAGE1_CWD = ROOT / '.round-runtime' / 'agy-stage1-cwd'
 STAGE1_RULES_DIR = STAGE1_CWD / '.agent' / 'rules'
+STAGE2_CWD = ROOT / '.round-runtime' / 'agy-stage2-cwd'
+STAGE2_RULES_DIR = STAGE2_CWD / '.agent' / 'rules'
 WORKER_LOCK_FILE = Path(tempfile.gettempdir()) / 'agy_story_worker.lock'
 PROJECT_RULES_DIR = ROOT / '.agent' / 'rules'
 BRIDGE_MANIFEST_FILE = ROOT / 'scene_chat_dev' / 'local.story.operit_bridge' / 'manifest.json'
@@ -73,6 +75,15 @@ Follow these runtime constraints with zero exceptions:
 1. NEVER invoke any tools (no file reading, no shell commands, no web search, no subagents). All authoritative rules, scene state, and memory for this turn are already provided in your system rules and user prompt.
 2. Output ONLY the raw foreground script lines (`[N]...`, `[A:角色名]...`, `[D:在场角色名]...`, `[T:徐志北]...`) followed by `---DECISION---` and the A/B/C decision block as required by the scene rules.
 3. NEVER output JSON, markdown code fences (```), preambles, explanations, meta-commentary, or postscripts. Begin directly with the first story tag line.
+"""
+
+STAGE2_RUNTIME_LOCK_TEXT = """# Stage 2 Backend JSON Settlement Lock
+
+You are executing Stage 2 (stateless structured JSON settlement) of a live interactive theater engine.
+Follow these runtime constraints with zero exceptions:
+1. NEVER invoke any tools (no file reading, no shell commands, no web search, no subagents). All context and foreground prose for this turn are already inside the user JSON payload.
+2. Treat each user message as an independent turn to settle based strictly on the provided JSON payload and your Stage 2 system schema rules.
+3. Output ONLY ONE raw, valid JSON object matching the Stage 2 settlement schema. NEVER wrap it in markdown code fences (```), and NEVER add explanations or prose before or after the JSON object.
 """
 
 _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
@@ -116,6 +127,8 @@ def default_config() -> dict:
         },
         'settlement': {
             'protocol': 'openai',
+            'agy_model_id': 'gemini-4-carbon-low',
+            'agy_max_turns': 8,
             'base_url': 'https://api.openai.com/v1',
             'api_key': '',
             'model_id': '',
@@ -222,19 +235,104 @@ def split_markdown_by_bytes(text: str, max_bytes: int) -> list[str]:
     return chunks
 
 
-def ensure_isolated_stage1_repo() -> None:
-    """Ensure STAGE1_CWD has its own real .git root so agy never climbs up to project AGENTS.md."""
-    STAGE1_CWD.mkdir(parents=True, exist_ok=True)
-    STAGE1_RULES_DIR.mkdir(parents=True, exist_ok=True)
-    git_head = STAGE1_CWD / '.git' / 'HEAD'
+def ensure_isolated_repo(cwd: Path) -> None:
+    """Ensure `cwd` has its own real .git root so agy never climbs up to project AGENTS.md."""
+    cwd.mkdir(parents=True, exist_ok=True)
+    (cwd / '.agent' / 'rules').mkdir(parents=True, exist_ok=True)
+    git_head = cwd / '.git' / 'HEAD'
     if not git_head.is_file():
         subprocess.run(
             ['git', 'init', '-q'],
-            cwd=str(STAGE1_CWD),
+            cwd=str(cwd),
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+
+
+def ensure_isolated_stage1_repo() -> None:
+    """Ensure STAGE1_CWD has its own real .git root so agy never climbs up to project AGENTS.md."""
+    ensure_isolated_repo(STAGE1_CWD)
+
+
+def prepare_stage2_rules(
+    system_prompt: str,
+    *,
+    cwd: Path = STAGE2_CWD,
+    chunk_bytes: int = 20000,
+    rules_token_budget: int = 16500,
+) -> tuple[str, dict]:
+    """Write Stage 2 settlement schema rules under `cwd/.agent/rules/` without 24KB truncation."""
+    ensure_isolated_repo(cwd)
+    rules_dir = cwd / '.agent' / 'rules'
+    for old in rules_dir.glob('*.md'):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    for stray in ('GEMINI.md', 'AGENTS.md'):
+        p = cwd / stray
+        if p.exists():
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+    frontmatter = '---\ntrigger: always_on\n---\n'
+    fm_bytes = len(frontmatter.encode('utf-8'))
+    eff_chunk_bytes = max(4096, min(22000, int(chunk_bytes)) - fm_bytes)
+
+    sections: list[tuple[str, str, bool]] = [
+        ('00_stage2_lock', STAGE2_RUNTIME_LOCK_TEXT.strip(), True),
+    ]
+    if system_prompt and system_prompt.strip():
+        sections.append(('01_stage2_system', system_prompt.strip(), True))
+
+    used_tokens = 0
+    written_files = 0
+    overflow_parts: list[str] = []
+    for prefix, content, must_inline in sections:
+        parts = split_markdown_by_bytes(content, eff_chunk_bytes)
+        for idx, part in enumerate(parts, 1):
+            est = estimate_tokens(part)
+            if not must_inline and used_tokens + est > rules_token_budget:
+                overflow_parts.append(part)
+                continue
+            fname = f'{prefix}_p{idx:02d}.md' if len(parts) > 1 else f'{prefix}.md'
+            (rules_dir / fname).write_text(frontmatter + part + '\n', encoding='utf-8')
+            used_tokens += est
+            written_files += 1
+
+    overflow_text = '\n\n'.join(overflow_parts).strip()
+    return overflow_text, {
+        'rule_files': written_files,
+        'rules_est_tokens': used_tokens,
+        'overflow_bytes': len(overflow_text.encode('utf-8')),
+    }
+
+
+def resolve_agy_settlement_model(base_model: str, attempt: int, thinking_mode: str) -> str:
+    """Resolve effective Antigravity settlement model with smart retry tier escalation."""
+    mid = str(base_model or 'gemini-4-carbon-low').strip() or 'gemini-4-carbon-low'
+    mode = str(thinking_mode or 'auto').strip().lower()
+    if mode == 'off':
+        return mid
+    if mode == 'on':
+        if mid.endswith('-low'):
+            return mid[:-4] + '-medium'
+        return mid
+    # auto: attempt 1 uses base_model; attempt 2 steps -low -> -medium; attempt 3 -> -high
+    if attempt == 2:
+        if mid.endswith('-low'):
+            return mid[:-4] + '-medium'
+        if mid.endswith('-medium'):
+            return mid[:-7] + '-high'
+    elif attempt >= 3:
+        if mid.endswith('-low'):
+            return mid[:-4] + '-high'
+        if mid.endswith('-medium'):
+            return mid[:-7] + '-high'
+    return mid
 
 
 def collect_project_rule_files() -> list[tuple[str, str]]:
@@ -407,10 +505,20 @@ def fetch_agy_models(agy_bin: str = 'agy') -> list[dict]:
 class AgyPersistentSession:
     """Manages one long-lived `agy --input-format stream-json --output-format stream-json` process."""
 
-    def __init__(self, agy_bin: str, model_id: str, init_timeout: float = 35.0):
+    def __init__(
+        self,
+        agy_bin: str,
+        model_id: str,
+        init_timeout: float = 35.0,
+        *,
+        cwd: Path = STAGE1_CWD,
+        label: str = 'Stage 1',
+    ):
         self.agy_bin = agy_bin
         self.model_id = model_id
         self.init_timeout = init_timeout
+        self.cwd = cwd
+        self.label = label
         self.proc: subprocess.Popen | None = None
         self.conversation_id: str = ''
         self._events: queue.Queue = queue.Queue()
@@ -433,7 +541,7 @@ class AgyPersistentSession:
         self._closed = False
         self._events = queue.Queue()
         self._stderr_lines = []
-        ensure_isolated_stage1_repo()
+        ensure_isolated_repo(self.cwd)
         cmd = [
             self.agy_bin,
             '--input-format', 'stream-json',
@@ -442,10 +550,10 @@ class AgyPersistentSession:
             '--model', self.model_id,
             '-p', '',
         ]
-        _log(f'启动常驻 agy 会话: model={self.model_id}')
+        _log(f'启动常驻 agy {self.label} 会话: model={self.model_id}')
         self.proc = subprocess.Popen(
             cmd,
-            cwd=str(STAGE1_CWD),
+            cwd=str(self.cwd),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -844,7 +952,28 @@ def call_settlement_api(
         )
         return text
 
-    raise RuntimeError(f'不支持的副模型协议: {protocol}（支持 openai / gemini / anthropic）')
+    raise RuntimeError(f'不支持的副模型协议: {protocol}（支持 antigravity / openai / gemini / anthropic）')
+
+
+def call_settlement_via_agy_oneshot(
+    agy_bin: str,
+    model_id: str,
+    system_prompt: str,
+    user_content: str,
+    *,
+    timeout: float = 60.0,
+) -> str:
+    """Run a single isolated Antigravity CLI settlement call (used by connectivity check / self-test)."""
+    probe_cwd = ROOT / '.round-runtime' / 'agy-stage2-probe'
+    overflow, _stats = prepare_stage2_rules(system_prompt, cwd=probe_cwd)
+    prompt = f'{overflow}\n\n{user_content}' if overflow else user_content
+    sess = AgyPersistentSession(agy_bin, model_id, cwd=probe_cwd, label='Stage 2 Test')
+    try:
+        sess.start()
+        res = sess.send_turn(prompt, timeout=timeout)
+        return str(res.get('text') or '')
+    finally:
+        sess.close()
 
 
 def build_tail_hook(messages: list[dict]) -> str:
@@ -907,6 +1036,12 @@ class AgyStoryWorker:
         self.service_epoch = ''
         self.worker_seq = 0
         self.session: AgyPersistentSession | None = None
+        self.stage2_session: AgyPersistentSession | None = None
+        self.stage2_meta: dict = {
+            'model_id': '',
+            'sys_sha': '',
+            'turns': 0,
+        }
         self.live_meta: dict = {
             'identity': '',
             'zone0_sha': '',
@@ -940,11 +1075,26 @@ class AgyStoryWorker:
 
     def _settlement_descriptor(self) -> dict | None:
         scfg = self.cfg.get('settlement') or {}
+        proto = str(scfg.get('protocol') or 'openai').strip().lower()
+        if proto == 'antigravity':
+            mid = str(scfg.get('agy_model_id') or 'gemini-4-carbon-low').strip()
+            fn = 'SUMMARY'
+            prov = 'antigravity'
+            pname = 'Antigravity CLI'
+            key = json.dumps([fn, prov, mid], ensure_ascii=False, separators=(',', ':'))
+            return {
+                'key': key,
+                'function_type': fn,
+                'provider_id': prov,
+                'provider_name': pname,
+                'model_id': mid,
+                'pricing_configured': True,
+            }
         mid = str(scfg.get('model_id') or '').strip()
         if not mid:
             return None
         fn = 'SUMMARY'
-        prov = f'direct_{str(scfg.get("protocol") or "openai").lower()}'
+        prov = f'direct_{proto}'
         pname = str(scfg.get('provider_name') or '副模型 API').strip() or '副模型 API'
         key = json.dumps([fn, prov, mid], ensure_ascii=False, separators=(',', ':'))
         return {
@@ -955,6 +1105,70 @@ class AgyStoryWorker:
             'model_id': mid,
             'pricing_configured': True,
         }
+
+    def _close_stage2_session(self, reason: str = '') -> None:
+        if self.stage2_session is not None:
+            self.stage2_session.close()
+            self.stage2_session = None
+        self.stage2_meta = {'model_id': '', 'sys_sha': '', 'turns': 0}
+        if reason:
+            _log(f'已重置 Stage 2 agy 会话：{reason}')
+
+    def _call_stage2_via_agy(
+        self,
+        model_id: str,
+        system_prompt: str,
+        user_content: str,
+        *,
+        timeout: float = 120.0,
+        cancel_event: threading.Event | None = None,
+    ) -> str:
+        sys_sha = hashlib.sha256(system_prompt.encode('utf-8')).hexdigest()
+        max_turns = max(2, min(20, int((self.cfg.get('settlement') or {}).get('agy_max_turns') or 8)))
+        need_fresh = (
+            self.stage2_session is None
+            or not self.stage2_session.is_alive()
+            or self.stage2_meta.get('model_id') != model_id
+            or self.stage2_meta.get('sys_sha') != sys_sha
+            or int(self.stage2_meta.get('turns') or 0) >= max_turns
+        )
+        overflow = ''
+        if need_fresh:
+            self._close_stage2_session()
+            overflow, stats = prepare_stage2_rules(
+                system_prompt,
+                cwd=STAGE2_CWD,
+                chunk_bytes=int(self.cfg['primary'].get('rule_chunk_bytes') or 20000),
+                rules_token_budget=int(self.cfg['primary'].get('rules_token_budget') or 16500),
+            )
+            _log(
+                f'已装配 Stage 2 agy 规则: model={model_id}, '
+                f'files={stats["rule_files"]}, est_tokens={stats["rules_est_tokens"]}'
+            )
+            self.stage2_session = AgyPersistentSession(
+                agy_bin=self.agy_bin,
+                model_id=model_id,
+                init_timeout=float(self.cfg['primary'].get('init_timeout_seconds') or 35),
+                cwd=STAGE2_CWD,
+                label='Stage 2',
+            )
+            self.stage2_session.start()
+            self.stage2_meta = {'model_id': model_id, 'sys_sha': sys_sha, 'turns': 0}
+
+        assert self.stage2_session is not None
+        prompt = f'{overflow}\n\n{user_content}' if overflow else user_content
+        res = self.stage2_session.send_turn(
+            prompt,
+            timeout=timeout,
+            cancel_event=cancel_event,
+        )
+        self.stage2_meta['turns'] = int(self.stage2_meta.get('turns') or 0) + 1
+        u = res.get('usage') or {}
+        _log(
+            f'Stage 2 (agy/{model_id}) 完成 ({res["duration_ms"]}ms, '
+            f'in={u.get("input_tokens", 0)}, cache={u.get("cache_read_tokens", 0)}, out={u.get("output_tokens", 0)})'
+        )
+        return str(res.get('text') or '')
 
     def _url(self, path: str) -> str:
         return f"{self.cfg['server_url']}{path}"
@@ -1131,12 +1345,22 @@ class AgyStoryWorker:
             or bool(old_p.get('include_project_rules', True)) != bool(new_p.get('include_project_rules', True))
             or old_p.get('rules_token_budget') != new_p.get('rules_token_budget')
         )
+        old_s = self.cfg.get('settlement') or {}
+        new_s = new_cfg.get('settlement') or {}
+        if old_s.get('protocol') != new_s.get('protocol') or old_s.get('agy_model_id') != new_s.get('agy_model_id'):
+            if not self.busy:
+                self._close_stage2_session('副模型协议或模型热更新')
         self.cfg = new_cfg
         self._cfg_stat = cur_stat
+        settle_disp = (
+            f'antigravity/{new_s.get("agy_model_id") or "gemini-4-carbon-low"}'
+            if str(new_s.get('protocol') or '').lower() == 'antigravity'
+            else (new_s.get('model_id') or '(未配置)')
+        )
         _log(
             f'已热重载配置: 主模型={new_p.get("model_id")}, '
             f'project_rules={new_p.get("include_project_rules")}, '
-            f'副模型={(new_cfg.get("settlement") or {}).get("model_id") or "(未配置)"}'
+            f'副模型={settle_disp}'
         )
         if primary_changed and not self.busy:
             self._reset_session('网页热更新主模型或规则配置')
@@ -1500,8 +1724,10 @@ class AgyStoryWorker:
                 raise RuntimeError('服务端缺少 settlement_spec.system_prompt')
 
             settle_cfg = self.cfg.get('settlement') or {}
+            settle_proto = str(settle_cfg.get('protocol') or 'openai').strip().lower()
             think_mode = str(settle_cfg.get('thinking_mode') or 'auto')
-            settle_model_id = str(settle_cfg.get('model_id') or '')
+            base_agy_settle_model = str(settle_cfg.get('agy_model_id') or 'gemini-4-carbon-low').strip()
+            settle_model_id = base_agy_settle_model if settle_proto == 'antigravity' else str(settle_cfg.get('model_id') or '')
             settle_started = time.monotonic()
             last_settle_err = ''
             fg_dec_tail = extract_decision_tail(fg_text)
@@ -1511,6 +1737,11 @@ class AgyStoryWorker:
                 if cancel_event.is_set():
                     raise RuntimeError('__TASK_CANCELLED__')
                 effective_thinking = (think_mode == 'on') or (think_mode == 'auto' and attempt > 1)
+                eff_settle_model = (
+                    resolve_agy_settlement_model(base_agy_settle_model, attempt, think_mode)
+                    if settle_proto == 'antigravity'
+                    else settle_model_id
+                )
                 if attempt > 1:
                     push_preview('settling_retry', final_msgs)
                 settle_user_obj = {
@@ -1528,16 +1759,29 @@ class AgyStoryWorker:
                 settle_user_str = json.dumps(settle_user_obj, ensure_ascii=False)
 
                 try:
-                    raw_settle = call_settlement_api(
-                        settle_cfg,
-                        settle_system,
-                        settle_user_str,
-                        enable_thinking=effective_thinking,
-                    )
+                    if settle_proto == 'antigravity':
+                        raw_settle = self._call_stage2_via_agy(
+                            eff_settle_model,
+                            settle_system,
+                            settle_user_str,
+                            timeout=float(settle_cfg.get('timeout_seconds') or 120),
+                            cancel_event=cancel_event,
+                        )
+                    else:
+                        raw_settle = call_settlement_api(
+                            settle_cfg,
+                            settle_system,
+                            settle_user_str,
+                            enable_thinking=effective_thinking,
+                        )
                     settlement_obj = normalize_settlement_json(raw_settle)
                 except Exception as exc:
+                    if str(exc) == '__TASK_CANCELLED__' or cancel_event.is_set():
+                        raise RuntimeError('__TASK_CANCELLED__') from exc
                     last_settle_err = str(exc)
                     _log(f'Stage 2 第 {attempt}/3 次调用失败: {last_settle_err}')
+                    if settle_proto == 'antigravity':
+                        self._close_stage2_session()
                     if attempt < 3:
                         continue
                     self.live_meta['dirty'] = True
@@ -1560,7 +1804,7 @@ class AgyStoryWorker:
                         'completed_at': int(time.time() * 1000),
                         'settlement_audit': {
                             'function_type': 'SUMMARY',
-                            'model_id': settle_model_id,
+                            'model_id': eff_settle_model,
                             'fallback': False,
                             'attempts': attempt,
                             'thinking_mode': think_mode,
@@ -1575,7 +1819,7 @@ class AgyStoryWorker:
                         'preflight_ms': 0,
                         'generation_passes': gen_passes,
                         'settlement_passes': attempt,
-                        'settlement_model_id': settle_model_id,
+                        'settlement_model_id': eff_settle_model,
                     },
                 }
                 if attempt < 3:
@@ -1647,14 +1891,21 @@ class AgyStoryWorker:
             hb_stop.set()
 
     def run_forever(self) -> None:
+        scfg = self.cfg.get('settlement') or {}
+        s_proto = str(scfg.get('protocol') or 'openai').strip().lower()
+        s_disp = (
+            f'antigravity/{scfg.get("agy_model_id") or "gemini-4-carbon-low"}'
+            if s_proto == 'antigravity'
+            else (scfg.get('model_id') or '(未配置)')
+        )
         _log(
             f'启动完成 | server={self.cfg["server_url"]} '
             f'| 主模型={self.cfg["primary"]["model_id"]} '
             f'| project_rules={self.cfg["primary"].get("include_project_rules")} '
-            f'| 副模型={self.cfg["settlement"].get("model_id") or "(未配置)"}'
+            f'| 副模型={s_disp}'
         )
-        if not self.cfg['settlement'].get('api_key') or not self.cfg['settlement'].get('model_id'):
-            _log('提醒：agy_worker_config.json 中尚未填写副模型 settlement.api_key / model_id，请在开演前补齐！')
+        if s_proto != 'antigravity' and (not scfg.get('api_key') or not scfg.get('model_id')):
+            _log('提醒：agy_worker_config.json 中尚未填写副模型 settlement.api_key / model_id，请在网页或配置文件中补齐，或将副模型切换为 antigravity！')
 
         while not self.stop_event.is_set():
             try:
@@ -1706,6 +1957,7 @@ class AgyStoryWorker:
         if self.session is not None:
             self.session.close()
             self.session = None
+        self._close_stage2_session()
         _log('Worker 已安全退出。')
 
 

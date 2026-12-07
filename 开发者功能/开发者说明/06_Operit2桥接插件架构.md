@@ -170,8 +170,9 @@ python3 scene_chat_dev/build.py
    - 在独立 `git init` 隔离目录 `.round-runtime/agy-stage1-cwd/` 下常驻拉起 `agy --input-format stream-json --output-format stream-json --disable-slash-commands --model <model_id> -p ""`，彻底隔绝项目根目录 `AGENTS.md` 开发规则，同场景多轮复用进程跳过冷启动并命中 KV Cache。
    - `prepare_stage1_rules()` 将内部防工具锁、项目 `.agent/rules/*.md`（可经 `include_project_rules` 开关动态全量加载并按 SHA-256 指纹自动感知增删改切窗）、`zone0_global`（已包含剧场 HTML 主模型自定义规则）与 `zone1_scene` 自动按行切分为 `≤ 20 KB` 的 `trigger: always_on` 规则文件，规避 Antigravity `24 KB` 单文件截断；超出保守 `16,500 token` 预算的尾部自动转入首轮冻结前缀兜底。
    - 复用 `story_compiler.parse_stream_story()` 实时解析流式增量推送 `/worker/<key>/stream`，完整保留流式演播、TTS 预热与 `stage1_checkpoint` 断点保底；提交审计携带 `api: "agy_local_worker"`，经 `interaction_runtime.LIVE_BRIDGE_APIS` 核验落盘。
-2. **Stage 2 后台副模型（`call_settlement_api()`）**：
-   - 原生支持 `openai`（`/chat/completions`）、`gemini`（`:generateContent`）与 `anthropic`（`/v1/messages`）三种独立 API 协议，原样发送 `settlement_spec.system_prompt`（含剧场 HTML 副模型自定义规则）与 `settleUser`；内置标准客户端 `User-Agent` 防 Cloudflare `Error 1010`，完整复刻 `auto`/`on`/`off` 思考模式、JSON 容错提取与 3 次自动重试。
+2. **Stage 2 后台副模型双通道自由切换（Antigravity CLI / 外部独立 API）**：
+   - `settlement.protocol` 支持四选一：`antigravity`（本机直驱免外部 API）与 `openai`（`/chat/completions`）/ `gemini`（`:generateContent`）/ `anthropic`（`/v1/messages`）外部独立 API；Antigravity 副模型独立存于 `settlement.agy_model_id`（默认 `gemini-4-carbon-low`），与外部 API 的 `base_url`/`model_id`/`api_key` 互相隔离、切换互不覆盖；
+   - 选择 `antigravity` 时使用独立隔离目录 `.round-runtime/agy-stage2-cwd/` 常驻会话（每 8 轮自动清窗兼顾 22K KV Cache 与防膨胀，HTML 副模型自定义规则变更自动重载，`auto` 思考策略在退回重试时自动由 `-low` 升档至 `-medium`/`-high`）；选择外部 API 时内置标准客户端 `User-Agent` 防 Cloudflare `Error 1010`，完整复刻 `auto`/`on`/`off` 思考模式、JSON 容错提取与 3 次自动重试。
 3. **网页端专属控制界面、实时热重载与稳定性加固**：
    - 自动拉取 `agy models` 上报 `available_models`，剧场前端 `#connectionDialog` 与「系统设置 → 连接与维护」自动识别 Antigravity 模式（隐藏 Operit 专属槽位绑定与旧窗清理控件，若切回 Operit 2 则自动恢复）：支持在网页直接切换主模型、开关 `.agent/rules/*.md` 同步并实时预览已载入规则文件徽标、直配副模型协议 / Base URL / Model ID / 脱敏 API Key / 思考策略、一键测试副模型连通（`GET/POST /api/story/agy-config`、`POST /api/story/agy-config/test-settlement`）；Worker 监听 `agy_worker_config.json` `mtime` 变更实时热重载（主模型或规则变更自动切新会话）。
    - 启动时经 `resolve_agy_bin()` 校验可执行 `agy` 绝对路径，采用 Termux 原生 ext4 `tempfile.gettempdir()/agy_story_worker.lock` 单实例 `flock` 防止双开抢单，并在心跳/流式推送遇 `HTTP 409`（玩家取消任务）时秒级中止当前 `agy` 子进程释放待命。

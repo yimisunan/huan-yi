@@ -593,6 +593,8 @@ class StoryService:
             },
             'settlement': {
                 'protocol': str(st.get('protocol') or 'openai').lower(),
+                'agy_model_id': str(st.get('agy_model_id') or 'gemini-4-carbon-low'),
+                'agy_max_turns': int(st.get('agy_max_turns') or 8),
                 'base_url': str(st.get('base_url') or ''),
                 'model_id': str(st.get('model_id') or ''),
                 'provider_name': str(st.get('provider_name') or '副模型 API'),
@@ -641,9 +643,19 @@ class StoryService:
                 stin = body['settlement']
                 if 'protocol' in stin:
                     proto = str(stin['protocol'] or '').strip().lower()
-                    if proto not in ('openai', 'gemini', 'anthropic'):
-                        raise rr.RoundError('副模型协议须为 openai / gemini / anthropic')
+                    if proto not in ('antigravity', 'openai', 'gemini', 'anthropic'):
+                        raise rr.RoundError('副模型协议须为 antigravity / openai / gemini / anthropic')
                     cfg['settlement']['protocol'] = proto
+                if 'agy_model_id' in stin:
+                    amid = str(stin['agy_model_id'] or '').strip()
+                    if not amid or len(amid) > 128:
+                        raise rr.RoundError('Antigravity 副模型标识无效')
+                    cfg['settlement']['agy_model_id'] = amid
+                if 'agy_max_turns' in stin:
+                    amt = stin['agy_max_turns']
+                    if type(amt) is not int or not 2 <= amt <= 20:
+                        raise rr.RoundError('Antigravity 副模型自动清窗轮数须为 2～20 的整数')
+                    cfg['settlement']['agy_max_turns'] = amt
                 if 'base_url' in stin:
                     bu = str(stin['base_url'] or '').strip()
                     if len(bu) > 512 or (bu and not re.match(r'^https?://', bu, re.I)):
@@ -682,36 +694,54 @@ class StoryService:
         scfg = dict(cfg.get('settlement') or {})
         if isinstance(body, dict):
             over = body.get('settlement') if isinstance(body.get('settlement'), dict) else body
-            for k in ('protocol', 'base_url', 'model_id', 'provider_name'):
+            for k in ('protocol', 'agy_model_id', 'base_url', 'model_id', 'provider_name'):
                 if isinstance(over.get(k), str) and over[k].strip():
                     scfg[k] = over[k].strip()
             if isinstance(over.get('api_key'), str) and over['api_key'].strip():
                 scfg['api_key'] = over['api_key'].strip()
-        scfg['timeout_seconds'] = min(30, int(scfg.get('timeout_seconds') or 30))
+        proto = str(scfg.get('protocol') or 'openai').strip().lower()
+        scfg['timeout_seconds'] = min(45, int(scfg.get('timeout_seconds') or 45))
         t0 = time.monotonic()
         try:
-            raw = agy_w.call_settlement_api(
-                scfg,
-                'You are a JSON echo validator. Return ONLY valid JSON: {"ok": true}',
-                'Return {"ok": true}',
-                enable_thinking=False,
-            )
+            if proto == 'antigravity':
+                agy_bin = agy_w.resolve_agy_bin((cfg.get('primary') or {}).get('agy_bin', 'agy'))
+                target_model = str(scfg.get('agy_model_id') or 'gemini-4-carbon-low').strip()
+                raw = agy_w.call_settlement_via_agy_oneshot(
+                    agy_bin,
+                    target_model,
+                    'You are a JSON echo validator. Return ONLY valid JSON: {"ok": true}',
+                    'Return {"ok": true}',
+                    timeout=45.0,
+                )
+            else:
+                target_model = str(scfg.get('model_id') or '')
+                raw = agy_w.call_settlement_api(
+                    scfg,
+                    'You are a JSON echo validator. Return ONLY valid JSON: {"ok": true}',
+                    'Return {"ok": true}',
+                    enable_thinking=False,
+                )
             parsed = agy_w.normalize_settlement_json(raw)
             ms = max(1, int((time.monotonic() - t0) * 1000))
             return {
                 'ok': True,
                 'latency_ms': ms,
-                'protocol': str(scfg.get('protocol') or 'openai').lower(),
-                'model_id': str(scfg.get('model_id') or ''),
+                'protocol': proto,
+                'model_id': target_model,
                 'echo': parsed,
             }
         except Exception as exc:
             ms = max(1, int((time.monotonic() - t0) * 1000))
+            target_model = (
+                str(scfg.get('agy_model_id') or 'gemini-4-carbon-low')
+                if proto == 'antigravity'
+                else str(scfg.get('model_id') or '')
+            )
             return {
                 'ok': False,
                 'latency_ms': ms,
-                'protocol': str(scfg.get('protocol') or 'openai').lower(),
-                'model_id': str(scfg.get('model_id') or ''),
+                'protocol': proto,
+                'model_id': target_model,
                 'error': str(exc)[:420],
             }
 

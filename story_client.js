@@ -220,8 +220,8 @@
   let customRuleTab = 'primary', customRuleFoldOpen = false;
   let customRuleDrafts = { primary: null, settlement: null };
   let bridgePrimaryTargetSig = '', bridgePrimarySyncedKey = '', bridgeSettleSlotSig = '', bridgeBindModelSig = '', bridgeBindSyncedKey = '';
-  let agyConfigCache = null, agyConfigLoading = false, agyConfigBusy = false, agyFormSyncedSig = '';
-  const AGY_PROTOCOL_LABELS = { openai: 'OpenAI 兼容', gemini: 'Gemini 原生', anthropic: 'Anthropic' };
+  let agyConfigCache = null, agyConfigLoading = false, agyConfigBusy = false, agyFormSyncedSig = '', agySettleModelSig = '';
+  const AGY_PROTOCOL_LABELS = { antigravity: 'Antigravity CLI', openai: 'OpenAI 兼容', gemini: 'Gemini 原生', anthropic: 'Anthropic' };
   const AGY_FALLBACK_MODELS = [
     'gemini-4-neon-high', 'gemini-4-neon-xhigh', 'gemini-4-neon-medium', 'gemini-4-neon-low',
     'gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low',
@@ -4085,10 +4085,21 @@
     }
 
     if (isAgy && agySettle) {
-      const cfgSig = JSON.stringify([agySettle.protocol, agySettle.base_url, agySettle.model_id, agySettle.api_key_masked, agySettle.thinking_mode]);
+      const agyModelSel = $('agySettleAgyModel');
+      if (agyModelSel) {
+        const sOpts = availModels.map(m => ({ value: m.model_id, label: m.model_id }));
+        const curAgySettleMid = agySettle.agy_model_id || 'gemini-4-carbon-low';
+        agySettleModelSig = syncSelectOptions(agyModelSel, sOpts, agySettleModelSig, curAgySettleMid);
+        agyModelSel.disabled = !!agyEditableBusy;
+      }
+      const cfgSig = JSON.stringify([
+        agySettle.protocol, agySettle.agy_model_id, agySettle.base_url,
+        agySettle.model_id, agySettle.api_key_masked, agySettle.thinking_mode
+      ]);
       if (agyFormSyncedSig !== cfgSig) {
         agyFormSyncedSig = cfgSig;
         if ($('agySettleProtocol')) $('agySettleProtocol').value = agySettle.protocol || 'openai';
+        if ($('agySettleAgyModel')) $('agySettleAgyModel').value = agySettle.agy_model_id || 'gemini-4-carbon-low';
         if ($('agySettleBaseUrl')) $('agySettleBaseUrl').value = agySettle.base_url || '';
         if ($('agySettleModelId')) $('agySettleModelId').value = agySettle.model_id || '';
         if ($('agySettleApiKey')) {
@@ -4097,7 +4108,11 @@
             : '请输入副模型 API Key';
         }
       }
-      for (const id of ['agySettleProtocol', 'agySettleBaseUrl', 'agySettleModelId', 'agySettleApiKey', 'agySaveSettleBtn', 'agyTestSettleBtn']) {
+      const selectedProto = $('agySettleProtocol')?.value || agySettle.protocol || 'openai';
+      const isSettleAgyProto = selectedProto === 'antigravity';
+      if ($('agySettleAgyFields')) $('agySettleAgyFields').hidden = !isSettleAgyProto;
+      if ($('agySettleApiFields')) $('agySettleApiFields').hidden = isSettleAgyProto;
+      for (const id of ['agySettleProtocol', 'agySettleAgyModel', 'agySettleBaseUrl', 'agySettleModelId', 'agySettleApiKey', 'agySaveSettleBtn', 'agyTestSettleBtn']) {
         if ($(id)) $(id).disabled = !!agyEditableBusy;
       }
     }
@@ -4115,20 +4130,29 @@
       thinkSel.disabled = isAgy ? !!agyEditableBusy : (!!sessionBusy || !hasCatalogApi);
     }
     if ($('storySettlementThinkHint')) {
+      const selProto = $('agySettleProtocol')?.value || agySettle?.protocol || 'openai';
       $('storySettlementThinkHint').textContent = isAgy
-        ? '首轮默认免思考极速结算，遇校验失败重试自动提权开启思考；剧场 HTML 副模型自定义规则同步生效。'
+        ? (selProto === 'antigravity'
+          ? '选「智能自适应」时首轮按所选档位极速结算，遇退回重试自动升一档（如 low→medium）纠偏；HTML 副模型自定义规则同步生效。'
+          : '首轮默认免思考极速结算，遇校验失败重试自动提权开启思考；剧场 HTML 副模型自定义规则同步生效。')
         : 'Operit 2 接口仅提供思考开关；若需细调思考深度可在 Operit 模型参数页配置。';
     }
 
     const settleEl = $('storySettlementStatus');
     if (settleEl) {
       if (isAgy) {
-        const smId = agySettle?.model_id || bridge?.settlement_model?.model_id || '';
-        const protoLbl = AGY_PROTOCOL_LABELS[agySettle?.protocol] || 'OpenAI 兼容';
+        const curProto = agySettle?.protocol || 'openai';
+        const isAgyS = curProto === 'antigravity';
+        const smId = isAgyS
+          ? (agySettle?.agy_model_id || bridge?.settlement_model?.model_id || 'gemini-4-carbon-low')
+          : (agySettle?.model_id || bridge?.settlement_model?.model_id || '');
+        const protoLbl = AGY_PROTOCOL_LABELS[curProto] || 'OpenAI 兼容';
         const thinkLabel = settleThinkMode === 'auto' ? '·智能思考' : settleThinkMode === 'on' ? '·深度思考' : '·非思考';
-        settleEl.textContent = smId
-          ? '当前副模型（' + protoLbl + thinkLabel + '）：' + smId + (agySettle?.api_key_configured ? ' · 密钥已保存' : ' · ⚠️ 未填 API Key')
-          : '尚未填写副模型 ID 与 API Key，请在上方配置后点「保存副模型配置」。';
+        settleEl.textContent = isAgyS
+          ? '当前副模型（' + protoLbl + thinkLabel + '）：' + smId + ' · 本机直驱免 API Key'
+          : (smId
+            ? '当前副模型（' + protoLbl + thinkLabel + '）：' + smId + (agySettle?.api_key_configured ? ' · 密钥已保存' : ' · ⚠️ 未填 API Key')
+            : '尚未填写副模型 ID 与 API Key，请在上方配置（或切为 Antigravity CLI）后点「保存副模型配置」。');
       } else if (!bridge?.present) settleEl.textContent = '桥接未连接，请在 Operit 开启故事桥接。';
       else if (!hasDualFlag) settleEl.textContent = '导入 v2.1.4 故事桥接插件后可启用双阶段流式与副模型后台结算。';
       else if (!isDual) settleEl.textContent = '当前使用单阶段精简模式（v2 前缀缓存，单次返回完整 JSON）。';
@@ -10222,7 +10246,9 @@
     const bRow = node('div', 'pref-row');
     const bLbl = node('div', 'pref-row-label');
     const curPrimary = snapshot?.bridge_model?.model_id || agyConfigCache?.primary?.model_id || '';
-    const curSettle = agyConfigCache?.settlement?.model_id || snapshot?.bridge?.settlement_model?.model_id || '';
+    const curSettle = (agyConfigCache?.settlement?.protocol === 'antigravity'
+      ? ('Antigravity/' + (agyConfigCache?.settlement?.agy_model_id || 'gemini-4-carbon-low'))
+      : (agyConfigCache?.settlement?.model_id || snapshot?.bridge?.settlement_model?.model_id || ''));
     const subDesc = isAgy
       ? (curPrimary
         ? ('主模型：' + curPrimary + (curSettle ? ' · 副模型：' + curSettle : ' · 副模型待配置'))
@@ -13245,16 +13271,37 @@
       $('agyToggleKeyVis').textContent = show ? '隐藏' : '显示';
     };
   }
+  if ($('agySettleProtocol')) {
+    $('agySettleProtocol').onchange = () => {
+      const isAgyS = $('agySettleProtocol').value === 'antigravity';
+      if ($('agySettleAgyFields')) $('agySettleAgyFields').hidden = !isAgyS;
+      if ($('agySettleApiFields')) $('agySettleApiFields').hidden = isAgyS;
+      if ($('agySettleTestResult')) {
+        $('agySettleTestResult').textContent = '';
+        $('agySettleTestResult').classList.remove('is-ok', 'is-err');
+      }
+      controls();
+    };
+  }
   if ($('agySaveSettleBtn')) {
     $('agySaveSettleBtn').onclick = async () => {
       const protocol = $('agySettleProtocol')?.value || 'openai';
-      const base_url = ($('agySettleBaseUrl')?.value || '').trim();
-      const model_id = ($('agySettleModelId')?.value || '').trim();
-      const api_key = ($('agySettleApiKey')?.value || '').trim();
       const thinking_mode = $('storySettlementThinkingMode')?.value || 'auto';
-      const payload = { protocol, base_url, model_id, thinking_mode };
-      if (api_key) payload.api_key = api_key;
-      const saved = await saveAgyConfigPatch({ settlement: payload }, '副模型配置已保存并触发热重载');
+      let payload;
+      if (protocol === 'antigravity') {
+        const agy_model_id = ($('agySettleAgyModel')?.value || 'gemini-4-carbon-low').trim();
+        payload = { protocol, agy_model_id, thinking_mode };
+      } else {
+        const base_url = ($('agySettleBaseUrl')?.value || '').trim();
+        const model_id = ($('agySettleModelId')?.value || '').trim();
+        const api_key = ($('agySettleApiKey')?.value || '').trim();
+        payload = { protocol, base_url, model_id, thinking_mode };
+        if (api_key) payload.api_key = api_key;
+      }
+      const okMsg = protocol === 'antigravity'
+        ? '副模型已切换为 Antigravity (' + payload.agy_model_id + ') 并热重载'
+        : '副模型 API 配置已保存并触发热重载';
+      const saved = await saveAgyConfigPatch({ settlement: payload }, okMsg);
       if (saved && $('agySettleApiKey')) $('agySettleApiKey').value = '';
     };
   }
@@ -13262,28 +13309,33 @@
     $('agyTestSettleBtn').onclick = async () => {
       if (agyConfigBusy) return;
       const resEl = $('agySettleTestResult');
+      const protocol = $('agySettleProtocol')?.value || 'openai';
       agyConfigBusy = true; haptic(8); controls();
       if (resEl) {
         resEl.classList.remove('is-ok', 'is-err');
-        resEl.textContent = '正在测试副模型连通性…';
+        resEl.textContent = protocol === 'antigravity'
+          ? '正在实测 Antigravity 副模型（首次冷启约 8～15 秒）…'
+          : '正在测试副模型 API 连通性…';
       }
       try {
-        const body = {
-          protocol: $('agySettleProtocol')?.value || 'openai',
-          base_url: ($('agySettleBaseUrl')?.value || '').trim(),
-          model_id: ($('agySettleModelId')?.value || '').trim(),
-          api_key: ($('agySettleApiKey')?.value || '').trim(),
-        };
+        const body = protocol === 'antigravity'
+          ? { protocol, agy_model_id: ($('agySettleAgyModel')?.value || 'gemini-4-carbon-low').trim() }
+          : {
+              protocol,
+              base_url: ($('agySettleBaseUrl')?.value || '').trim(),
+              model_id: ($('agySettleModelId')?.value || '').trim(),
+              api_key: ($('agySettleApiKey')?.value || '').trim(),
+            };
         const out = await VoiceClient.requestJson('/api/story/agy-config/test-settlement', {
           method: 'POST',
           cache: 'no-store',
           headers: { 'X-Story-Client': '1', 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
-        }, 35000);
+        }, protocol === 'antigravity' ? 55000 : 35000);
         if (resEl) {
           if (out?.ok) {
             resEl.classList.add('is-ok');
-            resEl.textContent = '✅ 连通正常 · ' + (out.latency_ms || 0) + 'ms · ' + (out.model_id || body.model_id);
+            resEl.textContent = '✅ 连通正常 · ' + (out.latency_ms || 0) + 'ms · ' + (out.model_id || body.agy_model_id || body.model_id);
           } else {
             resEl.classList.add('is-err');
             resEl.textContent = '❌ 连通失败：' + (out?.error || '未知错误');

@@ -850,26 +850,36 @@
 
           <div id="agySettlementBlock" class="bridge-subgrid agy-only-block" hidden>
             <div class="picker-block">
-              <label for="agySettleProtocol">副模型 API 协议</label>
+              <label for="agySettleProtocol">副模型通道 / 协议</label>
               <select id="agySettleProtocol">
+                <option value="antigravity">Antigravity CLI（本机直驱 · 免外部 API · 约 11s）</option>
                 <option value="openai">OpenAI 兼容（/v1/chat/completions）</option>
                 <option value="gemini">Gemini 原生（:generateContent）</option>
                 <option value="anthropic">Anthropic（/v1/messages）</option>
               </select>
             </div>
-            <div class="picker-block">
-              <label for="agySettleBaseUrl">API Base URL</label>
-              <input id="agySettleBaseUrl" class="agy-input" type="url" inputmode="url" placeholder="https://example.com/v1" autocomplete="off" spellcheck="false">
+            <div id="agySettleAgyFields" class="bridge-subgrid" hidden>
+              <div class="picker-block">
+                <label for="agySettleAgyModel">Antigravity 副模型（推荐 Carbon Low）</label>
+                <select id="agySettleAgyModel"></select>
+                <p class="muted">使用独立常驻会话做后台 JSON 结算（每 8 轮自动清窗兼顾 KV 缓存，与主模型完全隔离）；切回外部 API 时原 Base URL 与 Key 完好保留。</p>
+              </div>
             </div>
-            <div class="picker-block">
-              <label for="agySettleModelId">副模型 ID</label>
-              <input id="agySettleModelId" class="agy-input" type="text" placeholder="例如 deepseek-v4.1-flash / gemini-2.5-flash" autocomplete="off" spellcheck="false">
-            </div>
-            <div class="picker-block">
-              <label for="agySettleApiKey">API Key（仅存本机，不回传明文）</label>
-              <div class="action-row">
-                <input id="agySettleApiKey" name="agy_settle_token_field" class="agy-input agy-key-input is-masked" type="text" placeholder="输入新的 API Key（留空保持不变）" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true">
-                <button id="agyToggleKeyVis" type="button" class="btn-outline compact-btn" aria-label="切换密钥显示">显示</button>
+            <div id="agySettleApiFields" class="bridge-subgrid">
+              <div class="picker-block">
+                <label for="agySettleBaseUrl">API Base URL</label>
+                <input id="agySettleBaseUrl" class="agy-input" type="url" inputmode="url" placeholder="https://example.com/v1" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="picker-block">
+                <label for="agySettleModelId">副模型 ID</label>
+                <input id="agySettleModelId" class="agy-input" type="text" placeholder="例如 deepseek-v4.1-flash / gemini-2.5-flash" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="picker-block">
+                <label for="agySettleApiKey">API Key（仅存本机，不回传明文）</label>
+                <div class="action-row">
+                  <input id="agySettleApiKey" name="agy_settle_token_field" class="agy-input agy-key-input is-masked" type="text" placeholder="输入新的 API Key（留空保持不变）" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true">
+                  <button id="agyToggleKeyVis" type="button" class="btn-outline compact-btn" aria-label="切换密钥显示">显示</button>
+                </div>
               </div>
             </div>
           </div>
