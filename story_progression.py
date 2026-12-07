@@ -4857,7 +4857,7 @@ def create(service,body,retry_key=None,resume_stage2=False):
             else:current.update(status='queued')
             commit_tasks(service.store,service.store._files(),tasks)
         return finish(service,key) if cost['kind']=='item' else {'task':service._public(current)}
-    except (ValueError,OSError):
+    except Exception:
         with service.store._locked():
             tasks=service._read();current=tasks['jobs'][key]
             if current['status'] in ('preparing','queued','validating'):refund(service,tasks,current,'failed','准备或系统结算未完成，已返还预扣。')

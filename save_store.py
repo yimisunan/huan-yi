@@ -46,6 +46,7 @@ PROLOGUE_MARKER = '【系统隐藏标记：以上为新游戏序幕锚点，剧�
 _K01_SECRET_RE = re.compile(r'遗嘱|唯一合法继承人|唯一继承人|千亿家产(?:唯一|全归|归志北)|徐家继承权全归')
 
 HEROINES = ('沈知韫', '苏婉青', '徐念薇')
+ACTORS = ('徐志北', '沈知韫', '苏婉青', '徐念薇', '徐承邺')
 PRESENCE_ORDER = ('沈知韫', '徐念薇', '苏婉青', '徐志北')
 PANEL_ORDER = ('系统宿主', '沈知韫', '徐念薇', '苏婉青')
 VIGILANCE_TARGETS = ('沈知韫', '苏婉青', '徐念薇', '徐志北')
@@ -479,7 +480,7 @@ def default_state():
     }
 
 
-_VALID_MEMORY_ACTORS = frozenset({'徐志北', '沈知韫', '苏婉青', '徐念薇', '徐承邺'})
+_VALID_MEMORY_ACTORS = frozenset(ACTORS)
 _STOP_BIGRAMS = frozenset({'继续', '今天', '怎么', '一下', '这里', '当前', '剧情', '自己', '安排', '然后', '那个', '这个', '什么', '没有', '已经', '一个', '一些', '刚刚', '此刻'})
 
 
