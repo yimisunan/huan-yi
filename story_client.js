@@ -10386,6 +10386,11 @@
       $('agySettleTestResult').textContent = '';
       $('agySettleTestResult').classList.remove('is-ok', 'is-err');
     }
+    if ($('agySettleApiKey')) {
+      $('agySettleApiKey').value = '';
+      $('agySettleApiKey').classList.add('is-masked');
+      if ($('agyToggleKeyVis')) $('agyToggleKeyVis').textContent = '显示';
+    }
     controls();
     $('connectionDialog').showModal();
     void loadAgyConfig(true);
@@ -13235,8 +13240,8 @@
     $('agyToggleKeyVis').onclick = () => {
       const inp = $('agySettleApiKey');
       if (!inp) return;
-      const show = inp.type === 'password';
-      inp.type = show ? 'text' : 'password';
+      const show = inp.classList.contains('is-masked');
+      inp.classList.toggle('is-masked', !show);
       $('agyToggleKeyVis').textContent = show ? '隐藏' : '显示';
     };
   }

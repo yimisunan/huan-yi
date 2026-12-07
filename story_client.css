@@ -2450,6 +2450,10 @@ html[data-theme="ivory"] .btn-gold {
   border-color: var(--gold);
   box-shadow: 0 0 0 2px var(--gold-soft);
 }
+.agy-key-input.is-masked {
+  -webkit-text-security: disc;
+  text-security: disc;
+}
 .agy-rule-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .agy-rule-chip {
   display: inline-flex;
