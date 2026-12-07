@@ -10,6 +10,7 @@
 .github_sync_token
 .fish_api_key
 /.cache/fish_api_key.json
+agy_worker_config.json
 __pycache__/
 *.py[cod]
 .env

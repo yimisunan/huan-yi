@@ -80,6 +80,8 @@ huan-yi/                                    # 项目根目录（Android: /storag
 │
 ├── 存档开局随机盲盒.py                      # P3 10 幕精修去剧透序幕池（对齐三女主图文穿搭与定稿世界观、冷壳克制/高张力英文导演词开场白、日常 Option B 校准、房内 present_actors 隔离、差异化首环任务、CLI argparse）
 ├── 存档清理器.py                            # 2PC P3 新档初始化 + .round-runtime/save-slots/ 精简可回档存档槽 + .round-runtime/undo-stack/ 5 步 O(1) 滚动撤回栈（CLI --list-backups/--restore/--scenario）
+├── agy_story_worker.py                     # Termux 独立双阶段故事 Worker（脱离 Operit 2 备选通道：Stage 1 隔离目录常驻 `agy` stream-json + 动态 `.agent/rules/*.md` 分片加载；Stage 2 直连 OpenAI/Gemini/Anthropic 独立副模型 API；单实例 ext4 锁与取消秒级中断）
+├── agy_worker_config.example.json          # `agy_story_worker.py` 脱敏配置模板（本地实际密钥文件 `agy_worker_config.json` 已由 `.gitignore` 排除）
 ├── 一键同步GitHub.py                        # 手机端纯标准库增量同步工具
 │
 ├── txt文件/                                # 权威设定、规则、配置与现用资源（SSOT）
@@ -115,6 +117,7 @@ huan-yi/                                    # 项目根目录（Android: /storag
 | 目录/文件 | 归属模块 | 职责 | 能否清空？ |
 |---|---|---|---|
 | `.cache/fish_api_key.json` | `语音运行.py` | 玩家通过首页系统设定或 `/admin` 保存的本地 Fish API Key 缓存（`0600` 原子写入，受 `.gitignore` 与 `一键同步GitHub.py` 保护） | **用户私有密钥缓存**（可在网页清除，切勿提交到仓库） |
+| `agy_worker_config.json` | `agy_story_worker.py` | Termux 独立 Worker 的本机运行配置与副模型独立 API Key（由 `agy_worker_config.example.json` 复制生成，受 `.gitignore` 保护） | **用户私有密钥配置**（仅存本机，严禁提交到仓库） |
 | `.round-runtime/` | `round_runtime.py` / `story_service.py` / `interaction_runtime.py` | `lock`、`state.json` 幂等账本、`journal.json`、`reset-journal.json`、`save-epoch.json`、`interaction/` 全量演播归档与进度、`story/` 任务队列、交付/审计凭证与 `prefs.json`（含主/副模型无上限自定义系统级 Rule、`context_budget` 与 `tts_prewarm_paid` 偏好） | **日常切勿手清**（含超出近 16 幕的历史归档与在途事务）；`存档清理器.py` 重置新档自动保留 `prefs.json`；若仅拷贝 `存档/` 到新设备缺失此目录，服务可零 500 自动从 `存档/近期演播.json` 与 `save_state.json` 冷启恢复并单调续号 |
 | `.scene-chat/` | `scene_chat.py` / `scene_world.py` | 独立实验场景 SQLite（`state.sqlite3`、`world/state.sqlite3`）与任务资料包 | 与正式存档隔离；新档重置时一并清理 |
 | `txt文件/.story-reading/` | `story_reading.py` / `interaction_runtime.py` | 任务级原文提取与 `live.txt` / 索引缓存（v2 桥接模式自动跳过 ~170 KB `live.txt` 落盘，并由自动 GC 仅保留近 3 个任务目录） | 新档重置时自动清理 |

@@ -1,0 +1,29 @@
+{
+  "server_url": "http://127.0.0.1:5000",
+  "primary": {
+    "model_id": "gemini-4-neon-high",
+    "agy_bin": "agy",
+    "include_project_rules": true,
+    "rule_chunk_bytes": 20000,
+    "rules_token_budget": 16500,
+    "turn_timeout_seconds": 300,
+    "init_timeout_seconds": 35
+  },
+  "session": {
+    "policy": "continuous",
+    "max_turns": 12
+  },
+  "settlement": {
+    "protocol": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "api_key": "",
+    "model_id": "",
+    "provider_name": "副模型 API",
+    "thinking_mode": "auto",
+    "temperature": 0.2,
+    "max_tokens": 4096,
+    "timeout_seconds": 120,
+    "extra_headers": {},
+    "extra_body": {}
+  }
+}

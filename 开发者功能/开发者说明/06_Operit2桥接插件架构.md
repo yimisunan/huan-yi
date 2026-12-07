@@ -159,3 +159,20 @@ python3 scene_chat_dev/build.py
 ```
 
 > **版本升级规范**：每次改动桥接源码均须递增 `manifest.json` 的 `version`，同步更新 `main.js` 中的 `PLUGIN_VERSION`、`ui/settings.ui.js` 的兜底版本、`README.md` 与根目录 `.gitignore` 末尾的白名单豁免行（`!/scene_chat_dev/artifacts/故事桥接-continuous-<version>.toolpkg`），执行 `build.py`（自动清理旧包），再在 Operit 2 中同 ID 覆盖导入新包。后端 `story_service._bridge_view()` 会动态透出仓库 `manifest.json` 的 `expected_plugin_version`，前端检测到已连接插件落后于最新版时会自动提示导入路径。
+
+---
+
+## 6. 脱离 Operit 2 的 Termux 独立 Worker 备选通道（`agy_story_worker.py`）
+
+当移动端运行于 **Termux** 且希望完全不开启 Operit 2 App 时，可使用根目录纯标准库独立 Worker [`agy_story_worker.py`](../../agy_story_worker.py)（与 Operit 2 插件共享同一套 `/api/story/worker/*` 协议，二者互斥运行、随时可无缝切回）：
+
+1. **Stage 1 前台主模型（`AgyPersistentSession`）**：
+   - 在独立 `git init` 隔离目录 `.round-runtime/agy-stage1-cwd/` 下常驻拉起 `agy --input-format stream-json --output-format stream-json --disable-slash-commands --model <model_id> -p ""`，彻底隔绝项目根目录 `AGENTS.md` 开发规则，同场景多轮复用进程跳过冷启动并命中 KV Cache。
+   - `prepare_stage1_rules()` 将内部防工具锁、项目 `.agent/rules/*.md`（可经 `include_project_rules` 开关动态全量加载并按 SHA-256 指纹自动感知增删改切窗）、`zone0_global`（已包含剧场 HTML 主模型自定义规则）与 `zone1_scene` 自动按行切分为 `≤ 20 KB` 的 `trigger: always_on` 规则文件，规避 Antigravity `24 KB` 单文件截断；超出保守 `16,500 token` 预算的尾部自动转入首轮冻结前缀兜底。
+   - 复用 `story_compiler.parse_stream_story()` 实时解析流式增量推送 `/worker/<key>/stream`，完整保留流式演播、TTS 预热与 `stage1_checkpoint` 断点保底；提交审计携带 `api: "agy_local_worker"`，经 `interaction_runtime.LIVE_BRIDGE_APIS` 核验落盘。
+2. **Stage 2 后台副模型（`call_settlement_api()`）**：
+   - 原生支持 `openai`（`/chat/completions`）、`gemini`（`:generateContent`）与 `anthropic`（`/v1/messages`）三种独立 API 协议，原样发送 `settlement_spec.system_prompt`（含剧场 HTML 副模型自定义规则）与 `settleUser`；内置标准客户端 `User-Agent` 防 Cloudflare `Error 1010`，完整复刻 `auto`/`on`/`off` 思考模式、JSON 容错提取与 3 次自动重试。
+3. **网页端控制与稳定性加固**：
+   - 自动拉取 `agy models` 上报 `available_models`，支持在剧场网页端直接切换主模型、调整副模型思考模式、修改防漂移轮数与重置会话；
+   - 启动时经 `resolve_agy_bin()` 校验可执行 `agy` 绝对路径，采用 Termux 原生 ext4 `tempfile.gettempdir()/agy_story_worker.lock` 单实例 `flock` 防止双开抢单，并在心跳/流式推送遇 `HTTP 409`（玩家取消任务）时秒级中止当前 `agy` 子进程释放待命。
+   - 配套配置模板见 [`agy_worker_config.example.json`](../../agy_worker_config.example.json)（实机密钥写于受 `.gitignore` 保护的 `agy_worker_config.json`），支持 `python3 agy_story_worker.py --check` 一键自检。

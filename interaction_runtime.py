@@ -2508,10 +2508,13 @@ def verify_delivery(story, key, context, proof):
     return record
 
 
+LIVE_BRIDGE_APIS = frozenset({'Tools.Chat.sendMessageStreaming', 'agy_local_worker'})
+
+
 def verify(story, key, proof, allow_missing=False):
     context = json.loads(story._blob(key, '.context.json').read_bytes())
     story._source_check(context)
-    if not isinstance(proof, dict) or proof.get('api') != 'Tools.Chat.sendMessageStreaming':
+    if not isinstance(proof, dict) or proof.get('api') not in LIVE_BRIDGE_APIS:
         raise rr.RoundError('缺少Operit正式只读会话审计')
     outcome = proof.get('outcome', {})
     if not isinstance(outcome, dict) or not isinstance(outcome.get('assistant'), dict):
@@ -2640,7 +2643,8 @@ def verify(story, key, proof, allow_missing=False):
                 zone1_sha256=delivered.get('zone1_sha256'),
             )
     settlement_audit = proof.get('settlement_audit')
-    return {'required_reads_verified': not targets, 'origin': 'operit_session', 'chat_id': proof['chat_id'],
+    origin_kind = 'agy_local_worker' if proof.get('api') == 'agy_local_worker' else 'operit_session'
+    return {'required_reads_verified': not targets, 'origin': origin_kind, 'chat_id': proof['chat_id'],
             'verified_tools': verified, 'source_manifest': context['audit'],
             **({'material_delivery': delivery_audit} if delivery_audit else {}),
             **({'settlement_audit': settlement_audit} if isinstance(settlement_audit, dict) else {}),
@@ -2834,7 +2838,7 @@ def save_stage1_checkpoint(story, key, job, context, checkpoint):
     base_audit = checkpoint.get('base_audit')
     if not isinstance(fg_text, str) or not fg_text.strip() or len(fg_text.encode('utf-8')) > 2 * 1024 * 1024:
         return False
-    if not isinstance(base_audit, dict) or base_audit.get('api') != 'Tools.Chat.sendMessageStreaming':
+    if not isinstance(base_audit, dict) or base_audit.get('api') not in LIVE_BRIDGE_APIS:
         return False
     outcome = base_audit.get('outcome')
     if (not isinstance(outcome, dict) or outcome.get('type') != 'committed'

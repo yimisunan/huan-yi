@@ -1,0 +1,1761 @@
+#!/usr/bin/env python3
+"""Standalone Termux Story Worker: Antigravity CLI (Stage 1) + Direct Secondary API (Stage 2).
+
+Replaces the Operit 2 bridge for live_interaction (`dual_stream_v2`) while keeping
+the exact same local RoundStore transaction, streaming preview, TTS prewarm,
+HTML custom rules (via Zone 0 / settlement_spec), and secondary settlement model.
+
+Usage:
+    python3 agy_story_worker.py                  # Run worker daemon (uses agy_worker_config.json)
+    python3 agy_story_worker.py --check          # Verify agy CLI, secondary API, and local server
+    python3 agy_story_worker.py --config path    # Use a custom config JSON path
+"""
+
+from __future__ import annotations
+
+import argparse
+import errno
+import fcntl
+import hashlib
+import json
+import os
+import queue
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import story_compiler as sc  # noqa: E402
+
+DEFAULT_CONFIG_PATH = ROOT / 'agy_worker_config.json'
+STAGE1_CWD = ROOT / '.round-runtime' / 'agy-stage1-cwd'
+STAGE1_RULES_DIR = STAGE1_CWD / '.agent' / 'rules'
+WORKER_LOCK_FILE = Path(tempfile.gettempdir()) / 'agy_story_worker.lock'
+PROJECT_RULES_DIR = ROOT / '.agent' / 'rules'
+BRIDGE_MANIFEST_FILE = ROOT / 'scene_chat_dev' / 'local.story.operit_bridge' / 'manifest.json'
+TERMUX_AGY_BIN = '/data/data/com.termux/files/usr/bin/agy'
+
+DEFAULT_AGY_MODELS = [
+    ('gemini-4-neon-high', 'Gemini 4 Neon (High)'),
+    ('gemini-4-neon-xhigh', 'Gemini 4 Neon (XHigh)'),
+    ('gemini-4-neon-medium', 'Gemini 4 Neon (Medium)'),
+    ('gemini-4-neon-low', 'Gemini 4 Neon (Low)'),
+    ('gemini-4-carbon-high', 'Gemini 4 Carbon (High)'),
+    ('gemini-4-carbon-medium', 'Gemini 4 Carbon (Medium)'),
+    ('gemini-4-carbon-low', 'Gemini 4 Carbon (Low)'),
+    ('gemini-4-hydrogen-high', 'Gemini 4 Hydrogen (High)'),
+    ('gemini-4-hydrogen-medium', 'Gemini 4 Hydrogen (Medium)'),
+    ('gemini-4-hydrogen-low', 'Gemini 4 Hydrogen (Low)'),
+    ('claude-opus-5-5-high', 'Claude Opus 5.5 (High)'),
+    ('claude-opus-5-5-medium', 'Claude Opus 5.5 (Medium)'),
+    ('claude-opus-5-5-low', 'Claude Opus 5.5 (Low)'),
+    ('claude-sonnet-5-5-high', 'Claude Sonnet 5.5 (High)'),
+    ('claude-sonnet-5-5-medium', 'Claude Sonnet 5.5 (Medium)'),
+    ('claude-sonnet-5-5-low', 'Claude Sonnet 5.5 (Low)'),
+]
+
+STAGE1_RUNTIME_LOCK_TEXT = """# Stage 1 Foreground Theater Stream Lock
+
+You are executing Stage 1 (foreground story streaming) of a live interactive theater engine.
+Follow these runtime constraints with zero exceptions:
+1. NEVER invoke any tools (no file reading, no shell commands, no web search, no subagents). All authoritative rules, scene state, and memory for this turn are already provided in your system rules and user prompt.
+2. Output ONLY the raw foreground script lines (`[N]...`, `[A:角色名]...`, `[D:在场角色名]...`, `[T:徐志北]...`) followed by `---DECISION---` and the A/B/C decision block as required by the scene rules.
+3. NEVER output JSON, markdown code fences (```), preambles, explanations, meta-commentary, or postscripts. Begin directly with the first story tag line.
+"""
+
+_ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
+_THINK_TAG_RE = re.compile(r'<think(?:ing)?>[\s\S]*?</think(?:ing)?>', re.IGNORECASE)
+_FENCE_RE = re.compile(r'```(?:json)?\s*([\s\S]*?)```', re.IGNORECASE)
+_INLINE_DECISION_RE = re.compile(r'(?:^|\n)\s*---\s*DECISION\s*---', re.IGNORECASE)
+_FRONTMATTER_RE = re.compile(r'\A\s*---\r?\n[\s\S]*?\r?\n---\r?\n?')
+_SAFE_SLUG_RE = re.compile(r'[^0-9A-Za-z_-]+')
+
+
+def _log(msg: str) -> None:
+    ts = time.strftime('%H:%M:%S')
+    print(f'[{ts}] [agy-worker] {msg}', flush=True)
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    out = dict(base)
+    for k, v in (override or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def default_config() -> dict:
+    return {
+        'server_url': 'http://127.0.0.1:5000',
+        'primary': {
+            'model_id': 'gemini-4-neon-high',
+            'agy_bin': 'agy',
+            'include_project_rules': True,
+            'rule_chunk_bytes': 20000,
+            'rules_token_budget': 16500,
+            'turn_timeout_seconds': 300,
+            'init_timeout_seconds': 35,
+        },
+        'session': {
+            'policy': 'continuous',
+            'max_turns': 12,
+        },
+        'settlement': {
+            'protocol': 'openai',
+            'base_url': 'https://api.openai.com/v1',
+            'api_key': '',
+            'model_id': '',
+            'provider_name': '副模型 API',
+            'thinking_mode': 'auto',
+            'temperature': 0.2,
+            'max_tokens': 4096,
+            'timeout_seconds': 120,
+            'extra_headers': {},
+            'extra_body': {},
+        },
+    }
+
+
+def load_config(path: Path) -> dict:
+    cfg = default_config()
+    if path.is_file():
+        raw = json.loads(path.read_text(encoding='utf-8'))
+        if isinstance(raw, dict):
+            cfg = _deep_merge(cfg, raw)
+    # Optional environment variable overrides
+    if os.environ.get('AGY_WORKER_SERVER_URL'):
+        cfg['server_url'] = os.environ['AGY_WORKER_SERVER_URL'].strip()
+    if os.environ.get('AGY_PRIMARY_MODEL'):
+        cfg['primary']['model_id'] = os.environ['AGY_PRIMARY_MODEL'].strip()
+    if os.environ.get('AGY_SETTLEMENT_PROTOCOL'):
+        cfg['settlement']['protocol'] = os.environ['AGY_SETTLEMENT_PROTOCOL'].strip().lower()
+    if os.environ.get('AGY_SETTLEMENT_BASE_URL'):
+        cfg['settlement']['base_url'] = os.environ['AGY_SETTLEMENT_BASE_URL'].strip()
+    if os.environ.get('AGY_SETTLEMENT_API_KEY'):
+        cfg['settlement']['api_key'] = os.environ['AGY_SETTLEMENT_API_KEY'].strip()
+    if os.environ.get('AGY_SETTLEMENT_MODEL'):
+        cfg['settlement']['model_id'] = os.environ['AGY_SETTLEMENT_MODEL'].strip()
+    cfg['server_url'] = str(cfg.get('server_url') or 'http://127.0.0.1:5000').rstrip('/')
+    return cfg
+
+
+def save_config(path: Path, cfg: dict) -> None:
+    tmp = path.with_suffix('.json.tmp')
+    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    os.replace(tmp, path)
+
+
+def read_expected_plugin_version() -> str:
+    try:
+        data = json.loads(BRIDGE_MANIFEST_FILE.read_text(encoding='utf-8'))
+        ver = str(data.get('version') or '').strip()
+        if ver:
+            return f'{ver}-agy'
+    except Exception:
+        pass
+    return '2.3.5-agy'
+
+
+def estimate_tokens(text: str) -> int:
+    """Conservative token estimator for mixed Chinese/English text."""
+    if not text:
+        return 0
+    ascii_chars = sum(1 for ch in text if ord(ch) < 128)
+    non_ascii = len(text) - ascii_chars
+    return int(ascii_chars / 3.4 + non_ascii * 0.9) + 16
+
+
+def split_markdown_by_bytes(text: str, max_bytes: int) -> list[str]:
+    """Split text on line boundaries so each UTF-8 chunk stays <= max_bytes."""
+    limit = max(2048, int(max_bytes))
+    if len(text.encode('utf-8')) <= limit:
+        return [text]
+    chunks: list[str] = []
+    cur_lines: list[str] = []
+    cur_bytes = 0
+    for line in text.splitlines(keepends=True):
+        lb = len(line.encode('utf-8'))
+        if lb > limit:
+            if cur_lines:
+                chunks.append(''.join(cur_lines))
+                cur_lines = []
+                cur_bytes = 0
+            # Hard-split an abnormally long single line safely on characters.
+            piece = []
+            pb = 0
+            for ch in line:
+                cb = len(ch.encode('utf-8'))
+                if pb + cb > limit and piece:
+                    chunks.append(''.join(piece))
+                    piece = [ch]
+                    pb = cb
+                else:
+                    piece.append(ch)
+                    pb += cb
+            if piece:
+                cur_lines = [''.join(piece)]
+                cur_bytes = pb
+            continue
+        if cur_bytes + lb > limit and cur_lines:
+            chunks.append(''.join(cur_lines))
+            cur_lines = [line]
+            cur_bytes = lb
+        else:
+            cur_lines.append(line)
+            cur_bytes += lb
+    if cur_lines:
+        chunks.append(''.join(cur_lines))
+    return chunks
+
+
+def ensure_isolated_stage1_repo() -> None:
+    """Ensure STAGE1_CWD has its own real .git root so agy never climbs up to project AGENTS.md."""
+    STAGE1_CWD.mkdir(parents=True, exist_ok=True)
+    STAGE1_RULES_DIR.mkdir(parents=True, exist_ok=True)
+    git_head = STAGE1_CWD / '.git' / 'HEAD'
+    if not git_head.is_file():
+        subprocess.run(
+            ['git', 'init', '-q'],
+            cwd=str(STAGE1_CWD),
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
+def collect_project_rule_files() -> list[tuple[str, str]]:
+    """Read all non-hidden .md files currently in <project>/.agent/rules/ (sorted by name)."""
+    if not PROJECT_RULES_DIR.is_dir():
+        return []
+    found: list[tuple[str, str]] = []
+    for path in sorted(PROJECT_RULES_DIR.iterdir(), key=lambda p: p.name.lower()):
+        if not path.is_file() or path.name.startswith('.') or path.suffix.lower() != '.md':
+            continue
+        raw = path.read_text(encoding='utf-8', errors='replace')
+        body = _FRONTMATTER_RE.sub('', raw).strip()
+        if body:
+            found.append((path.name, body))
+    return found
+
+
+def compute_project_rules_digest() -> str:
+    """Compute a live SHA-256 digest of all .agent/rules/*.md files so edits/removals auto-rotate sessions."""
+    h = hashlib.sha256()
+    for name, body in collect_project_rule_files():
+        h.update(name.encode('utf-8'))
+        h.update(b'\0')
+        h.update(body.encode('utf-8'))
+        h.update(b'\0')
+    return h.hexdigest()
+
+
+def prepare_stage1_rules(
+    zone0_global: str,
+    zone1_scene: str,
+    *,
+    include_project_rules: bool = True,
+    chunk_bytes: int = 20000,
+    rules_token_budget: int = 16500,
+) -> tuple[str, dict]:
+    """Write system-level always_on rules under STAGE1_CWD/.agent/rules/ without 24KB truncation.
+
+    Returns (turn1_overflow_prefix, stats_dict).
+    Any block that would exceed the conservative aggregate token budget is returned in
+    `turn1_overflow_prefix` so it is delivered verbatim in Turn 1 without silent pointer demotion.
+    """
+    ensure_isolated_stage1_repo()
+    for old in STAGE1_RULES_DIR.glob('*.md'):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    # Also remove any stray root GEMINI.md / AGENTS.md inside the isolated dir.
+    for stray in ('GEMINI.md', 'AGENTS.md'):
+        p = STAGE1_CWD / stray
+        if p.exists():
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+    frontmatter = '---\ntrigger: always_on\n---\n'
+    fm_bytes = len(frontmatter.encode('utf-8'))
+    eff_chunk_bytes = max(4096, min(22000, int(chunk_bytes)) - fm_bytes)
+
+    sections: list[tuple[str, str, bool]] = [
+        ('00_runtime_lock', STAGE1_RUNTIME_LOCK_TEXT.strip(), True),
+    ]
+    loaded_project_rule_names: list[str] = []
+    if include_project_rules:
+        for r_idx, (r_name, r_body) in enumerate(collect_project_rule_files(), 1):
+            slug = _SAFE_SLUG_RE.sub('_', Path(r_name).stem).strip('_')[:24] or f'rule{r_idx}'
+            sections.append((f'01_rule_{r_idx:02d}_{slug}', r_body, True))
+            loaded_project_rule_names.append(r_name)
+    if zone0_global and zone0_global.strip():
+        sections.append(('02_zone0_global', zone0_global.strip(), False))
+    if zone1_scene and zone1_scene.strip():
+        sections.append(('03_zone1_scene', zone1_scene.strip(), False))
+
+    used_tokens = 0
+    written_files = 0
+    overflow_parts: list[str] = []
+
+    for prefix, content, must_inline in sections:
+        parts = split_markdown_by_bytes(content, eff_chunk_bytes)
+        for idx, part in enumerate(parts, 1):
+            est = estimate_tokens(part)
+            if not must_inline and used_tokens + est > rules_token_budget:
+                overflow_parts.append(part)
+                continue
+            fname = f'{prefix}_p{idx:02d}.md' if len(parts) > 1 else f'{prefix}.md'
+            (STAGE1_RULES_DIR / fname).write_text(frontmatter + part + '\n', encoding='utf-8')
+            used_tokens += est
+            written_files += 1
+
+    overflow_text = '\n\n'.join(overflow_parts).strip()
+    stats = {
+        'rule_files': written_files,
+        'project_rules': loaded_project_rule_names,
+        'rules_est_tokens': used_tokens,
+        'overflow_bytes': len(overflow_text.encode('utf-8')),
+    }
+    return overflow_text, stats
+
+
+def resolve_agy_bin(configured: str = 'agy') -> str:
+    """Resolve executable path for `agy` cleanly, failing fast outside Termux."""
+    cand = str(configured or 'agy').strip() or 'agy'
+    if os.path.isabs(cand) and os.path.isfile(cand) and os.access(cand, os.X_OK):
+        return cand
+    found = shutil.which(cand)
+    if found:
+        return found
+    if os.path.isfile(TERMUX_AGY_BIN) and os.access(TERMUX_AGY_BIN, os.X_OK):
+        return TERMUX_AGY_BIN
+    raise RuntimeError(
+        f'找不到可执行的 agy 程序（当前配置={cand!r}）。请在 Termux 中运行本 Worker，切勿在 Pydroid3 中启动。'
+    )
+
+
+def acquire_single_instance_lock():
+    """Ensure only one agy_story_worker.py runs at a time on this device."""
+    WORKER_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fp = open(WORKER_LOCK_FILE, 'a+', encoding='utf-8')
+    try:
+        fcntl.flock(fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):
+            fp.close()
+            raise RuntimeError('已有另一个 agy_story_worker.py 实例正在运行，已退出以避免抢占任务。') from exc
+        # Filesystem does not support flock (e.g. FUSE): degrade gracefully without blocking startup.
+        return fp
+    fp.seek(0)
+    fp.truncate()
+    fp.write(f'{os.getpid()}\n')
+    fp.flush()
+    return fp
+
+
+def fetch_agy_models(agy_bin: str = 'agy') -> list[dict]:
+    """Query `agy models` to populate web UI's available_models selector."""
+    models: list[tuple[str, str]] = []
+    try:
+        res = subprocess.run(
+            [agy_bin, 'models'],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            cwd=str(STAGE1_CWD if STAGE1_CWD.is_dir() else ROOT),
+        )
+        if res.returncode == 0:
+            cleaned = _ANSI_RE.sub('', res.stdout or '')
+            for raw_line in cleaned.replace('\r', '\n').splitlines():
+                line = raw_line.strip()
+                if not line or 'Fetching available models' in line:
+                    continue
+                m = re.match(r'^([a-z0-9][a-z0-9._-]{2,80})\s{2,}(.+)$', line)
+                if m:
+                    models.append((m.group(1).strip(), m.group(2).strip()))
+    except Exception as exc:
+        _log(f'读取 agy models 失败，使用内置列表: {exc}')
+    if not models:
+        models = list(DEFAULT_AGY_MODELS)
+    return [
+        {
+            'provider_id': 'antigravity',
+            'provider_name': 'Antigravity CLI',
+            'model_id': mid,
+        }
+        for mid, _label in models
+    ]
+
+
+class AgyPersistentSession:
+    """Manages one long-lived `agy --input-format stream-json --output-format stream-json` process."""
+
+    def __init__(self, agy_bin: str, model_id: str, init_timeout: float = 35.0):
+        self.agy_bin = agy_bin
+        self.model_id = model_id
+        self.init_timeout = init_timeout
+        self.proc: subprocess.Popen | None = None
+        self.conversation_id: str = ''
+        self._events: queue.Queue = queue.Queue()
+        self._reader: threading.Thread | None = None
+        self._stderr_lines: list[str] = []
+        self._stderr_thread: threading.Thread | None = None
+        self._closed = False
+        self.turns_completed = 0
+
+    def is_alive(self) -> bool:
+        return (
+            not self._closed
+            and self.proc is not None
+            and self.proc.poll() is None
+            and bool(self.conversation_id)
+        )
+
+    def start(self) -> str:
+        self.close()
+        self._closed = False
+        self._events = queue.Queue()
+        self._stderr_lines = []
+        ensure_isolated_stage1_repo()
+        cmd = [
+            self.agy_bin,
+            '--input-format', 'stream-json',
+            '--output-format', 'stream-json',
+            '--disable-slash-commands',
+            '--model', self.model_id,
+            '-p', '',
+        ]
+        _log(f'启动常驻 agy 会话: model={self.model_id}')
+        self.proc = subprocess.Popen(
+            cmd,
+            cwd=str(STAGE1_CWD),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            bufsize=1,
+        )
+        self._reader = threading.Thread(target=self._read_stdout_loop, daemon=True)
+        self._reader.start()
+        self._stderr_thread = threading.Thread(target=self._read_stderr_loop, daemon=True)
+        self._stderr_thread.start()
+
+        # Wait until init event arrives or first turn triggers init.
+        # Note: agy emits `init` only AFTER the first user message in stream-json mode,
+        # OR immediately depending on CLI version. Peek briefly (0.3s) to see if init already fired.
+        try:
+            kind, payload = self._events.get(timeout=0.3)
+            if kind == 'line' and isinstance(payload, dict) and payload.get('event') == 'init':
+                self.conversation_id = str(payload.get('conversation_id') or '')
+            elif kind == 'eof':
+                raise RuntimeError(f'agy 进程启动即退出: {" | ".join(self._stderr_lines[-4:])}')
+            else:
+                self._events.put((kind, payload))
+        except queue.Empty:
+            pass
+        return self.conversation_id
+
+    def _read_stdout_loop(self) -> None:
+        assert self.proc is not None and self.proc.stdout is not None
+        try:
+            for line in self.proc.stdout:
+                text = line.strip()
+                if not text:
+                    continue
+                try:
+                    obj = json.loads(text)
+                except json.JSONDecodeError:
+                    self._events.put(('raw', text))
+                    continue
+                self._events.put(('line', obj))
+        finally:
+            self._events.put(('eof', None))
+
+    def _read_stderr_loop(self) -> None:
+        assert self.proc is not None and self.proc.stderr is not None
+        for line in self.proc.stderr:
+            s = line.strip()
+            if s:
+                self._stderr_lines.append(s)
+                if len(self._stderr_lines) > 30:
+                    self._stderr_lines = self._stderr_lines[-30:]
+
+    def send_turn(
+        self,
+        prompt_text: str,
+        *,
+        timeout: float = 300.0,
+        cancel_event: threading.Event | None = None,
+        on_thinking=None,
+        on_delta=None,
+    ) -> dict:
+        if self.proc is None or self.proc.poll() is not None or self.proc.stdin is None:
+            self.start()
+        assert self.proc is not None and self.proc.stdin is not None
+
+        user_ts = int(time.time() * 1000)
+        started = time.monotonic()
+        payload = json.dumps(
+            {'event': 'user', 'message': {'content': prompt_text}},
+            ensure_ascii=False,
+        )
+        try:
+            self.proc.stdin.write(payload + '\n')
+            self.proc.stdin.flush()
+        except OSError as exc:
+            self.close()
+            raise RuntimeError(f'写入 agy stdin 失败: {exc}') from exc
+
+        accumulated = ''
+        thinking_fired = False
+        deadline = started + max(30.0, float(timeout))
+        result_obj = None
+
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                self.close()
+                raise RuntimeError('__TASK_CANCELLED__')
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.close()
+                raise TimeoutError(f'agy Stage 1 生成超过 {int(timeout)} 秒，已重置会话')
+            try:
+                kind, obj = self._events.get(timeout=min(0.4, remaining))
+            except queue.Empty:
+                if self.proc.poll() is not None:
+                    self.close()
+                    raise RuntimeError(f'agy 进程异常退出: {" | ".join(self._stderr_lines[-4:])}')
+                continue
+
+            if kind == 'eof':
+                self.close()
+                raise RuntimeError(f'agy 输出流提前中断: {" | ".join(self._stderr_lines[-4:])}')
+            if kind != 'line' or not isinstance(obj, dict):
+                continue
+
+            ev = obj.get('event')
+            if ev == 'init':
+                cid = str(obj.get('conversation_id') or '')
+                if cid:
+                    self.conversation_id = cid
+                continue
+
+            if ev == 'step_update':
+                su = obj.get('step_update') or {}
+                cid = str(su.get('conversation_id') or '')
+                if cid and not self.conversation_id:
+                    self.conversation_id = cid
+                st = str(su.get('step_type') or '')
+                delta = su.get('text_delta')
+                if st in ('thinking', 'reasoning') and not thinking_fired:
+                    thinking_fired = True
+                    if on_thinking:
+                        on_thinking()
+                elif st == 'agent_response':
+                    if isinstance(delta, str) and delta:
+                        accumulated += delta
+                        if on_delta:
+                            on_delta(accumulated)
+                    elif not thinking_fired and not accumulated:
+                        thinking_fired = True
+                        if on_thinking:
+                            on_thinking()
+                continue
+
+            if ev == 'result':
+                result_obj = obj.get('result') or {}
+                cid = str(result_obj.get('conversation_id') or obj.get('conversation_id') or '')
+                if cid:
+                    self.conversation_id = cid
+                status = str(result_obj.get('status') or '')
+                if status != 'SUCCESS':
+                    err = str(result_obj.get('error') or f'agy 返回异常状态: {status}')
+                    self.close()
+                    raise RuntimeError(err)
+                break
+
+        final_text = str((result_obj or {}).get('response') or accumulated or '')
+        if not final_text.strip():
+            final_text = accumulated
+        if not final_text.strip():
+            raise RuntimeError('agy Stage 1 返回了空正文')
+
+        assistant_ts = max(user_ts + 1, int(time.time() * 1000))
+        elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
+        self.turns_completed += 1
+        return {
+            'text': final_text,
+            'conversation_id': self.conversation_id or f'agy-{int(time.time())}',
+            'user_ts': user_ts,
+            'assistant_ts': assistant_ts,
+            'duration_ms': elapsed_ms,
+            'usage': (result_obj or {}).get('usage') or {},
+        }
+
+    def close(self) -> None:
+        self._closed = True
+        proc = self.proc
+        self.proc = None
+        self.conversation_id = ''
+        self.turns_completed = 0
+        if proc is None:
+            return
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+
+def extract_balanced_json_objects(source: str) -> list[str]:
+    results = []
+    depth = 0
+    start = -1
+    in_str = False
+    esc = False
+    for idx, ch in enumerate(source):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == '\\':
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == '{':
+            if depth == 0:
+                start = idx
+            depth += 1
+        elif ch == '}' and depth > 0:
+            depth -= 1
+            if depth == 0 and start >= 0:
+                results.append(source[start:idx + 1])
+                start = -1
+    return results
+
+
+def normalize_settlement_json(raw_text: str) -> dict:
+    """Parse Stage 2 settlement JSON robustly (mirrors Operit bridge main.js)."""
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        raise ValueError('副模型返回为空')
+    cleaned = _THINK_TAG_RE.sub('', raw_text).strip()
+    candidates = [cleaned]
+    for m in _FENCE_RE.finditer(cleaned):
+        body = m.group(1).strip()
+        if body:
+            candidates.append(body)
+    for cand in list(candidates):
+        candidates.extend(extract_balanced_json_objects(cand))
+
+    for cand in candidates:
+        try:
+            obj = json.loads(cand)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            continue
+    raise ValueError(f'副模型未返回合法 JSON 对象（前160字：{cleaned[:160]}）')
+
+
+def _http_json(
+    url: str,
+    *,
+    method: str = 'GET',
+    body: dict | None = None,
+    headers: dict | None = None,
+    timeout: float = 30.0,
+) -> dict:
+    data = json.dumps(body, ensure_ascii=False).encode('utf-8') if body is not None else None
+    req_headers = {
+        'Accept': 'application/json',
+        'User-Agent': 'OpenAI-Client/1.0 (compatible; agy-story-worker)',
+    }
+    if data is not None:
+        req_headers['Content-Type'] = 'application/json'
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode('utf-8', errors='replace')
+            return json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as exc:
+        err_body = ''
+        try:
+            err_body = exc.read().decode('utf-8', errors='replace')
+        except Exception:
+            pass
+        detail = err_body[:400]
+        try:
+            parsed = json.loads(err_body)
+            if isinstance(parsed, dict) and parsed.get('error'):
+                detail = str(parsed['error'])
+        except Exception:
+            pass
+        raise RuntimeError(f'HTTP {exc.code} {url}: {detail}') from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f'网络连接失败 {url}: {exc.reason}') from exc
+
+
+def call_settlement_api(
+    settle_cfg: dict,
+    system_prompt: str,
+    user_content: str,
+    *,
+    enable_thinking: bool = False,
+) -> str:
+    """Call user's standalone secondary API directly (OpenAI-compatible / Gemini / Anthropic)."""
+    protocol = str(settle_cfg.get('protocol') or 'openai').strip().lower()
+    base_url = str(settle_cfg.get('base_url') or '').strip().rstrip('/')
+    api_key = str(settle_cfg.get('api_key') or '').strip()
+    model_id = str(settle_cfg.get('model_id') or '').strip()
+    timeout = float(settle_cfg.get('timeout_seconds') or 120)
+    temperature = settle_cfg.get('temperature', 0.2)
+    max_tokens = int(settle_cfg.get('max_tokens') or 4096)
+    extra_headers = dict(settle_cfg.get('extra_headers') or {})
+    extra_body = dict(settle_cfg.get('extra_body') or {})
+
+    if not base_url or not model_id:
+        raise RuntimeError('请先在 agy_worker_config.json 中填写副模型的 settlement.base_url 和 settlement.model_id')
+    if not api_key:
+        raise RuntimeError('请先在 agy_worker_config.json 中填写副模型的 settlement.api_key（或设置环境变量 AGY_SETTLEMENT_API_KEY）')
+
+    if protocol == 'openai':
+        endpoint = base_url if base_url.endswith('/chat/completions') else f'{base_url}/chat/completions'
+        headers = {'Authorization': f'Bearer {api_key}', **extra_headers}
+        payload: dict = {
+            'model': model_id,
+            'messages': [
+                {'role': 'system', 'content': system_prompt},
+                {'role': 'user', 'content': user_content},
+            ],
+            'temperature': temperature,
+            'max_tokens': max_tokens,
+            'stream': False,
+        }
+        # Only pass reasoning/thinking hints when explicitly requested via extra_body or compatible flags.
+        if extra_body:
+            payload.update(extra_body)
+        if enable_thinking and 'reasoning_effort' not in payload and 'thinking' not in payload:
+            # Keep broadly compatible across OpenAI-compat gateways; don't inject vendor-breaking keys blindly.
+            pass
+        res = _http_json(endpoint, method='POST', body=payload, headers=headers, timeout=timeout)
+        choices = res.get('choices') or []
+        if not choices:
+            raise RuntimeError(f'副模型 OpenAI 响应缺少 choices: {str(res)[:240]}')
+        msg = choices[0].get('message') or {}
+        content = msg.get('content')
+        if isinstance(content, list):
+            text = ''.join(
+                str(part.get('text') or '')
+                for part in content
+                if isinstance(part, dict) and part.get('type') in ('text', 'output_text', None)
+            )
+        else:
+            text = str(content or '')
+        return text
+
+    if protocol == 'gemini':
+        # Accepts e.g. https://generativelanguage.googleapis.com/v1beta or custom proxy root
+        if ':generateContent' in base_url:
+            endpoint = base_url
+        else:
+            root_url = base_url if '/v1' in base_url else f'{base_url}/v1beta'
+            endpoint = f'{root_url}/models/{urllib.parse.quote(model_id, safe="")}:generateContent'
+        sep = '&' if '?' in endpoint else '?'
+        endpoint_with_key = f'{endpoint}{sep}key={urllib.parse.quote(api_key, safe="")}'
+        gen_cfg: dict = {
+            'temperature': temperature,
+            'maxOutputTokens': max_tokens,
+            'responseMimeType': 'application/json',
+        }
+        if not enable_thinking:
+            gen_cfg['thinkingConfig'] = {'thinkingBudget': 0}
+        payload = {
+            'systemInstruction': {'parts': [{'text': system_prompt}]},
+            'contents': [{'role': 'user', 'parts': [{'text': user_content}]}],
+            'generationConfig': gen_cfg,
+        }
+        if extra_body:
+            payload = _deep_merge(payload, extra_body)
+        res = _http_json(endpoint_with_key, method='POST', body=payload, headers=extra_headers, timeout=timeout)
+        cands = res.get('candidates') or []
+        if not cands:
+            raise RuntimeError(f'副模型 Gemini 响应缺少 candidates: {str(res)[:240]}')
+        parts = ((cands[0].get('content') or {}).get('parts')) or []
+        text = ''.join(
+            str(p.get('text') or '')
+            for p in parts
+            if isinstance(p, dict) and not p.get('thought')
+        )
+        return text
+
+    if protocol == 'anthropic':
+        endpoint = base_url if base_url.endswith('/messages') else f'{base_url}/v1/messages'
+        headers = {
+            'x-api-key': api_key,
+            'anthropic-version': '2023-06-01',
+            **extra_headers,
+        }
+        payload = {
+            'model': model_id,
+            'system': system_prompt,
+            'max_tokens': max_tokens,
+            'temperature': temperature,
+            'messages': [{'role': 'user', 'content': user_content}],
+        }
+        if extra_body:
+            payload.update(extra_body)
+        res = _http_json(endpoint, method='POST', body=payload, headers=headers, timeout=timeout)
+        blocks = res.get('content') or []
+        text = ''.join(
+            str(b.get('text') or '')
+            for b in blocks
+            if isinstance(b, dict) and b.get('type') == 'text'
+        )
+        return text
+
+    raise RuntimeError(f'不支持的副模型协议: {protocol}（支持 openai / gemini / anthropic）')
+
+
+def build_tail_hook(messages: list[dict]) -> str:
+    """Build cross-window continuity tail hook (mirrors Operit bridge main.js)."""
+    if not messages:
+        return ''
+    lines = []
+    for item in messages[-4:]:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get('kind')
+        speaker = str(item.get('speaker') or '').strip()
+        text = str(item.get('text') or '').strip()
+        if not text:
+            continue
+        if kind == 'dialogue':
+            text = sc.strip_dialogue_subtext(text)
+            lines.append(f'[D:{speaker}]{text}')
+        elif kind == 'action':
+            lines.append(f'[A:{speaker}]{text}')
+        elif kind == 'thought':
+            lines.append(f'[T:{speaker}]{text}')
+        else:
+            lines.append(f'[N]{text}')
+    return '\n'.join(lines)[-800:]
+
+
+def extract_decision_tail(raw_fg: str) -> str:
+    """Extract decision tail text for Stage 2 settlement (mirrors main.js)."""
+    if not isinstance(raw_fg, str) or not raw_fg.strip():
+        return ''
+    _body, dec_text, in_dec = sc._split_decision_text(raw_fg.strip())
+    if in_dec and dec_text.strip():
+        return f'---DECISION---\n{dec_text.strip()}'
+    m = _INLINE_DECISION_RE.search(raw_fg)
+    if m:
+        return raw_fg[m.start():].strip()
+    lines = raw_fg.splitlines()
+    split_idx = sc._detect_unmarked_decision_tail(lines)
+    if split_idx is not None:
+        return '\n'.join(lines[split_idx:]).strip()
+    return ''
+
+
+class AgyStoryWorker:
+    """Main Termux worker connecting story_service.py, Antigravity CLI, and secondary API."""
+
+    def __init__(self, config_path: Path):
+        self.config_path = config_path
+        self.cfg = load_config(config_path)
+        self.agy_bin = resolve_agy_bin(self.cfg['primary'].get('agy_bin', 'agy'))
+        self.plugin_version = read_expected_plugin_version()
+        self.available_models = fetch_agy_models(self.agy_bin)
+        self.token: str = ''
+        self.stop_event = threading.Event()
+        self.paused = False
+        self.busy = False
+        self.last_error = ''
+        self.service_epoch = ''
+        self.worker_seq = 0
+        self.session: AgyPersistentSession | None = None
+        self.live_meta: dict = {
+            'identity': '',
+            'zone0_sha': '',
+            'zone1_sha': '',
+            'turn_count': 0,
+            'generation': 0,
+            'reset_reason': '',
+            'last_committed_seq': 0,
+            'last_tail_hook': '',
+            'zone1_flags': None,
+            'injected_refs': [],
+            'injected_guides': [],
+            'memory_fps': [],
+            'state_hashes': {},
+            'dirty': True,
+        }
+
+    def _model_descriptor(self) -> dict:
+        mid = str(self.cfg['primary'].get('model_id') or 'gemini-4-neon-high').strip()
+        fn = 'CHAT'
+        prov = 'antigravity'
+        key = json.dumps([fn, prov, mid], ensure_ascii=False, separators=(',', ':'))
+        return {
+            'key': key,
+            'function_type': fn,
+            'provider_id': prov,
+            'provider_name': 'Antigravity CLI',
+            'model_id': mid,
+            'pricing_configured': True,
+        }
+
+    def _settlement_descriptor(self) -> dict | None:
+        scfg = self.cfg.get('settlement') or {}
+        mid = str(scfg.get('model_id') or '').strip()
+        if not mid:
+            return None
+        fn = 'SUMMARY'
+        prov = f'direct_{str(scfg.get("protocol") or "openai").lower()}'
+        pname = str(scfg.get('provider_name') or '副模型 API').strip() or '副模型 API'
+        key = json.dumps([fn, prov, mid], ensure_ascii=False, separators=(',', ':'))
+        return {
+            'key': key,
+            'function_type': fn,
+            'provider_id': prov,
+            'provider_name': pname,
+            'model_id': mid,
+            'pricing_configured': True,
+        }
+
+    def _url(self, path: str) -> str:
+        return f"{self.cfg['server_url']}{path}"
+
+    def _refresh_token(self) -> str:
+        info = _http_json(self._url('/api/story/bridge-info'), method='GET', timeout=10)
+        tok = str(info.get('token') or '').strip()
+        if not tok:
+            raise RuntimeError('无法从 /api/story/bridge-info 获取桥接令牌')
+        self.token = tok
+        return tok
+
+    def _worker_http(self, path: str, *, method: str = 'POST', body: dict | None = None, timeout: float = 30.0) -> dict:
+        if not self.token:
+            self._refresh_token()
+        headers = {'X-Story-Bridge': self.token}
+        try:
+            return _http_json(self._url(path), method=method, body=body, headers=headers, timeout=timeout)
+        except RuntimeError as exc:
+            if 'HTTP 403' in str(exc):
+                self._refresh_token()
+                headers = {'X-Story-Bridge': self.token}
+                return _http_json(self._url(path), method=method, body=body, headers=headers, timeout=timeout)
+            raise
+
+    def _reset_session(self, reason: str) -> None:
+        if self.session is not None:
+            self.session.close()
+            self.session = None
+        self.live_meta['zone0_sha'] = ''
+        self.live_meta['zone1_sha'] = ''
+        self.live_meta['turn_count'] = 0
+        self.live_meta['generation'] = int(self.live_meta.get('generation') or 0) + 1
+        self.live_meta['reset_reason'] = reason[:180]
+        self.live_meta['zone1_flags'] = None
+        self.live_meta['injected_refs'] = []
+        self.live_meta['injected_guides'] = []
+        self.live_meta['memory_fps'] = []
+        self.live_meta['state_hashes'] = {}
+        self.live_meta['dirty'] = True
+        _log(f'已重置 Stage 1 会话：{reason}')
+
+    def _build_runtime_report(self) -> dict:
+        phase = 'paused' if self.paused else ('generating' if self.busy else 'ready')
+        settle_mode = str(self.cfg['settlement'].get('thinking_mode') or 'auto')
+        if settle_mode not in ('auto', 'off', 'on'):
+            settle_mode = 'auto'
+        chat_id = (
+            f'agy:{self.session.conversation_id}'
+            if (self.session and self.session.conversation_id)
+            else 'agy:idle'
+        )
+        max_turns = max(2, min(30, int(self.cfg['session'].get('max_turns') or 12)))
+        policy = str(self.cfg['session'].get('policy') or 'continuous')
+        if policy not in ('continuous', 'service_restart', 'per_action'):
+            policy = 'continuous'
+        primary = self._model_descriptor()
+        settle = self._settlement_descriptor()
+        bindings = [
+            {
+                'function_type': 'CHAT',
+                'provider_id': primary['provider_id'],
+                'provider_name': primary['provider_name'],
+                'model_id': primary['model_id'],
+            }
+        ]
+        if settle:
+            bindings.append({
+                'function_type': 'SUMMARY',
+                'provider_id': settle['provider_id'],
+                'provider_name': settle['provider_name'],
+                'model_id': settle['model_id'],
+            })
+        return {
+            'phase': phase,
+            'running': not self.paused,
+            'busy': self.busy,
+            'last_error': self.last_error[:480],
+            'plugin_version': self.plugin_version,
+            'model': primary,
+            'dual_stage': True,
+            'primary_model_mode': 'fixed',
+            'primary_function_type': 'CHAT',
+            'settlement_function_type': 'SUMMARY',
+            'settlement_model': settle,
+            'settlement_fallback': False,
+            'settlement_thinking': settle_mode == 'on',
+            'settlement_thinking_mode': settle_mode,
+            'available_models': self.available_models,
+            'function_bindings': bindings,
+            'session': {
+                'policy': policy,
+                'chat_id': chat_id[:190],
+                'generation': int(self.live_meta.get('generation') or 0),
+                'reset_reason': str(self.live_meta.get('reset_reason') or '')[:180],
+                'turn_count': int(self.live_meta.get('turn_count') or 0),
+                'max_turns': max_turns,
+            },
+        }
+
+    def _apply_control_command(self, cmd: dict) -> tuple[str, str]:
+        cmd_id = str(cmd.get('id') or '')
+        action = str(cmd.get('action') or '')
+        err = ''
+        try:
+            if action == 'start':
+                self.paused = False
+                self.last_error = ''
+            elif action == 'stop':
+                self.paused = True
+            elif action == 'reset_session':
+                self._reset_session('网页手动重置会话')
+            elif action == 'session_policy':
+                self.cfg['session']['policy'] = cmd['session_policy']
+                save_config(self.config_path, self.cfg)
+                self._reset_session(f'切换会话策略: {cmd["session_policy"]}')
+            elif action == 'max_turns':
+                self.cfg['session']['max_turns'] = int(cmd['max_turns'])
+                save_config(self.config_path, self.cfg)
+            elif action == 'settlement_thinking':
+                mode = cmd.get('settlement_thinking_mode') or ('on' if cmd.get('settlement_thinking') else 'off')
+                self.cfg['settlement']['thinking_mode'] = mode
+                save_config(self.config_path, self.cfg)
+                _log(f'副模型思考模式切换为: {mode}')
+            elif action == 'primary_model':
+                new_model = str(cmd.get('primary_model_id') or '').strip()
+                if new_model:
+                    self.cfg['primary']['model_id'] = new_model
+                    save_config(self.config_path, self.cfg)
+                    self._reset_session(f'网页切换主模型: {new_model}')
+            elif action == 'bind_function_slot':
+                slot = str(cmd.get('slot') or '')
+                new_model = str(cmd.get('model_id') or '').strip()
+                if slot == 'CHAT' and new_model:
+                    self.cfg['primary']['model_id'] = new_model
+                    save_config(self.config_path, self.cfg)
+                    self._reset_session(f'网页改绑主模型: {new_model}')
+                else:
+                    err = '副模型请在 agy_worker_config.json 中配置独立 API'
+            elif action in ('dual_stage', 'settlement_slot', 'auto_delete_old_chats', 'cleanup_old_chats'):
+                # No-op compatibility for Operit-specific toggles
+                pass
+            else:
+                err = f'不支持的控制动作: {action}'
+        except Exception as exc:
+            err = str(exc)[:480]
+        return cmd_id, err
+
+    def report_control(self, ack_id: str | None = None, ack_error: str = '') -> None:
+        body: dict = {'runtime': self._build_runtime_report()}
+        if ack_id:
+            body['ack_id'] = ack_id
+            body['ack_error'] = ack_error
+        res = self._worker_http('/api/story/worker/control', method='POST', body=body, timeout=10)
+        ep = str(res.get('service_epoch') or '')
+        if ep and self.service_epoch and ep != self.service_epoch:
+            if self.cfg['session'].get('policy') == 'service_restart':
+                self._reset_session('故事服务重启')
+        if ep:
+            self.service_epoch = ep
+        cmd = res.get('command')
+        if isinstance(cmd, dict) and cmd.get('status') == 'requested' and cmd.get('id') != ack_id:
+            cid, cerr = self._apply_control_command(cmd)
+            self.report_control(ack_id=cid, ack_error=cerr)
+
+    def _ensure_session_for_task(self, task: dict) -> bool:
+        """Check whether current Stage 1 session must be rotated before claiming material.
+
+        Returns True if this turn will run in a fresh session.
+        """
+        policy = str(self.cfg['session'].get('policy') or 'continuous')
+        max_turns = max(2, min(30, int(self.cfg['session'].get('max_turns') or 12)))
+        model_id = str(self.cfg['primary'].get('model_id') or 'gemini-4-neon-high')
+        include_pr = bool(self.cfg['primary'].get('include_project_rules', True))
+        pr_digest = compute_project_rules_digest() if include_pr else ''
+        identity = json.dumps([
+            task.get('save_epoch', ''),
+            task.get('prefs_epoch', ''),
+            model_id,
+            include_pr,
+            pr_digest,
+        ], ensure_ascii=False)
+
+        if self.live_meta.get('dirty') or self.session is None or not self.session.is_alive():
+            if self.session is not None:
+                self.session.close()
+                self.session = None
+            self.live_meta['identity'] = identity
+            return True
+        if policy == 'per_action':
+            self._reset_session('单次独立会话策略')
+            self.live_meta['identity'] = identity
+            return True
+        if self.live_meta.get('identity') != identity:
+            self._reset_session('存档、自定义规则或主模型配置变化')
+            self.live_meta['identity'] = identity
+            return True
+        if int(self.live_meta.get('turn_count') or 0) >= max_turns:
+            self._reset_session(f'达到防漂移自动切窗上限（{max_turns}轮）')
+            self.live_meta['identity'] = identity
+            return True
+        return False
+
+    def _execute_live_task(self, task: dict) -> None:
+        key = task['request_id']
+        lease = task['lease']
+        started_at_ms = int(time.time() * 1000)
+        is_fresh = self._ensure_session_for_task(task)
+
+        # Heartbeat daemon keeps lease alive and detects server-side cancellation immediately
+        hb_stop = threading.Event()
+        cancel_event = threading.Event()
+
+        def _hb_loop():
+            while not hb_stop.wait(10.0):
+                try:
+                    hb_res = self._worker_http(
+                        f'/api/story/worker/{urllib.parse.quote(key, safe="")}/heartbeat',
+                        method='POST',
+                        body={'lease': lease},
+                        timeout=10,
+                    )
+                    if isinstance(hb_res, dict) and hb_res.get('status') not in (None, 'generating', 'validating'):
+                        _log(f'任务 {key[:10]} 状态变为 {hb_res.get("status")}，立即中止当前生成')
+                        cancel_event.set()
+                        return
+                except Exception as exc:
+                    if 'HTTP 409' in str(exc) or '已失效' in str(exc):
+                        _log(f'任务 {key[:10]} 已取消或租约失效，立即中止当前生成')
+                        cancel_event.set()
+                        return
+
+        hb_thread = threading.Thread(target=_hb_loop, daemon=True)
+        hb_thread.start()
+
+        stage1_checkpoint = None
+        try:
+            provisional_chat_id = (
+                f'agy:{self.session.conversation_id}'
+                if (not is_fresh and self.session and self.session.conversation_id)
+                else f'agy:pending-{key[:16]}'
+            )
+            participant_id = 'agy_stage1'
+
+            def _fetch_material(fresh_flag: bool, chat_id_val: str) -> dict:
+                m_body: dict = {
+                    'lease': lease,
+                    'chat_id': chat_id_val,
+                    'participant_id': participant_id,
+                    'delivery_version': 2,
+                    'protocol_mode': 'dual_stream_v2',
+                    'synced_zone0_sha256': '' if fresh_flag else str(self.live_meta.get('zone0_sha') or ''),
+                    'synced_zone1_sha256': '' if fresh_flag else str(self.live_meta.get('zone1_sha') or ''),
+                    'last_committed_sequence': int(self.live_meta.get('last_committed_seq') or 0),
+                    'is_fresh_session': fresh_flag,
+                }
+                if fresh_flag and self.live_meta.get('last_tail_hook'):
+                    m_body['continuity_hook'] = self.live_meta['last_tail_hook']
+                if not fresh_flag:
+                    if self.live_meta.get('zone1_flags') is not None:
+                        m_body['synced_zone1_flags'] = self.live_meta['zone1_flags']
+                    if self.live_meta.get('injected_refs'):
+                        m_body['injected_refs'] = self.live_meta['injected_refs']
+                    if self.live_meta.get('injected_guides'):
+                        m_body['injected_guides'] = self.live_meta['injected_guides']
+                    if self.live_meta.get('memory_fps'):
+                        m_body['injected_memory_fps'] = self.live_meta['memory_fps']
+                    if self.live_meta.get('state_hashes'):
+                        m_body['prev_state_hashes'] = self.live_meta['state_hashes']
+                return self._worker_http(
+                    f'/api/story/worker/{urllib.parse.quote(key, safe="")}/material',
+                    method='POST',
+                    body=m_body,
+                    timeout=30,
+                )
+
+            material = _fetch_material(is_fresh, provisional_chat_id)
+            if not material or material.get('delivery_version') != 2:
+                raise RuntimeError('服务端返回的 v2 资料交付无效')
+
+            z0_sha = str(material.get('zone0_sha256') or '')
+            z1_sha = str(material.get('zone1_sha256') or '')
+            # If zone0 or zone1 changed mid-session (e.g., player moved rooms or cast changed),
+            # rotate the persistent agy session so system rules update cleanly while keeping
+            # `provisional_chat_id` bound to this lease's `.delivery.json` receipt.
+            if not is_fresh and (z0_sha != self.live_meta.get('zone0_sha') or z1_sha != self.live_meta.get('zone1_sha')):
+                self._reset_session('场景或全局前缀变更，切新会话重注规则')
+                is_fresh = True
+
+            allowed_speakers = list(material.get('allowed_speakers') or [])
+            protag_style = str(material.get('protagonist_style') or 'natural')
+            allow_player_dlg = protag_style != 'silent'
+            max_player_dlg = int(
+                material.get('max_player_dialogue')
+                if isinstance(material.get('max_player_dialogue'), int)
+                else sc.max_player_dialogue_for_style(protag_style)
+            )
+
+            stream_rev = 0
+            last_pushed_count = -1
+            last_push_at = 0.0
+
+            def push_preview(stage: str, messages: list[dict], cp: dict | None = None) -> None:
+                nonlocal stream_rev
+                if cancel_event.is_set():
+                    return
+                stream_rev += 1
+                s_body: dict = {
+                    'lease': lease,
+                    'stage': stage,
+                    'messages': messages,
+                    'revision': stream_rev,
+                }
+                if cp is not None:
+                    s_body['stage1_checkpoint'] = cp
+                try:
+                    self._worker_http(
+                        f'/api/story/worker/{urllib.parse.quote(key, safe="")}/stream',
+                        method='POST',
+                        body=s_body,
+                        timeout=10,
+                    )
+                except Exception as exc:
+                    if 'HTTP 409' in str(exc) or '已失效' in str(exc):
+                        if not cancel_event.is_set():
+                            _log(f'流式推送收到 409（任务已取消/失效），立即中止当前生成')
+                            cancel_event.set()
+                        return
+                    if cp is not None:
+                        s_body.pop('stage1_checkpoint', None)
+                        try:
+                            self._worker_http(
+                                f'/api/story/worker/{urllib.parse.quote(key, safe="")}/stream',
+                                method='POST',
+                                body=s_body,
+                                timeout=10,
+                            )
+                        except Exception:
+                            pass
+                    else:
+                        _log(f'流式预览推送跳过: {exc}')
+
+            resume_cp = material.get('stage1_checkpoint')
+            if (
+                isinstance(resume_cp, dict)
+                and isinstance(resume_cp.get('foreground_text'), str)
+                and resume_cp['foreground_text'].strip()
+                and isinstance(resume_cp.get('base_audit'), dict)
+            ):
+                _log(f'任务 {key[:10]} 命中 stage1_checkpoint，直接跳过主模型进入 Stage 2 结算')
+                fg_text = resume_cp['foreground_text']
+                gen_ms = int(resume_cp.get('generation_ms') or 0)
+                gen_passes = 0
+                final_msgs = list(resume_cp.get('foreground_messages') or [])
+                if not final_msgs:
+                    final_msgs = sc.parse_stream_story(
+                        fg_text,
+                        allowed_speakers=allowed_speakers,
+                        partial=False,
+                        allow_missing_decision=True,
+                        allow_player_dialogue=allow_player_dlg,
+                        max_player_dialogue=max_player_dlg,
+                    )['messages']
+                prev_audit = dict(resume_cp['base_audit'])
+                prev_user_ts = (
+                    (prev_audit.get('delivery') or {}).get('user_message_timestamp')
+                    or (prev_audit.get('outcome') or {}).get('userMessageTimestamp')
+                    or started_at_ms
+                )
+                delivered = dict(material['delivery'])
+                delivered['user_message_timestamp'] = int(prev_user_ts)
+                base_audit = {
+                    **prev_audit,
+                    'api': 'agy_local_worker',
+                    'chat_id': provisional_chat_id,
+                    'participant_id': participant_id,
+                    'delivery': delivered,
+                }
+                resumed_stage2 = True
+            else:
+                resumed_stage2 = False
+                overflow_prefix = ''
+                if is_fresh:
+                    overflow_prefix, rstats = prepare_stage1_rules(
+                        material.get('zone0_global', ''),
+                        material.get('zone1_scene', ''),
+                        include_project_rules=bool(self.cfg['primary'].get('include_project_rules', True)),
+                        chunk_bytes=int(self.cfg['primary'].get('rule_chunk_bytes') or 20000),
+                        rules_token_budget=int(self.cfg['primary'].get('rules_token_budget') or 16500),
+                    )
+                    pr_names = ', '.join(rstats.get('project_rules') or ()) or '无'
+                    _log(
+                        f'已装配隔离规则: files={rstats["rule_files"]}, '
+                        f'.agent/rules=[{pr_names}], '
+                        f'est_tokens={rstats["rules_est_tokens"]}, overflow={rstats["overflow_bytes"]}B'
+                    )
+                    self.session = AgyPersistentSession(
+                        agy_bin=self.agy_bin,
+                        model_id=str(self.cfg['primary'].get('model_id') or 'gemini-4-neon-high'),
+                        init_timeout=float(self.cfg['primary'].get('init_timeout_seconds') or 35),
+                    )
+                    self.session.start()
+                    self.live_meta['zone0_sha'] = z0_sha
+                    self.live_meta['zone1_sha'] = z1_sha
+                    self.live_meta['dirty'] = False
+
+                assert self.session is not None
+                turn_prompt = str(material.get('input_text') or '')
+                if overflow_prefix:
+                    turn_prompt = (
+                        f'【以下为本幕补充静态上下文，与系统规则同级有效】\n{overflow_prefix}\n\n'
+                        f'---\n\n{turn_prompt}'
+                    )
+
+                def _on_thinking():
+                    push_preview('thinking', [])
+
+                def _on_delta(acc_text: str):
+                    nonlocal last_pushed_count, last_push_at
+                    try:
+                        parsed = sc.parse_stream_story(
+                            acc_text,
+                            allowed_speakers=allowed_speakers,
+                            partial=True,
+                            allow_missing_decision=True,
+                            allow_player_dialogue=allow_player_dlg,
+                            max_player_dialogue=max_player_dlg,
+                        )['messages']
+                    except Exception:
+                        return
+                    now = time.monotonic()
+                    if len(parsed) > last_pushed_count or (parsed and now - last_push_at >= 0.18):
+                        last_pushed_count = len(parsed)
+                        last_push_at = now
+                        push_preview('streaming', parsed)
+
+                push_preview('thinking', [])
+                turn_res = self.session.send_turn(
+                    turn_prompt,
+                    timeout=float(self.cfg['primary'].get('turn_timeout_seconds') or 300),
+                    cancel_event=cancel_event,
+                    on_thinking=_on_thinking,
+                    on_delta=_on_delta,
+                )
+                fg_text = turn_res['text']
+                gen_ms = int(turn_res['duration_ms'])
+                gen_passes = 1
+                usage = turn_res.get('usage') or {}
+                _log(
+                    f'Stage 1 完成 ({gen_ms}ms, in={usage.get("input_tokens", 0)}, '
+                    f'cache={usage.get("cache_read_tokens", 0)}, out={usage.get("output_tokens", 0)})'
+                )
+                final_msgs = sc.parse_stream_story(
+                    fg_text,
+                    allowed_speakers=allowed_speakers,
+                    partial=False,
+                    allow_missing_decision=True,
+                    allow_player_dialogue=allow_player_dlg,
+                    max_player_dialogue=max_player_dlg,
+                )['messages']
+
+                delivered = dict(material['delivery'])
+                delivered['user_message_timestamp'] = int(turn_res['user_ts'])
+                outcome = {
+                    'type': 'committed',
+                    'status': 'completed',
+                    'userMessageTimestamp': int(turn_res['user_ts']),
+                    'assistant': {'messageTimestamp': int(turn_res['assistant_ts'])},
+                }
+                base_audit = {
+                    'api': 'agy_local_worker',
+                    'chat_id': provisional_chat_id,
+                    'participant_id': participant_id,
+                    'workspace': str(STAGE1_CWD),
+                    'outcome': outcome,
+                    'snapshot_message_timestamp': int(turn_res['assistant_ts']),
+                    'started_at': started_at_ms,
+                    'completed_at': int(time.time() * 1000),
+                    'read_passes': [{
+                        'outcome': outcome,
+                        'snapshot_message_timestamp': int(turn_res['assistant_ts']),
+                        'tool_start': 0,
+                        'tool_count': 0,
+                        'started_at': int(turn_res['user_ts']),
+                        'completed_at': int(turn_res['assistant_ts']),
+                    }],
+                    'repair_keys': [],
+                    'tools': [],
+                    'delivery': delivered,
+                }
+
+            stage1_checkpoint = {
+                'foreground_text': fg_text,
+                'foreground_messages': final_msgs,
+                'generation_ms': gen_ms,
+                'base_audit': base_audit,
+            }
+            push_preview('settling', final_msgs, stage1_checkpoint)
+
+            # ---- Stage 2: Direct Secondary Model Settlement ----
+            settle_spec = material.get('settlement_spec') or {}
+            settle_system = str(settle_spec.get('system_prompt') or '')
+            if not settle_system:
+                raise RuntimeError('服务端缺少 settlement_spec.system_prompt')
+
+            settle_cfg = self.cfg.get('settlement') or {}
+            think_mode = str(settle_cfg.get('thinking_mode') or 'auto')
+            settle_model_id = str(settle_cfg.get('model_id') or '')
+            settle_started = time.monotonic()
+            last_settle_err = ''
+            fg_dec_tail = extract_decision_tail(fg_text)
+            fg_dec_missing = not bool(fg_dec_tail)
+
+            for attempt in range(1, 4):
+                if cancel_event.is_set():
+                    raise RuntimeError('__TASK_CANCELLED__')
+                effective_thinking = (think_mode == 'on') or (think_mode == 'auto' and attempt > 1)
+                if attempt > 1:
+                    push_preview('settling_retry', final_msgs)
+                settle_user_obj = {
+                    'context': settle_spec.get('user_context'),
+                    'foreground_messages': final_msgs,
+                    'foreground_decision_missing': fg_dec_missing,
+                }
+                if fg_dec_tail:
+                    settle_user_obj['foreground_decision_tail'] = fg_dec_tail
+                if not final_msgs:
+                    settle_user_obj['foreground_script'] = fg_text
+                if last_settle_err:
+                    settle_user_obj['previous_settlement_error'] = last_settle_err
+                    settle_user_obj['retry_attempt'] = attempt
+                settle_user_str = json.dumps(settle_user_obj, ensure_ascii=False)
+
+                try:
+                    raw_settle = call_settlement_api(
+                        settle_cfg,
+                        settle_system,
+                        settle_user_str,
+                        enable_thinking=effective_thinking,
+                    )
+                    settlement_obj = normalize_settlement_json(raw_settle)
+                except Exception as exc:
+                    last_settle_err = str(exc)
+                    _log(f'Stage 2 第 {attempt}/3 次调用失败: {last_settle_err}')
+                    if attempt < 3:
+                        continue
+                    self.live_meta['dirty'] = True
+                    raise RuntimeError(f'后台结算失败：{last_settle_err}') from exc
+
+                settle_ms = max(0, int((time.monotonic() - settle_started) * 1000))
+                dual_text = json.dumps(
+                    {
+                        'dual_stage_version': 1,
+                        'foreground_text': fg_text,
+                        'settlement': settlement_obj,
+                    },
+                    ensure_ascii=False,
+                )
+                submit_body: dict = {
+                    'lease': lease,
+                    'text': dual_text,
+                    'conversation_audit': {
+                        **base_audit,
+                        'completed_at': int(time.time() * 1000),
+                        'settlement_audit': {
+                            'function_type': 'SUMMARY',
+                            'model_id': settle_model_id,
+                            'fallback': False,
+                            'attempts': attempt,
+                            'thinking_mode': think_mode,
+                            'thinking_enabled': effective_thinking,
+                            'duration_ms': settle_ms,
+                            'resumed_stage2': resumed_stage2,
+                        },
+                    },
+                    'timing': {
+                        'generation_ms': gen_ms,
+                        'settlement_ms': settle_ms,
+                        'preflight_ms': 0,
+                        'generation_passes': gen_passes,
+                        'settlement_passes': attempt,
+                        'settlement_model_id': settle_model_id,
+                    },
+                }
+                if attempt < 3:
+                    submit_body['allow_settlement_retry'] = True
+
+                res = self._worker_http(
+                    f'/api/story/worker/{urllib.parse.quote(key, safe="")}/result',
+                    method='POST',
+                    body=submit_body,
+                    timeout=30,
+                )
+                if res.get('retryable_settlement') is True and attempt < 3:
+                    last_settle_err = str(res.get('error') or '后台结算校验未通过')
+                    _log(f'Stage 2 第 {attempt}/3 次服务端退回重试: {last_settle_err}')
+                    continue
+
+                res_task = res.get('task') or {}
+                status = str(res_task.get('status') or '')
+                if status == 'committed':
+                    receipt = res_task.get('receipt') or res.get('receipt') or {}
+                    seq = receipt.get('state_version')
+                    if not isinstance(seq, int):
+                        seq = int(material.get('last_committed_sequence') or 0) + 1
+                    smeta = material.get('session_meta') or {}
+                    self.live_meta['turn_count'] = int(self.live_meta.get('turn_count') or 0) + 1
+                    self.live_meta['last_committed_seq'] = seq
+                    tail_hook = build_tail_hook(final_msgs)
+                    if tail_hook:
+                        self.live_meta['last_tail_hook'] = tail_hook
+                    if 'zone1_flags' in smeta:
+                        self.live_meta['zone1_flags'] = smeta['zone1_flags']
+                    if isinstance(smeta.get('injected_refs'), list):
+                        self.live_meta['injected_refs'] = smeta['injected_refs']
+                    if isinstance(smeta.get('injected_guides'), list):
+                        self.live_meta['injected_guides'] = smeta['injected_guides']
+                    if isinstance(smeta.get('memory_fps'), list):
+                        self.live_meta['memory_fps'] = smeta['memory_fps']
+                    if isinstance(smeta.get('state_hashes'), dict):
+                        self.live_meta['state_hashes'] = smeta['state_hashes']
+                    self.live_meta['dirty'] = bool(resumed_stage2)
+                    self.last_error = ''
+                    _log(f'回合已提交 committed (seq={seq}, stage1={gen_ms}ms, stage2={settle_ms}ms)')
+                else:
+                    self.live_meta['dirty'] = True
+                    _log(f'回合结束状态={status}，已标记下轮切干净会话')
+                return
+
+        except Exception as exc:
+            err_msg = str(exc)
+            self.live_meta['dirty'] = True
+            if err_msg == '__TASK_CANCELLED__' or cancel_event.is_set():
+                _log(f'任务 {key[:10]} 已随取消请求中止并释放待命')
+                return
+            self.last_error = err_msg[:480]
+            _log(f'任务 {key[:10]} 执行失败: {err_msg}')
+            err_body: dict = {'lease': lease, 'error': err_msg[:500]}
+            if stage1_checkpoint is not None:
+                err_body['stage1_checkpoint'] = stage1_checkpoint
+            try:
+                self._worker_http(
+                    f'/api/story/worker/{urllib.parse.quote(key, safe="")}/result',
+                    method='POST',
+                    body=err_body,
+                    timeout=15,
+                )
+            except Exception as rep_exc:
+                _log(f'上报失败状态时出错: {rep_exc}')
+        finally:
+            hb_stop.set()
+
+    def run_forever(self) -> None:
+        _log(
+            f'启动完成 | server={self.cfg["server_url"]} '
+            f'| 主模型={self.cfg["primary"]["model_id"]} '
+            f'| project_rules={self.cfg["primary"].get("include_project_rules")} '
+            f'| 副模型={self.cfg["settlement"].get("model_id") or "(未配置)"}'
+        )
+        if not self.cfg['settlement'].get('api_key') or not self.cfg['settlement'].get('model_id'):
+            _log('提醒：agy_worker_config.json 中尚未填写副模型 settlement.api_key / model_id，请在开演前补齐！')
+
+        while not self.stop_event.is_set():
+            try:
+                self.report_control()
+                if not self.paused:
+                    claimed = self._worker_http(
+                        '/api/story/worker/claim',
+                        method='POST',
+                        body={'model': self._model_descriptor()},
+                        timeout=15,
+                    )
+                    task = claimed.get('task') if isinstance(claimed, dict) else None
+                    if task:
+                        if task.get('entry_mode') != 'live_interaction':
+                            self._worker_http(
+                                f'/api/story/worker/{urllib.parse.quote(task["request_id"], safe="")}/result',
+                                method='POST',
+                                body={'lease': task['lease'], 'error': 'agy_story_worker 仅处理正式 live_interaction 任务'},
+                                timeout=10,
+                            )
+                            continue
+                        self.busy = True
+                        self.report_control()
+                        try:
+                            self._execute_live_task(task)
+                        finally:
+                            self.busy = False
+                            self.report_control()
+                        continue
+
+                wait_res = self._worker_http(
+                    f'/api/story/worker/wait?since={self.worker_seq}&timeout=20',
+                    method='GET',
+                    timeout=30,
+                )
+                if isinstance(wait_res, dict) and isinstance(wait_res.get('seq'), int):
+                    self.worker_seq = wait_res['seq']
+            except KeyboardInterrupt:
+                break
+            except Exception as exc:
+                self.last_error = str(exc)[:480]
+                _log(f'轮询等待重试 (3s): {exc}')
+                self.stop_event.wait(3.0)
+
+        self.shutdown()
+
+    def shutdown(self) -> None:
+        self.stop_event.set()
+        if self.session is not None:
+            self.session.close()
+            self.session = None
+        _log('Worker 已安全退出。')
+
+
+def run_self_check(config_path: Path) -> int:
+    cfg = load_config(config_path)
+    ok = True
+    print('=== 1. 检查本地故事服务 ===')
+    try:
+        info = _http_json(f"{cfg['server_url']}/api/story/bridge-info", method='GET', timeout=5)
+        print(f'  [OK] 服务在线: {cfg["server_url"]} (token_len={len(str(info.get("token") or ""))})')
+    except Exception as exc:
+        print(f'  [WARN] 服务未启动或不可达 ({cfg["server_url"]}): {exc}')
+
+    print('=== 2. 检查 agy 主模型隔离注入与流式输出 ===')
+    try:
+        z0 = '测试规则：收到测试指令时，直接输出两行剧本文本。'
+        z1 = '当前场景：书房。在场人物：沈知韫。'
+        overflow, stats = prepare_stage1_rules(
+            z0,
+            z1,
+            include_project_rules=bool(cfg['primary'].get('include_project_rules', True)),
+            chunk_bytes=int(cfg['primary'].get('rule_chunk_bytes') or 20000),
+            rules_token_budget=int(cfg['primary'].get('rules_token_budget') or 16500),
+        )
+        print(f'  [OK] 规则分片装配成功: {stats}, overflow={len(overflow)} chars')
+        sess = AgyPersistentSession(
+            agy_bin=str(cfg['primary'].get('agy_bin') or 'agy'),
+            model_id=str(cfg['primary'].get('model_id') or 'gemini-4-neon-high'),
+        )
+        try:
+            sess.start()
+            res = sess.send_turn(
+                '【自检】不要调用任何工具，直接按格式输出两行：\n[N]窗外雨声渐歇。\n[D:沈知韫]准备好了吗？',
+                timeout=60,
+            )
+            preview = res['text'].strip().replace('\n', ' / ')[:140]
+            print(f'  [OK] agy 流式返回成功 ({res["duration_ms"]}ms): {preview}')
+        finally:
+            sess.close()
+    except Exception as exc:
+        ok = False
+        print(f'  [FAIL] agy 自检失败: {exc}')
+
+    print('=== 3. 检查副模型独立 API ===')
+    scfg = cfg.get('settlement') or {}
+    if not scfg.get('api_key') or not scfg.get('model_id'):
+        print('  [WARN] 尚未填写 agy_worker_config.json 中的 settlement.api_key / settlement.model_id，跳过副模型连通测试')
+    else:
+        try:
+            raw = call_settlement_api(
+                scfg,
+                'You are a JSON echo validator. Return ONLY valid JSON: {"ok": true}',
+                'Return {"ok": true}',
+                enable_thinking=False,
+            )
+            obj = normalize_settlement_json(raw)
+            print(f'  [OK] 副模型 API 连通正常 ({scfg["protocol"]} / {scfg["model_id"]}): {obj}')
+        except Exception as exc:
+            ok = False
+            print(f'  [FAIL] 副模型 API 连通失败: {exc}')
+    return 0 if ok else 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description='Antigravity CLI + 独立副模型 API 故事 Worker')
+    parser.add_argument('--config', default=str(DEFAULT_CONFIG_PATH), help='配置文件路径（默认 agy_worker_config.json）')
+    parser.add_argument('--check', action='store_true', help='仅执行环境、agy 流式与副模型连通性自检')
+    args = parser.parse_args()
+    cfg_path = Path(args.config).expanduser().resolve()
+
+    if args.check:
+        return run_self_check(cfg_path)
+
+    lock_fp = acquire_single_instance_lock()
+    try:
+        worker = AgyStoryWorker(cfg_path)
+
+        def _handle_sig(_signum, _frame):
+            worker.stop_event.set()
+
+        signal.signal(signal.SIGINT, _handle_sig)
+        signal.signal(signal.SIGTERM, _handle_sig)
+        worker.run_forever()
+    finally:
+        try:
+            lock_fp.close()
+        except Exception:
+            pass
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
