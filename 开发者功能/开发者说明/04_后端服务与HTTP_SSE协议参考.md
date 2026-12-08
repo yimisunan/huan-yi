@@ -124,8 +124,8 @@
 | 15 | `POST` | `/api/story/tasks/<key>/cancel` | Client | `{}` | 取消任务（含 `awaiting_review`），清预览并调用 `sp.refund()` 全额退还预扣体力、丢弃撤回暂存 |
 | 16 | `POST` | `/api/story/tasks/<key>/retry` | Client | `{model_key?}` | 沿用原 `request_id` 与输入重试失败/中断/冲突任务 |
 | 17 | `POST` | `/api/story/tasks/<key>/review-decision` | Client | `{decision: "regenerate"\|"accept_with_correction"\|"accept"\|"cancel"}` | 对 `awaiting_review` 偏离任务执行玩家裁决：`regenerate` 全额退款重扣并带定向纠偏提示重排 `queued`；`accept_with_correction` 0 模型费原子落盘并写入一次性 `.round-runtime/story/persona-correction.json`；`accept` 仅落盘；`cancel` 全额退还预扣 |
-| 18 | `GET` | `/api/story/shop` | 同源 | — | 合并静态 27 件双轨商品（深渊秘库 + 私人买手，含 `T1–T4` 品级、`preferred_by` 偏好名单与 L1–L3/`aroma`/`camera_pro` 效果）与 `save_state.json["shop"]["dynamic_catalog"]` 动态货架，附带 4 轴 `unlock_req`、`unlocked_grade`（`T1～T4`）、魅力折扣、`points` 与 `can_transact` |
-| 19 | `POST` | `/api/story/shop/redeem` | Client | `{request_id, base_revision, save_epoch, item_id}` | 确定性 0 体力兑换静态 `SHOP-*` 或动态 `DYN-*` 商品入囊（强制校验 4 轴 `unlock_req`、魅力折扣与 `pack_qty`），广播 SSE `committed` |
+| 18 | `GET` | `/api/story/shop` | 同源 | — | 合并静态 27 件双轨商品（深渊秘库 + 私人买手，含 `T1–T4` 品级、`preferred_by` 偏好名单与 L1–L3/`aroma`/`camera_pro` 效果）与 `save_state.json["shop"]["dynamic_catalog"]` 动态货架，附带 4 轴 `unlock_req`、`unlocked_grade`（`T1～T4`）、魅力折扣、`concierge_biz_discount`（买手货架商业嗅觉 92/85/75/65 折，与魅力折扣乘算保底 5 折）、逐件 `biz_discount`、`points` 与 `can_transact` |
+| 19 | `POST` | `/api/story/shop/redeem` | Client | `{request_id, base_revision, save_epoch, item_id}` | 确定性 0 体力兑换静态 `SHOP-*` 或动态 `DYN-*` 商品入囊（强制校验 4 轴 `unlock_req`、魅力/买手商业折扣与 `pack_qty`），广播 SSE `committed` |
 | 20 | `DELETE` | `/api/story/shop/dynamic/<item_id>` | Client | `?save_epoch=...` 或 JSON `{save_epoch?}` | 确定性下架并移除 `save_state.json["shop"]["dynamic_catalog"]` 中指定 `DYN-*` 商品，广播 SSE `shop_updated` |
 | 21 | `POST` | `/api/story/task/claim` | Client | `{request_id, base_revision, save_epoch}` | 确定性 0 体力按 FIFO 顺序领取 `tasks.pending_items` 队列队首待发奖励（经 `normalize_task_reward_fields()` 实体化清洗）入囊 |
 | 21a | `POST` | `/api/story/item/combine` | Client | `{request_id, base_revision, save_epoch, base_item_id, material_item_id, custom_name?, fusion_hint?, fusion_model_target?}` | 0 体力三阶段无锁 AI 融合：释放锁调用副模型（默认）或主模型推演新道具名、描述、用途与合规新 `buff:`（品级至多 `+1` 档封顶 `T4`、强校验防修改器禁区并自动重试 1 次），通过后 2PC WAL 落盘；任何失败直接报错且**绝不消耗材料** |
@@ -134,6 +134,8 @@
 | 23 | `POST` | `/api/story/skill/unlock` | Client | `{request_id, base_revision, save_epoch, skill_id}` | 确定性 0 体力解锁 4 项宿主全局专长（`biz_mastery`/`social_insight`/`stealth_cover`/`vitality_pacing`，兼容旧别名 `biz_radar`/`biz_leverage_plus` 自动归一至 `biz_mastery`，解锁同步奖 `+1` 魅力） |
 | 24 | `POST` | `/api/story/intel/acquire` | Client | `{request_id, base_revision, save_epoch, intel_id}` | 确定性 0 体力获取一次性商业情报 |
 | 25 | `POST` | `/api/story/intel/leverage` | Client | `{request_id, base_revision, save_epoch, armed, intel_id?}` | 确定性 0 体力武装/解除商业杠杆（3 次护盾，解锁 `biz_mastery` 增至 4 次） |
+| 25a | `POST` | `/api/story/intel/pr-suppress` | Client | `{request_id, base_revision, save_epoch}` | 确定性 0 体力「资本公关 · 压制风声」（`商业嗅觉 >= 60`，`biz_mastery` 降为 `45`，每日 1 次）：压降全员警惕 `-10 / -18 / -28`，满 `100` 阶可破除一次目击锁死（`发现 3→2`），广播 SSE `committed` |
+| 25b | `POST` | `/api/story/intel/leverage-refill` | Client | `{request_id, base_revision, save_epoch}` | 确定性 0 体力「再生商战暗牌」（一次性情报耗尽且无持有/无护盾，`商业嗅觉 >= 60`/`45`，每日 1 次）：直接重开 `3` 次（`biz_mastery` `4` 次）商业杠杆护盾，广播 SSE `committed` |
 | 26 | `GET` | `/api/story/bridge-info` | 同源 | — | 读取或懒生成 `.round-runtime/story/bridge-key.json` 返回 `{token}`（Worker 侧缓存复用） |
 | 27 | `GET` | `/api/story/diagnostics` | 同源 | `?request_id=<id>&limit=<1..20>` | 读取 `日志/story_diagnostics.jsonl` 返回近期异常记录与可直接粘贴的 Markdown 诊断文本 `copy_text`（同步持久化至自动滚动的 `日志/story_diagnostics.log`） |
 | 28 | `POST` | `/api/story/bridge/control` | Client | `{action, ...}` | 下发 Worker/桥接控制指令并 `wake_worker=True` |
