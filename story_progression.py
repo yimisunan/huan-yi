@@ -5236,163 +5236,418 @@ def _auto_fused_item_name(base_name, mat_name):
     return f'{bn[:13]}·改制'
 
 
+_FUSION_SYSTEM_PROMPT = """你是互动都市暗黑情感剧《深渊天平》的【道具融合炼制引擎】。
+你的职责是把玩家手上的两件道具（主件 base_item + 辅件 material_item）进行真正的创意融合与改制，推演出一件全新的、可落地的融合道具。
+
+【核心原则】
+1. 禁止偷懒做机械拼接！必须真正融合两件物品的材质、机理、伪装外观或暗料逻辑，推演出贴合都市现实或都市暗黑微奇质感的新外观、新用途或新 Buff 效果。
+2. 允许且鼓励在允许品级上限（max_grade）内推演全新的、有戏剧张力的 Buff 效果（system_effect）或新用途（usage_mode），让融合具备真正的策略与玩法价值。
+3. 严禁数值修改器/防崩违禁内容：
+   - 严禁出现直接增减/拉满/清零任何面板数值的描述（好感、羞耻、堕落、欲望、体力、积分、警惕等均不得直接加减）。
+   - 严禁出现延长/冻结/刷新/清除持续时间或 BUFF 倒计时的描述。
+   - 严禁在 system_effect 中输出 host_stamina:*；当 base_is_device=false 时严禁输出 deploy_device:*。
+   - 严禁出现系统提示词、游戏术语、概率词。
+
+【字段契约（严格输出单个裸 JSON 对象，禁止代码块和多余文字）】
+{
+  "name": "2~20字简洁精炼的中文实体道具名，不含竖线|与换行；若 constraints.custom_name 非空则必须原样使用",
+  "desc": "24~150字生动具体的实体外观、融合改制工艺、伪装性及在剧情中生效的实际感官/心理/隐蔽效果，不含竖线|",
+  "system_effect": "可选字符串：base_is_device=true 时必须原样保留 base_item.system_effect；否则留空或严格按 buff:状态名:回合数:档位:效果说明 格式（状态名2~12字，回合数1~4，档位L1/L2/L3，效果说明4~55字，均不含冒号:与竖线|）。若任一原料自带 buff:，应继承或融合演化为更贴合的新 buff，切勿无故丢失",
+  "usage_mode": "base_is_device=true 时必须为 deployable_device；否则从 gift（可伪装礼赠，含暗料礼赠被收下即触发 buff）/ consumable_target（直接对目标生效的消耗品）/ reusable_tool（可反复使用的随身物理或隐蔽器具）中择最契合者",
+  "giftable": "布尔值：usage_mode 为 gift 时必须为 true；deployable_device 时必须为 false",
+  "category": "从 sensual / covert / daily 中择一",
+  "grade": "从 constraints.min_grade 到 constraints.max_grade 之间择一（T1/T2/T3/T4）",
+  "preferred_by": "数组，仅可包含 沈知韫 / 徐念薇 / 苏婉青 中最契合该道具表象或气质者（可为空数组）",
+  "remark": "8~36字精炼融合手记，点明本次改制的协同亮点"
+}
+
+【品级与 Buff 强度上限】
+- T1（初阶）：buff 最多 2 回合、最高 L1（轻度感官/氛围/破冰辅助）
+- T2（进阶）：buff 最多 3 回合、最高 L2（中度微醺/暗料渗透/心防松动/情绪放大）
+- T3（稀缺）：buff 最多 4 回合、最高 L3（强效感官催化/深度失守/高阶暗查伪装）
+- T4（终局）：buff 最多 4 回合、最高 L3（终局级规则奇物与复合暗料）
+"""
+
+_FUSION_GRADE_MAX_TURNS = {'T1': 2, 'T2': 3, 'T3': 4, 'T4': 4}
+_FUSION_GRADE_MAX_LEVEL = {'T1': 1, 'T2': 2, 'T3': 3, 'T4': 3}
+_FUSION_RANK_TO_GRADE = {1: 'T1', 2: 'T2', 3: 'T3', 4: 'T4'}
+
+
+def _extract_fusion_json(raw_text):
+    if isinstance(raw_text, dict):
+        return raw_text
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        raise rr.RoundError('融合模型返回为空')
+    cleaned = re.sub(r'<think(?:ing)?>[\s\S]*?</think(?:ing)?>', '', raw_text, flags=re.I).strip()
+    candidates = []
+    for fm in re.finditer(r'```(?:json)?\s*([\s\S]*?)```', cleaned, flags=re.I):
+        if fm.group(1).strip():
+            candidates.append(fm.group(1).strip())
+    candidates.append(cleaned)
+    first_brace = cleaned.find('{')
+    last_brace = cleaned.rfind('}')
+    if first_brace != -1 and last_brace > first_brace:
+        candidates.append(cleaned[first_brace:last_brace + 1])
+    for cand in candidates:
+        try:
+            obj = json.loads(cand)
+            if isinstance(obj, dict):
+                return obj
+        except ValueError:
+            continue
+    raise rr.RoundError('融合模型未返回合法 JSON 对象')
+
+
+def _validate_ai_fusion_result(
+    raw_text,
+    *,
+    base_it,
+    mat_it,
+    base_is_dev,
+    base_eff,
+    min_rank,
+    max_rank,
+    raw_custom='',
+):
+    """Strictly validate and clamp AI-synthesized fused item output within engine caps."""
+    obj = _extract_fusion_json(raw_text)
+    ai_name = _clean_single_line(obj.get('name') or '').replace('|', '').strip()
+    fused_name = raw_custom or ai_name[:20]
+    if len(fused_name) < 2 or len(fused_name) > 20 or '|' in fused_name:
+        raise rr.RoundError('融合产物名称无效（须为 2～20 字单行文本且不含竖线）')
+    fused_desc = _clean_single_line(obj.get('desc') or '').replace('|', '').strip()[:180]
+    if len(fused_desc) < 10:
+        raise rr.RoundError('融合产物描述过短或缺失')
+    remark = _clean_single_line(obj.get('remark') or '').replace('|', '').strip()[:60]
+    raw_eff = _clean_single_line(obj.get('system_effect') or '')
+
+    forbidden_scan_text = f'{_strip_negated_clauses(f"{fused_name} {fused_desc} {remark}")} {raw_eff}'
+    if SHOP_FORBIDDEN_DURATION_RE.search(forbidden_scan_text) or SHOP_FORBIDDEN_DYN_RE.search(forbidden_scan_text):
+        raise rr.RoundError('融合方案触碰数值修改器或篡改时效禁区（严禁直接增减面板数值或延长/冻结时效）')
+
+    ai_grade = str(obj.get('grade') or '').strip().upper()
+    ai_rank = SHOP_GRADE_ORDER.get(ai_grade, min_rank)
+    clamped_rank = max(min_rank, min(max_rank, ai_rank))
+    merged_grade = _FUSION_RANK_TO_GRADE[clamped_rank]
+
+    if base_is_dev:
+        merged_eff = base_eff
+        merged_mode = 'deployable_device'
+        merged_giftable = False
+    else:
+        if raw_eff.startswith('host_stamina:'):
+            raise rr.RoundError('融合道具禁止生成宿主体力恢复效果（host_stamina）')
+        if raw_eff.startswith('deploy_device:'):
+            raise rr.RoundError('非场景装置底座禁止融合生成布控装置效果（deploy_device）')
+        merged_eff = ''
+        if raw_eff:
+            parsed_b = _parse_buff_effect(raw_eff)
+            if not parsed_b:
+                raise rr.RoundError('融合生成的 system_effect 格式无效，须为 buff:状态名:回合数:L1|L2|L3:效果说明')
+            bname, bturns, blevel, bdesc = parsed_b
+            bname = bname.replace(':', '').replace('|', '').strip()[:12]
+            bdesc = bdesc.replace(':', '').replace('|', '').strip()[:55]
+            if len(bname) < 2 or len(bdesc) < 4:
+                raise rr.RoundError('融合 Buff 名称（2~12字）或效果说明（4~55字）过短')
+            max_turns = _FUSION_GRADE_MAX_TURNS[merged_grade]
+            max_lv = _FUSION_GRADE_MAX_LEVEL[merged_grade]
+            lv_map = {'L1': 1, 'L2': 2, 'L3': 3}
+            lv_inv = {1: 'L1', 2: 'L2', 3: 'L3'}
+            cur_lv = lv_map.get(blevel, 1)
+            eff_turns = max(1, min(max_turns, bturns))
+            eff_lv = lv_inv[max(1, min(max_lv, cur_lv))]
+            merged_eff = f'buff:{bname}:{eff_turns}:{eff_lv}:{bdesc}'
+            if not VALID_SYSTEM_EFFECT_RE.fullmatch(merged_eff):
+                raise rr.RoundError('融合生成的 Buff 字符串未通过格式校验')
+
+        raw_mode = str(obj.get('usage_mode') or '').strip()
+        if raw_mode not in ('gift', 'consumable_target', 'reusable_tool'):
+            if obj.get('giftable') is True:
+                raw_mode = 'gift'
+            elif merged_eff.startswith('buff:'):
+                raw_mode = 'gift' if bool(base_it.get('giftable', False)) else 'consumable_target'
+            else:
+                raw_mode = base_it.get('usage_mode') if base_it.get('usage_mode') in ('gift', 'consumable_target', 'reusable_tool') else 'reusable_tool'
+        merged_mode = raw_mode
+        if merged_mode == 'gift':
+            merged_giftable = True
+        elif merged_mode == 'consumable_target':
+            merged_giftable = False
+        else:
+            merged_giftable = bool(obj.get('giftable')) if type(obj.get('giftable')) is bool else False
+
+    raw_cat = str(obj.get('category') or '').strip()
+    if raw_cat not in ('sensual', 'covert', 'daily'):
+        raw_cat = 'covert' if base_is_dev else (mat_it.get('category') or base_it.get('category') or ('sensual' if merged_eff.startswith('buff:') else 'daily'))
+    if raw_cat not in ('sensual', 'covert', 'daily'):
+        raw_cat = 'daily'
+
+    raw_pref = obj.get('preferred_by')
+    if isinstance(raw_pref, str):
+        pref_candidates = [x.strip() for x in re.split(r'[、,，/\s]+', raw_pref) if x.strip()]
+    elif isinstance(raw_pref, list):
+        pref_candidates = [str(x).strip() for x in raw_pref if str(x).strip()]
+    else:
+        pref_candidates = list(base_it.get('preferred_by') or []) + list(mat_it.get('preferred_by') or [])
+    merged_pref = list(dict.fromkeys(p for p in pref_candidates if p in save_store.HEROINES))
+
+    return {
+        'name': fused_name,
+        'desc': fused_desc,
+        'system_effect': merged_eff,
+        'usage_mode': merged_mode,
+        'giftable': merged_giftable,
+        'category': raw_cat,
+        'grade': merged_grade,
+        'preferred_by': merged_pref,
+        'remark': remark,
+    }
+
+
+def _item_brief_for_fusion(it):
+    return {
+        'name': it.get('name', ''),
+        'grade': it.get('grade', '') or 'T1',
+        'category': it.get('category', '') or 'daily',
+        'usage_mode': it.get('usage_mode', ''),
+        'giftable': bool(it.get('giftable', False)),
+        'desc': it.get('desc', ''),
+        'system_effect': it.get('system_effect', ''),
+        'preferred_by': list(it.get('preferred_by') or []),
+    }
+
+
 def combine_items(service, body):
-    """Deterministic zero-stamina, zero-LLM 2PC WAL backpack fusion of two held items (e.g., sachet + stealth liner)."""
+    """Seamless AI-powered zero-stamina 2PC WAL backpack fusion (fail-closed: never consumes materials on LLM error)."""
+    # Phase 1: Quick locked pre-validation & idempotency check (release lock before slow LLM call!)
     with service.store._locked():
-        guard=_guard_deterministic_tx(
-            service,body,
-            {'request_id','base_revision','save_epoch','base_item_id','material_item_id'},
+        guard = _guard_deterministic_tx(
+            service, body,
+            {'request_id', 'base_revision', 'save_epoch', 'base_item_id', 'material_item_id'},
             '道具融合',
-            optional_keys=('custom_name',),
+            optional_keys=('custom_name', 'fusion_hint', 'fusion_model_target'),
         )
         if guard['replayed']:
-            return {'status':'committed','receipt':guard['receipt'],'replayed':True}
-        base_id=str(body.get('base_item_id') or '').strip()
-        mat_id=str(body.get('material_item_id') or '').strip()
-        if not re.fullmatch(r'ITEM-\d+',base_id) or not re.fullmatch(r'ITEM-\d+',mat_id):
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        base_id = str(body.get('base_item_id') or '').strip()
+        mat_id = str(body.get('material_item_id') or '').strip()
+        if not re.fullmatch(r'ITEM-\d+', base_id) or not re.fullmatch(r'ITEM-\d+', mat_id):
             raise rr.RoundError('待融合道具编号无效')
-        if base_id==mat_id:
+        if base_id == mat_id:
             raise rr.RoundError('请选择两件不同的道具进行融合')
-        raw_custom=_clean_single_line(body.get('custom_name') or '')
-        if raw_custom and (len(raw_custom)>20 or '|' in raw_custom):
+        raw_custom = _clean_single_line(body.get('custom_name') or '')
+        if raw_custom and (len(raw_custom) > 20 or '|' in raw_custom):
             raise rr.RoundError('融合命名须为 1～20 字单行文本且不含竖线')
-        files=guard['files']
-        stage=Path(tempfile.mkdtemp(prefix='work-',dir=service.store.runtime))
+        fusion_hint = _clean_single_line(body.get('fusion_hint') or '')
+        if len(fusion_hint) > 80:
+            raise rr.RoundError('融合方向提示须在 80 字以内')
+        fusion_target = str(body.get('fusion_model_target') or '').strip().lower()
+        if fusion_target and fusion_target not in ('secondary', 'primary'):
+            raise rr.RoundError('融合模型目标仅支持 secondary（副模型）或 primary（主模型）')
+
+        files = guard['files']
+        stage_check = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
         try:
-            for name,raw in files.items():
+            for name, raw in files.items():
                 if raw is not None:
-                    rr._atomic(stage/name,raw)
-            engine=rr._engine(service.root,stage)
-            st_obj,layers,_=save_store.load_bundle(stage,sync_txt_drift=True)
-            active=st_obj['items']['active']
-            base_idx=next((i for i,it in enumerate(active) if it.get('id')==base_id),None)
-            mat_idx=next((i for i,it in enumerate(active) if it.get('id')==mat_id),None)
-            if base_idx is None or mat_idx is None:
+                    rr._atomic(stage_check / name, raw)
+            st_check, _, _ = save_store.load_bundle(stage_check, sync_txt_drift=True)
+            active_check = st_check['items']['active']
+            base_raw = next((it for it in active_check if it.get('id') == base_id), None)
+            mat_raw = next((it for it in active_check if it.get('id') == mat_id), None)
+            if base_raw is None or mat_raw is None:
                 raise rr.RoundError('待融合道具已不存在或不在仓库中')
-            base_it=save_store.normalize_item_dict(active[base_idx])
-            mat_it=save_store.normalize_item_dict(active[mat_idx])
-            for label,it in (('主道具',base_it),('辅道具',mat_it)):
-                if it.get('status')!='仓库中' or int(it.get('quantity',0))<1:
-                    raise rr.RoundError(f'{label}当前不可用于融合')
-            base_eff=str(base_it.get('system_effect') or '').strip()
-            mat_eff=str(mat_it.get('system_effect') or '').strip()
-            if base_eff.startswith('host_stamina:') or mat_eff.startswith('host_stamina:'):
-                raise rr.RoundError('宿主体力恢复剂不支持与其他道具融合，请直接使用恢复体力')
-            base_is_dev=(base_it.get('usage_mode')=='deployable_device' or base_eff.startswith('deploy_device:'))
-            mat_is_dev=(mat_it.get('usage_mode')=='deployable_device' or mat_eff.startswith('deploy_device:'))
-            if mat_is_dev and not base_is_dev:
-                raise rr.RoundError('不可将隐蔽监控/录音等场景装置融合进随身礼物，请直接通过装置部署入口安装')
-            if base_is_dev and mat_is_dev:
-                raise rr.RoundError('两件场景装置不可互相融合')
-            # Pick strongest buff strictly within engine caps (turns <= 3, level L3 > L2 > L1)
-            merged_eff=''
-            if base_is_dev:
-                merged_eff=base_eff
-            else:
-                pb_base=_parse_buff_effect(base_eff) if base_eff.startswith('buff:') else None
-                pb_mat=_parse_buff_effect(mat_eff) if mat_eff.startswith('buff:') else None
-                lv_rank={'':0,'L1':1,'L2':2,'L3':3}
-                if pb_base and pb_mat:
-                    pick = pb_mat if (lv_rank.get(pb_mat[2],0),pb_mat[1]) >= (lv_rank.get(pb_base[2],0),pb_base[1]) else pb_base
-                    bturns=max(1,min(3,max(pb_base[1],pb_mat[1])))
-                    blevel=pb_mat[2] if lv_rank.get(pb_mat[2],0)>=lv_rank.get(pb_base[2],0) else pb_base[2]
-                    merged_eff=f'buff:{pick[0]}:{bturns}:{blevel}:{pick[3]}' if blevel else f'buff:{pick[0]}:{bturns}:{pick[3]}'
-                elif pb_mat:
-                    merged_eff=mat_eff
-                elif pb_base:
-                    merged_eff=base_eff
-            fused_name=raw_custom or _auto_fused_item_name(base_it['name'],mat_it['name'])
-            base_desc=re.sub(r'[。！？\s]+$','',str(base_it.get('desc') or '')).strip()
-            mat_desc=re.sub(r'[。！？\s]+$','',str(mat_it.get('desc') or '')).strip()
-            fused_desc=f"以「{base_it['name']}」为主体，融入「{mat_it['name']}」改制而成"
-            if mat_desc and mat_desc!='未填写':
-                fused_desc+=f"（{mat_desc[:70]}）"
-            if base_desc and base_desc!='未填写' and base_desc not in fused_desc:
-                fused_desc+=f"；外观仍保持{base_it['name']}质感"
-            fused_desc+='。'
-            # Merge grade & preferred_by
-            g_b=str(base_it.get('grade') or '').upper()
-            g_m=str(mat_it.get('grade') or '').upper()
-            merged_grade=g_m if SHOP_GRADE_ORDER.get(g_m,0)>SHOP_GRADE_ORDER.get(g_b,0) else (g_b or g_m)
-            merged_pref=list(dict.fromkeys(list(base_it.get('preferred_by') or [])+list(mat_it.get('preferred_by') or [])))
-            merged_giftable=bool(base_it.get('giftable',True)) if not base_is_dev else False
-            if base_is_dev:
-                merged_mode='deployable_device'
-            elif merged_giftable:
-                merged_mode='gift'
-            elif merged_eff.startswith('buff:'):
-                merged_mode='consumable_target'
-            else:
-                merged_mode=base_it.get('usage_mode') or 'reusable_tool'
-            merged_cat=mat_it.get('category') or base_it.get('category') or ('sensual' if merged_eff.startswith('buff:') else 'daily')
-            runtime=state(service.root,files) if enabled(service.root) else {'memory_round':1,'clock':None}
-            memory_round=max(1,int(runtime.get('memory_round') or 1))
-            clock_str=_clock_label(runtime)
+            base_snap = save_store.normalize_item_dict(base_raw)
+            mat_snap = save_store.normalize_item_dict(mat_raw)
+        finally:
+            shutil.rmtree(stage_check, ignore_errors=True)
+
+        for label, it in (('主道具', base_snap), ('辅道具', mat_snap)):
+            if it.get('status') != '仓库中' or int(it.get('quantity', 0)) < 1:
+                raise rr.RoundError(f'{label}当前不可用于融合')
+        base_eff = str(base_snap.get('system_effect') or '').strip()
+        mat_eff = str(mat_snap.get('system_effect') or '').strip()
+        if base_eff.startswith('host_stamina:') or mat_eff.startswith('host_stamina:'):
+            raise rr.RoundError('宿主体力恢复剂不支持与其他道具融合，请直接使用恢复体力')
+        base_is_dev = (base_snap.get('usage_mode') == 'deployable_device' or base_eff.startswith('deploy_device:'))
+        mat_is_dev = (mat_snap.get('usage_mode') == 'deployable_device' or mat_eff.startswith('deploy_device:'))
+        if mat_is_dev and not base_is_dev:
+            raise rr.RoundError('不可将隐蔽监控/录音等场景装置融合进随身礼物，请直接通过装置部署入口安装')
+        if base_is_dev and mat_is_dev:
+            raise rr.RoundError('两件场景装置不可互相融合')
+
+    # Compute grade window: at least max(input grades), at most +1 tier (capped at T4)
+    g_b = SHOP_GRADE_ORDER.get(str(base_snap.get('grade') or '').upper(), 1)
+    g_m = SHOP_GRADE_ORDER.get(str(mat_snap.get('grade') or '').upper(), 1)
+    min_rank = max(1, g_b, g_m)
+    max_rank = min(4, min_rank + 1)
+
+    # Phase 2: Unlocked seamless AI fusion call (secondary default or primary; fail-closed, retry once on schema error)
+    fused_spec = None
+    llm_meta = {}
+    last_val_err = ''
+    for attempt in (1, 2):
+        user_payload = {
+            'base_item': _item_brief_for_fusion(base_snap),
+            'material_item': _item_brief_for_fusion(mat_snap),
+            'constraints': {
+                'base_is_device': base_is_dev,
+                'min_grade': _FUSION_RANK_TO_GRADE[min_rank],
+                'max_grade': _FUSION_RANK_TO_GRADE[max_rank],
+                'custom_name': raw_custom,
+                'fusion_hint': fusion_hint,
+            },
+        }
+        if last_val_err:
+            user_payload['previous_error'] = last_val_err
+            user_payload['retry_attempt'] = attempt
+        llm_res = service.call_fusion_llm(
+            _FUSION_SYSTEM_PROMPT,
+            json.dumps(user_payload, ensure_ascii=False),
+            target=fusion_target or None,
+            attempt=attempt,
+        )
+        llm_meta = llm_res if isinstance(llm_res, dict) else {}
+        try:
+            fused_spec = _validate_ai_fusion_result(
+                llm_meta.get('text') or '',
+                base_it=base_snap,
+                mat_it=mat_snap,
+                base_is_dev=base_is_dev,
+                base_eff=base_eff,
+                min_rank=min_rank,
+                max_rank=max_rank,
+                raw_custom=raw_custom,
+            )
+            break
+        except rr.RoundError as exc:
+            last_val_err = str(exc)
+            if attempt >= 2:
+                raise rr.RoundError(f'模型融合产物未通过规则校验：{last_val_err}（未消耗材料）') from exc
+
+    assert fused_spec is not None
+
+    # Phase 3: Quick locked 2PC WAL commit (re-verifies revision/epoch & inventory before consuming materials)
+    with service.store._locked():
+        guard = _guard_deterministic_tx(
+            service, body,
+            {'request_id', 'base_revision', 'save_epoch', 'base_item_id', 'material_item_id'},
+            '道具融合',
+            optional_keys=('custom_name', 'fusion_hint', 'fusion_model_target'),
+        )
+        if guard['replayed']:
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        files = guard['files']
+        stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
+        try:
+            for name, raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            engine = rr._engine(service.root, stage)
+            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            active = st_obj['items']['active']
+            base_idx = next((i for i, it in enumerate(active) if it.get('id') == base_id), None)
+            mat_idx = next((i for i, it in enumerate(active) if it.get('id') == mat_id), None)
+            if base_idx is None or mat_idx is None:
+                raise rr.RoundError('待融合道具已变动或不在仓库中，本次未消耗材料')
+            base_it = save_store.normalize_item_dict(active[base_idx])
+            mat_it = save_store.normalize_item_dict(active[mat_idx])
+            for label, it in (('主道具', base_it), ('辅道具', mat_it)):
+                if it.get('status') != '仓库中' or int(it.get('quantity', 0)) < 1:
+                    raise rr.RoundError(f'{label}当前不可用于融合，本次未消耗材料')
+
+            fused_name = fused_spec['name']
+            fused_desc = fused_spec['desc']
+            merged_eff = fused_spec['system_effect']
+            merged_mode = fused_spec['usage_mode']
+            merged_giftable = fused_spec['giftable']
+            merged_cat = fused_spec['category']
+            merged_grade = fused_spec['grade']
+            merged_pref = fused_spec['preferred_by']
+            ai_remark = fused_spec['remark']
+
+            runtime = state(service.root, files) if enabled(service.root) else {'memory_round': 1, 'clock': None}
+            memory_round = max(1, int(runtime.get('memory_round') or 1))
+            clock_str = _clock_label(runtime)
+
             # Consume 1 of each source item (higher index first so pop order stays safe)
-            for idx_pop in sorted([base_idx,mat_idx],reverse=True):
-                src=save_store.normalize_item_dict(active[idx_pop])
-                note=f'{clock_str} - 融合成「{fused_name}」消耗1份'
-                if int(src.get('quantity',1))<=1:
-                    done=copy.deepcopy(active.pop(idx_pop))
-                    done['status']='已消耗'
-                    done['remaining_turns']=None
-                    done['remaining']='无'
-                    done['usage_record']=engine._merge_usage(done.get('usage_record'),note)
-                    st_obj['items']['history'].insert(0,save_store.normalize_item_dict(done))
+            for idx_pop in sorted([base_idx, mat_idx], reverse=True):
+                src = save_store.normalize_item_dict(active[idx_pop])
+                note = f'{clock_str} - 融合成「{fused_name}」消耗1份'
+                if int(src.get('quantity', 1)) <= 1:
+                    done = copy.deepcopy(active.pop(idx_pop))
+                    done['status'] = '已消耗'
+                    done['remaining_turns'] = None
+                    done['remaining'] = '无'
+                    done['usage_record'] = engine._merge_usage(done.get('usage_record'), note)
+                    st_obj['items']['history'].insert(0, save_store.normalize_item_dict(done))
                 else:
-                    src['quantity']=int(src['quantity'])-1
-                    src['usage_record']=engine._merge_usage(src.get('usage_record'),note)
-                    active[idx_pop]=src
-            new_id=engine._alloc_state_item_id(st_obj['items'])
-            fused_sources=list(dict.fromkeys(
+                    src['quantity'] = int(src['quantity']) - 1
+                    src['usage_record'] = engine._merge_usage(src.get('usage_record'), note)
+                    active[idx_pop] = src
+
+            new_id = engine._alloc_state_item_id(st_obj['items'])
+            fused_sources = list(dict.fromkeys(
                 (list(base_it.get('fused_from') or [base_it['name']]))
                 + (list(mat_it.get('fused_from') or [mat_it['name']]))
             ))[:4]
-            new_item=save_store.normalize_item_dict({
-                'id':new_id,
-                'name':fused_name,
-                'type':'消耗品' if (merged_mode=='consumable_target' or merged_eff.startswith('buff:')) else base_it.get('type','永久性'),
-                'category':merged_cat,
-                'grade':merged_grade,
-                'usage_mode':merged_mode,
-                'desc':fused_desc,
-                'quantity':1,
-                'obtain_round':str(memory_round),
-                'status':'仓库中',
-                'location':'随身',
-                'target':'未使用',
-                'duration':'无',
-                'remaining':'无',
-                'remaining_turns':None,
-                'expire_rule':'无',
-                'usage_record':f"{clock_str} - 由「{base_it['name']}」+「{mat_it['name']}」融合改制",
-                'remark':f"融合改制（{base_it['name']} + {mat_it['name']}）· {clock_str}",
-                'system_effect':merged_eff,
-                'giftable':merged_giftable,
-                'preferred_by':merged_pref,
-                'fused_from':fused_sources,
-            })
-            active.insert(0,new_item)
-            save_store.save_bundle(stage,st_obj,layers)
-            memory_path=stage/rr.FILES[0]
-            memory=memory_path.read_text(encoding='utf-8')
-            memory=append_echo(
-                memory,'item_combined',new_id,
-                f"将「{base_it['name']}」与「{mat_it['name']}」融合改制为「{fused_name}」（{new_id}）",
+            remark_line = (
+                f"{ai_remark}（{base_it['name']} + {mat_it['name']}）· {clock_str}"
+                if ai_remark
+                else f"融合改制（{base_it['name']} + {mat_it['name']}）· {clock_str}"
             )
-            rr._atomic(memory_path,memory.encode('utf-8'))
-            receipt=_publish_deterministic_stage(service,guard,stage,{
-                'kind':'item_combine',
-                'item_id':new_id,
-                'item_name':fused_name,
-                'base_item_id':base_id,
-                'base_item_name':base_it['name'],
-                'material_item_id':mat_id,
-                'material_item_name':mat_it['name'],
-                'system_effect':merged_eff,
-                'giftable':merged_giftable,
+            new_item = save_store.normalize_item_dict({
+                'id': new_id,
+                'name': fused_name,
+                'type': '消耗品' if (merged_mode == 'consumable_target' or merged_eff.startswith('buff:')) else ('永久性' if merged_mode == 'reusable_tool' else base_it.get('type', '永久性')),
+                'category': merged_cat,
+                'grade': merged_grade,
+                'usage_mode': merged_mode,
+                'desc': fused_desc,
+                'quantity': 1,
+                'obtain_round': str(memory_round),
+                'status': '仓库中',
+                'location': '随身',
+                'target': '未使用',
+                'duration': '无',
+                'remaining': '无',
+                'remaining_turns': None,
+                'expire_rule': '无',
+                'usage_record': f"{clock_str} - 由「{base_it['name']}」+「{mat_it['name']}」AI融合炼制",
+                'remark': remark_line,
+                'system_effect': merged_eff,
+                'giftable': merged_giftable,
+                'preferred_by': merged_pref,
+                'fused_from': fused_sources,
             })
-            return {'status':'committed','receipt':receipt,'replayed':False}
+            active.insert(0, new_item)
+            save_store.save_bundle(stage, st_obj, layers)
+            memory_path = stage / rr.FILES[0]
+            memory = memory_path.read_text(encoding='utf-8')
+            memory = append_echo(
+                memory, 'item_combined', new_id,
+                f"将「{base_it['name']}」与「{mat_it['name']}」融合炼制为「{fused_name}」（{new_id}）",
+            )
+            rr._atomic(memory_path, memory.encode('utf-8'))
+            receipt = _publish_deterministic_stage(service, guard, stage, {
+                'kind': 'item_combine',
+                'item_id': new_id,
+                'item_name': fused_name,
+                'item_desc': fused_desc,
+                'grade': merged_grade,
+                'usage_mode': merged_mode,
+                'base_item_id': base_id,
+                'base_item_name': base_it['name'],
+                'material_item_id': mat_id,
+                'material_item_name': mat_it['name'],
+                'system_effect': merged_eff,
+                'giftable': merged_giftable,
+                'fusion_target': str(llm_meta.get('target') or fusion_target or 'secondary'),
+                'fusion_model': str(llm_meta.get('model_id') or ''),
+                'fusion_protocol': str(llm_meta.get('protocol') or ''),
+                'fusion_duration_ms': int(llm_meta.get('duration_ms') or 0),
+            })
+            return {'status': 'committed', 'receipt': receipt, 'replayed': False}
         finally:
             shutil.rmtree(stage)
 

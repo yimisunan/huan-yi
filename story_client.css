@@ -2262,6 +2262,12 @@ html[data-theme="ivory"] .hub-tab[aria-selected="true"] { background: #2b241d; c
 .bag-batch-tray-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--gold-bright, var(--gold)); }
 .bag-batch-tray-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .bag-fusion-preview { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; border: 1px dashed rgba(214, 178, 120, 0.38); background: rgba(0, 0, 0, 0.14); font-size: 12px; color: var(--ink-soft); }
+.bag-fusion-model-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 11.5px; color: var(--ink-soft); }
+.bag-fusion-model-pills { display: inline-flex; gap: 5px; }
+.bag-fusion-waiting { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(214, 178, 120, 0.45); background: rgba(214, 178, 120, 0.11); color: var(--gold-bright, var(--gold)); font-size: 12px; line-height: 1.45; }
+.bag-fusion-spinner { width: 12px; height: 12px; flex: 0 0 12px; border-radius: 50%; border: 2px solid rgba(214, 178, 120, 0.28); border-top-color: var(--gold-bright, var(--gold)); animation: bag-fusion-spin 0.85s linear infinite; }
+@keyframes bag-fusion-spin { to { transform: rotate(360deg); } }
+.bag-fusion-error { padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(208, 97, 97, 0.45); background: var(--crimson-soft, rgba(208, 97, 97, 0.12)); color: var(--crimson, #e07a7a); font-size: 12px; line-height: 1.45; }
 
 .btn-gold {
   display: inline-flex;

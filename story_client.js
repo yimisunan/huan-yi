@@ -264,7 +264,7 @@
       agyConfigLoading = false;
     }
   }
-  let shopCatalog = null, shopBusy = false, shopLoading = false, shopError = '';
+  let shopCatalog = null, shopBusy = false, shopLoading = false, shopError = '', fusionBusy = false, fusionActiveTarget = 'secondary';
 
   function isIntimateActive(w = snapshot?.world) {
     return Boolean(w?.intimate?.scene_active || w?.progression?.intimate_mode);
@@ -1007,7 +1007,7 @@
     return storageOK;
   }
 
-  async function api(path, body, method = null) {
+  async function api(path, body, method = null, timeoutMs = 12000) {
     const reqMethod = method || (body === undefined ? 'GET' : 'POST');
     const headers = reqMethod === 'GET' ? {} : { 'X-Story-Client': '1' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -1018,7 +1018,7 @@
         headers,
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
       })
-    }, 12000);
+    }, timeoutMs);
   }
 
   function queuedBridgeIssue(state) {
@@ -1615,11 +1615,17 @@
     }
   }
 
-  async function combineItems({ base_item_id, material_item_id, custom_name = '' }) {
-    if (!base_item_id || !material_item_id || !canTransactDeterministic()) return;
+  async function combineItems({ base_item_id, material_item_id, custom_name = '', fusion_hint = '', fusion_model_target = '' }) {
+    if (!base_item_id || !material_item_id || shopBusy || fusionBusy || !canTransactDeterministic()) return;
     haptic(16);
     uiCue('tap');
+    const effTarget = fusion_model_target === 'primary' ? 'primary' : (fusion_model_target === 'secondary' ? 'secondary' : (agyConfigCache?.fusion?.target === 'primary' ? 'primary' : 'secondary'));
+    fusionActiveTarget = effTarget;
+    fusionBusy = true;
     shopBusy = true;
+    if (bagPickerState && bagPickerState.mode === 'combine') {
+      bagPickerState = { ...bagPickerState, fusionError: '' };
+    }
     renderWorld(true);
     try {
       const payload = {
@@ -1627,21 +1633,32 @@
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         base_item_id,
-        material_item_id
+        material_item_id,
+        fusion_model_target: effTarget
       };
       const cleanName = String(custom_name || '').trim();
       if (cleanName) payload.custom_name = cleanName;
-      const res = await api('item/combine', payload);
+      const cleanHint = String(fusion_hint || '').trim();
+      if (cleanHint) payload.fusion_hint = cleanHint;
+      const res = await api('item/combine', payload, 'POST', 120000);
       bagPickerState = null;
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       uiCue('reward', { force: true });
-      toast('⚗️ 融合成功：获得「' + (res?.receipt?.item_name || '改制道具') + '」');
+      const rcpt = res?.receipt || {};
+      const effText = describeSystemEffect(rcpt.system_effect || '');
+      const gradeBadge = rcpt.grade ? ('[' + rcpt.grade + '] ') : '';
+      toast('⚗️ 融合成功：获得 ' + gradeBadge + '「' + (rcpt.item_name || '融合道具') + '」' + (effText ? (' · ' + effText) : ''));
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e.message || '融合未完成，已刷新状态');
+      const msg = e?.message || '融合未完成，未消耗材料';
+      if (bagPickerState && bagPickerState.mode === 'combine') {
+        bagPickerState = { ...bagPickerState, fusionError: msg };
+      }
+      toast(msg);
       await restore();
     } finally {
+      fusionBusy = false;
       shopBusy = false;
       renderWorld(true);
     }
@@ -4813,8 +4830,11 @@
       const isSettleAgyProto = selectedProto === 'antigravity';
       if ($('agySettleAgyFields')) $('agySettleAgyFields').hidden = !isSettleAgyProto;
       if ($('agySettleApiFields')) $('agySettleApiFields').hidden = isSettleAgyProto;
-      for (const id of ['agySettleProtocol', 'agySettleAgyModel', 'agySettleBaseUrl', 'agySettleModelId', 'agySettleApiKey', 'agySaveSettleBtn', 'agyTestSettleBtn']) {
+      for (const id of ['agySettleProtocol', 'agySettleAgyModel', 'agySettleBaseUrl', 'agySettleModelId', 'agySettleApiKey', 'agySaveSettleBtn', 'agyTestSettleBtn', 'agyFusionTarget']) {
         if ($(id)) $(id).disabled = !!agyEditableBusy;
+      }
+      if ($('agyFusionTarget')) {
+        $('agyFusionTarget').value = agyConfigCache?.fusion?.target === 'primary' ? 'primary' : 'secondary';
       }
     }
 
@@ -9347,6 +9367,7 @@
         foot.append(confirmBtn, addBtn, cancelBtn);
         box.append(foot);
       } else if (bagPickerState.mode === 'combine') {
+        if (!agyConfigCache && !agyConfigLoading) void loadAgyConfig();
         const baseIsDev = usageMode === 'deployable_device' || /^(?:deploy_device|device):/.test(String(item.fields?.['系统效果'] || ''));
         const partners = (heldItems || []).filter(other => {
           if (!other || other.id === item.id) return false;
@@ -9369,53 +9390,112 @@
           if (!partners.some(p => p.id === bagPickerState.materialId)) {
             bagPickerState.materialId = partners[0].id;
             bagPickerState.customName = '';
+            bagPickerState.fusionHint = '';
+            bagPickerState.fusionError = '';
           }
           const picked = partners.find(p => p.id === bagPickerState.materialId) || partners[0];
-          box.append(node('div', 'bag-picker-title', '选择要融入「' + item.name + '」的辅道具（零体力即时融合）'));
+          const curTarget = bagPickerState.fusionTarget === 'primary'
+            ? 'primary'
+            : (bagPickerState.fusionTarget === 'secondary'
+              ? 'secondary'
+              : (agyConfigCache?.fusion?.target === 'primary' ? 'primary' : 'secondary'));
+          const targetLabel = curTarget === 'primary' ? '主模型' : '副模型';
+
+          box.append(node('div', 'bag-picker-title', '选择要融入「' + item.name + '」的辅道具（' + targetLabel + '无感推演 · 零体力）'));
           const chips = node('div', 'bag-picker-chips');
           for (const p of partners) {
             const label = (isComp(p) ? '✦ ' : '') + p.name + (p.quantity > 1 ? (' ×' + p.quantity) : '');
             const b = node('button', 'bag-picker-chip' + (p.id === picked.id ? ' is-active' : ''), label);
             b.type = 'button';
+            b.disabled = fusionBusy || shopBusy;
             b.onclick = () => {
-              bagPickerState = { ...bagPickerState, materialId: p.id, customName: '' };
+              bagPickerState = { ...bagPickerState, materialId: p.id, customName: '', fusionError: '' };
               renderWorld(true);
             };
             chips.append(b);
           }
           box.append(chips);
 
+          const gradeRank = g => ({ T1: 1, T2: 2, T3: 3, T4: 4 }[String(g || '').toUpperCase()] || 1);
+          const maxRank = Math.min(4, Math.max(gradeRank(item.grade), gradeRank(picked.grade)) + 1);
+          const maxGradeLabel = 'T' + maxRank;
           const pEff = String(picked.fields?.['系统效果'] || '');
           const bEff = String(item.fields?.['系统效果'] || '');
           const effPreview = describeSystemEffect(pEff.startsWith('buff:') ? pEff : bEff);
           const preview = node('div', 'bag-fusion-preview');
           preview.append(node('div', '', '主件：「' + item.name + '」 + 辅件：「' + picked.name + '」（各消耗 1 份）'));
+
+          const modelRow = node('div', 'bag-fusion-model-row');
+          modelRow.append(node('span', '', '推演模型'));
+          const modelPills = node('div', 'bag-fusion-model-pills');
+          for (const opt of [
+            { id: 'secondary', label: '副模型（推荐）' },
+            { id: 'primary', label: '主模型' }
+          ]) {
+            const mb = node('button', 'bag-picker-chip' + (curTarget === opt.id ? ' is-active' : ''), opt.label);
+            mb.type = 'button';
+            mb.disabled = fusionBusy || shopBusy;
+            mb.onclick = () => {
+              bagPickerState = { ...bagPickerState, fusionTarget: opt.id, fusionError: '' };
+              renderWorld(true);
+            };
+            modelPills.append(mb);
+          }
+          modelRow.append(modelPills);
+          preview.append(modelRow);
+
           const pTags = node('div', 'item-tags');
-          if (!baseIsDev && item.giftable !== false) pTags.append(node('span', 'item-tag is-fused', '保留可赠予'));
-          if (effPreview) pTags.append(node('span', 'item-tag is-effect', '暗藏效果：' + effPreview));
-          if (!effPreview) pTags.append(node('span', 'item-tag', '质感与用途融合'));
+          pTags.append(node('span', 'item-tag is-fused', baseIsDev ? '✦ 模型推演隐蔽伪装' : '✦ 模型推演新 Buff / 用途'));
+          pTags.append(node('span', 'item-tag', '品级上限 ' + maxGradeLabel));
+          if (effPreview) pTags.append(node('span', 'item-tag is-effect', '原有效果：' + effPreview));
+          pTags.append(node('span', 'item-tag', '失败不扣材料'));
           preview.append(pTags);
           box.append(preview);
+
+          const hintInput = node('input', 'bag-picker-input');
+          hintInput.type = 'text';
+          hintInput.maxLength = 80;
+          hintInput.disabled = fusionBusy || shopBusy;
+          hintInput.placeholder = '融合方向/思路（选填，留空由模型自由推演新效果）';
+          hintInput.value = bagPickerState.fusionHint || '';
+          hintInput.oninput = () => { bagPickerState.fusionHint = hintInput.value; };
+          box.append(hintInput);
 
           const nameInput = node('input', 'bag-picker-input');
           nameInput.type = 'text';
           nameInput.maxLength = 20;
-          nameInput.placeholder = '自定义融合名（留空自动命名，如：手作安神香囊·暖沉方）';
+          nameInput.disabled = fusionBusy || shopBusy;
+          nameInput.placeholder = '自定义融合名（选填，留空由模型自动命名）';
           nameInput.value = bagPickerState.customName || '';
           nameInput.oninput = () => { bagPickerState.customName = nameInput.value; };
           box.append(nameInput);
 
+          if (fusionBusy) {
+            const waitBox = node('div', 'bag-fusion-waiting');
+            const waitLabel = fusionActiveTarget === 'primary' ? '主模型' : '副模型';
+            waitBox.append(
+              node('span', 'bag-fusion-spinner', ''),
+              node('span', '', '正在等待' + waitLabel + '推演融合中…（零体力 · 无感后台执行 · 失败不扣材料）')
+            );
+            box.append(waitBox);
+          } else if (bagPickerState.fusionError) {
+            box.append(node('div', 'bag-fusion-error', '⚠️ ' + bagPickerState.fusionError));
+          }
+
           const foot = node('div', 'bag-picker-foot');
-          const confirmBtn = node('button', 'btn-gold', shopBusy ? '融合中…' : '确认融合 · 零体力');
+          const confirmBtn = node('button', 'btn-gold', fusionBusy ? ('等待' + (fusionActiveTarget === 'primary' ? '主模型' : '副模型') + '融合…') : ('确认融合 · ' + targetLabel));
           confirmBtn.type = 'button';
-          confirmBtn.disabled = shopBusy || !canTransactDeterministic();
+          confirmBtn.disabled = shopBusy || fusionBusy || !canTransactDeterministic();
           confirmBtn.onclick = () => combineItems({
             base_item_id: item.id,
             material_item_id: picked.id,
-            custom_name: String(nameInput.value || bagPickerState.customName || '').trim()
+            custom_name: String(nameInput.value || bagPickerState.customName || '').trim(),
+            fusion_hint: String(hintInput.value || bagPickerState.fusionHint || '').trim(),
+            fusion_model_target: curTarget
           });
           const cancelBtn = node('button', 'btn-outline', '取消');
           cancelBtn.type = 'button';
+          cancelBtn.disabled = fusionBusy;
           cancelBtn.onclick = () => { bagPickerState = null; renderWorld(true); };
           foot.append(confirmBtn, cancelBtn);
           box.append(foot);
@@ -14165,6 +14245,15 @@
         $('agySettleTestResult').classList.remove('is-ok', 'is-err');
       }
       controls();
+    };
+  }
+  if ($('agyFusionTarget')) {
+    $('agyFusionTarget').onchange = event => {
+      const target = event.target.value === 'primary' ? 'primary' : 'secondary';
+      void saveAgyConfigPatch(
+        { fusion: { target } },
+        target === 'primary' ? '道具融合已切换为主模型推演' : '道具融合已切换为副模型推演'
+      );
     };
   }
   if ($('agySaveSettleBtn')) {

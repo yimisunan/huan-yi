@@ -92,6 +92,8 @@ class StoryService:
         self.hub = _EventHub()
         self._stream_lock = threading.Lock()
         self._stream_preview = {}
+        self._aux_lock = threading.Lock()
+        self._aux_jobs = {}
         self._tts_prewarmer = tts_prewarmer
         self._prewarmed_keys = set()
 
@@ -576,8 +578,12 @@ class StoryService:
         p = cfg.get('primary') or {}
         s = cfg.get('session') or {}
         st = cfg.get('settlement') or {}
+        fu = cfg.get('fusion') or {}
         rule_files = [name for name, _body in agy_w.collect_project_rule_files()]
         api_key = str(st.get('api_key') or '').strip()
+        fu_target = str(fu.get('target') or 'secondary').strip().lower()
+        if fu_target not in ('secondary', 'primary'):
+            fu_target = 'secondary'
         return {
             'config_exists': cfg_path.is_file(),
             'primary': {
@@ -604,13 +610,17 @@ class StoryService:
                 'api_key_configured': bool(api_key),
                 'api_key_masked': self._mask_secret(api_key),
             },
+            'fusion': {
+                'target': fu_target,
+                'timeout_seconds': int(fu.get('timeout_seconds') or 90),
+            },
         }
 
     def update_agy_config(self, body):
         import agy_story_worker as agy_w
         if not isinstance(body, dict):
             raise rr.RoundError('Antigravity 配置载荷必须为 JSON 对象')
-        allowed_top = {'primary', 'session', 'settlement'}
+        allowed_top = {'primary', 'session', 'settlement', 'fusion'}
         if set(body) - allowed_top:
             raise rr.RoundError('Antigravity 配置包含未知字段')
         cfg_path = self._agy_config_path()
@@ -684,6 +694,19 @@ class StoryService:
                         if len(ak) > 512:
                             raise rr.RoundError('副模型 API Key 过长')
                         cfg['settlement']['api_key'] = ak
+            if isinstance(body.get('fusion'), dict):
+                fuin = body['fusion']
+                cfg.setdefault('fusion', {'target': 'secondary', 'timeout_seconds': 90})
+                if 'target' in fuin:
+                    ft = str(fuin['target'] or '').strip().lower()
+                    if ft not in ('secondary', 'primary'):
+                        raise rr.RoundError('道具融合模型目标须为 secondary（副模型）或 primary（主模型）')
+                    cfg['fusion']['target'] = ft
+                if 'timeout_seconds' in fuin:
+                    ts = fuin['timeout_seconds']
+                    if type(ts) is not int or not 15 <= ts <= 180:
+                        raise rr.RoundError('融合超时时间须为 15～180 秒的整数')
+                    cfg['fusion']['timeout_seconds'] = ts
             agy_w.save_config(cfg_path, cfg)
         self.hub.publish('bridge_control', {'action': 'reload_agy_config'}, wake_worker=True)
         return self.agy_config_view()
@@ -744,6 +767,226 @@ class StoryService:
                 'model_id': target_model,
                 'error': str(exc)[:420],
             }
+
+    def _is_agy_worker_online(self):
+        """Return True if an Antigravity worker recently polled and is ready (not paused)."""
+        now = time.time()
+        last_wait = getattr(self, '_last_worker_wait_at', 0.0) or 0.0
+        with self.store._locked():
+            state = self._read()
+            mon = state.get('bridge_monitor') if isinstance(state.get('bridge_monitor'), dict) else {}
+            seen = max(
+                float(state.get('bridge_seen') or 0.0),
+                float(mon.get('received_at') or 0.0),
+                float(last_wait),
+            )
+            pv = str(mon.get('plugin_version') or '')
+            running = mon.get('running')
+            phase = str(mon.get('phase') or '')
+        if now - seen > 45.0:
+            return False
+        if pv and not pv.endswith('-agy'):
+            return False
+        if running is False or phase == 'paused':
+            return False
+        return True
+
+    def claim_aux_task(self, body=None):
+        """Claim the oldest queued lightweight auxiliary LLM task (e.g., item fusion) for Antigravity worker."""
+        self.start()
+        now = time.time()
+        with self._aux_lock:
+            stale = [aid for aid, j in self._aux_jobs.items() if now - float(j.get('created_at') or 0) > 240.0]
+            for aid in stale:
+                old = self._aux_jobs.pop(aid, None)
+                if old and isinstance(old.get('event'), threading.Event):
+                    old['error'] = '旁路任务超时过期'
+                    old['event'].set()
+            queued = [j for j in self._aux_jobs.values() if j.get('status') == 'queued']
+            if not queued:
+                return {'aux_task': None}
+            queued.sort(key=lambda x: float(x.get('created_at') or 0))
+            job = queued[0]
+            job['status'] = 'running'
+            job['claimed_at'] = now
+            return {
+                'aux_task': {
+                    'id': job['id'],
+                    'kind': job['kind'],
+                    'target': job['target'],
+                    'system_prompt': job['system_prompt'],
+                    'user_content': job['user_content'],
+                    'timeout': job['timeout'],
+                    'attempt': job['attempt'],
+                }
+            }
+
+    def submit_aux_result(self, aux_id, body):
+        """Receive result of a claimed auxiliary LLM task from Antigravity worker."""
+        self.start()
+        if not isinstance(body, dict):
+            raise rr.RoundError('旁路任务结果须为 JSON 对象')
+        with self._aux_lock:
+            job = self._aux_jobs.get(str(aux_id or ''))
+            if not job:
+                return {'ok': False, 'ignored': True}
+            err = str(body.get('error') or '').strip()
+            job['error'] = err
+            job['text'] = str(body.get('text') or '')
+            job['model_id'] = str(body.get('model_id') or '')
+            job['protocol'] = str(body.get('protocol') or '')
+            job['duration_ms'] = int(body.get('duration_ms') or 0)
+            job['status'] = 'failed' if err else 'done'
+            ev = job.get('event')
+            if isinstance(ev, threading.Event):
+                ev.set()
+            return {'ok': True}
+
+    def _dispatch_aux_to_worker(self, kind, target, system_prompt, user_content, *, timeout=90.0, attempt=1):
+        aux_id = 'aux-' + secrets.token_hex(8)
+        ev = threading.Event()
+        job = {
+            'id': aux_id,
+            'kind': kind,
+            'target': target,
+            'system_prompt': system_prompt,
+            'user_content': user_content,
+            'timeout': float(timeout),
+            'attempt': int(attempt),
+            'status': 'queued',
+            'created_at': time.time(),
+            'event': ev,
+            'text': '',
+            'error': '',
+            'model_id': '',
+            'protocol': '',
+            'duration_ms': 0,
+        }
+        with self._aux_lock:
+            self._aux_jobs[aux_id] = job
+        try:
+            self.hub.publish('aux_task', {'aux_id': aux_id, 'kind': kind}, wake_worker=True)
+            # First give the live worker a short claim window so we don't hang 90s if worker is offline/busy
+            claim_window = min(6.0, float(timeout))
+            fired = ev.wait(timeout=claim_window)
+            if not fired:
+                with self._aux_lock:
+                    cur = self._aux_jobs.get(aux_id)
+                    if not cur or cur.get('status') == 'queued':
+                        self._aux_jobs.pop(aux_id, None)
+                        return {'claimed': False}
+                remaining = max(1.0, float(timeout) - claim_window)
+                fired = ev.wait(timeout=remaining)
+            if not fired:
+                return {
+                    'claimed': True,
+                    'error': f'等待 Antigravity Worker 执行融合超时（>{int(timeout)}s），本次未消耗材料',
+                }
+            return {
+                'claimed': True,
+                'text': job.get('text') or '',
+                'error': job.get('error') or '',
+                'model_id': job.get('model_id') or '',
+                'protocol': job.get('protocol') or 'antigravity',
+                'duration_ms': int(job.get('duration_ms') or 0),
+            }
+        finally:
+            with self._aux_lock:
+                self._aux_jobs.pop(aux_id, None)
+
+    def call_fusion_llm(self, system_prompt, user_content, *, target=None, attempt=1, timeout=None):
+        """Invoke configured secondary or primary model seamlessly for AI item fusion (never mutates story session)."""
+        import agy_story_worker as agy_w
+        cfg = agy_w.load_config(self._agy_config_path())
+        fcfg = cfg.get('fusion') or {}
+        eff_target = str(target or fcfg.get('target') or 'secondary').strip().lower()
+        if eff_target not in ('secondary', 'primary'):
+            eff_target = 'secondary'
+        eff_timeout = max(15.0, min(180.0, float(timeout or fcfg.get('timeout_seconds') or 90)))
+        scfg = dict(cfg.get('settlement') or {})
+        proto = str(scfg.get('protocol') or 'openai').strip().lower()
+        think_mode = str(scfg.get('thinking_mode') or 'auto').strip().lower()
+        t0 = time.monotonic()
+
+        # Path A: Secondary model configured as external HTTP API (works directly in both Pydroid3 and Termux)
+        if eff_target == 'secondary' and proto in ('openai', 'gemini', 'anthropic'):
+            if not str(scfg.get('base_url') or '').strip() or not str(scfg.get('model_id') or '').strip() or not str(scfg.get('api_key') or '').strip():
+                raise rr.RoundError(
+                    '副模型独立 API 尚未配置完整（请在设置中填写 Base URL / 模型 ID / API Key，或将副模型切换为 Antigravity CLI），本次融合未消耗材料'
+                )
+            scfg['timeout_seconds'] = min(int(eff_timeout), int(scfg.get('timeout_seconds') or 120))
+            enable_thinking = (think_mode == 'on') or (think_mode == 'auto' and int(attempt) >= 2)
+            try:
+                raw = agy_w.call_settlement_api(
+                    scfg,
+                    system_prompt,
+                    user_content,
+                    enable_thinking=enable_thinking,
+                    max_tokens_override=min(2048, int(scfg.get('max_tokens') or 2048)),
+                )
+            except Exception as exc:
+                raise rr.RoundError(f'副模型融合调用失败：{str(exc)[:260]}（未消耗材料）') from exc
+            return {
+                'text': raw,
+                'target': 'secondary',
+                'protocol': proto,
+                'model_id': str(scfg.get('model_id') or ''),
+                'duration_ms': max(1, int((time.monotonic() - t0) * 1000)),
+            }
+
+        # Path B: Antigravity CLI (primary model OR secondary model with protocol == 'antigravity')
+        role_label = '主模型' if eff_target == 'primary' else '副模型'
+        if self._is_agy_worker_online():
+            res = self._dispatch_aux_to_worker(
+                'item_fusion',
+                eff_target,
+                system_prompt,
+                user_content,
+                timeout=eff_timeout,
+                attempt=attempt,
+            )
+            if res.get('claimed'):
+                if res.get('error'):
+                    raise rr.RoundError(f'{role_label}融合失败：{res["error"]}（未消耗材料）')
+                return {
+                    'text': res.get('text') or '',
+                    'target': eff_target,
+                    'protocol': res.get('protocol') or 'antigravity',
+                    'model_id': res.get('model_id') or '',
+                    'duration_ms': int(res.get('duration_ms') or max(1, int((time.monotonic() - t0) * 1000))),
+                }
+
+        # Local Antigravity CLI fallback (when story_service itself runs in Termux/Linux with agy installed)
+        try:
+            agy_bin = agy_w.resolve_agy_bin((cfg.get('primary') or {}).get('agy_bin', 'agy'))
+        except Exception as exc:
+            raise rr.RoundError(
+                f'无法调用 Antigravity {role_label}进行融合：未检测到在线的 Antigravity Worker，且本机无可用 agy 命令。'
+                f'请先启动 agy_story_worker.py（或在设置中配置外部副模型 API）后重试（未消耗材料）。'
+            ) from exc
+
+        if eff_target == 'primary':
+            model_id = str((cfg.get('primary') or {}).get('model_id') or 'gemini-4-neon-high').strip()
+        else:
+            base_mid = str(scfg.get('agy_model_id') or 'gemini-4-carbon-low').strip()
+            model_id = agy_w.resolve_agy_settlement_model(base_mid, int(attempt), think_mode)
+        try:
+            raw = agy_w.call_fusion_via_agy_oneshot(
+                agy_bin,
+                model_id,
+                system_prompt,
+                user_content,
+                timeout=eff_timeout,
+            )
+        except Exception as exc:
+            raise rr.RoundError(f'{role_label}融合调用失败：{str(exc)[:260]}（未消耗材料）') from exc
+        return {
+            'text': raw,
+            'target': eff_target,
+            'protocol': 'antigravity',
+            'model_id': model_id,
+            'duration_ms': max(1, int((time.monotonic() - t0) * 1000)),
+        }
 
     def bridge_control(self, body):
         self.start()
@@ -2277,6 +2520,8 @@ class StoryService:
     def _pending_flags(self):
         has_task = False
         has_control = False
+        with self._aux_lock:
+            has_aux = any(j.get('status') == 'queued' for j in self._aux_jobs.values())
         with self.store._locked():
             state = self._read()
             self._expire(state)
@@ -2293,24 +2538,26 @@ class StoryService:
                     experimental.expire(db)
                     if db.execute("SELECT 1 FROM jobs WHERE status='queued' LIMIT 1").fetchone():
                         has_task = True
-        return has_task, has_control
+        return has_task, has_control, has_aux
 
     def worker_wait(self, since_seq=0, timeout=25.0):
         self.start()
         self._last_worker_wait_at = time.time()
-        has_task, has_control = self._pending_flags()
-        if has_task or has_control:
+        has_task, has_control, has_aux = self._pending_flags()
+        if has_task or has_control or has_aux:
             seq = self.hub.worker_seq
-            reason = 'task' if has_task else 'control'
+            reason = 'aux' if has_aux else ('task' if has_task else 'control')
             return {'wake': True, 'reason': reason, 'seq': seq, 'worker_seq': seq,
-                    'has_task': has_task, 'has_control': has_control, 'service_epoch': self.service_epoch}
+                    'has_task': has_task, 'has_control': has_control, 'has_aux': has_aux,
+                    'service_epoch': self.service_epoch}
         seq = self.hub.wait_worker(since_seq, timeout=timeout)
         self._last_worker_wait_at = time.time()
-        has_task, has_control = self._pending_flags()
-        wake = has_task or has_control or seq > since_seq
-        reason = 'task' if has_task else ('control' if has_control else ('event' if seq > since_seq else 'timeout'))
+        has_task, has_control, has_aux = self._pending_flags()
+        wake = has_task or has_control or has_aux or seq > since_seq
+        reason = 'aux' if has_aux else ('task' if has_task else ('control' if has_control else ('event' if seq > since_seq else 'timeout')))
         return {'wake': wake, 'reason': reason, 'seq': seq, 'worker_seq': seq,
-                'has_task': has_task, 'has_control': has_control, 'service_epoch': self.service_epoch}
+                'has_task': has_task, 'has_control': has_control, 'has_aux': has_aux,
+                'service_epoch': self.service_epoch}
 
     def claim(self, body=None):
         self.start()
@@ -3411,6 +3658,15 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     def worker_claim_shop_inquiry():
         payload = body() if request.get_data() else {}
         return jsonify(service.claim_shop_inquiry(payload))
+
+    @app.post('/api/story/worker/aux/claim')
+    def worker_claim_aux():
+        payload = body() if request.get_data() else {}
+        return jsonify(service.claim_aux_task(payload))
+
+    @app.post('/api/story/worker/aux/<aux_id>/result')
+    def worker_aux_result(aux_id):
+        return jsonify(service.submit_aux_result(aux_id, body()))
 
     @app.post('/api/story/worker/<key>/material')
     def material(key):

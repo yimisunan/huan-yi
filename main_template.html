@@ -894,6 +894,15 @@
             <p id="storySettlementThinkHint" class="muted">重试结算失败时可自动开启思考纠偏；剧场 HTML 副模型自定义规则实时生效。</p>
           </div>
 
+          <div id="agyFusionModelBlock" class="picker-block agy-only-block" hidden>
+            <label for="agyFusionTarget">道具融合推演模型</label>
+            <select id="agyFusionTarget">
+              <option value="secondary">副模型（默认 · 快捷低耗，独立推演融合新 Buff / 用途）</option>
+              <option value="primary">主模型（Antigravity 主模型 · 创意与文笔更强）</option>
+            </select>
+            <p class="muted">行囊中点击道具融合时无感调用所选模型推演新道具与效果；调用失败直接提示且绝不消耗材料。</p>
+          </div>
+
           <div id="agySettlementActions" class="world-actions flush agy-only-block" hidden>
             <button id="agySaveSettleBtn" type="button" class="btn-primary compact-btn">保存副模型配置</button>
             <button id="agyTestSettleBtn" type="button" class="btn-outline compact-btn">测试连通</button>

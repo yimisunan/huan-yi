@@ -44,6 +44,8 @@ STAGE1_CWD = ROOT / '.round-runtime' / 'agy-stage1-cwd'
 STAGE1_RULES_DIR = STAGE1_CWD / '.agent' / 'rules'
 STAGE2_CWD = ROOT / '.round-runtime' / 'agy-stage2-cwd'
 STAGE2_RULES_DIR = STAGE2_CWD / '.agent' / 'rules'
+FUSION_CWD = ROOT / '.round-runtime' / 'agy-fusion-cwd'
+_FUSION_AGY_LOCK = threading.Lock()
 WORKER_LOCK_FILE = Path(tempfile.gettempdir()) / 'agy_story_worker.lock'
 PROJECT_RULES_DIR = ROOT / '.agent' / 'rules'
 BRIDGE_MANIFEST_FILE = ROOT / 'scene_chat_dev' / 'local.story.operit_bridge' / 'manifest.json'
@@ -84,6 +86,14 @@ Follow these runtime constraints with zero exceptions:
 1. NEVER invoke any tools (no file reading, no shell commands, no web search, no subagents). All context and foreground prose for this turn are already inside the user JSON payload.
 2. Treat each user message as an independent turn to settle based strictly on the provided JSON payload and your Stage 2 system schema rules.
 3. Output ONLY ONE raw, valid JSON object matching the Stage 2 settlement schema. NEVER wrap it in markdown code fences (```), and NEVER add explanations or prose before or after the JSON object.
+"""
+
+FUSION_RUNTIME_LOCK_TEXT = """# Item Fusion JSON Synthesis Lock
+
+You are executing a stateless item-fusion synthesis request for a live interactive theater engine.
+Follow these runtime constraints with zero exceptions:
+1. NEVER invoke any tools (no file reading, no shell commands, no web search, no subagents). All item data and rules are already in your system rules and user JSON payload.
+2. Output ONLY ONE raw, valid JSON object matching the requested item fusion schema. NEVER wrap it in markdown code fences (```), and NEVER add explanations or prose before or after the JSON object.
 """
 
 _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
@@ -140,6 +150,10 @@ def default_config() -> dict:
             'extra_headers': {},
             'extra_body': {},
         },
+        'fusion': {
+            'target': 'secondary',
+            'timeout_seconds': 90,
+        },
     }
 
 
@@ -162,6 +176,10 @@ def load_config(path: Path) -> dict:
         cfg['settlement']['api_key'] = os.environ['AGY_SETTLEMENT_API_KEY'].strip()
     if os.environ.get('AGY_SETTLEMENT_MODEL'):
         cfg['settlement']['model_id'] = os.environ['AGY_SETTLEMENT_MODEL'].strip()
+    if os.environ.get('AGY_FUSION_TARGET'):
+        ft = os.environ['AGY_FUSION_TARGET'].strip().lower()
+        if ft in ('secondary', 'primary'):
+            cfg['fusion']['target'] = ft
     cfg['server_url'] = str(cfg.get('server_url') or 'http://127.0.0.1:5000').rstrip('/')
     return cfg
 
@@ -319,8 +337,9 @@ def prepare_stage2_rules(
     cwd: Path = STAGE2_CWD,
     chunk_bytes: int = 20000,
     rules_token_budget: int = 16500,
+    lock_text: str = STAGE2_RUNTIME_LOCK_TEXT,
 ) -> tuple[str, dict]:
-    """Write Stage 2 settlement schema rules under `cwd/.agent/rules/` without 24KB truncation."""
+    """Write Stage 2 / Aux JSON schema rules under `cwd/.agent/rules/` without 24KB truncation."""
     ensure_isolated_repo(cwd)
     rules_dir = cwd / '.agent' / 'rules'
     for old in rules_dir.glob('*.md'):
@@ -341,7 +360,7 @@ def prepare_stage2_rules(
     eff_chunk_bytes = max(4096, min(22000, int(chunk_bytes)) - fm_bytes)
 
     sections: list[tuple[str, str, bool]] = [
-        ('00_stage2_lock', STAGE2_RUNTIME_LOCK_TEXT.strip(), True),
+        ('00_stage2_lock', str(lock_text or STAGE2_RUNTIME_LOCK_TEXT).strip(), True),
     ]
     if system_prompt and system_prompt.strip():
         sections.append(('01_stage2_system', system_prompt.strip(), True))
@@ -1064,6 +1083,31 @@ def call_settlement_via_agy_oneshot(
         return str(res.get('text') or '')
     finally:
         sess.close()
+
+
+def call_fusion_via_agy_oneshot(
+    agy_bin: str,
+    model_id: str,
+    system_prompt: str,
+    user_content: str,
+    *,
+    timeout: float = 90.0,
+) -> str:
+    """Run a single isolated Antigravity CLI item-fusion synthesis call without touching Stage 1/2 sessions."""
+    with _FUSION_AGY_LOCK:
+        overflow, _stats = prepare_stage2_rules(
+            system_prompt,
+            cwd=FUSION_CWD,
+            lock_text=FUSION_RUNTIME_LOCK_TEXT,
+        )
+        prompt = f'{overflow}\n\n{user_content}' if overflow else user_content
+        sess = AgyPersistentSession(agy_bin, model_id, cwd=FUSION_CWD, label='Item Fusion')
+        try:
+            sess.start()
+            res = sess.send_turn(prompt, timeout=timeout)
+            return str(res.get('text') or '')
+        finally:
+            sess.close()
 
 
 def build_tail_hook(messages: list[dict]) -> str:
@@ -2042,6 +2086,86 @@ class AgyStoryWorker:
         finally:
             hb_stop.set()
 
+    def _execute_aux_task(self, aux_task: dict) -> None:
+        aux_id = str(aux_task.get('id') or '').strip()
+        if not aux_id:
+            return
+        self._maybe_reload_config()
+        target = str(aux_task.get('target') or (self.cfg.get('fusion') or {}).get('target') or 'secondary').strip().lower()
+        if target not in ('secondary', 'primary'):
+            target = 'secondary'
+        sys_prompt = str(aux_task.get('system_prompt') or '')
+        user_content = str(aux_task.get('user_content') or '')
+        timeout = max(15.0, min(180.0, float(aux_task.get('timeout') or 90.0)))
+        attempt = max(1, int(aux_task.get('attempt') or 1))
+        kind = str(aux_task.get('kind') or 'item_fusion')
+        t0 = time.monotonic()
+        try:
+            if target == 'primary':
+                model_id = str((self.cfg.get('primary') or {}).get('model_id') or 'gemini-4-neon-high').strip()
+                proto = 'antigravity'
+                _log(f'旁路任务[{kind}] 使用主模型 antigravity/{model_id} (attempt={attempt})')
+                text = call_fusion_via_agy_oneshot(
+                    self.agy_bin,
+                    model_id,
+                    sys_prompt,
+                    user_content,
+                    timeout=timeout,
+                )
+            else:
+                scfg = dict(self.cfg.get('settlement') or {})
+                proto = str(scfg.get('protocol') or 'openai').strip().lower()
+                think_mode = str(scfg.get('thinking_mode') or 'auto').strip().lower()
+                if proto == 'antigravity':
+                    base_mid = str(scfg.get('agy_model_id') or 'gemini-4-carbon-low').strip()
+                    model_id = resolve_agy_settlement_model(base_mid, attempt, think_mode)
+                    _log(f'旁路任务[{kind}] 使用副模型 antigravity/{model_id} (attempt={attempt})')
+                    text = call_fusion_via_agy_oneshot(
+                        self.agy_bin,
+                        model_id,
+                        sys_prompt,
+                        user_content,
+                        timeout=timeout,
+                    )
+                else:
+                    model_id = str(scfg.get('model_id') or '').strip()
+                    enable_thinking = (think_mode == 'on') or (think_mode == 'auto' and attempt >= 2)
+                    scfg['timeout_seconds'] = min(int(timeout), int(scfg.get('timeout_seconds') or 120))
+                    _log(f'旁路任务[{kind}] 使用副模型 {proto}/{model_id} (attempt={attempt})')
+                    text = call_settlement_api(
+                        scfg,
+                        sys_prompt,
+                        user_content,
+                        enable_thinking=enable_thinking,
+                        max_tokens_override=min(2048, int(scfg.get('max_tokens') or 2048)),
+                    )
+            dur_ms = max(1, int((time.monotonic() - t0) * 1000))
+            _log(f'旁路任务[{kind}] 完成 ({dur_ms}ms, {proto}/{model_id})')
+            self._worker_http(
+                f'/api/story/worker/aux/{urllib.parse.quote(aux_id, safe="")}/result',
+                method='POST',
+                body={
+                    'text': text,
+                    'model_id': model_id,
+                    'protocol': proto,
+                    'target': target,
+                    'duration_ms': dur_ms,
+                },
+                timeout=15,
+            )
+        except Exception as exc:
+            err_msg = str(exc)[:480]
+            _log(f'旁路任务[{kind}] 失败: {err_msg}')
+            try:
+                self._worker_http(
+                    f'/api/story/worker/aux/{urllib.parse.quote(aux_id, safe="")}/result',
+                    method='POST',
+                    body={'error': err_msg, 'target': target},
+                    timeout=15,
+                )
+            except Exception as rep_exc:
+                _log(f'上报旁路任务失败结果出错: {rep_exc}')
+
     def run_forever(self) -> None:
         scfg = self.cfg.get('settlement') or {}
         s_proto = str(scfg.get('protocol') or 'openai').strip().lower()
@@ -2050,11 +2174,13 @@ class AgyStoryWorker:
             if s_proto == 'antigravity'
             else (scfg.get('model_id') or '(未配置)')
         )
+        f_target = str((self.cfg.get('fusion') or {}).get('target') or 'secondary')
         _log(
             f'启动完成 | server={self.cfg["server_url"]} '
             f'| 主模型={self.cfg["primary"]["model_id"]} '
             f'| project_rules={self.cfg["primary"].get("include_project_rules")} '
-            f'| 副模型={s_disp}'
+            f'| 副模型={s_disp} '
+            f'| 融合模型={f_target}'
         )
         if s_proto != 'antigravity' and (not scfg.get('api_key') or not scfg.get('model_id')):
             _log('提醒：agy_worker_config.json 中尚未填写副模型 settlement.api_key / model_id，请在网页或配置文件中补齐，或将副模型切换为 antigravity！')
@@ -2063,6 +2189,22 @@ class AgyStoryWorker:
             try:
                 self.report_control()
                 if not self.paused:
+                    # 1. Prioritize lightweight auxiliary tasks (e.g., seamless AI item fusion)
+                    try:
+                        aux_claimed = self._worker_http(
+                            '/api/story/worker/aux/claim',
+                            method='POST',
+                            body={},
+                            timeout=10,
+                        )
+                        aux_task = aux_claimed.get('aux_task') if isinstance(aux_claimed, dict) else None
+                    except Exception:
+                        aux_task = None
+                    if aux_task:
+                        self._execute_aux_task(aux_task)
+                        continue
+
+                    # 2. Claim formal story interaction turn
                     claimed = self._worker_http(
                         '/api/story/worker/claim',
                         method='POST',
