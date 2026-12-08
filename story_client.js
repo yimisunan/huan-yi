@@ -12128,8 +12128,15 @@
   }
 
   function canonical(value) {
-    if (!value) return null;
-    return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+    if (value === null || value === undefined) return null;
+    if (Array.isArray(value)) return value.map(canonical);
+    if (typeof value !== 'object') return value;
+    return Object.fromEntries(
+      Object.keys(value)
+        .filter(key => value[key] !== undefined)
+        .sort()
+        .map(key => [key, canonical(value[key])])
+    );
   }
 
   function same(task, p) {
