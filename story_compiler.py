@@ -4002,10 +4002,12 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         user_context['shop_existing_names'] = list(dict.fromkeys(n for n in existing_s2_names if n))
         user_context['shop_custom_rule'] = (
             f'本轮已触发【商城定制】（诉求见 shop_custom_query，当前已解锁最高阶：{cur_grade_s2}）。'
-            '前台正文仅作简短系统涟漪不列商品清单，必须由你结合本轮剧情与玩家诉求直接构思 1～3 件不与 shop_existing_names 重名的新道具填入 resolution.scene_state.shop_adds（严禁留空；若前台正文已提及具体道具则优先沿用）；'
-            f'必须优先包含至少 1～2 件属于 {cur_grade_s2}（或以下）的立即可用款（T1=4~20分无门槛、T2=22~48分、T3=55~95分、T4=110~180分；若玩家只要现阶段可用则主力出 {cur_grade_s2} 款）；'
-            '纯物理小工具（如反光镜面钢笔、复写活页本、护踝绷带、净肤巾等非电子布设物）须设 grade:"T1"、usage_mode:"reusable_tool"或"consumable_target"、system_effect:""，严禁误标 deployable_device 或 deploy_device:*；'
-            '道具非修改器：严禁直接增减属性/数值，仅限间接辅助。'
+            '【商城定制】是深渊天平炼制「都市暗黑超凡奇物 / 规则造物」的专属通道（仅当玩家明确点名日常凡物礼赠时才设 category:"daily" 归入私人买手，否则默认按深渊奇物构思）；'
+            '鼓励大胆设计现实金钱绝对买不到的规则概念奇物（如隔音结界、认知盲区、视线偏折、隔空共感触觉、记忆温感织物、真言失守露、身理背叛禁露、印象改写沙漏、无形因果窥瞳、条件反射敏感烙印等，可外表伪装成奢华日用品而内核承载系统法则）；'
+            '前台正文仅作简短系统涟漪不列商品清单，必须由你结合本轮剧情与玩家诉求构思 1～3 件不与 shop_existing_names 重名的新道具填入 resolution.scene_state.shop_adds（严禁留空；若前台正文已提及具体道具则优先沿用）；'
+            f'优先包含至少 1～2 件属于 {cur_grade_s2}（或以下）的立即可用款（T1=4~20分无门槛且可配 buff:名:1-2:L1:效，T2=22~48分可配 2-3轮 L2，T3=55~95分可配 2-4轮 L2/L3 或 deploy_device:*，T4=110~180分可配 3-4轮 L3 或 camera_pro）；'
+            '仅非布设类随身小物（无房间持久监视/扩香功能的工具）严禁误标 deployable_device；'
+            '唯一硬底线：严禁做成直接增减面板数字的数值修改器（如好感+50/羞耻归零/直接回体）或直接修改后台时效倒计时。'
         )
     has_free_text_transfer = bool(
         isinstance(free_text_hint, dict)

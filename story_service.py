@@ -1585,8 +1585,8 @@ class StoryService:
             can_transact = (not busy) and (row is None or prog['completed'])
             cur_epoch = self._save_epoch()
             all_catalog_items = [
-                *[{**it, 'source': 'static'} for it in catalog['items']],
-                *[{**it, 'source': it.get('source') or 'ai_restock'} for it in dyn_items if isinstance(it, dict)],
+                *[{**it, 'source': 'static', 'shelf': it.get('shelf') or ('concierge' if it.get('category') == 'daily' else 'abyss')} for it in catalog['items']],
+                *[{**it, 'source': it.get('source') or 'ai_restock', 'shelf': it.get('shelf') or ('concierge' if it.get('category') == 'daily' else 'abyss')} for it in dyn_items if isinstance(it, dict)],
             ]
             host_charm = int(((st.get('panels') or {}).get('系统宿主') or {}).get('魅力', um['host_charm']) or um['host_charm'])
             charm_tier = engine.charm_tier_info(host_charm)

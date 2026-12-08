@@ -3752,6 +3752,88 @@ html[data-theme="ivory"] .bracket-chip.is-skill.is-dom {
   border-color: rgba(162, 92, 46, 0.46);
   background: rgba(196, 134, 72, 0.16);
 }
+
+/* Scheme B Dual-Track Shop Shelf Switcher (Abyss Relic Vault vs Private Concierge) */
+.shop-shelf-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.shop-shelf-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-soft);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+.shop-shelf-tab-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 6px;
+}
+.shop-shelf-tab-head strong {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+.shop-shelf-tab-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.shop-shelf-tab.is-abyss.is-active {
+  border-color: rgba(226, 152, 188, 0.56);
+  background: linear-gradient(135deg, rgba(84, 24, 58, 0.34), rgba(26, 16, 40, 0.6));
+  color: #ffe8f3;
+}
+.shop-shelf-tab.is-abyss.is-active .shop-shelf-tab-sub {
+  color: rgba(244, 210, 228, 0.8);
+}
+.shop-shelf-tab.is-concierge.is-active {
+  border-color: rgba(216, 180, 118, 0.54);
+  background: linear-gradient(135deg, rgba(92, 68, 32, 0.28), rgba(26, 20, 14, 0.56));
+  color: #f7e6c4;
+}
+.shop-shelf-tab.is-concierge.is-active .shop-shelf-tab-sub {
+  color: rgba(236, 218, 182, 0.8);
+}
+html[data-theme="ivory"] .shop-shelf-tab.is-abyss.is-active {
+  border-color: rgba(146, 54, 92, 0.45);
+  background: linear-gradient(135deg, rgba(168, 62, 102, 0.13), rgba(246, 236, 240, 0.8));
+  color: #6b1d3d;
+}
+html[data-theme="ivory"] .shop-shelf-tab.is-abyss.is-active .shop-shelf-tab-sub {
+  color: #7d455c;
+}
+html[data-theme="ivory"] .shop-shelf-tab.is-concierge.is-active {
+  border-color: rgba(154, 116, 56, 0.48);
+  background: linear-gradient(135deg, rgba(184, 138, 66, 0.14), rgba(248, 242, 230, 0.86));
+  color: #5c4014;
+}
+html[data-theme="ivory"] .shop-shelf-tab.is-concierge.is-active .shop-shelf-tab-sub {
+  color: #775a2b;
+}
+.shop-item-card.is-abyss-relic {
+  border-left: 2.5px solid rgba(214, 136, 186, 0.52);
+}
+.shop-item-card.is-concierge-item {
+  border-left: 2px solid rgba(216, 180, 118, 0.36);
+}
+.shop-custom-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
 .bracket-chip:active { transform: scale(0.96); }
 
 /* 7. Hold-to-Gaze & No-Portrait NPC Dossier Overlay (#gazeLens) */

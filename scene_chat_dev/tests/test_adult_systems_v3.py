@@ -221,7 +221,7 @@ class AdultSystemsV3Tests(unittest.TestCase):
         # Verify SHOP-013 catalog entry has reusable buff effect
         cat = json.loads((self.root / 'txt文件/系统商城目录.json').read_text(encoding='utf-8'))
         s013 = next(it for it in cat['items'] if it['id'] == 'SHOP-013')
-        self.assertIn('buff:感官放大:2:', s013['system_effect'])
+        self.assertIn('buff:感官倍增:2:', s013['system_effect'])
 
         # Visual shame bypass (DS_01 = 刺激_视觉) & halved affection penalty under dynamic sensual buff
         st, ly, rc = self._load()

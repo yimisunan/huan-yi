@@ -155,10 +155,10 @@
 
   const SHOP_CATEGORY_ORDER = ['ai_restock', 'sensual', 'covert', 'daily'];
   const SHOP_CATEGORY_LABELS = {
-    ai_restock: 'AI 定制进货',
-    sensual: '官能与亲密辅助',
-    covert: '隐秘探测装备',
-    daily: '日用与礼赠'
+    ai_restock: '深渊定制',
+    sensual: '官能奇物',
+    covert: '诡秘法则',
+    daily: '黑卡私采'
   };
   const USAGE_MODE_LABELS = {
     gift: '可赠予',
@@ -210,7 +210,7 @@
   let armedChoice = null, inkCommit = null;
   let activeHubTab = 'host', selectedChar = '', selectedMapPlace = '', historyFilter = 'all';
   let inspectedHostStat = '', inspectedCharStat = '';
-  let activeBagSubTab = '', activeShopCat = 'all', activeShopFilter = 'all', activeSystemSubTab = 'display', activeActionTab = 'move';
+  let activeBagSubTab = '', activeShopShelf = 'abyss', activeShopCat = 'all', activeShopFilter = 'all', activeSystemSubTab = 'display', activeActionTab = 'move';
   let settlementFolded = true, settlementDismissedId = '', deckCollapsed = false, customComposerExpanded = false, lastUiMode = '';
   let activeStream = null, speakingMessageId = '', lastVectorLocation = '';
   let streamPreview = null, earlyStreamPreview = null, handoffPreview = null, sse = null, sseOpen = false, sseRetryTimer = null;
@@ -9840,47 +9840,61 @@
     balCard.append(balMain, bagBtn);
     pane.append(balCard);
 
-    // 2. In-Story 【商城定制】 Guide Card (Collapsible, replaces removed stateless AI inquiry window)
+    // 2. In-Story 【商城定制】 Guide Card (Collapsible, bold dark-supernatural Abyss Relic forging)
     const iqCard = node('details', 'hub-fold shop-inquiry-card');
     const iqHead = node('summary', 'hub-fold-summary');
     const dynCount = shopCatalog?.dynamic_count ?? (shopCatalog?.items || []).filter(it => it.source === 'ai_restock').length;
     const dynLimit = shopCatalog?.dynamic_limit ?? 30;
-    const unlockedGradeLabel = shopCatalog?.unlocked_grade_label || 'T1 · 日常轻氛';
+    const unlockedGradeLabel = shopCatalog?.unlocked_grade_label || 'T1 · 初阶微奇';
     const iqTitleWrap = node('div', 'hub-fold-title');
     iqTitleWrap.append(
-      node('strong', '', '剧情内定制进货 · 【商城定制】'),
-      node('span', 'muted', '已解锁 ' + unlockedGradeLabel + ' · 点此展开或直达输入')
+      node('strong', '', '深渊定制炼制 · 【商城定制】'),
+      node('span', 'muted', '已解锁 ' + unlockedGradeLabel + ' · 自由定制超凡规则奇物')
     );
     const iqRight = node('span', 'fold-right');
-    iqRight.append(node('span', 'item-tag is-effect', '动态 ' + dynCount + '/' + dynLimit), node('span', 'fold-caret', '▾'));
+    iqRight.append(node('span', 'item-tag is-effect', '定制 ' + dynCount + '/' + dynLimit), node('span', 'fold-caret', '▾'));
     iqHead.append(iqTitleWrap, iqRight);
     iqCard.append(iqHead);
 
     const iqBody = node('div', 'hub-fold-body');
-    const jumpRow = node('div', 'shop-inquiry-form');
-    const jumpBtn = node('button', 'btn-gold', '✦ 去剧情中输入【商城定制】');
-    jumpBtn.type = 'button';
-    jumpBtn.onclick = () => {
+    const openCustomPrompt = presetText => {
       haptic(10);
       $('worldDialog')?.close();
       if (isMobileViewport()) {
-        openComposerSheet({ focus: true, insertBracket: '【商城定制】' });
+        openComposerSheet({ focus: true, insertBracket: presetText });
       } else {
-        insertInputBracket('【商城定制】');
+        insertInputBracket(presetText);
       }
     };
+    const ideaRow = node('div', 'shop-custom-ideas');
+    const ideas = [
+      ['✦ 静默隔音结界', '【商城定制：一枚可在隔墙或半私密时吞噬喘息水声的深渊静默奇物】'],
+      ['✦ 隔空共感秘器', '【商城定制：一件无电子元件、可隔空唤起敏感处酥麻电流的深渊共感秘物】'],
+      ['✦ 认知盲区/真言', '【商城定制：一件能令旁人产生认知盲区或逼出真实心声的深渊诡秘奇物】']
+    ];
+    for (const [label, preset] of ideas) {
+      const ib = node('button', 'bracket-chip is-skill', label);
+      ib.type = 'button';
+      ib.onclick = () => openCustomPrompt(preset);
+      ideaRow.append(ib);
+    }
+    const jumpRow = node('div', 'shop-inquiry-form');
+    const jumpBtn = node('button', 'btn-gold', '✦ 去剧情中输入【商城定制】');
+    jumpBtn.type = 'button';
+    jumpBtn.onclick = () => openCustomPrompt('【商城定制】');
     jumpRow.append(jumpBtn);
     iqBody.append(
-      node('p', 'shop-inquiry-sub', '在剧情输入框点「✦ 商城定制」或写【商城定制】即可自由定制目录外道具（题材自由，但道具仅作氛围/策略/感官等间接辅助，非直接增减属性的数值修改器）。高阶道具按 T1～T4 分阶定价并由「商业嗅觉 / 最高堕落 / 魅力」自动锁门，超阶物品可提前上架作为后期目标。'),
+      node('p', 'shop-inquiry-sub', '在剧情输入框点「✦ 商城定制」或写【商城定制：想要的效果】即可炼制目录外的都市暗黑超凡奇物（隔音结界、隔空共感、认知盲区、真言失守露、记忆织物、印象改写沙漏、无形窥瞳等规则造物均可，外表可伪装成日常奢物；仅禁直接增减面板数字的作弊修改器）。T1～T4 按品级自动定阶并支持 1～4 轮实效 Buff。'),
+      ideaRow,
       jumpRow
     );
     iqCard.append(iqBody);
     pane.append(iqCard);
 
-    // 3. Loading / Error / Categorized Catalog Shelves
+    // 3. Loading / Error / Scheme B Dual-Track Shelves (Abyss Relic Vault vs Private Concierge)
     if (shopLoading && !shopCatalog) {
       const loadingCard = node('section', 'empty-card');
-      loadingCard.append(icon('shop'), node('p', '', '正在读取系统商城货架……'));
+      loadingCard.append(icon('shop'), node('p', '', '正在读取深渊秘库与私人买手货架……'));
       pane.append(loadingCard);
     } else if (shopError && !shopCatalog) {
       const errCard = node('section', 'empty-card');
@@ -9893,6 +9907,39 @@
     } else if (shopCatalog?.items?.length) {
       const redeemedMap = w.shop_state?.redeemed || {};
       const blockReason = transactBlockReason();
+      const shelfOf = it => (it && (it.shelf === 'abyss' || it.shelf === 'concierge'))
+        ? it.shelf
+        : (it?.category === 'daily' ? 'concierge' : 'abyss');
+      const abyssItems = shopCatalog.items.filter(it => shelfOf(it) === 'abyss');
+      const conciergeItems = shopCatalog.items.filter(it => shelfOf(it) === 'concierge');
+
+      const shelfSwitch = node('div', 'shop-shelf-switch');
+      shelfSwitch.setAttribute('role', 'tablist');
+      const shelfDefs = [
+        ['abyss', '✦ 深渊秘库', '系统超凡奇物 · 规则造物', abyssItems.length],
+        ['concierge', '◈ 私人买手', '黑卡直采 · 礼盒与补给', conciergeItems.length]
+      ];
+      for (const [sKey, sTitle, sSub, sCnt] of shelfDefs) {
+        const sb = node('button', 'shop-shelf-tab' + (activeShopShelf === sKey ? ' is-active' : '') + ' is-' + sKey);
+        sb.type = 'button';
+        sb.setAttribute('role', 'tab');
+        sb.setAttribute('aria-selected', String(activeShopShelf === sKey));
+        const stHead = node('span', 'shop-shelf-tab-head');
+        stHead.append(node('strong', '', sTitle), node('em', 'sub-pill-cnt', String(sCnt)));
+        sb.append(stHead, node('span', 'shop-shelf-tab-sub', sSub));
+        sb.onclick = () => {
+          haptic(8);
+          if (activeShopShelf !== sKey) {
+            activeShopShelf = sKey;
+            activeShopCat = 'all';
+            renderWorld(true);
+          }
+        };
+        shelfSwitch.append(sb);
+      }
+      pane.append(shelfSwitch);
+
+      const shelfItems = activeShopShelf === 'concierge' ? conciergeItems : abyssItems;
       const bucketOf = it => it.source === 'ai_restock'
         ? 'ai_restock'
         : (['sensual', 'covert', 'daily'].includes(it.category) ? it.category : 'daily');
@@ -9913,7 +9960,7 @@
         .map(k => ({
           key: k,
           label: (shopCatalog.categories && shopCatalog.categories[k]?.label) || SHOP_CATEGORY_LABELS[k] || k,
-          items: shopCatalog.items.filter(it => bucketOf(it) === k)
+          items: shelfItems.filter(it => bucketOf(it) === k)
         }))
         .filter(g => g.items.length > 0);
 
@@ -9927,7 +9974,7 @@
         const allBtn = node('button', 'sub-pill-btn' + (activeShopCat === 'all' ? ' is-active' : ''));
         allBtn.type = 'button';
         allBtn.setAttribute('aria-selected', String(activeShopCat === 'all'));
-        allBtn.append(node('span', '', '全部'), node('em', 'sub-pill-cnt', String(shopCatalog.items.length)));
+        allBtn.append(node('span', '', '全部'), node('em', 'sub-pill-cnt', String(shelfItems.length)));
         allBtn.onclick = () => { haptic(8); activeShopCat = 'all'; renderWorld(true); };
         catBar.append(allBtn);
         for (const g of presentCats) {
@@ -9996,7 +10043,8 @@
           const canBuy = !soldOut && unlocked && enough && canTransactDeterministic();
           const packQty = Number(item.pack_qty || 1);
 
-          const card = node('article', 'shop-item-card' + (soldOut ? ' is-soldout' : '') + (!unlocked ? ' is-locked' : ''));
+          const isAbyssItem = shelfOf(item) === 'abyss';
+          const card = node('article', 'shop-item-card' + (isAbyssItem ? ' is-abyss-relic' : ' is-concierge-item') + (soldOut ? ' is-soldout' : '') + (!unlocked ? ' is-locked' : ''));
           const top = node('div', 'shop-item-top');
           const nameWrap = node('span', 'shop-item-name', item.name + (packQty > 1 ? (' ×' + packQty) : ''));
           const pricePill = node('span', 'shop-price-pill' + (hasDisc ? ' is-discounted' : ''));
@@ -10957,6 +11005,7 @@
     return JSON.stringify({
       tab: activeHubTab,
       bagSub: activeBagSubTab,
+      shopShelf: activeShopShelf,
       shopCat: activeShopCat,
       shopFilter: activeShopFilter,
       sysSub: activeSystemSubTab,

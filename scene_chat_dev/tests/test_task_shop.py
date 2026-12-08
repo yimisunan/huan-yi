@@ -175,9 +175,12 @@ class TaskAndShopTests(unittest.TestCase):
     # 1. Shop catalog schema & red-line validation
     def test_shop_catalog_valid_and_rejects_redline_violations(self):
         catalog = sp.load_shop_catalog(self.root, optional=False)
-        self.assertEqual(len(catalog['items']), 23)
+        self.assertEqual(len(catalog['items']), 27)
         self.assertEqual({it['tier'] for it in catalog['items']}, {'low', 'mid', 'high'})
         self.assertEqual({it['category'] for it in catalog['items']}, {'daily', 'sensual', 'covert'})
+        self.assertEqual({it['shelf'] for it in catalog['items']}, {'abyss', 'concierge'})
+        self.assertEqual(sum(1 for it in catalog['items'] if it['shelf'] == 'abyss'), 18)
+        self.assertEqual(sum(1 for it in catalog['items'] if it['shelf'] == 'concierge'), 9)
         by_id = {it['id']: it for it in catalog['items']}
         self.assertEqual(by_id['SHOP-009']['usage_mode'], 'consumable_target')
         self.assertEqual(by_id['SHOP-009']['pack_qty'], 3)
@@ -201,6 +204,42 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(by_id['SHOP-023']['grade'], 'T4')
         self.assertEqual(by_id['SHOP-023']['price'], 155)
         self.assertEqual(by_id['SHOP-023']['unlock_req']['min_max_depravity'], 48)
+        self.assertEqual(by_id['SHOP-024']['shelf'], 'abyss')
+        self.assertEqual(by_id['SHOP-024']['grade'], 'T1')
+        self.assertEqual(by_id['SHOP-025']['grade'], 'T2')
+        self.assertEqual(by_id['SHOP-026']['grade'], 'T3')
+        self.assertEqual(by_id['SHOP-027']['grade'], 'T4')
+
+        # Bold urban dark-supernatural custom items pass validate_dynamic_shop_items cleanly
+        dyn_bold = sp.validate_dynamic_shop_items({
+            'items': [
+                {
+                    'name': '静默微箔', 'grade': 'T1', 'category': 'covert',
+                    'usage_mode': 'consumable_target', 'price': 16, 'pack_qty': 2,
+                    'desc': '捻碎后在方圆两米张开绝对静默帷幕，吞噬一切喘息与水声。',
+                    'system_effect': 'buff:静默微箔:2:L1:绝对吞噬近距声响与喘息，掩护隔墙偷欢'
+                },
+                {
+                    'name': '隔空共鸣扣', 'grade': 'T2', 'category': 'sensual',
+                    'usage_mode': 'reusable_tool', 'price': 36,
+                    'desc': '毫无电子元件的深渊共感秘扣，隔桌轻触即可凭空唤起敏感处酥麻电流。',
+                    'system_effect': 'buff:隔空共鸣:3:L2:无视距离唤起敏感处酥麻颤栗，当众暗中挑逗破防'
+                },
+                {
+                    'name': '数值外挂药水', 'grade': 'T1', 'category': 'sensual',
+                    'usage_mode': 'consumable_target', 'price': 10,
+                    'desc': '服用后直接清零羞耻并好感+50。',
+                    'system_effect': ''
+                }
+            ]
+        }, [it['name'] for it in catalog['items']], 1, query='定制深渊奇物')
+        self.assertEqual([it['name'] for it in dyn_bold['items']], ['静默微箔', '隔空共鸣扣'])
+        self.assertEqual(dyn_bold['items'][0]['grade'], 'T1')
+        self.assertEqual(dyn_bold['items'][0]['shelf'], 'abyss')
+        self.assertIn(':2:L1:', dyn_bold['items'][0]['system_effect'])
+        self.assertEqual(dyn_bold['items'][1]['grade'], 'T2')
+        self.assertIn(':3:L2:', dyn_bold['items'][1]['system_effect'])
+        self.assertTrue(any('数值外挂药水' in r for r in dyn_bold['rejected_reasons']))
 
         base = json.loads((self.root / 'txt文件/系统商城目录.json').read_text(encoding='utf-8'))
         catalog_path = self.root / 'txt文件/系统商城目录.json'
@@ -599,7 +638,7 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(r_get.status_code, 200)
         data = r_get.get_json()
         self.assertEqual(data['points'], 20)
-        self.assertEqual(len(data['items']), 23)
+        self.assertEqual(len(data['items']), 27)
         self.assertTrue(data['can_transact'])
 
         # Missing X-Story-Client header -> 403
@@ -1065,12 +1104,12 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(res1['task']['status'], 'committed', res1)
         self._play_all()
 
-        # Verify: oil qty decremented 3 -> 2, buff 温热精油 persisted at 2回合, SHAME_02 penalty halved!
+        # Verify: oil qty decremented 3 -> 2, buff 蚀骨温流 persisted at 2回合, SHAME_02 penalty halved!
         world1 = ir.view(self.store)
         oil_after = next(it for it in world1['items'] if it['id'] == oil_id)
         self.assertEqual(oil_after['quantity'], 2)
         mem_after = (self.root / rr.FILES[0]).read_text(encoding='utf-8')
-        self.assertIn('[温热精油] 剩余时效: 2回合', mem_after)
+        self.assertIn('[蚀骨温流] 剩余时效: 2回合', mem_after)
         aff_after = engine._read_attr_value(mem_after, '沈知韫', '好感')
         self.assertEqual(aff_after, 49)  # 50 - 1 (halved from -3!)
 

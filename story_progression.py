@@ -25,19 +25,19 @@ SHOP_DYNAMIC_LIMIT = 30
 SHOP_GRADES = ('T1', 'T2', 'T3', 'T4')
 SHOP_GRADE_ORDER = {'T1': 1, 'T2': 2, 'T3': 3, 'T4': 4}
 SHOP_GRADE_META = {
-    'T1': {'label': 'T1 · 日常轻氛', 'short': 'T1 日常', 'min_price': 4, 'max_price': 20, 'max_per_save': 5},
-    'T2': {'label': 'T2 · 专属进阶', 'short': 'T2 进阶', 'min_price': 22, 'max_price': 48, 'max_per_save': 3},
+    'T1': {'label': 'T1 · 初阶微奇', 'short': 'T1 初阶', 'min_price': 4, 'max_price': 20, 'max_per_save': 5},
+    'T2': {'label': 'T2 · 进阶秘物', 'short': 'T2 进阶', 'min_price': 22, 'max_price': 48, 'max_per_save': 3},
     'T3': {'label': 'T3 · 稀缺重器', 'short': 'T3 稀缺', 'min_price': 55, 'max_price': 95, 'max_per_save': 2},
-    'T4': {'label': 'T4 · 终局臻品', 'short': 'T4 终局', 'min_price': 110, 'max_price': 180, 'max_per_save': 1},
+    'T4': {'label': 'T4 · 终局禁物', 'short': 'T4 终局', 'min_price': 110, 'max_price': 180, 'max_per_save': 1},
 }
 SHOP_GRADE_T4_RE = re.compile(
-    r'深渊禁|扭转全局|彻底压制|一举定局|绝杀筹码|核心把柄|致命黑料|绝对顺从|强制服从|全息中控|抗反窃听|终局调教|深渊感官锁|顶级禁药'
+    r'深渊禁|扭转全局|彻底压制|一举定局|绝杀筹码|核心把柄|致命黑料|绝对顺从|强制服从|全息中控|全知视界|抗反窃听|终局调教|深渊感官锁|顶级禁药|覆水沙漏|印象改写|记忆改写|条件反射烙印|时间滞缓'
 )
 SHOP_GRADE_T3_RE = re.compile(
-    r'催情|迷情|媚药|发情|失神|强效催化|顶级秘药|遥控|无线震动|跳蛋|项圈|贞操|调教套|针孔|窃听|偷拍|监听|追踪器|隐蔽监控|微型摄像|扩香机|香薰机|拘束|手铐|束缚带|捆绑|情趣器具|高阶|稀缺|核心人脉|商业筹码|重磅筹码|暗中调查|破防'
+    r'催情|迷情|媚药|发情|失神|强效催化|身理背叛|顶级秘药|费洛蒙|认知盲区|因果窥瞳|无线震动|跳蛋|项圈|贞操|调教套|支配契约|针孔|窃听|偷拍|监听|追踪器|隐蔽监控|微型摄像|扩香机|香薰机|拘束|手铐|束缚带|捆绑|情趣器具|高阶|稀缺|核心人脉|商业筹码|重磅筹码|暗中调查|彻底破防|心防崩溃'
 )
 SHOP_GRADE_T2_RE = re.compile(
-    r'高定丝袜|暗纹丝袜|丝袜礼盒|真丝睡裙|睡裙礼盒|情趣|眼罩|冰玉|公关礼盒|厚礼|定制礼盒|微醺|桃露|催化滴剂|助兴喷雾'
+    r'高定丝袜|暗纹丝袜|记忆丝袜|记忆织物|丝袜礼盒|真丝睡裙|睡裙礼盒|情趣|眼罩|寒渊玉轮|冰玉|公关礼盒|厚礼|定制礼盒|微醺|桃露|真言蜜露|催化滴剂|助兴喷雾|隔空共感|双生共感|幽声.*耳印'
 )
 _SHOP_NEGATION_RE = re.compile(
     r'(?:不带|不含|不会|绝不|不能|并不|不可|不直接|并非|绝非|不是|无任何|不具|不具备|未带|未含|没有|切勿|切莫|严禁|禁止|非电子)[^，。；、！？\r\n]{0,24}'
@@ -538,7 +538,7 @@ def load_shop_catalog(root, optional=False):
     seen_ids = set()
     seen_names = set()
     required_item = {'id', 'name', 'price', 'type', 'desc', 'duration', 'expire_rule', 'system_effect', 'giftable', 'max_per_save'}
-    optional_item = {'tier', 'category', 'usage_mode', 'pack_qty', 'unlock_req', 'grade', 'preferred_by'}
+    optional_item = {'tier', 'category', 'usage_mode', 'pack_qty', 'unlock_req', 'grade', 'preferred_by', 'shelf'}
     normalized = []
     for entry in raw['items']:
         rr._keys(entry, required_item | optional_item, '商城商品', required_item)
@@ -591,6 +591,13 @@ def load_shop_catalog(root, optional=False):
         category = str(entry.get('category') or 'daily').strip() or 'daily'
         if category not in ('daily', 'sensual', 'covert'):
             raise rr.RoundError('商城商品分类非法: ' + category)
+        raw_shelf = str(entry.get('shelf') or '').strip().lower()
+        if raw_shelf:
+            if raw_shelf not in ('abyss', 'concierge'):
+                raise rr.RoundError('商城商品货架分区非法: ' + raw_shelf)
+            shelf = raw_shelf
+        else:
+            shelf = 'concierge' if category == 'daily' else 'abyss'
         usage_mode = save_store.infer_usage_mode(eff, entry['giftable'], entry.get('usage_mode', ''))
         if entry.get('usage_mode') and entry['usage_mode'] not in save_store.VALID_USAGE_MODES:
             raise rr.RoundError('商城商品使用模式非法: ' + str(entry['usage_mode']))
@@ -609,7 +616,7 @@ def load_shop_catalog(root, optional=False):
             if SHOP_FORBIDDEN_DURATION_RE.search(field_text):
                 raise rr.RoundError('商城商品违反红线（禁止修改状态持续时间）: ' + sid)
         normalized.append({
-            'id': sid, 'name': name, 'tier': tier, 'grade': grade,
+            'id': sid, 'name': name, 'shelf': shelf, 'tier': tier, 'grade': grade,
             'grade_label': SHOP_GRADE_META[grade]['short'], 'category': category,
             'usage_mode': usage_mode, 'pack_qty': pack_qty, 'price': price,
             'type': item_type, 'desc': desc, 'duration': duration,
@@ -872,7 +879,7 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
                 if parsed_b:
                     bname, bturns, blevel, bdesc = parsed_b
                     bname = bname[:12]
-                    bturns = max(1, min(3, bturns))
+                    bturns = max(1, min(4, bturns))
                     bdesc = bdesc[:55]
                     blevel_now = blevel
                     bturns_now = bturns
@@ -914,14 +921,14 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         elif (
             usage_mode == 'deployable_device'
             or eff.startswith('deploy_device:')
-            or bturns_now >= 3
+            or bturns_now >= 4
             or blevel_now == 'L3'
             or SHOP_GRADE_T3_RE.search(pos_combined)
             or raw_price >= 55
         ):
             min_grade = 'T3'
         elif (
-            bturns_now >= 2
+            bturns_now >= 3
             or blevel_now == 'L2'
             or SHOP_GRADE_T2_RE.search(pos_combined)
             or raw_price >= 22
@@ -939,15 +946,16 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
             if parsed_b:
                 bname, bturns, blevel, bdesc = parsed_b
                 if grade == 'T1':
-                    bturns, blevel = 1, 'L1'
+                    bturns = min(2, max(1, bturns))
+                    blevel = 'L1'
                 elif grade == 'T2':
-                    bturns = min(2, bturns)
+                    bturns = min(3, max(1, bturns))
                     blevel = 'L2' if blevel in ('L2', 'L3') else 'L1'
                 elif grade == 'T3':
-                    bturns = min(3, bturns)
+                    bturns = min(4, max(1, bturns))
                     blevel = blevel if blevel in ('L2', 'L3') else 'L2'
                 else:
-                    bturns = min(3, bturns)
+                    bturns = min(4, max(1, bturns))
                     blevel = 'L3'
                 eff = f'buff:{bname}:{bturns}:{blevel}:{bdesc}'
 
@@ -1057,9 +1065,12 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
             str(x).strip() for x in (raw_pby if isinstance(raw_pby, list) else [])
             if isinstance(x, str) and str(x).strip() in save_store.HEROINES
         ))
+        raw_shelf_dyn = str(entry.get('shelf') or '').strip().lower()
+        shelf_dyn = raw_shelf_dyn if raw_shelf_dyn in ('abyss', 'concierge') else ('concierge' if category == 'daily' else 'abyss')
         item_rec = {
             'id': did,
             'name': name,
+            'shelf': shelf_dyn,
             'grade': grade,
             'grade_label': gmeta['short'],
             'tier': tier,

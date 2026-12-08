@@ -19,11 +19,11 @@ _DIGEST_CACHE = {}
 
 
 def _cached_digest(path):
-    """Return SHA-256 hex digest cached by (abs_path, mtime_ns, size) for fast audit manifest building."""
+    """Return SHA-256 hex digest cached by (abs_path, ino, mtime_ns, ctime_ns, size) for fast audit manifest building."""
     p = Path(path)
     st = p.stat()
     key = str(p)
-    sig = (st.st_mtime_ns, st.st_size)
+    sig = (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
     with _DIGEST_LOCK:
         hit = _DIGEST_CACHE.get(key)
         if hit is not None and hit[0] == sig:
@@ -1892,10 +1892,11 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
              *([intel_cat_rel] if story.store._path(intel_cat_rel).is_file() else []),
              *([director_cat_rel] if story.store._path(director_cat_rel).is_file() else []),
              *(['story_progression.py','txt文件/事件注册表.json'] if sp.enabled(story.root) else []), *rr.FILES]
+    mutable_save_files = set(rr.FILES)
     for n in names:
         p_obj = story.store._path(n)
         if p_obj.is_file():
-            sources[n] = _cached_digest(p_obj)
+            sources[n] = rr._digest(p_obj.read_bytes()) if n in mutable_save_files else _cached_digest(p_obj)
     for (p, _seq), _ in recent:
         if p is not None and p.is_file():
             sources[str(p.relative_to(story.root))] = _cached_digest(p)
