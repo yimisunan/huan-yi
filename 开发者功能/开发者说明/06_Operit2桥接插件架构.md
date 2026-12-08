@@ -1,5 +1,6 @@
-# 06 · Operit 2 桥接插件架构
+# 06 · Operit 2 桥接插件架构（历史归档 · 已暂停维护）
 
+> **维护状态声明（2026-12-08）**：为减轻双通道维护负担，项目已计划停止并**暂停对 Operit 2 桥接插件的功能同步与日常维护**，后续新特性仅面向 Antigravity 独立 Worker（`agy_story_worker.py`）；本文件与 `scene_chat_dev/local.story.operit_bridge/`（冻结基线 `v2.3.5`）仅作历史归档保留。完整边界见 [`Operit2暂停维护声明.md`](Operit2暂停维护声明.md)。
 > **非数据源声明**：本文件为开发者架构参考文档，严禁作为 AI 剧情运行时提示词或世界书注入。
 > **源码唯一入口**：[`scene_chat_dev/local.story.operit_bridge/`](../../scene_chat_dev/local.story.operit_bridge/)（版本 **2.3.5**，Operit API `2.0.0`，插件 ID `local.story.operit_bridge`，子包 `story_bridge`，**零外部插件依赖**）。
 > **成品与构建**：[`scene_chat_dev/build.py`](../../scene_chat_dev/build.py) → `scene_chat_dev/artifacts/故事桥接-continuous-2.3.5.toolpkg`（含零 `character_cards` 依赖与全量 JS 语法门禁，验包通过后自动清理旧版 `.toolpkg`）。

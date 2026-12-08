@@ -2,47 +2,48 @@
 
 > **文档性质**：本项目完整工程架构、协议契约、内部实现与维护开发参考手册。
 > **非数据源硬声明**：本目录（`开发者功能/开发者说明/`）仅供人类开发者与工程维护代理阅读，**严禁作为 AI 剧情运行时提示词、世界书条目、知识库或上下文注入**。
-> **适用版本基线**：协议 v3 / 资料交付 v2（`dual_stream_v2` + `single_prefix_v2`） / P3 纯 JSON 三轨自包含存档（`save_store.py`） / Operit 2 故事桥接插件 **v2.3.4**（API `2.0.0`，零角色卡依赖原生自托管 + 零漂移 KV 前缀锁定 + 人设稳态与暗线隔离 + Drama 3 声学全链路解禁 + 无污染撤回与旧窗自动清理）
+> **适用版本基线**：协议 v3 / 资料交付 v2（`dual_stream_v2` + `single_prefix_v2`） / P3 纯 JSON 三轨自包含存档（`save_store.py`） / **主推运行通道：Antigravity 独立 Worker（`agy_story_worker.py` + 独立副模型 API / 本机 `agy`）**
+> **Operit 2 暂停维护声明**：自 **2026-12-08** 起，为减轻两头维护负担，项目计划停止并**暂停对 Operit 2 桥接插件（`scene_chat_dev/local.story.operit_bridge/`，冻结基线 v2.3.5）的新功能同步与日常维护**，后续新能力（含 AI 道具融合旁路等）仅对接 Antigravity Worker；详情与开发约束见专项声明 [`Operit2暂停维护声明.md`](Operit2暂停维护声明.md)。
 > **面向玩家的日常使用手册**：见根目录 [`游玩指南.md`](../../游玩指南.md)；历史版本演进归档见 [`开发者功能/修订日志/README.md`](../修订日志/README.md)。
 
 ---
 
 ## 1. 项目一句话定位
 
-**深渊天平引擎（Abyss Scale Engine）** 是一套运行在 **Android（Pydroid 3 + 浏览器）与 Operit 2 宿主生态** 上的本地互动叙事软件栈。它采用 **「前后端分离 + 确定性规则编译 + 双阶段流式演播/结算 + P3 纯 JSON 三轨自包含存档 + 单一原子事务账本」** 的工程架构：
+**深渊天平引擎（Abyss Scale Engine）** 是一套运行在 **Android（Pydroid 3 / Termux + 浏览器）与 Antigravity 独立 Worker 生态**（历史兼容 Operit 2 桥接，已暂停维护）上的本地互动叙事软件栈。它采用 **「前后端分离 + 确定性规则编译 + 双阶段流式演播/结算 + P3 纯 JSON 三轨自包含存档 + 单一原子事务账本」** 的工程架构：
 
-- **AI 负责叙事与结构化语义提取**：前台主模型通过零漂移冻结前缀（Zone 0 规则 + 按会话冻结阶段桶切片与未解锁暗线物理脱敏的 Zone 1）与真差分增量（Zone 2 指纹去重 + `delta_patch` + 剥离未出口 `｜潜台词` 的历史上下文）实现高 KV 缓存命中与逐句微幕流式演播（默认全局激活成人感官沉浸基线，同时保持卷零轨 A 宿主主权；玩家显式标注 `【商城定制】` 时按需私密推演定制商品）；后台副模型（默认 Operit 2 `SUMMARY` 智能自适应思考槽）依托独立缓存静态结算 Schema（`stage2_system`）无状态提取事件标签、时间推进、操作、记忆摘要、`scene_state.shop_adds` 定制货品及 `persona_ooc`/`secret_premature_leak` 质量信号。
+- **AI 负责叙事、结构化语义提取与无感旁路炼制**：前台主模型通过零漂移冻结前缀（Zone 0 规则 + 按会话冻结阶段桶切片与未解锁暗线物理脱敏的 Zone 1）与真差分增量（Zone 2 指纹去重 + `delta_patch` + 剥离未出口 `｜潜台词` 的历史上下文）实现高 KV 缓存命中与逐句微幕流式演播（默认全局激活成人感官沉浸基线，同时保持卷零轨 A 宿主主权；玩家显式标注 `【商城定制】` 时按需私密推演定制商品）；后台副模型（支持 `agy_story_worker.py` 外部独立 API 或本机 `antigravity` CLI）依托独立缓存静态结算 Schema（`stage2_system`）无状态提取事件标签、时间推进、操作、记忆摘要、`scene_state.shop_adds` 定制货品及 `persona_ooc`/`secret_premature_leak` 质量信号，并承接行囊「道具融合」的无感 AI 推演（支持切换副/主模型，失败零扣料）。
 - **确定性 Python 引擎负责全部规则裁决与状态落盘**：所有数值计算、体力预扣与差额退款、游戏时钟、P3 三轨结构化记忆（永久锚点 / 情景幕 + 缓冲 / 分视角编年史）与知情隔离门禁、跨回合确定性机制（小憩/失眠/被动 Lv.2–3/首次与同质化免疫/秘密解锁）、两级红线与暗线/OOC 沉浸裁决门禁（`awaiting_review`）及崩溃恢复，均由本地 Python 经 `RoundStore` + `save_store` 唯一原子事务完成；模型从不直接写存档或口算数值。
 
 ---
 
 ## 2. 文档目录与按需阅读路径
 
-本手册拆分为 **8 篇专题文档**，按「宏观架构 → 核心内核 → 规则数值 → 网络协议 → 前端与语音 → 桥接插件 → 数据规范 → 维护开发」由上至下逐层展开：
+本手册拆分为 **8 篇专题文档 + 1 份维护路线声明**，按「宏观架构 → 核心内核 → 规则数值 → 网络协议 → 前端与语音 → 桥接归档 → 数据规范 → 维护开发」由上至下逐层展开：
 
 | 序号 | 文档 | 核心内容（现行架构） | 建议阅读对象 |
 |---|---|---|---|
+| **声明** | [`Operit2暂停维护声明.md`](Operit2暂停维护声明.md) | **重要维护边界**：暂停 Operit 2 桥接插件新功能同步与日常维护、聚焦 Antigravity Worker 单轨路线的正式声明与开发约束 | **所有开发者与维护代理必读** |
 | **01** | [`01_系统总架构与模块依赖.md`](01_系统总架构与模块依赖.md) | 四端拓扑、软件分层、全仓模块依赖图、五大入口模式矩阵、`dual_stream_v2` 端到端时序图与安全隔离边界 | **所有人必读（入门首篇）** |
 | **02** | [`02_核心引擎与事务存储层.md`](02_核心引擎与事务存储层.md) | `save_store.py` P3 纯 JSON 三轨自包含存档、`RoundStore` 单一写者锁与 2PC WAL、`story_compiler.py` 三区零漂移精编（`Zone 0 = 8,944` / `Zone 1` 脱敏切片与美人肖像 `< 6,620` / `Zone 2` 指纹去重、只读后台体感刻度、`held_items_guard` 道具静置锁、每轮第二人称「你」`pov_gaze_anchor`、`sensual_pacing_lock` 与 3P/枯涩词/视觉干涸雷达 / `Stage 2 = 11,761` / 两级 `guardrail_check()`）、`interaction_runtime.py`（含未请求道具操作防崩自愈清洗）、认证读回执与关系称谓缓存 | 后端 / 引擎 / 事务维护者 |
-| **03** | [`03_数值结算与规则推进体系.md`](03_数值结算与规则推进体系.md) | `story_progression.py` 双态三档体力、9 类登记操作（含 `batch_item_actions` 与多份连用）、10 序幕池与七大零体力 WAL 交易（23 件 `T1~T4` 商城 + 道具融合/改名 + 委托实体化领奖 + 偏好送礼与暗料继承 + 双轨经验被动 `20/50/90/150` 与 5 项宿主专长 + 3/4 次商业杠杆护盾）、活体导演 2.1（75 拍硬保底）、`injection_core.py` 86 项事件全量数值闭环（双轴张力、暗箱裂痕、五阶监视、生理周期与湿润/临射/5 区开发/珍藏） | 游戏机制 / 规则 / 数值开发者 |
-| **04** | [`04_后端服务与HTTP_SSE协议参考.md`](04_后端服务与HTTP_SSE协议参考.md) | Flask 入口与双同源/CSRF 安全边界、`_EventHub` + Long-Polling + SSE（`epoch` 重同步）、流式预览与付费预热门禁、全量 **72 个 HTTP 路由**（17 语音 + 40 正式互动/撤回/裁决/交易/融合改名/专长/诊断 + 15 实验场景）与 `scene_world.py` 隔离导入 | API / 前后端联调 / 桥接联调开发者 |
-| **05** | [`05_前端剧场与语音引擎架构.md`](05_前端剧场与语音引擎架构.md) | 原生零构建剧场前端（聚焦浮层、无弹窗落笔确认、星盘幕布与偏离裁决、5 步撤回、独立心声 `[T:]` 三档展现与高欲柔晕、五维属性映射、零数值泄露 `social_insight` 徽标、现值直显结算卡、六大档案中心与沉浸属性手记）、Drama 3 声学全链路、`voice_client.js` 与 `/admin` 声学工坊 | 前端 / UI / 语音引擎开发者 |
-| **06** | [`06_Operit2桥接插件架构.md`](06_Operit2桥接插件架构.md) | Operit 2 官方机制与 `local.story.operit_bridge` **v2.3.4** 零角色卡原生自托管架构（`model:chat` + `writeExtension` + 5 原生钩子 + 宿主样板净化 + 切窗/撤回自动删旧窗 + 侧边栏内嵌 WebView 剧场 + 三档思考自适应）与打包门禁 | Operit 2 插件 / 桥接协议开发者 |
+| **03** | [`03_数值结算与规则推进体系.md`](03_数值结算与规则推进体系.md) | `story_progression.py` 双态三档体力、9 类登记操作（含 `batch_item_actions` 与多份连用）、10 序幕池与七大零体力 WAL 交易（27 件双轨 `T1~T4` 商城 + **AI 无感道具融合**与改名 + 委托实体化领奖 + 偏好送礼与暗料继承 + 双轨经验被动 `20/50/90/150` 与 4 项宿主专长 + 3/4 次商业杠杆护盾）、活体导演 2.1（78 拍硬保底）、`injection_core.py` 86 项事件全量数值闭环（双轴张力、暗箱裂痕、五阶监视、生理周期与湿润/临射/5 区开发/珍藏） | 游戏机制 / 规则 / 数值开发者 |
+| **04** | [`04_后端服务与HTTP_SSE协议参考.md`](04_后端服务与HTTP_SSE协议参考.md) | Flask 入口与双同源/CSRF 安全边界、`_EventHub` + Long-Polling + SSE（`epoch` 重同步）、流式预览与付费预热门禁、全量 **74 个 HTTP 路由**（17 语音 + 42 正式互动/撤回/裁决/交易/AI 融合/旁路 aux/改名/专长/诊断 + 15 实验场景）与 `scene_world.py` 隔离导入 | API / 前后端联调 / Worker 联调开发者 |
+| **05** | [`05_前端剧场与语音引擎架构.md`](05_前端剧场与语音引擎架构.md) | 原生零构建剧场前端（聚焦浮层、无弹窗落笔确认、星盘幕布与偏离裁决、5 步撤回、独立心声 `[T:]` 展现与高欲柔晕、五维属性映射、零数值泄露 `social_insight` 徽标、现值直显结算卡、六大档案中心与沉浸属性手记）、Drama 3 声学全链路、`voice_client.js` 与 `/admin` 声学工坊 | 前端 / UI / 语音引擎开发者 |
+| **06** | [`06_Operit2桥接插件架构.md`](06_Operit2桥接插件架构.md) | **[已暂停维护 · 历史归档]** Operit 2 桥接插件 `local.story.operit_bridge`（冻结于 **v2.3.5**）架构参考，详见 [`Operit2暂停维护声明.md`](Operit2暂停维护声明.md) | 仅历史查阅（非日常开发路径） |
 | **07** | [`07_数据模型_SSOT与文件格式规范.md`](07_数据模型_SSOT与文件格式规范.md) | SSOT 依赖总图与派生视图同步表、`txt文件/` 全量 JSON Schema（事件/称谓/知识库/隐秘守卫/商城/情报/变故库/运行配置）、P3 自包含存档（`save_state.json` / `memory_store.json` / `近期演播.json`）、档槽格式与隐私保护边界 | 设定维护 / 数据结构 / 存档工具开发者 |
-| **08** | [`08_开发维护_测试排障与二次开发指南.md`](08_开发维护_测试排障与二次开发指南.md) | Android Pydroid 3 / Linux 双环境生效路径、**47 组核心自动化测试（Python 37 + Node 10）**清册、二次开发 Checklist、三大运维脚本与常见故障恢复手册 | 接手维护 / QA / 二次开发工程师 |
+| **08** | [`08_开发维护_测试排障与二次开发指南.md`](08_开发维护_测试排障与二次开发指南.md) | Android Pydroid 3 / Termux / Linux 环境生效路径、自动化测试清册、二次开发 Checklist、三大运维脚本与常见故障恢复手册 | 接手维护 / QA / 二次开发工程师 |
 | **附** | [`世界书关键字配置.txt`](世界书关键字配置.txt) · [`语音引擎升级方案/`](语音引擎升级方案/README.md) | 24 条知识库世界书关键词参考表与已落地 Fish Audio / Drama 3 参数与语法速查（非数据源） | 设定维护 / 语音调参参考 |
 
 ### 快捷阅读路径
 
-- **刚接手项目、快速建立全景认知**：`01` → `07` → `08`
-- **排查「提交后卡住 / 校验失败 / 体力退款 / 断网恢复」**：`02` → `04` → `06`
-- **调整数值平衡、新增事件标签、改体力/记忆/休息机制**：`03` → `07` → `08`
+- **刚接手项目、快速建立全景认知**：`Operit2暂停维护声明` → `01` → `07` → `08`
+- **排查「提交后卡住 / 校验失败 / 体力退款 / 断网恢复」**：`02` → `04` → `agy_story_worker.py`
+- **调整数值平衡、新增事件标签、改体力/记忆/休息/融合机制**：`03` → `07` → `08`
 - **修改剧场界面、流式预览、语音朗读或调音台**：`05` → `04`
-- **开发 Operit 2 桥接功能、新增设置项或更换模型调度策略**：`06` → `04` → `02`
 
-### 上游宿主平台与官方知识库（Operit 2）
+### 历史宿主平台参考（Operit 2 · 已暂停维护）
 
-本项目桥接插件（`local.story.operit_bridge`，**v2.3.4**，API `2.0.0`）与手动世界书导出均面向 **Operit 2** 生态。涉及 Operit 2 宿主 API、ToolPkg 规范、Compose DSL 或原生钩子机制时，请参阅官方权威源（详见 [`06_Operit2桥接插件架构.md`](06_Operit2桥接插件架构.md) §1）：
+原桥接插件（`local.story.operit_bridge`，冻结于 **v2.3.5**，API `2.0.0`）已自 **2026-12-08** 起暂停新功能维护（详见 [`Operit2暂停维护声明.md`](Operit2暂停维护声明.md)），以下上游链接仅作历史查阅保留：
 
 - **Operit 2 官方下载页**：https://operit.app/#/v2/download
 - **Operit 2 官方 GitHub 仓库**：https://github.com/AAswordman/Operit2 （`https://github.com/AAswordman/Operit2.git`）
@@ -80,15 +81,15 @@ huan-yi/                                    # 项目根目录（Android: /storag
 │
 ├── 存档开局随机盲盒.py                      # P3 10 幕精修去剧透序幕池（对齐三女主图文穿搭与定稿世界观、冷壳克制/高张力英文导演词开场白、日常 Option B 校准、房内 present_actors 隔离、差异化首环任务、CLI argparse）
 ├── 存档清理器.py                            # 2PC P3 新档初始化 + .round-runtime/save-slots/ 精简可回档存档槽 + .round-runtime/undo-stack/ 5 步 O(1) 滚动撤回栈（CLI --list-backups/--restore/--scenario）
-├── agy_story_worker.py                     # Termux 独立双阶段故事 Worker（脱离 Operit 2 备选通道：Stage 1 隔离目录常驻 `agy` stream-json + 动态 `.agent/rules/*.md` 分片加载；Stage 2 直连 OpenAI/Gemini/Anthropic 独立副模型 API；单实例 ext4 锁与取消秒级中断）
-├── agy_worker_config.example.json          # `agy_story_worker.py` 脱敏配置模板（本地实际密钥文件 `agy_worker_config.json` 已由 `.gitignore` 排除）
+├── agy_story_worker.py                     # 主推 Termux 独立双阶段故事 Worker（Stage 1 隔离目录常驻 `agy` stream-json + 动态 `.agent/rules/*.md` 分片加载；Stage 2 支持本机 `antigravity` 常驻会话或 OpenAI/Gemini/Anthropic 独立副模型 API；内置旁路 `/api/story/worker/aux/*` 承接道具 AI 无感融合；单实例 ext4 锁与取消秒级中断）
+├── agy_worker_config.example.json          # `agy_story_worker.py` 脱敏配置模板（含 `primary`/`session`/`settlement`/`fusion`，本地实际密钥文件 `agy_worker_config.json` 已由 `.gitignore` 排除）
 ├── 一键同步GitHub.py                        # 手机端纯标准库增量同步工具
-│
+
 ├── txt文件/                                # 权威设定、规则、配置与现用资源（SSOT）
 │   ├── 互动运行配置.json                    # 唯一运行参数源（locations、aliases、intimate_continuation_costs 1/2/3 + floor 10 + vigor_*、8 项 operations、director 双轨保底与三档节奏预设）
 │   ├── 隐秘守卫注册表.json                  # 全员暗线秘密与话量基准唯一 SSOT（S01～S04 surface_cover/unlocked_branch/leak_patterns/裁决文案 + 4 人 voice_budgets）
 │   ├── 世界变故库.json                      # 活体世界导演 2.1 统一数据源（78 拍：含脱敏 T1 手机亮屏、T2 min_biz 门控、15 条 sensual_hook、31 条 erotic_accident、6 条冷启动 max_shame=100 解锁、sensual_spark_matrix）
-│   ├── 系统商城目录.json                    # 23 件分类商品目录（T1~T4 统一价带、三级官能 Buff、aroma/camera_pro 装置、preferred_by 偏好礼、永久 T4 SHOP-023、pack_qty 与 unlock_req）
+│   ├── 系统商城目录.json                    # 27 件双轨分类商品目录（深渊秘库 18 + 私人买手 9，T1~T4 统一价带、三级官能 Buff、aroma/camera_pro 装置、preferred_by 偏好礼、pack_qty 与 unlock_req）
 │   ├── 商业情报目录.json                    # 商业嗅觉一次性情报唯一目录
 │   ├── 事件注册表.json                      # 6 组 86 个事件标签与算分参数唯一原源（含 HOST_16 魅力精进、AFFECTION_12 与 SHAME_02 校准）
 │   ├── 关系称谓库.json & 查询.jsonl         # 血缘/社会/法理事实、秘密知情名单与四场合（含 intimate）称谓查询
@@ -96,18 +97,18 @@ huan-yi/                                    # 项目根目录（Android: /storag
 │   ├── character_phoneme_map.json          # 角色易错多音人名音素映射表（沈知韫/知韫/徐承邺/承邺，语音运行.py 自动加载）
 │   ├── 知识库/{世界观类,叙事判断,系统标签类,角色类}.json   # 4 个 ST-v1 格式权威知识库（含三层解耦角色档案、英文优先高反差四象限声演与可切片三阶心理脊梁）
 │   └── image/                              # 现用视觉素材（含 _thumbs/ 36 张 WebP 预生缩略图与 .nomedia）
-│
+
 ├── 存档/                                   # P3 纯 JSON 三轨自包含累积事实层（save_state.json + memory_store.json + 近期演播.json 与单向渲染只读 .txt）
 ├── data.json & voice_config.json           # 派生运行时快照与角色语音配置
 ├── Operit世界书导出/                       # 手动入口世界书派生产物（24 条同步）
-├── scene_chat_dev/                         # Operit 2 桥接源码（v2.3.4）、成品包与核心回归测试
-│   ├── local.story.operit_bridge/          # 插件 v2.3.4 源码（零角色卡原生自托管 + sanitizeOperitCorePrompt 样板净化 + 切窗/撤回自动删旧窗与一键清扫 + 潜台词与180字导演词清洗/char_stage透传/awaiting_review洁净切窗 + ui/theater.ui.js 内嵌剧场）
-│   ├── build.py                            # 打包脚本（含零依赖与 JS 语法门禁）→ artifacts/故事桥接-continuous-2.3.4.toolpkg
+├── scene_chat_dev/                         # 历史 Operit 2 桥接归档（已暂停维护，冻结于 v2.3.5）与核心回归测试
+│   ├── local.story.operit_bridge/          # [已暂停维护] 插件 v2.3.5 历史归档源码，见 开发者说明/Operit2暂停维护声明.md
+│   ├── build.py                            # [已暂停维护] 历史打包脚本 → artifacts/故事桥接-continuous-2.3.5.toolpkg
 │   ├── src/scene_live/ & legacy_visibility.json
-│   └── tests/ & run_tests.sh               # 37 个 Python 单测 + 10 个 Node 桥接测试套件（另加 开发者工具 4 项验收，共 51 项全绿）
+│   └── tests/ & run_tests.sh               # 核心自动化回归测试套件
 │
 └── 开发者功能/                             # 统一开发文档、变更归档与离线工具（非 AI 数据源，不散落根目录）
-    ├── 开发者说明/                          # 【本目录】完整工程开发者说明书体系（含 世界书关键字配置.txt 与 语音引擎升级方案/）
+    ├── 开发者说明/                          # 【本目录】完整工程开发者说明书体系（含 Operit2暂停维护声明.md、世界书关键字配置.txt 与 语音引擎升级方案/）
     ├── 修订日志/                            # 压缩归档日志
     └── 开发者工具/                          # 世界书编辑器.html、音频截取工具.html、voice_design_generator.py 与独立验收脚本
 ```
