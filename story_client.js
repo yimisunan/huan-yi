@@ -183,6 +183,10 @@
   let prefs = { theme: 'neon', stageMode: 'galgame', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', insightThoughts: true, confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, charGreetings: true, charGreetingVolume: 0.9, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
   let galgameAttachedThoughts = [];
   let lastViewportMobile = null;
+  let activeGalBuffId = '';
+  let galBuffRailExpanded = false;
+  let seenGalBuffIds = new Set();
+  let galBuffCacheItems = [];
   let snapshot = null, online = false, posting = false, polling = false, progressing = false;
   let storageOK = true, error = '', missing = false, mismatch = false;
   let portraitName = '', signature = '', worldSignature = '', lastSpeaker = '', backdropTarget = '';
@@ -2644,6 +2648,9 @@
     const msgBox = $('messages');
     if (!msgBox) {
       galgameAttachedThoughts = [];
+      seenGalBuffIds.clear();
+      galBuffRailExpanded = false;
+      closeGalBuffPopover();
       renderGalgameThoughtRail([]);
       return;
     }
@@ -2655,12 +2662,18 @@
     }
     if (!isGal) {
       galgameAttachedThoughts = [];
+      seenGalBuffIds.clear();
+      galBuffRailExpanded = false;
+      closeGalBuffPopover();
       renderGalgameThoughtRail([]);
       return;
     }
     const msgs = children.filter(el => el?.classList?.contains('msg'));
     if (!msgs.length) {
       galgameAttachedThoughts = [];
+      seenGalBuffIds.clear();
+      galBuffRailExpanded = false;
+      closeGalBuffPopover();
       renderGalgameThoughtRail([]);
       return;
     }
@@ -2699,8 +2712,12 @@
     stage.hidden = !enabled;
     if (strip) strip.hidden = !enabled;
     const existingBuffBar = $('galgameBuffBar');
-    if (existingBuffBar && !enabled) existingBuffBar.hidden = true;
+    if (existingBuffBar && !enabled) {
+      existingBuffBar.hidden = true;
+      closeGalBuffPopover();
+    }
     document.body.classList.toggle('is-galgame-gaze', Boolean(enabled && galgameExpanded));
+    if (galgameExpanded) closeGalBuffPopover();
     if (!enabled) {
       renderGalgameThoughtRail([]);
       return;
@@ -2871,41 +2888,213 @@
       insightBtn.title = insightOn ? '洞察之瞳已开启 · 点此暂时隐藏心声' : '洞察之瞳已关闭 · 点此开启心声显影';
     }
 
-    // Inline Galgame Buff & Status Strip (sits directly above telemetry strip, hidden when empty)
-    if (strip && strip.parentNode) {
-      let buffBar = $('galgameBuffBar');
-      if (!buffBar) {
-        buffBar = node('div', 'galgame-buff-bar');
-        buffBar.id = 'galgameBuffBar';
-        buffBar.setAttribute('aria-label', '当前生效状态与 Buff');
-        strip.parentNode.insertBefore(buffBar, strip);
-      }
-      const items = collectActiveStageBuffs(w, stageCtx, hero);
-      const barSig = items.map(x => x.tone + ':' + x.label).join('|');
-      if (!items.length) {
-        buffBar.hidden = true;
-        if (buffBar.dataset.sig) {
-          buffBar.dataset.sig = '';
-          buffBar.replaceChildren();
-        }
-      } else {
-        buffBar.hidden = false;
-        if (buffBar.dataset.sig !== barSig) {
-          buffBar.dataset.sig = barSig;
-          buffBar.replaceChildren(...items.map(it => {
-            const btn = node('button', 'galgame-buff-pill ' + it.tone, it.label);
-            btn.type = 'button';
-            btn.title = it.detail ? (it.label + '：' + it.detail) : it.label;
-            btn.onclick = ev => {
-              ev.stopPropagation();
-              openSceneBriefDialog();
-            };
-            return btn;
-          }));
-        }
-      }
-    }
+    // Left-Edge Vertical RPG Sigil Rail (position: fixed on document.body, zero face/bottom crowding)
+    renderGalgameBuffRail(collectActiveStageBuffs(w, stageCtx, hero), enabled && !galgameExpanded);
     renderGalgameThoughtRail(galgameAttachedThoughts);
+  }
+
+  function buildSigilSvg(kind) {
+    const svg = svgEl('svg', { viewBox: '0 0 20 20', class: 'gal-sigil-svg', 'aria-hidden': 'true' });
+    const stroke = { fill: 'none', stroke: 'currentColor', 'stroke-width': '1.55', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+    if (kind === 'heart') {
+      svg.append(svgEl('path', { ...stroke, d: 'M10 16.4s-5.8-3.6-5.8-7.9A3.3 3.3 0 0 1 10 6.3a3.3 3.3 0 0 1 5.8 2.2c0 4.3-5.8 7.9-5.8 7.9Z' }));
+      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.3', d: 'M7.4 9.5h1.5l.8-1.6 1.1 2.8.8-1.2h1.2' }));
+    } else if (kind === 'lock') {
+      svg.append(svgEl('rect', { ...stroke, x: '4.8', y: '9.2', width: '10.4', height: '7.2', rx: '2.1' }));
+      svg.append(svgEl('path', { ...stroke, d: 'M7.2 9.2V6.9a2.8 2.8 0 0 1 5.6 0v2.3' }));
+      svg.append(svgEl('circle', { cx: '10', cy: '12.8', r: '1.1', fill: 'currentColor' }));
+    } else if (kind === 'drop') {
+      svg.append(svgEl('path', { ...stroke, d: 'M10 3.2C10 3.2 5.2 8.8 5.2 12.1a4.8 4.8 0 1 0 9.6 0C14.8 8.8 10 3.2 10 3.2Z' }));
+      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.25', d: 'M8 12.3a2.1 2.1 0 0 0 2 2.1' }));
+    } else if (kind === 'flame') {
+      svg.append(svgEl('path', { ...stroke, d: 'M10.4 3.1c.6 2.8-1.4 4.1-1.4 6.1 0 1 .7 1.7 1.6 1.7 1.3 0 2-1.2 1.8-2.6 1.6 1.2 2.4 2.8 2.4 4.4a4.8 4.8 0 0 1-9.6 0c0-3.1 2.2-5.7 5.2-9.6Z' }));
+    } else if (kind === 'aroma') {
+      svg.append(svgEl('path', { ...stroke, d: 'M5.2 13.4h9.6a4.4 4.4 0 0 1-4.4 3.3h-.8a4.4 4.4 0 0 1-4.4-3.3Z' }));
+      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.35', d: 'M7.6 10.6c-.8-1.2.8-2.2 0-3.5M10.3 10.6c-.8-1.4.9-2.5 0-4.1M12.9 10.6c-.8-1.2.8-2.2 0-3.5' }));
+    } else if (kind === 'mind') {
+      svg.append(svgEl('circle', { ...stroke, cx: '10', cy: '10', r: '2.2' }));
+      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.35', d: 'M5.6 10a4.4 4.4 0 0 1 8.8 0M3.5 10a6.5 6.5 0 0 1 13 0M6.2 13.6a4.4 4.4 0 0 0 7.6 0' }));
+    } else if (kind === 'ease') {
+      svg.append(svgEl('path', { ...stroke, d: 'M4.5 14.5c2.2-5.4 6.2-8.8 11-10.2-1.1 5.2-4.2 8.7-9.6 10.2h-1.4Z' }));
+      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.25', d: 'M4.8 14.4 12.2 8.2' }));
+    } else if (kind === 'attire') {
+      svg.append(svgEl('path', { ...stroke, d: 'M6.6 4.4 10 7.4l3.4-3 2.4 2.2-2.2 2.4v6.6H6.4V9L4.2 6.6l2.4-2.2Z' }));
+    } else if (kind === 'trace') {
+      svg.append(svgEl('path', { ...stroke, d: 'M4.8 10.4c1.6-2.2 3.8-2.2 5.2-.4 1.4-1.8 3.6-1.8 5.2.4-1.7 2.5-3.9 3.6-5.2 3.6s-3.5-1.1-5.2-3.6Z' }));
+    } else if (kind === 'more') {
+      svg.append(svgEl('path', { ...stroke, d: 'M10 5.5v9M5.5 10h9' }));
+    } else {
+      svg.append(svgEl('path', { ...stroke, d: 'M10 3.2 11.9 8.1 16.8 10l-4.9 1.9L10 16.8l-1.9-4.9L3.2 10l4.9-1.9L10 3.2Z' }));
+    }
+    return svg;
+  }
+
+  function closeGalBuffPopover() {
+    activeGalBuffId = '';
+    const pop = $('galgameBuffPopover');
+    if (pop) pop.hidden = true;
+    const bar = $('galgameBuffBar');
+    if (bar) {
+      bar.querySelectorAll('.gal-sigil-btn.is-active').forEach(b => {
+        b.classList.remove('is-active');
+        b.setAttribute('aria-expanded', 'false');
+      });
+    }
+  }
+
+  function openGalBuffPopover(item, anchorBtn) {
+    if (!item) return;
+    if (activeGalBuffId === item.id && $('galgameBuffPopover') && !$('galgameBuffPopover').hidden) {
+      closeGalBuffPopover();
+      return;
+    }
+    if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
+    activeGalBuffId = item.id;
+    let pop = $('galgameBuffPopover');
+    if (!pop) {
+      pop = node('aside', 'gal-sigil-popover');
+      pop.id = 'galgameBuffPopover';
+      pop.setAttribute('role', 'dialog');
+      pop.setAttribute('aria-label', '生效状态详情');
+      pop.onclick = ev => ev.stopPropagation();
+      document.body.append(pop);
+    }
+    pop.className = 'gal-sigil-popover ' + (item.tone || 'is-buff') + ' is-' + (item.tier || 'aura');
+    const head = node('div', 'gal-sigil-pop-head');
+    const titleWrap = node('div', 'gal-sigil-pop-title');
+    titleWrap.append(buildSigilSvg(item.icon), node('strong', '', item.shortTitle || item.label));
+    head.append(titleWrap);
+    const metaTag = Number.isFinite(item.turns)
+      ? (`余 ${item.turns} 轮`)
+      : (item.badge || item.category || '');
+    if (metaTag) head.append(node('span', 'gal-sigil-pop-meta', metaTag));
+
+    const desc = node('p', 'gal-sigil-pop-desc', item.detail || '当前状态正在影响场景与互动判定。');
+
+    const foot = node('div', 'gal-sigil-pop-foot');
+    foot.append(node('span', 'gal-sigil-pop-cat', [item.category, item.speaker].filter(Boolean).join(' · ') || '现场状态'));
+    const allBtn = node('button', 'gal-sigil-pop-all', '全部局势 ›');
+    allBtn.type = 'button';
+    allBtn.onclick = ev => {
+      ev.stopPropagation();
+      closeGalBuffPopover();
+      openSceneBriefDialog();
+    };
+    foot.append(allBtn);
+
+    pop.replaceChildren(head, desc, foot);
+    pop.hidden = false;
+
+    const vvh = window.visualViewport?.height || window.innerHeight || 720;
+    const rect = anchorBtn?.getBoundingClientRect ? anchorBtn.getBoundingClientRect() : { top: 180 };
+    const topPx = Math.max(60, Math.min(Math.round(rect.top - 8), Math.max(96, vvh - 170)));
+    pop.style.top = topPx + 'px';
+
+    const bar = $('galgameBuffBar');
+    if (bar) {
+      bar.querySelectorAll('.gal-sigil-btn').forEach(b => {
+        const isAct = b.dataset.buffId === item.id;
+        b.classList.toggle('is-active', isAct);
+        b.setAttribute('aria-expanded', String(isAct));
+      });
+    }
+  }
+
+  function renderGalgameBuffRail(items, showRail) {
+    let buffBar = $('galgameBuffBar');
+    if (!buffBar) {
+      buffBar = node('div', 'galgame-buff-bar');
+      buffBar.id = 'galgameBuffBar';
+      buffBar.setAttribute('aria-label', '生效状态印记轨');
+      buffBar.hidden = true;
+      document.body.append(buffBar);
+    } else if (buffBar.parentNode !== document.body) {
+      document.body.append(buffBar);
+    }
+    const visible = Boolean(showRail && isGalgameMobileActive() && Array.isArray(items) && items.length > 0);
+    if (!visible) {
+      buffBar.hidden = true;
+      closeGalBuffPopover();
+      if (buffBar.dataset.sig) {
+        buffBar.dataset.sig = '';
+        buffBar.replaceChildren();
+      }
+      galBuffCacheItems = [];
+      return;
+    }
+    const tierRank = { core: 0, aura: 1, subtle: 2 };
+    const sorted = items.slice().sort((a, b) => (tierRank[a.tier] ?? 2) - (tierRank[b.tier] ?? 2));
+    galBuffCacheItems = sorted;
+    if (activeGalBuffId && !sorted.some(x => x.id === activeGalBuffId)) {
+      closeGalBuffPopover();
+    }
+    const MAX_COLLAPSED = 5;
+    const hasOverflow = sorted.length > MAX_COLLAPSED;
+    const displayList = (hasOverflow && !galBuffRailExpanded) ? sorted.slice(0, MAX_COLLAPSED) : sorted;
+    const barSig = (galBuffRailExpanded ? 'E1|' : 'E0|') + displayList.map(x =>
+      x.id + ':' + x.tone + ':' + x.tier + ':' + x.badge + ':' + (x.turns ?? '')
+    ).join('|');
+    buffBar.hidden = false;
+    if (buffBar.dataset.sig === barSig) return;
+    buffBar.dataset.sig = barSig;
+
+    const nodes = [];
+    for (const it of displayList) {
+      const isNew = seenGalBuffIds.size > 0 && !seenGalBuffIds.has(it.id);
+      const isExpiring = Number.isFinite(it.turns) && it.turns <= 1;
+      const cls = [
+        'gal-sigil-btn',
+        it.tone || 'is-buff',
+        'is-' + (it.tier || 'aura'),
+        activeGalBuffId === it.id ? 'is-active' : '',
+        isNew ? 'is-just-added' : '',
+        isExpiring ? 'is-expiring' : ''
+      ].filter(Boolean).join(' ');
+      const btn = node('button', cls);
+      btn.type = 'button';
+      btn.dataset.buffId = it.id;
+      btn.setAttribute('aria-label', it.shortTitle + (it.badge ? (' ' + it.badge) : ''));
+      btn.setAttribute('aria-expanded', String(activeGalBuffId === it.id));
+      btn.title = it.detail ? (it.shortTitle + '：' + it.detail) : it.shortTitle;
+      btn.append(buildSigilSvg(it.icon));
+      if (it.badge) {
+        btn.append(node('span', 'gal-sigil-badge', it.badge));
+      }
+      if (Number.isFinite(it.turns) && it.turns > 0) {
+        const pips = node('span', 'gal-sigil-pips');
+        const count = Math.min(4, Math.max(1, Math.round(it.turns)));
+        for (let k = 0; k < count; k += 1) pips.append(node('i'));
+        btn.append(pips);
+      }
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        haptic(6);
+        uiCue('tap');
+        openGalBuffPopover(it, btn);
+      };
+      nodes.push(btn);
+    }
+
+    if (hasOverflow) {
+      const moreCount = sorted.length - MAX_COLLAPSED;
+      const moreBtn = node('button', 'gal-sigil-btn is-more is-subtle');
+      moreBtn.type = 'button';
+      moreBtn.setAttribute('aria-label', galBuffRailExpanded ? '收起其余状态印记' : (`展开其余 ${moreCount} 项状态`));
+      moreBtn.title = galBuffRailExpanded ? '收起其余印记' : (`展开其余 ${moreCount} 项状态`);
+      moreBtn.append(node('span', 'gal-sigil-more-txt', galBuffRailExpanded ? '▴' : ('+' + moreCount)));
+      moreBtn.onclick = ev => {
+        ev.stopPropagation();
+        haptic(6);
+        uiCue('tap');
+        galBuffRailExpanded = !galBuffRailExpanded;
+        closeGalBuffPopover();
+        renderGalgameBuffRail(galBuffCacheItems, true);
+      };
+      nodes.push(moreBtn);
+    }
+
+    buffBar.replaceChildren(...nodes);
+    seenGalBuffIds = new Set(sorted.map(x => x.id));
   }
 
   function collectActiveStageBuffs(w, stageCtx = getActiveStageContext(w), focusHero = '') {
@@ -2918,26 +3107,56 @@
     const multiHero = watchHeroes.length > 1;
     const out = [];
     const seen = new Set();
-    const push = (label, detail, tone) => {
+    const push = (label, detail, tone, meta = {}) => {
       if (!label || seen.has(label)) return;
       seen.add(label);
-      out.push({ label, detail: detail || '', tone: tone || 'is-buff' });
+      out.push({
+        id: meta.id || (tone + ':' + label),
+        label,
+        shortTitle: meta.shortTitle || label.replace(/^[♥✦❀]\s*/, ''),
+        detail: detail || '',
+        tone: tone || 'is-buff',
+        icon: meta.icon || 'spark',
+        badge: meta.badge || '',
+        turns: Number.isFinite(Number(meta.turns)) ? Number(meta.turns) : null,
+        category: meta.category || '生效状态',
+        tier: meta.tier || 'aura',
+        speaker: meta.speaker || ''
+      });
     };
 
     if (im.scene_active) {
       const beat = Math.max(1, Number(im.session_beats) || 1);
       const c = activeCosts(w);
       const disc = (c.B < COSTS.B || c.C < COSTS.C) ? ` · ${c.A}/${c.B}/${c.C}⚡` : '';
-      push(`♥ 亲密第${beat}拍${disc}`, '亲密慢燃护航中，互动体力折减生效', 'is-intimate');
+      push(`♥ 亲密第${beat}拍${disc}`, `亲密慢燃护航中，当前 A/B/C 体力消耗 ${c.A}/${c.B}/${c.C}`, 'is-intimate', {
+        id: 'intimate:beat',
+        shortTitle: `亲密第 ${beat} 拍`,
+        icon: 'heart',
+        badge: `${beat}拍`,
+        category: '亲密节奏',
+        tier: 'core'
+      });
     }
 
     for (const who of watchHeroes) {
       const pfx = multiHero ? (who.slice(-2) + '·') : '';
       for (const b of characterBuffList(w, who)) {
         if (!b || !b.name) continue;
-        const turnsTxt = Number.isFinite(Number(b.turns)) ? `·${b.turns}轮` : '';
+        const hasTurns = Number.isFinite(Number(b.turns));
+        const turnsNum = hasTurns ? Number(b.turns) : null;
+        const turnsTxt = hasTurns ? `·${turnsNum}轮` : '';
         const isFluid = String(b.name).includes('体液锁定');
-        push(`✦ ${pfx}${b.name}${turnsTxt}`, b.effect || (isFluid ? '持续体液锁定中' : '持续生效中'), isFluid ? 'is-intimate' : 'is-buff');
+        push(`✦ ${pfx}${b.name}${turnsTxt}`, b.effect || (isFluid ? '持续体液锁定中，高敏余波持续生效' : '持续生效中'), isFluid ? 'is-intimate' : 'is-buff', {
+          id: `buff:${who}:${b.name}`,
+          shortTitle: `${pfx}${b.name}`,
+          icon: isFluid ? 'lock' : 'spark',
+          badge: hasTurns ? `${turnsNum}轮` : '',
+          turns: turnsNum,
+          category: isFluid ? '生理锁定' : '持续光环',
+          tier: isFluid ? 'core' : 'aura',
+          speaker: who
+        });
       }
     }
 
@@ -2947,36 +3166,116 @@
       const dtype = String(dev.device_type || dev.type || '').toLowerCase();
       const eff = String(dev.effect || dev.system_effect || '');
       if (dtype === 'aroma' || /扩香|熏香|催情|香/.test(String(dev.name || '') + eff)) {
-        push(`❀ ${dev.name || '扩香装置'}`, eff || '同室扩香光环生效中', 'is-aroma');
+        const dName = dev.name || '扩香装置';
+        push(`❀ ${dName}`, eff || '同室扩香光环持续浸润现场氛围', 'is-aroma', {
+          id: `aroma:${stageCtx.location}:${dName}`,
+          shortTitle: dName,
+          icon: 'aroma',
+          badge: '香',
+          category: '空间扩香',
+          tier: 'aura'
+        });
       }
     }
 
     for (const who of watchHeroes) {
       const pfx = multiHero ? (who.slice(-2) + '·') : '';
       const micro = w.micro_states?.[who] || {};
-      if (micro.residual_tension) push(`${pfx}余韵未平`, '生理余韵尚在，情感与感官更易触动', 'is-micro');
-      else if (micro.confusion_debt) push(`${pfx}心绪失守`, '理智出现缝隙，防线承压动摇', 'is-micro');
-      else if (micro.momentary_ease) push(`${pfx}戒备微松`, '当下态度缓和，适合顺势拉近', 'is-ease');
+      if (micro.residual_tension) {
+        push(`${pfx}余韵未平`, '生理余韵尚在，情感与感官更易触动', 'is-micro', {
+          id: `micro:${who}:residual`,
+          shortTitle: `${pfx}余韵未平`,
+          icon: 'mind',
+          category: '心防微态',
+          tier: 'subtle',
+          speaker: who
+        });
+      } else if (micro.confusion_debt) {
+        push(`${pfx}心绪失守`, '理智出现缝隙，防线承压动摇', 'is-micro', {
+          id: `micro:${who}:confusion`,
+          shortTitle: `${pfx}心绪失守`,
+          icon: 'mind',
+          category: '心防微态',
+          tier: 'subtle',
+          speaker: who
+        });
+      } else if (micro.momentary_ease) {
+        push(`${pfx}戒备微松`, '当下态度缓和，适合顺势拉近', 'is-ease', {
+          id: `micro:${who}:ease`,
+          shortTitle: `${pfx}戒备微松`,
+          icon: 'ease',
+          category: '心防微态',
+          tier: 'subtle',
+          speaker: who
+        });
+      }
 
       const att = im.attire?.[who];
       const attLabel = att ? (ATTIRE_STATE_LABELS[att.state] || '') : '';
-      if (attLabel) push(`${pfx}${attLabel}`, att.outfit && att.outfit !== 'default' ? att.outfit : '衣着状态变化', 'is-attire');
+      if (attLabel) {
+        push(`${pfx}${attLabel}`, att.outfit && att.outfit !== 'default' ? att.outfit : '衣着状态发生变化', 'is-attire', {
+          id: `attire:${who}:${att.state}`,
+          shortTitle: `${pfx}${attLabel}`,
+          icon: 'attire',
+          category: '着装状态',
+          tier: 'subtle',
+          speaker: who
+        });
+      }
 
       const traces = Array.isArray(im.traces?.[who]) ? im.traces[who] : [];
       for (const tr of traces.slice(0, 2)) {
-        if (tr?.kind) push(`${pfx}${tr.kind}`, tr.desc || '身上留有明显痕迹', 'is-trace');
+        if (tr?.kind) {
+          push(`${pfx}${tr.kind}`, tr.desc || '身上留有明显痕迹', 'is-trace', {
+            id: `trace:${who}:${tr.kind}`,
+            shortTitle: `${pfx}${tr.kind}`,
+            icon: 'trace',
+            category: '留痕印记',
+            tier: 'subtle',
+            speaker: who
+          });
+        }
       }
 
       const wet = Number(im.wetness?.[who] || 0);
-      if (wet >= 50) push(`${pfx}${wet >= 80 ? '泛滥湿透' : '明显泛水'}`, `生理湿润 ${wet}`, 'is-intimate');
+      if (wet >= 50) {
+        const wetTitle = wet >= 80 ? '泛滥湿透' : '明显泛水';
+        push(`${pfx}${wetTitle}`, `当前生理湿润度 ${wet}%`, 'is-intimate', {
+          id: `wet:${who}`,
+          shortTitle: `${pfx}${wetTitle}`,
+          icon: 'drop',
+          badge: `${wet}%`,
+          category: '生理湿润',
+          tier: wet >= 80 ? 'core' : 'aura',
+          speaker: who
+        });
+      }
     }
 
     const hp = im.host_phys;
     if (hp && typeof hp === 'object') {
       const hDes = Number(hp.desire) || 0;
       const hClimax = Number(hp.climax) || 0;
-      if (hClimax >= 75) push(`临射 ${hClimax}%`, '已临近边缘临界，由你掌控节奏', 'is-peak');
-      else if (im.scene_active || hDes >= 40) push(`宿主欲 ${hDes}`, `耐力 ${Number.isFinite(Number(hp.vigor)) ? hp.vigor : 100}`, hDes >= 85 ? 'is-peak' : 'is-host');
+      const hVigor = Number.isFinite(Number(hp.vigor)) ? hp.vigor : 100;
+      if (hClimax >= 75) {
+        push(`临射 ${hClimax}%`, `临界值 ${hClimax}% · 耐力 ${hVigor}，已临近边缘由你掌控节奏`, 'is-peak', {
+          id: 'host:climax',
+          shortTitle: '射精临界',
+          icon: 'flame',
+          badge: `${hClimax}%`,
+          category: '主角状态',
+          tier: 'core'
+        });
+      } else if (im.scene_active || hDes >= 40) {
+        push(`宿主欲 ${hDes}`, `主角欲火 ${hDes} · 当前耐力 ${hVigor}`, hDes >= 85 ? 'is-peak' : 'is-host', {
+          id: 'host:desire',
+          shortTitle: '主角欲火',
+          icon: 'flame',
+          badge: `${hDes}`,
+          category: '主角状态',
+          tier: hDes >= 85 ? 'core' : 'subtle'
+        });
+      }
     }
 
     return out;
@@ -11788,6 +12087,9 @@
       shopCatalog = null;
       shopError = '';
       galgameAttachedThoughts = [];
+      seenGalBuffIds.clear();
+      galBuffRailExpanded = false;
+      closeGalBuffPopover();
       stopVoice();
       clearAudioCache();
       audioMessage = null;
@@ -12721,6 +13023,10 @@
       closeLorePopover();
       return;
     }
+    if ($('galgameBuffPopover') && !$('galgameBuffPopover').hidden) {
+      closeGalBuffPopover();
+      return;
+    }
     void advance({ x: e.clientX, y: e.clientY });
   });
   $('stream').addEventListener('keydown', e => {
@@ -12738,6 +13044,10 @@
         haptic(6);
         galgameExpanded = false;
         renderGalgameStage(snapshot?.world);
+        return;
+      }
+      if ($('galgameBuffPopover') && !$('galgameBuffPopover').hidden) {
+        closeGalBuffPopover();
         return;
       }
       void advance({ x: e.clientX, y: e.clientY });
@@ -14273,13 +14583,19 @@
     if (pop && !pop.hidden && !pop.contains(ev.target) && !ev.target.closest('.lore-gloss,.speaker-rel-pill')) {
       closeLorePopover();
     }
+    const bpop = $('galgameBuffPopover');
+    if (bpop && !bpop.hidden && !bpop.contains(ev.target) && !ev.target.closest('.gal-sigil-btn')) {
+      closeGalBuffPopover();
+    }
   });
   $('stream')?.addEventListener('scroll', () => {
     if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
+    if ($('galgameBuffPopover') && !$('galgameBuffPopover').hidden) closeGalBuffPopover();
   }, { passive: true });
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') {
       if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
+      else if ($('galgameBuffPopover') && !$('galgameBuffPopover').hidden) closeGalBuffPopover();
       else if ($('prologueFolio') && !$('prologueFolio').hidden) closePrologueFolio({ revealFirst: false });
     }
   });
