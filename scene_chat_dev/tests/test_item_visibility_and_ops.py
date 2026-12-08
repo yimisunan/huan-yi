@@ -1192,35 +1192,65 @@ class ItemVisibilityAndOpsTests(unittest.TestCase):
         })
         self.assertEqual(r_dev.status_code, 400)
 
-        # Valid fusion: gift + consumable_target -> fused gift with inherited stealth buff
-        stam_before = live['world']['progression']['stamina']
-        r_ok = self.client.post('/api/story/item/combine', headers=self.cli_headers, json={
-            'request_id': 'comb-sachet-1',
-            'base_revision': live['revision'],
-            'save_epoch': live['save_epoch'],
-            'base_item_id': 'ITEM-501',
-            'material_item_id': 'ITEM-502',
-        })
-        self.assertEqual(r_ok.status_code, 200, r_ok.get_json())
-        rcpt = r_ok.get_json()['receipt']
-        fused_id = rcpt['item_id']
-        self.assertEqual(rcpt['item_name'], '手作安神香囊·暖沉方')
-        self.assertTrue(rcpt['giftable'])
-        self.assertEqual(rcpt['system_effect'], liner_eff)
+        # Valid fusion: gift + consumable_target -> AI-fused gift with inherited stealth buff
+        llm_calls = []
 
-        live_after_comb = self.client.get('/api/story/live').get_json()
-        self.assertEqual(live_after_comb['world']['progression']['stamina'], stam_before)
+        def fake_fusion_llm(sys_prompt, user_json, *, target=None, attempt=1, timeout=None):
+            llm_calls.append({'target': target, 'attempt': attempt, 'user': json.loads(user_json)})
+            return {
+                'text': json.dumps({
+                    'name': '手作安神香囊·暖沉方',
+                    'desc': '素绢苏绣香囊内部暗缝双层暖沉药芯，表面清苦安神，温热贴身后才慢慢渗出微醺暖意。',
+                    'system_effect': liner_eff,
+                    'usage_mode': 'gift',
+                    'giftable': True,
+                    'category': 'sensual',
+                    'grade': 'T2',
+                    'preferred_by': ['沈知韫'],
+                    'remark': '药香掩底，贴身缓释暖沉微醺',
+                }, ensure_ascii=False),
+                'target': target or 'secondary',
+                'protocol': 'openai',
+                'model_id': 'mock-secondary-flash',
+                'duration_ms': 420,
+            }
 
-        # Idempotent replay returns same fused item without double-consuming
-        r_rep = self.client.post('/api/story/item/combine', headers=self.cli_headers, json={
-            'request_id': 'comb-sachet-1',
-            'base_revision': live['revision'],
-            'save_epoch': live['save_epoch'],
-            'base_item_id': 'ITEM-501',
-            'material_item_id': 'ITEM-502',
-        })
-        self.assertEqual(r_rep.status_code, 200, r_rep.get_json())
-        self.assertTrue(r_rep.get_json().get('replayed'))
+        orig_fusion_llm = self.service.call_fusion_llm
+        self.service.call_fusion_llm = fake_fusion_llm
+        try:
+            stam_before = live['world']['progression']['stamina']
+            r_ok = self.client.post('/api/story/item/combine', headers=self.cli_headers, json={
+                'request_id': 'comb-sachet-1',
+                'base_revision': live['revision'],
+                'save_epoch': live['save_epoch'],
+                'base_item_id': 'ITEM-501',
+                'material_item_id': 'ITEM-502',
+            })
+            self.assertEqual(r_ok.status_code, 200, r_ok.get_json())
+            rcpt = r_ok.get_json()['receipt']
+            fused_id = rcpt['item_id']
+            self.assertEqual(rcpt['item_name'], '手作安神香囊·暖沉方')
+            self.assertTrue(rcpt['giftable'])
+            self.assertEqual(rcpt['system_effect'], liner_eff)
+            self.assertEqual(rcpt['fusion_model'], 'mock-secondary-flash')
+            self.assertEqual(len(llm_calls), 1)
+
+            live_after_comb = self.client.get('/api/story/live').get_json()
+            self.assertEqual(live_after_comb['world']['progression']['stamina'], stam_before)
+
+            # Idempotent replay returns same fused item without double-consuming or re-calling LLM
+            r_rep = self.client.post('/api/story/item/combine', headers=self.cli_headers, json={
+                'request_id': 'comb-sachet-1',
+                'base_revision': live['revision'],
+                'save_epoch': live['save_epoch'],
+                'base_item_id': 'ITEM-501',
+                'material_item_id': 'ITEM-502',
+            })
+            self.assertEqual(r_rep.status_code, 200, r_rep.get_json())
+            self.assertTrue(r_rep.get_json().get('replayed'))
+            self.assertEqual(len(llm_calls), 1)
+        finally:
+            self.service.call_fusion_llm = orig_fusion_llm
 
         # Verify inventory counts & frontend fused_from exposure
         v = ir.view(self.store)
@@ -1269,6 +1299,163 @@ class ItemVisibilityAndOpsTests(unittest.TestCase):
         shen_buffs = {b['name']: b for b in st_after_acc.get('buffs', {}).get('沈知韫', [])}
         self.assertIn('暖沉微醺', shen_buffs)
         self.assertEqual(shen_buffs['暖沉微醺']['turns'], 3)
+
+    def test_ai_fusion_new_buff_ceiling_fail_closed_and_aux_worker(self):
+        import threading
+        import save_store
+        import round_runtime as rr
+
+        self._run_dual_turn(option_id='BEGIN')
+        self._play_all()
+
+        # Seed two plain T1 items (neither has a buff)
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['items']['active'].extend([
+            {
+                'id': 'ITEM-551', 'name': '白玉檀木梳', 'type': '永久性', 'quantity': 2,
+                'status': '仓库中', 'target': '', 'usage_mode': 'gift', 'giftable': True,
+                'grade': 'T1', 'preferred_by': ['沈知韫'],
+                'desc': '温润白玉嵌檀木的小梳，常带淡雅木香。', 'system_effect': '',
+            },
+            {
+                'id': 'ITEM-552', 'name': '玫瑰冷萃精油', 'type': '消耗品', 'quantity': 2,
+                'status': '仓库中', 'target': '', 'usage_mode': 'reusable_tool', 'giftable': False,
+                'grade': 'T1', 'preferred_by': ['苏婉青'],
+                'desc': '高浓度冷萃玫瑰香精，滴入木质纹理后留香持久。', 'system_effect': '',
+            },
+        ])
+        save_store.save_bundle(self.root, st, ly)
+        live = self.client.get('/api/story/live').get_json()
+
+        orig_fusion_llm = self.service.call_fusion_llm
+        try:
+            # 1. Fail-closed: LLM transport error consumes ZERO materials
+            def fail_llm(*args, **kwargs):
+                raise rr.RoundError('副模型接口超时（未消耗材料）')
+
+            self.service.call_fusion_llm = fail_llm
+            r_fail = self.client.post('/api/story/item/combine', headers=self.cli_headers, json={
+                'request_id': 'comb-fail-1',
+                'base_revision': live['revision'],
+                'save_epoch': live['save_epoch'],
+                'base_item_id': 'ITEM-551',
+                'material_item_id': 'ITEM-552',
+            })
+            self.assertEqual(r_fail.status_code, 400)
+            st_chk, _, _ = save_store.load_bundle(self.root)
+            by_id_chk = {it['id']: it for it in st_chk['items']['active']}
+            self.assertEqual(by_id_chk['ITEM-551']['quantity'], 2)
+            self.assertEqual(by_id_chk['ITEM-552']['quantity'], 2)
+
+            # 2. Anti-cheat rejection on attempt 1 -> automatic retry on attempt 2 -> clamps over-tier T4/L3/4-turn down to T2/L2/3-turn
+            attempts = []
+
+            def retry_then_clamp_llm(sys_prompt, user_json, *, target=None, attempt=1, timeout=None):
+                payload = json.loads(user_json)
+                attempts.append((attempt, payload.get('previous_error', ''), target))
+                if attempt == 1:
+                    return {
+                        'text': json.dumps({
+                            'name': '好感暴涨木梳',
+                            'desc': '使用后直接增加50点好感度的神奇木梳。',
+                            'system_effect': 'buff:暗香摇曳:4:L3:令情绪悄然失守',
+                            'usage_mode': 'gift',
+                            'giftable': True,
+                            'category': 'sensual',
+                            'grade': 'T4',
+                            'preferred_by': ['沈知韫', '苏婉青'],
+                            'remark': '强力改制',
+                        }, ensure_ascii=False),
+                        'target': target or 'secondary',
+                        'protocol': 'openai',
+                        'model_id': 'mock-flash',
+                        'duration_ms': 200,
+                    }
+                return {
+                    'text': json.dumps({
+                        'name': '浸香白玉檀梳',
+                        'desc': '将冷萃玫瑰精油缓缓浸入檀木齿纹，梳发时借体温散出贴肤暗香，令对方呼吸不自觉放慢。',
+                        'system_effect': 'buff:暗香摇曳:4:L3:木香裹玫瑰贴肤缓释，令心绪微乱放松防备',
+                        'usage_mode': 'gift',
+                        'giftable': True,
+                        'category': 'sensual',
+                        'grade': 'T4',
+                        'preferred_by': ['沈知韫', '苏婉青'],
+                        'remark': '檀纹锁香，近距缓释玫瑰暗韵',
+                    }, ensure_ascii=False),
+                    'target': target or 'primary',
+                    'protocol': 'antigravity',
+                    'model_id': 'gemini-4-neon-high',
+                    'duration_ms': 650,
+                }
+
+            self.service.call_fusion_llm = retry_then_clamp_llm
+            r_ok = self.client.post('/api/story/item/combine', headers=self.cli_headers, json={
+                'request_id': 'comb-new-buff-1',
+                'base_revision': live['revision'],
+                'save_epoch': live['save_epoch'],
+                'base_item_id': 'ITEM-551',
+                'material_item_id': 'ITEM-552',
+                'fusion_hint': '让香气藏进梳齿里，送礼时不露破绽',
+                'fusion_model_target': 'primary',
+            })
+            self.assertEqual(r_ok.status_code, 200, r_ok.get_json())
+            self.assertEqual(len(attempts), 2)
+            self.assertEqual(attempts[0][0], 1)
+            self.assertEqual(attempts[1][0], 2)
+            self.assertIn('禁区', attempts[1][1])
+            self.assertEqual(attempts[0][2], 'primary')
+            rcpt = r_ok.get_json()['receipt']
+            self.assertEqual(rcpt['item_name'], '浸香白玉檀梳')
+            # T1 + T1 max allowed grade is T2 -> buff clamped to max 3 turns and max L2
+            self.assertEqual(rcpt['grade'], 'T2')
+            self.assertEqual(rcpt['system_effect'], 'buff:暗香摇曳:3:L2:木香裹玫瑰贴肤缓释，令心绪微乱放松防备')
+            self.assertEqual(rcpt['fusion_target'], 'primary')
+        finally:
+            self.service.call_fusion_llm = orig_fusion_llm
+
+        # 3. Verify agy-config fusion target persistence
+        r_cfg = self.client.post('/api/story/agy-config', headers=self.cli_headers, json={'fusion': {'target': 'primary'}})
+        self.assertEqual(r_cfg.status_code, 200, r_cfg.get_json())
+        self.assertEqual(r_cfg.get_json()['fusion']['target'], 'primary')
+        r_cfg2 = self.client.post('/api/story/agy-config', headers=self.cli_headers, json={'fusion': {'target': 'secondary'}})
+        self.assertEqual(r_cfg2.status_code, 200, r_cfg2.get_json())
+        self.assertEqual(r_cfg2.get_json()['fusion']['target'], 'secondary')
+
+        # 4. Verify worker aux task claim / result roundtrip
+        token = self.service.bridge_info()['token']
+        worker_headers = {'X-Story-Bridge': token}
+        result_holder = {}
+
+        def run_dispatch():
+            result_holder['res'] = self.service._dispatch_aux_to_worker(
+                'item_fusion', 'secondary', 'SYS', '{"ping":1}', timeout=10.0, attempt=1
+            )
+
+        t = threading.Thread(target=run_dispatch, daemon=True)
+        t.start()
+        claimed = None
+        for _ in range(30):
+            r_claim = self.client.post('/api/story/worker/aux/claim', headers=worker_headers, json={})
+            self.assertEqual(r_claim.status_code, 200)
+            claimed = r_claim.get_json().get('aux_task')
+            if claimed:
+                break
+            import time as _t
+            _t.sleep(0.05)
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed['kind'], 'item_fusion')
+        self.assertEqual(claimed['target'], 'secondary')
+        r_sub = self.client.post(
+            f"/api/story/worker/aux/{claimed['id']}/result",
+            headers=worker_headers,
+            json={'text': '{"ok":true}', 'model_id': 'gemini-4-carbon-low', 'protocol': 'antigravity', 'duration_ms': 123},
+        )
+        self.assertEqual(r_sub.status_code, 200)
+        t.join(timeout=5.0)
+        self.assertTrue(result_holder.get('res', {}).get('claimed'))
+        self.assertEqual(result_holder['res']['text'], '{"ok":true}')
+        self.assertEqual(result_holder['res']['model_id'], 'gemini-4-carbon-low')
 
     def test_multi_quantity_use_item_and_recovery_capping(self):
         import save_store

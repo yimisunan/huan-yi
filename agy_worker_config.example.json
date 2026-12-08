@@ -27,5 +27,9 @@
     "timeout_seconds": 120,
     "extra_headers": {},
     "extra_body": {}
+  },
+  "fusion": {
+    "target": "secondary",
+    "timeout_seconds": 90
   }
 }
