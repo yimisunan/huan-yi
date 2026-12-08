@@ -1095,9 +1095,84 @@ def _heroine_passive_desc(lv_num, *, remote=False, char_name=''):
         eye = '；你亦能捕捉她细微的心虚破绽' if not remote else ''
         return f'认知欺诈滤镜生效(她潜意识会优先替你的反常靠近找合理解释{eye})'
     if lv_num == 3:
-        eye = '且你能敏锐洞察她的防线裂口' if not remote else ''
-        return f'心防瓦解Lv.3生效(嘴硬身软质变：面对你的贴近与敏感处轻触，她即便口头轻斥或强装端庄，身躯也会立刻泛热发软、不躲反迎甚至漏出细碎喘息，半私密暗触亦难生决绝抗拒；生理湿润与敏锐度显著放大{eye})'
-    return '深渊支配Lv.4生效(终盘支配指令权：独处或私密场下，她对你下达的姿态、着装调整与亲密配合指令会压下矜持低声顺从、红着耳根照做而不生强拒；非多人公开围观时高冷防线极易在你低声压迫下溃散)'
+        eye = '；你亦能敏锐捕捉她的心虚与防线裂口' if not remote else ''
+        return (
+            '心防瓦解Lv.3生效(承袭Lv.2认知欺诈滤镜并触发嘴硬身软质变：她潜意识会优先替你的反常靠近找合理解释，'
+            f'面对你的贴近与敏感处轻触即便口头轻斥或强装端庄，身躯也会立刻泛热发软、不躲反迎甚至漏出细碎喘息，半私密暗触亦难生决绝抗拒；生理湿润与敏锐度显著放大{eye})'
+        )
+    eye4 = '与洞察之瞳细微破绽捕捉' if not remote else ''
+    return (
+        f'深渊支配Lv.4生效(承袭Lv.2认知欺诈脑补合理化、Lv.3嘴硬身软敏感质变{eye4}，并解锁终盘支配指令权：'
+        '独处或私密场下，她对你下达的姿态、着装调整与亲密配合指令会压下矜持低声顺从、红着耳根照做而不生强拒；非多人公开围观时高冷防线极易在你低声压迫下溃散)'
+    )
+
+
+def _collect_view_passive_auras(state, cast_names, location=''):
+    """Collect active permanent passive auras (room aroma devices, delivered aura keepsakes, carried reusable aura tools) from ir.view()/effective_state."""
+    cast_set = {c for c in (cast_names or ()) if c in save_store.HEROINES}
+    w_sc = (state or {}).get('world') if isinstance((state or {}).get('world'), dict) else (state or {})
+    loc = str(location or (state or {}).get('location') or (w_sc or {}).get('location') or '')
+    levels = {}
+    cues = []
+    per_char = {}
+
+    def _bump(who, lv, tag):
+        if who not in cast_set:
+            return
+        if lv > levels.get(who, 0):
+            levels[who] = lv
+        per_char.setdefault(who, [])
+        if tag and tag not in per_char[who]:
+            per_char[who].append(tag)
+
+    # 1. Room-deployed aroma devices
+    if loc:
+        for dep in list((w_sc or {}).get('deployed_items') or (state or {}).get('deployed_items') or []):
+            if not isinstance(dep, dict):
+                continue
+            if str(dep.get('location') or '') != loc:
+                continue
+            eff_dep = str(dep.get('system_effect') or '').strip()
+            if eff_dep != 'deploy_device:aroma':
+                continue
+            dname = str(dep.get('name') or '扩香装置').strip()
+            spot = str(dep.get('spot') or '').strip()
+            loc_tag = f'{loc}·{spot}' if spot else loc
+            cues.append(f"本室常驻扩香「{dname}」（安置于{loc_tag}，室内持续弥漫暗香，轻柔缓和戒备与感官拘谨）")
+            for h in sorted(cast_set):
+                _bump(h, 1, f"{dname}(同室扩香L1)")
+
+    # 2. Delivered permanent aura keepsakes
+    for dit in list((w_sc or {}).get('delivered_items') or (state or {}).get('delivered_items') or []):
+        if not isinstance(dit, dict):
+            continue
+        tgt = str(dit.get('target') or (dit.get('fields') or {}).get('使用对象') or '').strip()
+        if tgt not in cast_set:
+            continue
+        eff_d = str(dit.get('system_effect') or (dit.get('fields') or {}).get('系统效果') or '').strip()
+        ma = re.fullmatch(r'aura:([^:\r\n|]{2,12}):(L[1-2]):([^:\r\n|]{4,60})', eff_d)
+        if ma:
+            alv = 2 if ma.group(2) == 'L2' else 1
+            dname = str(dit.get('name') or ma.group(1)).strip()
+            cues.append(f"{tgt}常置/随身「{dname}」（{ma.group(1)}：{ma.group(3)}）")
+            _bump(tgt, alv, f"{dname}(常置L{alv})")
+
+    # 3. Carried permanent aura reusable tools
+    for ait in list((w_sc or {}).get('items') or (state or {}).get('items') or []):
+        if not isinstance(ait, dict):
+            continue
+        if str(ait.get('usage_mode') or (ait.get('fields') or {}).get('使用模式') or '').strip() != 'reusable_tool':
+            continue
+        eff_a = str(ait.get('system_effect') or (ait.get('fields') or {}).get('系统效果') or '').strip()
+        ma = re.fullmatch(r'aura:([^:\r\n|]{2,12}):(L[1-2]):([^:\r\n|]{4,60})', eff_a)
+        if ma:
+            alv = 2 if ma.group(2) == 'L2' else 1
+            aname = str(ait.get('name') or ma.group(1)).strip()
+            cues.append(f"宿主随身「{aname}」（{ma.group(1)}：{ma.group(3)}）")
+            for h in sorted(cast_set):
+                _bump(h, alv, f"{aname}(随身L{alv})")
+
+    return levels, cues, per_char
 
 
 def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, include_points=False, intel_catalog=None, text=''):
@@ -1220,32 +1295,12 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         elif lev_parts:
             notes.append(f'宿主商业牵制态势：{"；".join(lev_parts)}（仅自然化入气场，禁直呼机制词）。')
 
-    # 长期常置/随身器物（aura:）零倒计时常驻氛围提示（仅在有匹配物件时入包，不占常态预算）
-    aura_cues = []
-    cast_now_sc = set((state or {}).get('cast') or ())
-    w_sc = (state or {}).get('world') if isinstance((state or {}).get('world'), dict) else (state or {})
-    deliv_sc = list((w_sc or {}).get('delivered_items') or [])
-    for dit in deliv_sc:
-        if not isinstance(dit, dict):
-            continue
-        tgt = str(dit.get('target') or (dit.get('fields') or {}).get('使用对象') or '').strip()
-        if tgt not in cast_now_sc:
-            continue
-        eff_d = str(dit.get('system_effect') or (dit.get('fields') or {}).get('系统效果') or '').strip()
-        ma = re.fullmatch(r'aura:([^:\r\n|]{2,12}):L[1-2]:([^:\r\n|]{4,60})', eff_d)
-        if ma:
-            aura_cues.append(f"{tgt}常置/随身「{dit.get('name') or ma.group(1)}」（{ma.group(1)}：{ma.group(2)}）")
-    for ait in list((w_sc or {}).get('items') or []):
-        if not isinstance(ait, dict):
-            continue
-        if str(ait.get('usage_mode') or (ait.get('fields') or {}).get('使用模式') or '').strip() != 'reusable_tool':
-            continue
-        eff_a = str(ait.get('system_effect') or (ait.get('fields') or {}).get('系统效果') or '').strip()
-        ma = re.fullmatch(r'aura:([^:\r\n|]{2,12}):L[1-2]:([^:\r\n|]{4,60})', eff_a)
-        if ma:
-            aura_cues.append(f"宿主随身「{ait.get('name') or ma.group(1)}」（{ma.group(1)}：{ma.group(2)}）")
+    # 长期常置/随身/同室扩香器物氛围（仅在有匹配物件时入包，不占常态预算，并与后台张力判定同源）
+    passive_aura_lv_map, aura_cues, _ = _collect_view_passive_auras(
+        state, (state or {}).get('cast') or (), (state or {}).get('location') or '',
+    )
     if aura_cues:
-        notes.append('长期常置/随身器物氛围：' + '；'.join(aura_cues[:3]) + '（可自然轻带出其气息或感官余韵，严禁口播数值或机制词）。')
+        notes.append('长期常置/随身/室内器物氛围：' + '；'.join(aura_cues[:4]) + '（可自然轻带出其气息或感官余韵，严禁口播数值或机制词）。')
 
     def _int_stat(raw_val, default=0):
         m = re.match(r'-?\d+', str(raw_val or ''))
@@ -1324,13 +1379,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         char_buffs = buff_map.get(name, [])
         tension_prof = {}
         if not remote:
-            has_aroma_here_sc = bool(location) and any(
-                isinstance(d, dict)
-                and d.get('location') == location
-                and str(d.get('system_effect') or '').strip() == 'deploy_device:aroma'
-                for d in ((state or {}).get('deployed_items') or ())
-            )
-            has_sens_sc = ic._sensual_buff_level(char_buffs, aroma_active=has_aroma_here_sc) >= 1
+            has_sens_sc = ic._sensual_buff_level(char_buffs, aroma_active=passive_aura_lv_map.get(name, 0)) >= 1
             tension_prof = ic.compute_tension_profile(
                 name,
                 cur_aff=aff,
@@ -3955,10 +4004,13 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             vig_brief_s2['hot'] = pub_hot
 
     buff_map_s2 = _parse_buffs_inline(memory_text)
-    active_buffs_s2 = {
-        cname: [f"{b['name']}(剩{b['turns']}轮)" for b in buff_map_s2[cname]]
-        for cname in cast_s2 if buff_map_s2.get(cname)
-    }
+    _, _, passive_aura_s2 = _collect_view_passive_auras(state, cast_s2, (state or {}).get('location') or '')
+    active_buffs_s2 = {}
+    for cname in cast_s2:
+        entries = [f"{b['name']}(剩{b['turns']}轮)" for b in (buff_map_s2.get(cname) or [])]
+        entries.extend(passive_aura_s2.get(cname) or [])
+        if entries:
+            active_buffs_s2[cname] = entries
     phys_s2 = (state or {}).get('physiology') if isinstance((state or {}).get('physiology'), dict) else {}
     latent_preg_s2 = [
         cname for cname in cast_s2

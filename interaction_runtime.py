@@ -735,18 +735,16 @@ def view(store, files=None):
     social_insight_hints = {}
     if 'social_insight' in set(mech.get('host_skills') or []):
         priv_v = str((intl_snap or {}).get('privacy') or 'open_public')
-        has_aroma_v = bool(location) and any(
-            isinstance(d, dict)
-            and d.get('location') == location
-            and str(d.get('system_effect') or '').strip() == 'deploy_device:aroma'
-            for d in ((bundle_state.get('items') or {}).get('deployed') or ())
-        )
+        aura_map_v, _ = engine.collect_passive_aura_map(bundle_state, active_cast=cast, location=location)
         for hn in save_store.HEROINES:
             hp_v = (bundle_state.get('panels') or {}).get(hn) or {}
             mind_v = (bundle_state.get('npc_mind') or {}).get(hn) or {}
             res_v = max(0, int(mind_v.get('resentment', 0) or 0))
             in_loc_v = ((presence.get(hn) or {}).get('location') == location)
-            has_sens_v = engine._sensual_buff_level(parsed_buffs.get(hn) or [], aroma_active=(in_loc_v and has_aroma_v)) >= 1
+            has_sens_v = engine._sensual_buff_level(
+                parsed_buffs.get(hn) or [],
+                aroma_active=(aura_map_v.get(hn, 0) if in_loc_v else 0),
+            ) >= 1
             tp_v = engine.compute_tension_profile(
                 hn,
                 cur_aff=hp_v.get('好感', 50),
@@ -1660,13 +1658,10 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
             mind = (bundle_state.get('npc_mind') or {}).get(recipient) or {}
             buffs_map = (bundle_state.get('buffs') or {}).get(recipient) or []
             p_loc_op = str((((bundle_state.get('presence') or {}).get('徐志北') or {}).get('location')) or '')
-            has_aroma_op = bool(p_loc_op) and any(
-                isinstance(d, dict)
-                and d.get('location') == p_loc_op
-                and str(d.get('system_effect') or '').strip() == 'deploy_device:aroma'
-                for d in ((bundle_state.get('items') or {}).get('deployed') or ())
+            aura_map_op, _ = ic_mod.collect_passive_aura_map(
+                bundle_state, active_cast=[recipient], location=p_loc_op,
             )
-            has_sens_op = ic_mod._sensual_buff_level(buffs_map, aroma_active=has_aroma_op) >= 1
+            has_sens_op = ic_mod._sensual_buff_level(buffs_map, aroma_active=aura_map_op.get(recipient, 0)) >= 1
             tp = ic_mod.compute_tension_profile(
                 recipient,
                 cur_aff=hp.get('好感', 50),

@@ -1989,5 +1989,125 @@ class ItemVisibilityAndOpsTests(unittest.TestCase):
         brief_aura = sc.compile_state_qualitative_brief(v_aura, (self.root / '存档/全局记忆库.txt').read_text(encoding='utf-8'))
         self.assertIn('温蜡秘香版《静物光影》', brief_aura)
 
+    def test_stage1_stage2_passive_stacking_and_room_aroma_aura_sync(self):
+        """Lv.3/Lv.4 passive descriptions stack prior tiers, and room aroma + permanent aura sync across Stage 1/2 & view/op."""
+        import save_store
+
+        # 1. Cumulative heroine passive descriptions
+        d3 = sc._heroine_passive_desc(3, remote=False, char_name='沈知韫')
+        self.assertIn('心防瓦解Lv.3', d3)
+        self.assertIn('认知欺诈滤镜', d3)
+        self.assertIn('嘴硬身软', d3)
+        self.assertIn('破绽' if '破绽' in d3 else '防线裂口', d3)
+
+        d3_rem = sc._heroine_passive_desc(3, remote=True, char_name='沈知韫')
+        self.assertIn('心防瓦解Lv.3', d3_rem)
+        self.assertIn('认知欺诈滤镜', d3_rem)
+        self.assertNotIn('防线裂口', d3_rem)
+
+        d4 = sc._heroine_passive_desc(4, remote=False, char_name='苏婉青')
+        self.assertIn('深渊支配Lv.4', d4)
+        self.assertIn('认知欺诈', d4)
+        self.assertIn('嘴硬身软', d4)
+        self.assertIn('洞察之瞳', d4)
+        self.assertIn('终盘支配指令权', d4)
+
+        # 2. Room-deployed deploy_device:aroma + delivered/carried aura: sync into Stage 1 & Stage 2
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['presence']['徐志北'] = {'location': '市中心顶层公寓', 'reason': '造访'}
+        st['presence']['苏婉青'] = {'location': '市中心顶层公寓', 'reason': '常住'}
+        st['presence']['徐念薇'] = {'location': '徐家主宅', 'reason': '常住'}
+        st['intimate']['privacy'] = 'locked_private'
+        st['mechanics']['host_skills'] = ['social_insight']
+        # Pick borderline 苏婉青 stats where has_buff=False -> neutral (approach=36<45),
+        # and has_buff=True -> coy_tension (approach=46>=45, inhibition=77>=60, tension=46>=38):
+        st['panels']['苏婉青'].update({'好感': 65, '羞耻': 85, '欲望': 20, '堕落': 0, '被动': 0})
+        st['npc_mind']['苏婉青']['resentment'] = 0
+        st['items']['deployed'] = []
+        st['items']['delivered'] = []
+        st['items']['active'] = [
+            {
+                'id': 'ITEM-954', 'name': '超薄暗纹丝袜礼盒', 'type': '永久性', 'category': 'sensual',
+                'status': '仓库中', 'target': '', 'usage_mode': 'gift', 'giftable': True, 'quantity': 1,
+                'desc': '暗纹提花丝袜礼盒。', 'system_effect': '',
+            },
+        ]
+        save_store.save_bundle(self.root, st, ly)
+        # Negative control: with NO aroma/aura, 苏婉青 is neutral (no 【表里拉扯】)
+        mem_ctrl = (self.root / '存档/全局记忆库.txt').read_text(encoding='utf-8')
+        brief_ctrl = sc.compile_state_qualitative_brief(ir.view(self.store), mem_ctrl)
+        self.assertNotIn('【表里拉扯】', brief_ctrl)
+
+        # Now seed room aroma (here + remote), delivered permanent aura, and carried reusable_tool aura
+        st['items']['deployed'] = [
+            {
+                'id': 'ITEM-951', 'name': '暗香沉木扩香仪', 'location': '市中心顶层公寓',
+                'spot': '床头柜暗格', 'system_effect': 'deploy_device:aroma', 'status': '已部署',
+            },
+            {
+                'id': 'ITEM-959', 'name': '远室冷杉香薰', 'location': '徐家主宅',
+                'spot': '窗台', 'system_effect': 'deploy_device:aroma', 'status': '已部署',
+            },
+        ]
+        st['items']['delivered'].insert(0, {
+            'id': 'ITEM-952', 'name': '沉香金丝发簪', 'type': '永久性', 'category': 'sensual',
+            'status': '已交付', 'target': '苏婉青', 'usage_mode': 'gift', 'giftable': True,
+            'desc': '苏婉青常戴的暗香金丝发簪。',
+            'system_effect': 'aura:幽香萦绕:L2:常置发间散发幽微暗香，缓和防备与拘谨',
+        })
+        st['items']['active'].append({
+            'id': 'ITEM-953', 'name': '琥珀秘香袖扣', 'type': '永久性', 'category': 'sensual',
+            'status': '仓库中', 'target': '', 'usage_mode': 'reusable_tool', 'giftable': False,
+            'quantity': 1, 'desc': '宿主随身佩戴的微醺袖扣。',
+            'system_effect': 'aura:袖间微醺:L1:随身轻缓微醺气息，拉近近距氛围',
+        })
+        save_store.save_bundle(self.root, st, ly)
+
+        mem_txt = (self.root / '存档/全局记忆库.txt').read_text(encoding='utf-8')
+        view_now = ir.view(self.store)
+
+        # Stage 1 qualitative brief surfaces room aroma + delivered aura + carried aura, and excludes remote room aroma
+        brief = sc.compile_state_qualitative_brief(view_now, mem_txt)
+        self.assertIn('本室常驻扩香「暗香沉木扩香仪」', brief)
+        self.assertIn('市中心顶层公寓·床头柜暗格', brief)
+        self.assertNotIn('远室冷杉香薰', brief)
+        self.assertIn('苏婉青常置/随身「沉香金丝发簪」', brief)
+        self.assertIn('宿主随身「琥珀秘香袖扣」', brief)
+        # Tension profile inside Stage 1 brief reflects has_buff=True (coy_tension -> 【表里拉扯】)
+        self.assertIn('【表里拉扯】', brief)
+
+        # Stage 2 settlement spec active_buffs includes all 3 permanent aura sources for 苏婉青
+        proj = {'text': '', 'current': None, 'index': [], 'transfers': {}, 'limits': {}}
+        rt = {'clock': {'day': 1, 'time': '21:00'}, 'memory_round': 1, 'phase': 'active'}
+        spec = sc.build_settlement_spec(
+            self.root, view_now, proj, '轻声凑近和她说话',
+            {'segment_id': '', 'option_id': 'CUSTOM'}, None,
+            {'raw': '轻声凑近和她说话', 'brackets': []},
+            {'kind': 'action', 'cost': 5}, rt, mem_txt, {}, {}, None,
+        )
+        s2_buffs = spec['user_context'].get('active_buffs') or {}
+        su_entries = s2_buffs.get('苏婉青') or []
+        self.assertTrue(any('暗香沉木扩香仪(同室扩香L1)' in x for x in su_entries), su_entries)
+        self.assertTrue(any('沉香金丝发簪(常置L2)' in x for x in su_entries), su_entries)
+        self.assertTrue(any('琥珀秘香袖扣(随身L1)' in x for x in su_entries), su_entries)
+
+        # Remove room aroma so ONLY delivered/carried aura remains; verify Stage 1, view social_insight_hints, and op_context STILL treat has_buff=True
+        st['items']['deployed'] = []
+        save_store.save_bundle(self.root, st, ly)
+        mem_txt2 = (self.root / '存档/全局记忆库.txt').read_text(encoding='utf-8')
+        view_aura_only = ir.view(self.store)
+        brief_aura_only = sc.compile_state_qualitative_brief(view_aura_only, mem_txt2)
+        self.assertNotIn('暗香沉木扩香仪', brief_aura_only)
+        self.assertIn('【表里拉扯】', brief_aura_only)
+        self.assertEqual(view_aura_only['social_insight_hints']['苏婉青']['tone'], 'open')
+
+        op_ctx = ir._describe_operation_context(
+            {'code': 'transfer_item', 'item_id': 'ITEM-954', 'recipient': '苏婉青', 'quantity': 1},
+            {'cast': ['苏婉青']},
+            st,
+            mem_txt2,
+        )
+        self.assertEqual(op_ctx['tension_quadrant'], 'coy_tension')
+
 if __name__ == '__main__':
     unittest.main()
