@@ -180,9 +180,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   let cache = { epoch: '', draft: '', pending: null, voice: true };
-  let prefs = { theme: 'neon', stageMode: 'galgame', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', thoughtMode: 'soft', confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, charGreetings: true, charGreetingVolume: 0.9, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
-  const revealedThoughtIds = new Set();
-  const collapsedThoughtIds = new Set();
+  let prefs = { theme: 'neon', stageMode: 'galgame', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', insightThoughts: true, confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, charGreetings: true, charGreetingVolume: 0.9, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
   let galgameAttachedThoughts = [];
   let lastViewportMobile = null;
   let snapshot = null, online = false, posting = false, polling = false, progressing = false;
@@ -381,7 +379,8 @@
     if (typeof p.readingDof === 'boolean') prefs.readingDof = p.readingDof;
     if (p.displayMode === 'staged' || p.displayMode === 'curtain') prefs.displayMode = p.displayMode;
     else if (p.displayMode === 'stream') prefs.displayMode = 'staged';
-    if (p.thoughtMode === 'soft' || p.thoughtMode === 'peek' || p.thoughtMode === 'host_only') prefs.thoughtMode = p.thoughtMode;
+    if (typeof p.insightThoughts === 'boolean') prefs.insightThoughts = p.insightThoughts;
+    else if (p.thoughtMode === 'host_only') prefs.insightThoughts = false;
     if (p.confirmMode === 'inline' || p.confirmMode === 'critical' || p.confirmMode === 'off') {
       prefs.confirmMode = p.confirmMode;
     } else if (legacyConfirmOff) {
@@ -1052,11 +1051,25 @@
   const isGalgameMobileActive = () => Boolean(
     (prefs.stageMode || 'galgame') === 'galgame' && isMobileViewport()
   );
-  const isHiddenNpcThoughtMsg = m => Boolean(
-    prefs.thoughtMode === 'host_only' && isNpcThoughtMsg(m)
-  );
+  const isHiddenNpcThoughtMsg = () => false;
+  function getNpcThoughtAccess(speaker) {
+    const who = String(speaker || '').trim();
+    const isHeroine = Boolean(who && PEOPLE.includes(who));
+    const cStats = isHeroine ? getLiveCharStats(who) : null;
+    const passiveLv = cStats?.passiveLv || 0;
+    const unlocked = passiveLv >= 1;
+    const enabled = prefs.insightThoughts !== false;
+    return { speaker: who, isHeroine, cStats, passiveLv, unlocked, enabled, canReveal: unlocked && enabled };
+  }
+  function hasAnyUnlockedInsight() {
+    return PEOPLE.some(name => (getLiveCharStats(name)?.passiveLv || 0) >= 1);
+  }
+  function insightAccessSig() {
+    const on = prefs.insightThoughts !== false ? '1' : '0';
+    return on + ':' + PEOPLE.map(n => ((getLiveCharStats(n)?.passiveLv || 0) >= 1 ? '1' : '0')).join('');
+  }
   const isSkippedFocalBeatMsg = m => Boolean(
-    isHiddenNpcThoughtMsg(m) || (isGalgameMobileActive() && isNpcThoughtMsg(m))
+    isGalgameMobileActive() && isNpcThoughtMsg(m)
   );
   function firstVisibleMessageIndex(msgs) {
     if (!Array.isArray(msgs) || !msgs.length) return 0;
@@ -1090,10 +1103,6 @@
     if (isGalgameMobileActive()) {
       for (let i = end; i >= 0; i -= 1) {
         if (!isNpcThoughtMsg(msgs[i])) return i;
-      }
-    } else if (prefs.thoughtMode === 'host_only') {
-      for (let i = end; i >= 0; i -= 1) {
-        if (!isHiddenNpcThoughtMsg(msgs[i])) return i;
       }
     }
     return end;
@@ -2526,7 +2535,6 @@
   }
   function collectAttachedNpcThoughts(msgs, curIdx) {
     if (!Array.isArray(msgs) || curIdx < 0 || curIdx >= msgs.length) return [];
-    if (prefs.thoughtMode === 'host_only') return [];
     const cur = msgs[curIdx];
     if (!cur || isNpcThoughtEl(cur)) return [];
     const curTurn = msgTurnPrefix(cur);
@@ -2566,38 +2574,26 @@
   }
 
   function ensureGalgameThoughtRail() {
-    const anchor = $('galgameBuffBar') || $('galgameTelemetryStrip');
-    if (!anchor || !anchor.parentNode) return $('galgameThoughtRail');
+    const msgBox = $('messages');
+    if (!msgBox || !msgBox.parentNode) return $('galgameThoughtRail');
     let rail = $('galgameThoughtRail');
     if (!rail) {
       rail = node('div', 'galgame-thought-rail');
       rail.id = 'galgameThoughtRail';
-      rail.setAttribute('aria-label', '角色心声旁轨');
+      rail.setAttribute('aria-label', '洞察心声副字幕');
       rail.hidden = true;
     }
-    if (rail.parentNode !== anchor.parentNode || rail.nextSibling !== anchor) {
-      anchor.parentNode.insertBefore(rail, anchor);
+    if (rail.parentNode !== msgBox.parentNode || msgBox.nextSibling !== rail) {
+      msgBox.parentNode.insertBefore(rail, msgBox.nextSibling);
     }
     return rail;
-  }
-
-  function syncStreamThoughtRevealed(thoughtId) {
-    const msgBox = $('messages');
-    if (!msgBox || !thoughtId) return;
-    const target = Array.from(msgBox.children || []).find(el => el?.dataset?.messageId === thoughtId);
-    if (!target) return;
-    target.dataset.renderKey = 'msg:' + thoughtId + ':tm:' + (prefs.thoughtMode || 'soft') + ':open';
-    target.classList.remove('is-peek-folded');
-    const btn = target.querySelector('.thought-peek-bar');
-    if (btn) btn.remove();
   }
 
   function renderGalgameThoughtRail(items = galgameAttachedThoughts) {
     const rail = ensureGalgameThoughtRail();
     if (!rail) return;
     const hasStory = Boolean(snapshot?.playback?.segment_id || hasPreviewNodes());
-    const mode = prefs.thoughtMode || 'soft';
-    const activeRail = isGalgameMobileActive() && hasStory && mode !== 'host_only' && Array.isArray(items) && items.length > 0;
+    const activeRail = isGalgameMobileActive() && hasStory && Array.isArray(items) && items.length > 0;
     if (!activeRail) {
       rail.hidden = true;
       if (rail.dataset.sig) {
@@ -2606,18 +2602,9 @@
       }
       return;
     }
-    const resolved = items.map(it => {
-      const speaker = it.speaker || '';
-      const cStats = (speaker && PEOPLE.includes(speaker)) ? getLiveCharStats(speaker) : null;
-      const passiveLv = cStats?.passiveLv || 0;
-      const autoInsight = mode === 'peek' && passiveLv >= 1;
-      const expanded = mode === 'soft'
-        ? !collapsedThoughtIds.has(it.id)
-        : (autoInsight ? !collapsedThoughtIds.has(it.id) : revealedThoughtIds.has(it.id));
-      return { ...it, speaker, cStats, autoInsight, expanded };
-    });
-    const sig = mode + '|' + resolved.map(x =>
-      x.id + ':' + (x.expanded ? '1' : '0') + ':' + (x.autoInsight ? 'i1' : 'i0') + ':' + x.text.length
+    const resolved = items.map(it => ({ ...it, ...getNpcThoughtAccess(it.speaker) }));
+    const sig = resolved.map(x =>
+      x.id + ':' + (x.canReveal ? '1' : (x.unlocked ? 'off' : 'lock')) + ':' + x.text.length
     ).join('|');
     rail.hidden = false;
     if (rail.dataset.sig === sig) return;
@@ -2625,63 +2612,29 @@
     const railLoreSeen = new Set();
     const frag = [];
     for (const item of resolved) {
-      if (!item.expanded) {
-        const pillLabel = mode === 'soft'
-          ? `💭 ${item.speaker || '她'} · 心声（已收起）`
-          : `💭 ${item.speaker || '她'} · 心绪微动（选看）`;
-        const pill = node('button', 'gal-thought-pill', pillLabel);
-        pill.type = 'button';
-        pill.dataset.thoughtId = item.id;
-        if (item.speaker) pill.dataset.speaker = item.speaker;
-        pill.setAttribute('aria-expanded', 'false');
-        pill.onclick = ev => {
-          ev.stopPropagation();
-          haptic(6);
-          uiCue('tap');
-          revealedThoughtIds.add(item.id);
-          collapsedThoughtIds.delete(item.id);
-          syncStreamThoughtRevealed(item.id);
-          renderGalgameThoughtRail(galgameAttachedThoughts);
-        };
-        frag.push(pill);
-      } else {
-        const bubble = node('section', 'gal-thought-bubble' + (item.autoInsight ? ' is-insight' : ''));
-        bubble.dataset.thoughtId = item.id;
-        if (item.speaker) bubble.dataset.speaker = item.speaker;
-        bubble.setAttribute('aria-label', (item.speaker || '她') + '的心声');
-        bubble.onclick = ev => {
-          ev.stopPropagation();
-          if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
-        };
-        const head = node('div', 'gal-thought-head');
-        const headLeft = node('div', 'gal-thought-head-left');
-        headLeft.append(
-          node('span', 'gal-thought-icon', '💭'),
-          node('span', 'gal-thought-speaker', item.speaker || '她'),
-          node('span', 'gal-thought-tag', '心声')
-        );
-        if (item.autoInsight) {
-          headLeft.append(node('span', 'gal-thought-insight-badge', '洞悉'));
-        }
-        const closeBtn = node('button', 'gal-thought-collapse-btn', '收起');
-        closeBtn.type = 'button';
-        closeBtn.setAttribute('aria-label', '收起心声浮泡');
-        closeBtn.onclick = ev => {
-          ev.stopPropagation();
-          haptic(6);
-          uiCue('tap');
-          if (mode === 'peek' && !item.autoInsight) {
-            revealedThoughtIds.delete(item.id);
-          } else {
-            collapsedThoughtIds.add(item.id);
-          }
-          renderGalgameThoughtRail(galgameAttachedThoughts);
-        };
-        head.append(headLeft, closeBtn);
-        const body = node('div', 'gal-thought-body');
+      if (item.canReveal) {
+        const echo = node('div', 'gal-thought-echo');
+        echo.dataset.thoughtId = item.id;
+        if (item.speaker) echo.dataset.speaker = item.speaker;
+        echo.setAttribute('aria-label', (item.speaker || '她') + '的洞察心声');
+        const who = node('div', 'gal-thought-echo-who', (item.speaker || '她') + ' · 洞察心声');
+        const body = node('div', 'gal-thought-echo-text');
         appendNpcRichText(body, item.text, item.speaker, 'thought', item.cStats, railLoreSeen);
-        bubble.append(head, body);
-        frag.push(bubble);
+        echo.append(who, body);
+        frag.push(echo);
+      } else {
+        const traceText = !item.unlocked
+          ? (item.isHeroine ? `${item.speaker}心绪暗涌 · 需 Lv.1 洞察之瞳` : `${item.speaker || '对方'}心绪未明`)
+          : `${item.speaker || '她'}心绪暗涌 · 洞察已关`;
+        const trace = node('div', 'gal-thought-trace' + (item.unlocked ? ' is-muted' : ' is-locked'));
+        trace.dataset.thoughtId = item.id;
+        if (item.speaker) trace.dataset.speaker = item.speaker;
+        trace.setAttribute('aria-label', traceText);
+        trace.append(
+          node('span', 'gal-thought-trace-dot'),
+          node('span', 'gal-thought-trace-label', traceText)
+        );
+        frag.push(trace);
       }
     }
     rail.replaceChildren(...frag);
@@ -2887,6 +2840,35 @@
     }
     if (fullBtn) {
       fullBtn.hidden = !(galgameExpanded && (isPortrait || !!still));
+    }
+
+    // Quick Insight toggle on telemetry hairline (appears once any heroine unlocks Lv.1 洞察之瞳)
+    const rightBar = strip?.querySelector('.galgame-hairline-right');
+    if (rightBar) {
+      let insightBtn = $('galgameInsightToggle');
+      if (!insightBtn) {
+        insightBtn = node('button', 'galgame-text-btn galgame-insight-btn', '洞察');
+        insightBtn.id = 'galgameInsightToggle';
+        insightBtn.type = 'button';
+        insightBtn.onclick = ev => {
+          ev.stopPropagation();
+          haptic(6);
+          uiCue('tap');
+          prefs.insightThoughts = prefs.insightThoughts === false;
+          savePrefs();
+          segmentDomCache.clear();
+          signature = '';
+          render();
+          toast(prefs.insightThoughts ? '洞察之瞳 · 心声显影已开启' : '洞察之瞳 · 心声显影已关闭');
+        };
+        rightBar.insertBefore(insightBtn, $('galgameBriefBtn') || rightBar.firstChild);
+      }
+      const anyUnlocked = hasAnyUnlockedInsight();
+      const insightOn = prefs.insightThoughts !== false;
+      insightBtn.hidden = !anyUnlocked;
+      insightBtn.classList.toggle('is-active', anyUnlocked && insightOn);
+      insightBtn.setAttribute('aria-pressed', String(anyUnlocked && insightOn));
+      insightBtn.title = insightOn ? '洞察之瞳已开启 · 点此暂时隐藏心声' : '洞察之瞳已关闭 · 点此开启心声显影';
     }
 
     // Inline Galgame Buff & Status Strip (sits directly above telemetry strip, hidden when empty)
@@ -5696,7 +5678,7 @@
       if (!chunk) continue;
       const subMatch = /^[｛{]([^｜|}\r\n]+)[｜|]([^｝}\r\n]+)[｝}]$/.exec(chunk);
       if (subMatch) {
-        const ruby = node('ruby', 'subtext-ruby' + ((prefs.thoughtMode || 'soft') === 'peek' ? '' : ' is-decoded'));
+        const ruby = node('ruby', 'subtext-ruby is-decoded');
         ruby.tabIndex = 0;
         ruby.setAttribute('role', 'button');
         ruby.setAttribute('aria-label', '点击透视或收起潜台词');
@@ -5837,13 +5819,8 @@
     const isThought = kind === 'thought';
     const isNpcAction = !isPlayer && kind === 'action';
     const isCompactHead = isNpcAction || isThought;
-    const speakerPassiveLv = (!isPlayer && isThought && speaker && PEOPLE.includes(speaker))
-      ? (getLiveCharStats(speaker)?.passiveLv || 0)
-      : 0;
-    const isPeekFolded = Boolean(
-      isThought && !isPlayer && !opts.inHistory && prefs.thoughtMode === 'peek'
-      && speakerPassiveLv < 1 && !revealedThoughtIds.has(id)
-    );
+    const thoughtAccess = (!isPlayer && isThought) ? getNpcThoughtAccess(speaker) : null;
+    const isInsightLocked = Boolean(thoughtAccess && !thoughtAccess.canReveal);
     const whisper = !isPlayer && kind === 'dialogue' && isWhisperLine(text);
     const charHasImg = Boolean(speaker && (kind === 'dialogue' || kind === 'action' || isThought) && hasCharacterPortrait(speaker));
     const noAvatarCls = (!isPlayer && (kind === 'dialogue' || kind === 'action' || isThought) && !charHasImg) ? ' no-avatar' : '';
@@ -5854,7 +5831,7 @@
       : (isLiveTurn && focusHero ? getLiveCharStats(focusHero) : null);
     const el = node(
       'article',
-      'msg ' + kind + (isPlayer ? ' player' : '') + noAvatarCls + (whisper ? ' is-whisper' : '') + (isPeekFolded ? ' is-peek-folded' : '') + (opts.isPreview ? ' is-preview' : '') + (opts.isHistoricTurn ? ' is-historic' : '')
+      'msg ' + kind + (isPlayer ? ' player' : '') + noAvatarCls + (whisper ? ' is-whisper' : '') + (isInsightLocked ? ' is-insight-locked' : '') + (opts.isPreview ? ' is-preview' : '') + (opts.isHistoricTurn ? ' is-historic' : '')
     );
     const canVoiceMsg = !opts.isPlayerInput && (kind === 'narration' || kind === 'dialogue' || kind === 'action')
       && Boolean(resolveVoiceSpeaker({ kind, speaker: kind === 'narration' ? '' : speaker, text, isPlayerInput: opts.isPlayerInput }));
@@ -5865,9 +5842,11 @@
       el._thoughtMeta = { id, speaker: speaker || '', text: String(text || '') };
     }
     el.dataset.renderKey = isThought
-      ? ('msg:' + id + ':tm:' + (prefs.thoughtMode || 'soft') + (revealedThoughtIds.has(id) ? ':open' : ''))
+      ? ('msg:' + id + ':ins:' + (isPlayer ? 'host' : (thoughtAccess.canReveal ? 'open' : (thoughtAccess.unlocked ? 'off' : 'lock'))))
       : ('msg:' + id + voiceRenderTag);
-    el.dataset.msgTextSig = kind + '|' + (speaker || '') + '|' + String(text || '').slice(0, 120) + '|' + String(text || '').length;
+    el.dataset.msgTextSig = isInsightLocked
+      ? ('thought|' + (speaker || '') + '|locked|' + String(text || '').length)
+      : (kind + '|' + (speaker || '') + '|' + String(text || '').slice(0, 120) + '|' + String(text || '').length);
     if (speaker) el.dataset.speaker = speaker;
     if (cStats && isLiveTurn) {
       if (cStats.desire >= 85 || cStats.orgasm >= 75 || cStats.hasFluidLock) el.dataset.arousal = 'peak';
@@ -6077,23 +6056,18 @@
     const textEl = node('div', 'text');
     if (isPlayer) {
       appendPlayerRichText(textEl, text, opts.loreSeen);
+    } else if (isInsightLocked) {
+      const traceMsg = !thoughtAccess.unlocked
+        ? (thoughtAccess.isHeroine ? '心绪暗涌，暂难窥透 · 需 Lv.1 洞察之瞳' : '心绪隐于眉眼之间，暂难窥透')
+        : '心绪暗涌 · 洞察心声已关闭';
+      const traceSpan = node('span', 'thought-locked-trace');
+      traceSpan.append(
+        node('span', 'gal-thought-trace-dot'),
+        node('span', '', traceMsg)
+      );
+      textEl.append(traceSpan);
     } else {
       appendNpcRichText(textEl, text, speaker, kind, cStats, opts.loreSeen);
-    }
-    if (isPeekFolded) {
-      const peekBtn = node('button', 'thought-peek-bar', '…… ' + (speaker || '她') + '心绪微动 · 轻触窥视心声');
-      peekBtn.type = 'button';
-      peekBtn.setAttribute('aria-expanded', 'false');
-      peekBtn.onclick = e => {
-        e.stopPropagation();
-        haptic(6);
-        revealedThoughtIds.add(id);
-        el.dataset.renderKey = 'msg:' + id + ':tm:' + (prefs.thoughtMode || 'soft') + ':open';
-        el.classList.remove('is-peek-folded');
-        peekBtn.setAttribute('aria-expanded', 'true');
-        peekBtn.remove();
-      };
-      el.append(peekBtn);
     }
     el.append(textEl);
     return el;
@@ -6248,7 +6222,7 @@
       if (canCacheTurn) {
         const seenSig = Array.from(seenCharSlot.entries()).map(([k, v]) => k + '=' + v).join(',');
         const everSig = Array.from(everSeenCharPlate).sort().join(',');
-        cacheKey = t.id + '|' + t.messages.length + '|' + (t.handoff || '') + '|' + (t.settlement ? '1' : '0') + '|' + (prefs.thoughtMode || 'soft')
+        cacheKey = t.id + '|' + t.messages.length + '|' + (t.handoff || '') + '|' + (t.settlement ? '1' : '0') + '|' + insightAccessSig()
           + '|' + turnLoc + '|' + prevKind + '|' + lastPlateLoc + '|' + seenSig + '|' + everSig;
         const cached = segmentDomCache.get(cacheKey);
         if (cached) {
@@ -6301,7 +6275,6 @@
       turnMessages.forEach((m, i) => {
         if (filter === 'settlement') return;
         if (filter === 'dialogue' && m.kind !== 'dialogue') return;
-        if (!inHistory && prefs.thoughtMode === 'host_only' && m.kind === 'thought' && m.speaker !== '徐志北') return;
 
         if (includePlates && (m.kind === 'dialogue' || m.kind === 'action') && m.speaker && m.speaker !== '徐志北' && hasCharacterPortrait(m.speaker)) {
           const asset = resolveCharacterAsset(m.speaker, {
@@ -6387,7 +6360,6 @@
       const isRetainedErr = readerPv === retainedPreview && !active() && ['failed', 'interrupted'].includes(readerPv.status);
       const isRetainedRev = readerPv === retainedPreview && readerPv.status === 'awaiting_review';
       visible.forEach((m, i) => {
-        if (!inHistory && prefs.thoughtMode === 'host_only' && m.kind === 'thought' && m.speaker !== '徐志北') return;
         const showNarrationMark = m.kind !== 'narration' ? true : prevKind !== 'narration';
         const isLast = i === visible.length - 1;
         const previewTag = isLast
@@ -7352,7 +7324,7 @@
       '被动': {
         title: '定向支配被动',
         subtitle: '以主角经验值刻下的专属心理支配阶梯',
-        effect: 'Lv.1 洞察之瞳（捕捉动态破绽与隐性余韵、高羞耻>70试探破冰额外降羞-1、凝视镜显示战术雷达、迷雾模式自动揭开心声）；Lv.2 认知欺诈滤镜（越界掉好感减半，与道具/杠杆共享 75% 减免封顶且保底 -1）；Lv.3 心防瓦解（焦虑/劳作耗体 ×2、剧烈抗拒耗体 ×1.5、体倦 <60 活跃 C 降羞 -1、湿润 +25%、开发 +20%、欲拒还迎底线 -5）；Lv.4 深渊支配（侵蚀系数 ×0.7 升级即时压实、活跃 C 降羞 -2、同质化回合2保留 75%、豁免完好防线拦截、私密礼赠免强拒、同频临界降至 65）。',
+        effect: 'Lv.1 洞察之瞳（解锁该女主心声显影并可自由开关、捕捉动态破绽与隐性余韵、高羞耻>70试探破冰额外降羞-1、凝视镜显示战术雷达）；Lv.2 认知欺诈滤镜（越界掉好感减半，与道具/杠杆共享 75% 减免封顶且保底 -1）；Lv.3 心防瓦解（焦虑/劳作耗体 ×2、剧烈抗拒耗体 ×1.5、体倦 <60 活跃 C 降羞 -1、湿润 +25%、开发 +20%、欲拒还迎底线 -5）；Lv.4 深渊支配（侵蚀系数 ×0.7 升级即时压实、活跃 C 降羞 -2、同质化回合2保留 75%、豁免完好防线拦截、私密礼赠免强拒、同频临界降至 65）。',
         gain: '消耗主角「经验值」在下方被动卡片零体力逐阶解锁（20 / 50 / 90 / 150），每次升阶同时永久奖主角 +1 魅力。',
         loss: '永久生效，不会降级。'
       },
@@ -9784,13 +9756,17 @@
           controls();
           toast(v === 'staged' ? '已设为先幕后结（主幕完稿即揭幕）' : '已设为全等幕布（全程落盘后揭幕）');
         }),
-        mkSwitchRow('角色心声展现', '单句焦点下女主心声挂载于立绘上方旁轨（不占主拍）；直显柔雾同屏对照，迷雾窥视点胶囊选看，仅看主角隐藏旁轨', [['soft', '直显柔雾'], ['peek', '迷雾窥视'], ['host_only', '仅看主角']], prefs.thoughtMode || 'soft', v => {
-          prefs.thoughtMode = v;
+        mkSwitchRow('洞察之瞳 · 心声显影', '女主被动解锁 Lv.1「洞察之瞳」后可自由开关其内心独白；未解锁或关闭时仅留不可点击的心声微痕（主角心声不受影响）', [['on', '开启显影'], ['off', '暂时隐藏']], prefs.insightThoughts !== false ? 'on' : 'off', v => {
+          prefs.insightThoughts = v === 'on';
           savePrefs();
           segmentDomCache.clear();
           signature = '';
           render();
-          toast(v === 'soft' ? '心声设为直显柔雾' : (v === 'peek' ? '心声设为迷雾窥视（轻触展开）' : '已隐藏NPC心声（编年史可复盘）'));
+          if (hasAnyUnlockedInsight()) {
+            toast(prefs.insightThoughts ? '洞察之瞳 · 心声显影已开启' : '洞察之瞳 · 心声显影已关闭');
+          } else {
+            toast(prefs.insightThoughts ? '已设为开启（女主解锁 Lv.1 洞察之瞳后生效）' : '已设为隐藏（女主解锁 Lv.1 洞察之瞳后生效）');
+          }
         }),
         mkSwitchRow('主角戏份风格', '自然流畅允许连贯对话、全幕动作与真实生理/内心反应；克制忠实收紧至≤5句原意台词；仅动作禁主角台词', [['natural', '自然流畅'], ['faithful', '克制忠实'], ['silent', '仅动作']], curProtagStyle, async v => {
           if (backendPrefBusy) return;
@@ -11360,7 +11336,7 @@
     const vaSig = va
       ? '|va:' + Object.keys(va.scenes || {}).sort().join(',') + '/' + Object.entries(va.characters || {}).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => k + ':' + Object.keys(v || {}).sort().join(',')).join(';')
       : '';
-    const sig = cache.epoch + ':' + (prefs.cinemaPlates ? 'P1' : 'P0') + ':' + activeVoiceTier + ':' + history.map(t => t.id + ':' + t.messages.length + ':' + (t.handoff || '') + ':' + !!t.settlement).join('|') + pvSig + hpSig + vaSig;
+    const sig = cache.epoch + ':' + (prefs.cinemaPlates ? 'P1' : 'P0') + ':' + activeVoiceTier + ':ins:' + insightAccessSig() + ':' + history.map(t => t.id + ':' + t.messages.length + ':' + (t.handoff || '') + ':' + !!t.settlement).join('|') + pvSig + hpSig + vaSig;
     if (sig !== signature) {
       const stream = $('stream');
       const near = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 140;
@@ -11811,8 +11787,6 @@
       lastEffectSegmentId = '';
       shopCatalog = null;
       shopError = '';
-      revealedThoughtIds.clear();
-      collapsedThoughtIds.clear();
       galgameAttachedThoughts = [];
       stopVoice();
       clearAudioCache();
@@ -12089,13 +12063,6 @@
         readerPv.revealed += 1;
         if (isGalgameMobileActive()) {
           readerPv.revealed = packGalgameRevealed(readerPv.messages, readerPv.revealed);
-        } else {
-          while (
-            readerPv.revealed < readerPv.messages.length
-            && isHiddenNpcThought(readerPv.messages[readerPv.revealed - 1])
-          ) {
-            readerPv.revealed += 1;
-          }
         }
         render();
         latest();
@@ -12193,21 +12160,6 @@
             });
           }
           break;
-        }
-      } else {
-        while (!completed && prefs.thoughtMode === 'host_only' && stepGuard < 12) {
-          stepGuard += 1;
-          const seg = (fresh?.history || []).find(t => t.id === p.segment_id) || fresh?.history?.[0];
-          const newlyRevealed = seg?.messages?.[revealed - 1];
-          if (!isHiddenNpcThought(newlyRevealed)) break;
-          if (revealed < p.total) {
-            revealed += 1;
-            fresh = await api('live/progress', { save_epoch: cache.epoch, segment_id: p.segment_id, revealed, completed: false, compact: true });
-          } else {
-            completed = true;
-            fresh = await api('live/progress', { save_epoch: cache.epoch, segment_id: p.segment_id, revealed: p.total, completed: true, compact: true });
-            break;
-          }
         }
       }
       absorb(fresh);
@@ -12764,7 +12716,7 @@
       if ($('historyDialog') && !$('historyDialog').open) $('historyDialog').showModal();
       return;
     }
-    if (e.target.closest('button,a,input,textarea,select,summary,details,.is-ink-drying,.subtext-ruby,.gal-thought-bubble,.gal-thought-pill') || getSelection()?.toString()) return;
+    if (e.target.closest('button,a,input,textarea,select,summary,details,.is-ink-drying,.subtext-ruby') || getSelection()?.toString()) return;
     if ($('lorePopover') && !$('lorePopover').hidden) {
       closeLorePopover();
       return;
