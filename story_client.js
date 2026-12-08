@@ -2893,6 +2893,12 @@
     renderGalgameThoughtRail(galgameAttachedThoughts);
   }
 
+  function hasHostSkill(w, skillId) {
+    const list = w?.host_skills;
+    if (!Array.isArray(list)) return false;
+    return list.some(s => (typeof s === 'string' ? s === skillId : Boolean(s && s.id === skillId && s.unlocked)));
+  }
+
   function buildSigilSvg(kind) {
     const svg = svgEl('svg', { viewBox: '0 0 20 20', class: 'gal-sigil-svg', 'aria-hidden': 'true' });
     const stroke = { fill: 'none', stroke: 'currentColor', 'stroke-width': '1.55', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
@@ -2921,6 +2927,14 @@
       svg.append(svgEl('path', { ...stroke, d: 'M6.6 4.4 10 7.4l3.4-3 2.4 2.2-2.2 2.4v6.6H6.4V9L4.2 6.6l2.4-2.2Z' }));
     } else if (kind === 'trace') {
       svg.append(svgEl('path', { ...stroke, d: 'M4.8 10.4c1.6-2.2 3.8-2.2 5.2-.4 1.4-1.8 3.6-1.8 5.2.4-1.7 2.5-3.9 3.6-5.2 3.6s-3.5-1.1-5.2-3.6Z' }));
+    } else if (kind === 'shield') {
+      svg.append(svgEl('path', { ...stroke, d: 'M10 3.2 15.8 5.4v4.4c0 3.4-2.4 5.9-5.8 7-3.4-1.1-5.8-3.6-5.8-7V5.4L10 3.2Z' }));
+      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.3', d: 'M7.5 10.2 9.4 12l3.4-3.6' }));
+    } else if (kind === 'chess') {
+      svg.append(svgEl('path', { ...stroke, d: 'M10 3.4v12.8M5.2 16.4h9.6M4.8 7.6h10.4' }));
+      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.3', d: 'M4.8 7.6 3.5 11h2.6L4.8 7.6Zm10.4 0-1.3 3.4h2.6l-1.3-3.4Z' }));
+    } else if (kind === 'crown') {
+      svg.append(svgEl('path', { ...stroke, d: 'M3.8 14.8 5 6.8l3.2 3L10 5.4l1.8 4.4 3.2-3 1.2 8H3.8Z' }));
     } else if (kind === 'more') {
       svg.append(svgEl('path', { ...stroke, d: 'M10 5.5v9M5.5 10h9' }));
     } else {
@@ -3139,8 +3153,53 @@
       });
     }
 
+    const maxVigStage = Math.max(0, ...(w.vigilance?.targets || []).map(t => Number(t.vigilance) || 0));
+    const privStage = String(im.privacy || '');
+    if (hasHostSkill(w, 'stealth_cover') && (['thin_wall', 'under_cover', 'semi_open', 'open_public'].includes(privStage) || maxVigStage >= 30)) {
+      push('✦ 暗线风声掩护', '隔墙声响-25% · 异常警惕-25% · 遭遇脚步或旁人回眸可借位遮掩化险为夷', 'is-aroma', {
+        id: 'skill:stealth_cover',
+        shortTitle: '风声掩护',
+        icon: 'shield',
+        badge: '隐',
+        category: '暗线护航',
+        tier: 'aura'
+      });
+    }
+    if (hasHostSkill(w, 'social_insight') && (stageCtx.cast || []).length >= 2) {
+      push('✦ 局势斡旋控场', '多人同席可借体面借口自然支开旁人制造独处；试探或送礼遇冷亦可顺水推舟圆场', 'is-ease', {
+        id: 'skill:social_insight',
+        shortTitle: '局势斡旋',
+        icon: 'chess',
+        badge: '控场',
+        category: '社交控场',
+        tier: 'aura'
+      });
+    }
+
     for (const who of watchHeroes) {
       const pfx = multiHero ? (who.slice(-2) + '·') : '';
+      const hStats = getLiveCharStats(who);
+      if (hStats && hStats.passiveLv >= 4) {
+        push(`♛ ${pfx}深渊支配 Lv.4`, '终盘支配指令权生效：独处/私密场下达姿态、着装与亲密配合指令，她会压下矜持低声顺从', 'is-peak', {
+          id: `passive:${who}:lv4`,
+          shortTitle: `${pfx}深渊支配`,
+          icon: 'crown',
+          badge: 'Lv.4',
+          category: '终盘支配',
+          tier: 'core',
+          speaker: who
+        });
+      } else if (hStats && hStats.passiveLv >= 3) {
+        push(`✦ ${pfx}心防瓦解 Lv.3`, '嘴硬身软质变生效：轻触敏感处即泛热发软、不躲反迎，湿润+25%且半私密暗触难生决绝抗拒', 'is-intimate', {
+          id: `passive:${who}:lv3`,
+          shortTitle: `${pfx}心防瓦解`,
+          icon: 'mind',
+          badge: 'Lv.3',
+          category: '心防质变',
+          tier: 'aura',
+          speaker: who
+        });
+      }
       for (const b of characterBuffList(w, who)) {
         if (!b || !b.name) continue;
         const hasTurns = Number.isFinite(Number(b.turns));
@@ -3632,11 +3691,59 @@
     }
   }
 
-  function populateQuickChipsInto(bar, heldIds, catalog, sensualItems, isSheetBar, keepsakes = [], castHere = []) {
+  function collectSkillActionChips(w, castHere = []) {
+    if (!w || typeof w !== 'object') return [];
+    const out = [];
+    const presentHeroines = (castHere || []).filter(n => PEOPLE.includes(n));
+    const maxVig = Math.max(0, ...(w.vigilance?.targets || []).map(t => Number(t.vigilance) || 0));
+    const priv = String(w.intimate?.privacy || '');
+
+    if (hasHostSkill(w, 'social_insight') && (castHere || []).length >= 2) {
+      out.push({
+        id: 'sk:social_insight',
+        cls: 'is-skill',
+        label: '◈ 局势斡旋：支开旁人',
+        title: '借助「局势斡旋」以得体家事由头支开旁人，自然制造独处机会',
+        snippet: '（借局势斡旋顺势寻个得体由头，不动声色支开旁人、留出独处空间）'
+      });
+    }
+    if (hasHostSkill(w, 'stealth_cover') && (['thin_wall', 'under_cover', 'semi_open', 'open_public'].includes(priv) || maxVig >= 30)) {
+      out.push({
+        id: 'sk:stealth_cover',
+        cls: 'is-skill is-stealth',
+        label: '◈ 风声掩护：借位暗触',
+        title: '借助「暗线风声掩护」利用视线死角与控声遮掩，在隐秘处从容试探而不露破绽',
+        snippet: '（借暗线风声掩护利用视线死角与控声遮掩，在隐秘处从容试探而不露破绽）'
+      });
+    }
+    const lv4Hero = presentHeroines.find(n => (getLiveCharStats(n)?.passiveLv || 0) >= 4);
+    const lv3Hero = presentHeroines.find(n => (getLiveCharStats(n)?.passiveLv || 0) >= 3);
+    if (lv4Hero && !(priv === 'open_public' && (castHere || []).length >= 2)) {
+      out.push({
+        id: 'sk:lv4:' + lv4Hero,
+        cls: 'is-skill is-dom',
+        label: `♛ 深渊支配：${lv4Hero.slice(-2)}服从指令`,
+        title: `对已达 Lv.4「深渊支配」的${lv4Hero}下达姿态、着装或亲密顺从指令`,
+        snippet: `（压低声音，以深渊支配之势向${lv4Hero}下达贴身姿态与顺从指令：）`
+      });
+    } else if (lv3Hero) {
+      out.push({
+        id: 'sk:lv3:' + lv3Hero,
+        cls: 'is-skill is-intimate',
+        label: `✦ 心防瓦解：试探${lv3Hero.slice(-2)}`,
+        title: `对已达 Lv.3「心防瓦解」的${lv3Hero}轻触敏感处，触发嘴硬身软质变反应`,
+        snippet: `（借心防瓦解之势贴近${lv3Hero}，指尖顺势轻掠她的敏感处，试探她嘴硬身软的反应）`
+      });
+    }
+    return out;
+  }
+
+  function populateQuickChipsInto(bar, heldIds, catalog, sensualItems, isSheetBar, keepsakes = [], castHere = [], skillChips = []) {
     if (!bar) return;
     const sIds = (sensualItems || []).map(x => x.id + ':' + x.name).join(',');
     const kIds = (keepsakes || []).slice(0, 2).map(k => (k.id || '') + ':' + (k.name || '') + ':' + (castHere.includes(k.owner) ? '1' : '0')).join(',');
-    const sig = heldIds.join(',') + '|' + sIds + '|' + kIds + (isSheetBar ? ':s' : ':b');
+    const skIds = (skillChips || []).map(x => x.id).join(',');
+    const sig = heldIds.join(',') + '|' + sIds + '|' + kIds + '|' + skIds + (isSheetBar ? ':s' : ':b');
     if (bar.dataset.sig === sig && bar.childElementCount > 0) return;
     bar.dataset.sig = sig;
     bar.replaceChildren();
@@ -3677,6 +3784,14 @@
     domChip.onclick = () => insertChipSnippet('（强势压迫授权）', isSheetBar);
 
     bar.append(actChip, thChip, shopCustomChip, domChip);
+
+    for (const sk of (skillChips || [])) {
+      const chip = node('button', 'bracket-chip ' + (sk.cls || 'is-skill'), sk.label);
+      chip.type = 'button';
+      if (sk.title) chip.title = sk.title;
+      chip.onclick = () => insertChipSnippet(sk.snippet, isSheetBar);
+      bar.append(chip);
+    }
 
     for (const item of (sensualItems || [])) {
       const chip = node('button', 'bracket-chip is-sensual', '✦ 道具：' + item.name);
@@ -3736,9 +3851,10 @@
     const sensual = heldSensualItems(w);
     const keepsakes = Array.isArray(w?.intimate?.keepsakes) ? w.intimate.keepsakes : [];
     const castHere = Array.isArray(w?.cast) ? w.cast : [];
-    populateQuickChipsInto($('bracketChips'), heldIds, catalog, sensual, false, keepsakes, castHere);
+    const skillChips = collectSkillActionChips(w, castHere);
+    populateQuickChipsInto($('bracketChips'), heldIds, catalog, sensual, false, keepsakes, castHere, skillChips);
     if (forceSheet || composerSheetOpen || $('sheetQuickChips')) {
-      populateQuickChipsInto($('sheetQuickChips'), heldIds, catalog, sensual, true, keepsakes, castHere);
+      populateQuickChipsInto($('sheetQuickChips'), heldIds, catalog, sensual, true, keepsakes, castHere, skillChips);
     }
   }
 
@@ -7623,7 +7739,7 @@
       '被动': {
         title: '定向支配被动',
         subtitle: '以主角经验值刻下的专属心理支配阶梯',
-        effect: 'Lv.1 洞察之瞳（解锁该女主心声显影并可自由开关、捕捉动态破绽与隐性余韵、高羞耻>70试探破冰额外降羞-1、凝视镜显示战术雷达）；Lv.2 认知欺诈滤镜（越界掉好感减半，与道具/杠杆共享 75% 减免封顶且保底 -1）；Lv.3 心防瓦解（焦虑/劳作耗体 ×2、剧烈抗拒耗体 ×1.5、体倦 <60 活跃 C 降羞 -1、湿润 +25%、开发 +20%、欲拒还迎底线 -5）；Lv.4 深渊支配（侵蚀系数 ×0.7 升级即时压实、活跃 C 降羞 -2、同质化回合2保留 75%、豁免完好防线拦截、私密礼赠免强拒、同频临界降至 65）。',
+        effect: 'Lv.1 洞察之瞳（解锁该女主心声显影并可自由开关、捕捉动态破绽与隐性余韵、高羞耻>70试探破冰额外降羞-1、凝视镜显示战术雷达）；Lv.2 认知欺诈滤镜（越界掉好感减半，与道具/杠杆共享 75% 减免封顶且保底 -1，目标潜意识脑补合理化）；Lv.3 心防瓦解（解锁「嘴硬身软」剧情质变与敏感试探筹码、焦虑/劳作耗体 ×2、剧烈抗拒耗体 ×1.5、体倦 <60 活跃 C 降羞 -1、湿润 +25%、开发 +20%、欲拒还迎底线 -5）；Lv.4 深渊支配（解锁终盘「支配服从指令权」与专属支配筹码、侵蚀系数 ×0.7 升级即时压实、活跃 C 降羞 -2、同质化回合2保留 75%、私密礼赠免强拒、同频临界降至 65）。',
         gain: '消耗主角「经验值」在下方被动卡片零体力逐阶解锁（20 / 50 / 90 / 150），每次升阶同时永久奖主角 +1 魅力。',
         loss: '永久生效，不会降级。'
       },
@@ -11825,17 +11941,21 @@
     const maxVig = Math.max(0, ...(w.vigilance?.targets || []).map(t => Number(t.vigilance) || 0));
     const intimateOn = isIntimateActive(w);
 
+    const privNow = String(w.intimate?.privacy || '');
     if (optId === 'A') {
       if (present.some(s => s.stamina <= 15)) return { text: '断电照护 · 温和收束', tone: 'jade' };
       if (intimateOn) return { text: '缓拍挑逗 · 喘息过渡', tone: 'gold' };
       if (present.some(s => s.micro.momentary_ease)) return { text: '戒备已松 · 乘势定心', tone: 'jade' };
+      if (hasHostSkill(w, 'social_insight') && (w.cast || []).length >= 2) return { text: '局势斡旋 · 借势支开旁人', tone: 'gold' };
       if (maxVig >= 50) return { text: '稳妥周旋 · 避开耳目', tone: 'gold' };
       return null;
     }
     if (optId === 'B') {
       if (intimateOn) return { text: '亲密加深 · 轻中度放行', tone: 'rose' };
+      if (hasHostSkill(w, 'stealth_cover') && ['thin_wall', 'under_cover', 'semi_open'].includes(privNow)) return { text: '风声掩护 · 借位暗触护航', tone: 'jade' };
       if (present.some(s => s.phys?.masturbation_trace > 0)) return { text: '自渎心虚 · 羞耻易溃', tone: 'rose' };
       if (present.some(s => s.phys?.pregnancy_stage === 'latent')) return { text: '早孕慵懒 · 防备松弛', tone: 'rose' };
+      if (present.some(s => s.passiveLv >= 3)) return { text: '心防瓦解 Lv.3 · 嘴硬身软易动摇', tone: 'rose' };
       if (present.some(s => s.shame > 70)) return { text: '暧昧破冰 · 羞耻松动', tone: 'rose' };
       if (present.some(s => s.micro.confusion_debt)) return { text: '心绪未平 · 易触动摇', tone: 'rose' };
       if (primary.affection >= 60) return { text: '亲近默契 · 自然贴近', tone: 'gold' };
@@ -11848,12 +11968,13 @@
       if (present.some(s => s.hasFluidLock)) return { text: '体液锁定 · 欲火难抑', tone: 'climax' };
       if (present.some(s => s.phys?.unrelieved_streak >= 1)) return { text: '欲求积压 · 渴望纾解', tone: 'rose' };
       if (present.some(s => s.phys?.cycle_phase === '危险期' && s.desire >= 50)) return { text: '危险期躁动 · 受孕高危', tone: 'climax' };
+      if (present.some(s => s.passiveLv >= 4)) return { text: '深渊支配 Lv.4 · 顺从指令生效', tone: 'gold' };
       const bestRat = present.map(rationalizationTier).filter(Boolean).sort((a, b) => {
         const order = { all: 4, deep: 3, medium: 2, light: 1 };
         return (order[b.level] || 0) - (order[a.level] || 0);
       })[0];
       if (bestRat) return { text: bestRat.text, tone: bestRat.tone };
-      if (present.some(s => s.passiveLv >= 4)) return { text: '深渊支配 Lv.4 · 豁免完好截断', tone: 'gold' };
+      if (present.some(s => s.passiveLv >= 3)) return { text: '心防瓦解 Lv.3 · 身体先于理智投降', tone: 'rose' };
       if (present.some(s => s.passiveLv >= 2)) return { text: '认知滤镜 · 惩罚减半', tone: 'gold' };
       if (present.some(s => s.shame >= 90 && s.depravity < 10 && s.passiveLv < 4)) return { text: '防线完好 · 强推易掉好感', tone: 'alert' };
       return null;

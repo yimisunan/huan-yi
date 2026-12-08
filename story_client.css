@@ -3724,6 +3724,34 @@ html[data-theme="ivory"] .bracket-chip.is-intel {
   color: #1f6b49;
   background: rgba(47, 119, 85, 0.1);
 }
+.bracket-chip.is-skill {
+  border-color: rgba(154, 206, 238, 0.46);
+  background: rgba(46, 98, 140, 0.16);
+  color: #cfeafa;
+}
+.bracket-chip.is-skill.is-stealth {
+  border-color: rgba(132, 214, 178, 0.48);
+  background: rgba(34, 108, 82, 0.18);
+  color: #c4f3dc;
+}
+.bracket-chip.is-skill.is-dom {
+  border-color: rgba(242, 198, 126, 0.56);
+  background: linear-gradient(135deg, rgba(132, 26, 56, 0.34), rgba(112, 76, 26, 0.24));
+  color: #ffe2b4;
+}
+html[data-theme="ivory"] .bracket-chip.is-skill {
+  color: #265978;
+  background: rgba(46, 98, 140, 0.1);
+}
+html[data-theme="ivory"] .bracket-chip.is-skill.is-stealth {
+  color: #1f6b49;
+  background: rgba(47, 119, 85, 0.1);
+}
+html[data-theme="ivory"] .bracket-chip.is-skill.is-dom {
+  color: #7c3518;
+  border-color: rgba(162, 92, 46, 0.46);
+  background: rgba(196, 134, 72, 0.16);
+}
 .bracket-chip:active { transform: scale(0.96); }
 
 /* 7. Hold-to-Gaze & No-Portrait NPC Dossier Overlay (#gazeLens) */

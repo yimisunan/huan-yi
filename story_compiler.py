@@ -1096,8 +1096,8 @@ def _heroine_passive_desc(lv_num, *, remote=False, char_name=''):
         return f'认知欺诈滤镜生效(她潜意识会优先替你的反常靠近找合理解释{eye})'
     if lv_num == 3:
         eye = '且你能敏锐洞察她的防线裂口' if not remote else ''
-        return f'心防瓦解生效(焦灼抗拒更快令她松懈，芥蒂更易平复且生理湿润与敏锐度显著放大{eye})'
-    return '深渊支配生效(你几乎一眼看穿她的虚实，她对你的越界与私密示好难生强拒，高羞耻矜持防线极易溃散)'
+        return f'心防瓦解Lv.3生效(嘴硬身软质变：面对你的贴近与敏感处轻触，她即便口头轻斥或强装端庄，身躯也会立刻泛热发软、不躲反迎甚至漏出细碎喘息，半私密暗触亦难生决绝抗拒；生理湿润与敏锐度显著放大{eye})'
+    return '深渊支配Lv.4生效(终盘支配指令权：独处或私密场下，她对你下达的姿态、着装调整与亲密配合指令会压下矜持低声顺从、红着耳根照做而不生强拒；非多人公开围观时高冷防线极易在你低声压迫下溃散)'
 
 
 def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, include_points=False, intel_catalog=None, text=''):
@@ -1134,11 +1134,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 h_skills_host_sc.add(sk_it)
         has_lev_plus_sc = bool({'biz_mastery', 'biz_leverage_plus'} & h_skills_host_sc)
         extra_skill_tags = []
+        if 'social_insight' in h_skills_host_sc:
+            extra_skill_tags.append('局势斡旋(极擅借家事与体面借口掌控场面：玩家出言周旋时可顺理成章支开旁人创造独处，试探或送礼遇冷亦可顺水推舟圆场不冷场)')
         if 'stealth_cover' in h_skills_host_sc:
-            extra_skill_tags.append('善隐行迹/留痕极轻')
+            extra_skill_tags.append('暗线风声掩护(善隐行迹控声消痕：隔墙/半私密/同席暗触遭遇脚步或旁人回眸时，可从容借位遮掩化险为夷、维持偷欢暗流而不中断暴露)')
         if 'vitality_pacing' in h_skills_host_sc:
             extra_skill_tags.append('气息调息回神极快')
-        skill_clause = f'（特质：{"、".join(extra_skill_tags)}）' if extra_skill_tags else ''
+        skill_clause = f'（特质：{"；".join(extra_skill_tags)}）' if extra_skill_tags else ''
         hp = intl.get('host_phys') if isinstance(intl.get('host_phys'), dict) else {}
         h_des = int(hp.get('desire', 0) or 0)
         h_climax = int(hp.get('climax', 0) or 0)
@@ -1374,14 +1376,24 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             elif isinstance(sk_it, str) and sk_it:
                 h_skills_sc.add(sk_it)
         if (not remote) and ('social_insight' in h_skills_sc):
+            cast_now_sc = [c for c in ((state or {}).get('cast') or []) if isinstance(c, str) and c and c != '徐志北']
+            multi_room_cue = '；当前多人同席，玩家若出言周旋可自然支开旁人制造独处' if len(cast_now_sc) >= 2 else ''
             if resentment >= 30:
-                flags.append('【局势斡旋研判】她心底积压着明显芥蒂与抵触，此刻切忌硬推越界或赠予私密贴身物')
+                flags.append(f'【局势斡旋研判】她心底积压着明显芥蒂与抵触，宜借温和话题顺势圆场安抚、暂避硬推{multi_room_cue}')
             elif resentment >= 15:
-                flags.append('【局势斡旋研判】她尚留有轻微顾虑与心结，宜先温和安抚缓和气氛')
+                flags.append(f'【局势斡旋研判】她尚留有轻微顾虑与心结，宜顺水推舟温言递梯化解{multi_room_cue}')
             elif tension_prof.get('quadrant') == 'true_reject' and lv_num < 4:
-                flags.append('【局势斡旋研判】她此刻防线严密、尚未动摇，直接硬推或赠予私密贴身物极易遭当场退回')
+                flags.append(f'【局势斡旋研判】她此刻防线严密，硬推或贴身礼极易遭当场退回，但借体面借口圆场可全身而退{multi_room_cue}')
             elif tension_prof.get('quadrant') == 'yielding' or lv_num >= 4:
-                flags.append('【局势斡旋研判】她对你的近距示好与贴身礼赠接受度颇高')
+                flags.append(f'【局势斡旋研判】她对你的近距示好与贴身礼赠接受度颇高{multi_room_cue}')
+            elif multi_room_cue:
+                flags.append(f'【局势斡旋研判】场面可借话术掌控{multi_room_cue}')
+        if (not remote) and ('stealth_cover' in h_skills_sc):
+            stealth_priv = str(intl.get('privacy') or '')
+            vig_targets_now = ((state or {}).get('vigilance') or {}).get('targets') or []
+            high_vig_now = any(int(t.get('vigilance', 0) or 0) >= 35 for t in vig_targets_now if isinstance(t, dict))
+            if stealth_priv in ('thin_wall', 'under_cover', 'semi_open', 'open_public') or high_vig_now:
+                flags.append('【暗线风声掩护护航】当前处于隔墙/高危或有耳目环境：若玩家借位暗触或遭遇敲门脚步，你须配合写出他以极自然动作与控声遮掩化险为夷的偷欢张力，不因轻微动静直接中断')
 
         if desire >= 85:
             somatic_lead.append('欲望处于高位滞留(全身发烫紧绷、呼吸与克制极难维持)')
