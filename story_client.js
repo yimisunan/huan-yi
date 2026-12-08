@@ -1380,14 +1380,16 @@
   const pureRecovery = () => PURE_RECOVERY_RE.test($('input').value);
   const afford = n => !progression() || progression().stamina >= n;
   const ordinaryBlocked = () => blocked() || resting();
-  const canTransactDeterministic = () => online && !posting && !polling && !progressing && !catchingUp
+  const canTransactDeterministic = () => online && !posting && !progressing && !catchingUp
     && !active() && !shopBusy && !cache.pending && !inkCommit && !!snapshot?.revision
     && (!snapshot?.playback?.segment_id || snapshot.playback.completed);
 
   function transactBlockReason() {
     if (!online) return '未连接本地服务';
     if (shopBusy) return '正在处理…';
+    if (inkCommit) return '正在提交行动…';
     if (posting || progressing || catchingUp || active() || cache.pending) return '当前有行动处理中';
+    if (!snapshot?.revision) return '正在同步存档状态…';
     if (snapshot?.playback?.segment_id && !snapshot.playback.completed) return '请先演播完本段';
     return '';
   }
@@ -4831,6 +4833,7 @@
 
     updateHudVitals();
     updateStageCurtain();
+    if ($('worldDialog')?.open) renderWorld(false);
   }
 
   function showPortrait(name, file = '') {
@@ -12183,6 +12186,7 @@
         uiCue('settle');
       }
       handoffPreview = null;
+      catchingUp = false;
       if (lastFresh) {
         absorb(lastFresh);
         if (!autoComplete) {
@@ -12479,6 +12483,7 @@
           missing = false;
         }
       }
+      polling = false;
       absorb(fresh);
     } catch (e) {
       online = false;
