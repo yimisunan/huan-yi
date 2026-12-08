@@ -8852,7 +8852,7 @@ html[data-theme="neon"] .tap-ripple {
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
-    padding: 2px 18px 10px;
+    padding: 2px 16px 10px;
     background: rgba(7, 5, 12, 0.96);
     flex: none;
     position: relative;
@@ -9220,15 +9220,17 @@ html[data-theme="neon"] .tap-ripple {
     background: linear-gradient(155deg, rgba(26, 21, 17, 0.94), rgba(16, 13, 10, 0.97));
   }
 
-  /* Whisper-Thin 1-Line Telemetry Hairline Directly Above Dialogue */
+  /* Whisper-Thin Telemetry Hairline Directly Above Dialogue (Cleanly Wraps on Narrow Screens, Never Clips Stats) */
   html[data-stage-mode="galgame"] body:not(.mode-empty) #galgameTelemetryStrip:not([hidden]) {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    row-gap: 4px;
+    column-gap: 6px;
     width: 100%;
     margin-top: auto;
-    padding: 18px 16px 6px;
+    padding: 14px 16px 6px;
     background: linear-gradient(180deg, rgba(7, 5, 12, 0) 0%, rgba(7, 5, 12, 0.78) 100%);
     font-size: 11px;
     color: rgba(232, 214, 224, 0.72);
@@ -9240,29 +9242,37 @@ html[data-theme="neon"] .tap-ripple {
   .galgame-hairline-left {
     display: flex;
     align-items: center;
-    gap: 6px;
-    min-width: 0;
-    overflow: hidden;
+    flex-wrap: wrap;
+    row-gap: 3px;
+    column-gap: 5px;
+    flex: 0 0 auto;
+    max-width: 100%;
   }
   .galgame-hairline-right {
     display: flex;
     align-items: center;
     gap: 6px;
     flex: none;
+    margin-left: auto;
     white-space: nowrap;
   }
   .galgame-privacy-tag {
+    flex: none;
+    white-space: nowrap;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 9px;
     font-weight: 700;
-    letter-spacing: 0.08em;
-    padding: 1px 5px;
+    line-height: 1.35;
+    letter-spacing: 0.04em;
+    padding: 1px 4px;
     border-radius: 3px;
     background: rgba(217, 72, 109, 0.24);
     border: 1px solid rgba(236, 134, 162, 0.36);
     color: #fbc4d4;
   }
   .galgame-bpm-inline {
+    flex: none;
+    white-space: nowrap;
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -9287,12 +9297,14 @@ html[data-theme="neon"] .tap-ripple {
     30% { transform: scale(1.3); opacity: 1; }
   }
   .galgame-inline-stats {
+    flex: none;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  }
+  .gal-stat-item {
+    white-space: nowrap;
   }
   .gal-stat-item b {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -9301,8 +9313,8 @@ html[data-theme="neon"] .tap-ripple {
   }
   .gal-stat-sep { opacity: 0.35; }
   .galgame-text-btn {
-    min-height: 24px;
-    padding: 0 3px;
+    min-height: 22px;
+    padding: 0 2px;
     font-size: 11px;
     color: rgba(236, 206, 218, 0.74);
     letter-spacing: 0.2px;
@@ -9325,7 +9337,7 @@ html[data-theme="neon"] .tap-ripple {
     scrollbar-width: thin;
     scrollbar-color: rgba(236, 201, 164, 0.34) transparent;
     margin: 0;
-    padding: 6px 18px 10px;
+    padding: 6px 16px 10px;
     background: linear-gradient(180deg, rgba(7, 5, 12, 0.78) 0%, rgba(7, 5, 12, 0.96) 100%);
     flex: none;
   }
@@ -9339,8 +9351,8 @@ html[data-theme="neon"] .tap-ripple {
     display: flex;
     justify-content: flex-end;
     align-items: flex-end;
-    margin: -22px -18px -10px;
-    padding: 18px 18px 4px;
+    margin: -22px -16px -10px;
+    padding: 18px 16px 4px;
     font: 500 10.5px/1.3 var(--font-sans);
     letter-spacing: 0.4px;
     color: rgba(238, 205, 152, 0.86);
@@ -9356,6 +9368,8 @@ html[data-theme="neon"] .tap-ripple {
     100% { opacity: 1; transform: translateY(0); }
   }
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current {
+    display: block !important;
+    width: 100%;
     margin: 0 !important;
     padding: 8px 0 4px !important;
     background: none !important;
@@ -9369,6 +9383,7 @@ html[data-theme="neon"] .tap-ripple {
   /* Strip Noisy Badge Soup & Legacy Quotation Brackets in Galgame Focal View (KEEP clear 对白/动作/旁白/心声 labels!) */
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current::after,
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .avatar,
+  html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .action-mini-avatar,
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .voice-d3-pill,
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .msg-micro-btn,
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .speaker-rel-pill,
@@ -9385,7 +9400,10 @@ html[data-theme="neon"] .tap-ripple {
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .message-heading {
     display: flex;
     align-items: center;
-    gap: 7px;
+    justify-content: flex-start !important;
+    flex-wrap: wrap;
+    column-gap: 7px;
+    row-gap: 4px;
     margin-bottom: 7px;
     font-size: 14px;
     font-weight: 600;
@@ -9449,11 +9467,14 @@ html[data-theme="neon"] .tap-ripple {
   }
 
   html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .text {
+    display: block;
+    width: 100%;
     background: none !important;
     border: 0 !important;
     border-left: 2.5px solid rgba(230, 120, 149, 0.58) !important;
+    border-radius: 0 !important;
     box-shadow: none !important;
-    padding: 1px 0 1px 11px !important;
+    padding: 2px 0 2px 11px !important;
     font: 16px/1.86 var(--font-sans) !important;
     color: #fcf7f9 !important;
     text-shadow: 0 1px 10px rgba(0, 0, 0, 0.65);
