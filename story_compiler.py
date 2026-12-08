@@ -1182,6 +1182,18 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         biz_base = _biz_sense_desc(biz, has_leverage_plus=has_lev_plus_sc)
         biz_note = f'{biz_base}·深局棋手' if biz >= 80 else biz_base
         notes.append(f'宿主状态：{st_desc}{charm_part}，商战眼界[{biz_note}]{skill_clause}{extra}{phys_clause}。')
+        # 商业嗅觉 60 / 80 / 100 阶前台剧情权力特权（仅达标时动态入包，不占低阶与 Zone 0 预算）
+        priv_host_sc = str((intl or {}).get('privacy') or 'open_public')
+        cast_host_sc = list((state or {}).get('cast') or [])
+        biz_priv_parts = []
+        if biz >= 60 and priv_host_sc in ('open_public', 'semi_open', 'thin_wall'):
+            biz_priv_parts.append('【60阶清场调度权】宿主在半公开/公开场所可以商业密谈、临时清场、锁门拒访或包厢静谈为由自然屏退闲人，顺势将现场转为二人私密独处空间')
+        if biz >= 80 and any(h in cast_host_sc for h in ('沈知韫', '苏婉青', '徐念薇')):
+            biz_priv_parts.append('【80阶资本上位者气场】宿主在商战或权力语境下贴近压迫、借筹码提出私密要求时，女强人沈知韫易生「反客为主被养子拿捏」的隐秘敬畏与失守反差，苏婉青更易顺从迎合，徐承邺亦忌惮其锋芒')
+        if biz >= 100:
+            biz_priv_parts.append('【100阶继承者令箭】宿主已具徐家实际话事人威压：沈知韫全心托底愿顺从掌局、苏婉青彻底倒戈依附、徐念薇画室与生活资源皆归宿主调度，面对强硬贴身指令抗拒显著消退')
+        if biz_priv_parts:
+            notes.append('商业权力剧情特权：' + '；'.join(biz_priv_parts) + '（自然融于行动与气场，严禁口播数值或机制词）。')
 
     if intel_state['held'] or int(intel_state.get('leverage_charges', 0) or 0) > 0:
         item_map = {it['id']: it for it in (intel_catalog or {}).get('items', []) if isinstance(it, dict) and it.get('id')}

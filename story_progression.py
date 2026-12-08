@@ -461,6 +461,30 @@ def host_unlocked_shop_grade(host_biz, max_depravity=0, host_charm=70):
     return 'T1'
 
 
+def concierge_biz_discount(host_biz):
+    """Tiered concierge (私人买手) channel discount granted by 商业嗅觉 (30/60/80/100)."""
+    biz = int(host_biz or 0)
+    if biz >= 100:
+        return 0.65
+    if biz >= 80:
+        return 0.75
+    if biz >= 60:
+        return 0.85
+    if biz >= 30:
+        return 0.92
+    return 1.0
+
+
+def effective_shop_price(base_price, shelf, *, charm_disc=1.0, host_biz=0):
+    """Compute final shop price with charm discount + concierge biz-sense channel discount (floor 0.50)."""
+    bp = max(1, int(base_price or 1))
+    cd = float(charm_disc or 1.0)
+    bd = concierge_biz_discount(host_biz) if str(shelf or '') == 'concierge' else 1.0
+    total_disc = max(0.50, min(1.0, cd * bd))
+    eff = max(1, int(round(bp * total_disc))) if total_disc < 1.0 else bp
+    return eff, total_disc, bd
+
+
 def evaluate_unlock_req(unlock_req, host_biz, heroine_affs, *, max_depravity=0, host_charm=70):
     if not unlock_req or not isinstance(unlock_req, dict):
         return {'unlocked': True, 'reason': '', 'hint': ''}
@@ -1154,7 +1178,11 @@ def load_intel_catalog(root, optional=False):
 
 def parse_intel_block(content):
     """Parse 【商业情报与杠杆状态】 from 全局记忆库.txt; missing block defaults cleanly."""
-    out = {'held': [], 'consumed': [], 'su_ab_contacts': 0, 'leverage_armed': '', 'leverage_charges': 0}
+    out = {
+        'held': [], 'consumed': [], 'su_ab_contacts': 0,
+        'leverage_armed': '', 'leverage_charges': 0,
+        'pr_suppress_day': 0, 'leverage_refill_day': 0,
+    }
     if not content or INTEL_ANCHOR not in content:
         return out
     m = re.search(rf'(?m)({re.escape(INTEL_ANCHOR)}.*?)(?=\n【|\n▲ 第一层：|\Z)', content, re.S)
@@ -1178,6 +1206,12 @@ def parse_intel_block(content):
     lcm = re.search(r'^商业杠杆护盾：[^\n]*?(\d+)', block, re.M)
     if lcm:
         out['leverage_charges'] = max(0, min(4, int(lcm.group(1))))
+    prm = re.search(r'^资本公关压风声：第\s*(\d+)\s*天', block, re.M)
+    if prm:
+        out['pr_suppress_day'] = max(0, int(prm.group(1)))
+    rfm = re.search(r'^再生暗牌充能：第\s*(\d+)\s*天', block, re.M)
+    if rfm:
+        out['leverage_refill_day'] = max(0, int(rfm.group(1)))
     return out
 
 
@@ -1191,6 +1225,8 @@ def write_intel_block(content, intel_state, catalog=None):
     if armed not in held:
         armed = ''
     charges = max(0, min(4, int(intel_state.get('leverage_charges', 0) or 0)))
+    pr_day = max(0, int(intel_state.get('pr_suppress_day', 0) or 0))
+    refill_day = max(0, int(intel_state.get('leverage_refill_day', 0) or 0))
     def fmt_id(iid):
         return f'{iid}({name_map[iid]})' if iid in name_map else iid
     lines = [
@@ -1202,6 +1238,10 @@ def write_intel_block(content, intel_state, catalog=None):
     ]
     if charges > 0:
         lines.append(f'商业杠杆护盾：剩余 {charges} 次')
+    if pr_day > 0:
+        lines.append(f'资本公关压风声：第 {pr_day} 天已动用')
+    if refill_day > 0:
+        lines.append(f'再生暗牌充能：第 {refill_day} 天已动用')
     block = '\n'.join(lines) + '\n'
     m = re.search(rf'(?m)({re.escape(INTEL_ANCHOR)}.*?)(?=\n【|\n▲ 第一层：|\Z)', content, re.S)
     if m:
@@ -5050,7 +5090,10 @@ def redeem_shop_item(service,body):
             charm_info=engine.charm_tier_info(70 if host_charm is None else host_charm)
             charm_disc=float(charm_info.get('shop_discount',1.0))
             base_price=int(product['price'])
-            eff_price=max(1,int(round(base_price*charm_disc))) if charm_disc<1.0 else base_price
+            prod_shelf=product.get('shelf') or ('concierge' if product.get('category')=='daily' else 'abyss')
+            eff_price,total_disc,biz_disc=effective_shop_price(
+                base_price,prod_shelf,charm_disc=charm_disc,host_biz=um['host_biz'],
+            )
             if points<eff_price:
                 raise rr.RoundError(f"当前积分不足（需要 {eff_price}，现有 {points}）")
             points_after=points-eff_price
@@ -5062,7 +5105,12 @@ def redeem_shop_item(service,body):
             pack_qty=max(1,int(product.get('pack_qty') or 1))
             usage_mode=save_store.infer_usage_mode(product.get('system_effect',''),bool(product.get('giftable',True)),product.get('usage_mode',''))
             location='无' if ('临时性' in product['type'] and usage_mode=='consumable_host') else '随身'
-            disc_note=f"（魅力折扣 {int(round(charm_disc*100))}%）" if charm_disc<1.0 else ""
+            disc_parts=[]
+            if charm_disc<1.0:
+                disc_parts.append(f"魅力 {int(round(charm_disc*100))}%")
+            if biz_disc<1.0:
+                disc_parts.append(f"买手渠道 {int(round(biz_disc*100))}%")
+            disc_note=f"（{' · '.join(disc_parts)}）" if disc_parts else ""
             entry={
                 'name':product['name'],
                 'type':product['type'],
@@ -5931,3 +5979,168 @@ def toggle_business_leverage(service,body):
             return {'status':'committed','receipt':receipt,'replayed':False}
         finally:
             shutil.rmtree(stage)
+
+
+def suppress_vigilance_pr(service, body):
+    """Deterministic zero-stamina daily capital-PR vigilance suppression unlocked at 商业嗅觉 >= 60 (45 with biz_mastery)."""
+    with service.store._locked():
+        guard = _guard_deterministic_tx(
+            service, body,
+            {'request_id', 'base_revision', 'save_epoch'},
+            '资本公关压制风声',
+        )
+        if guard['replayed']:
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        catalog = load_intel_catalog(service.root, optional=True)
+        files = guard['files']
+        stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
+        try:
+            for name, raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            engine = rr._engine(service.root, stage)
+            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            panels = st_obj.get('panels') or {}
+            host_panel = panels.get('系统宿主') or {}
+            biz = int(host_panel.get('商业嗅觉', 0) or 0)
+            h_skills = set(((st_obj.get('mechanics') or {}).get('host_skills') or []))
+            base_min_biz = int((catalog or {}).get('leverage_min_biz', 60))
+            min_biz = min(base_min_biz, 45) if bool({'biz_mastery', 'biz_leverage_plus'} & h_skills) else base_min_biz
+            if biz < min_biz:
+                raise rr.RoundError(f'动用「资本公关 · 压制风声」需要商业嗅觉 ≥ {min_biz}（当前 {biz}）')
+
+            runtime = state(service.root, files) if enabled(service.root) else {'clock': {'day': 1}}
+            clock_obj = runtime.get('clock') if isinstance(runtime.get('clock'), dict) else {}
+            cur_day = max(1, int(clock_obj.get('day') or ((st_obj.get('runtime') or {}).get('clock') or {}).get('day') or 1))
+            intel = st_obj.setdefault('intel', {
+                'held': [], 'consumed': [], 'su_ab_contacts': 0,
+                'leverage_armed': '', 'leverage_charges': 0,
+                'pr_suppress_day': 0, 'leverage_refill_day': 0,
+            })
+            if int(intel.get('pr_suppress_day', 0) or 0) >= cur_day:
+                raise rr.RoundError(f'今日（第 {cur_day} 天）已动用过资本公关压制风声，请待明日刷新')
+
+            vig = st_obj.setdefault('vigilance', save_store.default_state()['vigilance'])
+            targets_map = vig.get('目标') if isinstance(vig.get('目标'), dict) else {}
+            any_vig = any(int((t or {}).get('警惕', 0) or 0) > 0 for t in targets_map.values() if isinstance(t, dict))
+            any_lock = any(int((t or {}).get('发现', 0) or 0) >= 3 for t in targets_map.values() if isinstance(t, dict))
+            if not any_vig and not (biz >= 100 and any_lock):
+                raise rr.RoundError('当前监视风声平稳（全员警惕为 0），无需白白消耗今日公关额度')
+
+            drop_amt = 28 if biz >= 100 else (18 if biz >= 80 else 10)
+            lock_floor = int(getattr(engine, 'VIGILANCE_LOCKED_FLOOR', 65))
+            lock_broken = []
+            changes = {}
+            for who, t in targets_map.items():
+                if not isinstance(t, dict):
+                    continue
+                before_v = int(t.get('警惕', 0) or 0)
+                before_f = int(t.get('发现', 0) or 0)
+                # 100 阶继承者视野：资本封口可破除一次目击锁死（发现 3 -> 2）
+                if biz >= 100 and before_f == 3:
+                    t['发现'] = 2
+                    lock_broken.append(who)
+                locked_now = int(t.get('发现', 0) or 0) >= 3
+                after_v = max(0, before_v - drop_amt)
+                if locked_now and after_v < lock_floor:
+                    after_v = min(before_v, lock_floor)
+                t['警惕'] = after_v
+                if after_v < before_v or int(t.get('发现', 0) or 0) < before_f:
+                    t['动因'] = '资本公关截断风声' if biz < 100 else '继承者令箭封口压平风声'
+                    changes[who] = {'before': before_v, 'after': after_v, 'delta': after_v - before_v}
+
+            if not changes:
+                raise rr.RoundError('当前警惕已被目击锁死于底线（需商业嗅觉满 100 阶「继承者视野」方可强行封口破锁）')
+
+            intel['pr_suppress_day'] = cur_day
+            save_store.save_bundle(stage, st_obj, layers)
+            memory_path = stage / rr.FILES[0]
+            memory = memory_path.read_text(encoding='utf-8')
+            lock_note = f"，并强行封口破除 {'/'.join(lock_broken)} 目击锁死" if lock_broken else ''
+            summary_parts = [f"{w}警惕{c['delta']}" for w, c in changes.items() if c['delta'] < 0]
+            memory = append_echo(
+                memory, 'intel_pr_suppress', f'day-{cur_day}',
+                f"动用资本公关掐断风声（{'、'.join(summary_parts) or '压平风声'}{lock_note}）",
+            )
+            rr._atomic(memory_path, memory.encode('utf-8'))
+            receipt = _publish_deterministic_stage(service, guard, stage, {
+                'kind': 'intel_pr_suppress',
+                'day': cur_day,
+                'biz': biz,
+                'drop_amount': drop_amt,
+                'changes': changes,
+                'lock_broken': lock_broken,
+            })
+            return {'status': 'committed', 'receipt': receipt, 'replayed': False}
+        finally:
+            shutil.rmtree(stage)
+
+
+def refill_business_leverage(service, body):
+    """Deterministic zero-stamina daily renewable leverage shield recharge once all one-time intel items are consumed."""
+    with service.store._locked():
+        guard = _guard_deterministic_tx(
+            service, body,
+            {'request_id', 'base_revision', 'save_epoch'},
+            '再生商战暗牌充能',
+        )
+        if guard['replayed']:
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        catalog = load_intel_catalog(service.root, optional=False)
+        files = guard['files']
+        stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
+        try:
+            for name, raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            panels = st_obj.get('panels') or {}
+            biz = int((panels.get('系统宿主') or {}).get('商业嗅觉', 0) or 0)
+            h_skills = set(((st_obj.get('mechanics') or {}).get('host_skills') or []))
+            has_mastery = bool({'biz_mastery', 'biz_leverage_plus'} & h_skills)
+            base_min_biz = int((catalog or {}).get('leverage_min_biz', 60))
+            min_biz = min(base_min_biz, 45) if has_mastery else base_min_biz
+            if biz < min_biz:
+                raise rr.RoundError(f'整理再生商战暗牌需要商业嗅觉 ≥ {min_biz}（当前 {biz}）')
+
+            intel = st_obj.setdefault('intel', {
+                'held': [], 'consumed': [], 'su_ab_contacts': 0,
+                'leverage_armed': '', 'leverage_charges': 0,
+                'pr_suppress_day': 0, 'leverage_refill_day': 0,
+            })
+            cat_ids = [it['id'] for it in (catalog.get('items') or []) if isinstance(it, dict) and it.get('id')]
+            consumed_set = set(intel.get('consumed') or [])
+            if intel.get('held'):
+                raise rr.RoundError('当前尚有持有中的商业情报，可直接用于预备商业杠杆')
+            if cat_ids and not all(cid in consumed_set for cid in cat_ids):
+                raise rr.RoundError('尚有未消耗的主线一次性情报可供入库，全部用尽后方可每日整理再生暗牌')
+            if int(intel.get('leverage_charges', 0) or 0) > 0 or intel.get('leverage_armed'):
+                raise rr.RoundError('商业杠杆护盾已在生效或预备中，无需重复充能')
+
+            runtime = state(service.root, files) if enabled(service.root) else {'clock': {'day': 1}}
+            clock_obj = runtime.get('clock') if isinstance(runtime.get('clock'), dict) else {}
+            cur_day = max(1, int(clock_obj.get('day') or ((st_obj.get('runtime') or {}).get('clock') or {}).get('day') or 1))
+            if int(intel.get('leverage_refill_day', 0) or 0) >= cur_day:
+                raise rr.RoundError(f'今日（第 {cur_day} 天）已整理过再生暗牌，请待明日刷新')
+
+            charges = 4 if has_mastery else 3
+            intel['leverage_charges'] = charges
+            intel['leverage_refill_day'] = cur_day
+            save_store.save_bundle(stage, st_obj, layers)
+            memory_path = stage / rr.FILES[0]
+            memory = memory_path.read_text(encoding='utf-8')
+            memory = append_echo(
+                memory, 'intel_leverage_refill', f'day-{cur_day}',
+                f"借商界人脉整理再生暗牌，展开 {charges} 次商业杠杆越界护盾",
+            )
+            rr._atomic(memory_path, memory.encode('utf-8'))
+            receipt = _publish_deterministic_stage(service, guard, stage, {
+                'kind': 'intel_leverage_refill',
+                'day': cur_day,
+                'biz': biz,
+                'charges': charges,
+            })
+            return {'status': 'committed', 'receipt': receipt, 'replayed': False}
+        finally:
+            shutil.rmtree(stage)
+

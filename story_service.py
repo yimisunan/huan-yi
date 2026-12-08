@@ -1834,6 +1834,7 @@ class StoryService:
             host_charm = int(((st.get('panels') or {}).get('系统宿主') or {}).get('魅力', um['host_charm']) or um['host_charm'])
             charm_tier = engine.charm_tier_info(host_charm)
             shop_disc = float(charm_tier.get('shop_discount', 1.0) or 1.0)
+            concierge_biz_disc = sp.concierge_biz_discount(host_biz)
             unlocked_grade = sp.host_unlocked_shop_grade(host_biz, max_depravity, host_charm)
             items = []
             for item in all_catalog_items:
@@ -1845,11 +1846,14 @@ class StoryService:
                     max_depravity=max_depravity, host_charm=host_charm,
                 )
                 base_price = int(item['price'])
-                eff_price = max(1, int(round(base_price * shop_disc))) if shop_disc < 1.0 else base_price
+                eff_price, _tot_disc, item_biz_disc = sp.effective_shop_price(
+                    base_price, item.get('shelf', ''), charm_disc=shop_disc, host_biz=host_biz,
+                )
                 items.append({
                     **item,
                     'base_price': base_price,
                     'effective_price': eff_price,
+                    'biz_discount': item_biz_disc,
                     'redeemed_count': bought,
                     'remaining': remaining,
                     'sold_out': cap is not None and bought >= cap,
@@ -1863,6 +1867,7 @@ class StoryService:
                 'tiers': catalog['tiers'],
                 'categories': catalog.get('categories', {}),
                 'charm_discount': shop_disc,
+                'concierge_biz_discount': concierge_biz_disc,
                 'charm_tier': charm_tier,
                 'unlocked_grade': unlocked_grade,
                 'unlocked_grade_label': sp.SHOP_GRADE_META[unlocked_grade]['label'],
@@ -1930,6 +1935,16 @@ class StoryService:
     def toggle_leverage(self, body):
         result = sp.toggle_business_leverage(self, body)
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'business_leverage'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
+    def pr_suppress_vigilance(self, body):
+        result = sp.suppress_vigilance_pr(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'intel_pr_suppress'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
+    def refill_leverage(self, body):
+        result = sp.refill_business_leverage(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'intel_leverage_refill'})
         return {**result, 'snapshot': self.interaction_snapshot()}
 
     def _context(self, prepared, request_id, action, previous_error="", entry_mode=None, command=None, selected=None):
@@ -3604,6 +3619,14 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/intel/leverage')
     def intel_leverage():
         return jsonify(service.toggle_leverage(body()))
+
+    @app.post('/api/story/intel/pr-suppress')
+    def intel_pr_suppress():
+        return jsonify(service.pr_suppress_vigilance(body()))
+
+    @app.post('/api/story/intel/leverage-refill')
+    def intel_leverage_refill():
+        return jsonify(service.refill_leverage(body()))
 
     @app.get('/api/story/bridge-info')
     def bridge_info():

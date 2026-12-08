@@ -802,10 +802,29 @@ def view(store, files=None):
             'secrets_unlocked': list(mech.get('secrets_unlocked', [])),
             'intel': {
                 **intel_state,
+                'cur_day': max(1, cur_day),
                 'leverage_min_biz': (
                     min(int(intel_cat.get('leverage_min_biz', 60)), 45)
                     if bool({'biz_mastery', 'biz_leverage_plus'} & set(mech.get('host_skills') or []))
                     else intel_cat.get('leverage_min_biz', 60)
+                ),
+                'pr_suppress_amount': (
+                    28 if int(((bundle_state.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉', 0) or 0) >= 100
+                    else (18 if int(((bundle_state.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉', 0) or 0) >= 80 else 10)
+                ),
+                'pr_suppress_breaks_lock': int(((bundle_state.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉', 0) or 0) >= 100,
+                'pr_suppress_used_today': int((intel_state or {}).get('pr_suppress_day', 0) or 0) >= max(1, cur_day),
+                'leverage_refill_used_today': int((intel_state or {}).get('leverage_refill_day', 0) or 0) >= max(1, cur_day),
+                'all_catalog_consumed': (
+                    bool(intel_cat.get('items'))
+                    and all(
+                        it.get('id') in set((intel_state or {}).get('consumed') or ())
+                        for it in (intel_cat.get('items') or [])
+                        if isinstance(it, dict) and it.get('id')
+                    )
+                ),
+                'concierge_biz_discount': sp.concierge_biz_discount(
+                    int(((bundle_state.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉', 0) or 0)
                 ),
                 'catalog': intel_cat.get('items', []),
             },
