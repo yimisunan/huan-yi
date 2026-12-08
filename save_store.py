@@ -448,6 +448,8 @@ def default_state():
             'su_ab_contacts': 0,
             'leverage_armed': '',
             'leverage_charges': 0,
+            'pr_suppress_day': 0,
+            'leverage_refill_day': 0,
         },
         'director': default_director(),
         'npc_mind': default_npc_mind(),
@@ -1732,6 +1734,8 @@ def normalize_state(raw):
         armed = str(ri.get('leverage_armed') or '')
         base['intel']['leverage_armed'] = armed if armed in base['intel']['held'] else ''
         base['intel']['leverage_charges'] = max(0, min(4, _parse_int(ri.get('leverage_charges'), 0)))
+        base['intel']['pr_suppress_day'] = max(0, _parse_int(ri.get('pr_suppress_day'), 0))
+        base['intel']['leverage_refill_day'] = max(0, _parse_int(ri.get('leverage_refill_day'), 0))
     if isinstance(raw.get('director'), dict):
         base['director'].update(copy.deepcopy(raw['director']))
     raw_mind = raw.get('npc_mind') if isinstance(raw.get('npc_mind'), dict) else {}
@@ -2165,7 +2169,11 @@ def migrate_from_legacy_texts(memory_text='', items_text='', data_dict=None, bas
         im_blk = re.search(r'(?m)(【商业情报与杠杆状态】.*?)(?=\n【|\n▲ 第一层：|\Z)', pre, re.S)
         if im_blk:
             ib = im_blk.group(1)
-            intel = {'held': [], 'consumed': [], 'su_ab_contacts': 0, 'leverage_armed': '', 'leverage_charges': 0}
+            intel = {
+                'held': [], 'consumed': [], 'su_ab_contacts': 0,
+                'leverage_armed': '', 'leverage_charges': 0,
+                'pr_suppress_day': 0, 'leverage_refill_day': 0,
+            }
             hm2 = re.search(r'^持有情报：([^\n]+)', ib, re.M)
             if hm2 and hm2.group(1).strip() not in _EMPTY_MARKERS:
                 intel['held'] = list(dict.fromkeys(re.findall(r'INTEL-\d+', hm2.group(1))))
@@ -2183,6 +2191,12 @@ def migrate_from_legacy_texts(memory_text='', items_text='', data_dict=None, bas
             lcm2 = re.search(r'^商业杠杆护盾：[^\n]*?(\d+)', ib, re.M)
             if lcm2:
                 intel['leverage_charges'] = max(0, min(4, int(lcm2.group(1))))
+            prm2 = re.search(r'^资本公关压风声：第\s*(\d+)\s*天', ib, re.M)
+            if prm2:
+                intel['pr_suppress_day'] = max(0, int(prm2.group(1)))
+            rfm2 = re.search(r'^再生暗牌充能：第\s*(\d+)\s*天', ib, re.M)
+            if rfm2:
+                intel['leverage_refill_day'] = max(0, int(rfm2.group(1)))
             state['intel'] = intel
 
         # 10. Director
@@ -2422,6 +2436,10 @@ def render_memory_txt(state, mem_layers):
     lines.append(f"商业杠杆预备：已预备({intel['leverage_armed']})" if intel['leverage_armed'] else '商业杠杆预备：未启用')
     if int(intel.get('leverage_charges', 0) or 0) > 0:
         lines.append(f"商业杠杆护盾：剩余 {int(intel['leverage_charges'])} 次")
+    if int(intel.get('pr_suppress_day', 0) or 0) > 0:
+        lines.append(f"资本公关压风声：第 {int(intel['pr_suppress_day'])} 天已动用")
+    if int(intel.get('leverage_refill_day', 0) or 0) > 0:
+        lines.append(f"再生暗牌充能：第 {int(intel['leverage_refill_day'])} 天已动用")
     lines.append('')
 
     intl = state.get('intimate') or default_intimate()

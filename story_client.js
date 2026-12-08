@@ -1810,6 +1810,63 @@
     }
   }
 
+  async function prSuppressVigilance() {
+    if (!canTransactDeterministic() || shopBusy) return;
+    haptic(16);
+    uiCue('tap');
+    shopBusy = true;
+    renderWorld(true);
+    try {
+      const res = await api('intel/pr-suppress', {
+        request_id: makeReqId('pr'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch
+      });
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      uiCue('reward', { force: true });
+      const rcpt = res?.receipt || {};
+      const broken = Array.isArray(rcpt.lock_broken) && rcpt.lock_broken.length
+        ? ('，并破除 ' + rcpt.lock_broken.join('/') + ' 目击锁死！')
+        : '';
+      toast('🛡️ 资本公关生效：全员风声警惕已压降（至多 -' + (rcpt.drop_amount || 10) + '）' + broken);
+    } catch (e) {
+      uiCue('warn', { force: true });
+      toast(e.message || '资本公关未完成，已刷新状态');
+      await restore();
+    } finally {
+      shopBusy = false;
+      renderWorld(true);
+    }
+  }
+
+  async function refillBusinessLeverage() {
+    if (!canTransactDeterministic() || shopBusy) return;
+    haptic(16);
+    uiCue('tap');
+    shopBusy = true;
+    renderWorld(true);
+    try {
+      const res = await api('intel/leverage-refill', {
+        request_id: makeReqId('levrefill'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch
+      });
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      uiCue('reward', { force: true });
+      const ch = res?.receipt?.charges || 3;
+      toast('⚖️ 再生商战暗牌就绪：已直接展开 ' + ch + ' 次商业杠杆越界护盾');
+    } catch (e) {
+      uiCue('warn', { force: true });
+      toast(e.message || '再生暗牌充能未完成，已刷新状态');
+      await restore();
+    } finally {
+      shopBusy = false;
+      renderWorld(true);
+    }
+  }
+
   function parsePanels(lines = []) {
     const arr = Array.isArray(lines) ? lines : [];
     const sig = arr.join('\n');
@@ -3225,6 +3282,36 @@
         tier: 'aura'
       });
     }
+    const bizStage = Number(parsePanels(w.panels)['系统宿主']?.stats?.['商业嗅觉']?.num ?? 0);
+    if (bizStage >= 100) {
+      push('♛ 继承者威压 (100)', '徐家实际话事人威压：越界减罚 25%、资本公关每日 -28 警惕且可破除目击锁死、买手 6.5 折、三女主直面掌局气场', 'is-peak', {
+        id: 'biz:tier100',
+        shortTitle: '继承者威压',
+        icon: 'crown',
+        badge: '100',
+        category: '资本权力',
+        tier: 'core'
+      });
+    } else if (bizStage >= 80) {
+      push('♟️ 上位者气场 (80+)', '资本上位者反差压迫：越界减罚 15%、三轨收益 +15%、装置降险、资本公关每日 -18 警惕、买手 7.5 折', 'is-ease', {
+        id: 'biz:tier80',
+        shortTitle: '上位者气场',
+        icon: 'chess',
+        badge: '80+',
+        category: '资本权力',
+        tier: 'aura'
+      });
+    }
+    if (bizStage >= 60 && ['open_public', 'semi_open', 'thin_wall'].includes(privStage)) {
+      push('◈ 商界清场调度', '可以商业密谈、临时清场或锁门拒访为由自然屏退闲人，将半公开/公开场所转为私密独处空间', 'is-aroma', {
+        id: 'biz:tier60_clear',
+        shortTitle: '清场调度',
+        icon: 'shield',
+        badge: '清场',
+        category: '资本权力',
+        tier: 'aura'
+      });
+    }
 
     for (const who of watchHeroes) {
       const pfx = multiHero ? (who.slice(-2) + '·') : '';
@@ -3783,6 +3870,36 @@
         label: `✦ 心防瓦解：试探${lv3Hero.slice(-2)}`,
         title: `对已达 Lv.3「心防瓦解」的${lv3Hero}轻触敏感处，触发嘴硬身软质变反应`,
         snippet: `（借心防瓦解之势贴近${lv3Hero}，指尖顺势轻掠她的敏感处，试探她嘴硬身软的反应）`
+      });
+    }
+    const bizNow = Number(parsePanels(w.panels)['系统宿主']?.stats?.['商业嗅觉']?.num ?? 0);
+    if (bizNow >= 60 && ['open_public', 'semi_open', 'thin_wall'].includes(priv)) {
+      out.push({
+        id: 'biz:clear_room',
+        cls: 'is-skill is-stealth',
+        label: '◈ 商界清场：支开旁人独处',
+        title: '商业嗅觉 ≥ 60：以商业密谈、临时清场或锁门拒访为由屏退闲人，将现场转为私密独处空间',
+        snippet: '（以商业密谈与临时清场为由屏退闲人、带上门锁，顺势将现场转为二人独处空间）'
+      });
+    }
+    const bizHero = presentHeroines.includes('沈知韫')
+      ? '沈知韫'
+      : (presentHeroines.includes('苏婉青') ? '苏婉青' : presentHeroines[0]);
+    if (bizNow >= 100 && bizHero && !(priv === 'open_public' && (castHere || []).length >= 2)) {
+      out.push({
+        id: 'biz:heir_decree:' + bizHero,
+        cls: 'is-skill is-dom',
+        label: `♛ 继承者令箭：掌局${bizHero.slice(-2)}`,
+        title: `商业嗅觉 100：以徐家实际话事人威压直接定调，对${bizHero}提出强硬贴身要求`,
+        snippet: `（以徐家实际话事人之势稳住场面，借资本筹码与上位威压向${bizHero}提出贴身要求：）`
+      });
+    } else if (bizNow >= 80 && bizHero) {
+      out.push({
+        id: 'biz:alpha_aura:' + bizHero,
+        cls: 'is-skill',
+        label: `♟️ 上位者气场：权势压近${bizHero.slice(-2)}`,
+        title: `商业嗅觉 ≥ 80：借资本上位者气场与身份反差贴近${bizHero}，减免越界惩罚并撬动防线`,
+        snippet: `（借商界上位者从容气场贴近${bizHero}，以筹码与底气压住她的矜持防线：）`
       });
     }
     return out;
@@ -7676,17 +7793,17 @@
       },
       '商业嗅觉': {
         title: '商业嗅觉',
-        subtitle: '看穿资本暗流与筹码结构的敏锐眼光（上限 100）',
-        effect: '五阶递进：10（解锁初阶情报与隐秘货架）；30（跻身牌桌，解锁眼线情报）；60（解锁「商业杠杆」，消耗 1 条情报展开 3 次越界护盾并压制非目击警惕 -10；解锁「商战统御」专长后门槛降至 45 且扩至 4 次 / 压制 -14）；80（深局棋手：三轨积分与经验收益 +15%，信息反制减缓非目击警惕 15%）；100（全盘继承者视野）。',
-        gain: '在涉及商业情报、资本布局、股权筹码与职场博弈的行动中按深度独立结算 +4 / +8 / +20（解锁「商战统御」专长额外 +2 且积分/经验双 +15%，嗅觉满 80 后自动折算为 +3 积分/+3 经验，不再被更高积分的情感轨道吞没）。',
-        loss: '一旦沉淀不会随时间自然衰减；武装「商业杠杆」仅消耗对应一次性情报，不扣嗅觉数值。',
+        subtitle: '看穿资本暗流、掌局清场与压制风声的上位者权势（上限 100）',
+        effect: '五阶递进：10（入门情报与隐秘货架）；30（跻身牌桌、买手 9.2 折）；60（解锁「清场调度权」借商业密谈制造独处、每日 0 体力「资本公关」压降全员警惕 -10、隐蔽装置部署降险、买手 8.5 折与商业杠杆护盾，且一次性情报耗尽后每日可再生暗牌续盾；持「商战统御」门槛降至 45）；80（上位者气场：越界掉好感减罚 15%、资本公关 -18 警惕、装置部署与回看双降险、买手 7.5 折、三轨收益 +15% 与非目击警惕 -15%）；100（继承者令箭：越界减罚 25%、资本公关 -28 警惕且可强行封口破除目击锁死、买手 6.5 折、溢出嗅觉自动按 1:2 转积分 / 1:1 转经验）。',
+        gain: '在涉及商业情报、资本布局、股权筹码与职场博弈的行动中按深度独立结算 +4 / +8 / +20（解锁「商战统御」专长额外 +2 且商业轨积分/经验 +15%）；满 100 后所有溢出嗅觉自动按 1:2 折算积分与 1:1 折算经验，永不浪费。',
+        loss: '一旦沉淀不会随时间自然衰减；每日动用「资本公关」或「再生暗牌」均 0 体力且不扣嗅觉数值。',
         live: ctx => {
           const levMin = ctx.hasLevPlus ? 45 : 60;
-          const lv = ctx.biz >= 100 ? '全盘视野（+15%收益 · 反制警惕）'
-            : ctx.biz >= 80 ? '深局棋手（三轨 +15% · 非目击警惕 -15%）'
-            : ctx.biz >= levMin ? '可武装商业杠杆（距 80 阶深局棋手还差 ' + (80 - ctx.biz) + '）'
-            : ctx.biz >= 30 ? '已跻身牌桌，距杠杆（' + levMin + '）还差 ' + (levMin - ctx.biz)
-            : ctx.biz >= 10 ? '初探暗流，距 30 阶还差 ' + (30 - ctx.biz)
+          const lv = ctx.biz >= 100 ? '继承者令箭（越界-25% · 每日公关-28且破锁 · 买手6.5折）'
+            : ctx.biz >= 80 ? '上位者气场（越界-15% · 每日公关-18 · 买手7.5折 · 三轨+15%）'
+            : ctx.biz >= levMin ? '清场/公关/杠杆已解锁（每日公关-10 · 距 80 阶上位者气场还差 ' + (80 - ctx.biz) + '）'
+            : ctx.biz >= 30 ? '已跻身牌桌（买手9.2折 · 距清场与公关 ' + levMin + ' 阶还差 ' + (levMin - ctx.biz) + '）'
+            : ctx.biz >= 10 ? '初探暗流（距 30 阶还差 ' + (30 - ctx.biz) + '）'
             : '尚未入门（距 10 阶还差 ' + (10 - ctx.biz) + '）';
           return '当前 ' + ctx.biz + ' / 100 · ' + lv;
         }
@@ -8188,10 +8305,18 @@
       const hasLevPlusBanner = Array.isArray(w.host_skills) && w.host_skills.some(s => (s.id === 'biz_mastery' || s.id === 'biz_leverage_plus') && s.unlocked);
       const levBarTh = hasLevPlusBanner ? 45 : 60;
       const tierStrip = node('div', 'intel-tier-strip is-five');
-      for (const [th, lbl] of [[10, '10 入门'], [30, '30 被看见'], [levBarTh, levBarTh + ' 杠杆'], [80, '80 深局'], [100, '100 视野']]) {
+      for (const [th, lbl] of [[10, '10 入门'], [30, '30 买手'], [levBarTh, levBarTh + ' 清场/公关'], [80, '80 上位者'], [100, '100 令箭']]) {
         tierStrip.append(node('span', 'intel-tier-pill' + (bizVal >= th ? ' is-reached' : ''), lbl));
       }
       iBody.append(tierStrip);
+
+      const bizConcDisc = Number(intel.concierge_biz_discount ?? 1);
+      if (bizConcDisc < 1) {
+        const dPct = Math.round(bizConcDisc * 100);
+        const dStr = dPct % 10 === 0 ? String(dPct / 10) : (dPct / 10).toFixed(1);
+        const discLine = node('div', 'muted', '◈ 商界人脉红利：私人买手黑卡渠道已自动享 ' + dStr + ' 折' + (bizVal >= 80 ? ' · 越界掉好感减罚 ' + (bizVal >= 100 ? '25%' : '15%') : '') + (bizVal >= 100 ? ' · 溢出自动 1:2 转积分' : ''));
+        iBody.append(discLine);
+      }
 
       const levCapTxt = hasLevPlusBanner ? '14' : '10';
       const levCountTxt = hasLevPlusBanner ? '4' : '3';
@@ -8211,6 +8336,40 @@
         disarmBtn.onclick = () => void toggleBusinessLeverage('disarm', '');
         banner.append(disarmBtn);
         iBody.append(banner);
+      }
+
+      // Daily Zero-Stamina Capital PR Vigilance Suppression (unlocked at >= levMin)
+      const vigTargets = Array.isArray(w.vigilance?.targets) ? w.vigilance.targets : [];
+      const maxVigNow = Math.max(0, ...vigTargets.map(t => Number(t.vigilance) || 0));
+      const hasWitnessLockNow = vigTargets.some(t => Number(t.discovery) >= 3);
+      const prAmt = Number(intel.pr_suppress_amount || (bizVal >= 100 ? 28 : (bizVal >= 80 ? 18 : 10)));
+      const prUsed = Boolean(intel.pr_suppress_used_today);
+      if (bizVal >= levMin) {
+        const prBanner = node('div', 'leverage-banner');
+        const prDesc = '🛡️ 资本公关 · 压制风声（每日 1 次 · 0 体力）：全员警惕直降 -' + prAmt
+          + (bizVal >= 100 ? '，且可强行封口破除目击锁死' : '')
+          + '（当前最高警惕 ' + maxVigNow + (prUsed ? ' · 今日已动用，明日刷新' : '') + '）';
+        prBanner.append(node('span', '', prDesc));
+        const prBtn = node('button', prUsed ? 'btn-outline' : 'btn-jade', prUsed ? '今日已公关' : ('压制风声 -' + prAmt));
+        prBtn.type = 'button';
+        prBtn.disabled = prUsed || shopBusy || !canTransactDeterministic() || (maxVigNow <= 0 && !(bizVal >= 100 && hasWitnessLockNow));
+        prBtn.onclick = () => void prSuppressVigilance();
+        prBanner.append(prBtn);
+        iBody.append(prBanner);
+      }
+
+      // Daily Zero-Stamina Renewable Commercial Chip (keeps Leverage Shield alive after all 3 one-time intel items are consumed)
+      const allConsumed = Boolean(intel.all_catalog_consumed) || (intel.catalog.length > 0 && intel.catalog.every(it => consumedSet.has(it.id)));
+      const refillUsed = Boolean(intel.leverage_refill_used_today);
+      if (bizVal >= levMin && allConsumed && !heldSet.size && levCharges === 0 && !armedId) {
+        const rfBanner = node('div', 'leverage-banner');
+        rfBanner.append(node('span', '', '⚖️ 再生商战暗牌（每日 1 次 · 0 体力）：主线一次性情报已用尽，可借商界人脉每日再生暗牌直接展开 ' + levCountTxt + ' 次商业杠杆护盾' + (refillUsed ? '（今日已充能，明日刷新）' : '')));
+        const rfBtn = node('button', refillUsed ? 'btn-outline' : 'btn-gold', refillUsed ? '今日已充能' : ('整理暗牌 · 展开' + levCountTxt + '次护盾'));
+        rfBtn.type = 'button';
+        rfBtn.disabled = refillUsed || shopBusy || !canTransactDeterministic();
+        rfBtn.onclick = () => void refillBusinessLeverage();
+        rfBanner.append(rfBtn);
+        iBody.append(rfBanner);
       }
 
       for (const it of intel.catalog) {
@@ -9945,6 +10104,9 @@
     const charmDisc = Number(shopCatalog?.charm_discount ?? w?.host_charm_tier?.shop_discount ?? 1);
     const discPct = Math.round(charmDisc * 100);
     const discLabel = charmDisc < 1 ? (' · 魅力优待 ' + (discPct % 10 === 0 ? (discPct / 10) : (discPct / 10).toFixed(1)) + '折') : '';
+    const bizConcDisc = Number(shopCatalog?.concierge_biz_discount ?? w?.intel?.concierge_biz_discount ?? 1);
+    const bizPct = Math.round(bizConcDisc * 100);
+    const bizDiscLabel = bizConcDisc < 1 ? (' · 买手渠道 ' + (bizPct % 10 === 0 ? (bizPct / 10) : (bizPct / 10).toFixed(1)) + '折') : '';
 
     // 1. Balance Hero Card
     const balCard = node('section', 'shop-balance-card');
@@ -9954,7 +10116,7 @@
     balMain.append(
       balLabel,
       node('div', 'shop-balance-num', String(points)),
-      node('div', 'shop-balance-sub', '商业嗅觉 ' + hostBiz + ' · 最高堕落 ' + maxDep + ' · 魅力 ' + hostCharm + discLabel + ' · 0 体力即时入囊')
+      node('div', 'shop-balance-sub', '商业嗅觉 ' + hostBiz + ' · 最高堕落 ' + maxDep + ' · 魅力 ' + hostCharm + discLabel + bizDiscLabel + ' · 0 体力即时入囊')
     );
     const bagBtn = node('button', 'btn-outline', '查看行囊');
     bagBtn.type = 'button';
@@ -12113,11 +12275,13 @@
     const intimateOn = isIntimateActive(w);
 
     const privNow = String(w.intimate?.privacy || '');
+    const bizNow = Number(parsePanels(w.panels)['系统宿主']?.stats?.['商业嗅觉']?.num ?? 0);
     if (optId === 'A') {
       if (present.some(s => s.stamina <= 15)) return { text: '断电照护 · 温和收束', tone: 'jade' };
       if (intimateOn) return { text: '缓拍挑逗 · 喘息过渡', tone: 'gold' };
       if (present.some(s => s.micro.momentary_ease)) return { text: '戒备已松 · 乘势定心', tone: 'jade' };
       if (hasHostSkill(w, 'social_insight') && (w.cast || []).length >= 2) return { text: '局势斡旋 · 借势支开旁人', tone: 'gold' };
+      if (bizNow >= 60 && ['open_public', 'semi_open', 'thin_wall'].includes(privNow)) return { text: '商界清场 · 借密谈转为独处', tone: 'jade' };
       if (maxVig >= 50) return { text: '稳妥周旋 · 避开耳目', tone: 'gold' };
       return null;
     }
@@ -12127,6 +12291,7 @@
       if (present.some(s => s.phys?.masturbation_trace > 0)) return { text: '自渎心虚 · 羞耻易溃', tone: 'rose' };
       if (present.some(s => s.phys?.pregnancy_stage === 'latent')) return { text: '早孕慵懒 · 防备松弛', tone: 'rose' };
       if (present.some(s => s.passiveLv >= 3)) return { text: '心防瓦解 Lv.3 · 嘴硬身软易动摇', tone: 'rose' };
+      if (bizNow >= 80) return { text: bizNow >= 100 ? '继承者威压 · 权势压近' : '上位者气场 · 反差松动', tone: 'gold' };
       if (present.some(s => s.shame > 70)) return { text: '暧昧破冰 · 羞耻松动', tone: 'rose' };
       if (present.some(s => s.micro.confusion_debt)) return { text: '心绪未平 · 易触动摇', tone: 'rose' };
       if (primary.affection >= 60) return { text: '亲近默契 · 自然贴近', tone: 'gold' };
@@ -12147,6 +12312,7 @@
       if (bestRat) return { text: bestRat.text, tone: bestRat.tone };
       if (present.some(s => s.passiveLv >= 3)) return { text: '心防瓦解 Lv.3 · 身体先于理智投降', tone: 'rose' };
       if (present.some(s => s.passiveLv >= 2)) return { text: '认知滤镜 · 惩罚减半', tone: 'gold' };
+      if (bizNow >= 80) return { text: bizNow >= 100 ? '继承者威压 · 越界减罚 25%' : '上位者气场 · 越界减罚 15%', tone: 'gold' };
       if (present.some(s => s.shame >= 90 && s.depravity < 10 && s.passiveLv < 4)) return { text: '防线完好 · 强推易掉好感', tone: 'alert' };
       return null;
     }

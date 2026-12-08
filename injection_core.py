@@ -515,11 +515,21 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
             parts.append(f"连续守护独立+{guard_bonus['pts']}分/+{guard_bonus['exp']}经")
         print(f" 🏆 [宿主引擎] 经济结算（{' / '.join(parts)}）：积分+{total_pts_gain} 经验+{total_exp_gain}")
 
-    # 商业嗅觉独立入账（基础单轮上限 +20，biz_radar 专长 +2 独立叠加防 HOST_11 截断）
+    # 商业嗅觉独立入账（基础单轮上限 +20，biz_radar 专长 +2 独立叠加防 HOST_11 截断；满 100 溢出自动按 1:2 折算积分/1:1 折算经验）
     biz_gain = min(20, max(0, int(track3["biz"]))) + biz_radar_bonus
     if biz_gain > 0:
-        cur_biz += biz_gain
-        print(f" 📈 [宿主引擎] 商业嗅觉独立结算 +{biz_gain}")
+        if cur_biz + biz_gain > 100:
+            overflow_biz = (cur_biz + biz_gain) - 100
+            applied_biz = max(0, 100 - cur_biz)
+            cur_biz = 100
+            ov_pts = overflow_biz * 2
+            ov_exp = overflow_biz
+            cur_pts += ov_pts
+            cur_exp += ov_exp
+            print(f" 📈 [宿主引擎] 商业嗅觉满阶溢出折算：嗅觉+{applied_biz}(封顶100)，溢出 {overflow_biz} 点转积分 +{ov_pts}、经验 +{ov_exp}")
+        else:
+            cur_biz += biz_gain
+            print(f" 📈 [宿主引擎] 商业嗅觉独立结算 +{biz_gain}")
 
     # 2. 商城动态扣费、体力与魅力结算
     charm_boosted = False
@@ -1311,6 +1321,7 @@ def process_affection_system(
     coy_out=None,
     aroma_targets=None,
     intimate_active=False,
+    host_biz=0,
 ):
     """
     语义化规则包：好感度畸变与阻滞计算引擎
@@ -1499,6 +1510,16 @@ def process_affection_system(
             halved_passive = int(violation_drop / 2)
             print(f" [好感引擎] 👁️ {char_name} 触发【被动 Lv.2 认知欺诈滤镜】：越界好感惩罚减半 {violation_drop} -> {halved_passive}")
             violation_drop = halved_passive
+
+        # 高商业嗅觉上位者气场缓和（80+ 减罚 15%，100 继承者威压减罚 25%，与 75% 总上限护栏协同）
+        eff_biz_val = int(host_biz or 0)
+        if eff_biz_val >= 80 and violation_drop < 0:
+            biz_mit = 0.25 if eff_biz_val >= 100 else 0.15
+            mitigated_biz = int(round(violation_drop * (1.0 - biz_mit)))
+            if mitigated_biz > violation_drop:
+                tier_tag = '继承者威压' if eff_biz_val >= 100 else '上位者气场'
+                print(f" [好感引擎] ♟️ {char_name} 触发【{tier_tag}(嗅觉{eff_biz_val})】：越界好感惩罚减免 {int(biz_mit * 100)}% ({violation_drop} -> {mitigated_biz})")
+                violation_drop = mitigated_biz
 
         if business_leverage and violation_drop < 0:
             halved = int(violation_drop / 2)
@@ -4704,6 +4725,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
     }
     coy_chars = set()
     if shame or norm_events['affection_events']:
+        host_biz_aff = int((panels.get('系统宿主') or {}).get('商业嗅觉', 0) or 0)
         for who, val in process_affection_system(
             norm_events['affection_events'], shame, MEMORY_FILE,
             business_leverage=business_leverage, leverage_meta=leverage_meta,
@@ -4713,6 +4735,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             active_cast=active_cast, ds_events=norm_events['ds_events'],
             coy_out=coy_chars, aroma_targets=aroma_targets,
             intimate_active=intimate_active_now,
+            host_biz=host_biz_aff,
         ).items():
             panels.setdefault(who, {})['好感'] = val
         _flush_sim()
@@ -5048,7 +5071,14 @@ def apply_interaction_operation(operation, *, clock_str=''):
         dev['installed_clock'] = clock_str.strip() if isinstance(clock_str, str) else ''
         dev_eff = str(dev.get('system_effect') or '').strip()
         is_camera_pro = (dev_eff == 'deploy_device:camera_pro' or '全息安防中控' in str(dev.get('name') or ''))
-        dev['detected_risk'] = (4 if is_camera_pro else 12) if (hidden and witnesses_here) else 0
+        host_biz_dev = int(((state.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉', 0) or 0)
+        if hidden and witnesses_here:
+            if is_camera_pro:
+                dev['detected_risk'] = 2 if host_biz_dev >= 80 else (3 if host_biz_dev >= 60 else 4)
+            else:
+                dev['detected_risk'] = 6 if host_biz_dev >= 80 else (8 if host_biz_dev >= 60 else 12)
+        else:
+            dev['detected_risk'] = 0
         dev['usage_record'] = _merge_usage(dev.get('usage_record'), f"{stamp}{'暗中' if hidden else '公开'}部署于{place}·{spot}")
         deployed.insert(0, save_store.normalize_item_dict(dev))
         save_store.save_bundle(BASE_DIR, state, layers)
@@ -5086,10 +5116,13 @@ def apply_interaction_operation(operation, *, clock_str=''):
         is_camera_pro = (dev_eff == 'deploy_device:camera_pro' or '全息安防中控' in str(dev.get('name') or ''))
         if dev.get('hidden', True) and not is_aroma_dev:
             h_skills_op = set(((state.get('mechanics') or {}).get('host_skills') or []))
+            host_biz_op = int(((state.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉', 0) or 0)
             if is_camera_pro:
-                risk_step = 0 if 'stealth_cover' in h_skills_op else 1
+                risk_step = 0 if ('stealth_cover' in h_skills_op or host_biz_op >= 80) else 1
             else:
                 risk_step = 3 if 'stealth_cover' in h_skills_op else 5
+                if host_biz_op >= 80:
+                    risk_step = max(1, risk_step - 1)
             dev['detected_risk'] = min(100, int(dev.get('detected_risk') or 0) + risk_step)
         inspect_verb = '查验扩香状态' if is_aroma_dev else '远程回看'
         dev['usage_record'] = _merge_usage(dev.get('usage_record'), f"{stamp}{inspect_verb}({dev.get('location')}·{dev.get('spot') or '隐蔽处'})")

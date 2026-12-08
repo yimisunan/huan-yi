@@ -1457,6 +1457,150 @@ class ItemVisibilityAndOpsTests(unittest.TestCase):
         self.assertEqual(result_holder['res']['text'], '{"ok":true}')
         self.assertEqual(result_holder['res']['model_id'], 'gemini-4-carbon-low')
 
+    def test_biz_sense_midlate_pr_suppress_refill_authority_and_concierge_discount(self):
+        import save_store
+        import story_compiler as sc
+        import round_runtime as rr
+
+        self._run_dual_turn(option_id='BEGIN')
+        self._play_all()
+
+        # 1. Zone 2 qualitative brief directives scale cleanly at 50 / 60 / 80 / 100
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['intimate']['privacy'] = 'semi_open'
+        st['panels']['系统宿主']['商业嗅觉'] = 50
+        save_store.save_bundle(self.root, st, ly)
+        mem50 = (self.root / '存档/全局记忆库.txt').read_text(encoding='utf-8')
+        v50 = {**ir.view(self.store), 'cast': ['沈知韫'], 'location': '公司'}
+        brief50 = sc.compile_state_qualitative_brief(v50, mem50)
+        self.assertNotIn('60阶清场调度权', brief50)
+        self.assertNotIn('80阶资本上位者气场', brief50)
+
+        st['panels']['系统宿主']['商业嗅觉'] = 60
+        st['vigilance']['目标']['沈知韫']['警惕'] = 42
+        st['vigilance']['目标']['徐志北']['警惕'] = 25
+        save_store.save_bundle(self.root, st, ly)
+        mem60 = (self.root / '存档/全局记忆库.txt').read_text(encoding='utf-8')
+        v60 = {**ir.view(self.store), 'cast': ['沈知韫'], 'location': '公司'}
+        brief60 = sc.compile_state_qualitative_brief(v60, mem60)
+        self.assertIn('60阶清场调度权', brief60)
+        self.assertNotIn('80阶资本上位者气场', brief60)
+
+        # 2. Daily PR Vigilance Suppression at biz=60 (-10), idempotent replay & same-day cap
+        live60 = self.client.get('/api/story/live').get_json()
+        self.assertEqual(live60['world']['intel']['pr_suppress_amount'], 10)
+        self.assertFalse(live60['world']['intel']['pr_suppress_used_today'])
+        r_pr = self.client.post('/api/story/intel/pr-suppress', headers=self.cli_headers, json={
+            'request_id': 'pr-day1-a',
+            'base_revision': live60['revision'],
+            'save_epoch': live60['save_epoch'],
+        })
+        self.assertEqual(r_pr.status_code, 200, r_pr.get_json())
+        rcpt_pr = r_pr.get_json()['receipt']
+        self.assertEqual(rcpt_pr['drop_amount'], 10)
+        self.assertEqual(rcpt_pr['changes']['沈知韫']['after'], 32)
+        self.assertEqual(rcpt_pr['changes']['徐志北']['after'], 15)
+
+        # Same-day second call blocked
+        live_after_pr = self.client.get('/api/story/live').get_json()
+        self.assertTrue(live_after_pr['world']['intel']['pr_suppress_used_today'])
+        r_pr2 = self.client.post('/api/story/intel/pr-suppress', headers=self.cli_headers, json={
+            'request_id': 'pr-day1-b',
+            'base_revision': live_after_pr['revision'],
+            'save_epoch': live_after_pr['save_epoch'],
+        })
+        self.assertEqual(r_pr2.status_code, 400)
+
+        # 3. At biz=100 next day: PR suppression drops -28 AND breaks witness lock (发现 3 -> 2)
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['panels']['系统宿主']['商业嗅觉'] = 100
+        st['panels']['系统宿主']['积分'] = 500
+        cur_clk = (st.setdefault('runtime', {}).get('clock') or {'day': 1, 'time': '09:00'})
+        next_clk = {'day': int(cur_clk.get('day') or 1) + 1, 'time': str(cur_clk.get('time') or '09:00')}
+        st['runtime']['clock'] = dict(next_clk)
+        st['vigilance']['目标']['沈知韫']['警惕'] = 72
+        st['vigilance']['目标']['沈知韫']['发现'] = 3
+        save_store.save_bundle(self.root, st, ly)
+        dj_path = self.root / 'data.json'
+        if dj_path.exists():
+            dj_obj = json.loads(dj_path.read_text(encoding='utf-8'))
+            if isinstance(dj_obj.get('story_runtime'), dict):
+                dj_obj['story_runtime']['clock'] = dict(next_clk)
+                dj_path.write_text(json.dumps(dj_obj, ensure_ascii=False, indent=2), encoding='utf-8')
+        mem100 = (self.root / '存档/全局记忆库.txt').read_text(encoding='utf-8')
+        v100 = {**ir.view(self.store), 'cast': ['沈知韫'], 'location': '公司'}
+        brief100 = sc.compile_state_qualitative_brief(v100, mem100)
+        self.assertIn('80阶资本上位者气场', brief100)
+        self.assertIn('100阶继承者令箭', brief100)
+
+        live100 = self.client.get('/api/story/live').get_json()
+        self.assertEqual(live100['world']['intel']['pr_suppress_amount'], 28)
+        self.assertTrue(live100['world']['intel']['pr_suppress_breaks_lock'])
+        self.assertFalse(live100['world']['intel']['pr_suppress_used_today'])
+        r_pr100 = self.client.post('/api/story/intel/pr-suppress', headers=self.cli_headers, json={
+            'request_id': 'pr-day2-100',
+            'base_revision': live100['revision'],
+            'save_epoch': live100['save_epoch'],
+        })
+        self.assertEqual(r_pr100.status_code, 200, r_pr100.get_json())
+        self.assertIn('沈知韫', r_pr100.get_json()['receipt']['lock_broken'])
+        st_post100, _, _ = save_store.load_bundle(self.root)
+        self.assertEqual(st_post100['vigilance']['目标']['沈知韫']['发现'], 2)
+        self.assertEqual(st_post100['vigilance']['目标']['沈知韫']['警惕'], 44)
+
+        # 4. Renewable leverage refill: blocked before one-time intel exhausted, succeeds after all 3 consumed
+        live_ref = self.client.get('/api/story/live').get_json()
+        r_ref_early = self.client.post('/api/story/intel/leverage-refill', headers=self.cli_headers, json={
+            'request_id': 'refill-early',
+            'base_revision': live_ref['revision'],
+            'save_epoch': live_ref['save_epoch'],
+        })
+        self.assertEqual(r_ref_early.status_code, 400)
+
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['intel']['held'] = []
+        st['intel']['consumed'] = ['INTEL-001', 'INTEL-002', 'INTEL-003']
+        st['intel']['leverage_armed'] = ''
+        st['intel']['leverage_charges'] = 0
+        save_store.save_bundle(self.root, st, ly)
+        live_ref2 = self.client.get('/api/story/live').get_json()
+        self.assertTrue(live_ref2['world']['intel']['all_catalog_consumed'])
+        r_ref_ok = self.client.post('/api/story/intel/leverage-refill', headers=self.cli_headers, json={
+            'request_id': 'refill-ok-1',
+            'base_revision': live_ref2['revision'],
+            'save_epoch': live_ref2['save_epoch'],
+        })
+        self.assertEqual(r_ref_ok.status_code, 200, r_ref_ok.get_json())
+        self.assertEqual(r_ref_ok.get_json()['receipt']['charges'], 3)
+        st_ref, _, _ = save_store.load_bundle(self.root)
+        self.assertEqual(st_ref['intel']['leverage_charges'], 3)
+
+        # 5. Concierge biz discount (0.65 at biz=100) applies to concierge shelf, NOT abyss shelf
+        shop = self.client.get('/api/story/shop').get_json()
+        self.assertAlmostEqual(shop['concierge_biz_discount'], 0.65, places=2)
+        conc_item = next(it for it in shop['items'] if it.get('shelf') == 'concierge' and it['base_price'] >= 10)
+        abyss_item = next(it for it in shop['items'] if it.get('shelf') == 'abyss' and it['base_price'] >= 10)
+        self.assertLess(conc_item['effective_price'], conc_item['base_price'])
+        self.assertAlmostEqual(conc_item['biz_discount'], 0.65, places=2)
+        self.assertAlmostEqual(abyss_item['biz_discount'], 1.0, places=2)
+
+        # 6. Overflow conversion at 100 cap (1:2 pts, 1:1 exp) + 100-tier affection mitigation
+        engine = rr._engine(self.root, self.root)
+        mem_path = str(self.root / '存档/全局记忆库.txt')
+        host_out = engine.process_host_system([engine._event_tag('HOST_10')], {}, mem_path)
+        self.assertEqual(host_out['商业嗅觉'], 100)
+        # HOST_10 grants +8 biz; at 100 all 8 overflow -> +16 extra pts and +8 extra exp on top of base HOST_10
+        self.assertGreaterEqual(host_out['积分'] - 500, 16)
+
+        # Cross-boundary affection drop is smaller at biz=100 than biz=0
+        aff_low = engine.process_affection_system(
+            {}, {'沈知韫': [engine._event_tag('SHAME_03')]}, mem_path, host_biz=0,
+        )
+        aff_hi = engine.process_affection_system(
+            {}, {'沈知韫': [engine._event_tag('SHAME_03')]}, mem_path, host_biz=100,
+        )
+        self.assertGreater(aff_hi['沈知韫'], aff_low['沈知韫'])
+
     def test_multi_quantity_use_item_and_recovery_capping(self):
         import save_store
 
