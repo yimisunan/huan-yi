@@ -1,4 +1,5 @@
 """Persistent story jobs and a local Operit worker; all game writes use RoundStore."""
+import copy
 import hashlib
 import hmac
 import json
@@ -94,6 +95,8 @@ class StoryService:
         self._stream_preview = {}
         self._aux_lock = threading.Lock()
         self._aux_jobs = {}
+        self._shop_drafts_lock = threading.Lock()
+        self._shop_drafts = {}
         self._tts_prewarmer = tts_prewarmer
         self._prewarmed_keys = set()
 
@@ -894,8 +897,43 @@ class StoryService:
             with self._aux_lock:
                 self._aux_jobs.pop(aux_id, None)
 
-    def call_fusion_llm(self, system_prompt, user_content, *, target=None, attempt=1, timeout=None):
-        """Invoke configured secondary or primary model seamlessly for AI item fusion (never mutates story session)."""
+    def save_shop_draft(self, save_epoch, items, *, query=''):
+        """Store server-validated custom shop draft items in a short-lived tamper-proof memory cache."""
+        now = time.monotonic()
+        draft_id = 'draft-' + secrets.token_hex(8)
+        with self._shop_drafts_lock:
+            # Prune expired (>30 min) or excess (>32) drafts
+            expired = [k for k, v in self._shop_drafts.items() if now - float(v.get('created_at', 0)) > 1800.0]
+            for k in expired:
+                self._shop_drafts.pop(k, None)
+            if len(self._shop_drafts) >= 32:
+                oldest = sorted(self._shop_drafts.items(), key=lambda kv: float(kv[1].get('created_at', 0)))
+                for k, _ in oldest[:len(self._shop_drafts) - 31]:
+                    self._shop_drafts.pop(k, None)
+            self._shop_drafts[draft_id] = {
+                'save_epoch': str(save_epoch or ''),
+                'query': str(query or ''),
+                'items': copy.deepcopy(list(items or [])),
+                'created_at': now,
+            }
+        return draft_id
+
+    def get_shop_draft_item(self, draft_id, save_epoch, index):
+        now = time.monotonic()
+        with self._shop_drafts_lock:
+            entry = self._shop_drafts.get(str(draft_id or '').strip())
+            if not entry or now - float(entry.get('created_at', 0)) > 1800.0:
+                self._shop_drafts.pop(str(draft_id or '').strip(), None)
+                raise rr.RoundError('该定制草案已过期或不存在，请重新点击「推演方案」')
+            if entry.get('save_epoch') and str(save_epoch or '') and entry['save_epoch'] != str(save_epoch):
+                raise rr.ConflictError('存档已切换，旧定制草案已失效，请重新推演')
+            items = entry.get('items') or []
+            if not (0 <= int(index) < len(items)):
+                raise rr.RoundError('指定的定制方案序号越界，请重新推演')
+            return copy.deepcopy(items[int(index)])
+
+    def call_fusion_llm(self, system_prompt, user_content, *, target=None, attempt=1, timeout=None, kind='item_fusion', op_label='融合'):
+        """Invoke configured secondary or primary model seamlessly for isolated aux tasks (fusion / custom shop forge)."""
         import agy_story_worker as agy_w
         cfg = agy_w.load_config(self._agy_config_path())
         fcfg = cfg.get('fusion') or {}
@@ -907,12 +945,13 @@ class StoryService:
         proto = str(scfg.get('protocol') or 'openai').strip().lower()
         think_mode = str(scfg.get('thinking_mode') or 'auto').strip().lower()
         t0 = time.monotonic()
+        no_loss_note = '（未消耗材料）' if kind == 'item_fusion' else '（未消耗积分与回合）'
 
         # Path A: Secondary model configured as external HTTP API (works directly in both Pydroid3 and Termux)
         if eff_target == 'secondary' and proto in ('openai', 'gemini', 'anthropic'):
             if not str(scfg.get('base_url') or '').strip() or not str(scfg.get('model_id') or '').strip() or not str(scfg.get('api_key') or '').strip():
                 raise rr.RoundError(
-                    '副模型独立 API 尚未配置完整（请在设置中填写 Base URL / 模型 ID / API Key，或将副模型切换为 Antigravity CLI），本次融合未消耗材料'
+                    f'副模型独立 API 尚未配置完整（请在设置中填写 Base URL / 模型 ID / API Key，或将副模型切换为 Antigravity CLI），本次{op_label}未生效{no_loss_note}'
                 )
             scfg['timeout_seconds'] = min(int(eff_timeout), int(scfg.get('timeout_seconds') or 120))
             enable_thinking = (think_mode == 'on') or (think_mode == 'auto' and int(attempt) >= 2)
@@ -925,7 +964,7 @@ class StoryService:
                     max_tokens_override=min(2048, int(scfg.get('max_tokens') or 2048)),
                 )
             except Exception as exc:
-                raise rr.RoundError(f'副模型融合调用失败：{str(exc)[:260]}（未消耗材料）') from exc
+                raise rr.RoundError(f'副模型{op_label}调用失败：{str(exc)[:260]}{no_loss_note}') from exc
             return {
                 'text': raw,
                 'target': 'secondary',
@@ -938,7 +977,7 @@ class StoryService:
         role_label = '主模型' if eff_target == 'primary' else '副模型'
         if self._is_agy_worker_online():
             res = self._dispatch_aux_to_worker(
-                'item_fusion',
+                kind,
                 eff_target,
                 system_prompt,
                 user_content,
@@ -947,7 +986,7 @@ class StoryService:
             )
             if res.get('claimed'):
                 if res.get('error'):
-                    raise rr.RoundError(f'{role_label}融合失败：{res["error"]}（未消耗材料）')
+                    raise rr.RoundError(f'{role_label}{op_label}失败：{res["error"]}{no_loss_note}')
                 return {
                     'text': res.get('text') or '',
                     'target': eff_target,
@@ -961,8 +1000,8 @@ class StoryService:
             agy_bin = agy_w.resolve_agy_bin((cfg.get('primary') or {}).get('agy_bin', 'agy'))
         except Exception as exc:
             raise rr.RoundError(
-                f'无法调用 Antigravity {role_label}进行融合：未检测到在线的 Antigravity Worker，且本机无可用 agy 命令。'
-                f'请先启动 agy_story_worker.py（或在设置中配置外部副模型 API）后重试（未消耗材料）。'
+                f'无法调用 Antigravity {role_label}进行{op_label}：未检测到在线的 Antigravity Worker，且本机无可用 agy 命令。'
+                f'请先启动 agy_story_worker.py（或在设置中配置外部副模型 API）后重试{no_loss_note}。'
             ) from exc
 
         if eff_target == 'primary':
@@ -1889,6 +1928,17 @@ class StoryService:
     def redeem_shop(self, body):
         result = sp.redeem_shop_item(self, body)
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'shop_redeem'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
+    def preview_shop_custom(self, body):
+        self.start()
+        return sp.preview_custom_shop_draft(self, body)
+
+    def commit_shop_custom(self, body):
+        result = sp.commit_custom_shop_draft(self, body)
+        kind = result['receipt'].get('kind') or 'shop_custom_buy'
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': kind})
+        self.hub.publish('shop_updated', {'shop_id': result['receipt'].get('shop_id', '')})
         return {**result, 'snapshot': self.interaction_snapshot()}
 
     def claim_shop_inquiry(self, body=None):
@@ -3582,6 +3632,14 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/shop/redeem')
     def shop_redeem():
         return jsonify(service.redeem_shop(body()))
+
+    @app.post('/api/story/shop/custom-draft')
+    def shop_custom_draft():
+        return jsonify(service.preview_shop_custom(body()))
+
+    @app.post('/api/story/shop/custom-commit')
+    def shop_custom_commit():
+        return jsonify(service.commit_shop_custom(body()))
 
     @app.delete('/api/story/shop/dynamic/<item_id>')
     def shop_dynamic_delete(item_id):

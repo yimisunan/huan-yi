@@ -332,6 +332,19 @@
     return null;
   }
   let bagPickerState = null;
+  let justAcquiredItemId = '';
+  let justAcquiredTimer = 0;
+  let shopForgeState = {
+    open: false,
+    query: '',
+    includeScene: true,
+    shelf: 'auto',
+    target: '',
+    busy: false,
+    error: '',
+    draft: null,
+    committingIdx: -1
+  };
   let panelsCacheSig = '', panelsCacheVal = null;
   let lastFocusedBeats = [];
   const visiblePlates = new Set();
@@ -1402,23 +1415,34 @@
       : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2));
   }
 
-  function describeSystemEffect(eff) {
+  function describeSystemEffect(eff, usageMode = '') {
     const s = String(eff || '').trim();
     if (!s) return '';
     let m = /^host_stamina:([1-9]\d*)$/.exec(s);
     if (m) return '体力 +' + m[1];
+    m = /^aura:([^:]{1,20}):(L[1-2]):(.+)$/.exec(s);
+    if (m) {
+      const lvText = m[2] === 'L2' ? 'L2 催化 · ' : 'L1 轻氛 · ';
+      return '♾ 长期常驻 · ' + lvText + m[1];
+    }
     m = /^buff:([^:]{1,20}):([1-9]\d*)(?::(L[1-3]):(.*)|:(.*))?$/.exec(s);
     if (m) {
       const lv = m[3] || '';
       const lvText = lv === 'L3' ? 'L3 强效 · ' : (lv === 'L2' ? 'L2 催化 · ' : (lv === 'L1' ? 'L1 轻氛 · ' : '增益：'));
+      if (usageMode === 'reusable_tool') {
+        return '♾ 永久器物 · 每次 ' + lvText + m[1] + '（' + m[2] + '回合）';
+      }
+      if (usageMode === 'gift') {
+        return '赠予触发 · ' + lvText + m[1] + '（' + m[2] + '回合）';
+      }
       return lvText + m[1] + '（' + m[2] + '回合）';
     }
     m = /^(?:deploy_device|device):(camera_pro|camera|audio|aroma)$/.exec(s);
     if (m) {
-      if (m[1] === 'camera_pro') return '抗扫描加密监控';
-      if (m[1] === 'camera') return '远程隐蔽画面';
-      if (m[1] === 'audio') return '远程隐蔽拾音';
-      return '同室被动扩香光环';
+      if (m[1] === 'camera_pro') return '抗扫描加密监控（永久）';
+      if (m[1] === 'camera') return '远程隐蔽画面（永久）';
+      if (m[1] === 'audio') return '远程隐蔽拾音（永久）';
+      return '♾ 同室被动扩香光环（永久）';
     }
     m = /^costume:(.+)$/.exec(s);
     if (m) return '穿搭效果：' + m[1];
@@ -1560,6 +1584,218 @@
     }
   }
 
+  function locateItemInBag(itemId, { openActionPicker = false, tacticalTip = '' } = {}) {
+    if (!itemId) return;
+    justAcquiredItemId = itemId;
+    if (justAcquiredTimer) clearTimeout(justAcquiredTimer);
+    justAcquiredTimer = setTimeout(() => {
+      justAcquiredItemId = '';
+      document.querySelectorAll('.item-card.is-just-acquired').forEach(el => el.classList.remove('is-just-acquired'));
+    }, 6500);
+    if (openActionPicker) {
+      const w = snapshot?.world;
+      const found = (w?.items || []).find(it => it && it.id === itemId);
+      const castHere = (w?.cast || []).filter(n => n && n !== '徐志北' && n !== '徐承邺');
+      const eff = String(found?.fields?.['系统效果'] || '');
+      const mode = found?.usage_mode || found?.fields?.['使用模式'] || '';
+      if (mode === 'deployable_device' || /^(?:deploy_device|device):/.test(eff)) {
+        bagPickerState = { mode: 'deploy', itemId, spot: DEPLOY_SPOT_PRESETS[0], hidden: true };
+      } else if (mode === 'consumable_target' || mode === 'reusable_tool') {
+        bagPickerState = { mode: 'use', itemId, target: castHere[0] || '室内氛围', qty: 1 };
+      } else if (castHere.length && found?.giftable !== false) {
+        bagPickerState = { mode: 'gift', itemId, recipient: castHere[0], qty: 1 };
+      }
+    }
+    bagSubTab = 'held';
+    openHub('bag');
+    requestAnimationFrame(() => {
+      const targetEl = document.querySelector('#worldContent .item-card[data-item-id="' + CSS.escape(itemId) + '"]');
+      if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    if (tacticalTip) {
+      toast('💡 破局用法：' + tacticalTip);
+    }
+  }
+
+  function showItemAcquiredModal(receipt = {}, meta = {}) {
+    const dlg = $('itemAcquiredDialog');
+    const body = $('itemAcquiredBody');
+    if (!dlg || !body) return;
+    const kind = meta.kind || receipt.kind || 'shop_redeem';
+    const eyebrowMap = {
+      item_combine: '炼制工坊 · AI 融合炼成',
+      shop_custom_buy: '深渊定制工坊 · 炼成并入囊',
+      shop_custom_list: '深渊定制工坊 · 已上架货架',
+      shop_redeem: '系统商城 · 购入回执'
+    };
+    const titleMap = {
+      item_combine: '融合炼成新道具',
+      shop_custom_buy: '定制奇物已入囊',
+      shop_custom_list: '定制方案已上架',
+      shop_redeem: '道具已购入入囊'
+    };
+    if ($('itemAcquiredEyebrow')) $('itemAcquiredEyebrow').textContent = eyebrowMap[kind] || '深渊天平 · 收获回执';
+    if ($('itemAcquiredHeading')) $('itemAcquiredHeading').textContent = titleMap[kind] || '道具已入囊';
+    body.innerHTML = '';
+
+    const itemName = receipt.item_name || meta.item_name || '未命名道具';
+    const itemId = receipt.item_id || '';
+    const shopId = receipt.shop_id || '';
+    const itemDesc = receipt.item_desc || meta.item_desc || '';
+    const grade = receipt.grade || meta.grade || '';
+    const usageMode = receipt.usage_mode || meta.usage_mode || '';
+    const eff = receipt.system_effect || meta.system_effect || '';
+    const qty = Number(receipt.quantity || meta.quantity || 1);
+    const prefs = Array.isArray(receipt.preferred_by) ? receipt.preferred_by : (Array.isArray(meta.preferred_by) ? meta.preferred_by : []);
+    const locationLabel = receipt.location_label || (kind === 'shop_custom_list' ? '深渊典籍 → 商城动态货架' : '委托·行囊 → 随身仓库');
+    const tacticalTip = receipt.tactical_tip || meta.tactical_tip || '';
+
+    const heroCard = node('div', 'acquired-hero-card');
+    const top = node('div', 'acquired-hero-top');
+    top.append(
+      node('strong', 'acquired-hero-name', itemName),
+      qty > 1 ? node('span', 'item-qty-pill', '× ' + qty) : node('span', 'item-tag', itemId || shopId || '已入库')
+    );
+    heroCard.append(top);
+
+    const tags = node('div', 'item-tags');
+    if (grade) tags.append(node('span', 'item-tag is-grade-' + grade.toLowerCase(), grade));
+    if (USAGE_MODE_LABELS[usageMode]) {
+      tags.append(node('span', 'item-tag' + (usageMode === 'deployable_device' ? ' is-device' : ''), USAGE_MODE_LABELS[usageMode]));
+    }
+    if (kind === 'item_combine') tags.append(node('span', 'item-tag is-fused', '✦ AI 融合炼制'));
+    if (prefs.length) tags.append(node('span', 'item-tag is-effect', '💝 偏好：' + prefs.join(' / ')));
+    const effLabel = describeSystemEffect(eff, usageMode);
+    if (effLabel) tags.append(node('span', 'item-tag is-effect', effLabel));
+    heroCard.append(tags);
+
+    if (itemDesc) heroCard.append(node('p', 'acquired-hero-desc', itemDesc));
+
+    if (kind === 'item_combine' && (receipt.base_item_name || receipt.material_item_name)) {
+      const recipeLine = node('p', 'acquired-meta-line',
+        '⚗️ 融合原料：「' + (receipt.base_item_name || '?') + '」 + 「' + (receipt.material_item_name || '?') + '」'
+        + (receipt.ai_remark ? (' · ' + receipt.ai_remark) : '')
+      );
+      heroCard.append(recipeLine);
+    }
+    if (tacticalTip) {
+      heroCard.append(node('p', 'acquired-tip-box', '💡 破局用法：' + tacticalTip));
+    }
+
+    const locBox = node('div', 'acquired-loc-box');
+    const locLine = '📍 存放位置：' + locationLabel + (itemId ? ('（编号 ' + itemId + '）') : (shopId ? ('（编号 ' + shopId + '）') : ''));
+    locBox.append(node('div', 'acquired-loc-main', locLine));
+    if (receipt.price !== undefined && kind !== 'shop_custom_list') {
+      const ptLine = '消耗 ' + receipt.price + ' 积分' + (receipt.points_after !== undefined ? (' · 剩余积分 ' + receipt.points_after) : '');
+      locBox.append(node('div', 'acquired-loc-sub muted', ptLine));
+    }
+    heroCard.append(locBox);
+    body.append(heroCard);
+
+    const actions = node('div', 'confirm-actions acquired-actions');
+    if (itemId && kind !== 'shop_custom_list') {
+      const locateBtn = node('button', 'btn-outline', '前往行囊定位查看');
+      locateBtn.type = 'button';
+      locateBtn.onclick = () => {
+        haptic(10);
+        dlg.close();
+        locateItemInBag(itemId, { openActionPicker: false });
+      };
+      const useNowBtn = node('button', 'cta-gold', '立刻选用此道具');
+      useNowBtn.type = 'button';
+      useNowBtn.onclick = () => {
+        haptic(12);
+        dlg.close();
+        locateItemInBag(itemId, { openActionPicker: true, tacticalTip });
+      };
+      actions.append(locateBtn, useNowBtn);
+    }
+    const okBtn = node('button', itemId && kind !== 'shop_custom_list' ? 'btn-outline' : 'cta-gold', '知道了');
+    okBtn.type = 'button';
+    okBtn.onclick = () => dlg.close();
+    actions.append(okBtn);
+    body.append(actions);
+
+    if (!dlg.open) dlg.showModal();
+  }
+
+  async function previewCustomShopDraft() {
+    if (shopForgeState.busy || shopBusy) return;
+    const q = String(shopForgeState.query || '').trim();
+    if (q.length < 2) {
+      toast('请先输入想要定制的效果或眼前遇到的难题');
+      return;
+    }
+    haptic(14);
+    uiCue('tap');
+    shopForgeState = { ...shopForgeState, open: true, busy: true, error: '', committingIdx: -1 };
+    renderWorld(true);
+    try {
+      const effTarget = shopForgeState.target === 'primary' ? 'primary'
+        : (shopForgeState.target === 'secondary' ? 'secondary' : (agyConfigCache?.fusion?.target === 'primary' ? 'primary' : 'secondary'));
+      const res = await api('shop/custom-draft', {
+        query: q,
+        include_scene_context: shopForgeState.includeScene !== false,
+        preferred_shelf: shopForgeState.shelf || 'auto',
+        model_target: effTarget,
+        save_epoch: cache.epoch
+      }, 'POST', 120000);
+      shopForgeState = { ...shopForgeState, busy: false, error: '', draft: res };
+      uiCue('reward', { force: true });
+      toast('✦ 定制方案已推演完成（0回合 · 免费试炼），请预览后选择买下或上架');
+    } catch (e) {
+      uiCue('warn', { force: true });
+      const msg = e?.message || '定制推演失败（未消耗积分与回合）';
+      shopForgeState = { ...shopForgeState, busy: false, error: msg };
+      toast(msg);
+    } finally {
+      renderWorld(true);
+    }
+  }
+
+  async function commitCustomShopDraft(draftIndex, mode = 'buy') {
+    const draft = shopForgeState.draft;
+    if (!draft || !draft.draft_id || shopBusy || shopForgeState.busy || !canTransactDeterministic()) return;
+    haptic(14);
+    uiCue('tap');
+    shopBusy = true;
+    shopForgeState = { ...shopForgeState, committingIdx: draftIndex };
+    renderWorld(true);
+    try {
+      const res = await api('shop/custom-commit', {
+        request_id: makeReqId('custom'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch,
+        draft_id: draft.draft_id,
+        draft_index: draftIndex,
+        mode
+      });
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      await loadShop(true);
+      uiCue('reward', { force: true });
+      const rcpt = res?.receipt || {};
+      if (mode === 'buy') {
+        shopForgeState = { ...shopForgeState, committingIdx: -1, draft: null, query: '' };
+        renderWorld(true);
+        showItemAcquiredModal(rcpt, { kind: 'shop_custom_buy' });
+      } else {
+        shopForgeState = { ...shopForgeState, committingIdx: -1 };
+        renderWorld(true);
+        showItemAcquiredModal(rcpt, { kind: 'shop_custom_list' });
+      }
+    } catch (e) {
+      uiCue('warn', { force: true });
+      shopForgeState = { ...shopForgeState, committingIdx: -1 };
+      toast(e?.message || '定制确认未完成，已刷新状态');
+      await restore();
+      await loadShop(true);
+    } finally {
+      shopBusy = false;
+      renderWorld(true);
+    }
+  }
+
   async function redeemShopItem(item) {
     if (!item || !canTransactDeterministic()) return;
     haptic(14);
@@ -1576,8 +1812,17 @@
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       uiCue('reward', { force: true });
-      toast('已兑换「' + (res?.receipt?.item_name || item.name) + '」入囊（-' + (res?.receipt?.price ?? item.price) + ' 积分）');
       await loadShop(true);
+      const rcpt = res?.receipt || {};
+      showItemAcquiredModal(rcpt, {
+        kind: 'shop_redeem',
+        item_name: item.name,
+        item_desc: item.desc,
+        grade: item.grade,
+        usage_mode: item.usage_mode,
+        system_effect: item.system_effect,
+        preferred_by: item.preferred_by
+      });
     } catch (e) {
       uiCue('warn', { force: true });
       toast(e.message || '兑换未完成，已刷新状态');
@@ -1646,9 +1891,7 @@
       else await restore();
       uiCue('reward', { force: true });
       const rcpt = res?.receipt || {};
-      const effText = describeSystemEffect(rcpt.system_effect || '');
-      const gradeBadge = rcpt.grade ? ('[' + rcpt.grade + '] ') : '';
-      toast('⚗️ 融合成功：获得 ' + gradeBadge + '「' + (rcpt.item_name || '融合道具') + '」' + (effText ? (' · ' + effText) : ''));
+      showItemAcquiredModal(rcpt, { kind: 'item_combine' });
     } catch (e) {
       uiCue('warn', { force: true });
       const msg = e?.message || '融合未完成，未消耗材料';
@@ -3312,6 +3555,34 @@
         tier: 'aura'
       });
     }
+    const castSetAura = new Set(watchHeroes);
+    const auraRe = /^aura:([^:]{2,12}):(L[1-2]):(.+)$/;
+    for (const dit of (Array.isArray(w.delivered_items) ? w.delivered_items : [])) {
+      if (!dit || !castSetAura.has(String(dit.target || ''))) continue;
+      const m = auraRe.exec(String(dit.system_effect || '').trim());
+      if (!m) continue;
+      push('♾ ' + dit.name + ' (' + m[2] + ')', dit.target + '常置/随身长期光环：' + m[1] + ' — ' + m[3], 'is-aroma', {
+        id: 'aura:deliv:' + (dit.id || dit.name),
+        shortTitle: m[1].slice(0, 6),
+        icon: 'aroma',
+        badge: '常驻',
+        category: '常置器物',
+        tier: 'aura'
+      });
+    }
+    for (const ait of (Array.isArray(w.items) ? w.items : [])) {
+      if (!ait || (ait.usage_mode || ait.fields?.['使用模式']) !== 'reusable_tool') continue;
+      const m = auraRe.exec(String(ait.fields?.['系统效果'] || ait.system_effect || '').trim());
+      if (!m) continue;
+      push('♾ ' + ait.name + ' (' + m[2] + ')', '随身携带长期光环：' + m[1] + ' — ' + m[3], 'is-aroma', {
+        id: 'aura:carry:' + (ait.id || ait.name),
+        shortTitle: m[1].slice(0, 6),
+        icon: 'aroma',
+        badge: '随身',
+        category: '随身器物',
+        tier: 'aura'
+      });
+    }
 
     for (const who of watchHeroes) {
       const pfx = multiHero ? (who.slice(-2) + '·') : '';
@@ -3935,22 +4206,11 @@
       }
     };
 
-    const shopCustomChip = node('button', 'bracket-chip is-intel', '✦ 商城定制');
-    shopCustomChip.type = 'button';
-    shopCustomChip.title = '在剧情内向系统商城私密定制贴合当前局面的新道具并自动上架';
-    shopCustomChip.onclick = () => {
-      if (!isSheetBar && isMobileViewport() && !composerSheetOpen) {
-        openComposerSheet({ focus: true, insertBracket: '【商城定制】' });
-      } else {
-        insertInputBracket('【商城定制】', isSheetBar ? $('sheetInput') : null);
-      }
-    };
-
     const domChip = node('button', 'bracket-chip is-intimate', '＋（强势压迫授权）');
     domChip.type = 'button';
     domChip.onclick = () => insertChipSnippet('（强势压迫授权）', isSheetBar);
 
-    bar.append(actChip, thChip, shopCustomChip, domChip);
+    bar.append(actChip, thChip, domChip);
 
     for (const sk of (skillChips || [])) {
       const chip = node('button', 'bracket-chip ' + (sk.cls || 'is-skill'), sk.label);
@@ -9688,7 +9948,8 @@
 
     const renderItemCard = item => {
       const pg = w.progression;
-      const card = node('article', 'item-card');
+      const card = node('article', 'item-card' + (justAcquiredItemId && item.id === justAcquiredItemId ? ' is-just-acquired' : ''));
+      if (item.id) card.dataset.itemId = item.id;
       const top = node('div', 'item-card-top');
       top.append(node('span', 'item-card-name', item.name), node('span', 'item-qty-pill', '× ' + item.quantity));
       card.append(top);
@@ -9726,7 +9987,7 @@
       if (item.fields?.['使用对象'] && !['', '无', '未使用'].includes(item.fields['使用对象'])) {
         tags.append(node('span', 'item-tag', '对象：' + item.fields['使用对象']));
       }
-      const effLabel = describeSystemEffect(eff);
+      const effLabel = describeSystemEffect(eff, usageMode);
       if (effLabel) {
         tags.append(node('span', 'item-tag is-effect', effLabel));
       }
@@ -10124,54 +10385,212 @@
     balCard.append(balMain, bagBtn);
     pane.append(balCard);
 
-    // 2. In-Story 【商城定制】 Guide Card (Collapsible, bold dark-supernatural Abyss Relic forging)
+    // 2. Zero-Turn Scene-Aware Custom Shop Forge (Scheme B: Preview Draft -> Direct Buy / List / Retry)
     const iqCard = node('details', 'hub-fold shop-inquiry-card');
+    if (shopForgeState.open || shopForgeState.busy || shopForgeState.draft || shopForgeState.error) {
+      iqCard.open = true;
+    }
+    iqCard.ontoggle = () => { shopForgeState.open = iqCard.open; };
     const iqHead = node('summary', 'hub-fold-summary');
     const dynCount = shopCatalog?.dynamic_count ?? (shopCatalog?.items || []).filter(it => it.source === 'ai_restock').length;
     const dynLimit = shopCatalog?.dynamic_limit ?? 30;
     const unlockedGradeLabel = shopCatalog?.unlocked_grade_label || 'T1 · 初阶微奇';
     const iqTitleWrap = node('div', 'hub-fold-title');
     iqTitleWrap.append(
-      node('strong', '', '深渊定制炼制 · 【商城定制】'),
-      node('span', 'muted', '已解锁 ' + unlockedGradeLabel + ' · 自由定制超凡规则奇物')
+      node('strong', '', '✦ 深渊定制工坊 · 零回合炼制'),
+      node('span', 'muted', '已解锁 ' + unlockedGradeLabel + ' · 0回合/0体力免费试炼，满意再买或上架')
     );
     const iqRight = node('span', 'fold-right');
     iqRight.append(node('span', 'item-tag is-effect', '定制 ' + dynCount + '/' + dynLimit), node('span', 'fold-caret', '▾'));
     iqHead.append(iqTitleWrap, iqRight);
     iqCard.append(iqHead);
 
-    const iqBody = node('div', 'hub-fold-body');
-    const openCustomPrompt = presetText => {
-      haptic(10);
-      $('worldDialog')?.close();
-      if (isMobileViewport()) {
-        openComposerSheet({ focus: true, insertBracket: presetText });
-      } else {
-        insertInputBracket(presetText);
-      }
-    };
+    const iqBody = node('div', 'hub-fold-body shop-forge-body');
     const ideaRow = node('div', 'shop-custom-ideas');
     const ideas = [
-      ['✦ 静默隔音结界', '【商城定制：一枚可在隔墙或半私密时吞噬喘息水声的深渊静默奇物】'],
-      ['✦ 隔空共感秘器', '【商城定制：一件无电子元件、可隔空唤起敏感处酥麻电流的深渊共感秘物】'],
-      ['✦ 认知盲区/真言', '【商城定制：一件能令旁人产生认知盲区或逼出真实心声的深渊诡秘奇物】']
+      ['💡 帮我解决眼前这事', '有没有能帮我解决眼前这件事、顺势破局的道具？'],
+      ['✦ 静默隔音结界', '炼制一件在隔墙或半私密时能吞噬喘息与水声的深渊静默奇物'],
+      ['✦ 长期常置暗香礼', '炼制一件适合送给在场女主、放手边长期生效不限回合的暗香奇物'],
+      ['✦ 隔空共感秘器', '炼制一件无电子元件、可反复启用隔空唤起敏感处酥麻的深渊共感秘物']
     ];
+    const queryTa = document.createElement('textarea');
+    queryTa.className = 'shop-forge-input';
+    queryTa.rows = 2;
+    queryTa.maxLength = 260;
+    queryTa.placeholder = '输入想炼制的奇物/礼赠，或直接问：「有没有帮我解决眼前这件事的道具？」';
+    queryTa.value = shopForgeState.query || '';
+    queryTa.disabled = shopForgeState.busy;
+    queryTa.oninput = () => { shopForgeState.query = queryTa.value; };
+
     for (const [label, preset] of ideas) {
       const ib = node('button', 'bracket-chip is-skill', label);
       ib.type = 'button';
-      ib.onclick = () => openCustomPrompt(preset);
+      ib.disabled = shopForgeState.busy;
+      ib.onclick = () => {
+        haptic(8);
+        shopForgeState.query = preset;
+        queryTa.value = preset;
+        queryTa.focus();
+      };
       ideaRow.append(ib);
     }
-    const jumpRow = node('div', 'shop-inquiry-form');
-    const jumpBtn = node('button', 'btn-gold', '✦ 去剧情中输入【商城定制】');
-    jumpBtn.type = 'button';
-    jumpBtn.onclick = () => openCustomPrompt('【商城定制】');
-    jumpRow.append(jumpBtn);
+
+    const ctrlRow = node('div', 'shop-forge-controls');
+    const sceneLabel = node('label', 'shop-forge-check');
+    const sceneChk = document.createElement('input');
+    sceneChk.type = 'checkbox';
+    sceneChk.checked = shopForgeState.includeScene !== false;
+    sceneChk.disabled = shopForgeState.busy;
+    sceneChk.onchange = () => { shopForgeState.includeScene = sceneChk.checked; };
+    sceneLabel.append(sceneChk, node('span', '', '结合当前剧情局势'));
+
+    const shelfSel = document.createElement('select');
+    shelfSel.className = 'shop-forge-select';
+    shelfSel.disabled = shopForgeState.busy;
+    [['auto', '货架：自动'], ['abyss', '深渊秘库'], ['concierge', '私人买手']].forEach(([v, t]) => {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = t;
+      if ((shopForgeState.shelf || 'auto') === v) o.selected = true;
+      shelfSel.append(o);
+    });
+    shelfSel.onchange = () => { shopForgeState.shelf = shelfSel.value; };
+
+    const curForgeTarget = shopForgeState.target || (agyConfigCache?.fusion?.target === 'primary' ? 'primary' : 'secondary');
+    const modelSel = document.createElement('select');
+    modelSel.className = 'shop-forge-select';
+    modelSel.disabled = shopForgeState.busy;
+    [['secondary', '副模型（快）'], ['primary', '主模型']].forEach(([v, t]) => {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = t;
+      if (curForgeTarget === v) o.selected = true;
+      modelSel.append(o);
+    });
+    modelSel.onchange = () => { shopForgeState.target = modelSel.value; };
+    ctrlRow.append(sceneLabel, shelfSel, modelSel);
+
+    const actRow = node('div', 'shop-inquiry-form');
+    const forgeBtn = node('button', 'btn-gold', shopForgeState.busy ? '⏳ 正在结合局势推演方案…' : '✦ 推演定制方案（0回合 · 免费）');
+    forgeBtn.type = 'button';
+    forgeBtn.disabled = shopForgeState.busy || shopBusy;
+    forgeBtn.onclick = () => void previewCustomShopDraft();
+    actRow.append(forgeBtn);
+
     iqBody.append(
-      node('p', 'shop-inquiry-sub', '在剧情输入框点「✦ 商城定制」或写【商城定制：想要的效果】即可炼制目录外的都市暗黑超凡奇物（隔音结界、隔空共感、认知盲区、真言失守露、记忆织物、印象改写沙漏、无形窥瞳等规则造物均可，外表可伪装成日常奢物；仅禁直接增减面板数字的作弊修改器）。T1～T4 按品级自动定阶并支持 1～4 轮实效 Buff。'),
+      node('p', 'shop-inquiry-sub', '无需消耗回合或体力！可直接描述想要的奇物/礼赠，或直接询问「有没有帮我解决眼前这件事的道具」——系统会自动结合最近剧情局势推演草案，不满意可免费重炼，满意再一键买下入囊或上架货架。'),
       ideaRow,
-      jumpRow
+      queryTa,
+      ctrlRow,
+      actRow
     );
+
+    if (shopForgeState.busy) {
+      const waitBox = node('div', 'fusion-wait-banner');
+      waitBox.append(node('span', 'fusion-spinner', ''), node('span', '', '正在隔离通道推演定制方案（不触碰主剧情与 KV Cache），请稍候……'));
+      iqBody.append(waitBox);
+    }
+    if (shopForgeState.error) {
+      iqBody.append(node('p', 'status-warn', shopForgeState.error));
+    }
+
+    const draft = shopForgeState.draft;
+    if (draft && Array.isArray(draft.items) && draft.items.length) {
+      const draftWrap = node('div', 'shop-forge-drafts');
+      if (draft.scene_diagnosis) {
+        draftWrap.append(node('div', 'shop-forge-diagnosis', '🧭 局势研判：' + draft.scene_diagnosis));
+      }
+      const metaLine = (draft.model_target === 'primary' ? '主模型' : '副模型')
+        + (draft.model_id ? (' · ' + draft.model_id) : '')
+        + (draft.duration_ms ? (' · ' + (draft.duration_ms / 1000).toFixed(1) + 's') : '');
+      draftWrap.append(node('div', 'shop-forge-meta muted', '推演完成（' + metaLine + '）· 以下草案尚未写入货架，满意再确认：'));
+
+      if (Array.isArray(draft.existing_recommendations) && draft.existing_recommendations.length) {
+        const recSec = node('div', 'shop-forge-rec-sec');
+        recSec.append(node('div', 'shop-forge-sec-title', '🎯 商城现成对症推荐'));
+        for (const rec of draft.existing_recommendations) {
+          const recCard = node('div', 'shop-forge-rec-card');
+          const rTop = node('div', 'shop-forge-rec-top');
+          rTop.append(
+            node('strong', '', rec.name + ' (' + (rec.grade || 'T1') + ')'),
+            node('span', 'item-tag is-effect', rec.effective_price + ' 积分')
+          );
+          recCard.append(rTop, node('p', 'muted', rec.reason));
+          const fullCatIt = (shopCatalog?.items || []).find(x => x && x.id === rec.item_id);
+          if (fullCatIt && !rec.sold_out && rec.unlocked) {
+            const rb = node('button', 'btn-outline', '直接购入此现成商品（' + rec.effective_price + ' 积分）');
+            rb.type = 'button';
+            rb.disabled = shopBusy || !canTransactDeterministic() || points < rec.effective_price;
+            rb.onclick = () => void redeemShopItem(fullCatIt);
+            recCard.append(rb);
+          }
+          recSec.append(recCard);
+        }
+        draftWrap.append(recSec);
+      }
+
+      const custSec = node('div', 'shop-forge-cust-sec');
+      custSec.append(node('div', 'shop-forge-sec-title', '✦ 为你量身炼制的定制草案'));
+      draft.items.forEach((dit, idx) => {
+        const dCard = node('article', 'shop-forge-draft-card');
+        const dHead = node('div', 'shop-forge-draft-head');
+        dHead.append(
+          node('strong', '', dit.name),
+          node('span', 'shop-price-pill', dit.effective_price + ' 积分')
+        );
+        dCard.append(dHead);
+        const dTags = node('div', 'item-tags');
+        dTags.append(
+          node('span', 'item-tag is-grade-' + String(dit.grade || 'T1').toLowerCase(), dit.grade || 'T1'),
+          node('span', 'item-tag', dit.shelf === 'concierge' ? '◈ 私人买手' : '✦ 深渊秘库')
+        );
+        if (USAGE_MODE_LABELS[dit.usage_mode]) {
+          dTags.append(node('span', 'item-tag', USAGE_MODE_LABELS[dit.usage_mode]));
+        }
+        if (Array.isArray(dit.preferred_by) && dit.preferred_by.length) {
+          dTags.append(node('span', 'item-tag is-effect', '💝 偏好：' + dit.preferred_by.join(' / ')));
+        }
+        const dEff = describeSystemEffect(dit.system_effect, dit.usage_mode);
+        if (dEff) dTags.append(node('span', 'item-tag is-effect', dEff));
+        dCard.append(dTags);
+        dCard.append(node('p', 'item-desc', dit.desc));
+        if (dit.tactical_tip) {
+          dCard.append(node('p', 'shop-forge-tip', '💡 破局用法：' + dit.tactical_tip));
+        }
+        if (!dit.unlocked && dit.unlock_reason) {
+          dCard.append(node('p', 'status-warn', '未解锁：' + dit.unlock_reason));
+        }
+        const dActs = node('div', 'shop-forge-draft-actions');
+        const isCommitting = shopForgeState.committingIdx === idx;
+        const buyBtn = node('button', 'btn-gold', isCommitting ? '处理中…' : ('直接买下入囊（' + dit.effective_price + ' 积分）'));
+        buyBtn.type = 'button';
+        buyBtn.disabled = shopBusy || shopForgeState.busy || !canTransactDeterministic() || !dit.unlocked || points < dit.effective_price;
+        buyBtn.onclick = () => void commitCustomShopDraft(idx, 'buy');
+        const listBtn = node('button', 'btn-outline', '仅上架货架');
+        listBtn.type = 'button';
+        listBtn.disabled = shopBusy || shopForgeState.busy || !canTransactDeterministic();
+        listBtn.onclick = () => void commitCustomShopDraft(idx, 'list');
+        dActs.append(buyBtn, listBtn);
+        dCard.append(dActs);
+        custSec.append(dCard);
+      });
+      draftWrap.append(custSec);
+
+      const footActs = node('div', 'shop-forge-foot');
+      const retryBtn = node('button', 'btn-outline', '🔄 换一版重炼');
+      retryBtn.type = 'button';
+      retryBtn.disabled = shopForgeState.busy || shopBusy;
+      retryBtn.onclick = () => void previewCustomShopDraft();
+      const clearBtn = node('button', 'btn-outline', '清空草案');
+      clearBtn.type = 'button';
+      clearBtn.disabled = shopForgeState.busy || shopBusy;
+      clearBtn.onclick = () => {
+        shopForgeState = { ...shopForgeState, draft: null, error: '' };
+        renderWorld(true);
+      };
+      footActs.append(retryBtn, clearBtn);
+      draftWrap.append(footActs);
+      iqBody.append(draftWrap);
+    }
+
     iqCard.append(iqBody);
     pane.append(iqCard);
 
@@ -10350,7 +10769,7 @@
           } else {
             tags.append(node('span', 'item-tag', item.type || '道具'));
           }
-          const effLabel = describeSystemEffect(item.system_effect);
+          const effLabel = describeSystemEffect(item.system_effect, item.usage_mode);
           if (effLabel) tags.append(node('span', 'item-tag is-effect', effLabel));
           if (Array.isArray(item.preferred_by) && item.preferred_by.length) {
             tags.append(node('span', 'item-tag is-effect', '💝 偏好：' + item.preferred_by.join(' / ')));

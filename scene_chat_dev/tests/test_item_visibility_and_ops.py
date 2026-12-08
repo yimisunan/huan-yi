@@ -1835,5 +1835,159 @@ class ItemVisibilityAndOpsTests(unittest.TestCase):
         self.assertEqual(oil_after_legit['quantity'], 2)
         self.assertIn('温热精油', [b['name'] for b in st_after_legit.get('buffs', {}).get('沈知韫', [])])
 
+    def test_zero_turn_scene_aware_shop_forge_and_permanent_aura_fusion(self):
+        """Zero-turn scene-aware Shop Forge (Scheme B) + permanent aura/aroma fusion without fake turn timers."""
+        from unittest import mock
+        import save_store
+        import interaction_runtime as ir
+        import story_compiler as sc
+        import round_runtime as rr
+
+        self._run_dual_turn(option_id='BEGIN')
+        self._play_all()
+
+        # Seed points, high enough unlock metrics, and two fusion materials
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['panels']['系统宿主']['积分'] = 200
+        st['panels']['系统宿主']['商业嗅觉'] = 65
+        st['panels']['系统宿主']['魅力'] = 80
+        st['panels']['沈知韫']['堕落'] = 30
+        st['items']['active'].extend([
+            {
+                'id': 'ITEM-910', 'name': '《静物光影》限量画册', 'type': '永久性', 'category': 'daily',
+                'grade': 'T2', 'usage_mode': 'gift', 'giftable': True, 'quantity': 1, 'status': '仓库中',
+                'desc': '海外艺廊限量精装画册。', 'system_effect': '', 'preferred_by': ['徐念薇'],
+            },
+            {
+                'id': 'ITEM-911', 'name': '白麝香雪松冷萃蜡片', 'type': '消耗品', 'category': 'sensual',
+                'grade': 'T2', 'usage_mode': 'consumable_target', 'giftable': False, 'quantity': 2, 'status': '仓库中',
+                'desc': '体温轻暖即散淡雅暖调麝香。', 'system_effect': 'buff:余香微醺:2:L1:暖调麝香轻抚心神',
+                'preferred_by': [],
+            },
+        ])
+        save_store.save_bundle(self.root, st, ly)
+        live0 = self.client.get('/api/story/live').get_json()
+        stamina_before = live0['world']['progression']['stamina']
+        action_before = live0['world']['progression'].get('action_index', 0)
+
+        # 1. Zero-turn Scene-Aware Shop Forge preview ("有没有帮我解决眼前这件事的道具？")
+        captured_user_payloads = []
+        mock_forge_reply = {
+            'text': json.dumps({
+                'scene_diagnosis': '当前处于半公开僵局，急需既可隔绝声响又可常置身边持续缓和防线的奇物。',
+                'existing_recommendations': [
+                    {'item_id': 'SHOP-024', 'reason': '目录现成的无声结界薄片能立刻吞噬近距声响，解燃眉之急。'}
+                ],
+                'custom_items': [
+                    {
+                        'name': '缄默琥珀领针',
+                        'shelf': 'abyss',
+                        'category': 'sensual',
+                        'usage_mode': 'reusable_tool',
+                        'giftable': False,
+                        'grade': 'T3',
+                        'price': 68,
+                        'pack_qty': 1,
+                        'desc': '伪装成复古琥珀西装领针的深渊静谧器物，佩戴在身即持续散发微醺松弛气场，贴近时无声压下拘谨与防备。',
+                        'system_effect': 'aura:琥珀微醺:L2:随身常驻微醺气场，长期缓和防备与感官拘谨',
+                        'preferred_by': ['沈知韫'],
+                        'tactical_tip': '直接买下随身持有即永久生效，靠近沈知韫低声商谈时顺势拉近距离。',
+                    }
+                ],
+            }, ensure_ascii=False),
+            'target': 'secondary',
+            'protocol': 'openai',
+            'model_id': 'mock-secondary',
+            'duration_ms': 420,
+        }
+
+        def fake_call_llm(sys_p, user_p, **kwargs):
+            captured_user_payloads.append(json.loads(user_p))
+            return mock_forge_reply
+
+        with mock.patch.object(self.service, 'call_fusion_llm', side_effect=fake_call_llm):
+            r_draft = self.client.post('/api/story/shop/custom-draft', headers=self.cli_headers, json={
+                'query': '有没有帮我解决眼前这件事的道具？',
+                'include_scene_context': True,
+                'preferred_shelf': 'auto',
+                'model_target': 'secondary',
+                'save_epoch': live0['save_epoch'],
+            })
+        self.assertEqual(r_draft.status_code, 200, r_draft.get_json())
+        dj = r_draft.get_json()
+        self.assertIn('scene_context', captured_user_payloads[0])
+        self.assertTrue(captured_user_payloads[0]['scene_context'].get('location'))
+        self.assertEqual(dj['existing_recommendations'][0]['item_id'], 'SHOP-024')
+        self.assertEqual(len(dj['items']), 1)
+        self.assertEqual(dj['items'][0]['type'], '永久性')
+        self.assertEqual(dj['items'][0]['system_effect'], 'aura:琥珀微醺:L2:随身常驻微醺气场，长期缓和防备与感官拘谨')
+        draft_id = dj['draft_id']
+
+        # 2. Commit draft with mode='buy' -> zero turn, zero stamina, atomic deduction + straight into active bag!
+        r_buy = self.client.post('/api/story/shop/custom-commit', headers=self.cli_headers, json={
+            'request_id': 'forge-buy-1',
+            'base_revision': live0['revision'],
+            'save_epoch': live0['save_epoch'],
+            'draft_id': draft_id,
+            'draft_index': 0,
+            'mode': 'buy',
+        })
+        self.assertEqual(r_buy.status_code, 200, r_buy.get_json())
+        rcpt_buy = r_buy.get_json()['receipt']
+        self.assertEqual(rcpt_buy['kind'], 'shop_custom_buy')
+        self.assertEqual(rcpt_buy['item_name'], '缄默琥珀领针')
+        self.assertEqual(rcpt_buy['location_label'], '委托·行囊 → 随身仓库')
+        self.assertTrue(rcpt_buy['tactical_tip'])
+        self.assertLess(rcpt_buy['points_after'], 200)
+
+        live_after_buy = self.client.get('/api/story/live').get_json()
+        self.assertEqual(live_after_buy['world']['progression']['stamina'], stamina_before)
+        self.assertEqual(live_after_buy['world']['progression'].get('action_index', 0), action_before)
+
+        # 3. AI Fusion of artbook + scented wax -> permanent aura keepsake (NO fake turn timer, type='永久性')
+        mock_fuse_aura = {
+            'text': json.dumps({
+                'name': '温蜡秘香版《静物光影》',
+                'desc': '将白麝香与雪松蜡脂冷萃浸入亚麻书脊与画页夹层，常置手边即随体温与翻阅长期唤醒暗香余韵。',
+                'system_effect': 'aura:余香暗涌:L2:常置手边长期散发暖调麝香，潜移默化缓和戒备与躁动感官',
+                'usage_mode': 'gift',
+                'giftable': True,
+                'category': 'sensual',
+                'grade': 'T3',
+                'preferred_by': ['徐念薇'],
+                'remark': '冷萃蜡香封入精装画册书脊，常置手边永久生效',
+            }, ensure_ascii=False),
+            'target': 'secondary',
+            'protocol': 'openai',
+            'model_id': 'mock-secondary',
+            'duration_ms': 380,
+        }
+        with mock.patch.object(self.service, 'call_fusion_llm', return_value=mock_fuse_aura):
+            r_fuse = self.client.post('/api/story/item/combine', headers=self.cli_headers, json={
+                'request_id': 'fuse-aura-book',
+                'base_revision': live_after_buy['revision'],
+                'save_epoch': live_after_buy['save_epoch'],
+                'base_item_id': 'ITEM-910',
+                'material_item_id': 'ITEM-911',
+            })
+        self.assertEqual(r_fuse.status_code, 200, r_fuse.get_json())
+        rcpt_f = r_fuse.get_json()['receipt']
+        self.assertEqual(rcpt_f['location_label'], '委托·行囊 → 随身仓库')
+        self.assertEqual(rcpt_f['system_effect'], 'aura:余香暗涌:L2:常置手边长期散发暖调麝香，潜移默化缓和戒备与躁动感官')
+        st_f, ly_f, _ = save_store.load_bundle(self.root)
+        fused_book = next(it for it in st_f['items']['active'] if it['name'] == '温蜡秘香版《静物光影》')
+        self.assertEqual(fused_book['type'], '永久性')
+        self.assertIsNone(fused_book['remaining_turns'])
+
+        # 4. Once delivered to 徐念薇, permanent L2 aura activates in injection_core & Zone 2 qualitative brief
+        st_f['items']['delivered'].insert(0, {**fused_book, 'status': '已交付', 'target': '徐念薇'})
+        save_store.save_bundle(self.root, st_f, ly_f)
+        engine = rr._engine(self.root, self.root)
+        aura_map, _ = engine.collect_passive_aura_map(st_f, active_cast=['徐念薇'])
+        self.assertEqual(aura_map.get('徐念薇'), 2)
+        v_aura = {**ir.view(self.store), 'cast': ['徐念薇'], 'location': '徐家主宅'}
+        brief_aura = sc.compile_state_qualitative_brief(v_aura, (self.root / '存档/全局记忆库.txt').read_text(encoding='utf-8'))
+        self.assertIn('温蜡秘香版《静物光影》', brief_aura)
+
 if __name__ == '__main__':
     unittest.main()

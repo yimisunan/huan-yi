@@ -1220,6 +1220,33 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         elif lev_parts:
             notes.append(f'宿主商业牵制态势：{"；".join(lev_parts)}（仅自然化入气场，禁直呼机制词）。')
 
+    # 长期常置/随身器物（aura:）零倒计时常驻氛围提示（仅在有匹配物件时入包，不占常态预算）
+    aura_cues = []
+    cast_now_sc = set((state or {}).get('cast') or ())
+    w_sc = (state or {}).get('world') if isinstance((state or {}).get('world'), dict) else (state or {})
+    deliv_sc = list((w_sc or {}).get('delivered_items') or [])
+    for dit in deliv_sc:
+        if not isinstance(dit, dict):
+            continue
+        tgt = str(dit.get('target') or (dit.get('fields') or {}).get('使用对象') or '').strip()
+        if tgt not in cast_now_sc:
+            continue
+        eff_d = str(dit.get('system_effect') or (dit.get('fields') or {}).get('系统效果') or '').strip()
+        ma = re.fullmatch(r'aura:([^:\r\n|]{2,12}):L[1-2]:([^:\r\n|]{4,60})', eff_d)
+        if ma:
+            aura_cues.append(f"{tgt}常置/随身「{dit.get('name') or ma.group(1)}」（{ma.group(1)}：{ma.group(2)}）")
+    for ait in list((w_sc or {}).get('items') or []):
+        if not isinstance(ait, dict):
+            continue
+        if str(ait.get('usage_mode') or (ait.get('fields') or {}).get('使用模式') or '').strip() != 'reusable_tool':
+            continue
+        eff_a = str(ait.get('system_effect') or (ait.get('fields') or {}).get('系统效果') or '').strip()
+        ma = re.fullmatch(r'aura:([^:\r\n|]{2,12}):L[1-2]:([^:\r\n|]{4,60})', eff_a)
+        if ma:
+            aura_cues.append(f"宿主随身「{ait.get('name') or ma.group(1)}」（{ma.group(1)}：{ma.group(2)}）")
+    if aura_cues:
+        notes.append('长期常置/随身器物氛围：' + '；'.join(aura_cues[:3]) + '（可自然轻带出其气息或感官余韵，严禁口播数值或机制词）。')
+
     def _int_stat(raw_val, default=0):
         m = re.match(r'-?\d+', str(raw_val or ''))
         return int(m.group(0)) if m else default
