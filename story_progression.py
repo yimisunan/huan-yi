@@ -52,8 +52,18 @@ def _strip_negated_clauses(text):
 
 
 VALID_SYSTEM_EFFECT_RE = re.compile(
-    r'^(?:host_stamina:[1-9]\d{0,3}|buff:[^:\r\n|]{2,12}:[1-4]:(?:(?:L[1-3]):)?[^:\r\n|]{4,60}|deploy_device:(?:camera|camera_pro|audio|aroma))$'
+    r'^(?:host_stamina:[1-9]\d{0,3}|buff:[^:\r\n|]{2,12}:[1-4]:(?:(?:L[1-3]):)?[^:\r\n|]{4,60}|aura:[^:\r\n|]{2,12}:L[1-2]:[^:\r\n|]{4,60}|deploy_device:(?:camera|camera_pro|audio|aroma))$'
 )
+_AURA_EFFECT_RE = re.compile(r'^aura:([^:\r\n|]{2,12}):(L[1-2]):([^:\r\n|]{4,60})$')
+
+
+def _parse_aura_effect(eff):
+    m = _AURA_EFFECT_RE.fullmatch(str(eff or '').strip())
+    if not m:
+        return None
+    return (m.group(1).strip(), m.group(2).strip(), m.group(3).strip())
+
+
 SHOP_FORBIDDEN_DURATION_RE = re.compile(
     r'(?:延长|冻结|缩短|设定|暂停|修改|刷新|重置|清除).{0,6}(?:持续时间|状态时间|时效|倒计时|冷却|体液锁定|BUFF)'
 )
@@ -908,6 +918,12 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
                     blevel_now = blevel
                     bturns_now = bturns
                     eff = f'buff:{bname}:{bturns}:{blevel}:{bdesc}' if blevel else f'buff:{bname}:{bturns}:{bdesc}'
+            elif raw_eff.startswith('aura:'):
+                parsed_a = _parse_aura_effect(raw_eff)
+                if parsed_a:
+                    aname, alevel, adesc = parsed_a
+                    blevel_now = alevel
+                    eff = f'aura:{aname[:12]}:{alevel}:{adesc[:55]}'
             elif raw_eff.startswith('deploy_device:'):
                 eff = raw_eff
         # Infer deterministic T1-T4 custom item grade by actual effect strength (allow genuine T1 daily/light-sensual/physical-covert items!)
@@ -5152,10 +5168,18 @@ def redeem_shop_item(service,body):
                 'shop_id':product['id'],
                 'item_id':catalog_item_id,
                 'item_name':product['name'],
+                'item_desc':product['desc'],
+                'grade':product.get('grade',''),
+                'shelf':prod_shelf,
+                'usage_mode':usage_mode,
+                'system_effect':product.get('system_effect',''),
+                'preferred_by':list(product.get('preferred_by') or []),
+                'location_label':'委托·行囊 → 随身仓库',
                 'quantity':pack_qty,
                 'price':eff_price,
                 'base_price':base_price,
                 'charm_discount':charm_disc,
+                'biz_discount':biz_disc,
                 'points_before':points,
                 'points_after':points_after,
             })
@@ -5288,20 +5312,25 @@ _FUSION_SYSTEM_PROMPT = """你是互动都市暗黑情感剧《深渊天平》�
 你的职责是把玩家手上的两件道具（主件 base_item + 辅件 material_item）进行真正的创意融合与改制，推演出一件全新的、可落地的融合道具。
 
 【核心原则】
-1. 禁止偷懒做机械拼接！必须真正融合两件物品的材质、机理、伪装外观或暗料逻辑，推演出贴合都市现实或都市暗黑微奇质感的新外观、新用途或新 Buff 效果。
-2. 允许且鼓励在允许品级上限（max_grade）内推演全新的、有戏剧张力的 Buff 效果（system_effect）或新用途（usage_mode），让融合具备真正的策略与玩法价值。
-3. 严禁数值修改器/防崩违禁内容：
+1. 禁止偷懒做机械拼接！必须真正融合两件物品的材质、机理、伪装外观或暗料逻辑，推演出贴合都市现实或都市暗黑微奇质感的新外观、新用途或新效果。
+2. 允许且鼓励在允许品级上限（max_grade）内推演全新的、有戏剧张力的效果（system_effect）或新用途（usage_mode），让融合具备真正的策略与玩法价值。
+3. **长期/常置物件与一次性消耗品严格区分（极重要）**：
+   - 若融合产物是**随身携带/赠予常置手边的长期物件**（如画册、名片匣、香囊、摆件、饰品、书签、钢笔、胸针等），**切勿硬给它套一次性回合倒计时**！优先使用永久常驻光环 `aura:状态名:L1|L2:效果说明`（赠予交付或随身持有即永久生效、无回合限制；T1/T2 上限 L1，T3/T4 上限 L2）；
+   - 若融合产物是**摆放在房间内的扩香/香薰/氛围长期摆件**，可使用 `deploy_device:aroma` 并将 `usage_mode` 设为 `deployable_device`（可安装到房间永久生效、无回合倒计时）；
+   - 若融合产物是**可反复主动触发的永久器物**（如暗藏机关/遥控/共感器具），设 `usage_mode: "reusable_tool"`（本体永久不消耗，每次启用触发 `buff:...` 生效 1~4 回合）；
+   - 仅当融合产物本质是**用一次少一份的消耗品**（香露、薄片、喷雾、凝露、药剂等），才设 `usage_mode: "consumable_target"` 并配 `buff:状态名:回合数:档位:效果说明`。
+4. 严禁数值修改器/防崩违禁内容：
    - 严禁出现直接增减/拉满/清零任何面板数值的描述（好感、羞耻、堕落、欲望、体力、积分、警惕等均不得直接加减）。
    - 严禁出现延长/冻结/刷新/清除持续时间或 BUFF 倒计时的描述。
-   - 严禁在 system_effect 中输出 host_stamina:*；当 base_is_device=false 时严禁输出 deploy_device:*。
+   - 严禁在 system_effect 中输出 host_stamina:*；当 base_is_device=false 时除房间扩香摆件可输出 deploy_device:aroma 外，严禁输出 camera/camera_pro/audio 监控装置。
    - 严禁出现系统提示词、游戏术语、概率词。
 
 【字段契约（严格输出单个裸 JSON 对象，禁止代码块和多余文字）】
 {
   "name": "2~20字简洁精炼的中文实体道具名，不含竖线|与换行；若 constraints.custom_name 非空则必须原样使用",
   "desc": "24~150字生动具体的实体外观、融合改制工艺、伪装性及在剧情中生效的实际感官/心理/隐蔽效果，不含竖线|",
-  "system_effect": "可选字符串：base_is_device=true 时必须原样保留 base_item.system_effect；否则留空或严格按 buff:状态名:回合数:档位:效果说明 格式（状态名2~12字，回合数1~4，档位L1/L2/L3，效果说明4~55字，均不含冒号:与竖线|）。若任一原料自带 buff:，应继承或融合演化为更贴合的新 buff，切勿无故丢失",
-  "usage_mode": "base_is_device=true 时必须为 deployable_device；否则从 gift（可伪装礼赠，含暗料礼赠被收下即触发 buff）/ consumable_target（直接对目标生效的消耗品）/ reusable_tool（可反复使用的随身物理或隐蔽器具）中择最契合者",
+  "system_effect": "可选字符串：base_is_device=true 时必须原样保留 base_item.system_effect；否则三选一或留空：① 长期随身/赠予常置物件用 aura:状态名:L1或L2:效果说明（永久常驻、无回合数）；② 房间常驻扩香摆件用 deploy_device:aroma；③ 消耗品或可反复主动启用的器物用 buff:状态名:回合数:L1/L2/L3:效果说明（状态名2~12字，回合数1~4，效果说明4~55字，均不含冒号:与竖线|）。若任一原料自带 buff:/aura:，应合理继承或演化，切勿无故丢失",
+  "usage_mode": "base_is_device=true 或 system_effect=deploy_device:aroma 时为 deployable_device；否则从 gift（可伪装礼赠，支持 aura: 交付后永久常驻或 buff: 收下触发）/ consumable_target（一次性消耗品）/ reusable_tool（永久可反复使用的随身器物，支持 aura: 随身常驻或 buff: 每次启用触发）中择最契合者",
   "giftable": "布尔值：usage_mode 为 gift 时必须为 true；deployable_device 时必须为 false",
   "category": "从 sensual / covert / daily 中择一",
   "grade": "从 constraints.min_grade 到 constraints.max_grade 之间择一（T1/T2/T3/T4）",
@@ -5309,15 +5338,16 @@ _FUSION_SYSTEM_PROMPT = """你是互动都市暗黑情感剧《深渊天平》�
   "remark": "8~36字精炼融合手记，点明本次改制的协同亮点"
 }
 
-【品级与 Buff 强度上限】
-- T1（初阶）：buff 最多 2 回合、最高 L1（轻度感官/氛围/破冰辅助）
-- T2（进阶）：buff 最多 3 回合、最高 L2（中度微醺/暗料渗透/心防松动/情绪放大）
-- T3（稀缺）：buff 最多 4 回合、最高 L3（强效感官催化/深度失守/高阶暗查伪装）
-- T4（终局）：buff 最多 4 回合、最高 L3（终局级规则奇物与复合暗料）
+【品级与效果强度上限】
+- T1（初阶）：buff 最多 2 回合/最高 L1；aura 最高 L1（轻度感官/氛围/破冰辅助）
+- T2（进阶）：buff 最多 3 回合/最高 L2；aura 最高 L1（中度微醺/暗料渗透/心防松动）
+- T3（稀缺）：buff 最多 4 回合/最高 L3；aura 最高 L2（强效感官催化/常置暗涌/高阶暗查伪装）
+- T4（终局）：buff 最多 4 回合/最高 L3；aura 最高 L2（终局级规则奇物与复合暗料）
 """
 
 _FUSION_GRADE_MAX_TURNS = {'T1': 2, 'T2': 3, 'T3': 4, 'T4': 4}
 _FUSION_GRADE_MAX_LEVEL = {'T1': 1, 'T2': 2, 'T3': 3, 'T4': 3}
+_FUSION_GRADE_MAX_AURA = {'T1': 1, 'T2': 1, 'T3': 2, 'T4': 2}
 _FUSION_RANK_TO_GRADE = {1: 'T1', 2: 'T2', 3: 'T3', 4: 'T4'}
 
 
@@ -5325,7 +5355,7 @@ def _extract_fusion_json(raw_text):
     if isinstance(raw_text, dict):
         return raw_text
     if not isinstance(raw_text, str) or not raw_text.strip():
-        raise rr.RoundError('融合模型返回为空')
+        raise rr.RoundError('模型返回为空')
     cleaned = re.sub(r'<think(?:ing)?>[\s\S]*?</think(?:ing)?>', '', raw_text, flags=re.I).strip()
     candidates = []
     for fm in re.finditer(r'```(?:json)?\s*([\s\S]*?)```', cleaned, flags=re.I):
@@ -5343,7 +5373,7 @@ def _extract_fusion_json(raw_text):
                 return obj
         except ValueError:
             continue
-    raise rr.RoundError('融合模型未返回合法 JSON 对象')
+    raise rr.RoundError('模型未返回合法 JSON 对象')
 
 
 def _validate_ai_fusion_result(
@@ -5385,48 +5415,71 @@ def _validate_ai_fusion_result(
     else:
         if raw_eff.startswith('host_stamina:'):
             raise rr.RoundError('融合道具禁止生成宿主体力恢复效果（host_stamina）')
-        if raw_eff.startswith('deploy_device:'):
-            raise rr.RoundError('非场景装置底座禁止融合生成布控装置效果（deploy_device）')
+        if raw_eff.startswith('deploy_device:') and raw_eff != 'deploy_device:aroma':
+            raise rr.RoundError('非场景监控底座禁止融合生成监控/拾音装置效果（仅允许扩香摆件 deploy_device:aroma）')
         merged_eff = ''
-        if raw_eff:
-            parsed_b = _parse_buff_effect(raw_eff)
-            if not parsed_b:
-                raise rr.RoundError('融合生成的 system_effect 格式无效，须为 buff:状态名:回合数:L1|L2|L3:效果说明')
-            bname, bturns, blevel, bdesc = parsed_b
-            bname = bname.replace(':', '').replace('|', '').strip()[:12]
-            bdesc = bdesc.replace(':', '').replace('|', '').strip()[:55]
-            if len(bname) < 2 or len(bdesc) < 4:
-                raise rr.RoundError('融合 Buff 名称（2~12字）或效果说明（4~55字）过短')
-            max_turns = _FUSION_GRADE_MAX_TURNS[merged_grade]
-            max_lv = _FUSION_GRADE_MAX_LEVEL[merged_grade]
-            lv_map = {'L1': 1, 'L2': 2, 'L3': 3}
-            lv_inv = {1: 'L1', 2: 'L2', 3: 'L3'}
-            cur_lv = lv_map.get(blevel, 1)
-            eff_turns = max(1, min(max_turns, bturns))
-            eff_lv = lv_inv[max(1, min(max_lv, cur_lv))]
-            merged_eff = f'buff:{bname}:{eff_turns}:{eff_lv}:{bdesc}'
-            if not VALID_SYSTEM_EFFECT_RE.fullmatch(merged_eff):
-                raise rr.RoundError('融合生成的 Buff 字符串未通过格式校验')
-
-        raw_mode = str(obj.get('usage_mode') or '').strip()
-        if raw_mode not in ('gift', 'consumable_target', 'reusable_tool'):
-            if obj.get('giftable') is True:
-                raw_mode = 'gift'
-            elif merged_eff.startswith('buff:'):
-                raw_mode = 'gift' if bool(base_it.get('giftable', False)) else 'consumable_target'
-            else:
-                raw_mode = base_it.get('usage_mode') if base_it.get('usage_mode') in ('gift', 'consumable_target', 'reusable_tool') else 'reusable_tool'
-        merged_mode = raw_mode
-        if merged_mode == 'gift':
-            merged_giftable = True
-        elif merged_mode == 'consumable_target':
+        if raw_eff == 'deploy_device:aroma':
+            merged_eff = 'deploy_device:aroma'
+            merged_mode = 'deployable_device'
             merged_giftable = False
         else:
-            merged_giftable = bool(obj.get('giftable')) if type(obj.get('giftable')) is bool else False
+            if raw_eff:
+                if raw_eff.startswith('aura:'):
+                    parsed_a = _parse_aura_effect(raw_eff)
+                    if not parsed_a:
+                        raise rr.RoundError('融合生成的 aura 格式无效，须为 aura:状态名:L1|L2:效果说明')
+                    aname, alevel, adesc = parsed_a
+                    aname = aname.replace(':', '').replace('|', '').strip()[:12]
+                    adesc = adesc.replace(':', '').replace('|', '').strip()[:55]
+                    if len(aname) < 2 or len(adesc) < 4:
+                        raise rr.RoundError('融合常驻光环名称（2~12字）或效果说明（4~55字）过短')
+                    max_aura_lv = _FUSION_GRADE_MAX_AURA[merged_grade]
+                    cur_alv = 2 if alevel == 'L2' else 1
+                    eff_alv = 'L2' if min(max_aura_lv, cur_alv) >= 2 else 'L1'
+                    merged_eff = f'aura:{aname}:{eff_alv}:{adesc}'
+                else:
+                    parsed_b = _parse_buff_effect(raw_eff)
+                    if not parsed_b:
+                        raise rr.RoundError('融合生成的 system_effect 格式无效，须为 buff:状态名:回合数:L1|L2|L3:效果说明 或 aura:状态名:L1|L2:效果说明')
+                    bname, bturns, blevel, bdesc = parsed_b
+                    bname = bname.replace(':', '').replace('|', '').strip()[:12]
+                    bdesc = bdesc.replace(':', '').replace('|', '').strip()[:55]
+                    if len(bname) < 2 or len(bdesc) < 4:
+                        raise rr.RoundError('融合 Buff 名称（2~12字）或效果说明（4~55字）过短')
+                    max_turns = _FUSION_GRADE_MAX_TURNS[merged_grade]
+                    max_lv = _FUSION_GRADE_MAX_LEVEL[merged_grade]
+                    lv_map = {'L1': 1, 'L2': 2, 'L3': 3}
+                    lv_inv = {1: 'L1', 2: 'L2', 3: 'L3'}
+                    cur_lv = lv_map.get(blevel, 1)
+                    eff_turns = max(1, min(max_turns, bturns))
+                    eff_lv = lv_inv[max(1, min(max_lv, cur_lv))]
+                    merged_eff = f'buff:{bname}:{eff_turns}:{eff_lv}:{bdesc}'
+                if not VALID_SYSTEM_EFFECT_RE.fullmatch(merged_eff):
+                    raise rr.RoundError('融合生成的 system_effect 未通过格式校验')
+
+            raw_mode = str(obj.get('usage_mode') or '').strip()
+            if raw_mode not in ('gift', 'consumable_target', 'reusable_tool'):
+                if obj.get('giftable') is True:
+                    raw_mode = 'gift'
+                elif merged_eff.startswith('aura:'):
+                    raw_mode = 'gift' if bool(base_it.get('giftable', False)) else 'reusable_tool'
+                elif merged_eff.startswith('buff:'):
+                    raw_mode = 'gift' if bool(base_it.get('giftable', False)) else 'consumable_target'
+                else:
+                    raw_mode = base_it.get('usage_mode') if base_it.get('usage_mode') in ('gift', 'consumable_target', 'reusable_tool') else 'reusable_tool'
+            if merged_eff.startswith('aura:') and raw_mode == 'consumable_target':
+                raw_mode = 'reusable_tool'
+            merged_mode = raw_mode
+            if merged_mode == 'gift':
+                merged_giftable = True
+            elif merged_mode == 'consumable_target':
+                merged_giftable = False
+            else:
+                merged_giftable = bool(obj.get('giftable')) if type(obj.get('giftable')) is bool else False
 
     raw_cat = str(obj.get('category') or '').strip()
     if raw_cat not in ('sensual', 'covert', 'daily'):
-        raw_cat = 'covert' if base_is_dev else (mat_it.get('category') or base_it.get('category') or ('sensual' if merged_eff.startswith('buff:') else 'daily'))
+        raw_cat = 'covert' if base_is_dev else (mat_it.get('category') or base_it.get('category') or ('sensual' if merged_eff.startswith(('buff:', 'aura:')) else 'daily'))
     if raw_cat not in ('sensual', 'covert', 'daily'):
         raw_cat = 'daily'
 
@@ -5647,7 +5700,7 @@ def combine_items(service, body):
             new_item = save_store.normalize_item_dict({
                 'id': new_id,
                 'name': fused_name,
-                'type': '消耗品' if (merged_mode == 'consumable_target' or merged_eff.startswith('buff:')) else ('永久性' if merged_mode == 'reusable_tool' else base_it.get('type', '永久性')),
+                'type': '消耗品' if merged_mode == 'consumable_target' else '永久性',
                 'category': merged_cat,
                 'grade': merged_grade,
                 'usage_mode': merged_mode,
@@ -5684,6 +5737,11 @@ def combine_items(service, body):
                 'item_desc': fused_desc,
                 'grade': merged_grade,
                 'usage_mode': merged_mode,
+                'quantity': 1,
+                'preferred_by': merged_pref,
+                'location_label': '委托·行囊 → 随身仓库',
+                'fused_from': fused_sources,
+                'ai_remark': ai_remark,
                 'base_item_id': base_id,
                 'base_item_name': base_it['name'],
                 'material_item_id': mat_id,
@@ -6143,4 +6201,707 @@ def refill_business_leverage(service, body):
             return {'status': 'committed', 'receipt': receipt, 'replayed': False}
         finally:
             shutil.rmtree(stage)
+
+
+_CUSTOM_SHOP_FORGE_PROMPT = """你是互动都市暗黑情感剧《深渊天平》的【系统商城 · 零回合定制炼制工坊】。
+玩家在商城面板直接向你提出道具诉求——既可能是明确想要某种器物/奇物，也可能是面对眼前剧情没思路、直接询问“有没有帮我解决眼前这件事的道具”。
+
+【核心职责】
+1. **读懂需求与现场（绝不死板）**：
+   - 若玩家明确指定了目标/物品/送礼对象，以玩家诉求为最优先；
+   - 若玩家询问“有没有解决这件事/当前局势/眼前困境的道具”或诉求偏模糊，必须紧密结合 `scene_context`（最近剧情摘录、在场人物、地点与隐私态势、当前选项、监视态势）提炼真正卡点，给出切中要害的破局方案。
+2. **先查现成目录，再量身炼制**：
+   - 若 `existing_catalog` 中已有 1~2 件高度对症的现成商品，可放入 `existing_recommendations`（只填真实存在的 `item_id`，写清为何对症）；若没有明显对症品则留空数组。
+   - 无论是否有现成推荐，都要在 `custom_items` 中量身定制 **1~2 件**新方案（避免与 `existing_catalog` 重名），每件都写一句具体可操作的 `tactical_tip`（“买下后怎么用在眼前这一幕/目标身上”）。
+3. **双轨货架定位**：
+   - `abyss`（深渊秘库，默认）：现实金钱买不到的都市暗黑超凡奇物/规则造物（如隔音结界、认知盲区、隔空共感、真言失守露、记忆织物、印象改写沙漏、暗香常置器物等），外表可伪装成精致日常奢物；
+   - `concierge`（私人买手）：仅当玩家明确要现实高奢礼赠/凡物补给或 `preferred_shelf=="concierge"` 时归入 `concierge`（设 `category:"daily"`）。
+4. **长期常置物件 vs 一次性消耗品（极重要）**：
+   - 随身携带/赠予常置手边的长期物件（画册、饰品、名片匣、胸针、香囊、摆件等）优先用 **`aura:状态名:L1或L2:效果说明`**（永久常驻、无回合倒计时；T1/T2 上限 L1，T3/T4 上限 L2），切勿硬塞短期倒计时；
+   - 房间常驻扩香/氛围摆件可用 **`deploy_device:aroma`**（`usage_mode:"deployable_device"`，永久生效）；
+   - 可反复主动触发的永久器物用 `usage_mode:"reusable_tool"`（本体永久，每次启用生效 1~4 回合 `buff:...`）；
+   - 一次性消耗品（薄片、喷雾、香露、凝露等）用 `usage_mode:"consumable_target"` + `buff:状态名:回合数:L1/L2/L3:效果说明`。
+5. **硬红线（触碰即驳回）**：
+   - 严禁直接增减/拉满/清零任何面板数值（好感、羞耻、堕落、欲望、体力、积分、警惕等）；
+   - 严禁延长/冻结/缩短/刷新/清除持续时间、倒计时或 BUFF；
+   - 严禁输出 `host_stamina:*`；严禁出现游戏机制词、概率词、剧透未发生内容。
+
+【品级与定价参考（严禁超过 constraints.max_grade）】
+- T1（4~20分）：初阶微奇/日常精礼；buff ≤2回合/L1；aura ≤L1
+- T2（22~48分）：进阶秘物/暗料；buff ≤3回合/L2；aura ≤L1
+- T3（55~95分）：稀缺重器/强效催化/暗中装置；buff ≤4回合/L3；aura ≤L2
+- T4（110~180分）：终局禁物（限购1）；buff ≤4回合/L3；aura ≤L2
+
+【输出契约（严格输出单个裸 JSON 对象，禁止代码块与多余文字）】
+{
+  "scene_diagnosis": "0~55字简短局势研判（结合当前困境指出破局抓手；自由定制无关现场时可留空字符串）",
+  "existing_recommendations": [
+    {"item_id": "SHOP-024", "reason": "10~45字说明为什么现有商品正好解眼前燃眉之急"}
+  ],
+  "custom_items": [
+    {
+      "name": "2~20字中文实体道具名，不含竖线|",
+      "shelf": "abyss 或 concierge",
+      "category": "sensual / covert / daily",
+      "usage_mode": "gift / consumable_target / reusable_tool / deployable_device",
+      "giftable": true,
+      "grade": "T1 / T2 / T3 / T4（不超过 constraints.max_grade）",
+      "price": 28,
+      "pack_qty": 1,
+      "desc": "24~140字实体外观、伪装性与实际效果描述，不含竖线|",
+      "system_effect": "可选：aura:名:L1|L2:说明 或 buff:名:1~4:L1|L2|L3:说明 或 deploy_device:aroma（或空串）",
+      "preferred_by": ["沈知韫"],
+      "tactical_tip": "12~55字破局用法：说明买下后怎么带入当前行动或对谁使用"
+    }
+  ]
+}
+"""
+
+
+def _collect_scene_context_for_shop_forge(service, st_obj, files):
+    """Collect a compact, spoiler-free snapshot of the current scene (last 1-2 visible turns + cast + pending choices)."""
+    import interaction_runtime as ir
+    panels = st_obj.get('panels') or {}
+    presence = st_obj.get('presence') or {}
+    intl = st_obj.get('intimate') or {}
+    player_loc = str((presence.get('徐志北') or {}).get('location') or '')
+    cast = [
+        h for h in save_store.HEROINES
+        if str((presence.get(h) or {}).get('location') or '') == player_loc
+    ]
+    if str((st_obj.get('vigilance') or {}).get('位置') or '') == player_loc:
+        cast.append('徐承邺')
+    if isinstance(intl.get('present_actors'), list) and intl.get('present_actors'):
+        cast = [str(a) for a in intl['present_actors'] if str(a) != '徐志北']
+
+    vig_pub = {}
+    for who, t in ((st_obj.get('vigilance') or {}).get('目标') or {}).items():
+        if isinstance(t, dict) and int(t.get('警惕', 0) or 0) > 0:
+            v = int(t.get('警惕', 0) or 0)
+            vig_pub[who] = {'警惕': v, '动因': str(t.get('动因') or '')[:30]}
+
+    cur_task = (st_obj.get('tasks') or {}).get('current')
+    task_brief = ''
+    if isinstance(cur_task, dict) and cur_task.get('title'):
+        task_brief = f"{cur_task.get('title')}（{cur_task.get('goal') or ''}）"[:60]
+
+    recent_excerpt = []
+    pending_opts = []
+    try:
+        rows = ir.recent_rows_tail(service.store, files, limit=2)
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            msgs = row.get('messages') or []
+            # Keep only visible non-thought lines, focusing on tail of each recent segment
+            vis = [
+                m for m in msgs
+                if isinstance(m, dict) and m.get('kind') in ('narration', 'action', 'dialogue') and str(m.get('text') or '').strip()
+            ][-6:]
+            seg_lines = []
+            for m in vis:
+                spk = str(m.get('speaker') or '').strip()
+                txt = _clean_single_line(m.get('text') or '')
+                # Strip hidden subtext right-half & fish tags to keep prompt clean
+                txt = re.sub(r'｛([^｜|}]+)[｜|][^｝}]+｝', r'\1', txt)
+                txt = re.sub(r'\[[^\]]{1,60}\]', '', txt).strip()
+                if not txt:
+                    continue
+                prefix = f"{spk}：" if spk else ''
+                seg_lines.append((prefix + txt)[:90])
+            if seg_lines:
+                recent_excerpt.append(' / '.join(seg_lines)[:340])
+            dec = row.get('decision')
+            if isinstance(dec, dict) and isinstance(dec.get('options'), list):
+                pending_opts = [
+                    f"{o.get('id', '')}: {_clean_single_line(o.get('text') or '')[:42]}"
+                    for o in dec['options'] if isinstance(o, dict) and o.get('text')
+                ][:4]
+    except Exception:
+        pass
+
+    return {
+        'location': player_loc,
+        'sub_location': str(intl.get('sub_location') or ''),
+        'privacy': str(intl.get('privacy') or 'open_public'),
+        'intimate_active': bool(intl.get('scene_active')),
+        'cast_present': cast,
+        'vigilance_alerts': vig_pub,
+        'active_task': task_brief,
+        'recent_story_tail': recent_excerpt[-2:],
+        'current_options': pending_opts,
+        'host_points': int((panels.get('系统宿主') or {}).get('积分', 0) or 0),
+        'host_biz': int((panels.get('系统宿主') or {}).get('商业嗅觉', 0) or 0),
+        'host_charm': int((panels.get('系统宿主') or {}).get('魅力', 70) or 70),
+    }
+
+
+def _default_unlock_req_for_grade(grade, category, usage_mode):
+    """Mirror apply_scene_shop_adds category-aware T1-T4 unlock thresholds."""
+    is_covert_or_device = (category == 'covert' or usage_mode == 'deployable_device')
+    is_daily = (category == 'daily' and not is_covert_or_device)
+    if grade == 'T2':
+        if is_covert_or_device:
+            return {'min_biz': 12, 'mode': 'all'}
+        if is_daily:
+            return {'min_biz': 12, 'min_charm': 75, 'mode': 'any'}
+        return {'min_biz': 12, 'min_max_depravity': 8, 'min_charm': 75, 'mode': 'any'}
+    if grade == 'T3':
+        if is_covert_or_device:
+            return {'min_biz': 30, 'mode': 'all'}
+        if is_daily:
+            return {'min_biz': 25, 'min_charm': 78, 'mode': 'any'}
+        return {'min_max_depravity': 24, 'min_charm': 76, 'mode': 'all'}
+    if grade == 'T4':
+        if is_covert_or_device:
+            return {'min_biz': 55, 'mode': 'all'}
+        return {'min_max_depravity': 48, 'min_charm': 82, 'mode': 'all'}
+    return {}
+
+
+def _validate_custom_shop_forge_output(
+    raw_text,
+    *,
+    max_grade,
+    preferred_shelf,
+    all_catalog_by_id,
+    existing_names_set,
+    um,
+    charm_disc,
+):
+    """Validate and enrich zero-turn Shop Custom Forge AI output (existing recommendations + 1..2 bespoke drafts)."""
+    obj = _extract_fusion_json(raw_text)
+    scene_diagnosis = _clean_single_line(obj.get('scene_diagnosis') or '').replace('|', '').strip()[:90]
+    max_rank = SHOP_GRADE_ORDER.get(max_grade, 1)
+
+    raw_recs = obj.get('existing_recommendations')
+    recs_out = []
+    seen_rec_ids = set()
+    if isinstance(raw_recs, list):
+        for r in raw_recs[:2]:
+            if not isinstance(r, dict):
+                continue
+            iid = str(r.get('item_id') or '').strip()
+            if not iid or iid in seen_rec_ids or iid not in all_catalog_by_id:
+                continue
+            cat_it = all_catalog_by_id[iid]
+            reason = _clean_single_line(r.get('reason') or '').replace('|', '').strip()[:70]
+            if len(reason) < 4:
+                continue
+            seen_rec_ids.add(iid)
+            recs_out.append({
+                'item_id': iid,
+                'name': cat_it['name'],
+                'shelf': cat_it.get('shelf', 'abyss'),
+                'grade': cat_it.get('grade', 'T1'),
+                'effective_price': cat_it['effective_price'],
+                'base_price': cat_it['base_price'],
+                'unlocked': bool(cat_it.get('unlocked', True)),
+                'sold_out': bool(cat_it.get('sold_out', False)),
+                'reason': reason,
+            })
+
+    raw_items = obj.get('custom_items')
+    if not isinstance(raw_items, list) or not raw_items:
+        raise rr.RoundError('定制模型未返回任何 custom_items 方案')
+
+    draft_items = []
+    seen_names = set(existing_names_set)
+    for entry in raw_items[:2]:
+        if not isinstance(entry, dict):
+            continue
+        name = _clean_single_line(entry.get('name') or '').replace('|', '').strip()[:20]
+        desc = _clean_single_line(entry.get('desc') or '').replace('|', '').strip()[:160]
+        tip = _clean_single_line(entry.get('tactical_tip') or '').replace('|', '').strip()[:80]
+        if len(name) < 2 or len(desc) < 12:
+            raise rr.RoundError('定制道具名称或描述过短')
+        if name in seen_names:
+            continue
+        raw_eff = _clean_single_line(entry.get('system_effect') or '')
+        scan_text = f'{_strip_negated_clauses(f"{name} {desc} {tip}")} {raw_eff}'
+        if SHOP_FORBIDDEN_DURATION_RE.search(scan_text) or SHOP_FORBIDDEN_DYN_RE.search(scan_text):
+            raise rr.RoundError(f'定制方案「{name}」触碰数值修改器或篡改时效禁区')
+        if raw_eff.startswith('host_stamina:'):
+            raise rr.RoundError(f'定制方案「{name}」禁止生成宿主体力恢复效果（host_stamina）')
+
+        ai_grade = str(entry.get('grade') or 'T1').strip().upper()
+        ai_rank = min(max_rank, SHOP_GRADE_ORDER.get(ai_grade, 1))
+        grade = _FUSION_RANK_TO_GRADE[max(1, ai_rank)]
+        gmeta = SHOP_GRADE_META[grade]
+
+        eff = ''
+        if raw_eff:
+            if raw_eff.startswith('aura:'):
+                pa = _parse_aura_effect(raw_eff)
+                if not pa:
+                    raise rr.RoundError(f'定制方案「{name}」aura 格式无效')
+                aname, alevel, adesc = pa
+                max_alv = _FUSION_GRADE_MAX_AURA[grade]
+                eff_alv = 'L2' if (alevel == 'L2' and max_alv >= 2) else 'L1'
+                eff = f'aura:{aname[:12]}:{eff_alv}:{adesc[:55]}'
+            elif raw_eff.startswith('buff:'):
+                pb = _parse_buff_effect(raw_eff)
+                if not pb:
+                    raise rr.RoundError(f'定制方案「{name}」buff 格式无效')
+                bname, bturns, blevel, bdesc = pb
+                max_t = _FUSION_GRADE_MAX_TURNS[grade]
+                max_l = _FUSION_GRADE_MAX_LEVEL[grade]
+                lv_map = {'L1': 1, 'L2': 2, 'L3': 3}
+                lv_inv = {1: 'L1', 2: 'L2', 3: 'L3'}
+                et = max(1, min(max_t, bturns))
+                el = lv_inv[max(1, min(max_l, lv_map.get(blevel, 1)))]
+                eff = f'buff:{bname[:12]}:{et}:{el}:{bdesc[:55]}'
+            elif raw_eff.startswith('deploy_device:'):
+                if raw_eff == 'deploy_device:camera_pro' and ai_rank < 4:
+                    eff = 'deploy_device:camera'
+                elif raw_eff in ('deploy_device:camera', 'deploy_device:audio', 'deploy_device:camera_pro') and ai_rank < 3:
+                    eff = 'deploy_device:aroma'
+                elif VALID_SYSTEM_EFFECT_RE.fullmatch(raw_eff):
+                    eff = raw_eff
+                else:
+                    raise rr.RoundError(f'定制方案「{name}」装置效果未登记')
+            else:
+                raise rr.RoundError(f'定制方案「{name}」system_effect 格式不合法')
+            if eff and not VALID_SYSTEM_EFFECT_RE.fullmatch(eff):
+                raise rr.RoundError(f'定制方案「{name}」system_effect 未通过校验')
+
+        usage_mode = str(entry.get('usage_mode') or '').strip()
+        if eff.startswith('deploy_device:'):
+            usage_mode = 'deployable_device'
+        elif usage_mode not in ('gift', 'consumable_target', 'reusable_tool', 'deployable_device'):
+            if eff.startswith('aura:'):
+                usage_mode = 'gift' if entry.get('giftable') is True else 'reusable_tool'
+            elif eff.startswith('buff:'):
+                usage_mode = 'consumable_target'
+            else:
+                usage_mode = 'gift' if entry.get('giftable') is True else 'reusable_tool'
+        if eff.startswith('aura:') and usage_mode == 'consumable_target':
+            usage_mode = 'reusable_tool'
+        if usage_mode == 'deployable_device' and not eff.startswith('deploy_device:'):
+            eff = 'deploy_device:aroma'
+
+        giftable = False if usage_mode in ('deployable_device', 'consumable_target') else (
+            True if usage_mode == 'gift' else bool(entry.get('giftable', False))
+        )
+        cat = str(entry.get('category') or '').strip()
+        if cat not in ('sensual', 'covert', 'daily'):
+            cat = 'covert' if usage_mode == 'deployable_device' else ('sensual' if eff.startswith(('buff:', 'aura:')) else 'daily')
+        raw_shelf = str(entry.get('shelf') or '').strip().lower()
+        if preferred_shelf in ('abyss', 'concierge'):
+            shelf = preferred_shelf
+        elif raw_shelf in ('abyss', 'concierge'):
+            shelf = raw_shelf
+        else:
+            shelf = 'concierge' if (cat == 'daily' and not eff) else 'abyss'
+
+        try:
+            raw_price = int(entry.get('price'))
+        except (TypeError, ValueError):
+            raw_price = (gmeta['min_price'] + gmeta['max_price']) // 2
+        base_price = max(gmeta['min_price'], min(gmeta['max_price'], raw_price))
+        try:
+            pack_qty = max(1, min(3, int(entry.get('pack_qty') or 1)))
+        except (TypeError, ValueError):
+            pack_qty = 1
+        if usage_mode != 'consumable_target':
+            pack_qty = 1
+
+        raw_pref = entry.get('preferred_by')
+        if isinstance(raw_pref, str):
+            pref_list = [x.strip() for x in re.split(r'[、,，/\s]+', raw_pref) if x.strip()]
+        elif isinstance(raw_pref, list):
+            pref_list = [str(x).strip() for x in raw_pref if str(x).strip()]
+        else:
+            pref_list = []
+        preferred_by = list(dict.fromkeys(p for p in pref_list if p in save_store.HEROINES))
+
+        item_type = '临时性（消耗品）' if usage_mode == 'consumable_target' else '永久性'
+        unlock_req = _default_unlock_req_for_grade(grade, cat, usage_mode)
+        u_eval = evaluate_unlock_req(
+            unlock_req,
+            um['host_biz'],
+            um['heroine_affs'],
+            max_depravity=um['max_depravity'],
+            host_charm=um['host_charm'],
+        )
+        unlocked = bool(u_eval.get('unlocked', True))
+        unlock_reason = str(u_eval.get('reason') or '')
+        eff_price, _tot_disc, biz_disc = effective_shop_price(
+            base_price, shelf, charm_disc=charm_disc, host_biz=um['host_biz'],
+        )
+        seen_names.add(name)
+        draft_items.append({
+            'name': name,
+            'shelf': shelf,
+            'tier': 'low' if grade == 'T1' else ('mid' if grade == 'T2' else 'high'),
+            'grade': grade,
+            'category': cat,
+            'usage_mode': usage_mode,
+            'pack_qty': pack_qty,
+            'price': base_price,
+            'base_price': base_price,
+            'effective_price': eff_price,
+            'biz_discount': biz_disc,
+            'type': item_type,
+            'desc': desc,
+            'duration': '无',
+            'expire_rule': '消耗归零后归档' if usage_mode == 'consumable_target' else '无',
+            'system_effect': eff,
+            'giftable': giftable,
+            'preferred_by': preferred_by,
+            'max_per_save': 1 if grade == 'T4' else None,
+            'unlock_req': unlock_req,
+            'unlocked': unlocked,
+            'unlock_reason': unlock_reason,
+            'tactical_tip': tip,
+        })
+
+    if not draft_items:
+        raise rr.RoundError('定制模型生成的方案均与现有商品重名，请换个方向重试')
+
+    return {
+        'scene_diagnosis': scene_diagnosis,
+        'existing_recommendations': recs_out,
+        'items': draft_items,
+    }
+
+
+def preview_custom_shop_draft(service, body):
+    """Zero-turn, zero-stamina, lock-free AI custom shop forging with optional live scene context (Plan B)."""
+    raw_query = _clean_single_line(body.get('query') or '').replace('|', '').strip()
+    if len(raw_query) < 2 or len(raw_query) > 260:
+        raise rr.RoundError('请先输入 2～260 字的定制诉求或眼前想要解决的难题')
+    include_scene = bool(body.get('include_scene_context', True))
+    preferred_shelf = str(body.get('preferred_shelf') or 'auto').strip().lower()
+    if preferred_shelf not in ('auto', 'abyss', 'concierge'):
+        preferred_shelf = 'auto'
+    req_target = str(body.get('model_target') or '').strip().lower()
+    if req_target and req_target not in ('secondary', 'primary'):
+        raise rr.RoundError('模型目标仅支持 secondary（副模型）或 primary（主模型）')
+
+    # Phase 1: Quick locked read-only snapshot
+    with service.store._locked():
+        save_epoch = service._save_epoch()
+        req_epoch = str(body.get('save_epoch') or '').strip()
+        if req_epoch and req_epoch != save_epoch:
+            raise rr.ConflictError('存档已切换，请刷新后再试')
+        files = service.store._files()
+        st_obj, _, _ = save_store.load_bundle(service.root, files)
+        engine = rr._engine(service.root, service.root)
+        memory_text = (files.get(rr.FILES[0]) or b'').decode('utf-8', errors='replace')
+        um = read_shop_unlock_metrics_full(engine, memory_text)
+        host_charm = int(((st_obj.get('panels') or {}).get('系统宿主') or {}).get('魅力', um['host_charm']) or um['host_charm'])
+        charm_disc = float((engine.charm_tier_info(host_charm) or {}).get('shop_discount', 1.0) or 1.0)
+        unlocked_grade = host_unlocked_shop_grade(um['host_biz'], um['max_depravity'], host_charm)
+
+        static_cat = load_shop_catalog(service.root)
+        dyn_items = list((st_obj.get('shop') or {}).get('dynamic_catalog') or [])
+        redeemed = dict((st_obj.get('shop') or {}).get('redeemed') or {})
+        all_catalog_by_id = {}
+        existing_names = set()
+        catalog_brief = []
+        for it in (list(static_cat['items']) + dyn_items):
+            if not isinstance(it, dict) or not it.get('id'):
+                continue
+            iid = it['id']
+            existing_names.add(str(it.get('name') or ''))
+            bought = int(redeemed.get(iid, 0) or 0)
+            cap = it.get('max_per_save')
+            sold_out = (cap is not None and bought >= int(cap))
+            u_eval_it = evaluate_unlock_req(
+                it.get('unlock_req') or {},
+                um['host_biz'],
+                um['heroine_affs'],
+                max_depravity=um['max_depravity'],
+                host_charm=host_charm,
+            )
+            unlocked_it = bool(u_eval_it.get('unlocked', True))
+            bp = int(it.get('price', 10) or 10)
+            ep, _, _ = effective_shop_price(bp, it.get('shelf', ''), charm_disc=charm_disc, host_biz=um['host_biz'])
+            all_catalog_by_id[iid] = {
+                **it,
+                'base_price': bp,
+                'effective_price': ep,
+                'unlocked': unlocked_it,
+                'sold_out': sold_out,
+            }
+            if not sold_out:
+                catalog_brief.append({
+                    'id': iid,
+                    'name': it.get('name', ''),
+                    'shelf': it.get('shelf', 'abyss'),
+                    'grade': it.get('grade', 'T1'),
+                    'price': ep,
+                    'unlocked': unlocked_it,
+                    'summary': str(it.get('desc') or '')[:42],
+                })
+        scene_ctx = _collect_scene_context_for_shop_forge(service, st_obj, files) if include_scene else None
+
+    # Phase 2: Unlocked seamless AI forge (1 auto-retry on validation error; zero save mutations)
+    payload = {
+        'player_query': raw_query,
+        'preferred_shelf': preferred_shelf,
+        'constraints': {
+            'max_grade': unlocked_grade,
+            'max_buff_turns': _FUSION_GRADE_MAX_TURNS[unlocked_grade],
+            'max_buff_level': f'L{_FUSION_GRADE_MAX_LEVEL[unlocked_grade]}',
+            'max_aura_level': f'L{_FUSION_GRADE_MAX_AURA[unlocked_grade]}',
+            'existing_names_forbidden_to_duplicate': sorted(existing_names)[:40],
+        },
+        'existing_catalog': catalog_brief[:35],
+    }
+    if scene_ctx is not None:
+        payload['scene_context'] = scene_ctx
+
+    validated = None
+    llm_meta = {}
+    last_err = ''
+    for attempt in (1, 2):
+        user_obj = dict(payload)
+        if last_err:
+            user_obj['previous_error'] = last_err
+            user_obj['retry_attempt'] = attempt
+        llm_res = service.call_fusion_llm(
+            _CUSTOM_SHOP_FORGE_PROMPT,
+            json.dumps(user_obj, ensure_ascii=False),
+            target=req_target or None,
+            attempt=attempt,
+            kind='shop_custom',
+            op_label='商城定制',
+        )
+        llm_meta = llm_res if isinstance(llm_res, dict) else {}
+        try:
+            validated = _validate_custom_shop_forge_output(
+                llm_meta.get('text') or '',
+                max_grade=unlocked_grade,
+                preferred_shelf=preferred_shelf,
+                all_catalog_by_id=all_catalog_by_id,
+                existing_names_set=existing_names,
+                um=um,
+                charm_disc=charm_disc,
+            )
+            break
+        except rr.RoundError as exc:
+            last_err = str(exc)
+            if attempt >= 2:
+                raise rr.RoundError(f'商城定制推演未通过规则校验：{last_err}') from exc
+
+    assert validated is not None
+    draft_id = service.save_shop_draft(save_epoch, validated['items'], query=raw_query)
+    return {
+        'status': 'ok',
+        'draft_id': draft_id,
+        'save_epoch': save_epoch,
+        'query': raw_query,
+        'include_scene_context': include_scene,
+        'scene_diagnosis': validated['scene_diagnosis'],
+        'existing_recommendations': validated['existing_recommendations'],
+        'items': validated['items'],
+        'points': int(((st_obj.get('panels') or {}).get('系统宿主') or {}).get('积分', 0) or 0),
+        'unlocked_grade': unlocked_grade,
+        'model_target': str(llm_meta.get('target') or req_target or 'secondary'),
+        'model_id': str(llm_meta.get('model_id') or ''),
+        'protocol': str(llm_meta.get('protocol') or ''),
+        'duration_ms': int(llm_meta.get('duration_ms') or 0),
+    }
+
+
+def commit_custom_shop_draft(service, body):
+    """Deterministic zero-stamina 2PC WAL commit of a server-validated custom shop draft (mode='list' or 'buy')."""
+    mode = str(body.get('mode') or 'buy').strip().lower()
+    if mode not in ('list', 'buy'):
+        raise rr.RoundError('定制确认模式仅支持 buy（直接买下入囊）或 list（仅上架货架）')
+    draft_id = str(body.get('draft_id') or '').strip()
+    try:
+        draft_index = int(body.get('draft_index', 0))
+    except (TypeError, ValueError):
+        raise rr.RoundError('定制方案序号无效') from None
+    if not draft_id:
+        raise rr.RoundError('缺少定制草案编号（draft_id），请重新推演')
+
+    with service.store._locked():
+        guard = _guard_deterministic_tx(
+            service, body,
+            {'request_id', 'base_revision', 'save_epoch', 'draft_id', 'draft_index', 'mode'},
+            '确认定制商品',
+        )
+        if guard['replayed']:
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        draft_item = service.get_shop_draft_item(draft_id, service._save_epoch(), draft_index)
+        files = guard['files']
+        stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
+        try:
+            for name, raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            engine = rr._engine(service.root, stage)
+            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            shop_box = st_obj.setdefault('shop', {'redeemed': {}, 'recent': [], 'echoes': [], 'dynamic_catalog': [], 'next_dyn_seq': 1})
+            dyn_list = list(shop_box.get('dynamic_catalog') or [])
+            static_names = {it['name'] for it in load_shop_catalog(service.root)['items']}
+            existing_dyn = next((it for it in dyn_list if isinstance(it, dict) and it.get('name') == draft_item['name']), None)
+            if draft_item['name'] in static_names:
+                raise rr.RoundError(f"「{draft_item['name']}」已在商城固定目录中，请直接兑换")
+
+            if existing_dyn is None:
+                if len(dyn_list) >= SHOP_DYNAMIC_LIMIT:
+                    raise rr.RoundError(f'商城动态货架已满（上限 {SHOP_DYNAMIC_LIMIT} 件），请先下架不需要的定制商品再操作')
+                seq_num = max(1, int(shop_box.get('next_dyn_seq') or 1))
+                dyn_id = f'DYN-{seq_num:03d}'
+                shop_box['next_dyn_seq'] = seq_num + 1
+                product = {
+                    'id': dyn_id,
+                    'name': draft_item['name'],
+                    'shelf': draft_item['shelf'],
+                    'tier': draft_item['tier'],
+                    'grade': draft_item['grade'],
+                    'category': draft_item['category'],
+                    'usage_mode': draft_item['usage_mode'],
+                    'pack_qty': draft_item['pack_qty'],
+                    'price': draft_item['base_price'],
+                    'type': draft_item['type'],
+                    'desc': draft_item['desc'],
+                    'duration': draft_item.get('duration', '无'),
+                    'expire_rule': draft_item.get('expire_rule', '无'),
+                    'system_effect': draft_item.get('system_effect', ''),
+                    'giftable': bool(draft_item.get('giftable', False)),
+                    'preferred_by': list(draft_item.get('preferred_by') or []),
+                    'max_per_save': draft_item.get('max_per_save'),
+                    'unlock_req': dict(draft_item.get('unlock_req') or {}),
+                    'dynamic': True,
+                    'tactical_tip': draft_item.get('tactical_tip', ''),
+                }
+                dyn_list.append(product)
+                shop_box['dynamic_catalog'] = dyn_list
+            else:
+                product = existing_dyn
+                dyn_id = product['id']
+
+            runtime = state(service.root, files) if enabled(service.root) else {'memory_round': 1, 'clock': None}
+            memory_round = max(1, int(runtime.get('memory_round') or 1))
+            clock_str = _clock_label(runtime)
+
+            if mode == 'list':
+                save_store.save_bundle(stage, st_obj, layers)
+                memory_path = stage / rr.FILES[0]
+                memory = memory_path.read_text(encoding='utf-8')
+                memory = append_echo(
+                    memory, 'shop_custom_listed', dyn_id,
+                    f"商城定制工坊上架「{product['name']}」（{product['grade']} · {product['price']}积分，{dyn_id}）",
+                )
+                rr._atomic(memory_path, memory.encode('utf-8'))
+                receipt = _publish_deterministic_stage(service, guard, stage, {
+                    'kind': 'shop_custom_list',
+                    'shop_id': dyn_id,
+                    'item_name': product['name'],
+                    'item_desc': product['desc'],
+                    'grade': product['grade'],
+                    'shelf': product['shelf'],
+                    'usage_mode': product['usage_mode'],
+                    'system_effect': product['system_effect'],
+                    'preferred_by': list(product.get('preferred_by') or []),
+                    'tactical_tip': draft_item.get('tactical_tip', ''),
+                    'price': draft_item['effective_price'],
+                    'base_price': product['price'],
+                    'location_label': '深渊典籍 → 商城动态货架',
+                })
+                return {'status': 'committed', 'receipt': receipt, 'replayed': False}
+
+            # mode == 'buy': validate unlock & balance, deduct points, and put item directly into backpack!
+            memory_text = (stage / rr.FILES[0]).read_text(encoding='utf-8')
+            um = read_shop_unlock_metrics_full(engine, memory_text)
+            host_panel = (st_obj.get('panels') or {}).get('系统宿主') or {}
+            points = int(host_panel.get('积分', 0) or 0)
+            host_charm = int(host_panel.get('魅力', um['host_charm']) or um['host_charm'])
+            bought = int((shop_box.get('redeemed') or {}).get(dyn_id, 0) or 0)
+            cap = product.get('max_per_save')
+            if cap is not None and bought >= int(cap):
+                raise rr.RoundError(f"「{product['name']}」已达限购上限（{cap}）")
+            u_eval = evaluate_unlock_req(
+                product.get('unlock_req') or {},
+                um['host_biz'],
+                um['heroine_affs'],
+                max_depravity=um['max_depravity'],
+                host_charm=host_charm,
+            )
+            if not u_eval.get('unlocked', True):
+                raise rr.RoundError(f"暂未满足「{product['name']}」解锁条件：{u_eval.get('reason') or ''}")
+            charm_disc = float((engine.charm_tier_info(host_charm) or {}).get('shop_discount', 1.0) or 1.0)
+            eff_price, _, biz_disc = effective_shop_price(
+                int(product['price']), product.get('shelf', 'abyss'), charm_disc=charm_disc, host_biz=um['host_biz'],
+            )
+            if points < eff_price:
+                raise rr.RoundError(f"当前积分不足（需要 {eff_price}，现有 {points}）")
+
+            points_after = points - eff_price
+            st_obj['panels']['系统宿主']['积分'] = points_after
+            pack_qty = max(1, int(product.get('pack_qty') or 1))
+            usage_mode = save_store.infer_usage_mode(product.get('system_effect', ''), bool(product.get('giftable', False)), product.get('usage_mode', ''))
+            new_item_id = engine._alloc_state_item_id(st_obj['items'])
+            disc_parts = []
+            if charm_disc < 1.0:
+                disc_parts.append(f"魅力 {int(round(charm_disc * 100))}%")
+            if biz_disc < 1.0:
+                disc_parts.append(f"买手渠道 {int(round(biz_disc * 100))}%")
+            disc_note = f"（{' · '.join(disc_parts)}）" if disc_parts else ''
+            new_item = save_store.normalize_item_dict({
+                'id': new_item_id,
+                'name': product['name'],
+                'type': product['type'],
+                'category': product.get('category', 'sensual'),
+                'grade': product.get('grade', 'T1'),
+                'usage_mode': usage_mode,
+                'desc': product['desc'],
+                'quantity': pack_qty,
+                'obtain_round': str(memory_round),
+                'status': '仓库中',
+                'location': '随身',
+                'target': '未使用',
+                'duration': product.get('duration', '无'),
+                'expire_rule': product.get('expire_rule', '无'),
+                'usage_record': f"{clock_str} - 商城定制炼成并直购入囊（×{pack_qty}）" if pack_qty > 1 else f"{clock_str} - 商城定制炼成并直购入囊",
+                'remark': f"商城定制直购（{dyn_id}）· 消耗{eff_price}积分{disc_note} · {clock_str}",
+                'system_effect': product.get('system_effect', ''),
+                'giftable': bool(product.get('giftable', False)),
+                'preferred_by': list(product.get('preferred_by') or []),
+            })
+            st_obj['items']['active'].insert(0, new_item)
+            shop_box.setdefault('redeemed', {})[dyn_id] = bought + 1
+            shop_box.setdefault('recent', []).insert(
+                0, f"{clock_str} | {dyn_id} | {product['name']}×{pack_qty} | -{eff_price}积分 | {new_item_id}"
+            )
+            shop_box['recent'] = shop_box['recent'][:SHOP_RECENT_LIMIT]
+            save_store.save_bundle(stage, st_obj, layers)
+            memory_path = stage / rr.FILES[0]
+            memory = memory_path.read_text(encoding='utf-8')
+            memory = append_echo(
+                memory, 'shop_redeemed', f"{dyn_id}@{guard['ledger']['sequence'] + 1}",
+                f"商城定制直购「{product['name']}」×{pack_qty}（-{eff_price}积分{disc_note}，{new_item_id}）",
+            )
+            rr._atomic(memory_path, memory.encode('utf-8'))
+            receipt = _publish_deterministic_stage(service, guard, stage, {
+                'kind': 'shop_custom_buy',
+                'shop_id': dyn_id,
+                'item_id': new_item_id,
+                'item_name': product['name'],
+                'item_desc': product['desc'],
+                'grade': product['grade'],
+                'shelf': product['shelf'],
+                'usage_mode': usage_mode,
+                'system_effect': product['system_effect'],
+                'preferred_by': list(product.get('preferred_by') or []),
+                'tactical_tip': draft_item.get('tactical_tip', ''),
+                'location_label': '委托·行囊 → 随身仓库',
+                'quantity': pack_qty,
+                'price': eff_price,
+                'base_price': int(product['price']),
+                'charm_discount': charm_disc,
+                'biz_discount': biz_disc,
+                'points_before': points,
+                'points_after': points_after,
+            })
+            return {'status': 'committed', 'receipt': receipt, 'replayed': False}
+        finally:
+            shutil.rmtree(stage)
+
 

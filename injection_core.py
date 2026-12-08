@@ -149,9 +149,95 @@ _SENSUAL_BUFF_L3_RE = re.compile(r'\[L3\]|夜阑沉沦|深渊感官锁')
 _SENSUAL_BUFF_L2_RE = re.compile(r'\[L2\]|感官放大|微醺燥热|丝绒支配')
 
 
+_PASSIVE_AURA_EFF_RE = re.compile(r'^aura:([^:\r\n|]{2,12}):(L[1-2]):([^:\r\n|]{4,60})$')
+
+
+def parse_passive_aura_effect(eff):
+    """Parse permanent carried/delivered passive aura 'aura:名:L1|L2:说明' -> (name, level_int, desc) or None."""
+    m = _PASSIVE_AURA_EFF_RE.fullmatch(str(eff or '').strip())
+    if not m:
+        return None
+    lv = 2 if m.group(2) == 'L2' else 1
+    return (m.group(1).strip(), lv, m.group(3).strip())
+
+
+def _aroma_level_for(aroma_targets, char_name):
+    if isinstance(aroma_targets, dict):
+        return max(0, min(2, int(aroma_targets.get(char_name) or 0)))
+    return 1 if (aroma_targets and char_name in aroma_targets) else 0
+
+
+def collect_passive_aura_map(state, *, active_cast=None, location=None):
+    """Collect permanent passive aura levels (1..2) & notes per in-room heroine from deployed aroma devices, delivered aura keepsakes, and carried reusable aura tools."""
+    st = state if isinstance(state, dict) else {}
+    items = st.get('items') if isinstance(st.get('items'), dict) else {}
+    player_loc = str(location or ((st.get('presence') or {}).get('徐志北') or {}).get('location') or '')
+    heroine_cast = [c for c in (active_cast or ()) if c in save_store.HEROINES]
+    candidates = heroine_cast or [
+        h for h in save_store.HEROINES
+        if ((st.get('presence') or {}).get(h) or {}).get('location') == player_loc
+    ]
+    levels = {}
+    sources = {}
+
+    def _bump(who, lv, label):
+        if who not in candidates:
+            return
+        if lv > levels.get(who, 0):
+            levels[who] = lv
+        sources.setdefault(who, [])
+        if label and label not in sources[who]:
+            sources[who].append(label)
+
+    # 1. Room-deployed aroma devices -> L1 for everyone in room
+    if player_loc:
+        for d in (items.get('deployed') or ()):
+            if (
+                isinstance(d, dict)
+                and d.get('location') == player_loc
+                and str(d.get('system_effect') or '').strip() == 'deploy_device:aroma'
+            ):
+                dname = str(d.get('name') or '扩香装置').strip()
+                for h in candidates:
+                    _bump(h, 1, f"{dname}(同室扩香L1)")
+
+    # 2. Delivered permanent aura keepsakes -> L1/L2 permanently for recipient
+    for d in (items.get('delivered') or ()):
+        if not isinstance(d, dict):
+            continue
+        parsed = parse_passive_aura_effect(d.get('system_effect'))
+        if not parsed:
+            continue
+        aname, alv, _adesc = parsed
+        who = str(d.get('target') or '').strip()
+        if who in candidates:
+            _bump(who, alv, f"{d.get('name') or aname}(常置L{alv})")
+
+    # 3. Carried permanent aura reusable tools -> L1/L2 for heroines in scene
+    for a in (items.get('active') or ()):
+        if not isinstance(a, dict):
+            continue
+        if str(a.get('status') or '仓库中') != '仓库中':
+            continue
+        um = str(a.get('usage_mode') or '').strip()
+        if um != 'reusable_tool':
+            continue
+        parsed = parse_passive_aura_effect(a.get('system_effect'))
+        if not parsed:
+            continue
+        aname, alv, _adesc = parsed
+        for h in candidates:
+            _bump(h, alv, f"{a.get('name') or aname}(随身L{alv})")
+
+    return levels, sources
+
+
 def _sensual_buff_level(char_buffs, *, aroma_active=False):
-    """Return effective sensual/arousal buff tier (0..3) from active buffs plus optional room aroma aura."""
-    level = 1 if aroma_active else 0
+    """Return effective sensual/arousal buff tier (0..3) from active buffs plus optional room/keepsake aura."""
+    if isinstance(aroma_active, int) and not isinstance(aroma_active, bool):
+        level = max(0, min(2, int(aroma_active)))
+    else:
+        level = 1 if aroma_active else 0
     if not isinstance(char_buffs, list):
         return level
     for b in char_buffs:
@@ -171,7 +257,7 @@ def _sensual_buff_level(char_buffs, *, aroma_active=False):
 
 
 def _has_sensual_buff(char_buffs, *, aroma_active=False):
-    """True when any active persistent buff on the heroine (or room aroma aura) is a sensual/arousal amplifier."""
+    """True when any active persistent buff on the heroine (or room/keepsake aura) is a sensual/arousal amplifier."""
     return _sensual_buff_level(char_buffs, aroma_active=aroma_active) >= 1
 
 
@@ -683,7 +769,7 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
         if charm_info['shame_extra_drop'] > 0 and c_delta < 0:
             c_delta -= charm_info['shame_extra_drop']
             print(f" [羞耻引擎] ✨ 宿主魅力({charm_info['charm']}·{charm_info['name']})压场：羞耻防线额外 -{charm_info['shame_extra_drop']}。")
-        buff_lv = _sensual_buff_level(parsed_buffs_all.get(char_name) or [], aroma_active=(char_name in aroma_set))
+        buff_lv = _sensual_buff_level(parsed_buffs_all.get(char_name) or [], aroma_active=_aroma_level_for(aroma_targets, char_name))
         if buff_lv >= 3 and c_delta < 0:
             c_delta -= 1
             print(f" [羞耻引擎] 🌺 {char_name} 触发【L3 强效催化 BUFF】：深层克制松动，羞耻额外 -1。")
@@ -1009,7 +1095,7 @@ def process_desire_stamina_system(
         sig_hit = bool(sig_zone and sig_zone in char_acts)
         is_coy = char_name in coy_set
         char_buffs = parsed_buffs.get(char_name) or []
-        char_buff_lv = _sensual_buff_level(char_buffs, aroma_active=(char_name in aroma_set))
+        char_buff_lv = _sensual_buff_level(char_buffs, aroma_active=_aroma_level_for(aroma_targets, char_name))
         
         seepage_gain = 3 if (cur_shame < 40 and cur_aff > 75) else (2 if (cur_shame < 55 and cur_aff > 70) else 0)
         seepage_eligible = seepage_gain > 0
@@ -1395,7 +1481,7 @@ def process_affection_system(
         if not isinstance(s_tags, list): s_tags = []
         if not isinstance(d_tags, list): d_tags = []
         char_buffs = parsed_buffs_all.get(char_name) or []
-        buff_lv = _sensual_buff_level(char_buffs, aroma_active=(char_name in aroma_set))
+        buff_lv = _sensual_buff_level(char_buffs, aroma_active=_aroma_level_for(aroma_targets, char_name))
         has_sensual = buff_lv >= 1
 
         # 0. 六重确定性安全硬闸：评估「欲拒还迎_嘴硬心软」是否真正满足表里翻正资格
@@ -4688,20 +4774,14 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             if _event_tag('SHAME_20') in (tags or ()):
                 masturbation_out[who] = 2
     player_loc_ev = str(((state.get('presence') or {}).get('徐志北') or {}).get('location') or '')
-    has_local_aroma = bool(player_loc_ev) and any(
-        isinstance(d, dict)
-        and d.get('location') == player_loc_ev
-        and str(d.get('system_effect') or '').strip() == 'deploy_device:aroma'
-        for d in ((state.get('items') or {}).get('deployed') or ())
-    )
     heroine_cast = [c for c in (active_cast or ()) if c in save_store.HEROINES]
-    aroma_candidates = heroine_cast or [
-        h for h in save_store.HEROINES
-        if ((state.get('presence') or {}).get(h) or {}).get('location') == player_loc_ev
-    ]
-    aroma_targets = set(aroma_candidates) if has_local_aroma else set()
+    aroma_targets, aura_sources = collect_passive_aura_map(state, active_cast=heroine_cast, location=player_loc_ev)
     if aroma_targets:
-        mech_notes.append(f"🕯️ 室内扩香装置光环生效（{player_loc_ev}）：{'、'.join(sorted(aroma_targets))}享 L1 轻度嗅觉缓和")
+        src_desc = '；'.join(
+            f"{who}({'/'.join(aura_sources.get(who) or [f'L{lv}'])})"
+            for who, lv in sorted(aroma_targets.items())
+        )
+        mech_notes.append(f"🕯️ 长期常驻光环生效（{player_loc_ev or '当前现场'}）：{src_desc}")
 
     ih_map_ev = ((state.get('intimate') or {}).get('inter_heroine') or {})
     inter_heroine_active = len(heroine_cast) >= 2 and any(
@@ -5505,12 +5585,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     acts_by_h = resolved_body_acts if isinstance(resolved_body_acts, dict) else (body_acts if isinstance(body_acts, dict) else {})
     climax_h_set = {h for h, tags in ds_ev.items() if climax_tag in (tags or ())}
     cur_loc_w = str(location or ((state.get('presence') or {}).get('徐志北') or {}).get('location') or '')
-    has_aroma_here = bool(cur_loc_w) and any(
-        isinstance(d, dict)
-        and d.get('location') == cur_loc_w
-        and str(d.get('system_effect') or '').strip() == 'deploy_device:aroma'
-        for d in ((state.get('items') or {}).get('deployed') or ())
-    )
+    aura_levels_w, _ = collect_passive_aura_map(state, active_cast=list(in_room_set), location=cur_loc_w)
     onstage_max_wet = 0
     for hname in save_store.HEROINES:
         cur_w = max(0, min(100, int(wet_map.get(hname, 0) or 0)))
@@ -5519,7 +5594,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         h_buffs = buffs_all.get(hname) or []
         has_fluid_lock = any(isinstance(b, dict) and '体液锁定' in str(b.get('name') or '') for b in h_buffs)
         in_room = hname in in_room_set
-        sens_buff_lv = _sensual_buff_level(h_buffs, aroma_active=(in_room and has_aroma_here))
+        sens_buff_lv = _sensual_buff_level(h_buffs, aroma_active=(aura_levels_w.get(hname, 0) if in_room else 0))
         if sleep_kind == 'overnight':
             cur_w = 20 if has_fluid_lock else 0
         else:

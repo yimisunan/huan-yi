@@ -1058,6 +1058,21 @@
     </div>
   </dialog>
 
+  <!-- Item Acquired / Fused / Custom Forged Confirmation Dialog -->
+  <dialog id="itemAcquiredDialog" class="sheet-dialog item-acquired-dialog" aria-labelledby="itemAcquiredHeading">
+    <div class="sheet-handle" aria-hidden="true"><span></span></div>
+    <div class="dialog-head">
+      <div class="dialog-title-group">
+        <span id="itemAcquiredEyebrow" class="eyebrow">深渊天平 · 收获回执</span>
+        <h2 id="itemAcquiredHeading">道具已入囊</h2>
+      </div>
+      <button type="button" class="close-btn" data-close aria-label="关闭">
+        <svg viewBox="0 0 24 24" class="hud-svg"><path d="M6 6 18 18M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div id="itemAcquiredBody" class="sheet-body sheet-pad"></div>
+  </dialog>
+
   <!-- Mobile Top-Anchored Focused Composer Sheet (100% Immune to Soft-Keyboard Overlay) -->
   <div id="composerSheetBackdrop" class="composer-sheet-backdrop" hidden></div>
   <section id="composerSheet" class="composer-sheet" role="dialog" aria-modal="true" aria-label="撰写自由行动" hidden>

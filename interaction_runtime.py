@@ -664,6 +664,9 @@ def view(store, files=None):
             'note': it.get('note') or it.get('remark', ''),
             'remark': it.get('remark') or it.get('note', ''),
             'status': it.get('status', '已交付'),
+            'system_effect': it.get('system_effect', ''),
+            'grade': it.get('grade', ''),
+            'usage_mode': it.get('usage_mode', ''),
         }
         for it in bundle_state['items'].get('delivered', [])
         if isinstance(it, dict) and it.get('id')
