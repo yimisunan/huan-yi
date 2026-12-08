@@ -8797,12 +8797,13 @@ html[data-theme="neon"] .tap-ripple {
   }
 
   /* 3. Bottom-Docked Breathable Borderless Cinema Dialogue Area */
+  /* Use justify-content: flex-start + margin-top: auto on first visible child so tall overflow NEVER clips unreachable above scrollTop=0 */
   html[data-stage-mode="galgame"] body:not(.mode-empty) #stream {
     position: relative;
     z-index: 3;
     display: flex;
     flex-direction: column;
-    justify-content: flex-end;
+    justify-content: flex-start;
     background: transparent;
     padding: 0;
     overflow-y: auto;
@@ -9224,20 +9225,31 @@ html[data-theme="neon"] .tap-ripple {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
     width: 100%;
-    padding: 18px 18px 6px;
+    margin-top: auto;
+    padding: 18px 16px 6px;
     background: linear-gradient(180deg, rgba(7, 5, 12, 0) 0%, rgba(7, 5, 12, 0.78) 100%);
     font-size: 11px;
     color: rgba(232, 214, 224, 0.72);
     flex: none;
   }
-  .galgame-hairline-left,
+  html[data-stage-mode="galgame"] body:not(.mode-empty) #galgameTelemetryStrip[hidden] + #messages {
+    margin-top: auto;
+  }
+  .galgame-hairline-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+  }
   .galgame-hairline-right {
     display: flex;
     align-items: center;
-    gap: 8px;
-    min-width: 0;
+    gap: 6px;
+    flex: none;
+    white-space: nowrap;
   }
   .galgame-privacy-tag {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -9290,23 +9302,50 @@ html[data-theme="neon"] .tap-ripple {
   .gal-stat-sep { opacity: 0.35; }
   .galgame-text-btn {
     min-height: 24px;
-    padding: 0 4px;
+    padding: 0 3px;
     font-size: 11px;
     color: rgba(236, 206, 218, 0.74);
-    letter-spacing: 0.3px;
+    letter-spacing: 0.2px;
+    white-space: nowrap;
+    flex: none;
   }
   .galgame-text-btn:active {
     color: #fff;
   }
 
-  /* Pure Single-Beat Focus: Show ONLY Current Focal Line (Zero Previous-Box Sandwich!) */
+  /* Pure Single-Beat Focus: Show ONLY Current Focal Line (Bounded Scrollable Cinema Box so Portrait & Top Lines Never Clip!) */
   html[data-stage-mode="galgame"] body:not(.mode-empty) #messages {
+    position: relative;
     width: 100%;
     max-width: none;
+    max-height: 44dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(236, 201, 164, 0.34) transparent;
     margin: 0;
     padding: 6px 18px 10px;
     background: linear-gradient(180deg, rgba(7, 5, 12, 0.78) 0%, rgba(7, 5, 12, 0.96) 100%);
     flex: none;
+  }
+  html[data-stage-mode="galgame"] body:not(.mode-empty) #messages.has-thought-below {
+    max-height: 34dvh;
+  }
+  html[data-stage-mode="galgame"] body:not(.mode-empty) #messages.has-more-below::after {
+    content: "下滑阅读全文 ▾";
+    position: sticky;
+    bottom: -10px;
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-end;
+    margin: -22px -18px -10px;
+    padding: 18px 18px 4px;
+    font: 500 10.5px/1.3 var(--font-sans);
+    letter-spacing: 0.4px;
+    color: rgba(238, 205, 152, 0.86);
+    background: linear-gradient(180deg, rgba(7, 5, 12, 0) 0%, rgba(7, 5, 12, 0.88) 62%, rgba(7, 5, 12, 0.98) 100%);
+    pointer-events: none;
   }
   html[data-stage-mode="galgame"] #messages > :not(.is-gal-current) {
     display: none !important;

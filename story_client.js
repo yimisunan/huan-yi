@@ -187,6 +187,8 @@
   let galBuffRailExpanded = false;
   let seenGalBuffIds = new Set();
   let galBuffCacheItems = [];
+  let lastGalFocalId = '';
+  let lastGalScrollAt = 0;
   let snapshot = null, online = false, posting = false, polling = false, progressing = false;
   let storageOK = true, error = '', missing = false, mismatch = false;
   let portraitName = '', signature = '', worldSignature = '', lastSpeaker = '', backdropTarget = '';
@@ -2588,6 +2590,9 @@
       rail.id = 'galgameThoughtRail';
       rail.setAttribute('aria-label', '洞察心声副字幕');
       rail.hidden = true;
+      rail.addEventListener('scroll', () => {
+        if (isGalgameMobileActive()) lastGalScrollAt = Date.now();
+      }, { passive: true });
     }
     if (rail.parentNode !== msgBox.parentNode || msgBox.nextSibling !== rail) {
       msgBox.parentNode.insertBefore(rail, msgBox.nextSibling);
@@ -2595,11 +2600,24 @@
     return rail;
   }
 
+  function syncGalMessagesScrollState() {
+    const msgBox = $('messages');
+    if (!msgBox) return;
+    if (!isGalgameMobileActive()) {
+      msgBox.classList.remove('has-more-below');
+      return;
+    }
+    const overflow = (msgBox.scrollHeight || 0) - (msgBox.clientHeight || 0);
+    const hasMore = overflow > 8 && ((msgBox.scrollTop || 0) + (msgBox.clientHeight || 0) < (msgBox.scrollHeight || 0) - 10);
+    msgBox.classList.toggle('has-more-below', hasMore);
+  }
+
   function renderGalgameThoughtRail(items = galgameAttachedThoughts) {
     const rail = ensureGalgameThoughtRail();
     if (!rail) return;
     const hasStory = Boolean(snapshot?.playback?.segment_id || hasPreviewNodes());
     const activeRail = isGalgameMobileActive() && hasStory && Array.isArray(items) && items.length > 0;
+    $('messages')?.classList.toggle('has-thought-below', activeRail);
     if (!activeRail) {
       rail.hidden = true;
       if (rail.dataset.sig) {
@@ -2615,6 +2633,7 @@
     rail.hidden = false;
     if (rail.dataset.sig === sig) return;
     rail.dataset.sig = sig;
+    rail.scrollTop = 0;
     const railLoreSeen = new Set();
     const frag = [];
     for (const item of resolved) {
@@ -2703,6 +2722,18 @@
     }
     galgameAttachedThoughts = isGalMobile ? collectAttachedNpcThoughts(msgs, curIdx) : [];
     renderGalgameThoughtRail(galgameAttachedThoughts);
+    if (isGalMobile) {
+      const curId = cur.id || (String(curIdx) + ':' + (cur.textContent || '').slice(0, 24));
+      if (curId !== lastGalFocalId) {
+        lastGalFocalId = curId;
+        msgBox.scrollTop = 0;
+        if ($('stream')) $('stream').scrollTop = 0;
+      }
+      requestAnimationFrame(syncGalMessagesScrollState);
+    } else {
+      lastGalFocalId = '';
+      msgBox.classList.remove('has-more-below', 'has-thought-below');
+    }
   }
 
   function renderGalgameStage(w = snapshot?.world) {
@@ -4473,12 +4504,16 @@
     $('editPending').disabled = posting || polling || !online;
     $('recoveryBox').hidden = !(showRetry || showCheck || showResend || showEdit);
 
+    const showTaskPending = !previewOn && task && ['queued', 'generating', 'validating', 'awaiting_review', 'failed', 'interrupted'].includes(task.status);
     $('pending').textContent = cache.pending
       ? '待确认行动：' + cache.pending.action
-      : task && ['queued', 'generating', 'validating', 'awaiting_review', 'failed', 'interrupted'].includes(task.status)
+      : showTaskPending
         ? '当前行动：' + task.action
         : '';
     $('pending').hidden = !$('pending').textContent;
+    if (previewOn && !snapshot?.task?.refund && $('settlement')) {
+      $('settlement').hidden = true;
+    }
 
     const protoBad = online && ![2, 3].includes(snapshot?.interaction_protocol);
     const bridgeWarn = hasSegment && ready && online && !snapshot?.bridge_connected;
@@ -7225,6 +7260,10 @@
   function renderSettlement() {
     const box = $('settlement');
     const refund = snapshot?.task?.refund;
+    if (hasPreview() && !refund) {
+      box.hidden = true;
+      return;
+    }
     const s = refund ? null : snapshot?.settlement;
     const key = s?.request_id || (refund ? snapshot.task.request_id + ':refund' : '');
     if (!key) {
@@ -13185,7 +13224,15 @@
     void speak(audioMessage.m, audioMessage.id);
   };
 
+  if ($('messages')) {
+    $('messages').addEventListener('scroll', () => {
+      if (!isGalgameMobileActive()) return;
+      lastGalScrollAt = Date.now();
+      syncGalMessagesScrollState();
+    }, { passive: true });
+  }
   $('stream').addEventListener('click', e => {
+    if (isGalgameMobileActive() && Date.now() - lastGalScrollAt < 260) return;
     const prevBeat = e.target.closest('.msg.is-gal-prev');
     if (prevBeat && (prefs.stageMode || 'galgame') === 'galgame' && !e.target.closest('button,a,.subtext-ruby')) {
       haptic(8);
