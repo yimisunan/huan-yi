@@ -101,9 +101,9 @@
 | `GET`/`POST` | `/api/tts` | `tts_api` | `text`(1–12000), `voice_script?`, `voice`, `speaker?`, `emotion?`, `tts_model?`, `context_hint?`, `speed_scale?`, `expressive_boost?`, `retake?`, `raw_params?`, `stream?` | 剥离 `【】*`；`drama-3` 启用潜台词自动导演（`hiding:`）、无标签 `context_hint` 兜底与精简高动态参数载荷（省略无用 S2 参数、默认关 `quality-guard`），非 `drama-3` 执行 `[pause]→[break]`、XML 与反义词安全中文降级；`retake: true` 绕过并原子覆写内存/磁盘 LRU（返 `X-TTS-Retake: 1`）；Singleflight + 4 并发槽 |
 | `POST` | `/api/tts/prefetch` | `tts_prefetch_api` | `{items: [{text, voice_script?, voice, speaker?, context_hint?, speed_scale?, expressive_boost?}]}`（须 `X-Voice-Client: 1`） | 批量向后预热接下来 3 句台词（与 `/api/tts` 共享同一 `_prepare_tts_job` 缓存键），闲置槽位并发 2，100ms 快速超时放弃 |
 
-### 3.2 正式互动、档案室、确定性交易、任务、流式推送与桥接路由（`story_service.py`，40 个路由）
+### 3.2 正式互动、档案室、确定性交易、任务、流式推送与 Worker 路由（`story_service.py`，42 个路由）
 
-> **统一行动与确定性交易分界**：地图移动、道具部分/整组赠予（`transfer_item`，含融合暗料 Buff 继承）、主动道具单/多份使用（`use_item`）、单轮多物批量组合（`batch_item_actions`）、隐蔽装置部署/回收/远程查看（`deploy_item` / `retrieve_item` / `inspect_deployed`）、私密珍藏互动（`keepsake_action`）、剧情内 `【商城定制】` 进货、免费恢复道具（含 `×N` 多份封顶连用）与强制休息统一经 `POST /api/story/tasks` 进入 `story_progression.create()`；**档案室存档槽快照/回档/删除、系统商城兑换、动态进货下架、委托奖励实体化领取、行囊道具融合改装（`POST /api/story/item/combine`）、行囊道具轻量改名（`POST /api/story/item/rename`）、经验被动升级、宿主全局专长解锁（`POST /api/story/skill/unlock`）、商业情报获取与商业杠杆切换**为 0 体力、0 模型调用的纯确定性事务，经独立路由共用 `RoundStore` WAL 原子落盘并广播 SSE `committed` / `save_reset` / `shop_updated`。
+> **统一行动、零体力交易与无感旁路 AI 融合分界**：地图移动、道具部分/整组赠予（`transfer_item`，含融合暗料 Buff 继承）、主动道具单/多份使用（`use_item`）、单轮多物批量组合（`batch_item_actions`）、隐蔽装置部署/回收/远程查看（`deploy_item` / `retrieve_item` / `inspect_deployed`）、私密珍藏互动（`keepsake_action`）、剧情内 `【商城定制】` 进货、免费恢复道具（含 `×N` 多份封顶连用）与强制休息统一经 `POST /api/story/tasks` 进入 `story_progression.create()`；**档案室存档槽快照/回档/删除、系统商城兑换、动态进货下架、委托奖励实体化领取、行囊道具轻量改名（`POST /api/story/item/rename`）、经验被动升级、宿主全局专长解锁（`POST /api/story/skill/unlock`）、商业情报获取与商业杠杆切换**为 0 体力、0 模型调用的纯确定性事务；**行囊道具 AI 无感融合（`POST /api/story/item/combine`）**为 0 体力三阶段无锁事务（先预检、释放锁调用副/主模型推演新道具与合规 Buff、再 2PC WAL 落盘，失败零扣料）；以上全部经独立路由共用 `RoundStore` WAL 原子落盘并广播 SSE `committed` / `save_reset` / `shop_updated`。
 
 | # | 方法 | 路径 | 鉴权 | 关键参数 / Body | 核心行为与返回 |
 |---|---|---|---|---|---|
@@ -115,7 +115,7 @@
 | 6 | `GET` | `/api/story/saves` | 同源 | — | 返回当前存档摘要 `current`（天数/时刻/地点/行动数/魅力/珍藏/剧本标题）、全部轻量化档槽 `slots[]` 与 `save_epoch` |
 | 7 | `POST` | `/api/story/saves/snapshot` | Client | `{save_epoch, label?}`（备注 ≤60 字） | 零体力原子创建手工存档槽（`.round-runtime/save-slots/<slot_id>/`）并返回新档槽元数据 |
 | 8 | `POST` | `/api/story/saves/restore` | Client | `{save_epoch, slot_id, confirm:"restore_save", request_id?}` | 按 `experimental.lock → store._locked()` 锁序先自动留存当前档 `pre_restore` 快照，再通过 2PC 回档至指定档槽、清理一次性 `persona-correction.json` 与撤回栈、刷新 `save_epoch` 并广播 SSE `save_reset` |
-| 9 | `POST` | `/api/story/undo` | Client | `{save_epoch, confirm:"undo_last_turn", request_id?}` | 按 `experimental.lock → store._locked()` 锁序通过 2PC WAL 从 `.round-runtime/undo-stack/` 精确回滚至上一幕行动前（含预扣前体力、记忆、道具与演播进度，裁剪 `seq > last_segment_seq` 新幕，保留 `bridge_monitor` 防闪烁离线），轮换 `save_epoch`（驱动 Operit 2 切换干净窗口）并返回 `restored_input` 供输入框回填 |
+| 9 | `POST` | `/api/story/undo` | Client | `{save_epoch, confirm:"undo_last_turn", request_id?}` | 按 `experimental.lock → store._locked()` 锁序通过 2PC WAL 从 `.round-runtime/undo-stack/` 精确回滚至上一幕行动前（含预扣前体力、记忆、道具与演播进度，裁剪 `seq > last_segment_seq` 新幕，保留 `bridge_monitor` 防闪烁离线），轮换 `save_epoch` 并返回 `restored_input` 供输入框回填 |
 | 10 | `DELETE` | `/api/story/saves/<slot_id>` | Client | `?save_epoch=...` 或 JSON `{save_epoch}` | 校验空闲与 `save_epoch` 后原子删除指定档槽目录 |
 | 11 | `GET` | `/api/story/snapshot` | 同源 | — | 旧完整回合页面快照 |
 | 12 | `GET` | `/api/story/tasks` | 同源 | — | 返回最新任务状态（含 `awaiting_review` 与 `review` 载荷）、桥接在线/配置视图、协议标志与 `save_epoch`/`service_epoch` |
@@ -124,26 +124,28 @@
 | 15 | `POST` | `/api/story/tasks/<key>/cancel` | Client | `{}` | 取消任务（含 `awaiting_review`），清预览并调用 `sp.refund()` 全额退还预扣体力、丢弃撤回暂存 |
 | 16 | `POST` | `/api/story/tasks/<key>/retry` | Client | `{model_key?}` | 沿用原 `request_id` 与输入重试失败/中断/冲突任务 |
 | 17 | `POST` | `/api/story/tasks/<key>/review-decision` | Client | `{decision: "regenerate"\|"accept_with_correction"\|"accept"\|"cancel"}` | 对 `awaiting_review` 偏离任务执行玩家裁决：`regenerate` 全额退款重扣并带定向纠偏提示重排 `queued`；`accept_with_correction` 0 模型费原子落盘并写入一次性 `.round-runtime/story/persona-correction.json`；`accept` 仅落盘；`cancel` 全额退还预扣 |
-| 18 | `GET` | `/api/story/shop` | 同源 | — | 合并静态 23 件商品（含 `T1–T4` 品级、`preferred_by` 偏好名单与 L1–L3/`aroma`/`camera_pro` 效果）与 `save_state.json["shop"]["dynamic_catalog"]` 动态货架，附带 4 轴 `unlock_req`（嗅觉/好感/最高堕落/魅力）、`unlocked_grade`（`T1～T4`）、魅力折扣、`points` 与 `can_transact` |
+| 18 | `GET` | `/api/story/shop` | 同源 | — | 合并静态 27 件双轨商品（深渊秘库 + 私人买手，含 `T1–T4` 品级、`preferred_by` 偏好名单与 L1–L3/`aroma`/`camera_pro` 效果）与 `save_state.json["shop"]["dynamic_catalog"]` 动态货架，附带 4 轴 `unlock_req`、`unlocked_grade`（`T1～T4`）、魅力折扣、`points` 与 `can_transact` |
 | 19 | `POST` | `/api/story/shop/redeem` | Client | `{request_id, base_revision, save_epoch, item_id}` | 确定性 0 体力兑换静态 `SHOP-*` 或动态 `DYN-*` 商品入囊（强制校验 4 轴 `unlock_req`、魅力折扣与 `pack_qty`），广播 SSE `committed` |
 | 20 | `DELETE` | `/api/story/shop/dynamic/<item_id>` | Client | `?save_epoch=...` 或 JSON `{save_epoch?}` | 确定性下架并移除 `save_state.json["shop"]["dynamic_catalog"]` 中指定 `DYN-*` 商品，广播 SSE `shop_updated` |
 | 21 | `POST` | `/api/story/task/claim` | Client | `{request_id, base_revision, save_epoch}` | 确定性 0 体力按 FIFO 顺序领取 `tasks.pending_items` 队列队首待发奖励（经 `normalize_task_reward_fields()` 实体化清洗）入囊 |
-| 21a | `POST` | `/api/story/item/combine` | Client | `{request_id, base_revision, save_epoch, base_item_id, material_item_id, custom_name?}` | 确定性 0 体力 2PC WAL 融合两件活跃道具（各耗 1 份，保留 `giftable`、继承最强合规 `buff:`、记录 `fused_from`；拦截恢复剂融合与装置并入礼物） |
-| 21b | `POST` | `/api/story/item/rename` | Client | `{request_id, base_revision, save_epoch, item_id, new_name}` | 确定性 0 体力 2PC WAL 轻量重命名活跃仓库道具（1～16 字净名，便于整理旧档长名） |
+| 21a | `POST` | `/api/story/item/combine` | Client | `{request_id, base_revision, save_epoch, base_item_id, material_item_id, custom_name?, fusion_hint?, fusion_model_target?}` | 0 体力三阶段无锁 AI 融合：释放锁调用副模型（默认）或主模型推演新道具名、描述、用途与合规新 `buff:`（品级至多 `+1` 档封顶 `T4`、强校验防修改器禁区并自动重试 1 次），通过后 2PC WAL 落盘；任何失败直接报错且**绝不消耗材料** |
+| 21b | `POST` | `/api/story/item/rename` | Client | `{request_id, base_revision, save_epoch, item_id, new_name}` | 确定性 0 体力 2PC WAL 轻量重命名活跃仓库道具（1～20 字净名，便于整理旧档长名） |
 | 22 | `POST` | `/api/story/passive/upgrade` | Client | `{request_id, base_revision, save_epoch, target}` | 确定性 0 体力将目标女主被动升阶 `Lv.N→Lv.(N+1)`（`20/50/90/150 EXP`，升 Lv.4 即刻按 `0.7` 夹紧羞耻上限并奖 `+1` 魅力） |
 | 23 | `POST` | `/api/story/skill/unlock` | Client | `{request_id, base_revision, save_epoch, skill_id}` | 确定性 0 体力解锁 4 项宿主全局专长（`biz_mastery`/`social_insight`/`stealth_cover`/`vitality_pacing`，兼容旧别名 `biz_radar`/`biz_leverage_plus` 自动归一至 `biz_mastery`，解锁同步奖 `+1` 魅力） |
 | 24 | `POST` | `/api/story/intel/acquire` | Client | `{request_id, base_revision, save_epoch, intel_id}` | 确定性 0 体力获取一次性商业情报 |
 | 25 | `POST` | `/api/story/intel/leverage` | Client | `{request_id, base_revision, save_epoch, armed, intel_id?}` | 确定性 0 体力武装/解除商业杠杆（3 次护盾，解锁 `biz_mastery` 增至 4 次） |
-| 26 | `GET` | `/api/story/bridge-info` | 同源 | — | 读取或懒生成 `.round-runtime/story/bridge-key.json` 返回 `{token}`（插件侧缓存复用） |
+| 26 | `GET` | `/api/story/bridge-info` | 同源 | — | 读取或懒生成 `.round-runtime/story/bridge-key.json` 返回 `{token}`（Worker 侧缓存复用） |
 | 27 | `GET` | `/api/story/diagnostics` | 同源 | `?request_id=<id>&limit=<1..20>` | 读取 `日志/story_diagnostics.jsonl` 返回近期异常记录与可直接粘贴的 Markdown 诊断文本 `copy_text`（同步持久化至自动滚动的 `日志/story_diagnostics.log`） |
-| 28 | `POST` | `/api/story/bridge/control` | Client | `{action, ...}` | 下发桥接控制指令（含 `auto_delete_old_chats` 与 `cleanup_old_chats`）并 `wake_worker=True` |
-| 28a | `GET` | `/api/story/agy-config` | 同源 | — | 读取 `agy_worker_config.json` 脱敏视图（绝不回传明文 `api_key`，仅返回掩码与实时 `.agent/rules/*.md` 列表） |
-| 28b | `POST` | `/api/story/agy-config` | Client | `{primary?, session?, settlement?}` | 校验并原子保存 `agy_worker_config.json`，唤醒运行中的 `agy_story_worker.py` 实时热重载 |
+| 28 | `POST` | `/api/story/bridge/control` | Client | `{action, ...}` | 下发 Worker/桥接控制指令并 `wake_worker=True` |
+| 28a | `GET` | `/api/story/agy-config` | 同源 | — | 读取 `agy_worker_config.json` 脱敏视图（含 `primary` / `session` / `settlement` / `fusion` 与实时 `.agent/rules/*.md` 列表，绝不回传明文 `api_key`） |
+| 28b | `POST` | `/api/story/agy-config` | Client | `{primary?, session?, settlement?, fusion?}` | 校验并原子保存 `agy_worker_config.json`（含 `fusion.target`: `secondary\|primary` 与 `fusion.timeout_seconds`），唤醒运行中的 `agy_story_worker.py` 实时热重载 |
 | 28c | `POST` | `/api/story/agy-config/test-settlement` | Client | `{protocol?, base_url?, model_id?, api_key?}` | 使用已保存或表单临时参数执行副模型 JSON 连通自检，返回 `{ok, latency_ms, model_id, error?}` |
-| 29 | `POST` | `/api/story/worker/control` | Bridge | `{runtime, ack_id?, ack_error?}` | 插件自适应（活跃 6s / 空闲 30s）上报运行态（含 `auto_delete_old_chats`/`last_cleanup`）与确认指令结果 |
-| 30 | `GET` | `/api/story/worker/wait` | Bridge | `?since=<int>&timeout=<float>` | Long-Polling 等待剧情任务或控制指令，同步刷新内存保活时间 |
+| 29 | `POST` | `/api/story/worker/control` | Bridge | `{runtime, ack_id?, ack_error?}` | Worker 上报运行态与确认指令结果 |
+| 30 | `GET` | `/api/story/worker/wait` | Bridge | `?since=<int>&timeout=<float>` | Long-Polling 等待剧情任务、控制指令或旁路 AI 任务（返回 `has_task` / `has_control` / `has_aux`），同步刷新内存保活时间 |
 | 31 | `POST` | `/api/story/worker/claim` | Bridge | `{model?}` | 领取队首 `queued` 剧情任务，签发 120s `lease` 并附带仅哈希 Zone 0 偏好的 `prefs_epoch` |
-| 32 | `POST` | `/api/story/worker/shop-inquiry/claim` | Bridge | `{}` | 兼容 `v2.1.8` 桥接插件的静默空返回路由（恒返 `{"inquiry": null}`，免重装 `.toolpkg`） |
+| 32 | `POST` | `/api/story/worker/shop-inquiry/claim` | Bridge | `{}` | 兼容历史桥接插件的静默空返回路由（恒返 `{"inquiry": null}`） |
+| 32a | `POST` | `/api/story/worker/aux/claim` | Bridge | `{}` | Antigravity Worker 领取队首待执行的轻量旁路 AI 任务（如 `item_fusion` 融合推演），返回 `{aux_task}` 或 `{aux_task: null}` |
+| 32b | `POST` | `/api/story/worker/aux/<aux_id>/result` | Bridge | `{text?, model_id?, protocol?, target?, duration_ms?, error?}` | Antigravity Worker 回传旁路 AI 任务结果或错误信息，即时唤醒等待中的前端同步接口 |
 | 33 | `POST` | `/api/story/worker/<key>/material` | Bridge | `{lease, chat_id, participant_id, synced_zone1_flags?, injected_refs?, injected_guides?, injected_memory_fps?, prev_state_hashes?, ...}` | 颁发 v1 / v2 冻结资料（含 `protagonist_style` 与动态 `max_player_dialogue`: `10/5/0`）、`settlement_spec` 与待提交 `session_meta`（含 `char_stage`/`unlocked_secrets`） |
 | 34 | `POST` | `/api/story/worker/<key>/stream` | Bridge | `{lease, stage, messages?, revision?}` | 上报瞬时流式预览节点（含合法 `[T:]` 心声）、广播 SSE `story_stream` 并触发分档语音预热 |
 | 35 | `POST` | `/api/story/worker/<key>/heartbeat` | Bridge | `{lease}` | 续期 `lease_until = now + 120` |
