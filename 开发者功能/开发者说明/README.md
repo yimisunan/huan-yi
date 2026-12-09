@@ -81,7 +81,7 @@ huan-yi/                                    # 项目根目录（Android: /storag
 │
 ├── 存档开局随机盲盒.py                      # P3 10 幕精修去剧透序幕池（对齐三女主图文穿搭与定稿世界观、冷壳克制/高张力英文导演词开场白、日常 Option B 校准、房内 present_actors 隔离、差异化首环任务、CLI argparse）
 ├── 存档清理器.py                            # 2PC P3 新档初始化 + .round-runtime/save-slots/ 精简可回档存档槽 + .round-runtime/undo-stack/ 5 步 O(1) 滚动撤回栈（CLI --list-backups/--restore/--scenario）
-├── agy_story_worker.py                     # 主推 Termux 独立双阶段故事 Worker（Stage 1 隔离目录常驻 `agy` stream-json + 动态 `.agent/rules/*.md` 分片加载；Stage 2 支持本机 `antigravity` 常驻会话或 OpenAI/Gemini/Anthropic 独立副模型 API；内置旁路 `/api/story/worker/aux/*` 承接道具 AI 无感融合；单实例 ext4 锁与取消秒级中断）
+├── agy_story_worker.py                     # 主推 Termux 独立双阶段故事 Worker（Stage 1 隔离目录常驻 `agy` stream-json + 动态 `.agent/rules/*.md` 分片加载；Stage 2 支持本机 `antigravity` 常驻会话或 OpenAI/Gemini/Anthropic 独立副模型 API；内置旁路 `/api/story/worker/aux/*` 承接道具 AI 无感融合及官方只读 `agy usage --json` 异步冷却额度同步；单实例 ext4 锁与取消秒级中断）
 ├── agy_worker_config.example.json          # `agy_story_worker.py` 脱敏配置模板（含 `primary`/`session`/`settlement`/`fusion`，本地实际密钥文件 `agy_worker_config.json` 已由 `.gitignore` 排除）
 ├── 一键同步GitHub.py                        # 手机端纯标准库增量同步工具
 

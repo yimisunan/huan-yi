@@ -18,6 +18,7 @@ import errno
 import fcntl
 import hashlib
 import json
+import math
 import os
 import queue
 import re
@@ -46,6 +47,10 @@ STAGE2_CWD = ROOT / '.round-runtime' / 'agy-stage2-cwd'
 STAGE2_RULES_DIR = STAGE2_CWD / '.agent' / 'rules'
 FUSION_CWD = ROOT / '.round-runtime' / 'agy-fusion-cwd'
 _FUSION_AGY_LOCK = threading.Lock()
+QUOTA_AUTO_COOLDOWN_SECONDS = 120.0
+QUOTA_MANUAL_COOLDOWN_SECONDS = 30.0
+QUOTA_ERROR_COOLDOWN_SECONDS = 15.0
+_QUOTA_ERROR_KEYWORDS = ('quota', 'limit', '429', 'resource_exhausted', 'rate_limit')
 WORKER_LOCK_FILE = Path(tempfile.gettempdir()) / 'agy_story_worker.lock'
 PROJECT_RULES_DIR = ROOT / '.agent' / 'rules'
 BRIDGE_MANIFEST_FILE = ROOT / 'scene_chat_dev' / 'local.story.operit_bridge' / 'manifest.json'
@@ -581,6 +586,133 @@ def fetch_agy_models(agy_bin: str = 'agy') -> list[dict]:
         }
         for mid, _label in models
     ]
+
+
+def _extract_agy_usage_payload(raw_text: str) -> dict | None:
+    """Extract the official JSON object emitted by `agy usage --json`, skipping leading log noise."""
+    cleaned = _ANSI_RE.sub('', raw_text or '').strip()
+    if not cleaned:
+        return None
+    candidates: list[str] = []
+    candidates.extend(extract_balanced_json_objects(cleaned))
+    first = cleaned.find('{')
+    last = cleaned.rfind('}')
+    if first >= 0 and last > first:
+        sliced = cleaned[first:last + 1]
+        if sliced not in candidates:
+            candidates.append(sliced)
+    parsed: list[dict] = []
+    for cand in candidates:
+        try:
+            obj = json.loads(cand)
+            if isinstance(obj, dict):
+                parsed.append(obj)
+        except Exception:
+            continue
+    for obj in parsed:
+        if isinstance(obj.get('command'), dict) or 'status' in obj:
+            return obj
+    return parsed[0] if parsed else None
+
+
+def fetch_agy_usage(agy_bin: str = 'agy', timeout: float = 20.0) -> dict:
+    """Read official Antigravity remaining quota via read-only CLI `agy usage --json`."""
+    fetched_at = round(time.time(), 3)
+
+    def _unavailable(err: str) -> dict:
+        return {
+            'available': False,
+            'fetched_at': fetched_at,
+            'refreshing': False,
+            'error': str(err or '暂无法读取 Antigravity 官方额度')[:240],
+            'groups': [],
+        }
+
+    try:
+        res = subprocess.run(
+            [agy_bin, 'usage', '--json'],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=str(STAGE1_CWD if STAGE1_CWD.is_dir() else ROOT),
+        )
+    except subprocess.TimeoutExpired:
+        return _unavailable(f'获取 Antigravity 官方额度超时（>{int(timeout)}s）')
+    except Exception as exc:
+        return _unavailable(f'调用 agy usage 失败：{exc}')
+
+    payload = _extract_agy_usage_payload(res.stdout or '')
+    if payload is None and res.stderr:
+        payload = _extract_agy_usage_payload(res.stderr)
+
+    if payload is None:
+        detail = (_ANSI_RE.sub('', (res.stderr or res.stdout or '')).strip().splitlines() or [''])[-1]
+        if res.returncode != 0:
+            return _unavailable(f'agy usage 返回异常（exit={res.returncode}）：{detail[:160]}' if detail else f'agy usage 返回异常（exit={res.returncode}）')
+        return _unavailable('agy usage 未返回可解析的 JSON 数据')
+
+    status = str(payload.get('status') or '').strip().upper()
+    cmd_obj = payload.get('command') if isinstance(payload.get('command'), dict) else {}
+    data_obj = cmd_obj.get('data') if isinstance(cmd_obj.get('data'), dict) else {}
+    raw_groups = data_obj.get('groups')
+
+    if status and status != 'SUCCESS' and not isinstance(raw_groups, list):
+        err_detail = str(payload.get('error') or payload.get('response') or f'status={status}').strip()
+        return _unavailable(f'官方额度查询不可用：{err_detail[:180]}')
+
+    if not isinstance(raw_groups, list) or not raw_groups:
+        err_detail = str(payload.get('error') or '').strip()
+        return _unavailable(
+            err_detail[:200]
+            if err_detail
+            else '当前账号未返回官方额度数据（可能使用 API Key 鉴权或暂不支持额度查询）'
+        )
+
+    groups: list[dict] = []
+    for raw_g in raw_groups[:10]:
+        if not isinstance(raw_g, dict):
+            continue
+        g_name = str(raw_g.get('name') or '').strip()[:120]
+        if not g_name:
+            continue
+        g_desc = str(raw_g.get('description') or '').strip()[:360]
+        raw_buckets = raw_g.get('buckets') if isinstance(raw_g.get('buckets'), list) else []
+        buckets: list[dict] = []
+        for raw_b in raw_buckets[:8]:
+            if not isinstance(raw_b, dict):
+                continue
+            rf_raw = raw_b.get('remaining_fraction')
+            if isinstance(rf_raw, bool) or not isinstance(rf_raw, (int, float)):
+                continue
+            rf_val = float(rf_raw)
+            if not math.isfinite(rf_val):
+                continue
+            rf_clamped = max(0.0, min(1.0, round(rf_val, 6)))
+            buckets.append({
+                'id': str(raw_b.get('id') or '').strip()[:80],
+                'name': str(raw_b.get('name') or '').strip()[:120],
+                'window': str(raw_b.get('window') or '').strip().lower()[:32],
+                'remaining_fraction': rf_clamped,
+                'reset_time': str(raw_b.get('reset_time') or '').strip()[:64],
+                'description': str(raw_b.get('description') or '').strip()[:360],
+                'disabled': bool(raw_b.get('disabled', False)),
+            })
+        groups.append({
+            'name': g_name,
+            'description': g_desc,
+            'buckets': buckets,
+        })
+
+    if not groups:
+        return _unavailable('官方额度响应中无有效模型分组')
+
+    return {
+        'available': True,
+        'fetched_at': fetched_at,
+        'refreshing': False,
+        'error': '',
+        'groups': groups,
+    }
 
 
 class AgyPersistentSession:
@@ -1168,6 +1300,17 @@ class AgyStoryWorker:
         self.last_error = ''
         self.service_epoch = ''
         self.worker_seq = 0
+        self._control_lock = threading.RLock()
+        self._quota_lock = threading.Lock()
+        self._quota_cache: dict = {
+            'available': False,
+            'fetched_at': 0.0,
+            'refreshing': False,
+            'error': '',
+            'groups': [],
+        }
+        self._quota_refreshing = False
+        self._quota_last_attempt_at = 0.0
         self.session: AgyPersistentSession | None = None
         self.stage2_session: AgyPersistentSession | None = None
         self.stage2_meta: dict = {
@@ -1348,6 +1491,74 @@ class AgyStoryWorker:
         self.live_meta['dirty'] = True
         _log(f'已重置 Stage 1 会话：{reason}')
 
+    def _get_quota_snapshot(self) -> dict:
+        with self._quota_lock:
+            snap = dict(self._quota_cache)
+            snap['refreshing'] = bool(self._quota_refreshing)
+            snap['groups'] = [
+                {
+                    **g,
+                    'buckets': [dict(b) for b in (g.get('buckets') or [])],
+                }
+                for g in (snap.get('groups') or [])
+                if isinstance(g, dict)
+            ]
+            return snap
+
+    def trigger_quota_refresh(
+        self,
+        force: bool = False,
+        reason: str = '',
+        min_cooldown: float | None = None,
+    ) -> tuple[bool, str]:
+        """Trigger a non-blocking daemon refresh of official `agy usage --json` with cooldown protection."""
+        cooldown = (
+            float(min_cooldown)
+            if min_cooldown is not None
+            else (QUOTA_MANUAL_COOLDOWN_SECONDS if force else QUOTA_AUTO_COOLDOWN_SECONDS)
+        )
+        now = time.monotonic()
+        with self._quota_lock:
+            if self._quota_refreshing:
+                return False, '额度正在后台刷新中，请稍候'
+            if self._quota_last_attempt_at > 0.0:
+                elapsed = now - self._quota_last_attempt_at
+                if elapsed < cooldown:
+                    wait_s = max(1, int(cooldown - elapsed + 0.99))
+                    return False, f'额度刷新冷却中，请 {wait_s} 秒后再试'
+            self._quota_refreshing = True
+            self._quota_last_attempt_at = now
+            self._quota_cache = {**self._quota_cache, 'refreshing': True}
+
+        def _bg_fetch() -> None:
+            try:
+                snap = fetch_agy_usage(self.agy_bin)
+            except Exception as exc:
+                snap = {
+                    'available': False,
+                    'fetched_at': round(time.time(), 3),
+                    'refreshing': False,
+                    'error': f'刷新官方额度异常：{str(exc)[:180]}',
+                    'groups': [],
+                }
+            with self._quota_lock:
+                snap['refreshing'] = False
+                self._quota_cache = snap
+                self._quota_refreshing = False
+            if snap.get('available'):
+                _log(f'已同步 Antigravity 官方额度 ({reason or "后台刷新"}): {len(snap.get("groups") or [])} 个模型组')
+            else:
+                _log(f'Antigravity 官方额度降级 ({reason or "后台刷新"}): {snap.get("error") or "不可用"}')
+            if not self.stop_event.is_set():
+                try:
+                    self.report_control(allow_commands=False)
+                except Exception as rep_exc:
+                    _log(f'推送额度快照失败: {rep_exc}')
+
+        t = threading.Thread(target=_bg_fetch, name='agy-quota-refresh', daemon=True)
+        t.start()
+        return True, '已触发后台刷新官方额度'
+
     def _build_runtime_report(self) -> dict:
         phase = 'paused' if self.paused else ('generating' if self.busy else 'ready')
         settle_mode = str(self.cfg['settlement'].get('thinking_mode') or 'auto')
@@ -1396,6 +1607,7 @@ class AgyStoryWorker:
             'settlement_thinking_mode': settle_mode,
             'available_models': self.available_models,
             'function_bindings': bindings,
+            'quota': self._get_quota_snapshot(),
             'session': {
                 'policy': policy,
                 'chat_id': chat_id[:190],
@@ -1445,6 +1657,10 @@ class AgyStoryWorker:
                     self._reset_session(f'网页改绑主模型: {new_model}')
                 else:
                     err = '副模型请在「副模型 · 独立 API」区直接保存配置'
+            elif action == 'refresh_quota':
+                started, msg = self.trigger_quota_refresh(force=True, reason='网页手动刷新')
+                if not started:
+                    _log(f'手动刷新额度跳过: {msg}')
             elif action in ('dual_stage', 'settlement_slot', 'auto_delete_old_chats', 'cleanup_old_chats'):
                 # No-op compatibility for Operit-specific toggles
                 pass
@@ -1505,23 +1721,27 @@ class AgyStoryWorker:
         if primary_changed and not self.busy:
             self._reset_session('网页热更新主模型或规则配置')
 
-    def report_control(self, ack_id: str | None = None, ack_error: str = '') -> None:
-        self._maybe_reload_config()
-        body: dict = {'runtime': self._build_runtime_report()}
-        if ack_id:
-            body['ack_id'] = ack_id
-            body['ack_error'] = ack_error
-        res = self._worker_http('/api/story/worker/control', method='POST', body=body, timeout=10)
-        ep = str(res.get('service_epoch') or '')
-        if ep and self.service_epoch and ep != self.service_epoch:
-            if self.cfg['session'].get('policy') == 'service_restart':
-                self._reset_session('故事服务重启')
-        if ep:
-            self.service_epoch = ep
-        cmd = res.get('command')
-        if isinstance(cmd, dict) and cmd.get('status') == 'requested' and cmd.get('id') != ack_id:
-            cid, cerr = self._apply_control_command(cmd)
-            self.report_control(ack_id=cid, ack_error=cerr)
+    def report_control(self, ack_id: str | None = None, ack_error: str = '', *, allow_commands: bool = True) -> None:
+        with self._control_lock:
+            if allow_commands:
+                self._maybe_reload_config()
+            body: dict = {'runtime': self._build_runtime_report()}
+            if ack_id:
+                body['ack_id'] = ack_id
+                body['ack_error'] = ack_error
+            res = self._worker_http('/api/story/worker/control', method='POST', body=body, timeout=10)
+            ep = str(res.get('service_epoch') or '')
+            if allow_commands and ep and self.service_epoch and ep != self.service_epoch:
+                if self.cfg['session'].get('policy') == 'service_restart':
+                    self._reset_session('故事服务重启')
+            if ep:
+                self.service_epoch = ep
+            if not allow_commands:
+                return
+            cmd = res.get('command')
+            if isinstance(cmd, dict) and cmd.get('status') == 'requested' and cmd.get('id') != ack_id:
+                cid, cerr = self._apply_control_command(cmd)
+                self.report_control(ack_id=cid, ack_error=cerr, allow_commands=True)
 
     def _ensure_session_for_task(self, task: dict) -> bool:
         """Check whether current Stage 1 session must be rotated before claiming material.
@@ -1622,6 +1842,8 @@ class AgyStoryWorker:
         hb_thread.start()
 
         stage1_checkpoint = None
+        quota_err_hit = False
+        task_cancelled = False
         try:
             provisional_chat_id = (
                 f'agy:{self.session.conversation_id}'
@@ -2067,8 +2289,12 @@ class AgyStoryWorker:
             err_msg = str(exc)
             self.live_meta['dirty'] = True
             if err_msg == '__TASK_CANCELLED__' or cancel_event.is_set():
+                task_cancelled = True
                 _log(f'任务 {key[:10]} 已随取消请求中止并释放待命')
                 return
+            low_err = err_msg.lower()
+            if any(k in low_err for k in _QUOTA_ERROR_KEYWORDS):
+                quota_err_hit = True
             self.last_error = err_msg[:480]
             _log(f'任务 {key[:10]} 执行失败: {err_msg}')
             err_body: dict = {'lease': lease, 'error': err_msg[:500]}
@@ -2085,6 +2311,14 @@ class AgyStoryWorker:
                 _log(f'上报失败状态时出错: {rep_exc}')
         finally:
             hb_stop.set()
+            if quota_err_hit:
+                self.trigger_quota_refresh(
+                    force=True,
+                    reason='命中额度限制异常',
+                    min_cooldown=QUOTA_ERROR_COOLDOWN_SECONDS,
+                )
+            elif not task_cancelled:
+                self.trigger_quota_refresh(force=False, reason='回合结束自动同步')
 
     def _execute_aux_task(self, aux_task: dict) -> None:
         aux_id = str(aux_task.get('id') or '').strip()
@@ -2184,6 +2418,8 @@ class AgyStoryWorker:
         )
         if s_proto != 'antigravity' and (not scfg.get('api_key') or not scfg.get('model_id')):
             _log('提醒：agy_worker_config.json 中尚未填写副模型 settlement.api_key / model_id，请在网页或配置文件中补齐，或将副模型切换为 antigravity！')
+
+        self.trigger_quota_refresh(force=False, reason='Worker 启动初始化')
 
         while not self.stop_event.is_set():
             try:

@@ -228,6 +228,7 @@
   let customRuleDrafts = { primary: null, settlement: null };
   let bridgePrimaryTargetSig = '', bridgePrimarySyncedKey = '', bridgeSettleSlotSig = '', bridgeBindModelSig = '', bridgeBindSyncedKey = '';
   let agyConfigCache = null, agyConfigLoading = false, agyConfigBusy = false, agyFormSyncedSig = '', agySettleModelSig = '';
+  let agyQuotaCooldownUntil = 0, agyQuotaCooldownTimer = null, agyQuotaBodySig = '';
   const AGY_PROTOCOL_LABELS = { antigravity: 'Antigravity CLI', openai: 'OpenAI 兼容', gemini: 'Gemini 原生', anthropic: 'Anthropic' };
   const AGY_FALLBACK_MODELS = [
     'gemini-4-neon-high', 'gemini-4-neon-xhigh', 'gemini-4-neon-medium', 'gemini-4-neon-low',
@@ -262,6 +263,317 @@
       return agyConfigCache;
     } finally {
       agyConfigLoading = false;
+    }
+  }
+
+  function resolveQuotaModelGroup(modelId, groups) {
+    if (!Array.isArray(groups) || !groups.length) return null;
+    const mid = String(modelId || '').trim().toLowerCase();
+    if (mid) {
+      const isGemini = mid.startsWith('gemini') || mid.includes('gemini') || mid.includes('orchestrator');
+      const isClaudeGpt = mid.startsWith('claude') || mid.includes('claude') || mid.startsWith('gpt') || mid.includes('gpt') || /^o[134](?:-|$)/.test(mid);
+      if (isGemini) {
+        const hit = groups.find(g => /gemini/i.test(String(g?.name || '')) || /gemini/i.test(String(g?.description || '')));
+        if (hit) return hit;
+      }
+      if (isClaudeGpt) {
+        const hit = groups.find(g => /claude|gpt/i.test(String(g?.name || '')) || /claude|gpt/i.test(String(g?.description || '')));
+        if (hit) return hit;
+      }
+      const family = mid.split(/[-_/\s]+/)[0];
+      if (family && family.length >= 3) {
+        const hit = groups.find(g => String(g?.name || '').toLowerCase().includes(family) || String(g?.description || '').toLowerCase().includes(family));
+        if (hit) return hit;
+      }
+    }
+    return groups[0];
+  }
+
+  function shortQuotaGroupName(name) {
+    const s = String(name || '').trim();
+    if (/gemini/i.test(s)) return 'Gemini 组';
+    if (/claude/i.test(s)) return 'Claude 组';
+    if (/gpt/i.test(s)) return 'GPT 组';
+    return s || '默认模型组';
+  }
+
+  function pickQuotaLowestBucket(group) {
+    const buckets = Array.isArray(group?.buckets) ? group.buckets.filter(b => b && typeof b.remaining_fraction === 'number') : [];
+    if (!buckets.length) return null;
+    const active = buckets.filter(b => !b.disabled);
+    const pool = active.length ? active : buckets;
+    let best = pool[0];
+    for (const b of pool.slice(1)) {
+      if (b.remaining_fraction < best.remaining_fraction) best = b;
+    }
+    return {
+      bucket: best,
+      fraction: Math.max(0, Math.min(1, Number(best.remaining_fraction) || 0)),
+      window: String(best.window || '').toLowerCase()
+    };
+  }
+
+  function formatQuotaPct(frac, compact = false) {
+    const pct = Math.max(0, Math.min(100, (Number(frac) || 0) * 100));
+    if (compact) return Math.round(pct) + '%';
+    if (pct <= 0) return '0%';
+    if (pct < 10) {
+      const rounded = Math.round(pct * 10) / 10;
+      return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)) + '%';
+    }
+    return Math.round(pct) + '%';
+  }
+
+  function formatQuotaUpdatedAt(quota, bridgePresent) {
+    if (quota?.refreshing) return '刷新中…';
+    const ts = Number(quota?.fetched_at || 0);
+    if (ts > 0) {
+      const ageSec = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+      let rel = '刚刚';
+      if (ageSec >= 86400) rel = Math.floor(ageSec / 86400) + ' 天前';
+      else if (ageSec >= 3600) rel = Math.floor(ageSec / 3600) + ' 小时前';
+      else if (ageSec >= 45) rel = Math.floor(ageSec / 60) + ' 分钟前';
+      return '上次更新：' + rel + (bridgePresent ? '' : '（离线缓存）');
+    }
+    return bridgePresent ? '等待同步…' : '引擎离线';
+  }
+
+  function formatQuotaReset(bucket) {
+    if (!bucket) return '';
+    if (bucket.disabled) return '受周限额暂停';
+    const rt = String(bucket.reset_time || '').trim();
+    const frac = Math.max(0, Math.min(1, Number(bucket.remaining_fraction) || 0));
+    if (!rt) return frac >= 0.999 ? '满额' : '';
+    const ms = Date.parse(rt);
+    if (!Number.isFinite(ms)) return '';
+    const diffMs = ms - Date.now();
+    if (diffMs <= 0) return '即将重置';
+    const totalMin = Math.max(1, Math.ceil(diffMs / 60000));
+    const days = Math.floor(totalMin / 1440);
+    const hours = Math.floor((totalMin % 1440) / 60);
+    const mins = totalMin % 60;
+    if (days > 0) return hours > 0 ? (days + ' 天 ' + hours + ' 小时后重置') : (days + ' 天后重置');
+    if (hours > 0) return mins > 0 ? (hours + ' 小时 ' + mins + ' 分钟后重置') : (hours + ' 小时后重置');
+    return mins + ' 分钟后重置';
+  }
+
+  function buildQuotaSummaryLine(state = snapshot) {
+    const bridge = state?.bridge;
+    const quota = bridge?.quota;
+    const groups = Array.isArray(quota?.groups) ? quota.groups : [];
+    if (quota?.available && groups.length) {
+      const curPrimary = state?.bridge_model?.model_id || agyConfigCache?.primary?.model_id || '';
+      const grp = resolveQuotaModelGroup(curPrimary, groups) || groups[0];
+      const buckets = Array.isArray(grp?.buckets) ? grp.buckets : [];
+      const b5h = buckets.find(b => String(b?.window || '').toLowerCase() === '5h');
+      const bWk = buckets.find(b => String(b?.window || '').toLowerCase() === 'weekly');
+      const parts = [shortQuotaGroupName(grp?.name)];
+      if (b5h) parts.push('5h ' + (b5h.disabled ? '暂停' : formatQuotaPct(b5h.remaining_fraction)));
+      if (bWk) parts.push('周额 ' + formatQuotaPct(bWk.remaining_fraction));
+      const low = pickQuotaLowestBucket(grp);
+      const tone = !low ? '' : (low.fraction <= 0.05 ? 'critical' : low.fraction <= 0.20 ? 'warn' : '');
+      return { text: parts.join(' · '), tone };
+    }
+    if (quota?.refreshing) return { text: '正在同步 Antigravity 官方额度…', tone: 'muted' };
+    if (quota?.error) return { text: '暂不可用 · ' + String(quota.error).slice(0, 42), tone: 'muted' };
+    return { text: bridge?.present ? '等待引擎同步官方额度' : '引擎离线（启动后自动同步）', tone: 'muted' };
+  }
+
+  function syncAgyQuotaRefreshBtn(bridge, quota) {
+    const btn = $('agyQuotaRefreshBtn');
+    if (!btn) return;
+    const remainSec = Math.max(0, Math.ceil((agyQuotaCooldownUntil - Date.now()) / 1000));
+    const online = Boolean(bridge?.present);
+    const refreshing = Boolean(quota?.refreshing);
+    if (!online) {
+      btn.disabled = true;
+      btn.textContent = '刷新额度';
+      return;
+    }
+    if (refreshing) {
+      btn.disabled = true;
+      btn.textContent = remainSec > 0 ? ('刷新中 (' + remainSec + 's)') : '刷新中…';
+      return;
+    }
+    if (remainSec > 0) {
+      btn.disabled = true;
+      btn.textContent = '冷却中 (' + remainSec + 's)';
+      return;
+    }
+    btn.disabled = false;
+    btn.textContent = '刷新额度';
+  }
+
+  function startAgyQuotaCooldown(seconds = 30) {
+    agyQuotaCooldownUntil = Date.now() + Math.max(1, Number(seconds) || 30) * 1000;
+    if (agyQuotaCooldownTimer) clearInterval(agyQuotaCooldownTimer);
+    syncAgyQuotaRefreshBtn(snapshot?.bridge, snapshot?.bridge?.quota);
+    agyQuotaCooldownTimer = setInterval(() => {
+      syncAgyQuotaRefreshBtn(snapshot?.bridge, snapshot?.bridge?.quota);
+      if (Date.now() >= agyQuotaCooldownUntil) {
+        clearInterval(agyQuotaCooldownTimer);
+        agyQuotaCooldownTimer = null;
+      }
+    }, 1000);
+  }
+
+  function renderAgyQuotaUi(isAgy) {
+    const bridge = snapshot?.bridge;
+    const quota = bridge?.quota;
+    const groups = Array.isArray(quota?.groups) ? quota.groups : [];
+    const curPrimaryMid = snapshot?.bridge_model?.model_id || agyConfigCache?.primary?.model_id || '';
+    const settleIsAgy = agyConfigCache?.settlement?.protocol === 'antigravity'
+      || bridge?.settlement_model?.provider_id === 'antigravity';
+    const curSettleMid = settleIsAgy
+      ? (agyConfigCache?.settlement?.agy_model_id || bridge?.settlement_model?.model_id || '')
+      : '';
+    const activeGroup = groups.length ? resolveQuotaModelGroup(curPrimaryMid, groups) : null;
+    const settleGroup = (groups.length && curSettleMid) ? resolveQuotaModelGroup(curSettleMid, groups) : null;
+
+    // 1. Ultra-compact Top HUD Quota Pill
+    const hudBtn = $('hudQuotaBtn');
+    const hudVal = $('hudQuotaVal');
+    if (hudBtn && hudVal) {
+      const showPill = Boolean(isAgy && quota?.available && activeGroup);
+      hudBtn.hidden = !showPill;
+      if (showPill) {
+        const low = pickQuotaLowestBucket(activeGroup);
+        const frac = low ? low.fraction : 1;
+        hudVal.textContent = formatQuotaPct(frac, true);
+        hudBtn.classList.toggle('is-warn', frac <= 0.20 && frac > 0.05);
+        hudBtn.classList.toggle('is-critical', frac <= 0.05);
+        const summary = buildQuotaSummaryLine(snapshot).text;
+        const tip = 'Antigravity 官方额度（' + summary + '）· 点击查看详情';
+        hudBtn.title = tip;
+        hudBtn.setAttribute('aria-label', tip);
+      }
+    }
+
+    // 2. Connection Dialog Quota Card (Agy mode only)
+    const card = $('agyQuotaCard');
+    if (!card) return;
+    card.hidden = !isAgy;
+    if (!isAgy) return;
+
+    const updatedEl = $('agyQuotaUpdated');
+    if (updatedEl) updatedEl.textContent = formatQuotaUpdatedAt(quota, Boolean(bridge?.present));
+    syncAgyQuotaRefreshBtn(bridge, quota);
+
+    const body = $('agyQuotaBody');
+    const tipEl = $('agyQuotaTip');
+    if (!body) return;
+
+    const minuteTick = Math.floor(Date.now() / 60000);
+    const sig = JSON.stringify({
+      present: Boolean(bridge?.present),
+      primary: curPrimaryMid,
+      settle: curSettleMid,
+      quota: quota || null,
+      m: minuteTick
+    });
+    if (agyQuotaBodySig === sig) return;
+    agyQuotaBodySig = sig;
+    body.replaceChildren();
+
+    if (!bridge?.present && (!quota?.available || !groups.length)) {
+      body.append(node('div', 'agy-quota-empty', 'Antigravity 引擎当前未在线，启动本地 Worker 后将自动同步官方剩余额度。'));
+      if (tipEl) tipEl.hidden = true;
+      return;
+    }
+
+    if (!quota || (!quota.available && !groups.length)) {
+      const msg = quota?.refreshing
+        ? '正在通过本地官方 CLI（agy usage）读取剩余额度…'
+        : (quota?.error || '当前暂无法读取 Antigravity 官方额度（可能改用 API Key 鉴权或 CLI 暂未返回数据），不影响正常剧情演播与结算。');
+      body.append(node('div', 'agy-quota-empty', msg));
+      if (tipEl) tipEl.hidden = true;
+      return;
+    }
+
+    const ordered = [...groups].sort((a, b) => {
+      const score = g => {
+        if (activeGroup && g.name === activeGroup.name) return 0;
+        if (settleGroup && g.name === settleGroup.name) return 1;
+        return 2;
+      };
+      return score(a) - score(b);
+    });
+
+    for (const grp of ordered) {
+      const isPrimaryGrp = Boolean(activeGroup && grp.name === activeGroup.name);
+      const isSettleGrp = Boolean(settleGroup && grp.name === settleGroup.name);
+      const grpEl = node('div', 'agy-quota-group' + (isPrimaryGrp ? ' is-active-group' : ''));
+      const head = node('div', 'agy-quota-group-head');
+      const nameWrap = node('div', 'agy-quota-group-title');
+      nameWrap.append(node('strong', '', grp.name || '未命名分组'));
+      if (isPrimaryGrp && isSettleGrp) {
+        nameWrap.append(node('span', 'agy-quota-badge is-primary', '当前主/副模型'));
+      } else if (isPrimaryGrp) {
+        nameWrap.append(node('span', 'agy-quota-badge is-primary', '当前主模型'));
+      } else if (isSettleGrp) {
+        nameWrap.append(node('span', 'agy-quota-badge is-secondary', '当前副模型'));
+      }
+      head.append(nameWrap);
+      grpEl.append(head);
+
+      const rawBuckets = Array.isArray(grp.buckets) ? grp.buckets : [];
+      const bucketOrder = w => (w === '5h' ? 0 : w === 'weekly' ? 1 : 2);
+      const sortedBuckets = [...rawBuckets].sort((a, b) => bucketOrder(String(a?.window || '').toLowerCase()) - bucketOrder(String(b?.window || '').toLowerCase()));
+
+      if (!sortedBuckets.length) {
+        grpEl.append(node('p', 'muted', '该分组暂无细分窗口数据'));
+      } else {
+        const list = node('div', 'agy-quota-buckets');
+        for (const b of sortedBuckets) {
+          const win = String(b.window || '').toLowerCase();
+          const label = win === '5h' ? '5 小时限额' : (win === 'weekly' ? '周限额' : (b.name || b.window || '限额'));
+          const frac = Math.max(0, Math.min(1, Number(b.remaining_fraction) || 0));
+          const pctText = b.disabled ? '暂停' : formatQuotaPct(frac, false);
+          const resetText = formatQuotaReset(b);
+          const toneCls = b.disabled ? 'is-disabled' : (frac <= 0.05 ? 'is-critical' : frac <= 0.20 ? 'is-warn' : 'is-ok');
+
+          const row = node('div', 'agy-quota-bucket');
+          const meta = node('div', 'agy-quota-bucket-meta');
+          meta.append(node('span', 'agy-quota-bucket-label', label));
+          const rightMeta = node('span', 'agy-quota-bucket-val-wrap');
+          if (resetText) rightMeta.append(node('span', 'agy-quota-reset', resetText));
+          rightMeta.append(node('strong', 'agy-quota-pct ' + toneCls, pctText));
+          meta.append(rightMeta);
+
+          const track = node('div', 'agy-quota-bar-track');
+          const fill = node('span', 'agy-quota-bar-fill ' + toneCls);
+          fill.style.width = b.disabled ? '0%' : (Math.max(frac > 0 ? 1.5 : 0, frac * 100)).toFixed(2) + '%';
+          track.append(fill);
+
+          row.append(meta, track);
+          list.append(row);
+        }
+        grpEl.append(list);
+      }
+      body.append(grpEl);
+    }
+
+    // Smart switch suggestion when active group <= 10% and another group >= 30%
+    if (tipEl) {
+      const primaryLow = activeGroup ? pickQuotaLowestBucket(activeGroup) : null;
+      let altGroup = null;
+      if (primaryLow && primaryLow.fraction <= 0.10) {
+        for (const g of groups) {
+          if (activeGroup && g.name === activeGroup.name) continue;
+          const gLow = pickQuotaLowestBucket(g);
+          if (gLow && gLow.fraction >= 0.30) {
+            altGroup = g;
+            break;
+          }
+        }
+      }
+      if (altGroup && primaryLow) {
+        const winLbl = primaryLow.window === 'weekly' ? '周额' : (primaryLow.window === '5h' ? ' 5 小时额度' : '额度');
+        tipEl.textContent = '当前模型组' + winLbl + '将尽（剩 ' + formatQuotaPct(primaryLow.fraction) + '），可在下方切换至 ' + shortQuotaGroupName(altGroup.name) + '模型继续游玩。';
+        tipEl.hidden = false;
+      } else {
+        tipEl.hidden = true;
+      }
     }
   }
   let shopCatalog = null, shopBusy = false, shopLoading = false, shopError = '', fusionBusy = false, fusionActiveTarget = 'secondary';
@@ -1182,7 +1494,7 @@
       const m = withContextHint(msgs[firstIdx], msgs, firstIdx);
       const who = resolveVoiceSpeaker(m, config);
       if (!who) return false;
-      const cfg = resolveEffectiveVoiceCfg(who, config);
+      const cfg = resolveEffectiveVoiceCfg(who, config, m);
       if (!cfg) return false;
       const isEdge = String(cfg.voice).startsWith('edge:');
       if (!isEdge && !(await ensureFishKeyReady())) return false;
@@ -1190,14 +1502,15 @@
       const contextHint = String(m.context_hint || '');
       const subtextHint = String(m.subtext_hint || '');
       const id = 'preview:' + reqId + ':' + firstIdx;
-      const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint);
+      const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, m.kind === 'thought');
       const existing = audioCache.get(cacheKey);
       if (existing && urls.has(existing)) return true;
       const extra = {};
       if (contextHint) extra.context_hint = contextHint;
       if (subtextHint) extra.subtext_hint = subtextHint;
       if (m.voice_script) extra.voice_script = m.voice_script;
-      const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, '', who, prosodyMod, extra);
+      const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
+      const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
       const blob = await Promise.race([
         VoiceClient.requestAudio(payload, { channel: 'live', maxBytes: 16 * 1024 * 1024 }).catch(() => null),
         new Promise(resolve => setTimeout(() => resolve(null), timeoutMs))
@@ -2930,57 +3243,302 @@
     msgBox.classList.toggle('has-more-below', hasMore);
   }
 
+  let thoughtPopoverAnchor = null;
+  let thoughtPopoverPlaying = false;
+  let thoughtPopoverQueue = [];
+  let thoughtPopoverQueueIdx = 0;
+
+  function syncThoughtPopoverAudioUI() {
+    const pop = $('thoughtPopover');
+    if (!pop || pop.hidden) return;
+    const playBtn = pop.querySelector('.thought-pop-speak');
+    if (playBtn) {
+      const playingThis = thoughtPopoverPlaying && isSpeaking;
+      playBtn.classList.toggle('is-speaking', playingThis);
+      playBtn.title = playingThis ? '停止朗读心声' : '朗读心声（免费 s2.1-pro-free）';
+      playBtn.setAttribute('aria-label', playingThis ? '停止朗读心声' : '朗读心声');
+    }
+    pop.querySelectorAll('.thought-pop-item').forEach(row => {
+      const rowId = row.dataset.thoughtId || '';
+      row.classList.toggle('is-speaking', Boolean(thoughtPopoverPlaying && isSpeaking && speakingMessageId === rowId));
+    });
+  }
+
+  function closeThoughtPopover({ stopAudio = true } = {}) {
+    const pop = $('thoughtPopover');
+    if (pop) {
+      pop.hidden = true;
+      pop.replaceChildren();
+    }
+    if (thoughtPopoverAnchor) {
+      thoughtPopoverAnchor.classList.remove('is-active');
+      thoughtPopoverAnchor = null;
+    }
+    thoughtPopoverQueue = [];
+    thoughtPopoverQueueIdx = 0;
+    if (stopAudio && thoughtPopoverPlaying) {
+      thoughtPopoverPlaying = false;
+      stopVoice();
+    }
+  }
+
+  function playThoughtPopoverQueue(startIdx = 0, { forceUnmute = false } = {}) {
+    const item = thoughtPopoverQueue[startIdx];
+    if (!item) {
+      thoughtPopoverPlaying = false;
+      syncThoughtPopoverAudioUI();
+      return;
+    }
+    thoughtPopoverQueueIdx = startIdx;
+    unlock();
+    if (forceUnmute && !cache.voice) {
+      cache.voice = true;
+      save();
+      syncVoicePlaybackPref(true);
+    }
+    if (!cache.voice) {
+      thoughtPopoverPlaying = false;
+      syncThoughtPopoverAudioUI();
+      return;
+    }
+    thoughtPopoverPlaying = true;
+    syncThoughtPopoverAudioUI();
+    void speak(
+      { kind: 'thought', speaker: item.speaker || '', text: item.text || '' },
+      item.id || ('thought:' + startIdx),
+      { allowNpcThought: true, fromThoughtPopover: true }
+    );
+  }
+
+  function openThoughtPopover(items, anchorEl) {
+    const pop = $('thoughtPopover');
+    if (!pop || !Array.isArray(items) || !items.length) return;
+    if (thoughtPopoverAnchor === anchorEl && !pop.hidden) {
+      closeThoughtPopover({ stopAudio: true });
+      return;
+    }
+    if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
+    if ($('galgameBuffPopover') && !$('galgameBuffPopover').hidden) closeGalBuffPopover();
+    closeThoughtPopover({ stopAudio: true });
+    thoughtPopoverAnchor = anchorEl || null;
+    if (anchorEl) anchorEl.classList.add('is-active');
+
+    const speakers = [...new Set(items.map(it => it.speaker).filter(Boolean))];
+    const primarySpeaker = speakers[0] || '她';
+    const titleText = speakers.length > 1 ? speakers.join(' / ') : primarySpeaker;
+    const anyVoiced = items.some(it => VOICED_SPEAKERS.has(it.speaker));
+    thoughtPopoverQueue = items.slice();
+    thoughtPopoverQueueIdx = 0;
+
+    const head = node('div', 'lore-pop-head');
+    const titleWrap = node('div', 'lore-pop-titles');
+    titleWrap.append(
+      node('strong', 'lore-pop-title', titleText),
+      node('span', 'lore-pop-badge thought-pop-badge', '洞察心声')
+    );
+
+    const headActions = node('div', 'thought-pop-head-actions');
+    if (anyVoiced) {
+      const speakBtn = node('button', 'thought-pop-speak');
+      speakBtn.type = 'button';
+      speakBtn.setAttribute('aria-label', '朗读心声');
+      speakBtn.title = '朗读心声（免费 s2.1-pro-free）';
+      speakBtn.append(icon('volume', 'chip-svg'));
+      speakBtn.onclick = ev => {
+        ev.stopPropagation();
+        haptic(8);
+        if (thoughtPopoverPlaying && isSpeaking) {
+          thoughtPopoverPlaying = false;
+          stopVoice();
+          syncThoughtPopoverAudioUI();
+        } else {
+          playThoughtPopoverQueue(0, { forceUnmute: true });
+        }
+      };
+      headActions.append(speakBtn);
+    }
+    const closeBtn = node('button', 'lore-pop-close', '×');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', '关闭心声');
+    closeBtn.onclick = ev => {
+      ev.stopPropagation();
+      closeThoughtPopover({ stopAudio: true });
+    };
+    headActions.append(closeBtn);
+    head.append(titleWrap, headActions);
+    pop.append(head);
+
+    const list = node('div', 'thought-pop-list');
+    const popLoreSeen = new Set();
+    items.forEach((item, idx) => {
+      const row = node('div', 'thought-pop-item');
+      row.dataset.thoughtId = item.id || ('thought:' + idx);
+      if (item.speaker) row.dataset.speaker = item.speaker;
+      if (items.length > 1) {
+        const sub = node('div', 'thought-pop-item-head');
+        sub.append(node('span', 'thought-pop-item-who', (item.speaker || '她') + ' · 第 ' + (idx + 1) + ' 念'));
+        if (VOICED_SPEAKERS.has(item.speaker)) {
+          const itemPlay = node('button', 'thought-pop-mini-speak');
+          itemPlay.type = 'button';
+          itemPlay.setAttribute('aria-label', '朗读该条心声');
+          itemPlay.title = '朗读此条心声';
+          itemPlay.append(icon('volume', 'chip-svg'));
+          itemPlay.onclick = ev => {
+            ev.stopPropagation();
+            haptic(6);
+            playThoughtPopoverQueue(idx, { forceUnmute: true });
+          };
+          sub.append(itemPlay);
+        }
+        row.append(sub);
+      }
+      const p = node('div', 'lore-pop-body thought-pop-text');
+      appendNpcRichText(p, item.text, item.speaker, 'thought', item.cStats, popLoreSeen);
+      row.append(p);
+      list.append(row);
+    });
+    pop.append(list);
+
+    const foot = node('div', 'lore-pop-foot thought-pop-foot');
+    const hintText = !anyVoiced
+      ? '轻触空白处关闭'
+      : (cache.voice ? 's2.1-pro-free 轻声显影 · 关闭即停' : '当前语音已静音 · 点上方喇叭收听');
+    foot.append(node('span', 'thought-pop-hint', hintText));
+    if (speakers.length === 1 && PEOPLE.includes(primarySpeaker)) {
+      const jumpBtn = node('button', 'lore-pop-jump', '查看 ' + primarySpeaker + ' 档案 →');
+      jumpBtn.type = 'button';
+      jumpBtn.onclick = ev => {
+        ev.stopPropagation();
+        haptic(8);
+        closeThoughtPopover({ stopAudio: true });
+        openHub('roster', primarySpeaker);
+      };
+      foot.append(jumpBtn);
+    }
+    pop.append(foot);
+
+    pop.hidden = false;
+    const vw = window.innerWidth || 390;
+    const vh = window.innerHeight || 844;
+    const popW = Math.min(324, vw - 24);
+    pop.style.width = popW + 'px';
+    const realH = pop.getBoundingClientRect().height || 156;
+    if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+      const r = anchorEl.getBoundingClientRect();
+      let left = r.left + r.width / 2 - popW / 2;
+      left = Math.max(12, Math.min(vw - popW - 12, left));
+      let top = r.top - realH - 10;
+      if (top < 54) {
+        top = Math.min(vh - realH - 86, r.bottom + 8);
+      }
+      pop.style.left = Math.round(left) + 'px';
+      pop.style.top = Math.round(Math.max(54, top)) + 'px';
+    } else {
+      pop.style.left = Math.round((vw - popW) / 2) + 'px';
+      pop.style.top = Math.round(Math.max(68, vh * 0.24)) + 'px';
+    }
+
+    if (anyVoiced && cache.voice) {
+      playThoughtPopoverQueue(0, { forceUnmute: false });
+    } else {
+      syncThoughtPopoverAudioUI();
+    }
+  }
+
   function renderGalgameThoughtRail(items = galgameAttachedThoughts) {
     const rail = ensureGalgameThoughtRail();
-    if (!rail) return;
-    const hasStory = Boolean(snapshot?.playback?.segment_id || hasPreviewNodes());
-    const activeRail = isGalgameMobileActive() && hasStory && Array.isArray(items) && items.length > 0;
-    $('messages')?.classList.toggle('has-thought-below', activeRail);
-    if (!activeRail) {
+    const msgBox = $('messages');
+    if (rail) {
       rail.hidden = true;
       if (rail.dataset.sig) {
         rail.dataset.sig = '';
         rail.replaceChildren();
       }
+    }
+    msgBox?.classList.remove('has-thought-below');
+    if (!msgBox) return;
+
+    msgBox.querySelectorAll('.gal-thought-pill').forEach(el => el.remove());
+
+    const hasStory = Boolean(snapshot?.playback?.segment_id || hasPreviewNodes());
+    if (!isGalgameMobileActive() || !hasStory || !Array.isArray(items) || !items.length) {
       return;
     }
+    const cur = msgBox.querySelector('.msg.is-gal-current');
+    if (!cur) return;
+    const headerHost = cur.querySelector('.message-heading') || cur.querySelector('.narration-mark');
+    if (!headerHost) return;
+
     const resolved = items.map(it => ({ ...it, ...getNpcThoughtAccess(it.speaker) }));
-    const sig = resolved.map(x =>
-      x.id + ':' + (x.canReveal ? '1' : (x.unlocked ? 'off' : 'lock')) + ':' + x.text.length
-    ).join('|');
-    rail.hidden = false;
-    if (rail.dataset.sig === sig) return;
-    rail.dataset.sig = sig;
-    rail.scrollTop = 0;
-    const railLoreSeen = new Set();
-    const frag = [];
-    for (const item of resolved) {
-      if (item.canReveal) {
-        const echo = node('div', 'gal-thought-echo');
-        echo.dataset.thoughtId = item.id;
-        if (item.speaker) echo.dataset.speaker = item.speaker;
-        echo.setAttribute('aria-label', (item.speaker || '她') + '的洞察心声');
-        const who = node('div', 'gal-thought-echo-who', (item.speaker || '她') + ' · 洞察心声');
-        const body = node('div', 'gal-thought-echo-text');
-        appendNpcRichText(body, item.text, item.speaker, 'thought', item.cStats, railLoreSeen);
-        echo.append(who, body);
-        frag.push(echo);
-      } else {
-        const traceText = !item.unlocked
-          ? (item.isHeroine ? `${item.speaker}心绪暗涌 · 需 Lv.1 洞察之瞳` : `${item.speaker || '对方'}心绪未明`)
-          : `${item.speaker || '她'}心绪暗涌 · 洞察已关`;
-        const trace = node('div', 'gal-thought-trace' + (item.unlocked ? ' is-muted' : ' is-locked'));
-        trace.dataset.thoughtId = item.id;
-        if (item.speaker) trace.dataset.speaker = item.speaker;
-        trace.setAttribute('aria-label', traceText);
-        trace.append(
-          node('span', 'gal-thought-trace-dot'),
-          node('span', 'gal-thought-trace-label', traceText)
-        );
-        frag.push(trace);
-      }
+    const revealed = resolved.filter(x => x.canReveal);
+    const anyUnlocked = resolved.some(x => x.unlocked);
+    const first = revealed[0] || resolved[0];
+    const curSpeaker = cur.dataset.speaker || '';
+
+    const pill = node('button', 'gal-thought-pill');
+    pill.type = 'button';
+    if (first?.speaker) pill.dataset.speaker = first.speaker;
+
+    if (revealed.length > 0) {
+      const sameSpeaker = Boolean(curSpeaker && revealed.every(x => x.speaker === curSpeaker));
+      const baseLabel = sameSpeaker ? '心声' : ((first.speaker || '她') + '·心声');
+      const countSuffix = revealed.length > 1 ? (' ×' + revealed.length) : '';
+      pill.classList.add('is-ready');
+      pill.setAttribute('aria-label', '展开' + (first.speaker || '她') + '的洞察心声并朗读');
+      pill.title = '点击展开心声悬浮卡并轻声朗读';
+      pill.append(
+        node('span', 'gal-thought-pill-dot'),
+        node('span', '', baseLabel + countSuffix)
+      );
+      pill.onclick = ev => {
+        ev.stopPropagation();
+        haptic(8);
+        uiCue('tap');
+        openThoughtPopover(revealed, pill);
+      };
+    } else if (anyUnlocked) {
+      pill.classList.add('is-muted');
+      pill.setAttribute('aria-label', '洞察之瞳已关闭，点击开启查看心声');
+      pill.title = '洞察已关 · 点击开启心声显影';
+      pill.append(
+        node('span', 'gal-thought-pill-dot'),
+        node('span', '', '心声·已关')
+      );
+      pill.onclick = ev => {
+        ev.stopPropagation();
+        haptic(6);
+        prefs.insightThoughts = true;
+        savePrefs();
+        segmentDomCache.clear();
+        signature = '';
+        render();
+        toast('洞察之瞳 · 心声显影已开启');
+      };
+    } else {
+      pill.classList.add('is-locked');
+      const lockWho = first?.speaker || '对方';
+      const lockMsg = first?.isHeroine
+        ? `${lockWho}心绪暗涌 · 需解锁 Lv.1 洞察之瞳`
+        : `${lockWho}心绪未明`;
+      pill.setAttribute('aria-label', lockMsg);
+      pill.title = lockMsg;
+      pill.append(
+        node('span', 'gal-thought-pill-dot'),
+        node('span', '', '心绪暗涌')
+      );
+      pill.onclick = ev => {
+        ev.stopPropagation();
+        haptic(6);
+        toast(lockMsg);
+      };
     }
-    rail.replaceChildren(...frag);
+
+    const actionsEl = headerHost.querySelector('.msg-head-actions');
+    if (actionsEl) {
+      headerHost.insertBefore(pill, actionsEl);
+    } else {
+      headerHost.append(pill);
+    }
   }
 
   function applyGalgameFocalState() {
@@ -3044,12 +3602,14 @@
       const curId = cur.id || (String(curIdx) + ':' + (cur.textContent || '').slice(0, 24));
       if (curId !== lastGalFocalId) {
         lastGalFocalId = curId;
+        closeThoughtPopover({ stopAudio: true });
         msgBox.scrollTop = 0;
         if ($('stream')) $('stream').scrollTop = 0;
       }
       requestAnimationFrame(syncGalMessagesScrollState);
     } else {
       lastGalFocalId = '';
+      closeThoughtPopover({ stopAudio: true });
       msgBox.classList.remove('has-more-below', 'has-thought-below');
     }
   }
@@ -3314,6 +3874,7 @@
       return;
     }
     if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
+    if ($('thoughtPopover') && !$('thoughtPopover').hidden) closeThoughtPopover({ stopAudio: true });
     activeGalBuffId = item.id;
     let pop = $('galgameBuffPopover');
     if (!pop) {
@@ -5264,6 +5825,7 @@
       }
     }
 
+    renderAgyQuotaUi(isAgy);
     updateHudVitals();
     updateStageCurtain();
     if ($('worldDialog')?.open) renderWorld(false);
@@ -5856,10 +6418,89 @@
     VoiceClient.cancel('prefetch');
   }
 
+  let innerVoiceFx = null;
+
+  function ensureInnerVoiceAudioFx() {
+    if (innerVoiceFx) return innerVoiceFx;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const audioEl = $('audio');
+    if (!AudioCtx || !audioEl) return null;
+    try {
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaElementSource(audioEl);
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 20;
+      hp.Q.value = 0.7;
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 20000;
+      lp.Q.value = 0.7;
+
+      const dryGain = ctx.createGain();
+      dryGain.gain.value = 1.0;
+
+      const convolver = ctx.createConvolver();
+      const sr = ctx.sampleRate || 44100;
+      const irLen = Math.floor(sr * 0.36);
+      const irBuf = ctx.createBuffer(2, irLen, sr);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = irBuf.getChannelData(ch);
+        for (let i = 0; i < irLen; i++) {
+          const t = i / irLen;
+          const env = Math.pow(1 - t, 3.2);
+          data[i] = (Math.random() * 2 - 1) * env * 0.42;
+        }
+      }
+      convolver.buffer = irBuf;
+
+      const wetGain = ctx.createGain();
+      wetGain.gain.value = 0.0;
+
+      source.connect(hp);
+      hp.connect(lp);
+      lp.connect(dryGain);
+      dryGain.connect(ctx.destination);
+      lp.connect(convolver);
+      convolver.connect(wetGain);
+      wetGain.connect(ctx.destination);
+
+      innerVoiceFx = { ctx, hp, lp, dryGain, wetGain, enabled: false };
+      return innerVoiceFx;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function setAudioInnerVoiceMode(enabled) {
+    const want = Boolean(enabled);
+    if (!want && !innerVoiceFx) return;
+    const fx = ensureInnerVoiceAudioFx();
+    if (!fx) return;
+    try {
+      if (fx.ctx.state === 'suspended') void fx.ctx.resume().catch(() => {});
+      const now = fx.ctx.currentTime;
+      if (want) {
+        fx.hp.frequency.setTargetAtTime(185, now, 0.02);
+        fx.lp.frequency.setTargetAtTime(4400, now, 0.02);
+        fx.dryGain.gain.setTargetAtTime(0.84, now, 0.02);
+        fx.wetGain.gain.setTargetAtTime(0.26, now, 0.02);
+      } else {
+        fx.hp.frequency.setTargetAtTime(20, now, 0.02);
+        fx.lp.frequency.setTargetAtTime(20000, now, 0.02);
+        fx.dryGain.gain.setTargetAtTime(1.0, now, 0.02);
+        fx.wetGain.gain.setTargetAtTime(0.0, now, 0.02);
+      }
+      fx.enabled = want;
+    } catch (_) {}
+  }
+
   function stopVoice() {
     audioSerial++;
     isSpeaking = false;
     speakingMessageId = '';
+    thoughtPopoverPlaying = false;
     if (activeStream) {
       activeStream.dispose();
       activeStream = null;
@@ -5870,10 +6511,11 @@
     $('audio').onended = null;
     audioStatus = '';
     updateSpeakingUI();
+    syncThoughtPopoverAudioUI();
   }
 
   const VOICED_SPEAKERS = new Set(['沈知韫', '苏婉青', '徐念薇']);
-  const FREE_DEFAULT_VOICE_ROLES = new Set(['旁白', '动作', '徐志北']);
+  const FREE_DEFAULT_VOICE_ROLES = new Set(['旁白', '动作', '徐志北', '徐志北·心声']);
 
   function hasUsableVoiceSlot(slotCfg) {
     const v = String(slotCfg?.voice || '').trim();
@@ -5882,11 +6524,20 @@
     return false;
   }
 
-  function resolveVoiceSpeaker(m, cfgOverride) {
+  function resolveVoiceSpeaker(m, cfgOverride, opts = {}) {
     if (!m || m.isPlayerInput || !String(m.text || '').trim()) return '';
     const cfg = cfgOverride || (typeof voiceConfigCache !== 'undefined' ? voiceConfigCache : null);
     const settings = cfg?.__settings__ || {};
-    if (m.kind === 'thought') return '';
+    if (m.kind === 'thought') {
+      if (m.speaker === '徐志北') {
+        const usable = hasUsableVoiceSlot(cfg?.['徐志北·心声']) || hasUsableVoiceSlot(cfg?.['徐志北']);
+        return settings.protagonist_voice_enabled === true && usable ? '徐志北·心声' : '';
+      }
+      if (opts && opts.allowNpcThought && VOICED_SPEAKERS.has(m.speaker)) {
+        return hasUsableVoiceSlot(cfg?.[m.speaker]) ? m.speaker : '';
+      }
+      return '';
+    }
     if (m.kind === 'narration') return '旁白';
     if (m.kind === 'dialogue') {
       if (VOICED_SPEAKERS.has(m.speaker)) return m.speaker;
@@ -5908,8 +6559,39 @@
     return '';
   }
 
-  function resolveEffectiveVoiceCfg(who, config) {
+  function resolveEffectiveVoiceCfg(who, config, m = null) {
     const raw = config?.[who];
+    if (who === '徐志北·心声') {
+      const slot = (raw && typeof raw === 'object') ? raw : {};
+      const v = String(slot.voice || '').trim();
+      const protag = config?.['徐志北'] || {};
+      const pv = String(protag.voice || '').trim();
+      const inheritsProtag = !v || v === 'fish:';
+      if (inheritsProtag) {
+        if (!pv || pv === 'fish:') return null;
+        if (pv.startsWith('edge:')) {
+          return { voice: pv, rate: '-6%', pitch: '-4Hz', volume: '-15%', emotion: '', _innerVoiceFx: true };
+        }
+        return {
+          ...protag,
+          ...slot,
+          voice: pv,
+          tts_model: slot.tts_model || 's2.1-pro-free',
+          speed: typeof slot.speed === 'number' ? slot.speed : 0.94,
+          volume: typeof slot.volume === 'number' ? slot.volume : -2.5,
+          normalize_loudness: false,
+          _innerVoiceFx: true,
+          _thoughtEmotion: 'soft'
+        };
+      }
+      const sameAsProtag = Boolean(pv && v === pv);
+      return {
+        ...slot,
+        tts_model: slot.tts_model || 's2.1-pro-free',
+        _innerVoiceFx: sameAsProtag,
+        ...(sameAsProtag ? { _thoughtEmotion: 'soft' } : {})
+      };
+    }
     if (!raw || typeof raw !== 'object') return null;
     const v = String(raw.voice || '').trim();
     if (who === '动作' && (!v || v === 'fish:')) {
@@ -5922,6 +6604,22 @@
       return { ...raw, voice: nv };
     }
     if (!v || v === 'fish:') return null;
+    if (m && m.kind === 'thought' && VOICED_SPEAKERS.has(who)) {
+      if (v.startsWith('edge:')) {
+        return { ...raw, rate: '-6%', pitch: '-2Hz', volume: '-15%', emotion: '', _innerVoiceFx: true };
+      }
+      const baseSpeed = typeof raw.speed === 'number' ? raw.speed : 0.99;
+      const baseVol = typeof raw.volume === 'number' ? raw.volume : 0;
+      return {
+        ...raw,
+        tts_model: 's2.1-pro-free',
+        speed: +Math.max(0.82, Math.min(1.15, baseSpeed * 0.96)).toFixed(2),
+        volume: +Math.max(-12, baseVol - 2.0).toFixed(1),
+        normalize_loudness: false,
+        _innerVoiceFx: true,
+        _thoughtEmotion: 'soft'
+      };
+    }
     return raw;
   }
 
@@ -5937,9 +6635,10 @@
     return String(cfg?.tts_model || (FREE_DEFAULT_VOICE_ROLES.has(who) ? 's2.1-pro-free' : (settings?.fish_tts_model || 's2.1-pro-free'))).trim() || 's2.1-pro-free';
   }
 
-  function audioCacheKey(id, who, cfg, settings, prosodyMod = null, contextHint = '', subtextHint = '') {
+  function audioCacheKey(id, who, cfg, settings, prosodyMod = null, contextHint = '', subtextHint = '', isThought = false) {
     const voiceTag = String(cfg?.voice || '');
     let key = id + '|' + who + '|' + voiceTag + '|' + resolveVoiceModelKey(who, cfg, settings);
+    if (isThought) key += '|thought:1';
     if (prosodyMod && (prosodyMod.speed_scale || prosodyMod.expressive_boost || prosodyMod.intimate_level)) {
       key += '|p:' + (prosodyMod.speed_scale || 1) + ':' + (prosodyMod.expressive_boost || 0) + ':' + (prosodyMod.intimate_level || 0);
     }
@@ -6043,20 +6742,22 @@
         if (serial !== audioSerial || !cache.voice || document.hidden) return;
         const who = resolveVoiceSpeaker(m, config);
         if (!who) return;
-        const cfg = resolveEffectiveVoiceCfg(who, config);
+        const cfg = resolveEffectiveVoiceCfg(who, config, m);
         if (!cfg) return;
         const prosodyMod = computeProsodyMod(m, who);
         const contextHint = String(m.context_hint || '');
         const subtextHint = String(m.subtext_hint || '');
-        const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint);
+        const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, m.kind === 'thought');
         const existing = audioCache.get(cacheKey);
         if (existing && urls.has(existing)) return;
-        if (!String(cfg.voice).startsWith('edge:') && !(await ensureFishKeyReady())) return;
+        const isEdge = String(cfg.voice).startsWith('edge:');
+        if (!isEdge && !(await ensureFishKeyReady())) return;
         const extra = {};
         if (contextHint) extra.context_hint = contextHint;
         if (subtextHint) extra.subtext_hint = subtextHint;
         if (m.voice_script) extra.voice_script = m.voice_script;
-        const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, '', who, prosodyMod, extra);
+        const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
+        const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
         const blob = await VoiceClient.requestAudio(payload, { channel: 'prefetch', maxBytes: 16 * 1024 * 1024 });
         if (!cache.voice || document.hidden) return;
         const blobUrl = urls.add(blob);
@@ -6076,7 +6777,7 @@
         const m = withContextHint(messages[i], messages, i);
         const who = resolveVoiceSpeaker(m, config);
         if (!who) continue;
-        const effCfg = resolveEffectiveVoiceCfg(who, config);
+        const effCfg = resolveEffectiveVoiceCfg(who, config, m);
         if (!effCfg) continue;
         const isEdge = String(effCfg.voice).startsWith('edge:');
         if (!isEdge) needsFish = true;
@@ -6125,22 +6826,26 @@
       controls();
       return;
     }
-    const quickWho = voiceConfigCache ? resolveVoiceSpeaker(m, voiceConfigCache) : null;
+    const fromThoughtPop = Boolean(opts && opts.fromThoughtPopover);
+    const quickWho = voiceConfigCache ? resolveVoiceSpeaker(m, voiceConfigCache, opts) : null;
     if (voiceConfigCache && !quickWho) {
-      audioMessage = null;
-      audioStatus = '';
-      controls();
+      if (!fromThoughtPop) {
+        audioMessage = null;
+        audioStatus = '';
+        controls();
+      }
       return;
     }
     const isRetake = opts && opts.retake === true;
-    audioMessage = { m, id };
+    if (!fromThoughtPop) audioMessage = { m, id };
+    if (fromThoughtPop) thoughtPopoverPlaying = true;
     if (!cache.voice || !gesture) {
       if (cache.voice && !gesture) audioStatus = '点“启用语音”继续听读';
       controls();
       return;
     }
     const serial = audioSerial;
-    audioStatus = isRetake ? '重演语音中…' : '合成语音中…';
+    audioStatus = isRetake ? '重演语音中…' : (m.kind === 'thought' ? '心声合成中…' : '合成语音中…');
     controls();
     const bindEnded = () => {
       $('audio').onended = () => {
@@ -6149,6 +6854,15 @@
           speakingMessageId = '';
           audioStatus = '已播完';
           updateSpeakingUI();
+          if (fromThoughtPop) {
+            const pop = $('thoughtPopover');
+            if (pop && !pop.hidden && thoughtPopoverQueueIdx + 1 < thoughtPopoverQueue.length) {
+              playThoughtPopoverQueue(thoughtPopoverQueueIdx + 1, { forceUnmute: false });
+              return;
+            }
+            thoughtPopoverPlaying = false;
+            syncThoughtPopoverAudioUI();
+          }
           controls();
         }
       };
@@ -6156,25 +6870,31 @@
     try {
       const config = await loadVoiceConfig();
       if (serial !== audioSerial || !cache.voice || document.hidden) return;
-      const who = resolveVoiceSpeaker(m, config);
+      const who = resolveVoiceSpeaker(m, config, opts);
       if (!who) {
-        audioMessage = null;
+        if (!fromThoughtPop) audioMessage = null;
+        thoughtPopoverPlaying = false;
         audioStatus = '';
+        syncThoughtPopoverAudioUI();
         controls();
         return;
       }
-      const cfg = resolveEffectiveVoiceCfg(who, config);
+      const cfg = resolveEffectiveVoiceCfg(who, config, m);
       if (!cfg) {
+        thoughtPopoverPlaying = false;
         audioStatus = '';
+        syncThoughtPopoverAudioUI();
         controls();
         return;
       }
+      setAudioInnerVoiceMode(Boolean(cfg._innerVoiceFx));
       const modelKey = resolveVoiceModelKey(who, cfg, config.__settings__ || {});
       const isD3 = modelKey === 'drama-3';
+      const isThoughtLine = m.kind === 'thought';
       const prosodyMod = computeProsodyMod(m, who);
       const contextHint = String(m.context_hint || '');
       const subtextHint = String(m.subtext_hint || '');
-      const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint);
+      const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, isThoughtLine);
       if (isRetake) {
         audioCache.delete(cacheKey);
       }
@@ -6191,8 +6911,9 @@
         if (serial !== audioSerial) return;
         isSpeaking = true;
         speakingMessageId = id;
-        audioStatus = isRetake ? (isD3 ? 'D3 重演朗读中' : '重演朗读中') : (isD3 ? 'D3 朗读中' : '朗读中');
+        audioStatus = isThoughtLine ? '心声轻语中' : (isRetake ? (isD3 ? 'D3 重演朗读中' : '重演朗读中') : (isD3 ? 'D3 朗读中' : '朗读中'));
         updateSpeakingUI();
+        syncThoughtPopoverAudioUI();
       };
       const cachedUrl = isRetake ? null : audioCache.get(cacheKey);
       if (cachedUrl && urls.has(cachedUrl)) {
@@ -6204,15 +6925,19 @@
         if (serial !== audioSerial) return;
         isSpeaking = true;
         speakingMessageId = id;
-        audioStatus = isD3 ? 'D3 朗读中' : '朗读中';
+        audioStatus = isThoughtLine ? '心声轻语中' : (isD3 ? 'D3 朗读中' : '朗读中');
         updateSpeakingUI();
+        syncThoughtPopoverAudioUI();
       } else {
-        if (!String(cfg.voice).startsWith('edge:') && !(await ensureFishKeyReady())) {
+        const isEdge = String(cfg.voice).startsWith('edge:');
+        if (!isEdge && !(await ensureFishKeyReady())) {
+          thoughtPopoverPlaying = false;
           audioStatus = '未配置语音密钥';
           if (!fishMissingToastShown) {
             fishMissingToastShown = true;
             toast('尚未配置 Fish 语音密钥，当前静默演播');
           }
+          syncThoughtPopoverAudioUI();
           controls();
           return;
         }
@@ -6221,7 +6946,8 @@
         if (subtextHint) extra.subtext_hint = subtextHint;
         if (m.voice_script) extra.voice_script = m.voice_script;
         if (isRetake) extra.retake = true;
-        const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, '', who, prosodyMod, extra);
+        const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
+        const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
         if (isRetake) {
           await playBuffered(payload);
         } else {
@@ -6233,8 +6959,9 @@
               streamStarted = true;
               isSpeaking = true;
               speakingMessageId = id;
-              audioStatus = isD3 ? 'D3 流式朗读中' : '流式朗读中';
+              audioStatus = isThoughtLine ? '心声轻语中' : (isD3 ? 'D3 流式朗读中' : '流式朗读中');
               updateSpeakingUI();
+              syncThoughtPopoverAudioUI();
               controls();
             }
           });
@@ -6345,6 +7072,9 @@
       return;
     }
     closeLorePopover();
+    if ($('thoughtPopover') && !$('thoughtPopover').hidden && !pop.contains(anchorEl)) {
+      closeThoughtPopover({ stopAudio: true });
+    }
     lorePopoverAnchor = anchorEl || null;
     if (anchorEl) anchorEl.classList.add('is-active');
 
@@ -6684,8 +7414,12 @@
       'article',
       'msg ' + kind + (isPlayer ? ' player' : '') + noAvatarCls + (whisper ? ' is-whisper' : '') + (isInsightLocked ? ' is-insight-locked' : '') + (opts.isPreview ? ' is-preview' : '') + (opts.isHistoricTurn ? ' is-historic' : '')
     );
-    const canVoiceMsg = !opts.isPlayerInput && (kind === 'narration' || kind === 'dialogue' || kind === 'action')
-      && Boolean(resolveVoiceSpeaker({ kind, speaker: kind === 'narration' ? '' : speaker, text, isPlayerInput: opts.isPlayerInput }));
+    const canVoiceMsg = !opts.isPlayerInput && (kind === 'narration' || kind === 'dialogue' || kind === 'action' || (isThought && !isInsightLocked))
+      && Boolean(resolveVoiceSpeaker(
+        { kind, speaker: kind === 'narration' ? '' : speaker, text, isPlayerInput: opts.isPlayerInput },
+        null,
+        { allowNpcThought: isThought && !isPlayer && !isInsightLocked }
+      ));
     const isD3Msg = kind === 'dialogue' && !opts.inHistory && isDrama3Speaker(speaker);
     const voiceRenderTag = ':vr:' + (canVoiceMsg ? '1' : '0') + (isD3Msg ? 'd' : '') + (opts.isPreview ? 'p' : '');
     el.dataset.messageId = id;
@@ -6833,9 +7567,10 @@
         }
       }
       if (opts.previewTag) h.append(node('span', 'stream-preview-tag', opts.previewTag));
-      if (!opts.isPlayerInput && (kind === 'dialogue' || kind === 'action')) {
+      if (!opts.isPlayerInput && (kind === 'dialogue' || kind === 'action' || (isThought && !isInsightLocked))) {
         const actions = node('span', 'msg-head-actions');
-        if (resolveVoiceSpeaker({ kind, speaker, text, isPlayerInput: opts.isPlayerInput })) {
+        const allowNpcThoughtReplay = isThought && !isPlayer && !isInsightLocked;
+        if (resolveVoiceSpeaker({ kind, speaker, text, isPlayerInput: opts.isPlayerInput }, null, { allowNpcThought: allowNpcThoughtReplay })) {
           const voiceMsg = {
             kind,
             speaker,
@@ -6846,8 +7581,8 @@
           };
           const replay = node('button', 'msg-replay-btn');
           replay.type = 'button';
-          replay.setAttribute('aria-label', '重听本句语音');
-          replay.title = '重听语音';
+          replay.setAttribute('aria-label', isThought ? '重听本条心声' : '重听本句语音');
+          replay.title = isThought ? '重听心声（免费 s2.1-pro-free）' : '重听语音';
           replay.append(icon('volume', 'chip-svg'));
           replay.onclick = e => {
             e.stopPropagation();
@@ -6857,7 +7592,7 @@
             cache.voice = true;
             save();
             if (wasMuted) syncVoicePlaybackPref(true);
-            void speak(voiceMsg, id);
+            void speak(voiceMsg, id, allowNpcThoughtReplay ? { allowNpcThought: true } : {});
           };
           actions.append(replay);
           if (!opts.isPreview && kind === 'dialogue' && VOICED_SPEAKERS.has(speaker)) {
@@ -11285,7 +12020,7 @@
         if (curProtagStyle === 'silent') hints.push('当前为「仅动作感官」模式，切回「自然流畅」或「克制忠实」后方有主角台词');
         if (pOn && !hasProtagVoice) hints.push('尚未在声学工坊为徐志北绑定音色');
         if (!hints.length) {
-          hints.push(hasProtagVoice ? '已绑定徐志北音色；开启后朗读 AI [D:徐志北]（恒免费）' : '开启后朗读 AI [D:徐志北]；可在声学工坊选定男声音色');
+          hints.push(hasProtagVoice ? '已绑定徐志北音色；开启后朗读 [D:徐志北] 对白与 [T:徐志北] 心声（独立槽位/脑内混响区分 · 恒免费）' : '开启后朗读 [D:徐志北] 对白与 [T:徐志北] 心声；可在声学工坊选定男声音色');
         }
         protagDesc.textContent = hints.join('；');
         actScopeRow.style.opacity = aMode === 'muted' ? '0.55' : '';
@@ -11699,6 +12434,25 @@
     bRow.append(bLbl, dot);
     srvGroup.append(bRow);
 
+    if (isAgy) {
+      const qSummary = buildQuotaSummaryLine(snapshot);
+      const qRow = node('div', 'pref-row agy-quota-summary-row');
+      const qLbl = node('div', 'pref-row-label');
+      qLbl.append(
+        node('strong', '', 'Antigravity 官方额度'),
+        node('span', 'agy-quota-summary-val' + (qSummary.tone ? (' is-' + qSummary.tone) : ''), qSummary.text)
+      );
+      const qBtn = node('button', 'btn-outline compact-btn agy-quota-summary-btn', '查看详情');
+      qBtn.type = 'button';
+      qBtn.onclick = () => {
+        haptic(8);
+        $('worldDialog').close();
+        openConnectionDialog({ focusQuota: true });
+      };
+      qRow.append(qLbl, qBtn);
+      srvGroup.append(qRow);
+    }
+
     const btnGrid = node('div', 'world-actions');
     btnGrid.style.padding = '0';
 
@@ -11749,6 +12503,7 @@
       voiceSig: voiceConfigCache ? voiceRoutingSig(voiceConfigCache) : activeVoiceTier,
       bridge: snapshot?.bridge_connected,
       model: snapshot?.bridge_model?.model_id,
+      quota: snapshot?.bridge?.quota || null,
       w: w ? {
         loc: w.location,
         weekday: w.weekday,
@@ -11834,7 +12589,7 @@
     }
   }
 
-  function openConnectionDialog() {
+  function openConnectionDialog(opts = {}) {
     $('connectionText').textContent = JSON.stringify({
       origin: location.origin,
       revision: snapshot?.revision,
@@ -11853,9 +12608,22 @@
       $('agySettleApiKey').classList.add('is-masked');
       if ($('agyToggleKeyVis')) $('agyToggleKeyVis').textContent = '显示';
     }
+    agyQuotaBodySig = '';
     controls();
     $('connectionDialog').showModal();
     void loadAgyConfig(true);
+    if (opts && opts.focusQuota) {
+      requestAnimationFrame(() => {
+        const card = $('agyQuotaCard');
+        if (card && !card.hidden) {
+          card.scrollIntoView({ behavior: reducedMotion() ? 'instant' : 'smooth', block: 'start' });
+          card.classList.remove('is-spotlight');
+          void card.offsetWidth;
+          card.classList.add('is-spotlight');
+          setTimeout(() => card.classList.remove('is-spotlight'), 1300);
+        }
+      });
+    }
   }
 
   function latest(instant = false) {
@@ -13715,6 +14483,13 @@
   // Wire HUD, Navigation Dock & Tabs
   $('sceneLocationBtn').onclick = () => openHub('map');
   $('staminaHud').onclick = () => openHub('host');
+  if ($('hudQuotaBtn')) {
+    $('hudQuotaBtn').onclick = () => {
+      haptic(8);
+      uiCue('sheet_open');
+      openConnectionDialog({ focusQuota: true });
+    };
+  }
   $('hudVoiceBtn').onclick = toggleVoice;
   $('settingsBtn').onclick = () => openHub('system');
   $('world').onclick = () => openHub(activeHubTab || 'host');
@@ -14781,6 +15556,14 @@
   $('storySessionReset').onclick = () => sendBridgeControl(
     { action: 'reset_session' }, '已请求下次行动新建干净会话'
   );
+  if ($('agyQuotaRefreshBtn')) {
+    $('agyQuotaRefreshBtn').onclick = () => {
+      if (!snapshot?.bridge?.present) return;
+      if (Date.now() < agyQuotaCooldownUntil || snapshot?.bridge?.quota?.refreshing) return;
+      startAgyQuotaCooldown(30);
+      void sendBridgeControl({ action: 'refresh_quota' }, '已请求刷新 Antigravity 官方额度');
+    };
+  }
   if ($('storyAutoDeleteOldChats')) {
     $('storyAutoDeleteOldChats').onchange = event => {
       const enabled = event.target.value !== 'off';
@@ -15508,6 +16291,10 @@
     if (pop && !pop.hidden && !pop.contains(ev.target) && !ev.target.closest('.lore-gloss,.speaker-rel-pill')) {
       closeLorePopover();
     }
+    const tpop = $('thoughtPopover');
+    if (tpop && !tpop.hidden && !tpop.contains(ev.target) && !ev.target.closest('.gal-thought-pill')) {
+      closeThoughtPopover({ stopAudio: true });
+    }
     const bpop = $('galgameBuffPopover');
     if (bpop && !bpop.hidden && !bpop.contains(ev.target) && !ev.target.closest('.gal-sigil-btn')) {
       closeGalBuffPopover();
@@ -15515,11 +16302,13 @@
   });
   $('stream')?.addEventListener('scroll', () => {
     if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
+    if ($('thoughtPopover') && !$('thoughtPopover').hidden) closeThoughtPopover({ stopAudio: true });
     if ($('galgameBuffPopover') && !$('galgameBuffPopover').hidden) closeGalBuffPopover();
   }, { passive: true });
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') {
-      if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
+      if ($('thoughtPopover') && !$('thoughtPopover').hidden) closeThoughtPopover({ stopAudio: true });
+      else if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
       else if ($('galgameBuffPopover') && !$('galgameBuffPopover').hidden) closeGalBuffPopover();
       else if ($('prologueFolio') && !$('prologueFolio').hidden) closePrologueFolio({ revealFirst: false });
     }

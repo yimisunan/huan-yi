@@ -88,6 +88,12 @@
         <span id="hudStaminaTag" class="sr-only">体力</span>
       </button>
 
+      <!-- Ultra-Compact Antigravity Official Quota Pill (Antigravity Mode Only) -->
+      <button id="hudQuotaBtn" class="hud-quota-pill" type="button" aria-label="查看 Antigravity 官方剩余额度" hidden>
+        <span class="hud-quota-dot" aria-hidden="true"></span>
+        <span id="hudQuotaVal" class="hud-quota-val">--%</span>
+      </button>
+
       <!-- Voice Equalizer Toggle -->
       <button id="hudVoiceBtn" class="hud-icon-btn" type="button" aria-label="语音开关" aria-pressed="true">
         <svg id="hudVoiceWave" viewBox="0 0 24 24" class="voice-eq-svg" aria-hidden="true" focusable="false">
@@ -386,6 +392,7 @@
 
     <!-- Inline First-Occurrence Lore Gloss Popover (Zero-Jump Contextual Clarification) -->
     <div id="lorePopover" class="lore-popover" hidden role="dialog" aria-label="人物与背景速览"></div>
+    <div id="thoughtPopover" class="lore-popover thought-popover" hidden role="dialog" aria-label="角色洞察心声"></div>
 
     <!-- Non-Blocking Floating Settlement Ribbon / Expandable SVG Ledger -->
     <section id="settlement" class="settlement-float" aria-label="本次结算" aria-live="polite" hidden></section>
@@ -789,6 +796,18 @@
         <button id="bridgeStop" type="button" class="btn-outline">暂停桥接</button>
         <a href="/admin" target="_blank" rel="noopener" class="btn-outline">声学工坊</a>
       </div>
+
+      <section id="agyQuotaCard" class="bridge-group-card agy-quota-card agy-only-block" aria-label="Antigravity 账号额度" hidden>
+        <div class="agy-quota-head">
+          <div class="agy-quota-title-wrap">
+            <h3>Antigravity 账号额度</h3>
+            <span id="agyQuotaUpdated" class="agy-quota-updated">等待同步…</span>
+          </div>
+          <button id="agyQuotaRefreshBtn" type="button" class="btn-outline agy-quota-refresh-btn">刷新额度</button>
+        </div>
+        <div id="agyQuotaBody" class="agy-quota-body"></div>
+        <p id="agyQuotaTip" class="agy-quota-tip" hidden></p>
+      </section>
 
       <details class="bridge-group-card bridge-fold" open>
         <summary class="bridge-group-head">

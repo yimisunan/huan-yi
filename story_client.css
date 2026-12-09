@@ -9780,7 +9780,7 @@ html[data-theme="neon"] .subtext-ruby > .subtext-rt {
   transition: filter 0.25s ease, opacity 0.25s ease;
 }
 html[data-theme="neon"] .subtext-ruby > .subtext-rt::before {
-  content: "心声";
+  content: "弦外";
   font-style: normal;
   font-size: 9.5px;
   font-weight: 600;
@@ -10156,5 +10156,527 @@ html[data-theme="neon"] .atl-trigger-pill.is-stage-switch {
   border-color: rgba(217, 180, 110, 0.85);
   animation: acquired-card-glow 1.5s ease-in-out 3;
 }
+
+/* ==========================================================================
+   Antigravity Official Quota HUD Pill & Settings Card (Neon + Ivory Themes)
+   ========================================================================== */
+.hud-quota-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 7px;
+  border-radius: 999px;
+  flex: none;
+  white-space: nowrap;
+  background: rgba(28, 23, 19, 0.76);
+  border: 1px solid rgba(216, 180, 118, 0.22);
+  color: var(--ink-soft);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: 0.1px;
+  box-shadow: inset 0 1px 0 rgba(255, 244, 222, 0.08), 0 1px 6px rgba(0, 0, 0, 0.28);
+  transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
+}
+.hud-quota-pill[hidden] {
+  display: none !important;
+}
+.hud-quota-pill:active {
+  transform: scale(0.95);
+}
+.hud-quota-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+  background: rgba(147, 134, 118, 0.82);
+}
+.hud-quota-val {
+  white-space: nowrap;
+}
+.hud-quota-pill.is-warn {
+  background: rgba(216, 158, 66, 0.16);
+  border-color: rgba(232, 174, 78, 0.5);
+  color: #f4cd83;
+}
+.hud-quota-pill.is-warn .hud-quota-dot {
+  background: #e9b252;
+  box-shadow: 0 0 6px rgba(233, 178, 82, 0.65);
+}
+.hud-quota-pill.is-critical {
+  background: rgba(208, 97, 97, 0.2);
+  border-color: rgba(224, 108, 108, 0.64);
+  color: #ffb1b1;
+  box-shadow: 0 0 10px rgba(208, 97, 97, 0.22);
+}
+.hud-quota-pill.is-critical .hud-quota-dot {
+  background: #ef6f6f;
+  box-shadow: 0 0 7px rgba(239, 111, 111, 0.82);
+}
+
+html[data-theme="ivory"] .hud-quota-pill {
+  background: rgba(255, 252, 246, 0.86);
+  border-color: rgba(138, 102, 46, 0.24);
+  color: var(--ink-soft);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 1px 4px rgba(42, 32, 18, 0.08);
+}
+html[data-theme="ivory"] .hud-quota-dot {
+  background: rgba(124, 112, 98, 0.72);
+}
+html[data-theme="ivory"] .hud-quota-pill.is-warn {
+  background: rgba(196, 134, 38, 0.12);
+  border-color: rgba(186, 124, 28, 0.45);
+  color: #8c5a12;
+}
+html[data-theme="ivory"] .hud-quota-pill.is-warn .hud-quota-dot {
+  background: #c5821f;
+  box-shadow: 0 0 5px rgba(197, 130, 31, 0.4);
+}
+html[data-theme="ivory"] .hud-quota-pill.is-critical {
+  background: rgba(168, 60, 60, 0.12);
+  border-color: rgba(178, 56, 56, 0.48);
+  color: #9e2a2a;
+  box-shadow: 0 0 8px rgba(168, 60, 60, 0.14);
+}
+html[data-theme="ivory"] .hud-quota-pill.is-critical .hud-quota-dot {
+  background: #be3b3b;
+  box-shadow: 0 0 5px rgba(190, 59, 59, 0.45);
+}
+
+@media (max-width: 420px) {
+  .hud-quota-pill {
+    height: 24px;
+    min-height: 24px;
+    padding: 0 5px;
+    gap: 3px;
+    font-size: 10px;
+  }
+  .hud-quota-dot {
+    width: 4.5px;
+    height: 4.5px;
+  }
+}
+
+/* Connection Dialog: Antigravity Official Quota Card */
+.agy-quota-card {
+  gap: 10px;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+@keyframes agy-quota-spotlight {
+  0% { box-shadow: 0 0 0 0 rgba(216, 180, 118, 0.5); border-color: var(--gold); }
+  50% { box-shadow: 0 0 0 5px rgba(216, 180, 118, 0.16); border-color: var(--gold-bright); }
+  100% { box-shadow: 0 0 0 0 rgba(216, 180, 118, 0); border-color: var(--line); }
+}
+.agy-quota-card.is-spotlight {
+  animation: agy-quota-spotlight 1.2s ease-out 1;
+}
+.agy-quota-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.agy-quota-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.agy-quota-title-wrap h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.25;
+}
+.agy-quota-updated {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agy-quota-refresh-btn {
+  flex: none;
+  min-height: 30px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  border-radius: 9px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.agy-quota-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.agy-quota-empty {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--bg-elev);
+  border: 1px dashed var(--line-strong);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.agy-quota-group {
+  display: grid;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+}
+.agy-quota-group.is-active-group {
+  border-color: rgba(216, 180, 118, 0.42);
+  background: linear-gradient(180deg, rgba(216, 180, 118, 0.06), rgba(21, 18, 15, 0.92));
+}
+.agy-quota-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.agy-quota-group-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.agy-quota-group-title strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.agy-quota-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.agy-quota-badge.is-primary {
+  background: var(--gold-soft);
+  border: 1px solid rgba(216, 180, 118, 0.42);
+  color: var(--gold-bright);
+}
+.agy-quota-badge.is-secondary {
+  background: rgba(142, 183, 209, 0.14);
+  border: 1px solid rgba(142, 183, 209, 0.36);
+  color: var(--mist);
+}
+.agy-quota-buckets {
+  display: grid;
+  gap: 7px;
+}
+.agy-quota-bucket {
+  display: grid;
+  gap: 4px;
+}
+.agy-quota-bucket-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.agy-quota-bucket-label {
+  color: var(--ink-soft);
+  flex: none;
+}
+.agy-quota-bucket-val-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  text-align: right;
+}
+.agy-quota-reset {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.agy-quota-pct {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.agy-quota-pct.is-ok { color: var(--jade); }
+.agy-quota-pct.is-warn { color: #e8b153; }
+.agy-quota-pct.is-critical { color: var(--crimson); }
+.agy-quota-pct.is-disabled { color: var(--muted); font-weight: 600; }
+
+.agy-quota-bar-track {
+  height: 6px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.agy-quota-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+.agy-quota-bar-fill.is-ok {
+  background: linear-gradient(90deg, rgba(109, 181, 146, 0.8), var(--jade));
+}
+.agy-quota-bar-fill.is-warn {
+  background: linear-gradient(90deg, #cf8e34, #f0c26b);
+}
+.agy-quota-bar-fill.is-critical {
+  background: linear-gradient(90deg, #b84444, #e56d6d);
+}
+.agy-quota-bar-fill.is-disabled {
+  background: var(--muted);
+  opacity: 0.35;
+}
+.agy-quota-tip {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(216, 158, 66, 0.12);
+  border: 1px solid rgba(216, 180, 118, 0.32);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--gold-bright);
+}
+.agy-quota-tip[hidden] {
+  display: none !important;
+}
+
+.agy-quota-summary-row {
+  align-items: center;
+}
+.agy-quota-summary-val.is-warn { color: #e8b153; }
+.agy-quota-summary-val.is-critical { color: var(--crimson); }
+.agy-quota-summary-val.is-muted { color: var(--muted); }
+.agy-quota-summary-btn {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+}
+
+html[data-theme="ivory"] .agy-quota-group.is-active-group {
+  border-color: rgba(154, 116, 56, 0.42);
+  background: linear-gradient(180deg, rgba(154, 116, 56, 0.08), rgba(250, 246, 238, 0.96));
+}
+html[data-theme="ivory"] .agy-quota-badge.is-primary {
+  background: rgba(154, 116, 56, 0.13);
+  border-color: rgba(154, 116, 56, 0.36);
+  color: var(--gold-deep);
+}
+html[data-theme="ivory"] .agy-quota-badge.is-secondary {
+  background: rgba(70, 118, 145, 0.11);
+  border-color: rgba(70, 118, 145, 0.32);
+  color: var(--mist);
+}
+html[data-theme="ivory"] .agy-quota-bar-track {
+  background: rgba(42, 32, 18, 0.09);
+}
+html[data-theme="ivory"] .agy-quota-pct.is-warn,
+html[data-theme="ivory"] .agy-quota-summary-val.is-warn {
+  color: #9e6714;
+}
+html[data-theme="ivory"] .agy-quota-bar-fill.is-warn {
+  background: linear-gradient(90deg, #b87a1e, #d99b38);
+}
+html[data-theme="ivory"] .agy-quota-tip {
+  background: rgba(196, 134, 38, 0.1);
+  border-color: rgba(154, 116, 56, 0.32);
+  color: #7c5110;
+}
+
+/* ==========================================================================
+   Galgame Focal Thought Pill & Floating Insight Thought Popover
+   ========================================================================== */
+.gal-thought-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 1px 9px;
+  border-radius: 999px;
+  font: 600 10.5px/1.45 var(--font-sans);
+  letter-spacing: 0.45px;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: none;
+  background: rgba(130, 186, 236, 0.16);
+  border: 1px solid rgba(154, 206, 248, 0.44);
+  color: #c6e4ff;
+  box-shadow: 0 0 10px rgba(130, 186, 236, 0.14);
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
+}
+.gal-thought-pill:active {
+  transform: scale(0.95);
+}
+.gal-thought-pill.is-active {
+  background: rgba(130, 186, 236, 0.28);
+  border-color: rgba(182, 222, 255, 0.72);
+  box-shadow: 0 0 14px rgba(130, 186, 236, 0.3);
+}
+.gal-thought-pill[data-speaker="沈知韫"].is-ready {
+  background: rgba(216, 180, 118, 0.16);
+  border-color: rgba(232, 198, 140, 0.46);
+  color: #f4deb5;
+  box-shadow: 0 0 10px rgba(216, 180, 118, 0.14);
+}
+.gal-thought-pill[data-speaker="苏婉青"].is-ready {
+  background: rgba(228, 146, 138, 0.17);
+  border-color: rgba(240, 166, 158, 0.46);
+  color: #fbd2ce;
+  box-shadow: 0 0 10px rgba(228, 146, 138, 0.15);
+}
+.gal-thought-pill[data-speaker="徐念薇"].is-ready {
+  background: rgba(136, 190, 224, 0.18);
+  border-color: rgba(164, 212, 242, 0.46);
+  color: #cde8fb;
+  box-shadow: 0 0 10px rgba(136, 190, 224, 0.15);
+}
+.gal-thought-pill.is-muted,
+.gal-thought-pill.is-locked {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px dashed rgba(210, 222, 238, 0.26);
+  color: rgba(214, 222, 234, 0.62);
+  box-shadow: none;
+  font-weight: 500;
+}
+.gal-thought-pill-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+  background: currentColor;
+  animation: gal-trace-breathe 2.4s ease-in-out infinite;
+}
+.gal-thought-pill.is-muted .gal-thought-pill-dot,
+.gal-thought-pill.is-locked .gal-thought-pill-dot {
+  opacity: 0.45;
+  animation: none;
+}
+
+.thought-popover {
+  max-width: min(324px, calc(100vw - 24px));
+  max-height: min(56dvh, 420px);
+  overflow-y: auto;
+  border-color: rgba(154, 206, 248, 0.34);
+}
+.thought-pop-badge {
+  background: rgba(130, 186, 236, 0.16);
+  border-color: rgba(154, 206, 248, 0.36);
+  color: #bfe0ff;
+}
+.thought-pop-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.thought-pop-speak,
+.thought-pop-mini-speak {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: 999px;
+  background: rgba(130, 186, 236, 0.14);
+  border: 1px solid rgba(154, 206, 248, 0.34);
+  color: #cde6ff;
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.thought-pop-mini-speak {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+}
+.thought-pop-speak.is-speaking {
+  background: rgba(216, 180, 118, 0.22);
+  border-color: rgba(242, 218, 169, 0.62);
+  color: var(--gold-bright);
+  box-shadow: 0 0 10px rgba(216, 180, 118, 0.28);
+}
+.thought-pop-list {
+  display: grid;
+  gap: 9px;
+}
+.thought-pop-item {
+  padding-left: 10px;
+  border-left: 2px dashed rgba(154, 206, 248, 0.42);
+  transition: border-color 0.2s ease;
+}
+.thought-pop-item.is-speaking {
+  border-left-color: var(--gold);
+}
+.thought-pop-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+.thought-pop-item-who {
+  font-size: 11px;
+  color: var(--muted);
+}
+.thought-pop-text {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 13.5px;
+  line-height: 1.72;
+  color: var(--ink);
+}
+.thought-pop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.thought-pop-hint {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+html[data-theme="ivory"] .thought-popover {
+  border-color: rgba(70, 118, 145, 0.34);
+}
+html[data-theme="ivory"] .thought-pop-badge {
+  background: rgba(70, 118, 145, 0.12);
+  border-color: rgba(70, 118, 145, 0.34);
+  color: #2f5b75;
+}
+html[data-theme="ivory"] .thought-pop-speak,
+html[data-theme="ivory"] .thought-pop-mini-speak {
+  background: rgba(70, 118, 145, 0.1);
+  border-color: rgba(70, 118, 145, 0.32);
+  color: #2f5b75;
+}
+html[data-theme="ivory"] .thought-pop-item {
+  border-left-color: rgba(70, 118, 145, 0.45);
+}
+html[data-theme="ivory"] .thought-pop-text {
+  color: var(--ink);
+}
+
+
 
 

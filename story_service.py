@@ -3,6 +3,7 @@ import copy
 import hashlib
 import hmac
 import json
+import math
 import re
 import secrets
 import shutil
@@ -550,7 +551,7 @@ class StoryService:
             'dual_stage', 'primary_model_mode', 'primary_function_type',
             'settlement_function_type', 'settlement_model', 'settlement_fallback',
             'settlement_thinking', 'settlement_thinking_mode', 'available_models', 'function_bindings',
-            'auto_delete_old_chats', 'last_cleanup',
+            'auto_delete_old_chats', 'last_cleanup', 'quota',
         ):
             if opt_key in monitor:
                 extra[opt_key] = monitor[opt_key]
@@ -1042,7 +1043,7 @@ class StoryService:
             'start', 'stop', 'reset_session', 'session_policy', 'dual_stage',
             'settlement_slot', 'settlement_thinking', 'primary_model',
             'bind_function_slot', 'max_turns',
-            'auto_delete_old_chats', 'cleanup_old_chats',
+            'auto_delete_old_chats', 'cleanup_old_chats', 'refresh_quota',
         )
         if action not in valid_actions:
             raise rr.RoundError('桥接控制操作无效')
@@ -1183,6 +1184,82 @@ class StoryService:
         self.hub.publish('bridge_control', {'action': action}, wake_worker=True)
         return result
 
+    @staticmethod
+    def _sanitize_quota(raw):
+        if raw is None:
+            return None
+        if not isinstance(raw, dict):
+            raise rr.RoundError('额度快照格式无效')
+        avail = raw.get('available')
+        clean_avail = avail if type(avail) is bool else False
+        refreshing = raw.get('refreshing')
+        clean_refreshing = refreshing if type(refreshing) is bool else False
+        fetched_raw = raw.get('fetched_at')
+        if (
+            isinstance(fetched_raw, (int, float))
+            and not isinstance(fetched_raw, bool)
+            and math.isfinite(fetched_raw)
+            and 0.0 <= float(fetched_raw) <= 4102444800.0
+        ):
+            clean_fetched = round(float(fetched_raw), 3)
+        else:
+            clean_fetched = 0.0
+        err_raw = raw.get('error')
+        clean_err = err_raw.strip()[:240] if isinstance(err_raw, str) else ''
+
+        clean_groups = []
+        raw_groups = raw.get('groups')
+        if isinstance(raw_groups, list):
+            for g in raw_groups[:10]:
+                if not isinstance(g, dict):
+                    continue
+                g_name_raw = g.get('name')
+                g_name = g_name_raw.strip()[:120] if isinstance(g_name_raw, str) else ''
+                if not g_name:
+                    continue
+                g_desc_raw = g.get('description')
+                g_desc = g_desc_raw.strip()[:360] if isinstance(g_desc_raw, str) else ''
+                clean_buckets = []
+                raw_buckets = g.get('buckets')
+                if isinstance(raw_buckets, list):
+                    for b in raw_buckets[:8]:
+                        if not isinstance(b, dict):
+                            continue
+                        rf_raw = b.get('remaining_fraction')
+                        if isinstance(rf_raw, bool) or not isinstance(rf_raw, (int, float)):
+                            continue
+                        rf_val = float(rf_raw)
+                        if not math.isfinite(rf_val):
+                            continue
+                        clean_rf = max(0.0, min(1.0, round(rf_val, 6)))
+                        b_id = b.get('id').strip()[:80] if isinstance(b.get('id'), str) else ''
+                        b_name = b.get('name').strip()[:120] if isinstance(b.get('name'), str) else ''
+                        b_win = b.get('window').strip().lower()[:32] if isinstance(b.get('window'), str) else ''
+                        b_reset = b.get('reset_time').strip()[:64] if isinstance(b.get('reset_time'), str) else ''
+                        b_desc = b.get('description').strip()[:360] if isinstance(b.get('description'), str) else ''
+                        b_dis = b.get('disabled') if type(b.get('disabled')) is bool else False
+                        clean_buckets.append({
+                            'id': b_id,
+                            'name': b_name,
+                            'window': b_win,
+                            'remaining_fraction': clean_rf,
+                            'reset_time': b_reset,
+                            'description': b_desc,
+                            'disabled': b_dis,
+                        })
+                clean_groups.append({
+                    'name': g_name,
+                    'description': g_desc,
+                    'buckets': clean_buckets,
+                })
+        return {
+            'available': clean_avail,
+            'fetched_at': clean_fetched,
+            'refreshing': clean_refreshing,
+            'error': clean_err,
+            'groups': clean_groups,
+        }
+
     def worker_control(self, body):
         self.start()
         rr._keys(body, {'runtime', 'ack_id', 'ack_error'}, '桥接状态', {'runtime'})
@@ -1192,7 +1269,7 @@ class StoryService:
             'session', 'dual_stage', 'primary_model_mode', 'primary_function_type',
             'settlement_function_type', 'settlement_model', 'settlement_fallback',
             'settlement_thinking', 'settlement_thinking_mode', 'available_models', 'function_bindings',
-            'auto_delete_old_chats', 'last_cleanup',
+            'auto_delete_old_chats', 'last_cleanup', 'quota',
         }
         rr._keys(runtime, fields | opt_fields, 'runtime', fields)
         if runtime.get('session') is not None:
@@ -1268,6 +1345,10 @@ class StoryService:
                 if any(not isinstance(item[k], str) or len(item[k]) > 256 for k in ('provider_id', 'provider_name', 'model_id')):
                     raise rr.RoundError('功能槽模型字段无效')
                 clean_function_bindings.append({k: item[k] for k in ('function_type', 'provider_id', 'provider_name', 'model_id')})
+        clean_quota = None
+        has_quota = 'quota' in runtime
+        if has_quota:
+            clean_quota = self._sanitize_quota(runtime['quota'])
         if runtime['phase'] not in ('ready', 'paused', 'starting', 'generating', 'error'):
             raise rr.RoundError('桥接运行阶段无效')
         if type(runtime['running']) is not bool or type(runtime['busy']) is not bool:
@@ -1295,12 +1376,14 @@ class StoryService:
                 clean_runtime['function_bindings'] = clean_function_bindings
             if clean_last_cleanup is not None:
                 clean_runtime['last_cleanup'] = clean_last_cleanup
+            if has_quota:
+                clean_runtime['quota'] = clean_quota
             changed = any(prev.get(k) != clean_runtime.get(k) for k in (
                 'phase', 'running', 'busy', 'last_error', 'plugin_version', 'model',
                 'session', 'dual_stage', 'primary_model_mode', 'primary_function_type',
                 'settlement_function_type', 'settlement_model', 'settlement_fallback',
                 'settlement_thinking', 'settlement_thinking_mode', 'available_models', 'function_bindings',
-                'auto_delete_old_chats', 'last_cleanup',
+                'auto_delete_old_chats', 'last_cleanup', 'quota',
             ))
             state['bridge_monitor'] = {**clean_runtime, 'received_at': time.time()}
             state['bridge_model'] = model

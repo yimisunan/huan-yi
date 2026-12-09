@@ -1531,7 +1531,7 @@
         <div id="fish-wallet-data" class="wallet-data">尚未查询 · 点右上刷新</div>
       </div>
       <div class="key-drawer-note">
-        <div><strong>多声道路由：</strong><strong>沈知韫 / 苏婉青 / 徐念薇</strong>随全局分档切换模型；<strong>旁白 / 动作 / 徐志北</strong>恒走免费档（$0）；徐承邺及次要 NPC 静默无声。</div>
+        <div><strong>多声道路由：</strong><strong>沈知韫 / 苏婉青 / 徐念薇</strong>对白随全局分档切换模型，女主心声恒走免费 <code>s2.1-pro-free</code>；<strong>旁白 / 动作 / 徐志北 / 徐志北·心声</strong>恒走免费档（$0）；徐承邺及次要 NPC 静默无声。</div>
         <div style="margin-top:6px;">正式语气由台词内标签驱动；「试听情绪」仅用于试听，保存配置时 <code>emotion</code> 自动清空。</div>
       </div>
     </div>
@@ -1593,7 +1593,7 @@
 
     const STUDIO_THEME_KEY = 'abyss_studio_theme_v1';
     const PORTRAIT_CHARS = new Set(['沈知韫', '苏婉青', '徐念薇', '徐志北']);
-    const FREE_DEFAULT_ROLES = new Set(['旁白', '动作', '徐志北']);
+    const FREE_DEFAULT_ROLES = new Set(['旁白', '动作', '徐志北', '徐志北·心声']);
 
     let fishTtsModels = [
         { id: "s2.1-pro", name: "S2.1 Pro（官方生产主力 · 高质稳定）" },
@@ -1662,7 +1662,8 @@
         balanced: { name: "S2.1 均衡对话", tts_model: "s2.1-pro-free", speed: 1.00, volume: 0, normalize_loudness: false, temperature: 0.80, top_p: 0.84, latency: "normal", chunk_length: 220, min_chunk_length: 40, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true },
         narrator_free: { name: "旁白 · 免费电影腔", tts_model: "s2.1-pro-free", speed: 0.94, volume: 0, normalize_loudness: true, temperature: 0.58, top_p: 0.66, latency: "balanced", chunk_length: 260, min_chunk_length: 55, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true },
         action_crisp: { name: "动作 · 轻快克制", tts_model: "s2.1-pro-free", speed: 1.03, volume: -1.5, normalize_loudness: true, temperature: 0.64, top_p: 0.72, latency: "balanced", chunk_length: 220, min_chunk_length: 40, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true },
-        zhibei: { name: "徐志北 · 沉稳男声", tts_model: "s2.1-pro-free", speed: 0.98, volume: 0, normalize_loudness: true, temperature: 0.60, top_p: 0.70, latency: "balanced", chunk_length: 200, min_chunk_length: 35, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true }
+        zhibei: { name: "徐志北 · 沉稳男声", tts_model: "s2.1-pro-free", speed: 0.98, volume: 0, normalize_loudness: true, temperature: 0.60, top_p: 0.70, latency: "balanced", chunk_length: 200, min_chunk_length: 35, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true },
+        zhibei_thought: { name: "徐志北·心声 · 内敛低语", tts_model: "s2.1-pro-free", speed: 0.94, volume: -2.5, normalize_loudness: false, temperature: 0.56, top_p: 0.68, latency: "balanced", chunk_length: 200, min_chunk_length: 35, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true }
     };
 
     const testEmotions = {};
@@ -1674,6 +1675,7 @@
         "旁白": "窗外细雨未停，落地灯在木质桌面投下一圈暖光。客厅安静下来，茶雾沿着杯沿慢慢往上浮。",
         "动作": "她把对账单往桌角一推，纸边撞到茶碟轻轻一响，抬眼看向门口。",
         "徐志北": "刚巧路过书房，顺手替你带杯温水。这份对账单，现在方便看吗？",
+        "徐志北·心声": "她嘴上说得云淡风轻，指尖却在杯壁上多停了半秒——这件事，绝没有表面这么简单。",
         "default": "[warm, natural] 这是一段语音测试。[pause] [softening slightly] 请听音色、停顿与情绪转折是否自然。"
     };
 
@@ -2169,11 +2171,14 @@
         const edgeMode = isEdgeChar(character, cfg);
         const isActionRole = character === '动作';
         const isProtagRole = character === '徐志北';
+        const isProtagThoughtRole = character === '徐志北·心声';
         const inheritsNarrator = isActionRole && !edgeMode && (!cfg.voice || cfg.voice === 'fish:');
+        const inheritsProtag = isProtagThoughtRole && !edgeMode && (!cfg.voice || cfg.voice === 'fish:');
+        const inheritsParent = inheritsNarrator || inheritsProtag;
         let currentModel = cfg.voice && cfg.voice.includes(':') ? cfg.voice.split(':')[0] : (edgeMode ? "edge" : "fish");
         let currentSpeaker = cfg.voice && cfg.voice.includes(':') ? cfg.voice.split(':')[1] : "";
 
-        if (!edgeMode && !inheritsNarrator && currentModel !== "fish") {
+        if (!edgeMode && !inheritsParent && currentModel !== "fish") {
             currentModel = "fish";
             currentSpeaker = voiceList[0] ? voiceList[0].id : "";
             cfg.voice = `fish:${currentSpeaker}`;
@@ -2217,10 +2222,14 @@
             <div class="model-callout" style="margin-bottom:14px;">
                 <label class="inline-row" style="gap:8px;cursor:pointer;">
                     <input type="checkbox" ${settingsObj.protagonist_voice_enabled === true ? 'checked' : ''} onchange="updateStudioRouting('protagonist_voice_enabled', this.checked)">
-                    <span><strong>启用主角配音（徐志北）</strong>：开启并绑定下方男声音色（Fish 或 Edge）后，将朗读 AI 正文中的 <code>[D:徐志北]</code>（恒走免费档，绝不朗读玩家提交气泡）。</span>
+                    <span><strong>启用主角配音（徐志北）</strong>：开启并绑定下方男声音色（Fish 或 Edge）后，将朗读 AI 正文中的 <code>[D:徐志北]</code> 与 <code>[T:徐志北]</code> 心声（恒走免费档，绝不朗读玩家提交气泡）。</span>
                 </label>
             </div>
-        ` : '');
+        ` : (isProtagThoughtRole ? `
+            <div class="model-callout" style="margin-bottom:14px;">
+                <div><strong>男主心声专属声道（<code>[T:徐志北]</code>）：</strong>留空音色即自动继承「徐志北」音色并叠加“脑内低语/轻混响”听感滤镜（默认 <code>0.94x / -2.5dB</code>，零费用 <code>s2.1-pro-free</code>），与开口对白 <code>[D:徐志北]</code> 明显区分；也可在此绑定独立男声音色实现完全双声线。</div>
+            </div>
+        ` : ''));
 
         updateRepoCountBadge();
 
@@ -2281,6 +2290,7 @@
                     </div>
                     <div class="inline-row" style="gap:6px;">
                         ${isActionRole ? `<button type="button" class="secondary-action" onclick="resetActionInheritVoice()">恢复继承旁白</button>` : ''}
+                        ${isProtagThoughtRole ? `<button type="button" class="secondary-action" onclick="resetProtagThoughtInheritVoice()">恢复继承徐志北</button>` : ''}
                         ${FREE_DEFAULT_ROLES.has(character) ? `<button type="button" class="secondary-action" onclick="switchRoleToFishFree('${jsChar}')">切换 Fish 免费档</button>` : ''}
                     </div>
                 </div>
@@ -2303,8 +2313,10 @@
             const isDrama3 = currentFishTtsModel === 'drama-3';
             const repIgnored = isS21 || isDrama3;
             const isFree = currentFishTtsModel === 's2.1-pro-free';
-            const curFaved = !inheritsNarrator && currentSpeaker && isVoiceFavorited(currentSpeaker);
-            const curDisplayName = inheritsNarrator ? '自动继承「旁白」音色' : voiceDisplayName(currentSpeaker);
+            const curFaved = !inheritsParent && currentSpeaker && isVoiceFavorited(currentSpeaker);
+            const curDisplayName = inheritsNarrator
+                ? '自动继承「旁白」音色'
+                : (inheritsProtag ? '自动继承「徐志北」音色（叠加脑内低语/轻混响）' : voiceDisplayName(currentSpeaker));
             const tabKey = ['voice', 'favorites', 'params', 'design'].includes(activeStudioTab) ? activeStudioTab : 'voice';
 
             const modelHtml = fishTtsModels.map(m =>
@@ -2346,7 +2358,7 @@
                 bodyPanelHtml = `
                     <div class="voice-dashboard">
                         <section class="tool-panel">
-                            <div class="panel-title">当前音色与查找 <span>${inheritsNarrator ? '继承「旁白」' : (currentSpeaker ? '已绑定' : '未绑定')}</span></div>
+                            <div class="panel-title">当前音色与查找 <span>${inheritsNarrator ? '继承「旁白」' : (inheritsProtag ? '继承「徐志北」' : (currentSpeaker ? '已绑定' : '未绑定'))}</span></div>
                             <div class="current-summary">
                                 <div>
                                     <strong>${escapeHtml(curDisplayName)}</strong>
@@ -2535,13 +2547,15 @@
                                 <span class="engine-tag ${isDrama3 ? 'drama' : 'fish'}">${escapeHtml(currentFishTtsModel)}</span>
                                 ${isFree ? '<span class="engine-tag free">$0 免费档</span>' : ''}
                                 ${inheritsNarrator ? '<span class="engine-tag edge">继承「旁白」</span>' : ''}
+                                ${inheritsProtag ? '<span class="engine-tag edge">继承「徐志北」· 脑内混响</span>' : ''}
                                 ${!fishCfg.normalize_loudness ? '<span class="engine-tag drama">保留低语</span>' : ''}
                             </div>
                         </div>
                     </div>
                     <div class="inline-row" style="gap:6px;">
-                        ${(!inheritsNarrator && currentSpeaker) ? `<button type="button" class="star-btn ${curFaved ? 'is-faved' : ''}" onclick="quickFavoriteVoice(decodeURIComponent('${encodeURIComponent(currentSpeaker)}'), decodeURIComponent('${encodeURIComponent(curDisplayName)}'), '${jsChar}')">${curFaved ? '★ 已收藏' : '☆ 收藏当前'}</button>` : ''}
+                        ${(!inheritsParent && currentSpeaker) ? `<button type="button" class="star-btn ${curFaved ? 'is-faved' : ''}" onclick="quickFavoriteVoice(decodeURIComponent('${encodeURIComponent(currentSpeaker)}'), decodeURIComponent('${encodeURIComponent(curDisplayName)}'), '${jsChar}')">${curFaved ? '★ 已收藏' : '☆ 收藏当前'}</button>` : ''}
                         ${isActionRole && !inheritsNarrator ? `<button type="button" class="secondary-action" onclick="resetActionInheritVoice()">继承旁白</button>` : ''}
+                        ${isProtagThoughtRole && !inheritsProtag ? `<button type="button" class="secondary-action" onclick="resetProtagThoughtInheritVoice()">继承徐志北</button>` : ''}
                         ${FREE_DEFAULT_ROLES.has(character) ? `<button type="button" class="secondary-action" onclick="switchRoleToEdge('${jsChar}')">切 Edge</button>` : ''}
                     </div>
                 </div>
@@ -2570,7 +2584,7 @@
         updateSaveState();
     }
 
-    const STUDIO_PAGE_ORDER = ['旁白', '动作', '沈知韫', '苏婉青', '徐念薇', '徐志北'];
+    const STUDIO_PAGE_ORDER = ['旁白', '动作', '沈知韫', '苏婉青', '徐念薇', '徐志北', '徐志北·心声'];
     function editablePageNames() {
         const keys = Object.keys(configData).filter(k => k !== '__settings__' && k !== 'default');
         return keys.sort((a, b) => {
@@ -2695,12 +2709,26 @@
         renderEditor();
     }
 
+    function resetProtagThoughtInheritVoice() {
+        if (!configData['徐志北·心声']) return;
+        const keptIds = Array.isArray(configData['徐志北·心声'].voice_ids) ? configData['徐志北·心声'].voice_ids.slice() : [];
+        configData['徐志北·心声'] = Object.assign(
+            { voice: '', voice_ids: keptIds, emotion: '', tts_model: 's2.1-pro-free' },
+            normalizeFishCfg(fishPresets.zhibei_thought)
+        );
+        renderEditor();
+    }
+
     function switchRoleToFishFree(char) {
         const target = char || '旁白';
         const prev = configData[target] || {};
         const keptIds = Array.isArray(prev.voice_ids) ? prev.voice_ids.slice() : [];
-        const preset = target === '动作' ? fishPresets.action_crisp : (target === '徐志北' ? fishPresets.zhibei : fishPresets.narrator_free);
-        const restoredVoice = target === '动作' ? (keptIds.length ? `fish:${keptIds[0]}` : '') : (keptIds.length ? `fish:${keptIds[0]}` : 'fish:');
+        const preset = target === '动作'
+            ? fishPresets.action_crisp
+            : (target === '徐志北·心声' ? fishPresets.zhibei_thought : (target === '徐志北' ? fishPresets.zhibei : fishPresets.narrator_free));
+        const restoredVoice = (target === '动作' || target === '徐志北·心声')
+            ? (keptIds.length ? `fish:${keptIds[0]}` : '')
+            : (keptIds.length ? `fish:${keptIds[0]}` : 'fish:');
         configData[target] = Object.assign(
             { voice: restoredVoice, voice_ids: keptIds, emotion: '', tts_model: 's2.1-pro-free' },
             normalizeFishCfg(preset)
@@ -2712,12 +2740,12 @@
         const target = char || '旁白';
         const prev = configData[target] || {};
         const keptIds = normalizeFishVoiceIds(Array.isArray(prev.voice_ids) ? prev.voice_ids : prev.voice);
-        const defaultEdgeId = target === '徐志北' ? 'zh-CN-YunxiNeural' : edgeDefaultVoice;
+        const defaultEdgeId = (target === '徐志北' || target === '徐志北·心声') ? 'zh-CN-YunxiNeural' : edgeDefaultVoice;
         const entry = {
             voice: `edge:${defaultEdgeId}`,
-            rate: target === '动作' ? '+0%' : (target === '徐志北' ? '-2%' : '-8%'),
-            pitch: target === '动作' ? '-2Hz' : (target === '徐志北' ? '-2Hz' : '-4Hz'),
-            volume: target === '动作' ? '-10%' : '+0%',
+            rate: target === '动作' ? '+0%' : (target === '徐志北·心声' ? '-6%' : (target === '徐志北' ? '-2%' : '-8%')),
+            pitch: target === '动作' ? '-2Hz' : (target === '徐志北·心声' ? '-4Hz' : (target === '徐志北' ? '-2Hz' : '-4Hz')),
+            volume: target === '动作' ? '-10%' : (target === '徐志北·心声' ? '-15%' : '+0%'),
             emotion: ''
         };
         if (keptIds.length) entry.voice_ids = keptIds;
@@ -2754,7 +2782,7 @@
                 }
             } else {
                 const rawV = String(cfg.voice || '').trim();
-                if (name === '动作' && (!rawV || rawV === 'fish:')) {
+                if ((name === '动作' || name === '徐志北·心声') && (!rawV || rawV === 'fish:')) {
                     cfg.voice = '';
                 } else {
                     cfg.voice = rawV.startsWith('fish:') ? rawV : `fish:${voiceList[0] ? voiceList[0].id : ''}`;
@@ -3483,6 +3511,14 @@
                 cfg = { voice: nv, rate: '+0%', pitch: '-2Hz', volume: '-10%', emotion: '' };
             } else if (nv) {
                 cfg = { ...cfg, voice: nv };
+            }
+        } else if (char === '徐志北·心声' && !overrideVoice && (!cfg.voice || cfg.voice === 'fish:')) {
+            const protag = configData['徐志北'] || {};
+            const pv = String(protag.voice || '').trim();
+            if (pv.startsWith('edge:')) {
+                cfg = { voice: pv, rate: '-6%', pitch: '-4Hz', volume: '-15%', emotion: '' };
+            } else if (pv) {
+                cfg = { ...cfg, voice: pv };
             }
         }
         const textArea = document.getElementById('test-text-' + char);

@@ -106,7 +106,7 @@ FISH_TTS_MODELS = [
 ]
 FISH_FREE_TTS_MODEL = "s2.1-pro-free"
 VOICED_HEROINES = ("沈知韫", "苏婉青", "徐念薇")
-FREE_DEFAULT_ROLES = ("旁白", "动作", "徐志北")
+FREE_DEFAULT_ROLES = ("旁白", "动作", "徐志北", "徐志北·心声")
 VALID_ACTION_VOICE_MODES = ("follow_narrator", "separate", "muted")
 VALID_ACTION_VOICE_SCOPES = ("all", "heroines")
 VOICE_TIERS = {
@@ -935,6 +935,21 @@ default_config = {
         "min_chunk_length": 35,
         "emotion": ""
     },
+    "徐志北·心声": {
+        "voice": "",
+        "voice_ids": [],
+        "tts_model": FISH_FREE_TTS_MODEL,
+        **FISH_DEFAULT_STYLE,
+        "speed": 0.94,
+        "volume": -2.5,
+        "normalize_loudness": False,
+        "temperature": 0.56,
+        "top_p": 0.68,
+        "latency": "balanced",
+        "chunk_length": 200,
+        "min_chunk_length": 35,
+        "emotion": ""
+    },
     "default": {
         "voice": "fish:",
         "voice_ids": [],
@@ -1201,7 +1216,7 @@ def _normalize_config(data):
             # 正式推演情绪只认台词内标签（由 main_template 把原文送入 TTS）。
             # 调音台「试听情感」仅通过 /api/tts?emotion= 临时注入，不落盘。
             raw_v = str(voice or "").strip()
-            if name == "动作" and raw_v in ("", "fish:"):
+            if name in ("动作", "徐志北·心声") and raw_v in ("", "fish:"):
                 norm_voice = ""
             else:
                 norm_voice = raw_v if _is_fish_voice(raw_v) else default_config["default"]["voice"]
@@ -2567,10 +2582,15 @@ def _prepare_tts_job(data):
     matched_voice = str(matched.get('voice') or '').strip()
     voice = raw_voice if raw_voice_usable else matched_voice
     inherited_narrator_edge = False
+    inherited_protag_edge = False
     if speaker == '动作' and voice in ('', 'fish:'):
         narrator = all_cfg.get('旁白', default_config['旁白'])
         voice = str(narrator.get('voice') or 'fish:').strip() or 'fish:'
         inherited_narrator_edge = voice.startswith('edge:')
+    elif speaker == '徐志北·心声' and voice in ('', 'fish:'):
+        protag = all_cfg.get('徐志北', default_config['徐志北'])
+        voice = str(protag.get('voice') or 'fish:').strip() or 'fish:'
+        inherited_protag_edge = voice.startswith('edge:')
     if not voice:
         voice = 'fish:'
     model_name, _, voice_id = voice.partition(':')
@@ -2589,6 +2609,11 @@ def _prepare_tts_job(data):
             raise TtsError('没有可朗读的文本。', 400)
         if inherited_narrator_edge and not _is_edge_voice(matched_voice):
             edge_rate_default, edge_pitch_default, edge_vol_default = '+0%', '-2Hz', '-10%'
+            rate = _normalize_edge_param((data or {}).get('rate') or edge_rate_default, 'rate')
+            pitch = _normalize_edge_param((data or {}).get('pitch') or edge_pitch_default, 'pitch')
+            volume = _normalize_edge_param((data or {}).get('volume') or edge_vol_default, 'volume')
+        elif inherited_protag_edge and not _is_edge_voice(matched_voice):
+            edge_rate_default, edge_pitch_default, edge_vol_default = '-6%', '-4Hz', '-15%'
             rate = _normalize_edge_param((data or {}).get('rate') or edge_rate_default, 'rate')
             pitch = _normalize_edge_param((data or {}).get('pitch') or edge_pitch_default, 'pitch')
             volume = _normalize_edge_param((data or {}).get('volume') or edge_vol_default, 'volume')
