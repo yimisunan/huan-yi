@@ -212,7 +212,8 @@
   let armedChoice = null, inkCommit = null;
   let activeHubTab = 'host', selectedChar = '', selectedMapPlace = '', historyFilter = 'all';
   let inspectedHostStat = '', inspectedCharStat = '';
-  let activeBagSubTab = '', activeShopShelf = 'abyss', activeShopCat = 'all', activeShopFilter = 'all', activeSystemSubTab = 'display', activeActionTab = 'move';
+  let activeBagSubTab = '', activeBagHeldCat = 'all', bagHeldSearch = '', activeKeepsakeOwner = 'all', keepsakeConfirmDiscardId = '';
+  let activeShopShelf = 'abyss', activeShopCat = 'all', activeShopFilter = 'all', activeSystemSubTab = 'display', activeActionTab = 'move';
   let settlementFolded = true, settlementDismissedId = '', deckCollapsed = false, customComposerExpanded = false, lastUiMode = '';
   let activeStream = null, speakingMessageId = '', lastVectorLocation = '';
   let streamPreview = null, earlyStreamPreview = null, handoffPreview = null, sse = null, sseOpen = false, sseRetryTimer = null;
@@ -1932,7 +1933,9 @@
         bagPickerState = { mode: 'gift', itemId, recipient: castHere[0], qty: 1 };
       }
     }
-    bagSubTab = 'held';
+    activeBagSubTab = 'held';
+    activeBagHeldCat = 'all';
+    bagHeldSearch = '';
     openHub('bag');
     requestAnimationFrame(() => {
       const targetEl = document.querySelector('#worldContent .item-card[data-item-id="' + CSS.escape(itemId) + '"]');
@@ -2256,6 +2259,71 @@
     } catch (e) {
       uiCue('warn', { force: true });
       toast(e.message || '重命名未完成');
+      await restore();
+    } finally {
+      shopBusy = false;
+      renderWorld(true);
+    }
+  }
+
+  async function discardItem({ item_id, quantity }) {
+    if (!item_id || !canTransactDeterministic()) return;
+    haptic(12);
+    uiCue('tap');
+    shopBusy = true;
+    renderWorld(true);
+    try {
+      const payload = {
+        request_id: makeReqId('disc'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch,
+        item_id
+      };
+      if (quantity !== undefined && quantity !== null) payload.quantity = Number(quantity);
+      const res = await api('item/discard', payload);
+      bagPickerState = null;
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      uiCue('tap');
+      const rcpt = res?.receipt || {};
+      const qtyTxt = Number(rcpt.discarded_qty || 1) > 1 ? (' ×' + rcpt.discarded_qty) : '';
+      toast('已清理「' + (rcpt.item_name || '道具') + '」' + qtyTxt);
+    } catch (e) {
+      uiCue('warn', { force: true });
+      toast(e.message || '清理道具未完成');
+      await restore();
+    } finally {
+      shopBusy = false;
+      renderWorld(true);
+    }
+  }
+
+  async function manageKeepsake({ keepsake_id, action }) {
+    if (!keepsake_id || !action || !canTransactDeterministic()) return;
+    haptic(10);
+    uiCue('tap');
+    shopBusy = true;
+    renderWorld(true);
+    try {
+      const res = await api('keepsake/manage', {
+        request_id: makeReqId('ksm'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch,
+        keepsake_id,
+        action
+      });
+      keepsakeConfirmDiscardId = '';
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      uiCue('tap');
+      const rcpt = res?.receipt || {};
+      const nm = rcpt.name || '私密珍藏';
+      if (action === 'discard') toast('已毁迹处理「' + nm + '」');
+      else if (action === 'seal') toast('已将「' + nm + '」封存至密盒');
+      else toast('已从密盒取出「' + nm + '」');
+    } catch (e) {
+      uiCue('warn', { force: true });
+      toast(e.message || '珍藏操作未完成');
       await restore();
     } finally {
       shopBusy = false;
@@ -4850,7 +4918,7 @@
     const heldIds = w?.intel?.held || [];
     const catalog = w?.intel?.catalog || [];
     const sensual = heldSensualItems(w);
-    const keepsakes = Array.isArray(w?.intimate?.keepsakes) ? w.intimate.keepsakes : [];
+    const keepsakes = Array.isArray(w?.intimate?.keepsakes) ? w.intimate.keepsakes.filter(k => k && !k.sealed) : [];
     const castHere = Array.isArray(w?.cast) ? w.cast : [];
     const skillChips = collectSkillActionChips(w, castHere);
     populateQuickChipsInto($('bracketChips'), heldIds, catalog, sensual, false, keepsakes, castHere, skillChips);
@@ -10712,6 +10780,46 @@
         cancelBtn.onclick = () => { bagPickerState = null; renderWorld(true); };
         foot.append(saveBtn, cancelBtn);
         box.append(foot);
+      } else if (bagPickerState.mode === 'discard') {
+        const effStr = String(item.fields?.['系统效果'] || item.system_effect || '').trim();
+        const isHostLaw = /^(?:host_cap:|host_endure:|host_vital:)/.test(effStr);
+        const totalQty = Math.max(1, Number(item.quantity) || 1);
+        const curQty = Math.max(1, Math.min(totalQty, Number(bagPickerState.qty) || 1));
+        bagPickerState.qty = curQty;
+        box.append(node(
+          'div',
+          'bag-picker-title',
+          isHostLaw
+            ? '确认清理此宿主法则器物？（移出后将失去该法则加成并重算体力上限 · 零体力）'
+            : '确认清理/丢弃此随身道具？（归档移出仓库 · 零体力 · 不可撤销）'
+        ));
+        if (totalQty > 1) {
+          const qtyRow = node('div', 'bag-picker-qty');
+          qtyRow.append(node('span', '', '清理数量：'));
+          const minusBtn = node('button', 'bag-picker-chip', '−');
+          minusBtn.type = 'button';
+          minusBtn.disabled = curQty <= 1;
+          minusBtn.onclick = () => { bagPickerState = { ...bagPickerState, qty: Math.max(1, curQty - 1) }; renderWorld(true); };
+          const plusBtn = node('button', 'bag-picker-chip', '+');
+          plusBtn.type = 'button';
+          plusBtn.disabled = curQty >= totalQty;
+          plusBtn.onclick = () => { bagPickerState = { ...bagPickerState, qty: Math.min(totalQty, curQty + 1) }; renderWorld(true); };
+          const allBtn = node('button', 'bag-picker-chip' + (curQty === totalQty ? ' is-active' : ''), '全部(' + totalQty + ')');
+          allBtn.type = 'button';
+          allBtn.onclick = () => { bagPickerState = { ...bagPickerState, qty: totalQty }; renderWorld(true); };
+          qtyRow.append(minusBtn, node('strong', '', curQty + ' / ' + totalQty), plusBtn, allBtn);
+          box.append(qtyRow);
+        }
+        const foot = node('div', 'bag-picker-foot');
+        const okBtn = node('button', 'btn-danger-soft', shopBusy ? '清理中…' : ('确认清理' + (totalQty > 1 ? (' ×' + curQty) : '') + ' · 零体力'));
+        okBtn.type = 'button';
+        okBtn.disabled = shopBusy || !canTransactDeterministic();
+        okBtn.onclick = () => discardItem({ item_id: item.id, quantity: curQty });
+        const cancelBtn = node('button', 'btn-outline', '取消');
+        cancelBtn.type = 'button';
+        cancelBtn.onclick = () => { bagPickerState = null; renderWorld(true); };
+        foot.append(okBtn, cancelBtn);
+        box.append(foot);
       }
       return box;
     };
@@ -10784,17 +10892,21 @@
         const cleanDesc = String(item.fields['描述']).replace(/。{2,}/g, '。');
         card.append(node('p', 'item-desc', cleanDesc));
       }
+      card.dataset.searchText = [
+        item.name, item.id, item.fields?.['描述'], eff, effLabel, prefText, USAGE_MODE_LABELS[usageMode]
+      ].filter(Boolean).join(' ').toLowerCase();
 
       const owned = status === '仓库中' && ['', '无', '未使用', '徐志北'].includes(item.fields?.['使用对象'] || '');
       if (owned) {
         const acts = node('div', 'item-card-actions');
         if (staminaMatch) {
           const singleRec = Number(staminaMatch[1]) || 10;
-          const room = pg ? Math.min(pg.item_budget || 0, Math.max(0, 100 - (pg.stamina || 0))) : 0;
+          const staMaxNow = Math.max(100, Number(pg?.stamina_max || 100));
+          const room = pg ? Math.min(pg.item_budget || 0, Math.max(0, staMaxNow - (pg.stamina || 0))) : 0;
           const maxUseRec = Math.min(Number(item.quantity) || 1, 5, Math.max(1, Math.ceil(room / singleRec)));
           const useBtn = node('button', 'btn-jade', '使用恢复 · 免费');
           useBtn.type = 'button';
-          useBtn.disabled = ordinaryBlocked() || !pg || pg.item_budget <= 0 || pg.stamina >= 100;
+          useBtn.disabled = ordinaryBlocked() || !pg || pg.item_budget <= 0 || pg.stamina >= staMaxNow;
           useBtn.onclick = async () => {
             if (useBtn.disabled) return;
             haptic(14);
@@ -10878,6 +10990,18 @@
         renBtn.classList.add('is-secondary');
         acts.append(renBtn);
 
+        const isDiscOpen = bagPickerState?.itemId === item.id && bagPickerState?.mode === 'discard';
+        const discBtn = node('button', isDiscOpen ? 'btn-danger-soft' : 'btn-outline', '🗑️ 清理');
+        discBtn.type = 'button';
+        discBtn.disabled = shopBusy || !canTransactDeterministic();
+        discBtn.onclick = () => {
+          haptic(6);
+          bagPickerState = isDiscOpen ? null : { mode: 'discard', itemId: item.id, qty: 1 };
+          renderWorld(true);
+        };
+        discBtn.classList.add('is-secondary');
+        acts.append(discBtn);
+
         if (acts.children.length) card.append(acts);
         const pickerEl = renderInlinePicker(item, usageMode);
         if (pickerEl) card.append(pickerEl);
@@ -10958,16 +11082,31 @@
     const ksMethods = ksMeta.methods || { stolen: '暗中偷藏', taken_intimate: '亲密留存', gifted: '亲手交出' };
     const ksConds = ksMeta.conditions || { fresh_warm: '尚带体温余香', stained_damp: '沾有微潮水痕', faded: '余香渐淡' };
 
+    const classifyHeldItem = item => {
+      const eff = String(item?.fields?.['系统效果'] || item?.system_effect || '').trim();
+      const mode = item?.usage_mode || item?.fields?.['使用模式'] || '';
+      if (/^host_stamina:/.test(eff) || mode === 'consumable_host') return 'supply';
+      if (/^(?:deploy_device|device):/.test(eff) || mode === 'deployable_device') return 'device';
+      if (/^(?:host_cap:|host_endure:|host_vital:)/.test(eff) || mode === 'reusable_tool') return 'relic';
+      if (mode === 'consumable_target') return 'consumable';
+      return 'gift';
+    };
+
     const renderKeepsakeCard = ks => {
-      const card = node('article', 'item-card keepsake-card');
+      const isSealed = Boolean(ks.sealed);
+      const card = node('article', 'item-card keepsake-card' + (isSealed ? ' is-sealed' : ''));
       const top = node('div', 'item-card-top');
+      const dispName = String(ks.name || '').startsWith(String(ks.owner || ''))
+        ? ks.name
+        : (ks.owner + ' · ' + ks.name);
       top.append(
-        node('span', 'item-card-name', ks.owner + ' · ' + ks.name),
+        node('span', 'item-card-name', dispName),
         node('span', 'keepsake-owner-pill', ksKinds[ks.kind] || '贴身珍藏')
       );
       card.append(top);
 
       const tags = node('div', 'item-tags');
+      if (isSealed) tags.append(node('span', 'item-tag', '📦 密盒封存'));
       tags.append(
         node('span', 'item-tag', ksMethods[ks.method] || '私密留存'),
         node('span', 'item-tag is-effect', ksConds[ks.condition] || '尚带余香'),
@@ -10985,64 +11124,98 @@
       const canReturn = ownerHere || w.location === ks.location || w.location === ownerLoc || homeOk;
       const canPay = !ordinaryBlocked() && afford(custCost);
 
-      const acts = node('div', 'item-card-actions keepsake-actions');
+      if (!isSealed) {
+        const acts = node('div', 'item-card-actions keepsake-actions');
 
-      const sniffBtn = node('button', 'btn-outline', '🫧 私下嗅闻/把玩');
-      sniffBtn.type = 'button';
-      sniffBtn.disabled = !canPay;
-      sniffBtn.onclick = () => {
-        haptic(10);
-        attachOperationToComposer({
-          operation: { code: 'keepsake_action', keepsake_id: ks.id, action_type: 'sniff_play' },
-          label: '🫧 嗅闻把玩「' + ks.owner + '的' + ks.name + '」',
-          defaultAction: '（取出暗中收存的「' + ks.owner + '的' + ks.name + '」，指腹摩挲着轻薄布料凑近轻嗅）'
-        });
-      };
-      acts.append(sniffBtn);
+        const sniffBtn = node('button', 'btn-outline', '🫧 私下嗅闻/把玩');
+        sniffBtn.type = 'button';
+        sniffBtn.disabled = !canPay;
+        sniffBtn.onclick = () => {
+          haptic(10);
+          attachOperationToComposer({
+            operation: { code: 'keepsake_action', keepsake_id: ks.id, action_type: 'sniff_play' },
+            label: '🫧 嗅闻把玩「' + dispName + '」',
+            defaultAction: '（取出暗中收存的「' + dispName + '」，指腹摩挲着轻薄布料凑近轻嗅）'
+          });
+        };
+        acts.append(sniffBtn);
 
-      const confBtn = node('button', ownerHere ? 'btn-gold' : 'btn-outline', '👀 当面出示试探');
-      confBtn.type = 'button';
-      confBtn.disabled = !canPay || !ownerHere;
-      if (!ownerHere) confBtn.title = '需与 ' + ks.owner + ' 身处同一场景';
-      confBtn.onclick = () => {
-        haptic(10);
-        attachOperationToComposer({
-          operation: { code: 'keepsake_action', keepsake_id: ks.id, action_type: 'confront' },
-          label: '👀 当面出示「' + ks.owner + '的' + ks.name + '」',
-          defaultAction: '（指尖勾出暗中藏着的那件「' + ks.name + '」，在' + ks.owner + '眼前慢慢摊开）'
-        });
-      };
-      acts.append(confBtn);
+        const confBtn = node('button', ownerHere ? 'btn-gold' : 'btn-outline', '👀 当面出示试探');
+        confBtn.type = 'button';
+        confBtn.disabled = !canPay || !ownerHere;
+        if (!ownerHere) confBtn.title = '需与 ' + ks.owner + ' 身处同一场景';
+        confBtn.onclick = () => {
+          haptic(10);
+          attachOperationToComposer({
+            operation: { code: 'keepsake_action', keepsake_id: ks.id, action_type: 'confront' },
+            label: '👀 当面出示「' + dispName + '」',
+            defaultAction: '（指尖勾出暗中藏着的那件「' + ks.name + '」，在' + ks.owner + '眼前慢慢摊开）'
+          });
+        };
+        acts.append(confBtn);
 
-      const useIntBtn = node('button', 'btn-outline', '🎭 亲密穿戴复用');
-      useIntBtn.type = 'button';
-      useIntBtn.disabled = !canPay || !ownerHere;
-      if (!ownerHere) useIntBtn.title = '需与 ' + ks.owner + ' 身处同一场景';
-      useIntBtn.onclick = () => {
-        haptic(10);
-        attachOperationToComposer({
-          operation: { code: 'keepsake_action', keepsake_id: ks.id, action_type: 'use_intimate' },
-          label: '🎭 亲密复用「' + ks.owner + '的' + ks.name + '」',
-          defaultAction: '（拿出收存的「' + ks.name + '」，贴着' + ks.owner + '低声让她重新换上或在亲密间复用）'
-        });
-      };
-      acts.append(useIntBtn);
+        const useIntBtn = node('button', 'btn-outline', '🎭 亲密穿戴复用');
+        useIntBtn.type = 'button';
+        useIntBtn.disabled = !canPay || !ownerHere;
+        if (!ownerHere) useIntBtn.title = '需与 ' + ks.owner + ' 身处同一场景';
+        useIntBtn.onclick = () => {
+          haptic(10);
+          attachOperationToComposer({
+            operation: { code: 'keepsake_action', keepsake_id: ks.id, action_type: 'use_intimate' },
+            label: '🎭 亲密复用「' + dispName + '」',
+            defaultAction: '（拿出收存的「' + ks.name + '」，贴着' + ks.owner + '低声让她重新换上或在亲密间复用）'
+          });
+        };
+        acts.append(useIntBtn);
 
-      const retKsBtn = node('button', 'btn-outline', '🤫 悄悄放回原处');
-      retKsBtn.type = 'button';
-      retKsBtn.disabled = !canPay || !canReturn;
-      if (!canReturn) retKsBtn.title = '需回到 ' + ks.owner + ' 居所或原藏匿地点';
-      retKsBtn.onclick = () => {
-        haptic(10);
-        attachOperationToComposer({
-          operation: { code: 'keepsake_action', keepsake_id: ks.id, action_type: 'return_secret' },
-          label: '🤫 悄悄放回「' + ks.owner + '的' + ks.name + '」',
-          defaultAction: '（趁无人留意，把这件「' + ks.name + '」悄悄放回' + ks.owner + '的衣橱或原处）'
-        });
-      };
-      acts.append(retKsBtn);
+        const retKsBtn = node('button', 'btn-outline', '🤫 悄悄放回原处');
+        retKsBtn.type = 'button';
+        retKsBtn.disabled = !canPay || !canReturn;
+        if (!canReturn) retKsBtn.title = '需回到 ' + ks.owner + ' 居所或原藏匿地点';
+        retKsBtn.onclick = () => {
+          haptic(10);
+          attachOperationToComposer({
+            operation: { code: 'keepsake_action', keepsake_id: ks.id, action_type: 'return_secret' },
+            label: '🤫 悄悄放回「' + dispName + '」',
+            defaultAction: '（趁无人留意，把这件「' + ks.name + '」悄悄放回' + ks.owner + '的衣橱或原处）'
+          });
+        };
+        acts.append(retKsBtn);
 
-      card.append(acts);
+        card.append(acts);
+      }
+
+      // 零体力整理栏：密盒封存/取出 + 毁迹丢弃（带二次确认）
+      const mgmt = node('div', 'keepsake-mgmt-row');
+      mgmt.append(node('span', 'keepsake-mgmt-hint', '0 体力整理'));
+
+      const sealBtn = node('button', 'btn-outline', isSealed ? '📤 取出到珍藏' : '📦 密盒封存');
+      sealBtn.type = 'button';
+      sealBtn.disabled = shopBusy || !canTransactDeterministic();
+      sealBtn.onclick = () => manageKeepsake({ keepsake_id: ks.id, action: isSealed ? 'unseal' : 'seal' });
+      mgmt.append(sealBtn);
+
+      if (keepsakeConfirmDiscardId === ks.id) {
+        const confirmDel = node('button', 'btn-danger-soft', shopBusy ? '处理中…' : '确认销毁 · 0体力');
+        confirmDel.type = 'button';
+        confirmDel.disabled = shopBusy || !canTransactDeterministic();
+        confirmDel.onclick = () => manageKeepsake({ keepsake_id: ks.id, action: 'discard' });
+        const cancelDel = node('button', 'btn-outline', '取消');
+        cancelDel.type = 'button';
+        cancelDel.onclick = () => { keepsakeConfirmDiscardId = ''; renderWorld(true); };
+        mgmt.append(confirmDel, cancelDel);
+      } else {
+        const delBtn = node('button', 'btn-outline', '🗑️ 毁迹丢弃');
+        delBtn.type = 'button';
+        delBtn.disabled = shopBusy || !canTransactDeterministic();
+        delBtn.onclick = () => {
+          haptic(8);
+          keepsakeConfirmDiscardId = ks.id;
+          renderWorld(true);
+        };
+        mgmt.append(delBtn);
+      }
+      card.append(mgmt);
       return card;
     };
 
@@ -11093,9 +11266,87 @@
         pane.append(tray);
       }
       if (heldItems.length) {
+        const catCounts = { all: heldItems.length, relic: 0, consumable: 0, gift: 0, device: 0, supply: 0 };
+        for (const it of heldItems) {
+          const ck = classifyHeldItem(it);
+          catCounts[ck] = (catCounts[ck] || 0) + 1;
+        }
+        if (activeBagHeldCat !== 'all' && !catCounts[activeBagHeldCat]) {
+          activeBagHeldCat = 'all';
+        }
+        const catDefs = [
+          ['all', '全部'],
+          ['relic', '法则·器物'],
+          ['consumable', '消耗·暗料'],
+          ['gift', '礼赠'],
+          ['device', '装置'],
+          ['supply', '补给']
+        ];
+        const filterBar = node('div', 'bag-filter-bar');
+        for (const [ck, clabel] of catDefs) {
+          const cnt = catCounts[ck] || 0;
+          if (ck !== 'all' && cnt <= 0) continue;
+          const fb = node('button', 'bag-filter-pill' + (activeBagHeldCat === ck ? ' is-active' : ''));
+          fb.type = 'button';
+          fb.append(node('span', '', clabel), node('em', '', String(cnt)));
+          fb.onclick = () => {
+            haptic(6);
+            activeBagHeldCat = ck;
+            renderWorld(true);
+          };
+          filterBar.append(fb);
+        }
+        pane.append(filterBar);
+
+        const visibleByCat = activeBagHeldCat === 'all'
+          ? heldItems
+          : heldItems.filter(it => classifyHeldItem(it) === activeBagHeldCat);
+
         const grid = node('section', 'item-grid');
-        for (const item of heldItems) grid.append(renderItemCard(item));
-        pane.append(grid);
+        const emptySearchEl = node('div', 'bag-search-empty', '未找到匹配的随身道具，换个关键词或切换分类试试');
+        emptySearchEl.hidden = true;
+
+        const applyHeldSearchDom = qRaw => {
+          const q = String(qRaw || '').trim().toLowerCase();
+          let shown = 0;
+          for (const el of grid.children) {
+            const hay = String(el.dataset.searchText || '');
+            const hit = !q || hay.includes(q);
+            el.hidden = !hit;
+            if (hit) shown += 1;
+          }
+          emptySearchEl.hidden = shown > 0;
+        };
+
+        if (heldItems.length >= 4 || bagHeldSearch) {
+          const sWrap = node('div', 'bag-search-wrap');
+          const sInput = node('input', 'bag-search-input');
+          sInput.type = 'search';
+          sInput.placeholder = '按名称、效果或偏好角色筛选…';
+          sInput.value = bagHeldSearch;
+          const sClear = node('button', 'bag-search-clear', '×');
+          sClear.type = 'button';
+          sClear.setAttribute('aria-label', '清空筛选');
+          sClear.hidden = !bagHeldSearch;
+          sInput.oninput = () => {
+            bagHeldSearch = sInput.value;
+            sClear.hidden = !bagHeldSearch;
+            applyHeldSearchDom(bagHeldSearch);
+          };
+          sClear.onclick = () => {
+            bagHeldSearch = '';
+            sInput.value = '';
+            sClear.hidden = true;
+            applyHeldSearchDom('');
+            sInput.focus();
+          };
+          sWrap.append(sInput, sClear);
+          pane.append(sWrap);
+        }
+
+        for (const item of visibleByCat) grid.append(renderItemCard(item));
+        applyHeldSearchDom(bagHeldSearch);
+        pane.append(grid, emptySearchEl);
       } else {
         const emptyHeld = node('section', 'empty-card');
         emptyHeld.append(icon('bag'), node('p', '', '当前没有随身道具，可在系统商城兑换或完成委托获取'));
@@ -11110,9 +11361,56 @@
       pane.append(shopCta);
     } else if (subKey === 'keepsakes') {
       if (keepsakes.length) {
-        const kGrid = node('section', 'item-grid');
-        for (const ks of keepsakes) kGrid.append(renderKeepsakeCard(ks));
-        pane.append(kGrid);
+        const ownerCounts = { all: keepsakes.length };
+        for (const ks of keepsakes) {
+          const own = String(ks.owner || '');
+          if (own) ownerCounts[own] = (ownerCounts[own] || 0) + 1;
+        }
+        const ownersPresent = PEOPLE.filter(n => ownerCounts[n] > 0);
+        if (activeKeepsakeOwner !== 'all' && !ownerCounts[activeKeepsakeOwner]) {
+          activeKeepsakeOwner = 'all';
+        }
+        if (ownersPresent.length >= 2) {
+          const oBar = node('div', 'bag-filter-bar');
+          for (const [ok, olabel] of [['all', '全部'], ...ownersPresent.map(n => [n, n])]) {
+            const ob = node('button', 'bag-filter-pill' + (activeKeepsakeOwner === ok ? ' is-active' : ''));
+            ob.type = 'button';
+            ob.append(node('span', '', olabel), node('em', '', String(ownerCounts[ok] || 0)));
+            ob.onclick = () => {
+              haptic(6);
+              activeKeepsakeOwner = ok;
+              keepsakeConfirmDiscardId = '';
+              renderWorld(true);
+            };
+            oBar.append(ob);
+          }
+          pane.append(oBar);
+        }
+
+        const filteredKs = activeKeepsakeOwner === 'all'
+          ? keepsakes
+          : keepsakes.filter(k => k.owner === activeKeepsakeOwner);
+        const activeKs = filteredKs.filter(k => !k.sealed);
+        const sealedKs = filteredKs.filter(k => Boolean(k.sealed));
+
+        if (activeKs.length) {
+          const kGrid = node('section', 'item-grid');
+          for (const ks of activeKs) kGrid.append(renderKeepsakeCard(ks));
+          pane.append(kGrid);
+        } else {
+          const emptyActKs = node('section', 'empty-card');
+          emptyActKs.append(icon('bag'), node('p', '', '当前展示区暂无珍藏，已封存物件收在下方密盒中'));
+          pane.append(emptyActKs);
+        }
+
+        if (sealedKs.length) {
+          const vault = node('details', 'settlement-details keepsake-sealed-vault');
+          vault.append(node('summary', '', '📦 密盒封存区（' + sealedKs.length + ' 件 · 不占舞台快捷栏与上下文） ▾'));
+          const sGrid = node('section', 'item-grid');
+          for (const ks of sealedKs) sGrid.append(renderKeepsakeCard(ks));
+          vault.append(sGrid);
+          pane.append(vault);
+        }
       } else {
         const emptyKs = node('section', 'empty-card');
         emptyKs.append(icon('bag'), node('p', '', '尚未收录私密珍藏，在剧情中暗中留存或由对方交出的贴身物件会收录于此'));
@@ -12518,6 +12816,9 @@
     return JSON.stringify({
       tab: activeHubTab,
       bagSub: activeBagSubTab,
+      bagHeldCat: activeBagHeldCat,
+      ksOwner: activeKeepsakeOwner,
+      ksConfirm: keepsakeConfirmDiscardId,
       shopShelf: activeShopShelf,
       shopCat: activeShopCat,
       shopFilter: activeShopFilter,

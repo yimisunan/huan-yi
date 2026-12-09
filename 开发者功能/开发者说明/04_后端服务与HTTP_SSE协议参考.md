@@ -132,6 +132,8 @@
 | 21 | `POST` | `/api/story/task/claim` | Client | `{request_id, base_revision, save_epoch}` | 确定性 0 体力按 FIFO 顺序领取 `tasks.pending_items` 队列队首待发奖励（经 `normalize_task_reward_fields()` 实体化清洗）入囊 |
 | 21a | `POST` | `/api/story/item/combine` | Client | `{request_id, base_revision, save_epoch, base_item_id, material_item_id, custom_name?, fusion_hint?, fusion_model_target?}` | 0 体力三阶段无锁 AI 融合：释放锁调用副模型（默认）或主模型推演新道具名、描述、用途与合规新 `buff:`（品级至多 `+1` 档封顶 `T4`、强校验防修改器禁区并自动重试 1 次），通过后 2PC WAL 落盘；任何失败直接报错且**绝不消耗材料** |
 | 21b | `POST` | `/api/story/item/rename` | Client | `{request_id, base_revision, save_epoch, item_id, new_name}` | 确定性 0 体力 2PC WAL 轻量重命名活跃仓库道具（1～20 字净名，便于整理旧档长名） |
+| 21c | `POST` | `/api/story/item/discard` | Client | `{request_id, base_revision, save_epoch, item_id, quantity?}` | 确定性 0 体力 2PC WAL 清理/丢弃活跃随身道具（部分扣量或整组归档 `已丢弃`，清理宿主上限器物时自动重算并夹紧体力） |
+| 21d | `POST` | `/api/story/keepsake/manage` | Client | `{request_id, base_revision, save_epoch, keepsake_id, action}` | 确定性 0 体力 2PC WAL 管理私密珍藏（`discard` 毁迹丢弃 / `seal` 密盒封存 / `unseal` 取出），自动重算宿主癖好并联动编译过滤 |
 | 22 | `POST` | `/api/story/passive/upgrade` | Client | `{request_id, base_revision, save_epoch, target}` | 确定性 0 体力将目标女主被动升阶 `Lv.N→Lv.(N+1)`（`20/50/90/150 EXP`，升 Lv.4 即刻按 `0.7` 夹紧羞耻上限并奖 `+1` 魅力） |
 | 23 | `POST` | `/api/story/skill/unlock` | Client | `{request_id, base_revision, save_epoch, skill_id}` | 确定性 0 体力解锁 4 项宿主全局专长（`biz_mastery`/`social_insight`/`stealth_cover`/`vitality_pacing`，兼容旧别名 `biz_radar`/`biz_leverage_plus` 自动归一至 `biz_mastery`，解锁同步奖 `+1` 魅力） |
 | 24 | `POST` | `/api/story/intel/acquire` | Client | `{request_id, base_revision, save_epoch, intel_id}` | 确定性 0 体力获取一次性商业情报 |

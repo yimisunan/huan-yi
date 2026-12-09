@@ -2050,6 +2050,16 @@ class StoryService:
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'item_rename'})
         return {**result, 'snapshot': self.interaction_snapshot()}
 
+    def discard_item(self, body):
+        result = sp.discard_item(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'item_discard'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
+    def manage_keepsake(self, body):
+        result = sp.manage_keepsake(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'keepsake_manage'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
     def upgrade_passive(self, body):
         result = sp.upgrade_passive_skill(self, body)
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'passive_upgrade'})
@@ -3744,6 +3754,14 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/item/rename')
     def item_rename():
         return jsonify(service.rename_item(body()))
+
+    @app.post('/api/story/item/discard')
+    def item_discard():
+        return jsonify(service.discard_item(body()))
+
+    @app.post('/api/story/keepsake/manage')
+    def keepsake_manage():
+        return jsonify(service.manage_keepsake(body()))
 
     @app.post('/api/story/passive/upgrade')
     def passive_upgrade():

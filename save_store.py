@@ -351,6 +351,7 @@ def normalize_keepsake_dict(raw, fallback_id='KS-001'):
         'location': str(raw.get('location') or '').strip()[:24],
         'clock': str(raw.get('clock') or '').strip()[:24],
         'owner_aware': bool(raw.get('owner_aware', method in ('taken_intimate', 'gifted'))),
+        'sealed': bool(raw.get('sealed', False)),
         'desc': str(raw.get('desc') or '').strip()[:80],
         'interactions': max(0, _parse_int(raw.get('interactions'), 0)),
     }
@@ -2645,7 +2646,7 @@ def render_memory_txt(state, mem_layers):
             lines.append('  女主暗流：' + ' | '.join(ih_active))
         if ks_list:
             ks_rows = [
-                f"{k['id']}·{format_keepsake_display_name(k.get('owner', ''), k.get('name', ''))}({KEEPSAKE_METHOD_LABELS.get(k.get('method', ''), '留存')}/{KEEPSAKE_CONDITION_LABELS.get(k.get('condition', ''), '余香')}/{'失主已知' if k.get('owner_aware') else '失主未觉'})"
+                f"{k['id']}·{format_keepsake_display_name(k.get('owner', ''), k.get('name', ''))}({KEEPSAKE_METHOD_LABELS.get(k.get('method', ''), '留存')}/{KEEPSAKE_CONDITION_LABELS.get(k.get('condition', ''), '余香')}/{'失主已知' if k.get('owner_aware') else '失主未觉'}{'/已封存' if k.get('sealed') else ''})"
                 for k in ks_list[-24:]
             ]
             lines.append('  私密贴身珍藏：' + '；'.join(ks_rows))

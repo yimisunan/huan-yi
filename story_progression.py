@@ -6030,6 +6030,136 @@ def rename_item(service, body):
             shutil.rmtree(stage)
 
 
+def discard_item(service, body):
+    """Deterministic zero-stamina, zero-LLM 2PC WAL discard/cleanup of an owned active backpack item (partial or full stack)."""
+    with service.store._locked():
+        guard = _guard_deterministic_tx(
+            service, body,
+            {'request_id', 'base_revision', 'save_epoch', 'item_id'},
+            '清理随身道具',
+            optional_keys={'quantity'},
+        )
+        if guard['replayed']:
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        item_id = str(body.get('item_id') or '').strip()
+        if not re.fullmatch(r'ITEM-\d+', item_id):
+            raise rr.RoundError('道具编号无效')
+        req_qty = body.get('quantity')
+        if req_qty is not None:
+            rr._integer(req_qty, 'discard_item.quantity', 1)
+        files = guard['files']
+        stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
+        try:
+            for name, raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            active = st_obj['items']['active']
+            idx = next((i for i, it in enumerate(active) if it.get('id') == item_id), None)
+            if idx is None:
+                raise rr.RoundError('未找到该随身道具')
+            cur_it = save_store.normalize_item_dict(active[idx])
+            cur_qty = max(1, int(cur_it.get('quantity', 1) or 1))
+            drop_qty = cur_qty if req_qty is None else min(cur_qty, max(1, int(req_qty)))
+            runtime = state(service.root, files) if enabled(service.root) else {'clock': None}
+            clock_str = _clock_label(runtime)
+            stamp = (clock_str + ' - ') if clock_str else ''
+            note = f"{stamp}主动清理丢弃×{drop_qty}" if drop_qty > 1 else f"{stamp}主动清理丢弃"
+            prev_rec = str(cur_it.get('usage_record') or '').strip()
+            merged_rec = f"{prev_rec} / {note}" if (prev_rec and prev_rec != '无') else note
+            if drop_qty >= cur_qty:
+                removed = copy.deepcopy(active.pop(idx))
+                removed['status'] = '已丢弃'
+                removed['remaining_turns'] = None
+                removed['remaining'] = '无'
+                removed['usage_record'] = merged_rec
+                st_obj['items'].setdefault('history', []).insert(0, save_store.normalize_item_dict(removed))
+                rem_qty = 0
+            else:
+                cur_it['quantity'] = cur_qty - drop_qty
+                cur_it['usage_record'] = merged_rec
+                active[idx] = cur_it
+                rem_qty = cur_it['quantity']
+            # 若清理的是宿主法则上限器物，同步重算宿主体力上限并夹紧当前体力，防越界
+            base_max = int(config(service.root)['resource']['maximum']) if enabled(service.root) else 100
+            prof_after = save_store.compute_host_stamina_profile(st_obj, base_max=base_max)
+            sta_max_after = int(prof_after['stamina_max'])
+            cur_sta = int(st_obj['panels']['系统宿主'].get('体力', 0) or 0)
+            sta_after = min(sta_max_after, cur_sta)
+            st_obj['panels']['系统宿主']['体力'] = sta_after
+            save_store.save_bundle(stage, st_obj, layers)
+            receipt = _publish_deterministic_stage(service, guard, stage, {
+                'kind': 'item_discard',
+                'item_id': item_id,
+                'item_name': cur_it['name'],
+                'discarded_qty': drop_qty,
+                'remaining_qty': rem_qty,
+                'stamina_max_after': sta_max_after,
+                'stamina_after': sta_after,
+            })
+            return {'status': 'committed', 'receipt': receipt, 'replayed': False}
+        finally:
+            shutil.rmtree(stage)
+
+
+def manage_keepsake(service, body):
+    """Deterministic zero-stamina, zero-LLM 2PC WAL keepsake management: discard / seal / unseal."""
+    with service.store._locked():
+        guard = _guard_deterministic_tx(
+            service, body,
+            {'request_id', 'base_revision', 'save_epoch', 'keepsake_id', 'action'},
+            '管理私密珍藏',
+        )
+        if guard['replayed']:
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        ks_id = str(body.get('keepsake_id') or '').strip()
+        if not re.fullmatch(r'KS-\d+', ks_id):
+            raise rr.RoundError('私密珍藏编号无效')
+        act = str(body.get('action') or '').strip().lower()
+        if act not in ('discard', 'seal', 'unseal'):
+            raise rr.RoundError('不支持的珍藏管理方式（仅支持 discard / seal / unseal）')
+        files = guard['files']
+        stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
+        try:
+            for name, raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            engine = rr._engine(service.root, stage)
+            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            intl = st_obj.setdefault('intimate', save_store.default_intimate())
+            ks_list = intl.setdefault('keepsakes', [])
+            idx = next((i for i, it in enumerate(ks_list) if isinstance(it, dict) and it.get('id') == ks_id), None)
+            if idx is None:
+                raise rr.RoundError('该私密珍藏不存在或已处理')
+            ks = copy.deepcopy(ks_list[idx])
+            if act == 'discard':
+                ks_list.pop(idx)
+                sealed_after = False
+            elif act == 'seal':
+                ks['sealed'] = True
+                ks_list[idx] = ks
+                sealed_after = True
+            else:
+                ks['sealed'] = False
+                ks_list[idx] = ks
+                sealed_after = False
+            hp = intl.setdefault('host_phys', save_store.default_host_phys())
+            if hasattr(engine, 'derive_host_fetishes'):
+                hp['fetishes'] = engine.derive_host_fetishes(intl.get('body_dev'), ks_list)
+            save_store.save_bundle(stage, st_obj, layers)
+            receipt = _publish_deterministic_stage(service, guard, stage, {
+                'kind': 'keepsake_manage',
+                'action': act,
+                'keepsake_id': ks_id,
+                'owner': str(ks.get('owner') or ''),
+                'name': str(ks.get('name') or ''),
+                'sealed': sealed_after,
+            })
+            return {'status': 'committed', 'receipt': receipt, 'replayed': False}
+        finally:
+            shutil.rmtree(stage)
+
+
 def upgrade_passive_skill(service,body):
     """Deterministic zero-stamina, zero-LLM passive Lv.0->Lv.4 EXP unlock for one heroine."""
     with service.store._locked():

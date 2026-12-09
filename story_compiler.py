@@ -1716,8 +1716,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             sp_parts.append('女主间暗流：' + '、'.join(ih_hot))
         notes.append('空间与私密态势：' + '；'.join(sp_parts) + '。')
 
-    # 私密贴身收藏态势（优先在场角色藏品，同时若玩家明确提及场外藏品/衣物也一并带出，守知情隔离）
-    ks_list = [k for k in (intl.get('keepsakes') or []) if isinstance(k, dict) and k.get('name')]
+    # 私密贴身收藏态势（跳过已封存归箱项；优先在场角色藏品，同时若玩家明确提及场外藏品/衣物也一并带出，守知情隔离）
+    ks_list = [k for k in (intl.get('keepsakes') or []) if isinstance(k, dict) and k.get('name') and not k.get('sealed')]
     if ks_list:
         onstage_ks = [k for k in ks_list if k.get('owner') in cast]
         offstage_ks = [k for k in ks_list if k.get('owner') not in cast]
@@ -3685,7 +3685,7 @@ def _compact_intimate_for_settlement(intl, cast):
     keepsakes_out = [
         {k: ks[k] for k in ('id', 'owner', 'name', 'kind', 'method', 'condition', 'owner_aware') if k in ks}
         for ks in (intl.get('keepsakes') or ())
-        if isinstance(ks, dict)
+        if isinstance(ks, dict) and not ks.get('sealed')
     ]
     raw_ih = intl.get('inter_heroine') if isinstance(intl.get('inter_heroine'), dict) else {}
     ih_hot = {k: int(v) for k, v in raw_ih.items() if int(v or 0) > 0}
