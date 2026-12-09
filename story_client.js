@@ -332,6 +332,7 @@
     return null;
   }
   let bagPickerState = null;
+  const bagExpandedIds = new Set();
   let justAcquiredItemId = '';
   let justAcquiredTimer = 0;
   let shopForgeState = {
@@ -9948,10 +9949,25 @@
 
     const renderItemCard = item => {
       const pg = w.progression;
-      const card = node('article', 'item-card' + (justAcquiredItemId && item.id === justAcquiredItemId ? ' is-just-acquired' : ''));
+      const justAcquired = !!(justAcquiredItemId && item.id === justAcquiredItemId);
+      const isExpanded = (item.id && bagExpandedIds.has(item.id)) || bagPickerState?.itemId === item.id || justAcquired;
+      const card = node('article', 'item-card' + (isExpanded ? '' : ' is-collapsed') + (justAcquired ? ' is-just-acquired' : ''));
       if (item.id) card.dataset.itemId = item.id;
       const top = node('div', 'item-card-top');
-      top.append(node('span', 'item-card-name', item.name), node('span', 'item-qty-pill', '× ' + item.quantity));
+      const toggleBtn = node('button', 'item-card-toggle', isExpanded ? '收起 ▴' : '详情 ▾');
+      toggleBtn.type = 'button';
+      toggleBtn.setAttribute('aria-expanded', String(isExpanded));
+      toggleBtn.onclick = () => {
+        haptic(6);
+        const nowCollapsed = card.classList.toggle('is-collapsed');
+        toggleBtn.textContent = nowCollapsed ? '详情 ▾' : '收起 ▴';
+        toggleBtn.setAttribute('aria-expanded', String(!nowCollapsed));
+        if (item.id) {
+          if (nowCollapsed) bagExpandedIds.delete(item.id);
+          else bagExpandedIds.add(item.id);
+        }
+      };
+      top.append(node('span', 'item-card-name', item.name), node('span', 'item-qty-pill', '× ' + item.quantity), toggleBtn);
       card.append(top);
 
       const tags = node('div', 'item-tags');
@@ -9962,36 +9978,38 @@
       const usageMode = item.usage_mode || item.fields?.['使用模式']
         || (staminaMatch ? 'consumable_host' : (/^(?:deploy_device|device):(camera_pro|camera|audio|aroma)$/.test(eff) ? 'deployable_device' : (canGift ? 'gift' : 'reusable_tool')));
 
-      tags.append(node('span', 'item-tag', status));
+      const addTag = (cls, text, minor) => tags.append(node('span', 'item-tag' + (cls ? ' ' + cls : '') + (minor ? ' is-minor' : ''), text));
+      // 「仓库中 / 持有」是随身页的默认状态，不再占一格标签；其他状态（如已交付）才显示
+      if (!['仓库中', '持有'].includes(status)) addTag('', status, true);
       if (USAGE_MODE_LABELS[usageMode]) {
-        tags.append(node('span', 'item-tag' + (usageMode === 'deployable_device' ? ' is-device' : ''), USAGE_MODE_LABELS[usageMode]));
+        addTag(usageMode === 'deployable_device' ? 'is-device' : '', USAGE_MODE_LABELS[usageMode], false);
       } else if (item.fields?.['类型']) {
-        tags.append(node('span', 'item-tag', item.fields['类型']));
+        addTag('', item.fields['类型'], true);
       }
       if (Array.isArray(item.fused_from) && item.fused_from.length) {
-        tags.append(node('span', 'item-tag is-fused', '✦ 融合改装'));
+        addTag('is-fused', '✦ 融合改装', false);
       } else if (String(item.fields?.['备注'] || '').startsWith('委托奖励')) {
-        tags.append(node('span', 'item-tag', '委托奖励'));
+        addTag('', '委托奖励', true);
       }
       const prefText = Array.isArray(item.preferred_by) && item.preferred_by.length
         ? item.preferred_by.join(' / ')
         : String(item.fields?.['偏好对象'] || '').trim();
       if (prefText) {
-        tags.append(node('span', 'item-tag is-effect', '💝 偏好：' + prefText));
+        addTag('is-effect', '💝 偏好：' + prefText, true);
       }
       if (item.remaining_turns !== null && item.remaining_turns !== undefined) {
-        tags.append(node('span', 'item-tag is-timer', '剩余 ' + item.remaining_turns + ' 行动'));
+        addTag('is-timer', '剩余 ' + item.remaining_turns + ' 行动', false);
       } else if (item.fields?.['剩余时效'] && !['无', ''].includes(item.fields['剩余时效'])) {
-        tags.append(node('span', 'item-tag is-timer', '剩余 ' + item.fields['剩余时效']));
+        addTag('is-timer', '剩余 ' + item.fields['剩余时效'], false);
       }
       if (item.fields?.['使用对象'] && !['', '无', '未使用'].includes(item.fields['使用对象'])) {
-        tags.append(node('span', 'item-tag', '对象：' + item.fields['使用对象']));
+        addTag('', '对象：' + item.fields['使用对象'], true);
       }
       const effLabel = describeSystemEffect(eff, usageMode);
       if (effLabel) {
-        tags.append(node('span', 'item-tag is-effect', effLabel));
+        addTag('is-effect', effLabel, false);
       }
-      card.append(tags);
+      if (tags.children.length) card.append(tags);
 
       if (item.fields?.['描述']) {
         const cleanDesc = String(item.fields['描述']).replace(/。{2,}/g, '。');
@@ -10025,6 +10043,7 @@
               $('worldDialog').close();
               await enqueue('使用恢复道具 ' + item.id + ' ×' + maxUseRec, { code: 'use_recovery_item', item_id: item.id, quantity: maxUseRec });
             };
+            multiBtn.classList.add('is-secondary');
             acts.append(multiBtn);
           }
         }
@@ -10062,6 +10081,7 @@
             bagPickerState = isOpen ? null : { mode: 'gift', itemId: item.id, recipient: castHere[0], qty: 1 };
             renderWorld(true);
           };
+          if (acts.children.length) giftBtn.classList.add('is-secondary');
           acts.append(giftBtn);
         }
         if (!staminaMatch && (heldItems || []).some(o => o && o.id !== item.id && !/^host_stamina:/.test(String(o.fields?.['系统效果'] || '')) && o.usage_mode !== 'deployable_device')) {
@@ -10074,6 +10094,7 @@
             bagPickerState = isOpen ? null : { mode: 'combine', itemId: item.id, materialId: '', customName: '' };
             renderWorld(true);
           };
+          fuseBtn.classList.add('is-secondary');
           acts.append(fuseBtn);
         }
         const isRenOpen = bagPickerState?.itemId === item.id && bagPickerState?.mode === 'rename';
@@ -10085,6 +10106,7 @@
           bagPickerState = isRenOpen ? null : { mode: 'rename', itemId: item.id, newName: String(item.name || '').slice(0, 20) };
           renderWorld(true);
         };
+        renBtn.classList.add('is-secondary');
         acts.append(renBtn);
 
         if (acts.children.length) card.append(acts);

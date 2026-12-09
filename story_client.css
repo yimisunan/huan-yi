@@ -2258,6 +2258,14 @@ html[data-theme="ivory"] .hub-tab[aria-selected="true"] { background: #2b241d; c
 .item-tag.is-soldout { color: var(--crimson); border-color: rgba(208, 97, 97, 0.35); background: var(--crimson-soft); }
 .item-desc { margin: 0; font-size: 12px; line-height: 1.58; color: var(--ink-soft); }
 .item-card-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 2px; }
+.item-card-name { flex: 1; min-width: 0; }
+.item-card-toggle { flex-shrink: 0; border: 0; background: transparent; color: var(--muted); font-size: 11px; padding: 3px 4px; border-radius: 7px; cursor: pointer; }
+.item-card-toggle:hover, .item-card-toggle:focus-visible { color: var(--gold-bright); }
+/* 随身页卡片折叠：默认只留 名称/数量/关键标签/一行描述/主操作，点「详情」展开全部 */
+.item-card.is-collapsed { gap: 5px; padding: 10px 13px; }
+.item-card.is-collapsed .item-tag.is-minor,
+.item-card.is-collapsed .item-card-actions > .is-secondary { display: none; }
+.item-card.is-collapsed .item-desc { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); }
 .bag-batch-tray { display: grid; gap: 8px; margin-bottom: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(214, 178, 120, 0.42); background: rgba(214, 178, 120, 0.08); }
 .bag-batch-tray-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--gold-bright, var(--gold)); }
 .bag-batch-tray-pills { display: flex; flex-wrap: wrap; gap: 6px; }
