@@ -522,6 +522,11 @@ def _visual_dir_sig(image_root):
             if entry.name.startswith(('.', '_')) or not entry.is_dir():
                 continue
             sig.append((entry.name, entry.stat().st_mtime_ns))
+            for f in sorted(entry.iterdir(), key=lambda p: p.name):
+                if f.name.startswith(('.', '_')) or not f.is_file():
+                    continue
+                fst = f.stat()
+                sig.append((entry.name, f.name, fst.st_mtime_ns, fst.st_size))
         return tuple(sig)
     except OSError:
         return None
