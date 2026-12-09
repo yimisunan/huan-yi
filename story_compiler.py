@@ -1142,7 +1142,8 @@ def _collect_view_passive_auras(state, cast_names, location=''):
             for h in sorted(cast_set):
                 _bump(h, 1, f"{dname}(同室扩香L1)")
 
-    # 2. Delivered permanent aura keepsakes
+    # 2. Delivered permanent aura keepsakes (same wearable slot uses latest delivered only)
+    seen_wearable_slots = set()
     for dit in list((w_sc or {}).get('delivered_items') or (state or {}).get('delivered_items') or []):
         if not isinstance(dit, dict):
             continue
@@ -1152,6 +1153,12 @@ def _collect_view_passive_auras(state, cast_names, location=''):
         eff_d = str(dit.get('system_effect') or (dit.get('fields') or {}).get('系统效果') or '').strip()
         ma = re.fullmatch(r'aura:([^:\r\n|]{2,12}):(L[1-2]):([^:\r\n|]{4,60})', eff_d)
         if ma:
+            wslot = ic.wearable_aura_slot(dit)
+            if wslot:
+                slot_key = (tgt, wslot)
+                if slot_key in seen_wearable_slots:
+                    continue
+                seen_wearable_slots.add(slot_key)
             alv = 2 if ma.group(2) == 'L2' else 1
             dname = str(dit.get('name') or ma.group(1)).strip()
             cues.append(f"{tgt}常置/随身「{dname}」（{ma.group(1)}：{ma.group(3)}）")
@@ -1746,7 +1753,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             a_lbl = '失主已知' if k.get('owner_aware') else '失主未觉'
             d_txt = str(k.get('desc') or '').strip()[:36]
             tail = f'·{d_txt}' if d_txt else ''
-            ks_parts.append(f"{k.get('id', '')}·{k.get('owner', '')}的{k.get('name', '')}[{m_lbl}/{c_lbl}/{a_lbl}{tail}]")
+            ks_parts.append(f"{k.get('id', '')}·{save_store.format_keepsake_display_name(k.get('owner', ''), k.get('name', ''))}[{m_lbl}/{c_lbl}/{a_lbl}{tail}]")
         ks_txt = '、'.join(ks_parts)
         notes.append(f'宿主私密珍藏（随身暗藏，未主动出示前严禁失主凭空撞破；若偷藏且失主在场可自然流露一丝丢件微惑）：{ks_txt}。')
 
@@ -2411,11 +2418,12 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
             ('吊带滑肩/36D深沟', re.compile(r'吊带|肩带'), re.compile(r'滑|36D|深沟|抽褶')),
             ('碎发贴颈/腕骨颜料', re.compile(r'碎发|后颈|腕骨'), re.compile(r'贴|颜料|炭灰')),
             ('耳根/耳垂泛红', re.compile(r'耳根|耳尖|耳垂'), re.compile(r'红|粉|烫')),
+            ('发夹/乌发勾进袖扣', re.compile(r'发夹|银发夹|鬓发|发簪'), re.compile(r'袖扣|衣扣|勾住|勾进|勾死|缠死')),
         )
         repeated_motifs = []
         for label, rx_a, rx_b in _sensual_motif_clusters:
             hit_turns = 0
-            for turn in recent_turns[-3:]:
+            for turn in recent_turns[-4:]:
                 na_blob = '\n'.join(
                     str(m.get('text') or '')
                     for m in (turn.get('messages') or ())
@@ -2427,8 +2435,22 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
                 repeated_motifs.append(label)
         if repeated_motifs:
             parts.append(
-                f'近两幕反复写了同套感官比喻[{" / ".join(repeated_motifs[:2])}]，本幕请切换全新部位或改写体温、触感、气味、衣料声响与神态反差，避免近似句式复读。'
+                f'近几幕反复写了同套桥段或感官比喻[{" / ".join(repeated_motifs[:2])}]，本幕请切换全新部位或改写体温、触感、气味、衣料声响与神态反差，严禁复用同款意外或近似句式。'
             )
+
+    # 13. Game-mechanics counter/turn jargon leak detector (e.g. "憋了整整十二轮" / "第几回合")
+    _meta_turn_re = re.compile(r'(?:整整|连续|憋了|忍了|已经|足足|第)\s*[一二三四五六七八九十两几\d]+\s*(?:轮|回合)|[一二三四五六七八九十\d]+轮(?:硬生生|下来|以来)')
+    meta_leaks = []
+    for turn in last2:
+        for m in (turn.get('messages') or ()):
+            if isinstance(m, dict) and isinstance(m.get('text'), str):
+                for mh in _meta_turn_re.findall(m['text']):
+                    if mh not in meta_leaks:
+                        meta_leaks.append(mh)
+    if meta_leaks:
+        parts.append(
+            f'近幕正文漏出机制轮次词[{"/".join(meta_leaks[:2])}]，本幕[N]/[A]/[T]/[D]一律改用自然时间体感（如「大半个上午/这么久/接连几次」），严禁把回合/轮次写进正文或心声。'
+        )
 
     # 13. Maternal-obsession anti-checklist cooldown radar (prevents repetitive grudge/obsession monologues when with Shen Zhiyun)
     if '沈知韫' in set(current_cast or ()) and len(last2) >= 2:
@@ -3507,7 +3529,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         body_sensory_now = bool(_PLAYER_BODY_SENSORY_RE.search(action_blob))
         action_embodiment_now = bool(body_sensory_now or _PLAYER_ACTION_EMBODIMENT_RE.search(action_blob))
         intimate_voice_cue = (
-            '亲密[D:]须边喘边说、把轻哼/抽气揉进词句缝隙，跨句号续句须重挂气喘/呻吟持续标签，严禁前句呻吟后句平静或用[pause]断气；'
+            '亲密[D:]须边喘边说、把轻哼/抽气揉进词句缝隙，跨句号与感叹号(。/！)续句开头同样须重挂气喘/呻吟持续标签，严禁前句呻吟后句平静或用[pause]断气；'
             if intimate_active_now else ''
         )
         if cast:
@@ -3532,11 +3554,33 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             acting_anchor = ''
         if intimate_active_now:
             tier_c = intl_now.get('active_costs') or sp.COSTS
+            hp_now_d = intl_now.get('host_phys') if isinstance(intl_now.get('host_phys'), dict) else {}
+            att_now_d = intl_now.get('attire') if isinstance(intl_now.get('attire'), dict) else {}
+            dir_now_d = (state or {}).get('director') if isinstance((state or {}).get('director'), dict) else {}
+            any_tidied_after_release = bool(
+                int(hp_now_d.get('session_releases') or 0) >= 1
+                and any(
+                    str((att_now_d.get(h) or {}).get('state') or '') in ('neat', 'wet')
+                    for h in heroines_here
+                )
+            )
+            any_blackout_here = False
+            panel_map_d = _parse_panel_map((state or {}).get('panels') or [])
+            for h in heroines_here:
+                st_str = str((panel_map_d.get(h) or {}).get('体力', '100'))
+                st_m = re.match(r'-?\d+', st_str)
+                if st_m and int(st_m.group(0)) <= 15:
+                    any_blackout_here = True
+            long_scene_exit = int(dir_now_d.get('scene_turns') or 0) >= 12
+            aftercare_exit_cue = (
+                '【事后收束出口】当前已完成释放整理或目标体倦临近外部事务，A档须提供自然收束亲密态、切回手头要务或转场[MOVE:登记地点]的体面出口，避免三项选项全困在原地亲密循环。'
+                if (any_tidied_after_release or any_blackout_here or long_scene_exit) else ''
+            )
             decision_clause = (
                 f'文末完整单行---DECISION---后接PROMPT:与亲密节奏三档A:/B:/C:（当前处于亲密进行态，严禁强切回无关日常客套）：'
-                f'A=缓拍温存/耳语挑逗/喘息照料({tier_c["A"]}体力)；'
+                f'A=缓拍温存/耳语挑逗/喘息照料或事后收束({tier_c["A"]}体力)；'
                 f'B=肢体加深/换姿换区/动用情趣道具({tier_c["B"]}体力)；'
-                f'C=强势压制/破防升级/高烈度冲刺({tier_c["C"]}体力)。{multi_hint}'
+                f'C=强势压制/破防升级/高烈度冲刺({tier_c["C"]}体力)。{aftercare_exit_cue}{multi_hint}'
             )
         else:
             decision_clause = f'文末完整单行---DECISION---后接PROMPT:与A:/B:/C:三项互异抉择。{multi_hint}'
@@ -3832,23 +3876,22 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '日常态(intimate_mode=false)A/B禁C烈度_*；亲密态(intimate_mode=true)A仍禁C烈度_*，B按正文允许C烈度_轻度/中度（深度/重度仍须C档）。'
             'custom按实际判A/B/C；system固定SYSTEM。严禁口算数值。\n'
             '3. 事件与依据：events含group/target/tags/evidence（仅白名单原名）；'
-            'evidence须为foreground_messages某条text逐字子串（含｛表层｜潜台词｝可引原串或表层，禁改字/引decision；kind=="thought"仅可佐证心理状态变化，严禁把未说出口的[T:]当作公开口头表态、目击/vigilance/sleep/intel/items/body_acts或阻止侵犯_成功的外显证据）；'
+            'evidence须为foreground_messages某条text逐字子串（含｛表层｜潜台词｝可引原串或表层，禁改字/引decision；kind=="thought"仅佐证心理变化，禁作公开表态/目击/vigilance/sleep/intel/items/body_acts或阻止侵犯_成功外显依据）；'
             'host_events的target固定"系统宿主"（优雅掌控_魅力精进每场景限1次）；'
-            '【监视目标防错铁律】vigilance_events的target限被监视者("沈知韫"/"苏婉青"/"徐念薇"/"徐志北")，严禁填"徐承邺"；无警惕变化时省略；'
-            'shame/depravity/ds/affection严禁填徐承邺（死亡查岗_沉沦期填在场女主）；inspect_deployed时允许对remote_cast结算自慰_暗中纾解/堕落_私密自渎/意外撞破_私密自渎，其余target须在场。目标体力<=15且无括号强行授权禁C烈度_深度/重度。SYSTEM禁附事件/任务/物品。'
-            '「首次」「深度操控_首次」「内射_首次核爆」「同质化免疫_回合2/3」「小憩单日限次」「失眠防叠加」「状态_空耗惩罚」「生理_危险期」均由后端自动派生拦截，只需标注基础事件。'
-            '【日常礼仪防误标】正常母子/姐弟礼仪照料、拢衣挪椅、发夹衣角意外勾挂、社交微窘耳红或主角单方面视觉吸引/不受控生理起反应（无实际越界触碰）一律禁打心理破冰_暧昧试探/C烈度_*/刺激_物理/欲拒还迎_嘴硬心软。'
+            'vigilance_events的target限被监视者("沈知韫"/"苏婉青"/"徐念薇"/"徐志北")禁填"徐承邺"；无警惕变化省略；'
+            'shame/depravity/ds/affection禁填徐承邺（死亡查岗_沉沦期填在场女主）；inspect_deployed允对remote_cast结算自慰_暗中纾解/堕落_私密自渎/意外撞破_私密自渎，余target须在场。目标体力<=15且无括号强行授权禁C烈度_深度/重度。SYSTEM禁附事件/任务/物品。'
+            '「首次」「深度操控_首次」「内射_首次核爆」「同质化免疫_回合2/3」「小憩单日限次」「失眠防叠加」「状态_空耗惩罚」「生理_危险期」均由后端派生拦截，只标基础事件。'
+            '【日常防误标】礼仪照料/拢衣挪椅/发夹衣角勾挂/社交耳红或主角单方面视觉生理反应（无越界触碰）禁打心理破冰_暧昧试探/C烈度_*/刺激_物理/欲拒还迎_嘴硬心软。'
             '多档标签判准速查（严禁自造白名单外标签）：'
-            '心理破冰_暧昧试探(仅羞耻>70且有主动言语撩拨，或B/C档发生带撩拨意味的敏感近触[如隔丝袜握足/贴触腕腰颈]并引发耳红发抖屏息心慌时打-1，纯礼仪照料与A档禁打)、'
-            'C烈度_轻度(挑逗/近压/非敏试探)、C烈度_中度(亲吻/隔衣贴合/轻敏触)、C烈度_深度(褪衣/敏带抚弄/口交，仅限C档)、C烈度_重度(性交/强破，仅限C档)；'
-            '高潮_轻度累积(敏感带爱抚/挑逗喘息发软)、高潮_中度累积(持续密集快感)、高潮_重度累积(临近绝顶痉挛)、触发高潮_绝顶清算(明确绝顶)；'
-            '刺激_视觉(凝视/暴露)、刺激_嗅觉(贴颈/体香)、刺激_听觉(耳语/喘息)、刺激_物理(仅已发生的明确色情/亲密抚触；日常A档、拢衣挪椅、发夹袖扣意外勾挂及将撞未撞/纯走光/礼貌递物扶人禁打)；'
-            '临界突破_魅力压迫(以气场魅力强势施压破欲望80瓶颈，常规门槛欲望≥70/高魅力放宽至≥60/体液锁定85高位亦可贯穿)、临界突破_心理羞辱(心理羞辱破欲望80瓶颈)；'
-            '解离保护(仅躯体被动承受且心理彻底断开的空洞解离态，区别于正常抗拒或半推半就)；'
-            '确诊怀孕(仅context.pregnancy_latent含该角色或面板已怀孕时可打，未受孕/无潜伏期严禁凭空打确诊怀孕)；'
-            '无意识被侵_苏醒发现(断电/昏迷被侵后苏醒察觉)、耻感反弹_苏醒(失守后清醒反扑愧疚)、外射_体表面部(体外射精仅计羞耻余韵不进受孕)；'
-            '消耗_轻微焦虑(心虚防备)、消耗_日常劳作(奔波劳作/失眠崩溃)、消耗_剧烈抗拒(剧烈挣扎拉扯)；'
-            'VIGILANCE（外地密室无来电/旁人严禁打目击确认或异常行迹）：目击确认(徐撞见)、证据实锤(物证影像)、异常行迹(查岗露馅/旁人外传)、眼线汇报(苏/旁人汇报)、'
+            '心理破冰_暧昧试探(羞耻>70主动撩拨或B/C带撩拨敏触引耳红心慌打-1，纯礼仪与A禁打)、'
+            'C烈度_轻度(挑逗/近压)、C烈度_中度(亲吻/隔衣贴合/轻敏触)、C烈度_深度(褪衣/敏带抚弄/口交，限C)、C烈度_重度(性交/强破，限C)；'
+            '高潮_轻度累积(敏带爱抚喘息)、高潮_中度累积(密集快感)、高潮_重度累积(临界摇摇欲坠/蓄势未泄)、触发高潮_绝顶清算(仅正文写实泄/喷水/潮吹才打，临界未泄禁打)；'
+            '刺激_视觉(凝视/暴露)、刺激_嗅觉(贴颈/体香)、刺激_听觉(耳语/喘息)、刺激_物理(仅明确亲密抚触；日常A/拢衣挪椅/发夹勾挂及将撞未撞/纯走光/礼貌递物扶人禁打)；'
+            '临界突破_魅力压迫(魅力施压破欲80，常规≥70/高魅≥60/体液锁85可贯穿)、临界突破_心理羞辱(羞辱破80)；'
+            '解离保护(空洞解离)；确诊怀孕(限潜伏期或已孕)；'
+            '无意识被侵_苏醒发现(断电苏醒察觉)、耻感反弹_苏醒(失守反扑)、外射_体表面部(体外不进受孕)；'
+            '消耗_轻微焦虑(心虚防备)、消耗_日常劳作(奔波/失眠)、消耗_剧烈抗拒(剧烈挣扎)；'
+            'VIGILANCE（外地密室无来电/旁人禁打目击确认/异常行迹）：目击确认(撞见)、证据实锤(物证)、异常行迹(露馅)、眼线汇报(汇报)、'
             '降警惕_轻度(缓疑)、降警惕_中度(圆场)、降警惕_深度(消痕)、合理解释(解释)、转移注意(引开)、无异常回合(平静)。\n'
             '4. conditions：付费action交完整7字段对象，intensity=category；对照context.prev_turn_brief判断action_changed与effective_progress（仅新线索/态度实变/明确约定/转场/有效事件判true，寒暄客套判false）；'
             'breakout_triggered仅在触发破局时填精确键名("破局_日常冗余"/"破局_模式重复"/"破局_社交淤积"/"破局_张力淤积")否则[]；SYSTEM写""。\n'
@@ -3856,26 +3899,26 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '6. memory：{"fact":"<=160字新因果或空串","anchor_ops":[],"chronicle_digest":""}。'
             'fact仅记有长期因果价值的新事实（禁换行、不复述pending_facts）；'
             'anchor_ops（<=3条，对照带私密/知情标的active_anchors维护，无变化[]）：'
-            '{"op":"add","kind":"promise|milestone|secret|clue|relationship","importance":1-5,"text":"<=100字","private_host":false,"known_by":["可选精准知情角色"]} / '
-            '{"op":"update","id":"A-号","text":"<=100字"} / {"op":"resolve","id":"A-号","note":"<=40字"}；'
+            '{"op":"add","kind":"promise|milestone|secret|clue|relationship","importance":1-5,"text":"<=100字","private_host":false,"known_by":["可选知情角色"]} / '
+            '{"op":"update","id":"A-号","text":"<=100字"} / {"op":"resolve","id":"A-号","note":"<=40字"}（仅宿主暗谋设private_host:true；在场共历/共签/当面拒收或陈述必保留当事人在known_by或省略自动继承）；'
             'chronicle_digest仅在含chronicle_archive_request时填{"public":"<=260字","views":{"角色":"<=140字"}}，禁将私密混入public或泄K01(见全员基准)。\n'
-            '7. operation：requested非空且未拒绝则原样返回（拒写""并在handoff说明）；requested空但含free_text_item_hint且正文确已动用时按hint补发；若requested为空且无free_text_item_hint，operation一律写""（哪怕前台正文误写掏出/涂抹/递出背包道具也严禁补发道具operation，仅记quality_flags:"premature_item_use:<道具名>"，且严禁填"A"/"B"/"C"等档位字母）。同一(group,target)下禁报重复标签。\n'
+            '7. operation：requested非空且未拒则原样返回（拒写""并在handoff说明）；requested空但含free_text_item_hint且正文确已动用时按hint补发；均无时一律写""（正文误写动用背包道具禁补发，仅记quality_flags:"premature_item_use:<名>"，禁填档位字母）。同(group,target)禁报重复标签。\n'
             '8. checks：intent/knowledge/action/pace 四条具体单行依据，禁“已读取/通过/同上”。\n'
-            '9. quality_flags：无问题[]；违括号显形/未授权反派滤镜/擅自代做重大决定或物理升级/选项同质化(对照prev_turn_brief.prev_options记"option_stagnation")简列（按context.protagonist_style核对：natural允许2～4来回口语交锋与1～3条[T:徐志北]，faithful≤5句，silent禁[D:徐志北]；连带动作/生理起反应及对母隐秘占有念头均不算代打或反派滤镜）；'
-            '明显OOC对照persona_anchors及当前阶段记"persona_ooc:<角色>:<≤24字>"（仅严重性格崩坏或辈分倒置时记录；流畅多句口语交锋、主动抛话头、俏皮反撩、[T:]私密心声及stage2/3亲密态均属活人正常表现勿误报）；'
-            '暗线穿帮对照unlocked_secrets（映射：INTEL-001=深圳走账/沈,INTEL-002=眼线盯梢/苏,INTEL-003=并购漏洞/徐承邺,SECRET-XNW-PAINTING=蒙布旧画/念薇）记"secret_premature_leak:<角色>:<≤24字>"（知情者自身未出口的[T:]私密心声不算穿帮）。\n'
-            '10. 任务续接与道具增量：仅当 context.cost_preview.kind=="action" 且 (context.tasks.current 为空或 status=="已完成") 时，'
-            '参考 task_whitelist_current 续接1个自然可达新任务入 resolution.task：'
-            '{"title":"简短标题","target":"系统宿主|沈知韫|徐念薇|苏婉青","attr":"宿主限积分/经验值/商业嗅觉/体力，女主仅好感","value":严格大于当前值且不超task_caps上限的正整数,"tier":"small(小步日常+2~4好感/6~12分)|medium(阶段推进+5~8好感/15~25分)|large(大转折)","item_name":"2~10字实物名词(禁场景记录句/标点)","item_desc":"10~40字外观质感说明"}；否则写""。禁编造事件凑任务。'
-            '无兑换/任务待发资格禁填action=="add"，无requested与free_text_item_hint禁对背包道具填consume/archive，无正文逐字依据resolution.items写[]；确有依据填{"entry":{"name":"名","action":"add|consume|archive",...},"evidence":"正文子串"}。\n'
+            '9. quality_flags：无问题[]；违括号显形/未授权反派滤镜/擅自代做重大决定或物理升级/选项同质化(对照prev_turn_brief.prev_options记"option_stagnation")简列（按context.protagonist_style核对：natural允2～4来回口语与1～3条[T:徐志北]，faithful≤5句，silent禁[D:徐志北]；连带动作/生理反应及对母占有念头不算代打或反派滤镜）；'
+            '明显OOC对照persona_anchors记"persona_ooc:<角色>:<≤24字>"（仅严重崩坏或辈分倒置时记；自然口语/反撩/[T:]心声及stage2/3亲密属正常勿误报）；'
+            '暗线穿帮对照unlocked_secrets（INTEL-001=深圳走账/沈,INTEL-002=眼线/苏,INTEL-003=并购漏洞/承邺,SECRET-XNW-PAINTING=蒙布旧画/念薇）记"secret_premature_leak:<角色>:<≤24字>"（知情者自身[T:]不算穿帮）。\n'
+            '10. 任务续接与道具增量：仅context.cost_preview.kind=="action"且(context.tasks.current空或status=="已完成")时，'
+            '据task_whitelist_current续接1新任务入resolution.task：'
+            '{"title":"短标题","target":"系统宿主|沈知韫|徐念薇|苏婉青","attr":"宿主限积分/经验值/商业嗅觉/体力，女主仅好感","value":大于当前且不超task_caps正整数,"tier":"small|medium|large","item_name":"2~10字实物名词","item_desc":"10~40字外观说明"}；否则""。禁凑任务。'
+            '无资格禁add，无requested与hint禁consume/archive，无正文依据items写[]；有依据填{"entry":{"name":"名","action":"add|consume|archive",...},"evidence":"正文子串"}。\n'
             '11. 商业情报亮牌：仅正文明确亮牌动用held_intel时填resolution.intel_used={"id":"INTEL-00X","target":"合法对象","evidence":"正文子串"}，否则省略或""。\n'
             '12. 活体世界回响（可选）：仅action填resolution.director_echo（无变化省略/""）：'
             '{"new_thread":{"who":["名"],"topic":"<=28字","tension":"soft|hard"}或"","close_thread":"编号或""","clock_nudges":{"CLK_XXX":1或-1}或{},"used_channel":"媒介或\\"\\"","mind_updates":{"在场角色":{"mood":"<=32字","preoccupation":"<=36字","impression":"<=36字"}}}；'
             f'channels_enum={channels_enum_json}；mind_updates禁泄未解锁绝密或K01。\n'
             '13. 段末抉择兜底：foreground_decision_missing为false时省略fallback_decision；true时补{"prompt":"<=300字","options":[{"id":"A","text":"<=500字"},{"id":"B","text":"<=500字"},{"id":"C","text":"<=500字"}]}。\n'
             '14. resolution.scene_state（可选，无变化省略/""）：仅隐私/子区/衣着/痕迹/女主暗流/部位开发/释放/贴身衣物/【商城定制】/赠礼拒收/画室旧画揭破或进出亲密态时填：'
-            '{"intimate_active":bool,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["房内同席"],"attire_updates":{"女主":{"outfit":"名或default","state":"neat|disheveled(滑肩/散乱)|half_undressed(明确褪衣)|wet|torn"}},"trace_adds":{"女主":[{"kind":"吻痕|指印|潮红|发丝凌乱","desc":"<=60字","turns":4,"visible":true}]},"inter_heroine_deltas":{"A->B":1或-1},"body_acts":{"女主":["oral|hand|chest|foot|core"]},"host_release":true,"gift_rejected":false,"keepsake_adds":[{"owner":"女主","name":"名","kind":"panties|stockings|bra|nightwear|accessory","method":"stolen|taken_intimate|gifted","condition":"fresh_warm|stained_damp|faded","desc":"<=60字"}],"keepsake_updates":[{"id":"KS-号","owner_aware":true,"condition":"stained_damp"}],"shop_adds":[{"name":"名","grade":"T1-T4","category":"sensual|covert|daily","usage_mode":"gift|consumable_target|reusable_tool|deployable_device","price":4-180,"pack_qty":1-3,"desc":"说明","system_effect":""或"buff:名:1-3:L1-L3:效"或"deploy_device:camera|camera_pro|audio|aroma","preferred_by":["可选偏好女主"],"max_per_save":1-5}],"unlock_secrets":["SECRET-XNW-PAINTING"]}'
-            '（子键均可选；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true按诉求生成且避开shop_existing_names；徐念薇在场且正文揭破旧画/画展时务必填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n'
+            '{"intimate_active":bool,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["房内同席"],"attire_updates":{"女主":{"outfit":"名或default","state":"neat|disheveled(滑肩/散乱)|half_undressed(明确褪衣)|wet|torn"}},"trace_adds":{"女主":[{"kind":"吻痕|指印|潮红|发丝凌乱","desc":"<=60字","turns":4,"visible":true}]},"inter_heroine_deltas":{"A->B":1或-1},"body_acts":{"女主":["oral|hand|chest|foot|core"]},"host_release":true,"gift_rejected":false,"npc_moves":{"场外角色":{"location":"徐家主宅|公司|大学|工作室|市中心顶层公寓","reason":"<=40字"}},"keepsake_adds":[{"owner":"女主","name":"名","kind":"panties|stockings|bra|nightwear|accessory","method":"stolen|taken_intimate|gifted","condition":"fresh_warm|stained_damp|faded","desc":"<=60字"}],"keepsake_updates":[{"id":"KS-号","owner_aware":true,"condition":"stained_damp"}],"shop_adds":[{"name":"名","grade":"T1-T4","category":"sensual|covert|daily","usage_mode":"gift|consumable_target|reusable_tool|deployable_device","price":4-180,"pack_qty":1-3,"desc":"说明","system_effect":""或"buff:名:1-3:L1-L3:效"或"deploy_device:camera|camera_pro|audio|aroma","preferred_by":["可选偏好女主"],"max_per_save":1-5}],"unlock_secrets":["SECRET-XNW-PAINTING"]}'
+            '（子键均可选；npc_moves仅正文借来电/消息交代场外角色临时改地时填，禁瞬移同场；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true生成且避重名；念薇在场揭破旧画/画展填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n'
             '15. 全员基准：志北20生子(K01亡夫遗嘱唯一合法继承人,仅母子知)/知韫40生母(主宅)/承邺25养兄/婉青24大嫂(公寓)/念薇23二姐(工作室,长3岁禁称妹妹);选项A日常2/B接触5/C主动8。\n\n'
             '【合法事件标签白名单】\n'
             + json.dumps(catalog, ensure_ascii=False, separators=(',', ':'))
@@ -4354,6 +4397,60 @@ def _split_mixed_protagonist_action(who, text):
     return [{'kind': 'action', 'speaker': who, 'text': text}]
 
 
+_INTIMATE_VOICE_LEAD_RE = re.compile(
+    r'moan|pant|breath|gasp|whimper|crying|sob|husky|choked|clenched|shaky|exhausted|娇喘|喘息|压喘|哭喘|哽咽|气喘',
+    re.I,
+)
+_SENTENCE_BOUNDARY_RE = re.compile(r'([。！？!?]+)(\s*)')
+
+
+def _ensure_intimate_sentence_retag(text, speaker):
+    """Ensure multi-sentence intimate heroine dialogue re-applies a breathy tag after 。/！/？ to prevent Fish Audio baseline reset."""
+    if speaker not in save_store.HEROINES or not isinstance(text, str):
+        return text
+    tm = _LEADING_VOICE_TAGS_RE.match(text.strip())
+    if not tm:
+        return text
+    lead = (tm.group(1) or '').strip()
+    if not _INTIMATE_VOICE_LEAD_RE.search(lead):
+        return text
+    if re.search(r'loudly|crying|sob|哭', lead, re.I):
+        cont_tag = '[panting heavily, breathless]'
+    elif re.search(r'exhausted|whisper|weak|faint', lead, re.I):
+        cont_tag = '[panting softly, shaky breath]'
+    else:
+        cont_tag = '[panting softly, breathless]'
+
+    out = []
+    pos = 0
+    n = len(text)
+    in_subtext = 0
+    for m in _SENTENCE_BOUNDARY_RE.finditer(text):
+        seg = text[pos:m.end()]
+        for ch in seg:
+            if ch in '｛{':
+                in_subtext += 1
+            elif ch in '｝}' and in_subtext > 0:
+                in_subtext -= 1
+        out.append(seg)
+        pos = m.end()
+        if in_subtext > 0 or pos >= n:
+            continue
+        rem = text[pos:]
+        rem_stripped = rem.lstrip()
+        if not rem_stripped:
+            continue
+        if rem_stripped.startswith(('[', '<whisper>', '<soft>', '”', '"', '」', '』', '）', ')')):
+            continue
+        # Only re-tag when the next clause actually contains spoken CJK words (not bare ellipsis/punctuation)
+        next_chunk = re.split(r'[。！？!?]+', rem_stripped, maxsplit=1)[0]
+        if len(re.findall(r'[\u4e00-\u9fff]', next_chunk)) >= 2:
+            out.append(f'{cont_tag} ')
+    if pos < n:
+        out.append(text[pos:])
+    return ''.join(out)
+
+
 def _normalize_stream_node(kind, who, body):
     text = (body or '').strip()
     if not text:
@@ -4383,6 +4480,7 @@ def _normalize_stream_node(kind, who, body):
         text = _ANY_XML_TAG_RE.sub('', _DRAMA3_XML_STRIP_RE.sub('', _ANY_VOICE_BRACKET_RE.sub('', text))).strip() or text
     else:
         text = _strip_unknown_xml_tags(text).strip() or text
+        text = _ensure_intimate_sentence_retag(text, who)
     text = _clean_stray_markdown_bold(text, kind='dialogue', speaker=who)
     tm = _LEADING_VOICE_TAGS_RE.match(text)
     leading_tags = (tm.group(1) or '').strip() if tm else ''

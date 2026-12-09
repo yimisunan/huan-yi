@@ -998,6 +998,16 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
                     bturns = min(4, max(1, bturns))
                     blevel = 'L3'
                 eff = f'buff:{bname}:{bturns}:{blevel}:{bdesc}'
+        elif usage_mode == 'consumable_target' and not eff:
+            # Consumable target items must not be zero-effect shells: synthesize a compliant grade-capped buff.
+            fb_turns = 2 if grade == 'T1' else (3 if grade == 'T2' else 4)
+            fb_lv = 'L1' if grade == 'T1' else ('L2' if grade in ('T2', 'T3') else 'L3')
+            if category == 'sensual':
+                eff = f'buff:温感催动:{fb_turns}:{fb_lv}:温和升温软化防备，提升贴近触碰感官反馈'
+            elif category == 'covert':
+                eff = f'buff:沉稳隐蔽:{fb_turns}:{fb_lv}:静默掩护行动痕迹，降低旁人起疑可能'
+            else:
+                eff = f'buff:舒缓照料:{fb_turns}:{fb_lv}:温润舒缓缓解疲倦，借正当护理自然拉近照料距离'
 
         # Deterministic price clamping + derived tier alignment per grade
         price = max(gmeta['min_price'], min(gmeta['max_price'], raw_price))
@@ -2823,7 +2833,7 @@ def reconcile_offstage_presence(engine, memory_path, new_clock, weekday, player_
             or (weekday == '周日' and 600 <= hhmm <= 900)
         )
         su_reason = str(su_info.get('reason') or '')
-        explicit_stay = any(k in su_reason for k in ('留住', '过夜', '宿', '留下'))
+        explicit_stay = any(k in su_reason for k in ('留住', '过夜', '宿', '留下', '午宴', '茶席', '长辈', '临时', '家宴', '张罗', '应酬'))
         if su_info.get('location') == '徐家主宅':
             if overnight or day_crossed or (not in_stay_window and not explicit_stay):
                 plan_move('苏婉青', '市中心顶层公寓', '常住')
@@ -3417,10 +3427,15 @@ def resolution(root,files,body):
         raise rr.RoundError('事件须为最多40组的数组')
     dep02_tag=engine._event_tag('DEPRAVITY_02')
     ds09_tag=engine._event_tag('DS_09')
+    ds16_tag=engine._event_tag('DS_16')
+    ds17_tag=engine._event_tag('DS_17')
+    _edge_hold_re=re.compile(r'临界点|摇摇欲坠|悬在|差最后|险些|差点|停顿|蓄势|待发|憋住|忍住|没真泄|未泄|还没泄')
+    _real_climax_re=re.compile(r'喷水|潮吹|喷涌而出|泄了|泄身|泄出|高潮痉挛|迎向高潮|迎来.*高潮|攀上.*高潮|失控绝顶|彻底泄|绝顶喷')
     insomnia_targets=set()
+    climax_held_targets=set()
     for event in value['events']:
         rr._keys(event,{'group','target','tags','evidence'},'event',{'group','target','tags','evidence'})
-        group=event['group'];target=event['target'];tags=event['tags']
+        group=event['group'];target=event['target'];tags=list(event['tags'])
         if not isinstance(tags,list) or not tags or not all(isinstance(t,str) for t in tags):raise rr.RoundError('事件标签须为非空文本数组')
         if group not in grouped or (group=='host_events' and target!='系统宿主'):
             raise rr.RoundError('事件组或宿主目标无效')
@@ -3448,6 +3463,17 @@ def resolution(root,files,body):
             if require_visible:
                 raise rr.RoundError('监视或明确阻止侵犯事件必须引用本段实际可见正文（严禁以未说出口的 [T:] 心声作依据）')
             raise rr.RoundError('事件必须引用本段实际正文，不以选项或计划作已发生依据（请从 foreground_messages 的 text 中原样逐字截取子串作为 evidence）')
+        if group=='ds_events' and ds17_tag in tags and target in save_store.HEROINES:
+            ev_txt_clx = str(event.get('evidence') or '')
+            if _edge_hold_re.search(ev_txt_clx) and not _real_climax_re.search(ev_txt_clx):
+                tags = [t for t in tags if t != ds17_tag]
+                if ds16_tag not in tags:
+                    tags.append(ds16_tag)
+                climax_held_targets.add(target)
+        if group=='ds_events' and ds16_tag in tags and ds17_tag not in tags and target in save_store.HEROINES:
+            ev_txt_clx = str(event.get('evidence') or '')
+            if _edge_hold_re.search(ev_txt_clx) and not _real_climax_re.search(ev_txt_clx):
+                climax_held_targets.add(target)
         if group=='ds_events' and ds09_tag in tags and re.search(r'失眠|彻夜未眠|一夜未睡|没合眼|睡不着|通宵未眠', event['evidence']):
             insomnia_targets.add(target)
         if group=='host_events':
@@ -3614,7 +3640,7 @@ def resolution(root,files,body):
     return {'runtime':runtime,'cost':cost,'refund':max(0,cost['total']-final_cost),'net':final_cost,
             'events':grouped,'clock':clock,'elapsed':0 if start is None else end-start,'sleep':sleep,
             'intel_used':intel_used,'director_echo':director_echo,'active_cast':sorted(active_cast),
-            'insomnia_targets':sorted(insomnia_targets),'scene_state':scene_state,
+            'insomnia_targets':sorted(insomnia_targets),'climax_held_targets':sorted(climax_held_targets),'scene_state':scene_state,
             'intimate_mode':intimate_mode,'remote_cast':sorted(remote_cast),
             'stamina_guard':guard,'memory_payload':parsed_memory_payload}
 
@@ -4014,6 +4040,22 @@ def apply_staged(store,engine,stage,body,files,parsed):
                         if recipients:
                             pre_buff_map={who:f'[{bname}] 剩余时效: {eff_turns + 1}回合 (效果: {eff_txt})' for who in recipients}
                             rr._atomic(memory_path,_inject_buff_no_tick(memory_path.read_text(encoding='utf-8'),pre_buff_map).encode('utf-8'))
+                elif not eff_str and isinstance(op_item, dict) and str(op_item.get('usage_mode') or '') == 'consumable_target':
+                    item_blob = f"{op_item.get('name', '')} {op_item.get('desc', '')}"
+                    if re.search(r'热敷|舒压|甘菊|艾草|润肤|护手|按摩|理疗|润喉|醒神|舒缓|散寒|活血', item_blob):
+                        op_target=str(u_op.get('target') or '').strip()
+                        recipients=[op_target] if op_target in save_store.HEROINES else [c for c in present_actors if c in save_store.HEROINES]
+                        if recipients:
+                            cur_mem_u=memory_path.read_text(encoding='utf-8')
+                            sta_patch={}
+                            for who in recipients:
+                                cur_s=engine._read_attr_value(cur_mem_u,who,'体力')
+                                if cur_s is not None and cur_s<100:
+                                    sta_patch.setdefault(who,{})['体力']=min(100,cur_s+5)
+                            if sta_patch:
+                                rr._atomic(memory_path,engine._simulate_panel(cur_mem_u,sta_patch).encode('utf-8'))
+                            pre_buff_map={who:f'[舒缓照料] 剩余时效: 3回合 (效果: [L1] 温润护理缓解酸软疲倦，拉近照料距离)' for who in recipients}
+                            rr._atomic(memory_path,_inject_buff_no_tick(memory_path.read_text(encoding='utf-8'),pre_buff_map).encode('utf-8'))
         # Lifecycle units are accepted paid actions, independently of memory rounds.
         action=runtime['action_index']+1
         pre_mem=memory_path.read_text(encoding='utf-8')
@@ -4061,6 +4103,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             action_category=value.get('category'),
             effective_progress=bool((value.get('conditions') or {}).get('effective_progress')),
             action_index=action,
+            climax_held_targets=parsed.get('climax_held_targets'),
         )
         if isinstance(ev_meta,dict) and isinstance(ev_meta.get('normalized_events'),dict):
             events=ev_meta['normalized_events']
@@ -4344,8 +4387,23 @@ def apply_staged(store,engine,stage,body,files,parsed):
         runtime['clock']=new_clock
         cur_presence=engine.parse_presence_from_memory(memory_path.read_text(encoding='utf-8'))
         player_loc_now=cur_presence['徐志北']['location']
+        # 3.9 先应用剧情明确交代的场外人物临时改地（scene_state.npc_moves，绝不瞬移同场人物）
+        npc_moves_applied=[]
+        if kind=='action' and isinstance(scene_state,dict) and isinstance(scene_state.get('npc_moves'),dict):
+            nm_updates={}
+            for nm_who, nm_spec in scene_state['npc_moves'].items():
+                info_cur=cur_presence.get(nm_who)
+                if not info_cur or info_cur.get('location')==player_loc_now:
+                    continue
+                dst_loc=str(nm_spec.get('location') or '').strip()
+                dst_reason=str(nm_spec.get('reason') or '临时外出安排').strip()[:40]
+                if dst_loc and dst_loc!=player_loc_now and info_cur.get('location')!=dst_loc:
+                    nm_updates[nm_who]={'location':dst_loc,'reason':dst_reason}
+                    npc_moves_applied.append({'name':nm_who,'from':info_cur.get('location'),'to':dst_loc,'reason':dst_reason})
+            if nm_updates:
+                rr._engine_call(engine.update_presence, nm_updates)
         # 4. 先同步离场作息日程，再结算徐承邺监视矩阵（保证 co_present 与发现几率基于最新坐标）
-        schedule_moves=reconcile_offstage_presence(
+        schedule_moves=npc_moves_applied+reconcile_offstage_presence(
             engine,memory_path,new_clock,weekday,player_loc_now,
             overnight=(parsed['sleep']['kind']=='overnight'),day_crossed=crossed,
             player_moved=bool(body.get('operation') and body['operation'].get('code')=='move_player'),

@@ -167,6 +167,28 @@ def _aroma_level_for(aroma_targets, char_name):
     return 1 if (aroma_targets and char_name in aroma_targets) else 0
 
 
+_WEARABLE_AURA_SLOTS = (
+    ('panties', re.compile(r'内裤|底裤|胖次|蕾丝裤|丁字裤|三角裤')),
+    ('stockings', re.compile(r'丝袜|黑丝|白丝|肉丝|过膝袜|长筒袜|连裤袜|吊带袜')),
+    ('bra', re.compile(r'文胸|胸罩|抹胸|内衣套装|蕾丝内衣')),
+    ('nightwear', re.compile(r'睡裙|睡衣|吊带裙|真丝裙|居家裙')),
+    ('shoes', re.compile(r'高跟鞋|拖鞋|凉拖|单鞋|尖头鞋')),
+)
+
+
+def wearable_aura_slot(item):
+    """Identify mutually exclusive wearable slot for delivered aura items (latest worn replaces older)."""
+    if not isinstance(item, dict):
+        return ''
+    name = str(item.get('name') or '').strip()
+    if not name:
+        return ''
+    for slot, rx in _WEARABLE_AURA_SLOTS:
+        if rx.search(name):
+            return slot
+    return ''
+
+
 def collect_passive_aura_map(state, *, active_cast=None, location=None):
     """Collect permanent passive aura levels (1..2) & notes per in-room heroine from deployed aroma devices, delivered aura keepsakes, and carried reusable aura tools."""
     st = state if isinstance(state, dict) else {}
@@ -201,7 +223,8 @@ def collect_passive_aura_map(state, *, active_cast=None, location=None):
                 for h in candidates:
                     _bump(h, 1, f"{dname}(同室扩香L1)")
 
-    # 2. Delivered permanent aura keepsakes -> L1/L2 permanently for recipient
+    # 2. Delivered permanent aura keepsakes -> L1/L2 permanently for recipient (same wearable slot uses latest delivered only)
+    seen_wearable_slots = set()
     for d in (items.get('delivered') or ()):
         if not isinstance(d, dict):
             continue
@@ -211,6 +234,12 @@ def collect_passive_aura_map(state, *, active_cast=None, location=None):
         aname, alv, _adesc = parsed
         who = str(d.get('target') or '').strip()
         if who in candidates:
+            wslot = wearable_aura_slot(d)
+            if wslot:
+                slot_key = (who, wslot)
+                if slot_key in seen_wearable_slots:
+                    continue
+                seen_wearable_slots.add(slot_key)
             _bump(who, alv, f"{d.get('name') or aname}(常置L{alv})")
 
     # 3. Carried permanent aura reusable tools -> L1/L2 for heroines in scene
@@ -1010,6 +1039,7 @@ def process_desire_stamina_system(
     nap_bonus=0,
     aroma_targets=None,
     intimate_active=False,
+    climax_held_targets=None,
 ):
     """
     语义化规则包：生理体力与欲望高潮后台计算引擎
@@ -1281,7 +1311,12 @@ def process_desire_stamina_system(
             
         # 6. 高潮核爆清算 或 自慰暗中纾解（体液锁定生效期间欲望受当前分阶底线钳制）
         triggered_climax = False
-        if _event_tag('DS_17') in tags or new_org >= _event_param('DS_17', 'new_org_01'):
+        climax_thr = _event_param('DS_17', 'new_org_01')
+        held_at_edge = bool(climax_held_targets and char_name in climax_held_targets and _event_tag('DS_17') not in tags)
+        if held_at_edge and new_org >= climax_thr:
+            new_org = climax_thr - 1
+            print(f" [生理引擎] ⚡ {char_name} 正文显式悬于临界未泄，高潮暂锁 {new_org}% 待实际绝顶清算。")
+        elif _event_tag('DS_17') in tags or new_org >= climax_thr:
             triggered_climax = True
             if isinstance(climax_out, set):
                 climax_out.add(char_name)
@@ -4663,7 +4698,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
                        current_day=None, active_cast=None, pre_event_content=None,
                        insomnia_targets=None, defer_task=False, privacy=None, body_acts=None,
                        action_category=None, effective_progress=False, host_skills=None,
-                       action_index=None):
+                       action_index=None, climax_held_targets=None):
     """Settle accepted event tags with deterministic cross-window mechanics persistence (in-memory pipeline: depravity -> shame -> affection -> ds -> host)."""
     state, layers, _ = save_store.load_bundle(BASE_DIR)
     intl_now = state.get('intimate') or {}
@@ -4858,6 +4893,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             host_desire=host_desire_now, host_vigor=host_vigor_now, edging_streak=edging_streak_now,
             coy_chars=coy_chars, shame_events=shame, aroma_targets=aroma_targets,
             intimate_active=intimate_active_now,
+            climax_held_targets=climax_held_targets,
         ).items():
             panels.setdefault(who, {}).update({k: values[k] for k in ('欲望', '体力', '高潮')})
         climax_tag = _event_tag('DS_17')

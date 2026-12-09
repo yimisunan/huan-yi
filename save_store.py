@@ -300,6 +300,17 @@ def default_body_dev():
     }
 
 
+def format_keepsake_display_name(owner, name):
+    """Avoid duplicate owner prefix such as '沈知韫的沈知韫湿透的深色真丝内裤'."""
+    own = str(owner or '').strip()
+    nm = str(name or '').strip()
+    if not own:
+        return nm
+    if nm.startswith(own):
+        return nm
+    return f'{own}的{nm}'
+
+
 def normalize_keepsake_dict(raw, fallback_id='KS-001'):
     if not isinstance(raw, dict):
         return None
@@ -339,7 +350,7 @@ def normalize_keepsake_dict(raw, fallback_id='KS-001'):
         'condition': cond,
         'location': str(raw.get('location') or '').strip()[:24],
         'clock': str(raw.get('clock') or '').strip()[:24],
-        'owner_aware': bool(raw.get('owner_aware', method == 'gifted')),
+        'owner_aware': bool(raw.get('owner_aware', method in ('taken_intimate', 'gifted'))),
         'desc': str(raw.get('desc') or '').strip()[:80],
         'interactions': max(0, _parse_int(raw.get('interactions'), 0)),
     }
@@ -1026,6 +1037,8 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
                 pb['sub_location'] = cur_sub
                 pb['start_time'] = cur_time
                 pb['known_by'] = fact_kb
+            elif cur_sub:
+                pb['sub_location'] = cur_sub
             pb['last_time'] = cur_time or pb.get('last_time') or ''
             pb['facts'].append(clean_fact)
             pb['turns'] = int(pb.get('turns') or 0) + 1
@@ -1047,12 +1060,16 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
             if kind not in ANCHOR_KINDS:
                 kind = 'milestone'
             imp = max(1, min(5, _parse_int(op.get('importance'), 3)))
-            if op.get('private_host') is True or (kind in ('secret', 'clue') and op.get('known_by') == ['徐志北']):
+            if op.get('private_host') is True or (kind == 'secret' and op.get('known_by') == ['徐志北']):
                 akb = ['徐志北']
             elif isinstance(op.get('known_by'), list) and op['known_by']:
                 # Restrict to actual witnesses in scene_known_by (never invent offstage witnesses)
                 allowed_kb = set(cur_kb)
                 scoped = [w for w in op['known_by'] if w in allowed_kb]
+                if op.get('private_host') is not True and kind != 'secret':
+                    for w in cur_kb:
+                        if w != '徐志北' and w not in scoped and w in atxt:
+                            scoped.append(w)
                 akb = _clean_known_by(scoped or cur_kb)
             else:
                 akb = list(cur_kb)
@@ -2511,7 +2528,7 @@ def render_memory_txt(state, mem_layers):
             lines.append('  女主暗流：' + ' | '.join(ih_active))
         if ks_list:
             ks_rows = [
-                f"{k['id']}·{k['owner']}的{k['name']}({KEEPSAKE_METHOD_LABELS.get(k.get('method', ''), '留存')}/{KEEPSAKE_CONDITION_LABELS.get(k.get('condition', ''), '余香')}/{'失主已知' if k.get('owner_aware') else '失主未觉'})"
+                f"{k['id']}·{format_keepsake_display_name(k.get('owner', ''), k.get('name', ''))}({KEEPSAKE_METHOD_LABELS.get(k.get('method', ''), '留存')}/{KEEPSAKE_CONDITION_LABELS.get(k.get('condition', ''), '余香')}/{'失主已知' if k.get('owner_aware') else '失主未觉'})"
                 for k in ks_list[-24:]
             ]
             lines.append('  私密贴身珍藏：' + '；'.join(ks_rows))

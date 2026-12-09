@@ -3193,7 +3193,7 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
             cleaned.append(f'resolution.{opt_field}(empty_to_none)')
     if isinstance(res.get('scene_state'), dict):
         ss_obj = res['scene_state']
-        for dkey in ('attire_updates', 'trace_adds', 'inter_heroine_deltas', 'body_acts'):
+        for dkey in ('attire_updates', 'trace_adds', 'inter_heroine_deltas', 'body_acts', 'npc_moves'):
             if dkey in ss_obj and ss_obj[dkey] in ([], ''):
                 ss_obj[dkey] = {}
                 cleaned.append(f'resolution.scene_state.{dkey}(empty_to_dict)')

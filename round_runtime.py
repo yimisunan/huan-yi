@@ -593,7 +593,7 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
         'intimate_active', 'privacy', 'sub_location', 'present_actors',
         'attire_updates', 'trace_adds', 'inter_heroine_deltas',
         'body_acts', 'host_release', 'keepsake_adds', 'keepsake_updates',
-        'shop_adds', 'unlock_secrets', 'gift_rejected',
+        'shop_adds', 'unlock_secrets', 'gift_rejected', 'npc_moves',
     }
     _keys(raw, allowed_keys, 'scene_state')
     out = {}
@@ -779,6 +779,23 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
         clean_us = list(dict.fromkeys(x.strip()[:48] for x in us[:4] if x.strip()))
         if clean_us:
             out['unlock_secrets'] = clean_us
+    if 'npc_moves' in raw and raw['npc_moves'] not in (None, ''):
+        nm = raw['npc_moves']
+        if not isinstance(nm, dict):
+            raise RoundError('scene_state.npc_moves须为对象')
+        valid_locs = {'徐家主宅', '公司', '大学', '工作室', '市中心顶层公寓'}
+        present_here = set(active_cast or ()) | set(building_cast or ())
+        clean_nm = {}
+        for who, spec in nm.items():
+            if who not in CONDITION_NPCS or who in present_here or not isinstance(spec, dict):
+                continue
+            loc_to = str(spec.get('location') or '').strip()
+            if loc_to not in valid_locs:
+                continue
+            reason = str(spec.get('reason') or '临时外出安排').strip()[:40] or '临时外出安排'
+            clean_nm[who] = {'location': loc_to, 'reason': reason}
+        if clean_nm:
+            out['npc_moves'] = clean_nm
     return out or None
 
 
