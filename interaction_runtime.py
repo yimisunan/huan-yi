@@ -684,9 +684,15 @@ def view(store, files=None):
     intl_snap = copy.deepcopy(bundle_state.get('intimate') or save_store.default_intimate())
     tier_costs = sp.active_costs(store.root, files) if runtime is not None else dict(sp.COSTS)
     guard_info = sp.stamina_guard_info(store.root, files) if runtime is not None else {'active': False, 'floor': 10, 'vigor': 100, 'min_vigor': 15}
+    host_sta_prof = sp.host_stamina_profile(store.root, files) if runtime is not None else {'base_max': 100, 'bonus_max': 0, 'stamina_max': 100, 'endure_level': 0, 'laws': []}
     intl_snap['active_costs'] = tier_costs
     intl_snap['stamina_guard'] = guard_info
     progression = {'runtime': runtime, 'stamina': sp.stamina(store.root, files),
+                   'stamina_max': host_sta_prof['stamina_max'],
+                   'stamina_base_max': host_sta_prof['base_max'],
+                   'stamina_bonus': host_sta_prof['bonus_max'],
+                   'host_endure_level': host_sta_prof['endure_level'],
+                   'host_laws': host_sta_prof['laws'],
                    'costs': tier_costs, 'base_costs': sp.COSTS,
                    'intimate_mode': bool(intl_snap.get('scene_active')),
                    'stamina_guard': guard_info,
@@ -996,7 +1002,9 @@ def operation(root, files, proposed, text='', explicit=False):
             if req_qty > min(cur_qty, 5):
                 raise rr.RoundError('使用数量超过当前库存或单次上限（最多5份）')
         target = str(proposed.get('target') or '').strip()
-        if target and target not in ('室内', '室内氛围', '当前场景', '全员') and target not in cast_here:
+        if save_store.is_host_law_effect(rec.get('system_effect', '')):
+            target = '徐志北'
+        elif target and target not in ('室内', '室内氛围', '当前场景', '全员', '徐志北') and target not in cast_here:
             raise rr.RoundError('道具作用目标必须实际在场')
         if not explicit and not match_item_in_text(text, rec, active_list):
             raise rr.RoundError('使用道具缺少玩家原文依据')
@@ -1614,6 +1622,9 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
             return None
         target = resolved.get('target') or '当前场景'
         eff = str(item.get('system_effect') or '')
+        is_host_law = save_store.is_host_law_effect(eff)
+        if is_host_law:
+            target = '徐志北'
         eff_human = humanize_item_effect(eff)
         umode = str(item.get('usage_mode') or '')
         is_reusable = (umode == 'reusable_tool')
@@ -1627,18 +1638,26 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
             use_boundary = f'消耗品，消耗{use_qty}份，用后余{cur_qty - use_qty}份'
         desc_txt = str(item.get('desc') or '').strip()[:140]
         qty_prefix = f'{use_qty}份' if use_qty > 1 else ''
+        if is_host_law:
+            use_instr = (
+                f"玩家在本轮行动中暗中启运随身宿主法则器物「{item['name']}」（仅作用于徐志北自身；{use_boundary}；质感与用法：{desc_txt}）。"
+                f"该器物触发【{eff_human}】，请自然描写徐志北体内气血回涌、呼吸沉稳、疲乏散去与精力充沛的体感（严禁误写为对女主的催情效果，禁直呼机制或数值词）。"
+            )
+        else:
+            use_instr = (
+                f"玩家在本轮行动中正式动用随身道具「{qty_prefix}{item['name']}」（目标：{target}；{use_boundary}；质感与用法：{desc_txt}）。"
+                + (f"该道具触发【{eff_human}】，请将触感、气味、温热/潮红与神态松动自然融入本幕互动（禁直呼机制或数值词）。" if eff_human else "请将道具实物触感与用法自然融入本幕互动。")
+            )
         return {
             'kind': 'use_item',
             'item': {
                 'id': item['id'], 'name': item['name'], 'usage_mode': umode,
                 'quantity': use_qty, 'desc': desc_txt, 'effect': eff_human, 'consumption': use_boundary,
                 **({'has_buff': True} if eff.startswith('buff:') else {}),
+                **({'is_host_law': True} if is_host_law else {}),
             },
             'target': target,
-            'instruction': (
-                f"玩家在本轮行动中正式动用随身道具「{qty_prefix}{item['name']}」（目标：{target}；{use_boundary}；质感与用法：{desc_txt}）。"
-                + (f"该道具触发【{eff_human}】，请将触感、气味、温热/潮红与神态松动自然融入本幕互动（禁直呼机制或数值词）。" if eff_human else "请将道具实物触感与用法自然融入本幕互动。")
-            ),
+            'instruction': use_instr,
         }
     if code == 'transfer_item':
         item = next((it for it in active_list if it.get('id') == resolved.get('item_id')), None)

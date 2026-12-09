@@ -504,7 +504,7 @@ SYNCED_CLIMAX_ECON_REWARD = (10, 8)
 KEEPSAKE_NEW_ECON_REWARD = (6, 4)
 
 
-def process_host_system(host_events, shame_events, memory_file, *, action_floor=None, host_skills=None):
+def process_host_system(host_events, shame_events, memory_file, *, action_floor=None, host_skills=None, stamina_max=100):
     """
     宿主核心引擎：三轨主次协同结算、连续守护独立入账、有效行动保底、动态体力代偿与魅力精进
     """
@@ -659,7 +659,7 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
                     pass
             elif tag == _event_tag('HOST_13'): cur_sta -= _event_param('HOST_13', 'cur_sta_01')
             elif tag == _event_tag('HOST_14'): cur_sta -= _event_param('HOST_14', 'cur_sta_01')
-            elif tag == _event_tag('HOST_15'): cur_sta = _event_param('HOST_15', 'cur_sta_01')
+            elif tag == _event_tag('HOST_15'): cur_sta = max(int(_event_param('HOST_15', 'cur_sta_01')), int(stamina_max or 100))
             elif tag == _event_tag('HOST_16') and not charm_boosted:
                 cur_charm += _event_param('HOST_16', 'cur_charm_01')
                 charm_boosted = True
@@ -678,7 +678,8 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
         cur_sta += 30
         print(f" 🩸 [宿主引擎] 目标防线崩塌！宿主获得肾上腺素奖励：体力 +30")
         
-    cur_sta = min(100, max(0, cur_sta))
+    sta_cap = max(100, int(stamina_max or 100))
+    cur_sta = min(sta_cap, max(0, cur_sta))
     cur_biz = min(100, max(0, cur_biz))
     cur_charm = min(100, max(0, cur_charm))
     
@@ -4648,7 +4649,13 @@ def _execute_injection_internal(current_round, story_nodes, memory_deltas, panel
         )
     )
     if host_events or _has_shame_adrenaline:
-        host_result = process_host_system(host_events, shame_events, MEMORY_FILE)
+        _sta_max_legacy = 100
+        try:
+            _st_leg, _, _ = save_store.load_bundle(BASE_DIR)
+            _sta_max_legacy = save_store.compute_host_stamina_profile(_st_leg)['stamina_max']
+        except Exception:
+            pass
+        host_result = process_host_system(host_events, shame_events, MEMORY_FILE, stamina_max=_sta_max_legacy)
         if host_result:
             panel_changes["系统宿主"] = host_result
             _sync_pipeline_mem()
@@ -4951,10 +4958,12 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
     )
 
     if norm_events['host_events'] or shame or action_floor:
+        host_sta_max_now = save_store.compute_host_stamina_profile(state)['stamina_max']
         host = process_host_system(
             norm_events['host_events'], shame, MEMORY_FILE,
             action_floor=action_floor,
             host_skills=eff_host_skills,
+            stamina_max=host_sta_max_now,
         )
         if host:
             panels.setdefault('系统宿主', {}).update(host)
@@ -5015,7 +5024,8 @@ def consume_story_recovery_item(item_id, recovery, memory_round, quantity=1):
     if item.get('status') != '仓库中' or cur_qty < use_qty:
         raise ValueError('恢复道具库存不合法')
     cur_sta = int(state['panels']['系统宿主']['体力'])
-    if recovery <= 0 or cur_sta + recovery > 100:
+    host_sta_max = save_store.compute_host_stamina_profile(state)['stamina_max']
+    if recovery <= 0 or cur_sta + recovery > host_sta_max:
         raise ValueError('实际恢复量无效')
     vigor_gain = min(50, (15 if recovery <= 10 else 25) + max(0, use_qty - 1) * 10)
     usage = f'游戏回合{memory_round} - 使用{use_qty}份，宿主体力恢复{recovery}（亲密耐力+{vigor_gain}）'
@@ -5121,6 +5131,8 @@ def apply_interaction_operation(operation, *, clock_str=''):
             raise ValueError('该道具当前不可使用')
         mode = item.get('usage_mode', 'gift')
         target = str(operation.get('target') or '').strip()
+        if save_store.is_host_law_effect(item.get('system_effect', '')):
+            target = '徐志北'
         target_label = target or '当前场景'
         is_consumable = (mode == 'consumable_target') or (mode == 'consumable_host') or ('消耗品' in str(item.get('type', '')) and mode != 'reusable_tool')
         req_qty = operation.get('quantity')
@@ -5744,13 +5756,19 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         elif not intl.get('scene_active'):
             cur_h_climax = max(0, cur_h_climax - 40)
 
-        # 亲密进行态按档位温和消耗独立耐力（与日间体力彻底解耦）
+        # 亲密进行态按档位温和消耗独立耐力（与日间体力彻底解耦；宿主续航法则 L2+ 消耗减半）
+        host_law_prof = save_store.compute_host_stamina_profile(state)
+        endure_lv_now = int(host_law_prof.get('endure_level', 0) or 0)
         if intl.get('scene_active') or was_scene_active or triggered_intimate:
             tier_v_drain = int(vc.get(str(category or 'A'), 2) or 2)
+            if endure_lv_now >= 2 and tier_v_drain > 1:
+                tier_v_drain = max(1, (tier_v_drain + 1) // 2)
             cur_h_vig = max(0, cur_h_vig - tier_v_drain)
         elif int(elapsed_hours or 0) > 0:
             h_skills_int = set(((state.get('mechanics') or {}).get('host_skills') or []))
             vig_rec_rate = 12 if 'vitality_pacing' in h_skills_int else 8
+            if endure_lv_now >= 3:
+                vig_rec_rate += 4
             cur_h_vig = min(100, cur_h_vig + int(elapsed_hours) * vig_rec_rate)
 
         if adrenaline_vigor:

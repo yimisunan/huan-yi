@@ -52,9 +52,82 @@ def _strip_negated_clauses(text):
 
 
 VALID_SYSTEM_EFFECT_RE = re.compile(
-    r'^(?:host_stamina:[1-9]\d{0,3}|buff:[^:\r\n|]{2,12}:[1-4]:(?:(?:L[1-3]):)?[^:\r\n|]{4,60}|aura:[^:\r\n|]{2,12}:L[1-2]:[^:\r\n|]{4,60}|deploy_device:(?:camera|camera_pro|audio|aroma))$'
+    r'^(?:host_stamina:[1-9]\d{0,3}'
+    r'|host_cap:stamina:[1-9]\d{0,2}(?::[^:\r\n|]{2,60})?'
+    r'|host_endure:L[1-3]:[^:\r\n|]{4,60}'
+    r'|host_vital:[1-9]\d{0,2}:L[1-3]:[^:\r\n|]{4,60}'
+    r'|buff:[^:\r\n|]{2,12}:[1-4]:(?:(?:L[1-3]):)?[^:\r\n|]{4,60}'
+    r'|aura:[^:\r\n|]{2,12}:L[1-2]:[^:\r\n|]{4,60}'
+    r'|deploy_device:(?:camera|camera_pro|audio|aroma))$'
 )
 _AURA_EFFECT_RE = re.compile(r'^aura:([^:\r\n|]{2,12}):(L[1-2]):([^:\r\n|]{4,60})$')
+
+_HOST_CAP_GRADE_MAX = {'T1': 0, 'T2': 10, 'T3': 20, 'T4': 35}
+_HOST_ENDURE_GRADE_MAX = {'T1': 0, 'T2': 1, 'T3': 2, 'T4': 3}
+_HOST_VITAL_GRADE_MAX = {'T1': (0, 0), 'T2': (10, 1), 'T3': (15, 1), 'T4': (35, 2)}
+
+_STAT_NON_VITAL_ATTR_PAT = (
+    r'(?:属性|面板|数值|好感(?:度)?|羞耻(?:度)?|堕落(?:度)?|欲望(?:值)?|高潮(?:值|进度)?'
+    r'|魅力|商业嗅觉|嗅觉|积分|经验(?:值)?|警惕(?:值|度)?)'
+)
+SHOP_FORBIDDEN_DYN_NON_VITAL_RE = re.compile(
+    r'extend_duration|host_stamina'
+    + r'|永久修改' + _STAT_NON_VITAL_ATTR_PAT
+    + r'|(?:直接|立即|立刻|瞬间|一键|自动|必定|强制|无条件|永久|凭空|固定)\s*'
+      r'(?:增加|提升|提高|加|涨|拉高|降低|减少|扣减|扣除|削减|清零|归零|拉满|加满|回满|回复|恢复|锁死|修改|改写|覆写|抹除|消除|刷取|暴涨).{0,6}' + _STAT_NON_VITAL_ATTR_PAT
+    + r'|(?:清零|归零|拉满|加满|回满|回复|恢复|锁死|覆写|抹除|刷取|暴涨).{0,4}' + _STAT_NON_VITAL_ATTR_PAT
+    + r'|(?:使用|服用|佩戴|携带|赠予|送出|饮用|涂抹|触发)后.{0,6}(?:即可|便可|就会|立刻|立即|直接)?(?:增加|提升|提高|涨|降低|减少|扣减|回复|恢复|清零|拉满|修改).{0,6}' + _STAT_NON_VITAL_ATTR_PAT
+    + r'|' + _STAT_NON_VITAL_ATTR_PAT + r'\s*(?:直接|立即|立刻|瞬间|固定|自动|额外)?\s*[+＋\-－]\s*\d+'
+    + r'|[+＋\-－]\s*\d+\s*(?:点|分|%)?' + _STAT_NON_VITAL_ATTR_PAT
+    + r'|(?:增加|提升|提高|加|涨|拉高|降低|减少|扣减|扣除|回复|恢复|刷|送)\s*\d+\s*(?:点|分|%)?' + _STAT_NON_VITAL_ATTR_PAT
+    + r'|' + _STAT_NON_VITAL_ATTR_PAT + r'(?:药水|神丹|丹药|药丸|修改器|增幅器|清零器|直充|加点卡)'
+)
+
+
+def _clamp_host_law_effect(raw_eff, grade):
+    """Clamp host_cap / host_endure / host_vital effect strictly to grade bounds."""
+    s = str(raw_eff or '').strip()
+    g = str(grade or 'T1').strip().upper()
+    if g not in SHOP_GRADE_ORDER:
+        g = 'T1'
+    cap_p = save_store.parse_host_cap_effect(s)
+    if cap_p:
+        delta, desc = cap_p
+        max_d = _HOST_CAP_GRADE_MAX.get(g, 0)
+        if max_d <= 0:
+            g = 'T2'
+            max_d = _HOST_CAP_GRADE_MAX['T2']
+        clamped_d = max(5, min(max_d, delta))
+        clean_desc = (desc or f'深渊法则拓展宿主体能上限+{clamped_d}')[:55]
+        return (f'host_cap:stamina:{clamped_d}:{clean_desc}', g)
+    end_p = save_store.parse_host_endure_effect(s)
+    if end_p:
+        _lv_s, lv_i, desc = end_p
+        max_lv = _HOST_ENDURE_GRADE_MAX.get(g, 0)
+        if max_lv <= 0:
+            g = 'T2'
+            max_lv = _HOST_ENDURE_GRADE_MAX['T2']
+        clamped_lv = max(1, min(max_lv, lv_i))
+        return (f'host_endure:L{clamped_lv}:{desc[:55]}', g)
+    vit_p = save_store.parse_host_vital_effect(s)
+    if vit_p:
+        delta, _lv_s, lv_i, desc = vit_p
+        max_d, max_lv = _HOST_VITAL_GRADE_MAX.get(g, (0, 0))
+        if max_d <= 0 or max_lv <= 0:
+            g = 'T3'
+            max_d, max_lv = _HOST_VITAL_GRADE_MAX['T3']
+        clamped_d = max(5, min(max_d, delta))
+        clamped_lv = max(1, min(max_lv, lv_i))
+        return (f'host_vital:{clamped_d}:L{clamped_lv}:{desc[:55]}', g)
+    return ('', g)
+
+
+def _is_forbidden_custom_shop_text(forbidden_scan_text, raw_eff):
+    if SHOP_FORBIDDEN_DURATION_RE.search(forbidden_scan_text):
+        return True
+    if save_store.is_host_law_effect(raw_eff):
+        return bool(SHOP_FORBIDDEN_DYN_NON_VITAL_RE.search(forbidden_scan_text))
+    return bool(SHOP_FORBIDDEN_DYN_RE.search(forbidden_scan_text))
 
 
 def _parse_aura_effect(eff):
@@ -887,11 +960,14 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         raw_eff = _clean_single_line(entry.get('system_effect') or '')
         combined_text = f'{name} {desc} {raw_eff}'
         forbidden_scan_text = f'{_strip_negated_clauses(f"{name} {desc}")} {raw_eff}'
-        if SHOP_FORBIDDEN_DURATION_RE.search(forbidden_scan_text) or SHOP_FORBIDDEN_DYN_RE.search(forbidden_scan_text):
-            rejected.append(f'{name}:触碰防崩与非修改器底线（自定义道具仅可间接辅助，严禁直接增减属性数值或篡改时效）')
+        if _is_forbidden_custom_shop_text(forbidden_scan_text, raw_eff):
+            rejected.append(f'{name}:触碰防崩与非修改器底线（自定义道具仅可间接辅助或使用合规宿主体能法则，严禁直接增减其他面板数值或篡改时效）')
             continue
+        is_host_law = save_store.is_host_law_effect(raw_eff)
         usage_mode = str(entry.get('usage_mode') or '').strip()
-        if usage_mode not in ('gift', 'consumable_target', 'reusable_tool', 'deployable_device'):
+        if is_host_law:
+            usage_mode = 'reusable_tool'
+        elif usage_mode not in ('gift', 'consumable_target', 'reusable_tool', 'deployable_device'):
             if raw_eff.startswith('deploy_device:'):
                 usage_mode = 'deployable_device'
             elif raw_eff.startswith('buff:'):
@@ -900,13 +976,15 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
                 usage_mode = 'gift'
         category = str(entry.get('category') or '').strip()
         if category not in ('sensual', 'covert', 'daily'):
-            category = 'covert' if usage_mode == 'deployable_device' else 'sensual'
+            category = 'covert' if (usage_mode == 'deployable_device' or is_host_law) else 'sensual'
         # Validate and sanitize system_effect (never allow host_stamina on AI restocked items)
         eff = ''
         blevel_now = ''
         bturns_now = 0
         if raw_eff.startswith('host_stamina:'):
             eff = ''
+        elif is_host_law:
+            eff = raw_eff
         elif raw_eff and VALID_SYSTEM_EFFECT_RE.fullmatch(raw_eff):
             if raw_eff.startswith('buff:'):
                 parsed_b = _parse_buff_effect(raw_eff)
@@ -970,6 +1048,7 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         elif (
             bturns_now >= 3
             or blevel_now == 'L2'
+            or is_host_law
             or SHOP_GRADE_T2_RE.search(pos_combined)
             or raw_price >= 22
         ):
@@ -977,7 +1056,11 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         grade = ai_grade if SHOP_GRADE_ORDER[ai_grade] >= SHOP_GRADE_ORDER[min_grade] else min_grade
         gmeta = SHOP_GRADE_META[grade]
 
-        # Enforce grade-specific system_effect bounds (duration & buff tier L1/L2/L3)
+        # Enforce grade-specific system_effect bounds (duration & buff tier L1/L2/L3 & host law bounds)
+        if is_host_law and eff:
+            eff, grade = _clamp_host_law_effect(eff, grade)
+            gmeta = SHOP_GRADE_META[grade]
+            usage_mode = 'reusable_tool'
         if grade == 'T1' and eff.startswith('deploy_device:'):
             grade = 'T3'
             gmeta = SHOP_GRADE_META[grade]
@@ -2970,10 +3053,43 @@ def config(root):
     return value
 
 
+def host_stamina_profile(root, files=None):
+    """Return dynamic host stamina ceiling and endurance tier derived from active carried host-law items."""
+    base_max = int(config(root)['resource']['maximum'])
+    if files is None:
+        return {
+            'base_max': base_max,
+            'bonus_max': 0,
+            'raw_bonus': 0,
+            'stamina_max': base_max,
+            'ceiling': save_store.HOST_STAMINA_CAP_CEILING,
+            'endure_level': 0,
+            'laws': [],
+        }
+    try:
+        st_obj, _, _ = save_store.load_bundle(Path(root), files)
+        return save_store.compute_host_stamina_profile(st_obj, base_max=base_max)
+    except Exception:
+        return {
+            'base_max': base_max,
+            'bonus_max': 0,
+            'raw_bonus': 0,
+            'stamina_max': base_max,
+            'ceiling': save_store.HOST_STAMINA_CAP_CEILING,
+            'endure_level': 0,
+            'laws': [],
+        }
+
+
+def host_max_stamina(root, files=None):
+    return int(host_stamina_profile(root, files).get('stamina_max') or config(root)['resource']['maximum'])
+
+
 def stamina(root, files):
     engine = rr._engine(Path(root), Path(root))
     value = engine._read_attr_value(files[rr.FILES[0]].decode(), '系统宿主', '体力')
-    if type(value) is not int or not 0 <= value <= config(root)['resource']['maximum']:
+    sta_max = host_max_stamina(root, files)
+    if type(value) is not int or not 0 <= value <= sta_max:
         raise rr.RoundError('正式宿主体力缺失或超出范围')
     return value
 
@@ -3057,7 +3173,8 @@ def item_quote(root, files, item_id, quantity=1):
             raise rr.RoundError('道具有效时效未核实，未消耗')
     runtime=state(root,files)
     single_eff=int(effect[1])
-    room=min(20-runtime['item_recovered'],100-stamina(root,files))
+    sta_max=host_max_stamina(root,files)
+    room=min(20-runtime['item_recovered'],sta_max-stamina(root,files))
     if room <= 0:
         raise rr.RoundError('体力已满或两次整夜间恢复额度已用完，未消耗道具')
     needed_qty = max(1, (room + single_eff - 1) // single_eff)
@@ -3068,25 +3185,39 @@ def item_quote(root, files, item_id, quantity=1):
 
 
 def active_costs(root, files=None):
-    """Return active A/B/C stamina costs (applies slow-burn intimate continuation discount when in an active intimate session)."""
+    """Return active A/B/C stamina costs (applies slow-burn intimate continuation discount and carried host_endure law)."""
     cfg = config(root)
     res = cfg.get('resource') or {}
     base = dict(COSTS)
     if files is None:
         return base
+    in_intimate_disc = False
+    endure_lv = 0
     try:
         st_obj, _, _ = save_store.load_bundle(Path(root), files)
         intl = (st_obj.get('intimate') or {})
         min_beats = int(res.get('intimate_min_beats_for_discount', 1))
         if intl.get('scene_active') and int(intl.get('session_beats', 0) or 0) >= min_beats:
             disc = res.get('intimate_continuation_costs') or {}
-            return {
+            base = {
                 'A': int(disc.get('A', base['A'])),
                 'B': int(disc.get('B', base['B'])),
                 'C': int(disc.get('C', base['C'])),
             }
+            in_intimate_disc = True
+        endure_lv = int(save_store.compute_host_stamina_profile(st_obj, base_max=int(res.get('maximum', 100) or 100)).get('endure_level', 0) or 0)
     except Exception:
         pass
+    if endure_lv >= 1:
+        if in_intimate_disc:
+            if endure_lv >= 2:
+                base['C'] = max(1, base['C'] - 1)
+            if endure_lv >= 3:
+                base['B'] = max(1, base['B'] - 1)
+        else:
+            base['A'] = max(1, base['A'] - 1)
+            base['B'] = max(1, base['B'] - 1)
+            base['C'] = max(1, base['C'] - (2 if endure_lv >= 3 else 1))
     return base
 
 
@@ -3636,6 +3767,14 @@ def resolution(root,files,body):
     )
     tier_costs=active_costs(root,files)
     guard=stamina_guard_info(root,files)
+    # 进亲密首拍防断电保底：若本轮已切入 intimate_active 且亲密耐力 >= 阈值，当轮扣费同样享有防断电保底，避免刚入亲密即体力归零卡休整
+    if (
+        not guard.get('active')
+        and isinstance(scene_state, dict)
+        and scene_state.get('intimate_active') is True
+        and int(guard.get('vigor', 0) or 0) >= int(guard.get('min_vigor', 15) or 15)
+    ):
+        guard = {**guard, 'active': True, 'entry_turn': True}
     final_cost=apply_stamina_floor(cost['before'],tier_costs[value['category']],guard) if kind=='action' else 0
     return {'runtime':runtime,'cost':cost,'refund':max(0,cost['total']-final_cost),'net':final_cost,
             'events':grouped,'clock':clock,'elapsed':0 if start is None else end-start,'sleep':sleep,
@@ -4028,7 +4167,15 @@ def apply_staged(store,engine,stage,body,files,parsed):
             for u_op in use_ops_pre:
                 op_item=next((it for it in active_op_items if it.get('id')==u_op.get('item_id')),None)
                 eff_str=str((op_item or {}).get('system_effect') or '')
-                if eff_str.startswith('buff:'):
+                if save_store.is_host_law_effect(eff_str):
+                    # 宿主法则器物仅作用于宿主自身，严禁错挂到女主 BUFF；主动拨动启用时若亲密耐力未满可微幅稳气 +8
+                    st_hl,ly_hl,_=save_store.load_bundle(stage,sync_txt_drift=True)
+                    hp_hl=st_hl.setdefault('intimate',save_store.default_intimate()).setdefault('host_phys',save_store.default_host_phys())
+                    cur_v_hl=max(0,min(100,int(hp_hl.get('vigor',100) or 0)))
+                    if cur_v_hl<100:
+                        hp_hl['vigor']=min(100,cur_v_hl+8)
+                        save_store.save_bundle(stage,st_hl,ly_hl)
+                elif eff_str.startswith('buff:'):
                     parsed_b=_parse_buff_effect(eff_str)
                     if parsed_b:
                         bname,bturns,blevel,bdesc=parsed_b
@@ -4498,13 +4645,20 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 day_dirty=True
         if day_dirty:
             save_store.save_bundle(stage,st_day,ly_day)
+    st_cap_check,_,_=save_store.load_bundle(stage,sync_txt_drift=True)
+    host_law_prof_commit=save_store.compute_host_stamina_profile(
+        st_cap_check,
+        base_max=int(config(store.root)['resource']['maximum']),
+    )
+    host_sta_max_commit=int(host_law_prof_commit['stamina_max'])
+    host_endure_commit=int(host_law_prof_commit['endure_level'])
     if parsed['sleep']['kind']=='overnight':
-        # 跨夜安稳睡眠：宿主恢复 100；体液锁定跨夜衰减6回合；高欲求/空耗女主触发夜间暗中自渎纾解；未失眠女主恢复体力(孕期上限88)、残余高潮清零、堕落<30且欲望<15时羞耻防线微幅回弹+1，并即时夹紧羞耻上限
+        # 跨夜安稳睡眠：宿主恢复至动态体力上限；体液锁定跨夜衰减6回合；高欲求/空耗女主触发夜间暗中自渎纾解；未失眠女主恢复体力(孕期上限88)、残余高潮清零、堕落<30且欲望<15时羞耻防线微幅回弹+1，并即时夹紧羞耻上限
         st_ov,ly_ov,_=save_store.load_bundle(stage,sync_txt_drift=True)
         ins_map=st_ov['mechanics'].get('insomnia_applied') or {}
         unlocked_caps=st_ov['mechanics'].setdefault('depravity_unlocked_caps',{h:30 for h in save_store.HEROINES})
         m_trace=st_ov['mechanics'].setdefault('masturbation_trace',{h:0 for h in save_store.HEROINES})
-        ov_patch={'系统宿主':{'体力':100}}
+        ov_patch={'系统宿主':{'体力':host_sta_max_commit}}
         for hname in save_store.HEROINES:
             ov_patch[hname]={'高潮':0}
             cur_h_sta=int(st_ov['panels'][hname]['体力'])
@@ -4581,16 +4735,17 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 st_ov['panels'][ch][ak]=av
         save_store.save_bundle(stage,st_ov,ly_ov)
         runtime['item_recovered']=0
-    # 短暂休整/打断休息（sleep.kind == 'interrupted'）解锁精力调息统筹时为宿主额外回体 +15
+    # 短暂休整/打断休息（sleep.kind == 'interrupted'）解锁精力调息统筹或持有 L3 宿主续航法则时为宿主回体
     h_skills_hr=set(((st_pre.get('mechanics') or {}).get('host_skills') or []))
-    if parsed['sleep']['kind']=='interrupted' and 'vitality_pacing' in h_skills_hr:
+    if parsed['sleep']['kind']=='interrupted' and ('vitality_pacing' in h_skills_hr or host_endure_commit>=3):
         cur_mem_nap=memory_path.read_text(encoding='utf-8')
         cur_sta_nap=engine._read_attr_value(cur_mem_nap,'系统宿主','体力')
-        if cur_sta_nap is not None and cur_sta_nap<100:
-            gain_nap=min(15,100-cur_sta_nap)
+        nap_raw=(15 if 'vitality_pacing' in h_skills_hr else 0)+(5 if host_endure_commit>=3 else 0)
+        if cur_sta_nap is not None and cur_sta_nap<host_sta_max_commit and nap_raw>0:
+            gain_nap=min(nap_raw,host_sta_max_commit-cur_sta_nap)
             if gain_nap>0:
                 rr._atomic(memory_path,engine._simulate_panel(cur_mem_nap,{'系统宿主':{'体力':cur_sta_nap+gain_nap}}).encode('utf-8'))
-                ev_mech_notes.append(f'精力调息统筹·短暂休整回体 +{gain_nap}')
+                ev_mech_notes.append(f'短暂休整回体 +{gain_nap}')
     # 非亲密跨完整整点宿主自然微缓气：+4/h（vitality_pacing 专长 +6/h，封顶 30），默认封顶 +24，不绕过整夜满血机制
     if (kind=='action' and clock_hour_ticks>=1
             and parsed['sleep']['kind'] not in ('overnight','collapse')
@@ -4601,10 +4756,13 @@ def apply_staged(store,engine,stage,body,files,parsed):
         has_vp_hr='vitality_pacing' in h_skills_hr
         hr_rate=int(rec_cfg.get('vitality_pacing',6) if has_vp_hr else rec_cfg.get('base',4))
         hr_cap=max(0,int((rec_cfg.get('vitality_pacing_max_per_step',30) if has_vp_hr else rec_cfg.get('max_per_step',24)) or 24))
+        if host_endure_commit>=3:
+            hr_cap+=5
         cur_mem_hr=memory_path.read_text(encoding='utf-8')
         cur_sta_hr=engine._read_attr_value(cur_mem_hr,'系统宿主','体力')
-        if cur_sta_hr is not None and cur_sta_hr<100 and hr_rate>0 and hr_cap>0:
-            gain_hr=min(hr_cap,clock_hour_ticks*hr_rate,100-cur_sta_hr)
+        if cur_sta_hr is not None and cur_sta_hr<host_sta_max_commit and hr_rate>0 and hr_cap>0:
+            raw_hr=clock_hour_ticks*hr_rate+(5 if host_endure_commit>=3 else 0)
+            gain_hr=min(hr_cap,raw_hr,host_sta_max_commit-cur_sta_hr)
             if gain_hr>0:
                 rr._atomic(memory_path,engine._simulate_panel(cur_mem_hr,{'系统宿主':{'体力':cur_sta_hr+gain_hr}}).encode('utf-8'))
                 ev_mech_notes.append(f'跨时缓气回体 +{gain_hr}（{clock_hour_ticks}小时）')
@@ -4618,7 +4776,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
     if kind=='rest' or low:
         if not closed and not was_resting and kind=='rest':
             runtime['last_closed']=runtime['memory_round'];runtime['memory_round']+=1;runtime['closed_by']=body['request_id'];closed=True
-        runtime['phase']='ready' if parsed['sleep']['kind']=='overnight' and final>=MIN_ACTION_COST else 'resting'
+        # 短休回体达到最低行动门槛且非晕厥时即解除 resting 死锁；未达门槛则继续要求休整
+        runtime['phase']='ready' if parsed['sleep']['kind']!='collapse' and final>=MIN_ACTION_COST else 'resting'
     else:runtime['phase']='ready'
     # 最终统一同步 P3 纯 JSON 真相（save_state.json + memory_store.json）与单向可读视图
     st_final,ms_final,_=save_store.load_bundle(stage,sync_txt_drift=True)
@@ -5205,7 +5364,16 @@ def redeem_shop_item(service,body):
                 'preferred_by':list(product.get('preferred_by') or []),
                 'action':'add',
             }
+            st_pre_rd, _, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            cap_before_rd = save_store.compute_host_stamina_profile(st_pre_rd)['stamina_max']
             rr._engine_call(engine.update_item_catalog,memory_round,[entry])
+            st_post_rd, ly_post_rd, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            cap_after_rd = save_store.compute_host_stamina_profile(st_post_rd)['stamina_max']
+            cap_delta_rd = max(0, cap_after_rd - cap_before_rd)
+            if cap_delta_rd > 0:
+                cur_sta_rd = int(st_post_rd['panels']['系统宿主'].get('体力', 0) or 0)
+                st_post_rd['panels']['系统宿主']['体力'] = min(cap_after_rd, cur_sta_rd + cap_delta_rd)
+                save_store.save_bundle(stage, st_post_rd, ly_post_rd)
             catalog_text=(stage/rr.FILES[1]).read_text(encoding='utf-8')
             found=engine._find_item_block(catalog_text,name=product['name'])
             catalog_item_id=engine._parse_item_block(found['block']).get('道具ID','ITEM-001') if found else 'ITEM-001'
@@ -6274,21 +6442,25 @@ _CUSTOM_SHOP_FORGE_PROMPT = """你是互动都市暗黑情感剧《深渊天平�
 3. **双轨货架定位**：
    - `abyss`（深渊秘库，默认）：现实金钱买不到的都市暗黑超凡奇物/规则造物（如隔音结界、认知盲区、隔空共感、真言失守露、记忆织物、印象改写沙漏、暗香常置器物等），外表可伪装成精致日常奢物；
    - `concierge`（私人买手）：仅当玩家明确要现实高奢礼赠/凡物补给或 `preferred_shelf=="concierge"` 时归入 `concierge`（设 `category:"daily"`）。
-4. **长期常置物件 vs 一次性消耗品（极重要）**：
+4. **长期常置物件 vs 宿主体能法则 vs 一次性消耗品（极重要）**：
    - 随身携带/赠予常置手边的长期物件（画册、饰品、名片匣、胸针、香囊、摆件等）优先用 **`aura:状态名:L1或L2:效果说明`**（永久常驻、无回合倒计时；T1/T2 上限 L1，T3/T4 上限 L2），切勿硬塞短期倒计时；
+   - **宿主体力上限 / 持久续航 / 省力抗疲劳类法则奇物**：当玩家明确想要增强自身体力上限、续航或抗疲劳能力时，**必须**设为 `usage_mode:"reusable_tool"`、`giftable:false`、`category:"covert"`，并三选一使用宿主专属效果令牌（严禁拿女主 `buff:` 假冒）：
+     - `host_cap:stamina:<增量>:<说明>`：随身常驻永久拓宽宿主体力上限（T2≤10，T3≤20，T4≤35，全局上限封顶 200；买下入囊即同步补发等额体力）；
+     - `host_endure:<L1|L2|L3>:<说明>`：随身常驻省耗续航（T2=L1 日常耗体-1；T3=L2 加亲密耐力消耗减半；T4=L3 再加 C档-2 与休整/跨时额外回体）；
+     - `host_vital:<增量>:<L1|L2>:<说明>`：复合体能法则，同时扩容体力上限与减耗（T2≤10+L1，T3≤15+L1，T4≤35+L2）；
    - 房间常驻扩香/氛围摆件可用 **`deploy_device:aroma`**（`usage_mode:"deployable_device"`，永久生效）；
-   - 可反复主动触发的永久器物用 `usage_mode:"reusable_tool"`（本体永久，每次启用生效 1~4 回合 `buff:...`）；
+   - 可反复主动触发的对人永久器物用 `usage_mode:"reusable_tool"`（本体永久，每次启用生效 1~4 回合 `buff:...`）；
    - 一次性消耗品（薄片、喷雾、香露、凝露等）用 `usage_mode:"consumable_target"` + `buff:状态名:回合数:L1/L2/L3:效果说明`。
 5. **硬红线（触碰即驳回）**：
-   - 严禁直接增减/拉满/清零任何面板数值（好感、羞耻、堕落、欲望、体力、积分、警惕等）；
+   - 除上述合规宿主法则令牌（`host_cap` / `host_endure` / `host_vital`）外，严禁直接增减/拉满/清零任何面板数值（好感、羞耻、堕落、欲望、魅力、商业嗅觉、积分、警惕等）；
    - 严禁延长/冻结/缩短/刷新/清除持续时间、倒计时或 BUFF；
    - 严禁输出 `host_stamina:*`；严禁出现游戏机制词、概率词、剧透未发生内容。
 
 【品级与定价参考（严禁超过 constraints.max_grade）】
 - T1（4~20分）：初阶微奇/日常精礼；buff ≤2回合/L1；aura ≤L1
-- T2（22~48分）：进阶秘物/暗料；buff ≤3回合/L2；aura ≤L1
-- T3（55~95分）：稀缺重器/强效催化/暗中装置；buff ≤4回合/L3；aura ≤L2
-- T4（110~180分）：终局禁物（限购1）；buff ≤4回合/L3；aura ≤L2
+- T2（22~48分）：进阶秘物/暗料；buff ≤3回合/L2；aura ≤L1；宿主法则 ≤cap+10 / endure L1
+- T3（55~95分）：稀缺重器/强效催化/暗中装置；buff ≤4回合/L3；aura ≤L2；宿主法则 ≤cap+20 / endure L2 / vital 15+L1
+- T4（110~180分）：终局禁物（限购1）；buff ≤4回合/L3；aura ≤L2；宿主法则 ≤cap+35 / endure L3 / vital 35+L2
 
 【输出契约（严格输出单个裸 JSON 对象，禁止代码块与多余文字）】
 {
@@ -6477,7 +6649,7 @@ def _validate_custom_shop_forge_output(
             continue
         raw_eff = _clean_single_line(entry.get('system_effect') or '')
         scan_text = f'{_strip_negated_clauses(f"{name} {desc} {tip}")} {raw_eff}'
-        if SHOP_FORBIDDEN_DURATION_RE.search(scan_text) or SHOP_FORBIDDEN_DYN_RE.search(scan_text):
+        if _is_forbidden_custom_shop_text(scan_text, raw_eff):
             raise rr.RoundError(f'定制方案「{name}」触碰数值修改器或篡改时效禁区')
         if raw_eff.startswith('host_stamina:'):
             raise rr.RoundError(f'定制方案「{name}」禁止生成宿主体力恢复效果（host_stamina）')
@@ -6488,8 +6660,18 @@ def _validate_custom_shop_forge_output(
         gmeta = SHOP_GRADE_META[grade]
 
         eff = ''
+        is_host_law = save_store.is_host_law_effect(raw_eff)
         if raw_eff:
-            if raw_eff.startswith('aura:'):
+            if is_host_law:
+                if max_rank < 2:
+                    raise rr.RoundError(f'定制方案「{name}」宿主体能法则需解锁 T2 及以上商城品级')
+                clamped_eff, clamped_grade = _clamp_host_law_effect(raw_eff, grade)
+                if SHOP_GRADE_ORDER[clamped_grade] > max_rank:
+                    clamped_eff, clamped_grade = _clamp_host_law_effect(raw_eff, max_grade)
+                eff = clamped_eff
+                grade = clamped_grade
+                gmeta = SHOP_GRADE_META[grade]
+            elif raw_eff.startswith('aura:'):
                 pa = _parse_aura_effect(raw_eff)
                 if not pa:
                     raise rr.RoundError(f'定制方案「{name}」aura 格式无效')
@@ -6524,7 +6706,9 @@ def _validate_custom_shop_forge_output(
                 raise rr.RoundError(f'定制方案「{name}」system_effect 未通过校验')
 
         usage_mode = str(entry.get('usage_mode') or '').strip()
-        if eff.startswith('deploy_device:'):
+        if is_host_law:
+            usage_mode = 'reusable_tool'
+        elif eff.startswith('deploy_device:'):
             usage_mode = 'deployable_device'
         elif usage_mode not in ('gift', 'consumable_target', 'reusable_tool', 'deployable_device'):
             if eff.startswith('aura:'):
@@ -6538,11 +6722,13 @@ def _validate_custom_shop_forge_output(
         if usage_mode == 'deployable_device' and not eff.startswith('deploy_device:'):
             eff = 'deploy_device:aroma'
 
-        giftable = False if usage_mode in ('deployable_device', 'consumable_target') else (
+        giftable = False if (is_host_law or usage_mode in ('deployable_device', 'consumable_target')) else (
             True if usage_mode == 'gift' else bool(entry.get('giftable', False))
         )
         cat = str(entry.get('category') or '').strip()
-        if cat not in ('sensual', 'covert', 'daily'):
+        if is_host_law:
+            cat = 'covert'
+        elif cat not in ('sensual', 'covert', 'daily'):
             cat = 'covert' if usage_mode == 'deployable_device' else ('sensual' if eff.startswith(('buff:', 'aura:')) else 'daily')
         raw_shelf = str(entry.get('shelf') or '').strip().lower()
         if preferred_shelf in ('abyss', 'concierge'):
@@ -6923,7 +7109,13 @@ def commit_custom_shop_draft(service, body):
                 'giftable': bool(product.get('giftable', False)),
                 'preferred_by': list(product.get('preferred_by') or []),
             })
+            cap_before_buy = save_store.compute_host_stamina_profile(st_obj)['stamina_max']
             st_obj['items']['active'].insert(0, new_item)
+            cap_after_buy = save_store.compute_host_stamina_profile(st_obj)['stamina_max']
+            cap_delta_buy = max(0, cap_after_buy - cap_before_buy)
+            if cap_delta_buy > 0:
+                cur_sta_buy = int(st_obj['panels']['系统宿主'].get('体力', 0) or 0)
+                st_obj['panels']['系统宿主']['体力'] = min(cap_after_buy, cur_sta_buy + cap_delta_buy)
             shop_box.setdefault('redeemed', {})[dyn_id] = bought + 1
             shop_box.setdefault('recent', []).insert(
                 0, f"{clock_str} | {dyn_id} | {product['name']}×{pack_qty} | -{eff_price}积分 | {new_item_id}"

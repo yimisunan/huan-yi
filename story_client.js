@@ -1734,6 +1734,18 @@
     if (!s) return '';
     let m = /^host_stamina:([1-9]\d*)$/.exec(s);
     if (m) return '体力 +' + m[1];
+    m = /^host_cap:stamina:([1-9]\d*)(?::(.*))?$/.exec(s);
+    if (m) return '♾ 随身常驻 · 宿主体力上限 +' + m[1];
+    m = /^host_endure:(L[1-3]):(.+)$/.exec(s);
+    if (m) {
+      const lvDesc = m[1] === 'L3' ? 'L3 恒息省耗+耐力减半+休整回体' : (m[1] === 'L2' ? 'L2 行动省耗+耐力减半' : 'L1 行动省耗');
+      return '♾ 随身常驻 · 宿主续航 ' + lvDesc;
+    }
+    m = /^host_vital:([1-9]\d*):(L[1-3]):(.+)$/.exec(s);
+    if (m) {
+      const lvDesc = m[2] === 'L3' ? 'L3 恒息' : (m[2] === 'L2' ? 'L2 省耗减半' : 'L1 省耗');
+      return '♾ 随身常驻 · 体力上限 +' + m[1] + ' & ' + lvDesc;
+    }
     m = /^aura:([^:]{1,20}):(L[1-2]):(.+)$/.exec(s);
     if (m) {
       const lvText = m[2] === 'L2' ? 'L2 催化 · ' : 'L1 轻氛 · ';
@@ -4959,12 +4971,13 @@
     const clockOrb = $('clockOrb');
 
     if (pg) {
-      const st = Math.max(0, Math.min(100, pg.stamina));
+      const stMax = Math.max(100, Number(pg.stamina_max || 100));
+      const st = Math.max(0, Math.min(stMax, pg.stamina));
       valEl.textContent = String(st);
-      const heldBefore = res?.status === 'held' ? Math.max(st, Math.min(100, res.quote.before)) : st;
-      tagEl.textContent = res?.status === 'held' ? ('-' + res.quote.total + ' 暂扣') : '体力';
-      fill.setAttribute('stroke-dashoffset', String(HUD_RING_C * (1 - st / 100)));
-      hold.setAttribute('stroke-dashoffset', String(HUD_RING_C * (1 - heldBefore / 100)));
+      const heldBefore = res?.status === 'held' ? Math.max(st, Math.min(stMax, res.quote.before)) : st;
+      tagEl.textContent = res?.status === 'held' ? ('-' + res.quote.total + ' 暂扣') : (stMax > 100 ? ('/' + stMax) : '体力');
+      fill.setAttribute('stroke-dashoffset', String(HUD_RING_C * (1 - st / stMax)));
+      hold.setAttribute('stroke-dashoffset', String(HUD_RING_C * (1 - heldBefore / stMax)));
       pill.classList.toggle('is-low', st < 20);
       pill.classList.toggle('is-mid', st >= 20 && st < 50);
 
@@ -8464,8 +8477,9 @@
      Unified Game Hub Renderers (主角 / 人物 / 地图 / 行囊 / 系统)
      ======================================================================== */
 
-  function buildStaminaDualRing(stamina, itemBudget) {
-    const st = Math.max(0, Math.min(100, stamina));
+  function buildStaminaDualRing(stamina, itemBudget, staminaMax = 100) {
+    const stMax = Math.max(100, Number(staminaMax || 100));
+    const st = Math.max(0, Math.min(stMax, stamina));
     const bud = Math.max(0, Math.min(20, itemBudget));
     const wrap = node('div', 'gauge-ring-wrap');
     const svg = svgEl('svg', { viewBox: '0 0 124 124', class: 'gauge-ring-svg', 'aria-hidden': 'true' });
@@ -8487,7 +8501,7 @@
       svgEl('circle', {
         cx: 62, cy: 62, r: 52, fill: 'none', stroke: 'url(#hostStaminaGrad)', 'stroke-width': 7,
         'stroke-linecap': 'round', 'stroke-dasharray': BIG_RING_C.toFixed(2),
-        'stroke-dashoffset': (BIG_RING_C * (1 - st / 100)).toFixed(2)
+        'stroke-dashoffset': (BIG_RING_C * (1 - st / stMax)).toFixed(2)
       }),
       // Inner Recovery Budget Track & Value
       svgEl('circle', { cx: 62, cy: 62, r: 41, fill: 'none', stroke: 'var(--line)', 'stroke-width': 3.5 }),
@@ -8500,7 +8514,7 @@
     );
 
     const center = node('div', 'gauge-center-label');
-    center.append(node('strong', '', String(st)), node('span', '', '体力 / 100'));
+    center.append(node('strong', '', String(st)), node('span', '', '体力 / ' + stMax));
     wrap.append(svg, center);
     return wrap;
   }
@@ -8694,7 +8708,10 @@
         gain: '非亲密态下游戏时钟每跨完整 1 小时自然微缓气 +4（解锁「精力调息统筹」专长升至 +6/h 且单次封顶 30，短暂休整/打断休息额外 +15）；默认单次跨时封顶 +24；安稳整夜入睡后满额恢复至 100；使用恢复类道具回补（两整夜间上限 20）；触发首次深层突破等强肾上腺素节点时可即时回涌 +30。',
         loss: '每次有效行动均按烈度扣减；若体力低于 2 进入强制休整，或体力与耐力双双耗竭会触发力竭状态并折损 1 点魅力。',
         live: ctx => {
-          const parts = ['当前 ' + ctx.stamina + ' / 100'];
+          const stMax = Math.max(100, Number(ctx.staminaMax || 100));
+          const bonus = Math.max(0, stMax - 100);
+          const parts = ['当前 ' + ctx.stamina + ' / ' + stMax + (bonus > 0 ? ('（基础100 + 法则+' + bonus + '）') : '')];
+          if (ctx.endureLevel > 0) parts.push('宿主续航 L' + ctx.endureLevel + ' 生效中');
           if (ctx.sg?.active) parts.push('亲密护航生效中（锁底 ' + ctx.sg.floor + ' 不断电）');
           else if (ctx.stamina < 20) parts.push('体能偏低，建议补给或安稳休息');
           return parts.join(' · ');
@@ -9064,8 +9081,13 @@
       }
     }
     const hasLevPlusHost = Array.isArray(w.host_skills) && w.host_skills.some(s => (s.id === 'biz_mastery' || s.id === 'biz_leverage_plus') && s.unlocked);
+    const staminaMax = Math.max(100, Number(pg?.stamina_max || 100));
+    const staminaBonus = Math.max(0, staminaMax - 100);
+    const hostEndureLv = Number(pg?.host_endure_level || 0);
     const hostGuideCtx = {
       stamina: staminaVal,
+      staminaMax,
+      endureLevel: hostEndureLv,
       vigor: vigorVal,
       desire: desireVal,
       climax: climaxVal,
@@ -9088,7 +9110,7 @@
     };
 
     const vitals = node('section', 'vitals-card');
-    vitals.append(buildStaminaDualRing(staminaVal, budgetVal));
+    vitals.append(buildStaminaDualRing(staminaVal, budgetVal, staminaMax));
     const vDetails = node('div', 'vitals-details');
 
     const mkVitalRow = (statKey, label, valueText, pct, color) => {
@@ -9110,8 +9132,11 @@
       return row;
     };
 
+    const staminaLabelText = staminaVal + ' / ' + staminaMax
+      + (staminaBonus > 0 ? ('（+' + staminaBonus + '）') : '')
+      + (hostEndureLv > 0 ? (' · 续航L' + hostEndureLv) : '');
     vDetails.append(
-      mkVitalRow('体力', '当前体力', staminaVal + ' / 100', staminaVal, staminaVal < 20 ? 'var(--crimson)' : 'linear-gradient(90deg, var(--jade), var(--gold-bright))'),
+      mkVitalRow('体力', '当前体力', staminaLabelText, (staminaVal / staminaMax) * 100, staminaVal < 20 ? 'var(--crimson)' : 'linear-gradient(90deg, var(--jade), var(--gold-bright))'),
       mkVitalRow('亲密耐力', '亲密耐力（精力）', vigorVal + ' / 100' + vigorTag, vigorVal, vigorVal <= 15 ? 'var(--crimson)' : 'linear-gradient(90deg, #6e59a8, #b694f6)'),
       mkVitalRow('宿主欲望', '宿主欲望', desireVal + ' / 100' + desireTag, desireVal, desireVal >= 85 ? 'linear-gradient(90deg, #b83b5e, #ff7096)' : 'linear-gradient(90deg, #8e4658, #d87a8f)'),
       ...((climaxVal > 0 || refVal > 0 || isIntimateActive()) ? [
@@ -10345,13 +10370,15 @@
       const box = node('div', 'bag-inline-picker');
 
       if (bagPickerState.mode === 'use') {
-        const targets = [...castHere, '室内氛围'];
-        if (!targets.includes(bagPickerState.target)) bagPickerState.target = targets[0] || '室内氛围';
-        const isConsumable = usageMode === 'consumable_target';
+        const effStr = String(item.fields?.['系统效果'] || item.system_effect || '').trim();
+        const isHostLaw = /^(?:host_cap:|host_endure:|host_vital:)/.test(effStr);
+        const targets = isHostLaw ? ['徐志北'] : [...castHere, '室内氛围'];
+        if (!targets.includes(bagPickerState.target)) bagPickerState.target = targets[0] || (isHostLaw ? '徐志北' : '室内氛围');
+        const isConsumable = !isHostLaw && usageMode === 'consumable_target';
         const maxQty = isConsumable ? Math.max(1, Math.min(5, Number(item.quantity) || 1)) : 1;
         const curQty = Math.max(1, Math.min(maxQty, Number(bagPickerState.qty) || 1));
         bagPickerState.qty = curQty;
-        box.append(node('div', 'bag-picker-title', '选择作用目标'));
+        box.append(node('div', 'bag-picker-title', isHostLaw ? '作用于宿主自身（常驻生效，主动启运可稳气回耐）' : '选择作用目标'));
         const chips = node('div', 'bag-picker-chips');
         for (const t of targets) {
           const b = node('button', 'bag-picker-chip' + (bagPickerState.target === t ? ' is-active' : ''), t);
@@ -10378,12 +10405,19 @@
           box.append(qtyRow);
         }
         const buildUsePayload = () => {
-          const tgt = bagPickerState.target || '室内氛围';
+          const tgt = isHostLaw ? '徐志北' : (bagPickerState.target || '室内氛围');
           const qty = isConsumable ? (bagPickerState.qty || 1) : 1;
           const op = { code: 'use_item', item_id: item.id, target: tgt };
           if (qty > 1) op.quantity = qty;
           const qtyTag = qty > 1 ? ('×' + qty) : '';
           const qtyText = qty > 1 ? (qty + '份') : '';
+          if (isHostLaw) {
+            return {
+              operation: op,
+              label: '⚡ 启运「' + item.name + '」→ 自身',
+              defaultAction: '（暗中启运随身器物' + item.name + '，稳住气息并调动充沛体能）'
+            };
+          }
           return {
             operation: op,
             label: '🧴 使用「' + item.name + qtyTag + '」→ ' + tgt,

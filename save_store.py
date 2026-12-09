@@ -1811,6 +1811,121 @@ def normalize_state(raw):
 
 VALID_USAGE_MODES = ('gift', 'consumable_host', 'consumable_target', 'reusable_tool', 'deployable_device')
 
+HOST_STAMINA_CAP_CEILING = 200
+_HOST_CAP_RE = re.compile(r'^host_cap:stamina:([1-9]\d{0,2})(?::([^:\r\n|]{2,60}))?$')
+_HOST_ENDURE_RE = re.compile(r'^host_endure:(L[1-3]):([^:\r\n|]{4,60})$')
+_HOST_VITAL_RE = re.compile(r'^host_vital:([1-9]\d{0,2}):(L[1-3]):([^:\r\n|]{4,60})$')
+
+
+def parse_host_cap_effect(eff):
+    """Parse 'host_cap:stamina:<delta>[:<desc>]' -> (delta, desc) or None."""
+    m = _HOST_CAP_RE.fullmatch(str(eff or '').strip())
+    if not m:
+        return None
+    delta = max(1, min(50, int(m.group(1))))
+    desc = str(m.group(2) or '').strip()
+    return (delta, desc)
+
+
+def parse_host_endure_effect(eff):
+    """Parse 'host_endure:<L1|L2|L3>:<desc>' -> (level_str, level_int, desc) or None."""
+    m = _HOST_ENDURE_RE.fullmatch(str(eff or '').strip())
+    if not m:
+        return None
+    lv = m.group(1).strip()
+    return (lv, int(lv[1]), m.group(2).strip())
+
+
+def parse_host_vital_effect(eff):
+    """Parse 'host_vital:<delta>:<L1|L2|L3>:<desc>' -> (delta, level_str, level_int, desc) or None."""
+    m = _HOST_VITAL_RE.fullmatch(str(eff or '').strip())
+    if not m:
+        return None
+    delta = max(1, min(50, int(m.group(1))))
+    lv = m.group(2).strip()
+    return (delta, lv, int(lv[1]), m.group(3).strip())
+
+
+def is_host_law_effect(eff):
+    s = str(eff or '').strip()
+    return bool(
+        parse_host_cap_effect(s)
+        or parse_host_endure_effect(s)
+        or parse_host_vital_effect(s)
+    )
+
+
+def compute_host_stamina_profile(state, *, base_max=100, cap_ceiling=HOST_STAMINA_CAP_CEILING):
+    """Compute host dynamic stamina max and endurance tier from active carried items."""
+    base = max(100, int(base_max or 100))
+    ceiling = max(base, int(cap_ceiling or HOST_STAMINA_CAP_CEILING))
+    raw_bonus = 0
+    endure_lv = 0
+    laws = []
+    active_items = ((state or {}).get('items') or {}).get('active') or []
+    for it in active_items:
+        if not isinstance(it, dict):
+            continue
+        status = str(it.get('status') or '仓库中').strip()
+        qty = _parse_int(it.get('quantity'), 1)
+        if status != '仓库中' or qty < 1:
+            continue
+        eff = str(it.get('system_effect') or '').strip()
+        if not eff:
+            continue
+        cap_p = parse_host_cap_effect(eff)
+        if cap_p:
+            delta, desc = cap_p
+            raw_bonus += delta
+            laws.append({
+                'item_id': str(it.get('id') or ''),
+                'item_name': str(it.get('name') or ''),
+                'kind': 'host_cap',
+                'cap_bonus': delta,
+                'endure_level': 0,
+                'desc': desc or f'宿主体力上限 +{delta}',
+            })
+            continue
+        end_p = parse_host_endure_effect(eff)
+        if end_p:
+            lv_s, lv_i, desc = end_p
+            endure_lv = max(endure_lv, lv_i)
+            laws.append({
+                'item_id': str(it.get('id') or ''),
+                'item_name': str(it.get('name') or ''),
+                'kind': 'host_endure',
+                'cap_bonus': 0,
+                'endure_level': lv_i,
+                'endure_label': lv_s,
+                'desc': desc,
+            })
+            continue
+        vit_p = parse_host_vital_effect(eff)
+        if vit_p:
+            delta, lv_s, lv_i, desc = vit_p
+            raw_bonus += delta
+            endure_lv = max(endure_lv, lv_i)
+            laws.append({
+                'item_id': str(it.get('id') or ''),
+                'item_name': str(it.get('name') or ''),
+                'kind': 'host_vital',
+                'cap_bonus': delta,
+                'endure_level': lv_i,
+                'endure_label': lv_s,
+                'desc': desc,
+            })
+    effective_max = min(ceiling, base + raw_bonus)
+    effective_bonus = max(0, effective_max - base)
+    return {
+        'base_max': base,
+        'bonus_max': effective_bonus,
+        'raw_bonus': raw_bonus,
+        'stamina_max': effective_max,
+        'ceiling': ceiling,
+        'endure_level': endure_lv,
+        'laws': laws,
+    }
+
 
 def infer_usage_mode(sys_eff='', giftable=True, explicit_mode=''):
     mode = str(explicit_mode or '').strip()
@@ -1819,6 +1934,8 @@ def infer_usage_mode(sys_eff='', giftable=True, explicit_mode=''):
     eff = str(sys_eff or '').strip()
     if eff.startswith('host_stamina:'):
         return 'consumable_host'
+    if eff.startswith(('host_cap:', 'host_endure:', 'host_vital:')):
+        return 'reusable_tool'
     if eff.startswith('buff:'):
         return 'consumable_target'
     if eff.startswith('deploy_device:'):

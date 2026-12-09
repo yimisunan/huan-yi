@@ -2610,6 +2610,18 @@ def humanize_item_effect(raw_eff):
         return ''
     if s.startswith('host_stamina:'):
         return '提振宿主精神、缓和疲惫'
+    cap_p = save_store.parse_host_cap_effect(s)
+    if cap_p:
+        delta, desc = cap_p
+        return f'常驻宿主法则（气力根基拓宽）：{desc or "令自身精气神底盘浑厚绵长"}'
+    end_p = save_store.parse_host_endure_effect(s)
+    if end_p:
+        _lv_s, _lv_i, desc = end_p
+        return f'常驻宿主法则（恒息省力）：{desc}'
+    vit_p = save_store.parse_host_vital_effect(s)
+    if vit_p:
+        _delta, _lv_s, _lv_i, desc = vit_p
+        return f'常驻宿主法则（气力扩容与恒息续航）：{desc}'
     if s.startswith('buff:'):
         parsed = sp._parse_buff_effect(s)
         if parsed:
@@ -4139,9 +4151,13 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '【商城定制】是深渊天平炼制「都市暗黑超凡奇物 / 规则造物」的专属通道（仅当玩家明确点名日常凡物礼赠时才设 category:"daily" 归入私人买手，否则默认按深渊奇物构思）；'
             '鼓励大胆设计现实金钱绝对买不到的规则概念奇物（如隔音结界、认知盲区、视线偏折、隔空共感触觉、记忆温感织物、真言失守露、身理背叛禁露、印象改写沙漏、无形因果窥瞳、条件反射敏感烙印等，可外表伪装成奢华日用品而内核承载系统法则）；'
             '前台正文仅作简短系统涟漪不列商品清单，必须由你结合本轮剧情与玩家诉求构思 1～3 件不与 shop_existing_names 重名的新道具填入 resolution.scene_state.shop_adds（严禁留空；若前台正文已提及具体道具则优先沿用）；'
-            f'优先包含至少 1～2 件属于 {cur_grade_s2}（或以下）的立即可用款（T1=4~20分无门槛且可配 buff:名:1-2:L1:效，T2=22~48分可配 2-3轮 L2，T3=55~95分可配 2-4轮 L2/L3 或 deploy_device:*，T4=110~180分可配 3-4轮 L3 或 camera_pro）；'
+            f'优先包含至少 1～2 件属于 {cur_grade_s2}（或以下）的立即可用款（T1=4~20分无门槛且可配 buff:名:1-2:L1:效，T2=22~48分可配 2-3轮 L2 或宿主体能法则，T3=55~95分可配 2-4轮 L2/L3 / deploy_device:* / 宿主法则，T4=110~180分可配 3-4轮 L3 / camera_pro / 终局宿主法则）；'
+            '若玩家明确要求提升【宿主体力上限 / 持久续航 / 省力抗疲劳】类法则奇物，必须设为 usage_mode:"reusable_tool" + giftable:false 并使用宿主专属 system_effect（三选一）：'
+            '① host_cap:stamina:<增量>:<说明>（随身常驻提升宿主体力上限，T2≤10/T3≤20/T4≤35）；'
+            '② host_endure:<L1|L2|L3>:<说明>（常驻减耗续航，T2=L1/T3=L2/T4=L3）；'
+            '③ host_vital:<增量>:<L1|L2>:<说明>（同时扩容体力上限+减耗，T3≤15+L1/T4≤35+L2）；严禁用女主 buff: 假冒宿主体能法则；'
             '仅非布设类随身小物（无房间持久监视/扩香功能的工具）严禁误标 deployable_device；'
-            '唯一硬底线：严禁做成直接增减面板数字的数值修改器（如好感+50/羞耻归零/直接回体）或直接修改后台时效倒计时。'
+            '唯一硬底线：除上述合规宿主法则令牌外，严禁做成直接增减面板数字的数值修改器（如好感+50/羞耻归零/直接回体）或直接修改后台时效倒计时。'
         )
     has_free_text_transfer = bool(
         isinstance(free_text_hint, dict)
