@@ -3940,46 +3940,134 @@
     if (pop) pop.hidden = true;
     const bar = $('galgameBuffBar');
     if (bar) {
-      bar.querySelectorAll('.gal-sigil-btn.is-active').forEach(b => {
+      bar.querySelectorAll('.gal-tag-strip.is-active,.gal-tag-summary.is-active').forEach(b => {
         b.classList.remove('is-active');
         b.setAttribute('aria-expanded', 'false');
       });
     }
   }
 
-  function openGalBuffPopover(item, anchorBtn) {
-    if (!item) return;
-    if (activeGalBuffId === item.id && $('galgameBuffPopover') && !$('galgameBuffPopover').hidden) {
+  function classifyGalBuffGroup(item) {
+    if (!item) return 'passive';
+    if (item.group === 'core' || item.group === 'timed' || item.group === 'passive') return item.group;
+    const id = String(item.id || '');
+    if (id === 'intimate:beat' || id === 'host:climax' || (id.startsWith('buff:') && String(item.shortTitle || '').includes('体液锁定'))) {
+      return 'core';
+    }
+    if (id.startsWith('wet:') && item.tier === 'core') return 'core';
+    if (id.startsWith('buff:') || id.startsWith('micro:') || id.startsWith('attire:') || id.startsWith('trace:') || id.startsWith('wet:') || id === 'host:desire') {
+      return 'timed';
+    }
+    return 'passive';
+  }
+
+  function isGalBuffRoseTone(item) {
+    if (!item) return false;
+    if (item.accent === 'rose') return true;
+    if (item.accent === 'gold') return false;
+    return item.tone === 'is-intimate' || item.tone === 'is-peak' || item.tone === 'is-host';
+  }
+
+  function isGalBuffPinned(item) {
+    if (!item) return false;
+    if (typeof item.pinned === 'boolean') return item.pinned;
+    const grp = classifyGalBuffGroup(item);
+    if (grp === 'core') return true;
+    if (String(item.id || '').startsWith('buff:')) return true;
+    return false;
+  }
+
+  function openGalBuffPopover(focusItem, anchorBtn) {
+    const list = Array.isArray(galBuffCacheItems) ? galBuffCacheItems : [];
+    if (!list.length) return;
+    const triggerKey = focusItem?.id || '__summary__';
+    if (activeGalBuffId === triggerKey && $('galgameBuffPopover') && !$('galgameBuffPopover').hidden) {
       closeGalBuffPopover();
       return;
     }
     if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
     if ($('thoughtPopover') && !$('thoughtPopover').hidden) closeThoughtPopover({ stopAudio: true });
-    activeGalBuffId = item.id;
+    activeGalBuffId = triggerKey;
+
     let pop = $('galgameBuffPopover');
     if (!pop) {
       pop = node('aside', 'gal-sigil-popover');
       pop.id = 'galgameBuffPopover';
       pop.setAttribute('role', 'dialog');
-      pop.setAttribute('aria-label', '生效状态详情');
+      pop.setAttribute('aria-label', '现场态息总览');
       pop.onclick = ev => ev.stopPropagation();
       document.body.append(pop);
     }
-    pop.className = 'gal-sigil-popover ' + (item.tone || 'is-buff') + ' is-' + (item.tier || 'aura');
-    const head = node('div', 'gal-sigil-pop-head');
-    const titleWrap = node('div', 'gal-sigil-pop-title');
-    titleWrap.append(buildSigilSvg(item.icon), node('strong', '', item.shortTitle || item.label));
-    head.append(titleWrap);
-    const metaTag = Number.isFinite(item.turns)
-      ? (`余 ${item.turns} 轮`)
-      : (item.badge || item.category || '');
-    if (metaTag) head.append(node('span', 'gal-sigil-pop-meta', metaTag));
+    pop.className = 'gal-sigil-popover';
 
-    const desc = node('p', 'gal-sigil-pop-desc', item.detail || '当前状态正在影响场景与互动判定。');
+    const head = node('div', 'gal-sheet-head');
+    const titleWrap = node('div', 'gal-sheet-title-wrap');
+    titleWrap.append(
+      node('span', 'gal-sheet-title', '现场态息'),
+      node('span', 'gal-sheet-count', `${list.length} 项生效`)
+    );
+    const closeBtn = node('button', 'gal-sheet-close', '×');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', '收起现场态息');
+    closeBtn.onclick = ev => {
+      ev.stopPropagation();
+      closeGalBuffPopover();
+    };
+    head.append(titleWrap, closeBtn);
+
+    const groups = { core: [], timed: [], passive: [] };
+    for (const it of list) {
+      groups[classifyGalBuffGroup(it)].push(it);
+    }
+    const groupDefs = [
+      ['core', '核心态势', true],
+      ['timed', '限时与现场状态', false],
+      ['passive', '长期常驻', false]
+    ];
+
+    const body = node('div', 'gal-sheet-body');
+    for (const [gk, gLabel, isRoseHead] of groupDefs) {
+      const rows = groups[gk];
+      if (!rows.length) continue;
+      // Put clicked focus item first inside its group for effortless reading
+      const ordered = focusItem
+        ? rows.slice().sort((a, b) => (b.id === focusItem.id ? 1 : 0) - (a.id === focusItem.id ? 1 : 0))
+        : rows;
+      const sec = node('section', 'gal-sheet-group');
+      sec.append(node('div', 'gal-sheet-ghead' + (isRoseHead ? ' is-rose' : ''), gLabel));
+      for (const it of ordered) {
+        const isRose = isGalBuffRoseTone(it);
+        const isExp = Number.isFinite(it.turns) && it.turns <= 1;
+        const isFoc = Boolean(focusItem && it.id === focusItem.id);
+        const row = node(
+          'div',
+          'gal-sheet-row'
+            + (isRose ? ' is-rose' : '')
+            + (isExp ? ' is-expiring' : '')
+            + (isFoc ? ' is-focused' : '')
+        );
+        const top = node('div', 'gal-sheet-row-top');
+        const nameEl = node('span', 'gal-sheet-row-name', it.shortTitle || it.label);
+        if (it.speaker && !String(it.shortTitle || '').includes(it.speaker.slice(-2))) {
+          nameEl.append(node('span', 'gal-sheet-row-who', it.speaker));
+        }
+        top.append(nameEl);
+        const rightMeta = Number.isFinite(it.turns)
+          ? (it.turns <= 1 ? '仅余 1 轮' : `余 ${it.turns} 轮`)
+          : (it.badge || (gk === 'passive' ? '常驻' : ''));
+        if (rightMeta) top.append(node('span', 'gal-sheet-row-tag', rightMeta));
+        row.append(top);
+        if (it.detail) {
+          row.append(node('p', 'gal-sheet-row-desc', it.detail));
+        }
+        sec.append(row);
+      }
+      body.append(sec);
+    }
 
     const foot = node('div', 'gal-sigil-pop-foot');
-    foot.append(node('span', 'gal-sigil-pop-cat', [item.category, item.speaker].filter(Boolean).join(' · ') || '现场状态'));
-    const allBtn = node('button', 'gal-sigil-pop-all', '全部局势 ›');
+    foot.append(node('span', 'gal-sigil-pop-cat', '轻点卡外收起'));
+    const allBtn = node('button', 'gal-sigil-pop-all', '完整局势 ›');
     allBtn.type = 'button';
     allBtn.onclick = ev => {
       ev.stopPropagation();
@@ -3988,18 +4076,22 @@
     };
     foot.append(allBtn);
 
-    pop.replaceChildren(head, desc, foot);
+    pop.replaceChildren(head, body, foot);
     pop.hidden = false;
 
     const vvh = window.visualViewport?.height || window.innerHeight || 720;
-    const rect = anchorBtn?.getBoundingClientRect ? anchorBtn.getBoundingClientRect() : { top: 180 };
-    const topPx = Math.max(60, Math.min(Math.round(rect.top - 8), Math.max(96, vvh - 170)));
+    const rect = anchorBtn?.getBoundingClientRect ? anchorBtn.getBoundingClientRect() : { bottom: 130, top: 90 };
+    const estH = Math.min(pop.offsetHeight || 280, Math.round(vvh * 0.56));
+    let topPx = Math.round(rect.bottom + 8);
+    if (topPx + estH > vvh - 18) {
+      topPx = Math.max(54, vvh - estH - 18);
+    }
     pop.style.top = topPx + 'px';
 
     const bar = $('galgameBuffBar');
     if (bar) {
-      bar.querySelectorAll('.gal-sigil-btn').forEach(b => {
-        const isAct = b.dataset.buffId === item.id;
+      bar.querySelectorAll('.gal-tag-strip,.gal-tag-summary').forEach(b => {
+        const isAct = b.dataset.triggerKey === triggerKey;
         b.classList.toggle('is-active', isAct);
         b.setAttribute('aria-expanded', String(isAct));
       });
@@ -4011,7 +4103,7 @@
     if (!buffBar) {
       buffBar = node('div', 'galgame-buff-bar');
       buffBar.id = 'galgameBuffBar';
-      buffBar.setAttribute('aria-label', '生效状态印记轨');
+      buffBar.setAttribute('aria-label', '现场态息微签');
       buffBar.hidden = true;
       document.body.append(buffBar);
     } else if (buffBar.parentNode !== document.body) {
@@ -4028,30 +4120,39 @@
       galBuffCacheItems = [];
       return;
     }
+    const grpRank = { core: 0, timed: 1, passive: 2 };
     const tierRank = { core: 0, aura: 1, subtle: 2 };
-    const sorted = items.slice().sort((a, b) => (tierRank[a.tier] ?? 2) - (tierRank[b.tier] ?? 2));
+    const sorted = items.slice().sort((a, b) => {
+      const gd = (grpRank[classifyGalBuffGroup(a)] ?? 2) - (grpRank[classifyGalBuffGroup(b)] ?? 2);
+      if (gd !== 0) return gd;
+      return (tierRank[a.tier] ?? 2) - (tierRank[b.tier] ?? 2);
+    });
     galBuffCacheItems = sorted;
-    if (activeGalBuffId && !sorted.some(x => x.id === activeGalBuffId)) {
+    if (activeGalBuffId && activeGalBuffId !== '__summary__' && !sorted.some(x => x.id === activeGalBuffId)) {
       closeGalBuffPopover();
     }
-    const MAX_COLLAPSED = 5;
-    const hasOverflow = sorted.length > MAX_COLLAPSED;
-    const displayList = (hasOverflow && !galBuffRailExpanded) ? sorted.slice(0, MAX_COLLAPSED) : sorted;
-    const barSig = (galBuffRailExpanded ? 'E1|' : 'E0|') + displayList.map(x =>
-      x.id + ':' + x.tone + ':' + x.tier + ':' + x.badge + ':' + (x.turns ?? '')
-    ).join('|');
+
+    // Surface at most 3 dynamic/core text bookmarks; passive & minor items tuck cleanly under "态息"
+    const surfaced = sorted.filter(isGalBuffPinned).slice(0, 3);
+    const hasRoseAny = sorted.some(isGalBuffRoseTone);
+    const barSig = [
+      'BC1',
+      sorted.length,
+      hasRoseAny ? 'R1' : 'R0',
+      ...surfaced.map(x => x.id + ':' + (x.shortTitle || '') + ':' + (x.badge || '') + ':' + (x.turns ?? ''))
+    ].join('|');
     buffBar.hidden = false;
     if (buffBar.dataset.sig === barSig) return;
     buffBar.dataset.sig = barSig;
 
     const nodes = [];
-    for (const it of displayList) {
+    for (const it of surfaced) {
       const isNew = seenGalBuffIds.size > 0 && !seenGalBuffIds.has(it.id);
       const isExpiring = Number.isFinite(it.turns) && it.turns <= 1;
+      const isRose = isGalBuffRoseTone(it);
       const cls = [
-        'gal-sigil-btn',
-        it.tone || 'is-buff',
-        'is-' + (it.tier || 'aura'),
+        'gal-tag-strip',
+        isRose ? 'is-rose' : '',
         activeGalBuffId === it.id ? 'is-active' : '',
         isNew ? 'is-just-added' : '',
         isExpiring ? 'is-expiring' : ''
@@ -4059,19 +4160,15 @@
       const btn = node('button', cls);
       btn.type = 'button';
       btn.dataset.buffId = it.id;
-      btn.setAttribute('aria-label', it.shortTitle + (it.badge ? (' ' + it.badge) : ''));
+      btn.dataset.triggerKey = it.id;
+      const titleTxt = it.surfaceText || it.shortTitle || it.label;
+      const metaTxt = Number.isFinite(it.turns)
+        ? `${it.turns}轮`
+        : (it.id === 'intimate:beat' ? '' : (it.badge || ''));
+      btn.setAttribute('aria-label', titleTxt + (metaTxt ? (' ' + metaTxt) : ''));
       btn.setAttribute('aria-expanded', String(activeGalBuffId === it.id));
-      btn.title = it.detail ? (it.shortTitle + '：' + it.detail) : it.shortTitle;
-      btn.append(buildSigilSvg(it.icon));
-      if (it.badge) {
-        btn.append(node('span', 'gal-sigil-badge', it.badge));
-      }
-      if (Number.isFinite(it.turns) && it.turns > 0) {
-        const pips = node('span', 'gal-sigil-pips');
-        const count = Math.min(4, Math.max(1, Math.round(it.turns)));
-        for (let k = 0; k < count; k += 1) pips.append(node('i'));
-        btn.append(pips);
-      }
+      btn.append(node('span', 'gal-tag-name', titleTxt));
+      if (metaTxt) btn.append(node('span', 'gal-tag-meta', metaTxt));
       btn.onclick = ev => {
         ev.stopPropagation();
         haptic(6);
@@ -4081,23 +4178,30 @@
       nodes.push(btn);
     }
 
-    if (hasOverflow) {
-      const moreCount = sorted.length - MAX_COLLAPSED;
-      const moreBtn = node('button', 'gal-sigil-btn is-more is-subtle');
-      moreBtn.type = 'button';
-      moreBtn.setAttribute('aria-label', galBuffRailExpanded ? '收起其余状态印记' : (`展开其余 ${moreCount} 项状态`));
-      moreBtn.title = galBuffRailExpanded ? '收起其余印记' : (`展开其余 ${moreCount} 项状态`);
-      moreBtn.append(node('span', 'gal-sigil-more-txt', galBuffRailExpanded ? '▴' : ('+' + moreCount)));
-      moreBtn.onclick = ev => {
-        ev.stopPropagation();
-        haptic(6);
-        uiCue('tap');
-        galBuffRailExpanded = !galBuffRailExpanded;
-        closeGalBuffPopover();
-        renderGalgameBuffRail(galBuffCacheItems, true);
-      };
-      nodes.push(moreBtn);
-    }
+    // Unified compact summary chip (B+C anchor: tap to inspect all states at once)
+    const sumBtn = node(
+      'button',
+      'gal-tag-summary'
+        + (hasRoseAny ? ' has-rose' : '')
+        + (activeGalBuffId === '__summary__' ? ' is-active' : '')
+    );
+    sumBtn.type = 'button';
+    sumBtn.dataset.triggerKey = '__summary__';
+    sumBtn.setAttribute('aria-label', `查看全部 ${sorted.length} 项现场态息`);
+    sumBtn.setAttribute('aria-expanded', String(activeGalBuffId === '__summary__'));
+    sumBtn.append(
+      node('span', 'gal-tag-dot', ''),
+      node('span', '', '态息'),
+      node('em', 'gal-tag-summary-cnt', String(sorted.length)),
+      node('span', 'gal-tag-summary-chev', '›')
+    );
+    sumBtn.onclick = ev => {
+      ev.stopPropagation();
+      haptic(6);
+      uiCue('tap');
+      openGalBuffPopover(null, sumBtn);
+    };
+    nodes.push(sumBtn);
 
     buffBar.replaceChildren(...nodes);
     seenGalBuffIds = new Set(sorted.map(x => x.id));
@@ -4119,7 +4223,8 @@
       out.push({
         id: meta.id || (tone + ':' + label),
         label,
-        shortTitle: meta.shortTitle || label.replace(/^[♥✦❀]\s*/, ''),
+        shortTitle: meta.shortTitle || label.replace(/^[♥✦❀♛♾◈♟️]\s*/, ''),
+        surfaceText: meta.surfaceText || '',
         detail: detail || '',
         tone: tone || 'is-buff',
         icon: meta.icon || 'spark',
@@ -4127,6 +4232,9 @@
         turns: Number.isFinite(Number(meta.turns)) ? Number(meta.turns) : null,
         category: meta.category || '生效状态',
         tier: meta.tier || 'aura',
+        group: meta.group || '',
+        pinned: typeof meta.pinned === 'boolean' ? meta.pinned : undefined,
+        accent: meta.accent || '',
         speaker: meta.speaker || ''
       });
     };
@@ -4138,10 +4246,35 @@
       push(`♥ 亲密第${beat}拍${disc}`, `亲密慢燃护航中，当前 A/B/C 体力消耗 ${c.A}/${c.B}/${c.C}`, 'is-intimate', {
         id: 'intimate:beat',
         shortTitle: `亲密第 ${beat} 拍`,
+        surfaceText: `亲密 · 第${beat}拍`,
         icon: 'heart',
         badge: `${beat}拍`,
         category: '亲密节奏',
-        tier: 'core'
+        tier: 'core',
+        group: 'core',
+        pinned: true,
+        accent: 'rose'
+      });
+    }
+
+    const hostLaws = Array.isArray(w.progression?.host_laws) ? w.progression.host_laws : [];
+    for (const law of hostLaws) {
+      if (!law || !law.item_name) continue;
+      const capB = Number(law.cap_bonus || 0);
+      const endLv = Number(law.endure_level || 0);
+      const badgeBits = [];
+      if (capB > 0) badgeBits.push(`+${capB}上限`);
+      if (endLv > 0) badgeBits.push(`续航L${endLv}`);
+      push('♾ ' + law.item_name, law.desc || '宿主体能法则随身常驻生效', 'is-aroma', {
+        id: 'hostlaw:' + (law.item_id || law.item_name),
+        shortTitle: law.item_name,
+        icon: 'shield',
+        badge: badgeBits.join(' · ') || '常驻',
+        category: '宿主法则',
+        tier: 'aura',
+        group: 'passive',
+        pinned: false,
+        accent: 'gold'
       });
     }
 
@@ -16631,7 +16764,7 @@
       closeThoughtPopover({ stopAudio: true });
     }
     const bpop = $('galgameBuffPopover');
-    if (bpop && !bpop.hidden && !bpop.contains(ev.target) && !ev.target.closest('.gal-sigil-btn')) {
+    if (bpop && !bpop.hidden && !bpop.contains(ev.target) && !ev.target.closest('.gal-sigil-btn,.gal-tag-strip,.gal-tag-summary')) {
       closeGalBuffPopover();
     }
   });

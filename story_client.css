@@ -9096,247 +9096,274 @@ html[data-theme="neon"] .tap-ripple {
     color: rgba(232, 222, 206, 0.56);
   }
 
-  /* Left-Edge Vertical RPG Status Sigil Rail (Clear of Face & Frees Bottom Dialogue Area) */
-  @keyframes gal-sigil-pulse {
-    0%, 100% { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.44), 0 0 0 0 var(--sigil-glow, rgba(226, 107, 136, 0.34)), inset 0 1px 0 rgba(255, 255, 255, 0.14); }
-    50% { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.46), 0 0 12px 1px var(--sigil-glow, rgba(226, 107, 136, 0.48)), inset 0 1px 0 rgba(255, 255, 255, 0.22); }
-  }
-  @keyframes gal-sigil-arrive {
-    0% { opacity: 0; transform: translateX(-8px) scale(0.86); }
-    100% { opacity: 1; transform: translateX(0) scale(1); }
-  }
-  @keyframes gal-pop-slide {
+  /* Left-Edge Editorial Whisper Bookmarks + Unified Status Sheet (B+C Fusion: Zero RPG Square Clutter) */
+  @keyframes gal-tag-arrive {
     0% { opacity: 0; transform: translateX(-6px); }
     100% { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes gal-sheet-slide {
+    0% { opacity: 0; transform: translateY(-4px) scale(0.985); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
   }
   html[data-stage-mode="galgame"] body:not(.mode-empty) #galgameBuffBar:not([hidden]) {
     position: fixed;
     left: 10px;
-    top: calc(var(--top, 46px) + 14dvh);
-    max-height: 44dvh;
+    top: calc(var(--top, 46px) + 12dvh);
+    max-width: min(172px, 48vw);
     z-index: 7;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    padding: 3px 2px 6px;
-    overflow-y: auto;
-    scrollbar-width: none;
+    align-items: flex-start;
+    gap: 5px;
+    padding: 0;
     pointer-events: none;
   }
-  html[data-stage-mode="galgame"] body:not(.mode-empty) #galgameBuffBar::-webkit-scrollbar {
-    display: none;
-  }
-  .gal-sigil-btn {
-    --sigil-fg: #ebd8ff;
-    --sigil-border: rgba(206, 164, 242, 0.42);
-    --sigil-bg-a: rgba(34, 20, 52, 0.86);
-    --sigil-bg-b: rgba(14, 10, 24, 0.92);
-    --sigil-glow: rgba(196, 146, 240, 0.34);
+  .gal-tag-strip {
+    --tag-wire: rgba(218, 186, 134, 0.78);
+    --tag-ink: rgba(242, 232, 218, 0.92);
+    --tag-sub: rgba(218, 186, 134, 0.84);
     pointer-events: auto;
     position: relative;
-    flex: none;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    display: grid;
-    place-items: center;
-    border-radius: 10px;
-    border: 1px solid var(--sigil-border);
-    background: linear-gradient(145deg, var(--sigil-bg-a), var(--sigil-bg-b));
-    color: var(--sigil-fg);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-    cursor: pointer;
-    transition: transform 0.14s ease, border-color 0.18s ease, opacity 0.18s ease, box-shadow 0.18s ease;
-  }
-  .gal-sigil-btn:active {
-    transform: scale(0.93);
-  }
-  .gal-sigil-btn.is-core {
-    animation: gal-sigil-pulse 2.8s ease-in-out infinite;
-  }
-  .gal-sigil-btn.is-subtle {
-    opacity: 0.82;
-  }
-  .gal-sigil-btn.is-active {
-    opacity: 1;
-    border-color: var(--sigil-fg);
-    box-shadow: 0 0 0 1.5px var(--sigil-glow), 0 6px 16px rgba(0, 0, 0, 0.56);
-    transform: translateX(2px);
-  }
-  .gal-sigil-btn.is-just-added {
-    animation: gal-sigil-arrive 0.36s var(--ease-spring) both;
-  }
-  .gal-sigil-btn.is-expiring {
-    border-style: dashed;
-  }
-  .gal-sigil-svg {
-    width: 17px;
-    height: 17px;
-    display: block;
-    filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.5));
-  }
-  .gal-sigil-badge {
-    position: absolute;
-    top: -4px;
-    right: -5px;
-    padding: 1px 4px;
-    border-radius: 5px;
-    background: rgba(10, 7, 16, 0.94);
-    border: 1px solid var(--sigil-border);
-    color: var(--sigil-fg);
-    font: 700 8px/1.15 ui-monospace, SFMono-Regular, Menlo, monospace;
-    letter-spacing: 0.2px;
-    white-space: nowrap;
-    pointer-events: none;
-  }
-  .gal-sigil-pips {
-    position: absolute;
-    bottom: 2.5px;
-    left: 50%;
-    transform: translateX(-50%);
     display: inline-flex;
     align-items: center;
-    gap: 2px;
-    pointer-events: none;
+    gap: 6px;
+    max-width: 100%;
+    padding: 4px 9px 4px 8px;
+    border: none;
+    border-left: 1.5px solid var(--tag-wire);
+    border-radius: 0 6px 6px 0;
+    background: linear-gradient(90deg, rgba(11, 8, 16, 0.62) 0%, rgba(11, 8, 16, 0.28) 100%);
+    color: var(--tag-ink);
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.14s ease, opacity 0.16s ease;
   }
-  .gal-sigil-pips > i {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: var(--sigil-fg);
-    opacity: 0.85;
+  .gal-tag-strip.is-rose {
+    --tag-wire: rgba(226, 114, 144, 0.88);
+    --tag-ink: rgba(252, 232, 238, 0.95);
+    --tag-sub: rgba(242, 162, 184, 0.9);
+    background: linear-gradient(90deg, rgba(32, 10, 20, 0.68) 0%, rgba(16, 8, 14, 0.28) 100%);
   }
-  .gal-sigil-btn.is-expiring .gal-sigil-pips > i {
-    background: #ffbf86;
+  .gal-tag-strip.is-expiring {
+    --tag-wire: rgba(236, 178, 118, 0.92);
+    --tag-sub: #f6c28b;
   }
-  .gal-sigil-more-txt {
-    font: 700 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  .gal-tag-strip.is-just-added {
+    animation: gal-tag-arrive 0.3s ease-out both;
+  }
+  .gal-tag-strip.is-active {
+    background: linear-gradient(90deg, rgba(22, 16, 30, 0.86) 0%, rgba(14, 10, 20, 0.52) 100%);
+    transform: translateX(2px);
+  }
+  .gal-tag-strip:active {
+    transform: scale(0.97);
+  }
+  .gal-tag-name {
+    font: 500 10.5px/1.25 var(--font-sans);
+    letter-spacing: 0.35px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+  }
+  .gal-tag-meta {
+    flex: none;
+    font: 600 9.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--tag-sub);
     letter-spacing: 0.2px;
+    white-space: nowrap;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
   }
-  /* Tone Palettes for Vertical RPG Sigils */
-  .gal-sigil-btn.is-intimate,
-  .gal-sigil-popover.is-intimate {
-    --sigil-fg: #ffcad8;
-    --sigil-border: rgba(242, 128, 160, 0.5);
-    --sigil-bg-a: rgba(74, 18, 40, 0.88);
-    --sigil-bg-b: rgba(24, 9, 18, 0.94);
-    --sigil-glow: rgba(236, 92, 134, 0.44);
+  .gal-tag-summary {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3.5px 8px 3.5px 7px;
+    border: 1px solid rgba(218, 186, 134, 0.22);
+    border-radius: 999px;
+    background: rgba(11, 8, 16, 0.46);
+    color: rgba(232, 220, 208, 0.78);
+    font: 500 10px/1.2 var(--font-sans);
+    letter-spacing: 0.4px;
+    cursor: pointer;
+    transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease, transform 0.14s ease;
   }
-  .gal-sigil-btn.is-peak,
-  .gal-sigil-popover.is-peak {
-    --sigil-fg: #ffd6de;
-    --sigil-border: rgba(255, 134, 158, 0.58);
-    --sigil-bg-a: rgba(94, 20, 38, 0.9);
-    --sigil-bg-b: rgba(28, 8, 16, 0.95);
-    --sigil-glow: rgba(255, 96, 128, 0.52);
+  .gal-tag-summary:active {
+    transform: scale(0.96);
   }
-  .gal-sigil-btn.is-aroma,
-  .gal-sigil-popover.is-aroma {
-    --sigil-fg: #ccf5e0;
-    --sigil-border: rgba(140, 218, 182, 0.46);
-    --sigil-bg-a: rgba(18, 52, 40, 0.86);
-    --sigil-bg-b: rgba(10, 22, 18, 0.93);
-    --sigil-glow: rgba(120, 208, 168, 0.36);
+  .gal-tag-summary.is-active {
+    border-color: rgba(218, 186, 134, 0.56);
+    background: rgba(18, 13, 26, 0.82);
+    color: #f3e4cc;
   }
-  .gal-sigil-btn.is-attire,
-  .gal-sigil-btn.is-trace,
-  .gal-sigil-popover.is-attire,
-  .gal-sigil-popover.is-trace {
-    --sigil-fg: #f6dec2;
-    --sigil-border: rgba(232, 194, 148, 0.44);
-    --sigil-bg-a: rgba(52, 34, 20, 0.84);
-    --sigil-bg-b: rgba(20, 14, 10, 0.92);
-    --sigil-glow: rgba(226, 178, 124, 0.34);
+  .gal-tag-dot {
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: rgba(218, 186, 134, 0.82);
+    flex: none;
   }
-  .gal-sigil-btn.is-micro,
-  .gal-sigil-popover.is-micro {
-    --sigil-fg: #fce0c8;
-    --sigil-border: rgba(238, 176, 132, 0.44);
-    --sigil-bg-a: rgba(56, 30, 20, 0.84);
-    --sigil-bg-b: rgba(20, 12, 12, 0.92);
-    --sigil-glow: rgba(236, 158, 112, 0.34);
+  .gal-tag-summary.has-rose .gal-tag-dot {
+    background: #e27290;
+    box-shadow: 0 0 6px rgba(226, 114, 144, 0.65);
   }
-  .gal-sigil-btn.is-ease,
-  .gal-sigil-popover.is-ease {
-    --sigil-fg: #d4eefc;
-    --sigil-border: rgba(154, 206, 238, 0.44);
-    --sigil-bg-a: rgba(18, 38, 56, 0.84);
-    --sigil-bg-b: rgba(10, 16, 26, 0.92);
-    --sigil-glow: rgba(136, 198, 236, 0.34);
+  .gal-tag-summary-cnt {
+    font: 600 9.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: rgba(218, 186, 134, 0.88);
+    font-style: normal;
   }
-  .gal-sigil-btn.is-host,
-  .gal-sigil-popover.is-host {
-    --sigil-fg: #ffd2dc;
-    --sigil-border: rgba(236, 134, 156, 0.46);
-    --sigil-bg-a: rgba(62, 20, 32, 0.84);
-    --sigil-bg-b: rgba(22, 10, 16, 0.92);
-    --sigil-glow: rgba(228, 108, 134, 0.38);
-  }
-  .gal-sigil-btn.is-more {
-    --sigil-fg: #e2d4cc;
-    --sigil-border: rgba(236, 214, 204, 0.28);
-    --sigil-bg-a: rgba(24, 18, 28, 0.82);
-    --sigil-bg-b: rgba(12, 10, 18, 0.9);
+  .gal-tag-summary-chev {
+    opacity: 0.58;
+    font-size: 10px;
+    line-height: 1;
   }
 
-  /* Horizontal Inline Popover Anchored Right of Active Sigil (No Full-Screen Dialog Interruption) */
+  /* Unified Editorial Status Sheet Popover (One Tap Reveals All Grouped States) */
   html[data-stage-mode="galgame"] body:not(.mode-empty) #galgameBuffPopover:not([hidden]) {
     position: fixed;
-    left: 54px;
+    left: 12px;
     z-index: 9;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    width: min(236px, calc(100vw - 68px));
-    padding: 10px 12px 9px;
+    gap: 8px;
+    width: min(296px, calc(100vw - 24px));
+    max-height: min(56dvh, 400px);
+    padding: 11px 13px 10px;
     border-radius: 12px;
-    border: 1px solid var(--sigil-border, rgba(206, 164, 242, 0.42));
-    border-left: 2.5px solid var(--sigil-fg, #ebd8ff);
-    background: linear-gradient(155deg, rgba(18, 14, 28, 0.94), rgba(10, 8, 16, 0.97));
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.62);
-    color: #f4eef6;
-    animation: gal-pop-slide 0.18s var(--ease-spring) both;
+    border: 1px solid rgba(218, 186, 134, 0.24);
+    background: linear-gradient(165deg, rgba(16, 12, 22, 0.94), rgba(9, 7, 14, 0.97));
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 240, 218, 0.06);
+    color: #f2ebe6;
+    animation: gal-sheet-slide 0.18s ease-out both;
   }
-  .gal-sigil-pop-head {
+  .gal-sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(218, 186, 134, 0.14);
+    flex: none;
+  }
+  .gal-sheet-title-wrap {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
+    min-width: 0;
+  }
+  .gal-sheet-title {
+    font: 600 12.5px/1.2 var(--font-serif, var(--font-sans));
+    letter-spacing: 0.8px;
+    color: #ecd8b8;
+  }
+  .gal-sheet-count {
+    font: 500 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: rgba(218, 186, 134, 0.68);
+  }
+  .gal-sheet-close {
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: rgba(232, 220, 208, 0.62);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .gal-sheet-close:active {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .gal-sheet-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 2px;
+  }
+  .gal-sheet-group {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .gal-sheet-ghead {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font: 600 10px/1.2 var(--font-sans);
+    letter-spacing: 0.9px;
+    color: rgba(218, 186, 134, 0.7);
+  }
+  .gal-sheet-ghead.is-rose {
+    color: rgba(236, 146, 170, 0.86);
+  }
+  .gal-sheet-ghead::before {
+    content: "";
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.85;
+  }
+  .gal-sheet-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2.5px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    border-left: 1.5px solid rgba(218, 186, 134, 0.36);
+    background: rgba(255, 255, 255, 0.025);
+  }
+  .gal-sheet-row.is-rose {
+    border-left-color: rgba(226, 114, 144, 0.68);
+    background: rgba(184, 59, 94, 0.07);
+  }
+  .gal-sheet-row.is-focused {
+    border-left-width: 2px;
+    background: rgba(218, 186, 134, 0.11);
+  }
+  .gal-sheet-row.is-rose.is-focused {
+    background: rgba(210, 78, 116, 0.16);
+  }
+  .gal-sheet-row-top {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
   }
-  .gal-sigil-pop-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
+  .gal-sheet-row-name {
+    font: 600 12px/1.3 var(--font-sans);
+    color: #f5ede6;
+    letter-spacing: 0.2px;
     min-width: 0;
-    color: var(--sigil-fg, #ebd8ff);
   }
-  .gal-sigil-pop-title .gal-sigil-svg {
-    width: 15px;
-    height: 15px;
+  .gal-sheet-row-who {
+    font-weight: 400;
+    font-size: 10.5px;
+    color: rgba(224, 212, 204, 0.56);
+    margin-left: 5px;
+  }
+  .gal-sheet-row-tag {
     flex: none;
-  }
-  .gal-sigil-pop-title strong {
-    font-size: 12.5px;
-    font-weight: 600;
-    letter-spacing: 0.3px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font: 600 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: rgba(224, 194, 142, 0.9);
     white-space: nowrap;
   }
-  .gal-sigil-pop-meta {
-    flex: none;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid var(--sigil-border, rgba(206, 164, 242, 0.35));
-    color: var(--sigil-fg, #ebd8ff);
-    font: 600 9.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  .gal-sheet-row.is-rose .gal-sheet-row-tag {
+    color: #f5b3c4;
   }
-  .gal-sigil-pop-desc {
+  .gal-sheet-row.is-expiring .gal-sheet-row-tag {
+    color: #f6c28b;
+  }
+  .gal-sheet-row-desc {
     margin: 0;
-    font: 12px/1.55 var(--font-sans);
-    color: rgba(240, 232, 244, 0.86);
+    font: 400 11.5px/1.48 var(--font-sans);
+    color: rgba(232, 224, 230, 0.74);
     word-break: break-word;
   }
   .gal-sigil-pop-foot {
@@ -9344,30 +9371,39 @@ html[data-theme="neon"] .tap-ripple {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding-top: 4px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    padding-top: 6px;
+    border-top: 1px solid rgba(218, 186, 134, 0.12);
+    flex: none;
   }
   .gal-sigil-pop-cat {
     font-size: 10px;
-    color: rgba(214, 202, 220, 0.62);
+    color: rgba(214, 202, 212, 0.5);
     letter-spacing: 0.3px;
   }
   .gal-sigil-pop-all {
     padding: 0 2px;
-    font: 500 10.5px/1.3 var(--font-sans);
-    color: var(--sigil-fg, #ebd8ff);
-    opacity: 0.88;
+    border: none;
+    background: transparent;
+    font: 500 11px/1.3 var(--font-sans);
+    color: #e4cba2;
     cursor: pointer;
   }
   .gal-sigil-pop-all:active {
-    opacity: 1;
+    color: #fff2da;
   }
   /* Noir & Ivory theme harmony */
   html[data-theme="noir"] .gal-sigil-popover {
-    background: linear-gradient(155deg, rgba(16, 16, 20, 0.95), rgba(9, 9, 13, 0.98));
+    background: linear-gradient(165deg, rgba(14, 14, 18, 0.95), rgba(8, 8, 12, 0.98));
   }
   html[data-theme="ivory"] .gal-sigil-popover {
-    background: linear-gradient(155deg, rgba(26, 21, 17, 0.94), rgba(16, 13, 10, 0.97));
+    background: linear-gradient(165deg, rgba(24, 19, 15, 0.95), rgba(15, 12, 9, 0.98));
+    border-color: rgba(214, 178, 120, 0.3);
+  }
+  html[data-theme="ivory"] .gal-tag-strip {
+    background: linear-gradient(90deg, rgba(22, 16, 12, 0.68) 0%, rgba(22, 16, 12, 0.24) 100%);
+  }
+  html[data-theme="ivory"] .gal-tag-summary {
+    background: rgba(22, 16, 12, 0.56);
   }
 
   /* Whisper-Thin Telemetry Hairline Directly Above Dialogue (Cleanly Wraps on Narrow Screens, Never Clips Stats) */
