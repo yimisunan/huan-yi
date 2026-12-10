@@ -562,7 +562,7 @@ def _round_conditions(value, body, *, intimate_mode=False):
             raise RoundError('round_conditions.' + key + '须为布尔值')
     _audit_line(value['scene'], 'round_conditions.scene')
     if value['npc'] is not None and value['npc'] not in CONDITION_NPCS:
-        raise RoundError('round_conditions.npc须为已登记主要角色名或null')
+        raise RoundError('round_conditions.npc须为已登记主要角色名(沈知韫/苏婉青/徐念薇/徐承邺)或null；非登记配角(如林秘书/管家/替身)请留空且stress_signals填0')
     _integer(value['stress_signals'], 'round_conditions.stress_signals')
     triggers = value['breakout_triggered']
     if (not isinstance(triggers, list) or not all(isinstance(k, str) and k in BREAKOUT_LIMITS for k in triggers)
@@ -579,7 +579,7 @@ def _round_conditions(value, body, *, intimate_mode=False):
             if disallowed:
                 raise RoundError('亲密进行态B档仅允许C烈度_轻度/中度，深度/重度须走C档：' + '、'.join(disallowed))
     if value['npc'] is None and value['stress_signals']:
-        raise RoundError('应激信号须有明确NPC')
+        raise RoundError('应激信号须有明确已登记NPC；当npc为空或无登记主要角色在场时，stress_signals必须填0')
     return value
 
 

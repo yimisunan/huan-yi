@@ -2190,6 +2190,7 @@ class AgyStoryWorker:
                 _parsed_dec_check = None
             fg_dec_missing = (_parsed_dec_check is None)
             base_settle_max_tokens = int(settle_cfg.get('max_tokens') or 4096)
+            retry_err_history: list[str] = []
 
             for attempt in range(1, 4):
                 if cancel_event.is_set():
@@ -2222,6 +2223,8 @@ class AgyStoryWorker:
                     settle_user_obj['foreground_script'] = fg_text
                 if last_settle_err:
                     settle_user_obj['previous_settlement_error'] = last_settle_err
+                    if len(retry_err_history) > 1:
+                        settle_user_obj['previous_settlement_errors'] = list(retry_err_history)
                     settle_user_obj['retry_attempt'] = attempt
                 settle_user_str = json.dumps(settle_user_obj, ensure_ascii=False)
 
@@ -2247,6 +2250,8 @@ class AgyStoryWorker:
                     if str(exc) == '__TASK_CANCELLED__' or cancel_event.is_set():
                         raise RuntimeError('__TASK_CANCELLED__') from exc
                     last_settle_err = str(exc)
+                    if last_settle_err not in retry_err_history:
+                        retry_err_history.append(last_settle_err)
                     _log(f'Stage 2 第 {attempt}/3 次调用失败: {last_settle_err}')
                     if settle_proto == 'antigravity':
                         self._close_stage2_session()
@@ -2301,6 +2306,8 @@ class AgyStoryWorker:
                 )
                 if res.get('retryable_settlement') is True and attempt < 3:
                     last_settle_err = str(res.get('error') or '后台结算校验未通过')
+                    if last_settle_err not in retry_err_history:
+                        retry_err_history.append(last_settle_err)
                     _log(f'Stage 2 第 {attempt}/3 次服务端退回重试: {last_settle_err}')
                     if settle_proto == 'antigravity':
                         self._close_stage2_session('副模型校验退回，清空会话重试')

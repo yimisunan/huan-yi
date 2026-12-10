@@ -3569,7 +3569,10 @@ def resolution(root,files,body):
         group=event['group'];target=event['target'];tags=list(event['tags'])
         if not isinstance(tags,list) or not tags or not all(isinstance(t,str) for t in tags):raise rr.RoundError('事件标签须为非空文本数组')
         if group not in grouped or (group=='host_events' and target!='系统宿主'):
-            raise rr.RoundError('事件组或宿主目标无效')
+            valid_grps = '/'.join(grouped.keys())
+            raise rr.RoundError(
+                f'事件组或宿主目标无效：group={group}, target={target}（group 须为英文事件组名：{valid_grps}，严禁把中文标签名填入 group；host_events 的 target 固定为"系统宿主"）'
+            )
         if group=='vigilance_events':
             if target not in engine.VIGILANCE_TARGETS:
                 valid_vig = '/'.join(engine.VIGILANCE_TARGETS)

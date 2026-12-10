@@ -134,6 +134,67 @@ class WorkerAndGuardrailFixesTests(unittest.TestCase):
             res_su,
         )
 
+    def test_04_settlement_unregistered_npc_conditions_and_chinese_group_reroute(self):
+        import copy
+        import round_runtime as rr
+
+        base_settlement = {
+            'operation': '',
+            'handoff': '',
+            'checks': {'intent': 'ok', 'knowledge': 'ok', 'action': 'ok', 'pace': 'ok'},
+            'resolution': {
+                'category': 'B',
+                'basis': '配角对峙',
+                'clock': {'day': 3, 'time': '08:00', 'basis': '推进至八点整'},
+                'events': [
+                    {'group': '商业_权力博弈', 'target': '系统宿主', 'tags': ['商业_权力博弈'], 'evidence': '稳稳往后压了半小时'},
+                ],
+                'memory': {'fact': '', 'anchor_ops': [], 'chronicle_digest': ''},
+                'conditions': {
+                    'intensity': 'B',
+                    'effective_progress': True,
+                    'scene': '公司',
+                    'npc': '林秘书',
+                    'action_changed': True,
+                    'stress_signals': 3,
+                    'breakout_triggered': [],
+                },
+                'sleep': {'kind': 'none', 'start': '', 'evidence': ''},
+                'task': '',
+                'items': [],
+            },
+            'quality_flags': [],
+        }
+
+        # 1. Unregistered NPC ('林秘书') + stress_signals=3 + Chinese group name -> sanitized & passes validation
+        s1 = copy.deepcopy(base_settlement)
+        cleaned1 = ir._sanitize_settlement_mechanical_noise(s1, {}, files={}, root=ROOT)
+        self.assertIsNone(s1['resolution']['conditions']['npc'])
+        self.assertEqual(s1['resolution']['conditions']['stress_signals'], 0)
+        self.assertEqual(s1['resolution']['events'][0]['group'], 'host_events')
+        self.assertTrue(any('unregistered_to_none:林秘书' in c for c in cleaned1))
+        self.assertTrue(any('zeroed_for_none_npc' in c for c in cleaned1))
+        rr._round_conditions(s1['resolution']['conditions'], {'shame_events': {}})
+
+        # 2. Empty npc '' + stress_signals=3 -> zeroed & passes validation
+        s2 = copy.deepcopy(base_settlement)
+        s2['resolution']['conditions']['npc'] = ''
+        s2['resolution']['events'] = []
+        ir._sanitize_settlement_mechanical_noise(s2, {}, files={}, root=ROOT)
+        self.assertIsNone(s2['resolution']['conditions']['npc'])
+        self.assertEqual(s2['resolution']['conditions']['stress_signals'], 0)
+        rr._round_conditions(s2['resolution']['conditions'], {'shame_events': {}})
+
+        # 3. Registered main character ('沈知韫') preserves npc & stress_signals
+        s3 = copy.deepcopy(base_settlement)
+        s3['resolution']['conditions']['npc'] = '沈知韫'
+        s3['resolution']['conditions']['stress_signals'] = 2
+        s3['resolution']['events'] = []
+        ir._sanitize_settlement_mechanical_noise(s3, {}, files={}, root=ROOT)
+        self.assertEqual(s3['resolution']['conditions']['npc'], '沈知韫')
+        self.assertEqual(s3['resolution']['conditions']['stress_signals'], 2)
+        rr._round_conditions(s3['resolution']['conditions'], {'shame_events': {}})
+
 
 if __name__ == '__main__':
     unittest.main()

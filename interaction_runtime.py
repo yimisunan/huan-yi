@@ -3230,9 +3230,25 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
     if res.get('conditions') == '':
         res['conditions'] = None
         cleaned.append('resolution.conditions(empty_to_none)')
-    elif isinstance(res.get('conditions'), dict) and res['conditions'].get('npc') == '':
-        res['conditions']['npc'] = None
-        cleaned.append('resolution.conditions.npc(empty_to_none)')
+    elif isinstance(res.get('conditions'), dict):
+        cond_obj = res['conditions']
+        raw_npc = cond_obj.get('npc')
+        if isinstance(raw_npc, str):
+            stripped_npc = raw_npc.strip()
+            if stripped_npc == '':
+                cond_obj['npc'] = None
+                cleaned.append('resolution.conditions.npc(empty_to_none)')
+            elif stripped_npc not in rr.CONDITION_NPCS:
+                cond_obj['npc'] = None
+                cleaned.append(f'resolution.conditions.npc(unregistered_to_none:{stripped_npc})')
+            elif stripped_npc != raw_npc:
+                cond_obj['npc'] = stripped_npc
+        if (cond_obj.get('npc') is None
+                and isinstance(cond_obj.get('stress_signals'), int)
+                and not isinstance(cond_obj.get('stress_signals'), bool)
+                and cond_obj['stress_signals'] > 0):
+            cond_obj['stress_signals'] = 0
+            cleaned.append('resolution.conditions.stress_signals(zeroed_for_none_npc)')
     if isinstance(res.get('sleep'), dict) and res['sleep'].get('start') == '':
         res['sleep']['start'] = None
         cleaned.append('resolution.sleep.start(empty_to_none)')
@@ -3302,9 +3318,11 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
     events = res.get('events')
     if isinstance(events, list):
         unique_tag_owner = {}
+        valid_groups = set()
         try:
             eng = rr._engine(root, root)
             reg_groups = (eng._load_event_registry() or {}).get('groups') or {}
+            valid_groups = set(reg_groups.keys())
             tag_owners = {}
             for gname, gentries in reg_groups.items():
                 for gitem in (gentries or ()):
@@ -3314,6 +3332,7 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
             unique_tag_owner = {t: next(iter(gs)) for t, gs in tag_owners.items() if len(gs) == 1}
         except Exception:
             unique_tag_owner = {}
+            valid_groups = set()
 
         expanded = []
         for ev in events:
@@ -3324,13 +3343,16 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
                     cleaned.append(f"resolution.events.group({grp.strip()}_to_{ev['group']})")
                 grp_now = ev.get('group')
                 raw_tags = ev.get('tags')
+                tgt_now = ev.get('target')
                 if (isinstance(grp_now, str) and grp_now != 'host_events'
                         and isinstance(raw_tags, list) and raw_tags and unique_tag_owner):
+                    invalid_grp = bool(valid_groups) and grp_now not in valid_groups
                     same_tags = []
                     rerouted = {}
                     for t in raw_tags:
                         owner_grp = unique_tag_owner.get(t) if isinstance(t, str) else None
-                        if owner_grp and owner_grp != grp_now and owner_grp != 'host_events':
+                        allow_host_fix = (invalid_grp and owner_grp == 'host_events' and tgt_now == '系统宿主')
+                        if owner_grp and owner_grp != grp_now and (owner_grp != 'host_events' or allow_host_fix):
                             rerouted.setdefault(owner_grp, []).append(t)
                             cleaned.append(f'resolution.events.reroute({t}:{grp_now}_to_{owner_grp})')
                         else:
