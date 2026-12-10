@@ -4778,6 +4778,12 @@ _NARRATION_REVEAL_RE = re.compile(
 _HOST_INNER_RE = re.compile(
     r'心里|心中|暗自|暗忖|暗想|心底|脑海|念头|不动声色|没有说破|未曾说破|不能说破|只字未提'
 )
+_OFFSTAGE_CALL_NARRATION_RE = re.compile(
+    r'(?:听筒(?:里|那边|那头)|电话那头|来电|语音留言|财务总监|林秘书|对方在电话)[^。\n]{0,30}(?:急报|汇报|漏出|传出|压低|询问|通知)'
+)
+_HOST_DOC_NARRATION_RE = re.compile(
+    r'(?:^|[，,；;、\s])(?:你|徐志北)[^。\n]{0,24}(?:拿起|拿着|携|带着|取出|翻看|看着|盯着|揣着|收好|备好|摆着|标着|牛皮纸袋|文件袋|档案袋|资料|底牌)'
+)
 _XNW_CHENGYE_QUALIFIER_RE = re.compile(
     r'(?:徐?承邺|大哥|养兄|长兄)(?:的|这位|那位|那个)?(?:养妹|妹妹|小妹)|兄妹'
 )
@@ -4825,12 +4831,15 @@ def _detect_xnw_kinship_inversion(cast_set, messages, decision=None):
 def guardrail_check(root, location, cast, messages, memory_text='', *,
                     secrets_unlocked=(), allow_player_dialogue=False,
                     max_player_dialogue=MAX_PLAYER_DIALOGUE_PER_TURN,
-                    panels=None, intimate_active=False, decision=None):
+                    panels=None, intimate_active=False, decision=None,
+                    player_input='', held_intel=()):
     """Zero-cost deterministic checks protecting speaker sovereignty, info-gap secrets, kinship, and residence locks."""
     root = Path(root)
     warnings = []
     cast_set = set(cast or [])
     unlocked = {str(x).strip() for x in (secrets_unlocked or ()) if str(x).strip()}
+    held_intel_set = {str(x).strip() for x in (held_intel or ()) if str(x).strip()}
+    player_in_clean = str(player_input or '').strip()
 
     # 1. Speaker sovereignty & presence lock (defense-in-depth).
     player_dlg_count = 0
@@ -4939,6 +4948,13 @@ def guardrail_check(root, location, cast, messages, memory_text='', *,
             if not compiled:
                 continue
             matched_info = None
+            host_holds_intel = bool(ukey and ukey in held_intel_set)
+            player_broached = bool(
+                player_in_clean and any(rx.search(player_in_clean) for rx in compiled)
+            )
+            if player_broached:
+                # 玩家本轮主动点破或携该议题试探，不视作 NPC 主动过早泄密
+                continue
             for m in messages:
                 mkind = m.get('kind')
                 if mkind == 'thought':
@@ -4952,21 +4968,41 @@ def guardrail_check(root, location, cast, messages, memory_text='', *,
                         continue
                     # Inspect visible/spoken surface only; right-hand ｜subtext is unspoken inner thought.
                     surface = strip_dialogue_subtext(raw_txt)
+                    for rx in compiled:
+                        hit = rx.search(surface)
+                        if hit:
+                            matched_info = (spk, hit.group(0), surface)
+                            break
                 elif mkind == 'narration':
-                    if _HOST_INNER_RE.search(raw_txt):
-                        continue
-                    mentioned_watchers = [w for w in watch_speakers if w in raw_txt]
-                    if not mentioned_watchers and owner not in watch_speakers:
-                        continue
-                    spk = mentioned_watchers[0] if mentioned_watchers else owner
                     surface = strip_dialogue_subtext(raw_txt)
+                    for sent in re.split(r'[。！？\n]+', surface):
+                        sent = sent.strip()
+                        if not sent or _HOST_INNER_RE.search(sent):
+                            continue
+                        # 排除电话听筒/场外急报等非暗线持有人本人主动吐露语境
+                        if _OFFSTAGE_CALL_NARRATION_RE.search(sent):
+                            continue
+                        mentioned_watchers = [w for w in watch_speakers if w in sent]
+                        # 排除纯粹描写主角拿起/携带自身文件袋、且未出现暗线持有人的旁白句
+                        if not mentioned_watchers:
+                            if _HOST_DOC_NARRATION_RE.search(sent):
+                                continue
+                            if host_holds_intel and ('你' in sent or '徐志北' in sent):
+                                continue
+                            if '她' not in sent and '他' not in sent:
+                                continue
+                            if owner not in watch_speakers:
+                                continue
+                        spk = mentioned_watchers[0] if mentioned_watchers else owner
+                        for rx in compiled:
+                            hit = rx.search(sent)
+                            if hit:
+                                matched_info = (spk, hit.group(0), sent)
+                                break
+                        if matched_info:
+                            break
                 else:
                     continue
-                for rx in compiled:
-                    hit = rx.search(surface)
-                    if hit:
-                        matched_info = (spk, hit.group(0), surface)
-                        break
                 if matched_info:
                     break
             if matched_info:

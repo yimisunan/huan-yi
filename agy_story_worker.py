@@ -1062,6 +1062,56 @@ def _http_json(
         raise RuntimeError(f'网络连接失败 {url}: {exc.reason}') from exc
 
 
+_REASONING_MODEL_HINT_RE = re.compile(
+    r'(?:deepseek|reasoner|thinking|\br1\b|\bo1\b|\bo3\b|\bo4\b|qwq|gemini-[234])',
+    re.I,
+)
+_TRUNCATION_ERR_HINTS = (
+    'max_tokens',
+    'max_completion_tokens',
+    'max_output_tokens',
+    'output token limit',
+    'empty_response',
+    'finish_reason=length',
+    'reasoning effort',
+    '截断',
+    '思考耗尽',
+)
+
+
+def _is_reasoning_model_id(model_id: str) -> bool:
+    return bool(_REASONING_MODEL_HINT_RE.search(str(model_id or '').strip()))
+
+
+def _is_truncation_error(err_text: str) -> bool:
+    low = str(err_text or '').lower()
+    return any(tok in low for tok in _TRUNCATION_ERR_HINTS)
+
+
+def _resolve_settlement_max_tokens(
+    base_max_tokens: int,
+    *,
+    model_id: str = '',
+    enable_thinking: bool = False,
+    attempt: int = 1,
+    last_err: str = '',
+) -> int:
+    """Compute safe output token ceiling for standalone settlement APIs (prevents reasoning models from starving JSON)."""
+    base = max(1024, int(base_max_tokens or 4096))
+    is_reasoning = bool(enable_thinking or _is_reasoning_model_id(model_id))
+    trunc_or_json_err = bool(
+        attempt > 1
+        and (_is_truncation_error(last_err) or '合法 json' in str(last_err or '').lower())
+    )
+    if is_reasoning:
+        if trunc_or_json_err:
+            return max(base, 16384)
+        return max(base, 12288)
+    if trunc_or_json_err:
+        return max(base, 12288 if attempt >= 3 else 8192)
+    return base
+
+
 def call_settlement_api(
     settle_cfg: dict,
     system_prompt: str,
@@ -2147,10 +2197,12 @@ class AgyStoryWorker:
                 if 'fallback_decision' in last_settle_err:
                     fg_dec_missing = True
                 effective_thinking = (think_mode == 'on') or (think_mode == 'auto' and attempt > 1)
-                eff_max_tokens = (
-                    max(base_settle_max_tokens, 6144)
-                    if (attempt > 1 and ('max_tokens' in last_settle_err or '截断' in last_settle_err or '思考耗尽' in last_settle_err))
-                    else base_settle_max_tokens
+                eff_max_tokens = _resolve_settlement_max_tokens(
+                    base_settle_max_tokens,
+                    model_id=settle_model_id,
+                    enable_thinking=effective_thinking,
+                    attempt=attempt,
+                    last_err=last_settle_err,
                 )
                 eff_settle_model = (
                     resolve_agy_settlement_model(base_agy_settle_model, attempt, think_mode)
@@ -2366,12 +2418,17 @@ class AgyStoryWorker:
                     enable_thinking = (think_mode == 'on') or (think_mode == 'auto' and attempt >= 2)
                     scfg['timeout_seconds'] = min(int(timeout), int(scfg.get('timeout_seconds') or 120))
                     _log(f'旁路任务[{kind}] 使用副模型 {proto}/{model_id} (attempt={attempt})')
+                    aux_max_tokens = (
+                        max(8192, int(scfg.get('max_tokens') or 4096))
+                        if (enable_thinking or _is_reasoning_model_id(model_id))
+                        else max(2048, min(4096, int(scfg.get('max_tokens') or 2048)))
+                    )
                     text = call_settlement_api(
                         scfg,
                         sys_prompt,
                         user_content,
                         enable_thinking=enable_thinking,
-                        max_tokens_override=min(2048, int(scfg.get('max_tokens') or 2048)),
+                        max_tokens_override=aux_max_tokens,
                     )
             dur_ms = max(1, int((time.monotonic() - t0) * 1000))
             _log(f'旁路任务[{kind}] 完成 ({dur_ms}ms, {proto}/{model_id})')

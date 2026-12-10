@@ -2884,6 +2884,8 @@ def _effective_guardrail_secrets(bundle_state, settlement_or_result=None, contex
         ).strip()
         if bid in ('BEAT-T2-STUDIO-PAINTING-QUESTION', 'BEAT-T2-STUDIO-MENTOR-CALL'):
             extra.append('SECRET-XNW-PAINTING')
+        elif bid == 'BEAT-T2-SHEN-URGENT-AUDIT-CALL':
+            extra.append('INTEL-001')
     return list(dict.fromkeys([*base, *extra]))
 
 
@@ -3586,6 +3588,7 @@ def assemble(story, key, job, result, context, audit):
     eff_cast = scene_cast(presence, mem_text, eff_loc)
     bundle_state, _, _ = save_store.load_bundle(story.root, files)
     effective_unlocked = _effective_guardrail_secrets(bundle_state, result, context)
+    held_intel_ids = tuple(str(x).strip() for x in ((bundle_state.get('intel') or {}).get('held') or ()) if str(x).strip())
     protagonist_style = load_story_prefs(story.root)['protagonist_style']
     allow_player_dlg = (protagonist_style != 'silent')
     max_player_dlg = sc.max_player_dialogue_for_style(protagonist_style)
@@ -3598,6 +3601,8 @@ def assemble(story, key, job, result, context, audit):
         panels=bundle_state.get('panels'),
         intimate_active=intimate_active,
         decision=result.get('decision'),
+        player_input=str(job.get('action') or ''),
+        held_intel=held_intel_ids,
     )
     accepted_audit = {**audit, **extra_audit, 'checks': result['checks']}
     if context.get('delivered_echo_ids'):
