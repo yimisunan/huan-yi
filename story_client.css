@@ -10849,6 +10849,194 @@ html[data-theme="ivory"] .thought-pop-text {
   color: var(--ink);
 }
 
+/* Explicit Move Attachment Chip, Inline Picker & Anti-Forget Suggestion Bar */
+.bracket-chip.is-move {
+  border-color: rgba(216, 180, 118, 0.56);
+  background: linear-gradient(135deg, rgba(216, 180, 118, 0.2), rgba(76, 146, 134, 0.14));
+  color: var(--gold-bright);
+  font-weight: 600;
+}
+.bracket-chip.is-move.is-armed,
+.bracket-chip.is-move.is-open {
+  border-color: var(--gold);
+  background: rgba(216, 180, 118, 0.28);
+  box-shadow: 0 0 0 1px rgba(216, 180, 118, 0.25);
+}
+html[data-theme="ivory"] .bracket-chip.is-move {
+  color: #7a4f16;
+  border-color: rgba(168, 118, 42, 0.5);
+  background: linear-gradient(135deg, rgba(216, 180, 118, 0.22), rgba(54, 134, 98, 0.1));
+}
+html[data-theme="ivory"] .bracket-chip.is-move.is-armed,
+html[data-theme="ivory"] .bracket-chip.is-move.is-open {
+  border-color: #a47326;
+  background: rgba(206, 158, 78, 0.28);
+}
+
+.inline-attach-bar {
+  margin-bottom: 6px;
+}
+.sheet-attach-pill.is-move {
+  background: linear-gradient(135deg, rgba(216, 180, 118, 0.24), rgba(54, 134, 98, 0.18));
+  border-color: var(--gold);
+  font-weight: 600;
+}
+html[data-theme="ivory"] .sheet-attach-pill.is-move {
+  color: #6b4310;
+  border-color: rgba(164, 115, 38, 0.6);
+  background: rgba(216, 180, 118, 0.24);
+}
+
+.move-quick-picker {
+  flex: none;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--bg-elev);
+  border: 1px solid rgba(216, 180, 118, 0.36);
+  display: grid;
+  gap: 7px;
+}
+.move-quick-picker[hidden] {
+  display: none !important;
+}
+.move-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.move-picker-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--gold-bright);
+}
+.move-picker-tip {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.move-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+}
+.move-quick-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 40px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  text-align: left;
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.12s ease;
+}
+.move-quick-btn:active {
+  transform: scale(0.97);
+}
+.move-quick-btn.is-armed {
+  border-color: var(--gold);
+  background: var(--gold-soft);
+}
+.move-quick-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.2;
+}
+.move-quick-btn.is-armed .move-quick-name {
+  color: var(--gold-bright);
+}
+.move-quick-who {
+  font-size: 10.5px;
+  color: var(--muted);
+  line-height: 1.2;
+}
+html[data-theme="ivory"] .move-picker-title,
+html[data-theme="ivory"] .move-quick-btn.is-armed .move-quick-name {
+  color: #7a4f16;
+}
+
+.move-suggest-bar {
+  flex: none;
+  margin-bottom: 6px;
+  padding: 5px 8px 5px 10px;
+  border-radius: 10px;
+  background: rgba(216, 180, 118, 0.11);
+  border: 1px dashed rgba(216, 180, 118, 0.5);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.move-suggest-bar[hidden] {
+  display: none !important;
+}
+.move-suggest-label {
+  font-size: 11px;
+  color: var(--ink-soft);
+  flex: 1 1 auto;
+  min-width: 120px;
+}
+.move-suggest-btn {
+  flex: none;
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--gold);
+  background: rgba(216, 180, 118, 0.24);
+  color: var(--gold-bright);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.move-suggest-close {
+  flex: none;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 4px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+}
+html[data-theme="ivory"] .move-suggest-bar {
+  background: rgba(206, 158, 78, 0.14);
+  border-color: rgba(164, 115, 38, 0.45);
+}
+html[data-theme="ivory"] .move-suggest-btn {
+  color: #6b4310;
+  border-color: #a47326;
+  background: rgba(206, 158, 78, 0.28);
+}
+
+.move-form-actions {
+  flex-wrap: wrap;
+}
+.move-attach-btn {
+  flex: none;
+  min-height: 38px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-elev);
+  color: var(--gold-bright);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.move-attach-btn:disabled {
+  opacity: 0.45;
+}
+html[data-theme="ivory"] .move-attach-btn {
+  color: #7a4f16;
+}
+
+
 
 
 

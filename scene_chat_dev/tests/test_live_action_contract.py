@@ -23,9 +23,9 @@ class ActionContractChecks(unittest.TestCase):
   result['resolution']['conditions']={'intensity':'A','effective_progress':False,'scene':'徐家主宅' if operation else '市中心顶层公寓','npc':None,'action_changed':bool(operation),'stress_signals':0,'breakout_triggered':[]} if conditions=='valid' else conditions
   body['text']=json.dumps(result,ensure_ascii=False);return body
  def test_direct_registered_aliases_and_noncommittal_phrases(self):
-  for text,target in [('回到家里，看看妈妈在不在家','徐家主宅'),('回家','徐家主宅'),('我现在回家看看','徐家主宅'),('先回到家中','徐家主宅'),('返回主宅','徐家主宅'),('去公寓','市中心顶层公寓'),('前往徐家主宅，看看妈妈在不在家','徐家主宅'),('去大学','大学')]:
+  for text,target in [('回到家里，看看妈妈在不在家','徐家主宅'),('回家','徐家主宅'),('我现在回家看看','徐家主宅'),('先回到家中','徐家主宅'),('返回主宅','徐家主宅'),('去公寓','市中心顶层公寓'),('前往徐家主宅，看看妈妈在不在家','徐家主宅'),('去大学','大学'),('（心底暗忖：这里没我事了）（心底暗忖：过去看看）——前往嫂子家先不敲门','市中心顶层公寓'),('（内心暗想：去看看大嫂）直奔顶层公寓','市中心顶层公寓'),('回老宅看看母亲','徐家主宅'),('开车去集团大楼','公司'),('去学校一趟','大学')]:
    with self.subTest(text=text):self.assertEqual(ir.travel_intent(self.root,text)['operation']['destination'],target)
-  for text in ['不回家','先不回家','明天回家','等会回家','如果妈妈在家就回家','问她要不要回家','回家还是去大学','回家，随后去公司','回家？','回家里屋','回家，下午再去公司']:
+  for text in ['不回家','先不回家','明天回家','等会回家','如果妈妈在家就回家','问她要不要回家','回家还是去大学','回家，随后去公司','回家？','回家里屋','回家，下午再去公司','（心底暗忖：真想去嫂子家）先留在这儿喝茶','（心底暗忖：明天去嫂子家）明天去嫂子家']:
    with self.subTest(text=text):self.assertIsNone(ir.travel_intent(self.root,text))
  def test_dynamic_system_and_paid_contracts(self):
   request=self.helper.request();self.service.create(request);context=json.loads(self.service._blob(request['request_id'],'.context.json').read_text());envelope=json.loads(context['turns'][0]['content'])

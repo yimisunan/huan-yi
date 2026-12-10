@@ -527,6 +527,9 @@
           </button>
           <div id="customFormBody" class="custom-form-body">
             <div id="bracketChips" class="bracket-chips" aria-label="快捷语境与括号输入"></div>
+            <div id="inlineMovePicker" class="move-quick-picker" hidden aria-label="快速选择本轮前往地点"></div>
+            <div id="inlineAttachBar" class="sheet-attach-bar inline-attach-bar" hidden></div>
+            <div id="inlineMoveSuggest" class="move-suggest-bar" hidden></div>
             <div class="write-shell">
               <button id="quickActionBtn" type="button" class="write-tool-btn" aria-label="出行或赠予物品" title="出行 / 赠礼">
                 <svg viewBox="0 0 24 24" class="hud-svg" aria-hidden="true">
@@ -660,9 +663,10 @@
         <span class="cost-chip">暂扣 8 体力</span>
       </div>
       <div id="moveCards" class="visual-picker-grid"></div>
-      <div class="action-row sr-sync-row">
+      <div class="action-row sr-sync-row move-form-actions">
         <label for="destination" class="sr-only">前往地点</label>
         <select id="destination" required></select>
+        <button id="moveAttach" type="button" class="btn-subtle move-attach-btn">附带到自由输入</button>
         <button id="move" type="submit" class="cta-gold">启程前往</button>
       </div>
     </form>
@@ -1105,10 +1109,12 @@
     </div>
     <button id="sheetContextPeek" type="button" class="sheet-context-peek" hidden></button>
     <div id="sheetAttachBar" class="sheet-attach-bar" hidden></div>
+    <div id="sheetMoveSuggest" class="move-suggest-bar" hidden></div>
     <div class="sheet-editor-wrap">
       <label for="sheetInput" class="sr-only">全宽自由行动编辑框</label>
       <textarea id="sheetInput" maxlength="2000" placeholder="写下你的回应、动作或（内心想法）…"></textarea>
     </div>
+    <div id="sheetMovePicker" class="move-quick-picker" hidden aria-label="快速选择本轮前往地点"></div>
     <div class="composer-sheet-tools">
       <div id="sheetQuickChips" class="bracket-chips sheet-quick-chips" aria-label="快捷语境与括号输入"></div>
       <div class="sheet-tool-icons">

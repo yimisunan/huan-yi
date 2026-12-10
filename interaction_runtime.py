@@ -855,14 +855,41 @@ def location_aliases(root):
     return aliases
 
 
+_LEADING_THOUGHT_BRACKET_RE = re.compile(
+    r'^\s*[（(]\s*(?:心底|暗忖|内心|暗想|心里|心中|默念|腹诽|心想|OS|os)[^）)\r\n]*[）)]\s*'
+)
+_LEADING_DASH_SEP_RE = re.compile(r'^[\s—\-–－·,，；;。]+')
+
+
+def _strip_leading_thought_clauses(text):
+    """Strip leading inner-thought parentheticals (e.g. '（心底暗忖：...）——') before travel intent matching."""
+    cleaned = str(text or '').strip()
+    changed = False
+    while cleaned:
+        m = _LEADING_THOUGHT_BRACKET_RE.match(cleaned)
+        if not m:
+            break
+        cleaned = cleaned[m.end():]
+        changed = True
+    if changed:
+        cleaned = _LEADING_DASH_SEP_RE.sub('', cleaned)
+    if re.fullmatch(r'[（(][^）)\r\n]+[）)]', cleaned):
+        cleaned = cleaned[1:-1].strip()
+    return cleaned
+
+
 def travel_intent(root, text):
     """Resolve only a direct present player command, using registered aliases."""
+    cleaned = _strip_leading_thought_clauses(text)
+    if not cleaned:
+        return None
     names={name:name for name in policy(root)['locations']};names.update(location_aliases(root))
     options='|'.join(re.escape(n) for n in sorted(names,key=len,reverse=True))
     lead=r'(?:(?:我)?(?:起身|站起身|收起[^\n，,。！？?]{0,6}|放下[^\n，,。！？?]{0,6}|喝完[^\n，,。！？?]{0,4}|告别|告辞|道别|出门|下楼|拿上[^\n，,。！？?]{0,6}|换好[^\n，,。！？?]{0,6})(?:[，,、\s]|告辞|出门|道别)*)?'
-    verbs=r'(?:回到|返回|前往|走到|出发去|赶去|打车去|打车回|开车去|开车回|坐车去|坐车回|乘车去|乘车回|动身去|动身回|回|去)'
+    verbs=r'(?:回到|返回|前往|走到|出发去|赶去|赶往|奔赴|直奔|驱车前往|驱车去|驱车回|打车去|打车回|开车去|开车回|坐车去|坐车回|乘车去|乘车回|动身去|动身回|径直前往|径直去|直接去|直接回|溜去|摸去|回|去)'
+    boundary=r'(?=$|[\s，,。！!；;、]|看看|查看|看|找|问|探望|确认|一趟|一下|吧|先|再|悄悄|偷偷|直接|推门|敲门|按门铃|进|等|守|潜入|门口|门外|楼下)'
     match=re.fullmatch(r'\s*'+lead+r'(?:我)?(?:现在|这就|马上|直接|先)?(?:要)?\s*('+verbs+r')\s*('
-                       +options+r')(?=$|[\s，,。！!；;、]|看看|查看|看|找|问|探望|确认|一趟|一下|吧)(.*)',text,re.S)
+                       +options+r')'+boundary+r'(.*)',cleaned,re.S)
     if not match:return None
     tail=match[3]
     if re.search(r'还是|或者|要不要|是否前往|[？?]|(?:明天|后天|下午|晚上|稍后|以后|待会|等会|如果|假如|到时候)',tail):return None
