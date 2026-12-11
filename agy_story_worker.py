@@ -45,6 +45,8 @@ STAGE1_CWD = ROOT / '.round-runtime' / 'agy-stage1-cwd'
 STAGE1_RULES_DIR = STAGE1_CWD / '.agent' / 'rules'
 STAGE2_CWD = ROOT / '.round-runtime' / 'agy-stage2-cwd'
 STAGE2_RULES_DIR = STAGE2_CWD / '.agent' / 'rules'
+STAGE2_FAILED_DUMP_DIR = ROOT / '日志' / 'stage2_failed_raw'
+STAGE2_FAILED_DUMP_KEEP = 30
 FUSION_CWD = ROOT / '.round-runtime' / 'agy-fusion-cwd'
 _FUSION_AGY_LOCK = threading.Lock()
 QUOTA_AUTO_COOLDOWN_SECONDS = 120.0
@@ -986,6 +988,161 @@ def extract_balanced_json_objects(source: str) -> list[str]:
     return results
 
 
+def _scan_json_braces(source: str) -> tuple[int, bool, bool]:
+    """Return (unclosed_brace_depth, ended_inside_string, ends_with_close_brace)."""
+    depth = 0
+    in_str = False
+    esc = False
+    for ch in source:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == '\\':
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+    stripped = source.rstrip()
+    return depth, in_str, stripped.endswith('}')
+
+
+def _one_line_preview(text: str, limit: int = 160) -> str:
+    s = str(text or '').replace('\r', '\\r').replace('\n', '\\n')
+    return s[:limit]
+
+
+def _diagnose_json_failure(raw_text: str, cleaned: str) -> str:
+    """Build compact diagnostic summary for malformed/truncated Stage 2 JSON."""
+    target = cleaned
+    first_brace = cleaned.find('{')
+    if first_brace > 0:
+        target = cleaned[first_brace:]
+    depth, in_str, ends_brace = _scan_json_braces(target)
+    err_part = 'unknown_parse_error'
+    near_part = ''
+    try:
+        obj = json.loads(target)
+        err_part = f'parsed_non_dict({type(obj).__name__})'
+    except json.JSONDecodeError as exc:
+        err_part = f'{exc.msg} @L{exc.lineno}:C{exc.colno}(pos={exc.pos})'
+        lo = max(0, exc.pos - 48)
+        hi = min(len(target), exc.pos + 64)
+        near_part = _one_line_preview(target[lo:hi], 140)
+    except Exception as exc:
+        err_part = str(exc)[:120]
+
+    likely_kind = 'likely_truncated' if (depth > 0 or in_str or not ends_brace) else 'likely_syntax_error'
+    tail_prev = _one_line_preview(cleaned[-140:], 140)
+    head_prev = _one_line_preview(cleaned[:120], 120)
+    parts = [
+        f'判定={likely_kind}',
+        f'len={len(cleaned)}(raw={len(raw_text)})',
+        f'brace_depth={depth}',
+        f'in_str={in_str}',
+        f'end_brace={ends_brace}',
+        f'json_err={err_part}',
+    ]
+    if near_part:
+        parts.append(f'出错附近={near_part}')
+    parts.append(f'尾部={tail_prev}')
+    parts.append(f'头部={head_prev}')
+    return ' | '.join(parts)
+
+
+def _dump_stage2_failure(
+    *,
+    task_key: str,
+    attempt: int,
+    protocol: str,
+    model_id: str,
+    thinking_enabled: bool,
+    eff_max_tokens: int,
+    error_text: str,
+    raw_text: str,
+    api_meta: dict | None = None,
+    user_payload_len: int = 0,
+) -> str:
+    """Persist failed Stage 2 raw output & metadata for post-mortem inspection."""
+    try:
+        STAGE2_FAILED_DUMP_DIR.mkdir(parents=True, exist_ok=True)
+        ts = time.strftime('%Y%m%d_%H%M%S')
+        slug = _SAFE_SLUG_RE.sub('_', str(task_key or 'unknown'))[:24].strip('_') or 'task'
+        fname = f'{ts}_{slug}_try{attempt}.json'
+        fpath = STAGE2_FAILED_DUMP_DIR / fname
+        meta_clean = dict(api_meta or {})
+        raw_snap = str(meta_clean.pop('_raw_text_snapshot', '') or '')
+        final_raw = str(raw_text or raw_snap or '')
+        payload = {
+            'time': time.strftime('%Y-%m-%d %H:%M:%S'),
+            'task_key': str(task_key or ''),
+            'attempt': int(attempt),
+            'protocol': str(protocol or ''),
+            'model_id': str(model_id or ''),
+            'thinking_enabled': bool(thinking_enabled),
+            'eff_max_tokens': int(eff_max_tokens or 0),
+            'user_payload_len': int(user_payload_len or 0),
+            'error': str(error_text or ''),
+            'api_meta': meta_clean,
+            'raw_len': len(final_raw),
+            'raw_text': final_raw,
+        }
+        fpath.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+        # Keep only the latest N dumps to bound disk usage
+        dumps = sorted(STAGE2_FAILED_DUMP_DIR.glob('*.json'), key=lambda p: p.stat().st_mtime, reverse=True)
+        for stale in dumps[STAGE2_FAILED_DUMP_KEEP:]:
+            try:
+                stale.unlink()
+            except Exception:
+                pass
+        try:
+            return str(fpath.relative_to(ROOT))
+        except Exception:
+            return str(fpath)
+    except Exception:
+        return ''
+
+
+def _format_api_meta_brief(api_meta: dict | None) -> str:
+    if not isinstance(api_meta, dict) or not api_meta:
+        return ''
+    parts: list[str] = []
+    fr = api_meta.get('finish_reason')
+    if fr is not None and fr != '':
+        parts.append(f'finish={fr}')
+    if api_meta.get('max_tokens'):
+        parts.append(f'max_tok={api_meta["max_tokens"]}')
+    usage = api_meta.get('usage')
+    if isinstance(usage, dict) and usage:
+        u_items: list[str] = []
+        for k, short in (
+            ('prompt_tokens', 'in'),
+            ('completion_tokens', 'out'),
+            ('total_tokens', 'tot'),
+        ):
+            if usage.get(k) is not None:
+                u_items.append(f'{short}={usage[k]}')
+        comp_det = usage.get('completion_tokens_details')
+        if isinstance(comp_det, dict) and comp_det.get('reasoning_tokens') is not None:
+            u_items.append(f'reason={comp_det["reasoning_tokens"]}')
+        elif usage.get('reasoning_tokens') is not None:
+            u_items.append(f'reason={usage["reasoning_tokens"]}')
+        if u_items:
+            parts.append('usage(' + ','.join(u_items) + ')')
+    if api_meta.get('content_len') is not None:
+        parts.append(f'content_len={api_meta["content_len"]}')
+    if api_meta.get('reasoning_len'):
+        parts.append(f'reasoning_len={api_meta["reasoning_len"]}')
+    if api_meta.get('elapsed_ms') is not None:
+        parts.append(f'ms={api_meta["elapsed_ms"]}')
+    return ' '.join(parts)
+
+
 def normalize_settlement_json(raw_text: str) -> dict:
     """Parse Stage 2 settlement JSON robustly (mirrors Operit bridge main.js)."""
     if not isinstance(raw_text, str) or not raw_text.strip():
@@ -1019,7 +1176,8 @@ def normalize_settlement_json(raw_text: str) -> dict:
             return obj
     if parsed_dicts:
         return parsed_dicts[0]
-    raise ValueError(f'副模型未返回合法 JSON 对象（前160字：{cleaned[:160]}）')
+    diag = _diagnose_json_failure(raw_text, cleaned)
+    raise ValueError(f'副模型未返回合法 JSON 对象（{diag}）')
 
 
 def _http_json(
@@ -1119,8 +1277,10 @@ def call_settlement_api(
     *,
     enable_thinking: bool = False,
     max_tokens_override: int | None = None,
+    meta_out: dict | None = None,
 ) -> str:
     """Call user's standalone secondary API directly (OpenAI-compatible / Gemini / Anthropic)."""
+    t0 = time.monotonic()
     protocol = str(settle_cfg.get('protocol') or 'openai').strip().lower()
     base_url = str(settle_cfg.get('base_url') or '').strip().rstrip('/')
     api_key = str(settle_cfg.get('api_key') or '').strip()
@@ -1130,6 +1290,13 @@ def call_settlement_api(
     max_tokens = int(max_tokens_override or settle_cfg.get('max_tokens') or 4096)
     extra_headers = dict(settle_cfg.get('extra_headers') or {})
     extra_body = dict(settle_cfg.get('extra_body') or {})
+    if isinstance(meta_out, dict):
+        meta_out.update({
+            'protocol': protocol,
+            'model_id': model_id,
+            'max_tokens': max_tokens,
+            'enable_thinking': bool(enable_thinking),
+        })
 
     if not base_url or not model_id:
         raise RuntimeError('请先在 agy_worker_config.json 中填写副模型的 settlement.base_url 和 settlement.model_id')
@@ -1171,8 +1338,21 @@ def call_settlement_api(
             )
         else:
             text = str(content or '')
+        rc = str(msg.get('reasoning_content') or msg.get('reasoning') or '').strip()
+        if isinstance(meta_out, dict):
+            meta_out.update({
+                'response_id': str(res.get('id') or ''),
+                'finish_reason': finish_reason or 'unknown',
+                'usage': res.get('usage') if isinstance(res.get('usage'), dict) else {},
+                'content_len': len(text),
+                'reasoning_len': len(rc),
+                'elapsed_ms': max(0, int((time.monotonic() - t0) * 1000)),
+                '_raw_text_snapshot': text,
+            })
+            if rc:
+                meta_out['reasoning_head'] = rc[:240]
+                meta_out['reasoning_tail'] = rc[-240:] if len(rc) > 240 else ''
         if not text.strip():
-            rc = str(msg.get('reasoning_content') or msg.get('reasoning') or '').strip()
             if rc:
                 raise RuntimeError(f'副模型思考耗尽输出配额(max_tokens={max_tokens}, finish_reason={finish_reason or "unknown"})，正文为空')
         if finish_reason == 'length':
@@ -1216,6 +1396,13 @@ def call_settlement_api(
             for p in parts
             if isinstance(p, dict) and not p.get('thought')
         )
+        if isinstance(meta_out, dict):
+            meta_out.update({
+                'finish_reason': str(cands[0].get('finishReason') or 'unknown'),
+                'usage': res.get('usageMetadata') if isinstance(res.get('usageMetadata'), dict) else {},
+                'content_len': len(text),
+                'elapsed_ms': max(0, int((time.monotonic() - t0) * 1000)),
+            })
         return text
 
     if protocol == 'anthropic':
@@ -1241,6 +1428,13 @@ def call_settlement_api(
             for b in blocks
             if isinstance(b, dict) and b.get('type') == 'text'
         )
+        if isinstance(meta_out, dict):
+            meta_out.update({
+                'finish_reason': str(res.get('stop_reason') or 'unknown'),
+                'usage': res.get('usage') if isinstance(res.get('usage'), dict) else {},
+                'content_len': len(text),
+                'elapsed_ms': max(0, int((time.monotonic() - t0) * 1000)),
+            })
         return text
 
     raise RuntimeError(f'不支持的副模型协议: {protocol}（支持 antigravity / openai / gemini / anthropic）')
@@ -2228,6 +2422,8 @@ class AgyStoryWorker:
                     settle_user_obj['retry_attempt'] = attempt
                 settle_user_str = json.dumps(settle_user_obj, ensure_ascii=False)
 
+                raw_settle = ''
+                api_meta: dict = {}
                 try:
                     if settle_proto == 'antigravity':
                         raw_settle = self._call_stage2_via_agy(
@@ -2244,21 +2440,41 @@ class AgyStoryWorker:
                             settle_user_str,
                             enable_thinking=effective_thinking,
                             max_tokens_override=eff_max_tokens,
+                            meta_out=api_meta,
                         )
                     settlement_obj = normalize_settlement_json(raw_settle)
                 except Exception as exc:
                     if str(exc) == '__TASK_CANCELLED__' or cancel_event.is_set():
                         raise RuntimeError('__TASK_CANCELLED__') from exc
                     last_settle_err = str(exc)
+                    meta_brief = _format_api_meta_brief(api_meta)
+                    dump_rel = _dump_stage2_failure(
+                        task_key=key,
+                        attempt=attempt,
+                        protocol=settle_proto,
+                        model_id=eff_settle_model,
+                        thinking_enabled=effective_thinking,
+                        eff_max_tokens=eff_max_tokens,
+                        error_text=last_settle_err,
+                        raw_text=raw_settle,
+                        api_meta=api_meta,
+                        user_payload_len=len(settle_user_str),
+                    )
+                    diag_suffix_parts: list[str] = []
+                    if meta_brief:
+                        diag_suffix_parts.append(meta_brief)
+                    if dump_rel:
+                        diag_suffix_parts.append(f'dump={dump_rel}')
+                    diag_suffix = f" [{' | '.join(diag_suffix_parts)}]" if diag_suffix_parts else ''
                     if last_settle_err not in retry_err_history:
                         retry_err_history.append(last_settle_err)
-                    _log(f'Stage 2 第 {attempt}/3 次调用失败: {last_settle_err}')
+                    _log(f'Stage 2 第 {attempt}/3 次调用失败: {last_settle_err}{diag_suffix}')
                     if settle_proto == 'antigravity':
                         self._close_stage2_session()
                     if attempt < 3:
                         continue
                     self.live_meta['dirty'] = True
-                    raise RuntimeError(f'后台结算失败：{last_settle_err}') from exc
+                    raise RuntimeError(f'后台结算失败：{last_settle_err}{diag_suffix}') from exc
 
                 settle_ms = max(0, int((time.monotonic() - settle_started) * 1000))
                 dual_text = json.dumps(

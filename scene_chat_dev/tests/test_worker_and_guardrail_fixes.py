@@ -195,6 +195,45 @@ class WorkerAndGuardrailFixesTests(unittest.TestCase):
         self.assertEqual(s3['resolution']['conditions']['stress_signals'], 2)
         rr._round_conditions(s3['resolution']['conditions'], {'shame_events': {}})
 
+    def test_05_stage2_json_failure_diagnostics_and_meta_brief(self):
+        # Truncated JSON -> likely_truncated with positive brace_depth
+        trunc_raw = '{"operation":"","checks":{"intent":"test","knowledge":"cut off'
+        with self.assertRaises(ValueError) as ctx1:
+            worker.normalize_settlement_json(trunc_raw)
+        msg1 = str(ctx1.exception)
+        self.assertIn('副模型未返回合法 JSON 对象', msg1)
+        self.assertIn('判定=likely_truncated', msg1)
+        self.assertIn('brace_depth=2', msg1)
+        self.assertIn('in_str=True', msg1)
+        self.assertIn('尾部=', msg1)
+
+        # Syntax error (unescaped quote inside complete braces) -> likely_syntax_error
+        syntax_raw = '{"operation":"","checks":{"intent":"她说"你好""},"resolution":{}}'
+        with self.assertRaises(ValueError) as ctx2:
+            worker.normalize_settlement_json(syntax_raw)
+        msg2 = str(ctx2.exception)
+        self.assertIn('副模型未返回合法 JSON 对象', msg2)
+        self.assertIn('判定=likely_syntax_error', msg2)
+        self.assertIn('json_err=', msg2)
+        self.assertIn('出错附近=', msg2)
+
+        # API meta brief formatting
+        brief = worker._format_api_meta_brief({
+            'finish_reason': 'stop',
+            'max_tokens': 12288,
+            'usage': {
+                'prompt_tokens': 5000,
+                'completion_tokens': 1800,
+                'completion_tokens_details': {'reasoning_tokens': 900},
+            },
+            'content_len': 2345,
+            'reasoning_len': 1200,
+            'elapsed_ms': 42100,
+        })
+        self.assertIn('finish=stop', brief)
+        self.assertIn('usage(in=5000,out=1800,reason=900)', brief)
+        self.assertIn('content_len=2345', brief)
+
 
 if __name__ == '__main__':
     unittest.main()
