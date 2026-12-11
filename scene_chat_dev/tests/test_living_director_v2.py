@@ -129,14 +129,15 @@ class LivingDirectorV2Tests(unittest.TestCase):
             self.assertIn(meta['owner'], sp.DIRECTOR_VALID_PEOPLE)
             self.assertEqual(meta['max_segments'], 4)
             self.assertEqual(meta['soft_at'], 3)
-            self.assertEqual(len(meta['phases']), 2)
+            self.assertGreaterEqual(len(meta['phases']), 2)
             self.assertTrue(meta['k01_guard'])
             for ph in meta['phases']:
                 self.assertIn(ph['channel_hint'], channels)
                 self.assertTrue(ph['soft_omen'] and ph['hard_landing'])
+        self.assertEqual(len(clocks['CLK_SZY']['phases']), 3)
 
         beats = cat['beats']
-        self.assertEqual(len(beats), 78)
+        self.assertEqual(len(beats), 83)
         erotic_beats = [b for b in beats if b.get('category') == 'erotic_accident']
         self.assertEqual(len(erotic_beats), 31)
         self.assertIn('sensual_spark_matrix', cat)

@@ -858,7 +858,7 @@ def _filter_character_body_for_scene(root, name, body, *, stage_bucket=None, unl
                     break
             if not picked:
                 return match.group(0)
-            return f'【当前阶段亲密心理边界】{picked}\n'
+            return f'【仅私密亲密边界】{picked}\n'
 
         text = _SPINE_BLOCK_RE.sub(_slice_spine, text)
 
@@ -952,7 +952,7 @@ def _strip_active_task_from_memory(memory_text):
 def _biz_sense_desc(biz, has_leverage_plus=False):
     lev_min = 45 if has_leverage_plus else 60
     if biz >= 100:
-        return '继承者视野(沈知韫叙事层完全信任，主动分享战略级情报)'
+        return '继承者视野(沈知韫承认你已具备同桌执棋资格，愿在关键局势上互通战略级情报，但依然保持顶级操盘手的独立主见与暗中较劲)'
     if biz >= lev_min:
         return '成为变量(徐承邺视宿主为威胁；可动用商业杠杆)'
     if biz >= 30:
@@ -1021,9 +1021,9 @@ def _parse_buffs_inline(memory_text):
 def _heroine_affection_desc(name, aff):
     if name == '沈知韫':
         if aff >= 95:
-            return '彻底卸下十二年守墓人冷漠面具，对你毫无保留地纵容、偏爱与独占，心里只装得下你一人'
+            return '卸下对外冷漠伪装，对你倾注极深的私密偏爱与掌控式独占，但骨子里仍是杀伐果断的徐氏执棋人——公事与家族局势上绝不示弱依附，爱得越深越习惯以女王姿态拿捏节奏、反将一军'
         if aff >= 88:
-            return '严苛保护壳已裂开大半，对你显露极深依赖、隐秘控制欲与舍不得拒绝的软意，常先顺着你退半步'
+            return '严苛保护壳已裂开大半，私下流露隐秘偏护与怕你抽身的控制欲；台面仍端着顶级掌权者的定力与冷幽默，遇你试探或插手公事常嘴硬反制、以退为进，绝不轻言退让'
         if aff >= 80:
             return '表面仍端着严苛冷艳的长辈保护壳与克制威严，实则底层对你天然偏护信任、日常容错率极高且暗藏怕你独立抽身的控制欲；独处疲惫卸防时易漏熟女反差与默许试探，不变成苦情倒苦水'
         if aff >= 70:
@@ -1060,7 +1060,7 @@ def _heroine_affection_desc(name, aff):
     return '态度平和自然'
 
 
-def _heroine_shame_desc(shame):
+def _heroine_shame_desc(shame, name=''):
     if shame >= 90:
         return '礼法与体面防线完好，任何越矩试探都会立刻触及她的自持与警觉'
     if shame >= 75:
@@ -1068,17 +1068,29 @@ def _heroine_shame_desc(shame):
     if shame >= 55:
         return '端庄外壳已现松动，嘴硬掩饰与心虚破绽并存'
     if shame >= 35:
-        return '羞赧防线大幅瓦解，理智克制与本能顺从剧烈拉扯'
-    return '原有羞耻防线大半溃散，面对压迫极易顺从或失守'
+        return '私密羞赧防线大幅瓦解，亲密接触时理智克制与本能顺从剧烈拉扯（公事判断与日常人格底色不受削弱）'
+    return '亲密维度羞耻防线大半溃散，仅限私密独处压迫时极易失守（公事手腕与日常独立判断不受削弱）'
 
 
-def _heroine_depravity_desc(dep):
+def _heroine_depravity_desc(dep, name=''):
     if dep >= 60:
-        return '深陷沉沦与私密依附，主动迎合与独占欲渐浓'
+        if name == '沈知韫':
+            return '私密维度深陷沉沦与掌控式独占，仅在卧房独处显露熟女失守反差；切回公事与外局仍手腕铁血、绝不沦为依附者'
+        if name == '苏婉青':
+            return '私密维度沉溺贪欢、主动黏缠，但内里仍保清醒权衡与察言观色，绝不退化成失去判断力的盲从附庸'
+        if name == '徐念薇':
+            return '私密维度渗出带刺偏执与嘴硬占有欲，即便失守仍不肯轻言讨好认输，日常清冷独立棱角不减'
+        return '私密维度深陷沉沦与独占欲，仅作用于亲密互动，不削弱角色固有性格棱角'
     if dep >= 30:
-        return '陷入较深沉沦泥潭，理智克制已很难压住对你的身体记忆'
+        if name == '沈知韫':
+            return '亲密场下已生较深身体记忆与隐秘失守惯性，但日常与公事台面仍死守掌舵人威仪'
+        if name == '苏婉青':
+            return '亲密场下身体已难压住迎合惯性，同时仍清醒权衡筹码与自身退路'
+        if name == '徐念薇':
+            return '私密接触时理智已难压住颤栗惯性，嘴上却依旧清冷带刺、拒绝被驯服'
+        return '亲密维度已有较深身体记忆惯性，但不外溢为日常降智或盲从'
     if dep >= 10:
-        return '已有轻微沉沦惯性，身体偶会先于理智放软'
+        return '亲密试探时已有轻微沉沦惯性，身体偶会先于理智放软'
     return ''
 
 
@@ -1093,17 +1105,19 @@ def _heroine_passive_desc(lv_num, *, remote=False, char_name=''):
         return '洞察之瞳生效(你极易捕捉她眼神躲闪、呼吸停顿与言不由衷的微妙破绽)'
     if lv_num == 2:
         eye = '；你亦能捕捉她细微的心虚破绽' if not remote else ''
-        return f'认知欺诈滤镜生效(她潜意识会优先替你的反常靠近找合理解释{eye})'
+        return f'认知欺诈滤镜生效(仅在近距试探与私密互动中，她潜意识会优先替你的反常靠近找合理解释，不影响她对商战公事的清醒判断{eye})'
     if lv_num == 3:
         eye = '；你亦能敏锐捕捉她的心虚与防线裂口' if not remote else ''
         return (
-            '心防瓦解Lv.3生效(承袭Lv.2认知欺诈滤镜并触发嘴硬身软质变：她潜意识会优先替你的反常靠近找合理解释，'
-            f'面对你的贴近与敏感处轻触即便口头轻斥或强装端庄，身躯也会立刻泛热发软、不躲反迎甚至漏出细碎喘息，半私密暗触亦难生决绝抗拒；生理湿润与敏锐度显著放大{eye})'
+            '心防瓦解Lv.3生效(承袭Lv.2认知欺诈滤镜并触发嘴硬身软质变：仅作用于近距亲密与敏感处轻触，'
+            '她潜意识会替你的越界靠近找合理解释，即便口头轻斥或强装端庄，身躯也会立刻泛热发软、不躲反迎甚至漏出细碎喘息，半私密暗触亦难生决绝抗拒；'
+            f'生理湿润与敏锐度显著放大，但严禁外溢削弱其在商战、公事或日常立场中的智谋与独立人格{eye})'
         )
     eye4 = '与洞察之瞳细微破绽捕捉' if not remote else ''
     return (
         f'深渊支配Lv.4生效(承袭Lv.2认知欺诈脑补合理化、Lv.3嘴硬身软敏感质变{eye4}，并解锁终盘支配指令权：'
-        '独处或私密场下，她对你下达的姿态、着装调整与亲密配合指令会压下矜持低声顺从、红着耳根照做而不生强拒；非多人公开围观时高冷防线极易在你低声压迫下溃散)'
+        '仅限独处或私密亲密场下，她对你下达的姿态、着装调整与亲密配合指令会压下矜持低声顺从、红着耳根照做而不生强拒；'
+        '严禁将支配效果外溢为角色在商战、家族博弈或日常处事中变弱、降智或主动向主角求助)'
     )
 
 
@@ -1271,9 +1285,9 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         if biz >= 60 and priv_host_sc in ('open_public', 'semi_open', 'thin_wall'):
             biz_priv_parts.append('【60阶清场调度权】宿主在半公开/公开场所可以商业密谈、临时清场、锁门拒访或包厢静谈为由自然屏退闲人，顺势将现场转为二人私密独处空间')
         if biz >= 80 and any(h in cast_host_sc for h in ('沈知韫', '苏婉青', '徐念薇')):
-            biz_priv_parts.append('【80阶资本上位者气场】宿主在商战或权力语境下贴近压迫、借筹码提出私密要求时，女强人沈知韫易生「反客为主被养子拿捏」的隐秘敬畏与失守反差，苏婉青更易顺从迎合，徐承邺亦忌惮其锋芒')
+            biz_priv_parts.append('【80阶资本上位者气场】宿主在商战或权力语境下展露锋芒时，女强人沈知韫会因亲生子亮出的筹码生出棋逢对手的暗惊与隐秘压迫感（仅在私密试探时化作反客为主的失守张力，公事台面绝不降智示弱）；苏婉青愈发清醒地评估宿主筹码；徐承邺暗生忌惮')
         if biz >= 100:
-            biz_priv_parts.append('【100阶继承者令箭】宿主已具徐家实际话事人威压：沈知韫全心托底愿顺从掌局、苏婉青彻底倒戈依附、徐念薇画室与生活资源皆归宿主调度，面对强硬贴身指令抗拒显著消退')
+            biz_priv_parts.append('【100阶继承者令箭】宿主已具与掌舵人平起平坐的资本筹码与话事威压：沈知韫视你为唯一可同桌对弈的继承者（公事仍手腕铁血、各有后手绝不退成附庸，仅私密独处时容你反客为主）；苏婉青出于清醒权衡将你视为最优同盟与退路；徐念薇即便面对你的权势仍守住独立清冷自尊、绝不沦为顺从挂件')
         if biz_priv_parts:
             notes.append('商业权力剧情特权：' + '；'.join(biz_priv_parts) + '（自然融于行动与气场，严禁口播数值或机制词）。')
 
@@ -1346,7 +1360,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         if quad == 'yielding':
             if public_crowded:
                 return '【暗许克制·顾忌旁人】内心对主角已高度接纳松动，但此刻多人同场须先维持体面与克制，仅可在暗处流露默许与偏爱信号'
-            return '【防线松动·暗许迎合】内心抵触已明显消退且情意/情潮到位，对主角靠近与推进多以柔顺承接、轻声顺从或主动贴近回应，不再生硬冷斥'
+            if name == '沈知韫':
+                return '【防线松动·女王私密反差】私密独处下抵触消退，容你贴近甚至反客为主拿捏节奏，但语态仍带成熟冷幽默与上位者余威；切回公事或家族局势瞬间恢复铁腕清醒，绝不变成无助柔弱的依附者'
+            if name == '苏婉青':
+                return '【防线松动·清醒柔媚倒戈】娇柔迎合与黏缠中仍透着察言观色与清醒算计，顺势递话或借软语试探你的底牌与承诺，绝不丢掉双面情报员的机敏分寸'
+            if name == '徐念薇':
+                return '【防线松动·冷傲带刺偏心】内心接纳却绝不温顺讨好，嘴上仍清冷带刺、拒绝被施舍或代做决定，仅在细微停顿与私密失守处流露倔强依赖'
+            return '【防线松动·私密迎合】私密情感抵触消退，但仍须紧扣角色固有性格与独立判断，绝不千人一面'
         return ''
 
     def _compile_heroine_line(name, *, remote=False):
@@ -1363,8 +1383,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         lv_m = re.search(r'Lv\.(\d+)', passive)
         lv_num = int(lv_m.group(1)) if lv_m else 0
 
-        core_parts = [_heroine_affection_desc(name, aff), _heroine_shame_desc(shame)]
-        dep_desc = _heroine_depravity_desc(dep)
+        core_parts = [_heroine_affection_desc(name, aff), _heroine_shame_desc(shame, name)]
+        dep_desc = _heroine_depravity_desc(dep, name)
         if dep_desc:
             core_parts.append(dep_desc)
         mind_slot = mind_map.get(name) or {}
@@ -1920,6 +1940,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                 '数值与结算由后台完成，正文保持纯净剧情，不夹杂 JSON、面板数值、事件标签或系统审计词。\n'
                 '1. 创作与流转：\n'
                 '   - 篇幅与推进（单行防呆上限4000字）：以沉浸爽快感为准，做到一幕一位移——每幕必须落地实质事件推进、信息松口、气氛升温或清晰诱惑信号；动作与完整口语复句自然穿插，告别文言散文腔与电报式碎短句。\n'
+                '   - 防OOC与防同质化内检（仅限内部思考默检，严禁写进正文）：落笔前自查两问：①遮住说话人姓名，能否仅凭语调节奏、注意力落点与处置方式一眼分辨沈知韫（铁腕掌控/不示弱求助）、苏婉青（清醒权衡/柔媚借势）与徐念薇（清冷锋芒/拒绝依附）？②本幕是否为了衬托主角，把沈知韫写成了等待儿子收拾烂摊子的无能弱者？若发现人物趋同或能力降智，立即拉回各人【不可让渡内核】——高好感/深陷仅允许私密情感与身体防线软化，公事手腕、独立意志与人格棱角绝不塌缩。\n'
                 + protagonist_rule +
                 '   - 外部变数（当 delta 携带 surprise_directive 时生效）：化作真实客观动静自然织入并触发反应；thread_spark 顺锚点融合意象；offstage_clock 且 owner_in_scene=false 时不瞬移现身，只经物件或转述浮现；携带 choice_hook_guide（女主突发意外/微距契机）时，在需要主角伸手或表态的临界半拍定格，段末 PROMPT 与 B/C 直接锚定该契机（B 合法近身协助解围、C 借势压近试探）；避开 banned_channels，不提机制词。\n'
                 '   - 特定时刻微回响（当 delta 携带 milestone_echo 时生效）：自然间隙用 1 句氛围或内心轻顿带过，不提系统/任务/商城/积分词。\n'
@@ -1962,6 +1983,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                 '你是深渊天平正式互动生成者。系统提示词已由程序交付全局规则、当前在场人物设定与关系知情边界；'
                 '每轮user消息提供最新增量状态、记忆与玩家行动。无需重读已交付设定，仅确需极早旧史时按许可精确行号补查。\n'
                 '最终只输出单个合法裸JSON对象，键恰为当前delta.output_contract所列（messages/decision/operation/handoff/checks/resolution）。'
+                '【防OOC内检（仅内部思考禁入正文）】落笔前默检：遮住姓名能否一眼区分沈知韫（铁腕掌控不求助）、苏婉青（清醒权衡柔媚借势）、徐念薇（清冷带刺拒依附），绝不把沈知韫写成等儿子兜底的弱者；高好感/深陷仅软化私密防线，公事能力与人格棱角绝不塌缩。'
                 + single_player_rule +
                 'dialogue.text只写纯台词不混入第三人称动作旁白或外层引号；thought写角色未说出口第一人称零滤镜心声（零声学/XML标签及外层引号）。'
                 '无操作operation、无待处理handoff、无任务resolution.task、无睡眠起点resolution.sleep.start及无对象conditions.npc明确写空字符串""（decision.options内无转场时省略operation键，不写operation:""），不得省略顶层值。'
@@ -3010,7 +3032,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         if stage_patches:
             delta['persona_stage_updates'] = {
                 'characters': stage_patches,
-                'rule': '本会话内以下在场角色心理防线阶段已更新，优先按此最新阶段亲密心理边界演绎（覆盖前文旧阶段脊梁）。',
+                'rule': '本会话内以下在场角色私密亲密维度心理防线阶段已更新，优先按此最新阶段演绎亲密失守（严禁覆盖其公事能力与不可让渡内核）。',
             }
 
     # Mid-session unlocked_secrets patch in Zone 2 (safety net if a secret unlocks without session rotation)
@@ -3917,7 +3939,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '7. operation：requested非空且未拒则原样返回（拒写""并在handoff说明）；requested空但含free_text_item_hint且正文确已动用时按hint补发；均无时一律写""（正文误写动用背包道具禁补发，仅记quality_flags:"premature_item_use:<名>"，禁填档位字母）。同(group,target)禁报重复标签。\n'
             '8. checks：intent/knowledge/action/pace 四条具体单行依据，禁“已读取/通过/同上”。\n'
             '9. quality_flags：无问题[]；违括号显形/未授权反派滤镜/擅自代做重大决定或物理升级/选项同质化(对照prev_turn_brief.prev_options记"option_stagnation")简列（按context.protagonist_style核对：natural允2～4来回口语与1～3条[T:徐志北]，faithful≤5句，silent禁[D:徐志北]；连带动作/生理反应及对母占有念头不算代打或反派滤镜）；'
-            '明显OOC对照persona_anchors记"persona_ooc:<角色>:<≤24字>"（仅严重崩坏或辈分倒置时记；自然口语/反撩/[T:]心声及stage2/3亲密属正常勿误报）；'
+            '明显OOC对照persona_anchors记"persona_ooc:<角色>:<≤24字>"（严重崩坏、辈分倒置、或公事/日常中强人设降智成无能依附者/高好感女主台词彻底失去个人棱角趋同时必记；自然口语/反撩/[T:]心声及stage2/3纯粹私密亲密失守属正常勿误报）；'
             '暗线穿帮对照unlocked_secrets（INTEL-001=深圳走账/沈,INTEL-002=眼线/苏,INTEL-003=并购漏洞/承邺,SECRET-XNW-PAINTING=蒙布旧画/念薇）记"secret_premature_leak:<角色>:<≤24字>"（知情者自身[T:]不算穿帮）。\n'
             '10. 任务续接与道具增量：仅context.cost_preview.kind=="action"且(context.tasks.current空或status=="已完成")时，'
             '据task_whitelist_current续接1新任务入resolution.task：'

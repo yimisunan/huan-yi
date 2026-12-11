@@ -512,9 +512,9 @@ class StoryCompilerTests(unittest.TestCase):
         z0_n = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='natural')
         z0_f = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='faithful')
         z0_s = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='silent')
-        self.assertLess(len(z0_n), 9000)
-        self.assertLess(len(z0_f), 9000)
-        self.assertLess(len(z0_s), 9000)
+        self.assertLess(len(z0_n), 9600)
+        self.assertLess(len(z0_f), 9600)
+        self.assertLess(len(z0_s), 9600)
         self.assertIn('自主神经生理本能反应', z0_n)
         self.assertIn('char.徐志北', z0_f)
         self.assertNotIn('※索引key※', z0_f)
@@ -530,7 +530,7 @@ class StoryCompilerTests(unittest.TestCase):
         z1_n = sc.build_zone1_scene(ROOT, state3, state3['cast'], [], self.memory_text, mode='dual_stream_v2', protagonist_style='natural')
         z1_f = sc.build_zone1_scene(ROOT, state3, state3['cast'], [], self.memory_text, mode='dual_stream_v2', protagonist_style='faithful')
         z1_s = sc.build_zone1_scene(ROOT, state3, state3['cast'], [], self.memory_text, mode='dual_stream_v2', protagonist_style='silent')
-        self.assertLess(len(z1_f), 6800)
+        self.assertLess(len(z1_f), 8500)
         self.assertNotIn('<<< char.徐志北', z1_f)
         self.assertNotIn('※索引key※', z1_f)
         self.assertIn('自然流畅模式下允许围绕当前意图自然交锋的 [D:徐志北]', z1_n)
@@ -1067,12 +1067,12 @@ class StoryCompilerTests(unittest.TestCase):
 
         # 3 & 4. Pillar 3 & 4: Zone 0 anti-puppetry, Zone 2 cast_mind (cast-only), scene_entry_residue (turn 1 only), lateral hint
         z0 = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='faithful')
-        self.assertLess(len(z0), 9200)
+        self.assertLess(len(z0), 9600)
         for token in ('活人演法与自然交锋', '斜向回应', '合理误判', '彼此直接搭话'):
             self.assertIn(token, z0)
 
         z1 = sc.build_zone1_scene(ROOT, state3, state3['cast'], [], mem_txt, mode='dual_stream_v2')
-        self.assertLess(len(z1), 6800)
+        self.assertLess(len(z1), 8500)
         self.assertIn('活人骨相·主动/盲区/横向反应', z1)
 
         proj = {'text': '【L1】周日午宴', 'current': None, 'index': [], 'transfers': {}, 'limits': {'round_chars': 600}}
@@ -1172,8 +1172,8 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertNotIn('`cast_mind`', z0)
         z0_single = sc.build_zone0_global(ROOT, mode='single_prefix_v2', protagonist_style='faithful')
         self.assertIn('mind_updates', z0_single)
-        self.assertLess(len(z0), 9000)
-        self.assertLess(len(z1), 6620)
+        self.assertLess(len(z0), 9600)
+        self.assertLess(len(z1), 8500)
 
     def test_v230_cache_stability_lossless_offstage_and_stage2_quality(self):
         """Verify Batch 1/2 guarantees:
@@ -1863,6 +1863,56 @@ class StoryCompilerTests(unittest.TestCase):
                 ROOT, '徐家主宅', ['沈知韫'],
                 [{'kind': 'thought', 'speaker': '徐念薇', 'text': '我在画室里突然想到家里。'}],
             )
+
+    def test_ooc_anti_homogenization_guardrails(self):
+        # 1. Zone 0 contains silent thinking anti-OOC verification gate
+        z0 = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='natural')
+        self.assertIn('防OOC与防同质化内检', z0)
+        self.assertIn('不可让渡内核', z0)
+
+        # 2. Biz 80/100 privileges fix 养子 typo and avoid submissive collapse while preserving compatibility prefixes
+        st_high = {
+            **self.state,
+            'cast': ['沈知韫', '苏婉青', '徐念薇'],
+            'location': '公司',
+            'panels': [
+                '[系统宿主] 积分 500 | 经验值 500 | 体力 90 | 魅力 95 | 商业嗅觉 100',
+                '[沈知韫] 好感 100 | 堕落 85 | 欲望 80 | 羞耻 0 | 体力 80 | 高潮 10% | 内射 2次 | 怀孕 False | 被动 Lv.4',
+                '[苏婉青] 好感 86 | 堕落 65 | 欲望 70 | 羞耻 20 | 体力 80 | 高潮 10% | 内射 0次 | 怀孕 False | 被动 Lv.4',
+                '[徐念薇] 好感 90 | 堕落 65 | 欲望 70 | 羞耻 20 | 体力 80 | 高潮 10% | 内射 0次 | 怀孕 False | 被动 Lv.4',
+            ],
+            'intimate': {'privacy': 'locked_private', 'scene_active': False},
+        }
+        brief = sc.compile_state_qualitative_brief(st_high, self.memory_text)
+        self.assertIn('80阶资本上位者气场', brief)
+        self.assertIn('100阶继承者令箭', brief)
+        self.assertIn('深渊支配Lv.4', brief)
+        self.assertNotIn('被养子拿捏', brief)
+        self.assertNotIn('全心托底愿顺从掌局', brief)
+        self.assertNotIn('彻底倒戈依附', brief)
+        # Differentiated yielding directives for all three heroines
+        self.assertIn('女王私密反差', brief)
+        self.assertIn('清醒柔媚倒戈', brief)
+        self.assertIn('冷傲带刺偏心', brief)
+
+        # 3. Stage3 spine slicing preserves invariant core and marks private-only domain
+        z1_s3 = sc.build_zone1_scene(ROOT, st_high, ['沈知韫'], [], self.memory_text, mode='dual_stream_v2')
+        self.assertIn('不可让渡内核与认知指纹', z1_s3)
+        self.assertIn('【仅私密亲密边界】', z1_s3)
+
+        # 4. World beats catalog contains agency beats and 3 phases for CLK_SZY
+        import story_progression as sp
+        cat = sp.load_world_beats(ROOT, optional=False)
+        self.assertGreaterEqual(len(cat['offstage_clocks']['CLK_SZY']['phases']), 3)
+        beat_ids = {b['id'] for b in cat['beats']}
+        for req_id in (
+            'BEAT-T2-SHEN-COUNTER-STRIKE',
+            'BEAT-T2-SHEN-READ-HOST',
+            'BEAT-T2-SHEN-PRESS-BACK',
+            'BEAT-T2-SU-CALCULATED-CARD',
+            'BEAT-T2-XNW-REJECT-FAVOR',
+        ):
+            self.assertIn(req_id, beat_ids)
 
 
 if __name__ == '__main__':

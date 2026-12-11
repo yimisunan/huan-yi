@@ -288,6 +288,12 @@
           "channel_hint": "schedule_clash",
           "soft_omen": "徐家幕后话事人或集团元老的问询与邀约陆续递到沈知韫案头，主宅与公司两头事务开始抢占她的精力与私人时段。",
           "hard_landing": "一场绕不开的商界应酬或高层临时会议敲定时间，迫使沈知韫调整原定回家/独处安排，也让主角面临顺势介入或另作打算的岔口。"
+        },
+        {
+          "label": "反手落子清场与暗中核查主角动向",
+          "channel_hint": "offstage_ripple",
+          "soft_omen": "沈知韫神色如常、不见丝毫焦躁，反倒是助理低声汇报她昨夜已单方面用反制条款截断了徐承邺一条关键外埠通道，顺带让人调阅了主宅近期几笔对外联络记录。",
+          "hard_landing": "沈知韫独立稳住了集团风向并反手压下一波董事问询，不仅无需任何人兜底，反而云淡风轻丢出一个细节反问主角，隐隐点到主角近期暗中动用的某条线索边缘（严禁泄露未解锁绝密）。"
         }
       ]
     },
@@ -736,7 +742,7 @@
       ],
       "min_vigilance": 0,
       "min_biz": 0,
-      "weight": 17,
+      "weight": 11,
       "cooldown": 9,
       "once": true,
       "seed_to_add": null,
@@ -1097,7 +1103,7 @@
       ],
       "min_vigilance": 0,
       "min_biz": 10,
-      "weight": 15,
+      "weight": 10,
       "cooldown": 14,
       "once": false,
       "seed_to_add": null,
@@ -2501,6 +2507,126 @@
       "seed_to_add": null,
       "requires_seed": null,
       "objective_event": "深夜办公室的落地窗映着城央灯火，沈知韫靠回真皮椅背摘下发簪轻揉微酸的脖颈，乌黑长发披散下来衬得后颈与耳垂雪白细腻；她微微仰头舒了口气，收腰白衬衫胸前被饱满曲线撑开一道微妙缝隙，连带着桌下脱了半只高跟鞋的精致黑丝玉足也无意识轻蹭了一下你的鞋边。"
+    },
+    {
+      "id": "BEAT-T2-SHEN-COUNTER-STRIKE",
+      "tier": "tier2",
+      "category": "biz_clue",
+      "channel": "offstage_ripple",
+      "locations": [
+        "公司",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "weight": 16,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "财经快讯或内部简报刚弹出消息——外界原以为棘手的分部走账与外埠并购掣肘，其实早被沈知韫三天前埋好的反担保与合规条款反手锁死，徐承邺阵营平白吃了个哑巴亏；她搁下平板淡然抿了口热茶，余光似笑非笑地扫向徐志北。"
+    },
+    {
+      "id": "BEAT-T2-SHEN-READ-HOST",
+      "tier": "tier2",
+      "category": "subtext_leak",
+      "channel": "conversation_twist",
+      "locations": [
+        "公司",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 30,
+      "weight": 16,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "沈知韫顺手将一份刚签批完毕的复核单推过桌面，语气平静得听不出波澜，却精准点出外头忽然有人替集团卡住了一道合规口径、手法利落得不像寻常外人，话锋一转意味深长地看着徐志北等他接话。"
+    },
+    {
+      "id": "BEAT-T2-SHEN-PRESS-BACK",
+      "tier": "tier2",
+      "category": "biz_clue",
+      "channel": "phone_msg",
+      "locations": [
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "weight": 15,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "居家独处时一通加急内线打到沈知韫手机上，她连眉峰都没皱一下，只用三句冷淡笃定的指令便逼得对方当场撤回越权提案并连声致歉；挂断后她随手把手机反扣回茶几，掌舵人的从容威仪丝毫未减。"
+    },
+    {
+      "id": "BEAT-T2-SU-CALCULATED-CARD",
+      "tier": "tier2",
+      "category": "subtext_leak",
+      "channel": "object_trace",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 10,
+      "weight": 16,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "苏婉青并未慌张求助，而是借端茶或理齐单据之机，不动声色露出半角自己提前抄录留存的徐承邺外埠日程与往来线索；她眼尾含笑、语气温软，话里却清醒地试探着徐志北愿意拿什么诚意与保障来换。"
+    },
+    {
+      "id": "BEAT-T2-XNW-REJECT-FAVOR",
+      "tier": "tier2",
+      "category": "life_friction",
+      "channel": "phone_msg",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "weight": 15,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "画廊或主办方发来一封突然给予异常优待的展位确认函，徐念薇只扫了两行便一眼看出有人在背后打过招呼，神色瞬间冷了下来，毫不领情地抬眼直盯徐志北追问是不是徐家或他暗中动了手脚。"
     }
   ]
 }
