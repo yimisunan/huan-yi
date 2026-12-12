@@ -38,6 +38,6 @@
 ▼ 格式模板区 ▼（由 save_store 维护，只读说明）
 ==================================================
 
-字段顺序：道具名称 / 道具ID / 类型 / 分类 / 使用模式 / 描述 / 数量 / 获得回合 / 当前状态 / 位置 / 安装点位 / 隐蔽部署 / 部署时间 / 暴露风险 / 使用对象 / 时效 / 剩余时效 / 过期规则 / 使用记录 / 备注 / 系统效果 / 可赠予。
+字段顺序：道具名称 / 道具ID / 类型 / 分类 / 品级 / 使用模式 / 描述 / 数量 / 获得回合 / 当前状态 / 位置 / 安装点位 / 隐蔽部署 / 部署时间 / 暴露风险 / 使用对象 / 时效 / 剩余时效 / 过期规则 / 使用记录 / 备注 / 系统效果 / 可赠予 / 偏好对象。
 使用模式：gift / consumable_host / consumable_target / reusable_tool / deployable_device。
-系统效果：host_stamina:正整数 / buff:名称:回合:效果 / deploy_device:camera|audio|aroma。
+系统效果：host_stamina:正整数 / host_cap:stamina:增量:说明 / host_endure:L1-L3:说明 / host_vital:增量:L1-L2:说明 / buff:名称:回合:L1-L3:domain:scope:效果 / aura:名称:L1-L2:说明 / deploy_device:camera|camera_pro|audio|aroma。

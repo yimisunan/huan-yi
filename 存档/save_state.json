@@ -1,8 +1,12 @@
 {
   "buffs": {
-    "徐念薇": [],
-    "沈知韫": [],
-    "苏婉青": []
+    "actors": {
+      "徐念薇": [],
+      "沈知韫": [],
+      "苏婉青": []
+    },
+    "host": [],
+    "zones": []
   },
   "counters": {
     "破局_张力淤积": 0,
@@ -37,6 +41,8 @@
     "held": [],
     "leverage_armed": "",
     "leverage_charges": 0,
+    "leverage_refill_day": 0,
+    "pr_suppress_day": 0,
     "su_ab_contacts": 0
   },
   "intimate": {
@@ -81,10 +87,13 @@
       }
     },
     "host_phys": {
+      "climax": 0,
       "desire": 0,
       "edging_streak": 0,
       "fetishes": [],
+      "refractory": 0,
       "release_count": 0,
+      "session_releases": 0,
       "vigor": 100
     },
     "inter_heroine": {
@@ -105,6 +114,7 @@
     "scene_active": false,
     "session_beats": 0,
     "session_charm_gained": false,
+    "session_econ_climax_paid": false,
     "session_orgasms": {
       "徐念薇": 0,
       "沈知韫": 0,
@@ -115,6 +125,11 @@
       "徐念薇": [],
       "沈知韫": [],
       "苏婉青": []
+    },
+    "wetness": {
+      "徐念薇": 0,
+      "沈知韫": 0,
+      "苏婉青": 0
     }
   },
   "items": {
@@ -124,13 +139,13 @@
     "history": [],
     "next_seq": 1
   },
+  "just_expired_buffs": [],
   "lifecycle": {
     "ab_streak": 0,
-    "legacy_counters": {},
     "micro": {},
     "round": 0,
     "scopes": {},
-    "version": 1
+    "version": 2
   },
   "mechanics": {
     "c_streak": {
@@ -158,6 +173,7 @@
       "沈知韫": [],
       "苏婉青": []
     },
+    "host_skills": [],
     "insomnia_applied": {
       "徐念薇": false,
       "沈知韫": false,
@@ -202,30 +218,38 @@
     "徐念薇": {
       "aff_delta_last": 0,
       "impressions": [],
+      "last_shift_kind": "",
       "mood": "",
       "mood_ttl": 0,
-      "preoccupation": "青年画展二稿配色一直卡着，不想被家里催着掺和徐家事务"
+      "preoccupation": "在画室独自赶画避开徐家争斗，暗中却愈发觉得志北这些年的怯懦并不像表面那样简单",
+      "resentment": 0
     },
     "徐承邺": {
       "aff_delta_last": 0,
       "impressions": [],
+      "last_shift_kind": "",
       "mood": "",
       "mood_ttl": 0,
-      "preoccupation": "外地并购谈判拉锯中，急着在母亲面前做出亮眼实绩"
+      "preoccupation": "在外高调资本围剿徐氏核心产业，急于用真战绩向沈知韫证明自己理应堂堂正正接权",
+      "resentment": 0
     },
     "沈知韫": {
       "aff_delta_last": 0,
       "impressions": [],
+      "last_shift_kind": "",
       "mood": "",
       "mood_ttl": 0,
-      "preoccupation": "留意深圳分部近期对账风波，顺便掂量志北近来有没有进公司看看的心思"
+      "preoccupation": "距志北21岁终审只剩一年，一边稳住养子在外的资本围剿，一边在严苛保护壳下暗自掂量亲生子的定力",
+      "resentment": 0
     },
     "苏婉青": {
       "aff_delta_last": 0,
       "impressions": [],
+      "last_shift_kind": "",
       "mood": "",
       "mood_ttl": 0,
-      "preoccupation": "留意主宅近况好应付丈夫晚间来电，同时在婆婆面前拿捏周全分寸"
+      "preoccupation": "盘算回主宅周旋稳住婆婆的礼数与丈夫的远程要求，独守空房的倦意里已隐隐看清局势",
+      "resentment": 0
     }
   },
   "panels": {
@@ -289,9 +313,9 @@
     }
   },
   "rendered_sha256": {
-    "data_runtime": "db8dbd465c8b5db75226526eda853e0d111e62bcf6ba45c164b57ab1f91fd538",
-    "items_txt": "6b7263cae6f8e90eb04cf3a09ac41c96225362a44d9d0032cb74334eea6ec666",
-    "memory_txt": "f657df41d32938c51998919821e927c9c96d6f28531ed810eb716330f1c11f51"
+    "data_runtime": "fed80949deec5315049b753e6ff5fb326944f3cd2e5b63b9d5baf4444683c1a0",
+    "items_txt": "53acf6c14bff73f357e2b5c7098f61fb396ca8ada4f1b9792953272d8a413cd6",
+    "memory_txt": "d69924bd18bab9304677e694b3652bbe748e7cd49c314a4cf952b2b088e12aad"
   },
   "runtime": {
     "action_index": 0,
@@ -302,14 +326,14 @@
     "closed_by": "",
     "item_recovered": 0,
     "last_closed": 0,
-    "last_segment_id": "prologue-5208ae012e36caf28e051b3e2db93fca",
+    "last_segment_id": "prologue-a6904ef4248e81e6789167f08d179695",
     "last_sequence": 1,
     "memory_round": 1,
     "phase": "ready",
     "prologue": {
       "heroine": "沈知韫",
       "privacy": "locked_private",
-      "request_id": "reset-20261126_162725_716d8bd5d6fc4fa6a8c2e7d989ad28d9",
+      "request_id": "reset-20261212_212607_22aba3285b90404294f78ea2a0a0ad27",
       "scenario_id": "zhiyun_late_office",
       "sub_location": "顶层董事长办公室",
       "title": "周三晚间 · 顶层办公室 · 母亲",
@@ -340,7 +364,7 @@
     "history": [],
     "pending_items": []
   },
-  "version": 2,
+  "version": 3,
   "vigilance": {
     "位置": "外地",
     "目标": {
