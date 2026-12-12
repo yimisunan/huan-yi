@@ -38,7 +38,7 @@
 | Loopback 主机限制 | `request.host` 主机名必在 `{'127.0.0.1', 'localhost', '::1'}` | `403` |
 | 同源防 CSRF | 若含 `Origin` 或 `Referer` 头必须匹配 `request.host_url.rstrip('/')`；拒绝 `Sec-Fetch-Site ∈ {'cross-site', 'same-site'}` | `403` |
 | 写接口显式客户端头 | 非 `GET`/`HEAD`/`OPTIONS` 的变更接口（`POST/DELETE /api/fish_key`、`POST /api/voice_tier`、`POST /api/voice_routing`、`POST /api/voice_design`、`POST /api/config`、`POST/PATCH/DELETE /api/voice_repo`、`POST /api/tts/prefetch`）强制要求 `X-Voice-Client: 1` | `403` |
-| 密钥绝不回显与潜台词分层处理 | `/api/fish_key` 仅返回掩码指纹与来源（`cache`/`env`/`none`）；上游报错日志自动脱敏所有 `sk-` / Bearer 令牌；`/api/tts` 对 `drama-3` 自动将 `｛表层｜潜台词｝` 右侧转为 `[...; hiding: ...]` 导演指令（仅朗读表层），对 `s2.1-pro*` / `edge` 严格剥离潜台词仅读表层 | — |
+| 密钥绝不回显与潜台词/心声零泄露分层 | `/api/fish_key` 仅返回掩码指纹与来源（`cache`/`env`/`none`）；上游报错日志自动脱敏所有 `sk-` / Bearer 令牌；`/api/tts` 对 `drama-3` 严禁将 `[T:]` 心声或 `｛表层｜潜台词｝` 右侧原文 / `hiding:` 拼入括弧，仅剥离右侧并按白名单提取极短英文声学词（仅朗读表层），对 `s2.1-pro*` / `edge` 严格剥离潜台词仅读表层 | — |
 
 ---
 
@@ -98,7 +98,7 @@
 | `POST` | `/api/voice_repo` | `add_voice_repo` | `{id, name?, note?}`（须 `X-Voice-Client: 1`） | 规范化并新增收藏音色（重复返 `409`） |
 | `PATCH` | `/api/voice_repo` | `update_voice_repo` | `{id, name?, note?}`（须 `X-Voice-Client: 1`） | 更新指定收藏音色的名称与备注（未找到返 `404`） |
 | `DELETE` | `/api/voice_repo` | `delete_voice_repo` | `?id=...`（须 `X-Voice-Client: 1`） | 删除指定收藏音色 |
-| `GET`/`POST` | `/api/tts` | `tts_api` | `text`(1–12000), `voice_script?`, `voice`, `speaker?`, `emotion?`, `tts_model?`, `context_hint?`, `speed_scale?`, `expressive_boost?`, `retake?`, `raw_params?`, `stream?` | 剥离 `【】*`；`drama-3` 启用潜台词自动导演（`hiding:`）、无标签 `context_hint` 兜底与精简高动态参数载荷（省略无用 S2 参数、默认关 `quality-guard`），非 `drama-3` 执行 `[pause]→[break]`、XML 与反义词安全中文降级；`retake: true` 绕过并原子覆写内存/磁盘 LRU（返 `X-TTS-Retake: 1`）；Singleflight + 4 并发槽 |
+| `GET`/`POST` | `/api/tts` | `tts_api` | `text`(1–12000), `voice_script?`, `voice`, `speaker?`, `emotion?`, `tts_model?`, `context_hint?`, `speed_scale?`, `expressive_boost?`, `retake?`, `raw_params?`, `stream?` | 剥离 `【】*`；`drama-3` 物理丢弃 `subtext_hint` 与 `hiding:` 拼接，仅对无标/单薄单标启用 `context_hint` 安全英文声学白名单转译（多标/饱满标直通、纯物理动作不注入）及精简高动态参数载荷（省略无用 S2 参数、默认关 `quality-guard`），非 `drama-3` 执行 `[pause]→[break]`、XML 与反义词安全中文降级；`retake: true` 绕过并原子覆写内存/磁盘 LRU（返 `X-TTS-Retake: 1`）；Singleflight + 4 并发槽 |
 | `POST` | `/api/tts/prefetch` | `tts_prefetch_api` | `{items: [{text, voice_script?, voice, speaker?, context_hint?, speed_scale?, expressive_boost?}]}`（须 `X-Voice-Client: 1`） | 批量向后预热接下来 3 句台词（与 `/api/tts` 共享同一 `_prepare_tts_job` 缓存键），闲置槽位并发 2，100ms 快速超时放弃 |
 
 ### 3.2 正式互动、档案室、确定性交易、任务、流式推送与 Worker 路由（`story_service.py`，42 个路由）

@@ -221,9 +221,19 @@ async function run() {
     // Verify audioCache model-keying + invalidation on tier switch + Scheme A/B confirmation hooks + Drama 3 retake & subtext forwarding
     assert.match(storySource, /function clearAudioCache\(\)[\s\S]*?audioCache\.clear\(\)/);
     assert.match(storySource, /function invalidateVoiceConfig\(\)[\s\S]*?clearAudioCache\(\)/);
-    assert.match(storySource, /function audioCacheKey\(id,\s*who,\s*cfg,\s*settings,\s*prosodyMod\s*=\s*null,\s*contextHint\s*=\s*'',\s*subtextHint\s*=\s*''\)/);
+    assert.match(storySource, /function audioCacheKey\(id,\s*who,\s*cfg,\s*settings,\s*prosodyMod\s*=\s*null,\s*contextHint\s*=\s*'',\s*subtextHint\s*=\s*''(?:,\s*isThought\s*=\s*false)?\)/);
     assert.match(storySource, /function findAdjacentActionHint\(messages,\s*index,\s*speaker\)/);
     assert.match(storySource, /function findAdjacentThoughtHint\(messages,\s*index,\s*speaker\)/);
+    const thoughtHintFn = storySource.match(/function findAdjacentThoughtHint\([\s\S]*?\n  \}/)[0];
+    vm.runInContext(thoughtHintFn, storyCtx);
+    assert.equal(
+        storyCtx.findAdjacentThoughtHint([
+            { kind: 'thought', speaker: '沈知韫', text: '华东那块地皮的并购底价我上周就让法务锁死了。' },
+            { kind: 'dialogue', speaker: '沈知韫', text: '[wry chuckle] 犯规倒不至于。' }
+        ], 1, '沈知韫'),
+        '',
+        'findAdjacentThoughtHint must stay disabled to prevent leaking unrevealed inner thoughts into dialogue TTS'
+    );
     assert.match(storySource, /msg-retake-btn/);
     assert.match(storySource, /voice-d3-pill/);
     assert.match(storySource, /confirmMode:\s*'inline'/);

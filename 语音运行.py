@@ -376,39 +376,80 @@ def _clean_inline_cue(raw, max_len=18):
     return s
 
 
-def _extract_subtext_for_drama3(raw_text):
-    """Drama 3 专属：将 ｛表层台词｜真实潜台词｝ 转为表层正文 + 句首轻量潜台词导演注脚。"""
-    s = str(raw_text or '')
-    matches = list(_SUBTEXT_PAIR_RE.finditer(s))
-    if not matches:
-        return s, False
-    subtext_cue = ''
-    for m in matches:
-        cand = _clean_inline_cue(m.group(2), max_len=18)
-        if cand:
-            subtext_cue = cand
+_SAFE_VOCAL_CUE_RULES = (
+    (
+        re.compile(r'倦意|倦后的|疲惫|轻按眉心|揉了揉眉心|慵懒|疲倦|困倦'),
+        'faintly weary',
+        re.compile(r'weary|tired|exhaust|languid|倦|疲|慵懒', re.I),
+    ),
+    (
+        re.compile(r'压低声音|压低嗓音|凑近耳|贴耳|耳畔低语|低语|呢喃'),
+        'hushed low tone',
+        re.compile(r'whisper|hush|low|murmur|低声|压低|耳语|低语|呢喃', re.I),
+    ),
+    (
+        re.compile(r'呼吸急|呼吸微乱|轻喘|气喘|微微发颤|微颤|嗓音发紧|喉头一紧|声音发紧|声线发紧|抽气'),
+        'slightly breathless',
+        re.compile(r'breath|pant|gasp|shaky|trembl|crack|喘|颤|抽气|发紧', re.I),
+    ),
+    (
+        re.compile(r'耳根.{0,4}红|泛红|泛粉|耳廓泛红|局促|慌乱|窘迫|别过脸|避开视线|咬唇|羞耻|害羞|紧张'),
+        'slightly flustered',
+        re.compile(r'fluster|shy|nervous|embarrass|hesitant|慌|羞|窘|局促|紧张', re.I),
+    ),
+    (
+        re.compile(r'轻哼|嘴角.{0,4}勾|极浅.{0,4}笑|冷笑|轻哂|笑意|打趣|玩味|揶揄'),
+        'subtle wry smile',
+        re.compile(r'laugh|chuckle|amuse|teas|playful|smile|irony|sarcas|笑|哂|打趣|玩味', re.I),
+    ),
+    (
+        re.compile(r'眼尾.{0,8}柔和|带着一丝.{0,6}柔和|神色放软|柔和|轻柔|放软'),
+        'soft gentle tone',
+        re.compile(r'soft|gentle|warm|tender|柔|轻软|放软', re.I),
+    ),
+    (
+        re.compile(r'指节发白|攥紧|警觉|绷紧|僵住|眉心微蹙|微微蹙眉|冷意|居高临下|审视'),
+        'tense restrained tone',
+        re.compile(r'tense|guard|restrain|cool|cold|sharp|icy|alert|冷|克制|警觉|绷紧', re.I),
+    ),
+    (
+        re.compile(r'轻叹|叹了口气|叹息|低叹'),
+        'soft sigh',
+        re.compile(r'sigh|叹', re.I),
+    ),
+)
+
+
+def _extract_safe_vocal_cue(raw_hint, existing_tag='', max_chars=32):
+    """安全白名单声学词转译：仅提取动作/神态中的纯发声信号并转为短英文导演词，严禁原文或心声入括弧。"""
+    src = _clean_inline_cue(raw_hint, max_len=60)
+    if not src:
+        return ''
+    existing = str(existing_tag or '').strip()
+    picked = []
+    for pat, cue, dup_pat in _SAFE_VOCAL_CUE_RULES:
+        if not pat.search(src):
+            continue
+        if existing and dup_pat.search(existing):
+            continue
+        candidate = ', '.join(picked + [cue])
+        if len(candidate) > max_chars:
+            continue
+        picked.append(cue)
+        if len(picked) >= 2:
             break
-    surface_only = _SUBTEXT_PAIR_RE.sub(r'\1', s).strip()
-    if not subtext_cue or not surface_only:
-        return surface_only, False
-    lead = _LEADING_BRACKET_RE.match(surface_only)
-    if lead:
-        existing = lead.group(1).strip()
-        rest = surface_only[lead.end():].lstrip()
-        if 'hiding:' not in existing.lower() and len(existing) + len(subtext_cue) + 12 <= 165:
-            return f'[{existing}; hiding: {subtext_cue}] {rest}'.strip(), True
-        return surface_only, True
-    return f'[hiding: {subtext_cue}] {surface_only}', True
+    return ', '.join(picked)
 
 
-def _apply_context_hint_for_drama3(text, context_hint, subtext_hint=''):
-    """Drama 3 专属：融合紧邻同角色 [A] 生理微动作与 [T] 心声潜台词，零负担放大 35B 戏剧表演层次。"""
+def _merge_safe_cue_for_drama3(text, raw_hint):
+    """克制融合安全声学短词：仅雪中送炭（无标裸句或单薄句首标），绝不向已有换挡或饱满导演词画蛇添足。"""
     s = str(text or '').strip()
-    if not s:
+    if not s or not raw_hint:
         return s
-    ctx = _clean_inline_cue(context_hint, max_len=32) if context_hint else ''
-    sub = _clean_inline_cue(subtext_hint, max_len=30) if subtext_hint else ''
-    if not ctx and not sub:
+
+    all_tags = _BRACKET_TAG_RE.findall(s)
+    # 主模型已写多段情绪换挡（≥2 个方括号标签）时直接原样直通
+    if len(all_tags) >= 2:
         return s
 
     lead = _LEADING_BRACKET_RE.match(s)
@@ -416,37 +457,55 @@ def _apply_context_hint_for_drama3(text, context_hint, subtext_hint=''):
         existing = lead.group(1).strip()
         rest = s[lead.end():].lstrip()
         if not existing:
-            parts = []
-            if ctx:
-                parts.append(f'acting cue: {ctx}')
-            if sub:
-                parts.append(f'hiding: {sub}')
-            return f'[{"; ".join(parts)}] {rest}'.strip() if parts else s
-        merged = existing
-        # 仅当原有句首导演词偏单薄（≤28字符且不含分号复合结构）时，温和并入相邻微动作；已有丰满导演词不画蛇添足
-        if ctx and ';' not in merged and '；' not in merged and len(merged) <= 28:
-            if ctx not in merged and len(merged) + len(ctx) + 2 <= 145:
-                merged = f'{merged}; {ctx}'
-        # 只要尚无 hiding: 潜台词，就把相邻 [T:角色] 心声自动融合为 Drama 3 原生 hiding: 潜台词
-        if sub and 'hiding:' not in merged.lower():
-            if len(merged) + len(sub) + 10 <= 155:
-                merged = f'{merged}; hiding: {sub}'
-        if merged != existing:
-            return f'[{merged}] {rest}'.strip()
+            safe_cue = _extract_safe_vocal_cue(raw_hint, existing_tag='', max_chars=32)
+            return f'[{safe_cue}] {rest}'.strip() if safe_cue else s
+        # 已有较饱满或复合导演词（>22 字符或含分号）直接原样直通
+        if len(existing) > 22 or ';' in existing or '；' in existing:
+            return s
+        max_add = min(32, 48 - len(existing) - 2)
+        if max_add < 12:
+            return s
+        safe_cue = _extract_safe_vocal_cue(raw_hint, existing_tag=existing, max_chars=max_add)
+        if safe_cue:
+            return f'[{existing}, {safe_cue}] {rest}'.strip()
         return s
 
-    if _BRACKET_TAG_RE.search(s):
-        # 句首无框但句中已有标签：仅在有心声潜台词时于句首补轻潜台词框
-        if sub and 'hiding:' not in s.lower():
-            return f'[hiding: {sub}] {s}'
+    # 句首无框但句中已有标签：直接原样直通
+    if all_tags:
         return s
 
-    # 完全无标签裸句
-    if ctx and sub:
-        return f'[acting cue: {ctx}; hiding: {sub}] {s}'
-    if ctx:
-        return f'[acting cue: {ctx}] {s}'
-    return f'[hiding: {sub}] {s}'
+    # 完全无标签裸句：仅命中安全声学短词时前置短英文提示
+    safe_cue = _extract_safe_vocal_cue(raw_hint, existing_tag='', max_chars=32)
+    if safe_cue:
+        return f'[{safe_cue}] {s}'
+    return s
+
+
+def _extract_subtext_for_drama3(raw_text):
+    """Drama 3 专属：剥离 ｛表层台词｜真实潜台词｝ 仅留表层台词，且仅按安全白名单提炼短声学词，严禁原文进括弧。"""
+    s = str(raw_text or '')
+    matches = list(_SUBTEXT_PAIR_RE.finditer(s))
+    if not matches:
+        return s, False
+    subtext_raw = ''
+    for m in matches:
+        cand = str(m.group(2) or '').strip()
+        if cand:
+            subtext_raw = cand
+            break
+    surface_only = _SUBTEXT_PAIR_RE.sub(r'\1', s).strip()
+    if not surface_only:
+        return surface_only, False
+    if not subtext_raw:
+        return surface_only, True
+    merged = _merge_safe_cue_for_drama3(surface_only, subtext_raw)
+    return merged, True
+
+
+def _apply_context_hint_for_drama3(text, context_hint, subtext_hint=''):
+    """Drama 3 专属：仅通过白名单从相邻动作提炼短英文声学词；彻底忽略 subtext_hint，物理隔离心声防漏读。"""
+    _ = subtext_hint  # 保留参数签名兼容旧调用，但物理丢弃以绝心声泄露
+    return _merge_safe_cue_for_drama3(text, context_hint)
 
 
 _DRAMA3_TO_S2_TAG_PAIRS = (

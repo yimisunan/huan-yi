@@ -174,41 +174,9 @@ class StoryService:
 
     @classmethod
     def _find_adjacent_thought_hint(cls, messages, index, speaker):
-        if not speaker or not messages:
-            return ''
-        raw = ''
-        for j in range(index - 1, max(-1, index - 3), -1):
-            prev = messages[j]
-            if not isinstance(prev, dict):
-                continue
-            p_kind = prev.get('kind')
-            p_who = (prev.get('speaker') or '').strip()
-            if p_kind == 'thought' and p_who == speaker:
-                raw = str(prev.get('text') or '')
-                break
-            if p_kind == 'dialogue' or (p_kind in ('action', 'thought') and p_who and p_who != speaker):
-                break
-        if not raw and index + 1 < len(messages):
-            nxt = messages[index + 1]
-            if isinstance(nxt, dict) and nxt.get('kind') == 'thought' and (nxt.get('speaker') or '').strip() == speaker:
-                raw = str(nxt.get('text') or '')
-        if not raw:
-            return ''
-        cleaned = cls._clean_prewarm_hint_text(raw).rstrip('。！？…')
-        if not cleaned:
-            return ''
-        if len(cleaned) <= 30:
-            return cleaned
-        sents = [seg.strip() for seg in re.split(r'[。！？!?]+', cleaned) if seg.strip()]
-        if not sents:
-            return cls._trim_hint_clause(cleaned, 30)
-        first = sents[0]
-        if 12 < len(first) <= 30:
-            return first
-        if len(first) <= 12 and len(sents) >= 2:
-            joined = f'{first}，{sents[1]}'
-            return cls._trim_hint_clause(joined, 30)
-        return cls._trim_hint_clause(first, 30)
+        # 心声仅走独立心声轨点播，严禁注入对白预热或 Drama 3 括弧（与前端保持字节级对称）
+        _ = (messages, index, speaker)
+        return ''
 
     def _compute_prewarm_prosody(self, text, who, state_bundle):
         if who not in ('沈知韫', '苏婉青', '徐念薇'):
@@ -349,8 +317,7 @@ class StoryService:
             prosody = self._compute_prewarm_prosody(text, voice_who, state_bundle) if kind == 'dialogue' else {}
             is_heroine_dialogue = kind == 'dialogue' and voice_who in ('沈知韫', '苏婉青', '徐念薇')
             ctx_hint = self._find_adjacent_action_hint(messages, idx, speaker) if is_heroine_dialogue else ''
-            sub_hint = self._find_adjacent_thought_hint(messages, idx, speaker) if is_heroine_dialogue else ''
-            p_sig = f"{prosody.get('speed_scale', '')}:{prosody.get('expressive_boost', '')}:{prosody.get('intimate_level', 0)}:{ctx_hint[:16]}:{sub_hint[:16]}"
+            p_sig = f"{prosody.get('speed_scale', '')}:{prosody.get('expressive_boost', '')}:{prosody.get('intimate_level', 0)}:{ctx_hint[:16]}"
             sig = f'{dedup_prefix}:{voice_cfg_rev}:{voice_who}:{p_sig}:{hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]}'
             with self._stream_lock:
                 if sig in self._prewarmed_keys:
@@ -363,8 +330,6 @@ class StoryService:
                 item['voice_script'] = voice_script
             if ctx_hint:
                 item['context_hint'] = ctx_hint
-            if sub_hint:
-                item['subtext_hint'] = sub_hint
             if prosody:
                 item.update(prosody)
             candidates.append(item)

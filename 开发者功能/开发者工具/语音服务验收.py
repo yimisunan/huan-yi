@@ -327,12 +327,15 @@ class VoiceServiceChecks(unittest.TestCase):
             return f'ID3-take-{counter["n"]}'.encode('utf-8')
 
         with patch.object(module, '_fish_audio', side_effect=fake_fish_audio):
-            # 1. Subtext auto-directing: Drama 3 merges '; hiding: ...' into existing leading tag or prepends [hiding: ...]; S2 speaks surface only.
-            line_sub = '[composed] ｛没事，只是有点累｜手心都在发凉，怕他再追问｝。'
+            # 1. Subtext safety: Drama 3 NEVER leaks raw Chinese subtext or 'hiding:' into brackets;
+            #    it only maps whitelisted vocal signals into short ASCII cues; S2 speaks surface only.
+            line_sub = '[composed] ｛没事，只是有点累｜手心都在发凉，紧张得怕他再追问｝。'
             r_d3 = self.client.post('/api/tts', json={'text': line_sub, 'voice': 'fish:test', 'tts_model': 'drama-3'})
             self.assertEqual(r_d3.status_code, 200)
             _, p_d3 = captured[-1]
-            self.assertIn('[composed; hiding: 手心都在发凉，怕他再追问]', p_d3['text'])
+            self.assertIn('[composed, slightly flustered]', p_d3['text'])
+            self.assertNotIn('hiding:', p_d3['text'])
+            self.assertNotIn('手心都在发凉', p_d3['text'])
             self.assertIn('没事，只是有点累', p_d3['text'])
             self.assertNotIn('｛', p_d3['text'])
 
@@ -342,7 +345,9 @@ class VoiceServiceChecks(unittest.TestCase):
                 'tts_model': 'drama-3',
             })
             self.assertEqual(r_d3_bare.status_code, 200)
-            self.assertIn('[hiding: 其实紧张极了]', captured[-1][1]['text'])
+            self.assertIn('[slightly flustered]', captured[-1][1]['text'])
+            self.assertNotIn('hiding:', captured[-1][1]['text'])
+            self.assertNotIn('其实紧张极了', captured[-1][1]['text'])
 
             r_s2 = self.client.post('/api/tts', json={'text': line_sub, 'voice': 'fish:test', 'tts_model': 's2.1-pro-free'})
             self.assertEqual(r_s2.status_code, 200)
@@ -350,10 +355,10 @@ class VoiceServiceChecks(unittest.TestCase):
             self.assertNotIn('手心都在发凉', p_s2['text'])
             self.assertIn('没事，只是有点累', p_s2['text'])
 
-            # 2. Drama 3 context_hint + subtext_hint fusion:
-            #    - Bare line gets [acting cue: ...]
-            #    - Thin stub tag (<=28 chars) merges micro-action + adjacent thought into [stub; action; hiding: thought]
-            #    - Already-rich compound brief (>28 chars or containing ';') keeps original direction untouched
+            # 2. Drama 3 safe vocal cue whitelist & strict thought isolation:
+            #    - Bare line with vocal signal gets short ASCII cue (no raw Chinese prose / acting cue:)
+            #    - Thin single tag (<=22 chars) merges non-duplicate ASCII vocal cue only, ignoring subtext_hint
+            #    - Multi-tag or rich lines stay untouched; physical-only actions inject nothing
             r_ctx_plain = self.client.post('/api/tts', json={
                 'text': '把文件放下。',
                 'voice': 'fish:test',
@@ -361,22 +366,38 @@ class VoiceServiceChecks(unittest.TestCase):
                 'context_hint': '她指节发白，合上文件夹',
             })
             self.assertEqual(r_ctx_plain.status_code, 200)
-            self.assertTrue(captured[-1][1]['text'].startswith('[acting cue: 她指节发白，合上文件夹] '))
+            self.assertTrue(captured[-1][1]['text'].startswith('[tense restrained tone] '))
+            self.assertNotIn('她指节发白', captured[-1][1]['text'])
             self.assertEqual(captured[-1][1]['prosody']['speed'], 0.95)
 
             r_ctx_tagged = self.client.post('/api/tts', json={
-                'text': '[cool irony] 把文件放下。',
+                'text': '[cool, lightly teasing] 把文件放下。',
                 'voice': 'fish:test',
                 'tts_model': 'drama-3',
-                'context_hint': '她指节发白，合上文件夹',
-                'subtext_hint': '心里早慌得不行，偏要端着架子',
+                'context_hint': '回眸看你时眼尾带着一丝倦后的柔和',
+                'subtext_hint': '华东那块地皮的并购底价我上周就让法务锁死了',
             })
             self.assertEqual(r_ctx_tagged.status_code, 200)
             self.assertNotIn('acting cue:', captured[-1][1]['text'])
-            self.assertIn('[cool irony; 她指节发白，合上文件夹; hiding: 心里早慌得不行，偏要端着架子]', captured[-1][1]['text'])
+            self.assertNotIn('hiding:', captured[-1][1]['text'])
+            self.assertNotIn('华东那块地皮', captured[-1][1]['text'])
+            self.assertNotIn('回眸看你', captured[-1][1]['text'])
+            self.assertIn('[cool, lightly teasing, faintly weary]', captured[-1][1]['text'])
+
+            r_ctx_multi = self.client.post('/api/tts', json={
+                'text': '[wry chuckle] 犯规倒不至于，只是徐氏这点风浪还远轮不到让我为难。[matter-of-fact] 别站风口里傻吹着，进屋吧。',
+                'voice': 'fish:test',
+                'tts_model': 'drama-3',
+                'context_hint': '她轻哼了一声，嘴角却极浅地勾了一下，伸手接过薄披肩',
+                'subtext_hint': '华东那块地皮的并购底价我上周就让法务锁死了',
+            })
+            self.assertEqual(r_ctx_multi.status_code, 200)
+            self.assertNotIn('华东那块地皮', captured[-1][1]['text'])
+            self.assertNotIn('薄披肩', captured[-1][1]['text'])
+            self.assertTrue(captured[-1][1]['text'].startswith('[wry chuckle] 犯规倒不至于'))
 
             r_ctx_rich = self.client.post('/api/tts', json={
-                'text': '[cool irony, deliberately slow; hiding: already scripted subtext] 把这份红签文件先放到左手边去吧。',
+                'text': '[cool irony, deliberately slow; calm] 把这份红签文件先放到左手边去吧。',
                 'voice': 'fish:test',
                 'tts_model': 'drama-3',
                 'context_hint': '她指节发白，合上文件夹',

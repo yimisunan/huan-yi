@@ -6874,50 +6874,22 @@
   }
 
   function findAdjacentThoughtHint(messages, index, speaker) {
-    if (!Array.isArray(messages) || !speaker) return '';
-    let raw = '';
-    for (let j = index - 1; j >= Math.max(0, index - 2); j--) {
-      const prev = messages[j];
-      if (!prev || typeof prev !== 'object') continue;
-      const pKind = prev.kind;
-      const pWho = String(prev.speaker || '').trim();
-      if (pKind === 'thought' && pWho === speaker) {
-        raw = String(prev.text || '');
-        break;
-      }
-      if (pKind === 'dialogue' || ((pKind === 'action' || pKind === 'thought') && pWho && pWho !== speaker)) break;
-    }
-    if (!raw && index + 1 < messages.length) {
-      const nxt = messages[index + 1];
-      if (nxt && typeof nxt === 'object' && nxt.kind === 'thought' && String(nxt.speaker || '').trim() === speaker) {
-        raw = String(nxt.text || '');
-      }
-    }
-    if (!raw) return '';
-    const cleaned = cleanTtsHintText(raw).replace(/[。！？…]+$/g, '');
-    if (!cleaned) return '';
-    if (cleaned.length <= 30) return cleaned;
-    const sents = cleaned.split(/[。！？!?]+/).map(s => s.trim()).filter(Boolean);
-    if (!sents.length) return trimTtsHintClause(cleaned, 30);
-    const first = sents[0];
-    if (first.length > 12 && first.length <= 30) return first;
-    if (first.length <= 12 && sents.length >= 2) {
-      return trimTtsHintClause(first + '，' + sents[1], 30);
-    }
-    return trimTtsHintClause(first, 30);
+    // 心声仅走独立心声轨点播，严禁注入对白 TTS（防止未解锁剧透与 Drama 3 括弧漏读）
+    void messages;
+    void index;
+    void speaker;
+    return '';
   }
 
   function withContextHint(m, messages, index) {
     if (!m || m.kind !== 'dialogue' || !VOICED_SPEAKERS.has(m.speaker)) return m;
     const hint = m.context_hint || findAdjacentActionHint(messages, index, m.speaker);
-    const subtext = m.subtext_hint || findAdjacentThoughtHint(messages, index, m.speaker);
-    if (!hint && !subtext) return m;
-    if (hint === m.context_hint && subtext === m.subtext_hint) return m;
-    return {
-      ...m,
-      ...(hint ? { context_hint: hint } : {}),
-      ...(subtext ? { subtext_hint: subtext } : {})
-    };
+    if (!hint && !m.subtext_hint) return m;
+    if (hint === m.context_hint && !m.subtext_hint) return m;
+    const next = { ...m };
+    delete next.subtext_hint;
+    if (hint) next.context_hint = hint;
+    return next;
   }
 
   function computeProsodyMod(m, who) {
@@ -8463,9 +8435,8 @@
         );
         if (showRelationChip) seenSpeakerInTurn.add(m.speaker);
         const contextHint = m.kind === 'dialogue' ? findAdjacentActionHint(turnMessages, i, m.speaker) : '';
-        const subtextHint = m.kind === 'dialogue' ? findAdjacentThoughtHint(turnMessages, i, m.speaker) : '';
         pushNode(entry(m.kind, m.speaker, m.text, t.id + ':' + i, {
-          showNarrationMark, showRelationChip, inHistory, isHistoricTurn, contextHint, subtextHint,
+          showNarrationMark, showRelationChip, inHistory, isHistoricTurn, contextHint,
           voiceScript: m.voice_script || '', loreSeen: turnLoreSeen
         }));
         prevKind = m.kind;
@@ -8524,9 +8495,8 @@
             : readerPv.stage === 'settling_retry' ? '校准中' : '结算中')
           : '';
         const contextHint = m.kind === 'dialogue' ? findAdjacentActionHint(readerPv.messages, i, m.speaker) : '';
-        const subtextHint = m.kind === 'dialogue' ? findAdjacentThoughtHint(readerPv.messages, i, m.speaker) : '';
         out.push(entry(m.kind, m.speaker, m.text, 'preview:' + reqId + ':' + i, {
-          showNarrationMark, isPreview: true, previewTag, inHistory, contextHint, subtextHint, voiceScript: m.voice_script || ''
+          showNarrationMark, isPreview: true, previewTag, inHistory, contextHint, voiceScript: m.voice_script || ''
         }));
         prevKind = m.kind;
       });

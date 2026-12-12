@@ -66,7 +66,7 @@ class TestDrama3VoicePipeline(unittest.TestCase):
                 ('苏婉青', 0.98, 0.93, 1.00),
                 ('徐念薇', 0.92, 0.88, 1.02),
             ):
-                res = self.client.post('/api/tts', json={'text': '[dry amusement] 你先坐。', 'speaker': hero})
+                res = self.client.post('/api/tts', json={'text': '[dry amusement] 外头风大，先坐下喝口热茶歇会儿吧。', 'speaker': hero})
                 self.assertEqual(res.status_code, 200)
                 model, payload = captured[-1]
                 self.assertEqual(model, 'drama-3')
@@ -104,23 +104,26 @@ class TestDrama3VoicePipeline(unittest.TestCase):
             return b'ID3-subtext'
 
         with patch.object(voice_mod, '_fish_audio', side_effect=fake_fish):
-            # 1. Drama 3 merges right-hand subtext into leading cue or prepends [hiding: ...]
+            # 1. Drama 3 strips ｛surface｜subtext｝ without leaking raw Chinese subtext or 'hiding:' into brackets
             raw = '[soft, flustered] ｛哥，你别误会｜其实怕他看出手抖｝，我先回屋了。'
             res_d3 = self.client.post('/api/tts', json={'text': raw, 'voice': 'fish:su-id', 'tts_model': 'drama-3'})
             self.assertEqual(res_d3.status_code, 200)
             p_d3 = captured[-1][1]['text']
-            self.assertIn('[soft, flustered; hiding: 其实怕他看出手抖]', p_d3)
+            self.assertNotIn('hiding:', p_d3)
+            self.assertNotIn('其实怕他看出手抖', p_d3)
             self.assertIn('哥，你别误会，我先回屋了。', p_d3)
             self.assertNotIn('｛', p_d3)
             self.assertNotIn('｜', p_d3)
 
             res_d3_bare = self.client.post('/api/tts', json={
-                'text': '｛真没事｜怕他多想｝，先喝茶。',
+                'text': '｛真没事｜其实紧张极了｝，先喝茶。',
                 'voice': 'fish:su-id',
                 'tts_model': 'drama-3',
             })
             self.assertEqual(res_d3_bare.status_code, 200)
-            self.assertIn('[hiding: 怕他多想]', captured[-1][1]['text'])
+            self.assertIn('[slightly flustered]', captured[-1][1]['text'])
+            self.assertNotIn('hiding:', captured[-1][1]['text'])
+            self.assertNotIn('其实紧张极了', captured[-1][1]['text'])
 
             # 2. S2.1 speaks surface text only (never leaks subtext into spoken audio)
             res_s2 = self.client.post('/api/tts', json={'text': raw, 'voice': 'fish:su-id', 'tts_model': 's2.1-pro-free'})
@@ -140,15 +143,27 @@ class TestDrama3VoicePipeline(unittest.TestCase):
             self.assertIn('专门给声优的独立剧本', captured[-1][1]['text'])
             self.assertNotIn('画面显示用的干净台词', captured[-1][1]['text'])
 
-            # 4. context_hint fallback only fires on untagged Drama 3 lines
+            # 4. context_hint uses safe ASCII vocal-cue whitelist; pure physical actions stay clean; subtext_hint is ignored
             res_hint = self.client.post('/api/tts', json={
+                'text': '别站门口吹风。',
+                'context_hint': '她轻叹一声，眼尾带着一丝倦后的柔和',
+                'subtext_hint': '华东那块地皮的并购底价我上周就让法务锁死了',
+                'voice': 'fish:shen-id',
+                'tts_model': 'drama-3',
+            })
+            self.assertEqual(res_hint.status_code, 200)
+            self.assertTrue(captured[-1][1]['text'].startswith('[faintly weary, soft gentle tone] '))
+            self.assertNotIn('华东那块地皮', captured[-1][1]['text'])
+            self.assertNotIn('她轻叹一声', captured[-1][1]['text'])
+
+            res_phys = self.client.post('/api/tts', json={
                 'text': '别站门口吹风。',
                 'context_hint': '她侧身让开半步，指尖摩挲着茶杯',
                 'voice': 'fish:shen-id',
                 'tts_model': 'drama-3',
             })
-            self.assertEqual(res_hint.status_code, 200)
-            self.assertTrue(captured[-1][1]['text'].startswith('[acting cue: 她侧身让开半步，指尖摩挲着茶杯] '))
+            self.assertEqual(res_phys.status_code, 200)
+            self.assertEqual(captured[-1][1]['text'], '别站门口吹风。')
 
         # Edge also strips subtext cleanly
         with patch.object(voice_mod, '_edge_audio', return_value=b'edge-clean') as mock_edge:
