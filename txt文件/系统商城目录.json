@@ -205,7 +205,7 @@
       "desc": "深渊炼制的皮下传导秘油，一盒3份；触肤瞬间沿神经末梢引爆灼热电流，哪怕仅轻按足弓、脚踝或腕骨也能令她脊背骤麻、端庄理智瞬间断拍。",
       "duration": "无",
       "expire_rule": "消耗归零后归档",
-      "system_effect": "buff:蚀骨温流:2:L1:神经末梢灼热传导与触感破冰，轻中度越界惩罚减半",
+      "system_effect": "buff:蚀骨温流:2:L1:sensual:actor:神经末梢灼热传导与触感破冰，轻中度越界惩罚减半",
       "giftable": false,
       "max_per_save": null
     },
@@ -223,7 +223,7 @@
       "desc": "深渊惑心烛，一盒2支；点燃后无烟无异味却能悄然松动理智阀门，令冷艳戒备在暖光里微微涣散、呼吸与心跳不受控地变沉。",
       "duration": "无",
       "expire_rule": "消耗归零后归档",
-      "system_effect": "buff:沉烟惑心:2:L1:认知戒备悄然涣散，暖光下呼吸沉缓且视觉刺激不衰减",
+      "system_effect": "buff:沉烟惑心:2:L1:sensual:actor:认知戒备悄然涣散，暖光下呼吸沉缓且视觉刺激不衰减",
       "giftable": false,
       "max_per_save": null
     },
@@ -295,7 +295,7 @@
       "desc": "深渊感官剥离具装，可反复随身启用；戴上瞬间切断外界空间感并将触觉与听觉敏锐度放大数倍，寒渊玉轮划过锁骨与脚踝时冰火炸裂，令克制瞬间崩盘。",
       "duration": "无",
       "expire_rule": "无",
-      "system_effect": "buff:感官倍增:2:L2:切断视觉并数倍放大触听敏锐，冰火温差破冰且越界惩罚减半",
+      "system_effect": "buff:感官倍增:2:L2:sensual:actor:切断视觉并数倍放大触听敏锐，冰火温差破冰且越界惩罚减半",
       "giftable": false,
       "max_per_save": 1,
       "unlock_req": {
@@ -318,7 +318,7 @@
       "desc": "无色无味溶于茶酒的深渊真言秘露，一盒2剂；饮下数息即令耳根滚烫、口不对心的防御崩裂，不仅催生绵长燥热，更令她在逼问下极难守住暗藏秘密与真实渴望。",
       "duration": "无",
       "expire_rule": "消耗归零后归档",
-      "system_effect": "buff:真言失守:3:L2:理智防线松垮且易吐露真话与暗藏渴望，进阶升温与越界缓和",
+      "system_effect": "buff:真言失守:3:L2:sensual:actor:理智防线松垮且易吐露真话与暗藏渴望，进阶升温与越界缓和",
       "giftable": false,
       "max_per_save": null,
       "unlock_req": {
@@ -383,7 +383,7 @@
       "desc": "外表如拉丝黑钛名片夹，实为深渊微缩视线偏折器；置放桌边时令同席旁人下意识忽略你的小动作与目光落点，为桌下暗触与暗中观察提供天然视觉盲区。",
       "duration": "无",
       "expire_rule": "无",
-      "system_effect": "buff:视觉盲区:1:L1:微缩偏折制造同席视线盲区，掩护隐秘动作与桌下暗触",
+      "system_effect": "buff:视觉盲区:1:L1:stealth:actor:微缩偏折制造同席视线盲区，掩护隐秘动作与桌下暗触",
       "giftable": false,
       "max_per_save": 1
     },
@@ -401,7 +401,7 @@
       "desc": "私人酒窖直调的晚收雷司令冰酒双支装，果香清冽绵甜、酒意柔和，适合晚间私席对饮自然缓和客套与戒备。",
       "duration": "无",
       "expire_rule": "消耗归零后归档",
-      "system_effect": "buff:微醺叙话:2:L1:晚间对饮气氛缓和，轻度试探防备松动",
+      "system_effect": "buff:微醺叙话:2:L1:sensual:actor:晚间对饮气氛缓和，轻度试探防备松动",
       "giftable": false,
       "max_per_save": null,
       "unlock_req": {
@@ -447,7 +447,7 @@
       "desc": "深渊黑金蕾丝秘缚，缠上腕骨或脚踝即激发强烈“顺从暗示”，可反复随身启用，轻拉丝带便令骨子里的矜持抗拒迅速转化为酥软臣服。",
       "duration": "无",
       "expire_rule": "无",
-      "system_effect": "buff:顺从暗示:3:L2:缚具激发强烈臣服心理与触感反差，进阶升温且越界惩罚减半",
+      "system_effect": "buff:顺从暗示:3:L2:sensual:actor:缚具激发强烈臣服心理与触感反差，进阶升温且越界惩罚减半",
       "giftable": false,
       "max_per_save": 1,
       "unlock_req": {
@@ -491,7 +491,7 @@
       "desc": "深渊私藏的禁忌反差秘露，一盒2剂；点涂肌肤或融入夜茶后强行撕裂“高傲理智”与“失控躯体”——嘴上越是强撑端庄，身下越是泛滥滚烫、腿软颤抖。",
       "duration": "无",
       "expire_rule": "消耗归零后归档",
-      "system_effect": "buff:身理背叛:4:L3:强效撕裂理智与躯体同步，高羞耻下强制泛滥潮热与深度破防",
+      "system_effect": "buff:身理背叛:4:L3:sensual:actor:强效撕裂理智与躯体同步，高羞耻下强制泛滥潮热与深度破防",
       "giftable": false,
       "max_per_save": 6,
       "unlock_req": {
@@ -514,7 +514,7 @@
       "desc": "深渊天平终局禁忌具装，内藏隔空共振玉珠、契约缚带与神经敏化晶针；可反复启用对目标施加绝对感官锁定与条件反射敏化，令最高冷防线在颤栗中彻底臣服。",
       "duration": "无",
       "expire_rule": "无",
-      "system_effect": "buff:深渊感官锁:3:L3:终局级多维感官锁定与神经敏化，强效破防并压制深度越界反噬",
+      "system_effect": "buff:深渊感官锁:3:L3:sensual:actor:终局级多维感官锁定与神经敏化，强效破防并压制深度越界反噬",
       "giftable": false,
       "max_per_save": 1,
       "unlock_req": {
@@ -537,7 +537,7 @@
       "desc": "深渊炼制的透明金箔薄片，一盒2枚；指尖捻碎即在方圆两米张开绝对静默结界，彻底吞噬喘息、衣料摩擦与水声，纵使门外近在咫尺也绝听不见半点动静。",
       "duration": "无",
       "expire_rule": "消耗归零后归档",
-      "system_effect": "buff:静默帷幕:2:L1:绝对吞噬近距喘息与水声，隔墙与半私密偷欢零声响暴露",
+      "system_effect": "buff:静默帷幕:2:L1:stealth:zone:绝对吞噬近距喘息与水声，隔墙与半私密偷欢零声响暴露",
       "giftable": false,
       "max_per_save": null
     },
@@ -555,7 +555,7 @@
       "desc": "毫无电子元件的深渊共感秘戒，可反复随身启用；哪怕隔着餐桌、会议长桌或一墙之隔，你指尖轻捻戒面便能在她敏感处凭空唤起电流般酥麻颤栗，当众令高冷美人失声腿软。",
       "duration": "无",
       "expire_rule": "无",
-      "system_effect": "buff:隔空共感:2:L2:无视距离凭空唤起敏感处酥麻电流，同席当众暗中挑逗破防",
+      "system_effect": "buff:隔空共感:2:L2:sensual:actor:无视距离凭空唤起敏感处酥麻电流，同席当众暗中挑逗破防",
       "giftable": false,
       "max_per_save": 1,
       "unlock_req": {
@@ -578,7 +578,7 @@
       "desc": "深渊扭曲注意力的诡秘胸针，一盒2枚；激活后令三米内旁观者产生强烈认知盲区，哪怕半公开或家人同席时进行大胆贴身暗触，旁人也会下意识移开视线并脑补为寻常照料。",
       "duration": "无",
       "expire_rule": "消耗归零后归档",
-      "system_effect": "buff:认知盲区:3:L2:扭曲旁人视线与认知合理化，半公开与同席大胆暗触极难察觉",
+      "system_effect": "buff:认知盲区:3:L2:stealth:actor:扭曲旁人视线与认知合理化，半公开与同席大胆暗触极难察觉",
       "giftable": false,
       "max_per_save": 6,
       "unlock_req": {
@@ -601,7 +601,7 @@
       "desc": "深渊天平至高禁忌后悔药，一盒2枚；倾泻细沙后强行将目标近期对你越界滋生的惊怒、戒备与心理裂痕淡化改写为“恍惚错觉与情难自禁”，瞬间令濒临决裂的防线回暖软化。",
       "duration": "无",
       "expire_rule": "消耗归零后归档",
-      "system_effect": "buff:印象改写:3:L3:强行淡化近期越界惊怒与心理裂痕，重写为恍惚失神并大幅软化防线",
+      "system_effect": "buff:印象改写:3:L3:sensual:actor:强行淡化近期越界惊怒与心理裂痕，重写为恍惚失神并大幅软化防线",
       "giftable": false,
       "max_per_save": 3,
       "unlock_req": {

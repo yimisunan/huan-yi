@@ -1246,6 +1246,55 @@ def _is_truncation_error(err_text: str) -> bool:
     return any(tok in low for tok in _TRUNCATION_ERR_HINTS)
 
 
+_TIMEOUT_OR_STARVATION_HINTS = (
+    'timed out',
+    'timeout',
+    'output token limit',
+    '思考耗尽',
+    'finish_reason=length',
+    'max_tokens=',
+)
+
+
+def _is_timeout_or_starvation_error(err_text: str) -> bool:
+    low = str(err_text or '').lower()
+    return any(tok in low for tok in _TIMEOUT_OR_STARVATION_HINTS)
+
+
+def resolve_settlement_retry_strategy(
+    think_mode: str,
+    attempt: int,
+    last_err: str,
+    *,
+    base_max_tokens: int,
+    model_id: str = '',
+    protocol: str = 'openai',
+) -> tuple[bool, int, bool]:
+    """Decide (effective_thinking, eff_max_tokens, stepped_down) for Stage 2 settlement attempts.
+
+    Prevents 3x identical retries hitting upstream read timeouts or thinking token starvation.
+    """
+    raw_thinking = (think_mode == 'on') or (think_mode == 'auto' and attempt > 1)
+    stepped_down = False
+    if attempt > 1 and _is_timeout_or_starvation_error(last_err):
+        # Step down thinking on timeout / output-token starvation retries so JSON returns fast and complete
+        effective_thinking = False
+        stepped_down = bool(raw_thinking or _is_reasoning_model_id(model_id))
+    else:
+        effective_thinking = raw_thinking
+
+    eff_max_tokens = _resolve_settlement_max_tokens(
+        base_max_tokens,
+        model_id=model_id,
+        enable_thinking=effective_thinking,
+        attempt=attempt,
+        last_err=last_err,
+    )
+    if stepped_down:
+        eff_max_tokens = max(eff_max_tokens, 12288 if _is_reasoning_model_id(model_id) else 8192)
+    return effective_thinking, eff_max_tokens, stepped_down
+
+
 def _resolve_settlement_max_tokens(
     base_max_tokens: int,
     *,
@@ -1318,10 +1367,18 @@ def call_settlement_api(
         }
         # Only pass reasoning/thinking hints when explicitly requested via extra_body or compatible flags.
         if extra_body:
-            payload.update(extra_body)
-        if enable_thinking and 'reasoning_effort' not in payload and 'thinking' not in payload:
-            # Keep broadly compatible across OpenAI-compat gateways; don't inject vendor-breaking keys blindly.
-            pass
+            if not enable_thinking:
+                # Strip thinking-forcing overrides during timeout/starvation fallback retries
+                clean_extra = {
+                    k: v for k, v in extra_body.items()
+                    if k not in ('thinking', 'enable_thinking', 'reasoning_effort', 'reasoning')
+                }
+                payload.update(clean_extra)
+            else:
+                payload.update(extra_body)
+        if not enable_thinking and _is_reasoning_model_id(model_id):
+            # Hint OpenAI-compatible gateways that support minimal reasoning effort without breaking unknown gateways
+            payload.setdefault('reasoning_effort', 'low')
         res = _http_json(endpoint, method='POST', body=payload, headers=headers, timeout=timeout)
         choices = res.get('choices') or []
         if not choices:
@@ -2391,16 +2448,21 @@ class AgyStoryWorker:
                     raise RuntimeError('__TASK_CANCELLED__')
                 if 'fallback_decision' in last_settle_err:
                     fg_dec_missing = True
-                effective_thinking = (think_mode == 'on') or (think_mode == 'auto' and attempt > 1)
-                eff_max_tokens = _resolve_settlement_max_tokens(
-                    base_settle_max_tokens,
+                effective_thinking, eff_max_tokens, stepped_down = resolve_settlement_retry_strategy(
+                    think_mode,
+                    attempt,
+                    last_settle_err,
+                    base_max_tokens=base_settle_max_tokens,
                     model_id=settle_model_id,
-                    enable_thinking=effective_thinking,
-                    attempt=attempt,
-                    last_err=last_settle_err,
+                    protocol=settle_proto,
                 )
+                if stepped_down:
+                    _log(
+                        f'Stage 2 检测到超时/思考耗尽，第 {attempt}/3 次重试自动降级思考档位'
+                        f'（thinking=False, max_tokens={eff_max_tokens}）'
+                    )
                 eff_settle_model = (
-                    resolve_agy_settlement_model(base_agy_settle_model, attempt, think_mode)
+                    resolve_agy_settlement_model(base_agy_settle_model, attempt, 'off' if stepped_down else think_mode)
                     if settle_proto == 'antigravity'
                     else settle_model_id
                 )

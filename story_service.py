@@ -3564,6 +3564,15 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     def story_error(exc):
         return jsonify(error=str(exc)), 409 if isinstance(exc, rr.ConflictError) else 400
 
+    @app.errorhandler(save_store.IncompatibleSaveVersionError)
+    def story_incompatible_save(exc):
+        return jsonify(
+            error=f'{exc}（请点击右上角「档案室 → 重开新档」或运行 python3 存档清理器.py --yes 初始化 Schema v3 新档）',
+            code='incompatible_save',
+            action='new_game',
+            status=409,
+        ), 409
+
     def _append_story_error_log(exc):
         import traceback
         orig = getattr(exc, 'original_exception', None) or exc

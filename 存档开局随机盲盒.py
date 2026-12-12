@@ -548,7 +548,6 @@ def initialize_prologue(root, request_id, scenario_id=None):
         or layers.get('anchors')
         or layers.get('chronicle')
         or (layers.get('pending_buffer') or {}).get('facts')
-        or any((layers.get('layers') or {}).get(k) for k in ('L1', 'L2', 'L3', 'L4'))
     ):
         raise rr.ConflictError('已有记忆，不能另抽序幕覆盖')
     st['presence'] = {

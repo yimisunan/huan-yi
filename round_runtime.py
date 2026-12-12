@@ -177,35 +177,16 @@ def _memory_state(engine, files):
     state_obj, mem_store, _ = save_store.load_bundle(Path(engine.BASE_DIR), files)
     content = (files[FILES[0]].decode('utf-8') if files.get(FILES[0]) is not None
                else save_store.render_memory_txt(state_obj, mem_store))
-    txt_drifted = False
-    if files.get(FILES[0]) is not None:
-        exp_sha = str((state_obj.get('rendered_sha256') or {}).get('memory_txt') or '')
-        if exp_sha and save_store._sha256_bytes(files[FILES[0]]) != exp_sha:
-            txt_drifted = True
-    if (not txt_drifted and files.get(save_store.MEMORY_STORE_PATH) is not None
-            and isinstance(mem_store, dict) and mem_store.get('version') == 2):
-        display_layers = save_store.layer_strings(mem_store)
-        if mem_store.get('prologue_active'):
-            return content, display_layers, 0
-        rt_closed = int((state_obj.get('runtime') or {}).get('last_closed') or 0)
-        ep_days = [int(ep.get('day') or 1) for ep in (mem_store.get('episodes') or []) if not ep.get('is_prologue')]
-        pb_facts = ((mem_store.get('pending_buffer') or {}).get('facts') or [])
-        pb_day = int((mem_store.get('pending_buffer') or {}).get('day') or 0) if pb_facts else 0
-        ch_days = [int((ch.get('day_range') or [0, 0])[1] or 0) for ch in (mem_store.get('chronicle') or [])]
-        last = max([rt_closed, pb_day, *ep_days, *ch_days, 0])
-        return content, display_layers, last
-    layers = _engine_call(engine._parse_memory_layer_items, content)
-    last = 0
-    for label in ('L4', 'L3', 'L2', 'L1'):
-        for entry in layers[label]:
-            start, end = _engine_call(engine._memory_item_range, entry)
-            if start <= last:
-                raise RoundError('记忆层回合范围重复或逆序: ' + label)
-            last = end
-    has_only_l1_one = (len(layers['L1']) == 1 and not any(layers[x] for x in ('L2', 'L3', 'L4'))
-                       and layers['L1'][0].startswith('【1】'))
-    prologue = has_only_l1_one and (bool(mem_store.get('prologue_active')) or PROLOGUE in layers['L1'][0])
-    return content, layers, 0 if prologue else last
+    display_layers = save_store.layer_strings(mem_store)
+    if mem_store.get('prologue_active'):
+        return content, display_layers, 0
+    rt_closed = int((state_obj.get('runtime') or {}).get('last_closed') or 0)
+    ep_days = [int(ep.get('day') or 1) for ep in (mem_store.get('episodes') or []) if not ep.get('is_prologue')]
+    pb_facts = ((mem_store.get('pending_buffer') or {}).get('facts') or [])
+    pb_day = int((mem_store.get('pending_buffer') or {}).get('day') or 0) if pb_facts else 0
+    ch_days = [int((ch.get('day_range') or [0, 0])[1] or 0) for ch in (mem_store.get('chronicle') or [])]
+    last = max([rt_closed, pb_day, *ep_days, *ch_days, 0])
+    return content, display_layers, last
 
 
 def _event_registry(root, engine):
@@ -799,117 +780,88 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
     return out or None
 
 
-def _current_micro(content):
-    current = content.split('▶ 上回合历史快照', 1)[0].split('▲ 第一层：', 1)[0]
-    match = re.search(r'^【当前激活微状态】[ \t]*\n(.*?)(?=^={5,}|^【|\Z)', current, re.M | re.S)
-    states = {}
-    if match:
-        for part in re.finditer(r'^▶[ \t]*([^\r\n]+)\n(.*?)(?=^▶|\Z)', match[1], re.M | re.S):
-            name = part[1].strip()
-            if name in states or name not in ROUND_NPCS:
-                raise RoundError('微状态角色重复或未知: ' + name)
-            found = re.findall(r'\b(' + '|'.join(MICRO_STATES) + r'):[ \t]*(true|false)\b', part[2])
-            if len(found) != len(set(k for k, _ in found)):
-                raise RoundError('微状态键重复: ' + name)
-            states[name] = {key: value == 'true' for key, value in found}
-    return {name: {key: states.get(name, {}).get(key, False) for key in MICRO_STATES} for name in ROUND_NPCS}
+def _current_micro(source):
+    """Read micro states directly from Schema v3 state dict (read-only string fallback for view/text helpers)."""
+    if isinstance(source, dict):
+        raw = source.get('micro_states') if isinstance(source.get('micro_states'), dict) else source
+        return {
+            name: {key: bool((raw.get(name) or {}).get(key, False)) for key in MICRO_STATES}
+            for name in ROUND_NPCS
+        }
+    if isinstance(source, str) and '【当前激活微状态】' in source:
+        current = source.split('▶ 上回合历史快照', 1)[0].split('▲ 第一层：', 1)[0]
+        match = re.search(r'^【当前激活微状态】[ \t]*\n(.*?)(?=^={5,}|^【|\Z)', current, re.M | re.S)
+        states = {}
+        if match:
+            for part in re.finditer(r'^▶[ \t]*([^\r\n]+)\n(.*?)(?=^▶|\Z)', match[1], re.M | re.S):
+                name = part[1].strip()
+                if name in ROUND_NPCS:
+                    found = re.findall(r'\b(' + '|'.join(MICRO_STATES) + r'):[ \t]*(true|false)\b', part[2])
+                    states[name] = {key: value == 'true' for key, value in found}
+        return {name: {key: states.get(name, {}).get(key, False) for key in MICRO_STATES} for name in ROUND_NPCS}
+    return {name: {key: False for key in MICRO_STATES} for name in ROUND_NPCS}
 
 
-def _write_micro(content, states):
-    marker = content.find('▶ 上回合历史快照')
-    if marker == -1:
-        marker = content.find('▲ 第一层：')
-    current, tail = content[:marker], content[marker:]
-    block = '【当前激活微状态】\n' + ''.join('▶ ' + name + '\n  ' + ' | '.join(
-        key + ': ' + str(states[name][key]).lower() for key in MICRO_STATES) + '\n' for name in ROUND_NPCS) + '\n'
-    pattern = r'^【当前激活微状态】[ \t]*\n.*?(?=^={5,}|^【|\Z)'
-    if re.search(pattern, current, re.M | re.S):
-        current = re.sub(pattern, lambda _: block, current, count=1, flags=re.M | re.S)
-    else:
-        current += '\n' + block
-    return current + tail
+def _counters(source):
+    """Read round counters directly from Schema v3 state dict (read-only string fallback for view/text helpers)."""
+    if isinstance(source, dict):
+        raw = source.get('counters') if isinstance(source.get('counters'), dict) else source
+        return {str(k): max(0, int(v or 0)) for k, v in raw.items() if isinstance(k, str) and k}
+    if isinstance(source, str) and '【回合计数器】' in source:
+        pre = source.split('▲ 第一层：', 1)[0]
+        match = re.search(r'^【回合计数器】[ \t]*\n(.*?)(?=^【|^▲|^={5,}|\Z)', pre, re.M | re.S)
+        if match:
+            result = {}
+            for line in match[1].splitlines():
+                m = re.fullmatch(r'\s*(\w{1,64}):[ \t]*(\d+)[ \t]*', line)
+                if m:
+                    result[m[1]] = int(m[2])
+            return result
+    return {}
 
 
-def _counters(content):
-    pre = content.split('▲ 第一层：', 1)[0]
-    match = re.search(r'^【回合计数器】[ \t]*\n(.*?)(?=^【|^▲|^={5,}|\Z)', pre, re.M | re.S)
-    if not match:
-        return {}
-    result = {}
-    for line in match[1].splitlines():
-        if not line.strip():
-            continue
-        m = re.fullmatch(r'\s*(\w{1,64}):[ \t]*(\d+)[ \t]*', line)
-        if not m or m[1] in result:
-            raise RoundError('回合计数器格式损坏或键重复')
-        result[m[1]] = int(m[2])
-    return result
+def _lifecycle_meta_from_state(state, previous):
+    raw = (state.get('lifecycle') or {}) if isinstance(state, dict) else {}
+    if not isinstance(raw, dict) or not raw:
+        return {'version': 2, 'round': previous, 'micro': {}, 'ab_streak': 0, 'scopes': {}}
+    micro_out = {}
+    raw_micro = raw.get('micro') if isinstance(raw.get('micro'), dict) else {}
+    for name in ROUND_NPCS:
+        entries = raw_micro.get(name)
+        if isinstance(entries, dict):
+            cleaned = {}
+            for k, v in entries.items():
+                if k in MICRO_STATES and isinstance(v, dict):
+                    obs = int(v.get('observed_round') or previous or 1)
+                    cleaned[k] = {'observed_round': max(1, obs), 'origin': 'activated'}
+            if cleaned:
+                micro_out[name] = cleaned
+    scopes_out = {
+        k: str(v)
+        for k, v in (raw.get('scopes') or {}).items()
+        if k in BREAKOUT_LIMITS and isinstance(v, str)
+    }
+    return {
+        'version': 2,
+        'round': int(raw.get('round') if raw.get('round') is not None else previous),
+        'micro': micro_out,
+        'ab_streak': max(0, int(raw.get('ab_streak') or 0)),
+        'scopes': scopes_out,
+    }
 
 
-def _write_counters(content, values):
-    block = '【回合计数器】\n' + ''.join('  ' + key + ': ' + str(value) + '\n' for key, value in values.items()) + '\n'
-    pattern = r'^【回合计数器】[ \t]*\n.*?(?=^【|^▲|^={5,}|\Z)'
-    if re.search(pattern, content, re.M | re.S):
-        return re.sub(pattern, lambda _: block, content, count=1, flags=re.M | re.S)
-    index = content.find('▲ 第一层：')
-    return content[:index] + block + content[index:]
-
-
-def _lifecycle_meta(content, previous):
-    pre = content.split('▲ 第一层：', 1)[0]
-    matches = re.findall(r'^' + re.escape(LIFE_ANCHOR) + r'[ \t]*\n([^\n]*)', pre, re.M)
-    if not matches:
-        if LIFE_ANCHOR in pre:
-            raise RoundError('回合生命周期元数据格式损坏')
-        return {'version': 1, 'round': previous, 'micro': {}, 'ab_streak': 0, 'scopes': {}, 'legacy_counters': {}}
-    if len(matches) != 1:
-        raise RoundError('回合生命周期块重复')
-    try:
-        value = load_request(matches[0])
-        fields = {'version', 'round', 'micro', 'ab_streak', 'scopes', 'legacy_counters'}
-        _keys(value, fields, '生命周期', fields)
-        if type(value['version']) is not int or value['version'] != 1 or type(value['round']) is not int or value['round'] != previous:
-            raise RoundError('生命周期回合与存档不一致')
-        _integer(value['ab_streak'], 'ab_streak')
-        _keys(value['micro'], ROUND_NPCS, 'micro期限')
-        for name, entries in value['micro'].items():
-            _keys(entries, MICRO_STATES, 'micro期限.' + name)
-            for item in entries.values():
-                _keys(item, {'observed_round', 'origin'}, '期限', {'observed_round', 'origin'})
-                _integer(item['observed_round'], 'observed_round', 1)
-                if item['observed_round'] > previous or item['origin'] not in ('activated', 'legacy_observed'):
-                    raise RoundError('微状态期限非法')
-        _keys(value['scopes'], BREAKOUT_LIMITS, 'scopes')
-        for scope in value['scopes'].values():
-            if not isinstance(scope, str):
-                raise RoundError('scope须为程序序列化文本')
-        _keys(value['legacy_counters'], value['legacy_counters'].keys() if isinstance(value['legacy_counters'], dict) else (), 'legacy_counters')
-        for item in value['legacy_counters'].values():
-            _keys(item, {'value', 'observed_round'}, '旧计数观测', {'value', 'observed_round'})
-            _integer(item['value'], '旧计数值'); _integer(item['observed_round'], '旧计数观测回合', 1)
-        return value
-    except (ValueError, TypeError, KeyError) as exc:
-        raise RoundError('回合生命周期元数据损坏，禁止重置: ' + str(exc)) from exc
-
-
-def _write_lifecycle(content, meta):
-    block = LIFE_ANCHOR + '\n' + json.dumps(meta, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n\n'
-    pattern = r'^' + re.escape(LIFE_ANCHOR) + r'[ \t]*\n[^\n]*\n(?:\n)?'
-    if re.search(pattern, content, re.M):
-        return re.sub(pattern, lambda _: block, content, count=1, flags=re.M)
-    index = content.find('▲ 第一层：')
-    return content[:index] + block + content[index:]
-
-
-def _derive_lifecycle(engine, body, content, *, active_cast=None):
-    """Derive once in the disposable settlement, before any journal publication."""
+def _derive_lifecycle(engine, body, state, *, active_cast=None):
+    """Pure-JSON Schema v3 lifecycle derivation (micro_states, breakout counters, guard & exhaust)."""
+    if not isinstance(state, dict):
+        raise RoundError('Schema v3 _derive_lifecycle 仅接受结构化 state 字典')
     guard_tag = engine._event_tag(GUARD_EVENT_ID)
     exhaust_tag = engine._event_tag(EXHAUST_EVENT_ID)
     result = copy.deepcopy(body)
     current = body['current_round']
-    meta = _lifecycle_meta(content, current - 1)
+    meta = _lifecycle_meta_from_state(state, current - 1)
     conditions = body['memory_deltas'].get('round_conditions')
-    counts = _counters(content)
+    counts = _counters(state)
+    panels = state.get('panels') if isinstance(state.get('panels'), dict) else {}
     updates = {}
     notes = []
     events = {'host': [], 'ds': {}}
@@ -919,8 +871,7 @@ def _derive_lifecycle(engine, body, content, *, active_cast=None):
     else:
         meta['ab_streak'] = 0
         meta['scopes'] = {}
-        notes.append('旧格式未提供round_conditions；未推断烈度或停滞，语义连续观测中断，旧绝对计数入口兼容。')
-    states = _current_micro(content)
+    states = _current_micro(state)
     transitions = {}
     cast_set = set(active_cast) if active_cast is not None else None
     for name in ROUND_NPCS:
@@ -933,8 +884,7 @@ def _derive_lifecycle(engine, body, content, *, active_cast=None):
             active = old_states[key]
             entry = old_entries.get(key)
             if active and entry is None:
-                entry = {'observed_round': current, 'origin': 'legacy_observed'}
-                notes.append('旧true首次观测保留: ' + name + '.' + key + '，从回合' + str(current) + '向后计时。')
+                entry = {'observed_round': current, 'origin': 'activated'}
             expires = bool(active and entry and current - entry['observed_round'] >= (2 if key == 'confusion_debt' else 1))
             if requested.get(key) is False or expires:
                 active = False
@@ -963,22 +913,17 @@ def _derive_lifecycle(engine, body, content, *, active_cast=None):
     if conditions:
         c = conditions
         focused = c['npc'] is not None
-        panel_line = re.search(r'^\[' + re.escape(c['npc'] or '') + r'\]([^\n]*)', content, re.M)
-        shame = re.search(r'羞耻\s*(\d+)', panel_line[1]) if panel_line else None
+        shame_val = (panels.get(c['npc'] or '') or {}).get('羞耻') if focused else None
         base = not c['effective_progress']
         rules = {
             '破局_日常冗余': (base and c['intensity'] == 'A', 'global'),
             '破局_模式重复': (base and focused and not c['action_changed'], compact([c['scene'], c['npc'], c['intensity']])),
-            '破局_社交淤积': (base and focused and c['intensity'] in ('A', 'B') and shame is not None and int(shame[1]) > 80, compact(c['npc'])),
+            '破局_社交淤积': (base and focused and c['intensity'] in ('A', 'B') and shame_val is not None and int(shame_val) > 80, compact(c['npc'])),
             '破局_张力淤积': (base and focused and c['intensity'] == 'B' and c['stress_signals'] > 0, compact(c['npc'])),
         }
         for key, (holds, scope) in rules.items():
             old = counts.get(key, 0)
             old_scope = meta['scopes'].get(key)
-            if old and old_scope is None and key != '破局_日常冗余':
-                meta['legacy_counters'].setdefault(key, {'value': old, 'observed_round': current})
-                notes.append('旧计数缺scope，保留观测值并以本回条件重新起计: ' + key)
-                old = 0
             if old_scope is not None and old_scope != scope:
                 old = 0
             updates[key] = old + 1 if holds else 0
@@ -987,7 +932,6 @@ def _derive_lifecycle(engine, body, content, *, active_cast=None):
             if key in c['breakout_triggered']:
                 updates[key] = 0
             meta['scopes'][key] = scope
-        # 冷却计数持久化与逐行动递减（修复原 冷却_破局全局 / 冷却_<key> 永不写入问题）
         if counts.get('冷却_破局全局', 0) > 0:
             updates['冷却_破局全局'] = max(0, counts.get('冷却_破局全局', 0) - 1)
         for key in BREAKOUT_LIMITS:
@@ -1007,11 +951,9 @@ def _derive_lifecycle(engine, body, content, *, active_cast=None):
         result['host_events'].append(guard_tag)
     if guard_due:
         events['host'].append(guard_tag)
-    if not conditions and guard_tag in result['host_events']:
-        notes.append('旧格式守护标签沿用模型判断；未提供可核验的烈度连续观测。')
-    if counts.get('空耗_连续未纾解', 0):
-        meta['legacy_counters'].setdefault('空耗_连续未纾解', {'value': counts['空耗_连续未纾解'], 'observed_round': current})
-        notes.append('旧空耗全局计数无角色归属，保留原值；不用于任何NPC扣分。')
+    actor_buffs_lc = ((state.get('buffs') or {}).get('actors') or {})
+    host_charm_lc = int(((panels.get('系统宿主') or {}).get('魅力', 70)) or 70)
+    priv_lc = str(((state.get('intimate') or {}).get('privacy')) or 'open_public')
     for name in ROUND_NPCS:
         key = '空耗_连续未纾解_' + name
         in_scene = (cast_set is None) or (name in cast_set)
@@ -1020,29 +962,23 @@ def _derive_lifecycle(engine, body, content, *, active_cast=None):
             if exhaust_tag in result['ds_events'].get(name, []):
                 raise RoundError(name + '未在场，不得结算空耗惩罚')
             continue
-        line = re.search(r'^\[' + re.escape(name) + r'\]([^\n]*)', content, re.M)
-        desire = re.search(r'欲望\s*(\d+)', line[1]) if line else None
-        if desire is None:
+        char_panel = panels.get(name) or {}
+        if '欲望' not in char_panel:
             continue
+        cur_des_val = int(char_panel.get('欲望', 0) or 0)
         original_tags = list(result['ds_events'].get(name, []))
         preview_tags = [tag for tag in original_tags if tag != exhaust_tag]
         projected = None
         if name in result['ds_events']:
-            _hc_m = re.search(r'\[系统宿主\][^\n]*?魅力\s*(-?\d+)', content)
-            _hc_val = int(_hc_m.group(1)) if _hc_m else 70
-            _priv_val = 'open_public'
-            for _pk, _pl in save_store.PRIVACY_LABELS.items():
-                if f'隐私={_pl}' in content or f'隐私档位：{_pl}' in content:
-                    _priv_val = _pk
-                    break
             projected = _engine_call(
                 engine.process_desire_stamina_system,
                 {name: preview_tags},
                 engine.MEMORY_FILE,
-                host_charm=_hc_val,
-                privacy=_priv_val,
+                host_charm=host_charm_lc,
+                privacy=priv_lc,
+                actor_buffs_map=actor_buffs_lc,
             ).get(name)
-        projected_desire = projected['欲望'] if projected else int(desire[1])
+        projected_desire = projected['欲望'] if projected else cur_des_val
         # The existing engine's clearance produces 35 desire; explicit clearance or self-relief also ends a streak.
         relieved = (
             engine._event_tag('DS_17') in preview_tags
@@ -1377,12 +1313,9 @@ class RoundStore:
                 if data is not None:
                     _atomic(stage / name, data)
             engine = _engine(self.root, stage)
-            settled, lifecycle, micro, counters = _derive_lifecycle(engine, body, files[FILES[0]].decode('utf-8'))
+            st_pre_rr, ly_pre_rr, _ = save_store.load_bundle(stage, files)
+            settled, lifecycle, micro, counters = _derive_lifecycle(engine, body, st_pre_rr)
             _engine_call(engine._execute_injection_internal, **settled)
-            memory_path = stage / FILES[0]
-            memory = _write_micro(memory_path.read_text(encoding='utf-8'), micro)
-            memory = _write_counters(memory, counters)
-            _atomic(memory_path, _write_lifecycle(memory, lifecycle).encode('utf-8'))
             after = {name: (stage / name).read_bytes() if (stage / name).is_file() else None for name in FILES}
             if after['data.json'] is None:
                 raise RoundError('结算没有生成运行时快照')
@@ -1396,33 +1329,25 @@ class RoundStore:
             data['state_version'] = sequence
             data['request_id'] = request_id
             after['data.json'] = _json(data)
-            # Sync P3 JSON truth only when the workspace already uses P3 JSON; preserve pure legacy .txt workspaces verbatim.
-            if files.get(save_store.MEMORY_STORE_PATH) is not None or files.get(save_store.SAVE_STATE_PATH) is not None:
-                settled_mem_txt = after[FILES[0]]
-                st_obj, ly_obj, _ = save_store.load_bundle(stage, after, sync_txt_drift=True)
-                st_obj['micro_states'] = copy.deepcopy(micro)
-                st_obj['counters'] = copy.deepcopy(counters)
-                st_obj['lifecycle'] = copy.deepcopy(lifecycle)
-                st_obj['runtime']['last_sequence'] = max(int(st_obj['runtime'].get('last_sequence') or 0), sequence)
-                ly_obj['prologue_active'] = False
-                cur_rnd = max(1, int(body.get('current_round') or 1))
-                st_obj['runtime']['last_closed'] = max(int(st_obj['runtime'].get('last_closed') or 0), cur_rnd)
-                mem_deltas = body.get('memory_deltas') or {}
-                l1_delta = str(mem_deltas.get('l1_new_round') or mem_deltas.get('L1') or '').strip()
-                if l1_delta:
-                    ly_obj = save_store.record_memory_turn(
-                        ly_obj,
-                        fact=l1_delta,
-                        day=cur_rnd,
-                        location=str((st_obj.get('presence') or {}).get('徐志北', {}).get('location') or ''),
-                        day_crossed=True,
-                    )
-                rendered = save_store.render_bundle_bytes(st_obj, ly_obj, data_dict=data)
-                if settled_mem_txt is not None:
-                    rendered[FILES[0]] = settled_mem_txt
-                    st_obj.setdefault('rendered_sha256', {})['memory_txt'] = save_store._sha256_bytes(settled_mem_txt)
-                    rendered[save_store.SAVE_STATE_PATH] = save_store._json_bytes(st_obj)
-                after.update(rendered)
+            st_obj, ly_obj, _ = save_store.load_bundle(stage, after)
+            st_obj['micro_states'] = copy.deepcopy(micro)
+            st_obj['counters'] = copy.deepcopy(counters)
+            st_obj['lifecycle'] = copy.deepcopy(lifecycle)
+            st_obj['runtime']['last_sequence'] = max(int(st_obj['runtime'].get('last_sequence') or 0), sequence)
+            ly_obj['prologue_active'] = False
+            cur_rnd = max(1, int(body.get('current_round') or 1))
+            st_obj['runtime']['last_closed'] = max(int(st_obj['runtime'].get('last_closed') or 0), cur_rnd)
+            mem_deltas = body.get('memory_deltas') or {}
+            l1_delta = str(mem_deltas.get('l1_new_round') or mem_deltas.get('L1') or '').strip()
+            if l1_delta:
+                ly_obj = save_store.record_memory_turn(
+                    ly_obj,
+                    fact=l1_delta,
+                    day=cur_rnd,
+                    location=str((st_obj.get('presence') or {}).get('徐志北', {}).get('location') or ''),
+                    day_crossed=True,
+                )
+            after.update(save_store.render_bundle_bytes(st_obj, ly_obj, data_dict=data))
             _, _, end_round = _memory_state(engine, after)
             if end_round != body['current_round']:
                 raise RoundError('结算后的记忆回合与正文不一致')

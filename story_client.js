@@ -18,9 +18,19 @@
     neat: '',
     disheveled: '衣着凌乱',
     half_undressed: '半褪轻敞',
+    nude: '褪尽裸露',
     wet: '水渍濡湿',
     torn: '衣料破损'
   };
+  const BUFF_DOMAIN_META = {
+    sensual: { label: '官能', tone: 'is-intimate', accent: 'rose', icon: 'spark' },
+    physiology: { label: '生理锁定', tone: 'is-intimate', accent: 'rose', icon: 'lock' },
+    medical: { label: '医疗舒缓', tone: 'is-medical', accent: 'gold', icon: 'ease' },
+    stealth: { label: '潜行法则', tone: 'is-stealth', accent: 'gold', icon: 'shield' },
+    proxy: { label: '代行法则', tone: 'is-proxy', accent: 'gold', icon: 'chess' },
+    mental: { label: '心神专注', tone: 'is-mental', accent: 'gold', icon: 'mind' }
+  };
+  const BUFF_SCOPE_LABELS = { actor: '', host: '宿主', zone: '房间' };
   const SENSUAL_ITEM_RE = /精油|香薰|眼罩|滚轮|黑丝|睡裙|丝袜|按摩|催情|润滑|束缚|情趣|温热/;
   const HUD_RING_C = 2 * Math.PI * 14;
   const BIG_RING_C = 2 * Math.PI * 52;
@@ -1751,6 +1761,23 @@
     if (m) {
       const lvText = m[2] === 'L2' ? 'L2 催化 · ' : 'L1 轻氛 · ';
       return '♾ 长期常驻 · ' + lvText + m[1];
+    }
+    m = /^buff:([^:]{1,20}):([1-9]\d*):(L[1-3]):(sensual|physiology|medical|stealth|proxy|mental):(actor|host|zone):(.+)$/.exec(s);
+    if (m) {
+      const bName = m[1];
+      const turns = m[2];
+      const lv = m[3];
+      const dom = m[4];
+      const scope = m[5];
+      const domMeta = BUFF_DOMAIN_META[dom] || { label: '状态' };
+      const scopeTxt = BUFF_SCOPE_LABELS[scope] ? ('·' + BUFF_SCOPE_LABELS[scope]) : '';
+      const prefix = dom === 'sensual'
+        ? (lv === 'L3' ? 'L3 强效 · ' : (lv === 'L2' ? 'L2 催化 · ' : 'L1 轻氛 · '))
+        : (domMeta.label + ' · ');
+      const suffix = '（' + turns + '回合' + scopeTxt + '）';
+      if (usageMode === 'reusable_tool') return '♾ 永久器物 · 每次 ' + prefix + bName + suffix;
+      if (usageMode === 'gift') return '赠予触发 · ' + prefix + bName + suffix;
+      return prefix + bName + suffix;
     }
     m = /^buff:([^:]{1,20}):([1-9]\d*)(?::(L[1-3]):(.*)|:(.*))?$/.exec(s);
     if (m) {
@@ -3955,7 +3982,7 @@
       return 'core';
     }
     if (id.startsWith('wet:') && item.tier === 'core') return 'core';
-    if (id.startsWith('buff:') || id.startsWith('micro:') || id.startsWith('attire:') || id.startsWith('trace:') || id.startsWith('wet:') || id === 'host:desire') {
+    if (id.startsWith('buff:') || id.startsWith('hostbuff:') || id.startsWith('zonebuff:') || id.startsWith('micro:') || id.startsWith('attire:') || id.startsWith('trace:') || id.startsWith('wet:') || id === 'host:desire') {
       return 'timed';
     }
     return 'passive';
@@ -3973,7 +4000,8 @@
     if (typeof item.pinned === 'boolean') return item.pinned;
     const grp = classifyGalBuffGroup(item);
     if (grp === 'core') return true;
-    if (String(item.id || '').startsWith('buff:')) return true;
+    const id = String(item.id || '');
+    if (id.startsWith('buff:') || id.startsWith('hostbuff:') || id.startsWith('zonebuff:')) return true;
     return false;
   }
 
@@ -4039,10 +4067,12 @@
         const isRose = isGalBuffRoseTone(it);
         const isExp = Number.isFinite(it.turns) && it.turns <= 1;
         const isFoc = Boolean(focusItem && it.id === focusItem.id);
+        const domTone = ['is-medical', 'is-stealth', 'is-proxy', 'is-mental', 'is-zone-buff'].includes(it.tone) ? (' ' + it.tone) : '';
         const row = node(
           'div',
           'gal-sheet-row'
             + (isRose ? ' is-rose' : '')
+            + domTone
             + (isExp ? ' is-expiring' : '')
             + (isFoc ? ' is-focused' : '')
         );
@@ -4063,6 +4093,25 @@
         sec.append(row);
       }
       body.append(sec);
+    }
+
+    const recentExpired = Array.isArray(snapshot?.world?.just_expired_buffs) ? snapshot.world.just_expired_buffs : [];
+    if (recentExpired.length) {
+      const expSec = node('section', 'gal-sheet-group');
+      expSec.append(node('div', 'gal-sheet-ghead is-muted', '刚刚消退'));
+      for (const eb of recentExpired.slice(0, 4)) {
+        if (!eb || !eb.name) continue;
+        const row = node('div', 'gal-sheet-row is-expired');
+        const top = node('div', 'gal-sheet-row-top');
+        const whoLbl = eb.target || (eb.scope === 'host' ? '你' : '当前房间');
+        const nameEl = node('span', 'gal-sheet-row-name', eb.name);
+        if (whoLbl) nameEl.append(node('span', 'gal-sheet-row-who', whoLbl));
+        top.append(nameEl, node('span', 'gal-sheet-row-tag', '已散去'));
+        row.append(top);
+        if (eb.effect) row.append(node('p', 'gal-sheet-row-desc', eb.effect));
+        expSec.append(row);
+      }
+      body.append(expSec);
     }
 
     const foot = node('div', 'gal-sigil-pop-foot');
@@ -4330,33 +4379,98 @@
         tier: 'aura'
       });
     }
-    const castSetAura = new Set(watchHeroes);
-    const auraRe = /^aura:([^:]{2,12}):(L[1-2]):(.+)$/;
-    for (const dit of (Array.isArray(w.delivered_items) ? w.delivered_items : [])) {
-      if (!dit || !castSetAura.has(String(dit.target || ''))) continue;
-      const m = auraRe.exec(String(dit.system_effect || '').trim());
-      if (!m) continue;
-      push('♾ ' + dit.name + ' (' + m[2] + ')', dit.target + '常置/随身长期光环：' + m[1] + ' — ' + m[3], 'is-aroma', {
-        id: 'aura:deliv:' + (dit.id || dit.name),
-        shortTitle: m[1].slice(0, 6),
-        icon: 'aroma',
-        badge: '常驻',
-        category: '常置器物',
-        tier: 'aura'
+    // Host active scoped buffs (Schema v3: buffs.host)
+    const hostBuffs = Array.isArray(w.host_buffs) ? w.host_buffs : [];
+    for (const hb of hostBuffs) {
+      if (!hb || !hb.name) continue;
+      const hasTurns = Number.isFinite(Number(hb.turns));
+      const turnsNum = hasTurns ? Number(hb.turns) : null;
+      const turnsTxt = hasTurns ? `·${turnsNum}轮` : '';
+      const domMeta = BUFF_DOMAIN_META[hb.domain] || BUFF_DOMAIN_META.proxy;
+      push(`◈ ${hb.name}${turnsTxt}`, hb.effect || `宿主${domMeta.label}持续生效中`, domMeta.tone, {
+        id: `hostbuff:${hb.name}`,
+        shortTitle: hb.name,
+        surfaceText: `${hb.name}`,
+        icon: domMeta.icon,
+        badge: hasTurns ? `${turnsNum}轮` : domMeta.label,
+        turns: turnsNum,
+        category: '宿主法则',
+        tier: 'aura',
+        group: 'timed',
+        accent: domMeta.accent,
+        speaker: '你'
       });
     }
-    for (const ait of (Array.isArray(w.items) ? w.items : [])) {
-      if (!ait || (ait.usage_mode || ait.fields?.['使用模式']) !== 'reusable_tool') continue;
-      const m = auraRe.exec(String(ait.fields?.['系统效果'] || ait.system_effect || '').trim());
-      if (!m) continue;
-      push('♾ ' + ait.name + ' (' + m[2] + ')', '随身携带长期光环：' + m[1] + ' — ' + m[3], 'is-aroma', {
-        id: 'aura:carry:' + (ait.id || ait.name),
-        shortTitle: m[1].slice(0, 6),
-        icon: 'aroma',
-        badge: '随身',
-        category: '随身器物',
-        tier: 'aura'
+
+    // Current room zone buffs (Schema v3: buffs.zones filtered by location + sub_location)
+    const zoneBuffs = (!stageCtx.moved && Array.isArray(w.zone_buffs)) ? w.zone_buffs : [];
+    for (const zb of zoneBuffs) {
+      if (!zb || !zb.name) continue;
+      const hasTurns = Number.isFinite(Number(zb.turns));
+      const turnsNum = hasTurns ? Number(zb.turns) : null;
+      const turnsTxt = hasTurns ? `·${turnsNum}轮` : '';
+      const domMeta = BUFF_DOMAIN_META[zb.domain] || BUFF_DOMAIN_META.stealth;
+      const roomTag = zb.sub_location ? `${zb.location || stageCtx.location}·${zb.sub_location}` : (zb.location || stageCtx.location || '当前房间');
+      push(`◈ ${zb.name}${turnsTxt}`, `${roomTag} · ${zb.effect || '当前房间环境法则生效中'}`, 'is-zone-buff', {
+        id: `zonebuff:${zb.name}`,
+        shortTitle: zb.name,
+        surfaceText: `${zb.name}`,
+        icon: domMeta.icon,
+        badge: hasTurns ? `${turnsNum}轮` : '房间',
+        turns: turnsNum,
+        category: '空间法则',
+        tier: 'aura',
+        group: 'timed',
+        accent: domMeta.accent,
+        speaker: '本室'
       });
+    }
+
+    // Single-source passive auras from backend (already enforces spot/room isolation, slot exclusivity & attire suspension)
+    const castSetAura = new Set(watchHeroes);
+    if (Array.isArray(w.effective_auras)) {
+      for (const ea of w.effective_auras) {
+        if (!ea || !ea.name) continue;
+        if (ea.kind === 'deployed_aroma') {
+          if (stageCtx.moved) continue;
+          const spotLbl = ea.spot ? `${ea.location || stageCtx.location}·${ea.spot}` : (ea.location || stageCtx.location || '本室');
+          push(`❀ ${ea.name}`, ea.desc || `安置于${spotLbl}，同室扩香光环持续浸润现场氛围`, 'is-aroma', {
+            id: `aroma:${ea.item_id || ea.name}`,
+            shortTitle: ea.name,
+            icon: 'aroma',
+            badge: '同室香',
+            category: '空间扩香',
+            tier: 'aura',
+            group: 'passive'
+          });
+        } else if (ea.kind === 'delivered_aura') {
+          if (ea.target && !castSetAura.has(String(ea.target))) continue;
+          const tLv = ea.tier || ('L' + (ea.level || 1));
+          const aName = ea.aura_name || ea.name;
+          push('♾ ' + ea.name + ' (' + tLv + ')', (ea.target || '') + '常置/随身长期光环：' + aName + (ea.desc ? (' — ' + ea.desc) : ''), 'is-aroma', {
+            id: 'aura:deliv:' + (ea.item_id || ea.name),
+            shortTitle: String(aName).slice(0, 6),
+            icon: 'aroma',
+            badge: '常驻',
+            category: '常置器物',
+            tier: 'aura',
+            group: 'passive',
+            speaker: ea.target || ''
+          });
+        } else if (ea.kind === 'carried_aura') {
+          const tLv = ea.tier || ('L' + (ea.level || 1));
+          const aName = ea.aura_name || ea.name;
+          push('♾ ' + ea.name + ' (' + tLv + ')', '随身携带长期光环：' + aName + (ea.desc ? (' — ' + ea.desc) : ''), 'is-aroma', {
+            id: 'aura:carry:' + (ea.item_id || ea.name),
+            shortTitle: String(aName).slice(0, 6),
+            icon: 'aroma',
+            badge: '随身',
+            category: '随身器物',
+            tier: 'aura',
+            group: 'passive'
+          });
+        }
+      }
     }
 
     for (const who of watchHeroes) {
@@ -4388,34 +4502,20 @@
         const hasTurns = Number.isFinite(Number(b.turns));
         const turnsNum = hasTurns ? Number(b.turns) : null;
         const turnsTxt = hasTurns ? `·${turnsNum}轮` : '';
-        const isFluid = String(b.name).includes('体液锁定');
-        push(`✦ ${pfx}${b.name}${turnsTxt}`, b.effect || (isFluid ? '持续体液锁定中，高敏余波持续生效' : '持续生效中'), isFluid ? 'is-intimate' : 'is-buff', {
+        const isFluid = String(b.name).includes('体液锁定') || b.domain === 'physiology';
+        const domKey = isFluid ? 'physiology' : (BUFF_DOMAIN_META[b.domain] ? b.domain : 'sensual');
+        const domMeta = BUFF_DOMAIN_META[domKey];
+        push(`✦ ${pfx}${b.name}${turnsTxt}`, b.effect || (isFluid ? '持续体液锁定中，高敏余波持续生效' : `${domMeta.label}持续生效中`), domMeta.tone, {
           id: `buff:${who}:${b.name}`,
           shortTitle: `${pfx}${b.name}`,
-          icon: isFluid ? 'lock' : 'spark',
-          badge: hasTurns ? `${turnsNum}轮` : '',
+          icon: domMeta.icon,
+          badge: hasTurns ? `${turnsNum}轮` : domMeta.label,
           turns: turnsNum,
-          category: isFluid ? '生理锁定' : '持续光环',
+          category: domMeta.label,
           tier: isFluid ? 'core' : 'aura',
+          group: isFluid ? 'core' : 'timed',
+          accent: domMeta.accent,
           speaker: who
-        });
-      }
-    }
-
-    const deployed = Array.isArray(w.deployed_items) ? w.deployed_items : [];
-    for (const dev of deployed) {
-      if (!dev || dev.location !== stageCtx.location) continue;
-      const dtype = String(dev.device_type || dev.type || '').toLowerCase();
-      const eff = String(dev.effect || dev.system_effect || '');
-      if (dtype === 'aroma' || /扩香|熏香|催情|香/.test(String(dev.name || '') + eff)) {
-        const dName = dev.name || '扩香装置';
-        push(`❀ ${dName}`, eff || '同室扩香光环持续浸润现场氛围', 'is-aroma', {
-          id: `aroma:${stageCtx.location}:${dName}`,
-          shortTitle: dName,
-          icon: 'aroma',
-          badge: '香',
-          category: '空间扩香',
-          tier: 'aura'
         });
       }
     }
@@ -13783,18 +13883,30 @@
 
     // 1.5 Active Buffs & Live Scene Status (Accessible directly from Galgame stage!)
     const activeBuffs = collectActiveStageBuffs(w, stageCtx, primaryPortraitHero(w));
+    const expiredBuffs = Array.isArray(w.just_expired_buffs)
+      ? w.just_expired_buffs.filter(eb => eb && eb.name)
+      : [];
     const buffSecTitle = node('div', 'atl-section-title');
     buffSecTitle.append(
       node('strong', '', '当前 Buff 与现场状态'),
       node('span', 'muted', activeBuffs.length ? `共 ${activeBuffs.length} 项生效中` : '当前无持续 Buff')
     );
     body.append(buffSecTitle);
-    if (activeBuffs.length) {
+    if (activeBuffs.length || expiredBuffs.length) {
       const buffList = node('div', 'atl-buff-list');
       for (const b of activeBuffs) {
         const bRow = node('div', 'atl-buff-row ' + b.tone);
         bRow.append(node('strong', '', b.label), node('span', '', b.detail || '生效中'));
         buffList.append(bRow);
+      }
+      for (const eb of expiredBuffs.slice(0, 4)) {
+        const whoLbl = eb.target || (eb.scope === 'host' ? '宿主' : '当前房间');
+        const eRow = node('div', 'atl-buff-row is-expired');
+        eRow.append(
+          node('strong', '', `⌛ 已消退 · ${eb.name}`),
+          node('span', '', `${whoLbl} · ${eb.effect ? (eb.effect + '（刚刚散去）') : '刚刚散去'}`)
+        );
+        buffList.append(eRow);
       }
       body.append(buffList);
     } else {
@@ -15978,7 +16090,9 @@
     for (const slot of slots) {
       const card = node('article', 'archive-slot-card');
       const head = node('div', 'archive-slot-head');
-      const km = kindMeta[slot.kind] || kindMeta.auto_before_reset;
+      const km = slot.incompatible
+        ? { label: '旧版不兼容', cls: 'is-legacy' }
+        : (kindMeta[slot.kind] || kindMeta.auto_before_reset);
       head.append(
         node('span', 'archive-slot-badge ' + km.cls, km.label),
         node('strong', 'archive-slot-label', slot.label || slot.id),
@@ -15987,15 +16101,19 @@
       const metaLine = node('p', 'archive-slot-meta',
         `第${slot.day || 1}天 ${slot.weekday || ''} ${slot.time || ''} · ${slot.location || ''} · ${slot.actions || 0}次行动 · ${formatArchiveBytes(slot.size_bytes)}`.replace(/\s+·\s+·/g, ' · ')
       );
-      const vitalsLine = node('p', 'archive-slot-vitals', formatHeroinesCompact(slot.panel_summary));
+      const vitalsLine = node('p', 'archive-slot-vitals',
+        slot.incompatible
+          ? (slot.incompatible_reason || '该旧测试档低于 Schema v3，已禁止回档，可直接删除清理')
+          : formatHeroinesCompact(slot.panel_summary)
+      );
 
       const actionsRow = node('div', 'archive-slot-actions');
       const restoreKey = 'restore:' + slot.id;
       const deleteKey = 'delete:' + slot.id;
       const restoreBtn = node('button', 'btn-outline archive-slot-btn' + (archiveArmKey === restoreKey ? ' is-armed' : ''),
-        archiveArmKey === restoreKey ? '确认回档（自动留存现档）' : '一键回档');
+        slot.incompatible ? '不兼容(需新档)' : (archiveArmKey === restoreKey ? '确认回档（自动留存现档）' : '一键回档'));
       restoreBtn.type = 'button';
-      restoreBtn.disabled = archiveBusy || baseBlocked();
+      restoreBtn.disabled = Boolean(slot.incompatible) || archiveBusy || baseBlocked();
       restoreBtn.onclick = async () => {
         if (archiveBusy || baseBlocked()) return;
         haptic(12);

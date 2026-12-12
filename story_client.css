@@ -9302,6 +9302,9 @@ html[data-theme="neon"] .tap-ripple {
   .gal-sheet-ghead.is-rose {
     color: rgba(236, 146, 170, 0.86);
   }
+  .gal-sheet-ghead.is-muted {
+    color: rgba(200, 192, 184, 0.56);
+  }
   .gal-sheet-ghead::before {
     content: "";
     width: 4px;
@@ -9322,6 +9325,32 @@ html[data-theme="neon"] .tap-ripple {
   .gal-sheet-row.is-rose {
     border-left-color: rgba(226, 114, 144, 0.68);
     background: rgba(184, 59, 94, 0.07);
+  }
+  .gal-sheet-row.is-medical {
+    border-left-color: rgba(124, 204, 168, 0.72);
+    background: rgba(96, 178, 142, 0.08);
+  }
+  .gal-sheet-row.is-stealth,
+  .gal-sheet-row.is-zone-buff {
+    border-left-color: rgba(126, 174, 214, 0.72);
+    background: rgba(94, 142, 188, 0.08);
+  }
+  .gal-sheet-row.is-proxy {
+    border-left-color: rgba(220, 188, 126, 0.76);
+    background: rgba(212, 174, 108, 0.08);
+  }
+  .gal-sheet-row.is-mental {
+    border-left-color: rgba(154, 188, 232, 0.72);
+    background: rgba(124, 162, 212, 0.08);
+  }
+  .gal-sheet-row.is-expired {
+    border-left-color: rgba(186, 176, 168, 0.36);
+    background: rgba(255, 255, 255, 0.018);
+    opacity: 0.72;
+  }
+  .gal-sheet-row.is-expired .gal-sheet-row-name {
+    text-decoration: line-through;
+    color: rgba(226, 216, 208, 0.72);
   }
   .gal-sheet-row.is-focused {
     border-left-width: 2px;
@@ -9750,9 +9779,33 @@ html:not([data-stage-mode="galgame"]) #galgameThoughtRail {
   background: rgba(217, 72, 109, 0.12);
   border-color: rgba(236, 134, 162, 0.28);
 }
-.atl-buff-row.is-aroma {
+.atl-buff-row.is-aroma,
+.atl-buff-row.is-medical {
   background: rgba(114, 184, 152, 0.1);
   border-color: rgba(152, 224, 190, 0.26);
+}
+.atl-buff-row.is-stealth,
+.atl-buff-row.is-zone-buff {
+  background: rgba(96, 148, 192, 0.11);
+  border-color: rgba(140, 190, 232, 0.28);
+}
+.atl-buff-row.is-proxy {
+  background: rgba(214, 178, 112, 0.11);
+  border-color: rgba(232, 202, 142, 0.28);
+}
+.atl-buff-row.is-mental {
+  background: rgba(132, 168, 224, 0.11);
+  border-color: rgba(172, 202, 244, 0.26);
+}
+.atl-buff-row.is-expired {
+  background: rgba(160, 154, 150, 0.07);
+  border-style: dashed;
+  border-color: rgba(190, 182, 176, 0.24);
+  opacity: 0.78;
+}
+.atl-buff-row.is-expired strong {
+  color: var(--ink-soft);
+  font-weight: 500;
 }
 .atl-buff-row.is-attire,
 .atl-buff-row.is-trace,

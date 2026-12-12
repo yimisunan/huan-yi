@@ -495,7 +495,7 @@ def _needs_intimate_zone1(state, memory_text=''):
     if not cast:
         return False
     panel_map = _parse_panel_map((state or {}).get('panels', []))
-    buff_map = _parse_buffs_inline(memory_text)
+    actor_buffs_z1, _, _, _ = _extract_state_buffs_v3(state)
     for name in cast:
         stats = panel_map.get(name, {})
         des_m = re.match(r'-?\d+', str(stats.get('欲望', '0')))
@@ -506,7 +506,10 @@ def _needs_intimate_zone1(state, memory_text=''):
         shame = int(shame_m.group(0)) if shame_m else 100
         if des >= 35 or dep >= 10 or shame <= 85:
             return True
-        if any('体液锁定' in (b.get('name', '') + b.get('effect', '')) for b in buff_map.get(name, [])):
+        if any(
+            isinstance(b, dict) and ('体液锁定' in str(b.get('name', '')) or b.get('domain') == 'physiology')
+            for b in (actor_buffs_z1.get(name) or [])
+        ):
             return True
     return False
 
@@ -996,26 +999,27 @@ def compile_breakout_hint(memory_text):
     }
 
 
-def _parse_buffs_inline(memory_text):
-    result = {}
-    if not memory_text or '【当前持久化状态与BUFF】' not in memory_text:
-        return result
-    m = re.search(r'【当前持久化状态与BUFF】([\s\S]*?)(?=\n={10,}|\n【|\n▲ 第一层：|\Z)', memory_text)
-    if not m:
-        return result
-    cur = None
-    for raw in m.group(1).splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        if line.startswith('▶'):
-            cur = line.lstrip('▶').strip()
-            result.setdefault(cur, [])
-        elif cur and line.startswith('-'):
-            bm = re.match(r'^-\s*\[([^\]]+)\]\s*剩余时效:\s*(\d+)回合\s*\((.*)\)\s*$', line)
-            if bm:
-                result[cur].append({'name': bm.group(1).strip(), 'turns': int(bm.group(2)), 'effect': bm.group(3).strip()})
-    return result
+def _extract_state_buffs_v3(state):
+    """Read Schema v3 structured buffs directly from ir.view() or save_state dict (zero TXT regex).
+
+    Returns (actor_buffs_map, host_buffs_list, zone_buffs_list, expired_buffs_list).
+    """
+    st = state if isinstance(state, dict) else {}
+    raw_b = st.get('buffs') if isinstance(st.get('buffs'), dict) else {}
+    if 'actors' in raw_b and isinstance(raw_b.get('actors'), dict):
+        norm = save_store.normalize_buffs_state(raw_b)
+        actors = norm['actors']
+        host_b = list(st.get('host_buffs')) if isinstance(st.get('host_buffs'), list) else norm['host']
+        zone_b = list(st.get('zone_buffs')) if isinstance(st.get('zone_buffs'), list) else norm['zones']
+    else:
+        actors = {
+            h: [b for b in (raw_b.get(h) or []) if isinstance(b, dict) and b.get('name') and int(b.get('turns') or 0) > 0]
+            for h in save_store.HEROINES
+        }
+        host_b = [b for b in (st.get('host_buffs') or []) if isinstance(b, dict) and b.get('name') and int(b.get('turns') or 0) > 0]
+        zone_b = [b for b in (st.get('zone_buffs') or []) if isinstance(b, dict) and b.get('name') and int(b.get('turns') or 0) > 0]
+    expired_b = [e for e in (st.get('just_expired_buffs') or []) if isinstance(e, dict) and e.get('name')]
+    return actors, host_b, zone_b, expired_b
 
 
 def _heroine_affection_desc(name, aff):
@@ -1121,11 +1125,14 @@ def _heroine_passive_desc(lv_num, *, remote=False, char_name=''):
     )
 
 
-def _collect_view_passive_auras(state, cast_names, location=''):
-    """Collect active permanent passive auras (room aroma devices, delivered aura keepsakes, carried reusable aura tools) from ir.view()/effective_state."""
+def _collect_view_passive_auras(state, cast_names, location='', sub_location=None):
+    """Consume single-source passive auras from ir.view()['effective_auras'] or delegate to ic.collect_passive_aura_detail."""
     cast_set = {c for c in (cast_names or ()) if c in save_store.HEROINES}
-    w_sc = (state or {}).get('world') if isinstance((state or {}).get('world'), dict) else (state or {})
-    loc = str(location or (state or {}).get('location') or (w_sc or {}).get('location') or '')
+    st = state if isinstance(state, dict) else {}
+    w_sc = st.get('world') if isinstance(st.get('world'), dict) else st
+    loc = str(location or st.get('location') or w_sc.get('location') or '')
+    intl_sc = st.get('intimate') if isinstance(st.get('intimate'), dict) else (w_sc.get('intimate') if isinstance(w_sc.get('intimate'), dict) else {})
+    sub_loc = str(sub_location if sub_location is not None else (intl_sc.get('sub_location') or ''))
     levels = {}
     cues = []
     per_char = {}
@@ -1139,59 +1146,50 @@ def _collect_view_passive_auras(state, cast_names, location=''):
         if tag and tag not in per_char[who]:
             per_char[who].append(tag)
 
-    # 1. Room-deployed aroma devices
-    if loc:
-        for dep in list((w_sc or {}).get('deployed_items') or (state or {}).get('deployed_items') or []):
-            if not isinstance(dep, dict):
-                continue
-            if str(dep.get('location') or '') != loc:
-                continue
-            eff_dep = str(dep.get('system_effect') or '').strip()
-            if eff_dep != 'deploy_device:aroma':
-                continue
-            dname = str(dep.get('name') or '扩香装置').strip()
-            spot = str(dep.get('spot') or '').strip()
-            loc_tag = f'{loc}·{spot}' if spot else loc
-            cues.append(f"本室常驻扩香「{dname}」（安置于{loc_tag}，室内持续弥漫暗香，轻柔缓和戒备与感官拘谨）")
-            for h in sorted(cast_set):
-                _bump(h, 1, f"{dname}(同室扩香L1)")
+    eff_list = st.get('effective_auras') if isinstance(st.get('effective_auras'), list) else (
+        w_sc.get('effective_auras') if isinstance(w_sc.get('effective_auras'), list) else None
+    )
+    if eff_list is None:
+        synth_items = {
+            'active': list(w_sc.get('items') or st.get('items') or []),
+            'deployed': list(w_sc.get('deployed_items') or st.get('deployed_items') or []),
+            'delivered': list(w_sc.get('delivered_items') or st.get('delivered_items') or []),
+        }
+        synth_state = {
+            'items': synth_items,
+            'intimate': intl_sc,
+            'presence': st.get('presence') or w_sc.get('presence') or {},
+        }
+        detail = ic.collect_passive_aura_detail(
+            synth_state, active_cast=list(cast_set), location=loc, sub_location=sub_loc,
+        )
+        eff_list = detail['items']
 
-    # 2. Delivered permanent aura keepsakes (same wearable slot uses latest delivered only)
-    seen_wearable_slots = set()
-    for dit in list((w_sc or {}).get('delivered_items') or (state or {}).get('delivered_items') or []):
-        if not isinstance(dit, dict):
+    for it in eff_list:
+        if not isinstance(it, dict):
             continue
-        tgt = str(dit.get('target') or (dit.get('fields') or {}).get('使用对象') or '').strip()
-        if tgt not in cast_set:
-            continue
-        eff_d = str(dit.get('system_effect') or (dit.get('fields') or {}).get('系统效果') or '').strip()
-        ma = re.fullmatch(r'aura:([^:\r\n|]{2,12}):(L[1-2]):([^:\r\n|]{4,60})', eff_d)
-        if ma:
-            wslot = ic.wearable_aura_slot(dit)
-            if wslot:
-                slot_key = (tgt, wslot)
-                if slot_key in seen_wearable_slots:
-                    continue
-                seen_wearable_slots.add(slot_key)
-            alv = 2 if ma.group(2) == 'L2' else 1
-            dname = str(dit.get('name') or ma.group(1)).strip()
-            cues.append(f"{tgt}常置/随身「{dname}」（{ma.group(1)}：{ma.group(3)}）")
-            _bump(tgt, alv, f"{dname}(常置L{alv})")
-
-    # 3. Carried permanent aura reusable tools
-    for ait in list((w_sc or {}).get('items') or (state or {}).get('items') or []):
-        if not isinstance(ait, dict):
-            continue
-        if str(ait.get('usage_mode') or (ait.get('fields') or {}).get('使用模式') or '').strip() != 'reusable_tool':
-            continue
-        eff_a = str(ait.get('system_effect') or (ait.get('fields') or {}).get('系统效果') or '').strip()
-        ma = re.fullmatch(r'aura:([^:\r\n|]{2,12}):(L[1-2]):([^:\r\n|]{4,60})', eff_a)
-        if ma:
-            alv = 2 if ma.group(2) == 'L2' else 1
-            aname = str(ait.get('name') or ma.group(1)).strip()
-            cues.append(f"宿主随身「{aname}」（{ma.group(1)}：{ma.group(3)}）")
+        kind = str(it.get('kind') or '')
+        lv = max(1, min(2, int(it.get('level') or 1)))
+        name = str(it.get('name') or it.get('aura_name') or '').strip()
+        desc = str(it.get('desc') or '').strip()
+        lbl = str(it.get('label') or name).strip()
+        if kind == 'deployed_aroma':
+            spot = str(it.get('spot') or '').strip()
+            loc_tag = f'{loc}·{spot}' if (loc and spot) else (loc or spot)
+            cues.append(f"本室常驻扩香「{name}」（安置于{loc_tag}，室内持续弥漫暗香，轻柔缓和戒备与感官拘谨）")
             for h in sorted(cast_set):
-                _bump(h, alv, f"{aname}(随身L{alv})")
+                _bump(h, lv, lbl)
+        elif kind == 'delivered_aura':
+            tgt = str(it.get('target') or '').strip()
+            if tgt in cast_set:
+                aname = str(it.get('aura_name') or name).strip()
+                cues.append(f"{tgt}常置/随身「{name}」（{aname}：{desc}）")
+                _bump(tgt, lv, lbl)
+        elif kind == 'carried_aura':
+            aname = str(it.get('aura_name') or name).strip()
+            cues.append(f"宿主随身「{name}」（{aname}：{desc}）")
+            for h in sorted(cast_set):
+                _bump(h, lv, lbl)
 
     return levels, cues, per_char
 
@@ -1200,10 +1198,14 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
     """Translate raw panel stats into human psychological director guidance without RPG number leakage."""
     panels = (state or {}).get('panels', [])
     panel_map = _parse_panel_map(panels)
-    buff_map = _parse_buffs_inline(memory_text)
-    micro_map = rr._current_micro(memory_text) if (memory_text and '【当前激活微状态】' in memory_text) else {}
-    counters_map = rr._counters(memory_text) if memory_text else {}
-    intel_state = sp.parse_intel_block(memory_text)
+    buff_map, host_buffs, zone_buffs_raw, just_expired_buffs = _extract_state_buffs_v3(state)
+    micro_map = (state or {}).get('micro_states') if isinstance((state or {}).get('micro_states'), dict) else (
+        rr._current_micro(memory_text) if (memory_text and '【当前激活微状态】' in memory_text) else {}
+    )
+    counters_map = (state or {}).get('counters') if isinstance((state or {}).get('counters'), dict) else (
+        rr._counters(memory_text) if memory_text else {}
+    )
+    intel_state = (state or {}).get('intel') if isinstance((state or {}).get('intel'), dict) and 'held' in (state or {}).get('intel', {}) else sp.parse_intel_block(memory_text)
     intl = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
     mech = (state or {}).get('mechanics') if isinstance((state or {}).get('mechanics'), dict) else {}
     mind_map = (state or {}).get('npc_mind') if isinstance((state or {}).get('npc_mind'), dict) else {}
@@ -1278,6 +1280,31 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         biz_base = _biz_sense_desc(biz, has_leverage_plus=has_lev_plus_sc)
         biz_note = f'{biz_base}·深局棋手' if biz >= 80 else biz_base
         notes.append(f'宿主状态：{st_desc}{charm_part}，商战眼界[{biz_note}]{skill_clause}{extra}{phys_clause}。')
+        # 宿主随身常驻体能法则（host_vital / host_cap / host_endure）直出，消除主模型感知断层
+        host_laws_sc = list(((state or {}).get('progression') or {}).get('host_laws') or [])
+        if not host_laws_sc:
+            for ait_h in ((state or {}).get('items') or []):
+                if not isinstance(ait_h, dict):
+                    continue
+                eff_h = str(ait_h.get('system_effect') or (ait_h.get('fields') or {}).get('系统效果') or '').strip()
+                if save_store.is_host_law_effect(eff_h):
+                    host_laws_sc.append({
+                        'item_name': str(ait_h.get('name') or ''),
+                        'desc': humanize_item_effect(eff_h),
+                    })
+        if host_laws_sc:
+            law_bits = [
+                f"「{lw.get('item_name', '')}」（{_strip_buff_math_jargon(lw.get('desc', '')) or '随身恒息护持'}）"
+                for lw in host_laws_sc[:4] if isinstance(lw, dict) and lw.get('item_name')
+            ]
+            if law_bits:
+                notes.append('宿主随身常驻体能法则：' + '；'.join(law_bits) + '（已贴身自然护持，令你精力底盘与持久控场远超常人，严禁口播数值或机制词）。')
+        if host_buffs:
+            hb_bits = [
+                f"{b['name']}[{save_store.BUFF_DOMAIN_LABELS.get(b.get('domain', ''), '法则')}](剩{b['turns']}轮：{_strip_buff_math_jargon(b.get('effect', '')) or b.get('effect', '')})"
+                for b in host_buffs[:4]
+            ]
+            notes.append('宿主当前生效持续法则：' + '；'.join(hb_bits) + '（自然体现在行动底气与外线进展中，严禁口播回合数或机制词）。')
         # 商业嗅觉 60 / 80 / 100 阶前台剧情权力特权（仅达标时动态入包，不占低阶与 Zone 0 预算）
         priv_host_sc = str((intl or {}).get('privacy') or 'open_public')
         cast_host_sc = list((state or {}).get('cast') or [])
@@ -1316,12 +1343,36 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         elif lev_parts:
             notes.append(f'宿主商业牵制态势：{"；".join(lev_parts)}（仅自然化入气场，禁直呼机制词）。')
 
-    # 长期常置/随身/同室扩香器物氛围（仅在有匹配物件时入包，不占常态预算，并与后台张力判定同源）
+    # 长期常置/随身/同室扩香器物氛围 + 当前房间生效环境法则 + 本轮刚消退状态一次性过渡提示
+    cur_loc_brief = str((state or {}).get('location') or '')
+    cur_sub_brief = str((intl or {}).get('sub_location') or '')
     passive_aura_lv_map, aura_cues, _ = _collect_view_passive_auras(
-        state, (state or {}).get('cast') or (), (state or {}).get('location') or '',
+        state, (state or {}).get('cast') or (), cur_loc_brief, sub_location=cur_sub_brief,
     )
     if aura_cues:
         notes.append('长期常置/随身/室内器物氛围：' + '；'.join(aura_cues[:4]) + '（可自然轻带出其气息或感官余韵，严禁口播数值或机制词）。')
+    active_zones_here = [
+        z for z in zone_buffs_raw
+        if ic.zone_matches_scene(z, cur_loc_brief, cur_sub_brief)
+    ]
+    if active_zones_here:
+        zb_bits = [
+            f"{z['name']}[{save_store.BUFF_DOMAIN_LABELS.get(z.get('domain', ''), '环境')}](剩{z['turns']}轮：{_strip_buff_math_jargon(z.get('effect', '')) or z.get('effect', '')})"
+            for z in active_zones_here[:3]
+        ]
+        notes.append('当前房间生效环境法则：' + '；'.join(zb_bits) + '（仅笼罩当前房间，可自然体现空间隔绝/氛围变化，严禁口播回合数或机制词）。')
+    if just_expired_buffs:
+        cast_set_exp = set((state or {}).get('cast') or ())
+        rel_exp = [
+            eb for eb in just_expired_buffs
+            if eb.get('scope') in ('host', 'zone') or eb.get('target') in cast_set_exp
+        ][:4]
+        if rel_exp:
+            exp_bits = [
+                f"{(eb.get('target') or '现场')}的「{eb['name']}」({_strip_buff_math_jargon(eb.get('effect', '')) or '效果'})"
+                for eb in rel_exp
+            ]
+            notes.append('【本轮刚刚消退的状态（仅一次性过渡提示）】：' + '、'.join(exp_bits) + ' 已于上刻彻底散去，严禁继续按仍在生效状态书写，可自然承接余韵消退或声色/防线回归常态的转折。')
 
     def _int_stat(raw_val, default=0):
         m = re.match(r'-?\d+', str(raw_val or ''))
@@ -1450,7 +1501,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
 
         if char_buffs:
             b_desc = '、'.join(
-                f'{b["name"]}(剩{b["turns"]}轮:{_strip_buff_math_jargon(b["effect"]) or b["effect"]})'
+                f"{b['name']}[{save_store.BUFF_DOMAIN_LABELS.get(b.get('domain', ''), '状态')}](剩{b['turns']}轮:{_strip_buff_math_jargon(b.get('effect', '')) or b.get('effect', '')})"
                 for b in char_buffs
             )
             flags.append('生效持久化状态：' + b_desc)
@@ -2645,12 +2696,21 @@ def humanize_item_effect(raw_eff):
         _delta, _lv_s, _lv_i, desc = vit_p
         return f'常驻宿主法则（气力扩容与恒息续航）：{desc}'
     if s.startswith('buff:'):
-        parsed = sp._parse_buff_effect(s)
-        if parsed:
-            bname, bturns, blevel, bdesc_raw = parsed
-            bdesc = _strip_buff_math_jargon(bdesc_raw) or '感官与氛围升温'
-            lv_prefix = {'L1': '轻度氛围·', 'L2': '进阶催化·', 'L3': '强效催化·'}.get(blevel, '')
-            return f'持续{bturns}轮「{lv_prefix}{bname}」：{bdesc}'
+        pb = sp.parse_buff_effect_v3(s)
+        if pb:
+            bdesc = _strip_buff_math_jargon(pb['desc']) or '持续状态生效'
+            dom = pb['domain']
+            if dom == 'sensual':
+                lv_prefix = {'L1': '轻度氛围·', 'L2': '进阶催化·', 'L3': '强效催化·'}.get(pb['tier'], '')
+            else:
+                lv_prefix = {
+                    'medical': '医疗舒缓·',
+                    'stealth': '隐蔽法则·',
+                    'proxy': '代行法则·',
+                    'mental': '醒神专注·',
+                    'physiology': '生理锁定·',
+                }.get(dom, '')
+            return f"持续{pb['turns']}轮「{lv_prefix}{pb['name']}」：{bdesc}"
         return _strip_buff_math_jargon(s)
     if s == 'deploy_device:camera_pro':
         return '抗反窃听加密广角实时画面回传'
@@ -3421,9 +3481,13 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         and isinstance(operation_context.get('detail'), dict)
         and operation_context['detail'].get('kind') in _item_op_codes_z2
     )
-    if held_view and not _has_explicit_item_op and not find_mentioned_items(turn_probe_text, held_view):
+    _non_passive_held = [
+        it for it in held_view
+        if not str(it.get('effect') or '').startswith('常驻宿主法则')
+    ]
+    if _non_passive_held and not _has_explicit_item_op and not find_mentioned_items(turn_probe_text, held_view):
         delta['held_items_guard'] = (
-            '【随身道具静置红线】held_items 中的道具当前全部静置在你的随身口袋/包内。'
+            '【随身道具静置红线】除已贴身自然生效的常驻宿主法则器物外，held_items 中的其余道具当前全部静置在你的随身口袋/包内。'
             '本轮未在 operation_context 下达道具操作且 player_input 未点名使用/赠予/布控，'
             '严禁擅自掏出、拧开、倒抹、递出、点亮或提前推进到道具使用阶段，也严禁把背包里的发夹/书签/名片夹等凭空安到NPC身上；'
             '若觉得后续顺手可用，只允许写进段末 ---DECISION--- 选项供玩家决定。'
@@ -3732,11 +3796,12 @@ def _compact_intimate_for_settlement(intl, cast):
 
 
 def _compact_items_for_settlement(items, text, operation_context):
-    """Keep full item fields for referenced items; emit compact stubs with giftable & short hint for untouched inventory."""
+    """Keep full item fields for referenced items; emit ultra-compact stubs for untouched inventory (slashes Stage 2 payload)."""
     if not items:
         return []
     op_blob = json.dumps(operation_context or {}, ensure_ascii=False) if operation_context else ''
     haystack = f'{text or ""}\n{op_blob}'
+    slim_mode = len(items) > 6
     out = []
     for it in items:
         if not isinstance(it, dict):
@@ -3748,17 +3813,19 @@ def _compact_items_for_settlement(items, text, operation_context):
         else:
             f = it.get('fields') or {}
             giftable = bool(it.get('giftable', f.get('可赠予', '是') != '否'))
-            short_desc = str(f.get('描述') or it.get('desc') or it.get('description') or '').strip()[:24]
             stub = {
                 'id': iid,
                 'name': iname,
                 'qty': it.get('quantity', 1),
                 'usage_mode': it.get('usage_mode', ''),
                 'giftable': giftable,
-                'status': f.get('当前状态', ''),
             }
-            if short_desc:
-                stub['hint'] = short_desc
+            if not slim_mode:
+                short_desc = str(f.get('描述') or it.get('desc') or it.get('description') or '').strip()[:24]
+                if f.get('当前状态'):
+                    stub['status'] = f.get('当前状态', '')
+                if short_desc:
+                    stub['hint'] = short_desc
             out.append(stub)
     return out
 
@@ -3823,7 +3890,7 @@ def _build_free_text_item_hint(text, state, operation_context, preview_cost):
 
 
 def _format_anchors_compact_lossless(anchors):
-    """Encode active anchors as lossless single-line records preserving known_by privacy scope."""
+    """Encode projected active anchors as single-line records preserving known_by scope & topic_key."""
     out = []
     for a in anchors or ():
         if isinstance(a, dict):
@@ -3835,7 +3902,9 @@ def _format_anchors_compact_lossless(anchors):
                     scope_tag = '|私密'
                 elif len(others) < 4:
                     scope_tag = '|知情:' + ','.join(others)
-            out.append(f"{a.get('id', '')}|{a.get('kind', '')}|D{a.get('day', 1)}|★{a.get('importance', 3)}{scope_tag}|{a.get('text', '')}")
+            tk = str(a.get('topic_key') or '').strip()
+            tk_tag = f'|主题:{tk}' if tk else ''
+            out.append(f"{a.get('id', '')}|{a.get('kind', '')}|D{a.get('day', 1)}|★{a.get('importance', 3)}{scope_tag}{tk_tag}|{a.get('text', '')}")
         elif isinstance(a, str) and a:
             out.append(a)
     return out
@@ -3884,7 +3953,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     channels_enum_json = json.dumps(channels_enum, ensure_ascii=False, separators=(',', ':'))
 
     sys_cache_key = (
-        'settlement_sys_base_v4',
+        'settlement_sys_base_v5',
         channels_enum_json,
         _stat_sig(root_p / 'txt文件/事件注册表.json'),
         _stat_sig(root_p / 'txt文件/知识库/系统标签类.json'),
@@ -3905,13 +3974,13 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '"sleep":{"kind":"none|collapse|interrupted|overnight","start":{"day":正整数,"time":"HH:MM"}或"HH:MM"或空串,"evidence":"正文子串或空串"},"task":""或6键对象,"items":[]},'
             '"quality_flags":[]}\n'
             '硬性规则：\n'
-            '1. 空值约定：无operation/handoff/task/sleep.start/免费SYSTEM的conditions/无NPC的conditions.npc均写""，不得省略键。\n'
-            '2. 分类与费用：遵循context.resolution_policy；fixed_option原样返回required_category禁重判：'
-            '日常态(intimate_mode=false)A/B禁C烈度_*；亲密态(intimate_mode=true)A仍禁C烈度_*，B按正文允许C烈度_轻度/中度（深度/重度仍须C档）。'
+            '1. 空值：无operation/handoff/task/sleep.start/SYSTEM的conditions/无NPC的conditions.npc均写""，不得省略键。\n'
+            '2. 分类：遵循resolution_policy；fixed_option原样返required_category禁重判：'
+            '日常态(intimate_mode=false)A/B禁C烈度_*；亲密态A仍禁C烈度_*，B按正文允C烈度_轻/中度（深/重仍须C）。'
             'custom按实际判A/B/C；system固定SYSTEM。严禁口算数值。\n'
             '3. 事件与依据：events含group/target/tags/evidence（group限白名单6英文组名禁填中文标签；tags仅白名单原名）；'
             'evidence须为foreground_messages某条text逐字子串（含｛表层｜潜台词｝可引原串或表层，禁改字/引decision；kind=="thought"仅佐证心理变化，禁作公开表态/目击/vigilance/sleep/intel/items/body_acts或阻止侵犯_成功外显依据）；'
-            'host_events的target固定"系统宿主"（优雅掌控_魅力精进每场景限1次）；'
+            'host_events的target固定"系统宿主"（严禁填女主名；优雅掌控_魅力精进每场景限1次）；'
             'vigilance_events的target限被监视者("沈知韫"/"苏婉青"/"徐念薇"/"徐志北")禁填"徐承邺"；无警惕变化省略；'
             'shame/depravity/ds/affection禁填徐承邺（死亡查岗_沉沦期填在场女主）；inspect_deployed允对remote_cast结算自慰_暗中纾解/堕落_私密自渎/意外撞破_私密自渎，余target须在场。目标体力<=15且无括号强行授权禁C烈度_深度/重度。SYSTEM禁附事件/任务/物品。'
             '「首次」「深度操控_首次」「内射_首次核爆」「同质化免疫_回合2/3」「小憩单日限次」「失眠防叠加」「状态_空耗惩罚」「生理_危险期」均由后端派生拦截，只标基础事件。'
@@ -3931,13 +4000,13 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             'breakout_triggered仅在触发破局时填精确键名("破局_日常冗余"/"破局_模式重复"/"破局_社交淤积"/"破局_张力淤积")否则[]；SYSTEM写""。\n'
             '5. clock：单调向前，首次第1天初始化；sleep.kind=overnight须连续>=6h跨夜至05:00~12:59且含正文evidence。\n'
             '6. memory：{"fact":"<=160字新因果或空串","anchor_ops":[],"chronicle_digest":""}。'
-            'fact仅记有长期因果价值的新事实（禁换行、不复述pending_facts）；'
-            'anchor_ops（<=3条，对照带私密/知情标的active_anchors维护，无变化[]）：'
-            '{"op":"add","kind":"promise|milestone|secret|clue|relationship","importance":1-5,"text":"<=100字","private_host":false,"known_by":["可选知情角色"]} / '
-            '{"op":"update","id":"A-号","text":"<=100字"} / {"op":"resolve","id":"A-号","note":"<=40字"}（仅宿主暗谋设private_host:true；在场共历/共签/当面拒收或陈述必保留当事人在known_by或省略自动继承）；'
-            'chronicle_digest仅在含chronicle_archive_request时填{"public":"<=260字","views":{"角色":"<=140字"}}，禁将私密混入public或泄K01(见全员基准)。\n'
-            '7. operation：requested非空且未拒则原样返回（拒写""并在handoff说明）；requested空但含free_text_item_hint且正文确已动用时按hint补发；均无时一律写""（正文误写动用背包道具禁补发，仅记quality_flags:"premature_item_use:<名>"，禁填档位字母）。同(group,target)禁报重复标签。\n'
-            '8. checks：intent/knowledge/action/pace 四条具体单行依据，禁“已读取/通过/同上”。\n'
+            'fact记长期因果（禁换行、不复述pending_facts）；'
+            'anchor_ops（<=3条，仅跨幕持久约定/线索/秘密/质变，禁逐拍建milestone、常规imp<=3，无变化[]）：'
+            '{"op":"add|supersede","kind":"promise|milestone|secret|clue|relationship","importance":1-5,"topic_key":"主题","keywords":["2~4词"],"replaces":["旧A"],"text":"<=100字","private_host":false,"known_by":["知情人"]} / '
+            '{"op":"update","id":"A-号","text":"<=100字"} / {"op":"share","ids":["A-号"],"add_known_by":["知情人"]} / {"op":"resolve","id":"A-号","note":"<=40字"}（仅暗谋private_host:true；共历留当事人或省略自动继承）；'
+            'chronicle_digest仅含chronicle_archive_request填{"public":"<=260字","views":{"角色":"<=140字"}}，禁泄密或K01。\n'
+            '7. operation：requested非空未拒原样返回（拒写""在handoff说明）；空但含free_text_item_hint且正文确动用按hint补发；均无写""（正文误写动用禁补发，记quality_flags:"premature_item_use:<名>"）。同(group,target)禁重复标签。\n'
+            '8. checks：禁增basis等未知键，仅intent/knowledge/action/pace四条单行依据，禁“已读取/通过/同上”。\n'
             '9. quality_flags：无问题[]；违括号显形/未授权反派滤镜/擅自代做重大决定或物理升级/选项同质化(对照prev_turn_brief.prev_options记"option_stagnation")简列（按context.protagonist_style核对：natural允2～4来回口语与1～3条[T:徐志北]，faithful≤5句，silent禁[D:徐志北]；连带动作/生理反应及对母占有念头不算代打或反派滤镜）；'
             '明显OOC对照persona_anchors记"persona_ooc:<角色>:<≤24字>"（严重崩坏、辈分倒置、或公事/日常中强人设降智成无能依附者/高好感女主台词彻底失去个人棱角趋同时必记；自然口语/反撩/[T:]心声及stage2/3纯粹私密亲密失守属正常勿误报）；'
             '暗线穿帮对照unlocked_secrets（INTEL-001=深圳走账/沈,INTEL-002=眼线/苏,INTEL-003=并购漏洞/承邺,SECRET-XNW-PAINTING=蒙布旧画/念薇）记"secret_premature_leak:<角色>:<≤24字>"（知情者自身[T:]不算穿帮）。\n'
@@ -3945,14 +4014,14 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '据task_whitelist_current续接1新任务入resolution.task：'
             '{"title":"短标题","target":"系统宿主|沈知韫|徐念薇|苏婉青","attr":"宿主限积分/经验值/商业嗅觉/体力，女主仅好感","value":大于当前且不超task_caps正整数,"tier":"small|medium|large","item_name":"2~10字实物名词","item_desc":"10~40字外观说明"}；否则""。禁凑任务。'
             '无资格禁add，无requested与hint禁consume/archive，无正文依据items写[]；有依据填{"entry":{"name":"名","action":"add|consume|archive",...},"evidence":"正文子串"}。\n'
-            '11. 商业情报亮牌：仅正文明确亮牌动用held_intel时填resolution.intel_used={"id":"INTEL-00X","target":"合法对象","evidence":"正文子串"}，否则省略或""。\n'
-            '12. 活体世界回响（可选）：仅action填resolution.director_echo（无变化省略/""）：'
+            '11. 商业情报：正文明确亮牌动用held_intel时填resolution.intel_used={"id":"INTEL-00X","target":"合法对象","evidence":"正文子串"}，否则省略或""。\n'
+            '12. 活体世界回响：仅action填resolution.director_echo（无变化省略/""）：'
             '{"new_thread":{"who":["名"],"topic":"<=28字","tension":"soft|hard"}或"","close_thread":"编号或""","clock_nudges":{"CLK_XXX":1或-1}或{},"used_channel":"媒介或\\"\\"","mind_updates":{"在场角色":{"mood":"<=32字","preoccupation":"<=36字","impression":"<=36字"}}}；'
             f'channels_enum={channels_enum_json}；mind_updates禁泄未解锁绝密或K01。\n'
-            '13. 段末抉择兜底：foreground_decision_missing为false时省略fallback_decision；true时补{"prompt":"<=300字","options":[{"id":"A","text":"<=500字"},{"id":"B","text":"<=500字"},{"id":"C","text":"<=500字"}]}。\n'
-            '14. resolution.scene_state（可选，无变化省略/""）：仅隐私/子区/衣着/痕迹/女主暗流/部位开发/释放/贴身衣物/【商城定制】/赠礼拒收/画室旧画揭破或进出亲密态时填：'
-            '{"intimate_active":bool,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["房内同席"],"attire_updates":{"女主":{"outfit":"名或default","state":"neat|disheveled(滑肩/散乱)|half_undressed(明确褪衣)|wet|torn"}},"trace_adds":{"女主":[{"kind":"吻痕|指印|潮红|发丝凌乱","desc":"<=60字","turns":4,"visible":true}]},"inter_heroine_deltas":{"A->B":1或-1},"body_acts":{"女主":["oral|hand|chest|foot|core"]},"host_release":true,"gift_rejected":false,"npc_moves":{"场外角色":{"location":"徐家主宅|公司|大学|工作室|市中心顶层公寓","reason":"<=40字"}},"keepsake_adds":[{"owner":"女主","name":"名","kind":"panties|stockings|bra|nightwear|accessory","method":"stolen|taken_intimate|gifted","condition":"fresh_warm|stained_damp|faded","desc":"<=60字"}],"keepsake_updates":[{"id":"KS-号","owner_aware":true,"condition":"stained_damp"}],"shop_adds":[{"name":"名","grade":"T1-T4","category":"sensual|covert|daily","usage_mode":"gift|consumable_target|reusable_tool|deployable_device","price":4-180,"pack_qty":1-3,"desc":"说明","system_effect":""或"buff:名:1-3:L1-L3:效"或"deploy_device:camera|camera_pro|audio|aroma","preferred_by":["可选偏好女主"],"max_per_save":1-5}],"unlock_secrets":["SECRET-XNW-PAINTING"]}'
-            '（子键均可选；npc_moves仅正文借来电/消息交代场外角色临时改地时填，禁瞬移同场；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true生成且避重名；念薇在场揭破旧画/画展填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n'
+            '13. 抉择兜底：foreground_decision_missing为false省略fallback_decision；true补{"prompt":"<=300字","options":[{"id":"A","text":"<=500字"},{"id":"B","text":"<=500字"},{"id":"C","text":"<=500字"}]}。\n'
+            '14. resolution.scene_state（无变化省略/""）：仅隐私/子区/衣着/痕迹/女主暗流/部位开发/释放/贴身衣物/【商城定制】/赠礼拒收/画室旧画揭破或进出亲密态时填：'
+            '{"intimate_active":bool,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["房内同席"],"attire_updates":{"女主":{"outfit":"名或default","state":"neat|disheveled(滑肩/散乱)|half_undressed(明确褪衣)|wet|torn"}},"trace_adds":{"女主":[{"kind":"吻痕|指印|潮红|发丝凌乱","desc":"<=60字","turns":4,"visible":true}]},"inter_heroine_deltas":{"A->B":1或-1},"body_acts":{"女主":["oral|hand|chest|foot|core"]},"host_release":true,"gift_rejected":false,"npc_moves":{"场外角色":{"location":"徐家主宅|公司|大学|工作室|市中心顶层公寓","reason":"<=40字"}},"keepsake_adds":[{"owner":"女主","name":"名","kind":"panties|stockings|bra|nightwear|accessory","method":"stolen|taken_intimate|gifted","condition":"fresh_warm|stained_damp|faded","desc":"<=60字"}],"keepsake_updates":[{"id":"KS-号","owner_aware":true,"condition":"stained_damp"}],"shop_adds":[{"name":"名","grade":"T1-T4","category":"sensual|covert|daily","usage_mode":"gift|consumable_target|reusable_tool|deployable_device","price":4-180,"pack_qty":1-3,"desc":"说明","system_effect":""或"buff:名:1-4:L1|L2|L3:domain:scope:效"或"aura:名:L1|L2:效"或"deploy_device:camera|camera_pro|audio|aroma","preferred_by":["可选偏好女主"],"max_per_save":1-5}],"unlock_secrets":["SECRET-XNW-PAINTING"]}'
+            '（均可选；npc_moves仅正文借来电/消息交代场外角色改地时填，禁瞬移同场；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true生成且避重名；念薇在场揭破旧画/画展填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n'
             '15. 全员基准：志北20生子(K01亡夫遗嘱唯一合法继承人,仅母子知)/知韫40生母(主宅)/承邺25养兄/婉青24大嫂(公寓)/念薇23二姐(工作室,长3岁禁称妹妹);选项A日常2/B接触5/C主动8。\n\n'
             '【合法事件标签白名单】\n'
             + json.dumps(catalog, ensure_ascii=False, separators=(',', ':'))
@@ -4080,11 +4149,25 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         if pub_hot:
             vig_brief_s2['hot'] = pub_hot
 
-    buff_map_s2 = _parse_buffs_inline(memory_text)
-    _, _, passive_aura_s2 = _collect_view_passive_auras(state, cast_s2, (state or {}).get('location') or '')
+    buff_map_s2, host_buffs_s2, zone_buffs_s2, _ = _extract_state_buffs_v3(state)
+    loc_s2 = str((state or {}).get('location') or '')
+    sub_loc_s2 = str(((state or {}).get('intimate') or {}).get('sub_location') or '')
+    _, _, passive_aura_s2 = _collect_view_passive_auras(state, cast_s2, loc_s2, sub_location=sub_loc_s2)
     active_buffs_s2 = {}
+    if host_buffs_s2:
+        active_buffs_s2['系统宿主'] = [
+            f"{b['name']}[{b.get('domain', 'proxy')}](剩{b['turns']}轮)" for b in host_buffs_s2
+        ]
+    zones_here_s2 = [z for z in zone_buffs_s2 if ic.zone_matches_scene(z, loc_s2, sub_loc_s2)]
+    if zones_here_s2:
+        active_buffs_s2['房间环境'] = [
+            f"{z['name']}[{z.get('domain', 'stealth')}](剩{z['turns']}轮)" for z in zones_here_s2
+        ]
     for cname in cast_s2:
-        entries = [f"{b['name']}(剩{b['turns']}轮)" for b in (buff_map_s2.get(cname) or [])]
+        entries = [
+            f"{b['name']}[{b.get('domain', 'sensual')}](剩{b['turns']}轮)"
+            for b in (buff_map_s2.get(cname) or [])
+        ]
         entries.extend(passive_aura_s2.get(cname) or [])
         if entries:
             active_buffs_s2[cname] = entries
@@ -4098,7 +4181,9 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         )
     ]
     prev_turn_brief = _build_prev_turn_brief(history)
-    counters_s2 = rr._counters(memory_text) if memory_text else {}
+    counters_s2 = (state or {}).get('counters') if isinstance((state or {}).get('counters'), dict) else (
+        rr._counters(memory_text) if memory_text else {}
+    )
     breakout_status_s2 = {
         k: int(v) for k, v in counters_s2.items()
         if (k.startswith('破局_') or k.startswith('冷却_破局')) and int(v or 0) > 0

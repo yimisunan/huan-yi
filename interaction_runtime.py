@@ -707,7 +707,19 @@ def view(store, files=None):
             interaction_meta['last_sequence'] = rt_meta['last_sequence']
         if rt_meta.get('last_segment_id'):
             interaction_meta['segment_id'] = rt_meta['last_segment_id']
-    parsed_buffs = engine.parse_persistent_buffs(memory)
+    buffs_v3 = save_store.normalize_buffs_state(bundle_state.get('buffs'))
+    parsed_buffs = buffs_v3['actors']
+    host_buffs = list(buffs_v3['host'])
+    sub_loc_now = str((intl_snap or {}).get('sub_location') or '')
+    zone_buffs = [
+        z for z in buffs_v3['zones']
+        if engine.zone_matches_scene(z, location, sub_loc_now)
+    ]
+    just_expired_buffs = list(bundle_state.get('just_expired_buffs') or [])
+    aura_detail_v = engine.collect_passive_aura_detail(
+        bundle_state, active_cast=cast, location=location, sub_location=sub_loc_now,
+    )
+    aura_map_v = aura_detail_v['levels']
     cur_day = int(((runtime or {}).get('clock') or {}).get('day') or ((bundle_state.get('runtime') or {}).get('clock') or {}).get('day') or 1)
     mech = bundle_state.get('mechanics') or {}
     latent_map = mech.get('pregnancy_latent_until') or {}
@@ -725,7 +737,7 @@ def view(store, files=None):
         c_phase = engine.determine_cycle_phase(hname, cur_day)
         fl_turns = 0
         for bitem in (parsed_buffs.get(hname) or []):
-            if isinstance(bitem, dict) and '持续_体液锁定' in str(bitem.get('name', '')):
+            if isinstance(bitem, dict) and ('持续_体液锁定' in str(bitem.get('name', '')) or bitem.get('domain') == 'physiology'):
                 fl_turns = int(bitem.get('turns', 0) or 0)
                 break
         physiology[hname] = {
@@ -746,7 +758,6 @@ def view(store, files=None):
     social_insight_hints = {}
     if 'social_insight' in set(mech.get('host_skills') or []):
         priv_v = str((intl_snap or {}).get('privacy') or 'open_public')
-        aura_map_v, _ = engine.collect_passive_aura_map(bundle_state, active_cast=cast, location=location)
         for hn in save_store.HEROINES:
             hp_v = (bundle_state.get('panels') or {}).get(hn) or {}
             mind_v = (bundle_state.get('npc_mind') or {}).get(hn) or {}
@@ -799,7 +810,12 @@ def view(store, files=None):
                 'actions': dict(save_store.KEEPSAKE_ACTION_LABELS),
             },
             'buffs': parsed_buffs,
-            'micro_states': parse_micro_states(memory),
+            'host_buffs': host_buffs,
+            'zone_buffs': zone_buffs,
+            'just_expired_buffs': just_expired_buffs,
+            'effective_auras': aura_detail_v['items'],
+            'suspended_auras': aura_detail_v['suspended'],
+            'micro_states': rr._current_micro(bundle_state),
             'npc_mind': {
                 k: {'resentment': int((v or {}).get('resentment') or 0)}
                 for k, v in (bundle_state.get('npc_mind') or {}).items()
@@ -1707,10 +1723,11 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
             import injection_core as ic_mod
             hp = (bundle_state.get('panels') or {}).get(recipient) or {}
             mind = (bundle_state.get('npc_mind') or {}).get(recipient) or {}
-            buffs_map = (bundle_state.get('buffs') or {}).get(recipient) or []
+            buffs_map = (((bundle_state.get('buffs') or {}).get('actors') or {}).get(recipient)) or []
             p_loc_op = str((((bundle_state.get('presence') or {}).get('徐志北') or {}).get('location')) or '')
+            sub_loc_op = str(((bundle_state.get('intimate') or {}).get('sub_location')) or '')
             aura_map_op, _ = ic_mod.collect_passive_aura_map(
-                bundle_state, active_cast=[recipient], location=p_loc_op,
+                bundle_state, active_cast=[recipient], location=p_loc_op, sub_location=sub_loc_op,
             )
             has_sens_op = ic_mod._sensual_buff_level(buffs_map, aroma_active=aura_map_op.get(recipient, 0)) >= 1
             tp = ic_mod.compute_tension_profile(
@@ -2323,11 +2340,38 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             'scene_active': False, 'session_beats': 0, 'privacy': 'open_public',
             'sub_location': '', 'present_actors': [], 'noise_risk': 0,
         })
+    eff_loc_v2 = scenario.get('location', live_state['location'])
+    eff_cast_v2 = scenario.get('cast', live_state['cast'])
+    eff_sub_v2 = str(eff_intl_v2.get('sub_location') or '')
+    eff_zone_buffs_v2 = live_state.get('zone_buffs', [])
+    eff_auras_v2 = live_state.get('effective_auras', [])
+    eff_susp_auras_v2 = live_state.get('suspended_auras', [])
+    if (
+        eff_loc_v2 != live_state['location']
+        or eff_cast_v2 != live_state['cast']
+        or eff_sub_v2 != str((live_state.get('intimate') or {}).get('sub_location') or '')
+    ):
+        ic_v2 = rr._engine(story.root, story.root)
+        st_for_eff = copy.deepcopy(bundle_state)
+        st_for_eff['intimate'] = copy.deepcopy(eff_intl_v2)
+        aura_det_eff = ic_v2.collect_passive_aura_detail(
+            st_for_eff, active_cast=eff_cast_v2, location=eff_loc_v2, sub_location=eff_sub_v2,
+        )
+        eff_auras_v2 = aura_det_eff['items']
+        eff_susp_auras_v2 = aura_det_eff['suspended']
+        eff_zone_buffs_v2 = [
+            z for z in (save_store.normalize_buffs_state(bundle_state.get('buffs'))['zones'])
+            if ic_v2.zone_matches_scene(z, eff_loc_v2, eff_sub_v2)
+        ]
     effective_state = {
         **live_state,
-        'location': scenario.get('location', live_state['location']),
-        'cast': scenario.get('cast', live_state['cast']),
+        'location': eff_loc_v2,
+        'cast': eff_cast_v2,
         'intimate': eff_intl_v2,
+        'zone_buffs': eff_zone_buffs_v2,
+        'effective_auras': eff_auras_v2,
+        'suspended_auras': eff_susp_auras_v2,
+        'counters': copy.deepcopy(bundle_state.get('counters') or {}),
         'remote_vitals_targets': list(scenario.get('remote_vitals_targets') or []),
         'mechanics': copy.deepcopy(bundle_state.get('mechanics') or {}),
         'npc_mind': copy.deepcopy(bundle_state.get('npc_mind') or save_store.default_npc_mind()),
@@ -2438,7 +2482,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         if isinstance(raw_chook, str) and raw_chook.strip() else ''
     )
     is_action_turn = (not charged or (packet_data.get('cost_preview') or {}).get('kind') == 'action')
-    pending_echoes = sp.parse_shop_echo_block(memory_text)['echoes'] if is_action_turn else []
+    pending_echoes = list(((bundle_state.get('shop') or {}).get('echoes') or [])) if is_action_turn else []
     breakout_hint = sc.compile_breakout_hint(memory_text) if is_action_turn else None
     intel_catalog = sp.load_intel_catalog(story.root, optional=True)
     stage1_supplements = () if protocol_mode == 'dual_stream_v2' else supplements

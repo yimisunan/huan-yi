@@ -142,13 +142,6 @@ def _render_event_table(group, include_parameters=True):
     return '\n'.join(lines)
 
 
-_SENSUAL_BUFF_RE = re.compile(
-    r'温热精油|暖香微醺|微醺燥热|感官放大|丝绒支配|夜阑沉沦|深渊感官锁|精油|香薰|催情|微醺|燥热|酥麻|情趣|暖香|迷情|束缚|催化|升温'
-)
-_SENSUAL_BUFF_L3_RE = re.compile(r'\[L3\]|夜阑沉沦|深渊感官锁')
-_SENSUAL_BUFF_L2_RE = re.compile(r'\[L2\]|感官放大|微醺燥热|丝绒支配')
-
-
 _PASSIVE_AURA_EFF_RE = re.compile(r'^aura:([^:\r\n|]{2,12}):(L[1-2]):([^:\r\n|]{4,60})$')
 
 
@@ -171,9 +164,58 @@ _WEARABLE_AURA_SLOTS = (
     ('panties', re.compile(r'内裤|底裤|胖次|蕾丝裤|丁字裤|三角裤')),
     ('stockings', re.compile(r'丝袜|黑丝|白丝|肉丝|过膝袜|长筒袜|连裤袜|吊带袜')),
     ('bra', re.compile(r'文胸|胸罩|抹胸|内衣套装|蕾丝内衣')),
+    ('waist', re.compile(r'腰封|束腰|腰带')),
     ('nightwear', re.compile(r'睡裙|睡衣|吊带裙|真丝裙|居家裙')),
     ('shoes', re.compile(r'高跟鞋|拖鞋|凉拖|单鞋|尖头鞋')),
 )
+
+_ROOM_TOKENS = (
+    '书房', '主卧', '次卧', '卧室', '客厅', '餐厅', '餐桌', '厨房',
+    '浴室', '卫生间', '洗手间', '阳台', '衣帽间', '玄关',
+    '办公室', '会议室', '偏厅', '休息室', '茶室', '画室', '连廊', '走廊',
+)
+_ENCLOSED_PRIVATE_ROOMS = frozenset({'书房', '主卧', '次卧', '卧室', '浴室', '卫生间', '洗手间', '衣帽间', '休息室', '偏厅'})
+
+
+def _extract_room_tokens(text):
+    raw = str(text or '').strip()
+    if not raw:
+        return set()
+    return {tok for tok in _ROOM_TOKENS if tok in raw}
+
+
+def spot_matches_sub_location(spot, sub_location):
+    """Return True when a room-level spot matches current sub_location (prevents aroma/zone leaking across rooms)."""
+    sp_txt = str(spot or '').strip()
+    sub_txt = str(sub_location or '').strip()
+    if not sp_txt or sp_txt in ('隐蔽角落', '室内', '主区', '无'):
+        return True
+    sp_rooms = _extract_room_tokens(sp_txt)
+    sub_rooms = _extract_room_tokens(sub_txt)
+    if sp_rooms and sub_rooms:
+        if sp_rooms & sub_rooms:
+            return True
+        if ('主卧' in sp_rooms and '卧室' in sub_rooms) or ('卧室' in sp_rooms and '主卧' in sub_rooms):
+            return True
+        return False
+    if sp_rooms and not sub_rooms:
+        if sp_rooms & _ENCLOSED_PRIVATE_ROOMS:
+            return False
+        return True
+    if sub_txt and (sp_txt in sub_txt or sub_txt in sp_txt):
+        return True
+    return True
+
+
+def zone_matches_scene(zone_buff, location='', sub_location=''):
+    """Check whether a zone buff applies to the current (location, sub_location)."""
+    if not isinstance(zone_buff, dict):
+        return False
+    z_loc = str(zone_buff.get('location') or '').strip()
+    cur_loc = str(location or '').strip()
+    if z_loc and cur_loc and z_loc != cur_loc:
+        return False
+    return spot_matches_sub_location(zone_buff.get('sub_location') or '', sub_location)
 
 
 def wearable_aura_slot(item):
@@ -189,11 +231,27 @@ def wearable_aura_slot(item):
     return ''
 
 
-def collect_passive_aura_map(state, *, active_cast=None, location=None):
-    """Collect permanent passive aura levels (1..2) & notes per in-room heroine from deployed aroma devices, delivered aura keepsakes, and carried reusable aura tools."""
+def _wearable_aura_suspended_reason(slot, attire_state):
+    """Suspend wearable aura items when the heroine's attire state indicates the garment is removed."""
+    st = str(attire_state or 'neat').strip()
+    if not slot:
+        return ''
+    if st == 'nude':
+        return '已褪尽衣物，穿戴光环暂歇'
+    if st == 'half_undressed' and slot == 'nightwear':
+        return '外层睡裙已褪，外衣光环暂歇'
+    return ''
+
+
+def collect_passive_aura_detail(state, *, active_cast=None, location=None, sub_location=None):
+    """Single-source evaluator for permanent passive auras (room aroma devices with spot check,
+    delivered aura keepsakes with wearable-slot exclusivity + attire suspension, and carried reusable aura tools)."""
     st = state if isinstance(state, dict) else {}
     items = st.get('items') if isinstance(st.get('items'), dict) else {}
+    intl = st.get('intimate') if isinstance(st.get('intimate'), dict) else {}
+    attire_map = intl.get('attire') if isinstance(intl.get('attire'), dict) else {}
     player_loc = str(location or ((st.get('presence') or {}).get('徐志北') or {}).get('location') or '')
+    cur_sub_loc = str(sub_location if sub_location is not None else (intl.get('sub_location') or ''))
     heroine_cast = [c for c in (active_cast or ()) if c in save_store.HEROINES]
     candidates = heroine_cast or [
         h for h in save_store.HEROINES
@@ -201,6 +259,8 @@ def collect_passive_aura_map(state, *, active_cast=None, location=None):
     ]
     levels = {}
     sources = {}
+    effective_items = []
+    suspended_items = []
 
     def _bump(who, lv, label):
         if who not in candidates:
@@ -211,7 +271,7 @@ def collect_passive_aura_map(state, *, active_cast=None, location=None):
         if label and label not in sources[who]:
             sources[who].append(label)
 
-    # 1. Room-deployed aroma devices -> L1 for everyone in room
+    # 1. Room-deployed aroma devices -> L1 only when both location and spot/sub_location match
     if player_loc:
         for d in (items.get('deployed') or ()):
             if (
@@ -219,11 +279,36 @@ def collect_passive_aura_map(state, *, active_cast=None, location=None):
                 and d.get('location') == player_loc
                 and str(d.get('system_effect') or '').strip() == 'deploy_device:aroma'
             ):
+                spot = str(d.get('spot') or '').strip()
                 dname = str(d.get('name') or '扩香装置').strip()
+                if not spot_matches_sub_location(spot, cur_sub_loc):
+                    suspended_items.append({
+                        'kind': 'deployed_aroma',
+                        'item_id': str(d.get('id') or ''),
+                        'name': dname,
+                        'location': player_loc,
+                        'spot': spot,
+                        'reason': f'部署于「{spot}」，当前位于「{cur_sub_loc or "主区"}」不跨房生效',
+                    })
+                    continue
                 for h in candidates:
                     _bump(h, 1, f"{dname}(同室扩香L1)")
+                effective_items.append({
+                    'kind': 'deployed_aroma',
+                    'item_id': str(d.get('id') or ''),
+                    'name': dname,
+                    'aura_name': dname,
+                    'level': 1,
+                    'tier': 'L1',
+                    'target': '',
+                    'targets': list(candidates),
+                    'location': player_loc,
+                    'spot': spot,
+                    'desc': f"安置于{player_loc}{('·' + spot) if spot else ''}，室内持续弥漫暗香，轻柔缓和戒备与感官拘谨",
+                    'label': f"{dname}(同室扩香L1)",
+                })
 
-    # 2. Delivered permanent aura keepsakes -> L1/L2 permanently for recipient (same wearable slot uses latest delivered only)
+    # 2. Delivered permanent aura keepsakes -> L1/L2 for recipient (slot exclusivity + attire suspension)
     seen_wearable_slots = set()
     for d in (items.get('delivered') or ()):
         if not isinstance(d, dict):
@@ -231,16 +316,44 @@ def collect_passive_aura_map(state, *, active_cast=None, location=None):
         parsed = parse_passive_aura_effect(d.get('system_effect'))
         if not parsed:
             continue
-        aname, alv, _adesc = parsed
+        aname, alv, adesc = parsed
         who = str(d.get('target') or '').strip()
-        if who in candidates:
-            wslot = wearable_aura_slot(d)
-            if wslot:
-                slot_key = (who, wslot)
-                if slot_key in seen_wearable_slots:
-                    continue
-                seen_wearable_slots.add(slot_key)
-            _bump(who, alv, f"{d.get('name') or aname}(常置L{alv})")
+        if who not in candidates:
+            continue
+        dname = str(d.get('name') or aname).strip()
+        wslot = wearable_aura_slot(d)
+        if wslot:
+            slot_key = (who, wslot)
+            if slot_key in seen_wearable_slots:
+                continue
+            seen_wearable_slots.add(slot_key)
+            att_state = str((attire_map.get(who) or {}).get('state') or 'neat')
+            susp_reason = _wearable_aura_suspended_reason(wslot, att_state)
+            if susp_reason:
+                suspended_items.append({
+                    'kind': 'delivered_aura',
+                    'item_id': str(d.get('id') or ''),
+                    'name': dname,
+                    'aura_name': aname,
+                    'target': who,
+                    'slot': wslot,
+                    'reason': susp_reason,
+                })
+                continue
+        _bump(who, alv, f"{dname}(常置L{alv})")
+        effective_items.append({
+            'kind': 'delivered_aura',
+            'item_id': str(d.get('id') or ''),
+            'name': dname,
+            'aura_name': aname,
+            'level': alv,
+            'tier': f'L{alv}',
+            'target': who,
+            'targets': [who],
+            'slot': wslot,
+            'desc': adesc,
+            'label': f"{dname}(常置L{alv})",
+        })
 
     # 3. Carried permanent aura reusable tools -> L1/L2 for heroines in scene
     for a in (items.get('active') or ()):
@@ -248,46 +361,312 @@ def collect_passive_aura_map(state, *, active_cast=None, location=None):
             continue
         if str(a.get('status') or '仓库中') != '仓库中':
             continue
-        um = str(a.get('usage_mode') or '').strip()
-        if um != 'reusable_tool':
+        if str(a.get('usage_mode') or '').strip() != 'reusable_tool':
             continue
         parsed = parse_passive_aura_effect(a.get('system_effect'))
         if not parsed:
             continue
-        aname, alv, _adesc = parsed
+        aname, alv, adesc = parsed
+        tname = str(a.get('name') or aname).strip()
         for h in candidates:
-            _bump(h, alv, f"{a.get('name') or aname}(随身L{alv})")
+            _bump(h, alv, f"{tname}(随身L{alv})")
+        if candidates:
+            effective_items.append({
+                'kind': 'carried_aura',
+                'item_id': str(a.get('id') or ''),
+                'name': tname,
+                'aura_name': aname,
+                'level': alv,
+                'tier': f'L{alv}',
+                'target': '',
+                'targets': list(candidates),
+                'desc': adesc,
+                'label': f"{tname}(随身L{alv})",
+            })
 
-    return levels, sources
+    return {
+        'levels': levels,
+        'sources': sources,
+        'items': effective_items,
+        'suspended': suspended_items,
+    }
+
+
+def collect_passive_aura_map(state, *, active_cast=None, location=None, sub_location=None):
+    """2-tuple wrapper returning (levels, sources) from collect_passive_aura_detail."""
+    detail = collect_passive_aura_detail(
+        state, active_cast=active_cast, location=location, sub_location=sub_location,
+    )
+    return detail['levels'], detail['sources']
 
 
 def _sensual_buff_level(char_buffs, *, aroma_active=False):
-    """Return effective sensual/arousal buff tier (0..3) from active buffs plus optional room/keepsake aura."""
+    """Return effective sensual/arousal buff tier (0..3) strictly from domain=='sensual' buffs plus passive aura.
+
+    Non-sensual domains (medical / stealth / proxy / mental / physiology) NEVER grant sensual arousal
+    or violation mitigation bonuses.
+    """
     if isinstance(aroma_active, int) and not isinstance(aroma_active, bool):
         level = max(0, min(2, int(aroma_active)))
     else:
         level = 1 if aroma_active else 0
     if not isinstance(char_buffs, list):
         return level
+    tier_map = {'L1': 1, 'L2': 2, 'L3': 3}
     for b in char_buffs:
         if not isinstance(b, dict):
             continue
-        name = str(b.get('name', '') or '')
-        if '体液锁定' in name:
+        if str(b.get('domain') or '').strip().lower() != 'sensual':
             continue
-        blob = f"{name} {b.get('effect', '') or ''}"
-        if _SENSUAL_BUFF_L3_RE.search(blob):
-            level = max(level, 3)
-        elif _SENSUAL_BUFF_L2_RE.search(blob):
-            level = max(level, 2)
-        elif '[L1]' in blob or _SENSUAL_BUFF_RE.search(blob):
-            level = max(level, 1)
+        if int(b.get('turns') or 0) <= 0:
+            continue
+        lv = tier_map.get(str(b.get('tier') or 'L1').strip().upper(), 1)
+        if lv > level:
+            level = lv
     return level
 
 
 def _has_sensual_buff(char_buffs, *, aroma_active=False):
-    """True when any active persistent buff on the heroine (or room/keepsake aura) is a sensual/arousal amplifier."""
+    """True when any active domain=='sensual' buff on the heroine (or active passive aura) amplifies arousal."""
     return _sensual_buff_level(char_buffs, aroma_active=aroma_active) >= 1
+
+
+def _clock_to_total_minutes(clk):
+    if not isinstance(clk, dict):
+        return None
+    try:
+        day = max(1, int(clk.get('day') or 1))
+        tm = str(clk.get('time') or '').strip()
+        if ':' not in tm:
+            return None
+        hh, mm = tm.split(':', 1)
+        return (day - 1) * 1440 + int(hh) * 60 + int(mm)
+    except (ValueError, TypeError):
+        return None
+
+
+def _load_actor_buffs_map(memory_file, actor_buffs_map=None):
+    """Read structured Schema v3 actor buffs directly from save_state.json (zero TXT regex)."""
+    if isinstance(actor_buffs_map, dict):
+        if 'actors' in actor_buffs_map and isinstance(actor_buffs_map['actors'], dict):
+            return actor_buffs_map['actors']
+        return actor_buffs_map
+    try:
+        stage_root = os.path.dirname(os.path.dirname(os.path.abspath(memory_file))) if memory_file else BASE_DIR
+        st_obj, _, _ = save_store.load_bundle(stage_root)
+        return (st_obj.get('buffs') or {}).get('actors') or {}
+    except Exception:
+        return {}
+
+
+def _sync_stage_json_state(memory_file, updater):
+    """Synchronize structured mutations directly into stage save_state.json without TXT reverse-parsing."""
+    try:
+        stage_root = os.path.dirname(os.path.dirname(os.path.abspath(memory_file))) if memory_file else BASE_DIR
+        if not os.path.isfile(os.path.join(stage_root, save_store.SAVE_STATE_PATH)):
+            return
+        st_obj, ly_obj, _ = save_store.load_bundle(stage_root)
+        updater(st_obj)
+        save_store.save_bundle(stage_root, st_obj, ly_obj)
+    except Exception:
+        pass
+
+
+def upsert_state_buff(state, scope, target, buff_spec, *, clock=None):
+    """Mount or refresh a Schema v3 structured buff directly in state['buffs'] (no TXT regex)."""
+    if not isinstance(state, dict) or not isinstance(buff_spec, dict):
+        return None
+    buffs = state.setdefault('buffs', save_store.default_buffs_state())
+    if not isinstance(buffs.get('actors'), dict):
+        buffs = save_store.normalize_buffs_state(buffs)
+        state['buffs'] = buffs
+    sc = scope if scope in save_store.BUFF_SCOPES else 'actor'
+    spec = dict(buff_spec)
+    if clock and not spec.get('created_clock'):
+        spec['created_clock'] = copy.deepcopy(clock)
+    if clock and not spec.get('last_tick_clock'):
+        spec['last_tick_clock'] = copy.deepcopy(clock)
+    norm = save_store.normalize_buff_entry(spec, scope=sc)
+    if not norm:
+        return None
+    if sc == 'host':
+        arr = buffs.setdefault('host', [])
+        arr[:] = [b for b in arr if b.get('name') != norm['name']]
+        arr.append(norm)
+        return norm
+    if sc == 'zone':
+        arr = buffs.setdefault('zones', [])
+        key = (norm['name'], norm.get('location', ''), norm.get('sub_location', ''))
+        arr[:] = [b for b in arr if (b.get('name'), b.get('location', ''), b.get('sub_location', '')) != key]
+        arr.append(norm)
+        return norm
+    who = str(target or '').strip()
+    if who not in save_store.HEROINES:
+        norm_h = save_store.normalize_buff_entry(spec, scope='host')
+        if norm_h:
+            arr = buffs.setdefault('host', [])
+            arr[:] = [b for b in arr if b.get('name') != norm_h['name']]
+            arr.append(norm_h)
+        return norm_h
+    arr = buffs.setdefault('actors', {}).setdefault(who, [])
+    arr[:] = [b for b in arr if b.get('name') != norm['name']]
+    arr.append(norm)
+    return norm
+
+
+def tick_state_buffs(
+    state,
+    *,
+    shame_events=None,
+    present_actors=None,
+    new_clock=None,
+    overnight=False,
+    clear_prev_expired=True,
+    offstage_minutes_per_turn=45,
+):
+    """Pure-JSON Schema v3 buff lifecycle tick:
+    - host & zone buffs decrement by 1 per action (cleared overnight);
+    - physiology buffs (持续_体液锁定) decrement by 1 per action and extra 6 overnight;
+    - actor item buffs (presence_or_clock) decrement by 1 when present, or 1 per >=45m elapsed clock when offstage (cleared overnight);
+    - expired buffs emit one-shot notices into state['just_expired_buffs'];
+    - creampie events mount/refresh 24-turn 持续_体液锁定.
+    """
+    if not isinstance(state, dict):
+        return []
+    buffs = save_store.normalize_buffs_state(state.get('buffs'))
+    state['buffs'] = buffs
+    expired_out = [] if clear_prev_expired else list(state.get('just_expired_buffs') or [])
+    present_set = set(present_actors or ())
+    panels = state.get('panels') if isinstance(state.get('panels'), dict) else {}
+    cur_min = _clock_to_total_minutes(new_clock)
+
+    def _record_expired(scope, target, b):
+        rec = {
+            'scope': scope,
+            'target': target,
+            'name': b['name'],
+            'domain': b.get('domain', 'sensual'),
+            'effect': b.get('effect', ''),
+        }
+        if isinstance(new_clock, dict):
+            rec['expired_at'] = copy.deepcopy(new_clock)
+        if scope == 'zone':
+            rec['location'] = b.get('location', '')
+            rec['sub_location'] = b.get('sub_location', '')
+        norm_e = save_store.normalize_expired_buff_entry(rec)
+        if norm_e:
+            expired_out.append(norm_e)
+
+    # 1. Host buffs
+    next_host = []
+    for b in buffs['host']:
+        rem = 0 if overnight else (int(b.get('turns') or 0) - 1)
+        if rem <= 0:
+            _record_expired('host', '系统宿主', b)
+        else:
+            nb = dict(b, turns=rem)
+            if new_clock:
+                nb['last_tick_clock'] = copy.deepcopy(new_clock)
+            next_host.append(nb)
+    buffs['host'] = next_host
+
+    # 2. Zone buffs
+    next_zones = []
+    for b in buffs['zones']:
+        rem = 0 if overnight else (int(b.get('turns') or 0) - 1)
+        if rem <= 0:
+            loc_lbl = b.get('location') or '当前场所'
+            if b.get('sub_location'):
+                loc_lbl = f"{loc_lbl}·{b['sub_location']}"
+            _record_expired('zone', loc_lbl, b)
+        else:
+            nb = dict(b, turns=rem)
+            if new_clock:
+                nb['last_tick_clock'] = copy.deepcopy(new_clock)
+            next_zones.append(nb)
+    buffs['zones'] = next_zones
+
+    # 3. Actor buffs
+    for hname in save_store.HEROINES:
+        cur_cp = int((panels.get(hname) or {}).get('内射', 0) or 0)
+        next_actor = []
+        for b in buffs['actors'].get(hname) or []:
+            old_turns = int(b.get('turns') or 0)
+            is_fluid_lock = (b.get('name') == '持续_体液锁定' or b.get('domain') == 'physiology')
+            if is_fluid_lock:
+                dec = 6 if overnight else 1
+                rem = max(0, old_turns - dec)
+                if rem <= 0:
+                    _record_expired('actor', hname, b)
+                else:
+                    fl_floor = fluid_lock_floor_for_turns(rem, creampie_count=cur_cp)
+                    nb = dict(
+                        b,
+                        turns=rem,
+                        domain='physiology',
+                        decay_mode='global_turn',
+                        effect=f'体内精液残留与激素共振，欲望锁底>={fl_floor}',
+                    )
+                    if new_clock:
+                        nb['last_tick_clock'] = copy.deepcopy(new_clock)
+                    next_actor.append(nb)
+                continue
+
+            if overnight:
+                _record_expired('actor', hname, b)
+                continue
+
+            dmode = b.get('decay_mode') or 'presence_or_clock'
+            if dmode == 'global_turn' or hname in present_set or cur_min is None:
+                dec = 1
+                ticked_clk = copy.deepcopy(new_clock) if new_clock else b.get('last_tick_clock')
+            else:
+                last_min = _clock_to_total_minutes(b.get('last_tick_clock') or b.get('created_clock'))
+                if last_min is None:
+                    dec = 0
+                    ticked_clk = copy.deepcopy(new_clock)
+                else:
+                    elapsed = max(0, cur_min - last_min)
+                    dec = elapsed // max(15, int(offstage_minutes_per_turn))
+                    ticked_clk = copy.deepcopy(new_clock) if dec > 0 else b.get('last_tick_clock')
+
+            rem = max(0, old_turns - dec)
+            if rem <= 0:
+                _record_expired('actor', hname, b)
+            else:
+                nb = dict(b, turns=rem)
+                if ticked_clk:
+                    nb['last_tick_clock'] = ticked_clk
+                next_actor.append(nb)
+        buffs['actors'][hname] = next_actor
+
+    # 4. Mount / refresh 24-turn fluid lock on creampie events
+    if isinstance(shame_events, dict):
+        t06 = _event_tag('SHAME_06')
+        t07 = _event_tag('SHAME_07')
+        for char, tags in shame_events.items():
+            if char not in save_store.HEROINES or not isinstance(tags, list):
+                continue
+            if t06 in tags or t07 in tags:
+                cur_cp = int((panels.get(char) or {}).get('内射', 0) or 0)
+                fl_floor = fluid_lock_floor_for_turns(24, creampie_count=cur_cp)
+                upsert_state_buff(
+                    state,
+                    'actor',
+                    char,
+                    {
+                        'name': '持续_体液锁定',
+                        'domain': 'physiology',
+                        'tier': 'L3',
+                        'turns': 24,
+                        'decay_mode': 'global_turn',
+                        'effect': f'体内精液残留与激素共振，欲望锁底>={fl_floor}',
+                    },
+                    clock=new_clock,
+                )
+
+    state['just_expired_buffs'] = expired_out[-save_store.MAX_EXPIRED_BUFF_NOTICES:]
+    return state['just_expired_buffs']
 
 
 CHARM_TIERS = (
@@ -691,7 +1070,7 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
         "商业嗅觉": cur_biz
     }
 
-def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, inter_heroine_active=False, shame19_last_action=None, current_action=None, shame19_used_out=None):
+def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, inter_heroine_active=False, shame19_last_action=None, current_action=None, shame19_used_out=None, actor_buffs_map=None):
     """
     语义化规则包：羞耻系统后台自动化物理计算引擎
     将 AI 前端的打标（如 'C烈度_轻度', '首次', '内射_首次核爆' 等）转换为绝对数值计算，
@@ -707,7 +1086,7 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
     is_stealth_taboo = privacy in ('thin_wall', 'under_cover')
     charm_info = charm_tier_info(host_charm)
     acts_map = body_acts if isinstance(body_acts, dict) else {}
-    parsed_buffs_all = parse_persistent_buffs(content)
+    parsed_buffs_all = _load_actor_buffs_map(memory_file, actor_buffs_map)
     aroma_set = set(aroma_targets or ())
     
     for char_name, tags in shame_events.items() if shame_events else []:
@@ -1041,6 +1420,7 @@ def process_desire_stamina_system(
     aroma_targets=None,
     intimate_active=False,
     climax_held_targets=None,
+    actor_buffs_map=None,
 ):
     """
     语义化规则包：生理体力与欲望高潮后台计算引擎
@@ -1055,7 +1435,7 @@ def process_desire_stamina_system(
         content = f.read()
         
     computed_changes = {}
-    parsed_buffs = parse_persistent_buffs(content)
+    parsed_buffs = _load_actor_buffs_map(memory_file, actor_buffs_map)
     aroma_set = set(aroma_targets or ())
     is_stealth_taboo = privacy in ('thin_wall', 'under_cover')
     charm_info = charm_tier_info(host_charm)
@@ -1238,13 +1618,13 @@ def process_desire_stamina_system(
             new_des = 80
             print(f" [欲望引擎] {char_name} 欲望被拦截在 80（物理刺激上限，需特定临界突破）。")
                 
-        # 5. 特殊状态锁判定 (结合当回合内射与记忆库持久化BUFF三阶底线：17~24轮>=85，9~16轮>=72，1~8轮>=58/内射>=3次>=62)
-        lock_m = re.search(rf"▶\s*{re.escape(char_name)}\s*\n(?:(?!▶).)*?\[持续_体液锁定\]\s*剩余时效:\s*(\d+)回合", content, re.DOTALL)
-        lock_turns = int(lock_m.group(1)) if lock_m else 0
+        # 5. 特殊状态锁判定 (直读 Schema v3 结构化体液锁定 Buff 三阶底线：17~24轮>=85，9~16轮>=72，1~8轮>=58/内射>=3次>=62)
+        lock_turns = 0
+        for _cb in char_buffs:
+            if isinstance(_cb, dict) and (_cb.get('name') == '持续_体液锁定' or _cb.get('domain') == 'physiology'):
+                lock_turns = max(lock_turns, int(_cb.get('turns') or 0))
         if bool(creampie_chars and char_name in creampie_chars):
             lock_turns = max(lock_turns, 24)
-        elif lock_turns == 0 and bool(re.search(rf"▶\s*{re.escape(char_name)}\s*\n(?:(?!▶).)*?\[持续_体液锁定\]", content, re.DOTALL)):
-            lock_turns = 24
         semen_floor = fluid_lock_floor_for_turns(lock_turns, creampie_count=cur_cp)
         semen_locked = semen_floor > 0
         if semen_locked:
@@ -1444,6 +1824,7 @@ def process_affection_system(
     aroma_targets=None,
     intimate_active=False,
     host_biz=0,
+    actor_buffs_map=None,
 ):
     """
     语义化规则包：好感度畸变与阻滞计算引擎
@@ -1478,7 +1859,7 @@ def process_affection_system(
         persisted_su_unlocked = bool(su_85_unlocked)
         
     computed_changes = {}
-    parsed_buffs_all = parse_persistent_buffs(content)
+    parsed_buffs_all = _load_actor_buffs_map(memory_file, actor_buffs_map)
     aroma_set = set(aroma_targets or ())
     res_map = resentment_map if isinstance(resentment_map, dict) else {}
     cast_list = list(active_cast or ())
@@ -1912,163 +2293,6 @@ def process_pregnancy_rng(
 
 
 
-def update_persistent_buffs(memory_file, shame_events, new_buffs_dict=None):
-    """
-    后台持久化状态与BUFF管理器
-    处理全局倒计时扣减、内射自动体液锁定（完整24回合）以及前台AI手动挂载新BUFF请求。
-    先递减旧有BUFF，再挂载本轮新增BUFF，避免新挂载当轮立少1回合。
-    """
-    if new_buffs_dict is None: new_buffs_dict = {}
-    if not os.path.exists(memory_file):
-        return
-    with open(memory_file, "r", encoding="utf-8") as f:
-        content = f.read()
-
-    if "【当前持久化状态与BUFF】" not in content:
-        return
-
-    # 1. 拆分出持久化区块
-    parts = re.split(r"(【当前持久化状态与BUFF】[\s\S]*?)(?=\n={10,}|\n▲ 第一层|$)", content, maxsplit=1)
-    if len(parts) < 2:
-        return
-    
-    buff_block = parts[1]
-
-    # 2. 先遍历所有既有带“剩余时效: X回合”的BUFF进行倒计时 -1（归零移除）
-    def decrement_timer(match):
-        buff_name = match.group(1)
-        turns = int(match.group(2)) - 1
-        effect = match.group(3)
-        if turns <= 0:
-            print(f" ⌛ [持久化引擎] BUFF [{buff_name}] 时效已尽，后台自动移除！")
-            return "" # 归零移除
-        if buff_name == "持续_体液锁定":
-            fl_floor = fluid_lock_floor_for_turns(turns)
-            effect = f"效果: 欲望死锁不低于{fl_floor}"
-        return f"- [{buff_name}] 剩余时效: {turns}回合 ({effect})"
-
-    buff_block = re.sub(r"-\s*\[([^\]]+)\]\s*剩余时效:\s*(\d+)回合\s*\((.*)\)(?=[ \t]*$)", decrement_timer, buff_block, flags=re.M)
-
-    # 3. 再挂载本轮前台 AI 手动请求的新 BUFF（道具或特殊剧情触发；同名刷新不重复堆叠）
-    if new_buffs_dict:
-        for char, buff_str in new_buffs_dict.items():
-            if buff_str:
-                char_pattern = rf"(▶\s*{re.escape(char)}\s*\n)(.*?)(?=\n▶|\n$|\Z)"
-                match_char = re.search(char_pattern, buff_block, re.DOTALL)
-                if match_char:
-                    old_buffs = match_char.group(2).strip()
-                    name_m = re.match(r"^\[([^\]]+)\]", str(buff_str).strip())
-                    bname = name_m.group(1) if name_m else ""
-                    if "无" in old_buffs or not old_buffs:
-                        new_buffs = f"  - {buff_str}"
-                    elif bname and f"[{bname}]" in old_buffs:
-                        new_buffs = re.sub(
-                            rf"-\s*\[{re.escape(bname)}\][^\n]*",
-                            f"- {buff_str}",
-                            old_buffs,
-                            count=1,
-                        )
-                    else:
-                        new_buffs = old_buffs + "\n" + f"  - {buff_str}"
-                    buff_block = re.sub(char_pattern, rf"\g<1>{new_buffs}\n", buff_block, flags=re.DOTALL)
-                    print(f" 💉 [持久化引擎] 收到前台请求，已为 {char} 挂载新 BUFF：{buff_str}")
-
-    # 4. 如果当回合发生内射，后台自动为其追加/重置完整 24回合 的体液锁定 BUFF
-    if shame_events:
-        for char, tags in shame_events.items():
-            if _event_tag('SHAME_06') in tags or _event_tag('SHAME_07') in tags:
-                semen_str = "  - [持续_体液锁定] 剩余时效: 24回合 (效果: 欲望死锁不低于85)"
-                char_pattern = rf"(▶\s*{re.escape(char)}\s*\n)(.*?)(?=\n▶|\n$|\Z)"
-                match_char = re.search(char_pattern, buff_block, re.DOTALL)
-                if match_char:
-                    old_buffs = match_char.group(2).strip()
-                    if "无" in old_buffs or not old_buffs:
-                        new_buffs = semen_str
-                    elif "[持续_体液锁定]" in old_buffs:
-                        new_buffs = re.sub(
-                            r"\[持续_体液锁定\]\s*剩余时效:\s*\d+回合(?:\s*\([^\n)]*\))?",
-                            "[持续_体液锁定] 剩余时效: 24回合 (效果: 欲望死锁不低于85)",
-                            old_buffs,
-                        )
-                    else:
-                        new_buffs = old_buffs + "\n" + semen_str
-                    buff_block = re.sub(char_pattern, rf"\g<1>{new_buffs}\n", buff_block, flags=re.DOTALL)
-                    print(f" 💉 [持久化引擎] 监听到内射事件，已自动为 {char} 挂载 [持续_体液锁定: 24回合] BUFF！")
-
-    # 5. 清理空行并确保没有BUFF的角色显示“- 无”
-    lines = buff_block.split("\n")
-    new_lines = []
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        new_lines.append(line)
-        if line.strip().startswith("▶"):
-            has_buff = False
-            j = i + 1
-            while j < len(lines) and not lines[j].strip().startswith("▶") and not lines[j].strip().startswith("="):
-                if lines[j].strip().startswith("-") and "剩余时效" in lines[j]:
-                    has_buff = True
-                    break
-                j += 1
-            if not has_buff:
-                new_lines.append("  - 无")
-        i += 1
-    
-    # 重新组装过滤多余的“无”或空行
-    current_char = None
-    char_buffs = {}
-    for line in new_lines:
-        if line.strip().startswith("▶"):
-            current_char = line.strip()
-            char_buffs[current_char] = []
-        elif current_char and line.strip().startswith("-"):
-            val = line.strip()
-            if val != "- 无" and val:
-                char_buffs[current_char].append(val)
-                
-    res_block = "【当前持久化状态与BUFF】\n"
-    for char, b_list in char_buffs.items():
-        res_block += f"{char}\n"
-        if not b_list:
-            res_block += "  - 无\n"
-        else:
-            for b in b_list:
-                res_block += f"  {b}\n"
-                
-    full_content = parts[0] + res_block + parts[2]
-    with open(memory_file, "w", encoding="utf-8") as f:
-        f.write(full_content)
-    print(" [持久化引擎] BUFF 倒计时结算与存档更新完毕！")
-
-
-def parse_persistent_buffs(content):
-    """只读解析【当前持久化状态与BUFF】→ {角色名: [{'name', 'turns', 'effect'}]}"""
-    result = {}
-    if not content or "【当前持久化状态与BUFF】" not in content:
-        return result
-    m = re.search(r"【当前持久化状态与BUFF】([\s\S]*?)(?=\n={10,}|\n【|\n▲ 第一层：|\Z)", content)
-    if not m:
-        return result
-    current_char = None
-    for raw in m.group(1).splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        if line.startswith("▶"):
-            current_char = line.lstrip("▶").strip()
-            result.setdefault(current_char, [])
-            continue
-        if current_char and line.startswith("-"):
-            bm = re.match(r"^-\s*\[([^\]]+)\]\s*剩余时效:\s*(\d+)回合\s*\(([^)]*)\)", line)
-            if bm:
-                result[current_char].append({
-                    "name": bm.group(1).strip(),
-                    "turns": int(bm.group(2)),
-                    "effect": bm.group(3).strip(),
-                })
-    return result
-
-
 def parse_item_timers(content):
     """只读解析【道具倒计时】→ {ITEM-NNN: {'turns': int, 'name': str, 'status': str}}"""
     result = {}
@@ -2089,27 +2313,6 @@ def parse_item_timers(content):
                 "status": (tm.group(4) or "进行中").strip(),
             }
     return result
-
-
-def update_micro_states(micro_state_changes):
-    """更新全局记忆库中的【当前激活微状态】区块"""
-    if not micro_state_changes:
-        return
-    if not os.path.exists(MEMORY_FILE):
-        return
-
-    with open(MEMORY_FILE, "r", encoding="utf-8") as f:
-        content = f.read()
-
-    for char_name, states in micro_state_changes.items() if micro_state_changes else []:
-        for state_name, state_value in states.items() if states else []:
-            pattern = rf"(▶\s*{re.escape(char_name)}\s*\n.*?{re.escape(state_name)}:\s*)(true|false)"
-            replacement = rf"\g<1>{str(state_value).lower()}"
-            content = re.sub(pattern, replacement, content, flags=re.DOTALL)
-
-    with open(MEMORY_FILE, "w", encoding="utf-8") as f:
-        f.write(content)
-    print(f" [√] 微状态已更新：{list(micro_state_changes.keys())}")
 
 
 def update_counters(counter_updates):
@@ -2451,8 +2654,11 @@ def _apply_vigilance_tags(
 
 
 def _write_vigilance_block(vig, memory_file=None):
-    """将结算后的监视状态写回【监视状态】块（锚点维护，与 update_counters 同模式）"""
+    """将结算后的监视状态同步写入 save_state.json 与只读【监视状态】块。"""
     target_file = memory_file or MEMORY_FILE
+    _sync_stage_json_state(target_file, lambda st: st.__setitem__('vigilance', copy.deepcopy(vig)))
+    if not os.path.exists(target_file):
+        return
     with open(target_file, "r", encoding="utf-8") as f:
         content = f.read()
     anchor = "【监视状态】"
@@ -2680,6 +2886,12 @@ def _write_task_block(state):
     content = content[:m.start(1)] + block + content[m.end(1):]
     with open(MEMORY_FILE, "w", encoding="utf-8") as f:
         f.write(content)
+    task_json = {
+        'current': copy.deepcopy(state.get('current')),
+        'history': list(state.get('history') or [])[:TASK_HISTORY_LIMIT],
+        'pending_items': list(pending_items),
+    }
+    _sync_stage_json_state(MEMORY_FILE, lambda st: st.__setitem__('tasks', task_json))
     print(" [√] 任务状态块已更新")
 
 
@@ -3082,6 +3294,11 @@ def update_presence(presence_changes):
 
     with open(MEMORY_FILE, "w", encoding="utf-8") as f:
         f.write(content)
+    pres_json = {
+        n: {'location': loc, 'reason': reason}
+        for n, (loc, reason) in presence_map.items()
+    }
+    _sync_stage_json_state(MEMORY_FILE, lambda st: st.__setitem__('presence', pres_json))
     print(" [√] 人物所在锚点已同步")
 
 
@@ -4679,10 +4896,19 @@ def _execute_injection_internal(current_round, story_nodes, memory_deltas, panel
         print(f" 📊 [任务系统] 宿主面板已并入任务奖励：积分+{task_delta.get('积分', 0)} 经验+{task_delta.get('经验值', 0)}")
 
     update_global_memory(current_round, memory_deltas, panel_changes)
-    new_buffs_dict = memory_deltas.get("new_buffs", {}) if isinstance(memory_deltas, dict) else {}
-    update_persistent_buffs(MEMORY_FILE, shame_events, new_buffs_dict)
-    update_micro_states(micro_state_changes)
-    update_counters(counter_updates)
+    def _apply_internal_json(st_i):
+        tick_state_buffs(st_i, shame_events=shame_events, present_actors=list(save_store.HEROINES), clear_prev_expired=True)
+        if isinstance(micro_state_changes, dict):
+            for ch_m, st_m in micro_state_changes.items():
+                if ch_m in st_i.get('micro_states', {}) and isinstance(st_m, dict):
+                    for mk, mv in st_m.items():
+                        if mk in save_store.MICRO_STATES:
+                            st_i['micro_states'][ch_m][mk] = bool(mv)
+        if isinstance(counter_updates, dict):
+            for ck, cv in counter_updates.items():
+                if isinstance(ck, str) and ck:
+                    st_i.setdefault('counters', {})[ck] = max(0, int(cv or 0))
+    _sync_stage_json_state(MEMORY_FILE, _apply_internal_json)
     process_vigilance_system(vigilance_events, shame_events, MEMORY_FILE, ds_events=ds_events)
     if not presence_changes and isinstance(memory_deltas, dict):
         presence_changes = memory_deltas.get("presence") or memory_deltas.get("presence_changes") or {}
@@ -4816,8 +5042,12 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             if _event_tag('SHAME_20') in (tags or ()):
                 masturbation_out[who] = 2
     player_loc_ev = str(((state.get('presence') or {}).get('徐志北') or {}).get('location') or '')
+    sub_loc_ev = str(intl_now.get('sub_location') or '')
     heroine_cast = [c for c in (active_cast or ()) if c in save_store.HEROINES]
-    aroma_targets, aura_sources = collect_passive_aura_map(state, active_cast=heroine_cast, location=player_loc_ev)
+    actor_buffs_ev = ((state.get('buffs') or {}).get('actors') or {})
+    aroma_targets, aura_sources = collect_passive_aura_map(
+        state, active_cast=heroine_cast, location=player_loc_ev, sub_location=sub_loc_ev,
+    )
     if aroma_targets:
         src_desc = '；'.join(
             f"{who}({'/'.join(aura_sources.get(who) or [f'L{lv}'])})"
@@ -4836,7 +5066,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             shame, MEMORY_FILE, privacy=eff_privacy, host_charm=host_charm, body_acts=body_acts,
             aroma_targets=aroma_targets, inter_heroine_active=inter_heroine_active,
             shame19_last_action=shame19_last_map, current_action=action_index,
-            shame19_used_out=shame19_used_out,
+            shame19_used_out=shame19_used_out, actor_buffs_map=actor_buffs_ev,
         ).items():
             panels.setdefault(who, {})['羞耻'] = val
         _flush_sim()
@@ -4857,7 +5087,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             active_cast=active_cast, ds_events=norm_events['ds_events'],
             coy_out=coy_chars, aroma_targets=aroma_targets,
             intimate_active=intimate_active_now,
-            host_biz=host_biz_aff,
+            host_biz=host_biz_aff, actor_buffs_map=actor_buffs_ev,
         ).items():
             panels.setdefault(who, {})['好感'] = val
         _flush_sim()
@@ -4901,6 +5131,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             coy_chars=coy_chars, shame_events=shame, aroma_targets=aroma_targets,
             intimate_active=intimate_active_now,
             climax_held_targets=climax_held_targets,
+            actor_buffs_map=actor_buffs_ev,
         ).items():
             panels.setdefault(who, {}).update({k: values[k] for k in ('欲望', '体力', '高潮')})
         climax_tag = _event_tag('DS_17')
@@ -4979,8 +5210,20 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             new_mast[hname] = max(0, int(prev_mast.get(hname, 0) or 0) - 1)
     mast_changed = (new_mast != prev_mast)
 
-    if unlock_out.get('su_affection_85_unlocked') or dep_caps_out or latent_out or mast_changed or shame19_used_out:
+    if panels or unlock_out.get('su_affection_85_unlocked') or dep_caps_out or latent_out or mast_changed or shame19_used_out:
         st2, ly2, _ = save_store.load_bundle(BASE_DIR)
+        for p_who, p_vals in panels.items():
+            if p_who not in st2.get('panels', {}) or not isinstance(p_vals, dict):
+                continue
+            for p_k, p_v in p_vals.items():
+                if p_k == '怀孕':
+                    st2['panels'][p_who][p_k] = (p_v is True or str(p_v).strip() == 'True')
+                elif p_k == '被动':
+                    m_lv = re.search(r'(\d+)', str(p_v))
+                    if m_lv:
+                        st2['panels'][p_who][p_k] = int(m_lv.group(1))
+                elif p_k in st2['panels'][p_who]:
+                    st2['panels'][p_who][p_k] = int(p_v)
         if unlock_out.get('su_affection_85_unlocked'):
             st2['mechanics']['su_affection_85_unlocked'] = True
         if dep_caps_out:
@@ -4997,11 +5240,10 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             task_issue, memory_round, MEMORY_FILE, sim_content=content, pre_event_content=pre_baseline,
         )
         if reward:
-            with open(MEMORY_FILE, encoding='utf-8') as handle: content = handle.read()
-            host = _read_host_panel(MEMORY_FILE)
-            for key, val in reward.items(): host[key] += val
-            with open(MEMORY_FILE, 'w', encoding='utf-8') as handle:
-                handle.write(_simulate_panel(content, {'系统宿主': host}))
+            st3, ly3, _ = save_store.load_bundle(BASE_DIR)
+            for key, val in reward.items():
+                st3['panels']['系统宿主'][key] = int(st3['panels']['系统宿主'].get(key, 0) or 0) + int(val)
+            save_store.save_bundle(BASE_DIR, st3, ly3)
     return {
         'leverage_meta': leverage_meta,
         'normalized_events': norm_events,
@@ -5627,13 +5869,14 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     wet_map = intl.setdefault('wetness', {h: 0 for h in save_store.HEROINES})
     phys_info = physiology_map if isinstance(physiology_map, dict) else {}
     panels_now = state.get('panels') if isinstance(state.get('panels'), dict) else {}
-    buffs_all = state.get('buffs') if isinstance(state.get('buffs'), dict) else {}
+    buffs_all = ((state.get('buffs') or {}).get('actors') or {}) if isinstance(state.get('buffs'), dict) else {}
     attire_map = intl.setdefault('attire', {h: {'outfit': 'default', 'state': 'neat', 'gifted_items': []} for h in save_store.HEROINES})
     in_room_set = set(active_cast or intl.get('present_actors') or ())
     acts_by_h = resolved_body_acts if isinstance(resolved_body_acts, dict) else (body_acts if isinstance(body_acts, dict) else {})
     climax_h_set = {h for h, tags in ds_ev.items() if climax_tag in (tags or ())}
     cur_loc_w = str(location or ((state.get('presence') or {}).get('徐志北') or {}).get('location') or '')
-    aura_levels_w, _ = collect_passive_aura_map(state, active_cast=list(in_room_set), location=cur_loc_w)
+    cur_sub_w = str(intl.get('sub_location') or '')
+    aura_levels_w, _ = collect_passive_aura_map(state, active_cast=list(in_room_set), location=cur_loc_w, sub_location=cur_sub_w)
     onstage_max_wet = 0
     for hname in save_store.HEROINES:
         cur_w = max(0, min(100, int(wet_map.get(hname, 0) or 0)))

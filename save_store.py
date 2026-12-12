@@ -1,16 +1,16 @@
-"""Unified P3 save storage: pure JSON single-source-of-truth + deterministic one-way .txt views.
+"""Unified Schema v3 save storage: pure JSON single-source-of-truth + one-way .txt export.
 
 Authoritative files inside 存档/:
-  - 存档/save_state.json   : all structured machine state (panels, presence, micro, buffs,
+  - 存档/save_state.json   : Schema v3 structured machine state (panels, presence, micro,
+                             scoped/domain-tagged buffs [host/actors/zones], just_expired_buffs,
                              counters, mechanics, intimate, vigilance, tasks, items, shop,
                              intel, director, npc_mind, lifecycle, runtime).
-  - 存档/memory_store.json : v2 three-track structured memory store (permanent anchors,
-                             scene-scoped rolling episodes with authoritative known_by,
-                             bounded epoch chronicle, and pending turn buffer).
+  - 存档/memory_store.json : Schema v3 three-track structured memory store (permanent anchors
+                             with topic_key/keywords/superseding, scene-scoped rolling episodes
+                             with authoritative known_by, bounded epoch chronicle, pending buffer).
   - 存档/近期演播.json      : rolling latest N accepted interaction segments + playback state.
 
-One-way rendered read-only views (kept synchronized on every commit for human inspection
-and manual Operit chats; never reverse-parsed during formal live_interaction):
+One-way rendered read-only views (exported for human inspection only; never reverse-parsed):
   - 存档/全局记忆库.txt
   - 存档/徐志北道具图鉴.txt
 """
@@ -21,6 +21,14 @@ import os
 from pathlib import Path
 import re
 import uuid
+
+SAVE_SCHEMA_VERSION = 3
+MEMORY_SCHEMA_VERSION = 3
+
+
+class IncompatibleSaveVersionError(ValueError):
+    """Raised when loading a legacy save_state.json or memory_store.json with version < 3."""
+
 
 SAVE_STATE_PATH = '存档/save_state.json'
 MEMORY_STORE_PATH = '存档/memory_store.json'
@@ -41,7 +49,21 @@ HARD_MAX_EPISODES = 32
 MAX_CHRONICLE_CHAPTERS = 16
 PENDING_FLUSH_MAX_FACTS = 4
 PENDING_FLUSH_MAX_CHARS = 360
+MAX_ANCHOR_KEYWORDS = 6
 ANCHOR_KINDS = ('promise', 'milestone', 'secret', 'clue', 'relationship')
+BUFF_DOMAINS = ('sensual', 'physiology', 'medical', 'stealth', 'proxy', 'mental')
+BUFF_DOMAIN_LABELS = {
+    'sensual': '官能',
+    'physiology': '生理',
+    'medical': '医疗',
+    'stealth': '潜行',
+    'proxy': '代行',
+    'mental': '心神',
+}
+BUFF_SCOPES = ('actor', 'host', 'zone')
+BUFF_DECAY_MODES = ('global_turn', 'presence_or_clock')
+BUFF_TIERS = ('L1', 'L2', 'L3')
+MAX_EXPIRED_BUFF_NOTICES = 16
 PROLOGUE_MARKER = '【系统隐藏标记：以上为新游戏序幕锚点，剧情从此刻正式开始计算】'
 _K01_SECRET_RE = re.compile(r'遗嘱|唯一合法继承人|唯一继承人|千亿家产(?:唯一|全归|归志北)|徐家继承权全归')
 
@@ -219,11 +241,12 @@ PRIVACY_LABELS = {
     'under_cover': '同席暗触',
     'locked_private': '反锁私密',
 }
-ATTIRE_STATES = ('neat', 'disheveled', 'half_undressed', 'wet', 'torn')
+ATTIRE_STATES = ('neat', 'disheveled', 'half_undressed', 'nude', 'wet', 'torn')
 ATTIRE_LABELS = {
     'neat': '整洁',
     'disheveled': '凌乱滑落',
     'half_undressed': '半褪暴露',
+    'nude': '褪尽裸露',
     'wet': '潮湿贴肤',
     'torn': '破损撕裂',
 }
@@ -398,9 +421,140 @@ def default_mechanics():
     }
 
 
+def default_buffs_state():
+    return {
+        'host': [],
+        'actors': {name: [] for name in HEROINES},
+        'zones': [],
+    }
+
+
+def _clean_clock_dict(raw):
+    if not isinstance(raw, dict):
+        return None
+    day = max(1, _parse_int(raw.get('day'), 1))
+    tm = str(raw.get('time') or '').strip()
+    if not re.fullmatch(r'\d{1,2}:\d{2}', tm):
+        tm = '08:00'
+    else:
+        hh, mm = tm.split(':', 1)
+        tm = f'{max(0, min(23, int(hh))):02d}:{max(0, min(59, int(mm))):02d}'
+    return {'day': day, 'time': tm}
+
+
+def normalize_buff_entry(raw, *, scope='actor', fallback_id='BUFF-001'):
+    if not isinstance(raw, dict):
+        return None
+    name = re.sub(r'[\r\n]+', ' ', str(raw.get('name') or '')).strip()[:24]
+    turns = _parse_int(raw.get('turns'), 0)
+    if not name or turns <= 0:
+        return None
+    sc = scope if scope in BUFF_SCOPES else 'actor'
+    domain = str(raw.get('domain') or '').strip().lower()
+    if domain not in BUFF_DOMAINS:
+        if '体液锁定' in name:
+            domain = 'physiology'
+        elif sc == 'host':
+            domain = 'proxy'
+        elif sc == 'zone':
+            domain = 'stealth'
+        else:
+            domain = 'sensual'
+    tier = str(raw.get('tier') or '').strip().upper()
+    if tier not in BUFF_TIERS:
+        tier = 'L3' if domain == 'physiology' else 'L1'
+    decay_mode = str(raw.get('decay_mode') or '').strip()
+    if decay_mode not in BUFF_DECAY_MODES:
+        decay_mode = 'presence_or_clock' if (sc == 'actor' and domain != 'physiology') else 'global_turn'
+    bid = re.sub(r'[\r\n\s]+', '', str(raw.get('id') or '')).strip()[:32] or fallback_id
+    effect = re.sub(r'[\r\n]+', ' ', str(raw.get('effect') or '')).strip()[:140]
+    src_item = str(raw.get('source_item_id') or '').strip()[:24]
+    created_clk = _clean_clock_dict(raw.get('created_clock'))
+    last_tick_clk = _clean_clock_dict(raw.get('last_tick_clock')) or created_clk
+    entry = {
+        'id': bid,
+        'name': name,
+        'domain': domain,
+        'tier': tier,
+        'turns': max(1, min(99, turns)),
+        'decay_mode': decay_mode,
+        'source_item_id': src_item,
+        'effect': effect,
+    }
+    if created_clk is not None:
+        entry['created_clock'] = created_clk
+    if last_tick_clk is not None:
+        entry['last_tick_clock'] = last_tick_clk
+    if sc == 'zone':
+        entry['location'] = re.sub(r'[\r\n]+', ' ', str(raw.get('location') or '')).strip()[:32]
+        entry['sub_location'] = re.sub(r'[\r\n]+', ' ', str(raw.get('sub_location') or '')).strip()[:48]
+    return entry
+
+
+def normalize_buffs_state(raw):
+    out = default_buffs_state()
+    if not isinstance(raw, dict):
+        return out
+
+    def _clean_list(items, scope, prefix):
+        dedup = {}
+        order = []
+        idx = 1
+        for item in (items or ()):
+            norm = normalize_buff_entry(item, scope=scope, fallback_id=f'{prefix}-{idx:03d}')
+            if not norm:
+                continue
+            idx += 1
+            key = (norm['name'], norm.get('location', ''), norm.get('sub_location', '')) if scope == 'zone' else norm['name']
+            if key not in dedup:
+                order.append(key)
+            dedup[key] = norm
+        return [dedup[k] for k in order]
+
+    if isinstance(raw.get('host'), list):
+        out['host'] = _clean_list(raw['host'], 'host', 'BUFF-HOST')
+    if isinstance(raw.get('zones'), list):
+        out['zones'] = _clean_list(raw['zones'], 'zone', 'BUFF-ZONE')
+    raw_actors = raw.get('actors') if isinstance(raw.get('actors'), dict) else {}
+    for name in HEROINES:
+        if isinstance(raw_actors.get(name), list):
+            out['actors'][name] = _clean_list(raw_actors[name], 'actor', f'BUFF-ACT-{name[:1]}')
+    return out
+
+
+def normalize_expired_buff_entry(raw):
+    if not isinstance(raw, dict):
+        return None
+    name = re.sub(r'[\r\n]+', ' ', str(raw.get('name') or '')).strip()[:24]
+    if not name:
+        return None
+    sc = str(raw.get('scope') or 'actor').strip()
+    if sc not in BUFF_SCOPES:
+        sc = 'actor'
+    domain = str(raw.get('domain') or 'sensual').strip().lower()
+    if domain not in BUFF_DOMAINS:
+        domain = 'sensual'
+    target = re.sub(r'[\r\n]+', ' ', str(raw.get('target') or '')).strip()[:32]
+    effect = re.sub(r'[\r\n]+', ' ', str(raw.get('effect') or '')).strip()[:120]
+    entry = {
+        'scope': sc,
+        'target': target,
+        'name': name,
+        'domain': domain,
+        'effect': effect,
+    }
+    exp_clk = _clean_clock_dict(raw.get('expired_at'))
+    if exp_clk is not None:
+        entry['expired_at'] = exp_clk
+    if sc == 'zone':
+        entry['location'] = re.sub(r'[\r\n]+', ' ', str(raw.get('location') or '')).strip()[:32]
+        entry['sub_location'] = re.sub(r'[\r\n]+', ' ', str(raw.get('sub_location') or '')).strip()[:48]
+    return entry
+
+
 def default_state():
     return {
-        'version': 2,
+        'version': SAVE_SCHEMA_VERSION,
         'panels': {
             '系统宿主': {'积分': 0, '经验值': 0, '体力': 100, '魅力': 70, '商业嗅觉': 0},
             '沈知韫': {'好感': 82, '堕落': 0, '欲望': 0, '羞耻': 100, '体力': 100, '高潮': 0, '内射': 0, '怀孕': False, '被动': 0},
@@ -415,7 +569,8 @@ def default_state():
             name: {k: False for k in MICRO_STATES}
             for name in HEROINES
         },
-        'buffs': {name: [] for name in HEROINES},
+        'buffs': default_buffs_state(),
+        'just_expired_buffs': [],
         'counters': {
             '破局_日常冗余': 0,
             '破局_模式重复': 0,
@@ -466,12 +621,11 @@ def default_state():
         'director': default_director(),
         'npc_mind': default_npc_mind(),
         'lifecycle': {
-            'version': 1,
+            'version': 2,
             'round': 0,
             'micro': {},
             'ab_streak': 0,
             'scopes': {},
-            'legacy_counters': {},
         },
         'runtime': {
             'clock': None,
@@ -621,7 +775,7 @@ def default_memory_store(prologue_text='周二上午，徐家主宅。新的一�
         })
         next_ep_seq = 2
     return {
-        'version': 2,
+        'version': MEMORY_SCHEMA_VERSION,
         'prologue_active': bool(prologue_active and bool(clean)),
         'next_anchor_seq': 1,
         'next_episode_seq': next_ep_seq,
@@ -637,7 +791,7 @@ def default_memory_store(prologue_text='周二上午，徐家主宅。新的一�
 def default_layers(prologue_text='周二上午，徐家主宅。新的一天刚刚开始。', *,
                    prologue_active=True, known_by=None, location='徐家主宅',
                    sub_location='', day=1, time_str='12:00'):
-    """Compatibility wrapper returning the v2 three-track memory store."""
+    """Alias wrapper returning the Schema v3 three-track memory store."""
     return default_memory_store(
         prologue_text,
         prologue_active=prologue_active,
@@ -649,83 +803,34 @@ def default_layers(prologue_text='周二上午，徐家主宅。新的一天刚�
     )
 
 
-def _upgrade_v1_layers_to_v2(raw):
-    """Upgrade legacy v1 {'version': 1, 'layers': {L1..L4}} dict into v2 memory_store."""
-    store = default_memory_store('', prologue_active=False)
-    layers = raw.get('layers') if isinstance(raw.get('layers'), dict) else {}
-    pro_active = bool(raw.get('prologue_active', False))
-    ep_seq = 1
-    ch_seq = 1
-    for item in (layers.get('L4') or []):
-        if not isinstance(item, dict):
-            continue
-        txt = _clean_mem_line(item.get('text') or '', 420)
-        if not txt:
-            continue
-        sr = max(1, _parse_int(item.get('start_round'), 1))
-        er = max(sr, _parse_int(item.get('end_round'), sr))
-        store['chronicle'].append({
-            'id': f'CH-{ch_seq:02d}',
-            'day_range': [sr, er],
-            'episode_range': [f'R{sr}', f'R{er}'],
-            'entities': _extract_entities_from_text(txt),
-            'public': txt[:260],
-            'views': {},
-        })
-        ch_seq += 1
-    for item in (layers.get('L3') or []):
-        if not isinstance(item, dict):
-            continue
-        txt = _clean_mem_line(item.get('text') or '', 360)
-        if not txt:
-            continue
-        sr = max(1, _parse_int(item.get('start_round'), 1))
-        er = max(sr, _parse_int(item.get('end_round'), sr))
-        store['chronicle'].append({
-            'id': f'CH-{ch_seq:02d}',
-            'day_range': [sr, er],
-            'episode_range': [f'R{sr}', f'R{er}'],
-            'entities': _extract_entities_from_text(txt),
-            'public': txt[:260],
-            'views': {},
-        })
-        ch_seq += 1
-    for lkey in ('L2', 'L1'):
-        for item in (layers.get(lkey) or []):
-            if not isinstance(item, dict):
-                continue
-            txt = _clean_mem_line(strip_prologue_marker(item.get('text') or ''), 480)
-            if not txt:
-                continue
-            sr = max(1, _parse_int(item.get('start_round'), 1))
-            kb = _clean_known_by(item.get('known_by'), default_actors=['徐志北'])
-            is_pro = bool(pro_active and lkey == 'L1' and sr == 1 and len(layers.get('L1') or []) == 1 and not layers.get('L2'))
-            store['episodes'].append({
-                'id': f'EP-{ep_seq:03d}',
-                'day': sr,
-                'time_range': '',
-                'location': '',
-                'sub_location': '',
-                'entities': _extract_entities_from_text(txt, kb),
-                'known_by': kb,
-                'tags': ['开局序幕'] if is_pro else [],
-                'summary': txt,
-                'is_prologue': is_pro,
-            })
-            ep_seq += 1
-    store['chronicle'] = store['chronicle'][-MAX_CHRONICLE_CHAPTERS:]
-    store['episodes'] = store['episodes'][-HARD_MAX_EPISODES:]
-    store['next_episode_seq'] = max(1, ep_seq)
-    store['next_chronicle_seq'] = max(1, ch_seq)
-    store['prologue_active'] = bool(pro_active and any(ep.get('is_prologue') for ep in store['episodes']))
-    return store
+def _clean_anchor_keywords(raw_keywords):
+    if isinstance(raw_keywords, str):
+        parts = [x.strip() for x in re.split(r'[、,，/|｜\s]+', raw_keywords) if x.strip()]
+    elif isinstance(raw_keywords, (list, tuple, set)):
+        parts = [str(x).strip() for x in raw_keywords if isinstance(x, str) and str(x).strip()]
+    else:
+        parts = []
+    out = []
+    seen = set()
+    for p in parts:
+        clean_k = _clean_mem_line(p, 16)
+        if clean_k and clean_k not in seen:
+            seen.add(clean_k)
+            out.append(clean_k)
+            if len(out) >= MAX_ANCHOR_KEYWORDS:
+                break
+    return out
 
 
 def normalize_memory_store(raw):
     if not isinstance(raw, dict):
         return default_memory_store('', prologue_active=False)
-    if 'layers' in raw and raw.get('version', 1) != 2 and 'episodes' not in raw:
-        raw = _upgrade_v1_layers_to_v2(raw)
+    if 'layers' in raw and 'episodes' not in raw:
+        raise IncompatibleSaveVersionError('检测到旧版记忆存档（v1 四层结构），与 Schema v3 不兼容，请通过「重开新档」初始化新存档')
+    if 'version' in raw and _parse_int(raw.get('version'), 0) < MEMORY_SCHEMA_VERSION:
+        raise IncompatibleSaveVersionError(
+            f"检测到旧版记忆存档（version={raw.get('version')} < {MEMORY_SCHEMA_VERSION}），与 Schema v3 不兼容，请通过「重开新档」初始化新存档"
+        )
 
     out = default_memory_store('', prologue_active=False)
     out['prologue_active'] = bool(raw.get('prologue_active', False))
@@ -752,16 +857,27 @@ def normalize_memory_store(raw):
             if kind not in ANCHOR_KINDS:
                 kind = 'milestone'
             kb = _clean_known_by(item.get('known_by'), default_actors=['徐志北'])
+            raw_status = str(item.get('status') or '').strip().lower()
+            if dst_key == 'resolved_anchors':
+                status = 'superseded' if raw_status == 'superseded' else 'resolved'
+            else:
+                status = 'active'
             rec = {
                 'id': aid,
                 'kind': kind,
                 'day': max(1, _parse_int(item.get('day'), 1)),
+                'topic_key': _clean_mem_line(item.get('topic_key') or '', 40),
+                'keywords': _clean_anchor_keywords(item.get('keywords')),
                 'entities': _extract_entities_from_text(txt, item.get('entities') or kb),
                 'known_by': kb,
-                'status': 'resolved' if dst_key == 'resolved_anchors' else 'active',
+                'status': status,
                 'importance': max(1, min(5, _parse_int(item.get('importance'), 3))),
                 'text': txt,
             }
+            if dst_key == 'resolved_anchors' and item.get('superseded_by'):
+                sup_id = str(item.get('superseded_by') or '').strip()
+                if re.fullmatch(r'A-\d+', sup_id):
+                    rec['superseded_by'] = sup_id
             if item.get('note'):
                 rec['note'] = _clean_mem_line(item.get('note'), 60)
             cleaned.append(rec)
@@ -987,17 +1103,102 @@ def _append_chronicle_chapter(ms, batch, *, public_text='', views=None, secrets_
     return chapter
 
 
+_ANCHOR_COVERT_CUE_RE = re.compile(
+    r'偷窥|暗中|窃听|截获|背地|隐去|未察觉|仍误认|仍深信|未觉|瞒着|私下派|密档|替身|傀儡|眼罩下'
+)
+_ANCHOR_KW_QUOTE_RE = re.compile(r'[「《『]([^」》』]{2,12})[」》』]')
+_ANCHOR_KW_TERM_RE = re.compile(
+    r'红签并购(?:案)?|并购(?:案|盲区|估值)?|对赌(?:线|条款)?|不可抗力|豁免期|7天|供应链|溢价回购|'
+    r'青年画展|画展|构图草稿|手稿|终审|美院|工作室|赞助|'
+    r'闭门风控会|风控(?:会)?|过桥(?:资金|口子)?|深圳(?:流水|账目|对账|复核|补录)?|封账|董事会|联名动议|九楼|假补录|卷宗|'
+    r'林秘书|周老|世交长辈|票据案|母债|抵押|投名状|饭局|家宴|岩茶|礼单|礼盒|'
+    r'遗嘱|继承权|千亿家产|危险期|受孕|内射|怀孕|绝顶|眼罩|薄茧|腰封|丝带|黑丝|暗香座|视界中枢|听扣|监听|替身|契偶'
+)
+_ANCHOR_KW_STOP = frozenset({
+    '徐志北', '沈知韫', '苏婉青', '徐念薇', '徐承邺', '志北', '知韫', '婉青', '念薇', '承邺',
+    '小叔子', '小叔', '母亲', '妈妈', '嫂子', '大哥', '二姐', '姐姐', '丈夫', '老公', '婆婆',
+    '第1日', '第2日', '第3日', '第4日', '第5日', '今日', '明早', '今晚', '随后', '彻底', '主动',
+    '防线', '失守', '依恋', '委屈', '卸防', '顺从', '继续', '已经', '自己', '对方', '彼此',
+})
+
+
+def _auto_extract_anchor_keywords(text, explicit=None):
+    """Zero-dependency extractor producing 2..6 high-signal Chinese/ASCII keywords for anchor recall."""
+    out = _clean_anchor_keywords(explicit)
+    seen = set(out)
+    blob = str(text or '')
+
+    def _add(cand):
+        c = _clean_mem_line(cand, 16)
+        if not c or len(c) < 2 or c in seen or c in _ANCHOR_KW_STOP:
+            return
+        if c in _VALID_MEMORY_ACTORS:
+            return
+        seen.add(c)
+        out.append(c)
+
+    for m in _ANCHOR_KW_QUOTE_RE.finditer(blob):
+        _add(m.group(1))
+        if len(out) >= MAX_ANCHOR_KEYWORDS:
+            return out[:MAX_ANCHOR_KEYWORDS]
+    for m in _ANCHOR_KW_TERM_RE.finditer(blob):
+        _add(m.group(0))
+        if len(out) >= MAX_ANCHOR_KEYWORDS:
+            return out[:MAX_ANCHOR_KEYWORDS]
+    if len(out) < 3:
+        for ch in re.findall(r'[A-Za-z0-9_-]{3,14}|[\u4e00-\u9fff]{2,5}', blob):
+            if ch in _ANCHOR_KW_STOP or ch in _STOP_BIGRAMS:
+                continue
+            if any(act in ch for act in _VALID_MEMORY_ACTORS):
+                continue
+            _add(ch)
+            if len(out) >= 4:
+                break
+    return out[:MAX_ANCHOR_KEYWORDS]
+
+
+def _fourgram_overlap(text_a, text_b):
+    """Compute character 4-gram overlap ratio relative to the shorter string (for EP/Anchor dedup)."""
+    sa = re.sub(r'\s+', '', str(text_a or ''))
+    sb = re.sub(r'\s+', '', str(text_b or ''))
+    if len(sa) < 4 or len(sb) < 4:
+        return 0.0
+    ga = {sa[i:i + 4] for i in range(len(sa) - 3)}
+    gb = {sb[i:i + 4] for i in range(len(sb) - 3)}
+    if not ga or not gb:
+        return 0.0
+    return len(ga & gb) / float(min(len(ga), len(gb)))
+
+
+def _archive_anchor_item(ms, idx, *, status='resolved', superseded_by='', note=''):
+    if idx is None or not (0 <= idx < len(ms['anchors'])):
+        return None
+    item = ms['anchors'].pop(idx)
+    item['status'] = 'superseded' if status == 'superseded' else 'resolved'
+    if superseded_by and re.fullmatch(r'A-\d+', str(superseded_by)):
+        item['superseded_by'] = str(superseded_by)
+    clean_note = _clean_mem_line(note or '', 60)
+    if clean_note:
+        item['note'] = clean_note
+    ms['resolved_anchors'].append(item)
+    ms['resolved_anchors'] = ms['resolved_anchors'][-MAX_RESOLVED_ANCHORS:]
+    return item
+
+
 def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=None,
                        day=1, time_str='', location='', sub_location='',
                        known_by=None, entities=None, tags=None,
-                       day_crossed=False, overnight=False, secrets_unlocked=()):
-    """Atomically record one committed turn into the v2 three-track memory store."""
+                       day_crossed=False, overnight=False, secrets_unlocked=(),
+                       blinded_actors=()):
+    """Atomically record one committed turn into the Schema v3 three-track memory store."""
     ms = normalize_memory_store(mem_store)
     cur_day = max(1, _parse_int(day, 1))
     cur_time = _clean_mem_line(time_str or '', 12)
     cur_loc = _clean_mem_line(location or '', 32)
     cur_sub = _clean_mem_line(sub_location or '', 32)
     cur_kb = _clean_known_by(known_by, default_actors=['徐志北'])
+    blinded_set = {str(x).strip() for x in (blinded_actors or ()) if str(x).strip()}
+    unblinded_kb = [w for w in cur_kb if w == '徐志北' or w not in blinded_set]
     clean_fact = _clean_mem_line(strip_prologue_marker(fact or ''), 180)
     ops = [op for op in (anchor_ops or ()) if isinstance(op, dict)]
 
@@ -1050,10 +1251,10 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
         if overnight or day_crossed:
             _seal_pending_buffer(ms, secrets_unlocked=secrets_unlocked)
 
-    # 3. Apply atomic anchor_ops (ADD / UPDATE / RESOLVE) — permanent facts never lost to summarization
+    # 3. Apply atomic anchor_ops (ADD / SUPERSEDE / UPDATE / RESOLVE / SHARE)
     for op in ops[:3]:
         act = str(op.get('op') or '').strip().lower()
-        if act == 'add':
+        if act in ('add', 'supersede'):
             atxt = _clean_mem_line(op.get('text') or '', 110)
             if not atxt:
                 continue
@@ -1061,42 +1262,102 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
             if kind not in ANCHOR_KINDS:
                 kind = 'milestone'
             imp = max(1, min(5, _parse_int(op.get('importance'), 3)))
+            topic_key = _clean_mem_line(op.get('topic_key') or '', 40)
+            keywords = _auto_extract_anchor_keywords(atxt, op.get('keywords'))
+            is_covert_text = bool(_ANCHOR_COVERT_CUE_RE.search(atxt))
+            # Deterministic epistemic known_by completion (fixes missing on-stage heroine witnesses)
             if op.get('private_host') is True or (kind == 'secret' and op.get('known_by') == ['徐志北']):
                 akb = ['徐志北']
-            elif isinstance(op.get('known_by'), list) and op['known_by']:
-                # Restrict to actual witnesses in scene_known_by (never invent offstage witnesses)
-                allowed_kb = set(cur_kb)
-                scoped = [w for w in op['known_by'] if w in allowed_kb]
-                if op.get('private_host') is not True and kind != 'secret':
-                    for w in cur_kb:
-                        if w != '徐志北' and w not in scoped and w in atxt:
-                            scoped.append(w)
-                akb = _clean_known_by(scoped or cur_kb)
+            elif kind == 'secret':
+                if isinstance(op.get('known_by'), list) and op['known_by']:
+                    allowed_kb = set(cur_kb)
+                    scoped = [w for w in op['known_by'] if w in allowed_kb]
+                    akb = _clean_known_by(scoped or ['徐志北'])
+                else:
+                    akb = ['徐志北']
             else:
-                akb = list(cur_kb)
+                # Non-secret anchor: default to all unblinded on-stage witnesses unless explicitly covert
+                if isinstance(op.get('known_by'), list) and op['known_by']:
+                    allowed_kb = set(cur_kb)
+                    scoped = [w for w in op['known_by'] if w in allowed_kb]
+                    if not is_covert_text:
+                        for w in unblinded_kb:
+                            if w != '徐志北' and w not in scoped:
+                                scoped.append(w)
+                    akb = _clean_known_by(scoped or unblinded_kb)
+                else:
+                    akb = ['徐志北'] if is_covert_text else list(unblinded_kb)
             akb = _guard_k01_known_by(atxt, akb, secrets_unlocked)
             ents = _extract_entities_from_text(atxt, list(op.get('entities') or ()) + akb)
-            # Semantic dedup: update similar existing active anchor instead of cloning
-            dup = next((a for a in ms['anchors'] if a['kind'] == kind and _text_similar(a['text'], atxt)), None)
+            replace_ids = {
+                str(rid).strip()
+                for rid in (op.get('replaces') or ([op.get('id')] if act == 'supersede' and op.get('id') else []))
+                if isinstance(rid, str) and re.fullmatch(r'A-\d+', rid.strip())
+            }
+            # Semantic dedup (only if not explicitly superseding)
+            dup = None
+            if not replace_ids:
+                dup = next(
+                    (
+                        a for a in ms['anchors']
+                        if (topic_key and a.get('topic_key') == topic_key)
+                        or (a['kind'] == kind and _text_similar(a['text'], atxt))
+                    ),
+                    None,
+                )
             if dup is not None:
                 dup['text'] = atxt
                 dup['day'] = cur_day
                 dup['importance'] = max(dup['importance'], imp)
+                if topic_key:
+                    dup['topic_key'] = topic_key
+                dup['keywords'] = _auto_extract_anchor_keywords(atxt, list(dup.get('keywords') or ()) + keywords)
                 dup['known_by'] = _guard_k01_known_by(atxt, _clean_known_by(list(dup['known_by']) + akb), secrets_unlocked)
                 dup['entities'] = list(dict.fromkeys(dup['entities'] + ents))
+                new_aid = dup['id']
             else:
-                aid = f"A-{ms['next_anchor_seq']:03d}"
+                new_aid = f"A-{ms['next_anchor_seq']:03d}"
                 ms['next_anchor_seq'] += 1
                 ms['anchors'].append({
-                    'id': aid,
+                    'id': new_aid,
                     'kind': kind,
                     'day': cur_day,
+                    'topic_key': topic_key,
+                    'keywords': keywords,
                     'entities': ents,
                     'known_by': akb,
                     'status': 'active',
                     'importance': imp,
                     'text': atxt,
                 })
+                # Supersede explicitly replaced IDs or matching topic_key predecessors
+                sup_note = _clean_mem_line(op.get('note') or f'已由 {new_aid} 演进替代', 60)
+                for idx_old in range(len(ms['anchors']) - 2, -1, -1):
+                    cand = ms['anchors'][idx_old]
+                    if cand['id'] in replace_ids or (topic_key and cand.get('topic_key') == topic_key):
+                        _archive_anchor_item(ms, idx_old, status='superseded', superseded_by=new_aid, note=sup_note)
+                # Anti-bloat safety valve: at most 3 active milestones per (day, non-host cast)
+                if kind == 'milestone':
+                    hero_sig = frozenset(e for e in ents if e != '徐志北')
+                    if hero_sig:
+                        same_day_idxs = [
+                            i for i, a in enumerate(ms['anchors'])
+                            if a['id'] != new_aid and a['kind'] == 'milestone' and a['day'] == cur_day
+                            and frozenset(e for e in a.get('entities', ()) if e != '徐志北') == hero_sig
+                        ]
+                        while len(same_day_idxs) >= 3:
+                            victim_i = min(same_day_idxs, key=lambda i: (ms['anchors'][i]['importance'], i))
+                            _archive_anchor_item(
+                                ms, victim_i,
+                                status='superseded',
+                                superseded_by=new_aid,
+                                note='同日同场景阶段里程碑自动归并',
+                            )
+                            same_day_idxs = [
+                                i for i, a in enumerate(ms['anchors'])
+                                if a['id'] != new_aid and a['kind'] == 'milestone' and a['day'] == cur_day
+                                and frozenset(e for e in a.get('entities', ()) if e != '徐志北') == hero_sig
+                            ]
         elif act == 'update':
             aid = str(op.get('id') or '').strip()
             target = next((a for a in ms['anchors'] if a['id'] == aid), None)
@@ -1107,27 +1368,47 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
                     target['day'] = cur_day
                     if 'importance' in op:
                         target['importance'] = max(1, min(5, _parse_int(op.get('importance'), target['importance'])))
+                    if op.get('topic_key'):
+                        target['topic_key'] = _clean_mem_line(op['topic_key'], 40)
+                    target['keywords'] = _auto_extract_anchor_keywords(
+                        atxt, list(target.get('keywords') or ()) + _clean_anchor_keywords(op.get('keywords'))
+                    )
+                    if isinstance(op.get('add_known_by'), list):
+                        add_kb = [w for w in op['add_known_by'] if w in set(cur_kb)]
+                        target['known_by'] = _clean_known_by(list(target['known_by']) + add_kb)
                     target['known_by'] = _guard_k01_known_by(target['text'], target['known_by'], secrets_unlocked)
                     target['entities'] = _extract_entities_from_text(target['text'], target['entities'])
+        elif act == 'share':
+            target_ids = set()
+            if isinstance(op.get('id'), str) and re.fullmatch(r'A-\d+', op['id'].strip()):
+                target_ids.add(op['id'].strip())
+            if isinstance(op.get('ids'), list):
+                for rid in op['ids']:
+                    if isinstance(rid, str) and re.fullmatch(r'A-\d+', rid.strip()):
+                        target_ids.add(rid.strip())
+            add_kb = [w for w in (op.get('add_known_by') or ()) if isinstance(w, str) and w.strip() in set(cur_kb)]
+            if target_ids and add_kb:
+                for a in ms['anchors']:
+                    if a['id'] in target_ids:
+                        merged_kb = _clean_known_by(list(a.get('known_by') or ['徐志北']) + add_kb)
+                        a['known_by'] = _guard_k01_known_by(a['text'], merged_kb, secrets_unlocked)
         elif act == 'resolve':
             aid = str(op.get('id') or '').strip()
             idx = next((i for i, a in enumerate(ms['anchors']) if a['id'] == aid), None)
             if idx is not None:
-                resolved = ms['anchors'].pop(idx)
-                resolved['status'] = 'resolved'
-                note = _clean_mem_line(op.get('note') or '', 60)
-                if note:
-                    resolved['note'] = note
-                ms['resolved_anchors'].append(resolved)
-                ms['resolved_anchors'] = ms['resolved_anchors'][-MAX_RESOLVED_ANCHORS:]
+                _archive_anchor_item(ms, idx, status='resolved', note=op.get('note') or '')
 
-    # Enforce MAX_ACTIVE_ANCHORS cap (archive lowest-importance oldest anchor if exceeded)
+    # Enforce MAX_ACTIVE_ANCHORS cap (protect core clue/secret/promise over routine milestones)
     while len(ms['anchors']) > MAX_ACTIVE_ANCHORS:
-        victim_idx = min(range(len(ms['anchors'])), key=lambda i: (ms['anchors'][i]['importance'], ms['anchors'][i]['day'], i))
-        victim = ms['anchors'].pop(victim_idx)
-        victim['status'] = 'resolved'
-        ms['resolved_anchors'].append(victim)
-        ms['resolved_anchors'] = ms['resolved_anchors'][-MAX_RESOLVED_ANCHORS:]
+        victim_idx = min(
+            range(len(ms['anchors'])),
+            key=lambda i: (
+                ms['anchors'][i]['importance'] + (1 if ms['anchors'][i]['kind'] in ('clue', 'secret', 'promise') else 0),
+                ms['anchors'][i]['day'],
+                i,
+            ),
+        )
+        _archive_anchor_item(ms, victim_idx, status='resolved', note='活跃池达上限自动归档')
 
     # 4. Low-frequency chronicle archival (when Stage 2 provided chronicle_digest OR safety valve > HARD_MAX_EPISODES)
     if isinstance(chronicle_digest, dict) and (chronicle_digest.get('public') or chronicle_digest.get('views')):
@@ -1149,16 +1430,79 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
     return ms
 
 
+def select_stage2_anchors(mem_store, *, cast=(), query='', text='', max_count=18):
+    """Project active anchors down to a high-signal subset (default <=18) for Stage 2 settlement.
+
+    Prioritizes: (1) query/prose keyword hits, (2) on-stage cast relevance, (3) 5 newest anchors,
+    (4) high-importance unresolved global clues/secrets. Slashes Stage 2 payload bloat by 60%+.
+    """
+    ms = normalize_memory_store(mem_store)
+    anchors = list(ms['anchors'])
+    if not anchors:
+        return []
+    cap = max(4, int(max_count or 18))
+    cast_set = {c for c in (cast or ()) if c in _VALID_MEMORY_ACTORS and c != '徐志北'}
+    probe_raw = f"{query or ''} {text or ''}".strip()
+    probe_tokens = _extract_tokens(probe_raw)
+    newest_ids = {a['id'] for a in anchors[-5:]}
+
+    scored = []
+    for idx, a in enumerate(anchors):
+        kws = a.get('keywords') or []
+        kw_hits = sum(1 for kw in kws if kw and kw in probe_raw)
+        toks = _extract_tokens(a['text'] + ' ' + ' '.join(kws))
+        lex_hits = len(probe_tokens & toks) if probe_tokens else 0
+        in_cast = bool((set(a.get('entities') or ()) - {'徐志北'}) & cast_set)
+        is_newest = a['id'] in newest_ids
+        is_core = a['importance'] >= 4 and a['kind'] in ('clue', 'secret', 'promise')
+        rank = (
+            1 if kw_hits > 0 else 0,
+            kw_hits * 2 + min(4, lex_hits),
+            1 if is_newest else 0,
+            1 if in_cast else 0,
+            1 if is_core else 0,
+            a['importance'],
+            a['day'],
+            idx,
+        )
+        scored.append((rank, a))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    picked = [a for _, a in scored[:cap]]
+    return [
+        {
+            'id': a['id'],
+            'kind': a['kind'],
+            'day': a['day'],
+            'importance': a['importance'],
+            'topic_key': a.get('topic_key') or '',
+            'keywords': list(a.get('keywords') or []),
+            'text': a['text'],
+            'known_by': list(a.get('known_by') or ['徐志北']),
+        }
+        for a in picked
+    ]
+
+
 def retrieve_memory_view(mem_store, *, query='', cast=(), present_actors=None,
                          location='', max_chars=2400, incremental=False,
-                         exclude_fingerprints=None):
-    """Multi-factor zero-dependency retriever with deterministic epistemic partitioning by known_by."""
+                         exclude_fingerprints=None, stage2_anchor_limit=18):
+    """Schema v3 four-slot quota retriever with keyword recall guarantee, EP/Anchor 4-gram dedup,
+    and deterministic epistemic partitioning by known_by.
+
+    Slots (with unused-budget spillover):
+      - Slot A (25%): Working memory tail (pending_buffer + latest 2 episodes)
+      - Slot B (35%): On-stage character arc (cast anchors capped at <=3 per hero/day + cast chronicle_view)
+      - Slot C (25%): Cross-thread / long-range query & keyword callback (immune to pinned crowding!)
+      - Slot D (15%): Global backbone (latest public chronicle + high-importance unresolved threads + spillover)
+    """
     ms = normalize_memory_store(mem_store)
     cast_list = [c for c in (cast or ()) if c in _VALID_MEMORY_ACTORS]
     room_actors = [a for a in (present_actors if present_actors is not None else cast_list) if a in _VALID_MEMORY_ACTORS and a != '徐志北']
     room_set = set(room_actors)
-    query_ents = set(_extract_entities_from_text(query, list(room_actors) + list(cast_list)))
-    query_tokens = _extract_tokens(f"{query or ''} {location or ''}")
+    query_raw = str(query or '').strip()
+    query_ents = set(_extract_entities_from_text(query_raw, list(room_actors) + list(cast_list)))
+    query_tokens = _extract_tokens(f"{query_raw} {location or ''}")
+    pure_query_tokens = _extract_tokens(query_raw)
     max_day = max(
         [1]
         + [ep['day'] for ep in ms['episodes']]
@@ -1166,28 +1510,31 @@ def retrieve_memory_view(mem_store, *, query='', cast=(), present_actors=None,
         + [int((ms['pending_buffer'] or {}).get('day') or 1)]
     )
 
-    def _score_detail(text, entities, tags, item_loc, item_day, importance=3, is_anchor=False, is_pending=False):
+    def _score_detail(text, entities, tags, item_loc, item_day, importance=3, is_anchor=False, is_pending=False, keywords=()):
         if is_pending:
-            return (100.0, 1.0)
+            return (100.0, 1.0, 1)
         ent_set = set(entities or ())
-        # 1. Entity relevance (0.40)
         ent_hits = len((ent_set - {'徐志北'}) & (query_ents - {'徐志北'}))
         room_hits = len((ent_set - {'徐志北'}) & room_set)
         ent_score = min(1.0, (room_hits * 0.65 + ent_hits * 0.45)) if (room_set or query_ents) else 0.2
-        # 2. Lexical / tag / location match (0.30)
-        item_tokens = _extract_tokens(text + ' ' + ' '.join(tags or ()))
-        lex_hits = len(query_tokens & item_tokens)
-        pure_lex = min(1.0, (lex_hits / max(1.0, min(6.0, float(len(query_tokens))))) if query_tokens else 0.0)
+
+        kw_list = [k for k in (keywords or ()) if k]
+        kw_hits = sum(1 for k in kw_list if query_raw and k in query_raw)
+        item_tokens = _extract_tokens(text + ' ' + ' '.join(tags or ()) + ' ' + ' '.join(kw_list))
+        q_tok_basis = pure_query_tokens or query_tokens
+        lex_hits = len(q_tok_basis & item_tokens) if q_tok_basis else 0
+        pure_lex = min(1.0, (lex_hits / max(1.0, min(6.0, float(len(q_tok_basis))))) if q_tok_basis else 0.0)
+        if kw_hits > 0:
+            pure_lex = min(1.0, max(pure_lex, 0.45 + 0.20 * min(3, kw_hits)))
         lex_score = pure_lex
         if location and item_loc and location == item_loc:
-            lex_score = min(1.0, lex_score + 0.35)
-        # 3. Importance (0.20)
+            lex_score = min(1.0, lex_score + 0.25)
+
         imp_score = (max(1, min(5, int(importance))) / 5.0) * (1.15 if is_anchor else 0.85)
-        # 4. Recency decay (0.10)
         age = max(0, max_day - max(1, int(item_day)))
         rec_score = 1.0 / (1.0 + 0.18 * age)
-        total = round(0.40 * ent_score + 0.30 * lex_score + 0.20 * imp_score + 0.10 * rec_score, 4)
-        return (total, round(pure_lex, 4))
+        total = round(0.35 * ent_score + 0.35 * lex_score + 0.20 * imp_score + 0.10 * rec_score, 4)
+        return (total, round(pure_lex, 4), kw_hits)
 
     def _partition_bucket(known_by):
         kb_set = set(known_by or ('徐志北',))
@@ -1200,69 +1547,75 @@ def retrieve_memory_view(mem_store, *, query='', cast=(), present_actors=None,
             return ('actor_private', '、'.join(present_knowers))
         return ('host_private', '')
 
-    candidates = []
-    # Pending buffer (always top priority current working memory)
+    pending_cand = None
     pb = ms['pending_buffer']
     if pb.get('facts'):
         pb_txt = f"[第{pb['day']}天 {pb.get('start_time') or ''} {pb.get('location') or ''}] " + '；'.join(pb['facts'])
-        candidates.append({
-            'source': 'pending', 'id': 'NOW', 'score': 100.0, 'lex_score': 1.0, 'pinned': True,
-            'known_by': pb.get('known_by') or ['徐志北'], 'text': pb_txt.strip(),
-        })
+        pending_cand = {
+            'source': 'pending', 'id': 'NOW', 'score': 100.0, 'lex_score': 1.0, 'kw_hits': 1,
+            'day': pb['day'], 'importance': 5, 'entities': list(pb.get('entities') or ()),
+            'known_by': pb.get('known_by') or ['徐志北'], 'raw_body': '；'.join(pb['facts']),
+            'text': pb_txt.strip(),
+        }
 
-    # Active anchors (durable facts/promises/milestones)
+    anchor_cands = []
     for a in ms['anchors']:
-        sc, lx = _score_detail(a['text'], a['entities'], [a['kind']], '', a['day'], importance=a['importance'], is_anchor=True)
+        kws = a.get('keywords') or _auto_extract_anchor_keywords(a['text'])
+        sc, lx, kwh = _score_detail(
+            a['text'], a['entities'], [a['kind']], '', a['day'],
+            importance=a['importance'], is_anchor=True, keywords=kws,
+        )
         tag_lbl = {'promise': '约定', 'milestone': '节点', 'secret': '秘密', 'clue': '线索', 'relationship': '关系'}.get(a['kind'], '锚点')
-        candidates.append({
-            'source': 'anchor', 'id': a['id'], 'score': sc, 'lex_score': lx,
-            'pinned': (not incremental and a['importance'] >= 4 and bool(set(a['entities']) & room_set)),
-            'known_by': a['known_by'], 'text': f"[{a['id']}·{tag_lbl}·D{a['day']}] {a['text']}",
+        anchor_cands.append({
+            'source': 'anchor', 'id': a['id'], 'kind': a['kind'], 'score': sc, 'lex_score': lx, 'kw_hits': kwh,
+            'day': a['day'], 'importance': a['importance'], 'entities': list(a['entities']),
+            'known_by': a['known_by'], 'raw_body': a['text'],
+            'text': f"[{a['id']}·{tag_lbl}·D{a['day']}] {a['text']}",
         })
 
-    # Hot episodes
+    episode_cands = []
     eps = ms['episodes']
-    recent_ep_ids = {ep['id'] for ep in eps[-3:]}
+    recent_ep_ids = {ep['id'] for ep in eps[-2:]}
     for ep in eps:
-        sc, lx = _score_detail(ep['summary'], ep['entities'], ep.get('tags'), ep.get('location'), ep['day'], importance=3, is_anchor=False)
+        sc, lx, kwh = _score_detail(
+            ep['summary'], ep['entities'], ep.get('tags'), ep.get('location'), ep['day'],
+            importance=3, is_anchor=False,
+        )
         loc_part = f" {ep['location']}" if ep.get('location') else ''
         tm_part = f" {ep['time_range']}" if ep.get('time_range') else ''
-        candidates.append({
+        episode_cands.append({
             'source': 'episode', 'id': ep['id'], 'score': sc + (0.25 if ep['id'] in recent_ep_ids else 0.0),
-            'lex_score': lx, 'pinned': (not incremental and ep['id'] in recent_ep_ids),
-            'known_by': ep['known_by'],
+            'lex_score': lx, 'kw_hits': kwh, 'day': ep['day'], 'importance': 3,
+            'entities': list(ep['entities']), 'known_by': ep['known_by'], 'raw_body': ep['summary'],
+            'is_recent': ep['id'] in recent_ep_ids,
             'text': f"[{ep['id']}·D{ep['day']}{tm_part}{loc_part}] {ep['summary']}",
         })
 
-    # Chronicle chapters (split by public vs private actor view so private views never leak!)
-    for ch in ms['chronicle']:
+    chronicle_cands = []
+    chronicle_view_cands = []
+    for idx_ch, ch in enumerate(ms['chronicle']):
         dr = ch.get('day_range') or [1, 1]
+        is_latest_ch = (idx_ch == len(ms['chronicle']) - 1)
         if ch.get('public'):
-            sc, lx = _score_detail(ch['public'], ch.get('entities'), [], '', dr[1], importance=3, is_anchor=False)
-            candidates.append({
-                'source': 'chronicle', 'id': ch['id'], 'score': sc * 0.9, 'lex_score': lx,
-                'pinned': (not incremental and ch == ms['chronicle'][-1]),
-                'known_by': list(_VALID_MEMORY_ACTORS),
+            sc, lx, kwh = _score_detail(ch['public'], ch.get('entities'), [], '', dr[1], importance=3, is_anchor=False)
+            chronicle_cands.append({
+                'source': 'chronicle', 'id': ch['id'], 'score': sc * 0.9, 'lex_score': lx, 'kw_hits': kwh,
+                'day': dr[1], 'importance': 4 if is_latest_ch else 3, 'entities': list(ch.get('entities') or ()),
+                'known_by': list(_VALID_MEMORY_ACTORS), 'raw_body': ch['public'], 'is_latest': is_latest_ch,
                 'text': f"[{ch['id']}·D{dr[0]}-{dr[1]}编年] {ch['public']}",
             })
         for wname, wtxt in (ch.get('views') or {}).items():
-            sc, lx = _score_detail(wtxt, [wname, '徐志北'], [], '', dr[1], importance=3, is_anchor=False)
-            candidates.append({
-                'source': 'chronicle_view', 'id': f"{ch['id']}:{wname}", 'score': sc * 0.95, 'lex_score': lx,
-                'pinned': False,
-                'known_by': ['徐志北', wname] if wname != '徐志北' else ['徐志北'],
+            sc, lx, kwh = _score_detail(wtxt, [wname, '徐志北'], [], '', dr[1], importance=3, is_anchor=False)
+            chronicle_view_cands.append({
+                'source': 'chronicle_view', 'id': f"{ch['id']}:{wname}", 'score': sc * 0.95, 'lex_score': lx, 'kw_hits': kwh,
+                'day': dr[1], 'importance': 3, 'entities': [wname, '徐志北'],
+                'known_by': ['徐志北', wname] if wname != '徐志北' else ['徐志北'], 'raw_body': wtxt,
+                'owner': wname,
                 'text': f"[{ch['id']}·D{dr[0]}-{dr[1]}·{wname}线] {wtxt}",
             })
 
-    candidates.sort(key=lambda c: (c['pinned'], c['score']), reverse=True)
     budget = max(400, int(max_chars or 2400))
     if incremental:
-        # On turns 2..N inside an active session, focus on pending + high-relevance recalls,
-        # while allowing explicit lexical callbacks (lex_score >= 0.40) to surface offstage/older clues.
-        candidates = [
-            c for c in candidates
-            if c['source'] == 'pending' or c['score'] >= 0.42 or (c.get('lex_score', 0.0) >= 0.40 and c['score'] >= 0.30)
-        ]
         budget = min(budget, 1400)
 
     excl_fps = {str(x) for x in exclude_fingerprints if isinstance(x, str) and x} if (incremental and exclude_fingerprints) else set()
@@ -1271,30 +1624,54 @@ def retrieve_memory_view(mem_store, *, query='', cast=(), present_actors=None,
     host_private = []
     used = 0
     selected_ids = []
+    selected_id_set = set()
     selected_fps = []
+    selected_bodies = []
     ep_selected = 0
     ch_selected = 0
     callback_recalled = 0
-    max_eps = 4 if incremental else 8
+    hero_day_anchor_counts = {}
+    max_eps = 3 if incremental else 6
     max_ch = 2 if incremental else 4
-    for item in candidates:
+    max_anchor_per_hero_day = 2 if incremental else 3
+
+    def _hero_day_keys(item):
+        if item['source'] != 'anchor':
+            return []
+        heroes = [e for e in item.get('entities') or () if e in HEROINES]
+        if not heroes:
+            return []
+        return [(h, item['day']) for h in heroes]
+
+    def _try_accept(item, slot_ceiling, *, allow_dedup_bypass=False, respect_hero_day_cap=True):
+        nonlocal used, ep_selected, ch_selected, callback_recalled
+        if item is None or item['id'] in selected_id_set:
+            return False
         src = item['source']
         fp = ''
         if src != 'pending':
             fp = f"{item['id']}:{hashlib.sha1(item['text'].encode('utf-8')).hexdigest()[:8]}"
             if excl_fps and fp in excl_fps:
-                # Allow explicit strong lexical callbacks (up to 2) to re-surface previously injected anchors/clues.
-                if item.get('lex_score', 0.0) >= 0.45 and callback_recalled < 2:
+                if (item.get('lex_score', 0.0) >= 0.45 or item.get('kw_hits', 0) > 0) and callback_recalled < 2:
                     callback_recalled += 1
                 else:
-                    continue
+                    return False
         if src == 'episode' and ep_selected >= max_eps:
-            continue
+            return False
         if src in ('chronicle', 'chronicle_view') and ch_selected >= max_ch:
-            continue
+            return False
+        if respect_hero_day_cap and src == 'anchor':
+            for hdk in _hero_day_keys(item):
+                if hero_day_anchor_counts.get(hdk, 0) >= max_anchor_per_hero_day:
+                    return False
+        # EP / Anchor 4-gram dedup (avoid paying twice for the same scene facts)
+        if not allow_dedup_bypass and src in ('anchor', 'episode') and item.get('raw_body'):
+            for prev_src, prev_body in selected_bodies:
+                if prev_src != src and _fourgram_overlap(item['raw_body'], prev_body) > 0.50:
+                    return False
         cost = len(item['text']) + 8
-        if used + cost > budget and selected_ids:
-            continue
+        if used + cost > slot_ceiling and selected_ids:
+            return False
         bucket, owner_lbl = _partition_bucket(item['known_by'])
         if bucket == 'shared':
             shared.append(item['text'])
@@ -1304,26 +1681,96 @@ def retrieve_memory_view(mem_store, *, query='', cast=(), present_actors=None,
             host_private.append(item['text'])
         used += cost
         selected_ids.append(item['id'])
+        selected_id_set.add(item['id'])
         if fp:
             selected_fps.append(fp)
+        if item.get('raw_body'):
+            selected_bodies.append((src, item['raw_body']))
         if src == 'episode':
             ep_selected += 1
         elif src in ('chronicle', 'chronicle_view'):
             ch_selected += 1
+        elif src == 'anchor':
+            for hdk in _hero_day_keys(item):
+                hero_day_anchor_counts[hdk] = hero_day_anchor_counts.get(hdk, 0) + 1
+        return True
 
-    # Lossless active anchor index for Stage 2 UPDATE/RESOLVE reference (preserves all high-importance, room anchors & known_by)
-    anchors_for_stage2 = [
-        {
-            'id': a['id'], 'kind': a['kind'], 'day': a['day'],
-            'importance': a['importance'], 'text': a['text'],
-            'known_by': list(a.get('known_by') or ['徐志北']),
-        }
-        for a in sorted(
-            ms['anchors'],
-            key=lambda x: (x['importance'] >= 4 or bool(set(x['entities']) & room_set), bool(set(x['entities']) & room_set), x['importance'], x['day']),
-            reverse=True,
-        )[:MAX_ACTIVE_ANCHORS]
+    # Four-slot cumulative ceilings (unused budget in earlier slots automatically spills forward!)
+    ceil_a = int(budget * 0.25)
+    ceil_b = int(budget * 0.60)
+    ceil_c = int(budget * 0.85)
+    ceil_d = budget
+
+    # Slot A (25%): Working memory tail — pending_buffer + latest 2 episodes
+    if pending_cand is not None:
+        _try_accept(pending_cand, max(ceil_a, len(pending_cand['text']) + 16), allow_dedup_bypass=True, respect_hero_day_cap=False)
+    for ep_c in reversed(episode_cands[-2:]):
+        if incremental and ep_c['score'] < 0.35 and ep_c['lex_score'] < 0.25:
+            continue
+        _try_accept(ep_c, ceil_a, allow_dedup_bypass=True)
+
+    # Slot C-PRE CHECK: reserve guaranteed Cross-Thread / Query Callback candidates first?
+    # Because Slot B stops strictly at ceil_b (60%), Slot C ALWAYS has at least 25% guaranteed budget!
+
+    # Slot B (35%, cumulative <=60%): On-stage character arc (capped <=3 per hero/day) + cast chronicle views
+    onstage_anchors = [
+        a for a in anchor_cands
+        if bool((set(a['entities']) - {'徐志北'}) & room_set)
+        and (not incremental or a['score'] >= 0.40 or a['lex_score'] >= 0.35)
     ]
+    onstage_anchors.sort(key=lambda c: (c['importance'] >= 4 and c['kind'] in ('clue', 'promise', 'secret', 'relationship'), c['score'], c['importance'], c['day']), reverse=True)
+    for a_c in onstage_anchors:
+        _try_accept(a_c, ceil_b, respect_hero_day_cap=True)
+    onstage_views = [cv for cv in chronicle_view_cands if cv.get('owner') in room_set]
+    onstage_views.sort(key=lambda c: (c['day'], c['score']), reverse=True)
+    for cv_c in onstage_views[:2]:
+        _try_accept(cv_c, ceil_b)
+
+    # Slot C (25%, cumulative <=85%): Cross-thread / long-range query & keyword callback guarantee
+    callback_pool = [
+        c for c in (anchor_cands + episode_cands + chronicle_cands + chronicle_view_cands)
+        if c['id'] not in selected_id_set
+        and (c.get('kw_hits', 0) > 0 or c.get('lex_score', 0.0) >= 0.25)
+    ]
+    callback_pool.sort(
+        key=lambda c: (
+            c.get('kw_hits', 0) > 0,
+            c.get('kw_hits', 0),
+            c.get('lex_score', 0.0),
+            1 if c['source'] == 'anchor' else 0,
+            c['importance'],
+            c['score'],
+        ),
+        reverse=True,
+    )
+    for cb_c in callback_pool:
+        # Explicit query/keyword callbacks bypass hero-day cap and EP dedup so requested clues ALWAYS surface!
+        _try_accept(cb_c, ceil_c, allow_dedup_bypass=(cb_c.get('kw_hits', 0) > 0 or cb_c.get('lex_score', 0.0) >= 0.40), respect_hero_day_cap=False)
+
+    # Slot D (15% + all unused spillover, cumulative <=100%): Global backbone
+    latest_ch = [ch for ch in chronicle_cands if ch.get('is_latest')]
+    for ch_c in latest_ch:
+        _try_accept(ch_c, ceil_d)
+    backbone_pool = [
+        c for c in (anchor_cands + chronicle_cands + chronicle_view_cands + episode_cands)
+        if c['id'] not in selected_id_set
+        and (not incremental or c['score'] >= 0.42 or c.get('lex_score', 0.0) >= 0.35)
+    ]
+    backbone_pool.sort(
+        key=lambda c: (
+            1 if (c['source'] == 'anchor' and c['importance'] >= 4 and c.get('kind') in ('clue', 'secret', 'promise')) else 0,
+            c['score'],
+            c['importance'],
+            c['day'],
+        ),
+        reverse=True,
+    )
+    for b_c in backbone_pool:
+        _try_accept(b_c, ceil_d, respect_hero_day_cap=True)
+
+    anchors_for_stage2 = select_stage2_anchors(
+        ms, cast=room_actors or cast_list, query=query_raw, max_count=stage2_anchor_limit,
+    )
     return {
         'shared_scene_memory': shared,
         'actor_private_memory': actor_private,
@@ -1398,13 +1845,7 @@ def entry_to_string(entry):
 
 
 def layer_strings(mem_store):
-    """Project v2 memory_store (or legacy v1 layers) into L1-L4 display strings for one-way .txt view."""
-    if isinstance(mem_store, dict) and 'layers' in mem_store and 'episodes' not in mem_store:
-        layers = mem_store.get('layers') or {}
-        return {
-            key: [entry_to_string(item) for item in (layers.get(key) or [])]
-            for key in ('L1', 'L2', 'L3', 'L4')
-        }
+    """Project Schema v3 memory_store into L1-L4 display strings for one-way .txt export."""
     ms = normalize_memory_store(mem_store)
     l1, l2, l3, l4 = [], [], [], []
     eps = list(ms['episodes'])
@@ -1412,7 +1853,6 @@ def layer_strings(mem_store):
     # L1: latest up to 2 sealed episodes + current pending buffer (total <= 3, valid monotonic 【n】 headers)
     hot_eps = eps[-2:] if pb.get('facts') else eps[-3:]
     older_eps = eps[:-len(hot_eps)] if hot_eps else []
-    idx_counter = 1
     for ch in ms['chronicle']:
         dr = ch.get('day_range') or [1, 1]
         views_txt = ' | '.join(f"{k}:{v}" for k, v in (ch.get('views') or {}).items())
@@ -1421,12 +1861,12 @@ def layer_strings(mem_store):
     for a in ms['anchors']:
         tag_lbl = {'promise': '约定', 'milestone': '节点', 'secret': '秘密', 'clue': '线索', 'relationship': '关系'}.get(a['kind'], '锚点')
         kb_lbl = '、'.join(a.get('known_by') or ['徐志北'])
-        l3.append(f"【{a['day']}】[{a['id']}·{tag_lbl}·知情:{kb_lbl}] {a['text']}")
+        kw_lbl = f" 词:{'/'.join(a['keywords'])}" if a.get('keywords') else ''
+        l3.append(f"【{a['day']}】[{a['id']}·{tag_lbl}·知情:{kb_lbl}{kw_lbl}] {a['text']}")
     for ep in older_eps:
         l2.append(f"【{ep['day']}】{ep['summary']}")
     for ep in hot_eps:
         l1.append(f"【{ep['day']}】{ep['summary']}")
-        idx_counter += 1
     if pb.get('facts'):
         kb_lbl = '、'.join(pb.get('known_by') or ['徐志北'])
         loc_lbl = f"{pb['location']} " if pb.get('location') else ''
@@ -1436,37 +1876,21 @@ def layer_strings(mem_store):
 
 
 def set_layer_strings(mem_layers, str_layers, *, prologue_active=None):
-    """Legacy helper kept for injection_core direct manual CLI compatibility."""
-    if isinstance(mem_layers, dict) and 'episodes' in mem_layers:
-        out = normalize_memory_store(mem_layers)
-        if prologue_active is not None:
-            out['prologue_active'] = bool(prologue_active)
-        return out
-    out = copy.deepcopy(mem_layers) if isinstance(mem_layers, dict) else {'version': 1, 'prologue_active': False, 'layers': {'L1': [], 'L2': [], 'L3': [], 'L4': []}}
-    old_layers = out.get('layers') or {}
-    new_layers = {}
-    for key in ('L1', 'L2', 'L3', 'L4'):
-        old_known = {
-            entry_to_string(e): e.get('known_by')
-            for e in (old_layers.get(key) or [])
-            if isinstance(e, dict)
-        }
-        items = []
-        for raw in (str_layers.get(key) or []):
-            parsed = _parse_entry_string(raw, known_by=old_known.get(strip_prologue_marker(raw)))
-            if parsed is not None:
-                items.append(parsed)
-        new_layers[key] = items
-    out['layers'] = new_layers
+    """Normalized v3 memory_store helper (legacy v1 string-layer reconstruction removed)."""
+    out = normalize_memory_store(mem_layers)
     if prologue_active is not None:
         out['prologue_active'] = bool(prologue_active)
-    return normalize_memory_store(out)
+    return out
 
 
 def normalize_state(raw):
     base = default_state()
     if not isinstance(raw, dict):
         return base
+    if 'version' in raw and _parse_int(raw.get('version'), 0) < SAVE_SCHEMA_VERSION:
+        raise IncompatibleSaveVersionError(
+            f"检测到旧版状态存档（version={raw.get('version')} < {SAVE_SCHEMA_VERSION}），与 Schema v3 不兼容，请通过「重开新档」初始化新存档"
+        )
     # Panels
     raw_panels = raw.get('panels') if isinstance(raw.get('panels'), dict) else {}
     for name, defaults in base['panels'].items():
@@ -1493,22 +1917,16 @@ def normalize_state(raw):
         for k in MICRO_STATES:
             if k in rm:
                 base['micro_states'][name][k] = bool(rm[k])
-    # Buffs
-    raw_buffs = raw.get('buffs') if isinstance(raw.get('buffs'), dict) else {}
-    for name in HEROINES:
-        lst = raw_buffs.get(name)
-        if isinstance(lst, list):
-            cleaned = []
-            for item in lst:
-                if isinstance(item, dict) and item.get('name'):
-                    turns = _parse_int(item.get('turns'), 0)
-                    if turns > 0:
-                        cleaned.append({
-                            'name': str(item['name']).strip(),
-                            'turns': turns,
-                            'effect': str(item.get('effect') or '').strip(),
-                        })
-            base['buffs'][name] = cleaned
+    # Buffs (Schema v3: scoped host / actors / zones) & one-shot expiry notices
+    base['buffs'] = normalize_buffs_state(raw.get('buffs'))
+    raw_expired = raw.get('just_expired_buffs')
+    if isinstance(raw_expired, list):
+        clean_exp = []
+        for item in raw_expired:
+            norm_exp = normalize_expired_buff_entry(item)
+            if norm_exp:
+                clean_exp.append(norm_exp)
+        base['just_expired_buffs'] = clean_exp[-MAX_EXPIRED_BUFF_NOTICES:]
     # Counters
     raw_counters = raw.get('counters') if isinstance(raw.get('counters'), dict) else {}
     if raw_counters:
@@ -1797,7 +2215,10 @@ def normalize_state(raw):
             'last_shift_kind': shift_kind,
         }
     if isinstance(raw.get('lifecycle'), dict):
-        base['lifecycle'].update(copy.deepcopy(raw['lifecycle']))
+        rlc = copy.deepcopy(raw['lifecycle'])
+        rlc.pop('legacy_counters', None)
+        rlc['version'] = 2
+        base['lifecycle'].update(rlc)
     if isinstance(raw.get('runtime'), dict):
         rrt = raw['runtime']
         for k in base['runtime']:
@@ -1808,6 +2229,10 @@ def normalize_state(raw):
             if isinstance(raw['rendered_sha256'].get(k), str):
                 base['rendered_sha256'][k] = raw['rendered_sha256'][k]
     return base
+
+
+default_save_state = default_state
+normalize_save_state = normalize_state
 
 
 VALID_USAGE_MODES = ('gift', 'consumable_host', 'consumable_target', 'reusable_tool', 'deployable_device')
@@ -2021,419 +2446,6 @@ def normalize_item_dict(it):
     return out
 
 
-def _parse_legacy_items(item_text):
-    items_out = {'next_seq': 1, 'active': [], 'deployed': [], 'delivered': [], 'history': []}
-    if not item_text:
-        return items_out
-    max_seq = 0
-    for m in re.finditer(r'【道具ID】：ITEM-(\d+)', item_text):
-        max_seq = max(max_seq, int(m.group(1)))
-
-    def _extract_zone(zone_text):
-        found = []
-        pat = re.compile(r'(?m)^【道具名称】：([^\n]+)\n[\s\S]*?(?=\n\n【道具名称】|\n={5,}|\n▼|\Z)')
-        for match in pat.finditer(zone_text or ''):
-            block = match.group(0).strip()
-            fields = dict(re.findall(r'^【([^】]+)】：([^\n]*)$', block, re.M))
-            name = (fields.get('道具名称') or match.group(1)).strip()
-            item_id = (fields.get('道具ID') or '').strip()
-            if not item_id or not re.fullmatch(r'ITEM-\d+', item_id):
-                continue
-            rem_str = (fields.get('剩余时效') or '').strip()
-            rm = re.match(r'^(\d+)\s*回合$', rem_str)
-            gift_raw = fields.get('可赠予')
-            sys_eff = (fields.get('系统效果') or '').strip()
-            if gift_raw is not None and gift_raw.strip():
-                giftable = gift_raw.strip() not in ('否', 'false', 'False', '0', '不可赠予')
-            else:
-                giftable = not bool(sys_eff)
-            found.append(normalize_item_dict({
-                'id': item_id,
-                'name': name,
-                'type': fields.get('类型', '永久性'),
-                'category': fields.get('分类', ''),
-                'grade': fields.get('品级', ''),
-                'usage_mode': fields.get('使用模式', ''),
-                'desc': fields.get('描述', '未填写'),
-                'quantity': _parse_int(fields.get('数量'), 1),
-                'obtain_round': fields.get('获得回合', ''),
-                'status': fields.get('当前状态', '仓库中'),
-                'location': fields.get('位置', '无'),
-                'spot': fields.get('安装点位', ''),
-                'hidden': fields.get('隐蔽部署', '是'),
-                'installed_clock': fields.get('部署时间', ''),
-                'detected_risk': _parse_int(fields.get('暴露风险'), 0),
-                'target': fields.get('使用对象', '未使用'),
-                'duration': fields.get('时效', '无'),
-                'remaining': rem_str or '无',
-                'remaining_turns': int(rm.group(1)) if rm else None,
-                'expire_rule': fields.get('过期规则', '无'),
-                'usage_record': fields.get('使用记录', '无'),
-                'remark': fields.get('备注', '无'),
-                'system_effect': sys_eff,
-                'giftable': giftable,
-                'preferred_by': fields.get('偏好对象', ''),
-            }))
-        return found
-
-    act_idx = item_text.find('▼ 活跃道具区 ▼')
-    dep_idx = item_text.find('▼ 已部署装置区 ▼')
-    deliv_idx = item_text.find('▼ 已交付道具区 ▼')
-    hist_idx = item_text.find('▼ 已过期/已消耗道具历史区 ▼')
-    tpl_idx = item_text.find('▼ 格式模板区 ▼')
-
-    def _next_stop(start_pos, *candidates):
-        stops = [c for c in candidates if c != -1 and c > start_pos]
-        return min(stops) if stops else len(item_text)
-
-    if act_idx != -1:
-        end_act = _next_stop(act_idx, dep_idx, deliv_idx, hist_idx, tpl_idx)
-        for it in _extract_zone(item_text[act_idx:end_act]):
-            if it['status'] == '已交付':
-                items_out['delivered'].append(it)
-            elif it['status'] == '已部署':
-                items_out['deployed'].append(it)
-            else:
-                items_out['active'].append(it)
-    if dep_idx != -1:
-        end_dep = _next_stop(dep_idx, deliv_idx, hist_idx, tpl_idx)
-        items_out['deployed'].extend(_extract_zone(item_text[dep_idx:end_dep]))
-    if deliv_idx != -1:
-        end_del = _next_stop(deliv_idx, hist_idx, tpl_idx)
-        items_out['delivered'].extend(_extract_zone(item_text[deliv_idx:end_del]))
-    if hist_idx != -1:
-        end_hist = _next_stop(hist_idx, tpl_idx)
-        items_out['history'].extend(_extract_zone(item_text[hist_idx:end_hist]))
-
-    items_out['next_seq'] = max(1, max_seq + 1)
-    return items_out
-
-
-def migrate_from_legacy_texts(memory_text='', items_text='', data_dict=None, base_state=None):
-    """Parse legacy 全局记忆库.txt + 徐志北道具图鉴.txt + data.json into P2 (state, layers)."""
-    state = normalize_state(base_state) if base_state else default_state()
-    layers = default_layers('', prologue_active=False)
-
-    mem = memory_text or ''
-    if mem:
-        pre = mem.split('▲ 第一层：', 1)[0]
-        cur_part = pre.split('▶ 上回合历史快照', 1)[0]
-
-        # 1. Panels
-        m_host = re.search(r'^\[系统宿主\]([^\n]+)', cur_part, re.M)
-        if m_host:
-            for attr in ('积分', '经验值', '体力', '魅力', '商业嗅觉'):
-                am = re.search(rf'{re.escape(attr)}\s*(-?\d+)', m_host.group(1))
-                if am:
-                    state['panels']['系统宿主'][attr] = int(am.group(1))
-        for name in ('沈知韫', '徐念薇', '苏婉青'):
-            m_char = re.search(rf'^\[{re.escape(name)}\]([^\n]+)', cur_part, re.M)
-            if m_char:
-                line = m_char.group(1)
-                for attr in ('好感', '堕落', '欲望', '羞耻', '体力'):
-                    am = re.search(rf'{re.escape(attr)}\s*(-?\d+)', line)
-                    if am:
-                        state['panels'][name][attr] = int(am.group(1))
-                om = re.search(r'高潮\s*(\d+)%?', line)
-                if om:
-                    state['panels'][name]['高潮'] = int(om.group(1))
-                cm = re.search(r'内射\s*(\d+)次?', line)
-                if cm:
-                    state['panels'][name]['内射'] = int(cm.group(1))
-                pm = re.search(r'怀孕\s*(True|False)', line)
-                if pm:
-                    state['panels'][name]['怀孕'] = (pm.group(1) == 'True')
-                lm = re.search(r'被动\s*Lv\.?(\d+)', line)
-                if lm:
-                    state['panels'][name]['被动'] = int(lm.group(1))
-        if state['panels']['苏婉青']['好感'] > 85:
-            state['mechanics']['su_affection_85_unlocked'] = True
-
-        # 2. Presence
-        pm = re.search(r'【人物所在】[^\n]*\n(.*?)(?=\n【|\n▶|\n={5,}|\Z)', cur_part, re.S)
-        if pm:
-            for raw_ln in pm.group(1).splitlines():
-                ln = raw_ln.strip()
-                if not ln:
-                    continue
-                rm = re.match(r'^([^：:|]+)[：:]\s*([^|｜]+?)(?:\s*[|｜]\s*事由[：:]\s*(.+))?$', ln)
-                if rm and rm.group(1).strip() in PRESENCE_ORDER:
-                    who = rm.group(1).strip()
-                    state['presence'][who] = {
-                        'location': rm.group(2).strip(),
-                        'reason': (rm.group(3) or DEFAULT_PRESENCE[who][1]).strip(),
-                    }
-
-        # 3. Micro states
-        mm = re.search(r'^【当前激活微状态】[ \t]*\n(.*?)(?=^={5,}|^【|^▶\s*上回合|\Z)', cur_part, re.M | re.S)
-        if mm:
-            for part in re.finditer(r'^▶[ \t]*([^\r\n]+)\n(.*?)(?=^▶|\Z)', mm.group(1), re.M | re.S):
-                who = part.group(1).strip()
-                if who in HEROINES:
-                    for key, val in re.findall(r'\b(momentary_ease|residual_tension|confusion_debt):[ \t]*(true|false)\b', part.group(2)):
-                        state['micro_states'][who][key] = (val == 'true')
-
-        # 4. Buffs
-        bm = re.search(r'【当前持久化状态与BUFF】([\s\S]*?)(?=\n={5,}|\n【|\Z)', pre)
-        if bm:
-            cur_who = None
-            for raw_ln in bm.group(1).splitlines():
-                ln = raw_ln.strip()
-                if not ln:
-                    continue
-                if ln.startswith('▶'):
-                    cur_who = ln.lstrip('▶').strip()
-                    if cur_who in HEROINES:
-                        state['buffs'][cur_who] = []
-                elif cur_who in HEROINES and ln.startswith('-'):
-                    im = re.match(r'^-\s*\[([^\]]+)\]\s*剩余时效:\s*(\d+)回合\s*\((.*)\)\s*$', ln)
-                    if im:
-                        state['buffs'][cur_who].append({
-                            'name': im.group(1).strip(),
-                            'turns': int(im.group(2)),
-                            'effect': im.group(3).strip(),
-                        })
-
-        # 5. Counters
-        cm = re.search(r'^【回合计数器】[ \t]*\n(.*?)(?=^【|^▲|^={5,}|\Z)', pre, re.M | re.S)
-        if cm:
-            parsed_counts = {}
-            for raw_ln in cm.group(1).splitlines():
-                ln = raw_ln.strip()
-                if not ln:
-                    continue
-                km = re.fullmatch(r'(\w{1,64}):[ \t]*(\d+)', ln)
-                if km:
-                    parsed_counts[km.group(1)] = int(km.group(2))
-            if parsed_counts:
-                merged = dict(state['counters'])
-                merged.update(parsed_counts)
-                if merged.get('空耗_连续未纾解') == 0:
-                    merged.pop('空耗_连续未纾解', None)
-                state['counters'] = merged
-
-        # 6. Vigilance
-        vm = re.search(r'(?m)(【监视状态】.*?)(?=\n【|\n▲ 第一层：|\Z)', pre, re.S)
-        if vm:
-            vblock = vm.group(1)
-            pos_m = re.search(r'徐承邺位置：([^\n]+)', vblock)
-            if pos_m:
-                state['vigilance']['位置'] = pos_m.group(1).strip()
-            for who in VIGILANCE_TARGETS:
-                tm = re.search(
-                    rf'徐承邺_{re.escape(who)}：警惕\s*(\d+)\s*\|\s*发现\s*(\d+)\s*\|\s*发现几率\s*(\d+)(?:\s*\|\s*动因[：:]\s*([^\n|]+))?',
-                    vblock,
-                )
-                if tm:
-                    reason_str = (tm.group(4) or '').strip()[:48]
-                    v_num = max(0, min(100, int(tm.group(1))))
-                    d_num = max(0, int(tm.group(2)))
-                    state['vigilance']['目标'][who] = {
-                        '警惕': v_num,
-                        '发现': d_num,
-                        '发现几率': int(tm.group(3)),
-                        '动因': '' if (v_num == 0 and d_num == 0) else reason_str,
-                    }
-
-        # 7. Tasks
-        tkm = re.search(r'(?m)(【任务状态】.*?)(?=\n【|\n▲ 第一层：|\Z)', pre, re.S)
-        if tkm:
-            tblock = tkm.group(1)
-            state['tasks'] = {'current': None, 'history': [], 'pending_items': []}
-            cur_m = re.search(
-                r'当前任务：TASK-(\d+) \| ([^|]+) \| ([^|·]+)·([^|·]+)·(\d+) \| (\w+) \| ([^|]+) \| (\S+) \|发布回合(\d+)(?: \|完成回合(\d+))?',
-                tblock,
-            )
-            if cur_m:
-                state['tasks']['current'] = {
-                    'id': f'TASK-{int(cur_m.group(1)):03d}',
-                    'title': cur_m.group(2).strip(),
-                    'target': cur_m.group(3).strip(),
-                    'attr': cur_m.group(4).strip(),
-                    'value': int(cur_m.group(5)),
-                    'tier': cur_m.group(6).strip(),
-                    'item_desc': cur_m.group(7).strip(),
-                    'status': cur_m.group(8).strip(),
-                    'issue_round': int(cur_m.group(9)),
-                    'complete_round': int(cur_m.group(10)) if cur_m.group(10) else None,
-                }
-            hm = re.search(r'最近完成：\n((?: TASK-\d+ \| [^\n]+\n?)*)', tblock)
-            if hm and hm.group(1).strip():
-                state['tasks']['history'] = [ln.strip() for ln in hm.group(1).strip().splitlines() if ln.strip()][:3]
-            pending_hits = re.findall(r'(?:待发道具：|\n )TASK-(\d+) \| ([^|\n]+) \|完成回合(\d+)', tblock)
-            state['tasks']['pending_items'] = list(dict.fromkeys(
-                f'TASK-{int(tid):03d} | {desc.strip()} |完成回合{int(rnd)}'
-                for tid, desc, rnd in pending_hits
-            ))
-
-        # 8. Shop & echoes
-        sm = re.search(r'(?m)(【商城与回响状态】.*?)(?=\n【|\n▲ 第一层：|\Z)', pre, re.S)
-        if sm:
-            sblock = sm.group(1)
-            shop = {
-                'redeemed': {},
-                'recent': [],
-                'echoes': [],
-                'dynamic_catalog': copy.deepcopy(state['shop'].get('dynamic_catalog') or []),
-                'next_dyn_seq': int(state['shop'].get('next_dyn_seq') or 1),
-            }
-            rm = re.search(r'^已兑统计：([^\n]+)', sblock, re.M)
-            if rm and rm.group(1).strip() not in _EMPTY_MARKERS:
-                for seg in rm.group(1).split('|'):
-                    pm2 = re.fullmatch(r'\s*((?:SHOP|DYN)-\d+)[×x*](\d+)\s*', seg)
-                    if pm2:
-                        shop['redeemed'][pm2.group(1)] = int(pm2.group(2))
-            recm = re.search(r'^最近兑换：\n((?: [^\n]+\n?)*)', sblock, re.M)
-            if recm and recm.group(1).strip():
-                shop['recent'] = [ln.strip() for ln in recm.group(1).splitlines() if ln.strip()][:8]
-            em = re.search(r'^待播回响：\n((?: [^\n]+\n?)*)', sblock, re.M)
-            if em and em.group(1).strip():
-                for ln in em.group(1).splitlines():
-                    raw_e = ln.strip()
-                    parts = [p.strip() for p in raw_e.split('|', 2)]
-                    if len(parts) == 3 and all(parts):
-                        shop['echoes'].append({
-                            'id': f'{parts[0]}:{parts[1]}',
-                            'kind': parts[0],
-                            'ref': parts[1],
-                            'summary': parts[2],
-                        })
-            state['shop'] = shop
-
-        # 9. Intel
-        im_blk = re.search(r'(?m)(【商业情报与杠杆状态】.*?)(?=\n【|\n▲ 第一层：|\Z)', pre, re.S)
-        if im_blk:
-            ib = im_blk.group(1)
-            intel = {
-                'held': [], 'consumed': [], 'su_ab_contacts': 0,
-                'leverage_armed': '', 'leverage_charges': 0,
-                'pr_suppress_day': 0, 'leverage_refill_day': 0,
-            }
-            hm2 = re.search(r'^持有情报：([^\n]+)', ib, re.M)
-            if hm2 and hm2.group(1).strip() not in _EMPTY_MARKERS:
-                intel['held'] = list(dict.fromkeys(re.findall(r'INTEL-\d+', hm2.group(1))))
-            cm2 = re.search(r'^已耗情报：([^\n]+)', ib, re.M)
-            if cm2 and cm2.group(1).strip() not in _EMPTY_MARKERS:
-                intel['consumed'] = list(dict.fromkeys(re.findall(r'INTEL-\d+', cm2.group(1))))
-            sm2 = re.search(r'^苏婉青AB接触：\s*(\d+)', ib, re.M)
-            if sm2:
-                intel['su_ab_contacts'] = int(sm2.group(1))
-            lm2 = re.search(r'^商业杠杆预备：([^\n]+)', ib, re.M)
-            if lm2:
-                aid = re.search(r'INTEL-\d+', lm2.group(1))
-                if aid and aid.group(0) in intel['held']:
-                    intel['leverage_armed'] = aid.group(0)
-            lcm2 = re.search(r'^商业杠杆护盾：[^\n]*?(\d+)', ib, re.M)
-            if lcm2:
-                intel['leverage_charges'] = max(0, min(4, int(lcm2.group(1))))
-            prm2 = re.search(r'^资本公关压风声：第\s*(\d+)\s*天', ib, re.M)
-            if prm2:
-                intel['pr_suppress_day'] = max(0, int(prm2.group(1)))
-            rfm2 = re.search(r'^再生暗牌充能：第\s*(\d+)\s*天', ib, re.M)
-            if rfm2:
-                intel['leverage_refill_day'] = max(0, int(rfm2.group(1)))
-            state['intel'] = intel
-
-        # 10. Director
-        dm = re.search(r'(?m)^【世界导演状态】[ \t]*\n([^\n]+)', pre)
-        if dm:
-            try:
-                raw_d = json.loads(dm.group(1).strip())
-                if isinstance(raw_d, dict):
-                    d_clean = default_director()
-                    d_clean.update(raw_d)
-                    state['director'] = d_clean
-            except ValueError:
-                pass
-
-        # 11. Lifecycle
-        lm_blk = re.search(r'(?m)^【回合生命周期】[ \t]*\n([^\n]+)', pre)
-        if lm_blk:
-            try:
-                raw_l = json.loads(lm_blk.group(1).strip())
-                if isinstance(raw_l, dict):
-                    state['lifecycle'].update(raw_l)
-            except ValueError:
-                pass
-
-        # 12. Four-layer memory
-        had_prologue_marker = PROLOGUE_MARKER in mem
-        positions = []
-        for label, header in MEMORY_LAYER_HEADERS:
-            idx = mem.find(header)
-            if idx != -1:
-                positions.append((label, header, idx))
-        parsed_str_layers = {'L1': [], 'L2': [], 'L3': [], 'L4': []}
-        for i, (label, header, start) in enumerate(positions):
-            body_start = start + len(header)
-            body_end = positions[i + 1][2] if i + 1 < len(positions) else len(mem)
-            body = mem[body_start:body_end].strip()
-            if body in _EMPTY_MARKERS:
-                continue
-            chunks = re.findall(r'(?m)^【\d+(?:-\d+)?】[\s\S]*?(?=^【\d+(?:-\d+)?】|\Z)', body)
-            for ch in chunks:
-                cleaned = strip_prologue_marker(ch)
-                if cleaned and 'xxxxxxxxx' not in cleaned.casefold():
-                    parsed_str_layers[label].append(cleaned)
-        is_prologue_only = bool(
-            had_prologue_marker
-            and len(parsed_str_layers['L1']) == 1
-            and not any(parsed_str_layers[k] for k in ('L2', 'L3', 'L4'))
-            and parsed_str_layers['L1'][0].startswith('【1】')
-        )
-        v1_shell = {'version': 1, 'prologue_active': is_prologue_only, 'layers': {'L1': [], 'L2': [], 'L3': [], 'L4': []}}
-        layers = set_layer_strings(v1_shell, parsed_str_layers, prologue_active=is_prologue_only)
-
-        # Sync item timers from 【道具倒计时】 into parsed items
-        timer_map = {}
-        tm_blk = re.search(r'(?m)【道具倒计时】(.*?)(?=\n【|\n▲ 第一层：|\Z)', pre, re.S)
-        if tm_blk:
-            for ln in tm_blk.group(1).splitlines():
-                tm = re.match(r'^\s*(ITEM-\d+)：(\d+)回合', ln)
-                if tm:
-                    timer_map[tm.group(1)] = int(tm.group(2))
-    else:
-        timer_map = {}
-
-    # Items
-    if items_text:
-        parsed_items = _parse_legacy_items(items_text)
-        for it in parsed_items['active']:
-            if it['id'] in timer_map:
-                it['remaining_turns'] = timer_map[it['id']]
-                it['remaining'] = f"{timer_map[it['id']]}回合"
-        state['items'] = parsed_items
-
-    # Runtime from data.json
-    if isinstance(data_dict, dict):
-        sr = data_dict.get('story_runtime')
-        if isinstance(sr, dict):
-            for k in ('clock', 'memory_round', 'last_closed', 'phase', 'item_recovered', 'action_index', 'closed_by'):
-                if k in sr:
-                    state['runtime'][k] = copy.deepcopy(sr[k])
-        pro = data_dict.get('prologue')
-        if isinstance(pro, dict):
-            state['runtime']['prologue'] = copy.deepcopy(pro)
-            if isinstance(pro.get('weekday'), str) and pro['weekday']:
-                weekdays = ('周一', '周二', '周三', '周四', '周五', '周六', '周日')
-                base_wd = pro['weekday']
-                clk = state['runtime'].get('clock')
-                day = int(clk['day']) if isinstance(clk, dict) and isinstance(clk.get('day'), int) else 1
-                if base_wd in weekdays:
-                    state['runtime']['weekday'] = weekdays[(weekdays.index(base_wd) + max(0, day - 1)) % 7]
-                else:
-                    state['runtime']['weekday'] = base_wd
-        inter = data_dict.get('interaction')
-        if isinstance(inter, dict):
-            if type(inter.get('last_sequence')) is int:
-                state['runtime']['last_sequence'] = max(state['runtime']['last_sequence'], inter['last_sequence'])
-            if isinstance(inter.get('segment_id'), str) and inter['segment_id']:
-                state['runtime']['last_segment_id'] = inter['segment_id']
-        if type(data_dict.get('state_version')) is int:
-            state['runtime']['last_sequence'] = max(state['runtime']['last_sequence'], data_dict['state_version'])
-
-    return normalize_state(state), layers
-
 
 def render_memory_txt(state, mem_layers):
     """Deterministically render 存档/全局记忆库.txt (read-only projection of JSON truth)."""
@@ -2473,14 +2485,42 @@ def render_memory_txt(state, mem_layers):
     lines.append('==================================================')
 
     lines.append('【当前持久化状态与BUFF】')
+    buffs_v3 = state.get('buffs') or default_buffs_state()
+    host_buffs = buffs_v3.get('host') or []
+    lines.append('▶ 系统宿主（持续法则）')
+    if not host_buffs:
+        lines.append('  - 无')
+    else:
+        for b in host_buffs:
+            dlbl = BUFF_DOMAIN_LABELS.get(b.get('domain', ''), b.get('domain', ''))
+            lines.append(f"  - [{b['name']}] [{dlbl}/{b.get('tier', 'L1')}] 剩余时效: {b['turns']}回合 ({b['effect']})")
+    zone_buffs = buffs_v3.get('zones') or []
+    lines.append('▶ 房间环境法则')
+    if not zone_buffs:
+        lines.append('  - 无')
+    else:
+        for b in zone_buffs:
+            dlbl = BUFF_DOMAIN_LABELS.get(b.get('domain', ''), b.get('domain', ''))
+            loc_tag = b.get('location') or '当前场所'
+            if b.get('sub_location'):
+                loc_tag = f"{loc_tag}·{b['sub_location']}"
+            lines.append(f"  - [{b['name']}] [{dlbl}/{b.get('tier', 'L1')}@{loc_tag}] 剩余时效: {b['turns']}回合 ({b['effect']})")
+    actor_buffs = buffs_v3.get('actors') or {}
     for name in ('沈知韫', '苏婉青', '徐念薇'):
         lines.append(f'▶ {name}')
-        blist = state['buffs'].get(name) or []
+        blist = actor_buffs.get(name) or []
         if not blist:
             lines.append('  - 无')
         else:
             for b in blist:
-                lines.append(f"  - [{b['name']}] 剩余时效: {b['turns']}回合 ({b['effect']})")
+                dlbl = BUFF_DOMAIN_LABELS.get(b.get('domain', ''), b.get('domain', ''))
+                lines.append(f"  - [{b['name']}] [{dlbl}/{b.get('tier', 'L1')}] 剩余时效: {b['turns']}回合 ({b['effect']})")
+    expired_notices = state.get('just_expired_buffs') or []
+    if expired_notices:
+        lines.append('▶ 本轮刚消退状态（只读提示）')
+        for eb in expired_notices:
+            who_tag = eb.get('target') or ('宿主' if eb.get('scope') == 'host' else '房间环境')
+            lines.append(f"  - [{eb['name']}]（{who_tag} · 已消退）")
     lines.append('')
     lines.append('==================================================')
 
@@ -2756,7 +2796,7 @@ def render_items_txt(state):
         '==================================================\n\n'
         '字段顺序：道具名称 / 道具ID / 类型 / 分类 / 品级 / 使用模式 / 描述 / 数量 / 获得回合 / 当前状态 / 位置 / 安装点位 / 隐蔽部署 / 部署时间 / 暴露风险 / 使用对象 / 时效 / 剩余时效 / 过期规则 / 使用记录 / 备注 / 系统效果 / 可赠予 / 偏好对象。\n'
         '使用模式：gift / consumable_host / consumable_target / reusable_tool / deployable_device。\n'
-        '系统效果：host_stamina:正整数 / buff:名称:回合:[L1|L2|L3:]效果 / deploy_device:camera|camera_pro|audio|aroma。\n'
+        '系统效果：host_stamina:正整数 / host_cap:stamina:增量:说明 / host_endure:L1-L3:说明 / host_vital:增量:L1-L2:说明 / buff:名称:回合:L1-L3:domain:scope:效果 / aura:名称:L1-L2:说明 / deploy_device:camera|camera_pro|audio|aroma。\n'
     )
 
 
@@ -2770,35 +2810,13 @@ def _runtime_sig(data_dict):
     return _sha256_bytes(_json_bytes(subset))
 
 
-def harvest_engine_txt_mutations(base_state, memory_text='', items_text=''):
-    """Narrow sandbox boundary helper: harvest ONLY machine fields mutated by legacy injection_core stage calls
-    into pure JSON save_state without ever touching memory_store.json or JSON-native subsystems."""
-    state = normalize_state(base_state)
-    migrated, _ = migrate_from_legacy_texts(
-        memory_text or '',
-        items_text or '',
-        None,
-        base_state=state,
-    )
-    out = copy.deepcopy(state)
-    if memory_text:
-        for key in ('panels', 'presence', 'micro_states', 'buffs', 'counters',
-                    'vigilance', 'tasks', 'intel', 'director', 'lifecycle'):
-            out[key] = copy.deepcopy(migrated[key])
-        if (migrated.get('mechanics') or {}).get('su_affection_85_unlocked'):
-            out.setdefault('mechanics', {})['su_affection_85_unlocked'] = True
-        # Preserve dynamic_catalog & next_dyn_seq (JSON-only) while harvesting redeemed/recent/echoes
-        out['shop']['redeemed'] = copy.deepcopy(migrated['shop']['redeemed'])
-        out['shop']['recent'] = copy.deepcopy(migrated['shop']['recent'])
-        out['shop']['echoes'] = copy.deepcopy(migrated['shop']['echoes'])
-    if items_text:
-        out['items'] = copy.deepcopy(migrated['items'])
-    return normalize_state(out)
+def load_bundle(root, files=None, *, sync_txt_drift=False):
+    """Load (state, memory_store, recent) strictly from Schema v3 JSON truth.
 
-
-def load_bundle(root, files=None, *, sync_txt_drift=True):
-    """Load (state, memory_store, recent) from JSON truth; when sync_txt_drift is True, a fast SHA-256 check
-    triggers zero-parse bypass on normal live reads and narrow non-memory harvest ONLY if legacy injection_core mutated .txt."""
+    Legacy TXT reverse-parsing and v1/v2 save migration have been removed in Schema v3.
+    The `sync_txt_drift` keyword is retained as a no-op signature parameter during phased transition.
+    """
+    _ = sync_txt_drift
     root = Path(root)
 
     def _read_bytes(rel):
@@ -2809,19 +2827,7 @@ def load_bundle(root, files=None, *, sync_txt_drift=True):
 
     raw_state = _read_bytes(SAVE_STATE_PATH)
     raw_mem_store = _read_bytes(MEMORY_STORE_PATH)
-    if raw_mem_store is None:
-        raw_mem_store = _read_bytes(LEGACY_MEMORY_LAYERS_PATH)
     raw_recent = _read_bytes(RECENT_PLAYBACK_PATH)
-    raw_mem = _read_bytes(RENDERED_MEMORY_PATH)
-    raw_items = _read_bytes(RENDERED_ITEMS_PATH)
-    raw_data = _read_bytes('data.json')
-
-    data_dict = None
-    if raw_data:
-        try:
-            data_dict = json.loads(raw_data.decode('utf-8'))
-        except ValueError:
-            data_dict = None
 
     recent = default_recent()
     if raw_recent:
@@ -2835,52 +2841,25 @@ def load_bundle(root, files=None, *, sync_txt_drift=True):
         except ValueError:
             pass
 
-    def _safe_decode(raw_bytes):
-        if not raw_bytes:
-            return ''
-        return raw_bytes.decode('utf-8', errors='replace')
-
-    parsed_state = None
+    state = default_state()
     if raw_state:
         try:
             obj = json.loads(raw_state.decode('utf-8'))
-            if isinstance(obj, dict):
-                parsed_state = normalize_state(obj)
-        except (ValueError, TypeError, AttributeError):
-            parsed_state = None
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ValueError(f'存档状态文件损坏（{SAVE_STATE_PATH}）：{exc}') from exc
+        if isinstance(obj, dict):
+            state = normalize_state(obj)
 
-    parsed_mem = None
+    mem_store = default_memory_store('', prologue_active=False)
     if raw_mem_store:
         try:
             obj = json.loads(raw_mem_store.decode('utf-8'))
-            if isinstance(obj, dict):
-                parsed_mem = normalize_memory_store(obj)
-        except (ValueError, TypeError, AttributeError):
-            parsed_mem = None
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ValueError(f'记忆存档文件损坏（{MEMORY_STORE_PATH}）：{exc}') from exc
+        if isinstance(obj, dict):
+            mem_store = normalize_memory_store(obj)
 
-    if parsed_state is not None and parsed_mem is not None:
-        state, mem_store = parsed_state, parsed_mem
-        if sync_txt_drift:
-            sha = state.get('rendered_sha256') or {}
-            mem_drifted = bool(raw_mem and sha.get('memory_txt') and _sha256_bytes(raw_mem) != sha['memory_txt'])
-            items_drifted = bool(raw_items and sha.get('items_txt') and _sha256_bytes(raw_items) != sha['items_txt'])
-            if mem_drifted or items_drifted:
-                state = harvest_engine_txt_mutations(
-                    state,
-                    _safe_decode(raw_mem) if (mem_drifted and raw_mem) else '',
-                    _safe_decode(raw_items) if (items_drifted and raw_items) else '',
-                )
-        return state, mem_store, recent
-
-    # Partial or cold fallback: rebuild ONLY the missing/corrupt half from legacy texts without discarding the intact JSON.
-    migrated_state, legacy_layers = migrate_from_legacy_texts(
-        _safe_decode(raw_mem),
-        _safe_decode(raw_items),
-        data_dict,
-    )
-    final_state = parsed_state if parsed_state is not None else migrated_state
-    final_mem = parsed_mem if parsed_mem is not None else normalize_memory_store(legacy_layers)
-    return final_state, final_mem, recent
+    return state, mem_store, recent
 
 
 def render_bundle_bytes(state, mem_store, recent=None, *, data_dict=None):
