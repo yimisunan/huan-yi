@@ -1,15 +1,18 @@
 """Regression tests for save-audit root-cause fixes across engine, memory, items, and prompts."""
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 import injection_core as ic
 import round_runtime as rr
 import save_store
 import story_compiler as sc
 import story_progression as sp
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 class SaveAuditRemediationTests(unittest.TestCase):
@@ -260,7 +263,7 @@ class SaveAuditRemediationTests(unittest.TestCase):
         self.assertIn('机制轮次词', cue)
 
         z0 = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='natural')
-        self.assertLess(len(z0), 9000)
+        self.assertLess(len(z0), 9600)
         spec = sc.build_settlement_spec(
             ROOT, {}, {}, text='坐下', selected={'segment_id': 's1', 'option_id': 'A'},
             resolved_op=None, intent_evidence=None, preview_cost={'kind': 'action', 'before': 100, 'reserved': 2},

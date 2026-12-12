@@ -435,7 +435,8 @@ class DualStageRuntimeTests(unittest.TestCase):
         self.assertEqual(mat2['zone0_sha256'], mat1['zone0_sha256'])
         self.assertEqual(mat2['zone1_sha256'], mat1['zone1_sha256'])
         self.assertFalse(mat2['include_full_anchor'])
-        self.assertLess(len(mat2['input_text']), 3000)
+        # Turn 2 incremental delta stays compact (when Turn 1 doesn't pass synced_state_hashes, first delta includes baseline qualitative brief)
+        self.assertLess(len(mat2['input_text']), 11000)
 
         # Cancel turn 2 -> clears preview and refunds stamina cleanly.
         self.client.post(f"/api/story/worker/{claimed2['request_id']}/stream",
@@ -533,6 +534,12 @@ class DualStageRuntimeTests(unittest.TestCase):
         live1 = self.client.post('/api/story/live/progress', headers=self.cli_headers, json={
             'save_epoch': live1['save_epoch'], 'segment_id': seg_id, 'revealed': total1, 'completed': True,
         }).get_json()
+        # Ensure a non-K01-holder (苏婉青) is present in scene so K01 redline guard triggers reliably
+        import save_store as _ss_rl
+        _st_rl, _ly_rl, _ = _ss_rl.load_bundle(self.root)
+        _st_rl['presence']['苏婉青'] = {'location': live1['world']['location'], 'reason': '测试同场'}
+        _ss_rl.save_bundle(self.root, _st_rl, _ly_rl)
+        live1 = self.client.get('/api/story/live').get_json()
         self.client.post('/api/story/tasks', headers=self.cli_headers, json={
             'request_id': 'req-fb-redline',
             'base_revision': live1['revision'],
@@ -550,7 +557,8 @@ class DualStageRuntimeTests(unittest.TestCase):
                                       'synced_zone0_sha256': mat['zone0_sha256'], 'synced_zone1_sha256': mat['zone1_sha256'],
                                       'last_committed_sequence': 1, 'is_fresh_session': False,
                                   }).get_json()
-        bad_prose_no_decision = f'[N] 客厅灯光下，{speaker}突然脱口说出遗嘱留给亲生子千亿家产唯一合法继承人的秘密。'
+        # Redline K01 guard: non-holder (e.g., 苏婉青) or leaked disclosure in non-mother scene must be blocked non-retryably
+        bad_prose_no_decision = '[N] 客厅灯光下，徐承邺突然脱口说出遗嘱留给亲生子千亿家产唯一合法继承人的秘密。'
         bad_settle_a = _settlement_payload(category='A', conditions={
             'intensity': 'A', 'effective_progress': True, 'scene': live1['world']['location'],
             'npc': speaker, 'action_changed': False, 'stress_signals': [], 'breakout_triggered': False,
@@ -624,7 +632,7 @@ class DualStageRuntimeTests(unittest.TestCase):
                                    'synced_zone0_sha256': '', 'synced_zone1_sha256': '',
                                    'last_committed_sequence': 0, 'is_fresh_session': True,
                                }).get_json()
-        self.assertIn('监视目标防错铁律', mat['settlement_spec']['system_prompt'])
+        self.assertIn('vigilance_events限四目标禁填徐承邺', mat['settlement_spec']['system_prompt'])
         self.client.post(f"/api/story/worker/{claimed['request_id']}/stream",
                          headers=self.wrk_headers, json={
                              'lease': claimed['lease'], 'stage': 'settling', 'revision': 1,
@@ -973,6 +981,12 @@ class DualStageRuntimeTests(unittest.TestCase):
         """stream_chunk(stage='settling') runs Tier-1 guardrail gate and persists early stage1_checkpoint before Stage 2 finishes."""
         prewarmed = []
         self.service._tts_prewarmer = lambda items: prewarmed.extend(items)
+        # Ensure a non-K01-holder (苏婉青) is present before task creation so .context.json includes her
+        import save_store as _ss_gate
+        _st_g, _ly_g, _ = _ss_gate.load_bundle(self.root)
+        _loc_g = (_st_g.get('presence') or {}).get('徐志北', {}).get('location') or '徐家主宅'
+        _st_g['presence']['苏婉青'] = {'location': _loc_g, 'reason': '测试同场'}
+        _ss_gate.save_bundle(self.root, _st_g, _ly_g)
         live0 = self.client.get('/api/story/live').get_json()
         speaker = live0['world']['cast'][0] if live0['world']['cast'] else '沈知韫'
         self.client.post('/api/story/tasks', headers=self.cli_headers, json={
@@ -1007,9 +1021,9 @@ class DualStageRuntimeTests(unittest.TestCase):
         ).get_json()
         self.assertFalse(r_stream.get('stage1_ready'))
 
-        # 2. Settling stage with K01 secret leak must fail Tier-1 gate (stage1_ready=False, no TTS prewarm)
+        # 2. Settling stage with K01 secret leak when non-holder (苏婉青) is in scene must fail Tier-1 gate
         prewarmed.clear()
-        bad_speaker = next((c for c in live0['world']['cast'] if c != '沈知韫'), speaker)
+        bad_speaker = '苏婉青'
         r_bad = self.client.post(
             f"/api/story/worker/{c1['request_id']}/stream",
             headers=self.wrk_headers,

@@ -213,10 +213,10 @@ class AdultSystemsV3Tests(unittest.TestCase):
         self.assertIn('沈知韫', ok_res['active_cast'])
 
     def test_05_dynamic_sensual_buff_and_reusable_shop013_blindfold(self):
-        # Test _has_sensual_buff with dynamic AI restock buff + SHOP-013 buff
-        self.assertTrue(ic._has_sensual_buff([{'name': '催情玫瑰按摩油', 'desc': '温热发烫'}]))
-        self.assertTrue(ic._has_sensual_buff([{'name': '感官放大', 'desc': '遮光与冰玉温差'}]))
-        self.assertFalse(ic._has_sensual_buff([{'name': '普通精力恢复', 'desc': '喝了杯黑咖啡'}]))
+        # Test _has_sensual_buff with Schema v3 domain='sensual' + turns>0 + SHOP-013 buff
+        self.assertTrue(ic._has_sensual_buff([{'name': '催情玫瑰按摩油', 'domain': 'sensual', 'tier': 'L1', 'turns': 2, 'desc': '温热发烫'}]))
+        self.assertTrue(ic._has_sensual_buff([{'name': '感官放大', 'domain': 'sensual', 'tier': 'L1', 'turns': 2, 'desc': '遮光与冰玉温差'}]))
+        self.assertFalse(ic._has_sensual_buff([{'name': '普通精力恢复', 'domain': 'medical', 'tier': 'L1', 'turns': 2, 'desc': '喝了杯黑咖啡'}]))
 
         # Verify SHOP-013 catalog entry has reusable buff effect
         cat = json.loads((self.root / 'txt文件/系统商城目录.json').read_text(encoding='utf-8'))
@@ -228,7 +228,7 @@ class AdultSystemsV3Tests(unittest.TestCase):
         st['panels']['苏婉青']['羞耻'] = 75  # > 60 normally blocks visual shame
         st['panels']['苏婉青']['好感'] = 50
         st['panels']['苏婉青']['欲望'] = 10
-        st['buffs']['苏婉青'] = [{'name': '感官放大', 'turns': 2, 'desc': '遮光与冰玉温差'}]
+        st['buffs']['actors']['苏婉青'] = [{'name': '感官放大', 'domain': 'sensual', 'tier': 'L1', 'turns': 2, 'effect': '遮光与冰玉温差'}]
         self._save(st, ly, rc)
 
         ds_res = ic.process_desire_stamina_system(
@@ -242,7 +242,7 @@ class AdultSystemsV3Tests(unittest.TestCase):
         aff_with_buff = ic.process_affection_system(
             {}, {'苏婉青': ['C烈度_中度']}, ic.MEMORY_FILE
         )['苏婉青']
-        st['buffs']['苏婉青'] = []
+        st['buffs']['actors']['苏婉青'] = []
         self._save(st, ly, rc)
         aff_without_buff = ic.process_affection_system(
             {}, {'苏婉青': ['C烈度_中度']}, ic.MEMORY_FILE

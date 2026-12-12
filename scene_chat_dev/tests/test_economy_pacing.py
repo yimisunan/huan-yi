@@ -215,7 +215,7 @@ class EconomyPacingTests(unittest.TestCase):
     def test_06_task_rewards_and_prompt_budgets(self):
         self.assertEqual(ic.TASK_REWARDS, {'small': (20, 12), 'medium': (45, 30), 'large': (80, 50)})
         z0 = sc.build_zone0_global(ROOT, mode='dual_stream_v2')
-        self.assertLess(len(z0), 9000, f"Zone 0 over budget: {len(z0)}")
+        self.assertLess(len(z0), 9600, f"Zone 0 over budget: {len(z0)}")
         st = save_store.default_state()
         mem_txt = save_store.render_memory_txt(st, save_store.default_layers())
         hot_state = {

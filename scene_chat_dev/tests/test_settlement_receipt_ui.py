@@ -52,9 +52,9 @@ class SettlementReceiptUiTests(unittest.TestCase):
         st_after['vigilance']['目标']['苏婉青']['发现'] = 2
         st_after['vigilance']['目标']['苏婉青']['发现几率'] = 65
         st_after['vigilance']['位置'] = '市中心顶层公寓'
-        # 4. Buffs (new buff mounted)
-        st_after['buffs']['苏婉青'] = [
-            {'name': '持续_体液锁定', 'turns': 24, 'effect': '体内余温锁底>=85'},
+        # 4. Buffs (new buff mounted, Schema v3 actors slot)
+        st_after['buffs']['actors']['苏婉青'] = [
+            {'name': '持续_体液锁定', 'domain': 'physiology', 'tier': 'L2', 'turns': 24, 'effect': '体内余温锁底>=85'},
         ]
         # 5. Latent pregnancy & masturbation trace
         st_after['mechanics']['pregnancy_latent_until']['苏婉青'] = 4
