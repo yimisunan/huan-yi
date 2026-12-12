@@ -297,8 +297,8 @@ Python负责排序、推流和盖戳；AI只提供当回合增量，并按后续
 - 事件死寂锁定：条件/修饰标签；按既有通用规则处理
 - 解离保护：条件/修饰标签；按既有通用规则处理
 - 耻感反弹_苏醒：rebound_val_01=15（rebound_val 赋值/条件值）；rebound_val_02=100（rebound_val 赋值/条件值）；rebound_val_03=0（rebound_val 赋值/条件值）
-- 同质化免疫_回合2：base_delta_01=0.5（base_delta 赋值/条件值）
-- 同质化免疫_回合3：base_delta_01=0（base_delta 赋值/条件值）
+- 同质化免疫_回合2：base_delta_01=0.7（base_delta 赋值/条件值）
+- 同质化免疫_回合3：base_delta_01=0.4（base_delta 赋值/条件值）
 - 首次：条件/修饰标签；按既有通用规则处理
 - 生理_危险期：prob_01=2（prob 赋值/条件值）
 - 心理破冰_暧昧试探：cur_shame_01=70（cur_shame 比较阈值）；base_delta_02=1（base_delta 扣减）

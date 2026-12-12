@@ -8917,13 +8917,46 @@
       if (icParts.length) detail.append(node('p', 'is-milestone', '✦ 消耗情报：' + icParts.join('；')));
     }
     if (s.clock) detail.append(node('p', '', '游戏时间：第' + s.clock.day + '天 ' + s.clock.time));
-    if (s.events) {
-      for (const value of Object.values(s.events)) {
+    const eventGroupLabels = {
+      host_events: '宿主轨道',
+      affection_events: '好感',
+      shame_events: '羞耻',
+      depravity_events: '堕落',
+      ds_events: '生理欲望',
+      vigilance_events: '监视',
+    };
+    const eventLines = [];
+    if (s.events && typeof s.events === 'object') {
+      for (const [grpKey, value] of Object.entries(s.events)) {
         const tags = Array.isArray(value)
-          ? value
-          : Object.entries(value).flatMap(([who, values]) => values.map(tag => who + ' · ' + tag));
-        if (tags.length) detail.append(node('p', 'muted', tags.join(' / ')));
+          ? value.filter(Boolean)
+          : (value && typeof value === 'object'
+            ? Object.entries(value).flatMap(([who, values]) => (Array.isArray(values) ? values : []).map(tag => who + '·' + tag))
+            : []);
+        if (tags.length) {
+          const grpLabel = eventGroupLabels[grpKey] || grpKey;
+          eventLines.push(grpLabel + '：' + tags.join(' / '));
+        }
       }
+    }
+    if (eventLines.length) {
+      const evBlock = node('div', 'settlement-events-block');
+      evBlock.append(node('p', 'settlement-subhead', '🏷 剧情判标'));
+      for (const line of eventLines) {
+        evBlock.append(node('p', 'muted', line));
+      }
+      detail.append(evBlock);
+    }
+    const calcNotes = Array.isArray(s.calc_notes) ? s.calc_notes.filter(cn => cn && cn.text) : [];
+    if (calcNotes.length) {
+      const calcBlock = node('div', 'settlement-calc-block');
+      calcBlock.append(node('p', 'settlement-subhead', '⚙ 规则与养成修正（' + calcNotes.length + '项）'));
+      for (const cn of calcNotes) {
+        const cls = cn.level === 'warn' ? 'is-warn' : cn.level === 'positive' ? 'is-positive' : 'muted';
+        const mark = cn.level === 'warn' ? '⚠ ' : cn.level === 'positive' ? '＋ ' : '· ';
+        calcBlock.append(node('p', cls, mark + cn.text));
+      }
+      detail.append(calcBlock);
     }
     body.append(detail);
     box.append(body);

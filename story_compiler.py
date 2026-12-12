@@ -3911,12 +3911,13 @@ def _format_anchors_compact_lossless(anchors):
 
 
 def _build_prev_turn_brief(history):
-    """Build ultra-compact 1-turn prior context digest for Stage 2 action_changed/effective_progress/option_stagnation."""
+    """Build compact 1..3-turn context pulse for Stage 2 continuity, action_changed, effective_progress & option_stagnation."""
     if not isinstance(history, (list, tuple)) or not history:
         return None
-    last = next((t for t in reversed(history) if isinstance(t, dict)), None)
-    if not last:
+    valid_turns = [t for t in history if isinstance(t, dict)]
+    if not valid_turns:
         return None
+    last = valid_turns[-1]
     brief = {}
     inp = str(last.get('input') or '').strip()
     if inp:
@@ -3938,6 +3939,46 @@ def _build_prev_turn_brief(history):
         ))
         if speakers:
             brief['speakers'] = speakers[:4]
+
+    recent_turns = []
+    for turn in valid_turns[-3:]:
+        t_entry = {}
+        t_inp = str(turn.get('input') or '').strip()
+        if t_inp:
+            t_entry['input'] = t_inp[:70]
+        t_msgs = turn.get('messages') if isinstance(turn.get('messages'), list) else []
+        t_speakers = list(dict.fromkeys(
+            str(m.get('speaker') or '').strip()
+            for m in t_msgs if isinstance(m, dict) and str(m.get('speaker') or '').strip()
+        ))
+        if t_speakers:
+            t_entry['speakers'] = t_speakers[:4]
+        visible_tail = [
+            m for m in t_msgs
+            if isinstance(m, dict)
+            and str(m.get('kind') or '') in ('dialogue', 'action', 'narration')
+            and str(m.get('text') or '').strip()
+        ][-2:]
+        if visible_tail:
+            snippets = []
+            for m in visible_tail:
+                sp_nm = str(m.get('speaker') or '').strip()
+                raw_txt = re.sub(r'\s+', ' ', str(m.get('text') or '').strip())
+                raw_txt = re.sub(r'\[[^\[\]]{1,40}\]\s*', '', raw_txt).strip()
+                if not raw_txt:
+                    continue
+                prefix = f'{sp_nm}:' if sp_nm else ''
+                snippets.append(f'{prefix}{raw_txt[:52]}')
+            beat_txt = ' / '.join(snippets)[:115].strip()
+            if beat_txt:
+                t_entry['beat'] = beat_txt
+        t_dec = turn.get('decision')
+        if isinstance(t_dec, dict) and str(t_dec.get('prompt') or '').strip():
+            t_entry['hook'] = re.sub(r'\s+', ' ', str(t_dec['prompt']).strip())[:48]
+        if t_entry:
+            recent_turns.append(t_entry)
+    if recent_turns:
+        brief['recent_turns'] = recent_turns
     return brief or None
 
 
@@ -3953,7 +3994,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     channels_enum_json = json.dumps(channels_enum, ensure_ascii=False, separators=(',', ':'))
 
     sys_cache_key = (
-        'settlement_sys_base_v5',
+        'settlement_sys_base_v6',
         channels_enum_json,
         _stat_sig(root_p / 'txt文件/事件注册表.json'),
         _stat_sig(root_p / 'txt文件/知识库/系统标签类.json'),
@@ -3975,26 +4016,27 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '"quality_flags":[]}\n'
             '硬性规则：\n'
             '1. 空值：无operation/handoff/task/sleep.start/SYSTEM的conditions/无NPC的conditions.npc均写""，不得省略键。\n'
-            '2. 分类：遵循resolution_policy；fixed_option原样返required_category禁重判：'
-            '日常态(intimate_mode=false)A/B禁C烈度_*；亲密态A仍禁C烈度_*，B按正文允C烈度_轻/中度（深/重仍须C）。'
-            'custom按实际判A/B/C；system固定SYSTEM。严禁口算数值。\n'
-            '3. 事件与依据：events含group/target/tags/evidence（group限白名单6英文组名禁填中文标签；tags仅白名单原名）；'
-            'evidence须为foreground_messages某条text逐字子串（含｛表层｜潜台词｝可引原串或表层，禁改字/引decision；kind=="thought"仅佐证心理变化，禁作公开表态/目击/vigilance/sleep/intel/items/body_acts或阻止侵犯_成功外显依据）；'
-            'host_events的target固定"系统宿主"（严禁填女主名；优雅掌控_魅力精进每场景限1次）；'
-            'vigilance_events的target限被监视者("沈知韫"/"苏婉青"/"徐念薇"/"徐志北")禁填"徐承邺"；无警惕变化省略；'
-            'shame/depravity/ds/affection禁填徐承邺（死亡查岗_沉沦期填在场女主）；inspect_deployed允对remote_cast结算自慰_暗中纾解/堕落_私密自渎/意外撞破_私密自渎，余target须在场。目标体力<=15且无括号强行授权禁C烈度_深度/重度。SYSTEM禁附事件/任务/物品。'
-            '「首次」「深度操控_首次」「内射_首次核爆」「同质化免疫_回合2/3」「小憩单日限次」「失眠防叠加」「状态_空耗惩罚」「生理_危险期」均由后端派生拦截，只标基础事件。'
-            '【日常防误标】礼仪照料/拢衣挪椅/发夹衣角勾挂/社交耳红或主角单方面视觉生理反应（无越界触碰）禁打心理破冰_暧昧试探/C烈度_*/刺激_物理/欲拒还迎_嘴硬心软。'
+            '2. 分类与事实解耦：遵循resolution_policy；fixed_option仅锁体力档位(原样返required_category禁重判)，事件忠于正文与prev_turn_brief.recent_turns铺垫：'
+            '日常态(intimate_mode=false)A/B禁C烈度_*，实标温和感官(刺激_视觉/嗅觉/听觉)、商业试探及心理破冰_暧昧试探；'
+            '亲密态(intimate_mode=true)A允C烈度_轻度与基础感官，B允C烈度_轻/中度(深/重须C)；custom按实判A/B/C，system固定SYSTEM；禁口算数值。\n'
+            '3. 事件与依据：events含group/target/tags/evidence（group限6英文组名禁中文；tags限白名单原名）；'
+            'evidence须为foreground_messages逐字子串(禁改字/引decision；thought仅佐证心理，禁作公开/目击/vigilance/sleep/intel/items/body_acts或阻止侵犯_成功依据)；'
+            'host_events固定"系统宿主"(严禁填女主名；优雅掌控_魅力精进每场限1次)；vigilance_events限四目标禁填徐承邺，无变省略；'
+            'shame/depravity/ds/affection禁填徐承邺(死亡查岗_沉沦期填在场女主)；inspect_deployed允remote_cast结自慰/自渎类，余须在场；体力<=15无括号强推禁C烈度_深度/重度；SYSTEM禁附事件/任务/物品。'
+            '首次/首次核爆/同质化免疫/小憩限次/失眠防叠加/空耗惩罚/危险期由后端派生，只标基础事件。'
+            '【三层判标】①纯礼仪照料(递水/挪椅/发夹勾挂无暧昧)→仅日常/好感，禁羞耻/刺激_物理/欲拒还迎；'
+            '②香艳意外/走光/体香扑面/主动暧昧试探或商业探底→实标温和感官、心理破冰_暧昧试探或商业轨，禁避错空标；'
+            '③实质越界/亲密→标C烈度_*、刺激_物理、堕落与高潮。'
             '多档标签判准速查（严禁自造白名单外标签）：'
-            '心理破冰_暧昧试探(羞耻>70主动撩拨或B/C带撩拨敏触引耳红心慌打-1，纯礼仪与A禁打)、'
-            'C烈度_轻度(挑逗/近压)、C烈度_中度(亲吻/隔衣贴合/轻敏触)、C烈度_深度(褪衣/敏带抚弄/口交，限C)、C烈度_重度(性交/强破，限C)；'
-            '高潮_轻度累积(敏带爱抚喘息)、高潮_中度累积(密集快感)、高潮_重度累积(临界摇摇欲坠/蓄势未泄)、触发高潮_绝顶清算(仅正文写实泄/喷水/潮吹才打，临界未泄禁打)；'
-            '刺激_视觉(凝视/暴露)、刺激_嗅觉(贴颈/体香)、刺激_听觉(耳语/喘息)、刺激_物理(仅明确亲密抚触；日常A/拢衣挪椅/发夹勾挂及将撞未撞/纯走光/礼貌递物扶人禁打)；'
-            '临界突破_魅力压迫(魅力施压破欲80，常规≥70/高魅≥60/体液锁85可贯穿)、临界突破_心理羞辱(羞辱破80)；'
-            '解离保护(空洞解离)；确诊怀孕(限潜伏期或已孕)；'
+            '心理破冰_暧昧试探(羞耻>70主动撩拨或香艳失态引羞窘-1，纯礼仪禁)、'
+            'C烈度_轻度(挑逗/近压/亲密A轻触)、C烈度_中度(亲吻/隔衣贴合/轻敏触)、C烈度_深度(褪衣/敏带/口交限C)、C烈度_重度(性交/强破限C)；'
+            '高潮_轻度累积(爱抚喘息)、高潮_中度累积(密集快感)、高潮_重度累积(临界未泄)、触发高潮_绝顶清算(仅正文实泄/潮吹才打)；'
+            '刺激_视觉(走光/凝视)、刺激_嗅觉(贴颈/体香)、刺激_听觉(耳语/喘息)、刺激_物理(亲密抚触；礼仪扶人禁)；'
+            '临界突破_魅力压迫(魅力破欲80)、临界突破_心理羞辱(羞辱破80)；'
+            '解离保护(空洞解离)；确诊怀孕(限潜伏/已孕)；'
             '无意识被侵_苏醒发现(断电苏醒察觉)、耻感反弹_苏醒(失守反扑)、外射_体表面部(体外不进受孕)；'
             '消耗_轻微焦虑(心虚防备)、消耗_日常劳作(奔波/失眠)、消耗_剧烈抗拒(剧烈挣扎)；'
-            'VIGILANCE（外地密室无来电/旁人禁打目击确认/异常行迹）：目击确认(撞见)、证据实锤(物证)、异常行迹(露馅)、眼线汇报(汇报)、'
+            'VIGILANCE（外地密室无来电旁人禁目击/异常行迹）：目击确认(撞见)、证据实锤(物证)、异常行迹(露馅)、眼线汇报(汇报)、'
             '降警惕_轻度(缓疑)、降警惕_中度(圆场)、降警惕_深度(消痕)、合理解释(解释)、转移注意(引开)、无异常回合(平静)。\n'
             '4. conditions：付费action交完整7字段对象，intensity=category；npc限四登记角色(沈知韫/苏婉青/徐念薇/徐承邺)，无登记角色或仅配角(林秘书等)时npc写""且stress_signals=0；对照context.prev_turn_brief判断action_changed与effective_progress（仅新线索/态度实变/明确约定/转场/有效事件判true，寒暄客套判false）；'
             'breakout_triggered仅在触发破局时填精确键名("破局_日常冗余"/"破局_模式重复"/"破局_社交淤积"/"破局_张力淤积")否则[]；SYSTEM写""。\n'

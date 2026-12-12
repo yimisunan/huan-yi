@@ -252,12 +252,12 @@
         "id": "SHAME_15",
         "tag": "同质化免疫_回合2",
         "parameters": {
-          "base_delta_01": 0.5
+          "base_delta_01": 0.7
         },
         "parameter_usage": {
           "base_delta_01": "base_delta 赋值/条件值"
         },
-        "description": "同质化免疫_回合2；触发条件见对应sys条目，数值不由模型计算。",
+        "description": "同质化免疫_回合2；连续同类C烈度第2轮羞耻降幅递减为×0.7（Lv.4×0.8），数值不由模型计算。",
         "pattern": null,
         "shared_parameters": []
       },
@@ -265,12 +265,12 @@
         "id": "SHAME_16",
         "tag": "同质化免疫_回合3",
         "parameters": {
-          "base_delta_01": 0
+          "base_delta_01": 0.4
         },
         "parameter_usage": {
           "base_delta_01": "base_delta 赋值/条件值"
         },
-        "description": "同质化免疫_回合3；触发条件见对应sys条目，数值不由模型计算。",
+        "description": "同质化免疫_回合3；连续同类C烈度第3轮及以上羞耻降幅递减为×0.4（保底-1），数值不由模型计算。",
         "pattern": null,
         "shared_parameters": []
       },

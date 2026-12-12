@@ -3114,7 +3114,8 @@ _EXPLICIT_FLIRT_OR_EROTIC_RE = re.compile(
     r'亲吻|吻|舔|吮|揉捏|爱抚|摩挲|挑逗|撩拨|调情|暧昧|贴身|紧贴|压近|'
     r'耳侧低语|耳边低语|咬耳朵|轻咬|钻进|伸进|探进|解开|褪|脱衣|脱下|'
     r'丝袜|胸|乳|大腿内侧|腰窝|臀|私密|情欲|勾引|诱惑|色情|吻痕|抱紧|拥入怀|揽进怀|'
-    r'抚摸|轻抚|滑过腰|捏住下巴|挑起下巴|指腹摩挲|贴上[^\n。！？]{0,4}唇'
+    r'抚摸|轻抚|滑过腰|捏住下巴|挑起下巴|指腹摩挲|贴上[^\n。！？]{0,4}唇|'
+    r'走光|香肩|赤足|露趾|滑落臂弯|扑进怀|栽.*怀|湿透|失态'
 )
 _POLITE_OR_ACCIDENTAL_RE = re.compile(
     r'礼仪|礼貌|照料|照顾|拢回|拢披肩|拢了拢|披肩|挪椅|藤椅|椅子|递茶|倒茶|递水|递物|端茶|'
@@ -3496,7 +3497,7 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
                                 cleaned.append(f'resolution.events.daily_boundary(dropped_刺激_物理_on_{cat_now})')
                                 continue
                         elif grp_d == 'shame_events' and t == '心理破冰_暧昧试探':
-                            if cat_now == 'A' or (not has_explicit_flirt and has_polite_or_accidental):
+                            if (not has_explicit_flirt) and (cat_now == 'A' or has_polite_or_accidental):
                                 cleaned.append(f'resolution.events.daily_boundary(dropped_心理破冰_暧昧试探_on_{cat_now})')
                                 continue
                         new_tags.append(t)

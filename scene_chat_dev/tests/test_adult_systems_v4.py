@@ -944,7 +944,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             self.root, v, {}, '测试', {}, None, '', {}, {}, mem_txt, {}, {}, ''
         )
         sys_p = spec['system_prompt']
-        self.assertIn('将撞未撞/纯走光/礼貌递物扶人禁打', sys_p)
+        self.assertIn('礼仪扶人禁', sys_p)
         self.assertIn('disheveled(滑肩/散乱)', sys_p)
         self.assertLess(len(sys_p), 12000)
 
@@ -974,7 +974,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
         self.assertTrue(any('dropped_心理破冰_暧昧试探_on_B' in c for c in cleaned), cleaned)
         self.assertTrue(any('dropped_orphan_欲拒还迎_嘴硬心软_on_B' in c for c in cleaned), cleaned)
 
-        # Daily A turn unconditionally strips SHAME_19 and DS_04 even with flirt-like wording
+        # Daily A turn strips DS_04 unconditionally, while preserving explicit-flirt SHAME_19
         settle_daily_a = {
             'operation': None,
             'resolution': {
@@ -988,7 +988,23 @@ class AdultSystemsV4Tests(unittest.TestCase):
         ir._sanitize_settlement_mechanical_noise(
             settle_daily_a, {'action': '陪她喝茶聊天'}, mock_files, self.root, raw_input='陪她喝茶聊天'
         )
-        self.assertEqual(settle_daily_a['resolution']['events'], [])
+        self.assertEqual(len(settle_daily_a['resolution']['events']), 1)
+        self.assertEqual(settle_daily_a['resolution']['events'][0]['tags'], ['心理破冰_暧昧试探'])
+
+        # Pure polite daily A turn (no explicit flirt/erotic slip) still strips SHAME_19
+        settle_daily_a_polite = {
+            'operation': None,
+            'resolution': {
+                'category': 'A',
+                'events': [
+                    {'group': 'shame_events', 'target': '沈知韫', 'tags': ['心理破冰_暧昧试探'], 'evidence': '礼貌递过热茶问候近况'},
+                ],
+            },
+        }
+        ir._sanitize_settlement_mechanical_noise(
+            settle_daily_a_polite, {'action': '陪她喝茶聊天'}, mock_files, self.root, raw_input='陪她喝茶聊天'
+        )
+        self.assertEqual(settle_daily_a_polite['resolution']['events'], [])
 
         # Legitimate flirt B turn (explicit 轻吻/耳边低语/摩挲) preserves tags!
         settle_flirt_b = {

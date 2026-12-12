@@ -3890,7 +3890,49 @@ def resolution(root,files,body):
                 if t not in bucket:
                     bucket.append(t)
     rr._validate_event_fields(Path(root),engine,grouped)
+    soft_adjustments=[]
     if kind == 'action':
+        # 固定 A/B 选项锁档温和降级：避免副模型因轻微越界边界被整轮暴力退回而转向消极空标
+        opt_id_now = str((selected or {}).get('option_id') or '').upper()
+        if opt_id_now in ('A', 'B') and grouped.get('shame_events'):
+            t_c1 = engine._event_tag('SHAME_01')
+            t_c2 = engine._event_tag('SHAME_02')
+            t_c3 = engine._event_tag('SHAME_03')
+            t_c4 = engine._event_tag('SHAME_04')
+            t_ice = engine._event_tag('SHAME_19')
+            panels_pre_res = bundle_st.get('panels') or {}
+            for who in list(grouped['shame_events'].keys()):
+                stags = list(grouped['shame_events'].get(who) or [])
+                has_deep_heavy = (t_c3 in stags) or (t_c4 in stags)
+                if has_deep_heavy:
+                    continue
+                if not intimate_mode and t_c1 in stags and t_c2 not in stags:
+                    stags = [t for t in stags if t != t_c1]
+                    cur_sh = int(((panels_pre_res.get(who) or {}).get('羞耻', 100)) or 0)
+                    if who in save_store.HEROINES and cur_sh > 70 and t_ice not in stags:
+                        stags.append(t_ice)
+                        soft_adjustments.append({
+                            'scope': 'shame', 'target': who, 'level': 'info',
+                            'text': f'{who} 日常固定{opt_id_now}档的「{t_c1}」已温和降级为「{t_ice}」',
+                        })
+                    else:
+                        soft_adjustments.append({
+                            'scope': 'shame', 'target': who, 'level': 'info',
+                            'text': f'{who} 日常固定{opt_id_now}档不计「{t_c1}」，已温和裁剪',
+                        })
+                    if stags:
+                        grouped['shame_events'][who] = stags
+                    else:
+                        grouped['shame_events'].pop(who, None)
+                elif intimate_mode and opt_id_now == 'A' and t_c2 in stags:
+                    stags = [t for t in stags if t != t_c2]
+                    if t_c1 not in stags:
+                        stags.append(t_c1)
+                    grouped['shame_events'][who] = stags
+                    soft_adjustments.append({
+                        'scope': 'shame', 'target': who, 'level': 'info',
+                        'text': f'{who} 亲密固定A档的「{t_c2}」已按档位上限温和降级为「{t_c1}」',
+                    })
         player_in_txt = str(body.get('input') or body.get('action') or '')
         force_blackout_auth = bool(re.search(r'[（(][^）)]*(?:强行|强制|继续|不管断电|趁虚)[^）)]*[）)]', player_in_txt))
         if not force_blackout_auth:
@@ -4054,7 +4096,7 @@ def resolution(root,files,body):
             'intel_used':intel_used,'director_echo':director_echo,'active_cast':sorted(active_cast),
             'insomnia_targets':sorted(insomnia_targets),'climax_held_targets':sorted(climax_held_targets),'scene_state':scene_state,
             'intimate_mode':intimate_mode,'remote_cast':sorted(remote_cast),
-            'stamina_guard':guard,'memory_payload':parsed_memory_payload}
+            'stamina_guard':guard,'memory_payload':parsed_memory_payload,'soft_adjustments':soft_adjustments}
 
 
 def panel_values(engine,text):
@@ -4416,6 +4458,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
     prose_joined='\n'.join(str(m.get('text') or '') for m in _visible_prose_messages(body.get('messages') or []))
     resolved_body_acts={}
     ev_mech_notes=[]
+    ev_calc_notes=[]
+    if isinstance(parsed.get('soft_adjustments'), list):
+        ev_calc_notes.extend(parsed['soft_adjustments'])
     use_leverage=False
     existing_charges=0
     leverage_armed=''
@@ -4554,8 +4599,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
         existing_charges=max(0,int(intel_state.get('leverage_charges',0) or 0))
         leverage_armed=intel_state['leverage_armed'] if intel_state['leverage_armed'] in intel_state['held'] else ''
         use_leverage=(existing_charges>0) or (bool(leverage_armed) and (not parsed.get('intel_used') or parsed['intel_used']['id']!=leverage_armed))
+        intimate_body_active = bool(intl_pre.get('scene_active') or (isinstance(scene_state, dict) and scene_state.get('intimate_active')))
         resolved_body_acts=engine.infer_body_acts_from_prose(
-            prose_joined, events, explicit_acts=(scene_state or {}).get('body_acts') if isinstance(scene_state,dict) else None,
+            prose_joined, events,
+            explicit_acts=(scene_state or {}).get('body_acts') if isinstance(scene_state,dict) else None,
+            intimate_active=intimate_body_active,
+            calc_notes_out=ev_calc_notes,
         )
         # 1. 先结算常规事件（延迟任务结算，待 intel_used 与偏好赠礼数值生效后统一判任务完成）
         ev_meta=rr._engine_call(
@@ -4572,6 +4621,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
         if isinstance(ev_meta,dict) and isinstance(ev_meta.get('normalized_events'),dict):
             events=ev_meta['normalized_events']
         ev_mech_notes = [str(n).strip() for n in ((ev_meta or {}).get('mechanics_notes') or []) if isinstance(n, str) and str(n).strip()]
+        if isinstance((ev_meta or {}).get('calc_notes'), list):
+            ev_calc_notes.extend(ev_meta['calc_notes'])
         coy_chars = (ev_meta or {}).get('coy_chars') or []
         auto_climax = (ev_meta or {}).get('auto_climax') or []
         if auto_climax and isinstance(states, dict) and isinstance(lifecycle, dict):
@@ -5343,12 +5394,32 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 'level': 'positive',
                 'text': f"✨ 融合暗料生效：「{gb['item_name']}」已悄然在{gb['recipient']}身上生效【{gb['buff_name']}】（持续 {gb['turns']} 行动）",
             })
+    calc_notes_clean = []
+    seen_cn = set()
+    for cn in ev_calc_notes:
+        if not isinstance(cn, dict):
+            continue
+        cn_txt = str(cn.get('text') or '').strip()
+        if not cn_txt or any(k in cn_txt for k in ('暗箱', '裂痕(', '发现几率')):
+            continue
+        sig_cn = (str(cn.get('target') or ''), cn_txt)
+        if sig_cn in seen_cn:
+            continue
+        seen_cn.add(sig_cn)
+        calc_notes_clean.append({
+            'scope': str(cn.get('scope') or 'mechanics'),
+            'target': str(cn.get('target') or ''),
+            'text': cn_txt[:140],
+            'level': str(cn.get('level') or 'info'),
+        })
+        if len(calc_notes_clean) >= 16:
+            break
     receipt={'request_id':body['request_id'],'kind':kind,'reserved':parsed['cost']['total'],'refunded':parsed['refund'],
              'items_changed':(files[rr.FILES[1]] or b'')!=(stage/rr.FILES[1]).read_bytes(),
              'task_after':engine._parse_task_block(after_memory),
              'task_completed':task_completed,'task_issued':task_issued,
              'net_cost':parsed['net'],'stamina_before':parsed['cost']['before'],'stamina_after':final,'changes':changes,
-             'state_notes':state_notes,
+             'state_notes':state_notes,'calc_notes':calc_notes_clean,
              'events':events,'item':item_receipt,'clock':runtime['clock'],'weekday':weekday,
              'schedule_moves':schedule_moves,'leverage_triggered':leverage_triggered,'intel_consumed':intel_consumed,
              'memory_round':runtime['memory_round'],
@@ -5364,9 +5435,14 @@ def category_policy(kind, option_id=None, *, intimate_mode=False):
         return {'mode':'system', 'required_category':'SYSTEM',
                 'instruction':'本次为免费系统过渡，resolution.category只能为SYSTEM。'}
     if option_id in COSTS:
-        extra = ' 当前处于亲密进行态：固定B档允许依据正文实际触碰记录 C烈度_轻度 或 C烈度_中度（深度/重度仍须走C档），A档仍禁C烈度_*。' if intimate_mode else ''
+        extra = (
+            ' 当前处于亲密进行态：固定A档允许依据正文实际触碰记录 C烈度_轻度 与感官互动（中/深/重度须走B/C档），'
+            '固定B档允许记录 C烈度_轻度 或 C烈度_中度（深度/重度仍须走C档）。'
+            if intimate_mode else
+            ' 当前处于日常态：固定A/B档禁C烈度_*，但正文如实出现香艳走光/近距体香/公事探底或明确暧昧破冰时，应如实记录温和感官(刺激_视觉/嗅觉/听觉)、商业轨或心理破冰_暧昧试探。'
+        )
         return {'mode':'fixed_option', 'required_category':option_id,
-                'instruction':f'本次玩家已选固定{option_id}选项，resolution.category必须原样返回{option_id}，不能按正文重新判档或降价。按已授权原行动生成，不因档位提高接触、情绪或剧情烈度，不保证成功。conditions.intensity按现有契约与category一致，不据此虚构事件。{extra}'}
+                'instruction':f'本次玩家已选固定{option_id}选项，resolution.category必须原样返回{option_id}（仅锁定体力收费档位，不能重定价）。事件标签须忠实依据正文事实记录，不因保守刻意留空，也不虚构未发生剧情。conditions.intensity按现有契约与category一致。{extra}'}
     return {'mode':'custom', 'required_category':None,
             'instruction':'本次为自定义行动，resolution.category按实际成立行为判A/B/C并给出依据，不得使用SYSTEM；费用由程序计算。'}
 

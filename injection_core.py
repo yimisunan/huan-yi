@@ -816,8 +816,25 @@ def _prioritize_body_zones(heroine, zones, limit=MAX_BODY_ACTS_PER_TURN):
     return sorted(clean, key=_rank)[:limit]
 
 
-def infer_body_acts_from_prose(prose_text, events, explicit_acts=None):
-    """Merge Stage 2 body_acts with deterministic prose fallback (capped to 2 focus zones per heroine)."""
+def _append_calc_note(calc_notes_out, scope, target, text, level='info'):
+    """Append a deduplicated structured backend calculation note for transparent settlement receipt."""
+    if not isinstance(calc_notes_out, list):
+        return
+    clean = str(text or '').strip()
+    if not clean:
+        return
+    entry = {
+        'scope': str(scope or 'mechanics'),
+        'target': str(target or ''),
+        'text': clean,
+        'level': str(level or 'info'),
+    }
+    if not any(x.get('text') == clean and x.get('target') == entry['target'] for x in calc_notes_out if isinstance(x, dict)):
+        calc_notes_out.append(entry)
+
+
+def infer_body_acts_from_prose(prose_text, events, explicit_acts=None, *, intimate_active=None, calc_notes_out=None):
+    """Merge Stage 2 body_acts with scoped prose fallback (prefer explicit Stage 2 body_acts; disable blind guessing in daily turns)."""
     out = {}
     if isinstance(explicit_acts, dict):
         for who, zones in explicit_acts.items():
@@ -830,16 +847,23 @@ def infer_body_acts_from_prose(prose_text, events, explicit_acts=None):
         return out
     shame_ev = (events or {}).get('shame_events') or {}
     ds_ev = (events or {}).get('ds_events') or {}
-    intimate_s = {
-        _event_tag('SHAME_01'), _event_tag('SHAME_02'), _event_tag('SHAME_03'),
-        _event_tag('SHAME_04'), _event_tag('SHAME_05'), _event_tag('SHAME_06'),
-        _event_tag('SHAME_07'), _event_tag('SHAME_08'), _event_tag('SHAME_09'),
+    # Narrow fallback eligibility: only mid/deep/heavy C or climax tags (or explicit intimate_active + physical/C touch)
+    strong_intimate_s = {
+        _event_tag('SHAME_02'), _event_tag('SHAME_03'), _event_tag('SHAME_04'),
+        _event_tag('SHAME_05'), _event_tag('SHAME_06'), _event_tag('SHAME_07'),
     }
-    intimate_d = {_event_tag('DS_04'), _event_tag('DS_14'), _event_tag('DS_15'), _event_tag('DS_16'), _event_tag('DS_17')}
-    engaged = [
-        h for h in save_store.HEROINES
-        if (set(shame_ev.get(h) or ()) & intimate_s) or (set(ds_ev.get(h) or ()) & intimate_d)
-    ]
+    light_intimate_s = {_event_tag('SHAME_01'), _event_tag('SHAME_08'), _event_tag('SHAME_09')}
+    climax_d = {_event_tag('DS_14'), _event_tag('DS_15'), _event_tag('DS_16'), _event_tag('DS_17')}
+    phys_d = {_event_tag('DS_04')}
+    engaged = []
+    for h in save_store.HEROINES:
+        s_set = set(shame_ev.get(h) or ())
+        d_set = set(ds_ev.get(h) or ())
+        has_strong = bool((s_set & strong_intimate_s) or (d_set & climax_d))
+        if has_strong:
+            engaged.append(h)
+        elif intimate_active is True and bool((s_set & light_intimate_s) or (d_set & phys_d)):
+            engaged.append(h)
     if not engaged:
         return out
     detected = [z for z, pat in _BODY_ACT_PATTERNS.items() if pat.search(text)]
@@ -848,7 +872,10 @@ def infer_body_acts_from_prose(prose_text, events, explicit_acts=None):
     for h in engaged:
         if h not in out:
             if len(engaged) == 1 or h in text:
-                out[h] = _prioritize_body_zones(h, detected, limit=MAX_BODY_ACTS_PER_TURN)
+                picked = _prioritize_body_zones(h, detected, limit=MAX_BODY_ACTS_PER_TURN)
+                out[h] = picked
+                labels = '、'.join(save_store.BODY_ZONE_LABELS.get(z, z) for z in picked)
+                _append_calc_note(calc_notes_out, 'body', h, f'{h} 亲密正文补识部位：{labels}（副模型未显式填 body_acts）', 'info')
     return out
 
 
@@ -883,7 +910,7 @@ SYNCED_CLIMAX_ECON_REWARD = (10, 8)
 KEEPSAKE_NEW_ECON_REWARD = (6, 4)
 
 
-def process_host_system(host_events, shame_events, memory_file, *, action_floor=None, host_skills=None, stamina_max=100):
+def process_host_system(host_events, shame_events, memory_file, *, action_floor=None, host_skills=None, stamina_max=100, calc_notes_out=None):
     """
     宿主核心引擎：三轨主次协同结算、连续守护独立入账、有效行动保底、动态体力代偿与魅力精进
     """
@@ -962,9 +989,11 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
             track3["pts"] += 3
             track3["exp"] += 3
             print(" 📈 [宿主专长·商战统御] 嗅觉已满80（深局棋手），额外嗅觉自动折算为积分 +3、经验 +3，商业轨道积分/经验 +15%。")
+            _append_calc_note(calc_notes_out, 'host', '系统宿主', '宿主专长·商战统御：商业轨积分/经验 +15%，并额外折算 +3分/+3经', 'positive')
         else:
             biz_radar_bonus = 2
             print(" 📈 [宿主专长·商战统御] 商业嗅觉额外 +2，商业轨道积分/经验 +15%。")
+            _append_calc_note(calc_notes_out, 'host', '系统宿主', '宿主专长·商战统御：商业轨积分/经验 +15%，商业嗅觉额外 +2', 'positive')
     tracks = sorted([track1, track2, track3], key=lambda t: (t["pts"], t["exp"]), reverse=True)
     best_track = tracks[0]
     strategist_bonus = (cur_biz >= 80)
@@ -983,6 +1012,7 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
             pts_gain += max(1, int(round(pts_gain * 0.15)))
         if exp_gain > 0:
             exp_gain += max(1, int(round(exp_gain * 0.15)))
+        _append_calc_note(calc_notes_out, 'host', '系统宿主', f'深局棋手(商业嗅觉{cur_biz}≥80)：三轨积分/经验 +15%', 'positive')
 
     floor_applied = False
     if action_floor:
@@ -992,6 +1022,7 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
             pts_gain = max(pts_gain, f_pts)
             exp_gain = max(exp_gain, f_exp)
             floor_applied = True
+            _append_calc_note(calc_notes_out, 'host', '系统宿主', f'有效推进保底：补齐至积分+{pts_gain}/经验+{exp_gain}', 'info')
 
     total_pts_gain = pts_gain + guard_bonus["pts"]
     total_exp_gain = exp_gain + guard_bonus["exp"]
@@ -1003,10 +1034,13 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
             syn_note = f"+{'/'.join(synergy_names)}×50%" if synergy_names else ""
             bonus_note = "（深局棋手+15%）" if strategist_bonus else ""
             parts.append(f"【{best_track['name']}】主轨{syn_note}{bonus_note}")
+            if synergy_names:
+                _append_calc_note(calc_notes_out, 'host', '系统宿主', f'三轨协同：主轨【{best_track["name"]}】+ 次轨{"/".join(synergy_names)}×50%', 'info')
         if floor_applied:
             parts.append("有效推进保底")
         if guard_bonus["pts"] > 0 or guard_bonus["exp"] > 0:
             parts.append(f"连续守护独立+{guard_bonus['pts']}分/+{guard_bonus['exp']}经")
+            _append_calc_note(calc_notes_out, 'host', '系统宿主', f'连续守护5回合里程碑：独立入账 +{guard_bonus["pts"]}分/+{guard_bonus["exp"]}经', 'positive')
         print(f" 🏆 [宿主引擎] 经济结算（{' / '.join(parts)}）：积分+{total_pts_gain} 经验+{total_exp_gain}")
 
     # 商业嗅觉独立入账（基础单轮上限 +20，biz_radar 专长 +2 独立叠加防 HOST_11 截断；满 100 溢出自动按 1:2 折算积分/1:1 折算经验）
@@ -1021,6 +1055,7 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
             cur_pts += ov_pts
             cur_exp += ov_exp
             print(f" 📈 [宿主引擎] 商业嗅觉满阶溢出折算：嗅觉+{applied_biz}(封顶100)，溢出 {overflow_biz} 点转积分 +{ov_pts}、经验 +{ov_exp}")
+            _append_calc_note(calc_notes_out, 'host', '系统宿主', f'商业嗅觉满100溢出折算：{overflow_biz}点 → 积分+{ov_pts}/经验+{ov_exp}', 'positive')
         else:
             cur_biz += biz_gain
             print(f" 📈 [宿主引擎] 商业嗅觉独立结算 +{biz_gain}")
@@ -1056,6 +1091,7 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
     if adrenaline:
         cur_sta += 30
         print(f" 🩸 [宿主引擎] 目标防线崩塌！宿主获得肾上腺素奖励：体力 +30")
+        _append_calc_note(calc_notes_out, 'host', '系统宿主', '防线崩塌/首次核爆肾上腺素：宿主体力 +30', 'positive')
         
     sta_cap = max(100, int(stamina_max or 100))
     cur_sta = min(sta_cap, max(0, cur_sta))
@@ -1070,7 +1106,7 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
         "商业嗅觉": cur_biz
     }
 
-def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, inter_heroine_active=False, shame19_last_action=None, current_action=None, shame19_used_out=None, actor_buffs_map=None):
+def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, inter_heroine_active=False, shame19_last_action=None, current_action=None, shame19_used_out=None, actor_buffs_map=None, calc_notes_out=None):
     """
     语义化规则包：羞耻系统后台自动化物理计算引擎
     将 AI 前端的打标（如 'C烈度_轻度', '首次', '内射_首次核爆' 等）转换为绝对数值计算，
@@ -1116,6 +1152,7 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
         # 1. 状态锁与极值判定
         if _event_tag('SHAME_11') in tags or _event_tag('SHAME_12') in tags or _event_tag('SHAME_13') in tags:
             print(f" [羞耻引擎] {char_name} 处于冻结/死寂/解离锁状态，当回合羞耻停止下降。")
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 处于冻结/解离保护态，本轮羞耻不下降', 'info')
             continue
             
         if _event_tag('SHAME_14') in tags:
@@ -1150,11 +1187,13 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
                         and (int(current_action) - last_act) <= 1
                     ):
                         print(f" [羞耻引擎] ⏳ {char_name} 心理破冰冷却中（上次动作 {last_act}，当前 {current_action}，须间隔 1 轮或升级行动）。")
+                        _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 心理破冰冷却中（须间隔1轮），本轮未重复降羞', 'info')
                     else:
                         special_delta -= _event_param('SHAME_19', 'base_delta_02')
                         if cur_passive >= 1:
                             special_delta -= 1
                             print(f" [羞耻引擎] 👁️ {char_name} 触发【被动 Lv.1 洞察之瞳·破冰戳破】(羞耻{current_shame}>{_event_param('SHAME_19', 'cur_shame_01')})，试探降羞额外 -1。")
+                            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 被动Lv.1洞察之瞳：心理破冰额外降羞 -1', 'positive')
                         if isinstance(shame19_used_out, dict) and current_action is not None:
                             shame19_used_out[char_name] = int(current_action)
             elif tag == _event_tag('SHAME_05'): special_delta -= _event_param('SHAME_05', 'base_delta_01')
@@ -1172,27 +1211,34 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
         if cur_passive >= 3 and current_sta < 60 and c_delta < 0:
             c_delta -= 1
             print(f" [羞耻引擎] 😮‍💨 {char_name} 触发【被动 Lv.3 心防瓦解·体倦动摇】(体力{current_sta}<60)，羞耻额外 -1。")
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 被动Lv.3体倦动摇(体力<60)：羞耻额外 -1', 'positive')
         if cur_passive >= 4 and c_delta < 0:
             c_delta -= 2
             print(f" [羞耻引擎] 👑 {char_name} 触发【被动 Lv.4 深渊支配】：精准命中防线弱点，羞耻额外 -2。")
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 被动Lv.4深渊支配：羞耻额外 -2', 'positive')
         if charm_info['shame_extra_drop'] > 0 and c_delta < 0:
             c_delta -= charm_info['shame_extra_drop']
             print(f" [羞耻引擎] ✨ 宿主魅力({charm_info['charm']}·{charm_info['name']})压场：羞耻防线额外 -{charm_info['shame_extra_drop']}。")
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'魅力{charm_info["charm"]}压场：{char_name}羞耻额外 -{charm_info["shame_extra_drop"]}', 'positive')
         buff_lv = _sensual_buff_level(parsed_buffs_all.get(char_name) or [], aroma_active=_aroma_level_for(aroma_targets, char_name))
         if buff_lv >= 3 and c_delta < 0:
             c_delta -= 1
             print(f" [羞耻引擎] 🌺 {char_name} 触发【L3 强效催化 BUFF】：深层克制松动，羞耻额外 -1。")
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} L3强效催化：羞耻额外 -1', 'positive')
         sig_zone = save_store.HEROINE_SIGNATURE_ZONES.get(char_name)
         char_acts = acts_map.get(char_name) or ()
         if sig_zone and sig_zone in char_acts and c_delta < 0:
             c_delta -= 1
             print(f" [羞耻引擎] 🔥 命中 {char_name} 招牌敏感带【{save_store.BODY_ZONE_LABELS.get(sig_zone, sig_zone)}】，防线额外穿透 -1。")
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 招牌敏感带【{save_store.BODY_ZONE_LABELS.get(sig_zone, sig_zone)}】：羞耻额外 -1', 'positive')
         if inter_heroine_active and c_delta < 0:
             c_delta -= 1
             print(f" [羞耻引擎] 👁️ {char_name} 处于【同场暗流撞破（inter_heroine≥2）】修罗场张力，羞耻额外 -1。")
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 修罗场暗流张力：羞耻额外 -1', 'positive')
         if is_stealth_taboo and c_delta < 0:
             c_delta = -max(abs(c_delta) + 1, int(round(abs(c_delta) * 1.25)))
             print(f" [羞耻引擎] 🤫 {char_name} 处于【{privacy} 禁忌潜行压迫】，羞耻降幅 ×1.25 -> {c_delta}。")
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 禁忌潜行压迫：羞耻降幅 ×1.25', 'positive')
             
         # 3. 堕落乘数 (堕落>60时，降幅 × 1.5) 与常规 C 烈度单轮软顶 (-10 防后期雪崩归零)
         if current_depravity > 60:
@@ -1200,16 +1246,21 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
                 c_delta = int(round(c_delta * 1.5))
             if special_delta < 0:
                 special_delta = int(round(special_delta * 1.5))
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 堕落>60侵蚀放大：羞耻降幅 ×1.5', 'info')
         if c_delta < -10:
             print(f" [羞耻引擎] 🛡️ {char_name} 常规 C 烈度破防触发单轮软顶：{c_delta} -> -10。")
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 单轮C烈度降羞软顶封止在 -10', 'info')
             c_delta = -10
             
-        # 4. 同质化免疫折扣（仅作用于重复 C 烈度；Lv.4 二轮保留 75% 穿透率）
-        if _event_tag('SHAME_15') in tags:
-            imm2_mult = 0.75 if cur_passive >= 4 else _event_param('SHAME_15', 'base_delta_01')
-            c_delta = int(round(c_delta * imm2_mult))
-        elif _event_tag('SHAME_16') in tags:
-            c_delta = _event_param('SHAME_16', 'base_delta_01')
+        # 4. 同质化递减折扣（柔化曲线：第2轮 ×0.7 / Lv.4 ×0.8，第3轮及以上 ×0.4 且保底 -1，告别归零卡死）
+        if _event_tag('SHAME_15') in tags and c_delta < 0:
+            imm2_mult = 0.8 if cur_passive >= 4 else float(_event_param('SHAME_15', 'base_delta_01'))
+            c_delta = min(-1, int(round(c_delta * imm2_mult)))
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 连续同类C烈度(第2轮)：羞耻降幅递减 ×{imm2_mult:g}', 'info')
+        elif _event_tag('SHAME_16') in tags and c_delta < 0:
+            imm3_mult = float(_event_param('SHAME_16', 'base_delta_01'))
+            c_delta = min(-1, int(round(c_delta * imm3_mult))) if imm3_mult > 0 else 0
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 连续同类C烈度(第3轮+)：羞耻降幅递减 ×{imm3_mult:g}（保底-1）', 'info')
             
         base_delta = c_delta + special_delta
         # 5. 计算最终羞耻并安全夹紧 (Clamping 0-shame_cap)
@@ -1421,6 +1472,7 @@ def process_desire_stamina_system(
     intimate_active=False,
     climax_held_targets=None,
     actor_buffs_map=None,
+    calc_notes_out=None,
 ):
     """
     语义化规则包：生理体力与欲望高潮后台计算引擎
@@ -1521,6 +1573,7 @@ def process_desire_stamina_system(
         if seepage_eligible:
             new_des += seepage_gain
             print(f" [欲望引擎] {char_name} 触发【好感渗漏】，欲望底层暗流自动 +{seepage_gain}。")
+            _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 好感渗漏(低羞耻+高好感)：欲望自动 +{seepage_gain}', 'info')
             
         # 2. 标签解析（被动 Lv.3 心防瓦解：焦虑/劳作 ×2，剧烈抗拒 ×1.5 防两回合瞬间断电）
         sensory_visual = 0
@@ -1545,6 +1598,7 @@ def process_desire_stamina_system(
                 else:
                     new_des += 4
                     print(f" [欲望引擎] 🫧 {char_name} 非亲密态单发【刺激_物理】降档为轻度暧昧触碰（欲望 +4，不计亲密体力消耗）。")
+                    _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 非亲密态单发刺激_物理：降档为轻度暧昧触碰(欲望+4)', 'info')
                 has_active_arousal = True
                 has_phys_stim = True
             elif tag == _event_tag('DS_05'):
@@ -1583,10 +1637,12 @@ def process_desire_stamina_system(
                 new_des += 8
                 has_active_arousal = True
                 print(f" [欲望引擎] 🌺 {char_name} 触发【L3 强效催化 BUFF】，欲望额外 +8。")
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} L3官能Buff/光环催化：欲望额外 +8', 'positive')
             elif char_buff_lv >= 2:
                 new_des += 2
                 has_active_arousal = True
                 print(f" [欲望引擎] 🕯️ {char_name} 触发【L2 进阶催化 BUFF】，欲望额外 +2。")
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} L2官能Buff/光环催化：欲望额外 +2', 'positive')
 
         # 3.5 欲拒还迎禁忌拉扯悸动 (+3)、空间隐私潜行肾上腺素 (+2)、招牌敏感带命中 (+3) 与高魅力压迫协同 (+2)
         if is_coy:
@@ -1594,18 +1650,22 @@ def process_desire_stamina_system(
             new_des += coy_des_add
             has_active_arousal = True
             print(f" [欲望引擎] 💓 {char_name} 触发【欲拒还迎·禁忌拉扯悸动】，欲望额外 +{coy_des_add}。")
+            _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 欲拒还迎拉扯悸动：欲望额外 +{coy_des_add}', 'positive')
         if sig_hit:
             new_des += 3
             has_active_arousal = True
             print(f" [欲望引擎] 🔥 命中 {char_name} 招牌敏感带【{save_store.BODY_ZONE_LABELS.get(sig_zone, sig_zone)}】，欲望额外 +3。")
+            _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 招牌敏感带【{save_store.BODY_ZONE_LABELS.get(sig_zone, sig_zone)}】：欲望额外 +3', 'positive')
         if is_stealth_taboo and has_active_arousal:
             new_des += 2
             print(f" [欲望引擎] 🤫 {char_name} 处于【{privacy} 偷欢潜行态】，禁忌肾上腺素驱动欲望额外 +2。")
+            _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 潜行偷欢禁忌肾上腺素：欲望额外 +2', 'positive')
         has_charm_bt = _event_tag('DS_06') in tags
         has_breakthrough = (has_charm_bt or _event_tag('DS_07') in tags)
         if has_charm_bt and int(host_charm or 70) >= 75:
             new_des += 2
             print(f" [欲望引擎] ✨ 宿主魅力({host_charm})≥75，【临界突破_魅力压迫】额外附带 +2 压迫增幅。")
+            _append_calc_note(calc_notes_out, 'ds', char_name, f'魅力{host_charm}协同临界突破：{char_name}欲望额外 +2', 'positive')
         
         # 4. 物理刺激上限拦截 (80) 与 临界突破 (100；魅力<68门限75、常规70、魅力>=75门限60；L3强效催化额外放宽-10)
         bt_floor = int(charm_info.get('bt_floor', 70)) if has_charm_bt else 70
@@ -1614,9 +1674,11 @@ def process_desire_stamina_system(
         if has_breakthrough and (cur_des >= bt_floor or new_des >= bt_floor):
             new_des = _event_param('DS_06', 'new_des_01')
             print(f" [欲望引擎] {char_name} 触发【临界突破】，欲望强行贯穿阈值直达 100！")
+            _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 触发临界突破：欲望贯穿80上限直达 100', 'positive')
         elif new_des > 80 and cur_des <= 80:
             new_des = 80
             print(f" [欲望引擎] {char_name} 欲望被拦截在 80（物理刺激上限，需特定临界突破）。")
+            _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 常规刺激欲望封顶 80（需临界突破贯穿至100）', 'info')
                 
         # 5. 特殊状态锁判定 (直读 Schema v3 结构化体液锁定 Buff 三阶底线：17~24轮>=85，9~16轮>=72，1~8轮>=58/内射>=3次>=62)
         lock_turns = 0
@@ -1628,10 +1690,12 @@ def process_desire_stamina_system(
         semen_floor = fluid_lock_floor_for_turns(lock_turns, creampie_count=cur_cp)
         semen_locked = semen_floor > 0
         if semen_locked:
+            if new_des < semen_floor:
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 体液锁定(剩{lock_turns}轮)：欲望锁底 ≥{semen_floor}', 'info')
             new_des = max(semen_floor, new_des)
             print(f" [欲望引擎] 🔒 {char_name} 处于/触发【体液锁定({lock_turns}回合)】，欲望被强制钳制在不低于 {semen_floor}。")
 
-        # 5.2 亲密互动高潮确定性保底：副模型漏打 DS_14/15/16 时，按实际越界烈度/物理/部位刺激与当前欲望自动补底（不与显式标签叠加）
+        # 5.2 亲密互动高潮安全兜底（已收窄：仅重度/内射与深度亲密且副模型漏打任何高潮标签时触发，普通物理触碰/轻中度不再盲加高潮）
         is_heavy_c = bool((t_sh04 in char_shame_tags) or (t_sh06 in char_shame_tags) or (t_sh07 in char_shame_tags) or (creampie_chars and char_name in creampie_chars))
         is_deep_c = (t_sh03 in char_shame_tags)
         is_mid_c = (t_sh02 in char_shame_tags)
@@ -1645,19 +1709,12 @@ def process_desire_stamina_system(
             and _event_tag('DS_17') not in tags
             and t_sh12 not in char_shame_tags
         ):
-            eff_des_fb = min(100, max(0, new_des))
             if is_heavy_c:
-                raw_org_add = 25
-                org_fallback_src = '重度/内射亲密保底'
+                raw_org_add = 20
+                org_fallback_src = '重度/内射漏标保底'
             elif is_deep_c:
-                raw_org_add = 18
-                org_fallback_src = '深度敏感刺激保底'
-            elif is_mid_c and (eff_des_fb >= 35 or has_phys_stim or bool(char_acts)):
-                raw_org_add = 15 if sig_hit else 12
-                org_fallback_src = '中度亲密/招牌刺激保底' if sig_hit else '中度亲密刺激保底'
-            elif is_light_or_touch and eff_des_fb >= 40:
-                raw_org_add = 10 if sig_hit else 8
-                org_fallback_src = '情动招牌敏感带保底' if sig_hit else '情动肢体抚弄保底'
+                raw_org_add = 14
+                org_fallback_src = '深度亲密漏标保底'
 
         # 5.5 共享同源高潮增速调制（含 1.50x 软顶、耐力<15 阻尼、连控>=3 加成与累计内射惯性）
         if raw_org_add > 0:
@@ -1683,6 +1740,10 @@ def process_desire_stamina_system(
                 f"(欲望{eff_des}/堕落{cur_dep}/魅力+{org_det['charm_bonus']:.2f}/开发+{org_det['dev_bonus']:.2f}"
                 f"/控场+{org_det['edge_bonus']:.2f}/耐力{org_det['vigor_penalty']:+.2f}/内射+{org_det['creampie_bonus']:.2f}) -> +{mod_org_add}"
             )
+            if org_fallback_src:
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} {org_fallback_src}：原始+{raw_org_add} × {org_mult:.2f} → +{mod_org_add}高潮', 'info')
+            elif abs(org_mult - 1.0) >= 0.05:
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 高潮耦合倍率 ×{org_mult:.2f}（+{raw_org_add} → +{mod_org_add}）', 'info')
         elif has_scene_decay and new_org > 0:
             new_org = max(0, new_org - _event_param('DS_05', 'new_org_02'))
             print(f" [生理引擎] {char_name} 场景切换未继续刺激，高潮余波回落至 {new_org}。")
@@ -1697,16 +1758,20 @@ def process_desire_stamina_system(
         if held_at_edge and new_org >= climax_thr:
             new_org = climax_thr - 1
             print(f" [生理引擎] ⚡ {char_name} 正文显式悬于临界未泄，高潮暂锁 {new_org}% 待实际绝顶清算。")
+            _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 正文悬于临界未泄：高潮暂锁 {new_org}%', 'info')
         elif _event_tag('DS_17') in tags or new_org >= climax_thr:
             triggered_climax = True
             if isinstance(climax_out, set):
                 climax_out.add(char_name)
+            auto_hit_climax = (_event_tag('DS_17') not in tags)
             new_org = _event_param('DS_17', 'new_org_02')
             new_des = _event_param('DS_17', 'new_des_03')
             new_sta -= _event_param('DS_17', 'new_sta_04')  # 扣除NPC绝顶痉挛体力消耗 15
             if semen_locked:
                 new_des = max(semen_floor, new_des)
             print(f" [生理引擎] 💥 {char_name} 触发【高潮清算】，高潮归零，欲望回落 {new_des}，体力扣除 15 -> {new_sta}。")
+            if auto_hit_climax:
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 高潮满100自动绝顶清算：高潮归0、欲望回落{new_des}、体力-15', 'positive')
         elif has_self_relief:
             new_org = _event_param('DS_18', 'new_org_01')
             new_des = _event_param('DS_18', 'new_des_02')
@@ -1729,6 +1794,7 @@ def process_desire_stamina_system(
             if intimate_sta_cost > 0:
                 new_sta -= intimate_sta_cost
                 print(f" [生理引擎] 💦 {char_name} 亲密/肢体互动自然消耗体力 -{intimate_sta_cost} -> {max(0, new_sta)}。")
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 亲密肢体互动自然耗体 -{intimate_sta_cost}', 'info')
             
         # 7. 极限夹紧
         new_des = min(100, max(0, new_des))
@@ -1825,6 +1891,7 @@ def process_affection_system(
     intimate_active=False,
     host_biz=0,
     actor_buffs_map=None,
+    calc_notes_out=None,
 ):
     """
     语义化规则包：好感度畸变与阻滞计算引擎
@@ -1928,26 +1995,35 @@ def process_affection_system(
             is_crowded_public = (privacy == 'open_public') and (len(cast_list) >= 2 or '徐承邺' in cast_list)
 
             block_reason = ''
+            public_block_reason = ''
             if cur_res >= coy_res_block:
                 block_reason = f'真实反感裂痕({cur_res}≥{coy_res_block})锁死'
-            elif not (cur_aff >= aff_floor or cur_des >= 30 or cur_dep >= 10 or has_sensual):
-                block_reason = f'感情与生理未达准入(好感{cur_aff}<{aff_floor}且欲望{cur_des}<30)'
-            elif (has_deep_heavy and cur_shame >= 55) or (has_mid_c and cur_shame >= 88 and cur_des < 30 and not has_sensual):
+                public_block_reason = '心防芥蒂较深，暂未翻正'
+            elif not (cur_aff >= aff_floor or cur_des >= 20 or cur_dep >= 5 or has_sensual):
+                block_reason = f'感情与生理未达准入(好感{cur_aff}<{aff_floor}且欲望{cur_des}<20)'
+                public_block_reason = f'好感({cur_aff})与情动({cur_des})尚未达到翻正门槛'
+            elif (has_deep_heavy and cur_shame >= 55) or (has_mid_c and cur_shame >= 92 and cur_des < 20 and not has_sensual):
                 block_reason = f'高羞耻({cur_shame})越界烈度超窗'
+                public_block_reason = f'当前羞耻({cur_shame})偏高，本轮越界烈度超出翻正窗口'
             elif (set(a_tags) & coercive_aff) or (set(s_tags) & coercive_shame) or (_event_tag('DS_10') in d_tags) or cur_sta <= 15:
                 block_reason = '存在强迫/剧烈抗拒/解离或生理断电'
+                public_block_reason = block_reason
             elif is_crowded_public and (has_mid_c or has_deep_heavy):
                 block_reason = '公开多人场禁中深度欲拒还迎翻正'
+                public_block_reason = block_reason
             elif not has_flirt_or_intimate_context:
                 block_reason = '缺少明确暧昧或亲密试探语境（纯日常互动不触发欲拒还迎）'
+                public_block_reason = '纯日常互动无暧昧试探语境，不触发欲拒还迎'
 
             if not block_reason:
                 coy_qualified = True
                 if isinstance(coy_out, set):
                     coy_out.add(char_name)
-                print(f" [好感引擎] 💞 {char_name} 通过五重安全闸，触发【欲拒还迎·表里翻正】：免除本轮轻中越界扣分并转为正向心动。")
+                print(f" [好感引擎] 💞 {char_name} 通过安全闸，触发【欲拒还迎·表里翻正】：免除本轮轻中越界扣分并转为正向心动。")
+                _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 欲拒还迎安全闸通过：免除轻中越界扣分并翻正心动', 'positive')
             else:
                 print(f" [好感引擎] 🚫 {char_name} 未通过【欲拒还迎】安全闸（{block_reason}），驳回翻正并按真实防线结算。")
+                _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 欲拒还迎未生效（{public_block_reason}），按真实防线结算', 'warn')
         
         # 1. 越界联动下降机制 (跨模块监听 SHAME_EVENTS；当羞耻>=90且堕落<10且未达被动Lv.4时防线完好，高好感仍享>60档轻判但不触发0掉分闭环)
         intact_defense = (cur_shame >= 90 and cur_dep < 10 and cur_passive < 4)
@@ -1982,11 +2058,13 @@ def process_affection_system(
         raw_violation_drop = violation_drop
         if (not coy_qualified) and violation_drop == _event_param('SHAME_04', 'violation_drop_10') and bool(hit_c_tier):
             print(f" [好感引擎] 💖 {char_name} 触发【合理化闭环】！好感与羞耻达标，潜意识自我保护启动，未造成好感下降。")
+            _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 触发合理化闭环(好感与羞耻达标)：本轮越界免扣好感', 'positive')
 
         # 意外撞破_私密自渎（把柄在握+身体诚实情动）：当轮C烈度越界好感惩罚自动减半
         if _event_tag('SHAME_20') in s_tags and violation_drop < 0:
             halved_caught = int(violation_drop / 2)
             print(f" [好感引擎] 🔥 {char_name} 触发【意外撞破_私密自渎·身体诚实闭环】：越界好感惩罚减半 {violation_drop} -> {halved_caught}")
+            _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 撞破私密自渎把柄：越界好感惩罚减半({violation_drop}→{halved_caught})', 'positive')
             violation_drop = halved_caught
 
         # 官能辅助道具 BUFF / 室内扩香光环：L1/L2 缓和轻中度越界(SHAME_01/02)减半；L3 强效催化同步缓和深度越界(SHAME_03)减半
@@ -1997,6 +2075,7 @@ def process_affection_system(
                 halved_buff = int(violation_drop / 2)
                 tier_lbl = f'L{buff_lv}'
                 print(f" [好感引擎] 🕯️ {char_name} 触发【官能辅助 {tier_lbl} BUFF 缓和】：越界好感惩罚减半 {violation_drop} -> {halved_buff}")
+                _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 官能{tier_lbl}缓和：越界好感惩罚减半({violation_drop}→{halved_buff})', 'positive')
                 violation_drop = halved_buff
 
         # 高魅力越界缓和（75+轻中度减罚 25%/40%/50%；95+深重度减罚 20%）
@@ -2006,12 +2085,14 @@ def process_affection_system(
             if mit_ratio > 0:
                 mitigated = int(round(violation_drop * (1.0 - mit_ratio)))
                 print(f" [好感引擎] ✨ 宿主魅力({charm_info['charm']}·{charm_info['name']})缓和：越界好感惩罚减免 {int(mit_ratio * 100)}% ({violation_drop} -> {mitigated})")
+                _append_calc_note(calc_notes_out, 'affection', char_name, f'魅力{charm_info["charm"]}缓和：{char_name}越界好感惩罚 -{int(mit_ratio * 100)}%({violation_drop}→{mitigated})', 'positive')
                 violation_drop = mitigated
 
         # 被动 Lv.2（认知欺诈滤镜）：C烈度越界好感惩罚减半，与商业杠杆独立叠加
         if cur_passive >= 2 and violation_drop < 0:
             halved_passive = int(violation_drop / 2)
             print(f" [好感引擎] 👁️ {char_name} 触发【被动 Lv.2 认知欺诈滤镜】：越界好感惩罚减半 {violation_drop} -> {halved_passive}")
+            _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 被动Lv.2认知欺诈：越界好感惩罚减半({violation_drop}→{halved_passive})', 'positive')
             violation_drop = halved_passive
 
         # 高商业嗅觉上位者气场缓和（80+ 减罚 15%，100 继承者威压减罚 25%，与 75% 总上限护栏协同）
@@ -2022,6 +2103,7 @@ def process_affection_system(
             if mitigated_biz > violation_drop:
                 tier_tag = '继承者威压' if eff_biz_val >= 100 else '上位者气场'
                 print(f" [好感引擎] ♟️ {char_name} 触发【{tier_tag}(嗅觉{eff_biz_val})】：越界好感惩罚减免 {int(biz_mit * 100)}% ({violation_drop} -> {mitigated_biz})")
+                _append_calc_note(calc_notes_out, 'affection', char_name, f'{tier_tag}(嗅觉{eff_biz_val})：{char_name}越界惩罚减免({violation_drop}→{mitigated_biz})', 'positive')
                 violation_drop = mitigated_biz
 
         if business_leverage and violation_drop < 0:
@@ -2034,6 +2116,7 @@ def process_affection_system(
                     'after_drop': halved,
                 })
             print(f" [好感引擎] ⚖️ {char_name} 触发【商业杠杆】：越界好感惩罚减半 {violation_drop} -> {halved}")
+            _append_calc_note(calc_notes_out, 'affection', char_name, f'商业杠杆护盾：{char_name}越界好感惩罚减半({violation_drop}→{halved})', 'positive')
             violation_drop = halved
 
         # 多重减免硬护栏：轻度越界(SHAME_01)经道具/被动/魅力/杠杆准备后允许真正免罚归 0；中/深/重度保留 75% 减免上限且保底至少 -1
@@ -2041,6 +2124,7 @@ def process_affection_system(
             min_penalty = -max(1, int(round(abs(raw_violation_drop) * 0.25)))
             if violation_drop > min_penalty:
                 print(f" [好感引擎] 🛡️ {char_name} 触发【减免上限护栏(75%/保底-1)】：{violation_drop} -> {min_penalty}（原始 {raw_violation_drop}）")
+                _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 越界减免护栏(最高减75%/保底-1)：收束为 {min_penalty}', 'info')
                 violation_drop = min_penalty
 
         # 合并「越界自动扣分 + 阻止侵犯_成功/暴力下流_雪崩」防同回合双重叠扣
@@ -2099,6 +2183,7 @@ def process_affection_system(
         if positive_gain > 0 and charm_info['aff_bonus'] > 0:
             new_aff += charm_info['aff_bonus']
             print(f" [好感引擎] ✨ 宿主魅力({charm_info['charm']}·{charm_info['name']})破冰加成：正面好感额外 +{charm_info['aff_bonus']}。")
+            _append_calc_note(calc_notes_out, 'affection', char_name, f'魅力{charm_info["charm"]}破冰加成：{char_name}正面好感额外 +{charm_info["aff_bonus"]}', 'positive')
             
         # 3. 专属阻力锁：苏婉青的背德天花板（触发 AFFECTION_08/09 即永久持久化解锁至 95）
         cap = 100
@@ -2123,6 +2208,7 @@ def process_affection_system(
         if new_aff > cap:
             new_aff = cap
             print(f" [好感引擎] {char_name} 触及好感天花板 ({cap})，数值已被拦截。")
+            _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 触及当前好感上限 ({cap})，超额增幅已封顶', 'info')
             
         new_aff = min(100, max(0, new_aff))
         
@@ -4719,10 +4805,10 @@ def _normalize_deterministic_events(state, events, *, current_day=None, active_c
                 streak['count'] = 1
             if streak['count'] == 2:
                 s_tags.append(tag_imm2)
-                notes.append(f'{char}:{primary_tier}连续第2轮自动触发同质化免疫×0.5')
+                notes.append(f'{char}:{primary_tier}连续第2轮触发同质化递减×0.7')
             elif streak['count'] >= 3:
                 s_tags.append(tag_imm3)
-                notes.append(f'{char}:{primary_tier}连续第{streak["count"]}轮自动触发同质化免疫×0')
+                notes.append(f'{char}:{primary_tier}连续第{streak["count"]}轮触发同质化递减×0.4(保底-1)')
         elif cast_set is None or char in cast_set:
             streak['tier'] = ''
             streak['count'] = 0
@@ -4955,6 +5041,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         content = handle.read()
     pre_baseline = pre_event_content if pre_event_content is not None else content
     panels = {}
+    calc_notes = []
     leverage_meta = {'applied': False, 'targets': []}
     unlock_out = {}
     dep_caps_out = {}
@@ -5067,6 +5154,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             aroma_targets=aroma_targets, inter_heroine_active=inter_heroine_active,
             shame19_last_action=shame19_last_map, current_action=action_index,
             shame19_used_out=shame19_used_out, actor_buffs_map=actor_buffs_ev,
+            calc_notes_out=calc_notes,
         ).items():
             panels.setdefault(who, {})['羞耻'] = val
         _flush_sim()
@@ -5088,38 +5176,12 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             coy_out=coy_chars, aroma_targets=aroma_targets,
             intimate_active=intimate_active_now,
             host_biz=host_biz_aff, actor_buffs_map=actor_buffs_ev,
+            calc_notes_out=calc_notes,
         ).items():
             panels.setdefault(who, {})['好感'] = val
         _flush_sim()
 
-    # 温暖日常好感补底：A/B 档无越界与负面事件、副模型记了日常_信任建立/情感共振却漏标正面好感时，为单在场女主补 +1（限 <90 且守住苏婉青天花板）
-    if (
-        str(action_category or '').upper() in ('A', 'B')
-        and not shame
-        and len(heroine_cast) == 1
-    ):
-        who_warm = heroine_cast[0]
-        host_ev_now = norm_events.get('host_events') or []
-        has_warm_host_now = (_event_tag('HOST_05') in host_ev_now) or (_event_tag('HOST_06') in host_ev_now)
-        who_aff_tags = (norm_events.get('affection_events') or {}).get(who_warm) or []
-        who_ds_tags = (norm_events.get('ds_events') or {}).get(who_warm) or []
-        neg_aff_set = {_event_tag('AFFECTION_01'), _event_tag('AFFECTION_02')}
-        if (
-            has_warm_host_now
-            and not who_aff_tags
-            and not (set(who_aff_tags) & neg_aff_set)
-            and (_event_tag('DS_10') not in who_ds_tags)
-            and '好感' not in (panels.get(who_warm) or {})
-        ):
-            cur_aff_w = _read_attr_value(content, who_warm, '好感')
-            if cur_aff_w is not None and cur_aff_w < 90:
-                su_unlk = bool(state['mechanics'].get('su_affection_85_unlocked')) or bool(unlock_out.get('su_affection_85_unlocked')) or cur_aff_w > 85
-                cap_w = (95 if su_unlk else 85) if who_warm == '苏婉青' else 100
-                next_aff_w = min(cap_w, cur_aff_w + 1)
-                if next_aff_w > cur_aff_w:
-                    panels.setdefault(who_warm, {})['好感'] = next_aff_w
-                    _flush_sim()
-                    print(f" 💗 [好感引擎] {who_warm} 触发【温暖日常补底】（{action_category}档无越界+日常信任/共振）：好感 {cur_aff_w} -> {next_aff_w}")
+    # 温暖日常好感完全交由副模型依剧情如实判标（已移除后端静默暗补 +1）
     auto_climax = set()
     if norm_events['ds_events'] or creampie_chars or heroine_cast or coy_chars or shame:
         for who, values in process_desire_stamina_system(
@@ -5132,6 +5194,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             intimate_active=intimate_active_now,
             climax_held_targets=climax_held_targets,
             actor_buffs_map=actor_buffs_ev,
+            calc_notes_out=calc_notes,
         ).items():
             panels.setdefault(who, {}).update({k: values[k] for k in ('欲望', '体力', '高潮')})
         climax_tag = _event_tag('DS_17')
@@ -5195,6 +5258,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             action_floor=action_floor,
             host_skills=eff_host_skills,
             stamina_max=host_sta_max_now,
+            calc_notes_out=calc_notes,
         )
         if host:
             panels.setdefault('系统宿主', {}).update(host)
@@ -5248,6 +5312,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         'leverage_meta': leverage_meta,
         'normalized_events': norm_events,
         'mechanics_notes': mech_notes,
+        'calc_notes': calc_notes,
         'auto_climax': sorted(auto_climax),
         'coy_chars': sorted(coy_chars),
     }

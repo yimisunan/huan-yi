@@ -531,6 +531,7 @@ ROUND_CONDITION_FIELDS = {'intensity', 'effective_progress', 'scene', 'npc', 'ac
                           'stress_signals', 'breakout_triggered'}
 
 
+INTIMATE_A_ALLOWED_SHAME_TAGS = frozenset({'C烈度_轻度'})
 INTIMATE_B_ALLOWED_SHAME_TAGS = frozenset({'C烈度_轻度', 'C烈度_中度'})
 
 
@@ -552,7 +553,11 @@ def _round_conditions(value, body, *, intimate_mode=False):
     c_shame_tags = [tag for tags in body['shame_events'].values() for tag in tags if tag.startswith('C烈度_')]
     if c_shame_tags:
         if value['intensity'] == 'A':
-            raise RoundError('A烈度条件与C烈度事件矛盾')
+            if not intimate_mode:
+                raise RoundError('A烈度条件与C烈度事件矛盾')
+            disallowed = [t for t in c_shame_tags if t not in INTIMATE_A_ALLOWED_SHAME_TAGS]
+            if disallowed:
+                raise RoundError('亲密进行态A档仅允许C烈度_轻度，中/深/重度须走B/C档：' + '、'.join(disallowed))
         if value['intensity'] == 'B':
             if not intimate_mode:
                 raise RoundError('A/B烈度条件与C烈度事件矛盾')

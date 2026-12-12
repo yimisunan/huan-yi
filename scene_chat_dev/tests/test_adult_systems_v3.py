@@ -321,9 +321,10 @@ class AdultSystemsV3Tests(unittest.TestCase):
         with self.assertRaises(rr.RoundError):
             rr._round_conditions(_cond('B'), {'shame_events': {'沈知韫': ['C烈度_深度']}}, intimate_mode=True)
 
-        # Intimate mode still blocks A with any C烈度_*
+        # Intimate mode allows A with C烈度_轻度, but still blocks C烈度_中度 / 深度 / 重度
+        rr._round_conditions(_cond('A'), {'shame_events': {'沈知韫': ['C烈度_轻度']}}, intimate_mode=True)
         with self.assertRaises(rr.RoundError):
-            rr._round_conditions(_cond('A'), {'shame_events': {'沈知韫': ['C烈度_轻度']}}, intimate_mode=True)
+            rr._round_conditions(_cond('A'), {'shame_events': {'沈知韫': ['C烈度_中度']}}, intimate_mode=True)
 
         # Daily mode still blocks B with C烈度_轻度
         with self.assertRaises(rr.RoundError):
