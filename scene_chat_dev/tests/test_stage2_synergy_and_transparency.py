@@ -1,8 +1,13 @@
 import json
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 import injection_core as ic
 import interaction_runtime as ir
@@ -10,8 +15,6 @@ import round_runtime as rr
 import save_store
 import story_compiler as sc
 import story_progression as sp
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 def _setup_temp_root():
