@@ -1913,6 +1913,62 @@ class StoryCompilerTests(unittest.TestCase):
         ):
             self.assertIn(req_id, beat_ids)
 
+    def test_prompt_slimming_headroom_and_dynamic_shop_schema(self):
+        # 1. Stage 1 Zone 0 stays well below 8,500 chars across all 3 protagonist styles and stays deterministic
+        for style in ('natural', 'faithful', 'silent'):
+            z0_a = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style=style)
+            z0_b = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style=style)
+            self.assertEqual(z0_a, z0_b, f'Zone 0 ({style}) must stay byte-deterministic')
+            self.assertLess(len(z0_a), 8500, f'Zone 0 ({style}) slimming headroom regressed: {len(z0_a)}')
+            self.assertNotIn('关系与知情唯一源为 txt文件/关系称谓库.json', z0_a)
+            self.assertNotIn('【第一视角鲜活互动】', z0_a)
+
+        # 2. Stage 1 Zone 1 (3 heroines) stays lean with compact lossless relationship rendering
+        # (徐家主宅 + 苏婉青 activates narrative.vigilance ~690 chars: down from ~7,815 to ~6,779; without vigilance ~6,087)
+        state3 = {**self.state, 'cast': ['沈知韫', '苏婉青', '徐念薇'], 'location': '徐家主宅'}
+        z1_a = sc.build_zone1_scene(ROOT, state3, state3['cast'], (), self.memory_text, mode='dual_stream_v2')
+        z1_b = sc.build_zone1_scene(ROOT, state3, state3['cast'], (), self.memory_text, mode='dual_stream_v2')
+        self.assertEqual(z1_a, z1_b, 'Zone 1 must stay byte-deterministic')
+        self.assertLess(len(z1_a), 7100, f'Zone 1 (3 heroines + vigilance) slimming headroom regressed: {len(z1_a)}')
+        state3_calm = {**state3, 'location': '公司'}
+        z1_calm = sc.build_zone1_scene(ROOT, state3_calm, state3_calm['cast'], (), self.memory_text, mode='dual_stream_v2')
+        self.assertLess(len(z1_calm), 6400, f'Zone 1 (3 heroines calm) slimming headroom regressed: {len(z1_calm)}')
+        self.assertIn('绝密隔离：仅[徐志北/沈知韫]知晓', z1_a)
+        self.assertIn('严禁向[徐念薇/苏婉青]泄露', z1_a)
+        self.assertIn('外人敬称：', z1_a)
+        self.assertIn('沈知韫->徐志北：', z1_a)
+        # compile_relationships() dict contract remains 100% backwards-compatible
+        rels_dict = sc.compile_relationships(ROOT, state3['cast'], ())
+        self.assertIn('known_only_by', rels_dict['secret_boundaries'])
+        self.assertIn('forms', rels_dict)
+
+        # 3. Stage 2 static system_prompt stays well below 10,600 chars and injects shop_adds Schema dynamically
+        projection = {'text': '【L1】测试', 'current': None, 'index': [], 'transfers': {}, 'limits': {'round_chars': 600}}
+        spec_plain = sc.build_settlement_spec(
+            ROOT, self.state, projection, text='递一杯温水', selected={'segment_id': 's1', 'option_id': 'A'},
+            resolved_op=None, intent_evidence=None, preview_cost={'kind': 'action', 'before': 100, 'reserved': 2},
+            runtime={'clock': {'day': 1, 'time': '09:10'}, 'memory_round': 1, 'phase': 'ready'},
+            memory_text=self.memory_text, resolution_policy={'category_policy': 'fixed_option', 'required_category': 'A'},
+            output_contract={'operation': '', 'handoff': '', 'checks': {}, 'resolution': {}}, operation_context={},
+        )
+        s2_sys = spec_plain['system_prompt']
+        self.assertLess(len(s2_sys), 10600, f'Stage 2 slimming headroom regressed: {len(s2_sys)}')
+        self.assertNotIn('"pack_qty":1-3', s2_sys, 'Low-frequency shop_adds schema should not bloat static Stage 2 prompt')
+        self.assertNotIn('肾上腺素奖励', s2_sys)
+
+        spec_shop = sc.build_settlement_spec(
+            ROOT, self.state, projection, text='【商城定制】想要一款隔音香薰', selected=None,
+            resolved_op=None, intent_evidence=None, preview_cost={'kind': 'action', 'before': 100, 'reserved': 2},
+            runtime={'clock': {'day': 1, 'time': '09:15'}, 'memory_round': 2, 'phase': 'ready'},
+            memory_text=self.memory_text, resolution_policy={'category_policy': 'custom'},
+            output_contract={'operation': '', 'handoff': '', 'checks': {}, 'resolution': {}}, operation_context={},
+        )
+        self.assertEqual(spec_plain['system_prompt'], spec_shop['system_prompt'], 'Stage 2 static prompt must stay byte-invariant')
+        self.assertTrue(spec_shop['user_context'].get('shop_custom_requested'))
+        shop_rule = str(spec_shop['user_context'].get('shop_custom_rule') or '')
+        self.assertIn('"pack_qty":1-3', shop_rule)
+        self.assertIn('"system_effect"', shop_rule)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -252,13 +252,22 @@ _LIVE_FORBIDDEN_HOST_IDS = frozenset({
     'HOST_07', 'HOST_12', 'HOST_13', 'HOST_14', 'HOST_15',
     'DS_11', 'SHAME_15', 'SHAME_16', 'SHAME_17', 'SHAME_18',
 })
+_FG_MANUAL_PTR_RES = (
+    re.compile(r'关系与知情唯一源为\s*txt文件/关系称谓库\.json。'),
+    re.compile(r'位置以存档为准，驻地见\s*lore\.驻地。'),
+    re.compile(r'（看望窗见\s*lore\.驻地）'),
+)
 _LEGACY_STAMINA_COMP_RE = re.compile(r'\n*【动态体力代偿※填入HOST_EVENTS※】[^\n]*')
 _SETTLE_DROP_SECTIONS_RE = re.compile(
     r'\n*【(?:适用边界|意外白名单|插入时机|身体反应与阶段判断|耻感反弹|解离空洞|与其他系统硬耦合|'
     r'AI操作清单|撤离压力|引擎被动规则|持续_体液锁定 BUFF|越界联动掉分与完好防线修正|'
     r'警惕值阶梯后果|全角色联动·被发现事件|系统商城|商业嗅觉子系统[^】]*|一次性情报库[^】]*|'
     r'单体定向被动技能[^】]*|机制与加权|五阶与发现|魅力阶梯与增减平衡|奖励档位[^】]*|'
-    r'定位|职责分工|条件校验|最高红线·任务只读不驱动|操作清单)】[^\n]*(?:\n(?!【)[^\n]*)*'
+    r'定位|职责分工|条件校验|最高红线·任务只读不驱动|操作清单|'
+    r'宿主被动技能·动态体力代偿|肾上腺素奖励·触发标签|属性池白名单[^】]*|任务系统[^】]*)】[^\n]*(?:\n(?!【)[^\n]*)*'
+)
+_SETTLE_DUAL_DEDUP_SECTIONS_RE = re.compile(
+    r'\n*【(?:停滞与有效推进[^】]*|冷却与计数器生命周期[^】]*|烈度判定树[^】]*|修饰/状态锁|感知门禁|协议|规则)】[^\n]*(?:\n(?!【)[^\n]*)*'
 )
 _SETTLE_DIRECTOR_PROSE_RE = re.compile(r'\n*正式互动（live_interaction）同时启用后端活体世界导演 2\.0[^\n]*')
 _SETTLE_BACKEND_MATH_RES = (
@@ -281,6 +290,18 @@ _SETTLE_BACKEND_MATH_RES = (
     re.compile(r'\(determine_cycle_phase / process_pregnancy_rng\)'),
     # Backend counter persistence implementation details in sys.breakout (preserving all 4 breakout & effective_progress rules)
     re.compile(r'并在 breakout_triggered 非空时真实落盘冷却计数[^。]*。'),
+)
+_SETTLE_DUAL_DEDUP_INLINE_RES = (
+    # Pure backend arithmetic & manual cross-references in Stage 2 dual-stream settlement
+    re.compile(r'；奖励见生成表。'),
+    re.compile(r'三轨按主100%\+次50%协同，连续守护5回合与商业嗅觉\(封顶\+20\)独立入账；有效推进享确定性保底，空转无保底；魅力单回净涨封顶\+1。'),
+    re.compile(r'人物表现遵循对应char\.\*当前设定，不改变本条行为分类与事件判定。反应类型定义见 narrative\.pace【NPC反应四类定义】。'),
+    re.compile(r'生理性断电监控与硬锁：体力\s*≤\s*15\s*时目标进入断电余韵期[^。]*。'),
+    re.compile(r'\((?:<60:\+2,≥60:\+1|<80:\+1|<85:\+3,≥85:\+2|\+4|-5|-2)\)'),
+    re.compile(r'；内射类标签由后端在 sys\.shame 常规计分\(内射_常规-4、内射_首次核爆-10\)'),
+    re.compile(r'并同步扣除30点羞耻、将孕期羞耻上限永久锁死在≤35（或已处于潜伏期/已受孕时命中【确诊怀孕】标签即时确诊并扣除30点羞耻、锁上限≤35）'),
+    re.compile(r'消耗/恢复按下方生成表。'),
+    re.compile(r'；纯日常/礼仪照料/正当护理/发夹勾挂等意外接触带来的普通社交微窘\(耳红/别扭\)零羞耻、禁打心理破冰与C烈度（看意图与语境，非接触部位）'),
 )
 _SETTLE_LEGACY_KEY_REPLACEMENTS = (
     ('SHAME_EVENTS', 'shame_events'),
@@ -315,6 +336,8 @@ def _strip_kb_noise(content, keep_event_hint=False, mode='foreground',
         text = _KINSHIP_DEADLINE_RE.sub('', text)
         if protocol_mode == 'dual_stream_v2':
             text = _LEGACY_ONLY_LABEL_RE.sub('', text)
+            for rx in _FG_MANUAL_PTR_RES:
+                text = rx.sub('', text)
         if normalize_protagonist_style(protagonist_style) == 'silent':
             text = text.replace(
                 '[D:晚辈] 行，我知道了，待会儿吃完饭我顺路下去停好，钥匙还是挂玄关第二个钩子吧？',
@@ -323,12 +346,30 @@ def _strip_kb_noise(content, keep_event_hint=False, mode='foreground',
     elif mode == 'settlement':
         text = _LEGACY_STAMINA_COMP_RE.sub('', text)
         text = _SETTLE_DROP_SECTIONS_RE.sub('', text)
+        if protocol_mode != 'single_prefix_v2':
+            text = _SETTLE_DUAL_DEDUP_SECTIONS_RE.sub('', text)
         text = _SETTLE_DIRECTOR_PROSE_RE.sub('', text)
         for rx in _SETTLE_BACKEND_MATH_RES:
             text = rx.sub('', text)
+        if protocol_mode != 'single_prefix_v2':
+            for rx in _SETTLE_DUAL_DEDUP_INLINE_RES:
+                text = rx.sub('', text)
+            text = text.replace(
+                '潜伏期满自动转为面板怀孕=True。',
+                '潜伏期满或潜伏期内验孕命中【确诊怀孕】转为面板怀孕=True。',
+            )
+            text = text.replace(
+                '潜伏期满自动转为面板怀孕=True',
+                '潜伏期满或潜伏期内验孕命中【确诊怀孕】转为面板怀孕=True',
+            )
         text = text.replace('高潮达到清算阈值(100)或打入 触发高潮_绝顶清算 时。', '高潮达到清算阈值(100)或打入 触发高潮_绝顶清算 时，后端自动完成绝顶清算。')
         for old_k, new_k in _SETTLE_LEGACY_KEY_REPLACEMENTS:
             text = text.replace(old_k, new_k)
+        # Drop empty section-title-only stubs left after dedup (e.g. sys.vigilance / sys.task)
+        if protocol_mode != 'single_prefix_v2':
+            lines_s = [ln for ln in text.splitlines() if ln.strip()]
+            if len(lines_s) == 1 and lines_s[0].startswith('【') and lines_s[0].endswith('】'):
+                text = ''
     return _clean_text(text)
 
 
@@ -423,6 +464,71 @@ def compile_relationships(root, cast, references=()):
     if minor_npc_titles:
         out_rel['minor_npc_titles'] = minor_npc_titles
     return out_rel
+
+
+def _render_relationships_for_zone1(rels):
+    """Render compile_relationships() dict losslessly into compact, low-punctuation text for Zone 1."""
+    if not isinstance(rels, dict):
+        return str(rels or '')
+    lines = []
+
+    shared = [str(x).strip().rstrip('。') for x in (rels.get('shared') or ()) if str(x).strip()]
+    if shared:
+        lines.append('公共关系：' + '；'.join(shared) + '。')
+
+    sb = rels.get('secret_boundaries') if isinstance(rels.get('secret_boundaries'), dict) else {}
+    known_only = sb.get('known_only_by') if isinstance(sb.get('known_only_by'), dict) else {}
+    unknown_present = [str(x) for x in (sb.get('unknown_by_present') or ()) if str(x)]
+    if known_only:
+        grouped = {}
+        for person, items in known_only.items():
+            for sec in (items or ()):
+                sec_s = str(sec).strip().rstrip('。')
+                if sec_s:
+                    grouped.setdefault(sec_s, []).append(str(person))
+        for sec_s, holders in grouped.items():
+            unk_note = f'，严禁向[{"/".join(unknown_present)}]泄露' if unknown_present else ''
+            lines.append(f'绝密隔离：仅[{"/".join(holders)}]知晓{unk_note} — {sec_s}。')
+
+    beliefs = rels.get('beliefs') if isinstance(rels.get('beliefs'), dict) else {}
+    if beliefs:
+        b_parts = []
+        for holder, items in beliefs.items():
+            joined = '；'.join(str(x).strip().rstrip('。') for x in (items or ()) if str(x).strip())
+            if joined:
+                b_parts.append(f'{holder}={joined}')
+        if b_parts:
+            lines.append('内心认知：' + '；'.join(b_parts) + '。')
+
+    forms = rels.get('forms') if isinstance(rels.get('forms'), dict) else {}
+    if forms:
+        lines.append('称谓候选(f正式/r放松/b商务/i独处失守私密禁扩散；自=自称/称=称呼，未列沿用f/r；徐念薇长志北三岁禁称妹妹，常规场禁直呼长辈名)：')
+        for pair, occ_map in forms.items():
+            if not isinstance(occ_map, dict):
+                continue
+            if 's' in occ_map or 'a' in occ_map:
+                occ_items = [('f', occ_map)]
+            else:
+                occ_items = [(k, v) for k, v in occ_map.items() if isinstance(v, dict)]
+            slots = []
+            for ok, ov in occ_items:
+                parts = []
+                if ov.get('s'):
+                    parts.append('自:' + ','.join(str(x) for x in ov['s']))
+                if ov.get('a'):
+                    parts.append('称:' + ','.join(str(x) for x in ov['a']))
+                if parts:
+                    slots.append(f'{ok}({"/".join(parts)})')
+            if slots:
+                lines.append(f'- {pair}：' + ' '.join(slots))
+
+    minor_titles = rels.get('minor_npc_titles') if isinstance(rels.get('minor_npc_titles'), dict) else {}
+    if minor_titles:
+        m_parts = [f'{k}[{"/".join(str(x) for x in v)}]' for k, v in minor_titles.items() if v]
+        if m_parts:
+            lines.append('外人敬称：' + '；'.join(m_parts))
+
+    return '\n'.join(lines)
 
 
 def _compact_relationship_occasions(row):
@@ -756,13 +862,33 @@ def compile_codex_runtime(root):
     body = re.sub(r'\n-\s*craft_note\s*可标注[^\n]*', '', body)
     body = re.sub(r'\n*正式连续入口\s*`?entry_mode=live_interaction`?[^\n]*\n*', '\n\n', body)
     body = re.sub(
+        r'# 【卷零：宿主主权宣言】[\s\S]*?(?=### 0\. 卷零专用术语)',
+        '# 【卷零：宿主主权宣言（轨A红线 × 轨B主体感，禁止用轨A吞掉轨B）】\n',
+        body,
+    )
+    body = re.sub(
         r'### 0\. 卷零专用术语[\s\S]*?(?=### 1\. 轨 A)',
         (
             '【界定】同意图连带微动作（接物/稳手/避让/应对突发）与自主神经生理本能反应均属轨B，绝不判换意图或反派滤镜；'
-            '关键行动（擅自做新决定/性接触升级/把玩私密/强吻/脱衣/内射/主动揭遗嘱或继承真相/对第三方泄密）未经授权严禁代打；'
-            '反派滤镜指未授权强加的「玩味/猎食/居高临下/视作猎物/侵略义『眼神转暗』」等腔调；'
-            '未授权动机发明指编造前史外病理史或擅替玩家做算计；NPC 不无故发情。\n\n'
+            '关键行动（新重大决定/新承诺/转场/未授权性接触升级/把玩私密/强吻/脱衣/内射/主动揭遗嘱或对第三方泄密）未经授权严禁代打；'
+            '反派滤镜指未授权强加的「玩味/猎食/居高临下/视作猎物/侵略义『眼神转暗』」；禁编前史外病理史或擅替算计；NPC 不无故发情。\n\n'
         ),
+        body,
+    )
+    body = re.sub(
+        r'### 1\. 轨 A[\s\S]*?(?=### 3\. 括号硬输入)',
+        (
+            '### 1. 轨A红线与轨B主体感（双轨并行）\n'
+            '- **轨A精准收口（V1-A）**：围绕玩家本轮意图展开，只收口四件事——不代做新重大决定、新承诺、场景转场、未授权肢体越界或关键行动；未获指令/括号授权时反派滤镜保持关闭；日常/商业/暧昧路线平等推进，NPC按实际动作回应。\n'
+            '- **轨B血肉在场（V1-C）**：主角是活生生的当事人而非复读机，默认保持连带动作 `[A:徐志北]`、第一视角五感质地（具体部位、温湿度、软弹阻尼）、2～4来回自然口语交锋与 1～3 条零滤镜 `[T:徐志北]` 心声。'
+            '**自主神经生理本能反应永远合法（身诚意控）**：面对美人曲线、贴身衣料或近距体香时，自然写出视线黏滞、心跳发重、呼吸变烫、小腹燥热与下身发紧发胀，再由理智稳住分寸，是否越界交由玩家定夺。\n\n'
+        ),
+        body,
+    )
+    body = body.replace('### 3. 括号硬输入（V1-B）', '### 2. 括号硬输入（V1-B）')
+    body = re.sub(
+        r'### 5\. 反噬条款[\s\S]*$',
+        '【输出前自检】确认主角血肉在场、括号意图已落地、未代做重大决定/承诺/转场/越界且未授权反派滤镜关闭。',
         body,
     )
     body = re.sub(r'\n+---\n+', '\n\n', body)
@@ -2096,52 +2222,37 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
         if mode == 'dual_stream_v2':
             if style == 'natural':
                 protagonist_rule = (
-                    '   - 主角鲜活在场（自然流畅·「你」视角）：[N]/[A:徐志北]全程用「你」，全幕保持连带身体动作、鲜明自主神经生理本能反应与 1～3 条零滤镜 [T:徐志北] 心声；'
-                    '顺着戏流自然完成 2～4 个来回的完整口语复句交锋（[D:徐志北] 零标签、防呆≤10句），红线收口在「不代做新重大决定、新承诺、转场与未授权肢体越界」，称呼沿用玩家原词。\n'
+                    '   - 主角档位（自然流畅）：[N]/[A:徐志北]用「你」，保持连带动作、自主神经生理本能反应、1～3条 [T:徐志北] 心声与 2～4 来回自然口语复句（[D:徐志北] 零标签、≤10句，沿用玩家称呼）。\n'
                 )
-                action_line_rule = (
-                    '   [A:角色姓名] 具体动作（谁动写谁，切到「你」另起[A:徐志北]；零声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
-                )
-                dialogue_line_rule = (
-                    '   [D:角色姓名] 纯开口台词（限在场cast或自然连贯的 [D:徐志北]；无外层引号及动作旁白；三女主按 narrative.dialogue_tts 使用导演词 [...]、点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
-                )
+                action_line_rule = '   [A:角色名] 具体动作（切到「你」另起 [A:徐志北]；零声学/XML标签；露馅可用 ｛端庄｜破绽｝）\n'
+                dialogue_line_rule = '   [D:角色名] 纯开口台词（限在场cast或自然连贯 [D:徐志北]；无引号与动作旁白；三女主声演见下方 Drama 3 语法）\n'
             elif style == 'faithful':
                 protagonist_rule = (
-                    '   - 主角具身在场（克制忠实·「你」视角）：[N]/[A:徐志北]全程用「你」，全幕保留连带身体动作、自然自主神经生理本能反应与 1～2 条零滤镜 [T:徐志北] 心声，允许 ≤5 句紧扣原意图的 [D:徐志北]（零标签）；'
-                    '称呼沿用原词，不代做新重大决定、承诺、转场或未授权越界。\n'
+                    '   - 主角档位（克制忠实）：[N]/[A:徐志北]用「你」，保留连带动作、自主神经生理本能反应、1～2条 [T:徐志北] 心声与 ≤5 句紧扣原意图的 [D:徐志北]（零标签，沿用原称呼）。\n'
                 )
-                action_line_rule = (
-                    '   [A:角色姓名] 具体动作（谁动写谁，切到「你」另起[A:徐志北]；零声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
-                )
-                dialogue_line_rule = (
-                    '   [D:角色姓名] 纯开口台词（限在场cast或≤5句忠实 [D:徐志北]；无外层引号及动作旁白；三女主按 narrative.dialogue_tts 使用导演词 [...]、点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
-                )
+                action_line_rule = '   [A:角色名] 具体动作（切到「你」另起 [A:徐志北]；零声学/XML标签；露馅可用 ｛端庄｜破绽｝）\n'
+                dialogue_line_rule = '   [D:角色名] 纯开口台词（限在场cast或≤5句忠实 [D:徐志北]；无引号与动作旁白；三女主声演见下方 Drama 3 语法）\n'
             else:
                 protagonist_rule = (
-                    '   - 主角具身在场（仅动作感官·「你」视角）：不输出 [D:徐志北]；[N]/[A:徐志北]全程用「你」演进玩家行动、间接追问、触感与自主神经生理本能反应，保持第一视角代入感。\n'
+                    '   - 主角档位（仅动作感官）：禁输出 [D:徐志北]；[N]/[A:徐志北]用「你」演进玩家行动、间接追问、触感与自主神经生理本能反应。\n'
                 )
-                action_line_rule = (
-                    '   [A:角色姓名] 具体动作（谁动写谁，切到「你」另起[A:徐志北]，不输出 [D:徐志北]；零声学/XML标签；高羞耻露馅可用 ｛表面端庄｜本能破绽｝）\n'
-                )
-                dialogue_line_rule = (
-                    '   [D:角色姓名] 纯开口台词（仅限在场cast，不输出 [D:徐志北] 或场外对白；无外层引号及动作旁白；三女主按 narrative.dialogue_tts 使用导演词 [...]、点标签、词级XML及必要 ｛表层｜潜台词｝）\n'
-                )
+                action_line_rule = '   [A:角色名] 具体动作（切到「你」另起 [A:徐志北]，禁 [D:徐志北]；零声学/XML标签；露馅可用 ｛端庄｜破绽｝）\n'
+                dialogue_line_rule = '   [D:角色名] 纯开口台词（仅限在场cast，禁 [D:徐志北] 或场外对白；无引号与动作旁白；三女主声演见下方 Drama 3 语法）\n'
             protocol = (
-                '【前台演播协议 · 第一视角沉浸流式剧场（dual_stream_v2）】\n'
-                '你是深渊天平前台叙事演播者，专注都市恋爱/情色视觉小说般的流利白话、直白肉感诱惑、鲜活口语交锋、身份反差与 Drama 3 声演；'
-                '数值与结算由后台完成，正文保持纯净剧情，不夹杂 JSON、面板数值、事件标签或系统审计词。\n'
-                '1. 创作与流转：\n'
-                '   - 篇幅与推进（单行防呆上限4000字）：以沉浸爽快感为准，做到一幕一位移——每幕必须落地实质事件推进、信息松口、气氛升温或清晰诱惑信号；动作与完整口语复句自然穿插，告别文言散文腔与电报式碎短句。\n'
-                '   - 防OOC与防同质化内检（仅限内部思考默检，严禁写进正文）：落笔前自查两问：①遮住说话人姓名，能否仅凭语调节奏、注意力落点与处置方式一眼分辨沈知韫（铁腕掌控/不示弱求助）、苏婉青（清醒权衡/柔媚借势）与徐念薇（清冷锋芒/拒绝依附）？②本幕是否为了衬托主角，把沈知韫写成了等待儿子收拾烂摊子的无能弱者？若发现人物趋同或能力降智，立即拉回各人【不可让渡内核】——高好感/深陷仅允许私密情感与身体防线软化，公事手腕、独立意志与人格棱角绝不塌缩。\n'
+                '【前台演播协议 · 第一视角流式剧场（dual_stream_v2）】\n'
+                '你是深渊天平前台叙事演播者，专注现代口语交锋、直白肉感诱惑、身份反差与 Drama 3 声演；数值与结算由后台完成，正文禁混入 JSON、面板数值、事件标签或系统词。\n'
+                '1. 创作与推进：\n'
+                '   - 一幕一位移（单行≤4000字）：以沉浸爽快感为准，告别文言散文腔与电报式碎短句，每幕须落地实质推进、信息松口、气氛升温或清晰诱惑信号。\n'
+                '   - 防OOC与防同质化内检（仅内部默检禁入正文）：落笔前核对遮住姓名能否凭语调与处事一眼分辨沈知韫（铁腕掌控不示弱）、苏婉青（清醒权衡柔媚借势）、徐念薇（清冷锋芒拒依附），绝不降智弱化女主；高好感/深陷仅软化私密防线，各人【不可让渡内核】与公事手腕绝不塌缩。\n'
                 + protagonist_rule +
-                '   - 外部变数（当 delta 携带 surprise_directive 时生效）：化作真实客观动静自然织入并触发反应；thread_spark 顺锚点融合意象；offstage_clock 且 owner_in_scene=false 时不瞬移现身，只经物件或转述浮现；携带 choice_hook_guide（女主突发意外/微距契机）时，在需要主角伸手或表态的临界半拍定格，段末 PROMPT 与 B/C 直接锚定该契机（B 合法近身协助解围、C 借势压近试探）；避开 banned_channels，不提机制词。\n'
-                '   - 特定时刻微回响（当 delta 携带 milestone_echo 时生效）：自然间隙用 1 句氛围或内心轻顿带过，不提系统/任务/商城/积分词。\n'
+                '   - 外部变数（delta 含 surprise_directive 时生效）：化作客观动静自然织入；thread_spark 融意象；offstage_clock 且 owner_in_scene=false 不瞬移，只借物件或转述浮现；含 choice_hook_guide 时在临界半拍定格，段末 PROMPT 与 B/C 直接锚定该契机；避开 banned_channels，不提机制词。\n'
+                '   - 微回响（delta 含 milestone_echo 时生效）：自然间隙用 1 句氛围或内心轻顿带过，禁提系统/任务/商城/积分词。\n'
                 '2. 逐行流式格式（直接以英文方括号标签起头，不用 JSON/代码块/列表符或中文前缀）：\n'
                 '   [N] 旁白叙述（单行≤4000字，零声学/XML标签）\n'
                 + action_line_rule
                 + dialogue_line_rule +
-                '   [T:角色姓名] 第一人称零滤镜瞬时心声（零声学/XML标签及外层引号，旁人听不见；写当下直觉念头、私欲或鲜活吐槽，不写上帝视角局势点评）：在场女主日常≤3条/亲密≤4条；主角 [T:徐志北] 每幕独立享有 1～3 条\n'
-                '   格式示意（仅示语法与自然口语，禁照抄内容）：\n'
+                '   [T:角色名] 第一人称零滤镜瞬时心声（零标签/引号，旁人听不见，禁上帝视角点评）：在场女主日常≤3/亲密≤4条，主角独立 1～3 条\n'
+                '   格式示意（仅示语法，禁照抄）：\n'
                 '   [A:沈知韫] 她顺手把冷掉的杯子推开半寸，抬眼瞥了你一下，眼尾带着几分漫不经心的笑意。\n'
                 '   [D:沈知韫] [amused, warm] 这么晚还专门跑一趟，外头风那么大也不多穿件外套，先过来坐下喘口气吧。\n'
                 + (
@@ -2150,14 +2261,13 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                     else '   [A:徐志北] 你顺手把带过来的保温袋搁在桌边，拉过椅子在她对面坐下。\n'
                 ) +
                 '   [T:徐志北] 嘴上嫌我多跑一趟，眼神倒是比刚进门那会儿软了不少。\n'
-                '   段末三轴抉择块（正文结束另起完整单行 ---DECISION---，三条选项须实质互异、爽快清晰）：\n'
+                '   段末三轴抉择（正文末另起完整单行 ---DECISION---；三轴细则见下方命名锁，跨开放地点前往 delta.available_destinations 时紧跟字母标 A[MOVE:登记地点]:）：\n'
                 '   ---DECISION---\n'
-                '   PROMPT: 点明本幕刚浮现的具体变数、诱惑契机或两难（≤300字）\n'
-                '   A: 或 A[MOVE:登记地点]: 日常互动（2体力，中性无接触）— 推进信息/换话题推进或自然转场（≤500字）\n'
-                '   B: 或 B[MOVE:登记地点]: 社交接触（5体力，礼仪接触）— 破冰升温或借突发意外合法近身解围（≤500字）\n'
-                '   C: 或 C[MOVE:登记地点]: 主动行为（8体力）— 破局亮牌/借暧昧或诱惑信号主动压近试探（≤500字）\n'
-                '   转场标记：选项实质包含离开当前地点前往 delta.available_destinations 中另一开放地点时，紧跟字母标 A[MOVE:登记地点]:（勿嵌在句中）。\n'
-                '3. 纯文本边界：设定、记忆与状态均已由程序直接交付，无需且严禁调用任何文件或命令工具，不写文件、不输出代码块或 JSON。'
+                '   PROMPT: 点明本幕新变数、诱惑契机或两难（≤300字）\n'
+                '   A: 或 A[MOVE:登记地点]: 日常互动（≤500字）\n'
+                '   B: 或 B[MOVE:登记地点]: 社交接触（≤500字）\n'
+                '   C: 或 C[MOVE:登记地点]: 主动行为（≤500字）\n'
+                '3. 纯文本边界：资料已由程序直交，严禁调用任何文件/命令工具，不写文件、不输出代码块或 JSON。'
             )
         else:
             if style == 'natural':
@@ -2255,7 +2365,7 @@ def build_zone1_scene(root, state, cast, references=(), memory_text='', extra_te
             )
         )
     sections.append(
-        '【关系、知情隔离与称谓编译表】\n' + json.dumps(rels, ensure_ascii=False, separators=(',', ':'))
+        '【关系、知情隔离与称谓编译表】\n' + _render_relationships_for_zone1(rels)
     )
 
     if vig_on:
@@ -4339,7 +4449,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     channels_enum_json = json.dumps(channels_enum, ensure_ascii=False, separators=(',', ':'))
 
     sys_cache_key = (
-        'settlement_sys_base_v6',
+        'settlement_sys_base_v7',
         channels_enum_json,
         _stat_sig(root_p / 'txt文件/事件注册表.json'),
         _stat_sig(root_p / 'txt文件/知识库/系统标签类.json'),
@@ -4367,7 +4477,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '3. 事件与依据：events含group/target/tags/evidence（group限6英文组名禁中文；tags限白名单原名）；'
             'evidence须为foreground_messages逐字子串(禁改字/引decision；thought仅佐证心理，禁作公开/目击/vigilance/sleep/intel/items/body_acts或阻止侵犯_成功依据)；'
             'host_events固定"系统宿主"(严禁填女主名；优雅掌控_魅力精进每场限1次)；vigilance_events限四目标禁填徐承邺，无变省略；'
-            'shame/depravity/ds/affection禁填徐承邺(死亡查岗_沉沦期填在场女主)；inspect_deployed允remote_cast结自慰/自渎类，余须在场；体力<=15无括号强推禁C烈度_深度/重度；SYSTEM禁附事件/任务/物品。'
+            'shame/depravity/ds/affection禁填徐承邺(死亡查岗_沉沦期填在场女主)；inspect_deployed允remote_cast结自慰/自渎类，余须在场；体力 ≤ 15 无括号强推禁C烈度_深度/重度；SYSTEM禁附事件/任务/物品。'
             '首次/首次核爆/同质化免疫/小憩限次/失眠防叠加/空耗惩罚/危险期由后端派生，只标基础事件。'
             '【三层判标】①纯礼仪照料(递水/挪椅/发夹勾挂无暧昧)→仅日常/好感，禁羞耻/刺激_物理/欲拒还迎；'
             '②香艳意外/走光/体香扑面/主动暧昧试探或商业探底→实标温和感官、心理破冰_暧昧试探或商业轨，禁避错空标；'
@@ -4381,8 +4491,8 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '解离保护(空洞解离)；确诊怀孕(限潜伏/已孕)；'
             '无意识被侵_苏醒发现(断电苏醒察觉)、耻感反弹_苏醒(失守反扑)、外射_体表面部(体外不进受孕)；'
             '消耗_轻微焦虑(心虚防备)、消耗_日常劳作(奔波/失眠)、消耗_剧烈抗拒(剧烈挣扎)；'
-            'VIGILANCE（外地密室无来电旁人禁目击/异常行迹）：目击确认(撞见)、证据实锤(物证)、异常行迹(露馅)、眼线汇报(汇报)、'
-            '降警惕_轻度(缓疑)、降警惕_中度(圆场)、降警惕_深度(消痕)、合理解释(解释)、转移注意(引开)、无异常回合(平静)。\n'
+            'VIGILANCE（外地密室无来电旁人禁目击/异常行迹）：目击确认(撞见)、异常行迹(露馅)、'
+            '降警惕_轻度(缓疑)、降警惕_中度(圆场)、降警惕_深度(消痕)，余见白名单。\n'
             '4. conditions：付费action交完整7字段对象，intensity=category；npc限四登记角色(沈知韫/苏婉青/徐念薇/徐承邺)，无登记角色或仅配角(林秘书等)时npc写""且stress_signals=0；对照context.prev_turn_brief判断action_changed与effective_progress（仅新线索/态度实变/明确约定/转场/有效事件判true，寒暄客套判false）；'
             'breakout_triggered仅在触发破局时填精确键名("破局_日常冗余"/"破局_模式重复"/"破局_社交淤积"/"破局_张力淤积")否则[]；SYSTEM写""。\n'
             '5. clock：单调向前，首次第1天初始化；sleep.kind=overnight须连续>=6h跨夜至05:00~12:59且含正文evidence。\n'
@@ -4407,13 +4517,13 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             f'channels_enum={channels_enum_json}；mind_updates禁泄未解锁绝密或K01。\n'
             '13. 抉择兜底：foreground_decision_missing为false省略fallback_decision；true补{"prompt":"<=300字","options":[{"id":"A","text":"<=500字"},{"id":"B","text":"<=500字"},{"id":"C","text":"<=500字"}]}。\n'
             '14. resolution.scene_state（无变化省略/""）：仅隐私/子区/衣着/痕迹/女主暗流/部位开发/释放/贴身衣物/【商城定制】/赠礼拒收/画室旧画揭破或进出亲密态时填：'
-            '{"intimate_active":bool,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["房内同席"],"attire_updates":{"女主":{"outfit":"名或default","state":"neat(整理/换衣)|disheveled(滑肩/散乱)|half_undressed(明确褪衣)|wet|torn"}},"trace_adds":{"女主":[{"kind":"吻痕|指印|潮红|发丝凌乱","desc":"<=60字","turns":4,"visible":true}]},"trace_clears":{"女主":["凌乱项"]},"inter_heroine_deltas":{"A->B":1或-1},"body_acts":{"女主":["oral|hand|chest|foot|core"]},"host_release":true,"gift_rejected":false,"npc_moves":{"场外角色":{"location":"徐家主宅|公司|大学|工作室|市中心顶层公寓","reason":"<=40字"}},"keepsake_adds":[{"owner":"女主","name":"名","kind":"panties|stockings|bra|nightwear|accessory","method":"stolen|taken_intimate|gifted","condition":"fresh_warm|stained_damp|faded","desc":"<=60字"}],"keepsake_updates":[{"id":"KS-号","owner_aware":true,"condition":"stained_damp"}],"shop_adds":[{"name":"名","grade":"T1-T4","category":"sensual|covert|daily","usage_mode":"gift|consumable_target|reusable_tool|deployable_device","price":4-180,"pack_qty":1-3,"desc":"说明","system_effect":""或"buff:名:1-4:L1|L2|L3:domain:scope:效"或"aura:名:L1|L2:效"或"deploy_device:camera|camera_pro|audio|aroma","preferred_by":["可选偏好女主"],"max_per_save":1-5}],"unlock_secrets":["SECRET-XNW-PAINTING"]}'
-            '（均可选；npc_moves仅正文借来电/消息交代场外角色改地时填，禁瞬移同场；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true生成且避重名；念薇在场揭破旧画/画展填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n'
-            '15. 全员基准：志北20生子(K01亡夫遗嘱唯一合法继承人,仅母子知)/知韫40生母(主宅)/承邺25养兄/婉青24大嫂(公寓)/念薇23二姐(工作室,长3岁禁称妹妹);选项A日常2/B接触5/C主动8。\n\n'
+            '{"intimate_active":bool,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["房内同席"],"attire_updates":{"女主":{"outfit":"名或default","state":"neat(整理/换衣)|disheveled(滑肩/散乱)|half_undressed(明确褪衣)|wet|torn"}},"trace_adds":{"女主":[{"kind":"吻痕|指印|潮红|发丝凌乱","desc":"<=60字","turns":4,"visible":true}]},"trace_clears":{"女主":["凌乱项"]},"inter_heroine_deltas":{"A->B":1或-1},"body_acts":{"女主":["oral|hand|chest|foot|core"]},"host_release":true,"gift_rejected":false,"npc_moves":{"场外角色":{"location":"徐家主宅|公司|大学|工作室|市中心顶层公寓","reason":"<=40字"}},"keepsake_adds":[{"owner":"女主","name":"名","kind":"panties|stockings|bra|nightwear|accessory","method":"stolen|taken_intimate|gifted","condition":"fresh_warm|stained_damp|faded","desc":"<=60字"}],"keepsake_updates":[{"id":"KS-号","owner_aware":true,"condition":"stained_damp"}],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}'
+            '（均可选；npc_moves仅正文借来电/消息交代场外角色改地时填，禁瞬移同场；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true按context.shop_custom_rule填；念薇在场揭破旧画/画展填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n'
+            '15. 全员基准：志北20生子(K01亡夫遗嘱唯一合法继承人,仅母子知)/知韫40生母(主宅)/承邺25养兄/婉青24大嫂(公寓)/念薇23二姐(工作室,长3岁禁称妹妹)。\n\n'
             '【合法事件标签白名单】\n'
             + json.dumps(catalog, ensure_ascii=False, separators=(',', ':'))
             + '\n\n【事件触发判定精简规则】\n'
-            + '\n\n'.join(item['body'] for item in sys_rules)
+            + '\n\n'.join(item['body'] for item in sys_rules if item.get('body'))
         ))
     system_prompt = _apply_custom_rules_section(
         base_sys_prompt,
@@ -4642,6 +4752,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         user_context['shop_existing_names'] = list(dict.fromkeys(n for n in existing_s2_names if n))
         user_context['shop_custom_rule'] = (
             f'本轮已触发【商城定制】（诉求见 shop_custom_query，当前已解锁最高阶：{cur_grade_s2}）。'
+            'shop_adds每项Schema：{"name":"名","grade":"T1-T4","category":"sensual|covert|daily","usage_mode":"gift|consumable_target|reusable_tool|deployable_device","price":4-180,"pack_qty":1-3,"desc":"说明","system_effect":""或"buff:名:1-4:L1|L2|L3:domain:scope:效"或"aura:名:L1|L2:效"或"deploy_device:camera|camera_pro|audio|aroma","preferred_by":["可选偏好女主"],"max_per_save":1-5}。'
             '【商城定制】是深渊天平炼制「都市暗黑超凡奇物 / 规则造物」的专属通道（仅当玩家明确点名日常凡物礼赠时才设 category:"daily" 归入私人买手，否则默认按深渊奇物构思）；'
             '鼓励大胆设计现实金钱绝对买不到的规则概念奇物（如隔音结界、认知盲区、视线偏折、隔空共感触觉、记忆温感织物、真言失守露、身理背叛禁露、印象改写沙漏、无形因果窥瞳、条件反射敏感烙印等，可外表伪装成奢华日用品而内核承载系统法则）；'
             '前台正文仅作简短系统涟漪不列商品清单，必须由你结合本轮剧情与玩家诉求构思 1～3 件不与 shop_existing_names 重名的新道具填入 resolution.scene_state.shop_adds（严禁留空；若前台正文已提及具体道具则优先沿用）；'
