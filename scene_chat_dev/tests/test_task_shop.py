@@ -2002,6 +2002,94 @@ class TaskAndShopTests(unittest.TestCase):
                 next_seq=1,
             )
 
+    # 17. Regression: batch_item_actions / use_item must deduplicate redundant resolution.items consume entries
+    def test_batch_and_use_item_dedup_redundant_resolution_items(self):
+        self._begin()
+        self._set_host_attr('积分', 200)
+        st, ly, _ = save_store.load_bundle(self.root, self.service.store._files())
+        player_loc = (st.get('presence') or {}).get('徐志北', {}).get('location') or '徐家主宅'
+        st['presence']['沈知韫'] = {'location': player_loc, 'reason': '同场在座'}
+        st['items']['active'].insert(0, save_store.normalize_item_dict({
+            'id': 'ITEM-901', 'name': '绯兰沁玉舒缓膏', 'type': '永久性', 'category': 'sensual',
+            'usage_mode': 'gift', 'grade': 'T2', 'giftable': True, 'quantity': 1,
+            'status': '仓库中', 'location': '随身', 'target': '未使用',
+            'preferred_by': ['沈知韫'], 'desc': '温润舒缓香膏。',
+            'system_effect': 'buff:幽兰暗涌:3:L2:sensual:actor:感官敏锐',
+        }))
+        st['items']['active'].insert(0, save_store.normalize_item_dict({
+            'id': 'ITEM-902', 'name': '暗潮无痕晶囊', 'type': '临时性（消耗品）', 'category': 'sensual',
+            'usage_mode': 'consumable_target', 'grade': 'T1', 'giftable': False, 'quantity': 1,
+            'status': '仓库中', 'location': '随身', 'target': '未使用',
+            'desc': '无声无息融入空气的晶囊。',
+            'system_effect': 'buff:暗潮催暖:2:L1:sensual:zone:暖潮弥漫',
+        }))
+        st['items']['active'].insert(0, save_store.normalize_item_dict({
+            'id': 'ITEM-903', 'name': '双份余香散', 'type': '临时性（消耗品）', 'category': 'sensual',
+            'usage_mode': 'consumable_target', 'grade': 'T1', 'giftable': False, 'quantity': 2,
+            'status': '仓库中', 'location': '随身', 'target': '未使用',
+            'desc': '双份装测试消耗品。',
+            'system_effect': 'buff:余香袅袅:2:L1:sensual:zone:余香扩散',
+        }))
+        after = dict(self.service.store._files())
+        after.update(save_store.render_bundle_bytes(st, ly))
+        self.service.store._commit_files(after)
+
+        # Case 1: batch_item_actions (transfer_item qty=1 + use_item qty=1) + duplicated consume in resolution.items
+        batch_op = {
+            'code': 'batch_item_actions',
+            'actions': [
+                {'code': 'transfer_item', 'item_id': 'ITEM-901', 'quantity': 1, 'recipient': '沈知韫'},
+                {'code': 'use_item', 'item_id': 'ITEM-902', 'target': '室内氛围'},
+            ],
+        }
+        req1 = self._make_req('CUSTOM', text='递出绯兰沁玉舒缓膏并捏碎暗潮无痕晶囊。')
+        req1['operation'] = batch_op
+        self.service.create(req1)
+        task1 = self.service.claim()['task']
+        resp1 = self._make_response(
+            task1,
+            category='A',
+            time='09:10',
+            text='你暗中捏碎最后一枚暗潮无痕晶囊，将青瓷圆盒留在沈知韫手边，她半推半就地默许收下。',
+            operation=batch_op,
+            items=[
+                {'entry': {'id': 'ITEM-901', 'name': '绯兰沁玉舒缓膏', 'action': 'consume', 'quantity': 1}, 'evidence': '将青瓷圆盒留在沈知韫手边'},
+                {'entry': {'id': 'ITEM-902', 'name': '暗潮无痕晶囊', 'action': 'consume', 'quantity': 1}, 'evidence': '你暗中捏碎最后一枚暗潮无痕晶囊'},
+            ],
+        )
+        res1 = self.service.result(task1['request_id'], resp1)
+        self.assertEqual(res1['task']['status'], 'committed', res1)
+        self._play_all()
+        st1, _, _ = save_store.load_bundle(self.root, self.service.store._files())
+        self.assertFalse(any(it.get('id') == 'ITEM-901' for it in st1['items']['active']))
+        self.assertFalse(any(it.get('id') == 'ITEM-902' for it in st1['items']['active']))
+        self.assertTrue(any(it.get('id') == 'ITEM-901' for it in st1['items']['delivered']))
+        self.assertTrue(any(it.get('id') == 'ITEM-902' for it in st1['items']['history']))
+
+        # Case 2: standalone use_item (qty=2) + duplicated consume in resolution.items -> must deduct ONLY once (2 -> 1)
+        use_op = {'code': 'use_item', 'item_id': 'ITEM-903', 'target': '室内氛围'}
+        req2 = self._make_req('CUSTOM', text='撒出一份双份余香散。')
+        req2['operation'] = use_op
+        self.service.create(req2)
+        task2 = self.service.claim()['task']
+        resp2 = self._make_response(
+            task2,
+            category='A',
+            time='09:20',
+            text='你随手捻起一份双份余香散洒入香炉，淡香随即在室内化开。',
+            operation=use_op,
+            items=[
+                {'entry': {'id': 'ITEM-903', 'name': '双份余香散', 'action': 'consume', 'quantity': 1}, 'evidence': '你随手捻起一份双份余香散洒入香炉'},
+            ],
+        )
+        res2 = self.service.result(task2['request_id'], resp2)
+        self.assertEqual(res2['task']['status'], 'committed', res2)
+        self._play_all()
+        st2, _, _ = save_store.load_bundle(self.root, self.service.store._files())
+        rem_903 = next((it for it in st2['items']['active'] if it.get('id') == 'ITEM-903'), None)
+        self.assertIsNotNone(rem_903, 'ITEM-903 should still remain active with qty=1')
+        self.assertEqual(rem_903['quantity'], 1, 'Must not double-deduct ITEM-903 when resolution.items echoes operation')
+
 
 if __name__ == '__main__':
     unittest.main()

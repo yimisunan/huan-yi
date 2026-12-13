@@ -4510,7 +4510,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '10. 任务续接与道具增量：仅context.cost_preview.kind=="action"且(context.tasks.current空或status=="已完成")时，'
             '据task_whitelist_current续接1新任务入resolution.task：'
             '{"title":"短标题","target":"系统宿主|沈知韫|徐念薇|苏婉青","attr":"宿主限积分/经验值/商业嗅觉/体力，女主仅好感","value":大于当前且不超task_caps正整数,"tier":"small|medium|large","item_name":"2~10字实物名词","item_desc":"10~40字外观说明"}；否则""。禁凑任务。'
-            '无资格禁add，无requested与hint禁consume/archive，无正文依据items写[]；有依据填{"entry":{"name":"名","action":"add|consume|archive",...},"evidence":"正文子串"}。\n'
+            '凡由operation执行的道具（含batch_item_actions）后端自动扣减交付，items严禁重复consume/archive；无资格禁add，余写[]；确需登记填{"entry":{"name":"名","action":"add|consume|archive",...},"evidence":"正文子串"}。\n'
             '11. 商业情报：正文明确亮牌动用held_intel时填resolution.intel_used={"id":"INTEL-00X","target":"合法对象","evidence":"正文子串"}，否则省略或""。\n'
             '12. 活体世界回响：仅action填resolution.director_echo（无变化省略/""）：'
             '{"new_thread":{"who":["名"],"topic":"<=28字","tension":"soft|hard"}或"","close_thread":"编号或""","clock_nudges":{"CLK_XXX":1或-1}或{},"used_channel":"媒介或\\"\\"","mind_updates":{"在场角色":{"mood":"<=32字","preoccupation":"<=36字","impression":"<=36字"}}}；'
@@ -4771,7 +4771,19 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             for c in (free_text_hint.get('candidates') or ()) if isinstance(c, dict)
         )
     )
-    if (isinstance(resolved_op, dict) and resolved_op.get('code') == 'transfer_item') or has_free_text_transfer:
+    has_resolved_transfer = bool(
+        isinstance(resolved_op, dict) and (
+            resolved_op.get('code') == 'transfer_item'
+            or (
+                resolved_op.get('code') == 'batch_item_actions'
+                and any(
+                    isinstance(sub, dict) and sub.get('code') == 'transfer_item'
+                    for sub in (resolved_op.get('actions') or ())
+                )
+            )
+        )
+    )
+    if has_resolved_transfer or has_free_text_transfer:
         user_context['transfer_gift_rule'] = (
             '本轮执行或可能触发道具赠予（transfer_item）。请核对前台正文：'
             '若接收人明确拒收、当场推回或退还该礼物（并未收下），必须在 resolution.scene_state.gift_rejected 填 true；'
