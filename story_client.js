@@ -6614,10 +6614,10 @@
       const labelEl = $('customFormToggle').querySelector('.custom-form-toggle-label');
       if (labelEl) {
         if (activeBaseNow) {
-          const preview = draftTrim.length > 22 ? (draftTrim.slice(0, 22) + '…') : draftTrim;
-          labelEl.textContent = '✎ 改写选项 ' + activeBaseNow.id + (preview ? (' · ' + preview) : '');
+          const preview = draftTrim.length > 14 ? (draftTrim.slice(0, 14) + '…') : draftTrim;
+          labelEl.textContent = '✎ 改写 ' + activeBaseNow.id + (preview ? (' · ' + preview) : '');
         } else if (draftTrim) {
-          const preview = draftTrim.length > 26 ? (draftTrim.slice(0, 26) + '…') : draftTrim;
+          const preview = draftTrim.length > 18 ? (draftTrim.slice(0, 18) + '…') : draftTrim;
           labelEl.textContent = '✎ 草稿 · ' + preview;
         } else if (pendingItemAttachment?.label) {
           labelEl.textContent = pendingItemAttachment.label;

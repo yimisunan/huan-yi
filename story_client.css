@@ -1224,6 +1224,7 @@ html[data-theme="ivory"] .game-settlement {
 
 .composer-inner {
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   padding: 6px 12px max(6px, env(safe-area-inset-bottom));
   max-width: 720px;
@@ -1231,6 +1232,10 @@ html[data-theme="ivory"] .game-settlement {
   margin: 0 auto;
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
+}
+.composer-inner > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 body.mode-decision .composer-inner,
@@ -1624,9 +1629,21 @@ html[data-theme="ivory"] .advance-btn {
 .option-cost svg { width: 11px; height: 11px; color: var(--opt-accent, var(--gold)); }
 
 /* Slim Custom Action Input Form */
-.custom-form { display: grid; gap: 5px; }
+.custom-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
 .custom-form.is-low-stamina .recovery-strip { order: -1; }
-.custom-form-body { display: grid; gap: 5px; }
+.custom-form-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
 
 .custom-form-toggle {
   display: none;
@@ -1634,6 +1651,10 @@ html[data-theme="ivory"] .advance-btn {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
   min-height: 36px;
   padding: 5px 11px;
   border-radius: 11px;
@@ -1646,7 +1667,7 @@ html[data-theme="ivory"] .advance-btn {
 }
 .custom-form-toggle:active { border-color: var(--gold); color: var(--gold-bright); }
 .custom-form-toggle-label {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -12012,6 +12033,9 @@ html[data-theme="neon"] .wardrobe-slot-cell.is-equipped {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px 8px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 4px 9px;
   border-radius: 9px;
   background: rgba(255, 248, 232, 0.035);
@@ -12019,6 +12043,7 @@ html[data-theme="neon"] .wardrobe-slot-cell.is-equipped {
   font-size: 11px;
 }
 .option-edit-bar.is-sheet {
+  flex: none;
   padding: 5px 10px;
   border-radius: 9px;
 }
@@ -12203,6 +12228,10 @@ html[data-theme="neon"] .custom-form-toggle.has-draft {
   border-color: rgba(228, 186, 136, 0.44);
   background: rgba(228, 186, 136, 0.08);
   color: #f6ecf2;
+}
+html[data-theme="neon"] .composer-sheet {
+  background: linear-gradient(180deg, rgba(16, 12, 26, 0.99), rgba(10, 8, 18, 0.98));
+  border-bottom-color: rgba(236, 201, 164, 0.42);
 }
 html[data-theme="neon"] .option-edit-pill.is-opt-a { --pill-accent: #8ab4d8; }
 html[data-theme="neon"] .option-edit-pill.is-opt-b { --pill-accent: #e4ba88; }
