@@ -1,6 +1,7 @@
 'use strict';
 (() => {
   const $ = id => document.getElementById(id);
+  const sheetCloseControllers = new WeakMap();
   const KEY = 'abyss_official_live_v1';
   const PREF_KEY = 'abyss_ui_prefs_v1';
   const PEOPLE = ['沈知韫', '苏婉青', '徐念薇'];
@@ -1457,13 +1458,24 @@
     host.replaceChildren(svg);
   }
 
-  function spawnTapRipple(x, y) {
+  function spawnTapRipple(x, y, variant = '') {
     if (reducedMotion()) return;
     const layer = $('tapRippleLayer');
     if (!layer) return;
-    const svg = svgEl('svg', { viewBox: '0 0 80 80', class: 'tap-ripple' });
+    const cls = variant ? ('tap-ripple is-' + variant) : 'tap-ripple';
+    const svg = svgEl('svg', { viewBox: '0 0 80 80', class: cls });
     svg.style.left = x + 'px';
     svg.style.top = y + 'px';
+    if (variant && variant.startsWith('commit-')) {
+      svg.append(
+        svgEl('circle', { cx: 40, cy: 40, r: 28, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.35', 'stroke-opacity': '0.92' }),
+        svgEl('circle', { cx: 40, cy: 40, r: 17, fill: 'none', stroke: 'currentColor', 'stroke-width': '0.95', 'stroke-dasharray': '3 4', 'stroke-opacity': '0.72' }),
+        svgEl('path', { d: 'M40 16 45 35 64 40 45 45 40 64 35 45 16 40 35 35Z', fill: 'currentColor', 'fill-opacity': '0.38' })
+      );
+      layer.append(svg);
+      setTimeout(() => svg.remove(), 760);
+      return;
+    }
     svg.append(
       svgEl('circle', { cx: 40, cy: 40, r: 22, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.4', 'stroke-opacity': '0.9' }),
       svgEl('circle', { cx: 40, cy: 40, r: 10, fill: 'none', stroke: 'currentColor', 'stroke-width': '1', 'stroke-opacity': '0.55' }),
@@ -2214,7 +2226,7 @@
     actions.append(okBtn);
     body.append(actions);
 
-    if (!dlg.open) dlg.showModal();
+    openSheetDialog(dlg);
   }
 
   async function previewCustomShopDraft() {
@@ -7460,7 +7472,7 @@
       }));
     }
     syncGreetingButtonsUI();
-    if (!wasOpen && dlg) dlg.showModal();
+    if (!wasOpen && dlg) openSheetDialog(dlg);
     if (!wasOpen || prevName !== name) {
       if (prevName && prevName !== name) stopCharGreeting();
       playCharGreeting(name, { manual: false });
@@ -14652,6 +14664,8 @@
     document.querySelectorAll('#worldTabs .hub-tab').forEach(b => {
       b.setAttribute('aria-selected', String(b.dataset.tab === activeHubTab));
     });
+    syncTabRailIndicator($('worldTabs'));
+    syncDockHubActive();
     const tabTitles = { host: '主角档案', roster: '人物羁绊', map: '城市坐标', bag: '委托与行囊', shop: '系统商城', system: '系统设定' };
     $('worldHeading').textContent = tabTitles[activeHubTab] || '档案中心';
     $('worldDangerFooter').hidden = activeHubTab !== 'system';
@@ -14675,6 +14689,7 @@
 
   function openHub(tab = 'host', charName = '') {
     const dlg = $('worldDialog');
+    cancelSheetClosing(dlg);
     const wasOpen = Boolean(dlg?.open);
     const prevTab = activeHubTab;
     const prevChar = selectedChar;
@@ -14685,7 +14700,9 @@
     worldSignature = '';
     if (tab === 'shop') void loadShop(false, { silentStart: true });
     renderWorld(true);
-    if (!wasOpen && dlg) dlg.showModal();
+    if (!wasOpen && dlg) openSheetDialog(dlg);
+    syncDockHubActive();
+    requestAnimationFrame(() => syncTabRailIndicator($('worldTabs'), { instant: !wasOpen }));
     if (tab === 'roster') {
       if (!wasOpen || prevTab !== 'roster' || prevChar !== selectedChar) {
         if (prevChar && prevChar !== selectedChar) stopCharGreeting();
@@ -14717,7 +14734,7 @@
     }
     agyQuotaBodySig = '';
     controls();
-    $('connectionDialog').showModal();
+    openSheetDialog($('connectionDialog'));
     void loadAgyConfig(true);
     if (opts && opts.focusQuota) {
       requestAnimationFrame(() => {
@@ -15287,7 +15304,7 @@
     haptic(8);
     uiCue('sheet_open');
     renderSceneBriefDialog(snapshot.world);
-    if (!dlg.open) dlg.showModal();
+    openSheetDialog(dlg);
   }
 
   function renderSceneAtmospherePills(w) {
@@ -16416,7 +16433,18 @@
     b.addEventListener('mouseleave', () => { clearHold(); tiltOff(); });
     b.addEventListener('blur', () => { clearHold(); tiltOff(); });
 
-    const fireCommitImpact = () => {
+    const fireCommitImpact = (ev) => {
+      const optKey = String(opt?.id || 'B').toLowerCase();
+      if (opt.id === 'C') haptic([10, 34, 16]);
+      else if (opt.id === 'B') haptic(12);
+      else haptic(8);
+      if (!reducedMotion()) {
+        const sealEl = b.querySelector('.option-seal');
+        const rect = (sealEl || b).getBoundingClientRect?.();
+        const rx = rect && rect.width ? (rect.left + rect.width / 2) : (ev?.clientX || window.innerWidth / 2);
+        const ry = rect && rect.height ? (rect.top + rect.height / 2) : (ev?.clientY || window.innerHeight * 0.72);
+        spawnTapRipple(rx, ry, 'commit-' + optKey);
+      }
       if (opt.id === 'C' && !reducedMotion()) {
         const lay = document.querySelector('.layout');
         if (lay) {
@@ -16443,8 +16471,6 @@
         b.classList.remove('is-holding');
         if (baseBlocked() || b.dataset.disabled === '1') return;
         disarmChoice();
-        haptic(10);
-        setTimeout(() => haptic(22), 60);
         uiCue('choice_commit', { force: true });
         fireCommitImpact();
         void enqueue(opt.text, opt.operation || null, opt.id);
@@ -16476,17 +16502,15 @@
       if (baseBlocked() || b.dataset.disabled === '1') return;
       if (!needsChoiceConfirm(opt)) {
         disarmChoice();
-        haptic(14);
         uiCue('choice_commit', { force: true });
-        fireCommitImpact();
+        fireCommitImpact(e);
         void enqueue(opt.text, opt.operation || null, opt.id);
         return;
       }
       if (armedChoice && armedChoice.optId === opt.id && armedChoice.btn === b) {
         disarmChoice();
-        haptic(18);
         uiCue('choice_commit', { force: true });
-        fireCommitImpact();
+        fireCommitImpact(e);
         void enqueue(opt.text, opt.operation || null, opt.id);
         return;
       }
@@ -16702,7 +16726,7 @@
     };
   });
 
-  const openHistorySheet = () => { haptic(8); uiCue('sheet_open'); renderHistoryDialog(); $('historyDialog').showModal(); };
+  const openHistorySheet = () => { haptic(8); uiCue('sheet_open'); renderHistoryDialog(); openSheetDialog($('historyDialog')); };
   $('dockHistoryBtn').onclick = openHistorySheet;
   $('history').onclick = openHistorySheet;
   if ($('playbackHistoryBtn')) $('playbackHistoryBtn').onclick = openHistorySheet;
@@ -16731,7 +16755,7 @@
       quoteEl.hidden = !inp;
     }
     if ($('undoConfirmError')) $('undoConfirmError').textContent = '';
-    if (!dlg.open) dlg.showModal();
+    openSheetDialog(dlg);
   }
 
   if ($('undoTurnBtn')) {
@@ -16895,7 +16919,7 @@
     if (prevBeat && (prefs.stageMode || 'galgame') === 'galgame' && !e.target.closest('button,a,.subtext-ruby')) {
       haptic(8);
       renderHistoryDialog();
-      if ($('historyDialog') && !$('historyDialog').open) $('historyDialog').showModal();
+      openSheetDialog($('historyDialog'));
       return;
     }
     if (e.target.closest('button,a,input,textarea,select,summary,details,.is-ink-drying,.subtext-ruby') || getSelection()?.toString()) return;
@@ -16948,12 +16972,19 @@
       }
     });
   }
-  // Mobile Galgame Natural Swipe Gestures (Edge-Safe > 28px From Android Back-Swipe Zone)
+  // Mobile Galgame Natural Swipe & Portrait Long-Press Gestures (Edge-Safe > 28px From Android Back-Swipe Zone)
   (() => {
     const bindStageSwipe = (targetEl) => {
       if (!targetEl || typeof targetEl.addEventListener !== 'function') return;
-      let sx = 0, sy = 0, st = 0, tracking = false, inScrollable = false;
+      let sx = 0, sy = 0, st = 0, tracking = false, inScrollable = false, longPressTimer = null;
+      const clearLongPress = () => {
+        if (longPressTimer) {
+          clearTimeout(longPressTimer);
+          longPressTimer = null;
+        }
+      };
       targetEl.addEventListener('touchstart', e => {
+        clearLongPress();
         if (!isGalgameMobileActive() || e.touches.length !== 1) return;
         if (document.body.classList.contains('mode-empty') || document.body.classList.contains('kb-open')) return;
         if (document.body.classList.contains('mode-decision') && document.body.classList.contains('is-deck-open')) return;
@@ -16965,8 +16996,27 @@
         st = Date.now();
         tracking = true;
         inScrollable = Boolean(e.target?.closest?.('#messages, #galgameThoughtRail, #galgameBuffPopover, button, a, input, textarea'));
+        const vh = window.innerHeight || 720;
+        if (!inScrollable && !galgameExpanded && sy > 56 && sy < vh * 0.62) {
+          longPressTimer = setTimeout(() => {
+            longPressTimer = null;
+            if (!tracking || galgameExpanded) return;
+            tracking = false;
+            lastGalGestureAt = Date.now();
+            haptic(10);
+            uiCue('tap');
+            galgameExpanded = true;
+            renderGalgameStage(snapshot?.world);
+          }, 460);
+        }
+      }, { passive: true });
+      targetEl.addEventListener('touchmove', e => {
+        if (!longPressTimer || !e.touches.length) return;
+        const t = e.touches[0];
+        if (Math.hypot(t.clientX - sx, t.clientY - sy) > 12) clearLongPress();
       }, { passive: true });
       targetEl.addEventListener('touchend', e => {
+        clearLongPress();
         if (!tracking) return;
         tracking = false;
         const t = e.changedTouches && e.changedTouches[0];
@@ -16994,12 +17044,17 @@
           renderGalgameStage(snapshot?.world);
           return;
         }
+        if (!inScrollable && sy < vh * 0.62 && dy > 62 && Math.abs(dx) < 48 && Date.now() - lastGalScrollAt > 260) {
+          lastGalGestureAt = Date.now();
+          openHistorySheet();
+          return;
+        }
         if (dx > 68 && Math.abs(dy) < 42 && Date.now() - lastGalScrollAt > 260) {
           lastGalGestureAt = Date.now();
           openHistorySheet();
         }
       }, { passive: true });
-      targetEl.addEventListener('touchcancel', () => { tracking = false; }, { passive: true });
+      targetEl.addEventListener('touchcancel', () => { clearLongPress(); tracking = false; }, { passive: true });
     };
     bindStageSwipe($('galgameStage'));
     bindStageSwipe($('stream'));
@@ -17046,7 +17101,7 @@
       e.stopPropagation();
       haptic(8);
       renderHistoryDialog();
-      if ($('historyDialog') && !$('historyDialog').open) $('historyDialog').showModal();
+      openSheetDialog($('historyDialog'));
     };
   }
   if ($('galgameFullPortraitBtn')) {
@@ -17274,6 +17329,7 @@
     });
     if ($('moveForm')) $('moveForm').hidden = activeActionTab !== 'move';
     if ($('giveForm')) $('giveForm').hidden = activeActionTab !== 'give';
+    syncTabRailIndicator($('actionTabs'));
   };
   document.querySelectorAll('#actionTabs [data-action-tab]').forEach(b => {
     b.onclick = () => { haptic(8); switchActionTab(b.dataset.actionTab); };
@@ -17286,7 +17342,8 @@
     else switchActionTab(activeActionTab);
     $('actionStatus').textContent = '可直接启程前往，或点「附带到自由输入」边写剧情边换地点。';
     render();
-    $('actionDialog').showModal();
+    openSheetDialog($('actionDialog'));
+    requestAnimationFrame(() => syncTabRailIndicator($('actionTabs'), { instant: true }));
   };
   $('actions').onclick = () => openActionSheet();
   if ($('quickActionBtn')) $('quickActionBtn').onclick = () => openActionSheet();
@@ -17385,6 +17442,7 @@
     if ($('archiveTabNewGame')) $('archiveTabNewGame').hidden = archiveTab !== 'newgame';
     if ($('archiveTabSaves')) $('archiveTabSaves').hidden = archiveTab !== 'saves';
     renderArchiveDialog();
+    syncTabRailIndicator($('archiveTabs'));
   }
 
   function renderArchiveNewGame() {
@@ -17649,7 +17707,8 @@
     archiveFilterHero = 'all';
     clearArchiveArm();
     switchArchiveTab(initialTab);
-    $('newGameDialog').showModal();
+    openSheetDialog($('newGameDialog'));
+    requestAnimationFrame(() => syncTabRailIndicator($('archiveTabs'), { instant: true }));
     controls();
     void refreshArchiveData();
   }
@@ -18303,35 +18362,89 @@
     }
   }
 
-  // Smooth Sheet Closing Animation & Real Drag-to-Dismiss on .sheet-handle / .dialog-head
+  // Interruptible Sheet Lifecycle, Shared Compositor Tab Indicator & Rubber-Band Drag-to-Dismiss
+  function syncTabRailIndicator(railEl, opts = {}) {
+    if (!railEl) return;
+    const indicator = railEl.querySelector('.tab-rail-indicator');
+    const active = railEl.querySelector('[aria-selected="true"]');
+    if (!indicator || !active) return;
+    const w = active.offsetWidth;
+    if (!w) return;
+    const x = active.offsetLeft;
+    if (opts.instant || reducedMotion()) {
+      indicator.classList.add('is-instant');
+      indicator.style.transform = `translate3d(${x}px, 0, 0) scaleX(${w})`;
+      indicator.classList.add('is-ready');
+      void indicator.offsetWidth;
+      indicator.classList.remove('is-instant');
+    } else {
+      indicator.style.transform = `translate3d(${x}px, 0, 0) scaleX(${w})`;
+      indicator.classList.add('is-ready');
+    }
+    try {
+      active.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: opts.instant ? 'instant' : 'smooth' });
+    } catch (_) {}
+  }
+
+  function syncDockHubActive() {
+    const dlg = $('worldDialog');
+    const open = Boolean(dlg?.open && dlg.dataset.closing !== '1');
+    document.querySelectorAll('#gameDock [data-hub-tab]').forEach(btn => {
+      btn.classList.toggle('is-hub-active', open && btn.dataset.hubTab === activeHubTab);
+    });
+  }
+
+  function cancelSheetClosing(dlg) {
+    if (!dlg) return;
+    const ctrl = sheetCloseControllers.get(dlg);
+    if (ctrl) {
+      if (ctrl.timer) clearTimeout(ctrl.timer);
+      if (ctrl.onAnimEnd) dlg.removeEventListener('animationend', ctrl.onAnimEnd);
+      sheetCloseControllers.delete(dlg);
+    }
+    delete dlg.dataset.closing;
+    dlg.style.transform = '';
+    dlg.classList?.remove('is-closing', 'is-dragging', 'is-drag-settle');
+  }
+
+  function openSheetDialog(dlg) {
+    if (!dlg) return;
+    cancelSheetClosing(dlg);
+    if (!dlg.open) dlg.showModal();
+  }
+
   function closeSheetDialog(dlg) {
     if (!dlg || !dlg.open) return;
+    cancelSheetClosing(dlg);
     if (!dlg.classList?.contains('sheet-dialog') || reducedMotion() || typeof requestAnimationFrame !== 'function') {
-      dlg.style.transform = '';
-      dlg.classList?.remove('is-closing', 'is-dragging', 'is-drag-settle');
-      delete dlg.dataset.closing;
       dlg.close();
+      syncDockHubActive();
       return;
     }
-    if (dlg.dataset.closing === '1') return;
     dlg.dataset.closing = '1';
-    dlg.style.transform = '';
-    dlg.classList.remove('is-dragging', 'is-drag-settle');
     dlg.classList.add('is-closing');
+    if (dlg.id === 'worldDialog') syncDockHubActive();
     let finished = false;
     const finish = () => {
       if (finished) return;
       finished = true;
-      dlg.removeEventListener('animationend', onAnimEnd);
+      const ctrl = sheetCloseControllers.get(dlg);
+      if (ctrl) {
+        if (ctrl.timer) clearTimeout(ctrl.timer);
+        if (ctrl.onAnimEnd) dlg.removeEventListener('animationend', ctrl.onAnimEnd);
+        sheetCloseControllers.delete(dlg);
+      }
       dlg.classList.remove('is-closing');
       delete dlg.dataset.closing;
       if (dlg.open) dlg.close();
+      if (dlg.id === 'worldDialog') syncDockHubActive();
     };
     const onAnimEnd = (ev) => {
       if (ev.target === dlg) finish();
     };
     dlg.addEventListener('animationend', onAnimEnd);
-    setTimeout(finish, 240);
+    const timer = setTimeout(finish, 240);
+    sheetCloseControllers.set(dlg, { timer, onAnimEnd });
   }
 
   function bindSheetSwipeDismiss(dlg) {
@@ -18341,8 +18454,9 @@
     let startY = 0, startX = 0, startAt = 0, curDy = 0, dragging = false;
 
     const onTouchStart = (e) => {
-      if (!dlg.open || dlg.dataset.closing === '1' || e.touches.length !== 1) return;
+      if (!dlg.open || e.touches.length !== 1) return;
       if (e.target?.closest?.('button, a, input, select, textarea')) return;
+      if (dlg.dataset.closing === '1') cancelSheetClosing(dlg);
       const t = e.touches[0];
       startY = t.clientY;
       startX = t.clientX;
@@ -18356,19 +18470,19 @@
       const dy = t.clientY - startY;
       const dx = t.clientX - startX;
       if (!dragging) {
-        if (dy > 8 && dy > Math.abs(dx) * 1.15) {
+        if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx) * 1.15) {
           dragging = true;
           dlg.classList.remove('is-drag-settle');
           dlg.classList.add('is-dragging');
-        } else if (Math.abs(dx) > 16 || dy < -12) {
+        } else if (Math.abs(dx) > 16) {
           startAt = 0;
           return;
         } else {
           return;
         }
       }
-      curDy = Math.max(0, dy);
-      dlg.style.transform = 'translateY(' + curDy + 'px)';
+      curDy = dy >= 0 ? dy : -Math.min(18, Math.sqrt(-dy) * 2.4);
+      dlg.style.transform = 'translate3d(0, ' + curDy.toFixed(1) + 'px, 0)';
       if (e.cancelable) e.preventDefault();
     };
     const onTouchEnd = () => {
@@ -18377,23 +18491,28 @@
         return;
       }
       const elapsed = Math.max(16, Date.now() - startAt);
-      const velocity = curDy / elapsed;
-      const shouldDismiss = curDy > 88 || (curDy > 34 && velocity > 0.45);
+      const velocity = curDy > 0 ? (curDy / elapsed) : 0;
+      const shouldDismiss = curDy > 80 || (curDy > 30 && velocity > 0.28);
       startAt = 0;
       dragging = false;
       dlg.classList.remove('is-dragging');
       if (shouldDismiss) {
         haptic(6);
         uiCue('sheet_close');
+        cancelSheetClosing(dlg);
         dlg.dataset.closing = '1';
+        if (dlg.id === 'worldDialog') syncDockHubActive();
         dlg.classList.add('is-drag-settle');
-        dlg.style.transform = 'translateY(100%)';
-        setTimeout(() => {
+        dlg.style.transform = 'translate3d(0, 100%, 0)';
+        const timer = setTimeout(() => {
+          sheetCloseControllers.delete(dlg);
           dlg.classList.remove('is-drag-settle');
           dlg.style.transform = '';
           delete dlg.dataset.closing;
           if (dlg.open) dlg.close();
+          if (dlg.id === 'worldDialog') syncDockHubActive();
         }, 210);
+        sheetCloseControllers.set(dlg, { timer, onAnimEnd: null });
       } else {
         dlg.classList.add('is-drag-settle');
         dlg.style.transform = '';
@@ -18409,6 +18528,12 @@
     }
   }
 
+  window.addEventListener('resize', () => {
+    if ($('worldDialog')?.open) syncTabRailIndicator($('worldTabs'), { instant: true });
+    if ($('actionDialog')?.open) syncTabRailIndicator($('actionTabs'), { instant: true });
+    if ($('newGameDialog')?.open) syncTabRailIndicator($('archiveTabs'), { instant: true });
+  }, { passive: true });
+
   // Close Buttons & Backdrop Tap-to-Dismiss on Sheets
   document.querySelectorAll('[data-close]').forEach(b => {
     b.onclick = () => { haptic(6); uiCue('sheet_close'); closeSheetDialog(b.closest('dialog')); };
@@ -18420,7 +18545,10 @@
     bindSheetSwipeDismiss(dlg);
   });
   if ($('worldDialog')) {
-    $('worldDialog').addEventListener('close', () => stopCharGreeting());
+    $('worldDialog').addEventListener('close', () => {
+      stopCharGreeting();
+      syncDockHubActive();
+    });
   }
   if ($('portraitDialog')) {
     $('portraitDialog').addEventListener('close', () => stopCharGreeting());

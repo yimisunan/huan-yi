@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
   <meta name="theme-color" content="#07060d">
+  <meta name="color-scheme" content="dark light">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="description" content="深渊天平 · 沉浸式互动剧情演播">
@@ -546,7 +547,7 @@
                 </svg>
               </button>
               <label for="input" class="sr-only">自定义下一步行动</label>
-              <textarea id="input" rows="1" maxlength="2000" placeholder="说出你的回应或自由行动…"></textarea>
+              <textarea id="input" rows="1" maxlength="2000" enterkeyhint="send" placeholder="说出你的回应或自由行动…"></textarea>
               <button id="expandComposerBtn" type="button" class="write-tool-btn write-expand-btn" aria-label="展开全宽撰写面板" title="展开大输入框">
                 <svg viewBox="0 0 24 24" class="hud-svg" aria-hidden="true">
                   <path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
@@ -639,6 +640,7 @@
       <button type="button" class="hub-tab" role="tab" data-tab="bag" aria-selected="false">委托·行囊</button>
       <button type="button" class="hub-tab" role="tab" data-tab="shop" aria-selected="false">商城</button>
       <button type="button" class="hub-tab" role="tab" data-tab="system" aria-selected="false">设定</button>
+      <span class="tab-rail-indicator" aria-hidden="true"></span>
     </div>
 
     <div id="worldContent" class="hub-body"></div>
@@ -663,6 +665,7 @@
     <div id="actionTabs" class="hub-tabs action-tabs" role="tablist" aria-label="行动分类">
       <button type="button" class="hub-tab" role="tab" data-action-tab="move" aria-selected="true">前往他处</button>
       <button type="button" class="hub-tab" role="tab" data-action-tab="give" aria-selected="false">赠予人物</button>
+      <span class="tab-rail-indicator" aria-hidden="true"></span>
     </div>
 
     <form id="moveForm" class="action-card-form">
@@ -1009,6 +1012,7 @@
     <div id="archiveTabs" class="hub-tabs archive-tabs" role="tablist" aria-label="档案室页签">
       <button type="button" class="hub-tab" role="tab" data-archive-tab="newgame" aria-selected="true">新开局 · 序幕盲盒</button>
       <button type="button" class="hub-tab" role="tab" data-archive-tab="saves" aria-selected="false">存档槽 · 一键回档</button>
+      <span class="tab-rail-indicator" aria-hidden="true"></span>
     </div>
 
     <p id="newGameStatus" class="status-warn archive-status" role="status"></p>
@@ -1053,7 +1057,7 @@
     <div id="archiveTabSaves" class="archive-panel" hidden>
       <div class="archive-snapshot-form">
         <label for="saveSlotLabelInput" class="sr-only">新存档槽备注</label>
-        <input id="saveSlotLabelInput" type="text" maxlength="60" placeholder="给当前进度写个备注（如：主宅雨夜前）">
+        <input id="saveSlotLabelInput" type="text" maxlength="60" enterkeyhint="done" placeholder="给当前进度写个备注（如：主宅雨夜前）">
         <button id="saveSlotCreateBtn" type="button" class="cta-gold">＋ 存为新档槽</button>
       </div>
       <div id="archiveLiveCard" class="archive-live-card" aria-live="polite"></div>
@@ -1121,7 +1125,7 @@
     <div id="sheetMoveSuggest" class="move-suggest-bar" hidden></div>
     <div class="sheet-editor-wrap">
       <label for="sheetInput" class="sr-only">全宽自由行动编辑框</label>
-      <textarea id="sheetInput" maxlength="2000" placeholder="写下你的回应、动作或（内心想法）…"></textarea>
+      <textarea id="sheetInput" maxlength="2000" enterkeyhint="send" placeholder="写下你的回应、动作或（内心想法）…"></textarea>
     </div>
     <div id="sheetMovePicker" class="move-quick-picker" hidden aria-label="快速选择本轮前往地点"></div>
     <div class="composer-sheet-tools">
