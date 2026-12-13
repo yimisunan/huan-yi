@@ -169,6 +169,8 @@
     "max_active_threads": 5,
     "max_thread_age": 12,
     "channel_cooldown_window": 4,
+    "motif_cooldown_window": 4,
+    "heroine_spark_ratio": 0.22,
     "clock_tick_interval": 3,
     "heroine_pity_turns": 3,
     "heroine_beat_cooldown": 1,

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "description": "深渊天平活体世界导演 2.1 统一数据源：整合 8 类媒介通道枚举、25×25 组合意象火花矩阵（含 PbtA 软/硬动作）、4 条场外角色进度暗钟及 78 条精选支点事件（含同室共处破冰意外与多阶女主契机），由后端双轨节奏与显著性路由调度，仅注入客观外部变数与近距意外，绝不替玩家做决定、绝不泄露未解锁绝密。",
+  "description": "深渊天平活体世界导演 2.2 统一数据源：整合 8 类媒介通道枚举、25×25 组合意象火花矩阵（含 PbtA 软/硬动作）、分阶段女主微距火花矩阵、4 条场外角色进度暗钟及 95 条精选支点事件（全量女主事件带 motif 主题防复读标签，覆盖初防破冰至深阶同室张力），由后端双轨阶段自适应路由调度，仅注入客观外部变数与近距意外，绝不替玩家做决定、绝不泄露未解锁绝密。",
   "channels": {
     "phone_msg": "手机来电/微信/推送消息",
     "door_visit": "敲门/突然来访/门外闯入",
@@ -247,6 +247,50 @@
       {
         "label": "脱口而出的私密称呼口误",
         "channel": "conversation_twist"
+      }
+    ],
+    "early_actions": [
+      "借物贴近",
+      "目光停顿",
+      "擦肩轻顿",
+      "低声试探",
+      "衣角微拂",
+      "错拍屏息",
+      "反客为主",
+      "暗中审视"
+    ],
+    "early_textures": [
+      {
+        "label": "骤雨打窗与突然拉近的昏暗室内",
+        "channel": "schedule_clash"
+      },
+      {
+        "label": "门外管家或同门的一声轻叩问询",
+        "channel": "third_party"
+      },
+      {
+        "label": "隔门渐近的脚步声与低语",
+        "channel": "door_visit"
+      },
+      {
+        "label": "指尖停顿与微微发紧的呼吸变化",
+        "channel": "sensory_slip"
+      },
+      {
+        "label": "镜中倒影里一闪而过的躲闪目光",
+        "channel": "sensory_slip"
+      },
+      {
+        "label": "未及收妥的随身小物与袖口余香",
+        "channel": "object_trace"
+      },
+      {
+        "label": "脱口停在半截的试探反问",
+        "channel": "conversation_twist"
+      },
+      {
+        "label": "静音亮屏的手机微光与骤紧气氛",
+        "channel": "phone_msg"
       }
     ]
   },
@@ -1136,7 +1180,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "沈知韫刚忙完一阵落座，长久穿鞋绷得发酸的纤细脚踝微微一松，米白露趾拖鞋半挂在脚尖晃了两下，轻轻滑落在地毯边缘——白皙细腻的足背、清晰流畅的足弓弧度与涂着自然淡粉光泽的圆润脚趾毫无遮拦地展露在暖灯下，微红的脚踝骨节近在咫尺。"
+      "objective_event": "沈知韫刚忙完一阵落座，长久穿鞋绷得发酸的纤细脚踝微微一松，米白露趾拖鞋半挂在脚尖晃了两下，轻轻滑落在地毯边缘——白皙细腻的足背、清晰流畅的足弓弧度与涂着自然淡粉光泽的圆润脚趾毫无遮拦地展露在暖灯下，微红的脚踝骨节近在咫尺。",
+      "motif": "body_allure"
     },
     {
       "id": "BEAT-T0-SENSUAL-SHEN-FOOT-OFFICE",
@@ -1166,7 +1211,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "董事长办公桌下，连轴转了一上午的沈知韫微蹙眉尖，把被超薄黑丝裹紧的修长脚踝侧斜着从黑色漆皮尖头细跟高跟鞋里褪出半截，脚尖抵着厚地毯轻揉足弓；半透黑丝下细腻白皙的脚背线条与若隐若现的浅青血管随细微动作一绷一松，鞋跟轻磕出极轻的一声响。"
+      "objective_event": "董事长办公桌下，连轴转了一上午的沈知韫微蹙眉尖，把被超薄黑丝裹紧的修长脚踝侧斜着从黑色漆皮尖头细跟高跟鞋里褪出半截，脚尖抵着厚地毯轻揉足弓；半透黑丝下细腻白皙的脚背线条与若隐若现的浅青血管随细微动作一绷一松，鞋跟轻磕出极轻的一声响。",
+      "motif": "body_allure"
     },
     {
       "id": "BEAT-T0-SENSUAL-SU-CHEST-TEA",
@@ -1194,7 +1240,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "苏婉青端着刚切好的冰镇果盘俯身放上茶几，浅黄碎花吊带睡裙的细肩带滑落半寸，胸前抽褶被惊人的 36D 分量撑开一道深邃雪白的弧影，温热的沐浴露甜香混着她微促的呼吸一起扑过主角小臂；她察觉视线后耳根一下漫开粉红，微凉微汗的指尖下意识伸手去拢领口。"
+      "objective_event": "苏婉青端着刚切好的冰镇果盘俯身放上茶几，浅黄碎花吊带睡裙的细肩带滑落半寸，胸前抽褶被惊人的 36D 分量撑开一道深邃雪白的弧影，温热的沐浴露甜香混着她微促的呼吸一起扑过主角小臂；她察觉视线后耳根一下漫开粉红，微凉微汗的指尖下意识伸手去拢领口。",
+      "motif": "body_allure"
     },
     {
       "id": "BEAT-T0-SENSUAL-SU-CHEST-HOME",
@@ -1222,7 +1269,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "苏婉青在茶几边低身拾起滑落的茶匙，宽松白开衫顺着肩线滑开一截，里头浅黄修身短裙的蕾丝领口被丰满的 36D 胸线撑得微向下松垂，冷白锁骨下大片腻白起伏与细肩带压出的浅红勒痕一览无余，暖甜的柔顺剂与香水味瞬间笼罩半步之内。"
+      "objective_event": "苏婉青在茶几边低身拾起滑落的茶匙，宽松白开衫顺着肩线滑开一截，里头浅黄修身短裙的蕾丝领口被丰满的 36D 胸线撑得微向下松垂，冷白锁骨下大片腻白起伏与细肩带压出的浅红勒痕一览无余，暖甜的柔顺剂与香水味瞬间笼罩半步之内。",
+      "motif": "body_allure"
     },
     {
       "id": "BEAT-T0-SENSUAL-WEI-HAND-PAINT",
@@ -1250,7 +1298,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "徐念薇在画架旁擦净画笔，一抹未洗掉的群青油彩沾在清冷修长的中指指节与凸起的纤细腕骨上，薄白手背下的浅青血管在射灯下清晰得惊人；她顺手接过纸巾时，偏凉细滑的指尖无意贴着主角温热掌心停顿了半拍，松节油混着极淡皂香散在两人之间。"
+      "objective_event": "徐念薇在画架旁擦净画笔，一抹未洗掉的群青油彩沾在清冷修长的中指指节与凸起的纤细腕骨上，薄白手背下的浅青血管在射灯下清晰得惊人；她顺手接过纸巾时，偏凉细滑的指尖无意贴着主角温热掌心停顿了半拍，松节油混着极淡皂香散在两人之间。",
+      "motif": "scent_closeness"
     },
     {
       "id": "BEAT-T0-SENSUAL-WEI-HAND-HOME",
@@ -1278,7 +1327,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "室内冷气偏低，徐念薇两手捧着温瓷杯暖手，修长冷白的十指、分明指节与涂着自然淡粉光泽的圆润指甲映着杯壁水光格外勾眼；她把杯子挪向桌沿顺手拢起颈侧散落的碎发，纤细手腕转过一截冷白弧线，偏凉的指腹不经意擦过徐志北搭在桌沿的手背。"
+      "objective_event": "室内冷气偏低，徐念薇两手捧着温瓷杯暖手，修长冷白的十指、分明指节与涂着自然淡粉光泽的圆润指甲映着杯壁水光格外勾眼；她把杯子挪向桌沿顺手拢起颈侧散落的碎发，纤细手腕转过一截冷白弧线，偏凉的指腹不经意擦过徐志北搭在桌沿的手背。",
+      "motif": "scent_closeness"
     },
     {
       "id": "BEAT-T1-EROTIC-SHEN-SLIP",
@@ -1303,12 +1353,13 @@
       "min_depravity": 0,
       "requires_unrelieved": false,
       "weight": 16,
-      "cooldown": 7,
+      "cooldown": 10,
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
       "objective_event": "沈知韫转身去拾滑落桌底的文件时，脚下在地毯折角处忽地一崴，脚踝吃痛轻嘶一声（在公司时黑漆皮尖头细跟高跟鞋彻底滑脱、超薄黑丝脚背被桌脚勾出一道细长破丝；在主宅居家时则是米白露趾拖鞋滑脱在地、淡紫薄纱开衫随动作滑开肩线），白皙细腻的脚踝与修长足弓瞬间裸露眼前，整个人重心一偏踉跄着朝徐志北身前倾斜，幽兰冷香与温热呼吸一下子压进半步之内。",
-      "requires_door_catch": false
+      "requires_door_catch": false,
+      "motif": "stumble_hold"
     },
     {
       "id": "BEAT-T1-EROTIC-SU-SLIP",
@@ -1333,12 +1384,13 @@
       "min_depravity": 0,
       "requires_unrelieved": false,
       "weight": 16,
-      "cooldown": 7,
+      "cooldown": 10,
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
       "objective_event": "苏婉青端着茶盏转身时，衣角不小心勾在椅角金属扣上（赴主宅外出时为白色宽松长袖开衫配浅黄细肩带修身短裙；在公寓居家时为浅黄碎花吊带睡裙），她低呼一声弯腰去解，领口顺着圆润肩头滑落半寸，胸前雪白丰盈的 36D 弧度在松垂蕾丝边下颤巍巍地挤出大片起伏，裙摆同时被拉高一截，露出冷白细腻的大腿线条。",
-      "requires_door_catch": false
+      "requires_door_catch": false,
+      "motif": "stumble_hold"
     },
     {
       "id": "BEAT-T1-EROTIC-WEI-SLIP",
@@ -1363,12 +1415,13 @@
       "min_depravity": 0,
       "requires_unrelieved": false,
       "weight": 16,
-      "cooldown": 7,
+      "cooldown": 10,
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
       "objective_event": "徐念薇踩着高脚画凳伸手去够高处的定画液，脚尖一晃险些踩空，本能地伸手死死攥住徐志北的小臂衣袖——冰凉细腻的修长十指紧扣着布料、手腕细白得几乎能握进一掌，高举的手臂同时把浅蓝长裙侧摆带得掀起，露出纤细腰窝与素白纯棉内衣下缘一角，她冷白的耳根迅速漫开一层薄红。",
-      "requires_door_catch": false
+      "requires_door_catch": false,
+      "motif": "stumble_hold"
     },
     {
       "id": "BEAT-T2-EROTIC-SHEN-CHANGE",
@@ -1400,7 +1453,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "内室休息间或更衣间虚掩的门扉被穿堂风推开半掌宽——沈知韫刚把沾了茶渍的白色修身七分袖真丝衬衫解开褪至臂弯（在公司正准备换备用白衬衫，在主宅则是外出归来换淡紫缎面居家服），肩胛骨下方淡紫色蕾丝后扣只扣了一半，雪白紧致的脊背、纤腰与包裹在黑色高腰包臀短裙里的丰腴臀线在落地镜与门缝光影里一览无余；腰侧暗扣恰好卡住，她蹙眉反手去够却怎么也解不开。"
+      "objective_event": "内室休息间或更衣间虚掩的门扉被穿堂风推开半掌宽——沈知韫刚把沾了茶渍的白色修身七分袖真丝衬衫解开褪至臂弯（在公司正准备换备用白衬衫，在主宅则是外出归来换淡紫缎面居家服），肩胛骨下方淡紫色蕾丝后扣只扣了一半，雪白紧致的脊背、纤腰与包裹在黑色高腰包臀短裙里的丰腴臀线在落地镜与门缝光影里一览无余；腰侧暗扣恰好卡住，她蹙眉反手去够却怎么也解不开。",
+      "motif": "door_catch"
     },
     {
       "id": "BEAT-T2-EROTIC-SU-CHANGE",
@@ -1432,7 +1486,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "衣帽间拉门未曾锁死，苏婉青正坐在绒面换鞋凳上从外出装换回浅黄碎花吊带睡裙——浅黄细肩带修身短裙刚褪至腰际，象牙白真丝蕾丝底裤边缘勒出饱满柔腻的臀肉弧度，丰盈 36D 胸线在未完全扣稳的蕾丝罩杯里颤巍巍起伏；她发觉门口脚步声时慌乱抓起睡裙往身前按，细腻指尖却反倒勾住了肩带蝴蝶结。"
+      "objective_event": "衣帽间拉门未曾锁死，苏婉青正坐在绒面换鞋凳上从外出装换回浅黄碎花吊带睡裙——浅黄细肩带修身短裙刚褪至腰际，象牙白真丝蕾丝底裤边缘勒出饱满柔腻的臀肉弧度，丰盈 36D 胸线在未完全扣稳的蕾丝罩杯里颤巍巍起伏；她发觉门口脚步声时慌乱抓起睡裙往身前按，细腻指尖却反倒勾住了肩带蝴蝶结。",
+      "motif": "door_catch"
     },
     {
       "id": "BEAT-T2-EROTIC-WEI-CHANGE",
@@ -1464,7 +1519,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "画室屏风后传来衣料摩挲声，徐念薇正把沾了整块油彩的画布围裙与浅蓝长裙肩带褪到一半，手臂恰好卡在系带与散乱发丝之间——屏风缝隙里映出她只着素白纯棉无钢圈内衣的半裸上身，冷白肌肤在暖黄射灯下泛着细腻微光，胸前柔软随着急促挣脱的动作轻轻起伏。"
+      "objective_event": "画室屏风后传来衣料摩挲声，徐念薇正把沾了整块油彩的画布围裙与浅蓝长裙肩带褪到一半，手臂恰好卡在系带与散乱发丝之间——屏风缝隙里映出她只着素白纯棉无钢圈内衣的半裸上身，冷白肌肤在暖黄射灯下泛着细腻微光，胸前柔软随着急促挣脱的动作轻轻起伏。",
+      "motif": "door_catch"
     },
     {
       "id": "BEAT-T3-EROTIC-SHEN-BATH",
@@ -1494,7 +1550,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "二楼主卫门锁舌因水汽受潮未能完全弹入锁槽，哗哗水声忽停，磨砂玻璃门推开时涌出漫天带着幽兰沐浴露香气的温热水雾——沈知韫仅裹着一条堪堪遮住臀线、被水渍濡湿贴体的白浴巾迈出淋浴间，湿透的黑发贴在泛着水珠与潮红的锁骨和丰满胸口上，迎面撞上外间视线时整个人僵在氤氲水雾里。"
+      "objective_event": "二楼主卫门锁舌因水汽受潮未能完全弹入锁槽，哗哗水声忽停，磨砂玻璃门推开时涌出漫天带着幽兰沐浴露香气的温热水雾——沈知韫仅裹着一条堪堪遮住臀线、被水渍濡湿贴体的白浴巾迈出淋浴间，湿透的黑发贴在泛着水珠与潮红的锁骨和丰满胸口上，迎面撞上外间视线时整个人僵在氤氲水雾里。",
+      "motif": "door_catch"
     },
     {
       "id": "BEAT-T3-EROTIC-SU-BATH",
@@ -1524,7 +1581,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "公寓浴室排气扇嗡鸣掩盖了外间动静，苏婉青以为拿漏了干发巾，半推开浴室门探出半个身子——温热水汽裹着甜腻沐浴乳香扑出，她身上那件象牙白薄纱真丝浴袍被水珠浸透得半透明，粉嫩挺立的乳尖轮廓与圆润修长、挂着水珠的裸腿在灯光下若隐若现。"
+      "objective_event": "公寓浴室排气扇嗡鸣掩盖了外间动静，苏婉青以为拿漏了干发巾，半推开浴室门探出半个身子——温热水汽裹着甜腻沐浴乳香扑出，她身上那件象牙白薄纱真丝浴袍被水珠浸透得半透明，粉嫩挺立的乳尖轮廓与圆润修长、挂着水珠的裸腿在灯光下若隐若现。",
+      "motif": "door_catch"
     },
     {
       "id": "BEAT-T3-EROTIC-WEI-BATH",
@@ -1554,7 +1612,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "主宅二楼浴室的暖水管阀门突然卡涩，水花溅湿了挂在门边的换洗长裙；徐念薇咬着下唇拉开门缝想取外架上的宽大浴巾，湿漉漉的发梢滴着水珠滑过泛红的肩头与锁骨，胸前仅用一条滑落至乳晕边缘的窄毛巾堪堪拢住，热气蒸得她眼尾湿红。"
+      "objective_event": "主宅二楼浴室的暖水管阀门突然卡涩，水花溅湿了挂在门边的换洗长裙；徐念薇咬着下唇拉开门缝想取外架上的宽大浴巾，湿漉漉的发梢滴着水珠滑过泛红的肩头与锁骨，胸前仅用一条滑落至乳晕边缘的窄毛巾堪堪拢住，热气蒸得她眼尾湿红。",
+      "motif": "door_catch"
     },
     {
       "id": "BEAT-T4-EROTIC-SHEN-MASTURBATION",
@@ -1584,7 +1643,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "内卧门缝里漏出一声极力咬在齿间却仍溢出的滚烫鼻音——沈知韫半陷在床榻深处，淡紫色缎面居家上衣与薄纱开衫凌乱敞开，一只手死死按着沾有徐志北气息的织物抵在唇鼻间，另一只手探在褪至腿根的淡紫蕾丝底裤内侧急促抽动，潮红绷紧的大腿根部已被晶莹黏腻的爱液濡湿一片；门轴微响的瞬间，她浑身剧烈一颤，湿润失焦的瞳孔猛地撞上门口视线。"
+      "objective_event": "内卧门缝里漏出一声极力咬在齿间却仍溢出的滚烫鼻音——沈知韫半陷在床榻深处，淡紫色缎面居家上衣与薄纱开衫凌乱敞开，一只手死死按着沾有徐志北气息的织物抵在唇鼻间，另一只手探在褪至腿根的淡紫蕾丝底裤内侧急促抽动，潮红绷紧的大腿根部已被晶莹黏腻的爱液濡湿一片；门轴微响的瞬间，她浑身剧烈一颤，湿润失焦的瞳孔猛地撞上门口视线。",
+      "motif": "door_catch"
     },
     {
       "id": "BEAT-T4-EROTIC-SU-MASTURBATION",
@@ -1614,7 +1674,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "公寓主卧虚掩的门内传来压抑的细碎喘息与湿濡水声——苏婉青侧蜷在软垫上，浅黄碎花吊带睡裙裙摆推至腰际，双腿羞耻地半张着夹紧抱枕摩擦，纤细指尖深陷在早已泛滥湿透的象牙白真丝蕾丝底裤裆部高频揉弄，空气里弥漫着浓烈甜腻的雌性体香；听见门外动静时她惊慌失措地想并拢双腿，沾满透明蜜汁的指尖却根本来不及藏起。"
+      "objective_event": "公寓主卧虚掩的门内传来压抑的细碎喘息与湿濡水声——苏婉青侧蜷在软垫上，浅黄碎花吊带睡裙裙摆推至腰际，双腿羞耻地半张着夹紧抱枕摩擦，纤细指尖深陷在早已泛滥湿透的象牙白真丝蕾丝底裤裆部高频揉弄，空气里弥漫着浓烈甜腻的雌性体香；听见门外动静时她惊慌失措地想并拢双腿，沾满透明蜜汁的指尖却根本来不及藏起。",
+      "motif": "door_catch"
     },
     {
       "id": "BEAT-T4-EROTIC-WEI-MASTURBATION",
@@ -1644,7 +1705,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "画室休息榻隔帘后传来极轻的布料摩挲与压不住的呜咽——徐念薇仰靠在堆着徐志北外套的软榻上，下颌仰起露出泛红战栗的脖颈，浅蓝长裙下只挂在单侧脚踝上的素白纯棉内裤早已被濡湿，她指尖正隔着湿透的布料急促按揉腿间，连脚趾都因快感紧绷蜷起；帘影晃动的一刹那，她眼角挂着生理泪水僵在当场。"
+      "objective_event": "画室休息榻隔帘后传来极轻的布料摩挲与压不住的呜咽——徐念薇仰靠在堆着徐志北外套的软榻上，下颌仰起露出泛红战栗的脖颈，浅蓝长裙下只挂在单侧脚踝上的素白纯棉内裤早已被濡湿，她指尖正隔着湿透的布料急促按揉腿间，连脚趾都因快感紧绷蜷起；帘影晃动的一刹那，她眼角挂着生理泪水僵在当场。",
+      "motif": "door_catch"
     },
     {
       "id": "BEAT-T1-SENSUAL-THINWALL-MANOR",
@@ -1670,7 +1732,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "一墙之隔的二楼走廊忽然响起拖鞋擦过木地板的轻响与家人的低声自语，脚步在门外停顿了整整两秒又缓缓远去——门内两人同时屏住呼吸，连衣料摩擦都显得格外刺耳，空气里浮起一层随时可能穿帮的窒息张力。"
+      "objective_event": "一墙之隔的二楼走廊忽然响起拖鞋擦过木地板的轻响与家人的低声自语，脚步在门外停顿了整整两秒又缓缓远去——门内两人同时屏住呼吸，连衣料摩擦都显得格外刺耳，空气里浮起一层随时可能穿帮的窒息张力。",
+      "motif": "third_party_hide"
     },
     {
       "id": "BEAT-T1-SENSUAL-TABLE-FOOT-SHEN",
@@ -1699,7 +1762,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "餐桌厚重的桌布垂落遮住桌下阴影，沈知韫正端庄地与徐念薇聊着学院近况，桌下那只微凉细腻的脚踝却不经意滑过徐志北小腿外侧，露趾拖鞋的边缘轻蹭了一下裤管；桌面之上她神色如常地夹菜，眼尾余光却极快地掠过徐志北，又瞥向身旁浑然未觉的徐念薇。"
+      "objective_event": "餐桌厚重的桌布垂落遮住桌下阴影，沈知韫正端庄地与徐念薇聊着学院近况，桌下那只微凉细腻的脚踝却不经意滑过徐志北小腿外侧，露趾拖鞋的边缘轻蹭了一下裤管；桌面之上她神色如常地夹菜，眼尾余光却极快地掠过徐志北，又瞥向身旁浑然未觉的徐念薇。",
+      "motif": "body_allure"
     },
     {
       "id": "BEAT-T1-SENSUAL-SCENT-JEALOUSY",
@@ -1728,7 +1792,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "客厅茶几旁婆媳同坐，苏婉青递茶时衣袖蹭过徐志北手背，留下一缕甜润沐浴露暖香；沈知韫目光极轻地从儿媳泛红的锁骨滑到徐志北袖口，指尖在瓷杯边沿停了一拍，语调依旧温和却暗藏一丝不易察觉的审视与酸意。"
+      "objective_event": "客厅茶几旁婆媳同坐，苏婉青递茶时衣袖蹭过徐志北手背，留下一缕甜润沐浴露暖香；沈知韫目光极轻地从儿媳泛红的锁骨滑到徐志北袖口，指尖在瓷杯边沿停了一拍，语调依旧温和却暗藏一丝不易察觉的审视与酸意。",
+      "motif": "scent_closeness"
     },
     {
       "id": "BEAT-T1-SENSUAL-GIFT-STOCKING-SHEN",
@@ -1758,7 +1823,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "暖灯下的书房里，沈知韫交叠起双腿批阅文件，居家短裤或睡裙下摆滑开半寸——竟隐约透出她先前收下的那份私密黑丝或真丝礼盒质地，贴在纤细脚踝与小腿上的细密暗纹在光下泛着微亮光泽；她察觉到主角落在腿线的目光，神色微滞却没有立刻收回脚尖。"
+      "objective_event": "暖灯下的书房里，沈知韫交叠起双腿批阅文件，居家短裤或睡裙下摆滑开半寸——竟隐约透出她先前收下的那份私密黑丝或真丝礼盒质地，贴在纤细脚踝与小腿上的细密暗纹在光下泛着微亮光泽；她察觉到主角落在腿线的目光，神色微滞却没有立刻收回脚尖。",
+      "motif": "wardrobe_slip"
     },
     {
       "id": "BEAT-T1-SENSUAL-GIFT-NIGHTGOWN-SU",
@@ -1788,7 +1854,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "公寓落地窗外夜色沉静，苏婉青竟已换上了主角先前赠予的那份真丝睡裙或丝袜礼盒——轻薄真丝顺着 36D 饱满弧线垂落，几乎藏不住胸腰起伏与细腻肩窝；她端着热茶走出卧室时耳根红得快要滴血，手指紧张地攥着垂滑的细肩带，小声解释只是「拆开试试尺码」。"
+      "objective_event": "公寓落地窗外夜色沉静，苏婉青竟已换上了主角先前赠予的那份真丝睡裙或丝袜礼盒——轻薄真丝顺着 36D 饱满弧线垂落，几乎藏不住胸腰起伏与细腻肩窝；她端着热茶走出卧室时耳根红得快要滴血，手指紧张地攥着垂滑的细肩带，小声解释只是「拆开试试尺码」。",
+      "motif": "wardrobe_slip"
     },
     {
       "id": "BEAT-T1-SENSUAL-GIFT-LINGERIE-WEI",
@@ -1819,7 +1886,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "徐念薇倚在画架边擦手，浅蓝长裙摆下不经意露出一截纤细小腿——竟穿着她嘴上嫌多余却悄悄拆开的私密礼盒丝袜，冷白皮肤透过极薄丝质泛出微冷光泽；撞见主角视线时她冷着脸偏开眼，耳后却迅速透出一片薄粉。"
+      "objective_event": "徐念薇倚在画架边擦手，浅蓝长裙摆下不经意露出一截纤细小腿——竟穿着她嘴上嫌多余却悄悄拆开的私密礼盒丝袜，冷白皮肤透过极薄丝质泛出微冷光泽；撞见主角视线时她冷着脸偏开眼，耳后却迅速透出一片薄粉。",
+      "motif": "wardrobe_slip"
     },
     {
       "id": "BEAT-T2-EROTIC-PHONE-CALL-SU",
@@ -1850,7 +1918,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "室内气氛正升温到贴近临界，茶几上苏婉青的手机猛地炸响徐承邺的视频/语音查岗来电！她呼吸一乱、脸颊还挂着未退的潮红，手指发抖却又不敢不接——一旦划开接听，镜头外半步之遥就是徐志北，她只能在压低气音里硬撑正常语调应付丈夫。"
+      "objective_event": "室内气氛正升温到贴近临界，茶几上苏婉青的手机猛地炸响徐承邺的视频/语音查岗来电！她呼吸一乱、脸颊还挂着未退的潮红，手指发抖却又不敢不接——一旦划开接听，镜头外半步之遥就是徐志北，她只能在压低气音里硬撑正常语调应付丈夫。",
+      "motif": "phone_tension"
     },
     {
       "id": "BEAT-T2-EROTIC-STUDIO-LOCK-WEI",
@@ -1880,7 +1949,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "雨夜画室的木门忽地响起两声敲门声，门外传来同门同学隔着门板喊徐念薇拿展册的声音——画室门虽反锁着，门缝却透出室内暖黄射灯光影，两人距离近得能听清彼此绷紧的呼吸，徐念薇本能地攥住徐志北袖口示意噤声。"
+      "objective_event": "雨夜画室的木门忽地响起两声敲门声，门外传来同门同学隔着门板喊徐念薇拿展册的声音——画室门虽反锁着，门缝却透出室内暖黄射灯光影，两人距离近得能听清彼此绷紧的呼吸，徐念薇本能地攥住徐志北袖口示意噤声。",
+      "motif": "power_lock"
     },
     {
       "id": "BEAT-T2-EROTIC-OFFICE-GLASS-SHEN",
@@ -1910,7 +1980,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "深夜顶层董事长办公室外忽地响起电梯叮声与值班秘书渐近的脚步声，磨砂玻璃门外的走廊灯随之亮起——百叶帘尚留着一道斜缝，沈知韫呼吸微沉，反手扣住门边阴影处的办公桌沿，高冷威严与一门之隔的失序风险迎面撞上。"
+      "objective_event": "深夜顶层董事长办公室外忽地响起电梯叮声与值班秘书渐近的脚步声，磨砂玻璃门外的走廊灯随之亮起——百叶帘尚留着一道斜缝，沈知韫呼吸微沉，反手扣住门边阴影处的办公桌沿，高冷威严与一门之隔的失序风险迎面撞上。",
+      "motif": "third_party_hide"
     },
     {
       "id": "BEAT-T3-EROTIC-MULTI-TRACE-WEI-SHEN",
@@ -1940,7 +2011,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "客厅灯光下，徐念薇替沈知韫整理滑落肩头的薄纱开衫时，冷锐视线忽然定在母亲耳后与锁骨交界处那一抹未完全消退的暧昧浅红——空气刹那凝固半拍，沈知韫指尖一紧不动声色把衣领往上拢了半寸，徐念薇却不动声色地把目光转向了一旁的徐志北。"
+      "objective_event": "客厅灯光下，徐念薇替沈知韫整理滑落肩头的薄纱开衫时，冷锐视线忽然定在母亲耳后与锁骨交界处那一抹未完全消退的暧昧浅红——空气刹那凝固半拍，沈知韫指尖一紧不动声色把衣领往上拢了半寸，徐念薇却不动声色地把目光转向了一旁的徐志北。",
+      "motif": "intimate_trace"
     },
     {
       "id": "BEAT-T3-EROTIC-MULTI-COMPLICITY-MANOR",
@@ -1971,7 +2043,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "深夜主宅偏厅灯光昏暗，沈知韫与苏婉青在茶水间狭路相逢——两人都察觉到对方眼尾尚未散尽的湿润潮红与彼此身上隐约交叠的熟悉气息，短促的羞耻对视里谁也没敢先捅破，只剩压低的呼吸与暗流涌动的背德默契在三人之间悬而不落。"
+      "objective_event": "深夜主宅偏厅灯光昏暗，沈知韫与苏婉青在茶水间狭路相逢——两人都察觉到对方眼尾尚未散尽的湿润潮红与彼此身上隐约交叠的熟悉气息，短促的羞耻对视里谁也没敢先捅破，只剩压低的呼吸与暗流涌动的背德默契在三人之间悬而不落。",
+      "motif": "intimate_trace"
     },
     {
       "id": "BEAT-T2-COVERT-DEVICE-GLINT",
@@ -2020,12 +2093,13 @@
       "min_depravity": 0,
       "requires_unrelieved": false,
       "requires_door_catch": false,
-      "weight": 18,
-      "cooldown": 7,
+      "weight": 12,
+      "cooldown": 10,
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "沈知韫递茶落座时杯沿不慎轻碰桌角，半盏温热红茶泼洒在她淡紫居家纱裙下摆与白皙脚踝上——她轻嘶一声微微缩脚，湿透的薄料紧贴住小腿线条，茶香混着幽兰冷香扑面而来，她正慌着找纸巾，手里还端着滚烫茶托腾不出空。"
+      "objective_event": "沈知韫递茶落座时杯沿不慎轻碰桌角，半盏温热红茶泼洒在她淡紫居家纱裙下摆与白皙脚踝上——她轻嘶一声微微缩脚，湿透的薄料紧贴住小腿线条，茶香混着幽兰冷香扑面而来，她正慌着找纸巾，手里还端着滚烫茶托腾不出空。",
+      "motif": "spill_wet"
     },
     {
       "id": "BEAT-T1-EROTIC-SHEN-HAIRPIN-CUFF",
@@ -2050,12 +2124,13 @@
       "min_depravity": 0,
       "requires_unrelieved": false,
       "requires_door_catch": false,
-      "weight": 17,
-      "cooldown": 7,
+      "weight": 12,
+      "cooldown": 10,
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "沈知韫俯身同徐志北核对纸面细节起身瞬间，鬓边垂落的一缕黑发与细银发夹不巧勾进了徐志北的袖扣里——她被迫停在半寸之内微微偏头，呼吸与清冷颈香直接扫过耳廓与锁骨，两人一时谁也不敢贸然扯开。"
+      "objective_event": "沈知韫俯身同徐志北核对纸面细节起身瞬间，鬓边垂落的一缕黑发与细银发夹不巧勾进了徐志北的袖扣里——她被迫停在半寸之内微微偏头，呼吸与清冷颈香直接扫过耳廓与锁骨，两人一时谁也不敢贸然扯开。",
+      "motif": "hair_clasp"
     },
     {
       "id": "BEAT-T1-EROTIC-SHEN-BLACKOUT-HOME",
@@ -2085,7 +2160,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "主宅电路突发短暂跳闸，室内灯光骤然熄灭只剩窗外雨夜微光——一向镇定的沈知韫被漆黑晃了半拍，本能伸手攥住徐志北的小臂往身前稳了半步，修长温热的手指隔着衣料紧扣不放，黑暗中能清晰听见她骤然放轻却发紧的呼吸。"
+      "objective_event": "主宅电路突发短暂跳闸，室内灯光骤然熄灭只剩窗外雨夜微光——一向镇定的沈知韫被漆黑晃了半拍，本能伸手攥住徐志北的小臂往身前稳了半步，修长温热的手指隔着衣料紧扣不放，黑暗中能清晰听见她骤然放轻却发紧的呼吸。",
+      "motif": "power_lock"
     },
     {
       "id": "BEAT-T1-EROTIC-SU-ZIPPER-HELP",
@@ -2110,12 +2186,13 @@
       "min_depravity": 0,
       "requires_unrelieved": false,
       "requires_door_catch": false,
-      "weight": 18,
-      "cooldown": 7,
+      "weight": 12,
+      "cooldown": 10,
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "苏婉青抬手拢发整理衣领时，耳后几缕长发连同开衫/短裙后颈处的细扣卡死在一起——她反手够了两次越扯越紧，圆润肩线与大片冷白后颈随动作微微敞露，又急又窘地红着耳根转过半个身子，低声问徐志北能不能凑近帮她看一下。"
+      "objective_event": "苏婉青抬手拢发整理衣领时，耳后几缕长发连同开衫/短裙后颈处的细扣卡死在一起——她反手够了两次越扯越紧，圆润肩线与大片冷白后颈随动作微微敞露，又急又窘地红着耳根转过半个身子，低声问徐志北能不能凑近帮她看一下。",
+      "motif": "hair_clasp"
     },
     {
       "id": "BEAT-T1-EROTIC-SU-CHENGYE-CALL-SOFA",
@@ -2145,7 +2222,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "苏婉青刚俯身收拾茶几，手机忽然亮屏震出徐承邺的语音来电提醒，她心头一跳手滑把手机掉进了沙发靠垫夹缝——两人几乎同时弯腰去摸，柔暖的 36D 肩胸轮廓与急促香甜的呼吸一下贴近徐志北臂侧，铃声还在缝隙里嗡嗡作响。"
+      "objective_event": "苏婉青刚俯身收拾茶几，手机忽然亮屏震出徐承邺的语音来电提醒，她心头一跳手滑把手机掉进了沙发靠垫夹缝——两人几乎同时弯腰去摸，柔暖的 36D 肩胸轮廓与急促香甜的呼吸一下贴近徐志北臂侧，铃声还在缝隙里嗡嗡作响。",
+      "motif": "phone_tension"
     },
     {
       "id": "BEAT-T1-EROTIC-SU-KITCHEN-SCALD",
@@ -2170,12 +2248,13 @@
       "min_depravity": 0,
       "requires_unrelieved": false,
       "requires_door_catch": false,
-      "weight": 17,
-      "cooldown": 7,
+      "weight": 12,
+      "cooldown": 10,
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "苏婉青揭开滚烫茶盖/汤盅时被猛蹿的热气烫红了指尖，轻呼一声下意识往后退了半步，肩背直接撞进徐志北胸前——暖甜体香混着温热蒸汽扑面涌来，她托着烫红的手指微微发抖，松垂的领口随慌乱的呼吸就在眼前轻轻起伏。"
+      "objective_event": "苏婉青揭开滚烫茶盖/汤盅时被猛蹿的热气烫红了指尖，轻呼一声下意识往后退了半步，肩背直接撞进徐志北胸前——暖甜体香混着温热蒸汽扑面涌来，她托着烫红的手指微微发抖，松垂的领口随慌乱的呼吸就在眼前轻轻起伏。",
+      "motif": "spill_wet"
     },
     {
       "id": "BEAT-T1-EROTIC-WEI-PAINT-NECK",
@@ -2205,7 +2284,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "徐念薇抬手把滑落的碎发别到耳后，没留意纤细指节上还沾着未干的群青颜料，直接蹭了一道淡蓝印子在冷白颈侧与锁骨凹陷处——她两只手都沾着画材没法自擦，对着玻璃反光轻蹙起眉，僵着半仰起修长脖颈停在原地。"
+      "objective_event": "徐念薇抬手把滑落的碎发别到耳后，没留意纤细指节上还沾着未干的群青颜料，直接蹭了一道淡蓝印子在冷白颈侧与锁骨凹陷处——她两只手都沾着画材没法自擦，对着玻璃反光轻蹙起眉，僵着半仰起修长脖颈停在原地。",
+      "motif": "scent_closeness"
     },
     {
       "id": "BEAT-T1-EROTIC-WEI-CANVAS-STUMBLE",
@@ -2231,11 +2311,12 @@
       "requires_unrelieved": false,
       "requires_door_catch": false,
       "weight": 17,
-      "cooldown": 7,
+      "cooldown": 10,
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "徐念薇转身挪动靠墙的大号画框/厚画册时底边打滑险些倾倒，重心一斜被徐志北顺手拦住的瞬间，她整个人几乎贴进了徐志北臂弯里——纤细清冷的手腕扣在主角胸前衣襟上，极淡皂香混着微微加快的温热鼻息近在咫尺，冷白耳尖迅速浮上一层薄红。"
+      "objective_event": "徐念薇转身挪动靠墙的大号画框/厚画册时底边打滑险些倾倒，重心一斜被徐志北顺手拦住的瞬间，她整个人几乎贴进了徐志北臂弯里——纤细清冷的手腕扣在主角胸前衣襟上，极淡皂香混着微微加快的温热鼻息近在咫尺，冷白耳尖迅速浮上一层薄红。",
+      "motif": "stumble_hold"
     },
     {
       "id": "BEAT-T1-EROTIC-WEI-DOOR-LATCH",
@@ -2267,7 +2348,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "一阵穿堂风“咔哒”把虚掩的房门带合，老式黄铜门锁舌头卡涩一时拧不动——原本刻意隔开两步距离的徐念薇低头试着扭了两下把手没能打开，纤白修长的手指还搭在门把上，室内骤然安静成只有两人呼吸声的短暂密闭空间。"
+      "objective_event": "一阵穿堂风“咔哒”把虚掩的房门带合，老式黄铜门锁舌头卡涩一时拧不动——原本刻意隔开两步距离的徐念薇低头试着扭了两下把手没能打开，纤白修长的手指还搭在门把上，室内骤然安静成只有两人呼吸声的短暂密闭空间。",
+      "motif": "power_lock"
     },
     {
       "id": "BEAT-T2-EROTIC-SHEN-ANKLE-CRAMP",
@@ -2298,7 +2380,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "连轴奔波了一整天，沈知韫靠在沙发/办公椅边小腿忽然抽紧，忍痛轻嘶一声下意识褪下半只高跟鞋/拖鞋低头按揉脚踝——超薄黑丝或雪白肌肤包裹的修长足弓与纤细脚踝全暴露在灯光下，她抬眼撞上你的目光，指尖一顿，脸颊漫上克制不住的微红。"
+      "objective_event": "连轴奔波了一整天，沈知韫靠在沙发/办公椅边小腿忽然抽紧，忍痛轻嘶一声下意识褪下半只高跟鞋/拖鞋低头按揉脚踝——超薄黑丝或雪白肌肤包裹的修长足弓与纤细脚踝全暴露在灯光下，她抬眼撞上你的目光，指尖一顿，脸颊漫上克制不住的微红。",
+      "motif": "body_allure"
     },
     {
       "id": "BEAT-T2-EROTIC-SU-RAIN-SOAKED",
@@ -2330,7 +2413,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "窗外骤雨伴着横风斜打进阳台/窗边，苏婉青急着探身去关窗收物，肩头与前襟瞬间被冷水淋湿大片——浅色薄料湿透后半透明地紧贴在丰腴的 36D 胸线与肩带轮廓上，她打了个轻颤急忙双臂抱胸退回屋里，湿漉漉的发梢还滴着水珠。"
+      "objective_event": "窗外骤雨伴着横风斜打进阳台/窗边，苏婉青急着探身去关窗收物，肩头与前襟瞬间被冷水淋湿大片——浅色薄料湿透后半透明地紧贴在丰腴的 36D 胸线与肩带轮廓上，她打了个轻颤急忙双臂抱胸退回屋里，湿漉漉的发梢还滴着水珠。",
+      "motif": "spill_wet"
     },
     {
       "id": "BEAT-T2-EROTIC-WEI-DRESS-CLASP",
@@ -2360,7 +2444,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "徐念薇侧身踮脚从架上取画材时，肩线处细带或衣襟暗扣忽然崩松滑开一截，露出冷白细腻的肩窝与素白内衣细带边缘——她一手还捧着沉重画盒放不下，另一只手慌忙按住衣领，修长白皙的手指紧抓着布料，耳根红透却进退两难。"
+      "objective_event": "徐念薇侧身踮脚从架上取画材时，肩线处细带或衣襟暗扣忽然崩松滑开一截，露出冷白细腻的肩窝与素白内衣细带边缘——她一手还捧着沉重画盒放不下，另一只手慌忙按住衣领，修长白皙的手指紧抓着布料，耳根红透却进退两难。",
+      "motif": "wardrobe_slip"
     },
     {
       "id": "BEAT-T2-EROTIC-HIDE-FOOTSTEPS-SHEN",
@@ -2389,7 +2474,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "两人正凑近低声交谈，走廊外忽然传来管家或大姑妈由远及近的脚步与说话声——沈知韫眉心一紧，为免被撞见落人口实，本能拉着你一同侧身退进书柜盲区/半掩帘后，狭窄缝隙里两人肩胸几乎严丝合缝贴在一处，屏息听着门外脚步在门口停顿半秒。"
+      "objective_event": "两人正凑近低声交谈，走廊外忽然传来管家或大姑妈由远及近的脚步与说话声——沈知韫眉心一紧，为免被撞见落人口实，本能拉着你一同侧身退进书柜盲区/半掩帘后，狭窄缝隙里两人肩胸几乎严丝合缝贴在一处，屏息听着门外脚步在门口停顿半秒。",
+      "motif": "third_party_hide"
     },
     {
       "id": "BEAT-T2-EROTIC-HIDE-FOOTSTEPS-SU",
@@ -2418,7 +2504,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "茶室或偏厅边刚有几分暧昧近距，外头走廊骤然响起旁人走近的动静——苏婉青吓得小脸一白，慌忙拽住你衣袖一起闪进屏风侧后，狭小角落里她丰盈温软的身躯隔着薄衫紧贴着你胸膛剧烈起伏，一只微凉的手本能捂住自己快要溢出的急喘。"
+      "objective_event": "茶室或偏厅边刚有几分暧昧近距，外头走廊骤然响起旁人走近的动静——苏婉青吓得小脸一白，慌忙拽住你衣袖一起闪进屏风侧后，狭小角落里她丰盈温软的身躯隔着薄衫紧贴着你胸膛剧烈起伏，一只微凉的手本能捂住自己快要溢出的急喘。",
+      "motif": "third_party_hide"
     },
     {
       "id": "BEAT-T0-SENSUAL-SHEN-OFFICE-BUTTON",
@@ -2447,7 +2534,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "办公室暖气渐足，沈知韫俯身核对案头摊开的并购蓝图时，指尖顺手解开了收腰白衬衫最上面一颗扣子——微倾的姿态令雪白锁骨与紧绷衣襟下若隐若现的饱满沟壑直接落进你的平视视线，冷调幽兰香混着温热体温扑面而来；她抬眼撞见你的目光，嘴角挑起一丝若有若无的笑意却没有立刻合拢领口。"
+      "objective_event": "办公室暖气渐足，沈知韫俯身核对案头摊开的并购蓝图时，指尖顺手解开了收腰白衬衫最上面一颗扣子——微倾的姿态令雪白锁骨与紧绷衣襟下若隐若现的饱满沟壑直接落进你的平视视线，冷调幽兰香混着温热体温扑面而来；她抬眼撞见你的目光，嘴角挑起一丝若有若无的笑意却没有立刻合拢领口。",
+      "motif": "wardrobe_slip"
     },
     {
       "id": "BEAT-T0-SENSUAL-SHEN-OFFICE-STOCKING",
@@ -2476,7 +2564,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "沈知韫从真皮老板椅起身去落地柜取密件，黑色高腰包臀短裙随着她微微踮脚伸手的动作往上提了半寸，绷出极其丰腴饱满的腰臀弧度；转身靠坐回桌沿时她自然交叠双腿，超薄黑丝包裹的修长小腿与裙摆边缘若隐若现的大腿雪肤在暖黄台灯下泛着细腻柔光，高跟鞋尖轻轻勾着鞋跟晃了晃。"
+      "objective_event": "沈知韫从真皮老板椅起身去落地柜取密件，黑色高腰包臀短裙随着她微微踮脚伸手的动作往上提了半寸，绷出极其丰腴饱满的腰臀弧度；转身靠坐回桌沿时她自然交叠双腿，超薄黑丝包裹的修长小腿与裙摆边缘若隐若现的大腿雪肤在暖黄台灯下泛着细腻柔光，高跟鞋尖轻轻勾着鞋跟晃了晃。",
+      "motif": "body_allure"
     },
     {
       "id": "BEAT-T0-SENSUAL-SHEN-OFFICE-COLLAR-TEA",
@@ -2506,7 +2595,8 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "深夜办公室的落地窗映着城央灯火，沈知韫靠回真皮椅背摘下发簪轻揉微酸的脖颈，乌黑长发披散下来衬得后颈与耳垂雪白细腻；她微微仰头舒了口气，收腰白衬衫胸前被饱满曲线撑开一道微妙缝隙，连带着桌下脱了半只高跟鞋的精致黑丝玉足也无意识轻蹭了一下你的鞋边。"
+      "objective_event": "深夜办公室的落地窗映着城央灯火，沈知韫靠回真皮椅背摘下发簪轻揉微酸的脖颈，乌黑长发披散下来衬得后颈与耳垂雪白细腻；她微微仰头舒了口气，收腰白衬衫胸前被饱满曲线撑开一道微妙缝隙，连带着桌下脱了半只高跟鞋的精致黑丝玉足也无意识轻蹭了一下你的鞋边。",
+      "motif": "scent_closeness"
     },
     {
       "id": "BEAT-T2-SHEN-COUNTER-STRIKE",
@@ -2627,6 +2717,380 @@
       "seed_to_add": null,
       "requires_seed": null,
       "objective_event": "画廊或主办方发来一封突然给予异常优待的展位确认函，徐念薇只扫了两行便一眼看出有人在背后打过招呼，神色瞬间冷了下来，毫不领情地抬眼直盯徐志北追问是不是徐家或他暗中动了手脚。"
+    },
+    {
+      "id": "BEAT-T1-EROTIC-SHEN-READING-GLASSES",
+      "tier": "tier1",
+      "category": "erotic_accident",
+      "motif": "scent_closeness",
+      "channel": "object_trace",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 25,
+      "max_shame": 100,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 18,
+      "cooldown": 9,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "沈知韫连看几份细字密件有些乏眼，摘下无框细边眼镜捏着眉心，顺手把文件往你这边挪近半尺让你凑近替她核对一行小字——她微倾的肩线瞬间压进半步之内，幽兰冷香混着温热体温扑面而来，领口随俯身微敞露出一截冷白锁骨。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SHEN-BELT-TIGHT",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "motif": "wardrobe_slip",
+      "channel": "sensory_slip",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 55,
+      "max_shame": 90,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 18,
+      "cooldown": 9,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "刚应付完一通冗长公事，沈知韫以为屋里无人盯看，背靠椅背悄悄松开了收腰外搭的束带或衬衫最上两颗纽扣长舒一口气——偏在此时你递东西上前与她视线撞个正着，饱满紧绷的衣襟半松半掩，她指尖停在衣扣边罕见地僵了一瞬，耳廓泛起压不住的薄红。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SHEN-TEMP-CHECK",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "motif": "psychological_tease",
+      "channel": "conversation_twist",
+      "locations": [
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 65,
+      "max_shame": 88,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 18,
+      "cooldown": 9,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "沈知韫瞥见你方才神色微热，端着长辈的笃定姿态自然抬手，用微凉柔滑的指背贴上你额角与颈侧试温——她手腕内侧的幽兰体香直钻鼻息，指尖顺势滑过你颈动脉停了半拍，冷艳眼眸近距离锁住你，唇角微挑低声反问你心跳怎么忽然快了这么多。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SHEN-LATE-GUARD-DROP",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "intimate_trace",
+      "channel": "sensory_slip",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 75,
+      "max_shame": 72,
+      "min_desire": 0,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 19,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "夜深独处时沈知韫卸了白日大半冷硬气场，斜倚在沙发扶手边把褪了拖鞋或细跟的纤足轻轻搭上坐垫边缘——温软雪白的足尖顺着暗影不着痕迹轻抵在你膝侧，她面上仍端着掌舵人的从容慢条斯理说话，微微发烫的脚踝却没有半寸挪开的意思。"
+    },
+    {
+      "id": "BEAT-T1-EROTIC-SU-BRACELET-CLASP",
+      "tier": "tier1",
+      "category": "erotic_accident",
+      "motif": "scent_closeness",
+      "channel": "object_trace",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 25,
+      "max_shame": 100,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 18,
+      "cooldown": 9,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "苏婉青单手系腕间细链搭扣折腾了几回总滑脱，咬着下唇有些局促地朝你挪近半步，把白皙细腻的手腕轻轻递到你掌心上方——她微微低头看搭扣时柔顺发丝垂落肩前，暖甜沐浴体香与柔暖胸线近在咫尺，指尖触碰间带着一丝不易察觉的轻颤。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SU-MIRROR-HEM",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "motif": "wardrobe_slip",
+      "channel": "sensory_slip",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 45,
+      "max_shame": 88,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 18,
+      "cooldown": 9,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "苏婉青对着玄关或客厅落地镜理齐刚换上的薄披肩，转身查看背影时丝滑面料从圆润肩头悄然滑下一截，露出细肩带勒出的雪白肩窝与丰盈曲线——镜面恰好把你正凝望她的目光映得清清楚楚，她四目相接一瞬呼吸停滞，手指攥着滑落的布料红透了脸颊。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SU-COUCH-DOZE",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "motif": "body_allure",
+      "channel": "sensory_slip",
+      "locations": [
+        "市中心顶层公寓"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 55,
+      "max_shame": 84,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 18,
+      "cooldown": 9,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "苏婉青靠在沙发软垫上小憩半醒，迷糊间错把身旁你搭在扶手边的手腕当成抱枕，无意识往怀里一带蹭在了温软丰盈的 36D 胸侧——等她睫毛轻颤惊醒看清压在身前的是你的手掌，整个人瞬间烧红从耳根漫到锁骨，嘴里轻呼着却一时僵在原地不敢猛抽。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SU-VOICE-TEASE",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "phone_tension",
+      "channel": "phone_msg",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 65,
+      "max_shame": 70,
+      "min_desire": 0,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 19,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "茶几上的手机正断续播着徐承邺发来的例行公事语音条，冷淡交代她下周照看宅内琐事——苏婉青听着听筒里丈夫敷衍的语调，眼底泛起一丝羞耻又隐秘的叛逆，在阴影遮掩的沙发一侧把温热微颤的膝盖轻轻贴靠上你大腿外侧，抿紧微湿的唇瓣抬眼偷瞄你的反应。"
+    },
+    {
+      "id": "BEAT-T1-EROTIC-WEI-SKETCH-DISTANCE",
+      "tier": "tier1",
+      "category": "erotic_accident",
+      "motif": "psychological_tease",
+      "channel": "conversation_twist",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 25,
+      "max_shame": 100,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 18,
+      "cooldown": 9,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "徐念薇随手举起炭笔隔空比量你下颌与肩颈的光影比例，因逆光没看清线条，竟不自觉往前迈了大半步凑到距你仅一掌之隔——清冷皂香混着极淡松节油味迎面扑来，她视线掠过你喉结骤然一顿，清冷眼底掠过一丝措手不及的慌意，耳尖迅速染红。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-WEI-CHARCOAL-CHEEK",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "motif": "scent_closeness",
+      "channel": "object_trace",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 42,
+      "max_shame": 90,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 18,
+      "cooldown": 9,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "徐念薇递画稿时没留意指节残留的炭粉蹭了一道灰印在你下颌，她皱眉嘀咕着嫌碍眼，下意识抬起偏凉修长的手指凑近替你抹掉——指腹轻擦过你温热下巴的瞬间她才惊觉两人鼻尖几乎相触，呼吸猛地屏住，冷白手腕悬在半空进退失据。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-WEI-TURPENTINE-DIZZY",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "motif": "body_allure",
+      "channel": "schedule_clash",
+      "locations": [
+        "工作室"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 48,
+      "max_shame": 86,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 18,
+      "cooldown": 9,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "画室窗紧闭闷了一阵，松节油气味偏重，徐念薇久站作画忽感一阵轻微发闷，扶着画架坐回高脚凳顺手松开领口抽绳透口气——浅蓝布料随之垂开一截，露出冷白精致的锁骨窝与细瘦肩颈，她仰头轻喘着没察觉你已走到身侧，眼角余光扫见你时指尖猛地蜷紧。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-WEI-BLINDFOLD-POSE",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "intimate_trace",
+      "channel": "sensory_slip",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 62,
+      "max_shame": 72,
+      "min_desire": 0,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 19,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "徐念薇借口找暗部人像光感，让你帮她调好台灯角度后竟半闭双眸静坐着一动不动——暖暗光影下她泛红的耳尖、轻颤的长睫与微抿的粉唇近在咫尺毫无设防，嘴上清冷催你别出声打扰她找感觉，身侧纤白十指却早已悄悄攥紧了裙摆布料。"
     }
   ]
 }

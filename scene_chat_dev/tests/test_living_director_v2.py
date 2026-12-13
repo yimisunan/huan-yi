@@ -137,13 +137,17 @@ class LivingDirectorV2Tests(unittest.TestCase):
         self.assertEqual(len(clocks['CLK_SZY']['phases']), 3)
 
         beats = cat['beats']
-        self.assertEqual(len(beats), 83)
+        self.assertEqual(len(beats), 95)
         erotic_beats = [b for b in beats if b.get('category') == 'erotic_accident']
-        self.assertEqual(len(erotic_beats), 31)
+        self.assertEqual(len(erotic_beats), 43)
         self.assertIn('sensual_spark_matrix', cat)
+        self.assertTrue(cat['sensual_spark_matrix'].get('early_actions'))
+        self.assertTrue(cat['sensual_spark_matrix'].get('early_textures'))
         for b in beats:
             self.assertIn(b.get('channel'), channels, f"beat {b.get('id')} missing valid channel")
             self.assertNotIn('系统提示', b.get('objective_event', ''))
+            if b.get('category') in ('erotic_accident', 'sensual_hook'):
+                self.assertTrue(b.get('motif'), f"heroine beat {b.get('id')} missing motif")
 
         cfg = sp.director_config(self.tmp)
         self.assertEqual(cfg['track_weights'], {'thread_spark': 45, 'offstage_clock': 30, 'preset_beat': 25})
@@ -709,6 +713,93 @@ class LivingDirectorV2Tests(unittest.TestCase):
         }
         self.assertNotIn('opportunity_cue', self.svc._public_segment(seg, seg, {'revealed': 1, 'completed': False}))
         self.assertEqual(self.svc._public_segment(seg, seg, {'revealed': 1, 'completed': True}).get('opportunity_cue'), 'accident')
+
+    def test_11_stage_weighting_motif_dedup_heroine_spark_and_track2_balance(self):
+        mem = (self.tmp / rr.FILES[0]).read_text(encoding='utf-8')
+        # 1. recent_motifs legacy compatibility & round-trip persistence
+        parsed_legacy = sp.parse_director_block(mem)
+        self.assertEqual(parsed_legacy['recent_motifs'], [])
+        m_motif = sp.write_director_block(mem, {
+            **parsed_legacy,
+            'recent_motifs': ['spill_wet', 'hair_clasp'],
+        })
+        self.assertEqual(sp.parse_director_block(m_motif)['recent_motifs'], ['spill_wet', 'hair_clasp'])
+
+        # 2. Motif sliding window suppresses repeated spill_wet / hair_clasp heavily
+        state_shen = {'location': '徐家主宅', 'cast': ['沈知韫'], 'items': []}
+        runtime_day = {'clock': {'day': 2, 'time': '14:30'}}
+        m_clean_pity = sp.write_director_block(mem, {
+            'scene_location': '徐家主宅', 'scene_turns': 3, 'sensual_drought': 3, 'heroine_cd': 0,
+            'recent_motifs': [],
+        })
+        m_ban_cliche = sp.write_director_block(mem, {
+            'scene_location': '徐家主宅', 'scene_turns': 3, 'sensual_drought': 3, 'heroine_cd': 0,
+            'recent_motifs': ['spill_wet', 'hair_clasp'],
+        })
+        rng_a = random.Random(20261214)
+        cliche_plain = 0
+        spark_hits_early = 0
+        early_cat = sp.load_world_beats(self.tmp)['sensual_spark_matrix']
+        early_act_set = set(early_cat['early_actions'])
+        n_trials = 600
+        for _ in range(n_trials):
+            r = sp.roll_director_beat(self.tmp, state_shen, m_clean_pity, runtime_day, '周二', rng=rng_a)
+            self.assertTrue(r['triggered'])
+            if r.get('event_id') in ('BEAT-T1-EROTIC-SHEN-TEA-SPILL', 'BEAT-T1-EROTIC-SHEN-HAIRPIN-CUFF'):
+                cliche_plain += 1
+            if r.get('sub_mode') == 'heroine_spark':
+                spark_hits_early += 1
+                self.assertEqual(r.get('category'), 'sensual_hook')
+                self.assertIn(r.get('spark_action'), early_act_set)
+        # Previously TEA-SPILL + HAIRPIN-CUFF was >50%; now should be well under 28% even before motif cooldown
+        self.assertLess(cliche_plain / n_trials, 0.28)
+        self.assertGreater(spark_hits_early, 60)
+
+        rng_b = random.Random(20261214)
+        cliche_suppressed = 0
+        for _ in range(n_trials):
+            r = sp.roll_director_beat(self.tmp, state_shen, m_ban_cliche, runtime_day, '周二', rng=rng_b)
+            if r.get('event_id') in ('BEAT-T1-EROTIC-SHEN-TEA-SPILL', 'BEAT-T1-EROTIC-SHEN-HAIRPIN-CUFF'):
+                cliche_suppressed += 1
+        self.assertLess(cliche_suppressed, cliche_plain * 0.35)
+
+        # 3. Old/deep save (low shame, high depravity, scene_turns >= 2) shifts sharply toward tier2 + tier3
+        deep_mem = sp.re.sub(
+            r'(\[沈知韫\][^\n]*?好感\s*)\d+([^\n]*?堕落\s*)\d+([^\n]*?欲望\s*)\d+([^\n]*?羞耻\s*)\d+',
+            r'\g<1>92\g<2>26\g<3>20\g<4>55',
+            mem,
+        )
+        deep_pity = sp.write_director_block(deep_mem, {
+            'scene_location': '徐家主宅', 'scene_turns': 3, 'sensual_drought': 3, 'heroine_cd': 0,
+        })
+        runtime_night = {'clock': {'day': 6, 'time': '22:00'}}
+        rng_deep = random.Random(998877)
+        tier_counts = {'tier1': 0, 'tier2': 0, 'tier3': 0, 'tier4': 0}
+        deep_t3_inroom = 0
+        for _ in range(n_trials):
+            r = sp.roll_director_beat(self.tmp, state_shen, deep_pity, runtime_night, '周六', rng=rng_deep)
+            tier_counts[r.get('tier', 'tier1')] = tier_counts.get(r.get('tier', 'tier1'), 0) + 1
+            if r.get('event_id') == 'BEAT-T3-EROTIC-SHEN-LATE-GUARD-DROP':
+                deep_t3_inroom += 1
+        self.assertGreater(deep_t3_inroom, 40, 'Old save in-room T3 beat should trigger reliably even when scene_turns >= 2')
+        self.assertGreater((tier_counts['tier2'] + tier_counts['tier3']) / n_trials, 0.65)
+
+        # 4. Heroine beat records recent_motifs and decrements calm_streak by 1 instead of wiping it to 0
+        m_calm = sp.write_director_block(mem, {'calm_streak': 4, 'sensual_drought': 3, 'heroine_cd': 0})
+        m_after = sp.advance_director_state(
+            self.tmp, m_calm, location='徐家主宅',
+            director_roll={
+                'triggered': True, 'mode': 'preset_beat', 'tier': 'tier1',
+                'event_id': 'BEAT-T1-EROTIC-SHEN-TEA-SPILL', 'category': 'erotic_accident',
+                'motif': 'spill_wet', 'channel_hint': 'sensory_slip', 'cooldown': 10, 'once': False,
+            },
+            effective_progress=False, had_events=False, memory_fact='红茶泼洒在裙摆上',
+            active_cast=['沈知韫'], new_clock={'day': 2, 'time': '14:45'}, day_crossed=False,
+        )
+        ds_after = sp.parse_director_block(m_after)
+        self.assertEqual(ds_after['calm_streak'], 3)
+        self.assertEqual(ds_after['recent_motifs'], ['spill_wet'])
+        self.assertEqual(ds_after['event_cooldowns'].get('BEAT-T1-EROTIC-SHEN-TEA-SPILL'), 10)
 
 
 if __name__ == '__main__':

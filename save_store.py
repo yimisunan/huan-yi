@@ -186,6 +186,7 @@ def default_director():
         'next_thread_seq': 1,
         'offstage_clocks': {},
         'recent_channels': [],
+        'recent_motifs': [],
     }
 
 

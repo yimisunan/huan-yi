@@ -253,6 +253,8 @@ DIRECTOR_DEFAULTS = {
     'max_active_threads': 5,
     'max_thread_age': 12,
     'channel_cooldown_window': 4,
+    'motif_cooldown_window': 4,
+    'heroine_spark_ratio': 0.22,
     'clock_tick_interval': 3,
     'heroine_pity_turns': 3,
     'heroine_beat_cooldown': 1,
@@ -1594,6 +1596,7 @@ def _default_director_state():
         'next_thread_seq': 1,
         'offstage_clocks': {},
         'recent_channels': [],
+        'recent_motifs': [],
     }
 
 
@@ -1679,6 +1682,8 @@ def parse_director_block(content):
         out['offstage_clocks'] = clocks
     if isinstance(raw.get('recent_channels'), list):
         out['recent_channels'] = [str(c).strip() for c in raw['recent_channels'] if isinstance(c, str) and c.strip()][-8:]
+    if isinstance(raw.get('recent_motifs'), list):
+        out['recent_motifs'] = [str(m).strip() for m in raw['recent_motifs'] if isinstance(m, str) and m.strip()][-6:]
     return out
 
 
@@ -1711,6 +1716,7 @@ def write_director_block(content, dstate):
             if isinstance(k, str) and k and isinstance(v, dict)
         },
         'recent_channels': [str(c) for c in (dstate.get('recent_channels') or []) if isinstance(c, str) and c][-8:],
+        'recent_motifs': [str(m).strip() for m in (dstate.get('recent_motifs') or []) if isinstance(m, str) and m.strip()][-6:],
     })
     encoded = json.dumps(clean, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
     block = DIRECTOR_ANCHOR + '\n' + encoded + '\n'
@@ -2361,6 +2367,35 @@ def _parse_director_heroine_stats(memory_text, counters):
     return stats
 
 
+_STAGE_TIER_MULT = {
+    'early': {'tier1': 1.00, 'tier2': 1.10, 'tier3': 1.00, 'tier4': 1.00},
+    'mid': {'tier1': 0.50, 'tier2': 1.55, 'tier3': 1.75, 'tier4': 1.60},
+    'deep': {'tier1': 0.22, 'tier2': 1.45, 'tier3': 2.50, 'tier4': 2.40},
+}
+
+
+def _heroine_stage(char_stats, target_names):
+    """Derive highest relationship maturity stage ('early'/'mid'/'deep') among target heroines."""
+    stage_rank = {'early': 0, 'mid': 1, 'deep': 2}
+    best = 'early'
+    for cname in (target_names or ()):
+        st = char_stats.get(cname)
+        if not isinstance(st, dict):
+            continue
+        aff = int(st.get('aff', 50))
+        sha = int(st.get('sha', 95))
+        dep = int(st.get('dep', 0))
+        if sha <= 68 or dep >= 20:
+            cur = 'deep'
+        elif sha <= 82 or dep >= 10 or (aff >= 85 and sha <= 92):
+            cur = 'mid'
+        else:
+            cur = 'early'
+        if stage_rank[cur] > stage_rank[best]:
+            best = cur
+    return best
+
+
 def _resolve_director_pacing(cfg, pacing_mode='standard'):
     key = normalize_director_pacing(pacing_mode)
     presets = cfg.get('pacing_presets') if isinstance(cfg.get('pacing_presets'), dict) else {}
@@ -2435,10 +2470,14 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     chan_win = max(1, int(cfg.get('channel_cooldown_window', 4)))
     recent_channels = list(dstate['recent_channels'][-chan_win:])
     recent_channel_set = set(recent_channels)
+    motif_win = max(1, int(cfg.get('motif_cooldown_window', 4)))
+    recent_motifs = list(dstate.get('recent_motifs', [])[-motif_win:])
+    recent_motif_set = set(recent_motifs)
     banned_labels = [channels_map[c] for c in recent_channels if c in channels_map]
     tier_weights = cfg.get('tier_weights') or {'tier1': 50, 'tier2': 38, 'tier3': 12}
 
-    has_heroine_here = any(c in char_stats for c in cast) and location in ('徐家主宅', '市中心顶层公寓', '工作室', '公司')
+    heroines_here = [c for c in cast if c in char_stats]
+    has_heroine_here = bool(heroines_here) and location in ('徐家主宅', '市中心顶层公寓', '工作室', '公司')
     pity_turns = pacing['heroine_pity_turns']
     pity_ready = bool(has_heroine_here and not intimate_active and heroine_cd <= 0 and sensual_drought >= pity_turns)
     drought_boost = 1.0 + min(0.90, max(0, sensual_drought - 1) * 0.25)
@@ -2515,9 +2554,9 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         tw = float(tier_weights.get(btier, 22.0 if btier == 'tier4' else 20.0))
         w = max(1.0, float(beat.get('weight', 10))) * (tw / 30.0)
         if len(locs) == 1:
-            w *= 1.45
-        elif len(locs) == 2:
             w *= 1.15
+        elif len(locs) == 2:
+            w *= 1.05
         elif len(locs) >= 4:
             w *= 0.80
         if req_cast:
@@ -2539,14 +2578,20 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             w *= 2.80
 
         if is_heroine_beat:
+            beat_stage = _heroine_stage(char_stats, gate_target_names or heroines_here)
+            stage_mult = _STAGE_TIER_MULT.get(beat_stage, _STAGE_TIER_MULT['early']).get(btier, 1.0)
+            w *= stage_mult
+            beat_motif = str(beat.get('motif') or '').strip()
+            if beat_motif and beat_motif in recent_motif_set:
+                w *= 0.12
             if is_erotic_beat:
-                w *= (1.95 if req_unrel else 1.70) * drought_boost
+                w *= (1.55 if req_unrel else 1.25) * drought_boost
                 if erotic_cd > 0:
                     heroine_pity_fallback.append((beat, w, True))
                 else:
                     heroine_candidates.append((beat, w, True))
             else:
-                w *= 1.15 * drought_boost
+                w *= 1.00 * drought_boost
                 heroine_candidates.append((beat, w, False))
         else:
             routine_preset_candidates.append((beat, w))
@@ -2566,10 +2611,74 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             p_heroine = max(0.0, min(0.85, base_h * pacing['heroine_prob_mult']))
         if pity_ready or gen.random() < p_heroine:
             weighted_h = [
-                (b, w * ((2.2 if pity_ready else 1.55) if is_er else 1.0))
+                (b, w * ((1.35 if pity_ready else 1.20) if is_er else 1.0))
                 for b, w, is_er in active_heroine_pool
             ]
+            sensual_spark_cfg = catalog.get('sensual_spark_matrix') if isinstance(catalog.get('sensual_spark_matrix'), dict) else {}
+            scene_stage = _heroine_stage(char_stats, heroines_here)
+            spark_ratio = max(0.0, min(0.6, float(cfg.get('heroine_spark_ratio', 0.22))))
+            if sensual_spark_cfg and heroines_here and spark_ratio > 0 and weighted_h:
+                saturated = sum(1 for b, _, _ in active_heroine_pool if str(b.get('motif') or '').strip() in recent_motif_set)
+                eff_ratio = min(0.45, spark_ratio + 0.16) if (saturated * 2 >= len(active_heroine_pool)) else spark_ratio
+                preset_total = sum(w for _, w in weighted_h)
+                spark_w = preset_total * (eff_ratio / max(0.05, 1.0 - eff_ratio))
+                weighted_h.append(('__HEROINE_SPARK__', spark_w))
             chosen = _weighted_choice(weighted_h, gen)
+            if chosen == '__HEROINE_SPARK__':
+                target_h = heroines_here[int(gen.random() * len(heroines_here))]
+                if scene_stage == 'early' and sensual_spark_cfg.get('early_actions') and sensual_spark_cfg.get('early_textures'):
+                    s_acts = list(sensual_spark_cfg['early_actions'])
+                    s_texs = [tx for tx in sensual_spark_cfg['early_textures'] if isinstance(tx, dict)]
+                else:
+                    s_acts = list(sensual_spark_cfg.get('actions') or spark_cfg.get('actions') or [])
+                    s_texs = [
+                        tx for tx in (sensual_spark_cfg.get('textures') or spark_cfg.get('textures') or [])
+                        if isinstance(tx, dict) and (deployed_items or '隐蔽装置' not in str(tx.get('label') or ''))
+                    ]
+                allowed_texs = [tx for tx in s_texs if tx.get('channel') not in recent_channel_set] or s_texs
+                moves_cfg = spark_cfg.get('moves') or {}
+                soft_mvs = moves_cfg.get('soft') or []
+                hard_mvs = moves_cfg.get('hard') or []
+                use_hard_s = bool(hard_mvs and scene_stage == 'deep' and gen.random() < 0.45)
+                move_kind = 'hard' if use_hard_s else 'soft'
+                move_pool = (hard_mvs if use_hard_s else (soft_mvs or hard_mvs)) or [{'name': '露出一角破绽', 'guide': '在寻常举动或细节里露出可察觉的微小反常，不直接戳穿，把试探与博弈余地留给主角。'}]
+                move_obj = _weighted_choice([(mv, 1.0) for mv in move_pool], gen)
+                chosen_act = _weighted_choice([(act, 1.0) for act in (s_acts or ['借物贴近'])], gen)
+                chosen_tex = _weighted_choice([(tx, 1.0) for tx in (allowed_texs or [{'label': '指尖停顿与呼吸变化', 'channel': 'sensory_slip'}])], gen)
+                tex_label = str(chosen_tex.get('label') or '')
+                chan_hint = str(chosen_tex.get('channel') or 'sensory_slip')
+                anchor_text = f'围绕{location}中与{target_h}此刻近距相处中的微妙暗流与失守破绽'
+                spark_pair = f'{chosen_act} × {tex_label}'
+                return {
+                    'triggered': True,
+                    'mode': 'thread_spark',
+                    'sub_mode': 'heroine_spark',
+                    'track': 'heroine_opportunity',
+                    'pacing_mode': pacing['mode'],
+                    'pity_triggered': pity_ready,
+                    'probability': round(p_heroine, 4),
+                    'scene_turns_in_place': scene_turns,
+                    'tier': 'tier2' if scene_stage in ('mid', 'deep') else 'tier1',
+                    'event_id': f'SPARK-HEROINE-{scene_stage.upper()}',
+                    'category': 'sensual_hook',
+                    'motif': 'heroine_spark',
+                    'thread_id': '',
+                    'anchor': anchor_text,
+                    'move_kind': move_kind,
+                    'move_name': str(move_obj.get('name') or ''),
+                    'move_guide': str(move_obj.get('guide') or ''),
+                    'spark_action': str(chosen_act),
+                    'spark_texture': tex_label,
+                    'spark_pair': spark_pair,
+                    'channel_hint': chan_hint,
+                    'banned_channels': banned_labels,
+                    'objective_event': f"{anchor_text}｜{move_obj.get('name', '')}｜火花：{spark_pair}",
+                    'linked_seed': '',
+                    'seed_to_add': None,
+                    'seed_consumed': None,
+                    'cooldown': 0,
+                    'once': False,
+                }
             linked_summary = ''
             if chosen.get('requires_seed'):
                 for s in seeds:
@@ -2587,6 +2696,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 'tier': chosen.get('tier', 'tier1'),
                 'event_id': chosen['id'],
                 'category': chosen.get('category', ''),
+                'motif': str(chosen.get('motif') or ''),
                 'channel_hint': str(chosen.get('channel') or ''),
                 'banned_channels': banned_labels,
                 'objective_event': chosen['objective_event'],
@@ -3023,15 +3133,23 @@ def advance_director_state(root, memory_text, *, location, director_roll, effect
         if new_slot:
             dstate['last_time_slot'] = new_slot
 
-    # 3. Record anti-cliché media channel sliding window
+    # 3. Record anti-cliché media channel & motif sliding windows
     chan_win = max(1, int(cfg.get('channel_cooldown_window', 4)))
     used_chan = echo.get('used_channel') or (roll.get('channel_hint') if roll.get('triggered') else '')
     if isinstance(used_chan, str) and used_chan in channels_map:
         dstate['recent_channels'].append(used_chan)
         dstate['recent_channels'] = dstate['recent_channels'][-chan_win:]
+    motif_win = max(1, int(cfg.get('motif_cooldown_window', 4)))
+    used_motif = str(roll.get('motif') or '').strip() if roll.get('triggered') else ''
+    if used_motif and used_motif != 'heroine_spark':
+        dstate['recent_motifs'].append(used_motif)
+        dstate['recent_motifs'] = dstate['recent_motifs'][-motif_win:]
 
     # 4. Advance decoupled cooldowns, seeds & entropy calm_streak
-    is_heroine_beat = bool(roll.get('triggered') and roll.get('category') in ('sensual_hook', 'erotic_accident'))
+    is_heroine_beat = bool(
+        roll.get('triggered')
+        and (roll.get('category') in ('sensual_hook', 'erotic_accident') or roll.get('sub_mode') == 'heroine_spark')
+    )
     if roll.get('triggered'):
         mode = roll.get('mode') or 'preset_beat'
         if mode == 'preset_beat':
@@ -3058,7 +3176,7 @@ def advance_director_state(root, memory_text, *, location, director_roll, effect
                 dstate['pending_seeds'] = dstate['pending_seeds'][-DIRECTOR_SEED_LIMIT:]
         if is_heroine_beat:
             dstate['heroine_cd'] = pacing['heroine_beat_cooldown']
-            dstate['calm_streak'] = 0
+            dstate['calm_streak'] = max(0, dstate['calm_streak'] - 1)
         elif roll.get('tier') in ('tier2', 'tier3', 'tier4'):
             dstate['global_cooldown'] = max(1, int(cfg.get('global_cooldown', 1)))
             dstate['turns_since_beat'] = 0
