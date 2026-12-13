@@ -231,6 +231,40 @@ console.log('FLUID_UI_SANDBOX_OK');
         self.assertEqual(proc.returncode, 0, f'Node sandbox test failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}')
         self.assertIn('FLUID_UI_SANDBOX_OK', proc.stdout)
 
+    def test_refactored_topbar_ribbon_and_immersive_aura_contracts(self):
+        for marker in (
+            'id="stageSubheadStack"',
+            'id="streamAuraRibbon"',
+        ):
+            self.assertIn(marker, self.html, f'Missing refactored top/aura HTML marker: {marker}')
+
+        for marker in (
+            '15. Refactored Top HUD, Matte Theatre Ribbon, Immersive Aura Traces & Plate',
+            '.hud-gaze-pill.is-avatar-orb',
+            '.scene-ribbon-env',
+            '.scene-ribbon-actions',
+            '.stream-aura-ribbon',
+            '.stream-aura-chip',
+            '#galgameBuffPopover:not([hidden])',
+            '.cinema-plate-tag.is-char-tag',
+        ):
+            self.assertIn(marker, self.css, f'Missing refactored top/aura CSS marker: {marker}')
+
+        # Ensure shared buff popover is no longer blocked in stream or wide viewports
+        self.assertNotIn('html:not([data-stage-mode="galgame"]) #galgameBuffPopover', self.css)
+
+        for marker in (
+            'function stripAuraSymbols(',
+            'function formatAuraDuration(',
+            'function renderStreamAuraRibbon(',
+            'is-avatar-orb',
+            '此刻态息 · 场间余韵',
+            '炽热焦点',
+            '此刻暗涌',
+            '长留气韵',
+        ):
+            self.assertIn(marker, self.js, f'Missing refactored top/aura JS marker: {marker}')
+
 
 if __name__ == '__main__':
     unittest.main()
