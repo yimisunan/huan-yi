@@ -177,6 +177,51 @@ def _visible_prose_messages(messages):
     return [m for m in (messages or ()) if isinstance(m, dict) and m.get('kind') != 'thought']
 
 
+def _operation_item_ids(operation):
+    """Return active/deployed item IDs already handled by a structured operation (incl. batch_item_actions)."""
+    ids = set()
+    if not isinstance(operation, dict):
+        return ids
+    code = operation.get('code')
+    if code == 'batch_item_actions':
+        for sub in (operation.get('actions') or ()):
+            if isinstance(sub, dict):
+                ids.update(_operation_item_ids(sub))
+        return ids
+    if code in ('transfer_item', 'use_item', 'deploy_item', 'retrieve_item', 'inspect_deployed', 'use_recovery_item'):
+        iid = str(operation.get('item_id') or '').strip()
+        if iid:
+            ids.add(iid)
+    return ids
+
+
+def _filter_operation_duplicate_items(items, operation, *, items_raw='', engine=None):
+    """Drop redundant resolution.items consume/archive entries already handled by body['operation']."""
+    if not isinstance(items, list) or not items:
+        return items, []
+    op_ids = _operation_item_ids(operation)
+    if not op_ids:
+        return items, []
+    kept = []
+    skipped = []
+    for item in items:
+        if isinstance(item, dict) and isinstance(item.get('entry'), dict):
+            entry = item['entry']
+            if entry.get('action') in ('consume', 'archive'):
+                iid = str(entry.get('id') or '').strip()
+                if not iid and engine is not None and items_raw and isinstance(entry.get('name'), str) and entry['name'].strip():
+                    blk = engine._find_item_block(items_raw, name=entry['name'].strip())
+                    if blk:
+                        m_id = re.search(r'【道具ID】：(ITEM-\d+)', blk['block'])
+                        if m_id:
+                            iid = m_id.group(1)
+                if iid and iid in op_ids:
+                    skipped.append(iid)
+                    continue
+        kept.append(item)
+    return kept, skipped
+
+
 def _is_transfer_gift_rejected(op, scene_state, events, messages, *, coy_chars=None, engine=None, target_passive=0):
     """Dual-guard check determining whether a transfer_item gift was rejected by the recipient."""
     if not isinstance(op, dict) or op.get('code') != 'transfer_item':
@@ -4092,9 +4137,15 @@ def resolution(root,files,body):
         if itarget!='徐承邺' and itarget not in active_cast:
             raise rr.RoundError('情报作用对象不在本段实际场内：'+str(itarget))
         intel_used={'id':iid,'target':itarget,'evidence':intel_used_raw['evidence'],'item':item_cfg}
+    if not isinstance(value['items'],list) or len(value['items'])>8:
+        raise rr.RoundError('道具增量须为数组')
+    items_raw=(files.get(rr.FILES[1]) or b'').decode('utf-8')
+    effective_items,_=_filter_operation_duplicate_items(
+        value['items'], body.get('operation'), items_raw=items_raw, engine=engine
+    )
     if kind=='item' and (runtime['clock'] is None or clock!=runtime['clock'] or sleep['kind']!='none'):
         raise rr.RoundError('道具系统不推进游戏时间或睡眠')
-    if kind!='action' and (value['events'] or value['task'] is not None or value['items'] or intel_used is not None):
+    if kind!='action' and (value['events'] or value['task'] is not None or effective_items or intel_used is not None):
         raise rr.RoundError('免费系统操作不可附带额外数值事件、任务、情报消耗或物品奖励')
     if engine._event_tag('HOST_15') in grouped['host_events'] and sleep['kind']!='overnight':
         raise rr.RoundError('整夜恢复事件缺少实际整夜睡眠')
@@ -4109,8 +4160,6 @@ def resolution(root,files,body):
             raise rr.RoundError('有效行动烈度须与本次实际判档一致')
     elif value['conditions'] is not None:
         raise rr.RoundError('免费操作不推进有效行动计数')
-    if not isinstance(value['items'],list) or len(value['items'])>8:
-        raise rr.RoundError('道具增量须为数组')
     # 前置校验任务与道具，使格式/业务校验错误可由 allow_settlement_retry 自动纠正而非落入 apply_staged 崩溃
     if value['task'] is not None:
         task=value['task'];rr._keys(task,{'title','target','attr','value','tier','item_name','item_desc'},'task',{'title','target','attr','value','tier','item_desc'})
@@ -4153,8 +4202,7 @@ def resolution(root,files,body):
         points_now=engine._read_attr_value(memory_raw,'系统宿主','积分') or 0
         if sum(int(t.split('_')[1]) for t in grouped['host_events'] if t.startswith('兑换道具_'))>points_now:
             raise rr.RoundError('兑换积分不足，未接受道具或扣费')
-    items_raw=(files.get(rr.FILES[1]) or b'').decode('utf-8')
-    for item in value['items']:
+    for item in effective_items:
         rr._keys(item,{'entry','evidence'},'item',{'entry','evidence'})
         rr._text(item['evidence'],'item.evidence',500)
         if not _evidence_matches(item['evidence'],visible_texts,allow_subtext=False):raise rr.RoundError('道具变更缺可见正文依据（严禁仅引用未说出口的 [T:] 心声或潜台词）')
@@ -4179,8 +4227,8 @@ def resolution(root,files,body):
             if entry['name']!=original_name:raise rr.RoundError('道具名称与真实ID不一致')
             if entry['action']=='consume' and entry.get('quantity',1)>engine._int_of(original_fields['数量'],0):raise rr.RoundError('道具消耗量超过库存')
             if entry.get('system_effect') and entry['system_effect']!=original_fields.get('系统效果',''):raise rr.RoundError('不能为已有物品臆造恢复效果')
-    if kind=='action' and value['items']:
-        additions_pre=sum(item['entry']['action']=='add' for item in value['items'])
+    if kind=='action' and effective_items:
+        additions_pre=sum(item['entry']['action']=='add' for item in effective_items)
         if additions_pre>0:
             purchases_pre=sum(t.startswith('兑换道具_') for t in grouped['host_events'])
             tb_pre=engine._parse_task_block(memory_raw)
@@ -4221,7 +4269,8 @@ def resolution(root,files,body):
             'intel_used':intel_used,'director_echo':director_echo,'active_cast':sorted(active_cast),
             'insomnia_targets':sorted(insomnia_targets),'climax_held_targets':sorted(climax_held_targets),'scene_state':scene_state,
             'intimate_mode':intimate_mode,'remote_cast':sorted(remote_cast),
-            'stamina_guard':guard,'memory_payload':parsed_memory_payload,'soft_adjustments':soft_adjustments}
+            'stamina_guard':guard,'memory_payload':parsed_memory_payload,'soft_adjustments':soft_adjustments,
+            'effective_items':effective_items}
 
 
 def panel_values(engine,text):
@@ -5000,13 +5049,16 @@ def apply_staged(store,engine,stage,body,files,parsed):
         save_store.save_bundle(stage,st_post_t,ly_post_t)
         rr._engine_call(engine.process_item_timers,str(memory_path),str(stage/rr.FILES[1]),action)
         memory=memory_path.read_text(encoding='utf-8')
-        if value['items']:
+        effective_items = parsed.get('effective_items')
+        if effective_items is None:
+            effective_items, _ = _filter_operation_duplicate_items(value['items'], body.get('operation'))
+        if effective_items:
             host=events['host_events'];task=st_post_t.get('tasks') or {}
-            additions=sum(item['entry']['action']=='add' for item in value['items'])
+            additions=sum(item['entry']['action']=='add' for item in effective_items)
             purchases=sum(t.startswith('兑换道具_') for t in host)
             pending_eligible=had_pending_item or bool(task.get('pending_items'))
             if additions>purchases+int(pending_eligible):raise rr.RoundError('新增道具组数超过实际兑换或任务待发资格')
-            for item in value['items']:
+            for item in effective_items:
                 entry=item['entry']
                 if entry['action']=='add' and not purchases and not pending_eligible:
                     raise rr.RoundError('新增道具缺已接受兑换或任务待发资格')

@@ -1968,6 +1968,27 @@ class StoryCompilerTests(unittest.TestCase):
         shop_rule = str(spec_shop['user_context'].get('shop_custom_rule') or '')
         self.assertIn('"pack_qty":1-3', shop_rule)
         self.assertIn('"system_effect"', shop_rule)
+        self.assertIn('items严禁重复consume/archive', s2_sys)
+
+    def test_batch_item_actions_injects_transfer_gift_rule(self):
+        projection = {'text': '【L1】测试', 'current': None, 'index': [], 'transfers': {}, 'limits': {'round_chars': 600}}
+        batch_op = {
+            'code': 'batch_item_actions',
+            'actions': [
+                {'code': 'transfer_item', 'item_id': 'ITEM-007', 'quantity': 1, 'recipient': '沈知韫'},
+                {'code': 'use_item', 'item_id': 'ITEM-004', 'target': '室内氛围'},
+            ],
+        }
+        spec_batch = sc.build_settlement_spec(
+            ROOT, self.state, projection, text='递出药膏并暗中捏碎晶囊', selected=None,
+            resolved_op=batch_op, intent_evidence=None, preview_cost={'kind': 'action', 'before': 100, 'reserved': 2},
+            runtime={'clock': {'day': 1, 'time': '23:40'}, 'memory_round': 1, 'phase': 'ready'},
+            memory_text=self.memory_text, resolution_policy={'category_policy': 'custom'},
+            output_contract={'operation': batch_op, 'handoff': '', 'checks': {}, 'resolution': {}},
+            operation_context={'requested': batch_op},
+        )
+        self.assertIn('transfer_gift_rule', spec_batch['user_context'])
+        self.assertIn('gift_rejected', spec_batch['user_context']['transfer_gift_rule'])
 
 
 if __name__ == '__main__':
