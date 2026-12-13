@@ -26,7 +26,7 @@
 | **声明** | [`Operit2暂停维护声明.md`](Operit2暂停维护声明.md) | **重要维护边界**：暂停 Operit 2 桥接插件新功能同步与日常维护、聚焦 Antigravity Worker 单轨路线的正式声明与开发约束 | **所有开发者与维护代理必读** |
 | **01** | [`01_系统总架构与模块依赖.md`](01_系统总架构与模块依赖.md) | 四端拓扑、软件分层、全仓模块依赖图、五大入口模式矩阵、`dual_stream_v2` 端到端时序图与安全隔离边界 | **所有人必读（入门首篇）** |
 | **02** | [`02_核心引擎与事务存储层.md`](02_核心引擎与事务存储层.md) | `save_store.py` P3 纯 JSON 三轨自包含存档、`RoundStore` 单一写者锁与 2PC WAL、`story_compiler.py` 三区零漂移精编（`Zone 0 < 9,600` 含无痕防 OOC 思考自检门 / `Zone 1` 脱敏切片含永不切片的「不可让渡内核」与 `【仅私密亲密边界】` `< 8,500` / `Zone 2` 指纹去重、公私双轨作用域锁与 `yielding` 分角色台本、只读后台体感刻度、`held_items_guard` 道具静置锁、每轮第二人称「你」`pov_gaze_anchor`、`sensual_pacing_lock` 与 3P/枯涩词/视觉干涸雷达 / `Stage 2 < 12,000` 补盲高阶段 `persona_ooc` / 两级 `guardrail_check()`）、`interaction_runtime.py`（含未请求道具操作防崩自愈清洗）、认证读回执与关系称谓缓存 | 后端 / 引擎 / 事务维护者 |
-| **03** | [`03_数值结算与规则推进体系.md`](03_数值结算与规则推进体系.md) | `story_progression.py` 双态三档体力、9 类登记操作（含 `batch_item_actions` 与多份连用）、10 序幕池与七大零体力 WAL 交易（27 件双轨 `T1~T4` 商城 + **AI 无感道具融合**与改名 + 委托实体化领奖 + 偏好送礼与暗料继承 + 双轨经验被动 `20/50/90/150` 与 4 项宿主专长 + 3/4 次商业杠杆护盾）、活体导演 2.1（83 拍硬保底，含 `CLK_SZY` 3 阶段与 5 条 NPC 自主作为事件）、`injection_core.py` 86 项事件全量数值闭环（双轴张力、暗箱裂痕、五阶监视、生理周期与湿润/临射/5 区开发/珍藏） | 游戏机制 / 规则 / 数值开发者 |
+| **03** | [`03_数值结算与规则推进体系.md`](03_数值结算与规则推进体系.md) | `story_progression.py` 双态三档体力、9 类登记操作（含 `batch_item_actions` 与多份连用）、12 序幕池（5 地全覆盖 + 4 拍心声轨）与九大零体力 WAL 交易（37 件双轨 `T1~T4` 商城 + **AI 无感道具/服装融合定制**与改名 + 委托实体化领奖 + 偏好送礼与暗料继承 + 双轨经验被动 `20/50/90/150` 与 4 项宿主专长 + 3/4 次商业杠杆护盾）、活体导演 2.1（83 拍硬保底，含 `CLK_SZY` 3 阶段与 5 条 NPC 自主作为事件）、`injection_core.py` 86 项事件全量数值闭环（双轴张力、暗箱裂痕、五阶监视、生理周期与湿润/临射/5 区开发/珍藏） | 游戏机制 / 规则 / 数值开发者 |
 | **04** | [`04_后端服务与HTTP_SSE协议参考.md`](04_后端服务与HTTP_SSE协议参考.md) | Flask 入口与双同源/CSRF 安全边界、`_EventHub` + Long-Polling + SSE（`epoch` 重同步）、流式预览与付费预热门禁、全量 **74 个 HTTP 路由**（17 语音 + 42 正式互动/撤回/裁决/交易/AI 融合/旁路 aux/改名/专长/诊断 + 15 实验场景）与 `scene_world.py` 隔离导入 | API / 前后端联调 / Worker 联调开发者 |
 | **05** | [`05_前端剧场与语音引擎架构.md`](05_前端剧场与语音引擎架构.md) | 原生零构建剧场前端（聚焦浮层、无弹窗落笔确认、星盘幕布与偏离裁决、5 步撤回、独立心声 `[T:]` 展现与高欲柔晕、五维属性映射、零数值泄露 `social_insight` 徽标、现值直显结算卡、六大档案中心与沉浸属性手记）、Drama 3 声学全链路、`voice_client.js` 与 `/admin` 声学工坊 | 前端 / UI / 语音引擎开发者 |
 | **06** | [`06_Operit2桥接插件架构.md`](06_Operit2桥接插件架构.md) | **[已暂停维护 · 历史归档]** Operit 2 桥接插件 `local.story.operit_bridge`（冻结于 **v2.3.5**）架构参考，详见 [`Operit2暂停维护声明.md`](Operit2暂停维护声明.md) | 仅历史查阅（非日常开发路径） |
@@ -79,7 +79,7 @@ huan-yi/                                    # 项目根目录（Android: /storag
 ├── voice_manager.html                      # /admin 声学工坊（音色与 A/B 盲测 / ★ 收藏夹 / 参数微调 / ✦ 母带工坊 4 页签）
 ├── scene_chat.html                         # /scene-chat 极简独立实验页
 │
-├── 存档开局随机盲盒.py                      # P3 10 幕精修去剧透序幕池（对齐三女主图文穿搭与定稿世界观、冷壳克制/高张力英文导演词开场白、日常 Option B 校准、房内 present_actors 隔离、差异化首环任务、CLI argparse）
+├── 存档开局随机盲盒.py                      # P3 12 幕差异化去剧透序幕池（5 大地点全覆盖、沈3+苏3+薇3+多人修罗场3、4 拍含 OPENING_THOUGHTS 零滤镜心声、Drama 3 导演词开场白、日常 Option B 校准、房内 present_actors 隔离、差异化首环任务、CLI argparse）
 ├── 存档清理器.py                            # 2PC P3 新档初始化 + .round-runtime/save-slots/ 精简可回档存档槽 + .round-runtime/undo-stack/ 5 步 O(1) 滚动撤回栈（CLI --list-backups/--restore/--scenario）
 ├── agy_story_worker.py                     # 主推 Termux 独立双阶段故事 Worker（Stage 1 隔离目录常驻 `agy` stream-json + 动态 `.agent/rules/*.md` 分片加载；Stage 2 支持本机 `antigravity` 常驻会话或 OpenAI/Gemini/Anthropic 独立副模型 API；内置旁路 `/api/story/worker/aux/*` 承接道具 AI 无感融合及官方只读 `agy usage --json` 异步冷却额度同步；单实例 ext4 锁与取消秒级中断）
 ├── agy_worker_config.example.json          # `agy_story_worker.py` 脱敏配置模板（含 `primary`/`session`/`settlement`/`fusion`，本地实际密钥文件 `agy_worker_config.json` 已由 `.gitignore` 排除）
