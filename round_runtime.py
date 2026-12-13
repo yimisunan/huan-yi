@@ -577,7 +577,7 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
         raise RoundError('resolution.scene_state须为对象或空值')
     allowed_keys = {
         'intimate_active', 'privacy', 'sub_location', 'present_actors',
-        'attire_updates', 'trace_adds', 'inter_heroine_deltas',
+        'attire_updates', 'trace_adds', 'trace_clears', 'inter_heroine_deltas',
         'body_acts', 'host_release', 'keepsake_adds', 'keepsake_updates',
         'shop_adds', 'unlock_secrets', 'gift_rejected', 'npc_moves',
     }
@@ -649,6 +649,19 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
                 clean_ta[who] = kept
         if clean_ta:
             out['trace_adds'] = clean_ta
+    if 'trace_clears' in raw and raw['trace_clears'] not in (None, ''):
+        tc = raw['trace_clears']
+        if not isinstance(tc, dict):
+            raise RoundError('scene_state.trace_clears须为对象')
+        clean_tc = {}
+        for who, arr in tc.items():
+            if who not in ROUND_NPCS or not isinstance(arr, list):
+                continue
+            kept_k = [str(k).strip()[:24] for k in arr[:6] if isinstance(k, str) and str(k).strip()]
+            if kept_k:
+                clean_tc[who] = list(dict.fromkeys(kept_k))
+        if clean_tc:
+            out['trace_clears'] = clean_tc
     if 'inter_heroine_deltas' in raw and raw['inter_heroine_deltas'] not in (None, ''):
         ih = raw['inter_heroine_deltas']
         if not isinstance(ih, dict):

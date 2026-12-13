@@ -5184,6 +5184,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             location_changed=moved_now,
             category=value.get('category','A'),
             prose_text=prose_joined,
+            player_input=str(body.get('input') or body.get('action') or ''),
             clock_str=_clock_label({'clock':parsed['clock']}),
             location=player_loc_now,
             elapsed_hours=hours,
@@ -5192,6 +5193,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             body_acts=resolved_body_acts,
             charm_gained_this_turn=charm_gained_now,
             physiology_map=engine.physiology_cycle_info((runtime.get('clock') or {}).get('day', 1)) if hasattr(engine, 'physiology_cycle_info') else None,
+            calc_notes_out=ev_calc_notes,
         )
         if parsed['sleep']['kind']=='overnight' or moved_now:
             st_final.setdefault('mechanics',{})['charm_scene_used']=False

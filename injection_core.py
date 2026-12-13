@@ -5603,7 +5603,20 @@ def apply_interaction_operation(operation, *, clock_str=''):
     raise ValueError('不支持的正式互动操作')
 
 
-_WASH_OFF_TRACE_KINDS = frozenset({'潮红', '腿软潮红', '汗息', '衣领凌乱', '极敏余韵', '体液残留', '水痕', '香气混杂'})
+_WASH_OFF_TRACE_KINDS = frozenset({'潮红', '腿软潮红', '汗息', '衣领凌乱', '衣衫凌乱', '衣着凌乱', '发丝凌乱', '头发凌乱', '妆容微乱', '裙摆凌乱', '极敏余韵', '体液残留', '水痕', '湿润水痕', '香气混杂'})
+_TIDY_TRACE_KINDS = frozenset({'衣领凌乱', '衣衫凌乱', '衣着凌乱', '发丝凌乱', '头发凌乱', '妆容微乱', '裙摆凌乱'})
+_ATTIRE_TIDY_RE = re.compile(
+    r'整理[^\n。！？]{0,8}(?:衣|领|裙|衫|服|袖|肩带|着装|衣襟|衣摆|发丝|头发)|'
+    r'(?:拉平|拉好|拉齐|拉正|拉上|拉拢|抚平|理平|理好|理顺|拢好|遮好)[^\n。！？]{0,8}(?:衣|领|裙|衫|服|袖|肩带|衣襟|睡裙|浴袍|开衫|发丝|头发)|'
+    r'(?:扣好|扣上|扣齐|系好|系上|拉上拉链)[^\n。！？]{0,8}(?:扣|纽扣|衬衫|腰带|衣带|丝带|衣领|裙)|'
+    r'换(?:上|了|好|身|件|回)[^\n。！？]{0,10}(?:衣|裙|睡衣|睡裙|家居服|礼服|衬衫|干净|套)|'
+    r'穿(?:好|回|上|齐|妥)[^\n。！？]{0,8}(?:衣|裙|裤|衫|服|内衣|睡衣|睡裙|外衣|外套)|'
+    r'穿戴整齐|整理妥当|收拾妥当|衣冠整洁|把衣服穿好|把衣领理平|帮她(?:整理|换衣|穿好|扣好|拉好)'
+)
+_WASH_CLEAN_RE = re.compile(
+    r'洗澡|沐浴|淋浴|冲洗|冲了个澡|洗了个澡|洗漱|擦净|擦干|擦拭干净|湿巾擦|热毛巾擦|擦去[^\n。！？]{0,6}(?:汗|湿|水|痕|液)|洗去[^\n。！？]{0,6}(?:汗|湿|味|黏)'
+)
+_NEW_UNDRESS_RE = re.compile(r'脱衣|脱掉|褪下|褪去|扒开|扯开|扯破|撕破|撕裂|剥光')
 
 
 def _alloc_keepsake_id(intl):
@@ -5620,10 +5633,10 @@ def _alloc_keepsake_id(intl):
 
 def advance_intimate_state(state, events, *, scene_state=None, active_cast=None, building_cast=None,
                            sleep_kind='none', location_changed=False, category='A', host_charm=None,
-                           prose_text='', clock_str='', location='', elapsed_hours=0,
+                           prose_text='', player_input='', clock_str='', location='', elapsed_hours=0,
                            operation=None, vigor_costs=None, body_acts=None,
                            charm_gained_this_turn=False,
-                           physiology_map=None):
+                           physiology_map=None, calc_notes_out=None):
     """Deterministically advance save_state['intimate'] (privacy/stealth/attire/traces/inter_heroine/host_phys/body_dev/keepsakes/session beats & device risk)."""
     intl = state.setdefault('intimate', save_store.default_intimate())
     hp = intl.setdefault('host_phys', save_store.default_host_phys())
@@ -5698,6 +5711,13 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         intl['privacy'] = 'open_public'
         intl['sub_location'] = ''
         intl['present_actors'] = []
+        for hname in save_store.HEROINES:
+            att = intl.setdefault('attire', {}).setdefault(hname, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
+            if att.get('state') in ('disheveled', 'half_undressed', 'nude'):
+                att['state'] = 'neat'
+            tr_arr = (intl.get('traces') or {}).get(hname) or []
+            if tr_arr:
+                intl['traces'][hname] = [t for t in tr_arr if str((t or {}).get('kind') or '') not in _TIDY_TRACE_KINDS]
 
     # 3. 依据本轮事件判定亲密进行态、宿主释放、肾上腺素与自动身体余韵痕迹
     intimate_shame_tags = {_event_tag('SHAME_02'), _event_tag('SHAME_03'), _event_tag('SHAME_04'), _event_tag('SHAME_06'), _event_tag('SHAME_07')}
@@ -5789,6 +5809,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         cleaned_pa = [a for a in ss['present_actors'] if isinstance(a, str) and (not valid_pool or a in valid_pool)]
         if cleaned_pa or not valid_pool:
             intl['present_actors'] = list(dict.fromkeys(cleaned_pa))
+    neat_restored_heroines = set()
+    washed_heroines = set()
+    explicit_non_neat_heroines = set()
     if isinstance(ss.get('attire_updates'), dict):
         for hname, patch in ss['attire_updates'].items():
             if hname not in save_store.HEROINES or not isinstance(patch, dict):
@@ -5798,6 +5821,68 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 att['outfit'] = patch['outfit'].strip()[:64]
             if patch.get('state') in save_store.ATTIRE_STATES:
                 att['state'] = patch['state']
+                if patch['state'] == 'neat':
+                    neat_restored_heroines.add(hname)
+                else:
+                    explicit_non_neat_heroines.add(hname)
+    if isinstance(ss.get('trace_clears'), dict):
+        for hname, kinds in ss['trace_clears'].items():
+            if hname not in save_store.HEROINES or not isinstance(kinds, list):
+                continue
+            clear_set = {str(k or '').strip() for k in kinds if str(k or '').strip()}
+            if clear_set:
+                arr = (intl.get('traces') or {}).get(hname) or []
+                intl.setdefault('traces', {})[hname] = [
+                    t for t in arr if str((t or {}).get('kind') or '').strip() not in clear_set
+                ]
+    # 4.2 确定性整理衣着 / 换衣 / 擦洗沐浴兜底（防止副模型漏填 attire_updates=neat 导致衣着凌乱与发丝/衣领痕迹卡死）
+    tidy_probe = '\n'.join(part for part in (str(player_input or ''), str(prose_text or '')) if part)
+    tidy_hit = bool(tidy_probe and _ATTIRE_TIDY_RE.search(tidy_probe))
+    wash_hit = bool(tidy_probe and _WASH_CLEAN_RE.search(tidy_probe))
+    fresh_undress = bool((has_deep_intimate or has_heavy_sex) and prose_text and _NEW_UNDRESS_RE.search(prose_text))
+    if (tidy_hit or wash_hit or neat_restored_heroines) and sleep_kind != 'overnight':
+        room_heroines = [h for h in (active_cast or intl.get('present_actors') or ()) if h in save_store.HEROINES]
+        if not room_heroines:
+            room_heroines = [h for h in (building_cast or ()) if h in save_store.HEROINES]
+        named_in_tidy = [h for h in room_heroines if h in tidy_probe]
+        target_pool = named_in_tidy if (len(room_heroines) > 1 and named_in_tidy) else room_heroines
+        for hname in target_pool:
+            att = intl.setdefault('attire', {}).setdefault(hname, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
+            old_st = str(att.get('state') or 'neat')
+            if wash_hit and hname not in explicit_non_neat_heroines and not fresh_undress:
+                washed_heroines.add(hname)
+                if old_st in ('wet', 'disheveled', 'half_undressed', 'nude'):
+                    att['state'] = 'neat'
+                    neat_restored_heroines.add(hname)
+                    _append_calc_note(
+                        calc_notes_out, 'attire', hname,
+                        f"{hname} 洗漱/擦净恢复衣着：{save_store.ATTIRE_LABELS.get(old_st, old_st)} → 衣着整洁",
+                        'positive',
+                    )
+            elif tidy_hit and hname not in explicit_non_neat_heroines and not fresh_undress:
+                if old_st != 'neat':
+                    att['state'] = 'neat'
+                    neat_restored_heroines.add(hname)
+                    _append_calc_note(
+                        calc_notes_out, 'attire', hname,
+                        f"{hname} 已整理/更换衣物：{save_store.ATTIRE_LABELS.get(old_st, old_st)} → 衣着整洁",
+                        'positive',
+                    )
+                else:
+                    neat_restored_heroines.add(hname)
+        for hname in (neat_restored_heroines | washed_heroines):
+            arr = (intl.get('traces') or {}).get(hname) or []
+            if not arr:
+                continue
+            drop_kinds = _WASH_OFF_TRACE_KINDS if hname in washed_heroines else _TIDY_TRACE_KINDS
+            removed_k = [str(t.get('kind') or '') for t in arr if str((t or {}).get('kind') or '') in drop_kinds]
+            if removed_k:
+                intl['traces'][hname] = [t for t in arr if str((t or {}).get('kind') or '') not in drop_kinds]
+                _append_calc_note(
+                    calc_notes_out, 'attire', hname,
+                    f"{hname} 同步清除可整理痕迹：{'、'.join(dict.fromkeys(removed_k))}",
+                    'info',
+                )
     if isinstance(ss.get('trace_adds'), dict):
         for hname, items in ss['trace_adds'].items():
             if hname not in save_store.HEROINES or not isinstance(items, list):
@@ -5972,7 +6057,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             p_raw = phys_info.get(hname)
             p_phase = str(p_raw.get('phase') if isinstance(p_raw, dict) else (p_raw or ''))
             fertile_mult = 1.25 if any(k in p_phase for k in ('危险', '排卵')) else 1.0
-            if in_room and (intl.get('scene_active') or triggered_intimate or h_acts or h_ds_active or sens_buff_lv >= 2):
+            if hname in washed_heroines:
+                cur_w = 20 if has_fluid_lock else 0
+            elif in_room and (intl.get('scene_active') or triggered_intimate or h_acts or h_ds_active or sens_buff_lv >= 2):
                 w_gain = 0
                 if h_des_now >= 25:
                     w_gain += max(3, int((h_des_now - 20) * 0.22))
@@ -5990,18 +6077,22 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     w_gain += 22
                 pas_h_w = int((re.search(r'(\d+)', str(h_pan.get('被动', '0'))) or [0, 0])[1])
                 w_gain = int(round(w_gain * fertile_mult * (1.25 if pas_h_w >= 3 else 1.0)))
-                cur_w = min(100, cur_w + w_gain)
-                if has_fluid_lock:
-                    cur_w = max(cur_w, 35)
-                if cur_w >= 70:
+                if hname in neat_restored_heroines and not (has_deep_intimate or has_heavy_sex or hname in climax_h_set or 'core' in h_acts):
+                    floor_w = 35 if has_fluid_lock else 0
+                    cur_w = max(floor_w, min(64, cur_w - 25))
+                else:
+                    cur_w = min(100, cur_w + w_gain)
+                    if has_fluid_lock:
+                        cur_w = max(cur_w, 35)
+                if cur_w >= 70 and hname not in neat_restored_heroines:
                     att_slot = attire_map.setdefault(hname, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
                     if att_slot.get('state') in ('neat', 'disheveled', ''):
                         att_slot['state'] = 'wet'
-                if cur_w >= 75:
+                if cur_w >= 75 and hname not in neat_restored_heroines:
                     _upsert_trace(hname, '湿润水痕', '贴身衣物与大腿内侧明显洇湿拉丝', 3, visible=False)
             elif not intl.get('scene_active') and not triggered_intimate and not h_acts and not h_ds_active:
                 floor_w = 20 if has_fluid_lock else 0
-                cur_w = max(floor_w, cur_w - 15)
+                cur_w = max(floor_w, cur_w - (30 if hname in neat_restored_heroines else 15))
         wet_map[hname] = cur_w
         if hname in in_room_set and cur_w > onstage_max_wet:
             onstage_max_wet = cur_w
