@@ -13399,23 +13399,32 @@ html[data-stage-motion="off"] .gal-tag-aura-dot {
   pointer-events: none;
 }
 
-/* --- 16.2 Bespoke Diamond-Cut Bronze Seals & Three-Tier Choice Plaques --- */
+/* --- 16.2 Bespoke Diamond-Cut Bronze Seals & Compact 2-Row Choice Plaques --- */
+.settlement-ribbon-left {
+  padding-right: 12px;
+  mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 14px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 14px), transparent 100%);
+}
+
 .decision-deck {
-  margin: 2px 0 8px;
+  margin: 0 0 6px;
+}
+html[data-stage-mode="stream"] body.mode-decision #composer {
+  max-height: 56dvh;
 }
 .decision-header {
-  gap: 5px;
-  margin-bottom: 9px;
+  gap: 3px;
+  margin-bottom: 6px;
 }
 .decision-eyebrow-label {
   font: 600 10px/1 var(--font-serif);
-  letter-spacing: 2.6px;
+  letter-spacing: 2.4px;
   color: var(--gold);
   opacity: 0.86;
 }
 .decision-header h2 {
-  font: 600 14.8px/1.5 var(--font-serif);
-  letter-spacing: 0.45px;
+  font: 600 14.2px/1.44 var(--font-serif);
+  letter-spacing: 0.4px;
   text-wrap: balance;
 }
 .deck-peek-btn {
@@ -13428,10 +13437,11 @@ html[data-stage-motion="off"] .gal-tag-aura-dot {
   transform: scale(0.95);
 }
 
-.choice-stack {
+.choice-stack,
+html[data-theme="neon"] .choice-stack {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 8px;
+  gap: 6px;
 }
 @media (min-width: 860px) {
   .choice-stack,
@@ -13441,22 +13451,26 @@ html[data-stage-motion="off"] .gal-tag-aura-dot {
   }
 }
 
-/* Unified Bespoke Lacquer Choice Plaque Across All 3 Themes */
+/* Unified Compact 2-Row × 3-Col Choice Plaque Across All 3 Themes
+   Row 1: [◆ Seal (24px)]  [Label · Resonance (1fr)]  [Edit  Cost (auto)]
+   Row 2: [Full-width option prose spanning 1 / -1 — zero hollow voids!] */
 .story-option,
 html[data-theme="neon"] .story-option {
   position: relative;
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) auto;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
   align-items: center;
-  gap: 10px;
-  padding: 10px 11px 10px 12px;
-  min-height: 54px;
+  column-gap: 8px;
+  row-gap: 5px;
+  padding: 8px 11px 9px;
+  min-height: 0;
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--opt-accent, var(--gold)) 26%, var(--line));
   border-left: 1px solid color-mix(in srgb, var(--opt-accent, var(--gold)) 34%, var(--line));
   background: linear-gradient(156deg, rgba(31, 26, 21, 0.96) 0%, rgba(19, 16, 13, 0.98) 100%);
   box-shadow:
-    0 5px 16px rgba(0, 0, 0, 0.34),
+    0 4px 14px rgba(0, 0, 0, 0.32),
     inset 0 1px 0 rgba(255, 246, 228, 0.08);
   overflow: hidden;
   isolation: isolate;
@@ -13466,6 +13480,10 @@ html[data-theme="neon"] .story-option {
     border-color 0.2s ease,
     box-shadow 0.22s ease,
     background-color 0.22s ease;
+}
+.story-option .option-body,
+html[data-theme="neon"] .story-option .option-body {
+  display: contents;
 }
 
 /* Neon Velvet-Lacquer Choice Surfaces */
@@ -13565,20 +13583,22 @@ html[data-theme="ivory"] .story-option[data-option="C"] {
   z-index: 1;
 }
 
-/* Restore & Craft Diamond-Cut Bronze Signet Seal (A / B / C) Across ALL 3 Themes */
+/* Restore & Craft Compact Diamond-Cut Bronze Signet Seal (A / B / C) Across ALL 3 Themes */
 .story-option .option-seal,
 html[data-theme="neon"] .story-option .option-seal {
+  grid-column: 1;
+  grid-row: 1;
   position: relative;
   display: grid !important;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 24px;
+  height: 24px;
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
   color: var(--opt-accent, var(--gold-bright));
-  font: 700 13.5px/1 var(--font-serif);
+  font: 700 11px/1 var(--font-serif);
   letter-spacing: 0;
   flex: none;
   transition: transform 0.2s var(--ease-out), color 0.18s ease;
@@ -13586,26 +13606,26 @@ html[data-theme="neon"] .story-option .option-seal {
 .story-option .option-seal::before {
   content: "";
   position: absolute;
-  inset: 4px;
-  border-radius: 5px;
+  inset: 3px;
+  border-radius: 4px;
   transform: rotate(45deg);
-  border: 1.25px solid color-mix(in srgb, var(--opt-accent, var(--gold)) 72%, transparent);
+  border: 1.2px solid color-mix(in srgb, var(--opt-accent, var(--gold)) 74%, transparent);
   background: linear-gradient(
     145deg,
-    color-mix(in srgb, var(--opt-accent, var(--gold)) 16%, rgba(18, 14, 24, 0.9)),
-    rgba(10, 8, 14, 0.92)
+    color-mix(in srgb, var(--opt-accent, var(--gold)) 18%, rgba(18, 14, 24, 0.92)),
+    rgba(10, 8, 14, 0.94)
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 248, 236, 0.18),
-    0 2px 8px rgba(0, 0, 0, 0.34);
+    0 2px 6px rgba(0, 0, 0, 0.32);
   z-index: -1;
   transition: transform 0.24s var(--ease-out), background 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease;
 }
 .story-option .option-seal::after {
   content: "";
   position: absolute;
-  inset: 7px;
-  border-radius: 3px;
+  inset: 5.5px;
+  border-radius: 2px;
   transform: rotate(45deg);
   border: 1px solid color-mix(in srgb, var(--opt-accent, var(--gold)) 28%, transparent);
   z-index: -1;
@@ -13613,12 +13633,44 @@ html[data-theme="neon"] .story-option .option-seal {
 }
 html[data-theme="ivory"] .story-option .option-seal::before {
   background: linear-gradient(145deg, #fffdf9, #efe4d2);
-  box-shadow: inset 0 1px 0 #ffffff, 0 2px 6px rgba(42, 32, 18, 0.12);
+  box-shadow: inset 0 1px 0 #ffffff, 0 2px 5px rgba(42, 32, 18, 0.12);
 }
 
-/* Fix Neon Option Header & Cost Positioning Inside Unified 3-Col Grid */
+/* Explicit Row 1 / Row 2 Grid Placement Across ALL 3 Themes (Eliminates Vertical Cramming) */
+.story-option .option-head,
 html[data-theme="neon"] .story-option .option-head {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 5px;
+  min-width: 0;
   padding-right: 0;
+  margin-bottom: 0;
+  line-height: 1.28;
+}
+.story-option .option-aside,
+html[data-theme="neon"] .story-option .option-aside {
+  grid-column: 3;
+  grid-row: 1;
+  position: static;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  width: auto;
+  margin-top: 0;
+  flex: none;
+}
+.story-option .option-text,
+html[data-theme="neon"] .story-option .option-text {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  padding: 0 2px;
+  font: 400 13.4px/1.46 var(--font-sans);
+  letter-spacing: 0.1px;
 }
 html[data-theme="neon"] .story-option .option-cost {
   position: static;
@@ -13628,22 +13680,26 @@ html[data-theme="neon"] .story-option .option-cost {
   border: 1px solid color-mix(in srgb, var(--opt-accent, var(--gold)) 28%, rgba(255, 224, 236, 0.14));
 }
 .story-option .option-cost {
-  padding: 2px 7px;
+  min-height: 22px;
+  padding: 1px 6px;
   border-radius: 6px;
   font-size: 10.5px;
 }
 .story-option .option-label {
   font: 600 10.5px/1.2 var(--font-serif);
-  letter-spacing: 0.9px;
+  letter-spacing: 0.7px;
   color: var(--opt-accent, var(--gold));
+  white-space: nowrap;
 }
-.story-option .option-text {
-  font: 400 13.8px/1.5 var(--font-sans);
-  letter-spacing: 0.1px;
+.story-option .option-resonance-badge {
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .story-option .option-edit-btn {
-  min-height: 24px;
-  padding: 2px 7px;
+  min-height: 22px;
+  padding: 1px 6px;
   border-radius: 6px;
   border-color: color-mix(in srgb, var(--opt-accent, var(--gold)) 24%, var(--line));
   background: rgba(255, 255, 255, 0.03);
@@ -13701,15 +13757,24 @@ html[data-theme="ivory"] .story-option.is-armed .option-seal {
 @media (min-width: 860px) {
   .story-option,
   html[data-theme="neon"] .story-option {
-    grid-template-columns: 34px minmax(0, 1fr);
+    grid-template-columns: 28px minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
     align-items: start;
-    padding: 12px 13px;
+    row-gap: 7px;
+    padding: 11px 12px;
   }
-  .story-option .option-aside {
+  .story-option .option-head,
+  html[data-theme="neon"] .story-option .option-head {
+    align-self: center;
+  }
+  .story-option .option-aside,
+  html[data-theme="neon"] .story-option .option-aside {
     grid-column: 1 / -1;
+    grid-row: 3;
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
+    width: 100%;
     padding-top: 6px;
     margin-top: 2px;
     border-top: 1px dashed color-mix(in srgb, var(--opt-accent, var(--gold)) 22%, transparent);
@@ -13720,21 +13785,22 @@ html[data-theme="ivory"] .story-option.is-armed .option-seal {
 @media (max-width: 390px) {
   .story-option,
   html[data-theme="neon"] .story-option {
-    grid-template-columns: 32px minmax(0, 1fr) auto;
-    gap: 8px;
-    padding: 9px 9px 9px 10px;
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    column-gap: 7px;
+    row-gap: 4px;
+    padding: 8px 9px 9px;
   }
   .story-option .option-seal,
   html[data-theme="neon"] .story-option .option-seal {
-    width: 30px;
-    height: 30px;
-    font-size: 12.5px;
+    width: 22px;
+    height: 22px;
+    font-size: 10.5px;
   }
   .story-option .option-seal::before {
-    inset: 3px;
+    inset: 2.5px;
   }
   .story-option .option-seal::after {
-    inset: 6px;
+    inset: 5px;
   }
 }
 html[data-font="large"] .story-option .option-text {
