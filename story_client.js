@@ -190,7 +190,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   let cache = { epoch: '', draft: '', pending: null, voice: true };
-  let prefs = { theme: 'neon', stageMode: 'galgame', font: 'normal', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', insightThoughts: true, confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, charGreetings: true, charGreetingVolume: 0.9, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
+  let prefs = { theme: 'neon', stageMode: 'galgame', font: 'normal', textReveal: 'soft', galTelemetry: 'compact', stageMotion: 'on', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', insightThoughts: true, confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, charGreetings: true, charGreetingVolume: 0.9, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
   let galgameAttachedThoughts = [];
   let lastViewportMobile = null;
   let activeGalBuffId = '';
@@ -198,7 +198,14 @@
   let seenGalBuffIds = new Set();
   let galBuffCacheItems = [];
   let lastGalFocalId = '';
+  let lastGalFocalText = '';
   let lastGalScrollAt = 0;
+  let lastGalGestureAt = 0;
+  let galHeroLoadSeq = 0;
+  let galHeroPrevTimer = null;
+  let galTwRaf = 0;
+  let galTwState = null;
+  const numTweenRafs = typeof WeakMap === 'function' ? new WeakMap() : null;
   let snapshot = null, online = false, posting = false, polling = false, progressing = false;
   let storageOK = true, error = '', missing = false, mismatch = false;
   let portraitName = '', signature = '', worldSignature = '', lastSpeaker = '', backdropTarget = '';
@@ -716,6 +723,9 @@
       prefs.stageMode = 'galgame';
     }
     if (p.font === 'normal' || p.font === 'large') prefs.font = p.font;
+    if (p.textReveal === 'soft' || p.textReveal === 'instant') prefs.textReveal = p.textReveal;
+    if (p.galTelemetry === 'compact' || p.galTelemetry === 'full') prefs.galTelemetry = p.galTelemetry;
+    if (p.stageMotion === 'on' || p.stageMotion === 'off') prefs.stageMotion = p.stageMotion;
     if (typeof p.haptics === 'boolean') prefs.haptics = p.haptics;
     if (typeof p.backdrop === 'boolean') prefs.backdrop = p.backdrop;
     if (typeof p.cinemaPlates === 'boolean') prefs.cinemaPlates = p.cinemaPlates;
@@ -752,6 +762,10 @@
     document.documentElement.dataset.theme = prefs.theme;
     document.documentElement.dataset.stageMode = prefs.stageMode || 'galgame';
     document.documentElement.dataset.font = prefs.font;
+    document.documentElement.dataset.textReveal = prefs.textReveal === 'instant' ? 'instant' : 'soft';
+    document.documentElement.dataset.galTelemetry = prefs.galTelemetry === 'full' ? 'full' : 'compact';
+    document.documentElement.dataset.stageMotion = prefs.stageMotion === 'off' ? 'off' : 'on';
+    if (prefs.textReveal === 'instant' && typeof finishGalTypewriter === 'function') finishGalTypewriter();
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', prefs.theme === 'ivory' ? '#f4efe6' : (prefs.theme === 'neon' ? '#07060d' : '#0c0a09'));
@@ -3648,9 +3662,186 @@
     }
   }
 
+  function animateNumberText(el, targetVal, suffix = '') {
+    if (!el) return;
+    const target = Math.round(Number(targetVal));
+    if (!Number.isFinite(target)) {
+      el.textContent = '--';
+      return;
+    }
+    const finalTxt = String(target) + suffix;
+    if (reducedMotion() || prefs.stageMotion === 'off'
+      || typeof requestAnimationFrame !== 'function'
+      || typeof performance === 'undefined') {
+      el.textContent = finalTxt;
+      return;
+    }
+    const rawCur = String(el.textContent || '').replace(/[^\d-]/g, '');
+    const from = rawCur ? parseInt(rawCur, 10) : NaN;
+    if (!Number.isFinite(from) || from === target) {
+      el.textContent = finalTxt;
+      return;
+    }
+    if (numTweenRafs && numTweenRafs.has(el) && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(numTweenRafs.get(el));
+    }
+    const duration = Math.min(360, Math.max(180, Math.abs(target - from) * 14));
+    const startAt = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - startAt) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const val = Math.round(from + (target - from) * eased);
+      el.textContent = String(val) + suffix;
+      if (t < 1) {
+        const id = requestAnimationFrame(step);
+        if (numTweenRafs) numTweenRafs.set(el, id);
+      } else {
+        el.textContent = finalTxt;
+        if (numTweenRafs) numTweenRafs.delete(el);
+      }
+    };
+    const id = requestAnimationFrame(step);
+    if (numTweenRafs) numTweenRafs.set(el, id);
+  }
+
+  function collectRevealTextNodes(root) {
+    const out = [];
+    const walk = (n) => {
+      if (!n) return;
+      if (n.nodeType === 3) {
+        const v = String(n.nodeValue || '');
+        if (v.length > 0) out.push({ node: n, full: v });
+        return;
+      }
+      if (n.nodeType === 1) {
+        const cl = n.classList;
+        if (cl && (cl.contains('subtext-rt') || cl.contains('sr-only') || cl.contains('thought-locked-trace'))) return;
+      }
+      const kids = n.childNodes;
+      if (!kids || !kids.length) return;
+      for (let i = 0; i < kids.length; i += 1) walk(kids[i]);
+    };
+    walk(root);
+    return out;
+  }
+
+  function isGalTypewriting() {
+    return Boolean(galTwState && galTwState.active);
+  }
+
+  function finishGalTypewriter() {
+    if (galTwRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(galTwRaf);
+    }
+    galTwRaf = 0;
+    const st = galTwState;
+    galTwState = null;
+    if (!st) return false;
+    for (const seg of st.nodes) {
+      try { seg.node.nodeValue = seg.full; } catch (_) {}
+    }
+    if (st.msgEl) st.msgEl.classList.remove('is-typewriting');
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(syncGalMessagesScrollState);
+    }
+    return true;
+  }
+
+  function startGalTypewriter(msgEl) {
+    finishGalTypewriter();
+    if (!msgEl || !isGalgameMobileActive() || prefs.textReveal === 'instant' || reducedMotion()) return false;
+    if (typeof requestAnimationFrame !== 'function' || typeof performance === 'undefined') return false;
+    const vw = typeof window !== 'undefined' ? Number(window.innerWidth || 0) : 0;
+    if (!(vw > 0 && vw < 860)) return false;
+    const textEl = msgEl.querySelector('.text');
+    if (!textEl) return false;
+    const nodes = collectRevealTextNodes(textEl);
+    let totalLen = 0;
+    for (const seg of nodes) totalLen += seg.full.length;
+    if (totalLen < 2) return false;
+
+    for (const seg of nodes) seg.node.nodeValue = '';
+    msgEl.classList.add('is-typewriting');
+    const baseMs = totalLen > 100 ? Math.max(12, Math.round(2600 / totalLen)) : 25;
+    const state = {
+      active: true,
+      msgEl,
+      nodes,
+      totalLen,
+      shown: 0,
+      baseMs,
+      lastTs: performance.now(),
+      carryMs: 0,
+      pauseUntil: 0,
+    };
+    galTwState = state;
+
+    const applyProgress = (count) => {
+      let rem = count;
+      let lastChar = '';
+      for (const seg of state.nodes) {
+        const len = seg.full.length;
+        if (rem >= len) {
+          if (seg.node.nodeValue !== seg.full) seg.node.nodeValue = seg.full;
+          rem -= len;
+          if (len > 0) lastChar = seg.full[len - 1];
+        } else if (rem > 0) {
+          const slice = seg.full.slice(0, rem);
+          seg.node.nodeValue = slice;
+          lastChar = slice[slice.length - 1] || '';
+          rem = 0;
+        } else if (seg.node.nodeValue !== '') {
+          seg.node.nodeValue = '';
+        }
+      }
+      return lastChar;
+    };
+
+    const tick = (now) => {
+      if (galTwState !== state || !state.active) return;
+      if (now < state.pauseUntil) {
+        state.lastTs = now;
+        galTwRaf = requestAnimationFrame(tick);
+        return;
+      }
+      const dt = Math.min(80, Math.max(0, now - state.lastTs));
+      state.lastTs = now;
+      state.carryMs += dt;
+      const stepChars = Math.floor(state.carryMs / state.baseMs);
+      if (stepChars > 0) {
+        state.carryMs -= stepChars * state.baseMs;
+        state.shown = Math.min(state.totalLen, state.shown + stepChars);
+        const ch = applyProgress(state.shown);
+        if (state.shown >= state.totalLen) {
+          finishGalTypewriter();
+          return;
+        }
+        if (/[。！？…—]/.test(ch)) state.pauseUntil = now + 85;
+        else if (/[，、；：]/.test(ch)) state.pauseUntil = now + 38;
+      }
+      galTwRaf = requestAnimationFrame(tick);
+    };
+    galTwRaf = requestAnimationFrame(tick);
+    return true;
+  }
+
+  function spawnGalGhostExit(msgBox, prevText) {
+    if (!msgBox || !prevText || reducedMotion() || prefs.stageMotion === 'off') return;
+    const vw = typeof window !== 'undefined' ? Number(window.innerWidth || 0) : 0;
+    if (!(vw > 0 && vw < 860)) return;
+    msgBox.querySelectorAll(':scope > .gal-ghost-exit').forEach(el => el.remove());
+    const clean = String(prevText).replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const ghost = node('div', 'gal-ghost-exit', clean.length > 68 ? (clean.slice(0, 68) + '…') : clean);
+    ghost.setAttribute('aria-hidden', 'true');
+    msgBox.append(ghost);
+    setTimeout(() => { try { ghost.remove(); } catch (_) {} }, 230);
+  }
+
   function applyGalgameFocalState() {
     const msgBox = $('messages');
     if (!msgBox) {
+      finishGalTypewriter();
       galgameAttachedThoughts = [];
       seenGalBuffIds.clear();
       galBuffRailExpanded = false;
@@ -3665,6 +3856,7 @@
       el.classList?.remove('is-gal-current', 'is-gal-prev');
     }
     if (!isGal) {
+      finishGalTypewriter();
       galgameAttachedThoughts = [];
       seenGalBuffIds.clear();
       galBuffRailExpanded = false;
@@ -3674,6 +3866,7 @@
     }
     const msgs = children.filter(el => el?.classList?.contains('msg'));
     if (!msgs.length) {
+      finishGalTypewriter();
       galgameAttachedThoughts = [];
       seenGalBuffIds.clear();
       galBuffRailExpanded = false;
@@ -3708,14 +3901,24 @@
     if (isGalMobile) {
       const curId = cur.id || (String(curIdx) + ':' + (cur.textContent || '').slice(0, 24));
       if (curId !== lastGalFocalId) {
+        const prevText = lastGalFocalId ? lastGalFocalText : '';
         lastGalFocalId = curId;
         closeThoughtPopover({ stopAudio: true });
         msgBox.scrollTop = 0;
         if ($('stream')) $('stream').scrollTop = 0;
+        finishGalTypewriter();
+        const curTextNow = (cur.querySelector('.text')?.textContent || '').trim();
+        lastGalFocalText = curTextNow;
+        if (prevText) spawnGalGhostExit(msgBox, prevText);
+        if (!canDecide() || hasPreviewNodes()) {
+          startGalTypewriter(cur);
+        }
       }
       requestAnimationFrame(syncGalMessagesScrollState);
     } else {
+      finishGalTypewriter();
       lastGalFocalId = '';
+      lastGalFocalText = '';
       closeThoughtPopover({ stopAudio: true });
       msgBox.classList.remove('has-more-below', 'has-thought-below');
     }
@@ -3760,6 +3963,7 @@
     stage.classList.toggle('is-expanded', galgameExpanded);
 
     const heroImg = $('galgameHeroImg');
+    const heroImgPrev = $('galgameHeroImgPrev');
     const heroBg = $('galgameHeroBg');
     const emptyCrest = $('galgameEmptyCrest');
     const outfitsEl = $('galgameOutfits');
@@ -3784,25 +3988,87 @@
     if (targetSrc) {
       if (galgameHeroSrc !== targetSrc) {
         galgameHeroSrc = targetSrc;
-        heroImg.classList.remove('is-loaded');
-        heroImg.onload = () => heroImg.classList.add('is-loaded');
-        heroImg.onerror = () => {
+        const loadToken = ++galHeroLoadSeq;
+        const hadPrev = Boolean(heroImgPrev && heroImg.classList.contains('is-loaded') && heroImg.getAttribute('src'));
+        if (hadPrev) {
+          if (galHeroPrevTimer) { clearTimeout(galHeroPrevTimer); galHeroPrevTimer = null; }
+          heroImgPrev.src = heroImg.src;
+          heroImgPrev.style.objectPosition = heroImg.style.objectPosition || '50% 8%';
+          heroImgPrev.classList.toggle('is-scene-still', heroImg.classList.contains('is-scene-still'));
+          heroImgPrev.classList.remove('is-leaving');
+          heroImgPrev.classList.add('is-holding');
+        }
+        const commitFront = () => {
+          if (loadToken !== galHeroLoadSeq) return;
           heroImg.classList.remove('is-loaded');
-          if (emptyCrest) emptyCrest.hidden = false;
+          heroImg.style.objectPosition = targetPos;
+          heroImg.classList.toggle('is-scene-still', !isPortrait);
+          heroImg.src = targetSrc;
+          if (heroBg) heroBg.src = targetSrc;
+          const reveal = () => {
+            if (loadToken !== galHeroLoadSeq) return;
+            heroImg.classList.add('is-loaded');
+            if (hadPrev && heroImgPrev) {
+              heroImgPrev.classList.remove('is-holding');
+              heroImgPrev.classList.add('is-leaving');
+              galHeroPrevTimer = setTimeout(() => {
+                heroImgPrev.classList.remove('is-leaving', 'is-holding');
+                galHeroPrevTimer = null;
+              }, 540);
+            }
+          };
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => requestAnimationFrame(reveal));
+          } else {
+            reveal();
+          }
         };
-        heroImg.src = targetSrc;
-        heroBg.src = targetSrc;
-      } else if (heroImg.complete && heroImg.naturalWidth) {
-        heroImg.classList.add('is-loaded');
+        if (typeof Image === 'function') {
+          const preloader = new Image();
+          preloader.decoding = 'async';
+          preloader.onload = () => {
+            if (typeof preloader.decode === 'function') {
+              preloader.decode().then(commitFront, commitFront);
+            } else {
+              commitFront();
+            }
+          };
+          preloader.onerror = () => {
+            if (loadToken !== galHeroLoadSeq) return;
+            heroImg.classList.remove('is-loaded');
+            if (heroImgPrev) heroImgPrev.classList.remove('is-holding', 'is-leaving');
+            if (emptyCrest) emptyCrest.hidden = false;
+          };
+          preloader.src = targetSrc;
+        } else {
+          heroImg.classList.remove('is-loaded');
+          heroImg.onload = () => heroImg.classList.add('is-loaded');
+          heroImg.onerror = () => {
+            heroImg.classList.remove('is-loaded');
+            if (emptyCrest) emptyCrest.hidden = false;
+          };
+          heroImg.style.objectPosition = targetPos;
+          heroImg.classList.toggle('is-scene-still', !isPortrait);
+          heroImg.src = targetSrc;
+          if (heroBg) heroBg.src = targetSrc;
+        }
+      } else {
+        if (heroImg.complete && heroImg.naturalWidth) heroImg.classList.add('is-loaded');
+        heroImg.style.objectPosition = targetPos;
+        heroImg.classList.toggle('is-scene-still', !isPortrait);
       }
-      heroImg.style.objectPosition = targetPos;
-      heroImg.classList.toggle('is-scene-still', !isPortrait);
       if (emptyCrest) emptyCrest.hidden = true;
     } else {
       galgameHeroSrc = '';
+      galHeroLoadSeq += 1;
       heroImg.removeAttribute('src');
-      heroBg.removeAttribute('src');
+      if (heroBg) heroBg.removeAttribute('src');
       heroImg.classList.remove('is-loaded');
+      if (heroImgPrev) {
+        if (galHeroPrevTimer) { clearTimeout(galHeroPrevTimer); galHeroPrevTimer = null; }
+        heroImgPrev.removeAttribute('src');
+        heroImgPrev.classList.remove('is-holding', 'is-leaving');
+      }
       if (emptyCrest) {
         emptyCrest.hidden = false;
         if ($('galgameEmptyLabel')) $('galgameEmptyLabel').textContent = (stageLoc || '霓夜剧场') + (hero ? (' · ' + hero) : '');
@@ -3851,7 +4117,7 @@
         + (cStats.micro?.residual_tension ? 8 : 0)
         + (cStats.hasFluidLock ? 10 : 0)
       )));
-      if (bpmValEl) bpmValEl.textContent = String(bpm);
+      if (bpmValEl) animateNumberText(bpmValEl, bpm);
       if (bpmPill) bpmPill.classList.toggle('is-high', bpm >= 108);
       if (barsWrap) barsWrap.hidden = false;
       if ($('galgameShameVal')) $('galgameShameVal').textContent = shame + '%';
@@ -3860,7 +4126,7 @@
       if ($('galgameDesireVal')) $('galgameDesireVal').textContent = secVal + '%';
       if ($('galgameDesireFill')) $('galgameDesireFill').style.width = secVal + '%';
     } else {
-      if (bpmValEl) bpmValEl.textContent = im.scene_active ? '106' : '76';
+      if (bpmValEl) animateNumberText(bpmValEl, im.scene_active ? 106 : 76);
       if (bpmPill) bpmPill.classList.toggle('is-high', Boolean(im.scene_active));
       if (barsWrap) barsWrap.hidden = true;
     }
@@ -5522,7 +5788,7 @@
     if (pg) {
       const stMax = Math.max(100, Number(pg.stamina_max || 100));
       const st = Math.max(0, Math.min(stMax, pg.stamina));
-      valEl.textContent = String(st);
+      animateNumberText(valEl, st);
       const heldBefore = res?.status === 'held' ? Math.max(st, Math.min(stMax, res.quote.before)) : st;
       tagEl.textContent = res?.status === 'held' ? ('-' + res.quote.total + ' 暂扣') : (stMax > 100 ? ('/' + stMax) : '体力');
       fill.setAttribute('stroke-dashoffset', String(HUD_RING_C * (1 - st / stMax)));
@@ -6931,6 +7197,7 @@
   }
 
   function updateSpeakingUI() {
+    document.body.classList.toggle('is-hero-speaking', Boolean(isSpeaking));
     duckAmbient(Boolean(isSpeaking));
     document.querySelectorAll('#messages .msg.is-speaking').forEach(el => {
       el.classList.remove('is-speaking');
@@ -12489,6 +12756,21 @@
           toast(v === 'galgame' ? '已切换至单句焦点 Galgame 舞台' : '已切换至连续长文流');
         }),
         mkSwitchRow('正文字号', '适应移动端阅读舒适度', [['normal', '标准'], ['large', '大字']], prefs.font, v => { prefs.font = v; savePrefs(); }),
+        mkSwitchRow('台词显影节奏', '柔显流逐字平滑浮现（轻触第一下瞬时补全，第二下推进）；瞬时全显整句直接呈现', [['soft', '柔显流'], ['instant', '瞬时全显']], prefs.textReveal || 'soft', v => {
+          prefs.textReveal = v;
+          savePrefs();
+          toast(v === 'soft' ? '已开启台词柔显流' : '已切换为瞬时全显');
+        }),
+        mkSwitchRow('剧场遥测显示', '静谧极简在日常阅读时收起羞耻/沉沦具体数值，进入亲密态自动浮现；常显数值全程展示', [['compact', '静谧极简'], ['full', '常显数值']], prefs.galTelemetry || 'compact', v => {
+          prefs.galTelemetry = v;
+          savePrefs();
+          toast(v === 'compact' ? '已设为静谧极简遥测（轻点心率可查局势）' : '已设为常显完整遥测');
+        }),
+        mkSwitchRow('立绘动态镜头', '开启立绘极轻呼吸微动、说话聚焦微推与残影切句动效', [['on', '呼吸聚焦'], ['off', '静态立绘']], prefs.stageMotion || 'on', v => {
+          prefs.stageMotion = v;
+          savePrefs();
+          toast(v === 'on' ? '已开启立绘呼吸与动态镜头' : '已切换为静态立绘');
+        }),
         mkSwitchRow('演播呈现方式', '先幕后结待主剧情完稿校验并预热首句语音即揭幕，副模型后台结算；全等幕布待全部落盘后再揭幕', [['staged', '先幕后结'], ['curtain', '全等幕布']], prefs.displayMode, v => {
           prefs.displayMode = v;
           savePrefs();
@@ -14248,11 +14530,14 @@
       $('choices').replaceChildren();
       if (decision) {
         $('decisionPrompt').textContent = decision.prompt;
+        let optIdx = 0;
         for (const opt of decision.options) {
           const b = node('button', 'story-option' + (intimateOn ? ' is-intimate-opt' : ''));
           b.type = 'button';
           b.dataset.option = opt.id;
           b.dataset.sfxHandled = '1';
+          b.style.setProperty('--opt-idx', String(optIdx));
+          optIdx += 1;
 
           const seal = node('span', 'option-seal', opt.id);
           const body = node('span', 'option-body');
@@ -14873,6 +15158,14 @@
   }
 
   async function advance(tapCoords = null) {
+    if (isGalTypewriting()) {
+      haptic(6);
+      uiCue('tap');
+      if (tapCoords) spawnTapRipple(tapCoords.x, tapCoords.y);
+      finishGalTypewriter();
+      lastTap = Date.now();
+      return;
+    }
     const isHiddenNpcThought = isHiddenNpcThoughtMsg;
     const readerPv = activeReaderPreview();
     if (readerPv) {
@@ -15550,7 +15843,7 @@
     }, { passive: true });
   }
   $('stream').addEventListener('click', e => {
-    if (isGalgameMobileActive() && Date.now() - lastGalScrollAt < 260) return;
+    if (isGalgameMobileActive() && (Date.now() - lastGalScrollAt < 260 || Date.now() - lastGalGestureAt < 320)) return;
     const prevBeat = e.target.closest('.msg.is-gal-prev');
     if (prevBeat && (prefs.stageMode || 'galgame') === 'galgame' && !e.target.closest('button,a,.subtext-ruby')) {
       haptic(8);
@@ -15579,6 +15872,7 @@
   // Neon Boudoir Galgame Stage Interactive Bindings
   if ($('galgameStage')) {
     $('galgameStage').addEventListener('click', e => {
+      if (Date.now() - lastGalGestureAt < 320) return;
       if (e.target.closest('button,a')) return;
       if (galgameExpanded) {
         haptic(6);
@@ -15593,6 +15887,76 @@
       void advance({ x: e.clientX, y: e.clientY });
     });
   }
+  if ($('galgameBpmPill')) {
+    const openBriefFromBpm = (e) => {
+      e.stopPropagation();
+      haptic(8);
+      openSceneBriefDialog();
+    };
+    $('galgameBpmPill').addEventListener('click', openBriefFromBpm);
+    $('galgameBpmPill').addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openBriefFromBpm(e);
+      }
+    });
+  }
+  // Mobile Galgame Natural Swipe Gestures (Edge-Safe > 28px From Android Back-Swipe Zone)
+  (() => {
+    const bindStageSwipe = (targetEl) => {
+      if (!targetEl || typeof targetEl.addEventListener !== 'function') return;
+      let sx = 0, sy = 0, st = 0, tracking = false, inScrollable = false;
+      targetEl.addEventListener('touchstart', e => {
+        if (!isGalgameMobileActive() || e.touches.length !== 1) return;
+        if (document.body.classList.contains('mode-empty') || document.body.classList.contains('kb-open')) return;
+        if (document.body.classList.contains('mode-decision') && document.body.classList.contains('is-deck-open')) return;
+        const t = e.touches[0];
+        const vw = window.innerWidth || 0;
+        if (t.clientX < 28 || (vw > 0 && t.clientX > vw - 28)) return;
+        sx = t.clientX;
+        sy = t.clientY;
+        st = Date.now();
+        tracking = true;
+        inScrollable = Boolean(e.target?.closest?.('#messages, #galgameThoughtRail, #galgameBuffPopover, button, a, input, textarea'));
+      }, { passive: true });
+      targetEl.addEventListener('touchend', e => {
+        if (!tracking) return;
+        tracking = false;
+        const t = e.changedTouches && e.changedTouches[0];
+        if (!t) return;
+        const dx = t.clientX - sx;
+        const dy = t.clientY - sy;
+        const dt = Date.now() - st;
+        if (dt > 650) return;
+        const vh = window.innerHeight || 720;
+        if (galgameExpanded) {
+          if (dy > 56 && Math.abs(dx) < 56) {
+            lastGalGestureAt = Date.now();
+            haptic(6);
+            uiCue('sheet_close');
+            galgameExpanded = false;
+            renderGalgameStage(snapshot?.world);
+          }
+          return;
+        }
+        if (!inScrollable && sy < vh * 0.62 && dy < -64 && Math.abs(dx) < 48) {
+          lastGalGestureAt = Date.now();
+          haptic(8);
+          uiCue('tap');
+          galgameExpanded = true;
+          renderGalgameStage(snapshot?.world);
+          return;
+        }
+        if (dx > 68 && Math.abs(dy) < 42 && Date.now() - lastGalScrollAt > 260) {
+          lastGalGestureAt = Date.now();
+          openHistorySheet();
+        }
+      }, { passive: true });
+      targetEl.addEventListener('touchcancel', () => { tracking = false; }, { passive: true });
+    };
+    bindStageSwipe($('galgameStage'));
+    bindStageSwipe($('stream'));
+  })();
   if ($('galgameExpandBtn')) {
     $('galgameExpandBtn').onclick = e => {
       e.stopPropagation();
@@ -16868,14 +17232,121 @@
     }
   }
 
+  // Smooth Sheet Closing Animation & Real Drag-to-Dismiss on .sheet-handle / .dialog-head
+  function closeSheetDialog(dlg) {
+    if (!dlg || !dlg.open) return;
+    if (!dlg.classList?.contains('sheet-dialog') || reducedMotion() || typeof requestAnimationFrame !== 'function') {
+      dlg.style.transform = '';
+      dlg.classList?.remove('is-closing', 'is-dragging', 'is-drag-settle');
+      delete dlg.dataset.closing;
+      dlg.close();
+      return;
+    }
+    if (dlg.dataset.closing === '1') return;
+    dlg.dataset.closing = '1';
+    dlg.style.transform = '';
+    dlg.classList.remove('is-dragging', 'is-drag-settle');
+    dlg.classList.add('is-closing');
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      dlg.removeEventListener('animationend', onAnimEnd);
+      dlg.classList.remove('is-closing');
+      delete dlg.dataset.closing;
+      if (dlg.open) dlg.close();
+    };
+    const onAnimEnd = (ev) => {
+      if (ev.target === dlg) finish();
+    };
+    dlg.addEventListener('animationend', onAnimEnd);
+    setTimeout(finish, 240);
+  }
+
+  function bindSheetSwipeDismiss(dlg) {
+    if (!dlg || typeof dlg.addEventListener !== 'function') return;
+    const gripEls = [dlg.querySelector('.sheet-handle'), dlg.querySelector('.dialog-head')].filter(Boolean);
+    if (!gripEls.length) return;
+    let startY = 0, startX = 0, startAt = 0, curDy = 0, dragging = false;
+
+    const onTouchStart = (e) => {
+      if (!dlg.open || dlg.dataset.closing === '1' || e.touches.length !== 1) return;
+      if (e.target?.closest?.('button, a, input, select, textarea')) return;
+      const t = e.touches[0];
+      startY = t.clientY;
+      startX = t.clientX;
+      startAt = Date.now();
+      curDy = 0;
+      dragging = false;
+    };
+    const onTouchMove = (e) => {
+      if (!startAt || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dy = t.clientY - startY;
+      const dx = t.clientX - startX;
+      if (!dragging) {
+        if (dy > 8 && dy > Math.abs(dx) * 1.15) {
+          dragging = true;
+          dlg.classList.remove('is-drag-settle');
+          dlg.classList.add('is-dragging');
+        } else if (Math.abs(dx) > 16 || dy < -12) {
+          startAt = 0;
+          return;
+        } else {
+          return;
+        }
+      }
+      curDy = Math.max(0, dy);
+      dlg.style.transform = 'translateY(' + curDy + 'px)';
+      if (e.cancelable) e.preventDefault();
+    };
+    const onTouchEnd = () => {
+      if (!dragging) {
+        startAt = 0;
+        return;
+      }
+      const elapsed = Math.max(16, Date.now() - startAt);
+      const velocity = curDy / elapsed;
+      const shouldDismiss = curDy > 88 || (curDy > 34 && velocity > 0.45);
+      startAt = 0;
+      dragging = false;
+      dlg.classList.remove('is-dragging');
+      if (shouldDismiss) {
+        haptic(6);
+        uiCue('sheet_close');
+        dlg.dataset.closing = '1';
+        dlg.classList.add('is-drag-settle');
+        dlg.style.transform = 'translateY(100%)';
+        setTimeout(() => {
+          dlg.classList.remove('is-drag-settle');
+          dlg.style.transform = '';
+          delete dlg.dataset.closing;
+          if (dlg.open) dlg.close();
+        }, 210);
+      } else {
+        dlg.classList.add('is-drag-settle');
+        dlg.style.transform = '';
+        setTimeout(() => { dlg.classList.remove('is-drag-settle'); }, 290);
+      }
+    };
+
+    for (const grip of gripEls) {
+      grip.addEventListener('touchstart', onTouchStart, { passive: true });
+      grip.addEventListener('touchmove', onTouchMove, { passive: false });
+      grip.addEventListener('touchend', onTouchEnd, { passive: true });
+      grip.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    }
+  }
+
   // Close Buttons & Backdrop Tap-to-Dismiss on Sheets
   document.querySelectorAll('[data-close]').forEach(b => {
-    b.onclick = () => { haptic(6); uiCue('sheet_close'); b.closest('dialog').close(); };
+    b.onclick = () => { haptic(6); uiCue('sheet_close'); closeSheetDialog(b.closest('dialog')); };
   });
   document.querySelectorAll('dialog.sheet-dialog').forEach(dlg => {
     dlg.addEventListener('click', e => {
-      if (e.target === dlg) { haptic(6); uiCue('sheet_close'); dlg.close(); }
+      if (e.target === dlg) { haptic(6); uiCue('sheet_close'); closeSheetDialog(dlg); }
     });
+    bindSheetSwipeDismiss(dlg);
   });
   if ($('worldDialog')) {
     $('worldDialog').addEventListener('close', () => stopCharGreeting());

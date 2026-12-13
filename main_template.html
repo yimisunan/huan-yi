@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="neon" data-stage-mode="galgame" data-time-of-day="day" data-font="normal" data-location="">
+<html lang="zh-CN" data-theme="neon" data-stage-mode="galgame" data-time-of-day="day" data-font="normal" data-location="" data-text-reveal="soft" data-gal-telemetry="compact" data-stage-motion="on">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
@@ -185,7 +185,11 @@
     <section id="galgameStage" class="galgame-stage" hidden aria-label="全幅人物立绘舞台">
       <div class="galgame-visual">
         <img id="galgameHeroBg" class="galgame-hero-bg" alt="" decoding="async">
-        <img id="galgameHeroImg" class="galgame-hero-img" alt="" decoding="async">
+        <div id="galgameHeroAura" class="galgame-hero-aura" aria-hidden="true"></div>
+        <div id="galgameVisualCam" class="galgame-visual-cam">
+          <img id="galgameHeroImgPrev" class="galgame-hero-img is-prev-slot" alt="" aria-hidden="true" decoding="async">
+          <img id="galgameHeroImg" class="galgame-hero-img" alt="" decoding="async">
+        </div>
         <div id="galgameEmptyCrest" class="galgame-empty-crest" hidden aria-hidden="true">
           <span class="galgame-crest-glyph">⚖</span>
           <span id="galgameEmptyLabel" class="galgame-crest-label">深渊天平 · 现场直连</span>
@@ -269,7 +273,7 @@
       <div id="galgameTelemetryStrip" class="galgame-telemetry-strip" hidden>
         <div class="galgame-hairline-left">
           <span id="galgamePrivacyTag" class="galgame-privacy-tag" hidden>LOCKED</span>
-          <span id="galgameBpmPill" class="galgame-bpm-inline" aria-label="实时心率">
+          <span id="galgameBpmPill" class="galgame-bpm-inline" role="button" tabindex="0" aria-label="实时心率 · 轻触查看本幕局势" title="查看本幕局势与人物状态">
             <i class="galgame-bpm-dot" aria-hidden="true"></i>
             <span id="galgameBpmVal">82</span>
           </span>
