@@ -243,8 +243,9 @@
   let fishKeyStatusPromise = null, fishKeyConfigured = null, fishMissingToastShown = false;
   let restoreTimer = null, restoreQueued = false, prefetchTimer = null, catchingUp = false;
   let curtainTrackedReqId = '', curtainHideTimer = null, backendPrefBusy = false;
-  let curtainWhisperTimer = null, curtainEnterTimer = null, curtainNudgeTimer = null;
+  let curtainWhisperTimer = null, curtainWhisperSwapTimer = null, curtainEnterTimer = null, curtainNudgeTimer = null;
   let curtainWhisperList = [], curtainWhisperIdx = 0, curtainActiveKey = '';
+  let curtainStageReqId = '', curtainMaxStage = 0;
   let customRuleTab = 'primary', customRuleFoldOpen = false;
   let customRuleDrafts = { primary: null, settlement: null };
   let bridgePrimaryTargetSig = '', bridgePrimarySyncedKey = '', bridgeSettleSlotSig = '', bridgeBindModelSig = '', bridgeBindSyncedKey = '';
@@ -6575,45 +6576,62 @@
     const intimate = Boolean(w?.intimate?.scene_active);
     const todWord = tod === 'dawn' ? '微明晨色' : tod === 'day' ? '明净日影' : tod === 'dusk' ? '沉暖暮光' : '静谧夜色';
     const tierLine = optId === 'A'
-      ? '天平微倾一寸，言辞尚有余地，光影正随这一步悄然落位……'
+      ? '天平微倾一寸，光影正随这一步悄然落位……'
       : optId === 'B'
-        ? '分寸已在指尖试探，一缕暖光漫过眉梢，静候回应落声……'
+        ? '分寸已在指尖试探，暖光漫过眉梢静候回应……'
         : optId === 'C'
-          ? '秤杆骤沉，呼吸与心跳在同一瞬收紧，这一步已无回转……'
-          : '你的念头已刻入这一幕，灯影轻晃，静待眼前人接话……';
+          ? '秤杆骤沉，呼吸与心跳在同一瞬悄然收紧……'
+          : '你的念头已刻入这一幕，静待眼前人接话……';
     const lines = [tierLine];
     if (hero === '沈知韫') {
-      lines.push('沈知韫的目光静如晚窗薄雾，却总在睫羽轻动间藏着波澜……');
+      lines.push('沈知韫的目光静如晚窗薄雾，睫羽微动间藏着波澜……');
     } else if (hero === '苏婉青') {
-      lines.push('苏婉青垂眸时的笑意带着淡淡香气，教人猜不透她下一刻的念头……');
+      lines.push('苏婉青垂眸时的笑意泛着淡香，教人猜不透心绪……');
     } else if (hero === '徐念薇') {
-      lines.push('徐念薇微侧过脸时发梢轻颤，沉默里往往比言语藏着更多情绪……');
+      lines.push('徐念薇侧过脸时发梢轻颤，沉默里藏着更多情绪……');
     }
     if (intimate) {
-      lines.push('呼吸声在静谧里渐渐清晰，指尖的温度先于言语一步落下……');
+      lines.push('呼吸声在静谧里渐清晰，指尖温度先于言语落下……');
     }
     if (loc) {
-      lines.push(`${todWord}垂落在${loc}的窗沿，屋内的灯影把此刻的距离拉得很近……`);
+      lines.push(`${todWord}落在${loc}窗沿，灯影把此刻距离拉得很近……`);
     }
-    lines.push('光影与声韵正在对齐，这一幕的第一个呼吸即将响起……');
+    lines.push('光影与声韵正在对齐，这一幕的呼吸即将响起……');
     return lines;
   }
 
-  function showCurtainWhisper(idx) {
+  function showCurtainWhisper(idx, instant = false) {
     const el = $('curtainWhisper');
     if (!el || !curtainWhisperList.length) return;
-    curtainWhisperIdx = ((idx % curtainWhisperList.length) + curtainWhisperList.length) % curtainWhisperList.length;
-    el.textContent = curtainWhisperList[curtainWhisperIdx];
+    const nextIdx = ((idx % curtainWhisperList.length) + curtainWhisperList.length) % curtainWhisperList.length;
+    const nextText = curtainWhisperList[nextIdx];
+    curtainWhisperIdx = nextIdx;
+    if (curtainWhisperSwapTimer !== null) {
+      clearTimeout(curtainWhisperSwapTimer);
+      curtainWhisperSwapTimer = null;
+    }
     el.hidden = false;
-    el.classList.remove('is-fresh');
-    void el.offsetWidth;
-    el.classList.add('is-fresh');
+    if (instant || reducedMotion() || !el.textContent) {
+      el.classList.remove('is-fading');
+      if (el.textContent !== nextText) el.textContent = nextText;
+      return;
+    }
+    el.classList.add('is-fading');
+    curtainWhisperSwapTimer = setTimeout(() => {
+      curtainWhisperSwapTimer = null;
+      if (el.textContent !== nextText) el.textContent = nextText;
+      el.classList.remove('is-fading');
+    }, 180);
   }
 
   function stopCurtainInterlude() {
     if (curtainWhisperTimer !== null) {
       clearInterval(curtainWhisperTimer);
       curtainWhisperTimer = null;
+    }
+    if (curtainWhisperSwapTimer !== null) {
+      clearTimeout(curtainWhisperSwapTimer);
+      curtainWhisperSwapTimer = null;
     }
     if (curtainEnterTimer !== null) {
       clearTimeout(curtainEnterTimer);
@@ -6624,57 +6642,47 @@
       curtainNudgeTimer = null;
     }
     curtainActiveKey = '';
+    curtainStageReqId = '';
+    curtainMaxStage = 0;
     const curtain = $('stageCurtain');
     if (curtain) curtain.classList.remove('is-entering');
     const crest = $('curtainCrest');
     if (crest) crest.classList.remove('is-nudged');
-    if ($('curtainWhisper')) $('curtainWhisper').hidden = true;
+    if ($('curtainWhisper')) {
+      $('curtainWhisper').classList.remove('is-fading');
+      $('curtainWhisper').hidden = true;
+    }
     if ($('curtainNudgeHint')) $('curtainNudgeHint').hidden = true;
-  }
-
-  function syncCurtainBackdrop() {
-    const img = $('curtainBackdropImg');
-    if (!img) return;
-    const galSrc = $('galgameHeroImg')?.getAttribute('src') || '';
-    const bgSrc = $('stageBackdrop')?.getAttribute('src') || '';
-    const bestSrc = galSrc || bgSrc;
-    if (!bestSrc) {
-      img.classList.remove('is-ready');
-      return;
-    }
-    if (img.getAttribute('src') !== bestSrc) {
-      img.classList.remove('is-ready');
-      img.onload = () => img.classList.add('is-ready');
-      img.src = bestSrc;
-      if (img.complete && img.naturalWidth > 0) img.classList.add('is-ready');
-    } else if (img.complete && img.naturalWidth > 0) {
-      img.classList.add('is-ready');
-    }
   }
 
   function startCurtainInterlude(curtain, reqKey, optId) {
     const tier = ['A', 'B', 'C'].includes(optId) ? optId : 'CUSTOM';
-    curtain.dataset.tier = tier;
+    if (curtain.dataset.tier !== tier) curtain.dataset.tier = tier;
     const sealEl = $('curtainTierSeal');
-    if (sealEl) sealEl.textContent = ['A', 'B', 'C'].includes(optId) ? optId : '✦';
-    syncCurtainBackdrop();
+    const sealText = ['A', 'B', 'C'].includes(optId) ? optId : '✦';
+    if (sealEl && sealEl.textContent !== sealText) sealEl.textContent = sealText;
     if ($('curtainNudgeHint')) $('curtainNudgeHint').hidden = false;
 
     const sessionKey = (reqKey || 'pending') + '|' + tier;
-    if (curtainActiveKey === sessionKey && curtainWhisperTimer !== null) return;
+    if (curtainActiveKey === sessionKey) return;
+    const isFreshSession = !curtainActiveKey || curtainActiveKey.split('|')[0] !== (reqKey || 'pending');
     curtainActiveKey = sessionKey;
 
-    if (curtainEnterTimer !== null) clearTimeout(curtainEnterTimer);
-    curtain.classList.remove('is-entering');
-    void curtain.offsetWidth;
-    curtain.classList.add('is-entering');
-    curtainEnterTimer = setTimeout(() => {
-      curtainEnterTimer = null;
+    if (isFreshSession && !reducedMotion()) {
+      if (curtainEnterTimer !== null) clearTimeout(curtainEnterTimer);
       curtain.classList.remove('is-entering');
-    }, 1050);
+      requestAnimationFrame(() => {
+        if (curtain.hidden) return;
+        curtain.classList.add('is-entering');
+      });
+      curtainEnterTimer = setTimeout(() => {
+        curtainEnterTimer = null;
+        curtain.classList.remove('is-entering');
+      }, 920);
+    }
 
     curtainWhisperList = buildCurtainWhispers(snapshot?.world, tier);
-    showCurtainWhisper(0);
+    showCurtainWhisper(0, true);
     if (curtainWhisperTimer !== null) clearInterval(curtainWhisperTimer);
     if (!reducedMotion()) {
       curtainWhisperTimer = setInterval(() => {
@@ -6683,8 +6691,9 @@
           stopCurtainInterlude();
           return;
         }
-        showCurtainWhisper(curtainWhisperIdx + 1);
-      }, 3400);
+        if (document.hidden || document.body.classList.contains('is-modal-open')) return;
+        showCurtainWhisper(curtainWhisperIdx + 1, false);
+      }, 3600);
     }
   }
 
@@ -6696,15 +6705,14 @@
     uiCue('tap');
     if (curtainNudgeTimer !== null) clearTimeout(curtainNudgeTimer);
     crest.classList.remove('is-nudged');
-    void crest.offsetWidth;
-    crest.classList.add('is-nudged');
+    requestAnimationFrame(() => {
+      if (!curtain.hidden) crest.classList.add('is-nudged');
+    });
     curtainNudgeTimer = setTimeout(() => {
       curtainNudgeTimer = null;
       crest.classList.remove('is-nudged');
     }, 760);
-    const r = crest.getBoundingClientRect?.();
-    if (r && r.width) spawnTapRipple(r.left + r.width / 2, r.top + r.height / 2);
-    if (curtainWhisperList.length > 1) showCurtainWhisper(curtainWhisperIdx + 1);
+    if (curtainWhisperList.length > 1) showCurtainWhisper(curtainWhisperIdx + 1, false);
   }
 
   if ($('curtainCrest')) {
@@ -6725,7 +6733,8 @@
     const fullCurtain = isFullCurtainMode();
     const stagedMode = isStagedMode();
     const readerOnScreen = hasPreviewNodes();
-    const isSubmitting = posting && !!cache.pending;
+    // Keep submitting state continuous across dispatch() -> restore() -> absorb() handoff (zero flash-back!)
+    const isSubmitting = !!cache.pending && (posting || (polling && !isAct));
 
     const isReviewTask = !isSubmitting && !!task && task.status === 'awaiting_review';
     const showReview = isReviewTask && (fullCurtain || !hasRetainedPreview() || reviewOverlayRequested);
@@ -6737,6 +6746,7 @@
 
     if (!showReview && !showActive && !showError) {
       stopCurtainInterlude();
+      document.body.classList.remove('is-curtain-open');
       if (!curtain.hidden && curtainHideTimer === null) {
         if (reducedMotion()) {
           curtain.hidden = true;
@@ -6747,7 +6757,7 @@
             curtainHideTimer = null;
             curtain.hidden = true;
             curtain.classList.remove('is-hiding', 'is-error', 'is-review');
-          }, 340);
+          }, 280);
         }
       }
       if (!isAct && !isSubmitting && (!task || task.status === 'committed' || task.status === 'cancelled')) {
@@ -6762,6 +6772,7 @@
     }
     curtain.classList.remove('is-hiding');
     curtain.hidden = false;
+    document.body.classList.add('is-curtain-open');
 
     const step1 = $('curtainStep1'), step2 = $('curtainStep2'), step3 = $('curtainStep3');
     const setSteps = (activeIdx, allDone = false) => {
@@ -6772,12 +6783,28 @@
         el.classList.toggle('is-active', !allDone && n === activeIdx);
       });
     };
+    const setTxt = (id, val) => {
+      const el = $(id);
+      if (el && el.textContent !== val) el.textContent = val;
+    };
 
-    const actionText = (task?.action || cache.pending?.action || '').trim();
+    // During submit handoff, strictly prefer cache.pending over previous round's stale committed task!
+    const activeTask = isAct ? task : null;
+    const actionText = String(
+      isSubmitting
+        ? (cache.pending?.action || activeTask?.action || '')
+        : (activeTask?.action || task?.action || cache.pending?.action || '')
+    ).trim();
+    const activeOptId = String(
+      isSubmitting
+        ? (cache.pending?.selection?.option_id || activeTask?.selection?.option_id || '')
+        : (activeTask?.selection?.option_id || task?.selection?.option_id || cache.pending?.selection?.option_id || '')
+    ).toUpperCase();
     const quoteEl = $('curtainActionQuote');
     if (quoteEl) {
-      if (actionText && task?.selection?.option_id !== 'BEGIN') {
-        quoteEl.textContent = actionText.length > 76 ? actionText.slice(0, 76) + '…' : actionText;
+      if (actionText && activeOptId !== 'BEGIN') {
+        const clamped = actionText.length > 76 ? actionText.slice(0, 76) + '…' : actionText;
+        if (quoteEl.textContent !== clamped) quoteEl.textContent = clamped;
         quoteEl.hidden = false;
       } else {
         quoteEl.hidden = true;
@@ -6870,83 +6897,94 @@
     }
 
     curtain.classList.remove('is-error');
-    const reqId = task?.request_id || cache.pending?.request_id || '';
+    const reqId = isSubmitting
+      ? (cache.pending?.request_id || activeTask?.request_id || '')
+      : (activeTask?.request_id || task?.request_id || cache.pending?.request_id || '');
     if (reqId) curtainTrackedReqId = reqId;
-    const rawOptId = String(task?.selection?.option_id || cache.pending?.option_id || '').toUpperCase();
-    startCurtainInterlude(curtain, reqId, rawOptId);
+    if (reqId && curtainStageReqId !== reqId) {
+      curtainStageReqId = reqId;
+      curtainMaxStage = 0;
+    }
+    startCurtainInterlude(curtain, reqId, activeOptId);
 
     const pvStage = hasPreview() ? streamPreview.stage : '';
     const pvCount = hasPreview() && Array.isArray(streamPreview.messages) ? streamPreview.messages.length : 0;
-    const queueIssue = queuedBridgeIssue(snapshot);
-    const isStage2Resume = Boolean(task && task.resume_stage2);
+    const queueIssue = isSubmitting ? '' : queuedBridgeIssue(snapshot);
+    const isStage2Resume = Boolean(activeTask && activeTask.resume_stage2);
     const isPrewarmingFirstLine = stagedMode && Boolean(reqId) && stagedPrewarmingReqId === reqId;
 
+    // Monotonic stage progression per request_id (prevents title/step regressions on SSE/poll gaps)
+    let nextStage = 1;
+    let stepIdx = 1;
+    let eyebrow = '深渊天平 · 幕帷静候';
+    let title = '正在承接你的抉择……';
+    let sub = '正在铺陈这一幕的光影与对白，片刻即启。';
+    let progText = '';
+
     if (isPrewarmingFirstLine) {
-      setSteps(3);
-      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '声韵初起 · 即刻揭幕';
-      if ($('curtainTitle')) $('curtainTitle').textContent = '这一幕已成 · 正在备好声韵……';
-      if ($('curtainSub')) $('curtainSub').textContent = '本幕对白已备妥，声韵就绪后即刻启幕。';
-      if (progEl) {
-        progEl.textContent = pvCount ? ('共 ' + pvCount + ' 句 · 即刻揭幕') : '声韵准备中';
-        progEl.hidden = false;
-      }
+      nextStage = 5; stepIdx = 3;
+      eyebrow = '声韵初起 · 即刻揭幕';
+      title = '这一幕已成 · 正在备好声韵……';
+      sub = '本幕对白已备妥，声韵就绪后即刻启幕。';
+      progText = pvCount ? ('共 ' + pvCount + ' 句 · 即刻揭幕') : '声韵准备中';
     } else if (stagedMode && (pvStage === 'settling' || pvStage === 'settling_retry') && streamPreview?.stage1_ready === false) {
-      setSteps(2);
-      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '细修定稿 · 片刻即启';
-      if ($('curtainTitle')) $('curtainTitle').textContent = '正在理顺这一幕细节……';
-      if ($('curtainSub')) $('curtainSub').textContent = '正在核对场景与人物细节，片刻后即刻揭幕。';
-      if (progEl) {
-        progEl.textContent = pvCount ? ('已落笔 ' + pvCount + ' 句 · 理顺细节中') : '理顺细节中';
-        progEl.hidden = false;
-      }
+      nextStage = 3; stepIdx = 2;
+      eyebrow = '细修定稿 · 片刻即启';
+      title = '正在理顺这一幕细节……';
+      sub = '正在核对场景与人物细节，片刻后即刻揭幕。';
+      progText = pvCount ? ('已落笔 ' + pvCount + ' 句 · 理顺细节中') : '理顺细节中';
     } else if (pvStage === 'settling_retry') {
-      setSteps(3);
-      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '天平细校 · 定格因果';
-      if ($('curtainTitle')) $('curtainTitle').textContent = '正在细致核对本幕因果……';
-      if ($('curtainSub')) $('curtainSub').textContent = '正在重新核对本幕记忆与情绪脉络，片刻就好。';
-      if (progEl) {
-        progEl.textContent = pvCount ? ('已收束 ' + pvCount + ' 句 · 细校中') : '细致核对中';
-        progEl.hidden = false;
-      }
+      nextStage = 4; stepIdx = 3;
+      eyebrow = '天平细校 · 定格因果';
+      title = '正在细致核对本幕因果……';
+      sub = '正在重新核对本幕记忆与情绪脉络，片刻就好。';
+      progText = pvCount ? ('已收束 ' + pvCount + ' 句 · 细校中') : '细致核对中';
     } else if (isStage2Resume) {
-      setSteps(3);
-      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '续接因果 · 保留本幕';
-      if ($('curtainTitle')) $('curtainTitle').textContent = queueIssue ? '等待连接响应……' : '正在续接本幕记录……';
-      if ($('curtainSub')) $('curtainSub').textContent = queueIssue
-        || '已保留刚才这一幕的完整内容，正在补全因果记录后即刻揭幕。';
-      if (progEl) {
-        progEl.textContent = pvCount ? ('已留存 ' + pvCount + ' 句 · 续接记录中') : '续接记录中';
-        progEl.hidden = false;
-      }
-    } else if (pvStage === 'settling' || task?.status === 'validating') {
-      setSteps(3);
-      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '落墨定格 · 声韵将启';
-      if ($('curtainTitle')) $('curtainTitle').textContent = '正在定格这一幕的因果……';
-      if ($('curtainSub')) $('curtainSub').textContent = '剧情已落笔，正在记入记忆并备好声韵，片刻即启。';
-      if (progEl) {
-        progEl.textContent = pvCount ? ('共 ' + pvCount + ' 句 · 备好声韵中') : '记入因果中';
-        progEl.hidden = false;
-      }
+      nextStage = 4; stepIdx = 3;
+      eyebrow = '续接因果 · 保留本幕';
+      title = queueIssue ? '等待连接响应……' : '正在续接本幕记录……';
+      sub = queueIssue || '已保留刚才这一幕的完整内容，正在补全因果记录后即刻揭幕。';
+      progText = pvCount ? ('已留存 ' + pvCount + ' 句 · 续接记录中') : '续接记录中';
+    } else if (pvStage === 'settling' || activeTask?.status === 'validating') {
+      nextStage = 4; stepIdx = 3;
+      eyebrow = '落墨定格 · 声韵将启';
+      title = '正在定格这一幕的因果……';
+      sub = '剧情已落笔，正在记入记忆并备好声韵，片刻即启。';
+      progText = pvCount ? ('共 ' + pvCount + ' 句 · 备好声韵中') : '记入因果中';
     } else if (pvStage === 'streaming' && pvCount > 0) {
-      setSteps(2);
-      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '执笔生景 · 静候成幕';
-      if ($('curtainTitle')) $('curtainTitle').textContent = '这一幕正在展开……';
-      if ($('curtainSub')) $('curtainSub').textContent = stagedMode
+      nextStage = 3; stepIdx = 2;
+      eyebrow = '执笔生景 · 静候成幕';
+      title = '这一幕正在展开……';
+      sub = stagedMode
         ? '正在落笔本幕对白与光影，完稿后即刻揭幕。'
         : '正在延续你的抉择展开这一幕，定格后完整揭幕。';
+      progText = '已落笔 ' + pvCount + ' 句';
+    } else if (queueIssue) {
+      nextStage = Math.max(curtainMaxStage, 1); stepIdx = 1;
+      eyebrow = '深渊天平 · 幕帷静候';
+      title = '等待连接响应……';
+      sub = queueIssue;
+    } else if (pvStage === 'thinking') {
+      nextStage = 2; stepIdx = 1;
+      eyebrow = '深渊天平 · 幕帷静候';
+      title = '屏息酝酿 · 构思这一幕';
+      sub = '正在铺陈这一幕的光影与对白，片刻即启。';
+    }
+
+    if (queueIssue || nextStage >= curtainMaxStage) {
+      if (!queueIssue) curtainMaxStage = nextStage;
+      setSteps(stepIdx);
+      setTxt('curtainEyebrow', eyebrow);
+      setTxt('curtainTitle', title);
+      setTxt('curtainSub', sub);
       if (progEl) {
-        progEl.textContent = '已落笔 ' + pvCount + ' 句';
-        progEl.hidden = false;
+        if (progText) {
+          if (progEl.textContent !== progText) progEl.textContent = progText;
+          progEl.hidden = false;
+        } else {
+          progEl.hidden = true;
+        }
       }
-    } else {
-      setSteps(1);
-      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '深渊天平 · 幕帷静候';
-      if ($('curtainTitle')) $('curtainTitle').textContent = queueIssue
-        ? '等待连接响应……'
-        : pvStage === 'thinking' ? '屏息酝酿 · 构思这一幕' : '正在承接你的抉择……';
-      if ($('curtainSub')) $('curtainSub').textContent = queueIssue
-        || '正在铺陈这一幕的光影与对白，片刻即启。';
-      if (progEl) progEl.hidden = true;
     }
 
     if (cancelBtn) {
@@ -18566,10 +18604,16 @@
     dlg.classList?.remove('is-closing', 'is-dragging', 'is-drag-settle');
   }
 
+  function syncModalOpenState() {
+    const anyOpen = Boolean(document.querySelector('dialog[open]:not(.is-closing)'));
+    document.body.classList.toggle('is-modal-open', anyOpen);
+  }
+
   function openSheetDialog(dlg) {
     if (!dlg) return;
     cancelSheetClosing(dlg);
     if (!dlg.open) dlg.showModal();
+    syncModalOpenState();
   }
 
   function closeSheetDialog(dlg) {
@@ -18696,6 +18740,9 @@
   // Close Buttons & Backdrop Tap-to-Dismiss on Sheets
   document.querySelectorAll('[data-close]').forEach(b => {
     b.onclick = () => { haptic(6); uiCue('sheet_close'); closeSheetDialog(b.closest('dialog')); };
+  });
+  document.querySelectorAll('dialog').forEach(dlg => {
+    dlg.addEventListener('close', syncModalOpenState);
   });
   document.querySelectorAll('dialog.sheet-dialog').forEach(dlg => {
     dlg.addEventListener('click', e => {

@@ -1906,14 +1906,12 @@ body.mode-playback .game-dock {
   gap: 6px;
   padding: 6px 14px;
   border-radius: 999px;
-  background: rgba(24, 20, 16, 0.92);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(24, 20, 26, 0.96);
   border: 1px solid var(--line-strong);
   color: var(--gold-bright);
   font-size: 12px;
   box-shadow: var(--shadow-card);
-  animation: toast-in 0.26s var(--ease-spring) both;
+  animation: toast-in 0.22s var(--ease-out) both;
 }
 
 html[data-theme="ivory"] .toast-item {
@@ -11253,7 +11251,8 @@ html[data-theme="ivory"] .move-attach-btn {
   from { opacity: 1; }
   to { opacity: 0; }
 }
-.sheet-dialog {
+.sheet-dialog.is-dragging,
+.sheet-dialog.is-closing {
   will-change: transform, opacity;
 }
 .sheet-dialog.is-closing {
@@ -14384,67 +14383,43 @@ html[data-theme="ivory"] .stage-curtain[data-tier="C"] { --curtain-accent: #a632
   overflow: hidden;
   z-index: 0;
 }
-.curtain-backdrop-img {
-  position: absolute;
-  inset: -4%;
-  width: 108%;
-  height: 108%;
-  object-fit: cover;
-  object-position: 50% 14%;
-  opacity: 0;
-  filter: blur(7px) saturate(0.95) brightness(0.62);
-  transition: opacity 0.7s var(--ease-out);
-  will-change: transform, opacity;
-}
-.curtain-backdrop-img.is-ready {
-  opacity: 0.56;
-  animation: curtain-kenburns 14s ease-in-out infinite;
-}
-html[data-theme="ivory"] .curtain-backdrop-img {
-  filter: blur(10px) saturate(0.7) brightness(1.06);
-}
-html[data-theme="ivory"] .curtain-backdrop-img.is-ready {
-  opacity: 0.22;
+/* Disabled heavy blurred image & oversized spinning conic texture to prevent Android Skia GPU tile eviction */
+.curtain-backdrop-img,
+.curtain-ambient-rays {
+  display: none !important;
 }
 .curtain-backdrop-vignette {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(ellipse 84% 58% at 50% 42%, color-mix(in srgb, var(--curtain-accent) 16%, transparent), transparent 68%),
-    radial-gradient(circle at 50% 44%, rgba(10, 7, 16, 0.22) 0%, rgba(7, 5, 12, 0.84) 80%);
+    radial-gradient(ellipse 88% 52% at 50% 38%, color-mix(in srgb, var(--curtain-accent) 18%, transparent), transparent 68%),
+    radial-gradient(circle at 50% 46%, rgba(16, 12, 26, 0.72) 0%, rgba(7, 5, 12, 0.96) 78%);
 }
 html[data-theme="noir"] .curtain-backdrop-vignette {
   background:
-    radial-gradient(ellipse 84% 58% at 50% 42%, color-mix(in srgb, var(--curtain-accent) 12%, transparent), transparent 68%),
-    radial-gradient(circle at 50% 46%, rgba(14, 11, 9, 0.36) 0%, rgba(10, 8, 7, 0.9) 78%);
+    radial-gradient(ellipse 88% 52% at 50% 38%, color-mix(in srgb, var(--curtain-accent) 15%, transparent), transparent 68%),
+    radial-gradient(circle at 50% 46%, rgba(20, 16, 12, 0.74) 0%, rgba(10, 8, 7, 0.96) 78%);
 }
 html[data-theme="ivory"] .curtain-backdrop-vignette {
   background:
-    radial-gradient(ellipse 84% 58% at 50% 42%, color-mix(in srgb, var(--curtain-accent) 10%, transparent), transparent 68%),
-    radial-gradient(circle at 50% 46%, rgba(249, 244, 236, 0.62) 0%, rgba(240, 232, 218, 0.95) 80%);
+    radial-gradient(ellipse 88% 52% at 50% 38%, color-mix(in srgb, var(--curtain-accent) 12%, transparent), transparent 68%),
+    radial-gradient(circle at 50% 46%, rgba(249, 244, 236, 0.88) 0%, rgba(238, 230, 215, 0.98) 80%);
 }
-.curtain-ambient-rays {
-  position: absolute;
-  left: 50%;
-  top: 44%;
-  width: 520px;
-  height: 520px;
-  margin: -260px 0 0 -260px;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0deg,
-    color-mix(in srgb, var(--curtain-accent) 7%, transparent) 22deg,
-    transparent 46deg,
-    transparent 120deg,
-    color-mix(in srgb, var(--curtain-accent) 6%, transparent) 146deg,
-    transparent 176deg,
-    transparent 240deg,
-    color-mix(in srgb, var(--curtain-accent) 7%, transparent) 268deg,
-    transparent 300deg
-  );
-  opacity: 0.7;
-  animation: curtain-rays-spin 38s linear infinite;
-  will-change: transform;
+
+/* Pause occluded background animations when curtain or modal dialog is open (Android 60fps VRAM protection) */
+body.is-curtain-open .ambient-stage *,
+body.is-curtain-open .ambient-stage *::before,
+body.is-curtain-open .ambient-stage *::after,
+body.is-curtain-open #galgameHeroImg,
+body.is-curtain-open .scales-beam,
+body.is-modal-open .ambient-stage *,
+body.is-modal-open .ambient-stage *::before,
+body.is-modal-open .ambient-stage *::after,
+body.is-modal-open #galgameHeroImg,
+body.is-modal-open #stageCurtain *,
+body.is-modal-open #stageCurtain *::before,
+body.is-modal-open #stageCurtain *::after {
+  animation-play-state: paused !important;
 }
 
 .stage-curtain-card {
@@ -14454,8 +14429,14 @@ html[data-theme="ivory"] .curtain-backdrop-vignette {
   padding: 24px 20px 20px;
   gap: 7px;
   border-color: color-mix(in srgb, var(--curtain-accent) 34%, var(--line-strong));
-  animation: curtain-card-arrive 0.38s var(--ease-out) both;
-  transition: transform 0.3s var(--ease-out), opacity 0.28s ease, border-color 0.3s ease;
+  animation: curtain-card-arrive 0.34s var(--ease-out) both;
+  transition: transform 0.26s var(--ease-out), opacity 0.24s ease, border-color 0.26s ease;
+}
+html[data-theme="neon"] .stage-curtain-card {
+  background: linear-gradient(168deg, #171126 0%, #0c0816 100%);
+}
+html[data-theme="noir"] .stage-curtain-card {
+  background: linear-gradient(168deg, #1c1611 0%, #100d0a 100%);
 }
 .stage-curtain.is-hiding .stage-curtain-card {
   opacity: 0;
@@ -14603,21 +14584,26 @@ html[data-theme="ivory"] .curtain-tier-seal {
   animation: curtain-rule-draw 0.54s var(--ease-out) 0.1s both;
 }
 
-/* Living Atmospheric Whisper (Zero Layout Shift via Fixed Min-Height) */
+/* Living Atmospheric Whisper (Strict Fixed Height — Zero Layout Shift, Pure Opacity Crossfade) */
 .curtain-whisper {
   margin: 2px 0 0;
-  min-height: 42px;
+  height: 48px;
+  min-height: 48px;
+  max-height: 48px;
   max-width: 318px;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  font: italic 12.5px/1.65 var(--font-serif);
+  font: italic 12.5px/1.6 var(--font-serif);
   letter-spacing: 0.35px;
   color: color-mix(in srgb, var(--ink) 86%, var(--curtain-accent));
   text-wrap: balance;
+  opacity: 1;
+  transition: opacity 0.2s ease;
 }
-.curtain-whisper.is-fresh {
-  animation: curtain-whisper-in 0.42s var(--ease-out) both;
+.curtain-whisper.is-fading {
+  opacity: 0;
 }
 html[data-theme="ivory"] .curtain-whisper {
   color: #4a3a2b;
@@ -14655,29 +14641,18 @@ html[data-theme="ivory"] .stage-curtain-quote {
 }
 
 /* Reduced Motion & Stage Motion Off Guard for Interlude Curtain */
-html[data-stage-motion="off"] .curtain-backdrop-img.is-ready,
-html[data-stage-motion="off"] .curtain-ambient-rays,
 html[data-stage-motion="off"] .curtain-step-line::after,
 html[data-stage-motion="off"] .curtain-card-sheen,
 html[data-stage-motion="off"] .curtain-seal-shock {
   animation: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  .curtain-backdrop-img.is-ready,
-  .curtain-ambient-rays,
   .curtain-step-line::after,
   .curtain-card-sheen,
   .curtain-seal-shock,
   .curtain-tier-seal,
   .curtain-title-rule i,
-  .curtain-whisper.is-fresh,
-  html[data-theme="neon"] .stage-curtain-card {
-  background: linear-gradient(168deg, rgba(24, 17, 38, 0.88) 0%, rgba(12, 8, 22, 0.94) 100%);
-}
-html[data-theme="noir"] .stage-curtain-card {
-  background: linear-gradient(168deg, rgba(28, 22, 17, 0.9) 0%, rgba(16, 13, 10, 0.95) 100%);
-}
-.stage-curtain-card {
+  .stage-curtain-card {
     animation: none !important;
   }
 }
