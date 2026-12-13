@@ -5571,7 +5571,7 @@
     movePickerOpenInline = false;
     movePickerOpenSheet = false;
     dismissedMoveSuggestDest = '';
-    customComposerExpanded = true;
+    if (!openSheet) customComposerExpanded = true;
     syncDraftInputs(displayText);
     save();
     renderSheetAttachBar();
@@ -6596,8 +6596,12 @@
     document.body.classList.toggle('is-deck-open', Boolean(showDecisions && !isCollapsed));
     const optCount = current()?.decision?.options?.length || 0;
     const hasChoices = showDecisions && optCount > 0;
-    const hasDraft = Boolean(($('input')?.value || '').trim() || pendingItemAttachment || movePickerOpenInline);
-    const formCompact = hasChoices && !customComposerExpanded && !hasDraft && !document.body.classList.contains('kb-open');
+    const draftTrim = ($('input')?.value || '').trim();
+    const hasDraft = Boolean(draftTrim || pendingItemAttachment || movePickerOpenInline);
+    const activeBaseNow = getActiveOptionBase();
+    const mobileCompactChoiceForm = isMobileViewport() && hasChoices && !movePickerOpenInline && !document.body.classList.contains('kb-open');
+    const formCompact = mobileCompactChoiceForm
+      || (hasChoices && !customComposerExpanded && !hasDraft && !document.body.classList.contains('kb-open'));
     $('decisionPanel').hidden = !showDecisions || isCollapsed;
     $('form').hidden = !showDecisions || isCollapsed;
     $('form').classList.toggle('has-choices', hasChoices);
@@ -6605,8 +6609,26 @@
     if ($('customFormToggle')) {
       const expanded = !formCompact;
       $('customFormToggle').setAttribute('aria-expanded', String(expanded));
+      $('customFormToggle').classList.toggle('has-draft', Boolean(draftTrim || pendingItemAttachment));
+      const labelEl = $('customFormToggle').querySelector('.custom-form-toggle-label');
+      if (labelEl) {
+        if (activeBaseNow) {
+          const preview = draftTrim.length > 22 ? (draftTrim.slice(0, 22) + '…') : draftTrim;
+          labelEl.textContent = '✎ 改写选项 ' + activeBaseNow.id + (preview ? (' · ' + preview) : '');
+        } else if (draftTrim) {
+          const preview = draftTrim.length > 26 ? (draftTrim.slice(0, 26) + '…') : draftTrim;
+          labelEl.textContent = '✎ 草稿 · ' + preview;
+        } else if (pendingItemAttachment?.label) {
+          labelEl.textContent = pendingItemAttachment.label;
+        } else {
+          labelEl.textContent = '写下你的回应或心念…';
+        }
+      }
       const hint = $('customFormToggle').querySelector('.custom-form-toggle-hint');
-      if (hint) hint.textContent = expanded ? '收起 ▴' : '展开 ▾';
+      if (hint) {
+        if (isMobileViewport() && (draftTrim || pendingItemAttachment)) hint.textContent = '继续编辑 ▴';
+        else hint.textContent = expanded ? '收起 ▴' : '展开 ▾';
+      }
     }
     if ($('deckCollapsedBar')) {
       $('deckCollapsedBar').hidden = !isCollapsed;
