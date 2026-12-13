@@ -94,7 +94,7 @@ class RuntimeEfficiencyTests(unittest.TestCase):
         """With v2 bridge active, create -> claim -> material(v2) -> result -> commit skips writing 200KB live.txt
         while still catching external save/config tampering via verify_delivery / source_check."""
         sys.path.insert(0, str(Path(__file__).parent))
-        from test_phase_ab_linkage import complete_current_playback, reset_clean_save
+        from _workspace_helpers import complete_current_playback, reset_clean_save
         reset_clean_save(self.tmp)
         svc = ss.StoryService(self.tmp)
         with svc.store._locked():

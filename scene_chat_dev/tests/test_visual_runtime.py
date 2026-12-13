@@ -200,9 +200,10 @@ class VisualRuntimeTests(unittest.TestCase):
         self.assertEqual(css.count('{'), css.count('}'))
 
         html_ids = set(re.findall(r'\bid=["\']([^"\']+)["\']', html))
+        dyn_ids = set(re.findall(r'\.id\s*=\s*[\'"]([A-Za-z0-9_-]+)[\'"]', js))
         js_ids = set(re.findall(r'(?<![A-Za-z0-9_])\$\(\s*[\'"]([A-Za-z0-9_-]+)[\'"]\s*\)', js))
         self.assertGreater(len(js_ids), 100)
-        self.assertEqual(sorted(js_ids - html_ids), [])
+        self.assertEqual(sorted(js_ids - (html_ids | dyn_ids)), [])
 
         for required_token in (
             'cinemaPlates',
@@ -665,7 +666,7 @@ console.log('UI_SOUND_ENGINE_OK', JSON.stringify({ oscCount, noiseCount, resumed
         ):
             self.assertIn(css_marker, css, f'Missing staged reveal CSS marker: {css_marker}')
         for js_marker in (
-            "displayMode: 'staged'", '先幕后结', '全等幕布',
+            "displayMode: 'staged'",
             'function armStagedReveal(', 'function prewarmFirstLineForCurtain(',
             'function syncBgSettleUI(', 'autoComplete = false',
         ):

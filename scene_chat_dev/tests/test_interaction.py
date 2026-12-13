@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 import round_runtime as rr
 import interaction_runtime as ir
+import save_store
 from story_service import StoryService, register_story_routes
 from flask import Flask
 
@@ -39,13 +40,18 @@ def fixture(folder, *, progression=False):
         (folder/'txt文件/互动运行配置.json').write_text(json.dumps({'version':1,'locations':['徐家主宅','市中心顶层公寓','大学','工作室'], 'operations':['move_player','transfer_item'], 'resource':{'status':'pending','base_cost':None,'action_costs':None,'recovery':None,'limits':None}}))
     for name, content in cleaner.TEMPLATES.items():
         target = folder/name; target.parent.mkdir(parents=True, exist_ok=True); target.write_text(content)
+    ms_empty = save_store.default_memory_store()
+    ms_empty['anchors'] = []
+    ms_empty['episodes'] = []
+    ms_empty['next_episode_seq'] = 1
+    save_store.save_bundle(folder, save_store.default_state(), ms_empty)
     (folder/'data.json').write_text(json.dumps({'round':0, 'storyNodes':[], 'presence':{}, 'sceneTitle':'徐家主宅'}))
     return folder
 
 
 class InteractionChecks(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='official-test-', dir=ROOT/'scene_chat_dev/tmp')
+        self.temp = tempfile.TemporaryDirectory(prefix='official-test-')
         self.root = fixture(self.temp.name)
         self.store = rr.RoundStore(self.root)
         self.service = StoryService(self.root)

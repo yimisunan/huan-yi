@@ -15,14 +15,15 @@ from test_interaction import fixture
 from story_service import StoryService,register_story_routes
 import round_runtime as rr
 import interaction_runtime as ir
+import save_store
 import story_progression as sp
 from flask import Flask
 
 DECISION={'prompt':'接下来如何回应？','options':[{'id':'A','text':'继续聊起今天的安排'},{'id':'B','text':'礼貌地握手告别'},{'id':'C','text':'主动提出自己的建议'}]}
 
-class ProgressionChecks(unittest.TestCase):
+class _ProgressionBase(unittest.TestCase):
  def setUp(self):
-  self.temp=tempfile.TemporaryDirectory(prefix='tmp_step21_test-',dir=ROOT/'scene_chat_dev/tmp')
+  self.temp=tempfile.TemporaryDirectory(prefix='tmp_step21_test-')
   self.root=fixture(self.temp.name,progression=True)
   self.service=StoryService(self.root);self.store=self.service.store;self.counter=0
  def tearDown(self):self.temp.cleanup()
@@ -30,6 +31,8 @@ class ProgressionChecks(unittest.TestCase):
  def edit_energy(self,value):
   files=sp.change_stamina(self.root,self.store._files(),value)
   (self.root/rr.FILES[0]).write_bytes(files[rr.FILES[0]])
+  if files.get(save_store.SAVE_STATE_PATH):
+   (self.root/save_store.SAVE_STATE_PATH).write_bytes(files[save_store.SAVE_STATE_PATH])
  def play(self):
   snap=self.service.interaction_snapshot();p=snap['playback']
   if not p['segment_id']:return
@@ -53,6 +56,9 @@ class ProgressionChecks(unittest.TestCase):
   engine=rr._engine(self.root,self.root)
   engine.update_item_catalog(1,[{'name':'恢复剂','type':'临时性（消耗品）','quantity':quantity,'duration':'无','system_effect':'host_stamina:'+str(effect),'desc':'恢复宿主体力的系统道具。'}])
   return 'ITEM-001'
+
+
+class ProgressionChecks(_ProgressionBase):
  def test_fixed_tiers_and_custom_refund_exactly_once(self):
   self.begin()
   for letter in ('A','B','C'):

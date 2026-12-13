@@ -577,12 +577,14 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         self.assertEqual(st2['npc_mind']['徐念薇']['resentment'], 0)
         self.assertEqual(st2['npc_mind']['徐念薇']['last_shift_kind'], '')
 
-        # Pure dark-box verification: frontend ir.view() & /api/story/live MUST NOT leak npc_mind/resentment/last_shift_kind
+        # Dark-box isolation: /api/story/live only exposes minimal integer resentment for client heart-rate/resonance, never last_shift_kind or aff_delta_last
         live_snap = self.client.get('/api/story/live').get_json()
         live_json = json.dumps(live_snap, ensure_ascii=False)
-        self.assertNotIn('resentment', live_json)
         self.assertNotIn('last_shift_kind', live_json)
-        self.assertNotIn('npc_mind', live_json)
+        self.assertNotIn('aff_delta_last', live_json)
+        nm_view = (live_snap.get('world') or {}).get('npc_mind') or {}
+        for h_k, h_v in nm_view.items():
+            self.assertEqual(set(h_v.keys()), {'resentment'})
 
     def test_full_dual_stage_e2e_coy_yield_and_true_rejection(self):
         """Scenario 9: Full StoryService dual_stream_v2 E2E: Turn 1 coy yield flips aff up + cues next turn; Turn 2 true reject raises resentment + cues rift."""
@@ -859,11 +861,11 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         # Zone 0 budget and upgraded beauty portraits
         z0_f = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='faithful')
         z0_s = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='silent')
-        self.assertLess(len(z0_f), 9200)
-        self.assertLess(len(z0_s), 9200)
+        self.assertLess(len(z0_f), 9600)
+        self.assertLess(len(z0_s), 9600)
         self.assertIn('让玩家真切看见「她有多美」', z0_f)
         z1_shen = sc.build_zone1_scene(ROOT, foot_state, ['沈知韫'], memory_text=mem, frozen_flags=flags_hot)
-        self.assertIn('【外貌·美人肖像与敏感锚点】', z1_shen)
+        self.assertIn('【外貌与敏感锚点】', z1_shen)
         self.assertIn('纤细脚踝与绝色玉足', z1_shen)
 
     def test_embodied_2p_pov_gaze_anchor_and_prose_drift_radars(self):

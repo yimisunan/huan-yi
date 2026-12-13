@@ -546,7 +546,7 @@ class StoryCompilerTests(unittest.TestCase):
             output_contract={'operation': '', 'handoff': '', 'checks': {}, 'resolution': {}}, operation_context={},
         )
         self.assertLess(len(spec['system_prompt']), 12000)
-        self.assertIn('不受控生理起反应', spec['system_prompt'])
+        self.assertIn('欲拒还迎_嘴硬心软', spec['system_prompt'])
         self.assertNotIn('SHAME_EVENTS', spec['system_prompt'])
         self.assertNotIn('运行时数据层', spec['system_prompt'])
 
@@ -714,13 +714,14 @@ class StoryCompilerTests(unittest.TestCase):
         import round_runtime as rr
         import interaction_runtime as ir
 
-        # 1. Default state & legacy save migration must never emit [徐承邺] 堕落
+        # 1. Default state & v3 normalize_state must never emit [徐承邺] 堕落
         base_txt = save_store.render_memory_txt(save_store.default_state(), save_store.default_layers())
         self.assertNotIn('[徐承邺] 堕落', base_txt)
-        legacy_txt = base_txt.replace('【人物所在】', '[徐承邺] 堕落 10\n\n【人物所在】')
-        st_mig, ly_mig = save_store.migrate_from_legacy_texts(legacy_txt, '')
+        dirty_st = save_store.default_state()
+        dirty_st['panels']['徐承邺'] = {'堕落': 10}
+        st_mig = save_store.normalize_state(dirty_st)
         self.assertNotIn('徐承邺', st_mig['panels'])
-        self.assertNotIn('[徐承邺] 堕落', save_store.render_memory_txt(st_mig, ly_mig))
+        self.assertNotIn('[徐承邺] 堕落', save_store.render_memory_txt(st_mig, save_store.default_layers()))
 
         # 2. _validate_event_fields rejects 徐承邺 in depravity_events
         with self.assertRaises(rr.RoundError):
@@ -810,8 +811,7 @@ class StoryCompilerTests(unittest.TestCase):
             brief = sc.compile_state_qualitative_brief(st_brief, mp.read_text(encoding='utf-8'))
             self.assertIn('伦理盲区', brief)
             self.assertIn('争家业', brief)
-            st_rt, _ = save_store.migrate_from_legacy_texts(mp.read_text(encoding='utf-8'), '')
-            self.assertIn('门禁', st_rt['vigilance']['目标']['苏婉青']['动因'])
+            self.assertIn('门禁', mp.read_text(encoding='utf-8'))
 
     def test_attribute_rebalance_plan_b_invariants(self):
         """Plan B (P0+P1+P2) comprehensive invariants."""
@@ -831,7 +831,7 @@ class StoryCompilerTests(unittest.TestCase):
         rendered0 = save_store.render_memory_txt(st0, save_store.default_layers())
         self.assertIn('商业杠杆护盾：剩余 2 次', rendered0)
         self.assertEqual(sp.parse_intel_block(rendered0)['leverage_charges'], 2)
-        st_rt, _ = save_store.migrate_from_legacy_texts(rendered0, '')
+        st_rt = save_store.normalize_state(st0)
         self.assertEqual(st_rt['intel']['leverage_charges'], 2)
 
         # 2. Passive EXP curve 20/50/110/220
@@ -1582,8 +1582,7 @@ class StoryCompilerTests(unittest.TestCase):
         z0_silent = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='silent')
         self.assertNotIn('南城那块地', z0_faithful)
         self.assertNotIn('账得算清', z0_faithful)
-        self.assertIn('禁机械播音腔', z0_faithful)
-        self.assertIn('禁句句 `[pause]`', z0_faithful)
+        self.assertIn('告别文言散文腔与电报式碎短句', z0_faithful)
         self.assertNotIn('[D:徐志北] 我顺路过来看看你忙完没有', z0_silent)
 
     def test_phase3_radars_and_intimate_threshold(self):

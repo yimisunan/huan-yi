@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from flask import Flask
 import interaction_runtime as ir
 import round_runtime as rr
+import save_store
 import scene_world as sw
 import story_compiler as sc
 import story_progression as sp
@@ -40,7 +41,7 @@ DECISION = {
 
 class TaskAndShopTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='tmp_task_shop-', dir=ROOT / 'scene_chat_dev/tmp')
+        self.temp = tempfile.TemporaryDirectory(prefix='tmp_task_shop-')
         self.root = fixture(self.temp.name, progression=True)
         self.service = StoryService(self.root)
         self.store = self.service.store
@@ -50,11 +51,9 @@ class TaskAndShopTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _set_host_attr(self, attr, value):
-        engine = rr._engine(self.root, self.root)
-        path = self.root / rr.FILES[0]
-        content = path.read_text(encoding='utf-8')
-        updated = engine._simulate_panel(content, {'系统宿主': {attr: value}})
-        path.write_text(updated, encoding='utf-8')
+        st, ly, _ = save_store.load_bundle(self.root)
+        st['panels']['系统宿主'][attr] = value
+        save_store.save_bundle(self.root, st, ly)
 
     def _read_host_attr(self, attr):
         engine = rr._engine(self.root, self.root)
@@ -175,12 +174,12 @@ class TaskAndShopTests(unittest.TestCase):
     # 1. Shop catalog schema & red-line validation
     def test_shop_catalog_valid_and_rejects_redline_violations(self):
         catalog = sp.load_shop_catalog(self.root, optional=False)
-        self.assertEqual(len(catalog['items']), 27)
+        self.assertEqual(len(catalog['items']), 37)
         self.assertEqual({it['tier'] for it in catalog['items']}, {'low', 'mid', 'high'})
         self.assertEqual({it['category'] for it in catalog['items']}, {'daily', 'sensual', 'covert'})
         self.assertEqual({it['shelf'] for it in catalog['items']}, {'abyss', 'concierge'})
-        self.assertEqual(sum(1 for it in catalog['items'] if it['shelf'] == 'abyss'), 18)
-        self.assertEqual(sum(1 for it in catalog['items'] if it['shelf'] == 'concierge'), 9)
+        self.assertEqual(sum(1 for it in catalog['items'] if it['shelf'] == 'abyss'), 26)
+        self.assertEqual(sum(1 for it in catalog['items'] if it['shelf'] == 'concierge'), 11)
         by_id = {it['id']: it for it in catalog['items']}
         self.assertEqual(by_id['SHOP-009']['usage_mode'], 'consumable_target')
         self.assertEqual(by_id['SHOP-009']['pack_qty'], 3)
@@ -411,7 +410,7 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(len(opening.SCENARIOS), 10)
         seen_attrs = set()
         for scenario in opening.SCENARIOS:
-            with tempfile.TemporaryDirectory(prefix='tmp_open_task-', dir=ROOT / 'scene_chat_dev/tmp') as td:
+            with tempfile.TemporaryDirectory(prefix='tmp_open_task-') as td:
                 r = fixture(td, progression=True)
                 st = rr.RoundStore(r)
                 with st._locked():
@@ -638,7 +637,7 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(r_get.status_code, 200)
         data = r_get.get_json()
         self.assertEqual(data['points'], 20)
-        self.assertEqual(len(data['items']), 27)
+        self.assertEqual(len(data['items']), 37)
         self.assertTrue(data['can_transact'])
 
         # Missing X-Story-Client header -> 403
@@ -718,9 +717,17 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertFalse(any(u.get('domain') == '【商城与回响状态】' for u in w_legacy['unresolved_source']))
         self.assertNotIn('【商城与回响状态】', w_legacy['state_sections'])
 
-        # 8c. injection_core._write_task_block and process_item_timers preserve 【商城与回响状态】 intact
-        mem_path.write_text(mem_with, encoding='utf-8')
-        tstate = engine._parse_task_block(mem_with)
+        # 8c. injection_core._write_task_block and process_item_timers preserve 【商城与回响状态】 intact (Schema v3 JSON truth)
+        st_b, ly_b, _ = save_store.load_bundle(self.root)
+        st_b['shop'] = {
+            'redeemed': {'SHOP-001': 2},
+            'recent': ['第1天 10:00 | SHOP-001 | 单品手冲咖啡豆礼盒×1 | -8积分 | ITEM-001'],
+            'echoes': [{'id': 'EC-1', 'kind': 'shop_redeemed', 'ref': 'SHOP-001@1', 'summary': '测试回响'}],
+            'dynamic_catalog': [],
+            'next_dyn_seq': 1,
+        }
+        save_store.save_bundle(self.root, st_b, ly_b)
+        tstate = engine._parse_task_block(mem_path.read_text(encoding='utf-8'))
         tstate['pending_item'] = 'TASK-001 | 测试小物 |完成回合1'
         engine._write_task_block(tstate)
         engine.process_item_timers(str(mem_path), str(self.root / rr.FILES[1]), 1)
@@ -1109,9 +1116,9 @@ class TaskAndShopTests(unittest.TestCase):
         oil_after = next(it for it in world1['items'] if it['id'] == oil_id)
         self.assertEqual(oil_after['quantity'], 2)
         mem_after = (self.root / rr.FILES[0]).read_text(encoding='utf-8')
-        self.assertIn('[蚀骨温流] 剩余时效: 2回合', mem_after)
+        self.assertIn('[蚀骨温流] [官能/L1] 剩余时效: 2回合', mem_after)
         aff_after = engine._read_attr_value(mem_after, '沈知韫', '好感')
-        self.assertEqual(aff_after, 49)  # 50 - 1 (halved from -3!)
+        self.assertEqual(aff_after, 81)  # 82 - 1 (halved from -3!)
 
         # Turn 2: use_item on reusable_tool (SHOP-013) -> quantity remains 1
         req2 = self._make_req('CUSTOM', text='取出真丝蒙眼带与玉石滚轮，轻轻试探她的反应。')
@@ -1629,16 +1636,15 @@ class TaskAndShopTests(unittest.TestCase):
         self._begin()
         engine = rr._engine(self.root, self.root)
 
-        # 1. Regex + level detection fixes SHOP-020 (丝绒支配 -> L2), SHOP-022 (夜阑沉沦 -> L3), SHOP-023 (深渊感官锁 -> L3)
-        self.assertEqual(engine._sensual_buff_level([{'name': '微醺催情', 'effect': '[L1] 亲密氛围微醺助力'}]), 1)
-        self.assertEqual(engine._sensual_buff_level([{'name': '丝绒支配', 'effect': '[L2] 羞耻防线松动与感官催化'}]), 2)
-        self.assertEqual(engine._sensual_buff_level([{'name': '夜阑沉沦', 'effect': '[L3] 强效感官放大与防线软化'}]), 3)
-        self.assertEqual(engine._sensual_buff_level([{'name': '深渊感官锁', 'effect': '[L3] 强效感官放大与高潮助推'}]), 3)
-        # Legacy saves without [L1/L2/L3] prefix still resolve cleanly by name/effect keywords
-        self.assertEqual(engine._sensual_buff_level([{'name': '丝绒支配', 'effect': '旧档无前缀描述'}]), 2)
-        self.assertEqual(engine._sensual_buff_level([{'name': '夜阑沉沦', 'effect': '旧档无前缀描述'}]), 3)
-        self.assertTrue(engine._has_sensual_buff([{'name': '丝绒支配', 'effect': '旧档'}]))
-        self.assertTrue(engine._has_sensual_buff([{'name': '夜阑沉沦', 'effect': '旧档'}]))
+        # 1. Schema v3 domain + tier detection for sensual buffs (L1 / L2 / L3)
+        self.assertEqual(engine._sensual_buff_level([{'name': '微醺催情', 'domain': 'sensual', 'tier': 'L1', 'turns': 2, 'effect': '亲密氛围微醺助力'}]), 1)
+        self.assertEqual(engine._sensual_buff_level([{'name': '丝绒支配', 'domain': 'sensual', 'tier': 'L2', 'turns': 2, 'effect': '羞耻防线松动与感官催化'}]), 2)
+        self.assertEqual(engine._sensual_buff_level([{'name': '夜阑沉沦', 'domain': 'sensual', 'tier': 'L3', 'turns': 2, 'effect': '强效感官放大与防线软化'}]), 3)
+        self.assertEqual(engine._sensual_buff_level([{'name': '深渊感官锁', 'domain': 'sensual', 'tier': 'L3', 'turns': 2, 'effect': '强效感官放大与高潮助推'}]), 3)
+        # Non-sensual domain buffs (medical/stealth) must NOT trigger sensual level
+        self.assertEqual(engine._sensual_buff_level([{'name': '舒缓照料', 'domain': 'medical', 'tier': 'L2', 'turns': 2, 'effect': '医疗舒缓'}]), 0)
+        self.assertTrue(engine._has_sensual_buff([{'name': '丝绒支配', 'domain': 'sensual', 'tier': 'L2', 'turns': 2, 'effect': '感官催化'}]))
+        self.assertTrue(engine._has_sensual_buff([{'name': '夜阑沉沦', 'domain': 'sensual', 'tier': 'L3', 'turns': 2, 'effect': '强效放大'}]))
         self.assertEqual(engine._sensual_buff_level([], aroma_active=True), 1)
 
         # Helper to run isolated panel checks with a given active buff on 沈知韫
@@ -1648,11 +1654,13 @@ class TaskAndShopTests(unittest.TestCase):
             import save_store
             st, ly, _ = save_store.load_bundle(self.root, self.service.store._files())
             st['panels']['沈知韫'].update({'好感': 50, '羞耻': 60, '欲望': 40, '堕落': 10, '体力': 100})
-            st['buffs'] = {
-                '沈知韫': [{'name': buff_line[0], 'turns': 2, 'effect': buff_line[1]}] if buff_line else [],
-                '苏婉青': [],
-                '徐念薇': [],
-            }
+            tier_v = 'L3' if (buff_line and '[L3]' in buff_line[1]) else ('L2' if (buff_line and '[L2]' in buff_line[1]) else 'L1')
+            st['buffs'] = save_store.default_buffs_state()
+            if buff_line:
+                st['buffs']['actors']['沈知韫'] = [{
+                    'id': 'BUFF-T', 'name': buff_line[0], 'domain': 'sensual',
+                    'tier': tier_v, 'turns': 2, 'decay_mode': 'presence_or_clock', 'effect': buff_line[1],
+                }]
             rendered = save_store.render_bundle_bytes(st, ly)
             mem_path.write_bytes(rendered[rr.FILES[0]])
             (self.root / '存档/save_state.json').write_bytes(rendered['存档/save_state.json'])
@@ -1700,14 +1708,15 @@ class TaskAndShopTests(unittest.TestCase):
         wet_results = {}
         for label, buffs, deployed_items in [
             ('none', [], []),
-            ('L1', [{'name': '微醺催情', 'turns': 2, 'effect': '[L1] 轻氛'}], []),
-            ('L2', [{'name': '丝绒支配', 'turns': 2, 'effect': '[L2] 催化'}], []),
-            ('L3', [{'name': '夜阑沉沦', 'turns': 2, 'effect': '[L3] 强效'}], []),
+            ('L1', [{'id': 'B1', 'name': '微醺催情', 'domain': 'sensual', 'tier': 'L1', 'turns': 2, 'effect': '轻氛'}], []),
+            ('L2', [{'id': 'B2', 'name': '丝绒支配', 'domain': 'sensual', 'tier': 'L2', 'turns': 2, 'effect': '催化'}], []),
+            ('L3', [{'id': 'B3', 'name': '夜阑沉沦', 'domain': 'sensual', 'tier': 'L3', 'turns': 2, 'effect': '强效'}], []),
             ('aroma', [], [{'id': 'ITEM-99', 'name': '无线香薰扩香机', 'status': '已部署', 'location': '徐家主宅', 'system_effect': 'deploy_device:aroma'}]),
         ]:
             st_w = save_store.default_state()
             st_w['panels']['沈知韫']['欲望'] = 50
-            st_w['buffs'] = {'沈知韫': buffs, '苏婉青': [], '徐念薇': []}
+            st_w['buffs'] = save_store.default_buffs_state()
+            st_w['buffs']['actors']['沈知韫'] = buffs
             st_w['items']['deployed'] = deployed_items
             st_w['intimate']['scene_active'] = True
             st_w['intimate']['wetness']['沈知韫'] = 10

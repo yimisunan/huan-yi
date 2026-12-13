@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 维护测试入口：运行现行 Schema v3 核心 Python 单元测试与全部 Node 桥接测试。
-#   bash scene_chat_dev/run_tests.sh          # 默认：现行活跃核心安全网（跳过已退役 v2 化石测试与 FUSE 慢压测）
-#   bash scene_chat_dev/run_tests.sh --fast   # 先 rsync 到 /tmp（tmpfs）再跑（同时放行慢压测）
-#   bash scene_chat_dev/run_tests.sh --all    # 强跑全部 48 份 Python 测试（含历史 v2 退役测试）
+# 维护测试入口：默认全量运行全部现行 Schema v3 Python 单元测试（0 跳过）与全部 Node 桥接测试。
+#   bash scene_chat_dev/run_tests.sh          # 默认：全量活跃安全网（skip=0）
+#   bash scene_chat_dev/run_tests.sh --fast   # 先 rsync 到 /tmp（tmpfs）再跑（极速模式）
+#   bash scene_chat_dev/run_tests.sh --all    # 与默认等价，全量运行
 # 退出码 = 失败项数量（0 表示全绿）。
 set -u
 
@@ -30,25 +30,9 @@ fi
 mkdir -p scene_chat_dev/tmp
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 
-# 已退役的 Schema v1/v2 化石测试或早于 12-12 重构的旧基线断言（功能已由 test_*_v3 / test_e2e_v3_pipeline / test_stage2_synergy 等新套件覆盖）
-LEGACY_V2_SKIP="
-test_health_remediation.py
-test_interaction.py
-test_item_visibility_and_ops.py
-test_narrative_overhaul.py
-test_persona_secret_guards.py
-test_phase_ab_linkage.py
-test_save_architecture_v2.py
-test_stat_tension_and_subtext.py
-test_story_compiler.py
-test_task_shop.py
-test_visual_runtime.py
-"
-# 在安卓共享存储 FUSE 上单次耗时 >40s 的高频写盘压测（--fast 或 --all 模式自动纳入）
-SLOW_FUSE_SKIP="
-test_memory_budget.py
-test_progression.py
-"
+# 所有已退役 v1/v2 化石测试已清理，且全部高频写盘套件已改用系统临时目录（tmpfs）提速；默认 0 跳过。
+LEGACY_V2_SKIP=""
+SLOW_FUSE_SKIP=""
 
 is_skipped() {
   local name="$1"

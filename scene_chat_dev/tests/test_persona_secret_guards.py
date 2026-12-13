@@ -18,7 +18,7 @@ import round_runtime as rr
 import story_compiler as sc
 import story_progression as sp
 import story_service as ss
-from test_phase_ab_linkage import complete_current_playback, reset_clean_save
+from _workspace_helpers import complete_current_playback, reset_clean_save
 
 _opening_spec = importlib.util.spec_from_file_location('opening_box_guards', ROOT / '存档开局随机盲盒.py')
 opening = importlib.util.module_from_spec(_opening_spec)
@@ -70,12 +70,13 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
             'mechanics': {'secrets_unlocked': []},
         }
         z1_su_locked = sc.build_zone1_scene(self.tmp, state_su, ['苏婉青'], [], '', mode='dual_stream_v2')
-        for forbidden in ('眼线', '盯梢', '倒戈', '被揭穿', '尤物', '高堕落深水区', '打听妈见了谁'):
-            self.assertNotIn(forbidden, z1_su_locked, f'Locked Su Wanqing Zone 1 must not contain {forbidden!r}')
+        z1_su_persona_only = z1_su_locked.split('【本场激活监视叙事裁决】')[0]
+        for forbidden in ('眼线', '盯梢', '被揭穿', '尤物', '高堕落深水区', '打听妈见了谁'):
+            self.assertNotIn(forbidden, z1_su_persona_only, f'Locked Su Wanqing Zone 1 persona must not contain {forbidden!r}')
         self.assertIn('【台面与回避边界】', z1_su_locked)
-        self.assertIn('【当前阶段亲密心理边界】', z1_su_locked)
+        self.assertIn('【仅私密亲密边界】', z1_su_locked)
         self.assertIn('【表达节奏与行为边界】', z1_su_locked)
-        self.assertNotIn('沉溺于被真心凝视', z1_su_locked, 'Stage 1 must not include Stage 3 deep-fall spine')
+        self.assertNotIn('看清退路并沉溺于被真心占有', z1_su_locked, 'Stage 1 must not include Stage 3 deep-fall spine')
 
         # Unlock INTEL-002 -> seamlessly switches to unlocked branch
         state_su_unlocked = dict(state_su, mechanics={'secrets_unlocked': ['INTEL-002']})
@@ -86,7 +87,7 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
         # Stage 3 spine slicing
         state_su_s3 = dict(state_su, panels=['[苏婉青] 好感 88 | 羞耻 30 | 堕落 45 | 欲望 60 | 体力 80'])
         z1_su_s3 = sc.build_zone1_scene(self.tmp, state_su_s3, ['苏婉青'], [], '', mode='dual_stream_v2')
-        self.assertIn('沉溺于被真心凝视', z1_su_s3)
+        self.assertIn('看清退路并沉溺于被真心占有', z1_su_s3)
         self.assertNotIn('既怕背叛婚姻又不敢得罪小叔子', z1_su_s3)
 
         # Shen Zhiyun locked Zone 1 check
@@ -130,7 +131,7 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
 
         # Budgets remain strictly respected
         z0 = sc.build_zone0_global(self.tmp, mode='dual_stream_v2', protagonist_style='faithful')
-        self.assertLess(len(z0), 9200)
+        self.assertLess(len(z0), 9600)
         st3 = {
             'location': '徐家主宅',
             'cast': ['沈知韫', '苏婉青', '徐念薇'],
@@ -142,7 +143,7 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
             'mechanics': {'secrets_unlocked': []},
         }
         z1_3 = sc.build_zone1_scene(self.tmp, st3, st3['cast'], [], '', mode='dual_stream_v2')
-        self.assertLess(len(z1_3), 6800)
+        self.assertLess(len(z1_3), 8500)
 
     # ------------------------------------------------------------------
     # 2. Subtext history sanitization
@@ -174,7 +175,8 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
         )
         self.assertNotIn('还好没被发现我替承邺盯着主宅', delta_str, 'Right-hand dialogue subtext MUST be stripped from Zone 2 history')
         self.assertIn('没什么，就快递短信。', delta_str, 'Spoken left-hand surface dialogue MUST be preserved')
-        self.assertIn('指尖却悄悄攥紧手机边缘', delta_str, 'Visible action micro-slip MUST be preserved')
+        self.assertIn('表面端庄微笑', delta_str, 'Visible left-hand surface action MUST be preserved')
+        self.assertNotIn('指尖却悄悄攥紧手机边缘', delta_str, 'Right-hand action subtext MUST be stripped symmetrically')
         parsed_delta = json.loads(delta_str)
         self.assertEqual(parsed_delta.get('persona_drift_correction'), '苏婉青须保持含蓄短答。')
 

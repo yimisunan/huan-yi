@@ -1312,10 +1312,15 @@ def settle(store, body, files, sequence, request_id):
                 scene_known_by = settlement.pop('_scene_known_by')
         else: cost = quote(store.root, files, op)
         if not charged and cost['status'] == 'active':
-            memory_path = stage / rr.FILES[0]
-            memory = memory_path.read_text(encoding='utf-8')
-            memory = engine._simulate_panel(memory, {'系统宿主': {cost['attribute']: cost['after']}})
-            rr._atomic(memory_path, memory.encode('utf-8'))
+            st_c, ly_c, _ = save_store.load_bundle(stage)
+            if isinstance(st_c.get('panels', {}).get('系统宿主'), dict):
+                st_c['panels']['系统宿主'][cost['attribute']] = cost['after']
+                save_store.save_bundle(stage, st_c, ly_c)
+            else:
+                memory_path = stage / rr.FILES[0]
+                memory = memory_path.read_text(encoding='utf-8')
+                memory = engine._simulate_panel(memory, {'系统宿主': {cost['attribute']: cost['after']}})
+                rr._atomic(memory_path, memory.encode('utf-8'))
         if op and not charged:
             rr._engine_call(engine.apply_interaction_operation, op)
         after = {name: (stage / name).read_bytes() if (stage / name).is_file() else None for name in rr.FILES}

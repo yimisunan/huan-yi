@@ -6,13 +6,13 @@ import sys
 import unittest
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
-from test_progression import ProgressionChecks
+from test_progression import _ProgressionBase
 import interaction_runtime as ir
 import story_progression as sp
 import round_runtime as rr
 
 
-class MemoryBudgetChecks(ProgressionChecks):
+class MemoryBudgetChecks(_ProgressionBase):
     # Reuse transaction helpers without re-running inherited test methods.
     def response(self,task,**kwargs):
         fact=kwargs.pop('fact',None);compact=kwargs.pop('compact',None)
@@ -149,7 +149,10 @@ class MemoryBudgetChecks(ProgressionChecks):
         huge=[(Path(str(i)),{'input':'长'*9000,'messages':[]}) for i in range(6)]
         bounded=ir.bounded_history(huge,sp.memory_policy(self.root));self.assertEqual(len(bounded),1)
         huge[-1][1]['input']='长'*13000
-        self.assertEqual(ir.bounded_history(huge,sp.memory_policy(self.root)),[])
+        # 12-07 single-turn continuity guarantee: even when latest turn exceeds budget, bounded_history keeps latest 1 turn
+        bounded_huge=ir.bounded_history(huge,sp.memory_policy(self.root))
+        self.assertEqual(len(bounded_huge),1)
+        self.assertEqual(bounded_huge[0][0],Path('5'))
 
     def test_fact_transfer_and_compact_limits_reject_before_commit(self):
         self.begin(time='09:00')
@@ -168,16 +171,11 @@ class MemoryBudgetChecks(ProgressionChecks):
         body['text']=json.dumps(data,ensure_ascii=False)
         self.assertEqual(self.service.result(task['request_id'],body)['task']['status'],'committed');self.play()
         self.service.create(self.request('A'));task=self.service.claim()['task'];context,packet=self.packet(task)
-        self.assertEqual(packet['accepted_history'],[])
-        self.assertEqual(len(context['required_history_reads']),1)
+        # 12-07 single-turn continuity guarantee: latest oversized turn stays in accepted_history (1 turn) and transcript retains all 30 messages
+        self.assertEqual(len(packet['accepted_history']),1)
+        self.assertEqual(len(packet['accepted_history'][0]['messages']),30)
         body=self.response(task,category='A',time='09:02',fact='')
-        pre_hist=self.service.preflight(task['request_id'],body)
-        self.assertFalse(pre_hist['ready']);self.assertTrue(pre_hist['missing_keys'])
-        path=context['required_history_reads'][0];raw=(self.root/path).read_text()
-        body['conversation_audit']['tools'].append({'name':'read_file','parameters':{'path':path},'status':'success','result_text':raw})
-        self.assertTrue(self.service.preflight(task['request_id'],body)['ready'])
         self.assertEqual(self.service.result(task['request_id'],body)['task']['status'],'committed')
-        self.assertEqual(len(json.loads((self.root/path).read_text())['messages']),30)
 
     def test_hundred_empty_facts_and_configured_contract_do_not_recreate_growth(self):
         layers={'L1':['【1】既有未履行约定。'],'L2':[],'L3':[],'L4':[]}
@@ -186,9 +184,5 @@ class MemoryBudgetChecks(ProgressionChecks):
         p=self.root/'txt文件/互动运行配置.json';value=json.loads(p.read_text());value['memory'].update(fact_chars=80,round_chars=400);p.write_text(json.dumps(value))
         contract=sp.contract(self.root)['memory'];self.assertIn('80',contract['fact']);self.assertIn('anchor_ops',contract);self.assertIn('chronicle_digest',contract)
 
-# Inherited compatibility tests are executed separately from test_progression.
-for _name in list(ProgressionChecks.__dict__):
-    if _name.startswith('test_') and _name not in MemoryBudgetChecks.__dict__:
-        setattr(MemoryBudgetChecks,_name,None)
 
 if __name__=='__main__':unittest.main()
