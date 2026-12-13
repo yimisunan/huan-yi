@@ -680,6 +680,7 @@
   };
   let wardrobeBusy = false;
   const wardrobeSelectedSlot = {};
+  const rosterFoldOpenState = {};
   const WARDROBE_SLOT_ORDER = ['head_face', 'neck', 'outer', 'bra', 'panties', 'waist_hand', 'legs', 'feet'];
   const WARDROBE_SLOT_LABELS = {
     head_face: '头面饰', neck: '颈项', outer: '外装', bra: '上贴',
@@ -11322,6 +11323,9 @@
       const devCount = zones.filter(z => (Number(hDev[z]) || 0) >= 20).length;
 
       const bdCard = node('details', 'hub-fold body-dev-card');
+      const bdFoldKey = name + ':bodydev';
+      if (bdFoldKey in rosterFoldOpenState) bdCard.open = Boolean(rosterFoldOpenState[bdFoldKey]);
+      bdCard.addEventListener('toggle', () => { rosterFoldOpenState[bdFoldKey] = bdCard.open; });
       const bdHead = node('summary', 'hub-fold-summary');
       const bdTitle = node('div', 'hub-fold-title');
       bdTitle.append(
@@ -11376,7 +11380,10 @@
       }
       const equippedUnique = collectHeroineEquippedWardrobe(w, name);
       const wdCard = node('details', 'hub-fold wardrobe-card');
-      if (equippedUnique.length > 0 || ownedList.length > 0) wdCard.open = true;
+      const wdFoldKey = name + ':wardrobe';
+      const wdDefaultOpen = equippedUnique.length > 0 || ownedList.length > 0 || Boolean(wardrobeSelectedSlot[name]);
+      wdCard.open = (wdFoldKey in rosterFoldOpenState) ? Boolean(rosterFoldOpenState[wdFoldKey]) : wdDefaultOpen;
+      wdCard.addEventListener('toggle', () => { rosterFoldOpenState[wdFoldKey] = wdCard.open; });
       const wdHead = node('summary', 'hub-fold-summary');
       const wdTitle = node('div', 'hub-fold-title');
       wdTitle.append(
@@ -11413,8 +11420,15 @@
         cell.type = 'button';
         cell.onclick = () => {
           haptic(8);
-          wardrobeSelectedSlot[name] = (wardrobeSelectedSlot[name] === sl) ? '' : sl;
+          const nextSlot = (wardrobeSelectedSlot[name] === sl) ? '' : sl;
+          wardrobeSelectedSlot[name] = nextSlot;
+          rosterFoldOpenState[wdFoldKey] = true;
           renderWorld(true);
+          if (nextSlot) {
+            requestAnimationFrame(() => {
+              $('worldContent')?.querySelector('.wardrobe-drawer')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+            });
+          }
         };
         const cTop = node('div', 'wardrobe-slot-top');
         cTop.append(
@@ -11566,7 +11580,9 @@
       const canUnlockNow = Boolean(nextTier && hostExp >= nextTier.cost);
 
       const pCard = node('details', 'hub-fold passive-card');
-      if (canUnlockNow) pCard.open = true;
+      const pFoldKey = name + ':passive';
+      pCard.open = (pFoldKey in rosterFoldOpenState) ? Boolean(rosterFoldOpenState[pFoldKey]) : canUnlockNow;
+      pCard.addEventListener('toggle', () => { rosterFoldOpenState[pFoldKey] = pCard.open; });
       const pHead = node('summary', 'hub-fold-summary');
       const pTitle = node('div', 'hub-fold-title');
       pTitle.append(
