@@ -290,8 +290,8 @@ class Stage2SynergyAndTransparencyTests(unittest.TestCase):
         css_txt = (ROOT / 'story_client.css').read_text(encoding='utf-8')
         self.assertIn('settlement-events-block', js_txt)
         self.assertIn('settlement-calc-block', js_txt)
-        self.assertIn('规则与养成修正', js_txt)
-        self.assertIn('剧情判标', js_txt)
+        self.assertIn('深层影响', js_txt)
+        self.assertIn('本幕触发', js_txt)
         self.assertIn('.settlement-calc-block', css_txt)
         self.assertIn('.settlement-details p.is-positive', css_txt)
 

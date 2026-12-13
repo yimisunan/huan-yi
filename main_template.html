@@ -146,7 +146,7 @@
         <div class="desktop-quick-actions">
           <button id="world" type="button" class="side-action-btn">档案中心</button>
           <button id="actions" type="button" class="side-action-btn">出行赠礼</button>
-          <button id="refresh" type="button" class="side-action-btn">同步</button>
+          <button id="refresh" type="button" class="side-action-btn">刷新现场</button>
         </div>
       </div>
 
@@ -172,7 +172,7 @@
         <p class="scope-note" id="policyNote">A 2 · B 5 · C 8 体力</p>
         <div class="scene-links">
           <button id="archiveQuickBtn" type="button" class="text-link-btn">档案室</button>
-          <button id="connection" type="button" class="text-link-btn">桥接状态</button>
+          <button id="connection" type="button" class="text-link-btn">连接配置</button>
           <a href="/admin" target="_blank" rel="noopener" class="text-link-btn">声学工坊</a>
         </div>
       </div>
@@ -329,15 +329,15 @@
           </svg>
         </div>
         <div class="curtain-steps" aria-hidden="true">
-          <span id="curtainStep1" class="curtain-step is-active"><i></i>推演</span>
+          <span id="curtainStep1" class="curtain-step is-active"><i></i>酝酿</span>
           <span class="curtain-step-line"></span>
-          <span id="curtainStep2" class="curtain-step"><i></i>落笔</span>
+          <span id="curtainStep2" class="curtain-step"><i></i>入戏</span>
           <span class="curtain-step-line"></span>
-          <span id="curtainStep3" class="curtain-step"><i></i>结算</span>
+          <span id="curtainStep3" class="curtain-step"><i></i>定格</span>
         </div>
-        <span id="curtainEyebrow" class="eyebrow">天平演算 · 幕帷静候</span>
+        <span id="curtainEyebrow" class="eyebrow">深渊天平 · 幕帷静候</span>
         <h3 id="curtainTitle" class="stage-curtain-title">正在承接你的抉择……</h3>
-        <p id="curtainSub" class="stage-curtain-sub">主模型构思微幕剧情，后台校验完成后即刻揭幕</p>
+        <p id="curtainSub" class="stage-curtain-sub">正在铺陈这一幕的光影与对白，片刻即启</p>
         <div id="curtainProgress" class="stage-curtain-pill" hidden></div>
         <blockquote id="curtainActionQuote" class="stage-curtain-quote" hidden></blockquote>
         <details id="curtainReviewDetails" class="stage-curtain-review-details" hidden>
@@ -345,14 +345,14 @@
           <ul id="curtainReviewExcerpt" class="stage-curtain-review-excerpt"></ul>
         </details>
         <div id="curtainActions" class="stage-curtain-actions">
-          <button id="curtainReviewRegenBtn" type="button" class="cta-gold compact-cta" hidden>重演本幕（纠偏重推）</button>
+          <button id="curtainReviewRegenBtn" type="button" class="cta-gold compact-cta" hidden>按原意重演本幕</button>
           <button id="curtainReviewAcceptBtn" type="button" class="btn-outline compact-btn" hidden>留存本幕 · 下轮回拉</button>
           <button id="curtainReviewCancelBtn" type="button" class="pill-danger-sm" hidden>撤回并退还体力</button>
           <button id="curtainCancelBtn" type="button" class="pill-danger-sm" hidden>取消并退还体力</button>
-          <button id="curtainRetryBtn" type="button" class="cta-gold compact-cta" hidden>重试本次推演</button>
-          <button id="curtainFullRetryBtn" type="button" class="btn-outline compact-btn" hidden>完整重推（含主模型）</button>
+          <button id="curtainRetryBtn" type="button" class="cta-gold compact-cta" hidden>重新尝试本幕</button>
+          <button id="curtainFullRetryBtn" type="button" class="btn-outline compact-btn" hidden>重新演绎本幕</button>
           <button id="curtainDismissBtn" type="button" class="btn-outline compact-btn" hidden>返回上幕</button>
-          <button id="curtainCopyDiagBtn" type="button" class="btn-outline compact-btn" hidden>复制异常日志</button>
+          <button id="curtainCopyDiagBtn" type="button" class="btn-outline compact-btn" hidden>复制报错</button>
         </div>
       </div>
     </div>
@@ -415,7 +415,7 @@
               </g>
             </svg>
           </span>
-          <span id="status" role="status" aria-live="polite">正在连接本地剧场服务……</span>
+          <span id="status" role="status" aria-live="polite">正在步入现场……</span>
           <button id="replayVoice" type="button" class="mini-pill-btn" hidden>重听</button>
           <button id="cancelTask" type="button" class="pill-danger-sm" hidden>取消退还</button>
         </div>
@@ -438,7 +438,7 @@
             </span>
             <div>
               <strong>体力已尽 · 休整时刻</strong>
-              <p>本段已经收束，安稳入眠后体力与道具额度将恢复如初。</p>
+              <p>本段已经收束，安稳入眠后体力与补给余量将恢复如初。</p>
             </div>
           </div>
           <button id="rest" type="button" class="cta-gold full-btn" hidden>继续休息 · 免费</button>
@@ -449,19 +449,19 @@
           <div class="inline-settle-head">
             <span id="inlineSettleBadge" class="inline-settle-badge" aria-hidden="true">!</span>
             <div class="inline-settle-copy">
-              <strong id="inlineSettleTitle">后台结算受阻</strong>
+              <strong id="inlineSettleTitle">本幕记录受阻</strong>
               <p id="inlineSettleSub"></p>
             </div>
             <button id="inlineSettleCloseBtn" type="button" class="inline-settle-close" aria-label="收起恢复面板">×</button>
           </div>
           <details id="inlineSettleLogDetails" class="inline-settle-log-details">
-            <summary id="inlineSettleLogSummary">查看失败诊断日志</summary>
-            <pre id="inlineSettleLogPre" class="inline-settle-log-pre">展开后将自动加载失败诊断日志……</pre>
+            <summary id="inlineSettleLogSummary">展开技术详情</summary>
+            <pre id="inlineSettleLogPre" class="inline-settle-log-pre">展开后将自动加载详情……</pre>
           </details>
           <div class="inline-settle-actions">
-            <button id="inlineSettleRetryBtn" type="button" class="cta-gold compact-cta">仅重跑副模型（免主模型费）</button>
-            <button id="inlineSettleFullRetryBtn" type="button" class="btn-outline compact-btn">重演本幕</button>
-            <button id="inlineSettleCopyDiagBtn" type="button" class="btn-outline compact-btn">复制日志</button>
+            <button id="inlineSettleRetryBtn" type="button" class="cta-gold compact-cta">续接记录（保留本幕）</button>
+            <button id="inlineSettleFullRetryBtn" type="button" class="btn-outline compact-btn">重新演绎本幕</button>
+            <button id="inlineSettleCopyDiagBtn" type="button" class="btn-outline compact-btn">复制报错</button>
           </div>
         </section>
 
@@ -478,7 +478,7 @@
               <svg viewBox="0 0 24 24" class="chip-svg" aria-hidden="true"><path d="M6 4h10a2.5 2.5 0 0 1 2.5 2.5V20H8a2.5 2.5 0 0 0-2 1V4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.5 8.5h5.5m-5.5 4h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
             </button>
             <button id="advance" type="button" class="advance-btn">
-              <span id="advanceLabel">开始演播</span>
+              <span id="advanceLabel">幕启</span>
               <svg viewBox="0 0 24 24" class="advance-chevron" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
             <button id="voiceToggle" type="button" class="playback-util-btn" aria-label="语音开关" aria-pressed="true" title="语音开关">
@@ -491,7 +491,7 @@
         <button id="deckCollapsedBar" type="button" class="deck-collapsed-bar" hidden>
           <span class="deck-collapsed-left">
             <svg viewBox="0 0 20 12" width="18" height="11" aria-hidden="true"><path d="M1 6h5m8 0h5M10 1.5 13.5 6 10 10.5 6.5 6Z" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
-            <span id="deckCollapsedLabel">展开抉择与自由行动</span>
+            <span id="deckCollapsedLabel">展开抉择</span>
           </span>
           <span class="deck-collapsed-chevron">展开 ▴</span>
         </button>
@@ -526,7 +526,7 @@
         <!-- Slim Custom Input & Quick Action Form -->
         <form id="form" class="custom-form" hidden>
           <button id="customFormToggle" type="button" class="custom-form-toggle" aria-expanded="false">
-            <span class="custom-form-toggle-label">自由输入行动 / 括号指令…</span>
+            <span class="custom-form-toggle-label">写下你的回应或心念…</span>
             <span class="custom-form-toggle-hint">展开 ▾</span>
           </button>
           <div id="customFormBody" class="custom-form-body">
@@ -557,8 +557,8 @@
 
           <div id="recoveryWrap" class="recovery-strip" hidden>
             <div class="recovery-strip-head">
-              <span class="recovery-tag">免费恢复道具</span>
-              <span class="recovery-hint">不耗行动费 · 整夜上限20点</span>
+              <span class="recovery-tag">随身补给</span>
+              <span class="recovery-hint">零消耗 · 今夜上限 20 点</span>
             </div>
             <div class="action-row">
               <select id="recoveryItem" aria-label="选择恢复道具">
@@ -569,7 +569,7 @@
           </div>
 
           <div class="footnote">
-            <span id="saveHint">自动保存进度</span>
+            <span id="saveHint">手记已存</span>
             <span class="desktop-shortcut-hint">Enter 提交 · Shift+Enter 换行</span>
           </div>
         </form>
@@ -664,7 +664,7 @@
     <form id="moveForm" class="action-card-form">
       <div class="action-card-head">
         <h3>前往他处</h3>
-        <span class="cost-chip">暂扣 8 体力</span>
+        <span class="cost-chip">消耗 8 体力</span>
       </div>
       <div id="moveCards" class="visual-picker-grid"></div>
       <div class="action-row sr-sync-row move-form-actions">
@@ -710,7 +710,7 @@
     <div id="historyFilters" class="filter-pills" role="tablist" aria-label="筛选记录">
       <button type="button" class="filter-pill" data-filter="all" aria-pressed="true">全部剧情</button>
       <button type="button" class="filter-pill" data-filter="dialogue" aria-pressed="false">仅看对白</button>
-      <button type="button" class="filter-pill" data-filter="settlement" aria-pressed="false">结算回执</button>
+      <button type="button" class="filter-pill" data-filter="settlement" aria-pressed="false">因果记略</button>
     </div>
     <div id="historyList" class="history-body"></div>
   </dialog>
@@ -1013,7 +1013,7 @@
       <div id="archiveRerollRow" class="archive-reroll-bar" hidden>
         <div class="archive-reroll-info">
           <strong id="archiveCurrentBrief">当前序幕 · 尚未行动</strong>
-          <small>第 1 幕零行动时可免费重摇或切换序幕，不产生空档备份。</small>
+          <small>开局尚未行动前，可随时免费重换一幕。</small>
         </div>
         <button id="rerollPrologueBtn" type="button" class="btn-outline archive-reroll-btn">🎲 免费重摇</button>
       </div>
@@ -1062,7 +1062,7 @@
     <div class="sheet-handle" aria-hidden="true"><span></span></div>
     <div class="dialog-head">
       <div class="dialog-title-group">
-        <span class="eyebrow">时光回溯 · 无污染撤回</span>
+        <span class="eyebrow">时光回溯 · 退回上幕</span>
         <h2 id="undoConfirmHeading">撤回上一幕？</h2>
       </div>
       <button type="button" class="close-btn" data-close aria-label="关闭">
@@ -1073,9 +1073,9 @@
       <p id="undoConfirmTarget" class="muted"></p>
       <blockquote id="undoConfirmInputQuote" class="stage-curtain-quote" hidden></blockquote>
       <ul class="muted" style="padding-left:1.2em;line-height:1.65;margin:10px 0 14px">
-        <li>存档、记忆、体力、积分、道具与演播进度将精确回到上一幕行动前；</li>
-        <li>下次行动会自动切换至干净新会话，避免异常剧情污染上下文；</li>
-        <li>原行动输入会自动放回输入框，方便微调后重新发送；已消耗的 API 费用无法退回。</li>
+        <li>剧情、记忆、体力、积分、行囊与进度将精准回到上一幕行动之前；</li>
+        <li>重新演绎时自动开启全新脉络，不受刚才内容干扰；</li>
+        <li>原行动输入已为你留回框中，微调后即可再次落子。</li>
       </ul>
       <p id="undoConfirmError" class="status-warn" role="status"></p>
       <div class="confirm-actions">
@@ -1090,7 +1090,7 @@
     <div class="sheet-handle" aria-hidden="true"><span></span></div>
     <div class="dialog-head">
       <div class="dialog-title-group">
-        <span id="itemAcquiredEyebrow" class="eyebrow">深渊天平 · 收获回执</span>
+        <span id="itemAcquiredEyebrow" class="eyebrow">深渊天平 · 收入行囊</span>
         <h2 id="itemAcquiredHeading">道具已入囊</h2>
       </div>
       <button type="button" class="close-btn" data-close aria-label="关闭">

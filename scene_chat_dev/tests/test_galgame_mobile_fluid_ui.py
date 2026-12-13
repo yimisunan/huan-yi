@@ -107,9 +107,9 @@ class GalgameMobileFluidUITests(unittest.TestCase):
             "document.body.classList.toggle('is-hero-speaking'",
             "b.style.setProperty('--opt-idx'",
             'if (isGalTypewriting())',
-            '台词显影节奏',
-            '剧场遥测显示',
-            '立绘动态镜头',
+            '文字浮现',
+            '状态微标',
+            '立绘呼吸',
         ):
             self.assertIn(marker, self.js, f'Missing JS marker: {marker}')
 

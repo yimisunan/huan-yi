@@ -1652,9 +1652,9 @@
       if (hasRet && !isAct && ['failed', 'interrupted'].includes(retainedPreview.status)) {
         pill.hidden = false;
         pill.classList.add('is-error');
-        pill.textContent = '! 结算受阻';
-        pill.title = '后台结算受阻 · 点击查看失败日志或重试';
-        pill.setAttribute('aria-label', '后台结算受阻，点击查看失败日志或重试');
+        pill.textContent = '! 记录受阻';
+        pill.title = '本幕记录受阻 · 点击查看详情或续接';
+        pill.setAttribute('aria-label', '本幕记录受阻，点击查看详情或续接');
       } else if (hasRet && retainedPreview.status === 'awaiting_review') {
         pill.hidden = false;
         pill.classList.add('is-review');
@@ -1664,21 +1664,21 @@
       } else if (hasRet && isAct) {
         pill.hidden = false;
         pill.classList.add('is-settling');
-        pill.textContent = '⟳ 后台重结中…';
-        pill.title = '正在后台仅重跑副模型结算，可继续阅读';
-        pill.setAttribute('aria-label', '后台重结中');
+        pill.textContent = '⟳ 重新整理…';
+        pill.title = '正在重新整理本幕因果，可继续阅读';
+        pill.setAttribute('aria-label', '重新整理因果中');
       } else if (hasActPv) {
         const retrying = streamPreview.stage === 'settling_retry';
         pill.hidden = false;
         pill.classList.add('is-settling');
-        pill.textContent = retrying ? '⟳ 深度校准中…' : '⟳ 后台结算中…';
-        pill.title = retrying ? '副模型正在深度校准因果细节' : '副模型正在后台结算入档，读完后无缝显示选项';
-        pill.setAttribute('aria-label', retrying ? '后台深度校准中' : '后台结算中');
+        pill.textContent = retrying ? '⟳ 细校细节…' : '⟳ 记入因果…';
+        pill.title = retrying ? '正在细致校对本幕因果细节' : '正在将本幕记入因果，读完后无缝展开抉择';
+        pill.setAttribute('aria-label', retrying ? '细致校对因果中' : '记入因果中');
       } else if (bgSettleToastText) {
         pill.hidden = false;
         pill.classList.add('is-done');
         pill.textContent = bgSettleToastText;
-        pill.title = '后台结算已完成入档';
+        pill.title = '本幕因果已记入';
         pill.setAttribute('aria-label', bgSettleToastText);
       } else {
         pill.hidden = true;
@@ -1700,18 +1700,18 @@
         }
         if ($('inlineSettleTitle')) {
           $('inlineSettleTitle').textContent = hasCp
-            ? '仅副模型结算未能通过 · 主剧情已保底'
-            : '本次后台结算中断 · 已退还体力';
+            ? '本幕已保留 · 仅因果记录受阻'
+            : '本幕记录中断 · 已退还体力';
         }
         if ($('inlineSettleSub')) {
-          const errText = retainedPreview.error || snapshot?.task?.error || '后台结算未通过校验';
+          const errText = retainedPreview.error || snapshot?.task?.error || '因果核验未能完成';
           $('inlineSettleSub').textContent = hasCp
-            ? (errText + ' · 主模型已完稿剧情已保底留存，点击下方可免主模型费仅重试副模型结算。')
-            : (errText + ' · 预扣体力已全额退还，可查看失败日志后重试。');
+            ? (errText + ' · 本幕剧情已妥善留存，点击下方即可续接记录，无需重新演绎。')
+            : (errText + ' · 体力已全额退还，可展开详情或重试。');
         }
         const busy = baseBlocked();
         if ($('inlineSettleRetryBtn')) {
-          $('inlineSettleRetryBtn').textContent = hasCp ? '仅重试结算（免主模型费）' : '重试本次推演';
+          $('inlineSettleRetryBtn').textContent = hasCp ? '续接记录（保留本幕）' : '重新尝试本幕';
           $('inlineSettleRetryBtn').disabled = busy;
         }
         if ($('inlineSettleFullRetryBtn')) {
@@ -4087,15 +4087,15 @@
     const privTag = $('galgamePrivacyTag');
     if (privTag) {
       const privMap = {
-        locked_private: 'LOCKED',
-        private: 'PRIVATE',
-        thin_wall: 'THIN WALL',
-        under_cover: 'STEALTH',
-        semi_open: 'SEMI-OPEN',
-        open_public: 'PUBLIC',
-        public: 'PUBLIC'
+        locked_private: '反锁独处',
+        private: '私密独处',
+        thin_wall: '一墙之隔',
+        under_cover: '暗中遮掩',
+        semi_open: '半敞门廊',
+        open_public: '众人眼前',
+        public: '众人眼前'
       };
-      const pTxt = privMap[im.privacy] || (im.scene_active ? 'INTIMATE' : '');
+      const pTxt = privMap[im.privacy] || (im.scene_active ? '贴身升温' : '');
       privTag.hidden = !pTxt;
       privTag.textContent = pTxt;
       privTag.dataset.level = im.privacy || (im.scene_active ? 'intimate' : '');
@@ -5933,10 +5933,10 @@
       if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '天平察微 · 脉络待定';
       if ($('curtainTitle')) $('curtainTitle').textContent = rev.title || '人物脉络微偏，待你裁夺';
       const summaryLead = rev.summary ? (rev.summary + ' ') : '';
-      if ($('curtainSub')) $('curtainSub').textContent = summaryLead + '本幕尚未落盘入档，可先展开片段审阅，再决定纠偏重演或留存并由下轮温和回拉。';
+      if ($('curtainSub')) $('curtainSub').textContent = summaryLead + '本幕尚未定稿，可先展开片段细看，再决定按原意重演或留存继续。';
       if (progEl) {
         const rc = Number(rev.regen_count) || 0;
-        progEl.textContent = rc > 0 ? ('已重演 ' + rc + ' 次 · 预扣安全托管中') : '尚未落盘 · 预扣安全托管中';
+        progEl.textContent = rc > 0 ? ('已重演 ' + rc + ' 次 · 体力暂存中') : '待你定夺 · 体力暂存中';
         progEl.hidden = false;
       }
       const lines = Array.isArray(rev.excerpt) ? rev.excerpt.filter(x => typeof x === 'string' && x.trim()) : [];
@@ -5976,16 +5976,16 @@
       setSteps(3, false);
       const hasStage1Cp = Boolean(task && task.has_stage1_checkpoint);
       if (hasStage1Cp) {
-        if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '主模型剧情已留存 · 已退还体力';
-        if ($('curtainTitle')) $('curtainTitle').textContent = '仅后台结算未能通过';
-        if ($('curtainSub')) $('curtainSub').textContent = (task.error || '后台结算未通过校验') + ' · 主模型已写完的剧情已保底留存，点击下方将只重跑副模型，不重复消耗主模型费用。';
-        if (retryBtn) { retryBtn.textContent = '仅重试结算（免主模型费）'; retryBtn.hidden = false; retryBtn.disabled = baseBlocked(); }
+        if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '本幕已留存 · 体力已退还';
+        if ($('curtainTitle')) $('curtainTitle').textContent = '本幕记录未能完成';
+        if ($('curtainSub')) $('curtainSub').textContent = (task.error || '因果记录未能完成') + ' · 本幕剧情已妥善留存，点击下方即可续接记录，无需重新演绎。';
+        if (retryBtn) { retryBtn.textContent = '续接记录（保留本幕）'; retryBtn.hidden = false; retryBtn.disabled = baseBlocked(); }
         if (fullRetryBtn) { fullRetryBtn.hidden = false; fullRetryBtn.disabled = baseBlocked(); }
       } else {
-        if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '天平归位 · 已退还体力';
-        if ($('curtainTitle')) $('curtainTitle').textContent = '本次推演未能成幕';
-        if ($('curtainSub')) $('curtainSub').textContent = (task.error || '后台结算未通过校验') + ' · 预扣体力已全额退还。';
-        if (retryBtn) { retryBtn.textContent = '重试本次推演'; retryBtn.hidden = false; retryBtn.disabled = baseBlocked(); }
+        if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '天平归位 · 体力已退还';
+        if ($('curtainTitle')) $('curtainTitle').textContent = '这一幕未能顺利展开';
+        if ($('curtainSub')) $('curtainSub').textContent = (task.error || '因果记录未能完成') + ' · 体力已全额退还。';
+        if (retryBtn) { retryBtn.textContent = '重新尝试本幕'; retryBtn.hidden = false; retryBtn.disabled = baseBlocked(); }
         if (fullRetryBtn) fullRetryBtn.hidden = true;
       }
       if (progEl) progEl.hidden = true;
@@ -6007,69 +6007,69 @@
 
     if (isPrewarmingFirstLine) {
       setSteps(3);
-      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '声韵预热 · 即刻揭幕';
-      if ($('curtainTitle')) $('curtainTitle').textContent = '主幕已成 · 预热首句声韵中……';
-      if ($('curtainSub')) $('curtainSub').textContent = '剧情已完稿并通过校验，首句语音就绪后即刻揭幕，副模型将在后台继续结算。';
+      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '声韵初起 · 即刻揭幕';
+      if ($('curtainTitle')) $('curtainTitle').textContent = '这一幕已成 · 正在备好声韵……';
+      if ($('curtainSub')) $('curtainSub').textContent = '本幕对白已备妥，声韵就绪后即刻启幕。';
       if (progEl) {
-        progEl.textContent = pvCount ? ('共 ' + pvCount + ' 句 · 首句语音就绪即揭幕') : '首句语音预热中';
+        progEl.textContent = pvCount ? ('共 ' + pvCount + ' 句 · 即刻揭幕') : '声韵准备中';
         progEl.hidden = false;
       }
     } else if (stagedMode && (pvStage === 'settling' || pvStage === 'settling_retry') && streamPreview?.stage1_ready === false) {
       setSteps(2);
-      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '格式核验 · 安全护栏';
-      if ($('curtainTitle')) $('curtainTitle').textContent = '主幕核验中……';
-      if ($('curtainSub')) $('curtainSub').textContent = '正在核验主幕格式与护栏，通过后即刻揭幕。';
+      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '细修定稿 · 片刻即启';
+      if ($('curtainTitle')) $('curtainTitle').textContent = '正在理顺这一幕细节……';
+      if ($('curtainSub')) $('curtainSub').textContent = '正在核对场景与人物细节，片刻后即刻揭幕。';
       if (progEl) {
-        progEl.textContent = pvCount ? ('已落笔 ' + pvCount + ' 句 · 格式核验中') : '格式核验中';
+        progEl.textContent = pvCount ? ('已落笔 ' + pvCount + ' 句 · 理顺细节中') : '理顺细节中';
         progEl.hidden = false;
       }
     } else if (pvStage === 'settling_retry') {
       setSteps(3);
-      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '二次核验 · 深度校准';
-      if ($('curtainTitle')) $('curtainTitle').textContent = '细核因果 · 校准细节中……';
-      if ($('curtainSub')) $('curtainSub').textContent = '副模型已自动开启思考核对事件与记忆，无需重跑剧情。';
+      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '天平细校 · 定格因果';
+      if ($('curtainTitle')) $('curtainTitle').textContent = '正在细致核对本幕因果……';
+      if ($('curtainSub')) $('curtainSub').textContent = '正在重新核对本幕记忆与情绪脉络，片刻就好。';
       if (progEl) {
-        progEl.textContent = pvCount ? ('已收束 ' + pvCount + ' 句 · 后台同步预热语音') : '后台深度校准中';
+        progEl.textContent = pvCount ? ('已收束 ' + pvCount + ' 句 · 细校中') : '细致核对中';
         progEl.hidden = false;
       }
     } else if (isStage2Resume) {
       setSteps(3);
-      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '断点续结 · 免主模型费';
-      if ($('curtainTitle')) $('curtainTitle').textContent = queueIssue ? '等待桥接领单……' : '正在仅重跑后台结算……';
+      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '续接因果 · 保留本幕';
+      if ($('curtainTitle')) $('curtainTitle').textContent = queueIssue ? '等待连接响应……' : '正在续接本幕记录……';
       if ($('curtainSub')) $('curtainSub').textContent = queueIssue
-        || '已直接复用上次留存的前台剧情（跳过主模型），等待副模型结算入档后即刻揭幕。';
+        || '已保留刚才这一幕的完整内容，正在补全因果记录后即刻揭幕。';
       if (progEl) {
-        progEl.textContent = pvCount ? ('复用 ' + pvCount + ' 句剧情 · 仅结算入档中') : '仅重跑副模型结算';
+        progEl.textContent = pvCount ? ('已留存 ' + pvCount + ' 句 · 续接记录中') : '续接记录中';
         progEl.hidden = false;
       }
     } else if (pvStage === 'settling' || task?.status === 'validating') {
       setSteps(3);
-      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '落幕封存 · 声韵预热';
-      if ($('curtainTitle')) $('curtainTitle').textContent = '校对因果 · 封存记忆中……';
-      if ($('curtainSub')) $('curtainSub').textContent = '剧情已落笔，正在校验数值入档并预热首句语音，片刻后揭幕。';
+      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '落墨定格 · 声韵将启';
+      if ($('curtainTitle')) $('curtainTitle').textContent = '正在定格这一幕的因果……';
+      if ($('curtainSub')) $('curtainSub').textContent = '剧情已落笔，正在记入记忆并备好声韵，片刻即启。';
       if (progEl) {
-        progEl.textContent = pvCount ? ('共 ' + pvCount + ' 句 · 预热语音中') : '后台结算入档中';
+        progEl.textContent = pvCount ? ('共 ' + pvCount + ' 句 · 备好声韵中') : '记入因果中';
         progEl.hidden = false;
       }
     } else if (pvStage === 'streaming' && pvCount > 0) {
       setSteps(2);
       if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '执笔生景 · 静候成幕';
-      if ($('curtainTitle')) $('curtainTitle').textContent = '微幕渐成 · 同步预热声韵';
+      if ($('curtainTitle')) $('curtainTitle').textContent = '这一幕正在展开……';
       if ($('curtainSub')) $('curtainSub').textContent = stagedMode
-        ? '主模型正在完稿本幕并预热声韵，完稿核验通过后即刻揭幕。'
-        : '正在延续你的抉择展开这一幕，待结算完毕后完整揭幕。';
+        ? '正在落笔本幕对白与光影，完稿后即刻揭幕。'
+        : '正在延续你的抉择展开这一幕，定格后完整揭幕。';
       if (progEl) {
-        progEl.textContent = '已落笔 ' + pvCount + ' 句 · 后台同步预热语音';
+        progEl.textContent = '已落笔 ' + pvCount + ' 句';
         progEl.hidden = false;
       }
     } else {
       setSteps(1);
-      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '天平演算 · 幕帷静候';
+      if ($('curtainEyebrow')) $('curtainEyebrow').textContent = '深渊天平 · 幕帷静候';
       if ($('curtainTitle')) $('curtainTitle').textContent = queueIssue
-        ? '等待桥接领单……'
-        : pvStage === 'thinking' ? '沉思落子 · 构思微幕中' : '正在承接你的抉择……';
+        ? '等待连接响应……'
+        : pvStage === 'thinking' ? '屏息酝酿 · 构思这一幕' : '正在承接你的抉择……';
       if ($('curtainSub')) $('curtainSub').textContent = queueIssue
-        || '主模型正在阅读记忆与现场细节，稍候即可揭幕听读。';
+        || '正在铺陈这一幕的光影与对白，片刻即启。';
       if (progEl) progEl.hidden = true;
     }
 
@@ -6159,8 +6159,8 @@
       : '';
     $('resourceStatus').textContent = pg
       ? (res?.status === 'held'
-          ? '已暂扣 ' + res.quote.total + ' · 原体力 ' + res.quote.before + ' · 结算后判断疲惫'
-          : '体力 ' + pg.stamina + ' / 100' + vigorTxt + ' · 道具恢复额度 ' + pg.item_budget)
+          ? '本幕暂存 ' + res.quote.total + ' 体力（原 ' + res.quote.before + '）'
+          : '体力 ' + pg.stamina + ' / ' + Math.max(100, Number(pg.stamina_max || 100)) + vigorTxt + ' · 今夜补给 ' + pg.item_budget)
         + (pg.runtime.clock ? ' · 第' + pg.runtime.clock.day + '天 ' + pg.runtime.clock.time : '')
       : '';
     $('resourceStatus').hidden = !pg;
@@ -6213,23 +6213,23 @@
       $('advance').hidden = false;
       $('advance').disabled = false;
       if (pvRev < pvTotal) {
-        advLabel.textContent = '轻触继续剧情';
+        advLabel.textContent = '继续';
       } else if (isRetainedErr) {
-        advLabel.textContent = '后台结算受阻 · 点此查看日志并重试';
+        advLabel.textContent = '本幕记录受阻 · 点此续接';
       } else if (isRetainedRev) {
         advLabel.textContent = '脉络待定 · 点此审阅裁夺';
       } else if (isRetainedResuming) {
         advLabel.textContent = waitingAtPreviewEnd
-          ? '本幕已读毕 · 后台重结落印后自动展开抉择…'
-          : '本幕已读毕 · 后台正在重结入档…';
+          ? '本幕已读毕 · 稍候自动展开抉择…'
+          : '本幕已读毕 · 正在整理因果…';
       } else if (readerPv.stage === 'settling_retry') {
         advLabel.textContent = waitingAtPreviewEnd
-          ? '本幕已读毕 · 深度校准落印后自动展开抉择…'
-          : '本幕已读毕 · 正在深度校准因果细节…';
+          ? '本幕已读毕 · 细校后自动展开抉择…'
+          : '本幕已读毕 · 正在细校细节…';
       } else {
         advLabel.textContent = waitingAtPreviewEnd
-          ? '本幕已读毕 · 天平落印后自动展开抉择…'
-          : '本幕已读毕 · 天平正在落印结算因果…';
+          ? '本幕已读毕 · 天平定格后自动展开抉择…'
+          : '本幕已读毕 · 天平正在定格因果…';
       }
       $('playbackCount').textContent = pvRev + ' / ' + pvTotal;
       updatePlaybackPips({ segment_id: 'preview:' + readerPv.request_id, revealed: pvRev, total: pvTotal });
@@ -6237,10 +6237,10 @@
       $('playbackBar').hidden = !hasSegment || ready;
       $('advance').hidden = !hasSegment || p.completed;
       $('advance').disabled = base;
-      advLabel.textContent = progressing ? '正在保存进度…'
-        : !p?.revealed ? '开始演播'
-        : p.revealed < p.total ? '轻触继续剧情'
-        : '读完本段 · 展开抉择';
+      advLabel.textContent = progressing ? '记录进度中…'
+        : !p?.revealed ? '幕启'
+        : p.revealed < p.total ? '继续'
+        : '落下抉择';
       $('playbackCount').textContent = hasSegment
         ? (p.completed ? '本段已读完' : p.revealed + ' / ' + p.total)
         : '';
@@ -6267,7 +6267,7 @@
     const showRetry = ['failed', 'interrupted', 'cancelled'].includes(task?.status);
     $('retry').hidden = !showRetry;
     $('retry').disabled = base;
-    $('retry').textContent = task?.has_stage1_checkpoint ? '仅重试结算（免主模型费）' : '重试';
+    $('retry').textContent = task?.has_stage1_checkpoint ? '续接记录（保留本幕）' : '重试';
     $('older').disabled = posting || polling || progressing;
     if ($('confirmNewGame')) $('confirmNewGame').disabled = base || archiveBusy;
     if ($('rerollPrologueBtn')) $('rerollPrologueBtn').disabled = base || archiveBusy;
@@ -6318,31 +6318,31 @@
     $('status').classList.toggle('error', !!error || !!task?.error || !!queueIssue);
     const pvStage = hasPreview() ? streamPreview.stage : '';
     const activeStatusText = task?.status === 'awaiting_review'
-      ? '天平察微 · 本幕脉络待你裁夺（尚未落盘）'
+      ? '天平察微 · 本幕脉络待你裁夺'
       : pvStage === 'thinking'
-      ? '模型思考中 · 正在构思微幕剧情……'
+      ? '屏息酝酿 · 正在构思这一幕……'
       : pvStage === 'streaming'
-        ? '幕帷演播中 · 已落笔 ' + streamPreview.messages.length + ' 句（完稿后预热语音揭幕）'
+        ? '执笔生景 · 已落笔 ' + streamPreview.messages.length + ' 句'
       : pvStage === 'settling_retry'
-        ? '副模型正在深度校对因果与记忆……'
+        ? '正在细致核对本幕因果与记忆……'
       : pvStage === 'settling'
-        ? '主幕已成 · 后台结算入档中……'
+        ? '这一幕已成 · 正在定格因果……'
       : task?.status === 'generating'
-        ? '天平演算中 · 正在承接你的抉择推演剧情……'
+        ? '深渊天平 · 正在承接你的抉择……'
       : task?.status === 'validating'
-        ? '正在校验剧情并写入记忆存档……'
-      : queueIssue || '已入列 · 等待 Operit 领取，开始时使用最新选择的模型……';
+        ? '正在定格记忆与本幕因果……'
+      : queueIssue || '等待连接响应中……';
     $('status').textContent = error || (
-      !online ? '正在连接本地剧场服务，你的行动已安全保留……'
-      : protoBad ? '请重启本地服务以加载最新剧情演播接口。'
+      !online ? '正在重新步入现场，你的行动已安全保留……'
+      : protoBad ? '请重启本地服务以更新最新剧场版本。'
       : cache.pending
-        ? (mismatch ? '原编号与服务记录不符，请在系统设定查看连接详情。'
-          : missing ? '原编号尚未登记，可点击下方按钮重发。'
-          : '正在核对上一次行动状态…')
+        ? (mismatch ? '行动记录待核对，可在连接配置中查看详情。'
+          : missing ? '上一次行动尚未送达，点下方按钮即可重发。'
+          : '正在确认上一次行动……')
       : isAct ? activeStatusText
       : task?.error
-      || (needsAudioUnlock ? '浏览器暂停了自动播放，轻触右侧“启用语音”继续听读。'
-      : bridgeWarn ? '抉择已就绪 · Operit 桥接待连接。'
+      || (needsAudioUnlock ? '轻触右侧「启用语音」即可听读对白。'
+      : bridgeWarn ? '抉择已就绪 · 请先在连接配置中开启连接。'
       : !hasSegment ? '幕布已备好，轻触下方按钮进入此刻现场。'
       : !p.completed ? '轻触屏幕继续阅读。'
       : rest ? '夜色已深，本段收束，请安稳休整后再启程。'
@@ -9208,7 +9208,7 @@
     }
     if (eventLines.length) {
       const evBlock = node('div', 'settlement-events-block');
-      evBlock.append(node('p', 'settlement-subhead', '🏷 剧情判标'));
+      evBlock.append(node('p', 'settlement-subhead', '✦ 本幕触发'));
       for (const line of eventLines) {
         evBlock.append(node('p', 'muted', line));
       }
@@ -9217,7 +9217,7 @@
     const calcNotes = Array.isArray(s.calc_notes) ? s.calc_notes.filter(cn => cn && cn.text) : [];
     if (calcNotes.length) {
       const calcBlock = node('div', 'settlement-calc-block');
-      calcBlock.append(node('p', 'settlement-subhead', '⚙ 规则与养成修正（' + calcNotes.length + '项）'));
+      calcBlock.append(node('p', 'settlement-subhead', '◈ 深层影响（' + calcNotes.length + '项）'));
       for (const cn of calcNotes) {
         const cls = cn.level === 'warn' ? 'is-warn' : cn.level === 'positive' ? 'is-positive' : 'muted';
         const mark = cn.level === 'warn' ? '⚠ ' : cn.level === 'positive' ? '＋ ' : '· ';
@@ -11415,9 +11415,9 @@
             : (bagPickerState.fusionTarget === 'secondary'
               ? 'secondary'
               : (agyConfigCache?.fusion?.target === 'primary' ? 'primary' : 'secondary'));
-          const targetLabel = curTarget === 'primary' ? '主模型' : '副模型';
+          const targetLabel = curTarget === 'primary' ? '深度精炼' : '轻灵炼制';
 
-          box.append(node('div', 'bag-picker-title', '选择要融入「' + item.name + '」的辅道具（' + targetLabel + '无感推演 · 零体力）'));
+          box.append(node('div', 'bag-picker-title', '选择要融入「' + item.name + '」的辅件（' + targetLabel + ' · 零体力）'));
           const chips = node('div', 'bag-picker-chips');
           for (const p of partners) {
             const label = (isComp(p) ? '✦ ' : '') + p.name + (p.quantity > 1 ? (' ×' + p.quantity) : '');
@@ -11442,11 +11442,11 @@
           preview.append(node('div', '', '主件：「' + item.name + '」 + 辅件：「' + picked.name + '」（各消耗 1 份）'));
 
           const modelRow = node('div', 'bag-fusion-model-row');
-          modelRow.append(node('span', '', '推演模型'));
+          modelRow.append(node('span', '', '炼制工艺'));
           const modelPills = node('div', 'bag-fusion-model-pills');
           for (const opt of [
-            { id: 'secondary', label: '副模型（推荐）' },
-            { id: 'primary', label: '主模型' }
+            { id: 'secondary', label: '轻灵炼制（快）' },
+            { id: 'primary', label: '深度精炼' }
           ]) {
             const mb = node('button', 'bag-picker-chip' + (curTarget === opt.id ? ' is-active' : ''), opt.label);
             mb.type = 'button';
@@ -11461,10 +11461,10 @@
           preview.append(modelRow);
 
           const pTags = node('div', 'item-tags');
-          pTags.append(node('span', 'item-tag is-fused', baseIsDev ? '✦ 模型推演隐蔽伪装' : '✦ 模型推演新 Buff / 用途'));
+          pTags.append(node('span', 'item-tag is-fused', baseIsDev ? '✦ 炼成隐蔽伪装' : '✦ 炼成全新效用'));
           pTags.append(node('span', 'item-tag', '品级上限 ' + maxGradeLabel));
           if (effPreview) pTags.append(node('span', 'item-tag is-effect', '原有效果：' + effPreview));
-          pTags.append(node('span', 'item-tag', '失败不扣材料'));
+          pTags.append(node('span', 'item-tag', '失败不耗原料'));
           preview.append(pTags);
           box.append(preview);
 
@@ -11472,7 +11472,7 @@
           hintInput.type = 'text';
           hintInput.maxLength = 80;
           hintInput.disabled = fusionBusy || shopBusy;
-          hintInput.placeholder = '融合方向/思路（选填，留空由模型自由推演新效果）';
+          hintInput.placeholder = '构想方向（选填，留空则自然融合新效用）';
           hintInput.value = bagPickerState.fusionHint || '';
           hintInput.oninput = () => { bagPickerState.fusionHint = hintInput.value; };
           box.append(hintInput);
@@ -11481,17 +11481,17 @@
           nameInput.type = 'text';
           nameInput.maxLength = 20;
           nameInput.disabled = fusionBusy || shopBusy;
-          nameInput.placeholder = '自定义融合名（选填，留空由模型自动命名）';
+          nameInput.placeholder = '自定义成品名（选填，留空则自动起名）';
           nameInput.value = bagPickerState.customName || '';
           nameInput.oninput = () => { bagPickerState.customName = nameInput.value; };
           box.append(nameInput);
 
           if (fusionBusy) {
             const waitBox = node('div', 'bag-fusion-waiting');
-            const waitLabel = fusionActiveTarget === 'primary' ? '主模型' : '副模型';
+            const waitLabel = fusionActiveTarget === 'primary' ? '深度精炼' : '轻灵炼制';
             waitBox.append(
               node('span', 'bag-fusion-spinner', ''),
-              node('span', '', '正在等待' + waitLabel + '推演融合中…（零体力 · 无感后台执行 · 失败不扣材料）')
+              node('span', '', '正在' + waitLabel + '中…（零体力消耗，失败不损原料）')
             );
             box.append(waitBox);
           } else if (bagPickerState.fusionError) {
@@ -11499,7 +11499,7 @@
           }
 
           const foot = node('div', 'bag-picker-foot');
-          const confirmBtn = node('button', 'btn-gold', fusionBusy ? ('等待' + (fusionActiveTarget === 'primary' ? '主模型' : '副模型') + '融合…') : ('确认融合 · ' + targetLabel));
+          const confirmBtn = node('button', 'btn-gold', fusionBusy ? '正在炼制中…' : ('开始炼制 · ' + targetLabel));
           confirmBtn.type = 'button';
           confirmBtn.disabled = shopBusy || fusionBusy || !canTransactDeterministic();
           confirmBtn.onclick = () => combineItems({
@@ -12307,7 +12307,7 @@
     const modelSel = document.createElement('select');
     modelSel.className = 'shop-forge-select';
     modelSel.disabled = shopForgeState.busy;
-    [['secondary', '副模型（快）'], ['primary', '主模型']].forEach(([v, t]) => {
+    [['secondary', '轻灵炼制（快）'], ['primary', '深度精炼']].forEach(([v, t]) => {
       const o = document.createElement('option');
       o.value = v; o.textContent = t;
       if (curForgeTarget === v) o.selected = true;
@@ -12317,14 +12317,14 @@
     ctrlRow.append(sceneLabel, shelfSel, modelSel);
 
     const actRow = node('div', 'shop-inquiry-form');
-    const forgeBtn = node('button', 'btn-gold', shopForgeState.busy ? '⏳ 正在结合局势推演方案…' : '✦ 推演定制方案（0回合 · 免费）');
+    const forgeBtn = node('button', 'btn-gold', shopForgeState.busy ? '⏳ 正在结合局势拟定方案…' : '✦ 拟定定制方案（免费）');
     forgeBtn.type = 'button';
     forgeBtn.disabled = shopForgeState.busy || shopBusy;
     forgeBtn.onclick = () => void previewCustomShopDraft();
     actRow.append(forgeBtn);
 
     iqBody.append(
-      node('p', 'shop-inquiry-sub', '无需消耗回合或体力！可直接描述想要的奇物/礼赠，或直接询问「有没有帮我解决眼前这件事的道具」——系统会自动结合最近剧情局势推演草案，不满意可免费重炼，满意再一键买下入囊或上架货架。'),
+      node('p', 'shop-inquiry-sub', '不消耗回合与体力。直接描述想要的奇物或礼赠，或问「有没有帮我解开眼下局面的物件」，天平秘库会结合近况为你拟出草案，满意再收入行囊或摆上货架。'),
       ideaRow,
       queryTa,
       ctrlRow,
@@ -12333,7 +12333,7 @@
 
     if (shopForgeState.busy) {
       const waitBox = node('div', 'fusion-wait-banner');
-      waitBox.append(node('span', 'fusion-spinner', ''), node('span', '', '正在隔离通道推演定制方案（不触碰主剧情与 KV Cache），请稍候……'));
+      waitBox.append(node('span', 'fusion-spinner', ''), node('span', '', '秘库正在结合眼下局势为你拟定定制方案，请稍候……'));
       iqBody.append(waitBox);
     }
     if (shopForgeState.error) {
@@ -12346,10 +12346,9 @@
       if (draft.scene_diagnosis) {
         draftWrap.append(node('div', 'shop-forge-diagnosis', '🧭 局势研判：' + draft.scene_diagnosis));
       }
-      const metaLine = (draft.model_target === 'primary' ? '主模型' : '副模型')
-        + (draft.model_id ? (' · ' + draft.model_id) : '')
+      const metaLine = (draft.model_target === 'primary' ? '深度精炼' : '轻灵炼制')
         + (draft.duration_ms ? (' · ' + (draft.duration_ms / 1000).toFixed(1) + 's') : '');
-      draftWrap.append(node('div', 'shop-forge-meta muted', '推演完成（' + metaLine + '）· 以下草案尚未写入货架，满意再确认：'));
+      draftWrap.append(node('div', 'shop-forge-meta muted', '方案已拟就（' + metaLine + '）· 以下草案尚未入架，满意再确认：'));
 
       if (Array.isArray(draft.existing_recommendations) && draft.existing_recommendations.length) {
         const recSec = node('div', 'shop-forge-rec-sec');
@@ -12689,10 +12688,10 @@
     const subBar = node('div', 'sub-pill-bar');
     subBar.setAttribute('role', 'tablist');
     const sysTabs = [
-      ['display', '剧场显示'],
-      ['voice', '语音与密钥'],
+      ['display', '画面与体验'],
+      ['voice', '语音配置'],
       ['ambient', '声景与音效'],
-      ['bridge', '连接维护']
+      ['bridge', '连接与高级']
     ];
     for (const [k, label] of sysTabs) {
       const btn = node('button', 'sub-pill-btn' + (subKey === k ? ' is-active' : ''));
@@ -12742,10 +12741,10 @@
     // Sub-tab 1: Display, Narrative & Haptics
     if (subKey === 'display') {
       const uiGroup = node('section', 'pref-group');
-      uiGroup.append(node('h3', '', '核心阅读与演播'));
+      uiGroup.append(node('h3', '', '画面与阅读体验'));
       uiGroup.append(
         mkSwitchRow('视觉主题', '霓夜感官（默认）/ 暗夜黑金 / 昼间暖纸', [['neon', '霓夜'], ['noir', '黑金'], ['ivory', '暖纸']], prefs.theme, v => { prefs.theme = v; savePrefs(); }),
-        mkSwitchRow('舞台阅读模式', '单句焦点为类 Galgame 立绘 + 遥测剧场；连续长文支持上下自由回滚', [['galgame', '单句焦点'], ['stream', '连续长文']], prefs.stageMode || 'galgame', v => {
+        mkSwitchRow('画面模式', '沉浸剧场为全屏立绘逐句演播；书卷长文支持连续上下滚动阅读', [['galgame', '沉浸剧场'], ['stream', '书卷长文']], prefs.stageMode || 'galgame', v => {
           prefs.stageMode = v;
           galgameExpanded = false;
           savePrefs();
@@ -12753,25 +12752,25 @@
           render();
           controls();
           latest(true);
-          toast(v === 'galgame' ? '已切换至单句焦点 Galgame 舞台' : '已切换至连续长文流');
+          toast(v === 'galgame' ? '已切换至沉浸剧场模式' : '已切换至书卷长文模式');
         }),
-        mkSwitchRow('正文字号', '适应移动端阅读舒适度', [['normal', '标准'], ['large', '大字']], prefs.font, v => { prefs.font = v; savePrefs(); }),
-        mkSwitchRow('台词显影节奏', '柔显流逐字平滑浮现（轻触第一下瞬时补全，第二下推进）；瞬时全显整句直接呈现', [['soft', '柔显流'], ['instant', '瞬时全显']], prefs.textReveal || 'soft', v => {
+        mkSwitchRow('正文字号', '适应你的阅读舒适度', [['normal', '标准'], ['large', '大字']], prefs.font, v => { prefs.font = v; savePrefs(); }),
+        mkSwitchRow('文字浮现', '逐字柔显如剧场字幕流（轻触第一下立刻补全，第二下继续）；即刻显示整句呈现', [['soft', '逐字柔显'], ['instant', '即刻显示']], prefs.textReveal || 'soft', v => {
           prefs.textReveal = v;
           savePrefs();
-          toast(v === 'soft' ? '已开启台词柔显流' : '已切换为瞬时全显');
+          toast(v === 'soft' ? '已开启文字逐字柔显' : '已切换为即刻显示');
         }),
-        mkSwitchRow('剧场遥测显示', '静谧极简在日常阅读时收起羞耻/沉沦具体数值，进入亲密态自动浮现；常显数值全程展示', [['compact', '静谧极简'], ['full', '常显数值']], prefs.galTelemetry || 'compact', v => {
+        mkSwitchRow('状态微标', '静谧隐现在日常阅读时收起具体百分比，升温时自动浮现；全程常显随时可见', [['compact', '静谧隐现'], ['full', '全程常显']], prefs.galTelemetry || 'compact', v => {
           prefs.galTelemetry = v;
           savePrefs();
-          toast(v === 'compact' ? '已设为静谧极简遥测（轻点心率可查局势）' : '已设为常显完整遥测');
+          toast(v === 'compact' ? '已设为静谧隐现（轻点心率可查局势）' : '已设为全程常显');
         }),
-        mkSwitchRow('立绘动态镜头', '开启立绘极轻呼吸微动、说话聚焦微推与残影切句动效', [['on', '呼吸聚焦'], ['off', '静态立绘']], prefs.stageMotion || 'on', v => {
+        mkSwitchRow('立绘呼吸', '开启立绘柔和微动、说话聚焦镜头与残影切句过渡', [['on', '柔和微动'], ['off', '静止画面']], prefs.stageMotion || 'on', v => {
           prefs.stageMotion = v;
           savePrefs();
-          toast(v === 'on' ? '已开启立绘呼吸与动态镜头' : '已切换为静态立绘');
+          toast(v === 'on' ? '已开启立绘柔和微动' : '已切换为静止画面');
         }),
-        mkSwitchRow('演播呈现方式', '先幕后结待主剧情完稿校验并预热首句语音即揭幕，副模型后台结算；全等幕布待全部落盘后再揭幕', [['staged', '先幕后结'], ['curtain', '全等幕布']], prefs.displayMode, v => {
+        mkSwitchRow('揭幕方式', '先行揭幕在写就后即刻开演，因果轻快同步；完整揭幕待一切定格后再启幕', [['staged', '先行揭幕'], ['curtain', '完整揭幕']], prefs.displayMode, v => {
           prefs.displayMode = v;
           savePrefs();
           if (v === 'curtain') {
@@ -12783,9 +12782,9 @@
           signature = '';
           render();
           controls();
-          toast(v === 'staged' ? '已设为先幕后结（主幕完稿即揭幕）' : '已设为全等幕布（全程落盘后揭幕）');
+          toast(v === 'staged' ? '已设为先行揭幕（写就即开演）' : '已设为完整揭幕（全部定格后开演）');
         }),
-        mkSwitchRow('洞察之瞳 · 心声显影', '女主被动解锁 Lv.1「洞察之瞳」后可自由开关其内心独白；未解锁或关闭时仅留不可点击的心声微痕（主角心声不受影响）', [['on', '开启显影'], ['off', '暂时隐藏']], prefs.insightThoughts !== false ? 'on' : 'off', v => {
+        mkSwitchRow('洞察之瞳 · 心声显影', '角色解锁「洞察之瞳」后可随时开关其内心独白；关闭时仅留淡淡微痕（主角心声不受影响）', [['on', '开启显影'], ['off', '暂时隐藏']], prefs.insightThoughts !== false ? 'on' : 'off', v => {
           prefs.insightThoughts = v === 'on';
           savePrefs();
           segmentDomCache.clear();
@@ -12794,21 +12793,21 @@
           if (hasAnyUnlockedInsight()) {
             toast(prefs.insightThoughts ? '洞察之瞳 · 心声显影已开启' : '洞察之瞳 · 心声显影已关闭');
           } else {
-            toast(prefs.insightThoughts ? '已设为开启（女主解锁 Lv.1 洞察之瞳后生效）' : '已设为隐藏（女主解锁 Lv.1 洞察之瞳后生效）');
+            toast(prefs.insightThoughts ? '已设为开启（角色解锁洞察之瞳后生效）' : '已设为隐藏（角色解锁洞察之瞳后生效）');
           }
         }),
-        mkSwitchRow('主角戏份风格', '自然流畅允许连贯对话、全幕动作与真实生理/内心反应；克制忠实收紧至≤5句原意台词；仅动作禁主角台词', [['natural', '自然流畅'], ['faithful', '克制忠实'], ['silent', '仅动作']], curProtagStyle, async v => {
+        mkSwitchRow('主角表现', '鲜活互动保留连贯交锋与真实生理/内心反应；克制简练收紧对白；静默视角仅写动作与感官', [['natural', '鲜活互动'], ['faithful', '克制简练'], ['silent', '静默视角']], curProtagStyle, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
             const res = await api('preferences', { protagonist_style: v });
             if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
             const protagLabels = {
-              natural: '已设为自然流畅（连贯演戏与生理反应，下幕生效）',
-              faithful: '已设为克制忠实（≤5句紧扣原意，下幕生效）',
-              silent: '已设为仅动作感官（下幕生效）',
+              natural: '已设为鲜活互动（下幕生效）',
+              faithful: '已设为克制简练（下幕生效）',
+              silent: '已设为静默视角（下幕生效）',
             };
-            toast(protagLabels[v] || '主角戏份风格已更新（下幕生效）');
+            toast(protagLabels[v] || '主角表现已更新（下幕生效）');
             renderWorld(true);
           } catch (err) {
             toast('保存偏好失败：' + (err?.message || err));
@@ -12816,14 +12815,14 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('女主意外节奏', '调节女主突发意外与推进契机的保底频次（慢热6轮 / 标准4轮 / 密集3轮）', [['slow', '慢热'], ['standard', '标准'], ['frequent', '密集']], curDirectorPacing, async v => {
+        mkSwitchRow('邂逅频次', '调节突发事件与推进契机的出现节奏（细水长流 / 自然节奏 / 暗涌频发）', [['slow', '细水长流'], ['standard', '自然节奏'], ['frequent', '暗涌频发']], curDirectorPacing, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
             const res = await api('preferences', { director_pacing: v });
             if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
-            const labels = { slow: '慢热写实', standard: '标准节奏', frequent: '密集邂逅' };
-            toast(`女主意外节奏已设为「${labels[v] || v}」（下幕生效）`);
+            const labels = { slow: '细水长流', standard: '自然节奏', frequent: '暗涌频发' };
+            toast(`邂逅频次已设为「${labels[v] || v}」（下幕生效）`);
             renderWorld(true);
           } catch (err) {
             toast('保存偏好失败：' + (err?.message || err));
@@ -12831,13 +12830,13 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('开窗回溯模式', '均衡模式保留近2幕完整原文+三轨记忆（省量连贯）；完整模式保留近6幕全量原文', [['balanced', '均衡（推荐）'], ['full', '完整6幕']], curAnchorHistoryMode, async v => {
+        mkSwitchRow('记忆深浅', '轻盈连贯保留近期关键脉络（流畅推荐）；深层回溯保留更长过往细节', [['balanced', '轻盈连贯'], ['full', '深层回溯']], curAnchorHistoryMode, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
             const res = await api('preferences', { anchor_history_mode: v });
             if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
-            toast(v === 'balanced' ? '开窗回溯已设为「均衡模式」（下次开窗生效）' : '开窗回溯已设为「完整6幕」（下次开窗生效）');
+            toast(v === 'balanced' ? '记忆深浅已设为「轻盈连贯」' : '记忆深浅已设为「深层回溯」');
             renderWorld(true);
           } catch (err) {
             toast('保存偏好失败：' + (err?.message || err));
@@ -12845,13 +12844,13 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('人设与暗线偏离处理', '检测到暗线穿帮或明显OOC时：待我裁决（零脏档）/ 自动纠偏重演1次 / 放行并下轮回拉', [['ask', '待我裁决'], ['auto_regen', '自动重演1次'], ['soft_only', '仅下轮回拉']], curDriftReviewMode, async v => {
+        mkSwitchRow('剧情偏离处理', '若偶发人物言行或暗线偏离：待我定夺 / 自动重演一次 / 顺势回拉', [['ask', '待我定夺'], ['auto_regen', '自动重演'], ['soft_only', '顺势回拉']], curDriftReviewMode, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
             const res = await api('preferences', { drift_review_mode: v });
             if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
-            const labels = { ask: '推演界面待我裁决', auto_regen: '自动纠偏重演一次', soft_only: '直接放行并下轮回拉' };
+            const labels = { ask: '待我定夺', auto_regen: '自动重演一次', soft_only: '顺势回拉' };
             toast(`偏离处理已设为「${labels[v] || v}」`);
             renderWorld(true);
           } catch (err) {
@@ -12860,7 +12859,7 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('落笔防误触', '原位称重落印与 1.8s 收墨撤回，无全屏弹窗', [['inline', '原位轻确认'], ['critical', '仅关键动作'], ['off', '直出']], prefs.confirmMode, v => { prefs.confirmMode = v; savePrefs(); disarmChoice(); })
+        mkSwitchRow('落子防误触', '原位二次轻确认与短时收墨撤回，不弹遮挡窗口', [['inline', '原位确认'], ['critical', '仅关键抉择'], ['off', '直接落子']], prefs.confirmMode, v => { prefs.confirmMode = v; savePrefs(); disarmChoice(); })
       );
       pane.append(uiGroup);
 
