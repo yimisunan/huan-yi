@@ -11135,7 +11135,6 @@
                   label: '👗 请' + name + '换上「' + wi.name + '」',
                   defaultAction: '（拿出收好的「' + wi.name + '」递到' + name + '面前，低声道）此刻换上它给我看。'
                 });
-                closeHub();
               };
               rActs.append(storyBtn);
               if (wi.can_direct_equip) {
@@ -13008,6 +13007,11 @@
           if (Array.isArray(item.preferred_by) && item.preferred_by.length) {
             tags.append(node('span', 'item-tag is-effect', '💝 偏好：' + item.preferred_by.join(' / ')));
           }
+          if (item.wardrobe && item.wardrobe.slot) {
+            const wSlCat = WARDROBE_SLOT_LABELS[item.wardrobe.slot] || item.wardrobe.slot;
+            const wBdCat = WARDROBE_BOLDNESS_LABELS[item.wardrobe.boldness || 2] || '贴身';
+            tags.append(node('span', 'item-tag is-effect', '👗 ' + wSlCat + ' · ' + wBdCat));
+          }
           if (item.giftable && item.usage_mode !== 'gift') tags.append(node('span', 'item-tag', '可赠予'));
           if (cap !== null && cap !== undefined) {
             tags.append(node('span', 'item-tag' + (soldOut ? ' is-soldout' : ''), soldOut ? ('已售罄 ' + bought + '/' + cap) : ('限兑 ' + bought + '/' + cap)));
@@ -13992,6 +13996,10 @@
       shopBusy,
       shopLoading,
       shopError,
+      wardrobeBusy,
+      wardrobeSlot: wardrobeSelectedSlot,
+      shopForgeKind: shopForgeState.itemKind || 'auto',
+      shopForgeHero: shopForgeState.targetHeroine || '',
       bagPickerState,
       shopRev: shopCatalog?.revision || '',
       shopCount: shopCatalog?.items?.length || 0,

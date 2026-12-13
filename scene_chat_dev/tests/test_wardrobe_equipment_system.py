@@ -477,6 +477,20 @@ class WardrobeEquipmentSystemTests(unittest.TestCase):
             self.assertIn(stockings['name'], ctx['instruction'])
             self.assertIn('story_stance', ctx)
 
+    def test_11_frontend_js_wardrobe_contract_and_dom_integrity(self):
+        import re
+        js = (ROOT / 'story_client.js').read_text(encoding='utf-8')
+        html = (ROOT / 'main_template.html').read_text(encoding='utf-8')
+        self.assertNotIn('closeHub(', js, 'Nonexistent closeHub() call would throw ReferenceError')
+        self.assertIn('wardrobeBusy,', js)
+        self.assertIn('wardrobeSlot: wardrobeSelectedSlot', js)
+        self.assertIn('shopForgeKind: shopForgeState.itemKind', js)
+        self.assertIn('if (item.wardrobe && item.wardrobe.slot)', js)
+        html_ids = set(re.findall(r'id="([^"]+)"', html))
+        dyn_ids = set(re.findall(r'\.id\s*=\s*[\'"]([^\'"]+)[\'"]', js))
+        used_ids = set(re.findall(r'\$\([\'"]([^\'"]+)[\'"]\)', js))
+        self.assertEqual(sorted(used_ids - (html_ids | dyn_ids)), [])
+
 
 if __name__ == '__main__':
     unittest.main()
