@@ -11918,6 +11918,260 @@ html[data-theme="neon"] .wardrobe-slot-cell.is-equipped {
   border-color: rgba(236, 156, 182, 0.48);
 }
 
+/* ==========================================================================
+   ABC Choice Custom-Edit ("改写") Button & Composer Option-Edit Bar
+   ========================================================================== */
+
+.story-option {
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+}
+.story-option:active:not(.is-disabled) {
+  transform: scale(0.982);
+}
+.story-option.is-disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.story-option.is-editing {
+  border-color: color-mix(in srgb, var(--opt-accent, var(--gold)) 68%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--opt-accent, var(--gold)) 34%, transparent), 0 6px 18px rgba(0, 0, 0, 0.34);
+}
+.story-option.is-editing .option-edit-btn {
+  border-color: var(--opt-accent, var(--gold));
+  background: color-mix(in srgb, var(--opt-accent, var(--gold)) 18%, transparent);
+  color: var(--opt-accent, var(--gold));
+}
+
+.option-aside {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+}
+
+.option-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(216, 180, 118, 0.28);
+  background: rgba(255, 248, 232, 0.05);
+  color: var(--ink-soft);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease, transform 0.14s var(--ease-spring);
+}
+.option-edit-btn svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+.option-edit-btn:hover:not(:disabled) {
+  border-color: var(--opt-accent, var(--gold));
+  background: color-mix(in srgb, var(--opt-accent, var(--gold)) 14%, transparent);
+  color: var(--opt-accent, var(--gold));
+}
+.option-edit-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+@media (min-width: 860px) {
+  .option-aside {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    margin-top: 2px;
+    gap: 8px;
+  }
+}
+
+.option-edit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 5px 9px;
+  border-radius: 10px;
+  background: rgba(255, 248, 232, 0.04);
+  border: 1px solid rgba(216, 180, 118, 0.24);
+  font-size: 11px;
+}
+.option-edit-bar.is-sheet {
+  padding: 5px 10px;
+  border-radius: 10px;
+}
+.option-edit-bar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.option-edit-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  margin-left: auto;
+}
+.option-edit-prefix {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.option-edit-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.option-edit-pill {
+  --pill-accent: var(--gold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 24px;
+  padding: 1px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--pill-accent) 44%, transparent);
+  background: color-mix(in srgb, var(--pill-accent) 8%, transparent);
+  color: var(--pill-accent);
+  font: 700 11.5px/1 var(--font-serif);
+  cursor: pointer;
+}
+.option-edit-pill.is-opt-a { --pill-accent: var(--jade); }
+.option-edit-pill.is-opt-b { --pill-accent: var(--gold); }
+.option-edit-pill.is-opt-c { --pill-accent: var(--rose); }
+.option-edit-pill.is-active {
+  background: var(--pill-accent);
+  border-color: var(--pill-accent);
+  color: #16110c;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--pill-accent) 40%, transparent);
+}
+.option-edit-badge {
+  --badge-accent: var(--gold);
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--badge-accent) 48%, transparent);
+  background: color-mix(in srgb, var(--badge-accent) 14%, transparent);
+  color: var(--badge-accent);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.option-edit-badge.is-opt-a { --badge-accent: var(--jade); }
+.option-edit-badge.is-opt-b { --badge-accent: var(--gold); }
+.option-edit-badge.is-opt-c { --badge-accent: var(--rose); }
+.option-edit-hint {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.option-edit-hint.is-warn {
+  color: var(--rose);
+  font-weight: 600;
+}
+.option-edit-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.option-edit-mini-btn:hover:not(:disabled) {
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
+.option-edit-mini-btn.is-close {
+  min-width: 24px;
+  padding: 2px 6px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+/* Ivory Theme Overrides */
+html[data-theme="ivory"] .option-edit-btn {
+  background: rgba(235, 226, 210, 0.62);
+  border-color: rgba(138, 102, 46, 0.28);
+  color: #5b4931;
+}
+html[data-theme="ivory"] .option-edit-bar {
+  background: rgba(238, 230, 214, 0.65);
+  border-color: rgba(138, 102, 46, 0.26);
+}
+html[data-theme="ivory"] .option-edit-mini-btn {
+  background: #fffdf8;
+  border-color: rgba(138, 102, 46, 0.28);
+  color: #5b4931;
+}
+html[data-theme="ivory"] .option-edit-pill.is-active {
+  color: #fffdf8;
+}
+
+/* Neon Theme Overrides */
+html[data-theme="neon"] .story-option .option-head {
+  padding-right: 112px;
+}
+html[data-theme="neon"] .story-option .option-aside {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: flex-end;
+  width: auto;
+  margin-top: 0;
+  gap: 5px;
+}
+html[data-theme="neon"] .story-option .option-cost {
+  position: static;
+  top: auto;
+  right: auto;
+}
+html[data-theme="neon"] .story-option .option-edit-btn {
+  min-height: 24px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 224, 236, 0.18);
+  color: #e8dbe4;
+}
+html[data-theme="neon"] .option-edit-bar {
+  background: rgba(24, 18, 38, 0.72);
+  border-color: rgba(255, 224, 236, 0.18);
+}
+html[data-theme="neon"] .option-edit-pill.is-opt-a { --pill-accent: #8ab4d8; }
+html[data-theme="neon"] .option-edit-pill.is-opt-b { --pill-accent: #e4ba88; }
+html[data-theme="neon"] .option-edit-pill.is-opt-c { --pill-accent: #e26486; }
+html[data-theme="neon"] .option-edit-badge.is-opt-a { --badge-accent: #8ab4d8; }
+html[data-theme="neon"] .option-edit-badge.is-opt-b { --badge-accent: #e4ba88; }
+html[data-theme="neon"] .option-edit-badge.is-opt-c { --badge-accent: #e26486; }
+
+
 
 
 

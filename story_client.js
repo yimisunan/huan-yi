@@ -5172,6 +5172,9 @@
 
   let composerSheetOpen = false;
   let pendingItemAttachment = null; // Reserved for Phase 3 item attachment capsule
+  let customOptionBase = null; // { segmentId, id, originalText, displayText, operation }
+  let stashedDraftBeforeOptionLoad = null; // { text, attached } for 1-click restore when overwriting free draft
+  let lastOptionEditBarSig = '';
   let movePickerOpenInline = false;
   let movePickerOpenSheet = false;
   let dismissedMoveSuggestDest = '';
@@ -5429,6 +5432,342 @@
     el.style.height = Math.max(floor, Math.min(h, cap)) + 'px';
   }
 
+  function cleanOptionDisplayText(rawText) {
+    return String(rawText || '')
+      .replace(/^\s*[（(]\s*\d+\s*体力\s*[）)]\s*/, '')
+      .replace(/\s*[（(]\s*\d+\s*体力\s*[）)]\s*$/, '')
+      .trim() || String(rawText || '');
+  }
+
+  function cloneSimpleObj(obj) {
+    if (!obj || typeof obj !== 'object') return obj ?? null;
+    try { return JSON.parse(JSON.stringify(obj)); } catch { return { ...obj }; }
+  }
+
+  function sameOptionOperation(optOp, attached) {
+    if (!optOp) return !attached;
+    if (!attached || (Array.isArray(attached.items) && attached.items.length)) return false;
+    const curOp = attached.operation;
+    if (!curOp || curOp.code !== optOp.code) return false;
+    if (optOp.code === 'move_player') {
+      return String(curOp.destination || '') === String(optOp.destination || '');
+    }
+    try { return JSON.stringify(curOp) === JSON.stringify(optOp); } catch { return false; }
+  }
+
+  function getActiveOptionBase() {
+    const turnId = current()?.id || '';
+    if (!customOptionBase || !turnId || customOptionBase.segmentId !== turnId) {
+      return null;
+    }
+    return customOptionBase;
+  }
+
+  function resolveComposerSubmissionMeta(rawText, attached = pendingItemAttachment, w = snapshot?.world) {
+    const trimmed = String(rawText || '').trim();
+    const base = getActiveOptionBase();
+    const matchesBaseText = Boolean(
+      base && trimmed && (trimmed === base.displayText.trim() || trimmed === String(base.originalText || '').trim())
+    );
+    const isUnmodified = Boolean(matchesBaseText && sameOptionOperation(base.operation, attached));
+    if (isUnmodified) {
+      return {
+        base,
+        isUnmodified: true,
+        optionId: base.id,
+        submitText: base.originalText,
+        submitOp: base.operation ? cloneSimpleObj(base.operation) : null,
+        cost: optionCost(base.id, w),
+        isPureRec: false
+      };
+    }
+    const submitText = trimmed || (attached?.defaultAction || '');
+    const isPureRec = !attached && PURE_RECOVERY_RE.test(submitText);
+    return {
+      base,
+      isUnmodified: false,
+      optionId: 'CUSTOM',
+      submitText,
+      submitOp: attached?.operation ? cloneSimpleObj(attached.operation) : null,
+      cost: isPureRec ? 0 : customReserveCost(w),
+      isPureRec
+    };
+  }
+
+  function applyOptionBaseOperation(optOp) {
+    if (optOp && optOp.code === 'move_player' && optOp.destination) {
+      const dest = String(optOp.destination).trim();
+      const w = snapshot?.world;
+      if (dest && (!w || dest !== w.location)) {
+        pendingItemAttachment = {
+          operation: { code: 'move_player', destination: dest },
+          label: '📍 本轮转场 → ' + dest,
+          defaultAction: '前往' + dest,
+          items: null,
+          fromOptionEdit: true
+        };
+        return;
+      }
+    }
+    if (pendingItemAttachment?.fromOptionEdit) {
+      pendingItemAttachment = null;
+    }
+  }
+
+  function clearCustomOptionBase({ clearStash = true } = {}) {
+    customOptionBase = null;
+    if (clearStash) stashedDraftBeforeOptionLoad = null;
+    lastOptionEditBarSig = '';
+    renderOptionEditBars(true);
+  }
+
+  function restoreStashedFreeDraft() {
+    if (!stashedDraftBeforeOptionLoad) return;
+    const saved = stashedDraftBeforeOptionLoad;
+    stashedDraftBeforeOptionLoad = null;
+    customOptionBase = null;
+    pendingItemAttachment = saved.attached ? cloneSimpleObj(saved.attached) : null;
+    syncDraftInputs(saved.text || '');
+    save();
+    renderSheetAttachBar();
+    renderMoveQuickPickers(snapshot?.world);
+    renderBracketChips(snapshot?.world, true);
+    renderOptionEditBars(true);
+    controls();
+    sizing();
+    const inp = activeComposerInput();
+    if (inp) {
+      inp.focus();
+      const len = (inp.value || '').length;
+      if (typeof inp.setSelectionRange === 'function') inp.setSelectionRange(len, len);
+      syncInputHeight(inp);
+    }
+    haptic(8);
+    uiCue('undo');
+    toast('已恢复原草稿');
+  }
+
+  function loadOptionForCustomEdit(opt, { openSheet = isMobileViewport(), focus = true } = {}) {
+    if (!opt || !opt.id) return;
+    const turn = current();
+    if (!turn?.id) return;
+    disarmChoice();
+    const displayText = cleanOptionDisplayText(opt.text);
+    const curText = $('input')?.value ?? cache.draft ?? '';
+    if (!getActiveOptionBase() && curText.trim() && curText.trim() !== displayText) {
+      stashedDraftBeforeOptionLoad = {
+        text: curText,
+        attached: pendingItemAttachment ? cloneSimpleObj(pendingItemAttachment) : null
+      };
+    }
+    customOptionBase = {
+      segmentId: turn.id,
+      id: opt.id,
+      originalText: String(opt.text || ''),
+      displayText,
+      operation: opt.operation ? cloneSimpleObj(opt.operation) : null
+    };
+    applyOptionBaseOperation(customOptionBase.operation);
+    movePickerOpenInline = false;
+    movePickerOpenSheet = false;
+    dismissedMoveSuggestDest = '';
+    customComposerExpanded = true;
+    syncDraftInputs(displayText);
+    save();
+    renderSheetAttachBar();
+    renderMoveQuickPickers(snapshot?.world);
+    renderBracketChips(snapshot?.world, true);
+    renderOptionEditBars(true);
+    controls();
+    sizing();
+    haptic(10);
+    uiCue('tap');
+    toast('已载入选项 ' + opt.id + '，可自由增删内容');
+    if (openSheet && !composerSheetOpen) {
+      openComposerSheet({ focus });
+    } else if (focus) {
+      const inp = activeComposerInput();
+      if (inp) {
+        requestAnimationFrame(() => {
+          inp.focus();
+          const len = (inp.value || '').length;
+          if (typeof inp.setSelectionRange === 'function') inp.setSelectionRange(len, len);
+          syncInputHeight(inp);
+        });
+      }
+    }
+  }
+
+  function renderOptionEditBars(force = false) {
+    const inlineBar = $('inlineOptionEditBar');
+    const sheetBar = $('sheetOptionEditBar');
+    if (!inlineBar && !sheetBar) return;
+    const turn = current();
+    const opts = Array.isArray(turn?.decision?.options) ? turn.decision.options : [];
+    const base = getActiveOptionBase();
+    const draft = $('input')?.value ?? cache.draft ?? '';
+    const meta = resolveComposerSubmissionMeta(draft, pendingItemAttachment);
+    const pg = progression();
+    const insufficient = Boolean(pg && !meta.isPureRec && !afford(meta.cost));
+    const sig = [
+      turn?.id || '',
+      opts.map(o => o.id).join(','),
+      base?.id || '',
+      meta.isUnmodified ? '1' : '0',
+      stashedDraftBeforeOptionLoad ? '1' : '0',
+      draft.trim() ? '1' : '0',
+      insufficient ? ('low:' + meta.cost) : 'ok'
+    ].join('|');
+    if (!force && sig === lastOptionEditBarSig) return;
+    lastOptionEditBarSig = sig;
+
+    const handleResetBase = () => {
+      if (!base) return;
+      haptic(8);
+      uiCue('undo');
+      applyOptionBaseOperation(base.operation);
+      syncDraftInputs(base.displayText);
+      save();
+      renderSheetAttachBar();
+      renderMoveQuickPickers(snapshot?.world);
+      renderBracketChips(snapshot?.world, true);
+      renderOptionEditBars(true);
+      controls();
+      sizing();
+      const inp = activeComposerInput();
+      if (inp) {
+        inp.focus();
+        const len = (inp.value || '').length;
+        if (typeof inp.setSelectionRange === 'function') inp.setSelectionRange(len, len);
+        syncInputHeight(inp);
+      }
+    };
+
+    const handleClearAll = () => {
+      haptic(8);
+      uiCue('tap');
+      customOptionBase = null;
+      stashedDraftBeforeOptionLoad = null;
+      if (pendingItemAttachment?.fromOptionEdit) pendingItemAttachment = null;
+      syncDraftInputs('');
+      save();
+      renderSheetAttachBar();
+      renderMoveQuickPickers(snapshot?.world);
+      renderBracketChips(snapshot?.world, true);
+      renderOptionEditBars(true);
+      controls();
+      sizing();
+      const inp = activeComposerInput();
+      if (inp) {
+        inp.focus();
+        syncInputHeight(inp);
+      }
+    };
+
+    if (inlineBar) {
+      if (!base && !stashedDraftBeforeOptionLoad) {
+        inlineBar.hidden = true;
+        inlineBar.replaceChildren();
+      } else {
+        inlineBar.hidden = false;
+        inlineBar.replaceChildren();
+        const left = node('div', 'option-edit-bar-left');
+        if (base) {
+          const badge = node('span', 'option-edit-badge is-opt-' + String(base.id || '').toLowerCase(), '✎ 基于选项 ' + base.id + ' 改写');
+          const hintText = insufficient
+            ? ('需预扣 ' + meta.cost + '⚡（当前体力不足）')
+            : (meta.isUnmodified ? ('原样 · 按 ' + base.id + ' 档提交') : '已增删 · 按自由行动结算');
+          const hint = node('span', 'option-edit-hint' + (insufficient ? ' is-warn' : ''), hintText);
+          left.append(badge, hint);
+        } else if (stashedDraftBeforeOptionLoad) {
+          left.append(node('span', 'option-edit-hint', '原草稿已暂存'));
+        }
+        const actions = node('div', 'option-edit-bar-actions');
+        if (base && !meta.isUnmodified) {
+          const resetBtn = node('button', 'option-edit-mini-btn', '还原原文');
+          resetBtn.type = 'button';
+          resetBtn.onclick = handleResetBase;
+          actions.append(resetBtn);
+        }
+        if (stashedDraftBeforeOptionLoad) {
+          const undoBtn = node('button', 'option-edit-mini-btn', '恢复旧草稿');
+          undoBtn.type = 'button';
+          undoBtn.onclick = restoreStashedFreeDraft;
+          actions.append(undoBtn);
+        }
+        const closeBtn = node('button', 'option-edit-mini-btn is-close', '×');
+        closeBtn.type = 'button';
+        closeBtn.title = meta.isUnmodified ? '取消改写并清空' : '退出改写标记（保留当前文本）';
+        closeBtn.setAttribute('aria-label', closeBtn.title);
+        closeBtn.onclick = () => {
+          if (meta.isUnmodified) {
+            handleClearAll();
+            return;
+          }
+          haptic(6);
+          uiCue('tap');
+          clearCustomOptionBase();
+          controls();
+          sizing();
+        };
+        actions.append(closeBtn);
+        inlineBar.append(left, actions);
+      }
+    }
+
+    if (sheetBar) {
+      if (!opts.length && !base && !stashedDraftBeforeOptionLoad) {
+        sheetBar.hidden = true;
+        sheetBar.replaceChildren();
+      } else {
+        sheetBar.hidden = false;
+        sheetBar.replaceChildren();
+        const left = node('div', 'option-edit-bar-left');
+        if (opts.length) {
+          left.append(node('span', 'option-edit-prefix', '改写选项'));
+          const pills = node('div', 'option-edit-pills');
+          for (const opt of opts) {
+            const active = Boolean(base && base.id === opt.id);
+            const pill = node('button', 'option-edit-pill is-opt-' + String(opt.id || '').toLowerCase() + (active ? ' is-active' : ''), opt.id);
+            pill.type = 'button';
+            pill.setAttribute('aria-pressed', String(active));
+            const preview = cleanOptionDisplayText(opt.text);
+            pill.title = '载入选项 ' + opt.id + '：' + (preview.length > 48 ? preview.slice(0, 48) + '…' : preview);
+            pill.onclick = () => loadOptionForCustomEdit(opt, { openSheet: false, focus: true });
+            pills.append(pill);
+          }
+          left.append(pills);
+        }
+        if (base) {
+          const statusText = insufficient
+            ? ('需 ' + meta.cost + '⚡')
+            : (meta.isUnmodified ? (base.id + '档原样') : '已增删');
+          left.append(node('span', 'option-edit-hint' + (insufficient ? ' is-warn' : ''), statusText));
+        }
+        const actions = node('div', 'option-edit-bar-actions');
+        if (base && !meta.isUnmodified) {
+          const resetBtn = node('button', 'option-edit-mini-btn', '还原');
+          resetBtn.type = 'button';
+          resetBtn.onclick = handleResetBase;
+          actions.append(resetBtn);
+        }
+        if (stashedDraftBeforeOptionLoad) {
+          const undoBtn = node('button', 'option-edit-mini-btn', '旧草稿');
+          undoBtn.type = 'button';
+          undoBtn.onclick = restoreStashedFreeDraft;
+          actions.append(undoBtn);
+        }
+        if (draft.trim()) {
+          const clearBtn = node('button', 'option-edit-mini-btn', '清空');
+          clearBtn.type = 'button';
+          clearBtn.onclick = handleClearAll;
+          actions.append(clearBtn);
+        }
+        sheetBar.append(left, actions);
+      }
+    }
+  }
+
   function syncDraftInputs(val, sourceEl = null) {
     const text = String(val ?? '');
     if ($('input') && sourceEl !== $('input')) $('input').value = text;
@@ -5436,6 +5775,7 @@
     if ($('sheetCharCount')) $('sheetCharCount').textContent = text.length + ' / 2000';
     cache.draft = text;
     renderMoveSuggestionBars();
+    renderOptionEditBars();
   }
 
   function getLatestContextLine() {
@@ -5521,6 +5861,7 @@
     uiCue('sheet_open');
     syncDraftInputs($('input')?.value ?? cache.draft ?? '');
     renderSheetContextPeek();
+    renderOptionEditBars(true);
     renderSheetAttachBar();
     renderBracketChips(snapshot?.world, true);
     renderMoveSuggestionBars();
@@ -6326,12 +6667,15 @@
     $('useRecovery').disabled = ordinaryBlocked() || !$('recoveryItem').value || !pg || pg.item_budget <= 0 || pg.stamina >= 100;
 
     const custCost = customReserveCost();
-    const isPureRec = !pendingItemAttachment && pureRecovery();
-    const sendCostLabel = isPureRec ? '免费恢复' : (pg ? (custCost > 0 ? ('-' + custCost + '⚡') : '护航0⚡') : '提交');
-    const inputDisabled = !ready || posting || progressing || !online || !storageOK || !!cache.pending || isAct;
     const draftStr = ($('input')?.value || '');
+    const submitMeta = resolveComposerSubmissionMeta(draftStr, pendingItemAttachment);
+    const activeOptBase = submitMeta.base;
+    const isPureRec = submitMeta.isPureRec;
+    const effectiveSendCost = submitMeta.cost;
+    const sendCostLabel = isPureRec ? '免费恢复' : (pg ? (effectiveSendCost > 0 ? ('-' + effectiveSendCost + '⚡') : '护航0⚡') : '提交');
+    const inputDisabled = !ready || posting || progressing || !online || !storageOK || !!cache.pending || isAct;
     const hasDraftOrAttach = Boolean(draftStr.trim() || pendingItemAttachment);
-    const sendDisabled = ordinaryBlocked() || (!isPureRec && !afford(custCost));
+    const sendDisabled = ordinaryBlocked() || (!isPureRec && !afford(effectiveSendCost));
     $('sendCost').textContent = sendCostLabel;
     $('send').disabled = sendDisabled;
     $('input').disabled = inputDisabled;
@@ -6351,9 +6695,18 @@
     if ($('moveAttach')) $('moveAttach').disabled = ordinaryBlocked() || !afford(custCost) || !$('destination').value;
     $('give').disabled = ordinaryBlocked() || !afford(custCost) || !$('item').value || !$('recipient').value;
 
-    $('choices').querySelectorAll('button').forEach(b => {
-      b.disabled = ordinaryBlocked() || !afford(optionCost(b.dataset.option));
+    $('choices').querySelectorAll('.story-option').forEach(card => {
+      const dis = ordinaryBlocked() || !afford(optionCost(card.dataset.option));
+      card.dataset.disabled = dis ? '1' : '0';
+      card.classList.toggle('is-disabled', dis);
+      card.setAttribute('aria-disabled', String(dis));
+      card.tabIndex = dis ? -1 : 0;
+      card.classList.toggle('is-editing', Boolean(activeOptBase && activeOptBase.id === card.dataset.option));
     });
+    $('choices').querySelectorAll('.option-edit-btn').forEach(btn => {
+      btn.disabled = inputDisabled;
+    });
+    renderOptionEditBars();
 
     const advLabel = $('advanceLabel') || $('advance');
     const readerPv = activeReaderPreview();
@@ -14930,6 +15283,9 @@
     if ($('choices')) $('choices').classList.toggle('is-intimate-mode', intimateOn);
     if ($('choices').dataset.key !== decisionKey) {
       disarmChoice();
+      if (customOptionBase && customOptionBase.segmentId !== (turn?.id || '')) {
+        clearCustomOptionBase();
+      }
       $('choices').dataset.key = decisionKey || '';
       deckCollapsed = false;
       $('choices').replaceChildren();
@@ -14937,8 +15293,9 @@
         $('decisionPrompt').textContent = decision.prompt;
         let optIdx = 0;
         for (const opt of decision.options) {
-          const b = node('button', 'story-option' + (intimateOn ? ' is-intimate-opt' : ''));
-          b.type = 'button';
+          const b = node('div', 'story-option' + (intimateOn ? ' is-intimate-opt' : ''));
+          b.setAttribute('role', 'button');
+          b.tabIndex = 0;
           b.dataset.option = opt.id;
           b.dataset.sfxHandled = '1';
           b.style.setProperty('--opt-idx', String(optIdx));
@@ -14957,24 +15314,39 @@
           if (resonance) {
             head.append(node('span', 'option-resonance-badge is-' + resonance.tone, resonance.text));
           }
-          const displayOptText = String(opt.text || '')
-            .replace(/^\s*[（(]\s*\d+\s*体力\s*[）)]\s*/, '')
-            .replace(/\s*[（(]\s*\d+\s*体力\s*[）)]\s*$/, '')
-            .trim() || String(opt.text || '');
+          const displayOptText = cleanOptionDisplayText(opt.text);
           body.append(head, node('span', 'option-text', displayOptText));
           b.append(seal, body);
 
+          const aside = node('span', 'option-aside');
           if (progression()) {
             const costVal = optionCost(opt.id, w);
             const cost = node('span', 'option-cost' + (costVal < (COSTS[opt.id] || 0) ? ' is-discounted' : ''));
             cost.append(icon('energy', 'chip-svg'), node('span', '', String(costVal)));
-            b.append(cost);
+            aside.append(cost);
           }
+          const editBtn = node('button', 'option-edit-btn');
+          editBtn.type = 'button';
+          editBtn.dataset.editOption = opt.id;
+          editBtn.dataset.sfxHandled = '1';
+          editBtn.title = '以此选项为底稿，自由增删内容';
+          editBtn.setAttribute('aria-label', '改写选项 ' + opt.id);
+          editBtn.innerHTML = '<svg viewBox="0 0 24 24" class="chip-svg" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>改写</span>';
+          editBtn.addEventListener('pointerdown', e => { e.stopPropagation(); });
+          editBtn.addEventListener('pointerup', e => { e.stopPropagation(); });
+          editBtn.addEventListener('click', e => {
+            e.stopPropagation();
+            if (editBtn.disabled || ordinaryBlocked()) return;
+            loadOptionForCustomEdit(opt);
+          });
+          aside.append(editBtn);
+          b.append(aside);
 
           bindChoiceGesture(b, opt);
           $('choices').append(b);
         }
       }
+      renderOptionEditBars(true);
     }
 
     if (w) {
@@ -15801,7 +16173,7 @@
     };
 
     b.addEventListener('pointerdown', e => {
-      if (e.button > 0 || baseBlocked()) return;
+      if (e.button > 0 || baseBlocked() || b.dataset.disabled === '1' || e.target.closest?.('.option-edit-btn')) return;
       holdFired = false;
       startX = e.clientX;
       startY = e.clientY;
@@ -15813,7 +16185,7 @@
         holdTimer = null;
         holdFired = true;
         b.classList.remove('is-holding');
-        if (baseBlocked()) return;
+        if (baseBlocked() || b.dataset.disabled === '1') return;
         disarmChoice();
         haptic(10);
         setTimeout(() => haptic(22), 60);
@@ -15833,10 +16205,19 @@
     b.addEventListener('pointerup', () => clearHold());
     b.addEventListener('pointercancel', () => { clearHold(); tiltOff(); });
 
-    b.onclick = () => {
+    b.addEventListener('keydown', e => {
+      if (e.target.closest?.('.option-edit-btn')) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        b.click();
+      }
+    });
+
+    b.onclick = e => {
+      if (e?.target?.closest?.('.option-edit-btn')) return;
       clearHold();
       if (holdFired) { holdFired = false; return; }
-      if (baseBlocked()) return;
+      if (baseBlocked() || b.dataset.disabled === '1') return;
       if (!needsChoiceConfirm(opt)) {
         disarmChoice();
         haptic(14);
@@ -15873,10 +16254,12 @@
     const saved = inkCommit;
     clearInkCommit();
     pendingItemAttachment = saved.attached || null;
+    customOptionBase = saved.optionBase ? cloneSimpleObj(saved.optionBase) : null;
     renderSheetAttachBar();
     const restoreText = saved.rawDraft != null ? saved.rawDraft : saved.text;
     cache.draft = restoreText;
     syncDraftInputs(restoreText);
+    renderOptionEditBars(true);
     save();
     controls();
     sizing();
@@ -15901,7 +16284,7 @@
     void enqueue(ready.text, ready.op || null, ready.optionId || 'CUSTOM');
   }
 
-  function stageInkCommit({ text, rawDraft, op = null, optionId = 'CUSTOM', source = 'inline', attached = null, cost = customReserveCost() }) {
+  function stageInkCommit({ text, rawDraft, op = null, optionId = 'CUSTOM', source = 'inline', attached = null, optionBase = null, cost = customReserveCost() }) {
     clearInkCommit();
     disarmChoice();
     uiCue('tap');
@@ -15943,7 +16326,7 @@
     dock.hidden = false;
 
     const timer = setTimeout(() => flushInkCommitNow(), INK_DRY_MS);
-    inkCommit = { text, rawDraft, op, optionId, source, attached, cost, timer };
+    inkCommit = { text, rawDraft, op, optionId, source, attached, optionBase, cost, timer };
     controls();
     latest();
   }
@@ -15996,10 +16379,13 @@
       return;
     }
     if (optionId === 'CUSTOM') {
+      clearCustomOptionBase();
       syncDraftInputs('');
       if ($('input')) $('input').style.height = 'auto';
       if ($('sheetInput')) $('sheetInput').style.height = 'auto';
       if (composerSheetOpen) closeComposerSheet();
+    } else if (customOptionBase) {
+      clearCustomOptionBase();
     }
     await dispatch();
   }
@@ -16434,23 +16820,37 @@
     const rawDraft = source === 'sheet' ? ($('sheetInput')?.value || '') : ($('input')?.value || '');
     const attached = pendingItemAttachment;
     if (baseBlocked() || (!rawDraft.trim() && !attached)) return;
+    const meta = resolveComposerSubmissionMeta(rawDraft, attached);
+    if (!meta.isPureRec && !afford(meta.cost)) {
+      toast(resting() ? '体力已尽，请先进入休息过渡' : ('当前体力不足以暂扣 ' + meta.cost + ' 体力'));
+      return;
+    }
     haptic(14);
-    const finalText = rawDraft.trim() || (attached?.defaultAction || '');
-    const isPureRec = !attached && PURE_RECOVERY_RE.test(finalText);
-    const cost = isPureRec ? 0 : customReserveCost();
-    const op = attached?.operation || null;
+    const finalText = meta.submitText;
+    const cost = meta.cost;
+    const op = meta.submitOp;
+    const optionId = meta.optionId;
+    const savedOptionBase = meta.base ? cloneSimpleObj(meta.base) : null;
 
     if (composerSheetOpen) closeComposerSheet();
     pendingItemAttachment = null;
+    customOptionBase = null;
+    stashedDraftBeforeOptionLoad = null;
     movePickerOpenInline = false;
     movePickerOpenSheet = false;
     dismissedMoveSuggestDest = '';
     renderSheetAttachBar();
     renderMoveQuickPickers(snapshot?.world);
     renderBracketChips(snapshot?.world, true);
+    renderOptionEditBars(true);
 
     if (prefs.confirmMode === 'off') {
-      void enqueue(finalText, op, 'CUSTOM');
+      cache.draft = '';
+      syncDraftInputs('');
+      if ($('input')) $('input').style.height = 'auto';
+      if ($('sheetInput')) $('sheetInput').style.height = 'auto';
+      save();
+      void enqueue(finalText, op, optionId);
       return;
     }
     cache.draft = '';
@@ -16458,7 +16858,7 @@
     if ($('input')) $('input').style.height = 'auto';
     if ($('sheetInput')) $('sheetInput').style.height = 'auto';
     save();
-    stageInkCommit({ text: finalText, rawDraft, op, optionId: 'CUSTOM', source, attached, cost });
+    stageInkCommit({ text: finalText, rawDraft, op, optionId, source, attached, optionBase: savedOptionBase, cost });
   }
 
   let draftSyncTimer = null;
@@ -16524,9 +16924,13 @@
       syncDraftInputs($('sheetInput').value, $('sheetInput'));
       syncInputHeight($('sheetInput'));
       const hasContent = Boolean($('sheetInput').value.trim() || pendingItemAttachment);
+      const pg = progression();
+      const meta = resolveComposerSubmissionMeta($('sheetInput').value, pendingItemAttachment);
+      if ($('sheetSendCost')) {
+        $('sheetSendCost').textContent = meta.isPureRec ? '免费恢复' : (pg ? (meta.cost > 0 ? ('-' + meta.cost + '⚡') : '护航0⚡') : '提交');
+      }
       if ($('sheetSendBtn')) {
-        const isPureRec = !pendingItemAttachment && pureRecovery();
-        $('sheetSendBtn').disabled = !hasContent || ordinaryBlocked() || (!isPureRec && !afford(customReserveCost()));
+        $('sheetSendBtn').disabled = !hasContent || ordinaryBlocked() || (!meta.isPureRec && !afford(meta.cost));
       }
       scheduleDraftControlsSave();
     });
