@@ -14764,7 +14764,11 @@
         sceneMeta: {
           whenWhere: whenWhere || loc,
           castDesc,
-          firstGlance: presentNames.length === 1 ? (CHAR_META[presentNames[0]]?.firstGlance || '') : '三美同席的豪门家宴，暗流藏于温热茶雾之间。'
+          firstGlance: presentNames.length === 1
+            ? (CHAR_META[presentNames[0]]?.firstGlance || '')
+            : (presentNames.length === 2
+              ? '双姝同场暗流交锋，一言一动皆是局势分水岭。'
+              : '三美同席的豪门家宴，暗流藏于温热茶雾之间。')
         }
       }
     ];
@@ -17199,9 +17203,15 @@
     const grid = $('archiveScenarioGrid');
     if (grid) {
       grid.replaceChildren();
-      const filtered = scenarios.filter(sc => archiveFilterHero === 'all' || sc.heroine === archiveFilterHero);
+      const filtered = scenarios.filter(sc => {
+        if (archiveFilterHero === 'all') return true;
+        if (archiveFilterHero === '多人同场' || archiveFilterHero === '全员家宴') {
+          return sc.heroine === '多人同场' || sc.heroine === '全员家宴' || (Array.isArray(sc.present_actors) && sc.present_actors.length >= 2);
+        }
+        return sc.heroine === archiveFilterHero;
+      });
       if (!filtered.length) {
-        grid.append(node('p', 'muted archive-empty', scenarios.length ? '该筛选下暂无开局。' : '正在读取 10 幕开局池…'));
+        grid.append(node('p', 'muted archive-empty', scenarios.length ? '该筛选下暂无开局。' : '正在读取 12 幕开局池…'));
       } else {
         for (const sc of filtered) {
           const btn = node('button', 'archive-scenario-card');

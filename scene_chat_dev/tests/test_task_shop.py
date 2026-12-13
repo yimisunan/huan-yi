@@ -405,9 +405,9 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(self._read_host_attr('体力'), 55)
         self.assertEqual(sp.state(self.root, self.store._files())['item_recovered'], 10)
 
-    # 4. All 10 opening prologues deterministically mount diversified starter TASK-001
+    # 4. All 12 opening prologues deterministically mount diversified starter TASK-001
     def test_all_eight_prologues_mount_starter_task_001(self):
-        self.assertEqual(len(opening.SCENARIOS), 10)
+        self.assertEqual(len(opening.SCENARIOS), 12)
         seen_attrs = set()
         for scenario in opening.SCENARIOS:
             with tempfile.TemporaryDirectory(prefix='tmp_open_task-') as td:

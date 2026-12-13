@@ -253,7 +253,7 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
         reset_clean_save(self.tmp)
         svc = ss.StoryService(self.tmp)
         with svc.store._locked():
-            opening.initialize_prologue(self.tmp, 'guard-init', 'wanqing_apartment_night')
+            opening.initialize_prologue(self.tmp, 'guard-init', 'wanqing_receipt_gambit')
         complete_current_playback(svc)
         model_obj = {
             'key': '["CHAT","p","m"]', 'function_type': 'CHAT',
@@ -271,7 +271,7 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
         return svc, model_obj
 
     def _run_turn_submit(self, svc, model_obj, req_id, fg_text, quality_flags=None, *,
-                         create_new=True, clock_time='21:10'):
+                         create_new=True, clock_time='21:40'):
         if create_new:
             snap = svc.interaction_snapshot()
             seg = ir.segment(svc.root, svc.store._files())
@@ -368,7 +368,7 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
             '[D:苏婉青] 没事，就是快递短信。水凉了，我去换杯热的？\n'
             '---DECISION---\nPROMPT: 她轻声问你。\nA: 顺着聊点心\nB: 帮她接过茶壶\nC: 拉住她手腕'
         )
-        res2, mat2 = self._run_turn_submit(svc, model_obj, 'req-rev-ask-2', clean_fg, clock_time='21:20')
+        res2, mat2 = self._run_turn_submit(svc, model_obj, 'req-rev-ask-2', clean_fg, clock_time='21:50')
         delta2 = json.loads(mat2['input_text'])
         self.assertIn('persona_drift_correction', delta2)
         self.assertIn('苏婉青', delta2['persona_drift_correction'])
@@ -405,7 +405,7 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
         # Now test cancel from awaiting_review -> full stamina refund
         complete_current_playback(svc)
         stamina_before_cancel = sp.stamina(self.tmp, svc.store._files())
-        res3, _ = self._run_turn_submit(svc, model_obj, 'req-rev-cancel', leaky_fg, clock_time='21:25')
+        res3, _ = self._run_turn_submit(svc, model_obj, 'req-rev-cancel', leaky_fg, clock_time='21:55')
         self.assertEqual(res3['task']['status'], 'awaiting_review')
         self.assertLess(sp.stamina(self.tmp, svc.store._files()), stamina_before_cancel)
 

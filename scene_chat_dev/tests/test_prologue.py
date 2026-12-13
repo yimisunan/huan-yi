@@ -16,26 +16,33 @@ class PrologueChecks(unittest.TestCase):
  def tearDown(self):self.temp.cleanup()
  def initialize(self,scenario=None):
   with self.store._locked():return opening.initialize_prologue(self.root,'new-save',scenario)
- def test_all_ten_scenarios_are_deterministic_valid_hygienic_and_nonmutating(self):
+ def test_all_twelve_scenarios_are_deterministic_valid_hygienic_and_nonmutating(self):
   original=json.dumps(opening.SCENARIOS,ensure_ascii=False)
-  self.assertEqual(len(opening.SCENARIOS),10)
-  self.assertIn('nianwei_rain_studio',{s['id'] for s in opening.SCENARIOS})
-  self.assertIn('zhiyun_late_office',{s['id'] for s in opening.SCENARIOS})
+  self.assertEqual(len(opening.SCENARIOS),12)
+  ids={s['id'] for s in opening.SCENARIOS}
+  for req_id in ('zhiyun_boardroom_summon','nianwei_academy_corridor','nianwei_rain_studio','duo_shen_su_tea','duo_xu_su_corridor'):
+   self.assertIn(req_id,ids)
+  covered_locs={s['presence']['徐志北'][0] for s in opening.SCENARIOS}
+  self.assertEqual(covered_locs,{'徐家主宅','公司','大学','工作室','市中心顶层公寓'})
   banned_cliches=('喉结不受控','喉结滚','掌心发烫','嗓子发干','吞咽声')
   banned_opt_b=('按揉','脚踝','赤足','扶吊带','擦锁骨','吻','贴着她腰')
   for scenario in opening.SCENARIOS:
    value=opening.choose_opening('same-id',scenario['id'])
    self.assertEqual(value,opening.choose_opening('same-id',scenario['id']))
    self.assertEqual(value['clock']['day'],1)
-   self.assertEqual(len(value['messages']),3)
+   self.assertEqual([m['kind'] for m in value['messages']],['narration','action','thought','dialogue'])
    body=value['messages'][0]['text']
    act_txt=value['messages'][1]['text']
-   dlg_txt=value['messages'][2]['text']
+   tht_msg=value['messages'][2]
+   dlg_txt=value['messages'][3]['text']
    self.assertNotIn('角色设定',body)
    self.assertNotIn('席间礼貌与暗流并存',body)
    self.assertIn('你',body,f"{scenario['id']} narration must use 2nd-person 你")
    self.assertNotIn('徐志北',body,f"{scenario['id']} narration must not use 3rd-person 徐志北")
    self.assertNotIn('徐志北',act_txt,f"{scenario['id']} action must not use 3rd-person 徐志北")
+   self.assertIn(tht_msg['speaker'],value['present_actors'])
+   self.assertNotIn('[',tht_msg['text'],f"{scenario['id']} thought must not contain acoustic tags")
+   self.assertNotIn('<',tht_msg['text'],f"{scenario['id']} thought must not contain XML tags")
    self.assertNotIn('[pause]',dlg_txt,f"{scenario['id']} opening dialogue must not seed mechanical [pause]")
    for bad in banned_cliches:
     self.assertNotIn(bad,body,f"{scenario['id']} still contains banned cliché {bad}")
@@ -51,11 +58,11 @@ class PrologueChecks(unittest.TestCase):
    self.assertTrue(set(value['present_actors']).issubset(set(value['presence'].keys())))
   self.assertEqual(json.dumps(opening.SCENARIOS,ensure_ascii=False),original)
  def test_prologue_hidden_until_played_and_first_choice_costs_five(self):
-  self.initialize('nianwei_saturday_studio');snap=self.service.interaction_snapshot();self.assertFalse(snap['playback']['completed']);self.assertEqual(snap['history'][-1]['messages'],[]);self.assertNotIn('decision',snap['history'][-1]);self.assertEqual(snap['world']['progression']['runtime']['last_closed'],0);self.assertEqual(snap['world']['progression']['runtime']['clock']['time'],'01:00')
+  self.initialize('nianwei_midnight_clue');snap=self.service.interaction_snapshot();self.assertFalse(snap['playback']['completed']);self.assertEqual(snap['history'][-1]['messages'],[]);self.assertNotIn('decision',snap['history'][-1]);self.assertEqual(snap['world']['progression']['runtime']['last_closed'],0);self.assertEqual(snap['world']['progression']['runtime']['clock']['time'],'23:40')
   row=ir.segment(self.root,self.store._files());body={'request_id':'first-choice','entry_mode':ir.MODE,'save_epoch':snap['save_epoch'],'base_revision':snap['revision'],'action':row['decision']['options'][0]['text'],'selection':{'segment_id':row['id'],'option_id':'A'}}
   with self.assertRaises(rr.ConflictError):self.service.create(body)
-  for i in range(1,4):self.service.playback_progress({'save_epoch':snap['save_epoch'],'segment_id':row['id'],'revealed':i,'completed':False})
-  self.service.playback_progress({'save_epoch':snap['save_epoch'],'segment_id':row['id'],'revealed':3,'completed':True});self.service.create(body);self.assertEqual(sp.stamina(self.root,self.store._files()),100-sp.COSTS['A']);self.assertEqual(sp.state(self.root,self.store._files())['last_closed'],0)
+  for i in range(1,5):self.service.playback_progress({'save_epoch':snap['save_epoch'],'segment_id':row['id'],'revealed':i,'completed':False})
+  self.service.playback_progress({'save_epoch':snap['save_epoch'],'segment_id':row['id'],'revealed':4,'completed':True});self.service.create(body);self.assertEqual(sp.stamina(self.root,self.store._files()),100-sp.COSTS['A']);self.assertEqual(sp.state(self.root,self.store._files())['last_closed'],0)
  def test_idempotent_prologue_never_overwrites_an_existing_game(self):
   self.initialize();before=self.store._files();progress=(self.root/ir.PLAYBACK).read_bytes();self.assertTrue(self.initialize()['replayed']);self.assertEqual(before,self.store._files());self.assertEqual(progress,(self.root/ir.PLAYBACK).read_bytes())
   with self.store._locked():
@@ -84,8 +91,8 @@ class PrologueChecks(unittest.TestCase):
   self.store.recover();self.assertEqual(before,self.store._files());self.assertFalse(ir.records(self.store))
  def test_room_known_by_isolation_and_scene_world_p2_parsing(self):
   import save_store,scene_world
-  # zhiyun_friday_study is in 徐家主宅 (沈知韫 + 徐念薇 both in house) but only 沈知韫 is in the study
-  self.initialize('zhiyun_friday_study')
+  # zhiyun_rain_aftermath is in 徐家主宅 (沈知韫 + 徐念薇 both in house) but only 沈知韫 is in the small lounge
+  self.initialize('zhiyun_rain_aftermath')
   st,ly,rc=save_store.load_bundle(self.root)
   self.assertEqual(st['intimate']['present_actors'],['沈知韫'])
   self.assertEqual(ly['episodes'][0]['known_by'],['徐志北','沈知韫'])

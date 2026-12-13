@@ -58,8 +58,8 @@ class EndToEndV3PipelineTests(unittest.TestCase):
                 json.dumps(cleaner._initial_data_dict(), ensure_ascii=False, indent=2),
                 encoding='utf-8',
             )
-            pro_res = opening.initialize_prologue(root, 'e2e-v3-req-001', scenario_id='zhiyun_late_office')
-            self.assertEqual(pro_res['scenario_id'], 'zhiyun_late_office')
+            pro_res = opening.initialize_prologue(root, 'e2e-v3-req-001', scenario_id='zhiyun_boardroom_summon')
+            self.assertEqual(pro_res['scenario_id'], 'zhiyun_boardroom_summon')
 
             st, ms, _ = save_store.load_bundle(root)
             self.assertEqual(st['version'], 3)
