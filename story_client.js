@@ -11090,18 +11090,18 @@
       // Blood mother-son (gold solid)
       { x1: 180, y1: 38, x2: 128, y2: 138, cls: 'fg-edge is-blood', lx: 142, ly: 86, label: '亲生母子' },
       // Adopted siblings (subtle dashed)
-      { x1: 180, y1: 38, x2: 64, y2: 88, cls: 'fg-edge is-adopt', lx: 108, ly: 54, label: '收养' },
-      { x1: 180, y1: 38, x2: 294, y2: 86, cls: 'fg-edge is-adopt', lx: 250, ly: 54, label: '收养' },
+      { x1: 180, y1: 38, x2: 64, y2: 88, cls: 'fg-edge is-adopt', lx: 120, ly: 49, label: '收养' },
+      { x1: 180, y1: 38, x2: 294, y2: 86, cls: 'fg-edge is-adopt', lx: 240, ly: 49, label: '收养' },
       // Married couple (rose solid; highlights when INTEL-002 unlocked)
       {
         x1: 294, y1: 86, x2: 268, y2: 146,
         cls: 'fg-edge is-spouse' + (unlocked.has('INTEL-002') ? ' is-secret-lit' : ''),
-        lx: 306, ly: 118,
+        lx: 302, ly: 122,
         label: unlocked.has('INTEL-002') ? '夫妻·眼线' : '夫妻'
       },
       // Protagonist to elder sister & sister-in-law (soft hairlines)
-      { x1: 128, y1: 138, x2: 64, y2: 88, cls: 'fg-edge is-kin', lx: 84, ly: 124, label: '姐弟' },
-      { x1: 128, y1: 138, x2: 268, y2: 146, cls: 'fg-edge is-kin', lx: 198, ly: 156, label: '嫂叔' }
+      { x1: 128, y1: 138, x2: 64, y2: 88, cls: 'fg-edge is-kin', lx: 82, ly: 124, label: '姐弟' },
+      { x1: 128, y1: 138, x2: 268, y2: 146, cls: 'fg-edge is-kin', lx: 198, ly: 158, label: '嫂叔' }
     ];
 
     for (const e of edges) {
@@ -11112,11 +11112,11 @@
     }
 
     const nodes = [
-      { name: '沈知韫', x: 180, y: 38, sub: '生母·40·代掌', secret: 'INTEL-001', tone: 'gold' },
-      { name: '徐念薇', x: 64, y: 88, sub: '二姐·23·养姐', secret: 'SECRET-XNW-PAINTING', tone: 'mist' },
-      { name: '徐承邺', x: 294, y: 86, sub: '大哥·25·养兄', secret: 'INTEL-003', tone: 'stone' },
-      { name: '苏婉青', x: 268, y: 146, sub: '大嫂·24·少奶奶', secret: 'INTEL-002', tone: 'rose' },
-      { name: '徐志北', x: 128, y: 138, sub: '你·20·独子', secret: '', tone: 'host' }
+      { name: '沈知韫', x: 180, y: 38, sub: '生母·40·代掌', secret: 'INTEL-001', tone: 'gold', lblTop: true },
+      { name: '徐念薇', x: 64, y: 88, sub: '二姐·23·养姐', secret: 'SECRET-XNW-PAINTING', tone: 'mist', lblTop: true },
+      { name: '徐承邺', x: 294, y: 86, sub: '大哥·25·养兄', secret: 'INTEL-003', tone: 'stone', lblTop: true },
+      { name: '苏婉青', x: 268, y: 146, sub: '大嫂·24·少奶奶', secret: 'INTEL-002', tone: 'rose', lblTop: false },
+      { name: '徐志北', x: 128, y: 138, sub: '你·20·独子', secret: '', tone: 'host', lblTop: false }
     ];
 
     for (const nd of nodes) {
@@ -11143,7 +11143,7 @@
 
       const fullLbl = svgEl('text', {
         x: nd.x,
-        y: nd.y + (nd.y < 60 ? -22 : 29),
+        y: nd.y + (nd.lblTop ? -22 : 29),
         class: 'fg-node-sub',
         'text-anchor': 'middle'
       });
@@ -18370,15 +18370,17 @@
     if (!indicator || !active) return;
     const w = active.offsetWidth;
     if (!w) return;
-    const x = active.offsetLeft;
+    const inset = Math.min(8, Math.floor(w * 0.14));
+    const barW = Math.max(12, w - inset * 2);
+    const x = active.offsetLeft + inset;
     if (opts.instant || reducedMotion()) {
       indicator.classList.add('is-instant');
-      indicator.style.transform = `translate3d(${x}px, 0, 0) scaleX(${w})`;
+      indicator.style.transform = `translate3d(${x}px, 0, 0) scaleX(${barW})`;
       indicator.classList.add('is-ready');
       void indicator.offsetWidth;
       indicator.classList.remove('is-instant');
     } else {
-      indicator.style.transform = `translate3d(${x}px, 0, 0) scaleX(${w})`;
+      indicator.style.transform = `translate3d(${x}px, 0, 0) scaleX(${barW})`;
       indicator.classList.add('is-ready');
     }
     try {

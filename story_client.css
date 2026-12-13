@@ -14279,6 +14279,46 @@ html[data-theme="ivory"] .item-card {
   transform: scale(0.985);
 }
 
+/* Ivory Stream Mode: Keep Player Thought & Action Whisper-Light on Parchment (Prevent Dark Block Override) */
+html[data-theme="ivory"] .msg.thought.player > .text,
+html[data-theme="ivory"] .msg.action.player > .text {
+  background: transparent;
+  color: var(--ink-soft);
+  border-color: transparent;
+  box-shadow: none;
+  padding: 2px 0;
+}
+html[data-theme="ivory"] .msg.thought.player > .text {
+  color: #3a4654;
+}
+
+/* Ivory & Noir Theme Cohesion Inside Galgame Mode (Eliminates Black-on-Black Contrast Bugs) */
+@media (max-width: 859px) {
+  html[data-theme="ivory"][data-stage-mode="galgame"] body:not(.mode-empty) .topbar {
+    background: linear-gradient(180deg, rgba(14, 11, 9, 0.72) 0%, rgba(14, 11, 9, 0) 100%);
+  }
+  html[data-theme="ivory"][data-stage-mode="galgame"] body:not(.mode-empty) .topbar .location-title {
+    color: #fbf5ea;
+    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.65);
+  }
+  html[data-theme="ivory"][data-stage-mode="galgame"] body:not(.mode-empty) .topbar .location-sub {
+    color: rgba(242, 230, 210, 0.84);
+  }
+  html[data-theme="ivory"][data-stage-mode="galgame"] body:not(.mode-empty) .topbar .scales-badge,
+  html[data-theme="ivory"][data-stage-mode="galgame"] body:not(.mode-empty) .topbar .clock-orb {
+    color: #f0d29c;
+  }
+  html[data-theme="ivory"][data-stage-mode="galgame"] body.mode-decision #composer {
+    background: linear-gradient(180deg, rgba(248, 243, 234, 0.96) 0%, #f4efe6 18%);
+    border-top: 1px solid rgba(138, 102, 46, 0.28);
+    box-shadow: 0 -10px 30px rgba(42, 32, 18, 0.24);
+  }
+  html[data-theme="noir"][data-stage-mode="galgame"] body.mode-decision #composer {
+    background: linear-gradient(180deg, rgba(16, 13, 10, 0.9) 0%, #0c0a09 18%);
+    border-top: 1px solid rgba(216, 180, 118, 0.22);
+  }
+}
+
 /* --- 16.7 Full Reduced-Motion & Stage-Motion-Off Guardrails --- */
 html[data-stage-motion="off"] .tab-rail-indicator,
 html[data-stage-motion="off"] .story-option::before,
