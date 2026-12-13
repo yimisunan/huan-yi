@@ -5827,6 +5827,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     male_service_hit = bool(male_stim.get('service'))
     dev_milestones = []
     dev_econ_milestones = []
+    leveled_this_turn = []
     max_service_dev_lv = 0
     for hname, zones in resolved_body_acts.items():
         if hname not in save_store.HEROINES or not isinstance(zones, list):
@@ -5846,6 +5847,14 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             new_lv = body_dev_level(new_val)
             if new_lv > old_lv:
                 z_label = save_store.BODY_ZONE_LABELS.get(z, z)
+                leveled_this_turn.append({
+                    'heroine': hname,
+                    'zone': z,
+                    'label': z_label,
+                    'old_level': old_lv,
+                    'new_level': new_lv,
+                    'score': new_val,
+                })
                 for crossed_lv in range(old_lv + 1, new_lv + 1):
                     if crossed_lv in BODY_DEV_ECON_REWARDS:
                         dev_econ_milestones.append({'heroine': hname, 'zone': z, 'label': z_label, 'level': crossed_lv})
@@ -5853,6 +5862,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     dev_milestones.append({'heroine': hname, 'zone': z, 'label': z_label, 'level': new_lv})
             if z in ('oral', 'hand', 'chest', 'foot'):
                 max_service_dev_lv = max(max_service_dev_lv, new_lv)
+    intl['just_leveled_body_dev'] = leveled_this_turn[:4]
     service_desire_bonus = min(6, 3 + max_service_dev_lv) if male_service_hit else 0
 
     # 4.6 私密贴身收藏登记与更新（keepsake_adds / keepsake_updates）

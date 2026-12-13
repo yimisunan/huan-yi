@@ -400,6 +400,7 @@ def default_intimate():
         'host_phys': default_host_phys(),
         'wetness': {name: 0 for name in HEROINES},
         'body_dev': default_body_dev(),
+        'just_leveled_body_dev': [],
         'keepsakes': [],
         'next_keepsake_seq': 1,
     }
@@ -2067,6 +2068,25 @@ def normalize_state(raw):
         rb = raw_bd.get(name) if isinstance(raw_bd.get(name), dict) else {}
         for z in BODY_ZONES:
             intl['body_dev'][name][z] = max(0, min(100, _parse_int(rb.get(z), 0)))
+    raw_jl = raw_int.get('just_leveled_body_dev')
+    clean_jl = []
+    if isinstance(raw_jl, list):
+        for it in raw_jl[:4]:
+            if not isinstance(it, dict):
+                continue
+            h_jl = str(it.get('heroine') or '').strip()
+            z_jl = str(it.get('zone') or '').strip()
+            if h_jl not in HEROINES or z_jl not in BODY_ZONES:
+                continue
+            clean_jl.append({
+                'heroine': h_jl,
+                'zone': z_jl,
+                'label': str(it.get('label') or BODY_ZONE_LABELS.get(z_jl, z_jl))[:12],
+                'old_level': max(0, min(3, _parse_int(it.get('old_level'), 0))),
+                'new_level': max(1, min(3, _parse_int(it.get('new_level'), 1))),
+                'score': max(0, min(100, _parse_int(it.get('score'), 0))),
+            })
+    intl['just_leveled_body_dev'] = clean_jl
     # Intimate Keepsakes (Trophy / Panties / Stockings Collection)
     raw_ks = raw_int.get('keepsakes')
     max_ks_seq = 0

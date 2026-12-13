@@ -142,6 +142,104 @@ _PLAYER_ACTION_EMBODIMENT_RE = re.compile(
     r'伸手|抬手|俯身|弯腰|走近|靠近|凑近|贴近|坐下|起身|转身|递|倒|接过|拉住|握住|扶|抱|搂|揽|摸|揉|捏|抓|贴|吻|亲|舔|压|推|按|抽|插|顶|操|肏|感受|脱|解开|撩起|掀开|放|拿|递给|塞进|扣住|捏住|托住'
 )
 
+# 5-Zone × 3-Tier concrete sensory enactment bank (replaces bare 4-char labels in Zone 2)
+_BODY_DEV_TIER_CUES = {
+    'oral': {
+        1: '唇舌被吻或轻含时不再只剩僵硬，呼吸易乱、唇瓣发软微启',
+        2: '唇齿已生习惯记忆，贴近或吻入便本能发软迎合、呼吸急促带湿意，喉间易漏闷哼',
+        3: '口舌彻底熟稔敏感，仅指腹摩挲唇瓣或温热吐息逼近便唇舌微颤湿软、下意识轻含迎缠',
+    },
+    'hand': {
+        1: '指节与腕心被握揉时易泛红发烫，力道不知不觉松软',
+        2: '掌心指腹形成条件反射，十指相扣或摩挲腕骨便指尖发麻脱力、无意识回勾抓紧',
+        3: '双手与腕心已成开关，轻蹭指缝或握腕便整条手臂发软泛红、指尖本能颤着贴合摩挲',
+    },
+    'chest': {
+        1: '隔衣轻触或揉捏双乳时乳尖很快发硬发烫，胸口起伏变急',
+        2: '双乳与乳尖极度敏锐，隔衣轻蹭便迅速挺立发酸、喉间压不住抽气，衣料摩擦即起酥麻',
+        3: '胸乳已彻底调教成敏带开关，轻拂锁骨乳尖或冷风微掠便硬挺发颤、胸脯无意识前挺迎蹭并带动身下发湿',
+    },
+    'foot': {
+        1: '脚踝与足弓被握揉时足趾无意识蜷紧，脚背泛起薄红发烫',
+        2: '足心与脚踝形成敏锐记忆，隔丝袜轻捏或指腹划过足弓便脚趾猛蜷、小腿发软漏出低喘',
+        3: '玉足丝袜已成破防开关，目光落向脚踝或指尖轻勾足心便瞬间战栗塌软、足尖不自觉贴蹭求抚',
+    },
+    'core': {
+        1: '腿根与小穴初开记忆，贴近或浅触便很快发烫泛潮、小腹发紧',
+        2: '花穴熟稔记住了节奏，刚触腿心或隔衣轻抵便迅速潮湿发软、不自觉收紧迎合',
+        3: '深处已彻底烙下身体记忆，稍受挑逗或近身压迫便湿滑发烫、穴肉本能轻绞发颤、难以自控',
+    },
+}
+_HEROINE_SIGNATURE_CONTRAST = {
+    '沈知韫': '掌权长辈越端着冷傲仪态，黑丝足踝/足弓被触时足趾蜷缩与嗓音走调的反差越刺骨',
+    '苏婉青': '温婉大嫂越顾忌名分强撑微笑，丰盈胸乳被隔衣轻蹭或托揉时越快发烫漏喘、软进怀里',
+    '徐念薇': '清冷画手越嘴硬拒人，修长冷白指节与腕骨被摩挲时越瞬间失力泛红、嘴上冷斥手却抽不回',
+}
+_BODY_ZONE_DAILY_TELLS = {
+    'oral': {
+        2: '说话凑近或视线落在她唇瓣时，她唇角微不可察轻颤、下意识抿唇吞咽',
+        3: '仅靠近吐息或被你凝视嘴唇便唇瓣微润发烫、话音漏半拍显出藏不住的渴意',
+    },
+    'hand': {
+        2: '递物或并肩时手指一旦擦过你的指节，便瞬时发软发红、差点拿不稳手里物件',
+        3: '被你轻碰手腕或指尖就整条小臂泛酥微颤，嘴上移开视线手指却迟半拍才肯抽回',
+    },
+    'chest': {
+        2: '俯身、抱臂或衣料擦过胸前时耳根发红、胸口起伏陡然变浅，无意识收紧双臂遮掩乳尖发硬',
+        3: '单是你目光停在她领口胸线或衣料轻摩，她便呼吸一窒、胸前发烫微挺且下意识夹紧双腿',
+    },
+    'foot': {
+        2: '落座交叠双腿或察觉你视线扫向脚踝丝袜时，鞋尖与足趾无意识蜷紧、脚踝泛薄红',
+        3: '听见你脚步靠近或目光落在丝袜足背上，小腿便一阵发软发烫、足尖克制不住轻蹭鞋沿',
+    },
+    'core': {
+        2: '贴近落座或被你低声逗弄时，腿根隐秘发烫发软、双膝不自觉并紧夹住掩饰异样',
+        3: '单是近身压迫与体温靠近便惹得小腹一缩、贴身布料隐隐泛潮，起身迈步都带一丝发软',
+    },
+}
+_BODY_ZONE_GAZE_FACETS = {
+    'oral': '被你彻底吻软开发过的嫣红微润唇瓣与说话间隐约发颤的唇角呼吸',
+    'hand': '已被你摩挲出敏感记忆的纤长手指、泛红指节与微微发颤的腕骨',
+    'chest': '衣料下愈发敏锐挺立的饱满胸线、泛红锁骨与随呼吸轻颤的乳沟轮廓',
+    'foot': '丝袜包裹下已记住你掌心温度的纤细脚踝、绷紧足弓与鞋尖微蜷的玉足',
+    'core': '裙摆/衣褶下隐隐发软夹紧的修长腿根弧度与强撑镇定却藏不住的腰臀微颤',
+}
+_PLAYER_ZONE_TOUCH_PATTERNS = {
+    'oral': re.compile(
+        r'亲吻|深吻|热吻|轻吻|吻她|吻住|亲她|亲嘴|堵住[^\n。！？]{0,4}嘴|唇舌|舌尖|含住|舔|吮|口交|深喉|用嘴|'
+        r'(?:抚|碰|捏|摩挲|擦过|咬)[^\n。！？]{0,5}(?:唇|嘴唇|嘴角|下唇|唇瓣)'
+    ),
+    'hand': re.compile(
+        r'纤手|玉手|手腕|腕骨|指尖|指节|指缝|掌心|手背|十指相扣|牵手|手交|套弄|撸|用手帮|'
+        r'(?:握住|拉住|扣住|捏住|牵住|吻|舔|揉|摩挲|轻抚|蹭)[^\n。！？]{0,5}(?:她的手|她手|那只手|手心|手指|小手)'
+    ),
+    'chest': re.compile(
+        r'双乳|乳房|奶子|大奶|乳头|奶头|乳尖|乳晕|乳沟|胸线|胸乳|酥胸|36D|乳交|胸推|揉胸|摸胸|捏奶|抓奶|'
+        r'(?:揉|捏|摸|抓|掐|托|捧|贴|蹭|吻|舔|吮|咬|埋进|解开|撩开|拉开|滑落)[^\n。！？]{0,6}(?:胸|胸部|胸口|胸前|锁骨|领口|内衣|文胸|胸罩|肩带)'
+    ),
+    'foot': re.compile(
+        r'玉足|美足|足弓|足心|脚心|脚背|脚踝|脚趾|足尖|脚尖|袜尖|黑丝|白丝|丝袜|高跟鞋|足交|脱鞋|用脚|'
+        r'(?:揉|捏|握|吻|舔|吮|抚|蹭|勾|踩|摩挲|按)[^\n。！？]{0,5}(?:脚|足|踝|小腿|鞋)'
+    ),
+    'core': re.compile(
+        r'小穴|花穴|嫩逼|骚逼|穴口|穴肉|阴蒂|阴唇|腿心|腿根|大腿内侧|私处|股间|裙底|底裤|内裤|素股|指奸|抽插|顶进|插进|挺入|操|肏|'
+        r'(?:探进|伸进|摸|揉|蹭|抵住|隔衣按|隔着布料)[^\n。！？]{0,6}(?:下身|腿间|腿根|裙下|深处|底裤|内裤)'
+    ),
+}
+
+
+def _detect_targeted_body_zones(probe_text):
+    """Identify body zones explicitly targeted by the player's action/choice text."""
+    s = str(probe_text or '')
+    if not s.strip():
+        return []
+    hits = []
+    for z in save_store.BODY_ZONES:
+        pat = _PLAYER_ZONE_TOUCH_PATTERNS.get(z)
+        if pat and pat.search(s):
+            hits.append(z)
+    return hits
+
 _WILL_SECRET_RE = re.compile(
     r'唯一法定继承人|唯一合法继承人|唯一继承人|亲生子继承|继承真相|千亿家产唯一|瑞士银行[^\n。！？]{0,12}(?:遗嘱|信托|继承|账户)|瑞士信托|21岁[^\n。！？]{0,8}终审|话事人资质终审'
     r'|遗嘱[^\n。！？]{0,12}(?:指定|写着|留给|归|给了|继承|家产|份额)'
@@ -1619,21 +1717,36 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if tr_txt:
                 flags.append('身体留痕/余韵：' + tr_txt)
 
-        dev_items = []
+        dev_entries = []
+        max_bd_lv = 0
         for z in save_store.BODY_ZONES:
             sc = int(h_bd.get(z, 0) or 0)
+            if sc < 8:
+                continue
             star = '★' if z == sig_z else ''
+            z_lbl = save_store.BODY_ZONE_LABELS.get(z, z)
             if sc >= 20:
                 lv = ic.body_dev_level(sc)
-                dev_items.append(f"{save_store.BODY_ZONE_LABELS.get(z, z)}{star}({ic.BODY_DEV_LEVEL_LABELS.get(lv, '')})")
-            elif sc >= 8:
-                dev_items.append(f"{save_store.BODY_ZONE_LABELS.get(z, z)}{star}(已反复揉热渐生敏感记忆，再触反应更快更酥)")
+                max_bd_lv = max(max_bd_lv, lv)
+                lv_lbl = ic.BODY_DEV_LEVEL_LABELS.get(lv, '')
+                cue = (_BODY_DEV_TIER_CUES.get(z) or {}).get(lv, '')
+                contrast = f'；{_HEROINE_SIGNATURE_CONTRAST[name]}' if (z == sig_z and name in _HEROINE_SIGNATURE_CONTRAST) else ''
+                dev_entries.append((sc, z == sig_z, f'{z_lbl}{star}[{lv_lbl}]({cue}{contrast})'))
+            else:
+                dev_entries.append((sc, z == sig_z, f'{z_lbl}{star}(已反复揉热渐生敏感记忆，再触反应更快更酥)'))
+        dev_entries.sort(key=lambda it: (it[0], 1 if it[1] else 0), reverse=True)
+        dev_items = [it[2] for it in dev_entries[:3]]
         if dev_items:
             sig_lbl = save_store.BODY_ZONE_LABELS.get(sig_z, '')
-            somatic_lead.append(f'身体熟悉度(招牌敏感带={sig_lbl})：' + '、'.join(dev_items))
+            bd_line = f'身体敏感记忆(招牌={sig_lbl})：' + '；'.join(dev_items)
+            if max_bd_lv >= 2:
+                somatic_lead.insert(0, bd_line)
+            else:
+                somatic_lead.append(bd_line)
         elif intl.get('scene_active') and sig_z:
             sig_lbl = save_store.BODY_ZONE_LABELS.get(sig_z, '')
-            somatic_lead.append(f'招牌敏感带={sig_lbl}(针对触碰更易破防升温)')
+            contrast = f'，{_HEROINE_SIGNATURE_CONTRAST[name]}' if name in _HEROINE_SIGNATURE_CONTRAST else ''
+            somatic_lead.append(f'招牌敏感带={sig_lbl}(针对触碰更易破防升温{contrast})')
 
         if not remote:
             ms = micro_map.get(name) or {}
@@ -3175,6 +3288,8 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     _high_arousal_now = False
     if cast:
         _heroines_here = [c for c in cast if c in PEOPLE]
+        _bd_all_now = intl_now.get('body_dev') if isinstance(intl_now.get('body_dev'), dict) else {}
+        _hit_zones_now = _detect_targeted_body_zones(turn_probe_text)
         if _heroines_here:
             _gaze_facets_map = {
                 '沈知韫': (
@@ -3197,16 +3312,124 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 ),
             }
             _gaze_seed = len(history or new_history_only or ()) + int(delta.get('scene_turns_in_place') or 0)
-            _focus_str = '；'.join(
-                f'{h}（本幕优先切入角度：{_gaze_facets_map[h][_gaze_seed % len(_gaze_facets_map[h])]}）'
-                for h in _heroines_here if h in _gaze_facets_map
-            )
+            _focus_parts = []
+            for _h in _heroines_here:
+                if _h not in _gaze_facets_map:
+                    continue
+                _hbd = _bd_all_now.get(_h) if isinstance(_bd_all_now.get(_h), dict) else {}
+                _top_z, _top_sc = '', 0
+                for _z in save_store.BODY_ZONES:
+                    _zsc = int(_hbd.get(_z, 0) or 0)
+                    if _zsc > _top_sc:
+                        _top_z, _top_sc = _z, _zsc
+                _dev_facet = ''
+                if _hit_zones_now:
+                    for _hz in _hit_zones_now:
+                        if int(_hbd.get(_hz, 0) or 0) >= 20 or _hz == save_store.HEROINE_SIGNATURE_ZONES.get(_h):
+                            _dev_facet = _BODY_ZONE_GAZE_FACETS.get(_hz, '')
+                            break
+                if not _dev_facet and _top_z and (_top_sc >= 50 or (_top_sc >= 20 and _gaze_seed % 2 == 1)):
+                    _dev_facet = _BODY_ZONE_GAZE_FACETS.get(_top_z, '')
+                _chosen_facet = _dev_facet or _gaze_facets_map[_h][_gaze_seed % len(_gaze_facets_map[_h])]
+                _focus_parts.append(f'{_h}（本幕优先切入角度：{_chosen_facet}）')
+            _focus_str = '；'.join(_focus_parts)
             delta['pov_gaze_anchor'] = (
                 '【第二人称「你」随身视距、轮换肉感显影与生理悸动】'
                 '1) [N]与[A:徐志北]全程用第二人称「你」贴紧眼下机位、掌心温度与身体距离，[T:徐志北]用「我」；'
                 f'2) 顺着俯视、平视或半蹲仰视的真实视线，把眼前美人的曼妙身段、衣料绷紧、肌肤光泽与禁欲身份反差写活写勾人（{_focus_str}；避免连续两幕重复同套比喻或只盯同一部位），同时自然写出你藏不住的生理悸动——目光黏在曲线上移不开、喉头发紧、小腹泛起躁意或近距贴触时下身不受控发烫发硬，与理智拉扯得越真越带感；'
                 '3) 保持美人细腻饱满的视觉质感，不用「青筋」「骨节分明」「踝骨凸出个尖」「一屁股坐下」等枯涩出戏词。'
             )
+
+            # 1) Direct targeted body-sensitivity enactment trigger when player touches/targets developed or signature zones
+            _named_in_input = [h for h in _heroines_here if h in turn_probe_text]
+            _target_heroines = _named_in_input or _heroines_here
+            _trig_lines = []
+            _triggered_pairs = set()
+            if _hit_zones_now:
+                for _h in _target_heroines:
+                    _hbd = _bd_all_now.get(_h) if isinstance(_bd_all_now.get(_h), dict) else {}
+                    _sig_z = save_store.HEROINE_SIGNATURE_ZONES.get(_h)
+                    for _z in _hit_zones_now:
+                        _sc = int(_hbd.get(_z, 0) or 0)
+                        _lv = ic.body_dev_level(_sc)
+                        _is_sig = (_z == _sig_z)
+                        if _lv >= 1 or (_is_sig and (_sc >= 8 or intimate_active_now or need_intl_now)):
+                            _z_lbl = save_store.BODY_ZONE_LABELS.get(_z, _z)
+                            _star = '★招牌敏感带' if _is_sig else '已开发敏感带'
+                            _lv_lbl = ic.BODY_DEV_LEVEL_LABELS.get(_lv, '初生敏感')
+                            _cue = (_BODY_DEV_TIER_CUES.get(_z) or {}).get(_lv, '天生最怕此处被逗弄，骤然绷紧发烫、极易露怯失态')
+                            if _lv >= 3:
+                                _rule_s = '一触即溃级质变：哪怕隔衣轻碰或吐息贴近也会瞬间激起剧烈颤栗/腿软/濡湿与下意识贴蹭迎合，声线直接发颤破调，严禁写得冷静克制'
+                                _high_arousal_now = True
+                            elif _lv >= 2:
+                                _rule_s = '条件反射先于理智：嘴上还没来得及拦，身体已先一步发软/蜷缩/泛湿并漏出压不住的抽气或轻吟，明显比未开发部位更难把持'
+                                _high_arousal_now = True
+                            elif _lv >= 1:
+                                _rule_s = '敏感初开：比寻常部位快半拍发烫发酥、皮肤泛红、呼吸错拍，防线更易被撕开缺口'
+                                if _is_sig:
+                                    _high_arousal_now = True
+                            else:
+                                _rule_s = '招牌敏感初触：比其他部位更易骤然绷紧发红、呼吸骤乱'
+                            _contrast_s = f'（{_HEROINE_SIGNATURE_CONTRAST[_h]}）' if (_is_sig and _h in _HEROINE_SIGNATURE_CONTRAST) else ''
+                            _trig_lines.append(f'{_h}·{_z_lbl}[{_star}/{_lv_lbl}]：{_cue}；本轮必须兑现→{_rule_s}{_contrast_s}')
+                            _triggered_pairs.add((_h, _z))
+            if _trig_lines:
+                delta['body_sensitivity_trigger'] = (
+                    '【本轮精准命中已开发/招牌敏感带·强制生理兑现（严禁写数字）】'
+                    + '；'.join(_trig_lines[:3])
+                    + '。必须把该部位此刻的异常敏锐、失控反射与[T:]里对身体背叛的惊慌/贪恋写实写透。'
+                )
+
+            # 2) Daily/ambient body-memory undertow for Lv.2+ (score >= 50) zones not directly touched this turn
+            _undertow_lines = []
+            _option_hook_zones = []
+            for _h in _heroines_here:
+                _hbd = _bd_all_now.get(_h) if isinstance(_bd_all_now.get(_h), dict) else {}
+                _hi_zones = sorted(
+                    (
+                        (int(_hbd.get(_z, 0) or 0), _z)
+                        for _z in save_store.BODY_ZONES
+                        if int(_hbd.get(_z, 0) or 0) >= 50 and (_h, _z) not in _triggered_pairs
+                    ),
+                    reverse=True,
+                )
+                if not _hi_zones:
+                    continue
+                _top_sc, _top_z = _hi_zones[0]
+                _top_lv = ic.body_dev_level(_top_sc)
+                _z_lbl = save_store.BODY_ZONE_LABELS.get(_top_z, _top_z)
+                _tell = (_BODY_ZONE_DAILY_TELLS.get(_top_z) or {}).get(_top_lv, '')
+                if _tell:
+                    _undertow_lines.append(f'{_h}的{_z_lbl}已达「{ic.BODY_DEV_LEVEL_LABELS.get(_top_lv, "")}」：{_tell}')
+                    _option_hook_zones.append(f'{_h}的{_z_lbl}')
+            if _undertow_lines:
+                _opt_hint = f'；段末B/C选项可顺势留出借{"/".join(_option_hook_zones[:2])}弱点试探或借位轻触的切口' if _option_hook_zones else ''
+                delta['body_memory_undertow'] = (
+                    '【高开发部位·日常身体记忆暗涌（克制渗透、不破坏当前正事节奏）】'
+                    + '；'.join(_undertow_lines[:2])
+                    + f'。即便本轮在谈正事或未直接亲密，只要你靠近、目光扫过或衣料动作轻擦，须自然带出1处极克制却藏不住的条件反射微破绽{_opt_hint}。'
+                )
+
+            # 3) One-shot breakthrough echo when a body zone just leveled up on the previous turn
+            _just_lv_raw = intl_now.get('just_leveled_body_dev') if isinstance(intl_now.get('just_leveled_body_dev'), list) else []
+            _lv_echo_parts = []
+            for _jl in _just_lv_raw:
+                if not isinstance(_jl, dict):
+                    continue
+                _jh = str(_jl.get('heroine') or '')
+                _jz = str(_jl.get('zone') or '')
+                _jnl = int(_jl.get('new_level', 0) or 0)
+                if _jh in _heroines_here and _jz in save_store.BODY_ZONES and _jnl >= 1:
+                    _jlbl = str(_jl.get('label') or save_store.BODY_ZONE_LABELS.get(_jz, _jz))
+                    _jtier = ic.BODY_DEV_LEVEL_LABELS.get(_jnl, '')
+                    _jcue = (_BODY_DEV_TIER_CUES.get(_jz) or {}).get(_jnl, '')
+                    _lv_echo_parts.append(f'{_jh}的{_jlbl}刚破阶步入「{_jtier}」（{_jcue}）')
+            if _lv_echo_parts:
+                delta['body_dev_breakthrough'] = (
+                    '【上幕敏感度破阶质变回响（本幕一次性高光，严禁泄数字/系统词）】'
+                    + '；'.join(_lv_echo_parts[:2])
+                    + '。本幕须用1～2处具象身体余韵或[T:]惊觉写出这道新门槛被推开后的前后反差（她自己都察觉这处再难回到从前的迟钝与克制）。'
+                )
         _pm_sens = _parse_panel_map((state or {}).get('panels', []))
         _wet_sens = intl_now.get('wetness') if isinstance(intl_now.get('wetness'), dict) else {}
         for _cname in cast:
