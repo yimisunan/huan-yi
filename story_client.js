@@ -668,6 +668,8 @@
   let shopForgeState = {
     open: false,
     query: '',
+    itemKind: 'auto',
+    targetHeroine: '',
     includeScene: true,
     shelf: 'auto',
     target: '',
@@ -676,6 +678,129 @@
     draft: null,
     committingIdx: -1
   };
+  let wardrobeBusy = false;
+  const wardrobeSelectedSlot = {};
+  const WARDROBE_SLOT_ORDER = ['head_face', 'neck', 'outer', 'bra', 'panties', 'waist_hand', 'legs', 'feet'];
+  const WARDROBE_SLOT_LABELS = {
+    head_face: '头面饰', neck: '颈项', outer: '外装', bra: '上贴',
+    panties: '下贴', waist_hand: '腰腕', legs: '腿袜', feet: '鞋履'
+  };
+  const WARDROBE_SLOT_ICONS = {
+    head_face: '🎭', neck: '⛓', outer: '👗', bra: '🎀',
+    panties: '🩸', waist_hand: '🧤', legs: '🧦', feet: '👠'
+  };
+  const WARDROBE_STATE_LABELS = { intact: '整洁', displaced: '微乱', removed: '已褪', torn: '撕裂' };
+  const WARDROBE_BOLDNESS_LABELS = { 1: '端庄', 2: '贴身', 3: '情趣', 4: '支配' };
+  const WARDROBE_TRAIT_LABELS = {
+    sheer: '半透', open_crotch: '开档', tight_fit: '紧身', blindfold: '盲视',
+    hood_muffle: '闷哑', collar_leash: '项圈', high_heel: '高跟', garter: '吊带', fragile: '易撕'
+  };
+
+  function collectHeroineEquippedWardrobe(w, name) {
+    const box = w?.intimate?.wardrobe?.[name];
+    if (!box || !box.equipped || !Array.isArray(box.owned)) return [];
+    const byId = new Map();
+    for (const it of box.owned) {
+      if (it && it.id) byId.set(it.id, it);
+    }
+    const seen = new Set();
+    const out = [];
+    for (const sl of WARDROBE_SLOT_ORDER) {
+      const iid = String(box.equipped[sl] || '').trim();
+      if (!iid || seen.has(iid)) continue;
+      const item = byId.get(iid);
+      if (!item) continue;
+      seen.add(iid);
+      const primarySlot = item.wardrobe?.slot || sl;
+      const st = String(box.slot_state?.[sl] || 'intact');
+      out.push({ slot: primarySlot, state: st, item });
+    }
+    return out;
+  }
+
+  async function directEquipWardrobe(heroine, itemId) {
+    if (wardrobeBusy || shopBusy || !canTransactDeterministic()) return;
+    haptic(12);
+    uiCue('tap');
+    wardrobeBusy = true;
+    renderWorld(true);
+    try {
+      const res = await api('wardrobe/equip', {
+        request_id: makeReqId('wd_eq'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch,
+        heroine,
+        item_id: itemId
+      });
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      uiCue('reward', { force: true });
+      const rcpt = res?.receipt || {};
+      const rep = Array.isArray(rcpt.replaced) && rcpt.replaced.length ? `（已替下「${rcpt.replaced.join('、')}」）` : '';
+      toast(`👗 ${heroine}已换上「${rcpt.item_name || '衣饰'}」${rep}`);
+    } catch (e) {
+      uiCue('warn', { force: true });
+      toast(e?.message || '换穿未能生效');
+    } finally {
+      wardrobeBusy = false;
+      renderWorld(true);
+    }
+  }
+
+  async function directUnequipWardrobe(heroine, slot) {
+    if (wardrobeBusy || shopBusy || !canTransactDeterministic()) return;
+    haptic(10);
+    uiCue('tap');
+    wardrobeBusy = true;
+    renderWorld(true);
+    try {
+      const res = await api('wardrobe/unequip', {
+        request_id: makeReqId('wd_un'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch,
+        heroine,
+        slot
+      });
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      const rcpt = res?.receipt || {};
+      toast(`已将「${rcpt.item_name || '衣饰'}」收回${heroine}的衣橱`);
+    } catch (e) {
+      uiCue('warn', { force: true });
+      toast(e?.message || '未能收回衣橱');
+    } finally {
+      wardrobeBusy = false;
+      renderWorld(true);
+    }
+  }
+
+  async function moveWardrobeToKeepsake(heroine, itemId) {
+    if (wardrobeBusy || shopBusy || !canTransactDeterministic()) return;
+    haptic(14);
+    uiCue('tap');
+    wardrobeBusy = true;
+    renderWorld(true);
+    try {
+      const res = await api('wardrobe/to-keepsake', {
+        request_id: makeReqId('wd_ks'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch,
+        heroine,
+        item_id: itemId
+      });
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      uiCue('reward', { force: true });
+      const rcpt = res?.receipt || {};
+      toast(`🎀 已将「${rcpt.item_name || '贴身衣物'}」收入私密珍藏盒（${rcpt.condition_label || '尚带余温'}）`);
+    } catch (e) {
+      uiCue('warn', { force: true });
+      toast(e?.message || '暂无法收入私密珍藏盒');
+    } finally {
+      wardrobeBusy = false;
+      renderWorld(true);
+    }
+  }
   let panelsCacheSig = '', panelsCacheVal = null;
   let lastFocusedBeats = [];
   const visiblePlates = new Set();
@@ -2105,6 +2230,8 @@
         : (shopForgeState.target === 'secondary' ? 'secondary' : (agyConfigCache?.fusion?.target === 'primary' ? 'primary' : 'secondary'));
       const res = await api('shop/custom-draft', {
         query: q,
+        item_kind: shopForgeState.itemKind || 'auto',
+        target_heroine: shopForgeState.itemKind === 'wardrobe' ? (shopForgeState.targetHeroine || '') : '',
         include_scene_context: shopForgeState.includeScene !== false,
         preferred_shelf: shopForgeState.shelf || 'auto',
         model_target: effTarget,
@@ -4362,6 +4489,33 @@
     }
 
     const recentExpired = Array.isArray(snapshot?.world?.just_expired_buffs) ? snapshot.world.just_expired_buffs : [];
+    const castNowPop = Array.isArray(snapshot?.world?.cast) ? snapshot.world.cast : [];
+    const wdRowsPop = [];
+    for (const hName of castNowPop) {
+      if (!PEOPLE.includes(hName)) continue;
+      const eqList = collectHeroineEquippedWardrobe(snapshot?.world, hName);
+      if (eqList.length) wdRowsPop.push({ name: hName, eqList });
+    }
+    if (wdRowsPop.length) {
+      const wdSec = node('section', 'gal-sheet-group');
+      wdSec.append(node('div', 'gal-sheet-ghead is-rose', '此刻穿着'));
+      for (const { name: hn, eqList } of wdRowsPop) {
+        const row = node('div', 'gal-sheet-row is-rose');
+        const top = node('div', 'gal-sheet-row-top');
+        top.append(
+          node('span', 'gal-sheet-row-name', hn),
+          node('span', 'gal-sheet-row-tag', `已穿 ${eqList.length} 件`)
+        );
+        const summaryTxt = eqList.map(e => {
+          const sl = WARDROBE_SLOT_LABELS[e.slot] || e.slot;
+          const st = e.state && e.state !== 'intact' ? `(${WARDROBE_STATE_LABELS[e.state] || e.state})` : '';
+          return `${sl}·${e.item.name}${st}`;
+        }).join(' / ');
+        row.append(top, node('p', 'gal-sheet-row-desc', summaryTxt));
+        wdSec.append(row);
+      }
+      body.append(wdSec);
+    }
     if (recentExpired.length) {
       const expSec = node('section', 'gal-sheet-group');
       expSec.append(node('div', 'gal-sheet-ghead is-muted', '刚刚消退'));
@@ -10837,6 +10991,196 @@
       body.append(bdCard);
     }
 
+    // 8-Slot Velvet Private Wardrobe Equipment Box (Heroines only · Collapsible)
+    if (PEOPLE.includes(name)) {
+      const wBox = w.intimate?.wardrobe?.[name] || { owned: [], equipped: {}, slot_state: {} };
+      const ownedList = Array.isArray(wBox.owned) ? wBox.owned : [];
+      const ownedById = new Map();
+      for (const wi of ownedList) {
+        if (wi && wi.id) ownedById.set(wi.id, wi);
+      }
+      const equippedUnique = collectHeroineEquippedWardrobe(w, name);
+      const wdCard = node('details', 'hub-fold wardrobe-card');
+      if (equippedUnique.length > 0 || ownedList.length > 0) wdCard.open = true;
+      const wdHead = node('summary', 'hub-fold-summary');
+      const wdTitle = node('div', 'hub-fold-title');
+      wdTitle.append(
+        node('strong', '', '👗 私人衣橱 · 八处穿戴匣'),
+        node('span', 'muted', equippedUnique.length ? ('此刻穿着 ' + equippedUnique.length + ' 件定制衣饰') : '轻点任一穿戴位查看或换穿藏衣')
+      );
+      const wdRight = node('span', 'fold-right');
+      wdRight.append(
+        node('span', 'item-tag' + (equippedUnique.length ? ' is-effect' : ''), '藏衣 ' + ownedList.length),
+        node('span', 'fold-caret', '▾')
+      );
+      wdHead.append(wdTitle, wdRight);
+      wdCard.append(wdHead);
+
+      const wdBody = node('div', 'hub-fold-body wardrobe-body');
+      const curSlot = wardrobeSelectedSlot[name] || '';
+      const grid8 = node('div', 'wardrobe-grid-8');
+      for (const sl of WARDROBE_SLOT_ORDER) {
+        const eqId = String(wBox.equipped?.[sl] || '').trim();
+        const eqItem = eqId ? ownedById.get(eqId) : null;
+        const slState = String(wBox.slot_state?.[sl] || 'intact');
+        const isPrimary = eqItem ? ((eqItem.wardrobe?.slot || sl) === sl) : true;
+        const slotCount = ownedList.filter(it => {
+          const occ = Array.isArray(it?.wardrobe?.occupies) ? it.wardrobe.occupies : [it?.wardrobe?.slot];
+          return it?.wardrobe?.slot === sl || occ.includes(sl);
+        }).length;
+        const cell = node(
+          'button',
+          'wardrobe-slot-cell'
+            + (eqItem ? ' is-equipped' : '')
+            + (curSlot === sl ? ' is-selected' : '')
+            + (slState !== 'intact' && eqItem ? (' is-state-' + slState) : '')
+        );
+        cell.type = 'button';
+        cell.onclick = () => {
+          haptic(8);
+          wardrobeSelectedSlot[name] = (wardrobeSelectedSlot[name] === sl) ? '' : sl;
+          renderWorld(true);
+        };
+        const cTop = node('div', 'wardrobe-slot-top');
+        cTop.append(
+          node('span', 'wardrobe-slot-name', (WARDROBE_SLOT_ICONS[sl] || '') + ' ' + (WARDROBE_SLOT_LABELS[sl] || sl))
+        );
+        if (eqItem && slState !== 'intact') {
+          cTop.append(node('span', 'wardrobe-state-pill is-' + slState, WARDROBE_STATE_LABELS[slState] || slState));
+        } else if (slotCount > 0 && !eqItem) {
+          cTop.append(node('span', 'wardrobe-count-pill', String(slotCount)));
+        }
+        cell.append(cTop);
+        if (eqItem) {
+          const bLv = Number(eqItem.wardrobe?.boldness || 2);
+          cell.append(node('div', 'wardrobe-slot-item', isPrimary ? eqItem.name : ('↳ ' + eqItem.name)));
+          cell.append(node('div', 'wardrobe-slot-meta', (WARDROBE_BOLDNESS_LABELS[bLv] || '贴身') + (isPrimary ? '' : ' · 连体覆盖')));
+        } else {
+          cell.append(node('div', 'wardrobe-slot-empty', '默认常服'));
+          cell.append(node('div', 'wardrobe-slot-meta', slotCount ? (slotCount + ' 件可换') : '尚无藏衣'));
+        }
+        grid8.append(cell);
+      }
+      wdBody.append(grid8);
+
+      if (curSlot && WARDROBE_SLOT_ORDER.includes(curSlot)) {
+        const drawer = node('div', 'wardrobe-drawer');
+        const eqIdCur = String(wBox.equipped?.[curSlot] || '').trim();
+        const eqItemCur = eqIdCur ? ownedById.get(eqIdCur) : null;
+        const slStateCur = String(wBox.slot_state?.[curSlot] || 'intact');
+        const dHead = node('div', 'wardrobe-drawer-head');
+        dHead.append(
+          node('strong', '', (WARDROBE_SLOT_ICONS[curSlot] || '') + ' ' + (WARDROBE_SLOT_LABELS[curSlot] || curSlot) + ' · 衣橱详情'),
+          node('span', 'muted', eqItemCur ? ('当前：' + eqItemCur.name + '（' + (WARDROBE_STATE_LABELS[slStateCur] || '整洁') + '）') : '当前穿着默认常服')
+        );
+        drawer.append(dHead);
+
+        if (eqItemCur) {
+          const curBox = node('div', 'wardrobe-equipped-panel');
+          const tagRow = node('div', 'item-tags');
+          const bLvC = Number(eqItemCur.wardrobe?.boldness || 2);
+          tagRow.append(node('span', 'item-tag is-effect', WARDROBE_BOLDNESS_LABELS[bLvC] || '贴身'));
+          for (const stg of (eqItemCur.wardrobe?.sensory_tags || []).slice(0, 3)) {
+            tagRow.append(node('span', 'item-tag', stg));
+          }
+          for (const trk of (eqItemCur.wardrobe?.traits || []).slice(0, 3)) {
+            if (WARDROBE_TRAIT_LABELS[trk]) tagRow.append(node('span', 'item-tag', '✦ ' + WARDROBE_TRAIT_LABELS[trk]));
+          }
+          curBox.append(tagRow);
+          if (eqItemCur.desc) curBox.append(node('p', 'item-desc', eqItemCur.desc));
+          const curActs = node('div', 'wardrobe-item-actions');
+          const unBtn = node('button', 'btn-outline', wardrobeBusy ? '处理中…' : '收回衣橱');
+          unBtn.type = 'button';
+          unBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
+          unBtn.onclick = () => void directUnequipWardrobe(name, curSlot);
+          curActs.append(unBtn);
+          if (Number(eqItemCur.worn_count || 0) >= 1 || slStateCur === 'removed') {
+            const ksBtn = node('button', 'btn-outline', '🎀 收入私密珍藏盒');
+            ksBtn.type = 'button';
+            ksBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
+            ksBtn.onclick = () => void moveWardrobeToKeepsake(name, eqItemCur.id);
+            curActs.append(ksBtn);
+          }
+          curBox.append(curActs);
+          drawer.append(curBox);
+        }
+
+        const slotItems = ownedList.filter(it => {
+          const occ = Array.isArray(it?.wardrobe?.occupies) ? it.wardrobe.occupies : [it?.wardrobe?.slot];
+          return it?.wardrobe?.slot === curSlot || occ.includes(curSlot);
+        });
+        if (slotItems.length) {
+          const listWrap = node('div', 'wardrobe-owned-list');
+          for (const wi of slotItems) {
+            const isWearing = eqIdCur === wi.id;
+            const rowCard = node('div', 'wardrobe-owned-row' + (isWearing ? ' is-wearing' : ''));
+            const rTop = node('div', 'wardrobe-owned-top');
+            rTop.append(
+              node('strong', '', wi.name + (isWearing ? '（穿着中）' : '')),
+              node('span', 'item-tag', (wi.boldness_label || WARDROBE_BOLDNESS_LABELS[wi.wardrobe?.boldness || 2] || '贴身') + (wi.worn_count ? (' · 已穿' + wi.worn_count + '次') : ' · 初次试穿'))
+            );
+            rowCard.append(rTop);
+            const sTags = Array.isArray(wi.wardrobe?.sensory_tags) ? wi.wardrobe.sensory_tags.join(' · ') : '';
+            if (sTags) rowCard.append(node('div', 'wardrobe-owned-sensory', sTags));
+            if (wi.gate_hint) rowCard.append(node('div', 'wardrobe-owned-hint muted', wi.gate_hint));
+            const rActs = node('div', 'wardrobe-item-actions');
+            if (!isWearing) {
+              const storyBtn = node('button', 'btn-gold', isHere ? '带入下幕请她换上' : '须同处一室方可递衣');
+              storyBtn.type = 'button';
+              storyBtn.disabled = !isHere;
+              storyBtn.onclick = () => {
+                haptic(10);
+                attachOperationToComposer({
+                  operation: { code: 'equip_wardrobe', recipient: name, item_id: wi.id },
+                  label: '👗 请' + name + '换上「' + wi.name + '」',
+                  defaultAction: '（拿出收好的「' + wi.name + '」递到' + name + '面前，低声道）此刻换上它给我看。'
+                });
+                closeHub();
+              };
+              rActs.append(storyBtn);
+              if (wi.can_direct_equip) {
+                const dirBtn = node('button', 'btn-jade', wardrobeBusy ? '换穿中…' : '立即换穿 · 0 体力');
+                dirBtn.type = 'button';
+                dirBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
+                dirBtn.onclick = () => void directEquipWardrobe(name, wi.id);
+                rActs.append(dirBtn);
+              }
+            }
+            if (Number(wi.worn_count || 0) >= 1 && !isWearing) {
+              const ks2 = node('button', 'btn-outline', '🎀 收入珍藏盒');
+              ks2.type = 'button';
+              ks2.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
+              ks2.onclick = () => void moveWardrobeToKeepsake(name, wi.id);
+              rActs.append(ks2);
+            }
+            rowCard.append(rActs);
+            listWrap.append(rowCard);
+          }
+          drawer.append(listWrap);
+        } else {
+          const emptyBox = node('div', 'wardrobe-empty-slot');
+          emptyBox.append(node('span', 'muted', name + ' 的这个穿戴位还没有定制衣饰。买下衣饰并赠予她后会自动收入此匣。'));
+          const goForge = node('button', 'text-link-btn', '✦ 去商城为' + name + '定制衣饰 →');
+          goForge.type = 'button';
+          goForge.onclick = () => {
+            haptic(8);
+            shopForgeState = {
+              ...shopForgeState,
+              open: true,
+              itemKind: 'wardrobe',
+              targetHeroine: name
+            };
+            openHub('shop');
+          };
+          emptyBox.append(goForge);
+          drawer.append(emptyBox);
+        }
+        wdBody.append(drawer);
+      }
+      wdCard.append(wdBody);
+      body.append(wdCard);
+    }
+
     // Deterministic EXP Passive Skill Upgrade Card (Heroines only · Collapsible)
     if (PEOPLE.includes(name) && Array.isArray(w.passive_tiers) && w.passive_tiers.length) {
       const rawPassive = charPanel.stats['被动']?.raw || 'Lv.0';
@@ -12254,8 +12598,41 @@
     iqCard.append(iqHead);
 
     const iqBody = node('div', 'hub-fold-body shop-forge-body');
+    const isWardrobeForge = shopForgeState.itemKind === 'wardrobe';
+    const modeRow = node('div', 'shop-forge-mode-row');
+    for (const [mk, ml] of [['auto', '综合奇物'], ['wardrobe', '✦ 定制衣饰']]) {
+      const mb = node('button', 'shop-forge-mode-btn' + ((shopForgeState.itemKind || 'auto') === mk ? ' is-active' : ''), ml);
+      mb.type = 'button';
+      mb.disabled = shopForgeState.busy;
+      mb.onclick = () => {
+        haptic(8);
+        shopForgeState = { ...shopForgeState, itemKind: mk, draft: null, error: '' };
+        renderWorld(true);
+      };
+      modeRow.append(mb);
+    }
+    if (isWardrobeForge) {
+      const heroSel = document.createElement('select');
+      heroSel.className = 'shop-forge-select';
+      heroSel.disabled = shopForgeState.busy;
+      [['', '对象：不限'], ['沈知韫', '为沈知韫定制'], ['苏婉青', '为苏婉青定制'], ['徐念薇', '为徐念薇定制']].forEach(([v, t]) => {
+        const o = document.createElement('option');
+        o.value = v; o.textContent = t;
+        if ((shopForgeState.targetHeroine || '') === v) o.selected = true;
+        heroSel.append(o);
+      });
+      heroSel.onchange = () => { shopForgeState.targetHeroine = heroSel.value; };
+      modeRow.append(heroSel);
+    }
+    iqBody.append(modeRow);
+
     const ideaRow = node('div', 'shop-custom-ideas');
-    const ideas = [
+    const ideas = isWardrobeForge ? [
+      ['✦ 暗纹吊带黑丝', '定制一双10D暗纹蕾丝吊带黑丝，穿在正装裙下不显山露水却步步生羞'],
+      ['✦ 隐秘开档底裤', '定制一条酒红系带开档蕾丝贴身底裤，日常穿着隐秘暗涌、亲密时无需褪下'],
+      ['✦ 兔女郎情趣套装', '定制一套午夜天鹅绒高叉兔女郎连体情趣套装，制造极强端庄反差'],
+      ['✦ 盲感眼罩与项圈', '定制一件黑丝绒遮目眼罩或暗丝绒细扣颈环，放大听触感官与支配压迫']
+    ] : [
       ['💡 帮我解决眼前这事', '有没有能帮我解决眼前这件事、顺势破局的道具？'],
       ['✦ 静默隔音结界', '炼制一件在隔墙或半私密时能吞噬喘息与水声的深渊静默奇物'],
       ['✦ 长期常置暗香礼', '炼制一件适合送给在场女主、放手边长期生效不限回合的暗香奇物'],
@@ -12265,7 +12642,9 @@
     queryTa.className = 'shop-forge-input';
     queryTa.rows = 2;
     queryTa.maxLength = 260;
-    queryTa.placeholder = '输入想炼制的奇物/礼赠，或直接问：「有没有帮我解决眼前这件事的道具？」';
+    queryTa.placeholder = isWardrobeForge
+      ? '自由描述想定制的丝袜、高跟、情趣套装、蕾丝内衣、眼罩、项圈或头套……'
+      : '输入想炼制的奇物/礼赠，或直接问：「有没有帮我解决眼前这件事的道具？」';
     queryTa.value = shopForgeState.query || '';
     queryTa.disabled = shopForgeState.busy;
     queryTa.oninput = () => { shopForgeState.query = queryTa.value; };
@@ -12394,6 +12773,14 @@
         }
         if (Array.isArray(dit.preferred_by) && dit.preferred_by.length) {
           dTags.append(node('span', 'item-tag is-effect', '💝 偏好：' + dit.preferred_by.join(' / ')));
+        }
+        if (dit.wardrobe && dit.wardrobe.slot) {
+          const wSl = WARDROBE_SLOT_LABELS[dit.wardrobe.slot] || dit.wardrobe.slot;
+          const wBd = WARDROBE_BOLDNESS_LABELS[dit.wardrobe.boldness || 2] || '贴身';
+          dTags.append(node('span', 'item-tag is-effect', '👗 ' + wSl + ' · ' + wBd));
+          for (const stg of (dit.wardrobe.sensory_tags || []).slice(0, 2)) {
+            dTags.append(node('span', 'item-tag', stg));
+          }
         }
         const dEff = describeSystemEffect(dit.system_effect, dit.usage_mode);
         if (dEff) dTags.append(node('span', 'item-tag is-effect', dEff));
@@ -14231,6 +14618,17 @@
         head,
         node('div', 'atl-sub', [m.role, locInfo ? ('所在：' + locInfo) : ''].filter(Boolean).join(' · '))
       );
+      if (PEOPLE.includes(name)) {
+        const eqBrief = collectHeroineEquippedWardrobe(w, name);
+        if (eqBrief.length) {
+          const wLine = eqBrief.map(e => {
+            const sl = WARDROBE_SLOT_LABELS[e.slot] || e.slot;
+            const st = e.state && e.state !== 'intact' ? `(${WARDROBE_STATE_LABELS[e.state] || e.state})` : '';
+            return `${sl}·${e.item.name}${st}`;
+          }).join(' / ');
+          info.append(node('div', 'atl-wardrobe-line', '此刻穿着：' + wLine));
+        }
+      }
       row.append(info);
       card.append(row);
       if (m.dossierLine) card.append(node('p', 'atl-desc', m.dossierLine));

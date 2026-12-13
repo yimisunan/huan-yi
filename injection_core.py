@@ -243,6 +243,318 @@ def _wearable_aura_suspended_reason(slot, attire_state):
     return ''
 
 
+_KEEP_WARDROBE_OVERRIDE_RE = re.compile(
+    r'(不许脱|别脱|不要脱|穿着出门|留着穿|一直穿着|不准摘|别摘|不许摘|带着出门|不准换回)'
+)
+_WARDROBE_REFUSAL_RE = re.compile(
+    r'(拒绝换上|拒绝穿|才不穿|绝不穿|怎么可能穿|不肯换|不肯穿|退了回去|把.{0,12}塞回|推开.{0,10}(衣|盒|袋)|休想让我穿|不愿换上)'
+)
+_WARDROBE_TEAR_RE = re.compile(r'(撕破|扯破|撕烂|扯碎|撕开.{0,6}(丝袜|黑丝|蕾丝|底裤|睡裙))')
+_WARDROBE_STRIP_ACCESSORY_RES = {
+    'feet': re.compile(r'(脱掉.{0,6}(高跟|鞋)|脱了.{0,6}(高跟|鞋)|踢掉.{0,6}(高跟|鞋)|甩掉.{0,6}(高跟|鞋))'),
+    'legs': re.compile(r'(褪下.{0,6}(丝袜|黑丝|长袜)|脱掉.{0,6}(丝袜|黑丝|长袜)|剥下.{0,6}(丝袜|黑丝))'),
+    'head_face': re.compile(r'(摘下.{0,6}(眼罩|头套|面罩)|摘掉.{0,6}(眼罩|头套|面罩)|掀开.{0,6}头套)'),
+    'neck': re.compile(r'(解开.{0,6}(项圈|颈环)|摘下.{0,6}(项圈|颈环)|取下.{0,6}(项圈|颈环))'),
+}
+
+
+def _get_heroine_wardrobe_box(state, heroine):
+    intl = state.setdefault('intimate', save_store.default_intimate())
+    wd = intl.setdefault('wardrobe', save_store.default_wardrobe())
+    box = wd.get(heroine)
+    if not isinstance(box, dict):
+        box = save_store.default_wardrobe_heroine()
+        wd[heroine] = box
+    box.setdefault('owned', [])
+    eq = box.setdefault('equipped', {})
+    st = box.setdefault('slot_state', {})
+    for s in save_store.WARDROBE_SLOTS:
+        eq.setdefault(s, '')
+        st.setdefault(s, 'intact')
+    return box
+
+
+def find_wardrobe_owned_item(state, heroine, item_id):
+    if heroine not in save_store.HEROINES:
+        return None
+    target = str(item_id or '').strip()
+    if not target:
+        return None
+    box = _get_heroine_wardrobe_box(state, heroine)
+    for it in box['owned']:
+        if it.get('id') == target or (it.get('source_item_id') and it.get('source_item_id') == target):
+            return it
+    return None
+
+
+def add_owned_wardrobe_item(state, heroine, item, *, current_round=0):
+    """Register a wearable item into save_state.intimate.wardrobe[heroine].owned (idempotent)."""
+    if heroine not in save_store.HEROINES or not isinstance(item, dict):
+        return None
+    meta = save_store.infer_wardrobe_meta(item)
+    if not meta:
+        return None
+    box = _get_heroine_wardrobe_box(state, heroine)
+    owned = box['owned']
+    src_id = str(item.get('id') or '').strip()
+    name = str(item.get('name') or '').strip()[:32]
+    if not name:
+        return None
+    for existing in owned:
+        if (src_id and existing.get('source_item_id') == src_id) or existing.get('name') == name:
+            if not existing.get('wardrobe'):
+                existing['wardrobe'] = meta
+            return existing
+    used_ids = {x.get('id') for x in owned}
+    seq = len(owned) + 1
+    wid = f'WD-{src_id}' if src_id else f'WD-{seq:03d}'
+    while wid in used_ids:
+        seq += 1
+        wid = f'WD-{seq:03d}'
+    entry = save_store.normalize_wardrobe_owned_item({
+        'id': wid,
+        'source_item_id': src_id,
+        'name': name,
+        'desc': str(item.get('desc') or '').strip(),
+        'system_effect': str(item.get('system_effect') or '').strip(),
+        'grade': str(item.get('grade') or '').strip(),
+        'wardrobe': meta,
+        'worn_count': 0,
+        'acquired_round': int(current_round or 0),
+        'last_worn_round': 0,
+    }, fallback_id=wid)
+    if entry:
+        owned.append(entry)
+        box['owned'] = owned[-48:]
+    return entry
+
+
+def evaluate_wardrobe_wear_gate(state, heroine, item_or_meta, *, privacy='open_public', in_story=True):
+    """Evaluate direct-equip eligibility and in-story reaction stance (boldness 1..4 x privacy x defense)."""
+    if isinstance(item_or_meta, dict) and isinstance(item_or_meta.get('wardrobe'), dict):
+        meta = item_or_meta['wardrobe']
+        worn_count = int(item_or_meta.get('worn_count') or 0)
+    elif isinstance(item_or_meta, dict):
+        meta = save_store.normalize_wardrobe_meta(item_or_meta) or save_store.infer_wardrobe_meta(item_or_meta) or {}
+        worn_count = int(item_or_meta.get('worn_count') or 0)
+    else:
+        meta = {}
+        worn_count = 0
+    boldness = max(1, min(4, int(meta.get('boldness') or 2)))
+    layer = str(meta.get('layer') or 'outer')
+    concealable = bool(meta.get('concealable', layer == 'under'))
+    public_ok = bool(meta.get('public_ok', (boldness <= 1) or (layer == 'under' and concealable)))
+    is_public_safe = public_ok or (layer == 'under' and concealable)
+
+    panels = (state or {}).get('panels') if isinstance(state, dict) else {}
+    hp = panels.get(heroine) if isinstance(panels, dict) and isinstance(panels.get(heroine), dict) else {}
+    aff = int(hp.get('好感', 50) or 0)
+    dep = int(hp.get('堕落', 0) or 0)
+    pas_raw = str(hp.get('被动', '0'))
+    m_pas = re.search(r'(\d+)', pas_raw)
+    pas_lv = int(m_pas.group(1)) if m_pas else 0
+    priv = str(privacy or 'open_public').strip()
+    is_private = priv in ('private_unlocked', 'private_locked')
+
+    # 1. Direct 0-stamina equip gate
+    direct_allowed = False
+    direct_reason = ''
+    if boldness <= 1:
+        direct_allowed = True
+        direct_reason = '日常端庄衣饰，随时可顺从换穿'
+    elif pas_lv >= 4:
+        direct_allowed = True
+        direct_reason = '深渊支配已成习惯，一言即可当场换穿'
+    elif worn_count >= 1 and (is_private or (is_public_safe and boldness <= 3)):
+        direct_allowed = True
+        direct_reason = '此前已为你穿过，当前环境可直接换穿'
+    else:
+        if worn_count == 0:
+            direct_reason = '初次试穿需在剧情中亲手递交并试探她的反应'
+        else:
+            direct_reason = '当前场合不够私密，需在剧情中开口试探或回私密房间换穿'
+
+    # 2. In-story stance for main LLM enactment
+    if boldness <= 1:
+        stance = 'willing'
+        stance_reason = '端庄得体，会欣然或含蓄收下并换上'
+    elif boldness == 2:
+        if pas_lv >= 2 or dep >= 25 or (aff >= 78 and worn_count >= 1):
+            stance = 'willing' if (worn_count >= 1 or dep >= 30) else 'flustered_comply'
+            stance_reason = '嘴硬羞赧却会听从安排换上，衣下暗生悸动'
+        elif aff >= 55 or dep >= 8:
+            stance = 'flustered_comply' if (priv != 'open_public' or is_public_safe) else 'reluctant_negotiate'
+            stance_reason = '耳尖发烫、稍作推辞，若顺势哄劝或避开旁人便会妥协'
+        else:
+            stance = 'reluctant_negotiate'
+            stance_reason = '觉得过于贴身越界，需先拉近距离或私下相劝'
+    elif boldness == 3:
+        if priv == 'open_public' and not is_public_safe and pas_lv < 4 and dep < 45:
+            stance = 'refuse'
+            stance_reason = '公开场合绝不肯当众穿露骨外装，需带至私密处再提'
+        elif pas_lv >= 3 or dep >= 35 or (aff >= 80 and dep >= 20):
+            stance = 'willing' if (worn_count >= 1 or pas_lv >= 4) else 'flustered_comply'
+            stance_reason = '满脸羞耻仍压不住内心悸动，红着眼尾妥协换上'
+        elif dep >= 15 or aff >= 65:
+            stance = 'reluctant_negotiate'
+            stance_reason = '强烈羞愤抗拒，需在私密空间加码威逼利诱或趁势哄劝'
+        else:
+            stance = 'refuse'
+            stance_reason = '防线尚高，会羞恼回绝这般露骨的要求'
+    else:  # boldness == 4
+        if priv == 'open_public' and pas_lv < 4:
+            stance = 'refuse'
+            stance_reason = '公开场所绝对拒绝穿戴支配拘束具装'
+        elif pas_lv >= 4 or dep >= 55:
+            stance = 'willing' if worn_count >= 1 else 'flustered_comply'
+            stance_reason = '在深渊支配下呼吸发颤，咬唇顺从佩戴'
+        elif pas_lv >= 3 or dep >= 35:
+            stance = 'reluctant_negotiate'
+            stance_reason = '内心剧烈震颤挣扎，需强势压迫与私密氛围才可能屈从'
+        else:
+            stance = 'refuse'
+            stance_reason = '尺度过激，当前堕落与支配度远不足以令她屈从'
+
+    return {
+        'direct_allowed': direct_allowed,
+        'story_stance': stance,
+        'reason': direct_reason if not in_story else stance_reason,
+        'direct_reason': direct_reason,
+        'story_reason': stance_reason,
+        'boldness': boldness,
+        'worn_count': worn_count,
+    }
+
+
+def equip_wardrobe_item(state, heroine, item_id, *, record_just_equipped=True, current_round=0):
+    """Equip an owned wardrobe item on heroine, resolving multi-slot occupies and returning replaced items."""
+    if heroine not in save_store.HEROINES:
+        raise ValueError(f'未知女主：{heroine}')
+    box = _get_heroine_wardrobe_box(state, heroine)
+    item = find_wardrobe_owned_item(state, heroine, item_id)
+    if not item:
+        raise ValueError('衣橱中未找到该件衣物')
+    meta = item.get('wardrobe') if isinstance(item.get('wardrobe'), dict) else save_store.infer_wardrobe_meta(item)
+    if not meta:
+        raise ValueError('该物品缺少有效服装槽位信息')
+    slot = meta['slot']
+    occupies = list(meta.get('occupies') or [slot])
+    if slot not in occupies:
+        occupies.insert(0, slot)
+
+    equipped = box['equipped']
+    slot_state = box['slot_state']
+    replaced_ids = []
+    for occ_s in occupies:
+        prev_id = str(equipped.get(occ_s) or '').strip()
+        if prev_id and prev_id != item['id'] and prev_id not in replaced_ids:
+            replaced_ids.append(prev_id)
+    replaced_names = []
+    for pid in replaced_ids:
+        prev_obj = find_wardrobe_owned_item(state, heroine, pid)
+        if prev_obj and prev_obj.get('name'):
+            replaced_names.append(prev_obj['name'])
+        for s in save_store.WARDROBE_SLOTS:
+            if equipped.get(s) == pid:
+                equipped[s] = ''
+                slot_state[s] = 'intact'
+    # Clear any old slots this same item previously occupied (if its occupies changed)
+    for s in save_store.WARDROBE_SLOTS:
+        if equipped.get(s) == item['id'] and s not in occupies:
+            equipped[s] = ''
+            slot_state[s] = 'intact'
+    for occ_s in occupies:
+        equipped[occ_s] = item['id']
+        slot_state[occ_s] = 'intact'
+
+    item['worn_count'] = int(item.get('worn_count') or 0) + 1
+    if current_round:
+        item['last_worn_round'] = int(current_round)
+    if record_just_equipped:
+        intl = state.setdefault('intimate', save_store.default_intimate())
+        je = intl.setdefault('just_equipped_wardrobe', [])
+        je[:] = [x for x in je if not (isinstance(x, dict) and x.get('heroine') == heroine and x.get('item_id') == item['id'])]
+        je.append({
+            'heroine': heroine,
+            'item_id': item['id'],
+            'name': item['name'],
+            'slot': slot,
+            'boldness': int(meta.get('boldness') or 2),
+            'sensory_tags': list(meta.get('sensory_tags') or [])[:4],
+            'traits': list(meta.get('traits') or [])[:4],
+        })
+        intl['just_equipped_wardrobe'] = je[-6:]
+    return {
+        'item': item,
+        'slot': slot,
+        'occupies': occupies,
+        'replaced': replaced_names,
+    }
+
+
+def unequip_wardrobe_slot(state, heroine, slot):
+    """Unequip whichever wardrobe item occupies `slot` (clearing all its occupied slots back to default)."""
+    if heroine not in save_store.HEROINES:
+        raise ValueError(f'未知女主：{heroine}')
+    sl = str(slot or '').strip().lower()
+    if sl not in save_store.WARDROBE_SLOTS:
+        raise ValueError(f'无效衣橱槽位：{slot}')
+    box = _get_heroine_wardrobe_box(state, heroine)
+    equipped = box['equipped']
+    slot_state = box['slot_state']
+    item_id = str(equipped.get(sl) or '').strip()
+    if not item_id:
+        return None
+    item = find_wardrobe_owned_item(state, heroine, item_id)
+    cleared = []
+    for s in save_store.WARDROBE_SLOTS:
+        if equipped.get(s) == item_id:
+            equipped[s] = ''
+            slot_state[s] = 'intact'
+            cleared.append(s)
+    return {'item': item, 'item_id': item_id, 'cleared_slots': cleared}
+
+
+def get_heroine_equipped_wardrobe_items(state, heroine):
+    """Return unique equipped wardrobe items for heroine in canonical WARDROBE_SLOTS order."""
+    if heroine not in save_store.HEROINES or not isinstance(state, dict):
+        return []
+    wd = ((state.get('intimate') or {}).get('wardrobe') or {}).get(heroine)
+    if not isinstance(wd, dict):
+        return []
+    equipped = wd.get('equipped') if isinstance(wd.get('equipped'), dict) else {}
+    slot_state = wd.get('slot_state') if isinstance(wd.get('slot_state'), dict) else {}
+    owned_by_id = {x.get('id'): x for x in (wd.get('owned') or ()) if isinstance(x, dict) and x.get('id')}
+    seen = set()
+    out = []
+    state_rank = {'intact': 0, 'displaced': 1, 'torn': 2, 'removed': 3}
+    for s in save_store.WARDROBE_SLOTS:
+        iid = str(equipped.get(s) or '').strip()
+        if not iid or iid in seen:
+            continue
+        item = owned_by_id.get(iid)
+        if not item:
+            continue
+        seen.add(iid)
+        meta = item.get('wardrobe') if isinstance(item.get('wardrobe'), dict) else {}
+        occ = [os for os in (meta.get('occupies') or [s]) if equipped.get(os) == iid] or [s]
+        states = [str(slot_state.get(os) or 'intact') for os in occ]
+        # Primary state: if all removed -> removed, else worst active state
+        if all(st_v == 'removed' for st_v in states):
+            eff_state = 'removed'
+        else:
+            active_states = [st_v for st_v in states if st_v != 'removed']
+            eff_state = max(active_states, key=lambda x: state_rank.get(x, 0))
+        out.append({
+            'item': item,
+            'slot': meta.get('slot') or s,
+            'occupies': occ,
+            'state': eff_state,
+            'slot_states': {os: str(slot_state.get(os) or 'intact') for os in occ},
+        })
+    return out
+
+
 def collect_passive_aura_detail(state, *, active_cast=None, location=None, sub_location=None):
     """Single-source evaluator for permanent passive auras (room aroma devices with spot check,
     delivered aura keepsakes with wearable-slot exclusivity + attire suspension, and carried reusable aura tools)."""
@@ -308,8 +620,64 @@ def collect_passive_aura_detail(state, *, active_cast=None, location=None, sub_l
                     'label': f"{dname}(同室扩香L1)",
                 })
 
+    # 1.5 Equipped 8-slot wardrobe passive auras (slot-level precision; takes precedence over legacy delivered guess)
+    wardrobe_aura_keys = set()
+    wardrobe_active_slots = set()
+    _legacy_slot_map = {
+        'panties': 'panties',
+        'legs': 'stockings',
+        'bra': 'bra',
+        'waist_hand': 'waist',
+        'outer': 'nightwear',
+        'feet': 'shoes',
+    }
+    for who in candidates:
+        for eq_entry in get_heroine_equipped_wardrobe_items(st, who):
+            w_item = eq_entry['item']
+            w_slot = eq_entry['slot']
+            w_state = eq_entry['state']
+            w_name = str(w_item.get('name') or '').strip()
+            src_id = str(w_item.get('source_item_id') or '').strip()
+            if src_id:
+                wardrobe_aura_keys.add((who, 'id', src_id))
+            if w_name:
+                wardrobe_aura_keys.add((who, 'name', w_name))
+            leg_slot = _legacy_slot_map.get(w_slot)
+            if leg_slot:
+                wardrobe_active_slots.add((who, leg_slot))
+            parsed = parse_passive_aura_effect(w_item.get('system_effect'))
+            if not parsed:
+                continue
+            aname, alv, adesc = parsed
+            slot_lbl = save_store.WARDROBE_SLOT_LABELS.get(w_slot, w_slot)
+            if w_state == 'removed':
+                suspended_items.append({
+                    'kind': 'wardrobe_aura',
+                    'item_id': str(w_item.get('id') or ''),
+                    'name': w_name or aname,
+                    'aura_name': aname,
+                    'target': who,
+                    'slot': w_slot,
+                    'reason': f'{slot_lbl}已褪下，穿戴光环暂歇',
+                })
+                continue
+            _bump(who, alv, f"{w_name or aname}(穿戴L{alv})")
+            effective_items.append({
+                'kind': 'wardrobe_aura',
+                'item_id': str(w_item.get('id') or ''),
+                'name': w_name or aname,
+                'aura_name': aname,
+                'level': alv,
+                'tier': f'L{alv}',
+                'target': who,
+                'targets': [who],
+                'slot': w_slot,
+                'desc': adesc,
+                'label': f"{w_name or aname}(穿戴L{alv})",
+            })
+
     # 2. Delivered permanent aura keepsakes -> L1/L2 for recipient (slot exclusivity + attire suspension)
-    seen_wearable_slots = set()
+    seen_wearable_slots = set(wardrobe_active_slots)
     for d in (items.get('delivered') or ()):
         if not isinstance(d, dict):
             continue
@@ -321,6 +689,9 @@ def collect_passive_aura_detail(state, *, active_cast=None, location=None, sub_l
         if who not in candidates:
             continue
         dname = str(d.get('name') or aname).strip()
+        did = str(d.get('id') or '').strip()
+        if (did and (who, 'id', did) in wardrobe_aura_keys) or (dname and (who, 'name', dname) in wardrobe_aura_keys):
+            continue
         wslot = wearable_aura_slot(d)
         if wslot:
             slot_key = (who, wslot)
@@ -4014,6 +4385,7 @@ def _normalize_item(item, current_round):
         "system_effect": sys_eff,
         "giftable": giftable,
         "preferred_by": list(dict.fromkeys(pref_list)),
+        **({"wardrobe": save_store.normalize_wardrobe_meta(item.get('wardrobe'))} if save_store.normalize_wardrobe_meta(item.get('wardrobe')) else {}),
         "_timer": has_timer,
         "_turns": turns if has_timer else 0,
     }
@@ -5413,19 +5785,55 @@ def apply_interaction_operation(operation, *, clock_str=''):
         delivered['usage_record'] = _merge_usage(delivered.get('usage_record'), note_str)
         norm_deliv = save_store.normalize_item_dict(delivered)
         state['items']['delivered'].insert(0, norm_deliv)
-        # 赠予情趣可穿戴礼盒（如丝袜/真丝睡裙）同步登记至该女主衣着衣橱，供后续场景自然穿戴
+        # 赠予可穿戴衣物同步登记至该女主 8 槽私人衣橱（并向下兼容保留 attire.gifted_items）
         rec_name = operation['recipient']
-        if rec_name in save_store.HEROINES and (
-            norm_deliv.get('category') == 'sensual'
-            or re.search(r'丝袜|睡裙|内衣|情趣|吊带|蕾丝', str(norm_deliv.get('name', '')))
-        ):
-            intl_blk = state.setdefault('intimate', save_store.default_intimate())
-            att_map = intl_blk.setdefault('attire', {}).setdefault(rec_name, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
-            glist = att_map.setdefault('gifted_items', [])
-            if norm_deliv['name'] not in glist:
-                glist.append(norm_deliv['name'])
+        wd_added = None
+        if rec_name in save_store.HEROINES:
+            wd_added = add_owned_wardrobe_item(
+                state,
+                rec_name,
+                norm_deliv,
+                current_round=int(state.get('current_round') or 0),
+            )
+            if wd_added or norm_deliv.get('category') == 'sensual' or re.search(r'丝袜|睡裙|内衣|情趣|吊带|蕾丝', str(norm_deliv.get('name', ''))):
+                intl_blk = state.setdefault('intimate', save_store.default_intimate())
+                att_map = intl_blk.setdefault('attire', {}).setdefault(rec_name, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
+                glist = att_map.setdefault('gifted_items', [])
+                if norm_deliv['name'] not in glist:
+                    glist.append(norm_deliv['name'])
         save_store.save_bundle(BASE_DIR, state, layers)
-        return {'code': code, 'item_id': operation['item_id'], 'item_name': delivered['name'], 'quantity': give_qty, 'recipient': operation['recipient']}
+        return {
+            'code': code,
+            'item_id': operation['item_id'],
+            'item_name': delivered['name'],
+            'quantity': give_qty,
+            'recipient': operation['recipient'],
+            'wardrobe_added': bool(wd_added),
+            'wardrobe_item_id': wd_added['id'] if wd_added else '',
+        }
+    if code == 'equip_wardrobe':
+        state, layers, _ = save_store.load_bundle(BASE_DIR)
+        rec_name = str(operation.get('recipient') or '').strip()
+        wid = str(operation.get('item_id') or '').strip()
+        if rec_name not in save_store.HEROINES:
+            raise ValueError('请指定有效的女主穿戴对象')
+        res = equip_wardrobe_item(
+            state,
+            rec_name,
+            wid,
+            record_just_equipped=True,
+            current_round=int(state.get('current_round') or 0),
+        )
+        save_store.save_bundle(BASE_DIR, state, layers)
+        return {
+            'code': code,
+            'recipient': rec_name,
+            'item_id': res['item']['id'],
+            'item_name': res['item']['name'],
+            'slot': res['slot'],
+            'occupies': res['occupies'],
+            'replaced': res['replaced'],
+        }
     if code == 'use_item':
         state, layers, _ = save_store.load_bundle(BASE_DIR)
         active = state['items']['active']
@@ -5639,6 +6047,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                            physiology_map=None, calc_notes_out=None):
     """Deterministically advance save_state['intimate'] (privacy/stealth/attire/traces/inter_heroine/host_phys/body_dev/keepsakes/session beats & device risk)."""
     intl = state.setdefault('intimate', save_store.default_intimate())
+    intl.setdefault('wardrobe', save_store.default_wardrobe())
+    # 一次性初穿高光队列在完成当幕后清零（若本幕新穿戴，会在后续 apply_staged 中重新写入供下一幕消费）
+    intl['just_equipped_wardrobe'] = []
     hp = intl.setdefault('host_phys', save_store.default_host_phys())
     bd = intl.setdefault('body_dev', save_store.default_body_dev())
     ks_list = intl.setdefault('keepsakes', [])
@@ -5694,6 +6105,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         for hname in save_store.HEROINES:
             att = intl.setdefault('attire', {}).setdefault(hname, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
             att['state'] = 'neat'
+            wbox = _get_heroine_wardrobe_box(state, hname)
+            for s in save_store.WARDROBE_SLOTS:
+                wbox['slot_state'][s] = 'intact'
         for dev in (state.get('items', {}).get('deployed') or []):
             if isinstance(dev, dict) and int(dev.get('detected_risk') or 0) > 0:
                 dev['detected_risk'] = max(0, int(dev['detected_risk']) - 3)
@@ -5711,10 +6125,31 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         intl['privacy'] = 'open_public'
         intl['sub_location'] = ''
         intl['present_actors'] = []
+        keep_override = bool(_KEEP_WARDROBE_OVERRIDE_RE.search(str(player_input or '')))
         for hname in save_store.HEROINES:
             att = intl.setdefault('attire', {}).setdefault(hname, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
             if att.get('state') in ('disheveled', 'half_undressed', 'nude'):
                 att['state'] = 'neat'
+            wbox = _get_heroine_wardrobe_box(state, hname)
+            for s in save_store.WARDROBE_SLOTS:
+                if wbox['slot_state'].get(s) != 'torn':
+                    wbox['slot_state'][s] = 'intact'
+            if not keep_override:
+                # 跨地换场防穿帮护栏：非私密外出时自动收起高尺度外显情趣装，保留贴身可遮掩内层
+                for eq_entry in list(get_heroine_equipped_wardrobe_items(state, hname)):
+                    w_item = eq_entry['item']
+                    w_meta = w_item.get('wardrobe') if isinstance(w_item.get('wardrobe'), dict) else {}
+                    b_lv = int(w_meta.get('boldness') or 1)
+                    layer = str(w_meta.get('layer') or 'outer')
+                    concealable = bool(w_meta.get('concealable', layer == 'under'))
+                    public_ok = bool(w_meta.get('public_ok', False))
+                    if b_lv >= 3 and not public_ok and layer != 'under' and not concealable:
+                        unequip_wardrobe_slot(state, hname, eq_entry['slot'])
+                        _append_calc_note(
+                            calc_notes_out, 'wardrobe', hname,
+                            f"{hname} 换场外出前已将外显装「{w_item['name']}」收起换回常服（贴身内层保留）",
+                            'neutral',
+                        )
             tr_arr = (intl.get('traces') or {}).get(hname) or []
             if tr_arr:
                 intl['traces'][hname] = [t for t in tr_arr if str((t or {}).get('kind') or '') not in _TIDY_TRACE_KINDS]
@@ -6032,6 +6467,47 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     buffs_all = ((state.get('buffs') or {}).get('actors') or {}) if isinstance(state.get('buffs'), dict) else {}
     attire_map = intl.setdefault('attire', {h: {'outfit': 'default', 'state': 'neat', 'gifted_items': []} for h in save_store.HEROINES})
     in_room_set = set(active_cast or intl.get('present_actors') or ())
+    # 4.9 同步 8 槽单槽衣着状态（slot_state）：与 attire.state 及正文褪衣/撕裂联动，保留鞋袜/眼罩/项圈除非明确摘脱
+    prose_str = str(prose_text or '')
+    tear_hit = bool(prose_str and _WARDROBE_TEAR_RE.search(prose_str))
+    for hname in (in_room_set & set(save_store.HEROINES)):
+        wbox = _get_heroine_wardrobe_box(state, hname)
+        eq_map = wbox['equipped']
+        st_map = wbox['slot_state']
+        att_st_now = str((attire_map.get(hname) or {}).get('state') or 'neat')
+        if hname in neat_restored_heroines or att_st_now == 'neat':
+            for s in save_store.WARDROBE_SLOTS:
+                if eq_map.get(s) and st_map.get(s) in ('displaced', 'removed'):
+                    st_map[s] = 'intact'
+        elif att_st_now == 'nude':
+            for s in ('outer', 'bra', 'panties'):
+                if eq_map.get(s):
+                    st_map[s] = 'removed'
+        elif att_st_now == 'half_undressed':
+            if eq_map.get('outer'):
+                st_map['outer'] = 'removed'
+            if has_deep_intimate or has_heavy_sex:
+                for s in ('bra', 'panties'):
+                    if eq_map.get(s) and st_map.get(s) == 'intact':
+                        st_map[s] = 'displaced'
+        elif att_st_now == 'disheveled':
+            if eq_map.get('outer') and st_map.get('outer') == 'intact':
+                st_map['outer'] = 'displaced'
+        # 显式摘脱鞋袜/眼罩/项圈才置 removed，默认保留以强化反差与穿戴光环
+        if prose_str:
+            for acc_s, acc_rx in _WARDROBE_STRIP_ACCESSORY_RES.items():
+                if eq_map.get(acc_s) and acc_rx.search(prose_str):
+                    st_map[acc_s] = 'removed'
+            if tear_hit:
+                for t_slot in ('legs', 'panties', 'bra', 'outer'):
+                    tid = eq_map.get(t_slot)
+                    if not tid:
+                        continue
+                    t_item = find_wardrobe_owned_item(state, hname, tid)
+                    t_traits = ((t_item or {}).get('wardrobe') or {}).get('traits') or []
+                    if 'fragile' in t_traits or 'sheer' in t_traits:
+                        st_map[t_slot] = 'torn'
+                        break
     acts_by_h = resolved_body_acts if isinstance(resolved_body_acts, dict) else (body_acts if isinstance(body_acts, dict) else {})
     climax_h_set = {h for h, tags in ds_ev.items() if climax_tag in (tags or ())}
     cur_loc_w = str(location or ((state.get('presence') or {}).get('徐志北') or {}).get('location') or '')

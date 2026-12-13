@@ -755,6 +755,24 @@ def view(store, files=None):
         glist = list(((intl_snap.get('attire') or {}).get(hname) or {}).get('gifted_items') or [])
         if glist:
             delivered_intimate_gifts[hname] = glist
+    # Annotate 8-slot wardrobe owned items with backend-computed wear gate hints (UI zero duplicate logic)
+    priv_wd = str((intl_snap or {}).get('privacy') or 'open_public')
+    wd_snap = intl_snap.setdefault('wardrobe', save_store.default_wardrobe())
+    for hname in save_store.HEROINES:
+        hbox = wd_snap.setdefault(hname, save_store.default_wardrobe_heroine())
+        for w_item in (hbox.get('owned') or ()):
+            if not isinstance(w_item, dict):
+                continue
+            w_meta = w_item.get('wardrobe') if isinstance(w_item.get('wardrobe'), dict) else {}
+            gate = engine.evaluate_wardrobe_wear_gate(
+                bundle_state, hname, w_item, privacy=priv_wd, in_story=False,
+            )
+            w_item['can_direct_equip'] = bool(gate['direct_allowed'])
+            w_item['gate_hint'] = str(gate.get('direct_reason') or '')
+            w_item['story_stance'] = str(gate.get('story_stance') or 'flustered_comply')
+            w_item['story_hint'] = str(gate.get('story_reason') or '')
+            w_item['boldness_label'] = save_store.WARDROBE_BOLDNESS_LABELS.get(int(w_meta.get('boldness') or 2), '暧昧贴身')
+            w_item['slot_label'] = save_store.WARDROBE_SLOT_LABELS.get(str(w_meta.get('slot') or ''), '')
     social_insight_hints = {}
     if 'social_insight' in set(mech.get('host_skills') or []):
         priv_v = str((intl_snap or {}).get('privacy') or 'open_public')
@@ -808,6 +826,13 @@ def view(store, files=None):
                 'methods': dict(save_store.KEEPSAKE_METHOD_LABELS),
                 'conditions': dict(save_store.KEEPSAKE_CONDITION_LABELS),
                 'actions': dict(save_store.KEEPSAKE_ACTION_LABELS),
+            },
+            'wardrobe_meta': {
+                'slots': list(save_store.WARDROBE_SLOTS),
+                'slot_labels': dict(save_store.WARDROBE_SLOT_LABELS),
+                'slot_state_labels': dict(save_store.WARDROBE_SLOT_STATE_LABELS),
+                'boldness_labels': {str(k): v for k, v in save_store.WARDROBE_BOLDNESS_LABELS.items()},
+                'trait_labels': dict(save_store.WARDROBE_TRAIT_LABELS),
             },
             'buffs': parsed_buffs,
             'host_buffs': host_buffs,
@@ -1163,6 +1188,20 @@ def operation(root, files, proposed, text='', explicit=False):
             if not (owner in cast_here or player_place == ks.get('location') or player_place == owner_loc or home_ok):
                 raise rr.RoundError(f"悄悄放回须在 {owner} 居所或原藏匿处（{ks.get('location') or '失主住处'}）")
         return {'code': 'keepsake_action', 'keepsake_id': ks_id, 'action_type': act_type}
+    if code == 'equip_wardrobe':
+        rr._keys(proposed, {'code', 'recipient', 'item_id'}, 'equip_wardrobe', {'code', 'recipient', 'item_id'})
+        rec = str(proposed.get('recipient') or '').strip()
+        wid = str(proposed.get('item_id') or '').strip()
+        if rec not in save_store.HEROINES:
+            raise rr.RoundError('请指定有效的女主穿戴对象')
+        if rec not in cast_here:
+            raise rr.RoundError(f'递衣换装须与 {rec} 身处同一场景')
+        bundle_state, _, _ = save_store.load_bundle(root, files)
+        import injection_core as ic_mod
+        w_item = ic_mod.find_wardrobe_owned_item(bundle_state, rec, wid)
+        if not w_item:
+            raise rr.RoundError(f'{rec} 的私人衣橱中未找到该件衣物')
+        return {'code': 'equip_wardrobe', 'recipient': rec, 'item_id': w_item['id']}
     raise rr.RoundError('未登记的正式行动；请先明确可执行范围')
 
 
@@ -1853,6 +1892,52 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text):
             'action_type': act_type,
             'instruction': inst,
         }
+    if code == 'equip_wardrobe':
+        import injection_core as ic_mod
+        rec = str(resolved.get('recipient') or '').strip()
+        wid = str(resolved.get('item_id') or '').strip()
+        w_item = ic_mod.find_wardrobe_owned_item(bundle_state, rec, wid)
+        if not w_item:
+            return None
+        w_meta = w_item.get('wardrobe') if isinstance(w_item.get('wardrobe'), dict) else {}
+        priv_eq = str(((bundle_state.get('intimate') or {}).get('privacy')) or 'open_public')
+        gate = ic_mod.evaluate_wardrobe_wear_gate(bundle_state, rec, w_item, privacy=priv_eq, in_story=True)
+        stance = gate['story_stance']
+        slot_lbl = save_store.WARDROBE_SLOT_LABELS.get(str(w_meta.get('slot') or ''), '服饰')
+        bold_lbl = save_store.WARDROBE_BOLDNESS_LABELS.get(int(w_meta.get('boldness') or 2), '贴身')
+        tags_str = '、'.join(w_meta.get('sensory_tags') or ())
+        spine = {
+            '沈知韫': '端庄克制与羞耻反差并存，嘴上轻斥不合体统、耳根潮红微颤',
+            '苏婉青': '表面从容含笑打量甚至反撩试探，眼底却掠过明艳纵容与暗涌潮意',
+            '徐念薇': '清冷孤傲外壳骤紧、别开视线咬唇僵持，指节微白却藏不住羞赧',
+        }.get(rec, '贴合人设真实反应')
+        stance_guide = {
+            'willing': f"{rec} 对此接受度足够，会自然收下并按你意思当场或转身换上，随后展现新衣贴肤后的体态与微颤（{spine}）。",
+            'flustered_comply': f"{rec} 初看略显窘迫羞赧、嘴上稍作推辞，但并未真拒，终在你的注视或哄劝下半推半就换上（{spine}）。",
+            'reluctant_negotiate': f"{rec} 对该尺度衣物明显抗拒与迟疑，请真实刻画拉扯试探、顾忌场合与心理防线（只有顺势哄劝或氛围压迫到位才可能松口，否则可先搁置或暂拒）。",
+            'refuse': f"{rec} 当前防线或场所隐私绝对无法接受这件「{bold_lbl}」衣物，请严格按人设演出惊愕、冷脸斥责或当场推回（严禁无视人设强行顺从穿上）。",
+        }.get(stance, '')
+        wear_hint = str(w_meta.get('wear_prompt_hint') or w_item.get('desc') or '')[:80]
+        inst = (
+            f"玩家取出 {rec} 私人衣橱中的{slot_lbl}「{w_item['name']}」（尺度：{bold_lbl}"
+            + (f"；材质感官：{tags_str}" if tags_str else '')
+            + (f"；穿着形态：{wear_hint}" if wear_hint else '')
+            + f"），请她此刻换上。当前防线判定：{gate['story_reason']}。{stance_guide}"
+        )
+        return {
+            'kind': 'equip_wardrobe',
+            'recipient': rec,
+            'item': {
+                'id': w_item['id'],
+                'name': w_item['name'],
+                'slot': w_meta.get('slot', ''),
+                'boldness': int(w_meta.get('boldness') or 2),
+                'sensory_tags': list(w_meta.get('sensory_tags') or []),
+                'traits': list(w_meta.get('traits') or []),
+            },
+            'story_stance': stance,
+            'instruction': inst,
+        }
     return None
 
 
@@ -2077,6 +2162,7 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
                         {'code': 'retrieve_item', 'item_id': 'ITEM-编号'},
                         {'code': 'inspect_deployed', 'item_id': 'ITEM-编号'},
                         {'code': 'keepsake_action', 'keepsake_id': 'KS-编号', 'action_type': 'sniff_play|confront|use_intimate|return_secret'},
+                        {'code': 'equip_wardrobe', 'recipient': '在场女主', 'item_id': 'WD-编号'},
                     ]},
                 'player_private_state': {'memory': projection['text'], 'items': state['items'],
                     'deployed_items': state.get('deployed_items', []), 'tasks': state['tasks'],
@@ -3178,7 +3264,7 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
     dropped_item_names = set()
     _item_op_codes = (
         'use_item', 'transfer_item', 'deploy_item', 'retrieve_item',
-        'inspect_deployed', 'keepsake_action', 'batch_item_actions',
+        'inspect_deployed', 'keepsake_action', 'equip_wardrobe', 'batch_item_actions',
     )
     _op_candidate = settlement.get('operation')
     _raw_in_txt = str(raw_input or '').strip()
@@ -3223,6 +3309,15 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
                         return False
                     kname = str(ks.get('name') or '').strip()
                     return bool((ks_id and ks_id in _raw_in_txt) or (kname and kname in _raw_in_txt))
+                if sc_code == 'equip_wardrobe':
+                    rec = str(sub.get('recipient') or '').strip()
+                    wid = str(sub.get('item_id') or '').strip()
+                    w_owned = (((_bst_guard.get('intimate') or {}).get('wardrobe') or {}).get(rec) or {}).get('owned') or []
+                    w_rec = next((w for w in w_owned if isinstance(w, dict) and w.get('id') == wid), None)
+                    if not w_rec:
+                        return False
+                    wname = str(w_rec.get('name') or '').strip()
+                    return bool((wid and wid in _raw_in_txt) or (wname and wname in _raw_in_txt))
                 return True
 
             def _collect_dropped(sub):

@@ -2015,6 +2015,21 @@ class StoryService:
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'item_rename'})
         return {**result, 'snapshot': self.interaction_snapshot()}
 
+    def wardrobe_equip(self, body):
+        result = sp.wardrobe_equip_direct(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'wardrobe_equip'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
+    def wardrobe_unequip(self, body):
+        result = sp.wardrobe_unequip_direct(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'wardrobe_unequip'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
+    def wardrobe_to_keepsake(self, body):
+        result = sp.wardrobe_move_to_keepsake(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'wardrobe_to_keepsake'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
     def discard_item(self, body):
         result = sp.discard_item(self, body)
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'item_discard'})
@@ -3736,6 +3751,18 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/keepsake/manage')
     def keepsake_manage():
         return jsonify(service.manage_keepsake(body()))
+
+    @app.post('/api/story/wardrobe/equip')
+    def wardrobe_equip():
+        return jsonify(service.wardrobe_equip(body()))
+
+    @app.post('/api/story/wardrobe/unequip')
+    def wardrobe_unequip():
+        return jsonify(service.wardrobe_unequip(body()))
+
+    @app.post('/api/story/wardrobe/to-keepsake')
+    def wardrobe_to_keepsake():
+        return jsonify(service.wardrobe_to_keepsake(body()))
 
     @app.post('/api/story/passive/upgrade')
     def passive_upgrade():

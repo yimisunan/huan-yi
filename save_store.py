@@ -302,6 +302,323 @@ KEEPSAKE_ACTION_LABELS = {
     'return_secret': '悄悄放回原处',
 }
 
+WARDROBE_SLOTS = (
+    'head_face', 'neck', 'outer', 'bra', 'panties', 'waist_hand', 'legs', 'feet',
+)
+WARDROBE_SLOT_LABELS = {
+    'head_face': '头面饰',
+    'neck': '颈项',
+    'outer': '外装',
+    'bra': '上贴',
+    'panties': '下贴',
+    'waist_hand': '腰腕',
+    'legs': '腿袜',
+    'feet': '鞋履',
+}
+WARDROBE_LAYERS = ('outer', 'under', 'accessory')
+WARDROBE_SLOT_STATES = ('intact', 'displaced', 'removed', 'torn')
+WARDROBE_SLOT_STATE_LABELS = {
+    'intact': '整洁',
+    'displaced': '微乱',
+    'removed': '已褪',
+    'torn': '撕裂',
+}
+WARDROBE_TRAITS = (
+    'sheer', 'open_crotch', 'tight_fit', 'blindfold',
+    'hood_muffle', 'collar_leash', 'high_heel', 'garter', 'fragile',
+)
+WARDROBE_TRAIT_LABELS = {
+    'sheer': '半透',
+    'open_crotch': '开档',
+    'tight_fit': '紧身',
+    'blindfold': '盲视',
+    'hood_muffle': '闷哑头套',
+    'collar_leash': '项圈牵引',
+    'high_heel': '高跟',
+    'garter': '吊带',
+    'fragile': '易撕',
+}
+WARDROBE_BOLDNESS_LABELS = {
+    1: '日常端庄',
+    2: '暧昧贴身',
+    3: '情趣暴露',
+    4: '支配拘束',
+}
+_WARDROBE_SLOT_DEFAULT_LAYER = {
+    'head_face': 'accessory',
+    'neck': 'accessory',
+    'outer': 'outer',
+    'bra': 'under',
+    'panties': 'under',
+    'waist_hand': 'accessory',
+    'legs': 'under',
+    'feet': 'accessory',
+}
+_WARDROBE_SLOT_DEFAULT_ZONE = {
+    'head_face': 'oral',
+    'neck': 'oral',
+    'outer': 'chest',
+    'bra': 'chest',
+    'panties': 'core',
+    'waist_hand': 'hand',
+    'legs': 'foot',
+    'feet': 'foot',
+}
+
+
+def default_wardrobe_heroine():
+    return {
+        'owned': [],
+        'equipped': {slot: '' for slot in WARDROBE_SLOTS},
+        'slot_state': {slot: 'intact' for slot in WARDROBE_SLOTS},
+    }
+
+
+def default_wardrobe():
+    return {name: default_wardrobe_heroine() for name in HEROINES}
+
+
+def normalize_wardrobe_meta(raw):
+    if not isinstance(raw, dict):
+        return None
+    slot = str(raw.get('slot') or '').strip().lower()
+    if slot not in WARDROBE_SLOTS:
+        return None
+    raw_occ = raw.get('occupies')
+    occupies = []
+    if isinstance(raw_occ, (list, tuple)):
+        for s in raw_occ:
+            sv = str(s or '').strip().lower()
+            if sv in WARDROBE_SLOTS and sv not in occupies:
+                occupies.append(sv)
+    if slot not in occupies:
+        occupies.insert(0, slot)
+    layer = str(raw.get('layer') or '').strip().lower()
+    if layer not in WARDROBE_LAYERS:
+        layer = _WARDROBE_SLOT_DEFAULT_LAYER.get(slot, 'outer')
+    boldness = max(1, min(4, _parse_int(raw.get('boldness'), 2)))
+    concealable_raw = raw.get('concealable')
+    if type(concealable_raw) is bool:
+        concealable = concealable_raw
+    else:
+        concealable = layer == 'under'
+    linked_zone = str(raw.get('linked_zone') or '').strip().lower()
+    if linked_zone not in BODY_ZONES:
+        linked_zone = _WARDROBE_SLOT_DEFAULT_ZONE.get(slot, 'chest')
+    raw_traits = raw.get('traits')
+    traits = []
+    if isinstance(raw_traits, (list, tuple)):
+        for t in raw_traits:
+            tv = str(t or '').strip().lower()
+            if tv in WARDROBE_TRAITS and tv not in traits:
+                traits.append(tv)
+    traits = traits[:4]
+    raw_tags = raw.get('sensory_tags')
+    sensory_tags = []
+    if isinstance(raw_tags, (list, tuple)):
+        for tag in raw_tags:
+            s_tag = re.sub(r'[\r\n]+', ' ', str(tag or '')).strip()[:16]
+            if s_tag and s_tag not in sensory_tags:
+                sensory_tags.append(s_tag)
+    elif isinstance(raw_tags, str) and raw_tags.strip():
+        for tag in re.split(r'[、,，/|｜]+', raw_tags):
+            s_tag = tag.strip()[:16]
+            if s_tag and s_tag not in sensory_tags:
+                sensory_tags.append(s_tag)
+    sensory_tags = sensory_tags[:4]
+    public_raw = raw.get('public_ok')
+    if type(public_raw) is bool:
+        public_ok = public_raw
+    else:
+        public_ok = (boldness <= 1) or (layer == 'under' and concealable)
+    wear_hint = re.sub(r'[\r\n]+', ' ', str(raw.get('wear_prompt_hint') or '')).strip()[:80]
+    return {
+        'slot': slot,
+        'occupies': occupies,
+        'layer': layer,
+        'boldness': boldness,
+        'concealable': concealable,
+        'linked_zone': linked_zone,
+        'traits': traits,
+        'sensory_tags': sensory_tags,
+        'public_ok': public_ok,
+        'wear_prompt_hint': wear_hint,
+    }
+
+
+def infer_wardrobe_meta(item_or_name, desc=''):
+    """Infer structured 8-slot wardrobe metadata from an item dict or name/desc; returns None if non-wearable."""
+    if isinstance(item_or_name, dict):
+        explicit = normalize_wardrobe_meta(item_or_name.get('wardrobe'))
+        if explicit:
+            return explicit
+        name = str(item_or_name.get('name') or '').strip()
+        desc_text = str(item_or_name.get('desc') or desc or '').strip()
+    else:
+        name = str(item_or_name or '').strip()
+        desc_text = str(desc or '').strip()
+    if not name:
+        return None
+    text = f'{name} {desc_text}'
+    # Exclude clear non-clothing props unless explicitly carrying clothing nouns
+    if re.search(r'(香氛|香薰|香水|口红|咖啡|手办|相机|监听|针孔|录音|药|补剂|饮料|红酒|茶|鲜花|捧花|零食|蛋糕|手账|钢笔)', name) and not re.search(r'(丝袜|睡裙|睡衣|内衣|内裤|高跟|项圈|眼罩|头套|套装|裙|袜|鞋|手套|束腰|颈环)', name):
+        return None
+    slot = ''
+    occupies = []
+    layer = ''
+    boldness = 1
+    traits = []
+    sensory = []
+    linked_zone = ''
+    if re.search(r'(头套|面罩|呼吸罩|拘束罩)', text):
+        slot = 'head_face'
+        layer = 'accessory'
+        boldness = 4
+        traits = ['blindfold', 'hood_muffle', 'collar_leash']
+        sensory = ['软皮裹覆', '闷热潮气', '视线剥夺']
+        linked_zone = 'oral'
+    elif re.search(r'(眼罩|面纱|发饰|发箍|兔耳|发卡|眼镜)', text):
+        slot = 'head_face'
+        layer = 'accessory'
+        if re.search(r'(眼罩|盲感)', text):
+            boldness = 3
+            traits = ['blindfold']
+            sensory = ['丝绒遮目', '听觉放大']
+        else:
+            boldness = 1
+            sensory = ['细腻点缀', '垂落微晃']
+        linked_zone = 'oral'
+    elif re.search(r'(项圈|颈环|choker|丝巾|项链|吊坠)', text):
+        slot = 'neck'
+        layer = 'accessory'
+        if re.search(r'(项圈|颈环|choker|狗环|锁扣)', text):
+            boldness = 3 if re.search(r'(牵引|链|锁|支配|皮)', text) else 2
+            traits = ['collar_leash']
+            sensory = ['贴颈微勒', '锁骨凉意']
+        else:
+            boldness = 1
+            sensory = ['贴肤微凉', '锁骨映衬']
+        linked_zone = 'oral'
+    elif re.search(r'(兔女郎|情趣套装|女仆装|连体情趣|连体衣|渔网连体|情趣制服|比基尼|死库水)', text):
+        slot = 'outer'
+        occupies = ['outer', 'bra', 'panties']
+        layer = 'outer'
+        boldness = 3
+        traits = ['tight_fit']
+        if re.search(r'(开档|开裆|镂空)', text):
+            traits.append('open_crotch')
+        if re.search(r'(半透|薄纱|蕾丝|渔网)', text):
+            traits.append('sheer')
+        sensory = ['贴肤紧绷', '勾勒曲线', '裸露反差']
+        linked_zone = 'chest'
+    elif re.search(r'(丝袜|黑丝|白丝|渔网袜|过膝袜|连裤袜|长筒袜|腿环)', text):
+        slot = 'legs'
+        layer = 'under'
+        boldness = 2
+        traits = ['sheer', 'tight_fit']
+        if re.search(r'(吊带|袜带)', text):
+            traits.append('garter')
+        if re.search(r'(开档|开裆)', text):
+            traits.append('open_crotch')
+            boldness = 3
+        sensory = ['微凉丝滑', '紧贴腿线', '触感放大']
+        linked_zone = 'foot'
+    elif re.search(r'(内裤|底裤|丁字裤|三角裤|蕾丝裤)', text):
+        slot = 'panties'
+        layer = 'under'
+        boldness = 3 if re.search(r'(开档|开裆|丁字|情趣|透明|系带)', text) else 2
+        traits = ['sheer']
+        if re.search(r'(开档|开裆)', text):
+            traits.append('open_crotch')
+        sensory = ['轻薄贴肤', '蕾丝边缘', '私密暗涌']
+        linked_zone = 'core'
+    elif re.search(r'(文胸|胸罩|内衣|抹胸|吊带胸衣|bra)', text):
+        slot = 'bra'
+        layer = 'under'
+        boldness = 3 if re.search(r'(半杯|镂空|情趣|透明|蕾丝开)', text) else 2
+        traits = ['sheer', 'tight_fit']
+        sensory = ['蕾丝贴胸', '承托勒感', '微露沟壑']
+        linked_zone = 'chest'
+    elif re.search(r'(高跟|红底鞋|漆皮鞋|凉鞋|玛丽珍|短靴|长靴|舞鞋|拖鞋)', text):
+        slot = 'feet'
+        layer = 'accessory'
+        boldness = 1
+        if re.search(r'(高跟|细跟|红底|恨天高)', text):
+            traits = ['high_heel']
+            sensory = ['鞋跟脆响', '足弓高拱', '冷艳步态']
+        else:
+            sensory = ['贴合足踝', '步履轻盈']
+        linked_zone = 'foot'
+    elif re.search(r'(束腰|腰封|手套|臂环|手铐|腕带|吊袜带)', text):
+        slot = 'waist_hand'
+        layer = 'accessory'
+        if re.search(r'(手铐|拘束|皮带)', text):
+            boldness = 4
+            traits = ['collar_leash']
+            sensory = ['腕部受限', '微凉扣紧']
+        elif re.search(r'(束腰|腰封|吊袜带)', text):
+            boldness = 2
+            traits = ['tight_fit']
+            sensory = ['收束腰线', '呼吸微浅']
+        else:
+            boldness = 1
+            traits = ['sheer'] if re.search(r'(纱|蕾丝|透)', text) else []
+            sensory = ['丝滑贴腕', '指尖细腻']
+        linked_zone = 'hand' if re.search(r'(手套|腕|手铐|臂)', text) else 'chest'
+    elif re.search(r'(睡裙|睡衣|真丝裙|吊带裙|连衣裙|旗袍|礼服|衬衫|风衣|外套|短裙|百褶裙|制服|OL装|套装)', text):
+        slot = 'outer'
+        layer = 'outer'
+        if re.search(r'(情趣|透视|薄纱睡裙|真丝睡裙|露背|开叉)', text):
+            boldness = 2
+            traits = ['sheer'] if re.search(r'(透|纱|丝|蕾丝)', text) else []
+            sensory = ['真丝垂坠', '贴身余温', '隐约勾勒']
+        else:
+            boldness = 1
+            sensory = ['剪裁贴合', '面料垂顺']
+        linked_zone = 'chest'
+    if not slot:
+        return None
+    return normalize_wardrobe_meta({
+        'slot': slot,
+        'occupies': occupies or [slot],
+        'layer': layer,
+        'boldness': boldness,
+        'concealable': layer == 'under',
+        'linked_zone': linked_zone,
+        'traits': traits,
+        'sensory_tags': sensory,
+        'public_ok': (boldness <= 1) or (layer == 'under'),
+        'wear_prompt_hint': desc_text[:72],
+    })
+
+
+def normalize_wardrobe_owned_item(raw, fallback_id='WD-001'):
+    if not isinstance(raw, dict):
+        return None
+    name = re.sub(r'[\r\n]+', ' ', str(raw.get('name') or '')).strip()[:32]
+    if not name:
+        return None
+    meta = normalize_wardrobe_meta(raw.get('wardrobe')) or infer_wardrobe_meta(raw)
+    if not meta:
+        return None
+    wid = re.sub(r'[\r\n\s]+', '', str(raw.get('id') or '')).strip()[:32] or fallback_id
+    src_id = re.sub(r'[\r\n\s]+', '', str(raw.get('source_item_id') or '')).strip()[:32]
+    grade = str(raw.get('grade') or '').strip().upper()
+    if grade not in ('T1', 'T2', 'T3', 'T4'):
+        grade = ''
+    return {
+        'id': wid,
+        'source_item_id': src_id,
+        'name': name,
+        'desc': re.sub(r'[\r\n]+', ' ', str(raw.get('desc') or '')).strip()[:120],
+        'system_effect': str(raw.get('system_effect') or '').strip()[:80],
+        'grade': grade,
+        'wardrobe': meta,
+        'worn_count': max(0, _parse_int(raw.get('worn_count'), 0)),
+        'acquired_round': max(0, _parse_int(raw.get('acquired_round'), 0)),
+        'last_worn_round': max(0, _parse_int(raw.get('last_worn_round'), 0)),
+    }
+
 
 def default_host_phys():
     return {
@@ -401,6 +718,8 @@ def default_intimate():
         'wetness': {name: 0 for name in HEROINES},
         'body_dev': default_body_dev(),
         'just_leveled_body_dev': [],
+        'wardrobe': default_wardrobe(),
+        'just_equipped_wardrobe': [],
         'keepsakes': [],
         'next_keepsake_seq': 1,
     }
@@ -2107,6 +2426,65 @@ def normalize_state(raw):
             clean_ks.append(norm_k)
     intl['keepsakes'] = clean_ks[-24:]
     intl['next_keepsake_seq'] = max(_parse_int(raw_int.get('next_keepsake_seq'), 1), max_ks_seq + 1)
+    # 8-Slot Heroine Wardrobe (SSOT)
+    raw_wd = raw_int.get('wardrobe') if isinstance(raw_int.get('wardrobe'), dict) else {}
+    wd_map = default_wardrobe()
+    for name in HEROINES:
+        rw = raw_wd.get(name) if isinstance(raw_wd.get(name), dict) else {}
+        clean_owned = []
+        seen_wids = set()
+        seen_names = set()
+        raw_owned = rw.get('owned') if isinstance(rw.get('owned'), list) else []
+        for idx_w, raw_entry in enumerate(raw_owned):
+            norm_w = normalize_wardrobe_owned_item(raw_entry, fallback_id=f'WD-{idx_w + 1:03d}')
+            if not norm_w:
+                continue
+            if norm_w['id'] in seen_wids or norm_w['name'] in seen_names:
+                continue
+            seen_wids.add(norm_w['id'])
+            seen_names.add(norm_w['name'])
+            clean_owned.append(norm_w)
+        clean_owned = clean_owned[-48:]
+        valid_ids = {x['id'] for x in clean_owned}
+        raw_eq = rw.get('equipped') if isinstance(rw.get('equipped'), dict) else {}
+        clean_eq = {}
+        for slot in WARDROBE_SLOTS:
+            val = str(raw_eq.get(slot) or '').strip()
+            clean_eq[slot] = val if val in valid_ids else ''
+        raw_st = rw.get('slot_state') if isinstance(rw.get('slot_state'), dict) else {}
+        clean_st = {}
+        for slot in WARDROBE_SLOTS:
+            st = str(raw_st.get(slot) or 'intact').strip().lower()
+            clean_st[slot] = st if st in WARDROBE_SLOT_STATES else 'intact'
+            if not clean_eq[slot]:
+                clean_st[slot] = 'intact'
+        wd_map[name] = {
+            'owned': clean_owned,
+            'equipped': clean_eq,
+            'slot_state': clean_st,
+        }
+    intl['wardrobe'] = wd_map
+    raw_je = raw_int.get('just_equipped_wardrobe')
+    clean_je = []
+    if isinstance(raw_je, list):
+        for je in raw_je[:6]:
+            if not isinstance(je, dict):
+                continue
+            h_je = str(je.get('heroine') or '').strip()
+            s_je = str(je.get('slot') or '').strip().lower()
+            nm_je = str(je.get('name') or '').strip()[:32]
+            if h_je not in HEROINES or s_je not in WARDROBE_SLOTS or not nm_je:
+                continue
+            clean_je.append({
+                'heroine': h_je,
+                'item_id': str(je.get('item_id') or '').strip()[:32],
+                'name': nm_je,
+                'slot': s_je,
+                'boldness': max(1, min(4, _parse_int(je.get('boldness'), 2))),
+                'sensory_tags': [str(t).strip()[:16] for t in (je.get('sensory_tags') or []) if str(t).strip()][:4],
+                'traits': [str(t).strip().lower() for t in (je.get('traits') or []) if str(t).strip().lower() in WARDROBE_TRAITS][:4],
+            })
+    intl['just_equipped_wardrobe'] = clean_je
     # Vigilance
     raw_vig = raw.get('vigilance') if isinstance(raw.get('vigilance'), dict) else {}
     if raw_vig.get('位置'):
@@ -2159,6 +2537,51 @@ def normalize_state(raw):
                 clean_arr = clean_arr[-MAX_HISTORY_ITEMS:]
             base['items'][bucket] = clean_arr
     base['items']['next_seq'] = max(_parse_int(raw_items.get('next_seq'), 1), max_seq + 1)
+    # Idempotent legacy migration: backfill delivered wearable items & attire.gifted_items into wardrobe[h].owned
+    def _ensure_migrated_wardrobe_item(heroine_name, item_dict=None, fallback_name=''):
+        if heroine_name not in HEROINES:
+            return
+        w_box = base['intimate']['wardrobe'][heroine_name]
+        owned_list = w_box['owned']
+        if len(owned_list) >= 48:
+            return
+        name_val = str((item_dict or {}).get('name') or fallback_name or '').strip()[:32]
+        if not name_val:
+            return
+        src_id = str((item_dict or {}).get('id') or '').strip()
+        for existing in owned_list:
+            if (src_id and existing.get('source_item_id') == src_id) or existing.get('name') == name_val:
+                return
+        meta = infer_wardrobe_meta(item_dict if isinstance(item_dict, dict) else name_val)
+        if not meta:
+            return
+        used_ids = {x.get('id') for x in owned_list}
+        seq = len(owned_list) + 1
+        wid = f'WD-{src_id}' if src_id else f'WD-{seq:03d}'
+        while wid in used_ids:
+            seq += 1
+            wid = f'WD-{seq:03d}'
+        owned_list.append(normalize_wardrobe_owned_item({
+            'id': wid,
+            'source_item_id': src_id,
+            'name': name_val,
+            'desc': str((item_dict or {}).get('desc') or '').strip(),
+            'system_effect': str((item_dict or {}).get('system_effect') or '').strip(),
+            'grade': str((item_dict or {}).get('grade') or '').strip(),
+            'wardrobe': meta,
+            'worn_count': 0,
+            'acquired_round': _parse_int((item_dict or {}).get('obtain_round'), 0),
+            'last_worn_round': 0,
+        }, fallback_id=wid))
+
+    for d_item in base['items'].get('delivered') or []:
+        tgt = str(d_item.get('target') or '').strip()
+        if tgt in HEROINES:
+            _ensure_migrated_wardrobe_item(tgt, item_dict=d_item)
+    for h_name in HEROINES:
+        att_h = base['intimate']['attire'].get(h_name) or {}
+        for g_name in att_h.get('gifted_items') or []:
+            _ensure_migrated_wardrobe_item(h_name, fallback_name=g_name)
     # Shop / Intel / Director / Lifecycle / Runtime
     if isinstance(raw.get('shop'), dict):
         rs = raw['shop']
@@ -2463,6 +2886,9 @@ def normalize_item_dict(it):
     }
     if fused_from:
         out['fused_from'] = fused_from
+    wd_meta = normalize_wardrobe_meta(it.get('wardrobe'))
+    if wd_meta:
+        out['wardrobe'] = wd_meta
     return out
 
 

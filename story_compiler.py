@@ -1705,7 +1705,35 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             st_lbl = save_store.ATTIRE_LABELS.get(att_state, att_state)
             outfit_part = f'穿搭={att_outfit}，' if att_outfit != 'default' else ''
             flags.append(f'当前衣着：{outfit_part}{st_lbl}')
-        if att_gifts:
+        eq_wd_list = ic.get_heroine_equipped_wardrobe_items(state, name) if not remote else []
+        if eq_wd_list:
+            wd_outer, wd_under, wd_acc = [], [], []
+            for eq_e in eq_wd_list:
+                wi = eq_e['item']
+                wm = wi.get('wardrobe') if isinstance(wi.get('wardrobe'), dict) else {}
+                sl_lbl = save_store.WARDROBE_SLOT_LABELS.get(eq_e['slot'], eq_e['slot'])
+                st_v = eq_e['state']
+                st_tag = '' if st_v == 'intact' else f"[{save_store.WARDROBE_SLOT_STATE_LABELS.get(st_v, st_v)}]"
+                s_tags = '·'.join((wm.get('sensory_tags') or ())[:2])
+                tag_str = f'({s_tags})' if s_tags else ''
+                chunk = f"{sl_lbl}·{wi['name']}{st_tag}{tag_str}"
+                ly = str(wm.get('layer') or 'outer')
+                if ly == 'under':
+                    wd_under.append(chunk)
+                elif ly == 'accessory':
+                    wd_acc.append(chunk)
+                else:
+                    wd_outer.append(chunk)
+            wd_groups = []
+            if wd_outer:
+                wd_groups.append('外显[' + '、'.join(wd_outer) + ']')
+            if wd_under:
+                wd_groups.append('内藏贴身(外人不可见)[' + '、'.join(wd_under) + ']')
+            if wd_acc:
+                wd_groups.append('配饰鞋履[' + '、'.join(wd_acc) + ']')
+            if wd_groups:
+                flags.append('【此刻真实穿着（覆盖默认档案对应部位，严禁写回旧默认衣着）】：' + '；'.join(wd_groups))
+        elif att_gifts:
             flags.append(f'已获赠私密穿戴礼盒：{"、".join(att_gifts)}（居家/私密情境可自然换穿或作为试探引子）')
 
         tr_list = traces_map.get(name) if isinstance(traces_map.get(name), list) else []
@@ -3331,6 +3359,18 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 if not _dev_facet and _top_z and (_top_sc >= 50 or (_top_sc >= 20 and _gaze_seed % 2 == 1)):
                     _dev_facet = _BODY_ZONE_GAZE_FACETS.get(_top_z, '')
                 _chosen_facet = _dev_facet or _gaze_facets_map[_h][_gaze_seed % len(_gaze_facets_map[_h])]
+                _eq_h_gaze = [e for e in ic.get_heroine_equipped_wardrobe_items(state, _h) if e.get('state') != 'removed']
+                if _eq_h_gaze:
+                    _w_match = None
+                    if _hit_zones_now:
+                        _w_match = next(
+                            (e for e in _eq_h_gaze if ((e['item'].get('wardrobe') or {}).get('linked_zone') in _hit_zones_now)),
+                            None,
+                        )
+                    _w_pick = _w_match or _eq_h_gaze[_gaze_seed % len(_eq_h_gaze)]
+                    _wm_g = _w_pick['item'].get('wardrobe') or {}
+                    _w_tags = '、'.join((_wm_g.get('sensory_tags') or ())[:2])
+                    _chosen_facet = f"{_chosen_facet}＋此刻穿着「{_w_pick['item']['name']}」" + (f"（{_w_tags}）" if _w_tags else '')
                 _focus_parts.append(f'{_h}（本幕优先切入角度：{_chosen_facet}）')
             _focus_str = '；'.join(_focus_parts)
             delta['pov_gaze_anchor'] = (
@@ -3371,7 +3411,19 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                             else:
                                 _rule_s = '招牌敏感初触：比其他部位更易骤然绷紧发红、呼吸骤乱'
                             _contrast_s = f'（{_HEROINE_SIGNATURE_CONTRAST[_h]}）' if (_is_sig and _h in _HEROINE_SIGNATURE_CONTRAST) else ''
-                            _trig_lines.append(f'{_h}·{_z_lbl}[{_star}/{_lv_lbl}]：{_cue}；本轮必须兑现→{_rule_s}{_contrast_s}')
+                            _eq_zone_w = next(
+                                (
+                                    e for e in ic.get_heroine_equipped_wardrobe_items(state, _h)
+                                    if e.get('state') != 'removed' and ((e['item'].get('wardrobe') or {}).get('linked_zone') == _z)
+                                ),
+                                None,
+                            )
+                            _wd_syn = ''
+                            if _eq_zone_w:
+                                _ew_item = _eq_zone_w['item']
+                                _ew_tags = '·'.join(((_ew_item.get('wardrobe') or {}).get('sensory_tags') or ())[:2])
+                                _wd_syn = f"｜隔衣联动：正穿着「{_ew_item['name']}」" + (f"({_ew_tags})" if _ew_tags else '') + "，隔料触碰放大敏感记忆"
+                            _trig_lines.append(f'{_h}·{_z_lbl}[{_star}/{_lv_lbl}]：{_cue}；本轮必须兑现→{_rule_s}{_contrast_s}{_wd_syn}')
                             _triggered_pairs.add((_h, _z))
             if _trig_lines:
                 delta['body_sensitivity_trigger'] = (
@@ -3429,6 +3481,76 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                     '【上幕敏感度破阶质变回响（本幕一次性高光，严禁泄数字/系统词）】'
                     + '；'.join(_lv_echo_parts[:2])
                     + '。本幕须用1～2处具象身体余韵或[T:]惊觉写出这道新门槛被推开后的前后反差（她自己都察觉这处再难回到从前的迟钝与克制）。'
+                )
+
+            # 4) 8-Slot Wardrobe Dynamic Enactment Hooks (Zone 2 only; zero Zone 0/1 KV impact)
+            _just_eq_raw = intl_now.get('just_equipped_wardrobe') if isinstance(intl_now.get('just_equipped_wardrobe'), list) else []
+            _je_lines = []
+            _wd_spines = {
+                '沈知韫': '端庄克制外壳与羞耻潮红剧烈反差',
+                '苏婉青': '明艳含笑反撩下难掩纵容悸动',
+                '徐念薇': '清冷孤傲骤绷、耳尖透红咬唇强撑',
+            }
+            for _je in _just_eq_raw:
+                if not isinstance(_je, dict):
+                    continue
+                _jh = str(_je.get('heroine') or '')
+                if _jh not in _heroines_here:
+                    continue
+                _js_lbl = save_store.WARDROBE_SLOT_LABELS.get(str(_je.get('slot') or ''), '衣饰')
+                _jtags = '、'.join((_je.get('sensory_tags') or ())[:3])
+                _je_lines.append(
+                    f"{_jh}刚刚换上{_js_lbl}「{_je.get('name', '')}」"
+                    + (f"（{_jtags}）" if _jtags else '')
+                    + f"：须落笔初穿时的贴肤温差、松紧勒痕与{_wd_spines.get(_jh, '性格反差')}"
+                )
+            if _je_lines:
+                delta['wardrobe_just_equipped'] = (
+                    '【初穿首幕高光（一次性消费，严禁写回旧默认衣着）】' + '；'.join(_je_lines[:2]) + '。'
+                )
+
+            _concealed_lines = []
+            _trait_rules_seen = []
+            _trait_directives = {
+                'blindfold': '盲视法则：视觉被彻底剥夺，严禁写“她看见你/目光直视”，必须放大脚步声、呼吸温差与未知触碰的惊颤',
+                'hood_muffle': '头套闷哑法则：皮罩内热气回荡，她的[D:]台词必须带 [muffled, breathless] 闷哑破碎气音，严禁写成清晰敞亮发言',
+                'open_crotch': '开档法则：底裤裆部开隙虚掩，亲密探入无需褪去底裤即可直接触及湿热深处',
+                'collar_leash': '项圈牵引法则：贴颈微勒感持续存在，轻勾扣环或牵扯即可引发咽喉收紧与屈从微颤',
+                'high_heel': '高跟张力法则：保留细跟敲地脆响与足弓高拱曲线（即便褪去外衣仍留高跟则反差翻倍）',
+                'fragile': '易撕织物法则：极薄面料在粗重揉捏或拉扯下会发出紧绷微响乃至破口',
+            }
+            for _h in _heroines_here:
+                _eq_h_all = ic.get_heroine_equipped_wardrobe_items(state, _h)
+                if not _eq_h_all:
+                    continue
+                _active_eq = [e for e in _eq_h_all if e.get('state') != 'removed']
+                _has_custom_outer = any(((e['item'].get('wardrobe') or {}).get('layer') == 'outer') for e in _active_eq)
+                _hidden_sexy = [
+                    e for e in _active_eq
+                    if (
+                        ((e['item'].get('wardrobe') or {}).get('layer') == 'under' or (e['item'].get('wardrobe') or {}).get('concealable'))
+                        and int((e['item'].get('wardrobe') or {}).get('boldness') or 1) >= 2
+                    )
+                ]
+                if (not _has_custom_outer) and _hidden_sexy and not intimate_active_now:
+                    _hn_names = '、'.join(e['item']['name'] for e in _hidden_sexy[:2])
+                    _concealed_lines.append(f"{_h}外穿端庄常服、衣下暗藏「{_hn_names}」")
+                for _e in _active_eq:
+                    _em = _e['item'].get('wardrobe') or {}
+                    for _tr in (_em.get('traits') or ()):
+                        if _tr in _trait_directives:
+                            _line = f"{_h}·{_e['item']['name']}→{_trait_directives[_tr]}"
+                            if _line not in _trait_rules_seen:
+                                _trait_rules_seen.append(_line)
+            if _concealed_lines:
+                delta['wardrobe_concealed_tension'] = (
+                    '【外正内骚·日常衣下暗涌（不打断正事节奏）】'
+                    + '；'.join(_concealed_lines[:2])
+                    + '。外人完全看不出端倪，仅在迈步、落座、交叠双腿或被你意味深长瞥视时，自然渗出1处只有你们两人心照不宣的衣下勒感或羞耻微颤。'
+                )
+            if _trait_rules_seen:
+                delta['wardrobe_special_traits'] = (
+                    '【当前衣饰物理与声演硬约束（必须严格兑现）】' + '；'.join(_trait_rules_seen[:4]) + '。'
                 )
         _pm_sens = _parse_panel_map((state or {}).get('panels', []))
         _wet_sens = intl_now.get('wetness') if isinstance(intl_now.get('wetness'), dict) else {}

@@ -11663,6 +11663,262 @@ html[data-stage-motion="off"] .gal-ghost-exit {
   }
 }
 
+/* ==========================================================================
+   14. 8-Slot Velvet Private Wardrobe Box & Custom Wardrobe Forge
+   ========================================================================== */
+.hub-fold.wardrobe-card {
+  display: block;
+  padding: 0;
+}
+.wardrobe-body {
+  display: grid;
+  gap: 10px;
+}
+.wardrobe-grid-8 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (min-width: 560px) {
+  .wardrobe-grid-8 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.wardrobe-slot-cell {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(155deg, rgba(28, 22, 19, 0.86), rgba(18, 14, 12, 0.92));
+  color: var(--ink);
+  cursor: pointer;
+  min-width: 0;
+  box-sizing: border-box;
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.14s ease, box-shadow 0.18s ease;
+}
+.wardrobe-slot-cell:active {
+  transform: scale(0.98);
+}
+.wardrobe-slot-cell.is-equipped {
+  border-color: rgba(226, 138, 170, 0.48);
+  background: linear-gradient(155deg, rgba(96, 36, 56, 0.34), rgba(24, 17, 20, 0.94));
+  box-shadow: inset 0 1px 0 rgba(255, 220, 232, 0.12);
+}
+.wardrobe-slot-cell.is-selected {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 1px rgba(216, 180, 118, 0.44), 0 6px 16px rgba(0, 0, 0, 0.32);
+}
+.wardrobe-slot-cell.is-state-removed {
+  border-style: dashed;
+  opacity: 0.84;
+}
+.wardrobe-slot-cell.is-state-torn {
+  border-color: rgba(224, 102, 108, 0.65);
+}
+.wardrobe-slot-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+.wardrobe-slot-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--gold-bright);
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+.wardrobe-count-pill,
+.wardrobe-state-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  flex: none;
+}
+.wardrobe-count-pill {
+  background: rgba(216, 180, 118, 0.14);
+  border: 1px solid rgba(216, 180, 118, 0.3);
+  color: var(--gold-bright);
+}
+.wardrobe-state-pill {
+  background: rgba(216, 180, 118, 0.18);
+  border: 1px solid rgba(216, 180, 118, 0.4);
+  color: #f6dcb2;
+}
+.wardrobe-state-pill.is-removed {
+  background: rgba(184, 59, 94, 0.22);
+  border-color: rgba(232, 132, 162, 0.45);
+  color: #f8c6d6;
+}
+.wardrobe-state-pill.is-torn {
+  background: rgba(178, 56, 66, 0.26);
+  border-color: rgba(236, 112, 120, 0.55);
+  color: #ffc2c6;
+}
+.wardrobe-slot-item {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wardrobe-slot-empty {
+  font-size: 12px;
+  color: var(--muted);
+  opacity: 0.78;
+}
+.wardrobe-slot-meta {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wardrobe-drawer {
+  display: grid;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: linear-gradient(160deg, rgba(216, 180, 118, 0.08), var(--surface-2) 55%, var(--surface));
+  border: 1px solid rgba(216, 180, 118, 0.34);
+}
+.wardrobe-drawer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.wardrobe-drawer-head strong {
+  font: 600 13px/1.3 var(--font-serif);
+  color: var(--gold-bright);
+}
+.wardrobe-equipped-panel {
+  display: grid;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(184, 59, 94, 0.1);
+  border: 1px solid rgba(226, 138, 170, 0.3);
+}
+.wardrobe-owned-list {
+  display: grid;
+  gap: 8px;
+}
+.wardrobe-owned-row {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+}
+.wardrobe-owned-row.is-wearing {
+  border-color: rgba(226, 138, 170, 0.45);
+}
+.wardrobe-owned-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.wardrobe-owned-sensory {
+  font-size: 11.5px;
+  color: #eab5c7;
+  line-height: 1.45;
+}
+.wardrobe-owned-hint {
+  font-size: 11px;
+  line-height: 1.4;
+}
+.wardrobe-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 2px;
+}
+.wardrobe-item-actions > button {
+  min-height: 32px;
+  padding: 4px 11px;
+  font-size: 12px;
+}
+.wardrobe-empty-slot {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  font-size: 12px;
+}
+
+.shop-forge-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+}
+.shop-forge-mode-btn {
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+.shop-forge-mode-btn.is-active {
+  border-color: rgba(226, 138, 170, 0.62);
+  background: rgba(184, 59, 94, 0.2);
+  color: #ffd0df;
+}
+.atl-wardrobe-line {
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #f3c1d2;
+}
+
+html[data-theme="ivory"] .wardrobe-slot-cell {
+  background: linear-gradient(155deg, #fbf7f0, #f3ece0);
+  border-color: rgba(138, 102, 46, 0.24);
+}
+html[data-theme="ivory"] .wardrobe-slot-cell.is-equipped {
+  background: linear-gradient(155deg, rgba(186, 68, 98, 0.1), #faf4ee);
+  border-color: rgba(176, 56, 86, 0.42);
+}
+html[data-theme="ivory"] .wardrobe-slot-name,
+html[data-theme="ivory"] .wardrobe-drawer-head strong {
+  color: #855a18;
+}
+html[data-theme="ivory"] .wardrobe-owned-sensory,
+html[data-theme="ivory"] .atl-wardrobe-line {
+  color: #8f294a;
+}
+html[data-theme="ivory"] .shop-forge-mode-btn.is-active {
+  background: rgba(176, 56, 86, 0.12);
+  border-color: rgba(176, 56, 86, 0.45);
+  color: #8f294a;
+}
+html[data-theme="neon"] .wardrobe-slot-cell.is-equipped {
+  background: linear-gradient(155deg, rgba(154, 54, 96, 0.28), rgba(18, 12, 30, 0.94));
+  border-color: rgba(236, 156, 182, 0.48);
+}
+
+
 
 
 

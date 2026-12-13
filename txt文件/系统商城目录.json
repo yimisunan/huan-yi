@@ -252,7 +252,28 @@
       "preferred_by": [
         "苏婉青",
         "沈知韫"
-      ]
+      ],
+      "wardrobe": {
+        "slot": "legs",
+        "occupies": [
+          "legs"
+        ],
+        "layer": "under",
+        "boldness": 2,
+        "concealable": true,
+        "linked_zone": "foot",
+        "traits": [
+          "sheer",
+          "tight_fit"
+        ],
+        "sensory_tags": [
+          "8D哑光微凉",
+          "丝料记忆回温",
+          "腿线紧贴酥麻"
+        ],
+        "public_ok": true,
+        "wear_prompt_hint": "哑光黑丝贴紧小腿与脚踝，行走或交叠双腿时不断回放指尖掠过的温热触感"
+      }
     },
     {
       "id": "SHOP-012",
@@ -279,7 +300,27 @@
       "preferred_by": [
         "苏婉青",
         "徐念薇"
-      ]
+      ],
+      "wardrobe": {
+        "slot": "outer",
+        "occupies": [
+          "outer"
+        ],
+        "layer": "outer",
+        "boldness": 2,
+        "concealable": false,
+        "linked_zone": "chest",
+        "traits": [
+          "sheer"
+        ],
+        "sensory_tags": [
+          "法式真丝垂坠",
+          "肩带轻滑锁骨",
+          "温差共鸣贴肤"
+        ],
+        "public_ok": false,
+        "wear_prompt_hint": "22姆米薄真丝贴着腰腹与胸线滑坠，细肩带随时欲坠，掌心微暖便透衣传遍全身"
+      }
     },
     {
       "id": "SHOP-013",
@@ -608,6 +649,477 @@
         "min_max_depravity": 32,
         "min_charm": 80,
         "mode": "all"
+      }
+    },
+    {
+      "id": "SHOP-028",
+      "name": "黑漆皮红底尖头高跟鞋",
+      "shelf": "concierge",
+      "tier": "low",
+      "grade": "T1",
+      "category": "daily",
+      "usage_mode": "gift",
+      "pack_qty": 1,
+      "price": 18,
+      "type": "永久性",
+      "desc": "9 厘米细跟黑漆皮红底高跟鞋，鞋口弧度恰到好处露出脚背与足弓线条，日常体面却自带凌厉气场与脆响步态。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "",
+      "giftable": true,
+      "max_per_save": 3,
+      "preferred_by": [
+        "沈知韫",
+        "苏婉青"
+      ],
+      "wardrobe": {
+        "slot": "feet",
+        "occupies": [
+          "feet"
+        ],
+        "layer": "accessory",
+        "boldness": 1,
+        "concealable": false,
+        "linked_zone": "foot",
+        "traits": [
+          "high_heel"
+        ],
+        "sensory_tags": [
+          "9cm细跟脆响",
+          "足弓高拱绷紧",
+          "漆皮冷光红底"
+        ],
+        "public_ok": true,
+        "wear_prompt_hint": "黑漆皮红底尖头高跟撑起高拱足弓，每一步都在地面敲出清脆笃响"
+      }
+    },
+    {
+      "id": "SHOP-029",
+      "name": "象牙白真丝薄纱长手套",
+      "shelf": "concierge",
+      "tier": "low",
+      "grade": "T1",
+      "category": "daily",
+      "usage_mode": "gift",
+      "pack_qty": 1,
+      "price": 16,
+      "type": "永久性",
+      "desc": "过肘象牙白真丝薄纱晚宴长手套，半透丝纱紧贴小臂与指节，端杯或拂袖时透出几分典雅克制的禁欲美感。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "",
+      "giftable": true,
+      "max_per_save": 3,
+      "preferred_by": [
+        "徐念薇",
+        "苏婉青"
+      ],
+      "wardrobe": {
+        "slot": "waist_hand",
+        "occupies": [
+          "waist_hand"
+        ],
+        "layer": "accessory",
+        "boldness": 1,
+        "concealable": false,
+        "linked_zone": "hand",
+        "traits": [
+          "sheer"
+        ],
+        "sensory_tags": [
+          "过肘薄纱半透",
+          "丝滑贴合指节",
+          "微凉典雅触感"
+        ],
+        "public_ok": true,
+        "wear_prompt_hint": "象牙白半透丝纱长手套紧裹小臂与纤指，隔着极薄丝料能清晰感知体温与脉搏"
+      }
+    },
+    {
+      "id": "SHOP-030",
+      "name": "暗丝绒细扣蕾丝颈环",
+      "shelf": "abyss",
+      "tier": "mid",
+      "grade": "T2",
+      "category": "sensual",
+      "usage_mode": "gift",
+      "pack_qty": 1,
+      "price": 24,
+      "type": "永久性",
+      "desc": "酒黑暗丝绒缀着一枚冰凉哑金小环，贴合纤颈微勒却不窒息，咽喉轻动时能觉出被标记归属的微妙悸动。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "aura:颈环标记:L1:佩戴贴颈微勒，低语与俯首时羞耻暗涌且顺从度柔和提升",
+      "giftable": true,
+      "max_per_save": 3,
+      "unlock_req": {
+        "min_max_depravity": 6,
+        "min_charm": 72,
+        "mode": "any"
+      },
+      "preferred_by": [
+        "沈知韫",
+        "徐念薇"
+      ],
+      "wardrobe": {
+        "slot": "neck",
+        "occupies": [
+          "neck"
+        ],
+        "layer": "accessory",
+        "boldness": 2,
+        "concealable": false,
+        "linked_zone": "oral",
+        "traits": [
+          "collar_leash"
+        ],
+        "sensory_tags": [
+          "暗丝绒贴颈微勒",
+          "哑金扣环微凉",
+          "吞咽牵动喉线"
+        ],
+        "public_ok": false,
+        "wear_prompt_hint": "暗丝绒蕾丝颈环紧贴白皙颈侧，喉结下方的哑金细扣仿佛随时能被指尖勾住"
+      }
+    },
+    {
+      "id": "SHOP-031",
+      "name": "绯影半杯透视蕾丝文胸",
+      "shelf": "abyss",
+      "tier": "mid",
+      "grade": "T2",
+      "category": "sensual",
+      "usage_mode": "gift",
+      "pack_qty": 1,
+      "price": 26,
+      "type": "永久性",
+      "desc": "法国睫毛蕾丝半杯剪裁，外衣罩住时端庄无异，衣下却只堪堪托起丰盈下缘，薄透网纱将每一分心跳与摩挲放大。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "aura:绯影贴胸:L1:贴身蕾丝暗涌，贴近试探与衣下轻触的羞耻感官反馈增强",
+      "giftable": true,
+      "max_per_save": 3,
+      "unlock_req": {
+        "min_max_depravity": 8,
+        "min_charm": 74,
+        "mode": "any"
+      },
+      "preferred_by": [
+        "苏婉青",
+        "沈知韫"
+      ],
+      "wardrobe": {
+        "slot": "bra",
+        "occupies": [
+          "bra"
+        ],
+        "layer": "under",
+        "boldness": 2,
+        "concealable": true,
+        "linked_zone": "chest",
+        "traits": [
+          "sheer",
+          "tight_fit"
+        ],
+        "sensory_tags": [
+          "半杯睫毛蕾丝",
+          "薄纱微痒贴肤",
+          "承托挤压微热"
+        ],
+        "public_ok": true,
+        "wear_prompt_hint": "半杯透视蕾丝隐在常服之下，呼吸起伏间蕾丝花边轻轻摩挲最娇嫩的起伏"
+      }
+    },
+    {
+      "id": "SHOP-032",
+      "name": "酒红系带开档蕾丝底裤",
+      "shelf": "abyss",
+      "tier": "mid",
+      "grade": "T2",
+      "category": "sensual",
+      "usage_mode": "gift",
+      "pack_qty": 1,
+      "price": 30,
+      "type": "永久性",
+      "desc": "酒红色极薄蕾丝两侧以细丝带轻系，裆部留有隐秘交叠开隙；穿在日常裙裤之下步步生羞，亲密时更无需褪下便畅通无阻。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "aura:衣下秘密:L1:隐秘开档贴身穿着，公开对视暗生羞颤且亲密升温更快",
+      "giftable": true,
+      "max_per_save": 3,
+      "unlock_req": {
+        "min_max_depravity": 12,
+        "min_charm": 76,
+        "mode": "any"
+      },
+      "preferred_by": [
+        "苏婉青",
+        "徐念薇"
+      ],
+      "wardrobe": {
+        "slot": "panties",
+        "occupies": [
+          "panties"
+        ],
+        "layer": "under",
+        "boldness": 3,
+        "concealable": true,
+        "linked_zone": "core",
+        "traits": [
+          "sheer",
+          "open_crotch"
+        ],
+        "sensory_tags": [
+          "酒红蕾丝细系带",
+          "裆部凉风虚掩",
+          "迈步隐秘摩挲"
+        ],
+        "public_ok": true,
+        "wear_prompt_hint": "酒红系带开档蕾丝藏于外衣下，行走落座间隐秘处毫无遮挡的失重感令人耳尖发烫"
+      }
+    },
+    {
+      "id": "SHOP-033",
+      "name": "10D暗纹蕾丝吊带黑丝",
+      "shelf": "abyss",
+      "tier": "mid",
+      "grade": "T2",
+      "category": "sensual",
+      "usage_mode": "gift",
+      "pack_qty": 1,
+      "price": 28,
+      "type": "永久性",
+      "desc": "10D 暗纹薄黑长筒丝袜配四扣蕾丝吊袜带，大腿根勒出极浅软肉弧度，裙摆之下若隐若现却又随时可直触绝对领域。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "aura:吊带丝韵:L1:腿袜勒痕与丝滑触感常驻，双腿交叠或被轻抚时酥麻放大",
+      "giftable": true,
+      "max_per_save": 3,
+      "unlock_req": {
+        "min_max_depravity": 10,
+        "min_charm": 75,
+        "mode": "any"
+      },
+      "preferred_by": [
+        "沈知韫",
+        "苏婉青"
+      ],
+      "wardrobe": {
+        "slot": "legs",
+        "occupies": [
+          "legs"
+        ],
+        "layer": "under",
+        "boldness": 2,
+        "concealable": true,
+        "linked_zone": "foot",
+        "traits": [
+          "sheer",
+          "garter",
+          "tight_fit"
+        ],
+        "sensory_tags": [
+          "10D暗纹透肉",
+          "吊袜带轻勒腿根",
+          "丝袜摩擦微热"
+        ],
+        "public_ok": true,
+        "wear_prompt_hint": "暗纹吊带黑丝在大腿根扣出诱人微勒痕迹，裙摆晃动时丝滑微凉紧裹腿线"
+      }
+    },
+    {
+      "id": "SHOP-034",
+      "name": "渊织缎面镂空束腰",
+      "shelf": "abyss",
+      "tier": "mid",
+      "grade": "T2",
+      "category": "sensual",
+      "usage_mode": "gift",
+      "pack_qty": 1,
+      "price": 26,
+      "type": "永久性",
+      "desc": "黑缎鱼骨细绳镂空束腰，系紧后将腰肢收得盈盈一握，胸口自然高挺，呼吸微浅间带着克制又危险的仪式感。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "aura:收束仪态:L1:腰线收紧令呼吸轻促，贴身环腰时悸动与屈从感悄然叠加",
+      "giftable": true,
+      "max_per_save": 3,
+      "unlock_req": {
+        "min_max_depravity": 10,
+        "min_charm": 75,
+        "mode": "any"
+      },
+      "preferred_by": [
+        "沈知韫",
+        "徐念薇"
+      ],
+      "wardrobe": {
+        "slot": "waist_hand",
+        "occupies": [
+          "waist_hand"
+        ],
+        "layer": "accessory",
+        "boldness": 2,
+        "concealable": true,
+        "linked_zone": "chest",
+        "traits": [
+          "tight_fit"
+        ],
+        "sensory_tags": [
+          "黑缎鱼骨收束",
+          "腰线盈盈勒紧",
+          "呼吸轻浅微喘"
+        ],
+        "public_ok": true,
+        "wear_prompt_hint": "黑缎鱼骨束腰紧箍纤腰，每一次深呼吸都牵动胸口起伏与背后的细绳张力"
+      }
+    },
+    {
+      "id": "SHOP-035",
+      "name": "黑丝绒盲感蕾丝眼罩",
+      "shelf": "abyss",
+      "tier": "high",
+      "grade": "T3",
+      "category": "sensual",
+      "usage_mode": "gift",
+      "pack_qty": 1,
+      "price": 58,
+      "type": "永久性",
+      "desc": "双层遮光黑丝绒镶蕾丝边眼罩，一旦蒙上便彻底陷入柔软黑暗，脚步声、呼吸温度与指尖落点都在盲视中被无限放大。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "aura:盲视放感:L2:剥夺视觉后听觉与触觉倍增，未知的靠近令心理防线迅速松动",
+      "giftable": true,
+      "max_per_save": 3,
+      "unlock_req": {
+        "min_max_depravity": 16,
+        "min_charm": 76,
+        "mode": "any"
+      },
+      "preferred_by": [
+        "沈知韫",
+        "徐念薇"
+      ],
+      "wardrobe": {
+        "slot": "head_face",
+        "occupies": [
+          "head_face"
+        ],
+        "layer": "accessory",
+        "boldness": 3,
+        "concealable": false,
+        "linked_zone": "oral",
+        "traits": [
+          "blindfold"
+        ],
+        "sensory_tags": [
+          "黑丝绒遮目全黑",
+          "睫毛扫过软绒",
+          "听触感官倍增"
+        ],
+        "public_ok": false,
+        "wear_prompt_hint": "黑丝绒蕾丝眼罩严密遮住双眼，视线彻底剥夺后只能靠耳畔呼吸与体温判断你的位置"
+      }
+    },
+    {
+      "id": "SHOP-036",
+      "name": "午夜天鹅绒高叉兔女郎情趣套装",
+      "shelf": "abyss",
+      "tier": "high",
+      "grade": "T3",
+      "category": "sensual",
+      "usage_mode": "gift",
+      "pack_qty": 1,
+      "price": 56,
+      "type": "永久性",
+      "desc": "抹胸高叉午夜黑天鹅绒连体兔女郎装，配白领结与隐秘开档暗扣；穿上即替代全部内外衣，将高岭之花或温柔长辈的端庄反差推至极致。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "aura:反差礼装:L2:强烈身份反差与紧身包裹令羞耻炽燃，私密互动升温显著加快",
+      "giftable": true,
+      "max_per_save": 3,
+      "unlock_req": {
+        "min_max_depravity": 20,
+        "min_charm": 78,
+        "mode": "any"
+      },
+      "preferred_by": [
+        "沈知韫",
+        "苏婉青",
+        "徐念薇"
+      ],
+      "wardrobe": {
+        "slot": "outer",
+        "occupies": [
+          "outer",
+          "bra",
+          "panties"
+        ],
+        "layer": "outer",
+        "boldness": 3,
+        "concealable": false,
+        "linked_zone": "chest",
+        "traits": [
+          "tight_fit",
+          "open_crotch"
+        ],
+        "sensory_tags": [
+          "天鹅绒紧裹曲线",
+          "高叉露胯微凉",
+          "胸口抹胸压迫"
+        ],
+        "public_ok": false,
+        "wear_prompt_hint": "午夜黑天鹅绒高叉兔女郎连体装紧贴身段，裸露双肩与高叉大腿根，底端藏有隐秘开档扣"
+      }
+    },
+    {
+      "id": "SHOP-037",
+      "name": "哑光软皮呼吸孔支配头套",
+      "shelf": "abyss",
+      "tier": "high",
+      "grade": "T4",
+      "category": "sensual",
+      "usage_mode": "gift",
+      "pack_qty": 1,
+      "price": 118,
+      "type": "永久性",
+      "desc": "极软小羊皮全包式支配头套，眼部全遮、鼻口留微孔与可开拉链，颈部附金属扣环；戴上后热气在皮内回荡、嗓音闷哑破碎，彻底剥离身份伪装。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "aura:深渊剥离:L2:全感官剥离与闷热呼吸交织，极大放大屈从支配感与失控潮热",
+      "giftable": true,
+      "max_per_save": 2,
+      "unlock_req": {
+        "min_max_depravity": 30,
+        "min_charm": 80,
+        "mode": "all"
+      },
+      "preferred_by": [
+        "沈知韫",
+        "苏婉青",
+        "徐念薇"
+      ],
+      "wardrobe": {
+        "slot": "head_face",
+        "occupies": [
+          "head_face"
+        ],
+        "layer": "accessory",
+        "boldness": 4,
+        "concealable": false,
+        "linked_zone": "oral",
+        "traits": [
+          "blindfold",
+          "hood_muffle",
+          "collar_leash"
+        ],
+        "sensory_tags": [
+          "软皮全裹闷热",
+          "视线剥夺失重",
+          "嗓音闷哑回荡"
+        ],
+        "public_ok": false,
+        "wear_prompt_hint": "哑光软皮支配头套紧裹面庞，呼吸热气在皮罩内回荡，出声闷哑破碎且颈扣受制"
       }
     }
   ]
