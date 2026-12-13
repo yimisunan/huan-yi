@@ -243,6 +243,8 @@
   let fishKeyStatusPromise = null, fishKeyConfigured = null, fishMissingToastShown = false;
   let restoreTimer = null, restoreQueued = false, prefetchTimer = null, catchingUp = false;
   let curtainTrackedReqId = '', curtainHideTimer = null, backendPrefBusy = false;
+  let curtainWhisperTimer = null, curtainEnterTimer = null, curtainNudgeTimer = null;
+  let curtainWhisperList = [], curtainWhisperIdx = 0, curtainActiveKey = '';
   let customRuleTab = 'primary', customRuleFoldOpen = false;
   let customRuleDrafts = { primary: null, settlement: null };
   let bridgePrimaryTargetSig = '', bridgePrimarySyncedKey = '', bridgeSettleSlotSig = '', bridgeBindModelSig = '', bridgeBindSyncedKey = '';
@@ -6565,6 +6567,156 @@
     }
   }
 
+  function buildCurtainWhispers(w, optId) {
+    const loc = String(w?.location || '').trim();
+    const cast = Array.isArray(w?.cast) ? w.cast : [];
+    const hero = cast.find(n => PEOPLE.includes(n)) || '';
+    const tod = String(document.documentElement.dataset.timeOfDay || 'night');
+    const intimate = Boolean(w?.intimate?.scene_active);
+    const todWord = tod === 'dawn' ? '微明晨色' : tod === 'day' ? '明净日影' : tod === 'dusk' ? '沉暖暮光' : '静谧夜色';
+    const tierLine = optId === 'A'
+      ? '天平微倾一寸，言辞尚有余地，光影正随这一步悄然落位……'
+      : optId === 'B'
+        ? '分寸已在指尖试探，一缕暖光漫过眉梢，静候回应落声……'
+        : optId === 'C'
+          ? '秤杆骤沉，呼吸与心跳在同一瞬收紧，这一步已无回转……'
+          : '你的念头已刻入这一幕，灯影轻晃，静待眼前人接话……';
+    const lines = [tierLine];
+    if (hero === '沈知韫') {
+      lines.push('沈知韫的目光静如晚窗薄雾，却总在睫羽轻动间藏着波澜……');
+    } else if (hero === '苏婉青') {
+      lines.push('苏婉青垂眸时的笑意带着淡淡香气，教人猜不透她下一刻的念头……');
+    } else if (hero === '徐念薇') {
+      lines.push('徐念薇微侧过脸时发梢轻颤，沉默里往往比言语藏着更多情绪……');
+    }
+    if (intimate) {
+      lines.push('呼吸声在静谧里渐渐清晰，指尖的温度先于言语一步落下……');
+    }
+    if (loc) {
+      lines.push(`${todWord}垂落在${loc}的窗沿，屋内的灯影把此刻的距离拉得很近……`);
+    }
+    lines.push('光影与声韵正在对齐，这一幕的第一个呼吸即将响起……');
+    return lines;
+  }
+
+  function showCurtainWhisper(idx) {
+    const el = $('curtainWhisper');
+    if (!el || !curtainWhisperList.length) return;
+    curtainWhisperIdx = ((idx % curtainWhisperList.length) + curtainWhisperList.length) % curtainWhisperList.length;
+    el.textContent = curtainWhisperList[curtainWhisperIdx];
+    el.hidden = false;
+    el.classList.remove('is-fresh');
+    void el.offsetWidth;
+    el.classList.add('is-fresh');
+  }
+
+  function stopCurtainInterlude() {
+    if (curtainWhisperTimer !== null) {
+      clearInterval(curtainWhisperTimer);
+      curtainWhisperTimer = null;
+    }
+    if (curtainEnterTimer !== null) {
+      clearTimeout(curtainEnterTimer);
+      curtainEnterTimer = null;
+    }
+    if (curtainNudgeTimer !== null) {
+      clearTimeout(curtainNudgeTimer);
+      curtainNudgeTimer = null;
+    }
+    curtainActiveKey = '';
+    const curtain = $('stageCurtain');
+    if (curtain) curtain.classList.remove('is-entering');
+    const crest = $('curtainCrest');
+    if (crest) crest.classList.remove('is-nudged');
+    if ($('curtainWhisper')) $('curtainWhisper').hidden = true;
+    if ($('curtainNudgeHint')) $('curtainNudgeHint').hidden = true;
+  }
+
+  function syncCurtainBackdrop() {
+    const img = $('curtainBackdropImg');
+    if (!img) return;
+    const galSrc = $('galgameHeroImg')?.getAttribute('src') || '';
+    const bgSrc = $('stageBackdrop')?.getAttribute('src') || '';
+    const bestSrc = galSrc || bgSrc;
+    if (!bestSrc) {
+      img.classList.remove('is-ready');
+      return;
+    }
+    if (img.getAttribute('src') !== bestSrc) {
+      img.classList.remove('is-ready');
+      img.onload = () => img.classList.add('is-ready');
+      img.src = bestSrc;
+      if (img.complete && img.naturalWidth > 0) img.classList.add('is-ready');
+    } else if (img.complete && img.naturalWidth > 0) {
+      img.classList.add('is-ready');
+    }
+  }
+
+  function startCurtainInterlude(curtain, reqKey, optId) {
+    const tier = ['A', 'B', 'C'].includes(optId) ? optId : 'CUSTOM';
+    curtain.dataset.tier = tier;
+    const sealEl = $('curtainTierSeal');
+    if (sealEl) sealEl.textContent = ['A', 'B', 'C'].includes(optId) ? optId : '✦';
+    syncCurtainBackdrop();
+    if ($('curtainNudgeHint')) $('curtainNudgeHint').hidden = false;
+
+    const sessionKey = (reqKey || 'pending') + '|' + tier;
+    if (curtainActiveKey === sessionKey && curtainWhisperTimer !== null) return;
+    curtainActiveKey = sessionKey;
+
+    if (curtainEnterTimer !== null) clearTimeout(curtainEnterTimer);
+    curtain.classList.remove('is-entering');
+    void curtain.offsetWidth;
+    curtain.classList.add('is-entering');
+    curtainEnterTimer = setTimeout(() => {
+      curtainEnterTimer = null;
+      curtain.classList.remove('is-entering');
+    }, 1050);
+
+    curtainWhisperList = buildCurtainWhispers(snapshot?.world, tier);
+    showCurtainWhisper(0);
+    if (curtainWhisperTimer !== null) clearInterval(curtainWhisperTimer);
+    if (!reducedMotion()) {
+      curtainWhisperTimer = setInterval(() => {
+        const c = $('stageCurtain');
+        if (!c || c.hidden || c.classList.contains('is-error') || c.classList.contains('is-review')) {
+          stopCurtainInterlude();
+          return;
+        }
+        showCurtainWhisper(curtainWhisperIdx + 1);
+      }, 3400);
+    }
+  }
+
+  function nudgeCurtainCrest() {
+    const curtain = $('stageCurtain');
+    const crest = $('curtainCrest');
+    if (!curtain || curtain.hidden || !crest || curtain.classList.contains('is-error') || curtain.classList.contains('is-review')) return;
+    haptic(6);
+    uiCue('tap');
+    if (curtainNudgeTimer !== null) clearTimeout(curtainNudgeTimer);
+    crest.classList.remove('is-nudged');
+    void crest.offsetWidth;
+    crest.classList.add('is-nudged');
+    curtainNudgeTimer = setTimeout(() => {
+      curtainNudgeTimer = null;
+      crest.classList.remove('is-nudged');
+    }, 760);
+    const r = crest.getBoundingClientRect?.();
+    if (r && r.width) spawnTapRipple(r.left + r.width / 2, r.top + r.height / 2);
+    if (curtainWhisperList.length > 1) showCurtainWhisper(curtainWhisperIdx + 1);
+  }
+
+  if ($('curtainCrest')) {
+    $('curtainCrest').addEventListener('click', nudgeCurtainCrest);
+    $('curtainCrest').addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        nudgeCurtainCrest();
+      }
+    });
+  }
+
   function updateStageCurtain() {
     const curtain = $('stageCurtain');
     if (!curtain) return;
@@ -6584,6 +6736,7 @@
       && (fullCurtain || !hasRetainedPreview());
 
     if (!showReview && !showActive && !showError) {
+      stopCurtainInterlude();
       if (!curtain.hidden && curtainHideTimer === null) {
         if (reducedMotion()) {
           curtain.hidden = true;
@@ -6624,7 +6777,7 @@
     const quoteEl = $('curtainActionQuote');
     if (quoteEl) {
       if (actionText && task?.selection?.option_id !== 'BEGIN') {
-        quoteEl.textContent = actionText.length > 96 ? actionText.slice(0, 96) + '…' : actionText;
+        quoteEl.textContent = actionText.length > 76 ? actionText.slice(0, 76) + '…' : actionText;
         quoteEl.hidden = false;
       } else {
         quoteEl.hidden = true;
@@ -6644,6 +6797,7 @@
     const progEl = $('curtainProgress');
 
     if (showReview) {
+      stopCurtainInterlude();
       curtain.classList.remove('is-error');
       curtain.classList.add('is-review');
       if (task.request_id) curtainTrackedReqId = task.request_id;
@@ -6691,6 +6845,7 @@
     if (reviewCancelBtn) reviewCancelBtn.hidden = true;
 
     if (showError) {
+      stopCurtainInterlude();
       curtain.classList.add('is-error');
       setSteps(3, false);
       const hasStage1Cp = Boolean(task && task.has_stage1_checkpoint);
@@ -6717,6 +6872,8 @@
     curtain.classList.remove('is-error');
     const reqId = task?.request_id || cache.pending?.request_id || '';
     if (reqId) curtainTrackedReqId = reqId;
+    const rawOptId = String(task?.selection?.option_id || cache.pending?.option_id || '').toUpperCase();
+    startCurtainInterlude(curtain, reqId, rawOptId);
 
     const pvStage = hasPreview() ? streamPreview.stage : '';
     const pvCount = hasPreview() && Array.isArray(streamPreview.messages) ? streamPreview.messages.length : 0;

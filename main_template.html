@@ -302,8 +302,15 @@
 
     <!-- Immersive Stage Curtain (Default Mode: Holds Stage Until Atomic Commit) -->
     <div id="stageCurtain" class="stage-curtain" hidden role="status" aria-live="polite">
+      <div class="curtain-backdrop-layer" aria-hidden="true">
+        <img id="curtainBackdropImg" class="curtain-backdrop-img" alt="" decoding="async">
+        <div class="curtain-backdrop-vignette"></div>
+        <div class="curtain-ambient-rays"></div>
+      </div>
       <div class="stage-curtain-card">
-        <div class="curtain-crest" aria-hidden="true">
+        <div class="curtain-card-sheen" aria-hidden="true"></div>
+        <div id="curtainCrest" class="curtain-crest" role="button" tabindex="0" aria-label="轻触拨动星盘天平">
+          <span class="curtain-seal-shock" aria-hidden="true"></span>
           <svg viewBox="0 0 180 180" class="curtain-scales-svg" focusable="false">
             <defs>
               <linearGradient id="curtainGold" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -312,14 +319,14 @@
                 <stop offset="100%" stop-color="#876332"/>
               </linearGradient>
               <radialGradient id="curtainAura" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="#d8b476" stop-opacity="0.26"/>
-                <stop offset="68%" stop-color="#d8b476" stop-opacity="0.05"/>
+                <stop offset="0%" stop-color="#d8b476" stop-opacity="0.28"/>
+                <stop offset="68%" stop-color="#d8b476" stop-opacity="0.06"/>
                 <stop offset="100%" stop-color="#d8b476" stop-opacity="0"/>
               </radialGradient>
             </defs>
             <circle cx="90" cy="90" r="82" fill="url(#curtainAura)"/>
-            <circle class="orbit-ring" cx="90" cy="90" r="72" fill="none" stroke="url(#curtainGold)" stroke-opacity="0.32" stroke-width="1" stroke-dasharray="3 7"/>
-            <circle class="orbit-ring-rev" cx="90" cy="90" r="58" fill="none" stroke="url(#curtainGold)" stroke-opacity="0.48" stroke-width="0.9" stroke-dasharray="16 10 3 10"/>
+            <circle class="orbit-ring" cx="90" cy="90" r="74" fill="none" stroke="url(#curtainGold)" stroke-opacity="0.34" stroke-width="1" stroke-dasharray="3 7"/>
+            <circle class="orbit-ring-rev" cx="90" cy="90" r="59" fill="none" stroke="url(#curtainGold)" stroke-opacity="0.52" stroke-width="0.95" stroke-dasharray="16 10 3 10"/>
             <path d="M90 36v98M66 134h48M75 140h30" fill="none" stroke="url(#curtainGold)" stroke-width="1.7" stroke-linecap="round"/>
             <path d="M90 27 94 32.5 90 38 86 32.5Z" fill="url(#curtainGold)"/>
             <g class="curtain-scales-beam">
@@ -331,6 +338,7 @@
             </g>
             <circle cx="90" cy="60" r="4" fill="#120f0c" stroke="url(#curtainGold)" stroke-width="1.6"/>
           </svg>
+          <span id="curtainTierSeal" class="curtain-tier-seal" aria-hidden="true">✦</span>
         </div>
         <div class="curtain-steps" aria-hidden="true">
           <span id="curtainStep1" class="curtain-step is-active"><i></i>酝酿</span>
@@ -341,7 +349,9 @@
         </div>
         <span id="curtainEyebrow" class="eyebrow">深渊天平 · 幕帷静候</span>
         <h3 id="curtainTitle" class="stage-curtain-title">正在承接你的抉择……</h3>
+        <div class="curtain-title-rule" aria-hidden="true"><i></i><span></span><i></i></div>
         <p id="curtainSub" class="stage-curtain-sub">正在铺陈这一幕的光影与对白，片刻即启</p>
+        <p id="curtainWhisper" class="curtain-whisper" hidden></p>
         <div id="curtainProgress" class="stage-curtain-pill" hidden></div>
         <blockquote id="curtainActionQuote" class="stage-curtain-quote" hidden></blockquote>
         <details id="curtainReviewDetails" class="stage-curtain-review-details" hidden>
@@ -358,6 +368,7 @@
           <button id="curtainDismissBtn" type="button" class="btn-outline compact-btn" hidden>返回上幕</button>
           <button id="curtainCopyDiagBtn" type="button" class="btn-outline compact-btn" hidden>复制报错</button>
         </div>
+        <span id="curtainNudgeHint" class="curtain-nudge-hint" hidden>轻触上方星盘可拨秤换境</span>
       </div>
     </div>
 

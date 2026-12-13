@@ -408,6 +408,50 @@ async function main() {
       report.push(await snap(cdp, opts.out, '06_stream_decision_ivory', opts.width, opts.height, opts.dpr));
     }
 
+    if (shotList.includes('curtain_preview')) {
+      for (const [theme, tier, quote, fname] of [
+        ['neon', 'B', '温声应下她的叮嘱却不急着放手，见她刚解开发夹的那缕鬓发还散在颊边微微挡着视线，便守着分寸倾身问一句要不要帮她顺手重新别回鬓间……', '11_curtain_neon_tierB'],
+        ['neon', 'C', '借着她刚要拿毛巾的空当起身走到矮凳边半蹲下来，直接拿起干毛巾，伸手轻轻托住她微凉湿润的雪白脚踝替她擦干贴药。', '12_curtain_neon_tierC'],
+        ['ivory', 'B', '温声应下她的叮嘱却不急着放手，见她刚解开发夹的那缕鬓发还散在颊边微微挡着视线，便守着分寸倾身问一句要不要帮她顺手重新别回鬓间……', '13_curtain_ivory_tierB'],
+      ]) {
+        await setMode(theme, 'galgame');
+        await cdp.eval(`(() => {
+          const c = document.querySelector('#stageCurtain');
+          if (!c) return;
+          c.hidden = false;
+          c.classList.remove('is-hiding', 'is-error', 'is-review');
+          c.dataset.tier = ${JSON.stringify(tier)};
+          const seal = document.querySelector('#curtainTierSeal');
+          if (seal) seal.textContent = ${JSON.stringify(tier)};
+          const bg = document.querySelector('#curtainBackdropImg');
+          const galSrc = document.querySelector('#galgameHeroImg')?.getAttribute('src') || document.querySelector('#stageBackdrop')?.getAttribute('src') || '';
+          if (bg && galSrc) { bg.src = galSrc; bg.classList.add('is-ready'); }
+          const title = document.querySelector('#curtainTitle');
+          if (title) title.textContent = '屏息酝酿 · 构思这一幕';
+          const sub = document.querySelector('#curtainSub');
+          if (sub) sub.textContent = '正在铺陈这一幕的光影与对白，片刻即启。';
+          const wh = document.querySelector('#curtainWhisper');
+          if (wh) {
+            wh.textContent = ${JSON.stringify(tier === 'C' ? '秤杆骤沉，呼吸与心跳在同一瞬收紧，这一步已无回转……' : '沈知韫的目光静如晚窗薄雾，却总在睫羽轻动间藏着波澜……')};
+            wh.hidden = false;
+            wh.classList.add('is-fresh');
+          }
+          const q = document.querySelector('#curtainActionQuote');
+          if (q) {
+            const raw = ${JSON.stringify(quote)};
+            q.textContent = raw.length > 76 ? raw.slice(0, 76) + '…' : raw;
+            q.hidden = false;
+          }
+          const cancel = document.querySelector('#curtainCancelBtn');
+          if (cancel) cancel.hidden = false;
+          const hint = document.querySelector('#curtainNudgeHint');
+          if (hint) hint.hidden = false;
+        })()`);
+        await sleep(360);
+        report.push(await snap(cdp, opts.out, fname, opts.width, opts.height, opts.dpr));
+      }
+    }
+
     if (shotList.some(s => s.startsWith('hub_'))) {
       await setMode('neon', 'stream');
       await ensureDecisionVisible();
