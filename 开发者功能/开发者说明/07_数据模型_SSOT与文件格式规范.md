@@ -122,7 +122,8 @@ flowchart LR
     "scene_exit_threshold": 3,
     "track_weights": {"thread_spark": 45, "offstage_clock": 30, "preset_beat": 25},
     "max_active_threads": 5, "max_thread_age": 12,
-    "channel_cooldown_window": 4, "clock_tick_interval": 3
+    "channel_cooldown_window": 4, "motif_cooldown_window": 4,
+    "heroine_spark_ratio": 0.22, "clock_tick_interval": 3
   }
 }
 ```
@@ -152,12 +153,12 @@ flowchart LR
 - 顶层：`{"version": 1, "leverage_min_biz": 60, "items": [IntelItem, ...]}`。
 - 单情报固定键：`id`（`^INTEL-\d+$`：`INTEL-001` 深圳账目异常 / `INTEL-002` 苏婉青眼线身份 / `INTEL-003` 徐承邺收购盲区）、`name`、`min_biz`（`10/30/60`）、`min_su_ab_contacts`（`0/3/0`）、`desc`、`effect_summary`（含 60+ 商业杠杆展开 3 次越界护盾——解锁 `biz_mastery` 商战统御后增至 4 次——与非目击警惕压制说明）、`effects`（按目标角色映射 `{attr, delta}` 或 `{host_bonus: {积分, 经验值, 商业嗅觉}}`）。
 
-### 2.7 `txt文件/世界变故库.json`（v2 · 活体世界导演统一数据源）
+### 2.7 `txt文件/世界变故库.json`（v2.2 · 活体世界导演统一数据源）
 - 顶层：`{"version": 2, "channels": {...}, "spark_matrix": {...}, "sensual_spark_matrix": {...}, "offstage_clocks": {...}, "beats": [WorldBeat, ...]}`。
 - `channels`（8 类规范媒介通道）：`phone_msg`、`door_visit`、`object_trace`、`sensory_slip`、`third_party`、`schedule_clash`、`conversation_twist`、`offstage_ripple`。
-- `spark_matrix` & `sensual_spark_matrix`：25×25 常规生活张力火花矩阵 + 专属私密情欲张力火花矩阵（由 `load_world_beats()` 透传），配 `moves.soft`（6 条）与 `moves.hard`（5 条）。
-- `offstage_clocks`：4 条角色暗钟（`CLK_XCY` / `CLK_SZY` / `CLK_XNW` / `CLK_SWQ`），每条含 `owner`、`max_segments=4`、`soft_at=3`、`k01_guard` 与 2 个循环阶段 `phases[{label, channel_hint, soft_omen, hard_landing}]`。
-- `beats`（**78 条**精选支点事件，含常规支点 + 1 条 `covert_risk` 装置风控 + **15 条 Tier-0 `category: "sensual_hook"` 感官契机** + **31 条 `category: "erotic_accident"` 四阶香艳突发意外**）：单条含 `id`、`tier`（`tier0`–`tier4`）、`category`、`channel`、`locations[]`、`required_cast[]`、`time_slots[]`、`min_vigilance`、`min_biz`、可选生理门控与 `requires_door_catch` 防瞬移字段、`weight`、`cooldown`、`once`、`seed_to_add`、`requires_seed`、`objective_event`。
+- `spark_matrix` & `sensual_spark_matrix`：25×25 常规生活张力火花矩阵 + 分阶段专属私密情欲张力火花矩阵（含初防安全子集 `early_actions`/`early_textures` 供新档在 Track 1 安全直通 `heroine_spark`），配 `moves.soft`（6 条）与 `moves.hard`（5 条）。
+- `offstage_clocks`：4 条角色暗钟（`CLK_XCY` / `CLK_SZY` / `CLK_XNW` / `CLK_SWQ`），每条含 `owner`、`max_segments=4`、`soft_at=3`、`k01_guard` 与 2～3 个循环阶段 `phases[{label, channel_hint, soft_omen, hard_landing}]`。
+- `beats`（**95 条**精选支点事件，含常规支点 + 5 条 NPC 自主作为事件 + 1 条 `covert_risk` 装置风控 + **15 条 `category: "sensual_hook"` 感官契机** + **43 条 `category: "erotic_accident"` 四阶香艳突发意外**，其中 26 条为 `requires_door_catch: false` 同室意外、含老档单人同室 T3）：单条含 `id`、`tier`（`tier1`–`tier4`）、`category`、`motif`（全部 58 条女主事件具备 12 类主题防复读标签）、`channel`、`locations[]`、`required_cast[]`、`time_slots[]`、`min_vigilance`、`min_biz`、可选生理门控与 `requires_door_catch` 防瞬移字段、`weight`、`cooldown`、`once`、`seed_to_add`、`requires_seed`、`objective_event`。
 
 ### 2.8 `txt文件/隐秘守卫注册表.json` 与运行时纠偏缓冲（全员暗线隔离与话量预算 SSOT）
 - **权威文件**：`txt文件/隐秘守卫注册表.json`（`version: 1`），由 `story_compiler.load_secret_guard_registry()` 按 `(mtime_ns, size)` 线程安全热缓存加载：
@@ -204,7 +205,7 @@ flowchart LR
 
 `存档/` 为完全自包含的 **Schema v3** 累积事实层（`SAVE_SCHEMA_VERSION = 3`、`MEMORY_SCHEMA_VERSION = 3`），单目录迁移即可在无 `.round-runtime/` 与 `data.json` 时零 500 恢复运行态；遇到旧版 `version < 3` 存档时抛出 `IncompatibleSaveVersionError`（HTTP 层由 `story_service.py` 统一映射为 `409` + `{code:'incompatible_save', action:'new_game'}` 友好引导 JSON）：
 
-- **`存档/save_state.json`（唯一机器状态真相）**：包含 `version: 3`、`panels`（开局默认：沈知韫 `好感 82 / 羞耻 100`、徐念薇 `好感 30 / 羞耻 96`、苏婉青 `好感 40 / 羞耻 92`，无徐承邺面板）、`presence`、`micro_states`、**三分域 `buffs: {host: [], actors: {沈知韫, 苏婉青, 徐念薇}, zones: []}`**（单条结构化含 `name`/`domain`∈`{sensual,physiology,medical,stealth,proxy,mental}`/`tier`∈`{L1,L2,L3}`/`turns`/`decay_mode`∈`{global_turn,presence_or_clock}`/`effect`，`zones` 另绑 `location`+`sub_location`）、**一次性消退播报队列 `just_expired_buffs[]`**（Buff 归零瞬间写入，下一轮主模型与前端态息单消费后清空）、`counters`、**`mechanics`**（含 `host_skills` 4 项全局专长与 `shame19_last_action` 单角色心理破冰冷却记录）、**`intimate`**（`sub_location`、`privacy`、`attire` 新增 `'nude'` 褪尽裸露态、`intimate_beat`、`present_actors`、`active_scene_location`、`inter_heroine`，及 v4 持久化子结构 `host_phys`、`body_dev`、一次性破阶回响队列 `just_leveled_body_dev[]`、**8 槽私人衣橱 `wardrobe[女主]{owned[], equipped{8槽}, slot_state{8槽}}`**（幂等迁移旧 `gifted_items` 与已交付衣物）、**一次性初穿高光队列 `just_equipped_wardrobe[]`**、`wetness`、`keepsakes`（含 `sealed` 密盒封存标记）、`session_charm_gained`）、`vigilance`、`tasks`（含 `pending_items` 队列与畸形好感任务重锚标记 `stale_reanchor_ready`/`reanchored_from`）、`items`（`next_seq` + `active` / `deployed` / `delivered`（封顶 40）/ `history`（封顶 50）四分仓）、`shop`（`redeemed` / `recent`（幂等防重） / `echoes` / `dynamic_catalog` / `next_dyn_seq`）、`intel`（含 `held` / `consumed` / `su_ab_contacts` / `leverage_armed` / `leverage_charges` `0..4` / `pr_suppress_day` / `leverage_refill_day`）、`director`（含 `sensual_drought` / `heroine_cd`）、**`npc_mind`**（4 人 `沈知韫/苏婉青/徐念薇/徐承邺` 持久化心智）、`lifecycle`（`version: 2`，已清除旧 `legacy_counters`）、`runtime` 及 `rendered_sha256`。
+- **`存档/save_state.json`（唯一机器状态真相）**：包含 `version: 3`、`panels`（开局默认：沈知韫 `好感 82 / 羞耻 100`、徐念薇 `好感 30 / 羞耻 96`、苏婉青 `好感 40 / 羞耻 92`，无徐承邺面板）、`presence`、`micro_states`、**三分域 `buffs: {host: [], actors: {沈知韫, 苏婉青, 徐念薇}, zones: []}`**（单条结构化含 `name`/`domain`∈`{sensual,physiology,medical,stealth,proxy,mental}`/`tier`∈`{L1,L2,L3}`/`turns`/`decay_mode`∈`{global_turn,presence_or_clock}`/`effect`，`zones` 另绑 `location`+`sub_location`）、**一次性消退播报队列 `just_expired_buffs[]`**（Buff 归零瞬间写入，下一轮主模型与前端态息单消费后清空）、`counters`、**`mechanics`**（含 `host_skills` 4 项全局专长与 `shame19_last_action` 单角色心理破冰冷却记录）、**`intimate`**（`sub_location`、`privacy`、`attire` 新增 `'nude'` 褪尽裸露态、`intimate_beat`、`present_actors`、`active_scene_location`、`inter_heroine`，及 v4 持久化子结构 `host_phys`、`body_dev`、一次性破阶回响队列 `just_leveled_body_dev[]`、**8 槽私人衣橱 `wardrobe[女主]{owned[], equipped{8槽}, slot_state{8槽}}`**（幂等迁移旧 `gifted_items` 与已交付衣物）、**一次性初穿高光队列 `just_equipped_wardrobe[]`**、`wetness`、`keepsakes`（含 `sealed` 密盒封存标记）、`session_charm_gained`）、`vigilance`、`tasks`（含 `pending_items` 队列与畸形好感任务重锚标记 `stale_reanchor_ready`/`reanchored_from`）、`items`（`next_seq` + `active` / `deployed` / `delivered`（封顶 40）/ `history`（封顶 50）四分仓）、`shop`（`redeemed` / `recent`（幂等防重） / `echoes` / `dynamic_catalog` / `next_dyn_seq`）、`intel`（含 `held` / `consumed` / `su_ab_contacts` / `leverage_armed` / `leverage_charges` `0..4` / `pr_suppress_day` / `leverage_refill_day`）、`director`（含 `sensual_drought` / `heroine_cd` / `recent_channels` / `recent_motifs`）、**`npc_mind`**（4 人 `沈知韫/苏婉青/徐念薇/徐承邺` 持久化心智）、`lifecycle`（`version: 2`，已清除旧 `legacy_counters`）、`runtime` 及 `rendered_sha256`。
 - **`存档/memory_store.json`（v3 三轨结构化记忆真相）**：
   - `version: 3`、`prologue_active`、`next_anchor_seq` / `next_episode_seq` / `next_chronicle_seq`；
   - `anchors`（上限 60）与 `resolved_anchors`（上限 40）：单条含 `id`/`kind`/`importance`/`day`/`topic_key`/`keywords`（零依赖自动提取 2～6 核心检索词元）/`entities`/`known_by`/`status`（`active` / `resolved` / `superseded`）/`superseded_by`/`text`；支持 `anchor_ops` 的 `add`/`supersede`（带 `replaces` 或同 `topic_key` 自动归档旧锚点）/`update`/`share`（揭秘批量同步 `known_by`）/`resolve`；非 `secret` 在场锚点自动补齐未受遮目（`blinded_actors`）的同室女主 `known_by`（仍受 K01 遗嘱锁守卫），并内置单日同人 `milestone <= 3` 自动归并防刷屏安全阀；
