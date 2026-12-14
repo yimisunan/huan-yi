@@ -5702,6 +5702,26 @@
     }
   }
 
+  function scrollSheetMovePickerIntoView() {
+    const sheet = $('composerSheet');
+    const picker = $('sheetMovePicker');
+    if (!sheet || !picker || sheet.hidden || picker.hidden) return;
+    requestAnimationFrame(() => {
+      if (sheet.hidden || picker.hidden) return;
+      const maxScroll = Math.max(0, (sheet.scrollHeight || 0) - (sheet.clientHeight || 0));
+      if (maxScroll <= 0) return;
+      const targetTop = Math.max(0, (picker.offsetTop || 0) - 48);
+      const nextTop = Math.min(maxScroll, targetTop);
+      if (typeof sheet.scrollTo === 'function') {
+        const reduceMotion = document.documentElement?.dataset?.stageMotion === 'off'
+          || (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        sheet.scrollTo({ top: nextTop, behavior: reduceMotion ? 'auto' : 'smooth' });
+      } else {
+        sheet.scrollTop = nextTop;
+      }
+    });
+  }
+
   function renderMoveQuickPickers(w = snapshot?.world) {
     const configs = [
       { el: $('inlineMovePicker'), open: movePickerOpenInline, isSheet: false },
@@ -5717,6 +5737,11 @@
       w
     );
     selectedMoveCompanions = activeComps;
+    const sheetEl = $('composerSheet');
+    if (sheetEl) {
+      sheetEl.classList.toggle('has-move-picker', Boolean(movePickerOpenSheet && places.length));
+    }
+    let sheetJustOpened = false;
     for (const cfg of configs) {
       if (!cfg.el) continue;
       if (!cfg.open || !places.length) {
@@ -5725,6 +5750,7 @@
         cfg.el.dataset.sig = '';
         continue;
       }
+      const wasHidden = cfg.el.hidden;
       const pickerSig = [
         w?.location || '',
         armedDest,
@@ -5735,6 +5761,7 @@
       if (!cfg.el.hidden && cfg.el.dataset.sig === pickerSig) continue;
       cfg.el.dataset.sig = pickerSig;
       cfg.el.hidden = false;
+      if (cfg.isSheet && wasHidden) sheetJustOpened = true;
       cfg.el.replaceChildren();
       const head = node('div', 'move-picker-head');
       head.append(
@@ -5765,7 +5792,7 @@
             toast('已取消转场绑定');
             return;
           }
-          attachMoveToComposer(place, { openSheet: false, focusInput: true, keepPickerOpen: castHere.length > 0 });
+          attachMoveToComposer(place, { openSheet: false, focusInput: castHere.length === 0, keepPickerOpen: castHere.length > 0 });
         };
         grid.append(btn);
       }
@@ -5774,6 +5801,7 @@
       if (compRow) cfg.el.append(compRow);
     }
     if (composerSheetOpen && $('sheetInput')) syncInputHeight($('sheetInput'));
+    if (composerSheetOpen && sheetJustOpened) scrollSheetMovePickerIntoView();
   }
 
   const MOVE_SUGGEST_VERB_RE = /(?:前往|回到|返回|驱车|开车|打车|坐车|乘车|直奔|赶去|赶往|奔赴|出发|动身|溜去|摸去|潜入|转场|换地图|去|回|过去|找|去见)/;
@@ -5900,13 +5928,15 @@
   function getSheetInputCap(el) {
     const sheet = $('composerSheet');
     const wrap = el?.parentElement;
+    const pickerOpen = Boolean(movePickerOpenSheet && $('sheetMovePicker') && !$('sheetMovePicker').hidden);
     if (sheet && !sheet.hidden && typeof window.getComputedStyle === 'function') {
       const cs = window.getComputedStyle(sheet);
       const vvh = Math.round(window.visualViewport?.height || window.innerHeight || 0);
       const parsedMax = parseFloat(cs.maxHeight);
+      const fallbackCap = pickerOpen ? 640 : 380;
       const maxSheetH = (Number.isFinite(parsedMax) && parsedMax > 0)
         ? parsedMax
-        : (vvh > 0 ? Math.min(380, Math.max(180, vvh - 18)) : 380);
+        : (vvh > 0 ? Math.min(fallbackCap, Math.max(180, vvh - 18)) : fallbackCap);
       const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
       const gap = parseFloat(cs.rowGap || cs.gap) || 7;
       let fixedH = 0;
@@ -5923,11 +5953,14 @@
           + (parseFloat(wrapCs.borderTopWidth) || 0) + (parseFloat(wrapCs.borderBottomWidth) || 0)
         : 14;
       const avail = Math.floor(maxSheetH - padY - Math.max(0, visCount - 1) * gap - fixedH - wrapExtra);
-      if (Number.isFinite(avail) && avail >= 48) {
-        return Math.min(240, avail);
+      if (pickerOpen) {
+        return Math.max(56, Math.min(120, Number.isFinite(avail) ? avail : 84));
+      }
+      if (Number.isFinite(avail)) {
+        return Math.max(56, Math.min(240, avail));
       }
     }
-    return 210;
+    return pickerOpen ? 84 : 210;
   }
 
   function syncInputHeight(el = $('input')) {

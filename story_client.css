@@ -5224,12 +5224,20 @@ html[data-theme="ivory"] .ink-dry-status {
   flex-direction: column;
   gap: 7px;
   max-height: min(380px, calc(var(--vvh, 100dvh) - env(safe-area-inset-top) - 18px));
-  overflow: hidden;
-  padding: 8px 12px 10px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+  padding: 0 12px 10px;
   background: linear-gradient(180deg, rgba(22, 18, 15, 0.99), rgba(14, 11, 9, 0.98));
   border-bottom: 1px solid var(--gold);
   border-radius: 0 0 18px 18px;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+}
+.composer-sheet.has-move-picker {
+  max-height: min(640px, calc(var(--vvh, 100dvh) - env(safe-area-inset-top) - 18px));
 }
 .composer-sheet[hidden] {
   display: none !important;
@@ -5240,11 +5248,20 @@ html[data-theme="ivory"] .composer-sheet {
 }
 
 .composer-sheet-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex: none;
+  margin: 0 -12px;
+  padding: 8px 12px 2px;
+  background: rgba(22, 18, 15, 0.99);
+}
+html[data-theme="ivory"] .composer-sheet-head {
+  background: rgba(255, 252, 246, 0.99);
 }
 .sheet-cancel-btn {
   min-height: 34px;
@@ -5326,7 +5343,7 @@ html[data-theme="ivory"] .composer-sheet {
 
 .sheet-editor-wrap {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 64px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -5334,6 +5351,10 @@ html[data-theme="ivory"] .composer-sheet {
   background: var(--surface);
   border: 1px solid var(--line-strong);
   padding: 6px 10px;
+}
+.composer-sheet.has-move-picker .sheet-editor-wrap {
+  flex: 0 0 auto;
+  min-height: 68px;
 }
 .sheet-editor-wrap:focus-within {
   border-color: var(--gold);
@@ -11107,6 +11128,9 @@ html[data-theme="ivory"] .sheet-attach-pill.is-move {
 .move-quick-picker[hidden] {
   display: none !important;
 }
+.composer-sheet .move-quick-picker {
+  margin-bottom: 0;
+}
 .move-picker-head {
   display: flex;
   align-items: center;
@@ -12417,6 +12441,9 @@ html[data-theme="neon"] .custom-form-toggle.has-draft {
 html[data-theme="neon"] .composer-sheet {
   background: linear-gradient(180deg, rgba(16, 12, 26, 0.99), rgba(10, 8, 18, 0.98));
   border-bottom-color: rgba(236, 201, 164, 0.42);
+}
+html[data-theme="neon"] .composer-sheet-head {
+  background: rgba(16, 12, 26, 0.99);
 }
 html[data-theme="neon"] .option-edit-pill.is-opt-a { --pill-accent: #8ab4d8; }
 html[data-theme="neon"] .option-edit-pill.is-opt-b { --pill-accent: #e4ba88; }
