@@ -265,6 +265,55 @@ console.log('FLUID_UI_SANDBOX_OK');
         ):
             self.assertIn(marker, self.js, f'Missing refactored top/aura JS marker: {marker}')
 
+    def test_android_performance_and_display_guardrails(self):
+        import re
+
+        # 1. No specificity inversion pinning #galgameBuffPopover to z-index: 9 beneath .topbar (z-index: 12)
+        self.assertNotIn(
+            'html[data-stage-mode="galgame"] body:not(.mode-empty) #galgameBuffPopover:not([hidden])',
+            self.css,
+            'Legacy high-specificity #galgameBuffPopover rule must not shadow z-index: 28',
+        )
+        self.assertIn('#galgameBuffPopover:not([hidden]) {\n  position: fixed;\n  left: 12px;\n  z-index: 28;', self.css)
+
+        # 2. Zero ungated :hover rules outside @media (hover: hover) (prevents Android sticky hover)
+        in_hover_media = False
+        brace_depth = 0
+        media_depth = 0
+        ungated = []
+        for idx, line in enumerate(self.css.splitlines(), 1):
+            if re.search(r'@media[^{]*hover\s*:\s*hover', line, re.I):
+                in_hover_media = True
+                media_depth = brace_depth
+            if ':hover' in line and not line.strip().startswith('/*') and '@media' not in line:
+                if not in_hover_media:
+                    ungated.append((idx, line.strip()))
+            brace_depth += line.count('{') - line.count('}')
+            if in_hover_media and brace_depth <= media_depth:
+                in_hover_media = False
+        self.assertEqual(ungated, [], f'Found ungated :hover rules: {ungated}')
+
+        # 3. Mobile viewport & GPU blur / blend guardrails
+        self.assertNotRegex(self.css, r'\b100vh\b', 'Use 100dvh instead of 100vh for mobile sheets')
+        self.assertNotIn('mix-blend-mode: overlay', self.css)
+        self.assertNotIn('mix-blend-mode: multiply', self.css)
+        self.assertIn('html[data-stage-mode="galgame"] body:not(.mode-empty):not(.kb-open) .ambient-stage', self.css)
+        self.assertIn('html[data-stage-mode="galgame"] body.is-galgame-gaze .galgame-hero-bg', self.css)
+        self.assertIn('.ambient-rain.is-raining .ambient-rain-drop', self.css)
+        self.assertIn('html[data-stage-motion="off"] .ambient-stage *', self.css)
+
+        # 4. JS main-thread batching, :root var dedup, and mobile hidden-sidebar short-circuit
+        for marker in (
+            'function setRootCssVar(',
+            'function scheduleSizing(',
+            'function scheduleViewport(',
+            'if (isMobileViewport()) return;',
+            'box.dataset.focusSig',
+            'el.dataset.optSig',
+            'box.dataset.chipSig',
+        ):
+            self.assertIn(marker, self.js, f'Missing Android perf JS guardrail: {marker}')
+
 
 if __name__ == '__main__':
     unittest.main()
