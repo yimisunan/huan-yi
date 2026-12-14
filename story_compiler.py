@@ -2540,7 +2540,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                     else '   [A:徐志北] 你顺手把带过来的保温袋搁在桌边，拉过椅子在她对面坐下。\n'
                 ) +
                 '   [T:徐志北] 嘴上嫌我多跑一趟，眼神倒是比刚进门那会儿软了不少。\n'
-                '   段末三轴抉择（正文末另起完整单行 ---DECISION---；三轴细则见下方命名锁，跨开放地点前往 delta.available_destinations 时紧跟字母标 A[MOVE:登记地点]:）：\n'
+                '   段末三轴抉择（正文末另起完整单行 ---DECISION---；三轴细则见下方命名锁，跨开放地点前往 delta.available_destinations 时紧跟字母标 A[MOVE:登记地点]:，携同在场角色同行则写 A[MOVE:登记地点|角色名]:）：\n'
                 '   ---DECISION---\n'
                 '   PROMPT: 点明本幕新变数、诱惑契机或两难（≤300字）\n'
                 '   A: 或 A[MOVE:登记地点]: 日常互动（≤500字）\n'
@@ -3571,11 +3571,24 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             and operation_context['detail'].get('kind') == 'move_player')
     )
     if scene_turns <= 1 and cast and not intimate_active_now and (not prologue_active_now or is_move_op):
+        move_arriving_comps = set()
+        if is_move_op:
+            if isinstance(resolved_op, dict) and isinstance(resolved_op.get('companions'), list):
+                move_arriving_comps.update(str(c).strip() for c in resolved_op['companions'] if str(c).strip())
+            if isinstance(operation_context, dict) and isinstance(operation_context.get('detail'), dict):
+                move_arriving_comps.update(
+                    str(c).strip() for c in (operation_context['detail'].get('companions') or ())
+                    if str(c).strip()
+                )
+        entry_cast = [c for c in cast if c not in move_arriving_comps] if move_arriving_comps else list(cast)
         dstate_entry = sp.parse_director_block(memory_text) if memory_text else {}
-        entry_res = sp.build_scene_entry_snapshot(
-            root, location, cast, weekday=cur_weekday, clock=clock,
-            director_state=dstate_entry, npc_mind=raw_mind,
-            present_actors=intl_now.get('present_actors') if not is_move_op else None,
+        entry_res = (
+            sp.build_scene_entry_snapshot(
+                root, location, entry_cast, weekday=cur_weekday, clock=clock,
+                director_state=dstate_entry, npc_mind=raw_mind,
+                present_actors=intl_now.get('present_actors') if not is_move_op else None,
+            )
+            if entry_cast else []
         )
         if entry_res:
             delta['scene_entry_residue'] = {
@@ -5127,20 +5140,65 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     }
 
 
-def _resolve_option_move(raw_dest, valid_destinations, location_aliases, current_location):
-    dest = (raw_dest or '').strip().strip('「」『』"\' ')
-    if not dest:
+_OPTION_COMPANION_ALIAS_MAP = {
+    '沈知韫': '沈知韫', '知韫': '沈知韫', '沈董': '沈知韫', '董事长': '沈知韫', '妈': '沈知韫', '妈妈': '沈知韫', '母亲': '沈知韫',
+    '苏婉青': '苏婉青', '婉青': '苏婉青', '嫂子': '苏婉青', '大嫂': '苏婉青', '少奶奶': '苏婉青',
+    '徐念薇': '徐念薇', '念薇': '徐念薇', '二姐': '徐念薇', '姐姐': '徐念薇', '姐': '徐念薇',
+    '徐承邺': '徐承邺', '承邺': '徐承邺', '大哥': '徐承邺', '徐总': '徐承邺',
+}
+
+
+def _resolve_option_move(raw_dest, valid_destinations, location_aliases, current_location,
+                         *, allowed_companions=None, raw_companions=None):
+    raw_s = (raw_dest or '').strip().strip('「」『』"\' ')
+    if not raw_s:
+        return None
+    dest_part = raw_s
+    comp_tokens = []
+    if '|' in raw_s or '｜' in raw_s:
+        parts = re.split(r'[|｜]', raw_s, maxsplit=1)
+        dest_part = (parts[0] or '').strip().strip('「」『』"\' ')
+        if len(parts) > 1 and parts[1].strip():
+            comp_tokens.extend(re.split(r'[,，、+/+\s]+', parts[1].strip()))
+    if isinstance(raw_companions, (list, tuple)):
+        comp_tokens.extend(str(c or '').strip() for c in raw_companions)
+    elif isinstance(raw_companions, str) and raw_companions.strip():
+        comp_tokens.extend(re.split(r'[,，、+/+\s]+', raw_companions.strip()))
+
+    if not dest_part:
         return None
     aliases = location_aliases if isinstance(location_aliases, dict) else {}
     if valid_destinations is not None:
         lookup = {d: d for d in valid_destinations}
         lookup.update(aliases)
-        resolved = lookup.get(dest)
+        resolved = lookup.get(dest_part)
     else:
-        resolved = aliases.get(dest, dest)
+        resolved = aliases.get(dest_part, dest_part)
     if not resolved or resolved == current_location:
         return None
-    return {'code': 'move_player', 'destination': resolved}
+
+    allowed_set = set(allowed_companions) if allowed_companions is not None else None
+    comps = []
+    seen_c = set()
+    for tok in comp_tokens:
+        t = (tok or '').strip().strip('「」『』"\' ')
+        if not t:
+            continue
+        t = re.sub(r'^(?:同行|携同|带|携)\s*[:：=]?\s*', '', t).strip()
+        if not t or t == '徐志北':
+            continue
+        canon = _OPTION_COMPANION_ALIAS_MAP.get(t, t)
+        if canon == '徐志北':
+            continue
+        if allowed_set is not None and canon not in allowed_set:
+            continue
+        if canon not in seen_c:
+            seen_c.add(canon)
+            comps.append(canon)
+    out = {'code': 'move_player', 'destination': resolved}
+    if comps:
+        out['companions'] = comps[:4]
+    return out
 
 
 def _clean_decision_field(text):
@@ -5491,7 +5549,8 @@ def _normalize_stream_node(kind, who, body):
     return [{'kind': 'dialogue', 'speaker': who, 'text': text}]
 
 
-def _parse_decision_lines(decision_lines, valid_destinations=None, location_aliases=None, current_location=''):
+def _parse_decision_lines(decision_lines, valid_destinations=None, location_aliases=None, current_location='',
+                          *, allowed_companions=None):
     prompt = ''
     opts = {}
     opt_ops = {}
@@ -5526,7 +5585,10 @@ def _parse_decision_lines(decision_lines, valid_destinations=None, location_alia
                             raw_move = am.group(1)
                             opt_text = _clean_decision_field((opt_text[:am.start()] + opt_text[am.end():]).strip())
             opts[letter] = opt_text
-            op = _resolve_option_move(raw_move, valid_destinations, location_aliases, current_location)
+            op = _resolve_option_move(
+                raw_move, valid_destinations, location_aliases, current_location,
+                allowed_companions=allowed_companions,
+            )
             if op:
                 opt_ops[letter] = op
             else:
@@ -5541,14 +5603,20 @@ def _parse_decision_lines(decision_lines, valid_destinations=None, location_alia
             if active_field not in opt_ops:
                 tm = _OPT_TRAILING_MOVE_RE.search(merged_opt)
                 if tm:
-                    op = _resolve_option_move(tm.group(1), valid_destinations, location_aliases, current_location)
+                    op = _resolve_option_move(
+                        tm.group(1), valid_destinations, location_aliases, current_location,
+                        allowed_companions=allowed_companions,
+                    )
                     if op:
                         opt_ops[active_field] = op
                     merged_opt = _clean_decision_field(merged_opt[:tm.start()])
                 else:
                     am = _OPT_ANY_MOVE_RE.search(merged_opt)
                     if am:
-                        op = _resolve_option_move(am.group(1), valid_destinations, location_aliases, current_location)
+                        op = _resolve_option_move(
+                            am.group(1), valid_destinations, location_aliases, current_location,
+                            allowed_companions=allowed_companions,
+                        )
                         if op:
                             opt_ops[active_field] = op
                         merged_opt = _clean_decision_field((merged_opt[:am.start()] + merged_opt[am.end():]).strip())
@@ -5684,6 +5752,7 @@ def parse_stream_story(raw_text, allowed_speakers=None, partial=False,
         valid_destinations=valid_destinations,
         location_aliases=location_aliases,
         current_location=current_location,
+        allowed_companions=allowed,
     ) if in_decision else ('', {}, {})
     valid_letters = {k for k in ('A', 'B', 'C') if (opts.get(k) or '').strip()}
 

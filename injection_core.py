@@ -5977,8 +5977,19 @@ def apply_interaction_operation(operation, *, clock_str=''):
                 results.append(apply_interaction_operation(sub_op, clock_str=clock_str))
         return {'code': code, 'results': results}
     if code == 'move_player':
-        update_presence({'徐志北': {'location': operation['destination'], 'reason': '玩家明确前往'}})
-        return {'code': code, 'destination': operation['destination']}
+        dest = operation['destination']
+        updates = {'徐志北': {'location': dest, 'reason': '玩家明确前往'}}
+        comps = list(dict.fromkeys(
+            str(c).strip() for c in (operation.get('companions') or ())
+            if isinstance(c, str) and str(c).strip() and str(c).strip() != '徐志北'
+        ))
+        for comp in comps:
+            updates[comp] = {'location': dest, 'reason': f'与徐志北同行至{dest}'}
+        update_presence(updates)
+        out = {'code': code, 'destination': dest}
+        if comps:
+            out['companions'] = comps
+        return out
     if code == 'transfer_item':
         state, layers, _ = save_store.load_bundle(BASE_DIR)
         active = state['items']['active']

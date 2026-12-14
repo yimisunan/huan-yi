@@ -2103,6 +2103,49 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertIn('近两幕床戏连续复读通用套词', radar_hint)
         self.assertIn('徐念薇', radar_hint)
 
+    def test_option_move_companions_parsing_and_entry_residue_exclusion(self):
+        # 1. [MOVE:地点|同行人] parses companions strictly filtered by allowed_speakers (no offstage bleed)
+        script = (
+            '[A:徐念薇] 她把画笔收进木箱。\n'
+            '[D:徐念薇] 画材有点重，你真要送我？\n'
+            '---DECISION---\n'
+            'PROMPT: 你打算怎么安排？\n'
+            'A[MOVE:工作室|徐念薇]: 接过她的画箱，顺路陪她一起回工作室。\n'
+            'B[MOVE:市中心顶层公寓|苏婉青,徐念薇]: 顺路去顶层公寓看看（苏婉青不在场须被自动过滤）。\n'
+            'C[MOVE:公司]: 告辞后独自去公司处理事务。\n'
+        )
+        parsed = sc.parse_stream_story(
+            script,
+            allowed_speakers=['徐念薇'],
+            partial=False,
+            valid_destinations=['徐家主宅', '公司', '大学', '市中心顶层公寓', '工作室'],
+            current_location='徐家主宅',
+        )
+        opts = {o['id']: o for o in parsed['decision']['options']}
+        self.assertEqual(opts['A']['operation'], {'code': 'move_player', 'destination': '工作室', 'companions': ['徐念薇']})
+        # 苏婉青 is not in allowed_speakers -> filtered out; 徐念薇 stays
+        self.assertEqual(opts['B']['operation'], {'code': 'move_player', 'destination': '市中心顶层公寓', 'companions': ['徐念薇']})
+        # Solo move keeps exact legacy schema without companions key
+        self.assertEqual(opts['C']['operation'], {'code': 'move_player', 'destination': '公司'})
+
+        # 2. When moving with a companion to an empty destination, scene_entry_residue must NOT describe the arriving companion as already inside
+        projection = {'text': '【L1】测试', 'current': None, 'index': [], 'transfers': {}, 'limits': {'round_chars': 600}}
+        st_arr = {
+            **self.state,
+            'location': '工作室',
+            'cast': ['徐念薇'],
+            'intimate': {'scene_active': False, 'privacy': 'open_public', 'present_actors': ['徐念薇']},
+        }
+        move_op = {'code': 'move_player', 'destination': '工作室', 'companions': ['徐念薇']}
+        delta_arr = json.loads(sc.build_user_delta(
+            ROOT, st_arr, projection, [], [], '陪二姐回工作室', None,
+            resolved_op=move_op, intent_evidence=None, preview_cost={'before': 100, 'reserved': 5},
+            runtime={'clock': {'day': 1, 'time': '18:10'}, 'memory_round': 2, 'phase': 'ready'},
+            memory_text=self.memory_text, include_full_anchor=False, mode='dual_stream_v2',
+            operation_context={'requested': move_op, 'detail': {'kind': 'move_player', 'companions': ['徐念薇']}},
+        ))
+        self.assertNotIn('scene_entry_residue', delta_arr)
+
 
 if __name__ == '__main__':
     unittest.main()

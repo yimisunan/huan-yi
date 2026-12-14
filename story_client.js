@@ -5539,6 +5539,103 @@
   let movePickerOpenInline = false;
   let movePickerOpenSheet = false;
   let dismissedMoveSuggestDest = '';
+  let selectedMoveCompanions = [];
+
+  const MOVE_COMPANION_ALIASES = {
+    '沈知韫': ['沈知韫', '知韫', '沈董', '董事长', '妈', '妈妈', '母亲'],
+    '苏婉青': ['苏婉青', '婉青', '嫂子', '大嫂', '少奶奶'],
+    '徐念薇': ['徐念薇', '念薇', '二姐', '姐姐', '姐'],
+    '徐承邺': ['徐承邺', '承邺', '大哥', '徐总']
+  };
+  const MOVE_COMPANION_CUE_RE = /(?:拉着|带着|牵着|陪着|挽着|扶着|抱着|顺路送|开车送|打车送|送|陪|带|和|跟|同|邀|叫上)[^。！？?\r\n]{1,16}(?:一起|一块儿|一块|一同|一并|顺路|下楼|出门|开车|打车|坐车|乘车|驱车|前往|回到|返回|回|去)/;
+
+  function normalizeMoveCompanions(list, w = snapshot?.world) {
+    const castHere = new Set((w?.cast || []).filter(c => c && c !== '徐志北'));
+    const out = [];
+    for (const raw of (Array.isArray(list) ? list : [])) {
+      const name = String(raw || '').trim();
+      if (!name || name === '徐志北' || !castHere.has(name) || out.includes(name)) continue;
+      out.push(name);
+      if (out.length >= 4) break;
+    }
+    return out;
+  }
+
+  function buildMoveOperation(dest, companions = [], w = snapshot?.world) {
+    const target = String(dest || '').trim();
+    const comps = normalizeMoveCompanions(companions, w);
+    return comps.length
+      ? { code: 'move_player', destination: target, companions: comps }
+      : { code: 'move_player', destination: target };
+  }
+
+  function formatMoveAttachLabel(dest, companions = []) {
+    const comps = Array.isArray(companions) ? companions.filter(Boolean) : [];
+    return '📍 本轮转场 → ' + dest + (comps.length ? ('（携' + comps.join('、') + '同行）') : '');
+  }
+
+  function formatMoveDefaultAction(dest, companions = []) {
+    const comps = Array.isArray(companions) ? companions.filter(Boolean) : [];
+    return comps.length ? ('和' + comps.join('、') + '一起前往' + dest) : ('前往' + dest);
+  }
+
+  function formatMoveBadgeText(op) {
+    const dest = String(op?.destination || '').trim();
+    if (!dest) return '';
+    const comps = Array.isArray(op?.companions) ? op.companions.filter(Boolean) : [];
+    return '前往 · ' + dest + (comps.length ? ('（同行：' + comps.join('、') + '）') : '');
+  }
+
+  function toggleMoveCompanion(who, w = snapshot?.world) {
+    const name = String(who || '').trim();
+    if (!name || name === '徐志北') return;
+    const validNow = normalizeMoveCompanions(selectedMoveCompanions, w);
+    const next = validNow.includes(name)
+      ? validNow.filter(x => x !== name)
+      : [...validNow, name].slice(0, 4);
+    selectedMoveCompanions = next;
+    if (pendingItemAttachment?.operation?.code === 'move_player' && pendingItemAttachment.operation.destination) {
+      attachMoveToComposer(pendingItemAttachment.operation.destination, {
+        openSheet: false,
+        focusInput: false,
+        companions: next,
+        keepPickerOpen: true,
+        silent: true
+      });
+    } else {
+      renderMoveQuickPickers(w);
+      renderMoveChips((w?.policy?.locations || []).filter(p => p && p !== w?.location));
+      renderBracketChips(w, true);
+    }
+  }
+
+  function buildMoveCompanionRow(w = snapshot?.world) {
+    const castHere = (w?.cast || []).filter(c => c && c !== '徐志北');
+    if (!castHere.length) return null;
+    const active = normalizeMoveCompanions(
+      pendingItemAttachment?.operation?.code === 'move_player'
+        ? (pendingItemAttachment.operation.companions || selectedMoveCompanions)
+        : selectedMoveCompanions,
+      w
+    );
+    const row = node('div', 'move-companion-row');
+    row.append(node('span', 'move-companion-label', '🤝 携同同行（可选）'));
+    const list = node('div', 'move-companion-list');
+    for (const name of castHere) {
+      const picked = active.includes(name);
+      const chip = node('button', 'move-companion-chip' + (picked ? ' is-selected' : ''), (picked ? '✓ ' : '＋ ') + name);
+      chip.type = 'button';
+      chip.setAttribute('aria-pressed', String(picked));
+      chip.onclick = () => {
+        haptic(8);
+        uiCue('tap');
+        toggleMoveCompanion(name, w);
+      };
+      list.append(chip);
+    }
+    row.append(list);
+    return row;
+  }
 
   function placeShortLabel(place) {
     const p = String(place || '').trim();
@@ -5556,7 +5653,7 @@
     return names;
   }
 
-  function attachMoveToComposer(dest, { openSheet = false, focusInput = true } = {}) {
+  function attachMoveToComposer(dest, { openSheet = false, focusInput = true, companions = null, keepPickerOpen = false, silent = false } = {}) {
     const target = String(dest || '').trim();
     const w = snapshot?.world;
     if (!target || !w) return;
@@ -5565,25 +5662,35 @@
       return;
     }
     const hadItem = pendingItemAttachment && pendingItemAttachment.operation?.code !== 'move_player';
+    const comps = companions !== null
+      ? normalizeMoveCompanions(companions, w)
+      : normalizeMoveCompanions(selectedMoveCompanions, w);
+    selectedMoveCompanions = comps;
     pendingItemAttachment = {
-      operation: { code: 'move_player', destination: target },
-      label: '📍 本轮转场 → ' + target,
-      defaultAction: '前往' + target,
+      operation: buildMoveOperation(target, comps, w),
+      label: formatMoveAttachLabel(target, comps),
+      defaultAction: formatMoveDefaultAction(target, comps),
       items: null
     };
-    movePickerOpenInline = false;
-    movePickerOpenSheet = false;
+    if (!keepPickerOpen) {
+      movePickerOpenInline = false;
+      movePickerOpenSheet = false;
+    }
     dismissedMoveSuggestDest = '';
     customComposerExpanded = true;
     renderSheetAttachBar();
     renderMoveQuickPickers(w);
+    renderMoveChips((w.policy?.locations || []).filter(p => p && p !== w.location));
     renderMoveSuggestionBars();
     renderBracketChips(w, true);
     controls();
     sizing();
-    toast(hadItem
-      ? ('已切换为本轮转场 → ' + placeShortLabel(target) + '（转场与道具操作请分两轮使用）')
-      : ('已绑定本轮转场 → ' + placeShortLabel(target) + '，可继续自由输入剧情'));
+    if (!silent) {
+      const compSuffix = comps.length ? ('（携' + comps.join('、') + '同行）') : '';
+      toast(hadItem
+        ? ('已切换为本轮转场 → ' + placeShortLabel(target) + compSuffix + '（转场与道具操作请分两轮使用）')
+        : ('已绑定本轮转场 → ' + placeShortLabel(target) + compSuffix + '，可继续自由输入剧情'));
+    }
     if (openSheet && !composerSheetOpen) {
       openComposerSheet({ focus: focusInput });
     } else if (focusInput) {
@@ -5604,6 +5711,12 @@
     const armedDest = pendingItemAttachment?.operation?.code === 'move_player'
       ? pendingItemAttachment.operation.destination
       : '';
+    const castHere = (w?.cast || []).filter(c => c && c !== '徐志北');
+    const activeComps = normalizeMoveCompanions(
+      armedDest ? (pendingItemAttachment.operation.companions || selectedMoveCompanions) : selectedMoveCompanions,
+      w
+    );
+    selectedMoveCompanions = activeComps;
     for (const cfg of configs) {
       if (!cfg.el) continue;
       if (!cfg.open || !places.length) {
@@ -5612,7 +5725,13 @@
         cfg.el.dataset.sig = '';
         continue;
       }
-      const pickerSig = [w?.location || '', armedDest, ...places.map(p => p + ':' + placeOccupants(w, p).join(','))].join('|');
+      const pickerSig = [
+        w?.location || '',
+        armedDest,
+        'cast:' + castHere.join(','),
+        'comp:' + activeComps.join(','),
+        ...places.map(p => p + ':' + placeOccupants(w, p).join(','))
+      ].join('|');
       if (!cfg.el.hidden && cfg.el.dataset.sig === pickerSig) continue;
       cfg.el.dataset.sig = pickerSig;
       cfg.el.hidden = false;
@@ -5620,7 +5739,7 @@
       const head = node('div', 'move-picker-head');
       head.append(
         node('span', 'move-picker-title', '选择本轮前往地点（当前：' + placeShortLabel(w.location) + '）'),
-        node('span', 'move-picker-tip', '绑定后可自由写剧情一起发')
+        node('span', 'move-picker-tip', castHere.length ? '可勾选下方在场人物一同同行' : '绑定后可自由写剧情一起发')
       );
       const grid = node('div', 'move-picker-grid');
       for (const place of places) {
@@ -5635,6 +5754,7 @@
           uiCue('tap');
           if (armedDest === place) {
             pendingItemAttachment = null;
+            selectedMoveCompanions = [];
             movePickerOpenInline = false;
             movePickerOpenSheet = false;
             renderSheetAttachBar();
@@ -5645,11 +5765,13 @@
             toast('已取消转场绑定');
             return;
           }
-          attachMoveToComposer(place, { openSheet: false, focusInput: true });
+          attachMoveToComposer(place, { openSheet: false, focusInput: true, keepPickerOpen: castHere.length > 0 });
         };
         grid.append(btn);
       }
       cfg.el.append(head, grid);
+      const compRow = buildMoveCompanionRow(w);
+      if (compRow) cfg.el.append(compRow);
     }
     if (composerSheetOpen && $('sheetInput')) syncInputHeight($('sheetInput'));
   }
@@ -5702,17 +5824,33 @@
     if (hits.size !== 1) return null;
     const dest = [...hits][0];
     if (dismissedMoveSuggestDest && dismissedMoveSuggestDest === dest) return null;
-    return dest;
+    // Detect optional companion cue against current in-scene cast
+    const companions = [];
+    const castHere = (w.cast || []).filter(c => c && c !== '徐志北');
+    if (castHere.length && MOVE_COMPANION_CUE_RE.test(scanText)) {
+      const mCue = scanText.match(MOVE_COMPANION_CUE_RE);
+      const cueSlice = mCue ? mCue[0] : scanText;
+      for (const who of castHere) {
+        const als = MOVE_COMPANION_ALIASES[who] || [who];
+        if (als.some(a => cueSlice.includes(a))) companions.push(who);
+      }
+      if (!companions.length && castHere.length === 1 && /她|对方|你/.test(cueSlice)) {
+        companions.push(castHere[0]);
+      }
+    }
+    return { dest, companions };
   }
 
   function renderMoveSuggestionBars() {
     const w = snapshot?.world;
     const draft = ($('sheetInput')?.value ?? $('input')?.value ?? cache.draft ?? '');
     if (!String(draft || '').trim()) dismissedMoveSuggestDest = '';
-    const dest = detectDraftMoveSuggestion(draft, w);
+    const sug = detectDraftMoveSuggestion(draft, w);
+    const dest = sug?.dest || '';
+    const comps = Array.isArray(sug?.companions) ? sug.companions : [];
     const bars = [$('inlineMoveSuggest'), $('sheetMoveSuggest')];
     const hasOtherOp = Boolean(pendingItemAttachment && pendingItemAttachment.operation?.code !== 'move_player');
-    const suggestSig = dest ? (dest + '|' + (hasOtherOp ? '1' : '0')) : '';
+    const suggestSig = dest ? (dest + '|' + comps.join(',') + '|' + (hasOtherOp ? '1' : '0')) : '';
     for (const bar of bars) {
       if (!bar) continue;
       if (!dest) {
@@ -5726,13 +5864,14 @@
       bar.hidden = false;
       bar.replaceChildren();
       const label = node('span', 'move-suggest-label',
-        hasOtherOp ? '写到换地图？点此切换坐标：' : '检测到换地图意图，点此同步坐标：');
-      const bindBtn = node('button', 'move-suggest-btn', '📍 绑定前往 · ' + placeShortLabel(dest));
+        hasOtherOp ? '写到换地图？点此切换坐标：' : (comps.length ? '检测到携同换地图意图，点此同步坐标：' : '检测到换地图意图，点此同步坐标：'));
+      const btnText = '📍 绑定前往 · ' + placeShortLabel(dest) + (comps.length ? ('（同行：' + comps.join('、') + '）') : '');
+      const bindBtn = node('button', 'move-suggest-btn', btnText);
       bindBtn.type = 'button';
       bindBtn.onclick = () => {
         haptic(10);
         uiCue('tap');
-        attachMoveToComposer(dest, { openSheet: false, focusInput: true });
+        attachMoveToComposer(dest, { openSheet: false, focusInput: true, companions: comps });
       };
       const dismissBtn = node('button', 'move-suggest-close', '×');
       dismissBtn.type = 'button';
@@ -5819,7 +5958,10 @@
     const curOp = attached.operation;
     if (!curOp || curOp.code !== optOp.code) return false;
     if (optOp.code === 'move_player') {
-      return String(curOp.destination || '') === String(optOp.destination || '');
+      if (String(curOp.destination || '') !== String(optOp.destination || '')) return false;
+      const a = Array.isArray(optOp.companions) ? [...optOp.companions].sort().join(',') : '';
+      const b = Array.isArray(curOp.companions) ? [...curOp.companions].sort().join(',') : '';
+      return a === b;
     }
     try { return JSON.stringify(curOp) === JSON.stringify(optOp); } catch { return false; }
   }
@@ -5868,10 +6010,12 @@
       const dest = String(optOp.destination).trim();
       const w = snapshot?.world;
       if (dest && (!w || dest !== w.location)) {
+        const comps = normalizeMoveCompanions(optOp.companions, w);
+        selectedMoveCompanions = comps;
         pendingItemAttachment = {
-          operation: { code: 'move_player', destination: dest },
-          label: '📍 本轮转场 → ' + dest,
-          defaultAction: '前往' + dest,
+          operation: buildMoveOperation(dest, comps, w),
+          label: formatMoveAttachLabel(dest, comps),
+          defaultAction: formatMoveDefaultAction(dest, comps),
           items: null,
           fromOptionEdit: true
         };
@@ -5880,6 +6024,7 @@
     }
     if (pendingItemAttachment?.fromOptionEdit) {
       pendingItemAttachment = null;
+      selectedMoveCompanions = [];
     }
   }
 
@@ -6420,17 +6565,21 @@
     const armedMoveDest = pendingItemAttachment?.operation?.code === 'move_player'
       ? String(pendingItemAttachment.operation.destination || '')
       : '';
+    const armedMoveComps = pendingItemAttachment?.operation?.code === 'move_player'
+      ? (pendingItemAttachment.operation.companions || [])
+      : [];
     const pickerOpen = isSheetBar ? movePickerOpenSheet : movePickerOpenInline;
     const sig = heldIds.join(',') + '|' + sIds + '|' + kIds + '|' + skIds
-      + '|loc:' + curLoc + '|mv:' + armedMoveDest + '|open:' + (pickerOpen ? '1' : '0') + '|cnt:' + otherPlacesCount
+      + '|loc:' + curLoc + '|mv:' + armedMoveDest + ':' + armedMoveComps.join(',') + '|open:' + (pickerOpen ? '1' : '0') + '|cnt:' + otherPlacesCount
       + (isSheetBar ? ':s' : ':b');
     if (bar.dataset.sig === sig && bar.childElementCount > 0) return;
     bar.dataset.sig = sig;
     bar.replaceChildren();
 
     if (otherPlacesCount > 0) {
+      const compTag = armedMoveComps.length ? ('·携' + armedMoveComps.length + '人') : '';
       const moveLabel = armedMoveDest
-        ? ('📍 本轮→' + placeShortLabel(armedMoveDest) + (pickerOpen ? ' ▴' : ' ▾'))
+        ? ('📍 本轮→' + placeShortLabel(armedMoveDest) + compTag + (pickerOpen ? ' ▴' : ' ▾'))
         : ('📍 换地点' + (curLoc ? ('·' + placeShortLabel(curLoc)) : '') + (pickerOpen ? ' ▴' : ' ▾'));
       const moveChip = node('button', 'bracket-chip is-move' + (armedMoveDest ? ' is-armed' : '') + (pickerOpen ? ' is-open' : ''), moveLabel);
       moveChip.type = 'button';
@@ -15290,8 +15439,11 @@
   function renderMoveChips(places) {
     const box = $('moveCards');
     if (!box) return;
+    const w = snapshot?.world;
     const cur = $('destination').value;
-    const sig = cur + '|' + places.join('\x1e');
+    const castHere = (w?.cast || []).filter(c => c && c !== '徐志北');
+    const comps = normalizeMoveCompanions(selectedMoveCompanions, w);
+    const sig = cur + '|' + places.join('\x1e') + '|cast:' + castHere.join(',') + '|comp:' + comps.join(',');
     if (box.dataset.chipSig === sig) return;
     box.dataset.chipSig = sig;
     box.replaceChildren();
@@ -15302,12 +15454,14 @@
       btn.onclick = () => {
         haptic(8);
         $('destination').value = place;
-        box.dataset.chipSig = place + '|' + places.join('\x1e');
+        box.dataset.chipSig = place + '|' + places.join('\x1e') + '|cast:' + castHere.join(',') + '|comp:' + comps.join(',');
         box.querySelectorAll('.place-chip').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
         controls();
       };
       box.append(btn);
     }
+    const compRow = buildMoveCompanionRow(w);
+    if (compRow) box.append(compRow);
   }
 
   function renderHistoryDialog() {
@@ -16127,7 +16281,7 @@
           const head = node('span', 'option-head');
           head.append(node('span', 'option-label', optionLabel(opt.id, w)));
           if (moveDest) {
-            head.append(node('span', 'option-move-badge', '前往 · ' + moveDest));
+            head.append(node('span', 'option-move-badge', formatMoveBadgeText(opt.operation)));
           }
           if (resonance) {
             head.append(node('span', 'option-resonance-badge is-' + resonance.tone, resonance.text));
@@ -16171,7 +16325,10 @@
       if (pendingItemAttachment?.operation?.code === 'move_player'
         && pendingItemAttachment.operation.destination === w.location) {
         pendingItemAttachment = null;
+        selectedMoveCompanions = [];
         renderSheetAttachBar();
+      } else if (selectedMoveCompanions.length) {
+        selectedMoveCompanions = normalizeMoveCompanions(selectedMoveCompanions, w);
       }
       const otherPlaces = w.policy.locations.filter(place => place !== w.location);
       options('destination', otherPlaces.map(place => [place, place]));
@@ -17133,8 +17290,9 @@
 
     const head = node('div', 'ink-dry-head');
     const costLabel = cost ? ('-' + cost + '⚡ · ') : '';
+    const moveComps = Array.isArray(op?.companions) ? op.companions.filter(Boolean) : [];
     const moveLabel = (op?.code === 'move_player' && op.destination)
-      ? ('📍 前往' + placeShortLabel(op.destination) + ' · ')
+      ? ('📍 前往' + placeShortLabel(op.destination) + (moveComps.length ? ('·携' + moveComps.join('、')) : '') + ' · ')
       : '';
     head.append(node('span', 'ink-dry-status', moveLabel + costLabel + '墨迹未干 · 轻点立即落定'));
     const recallBtn = node('button', 'ink-recall-btn', '收回');
@@ -17930,8 +18088,9 @@
       haptic(10);
       uiCue('tap');
       const dest = $('destination').value;
+      const comps = normalizeMoveCompanions(selectedMoveCompanions, snapshot?.world);
       $('actionDialog').close();
-      attachMoveToComposer(dest, { openSheet: isMobileViewport(), focusInput: true });
+      attachMoveToComposer(dest, { openSheet: isMobileViewport(), focusInput: true, companions: comps });
     };
   }
 
@@ -17940,8 +18099,12 @@
     if ($('move').disabled) return;
     haptic(14);
     const dest = $('destination').value;
+    const comps = normalizeMoveCompanions(selectedMoveCompanions, snapshot?.world);
+    const moveOp = buildMoveOperation(dest, comps, snapshot?.world);
+    const moveText = formatMoveDefaultAction(dest, comps);
+    selectedMoveCompanions = [];
     $('actionDialog').close();
-    await enqueue('前往' + dest, { code: 'move_player', destination: dest });
+    await enqueue(moveText, moveOp);
   };
   $('giveForm').onsubmit = async e => {
     e.preventDefault();

@@ -56,4 +56,54 @@ class ActionContractChecks(unittest.TestCase):
   self.service.retry(task['request_id']);retry=self.service.claim()['task'];self.assertIn('resolution.conditions',retry['previous_validation_error']);self.assertEqual(self.helper.energy(),before-sp.CUSTOM_RESERVE_COST)
   with self.assertRaises(rr.ConflictError):self.service.result(task['request_id'],body)
 
+ def test_companion_travel_intent_packet_bridge_and_atomic_presence_sync(self):
+  self.begin_apartment()
+  # 1. Natural companion phrases resolve ONLY co-present companions; offstage NPCs are ignored/blocked
+  c_hit = ir.travel_intent(self.root, '陪嫂子一起回徐家主宅', cast_here=['苏婉青'])
+  self.assertEqual(c_hit['operation'], {'code': 'move_player', 'destination': '徐家主宅', 'companions': ['苏婉青']})
+  c_pronoun = ir.travel_intent(self.root, '帮她拿上披肩，拉着她一起回老宅', cast_here=['苏婉青'])
+  self.assertEqual(c_pronoun['operation'], {'code': 'move_player', 'destination': '徐家主宅', 'companions': ['苏婉青']})
+  # Offstage NPC cannot be pulled along via free text or explicit operation
+  self.assertIsNone(ir.travel_intent(self.root, '送二姐回工作室', cast_here=['苏婉青']))
+  files = self.store._files()
+  with self.assertRaisesRegex(rr.RoundError, '同处一地'):
+   ir.operation(self.root, files, {'code': 'move_player', 'destination': '工作室', 'companions': ['徐念薇']}, '送二姐回工作室', explicit=True)
+  # Non-committal / future companion phrases stay rejected
+  for neg in ('问嫂子要不要一起回老宅？', '明天陪嫂子回老宅', '不陪嫂子回老宅'):
+   with self.subTest(neg=neg):
+    self.assertIsNone(ir.travel_intent(self.root, neg, cast_here=['苏婉青']))
+
+  # 2. End-to-end companion move transaction: packet includes companion in cast & move detail,
+  #    and committed presence moves both protagonist and companion while protecting companion from offstage schedule pop.
+  task = self.task('陪嫂子一起回徐家主宅')
+  context = json.loads(self.service._blob(task['request_id'], '.context.json').read_text())
+  envelope = json.loads(context['turns'][0]['content'])
+  packet = json.loads((self.root / context['packet']['path']).read_text())
+  expected_move = {'code': 'move_player', 'destination': '徐家主宅', 'companions': ['苏婉青']}
+  self.assertEqual(context['command'], expected_move)
+  self.assertEqual(envelope['operation_context']['requested'], expected_move)
+  detail = envelope['operation_context'].get('detail') or {}
+  self.assertEqual(detail.get('kind'), 'move_player')
+  self.assertEqual(detail.get('origin'), '市中心顶层公寓')
+  self.assertEqual(detail.get('destination'), '徐家主宅')
+  self.assertEqual(detail.get('companions'), ['苏婉青'])
+  self.assertIn('严禁生硬瞬移切图', detail.get('instruction', ''))
+  self.assertEqual(packet['scenario']['location'], '徐家主宅')
+  self.assertIn('苏婉青', packet['scenario']['cast'])
+  self.assertIn('沈知韫', packet['scenario']['cast'])
+
+  # Companion can legally speak at destination and receive events; both locations update atomically
+  body = self.reply(task, operation=expected_move, text='你与苏婉青一路乘车回到徐家主宅，进门时客厅暖灯正亮着。')
+  parsed_b = json.loads(body['text'])
+  parsed_b['messages'].append({'kind': 'dialogue', 'speaker': '苏婉青', 'text': '总算到家了，一路上多亏你陪着。'})
+  body['text'] = json.dumps(parsed_b, ensure_ascii=False)
+  self.assertTrue(self.service.preflight(task['request_id'], body)['ready'])
+  res = self.service.result(task['request_id'], body)
+  self.assertEqual(res['task']['status'], 'committed', res)
+  after = self.store._files()
+  presence = rr._engine(self.root, self.root).parse_presence_from_memory(after[rr.FILES[0]].decode())
+  self.assertEqual(presence['徐志北']['location'], '徐家主宅')
+  self.assertEqual(presence['苏婉青']['location'], '徐家主宅')
+  self.assertIn('同行', presence['苏婉青']['reason'])
+
 if __name__=='__main__':unittest.main()

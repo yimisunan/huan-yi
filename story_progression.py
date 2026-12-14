@@ -4026,8 +4026,15 @@ def resolution(root,files,body):
     intl_now = bundle_st.get('intimate') or save_store.default_intimate()
     intimate_mode = bool(intl_now.get('scene_active'))
     presence=engine.parse_presence_from_memory(memory_raw)
-    place=body['operation'].get('destination') if body.get('operation') and body['operation']['code']=='move_player' else presence['徐志北']['location']
+    origin_place=presence['徐志北']['location']
+    op_res_move=body.get('operation') if isinstance(body.get('operation'),dict) and body['operation'].get('code')=='move_player' else None
+    place=op_res_move.get('destination') if op_res_move else origin_place
     active_cast={n for n,info in presence.items() if n!='徐志北' and info['location']==place}
+    if op_res_move and isinstance(op_res_move.get('companions'),list):
+        origin_cast={n for n,info in presence.items() if n!='徐志北' and info['location']==origin_place}
+        for comp in op_res_move['companions']:
+            if isinstance(comp,str) and comp.strip() in origin_cast:
+                active_cast.add(comp.strip())
     if ((place=='徐家主宅' and re.search(r'^徐承邺位置：\s*(?:徐家主宅|徐家住宅)\b',memory_raw,re.M))
             or (place=='市中心顶层公寓' and re.search(r'^徐承邺位置：\s*市中心顶层公寓\b',memory_raw,re.M))):
         active_cast.add('徐承邺')

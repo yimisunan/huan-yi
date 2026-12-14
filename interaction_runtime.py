@@ -58,11 +58,17 @@ def decision(value, valid_locations=None):
         rr._text(item['text'], 'decision.option.text', 500)
         op = item.get('operation')
         if op is not None:
-            rr._keys(op, {'code', 'destination'}, 'decision.option.operation', {'code', 'destination'})
+            rr._keys(op, {'code', 'destination', 'companions'}, 'decision.option.operation', {'code', 'destination'})
             if op['code'] != 'move_player' or not isinstance(op['destination'], str) or not op['destination'].strip():
                 raise rr.RoundError('选项转场操作仅支持有效目的地的move_player')
             if valid_locations is not None and op['destination'] not in valid_locations:
                 raise rr.RoundError('选项转场目的地未开放: ' + str(op['destination']))
+            if 'companions' in op:
+                comps = op['companions']
+                if (not isinstance(comps, list) or not 1 <= len(comps) <= 4
+                        or any((not isinstance(c, str) or not c.strip() or c.strip() == '徐志北') for c in comps)
+                        or len({c.strip() for c in comps}) != len(comps)):
+                    raise rr.RoundError('选项转场同行人须为1至4个不重复的有效角色名')
     if len({item['text'].strip() for item in options}) != 3:
         raise rr.RoundError('三个选项须为不同的可行动作')
     return copy.deepcopy(value)
@@ -941,24 +947,130 @@ def _strip_leading_thought_clauses(text):
     return cleaned
 
 
-def travel_intent(root, text):
-    """Resolve only a direct present player command, using registered aliases."""
+def _normalize_move_companions(raw_companions, cast_here=None, *, strict=False):
+    """Validate and deduplicate optional companion names for move_player (strictly co-present NPCs only)."""
+    if raw_companions is None:
+        return []
+    if not isinstance(raw_companions, (list, tuple)):
+        if strict:
+            raise rr.RoundError('同行角色列表格式无效')
+        return []
+    cleaned = []
+    seen = set()
+    cast_set = set(cast_here) if cast_here is not None else None
+    for item in raw_companions:
+        if not isinstance(item, str) or not item.strip():
+            if strict:
+                raise rr.RoundError('同行角色名无效')
+            continue
+        who = item.strip()
+        if who == '徐志北':
+            if strict:
+                raise rr.RoundError('同行角色列表不可包含主角本人')
+            continue
+        if cast_set is not None and who not in cast_set:
+            if strict:
+                raise rr.RoundError('同行角色必须当前与主角同处一地：' + who)
+            continue
+        if who not in seen:
+            seen.add(who)
+            cleaned.append(who)
+    if strict and len(cleaned) > 4:
+        raise rr.RoundError('同行角色数量超出上限')
+    return cleaned[:4]
+
+
+def _effective_move_cast(presence, mem_text, op, origin_loc):
+    """Single source of truth for effective scene cast after move_player (destination residents + valid co-present companions)."""
+    if isinstance(op, dict) and op.get('code') == 'move_player' and isinstance(op.get('destination'), str) and op['destination'].strip():
+        dest_cast = scene_cast(presence, mem_text, op['destination'])
+        origin_cast = scene_cast(presence, mem_text, origin_loc)
+        comps = _normalize_move_companions(op.get('companions'), origin_cast, strict=False)
+        return list(dict.fromkeys([*dest_cast, *comps]))
+    return scene_cast(presence, mem_text, origin_loc)
+
+
+def _extract_companions_from_phrase(phrase, cast_here):
+    """Resolve explicit companion references inside a travel-companion clause against current in-scene cast."""
+    txt = str(phrase or '').strip()
+    cast_list = [c for c in (cast_here or ()) if isinstance(c, str) and c and c != '徐志北']
+    if not txt or not cast_list:
+        return []
+    matched = []
+    for who in cast_list:
+        aliases = _RECIPIENT_ALIASES.get(who, (who,))
+        ordered_aliases = sorted(set((who, *aliases)), key=len, reverse=True)
+        for al in ordered_aliases:
+            if al and al in txt:
+                if who not in matched:
+                    matched.append(who)
+                break
+    if not matched:
+        if len(cast_list) == 1 and re.search(r'她|对方|你', txt):
+            matched.append(cast_list[0])
+        elif len(cast_list) >= 2 and re.search(r'她们|她们俩|两人|两位|一起|一块', txt):
+            matched.extend(c for c in cast_list if c in save_store.HEROINES)
+    return matched[:4]
+
+
+def travel_intent(root, text, cast_here=None):
+    """Resolve a direct present player travel command (solo or with co-present companions), using registered aliases."""
     cleaned = _strip_leading_thought_clauses(text)
     if not cleaned:
         return None
     names={name:name for name in policy(root)['locations']};names.update(location_aliases(root))
     options='|'.join(re.escape(n) for n in sorted(names,key=len,reverse=True))
-    lead=r'(?:(?:我)?(?:起身|站起身|收起[^\n，,。！？?]{0,6}|放下[^\n，,。！？?]{0,6}|喝完[^\n，,。！？?]{0,4}|告别|告辞|道别|出门|下楼|拿上[^\n，,。！？?]{0,6}|换好[^\n，,。！？?]{0,6})(?:[，,、\s]|告辞|出门|道别)*)?'
+    lead=r'(?:(?:我)?(?:起身|站起身|收起[^\n，,。！？?]{0,6}|放下[^\n，,。！？?]{0,6}|喝完[^\n，,。！？?]{0,4}|帮[^\n，,。！？?]{1,12}|替[^\n，,。！？?]{1,12}|告别|告辞|道别|出门|下楼|拿上[^\n，,。！？?]{0,6}|换好[^\n，,。！？?]{0,6})(?:[，,、\s]|告辞|出门|道别)*)?'
     verbs=r'(?:回到|返回|前往|走到|出发去|赶去|赶往|奔赴|直奔|驱车前往|驱车去|驱车回|打车去|打车回|开车去|开车回|坐车去|坐车回|乘车去|乘车回|动身去|动身回|径直前往|径直去|直接去|直接回|溜去|摸去|回|去)'
-    boundary=r'(?=$|[\s，,。！!；;、]|看看|查看|看|找|问|探望|确认|一趟|一下|吧|先|再|悄悄|偷偷|直接|推门|敲门|按门铃|进|等|守|潜入|门口|门外|楼下)'
+    boundary=r'(?=$|[\s，,。！!；;、]|看看|查看|看|找|问|探望|确认|一趟|一下|吧|先|再|悄悄|偷偷|直接|推门|敲门|按门铃|进|等|守|潜入|门口|门外|楼下|继续|聊聊|休息)'
+    neg_tail_re = r'还是|或者|要不要|是否前往|[？?]|(?:明天|后天|下午|晚上|稍后|以后|待会|等会|如果|假如|到时候)'
+    neg_lead_re = r'(?:不|别|先不|没打算|问[^\n，,。]{0,4}要不要)'
+
+    # 1. Direct solo travel match (100% preserves existing exact solo contract)
     match=re.fullmatch(r'\s*'+lead+r'(?:我)?(?:现在|这就|马上|直接|先)?(?:要)?\s*('+verbs+r')\s*('
                        +options+r')'+boundary+r'(.*)',cleaned,re.S)
-    if not match:return None
-    tail=match[3]
-    if re.search(r'还是|或者|要不要|是否前往|[？?]|(?:明天|后天|下午|晚上|稍后|以后|待会|等会|如果|假如|到时候)',tail):return None
-    if re.search(verbs+r'\s*(?:'+options+r')',tail):return None
-    return {'operation':{'code':'move_player','destination':names[match[2]]},
-            'matched_text':match[1]+match[2],'destination_text':match[2],'input':text}
+    if match:
+        tail=match[3]
+        if re.search(neg_tail_re,tail):return None
+        if re.search(verbs+r'\s*(?:'+options+r')',tail):return None
+        return {'operation':{'code':'move_player','destination':names[match[2]]},
+                'matched_text':match[1]+match[2],'destination_text':match[2],'input':text}
+
+    # 2. Natural companion travel match (only when co-present cast is provided & explicit companion cue precedes verb)
+    if cast_here:
+        comp_prep = r'(?:拉着|带着|牵着|陪着|挽着|扶着|抱着|顺路送|开车送|打车送|送|陪|带|和|跟|同|邀|叫上)'
+        comp_mid = r'(?:一起|一块儿|一块|一同|一并|顺路|下楼|出门|走|去|回|开车|打车|坐车|乘车|驱车|先|直接|这就|马上|\s)*'
+        cm = re.fullmatch(
+            r'\s*' + lead + r'(?:我)?(?:现在|这就|马上|直接|先)?(?:要)?\s*'
+            + r'(' + comp_prep + r'[^\n。！？?]{1,18}?)' + comp_mid + r'(' + verbs + r')\s*('
+            + options + r')' + boundary + r'(.*)',
+            cleaned,
+            re.S,
+        )
+        if cm:
+            prefix_part = cleaned[:cm.start(1)]
+            comp_clause = cm.group(1)
+            verb_part = cm.group(2)
+            dest_text = cm.group(3)
+            tail = cm.group(4)
+            if (re.search(neg_lead_re, prefix_part) or re.search(neg_lead_re, comp_clause)
+                    or re.search(neg_tail_re, tail)
+                    or re.search(verbs + r'\s*(?:' + options + r')', tail)):
+                return None
+            # Search both lead+companion clause so "帮二姐拎起画箱，送她回工作室" resolves 二姐 -> 徐念薇 cleanly
+            comps = _extract_companions_from_phrase(comp_clause, cast_here)
+            if not comps:
+                comps = _extract_companions_from_phrase(prefix_part + ' ' + comp_clause, cast_here)
+            if comps:
+                op = {'code': 'move_player', 'destination': names[dest_text], 'companions': comps}
+                return {
+                    'operation': op,
+                    'matched_text': comp_clause + verb_part + dest_text,
+                    'destination_text': dest_text,
+                    'companions': comps,
+                    'input': text,
+                }
+    return None
 
 
 _RECIPIENT_ALIASES = {
@@ -1004,7 +1116,7 @@ def operation(root, files, proposed, text='', explicit=False):
         return None
     rr._keys(
         proposed,
-        {'code', 'destination', 'item_id', 'recipient', 'quantity', 'target', 'spot', 'hidden', 'keepsake_id', 'action_type', 'actions'},
+        {'code', 'destination', 'companions', 'item_id', 'recipient', 'quantity', 'target', 'spot', 'hidden', 'keepsake_id', 'action_type', 'actions'},
         'operation',
         {'code'},
     )
@@ -1023,14 +1135,22 @@ def operation(root, files, proposed, text='', explicit=False):
     cast_here = scene_cast(presence, mem_text, player_place)
     code = proposed['code']
     if code == 'move_player':
-        rr._keys(proposed, {'code', 'destination'}, 'move_player', {'code', 'destination'})
+        rr._keys(proposed, {'code', 'destination', 'companions'}, 'move_player', {'code', 'destination'})
         target = proposed['destination']
         if target not in policy(root)['locations'] or target == player_place:
             raise rr.RoundError('目的地未开放或已经位于该地点')
-        intent = travel_intent(root, text) if not explicit else None
+        comps = _normalize_move_companions(proposed.get('companions'), cast_here, strict=True)
+        intent = travel_intent(root, text, cast_here=cast_here) if not explicit else None
         if not explicit and (not intent or intent['operation']['destination'] != target):
             raise rr.RoundError('移动缺少玩家明确目的地与行动依据')
-        return copy.deepcopy(proposed)
+        if not explicit and comps:
+            intent_comps = set(intent['operation'].get('companions') or ())
+            if not set(comps).issubset(intent_comps):
+                raise rr.RoundError('同行移动缺少玩家明确同行依据')
+        out = {'code': 'move_player', 'destination': target}
+        if comps:
+            out['companions'] = comps
+        return out
     if code == 'transfer_item':
         rr._keys(proposed, {'code', 'item_id', 'recipient', 'quantity'}, 'transfer_item', {'code', 'item_id', 'recipient'})
         who = proposed['recipient']
@@ -1265,7 +1385,7 @@ def validate(root, request, files):
     presence = rr._engine(root, root).parse_presence_from_memory(mem_text)
     location = presence['徐志北']['location']
     eff_loc = proposed['destination'] if (proposed and proposed['code'] == 'move_player') else location
-    allowed = set(scene_cast(presence, mem_text, eff_loc))
+    allowed = set(_effective_move_cast(presence, mem_text, proposed, location))
     messages = request['messages']
     if not isinstance(messages, list) or not 1 <= len(messages) <= (1000 if modern else 12):
         raise rr.RoundError('剧情须为非空节点数组，传输最多1000节点；不作为正文篇幅预算')
@@ -1602,11 +1722,63 @@ def packet_read_ranges(raw):
     return ranges
 
 
-def _describe_operation_context(resolved, state, bundle_state, mem_text):
-    """Build rich deterministic context for explicit item/device operations so Stage 1 narrates accurate physical facts."""
+def _describe_operation_context(resolved, state, bundle_state, mem_text, *, origin_bridge=None):
+    """Build rich deterministic context for explicit travel/item/device operations so Stage 1 narrates accurate physical facts."""
     if not isinstance(resolved, dict):
         return None
     code = resolved.get('code')
+    if code == 'move_player':
+        origin = str((state or {}).get('location') or '')
+        dest = str(resolved.get('destination') or '')
+        origin_cast = list((state or {}).get('cast') or ())
+        comps = _normalize_move_companions(resolved.get('companions'), origin_cast, strict=False)
+        dest_residents = [
+            c for c in scene_cast((state or {}).get('presence') or {}, mem_text, dest)
+            if c not in comps
+        ]
+        mind_map = (bundle_state.get('npc_mind') or {}) if isinstance(bundle_state, dict) else {}
+        resentful_comps = [
+            c for c in comps
+            if int(((mind_map.get(c) or {}).get('resentment') or 0)) >= 30
+        ]
+        if comps:
+            comp_str = '、'.join(comps)
+            res_note = (
+                f"；注意：{'、'.join(resentful_comps)}当前对主角存有明显戒备或委屈裂痕，同行途中与落座后须保留冷淡疏离或警惕分寸，严禁强行演成无脑顺从粘人"
+                if resentful_comps else ''
+            )
+            dest_note = (
+                f"目的地原住民（已在场）：{'、'.join(dest_residents)}（严禁让原住民凭空知晓出发地或途中仅你与同行人共知的私密对话）。"
+                if dest_residents else '目的地当前无其他原住民，抵达后即为你们的同处空间。'
+            )
+            instr = (
+                f"玩家本轮携同在场角色【{comp_str}】从「{origin}」一同前往「{dest}」{res_note}。"
+                f"严禁生硬瞬移切图：请先用 1～2 拍自然衔接在「{origin}」的起身收尾、携同出发与路上/车内片刻余温，"
+                f"再自然切入推门抵达「{dest}」后的现场互动。{dest_note}"
+            )
+        else:
+            left_behind = [c for c in origin_cast if c != '徐志北']
+            depart_note = f"（原地点「{origin}」的 {'、'.join(left_behind)} 留在原地，严禁写成同行或在新地点出场）" if left_behind else ''
+            dest_note = (
+                f"抵达「{dest}」时原本在场的人物为：{'、'.join(dest_residents)}。"
+                if dest_residents else f"抵达「{dest}」时此处暂无其他人物在场。"
+            )
+            instr = (
+                f"玩家本轮独自从「{origin}」前往「{dest}」{depart_note}。"
+                f"严禁生硬瞬移切图：请先用 1 拍简短交代离开「{origin}」的动身过渡（不拉原地点角色入新场），"
+                f"再自然落入抵达「{dest}」后的实时画面。{dest_note}"
+            )
+        out_move = {
+            'kind': 'move_player',
+            'origin': origin,
+            'destination': dest,
+            'companions': comps,
+            'destination_residents': dest_residents,
+            'instruction': instr,
+        }
+        if origin_bridge:
+            out_move['origin_bridge'] = origin_bridge
+        return out_move
     active_list = (bundle_state.get('items') or {}).get('active') or []
     deployed_list = (bundle_state.get('items') or {}).get('deployed') or []
     if code == 'inspect_deployed':
@@ -1976,21 +2148,37 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
     state = view(story.store, files)
     bundle_state, _, _ = save_store.load_bundle(story.root, files)
     mem_text = (files[rr.FILES[0]] or b'').decode('utf-8')
-    intent=travel_intent(story.root,text)
+    intent=travel_intent(story.root,text,cast_here=state['cast'])
     if command is None and intent and intent['operation']['destination']!=state['location']:
         command=copy.deepcopy(intent['operation'])
     resolved = operation(story.root, files, command, text, explicit=True) if command else None
-    op_detail = _describe_operation_context(resolved, state, bundle_state, mem_text)
+    all_rows, older_disk_paths = recent_rows_tail(story.store, files, limit=24)
+    move_origin_bridge = None
+    if resolved and resolved['code'] == 'move_player' and all_rows:
+        prev_turn = all_rows[-1][1]
+        prev_loc = prev_turn.get('after_location') or prev_turn.get('location') or ''
+        if prev_loc == state['location']:
+            bridge_lines = []
+            for m in (prev_turn.get('messages') or []):
+                if isinstance(m, dict) and m.get('kind') != 'thought' and m.get('text'):
+                    t_b = re.sub(r'\s+', ' ', sc.strip_dialogue_subtext(str(m['text']))).strip()[:90]
+                    if t_b:
+                        spk = str(m.get('speaker') or '').strip()
+                        bridge_lines.append((f'{spk}：{t_b}' if spk else t_b))
+            if bridge_lines:
+                move_origin_bridge = bridge_lines[-2:]
+    op_detail = _describe_operation_context(resolved, state, bundle_state, mem_text, origin_bridge=move_origin_bridge)
     charged = sp.enabled(story.root)
     preview_cost = reservation['quote'] if charged and reservation else quote(story.root, files, resolved)
     effective = copy.deepcopy(state)
     if resolved and resolved['code'] == 'move_player':
+        move_comps = _normalize_move_companions(resolved.get('companions'), state['cast'], strict=False)
         effective['location'] = resolved['destination']
-        effective['cast'] = scene_cast(state['presence'], mem_text, resolved['destination'])
+        effective['cast'] = _effective_move_cast(state['presence'], mem_text, resolved, state['location'])
         effective['intimate'] = {
             **(effective.get('intimate') or save_store.default_intimate()),
             'scene_active': False, 'session_beats': 0, 'privacy': 'open_public',
-            'sub_location': '', 'present_actors': [], 'noise_risk': 0,
+            'sub_location': '', 'present_actors': list(effective['cast']) if move_comps else [], 'noise_risk': 0,
         }
     eff_intl = effective.get('intimate') or {}
     eff_present = [a for a in (eff_intl.get('present_actors') or []) if a in effective['cast']]
@@ -1998,7 +2186,6 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
     remote_vitals_targets = list(op_detail.get('remote_cast') or []) if (op_detail and op_detail.get('kind') == 'inspect_deployed') else []
     effective['remote_vitals_targets'] = remote_vitals_targets
     limits=sp.memory_policy(story.root)
-    all_rows, older_disk_paths = recent_rows_tail(story.store, files, limit=24)
     visible_rows = []
     visible_archive_paths = list(older_disk_paths)
     for pair in all_rows:
@@ -2449,9 +2636,10 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
     req_op_v2 = (packet_data.get('operation') or {}).get('requested')
     eff_intl_v2 = copy.deepcopy(live_state.get('intimate') or save_store.default_intimate())
     if isinstance(req_op_v2, dict) and req_op_v2.get('code') == 'move_player':
+        move_comps_v2 = _normalize_move_companions(req_op_v2.get('companions'), live_state.get('cast'), strict=False)
         eff_intl_v2.update({
             'scene_active': False, 'session_beats': 0, 'privacy': 'open_public',
-            'sub_location': '', 'present_actors': [], 'noise_risk': 0,
+            'sub_location': '', 'present_actors': list(scenario.get('cast') or move_comps_v2) if move_comps_v2 else [], 'noise_risk': 0,
         })
     eff_loc_v2 = scenario.get('location', live_state['location'])
     eff_cast_v2 = scenario.get('cast', live_state['cast'])
@@ -2932,7 +3120,7 @@ def verify(story, key, proof, allow_missing=False):
             'missing_keys':[item['key'] for item in targets],'read_targets':targets}
 
 
-def _normalize_fallback_decision(raw_fb, valid_locations, current_location, aliases=None):
+def _normalize_fallback_decision(raw_fb, valid_locations, current_location, aliases=None, allowed_companions=None):
     if not isinstance(raw_fb, dict):
         raise rr.RoundError('fallback_decision 必须是包含 prompt 与 options 的对象')
     raw_prompt = raw_fb.get('prompt')
@@ -2952,7 +3140,11 @@ def _normalize_fallback_decision(raw_fb, valid_locations, current_location, alia
         op = item.get('operation')
         if op not in (None, ''):
             if isinstance(op, dict) and op.get('code') == 'move_player' and isinstance(op.get('destination'), str):
-                resolved_op = sc._resolve_option_move(op.get('destination'), valid_locations, aliases, current_location)
+                resolved_op = sc._resolve_option_move(
+                    op.get('destination'), valid_locations, aliases, current_location,
+                    allowed_companions=allowed_companions,
+                    raw_companions=op.get('companions'),
+                )
                 if resolved_op:
                     norm_item['operation'] = resolved_op
             else:
@@ -3163,7 +3355,11 @@ def save_stage1_checkpoint(story, key, job, context, checkpoint):
         ]))
         parsed_fg = None
         for loc in candidate_locs:
-            allowed_cast = scene_cast(presence, mem_text, loc)
+            allowed_cast = (
+                _effective_move_cast(presence, mem_text, cmd, cur_loc)
+                if (isinstance(cmd, dict) and cmd.get('code') == 'move_player' and loc == cmd.get('destination'))
+                else scene_cast(presence, mem_text, loc)
+            )
             try:
                 fg = sc.parse_stream_story(
                     fg_text,
@@ -3690,6 +3886,11 @@ def normalize_dual_stage(story, context, result, *, raw_input=''):
             for k, v in val.items():
                 if k == 'quantity' and v == 1:
                     continue
+                if k == 'companions':
+                    comps_c = _normalize_move_companions(v, strict=False)
+                    if comps_c:
+                        d[k] = sorted(comps_c)
+                    continue
                 if k == 'actions' and isinstance(v, list):
                     d[k] = [_canon_op(x) for x in v]
                 else:
@@ -3703,10 +3904,11 @@ def normalize_dual_stage(story, context, result, *, raw_input=''):
     presence = rr._engine(story.root, story.root).parse_presence_from_memory(mem_text)
     op = settlement.get('operation')
     valid_locations = policy(story.root)['locations']
-    location = presence['徐志北']['location']
+    origin_loc = presence['徐志北']['location']
+    location = origin_loc
     if isinstance(op, dict) and op.get('code') == 'move_player' and op.get('destination') in valid_locations:
         location = op['destination']
-    allowed_cast = scene_cast(presence, mem_text, location)
+    allowed_cast = _effective_move_cast(presence, mem_text, op, origin_loc)
     protagonist_style = load_story_prefs(story.root)['protagonist_style']
     allow_player_dlg = (protagonist_style != 'silent')
     max_player_dlg = sc.max_player_dialogue_for_style(protagonist_style)
@@ -3741,7 +3943,8 @@ def normalize_dual_stage(story, context, result, *, raw_input=''):
                 '后台结算可补充 fallback_decision 字段以完成本幕提交'
             )
         resolved_decision = _normalize_fallback_decision(
-            raw_fb, valid_locations, location, aliases=location_aliases(story.root)
+            raw_fb, valid_locations, location, aliases=location_aliases(story.root),
+            allowed_companions=allowed_cast,
         )
         used_fallback_decision = True
     eff_input = str(raw_input or context.get('action') or context.get('text') or '')
@@ -3798,10 +4001,11 @@ def assemble(story, key, job, result, context, audit):
     mem_text = files[rr.FILES[0]].decode('utf-8')
     presence = rr._engine(story.root, story.root).parse_presence_from_memory(mem_text)
     op = result.get('operation')
-    eff_loc = presence['徐志北']['location']
+    origin_loc_asm = presence['徐志北']['location']
+    eff_loc = origin_loc_asm
     if isinstance(op, dict) and op.get('code') == 'move_player' and op.get('destination') in policy(story.root)['locations']:
         eff_loc = op['destination']
-    eff_cast = scene_cast(presence, mem_text, eff_loc)
+    eff_cast = _effective_move_cast(presence, mem_text, op, origin_loc_asm)
     bundle_state, _, _ = save_store.load_bundle(story.root, files)
     effective_unlocked = _effective_guardrail_secrets(bundle_state, result, context)
     held_intel_ids = tuple(str(x).strip() for x in ((bundle_state.get('intel') or {}).get('held') or ()) if str(x).strip())
