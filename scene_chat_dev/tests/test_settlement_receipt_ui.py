@@ -96,9 +96,10 @@ class SettlementReceiptUiTests(unittest.TestCase):
             'vigilance_pos', 'buff', 'pregnancy_latent', 'masturbation_trace',
             'dev_milestone', 'synced_climax', 'keepsake', 'charm_penalty',
             'stealth_alert', 'device_risk', 'attire', 'trace', 'inter_heroine',
-            'unrelieved', 'micro_state',
+            'unrelieved',
         ):
             self.assertIn(expected_kind, kinds, f'Missing state_note kind: {expected_kind}')
+        self.assertNotIn('micro_state', kinds)
 
         # Dark-box isolation checks
         dumped = json.dumps({'extra': extra, 'notes': notes}, ensure_ascii=False)
@@ -227,7 +228,7 @@ class SettlementReceiptUiTests(unittest.TestCase):
         note_kinds = {n['kind'] for n in settle['state_notes']}
         self.assertIn('attire', note_kinds)
         self.assertIn('keepsake', note_kinds)
-        self.assertIn('micro_state', note_kinds)
+        self.assertNotIn('micro_state', note_kinds)
         # Ensure zero dark-box leak in live settlement
         settle_json = json.dumps(settle, ensure_ascii=False)
         self.assertNotIn('resentment', settle_json)

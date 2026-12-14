@@ -241,7 +241,7 @@
       "desc": "外表是顶级 8D 哑光黑丝，实为深渊炼制的记忆织物：受赠穿上后，丝料会反复回放上次被你指尖掠过的温热酥麻感，哪怕独处时也会暗自腿软潮热。",
       "duration": "无",
       "expire_rule": "无",
-      "system_effect": "",
+      "system_effect": "aura:丝料回温:L1:哑光黑丝贴肤回放指尖酥麻记忆，步履交叠间羞耻暗涌且腿足触感放大",
       "giftable": true,
       "max_per_save": 3,
       "unlock_req": {
@@ -289,7 +289,7 @@
       "desc": "22 姆米法式真丝内嵌深渊体表共鸣纹路：夜间贴肤穿着会令肌肤对温度与摩挲极度敏感，轻拂肩带与腰侧便令强撑的端庄防线摇摇欲坠。",
       "duration": "无",
       "expire_rule": "无",
-      "system_effect": "",
+      "system_effect": "aura:真丝共鸣:L1:贴肤真丝放大体温与肩带滑落触感，私密独处防线更易松动",
       "giftable": true,
       "max_per_save": 3,
       "unlock_req": {

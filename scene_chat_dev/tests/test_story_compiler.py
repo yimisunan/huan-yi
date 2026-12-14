@@ -862,14 +862,14 @@ class StoryCompilerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             mp = Path(td) / 'mem.txt'
             st = save_store.default_state()
-            # 5. Lv.3 fatigue break (sta < 60 -> extra -1 shame), Lv.4 intact_defense exemption & 75% mitigation cap
+            # 5. Lv.3 no longer stacks unconditional fatigue shame; Lv.4 intact_defense requires control>=15 & 75% mitigation cap
             st['panels']['沈知韫'].update({'好感': 80, '羞耻': 90, '堕落': 0, '体力': 50, '被动': 3})
             mp.write_text(save_store.render_memory_txt(st, save_store.default_layers()), encoding='utf-8')
             sh_tired = ic.process_shame_system({'沈知韫': ['C烈度_中度']}, str(mp))['沈知韫']
             st['panels']['沈知韫']['体力'] = 80
             mp.write_text(save_store.render_memory_txt(st, save_store.default_layers()), encoding='utf-8')
             sh_fresh = ic.process_shame_system({'沈知韫': ['C烈度_中度']}, str(mp))['沈知韫']
-            self.assertEqual(sh_fresh - sh_tired, 1)
+            self.assertEqual(sh_fresh, sh_tired)
 
             # High aff keeps >60 tier (-6 for SHAME_04); stacked mitigations capped at 75% (min -2 on -6)
             aff_lv3 = ic.process_affection_system({}, {'沈知韫': ['C烈度_重度']}, str(mp))['沈知韫']
@@ -881,7 +881,10 @@ class StoryCompilerTests(unittest.TestCase):
             self.assertEqual(aff_stacked, 78)  # 75% cap on -6 -> -2 (never 0 on heavy C)
             st['panels']['沈知韫']['被动'] = 4
             mp.write_text(save_store.render_memory_txt(st, save_store.default_layers()), encoding='utf-8')
-            aff_lv4 = ic.process_affection_system({}, {'沈知韫': ['C烈度_重度']}, str(mp))['沈知韫']
+            aff_lv4 = ic.process_affection_system(
+                {}, {'沈知韫': ['C烈度_重度']}, str(mp),
+                control_map={'沈知韫': 20},
+            )['沈知韫']
             self.assertEqual(aff_lv4, 77)  # raw -6 * 0.5 -> -3
 
             # 6. Same-turn shame_cap clamp after depravity rise + clean A-tier gentle recovery (+5 cap 30) + nap +15
@@ -940,7 +943,7 @@ class StoryCompilerTests(unittest.TestCase):
         st_i = save_store.default_state()
         st_i['panels']['系统宿主']['魅力'] = 72
         st_i['intimate']['body_dev']['沈知韫']['foot'] = 44
-        st_i['intimate']['host_phys'] = {'desire': 90, 'vigor': 50, 'release_count': 0, 'edging_streak': 2, 'fetishes': []}
+        st_i['intimate']['host_phys'] = {'desire': 90, 'climax': 85, 'vigor': 50, 'release_count': 0, 'edging_streak': 2, 'fetishes': []}
         meta = ic.advance_intimate_state(
             st_i,
             {'shame_events': {'沈知韫': ['C烈度_深度']}},
@@ -973,7 +976,7 @@ class StoryCompilerTests(unittest.TestCase):
         st_b['panels']['系统宿主']['商业嗅觉'] = 85
         st_b['panels']['沈知韫']['怀孕'] = True
         st_b['intel']['leverage_charges'] = 2
-        st_b['intimate']['host_phys'].update({'desire': 90, 'edging_streak': 3, 'vigor': 12})
+        st_b['intimate']['host_phys'].update({'desire': 90, 'climax': 85, 'edging_streak': 3, 'vigor': 12})
         mem_b = save_store.render_memory_txt(st_b, save_store.default_layers())
         brief_b = sc.compile_state_qualitative_brief(
             {

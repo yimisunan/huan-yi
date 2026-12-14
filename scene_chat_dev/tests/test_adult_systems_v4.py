@@ -63,7 +63,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
         st, ly, rc = self._load()
         st['panels']['系统宿主']['魅力'] = 70
         st['intimate']['scene_active'] = True
-        st['intimate']['host_phys'] = {'desire': 80, 'vigor': 90, 'release_count': 0, 'edging_streak': 0, 'fetishes': []}
+        st['intimate']['host_phys'] = {'desire': 80, 'climax': 75, 'vigor': 90, 'release_count': 0, 'edging_streak': 0, 'fetishes': []}
 
         # High desire push without release -> reaches 100 edging state; NEVER auto-releases (Track A sovereignty)
         meta1 = ic.advance_intimate_state(
@@ -327,11 +327,9 @@ class AdultSystemsV4Tests(unittest.TestCase):
         ks1_id = st['intimate']['keepsakes'][0]['id']
         ks2_id = st['intimate']['keepsakes'][1]['id']
         self.assertTrue(ks1_id.startswith('KS-'))
-        # 2 stolen/panties+stockings items automatically derive host fetish tags
-        self.assertIn('足踝黑丝控', st['intimate']['host_phys']['fetishes'])
-        self.assertIn('贴身私藏癖', st['intimate']['host_phys']['fetishes'])
         # Stolen keepsake bumps host desire (+10 on top of C light +5)
         self.assertGreaterEqual(st['intimate']['host_phys']['desire'], 15)
+        self.assertNotIn('fetishes', st['intimate']['host_phys'])
         self._save(st, ly, rc)
 
         # 3. Validate keepsake_action operations & preconditions

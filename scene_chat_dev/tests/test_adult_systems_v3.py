@@ -250,7 +250,7 @@ class AdultSystemsV3Tests(unittest.TestCase):
         self.assertGreater(aff_with_buff, aff_without_buff)
 
     def test_06_passive_lv4_erosion_intact_exemption_and_homogenization(self):
-        # Compare Lv.0 (intact_defense active) vs Lv.4 (exempt + 0.7 erosion + -2 C bonus + 0.75 Turn-2)
+        # Compare Lv.0 (intact_defense active) vs Lv.4 (exempt when control>=15 + 0.65 erosion + 0.80 Turn-2)
         st, ly, rc = self._load()
         st['panels']['系统宿主']['魅力'] = 70
         st['panels']['沈知韫']['被动'] = 0
@@ -262,10 +262,13 @@ class AdultSystemsV3Tests(unittest.TestCase):
 
         st['panels']['沈知韫']['被动'] = 4
         self._save(st, ly, rc)
-        aff_lv4 = ic.process_affection_system({}, {'沈知韫': ['C烈度_中度']}, ic.MEMORY_FILE)['沈知韫']
+        aff_lv4 = ic.process_affection_system(
+            {}, {'沈知韫': ['C烈度_中度']}, ic.MEMORY_FILE,
+            control_map={'沈知韫': 20},
+        )['沈知韫']
         self.assertGreater(aff_lv4, aff_lv0)
 
-        # Lv.4 applies 0.7 shame cap erosion & -2 bonus on active C (at dep=20: cap=86 vs Lv.0 cap=88)
+        # Lv.4 applies 0.65 shame cap erosion without unconditional -2 stack (at dep=20: cap=87 vs Lv.0 cap=88)
         st['panels']['沈知韫']['堕落'] = 20
         st['panels']['沈知韫']['羞耻'] = 90
         st['panels']['沈知韫']['被动'] = 0
@@ -275,17 +278,17 @@ class AdultSystemsV3Tests(unittest.TestCase):
         self._save(st, ly, rc)
         shame_lv4 = ic.process_shame_system({'沈知韫': ['C烈度_轻度']}, ic.MEMORY_FILE)['沈知韫']
         self.assertLess(shame_lv4, shame_lv0)
-        self.assertLessEqual(shame_lv4, 86)  # 0.7 * 20 = 14 -> cap 86
+        self.assertLessEqual(shame_lv4, 87)  # 0.65 * 20 = 13 -> cap 87
 
-        # Lv.4 Turn-2 homogenization preserves 0.75 vs Lv.2 0.50
+        # Lv.4 Turn-2 homogenization preserves 0.80 vs Lv.2 0.70 (with SHAME_17 base -6 -> -5 vs -4)
         st['panels']['沈知韫']['羞耻'] = 80
         st['panels']['沈知韫']['堕落'] = 0
         st['panels']['沈知韫']['被动'] = 2
         self._save(st, ly, rc)
-        imm_lv2 = ic.process_shame_system({'沈知韫': ['C烈度_重度', ic._event_tag('SHAME_15')]}, ic.MEMORY_FILE)['沈知韫']
+        imm_lv2 = ic.process_shame_system({'沈知韫': ['C烈度_重度', ic._event_tag('SHAME_17'), ic._event_tag('SHAME_15')]}, ic.MEMORY_FILE)['沈知韫']
         st['panels']['沈知韫']['被动'] = 4
         self._save(st, ly, rc)
-        imm_lv4 = ic.process_shame_system({'沈知韫': ['C烈度_重度', ic._event_tag('SHAME_15')]}, ic.MEMORY_FILE)['沈知韫']
+        imm_lv4 = ic.process_shame_system({'沈知韫': ['C烈度_重度', ic._event_tag('SHAME_17'), ic._event_tag('SHAME_15')]}, ic.MEMORY_FILE)['沈知韫']
         self.assertLess(imm_lv4, imm_lv2)
 
         # HOST_16 charm progression works and caps at 100

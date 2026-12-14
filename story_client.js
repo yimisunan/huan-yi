@@ -2936,7 +2936,7 @@
     if (opts.preferMood !== false && w && PEOPLE.includes(name)) {
       const panels = parsePanels(w.panels || []);
       const st = panels[name]?.stats || {};
-      const micro = w.micro_states?.[name] || {};
+      const cues = deriveHeroineMindCues(w, name);
       const desire = st['欲望']?.num ?? 0;
       const shame = st['羞耻']?.num ?? 100;
       const npcStam = st['体力']?.num ?? 100;
@@ -2948,11 +2948,11 @@
         const hit = pick('mood_sleep', '深夜余韵');
         if (hit) return hit;
       }
-      if (desire >= 70 || hasFluidLock || micro.residual_tension) {
+      if (desire >= 70 || hasFluidLock || cues.afterglow) {
         const hit = pick('mood_desire', '高欲沉溺');
         if (hit) return hit;
       }
-      if (micro.momentary_ease || micro.confusion_debt || (shame >= 30 && shame <= 65)) {
+      if (cues.eased || cues.coyFluster || (shame >= 30 && shame <= 65)) {
         const hit = pick('mood_blush', '微醺羞怯');
         if (hit) return hit;
       }
@@ -2973,6 +2973,15 @@
     return pick('fullbody', '外出立绘') || pick('into', '近景特写') || pick('fullbody2', '居家立绘');
   }
 
+  function deriveHeroineMindCues(w, name) {
+    const mc = w?.mind_cues?.[name] || {};
+    const traces = Array.isArray(w?.intimate?.traces?.[name]) ? w.intimate.traces[name] : [];
+    const afterglow = Boolean(w?.intimate?.scene_active) || traces.some(t => ['极敏余韵', '腿软潮红', '湿润水痕'].includes(String(t?.kind || '')));
+    const coyFluster = Boolean(mc.coy_fluster);
+    const eased = Boolean(mc.eased) && !afterglow && !coyFluster;
+    return { afterglow, coyFluster, eased };
+  }
+
   function deriveAtmosphereMood(w) {
     if (!w) return 'calm';
     const cast = w.cast || [];
@@ -2983,9 +2992,9 @@
     for (const name of cast) {
       if (!PEOPLE.includes(name)) continue;
       const st = panels[name]?.stats || {};
-      const micro = w.micro_states?.[name] || {};
+      const cues = deriveHeroineMindCues(w, name);
       const hasFluidLock = characterBuffList(w, name).some(b => String(b?.name || '').includes('体液锁定'));
-      if ((st['欲望']?.num ?? 0) >= 65 || hasFluidLock || micro.momentary_ease || micro.residual_tension || micro.confusion_debt) {
+      if ((st['欲望']?.num ?? 0) >= 65 || hasFluidLock || cues.afterglow || cues.coyFluster) {
         return 'intimate';
       }
     }
@@ -3110,12 +3119,46 @@
     return card;
   }
 
+  const DEFAULT_HEROINE_CONTROL = { '沈知韫': -60, '徐念薇': -35, '苏婉青': -15 };
+
+  function heroineControlValue(w, name) {
+    const raw = w?.intimate?.control?.[name];
+    const fallback = Object.prototype.hasOwnProperty.call(DEFAULT_HEROINE_CONTROL, name)
+      ? DEFAULT_HEROINE_CONTROL[name]
+      : -30;
+    const n = Number(raw);
+    const val = Number.isFinite(n) ? Math.round(n) : fallback;
+    return Math.max(-100, Math.min(100, val));
+  }
+
+  function controlTierLabel(val) {
+    const n = Number(val) || 0;
+    if (n <= -45) return '她稳占上位';
+    if (n <= -16) return '她略占主导';
+    if (n <= 15) return '势均力敌·危险拉锯';
+    if (n <= 44) return '你渐占上风';
+    return '你主导节奏';
+  }
+
+  function heroineUnlockedBodyCues(w, name) {
+    const ids = Array.isArray(w?.intimate?.body_cues?.[name]) ? w.intimate.body_cues[name] : [];
+    if (!ids.length) return [];
+    const metaList = Array.isArray(w?.body_cue_meta?.[name]) ? w.body_cue_meta[name] : [];
+    const byId = new Map(metaList.map(c => [c.id, c]));
+    const cd = Number(w?.intimate?.body_cue_cooldown?.[name] || 0);
+    return ids.map(id => {
+      const m = byId.get(id);
+      if (!m) return null;
+      return { ...m, cooldown: cd };
+    }).filter(Boolean);
+  }
+
   function getLiveCharStats(name) {
     const w = snapshot?.world;
     if (!w || !name || !PEOPLE.includes(name)) return null;
     const panels = parsePanels(w.panels || []);
     const st = panels[name]?.stats || {};
-    const micro = w.micro_states?.[name] || {};
+    const mindCues = deriveHeroineMindCues(w, name);
     const buffs = characterBuffList(w, name);
     const hasFluidLock = buffs.some(b => String(b?.name || '').includes('体液锁定'));
     const passiveRaw = st['被动']?.raw || 'Lv.0';
@@ -3133,10 +3176,12 @@
       passiveLv: passiveMatch ? Number(passiveMatch[1]) : 0,
       pregnant: st['怀孕']?.bool === true || phys.pregnancy_stage === 'confirmed',
       phys,
-      micro,
+      mindCues,
       buffs,
       hasFluidLock,
-      wetness: Number(w?.intimate?.wetness?.[name] || 0)
+      wetness: Number(w?.intimate?.wetness?.[name] || 0),
+      control: heroineControlValue(w, name),
+      bodyCues: heroineUnlockedBodyCues(w, name)
     };
   }
 
@@ -3177,12 +3222,20 @@
     } else if (st.phys?.unrelieved_streak >= 1) {
       tagsRow.append(node('span', 'gaze-vital-chip is-desire', '欲求未平'));
     }
-    if (st.micro.residual_tension) {
+    if (st.mindCues.afterglow) {
       tagsRow.append(node('span', 'gaze-vital-chip is-tension', '余韵未平'));
-    } else if (st.micro.confusion_debt) {
+    } else if (st.mindCues.coyFluster) {
       tagsRow.append(node('span', 'gaze-vital-chip is-confusion', '心绪失守'));
-    } else if (st.micro.momentary_ease) {
+    } else if (st.mindCues.eased) {
       tagsRow.append(node('span', 'gaze-vital-chip is-ease', '戒备微松'));
+    }
+    if (st.control >= -15 && st.control <= 15) {
+      tagsRow.append(node('span', 'gaze-vital-chip is-tension', '⚖ 危险拉锯'));
+    } else if (st.control >= 15) {
+      tagsRow.append(node('span', 'gaze-vital-chip is-passive', `⚖ 天平占优 +${st.control}`));
+    }
+    if (Array.isArray(st.bodyCues) && st.bodyCues.length) {
+      tagsRow.append(node('span', 'gaze-vital-chip is-passive', `✦ 记忆锚点 ×${st.bodyCues.length}`));
     }
     hud.append(tagsRow);
 
@@ -4282,7 +4335,7 @@
       const bpm = Math.round(Math.max(68, Math.min(148,
         72 + desire * 0.34 + depravity * 0.16 + (100 - shame) * 0.12
         + (im.scene_active ? 14 : 0)
-        + (cStats.micro?.residual_tension ? 8 : 0)
+        + (cStats.mindCues?.afterglow ? 8 : 0)
         + (cStats.hasFluidLock ? 10 : 0)
       )));
       if (bpmValEl) animateNumberText(bpmValEl, bpm);
@@ -5124,7 +5177,10 @@
       const pfx = multiHero ? (who.slice(-2) + '·') : '';
       const hStats = getLiveCharStats(who);
       if (hStats && hStats.passiveLv >= 4) {
-        push(`♛ ${pfx}深渊支配 Lv.4`, '终盘支配指令权生效：独处/私密场下达姿态、着装与亲密配合指令，她会压下矜持低声顺从', 'is-peak', {
+        const lv4Ready = (hStats.control >= 15 || hStats.depravity >= 30);
+        push(`♛ ${pfx}深渊支配 Lv.4`, lv4Ready
+          ? '终盘支配指令权就绪：锁门私密场下达姿态、着装与亲密配合指令，她会压下矜持低声顺从'
+          : '终盘支配已解锁：需先在锁门私密场把权力天平推至 +15 以上（或堕落 ≥30）方可压服顺从', 'is-peak', {
           id: `passive:${who}:lv4`,
           shortTitle: `${pfx}深渊支配`,
           icon: 'crown',
@@ -5134,7 +5190,7 @@
           speaker: who
         });
       } else if (hStats && hStats.passiveLv >= 3) {
-        push(`✦ ${pfx}心防瓦解 Lv.3`, '嘴硬身软质变生效：轻触敏感处即泛热发软、不躲反迎，湿润+25%且半私密暗触难生决绝抗拒', 'is-intimate', {
+        push(`✦ ${pfx}心防瓦解 Lv.3`, '嘴硬身软质变生效：轻触敏感处即泛热发软、不躲反迎，湿润+20%/开发+15%/正向天平推进×1.35', 'is-intimate', {
           id: `passive:${who}:lv3`,
           shortTitle: `${pfx}心防瓦解`,
           icon: 'mind',
@@ -5169,8 +5225,8 @@
 
     for (const who of watchHeroes) {
       const pfx = multiHero ? (who.slice(-2) + '·') : '';
-      const micro = w.micro_states?.[who] || {};
-      if (micro.residual_tension) {
+      const cues = deriveHeroineMindCues(w, who);
+      if (cues.afterglow) {
         push(`${pfx}余韵未平`, '生理余韵尚在，情感与感官更易触动', 'is-micro', {
           id: `micro:${who}:residual`,
           shortTitle: `${pfx}余韵未平`,
@@ -5179,7 +5235,7 @@
           tier: 'subtle',
           speaker: who
         });
-      } else if (micro.confusion_debt) {
+      } else if (cues.coyFluster) {
         push(`${pfx}心绪失守`, '理智出现缝隙，防线承压动摇', 'is-micro', {
           id: `micro:${who}:confusion`,
           shortTitle: `${pfx}心绪失守`,
@@ -5188,7 +5244,7 @@
           tier: 'subtle',
           speaker: who
         });
-      } else if (micro.momentary_ease) {
+      } else if (cues.eased) {
         push(`${pfx}戒备微松`, '当下态度缓和，适合顺势拉近', 'is-ease', {
           id: `micro:${who}:ease`,
           shortTitle: `${pfx}戒备微松`,
@@ -6252,6 +6308,20 @@
         title: `商业嗅觉 ≥ 80：借资本上位者气场与身份反差贴近${bizHero}，减免越界惩罚并撬动防线`,
         snippet: `（借商界上位者从容气场贴近${bizHero}，以筹码与底气压住她的矜持防线：）`
       });
+    }
+    for (const hName of presentHeroines) {
+      const cues = heroineUnlockedBodyCues(w, hName);
+      const readyCue = cues.find(c => !c.cooldown);
+      if (readyCue) {
+        out.push({
+          id: 'cue:' + readyCue.id,
+          cls: 'is-skill is-intimate',
+          label: `✦ 暗拨：${readyCue.name}`,
+          title: `${hName}已铭刻身体记忆锚点：${readyCue.cue_hint}`,
+          snippet: readyCue.snippet || ''
+        });
+        break;
+      }
     }
     return out;
   }
@@ -7727,9 +7797,9 @@
       const panels = parsePanels(w?.panels || []);
       const isAftermath = cast.some(name => {
         if (!PEOPLE.includes(name)) return false;
-        const micro = w?.micro_states?.[name] || {};
+        const cues = deriveHeroineMindCues(w, name);
         const stam = panels[name]?.stats?.['体力']?.num;
-        return Boolean(micro.residual_tension) || (Number.isFinite(stam) && stam <= 15);
+        return Boolean(cues.afterglow) || (Number.isFinite(stam) && stam <= 15);
       });
       if (isAftermath) {
         return pick(['aftermath_quiet', 'intimate_warm', 'rain_night', 'calm_home']);
@@ -9317,11 +9387,11 @@
         } else if (cStats.phys?.unrelieved_streak >= 1) {
           h.append(node('span', 'micro-state-chip is-desire', '欲求未平'));
         }
-        if (cStats.micro.residual_tension) {
+        if (cStats.mindCues.afterglow) {
           h.append(node('span', 'micro-state-chip is-tension', '余韵未平'));
-        } else if (cStats.micro.confusion_debt) {
+        } else if (cStats.mindCues.coyFluster) {
           h.append(node('span', 'micro-state-chip is-confusion', '心绪失守'));
-        } else if (cStats.micro.momentary_ease) {
+        } else if (cStats.mindCues.eased) {
           h.append(node('span', 'micro-state-chip is-ease', '戒备微松'));
         }
       }
@@ -9474,10 +9544,13 @@
       const passiveChecks = [];
       const rat = rationalizationTier(st);
       if (st.passiveLv >= 4) {
+        const ctrlReady = st.control >= 15;
         passiveChecks.push({
           tier: 'deception',
-          badge: '深渊支配 Lv.4 · 压迫生效',
-          text: `${who}的防线侵蚀加深（0.7×上限），且完好防线好感截断已被支配压迫豁免（羞耻 ${st.shame}）。`
+          badge: ctrlReady ? '深渊支配 Lv.4 · 压迫生效' : '深渊支配 Lv.4 · 蓄势待压',
+          text: ctrlReady
+            ? `${who}的防线侵蚀加深（0.65×上限），且权力天平占优（+${st.control}）已豁免完好防线截断（羞耻 ${st.shame}）。`
+            : `${who}的防线侵蚀加深（0.65×上限），待权力天平推至 +15 以上后可在锁门私密场触发支配顺从（当前 ${st.control >= 0 ? '+' + st.control : st.control}）。`
         });
       }
       if (st.passiveLv >= 2 && (hadShameDrop || rat)) {
@@ -9504,11 +9577,11 @@
             badge: '洞察之瞳 · 破冰戳破',
             text: `${who}的矜持掩饰被当场看穿，羞耻防线额外松动（当前羞耻 ${st.shame}）。`
           });
-        } else if (st.micro?.confusion_debt || st.micro?.residual_tension) {
+        } else if (st.mindCues?.coyFluster || st.mindCues?.afterglow) {
           passiveChecks.push({
             tier: 'insight',
             badge: '洞察之瞳 · 破绽捕捉',
-            text: st.micro.confusion_debt
+            text: st.mindCues.coyFluster
               ? `${who}心绪失守、语调微乱，正是顺势追击的破防窗口。`
               : `${who}余韵未平、指尖微颤，故作镇定一戳即破。`
           });
@@ -10621,9 +10694,9 @@
       '羞耻': {
         title: '羞耻防线',
         subtitle: '矜持、伦理束缚与心理底线（越低越失守）',
-        effect: '羞耻越高，对亲密越界的抵触越重；走低后逐步松开距离与言辞底线，且低于 55（好感 >70）开始微渗欲望、低于 40（好感 >75）明显自动渗漏欲望。上限受当前堕落即时动态压制（100 − 堕落×0.6，Lv.4 为 ×0.7），确诊怀孕后永久锁顶 ≤ 35。',
+        effect: '羞耻越高，对亲密越界的抵触越重；走低后逐步松开距离与言辞底线，且低于 55（好感 >70）开始微渗欲望、低于 40（好感 >75）明显自动渗漏欲望。上限受当前堕落即时动态压制（100 − 堕落×0.6，Lv.4 为 ×0.65），确诊怀孕后永久锁顶 ≤ 35。',
         gain: '骤然清醒回神时的耻感反弹（+15），以及早中期低堕落（<30）安稳跨夜的小幅回稳（+1），均不会突破当前羞耻上限。',
-        loss: '明确暧昧试探或香艳失态破冰（羞耻 >70 时 -1，单角色须间隔 1 轮且纯礼仪照料不触发）、近身越界与亲密加深（-2～-6，偷情遮蔽态、堕落 >60、同场撞破暗流、被动 Lv.3 疲倦破防或 Lv.4 均会放大）、撞破私密自渎（-6）、命中招牌部位及临界释放都会持续削弱；连续机械重复同烈度会触发同质化递减（第2轮×0.7、第3轮+×0.4且保底-1）。',
+        loss: '明确暧昧试探或香艳失态破冰（羞耻 >70 时 -1，单角色须间隔 1 轮且纯礼仪照料不触发）、近身越界与亲密加深（-2～-6，偷情遮蔽态、堕落 >60、同场撞破暗流会放大；高羞耻 >70 常规 C 降羞软顶 -7，中低羞耻软顶 -10）、撞破私密自渎（-6）、命中招牌部位及临界释放都会持续削弱；连续机械重复同烈度会触发同质化递减（第2轮×0.7、第3轮+×0.4且保底-1）。',
         live: ctx => {
           const cap = ctx.shameCap;
           return '当前 ' + ctx.shame + ' · 当前天花板 ' + cap + (ctx.isPreg ? '（孕期永久锁顶 ≤35）' : ('（受堕落 ' + ctx.dep + ' 压制）'));
@@ -10647,11 +10720,11 @@
       '堕落': {
         title: '堕落刻痕',
         subtitle: '越界沉沦的不可逆印记与阶梯破锁',
-        effect: '每 10 点堕落永久压低 6 点羞耻上限（Lv.4 为 7 点）并即时夹紧；超过 60 后一切降羞效果额外放大 1.5 倍，并同步加快高潮推进、解锁更私密的称谓与深水区主动迎合。',
+        effect: '每 10 点堕落永久压低 6 点羞耻上限（Lv.4 为 6.5 点）并即时夹紧；超过 60 后一切降羞效果额外放大 1.5 倍，并同步加快高潮推进、解锁更私密的称谓与深水区主动迎合。',
         gain: '背德共谋（+2）、防线失守（+3）、绝顶蚀刻（+4）、私密自渎（+3）、深层屈从与首次突破（+5～+15）持续累积。设有 30 / 60 / 90 三道阶梯锁，触顶后须以关键主动破锁事件解开下一阶。',
         loss: '刻入认知与身体的习惯化印记，通常只增不退，不会因日常安抚或睡眠回退。',
         live: ctx => {
-          const coef = ctx.passiveLv >= 4 ? 0.7 : 0.6;
+          const coef = ctx.passiveLv >= 4 ? 0.65 : 0.6;
           const stage = ctx.dep >= 90 ? '深渊沉溺（90+）' : ctx.dep >= 60 ? '沉沦加速（降羞 ×1.5）' : ctx.dep >= 30 ? '防线松动（30–59）' : '初生裂隙（0–29）';
           return '当前 ' + ctx.dep + ' / 100 · ' + stage + ' · 压低羞耻上限 ' + Math.floor(ctx.dep * coef);
         }
@@ -10659,14 +10732,13 @@
       '体力': {
         title: '对方体力',
         subtitle: '精力余量与生理断电红线',
-        effect: '衡量对方当前的承压与抗拒气力；跌至 ≤ 15 时会触发「生理断电」软倒余韵，无力再维持强硬防备（被动达 Lv.3 且体力 <60 时羞耻防线亦会额外动摇 -1）。',
+        effect: '衡量对方当前的承压与抗拒气力；跌至 ≤ 15 时会触发「生理断电」软倒余韵，无力再维持强硬防备。',
         gain: '白日小憩恢复 +15（每人每日限 1 次）；虚脱期（体力 ≤25）选择温和日常照料可缓气回补 +5（至 30）；安稳整夜入睡恢复 +40（夜间自渎为 +32；确诊怀孕后整夜体力上限为 88）。',
-        loss: '焦虑紧绷（-2）、日常劳作（-5）、剧烈抗拒（-15，被动达 Lv.3 时放大至 ×1.5）、在场高欲空耗（-5）、暗中自渎（-8）与绝顶痉挛（-15）均会消耗。',
+        loss: '焦虑紧绷（-2）、日常劳作（-5）、剧烈抗拒（-15，被动达 Lv.3 时放大至 ×1.25）、在场高欲空耗（-5）、暗中自渎（-8）与绝顶痉挛（-15）均会消耗。',
         live: ctx => {
           const tags = ['当前 ' + ctx.stamina + ' / 100'];
           if (ctx.stamina <= 15) tags.push('已触发低体力软倒红线（≤15），温和日常照料可缓气回体');
-          else if (ctx.stamina < 60 && ctx.passiveLv >= 3) tags.push('体倦动摇（<60）：活跃 C 羞耻额外 -1');
-          if (ctx.passiveLv >= 3) tags.push('被动 Lv.3 生效：剧烈抗拒耗体 ×1.5');
+          if (ctx.passiveLv >= 3) tags.push('被动 Lv.3 生效：剧烈抗拒耗体 ×1.25');
           return tags.join(' · ');
         }
       },
@@ -10695,7 +10767,7 @@
         title: '生理湿润度',
         subtitle: '身体随情动与刺激自然流露的真实反应',
         effect: '分四阶演进：0–19 干爽平静、20–49 微微濡湿、50–79 明显泛水、80–100 泛滥湿透。达 ≥70 自动浸湿贴身衣物（attire=wet），达 ≥75 留存短效湿润水痕；高羞耻却已泛水时触发强生理反差，并为主角临界额外提供 +3 / +6 顺滑加速。',
-        gain: '亲密在场、肢体/深处刺激、高阶官能 Buff 与高潮均会推进，危险期/排卵期（×1.25）与 Lv.3 心防瓦解（×1.25）额外加速。',
+        gain: '亲密在场、肢体/深处刺激、高阶官能 Buff 与高潮均会推进，危险期/排卵期（×1.25）与 Lv.3 心防瓦解（×1.20）额外加速。',
         loss: '脱离亲密且无持续刺激后自然消退（体液锁定期保留底线 20），整夜安睡归零。'
       },
       '孕育状态': {
@@ -10708,9 +10780,23 @@
       '被动': {
         title: '定向支配被动',
         subtitle: '以主角经验值刻下的专属心理支配阶梯',
-        effect: 'Lv.1 洞察之瞳（解锁该女主心声显影并可自由开关、捕捉动态破绽与隐性余韵、高羞耻>70试探破冰额外降羞-1、凝视镜显示战术雷达）；Lv.2 认知欺诈滤镜（越界掉好感减半，与道具/杠杆共享 75% 减免封顶且保底 -1，目标潜意识脑补合理化）；Lv.3 心防瓦解（解锁「嘴硬身软」剧情质变与敏感试探筹码、焦虑/劳作耗体 ×2、剧烈抗拒耗体 ×1.5、体倦 <60 活跃 C 降羞 -1、湿润 +25%、开发 +20%、欲拒还迎底线 -5）；Lv.4 深渊支配（解锁终盘「支配服从指令权」与专属支配筹码、侵蚀系数 ×0.7 升级即时压实、活跃 C 降羞 -2、同质化回合2保留 80%、私密礼赠免强拒、同频临界降至 65）。',
+        effect: 'Lv.1 洞察之瞳（解锁该女主心声显影并可自由开关、捕捉动态破绽与隐性余韵、高羞耻>70试探破冰额外降羞-1、凝视镜显示战术雷达）；Lv.2 认知欺诈滤镜（越界掉好感减半，与道具/杠杆共享 75% 减免封顶且保底 -1，目标潜意识脑补合理化）；Lv.3 心防瓦解（解锁「嘴硬身软」剧情质变与敏感试探筹码、焦虑/劳作耗体 ×2、剧烈抗拒耗体 ×1.25、湿润 +20%、开发 +15%、正向权力天平推进 ×1.35、欲拒还迎底线 -5）；Lv.4 深渊支配（解锁终盘「支配服从指令权」：仅限锁门私密场且天平占优 ≥+15 或堕落 ≥30 生效、侵蚀系数 ×0.65 升级即时压实、同质化回合2保留 80%、私密礼赠免强拒、同频临界降至 65）。',
         gain: '消耗主角「经验值」在下方被动卡片零体力逐阶解锁（20 / 50 / 90 / 150），每次升阶同时永久奖主角 +1 魅力。',
         loss: '永久生效，不会降级。'
+      },
+      '权力天平': {
+        title: '双向权力天平',
+        subtitle: '关系主导权的实时拉锯（-100 她主导 ↔ +100 你主导）',
+        effect: '分五阶：≤-45 她稳占上位、-44～-16 她略占主导、-15～+15 势均力敌·危险拉锯（有效天平落入 -20～+20 时公开与私密交锋张力额外 +10）、+16～+44 你渐占上风、≥+45 你主导节奏。公开/半公开场合她的体面身份会自动将有效天平拉回 -25（白日她端庄压人、私下天平倒转的反差）；Lv.4 深渊支配在锁门私密场须占优 ≥+15（或堕落 ≥30）才可压服顺从。',
+        gain: '商战交锋胜出（+4/+8/+12）、欲拒还迎失守（+3）、命中招牌敏感部位（+4）、开发升阶（+6）、临界控场/绝顶压制（+5）、撞破私密自渎把柄（+8）、项圈/牵引穿戴配合越界（+2）均会正向推进；Lv.3 心防瓦解将正向推进放大 ×1.35。',
+        loss: '强行越界遭拒（-8/-12）、反噬或耻感反弹（-10）、监视撞破/魅力受挫（-8）或体力透支晕厥（-6）会将主导权重新拉回她手里（单轮双向封顶 ±15）。',
+        live: ctx => {
+          const v = Number(ctx.control) || 0;
+          const signed = v > 0 ? '+' + v : String(v);
+          const tier = controlTierLabel(v);
+          const extra = (v >= -20 && v <= 20) ? ' · 处于危险拉锯带（张力 +10）' : (v >= 15 ? ' · 已达私密主导门槛' : '');
+          return '当前 ' + signed + ' · ' + tier + extra;
+        }
       },
       '生理周期': {
         title: '生理周期',
@@ -10993,43 +11079,30 @@
       }
     }
 
-    // 3a. Charm 5-Tier Perks & Host Fetish Card (Collapsible)
+    // 3a. Charm 5-Tier Perks Card (Collapsible)
     const cTier = w.host_charm_tier;
-    const fetishes = Array.isArray(hp.fetishes) ? hp.fetishes.filter(Boolean) : [];
-    if (cTier || fetishes.length) {
+    if (cTier) {
       const cCard = node('details', 'hub-fold charm-tier-card');
       const cHead = node('summary', 'hub-fold-summary');
       const cTitleWrap = node('div', 'hub-fold-title');
-      const cSubText = fetishes.length
-        ? ('已显露 ' + fetishes.length + ' 项癖好' + (cTier?.summary ? ' · ' + cTier.summary : ''))
-        : (cTier?.summary || '随魅力升阶解锁专属被动增益');
+      const cSubText = cTier.summary || '随魅力升阶解锁专属被动增益';
       cTitleWrap.append(
-        node('strong', '', '魅力阶梯 · ' + (cTier?.name || '清俊克制')),
+        node('strong', '', '魅力阶梯 · ' + (cTier.name || '清俊克制')),
         node('span', 'muted', cSubText)
       );
       const cRight = node('span', 'fold-right');
-      if (cTier) {
-        cRight.append(node('span', 'quest-badge', cTier.next_at ? ('魅力 ' + cTier.charm + ' → ' + cTier.next_at) : ('魅力 ' + cTier.charm + ' · 最高阶')));
-      }
+      cRight.append(node('span', 'quest-badge', cTier.next_at ? ('魅力 ' + cTier.charm + ' → ' + cTier.next_at) : ('魅力 ' + cTier.charm + ' · 最高阶')));
       cRight.append(node('span', 'fold-caret', '▾'));
       cHead.append(cTitleWrap, cRight);
       cCard.append(cHead);
 
       const cBody = node('div', 'hub-fold-body');
-      if (cTier) {
-        const strip = node('div', 'intel-tier-strip');
-        for (const [th, lbl] of [[68, '68 清俊'], [75, '75 锋芒'], [85, '85 磁吸'], [95, '95 魅影']]) {
-          strip.append(node('span', 'intel-tier-pill' + ((cTier.charm ?? 70) >= th ? ' is-reached' : ''), lbl));
-        }
-        cBody.append(strip);
-        if (cTier.summary) cBody.append(node('p', 'intel-desc', cTier.summary));
+      const strip = node('div', 'intel-tier-strip');
+      for (const [th, lbl] of [[68, '68 清俊'], [75, '75 锋芒'], [85, '85 磁吸'], [95, '95 魅影']]) {
+        strip.append(node('span', 'intel-tier-pill' + ((cTier.charm ?? 70) >= th ? ' is-reached' : ''), lbl));
       }
-      if (fetishes.length) {
-        const fRow = node('div', 'fetish-chip-row');
-        fRow.append(node('span', 'muted', '显露癖好：'));
-        for (const f of fetishes) fRow.append(node('span', 'fetish-chip', '✦ ' + f));
-        cBody.append(fRow);
-      }
+      cBody.append(strip);
+      if (cTier.summary) cBody.append(node('p', 'intel-desc', cTier.summary));
       cCard.append(cBody);
       pane.append(cCard);
     }
@@ -11559,8 +11632,9 @@
     const passiveLvNum = passiveLvM ? Number(passiveLvM[1]) : 0;
     const depNum = charPanel.stats['堕落']?.num ?? 0;
     const isPregBool = charPanel.stats['怀孕']?.bool === true;
-    const depCoef = passiveLvNum >= 4 ? 0.7 : 0.6;
+    const depCoef = passiveLvNum >= 4 ? 0.65 : 0.6;
     const baseShameCap = Math.max(0, 100 - Math.floor(depNum * depCoef));
+    const charControlVal = PEOPLE.includes(name) ? heroineControlValue(w, name) : 0;
     const charGuideCtx = {
       name,
       aff: charPanel.stats['好感']?.num ?? 0,
@@ -11571,7 +11645,8 @@
       passiveLv: passiveLvNum,
       isPreg: isPregBool,
       shameCap: isPregBool ? Math.min(35, baseShameCap) : baseShameCap,
-      hasFluidLock: charBuffs.some(b => String(b?.name || '').includes('体液锁定'))
+      hasFluidLock: charBuffs.some(b => String(b?.name || '').includes('体液锁定')),
+      control: charControlVal
     };
     const toggleCharInspect = key => {
       haptic(8);
@@ -11728,6 +11803,63 @@
       }
     }
 
+    // Bidirectional Power Balance Bar (Heroines only · -100 Her Dominance <-> +100 Host Dominance)
+    if (PEOPLE.includes(name)) {
+      const ctrlVal = charControlVal;
+      const ctrlTier = controlTierLabel(ctrlVal);
+      const ctrlSigned = ctrlVal > 0 ? ('+' + ctrlVal) : String(ctrlVal);
+      const ctrlTone = ctrlVal <= -16 ? 'is-her' : (ctrlVal >= 16 ? 'is-host' : 'is-tug');
+      const pctPos = Math.max(0, Math.min(100, (ctrlVal + 100) / 2));
+      const fillLeft = Math.min(50, pctPos);
+      const fillWidth = Math.abs(pctPos - 50);
+
+      const pbCard = node('div', 'power-balance-card ' + ctrlTone);
+      const pbHead = node('div', 'power-balance-head');
+      const pbTitleBtn = node('button', 'power-balance-guide-btn' + (inspectedCharStat === '权力天平' ? ' is-inspected' : ''));
+      pbTitleBtn.type = 'button';
+      pbTitleBtn.setAttribute('aria-expanded', String(inspectedCharStat === '权力天平'));
+      pbTitleBtn.append(node('strong', '', '权力天平'), node('span', 'stat-info-dot', 'ⓘ'));
+      pbTitleBtn.onclick = () => toggleCharInspect('权力天平');
+
+      const pbState = node('span', 'power-balance-pill ' + ctrlTone);
+      pbState.append(node('span', '', ctrlTier), node('b', 'power-balance-num', ctrlSigned));
+      pbHead.append(pbTitleBtn, pbState);
+      pbCard.append(pbHead);
+
+      if (inspectedCharStat === '权力天平') {
+        const gPanel = buildStatGuidePanel('char', '权力天平', charGuideCtx, () => {
+          inspectedCharStat = '';
+          renderWorld(true);
+        });
+        if (gPanel) pbCard.append(gPanel);
+      }
+
+      const pbTrack = node('div', 'power-balance-track');
+      pbTrack.setAttribute('role', 'meter');
+      pbTrack.setAttribute('aria-label', `${name}权力天平 ${ctrlTier} ${ctrlSigned}`);
+      pbTrack.setAttribute('aria-valuemin', '-100');
+      pbTrack.setAttribute('aria-valuemax', '100');
+      pbTrack.setAttribute('aria-valuenow', String(ctrlVal));
+      pbTrack.append(node('span', 'power-balance-tug-zone'));
+      pbTrack.append(node('span', 'power-balance-zero'));
+      const pbFill = node('span', 'power-balance-fill ' + ctrlTone);
+      pbFill.style.left = fillLeft + '%';
+      pbFill.style.width = fillWidth + '%';
+      const pbThumb = node('span', 'power-balance-thumb ' + ctrlTone);
+      pbThumb.style.left = pctPos + '%';
+      pbTrack.append(pbFill, pbThumb);
+      pbCard.append(pbTrack);
+
+      const pbAxis = node('div', 'power-balance-axis');
+      pbAxis.append(
+        node('span', '', '她主导'),
+        node('span', 'power-balance-axis-mid', '危险拉锯 0'),
+        node('span', '', '你主导')
+      );
+      pbCard.append(pbAxis);
+      body.append(pbCard);
+    }
+
     // 5-Zone Body Development & Signature Sensitive Zone Card (Heroines only · Collapsible)
     if (PEOPLE.includes(name)) {
       const bzMeta = w.body_zone_meta || {};
@@ -11747,10 +11879,11 @@
       if (bdFoldKey in rosterFoldOpenState) bdCard.open = Boolean(rosterFoldOpenState[bdFoldKey]);
       bdCard.addEventListener('toggle', () => { rosterFoldOpenState[bdFoldKey] = bdCard.open; });
       const bdHead = node('summary', 'hub-fold-summary');
+      const unlockedCues = heroineUnlockedBodyCues(w, name);
       const bdTitle = node('div', 'hub-fold-title');
       bdTitle.append(
         node('strong', '', '身体开发 · 部位敏感度'),
-        node('span', 'muted', (sigZone ? ('招牌 ' + (zLabels[sigZone] || sigZone) + ' Lv.' + sigLv + ' · ') : '') + '已开敏 ' + devCount + ' / ' + zones.length + ' 部位')
+        node('span', 'muted', (sigZone ? ('招牌 ' + (zLabels[sigZone] || sigZone) + ' Lv.' + sigLv + ' · ') : '') + '已开敏 ' + devCount + ' / ' + zones.length + ' 部位' + (unlockedCues.length ? (' · 记忆锚点 ' + unlockedCues.length) : ''))
       );
       const bdRight = node('span', 'fold-right');
       bdRight.append(
@@ -11782,9 +11915,44 @@
         item.append(top, track, node('div', 'body-dev-lv', lvLabels[lv] || ''));
         bdGrid.append(item);
       }
+      bdBody.append(bdGrid);
+      if (unlockedCues.length) {
+        const cueStrip = node('div', 'body-cue-strip');
+        cueStrip.append(node('span', 'body-cue-label', '✦ 身体记忆锚点（日常提及即可暗中拨动）'));
+        const cueList = node('div', 'body-cue-list');
+        const castHere = Array.isArray(w.cast) ? w.cast : [];
+        const isHereNow = castHere.includes(name);
+        for (const cue of unlockedCues) {
+          const btn = node('button', 'body-cue-chip' + (cue.cooldown > 0 ? ' is-cooldown' : ''));
+          btn.type = 'button';
+          btn.title = cue.cue_hint || '';
+          btn.append(node('span', '', '✦ ' + cue.name));
+          if (cue.cooldown > 0) btn.append(node('em', '', '冷却中'));
+          btn.onclick = () => {
+            if (cue.cooldown > 0) {
+              toast(`${cue.name} 刚触发过，隔 1 轮可再拨动`);
+              return;
+            }
+            if (isHereNow && cue.snippet) {
+              const inp = activeComposerInput();
+              if (inp) {
+                const cur = String(inp.value || '').trim();
+                inp.value = cur ? (cur + ' ' + cue.snippet) : cue.snippet;
+                syncInputHeight(inp);
+                controls();
+                toast(`已填入【${cue.name}】暗拨动作`);
+                return;
+              }
+            }
+            toast(`${cue.name}：${cue.cue_hint || '日常对话提及即可触发隐秘生理回响'}`);
+          };
+          cueList.append(btn);
+        }
+        cueStrip.append(cueList);
+        bdBody.append(cueStrip);
+      }
       bdBody.append(
-        bdGrid,
-        node('p', 'stat-inline-note', '五区开发只增不退（Lv.0–3：0 / 20 / 50 / 80），单回至多聚焦 2 区（轻中 +4 / 深度 +8），随阶梯叠加 +5% / +12% / +22% 高潮推进；命中 ★ 招牌部位享 1.35× 成长与额外降羞，首破 Lv.2 / Lv.3 同步奖主角 +1 魅力（单回净涨封顶 +1）。')
+        node('p', 'stat-inline-note', '五区开发只增不退（Lv.0–3：0 / 20 / 50 / 80），单回至多聚焦 2 区（轻中 +4 / 深度 +8），随阶梯叠加 +5% / +12% / +22% 高潮推进；开发达 Lv.2（≥50）自动铭刻「身体记忆锚点」，日常谈事拨动即可触发条件反射回响（欲望+5 / 湿润+6 / 天平+3）。')
       );
       bdCard.append(bdBody);
       body.append(bdCard);
@@ -15864,7 +16032,7 @@
     if (optId === 'A') {
       if (present.some(s => s.stamina <= 15)) return { text: '断电照护 · 温和收束', tone: 'jade' };
       if (intimateOn) return { text: '缓拍挑逗 · 喘息过渡', tone: 'gold' };
-      if (present.some(s => s.micro.momentary_ease)) return { text: '戒备已松 · 乘势定心', tone: 'jade' };
+      if (present.some(s => s.mindCues.eased)) return { text: '戒备已松 · 乘势定心', tone: 'jade' };
       if (hasHostSkill(w, 'social_insight') && (w.cast || []).length >= 2) return { text: '局势斡旋 · 借势支开旁人', tone: 'gold' };
       if (bizNow >= 60 && ['open_public', 'semi_open', 'thin_wall'].includes(privNow)) return { text: '商界清场 · 借密谈转为独处', tone: 'jade' };
       if (maxVig >= 50) return { text: '稳妥周旋 · 避开耳目', tone: 'gold' };
@@ -15878,7 +16046,7 @@
       if (present.some(s => s.passiveLv >= 3)) return { text: '心防瓦解 Lv.3 · 嘴硬身软易动摇', tone: 'rose' };
       if (bizNow >= 80) return { text: bizNow >= 100 ? '继承者威压 · 权势压近' : '上位者气场 · 反差松动', tone: 'gold' };
       if (present.some(s => s.shame > 70)) return { text: '暧昧破冰 · 羞耻松动', tone: 'rose' };
-      if (present.some(s => s.micro.confusion_debt)) return { text: '心绪未平 · 易触动摇', tone: 'rose' };
+      if (present.some(s => s.mindCues.coyFluster)) return { text: '心绪未平 · 易触动摇', tone: 'rose' };
       if (primary.affection >= 60) return { text: '亲近默契 · 自然贴近', tone: 'gold' };
       return null;
     }
@@ -15889,7 +16057,8 @@
       if (present.some(s => s.hasFluidLock)) return { text: '体液锁定 · 欲火难抑', tone: 'climax' };
       if (present.some(s => s.phys?.unrelieved_streak >= 1)) return { text: '欲求积压 · 渴望纾解', tone: 'rose' };
       if (present.some(s => s.phys?.cycle_phase === '危险期' && s.desire >= 50)) return { text: '危险期躁动 · 受孕高危', tone: 'climax' };
-      if (present.some(s => s.passiveLv >= 4)) return { text: '深渊支配 Lv.4 · 顺从指令生效', tone: 'gold' };
+      if (present.some(s => s.passiveLv >= 4 && (s.control >= 15 || s.depravity >= 30))) return { text: '深渊支配 Lv.4 · 锁门私密可令顺从', tone: 'gold' };
+      if (present.some(s => s.passiveLv >= 4)) return { text: '深渊支配 Lv.4 · 需压过天平(+15)', tone: 'gold' };
       const bestRat = present.map(rationalizationTier).filter(Boolean).sort((a, b) => {
         const order = { all: 4, deep: 3, medium: 2, light: 1 };
         return (order[b.level] || 0) - (order[a.level] || 0);
@@ -15898,7 +16067,7 @@
       if (present.some(s => s.passiveLv >= 3)) return { text: '心防瓦解 Lv.3 · 身体先于理智投降', tone: 'rose' };
       if (present.some(s => s.passiveLv >= 2)) return { text: '认知滤镜 · 惩罚减半', tone: 'gold' };
       if (bizNow >= 80) return { text: bizNow >= 100 ? '继承者威压 · 越界减罚 25%' : '上位者气场 · 越界减罚 15%', tone: 'gold' };
-      if (present.some(s => s.shame >= 90 && s.depravity < 10 && s.passiveLv < 4)) return { text: '防线完好 · 强推易掉好感', tone: 'alert' };
+      if (present.some(s => s.shame >= 90 && s.depravity < 10 && !(s.passiveLv >= 4 && s.control >= 15))) return { text: '防线完好 · 强推易掉好感', tone: 'alert' };
       return null;
     }
     return null;

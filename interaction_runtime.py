@@ -821,6 +821,20 @@ def view(store, files=None):
                 'signatures': dict(save_store.HEROINE_SIGNATURE_ZONES),
                 'level_labels': [engine.BODY_DEV_LEVEL_LABELS[i] for i in range(4)],
             },
+            'body_cue_meta': {
+                hname: [
+                    {
+                        'id': c['id'],
+                        'name': c['name'],
+                        'zones': list(c['zones']),
+                        'min_dev': int(c['min_dev']),
+                        'snippet': c['snippet'],
+                        'cue_hint': c['cue_hint'],
+                    }
+                    for c in cues
+                ]
+                for hname, cues in save_store.HEROINE_BODY_CUES.items()
+            },
             'keepsake_meta': {
                 'kinds': dict(save_store.KEEPSAKE_KIND_LABELS),
                 'methods': dict(save_store.KEEPSAKE_METHOD_LABELS),
@@ -845,6 +859,14 @@ def view(store, files=None):
                 k: {'resentment': int((v or {}).get('resentment') or 0)}
                 for k, v in (bundle_state.get('npc_mind') or {}).items()
                 if isinstance(v, dict)
+            },
+            'mind_cues': {
+                k: {
+                    'coy_fluster': str((v or {}).get('last_shift_kind') or '') == 'coy_fluster',
+                    'eased': int((v or {}).get('aff_delta_last') or 0) >= 1 and int((v or {}).get('resentment') or 0) < 30,
+                }
+                for k, v in (bundle_state.get('npc_mind') or {}).items()
+                if k in save_store.HEROINES and isinstance(v, dict)
             },
             'physiology': physiology,
             'visual_assets': scan_visual_assets(store.root),

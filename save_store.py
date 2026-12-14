@@ -375,6 +375,51 @@ def default_wardrobe_heroine():
     }
 
 
+def sync_attire_and_wardrobe(state, heroine, *, direction='from_attire', deep_or_heavy=False):
+    """Single-source bidirectional sync between `intimate.attire[heroine]` and 8-slot `intimate.wardrobe[heroine]`."""
+    if not isinstance(state, dict) or heroine not in HEROINES:
+        return
+    intl = state.setdefault('intimate', default_intimate())
+    att = intl.setdefault('attire', {}).setdefault(heroine, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
+    wmap = intl.setdefault('wardrobe', {h: default_wardrobe_heroine() for h in HEROINES})
+    wbox = wmap.setdefault(heroine, default_wardrobe_heroine())
+    eq_map = wbox.setdefault('equipped', {s: '' for s in WARDROBE_SLOTS})
+    st_map = wbox.setdefault('slot_state', {s: 'intact' for s in WARDROBE_SLOTS})
+
+    if direction == 'from_attire':
+        att_st = str(att.get('state') or 'neat')
+        if att_st == 'neat':
+            for s in WARDROBE_SLOTS:
+                if st_map.get(s) in ('displaced', 'removed'):
+                    st_map[s] = 'intact'
+        elif att_st == 'nude':
+            for s in ('outer', 'bra', 'panties'):
+                st_map[s] = 'removed'
+        elif att_st == 'half_undressed':
+            st_map['outer'] = 'removed'
+            if deep_or_heavy:
+                for s in ('bra', 'panties'):
+                    if st_map.get(s) == 'intact':
+                        st_map[s] = 'displaced'
+        elif att_st == 'disheveled':
+            if st_map.get('outer') == 'intact':
+                st_map['outer'] = 'displaced'
+        return
+
+    # direction == 'from_wardrobe': reconcile coarse attire.state after equip/unequip
+    att_st = str(att.get('state') or 'neat')
+    outer_on = bool(eq_map.get('outer')) and st_map.get('outer') == 'intact'
+    inner_on = any(bool(eq_map.get(s)) and st_map.get(s) == 'intact' for s in ('bra', 'panties'))
+    if outer_on and att_st in ('nude', 'half_undressed', 'disheveled'):
+        att['state'] = 'neat'
+        if str(att.get('outfit') or '') in ('赤裸', '裸体', '未着寸缕'):
+            att['outfit'] = 'default'
+    elif inner_on and att_st == 'nude':
+        att['state'] = 'half_undressed'
+        if str(att.get('outfit') or '') in ('赤裸', '裸体', '未着寸缕'):
+            att['outfit'] = 'default'
+
+
 def default_wardrobe():
     return {name: default_wardrobe_heroine() for name in HEROINES}
 
@@ -630,7 +675,6 @@ def default_host_phys():
         'release_count': 0,
         'session_releases': 0,
         'edging_streak': 0,
-        'fetishes': [],
     }
 
 
@@ -698,6 +742,102 @@ def normalize_keepsake_dict(raw, fallback_id='KS-001'):
     }
 
 
+ADRENALINE_SOURCE_LABELS = {
+    'biz_clash': '商战暗涌与权力过招',
+    'vigilance_close_call': '查岗与耳目惊险擦肩',
+    'erotic_accident': '突发香艳意外',
+    'stealth_thrill': '隔墙/同席潜行压迫',
+}
+
+DEFAULT_HEROINE_CONTROL = {
+    '沈知韫': -60,
+    '徐念薇': -35,
+    '苏婉青': -15,
+}
+
+
+def control_tier_label(val):
+    v = max(-100, min(100, int(val or 0)))
+    if v <= -45:
+        return '她稳占上位'
+    if v <= -16:
+        return '她略占主导'
+    if v <= 15:
+        return '势均力敌·危险拉锯'
+    if v <= 44:
+        return '你渐占上风'
+    return '你主导节奏'
+
+
+HEROINE_BODY_CUES = {
+    '沈知韫': (
+        {
+            'id': 'shen_foot_echo',
+            'name': '足尖轻叩·黑丝回响',
+            'zones': ('foot',),
+            'min_dev': 50,
+            'keywords': ('高跟', '鞋尖', '脚踝', '足弓', '黑丝', '丝袜脚', '足尖'),
+            'snippet': '（桌下鞋尖似无意地轻蹭过沈知韫的黑丝脚踝，视线却仍停留在手头文件上）',
+            'cue_hint': '日常提及高跟/鞋尖/脚踝/足弓/黑丝轻触即可触发隐秘回响',
+        },
+        {
+            'id': 'shen_ear_whisper',
+            'name': '耳后低唤·卸甲颤栗',
+            'zones': ('chest', 'core'),
+            'min_dev': 50,
+            'keywords': ('耳后', '后颈', '轻咬耳垂', '耳垂', '低唤知韫', '贴耳低语'),
+            'snippet': '（借递茶之机俯身掠过沈知韫耳后，压低嗓音极轻地唤了声她的名字）',
+            'cue_hint': '日常提及耳后/后颈/耳垂/低唤知韫即可触发隐秘回响',
+        },
+    ),
+    '苏婉青': (
+        {
+            'id': 'su_collarbone_breath',
+            'name': '锁骨吐息·肩带暗潮',
+            'zones': ('chest',),
+            'min_dev': 50,
+            'keywords': ('锁骨', '肩带', '胸口', '领口', '滑落肩带'),
+            'snippet': '（目光自然掠过苏婉青微露的锁骨与肩带边缘，抬手替她慢条斯理理了理领口）',
+            'cue_hint': '日常提及锁骨/肩带/胸口/领口即可触发隐秘回响',
+        },
+        {
+            'id': 'su_lip_finger',
+            'name': '指腹摩唇·软语失声',
+            'zones': ('oral', 'core'),
+            'min_dev': 50,
+            'keywords': ('唇瓣', '嘴角', '下巴', '摩挲嘴唇', '擦拭嘴角'),
+            'snippet': '（指腹不轻不重地擦过苏婉青微润的嘴角与下巴，语调如常却不撤手）',
+            'cue_hint': '日常提及唇瓣/嘴角/下巴轻抚即可触发隐秘回响',
+        },
+    ),
+    '徐念薇': (
+        {
+            'id': 'xu_wrist_interlace',
+            'name': '十指扣腕·冷白泛红',
+            'zones': ('hand',),
+            'min_dev': 50,
+            'keywords': ('手腕', '腕骨', '指缝', '十指相扣', '扣住手腕', '捏住手腕'),
+            'snippet': '（顺势扣住徐念薇冷白的腕骨，指腹缓慢摩挲她敏感的指缝却神色自若）',
+            'cue_hint': '日常提及手腕/腕骨/指缝/十指相扣即可触发隐秘回响',
+        },
+        {
+            'id': 'xu_nape_press',
+            'name': '后颈压近·倔强失守',
+            'zones': ('chest', 'core'),
+            'min_dev': 50,
+            'keywords': ('后颈', '耳垂', '画架', '围裙系带', '脖颈'),
+            'snippet': '（从身后贴近徐念薇的后颈与耳垂，指尖顺势勾了勾她腰后的围裙系带）',
+            'cue_hint': '日常提及后颈/耳垂/画架/围裙系带即可触发隐秘回响',
+        },
+    ),
+}
+HEROINE_BODY_CUE_INDEX = {
+    cue['id']: {**cue, 'heroine': hname}
+    for hname, cues in HEROINE_BODY_CUES.items()
+    for cue in cues
+}
+
+
 def default_intimate():
     return {
         'scene_active': False,
@@ -719,8 +859,13 @@ def default_intimate():
         'wetness': {name: 0 for name in HEROINES},
         'body_dev': default_body_dev(),
         'just_leveled_body_dev': [],
+        'body_cues': {name: [] for name in HEROINES},
+        'body_cue_cooldown': {name: 0 for name in HEROINES},
         'wardrobe': default_wardrobe(),
         'just_equipped_wardrobe': [],
+        'adrenaline_window': {name: {'turns': 0, 'source': ''} for name in HEROINES},
+        'public_mask': {name: {'turns': 0, 'reason': ''} for name in HEROINES},
+        'control': dict(DEFAULT_HEROINE_CONTROL),
         'keepsakes': [],
         'next_keepsake_seq': 1,
     }
@@ -2363,7 +2508,7 @@ def normalize_state(raw):
     raw_ih = raw_int.get('inter_heroine') if isinstance(raw_int.get('inter_heroine'), dict) else {}
     for pair in INTER_HEROINE_PAIRS:
         intl['inter_heroine'][pair] = max(0, min(3, _parse_int(raw_ih.get(pair), 0)))
-    # Host Physiology (Desire / Vigor / Release / Fetishes)
+    # Host Physiology (Desire / Climax / Vigor / Release)
     raw_hp = raw_int.get('host_phys') if isinstance(raw_int.get('host_phys'), dict) else {}
     hp = intl['host_phys']
     hp['desire'] = max(0, min(100, _parse_int(raw_hp.get('desire'), 0)))
@@ -2377,11 +2522,6 @@ def normalize_state(raw):
     intl.setdefault('wetness', {name: 0 for name in HEROINES})
     for name in HEROINES:
         intl['wetness'][name] = max(0, min(100, _parse_int(raw_wet.get(name), 0)))
-    raw_fet = raw_hp.get('fetishes')
-    if isinstance(raw_fet, list):
-        hp['fetishes'] = list(dict.fromkeys(
-            str(x).strip()[:24] for x in raw_fet if isinstance(x, str) and str(x).strip()
-        ))[:8]
     # Heroine Body Development (5 zones: oral / hand / chest / foot / core)
     raw_bd = raw_int.get('body_dev') if isinstance(raw_int.get('body_dev'), dict) else {}
     for name in HEROINES:
@@ -2486,6 +2626,38 @@ def normalize_state(raw):
                 'traits': [str(t).strip().lower() for t in (je.get('traits') or []) if str(t).strip().lower() in WARDROBE_TRAITS][:4],
             })
     intl['just_equipped_wardrobe'] = clean_je
+    raw_adr = raw_int.get('adrenaline_window') if isinstance(raw_int.get('adrenaline_window'), dict) else {}
+    intl['adrenaline_window'] = {}
+    for name in HEROINES:
+        ra = raw_adr.get(name) if isinstance(raw_adr.get(name), dict) else {}
+        at = max(0, min(4, _parse_int(ra.get('turns'), 0)))
+        asrc = str(ra.get('source') or '').strip() if at > 0 else ''
+        intl['adrenaline_window'][name] = {'turns': at, 'source': asrc if asrc in ADRENALINE_SOURCE_LABELS else ''}
+    raw_pm = raw_int.get('public_mask') if isinstance(raw_int.get('public_mask'), dict) else {}
+    intl['public_mask'] = {}
+    for name in HEROINES:
+        rp = raw_pm.get(name) if isinstance(raw_pm.get(name), dict) else {}
+        pt = max(0, min(5, _parse_int(rp.get('turns'), 0)))
+        preason = str(rp.get('reason') or '').strip()[:32] if pt > 0 else ''
+        intl['public_mask'][name] = {'turns': pt, 'reason': preason}
+    raw_ctrl = raw_int.get('control') if isinstance(raw_int.get('control'), dict) else {}
+    intl['control'] = {
+        name: max(-100, min(100, _parse_int(raw_ctrl.get(name), DEFAULT_HEROINE_CONTROL[name])))
+        for name in HEROINES
+    }
+    raw_cues = raw_int.get('body_cues') if isinstance(raw_int.get('body_cues'), dict) else {}
+    intl['body_cues'] = {}
+    for name in HEROINES:
+        valid_ids = {c['id'] for c in HEROINE_BODY_CUES.get(name, ())}
+        vals = raw_cues.get(name) if isinstance(raw_cues.get(name), list) else []
+        intl['body_cues'][name] = list(dict.fromkeys(
+            str(cid).strip() for cid in vals if isinstance(cid, str) and str(cid).strip() in valid_ids
+        ))[:2]
+    raw_cd = raw_int.get('body_cue_cooldown') if isinstance(raw_int.get('body_cue_cooldown'), dict) else {}
+    intl['body_cue_cooldown'] = {
+        name: max(0, min(2, _parse_int(raw_cd.get(name), 0)))
+        for name in HEROINES
+    }
     # Vigilance
     raw_vig = raw.get('vigilance') if isinstance(raw.get('vigilance'), dict) else {}
     if raw_vig.get('位置'):
@@ -3072,7 +3244,6 @@ def render_memory_txt(state, mem_layers):
         int(hp.get('desire', 0) or 0) > 0
         or int(hp.get('vigor', 100) if hp.get('vigor') is not None else 100) < 100
         or int(hp.get('release_count', 0) or 0) > 0
-        or bool(hp.get('fetishes'))
     )
     has_body_dev = any(
         int((bd.get(h) or {}).get(z, 0) or 0) > 0
@@ -3103,11 +3274,11 @@ def render_memory_txt(state, mem_layers):
         actors_lbl = '、'.join(intl.get('present_actors') or []) or '按地点常规在场'
         lines.append(f"场景：{sub_loc} | 隐私：{priv_lbl} | 状态：{mode_lbl} | 声响风险：{int(intl.get('noise_risk') or 0)} | 同室：{actors_lbl}")
         if has_host_phys:
-            fet_txt = (' | 癖好：' + '、'.join(hp.get('fetishes') or [])) if hp.get('fetishes') else ''
             lines.append(
                 f"  宿主生理：欲望 {int(hp.get('desire', 0) or 0)}/100 | 亲密耐力 {int(hp.get('vigor', 100) if hp.get('vigor') is not None else 100)}/100"
-                f" | 累计释放 {int(hp.get('release_count', 0) or 0)}次{fet_txt}"
+                f" | 累计释放 {int(hp.get('release_count', 0) or 0)}次"
             )
+        cues_map = intl.get('body_cues') if isinstance(intl.get('body_cues'), dict) else {}
         for h in HEROINES:
             att = (intl.get('attire') or {}).get(h) or {}
             trs = (intl.get('traces') or {}).get(h) or []
@@ -3126,6 +3297,13 @@ def render_memory_txt(state, mem_layers):
                 bits.append('痕迹=' + '、'.join(f"{t['kind']}({t['turns']}轮)" for t in trs))
             if dev_bits:
                 bits.append('身体开发=' + '/'.join(dev_bits))
+            h_cue_names = [
+                HEROINE_BODY_CUE_INDEX[cid]['name']
+                for cid in (cues_map.get(h) or [])
+                if cid in HEROINE_BODY_CUE_INDEX
+            ]
+            if h_cue_names:
+                bits.append('身体记忆锚点=' + '、'.join(h_cue_names))
             if bits:
                 lines.append(f"  {h}：" + '；'.join(bits))
         ih_active = [f"{k}:{INTER_HEROINE_LABELS.get(int(v), str(v))}" for k, v in (intl.get('inter_heroine') or {}).items() if int(v or 0) > 0]

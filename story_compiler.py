@@ -1322,7 +1322,7 @@ def _heroine_depravity_desc(dep, name=''):
     return ''
 
 
-def _heroine_passive_desc(lv_num, *, remote=False, char_name=''):
+def _heroine_passive_desc(lv_num, *, remote=False, char_name='', control=None, dep=0, privacy='open_public'):
     if lv_num <= 0:
         return ''
     if lv_num == 1:
@@ -1337,16 +1337,53 @@ def _heroine_passive_desc(lv_num, *, remote=False, char_name=''):
     if lv_num == 3:
         eye = '；你亦能敏锐捕捉她的心虚与防线裂口' if not remote else ''
         return (
-            '心防瓦解Lv.3生效(承袭Lv.2认知欺诈滤镜并触发嘴硬身软质变：仅作用于近距亲密与敏感处轻触，'
-            '她潜意识会替你的越界靠近找合理解释，即便口头轻斥或强装端庄，身躯也会立刻泛热发软、不躲反迎甚至漏出细碎喘息，半私密暗触亦难生决绝抗拒；'
-            f'生理湿润与敏锐度显著放大，但严禁外溢削弱其在商战、公事或日常立场中的智谋与独立人格{eye})'
+            '心防瓦解Lv.3生效(承袭Lv.2认知欺诈并触发天平撬动与嘴硬身软质变：仅作用于近距亲密与敏感处轻触，'
+            '即便口头轻斥或强装端庄，身躯也会泛热发软、不躲反迎，且你在心理博弈中更易撬动主导权；'
+            f'严禁外溢削弱其在商战、公事或日常立场中的智谋与独立人格{eye})'
         )
     eye4 = '与洞察之瞳细微破绽捕捉' if not remote else ''
+    raw_c = save_store.DEFAULT_HEROINE_CONTROL.get(char_name, -30) if control is None else int(control)
+    dom_ready = (privacy == 'locked_private') and (raw_c >= 15 or int(dep or 0) >= 30)
+    if dom_ready:
+        return (
+            f'深渊支配Lv.4生效(承袭Lv.2认知欺诈、Lv.3天平撬动与嘴硬身软{eye4}，且私密主导权已就绪：'
+            '当前独处私密场下，她对你下达的姿态、着装调整与亲密配合指令会压下矜持低声顺从、红着耳根照做；'
+            '切回商战、家族博弈或公开场合仍保持铁腕独立人格)'
+        )
     return (
-        f'深渊支配Lv.4生效(承袭Lv.2认知欺诈脑补合理化、Lv.3嘴硬身软敏感质变{eye4}，并解锁终盘支配指令权：'
-        '仅限独处或私密亲密场下，她对你下达的姿态、着装调整与亲密配合指令会压下矜持低声顺从、红着耳根照做而不生强拒；'
-        '严禁将支配效果外溢为角色在商战、家族博弈或日常处事中变弱、降智或主动向主角求助)'
+        f'深渊支配Lv.4生效(承袭Lv.2认知欺诈、Lv.3天平撬动与嘴硬身软{eye4}；'
+        '当前尚未在独处私密场彻底压过她的主导权，直接发号施令仍会遭遇她的自尊反制与危险拉锯，须先借商战筹码、把柄或私密破防扳转天平)'
     )
+
+
+def _heroine_power_balance_cue(name, eff_ctrl, privacy='open_public'):
+    """Character-specific acting cue for bidirectional Power Balance (Control -100..+100)."""
+    is_pub = privacy in ('open_public', 'semi_open')
+    if -20 <= eff_ctrl <= 20:
+        if name == '沈知韫':
+            return '【权力天平·危险拉锯】母子与棋手身份势均力敌，她暗惊你已不再好拿捏，试探与反试探间谁也不肯先低头'
+        if name == '苏婉青':
+            return '【权力天平·危险拉锯】她的娇柔试探与你的反制势均力敌，眼神暗递间既心动又在衡量底牌'
+        if name == '徐念薇':
+            return '【权力天平·危险拉锯】清冷锋芒与你的近身压迫针锋相对，嘴上不饶人却谁都退不得半步'
+        return '【权力天平·危险拉锯】双方主导权势均力敌，心理博弈张力拉满'
+    if eff_ctrl < -20:
+        if name == '沈知韫':
+            return '【权力天平·她占上位】她仍以掌权长辈之姿从容拿捏分寸，遇冒进会反过来按住你的节奏冷笑审视'
+        if name == '苏婉青':
+            return '【权力天平·她略占主导】她游刃有余地用温柔礼数与留白拿捏距离，把主动权悄然握在手里'
+        if name == '徐念薇':
+            return '【权力天平·她占主导】她以冷静审视居高临下戳破你的小动作，绝不轻易顺着你的步调走'
+        return '【权力天平·她占主导】她稳握场面节奏，遇试探会从容反制'
+    if is_pub:
+        return '【权力天平·私下你占上风（公开仍端体面）】她私下已被你扳转节奏，但公事或公开场合仍强撑独立威仪与体面外壳'
+    if name == '沈知韫':
+        return '【权力天平·私密你反客为主】独处时她掌权者的防线已被你压过一头，强撑冷艳却不得不顺着你的呼吸与节奏失守'
+    if name == '苏婉青':
+        return '【权力天平·你主导节奏】她看清你深不可测后甘愿贴近迎合，娇软黏缠中仍透着清醒的试探与依赖'
+    if name == '徐念薇':
+        return '【权力天平·你占上风】她虽被你的步步紧逼压得耳热退让，眼神却仍带着不肯服输的倔强偏执'
+    return '【权力天平·你主导节奏】你在私密博弈中占据上风，能够拿捏当下互动节奏'
 
 
 def _collect_view_passive_auras(state, cast_names, location='', sub_location=None):
@@ -1423,9 +1460,6 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
     panels = (state or {}).get('panels', [])
     panel_map = _parse_panel_map(panels)
     buff_map, host_buffs, zone_buffs_raw, just_expired_buffs = _extract_state_buffs_v3(state)
-    micro_map = (state or {}).get('micro_states') if isinstance((state or {}).get('micro_states'), dict) else (
-        rr._current_micro(memory_text) if (memory_text and '【当前激活微状态】' in memory_text) else {}
-    )
     counters_map = (state or {}).get('counters') if isinstance((state or {}).get('counters'), dict) else (
         rr._counters(memory_text) if memory_text else {}
     )
@@ -1469,25 +1503,23 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         h_ref = int(hp.get('refractory', 0) or 0)
         h_vig = int(hp.get('vigor', 100) if hp.get('vigor') is not None else 100)
         h_edge = int(hp.get('edging_streak', 0) or 0)
-        h_fets = [f for f in (hp.get('fetishes') or []) if isinstance(f, str) and f.strip()]
         phys_parts = []
         if h_climax >= 100:
             phys_parts.append('宿主射精临界已满(一触即发，严禁代打擅自射精，须在段末交由玩家自主选择顺势释放或咬牙强忍)')
         elif h_climax >= 80:
-            edge_tag = f'，已连蓄{h_edge}轮' if h_edge >= 2 else ''
-            phys_parts.append(f'宿主临射边缘(小腹发紧克制控场{edge_tag}，严禁代打擅自射精)')
+            if h_edge >= 3:
+                phys_parts.append(f'宿主极限控场(临射边缘已连蓄{h_edge}轮，侵略张力极强且耐力承压，严禁代打擅自射精)')
+            else:
+                edge_tag = f'，已连蓄{h_edge}轮' if h_edge >= 2 else ''
+                phys_parts.append(f'宿主临射边缘(小腹发紧克制控场{edge_tag}，严禁代打擅自射精)')
         elif h_climax >= 40:
             phys_parts.append('宿主快感明显攀升(刺激累积中)')
-        if h_ref > 0:
-            phys_parts.append('宿主处于射后不应期(敏锐略缓、宜温存缓冲)')
-        if h_des >= 85 and h_edge >= 3 and h_climax < 80:
-            phys_parts.append(f'宿主极限控场(已连蓄{h_edge}轮，侵略张力极强且耐力承压，严禁代打擅自射精)')
-        elif h_des >= 85 and h_climax < 80:
-            phys_parts.append('宿主欲望蓄满临界(边缘控场，严禁代打擅自射精，须由玩家自主决断克制或释放)')
         elif h_des >= 60:
             phys_parts.append('宿主欲火灼烫(呼吸沉热、侵略感抬升)')
         elif h_des >= 30:
             phys_parts.append('宿主情欲渐起')
+        if h_ref > 0:
+            phys_parts.append('宿主处于射后不应期(敏锐略缓、宜温存缓冲)')
         if intl.get('scene_active') or h_vig < 80:
             if h_vig < 15:
                 phys_parts.append('亲密耐力见底(已失护底托举，体能透支动作略沉，宜稍作缓冲或温存收束)')
@@ -1497,8 +1529,6 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 phys_parts.append('亲密耐力偏低(体能消耗明显)')
             else:
                 phys_parts.append('亲密耐力充沛(护航中，日间体力锁底不中断)')
-        if h_fets:
-            phys_parts.append('显露癖好：' + '、'.join(h_fets[:4]))
         phys_clause = ('；' + '；'.join(phys_parts)) if phys_parts else ''
         extra = f'，积分{host.get("积分", "0")}，经验值{host.get("经验值", "0")}' if include_points else ''
         biz_base = _biz_sense_desc(biz, has_leverage_plus=has_lev_plus_sc)
@@ -1611,8 +1641,12 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
     location = (state or {}).get('location', '')
     priv_now = str(intl.get('privacy') or 'open_public')
     public_crowded = (priv_now == 'open_public') and (len(cast) >= 2 or '徐承邺' in cast)
+    stealth_flags_sc = ic.collect_stealth_buff_flags(
+        state, actor_buffs_map=buff_map, active_cast=cast,
+        location=cur_loc_brief, sub_location=cur_sub_brief,
+    )
 
-    def _heroine_tension_directive(name, tension_prof, last_shift_kind=''):
+    def _heroine_tension_directive(name, tension_prof, last_shift_kind='', blindspot_lv=0):
         """Translate dual-axis SES/SIS tension & dark-box resentment into concise character-faithful acting cues."""
         res = int((tension_prof or {}).get('resentment') or 0)
         quad = str((tension_prof or {}).get('quadrant') or 'neutral')
@@ -1622,6 +1656,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             return '【真实裂痕·委屈戒备】因先前越界或压迫仍存真实委屈与戒心，防备收紧且拒走半推半就，须先展现尊重与诚意方渐冰释'
         if quad == 'coy_tension' or last_shift_kind == 'coy_fluster':
             if public_crowded:
+                if blindspot_lv >= 1:
+                    return '【盲区掩护·同席暗涌】虽身处多人公开场合，但有视线/认知盲区遮掩旁人目光，适合桌下/死角隐秘拉扯，她表面强装镇定应答却耳热发颤'
                 return '【公开顾忌·压抑局促】心底虽有隐秘软意，但此刻身处多人公开场合顾忌旁人视线，遇明显肢体越界必先抽身挡驾，绝不可当众顺水迎合'
             if name == '沈知韫':
                 return '【表里拉扯】嘴上端着长辈体面低声轻斥或借正事岔开，耳尖泛红、呼吸发软却未真推开，显出默许试探的隐秘偏心'
@@ -1679,6 +1715,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             core_parts.append('近来对你态度比先前略微缓和了半分')
 
         char_buffs = buff_map.get(name, [])
+        adr_slot = (intl.get('adrenaline_window') or {}).get(name) if isinstance(intl.get('adrenaline_window'), dict) else {}
+        adr_turns = int((adr_slot or {}).get('turns') or 0)
+        adr_src = str((adr_slot or {}).get('source') or '')
+        pm_slot = (intl.get('public_mask') or {}).get(name) if isinstance(intl.get('public_mask'), dict) else {}
+        pm_turns = int((pm_slot or {}).get('turns') or 0)
+        ctrl_map_sc = intl.get('control') if isinstance(intl.get('control'), dict) else {}
+        ctrl_val = int(ctrl_map_sc.get(name, save_store.DEFAULT_HEROINE_CONTROL.get(name, -30)))
         tension_prof = {}
         if not remote:
             has_sens_sc = ic._sensual_buff_level(char_buffs, aroma_active=passive_aura_lv_map.get(name, 0)) >= 1
@@ -1692,24 +1735,37 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 privacy=priv_now,
                 has_buff=has_sens_sc,
                 resentment=resentment,
+                public_mask_active=(pm_turns > 0),
+                adrenaline_active=(adr_turns > 0),
+                control=ctrl_val,
             )
-            tension_dir = _heroine_tension_directive(name, tension_prof, shift_kind)
+            tension_dir = _heroine_tension_directive(
+                name, tension_prof, shift_kind,
+                blindspot_lv=int(stealth_flags_sc['blindspot_levels'].get(name, 0) or 0),
+            )
             if tension_dir:
                 core_parts.append(tension_dir)
+            pb_cue = _heroine_power_balance_cue(name, tension_prof['effective_control'], privacy=priv_now)
+            if pb_cue:
+                core_parts.append(pb_cue)
+            if adr_turns > 0:
+                src_lbl = save_store.ADRENALINE_SOURCE_LABELS.get(adr_src, '高压余波')
+                core_parts.append(f'【激发转移余波】刚经历{src_lbl}心跳与呼吸未平，此刻密闭独处或近距贴近极易将紧张错位放大为灼热悸动')
+            if pm_turns > 0 and priv_now != 'locked_private':
+                core_parts.append('【事后体面面具】方才/昨夜亲密失守后重回体面场合，她刻意端得比平时更冷淡规矩、回避直视，越装若无其事越易被暗喻或轻触戳破心虚')
 
         flags = []
-        pas_desc = _heroine_passive_desc(lv_num, remote=remote, char_name=name)
+        pas_desc = _heroine_passive_desc(lv_num, remote=remote, char_name=name, control=ctrl_val, dep=dep, privacy=priv_now)
         if pas_desc:
             flags.append(pas_desc)
         if (not remote) and lv_num >= 1:
-            micro_now = micro_map.get(name) if isinstance(micro_map.get(name), dict) else {}
             tr_raw = traces_map.get(name) if isinstance(traces_map.get(name), list) else []
             eye_cues = []
-            if micro_now.get('confusion_debt'):
+            if shift_kind == 'coy_fluster':
                 eye_cues.append('心绪失守余波(语调与逻辑刚乱半拍，追问最易露馅)')
-            if micro_now.get('residual_tension'):
+            if any(isinstance(t, dict) and str(t.get('kind') or '') in ('极敏余韵', '腿软潮红') for t in tr_raw):
                 eye_cues.append('余韵未平(身体仍留紧绷酥麻惯性，故作镇定一戳就破)')
-            if micro_now.get('momentary_ease'):
+            if aff_trend >= 1 and resentment < 30 and not eye_cues:
                 eye_cues.append('戒备微松(呼吸刚放软半分，顺势递话最易接纳)')
             if any(isinstance(t, dict) and t.get('kind') and not t.get('visible') for t in tr_raw):
                 eye_cues.append('身藏隐性留痕/余韵(面对目光下意识心虚躲闪)')
@@ -1758,6 +1814,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             somatic_lead.append('身下尚干爽未濡湿(严禁提前描写流淫水或湿透)')
         if (w_val >= 40 or desire >= 55) and shame >= 75:
             somatic_lead.append('【高羞耻生理背叛反差】嘴上与理智仍死守端庄，身下却已不受控地发烫濡湿、脚趾/指尖微颤，极度反差')
+        cues_for_h = [
+            save_store.HEROINE_BODY_CUE_INDEX[cid]['name']
+            for cid in ((intl.get('body_cues') or {}).get(name) or ())
+            if cid in save_store.HEROINE_BODY_CUE_INDEX
+        ]
+        if cues_for_h and not remote:
+            somatic_lead.append('已铭刻身体记忆锚点：' + '、'.join(f'【{cn}】' for cn in cues_for_h) + '（日常或暧昧中若被拨动，会触发瞒不住的条件反射生理微破绽）')
 
         h_skills_sc = set(mech.get('host_skills') or [])
         for sk_it in ((state or {}).get('host_skills') or []):
@@ -1827,12 +1890,18 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         att_state = str(att.get('state') or 'neat')
         att_outfit = str(att.get('outfit') or 'default')
         att_gifts = list(att.get('gifted_items') or [])
-        if att_state != 'neat' or att_outfit != 'default':
-            st_lbl = save_store.ATTIRE_LABELS.get(att_state, att_state)
-            outfit_part = f'穿搭={att_outfit}，' if att_outfit != 'default' else ''
-            flags.append(f'当前衣着：{outfit_part}{st_lbl}')
         eq_wd_list = ic.get_heroine_equipped_wardrobe_items(state, name) if not remote else []
-        if eq_wd_list:
+        if att_state == 'nude':
+            kept_acc = []
+            for eq_e in eq_wd_list:
+                if eq_e.get('state') == 'removed':
+                    continue
+                wi = eq_e['item']
+                sl_lbl = save_store.WARDROBE_SLOT_LABELS.get(eq_e['slot'], eq_e['slot'])
+                kept_acc.append(f"{sl_lbl}·{wi['name']}")
+            kept_part = f"（仅留穿戴：{'、'.join(kept_acc)}）" if kept_acc else ''
+            flags.append(f'【此刻真实穿着】：赤裸{kept_part}（严禁写回完整衣着）')
+        elif eq_wd_list:
             wd_outer, wd_under, wd_acc = [], [], []
             for eq_e in eq_wd_list:
                 wi = eq_e['item']
@@ -1858,9 +1927,24 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if wd_acc:
                 wd_groups.append('配饰鞋履[' + '、'.join(wd_acc) + ']')
             if wd_groups:
-                flags.append('【此刻真实穿着（覆盖默认档案对应部位，严禁写回旧默认衣着）】：' + '；'.join(wd_groups))
-        elif att_gifts:
-            flags.append(f'已获赠私密穿戴礼盒：{"、".join(att_gifts)}（居家/私密情境可自然换穿或作为试探引子）')
+                active_tr = ic.collect_equipped_wardrobe_traits(state, name)
+                tr_cues = []
+                if 'blindfold' in active_tr or 'hood_muffle' in active_tr:
+                    tr_cues.append('盲视听触倍增')
+                if 'open_crotch' in active_tr:
+                    tr_cues.append('隐秘开档无阻隔')
+                if 'collar_leash' in active_tr:
+                    tr_cues.append('颈环标记顺从压迫')
+                tr_suffix = f"（特性：{'/'.join(tr_cues)}）" if tr_cues else ''
+                state_prefix = f"{save_store.ATTIRE_LABELS.get(att_state, att_state)}｜" if att_state != 'neat' else ''
+                flags.append('【此刻真实穿着（覆盖默认档案对应部位，严禁写回旧默认衣着）】：' + state_prefix + '；'.join(wd_groups) + tr_suffix)
+        else:
+            if att_state != 'neat' or att_outfit != 'default':
+                st_lbl = save_store.ATTIRE_LABELS.get(att_state, att_state)
+                outfit_part = f'穿搭={att_outfit}，' if att_outfit != 'default' else ''
+                flags.append(f'当前衣着：{outfit_part}{st_lbl}')
+            if att_gifts:
+                flags.append(f'已获赠私密穿戴礼盒：{"、".join(att_gifts)}（居家/私密情境可自然换穿或作为试探引子）')
 
         tr_list = traces_map.get(name) if isinstance(traces_map.get(name), list) else []
         if tr_list:
@@ -1901,15 +1985,6 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             sig_lbl = save_store.BODY_ZONE_LABELS.get(sig_z, '')
             contrast = f'，{_HEROINE_SIGNATURE_CONTRAST[name]}' if name in _HEROINE_SIGNATURE_CONTRAST else ''
             somatic_lead.append(f'招牌敏感带={sig_lbl}(针对触碰更易破防升温{contrast})')
-
-        if not remote:
-            ms = micro_map.get(name) or {}
-            if ms.get('momentary_ease'):
-                flags.append('刚经历短暂缓和，神色戒备略松但底线仍在')
-            if ms.get('confusion_debt'):
-                flags.append('心底留有未说破的局促与自我辩解余波')
-            if ms.get('residual_tension'):
-                flags.append('刚经历高压接触，呼吸与肢体仍留余韵张力')
 
         if name == '苏婉青':
             if not (su_unlocked or aff > 85) and aff >= 75:
@@ -3217,6 +3292,17 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     delta['selection'] = selected
     delta['player_input'] = text
     delta['operation_context'] = operation_context
+
+    # Instant pre-detection: if player_input subtly triggers an unlocked heroine body_cue (off cooldown),
+    # inject a high-priority transient director note into user_delta (zero static prefix cost).
+    pre_cue_hits = ic.detect_body_cue_triggers(
+        text, '', intl_now.get('body_cues'), cast, cooldown_map=intl_now.get('body_cue_cooldown'),
+    )
+    if pre_cue_hits:
+        delta['body_cue_trigger'] = [
+            f"玩家本轮精准拨动了{h['heroine']}已铭刻的身体记忆锚点【{h['name']}】（触发词：{h['keyword']}），即便在日常谈事中也必须写出她无法克制的条件反射生理微破绽与零滤镜[T:{h['heroine']}]惊慌心声。"
+            for h in pre_cue_hits
+        ]
 
     raw_mind = (state or {}).get('npc_mind') if isinstance((state or {}).get('npc_mind'), dict) else {}
     cast_mind_view = {}
@@ -4705,7 +4791,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         **({'pregnancy_latent': latent_preg_s2} if latent_preg_s2 else {}),
         **({'breakout_status': breakout_status_s2} if breakout_status_s2 else {}),
         'panels': panels,
-        **({'task_whitelist_current': _extract_task_whitelist_values(panels), 'task_caps': task_caps_s2} if can_issue_task else {}),
+        **({'task_whitelist_current': _extract_task_whitelist_values(panels), 'task_caps': task_caps_s2, 'task_pacing_hint': '好感目标步进≥5（85+≥4）且优先轮换未饱和女主'} if can_issue_task else {}),
         **({'held_intel': held_intel} if held_intel else {}),
         'director_context': dir_ctx_dynamic,
         **({'prev_turn_brief': prev_turn_brief} if prev_turn_brief else {}),

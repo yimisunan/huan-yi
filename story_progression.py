@@ -327,8 +327,8 @@ PASSIVE_LEVELS = (
     {'level': 0, 'tag': 'Lv.0', 'name': '凡人体质', 'cost': 0, 'effect': '无被动增益；越界面临正常防御或反击'},
     {'level': 1, 'tag': 'Lv.1', 'name': '洞察之瞳', 'cost': 20, 'effect': '解锁该女主心声显影并可自由开关；捕捉动态破绽与隐性余韵；高羞耻(>70)暧昧试探破冰额外降羞-1；凝视镜显示破防战术雷达'},
     {'level': 2, 'tag': 'Lv.2', 'name': '认知欺诈滤镜', 'cost': 50, 'effect': 'C烈度越界好感惩罚减半（叠加封顶75%且保底-1）；目标潜意识优先替你的反常靠近脑补合理解释'},
-    {'level': 3, 'tag': 'Lv.3', 'name': '心防瓦解', 'cost': 90, 'effect': '解锁「嘴硬身软」剧情质变（轻触敏感处即泛热发软、不躲反迎，半私密暗触难生决绝抗拒）与专属试探筹码；湿润+25%/开发+20%/抗拒耗体×1.5/体倦<60活跃C降羞-1'},
-    {'level': 4, 'tag': 'Lv.4', 'name': '深渊支配', 'cost': 150, 'effect': '解锁终盘「支配服从指令权」（独处/私密场下达姿态、着装与亲密配合指令，她压下矜持低声顺从）与专属支配筹码；侵蚀×0.7/二轮穿透80%/私密礼免强拒/同频绝顶门槛65'},
+    {'level': 3, 'tag': 'Lv.3', 'name': '心防瓦解', 'cost': 90, 'effect': '解锁「嘴硬身软」剧情质变（轻触敏感处即泛热发软、不躲反迎，半私密暗触难生决绝抗拒）与专属试探筹码；湿润+20%/开发+15%/抗拒耗体×1.25/正向权力天平推进×1.35'},
+    {'level': 4, 'tag': 'Lv.4', 'name': '深渊支配', 'cost': 150, 'effect': '解锁终盘「支配服从指令权」（仅限锁门私密场且天平占优≥+15或堕落≥30时压下矜持低声顺从）与专属支配筹码；侵蚀×0.65/二轮穿透80%/私密礼免强拒/同频绝顶门槛65'},
 )
 
 HOST_SKILLS = (
@@ -761,6 +761,49 @@ def infer_buff_domain_and_scope(bname, bdesc, *, item_category='', item_blob='',
         scope = 'actor'
 
     return domain, scope
+
+
+def apply_impression_rewrite(state, who, calc_notes_out=None):
+    """Apply T4 覆水沙漏（印象改写）dark-box relief: lower resentment by 35 and clear latest negative impression."""
+    if not isinstance(state, dict) or who not in save_store.HEROINES:
+        return None
+    mind_box = state.setdefault('npc_mind', save_store.default_npc_mind())
+    mslot = mind_box.setdefault(
+        who,
+        {'mood': '', 'mood_ttl': 0, 'preoccupation': '', 'impressions': [], 'aff_delta_last': 0, 'resentment': 0, 'last_shift_kind': ''},
+    )
+    old_res = max(0, int(mslot.get('resentment') or 0))
+    new_res = max(0, old_res - 35)
+    mslot['resentment'] = new_res
+    if mslot.get('last_shift_kind') == 'true_friction':
+        mslot['last_shift_kind'] = ''
+    imps = list(mslot.get('impressions') or [])
+    neg_rx = re.compile(r'惊怒|抗拒|厌恶|崩溃|粗暴|强行|羞辱|反感|戒备|芥蒂|不快|狼狈|失态')
+    neg_idx = next(
+        (i for i in range(len(imps) - 1, -1, -1) if isinstance(imps[i], dict) and neg_rx.search(str(imps[i].get('text') or ''))),
+        None,
+    )
+    removed_imp = ''
+    if neg_idx is not None:
+        removed_imp = str(imps.pop(neg_idx).get('text') or '')
+        mslot['impressions'] = imps
+    elif imps:
+        removed_imp = str(imps.pop().get('text') or '')
+        mslot['impressions'] = imps
+    if isinstance(calc_notes_out, list):
+        calc_notes_out.append({
+            'scope': 'mind',
+            'target': who,
+            'text': f'{who} 覆水沙漏（印象改写）生效：心理裂痕大幅淡化（{old_res} → {new_res}），近期负面印象已重写',
+            'level': 'positive',
+        })
+    return {'old_resentment': old_res, 'new_resentment': new_res, 'removed_impression': removed_imp}
+
+
+def _apply_live_impression_rewrite_if_needed(state, who, blob, calc_notes_out=None):
+    if re.search(r'印象改写|记忆改写|覆水沙漏', str(blob or '')):
+        return apply_impression_rewrite(state, who, calc_notes_out=calc_notes_out)
+    return None
 
 
 def parse_buff_effect_v3(eff_str, *, item_category='', item_blob='', usage_mode='', target_hint=''):
@@ -2484,10 +2527,6 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     max_vig = 0
     for vm in re.finditer(r'^徐承邺_[^\n：:]+[：:]\s*警惕\s*(\d+)', memory_text or '', re.M):
         max_vig = max(max_vig, int(vm.group(1)))
-    try:
-        micro_map = rr._current_micro(memory_text or '')
-    except Exception:
-        micro_map = {}
     host_biz = 0
     bm = re.search(r'\[系统宿主\][^\n]*?商业嗅觉\s*(-?\d+)', memory_text or '')
     if bm:
@@ -2762,7 +2801,13 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
 
     p_tension = 0.0
     p_tension += min(0.24, (max_vig // 20) * 0.06)
-    if any((micro_map.get(n) or {}).get('residual_tension') or (micro_map.get(n) or {}).get('confusion_debt') for n in cast):
+    mind_dir = (state or {}).get('npc_mind') if isinstance((state or {}).get('npc_mind'), dict) else {}
+    traces_dir = intl_state.get('traces') if isinstance(intl_state.get('traces'), dict) else {}
+    if any(
+        str((mind_dir.get(n) or {}).get('last_shift_kind') or '') == 'coy_fluster'
+        or any(str((t or {}).get('kind') or '') in ('极敏余韵', '腿软潮红', '湿润水痕') for t in (traces_dir.get(n) or []))
+        for n in cast
+    ):
         p_tension += 0.08
     if location == '徐家主宅' and '苏婉青' in cast:
         su_st = char_stats.get('苏婉青') or {'aff': 40, 'sha': 99}
@@ -2784,18 +2829,24 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     # Inspect ready offstage clocks (3/4 soft omen or 4/4 hard landing)
     ready_clocks = []
     has_hard_clock = False
+    early_xcy_shadow = False
     for cid, meta in clocks_cfg.items():
         cst = dstate['offstage_clocks'].get(cid) or {'p': 0, 'ph': 0, 'so': False, 'cd': 0}
         if cst['cd'] > 0:
             continue
         max_seg = max(2, int(meta.get('max_segments', 4)))
         soft_at = max(1, min(max_seg - 1, int(meta.get('soft_at', max_seg - 1))))
+        is_early_xcy = (cid == 'CLK_XCY' and max_vig < 20 and '徐承邺' not in cast)
         if cst['p'] >= max_seg:
             has_hard_clock = True
-            ready_clocks.append((cid, meta, cst, 'hard', 3.0))
+            if is_early_xcy:
+                early_xcy_shadow = True
+            ready_clocks.append((cid, meta, cst, 'hard', 4.0 if is_early_xcy else 3.0))
         elif cst['p'] >= soft_at and not cst['so']:
-            ready_clocks.append((cid, meta, cst, 'soft', 1.2))
-    p_clock = 0.10 if has_hard_clock else (0.06 if ready_clocks else 0.0)
+            if is_early_xcy:
+                early_xcy_shadow = True
+            ready_clocks.append((cid, meta, cst, 'soft', 2.2 if is_early_xcy else 1.2))
+    p_clock = (0.14 if early_xcy_shadow else 0.10) if has_hard_clock else ((0.10 if early_xcy_shadow else 0.06) if ready_clocks else 0.0)
 
     if dstate['global_cooldown'] > 0:
         prob = 0.0
@@ -4546,11 +4597,13 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
                 'text': f"女主暗流升阶：{pair} → {save_store.INTER_HEROINE_LABELS.get(new_lv, str(new_lv))}",
             })
 
-    # 8. Unrelieved desire streak & newly activated micro-states
+    # 8. Unrelieved desire streak & dynamic tension windows (adrenaline_window / public_mask)
     cb = sb.get('counters') if isinstance(sb.get('counters'), dict) else {}
     ca = sa.get('counters') if isinstance(sa.get('counters'), dict) else {}
-    msb = sb.get('micro_states') if isinstance(sb.get('micro_states'), dict) else {}
-    msa = sa.get('micro_states') if isinstance(sa.get('micro_states'), dict) else {}
+    adr_b = ib.get('adrenaline_window') if isinstance(ib.get('adrenaline_window'), dict) else {}
+    adr_a = ia.get('adrenaline_window') if isinstance(ia.get('adrenaline_window'), dict) else {}
+    pm_b = ib.get('public_mask') if isinstance(ib.get('public_mask'), dict) else {}
+    pm_a = ia.get('public_mask') if isinstance(ia.get('public_mask'), dict) else {}
     for hname in save_store.HEROINES:
         uk = f'空耗_连续未纾解_{hname}'
         old_u = int(cb.get(uk, 0) or 0)
@@ -4561,18 +4614,68 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
                 'level': 'info',
                 'text': f'{hname} 欲求积压：{old_u} → {new_u} 段',
             })
-        old_ms = msb.get(hname) if isinstance(msb.get(hname), dict) else {}
-        new_ms = msa.get(hname) if isinstance(msa.get(hname), dict) else {}
-        lit = [
-            _MICRO_NOTE_LABELS[mk]
-            for mk in save_store.MICRO_STATES
-            if new_ms.get(mk) and not old_ms.get(mk)
-        ]
-        if lit:
+        oa = int((adr_b.get(hname) or {}).get('turns') or 0)
+        na = int((adr_a.get(hname) or {}).get('turns') or 0)
+        if na > oa and na > 0:
+            src_key = str((adr_a.get(hname) or {}).get('source') or '')
+            src_lbl = save_store.ADRENALINE_SOURCE_LABELS.get(src_key, '高压余波')
             notes.append({
-                'kind': 'micro_state',
+                'kind': 'adrenaline',
+                'level': 'positive',
+                'text': f'⚡ 激发转移：{hname} 刚经历{src_lbl}心跳未平（余波 {na} 轮）',
+            })
+        opm = int((pm_b.get(hname) or {}).get('turns') or 0)
+        npm = int((pm_a.get(hname) or {}).get('turns') or 0)
+        if npm > opm and npm > 0:
+            notes.append({
+                'kind': 'public_mask',
                 'level': 'info',
-                'text': f"{hname} 触发微状态：{'、'.join(lit)}",
+                'text': f'🧊 体面面具：{hname} 重回体面场合强撑端庄反差（{npm} 轮）',
+            })
+
+    # 9. Bidirectional power balance (control: -100..+100)
+    ctrl_b = ib.get('control') if isinstance(ib.get('control'), dict) else {}
+    ctrl_a = ia.get('control') if isinstance(ia.get('control'), dict) else {}
+    for hname in save_store.HEROINES:
+        def_c = save_store.DEFAULT_HEROINE_CONTROL.get(hname, -30)
+        oc = int(ctrl_b.get(hname, def_c) if ctrl_b.get(hname) is not None else def_c)
+        nc = int(ctrl_a.get(hname, def_c) if ctrl_a.get(hname) is not None else def_c)
+        if nc != oc:
+            extra_changes.append({
+                'target': hname,
+                'attribute': '权力天平',
+                'before': oc,
+                'after': nc,
+                'delta': nc - oc,
+            })
+            old_tier = save_store.control_tier_label(oc)
+            new_tier = save_store.control_tier_label(nc)
+            if old_tier != new_tier:
+                notes.append({
+                    'kind': 'power_balance',
+                    'level': 'milestone' if nc > oc else 'warn',
+                    'text': f'⚖️ 权力天平翻转：{hname} {old_tier} → {new_tier}（{nc:+d}）',
+                })
+
+    # 10. Heroine body-memory cues (unlocks & instant conditioned echoes)
+    cues_b = ib.get('body_cues') if isinstance(ib.get('body_cues'), dict) else {}
+    cues_a = ia.get('body_cues') if isinstance(ia.get('body_cues'), dict) else {}
+    for hname in save_store.HEROINES:
+        old_cs = set(cues_b.get(hname) or ())
+        for cid in (cues_a.get(hname) or ()):
+            if cid not in old_cs and cid in save_store.HEROINE_BODY_CUE_INDEX:
+                cname = save_store.HEROINE_BODY_CUE_INDEX[cid]['name']
+                notes.append({
+                    'kind': 'body_cue_unlock',
+                    'level': 'milestone',
+                    'text': f'✨ 铭刻身体记忆锚点：{hname}【{cname}】（日常对话提及即可触发生理回响）',
+                })
+    for hit in ((intimate_meta or {}).get('cue_triggered') or ()):
+        if isinstance(hit, dict) and hit.get('heroine') and hit.get('name'):
+            notes.append({
+                'kind': 'body_cue',
+                'level': 'positive',
+                'text': f"⚡ 身体记忆回响：{hit['heroine']}【{hit['name']}】条件反射触发（欲望+5 / 湿润+6 / 天平+3）",
             })
 
     return extra_changes, notes
@@ -4704,8 +4807,10 @@ def apply_staged(store,engine,stage,body,files,parsed):
                         else:
                             recipients = [op_target] if op_target in save_store.HEROINES else [c for c in present_actors if c in save_store.HEROINES]
                             if recipients:
+                                imp_blob = f"{pb['name']} {pb['desc']} {item_blob}"
                                 for who in recipients:
                                     engine.upsert_state_buff(st_op, 'actor', who, base_spec, clock=parsed['clock'])
+                                    _apply_live_impression_rewrite_if_needed(st_op, who, imp_blob, calc_notes_out=ev_calc_notes)
                                 op_dirty = True
                             else:
                                 # 独处使用不静默丢弃：降级挂载至宿主槽位
@@ -4742,9 +4847,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
         action=runtime['action_index']+1
         st_lc_pre,ly_lc_pre,_=save_store.load_bundle(stage)
         pre_mem=memory_path.read_text(encoding='utf-8')
-        auto_micro=derive_micro_state_changes(engine,events,value['conditions'],present_actors,pre_mem)
         lifecycle_body={'current_round':action,'memory_deltas':{'round_conditions':value['conditions']},
-                        'micro_state_changes':auto_micro,'counter_updates':{},'system_log':'',**copy.deepcopy(events)}
+                        'micro_state_changes':{},'counter_updates':{},'system_log':'',**copy.deepcopy(events)}
         derived,lifecycle,states,counts=rr._derive_lifecycle(engine,lifecycle_body,st_lc_pre,active_cast=present_actors)
         events={k:derived[k] for k in events};runtime['action_index']=action
         # 魅力精进(HOST_16)严格防刷冷却：每场景最多触发 1 次（切换地点或跨夜后重置）
@@ -4799,12 +4903,6 @@ def apply_staged(store,engine,stage,body,files,parsed):
             ev_calc_notes.extend(ev_meta['calc_notes'])
         coy_chars = (ev_meta or {}).get('coy_chars') or []
         auto_climax = (ev_meta or {}).get('auto_climax') or []
-        if auto_climax and isinstance(states, dict) and isinstance(lifecycle, dict):
-            lmicro = lifecycle.setdefault('micro', {})
-            for hname in auto_climax:
-                if hname in states:
-                    states[hname]['residual_tension'] = True
-                    lmicro.setdefault(hname, {})['residual_tension'] = {'observed_round': action, 'origin': 'activated'}
         lev_meta=(ev_meta or {}).get('leverage_meta') or {}
         if use_leverage and lev_meta.get('applied'):
             if existing_charges>0:
@@ -5160,6 +5258,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     save_store.save_bundle(stage,st_vi,ly_vi)
                 else:
                     leverage_triggered={'intel_id':'SHIELD','intel_name':'商业杠杆护盾','targets':sorted((events.get('vigilance_events') or {}).keys()),'remaining_charges':existing_charges}
+            vig_stealth_flags = engine.collect_stealth_buff_flags(
+                st_vig_now,
+                active_cast=active_cast,
+                location=player_loc_now,
+                sub_location=str(intl_vig.get('sub_location') or ''),
+            )
             rr._engine_call(
                 engine.process_vigilance_system,
                 events['vigilance_events'],
@@ -5183,6 +5287,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     hn: int((re.search(r'(\d+)', str(((st_vig_now.get('panels') or {}).get(hn) or {}).get('被动', '0'))) or [0, 0])[1])
                     for hn in save_store.HEROINES
                 },
+                stealth_cover_buff=vig_stealth_flags['max_stealth_level'],
+                calc_notes_out=ev_calc_notes,
             )
         if kind=='action':
             dir_mem=memory_path.read_text(encoding='utf-8')
@@ -5274,7 +5380,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 cooled_des=max(des_floor,cur_h_des-20)
                 if cooled_des!=cur_h_des:
                     ov_patch[hname]['欲望']=cooled_des
-            dep_coef=0.7 if cur_h_pas>=4 else 0.6
+            dep_coef=0.65 if cur_h_pas>=4 else 0.6
             shame_cap=min(35 if is_h_preg else 100,max(0,100-int(cur_h_dep*dep_coef)))
             if not ins_map.get(hname,False):
                 sta_gain=32 if secret_relief else 40
@@ -5353,6 +5459,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
     intimate_meta={'stealth_alert':False,'high_risk_devices':[]}
     if kind!='item':
         res_cfg=(config(store.root).get('resource') or {})
+        dir_roll_cat=str(((body.get('audit') or {}).get('director_roll') or {}).get('category') or '')
         intimate_meta=engine.advance_intimate_state(
             st_final,
             events,
@@ -5372,6 +5479,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             body_acts=resolved_body_acts,
             charm_gained_this_turn=charm_gained_now,
             physiology_map=engine.physiology_cycle_info((runtime.get('clock') or {}).get('day', 1)) if hasattr(engine, 'physiology_cycle_info') else None,
+            director_category=dir_roll_cat,
             calc_notes_out=ev_calc_notes,
         )
         if parsed['sleep']['kind']=='overnight' or moved_now:
@@ -6788,9 +6896,6 @@ def manage_keepsake(service, body):
                 ks['sealed'] = False
                 ks_list[idx] = ks
                 sealed_after = False
-            hp = intl.setdefault('host_phys', save_store.default_host_phys())
-            if hasattr(engine, 'derive_host_fetishes'):
-                hp['fetishes'] = engine.derive_host_fetishes(intl.get('body_dev'), ks_list)
             save_store.save_bundle(stage, st_obj, layers)
             receipt = _publish_deterministic_stage(service, guard, stage, {
                 'kind': 'keepsake_manage',
@@ -6847,7 +6952,7 @@ def upgrade_passive_skill(service,body):
             if cur_lv+1>=4:
                 cur_sh=engine._read_attr_value(memory,target,'羞耻')
                 cur_dp=engine._read_attr_value(memory,target,'堕落') or 0
-                new_cap=max(0,100-int(cur_dp*0.7))
+                new_cap=max(0,100-int(cur_dp*0.65))
                 if cur_sh is not None and cur_sh>new_cap:
                     target_patch['羞耻']=new_cap
                     shame_clamped={'before':cur_sh,'after':new_cap}

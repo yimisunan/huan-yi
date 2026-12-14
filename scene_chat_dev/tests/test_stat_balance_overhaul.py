@@ -223,7 +223,7 @@ class StatBalanceOverhaulTests(unittest.TestCase):
         )
         self.assertEqual(sh_cap['沈知韫'], 40)  # clamped to -10 (not -20+)
 
-        # 3. DS mid-band seepage (+2 at shame<55 & aff>70), visual floor +2 at shame>80, and Lv.3 DS_10 = -22 (not -30)
+        # 3. DS mid-band seepage (+2 at shame<55 & aff>70), visual floor +2 at shame>80, and Lv.3 DS_10 = -19 (x1.25)
         self._init_save(heroine_patch={
             '沈知韫': {'好感': 75, '羞耻': 50, '欲望': 10, '体力': 80, '被动': 3},
             '苏婉青': {'好感': 50, '羞耻': 90, '欲望': 0, '体力': 100, '被动': 0},
@@ -233,7 +233,7 @@ class StatBalanceOverhaulTests(unittest.TestCase):
             ic.MEMORY_FILE, active_cast=['沈知韫', '苏婉青'],
         )
         self.assertEqual(ds_res['沈知韫']['欲望'], 12)  # +2 mid-band seepage
-        self.assertEqual(ds_res['沈知韫']['体力'], 58)  # 80 - round(15*1.5)=22
+        self.assertEqual(ds_res['沈知韫']['体力'], 61)  # 80 - round(15*1.25)=19
         self.assertEqual(ds_res['苏婉青']['欲望'], 2)   # +2 visual floor at shame>80
 
     def test_05_registry_sync_and_prompt_budgets(self):
