@@ -1993,6 +1993,116 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertIn('transfer_gift_rule', spec_batch['user_context'])
         self.assertIn('gift_rejected', spec_batch['user_context']['transfer_gift_rule'])
 
+    def test_intimate_heroine_differentiation_cards_and_calm_isolation(self):
+        projection = {'text': '【L1】测试', 'current': None, 'index': [], 'transfers': {}, 'limits': {'round_chars': 600}}
+        # 1. Calm daily turn must NOT inject intimate_heroine_acting_card
+        calm_st = {
+            **self.state,
+            'cast': ['沈知韫'],
+            'intimate': {'scene_active': False, 'privacy': 'open_public', 'present_actors': ['沈知韫']},
+        }
+        calm_delta = json.loads(sc.build_user_delta(
+            ROOT, calm_st, projection, [], [], '坐下来聊聊今天安排', None,
+            None, None, None, {'clock': {'day': 1, 'time': '09:30'}, 'memory_round': 1, 'phase': 'ready'},
+            self.memory_text, include_full_anchor=False, mode='dual_stream_v2',
+        ))
+        self.assertNotIn('intimate_heroine_acting_card', calm_delta)
+
+        # 2. Each heroine gets a distinct stage-aware acting card + negative constraints + few-shot sample
+        expected_markers = {
+            '沈知韫': ('神坛跌落', '上位反噬', '严禁写成哭哭啼啼求饶'),
+            '苏婉青': ('外媚内怯', '偷情背德', '严禁写成高冷冷斥'),
+            '徐念薇': ('亵渎神明', '冰山自虐崩裂', '严禁写成娇滴滴撒娇献媚'),
+        }
+        cards_by_h = {}
+        for h, markers in expected_markers.items():
+            st_h = {
+                **self.state,
+                'cast': [h],
+                'panels': [
+                    '[系统宿主] 体力 100 | 积分 50 | 经验值 0 | 魅力 50 | 商业嗅觉 50',
+                    f'[{h}] 好感 80 | 羞耻 55 | 体力 90 | 欲望 65 | 堕落 20 | 怀孕 False',
+                ],
+                'intimate': {'scene_active': True, 'privacy': 'locked_private', 'present_actors': [h]},
+            }
+            d_h = json.loads(sc.build_user_delta(
+                ROOT, st_h, projection, [], [], '把她按在桌沿贴近深吻', None,
+                None, None, None, {'clock': {'day': 1, 'time': '22:10'}, 'memory_round': 2, 'phase': 'ready'},
+                self.memory_text, include_full_anchor=False, mode='dual_stream_v2',
+            ))
+            card = str(d_h.get('intimate_heroine_acting_card') or '')
+            self.assertTrue(card, f'Expected intimate_heroine_acting_card for {h}')
+            self.assertIn(f'《{h}·', card)
+            self.assertIn('当前阶段=stage2', card)
+            for mk in markers:
+                self.assertIn(mk, card)
+            # Must not bleed other heroines' cards into single-heroine scene
+            for other in expected_markers:
+                if other != h:
+                    self.assertNotIn(f'《{other}·', card)
+            # Dynamic intimate spark cue fires in Zone 2 even though daily _pick_rhythm_variation_cue returns ''
+            self.assertIn(f'【{h}高光切口', str(d_h.get('rhythm_cue') or ''))
+            cards_by_h[h] = card
+        self.assertEqual(len(set(cards_by_h.values())), 3)
+
+        # 3. Stage progression switches few-shot sample cleanly (stage1 vs stage3)
+        c_s1 = sc._build_intimate_heroine_acting_card(['沈知韫'], {'沈知韫': 'stage1'})
+        c_s3 = sc._build_intimate_heroine_acting_card(['沈知韫'], {'沈知韫': 'stage3'})
+        self.assertIn('当前阶段=stage1', c_s1)
+        self.assertIn('当前阶段=stage3', c_s3)
+        self.assertNotEqual(c_s1, c_s3)
+
+        # 4. Two heroines in same intimate scene inject explicit pairwise contrast rule
+        pair_card = sc._build_intimate_heroine_acting_card(['沈知韫', '徐念薇'], {'沈知韫': 'stage2', '徐念薇': 'stage2'})
+        self.assertIn('【同场双女主反差铁律】', pair_card)
+        self.assertIn('两代冷艳美人本质截然不同', pair_card)
+
+    def test_intimate_somatic_retag_spark_and_cliche_radar(self):
+        # 1. Identical high-arousal / high-shame / high-orgasm stats yield distinct heroine somatic briefs
+        briefs = {}
+        for h in ('沈知韫', '苏婉青', '徐念薇'):
+            st_h = {
+                **self.state,
+                'cast': [h],
+                'panels': [
+                    '[系统宿主] 体力 100 | 积分 50 | 经验值 0 | 魅力 50 | 商业嗅觉 50',
+                    f'[{h}] 好感 70 | 羞耻 82 | 体力 85 | 欲望 75 | 高潮 75 | 堕落 15 | 怀孕 False',
+                ],
+                'intimate': {'scene_active': True, 'privacy': 'locked_private', 'present_actors': [h], 'wetness': {h: 55}},
+            }
+            briefs[h] = sc.compile_state_qualitative_brief(st_h, memory_text='')
+        self.assertIn('掌舵人失控', briefs['沈知韫'])
+        self.assertIn('大嫂风情烧穿', briefs['苏婉青'])
+        self.assertIn('冰山孤傲撕裂', briefs['徐念薇'])
+        self.assertNotEqual(briefs['沈知韫'], briefs['苏婉青'])
+        self.assertNotEqual(briefs['苏婉青'], briefs['徐念薇'])
+
+        # 2. Per-heroine continuation retag differentiates voice timber while preserving climax/exhausted overrides
+        base_line = '[panting, breathy] 别碰那里！手拿开一点。'
+        self.assertIn('[clenched teeth, husky, breathless]', sc._ensure_intimate_sentence_retag(base_line, '沈知韫'))
+        self.assertIn('[moaning softly, breathy, whimpering]', sc._ensure_intimate_sentence_retag(base_line, '苏婉青'))
+        self.assertIn('[tight, breathless, shaky breath]', sc._ensure_intimate_sentence_retag(base_line, '徐念薇'))
+
+        # 3. Intimate spark roulette rotates across turns without repeating identical lens immediately
+        s0 = sc._pick_intimate_spark_cue([], ['苏婉青'], scene_turns=0)
+        s1 = sc._pick_intimate_spark_cue([{'id': 't1'}], ['苏婉青'], scene_turns=1)
+        self.assertTrue(s0.startswith('【苏婉青高光切口'))
+        self.assertTrue(s1.startswith('【苏婉青高光切口'))
+        self.assertNotEqual(s0, s1)
+
+        # 4. Intimate generic-cliché radar fires when 2 consecutive intimate turns repeat bland tropes
+        bland_bed_hist = [
+            {'id': 't1', 'messages': [
+                {'kind': 'action', 'speaker': '徐念薇', 'text': '她腿根发软，死咬下唇，脚趾无意识蜷紧，指尖微颤。'},
+            ]},
+            {'id': 't2', 'messages': [
+                {'kind': 'action', 'speaker': '徐念薇', 'text': '她再次双腿发软，咬紧下唇，脚趾蜷紧在床单上。'},
+            ]},
+        ]
+        radar_hint = sc.analyze_recent_prose_rhythm(bland_bed_hist, current_cast=['徐念薇'], intimate_active=True)
+        self.assertIn('近两幕床戏连续复读通用套词', radar_hint)
+        self.assertIn('徐念薇', radar_hint)
+
 
 if __name__ == '__main__':
     unittest.main()

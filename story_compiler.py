@@ -175,6 +175,210 @@ _HEROINE_SIGNATURE_CONTRAST = {
     '苏婉青': '温婉大嫂越顾忌名分强撑微笑，丰盈胸乳被隔衣轻蹭或托揉时越快发烫漏喘、软进怀里',
     '徐念薇': '清冷画手越嘴硬拒人，修长冷白指节与腕骨被摩挲时越瞬间失力泛红、嘴上冷斥手却抽不回',
 }
+
+# Dynamic Zone-2-only intimate acting blueprints (zero Zone 0 / calm Zone 1 KV impact)
+_HEROINE_INTIMATE_PROFILES = {
+    '沈知韫': {
+        'archetype': '神坛跌落 × 上位反噬（40岁铁腕掌舵人/生母）',
+        'power_posture': '高位博弈、争抢主导：哪怕身处下位喘得嗓子发哑仍在冷声发号施令或咬牙反呛，绝不做逆来顺受的木偶；防线彻底碎裂时表现为反客为主死死箍住你腰身不准退的熟女病态独占',
+        'somatic_tells': '乌发散贴冷白脖颈、指尖死掐你肩背/后颈留下红痕、超薄黑丝长腿本能盘绞腰际或细跟/足尖抵胸推拒又泄力滑落、下巴微扬强压喉间低哑鼻音',
+        'voice_and_thought': '床话短促带命令与冷嘲反问，破防后转低哑沙哑失控低唤；[T:] 为掌舵人威严寸裂的冷厉自嘲与滚烫母兽独占',
+        'forbidden': '严禁写成哭哭啼啼求饶的软糯小媳妇，严禁喊「轻一点嘛/人家受不了了」等娇嗔腔',
+        'retag': '[clenched teeth, husky, breathless]',
+        'stage_samples': {
+            'stage1': (
+                '[A:沈知韫] 她被你按在桌沿动弹不得，乌发散开一缕贴在冷白脖颈上，非但没软着躲开，反而反手死死扣住你手腕、黑丝脚尖绷直抵在你小腹上发狠外推，指尖却把你袖口掐出了褶。\n'
+                '[T:沈知韫] 胆子真是肥了，连亲妈都敢这么按着揉……腿根怎么不受控发烫了，不行，绝不能让他看出我呼吸已经乱了。\n'
+                '[D:沈知韫] [clenched teeth, husky, breathless] 嗯、唔……手松开！[panting low, forced cold] 徐志北，你把那点小心思收一收——哈啊，别以为按住我就能骑到妈头上来。'
+            ),
+            'stage2': (
+                '[A:沈知韫] 你的掌心骤然收紧狠揉她臀肉往怀里按，她下巴微扬强撑着不肯闭眼，指甲却猛地掐进你后肩留下一排红印，超薄黑丝包裹的小腿在半空绷直又无力垂落。\n'
+                '[T:沈知韫] 疯了……他那根硬烫的东西隔着布料抵得我小腹直发麻，明明该一巴掌扇醒他，我的手怎么只会死抠着他肩膀不放……\n'
+                '[D:沈知韫] [clenched teeth, husky, breathless] 哈啊……力气就这点？[gasp] 抬起头看着妈——[panting low, husky] 既然敢做到这一步，嗯……就别缩手缩脚的。'
+            ),
+            'stage3': (
+                '[A:沈知韫] 被整根顶到最深处那一下，平日高不可攀的董事长彻底卸了铠甲，修长黑丝长腿死死盘绞住你的精腰不准你抽离半寸，滚烫红唇贴着你耳骨咬出细碎沙哑的喘息。\n'
+                '[T:沈知韫] 什么董事长、什么亲妈体面全被他操碎了……往死里顶吧，反正这辈子他只准这么压着我一个人发疯。\n'
+                '[D:沈知韫] [panting heavily, husky, breathless] 嗯啊……志北、别退——[moaning low, husky] 往里顶，再深一点……哈啊，操死妈算了，你眼里以后只准看我一个……'
+            ),
+        },
+    },
+    '苏婉青': {
+        'archetype': '外媚内怯 × 偷情背德 × 软媚浪荡觉醒（24岁36D娇媚少妇/大嫂）',
+        'power_posture': '诱敌深入、软媚迎合：日常晃着36D风情游刃有余，真被粗暴按住揉奶狠顶时风情面具瞬间烧穿变眼尾泛泪的纸老虎；对「大嫂名分/承邺来电」背德刺激最敏感，一边泪眼软求一边身体最诚实主动迎合讨欢',
+        'somatic_tells': '雪白沉甸的36D奶子随撞击剧烈晃颤变形、细肩带滑落勒出粉痕、锁骨到胸口大片洇粉、水汽最快泛滥腿根发黏、软腰自发微挪角度吃得更深、眼尾泛水雾埋进你颈窝',
+        'voice_and_thought': '床话尾音软糯湿滑，夹杂偷情羞耻与浪荡讨好；[T:] 交织背德惊慌、肉体贪欢与「彻底绑住他摆脱徐承邺」的清醒沉沦',
+        'forbidden': '严禁写成高冷冷斥或咬死不吭声的冰山，严禁丢掉丰盈水汽与主动讨好迎合感',
+        'retag': '[moaning softly, breathy, whimpering]',
+        'stage_samples': {
+            'stage1': (
+                '[A:苏婉青] 你的大掌刚罩住她隔着碎花睡裙的饱满36D狠狠揉了一把，她刚才那副游刃有余的娇媚笑意瞬间烧穿，肩带滑到臂弯、胸口雪白皮肉一下子洇开大片绯红，推在你胸口的小手软绵绵的毫无力道。\n'
+                '[T:苏婉青] 完、完了……原本只是想逗他多留一会儿，他怎么真敢下手揉得这么重，奶头隔着布料都被他捏硬了，腿根怎么一下就湿热起来……\n'
+                '[D:苏婉青] [flustered, breathy, whimpering] 呀、唔……小叔、你手别那么重嘛……[panting softly, breathy] 万一叫人看见……哈啊，嫂子真要没脸见人了……'
+            ),
+            'stage2': (
+                '[A:苏婉青] 茶几上徐承邺的手机屏刚亮了一瞬，你偏偏在这拍狠狠顶进她湿透的小穴，她惊得浑身一颤、饱满双乳剧烈晃荡，眼尾瞬间泛起水雾，细腰却诚实地往你胯下塌软贴紧。\n'
+                '[T:苏婉青] 承邺还在发消息呢，他的亲弟弟就在这儿把我的骚逼顶得直冒水……好丢人可又好舒服，反正承邺根本赢不了，不如就这么被志北彻底占透算了……\n'
+                '[D:苏婉青] [moaning softly, breathy, whimpering] 嗯啊……手机还亮着呢，轻、[gasp] 轻一点嘛……[panting, soft whimper] 别顶那么深，哈啊……嫂子底下全湿透了……'
+            ),
+            'stage3': (
+                '[A:苏婉青] 她彻底抛开大房少奶奶的矜持，主动跪起身挺起两团雪白晃眼的36D大奶往你掌心里蹭，水汪汪的桃花眼仰望着你，软腰扭着自己往你粗烫鸡巴上套弄迎合。\n'
+                '[T:苏婉青] 管他什么徐家大嫂，承邺那点本事连志北一根手指头都比不上……只要把他伺候爽了，往后这屋里屋外谁还敢轻看我。\n'
+                '[D:苏婉青] [moaning softly, panting heavily, breathy] 哈啊……志北、比承邺厉害多了……[panting, soft whimper] 再重一点揉嫂子奶子，嗯啊……狠狠操进去，把嫂子彻底操成你的人嘛……'
+            ),
+        },
+    },
+    '徐念薇': {
+        'archetype': '亵渎神明 × 冰山自虐崩裂（23岁清冷美院画家/二姐）',
+        'power_posture': '针锋抗衡、拒绝驯服：绝不闭眼装死或撒娇求饶，红着眼眶强睁黑眸用画家之眼直盯你拆穿欲望、冷言反呛，宁可死咬下唇或你肩头借痛感对抗快感；冰山被顶碎时落下一滴清醒绝望的热泪并带刺反咬拉你共沉沦',
+        'somatic_tells': '冷白如画纸的肌肤极易留刺眼红痕与指印（极强色差冲击）、死咬下唇或你肩头尝出血锈味、修长冰凉十指痉挛抓皱床单或反攥你手腕、修长小腿绷直发颤、黑眸失焦仍直锁你视线',
+        'voice_and_thought': '床话干净冷削带刺、字字戳破虚伪，绝不示弱讨好；[T:] 为画家式冷锐感官解剖、高傲被亵渎的痛爽痉挛与偏执占有',
+        'forbidden': '严禁写成娇滴滴撒娇献媚或上位发号施令霸总，严禁闭眼装死或用甜腻叠词软求',
+        'retag': '[tight, breathless, shaky breath]',
+        'stage_samples': {
+            'stage1': (
+                '[A:徐念薇] 你反手将她修长冷白的双腕按死在画桌边缘，冷白皮肤瞬间被你的指腹攥出几道刺眼绯红；她非但没偏头躲开，黑眸红着眼尾死死锁住你的脸，下唇咬得泛白硬生生咽回喉间抽气。\n'
+                '[T:徐念薇] 装了这么多年老实人，眼神终于藏不住这股下流劲了……他掌心怎么烫成这样，手腕一被扣紧整条小臂都在发麻，绝不能在他面前露怯。\n'
+                '[D:徐念薇] [tight, breathless, holding back moan] 嘶、唔……装了这么多年乖弟弟，[shaky breath, biting] 原来私底下就这副德行？[panting, stubborn, breathless] 手拿开，哈啊……我没准你碰我。'
+            ),
+            'stage2': (
+                '[A:徐念薇] 你的指节顶开她冷白腿根探进湿热嫩逼搅弄时，她整条脊背骤然弓起，纤长微凉的十指死死揪皱身下画布，一口狠狠咬在你肩头渗出一点铁锈味，借痛感硬撑着不肯闭眼求饶。\n'
+                '[T:徐念薇] 脏死了……我的小穴怎么会发出这么下流的水声，连脚趾都绷直发抖，可他盯着我看的眼神像要把我从里到外拆开画一遍……真该死，根本停不下来。\n'
+                '[D:徐念薇] [tight, breathless, shaky breath] 唔……别用那种眼神看我——[gasp] 嘶、你故意的……[panting, stubborn, breathless] 别停在那里磨，哈啊……有本事就别装好人。'
+            ),
+            'stage3': (
+                '[A:徐念薇] 连续狠顶撞碎最后一道清高防线，冷白锁骨与腰侧遍布刺眼指痕，这位从不肯低头的画手眼尾骤然滚下一滴清醒又绝望的热泪，却反手死攥住你后颈衣领把你拽下来逼着对视。\n'
+                '[T:徐念薇] 彻底毁了……这座冰山被他亲手捅碎染满脏东西，连哭都止不住。既然把我拖进泥里了，他这辈子都别想再干净抽身去碰别人。\n'
+                '[D:徐念薇] [crying softly, tight, breathless] 嗯啊……你把我弄成这样，[panting, stubborn, voice cracking] 满意了没有……[shaky breath, intense] 不准停，哈啊……也不准以后再看别人，听见没有……'
+            ),
+        },
+    },
+}
+
+_HEROINE_PAIR_INTIMATE_CONTRAST = {
+    ('沈知韫', '苏婉青'): '同框双女主极致反差：沈知韫死扛掌舵威仪、咬牙低哑压喘绝不软求；苏婉青水汽泛滥、36D晃颤眼尾泛泪软声迎合还心虚偷瞥婆婆神色——严禁把婆媳二人写成同款反应。',
+    ('沈知韫', '徐念薇'): '同框双女主极致反差：两代冷艳美人本质截然不同——沈知韫是40岁上位权贵争抢主导与低哑命令反噬，徐念薇是23岁冷白画家死盯冷嘲、咬肩忍痛自虐抗衡——严禁写成同款冷脸。',
+    ('苏婉青', '徐念薇'): '同框双女主极致反差：苏婉青丰盈软媚、一触即湿、泪眼娇吟主动讨欢；徐念薇冷白孤傲、红痕刺眼、咬唇倔颤冷声呛人绝不讨好——严禁情绪与床话串味。',
+}
+
+_HEROINE_INTIMATE_SPARK_LENSES = {
+    '沈知韫': (
+        '【沈知韫高光切口·上位反噬】让她即使在身下喘得发哑也突然反手扣腕、扯领带或冷声发号施令争抢节奏，再写你加力把她重新按回失控边缘的权力反转张力。',
+        '【沈知韫高光切口·黑丝玉足与掌权仪态反差】将镜头钉在超薄黑丝包裹的足弓/脚踝、半挂细跟鞋尖抵胸推拒又彻底泄力滑落，与她平日冷艳执棋的威仪撞出窒息反差。',
+        '【沈知韫高光切口·掐肩留痕与咬牙破防】写她越接近失神越死扛不求饶，指甲掐进你肩背留痕、喉间闷压低哑鼻音，直到你骤停悬停或一句贴耳逼问瞬间扯裂她最后的端持。',
+        '【沈知韫高光切口·熟女病态独占】借近距交缠写出她卸下守墓人铠甲后的偏执母兽本能——长腿盘绞不准你退、嗓音沙哑逼你看着她，只准她一人独占你的失控。',
+    ),
+    '苏婉青': (
+        '【苏婉青高光切口·外媚内怯瞬间烧穿】先让她用娇柔眼波或36D曲线半开玩笑似地撩拨，下一拍你粗暴按住狠揉深顶，写她风情面具瞬间烧穿变眼尾泛水雾的纸老虎。',
+        '【苏婉青高光切口·偷情背德感爆燃】借手机微亮/门外细响/「大嫂」「小叔」称呼刺激她最敏感的神经，写她一边惊慌软求压喘、一边身下反而更滚烫湿滑的极致背德反差。',
+        '【苏婉青高光切口·36D视觉与软腰迎合暴击】聚焦滑落肩带、雪白饱满胸乳在掌下揉挤晃颤与锁骨大片洇粉，嘴上说受不了、软腰却最诚实自己挪角度吃得更深。',
+        '【苏婉青高光切口·浪荡讨好与清醒沉沦】写出她被彻底点燃后的主动献媚——主动挺胸黏缠、尾音软糯吐出羞人浪语，同时在[T:]里闪过一句抓住你彻底甩开徐承邺的清醒暗算。',
+    ),
+    '徐念薇': (
+        '【徐念薇高光切口·冷白玉肌刺眼红痕】用画家对色彩的敏锐放大冷白皮肉被你揉捏攥出刺眼红印与湿滑汗光的视觉冲击，写出把高岭之花染脏亵渎的强烈禁忌快感。',
+        '【徐念薇高光切口·画家之眼死盯冷嘲】严禁她闭眼逃避！写她眼眶通红、呼吸发乱却仍强睁黑眸死盯你脸上欲望，一句带刺冷嘲戳破你伪装，反把你激出更狠的侵略欲。',
+        '【徐念薇高光切口·咬肩自虐对抗快感】写她不肯像常人那样软声讨饶，而是死咬自己下唇或你肩头尝出血锈味借痛保清醒，纤长冷白十指抓皱床单发抖，把隐忍拉到崩断临界。',
+        '【徐念薇高光切口·冰山碎裂清醒热泪】写清高防线被骤然狠顶击穿的瞬间——眼尾滚落一滴清醒又绝望的热泪，嘴上仍不服输却反攥住你衣领发出带刺偏执占有宣言。',
+    ),
+}
+
+_HEROINE_SOMATIC_ESCALATION = {
+    '沈知韫': {
+        'shame_betrayal': '【高羞耻生理背叛反差·掌舵人失控】嘴上与眼神仍死撑严母与董事长威严冷斥，身下却已不受控发烫濡湿、黑丝足弓骤绷指甲掐紧，上位面具与肉体诚实剧烈撕裂',
+        'desire_85': '欲火烧穿冷傲外壳(脖颈洇红、低哑压喘难掩滚烫侵略感，哪怕身处下位仍本能想反客为主锁住你)',
+        'desire_70': '情潮翻涌难压(成熟熟女的温热体息混着急促低喘，指尖发紧却仍咬牙强撑掌权者体面)',
+        'desire_50': '欲火明显升温(冷白脖颈与黑丝足踝发烫，声线沉哑紧绷，平日从容的威仪已出现裂口)',
+        'orgasm_85': '濒临生理绝顶(高潮累积{orgasm}%，掌舵人最后的理性即将被顶碎，长腿痉挛绷紧、喉间压不住沙哑低叫)',
+        'orgasm_70': '临近生理峰值(高潮累积{orgasm}%，指甲死掐进你肩背、咬牙冷嘲已被喘息撞碎成断续低哑命令)',
+        'orgasm_35': '快感持续叠高(高潮进度{orgasm}%，腰臀紧绷发烫、咽喉压出低沉闷哼却死不肯先松口示弱)',
+        'orgasm_15': '快感在敏感带与小腹攒聚(高潮进度{orgasm}%，黑丝足弓微绷、呼吸沉乱半拍，冷艳眼尾透出隐忍躁意)',
+    },
+    '苏婉青': {
+        'shame_betrayal': '【高羞耻生理背叛反差·大嫂风情烧穿】表面还顾忌大房礼数柔声推辞，身下早已水汽泛滥浸湿布料、36D胸口大片晕粉、眼尾泛水雾软腰无力反迎',
+        'desire_85': '欲火彻底泛滥(浑身滚烫软成一滩水、眼尾湿红发颤，丰盈身段本能贴蹭迎合、软糯尾音满是渴求)',
+        'desire_70': '情潮灼烧发软(锁骨到36D深沟洇满绯红，呼吸湿热软糯，背德羞耻反把她烘得愈发敏感贪欢)',
+        'desire_50': '欲火明显升温(风情面具已发虚烧穿，指尖发软、腿根泛热，软声推拒里藏不住娇媚漏喘)',
+        'orgasm_85': '濒临生理绝顶(高潮累积{orgasm}%，眼泪在眼眶打转、饱满双乳剧烈颤晃，软腰痉挛着快哭着求你狠狠顶到底)',
+        'orgasm_70': '临近生理峰值(高潮累积{orgasm}%，软湿哭喘收不住、自己忍不住调整软腰角度迎着深顶)',
+        'orgasm_35': '快感持续叠高(高潮进度{orgasm}%，湿滑水声渐重、每揉一下胸乳都惹出软糯发颤的娇吟)',
+        'orgasm_15': '快感在小腹与胸口泛开(高潮进度{orgasm}%，锁骨泛粉、呼吸湿软微乱，推拒的手早已绵软无力)',
+    },
+    '徐念薇': {
+        'shame_betrayal': '【高羞耻生理背叛反差·冰山孤傲撕裂】黑眸红着眼尾冷嘲抗衡绝不软求，冷白肌肤却泛出刺眼潮红、身下发烫濡湿、宁肯咬唇借痛也不肯承认失控',
+        'desire_85': '欲火焚穿冰壳(冷白玉肌泛满刺眼绯红与细汗，死咬唇齿仍压不住剧烈颤栗，眼神失焦却死锁你不放)',
+        'desire_70': '情潮剧烈反噬(高傲理性与肉体背叛天人交战，修长十指痉挛抓皱床单，抽气发颤却句句带刺不认输)',
+        'desire_50': '欲火明显升温(冷白腕骨与耳尖透红发烫，呼吸发紧发脆，话锋越冷越掩不住细微颤音)',
+        'orgasm_85': '濒临生理绝顶(高潮累积{orgasm}%，冰山防线濒临彻底炸裂，眼尾泛起清醒绝望的泪光、咬肩反攥的手剧烈发抖)',
+        'orgasm_70': '临近生理峰值(高潮累积{orgasm}%，脊背弓紧、紧绷抽气几近破音，死盯着你的黑眸彻底失焦发红)',
+        'orgasm_35': '快感持续叠高(高潮进度{orgasm}%，冷白小腿绷直发抖，牙关咬紧仍漏出脆哑颤气)',
+        'orgasm_15': '快感在腕骨与小腹窜起(高潮进度{orgasm}%，指节泛白收紧、呼吸骤短一拍，冷傲神色出现细碎裂纹)',
+    },
+}
+
+
+def _heroine_somatic_escalation(name, kind, orgasm=0):
+    tbl = _HEROINE_SOMATIC_ESCALATION.get(name) or {}
+    tmpl = tbl.get(kind)
+    if tmpl:
+        return tmpl.format(orgasm=orgasm)
+    fallbacks = {
+        'shame_betrayal': '【高羞耻生理背叛反差】嘴上与理智仍死守端庄，身下却已不受控地发烫濡湿，极度反差',
+        'desire_85': '欲望处于高位滞留(全身发烫紧绷、呼吸与克制极难维持)',
+        'desire_70': '情潮灼烧难耐(呼吸紊乱、嗓音易颤漏喘，体面自持摇摇欲坠)',
+        'desire_50': '欲火明显升温(体温发烫、声息紧绷难再维持平日冷静语调)',
+        'orgasm_85': f'濒临生理绝顶(高潮累积{orgasm}%，全身痉挛发颤、随时在加码刺激下崩泄)',
+        'orgasm_70': f'临近生理峰值(高潮累积{orgasm}%，呼吸失控、声线发抖难以端住体面)',
+        'orgasm_35': f'生理快感持续叠高(高潮进度{orgasm}%，肢体微颤、喉间压不住轻吟)',
+        'orgasm_15': f'快感已在敏感带与小腹攒聚发麻(高潮进度{orgasm}%，须写出呼吸打乱等递进反应)',
+    }
+    return fallbacks.get(kind, '')
+
+
+def _build_intimate_heroine_acting_card(heroines_here, char_stage_map=None):
+    """Build concise, high-impact Zone 2 per-heroine intimate acting card (only present heroines x active stage)."""
+    stage_map = char_stage_map if isinstance(char_stage_map, dict) else {}
+    cards = []
+    present_h = [h for h in (heroines_here or ()) if h in _HEROINE_INTIMATE_PROFILES]
+    if not present_h:
+        return ''
+    for h in present_h[:2]:
+        prof = _HEROINE_INTIMATE_PROFILES[h]
+        st_key = stage_map.get(h, 'stage1')
+        if st_key not in ('stage1', 'stage2', 'stage3'):
+            st_key = 'stage1'
+        sample = prof['stage_samples'][st_key]
+        cards.append(
+            f'《{h}·{prof["archetype"]}｜当前阶段={st_key}》\n'
+            f'- 权力姿态：{prof["power_posture"]}\n'
+            f'- 专属躯体暗语：{prof["somatic_tells"]}\n'
+            f'- 床话与[T:]风味：{prof["voice_and_thought"]}\n'
+            f'- 严禁串味禁区：{prof["forbidden"]}\n'
+            f'- 语感节奏微标本（仅学张力与腔调，禁照抄情节台词）：\n{sample}'
+        )
+    pair_note = ''
+    if len(present_h) >= 2:
+        pair_key = tuple(sorted(present_h[:2]))
+        for pk, ptxt in _HEROINE_PAIR_INTIMATE_CONTRAST.items():
+            if set(pk) == set(pair_key):
+                pair_note = '\n【同场双女主反差铁律】' + ptxt
+                break
+    return (
+        '【本幕在场女主专属床戏演出卡（最高优先级·禁止换皮趋同）】\n'
+        + '\n\n'.join(cards)
+        + pair_note
+    )
+
+
+def _pick_intimate_spark_cue(history, heroines_here, *, scene_turns=0):
+    """Deterministically rotate heroine-specific high-voltage intimate lenses so multi-turn bed scenes never go bland."""
+    present_h = [h for h in (heroines_here or ()) if h in _HEROINE_INTIMATE_SPARK_LENSES]
+    if not present_h:
+        return ''
+    valid_hist = [t for t in (history or ()) if isinstance(t, dict)]
+    seed = len(valid_hist) + int(scene_turns or 0)
+    target_h = present_h[seed % len(present_h)]
+    lenses = _HEROINE_INTIMATE_SPARK_LENSES[target_h]
+    return lenses[seed % len(lenses)]
 _BODY_ZONE_DAILY_TELLS = {
     'oral': {
         2: '说话凑近或视线落在她唇瓣时，她唇角微不可察轻颤、下意识抿唇吞咽',
@@ -1813,7 +2017,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         elif intl.get('scene_active'):
             somatic_lead.append('身下尚干爽未濡湿(严禁提前描写流淫水或湿透)')
         if (w_val >= 40 or desire >= 55) and shame >= 75:
-            somatic_lead.append('【高羞耻生理背叛反差】嘴上与理智仍死守端庄，身下却已不受控地发烫濡湿、脚趾/指尖微颤，极度反差')
+            somatic_lead.append(_heroine_somatic_escalation(name, 'shame_betrayal'))
         cues_for_h = [
             save_store.HEROINE_BODY_CUE_INDEX[cid]['name']
             for cid in ((intl.get('body_cues') or {}).get(name) or ())
@@ -1849,24 +2053,24 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 flags.append('【暗线风声掩护护航】当前处于隔墙/高危或有耳目环境：若玩家借位暗触或遭遇敲门脚步，你须配合写出他以极自然动作与控声遮掩化险为夷的偷欢张力，不因轻微动静直接中断')
 
         if desire >= 85:
-            somatic_lead.append('欲望处于高位滞留(全身发烫紧绷、呼吸与克制极难维持)')
+            somatic_lead.append(_heroine_somatic_escalation(name, 'desire_85'))
         elif desire >= 70:
-            somatic_lead.append('情潮灼烧难耐(呼吸紊乱、嗓音易颤漏喘，体面自持摇摇欲坠)')
+            somatic_lead.append(_heroine_somatic_escalation(name, 'desire_70'))
         elif desire >= 50:
-            somatic_lead.append('欲火明显升温(体温发烫、敏感带与腿根发软，声息紧绷难再维持平日冷静语调)')
+            somatic_lead.append(_heroine_somatic_escalation(name, 'desire_50'))
         elif desire >= 30:
             somatic_lead.append('情欲已起微澜(肢体与声息敏锐度抬升)')
         elif desire >= 15:
             flags.append('隐约泛起燥意(对靠近与触碰已生微妙感知)')
 
         if orgasm >= 85:
-            somatic_lead.append(f'濒临生理绝顶(高潮累积{orgasm}%，全身痉挛发颤、随时在加码刺激下崩泄)')
+            somatic_lead.append(_heroine_somatic_escalation(name, 'orgasm_85', orgasm=orgasm))
         elif orgasm >= 70:
-            somatic_lead.append(f'临近生理峰值(高潮累积{orgasm}%，呼吸失控、声线发抖难以端住体面)')
+            somatic_lead.append(_heroine_somatic_escalation(name, 'orgasm_70', orgasm=orgasm))
         elif orgasm >= 35:
-            somatic_lead.append(f'生理快感持续叠高(高潮进度{orgasm}%，腿根发软微颤、喉间压不住轻吟)')
+            somatic_lead.append(_heroine_somatic_escalation(name, 'orgasm_35', orgasm=orgasm))
         elif orgasm >= 15:
-            somatic_lead.append(f'快感已在敏感带与小腹攒聚发麻(高潮进度{orgasm}%，须写出呼吸打乱、脚趾或指尖无意识蜷紧等递进反应)')
+            somatic_lead.append(_heroine_somatic_escalation(name, 'orgasm_15', orgasm=orgasm))
         s_org = int(sess_orgasms.get(name, 0) or 0)
         if s_org >= 1:
             somatic_lead.append(f'本场已达高潮{s_org}次(余韵敏锐且耐受下降)')
@@ -2871,6 +3075,34 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
                 '近两幕[N]/[T:徐志北]连续写了恋母执念/旧怨念头，本幕请留白收敛、专注眼下真实触感与自然对话，严禁每幕打卡式复读「十二年冷落/撕面具/独占」套话。'
             )
 
+    # 14. Intimate generic-cliché homogenization radar (catches bland copy-paste bed tropes across 2 consecutive turns)
+    if intimate_active and len(last2) >= 2:
+        _intimate_cliche_clusters = (
+            ('腿根发软/发颤', re.compile(r'腿根(?:发软|一软|发颤|微颤)|双腿发软')),
+            ('脚趾蜷紧', re.compile(r'脚趾(?:无意识)?(?:蜷紧|猛蜷|蜷缩|死死蜷)')),
+            ('咬紧下唇', re.compile(r'咬(?:紧|住)(?:了)?下唇|死咬下唇')),
+            ('指尖微颤', re.compile(r'指尖(?:微颤|发颤|轻颤|一颤)')),
+            ('喉间溢出一声', re.compile(r'喉间(?:溢出|漏出|挤出)一声')),
+            ('理智崩塌/断弦', re.compile(r'理智(?:崩塌|碎裂|断弦|彻底溃散)')),
+        )
+        repeated_bed_cliches = []
+        for label, rx in _intimate_cliche_clusters:
+            if all(
+                rx.search('\n'.join(
+                    str(m.get('text') or '')
+                    for m in (turn.get('messages') or ())
+                    if isinstance(m, dict) and m.get('kind') in ('narration', 'action', 'thought')
+                ))
+                for turn in last2
+            ):
+                repeated_bed_cliches.append(label)
+        if len(repeated_bed_cliches) >= 2:
+            h_focus = [c for c in (current_cast or ()) if c in _HEROINE_INTIMATE_PROFILES]
+            h_hint = f'请切回{"/".join(h_focus[:2])}的专属躯体暗语与权力反差（详见本幕演出卡）' if h_focus else '请改写更具人物辨识度的躯体反应与权力拉锯'
+            parts.append(
+                f'近两幕床戏连续复读通用套词[{" / ".join(repeated_bed_cliches[:3])}]，易显寡淡趋同；本幕禁用上述套词，{h_hint}，用动静骤变打出全新爽点。'
+            )
+
     return ' '.join(parts)
 
 
@@ -3766,10 +3998,17 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         if intimate_active_now or need_intl_now or _high_arousal_now:
             delta['sensual_pacing_lock'] = (
                 '当前处于近距感官/亲密升温拍：'
-                '1) 以女主被注视与触碰部位的形体美感、手下温热软滑触感、不可控生理破绽及[T:]灵肉撕裂为主角([A]/[N]/[T]占≥65%)；'
-                '2) 对照qualitative_state中当下最高涨的欲望/湿润/高潮/部位开发刻度写出比上轮更深的失守递进(严禁泄数字)；'
-                '3) [D:]收束为受身体刺激打断的短句、压喘或半句强撑，严禁转入冷静多句商战/公事/家宴闲聊，声演须带气紧/发颤/漏喘而非[measured]/[dry]。'
+                '1) 严禁写成平淡按摩流水账！本幕须对照intimate_heroine_acting_card打出至少1处让读者气血喷张的角色专属面具撕裂/权力反转/感官暴击高光([A]/[N]/[T]占≥65%)；'
+                '2) 善用动静骤变（极慢悬停↔突袭狠顶/粗重揉捏）与qualitative_state中当下最高涨的欲望/湿润/高潮/部位开发刻度写出比上轮更深的失守递进(严禁泄数字)；'
+                '3) [D:]严格贴合该女主专属声口、收束为受身体刺激打断的短句、压喘或半句强撑，严禁转入冷静多句商战/公事/家宴闲聊，声演须切入专属失守标签而非[measured]/[dry]。'
             )
+            if _heroines_here:
+                _acting_card = _build_intimate_heroine_acting_card(
+                    _heroines_here,
+                    pflags_now_delta.get('char_stage'),
+                )
+                if _acting_card:
+                    delta['intimate_heroine_acting_card'] = _acting_card
     rhythm_hist = history or new_history_only
     prose_hint = analyze_recent_prose_rhythm(
         rhythm_hist,
@@ -3785,6 +4024,12 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         has_surprise=bool(sd),
         has_breakout=bool(breakout_hint),
     )
+    if not rhythm_cue and (intimate_active_now or _high_arousal_now) and not sd and not breakout_hint and cast:
+        rhythm_cue = _pick_intimate_spark_cue(
+            rhythm_hist,
+            [c for c in cast if c in PEOPLE],
+            scene_turns=scene_turns,
+        )
     if rhythm_cue:
         delta['rhythm_cue'] = rhythm_cue
     mother_obs_cue = _pick_mother_obsession_cue(
@@ -5138,7 +5383,8 @@ def _ensure_intimate_sentence_retag(text, speaker):
     elif re.search(r'exhausted|whisper|weak|faint', lead, re.I):
         cont_tag = '[panting softly, shaky breath]'
     else:
-        cont_tag = '[panting softly, breathless]'
+        prof_sp = _HEROINE_INTIMATE_PROFILES.get(speaker)
+        cont_tag = prof_sp['retag'] if prof_sp else '[panting softly, breathless]'
 
     out = []
     pos = 0
