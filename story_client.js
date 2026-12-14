@@ -200,6 +200,8 @@
   let galBuffCacheItems = [];
   let lastGalFocalId = '';
   let lastGalFocalText = '';
+  let lastGalCurrentEl = null;
+  let lastGalPrevEl = null;
   let lastGalScrollAt = 0;
   let lastGalGestureAt = 0;
   let galHeroLoadSeq = 0;
@@ -213,6 +215,8 @@
   let desktopFocusName = '', topPeekOpen = false, gazeLensLocked = false, parallaxRaf = 0;
   let galgameExpanded = false, galgameOutfitFile = '', galgameHeroTarget = '', galgameHeroSrc = '';
   let gazeHoldActive = false, gazeHoldCleanup = null;
+  const LIVE_HISTORY_WINDOW = 14;
+  const MAX_HISTORY_TURNS = 40;
   let history = [], hasOlder = false, olderCursor = null, resetRequest = null;
   let intentionalEpochSwitch = false;
   let archiveTab = 'newgame', archivePrologues = null, archiveSaves = null;
@@ -931,6 +935,23 @@
     let noiseBuf = null;
     let lastStamp = 0;
     let lastKind = '';
+    let idleSuspendTimer = null;
+
+    function clearIdleSuspend() {
+      if (idleSuspendTimer !== null) {
+        if (typeof clearTimeout === 'function') clearTimeout(idleSuspendTimer);
+        idleSuspendTimer = null;
+      }
+    }
+
+    function scheduleIdleSuspend() {
+      clearIdleSuspend();
+      if (typeof setTimeout !== 'function') return;
+      idleSuspendTimer = setTimeout(() => {
+        idleSuspendTimer = null;
+        suspend();
+      }, 3500);
+    }
 
     function getCtor() {
       return (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext))
@@ -939,6 +960,7 @@
     }
 
     function ensureContext() {
+      clearIdleSuspend();
       if (ctx) {
         if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
           try { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
@@ -1013,8 +1035,9 @@
       g.gain.setValueAtTime(0.0001, t0);
       g.gain.linearRampToValueAtTime(Math.max(0.0005, gain), t0 + attack);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + Math.max(attack + 0.01, dur));
+      let flt = null;
       if (filterFreq > 0 && typeof c.createBiquadFilter === 'function') {
-        const flt = c.createBiquadFilter();
+        flt = c.createBiquadFilter();
         flt.type = 'lowpass';
         flt.frequency.setValueAtTime(filterFreq, t0);
         osc.connect(flt);
@@ -1023,6 +1046,11 @@
         osc.connect(g);
       }
       g.connect(dst);
+      osc.onended = () => {
+        try { osc.disconnect(); } catch (_) {}
+        if (flt) { try { flt.disconnect(); } catch (_) {} }
+        try { g.disconnect(); } catch (_) {}
+      };
       osc.start(t0);
       osc.stop(t0 + dur + 0.025);
     }
@@ -1056,6 +1084,11 @@
       src.connect(flt);
       flt.connect(g);
       g.connect(dst);
+      src.onended = () => {
+        try { src.disconnect(); } catch (_) {}
+        try { flt.disconnect(); } catch (_) {}
+        try { g.disconnect(); } catch (_) {}
+      };
       src.start(t0);
       src.stop(t0 + dur + 0.02);
     }
@@ -1070,6 +1103,7 @@
       }
       const c = ensureContext();
       if (!c || !master) return false;
+      scheduleIdleSuspend();
       lastStamp = nowMs;
       lastKind = kind;
 
@@ -1293,6 +1327,7 @@
     }
 
     function suspend() {
+      clearIdleSuspend();
       if (ctx && ctx.state === 'running' && typeof ctx.suspend === 'function') {
         try { const p = ctx.suspend(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
       }
@@ -4062,6 +4097,14 @@
 
   function applyGalgameFocalState() {
     const msgBox = $('messages');
+    if (lastGalCurrentEl) {
+      lastGalCurrentEl.classList?.remove('is-gal-current', 'is-gal-prev');
+      lastGalCurrentEl = null;
+    }
+    if (lastGalPrevEl) {
+      lastGalPrevEl.classList?.remove('is-gal-current', 'is-gal-prev');
+      lastGalPrevEl = null;
+    }
     if (!msgBox) {
       finishGalTypewriter();
       galgameAttachedThoughts = [];
@@ -4073,10 +4116,6 @@
     }
     const isGal = (prefs.stageMode || 'galgame') === 'galgame';
     const isGalMobile = isGalgameMobileActive();
-    const children = Array.from(msgBox.children || []);
-    for (const el of children) {
-      el.classList?.remove('is-gal-current', 'is-gal-prev');
-    }
     if (!isGal) {
       finishGalTypewriter();
       galgameAttachedThoughts = [];
@@ -4086,7 +4125,12 @@
       renderGalgameThoughtRail([]);
       return;
     }
-    const msgs = children.filter(el => el?.classList?.contains('msg'));
+    const children = msgBox.children || [];
+    const msgs = [];
+    for (let i = 0; i < children.length; i += 1) {
+      const el = children[i];
+      if (el?.classList?.contains('msg')) msgs.push(el);
+    }
     if (!msgs.length) {
       finishGalTypewriter();
       galgameAttachedThoughts = [];
@@ -4109,6 +4153,7 @@
     }
     const cur = msgs[curIdx];
     cur.classList.add('is-gal-current');
+    lastGalCurrentEl = cur;
     if (curIdx > 0) {
       let prevIdx = curIdx - 1;
       if (isGalMobile) {
@@ -4116,6 +4161,7 @@
       }
       if (prevIdx >= 0) {
         msgs[prevIdx].classList.add('is-gal-prev');
+        lastGalPrevEl = msgs[prevIdx];
       }
     }
     galgameAttachedThoughts = isGalMobile ? collectAttachedNpcThoughts(msgs, curIdx) : [];
@@ -6525,21 +6571,34 @@
 
   function observePlateElement(el) {
     if (!el || typeof el.querySelector !== 'function') return;
+    if (el.classList?.contains('is-char')) return;
     const obs = ensurePlateObserver();
     if (!obs) return;
-    const img = el.classList?.contains('cinema-plate-backdrop') || el.classList?.contains('cinema-plate-img')
+    const img = el.classList?.contains('cinema-plate-img')
       ? el
-      : (el.classList?.contains('is-char')
-          ? el.querySelector('.cinema-plate-backdrop')
-          : el.querySelector('.cinema-plate-img'));
+      : el.querySelector('.cinema-plate-img');
     if (img && img.dataset?.plateObserved !== '1') {
       img.dataset.plateObserved = '1';
       try { obs.observe(img); } catch (_) {}
     }
   }
 
+  function unobservePlateElement(el) {
+    if (!el) return;
+    const img = el.classList?.contains('cinema-plate-img')
+      ? el
+      : (typeof el.querySelector === 'function' ? el.querySelector('.cinema-plate-img') : null);
+    if (!img) return;
+    visiblePlates.delete(img);
+    if (img.dataset?.plateObserved === '1') {
+      img.dataset.plateObserved = '0';
+      if (plateObserver) {
+        try { plateObserver.unobserve(img); } catch (_) {}
+      }
+    }
+  }
+
   function applyReadingFocus() {
-    applyGalgameFocalState();
     const msgBox = $('messages');
     const stream = $('stream');
     if (!msgBox || !stream) return;
@@ -8291,6 +8350,31 @@
   }
 
   let innerVoiceFx = null;
+  let innerVoiceSuspendTimer = null;
+
+  function clearInnerVoiceSuspendTimer() {
+    if (innerVoiceSuspendTimer !== null) {
+      clearTimeout(innerVoiceSuspendTimer);
+      innerVoiceSuspendTimer = null;
+    }
+  }
+
+  function suspendInnerVoiceAudioFx(delayMs = 0) {
+    clearInnerVoiceSuspendTimer();
+    if (!innerVoiceFx?.ctx || typeof innerVoiceFx.ctx.suspend !== 'function') return;
+    const doSuspend = () => {
+      innerVoiceSuspendTimer = null;
+      if (isSpeaking || !innerVoiceFx?.ctx) return;
+      if (innerVoiceFx.ctx.state === 'running') {
+        try { const p = innerVoiceFx.ctx.suspend(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+      }
+    };
+    if (delayMs > 0) {
+      innerVoiceSuspendTimer = setTimeout(doSuspend, delayMs);
+    } else {
+      doSuspend();
+    }
+  }
 
   function ensureInnerVoiceAudioFx() {
     if (innerVoiceFx) return innerVoiceFx;
@@ -8334,11 +8418,10 @@
       hp.connect(lp);
       lp.connect(dryGain);
       dryGain.connect(ctx.destination);
-      lp.connect(convolver);
       convolver.connect(wetGain);
       wetGain.connect(ctx.destination);
 
-      innerVoiceFx = { ctx, hp, lp, dryGain, wetGain, enabled: false };
+      innerVoiceFx = { ctx, hp, lp, dryGain, wetGain, convolver, convolverConnected: false, enabled: false };
       return innerVoiceFx;
     } catch (_) {
       return null;
@@ -8350,15 +8433,24 @@
     if (!want && !innerVoiceFx) return;
     const fx = ensureInnerVoiceAudioFx();
     if (!fx) return;
+    clearInnerVoiceSuspendTimer();
     try {
       if (fx.ctx.state === 'suspended') void fx.ctx.resume().catch(() => {});
       const now = fx.ctx.currentTime;
       if (want) {
+        if (!fx.convolverConnected) {
+          fx.lp.connect(fx.convolver);
+          fx.convolverConnected = true;
+        }
         fx.hp.frequency.setTargetAtTime(185, now, 0.02);
         fx.lp.frequency.setTargetAtTime(4400, now, 0.02);
         fx.dryGain.gain.setTargetAtTime(0.84, now, 0.02);
         fx.wetGain.gain.setTargetAtTime(0.26, now, 0.02);
       } else {
+        if (fx.convolverConnected) {
+          try { fx.lp.disconnect(fx.convolver); } catch (_) {}
+          fx.convolverConnected = false;
+        }
         fx.hp.frequency.setTargetAtTime(20, now, 0.02);
         fx.lp.frequency.setTargetAtTime(20000, now, 0.02);
         fx.dryGain.gain.setTargetAtTime(1.0, now, 0.02);
@@ -8384,6 +8476,7 @@
     audioStatus = '';
     updateSpeakingUI();
     syncThoughtPopoverAudioUI();
+    suspendInnerVoiceAudioFx(1500);
   }
 
   const VOICED_SPEAKERS = new Set(['沈知韫', '苏婉青', '徐念薇']);
@@ -8725,6 +8818,10 @@
           isSpeaking = false;
           speakingMessageId = '';
           audioStatus = '已播完';
+          if (activeStream) {
+            activeStream.dispose();
+            activeStream = null;
+          }
           updateSpeakingUI();
           if (fromThoughtPop) {
             const pop = $('thoughtPopover');
@@ -8735,6 +8832,7 @@
             thoughtPopoverPlaying = false;
             syncThoughtPopoverAudioUI();
           }
+          suspendInnerVoiceAudioFx(1500);
           controls();
         }
       };
@@ -9793,10 +9891,16 @@
         prevKind = 'settlement';
       }
       if (canCacheTurn && cacheKey) {
-        const maxCacheSize = Math.max(80, (history?.length || 0) + 16);
+        const maxCacheSize = 24;
         while (segmentDomCache.size >= maxCacheSize) {
           const firstKey = segmentDomCache.keys().next().value;
           if (firstKey === undefined) break;
+          const evicted = segmentDomCache.get(firstKey);
+          if (evicted?.nodes) {
+            for (const nd of evicted.nodes) {
+              if (nd?.classList?.contains('cinema-plate')) unobservePlateElement(nd);
+            }
+          }
           segmentDomCache.delete(firstKey);
         }
         segmentDomCache.set(cacheKey, {
@@ -15329,7 +15433,10 @@
 
     if (typeof container.removeChild === 'function') {
       for (const old of oldChildren) {
-        if (!kept.has(old)) container.removeChild(old);
+        if (!kept.has(old)) {
+          if (old?.classList?.contains('cinema-plate')) unobservePlateElement(old);
+          container.removeChild(old);
+        }
       }
       for (let i = 0; i < resolved.length; i++) {
         const want = resolved[i];
@@ -15862,19 +15969,40 @@
     const vaSig = va
       ? '|va:' + Object.keys(va.scenes || {}).sort().join(',') + '/' + Object.entries(va.characters || {}).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => k + ':' + Object.keys(v || {}).sort().join(',')).join(';')
       : '';
-    const sig = cache.epoch + ':' + (prefs.cinemaPlates ? 'P1' : 'P0') + ':' + activeVoiceTier + ':ins:' + insightAccessSig() + ':' + history.map(t => t.id + ':' + t.messages.length + ':' + (t.handoff || '') + ':' + !!t.settlement).join('|') + pvSig + hpSig + vaSig;
+    const galMobNow = isGalgameMobileActive();
+    const wantStreamPlates = Boolean(prefs.cinemaPlates && !galMobNow);
+    const sig = cache.epoch + ':' + (wantStreamPlates ? 'P1' : 'P0') + ':' + activeVoiceTier + ':ins:' + insightAccessSig() + ':' + history.map(t => t.id + ':' + t.messages.length + ':' + (t.handoff || '') + ':' + !!t.settlement).join('|') + pvSig + hpSig + vaSig;
     if (sig !== signature) {
       const stream = $('stream');
       const near = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 140;
       const top = stream.scrollTop;
       signature = sig;
-      const nodes = timeline('all', { includePlates: prefs.cinemaPlates, inHistory: false });
+      const nodes = timeline('all', { includePlates: wantStreamPlates, inHistory: false });
       patchMessageTimeline($('messages'), nodes);
       const msgTotal = nodes.filter(el => el.classList && el.classList.contains('msg')).length;
       $('messageCount').textContent = String(msgTotal);
-      const pvVisible = readerPvForSig ? readerPvForSig.messages.slice(0, Math.max(1, readerPvForSig.revealed || 1)) : [];
-      const pvSpeaker = pvVisible.filter(m => m.speaker).at(-1)?.speaker || '';
-      lastSpeaker = pvSpeaker || history.flatMap(t => t.messages).filter(m => m.speaker).at(-1)?.speaker || '';
+      let resolvedLastSpeaker = '';
+      if (readerPvForSig) {
+        const pvCount = Math.min(readerPvForSig.messages.length, Math.max(1, readerPvForSig.revealed || 1));
+        for (let i = pvCount - 1; i >= 0; i -= 1) {
+          if (readerPvForSig.messages[i]?.speaker) {
+            resolvedLastSpeaker = readerPvForSig.messages[i].speaker;
+            break;
+          }
+        }
+      }
+      if (!resolvedLastSpeaker) {
+        for (let ti = history.length - 1; ti >= 0 && !resolvedLastSpeaker; ti -= 1) {
+          const tMsgs = history[ti]?.messages || [];
+          for (let mi = tMsgs.length - 1; mi >= 0; mi -= 1) {
+            if (tMsgs[mi]?.speaker) {
+              resolvedLastSpeaker = tMsgs[mi].speaker;
+              break;
+            }
+          }
+        }
+      }
+      lastSpeaker = resolvedLastSpeaker;
       updateSpeakingUI();
       if (near) latest();
       else {
@@ -16487,6 +16615,7 @@
     }
     cache.epoch = fresh.save_epoch;
     snapshot = fresh;
+    let trimmedOlder = false;
     if (!fresh.playback?.segment_id && Array.isArray(fresh.history) && fresh.history.length === 0) {
       history = [];
       signature = '';
@@ -16495,6 +16624,12 @@
       const map = new Map(history.map(t => [t.id, t]));
       (fresh.history || []).forEach(t => map.set(t.id, t));
       history = [...map.values()].sort((a, b) => a.sequence - b.sequence);
+      // Sliding-window cap prevents unbounded DOM/RAM growth during long play sessions
+      const windowCap = olderCursor === null ? LIVE_HISTORY_WINDOW : MAX_HISTORY_TURNS;
+      if (history.length > windowCap) {
+        history = history.slice(-windowCap);
+        trimmedOlder = true;
+      }
     }
     if (!audioMessage && fresh.playback?.revealed) {
       const turn = history.find(t => t.id === fresh.playback.segment_id);
@@ -16511,7 +16646,8 @@
     } else if (!prevSegmentId && fresh.playback?.segment_id) {
       lastEffectSegmentId = fresh.playback.segment_id;
     }
-    if (olderCursor === null && typeof fresh.has_older === 'boolean') hasOlder = fresh.has_older;
+    if (olderCursor === null && typeof fresh.has_older === 'boolean') hasOlder = Boolean(fresh.has_older || trimmedOlder);
+    else if (trimmedOlder) hasOlder = true;
     save();
     render();
     if (shouldArmStagedReveal && streamPreview) {
@@ -18262,6 +18398,10 @@
 
   $('older').onclick = async () => {
     if (posting || polling || progressing || !history.length) return;
+    if (history.length >= MAX_HISTORY_TURNS) {
+      toast('当前页面已保留最近 ' + MAX_HISTORY_TURNS + ' 段剧情，可在「剧场手记」回溯');
+      return;
+    }
     haptic(8);
     polling = true;
     controls();
@@ -19205,6 +19345,8 @@
       stopVoice();
       stopCharGreeting();
       pauseAmbient();
+      uiSound.suspend();
+      suspendInnerVoiceAudioFx(0);
       closeSSE();
     } else {
       try { lastVoiceCfgSyncTs = localStorage.getItem('abyss_voice_cfg_ts') || lastVoiceCfgSyncTs; } catch (_) {}
@@ -19225,6 +19367,8 @@
     stopVoice();
     stopCharGreeting();
     pauseAmbient();
+    uiSound.suspend();
+    suspendInnerVoiceAudioFx(0);
     closeSSE();
     urls.clear();
   });

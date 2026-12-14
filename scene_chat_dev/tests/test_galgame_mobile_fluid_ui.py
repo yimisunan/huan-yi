@@ -314,6 +314,21 @@ console.log('FLUID_UI_SANDBOX_OK');
         ):
             self.assertIn(marker, self.js, f'Missing Android perf JS guardrail: {marker}')
 
+        # 5. Long-session leak guardrails (sliding-window history cap, AudioContext suspend & convolver bypass, observer cleanup)
+        for marker in (
+            'const LIVE_HISTORY_WINDOW = 14;',
+            'const MAX_HISTORY_TURNS = 40;',
+            'const maxCacheSize = 24;',
+            'function unobservePlateElement(',
+            'function suspendInnerVoiceAudioFx(',
+            'fx.lp.disconnect(fx.convolver)',
+            'scheduleIdleSuspend();',
+            'uiSound.suspend();',
+            'const wantStreamPlates = Boolean(prefs.cinemaPlates && !galMobNow);',
+        ):
+            self.assertIn(marker, self.js, f'Missing long-session leak guardrail: {marker}')
+        self.assertNotIn('history.flatMap(t => t.messages)', self.js)
+
 
 if __name__ == '__main__':
     unittest.main()
