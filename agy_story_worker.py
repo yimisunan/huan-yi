@@ -103,6 +103,14 @@ Follow these runtime constraints with zero exceptions:
 2. Output ONLY ONE raw, valid JSON object matching the requested item fusion schema. NEVER wrap it in markdown code fences (```), and NEVER add explanations or prose before or after the JSON object.
 """
 
+SHOP_FORGE_RUNTIME_LOCK_TEXT = """# Custom Shop Forge JSON Synthesis Lock
+
+You are executing a stateless custom shop / wardrobe forging request for a live interactive theater engine.
+Follow these runtime constraints with zero exceptions:
+1. NEVER invoke any tools (no file reading, no shell commands, no web search, no subagents). All catalog, scene context, and forge rules are already in your system rules and user JSON payload.
+2. Output ONLY ONE raw, valid JSON object matching the custom shop / wardrobe forge schema (`scene_diagnosis`, `existing_recommendations`, `custom_items`). NEVER wrap it in markdown code fences (```), and NEVER add explanations or prose before or after the JSON object.
+"""
+
 _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 _THINK_TAG_RE = re.compile(r'<think(?:ing)?>[\s\S]*?</think(?:ing)?>', re.IGNORECASE)
 _FENCE_RE = re.compile(r'```(?:json)?\s*([\s\S]*?)```', re.IGNORECASE)
@@ -1525,16 +1533,20 @@ def call_fusion_via_agy_oneshot(
     user_content: str,
     *,
     timeout: float = 90.0,
+    kind: str = 'item_fusion',
 ) -> str:
-    """Run a single isolated Antigravity CLI item-fusion synthesis call without touching Stage 1/2 sessions."""
+    """Run a single isolated Antigravity CLI aux synthesis call (fusion / custom shop forge) without touching Stage 1/2 sessions."""
+    is_shop_forge = str(kind or '').strip() in ('shop_custom', 'shop_wardrobe')
+    lock_txt = SHOP_FORGE_RUNTIME_LOCK_TEXT if is_shop_forge else FUSION_RUNTIME_LOCK_TEXT
+    sess_label = 'Shop Forge' if is_shop_forge else 'Item Fusion'
     with _FUSION_AGY_LOCK:
         overflow, _stats = prepare_stage2_rules(
             system_prompt,
             cwd=FUSION_CWD,
-            lock_text=FUSION_RUNTIME_LOCK_TEXT,
+            lock_text=lock_txt,
         )
         prompt = f'{overflow}\n\n{user_content}' if overflow else user_content
-        sess = AgyPersistentSession(agy_bin, model_id, cwd=FUSION_CWD, label='Item Fusion')
+        sess = AgyPersistentSession(agy_bin, model_id, cwd=FUSION_CWD, label=sess_label)
         try:
             sess.start()
             res = sess.send_turn(prompt, timeout=timeout)
@@ -2682,6 +2694,7 @@ class AgyStoryWorker:
                     sys_prompt,
                     user_content,
                     timeout=timeout,
+                    kind=kind,
                 )
             else:
                 scfg = dict(self.cfg.get('settlement') or {})
@@ -2697,6 +2710,7 @@ class AgyStoryWorker:
                         sys_prompt,
                         user_content,
                         timeout=timeout,
+                        kind=kind,
                     )
                 else:
                     model_id = str(scfg.get('model_id') or '').strip()

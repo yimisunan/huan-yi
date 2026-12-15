@@ -354,7 +354,7 @@ def evaluate_wardrobe_wear_gate(state, heroine, item_or_meta, *, privacy='open_p
     m_pas = re.search(r'(\d+)', pas_raw)
     pas_lv = int(m_pas.group(1)) if m_pas else 0
     priv = str(privacy or 'open_public').strip()
-    is_private = priv in ('private_unlocked', 'private_locked')
+    is_private = priv in ('locked_private', 'private_locked', 'private_unlocked')
 
     # 1. Direct 0-stamina equip gate
     direct_allowed = False

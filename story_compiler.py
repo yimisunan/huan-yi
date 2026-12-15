@@ -5132,7 +5132,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '若玩家明确要求提升【宿主体力上限 / 持久续航 / 省力抗疲劳】类法则奇物，必须设为 usage_mode:"reusable_tool" + giftable:false 并使用宿主专属 system_effect（三选一）：'
             '① host_cap:stamina:<增量>:<说明>（随身常驻提升宿主体力上限，T2≤10/T3≤20/T4≤35）；'
             '② host_endure:<L1|L2|L3>:<说明>（常驻减耗续航，T2=L1/T3=L2/T4=L3）；'
-            '③ host_vital:<增量>:<L1|L2>:<说明>（同时扩容体力上限+减耗，T3≤15+L1/T4≤35+L2）；严禁用女主 buff: 假冒宿主体能法则；'
+            '③ host_vital:<增量>:<L1|L2>:<说明>（同时扩容体力上限+减耗，T2≤10+L1/T3≤15+L1/T4≤35+L2）；严禁用女主 buff: 假冒宿主体能法则；'
             '仅非布设类随身小物（无房间持久监视/扩香功能的工具）严禁误标 deployable_device；'
             '唯一硬底线：除上述合规宿主法则令牌外，严禁做成直接增减面板数字的数值修改器（如好感+50/羞耻归零/直接回体）或直接修改后台时效倒计时。'
         )

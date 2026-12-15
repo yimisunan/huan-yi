@@ -1160,6 +1160,70 @@ def sanitize_shop_prose_messages(messages, *, shop_added=None, shop_rejected=Non
     return cleaned or messages
 
 
+def _wardrobe_min_grade(wd_meta):
+    """Deterministic minimum shop grade required by a wardrobe item's boldness & traits."""
+    if not isinstance(wd_meta, dict):
+        return 'T1'
+    boldness = max(1, min(4, int(wd_meta.get('boldness') or 1)))
+    traits = set(wd_meta.get('traits') or ())
+    layer = str(wd_meta.get('layer') or 'outer').strip().lower()
+    concealable = bool(wd_meta.get('concealable', layer == 'under'))
+    if boldness >= 4 or 'hood_muffle' in traits:
+        return 'T4'
+    if 'blindfold' in traits or (boldness >= 3 and not (layer == 'under' and concealable)):
+        return 'T3'
+    if boldness >= 2 or bool(traits & {'open_crotch', 'collar_leash', 'garter'}):
+        return 'T2'
+    return 'T1'
+
+
+def _synthesize_fallback_consumable_buff(grade, category):
+    """Synthesize a compliant grade-capped buff so consumable_target items are never zero-effect shells."""
+    fb_turns = 2 if grade == 'T1' else (3 if grade == 'T2' else 4)
+    fb_lv = 'L1' if grade == 'T1' else ('L2' if grade in ('T2', 'T3') else 'L3')
+    if category == 'sensual':
+        return f'buff:温感催动:{fb_turns}:{fb_lv}:sensual:actor:温和升温软化防备，提升贴近触碰感官反馈'
+    if category == 'covert':
+        return f'buff:沉稳隐蔽:{fb_turns}:{fb_lv}:stealth:host:静默掩护行动痕迹，降低旁人起疑可能'
+    return f'buff:舒缓照料:{fb_turns}:{fb_lv}:medical:actor:温润舒缓缓解疲倦，借正当护理自然拉近照料距离'
+
+
+def _alloc_next_dyn_seq(shop_box):
+    """Allocate monotonic next DYN-* sequence number resilient to out-of-sync next_dyn_seq."""
+    existing_dyn = list((shop_box or {}).get('dynamic_catalog') or [])
+    max_existing = max(
+        (
+            int(m.group(1))
+            for it in existing_dyn
+            if isinstance(it, dict)
+            for m in (re.fullmatch(r'DYN-(\d+)', str(it.get('id') or '')),)
+            if m
+        ),
+        default=0,
+    )
+    return max(1, int((shop_box or {}).get('next_dyn_seq') or 1), max_existing + 1)
+
+
+def _append_dynamic_catalog_with_eviction(shop_box, new_items, *, next_seq=None):
+    """Append canonical dynamic shop items and auto-evict oldest entries beyond SHOP_DYNAMIC_LIMIT."""
+    existing_dyn = [
+        norm for it in list((shop_box or {}).get('dynamic_catalog') or [])
+        if (norm := save_store.normalize_dynamic_shop_item(it)) is not None
+    ]
+    clean_new = [
+        norm for it in list(new_items or [])
+        if (norm := save_store.normalize_dynamic_shop_item(it)) is not None
+    ]
+    combined_dyn = existing_dyn + clean_new
+    evicted_items = combined_dyn[:-SHOP_DYNAMIC_LIMIT] if len(combined_dyn) > SHOP_DYNAMIC_LIMIT else []
+    shop_box['dynamic_catalog'] = combined_dyn[-SHOP_DYNAMIC_LIMIT:]
+    if next_seq is not None:
+        shop_box['next_dyn_seq'] = max(_alloc_next_dyn_seq(shop_box), int(next_seq))
+    else:
+        shop_box['next_dyn_seq'] = _alloc_next_dyn_seq(shop_box)
+    return [str(it.get('name') or it.get('id') or '') for it in evicted_items if isinstance(it, dict)]
+
+
 def apply_scene_shop_adds(st, root, shop_adds, *, query=''):
     """Validate and append in-story custom shop items (from scene_state.shop_adds) into st['shop']['dynamic_catalog']."""
     if not isinstance(shop_adds, list) or not shop_adds:
@@ -1170,11 +1234,7 @@ def apply_scene_shop_adds(st, root, shop_adds, *, query=''):
     existing_names = [it['name'] for it in catalog.get('items', [])] + [
         it.get('name', '') for it in existing_dyn if isinstance(it, dict) and it.get('name')
     ]
-    next_seq = max(
-        int(shop_obj.get('next_dyn_seq') or 1),
-        max((int(m.group(1)) for it in existing_dyn if isinstance(it, dict)
-             for m in (re.fullmatch(r'DYN-(\d+)', str(it.get('id') or '')),) if m), default=0) + 1,
-    )
+    next_seq = _alloc_next_dyn_seq(shop_obj)
     try:
         validated = validate_dynamic_shop_items(
             {'shopkeeper_reply': '', 'items': shop_adds},
@@ -1184,15 +1244,13 @@ def apply_scene_shop_adds(st, root, shop_adds, *, query=''):
         )
     except rr.RoundError as exc:
         return {'added': [], 'rejected': [str(exc)]}
-    combined_dyn = existing_dyn + validated['items']
-    evicted_items = combined_dyn[:-SHOP_DYNAMIC_LIMIT] if len(combined_dyn) > SHOP_DYNAMIC_LIMIT else []
-    merged_dyn = combined_dyn[-SHOP_DYNAMIC_LIMIT:]
-    shop_obj['dynamic_catalog'] = merged_dyn
-    shop_obj['next_dyn_seq'] = validated['next_dyn_seq']
+    evicted_names = _append_dynamic_catalog_with_eviction(
+        shop_obj, validated['items'], next_seq=validated['next_dyn_seq'],
+    )
     return {
         'added': validated['items'],
         'rejected': validated['rejected_reasons'],
-        'evicted': [str(it.get('name') or it.get('id') or '') for it in evicted_items if isinstance(it, dict)],
+        'evicted': evicted_names,
     }
 
 
@@ -1298,15 +1356,22 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         if usage_mode != 'deployable_device' and eff.startswith('deploy_device:'):
             usage_mode = 'deployable_device'
             category = 'covert'
+        wd_meta = save_store.normalize_wardrobe_meta(entry.get('wardrobe'))
+        wd_min_grade = _wardrobe_min_grade(wd_meta) if wd_meta else 'T1'
+        if wd_meta:
+            usage_mode = 'gift'
+            if eff and not eff.startswith('aura:'):
+                eff = ''
         min_grade = 'T1'
-        if SHOP_GRADE_T4_RE.search(pos_combined) or eff == 'deploy_device:camera_pro' or raw_price >= 110:
+        if SHOP_GRADE_T4_RE.search(pos_combined) or eff == 'deploy_device:camera_pro' or raw_price >= 110 or wd_min_grade == 'T4':
             min_grade = 'T4'
         elif (
             usage_mode == 'deployable_device'
             or eff.startswith('deploy_device:')
             or bturns_now >= 4
             or blevel_now == 'L3'
-            or SHOP_GRADE_T3_RE.search(pos_combined)
+            or wd_min_grade == 'T3'
+            or (not wd_meta and SHOP_GRADE_T3_RE.search(pos_combined))
             or raw_price >= 55
         ):
             min_grade = 'T3'
@@ -1314,7 +1379,8 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
             bturns_now >= 3
             or blevel_now == 'L2'
             or is_host_law
-            or SHOP_GRADE_T2_RE.search(pos_combined)
+            or wd_min_grade == 'T2'
+            or (not wd_meta and SHOP_GRADE_T2_RE.search(pos_combined))
             or raw_price >= 22
         ):
             min_grade = 'T2'
@@ -1353,14 +1419,7 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
                 eff = f'buff:{bname}:{bturns}:{blevel}:{bdomain}:{bscope}:{bdesc}'
         elif usage_mode == 'consumable_target' and not eff:
             # Consumable target items must not be zero-effect shells: synthesize a compliant grade-capped buff.
-            fb_turns = 2 if grade == 'T1' else (3 if grade == 'T2' else 4)
-            fb_lv = 'L1' if grade == 'T1' else ('L2' if grade in ('T2', 'T3') else 'L3')
-            if category == 'sensual':
-                eff = f'buff:温感催动:{fb_turns}:{fb_lv}:sensual:actor:温和升温软化防备，提升贴近触碰感官反馈'
-            elif category == 'covert':
-                eff = f'buff:沉稳隐蔽:{fb_turns}:{fb_lv}:stealth:host:静默掩护行动痕迹，降低旁人起疑可能'
-            else:
-                eff = f'buff:舒缓照料:{fb_turns}:{fb_lv}:medical:actor:温润舒缓缓解疲倦，借正当护理自然拉近照料距离'
+            eff = _synthesize_fallback_consumable_buff(grade, category)
 
         # Deterministic price clamping + derived tier alignment per grade
         price = max(gmeta['min_price'], min(gmeta['max_price'], raw_price))
@@ -1494,7 +1553,12 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         }
         if pref_by:
             item_rec['preferred_by'] = pref_by
-        clean_items.append(item_rec)
+        tip_in = _clean_single_line(entry.get('tactical_tip') or '').replace('|', '').strip()[:80]
+        if tip_in:
+            item_rec['tactical_tip'] = tip_in
+        if wd_meta:
+            item_rec['wardrobe'] = wd_meta
+        clean_items.append(save_store.normalize_dynamic_shop_item(item_rec) or item_rec)
         if len(clean_items) >= 3:
             break
 
@@ -5619,11 +5683,14 @@ def apply_staged(store,engine,stage,body,files,parsed):
                         max_depravity=max_dep_now, host_charm=charm_now,
                     )
                     base_p=int(it['price'])
-                    eff_p=max(1,int(round(base_p*charm_disc_now))) if charm_disc_now<1.0 else base_p
+                    it_shelf=it.get('shelf') or ('concierge' if it.get('category')=='daily' else 'abyss')
+                    eff_p,_tot_d,biz_d=effective_shop_price(
+                        base_p, it_shelf, charm_disc=charm_disc_now, host_biz=biz_now,
+                    )
                     shop_added.append({
                         'id':it['id'],'name':it['name'],'price':eff_p,'base_price':base_p,'effective_price':eff_p,
-                        'charm_discount':charm_disc_now,'category':it['category'],
-                        'grade':it.get('grade','T1'),'grade_label':it.get('grade_label','T1 寻常'),
+                        'charm_discount':charm_disc_now,'biz_discount':biz_d,'shelf':it_shelf,'category':it['category'],
+                        'grade':it.get('grade','T1'),'grade_label':it.get('grade_label','T1 初阶'),
                         'desc':str(it.get('desc') or ''),
                         'unlocked':bool(u_info.get('unlocked',True)),
                         'unlock_text':'' if u_info.get('unlocked',True) else str(u_info.get('hint') or u_info.get('reason') or ''),
@@ -6244,7 +6311,7 @@ def redeem_shop_item(service,body):
             shutil.rmtree(stage)
 
 
-def delete_dynamic_shop_item(service, item_id, *, save_epoch=None):
+def delete_dynamic_shop_item(service, item_id, *, save_epoch=None, base_revision=None, request_id=None):
     """Atomically remove an AI-restocked DYN-* item from save_state.json via RoundStore WAL."""
     if not isinstance(item_id, str) or not re.fullmatch(r'DYN-\d+', item_id):
         raise rr.RoundError('仅支持移除动态进货商品（DYN-编号）')
@@ -6256,6 +6323,20 @@ def delete_dynamic_shop_item(service, item_id, *, save_epoch=None):
         if any(j['status'] in ACTIVE_JOB_STATUSES for j in tasks['jobs'].values()):
             raise rr.ConflictError('当前有剧情行动正在处理，请待本段结算完成后再操作')
         files = service.store._files()
+        cur_rev = rr._revision(files)
+        ledger = service.store._ledger()
+        req_key = str(request_id or '').strip()
+        if req_key:
+            payload_hash = rr._hash({'op': 'delete_dynamic_shop', 'item_id': item_id})
+            prev_rec = (ledger.get('receipts') or {}).get(req_key)
+            if isinstance(prev_rec, dict):
+                if prev_rec.get('payload_hash') != payload_hash:
+                    raise rr.ConflictError('重复的 request_id 但操作内容不一致')
+                prev_receipt = dict(prev_rec.get('receipt') or {})
+                prev_receipt['replayed'] = True
+                return prev_receipt
+        if base_revision and str(base_revision).strip() != cur_rev:
+            raise rr.ConflictError('存档已更新，请刷新商城后再下架')
         st, ly, _ = save_store.load_bundle(service.root, files)
         dyn = list((st.get('shop') or {}).get('dynamic_catalog') or [])
         kept = [it for it in dyn if it.get('id') != item_id]
@@ -6264,7 +6345,6 @@ def delete_dynamic_shop_item(service, item_id, *, save_epoch=None):
         st['shop']['dynamic_catalog'] = kept
         if isinstance(st['shop'].get('redeemed'), dict):
             st['shop']['redeemed'].pop(item_id, None)
-        ledger = service.store._ledger()
         sequence = ledger['sequence'] + 1
         after = dict(files)
         data = json.loads(after.get('data.json') or b'{}')
@@ -6274,9 +6354,15 @@ def delete_dynamic_shop_item(service, item_id, *, save_epoch=None):
         after.update(save_store.render_bundle_bytes(st, ly, data_dict=data))
         revision = rr._revision(after)
         ledger['sequence'] = sequence
+        res_out = {'removed_id': item_id, 'remaining_count': len(kept), 'revision': revision, 'state_version': sequence}
+        if req_key:
+            ledger.setdefault('receipts', {})[req_key] = {
+                'payload_hash': rr._hash({'op': 'delete_dynamic_shop', 'item_id': item_id}),
+                'receipt': {**res_out, 'request_id': req_key, 'status': 'committed', 'replayed': False},
+            }
         after[rr.META] = rr._json(ledger)
         service.store._commit_files(after)
-        return {'removed_id': item_id, 'remaining_count': len(kept), 'revision': revision, 'state_version': sequence}
+        return res_out
 
 
 def claim_task_reward(service,body):
@@ -6374,23 +6460,27 @@ _FUSION_SYSTEM_PROMPT = """你是互动都市暗黑情感剧《深渊天平》�
    - 若融合产物是**摆放在房间内的扩香/香薰/氛围长期摆件**，可使用 `deploy_device:aroma` 并将 `usage_mode` 设为 `deployable_device`（可安装到房间永久生效、无回合倒计时）；
    - 若融合产物是**可反复主动触发的永久器物**（如暗藏机关/遥控/共感器具），设 `usage_mode: "reusable_tool"`（本体永久不消耗，每次启用触发 `buff:...` 生效 1~4 回合）；
    - 仅当融合产物本质是**用一次少一份的消耗品**（香露、薄片、喷雾、凝露、药剂等），才设 `usage_mode: "consumable_target"` 并配 `buff:状态名:回合数:档位:效果说明`。
-4. 严禁数值修改器/防崩违禁内容：
+4. **可穿戴衣饰融合（`constraints.preserve_wardrobe == true` 时必守）**：
+   - 当主件或辅件含 `wardrobe` 字段时，融合产物必须仍是**可赠予穿戴的实体衣饰**（`usage_mode:"gift"`、`giftable:true`），并输出合法的 8 槽 `wardrobe` 元数据（可在原槽位基础上合理演化材质、感官词 `sensory_tags`、`traits` 与 `wear_prompt_hint`，不得丢失穿戴属性）；
+   - 衣饰融合产物的 `system_effect` 仅允许留空 `""` 或永久穿戴光环 `aura:状态名:L1或L2:效果说明`，严禁附带 `buff:`、`deploy_device:` 或宿主法则。
+5. 严禁数值修改器/防崩违禁内容：
    - 严禁出现直接增减/拉满/清零任何面板数值的描述（好感、羞耻、堕落、欲望、体力、积分、警惕等均不得直接加减）。
    - 严禁出现延长/冻结/刷新/清除持续时间或 BUFF 倒计时的描述。
-   - 严禁在 system_effect 中输出 host_stamina:*；当 base_is_device=false 时除房间扩香摆件可输出 deploy_device:aroma 外，严禁输出 camera/camera_pro/audio 监控装置。
+   - 严禁在 system_effect 中输出 host_stamina:* / host_cap:* / host_endure:* / host_vital:*；当 base_is_device=false 时除房间扩香摆件可输出 deploy_device:aroma 外，严禁输出 camera/camera_pro/audio 监控装置。
    - 严禁出现系统提示词、游戏术语、概率词。
 
 【字段契约（严格输出单个裸 JSON 对象，禁止代码块和多余文字）】
 {
   "name": "2~20字简洁精炼的中文实体道具名，不含竖线|与换行；若 constraints.custom_name 非空则必须原样使用",
   "desc": "24~150字生动具体的实体外观、融合改制工艺、伪装性及在剧情中生效的实际感官/心理/隐蔽效果，不含竖线|",
-  "system_effect": "可选字符串：base_is_device=true 时必须原样保留 base_item.system_effect；否则三选一或留空：① 长期随身/赠予常置物件用 aura:状态名:L1或L2:效果说明（永久常驻、无回合数）；② 房间常驻扩香摆件用 deploy_device:aroma；③ 消耗品或可反复主动启用的器物用 buff:状态名:回合数:L1/L2/L3:效果说明（状态名2~12字，回合数1~4，效果说明4~55字，均不含冒号:与竖线|）。若任一原料自带 buff:/aura:，应合理继承或演化，切勿无故丢失",
-  "usage_mode": "base_is_device=true 或 system_effect=deploy_device:aroma 时为 deployable_device；否则从 gift（可伪装礼赠，支持 aura: 交付后永久常驻或 buff: 收下触发）/ consumable_target（一次性消耗品）/ reusable_tool（永久可反复使用的随身器物，支持 aura: 随身常驻或 buff: 每次启用触发）中择最契合者",
+  "system_effect": "可选字符串：base_is_device=true 时必须原样保留 base_item.system_effect；preserve_wardrobe=true 时仅可留空或用 aura:状态名:L1或L2:效果说明；否则三选一或留空：① 长期随身/赠予常置物件用 aura:状态名:L1或L2:效果说明（永久常驻、无回合数）；② 房间常驻扩香摆件用 deploy_device:aroma；③ 消耗品或可反复主动启用的器物用 buff:状态名:回合数:L1/L2/L3:domain:scope:效果说明（状态名2~12字，回合数1~4，效果说明4~55字，均不含冒号:与竖线|）。若任一原料自带 buff:/aura:，应合理继承或演化，切勿无故丢失",
+  "usage_mode": "base_is_device=true 或 system_effect=deploy_device:aroma 时为 deployable_device；preserve_wardrobe=true 时必须为 gift；否则从 gift / consumable_target / reusable_tool 中择最契合者",
   "giftable": "布尔值：usage_mode 为 gift 时必须为 true；deployable_device 时必须为 false",
   "category": "从 sensual / covert / daily 中择一",
   "grade": "从 constraints.min_grade 到 constraints.max_grade 之间择一（T1/T2/T3/T4）",
   "preferred_by": "数组，仅可包含 沈知韫 / 徐念薇 / 苏婉青 中最契合该道具表象或气质者（可为空数组）",
-  "remark": "8~36字精炼融合手记，点明本次改制的协同亮点"
+  "remark": "8~36字精炼融合手记，点明本次改制的协同亮点",
+  "wardrobe": "仅当 constraints.preserve_wardrobe=true 时填写，完整 8 槽衣饰元数据对象（slot/occupies/layer/boldness/concealable/linked_zone/traits/sensory_tags/public_ok/wear_prompt_hint）"
 }
 
 【品级与效果强度上限】
@@ -6463,15 +6553,42 @@ def _validate_ai_fusion_result(
     clamped_rank = max(min_rank, min(max_rank, ai_rank))
     merged_grade = _FUSION_RANK_TO_GRADE[clamped_rank]
 
+    inherited_wd = (
+        save_store.normalize_wardrobe_meta(base_it.get('wardrobe'))
+        or save_store.normalize_wardrobe_meta(mat_it.get('wardrobe'))
+    )
+    preserve_wardrobe = bool(inherited_wd and not base_is_dev)
+    fused_wd = None
+    if preserve_wardrobe:
+        cand_wd = save_store.normalize_wardrobe_meta(obj.get('wardrobe'))
+        if cand_wd:
+            if not cand_wd.get('sensory_tags') and inherited_wd.get('sensory_tags'):
+                cand_wd['sensory_tags'] = list(inherited_wd['sensory_tags'])[:4]
+            if not cand_wd.get('wear_prompt_hint') and inherited_wd.get('wear_prompt_hint'):
+                cand_wd['wear_prompt_hint'] = str(inherited_wd['wear_prompt_hint'])[:80]
+            fused_wd = cand_wd
+        else:
+            fused_wd = copy.deepcopy(inherited_wd)
+        # Ensure fused wardrobe boldness respects grade ceiling (never escalate beyond max_rank)
+        wd_req_rank = SHOP_GRADE_ORDER.get(_wardrobe_min_grade(fused_wd), 1)
+        if wd_req_rank > max_rank:
+            fused_wd = copy.deepcopy(inherited_wd)
+            wd_req_rank = SHOP_GRADE_ORDER.get(_wardrobe_min_grade(fused_wd), 1)
+        if wd_req_rank > clamped_rank:
+            clamped_rank = min(max_rank, wd_req_rank)
+            merged_grade = _FUSION_RANK_TO_GRADE[clamped_rank]
+
     if base_is_dev:
         merged_eff = base_eff
         merged_mode = 'deployable_device'
         merged_giftable = False
     else:
-        if raw_eff.startswith('host_stamina:'):
-            raise rr.RoundError('融合道具禁止生成宿主体力恢复效果（host_stamina）')
+        if raw_eff.startswith('host_stamina:') or save_store.is_host_law_effect(raw_eff):
+            raise rr.RoundError('融合道具禁止生成宿主体力恢复或宿主体能法则效果')
         if raw_eff.startswith('deploy_device:') and raw_eff != 'deploy_device:aroma':
             raise rr.RoundError('非场景监控底座禁止融合生成监控/拾音装置效果（仅允许扩香摆件 deploy_device:aroma）')
+        if preserve_wardrobe and raw_eff and not raw_eff.startswith('aura:'):
+            raise rr.RoundError('可穿戴衣饰融合产物仅允许留空或使用 aura: 穿戴光环，不可附带 buff 或场景装置效果')
         merged_eff = ''
         if raw_eff == 'deploy_device:aroma':
             merged_eff = 'deploy_device:aroma'
@@ -6516,28 +6633,34 @@ def _validate_ai_fusion_result(
                 if not VALID_SYSTEM_EFFECT_RE.fullmatch(merged_eff):
                     raise rr.RoundError('融合生成的 system_effect 未通过格式校验')
 
-            raw_mode = str(obj.get('usage_mode') or '').strip()
-            if raw_mode not in ('gift', 'consumable_target', 'reusable_tool'):
-                if obj.get('giftable') is True:
-                    raw_mode = 'gift'
-                elif merged_eff.startswith('aura:'):
-                    raw_mode = 'gift' if bool(base_it.get('giftable', False)) else 'reusable_tool'
-                elif merged_eff.startswith('buff:'):
-                    raw_mode = 'gift' if bool(base_it.get('giftable', False)) else 'consumable_target'
-                else:
-                    raw_mode = base_it.get('usage_mode') if base_it.get('usage_mode') in ('gift', 'consumable_target', 'reusable_tool') else 'reusable_tool'
-            if merged_eff.startswith('aura:') and raw_mode == 'consumable_target':
-                raw_mode = 'reusable_tool'
-            merged_mode = raw_mode
-            if merged_mode == 'gift':
+            if preserve_wardrobe:
+                merged_mode = 'gift'
                 merged_giftable = True
-            elif merged_mode == 'consumable_target':
-                merged_giftable = False
             else:
-                merged_giftable = bool(obj.get('giftable')) if type(obj.get('giftable')) is bool else False
+                raw_mode = str(obj.get('usage_mode') or '').strip()
+                if raw_mode not in ('gift', 'consumable_target', 'reusable_tool'):
+                    if obj.get('giftable') is True:
+                        raw_mode = 'gift'
+                    elif merged_eff.startswith('aura:'):
+                        raw_mode = 'gift' if bool(base_it.get('giftable', False)) else 'reusable_tool'
+                    elif merged_eff.startswith('buff:'):
+                        raw_mode = 'gift' if bool(base_it.get('giftable', False)) else 'consumable_target'
+                    else:
+                        raw_mode = base_it.get('usage_mode') if base_it.get('usage_mode') in ('gift', 'consumable_target', 'reusable_tool') else 'reusable_tool'
+                if merged_eff.startswith('aura:') and raw_mode == 'consumable_target':
+                    raw_mode = 'reusable_tool'
+                merged_mode = raw_mode
+                if merged_mode == 'gift':
+                    merged_giftable = True
+                elif merged_mode == 'consumable_target':
+                    merged_giftable = False
+                else:
+                    merged_giftable = bool(obj.get('giftable')) if type(obj.get('giftable')) is bool else False
 
     raw_cat = str(obj.get('category') or '').strip()
-    if raw_cat not in ('sensual', 'covert', 'daily'):
+    if preserve_wardrobe:
+        raw_cat = 'daily' if (fused_wd and int(fused_wd.get('boldness') or 2) <= 1 and not merged_eff) else 'sensual'
+    elif raw_cat not in ('sensual', 'covert', 'daily'):
         raw_cat = 'covert' if base_is_dev else (mat_it.get('category') or base_it.get('category') or ('sensual' if merged_eff.startswith(('buff:', 'aura:')) else 'daily'))
     if raw_cat not in ('sensual', 'covert', 'daily'):
         raw_cat = 'daily'
@@ -6551,7 +6674,7 @@ def _validate_ai_fusion_result(
         pref_candidates = list(base_it.get('preferred_by') or []) + list(mat_it.get('preferred_by') or [])
     merged_pref = list(dict.fromkeys(p for p in pref_candidates if p in save_store.HEROINES))
 
-    return {
+    out_spec = {
         'name': fused_name,
         'desc': fused_desc,
         'system_effect': merged_eff,
@@ -6562,10 +6685,13 @@ def _validate_ai_fusion_result(
         'preferred_by': merged_pref,
         'remark': remark,
     }
+    if fused_wd:
+        out_spec['wardrobe'] = fused_wd
+    return out_spec
 
 
 def _item_brief_for_fusion(it):
-    return {
+    brief = {
         'name': it.get('name', ''),
         'grade': it.get('grade', '') or 'T1',
         'category': it.get('category', '') or 'daily',
@@ -6575,6 +6701,9 @@ def _item_brief_for_fusion(it):
         'system_effect': it.get('system_effect', ''),
         'preferred_by': list(it.get('preferred_by') or []),
     }
+    if isinstance(it.get('wardrobe'), dict):
+        brief['wardrobe'] = copy.deepcopy(it['wardrobe'])
+    return brief
 
 
 def combine_items(service, body):
@@ -6629,12 +6758,21 @@ def combine_items(service, body):
         mat_eff = str(mat_snap.get('system_effect') or '').strip()
         if base_eff.startswith('host_stamina:') or mat_eff.startswith('host_stamina:'):
             raise rr.RoundError('宿主体力恢复剂不支持与其他道具融合，请直接使用恢复体力')
+        if save_store.is_host_law_effect(base_eff) or save_store.is_host_law_effect(mat_eff):
+            raise rr.RoundError('宿主体能法则奇物为随身常驻规则造物，不支持融合改制，随身持有即可永久生效')
         base_is_dev = (base_snap.get('usage_mode') == 'deployable_device' or base_eff.startswith('deploy_device:'))
         mat_is_dev = (mat_snap.get('usage_mode') == 'deployable_device' or mat_eff.startswith('deploy_device:'))
         if mat_is_dev and not base_is_dev:
             raise rr.RoundError('不可将隐蔽监控/录音等场景装置融合进随身礼物，请直接通过装置部署入口安装')
         if base_is_dev and mat_is_dev:
             raise rr.RoundError('两件场景装置不可互相融合')
+        preserve_wardrobe_flag = bool(
+            (not base_is_dev)
+            and (
+                save_store.normalize_wardrobe_meta(base_snap.get('wardrobe'))
+                or save_store.normalize_wardrobe_meta(mat_snap.get('wardrobe'))
+            )
+        )
 
     # Compute grade window: at least max(input grades), at most +1 tier (capped at T4)
     g_b = SHOP_GRADE_ORDER.get(str(base_snap.get('grade') or '').upper(), 1)
@@ -6652,6 +6790,7 @@ def combine_items(service, body):
             'material_item': _item_brief_for_fusion(mat_snap),
             'constraints': {
                 'base_is_device': base_is_dev,
+                'preserve_wardrobe': preserve_wardrobe_flag,
                 'min_grade': _FUSION_RANK_TO_GRADE[min_rank],
                 'max_grade': _FUSION_RANK_TO_GRADE[max_rank],
                 'custom_name': raw_custom,
@@ -6779,6 +6918,7 @@ def combine_items(service, body):
                 'giftable': merged_giftable,
                 'preferred_by': merged_pref,
                 'fused_from': fused_sources,
+                **({'wardrobe': copy.deepcopy(fused_spec['wardrobe'])} if isinstance(fused_spec.get('wardrobe'), dict) else {}),
             })
             active.insert(0, new_item)
             _append_state_echo(
@@ -6804,6 +6944,7 @@ def combine_items(service, body):
                 'material_item_name': mat_it['name'],
                 'system_effect': merged_eff,
                 'giftable': merged_giftable,
+                **({'wardrobe': copy.deepcopy(fused_spec['wardrobe'])} if isinstance(fused_spec.get('wardrobe'), dict) else {}),
                 'fusion_target': str(llm_meta.get('target') or fusion_target or 'secondary'),
                 'fusion_model': str(llm_meta.get('model_id') or ''),
                 'fusion_protocol': str(llm_meta.get('protocol') or ''),
@@ -7588,6 +7729,24 @@ def _collect_scene_context_for_shop_forge(service, st_obj, files):
     }
 
 
+SHOP_FORGE_PRESETS = {
+    'auto': {
+        'prompt': _CUSTOM_SHOP_FORGE_PROMPT,
+        'op_label': '商城定制',
+        'aux_kind': 'shop_custom',
+        'require_wardrobe': False,
+        'only_aura_effect': False,
+    },
+    'wardrobe': {
+        'prompt': _WARDROBE_FORGE_PROMPT,
+        'op_label': '衣饰工坊',
+        'aux_kind': 'shop_wardrobe',
+        'require_wardrobe': True,
+        'only_aura_effect': True,
+    },
+}
+
+
 def _default_unlock_req_for_grade(grade, category, usage_mode):
     """Mirror apply_scene_shop_adds category-aware T1-T4 unlock thresholds."""
     is_covert_or_device = (category == 'covert' or usage_mode == 'deployable_device')
@@ -7607,8 +7766,10 @@ def _default_unlock_req_for_grade(grade, category, usage_mode):
     if grade == 'T4':
         if is_covert_or_device:
             return {'min_biz': 55, 'mode': 'all'}
+        if is_daily:
+            return {'min_biz': 50, 'min_charm': 84, 'mode': 'any'}
         return {'min_max_depravity': 48, 'min_charm': 82, 'mode': 'all'}
-    return {}
+    return None
 
 
 def _validate_custom_shop_forge_output(
@@ -7659,7 +7820,9 @@ def _validate_custom_shop_forge_output(
         raise rr.RoundError('定制模型未返回任何 custom_items 方案')
 
     draft_items = []
-    seen_names = set(existing_names_set)
+    seen_names = {str(n).strip().casefold() for n in (existing_names_set or ()) if str(n).strip()}
+    preset = SHOP_FORGE_PRESETS.get(str(item_kind or 'auto').strip().lower(), SHOP_FORGE_PRESETS['auto'])
+    is_wardrobe_mode = bool(preset.get('require_wardrobe'))
     for entry in raw_items[:2]:
         if not isinstance(entry, dict):
             continue
@@ -7668,30 +7831,59 @@ def _validate_custom_shop_forge_output(
         tip = _clean_single_line(entry.get('tactical_tip') or '').replace('|', '').strip()[:80]
         if len(name) < 2 or len(desc) < 12:
             raise rr.RoundError('定制道具名称或描述过短')
-        if name in seen_names:
+        if name.casefold() in seen_names:
             continue
         raw_eff = _clean_single_line(entry.get('system_effect') or '')
+        pos_text = _strip_negated_clauses(f'{name} {desc}')
         scan_text = f'{_strip_negated_clauses(f"{name} {desc} {tip}")} {raw_eff}'
         if _is_forbidden_custom_shop_text(scan_text, raw_eff):
             raise rr.RoundError(f'定制方案「{name}」触碰数值修改器或篡改时效禁区')
         if raw_eff.startswith('host_stamina:'):
             raise rr.RoundError(f'定制方案「{name}」禁止生成宿主体力恢复效果（host_stamina）')
 
-        ai_grade = str(entry.get('grade') or 'T1').strip().upper()
-        ai_rank = min(max_rank, SHOP_GRADE_ORDER.get(ai_grade, 1))
-        grade = _FUSION_RANK_TO_GRADE[max(1, ai_rank)]
-        gmeta = SHOP_GRADE_META[grade]
-
-        eff = ''
-        is_wardrobe_mode = (str(item_kind or 'auto').strip().lower() == 'wardrobe')
         wd_meta = save_store.normalize_wardrobe_meta(entry.get('wardrobe'))
         if is_wardrobe_mode and not wd_meta:
             wd_meta = save_store.infer_wardrobe_meta({'name': name, 'desc': desc})
         if is_wardrobe_mode and not wd_meta:
             raise rr.RoundError(f'定制衣饰「{name}」缺少合法的 8 槽 wardrobe 穿戴元数据')
         is_host_law = save_store.is_host_law_effect(raw_eff)
-        if is_wardrobe_mode and raw_eff and not raw_eff.startswith('aura:'):
+        if preset.get('only_aura_effect') and raw_eff and not raw_eff.startswith('aura:'):
             raise rr.RoundError(f'定制衣饰「{name}」仅允许留空或使用 aura: 穿戴光环，不可附带 buff/装置/宿主法则')
+
+        # Enforce real strength/boldness/device grade floor (prevent smuggling T3/T4 power at T1 prices!)
+        raw_mode_in = str(entry.get('usage_mode') or '').strip()
+        pos_combined = _strip_negated_clauses(f'{name} {desc} {raw_eff}')
+        wd_min_grade = _wardrobe_min_grade(wd_meta) if wd_meta else 'T1'
+        min_grade = 'T1'
+        if SHOP_GRADE_T4_RE.search(pos_combined) or raw_eff == 'deploy_device:camera_pro' or wd_min_grade == 'T4':
+            min_grade = 'T4'
+        elif (
+            raw_eff in ('deploy_device:camera', 'deploy_device:audio')
+            or wd_min_grade == 'T3'
+            or (not wd_meta and SHOP_GRADE_T3_RE.search(pos_combined))
+        ):
+            min_grade = 'T3'
+        elif (
+            raw_eff == 'deploy_device:aroma'
+            or raw_mode_in == 'deployable_device'
+            or is_host_law
+            or wd_min_grade == 'T2'
+            or (not wd_meta and SHOP_GRADE_T2_RE.search(pos_combined))
+        ):
+            min_grade = 'T2'
+        min_rank = SHOP_GRADE_ORDER[min_grade]
+        if min_rank > max_rank:
+            raise rr.RoundError(
+                f'定制方案「{name}」的实际强度或尺度属于 {min_grade}，超出当前最高已解锁品级 {max_grade}，'
+                f'请按 {max_grade} 及以下定位重新构思'
+            )
+
+        ai_grade = str(entry.get('grade') or 'T1').strip().upper()
+        ai_rank = max(min_rank, min(max_rank, SHOP_GRADE_ORDER.get(ai_grade, min_rank)))
+        grade = _FUSION_RANK_TO_GRADE[max(1, ai_rank)]
+        gmeta = SHOP_GRADE_META[grade]
+
+        eff = ''
         if raw_eff:
             if is_host_law:
                 if max_rank < 2:
@@ -7715,7 +7907,7 @@ def _validate_custom_shop_forge_output(
                     raw_eff,
                     item_category=str(entry.get('category') or ''),
                     item_blob=f'{name} {desc} {tip}',
-                    usage_mode=str(entry.get('usage_mode') or ''),
+                    usage_mode=raw_mode_in,
                 )
                 if not pb:
                     raise rr.RoundError(f'定制方案「{name}」buff 格式无效')
@@ -7727,11 +7919,7 @@ def _validate_custom_shop_forge_output(
                 el = lv_inv[max(1, min(max_l, lv_map.get(pb['tier'], 1)))]
                 eff = f"buff:{pb['name'][:12]}:{et}:{el}:{pb['domain']}:{pb['scope']}:{pb['desc'][:55]}"
             elif raw_eff.startswith('deploy_device:'):
-                if raw_eff == 'deploy_device:camera_pro' and ai_rank < 4:
-                    eff = 'deploy_device:camera'
-                elif raw_eff in ('deploy_device:camera', 'deploy_device:audio', 'deploy_device:camera_pro') and ai_rank < 3:
-                    eff = 'deploy_device:aroma'
-                elif VALID_SYSTEM_EFFECT_RE.fullmatch(raw_eff):
+                if VALID_SYSTEM_EFFECT_RE.fullmatch(raw_eff):
                     eff = raw_eff
                 else:
                     raise rr.RoundError(f'定制方案「{name}」装置效果未登记')
@@ -7740,8 +7928,8 @@ def _validate_custom_shop_forge_output(
             if eff and not VALID_SYSTEM_EFFECT_RE.fullmatch(eff):
                 raise rr.RoundError(f'定制方案「{name}」system_effect 未通过校验')
 
-        usage_mode = str(entry.get('usage_mode') or '').strip()
-        if is_wardrobe_mode:
+        usage_mode = raw_mode_in
+        if is_wardrobe_mode or wd_meta:
             usage_mode = 'gift'
         elif is_host_law:
             usage_mode = 'reusable_tool'
@@ -7759,16 +7947,18 @@ def _validate_custom_shop_forge_output(
         if usage_mode == 'deployable_device' and not eff.startswith('deploy_device:'):
             eff = 'deploy_device:aroma'
 
-        giftable = True if is_wardrobe_mode else (False if (is_host_law or usage_mode in ('deployable_device', 'consumable_target')) else (
+        giftable = True if (is_wardrobe_mode or wd_meta) else (False if (is_host_law or usage_mode in ('deployable_device', 'consumable_target')) else (
             True if usage_mode == 'gift' else bool(entry.get('giftable', False))
         ))
         cat = str(entry.get('category') or '').strip()
-        if is_wardrobe_mode:
+        if is_wardrobe_mode or wd_meta:
             cat = 'daily' if (wd_meta and int(wd_meta.get('boldness') or 2) <= 1 and not eff) else 'sensual'
         elif is_host_law:
             cat = 'covert'
         elif cat not in ('sensual', 'covert', 'daily'):
             cat = 'covert' if usage_mode == 'deployable_device' else ('sensual' if eff.startswith(('buff:', 'aura:')) else 'daily')
+        if usage_mode == 'consumable_target' and not eff:
+            eff = _synthesize_fallback_consumable_buff(grade, cat)
         raw_shelf = str(entry.get('shelf') or '').strip().lower()
         if preferred_shelf in ('abyss', 'concierge'):
             shelf = preferred_shelf
@@ -7812,12 +8002,13 @@ def _validate_custom_shop_forge_output(
         eff_price, _tot_disc, biz_disc = effective_shop_price(
             base_price, shelf, charm_disc=charm_disc, host_biz=um['host_biz'],
         )
-        seen_names.add(name)
+        seen_names.add(name.casefold())
         draft_items.append({
             'name': name,
             'shelf': shelf,
             'tier': 'low' if grade == 'T1' else ('mid' if grade == 'T2' else 'high'),
             'grade': grade,
+            'grade_label': gmeta['short'],
             'category': cat,
             'usage_mode': usage_mode,
             'pack_qty': pack_qty,
@@ -7832,10 +8023,11 @@ def _validate_custom_shop_forge_output(
             'system_effect': eff,
             'giftable': giftable,
             'preferred_by': preferred_by,
-            'max_per_save': 1 if grade == 'T4' else None,
+            'max_per_save': gmeta['max_per_save'],
             'unlock_req': unlock_req,
             'unlocked': unlocked,
             'unlock_reason': unlock_reason,
+            'source': 'ai_restock',
             'tactical_tip': tip,
             **({'wardrobe': wd_meta} if wd_meta else {}),
         })
@@ -7860,7 +8052,7 @@ def preview_custom_shop_draft(service, body):
     if preferred_shelf not in ('auto', 'abyss', 'concierge'):
         preferred_shelf = 'auto'
     item_kind = str(body.get('item_kind') or 'auto').strip().lower()
-    if item_kind not in ('auto', 'wardrobe'):
+    if item_kind not in SHOP_FORGE_PRESETS:
         item_kind = 'auto'
     target_heroine = str(body.get('target_heroine') or '').strip()
     if target_heroine and target_heroine not in save_store.HEROINES:
@@ -7923,9 +8115,17 @@ def preview_custom_shop_draft(service, body):
                     'grade': it.get('grade', 'T1'),
                     'price': ep,
                     'unlocked': unlocked_it,
+                    'is_wardrobe': bool(it.get('wardrobe')),
                     'summary': str(it.get('desc') or '')[:42],
                 })
         scene_ctx = _collect_scene_context_for_shop_forge(service, st_obj, files) if include_scene else None
+
+    # Prioritize matching items in catalog_brief without blindly dropping wardrobe/dynamic items
+    if item_kind == 'wardrobe':
+        ordered_brief = [c for c in catalog_brief if c.get('is_wardrobe')] + [c for c in catalog_brief if not c.get('is_wardrobe')]
+    else:
+        ordered_brief = catalog_brief
+    trimmed_brief = [{k: v for k, v in c.items() if k != 'is_wardrobe'} for c in ordered_brief[:65]]
 
     # Phase 2: Unlocked seamless AI forge (1 auto-retry on validation error; zero save mutations)
     payload = {
@@ -7938,15 +8138,16 @@ def preview_custom_shop_draft(service, body):
             'max_buff_turns': _FUSION_GRADE_MAX_TURNS[unlocked_grade],
             'max_buff_level': f'L{_FUSION_GRADE_MAX_LEVEL[unlocked_grade]}',
             'max_aura_level': f'L{_FUSION_GRADE_MAX_AURA[unlocked_grade]}',
-            'existing_names_forbidden_to_duplicate': sorted(existing_names)[:40],
+            'existing_names_forbidden_to_duplicate': sorted(existing_names),
         },
-        'existing_catalog': catalog_brief[:35],
+        'existing_catalog': trimmed_brief,
     }
     if scene_ctx is not None:
         payload['scene_context'] = scene_ctx
 
-    forge_prompt = _WARDROBE_FORGE_PROMPT if item_kind == 'wardrobe' else _CUSTOM_SHOP_FORGE_PROMPT
-    op_label = '衣饰工坊' if item_kind == 'wardrobe' else '商城定制'
+    preset_cfg = SHOP_FORGE_PRESETS[item_kind]
+    forge_prompt = preset_cfg['prompt']
+    op_label = preset_cfg['op_label']
     validated = None
     llm_meta = {}
     last_err = ''
@@ -7960,7 +8161,7 @@ def preview_custom_shop_draft(service, body):
             json.dumps(user_obj, ensure_ascii=False),
             target=req_target or None,
             attempt=attempt,
-            kind='shop_wardrobe' if item_kind == 'wardrobe' else 'shop_custom',
+            kind=preset_cfg['aux_kind'],
             op_label=op_label,
         )
         llm_meta = llm_res if isinstance(llm_res, dict) else {}
@@ -8025,6 +8226,9 @@ def commit_custom_shop_draft(service, body):
         if guard['replayed']:
             return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
         draft_item = service.get_shop_draft_item(draft_id, service._save_epoch(), draft_index)
+        if mode == 'buy' and draft_item.get('_already_bought'):
+            raise rr.RoundError(f"定制草案「{draft_item.get('name', '')}」已通过工坊直购入囊，如需继续购买请前往商城货架兑换")
+        draft_query = str(draft_item.get('_draft_query') or draft_item.get('query') or '').strip()
         files = guard['files']
         stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
         try:
@@ -8035,23 +8239,26 @@ def commit_custom_shop_draft(service, body):
             st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
             shop_box = st_obj.setdefault('shop', {'redeemed': {}, 'recent': [], 'echoes': [], 'dynamic_catalog': [], 'next_dyn_seq': 1})
             dyn_list = list(shop_box.get('dynamic_catalog') or [])
-            static_names = {it['name'] for it in load_shop_catalog(service.root)['items']}
-            existing_dyn = next((it for it in dyn_list if isinstance(it, dict) and it.get('name') == draft_item['name']), None)
-            if draft_item['name'] in static_names:
+            static_names = {str(it['name']).strip().casefold() for it in load_shop_catalog(service.root)['items']}
+            draft_name_key = str(draft_item['name']).strip().casefold()
+            existing_dyn = next(
+                (it for it in dyn_list if isinstance(it, dict) and str(it.get('name') or '').strip().casefold() == draft_name_key),
+                None,
+            )
+            if draft_name_key in static_names:
                 raise rr.RoundError(f"「{draft_item['name']}」已在商城固定目录中，请直接兑换")
 
+            evicted_names = []
             if existing_dyn is None:
-                if len(dyn_list) >= SHOP_DYNAMIC_LIMIT:
-                    raise rr.RoundError(f'商城动态货架已满（上限 {SHOP_DYNAMIC_LIMIT} 件），请先下架不需要的定制商品再操作')
-                seq_num = max(1, int(shop_box.get('next_dyn_seq') or 1))
+                seq_num = _alloc_next_dyn_seq(shop_box)
                 dyn_id = f'DYN-{seq_num:03d}'
-                shop_box['next_dyn_seq'] = seq_num + 1
-                product = {
+                raw_prod = {
                     'id': dyn_id,
                     'name': draft_item['name'],
                     'shelf': draft_item['shelf'],
                     'tier': draft_item['tier'],
                     'grade': draft_item['grade'],
+                    'grade_label': draft_item.get('grade_label') or SHOP_GRADE_META.get(draft_item['grade'], {}).get('short', 'T1 初阶'),
                     'category': draft_item['category'],
                     'usage_mode': draft_item['usage_mode'],
                     'pack_qty': draft_item['pack_qty'],
@@ -8064,15 +8271,18 @@ def commit_custom_shop_draft(service, body):
                     'giftable': bool(draft_item.get('giftable', False)),
                     'preferred_by': list(draft_item.get('preferred_by') or []),
                     'max_per_save': draft_item.get('max_per_save'),
-                    'unlock_req': dict(draft_item.get('unlock_req') or {}),
-                    'dynamic': True,
+                    'unlock_req': dict(draft_item['unlock_req']) if isinstance(draft_item.get('unlock_req'), dict) and draft_item.get('unlock_req') else None,
+                    'source': 'ai_restock',
+                    'query': _clean_single_line(draft_query)[:80],
                     'tactical_tip': draft_item.get('tactical_tip', ''),
                     **({'wardrobe': copy.deepcopy(draft_item['wardrobe'])} if isinstance(draft_item.get('wardrobe'), dict) else {}),
                 }
-                dyn_list.append(product)
-                shop_box['dynamic_catalog'] = dyn_list
+                product = save_store.normalize_dynamic_shop_item(raw_prod) or raw_prod
+                evicted_names = _append_dynamic_catalog_with_eviction(
+                    shop_box, [product], next_seq=seq_num + 1,
+                )
             else:
-                product = existing_dyn
+                product = save_store.normalize_dynamic_shop_item(existing_dyn) or existing_dyn
                 dyn_id = product['id']
 
             runtime = state(service.root, files) if enabled(service.root) else {'memory_round': 1, 'clock': None}
@@ -8098,11 +8308,13 @@ def commit_custom_shop_draft(service, body):
                     'tactical_tip': draft_item.get('tactical_tip', ''),
                     'price': draft_item['effective_price'],
                     'base_price': product['price'],
+                    'evicted': evicted_names,
+                    **({'wardrobe': copy.deepcopy(product['wardrobe'])} if isinstance(product.get('wardrobe'), dict) else {}),
                     'location_label': '深渊典籍 → 商城动态货架',
                 })
                 return {'status': 'committed', 'receipt': receipt, 'replayed': False}
 
-            # mode == 'buy': validate unlock & balance, deduct points, and put item directly into backpack!
+            # mode == 'buy': validate unlock & balance, deduct points, and put item into backpack via update_item_catalog!
             memory_text = (stage / rr.FILES[0]).read_text(encoding='utf-8')
             um = read_shop_unlock_metrics_full(engine, memory_text)
             host_panel = (st_obj.get('panels') or {}).get('系统宿主') or {}
@@ -8130,17 +8342,18 @@ def commit_custom_shop_draft(service, body):
 
             points_after = points - eff_price
             st_obj['panels']['系统宿主']['积分'] = points_after
+            cap_before_buy = save_store.compute_host_stamina_profile(st_obj)['stamina_max']
+            save_store.save_bundle(stage, st_obj, layers)
+
             pack_qty = max(1, int(product.get('pack_qty') or 1))
             usage_mode = save_store.infer_usage_mode(product.get('system_effect', ''), bool(product.get('giftable', False)), product.get('usage_mode', ''))
-            new_item_id = engine._alloc_state_item_id(st_obj['items'])
             disc_parts = []
             if charm_disc < 1.0:
                 disc_parts.append(f"魅力 {int(round(charm_disc * 100))}%")
             if biz_disc < 1.0:
                 disc_parts.append(f"买手渠道 {int(round(biz_disc * 100))}%")
             disc_note = f"（{' · '.join(disc_parts)}）" if disc_parts else ''
-            new_item = save_store.normalize_item_dict({
-                'id': new_item_id,
+            entry = {
                 'name': product['name'],
                 'type': product['type'],
                 'category': product.get('category', 'sensual'),
@@ -8148,7 +8361,6 @@ def commit_custom_shop_draft(service, body):
                 'usage_mode': usage_mode,
                 'desc': product['desc'],
                 'quantity': pack_qty,
-                'obtain_round': str(memory_round),
                 'status': '仓库中',
                 'location': '随身',
                 'target': '未使用',
@@ -8160,25 +8372,31 @@ def commit_custom_shop_draft(service, body):
                 'giftable': bool(product.get('giftable', False)),
                 'preferred_by': list(product.get('preferred_by') or []),
                 **({'wardrobe': copy.deepcopy(product['wardrobe'])} if isinstance(product.get('wardrobe'), dict) else {}),
-            })
-            cap_before_buy = save_store.compute_host_stamina_profile(st_obj)['stamina_max']
-            st_obj['items']['active'].insert(0, new_item)
-            cap_after_buy = save_store.compute_host_stamina_profile(st_obj)['stamina_max']
+                'action': 'add',
+            }
+            rr._engine_call(engine.update_item_catalog, memory_round, [entry])
+            st_post, ly_post, _ = save_store.load_bundle(stage)
+            cap_after_buy = save_store.compute_host_stamina_profile(st_post)['stamina_max']
             cap_delta_buy = max(0, cap_after_buy - cap_before_buy)
             if cap_delta_buy > 0:
-                cur_sta_buy = int(st_obj['panels']['系统宿主'].get('体力', 0) or 0)
-                st_obj['panels']['系统宿主']['体力'] = min(cap_after_buy, cur_sta_buy + cap_delta_buy)
-            shop_box.setdefault('redeemed', {})[dyn_id] = bought + 1
+                cur_sta_buy = int(st_post['panels']['系统宿主'].get('体力', 0) or 0)
+                st_post['panels']['系统宿主']['体力'] = min(cap_after_buy, cur_sta_buy + cap_delta_buy)
+            new_item_id = next(
+                (str(it.get('id') or '') for it in (st_post.get('items', {}).get('active') or []) if isinstance(it, dict) and it.get('name') == product['name']),
+                'ITEM-001',
+            ) or 'ITEM-001'
+            shop_box_post = st_post.setdefault('shop', {'redeemed': {}, 'recent': [], 'echoes': [], 'dynamic_catalog': [], 'next_dyn_seq': 1})
+            shop_box_post.setdefault('redeemed', {})[dyn_id] = bought + 1
             buy_recent_row = f"{clock_str} | {dyn_id} | {product['name']}×{pack_qty} | -{eff_price}积分 | {new_item_id}"
-            buy_rec_list = list(shop_box.get('recent') or [])
+            buy_rec_list = list(shop_box_post.get('recent') or [])
             if not buy_rec_list or buy_rec_list[0] != buy_recent_row:
                 buy_rec_list.insert(0, buy_recent_row)
-            shop_box['recent'] = buy_rec_list[:SHOP_RECENT_LIMIT]
+            shop_box_post['recent'] = buy_rec_list[:SHOP_RECENT_LIMIT]
             _append_state_echo(
-                st_obj, 'shop_redeemed', f"{dyn_id}@{guard['ledger']['sequence'] + 1}",
+                st_post, 'shop_redeemed', f"{dyn_id}@{guard['ledger']['sequence'] + 1}",
                 f"商城定制直购「{product['name']}」×{pack_qty}（-{eff_price}积分{disc_note}，{new_item_id}）",
             )
-            save_store.save_bundle(stage, st_obj, layers)
+            save_store.save_bundle(stage, st_post, ly_post)
             receipt = _publish_deterministic_stage(service, guard, stage, {
                 'kind': 'shop_custom_buy',
                 'shop_id': dyn_id,
@@ -8191,6 +8409,8 @@ def commit_custom_shop_draft(service, body):
                 'system_effect': product['system_effect'],
                 'preferred_by': list(product.get('preferred_by') or []),
                 'tactical_tip': draft_item.get('tactical_tip', ''),
+                'evicted': evicted_names,
+                **({'wardrobe': copy.deepcopy(product['wardrobe'])} if isinstance(product.get('wardrobe'), dict) else {}),
                 'location_label': '委托·行囊 → 随身仓库',
                 'quantity': pack_qty,
                 'price': eff_price,
@@ -8200,6 +8420,9 @@ def commit_custom_shop_draft(service, body):
                 'points_before': points,
                 'points_after': points_after,
             })
+            mark_fn = getattr(service, 'mark_shop_draft_item_bought', None)
+            if callable(mark_fn):
+                mark_fn(draft_id, draft_index)
             return {'status': 'committed', 'receipt': receipt, 'replayed': False}
         finally:
             shutil.rmtree(stage)

@@ -2101,7 +2101,11 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await api('shop/dynamic/' + encodeURIComponent(item.id), { save_epoch: cache.epoch }, 'DELETE');
+      const res = await api('shop/dynamic/' + encodeURIComponent(item.id), {
+        save_epoch: cache.epoch,
+        base_revision: snapshot?.revision || '',
+        request_id: makeReqId('shopdel')
+      }, 'DELETE');
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       toast('已下架动态商品「' + item.name + '」');
@@ -2144,8 +2148,11 @@
       const found = (w?.items || []).find(it => it && it.id === itemId);
       const castHere = (w?.cast || []).filter(n => n && n !== '徐志北' && n !== '徐承邺');
       const eff = String(found?.fields?.['系统效果'] || '');
+      const isHostLaw = /^host_(?:cap|endure|vital):/.test(eff);
       const mode = found?.usage_mode || found?.fields?.['使用模式'] || '';
-      if (mode === 'deployable_device' || /^(?:deploy_device|device):/.test(eff)) {
+      if (isHostLaw) {
+        toast('♾ 宿主体能法则随身持有即永久生效，无需额外启用');
+      } else if (mode === 'deployable_device' || /^(?:deploy_device|device):/.test(eff)) {
         bagPickerState = { mode: 'deploy', itemId, spot: DEPLOY_SPOT_PRESETS[0], hidden: true };
       } else if (mode === 'consumable_target' || mode === 'reusable_tool') {
         bagPickerState = { mode: 'use', itemId, target: castHere[0] || '室内氛围', qty: 1 };
@@ -2214,6 +2221,12 @@
     }
     if (kind === 'item_combine') tags.append(node('span', 'item-tag is-fused', '✦ AI 融合炼制'));
     if (prefs.length) tags.append(node('span', 'item-tag is-effect', '💝 偏好：' + prefs.join(' / ')));
+    const wdMeta = receipt.wardrobe || meta.wardrobe || null;
+    if (wdMeta && wdMeta.slot) {
+      const wSl = WARDROBE_SLOT_LABELS[wdMeta.slot] || wdMeta.slot;
+      const wBd = WARDROBE_BOLDNESS_LABELS[wdMeta.boldness || 2] || '贴身';
+      tags.append(node('span', 'item-tag is-effect', '👗 ' + wSl + ' · ' + wBd));
+    }
     const effLabel = describeSystemEffect(eff, usageMode);
     if (effLabel) tags.append(node('span', 'item-tag is-effect', effLabel));
     heroCard.append(tags);
@@ -2230,6 +2243,9 @@
     if (tacticalTip) {
       heroCard.append(node('p', 'acquired-tip-box', '💡 破局用法：' + tacticalTip));
     }
+    if (Array.isArray(receipt.evicted) && receipt.evicted.length) {
+      heroCard.append(node('p', 'acquired-meta-line muted', '♻️ 动态货架已达上限，已自动移出最早定制品：' + receipt.evicted.join('、')));
+    }
 
     const locBox = node('div', 'acquired-loc-box');
     const locLine = '📍 存放位置：' + locationLabel + (itemId ? ('（编号 ' + itemId + '）') : (shopId ? ('（编号 ' + shopId + '）') : ''));
@@ -2242,6 +2258,7 @@
     body.append(heroCard);
 
     const actions = node('div', 'confirm-actions acquired-actions');
+    const isHostLawModal = /^host_(?:cap|endure|vital):/.test(String(eff || ''));
     if (itemId && kind !== 'shop_custom_list') {
       const locateBtn = node('button', 'btn-outline', '前往行囊定位查看');
       locateBtn.type = 'button';
@@ -2250,14 +2267,17 @@
         dlg.close();
         locateItemInBag(itemId, { openActionPicker: false });
       };
-      const useNowBtn = node('button', 'cta-gold', '立刻选用此道具');
-      useNowBtn.type = 'button';
-      useNowBtn.onclick = () => {
-        haptic(12);
-        dlg.close();
-        locateItemInBag(itemId, { openActionPicker: true, tacticalTip });
-      };
-      actions.append(locateBtn, useNowBtn);
+      actions.append(locateBtn);
+      if (!isHostLawModal) {
+        const useNowBtn = node('button', 'cta-gold', '立刻选用此道具');
+        useNowBtn.type = 'button';
+        useNowBtn.onclick = () => {
+          haptic(12);
+          dlg.close();
+          locateItemInBag(itemId, { openActionPicker: true, tacticalTip });
+        };
+        actions.append(useNowBtn);
+      }
     }
     const okBtn = node('button', itemId && kind !== 'shop_custom_list' ? 'btn-outline' : 'cta-gold', '知道了');
     okBtn.type = 'button';
@@ -2290,7 +2310,7 @@
         preferred_shelf: shopForgeState.shelf || 'auto',
         model_target: effTarget,
         save_epoch: cache.epoch
-      }, 'POST', 120000);
+      }, 'POST', 195000);
       shopForgeState = { ...shopForgeState, busy: false, error: '', draft: res };
       uiCue('reward', { force: true });
       toast('✦ 定制方案已推演完成（0回合 · 免费试炼），请预览后选择买下或上架');
@@ -12536,7 +12556,10 @@
               ...shopForgeState,
               open: true,
               itemKind: 'wardrobe',
-              targetHeroine: name
+              targetHeroine: name,
+              draft: null,
+              error: '',
+              committingIdx: -1
             };
             openHub('shop');
           };
@@ -13102,7 +13125,7 @@
         const partners = (heldItems || []).filter(other => {
           if (!other || other.id === item.id) return false;
           const oEff = String(other.fields?.['系统效果'] || '');
-          if (/^host_stamina:/.test(oEff)) return false;
+          if (/^host_(?:stamina|cap|endure|vital):/.test(oEff)) return false;
           const oDev = other.usage_mode === 'deployable_device' || /^(?:deploy_device|device):/.test(oEff);
           if (oDev) return false;
           return true;
@@ -13359,6 +13382,11 @@
       if (effLabel) {
         addTag('is-effect', effLabel, false);
       }
+      if (item.wardrobe && item.wardrobe.slot) {
+        const wSlBag = WARDROBE_SLOT_LABELS[item.wardrobe.slot] || item.wardrobe.slot;
+        const wBdBag = WARDROBE_BOLDNESS_LABELS[item.wardrobe.boldness || 2] || '贴身';
+        addTag('is-effect', '👗 ' + wSlBag + ' · ' + wBdBag, false);
+      }
       if (tags.children.length) card.append(tags);
 
       if (item.fields?.['描述']) {
@@ -13401,7 +13429,8 @@
             acts.append(multiBtn);
           }
         }
-        if (usageMode === 'consumable_target' || usageMode === 'reusable_tool') {
+        const isHostLawBag = /^host_(?:cap|endure|vital):/.test(eff);
+        if ((usageMode === 'consumable_target' || usageMode === 'reusable_tool') && !isHostLawBag) {
           const isOpen = bagPickerState?.itemId === item.id && bagPickerState?.mode === 'use';
           const btn = node('button', isOpen ? 'btn-gold' : 'btn-outline', usageMode === 'consumable_target' ? '使用 / 作用目标' : '在行动中使用');
           btn.type = 'button';
@@ -13438,7 +13467,7 @@
           if (acts.children.length) giftBtn.classList.add('is-secondary');
           acts.append(giftBtn);
         }
-        if (!staminaMatch && (heldItems || []).some(o => o && o.id !== item.id && !/^host_stamina:/.test(String(o.fields?.['系统效果'] || '')) && o.usage_mode !== 'deployable_device')) {
+        if (!staminaMatch && !isHostLawBag && (heldItems || []).some(o => o && o.id !== item.id && !/^host_(?:stamina|cap|endure|vital):/.test(String(o.fields?.['系统效果'] || '')) && o.usage_mode !== 'deployable_device')) {
           const isOpen = bagPickerState?.itemId === item.id && bagPickerState?.mode === 'combine';
           const fuseBtn = node('button', isOpen ? 'btn-gold' : 'btn-outline', '⚗️ 融合');
           fuseBtn.type = 'button';
@@ -14111,10 +14140,13 @@
           );
           recCard.append(rTop, node('p', 'muted', rec.reason));
           const fullCatIt = (shopCatalog?.items || []).find(x => x && x.id === rec.item_id);
-          if (fullCatIt && !rec.sold_out && rec.unlocked) {
-            const rb = node('button', 'btn-outline', '直接购入此现成商品（' + rec.effective_price + ' 积分）');
+          const liveRecSoldOut = fullCatIt ? Boolean(fullCatIt.sold_out) : Boolean(rec.sold_out);
+          const liveRecUnlocked = fullCatIt ? (fullCatIt.unlocked !== false) : Boolean(rec.unlocked);
+          const liveRecPrice = fullCatIt ? Number(fullCatIt.effective_price ?? fullCatIt.price ?? rec.effective_price) : Number(rec.effective_price);
+          if (fullCatIt && !liveRecSoldOut && liveRecUnlocked) {
+            const rb = node('button', 'btn-outline', '直接购入此现成商品（' + liveRecPrice + ' 积分）');
             rb.type = 'button';
-            rb.disabled = shopBusy || !canTransactDeterministic() || points < rec.effective_price;
+            rb.disabled = shopBusy || !canTransactDeterministic() || points < liveRecPrice;
             rb.onclick = () => void redeemShopItem(fullCatIt);
             recCard.append(rb);
           }
@@ -14164,13 +14196,19 @@
         }
         const dActs = node('div', 'shop-forge-draft-actions');
         const isCommitting = shopForgeState.committingIdx === idx;
-        const buyBtn = node('button', 'btn-gold', isCommitting ? '处理中…' : ('直接买下入囊（' + dit.effective_price + ' 积分）'));
+        const listedMatch = (shopCatalog?.items || []).find(
+          x => x && String(x.name || '').trim().toLowerCase() === String(dit.name || '').trim().toLowerCase()
+        );
+        const liveDitPrice = listedMatch ? Number(listedMatch.effective_price ?? listedMatch.price ?? dit.effective_price) : Number(dit.effective_price);
+        const liveDitUnlocked = listedMatch ? (listedMatch.unlocked !== false) : Boolean(dit.unlocked);
+        const liveDitSoldOut = listedMatch ? Boolean(listedMatch.sold_out) : false;
+        const buyBtn = node('button', 'btn-gold', isCommitting ? '处理中…' : (liveDitSoldOut ? '已达限购' : ('直接买下入囊（' + liveDitPrice + ' 积分）')));
         buyBtn.type = 'button';
-        buyBtn.disabled = shopBusy || shopForgeState.busy || !canTransactDeterministic() || !dit.unlocked || points < dit.effective_price;
+        buyBtn.disabled = shopBusy || shopForgeState.busy || !canTransactDeterministic() || !liveDitUnlocked || liveDitSoldOut || points < liveDitPrice;
         buyBtn.onclick = () => void commitCustomShopDraft(idx, 'buy');
-        const listBtn = node('button', 'btn-outline', '仅上架货架');
+        const listBtn = node('button', 'btn-outline', listedMatch ? '已在货架' : '仅上架货架');
         listBtn.type = 'button';
-        listBtn.disabled = shopBusy || shopForgeState.busy || !canTransactDeterministic();
+        listBtn.disabled = Boolean(listedMatch) || shopBusy || shopForgeState.busy || !canTransactDeterministic();
         listBtn.onclick = () => void commitCustomShopDraft(idx, 'list');
         dActs.append(buyBtn, listBtn);
         dCard.append(dActs);
@@ -14393,6 +14431,7 @@
           card.append(tags);
 
           if (item.desc) card.append(node('p', 'item-desc', item.desc));
+          if (item.tactical_tip) card.append(node('p', 'shop-forge-tip', '💡 破局用法：' + item.tactical_tip));
 
           const footer = node('div', 'shop-item-footer');
           const buyLabel = soldOut ? '已售罄'
@@ -15369,6 +15408,11 @@
       shopError,
       wardrobeBusy,
       wardrobeSlot: wardrobeSelectedSlot,
+      shopForgeOpen: Boolean(shopForgeState.open),
+      shopForgeBusy: Boolean(shopForgeState.busy),
+      shopForgeDraftId: shopForgeState.draft?.draft_id || '',
+      shopForgeErr: shopForgeState.error || '',
+      shopForgeCommit: shopForgeState.committingIdx,
       shopForgeKind: shopForgeState.itemKind || 'auto',
       shopForgeHero: shopForgeState.targetHeroine || '',
       bagPickerState,
@@ -16863,6 +16907,10 @@
     if (prevSegmentId !== fresh.playback?.segment_id && !seamlessVoiceHandoff && !prevReader) {
       stopVoice();
       audioMessage = null;
+    }
+    if (cache.epoch && fresh.save_epoch && cache.epoch !== fresh.save_epoch) {
+      shopCatalog = null;
+      shopForgeState = { ...shopForgeState, draft: null, error: '', committingIdx: -1, busy: false };
     }
     cache.epoch = fresh.save_epoch;
     snapshot = fresh;

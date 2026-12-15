@@ -681,6 +681,7 @@ def view(store, files=None):
                           if x.strip() in save_store.HEROINES
                       ]),
                       'fused_from': list(rec.get('fused_from') or []),
+                      **({'wardrobe': copy.deepcopy(rec['wardrobe'])} if isinstance(rec.get('wardrobe'), dict) else {}),
                       'fields': fields})
     deployed_items = [
         {

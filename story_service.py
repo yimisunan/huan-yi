@@ -811,7 +811,18 @@ class StoryService:
                 ev.set()
             return {'ok': True}
 
-    def _dispatch_aux_to_worker(self, kind, target, system_prompt, user_content, *, timeout=90.0, attempt=1):
+    def _dispatch_aux_to_worker(
+        self,
+        kind,
+        target,
+        system_prompt,
+        user_content,
+        *,
+        timeout=90.0,
+        attempt=1,
+        op_label='融合',
+        no_loss_note='（未消耗材料）',
+    ):
         aux_id = 'aux-' + secrets.token_hex(8)
         ev = threading.Event()
         job = {
@@ -849,7 +860,7 @@ class StoryService:
             if not fired:
                 return {
                     'claimed': True,
-                    'error': f'等待 Antigravity Worker 执行融合超时（>{int(timeout)}s），本次未消耗材料',
+                    'error': f'等待 Antigravity Worker 执行{op_label}超时（>{int(timeout)}s）{no_loss_note}',
                 }
             return {
                 'claimed': True,
@@ -880,6 +891,7 @@ class StoryService:
                 'save_epoch': str(save_epoch or ''),
                 'query': str(query or ''),
                 'items': copy.deepcopy(list(items or [])),
+                'bought_indices': set(),
                 'created_at': now,
             }
         return draft_id
@@ -894,9 +906,20 @@ class StoryService:
             if entry.get('save_epoch') and str(save_epoch or '') and entry['save_epoch'] != str(save_epoch):
                 raise rr.ConflictError('存档已切换，旧定制草案已失效，请重新推演')
             items = entry.get('items') or []
-            if not (0 <= int(index) < len(items)):
+            idx = int(index)
+            if not (0 <= idx < len(items)):
                 raise rr.RoundError('指定的定制方案序号越界，请重新推演')
-            return copy.deepcopy(items[int(index)])
+            out = copy.deepcopy(items[idx])
+            out['_draft_query'] = str(entry.get('query') or '')
+            out['_already_bought'] = idx in (entry.get('bought_indices') or set())
+            return out
+
+    def mark_shop_draft_item_bought(self, draft_id, index):
+        """Mark a draft item index as bought via direct forge commit to block duplicate buy replays."""
+        with self._shop_drafts_lock:
+            entry = self._shop_drafts.get(str(draft_id or '').strip())
+            if entry is not None:
+                entry.setdefault('bought_indices', set()).add(int(index))
 
     def call_fusion_llm(self, system_prompt, user_content, *, target=None, attempt=1, timeout=None, kind='item_fusion', op_label='融合'):
         """Invoke configured secondary or primary model seamlessly for isolated aux tasks (fusion / custom shop forge)."""
@@ -921,13 +944,19 @@ class StoryService:
                 )
             scfg['timeout_seconds'] = min(int(eff_timeout), int(scfg.get('timeout_seconds') or 120))
             enable_thinking = (think_mode == 'on') or (think_mode == 'auto' and int(attempt) >= 2)
+            mid_str = str(scfg.get('model_id') or '').strip()
+            aux_max_tokens = (
+                max(8192, int(scfg.get('max_tokens') or 4096))
+                if (enable_thinking or agy_w._is_reasoning_model_id(mid_str))
+                else max(2048, min(4096, int(scfg.get('max_tokens') or 2048)))
+            )
             try:
                 raw = agy_w.call_settlement_api(
                     scfg,
                     system_prompt,
                     user_content,
                     enable_thinking=enable_thinking,
-                    max_tokens_override=min(2048, int(scfg.get('max_tokens') or 2048)),
+                    max_tokens_override=aux_max_tokens,
                 )
             except Exception as exc:
                 raise rr.RoundError(f'副模型{op_label}调用失败：{str(exc)[:260]}{no_loss_note}') from exc
@@ -935,7 +964,7 @@ class StoryService:
                 'text': raw,
                 'target': 'secondary',
                 'protocol': proto,
-                'model_id': str(scfg.get('model_id') or ''),
+                'model_id': mid_str,
                 'duration_ms': max(1, int((time.monotonic() - t0) * 1000)),
             }
 
@@ -949,6 +978,8 @@ class StoryService:
                 user_content,
                 timeout=eff_timeout,
                 attempt=attempt,
+                op_label=op_label,
+                no_loss_note=no_loss_note,
             )
             if res.get('claimed'):
                 if res.get('error'):
@@ -982,9 +1013,10 @@ class StoryService:
                 system_prompt,
                 user_content,
                 timeout=eff_timeout,
+                kind=kind,
             )
         except Exception as exc:
-            raise rr.RoundError(f'{role_label}融合调用失败：{str(exc)[:260]}（未消耗材料）') from exc
+            raise rr.RoundError(f'{role_label}{op_label}调用失败：{str(exc)[:260]}{no_loss_note}') from exc
         return {
             'text': raw,
             'target': eff_target,
@@ -1996,7 +2028,15 @@ class StoryService:
     def delete_dynamic_shop_item(self, item_id, body=None):
         self.start()
         save_epoch = (body or {}).get('save_epoch') if isinstance(body, dict) else None
-        res = sp.delete_dynamic_shop_item(self, item_id, save_epoch=save_epoch)
+        base_revision = (body or {}).get('base_revision') if isinstance(body, dict) else None
+        request_id = (body or {}).get('request_id') if isinstance(body, dict) else None
+        res = sp.delete_dynamic_shop_item(
+            self,
+            item_id,
+            save_epoch=save_epoch,
+            base_revision=base_revision,
+            request_id=request_id,
+        )
         self.hub.publish('shop_updated', {'removed_id': item_id})
         return {**res, 'snapshot': self.interaction_snapshot()}
 

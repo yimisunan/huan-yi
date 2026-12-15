@@ -754,7 +754,7 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
             if not sname:
                 continue
             entry = {'name': sname}
-            for k in ('grade', 'category', 'usage_mode', 'desc', 'system_effect', 'tier', 'type'):
+            for k in ('grade', 'category', 'usage_mode', 'desc', 'system_effect', 'tier', 'type', 'shelf', 'tactical_tip'):
                 if item.get(k) is not None:
                     entry[k] = str(item.get(k)).strip()[:200]
             for k in ('price', 'pack_qty', 'max_per_save'):
@@ -768,6 +768,10 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
                 pby = list(dict.fromkeys(str(x).strip() for x in item['preferred_by'] if isinstance(x, str) and str(x).strip() in save_store.HEROINES))
                 if pby:
                     entry['preferred_by'] = pby
+            if isinstance(item.get('wardrobe'), dict):
+                wd_meta = save_store.normalize_wardrobe_meta(item.get('wardrobe'))
+                if wd_meta:
+                    entry['wardrobe'] = wd_meta
             clean_sa.append(entry)
         if clean_sa:
             out['shop_adds'] = clean_sa

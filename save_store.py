@@ -2815,15 +2815,16 @@ def normalize_state(raw):
         seen_dyn = set()
         if isinstance(dyn_raw, list):
             for entry in dyn_raw:
-                if not isinstance(entry, dict):
+                norm_dyn = normalize_dynamic_shop_item(entry)
+                if not norm_dyn:
                     continue
-                did = str(entry.get('id') or '').strip()
+                did = norm_dyn['id']
                 dm = re.fullmatch(r'DYN-(\d+)', did)
                 if not dm or did in seen_dyn:
                     continue
                 seen_dyn.add(did)
                 max_dyn_seq = max(max_dyn_seq, int(dm.group(1)))
-                dyn_clean.append(copy.deepcopy(entry))
+                dyn_clean.append(norm_dyn)
         base['shop']['dynamic_catalog'] = dyn_clean[-30:]
         base['shop']['next_dyn_seq'] = max(_parse_int(rs.get('next_dyn_seq'), 1), max_dyn_seq + 1)
     if isinstance(raw.get('intel'), dict):
@@ -3108,6 +3109,97 @@ def normalize_item_dict(it):
     if fused_from:
         out['fused_from'] = fused_from
     wd_meta = normalize_wardrobe_meta(it.get('wardrobe'))
+    if wd_meta:
+        out['wardrobe'] = wd_meta
+    return out
+
+
+_SHOP_GRADE_SHORT_MAP = {
+    'T1': 'T1 初阶',
+    'T2': 'T2 进阶',
+    'T3': 'T3 稀缺',
+    'T4': 'T4 终局',
+}
+_SHOP_GRADE_CAP_MAP = {'T1': 5, 'T2': 3, 'T3': 2, 'T4': 1}
+
+
+def normalize_dynamic_shop_item(entry):
+    """Normalize a single dynamic_catalog (DYN-*) entry to canonical schema so all callers see uniform fields."""
+    if not isinstance(entry, dict):
+        return None
+    did = str(entry.get('id') or '').strip()
+    if not re.fullmatch(r'DYN-\d+', did):
+        return None
+    name = re.sub(r'[\r\n|]+', ' ', str(entry.get('name') or '')).strip()[:32]
+    if not name:
+        return None
+    price = max(1, _parse_int(entry.get('price'), 12))
+    raw_grade = str(entry.get('grade') or '').strip().upper()
+    if raw_grade not in _SHOP_GRADE_SHORT_MAP:
+        raw_grade = 'T1' if price <= 20 else ('T2' if price <= 48 else ('T3' if price <= 95 else 'T4'))
+    grade = raw_grade
+    grade_label = str(entry.get('grade_label') or '').strip() or _SHOP_GRADE_SHORT_MAP[grade]
+    tier = str(entry.get('tier') or '').strip().lower()
+    if tier not in ('low', 'mid', 'high'):
+        tier = 'low' if grade == 'T1' else ('mid' if grade == 'T2' else 'high')
+    sys_eff = str(entry.get('system_effect') or '').strip()
+    gift_raw = entry.get('giftable')
+    if type(gift_raw) is bool:
+        giftable = gift_raw
+    else:
+        giftable = str(entry.get('usage_mode') or '').strip() == 'gift'
+    usage_mode = infer_usage_mode(sys_eff, giftable, entry.get('usage_mode'))
+    category = str(entry.get('category') or '').strip().lower()
+    if category not in ('sensual', 'covert', 'daily'):
+        category = 'covert' if (usage_mode == 'deployable_device' or is_host_law_effect(sys_eff)) else ('sensual' if sys_eff.startswith(('buff:', 'aura:')) else 'daily')
+    shelf = str(entry.get('shelf') or '').strip().lower()
+    if shelf not in ('abyss', 'concierge'):
+        shelf = 'concierge' if (category == 'daily' and not sys_eff) else 'abyss'
+    is_cons = (usage_mode == 'consumable_target')
+    pack_qty = max(1, min(3, _parse_int(entry.get('pack_qty'), 1))) if is_cons else 1
+    cap_raw = entry.get('max_per_save')
+    if cap_raw is None:
+        max_per_save = _SHOP_GRADE_CAP_MAP[grade]
+    else:
+        max_per_save = max(1, min(_SHOP_GRADE_CAP_MAP[grade], _parse_int(cap_raw, _SHOP_GRADE_CAP_MAP[grade])))
+    raw_pref = entry.get('preferred_by')
+    if isinstance(raw_pref, str):
+        pref_list = [x.strip() for x in re.split(r'[、,，/\s]+', raw_pref) if x.strip() in HEROINES]
+    elif isinstance(raw_pref, (list, tuple)):
+        pref_list = [str(x).strip() for x in raw_pref if str(x).strip() in HEROINES]
+    else:
+        pref_list = []
+    pref_list = list(dict.fromkeys(pref_list))
+    raw_ureq = entry.get('unlock_req')
+    unlock_req = copy.deepcopy(raw_ureq) if isinstance(raw_ureq, dict) and raw_ureq else None
+    out = {
+        'id': did,
+        'name': name,
+        'shelf': shelf,
+        'grade': grade,
+        'grade_label': grade_label,
+        'tier': tier,
+        'category': category,
+        'usage_mode': usage_mode,
+        'pack_qty': pack_qty,
+        'price': price,
+        'type': str(entry.get('type') or ('临时性（消耗品）' if is_cons else '永久性')).strip(),
+        'desc': re.sub(r'[\r\n|]+', ' ', str(entry.get('desc') or '')).strip()[:200],
+        'duration': str(entry.get('duration') or '无').strip() or '无',
+        'expire_rule': str(entry.get('expire_rule') or ('消耗归零后归档' if is_cons else '无')).strip(),
+        'system_effect': sys_eff,
+        'giftable': bool(giftable),
+        'max_per_save': max_per_save,
+        'unlock_req': unlock_req,
+        'source': str(entry.get('source') or 'ai_restock').strip() or 'ai_restock',
+        'query': re.sub(r'[\r\n|]+', ' ', str(entry.get('query') or '')).strip()[:80],
+    }
+    if pref_list:
+        out['preferred_by'] = pref_list
+    tip = re.sub(r'[\r\n|]+', ' ', str(entry.get('tactical_tip') or '')).strip()[:90]
+    if tip:
+        out['tactical_tip'] = tip
+    wd_meta = normalize_wardrobe_meta(entry.get('wardrobe'))
     if wd_meta:
         out['wardrobe'] = wd_meta
     return out
