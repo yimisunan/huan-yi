@@ -76,7 +76,7 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
         self.assertIn('【台面与回避边界】', z1_su_locked)
         self.assertIn('【仅私密亲密边界】', z1_su_locked)
         self.assertIn('【表达节奏与行为边界】', z1_su_locked)
-        self.assertNotIn('看清退路并沉溺于被真心占有', z1_su_locked, 'Stage 1 must not include Stage 3 deep-fall spine')
+        self.assertNotIn('看清退路并觉醒讨好型浪荡', z1_su_locked, 'Stage 1 must not include Stage 3 deep-fall spine')
 
         # Unlock INTEL-002 -> seamlessly switches to unlocked branch
         state_su_unlocked = dict(state_su, mechanics={'secrets_unlocked': ['INTEL-002']})
@@ -87,8 +87,8 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
         # Stage 3 spine slicing
         state_su_s3 = dict(state_su, panels=['[苏婉青] 好感 88 | 羞耻 30 | 堕落 45 | 欲望 60 | 体力 80'])
         z1_su_s3 = sc.build_zone1_scene(self.tmp, state_su_s3, ['苏婉青'], [], '', mode='dual_stream_v2')
-        self.assertIn('看清退路并沉溺于被真心占有', z1_su_s3)
-        self.assertNotIn('既怕背叛婚姻又不敢得罪小叔子', z1_su_s3)
+        self.assertIn('看清退路并觉醒讨好型浪荡', z1_su_s3)
+        self.assertNotIn('表面维持大嫂端庄礼数却藏不住娇软', z1_su_s3)
 
         # Shen Zhiyun locked Zone 1 check
         state_shen = {

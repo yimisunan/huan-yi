@@ -1018,13 +1018,15 @@ def upsert_state_buff(state, scope, target, buff_spec, *, clock=None):
     return norm
 
 
-def apply_wash_buff_decay(state, washed_heroines, *, new_clock=None, calc_notes_out=None):
-    """Apply bathing/washing decay to topical washable buffs and 持续_体液锁定 (-8 turns, min floor 4)."""
+def apply_wash_buff_decay(state, washed_heroines, *, new_clock=None, skip_desire_cool_targets=None, calc_notes_out=None):
+    """Apply bathing/washing decay to topical washable buffs and 持续_体液锁定 (-8 turns, min floor 4),
+    and cool desire one-way toward the lowered floor (only when cur_des > new_floor and no fresh creampie/climax)."""
     if not isinstance(state, dict) or not washed_heroines:
         return []
     wash_set = {h for h in washed_heroines if h in save_store.HEROINES}
     if not wash_set:
         return []
+    skip_cool_set = set(skip_desire_cool_targets or ())
     buffs = save_store.normalize_buffs_state(state.get('buffs'))
     state['buffs'] = buffs
     panels = state.get('panels') if isinstance(state.get('panels'), dict) else {}
@@ -1051,9 +1053,18 @@ def apply_wash_buff_decay(state, washed_heroines, *, new_clock=None, calc_notes_
                     nb['last_tick_clock'] = copy.deepcopy(new_clock)
                 next_actor.append(nb)
                 if new_t < old_t:
+                    des_note_part = ''
+                    hp_w = panels.get(hname)
+                    if hname not in skip_cool_set and isinstance(hp_w, dict):
+                        cur_des_w = int(hp_w.get('欲望', 0) or 0)
+                        if cur_des_w > fl_floor:
+                            new_des_w = max(fl_floor, cur_des_w - 15)
+                            if new_des_w < cur_des_w:
+                                hp_w['欲望'] = new_des_w
+                                des_note_part = f'，欲望回落 {cur_des_w}→{new_des_w}'
                     _append_calc_note(
                         calc_notes_out, 'physiology', hname,
-                        f'{hname} 沐浴清洗后体液残留大幅淡化（体液锁定 {old_t}→{new_t} 轮，锁底 ≥{fl_floor}）',
+                        f'{hname} 沐浴清洗后体液残留大幅淡化（体液锁定 {old_t}→{new_t} 轮，锁底 ≥{fl_floor}{des_note_part}）',
                         'info',
                     )
                 continue
@@ -6808,7 +6819,15 @@ _WASH_CLEAN_RE = re.compile(
     r'洗澡|沐浴|淋浴|冲洗|冲了个澡|洗了个澡|洗漱|擦净|擦干|擦拭干净|湿巾擦|热毛巾擦|擦去[^\n。！？]{0,6}(?:汗|湿|水|痕|液)|洗去[^\n。！？]{0,6}(?:汗|湿|味|黏)'
 )
 _NEW_UNDRESS_RE = re.compile(r'脱衣|脱掉|褪下|褪去|扒开|扯开|扯破|撕破|撕裂|剥光')
-_TIPSY_TRIGGER_RE = re.compile(r'微醺|冰酒|红酒|香槟|威士忌|小酌|抿了一口酒|饮酒|举杯|酒意|酒气|酒精')
+_TIPSY_TRIGGER_RE = re.compile(
+    r'微醺|小酌|酒意|醉意|举杯|碰杯|饮酒|'
+    r'(?:喝|饮|抿|酌|灌|倒|端起|浅尝|品尝)[^\n。！？，；]{0,6}(?:红酒|冰酒|香槟|威士忌|清酒|果酒|酒液|一口酒|半杯酒|一杯酒|两杯酒)'
+)
+_TIPSY_NEG_RE = re.compile(
+    r'(?:不|没|拒绝|忌|戒|别|莫|不用|没碰|未碰)[^\n。！？，；]{0,4}(?:喝酒|饮酒|碰酒|沾酒|红酒|冰酒|香槟|威士忌)|'
+    r'(?:撤下|拿走|收走|倒掉)[^\n。！？，；]{0,6}(?:红酒|冰酒|香槟|威士忌|酒杯|酒)|'
+    r'酒精(?:棉|消毒|擦拭)'
+)
 _SOBER_UP_RE = re.compile(r'醒酒|解酒|浓茶|黑咖啡|冰水洗脸|冷水扑脸')
 
 
@@ -6829,7 +6848,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                            prose_text='', player_input='', clock_str='', location='', elapsed_hours=0,
                            operation=None, vigor_costs=None, body_acts=None,
                            charm_gained_this_turn=False,
-                           physiology_map=None, director_category='', calc_notes_out=None):
+                           physiology_map=None, director_category='',
+                           prev_present_actors=None, calc_notes_out=None):
     """Deterministically advance save_state['intimate'] (privacy/stealth/attire/traces/inter_heroine/host_phys/body_dev/keepsakes/session beats & device risk)."""
     intl = state.setdefault('intimate', save_store.default_intimate())
     intl.setdefault('wardrobe', save_store.default_wardrobe())
@@ -6875,7 +6895,12 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 kept.append({**tr, 'turns': rem})
         intl.setdefault('traces', {})[hname] = kept
 
-    # 2. 跨地点或整夜睡眠重置场内亲密会话与隐私（痕迹、衣着与贴身珍藏气味按规则演变）
+    # 2. 跨地点或整夜睡眠重置场内亲密会话与隐私（先快照转场前同室人物供撤离空虚精确判定）
+    prev_present_set = (
+        set(prev_present_actors)
+        if prev_present_actors is not None
+        else set(intl.get('present_actors') or ())
+    )
     if sleep_kind == 'overnight':
         intl['scene_active'] = False
         intl['session_beats'] = 0
@@ -7815,8 +7840,24 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     tipsy_mounted = []
     withdrawal_triggered = []
     drink_probe = '\n'.join(part for part in (str(player_input or ''), str(prose_text or '')) if part)
-    drink_hit = bool(drink_probe and _TIPSY_TRIGGER_RE.search(drink_probe) and not _SOBER_UP_RE.search(drink_probe))
-    sober_hit = bool(drink_probe and _SOBER_UP_RE.search(drink_probe))
+    in_room_h_tp = [h for h in save_store.HEROINES if h in in_room_set]
+    drink_targets = set()
+    sober_targets = set()
+    if drink_probe and in_room_h_tp:
+        for cl in (c.strip() for c in re.split(r'[\n。！？；]+', drink_probe) if c.strip()):
+            cl_named = [h for h in in_room_h_tp if h in cl]
+            if _SOBER_UP_RE.search(cl):
+                if len(in_room_h_tp) == 1:
+                    sober_targets.add(in_room_h_tp[0])
+                elif cl_named:
+                    sober_targets.update(cl_named)
+            elif _TIPSY_TRIGGER_RE.search(cl) and not _TIPSY_NEG_RE.search(cl):
+                if len(in_room_h_tp) == 1:
+                    drink_targets.add(in_room_h_tp[0])
+                elif cl_named:
+                    drink_targets.update(cl_named)
+                elif re.search(r'举杯|碰杯|一起喝|共饮|各自端起', cl):
+                    drink_targets.update(in_room_h_tp)
     if sleep_kind == 'overnight':
         for hname in save_store.HEROINES:
             tipsy_map[hname] = 0
@@ -7829,9 +7870,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 isinstance(b, dict) and '微醺' in str(b.get('name') or '') and int(b.get('turns') or 0) > 0
                 for b in (buffs_all.get(hname) or ())
             )
-            if hname in in_room_set and sober_hit:
+            if hname in sober_targets:
                 tipsy_map[hname] = 0
-            elif hname in in_room_set and (has_wine_buff or drink_hit):
+            elif hname in in_room_set and (has_wine_buff or hname in drink_targets):
                 next_tp = 3 if has_wine_buff else max(cur_tp, 2)
                 if cur_tp == 0 and next_tp > 0:
                     tipsy_mounted.append(hname)
@@ -7839,7 +7880,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             elif cur_tp > 0:
                 tipsy_map[hname] = max(0, cur_tp - 1)
 
-            # 撤离空虚：高欲/高张力下宿主克制离开或结束会话未达绝顶时蓄力；下次重逢自动引爆空虚反噬（欲望+10、SIS-8）
+            # 撤离空虚：仅针对转场前确实同室且高欲/高张力被悬在半空的女主蓄力；下次重逢自动引爆空虚反噬
             wd_slot = wd_tr_map.setdefault(hname, {'armed': False, 'turns': 0})
             was_armed = bool(wd_slot.get('armed', False))
             cur_wt = max(0, min(2, int(wd_slot.get('turns') or 0)))
@@ -7863,8 +7904,13 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     'positive',
                 )
                 continue
-            # 2) 高欲/高张力被悬在半空时蓄力（玩家切地点离去，或亲密中途克制收手未绝顶）
-            left_behind = bool(location_changed and hname not in in_room_set and (h_des_wd >= 60 or hname in adr_active_before))
+            # 2) 高欲/高张力被悬在半空时蓄力（玩家切地点离开原本同室的她，或亲密中途克制收手未绝顶）
+            left_behind = bool(
+                location_changed
+                and (hname in prev_present_set)
+                and (hname not in in_room_set)
+                and (h_des_wd >= 60 or hname in adr_active_before)
+            )
             restrained_exit = bool(exited_intimate and hname in in_room_set and (h_des_wd >= 60 or was_scene_active))
             if (left_behind or restrained_exit) and cur_wt == 0:
                 wd_tr_map[hname] = {'armed': True, 'turns': 0}

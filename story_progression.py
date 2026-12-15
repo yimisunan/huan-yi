@@ -867,6 +867,17 @@ def parse_buff_effect_v3(eff_str, *, item_category='', item_blob='', usage_mode=
     }
 
 
+def _resolve_buff_decay_mode(scope, domain, tier, turns):
+    """Assign overnight_decay to long-acting (turns>=3) L3 / medical / proxy buffs; L1/L2 short buffs clear overnight."""
+    dom = str(domain or '').strip().lower()
+    tr = str(tier or '').strip().upper()
+    if dom == 'physiology':
+        return 'global_turn'
+    if int(turns or 0) >= 3 and (tr == 'L3' or dom in ('medical', 'proxy')):
+        return 'overnight_decay'
+    return 'presence_or_clock' if scope == 'actor' else 'global_turn'
+
+
 def _parse_buff_effect(eff_str):
     """Compatibility 4-tuple wrapper -> (name, turns, level, desc) or None."""
     parsed = parse_buff_effect_v3(eff_str)
@@ -4793,7 +4804,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                         eff_turns = min(4, pb['turns'] + max(0, use_qty - 1))
                         scope = pb['scope']
                         domain = pb['domain']
-                        decay_mode = 'presence_or_clock' if (scope == 'actor' and domain != 'physiology') else 'global_turn'
+                        decay_mode = _resolve_buff_decay_mode(scope, domain, pb['tier'], eff_turns)
                         base_spec = {
                             'name': pb['name'],
                             'domain': domain,
@@ -4823,7 +4834,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                 op_dirty = True
                             else:
                                 # 独处使用不静默丢弃：降级挂载至宿主槽位
-                                h_spec = {**base_spec, 'decay_mode': 'global_turn'}
+                                h_spec = {**base_spec, 'decay_mode': _resolve_buff_decay_mode('host', domain, pb['tier'], eff_turns)}
                                 engine.upsert_state_buff(st_op, 'host', '系统宿主', h_spec, clock=parsed['clock'])
                                 mounted_this_turn_buff_keys.add(('host', '系统宿主', pb['name']))
                                 op_dirty = True
@@ -4844,7 +4855,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                         'domain': 'medical',
                                         'tier': 'L1',
                                         'turns': 3,
-                                        'decay_mode': 'presence_or_clock',
+                                        'decay_mode': _resolve_buff_decay_mode('actor', 'medical', 'L1', 2),
                                         'source_item_id': str(op_item.get('id') or ''),
                                         'effect': '温润护理缓解酸软疲倦，拉近照料距离',
                                     },
@@ -4858,10 +4869,22 @@ def apply_staged(store,engine,stage,body,files,parsed):
         action=runtime['action_index']+1
         st_lc_pre,ly_lc_pre,_=save_store.load_bundle(stage)
         pre_mem=memory_path.read_text(encoding='utf-8')
+        intimate_body_active_lc = bool(intl_pre.get('scene_active') or (isinstance(scene_state, dict) and scene_state.get('intimate_active')))
+        elapsed_hours_lc = (
+            max(0, (minute(parsed['clock']) - minute(runtime['clock'])) // 60)
+            if runtime.get('clock') and parsed.get('clock')
+            else 0
+        )
+        allow_cool_lc = (not intimate_body_active_lc) and (parsed['sleep']['kind'] != 'overnight')
         # live_interaction uses npc_mind + traces + buffs; micro_states stays {} for legacy _derive_lifecycle compat
         lifecycle_body={'current_round':action,'memory_deltas':{'round_conditions':value['conditions']},
                         'micro_state_changes':{},'counter_updates':{},'system_log':'',**copy.deepcopy(events)}
-        derived,lifecycle,states,counts=rr._derive_lifecycle(engine,lifecycle_body,st_lc_pre,active_cast=present_actors)
+        derived,lifecycle,states,counts=rr._derive_lifecycle(
+            engine,lifecycle_body,st_lc_pre,active_cast=present_actors,
+            allow_natural_cooling=allow_cool_lc,
+            elapsed_hours=elapsed_hours_lc,
+            action_category=value.get('category') or 'A',
+        )
         events={k:derived[k] for k in events};runtime['action_index']=action
         # 魅力精进(HOST_16)严格防刷冷却：每场景最多触发 1 次（切换地点或跨夜后重置）
         host16_tag=engine._event_tag('HOST_16')
@@ -5097,7 +5120,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                     'domain': parsed_gb['domain'],
                                     'tier': parsed_gb['tier'],
                                     'turns': parsed_gb['turns'] + 1,
-                                    'decay_mode': 'presence_or_clock',
+                                    'decay_mode': _resolve_buff_decay_mode('actor', parsed_gb['domain'], parsed_gb['tier'], parsed_gb['turns']),
                                     'source_item_id': str(gift_item_pre.get('id') or ''),
                                     'effect': parsed_gb['desc'],
                                 },
@@ -5487,6 +5510,13 @@ def apply_staged(store,engine,stage,body,files,parsed):
     if kind!='item':
         res_cfg=(config(store.root).get('resource') or {})
         dir_roll_cat=str(((body.get('audit') or {}).get('director_roll') or {}).get('category') or '')
+        pre_loc_snap = str((((st_pre_snap.get('presence') or {}).get('徐志北') or {}).get('location')) or '')
+        prev_present_for_wd = list(intl_pre.get('present_actors') or ())
+        if not prev_present_for_wd and pre_loc_snap:
+            prev_present_for_wd = [
+                h for h in save_store.HEROINES
+                if str(((st_pre_snap.get('presence') or {}).get(h) or {}).get('location') or '') == pre_loc_snap
+            ]
         intimate_meta=engine.advance_intimate_state(
             st_final,
             events,
@@ -5507,14 +5537,25 @@ def apply_staged(store,engine,stage,body,files,parsed):
             charm_gained_this_turn=charm_gained_now,
             physiology_map=engine.physiology_cycle_info(int((parsed.get('clock') or runtime.get('clock') or {}).get('day', 1) or 1)) if hasattr(engine, 'physiology_cycle_info') else None,
             director_category=dir_roll_cat,
+            prev_present_actors=prev_present_for_wd,
             calc_notes_out=ev_calc_notes,
         )
         washed_now = intimate_meta.get('washed_heroines') if isinstance(intimate_meta, dict) else None
         if washed_now and parsed['sleep']['kind'] != 'overnight':
+            t_sh06_w = engine._event_tag('SHAME_06')
+            t_sh07_w = engine._event_tag('SHAME_07')
+            t_ds17_w = engine._event_tag('DS_17')
+            skip_cool_w = {
+                h for h in save_store.HEROINES
+                if (t_sh06_w in ((events.get('shame_events') or {}).get(h) or ()))
+                or (t_sh07_w in ((events.get('shame_events') or {}).get(h) or ()))
+                or (t_ds17_w in ((events.get('ds_events') or {}).get(h) or ()))
+            }
             engine.apply_wash_buff_decay(
                 st_final,
                 washed_now,
                 new_clock=parsed['clock'],
+                skip_desire_cool_targets=skip_cool_w,
                 calc_notes_out=ev_calc_notes,
             )
         if parsed['sleep']['kind']=='overnight' or moved_now:

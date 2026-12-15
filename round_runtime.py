@@ -868,7 +868,8 @@ def _lifecycle_meta_from_state(state, previous):
     }
 
 
-def _derive_lifecycle(engine, body, state, *, active_cast=None):
+def _derive_lifecycle(engine, body, state, *, active_cast=None,
+                      allow_natural_cooling=False, elapsed_hours=0, action_category='A'):
     """Pure-JSON Schema v3 lifecycle derivation (micro_states, breakout counters, guard & exhaust)."""
     if not isinstance(state, dict):
         raise RoundError('Schema v3 _derive_lifecycle 仅接受结构化 state 字典')
@@ -972,6 +973,7 @@ def _derive_lifecycle(engine, body, state, *, active_cast=None):
     actor_buffs_lc = ((state.get('buffs') or {}).get('actors') or {})
     host_charm_lc = int(((panels.get('系统宿主') or {}).get('魅力', 70)) or 70)
     priv_lc = str(((state.get('intimate') or {}).get('privacy')) or 'open_public')
+    intimate_active_lc = bool((state.get('intimate') or {}).get('scene_active'))
     for name in ROUND_NPCS:
         key = '空耗_连续未纾解_' + name
         in_scene = (cast_set is None) or (name in cast_set)
@@ -987,14 +989,20 @@ def _derive_lifecycle(engine, body, state, *, active_cast=None):
         original_tags = list(result['ds_events'].get(name, []))
         preview_tags = [tag for tag in original_tags if tag != exhaust_tag]
         projected = None
-        if name in result['ds_events']:
+        if name in result['ds_events'] or (allow_natural_cooling and not intimate_active_lc and cur_des_val > 70):
             projected = _engine_call(
                 engine.process_desire_stamina_system,
                 {name: preview_tags},
                 engine.MEMORY_FILE,
+                active_cast=list(active_cast) if active_cast is not None else None,
                 host_charm=host_charm_lc,
                 privacy=priv_lc,
+                intimate_active=intimate_active_lc,
                 actor_buffs_map=actor_buffs_lc,
+                shame_events=result.get('shame_events'),
+                elapsed_hours=elapsed_hours,
+                allow_natural_cooling=allow_natural_cooling,
+                action_category=action_category,
             ).get(name)
         projected_desire = projected['欲望'] if projected else cur_des_val
         # The existing engine's clearance produces 35 desire; explicit clearance or self-relief also ends a streak.

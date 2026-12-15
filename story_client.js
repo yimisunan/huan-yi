@@ -3012,7 +3012,9 @@
   function deriveHeroineMindCues(w, name) {
     const mc = w?.mind_cues?.[name] || {};
     const traces = Array.isArray(w?.intimate?.traces?.[name]) ? w.intimate.traces[name] : [];
-    const afterglow = Boolean(w?.intimate?.scene_active) || traces.some(t => ['极敏余韵', '腿软潮红', '湿润水痕'].includes(String(t?.kind || '')));
+    const afterglow = Boolean(w?.intimate?.scene_active)
+      || Number(w?.physiology?.[name]?.afterglow_turns || 0) > 0
+      || traces.some(t => ['极敏余韵', '腿软潮红', '湿润水痕'].includes(String(t?.kind || '')));
     const coyFluster = Boolean(mc.coy_fluster);
     const eased = Boolean(mc.eased) && !afterglow && !coyFluster;
     return { afterglow, coyFluster, eased };
@@ -5034,7 +5036,7 @@
     seenGalBuffIds = new Set(sorted.map(x => x.id));
   }
 
-  function collectActiveStageBuffs(w, stageCtx = getActiveStageContext(w), focusHero = '') {
+  function collectActiveStageBuffs(w, stageCtx = getActiveStageContext(w), focusHero = '', opts = null) {
     if (!w || typeof w !== 'object') return [];
     const im = (!stageCtx.moved && w.intimate && typeof w.intimate === 'object') ? w.intimate : {};
     const heroCast = (stageCtx.cast || []).filter(n => PEOPLE.includes(n));
@@ -5401,8 +5403,11 @@
       }
     }
 
-    // 冰山水上收敛：单女主常驻主舞台 HUD 徽章上限 <= 3 枚（按核心体液锁定/法则 > 显性余韵 > 湿润/着装/留痕排序），不暴露水下暗推态
+    // 冰山水上收敛：默认返回完整列表供「现场态息单 / 局势札记卡」零丢失展示；仅当调用方传入 maxPerHero > 0（表面 HUD 收敛）时按优先级截断
     const MAX_HERO_STAGE_CHIPS = 3;
+    const capPerHero = Number(opts?.maxPerHero || 0);
+    if (!(capPerHero > 0)) return out;
+    const limitPerHero = Math.min(MAX_HERO_STAGE_CHIPS, capPerHero);
     const heroCounts = Object.create(null);
     const chipPriority = it => {
       const id = String(it?.id || '');
@@ -5422,7 +5427,7 @@
     const allowedSpeakerIds = new Set();
     for (const spk of Object.keys(speakerBuckets)) {
       const ranked = speakerBuckets[spk].slice().sort((a, b) => chipPriority(a) - chipPriority(b));
-      for (const kept of ranked.slice(0, MAX_HERO_STAGE_CHIPS)) {
+      for (const kept of ranked.slice(0, limitPerHero)) {
         allowedSpeakerIds.add(kept.id);
       }
     }
@@ -5431,7 +5436,7 @@
       if (it && it.speaker && PEOPLE.includes(it.speaker)) {
         if (!allowedSpeakerIds.has(it.id)) continue;
         const c = heroCounts[it.speaker] || 0;
-        if (c >= MAX_HERO_STAGE_CHIPS) continue;
+        if (c >= limitPerHero) continue;
         heroCounts[it.speaker] = c + 1;
       }
       trimmed.push(it);

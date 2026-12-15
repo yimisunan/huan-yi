@@ -608,6 +608,44 @@ def scan_visual_assets(root):
     return result
 
 
+def _compute_tension_from_bundle(engine, bundle_state, char_name, *, cur_day=1, privacy='open_public', has_buff=False, resentment=None):
+    """Single-source tension profile helper feeding view() social insight and gift-reaction guidance."""
+    hp = (bundle_state.get('panels') or {}).get(char_name) or {}
+    mind = (bundle_state.get('npc_mind') or {}).get(char_name) or {}
+    intl = bundle_state.get('intimate') if isinstance(bundle_state.get('intimate'), dict) else {}
+    res_val = max(0, int((mind.get('resentment', 0) if resentment is None else resentment) or 0))
+    pm_turns = int(((intl.get('public_mask') or {}).get(char_name) or {}).get('turns') or 0) if isinstance(intl.get('public_mask'), dict) else 0
+    adr_turns = int(((intl.get('adrenaline_window') or {}).get(char_name) or {}).get('turns') or 0) if isinstance(intl.get('adrenaline_window'), dict) else 0
+    ctrl_map = intl.get('control') if isinstance(intl.get('control'), dict) else {}
+    ctrl_val = ctrl_map.get(char_name)
+    ac_val = max(0, min(100, int(((intl.get('acute_shame') or {}).get(char_name) or 0))))
+    tipsy_t = max(0, int(((intl.get('tipsy_turns') or {}).get(char_name) or 0)))
+    wd_turns = max(0, int((((intl.get('withdrawal_tracker') or {}).get(char_name) or {}).get('turns') or 0))) if isinstance(intl.get('withdrawal_tracker'), dict) else 0
+    is_preg = bool(hp.get('怀孕'))
+    h_phase = ''
+    if not is_preg and hasattr(engine, 'determine_cycle_detail'):
+        h_phase = str((engine.determine_cycle_detail(char_name, cur_day) or {}).get('hormone_phase') or '')
+    return engine.compute_tension_profile(
+        char_name,
+        cur_aff=hp.get('好感', 50),
+        cur_shame=hp.get('羞耻', 100),
+        cur_des=hp.get('欲望', 0),
+        cur_dep=hp.get('堕落', 0),
+        cur_passive=hp.get('被动', 0),
+        cur_sta=hp.get('体力', 100),
+        privacy=privacy,
+        has_buff=has_buff,
+        resentment=res_val,
+        public_mask_active=(pm_turns > 0),
+        adrenaline_active=(adr_turns > 0),
+        control=ctrl_val,
+        acute_shame=ac_val,
+        tipsy_active=(tipsy_t > 0),
+        withdrawal_active=(wd_turns > 0),
+        hormone_phase=h_phase,
+    )
+
+
 def view(store, files=None):
     files = files or store._files()
     engine = rr._engine(store.root, store.root)
@@ -801,13 +839,11 @@ def view(store, files=None):
                 parsed_buffs.get(hn) or [],
                 aroma_active=(aura_map_v.get(hn, 0) if in_loc_v else 0),
             ) >= 1
-            tp_v = engine.compute_tension_profile(
+            tp_v = _compute_tension_from_bundle(
+                engine,
+                bundle_state,
                 hn,
-                cur_aff=hp_v.get('好感', 50),
-                cur_shame=hp_v.get('羞耻', 100),
-                cur_des=hp_v.get('欲望', 0),
-                cur_dep=hp_v.get('堕落', 0),
-                cur_passive=hp_v.get('被动', 0),
+                cur_day=cur_day,
                 privacy=priv_v,
                 has_buff=has_sens_v,
                 resentment=res_v,
@@ -1978,13 +2014,12 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
                 bundle_state, active_cast=[recipient], location=p_loc_op, sub_location=sub_loc_op,
             )
             has_sens_op = ic_mod._sensual_buff_level(buffs_map, aroma_active=aura_map_op.get(recipient, 0)) >= 1
-            tp = ic_mod.compute_tension_profile(
+            cur_day_op = int((((bundle_state.get('runtime') or {}).get('clock') or {}).get('day')) or 1)
+            tp = _compute_tension_from_bundle(
+                ic_mod,
+                bundle_state,
                 recipient,
-                cur_aff=hp.get('好感', 50),
-                cur_shame=hp.get('羞耻', 100),
-                cur_des=hp.get('欲望', 0),
-                cur_dep=hp.get('堕落', 0),
-                cur_passive=hp.get('被动', 0),
+                cur_day=cur_day_op,
                 privacy=privacy,
                 has_buff=has_sens_op,
                 resentment=mind.get('resentment', 0),

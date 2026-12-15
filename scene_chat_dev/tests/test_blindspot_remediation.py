@@ -286,7 +286,7 @@ class BlindspotRemediationTests(unittest.TestCase):
             references=[{'name': '徐念薇'}],
         ))
         off_body = delta_off['referenced_offstage']['characters'][0]['body']
-        self.assertIn('偏执占有', off_body)
+        self.assertIn('带刺偏执', off_body)
 
     def test_p1_4_intimate_vigilance_and_gate5_parity(self):
         for kw in ('搂腰', '抱住', '依偎', '腰侧', '胸口', '体温', '掌心', '反锁房门', '拉进怀里', '裙摆', '喘息'):

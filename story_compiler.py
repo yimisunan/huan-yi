@@ -475,20 +475,20 @@ _SETTLE_DUAL_DEDUP_SECTIONS_RE = re.compile(
 )
 _SETTLE_DIRECTOR_PROSE_RE = re.compile(r'\n*正式互动（live_interaction）同时启用后端活体世界导演 2\.0[^\n]*')
 _SETTLE_BACKEND_MATH_RES = (
-    # Pure Python arithmetic in sys.ds (preserve 场景切换_欲望回落 clause after the semicolon!)
+    # Pure Python arithmetic in sys.ds (preserve complete clauses & 恢复_小憩 tag mapping!)
     re.compile(r'高潮(?:累积)?受欲望、堕落[^；。]*；'),
-    re.compile(r'，清空高潮、欲望落至35[^。]*余韵痕迹'),
-    re.compile(r'：清高潮、欲落40[^。]*自渎余韵'),
+    re.compile(r'（清空高潮、欲落35[^）]*）'),
+    re.compile(r'（清高潮、欲落40[^）]*）'),
     re.compile(r'（跨夜高欲≥75[^）]*回体\+5）'),
     re.compile(r'；纯A平和照料对体力≤25无消耗目标自动回神\+5（至30）'),
     re.compile(r'，失眠防同夜叠加'),
-    re.compile(r'（单日限1次，恢复_小憩）'),
+    re.compile(r'（\+15，单日限1次）'),
     re.compile(r'\n*※AI叙事须符合已解锁等级，禁止未解锁却写出高等级效果。※'),
     # Pure Python persistence notes in sys.affection / sys.depravity (preserving all AI trigger rules 100%)
     re.compile(r'（其中深度操控首次/重复由后端据[^）]*）'),
     re.compile(r'（即使好感暂未破 85，后续回合仍保持已解锁）'),
     re.compile(r'（持久化保存于 mechanics\.depravity_unlocked_caps）'),
-    # Pure Python RNG math in sys.pregnancy (preserve 外射仅计羞耻-3与余韵，不进受孕!)
+    # Pure Python RNG math in sys.pregnancy (preserve 外射仅计羞耻-3与余韵，不进受孕 & complete clause!)
     re.compile(r'（温养休整[^）]*）与状态（[^）]*）'),
     re.compile(r'内射同步按 sys\.shame 计分并自动挂24回合【持续_体液锁定】（[^）]*）。'),
     re.compile(r'\(determine_cycle_phase / process_pregnancy_rng\)'),
@@ -503,7 +503,7 @@ _SETTLE_DUAL_DEDUP_INLINE_RES = (
     re.compile(r'(?:生理性)?断电(?:监控与硬)?锁：体力\s*≤\s*15\s*时[^。]*。'),
     re.compile(r'\((?:<60:\+2,≥60:\+1|<80:\+1|<85:\+3,≥85:\+2|\+4|-5|-2)\)'),
     re.compile(r'；内射类标签由后端在 sys\.shame 常规计分\(内射_常规-4、内射_首次核爆-10\)'),
-    re.compile(r'即转为怀孕=True、羞耻-30且永久锁顶≤35'),
+    re.compile(r'（羞耻-30且永久锁顶≤35）'),
     re.compile(r'消耗/恢复按下方生成表。'),
     re.compile(r'；纯日常/礼仪照料/正当护理/发夹勾挂等意外接触带来的普通社交微窘\(耳红/别扭\)零羞耻、禁打心理破冰与C烈度（看意图与语境，非接触部位）'),
 )
@@ -2242,16 +2242,14 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             flags.append('已确诊怀孕(孕期易倦、体态敏感与伦理身份反差并存)')
         elif phys.get('pregnancy_stage') == 'latent':
             flags.append('早孕潜伏微兆(尚在2日观察期未确诊，偶现嗜睡/晨起微恶心/小腹微胀，未正式验孕前禁直断已怀孕)')
-        else:
+        elif not remote:
             c_phase = phys.get('cycle_phase') or ic.determine_cycle_phase(name, cur_day_sc)
             if h_phase_sc == '温养休整期':
-                flags.append('自然体态线索：这日小腹微凉喜暖、精神略带温倦，格外受用热饮轻抚与温柔体贴（禁写医疗术语，非核心亲密照常自然过渡）')
-            elif h_phase_sc == '排卵高欲期' or (c_phase == '危险期' and (intl.get('scene_active') or desire >= 35 or shame <= 80)):
+                flags.append('自然体态线索：这日小腹微凉喜暖、精神略带温倦，格外受用热饮轻抚与温柔体贴（仅作轻淡底色，禁写医疗术语、不必每轮重复，非核心亲密照常自然过渡）')
+            elif (h_phase_sc == '排卵高欲期' or c_phase == '危险期') and (intl.get('scene_active') or desire >= 25 or shame <= 85 or aff >= 65):
                 flags.append('自然体态线索：生理周期正值敏感高欲期，身子易热泛潮、呼吸比平时更轻软易动情')
             elif h_phase_sc == '黄体敏倦期' and (intl.get('scene_active') or desire >= 30 or aff >= 60):
                 flags.append('自然体态线索：这日胸口微胀且情绪细腻敏软，更渴望被耐心贴身安抚')
-            elif c_phase == '安全期' and (desire >= 55 or shame < 80):
-                flags.append('生理周期处于安全期')
         if int(phys.get('masturbation_trace', 0) or 0) > 0:
             flags.append('自渎余韵(近期曾暗中自慰泄欲，面对宿主易心虚闪躲或腿根发软)')
         if int(phys.get('unrelieved_streak', 0) or 0) >= 1:

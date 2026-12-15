@@ -159,6 +159,7 @@ class PhysiologyP1BBuffsAndNaturalStatesTests(unittest.TestCase):
         """Leaving behind a high-desire heroine arms withdrawal_tracker; reuniting fires turns=2, desire +10, SIS -8 & Zone 2 cue."""
         st = save_store.default_state()
         st['panels']['徐念薇'].update({'欲望': 68, '羞耻': 60, '好感': 75})
+        st['intimate']['present_actors'] = ['徐念薇']
         # Player leaves to another location while Xu Nianwei is left behind at high desire
         ic.advance_intimate_state(
             st, {}, active_cast=[], location_changed=True, location='公司', category='A',
