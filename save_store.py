@@ -866,7 +866,7 @@ def default_intimate():
         'public_mask': {name: {'turns': 0, 'reason': ''} for name in HEROINES},
         'acute_shame': {name: 0 for name in HEROINES},
         'afterglow_window': {
-            name: {'turns': 0, 'orgasm_count': 0, 'fluid_relief_grace': False}
+            name: {'turns': 0, 'orgasm_count': 0, 'fluid_relief_grace': False, 'aftercare_extended': False}
             for name in HEROINES
         },
         'tipsy_turns': {name: 0 for name in HEROINES},
@@ -2637,12 +2637,13 @@ def normalize_state(raw):
     intl['afterglow_window'] = {}
     for name in HEROINES:
         rag = raw_ag.get(name) if isinstance(raw_ag.get(name), dict) else {}
-        agt = max(0, min(2, _parse_int(rag.get('turns'), 0)))
+        agt = max(0, min(3, _parse_int(rag.get('turns'), 0)))
         ag_cnt = max(0, min(10, _parse_int(rag.get('orgasm_count'), 0))) if agt > 0 else 0
         intl['afterglow_window'][name] = {
             'turns': agt,
             'orgasm_count': ag_cnt,
             'fluid_relief_grace': bool(rag.get('fluid_relief_grace', False)) if agt > 0 else False,
+            'aftercare_extended': bool(rag.get('aftercare_extended', False)) if agt > 0 else False,
         }
     raw_tipsy = raw_int.get('tipsy_turns') if isinstance(raw_int.get('tipsy_turns'), dict) else {}
     intl['tipsy_turns'] = {

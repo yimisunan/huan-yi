@@ -838,14 +838,14 @@ class StoryCompilerTests(unittest.TestCase):
         tiers = sp.passive_levels(ROOT)
         self.assertEqual([t['cost'] for t in tiers], [0, 20, 50, 90, 150])
 
-        # 3. Charm <68 penalty tier + fluid lock creampie >=3 floor (62 vs 58)
+        # 3. Charm <68 penalty tier + fluid lock creampie >=3 floor (58 vs 54)
         low_c = ic.charm_tier_info(64)
         self.assertEqual(low_c['name'], '气场受挫')
         self.assertEqual(low_c['release_vigor_cost'], 14)
         self.assertEqual(low_c['bt_floor'], 75)
         self.assertEqual(ic.charm_tier_info(70)['name'], '清俊克制')
-        self.assertEqual(ic.fluid_lock_floor_for_turns(5, creampie_count=0), 58)
-        self.assertEqual(ic.fluid_lock_floor_for_turns(5, creampie_count=3), 62)
+        self.assertEqual(ic.fluid_lock_floor_for_turns(5, creampie_count=0), 54)
+        self.assertEqual(ic.fluid_lock_floor_for_turns(5, creampie_count=3), 58)
 
         # 4. Orgasm multiplier soft cap 1.50, edging_streak >=3 (+0.15) & vigor <15 (-0.15)
         max_m, _ = ic._compute_orgasm_mult(

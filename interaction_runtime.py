@@ -922,7 +922,9 @@ def view(store, files=None):
             if isinstance(bitem, dict) and ('持续_体液锁定' in str(bitem.get('name', '')) or bitem.get('domain') == 'physiology'):
                 fl_turns = int(bitem.get('turns', 0) or 0)
                 break
-        ag_turns_v = max(0, int(((ag_map_v.get(hname) or {}).get('turns') or 0))) if isinstance(ag_map_v.get(hname), dict) else 0
+        ag_entry_v = ag_map_v.get(hname) if isinstance(ag_map_v.get(hname), dict) else {}
+        ag_turns_v = max(0, int((ag_entry_v.get('turns') or 0)))
+        ag_grace_v = bool(ag_turns_v > 0 and ag_entry_v.get('fluid_relief_grace'))
         ac_val_v = max(0, int(ac_map_v.get(hname, 0) or 0))
         physiology[hname] = {
             'cycle_phase': '孕期停经' if is_preg else c_phase,
@@ -930,6 +932,8 @@ def view(store, files=None):
             'hormone_short_tag': '孕期' if is_preg else str(c_detail.get('short_tag') or ''),
             'hormone_hint': '' if is_preg else str(c_detail.get('hint') or ''),
             'afterglow_turns': ag_turns_v,
+            'satiated': ag_grace_v,
+            'fluid_lock_suspended': bool(fl_turns > 0 and ag_grace_v),
             'acute_shame_active': bool(ac_val_v >= 45),
             'pregnancy_stage': 'confirmed' if is_preg else ('latent' if lat_left > 0 else 'none'),
             'latent_days_left': lat_left,

@@ -161,17 +161,17 @@ console.log('NODE_SANDBOX_OK', full.length, capped.length);
 
     def test_06_p1_3_wash_buff_decay_one_way_desire_cooling_and_skip_guard(self):
         """P1-3: Bathing cools desire one-way toward new fluid-lock floor (only if cur_des > new_floor), never raises it, and skips on fresh creampie/climax."""
-        # Case A: cur_des=85 > new_floor=72 -> drops to 72
+        # Case A: cur_des=85 > new_floor=66 -> cools by -15 to 70 (and second cool reaches floor 66)
         st = save_store.default_state()
-        st['panels']['沈知韫']['欲望'] = 85
+        st['panels']['沈知韫']['欲望'] = 80
         st['buffs']['actors']['沈知韫'] = [
             {'id': 'fl', 'name': '持续_体液锁定', 'domain': 'physiology', 'tier': 'L3', 'turns': 24, 'decay_mode': 'global_turn', 'effect': 'x'}
         ]
         ic.apply_wash_buff_decay(st, {'沈知韫'})
         self.assertEqual(st['buffs']['actors']['沈知韫'][0]['turns'], 16)
-        self.assertEqual(st['panels']['沈知韫']['欲望'], 72)
+        self.assertEqual(st['panels']['沈知韫']['欲望'], 66)
 
-        # Case B: Strict one-way guard — cur_des=60 < new_floor=72 MUST NOT raise desire
+        # Case B: Strict one-way guard — cur_des=60 < new_floor=66 MUST NOT raise desire
         st_low = save_store.default_state()
         st_low['panels']['沈知韫']['欲望'] = 60
         st_low['buffs']['actors']['沈知韫'] = [

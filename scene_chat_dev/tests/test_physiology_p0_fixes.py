@@ -138,13 +138,15 @@ class PhysiologyP0FixesTests(unittest.TestCase):
         self.assertTrue(by_name['蚀骨温流'].get('washable'))
         self.assertFalse(by_name['沉烟惑心'].get('washable', False))
 
+        st['counters']['空耗_连续未纾解_苏婉青'] = 1
         notes = []
         ic.apply_wash_buff_decay(st, ['苏婉青'], new_clock={'day': 1, 'time': '20:20'}, calc_notes_out=notes)
         after = {b['name']: b for b in st['buffs']['actors']['苏婉青']}
         self.assertNotIn('蚀骨温流', after)
         self.assertIn('沉烟惑心', after)
         self.assertEqual(after['持续_体液锁定']['turns'], 16)
-        self.assertIn('72', after['持续_体液锁定']['effect'])
+        self.assertIn('66', after['持续_体液锁定']['effect'])
+        self.assertEqual(st['counters']['空耗_连续未纾解_苏婉青'], 0)
         self.assertTrue(any('沐浴清洗' in str(n.get('text', '')) for n in notes))
 
         # Second wash: 16 -> 8; third wash: 8 -> 4 (floor 4); fourth wash: 4 -> 4

@@ -134,13 +134,13 @@ class PhysiologyP1ALoopsTests(unittest.TestCase):
             td.cleanup()
 
     def test_03_fluid_lock_climax_relief_grace_one_turn_breath(self):
-        """Even under 24-turn 持续_体液锁定 (floor 85), climax turn allows 1-turn prolactin relief down to 52."""
+        """Even under 24-turn 持续_体液锁定 (floor 78), climax turn and active satiety grace hold desire at 52; after grace expires, floor pulls back to 78."""
         td, root, st, ly, mem = self._make_stage()
         try:
             st['panels']['沈知韫'].update({'欲望': 95, '高潮': 95, '体力': 80})
             ic.upsert_state_buff(
                 st, 'actor', '沈知韫',
-                {'name': '持续_体液锁定', 'domain': 'physiology', 'tier': 'L3', 'turns': 24, 'decay_mode': 'global_turn', 'effect': '欲望锁底>=85'},
+                {'name': '持续_体液锁定', 'domain': 'physiology', 'tier': 'L3', 'turns': 24, 'decay_mode': 'global_turn', 'effect': '欲望锁底>=78'},
             )
             save_store.save_bundle(root, st, ly)
             climax_res = ic.process_desire_stamina_system(
@@ -150,9 +150,20 @@ class PhysiologyP1ALoopsTests(unittest.TestCase):
             self.assertEqual(climax_res['高潮'], 0)
             self.assertEqual(climax_res['欲望'], 52)
 
-            # Next non-climax turn, fluid lock pulls desire back up to 85 floor
+            # While satiety grace is active and no active re-arousal occurs, desire stays gently at 52
             st['panels']['沈知韫']['欲望'] = 52
             save_store.save_bundle(root, st, ly)
+            grace_res = ic.process_desire_stamina_system(
+                {'沈知韫': []}, str(mem),
+                active_cast=['沈知韫'],
+                actor_buffs_map=st['buffs']['actors'],
+                afterglow_map={'沈知韫': {'turns': 2, 'orgasm_count': 1, 'fluid_relief_grace': True}},
+                allow_natural_cooling=True,
+                elapsed_hours=1,
+            )['沈知韫']
+            self.assertEqual(grace_res['欲望'], 52)
+
+            # Once satiety grace expires, fluid lock pulls desire back up to calibrated tier-1 floor (78)
             next_res = ic.process_desire_stamina_system(
                 {'沈知韫': []}, str(mem),
                 active_cast=['沈知韫'],
@@ -160,7 +171,7 @@ class PhysiologyP1ALoopsTests(unittest.TestCase):
                 allow_natural_cooling=True,
                 elapsed_hours=1,
             )['沈知韫']
-            self.assertEqual(next_res['欲望'], 85)
+            self.assertEqual(next_res['欲望'], 78)
         finally:
             td.cleanup()
 

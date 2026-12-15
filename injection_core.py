@@ -1089,6 +1089,15 @@ def apply_wash_buff_decay(state, washed_heroines, *, new_clock=None, skip_desire
                 continue
             next_actor.append(b)
         buffs['actors'][hname] = next_actor
+        uk_w = f'空耗_连续未纾解_{hname}'
+        ctrs_w = state.get('counters')
+        if isinstance(ctrs_w, dict) and int(ctrs_w.get(uk_w, 0) or 0) > 0:
+            ctrs_w[uk_w] = 0
+            _append_calc_note(
+                calc_notes_out, 'physiology', hname,
+                f'{hname} 沐浴清洗后身心清爽，欲求积压已平复',
+                'positive',
+            )
 
     if newly_expired:
         state['just_expired_buffs'] = expired_out[-save_store.MAX_EXPIRED_BUFF_NOTICES:]
@@ -2133,14 +2142,14 @@ def physiology_cycle_info(current_day=None):
 
 
 def fluid_lock_floor_for_turns(turns, creampie_count=0):
-    """三阶体液锁定欲望底线：17~24回合锁>=85，9~16回合锁>=72，1~8回合锁>=58（累计内射>=3次末段升至62）。"""
+    """三阶体液锁定欲望底线：17~24回合锁>=78，9~16回合锁>=66，1~8回合锁>=54（累计内射>=3次末段升至58）。"""
     t = int(turns or 0)
     if t >= 17:
-        return 85
+        return 78
     if t >= 9:
-        return 72
+        return 66
     if t >= 1:
-        return 62 if int(creampie_count or 0) >= 3 else 58
+        return 58 if int(creampie_count or 0) >= 3 else 54
     return 0
 
 
@@ -2324,6 +2333,7 @@ def process_desire_stamina_system(
         cur_wet_ds = max(0, min(100, int((wetness_map or {}).get(char_name, 0) or 0)))
         ag_entry = (afterglow_map or {}).get(char_name) if isinstance((afterglow_map or {}).get(char_name), dict) else {}
         ag_turns = max(0, int(ag_entry.get('turns') or 0))
+        ag_grace = bool(ag_turns > 0 and ag_entry.get('fluid_relief_grace'))
         prev_sorg = max(
             int((session_orgasms_map or {}).get(char_name, 0) or 0),
             int(ag_entry.get('orgasm_count') or 0),
@@ -2344,7 +2354,7 @@ def process_desire_stamina_system(
         is_crowded_public_ds = (privacy == 'open_public') and (len(cast_now_list) >= 2 or '徐承邺' in cast_now_list)
         seepage_context_ok = (not allow_natural_cooling) or (not is_crowded_public_ds) or intimate_active or char_buff_lv >= 1
         seepage_gain = 3 if (cur_shame < 40 and cur_aff > 75) else (2 if (cur_shame < 55 and cur_aff > 70) else 0)
-        seepage_eligible = (seepage_gain > 0) and seepage_context_ok
+        seepage_eligible = (seepage_gain > 0) and seepage_context_ok and (cur_sta > 15) and (cur_des < 65) and (not ag_grace)
         can_cool_passive = bool(allow_natural_cooling and not intimate_active and (cur_des > 0 or cur_org > 0))
         if char_name in passive_only_chars and not seepage_eligible and not char_acts and not is_coy and not has_active_c_shame and char_buff_lv < 2 and not can_cool_passive:
             continue
@@ -2353,10 +2363,10 @@ def process_desire_stamina_system(
         new_sta = cur_sta
         new_org = cur_org
         
-        # 1. 引擎底层被动：好感渗漏机制（全回合自动生效；中段<55且好感>70给+2，深段<40且好感>75给+3）
+        # 1. 引擎底层被动：好感渗漏机制（非断电、非饱足窗且欲望<65时生效，封顶65；中段<55且好感>70给+2，深段<40且好感>75给+3）
         if seepage_eligible:
-            new_des += seepage_gain
-            print(f" [欲望引擎] {char_name} 触发【好感渗漏】，欲望底层暗流自动 +{seepage_gain}。")
+            new_des = min(65, new_des + seepage_gain)
+            print(f" [欲望引擎] {char_name} 触发【好感渗漏】，欲望底层暗流自动 +{seepage_gain}（封顶65）。")
             _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 好感渗漏(低羞耻+高好感)：欲望自动 +{seepage_gain}', 'info')
             
         # 2. 标签解析（被动 Lv.3 心防瓦解：焦虑/劳作 ×2，剧烈抗拒 ×1.5 防两回合瞬间断电）
@@ -2483,7 +2493,7 @@ def process_desire_stamina_system(
             print(f" [欲望引擎] ✨ 宿主魅力({host_charm})≥75，【临界突破_魅力压迫】额外附带 +2 压迫增幅。")
             _append_calc_note(calc_notes_out, 'ds', char_name, f'魅力{host_charm}协同临界突破：{char_name}欲望额外 +2', 'positive')
 
-        # 3.8 女主对称自然冷却（仅非亲密态且本轮无主动刺激/无显式回落时，按平稳互动与跨小时温和回落欲望与未清算高潮）
+        # 3.8 女主对称自然冷却（非亲密态且本轮无主动刺激/无显式回落时，按平稳互动、跨小时与生理断电自然回落欲望与未清算高潮）
         if (
             allow_natural_cooling
             and not intimate_active
@@ -2495,10 +2505,12 @@ def process_desire_stamina_system(
             and not char_acts
             and _event_tag('DS_17') not in tags
         ):
-            cool_a_des = 5 if str(action_category or 'A').upper() == 'A' else 0
+            cat_up_cool = str(action_category or 'A').upper()
+            cool_a_des = 5 if cat_up_cool == 'A' else (3 if (cat_up_cool == 'B' and new_des > 70) else 0)
             cool_h_des = min(25, max(0, int(elapsed_hours or 0)) * 5)
-            cool_des_total = cool_a_des + cool_h_des
-            cool_org_total = (15 if str(action_category or 'A').upper() == 'A' else 0) + min(75, max(0, int(elapsed_hours or 0)) * 25)
+            cool_exh_des = 10 if cur_sta <= 15 else 0
+            cool_des_total = cool_a_des + cool_h_des + cool_exh_des
+            cool_org_total = (15 if cat_up_cool == 'A' else 0) + min(75, max(0, int(elapsed_hours or 0)) * 25) + (20 if cur_sta <= 15 else 0)
             dep_cool_floor = 25 if cur_dep >= 60 else 0
             if cool_des_total > 0 and new_des > dep_cool_floor:
                 before_cool_des = new_des
@@ -2530,20 +2542,30 @@ def process_desire_stamina_system(
                 print(f" [欲望引擎] {char_name} 欲望被拦截在 80（物理刺激上限，需特定临界突破）。")
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 常规刺激欲望封顶 80（需临界突破贯穿至100）', 'info')
                 
-        # 5. 特殊状态锁判定 (直读 Schema v3 结构化体液锁定 Buff 三阶底线：17~24轮>=85，9~16轮>=72，1~8轮>=58/内射>=3次>=62)
+        # 5. 特殊状态锁判定 (直读 Schema v3 结构化体液锁定 Buff 三阶底线：17~24轮>=78，9~16轮>=66，1~8轮>=54/内射>=3次>=58；绝顶饱足窗无主动刺激时暂缓至<=52)
         lock_turns = 0
         for _cb in char_buffs:
             if isinstance(_cb, dict) and (_cb.get('name') == '持续_体液锁定' or _cb.get('domain') == 'physiology'):
                 lock_turns = max(lock_turns, int(_cb.get('turns') or 0))
-        if bool(creampie_chars and char_name in creampie_chars):
+        fresh_creampie_now = bool(creampie_chars and char_name in creampie_chars)
+        if fresh_creampie_now:
             lock_turns = max(lock_turns, 24)
         semen_floor = fluid_lock_floor_for_turns(lock_turns, creampie_count=cur_cp)
         semen_locked = semen_floor > 0
+        active_re_arousal = bool(has_active_arousal or has_active_c_shame or char_acts or has_breakthrough or fresh_creampie_now)
+        satiety_suspended = bool(semen_locked and ag_grace and not active_re_arousal)
         if semen_locked:
-            if new_des < semen_floor:
-                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 体液锁定(剩{lock_turns}轮)：欲望锁底 ≥{semen_floor}', 'info')
-            new_des = max(semen_floor, new_des)
-            print(f" [欲望引擎] 🔒 {char_name} 处于/触发【体液锁定({lock_turns}回合)】，欲望被强制钳制在不低于 {semen_floor}。")
+            eff_semen_floor = min(semen_floor, 52) if satiety_suspended else semen_floor
+            if satiety_suspended:
+                if new_des < eff_semen_floor:
+                    new_des = eff_semen_floor
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 绝顶饱足余温：体液锁定暂缓至柔和暖流(≤52)', 'positive')
+                print(f" [欲望引擎] 💞 {char_name} 处于【绝顶饱足余温】，体液锁定({lock_turns}回合)暂缓拉扯，维持柔和暖流 {new_des}。")
+            else:
+                if new_des < eff_semen_floor:
+                    _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 体液锁定(剩{lock_turns}轮)：欲望锁底 ≥{eff_semen_floor}', 'info')
+                new_des = max(eff_semen_floor, new_des)
+                print(f" [欲望引擎] 🔒 {char_name} 处于/触发【体液锁定({lock_turns}回合)】，欲望被强制钳制在不低于 {eff_semen_floor}。")
 
         # 5.2 亲密互动高潮安全兜底（已收窄：仅重度/内射与深度亲密且副模型漏打任何高潮标签时触发，普通物理触碰/轻中度不再盲加高潮）
         is_heavy_c = bool((t_sh04 in char_shame_tags) or (t_sh06 in char_shame_tags) or (t_sh07 in char_shame_tags) or (creampie_chars and char_name in creampie_chars))
@@ -7493,10 +7515,10 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 pm_map[hname] = {'turns': 3, 'reason': 'aftermath_reunion'}
                 public_mask_mounted.append({'heroine': hname, 'reason': 'aftermath_reunion'})
 
-    # 7.2 Basson 绝顶后催产素余温 / 极敏连潮窗（afterglow_window, 2轮）与 瞬时羞耻潮（acute_shame, 0..100）
+    # 7.2 Basson 绝顶后催产素余温 / 极敏连潮窗（afterglow_window, 基础2轮/温柔安抚可续1轮）与 瞬时羞耻潮（acute_shame, 0..100）
     ag_map = intl.setdefault(
         'afterglow_window',
-        {h: {'turns': 0, 'orgasm_count': 0, 'fluid_relief_grace': False} for h in save_store.HEROINES},
+        {h: {'turns': 0, 'orgasm_count': 0, 'fluid_relief_grace': False, 'aftercare_extended': False} for h in save_store.HEROINES},
     )
     ac_map = intl.setdefault('acute_shame', {h: 0 for h in save_store.HEROINES})
     aftercare_triggered = []
@@ -7504,28 +7526,42 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     aff_ev_ag = (events or {}).get('affection_events') or {}
     reject_aff_set = {_event_tag('AFFECTION_01'), _event_tag('AFFECTION_02')}
     drain_ag_ds_set = {_event_tag('DS_10'), _event_tag('DS_17'), _event_tag('DS_18')}
+    arousal_ag_ds_set = {
+        _event_tag('DS_01'), _event_tag('DS_02'), _event_tag('DS_03'), _event_tag('DS_04'),
+        _event_tag('DS_06'), _event_tag('DS_07'), _event_tag('DS_14'), _event_tag('DS_15'), _event_tag('DS_16'),
+    }
     su_unlocked_ag = bool((state.get('mechanics') or {}).get('su_affection_85_unlocked'))
     if sleep_kind == 'overnight':
         for hname in save_store.HEROINES:
-            ag_map[hname] = {'turns': 0, 'orgasm_count': 0, 'fluid_relief_grace': False}
+            ag_map[hname] = {'turns': 0, 'orgasm_count': 0, 'fluid_relief_grace': False, 'aftercare_extended': False}
             ac_map[hname] = 0
     else:
         mind_all_ag = state.setdefault('npc_mind', save_store.default_npc_mind())
         for hname in save_store.HEROINES:
-            ag_slot = ag_map.setdefault(hname, {'turns': 0, 'orgasm_count': 0, 'fluid_relief_grace': False})
+            ag_slot = ag_map.setdefault(
+                hname, {'turns': 0, 'orgasm_count': 0, 'fluid_relief_grace': False, 'aftercare_extended': False},
+            )
             prev_ag_turns = max(0, int(ag_slot.get('turns') or 0))
             h_s_tags_ag = set(shame_ev.get(hname) or ())
             h_a_tags_ag = set(aff_ev_ag.get(hname) or ())
             h_d_tags_ag = set(ds_ev.get(hname) or ())
-            # 路线 A：绝顶余温期内温柔安抚（A/B 档、无越界/拒绝/消耗）触发催产素情感绑定
-            if (
+            h_acts_ag = list((body_acts or {}).get(hname) or ()) if isinstance(body_acts, dict) else []
+            re_arousal_ag = bool(
+                (hname in heroine_c_intensity)
+                or (h_d_tags_ag & arousal_ag_ds_set)
+                or bool(h_acts_ag)
+            )
+            aftercare_hit = bool(
                 prev_ag_turns > 0
                 and hname in in_room_set
                 and str(category or 'A').upper() in ('A', 'B')
                 and not h_s_tags_ag
                 and not (h_a_tags_ag & reject_aff_set)
                 and not (h_d_tags_ag & drain_ag_ds_set)
-            ):
+                and not re_arousal_ag
+            )
+            # 路线 A：绝顶余温期内温柔安抚（A/B 档、无越界/拒绝/消耗/主动再挑逗）触发催产素情感绑定并可延缓回潮 1 轮
+            if aftercare_hit:
                 hp_ag = panels_now.get(hname)
                 aff_added_ag = 0
                 sta_added_ag = 0
@@ -7541,11 +7577,17 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     if cur_sta_ag < 100:
                         hp_ag['体力'] = min(100, cur_sta_ag + 6)
                         sta_added_ag = hp_ag['体力'] - cur_sta_ag
+                    cur_des_ag = int(hp_ag.get('欲望', 0) or 0)
+                    if cur_des_ag > 52:
+                        hp_ag['欲望'] = max(45, cur_des_ag - 10)
                 ms_ag = mind_all_ag.get(hname)
                 if isinstance(ms_ag, dict) and int(ms_ag.get('resentment') or 0) > 0:
                     old_r_ag = int(ms_ag['resentment'])
                     ms_ag['resentment'] = max(0, old_r_ag - 10)
                     res_healed_ag = old_r_ag - ms_ag['resentment']
+                ctrs_ag = state.get('counters')
+                if isinstance(ctrs_ag, dict):
+                    ctrs_ag[f'空耗_连续未纾解_{hname}'] = 0
                 aftercare_triggered.append({
                     'heroine': hname,
                     'aff_delta': aff_added_ag,
@@ -7557,19 +7599,33 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     f'{hname} 绝顶后催产素余温遇温柔安抚：情感依恋加深，身心缓和回神',
                     'positive',
                 )
-            # 递减旧余温窗，并在本轮高潮时刷新为 2 轮
+            # 递减旧余温窗，并在本轮高潮时刷新为 2 轮；温柔安抚可延长 1 轮（单次高潮限 1 次）且保留饱足暂缓，主动追击则立刻破窗转入连潮
             if hname in climax_h_set:
                 ag_map[hname] = {
                     'turns': 2,
                     'orgasm_count': max(1, int((intl.get('session_orgasms') or {}).get(hname, 1) or 1)),
                     'fluid_relief_grace': True,
+                    'aftercare_extended': False,
                 }
             elif prev_ag_turns > 0:
-                rem_ag = max(0, prev_ag_turns - 1)
+                was_ext = bool(ag_slot.get('aftercare_extended', False))
+                if aftercare_hit:
+                    rem_ag = min(3, prev_ag_turns) if not was_ext else max(0, prev_ag_turns - 1)
+                    ext_next = True
+                    grace_next = bool(rem_ag > 0)
+                elif re_arousal_ag:
+                    rem_ag = max(0, prev_ag_turns - 1)
+                    ext_next = was_ext
+                    grace_next = False
+                else:
+                    rem_ag = max(0, prev_ag_turns - 1)
+                    ext_next = was_ext
+                    grace_next = bool(ag_slot.get('fluid_relief_grace', False)) if rem_ag > 0 else False
                 ag_map[hname] = {
                     'turns': rem_ag,
                     'orgasm_count': int(ag_slot.get('orgasm_count') or 0) if (rem_ag > 0 or intl.get('scene_active')) else 0,
-                    'fluid_relief_grace': False,
+                    'fluid_relief_grace': grace_next,
+                    'aftercare_extended': ext_next if rem_ag > 0 else False,
                 }
 
             # 瞬时羞耻潮 acute_shame 推进（与长期心防解耦，保障后期高堕落依然保有强烈羞耻反差）

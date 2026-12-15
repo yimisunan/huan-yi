@@ -1805,6 +1805,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         ac_sh_val = max(0, min(100, int(((intl.get('acute_shame') or {}).get(name) or 0))))
         ag_slot = (intl.get('afterglow_window') or {}).get(name) if isinstance(intl.get('afterglow_window'), dict) else {}
         ag_turns_sc = max(0, int((ag_slot or {}).get('turns') or 0))
+        ag_satiated_sc = bool(ag_turns_sc > 0 and (ag_slot or {}).get('fluid_relief_grace'))
         tipsy_t_sc = max(0, int(((intl.get('tipsy_turns') or {}).get(name) or 0)))
         wd_slot_sc = (intl.get('withdrawal_tracker') or {}).get(name) if isinstance(intl.get('withdrawal_tracker'), dict) else {}
         wd_turns_sc = max(0, int((wd_slot_sc or {}).get('turns') or 0))
@@ -1855,7 +1856,10 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if ac_sh_val >= 45:
                 core_parts.append('【瞬时羞耻潮】此刻处境戳中强烈羞窘反差，耳根颈侧烧透绷紧，越觉难堪身体反倒越发敏感发烫')
             if ag_turns_sc > 0:
-                core_parts.append('【绝顶余温·极敏期】催产素余韵未散：温柔拥抚最易令其彻底卸防依恋，若顺势继续触碰则会一触即溃滑入连潮')
+                if ag_satiated_sc:
+                    core_parts.append('【绝顶余温·极敏期（饱足缓流）】刚被彻底满足、紧绷燥意已化作瘫软依恋的催产素余温，严禁再写欲求不满；温柔拥抚最易令其彻底卸防，若玩家主动继续触碰则仍可一触即溃滑入连潮')
+                else:
+                    core_parts.append('【绝顶余温·极敏期】催产素余韵未散：温柔拥抚最易令其彻底卸防依恋，若顺势继续触碰则会一触即溃滑入连潮')
             if tipsy_t_sc > 0:
                 core_parts.append('【微醺松防】酒意令目光微漾、理智阀门松动半拍，言语试探更易吐露真话与暗藏软意')
             if 15 < npc_st < 35:
@@ -1891,11 +1895,12 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 flags.append('洞察之瞳实时捕捉：' + '；'.join(eye_cues[:2]))
 
         if char_buffs:
-            b_desc = '、'.join(
-                f"{b['name']}[{save_store.BUFF_DOMAIN_LABELS.get(b.get('domain', ''), '状态')}](剩{b['turns']}轮:{_strip_buff_math_jargon(b.get('effect', '')) or b.get('effect', '')})"
-                for b in char_buffs
-            )
-            flags.append('生效持久化状态：' + b_desc)
+            b_parts = []
+            for b in char_buffs:
+                is_fl_b = (b.get('name') == '持续_体液锁定' or b.get('domain') == 'physiology')
+                eff_txt = '绝顶余温暂缓中，暂不迫燥' if (is_fl_b and ag_satiated_sc) else (_strip_buff_math_jargon(b.get('effect', '')) or b.get('effect', ''))
+                b_parts.append(f"{b['name']}[{save_store.BUFF_DOMAIN_LABELS.get(b.get('domain', ''), '状态')}](剩{b['turns']}轮:{eff_txt})")
+            flags.append('生效持久化状态：' + '、'.join(b_parts))
 
         w_val = int((intl.get('wetness') or {}).get(name, 0) or 0)
         bd_all = intl.get('body_dev') if isinstance(intl.get('body_dev'), dict) else {}
@@ -2130,7 +2135,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 flags.append('自然体态线索：这日胸口微胀且情绪细腻敏软，更渴望被耐心贴身安抚')
         if int(phys.get('masturbation_trace', 0) or 0) > 0:
             flags.append('自渎余韵(近期曾暗中自慰泄欲，面对宿主易心虚闪躲或腿根发软)')
-        if int(phys.get('unrelieved_streak', 0) or 0) >= 1:
+        if int(phys.get('unrelieved_streak', 0) or 0) >= 1 and (not ag_satiated_sc) and npc_st > 15:
             flags.append('高欲久未纾解，气息与心神暗藏燥意')
 
         high_arousal = bool(intl.get('scene_active') or desire >= 50 or w_val >= 40 or orgasm >= 15)

@@ -4863,6 +4863,17 @@ def apply_staged(store,engine,stage,body,files,parsed):
             else 0
         )
         allow_cool_lc = (not intimate_body_active_lc) and (parsed['sleep']['kind'] != 'overnight')
+        resolved_body_acts=engine.infer_body_acts_from_prose(
+            prose_joined, events,
+            explicit_acts=(scene_state or {}).get('body_acts') if isinstance(scene_state,dict) else None,
+            intimate_active=intimate_body_active_lc,
+            calc_notes_out=ev_calc_notes,
+        )
+        exhaust_tag_sp = engine._event_tag('DS_11')
+        pre_lc_ds_snapshot = {
+            h: list((events.get('ds_events') or {}).get(h) or ())
+            for h in save_store.HEROINES
+        }
         # live_interaction uses npc_mind + traces + buffs; micro_states stays {} for legacy _derive_lifecycle compat
         lifecycle_body={'current_round':action,'memory_deltas':{'round_conditions':value['conditions']},
                         'micro_state_changes':{},'counter_updates':{},'system_log':'',**copy.deepcopy(events)}
@@ -4871,8 +4882,14 @@ def apply_staged(store,engine,stage,body,files,parsed):
             allow_natural_cooling=allow_cool_lc,
             elapsed_hours=elapsed_hours_lc,
             action_category=value.get('category') or 'A',
+            body_acts=resolved_body_acts,
         )
         events={k:derived[k] for k in events};runtime['action_index']=action
+        auto_exhaust_injected = {
+            h for h in save_store.HEROINES
+            if exhaust_tag_sp in ((events.get('ds_events') or {}).get(h) or ())
+            and exhaust_tag_sp not in pre_lc_ds_snapshot.get(h, ())
+        }
         # 魅力精进(HOST_16)严格防刷冷却：每场景最多触发 1 次（切换地点或跨夜后重置）
         host16_tag=engine._event_tag('HOST_16')
         if host16_tag and host16_tag in events.get('host_events',[]):
@@ -4899,13 +4916,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
         existing_charges=max(0,int(intel_state.get('leverage_charges',0) or 0))
         leverage_armed=intel_state['leverage_armed'] if intel_state['leverage_armed'] in intel_state['held'] else ''
         use_leverage=(existing_charges>0) or (bool(leverage_armed) and (not parsed.get('intel_used') or parsed['intel_used']['id']!=leverage_armed))
-        intimate_body_active = bool(intl_pre.get('scene_active') or (isinstance(scene_state, dict) and scene_state.get('intimate_active')))
-        resolved_body_acts=engine.infer_body_acts_from_prose(
-            prose_joined, events,
-            explicit_acts=(scene_state or {}).get('body_acts') if isinstance(scene_state,dict) else None,
-            intimate_active=intimate_body_active,
-            calc_notes_out=ev_calc_notes,
-        )
+        intimate_body_active = intimate_body_active_lc
         # 1. 先结算常规事件（延迟任务结算，待 intel_used 与偏好赠礼数值生效后统一判任务完成）
         elapsed_hours_pre = (
             max(0, (minute(parsed['clock']) - minute(runtime['clock'])) // 60)
@@ -5163,6 +5174,25 @@ def apply_staged(store,engine,stage,body,files,parsed):
             overnight=False,
             clear_prev_expired=True,
         )
+        # 后置确定性对账：防止后端自动高潮/实际降温/断电与前置试算偏差导致漏清欲求未平或误扣空耗体力
+        ds17_sp = engine._event_tag('DS_17')
+        ds18_sp = engine._event_tag('DS_18')
+        auto_climax_set = set(auto_climax or ())
+        for hname in save_store.HEROINES:
+            uk_sp = f'空耗_连续未纾解_{hname}'
+            hpan_post = (st_post_t.get('panels') or {}).get(hname) or {}
+            final_des_sp = int(hpan_post.get('欲望', 0) or 0)
+            final_sta_sp = int(hpan_post.get('体力', 100) if hpan_post.get('体力') is not None else 100)
+            h_ds_final = list((events.get('ds_events') or {}).get(hname) or ())
+            had_relief_sp = (hname in auto_climax_set) or (ds17_sp in h_ds_final) or (ds18_sp in h_ds_final)
+            if had_relief_sp or final_des_sp <= 70 or final_sta_sp <= 15:
+                counts[uk_sp] = 0
+                if hname in auto_exhaust_injected and (had_relief_sp or final_sta_sp <= 15):
+                    if exhaust_tag_sp in h_ds_final:
+                        events['ds_events'][hname] = [t for t in h_ds_final if t != exhaust_tag_sp]
+                    if isinstance(hpan_post, dict) and '体力' in hpan_post:
+                        refund_sta = int(engine._event_param('DS_11', 'new_sta_01') or 5)
+                        hpan_post['体力'] = min(100, final_sta_sp + refund_sta)
         st_post_t['micro_states']=copy.deepcopy(states)
         st_post_t['counters']=copy.deepcopy(counts)
         st_post_t['lifecycle']=copy.deepcopy(lifecycle)

@@ -872,7 +872,8 @@ def _lifecycle_meta_from_state(state, previous):
 
 
 def _derive_lifecycle(engine, body, state, *, active_cast=None,
-                      allow_natural_cooling=False, elapsed_hours=0, action_category='A'):
+                      allow_natural_cooling=False, elapsed_hours=0, action_category='A',
+                      afterglow_map=None, body_acts=None):
     """Pure-JSON Schema v3 lifecycle derivation (micro_states, breakout counters, guard & exhaust)."""
     if not isinstance(state, dict):
         raise RoundError('Schema v3 _derive_lifecycle 仅接受结构化 state 字典')
@@ -975,13 +976,29 @@ def _derive_lifecycle(engine, body, state, *, active_cast=None,
         events['host'].append(guard_tag)
     actor_buffs_lc = ((state.get('buffs') or {}).get('actors') or {})
     host_charm_lc = int(((panels.get('系统宿主') or {}).get('魅力', 70)) or 70)
-    priv_lc = str(((state.get('intimate') or {}).get('privacy')) or 'open_public')
-    intimate_active_lc = bool((state.get('intimate') or {}).get('scene_active'))
+    intl_lc = state.get('intimate') if isinstance(state.get('intimate'), dict) else {}
+    priv_lc = str(intl_lc.get('privacy') or 'open_public')
+    intimate_active_lc = bool(intl_lc.get('scene_active'))
+    ag_map_lc = afterglow_map if isinstance(afterglow_map, dict) else (intl_lc.get('afterglow_window') or {})
+    bd_lc = intl_lc.get('body_dev') if isinstance(intl_lc.get('body_dev'), dict) else {}
+    sess_org_lc = intl_lc.get('session_orgasms') if isinstance(intl_lc.get('session_orgasms'), dict) else {}
+    wet_lc = intl_lc.get('wetness') if isinstance(intl_lc.get('wetness'), dict) else {}
+    ac_lc = intl_lc.get('acute_shame') if isinstance(intl_lc.get('acute_shame'), dict) else {}
+    hp_lc = intl_lc.get('host_phys') if isinstance(intl_lc.get('host_phys'), dict) else {}
+    arousal_tags_lc = {
+        engine._event_tag(eid)
+        for eid in ('DS_01', 'DS_02', 'DS_03', 'DS_04', 'DS_06', 'DS_07', 'DS_14', 'DS_15', 'DS_16')
+    }
+    c_shame_tags_lc = {
+        engine._event_tag(eid)
+        for eid in ('SHAME_01', 'SHAME_02', 'SHAME_03', 'SHAME_04', 'SHAME_06', 'SHAME_07')
+    }
     for name in ROUND_NPCS:
         key = '空耗_连续未纾解_' + name
         in_scene = (cast_set is None) or (name in cast_set)
         if not in_scene:
-            updates[key] = counts.get(key, 0)
+            old_unrel = counts.get(key, 0)
+            updates[key] = max(0, old_unrel - int(elapsed_hours or 0)) if int(elapsed_hours or 0) >= 1 else old_unrel
             if exhaust_tag in result['ds_events'].get(name, []):
                 raise RoundError(name + '未在场，不得结算空耗惩罚')
             continue
@@ -989,10 +1006,27 @@ def _derive_lifecycle(engine, body, state, *, active_cast=None,
         if '欲望' not in char_panel:
             continue
         cur_des_val = int(char_panel.get('欲望', 0) or 0)
+        cur_sta_val = int(char_panel.get('体力', 100) if char_panel.get('体力') is not None else 100)
         original_tags = list(result['ds_events'].get(name, []))
         preview_tags = [tag for tag in original_tags if tag != exhaust_tag]
+        ag_entry_lc = ag_map_lc.get(name) if isinstance(ag_map_lc.get(name), dict) else {}
+        ag_grace_lc = bool(int(ag_entry_lc.get('turns') or 0) > 0 and ag_entry_lc.get('fluid_relief_grace'))
+        char_acts_lc = list((body_acts or {}).get(name) or ()) if isinstance(body_acts, dict) else []
+        char_shame_lc = set((result.get('shame_events') or {}).get(name) or ())
+        has_re_arousal_lc = bool(
+            (set(preview_tags) & arousal_tags_lc)
+            or (char_shame_lc & c_shame_tags_lc)
+            or bool(char_acts_lc)
+        )
+        proj_climax = set()
         projected = None
-        if name in result['ds_events'] or (allow_natural_cooling and not intimate_active_lc and cur_des_val > 70):
+        if (
+            name in result['ds_events']
+            or bool(char_acts_lc)
+            or bool(char_shame_lc & c_shame_tags_lc)
+            or (allow_natural_cooling and not intimate_active_lc and cur_des_val > 70)
+            or (ag_grace_lc and cur_des_val > 70)
+        ):
             projected = _engine_call(
                 engine.process_desire_stamina_system,
                 {name: preview_tags},
@@ -1001,17 +1035,33 @@ def _derive_lifecycle(engine, body, state, *, active_cast=None,
                 host_charm=host_charm_lc,
                 privacy=priv_lc,
                 intimate_active=intimate_active_lc,
+                climax_out=proj_climax,
+                body_dev=bd_lc,
+                body_acts=body_acts,
+                host_desire=int(hp_lc.get('desire', 0) or 0),
+                host_vigor=int(hp_lc.get('vigor', 100) if hp_lc.get('vigor') is not None else 100),
+                edging_streak=int(hp_lc.get('edging_streak', 0) or 0),
                 actor_buffs_map=actor_buffs_lc,
                 shame_events=result.get('shame_events'),
                 elapsed_hours=elapsed_hours,
                 allow_natural_cooling=allow_natural_cooling,
                 action_category=action_category,
+                acute_shame_map=ac_lc,
+                afterglow_map=ag_map_lc,
+                session_orgasms_map=sess_org_lc,
+                wetness_map=wet_lc,
             ).get(name)
         projected_desire = projected['欲望'] if projected else cur_des_val
-        # The existing engine's clearance produces 35 desire; explicit clearance or self-relief also ends a streak.
+        projected_sta = projected['体力'] if projected else cur_sta_val
+        in_satiety_grace = bool(ag_grace_lc and not has_re_arousal_lc)
+        is_exhausted = bool(cur_sta_val <= 15 or projected_sta <= 15)
+        # Climax (explicit or auto), self-relief, post-orgasm satiety grace, exhaustion, or desire <= 70 ends the streak.
         relieved = (
             engine._event_tag('DS_17') in preview_tags
             or engine._event_tag('DS_18') in preview_tags
+            or (name in proj_climax)
+            or in_satiety_grace
+            or is_exhausted
             or bool(projected and projected_desire <= 70)
         )
         value = counts.get(key, 0) + 1 if projected_desire > 70 and not relieved else 0

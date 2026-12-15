@@ -3272,19 +3272,25 @@
       tagsRow.append(node('span', 'gaze-vital-chip', '微微濡湿'));
     }
     if (st.hasFluidLock) {
-      const flFloor = st.phys?.fluid_lock_floor ? ` ≥${st.phys.fluid_lock_floor}` : '';
-      tagsRow.append(node('span', 'gaze-vital-chip is-desire', `体液锁定${flFloor}`));
+      if (st.phys?.fluid_lock_suspended) {
+        tagsRow.append(node('span', 'gaze-vital-chip is-ease', '体液锁定(余温暂缓)'));
+      } else {
+        const flFloor = st.phys?.fluid_lock_floor ? ` ≥${st.phys.fluid_lock_floor}` : '';
+        tagsRow.append(node('span', 'gaze-vital-chip is-desire', `体液锁定${flFloor}`));
+      }
     }
-    if (st.phys?.masturbation_trace > 0) {
+    if (st.phys?.satiated) {
+      tagsRow.append(node('span', 'gaze-vital-chip is-ease', '绝顶饱足'));
+    } else if (st.phys?.masturbation_trace > 0) {
       tagsRow.append(node('span', 'gaze-vital-chip is-tension', '自渎余韵'));
-    } else if (st.phys?.unrelieved_streak >= 1) {
+    } else if (st.phys?.unrelieved_streak >= 1 && st.stamina > 15) {
       tagsRow.append(node('span', 'gaze-vital-chip is-desire', '欲求未平'));
     }
-    if (st.mindCues.afterglow || Number(st.phys?.afterglow_turns || 0) > 0) {
+    if (!st.phys?.satiated && (st.mindCues.afterglow || Number(st.phys?.afterglow_turns || 0) > 0)) {
       tagsRow.append(node('span', 'gaze-vital-chip is-tension', '余韵未平'));
-    } else if (st.mindCues.coyFluster) {
+    } else if (!st.phys?.satiated && st.mindCues.coyFluster) {
       tagsRow.append(node('span', 'gaze-vital-chip is-confusion', '心绪失守'));
-    } else if (st.mindCues.eased) {
+    } else if (!st.phys?.satiated && st.mindCues.eased) {
       tagsRow.append(node('span', 'gaze-vital-chip is-ease', '戒备微松'));
     }
     if (st.control >= -15 && st.control <= 15) {
@@ -9722,21 +9728,23 @@
         if (cStats.stamina <= 15) {
           h.append(node('span', 'micro-state-chip is-alert', '生理断电'));
         } else if (cStats.hasFluidLock) {
-          h.append(node('span', 'micro-state-chip is-desire', '体液锁定'));
+          h.append(node('span', 'micro-state-chip ' + (cStats.phys?.fluid_lock_suspended ? 'is-ease' : 'is-desire'), cStats.phys?.fluid_lock_suspended ? '体液锁定·缓' : '体液锁定'));
         }
         if (cStats.orgasm >= 50) {
           h.append(node('span', 'micro-state-chip is-climax', `高潮 ${cStats.orgasm}%`));
         }
-        if (cStats.phys?.masturbation_trace > 0) {
+        if (cStats.phys?.satiated) {
+          h.append(node('span', 'micro-state-chip is-ease', '绝顶饱足'));
+        } else if (cStats.phys?.masturbation_trace > 0) {
           h.append(node('span', 'micro-state-chip is-tension', '自渎余韵'));
-        } else if (cStats.phys?.unrelieved_streak >= 1) {
+        } else if (cStats.phys?.unrelieved_streak >= 1 && cStats.stamina > 15) {
           h.append(node('span', 'micro-state-chip is-desire', '欲求未平'));
         }
-        if (cStats.mindCues.afterglow) {
+        if (!cStats.phys?.satiated && cStats.mindCues.afterglow) {
           h.append(node('span', 'micro-state-chip is-tension', '余韵未平'));
-        } else if (cStats.mindCues.coyFluster) {
+        } else if (!cStats.phys?.satiated && cStats.mindCues.coyFluster) {
           h.append(node('span', 'micro-state-chip is-confusion', '心绪失守'));
-        } else if (cStats.mindCues.eased) {
+        } else if (!cStats.phys?.satiated && cStats.mindCues.eased) {
           h.append(node('span', 'micro-state-chip is-ease', '戒备微松'));
         }
       }
@@ -11058,13 +11066,16 @@
         subtitle: '感官沉溺与理智融化的即时火候',
         effect: '直接放大高潮推进并软化羞耻防线；常规刺激在 80 附近进入平台期，高湿润/招牌敏感/强反差可平滑推升，魅力压迫或心理羞辱可直接破百。',
         gain: '多通道感官撩拨、肢体亲密、偷情潜行紧张感、感官 Buff、命中招牌敏感带，以及高欲克制撤离后重逢的反噬空虚都会推高欲火。',
-        loss: '非亲密平缓互动与跨小时会自然降温；切换场景、绝顶清算、暗中自渎与洗漱清洗均会明显回落（体液锁定期保留三阶锁底）。',
+        loss: '非亲密平缓互动、生理断电与跨小时会自然降温；切换场景、绝顶清算（开启催产素饱足暂缓窗）、暗中自渎与洗漱清洗均会明显回落。',
         live: ctx => {
           const tags = ['当前 ' + ctx.des + ' / 100'];
-          if (ctx.hasFluidLock) tags.push('体液锁定保底生效中');
+          if (ctx.phys?.satiated) tags.push('绝顶饱足余温中（暂缓回潮）');
+          else if (ctx.hasFluidLock) tags.push('体液锁定保底生效中');
           else if (ctx.des >= 80) tags.push('已抵 80 临界，可凭高湿润/反差推进或魅力压迫破百');
-          if (ctx.shame < 40 && ctx.aff > 75) tags.push('已触发低羞高好感自动渗漏（+3/段）');
-          else if (ctx.shame < 55 && ctx.aff > 70) tags.push('已触发暗流微渗（+2/段）');
+          if (ctx.stamina > 15 && ctx.des < 65 && !ctx.phys?.satiated) {
+            if (ctx.shame < 40 && ctx.aff > 75) tags.push('已触发低羞高好感暗流微渗（+3/段，封顶65）');
+            else if (ctx.shame < 55 && ctx.aff > 70) tags.push('已触发暗流微渗（+2/段，封顶65）');
+          }
           return tags.join(' · ');
         }
       },
@@ -11104,7 +11115,7 @@
       '内射': {
         title: '深层内释次数',
         subtitle: '不可逆越界的累计刻印与受孕检定入口',
-        effect: '每次触发都会递增计数、挂上 24 回合「持续_体液锁定」（三阶锁住高欲望底线），并自动触发一次受孕暗骰；累计达 3 次及以上时，身体惯性令体液锁定末段底线升至 62 且高潮倍率额外 +5%。',
+        effect: '每次触发都会递增计数、挂上 24 回合「持续_体液锁定」（三阶锁底 78/66/54，绝顶饱足期暂缓回潮，沐浴清洗可大幅削减），并自动触发一次受孕暗骰；累计达 3 次及以上时，末段底线升至 58 且高潮倍率额外 +5%。',
         gain: '在亲密顶点选择深层内释时自动累加。',
         loss: '历史累计记录，不会减少。'
       },
@@ -11159,10 +11170,10 @@
       },
       '欲求积压': {
         title: '欲求积压',
-        subtitle: '在场高欲却迟迟未得纾解的焦灼段数',
-        effect: '在场且高欲（>70）连续未得释放时积压；满 2 段会触发空耗疲惫扣除体力，并显著提高整夜独处时对方暗中自渎纾解的倾向。',
-        gain: '女主在场且处于高欲状态，却未迎来绝顶或纾解时每段 +1。',
-        loss: '绝顶清算、暗中自渎或触发一次空耗结算后清零；离场期间冻结不递增。'
+        subtitle: '在场高欲却停在半途未得纾解的焦灼段数',
+        effect: '在场且高欲（>70）连续停在半途未得释放时积压；满 2 段会触发空耗疲惫扣除体力，并提高整夜独处时对方暗中自渎纾解的倾向。绝顶饱足窗与生理断电期自动豁免。',
+        gain: '女主在场且处于高欲状态（非饱足、非断电），却未迎来绝顶或纾解时每段 +1。',
+        loss: '绝顶清算、事后温存安抚、沐浴清洗、生理断电、离场跨小时或触发一次空耗结算后清零。'
       },
       '警惕': {
         title: '徐承邺监视态势',
@@ -11998,7 +12009,8 @@
       isPreg: isPregBool,
       shameCap: isPregBool ? Math.min(35, baseShameCap) : baseShameCap,
       hasFluidLock: charBuffs.some(b => String(b?.name || '').includes('体液锁定')),
-      control: charControlVal
+      control: charControlVal,
+      phys: w.physiology?.[name] || null
     };
     const toggleCharInspect = key => {
       haptic(8);
@@ -12077,8 +12089,10 @@
           const daysTxt = Number.isFinite(Number(phys.latent_days_left)) ? ('（剩' + phys.latent_days_left + '天显影）') : '';
           chips.append(mkStatusChip('孕育状态', '孕育状态', '潜伏着床' + daysTxt));
         }
-        if (Number(phys.unrelieved_streak) > 0) {
+        if (Number(phys.unrelieved_streak) > 0 && !phys.satiated) {
           chips.append(mkStatusChip('欲求积压', '欲求积压', phys.unrelieved_streak + ' 段'));
+        } else if (phys.satiated) {
+          chips.append(mkStatusChip('高潮', '绝顶饱足', '余温缓流'));
         }
       }
       const wetVal = Number(w?.intimate?.wetness?.[name] || 0);
@@ -16451,6 +16465,7 @@
     const bizNow = Number(parsePanels(w.panels)['系统宿主']?.stats?.['商业嗅觉']?.num ?? 0);
     if (optId === 'A') {
       if (present.some(s => s.stamina <= 15)) return { text: '断电照护 · 温和收束', tone: 'jade' };
+      if (present.some(s => s.phys?.satiated)) return { text: '绝顶余温 · 温存安抚增依恋并延缓回潮', tone: 'jade' };
       if (intimateOn) return { text: '缓拍挑逗 · 喘息过渡', tone: 'gold' };
       if (present.some(s => s.mindCues.eased)) return { text: '戒备已松 · 乘势定心', tone: 'jade' };
       if (hasHostSkill(w, 'social_insight') && (w.cast || []).length >= 2) return { text: '局势斡旋 · 借势支开旁人', tone: 'gold' };
@@ -16472,10 +16487,11 @@
     }
     if (optId === 'C') {
       if (present.some(s => s.stamina <= 15)) return { text: '体力透支 · 断电锁限制', tone: 'alert' };
+      if (present.some(s => s.phys?.satiated)) return { text: '极敏连潮窗 · 追击易入二段绝顶', tone: 'climax' };
       if (present.some(s => s.orgasm >= 70 || s.desire >= 80)) return { text: '临近峰值 · 易触发绝顶', tone: 'climax' };
       if (present.some(s => s.pregnant)) return { text: '孕期锁顶 · 羞耻上限35', tone: 'climax' };
-      if (present.some(s => s.hasFluidLock)) return { text: '体液锁定 · 欲火难抑', tone: 'climax' };
-      if (present.some(s => s.phys?.unrelieved_streak >= 1)) return { text: '欲求积压 · 渴望纾解', tone: 'rose' };
+      if (present.some(s => s.hasFluidLock && !s.phys?.fluid_lock_suspended)) return { text: '体液锁定 · 欲火难抑', tone: 'climax' };
+      if (present.some(s => s.phys?.unrelieved_streak >= 1 && !s.phys?.satiated)) return { text: '欲求积压 · 渴望纾解', tone: 'rose' };
       if (present.some(s => s.phys?.cycle_phase === '危险期' && s.desire >= 50)) return { text: '危险期躁动 · 受孕高危', tone: 'climax' };
       if (present.some(s => s.passiveLv >= 4 && (s.control >= 15 || s.depravity >= 30))) return { text: '深渊支配 Lv.4 · 锁门私密可令顺从', tone: 'gold' };
       if (present.some(s => s.passiveLv >= 4)) return { text: '深渊支配 Lv.4 · 需压过天平(+15)', tone: 'gold' };
