@@ -5295,6 +5295,19 @@ def apply_staged(store,engine,stage,body,files,parsed):
             scene_prose_all=' '.join(str(m.get('text') or '') for m in _visible_prose_messages(body.get('messages') or []))
             st_vig_now,_,_=save_store.load_bundle(stage,sync_txt_drift=True)
             intl_vig=st_vig_now.get('intimate') or {}
+            vig_privacy_now=str(eff_privacy or intl_vig.get('privacy') or '')
+            if events.get('vigilance_events'):
+                events['vigilance_events']=engine.filter_vigilance_events(
+                    st_vig_now.get('vigilance') or {},
+                    events['vigilance_events'],
+                    active_cast=active_cast,
+                    event_evidences=vig_evidences,
+                    scene_prose=scene_prose_all,
+                    scene_privacy=vig_privacy_now,
+                    intel_state=st_vig_now.get('intel') or {},
+                    su_stats=(st_vig_now.get('panels') or {}).get('苏婉青') or {},
+                    enforce_channel_gate=True,
+                )
             host_biz_now=int(((st_vig_now.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉',0) or 0)
             h_skills_vig_now=list((st_vig_now.get('mechanics') or {}).get('host_skills') or [])
             non_witness_vig_tags={engine._event_tag('VIGILANCE_03'),engine._event_tag('VIGILANCE_04')}

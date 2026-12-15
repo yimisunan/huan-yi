@@ -3486,9 +3486,11 @@ VIGILANCE_PROFILE = {
 }
 
 _VIGILANCE_CHANNEL_RE = re.compile(
-    r"电话|来电|视频|语音|微信|消息|短信|查岗|回拨|接听|未接|铃声|屏幕亮|"
-    r"管家|保姆|阿姨|佣人|物业|保安|门禁|司机|助理|秘书|眼线|打听|汇报|传话|通风报信|"
-    r"照片|拍照|监控|摄像头|录音|账单|刷卡|快递|记录|撞见|看见|推门|敲门|门外|走廊|大厅|旁人|路人|同事|会议室|徐承邺"
+    r"电话|来电|通话|视频通话|语音通话|查岗|回拨|接听|未接来电|来电显示|手机铃声|来电铃声|"
+    r"微信|短信|发来消息|发消息|回消息|报备|"
+    r"管家|保姆|阿姨|佣人|物业|保安|门禁|司机|助理|秘书|眼线|旁人|路人|同事|外人|访客|前台|服务员|"
+    r"打听|汇报|传话|通风报信|告状|泄密|"
+    r"照片|拍照|偷拍|监控|摄像头|录音|账单|刷卡|行车记录|通话记录|门禁记录|消费记录|开房记录|快递单|定位"
 )
 
 
@@ -3512,13 +3514,92 @@ def _compact_vigilance_reason(text, fallback=""):
 
 
 def _has_external_vigilance_channel(evidence="", scene_prose="", scene_privacy=""):
-    """Check whether an out-of-town vigilance increase has an observable real-world transmission channel."""
+    """Check whether an out-of-town vigilance increase has an observable real-world transmission channel.
+
+    Strictly checks the cited ``evidence`` rather than scanning the entire ``scene_prose``:
+    even in ``open_public`` spaces (e.g. family living room with only heroines present),
+    unrelated narration transitions or internal heroine questioning must never pass as an
+    external transmission channel to Xu Chengye.
+    """
     ev = str(evidence or "")
-    if _VIGILANCE_CHANNEL_RE.search(ev):
-        return True
-    if scene_privacy == "open_public" and _VIGILANCE_CHANNEL_RE.search(str(scene_prose or "")):
-        return True
-    return False
+    return bool(_VIGILANCE_CHANNEL_RE.search(ev))
+
+
+def _vigilance_tag_block_reason(
+    tag,
+    target,
+    *,
+    xcy_abroad,
+    ev_text="",
+    scene_prose="",
+    scene_privacy="",
+    su_defected=False,
+    enforce_channel_gate=False,
+):
+    """Return a non-empty log reason if this vigilance tag must be intercepted by perception/defection gates."""
+    if tag == _event_tag('VIGILANCE_01'):
+        if enforce_channel_gate and xcy_abroad:
+            return f" 🔒 [监视矩阵·感知门禁] 徐承邺在外地，拦截 {target} 的「目击确认」标签。"
+    elif tag == _event_tag('VIGILANCE_02'):
+        if enforce_channel_gate and xcy_abroad and not _has_external_vigilance_channel(ev_text, scene_prose, scene_privacy):
+            return f" 🔒 [监视矩阵·感知门禁] 徐承邺在外地且无外部传导渠道，拦截 {target} 的「证据实锤」标签。"
+    elif tag == _event_tag('VIGILANCE_03'):
+        if enforce_channel_gate and xcy_abroad and not _has_external_vigilance_channel(ev_text, scene_prose, scene_privacy):
+            return f" 🔒 [监视矩阵·感知门禁] 徐承邺在外地且无外部传导渠道，拦截 {target} 内部「异常行迹」（不涨警惕）。"
+    elif tag == _event_tag('VIGILANCE_04'):
+        if su_defected and target != "苏婉青" and "苏婉青" in ev_text and not re.search(r"管家|保姆|阿姨|佣人|物业|保安|司机|助理|秘书", ev_text):
+            return f" 🕶️ [监视矩阵] 苏婉青已反水掩护，拦截其作为眼线对 {target} 的汇报。"
+        if enforce_channel_gate and xcy_abroad and not _has_external_vigilance_channel(ev_text, scene_prose, scene_privacy):
+            if not (not su_defected and target != "苏婉青" and "苏婉青" in ev_text):
+                return f" 🔒 [监视矩阵·感知门禁] 徐承邺在外地且证据无真实眼线/外传渠道，拦截 {target} 的「眼线汇报」（不涨警惕）。"
+    return ""
+
+
+def filter_vigilance_events(
+    vig_state,
+    events,
+    *,
+    active_cast=None,
+    event_evidences=None,
+    scene_prose="",
+    scene_privacy="",
+    intel_state=None,
+    su_stats=None,
+    enforce_channel_gate=True,
+    log_blocked=True,
+):
+    """Filter out vigilance tags blocked by perception/defection gates before downstream leverage or adrenaline effects."""
+    vig_pos = ""
+    if isinstance(vig_state, dict):
+        vig_pos = str(vig_state.get("位置") or vig_state.get("position") or "外地").strip()
+    xcy_abroad = vig_pos in ("", "外地") and ("徐承邺" not in (active_cast or ()))
+    su_defected = _is_su_defected(intel_state=intel_state, su_stats=su_stats)
+    ev_map = event_evidences if isinstance(event_evidences, dict) else {}
+    filtered = {}
+    for target, tags in (events or {}).items():
+        if target not in VIGILANCE_TARGETS or not isinstance(tags, list):
+            continue
+        ev_text = str(ev_map.get(target) or "")
+        kept = []
+        for tag in tags:
+            reason = _vigilance_tag_block_reason(
+                tag,
+                target,
+                xcy_abroad=xcy_abroad,
+                ev_text=ev_text,
+                scene_prose=scene_prose,
+                scene_privacy=scene_privacy,
+                su_defected=su_defected,
+                enforce_channel_gate=enforce_channel_gate,
+            )
+            if reason:
+                if log_blocked:
+                    print(reason)
+                continue
+            kept.append(tag)
+        if kept:
+            filtered[target] = kept
+    return filtered
 
 
 def _is_su_defected(intel_state=None, su_stats=None):
@@ -3631,10 +3712,20 @@ def _apply_vigilance_tags(
         pos_reason_fallback = ""
 
         for tag in tags:
+            block_reason = _vigilance_tag_block_reason(
+                tag,
+                target,
+                xcy_abroad=xcy_abroad,
+                ev_text=ev_text,
+                scene_prose=scene_prose,
+                scene_privacy=scene_privacy,
+                su_defected=su_defected,
+                enforce_channel_gate=enforce_channel_gate,
+            )
+            if block_reason:
+                print(block_reason)
+                continue
             if tag == _event_tag('VIGILANCE_01'):
-                if enforce_channel_gate and xcy_abroad:
-                    print(f" 🔒 [监视矩阵·感知门禁] 徐承邺在外地，拦截 {target} 的「目击确认」标签。")
-                    continue
                 add = int(prof.get("witness_gain", _event_param('VIGILANCE_01', 't_01')))
                 t["警惕"] += add
                 t["发现"] = max(t["发现"], _event_param('VIGILANCE_01', 't_02'))
@@ -3644,9 +3735,6 @@ def _apply_vigilance_tags(
                 t["发现"] = max(t["发现"], _event_param('VIGILANCE_02', 't_01'))
                 pos_reason_fallback = pos_reason_fallback or "掌握实锤物证"
             elif tag == _event_tag('VIGILANCE_03'):
-                if enforce_channel_gate and xcy_abroad and not _has_external_vigilance_channel(ev_text, scene_prose, scene_privacy):
-                    print(f" 🔒 [监视矩阵·感知门禁] 徐承邺在外地且无外部传导渠道，拦截 {target} 密室「异常行迹」（不涨警惕）。")
-                    continue
                 base = _event_param('VIGILANCE_03', 't_01')
                 add = max(1, int(round(base * mult * stealth_total_mult)))
                 if sb_lv > 0:
@@ -3673,9 +3761,6 @@ def _apply_vigilance_tags(
                     turn_pos_gain += add
                     pos_reason_fallback = pos_reason_fallback or "察觉异常行迹"
             elif tag == _event_tag('VIGILANCE_04'):
-                if su_defected and target != "苏婉青" and "苏婉青" in ev_text and not re.search(r"管家|保姆|物业|司机|助理|保安", ev_text):
-                    print(f" 🕶️ [监视矩阵] 苏婉青已反水掩护，拦截其作为眼线对 {target} 的汇报。")
-                    continue
                 base = _event_param('VIGILANCE_04', 't_01')
                 add = max(1, int(round(base * mult * stealth_total_mult)))
                 if sb_lv > 0:

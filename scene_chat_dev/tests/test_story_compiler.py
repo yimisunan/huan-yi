@@ -10,12 +10,13 @@ sys.path.insert(0, str(ROOT))
 sys.dont_write_bytecode = True
 
 import round_runtime as rr
+import save_store
 import story_compiler as sc
 
 
 class StoryCompilerTests(unittest.TestCase):
     def setUp(self):
-        self.memory_text = (ROOT / rr.FILES[0]).read_text(encoding='utf-8')
+        self.memory_text = save_store.render_memory_txt(save_store.default_state(), save_store.default_layers())
         self.state = {
             'location': '徐家主宅',
             'cast': ['沈知韫', '徐念薇'],
@@ -812,6 +813,102 @@ class StoryCompilerTests(unittest.TestCase):
             self.assertIn('伦理盲区', brief)
             self.assertIn('争家业', brief)
             self.assertIn('门禁', mp.read_text(encoding='utf-8'))
+
+            # 3h. Regression: heroines questioning host in open_public living room while 徐承邺 is abroad
+            # (with daily words like "看见"/"消息"/"徐承邺" in evidence or prose) MUST be blocked cleanly
+            # with zero vigilance gain, zero spillover to 徐志北, and empty filtered events (no bogus close-call/leverage).
+            st_clean = save_store.default_state()
+            mp_clean = Path(td) / 'mem_clean.txt'
+            mp_clean.write_text(save_store.render_memory_txt(st_clean, save_store.default_layers()), encoding='utf-8')
+            raw_vig_ev = {'沈知韫': ['异常行迹'], '徐念薇': ['异常行迹']}
+            ev_map_living = {
+                '沈知韫': '念薇刚从画室赶回来一路畅通，怎么偏偏你这辆车就撞上积水堵了两个钟头？',
+                '徐念薇': '刚才路灯底下我看见你的车从西口直接拐上主道的，哪来的积水堵车。',
+            }
+            prose_living = (
+                '你低声嘱咐苏婉青随便发条敷衍消息稳住大哥徐承邺，随后开车回到徐家主宅一楼客厅。'
+                '狂风吹过平时绝难看见的轮廓。徐念薇冷声说：刚才路灯底下我看见你的车从西口直接拐上主道的。'
+            )
+            filtered_ev = ic.filter_vigilance_events(
+                st_clean['vigilance'],
+                raw_vig_ev,
+                active_cast=['沈知韫', '徐念薇'],
+                event_evidences=ev_map_living,
+                scene_prose=prose_living,
+                scene_privacy='open_public',
+                intel_state=st_clean['intel'],
+                su_stats=st_clean['panels']['苏婉青'],
+                enforce_channel_gate=True,
+                log_blocked=False,
+            )
+            self.assertEqual(filtered_ev, {})
+
+            # Also blocks bogus out-of-town 眼线汇报 / 证据实锤 when evidence lacks any informant or external channel
+            bogus_extra = ic.filter_vigilance_events(
+                st_clean['vigilance'],
+                {'沈知韫': ['眼线汇报', '证据实锤', '目击确认']},
+                active_cast=['沈知韫', '徐念薇'],
+                event_evidences={'沈知韫': '念薇刚从画室赶回来一路畅通，哪来的积水堵车？'},
+                scene_prose=prose_living,
+                scene_privacy='open_public',
+                intel_state=st_clean['intel'],
+                su_stats=st_clean['panels']['苏婉青'],
+                enforce_channel_gate=True,
+                log_blocked=False,
+            )
+            self.assertEqual(bogus_extra, {})
+
+            # Direct process_vigilance_system with enforce_channel_gate=True must leave all 4 targets at 0
+            ic.process_vigilance_system(
+                raw_vig_ev, {}, str(mp_clean),
+                elapsed_hours=0, roll_home=False, active_cast=['沈知韫', '徐念薇'],
+                event_evidences=ev_map_living,
+                scene_prose=prose_living,
+                scene_privacy='open_public',
+                enforce_channel_gate=True,
+            )
+            vig_clean = ic._parse_vigilance_block(mp_clean.read_text(encoding='utf-8'))
+            for tname in ('沈知韫', '徐念薇', '苏婉青', '徐志北'):
+                self.assertEqual(vig_clean['目标'][tname]['警惕'], 0, f'{tname} vigilance leaked')
+                self.assertEqual(vig_clean['目标'][tname]['发现'], 0, f'{tname} discovery leaked')
+
+            # Undefeated 苏婉青 mentioning in evidence still counts as 眼线汇报 for another target,
+            # while defected 苏婉青 is blocked.
+            su_tip = ic.filter_vigilance_events(
+                st_clean['vigilance'],
+                {'沈知韫': ['眼线汇报']},
+                active_cast=['沈知韫', '苏婉青'],
+                event_evidences={'沈知韫': '苏婉青悄悄留意到两人的异样动静。'},
+                intel_state={'consumed': []},
+                su_stats={'好感': 40, '羞耻': 80},
+                enforce_channel_gate=True,
+                log_blocked=False,
+            )
+            self.assertEqual(su_tip, {'沈知韫': ['眼线汇报']})
+            su_tip_defected = ic.filter_vigilance_events(
+                st_clean['vigilance'],
+                {'沈知韫': ['眼线汇报']},
+                active_cast=['沈知韫', '苏婉青'],
+                event_evidences={'沈知韫': '苏婉青悄悄留意到两人的异样动静。'},
+                intel_state={'consumed': ['INTEL-002']},
+                su_stats={'好感': 75, '羞耻': 45},
+                enforce_channel_gate=True,
+                log_blocked=False,
+            )
+            self.assertEqual(su_tip_defected, {})
+
+            # Filtered-out vigilance events must NOT trigger bogus vigilance_close_call adrenaline_window
+            st_adr = save_store.default_state()
+            meta_adr = ic.advance_intimate_state(
+                st_adr,
+                {'vigilance_events': filtered_ev},
+                scene_state={'intimate_active': False, 'privacy': 'open_public', 'present_actors': ['沈知韫', '徐念薇']},
+                active_cast=['沈知韫', '徐念薇'],
+                category='A',
+            )
+            self.assertEqual(meta_adr.get('adrenaline_mounted') or [], [])
+            self.assertEqual(st_adr['intimate']['adrenaline_window']['沈知韫']['turns'], 0)
+            self.assertEqual(st_adr['intimate']['adrenaline_window']['徐念薇']['turns'], 0)
 
     def test_attribute_rebalance_plan_b_invariants(self):
         """Plan B (P0+P1+P2) comprehensive invariants."""
@@ -1956,6 +2053,8 @@ class StoryCompilerTests(unittest.TestCase):
         )
         s2_sys = spec_plain['system_prompt']
         self.assertLess(len(s2_sys), 10600, f'Stage 2 slimming headroom regressed: {len(s2_sys)}')
+        self.assertIn('女主盘问/起疑禁打走mind_updates', s2_sys)
+        self.assertIn('严禁把女主本人对徐志北的怀疑', s2_sys)
         self.assertNotIn('"pack_qty":1-3', s2_sys, 'Low-frequency shop_adds schema should not bloat static Stage 2 prompt')
         self.assertNotIn('肾上腺素奖励', s2_sys)
 

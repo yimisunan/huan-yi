@@ -199,7 +199,7 @@
         "enabled": true,
         "priority": 50,
         "position": "after_system_prompt",
-        "content": "※索引key※ sys.vigilance\n【监视矩阵】仅依据本段真实在场、来电或查证感知渠道打 vigilance_events；异地密室无联络严禁凭空打异常行迹/目击确认。",
+        "content": "※索引key※ sys.vigilance\n【监视矩阵（专指徐承邺监控线）】vigilance_events 仅记录徐承邺本人或其眼线/外部查证渠道（来电/发给他的消息/管家物业等第三方汇报/监控门禁记录）对四目标的察觉；严禁把女主本人对徐志北的怀疑、盘问、吃醋或戳穿借口记入本组（只写 director_echo.mind_updates）。徐承邺在外地且无真实外传渠道时，严禁打目击确认/异常行迹/眼线汇报。",
         "injectDepth": 4,
         "role": "user",
         "keywords": [
