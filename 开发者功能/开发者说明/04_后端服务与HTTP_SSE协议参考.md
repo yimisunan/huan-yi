@@ -67,7 +67,7 @@
   - 仅在任务为 `live_interaction` 且处于 `generating`、持有合法租约时接受 `POST /api/story/worker/<key>/stream`（可选附带 `stage1_checkpoint`）。
   - 要求单调 `revision >= 0`（旧帧忽略）、`stage ∈ {'thinking', 'streaming', 'settling', 'settling_retry'}`，并按 `context['cast']` 过滤非法说话人与超长句（≤4000 字传输防呆）。
   - **零延迟前置护栏门禁与提前保底**：当 `stage ∈ {'settling', 'settling_retry'}` 时，若携带 `stage1_checkpoint` 立即调用 `ir.save_stage1_checkpoint()` 原子落盘并置位 `has_stage1_checkpoint = True`（防止 Stage 2 途中崩溃或断网丢稿，且 `submit_result()` 收到无断点的裸错误上报时自动经 `ir.load_stage1_checkpoint()` 校验并保留已有早期断点）；同时对清洗后的 `clean_msgs` 执行 `< 2ms` 一级 `guardrail_check()`，将 `stage1_ready`（布尔）与 `stage1_guard_error` 写入预览帧、SSE `story_stream` 及接口返回，未过检时阻止前端「先幕后结」揭幕与 `settling` 语音预热。
-  - 流式到达触发 `_trigger_tts_prewarm(..., stage=stage)`：默认免费档 `voice_tier: "free"` 保持 100% 原样（`streaming` 与过检 `settling` 预热前 3 句），切换付费档时自动启用保护门禁（客户端静音跳过、跳过 `streaming` 待过检 `settling` 再预热且限前 2 句），并同构附带 `context_hint`（相邻同角色动作兜底）、`voice_script`（若存在）与张力 `expressive_boost`。
+  - 流式到达触发 `_trigger_tts_prewarm(..., stage=stage)`：默认免费档 `voice_tier: "free"` 保持 100% 原样（`streaming` 与过检 `settling` 预热前 3 句），切换付费档时自动启用保护门禁（客户端静音跳过、跳过 `streaming` 待过检 `settling` 再预热且限前 2 句），并同构附带 `context_hint`（相邻同角色动作兜底）、`voice_script`（若存在）与校验 `intimate.present_actors` 后的韵律参数，同时通过跨阶段行级去重键 `line:{dedup_prefix}:...` 防止 `settling` 已预热台词在 `committed` 落盘后二次外呼。
   - 预览帧数据仅存 `self._stream_preview` 内存字典，**绝不写入 `tasks.json` 或 `RoundStore`**；在 `new_game`、`claim`、租约超时、失败、取消或 `_finish()` 结束时立即 `_clear_preview()`。
 - **后台结算原地重试协议（[`result()`](../../story_service.py)）**：
   - 双阶段第 1、2 次提交携带 `allow_settlement_retry: true` 与 `dual_stage_version: 1`；服务端先经 `_sanitize_settlement_mechanical_noise()` 清洗无歧义机械噪声，再试运行 `ir.assemble()` 与 `ir.validate()`。
@@ -99,7 +99,7 @@
 | `PATCH` | `/api/voice_repo` | `update_voice_repo` | `{id, name?, note?}`（须 `X-Voice-Client: 1`） | 更新指定收藏音色的名称与备注（未找到返 `404`） |
 | `DELETE` | `/api/voice_repo` | `delete_voice_repo` | `?id=...`（须 `X-Voice-Client: 1`） | 删除指定收藏音色 |
 | `GET`/`POST` | `/api/tts` | `tts_api` | `text`(1–12000), `voice_script?`, `voice`, `speaker?`, `emotion?`, `tts_model?`, `context_hint?`, `speed_scale?`, `expressive_boost?`, `retake?`, `raw_params?`, `stream?` | 剥离 `【】*`；`drama-3` 物理丢弃 `subtext_hint` 与 `hiding:` 拼接，仅对无标/单薄单标启用 `context_hint` 安全英文声学白名单转译（多标/饱满标直通、纯物理动作不注入）及精简高动态参数载荷（省略无用 S2 参数、默认关 `quality-guard`），非 `drama-3` 执行 `[pause]→[break]`、XML 与反义词安全中文降级；`retake: true` 绕过并原子覆写内存/磁盘 LRU（返 `X-TTS-Retake: 1`）；Singleflight + 4 并发槽 |
-| `POST` | `/api/tts/prefetch` | `tts_prefetch_api` | `{items: [{text, voice_script?, voice, speaker?, context_hint?, speed_scale?, expressive_boost?}]}`（须 `X-Voice-Client: 1`） | 批量向后预热接下来 3 句台词（与 `/api/tts` 共享同一 `_prepare_tts_job` 缓存键），闲置槽位并发 2，100ms 快速超时放弃 |
+| `POST` | `/api/tts/prefetch` | `tts_prefetch_api` | `{items: [{text, voice_script?, voice, speaker?, emotion?, context_hint?, speed_scale?, expressive_boost?, intimate_level?}]}`（须 `X-Voice-Client: 1`） | 批量向后预热接下来 3 句台词（与 `/api/tts` 共享同一 `_prepare_tts_job` 缓存键及付费/免费分区磁盘缓存），闲置槽位并发 2，先抢槽再入在途表（100ms 满槽静默放弃，不毒化实时播放） |
 
 ### 3.2 正式互动、档案室、确定性交易、任务、流式推送与 Worker 路由（`story_service.py`，42 个路由）
 
