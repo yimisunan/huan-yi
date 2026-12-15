@@ -8526,23 +8526,29 @@
     return null;
   }
 
+  function makeSpeakingWave(extraClass = '') {
+    const wave = node('span', extraClass ? ('speaking-wave ' + extraClass) : 'speaking-wave');
+    wave.setAttribute('aria-hidden', 'true');
+    wave.append(node('i'), node('i'), node('i'));
+    return wave;
+  }
+
   function updateSpeakingUI() {
     document.body.classList.toggle('is-hero-speaking', Boolean(isSpeaking));
     duckAmbient(Boolean(isSpeaking));
     document.querySelectorAll('#messages .msg.is-speaking').forEach(el => {
       el.classList.remove('is-speaking');
-      el.querySelector('.speaking-wave')?.remove();
+      el.querySelector('.speaking-wave:not(.is-in-btn)')?.remove();
     });
     if (!isSpeaking || !speakingMessageId) return;
     const escaped = window.CSS && CSS.escape ? CSS.escape(speakingMessageId) : speakingMessageId.replace(/"/g, '\\"');
     const activeEl = $('messages')?.querySelector('.msg[data-message-id="' + escaped + '"]');
     if (!activeEl) return;
     activeEl.classList.add('is-speaking');
+    if (activeEl.querySelector('.msg-replay-btn > .speaking-wave.is-in-btn')) return;
     const heading = activeEl.querySelector('.message-heading') || activeEl.querySelector('.narration-mark');
     if (heading && !heading.querySelector('.speaking-wave')) {
-      const wave = node('span', 'speaking-wave');
-      wave.setAttribute('aria-hidden', 'true');
-      wave.append(node('i'), node('i'), node('i'));
+      const wave = makeSpeakingWave();
       const anchor = heading.querySelector(':scope > .msg-head-actions') || heading.querySelector(':scope > .msg-replay-btn');
       if (anchor) heading.insertBefore(wave, anchor);
       else heading.append(wave);
@@ -9637,7 +9643,7 @@
         replay.type = 'button';
         replay.setAttribute('aria-label', '重听本段旁白');
         replay.title = '重听旁白';
-        replay.append(icon('volume', 'chip-svg'));
+        replay.append(icon('volume', 'chip-svg'), makeSpeakingWave('is-in-btn'));
         replay.onclick = e => {
           e.stopPropagation();
           haptic(8);
@@ -9717,35 +9723,36 @@
         d3.title = 'Drama 3 导演声演';
         h.append(d3);
       }
+      const stateStrip = node('div', 'msg-state-strip');
       if (cStats && !opts.inHistory) {
         if (cStats.pregnant) {
-          h.append(node('span', 'micro-state-chip is-pregnant', '孕期敏感'));
+          stateStrip.append(node('span', 'micro-state-chip is-pregnant', '孕期敏感'));
         } else if (cStats.phys?.pregnancy_stage === 'latent') {
-          h.append(node('span', 'micro-state-chip is-latent', '早孕微兆'));
+          stateStrip.append(node('span', 'micro-state-chip is-latent', '早孕微兆'));
         } else if (cStats.phys?.cycle_phase === '危险期' && (cStats.desire >= 45 || cStats.hasFluidLock)) {
-          h.append(node('span', 'micro-state-chip is-danger', '危险期'));
+          stateStrip.append(node('span', 'micro-state-chip is-danger', '危险期'));
         }
         if (cStats.stamina <= 15) {
-          h.append(node('span', 'micro-state-chip is-alert', '生理断电'));
+          stateStrip.append(node('span', 'micro-state-chip is-alert', '生理断电'));
         } else if (cStats.hasFluidLock) {
-          h.append(node('span', 'micro-state-chip ' + (cStats.phys?.fluid_lock_suspended ? 'is-ease' : 'is-desire'), cStats.phys?.fluid_lock_suspended ? '体液锁定·缓' : '体液锁定'));
+          stateStrip.append(node('span', 'micro-state-chip ' + (cStats.phys?.fluid_lock_suspended ? 'is-ease' : 'is-desire'), cStats.phys?.fluid_lock_suspended ? '体液锁定·缓' : '体液锁定'));
         }
         if (cStats.orgasm >= 50) {
-          h.append(node('span', 'micro-state-chip is-climax', `高潮 ${cStats.orgasm}%`));
+          stateStrip.append(node('span', 'micro-state-chip is-climax', `高潮 ${cStats.orgasm}%`));
         }
         if (cStats.phys?.satiated) {
-          h.append(node('span', 'micro-state-chip is-ease', '绝顶饱足'));
+          stateStrip.append(node('span', 'micro-state-chip is-ease', '绝顶饱足'));
         } else if (cStats.phys?.masturbation_trace > 0) {
-          h.append(node('span', 'micro-state-chip is-tension', '自渎余韵'));
+          stateStrip.append(node('span', 'micro-state-chip is-tension', '自渎余韵'));
         } else if (cStats.phys?.unrelieved_streak >= 1 && cStats.stamina > 15) {
-          h.append(node('span', 'micro-state-chip is-desire', '欲求未平'));
+          stateStrip.append(node('span', 'micro-state-chip is-desire', '欲求未平'));
         }
         if (!cStats.phys?.satiated && cStats.mindCues.afterglow) {
-          h.append(node('span', 'micro-state-chip is-tension', '余韵未平'));
+          stateStrip.append(node('span', 'micro-state-chip is-tension', '余韵未平'));
         } else if (!cStats.phys?.satiated && cStats.mindCues.coyFluster) {
-          h.append(node('span', 'micro-state-chip is-confusion', '心绪失守'));
+          stateStrip.append(node('span', 'micro-state-chip is-confusion', '心绪失守'));
         } else if (!cStats.phys?.satiated && cStats.mindCues.eased) {
-          h.append(node('span', 'micro-state-chip is-ease', '戒备微松'));
+          stateStrip.append(node('span', 'micro-state-chip is-ease', '戒备微松'));
         }
       }
       if (opts.previewTag) h.append(node('span', 'stream-preview-tag', opts.previewTag));
@@ -9765,7 +9772,7 @@
           replay.type = 'button';
           replay.setAttribute('aria-label', isThought ? '重听本条心声' : '重听本句语音');
           replay.title = isThought ? '重听心声（免费 s2.1-pro-free）' : '重听语音';
-          replay.append(icon('volume', 'chip-svg'));
+          replay.append(icon('volume', 'chip-svg'), makeSpeakingWave('is-in-btn'));
           replay.onclick = e => {
             e.stopPropagation();
             haptic(8);
@@ -9819,6 +9826,7 @@
         if (actions.childElementCount > 0) h.append(actions);
       }
       el.append(h);
+      if (stateStrip.childElementCount > 0) el.append(stateStrip);
     }
 
     const textEl = node('div', 'text');
