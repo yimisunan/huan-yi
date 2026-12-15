@@ -2041,6 +2041,8 @@ def advance_npc_mind(
     engine=None,
     new_clock=None,
     slot_changed=False,
+    physiology_map=None,
+    body_acts=None,
 ):
     """Decay transient moods/impressions, maintain dark-box resentment/shift kind, and apply Stage 2 mind_updates."""
     if not isinstance(st_final, dict):
@@ -2174,8 +2176,20 @@ def advance_npc_mind(
             # Only add drop-based resentment when no explicit rejection tag already accounted for it
             if (not is_coy) and (not is_consensual) and (not has_explicit_reject) and dval <= -6:
                 res_gain += 8
+            h_phys_m = (physiology_map or {}).get(name) if isinstance(physiology_map, dict) else None
+            h_hormone_m = str((h_phys_m or {}).get('hormone_phase') or '') if isinstance(h_phys_m, dict) else ''
+            is_preg_m = bool(((st_final.get('panels') or {}).get(name) or {}).get('怀孕'))
+            h_acts_m = list((body_acts or {}).get(name) or ()) if isinstance(body_acts, dict) else []
+            # 温养休整期软引导：强推核心重度不锁死，仅增加 +6 隐性芥蒂提醒轻柔节奏
+            if (not is_preg_m) and h_hormone_m == '温养休整期' and (t_sh04 in s_tags) and ('core' in h_acts_m):
+                res_gain += 6
+            if res_gain > 0 and engine is not None and hasattr(engine, 'HEROINE_PHYS_PROFILE'):
+                coerc_mult = float((engine.HEROINE_PHYS_PROFILE.get(name) or {}).get('coercion_resentment_mult') or 1.0)
+                if coerc_mult > 1.0:
+                    res_gain = int(round(res_gain * coerc_mult))
             if t_aff02 not in a_tags:
-                res_gain = min(15, res_gain)
+                res_cap = 18 if (engine is not None and float((getattr(engine, 'HEROINE_PHYS_PROFILE', {}).get(name) or {}).get('coercion_resentment_mult') or 1.0) > 1.0) else 15
+                res_gain = min(res_cap, res_gain)
 
             # 4b. Resentment healing on sincere respectful interaction & time cooling
             res_heal = 0
@@ -2191,8 +2205,22 @@ def advance_npc_mind(
                     res_heal += 12
             if res_heal > 0:
                 h_skills_mind = set(((st_final.get('mechanics') or {}).get('host_skills') or []))
+                heal_mult = 1.0
                 if 'social_insight' in h_skills_mind:
-                    res_heal = int(round(res_heal * 1.5))
+                    heal_mult *= 1.5
+                has_med_buff = any(
+                    isinstance(b, dict) and str(b.get('domain') or '').strip().lower() == 'medical' and int(b.get('turns') or 0) > 0
+                    for b in (((st_final.get('buffs') or {}).get('actors') or {}).get(name) or ())
+                )
+                if has_med_buff:
+                    heal_mult *= 1.5
+                if pre_sta is not None and int(pre_sta) < 35 and action_category in ('A', 'B') and name in cast_set and not s_tags:
+                    heal_mult *= 1.5
+                if (not is_preg_m) and h_hormone_m == '温养休整期' and action_category in ('A', 'B') and name in cast_set and not s_tags:
+                    heal_mult *= 1.5
+                heal_mult = min(2.0, heal_mult)
+                if heal_mult > 1.0:
+                    res_heal = int(round(res_heal * heal_mult))
             slot['resentment'] = max(0, min(100, cur_res + res_gain - res_heal))
 
             # 4c. Affection trend & semantic shift classification (prevents coy_fluster from poisoning next turn as annoyance)
@@ -3394,63 +3422,6 @@ def reconcile_offstage_presence(engine, memory_path, new_clock, weekday, player_
     return moves
 
 
-def derive_micro_state_changes(engine, events, conditions, cast, before_memory):
-    """Deterministically derive momentary_ease / confusion_debt / residual_tension from settled action events."""
-    changes = {}
-    intensity = (conditions or {}).get('intensity', 'A')
-    shame_ev = (events or {}).get('shame_events') or {}
-    dep_ev = (events or {}).get('depravity_events') or {}
-    aff_ev = (events or {}).get('affection_events') or {}
-    ds_ev = (events or {}).get('ds_events') or {}
-    host_ev = (events or {}).get('host_events') or []
-
-    warm_aff_tags = {engine._event_tag(f'AFFECTION_0{i}') for i in (3, 4, 5, 6, 7)} | {
-        engine._event_tag('AFFECTION_10'),
-        engine._event_tag('AFFECTION_11'),
-    }
-    warm_host_tags = {engine._event_tag('HOST_05'), engine._event_tag('HOST_06'), engine._event_tag('HOST_08')}
-    heavy_shame_tags = {
-        engine._event_tag('SHAME_04'),
-        engine._event_tag('SHAME_05'),
-        engine._event_tag('SHAME_06'),
-        engine._event_tag('SHAME_07'),
-        engine._event_tag('SHAME_20'),
-    }
-    heavy_dep_tags = {engine._event_tag('DEPRAVITY_01'), engine._event_tag('DEPRAVITY_10')}
-    probe_shame_tags = {engine._event_tag('SHAME_01'), engine._event_tag('SHAME_02'), engine._event_tag('SHAME_19')}
-    climax_tags = {engine._event_tag('DS_17'), engine._event_tag('DS_18')}
-    cog_tear_tag = engine._event_tag('HOST_01')
-    coy_tag = engine._event_tag('AFFECTION_12')
-
-    has_warm_host = any(t in warm_host_tags for t in host_ev)
-    has_cog_tear = cog_tear_tag in host_ev
-
-    for name in cast:
-        if name not in PASSIVE_TARGETS:
-            continue
-        s_tags = shame_ev.get(name) or []
-        p_tags = dep_ev.get(name) or []
-        a_tags = aff_ev.get(name) or []
-        d_tags = ds_ev.get(name) or []
-        cur_shame = engine._read_attr_value(before_memory, name, '羞耻')
-        cur_shame = 100 if cur_shame is None else cur_shame
-        delta = {}
-        if (
-            intensity == 'C'
-            or any(t in heavy_shame_tags for t in s_tags)
-            or any(t in heavy_dep_tags for t in p_tags)
-            or any(t in climax_tags for t in d_tags)
-        ):
-            delta['residual_tension'] = True
-        if has_cog_tear or (coy_tag in a_tags) or (cur_shame > 75 and any(t in probe_shame_tags for t in s_tags)):
-            delta['confusion_debt'] = True
-        if intensity in ('A', 'B') and (has_warm_host or any(t in warm_aff_tags for t in a_tags)) and not delta.get('residual_tension'):
-            delta['momentary_ease'] = True
-        if delta:
-            changes[name] = delta
-    return changes
-
-
 def passive_level_info(level_int):
     idx = max(0, min(len(PASSIVE_LEVELS) - 1, int(level_int)))
     return PASSIVE_LEVELS[idx]
@@ -4348,13 +4319,6 @@ def panel_values(engine,text):
     return result
 
 
-_MICRO_NOTE_LABELS = {
-    'momentary_ease': '短暂缓和',
-    'confusion_debt': '局促与辩解余波',
-    'residual_tension': '高压余韵张力',
-}
-
-
 def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
     """Compare pre/post save_state for player-visible non-panel numeric deltas and auxiliary state notes.
 
@@ -4644,6 +4608,35 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
                 'level': 'info',
                 'text': f'🧊 体面面具：{hname} 重回体面场合强撑端庄反差（{npm} 轮）',
             })
+    for ac_hit in ((intimate_meta or {}).get('aftercare_triggered') or ()):
+        if isinstance(ac_hit, dict) and ac_hit.get('heroine'):
+            h_ac = ac_hit['heroine']
+            notes.append({
+                'kind': 'aftercare',
+                'level': 'positive',
+                'text': f'💞 绝顶余温安抚：{h_ac} 在催产素余韵中卸下防备，依恋与神思同步缓和',
+            })
+    for sh_peak in ((intimate_meta or {}).get('acute_shame_peaks') or ()):
+        if isinstance(sh_peak, str) and sh_peak:
+            notes.append({
+                'kind': 'acute_shame',
+                'level': 'info',
+                'text': f'🔥 羞耻反差潮涌：{sh_peak} 窘迫与燥热交织，身躯愈发敏感',
+            })
+    for tp_who in ((intimate_meta or {}).get('tipsy_mounted') or ()):
+        if isinstance(tp_who, str) and tp_who:
+            notes.append({
+                'kind': 'tipsy',
+                'level': 'info',
+                'text': f'🍷 微醺松防：{tp_who} 酒意渐起，理智克制悄悄放软半分',
+            })
+    for wd_who in ((intimate_meta or {}).get('withdrawal_triggered') or ()):
+        if isinstance(wd_who, str) and wd_who:
+            notes.append({
+                'kind': 'withdrawal',
+                'level': 'positive',
+                'text': f'🌙 撤离空虚回涌：{wd_who} 重逢时难掩先前被悬在半空的悸动与空虚',
+            })
 
     # 9. Bidirectional power balance (control: -100..+100)
     ctrl_b = ib.get('control') if isinstance(ib.get('control'), dict) else {}
@@ -4758,6 +4751,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
     gift_rejected_info=None
     gift_bonus_info=None
     gift_buff_triggered=[]
+    mounted_this_turn_buff_keys=set()
     op_handled_early=False
     if kind=='action':
         # 0. 纯 JSON Schema v3 道具 Buff 挂载：按 scope 精准路由至 host / zones / actors，彻底杜绝独处丢弃与错挂女主
@@ -4811,10 +4805,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
                         }
                         if scope == 'host':
                             engine.upsert_state_buff(st_op, 'host', '系统宿主', base_spec, clock=parsed['clock'])
+                            mounted_this_turn_buff_keys.add(('host', '系统宿主', pb['name']))
                             op_dirty = True
                         elif scope == 'zone':
                             z_spec = {**base_spec, 'location': player_loc_pre, 'sub_location': eff_sub_loc}
                             engine.upsert_state_buff(st_op, 'zone', player_loc_pre, z_spec, clock=parsed['clock'])
+                            mounted_this_turn_buff_keys.add(('zone', player_loc_pre, pb['name']))
                             op_dirty = True
                         else:
                             recipients = [op_target] if op_target in save_store.HEROINES else [c for c in present_actors if c in save_store.HEROINES]
@@ -4822,12 +4818,14 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                 imp_blob = f"{pb['name']} {pb['desc']} {item_blob}"
                                 for who in recipients:
                                     engine.upsert_state_buff(st_op, 'actor', who, base_spec, clock=parsed['clock'])
+                                    mounted_this_turn_buff_keys.add(('actor', who, pb['name']))
                                     _apply_live_impression_rewrite_if_needed(st_op, who, imp_blob, calc_notes_out=ev_calc_notes)
                                 op_dirty = True
                             else:
                                 # 独处使用不静默丢弃：降级挂载至宿主槽位
                                 h_spec = {**base_spec, 'decay_mode': 'global_turn'}
                                 engine.upsert_state_buff(st_op, 'host', '系统宿主', h_spec, clock=parsed['clock'])
+                                mounted_this_turn_buff_keys.add(('host', '系统宿主', pb['name']))
                                 op_dirty = True
                 elif not eff_str and isinstance(op_item, dict) and str(op_item.get('usage_mode') or '') == 'consumable_target':
                     item_blob = f"{op_item.get('name', '')} {op_item.get('desc', '')}"
@@ -4852,6 +4850,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                     },
                                     clock=parsed['clock'],
                                 )
+                                mounted_this_turn_buff_keys.add(('actor', who, '舒缓照料'))
                             op_dirty = True
             if op_dirty:
                 save_store.save_bundle(stage, st_op, ly_op)
@@ -4859,6 +4858,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
         action=runtime['action_index']+1
         st_lc_pre,ly_lc_pre,_=save_store.load_bundle(stage)
         pre_mem=memory_path.read_text(encoding='utf-8')
+        # live_interaction uses npc_mind + traces + buffs; micro_states stays {} for legacy _derive_lifecycle compat
         lifecycle_body={'current_round':action,'memory_deltas':{'round_conditions':value['conditions']},
                         'micro_state_changes':{},'counter_updates':{},'system_log':'',**copy.deepcopy(events)}
         derived,lifecycle,states,counts=rr._derive_lifecycle(engine,lifecycle_body,st_lc_pre,active_cast=present_actors)
@@ -4897,6 +4897,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
             calc_notes_out=ev_calc_notes,
         )
         # 1. 先结算常规事件（延迟任务结算，待 intel_used 与偏好赠礼数值生效后统一判任务完成）
+        elapsed_hours_pre = (
+            max(0, (minute(parsed['clock']) - minute(runtime['clock'])) // 60)
+            if runtime.get('clock') and parsed.get('clock')
+            else 0
+        )
+        allow_cool_pre = (not intimate_body_active) and (parsed['sleep']['kind'] != 'overnight')
         ev_meta=rr._engine_call(
             engine.apply_story_events,events,value['task'],runtime['memory_round'],
             business_leverage=use_leverage,current_day=parsed['clock']['day'],
@@ -4907,6 +4913,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
             effective_progress=bool((value.get('conditions') or {}).get('effective_progress')),
             action_index=action,
             climax_held_targets=parsed.get('climax_held_targets'),
+            elapsed_hours=elapsed_hours_pre,
+            allow_natural_cooling=allow_cool_pre,
         )
         if isinstance(ev_meta,dict) and isinstance(ev_meta.get('normalized_events'),dict):
             events=ev_meta['normalized_events']
@@ -5095,6 +5103,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                 },
                                 clock=parsed['clock'],
                             )
+                            mounted_this_turn_buff_keys.add(('actor', rec_name_op, parsed_gb['name']))
                             save_store.save_bundle(stage,st_gb,ly_gb)
                             gift_buff_triggered.append({
                                 'item_name':g_name or str(sub_op.get('item_id') or ''),
@@ -5277,6 +5286,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 location=player_loc_now,
                 sub_location=str(intl_vig.get('sub_location') or ''),
             )
+            vig_domain_bonuses = engine.collect_domain_buff_bonuses(st_vig_now, active_cast=active_cast)
             rr._engine_call(
                 engine.process_vigilance_system,
                 events['vigilance_events'],
@@ -5301,6 +5311,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     for hn in save_store.HEROINES
                 },
                 stealth_cover_buff=vig_stealth_flags['max_stealth_level'],
+                mental_focus_buff=bool(vig_domain_bonuses.get('mental_host')),
                 calc_notes_out=ev_calc_notes,
             )
         if kind=='action':
@@ -5350,7 +5361,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
         ins_map=st_ov['mechanics'].get('insomnia_applied') or {}
         unlocked_caps=st_ov['mechanics'].setdefault('depravity_unlocked_caps',{h:30 for h in save_store.HEROINES})
         m_trace=st_ov['mechanics'].setdefault('masturbation_trace',{h:0 for h in save_store.HEROINES})
-        # 1. 统一跨夜 Buff 衰减（体液锁定 -6，其余常规临时 host/zone/actor Buff 跨夜自然消退并记入 just_expired_buffs）
+        # 1. 统一跨夜 Buff 衰减（体液锁定 -6，其余常规临时 host/zone/actor Buff 跨夜自然消退并记入 just_expired_buffs；本轮睡前新挂道具 Buff 豁免首夜秒清）
         engine.tick_state_buffs(
             st_ov,
             shame_events=None,
@@ -5358,7 +5369,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
             new_clock=parsed['clock'],
             overnight=True,
             clear_prev_expired=(kind != 'action'),
+            preserve_overnight_keys=mounted_this_turn_buff_keys,
         )
+        ov_phys_map=engine.physiology_cycle_info(int((parsed.get('clock') or {}).get('day', 1) or 1)) if hasattr(engine, 'physiology_cycle_info') else {}
         ov_patch={'系统宿主':{'体力':host_sta_max_commit}}
         for hname in save_store.HEROINES:
             ov_patch[hname]={'高潮':0}
@@ -5396,8 +5409,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
             dep_coef=0.65 if cur_h_pas>=4 else 0.6
             shame_cap=min(35 if is_h_preg else 100,max(0,100-int(cur_h_dep*dep_coef)))
             if not ins_map.get(hname,False):
-                sta_gain=32 if secret_relief else 40
-                sta_cap=88 if is_h_preg else 100
+                h_ov_hormone=str(((ov_phys_map or {}).get(hname) or {}).get('hormone_phase') or '')
+                sta_gain=(32 if secret_relief else 40)+(5 if ((not is_h_preg) and h_ov_hormone=='卵泡清醒期') else 0)
+                sta_cap=88 if is_h_preg else (90 if h_ov_hormone=='温养休整期' else 100)
                 ov_patch[hname]['体力']=min(sta_cap,cur_h_sta+sta_gain) if cur_h_sta<sta_cap else cur_h_sta
                 if cur_h_dep<30 and not secret_relief and cur_h_des<15:
                     ov_patch[hname]['羞耻']=min(shame_cap,cur_h_shame+1)
@@ -5491,10 +5505,18 @@ def apply_staged(store,engine,stage,body,files,parsed):
             vigor_costs=res_cfg.get('vigor_costs'),
             body_acts=resolved_body_acts,
             charm_gained_this_turn=charm_gained_now,
-            physiology_map=engine.physiology_cycle_info((runtime.get('clock') or {}).get('day', 1)) if hasattr(engine, 'physiology_cycle_info') else None,
+            physiology_map=engine.physiology_cycle_info(int((parsed.get('clock') or runtime.get('clock') or {}).get('day', 1) or 1)) if hasattr(engine, 'physiology_cycle_info') else None,
             director_category=dir_roll_cat,
             calc_notes_out=ev_calc_notes,
         )
+        washed_now = intimate_meta.get('washed_heroines') if isinstance(intimate_meta, dict) else None
+        if washed_now and parsed['sleep']['kind'] != 'overnight':
+            engine.apply_wash_buff_decay(
+                st_final,
+                washed_now,
+                new_clock=parsed['clock'],
+                calc_notes_out=ev_calc_notes,
+            )
         if parsed['sleep']['kind']=='overnight' or moved_now:
             st_final.setdefault('mechanics',{})['charm_scene_used']=False
         elif charm_gained_now:
@@ -5601,6 +5623,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
             engine=engine,
             new_clock=parsed.get('clock'),
             slot_changed=slot_changed_mind,
+            physiology_map=engine.physiology_cycle_info(int((parsed.get('clock') or runtime.get('clock') or {}).get('day', 1) or 1)) if hasattr(engine, 'physiology_cycle_info') else None,
+            body_acts=resolved_body_acts if kind=='action' else None,
         )
         task_reanchor_note=heal_stale_task_if_needed(st_final,cur_round=runtime['memory_round'])
         if task_reanchor_note:

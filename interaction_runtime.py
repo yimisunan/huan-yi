@@ -735,19 +735,29 @@ def view(store, files=None):
     host_charm_val = int(((panels_dict.get('系统宿主') or {}).get('魅力', 70)) or 70)
     host_charm_tier = engine.charm_tier_info(host_charm_val)
     physiology = {}
+    ag_map_v = intl_snap.get('afterglow_window') if isinstance(intl_snap.get('afterglow_window'), dict) else {}
+    ac_map_v = intl_snap.get('acute_shame') if isinstance(intl_snap.get('acute_shame'), dict) else {}
     for hname in save_store.HEROINES:
         hpanel = panels_dict.get(hname) or {}
         is_preg = bool(hpanel.get('怀孕'))
         lat_until = int(latent_map.get(hname, 0) or 0)
         lat_left = max(0, lat_until - cur_day) if (not is_preg and lat_until > cur_day) else 0
-        c_phase = engine.determine_cycle_phase(hname, cur_day)
+        c_detail = engine.determine_cycle_detail(hname, cur_day) if hasattr(engine, 'determine_cycle_detail') else {'phase': engine.determine_cycle_phase(hname, cur_day), 'hormone_phase': '', 'short_tag': '', 'hint': ''}
+        c_phase = c_detail.get('phase') or engine.determine_cycle_phase(hname, cur_day)
         fl_turns = 0
         for bitem in (parsed_buffs.get(hname) or []):
             if isinstance(bitem, dict) and ('持续_体液锁定' in str(bitem.get('name', '')) or bitem.get('domain') == 'physiology'):
                 fl_turns = int(bitem.get('turns', 0) or 0)
                 break
+        ag_turns_v = max(0, int(((ag_map_v.get(hname) or {}).get('turns') or 0))) if isinstance(ag_map_v.get(hname), dict) else 0
+        ac_val_v = max(0, int(ac_map_v.get(hname, 0) or 0))
         physiology[hname] = {
             'cycle_phase': '孕期停经' if is_preg else c_phase,
+            'hormone_phase': '孕期停经' if is_preg else str(c_detail.get('hormone_phase') or ''),
+            'hormone_short_tag': '孕期' if is_preg else str(c_detail.get('short_tag') or ''),
+            'hormone_hint': '' if is_preg else str(c_detail.get('hint') or ''),
+            'afterglow_turns': ag_turns_v,
+            'acute_shame_active': bool(ac_val_v >= 45),
             'pregnancy_stage': 'confirmed' if is_preg else ('latent' if lat_left > 0 else 'none'),
             'latent_days_left': lat_left,
             'creampie_count': int(hpanel.get('内射', 0) or 0),

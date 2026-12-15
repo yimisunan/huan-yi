@@ -61,7 +61,7 @@ BUFF_DOMAIN_LABELS = {
     'mental': '心神',
 }
 BUFF_SCOPES = ('actor', 'host', 'zone')
-BUFF_DECAY_MODES = ('global_turn', 'presence_or_clock')
+BUFF_DECAY_MODES = ('global_turn', 'presence_or_clock', 'overnight_decay')
 BUFF_TIERS = ('L1', 'L2', 'L3')
 MAX_EXPIRED_BUFF_NOTICES = 16
 PROLOGUE_MARKER = '【系统隐藏标记：以上为新游戏序幕锚点，剧情从此刻正式开始计算】'
@@ -72,7 +72,8 @@ ACTORS = ('徐志北', '沈知韫', '苏婉青', '徐念薇', '徐承邺')
 PRESENCE_ORDER = ('沈知韫', '徐念薇', '苏婉青', '徐志北')
 PANEL_ORDER = ('系统宿主', '沈知韫', '徐念薇', '苏婉青')
 VIGILANCE_TARGETS = ('沈知韫', '苏婉青', '徐念薇', '徐志北')
-MICRO_STATES = ('momentary_ease', 'residual_tension', 'confusion_debt')
+MICRO_STATES = ('momentary_ease', 'residual_tension', 'confusion_debt')  # Legacy compat only (manual execute_injection / historical tests); live_interaction uses npc_mind + traces + buffs.
+_BUFF_WASHABLE_RE = re.compile(r'秘油|温流|精油|凝胶|药膏|涂抹|外敷|润肤|护手|冷萃|芦荟|退红')
 LEGACY_HOST_SKILL_MAP = {
     'biz_radar': 'biz_mastery',
     'biz_leverage_plus': 'biz_mastery',
@@ -865,6 +866,13 @@ def default_intimate():
         'just_equipped_wardrobe': [],
         'adrenaline_window': {name: {'turns': 0, 'source': ''} for name in HEROINES},
         'public_mask': {name: {'turns': 0, 'reason': ''} for name in HEROINES},
+        'acute_shame': {name: 0 for name in HEROINES},
+        'afterglow_window': {
+            name: {'turns': 0, 'orgasm_count': 0, 'fluid_relief_grace': False}
+            for name in HEROINES
+        },
+        'tipsy_turns': {name: 0 for name in HEROINES},
+        'withdrawal_tracker': {name: {'armed': False, 'turns': 0} for name in HEROINES},
         'control': dict(DEFAULT_HEROINE_CONTROL),
         'keepsakes': [],
         'next_keepsake_seq': 1,
@@ -937,6 +945,12 @@ def normalize_buff_entry(raw, *, scope='actor', fallback_id='BUFF-001'):
     src_item = str(raw.get('source_item_id') or '').strip()[:24]
     created_clk = _clean_clock_dict(raw.get('created_clock'))
     last_tick_clk = _clean_clock_dict(raw.get('last_tick_clock')) or created_clk
+    carry_minutes = max(0, min(44, _parse_int(raw.get('carry_minutes'), 0)))
+    raw_washable = raw.get('washable')
+    if isinstance(raw_washable, bool):
+        washable = raw_washable
+    else:
+        washable = bool(sc == 'actor' and domain != 'physiology' and _BUFF_WASHABLE_RE.search(f'{name} {effect}'))
     entry = {
         'id': bid,
         'name': name,
@@ -947,6 +961,10 @@ def normalize_buff_entry(raw, *, scope='actor', fallback_id='BUFF-001'):
         'source_item_id': src_item,
         'effect': effect,
     }
+    if carry_minutes > 0:
+        entry['carry_minutes'] = carry_minutes
+    if washable:
+        entry['washable'] = True
     if created_clk is not None:
         entry['created_clock'] = created_clk
     if last_tick_clk is not None:
@@ -2640,6 +2658,36 @@ def normalize_state(raw):
         pt = max(0, min(5, _parse_int(rp.get('turns'), 0)))
         preason = str(rp.get('reason') or '').strip()[:32] if pt > 0 else ''
         intl['public_mask'][name] = {'turns': pt, 'reason': preason}
+    raw_ac = raw_int.get('acute_shame') if isinstance(raw_int.get('acute_shame'), dict) else {}
+    intl['acute_shame'] = {
+        name: max(0, min(100, _parse_int(raw_ac.get(name), 0)))
+        for name in HEROINES
+    }
+    raw_ag = raw_int.get('afterglow_window') if isinstance(raw_int.get('afterglow_window'), dict) else {}
+    intl['afterglow_window'] = {}
+    for name in HEROINES:
+        rag = raw_ag.get(name) if isinstance(raw_ag.get(name), dict) else {}
+        agt = max(0, min(2, _parse_int(rag.get('turns'), 0)))
+        ag_cnt = max(0, min(10, _parse_int(rag.get('orgasm_count'), 0))) if agt > 0 else 0
+        intl['afterglow_window'][name] = {
+            'turns': agt,
+            'orgasm_count': ag_cnt,
+            'fluid_relief_grace': bool(rag.get('fluid_relief_grace', False)) if agt > 0 else False,
+        }
+    raw_tipsy = raw_int.get('tipsy_turns') if isinstance(raw_int.get('tipsy_turns'), dict) else {}
+    intl['tipsy_turns'] = {
+        name: max(0, min(3, _parse_int(raw_tipsy.get(name), 0)))
+        for name in HEROINES
+    }
+    raw_wd_tr = raw_int.get('withdrawal_tracker') if isinstance(raw_int.get('withdrawal_tracker'), dict) else {}
+    intl['withdrawal_tracker'] = {}
+    for name in HEROINES:
+        rw = raw_wd_tr.get(name) if isinstance(raw_wd_tr.get(name), dict) else {}
+        wt = max(0, min(2, _parse_int(rw.get('turns'), 0)))
+        intl['withdrawal_tracker'][name] = {
+            'armed': bool(rw.get('armed', False)) if wt == 0 else False,
+            'turns': wt,
+        }
     raw_ctrl = raw_int.get('control') if isinstance(raw_int.get('control'), dict) else {}
     intl['control'] = {
         name: max(-100, min(100, _parse_int(raw_ctrl.get(name), DEFAULT_HEROINE_CONTROL[name])))

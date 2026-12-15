@@ -3234,8 +3234,12 @@
       tagsRow.append(node('span', 'gaze-vital-chip is-pregnant', '已确诊怀孕'));
     } else if (st.phys?.pregnancy_stage === 'latent') {
       tagsRow.append(node('span', 'gaze-vital-chip is-latent', '早孕微兆'));
-    } else if (st.phys?.cycle_phase === '危险期') {
-      tagsRow.append(node('span', 'gaze-vital-chip is-danger', '危险期'));
+    } else if (st.phys?.hormone_phase === '排卵高欲期' || st.phys?.cycle_phase === '危险期') {
+      tagsRow.append(node('span', 'gaze-vital-chip is-danger', st.phys?.hormone_short_tag || '排卵高敏'));
+    } else if (st.phys?.hormone_phase === '温养休整期') {
+      tagsRow.append(node('span', 'gaze-vital-chip is-ease', st.phys?.hormone_short_tag || '温养微倦'));
+    } else if (st.phys?.hormone_phase === '黄体敏倦期') {
+      tagsRow.append(node('span', 'gaze-vital-chip is-tension', st.phys?.hormone_short_tag || '黄体细腻'));
     }
     if (st.depravity > 0) {
       tagsRow.append(node('span', 'gaze-vital-chip is-depravity', `堕落 ${st.depravity}`));
@@ -3259,7 +3263,7 @@
     } else if (st.phys?.unrelieved_streak >= 1) {
       tagsRow.append(node('span', 'gaze-vital-chip is-desire', '欲求未平'));
     }
-    if (st.mindCues.afterglow) {
+    if (st.mindCues.afterglow || Number(st.phys?.afterglow_turns || 0) > 0) {
       tagsRow.append(node('span', 'gaze-vital-chip is-tension', '余韵未平'));
     } else if (st.mindCues.coyFluster) {
       tagsRow.append(node('span', 'gaze-vital-chip is-confusion', '心绪失守'));
@@ -5397,7 +5401,42 @@
       }
     }
 
-    return out;
+    // 冰山水上收敛：单女主常驻主舞台 HUD 徽章上限 <= 3 枚（按核心体液锁定/法则 > 显性余韵 > 湿润/着装/留痕排序），不暴露水下暗推态
+    const MAX_HERO_STAGE_CHIPS = 3;
+    const heroCounts = Object.create(null);
+    const chipPriority = it => {
+      const id = String(it?.id || '');
+      if (it?.tier === 'core' || id.includes('体液锁定') || id.startsWith('passive:')) return 1;
+      if (id.startsWith('buff:')) return 2;
+      if (id.startsWith('micro:')) return 3;
+      if (id.startsWith('wet:')) return 4;
+      if (id.startsWith('attire:')) return 5;
+      return 6;
+    };
+    const speakerBuckets = Object.create(null);
+    for (const it of out) {
+      if (it && it.speaker && PEOPLE.includes(it.speaker)) {
+        (speakerBuckets[it.speaker] ||= []).push(it);
+      }
+    }
+    const allowedSpeakerIds = new Set();
+    for (const spk of Object.keys(speakerBuckets)) {
+      const ranked = speakerBuckets[spk].slice().sort((a, b) => chipPriority(a) - chipPriority(b));
+      for (const kept of ranked.slice(0, MAX_HERO_STAGE_CHIPS)) {
+        allowedSpeakerIds.add(kept.id);
+      }
+    }
+    const trimmed = [];
+    for (const it of out) {
+      if (it && it.speaker && PEOPLE.includes(it.speaker)) {
+        if (!allowedSpeakerIds.has(it.id)) continue;
+        const c = heroCounts[it.speaker] || 0;
+        if (c >= MAX_HERO_STAGE_CHIPS) continue;
+        heroCounts[it.speaker] = c + 1;
+      }
+      trimmed.push(it);
+    }
+    return trimmed;
   }
 
   function spawnSensoryStamps(s) {
@@ -11019,10 +11058,10 @@
     char: {
       '好感': {
         title: '好感度',
-        subtitle: '信任、偏爱与越界试探时的心理缓冲垫',
-        effect: '决定她对你的亲近意愿与容错空间：好感 > 60 且羞耻已松动时，轻中度越界会转为自我合理化而不再掉分；但若高羞耻（≥90）且低堕落（<10）且被动不足 Lv.4，防线完好状态下亲情好感不会触发零掉分闭环。',
-        gain: '日常安抚（<60 +2 / ≥60 +1）、自然社交回馈（<80 +1）、深度交心共振（<85 +3 / ≥85 +2）、危机并肩破局（+4）、贴心赠礼与深层心理掌控均可稳步提升。',
-        loss: '防线尚高时强行越界、遭抗拒硬闯或粗暴冒犯会明显掉分；高魅力、感官 Buff、被动 Lv.2、把柄与商业杠杆均可减伤，轻度越界充分铺垫可免罚归 0，中/深/重度总减免封顶 75% 且保底至少 -1。',
+        subtitle: '信任、偏爱与越界时的心理缓冲垫',
+        effect: '好感越高，她越愿为你破例与自我合理化；但若羞耻防线仍完好（≥90 且低堕落），单靠亲情好感不会免除硬闯反感。',
+        gain: '耐心安抚、深度交心、危机关头并肩、贴心赠礼，以及在她疲惫、温养休整或绝顶余温里温柔照料，都能显著拉升好感。',
+        loss: '高防线时强推或冒犯会明显掉分；高魅力、感官铺垫、被动 Lv.2 与商业杠杆均可有效减缓冲击。',
         live: ctx => {
           const notes = ['当前 ' + ctx.aff + ' / 100'];
           if (ctx.name === '苏婉青') {
@@ -11037,10 +11076,10 @@
       },
       '羞耻': {
         title: '羞耻防线',
-        subtitle: '矜持、伦理束缚与心理底线（越低越失守）',
-        effect: '羞耻越高，对亲密越界的抵触越重；走低后逐步松开距离与言辞底线，且低于 55（好感 >70）开始微渗欲望、低于 40（好感 >75）明显自动渗漏欲望。上限受当前堕落即时动态压制（100 − 堕落×0.6，Lv.4 为 ×0.65），确诊怀孕后永久锁顶 ≤ 35。',
-        gain: '骤然清醒回神时的耻感反弹（+15），以及早中期低堕落（<30）安稳跨夜的小幅回稳（+1），均不会突破当前羞耻上限。',
-        loss: '明确暧昧试探或香艳失态破冰（羞耻 >70 时 -1，单角色须间隔 1 轮且纯礼仪照料不触发）、近身越界与亲密加深（-2～-6，偷情遮蔽态、堕落 >60、同场撞破暗流会放大；高羞耻 >70 常规 C 降羞软顶 -7，中低羞耻软顶 -10）、撞破私密自渎（-6）、命中招牌部位及临界释放都会持续削弱；连续机械重复同烈度会触发同质化递减（第2轮×0.7、第3轮+×0.4且保底-1）。',
+        subtitle: '矜持底线与道德束缚（越低越松动）',
+        effect: '羞耻走低会逐步卸下她的言辞与距离防线，低于 55 且高好感时身体会不自觉渗出欲意；天花板受堕落永久压制，确诊怀孕后锁顶 ≤ 35。',
+        gain: '骤然清醒回神会触发耻感反弹；低堕落阶段安稳跨夜也会微幅回稳。',
+        loss: '暧昧试探破冰、亲密推进、偷情潜行压迫、撞破私密自渎与命中招牌敏感带都会瓦解防线；即便后期长期羞耻很低，公开/遮蔽反差仍会激发短效瞬时羞耻灼热。',
         live: ctx => {
           const cap = ctx.shameCap;
           return '当前 ' + ctx.shame + ' · 当前天花板 ' + cap + (ctx.isPreg ? '（孕期永久锁顶 ≤35）' : ('（受堕落 ' + ctx.dep + ' 压制）'));
@@ -11049,15 +11088,15 @@
       '欲望': {
         title: '情欲燥热',
         subtitle: '感官沉溺与理智融化的即时火候',
-        effect: '直接放大高潮累积倍率并动摇羞耻防线；常规刺激最多推至 80，须凭主角魅力压迫（魅力 ≥ 75 门限 60、常规 70、<68 升至 75）或心理羞辱冲破 100 临界。',
-        gain: '视 / 嗅 / 听多通道感官撩拨（单轮协同至多 +5）、亲密态直接肢体刺激（+10；非亲密态轻度暧昧触碰自动降档为 +4，纯礼仪照料或意外擦碰不涨）、隔墙遮蔽偷情紧张感（+2）、感官类 Buff 协同、命中招牌部位（+3），以及中段渗漏（羞耻 <55 + 好感 >70，+2）与低羞高好感自动渗漏（羞耻 <40 + 好感 >75，+3）。',
-        loss: '切换场景自然回落（-15）、绝顶清算回落至 35、暗中自渎回落至 40；若挂有「持续_体液锁定」则按浓烈 / 温热 / 余温三阶强制保底（85 / 72 / 58，累计内射 ≥3 次末段升至 62）。',
+        effect: '直接放大高潮推进并软化羞耻防线；常规刺激在 80 附近进入平台期，高湿润/招牌敏感/强反差可平滑推升，魅力压迫或心理羞辱可直接破百。',
+        gain: '多通道感官撩拨、肢体亲密、偷情潜行紧张感、感官 Buff、命中招牌敏感带，以及高欲克制撤离后重逢的反噬空虚都会推高欲火。',
+        loss: '非亲密平缓互动与跨小时会自然降温；切换场景、绝顶清算、暗中自渎与洗漱清洗均会明显回落（体液锁定期保留三阶锁底）。',
         live: ctx => {
           const tags = ['当前 ' + ctx.des + ' / 100'];
           if (ctx.hasFluidLock) tags.push('体液锁定保底生效中');
-          else if (ctx.des >= 80) tags.push('已抵 80 临界，需魅力压迫或心理羞辱破百');
+          else if (ctx.des >= 80) tags.push('已抵 80 临界，可凭高湿润/反差推进或魅力压迫破百');
           if (ctx.shame < 40 && ctx.aff > 75) tags.push('已触发低羞高好感自动渗漏（+3/段）');
-          else if (ctx.shame < 55 && ctx.aff > 70) tags.push('已触发暗流微渗（+1/段）');
+          else if (ctx.shame < 55 && ctx.aff > 70) tags.push('已触发暗流微渗（+2/段）');
           return tags.join(' · ');
         }
       },
@@ -11075,23 +11114,24 @@
       },
       '体力': {
         title: '对方体力',
-        subtitle: '精力余量与生理断电红线',
-        effect: '衡量对方当前的承压与抗拒气力；跌至 ≤ 15 时会触发「生理断电」软倒余韵，无力再维持强硬防备。',
-        gain: '白日小憩恢复 +15（每人每日限 1 次）；虚脱期（体力 ≤25）选择温和日常照料可缓气回补 +5（至 30）；安稳整夜入睡恢复 +40（夜间自渎为 +32；确诊怀孕后整夜体力上限为 88）。',
-        loss: '焦虑紧绷（-2）、日常劳作（-5）、剧烈抗拒（-15，被动达 Lv.3 时放大至 ×1.25）、在场高欲空耗（-5）、暗中自渎（-8）与绝顶痉挛（-15）均会消耗。',
+        subtitle: '精力余量、疲惫卸甲与软倒红线',
+        effect: '低于 35 会进入隐性疲惫卸甲，此时防线发软、温柔照料收益更高；跌至 ≤ 15 触发软倒断电，应转入安抚、抱歇或休整。',
+        gain: '白日小憩、虚脱期温柔照料与安稳整夜入睡均可回补（卵泡清醒期回血更充沛，温养休整期与孕期上限略低）。',
+        loss: '劳作紧绷、剧烈抗拒、持续亲密与连潮绝顶会阶梯消耗体能。',
         live: ctx => {
           const tags = ['当前 ' + ctx.stamina + ' / 100'];
           if (ctx.stamina <= 15) tags.push('已触发低体力软倒红线（≤15），温和日常照料可缓气回体');
+          else if (ctx.stamina < 35) tags.push('精力偏倦，此刻温柔照料更易撬开心防');
           if (ctx.passiveLv >= 3) tags.push('被动 Lv.3 生效：剧烈抗拒耗体 ×1.25');
           return tags.join(' · ');
         }
       },
       '高潮': {
         title: '高潮累积',
-        subtitle: '濒临失控的感官峰谷进度',
-        effect: '蓄满 100 即触发绝顶清算：瞬间清空高潮、扣除对方 15 点体力、欲望回落至 35（受锁底保护），大幅击穿羞耻防线；若与主角同拍释放则达成同频绝顶（每场首次奖主角 +1 魅力）。',
-        gain: '亲密刺激按轻 / 中 / 重度基础推进 +15 / +30 / +50，并受欲望、堕落、身体部位开发阶梯、主角控欲边缘（+10%/+15%）、高阶魅力与累计内射惯性（≥3 次 +5%）多重调制（总倍率区间 0.45×～1.50×；主角耐力 <15 时 -15%）。',
-        loss: '停止推进并切换场景时回落 -30；安稳睡眠或跨夜后残余高潮归零。'
+        subtitle: '濒临失控的感官峰谷与连潮余韵',
+        effect: '蓄满 100 触发绝顶清算并开启 2 轮催产素余温窗：此刻温柔拥抚可加深依恋、平复芥蒂，顺势继续挑逗则会从余波基线直滑连潮（体力阶梯消耗，与主角同拍首潮奖 +1 魅力）。',
+        gain: '亲密刺激结合欲望、堕落、部位开发、主角控欲与瞬时羞耻反差共同加速推进。',
+        loss: '非亲密平缓互动与切换场景会自然回落，整夜入睡清零。'
       },
       '内射': {
         title: '深层内释次数',
@@ -11110,9 +11150,9 @@
       '生理湿润': {
         title: '生理湿润度',
         subtitle: '身体随情动与刺激自然流露的真实反应',
-        effect: '分四阶演进：0–19 干爽平静、20–49 微微濡湿、50–79 明显泛水、80–100 泛滥湿透。达 ≥70 自动浸湿贴身衣物（attire=wet），达 ≥75 留存短效湿润水痕；高羞耻却已泛水时触发强生理反差，并为主角临界额外提供 +3 / +6 顺滑加速。',
-        gain: '亲密在场、肢体/深处刺激、高阶官能 Buff 与高潮均会推进，危险期/排卵期（×1.25）与 Lv.3 心防瓦解（×1.20）额外加速。',
-        loss: '脱离亲密且无持续刺激后自然消退（体液锁定期保留底线 20），整夜安睡归零。'
+        effect: '从微微濡湿演进到明显泛水与泛滥湿透；高湿润会自然浸湿贴身衣物并形成强烈身心反差，同时帮欲望平滑穿透 80 平台期。',
+        gain: '亲密在场、核心/敏感处刺激、排卵高敏期与 Lv.3 心防瓦解均会明显加速泛水。',
+        loss: '脱离亲密、整理更衣或洗漱清洁后自然回落，整夜安睡归零（体液锁定期留有微温底线）。'
       },
       '孕育状态': {
         title: '早孕潜伏期',
@@ -11144,9 +11184,9 @@
       },
       '生理周期': {
         title: '生理周期',
-        subtitle: '十日一轮的自然节律相位',
-        effect: '直接修正深层内释时的受孕检定倍率：安全期降为 0.25×（保底 2%），常规期为 1×，危险期翻倍至 2×（且危险期亲密湿润增速 ×1.25，配合高堕落或绝顶极易受孕）。',
-        gain: '随游戏日历按每位女主各自固定相位自然推进（每 10 天一轮）。',
+        subtitle: '十日四相自然内分泌节律',
+        effect: '温养休整（安全期，宜热饮安抚与非核心轻抚，温柔照料收益更高）→ 卵泡清醒（常规期，精力充沛）→ 排卵高敏（危险期，易泛水动情且受孕率翻倍）→ 黄体细腻（常规期，胸口更敏软渴望贴身温存）。',
+        gain: '随游戏日历按每位女主各自固定相位自然轮转（每 10 天一轮）。',
         loss: '自然周期循环，不受单次互动直接改写。'
       },
       '欲求积压': {
@@ -12060,7 +12100,10 @@
       }
       if (phys) {
         if (phys.cycle_phase) {
-          chips.append(mkStatusChip('生理周期', '生理周期', phys.cycle_phase));
+          const cycVal = (phys.cycle_phase === '孕期停经' || !phys.hormone_short_tag || phys.hormone_short_tag === '平稳')
+            ? phys.cycle_phase
+            : (phys.cycle_phase + '·' + phys.hormone_short_tag);
+          chips.append(mkStatusChip('生理周期', '生理周期', cycVal));
         }
         if (phys.pregnancy_stage === 'latent') {
           const daysTxt = Number.isFinite(Number(phys.latent_days_left)) ? ('（剩' + phys.latent_days_left + '天显影）') : '';

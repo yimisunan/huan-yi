@@ -476,21 +476,21 @@ _SETTLE_DUAL_DEDUP_SECTIONS_RE = re.compile(
 _SETTLE_DIRECTOR_PROSE_RE = re.compile(r'\n*正式互动（live_interaction）同时启用后端活体世界导演 2\.0[^\n]*')
 _SETTLE_BACKEND_MATH_RES = (
     # Pure Python arithmetic in sys.ds (preserve 场景切换_欲望回落 clause after the semicolon!)
-    re.compile(r'高潮累积受欲望、堕落、宿主魅力[^；。]*；'),
-    re.compile(r'，后端按生成表清空高潮、欲望回落至35（体液锁定期间按剩余时效三段锁底）、扣除NPC体力15并激活余韵微状态\(residual_tension\)及身体余韵痕迹（极敏余韵/腿软潮红）'),
-    re.compile(r'：清空高潮至0、欲望回落至40（受体液锁定锁底约束）、扣除体力8、重置空耗计数并留下自渎余韵\(masturbation_trace\)'),
-    re.compile(r'（若跨夜入睡时[^）]*上限88）'),
-    re.compile(r'；纯A级平和照料回合若目标体力≤25且无消耗标签，后端自动轻缓回神\+5（至多回至30）'),
-    re.compile(r'，失眠由后端按 save_state\.json 的 mechanics\.insomnia_applied 防同夜叠加'),
-    re.compile(r'由后端按 mechanics\.nap_last_day 强拦单日最多1次，'),
+    re.compile(r'高潮(?:累积)?受欲望、堕落[^；。]*；'),
+    re.compile(r'，清空高潮、欲望落至35[^。]*余韵痕迹'),
+    re.compile(r'：清高潮、欲落40[^。]*自渎余韵'),
+    re.compile(r'（跨夜高欲≥75[^）]*回体\+5）'),
+    re.compile(r'；纯A平和照料对体力≤25无消耗目标自动回神\+5（至30）'),
+    re.compile(r'，失眠防同夜叠加'),
+    re.compile(r'（单日限1次，恢复_小憩）'),
     re.compile(r'\n*※AI叙事须符合已解锁等级，禁止未解锁却写出高等级效果。※'),
     # Pure Python persistence notes in sys.affection / sys.depravity (preserving all AI trigger rules 100%)
     re.compile(r'（其中深度操控首次/重复由后端据[^）]*）'),
     re.compile(r'（即使好感暂未破 85，后续回合仍保持已解锁）'),
     re.compile(r'（持久化保存于 mechanics\.depravity_unlocked_caps）'),
-    # Pure Python RNG math in sys.pregnancy (preserve 外射仅计羞耻-3与余韵微状态，不进受孕暗骰!)
-    re.compile(r'安全期×0\.25[^；)]*；'),
-    re.compile(r'，并自动挂载24回合【持续_体液锁定】BUFF（[^）]*）'),
+    # Pure Python RNG math in sys.pregnancy (preserve 外射仅计羞耻-3与余韵，不进受孕!)
+    re.compile(r'（温养休整[^）]*）与状态（[^）]*）'),
+    re.compile(r'内射同步按 sys\.shame 计分并自动挂24回合【持续_体液锁定】（[^）]*）。'),
     re.compile(r'\(determine_cycle_phase / process_pregnancy_rng\)'),
     # Backend counter persistence implementation details in sys.breakout (preserving all 4 breakout & effective_progress rules)
     re.compile(r'并在 breakout_triggered 非空时真实落盘冷却计数[^。]*。'),
@@ -500,10 +500,10 @@ _SETTLE_DUAL_DEDUP_INLINE_RES = (
     re.compile(r'；奖励见生成表。'),
     re.compile(r'三轨按主100%\+次50%协同，连续守护5回合与商业嗅觉\(封顶\+20\)独立入账；有效推进享确定性保底，空转无保底；魅力单回净涨封顶\+1。'),
     re.compile(r'人物表现遵循对应char\.\*当前设定，不改变本条行为分类与事件判定。反应类型定义见 narrative\.pace【NPC反应四类定义】。'),
-    re.compile(r'生理性断电监控与硬锁：体力\s*≤\s*15\s*时目标进入断电余韵期[^。]*。'),
+    re.compile(r'(?:生理性)?断电(?:监控与硬)?锁：体力\s*≤\s*15\s*时[^。]*。'),
     re.compile(r'\((?:<60:\+2,≥60:\+1|<80:\+1|<85:\+3,≥85:\+2|\+4|-5|-2)\)'),
     re.compile(r'；内射类标签由后端在 sys\.shame 常规计分\(内射_常规-4、内射_首次核爆-10\)'),
-    re.compile(r'并同步扣除30点羞耻、将孕期羞耻上限永久锁死在≤35（或已处于潜伏期/已受孕时命中【确诊怀孕】标签即时确诊并扣除30点羞耻、锁上限≤35）'),
+    re.compile(r'即转为怀孕=True、羞耻-30且永久锁顶≤35'),
     re.compile(r'消耗/恢复按下方生成表。'),
     re.compile(r'；纯日常/礼仪照料/正当护理/发夹勾挂等意外接触带来的普通社交微窘\(耳红/别扭\)零羞耻、禁打心理破冰与C烈度（看意图与语境，非接触部位）'),
 )
@@ -1924,8 +1924,22 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         adr_src = str((adr_slot or {}).get('source') or '')
         pm_slot = (intl.get('public_mask') or {}).get(name) if isinstance(intl.get('public_mask'), dict) else {}
         pm_turns = int((pm_slot or {}).get('turns') or 0)
+        ac_sh_val = max(0, min(100, int(((intl.get('acute_shame') or {}).get(name) or 0))))
+        ag_slot = (intl.get('afterglow_window') or {}).get(name) if isinstance(intl.get('afterglow_window'), dict) else {}
+        ag_turns_sc = max(0, int((ag_slot or {}).get('turns') or 0))
+        tipsy_t_sc = max(0, int(((intl.get('tipsy_turns') or {}).get(name) or 0)))
+        wd_slot_sc = (intl.get('withdrawal_tracker') or {}).get(name) if isinstance(intl.get('withdrawal_tracker'), dict) else {}
+        wd_turns_sc = max(0, int((wd_slot_sc or {}).get('turns') or 0))
         ctrl_map_sc = intl.get('control') if isinstance(intl.get('control'), dict) else {}
         ctrl_val = int(ctrl_map_sc.get(name, save_store.DEFAULT_HEROINE_CONTROL.get(name, -30)))
+        phys_pre_sc = ((state or {}).get('physiology') or {}).get(name) or {}
+        is_preg_sc = bool(stats.get('怀孕') == 'True' or phys_pre_sc.get('pregnancy_stage') == 'confirmed')
+        cur_day_sc = int(((((state or {}).get('progression') or {}).get('runtime') or {}).get('clock') or {}).get('day') or 1)
+        h_phase_sc = ''
+        if not is_preg_sc:
+            h_phase_sc = str(phys_pre_sc.get('hormone_phase') or '')
+            if not h_phase_sc and hasattr(ic, 'determine_cycle_detail'):
+                h_phase_sc = str(ic.determine_cycle_detail(name, cur_day_sc).get('hormone_phase') or '')
         tension_prof = {}
         if not remote:
             has_sens_sc = ic._sensual_buff_level(char_buffs, aroma_active=passive_aura_lv_map.get(name, 0)) >= 1
@@ -1936,12 +1950,17 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 cur_des=desire,
                 cur_dep=dep,
                 cur_passive=lv_num,
+                cur_sta=npc_st,
                 privacy=priv_now,
                 has_buff=has_sens_sc,
                 resentment=resentment,
                 public_mask_active=(pm_turns > 0),
                 adrenaline_active=(adr_turns > 0),
                 control=ctrl_val,
+                acute_shame=ac_sh_val,
+                tipsy_active=(tipsy_t_sc > 0),
+                withdrawal_active=(wd_turns_sc > 0),
+                hormone_phase=h_phase_sc,
             )
             tension_dir = _heroine_tension_directive(
                 name, tension_prof, shift_kind,
@@ -1955,6 +1974,16 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if adr_turns > 0:
                 src_lbl = save_store.ADRENALINE_SOURCE_LABELS.get(adr_src, '高压余波')
                 core_parts.append(f'【激发转移余波】刚经历{src_lbl}心跳与呼吸未平，此刻密闭独处或近距贴近极易将紧张错位放大为灼热悸动')
+            if ac_sh_val >= 45:
+                core_parts.append('【瞬时羞耻潮】此刻处境戳中强烈羞窘反差，耳根颈侧烧透绷紧，越觉难堪身体反倒越发敏感发烫')
+            if ag_turns_sc > 0:
+                core_parts.append('【绝顶余温·极敏期】催产素余韵未散：温柔拥抚最易令其彻底卸防依恋，若顺势继续触碰则会一触即溃滑入连潮')
+            if tipsy_t_sc > 0:
+                core_parts.append('【微醺松防】酒意令目光微漾、理智阀门松动半拍，言语试探更易吐露真话与暗藏软意')
+            if 15 < npc_st < 35:
+                core_parts.append('【疲惫卸甲】精气耗损令克制防线发软，此刻细致照料或轻柔贴近格外容易撬开心防')
+            if wd_turns_sc > 0:
+                core_parts.append('【撤离空虚回涌】先前被你悬在半空后骤然撤离的空虚感此刻反噬上头，她更易克制不住主动靠近试探或松口求索')
             if pm_turns > 0 and priv_now != 'locked_private':
                 core_parts.append('【事后体面面具】方才/昨夜亲密失守后重回体面场合，她刻意端得比平时更冷淡规矩、回避直视，越装若无其事越易被暗喻或轻触戳破心虚')
 
@@ -2213,13 +2242,14 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             flags.append('已确诊怀孕(孕期易倦、体态敏感与伦理身份反差并存)')
         elif phys.get('pregnancy_stage') == 'latent':
             flags.append('早孕潜伏微兆(尚在2日观察期未确诊，偶现嗜睡/晨起微恶心/小腹微胀，未正式验孕前禁直断已怀孕)')
-        elif intl.get('scene_active') or desire >= 45 or shame <= 75 or dep >= 15:
-            c_phase = phys.get('cycle_phase')
-            if not c_phase:
-                cur_day = int(((((state or {}).get('progression') or {}).get('runtime') or {}).get('clock') or {}).get('day') or 1)
-                c_phase = ic.determine_cycle_phase(name, cur_day)
-            if c_phase == '危险期':
-                flags.append('生理周期正值敏感危险期')
+        else:
+            c_phase = phys.get('cycle_phase') or ic.determine_cycle_phase(name, cur_day_sc)
+            if h_phase_sc == '温养休整期':
+                flags.append('自然体态线索：这日小腹微凉喜暖、精神略带温倦，格外受用热饮轻抚与温柔体贴（禁写医疗术语，非核心亲密照常自然过渡）')
+            elif h_phase_sc == '排卵高欲期' or (c_phase == '危险期' and (intl.get('scene_active') or desire >= 35 or shame <= 80)):
+                flags.append('自然体态线索：生理周期正值敏感高欲期，身子易热泛潮、呼吸比平时更轻软易动情')
+            elif h_phase_sc == '黄体敏倦期' and (intl.get('scene_active') or desire >= 30 or aff >= 60):
+                flags.append('自然体态线索：这日胸口微胀且情绪细腻敏软，更渴望被耐心贴身安抚')
             elif c_phase == '安全期' and (desire >= 55 or shame < 80):
                 flags.append('生理周期处于安全期')
         if int(phys.get('masturbation_trace', 0) or 0) > 0:
