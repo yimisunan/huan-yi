@@ -20,10 +20,8 @@ flowchart LR
     end
 
     subgraph Derived["派生视图 (由代码/脚本生成，运行期校验同步)"]
-        GUIDE_TBL["一键注入指南.txt & 系统标签类.json\n内嵌 6 块【注册表生成表】"]
+        GUIDE_TBL["一键注入指南.txt 内嵌 6 块【注册表生成表】"]
         REL_JSONL["txt文件/关系称谓查询.jsonl\n(42行 · relationship_query.py render)"]
-        OP_WB["Operit世界书导出/operit_worldbook_深渊天平.json\n(24条 · convert_to_operit.py)"]
-        SR_CACHE["txt文件/.story-reading/<nonce>/*.txt\n(任务期提取缓存 · 30个key)"]
         ZONES["story_compiler.py 内存编译产物\nZone 0 / Zone 1 / Zone 2 / Settlement Spec"]
     end
 
@@ -32,8 +30,6 @@ flowchart LR
     EVT -->|"compile_event_catalog()"| ZONES
     REL -->|"relationship_query.py verify_view() 字节一致校验"| REL_JSONL
     REL -->|"compile_relationships() / guardrail_check()"| ZONES
-    KB -->|"convert_to_operit.py"| OP_WB
-    KB -->|"story_reading.build_bundle()"| SR_CACHE
     KB -->|"compile_characters() / compile_knowledge_rules()"| ZONES
     SEC -->|"compile_characters() 门控解锁 & 两级守卫"| ZONES
     SEC -->|"check_stage1_persona_and_secrets()"| RT
@@ -45,10 +41,10 @@ flowchart LR
 
 | 修改了哪个权威源 | 必须同步的派生文件与校验命令 |
 |---|---|
-| `txt文件/知识库/*.json` | 1) 运行 `python3 Operit世界书导出/convert_to_operit.py` 重建 `operit_worldbook_深渊天平.json`<br>2) 核对 [`开发者说明/世界书关键字配置.txt`](世界书关键字配置.txt)（若增删条目或改关键词）<br>3) 跑 `test_story_compiler.py` 与 `test_persona_secret_guards.py` |
+| `txt文件/知识库/*.json` | 1) 保持 `系统标签类.json` 精简单源（8 条，无旧生成表/后端公式）与 `角色类.json`/`叙事判断.json` 一致<br>2) 跑 `test_story_compiler.py`（含静态前缀字数红线 `test_prompt_slimming_headroom_and_dynamic_shop_schema`）与 `test_persona_secret_guards.py` |
 | `txt文件/隐秘守卫注册表.json` | 校验 `S01～S04` 的 `unlock_key` / `surface_cover` / `unlocked_branch` / `leak_patterns` / 沉浸话术及 4 人 `voice_budgets` 合法性，并跑 `test_persona_secret_guards.py` |
 | `txt文件/关系称谓库.json` | 运行 `python3 relationship_query.py render > txt文件/关系称谓查询.jsonl` 后跑 `python3 relationship_query.py check` |
-| `txt文件/事件注册表.json` | 同步更新 `txt文件/一键注入指南.txt` 与 `txt文件/知识库/系统标签类.json` 中对应的 `【注册表生成表开始】...【注册表生成表结束】` 块（否则 `round_runtime._event_registry()` 提交前直接拒收），并复检 `injection_core.py` AST 引用 |
+| `txt文件/事件注册表.json` | 如需保持手动 `一键注入指南.txt` 同步则更新其中 6 块 `【注册表生成表】`；正式互动直接由 `story_compiler.compile_event_catalog()` 读取注册表原源，并复检 `injection_core.py` AST 引用 |
 | `txt文件/互动运行配置.json` | 校验 `story_progression.config()` 与 `interaction_runtime.location_aliases()` 合法性（尤其 `costs`/`intimate_continuation_costs`/`maximum`/`minimum_action`/`memory`/`shop`/`intel`/`passive`/`director` 键集不可缺） |
 | `txt文件/世界变故库.json` | 通过 `story_progression.load_world_beats()` 校验结构与客观外部变故条款（零 AI 禁用套词、不越权代打、不泄密 K01），并跑 `test_living_director_v2.py` 与 `test_adult_systems_v3.py` |
 | `txt文件/系统商城目录.json` | 通过 `story_progression.load_shop_catalog()` 校验价格档位区间、唯一 `SHOP-NNN`、`system_effect` 白名单及禁篡改时效红线，并跑 `test_task_shop.py` |
@@ -63,7 +59,6 @@ flowchart LR
 {
   "version": 2,
   "locations": ["徐家主宅", "市中心顶层公寓", "大学", "工作室", "公司"],
-  "operations": ["move_player", "transfer_item", "use_recovery_item", "use_item", "deploy_item", "retrieve_item", "inspect_deployed", "keepsake_action"],
   "resource": {
     "status": "active", "version": 2, "scheme": "fixed_tiers",
     "attribute": "体力",

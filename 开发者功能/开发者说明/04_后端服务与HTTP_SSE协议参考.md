@@ -184,16 +184,9 @@
 
 ---
 
-## 4. 实验隔离层：`scene_world.py`、`legacy_visibility.json` 与 `unresolved_source`
+## 4. 已退役路由与实验隔离层归档说明（2026-12-15 清理）
 
-[`scene_world.py`](../../scene_world.py) 实现了**严格防污染、零臆测（Fail-Closed）**的只读存档导入器：
-
-1. **共享锁零写副作用（[`read_lock()`](../../scene_world.py#L38-L64)）**：
-   - 借用 `RoundStore.thread_lock` 与 `.round-runtime/lock` 的**共享读锁（`LOCK_SH`）**，**绝不**触发 `RoundStore._recover()` 或写入正式目录；若检测到 `journal.json` 或 `reset-journal.json` 直接抛 `RecoveryError`。
-2. **内容寻址 SQLite 隔离库（`.scene-chat/world/state.sqlite3`）**：
-   - `WAL + synchronous=FULL`；表 `imports` 与 `sources` 保存所有源文件（`存档/*.txt`, `存档/四层记忆.json`, `data.json`, `关系称谓库.json`, `legacy_visibility.json`）原始字节与 SHA-256，每次读取 `snapshot()` 均二次防篡改校验。
-   - 一旦正式存档有任何变更，`assert_current()` 抛 `409 ConflictError`，旧实验场景自动锁定只读。
-3. **`存档/四层记忆.json`（P2 嵌套 `layers.L1..L4`）与 `legacy_visibility.json` 精确指纹知情门禁（[`parse()`](../../scene_world.py#L206-L231)）**：
-   - 优先无损读取 P2 `存档/四层记忆.json` 嵌套结构 `layers.L1..L4[].known_by`（兼容老式扁平顶层结构）；无 P2 `known_by` 时回落校验 `scene_chat_dev/src/legacy_visibility.json`（**运行时强依赖，不可删除**）中对应 SHA-256 的人工核定 `known_by` 与 `basis`；均未命中时 `known_by` 保持 `None`，并生成 `memory_visibility` 类型的 `unresolved_source`，绝不把未经审核的旧记忆泄露给 NPC。
-4. **`unresolved_source` 零编造语义**：
-   - 解析面板、位置、任务、记忆、道具时，遇到缺失区块、非法格式、未识别残留文本或边界不清，绝不猜测默认值或静默丢弃，而是原样记录 `{kind: "unresolved_source", domain, reason, origin: {path, sha256, start_line, end_line, raw}}`，交由 `/scene-live` 界面呈现给人类核查。
+> 自 2026-12-15 全仓技术债清理起，以下旧协议与无 Worker 消费的隔离实验路由及模块已正式下线并移除：
+> - **已下线旧协议端点**：`GET /api/story/snapshot`、`POST /api/story/worker/shop-inquiry/claim`、`POST /api/story/worker/<key>/preflight`、旧 `story_bridge` / `story_semantics_v1` / `program_inline_v1` 管线与 `story_reading.py`（行级回执辅助 `_verified_lines` 内联保留于 `interaction_runtime.py`）。
+> - **已下线实验栈**：`scene_chat.py`、`scene_world.py`、`scene_chat.html`、`scene_chat_dev/src/scene_live/*`、`legacy_visibility.json` 及全部 `/scene-chat`、`/scene-live`、`/api/story/scene*` 路由；原被生产热路径复用的 `extract_references()` 已抽离至 `interaction_runtime.py`。
+> - **AGY Worker 显式识别**：`agy_story_worker.py` 在 `/api/story/worker/control` 心跳中显式上报 `worker_kind: "agy"`，`story_service._bridge_view()` 透传该字段，不再依赖冻结的 Operit 2 `manifest.json`。
