@@ -353,7 +353,7 @@
   .stream-aura-more.is-active, .stream-aura-more:active { color: var(--ink); }
 
   /* Minimal Editorial Bottom Dock */
-  .game-dock { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: stretch; gap: 2px; padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); background: var(--bg-elev); border-top: 1px solid var(--line); }
+  .game-dock { flex: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: stretch; gap: 2px; padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); background: var(--bg-elev); border-top: 1px solid var(--line); }
   body.mode-playback .game-dock, body.kb-open .game-dock { display: none; }
   .dock-btn { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 44px; padding: 4px 2px; border-radius: var(--r-sm); color: var(--muted); font: 400 10.5px/1.1 var(--font-sans); letter-spacing: 0.03em; }
   .dock-btn .dock-svg { width: 18px; height: 18px; stroke-width: 1.5; transition: transform 0.16s var(--ease-out); }
@@ -1548,13 +1548,13 @@
   .game-settlement.resting { border-color: color-mix(in srgb, var(--mist) 42%, var(--line)); }
   .game-settlement.rested { border-color: color-mix(in srgb, var(--jade) 42%, var(--line)); }
   .game-settlement.returned { border-color: var(--line-strong); }
-  .settlement-ribbon { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
-  .settlement-ribbon-left { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
-  .reward-mark { width: 18px; height: 18px; flex: none; display: grid; place-items: center; color: var(--gold); }
+  .settlement-ribbon { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 26px; }
+  .settlement-ribbon-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
+  .reward-mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--gold); }
   .game-icon { width: 14px; height: 14px; flex: none; }
-  .settlement-summary-title { font: 500 12px/1.2 var(--font-serif); letter-spacing: 0.05em; color: var(--ink); white-space: nowrap; flex: none; }
+  .settlement-summary-title { font: 500 12px/1.2 var(--font-serif); letter-spacing: 0.04em; color: var(--ink); white-space: nowrap; flex: none; }
   .settlement-badge { font: 500 11px/1.2 var(--font-sans); font-variant-numeric: tabular-nums; color: var(--gold); white-space: nowrap; flex: none; }
-  .settlement-inline-pills { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
+  .settlement-inline-pills { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
   .game-settlement.is-expanded .settlement-inline-pills { display: none; }
   .settlement-actions { display: flex; align-items: center; gap: 4px; flex: none; }
   .settlement-fold-btn { min-height: 26px; padding: 2px 7px; border-radius: var(--r-sm); font: 400 11px/1.2 var(--font-sans); color: var(--ink-soft); background: transparent; border: 1px solid var(--line); }
@@ -1562,7 +1562,8 @@
   .settlement-close-btn { width: 26px; height: 26px; min-height: 26px; padding: 0; display: grid; place-items: center; border-radius: var(--r-sm); color: var(--muted); font-size: 14px; }
 
   .reward-pill { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-soft); font: 400 11px/1.25 var(--font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .reward-pill.is-mini { background: transparent; border: 0; padding: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .reward-pill.is-mini { background: transparent; border: 0; padding: 0; font-size: 11px; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .reward-pill.is-mini > .game-icon, .reward-pill.is-mini > svg { display: none; }
   .reward-pill .pill-after { color: var(--muted); font-size: 10.5px; }
   .reward-pill.is-jade { color: var(--jade); }
   .reward-pill.is-shield, .reward-pill.is-mist { color: var(--mist); }
@@ -1586,9 +1587,12 @@
   .settlement-details p.is-positive { color: var(--jade); }
   .settlement-events-block, .settlement-calc-block { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
 
-  /* Bottom Composer & Single-Source Choice Cards */
-  #composer { flex: none; z-index: 8; background: var(--bg); border-top: 1px solid var(--line); padding: 8px 12px 6px; }
-  .composer-inner { max-width: 652px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; }
+  /* Bottom Composer & Single-Source Choice Cards (Scrollable Deck + Pinned Dock) */
+  #composer { flex: none; z-index: 8; display: flex; flex-direction: column; max-height: 58dvh; background: var(--bg); border-top: 1px solid var(--line); }
+  body.mode-decision #composer { max-height: 62dvh; }
+  .composer-inner { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; width: 100%; max-width: 676px; margin: 0 auto; padding: 8px 12px 8px; display: flex; flex-direction: column; gap: 6px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+  .composer-inner > * { min-width: 0; max-width: 100%; }
+  body.mode-playback .composer-inner { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
   .playback-bar { display: flex; align-items: center; gap: 8px; }
   .advance-btn { flex: 1 1 auto; min-height: 44px; padding: 0 16px; border-radius: var(--r-md); display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--ink); color: var(--bg); font: 500 13.5px/1 var(--font-sans); letter-spacing: 0.06em; }
   .playback-util-btn { min-height: 44px; min-width: 44px; padding: 0 11px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); color: var(--ink-soft); display: inline-flex; align-items: center; justify-content: center; gap: 5px; font-size: 12px; }

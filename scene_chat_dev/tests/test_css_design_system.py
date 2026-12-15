@@ -83,6 +83,10 @@ class CssDesignSystemGuardTests(unittest.TestCase):
         self.assertNotIn('⚡', self.js)
         self.assertTrue((REPO / 'DESIGN.md').is_file(), 'DESIGN.md design system spec missing')
 
+    def test_composer_decision_deck_is_independently_scrollable(self):
+        self.assertRegex(self.css, r'#composer\s*\{[^}]*display:\s*flex[^}]*max-height:')
+        self.assertRegex(self.css, r'\.composer-inner\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto')
+
 
 if __name__ == '__main__':
     unittest.main()
