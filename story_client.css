@@ -460,7 +460,9 @@
   .msg[data-speaker="徐承邺"] { --char-accent: var(--plum); }
 
   .msg { position: relative; display: block; margin: 16px 0; }
-  .msg > .message-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; font: 500 12.5px/1.25 var(--font-sans); letter-spacing: 0.04em; color: var(--char-accent, var(--gold)); }
+  .msg > .message-heading { display: flex; align-items: center; flex-wrap: wrap; column-gap: 6px; row-gap: 4px; min-width: 0; margin-bottom: 5px; font: 500 12.5px/1.25 var(--font-sans); letter-spacing: 0.04em; color: var(--char-accent, var(--gold)); }
+  .msg-speaker-name { white-space: nowrap; flex: none; }
+  .msg-state-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; margin: 0 0 6px; }
   .msg > .text { font: 400 var(--story-size)/1.8 var(--font-sans); letter-spacing: 0.015em; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
 
   /* 1. Narration: Unboxed Literary Serif */
@@ -487,6 +489,44 @@
   .msg.dialogue:not(.player) > .text::before, .msg.dialogue:not(.player) > .text::after { content: none; }
   .msg.player:not(.action):not(.thought) { background: color-mix(in srgb, var(--surface-2) 66%, transparent); border-color: var(--line-strong); }
   .msg.player:not(.action):not(.thought) > .message-heading { color: var(--gold); }
+  .msg.dialogue:not(.handoff):has(> .avatar) {
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr);
+    column-gap: 10px;
+    align-items: start;
+  }
+  .msg.dialogue:not(.handoff):has(> .avatar) > .avatar {
+    grid-column: 1;
+    grid-row: 1;
+    margin-top: 1px;
+  }
+  .msg.dialogue:not(.handoff):has(> .avatar):has(> .msg-state-strip) > .avatar {
+    grid-row: 1 / span 2;
+  }
+  .msg.dialogue:not(.handoff):has(> .avatar) > .message-heading {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+    margin-bottom: 0;
+  }
+  .msg.dialogue:not(.handoff):has(> .avatar):has(> .msg-state-strip) > .message-heading {
+    align-self: start;
+  }
+  .msg.dialogue:not(.handoff):has(> .avatar) > .msg-state-strip {
+    grid-column: 2;
+    grid-row: 2;
+    margin: 5px 0 0;
+  }
+  .msg.dialogue:not(.handoff):has(> .avatar) > .text {
+    grid-column: 1 / -1;
+    margin-top: 9px;
+  }
+  .msg.dialogue.player:not(.handoff):has(> .avatar) {
+    grid-template-columns: minmax(0, 1fr) 34px;
+  }
+  .msg.dialogue.player:not(.handoff):has(> .avatar) > .avatar { grid-column: 2; }
+  .msg.dialogue.player:not(.handoff):has(> .avatar) > .message-heading { grid-column: 1; }
+  .msg.dialogue.player:not(.handoff):has(> .avatar) > .msg-state-strip { grid-column: 1; justify-content: flex-end; }
 
   /* 5. Handoff / Transition */
   .msg.handoff { margin: 18px 0; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: transparent; }
@@ -687,6 +727,8 @@
     font-size: 10.5px;
     font-weight: 500;
     letter-spacing: 0.2px;
+    white-space: nowrap;
+    flex: none;
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
@@ -701,6 +743,8 @@
     background: color-mix(in srgb, var(--gold) 16%, transparent);
     color: var(--gold);
     border: 1px solid color-mix(in srgb, var(--gold) 34%, transparent);
+    white-space: nowrap;
+    flex: none;
   }
   .msg.is-whisper > .text {
     letter-spacing: 0.04em;
@@ -2006,7 +2050,10 @@
     transition: transform 0.14s var(--ease-out), box-shadow 0.2s ease, filter 0.18s ease;
   }
   .full-btn { width: 100%; }
-  .speaking-wave { display: inline-flex; align-items: flex-end; gap: 2px; height: 10px; margin-left: 2px; }
+  .speaking-wave { display: inline-flex; align-items: flex-end; gap: 2px; height: 10px; margin-left: 2px; flex: none; }
+  .msg-replay-btn > .speaking-wave.is-in-btn { display: none; margin-left: 0; height: 11px; }
+  .msg.is-speaking .msg-replay-btn > svg { display: none; }
+  .msg.is-speaking .msg-replay-btn > .speaking-wave.is-in-btn { display: inline-flex; }
   .speaking-wave i {
     display: block;
     width: 2px;
@@ -2018,7 +2065,7 @@
   }
   .speaking-wave i:nth-child(2) { animation-delay: 0.16s; }
   .speaking-wave i:nth-child(3) { animation-delay: 0.32s; }
-  .kind-label { font-size: 9.5px; font-weight: 500; color: var(--muted); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); }
+  .kind-label { font-size: 9.5px; font-weight: 500; color: var(--muted); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; flex: none; }
   .narration-mark { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 4px 0 9px; opacity: 0.65; }
   .narration-mark::before, .narration-mark::after { content: ""; width: 44px; height: 1px; background: linear-gradient(90deg, transparent, var(--line-strong), transparent); }
   .narration-mark.is-compact { justify-content: flex-end; gap: 6px; margin: 0 0 2px; opacity: 0.72; }
@@ -3347,6 +3394,8 @@
     border: 1px solid var(--line-strong);
     background: var(--gold-soft);
     color: var(--gold-bright);
+    white-space: nowrap;
+    flex: none;
   }
   .micro-state-chip.is-ease { color: var(--jade); background: color-mix(in srgb, var(--jade) 15%, transparent); border-color: color-mix(in srgb, var(--jade) 38%, transparent); }
   .micro-state-chip.is-confusion, .micro-state-chip.is-latent {
@@ -3417,6 +3466,8 @@
     color: var(--gold-bright);
     border: 1px solid color-mix(in srgb, var(--gold) 42%, transparent);
     line-height: 1.3;
+    white-space: nowrap;
+    flex: none;
   }
   .story-option.is-holding {
     transform: scale(0.992);
@@ -4378,6 +4429,8 @@
     background: color-mix(in srgb, var(--gold) 10%, transparent);
     border: 1px solid color-mix(in srgb, var(--gold) 26%, transparent);
     vertical-align: middle;
+    white-space: nowrap;
+    flex: none;
   }
   .speaker-rel-pill.is-active { background: color-mix(in srgb, var(--gold) 22%, transparent); border-color: color-mix(in srgb, var(--gold) 50%, transparent); }
   .lore-gloss {
@@ -5741,6 +5794,9 @@
       letter-spacing: 0.8px;
       color: var(--char-accent, var(--gold));
     }
+    html[data-stage-mode="galgame"] #messages > .msg.is-gal-current > .msg-state-strip {
+      margin: -2px 0 7px;
+    }
     html[data-stage-mode="galgame"] #messages > .msg.is-gal-current .kind-label {
       display: inline-flex;
       align-items: center;
@@ -6278,6 +6334,10 @@
     .hud-ring { width: 30px; height: 30px; }
     .ring-num { font-size: 10px; }
     .hud-quota-pill { min-height: 24px; padding: 0 5px; font-size: 10px; }
+    .msg.dialogue:not(.handoff) { padding: 11px 12px; }
+    .msg.dialogue:not(.handoff):has(> .avatar) { column-gap: 9px; }
+    .msg-head-actions { gap: 4px; }
+    .msg-micro-btn { padding: 2px 6px; font-size: 10px; }
   }
 
   @media (max-height: 540px) {
