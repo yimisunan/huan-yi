@@ -220,11 +220,17 @@
                 if (!(response.headers.get('content-type') || '').startsWith('audio/') || !response.body) throw new Error('没有可播放的音频流。');
                 reader = response.body.getReader();
                 await opened;
+                if (disposed || controller.signal.aborted || media.readyState !== 'open') {
+                    throw new DOMException('已取消', 'AbortError');
+                }
                 const buffer = media.addSourceBuffer('audio/mpeg');
                 while (true) {
                     const part = await reader.read();
                     if (part.done) break;
                     if (!part.value.length) continue;
+                    if (disposed || controller.signal.aborted || media.readyState !== 'open') {
+                        throw new DOMException('已取消', 'AbortError');
+                    }
                     await new Promise((resolve, reject) => {
                         const clean = () => {
                             buffer.removeEventListener('updateend', ok);
@@ -237,12 +243,19 @@
                         buffer.addEventListener('updateend', ok, { once: true });
                         buffer.addEventListener('error', fail, { once: true });
                         controller.signal.addEventListener('abort', abort, { once: true });
-                        try { buffer.appendBuffer(part.value); } catch (error) { clean(); reject(error); }
+                        try {
+                            if (disposed || media.readyState !== 'open' || buffer.updating) {
+                                clean();
+                                reject(new DOMException('已取消', 'AbortError'));
+                                return;
+                            }
+                            buffer.appendBuffer(part.value);
+                        } catch (error) { clean(); reject(error); }
                     });
                     if (first) { first = false; if (onReady) onReady(); }
                 }
                 if (first) throw new Error('音频为空。');
-                if (media.readyState === 'open') media.endOfStream();
+                if (!disposed && media.readyState === 'open' && !buffer.updating) media.endOfStream();
             } catch (error) {
                 if (!first && media.readyState === 'open') { try { media.endOfStream('network'); } catch (_) {} }
                 if (job.timedOut) {
@@ -293,6 +306,9 @@
                 speaker: it.speaker || '',
                 voice: it.voice || ''
             };
+            if (typeof it.emotion === 'string' && it.emotion.trim()) {
+                row.emotion = it.emotion.trim().slice(0, 48);
+            }
             if (it.speed_scale !== undefined) row.speed_scale = it.speed_scale;
             if (it.expressive_boost !== undefined) row.expressive_boost = it.expressive_boost;
             if (it.intimate_level !== undefined && it.intimate_level !== null && Number.isFinite(Number(it.intimate_level))) {

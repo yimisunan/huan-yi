@@ -181,7 +181,9 @@ class StoryService:
         intl = (state_bundle or {}).get('intimate') if isinstance(state_bundle, dict) else {}
         intimate_active = bool((intl or {}).get('scene_active')) if isinstance(intl, dict) else False
         intimate_beat = int((intl or {}).get('session_beats', 0) or 0) if isinstance(intl, dict) else 0
-        is_intimate = intimate_active or intimate_beat >= 1
+        raw_actors = (intl or {}).get('present_actors') if isinstance(intl, dict) else None
+        actor_allowed = (not isinstance(raw_actors, list)) or (not raw_actors) or (who in raw_actors)
+        is_intimate = actor_allowed and (intimate_active or intimate_beat >= 1)
         s = text or ''
         has_peak_tag = bool(self._PREWARM_PEAK_TAG_RE.search(s))
         has_tension_tag = has_peak_tag or bool(self._PREWARM_TENSION_TAG_RE.search(s))
@@ -300,13 +302,17 @@ class StoryService:
             is_heroine_dialogue = kind == 'dialogue' and voice_who in ('沈知韫', '苏婉青', '徐念薇')
             ctx_hint = self._find_adjacent_action_hint(messages, idx, speaker) if is_heroine_dialogue else ''
             p_sig = f"{prosody.get('speed_scale', '')}:{prosody.get('expressive_boost', '')}:{prosody.get('intimate_level', 0)}:{ctx_hint[:16]}"
-            sig = f'{dedup_prefix}:{voice_cfg_rev}:{voice_who}:{p_sig}:{hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]}'
+            txt_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+            sig = f'{dedup_prefix}:{voice_cfg_rev}:{voice_who}:{p_sig}:{txt_hash}'
+            line_sig = f'line:{dedup_prefix}:{voice_cfg_rev}:{voice_who}:{txt_hash}' if dedup_prefix else ''
             with self._stream_lock:
-                if sig in self._prewarmed_keys:
+                if sig in self._prewarmed_keys or (line_sig and line_sig in self._prewarmed_keys):
                     continue
                 if len(self._prewarmed_keys) > 256:
                     self._prewarmed_keys.clear()
                 self._prewarmed_keys.add(sig)
+                if line_sig:
+                    self._prewarmed_keys.add(line_sig)
             item = {'speaker': voice_who, 'text': text}
             if voice_script:
                 item['voice_script'] = voice_script

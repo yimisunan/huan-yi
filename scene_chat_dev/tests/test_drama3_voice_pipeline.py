@@ -36,6 +36,7 @@ class TestDrama3VoicePipeline(unittest.TestCase):
         Path(voice_mod.CONFIG_FILE).write_text(json.dumps(self.cfg, ensure_ascii=False), encoding='utf-8')
         with voice_mod.TTS_STATE_LOCK:
             voice_mod.TTS_CACHE.clear()
+            voice_mod.TTS_CACHE_PAID_KEYS.clear()
             voice_mod.TTS_INFLIGHT.clear()
             voice_mod.TTS_CACHE_BYTES = 0
         voice_mod._record_fish_ok()
@@ -453,6 +454,170 @@ class TestDrama3VoicePipeline(unittest.TestCase):
             }),
             {'speed_scale': 0.94, 'expressive_boost': 0.08, 'intimate_level': -1},
         )
+
+    def test_paid_free_disk_and_mem_cache_isolation_and_legacy_fallback(self):
+        # 1. Paid and free models write to isolated buckets; free bloat never evicts paid audio
+        calls = []
+
+        def fake_fish(payload, tts_model, **_kwargs):
+            calls.append((tts_model, payload['text']))
+            return b'ID3-' + (b'P' * 60 if tts_model == 'drama-3' else b'F' * 60)
+
+        with patch.object(voice_mod, '_fish_audio', side_effect=fake_fish), \
+             patch.object(voice_mod, 'TTS_DISK_CACHE_PAID_MAX_BYTES', 256), \
+             patch.object(voice_mod, 'TTS_DISK_CACHE_FREE_MAX_BYTES', 100):
+            r_paid = self.client.post('/api/tts', json={
+                'text': '付费缓存保护验证。', 'speaker': '沈知韫', 'tts_model': 'drama-3',
+            })
+            self.assertEqual(r_paid.status_code, 200)
+            # Write multiple free clips exceeding free bucket limit (100 B)
+            for idx in range(4):
+                rf = self.client.post('/api/tts', json={
+                    'text': f'免费旁白挤压验证第{idx}句。', 'speaker': '旁白', 'tts_model': 's2.1-pro-free',
+                })
+                self.assertEqual(rf.status_code, 200)
+            # Clear memory cache -> paid clip must still hit paid/ disk bucket with 0 extra Fish calls
+            with voice_mod.TTS_STATE_LOCK:
+                voice_mod.TTS_CACHE.clear()
+                voice_mod.TTS_CACHE_PAID_KEYS.clear()
+                voice_mod.TTS_CACHE_BYTES = 0
+            r_paid_again = self.client.post('/api/tts', json={
+                'text': '付费缓存保护验证。', 'speaker': '沈知韫', 'tts_model': 'drama-3',
+            })
+            self.assertEqual(r_paid_again.status_code, 200)
+            self.assertEqual(r_paid_again.data, r_paid.data)
+            self.assertEqual(sum(1 for m, _ in calls if m == 'drama-3'), 1)
+            self.assertTrue((Path(voice_mod.TTS_DISK_CACHE_DIR) / 'paid').is_dir())
+            self.assertTrue((Path(voice_mod.TTS_DISK_CACHE_DIR) / 'free').is_dir())
+
+        # 2. Legacy flat <key>.bin file remains readable seamlessly
+        job = voice_mod._prepare_tts_job({'text': '旧版扁平缓存读取。', 'speaker': '沈知韫', 'tts_model': 'drama-3'})
+        flat_path = Path(voice_mod.TTS_DISK_CACHE_DIR) / f"{job['key']}.bin"
+        flat_path.write_bytes(b'ID3-legacy-flat')
+        self.assertEqual(voice_mod._read_disk_tts_cache(job['key'], is_paid=True), b'ID3-legacy-flat')
+
+        # 3. Memory cache eviction prefers dropping free entries before paid entries
+        with voice_mod.TTS_STATE_LOCK:
+            voice_mod.TTS_CACHE.clear()
+            voice_mod.TTS_CACHE_PAID_KEYS.clear()
+            voice_mod.TTS_CACHE_BYTES = 0
+        with patch.object(voice_mod, 'TTS_CACHE_MAX_ENTRIES', 2):
+            with voice_mod.TTS_STATE_LOCK:
+                voice_mod._store_mem_tts_cache_locked('k_paid', b'1234', is_paid=True)
+                voice_mod._store_mem_tts_cache_locked('k_free1', b'1234', is_paid=False)
+                voice_mod._store_mem_tts_cache_locked('k_free2', b'1234', is_paid=False)
+                self.assertIn('k_paid', voice_mod.TTS_CACHE)
+                self.assertNotIn('k_free1', voice_mod.TTS_CACHE)
+
+    def test_prefetch_busy_slots_never_poison_inflight_and_stale_keepalive_retries_once(self):
+        # 1. Busy TTS_SLOTS during prefetch must silently skip without registering/poisoning TTS_INFLIGHT
+        held = []
+        for _ in range(4):
+            self.assertTrue(voice_mod.TTS_SLOTS.acquire(blocking=False))
+            held.append(1)
+        try:
+            res = voice_mod._cached_tts(
+                'a' * 64,
+                lambda: (_ for _ in ()).throw(AssertionError('should not call producer')),
+                slot_timeout=0.01,
+                is_prefetch=True,
+            )
+            self.assertIsNone(res)
+            self.assertNotIn('a' * 64, voice_mod.TTS_INFLIGHT)
+        finally:
+            for _ in held:
+                voice_mod.TTS_SLOTS.release()
+
+        # 2. Pre-response ConnectionError (stale keep-alive) resets session & retries once; Timeout never retries
+        attempts = []
+
+        class FakeOkResp:
+            status_code = 200
+            headers = {'Content-Type': 'audio/mpeg'}
+            def iter_content(self, chunk_size=4096):
+                yield b'ID3-recovered'
+            def close(self):
+                pass
+
+        def flaky_post(*_args, **_kwargs):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise voice_mod.requests.exceptions.ConnectionError('RemoteDisconnected')
+            return FakeOkResp()
+
+        with patch.object(voice_mod, '_fish_http_post', side_effect=flaky_post):
+            audio = voice_mod._fish_audio({'text': '重连测试', 'format': 'mp3'}, 'drama-3')
+            self.assertEqual(audio, b'ID3-recovered')
+            self.assertEqual(len(attempts), 2)
+
+        timeout_attempts = []
+        def always_timeout(*_args, **_kwargs):
+            timeout_attempts.append(1)
+            raise voice_mod.requests.Timeout('read timeout')
+
+        with patch.object(voice_mod, '_fish_http_post', side_effect=always_timeout):
+            with self.assertRaises(voice_mod.TtsError) as ctx:
+                voice_mod._fish_audio({'text': '超时不重发', 'format': 'mp3'}, 'drama-3')
+            self.assertEqual(ctx.exception.status, 504)
+            self.assertEqual(len(timeout_attempts), 1, 'Timeout must never retry to avoid double billing')
+
+    def test_present_actors_intimate_guard_cross_stage_prewarm_dedup_and_thought_emotion_parity(self):
+        # 1. Heroine NOT in intimate.present_actors must NOT receive intimate_level panting (keeps daily playful boost only)
+        svc = ss.StoryService.__new__(ss.StoryService)
+        self.assertEqual(
+            svc._compute_prewarm_prosody('[warm, playful] 志北回来啦？', '苏婉青', {
+                'panels': {'苏婉青': {'欲望': 20, '高潮': 0, '体力': 95}},
+                'intimate': {'scene_active': True, 'session_beats': 13, 'present_actors': ['沈知韫']},
+            }),
+            {'expressive_boost': 0.04},
+        )
+        # Heroine IN intimate.present_actors still gets normal intimate prosody
+        self.assertEqual(
+            svc._compute_prewarm_prosody('别这样……', '沈知韫', {
+                'panels': {'沈知韫': {'欲望': 50, '高潮': 20, '体力': 70}},
+                'intimate': {'scene_active': True, 'session_beats': 2, 'present_actors': ['沈知韫']},
+            }),
+            {'speed_scale': 0.97, 'expressive_boost': 0.08, 'intimate_level': 2},
+        )
+
+        # 2. Cross-stage settling -> committed must NOT re-prewarm same line even if panels/intimate changed
+        import threading
+        dispatched = []
+        svc = ss.StoryService.__new__(ss.StoryService)
+        svc.root = self.tmpdir
+        svc._tts_prewarmer = lambda items: dispatched.extend(items)
+        svc._stream_lock = threading.Lock()
+        svc._prewarmed_keys = set()
+        (self.tmpdir / 'voice_config.json').write_text(json.dumps({
+            '__settings__': {'voice_tier': 'drama', 'fish_tts_model': 'drama-3'},
+            '苏婉青': {'voice': 'fish:su-id', 'tts_model': 'drama-3'},
+        }, ensure_ascii=False), encoding='utf-8')
+        msgs = [{'kind': 'dialogue', 'speaker': '苏婉青', 'text': '[warm] 晚饭好了。'}]
+        bundles = iter([
+            ({'panels': {'苏婉青': {'欲望': 60, '高潮': 40, '体力': 80}}, 'intimate': {'scene_active': True, 'session_beats': 3}}, None, None),
+            ({'panels': {'苏婉青': {'欲望': 10, '高潮': 0, '体力': 95}}, 'intimate': {'scene_active': False, 'session_beats': 0}}, None, None),
+        ])
+        with patch.object(ss.ir, 'load_story_prefs', return_value={'voice_playback_enabled': True}), \
+             patch.object(ss.save_store, 'load_bundle', side_effect=lambda _root: next(bundles)):
+            svc._trigger_tts_prewarm(msgs, dedup_prefix='req-drift-1', stage='settling')
+            svc._trigger_tts_prewarm(msgs, dedup_prefix='req-drift-1', stage='committed')
+        self.assertEqual(len(dispatched), 1, 'Committed stage must not re-prewarm already-prewarmed line after prosody drift')
+
+        # 3. 徐志北·心声 emotion='soft' yields 100% identical cache key between prefetchBatch and live /api/tts
+        self.cfg['徐志北']['voice'] = 'fish:protag-id'
+        Path(voice_mod.CONFIG_FILE).write_text(json.dumps(self.cfg, ensure_ascii=False), encoding='utf-8')
+        j_pre = voice_mod._prepare_tts_job({'speaker': '徐志北·心声', 'text': '今晚先按兵不动。', 'emotion': 'soft'})
+        j_live = voice_mod._prepare_tts_job({
+            'speaker': '徐志北·心声', 'voice': 'fish:protag-id', 'text': '今晚先按兵不动。',
+            'emotion': 'soft', 'tts_model': 's2.1-pro-free',
+            'speed': 0.94, 'volume': -2.5, 'normalize_loudness': False,
+            'temperature': 0.56, 'top_p': 0.68, 'latency': 'balanced',
+            'chunk_length': 200, 'min_chunk_length': 35, 'repetition_penalty': 1.18,
+            'condition_on_previous_chunks': True, 'normalize': True, 'language': 'zh-CN',
+            'format': 'mp3', 'mp3_bitrate': 128, 'opus_bitrate': -1000, 'sample_rate': 44100,
+            'max_new_tokens': 1024, 'early_stop_threshold': 1.0, 'quality_guard': True,
+        })
+        self.assertEqual(j_pre['key'], j_live['key'])
 
 
 if __name__ == '__main__':

@@ -33,37 +33,63 @@ TTS_CACHE_MAX_BYTES = 32 * 1024 * 1024
 TTS_CACHE_MAX_ENTRIES = 64
 TTS_DISK_CACHE_DIR = os.path.join(BASE_DIR, '.cache', 'tts_audio')
 TTS_DISK_CACHE_MAX_BYTES = 40 * 1024 * 1024
+TTS_DISK_CACHE_PAID_MAX_BYTES = 64 * 1024 * 1024
+TTS_DISK_CACHE_FREE_MAX_BYTES = 32 * 1024 * 1024
 TTS_DISK_CACHE_LOCK = threading.Lock()
 TTS_STATE_LOCK = threading.Lock()
 TTS_SLOTS = threading.BoundedSemaphore(4)
 TTS_PREFETCH_SLOTS = threading.BoundedSemaphore(2)
 TTS_CACHE = OrderedDict()
+TTS_CACHE_PAID_KEYS = set()
 TTS_INFLIGHT = {}
 TTS_CACHE_BYTES = 0
 _HEX64_RE = re.compile(r'^[0-9a-f]{64}$')
 
 _ORIG_REQUESTS_POST = requests.post
 _ORIG_REQUESTS_GET = requests.get
-_FISH_HTTP_SESSION = requests.Session()
-_fish_http_adapter = requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=6)
-_FISH_HTTP_SESSION.mount('https://', _fish_http_adapter)
-_FISH_HTTP_SESSION.mount('http://', _fish_http_adapter)
+_FISH_SESSION_LOCK = threading.Lock()
+
+
+def _create_fish_http_session():
+    sess = requests.Session()
+    adapter = requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=6)
+    sess.mount('https://', adapter)
+    sess.mount('http://', adapter)
+    return sess
+
+
+_FISH_HTTP_SESSION = _create_fish_http_session()
 
 _FISH_RATE_LOCK = threading.Lock()
 _FISH_429_COOLDOWN_UNTIL = 0.0
 _FISH_429_STREAK = 0
 
 
+def _reset_fish_http_session():
+    global _FISH_HTTP_SESSION
+    with _FISH_SESSION_LOCK:
+        old = _FISH_HTTP_SESSION
+        _FISH_HTTP_SESSION = _create_fish_http_session()
+    try:
+        old.close()
+    except Exception:
+        pass
+
+
 def _fish_http_post(*args, **kwargs):
     if requests.post is not _ORIG_REQUESTS_POST:
         return requests.post(*args, **kwargs)
-    return _FISH_HTTP_SESSION.post(*args, **kwargs)
+    with _FISH_SESSION_LOCK:
+        sess = _FISH_HTTP_SESSION
+    return sess.post(*args, **kwargs)
 
 
 def _fish_http_get(*args, **kwargs):
     if requests.get is not _ORIG_REQUESTS_GET:
         return requests.get(*args, **kwargs)
-    return _FISH_HTTP_SESSION.get(*args, **kwargs)
+    with _FISH_SESSION_LOCK:
+        sess = _FISH_HTTP_SESSION
+    return sess.get(*args, **kwargs)
 
 
 def _record_fish_429():
@@ -2329,61 +2355,89 @@ class TtsError(Exception):
         self.status = status
 
 
-def _disk_cache_path(key):
+def _is_paid_tts_model(tts_model):
+    m = str(tts_model or '').strip().lower()
+    return bool(m and m != 'edge' and not m.endswith('-free'))
+
+
+def _disk_cache_path(key, bucket=None):
     s = str(key or '').strip()
     if not TTS_DISK_CACHE_DIR or not _HEX64_RE.fullmatch(s):
         return ''
+    if bucket in ('paid', 'free'):
+        return os.path.join(TTS_DISK_CACHE_DIR, bucket, f'{s}.bin')
     return os.path.join(TTS_DISK_CACHE_DIR, f'{s}.bin')
 
 
-def _read_disk_tts_cache(key):
-    path = _disk_cache_path(key)
-    if not path or not os.path.isfile(path):
-        return None
-    try:
-        st = os.stat(path)
-        if st.st_size <= 0 or st.st_size > TTS_CACHE_MAX_BYTES:
-            return None
-        with open(path, 'rb') as f:
-            data = f.read()
-        if not data:
-            return None
+def _disk_cache_candidates(key, *, is_paid=False):
+    primary = 'paid' if is_paid else 'free'
+    secondary = 'free' if is_paid else 'paid'
+    paths = [
+        _disk_cache_path(key, primary),
+        _disk_cache_path(key),
+        _disk_cache_path(key, secondary),
+    ]
+    return [p for p in paths if p]
+
+
+def _read_disk_tts_cache(key, *, is_paid=False):
+    for path in _disk_cache_candidates(key, is_paid=is_paid):
+        if not os.path.isfile(path):
+            continue
         try:
-            os.utime(path, None)
+            st = os.stat(path)
+            if st.st_size <= 0 or st.st_size > TTS_CACHE_MAX_BYTES:
+                continue
+            with open(path, 'rb') as f:
+                data = f.read()
+            if not data:
+                continue
+            try:
+                os.utime(path, None)
+            except OSError:
+                pass
+            return data
         except OSError:
-            pass
-        return data
-    except OSError:
-        return None
+            continue
+    return None
 
 
-def _write_disk_tts_cache(key, audio):
-    path = _disk_cache_path(key)
-    if not path or not audio or len(audio) > TTS_DISK_CACHE_MAX_BYTES:
+def _write_disk_tts_cache(key, audio, *, is_paid=False):
+    bucket = 'paid' if is_paid else 'free'
+    limit = TTS_DISK_CACHE_PAID_MAX_BYTES if is_paid else TTS_DISK_CACHE_FREE_MAX_BYTES
+    path = _disk_cache_path(key, bucket)
+    if not path or not audio or len(audio) > limit:
         return
+    bucket_dir = os.path.dirname(path)
+    legacy_path = _disk_cache_path(key)
     with TTS_DISK_CACHE_LOCK:
         tmp_path = None
         try:
-            os.makedirs(TTS_DISK_CACHE_DIR, exist_ok=True)
+            os.makedirs(bucket_dir, exist_ok=True)
             tmp_path = f'{path}.{uuid.uuid4().hex}.tmp'
             with open(tmp_path, 'wb') as f:
                 f.write(audio)
             os.replace(tmp_path, path)
             tmp_path = None
+            if legacy_path and legacy_path != path and os.path.isfile(legacy_path):
+                try:
+                    os.unlink(legacy_path)
+                except OSError:
+                    pass
             entries = []
             total = 0
-            for item in Path(TTS_DISK_CACHE_DIR).glob('*.bin'):
+            for item in Path(bucket_dir).glob('*.bin'):
                 try:
                     st = item.stat()
                     entries.append((st.st_mtime, st.st_size, item))
                     total += st.st_size
                 except OSError:
                     continue
-            if total > TTS_DISK_CACHE_MAX_BYTES:
+            if total > limit:
                 entries.sort(key=lambda row: row[0])
                 keep_name = os.path.basename(path)
                 for _mtime, sz, item in entries:
-                    if total <= TTS_DISK_CACHE_MAX_BYTES:
+                    if total <= limit:
                         break
                     if item.name == keep_name:
                         continue
@@ -2402,27 +2456,65 @@ def _write_disk_tts_cache(key, audio):
                     pass
 
 
-def _is_tts_cached(key):
+def _is_tts_cached(key, *, is_paid=False):
     with TTS_STATE_LOCK:
         if key in TTS_CACHE or key in TTS_INFLIGHT:
             return True
-    path = _disk_cache_path(key)
-    return bool(path and os.path.isfile(path))
+    return any(os.path.isfile(p) for p in _disk_cache_candidates(key, is_paid=is_paid))
 
 
-def _cached_tts(key, producer, *, slot_timeout=4, force_refresh=False):
-    """相同文本、模型和参数共用生成任务；内存 + 磁盘双层 LRU 缓存，只缓存成功音频。支持 force_refresh（重演覆盖缓存）。"""
+def _store_mem_tts_cache_locked(key, audio, *, is_paid=False):
+    """在持有 TTS_STATE_LOCK 时写入内存缓存；容量超限时优先淘汰免费音频，保护付费缓存。"""
+    global TTS_CACHE_BYTES
+    if len(audio) > TTS_CACHE_MAX_BYTES:
+        return
+    if key in TTS_CACHE:
+        _, prev_audio = TTS_CACHE.pop(key)
+        TTS_CACHE_BYTES -= len(prev_audio)
+    TTS_CACHE[key] = (time.monotonic(), audio)
+    TTS_CACHE_BYTES += len(audio)
+    if is_paid:
+        TTS_CACHE_PAID_KEYS.add(key)
+    else:
+        TTS_CACHE_PAID_KEYS.discard(key)
+    while TTS_CACHE and (len(TTS_CACHE) > TTS_CACHE_MAX_ENTRIES or TTS_CACHE_BYTES > TTS_CACHE_MAX_BYTES):
+        evict_key = None
+        for cand_key in TTS_CACHE:
+            if cand_key != key and cand_key not in TTS_CACHE_PAID_KEYS:
+                evict_key = cand_key
+                break
+        if evict_key is None:
+            evict_key = next(iter(TTS_CACHE))
+        _, old_audio = TTS_CACHE.pop(evict_key)
+        TTS_CACHE_PAID_KEYS.discard(evict_key)
+        TTS_CACHE_BYTES -= len(old_audio)
+
+
+def _cached_tts(key, producer, *, slot_timeout=4, force_refresh=False, is_paid=False, is_prefetch=False):
+    """相同文本、模型和参数共用生成任务；付费/免费分区双层 LRU 缓存，只缓存成功音频。支持 force_refresh（重演覆盖缓存）。"""
     global TTS_CACHE_BYTES
     inflight_key = f'retake:{key}:{uuid.uuid4().hex}' if force_refresh else key
+    acquired = False
+    if is_prefetch and not force_refresh:
+        # 后台预热先判缓存并先抢占槽位，未抢到槽位直接静默放弃，绝不注册 TTS_INFLIGHT 毒化并发实时播放
+        if _is_tts_cached(key, is_paid=is_paid):
+            return None
+        acquired = TTS_SLOTS.acquire(timeout=slot_timeout)
+        if not acquired:
+            return None
     with TTS_STATE_LOCK:
         now = time.monotonic()
         for old_key, (created, audio) in list(TTS_CACHE.items()):
             if now - created > TEMP_AUDIO_MAX_AGE_SECONDS:
                 TTS_CACHE_BYTES -= len(audio)
+                TTS_CACHE_PAID_KEYS.discard(old_key)
                 del TTS_CACHE[old_key]
         if not force_refresh and key in TTS_CACHE:
             created, audio = TTS_CACHE.pop(key)
             TTS_CACHE[key] = (created, audio)
+            if acquired:
+                TTS_SLOTS.release()
+                acquired = False
             return audio
         job = None if force_refresh else TTS_INFLIGHT.get(key)
         owner = job is None
@@ -2430,46 +2522,35 @@ def _cached_tts(key, producer, *, slot_timeout=4, force_refresh=False):
             job = {'event': threading.Event(), 'audio': None, 'error': None}
             TTS_INFLIGHT[inflight_key] = job
     if not owner:
+        if acquired:
+            TTS_SLOTS.release()
+            acquired = False
+        if is_prefetch:
+            return None
         if not job['event'].wait(TTS_WAIT_SECONDS):
             raise TtsError('语音仍在生成，请稍后重试。', 504)
         if job['error']:
             raise job['error']
         return job['audio']
-    acquired = False
     try:
         if not force_refresh:
-            disk_audio = _read_disk_tts_cache(key)
+            disk_audio = _read_disk_tts_cache(key, is_paid=is_paid)
             if disk_audio:
                 job['audio'] = disk_audio
                 with TTS_STATE_LOCK:
-                    if len(disk_audio) <= TTS_CACHE_MAX_BYTES:
-                        if key in TTS_CACHE:
-                            _, prev_audio = TTS_CACHE.pop(key)
-                            TTS_CACHE_BYTES -= len(prev_audio)
-                        TTS_CACHE[key] = (time.monotonic(), disk_audio)
-                        TTS_CACHE_BYTES += len(disk_audio)
-                        while TTS_CACHE and (len(TTS_CACHE) > TTS_CACHE_MAX_ENTRIES or TTS_CACHE_BYTES > TTS_CACHE_MAX_BYTES):
-                            _, (_, old_audio) = TTS_CACHE.popitem(last=False)
-                            TTS_CACHE_BYTES -= len(old_audio)
+                    _store_mem_tts_cache_locked(key, disk_audio, is_paid=is_paid)
                 return disk_audio
-        acquired = TTS_SLOTS.acquire(timeout=slot_timeout)
         if not acquired:
-            raise TtsError('正在处理其他语音，请稍后重试。', 429)
+            acquired = TTS_SLOTS.acquire(timeout=slot_timeout)
+            if not acquired:
+                raise TtsError('正在处理其他语音，请稍后重试。', 429)
         audio = producer()
         if not audio:
             raise TtsError('语音服务没有返回音频，请重试。')
         job['audio'] = audio
         with TTS_STATE_LOCK:
-            if len(audio) <= TTS_CACHE_MAX_BYTES:
-                if key in TTS_CACHE:
-                    _, prev_audio = TTS_CACHE.pop(key)
-                    TTS_CACHE_BYTES -= len(prev_audio)
-                TTS_CACHE[key] = (time.monotonic(), audio)
-                TTS_CACHE_BYTES += len(audio)
-                while TTS_CACHE and (len(TTS_CACHE) > TTS_CACHE_MAX_ENTRIES or TTS_CACHE_BYTES > TTS_CACHE_MAX_BYTES):
-                    _, (_, old_audio) = TTS_CACHE.popitem(last=False)
-                    TTS_CACHE_BYTES -= len(old_audio)
-        _write_disk_tts_cache(key, audio)
+            _store_mem_tts_cache_locked(key, audio, is_paid=is_paid)
+        _write_disk_tts_cache(key, audio, is_paid=is_paid)
         return audio
     except Exception as exc:
         job['error'] = exc if isinstance(exc, TtsError) else TtsError('语音生成失败，请检查网络后重试。')
@@ -2503,10 +2584,22 @@ def _fish_audio(payload, tts_model, on_chunk=None, api_key=None):
     if not headers:
         raise TtsError('尚未配置 Fish Audio 密钥，请在主页「系统 → 语音与密钥」或「声学工坊」填入保存。', 503)
     try:
-        response = _fish_http_post(
-            f'{FISH_BASE_URL}/v1/tts', json=payload,
-            headers=headers, timeout=FISH_HTTP_TIMEOUT, stream=True
-        )
+        response = None
+        for attempt in range(2):
+            try:
+                response = _fish_http_post(
+                    f'{FISH_BASE_URL}/v1/tts', json=payload,
+                    headers=headers, timeout=FISH_HTTP_TIMEOUT, stream=True
+                )
+                break
+            except requests.Timeout:
+                raise
+            except requests.exceptions.ConnectionError:
+                # 移动端切网/长空闲后长连接半开重置：仅在尚未收到任何上游响应前重置连接池并重试 1 次（不产生双倍扣费）
+                if attempt == 0:
+                    _reset_fish_http_session()
+                    continue
+                raise
         try:
             if response.status_code != 200:
                 status = response.status_code
@@ -2540,23 +2633,24 @@ def _fish_audio(payload, tts_model, on_chunk=None, api_key=None):
             _record_fish_ok()
             return b''.join(parts)
         finally:
-            response.close()
+            if response is not None:
+                response.close()
     except requests.Timeout as exc:
         raise TtsError('语音生成等待超时，请稍后重试。', 504) from exc
     except requests.RequestException as exc:
         raise TtsError('语音服务连接失败，请检查网络后重试。', 502) from exc
 
 
-def _stream_cached_tts(key, factory, mimetype='audio/mpeg', extra_headers=None, *, force_refresh=False):
-    """复用现有缓存及请求去重；单客户端提前取消不再毒化同 key 的并发等待者与缓存。"""
+def _stream_cached_tts(key, factory, mimetype='audio/mpeg', extra_headers=None, *, force_refresh=False, is_paid=False):
+    """复用现有缓存及请求去重；单客户端提前取消或卡顿不再毒化同 key 的并发等待者与缓存。"""
     messages = queue.Queue(maxsize=8)
     stopped = threading.Event()
 
     def emit(kind, value):
-        deadline = time.monotonic() + 15.0
+        deadline = time.monotonic() + 2.0
         while not stopped.is_set():
             try:
-                messages.put((kind, value), timeout=0.2)
+                messages.put((kind, value), timeout=0.1)
                 return
             except queue.Full:
                 if time.monotonic() >= deadline:
@@ -2572,7 +2666,7 @@ def _stream_cached_tts(key, factory, mimetype='audio/mpeg', extra_headers=None, 
                 emit('audio', data)
                 sent = True
         try:
-            audio = _cached_tts(key, lambda: factory(chunk), force_refresh=force_refresh)
+            audio = _cached_tts(key, lambda: factory(chunk), force_refresh=force_refresh, is_paid=is_paid)
             if not sent and not stopped.is_set():
                 emit('audio', audio)
             if not stopped.is_set():
@@ -2601,11 +2695,11 @@ def _stream_cached_tts(key, factory, mimetype='audio/mpeg', extra_headers=None, 
                 try:
                     kind, value = messages.get(timeout=TTS_WAIT_SECONDS)
                 except queue.Empty:
-                    raise TtsError('音频传输等待超时。', 504)
+                    return
                 if kind == 'done':
                     return
                 if kind == 'error':
-                    raise value
+                    return
                 yield value
         finally:
             stopped.set()
@@ -2742,6 +2836,7 @@ def _prepare_tts_job(data):
         'key': key,
         'model_name': model_name,
         'tts_model': resolved_tts_model,
+        'is_paid': _is_paid_tts_model(resolved_tts_model),
         'audio_mime': audio_mime,
         'audio_ext': audio_ext,
         'producer': producer,
@@ -2751,7 +2846,7 @@ def _prepare_tts_job(data):
 
 
 def prewarm_tts_items(items):
-    """低优先级后台预合成最多 6 句语音；严格受限于 2 并发与 429 冷却，绝不抢占实时播放。"""
+    """低优先级后台预合成最多 6 句语音；严格受限于 2 并发与 429 冷却，绝不抢占或毒化实时播放。"""
     if not isinstance(items, (list, tuple)) or not items:
         return 0
     if _in_fish_429_cooldown():
@@ -2766,7 +2861,7 @@ def prewarm_tts_items(items):
         except (TtsError, ConfigError):
             continue
         key = job['key']
-        if key in seen_keys or _is_tts_cached(key):
+        if key in seen_keys or _is_tts_cached(key, is_paid=job['is_paid']):
             continue
         seen_keys.add(key)
         jobs.append(job)
@@ -2777,12 +2872,15 @@ def prewarm_tts_items(items):
         for job in jobs:
             if _in_fish_429_cooldown():
                 break
-            if _is_tts_cached(job['key']):
+            if _is_tts_cached(job['key'], is_paid=job['is_paid']):
                 continue
             if not TTS_PREFETCH_SLOTS.acquire(timeout=0.5):
                 continue
             try:
-                _cached_tts(job['key'], job['producer'], slot_timeout=0.1)
+                _cached_tts(
+                    job['key'], job['producer'],
+                    slot_timeout=0.1, is_paid=job['is_paid'], is_prefetch=True
+                )
             except Exception:
                 pass
             finally:
@@ -2818,9 +2916,10 @@ def tts_api():
         if job['model_name'] != 'edge' and data.get('stream') is True and job['stream_factory'] is not None:
             return _stream_cached_tts(
                 job['key'], job['stream_factory'],
-                mimetype=job['audio_mime'], extra_headers=model_hdr, force_refresh=retake
+                mimetype=job['audio_mime'], extra_headers=model_hdr,
+                force_refresh=retake, is_paid=job['is_paid']
             )
-        audio = _cached_tts(job['key'], job['producer'], force_refresh=retake)
+        audio = _cached_tts(job['key'], job['producer'], force_refresh=retake, is_paid=job['is_paid'])
         response = send_file(io.BytesIO(audio), mimetype=job['audio_mime'], download_name=f"tts.{job['audio_ext']}")
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Fish-Model'] = job['tts_model']

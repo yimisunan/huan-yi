@@ -832,6 +832,17 @@
 
   const urls = new VoiceClient.AudioUrlStore(8, 16 * 1024 * 1024);
   const audioCache = new Map();
+  const prosodyModCache = new Map();
+  function rememberProsodyMod(id, mod) {
+    if (!id) return;
+    if (prosodyModCache.has(id)) prosodyModCache.delete(id);
+    prosodyModCache.set(id, mod);
+    while (prosodyModCache.size > 160) {
+      const oldest = prosodyModCache.keys().next().value;
+      if (oldest === undefined) break;
+      prosodyModCache.delete(oldest);
+    }
+  }
 
   let legacyConfirmOff = false;
   try {
@@ -1676,6 +1687,11 @@
         audioCache.set(toPrefix + k.slice(oldPrefix.length), v);
       }
     }
+    for (const [k, v] of [...prosodyModCache.entries()]) {
+      if (k.startsWith(oldPrefix)) {
+        rememberProsodyMod(toPrefix + k.slice(oldPrefix.length), v);
+      }
+    }
     let migratedSpeaking = false;
     if (speakingMessageId && speakingMessageId.startsWith(oldPrefix)) {
       speakingMessageId = toPrefix + speakingMessageId.slice(oldPrefix.length);
@@ -1698,10 +1714,10 @@
       if (!cfg) return false;
       const isEdge = String(cfg.voice).startsWith('edge:');
       if (!isEdge && !(await ensureFishKeyReady())) return false;
-      const prosodyMod = computeProsodyMod(m, who);
+      const id = 'preview:' + reqId + ':' + firstIdx;
+      const prosodyMod = resolveFrozenProsodyMod(id, m, who);
       const contextHint = String(m.context_hint || '');
       const subtextHint = String(m.subtext_hint || '');
-      const id = 'preview:' + reqId + ':' + firstIdx;
       const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, m.kind === 'thought');
       const existing = audioCache.get(cacheKey);
       if (existing && urls.has(existing)) return true;
@@ -1711,10 +1727,13 @@
       if (m.voice_script) extra.voice_script = m.voice_script;
       const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
       const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
+      let timeoutHandle = null;
       const blob = await Promise.race([
         VoiceClient.requestAudio(payload, { channel: 'live', maxBytes: 16 * 1024 * 1024 }).catch(() => null),
-        new Promise(resolve => setTimeout(() => resolve(null), timeoutMs))
-      ]);
+        new Promise(resolve => { timeoutHandle = setTimeout(() => resolve(null), timeoutMs); })
+      ]).finally(() => {
+        if (timeoutHandle !== null) clearTimeout(timeoutHandle);
+      });
       if (blob && cache.voice && !document.hidden) {
         const blobUrl = urls.add(blob);
         audioCache.set(cacheKey, blobUrl);
@@ -1766,7 +1785,12 @@
     updateStageCurtain();
     void (async () => {
       const firstIdx = firstVisibleMessageIndex(pv.messages);
-      await prewarmFirstLineForCurtain(pv.messages, pv.request_id, firstIdx, 2600);
+      const preBaseRev = Math.min(pv.messages.length, Math.max(pv.revealed || 0, firstIdx + 1));
+      const prePackedRev = isGalgameMobileActive()
+        ? packGalgameRevealed(pv.messages, preBaseRev)
+        : preBaseRev;
+      const preTargetIdx = resolveFocalAudioIndex(pv.messages, prePackedRev);
+      await prewarmFirstLineForCurtain(pv.messages, pv.request_id, preTargetIdx >= 0 ? preTargetIdx : firstIdx, 2600);
       if (token !== stagedPrewarmToken || !isStagedMode()) return;
       if (!streamPreview || streamPreview.request_id !== pv.request_id || !active()) {
         if (stagedPrewarmingReqId === pv.request_id) stagedPrewarmingReqId = '';
@@ -8498,15 +8522,16 @@
     const stam = stats['体力']?.num ?? 100;
     const intimateActive = Boolean(w?.intimate?.scene_active);
     const intimateBeat = Number(w?.intimate?.session_beats || 0);
-    const isIntimate = intimateActive || intimateBeat >= 1;
+    const rawActors = w?.intimate?.present_actors;
+    const actorAllowed = !Array.isArray(rawActors) || !rawActors.length || rawActors.includes(who);
+    const isIntimate = actorAllowed && (intimateActive || intimateBeat >= 1);
     const txt = String(m.voice_script || m.text || '');
     const hasPeakTag = VOICE_PEAK_TAG_RE.test(txt);
     const hasTensionTag = hasPeakTag || VOICE_TENSION_TAG_RE.test(txt);
     if (stam <= 15) {
-      if (isIntimate) {
-        return { speed_scale: 0.94, expressive_boost: 0.08, intimate_level: -1 };
-      }
-      return { speed_scale: 0.95, expressive_boost: 0.08 };
+      return isIntimate
+        ? { speed_scale: 0.94, expressive_boost: 0.08, intimate_level: -1 }
+        : { speed_scale: 0.95, expressive_boost: 0.08 };
     }
     if (isIntimate) {
       if (orgasm >= 70 || desire >= 85 || hasPeakTag) {
@@ -8524,6 +8549,14 @@
       return { expressive_boost: 0.04 };
     }
     return null;
+  }
+
+  function resolveFrozenProsodyMod(id, m, who) {
+    if (!m || m.kind !== 'dialogue' || !VOICED_SPEAKERS.has(who)) return null;
+    if (id && prosodyModCache.has(id)) return prosodyModCache.get(id);
+    const mod = computeProsodyMod(m, who);
+    if (id) rememberProsodyMod(id, mod);
+    return mod;
   }
 
   function makeSpeakingWave(extraClass = '') {
@@ -8805,6 +8838,7 @@
   function clearAudioCache() {
     cancelPrefetch();
     audioCache.clear();
+    prosodyModCache.clear();
     urls.clear();
   }
 
@@ -8923,7 +8957,7 @@
         if (!who) return;
         const cfg = resolveEffectiveVoiceCfg(who, config, m);
         if (!cfg) return;
-        const prosodyMod = computeProsodyMod(m, who);
+        const prosodyMod = resolveFrozenProsodyMod(id, m, who);
         const contextHint = String(m.context_hint || '');
         const subtextHint = String(m.subtext_hint || '');
         const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, m.kind === 'thought');
@@ -8960,7 +8994,9 @@
         if (!effCfg) continue;
         const isEdge = String(effCfg.voice).startsWith('edge:');
         if (!isEdge) needsFish = true;
-        voiced.push({ m, who, isEdge, idx: i, id: idPrefix + ':' + i, prosodyMod: computeProsodyMod(m, who) });
+        const lineId = idPrefix + ':' + i;
+        const emotion = (!isEdge && effCfg._thoughtEmotion) ? effCfg._thoughtEmotion : '';
+        voiced.push({ m, who, isEdge, emotion, idx: i, id: lineId, prosodyMod: resolveFrozenProsodyMod(lineId, m, who) });
       }
       if (!voiced.length) return;
       const fishOk = needsFish ? await ensureFishKeyReady() : false;
@@ -8971,6 +9007,7 @@
         void VoiceClient.prefetchBatch(ready.map(v => ({
           text: v.m.voice_script || v.m.text,
           speaker: v.who,
+          ...(v.emotion ? { emotion: v.emotion } : {}),
           ...(v.m.context_hint ? { context_hint: v.m.context_hint } : {}),
           ...(v.m.subtext_hint ? { subtext_hint: v.m.subtext_hint } : {}),
           ...(v.m.voice_script ? { voice_script: v.m.voice_script } : {}),
@@ -9075,7 +9112,10 @@
       const modelKey = resolveVoiceModelKey(who, cfg, config.__settings__ || {});
       const isD3 = modelKey === 'drama-3';
       const isThoughtLine = m.kind === 'thought';
-      const prosodyMod = computeProsodyMod(m, who);
+      if (isRetake && id) {
+        prosodyModCache.delete(id);
+      }
+      const prosodyMod = resolveFrozenProsodyMod(id, m, who);
       const contextHint = String(m.context_hint || '');
       const subtextHint = String(m.subtext_hint || '');
       const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, isThoughtLine);
@@ -9169,7 +9209,7 @@
               if (serial !== audioSerial) return;
               if (activeStream === stream) { stream.dispose(); activeStream = null; }
               const noRetryStatus = streamErr?.status >= 400 && streamErr?.status < 600;
-              if (!streamStarted && !noRetryStatus && streamErr?.name !== 'AbortError' && streamErr?.name !== 'NotAllowedError') {
+              if (!streamStarted && !noRetryStatus && streamErr?.name !== 'AbortError' && streamErr?.name !== 'NotAllowedError' && streamErr?.name !== 'TimeoutError') {
                 await playBuffered(payload);
               } else {
                 throw streamErr;
