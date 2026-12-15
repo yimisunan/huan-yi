@@ -2035,6 +2035,7 @@ def advance_npc_mind(
     aff_deltas=None,
     events=None,
     coy_chars=(),
+    consensual_chars=(),
     action_category='',
     pre_values=None,
     engine=None,
@@ -2049,6 +2050,7 @@ def advance_npc_mind(
     updates = mind_updates if isinstance(mind_updates, dict) else {}
     aff_map = aff_deltas if isinstance(aff_deltas, dict) else {}
     coy_set = set(coy_chars or ())
+    consensual_set = set(consensual_chars or ())
     ev_map = events if isinstance(events, dict) else {}
     shame_ev = ev_map.get('shame_events') or {}
     aff_ev = ev_map.get('affection_events') or {}
@@ -2152,6 +2154,7 @@ def advance_npc_mind(
             a_tags = aff_ev.get(name) or []
             d_tags = ds_ev.get(name) or []
             is_coy = name in coy_set
+            is_consensual = name in consensual_set
             cur_res = max(0, min(100, int(slot.get('resentment') or 0)))
 
             # 4a. Resentment accumulation on genuine offense / coercion / blackout push (anti-death-spiral)
@@ -2169,7 +2172,7 @@ def advance_npc_mind(
             if pre_sta is not None and int(pre_sta) <= 15 and ((t_sh03 in s_tags) or (t_sh04 in s_tags)):
                 res_gain += 15
             # Only add drop-based resentment when no explicit rejection tag already accounted for it
-            if (not is_coy) and (not has_explicit_reject) and dval <= -6:
+            if (not is_coy) and (not is_consensual) and (not has_explicit_reject) and dval <= -6:
                 res_gain += 8
             if t_aff02 not in a_tags:
                 res_gain = min(15, res_gain)
@@ -2203,6 +2206,8 @@ def advance_npc_mind(
 
             if is_coy:
                 slot['last_shift_kind'] = 'coy_fluster'
+            elif is_consensual and res_gain == 0:
+                slot['last_shift_kind'] = 'warm_gain' if dval >= 1 else ''
             elif res_gain > 0 or (dval <= -1 and not is_coy):
                 slot['last_shift_kind'] = 'true_friction'
             elif dval >= 1:
@@ -4700,7 +4705,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
     events=parsed['events'];lifecycle=None;states=None;counts=None
     task_completed=False;task_issued=False;completed_task_info=None
     leverage_triggered=None;intel_consumed=None;schedule_moves=[]
-    charm_gained_now=False;coy_chars=[]
+    charm_gained_now=False;coy_chars=[];consensual_chars=[]
     active_cast=parsed.get('active_cast') or []
     prologue_active_pre=bool(ly_pre.get('prologue_active'))
     intl_pre=st_pre.get('intimate') or save_store.default_intimate()
@@ -4909,6 +4914,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
         if isinstance((ev_meta or {}).get('calc_notes'), list):
             ev_calc_notes.extend(ev_meta['calc_notes'])
         coy_chars = (ev_meta or {}).get('coy_chars') or []
+        consensual_chars = (ev_meta or {}).get('consensual_chars') or []
         auto_climax = (ev_meta or {}).get('auto_climax') or []
         lev_meta=(ev_meta or {}).get('leverage_meta') or {}
         if use_leverage and lev_meta.get('applied'):
@@ -5589,6 +5595,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             aff_deltas=aff_deltas,
             events=events if kind=='action' else None,
             coy_chars=coy_chars,
+            consensual_chars=consensual_chars,
             action_category=value.get('category','A') if kind=='action' else '',
             pre_values=before_values,
             engine=engine,

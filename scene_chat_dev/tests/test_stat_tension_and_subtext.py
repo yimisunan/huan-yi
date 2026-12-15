@@ -920,6 +920,187 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         self.assertIn('女主身材视觉吸引', hint_drought)
         self.assertNotIn('第三人称', hint_drought)
 
+    def test_consensual_surrender_and_scaled_coy_prevent_false_affection_drops(self):
+        """Consensual deep/heavy intimacy (both scaled coy Gate 3 and non-coy full cooperation) must not drop affection or poison resentment/shift_kind."""
+        coy_tag = ic._event_tag('AFFECTION_12')
+        c_heavy = ic._event_tag('SHAME_04')
+        dep_yield = ic._event_tag('DEPRAVITY_08')
+        dep_climax = ic._event_tag('DEPRAVITY_09')
+        ds_mid_org = ic._event_tag('DS_15')
+        ds_climax = ic._event_tag('DS_17')
+        aff_comfort = ic._event_tag('AFFECTION_03')
+        mem_file = str(self.root / rr.FILES[0])
+
+        # 1. Replay Su Wanqing seq 82 (aff=88, shame=58, dep=28, unlocked cap=95, charm=80): scaled coy Gate 3 (limit 65) passes
+        self._patch_save_panels({
+            '系统宿主': {'魅力': 80},
+            '苏婉青': {'好感': 88, '羞耻': 58, '欲望': 73, '堕落': 28, '体力': 70, '被动': 1},
+        })
+        coy_82 = set()
+        notes_82 = []
+        res_82 = ic.process_affection_system(
+            {'苏婉青': [coy_tag]}, {'苏婉青': [c_heavy]}, mem_file,
+            su_85_unlocked=True, host_charm=80, resentment_map={'苏婉青': 0},
+            privacy='locked_private', active_cast=['苏婉青'],
+            ds_events={'苏婉青': [ic._event_tag('DS_16')]},
+            depravity_events={'苏婉青': [dep_yield]},
+            intimate_active=True, coy_out=coy_82, calc_notes_out=notes_82,
+        )
+        self.assertEqual(coy_82, {'苏婉青'})
+        self.assertEqual(res_82['苏婉青'], 90)  # +1 coy +1 charm
+
+        # 2. Replay Su Wanqing seq 86 (aff=82, shame=55, dep=40): scaled coy Gate 3 (limit 75) passes instead of failing on >=55
+        self._patch_save_panels({
+            '苏婉青': {'好感': 82, '羞耻': 55, '欲望': 80, '堕落': 40, '体力': 60, '被动': 2},
+        })
+        coy_86 = set()
+        res_86 = ic.process_affection_system(
+            {'苏婉青': [coy_tag]}, {'苏婉青': [c_heavy]}, mem_file,
+            su_85_unlocked=True, host_charm=80, resentment_map={'苏婉青': 0},
+            privacy='locked_private', active_cast=['苏婉青'],
+            ds_events={'苏婉青': [ds_climax]},
+            depravity_events={'苏婉青': [dep_yield, dep_climax, ic._event_tag('DEPRAVITY_04')]},
+            intimate_active=True, coy_out=coy_86,
+        )
+        self.assertEqual(coy_86, {'苏婉青'})
+        self.assertEqual(res_86['苏婉青'], 84)
+
+        # 3. Replay Su Wanqing seq 87 (aff=79, shame=53, dep=43, NO coy tag — fully cooperative): consensual_surrender exempts -6/-3 drop
+        self._patch_save_panels({
+            '苏婉青': {'好感': 79, '羞耻': 53, '欲望': 51, '堕落': 43, '体力': 55, '被动': 2},
+        })
+        cons_87 = set()
+        notes_87 = []
+        res_87 = ic.process_affection_system(
+            {}, {'苏婉青': [c_heavy]}, mem_file,
+            su_85_unlocked=True, host_charm=80, resentment_map={'苏婉青': 0},
+            privacy='locked_private', active_cast=['苏婉青'],
+            ds_events={'苏婉青': [ds_mid_org]},
+            depravity_events={'苏婉青': [dep_yield]},
+            intimate_active=True, consensual_out=cons_87, calc_notes_out=notes_87,
+        )
+        self.assertEqual(cons_87, {'苏婉青'})
+        self.assertEqual(res_87, {})  # 0 drop!
+        self.assertTrue(any('合意沉沦' in n['text'] for n in notes_87), notes_87)
+
+        st87, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        sp.advance_npc_mind(
+            st87, active_cast=['苏婉青'], aff_deltas={'苏婉青': 0},
+            events={'shame_events': {'苏婉青': [c_heavy]}, 'affection_events': {}, 'ds_events': {'苏婉青': [ds_mid_org]}, 'host_events': []},
+            coy_chars=[], consensual_chars=list(cons_87), action_category='C', engine=ic,
+        )
+        self.assertEqual(st87['npc_mind']['苏婉青']['resentment'], 0)
+        self.assertNotEqual(st87['npc_mind']['苏婉青']['last_shift_kind'], 'true_friction')
+
+        # 4. Replay Su Wanqing seq 89 (aff=78, shame=39, dep=60, climax + 基础安抚): exempts drop + grants +1 pleasure bonus (+3 total with charm)
+        self._patch_save_panels({
+            '系统宿主': {'魅力': 82},
+            '苏婉青': {'好感': 78, '羞耻': 39, '欲望': 85, '堕落': 60, '体力': 40, '被动': 3},
+        })
+        cons_89 = set()
+        notes_89 = []
+        res_89 = ic.process_affection_system(
+            {'苏婉青': [aff_comfort]}, {'苏婉青': [c_heavy]}, mem_file,
+            su_85_unlocked=True, host_charm=82, resentment_map={'苏婉青': 0},
+            privacy='locked_private', active_cast=['苏婉青'],
+            ds_events={'苏婉青': [ds_climax]},
+            depravity_events={'苏婉青': [dep_yield, dep_climax]},
+            intimate_active=True, consensual_out=cons_89, calc_notes_out=notes_89,
+        )
+        self.assertEqual(cons_89, {'苏婉青'})
+        self.assertEqual(res_89['苏婉青'], 81)  # +1 comfort +1 pleasure bonus +1 charm
+        self.assertTrue(any('欢愉依恋 +1' in n['text'] for n in notes_89), notes_89)
+
+        st89, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        sp.advance_npc_mind(
+            st89, active_cast=['苏婉青'], aff_deltas={'苏婉青': 3},
+            events={'shame_events': {'苏婉青': [c_heavy]}, 'affection_events': {'苏婉青': [aff_comfort]}, 'ds_events': {'苏婉青': [ds_climax]}, 'host_events': []},
+            coy_chars=[], consensual_chars=list(cons_89), action_category='C', engine=ic,
+        )
+        self.assertEqual(st89['npc_mind']['苏婉青']['resentment'], 0)
+        self.assertEqual(st89['npc_mind']['苏婉青']['last_shift_kind'], 'warm_gain')
+
+        # 5. Full apply_story_events integration check surfaces consensual_chars in ev_meta
+        engine = rr._engine(self.root, self.root)
+        ev_meta = rr._engine_call(
+            engine.apply_story_events,
+            {
+                'shame_events': {'苏婉青': [c_heavy]},
+                'affection_events': {},
+                'ds_events': {'苏婉青': [ds_climax]},
+                'depravity_events': {'苏婉青': [dep_yield, dep_climax]},
+                'host_events': [],
+                'vigilance_events': {},
+            },
+            None,
+            1,
+            active_cast=['苏婉青'],
+            privacy='locked_private',
+            action_category='C',
+        )
+        self.assertEqual(ev_meta.get('consensual_chars'), ['苏婉青'])
+        st_post, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        self.assertGreaterEqual(st_post['panels']['苏婉青']['好感'], 79)
+
+    def test_consensual_surrender_respects_all_coercion_and_early_defense_guards(self):
+        """Consensual surrender must hard-block on early high-shame defense, coercion/rejection, struggle, blackout, resentment>=30, or open_public multi-cast."""
+        c_deep = ic._event_tag('SHAME_03')
+        c_heavy = ic._event_tag('SHAME_04')
+        dep_yield = ic._event_tag('DEPRAVITY_08')
+        dep_climax = ic._event_tag('DEPRAVITY_09')
+        dep_forced = ic._event_tag('DEPRAVITY_01')
+        ds_climax = ic._event_tag('DS_17')
+        mem_file = str(self.root / rr.FILES[0])
+
+        # 1. Early high-shame, low-dep (aff=88, shame=82, dep=10): blocked
+        self._patch_save_panels({
+            '沈知韫': {'好感': 88, '羞耻': 82, '欲望': 65, '堕落': 10, '体力': 85, '被动': 0},
+        })
+        cons = set()
+        res = ic.process_affection_system(
+            {}, {'沈知韫': [c_deep]}, mem_file,
+            resentment_map={'沈知韫': 0}, privacy='locked_private', active_cast=['沈知韫'],
+            ds_events={'沈知韫': [ds_climax]}, depravity_events={'沈知韫': [dep_yield, dep_climax]},
+            intimate_active=True, consensual_out=cons,
+        )
+        self.assertEqual(cons, set())
+        self.assertLess(res['沈知韫'], 88)
+
+        # Base ripe state (would pass if no hard block)
+        self._patch_save_panels({
+            '苏婉青': {'好感': 82, '羞耻': 48, '欲望': 80, '堕落': 45, '体力': 60, '被动': 2},
+        })
+        cases = [
+            ('rejection', {'苏婉青': [ic._event_tag('AFFECTION_01')]}, {'苏婉青': [c_heavy]}, {'苏婉青': [ds_climax]}, {'苏婉青': [dep_climax]}, 0, 'locked_private', ['苏婉青']),
+            ('violent_struggle', {}, {'苏婉青': [c_heavy]}, {'苏婉青': [ic._event_tag('DS_10'), ds_climax]}, {'苏婉青': [dep_climax]}, 0, 'locked_private', ['苏婉青']),
+            ('forced_swallow', {}, {'苏婉青': [c_heavy]}, {'苏婉青': [ds_climax]}, {'苏婉青': [dep_forced, dep_climax]}, 0, 'locked_private', ['苏婉青']),
+            ('dissociation', {}, {'苏婉青': [c_heavy, ic._event_tag('SHAME_13')]}, {'苏婉青': [ds_climax]}, {'苏婉青': [dep_climax]}, 0, 'locked_private', ['苏婉青']),
+            ('high_resentment', {}, {'苏婉青': [c_heavy]}, {'苏婉青': [ds_climax]}, {'苏婉青': [dep_climax]}, 30, 'locked_private', ['苏婉青']),
+            ('open_public_crowded', {}, {'苏婉青': [c_heavy]}, {'苏婉青': [ds_climax]}, {'苏婉青': [dep_climax]}, 0, 'open_public', ['苏婉青', '沈知韫']),
+        ]
+        for label, aff_ev, sh_ev, ds_ev, dep_ev, res_v, priv, cast in cases:
+            cons_c = set()
+            out = ic.process_affection_system(
+                aff_ev, sh_ev, mem_file,
+                resentment_map={'苏婉青': res_v}, privacy=priv, active_cast=cast,
+                ds_events=ds_ev, depravity_events=dep_ev,
+                intimate_active=True, consensual_out=cons_c,
+            )
+            self.assertEqual(cons_c, set(), f'{label} must block consensual surrender')
+            self.assertLess(out['苏婉青'], 82, f'{label} must still incur affection penalty')
+
+        # Blackout (stamina <= 15): blocked
+        self._patch_save_panels({'苏婉青': {'体力': 12}})
+        cons_bo = set()
+        out_bo = ic.process_affection_system(
+            {}, {'苏婉青': [c_heavy]}, mem_file,
+            resentment_map={'苏婉青': 0}, privacy='locked_private', active_cast=['苏婉青'],
+            ds_events={'苏婉青': [ds_climax]}, depravity_events={'苏婉青': [dep_climax]},
+            intimate_active=True, consensual_out=cons_bo,
+        )
+        self.assertEqual(cons_bo, set())
+        self.assertLess(out_bo['苏婉青'], 82)
+
 
 if __name__ == '__main__':
     unittest.main()

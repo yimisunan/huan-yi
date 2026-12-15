@@ -2421,6 +2421,8 @@ def process_affection_system(
     stealth_blindspot_map=None,
     adrenaline_chars=None,
     control_map=None,
+    depravity_events=None,
+    consensual_out=None,
     calc_notes_out=None,
 ):
     """
@@ -2461,6 +2463,7 @@ def process_affection_system(
     res_map = resentment_map if isinstance(resentment_map, dict) else {}
     cast_list = list(active_cast or ())
     ds_map = ds_events if isinstance(ds_events, dict) else {}
+    dep_map = depravity_events if isinstance(depravity_events, dict) else {}
     coy_tag = _event_tag('AFFECTION_12')
     coy_res_block = int(_event_param('AFFECTION_12', 'resentment_block_03'))
     adr_set = set(adrenaline_chars or ())
@@ -2499,13 +2502,34 @@ def process_affection_system(
         buff_lv = _sensual_buff_level(char_buffs, aroma_active=_aroma_level_for(aroma_targets, char_name))
         has_sensual = buff_lv >= 1
 
-        # 0. 六重确定性安全硬闸：评估「欲拒还迎_嘴硬心软」是否真正满足表里翻正资格
+        # 0. 共享基础判定上下文（供「欲拒还迎安全闸」与「合意沉沦闭环」共用）
+        has_deep_heavy = (_event_tag('SHAME_03') in s_tags or _event_tag('SHAME_04') in s_tags)
+        has_mid_c = (_event_tag('SHAME_02') in s_tags)
+        has_any_c_shame = bool(
+            has_deep_heavy or has_mid_c or (_event_tag('SHAME_01') in s_tags)
+        )
+        coercive_aff = {_event_tag('AFFECTION_01'), _event_tag('AFFECTION_02')}
+        coercive_shame = {_event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13')}
+        aff_floor = max(
+            20,
+            COY_AFF_FLOORS.get(char_name, 60)
+            - (5 if cur_passive >= 3 else 0)
+            - (5 if buff_lv >= 2 else 0)
+            - (5 if char_name in adr_set else 0),
+        )
+        is_crowded_public = (privacy == 'open_public') and (len(cast_list) >= 2 or '徐承邺' in cast_list)
+        bs_lv = int((stealth_blindspot_map or {}).get(char_name, 0) or 0)
+        public_coy_blocked = False
+        if is_crowded_public:
+            if has_deep_heavy:
+                public_coy_blocked = True
+            elif has_mid_c and bs_lv < 2:
+                public_coy_blocked = True
+
+        # 0.1 六重确定性安全硬闸：评估「欲拒还迎_嘴硬心软」是否真正满足表里翻正资格
         coy_qualified = False
+        coy_pending_warn = None
         if coy_tag in a_tags:
-            has_deep_heavy = (_event_tag('SHAME_03') in s_tags or _event_tag('SHAME_04') in s_tags)
-            has_mid_c = (_event_tag('SHAME_02') in s_tags)
-            coercive_aff = {_event_tag('AFFECTION_01'), _event_tag('AFFECTION_02')}
-            coercive_shame = {_event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13')}
             flirt_shame_tags = {
                 _event_tag('SHAME_01'), _event_tag('SHAME_02'), _event_tag('SHAME_03'),
                 _event_tag('SHAME_04'), _event_tag('SHAME_19'), _event_tag('SHAME_20'),
@@ -2517,21 +2541,8 @@ def process_affection_system(
             has_flirt_or_intimate_context = bool(
                 intimate_active or (set(s_tags) & flirt_shame_tags) or (set(d_tags) & flirt_ds_tags)
             )
-            aff_floor = max(
-                20,
-                COY_AFF_FLOORS.get(char_name, 60)
-                - (5 if cur_passive >= 3 else 0)
-                - (5 if buff_lv >= 2 else 0)
-                - (5 if char_name in adr_set else 0),
-            )
-            is_crowded_public = (privacy == 'open_public') and (len(cast_list) >= 2 or '徐承邺' in cast_list)
-            bs_lv = int((stealth_blindspot_map or {}).get(char_name, 0) or 0)
-            public_coy_blocked = False
-            if is_crowded_public:
-                if has_deep_heavy:
-                    public_coy_blocked = True
-                elif has_mid_c and bs_lv < 2:
-                    public_coy_blocked = True
+            # 深/重度翻正羞耻窗随堕落度分级放宽（早期 <20 严守 55，突破期 20~29 放宽至 65，破 30 锁后放宽至 75）
+            deep_heavy_coy_limit = 75 if cur_dep >= 30 else (65 if cur_dep >= 20 else 55)
 
             block_reason = ''
             public_block_reason = ''
@@ -2541,7 +2552,7 @@ def process_affection_system(
             elif not (cur_aff >= aff_floor or cur_des >= 20 or cur_dep >= 5 or has_sensual):
                 block_reason = f'感情与生理未达准入(好感{cur_aff}<{aff_floor}且欲望{cur_des}<20)'
                 public_block_reason = f'好感({cur_aff})与情动({cur_des})尚未达到翻正门槛'
-            elif (has_deep_heavy and cur_shame >= 55) or (has_mid_c and cur_shame >= 92 and cur_des < 20 and not has_sensual):
+            elif (has_deep_heavy and cur_shame >= deep_heavy_coy_limit) or (has_mid_c and cur_shame >= 92 and cur_des < 20 and not has_sensual):
                 block_reason = f'高羞耻({cur_shame})越界烈度超窗'
                 public_block_reason = f'当前羞耻({cur_shame})偏高，本轮越界烈度超出翻正窗口'
             elif (set(a_tags) & coercive_aff) or (set(s_tags) & coercive_shame) or (_event_tag('DS_10') in d_tags) or cur_sta <= 15:
@@ -2560,19 +2571,76 @@ def process_affection_system(
                     coy_out.add(char_name)
                 if is_crowded_public and bs_lv >= 1 and (has_mid_c or _event_tag('SHAME_01') in s_tags):
                     _append_calc_note(calc_notes_out, 'stealth', char_name, f'{char_name} 视线/认知盲区(L{bs_lv})掩护：公开多人场暗触豁免拦截', 'positive')
-                print(f" [好感引擎] 💞 {char_name} 通过安全闸，触发【欲拒还迎·表里翻正】：免除本轮轻中越界扣分并转为正向心动。")
-                _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 欲拒还迎安全闸通过：免除轻中越界扣分并翻正心动', 'positive')
+                print(f" [好感引擎] 💞 {char_name} 通过安全闸，触发【欲拒还迎·表里翻正】：免除本轮越界扣分并转为正向心动。")
+                _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 欲拒还迎安全闸通过：免除本轮越界扣分并翻正心动', 'positive')
             else:
-                print(f" [好感引擎] 🚫 {char_name} 未通过【欲拒还迎】安全闸（{block_reason}），驳回翻正并按真实防线结算。")
-                _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 欲拒还迎未生效（{public_block_reason}），按真实防线结算', 'warn')
-        
+                coy_pending_warn = (block_reason, public_block_reason)
+
         # 1. 越界联动下降机制 (羞耻>=90且堕落<10防线完好；Lv.4 须先将权力天平推至>=+15才可豁免完好防线，禁止无脑关刹车)
         cur_ctrl_aff = int((control_map or {}).get(char_name, save_store.DEFAULT_HEROINE_CONTROL.get(char_name, -30)))
         lv4_dominance_ready = (cur_passive >= 4 and cur_ctrl_aff >= 15)
         intact_defense = (cur_shame >= 90 and cur_dep < 10 and not lv4_dominance_ready)
+
+        # 0.5 确定性「合意沉沦」免罚闭环：消除“彻底配合不装矜持反而失去欲拒还迎免罚通道”的倒挂
+        consensual_qualified = False
+        consensual_pleasure_bonus = False
+        if (not coy_qualified) and has_any_c_shame and (not intact_defense):
+            dep_tags = dep_map.get(char_name, [])
+            if not isinstance(dep_tags, list):
+                dep_tags = []
+            hard_block_shame = coercive_shame | {_event_tag('SHAME_09'), _event_tag('SHAME_14')}
+            has_hard_block = (
+                cur_res >= coy_res_block
+                or bool(set(a_tags) & coercive_aff)
+                or bool(set(s_tags) & hard_block_shame)
+                or (_event_tag('DS_10') in d_tags)
+                or (_event_tag('DEPRAVITY_01') in dep_tags)
+                or cur_sta <= 15
+                or public_coy_blocked
+                or not (intimate_active or privacy in ('locked_private', 'private_solo', 'semi_private', 'thin_wall', 'under_cover'))
+            )
+            if not has_hard_block:
+                active_unlock_tags = {
+                    _event_tag('DEPRAVITY_04'), _event_tag('DEPRAVITY_05'), _event_tag('DEPRAVITY_06'),
+                }
+                strong_surrender = bool(
+                    (set(dep_tags) & active_unlock_tags)
+                    or (_event_tag('DEPRAVITY_09') in dep_tags)
+                    or (_event_tag('DS_17') in d_tags)
+                )
+                steady_surrender = bool(
+                    strong_surrender
+                    or (_event_tag('DEPRAVITY_08') in dep_tags)
+                    or (set(d_tags) & {_event_tag('DS_15'), _event_tag('DS_16')})
+                )
+                if _event_tag('SHAME_04') in s_tags:
+                    path_a_shame_lim = 70 if cur_dep >= 30 else 60
+                elif _event_tag('SHAME_03') in s_tags:
+                    path_a_shame_lim = 78 if cur_dep >= 30 else 68
+                else:
+                    path_a_shame_lim = 78
+                path_a_ok = (cur_aff >= max(65, aff_floor) and cur_dep >= 20 and steady_surrender and cur_shame < path_a_shame_lim)
+                path_b_ok = (cur_aff >= max(75, aff_floor) and cur_dep >= 15 and strong_surrender and cur_shame < 75)
+                if path_a_ok or path_b_ok:
+                    consensual_qualified = True
+                    consensual_pleasure_bonus = strong_surrender
+                    if isinstance(consensual_out, set):
+                        consensual_out.add(char_name)
+                    if consensual_pleasure_bonus:
+                        print(f" [好感引擎] 💓 {char_name} 触发【合意沉沦·欢愉依恋】：免除本轮越界扣分并正向回馈 +1。")
+                        _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 合意沉沦(绝顶/主动迎合)：免除越界扣分并触发欢愉依恋 +1', 'positive')
+                    else:
+                        print(f" [好感引擎] 💓 {char_name} 触发【合意沉沦·防线松动迎合】：免除本轮越界扣分。")
+                        _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 合意沉沦(防线松动迎合)：免除本轮越界扣分', 'positive')
+
+        if coy_pending_warn and not consensual_qualified:
+            block_reason, public_block_reason = coy_pending_warn
+            print(f" [好感引擎] 🚫 {char_name} 未通过【欲拒还迎】安全闸（{block_reason}），驳回翻正并按真实防线结算。")
+            _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 欲拒还迎未生效（{public_block_reason}），按真实防线结算', 'warn')
+
         violation_drop = 0
         hit_c_tier = ''
-        if not coy_qualified:
+        if (not coy_qualified) and (not consensual_qualified):
             if _event_tag('SHAME_04') in s_tags:
                 hit_c_tier = 'SHAME_04'
                 if cur_aff > _event_param('SHAME_04', 'cur_aff_03'):
@@ -2723,6 +2791,9 @@ def process_affection_system(
             elif tag == coy_tag and coy_qualified:
                 g = _event_param('AFFECTION_12', 'new_aff_01')
                 new_aff += g; positive_gain += g
+        if consensual_pleasure_bonus:
+            new_aff += 1
+            positive_gain += 1
         if positive_gain > 0 and charm_info['aff_bonus'] > 0:
             new_aff += charm_info['aff_bonus']
             print(f" [好感引擎] ✨ 宿主魅力({charm_info['charm']}·{charm_info['name']})破冰加成：正面好感额外 +{charm_info['aff_bonus']}。")
@@ -5505,7 +5576,10 @@ def _execute_injection_internal(current_round, story_nodes, memory_deltas, panel
         _sync_pipeline_mem()
 
     if affection_events or shame_events:
-        computed_aff = process_affection_system(affection_events, shame_events, MEMORY_FILE)
+        computed_aff = process_affection_system(
+            affection_events, shame_events, MEMORY_FILE,
+            ds_events=ds_events, depravity_events=depravity_events,
+        )
         for char, new_val in computed_aff.items():
             panel_changes.setdefault(char, {})["好感"] = new_val
         _sync_pipeline_mem()
@@ -5755,6 +5829,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         for h in save_store.HEROINES
     }
     coy_chars = set()
+    consensual_chars = set()
     if shame or norm_events['affection_events']:
         host_biz_aff = int((panels.get('系统宿主') or {}).get('商业嗅觉', 0) or 0)
         for who, val in process_affection_system(
@@ -5770,6 +5845,8 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             stealth_blindspot_map=stealth_flags_ev['blindspot_levels'],
             adrenaline_chars=adrenaline_active_chars,
             control_map=(intl_now.get('control') if isinstance(intl_now.get('control'), dict) else None),
+            depravity_events=norm_events['depravity_events'],
+            consensual_out=consensual_chars,
             calc_notes_out=calc_notes,
         ).items():
             panels.setdefault(who, {})['好感'] = val
@@ -5911,6 +5988,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         'calc_notes': calc_notes,
         'auto_climax': sorted(auto_climax),
         'coy_chars': sorted(coy_chars),
+        'consensual_chars': sorted(consensual_chars),
     }
 
 
