@@ -17,7 +17,7 @@ import story_progression as sp
 
 class StatBalanceOverhaulTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='tmp_statbal-', dir=ROOT / 'scene_chat_dev/tmp')
+        self.temp = tempfile.TemporaryDirectory(prefix='tmp_statbal-')
         self.root = Path(self.temp.name)
         self.prev_paths = (ic.BASE_DIR, ic.DATA_DIR, ic.MEMORY_FILE, ic.ITEM_FILE, ic.DATA_JSON_FILE)
         ic.BASE_DIR = str(self.root)

@@ -14,7 +14,6 @@ sys.path.insert(0, str(ROOT))
 import interaction_runtime as ir
 import relationship_query as rq
 import round_runtime as rr
-import scene_chat
 import story_compiler as sc
 import story_service as ss
 
@@ -34,8 +33,6 @@ def _copy_project(dst: Path):
         'save_store.py',
         'story_compiler.py',
         'story_progression.py',
-        'story_reading.py',
-        'scene_chat.py',
         'story_service.py',
     ):
         src = ROOT / rel
@@ -82,12 +79,10 @@ class RuntimeEfficiencyTests(unittest.TestCase):
             rq.RelationshipRegistry(self.tmp).verify_view()
         view_path.write_text(orig_view, encoding='utf-8')
 
-        # 3) scene_chat reference alias cache + invalidation on 角色类.json edit
-        svc = ss.StoryService(self.tmp)
-        helper = scene_chat.SceneService(self.tmp, svc)
-        refs_a = helper.references('我想问问徐承邺什么时候回老宅', [])
+        # 3) interaction_runtime reference alias cache hit
+        refs_a = ir.extract_references(self.tmp, '我想问问徐承邺什么时候回老宅', [])
         self.assertTrue(any(r['name'] == '徐承邺' for r in refs_a))
-        refs_b = helper.references('我想问问徐承邺什么时候回老宅', [])
+        refs_b = ir.extract_references(self.tmp, '我想问问徐承邺什么时候回老宅', [])
         self.assertEqual(refs_a, refs_b)
 
     def test_02_lazy_v2_skips_live_txt_and_preserves_tamper_detection(self):

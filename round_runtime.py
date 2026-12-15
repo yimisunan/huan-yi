@@ -524,7 +524,6 @@ MICRO_STATES = ('momentary_ease', 'residual_tension', 'confusion_debt')
 ROUND_NPCS = ('沈知韫', '苏婉青', '徐念薇')
 CONDITION_NPCS = (*ROUND_NPCS, '徐承邺')
 BREAKOUT_LIMITS = {'破局_日常冗余': 5, '破局_模式重复': 3, '破局_社交淤积': 3, '破局_张力淤积': 2}
-LIFE_ANCHOR = '【回合生命周期】'
 GUARD_EVENT_ID = 'HOST_07'
 EXHAUST_EVENT_ID = 'DS_11'
 ROUND_CONDITION_FIELDS = {'intensity', 'effective_progress', 'scene', 'npc', 'action_changed',

@@ -7,17 +7,6 @@
     "工作室",
     "公司"
   ],
-  "operations": [
-    "move_player",
-    "transfer_item",
-    "use_recovery_item",
-    "use_item",
-    "batch_item_actions",
-    "deploy_item",
-    "retrieve_item",
-    "inspect_deployed",
-    "keepsake_action"
-  ],
   "resource": {
     "status": "active",
     "version": 2,
@@ -35,7 +24,6 @@
     },
     "intimate_min_beats_for_discount": 1,
     "intimate_stamina_floor": 10,
-    "vigor_maximum": 100,
     "vigor_min_floor_guard": 15,
     "vigor_costs": {
       "A": 2,
@@ -53,27 +41,15 @@
     "maximum": 100,
     "minimum_action": 2,
     "item_recovery_percent": 20,
-    "recovery_cycle": "between_completed_overnight_sleeps",
     "overnight": "restore_to_maximum"
   },
   "progression": {
     "clock": "game_day_and_HH:MM",
-    "close_memory": "cross_midnight_or_final_stamina_below_2",
-    "actions": "accepted_paid_story_actions",
-    "legacy_timers": "BUFF/道具/微状态/守护/破局按有效行动；任务按实际面板；监视按人物分档衰减（苏1.5/沈徐2/薇3），每有效行动一次回宅判定",
-    "stage_threshold": null,
-    "game_minutes": null
-  },
-  "secret_disclosure": {
-    "status": "pending",
-    "rule": "保持关系称谓库既有知情资格，不新增秘密解锁"
+    "actions": "accepted_paid_story_actions"
   },
   "memory": {
     "fact_chars": 160,
     "round_chars": 600,
-    "l2_chars": 240,
-    "l3_chars": 600,
-    "l4_chars": 900,
     "context_chars": 6000,
     "history_turns": 6,
     "history_chars": 12000,
@@ -120,18 +96,15 @@
   },
   "shop": {
     "status": "active",
-    "catalog": "txt文件/系统商城目录.json",
-    "cost_stamina": 0
+    "catalog": "txt文件/系统商城目录.json"
   },
   "intel": {
     "status": "active",
     "catalog": "txt文件/商业情报目录.json",
-    "leverage_min_biz": 60,
-    "cost_stamina": 0
+    "leverage_min_biz": 60
   },
   "passive": {
     "status": "active",
-    "cost_stamina": 0,
     "costs": {
       "1": 20,
       "2": 50,

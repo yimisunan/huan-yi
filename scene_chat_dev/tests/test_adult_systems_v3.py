@@ -104,7 +104,7 @@ def _make_res_body(option_id, category, action, events_dict, *, operation=None, 
 class AdultSystemsV3Tests(unittest.TestCase):
     def setUp(self):
         import shutil
-        self.temp = tempfile.TemporaryDirectory(prefix='tmp_v3_adult-', dir=ROOT / 'scene_chat_dev/tmp')
+        self.temp = tempfile.TemporaryDirectory(prefix='tmp_v3_adult-')
         self.root = fixture(self.temp.name, progression=True)
         shutil.copyfile(ROOT / 'txt文件/世界变故库.json', self.root / 'txt文件/世界变故库.json')
         self.prev_engine = _bind_engine(self.root)

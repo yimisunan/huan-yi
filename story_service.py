@@ -16,8 +16,6 @@ from flask import Response, abort, jsonify, request, stream_with_context
 from werkzeug.exceptions import HTTPException
 import round_runtime as rr
 import save_store
-import relationship_query as rq
-import story_reading as sr
 import interaction_runtime as ir
 import story_compiler as sc
 import story_progression as sp
@@ -25,16 +23,6 @@ import story_progression as sp
 STORY_PROTOCOL = 3
 LEASE_SECONDS = 120
 ACTIVE = {'preparing', 'queued', 'generating', 'validating', 'awaiting_review', 'refund_pending'}
-RULES = ('txt文件/一键注入指南.txt', 'txt文件/全局执行法典.md',
-         'txt文件/提示词.md', 'txt文件/故事检索索引.md',
-         'txt文件/知识库/世界观类.json', 'txt文件/知识库/角色类.json',
-         'txt文件/知识库/叙事判断.json', 'txt文件/知识库/系统标签类.json', 'txt文件/事件注册表.json',
-         rq.SOURCE, rq.VIEW, rq.RESOLVER, 'story_reading.py')
-
-READ_TOOLS = {'read_file', 'read_file_full', 'read_file_part'}
-READONLY_TOOLS = READ_TOOLS | {'list_files', 'find_files', 'grep_code', 'file_info', 'file_exists'}
-REQUIRED_READS = (rr.FILES[0], RULES[0], RULES[1], RULES[2], RULES[3], 'data.json')
-REQUIRED_BROWSE = ('txt文件', 'txt文件/知识库', '存档')
 
 
 class _EventHub:
@@ -170,12 +158,6 @@ class StoryService:
                 return cls._trim_hint_clause(cleaned, 32)
             if p_kind == 'dialogue' or (p_kind == 'action' and p_who and p_who != speaker):
                 break
-        return ''
-
-    @classmethod
-    def _find_adjacent_thought_hint(cls, messages, index, speaker):
-        # 心声仅走独立心声轨点播，严禁注入对白预热或 Drama 3 括弧（与前端保持字节级对称）
-        _ = (messages, index, speaker)
         return ''
 
     def _compute_prewarm_prosody(self, text, who, state_bundle):
@@ -400,7 +382,7 @@ class StoryService:
                         except OSError:
                             pass
 
-            cache_dir = self.store._path(sr.CACHE)
+            cache_dir = self.store._path(ir.READING_CACHE)
             if cache_dir.is_dir():
                 for child in cache_dir.iterdir():
                     if re.fullmatch(r'[0-9a-f]{32}', child.name) and child.name not in keep_short and child.is_dir() and not child.is_symlink():
@@ -487,14 +469,14 @@ class StoryService:
         try:
             st = manifest_path.stat()
         except OSError:
-            return ''
+            return '2.3.5'
         cached = getattr(self, '_plugin_ver_cache', None)
         if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
             return cached[2]
         try:
-            ver = str(json.loads(manifest_path.read_text(encoding='utf-8')).get('version') or '').strip()
+            ver = str(json.loads(manifest_path.read_text(encoding='utf-8')).get('version') or '').strip() or '2.3.5'
         except Exception:
-            ver = ''
+            ver = '2.3.5'
         self._plugin_ver_cache = (st.st_mtime_ns, st.st_size, ver)
         return ver
 
@@ -507,13 +489,13 @@ class StoryService:
             command['status'] = 'expired'
         if not monitor:
             connected = now - state.get('bridge_seen', 0) < 45
-            return {'control_supported': True, 'present': connected, 'phase': 'legacy' if connected else 'offline',
+            return {'present': connected, 'phase': 'legacy' if connected else 'offline',
                     'running': connected, 'busy': False, 'last_error': '',
                     'expected_plugin_version': expected_ver, 'control': command}
         present = (now - monitor['received_at'] < 45) or (now - getattr(self, '_last_worker_wait_at', 0.0) < 40)
         extra = {}
         for opt_key in (
-            'dual_stage', 'primary_model_mode', 'primary_function_type',
+            'worker_kind', 'dual_stage', 'primary_model_mode', 'primary_function_type',
             'settlement_function_type', 'settlement_model', 'settlement_fallback',
             'settlement_thinking', 'settlement_thinking_mode', 'available_models', 'function_bindings',
             'auto_delete_old_chats', 'last_cleanup', 'quota',
@@ -522,7 +504,7 @@ class StoryService:
                 extra[opt_key] = monitor[opt_key]
         if 'settlement_thinking_mode' not in extra and 'settlement_thinking' in extra:
             extra['settlement_thinking_mode'] = 'on' if extra['settlement_thinking'] else 'off'
-        return {'control_supported': True, 'present': present,
+        return {'present': present,
                 **{key: monitor[key] for key in ('running', 'busy', 'last_error', 'plugin_version')},
                 'expected_plugin_version': expected_ver,
                 'session': monitor.get('session'), **extra,
@@ -1263,7 +1245,7 @@ class StoryService:
         runtime = body['runtime']
         fields = {'phase', 'running', 'busy', 'last_error', 'plugin_version', 'model'}
         opt_fields = {
-            'session', 'dual_stage', 'primary_model_mode', 'primary_function_type',
+            'worker_kind', 'session', 'dual_stage', 'primary_model_mode', 'primary_function_type',
             'settlement_function_type', 'settlement_model', 'settlement_fallback',
             'settlement_thinking', 'settlement_thinking_mode', 'available_models', 'function_bindings',
             'auto_delete_old_chats', 'last_cleanup', 'quota',
@@ -1376,7 +1358,7 @@ class StoryService:
             if has_quota:
                 clean_runtime['quota'] = clean_quota
             changed = any(prev.get(k) != clean_runtime.get(k) for k in (
-                'phase', 'running', 'busy', 'last_error', 'plugin_version', 'model',
+                'worker_kind', 'phase', 'running', 'busy', 'last_error', 'plugin_version', 'model',
                 'session', 'dual_stage', 'primary_model_mode', 'primary_function_type',
                 'settlement_function_type', 'settlement_model', 'settlement_fallback',
                 'settlement_thinking', 'settlement_thinking_mode', 'available_models', 'function_bindings',
@@ -1422,40 +1404,6 @@ class StoryService:
                     abort(404)
                 return {'task': self._public(state['jobs'][request_id])}
             return self._status(state)
-
-    def snapshot(self):
-        self.start()
-        with self.store._locked():
-            files = self.store._files()
-            state = self._read()
-            self._expire(state)
-            raw = files.get('data.json')
-            if raw:
-                data = json.loads(raw)
-            else:
-                st, _, _ = save_store.load_bundle(self.root, files)
-                rt = st.get('runtime') or {}
-                data = {
-                    'round': rt.get('memory_round', 0),
-                    'storyNodes': [],
-                    'presence': st.get('presence', {}),
-                    'sceneTitle': (st.get('presence', {}).get('徐志北') or {}).get('location', '徐家主宅'),
-                    'story_runtime': {k: rt[k] for k in ('clock', 'memory_round', 'last_closed', 'phase', 'item_recovered', 'action_index', 'closed_by') if k in rt},
-                    **({'prologue': rt['prologue']} if rt.get('prologue') else {}),
-                }
-            revision = rr._revision(files)
-            job = state['jobs'].get(state['latest'])
-            settlement = None
-            if (job and job['status'] == 'committed' and job.get('before_panel') is not None
-                    and (job.get('receipt') or {}).get('revision') == revision):
-                settlement = {'revision': revision, 'round': data.get('round'),
-                              'before_memory': job['before_panel']}
-            return {'revision': revision, 'settlement': settlement,
-                    'state_version': self.store._ledger()['sequence'],
-                    'data': data,
-                    'memory_text': (files[rr.FILES[0]] or b'').decode('utf-8'),
-                    'items_text': (files[rr.FILES[1]] or b'').decode('utf-8'),
-                    **self._status(state)}
 
     def _load_cleaner_module(self):
         import importlib.util
@@ -2021,10 +1969,6 @@ class StoryService:
         self.hub.publish('shop_updated', {'shop_id': result['receipt'].get('shop_id', '')})
         return {**result, 'snapshot': self.interaction_snapshot()}
 
-    def claim_shop_inquiry(self, body=None):
-        """Legacy no-op endpoint kept for v2.1.8 bridge compatibility (custom restock now runs in-story via 【商城定制】)."""
-        return {'inquiry': None}
-
     def delete_dynamic_shop_item(self, item_id, body=None):
         self.start()
         save_epoch = (body or {}).get('save_epoch') if isinstance(body, dict) else None
@@ -2111,381 +2055,21 @@ class StoryService:
         return {**result, 'snapshot': self.interaction_snapshot()}
 
     def _context(self, prepared, request_id, action, previous_error="", entry_mode=None, command=None, selected=None):
-        if entry_mode == ir.MODE:
-            return ir.packet(self, prepared, request_id, action, command, previous_error, selected)
-        audit = {}
-        for name in (*RULES, *rr.FILES):
-            path = self.store._path(name)
-            if not path.is_file():
-                continue
-            raw = path.read_bytes()
-            audit[name] = hashlib.sha256(raw).hexdigest()
-        try:
-            relationship_rows = rq.RelationshipRegistry(self.root).verify_view()
-        except (ValueError, OSError) as exc:
-            raise rr.RoundError('关系查询资料不可用: ' + str(exc)) from exc
-        try:
-            bundle = sr.build_bundle(self.root, request_id)
-        except (ValueError, OSError) as exc:
-            raise rr.RoundError('正文提取失败: ' + str(exc)) from exc
-        required = []
-        for name in REQUIRED_READS:
-            projected_key = 'contract.inject' if name == RULES[0] else 'rule.prompt' if name == RULES[2] else None
-            if projected_key:
-                entry = bundle['entries'][projected_key]
-                required.append({'key': projected_key, 'path': entry['path'], 'through_line': entry['through_line'],
-                                 'source_alternative': entry['sources'][0]})
-            else:
-                required.append({'path': name, 'through_line': len(self.store._path(name).read_text(encoding='utf-8').splitlines())})
-        for entry in bundle['entries'].values():
-            audit[entry['path']] = entry['sha256']
-        identity = {'schema_version': 1, 'request_id': request_id,
-                    'base_revision': prepared['base_revision'], 'current_round': prepared['current_round']}
-        guide = (self.root / RULES[0]).read_text(encoding='utf-8')
-        match = rr.re.search(r'【节点键白名单开始】\s*(.*?)\s*【节点键白名单结束】', guide, rr.re.S)
-        if not match:
-            raise rr.RoundError('注入指南缺少桥接节点键白名单，请更新指南后重试')
-        node_keys = rr.load_request(match.group(1))
-        engine = rr._engine(self.root, self.root)
-        known = set(engine.DEFAULT_PRESENCE) | {'徐承邺'}
-        output_contract = {
-            'fixed_fields': identity,
-            'required_top_keys': sorted(rr.REQUIRED | {'system_log', 'options_text'}),
-            'optional_defaults': {key: value for key, value in rr.OPTIONAL.items()
-                                  if key not in {'system_log', 'options_text'}},
-            'node_keys': node_keys, 'registered_speakers': sorted(known),
-            'event_registry': {'path': 'txt文件/事件注册表.json', 'version': 1,
-                               'sha256': audit['txt文件/事件注册表.json'],
-                               'rule': '指南与sys条目的事件参数表由此源生成；仅按本回已发生事实选标签。'},
-            'relationship_registry': {'path': rq.SOURCE, 'sha256': audit[rq.SOURCE],
-                'view': {'path': rq.VIEW, 'sha256': audit[rq.VIEW]},
-                'resolver': {'path': rq.RESOLVER, 'sha256': audit[rq.RESOLVER]},
-                'occasions': list(rq.OCCASIONS), 'header_line': 1,
-                'rule': '按索引读取实际方向/知情行，不自动读取全表；不得互借秘密，称谓可省略。'},
-            'node_examples': [{'type': 'header', 'text': '[外出] 7月21日, 周二, 工作室, 08:43'},
-                              {'type': 'narration', 'text': '你把材料清单放在桌边，纸页轻轻擦过指腹。'},
-                              {'type': 'dialogue', 'speaker': '徐志北', 'text': '材料清单我带来了。'}],
-            'rule': '示例仅演示字段，内容不可照抄。节点每个键只能出现一次，严格按node_keys选键；只有dialogue含speaker。上下文data.json为已提交的展示快照，含系统追加节点，不是本次请求模板。',
-            'optional_top_fields': {key: {'type': 'null_or_object' if value is None else
-                 'object' if isinstance(value, dict) else 'array'} for key, value in rr.OPTIONAL.items()
-                 if key not in {'system_log', 'options_text'}},
-             'memory_delta_keys': sorted(rr.MEMORY_DELTA_FIELDS),
-             'field_layout': 'story_nodes、memory_deltas、options_text、model_audit与optional_top_fields中各字段均为顶层同级；'
-                 '事件、NPC、道具、任务、微状态及计数器不要嵌入memory_deltas。无变化的可选字段直接省略。',
-             'memory': '按指南的summary_sources触发条件提供增量；memory_deltas.round_conditions必填，报告已发生的烈度、推进与应激事实，累计数由程序结算；options_text不预先计分。',
-            'round_conditions': {'location': 'memory_deltas.round_conditions',
-                'required_fields': sorted(rr.ROUND_CONDITION_FIELDS),
-                'intensity': ['A', 'B', 'C'], 'npc': [*rr.ROUND_NPCS, None],
-                'rule': 'effective_progress/action_changed为布尔，scene为地点，stress_signals为本回次数，breakout_triggered仅列已发生事件对应计数键；语义由模型判断。'},
-        }
-        _, layers, _ = rr._memory_state(engine, {name: (value.encode('utf-8') if value is not None else None)
-                                                     for name, value in prepared['snapshot'].items()})
-        memory = prepared['snapshot'][rr.FILES[0]] or ''
-        current_panel = memory.split('▶ 上回合历史快照', 1)[0]
-        presence = re.search(r'【人物所在】\s*\n(.*?)(?=\n\s*【|\Z)', current_panel, re.S)
-        assembly_memory = {'layers': {label: {'count': len(items),
-                           'ranges': [list(engine._memory_item_range(item)) for item in items]}
-                           for label, items in layers.items()},
-                           'presence': presence.group(1).strip() if presence else ''}
-        audit_contract = {
-            'required': ['intent', 'scene', 'required_keys', 'evidence', 'v1', 'task', 'breakout'],
-            'optional': {'notes': '最多三行的字符串数组'},
-            'required_keys': '数组：本轮额外必需key；最小三键由程序加入。按实际意图与人物判断，不漏必需资料。',
-            'evidence': '对象：最终必需key到本轮实际具体依据的单行字符串；不写已读取或同上。',
-            'v1': {label: {'status': '通过', 'reason': '本轮具体语义依据；程序不代填'}
-                   for label in ('V1-A', 'V1-B', 'V1-C', 'V1-D')},
-            'task': '已读任务状态及本轮提议，未结算不能宣称完成',
-            'breakout': '实际评估依据；无触发也须说明本轮为何不触发',
-        }
-        output_contract.update(
-            result_format='story_semantics_v1',
-            required_top_keys=['story_nodes', 'memory_deltas', 'options_text', 'model_audit'],
-            optional_defaults={key: value for key, value in rr.OPTIONAL.items()
-                               if key not in {'system_log', 'options_text'}},
-            server_fields=['schema_version', 'request_id', 'base_revision', 'current_round',
-                           'panel_changes', 'system_log'],
-            model_audit=audit_contract,
-            audit_rule='程序从本次正式会话审计组装读取事实、记忆层数、身份及事件清单；模型只交语义依据，不输出system_log。'
-                       '可省略固定身份和空容器；若携带固定字段必须与round_identity完全一致。完整旧JSON仍兼容，但须正确身份及完整system_log，不能与model_audit混用。')
-        policy = {'required_reads': required, 'required_browse': list(REQUIRED_BROWSE),
-                   'version': sr.VERSION, 'required_keys': sorted(key for key, item in bundle['entries'].items() if item.get('always_required')), 'first_read_order': [item['path'] for item in required[:3]],
-                  'canonical_roots': ['txt文件', '存档'],
-                  'excluded_roots': ['开发者说明', '开发者功能', '.backup', '.operit', '.round-runtime',
-                                     'Operit世界书导出', '日志', '__pycache__', 'vosi', '语音仓库'],
-                  'relationship_queries': {'path': rq.VIEW, 'header_line': 1,
-                       'key_lines': {row['key']: line for line, row in enumerate(relationship_rows[1:], 2)},
-                       'coverage': '本目录仅定位，不算已读。用read_file_part读取第1行及所需key_lines行；'
-                           'lore.称谓/lore.知情只有实际取得对应方向/人物正文才算已读，不包含未读取行。'}}
-        for field in ('fixed_fields', 'optional_defaults', 'node_examples'):
-            output_contract.pop(field, None)
-        envelope = {'entry_mode': 'story_bridge', 'retrieval_mode': 'operit_session',
-                    'host_action': action, 'round_identity': identity,
-                    'summary_sources': prepared['summary_sources'],
-                    'audit_origin': 'operit_tool_loop',
-                    'reading_directory': {'nonce': bundle['nonce'], 'entries': {key: {'path': value['path'], 'through_line': value['through_line']}
-                        for key, value in bundle['entries'].items()}},
-                    'reading_policy': policy, 'output_contract': output_contract,
-                    'previous_validation_error': previous_error or None}
-        system = ('你是网页故事回合生成器。entry_mode=story_bridge、retrieval_mode=operit_session。'
-                  '按reading_policy依次完整读取记忆库、contract.inject提取文件、法典，再主提示提取文件、索引、data.json；'
-                  '前三份完成前不读取其他正文，每轮浏览required_browse目录。'
-                  'reading_directory按key指向本任务原文提取件：首行是来源证明，后续是正文，必须全部实际读取；'
-                  'read_file截断时用read_file_part补完，失败或正文缺失则阻断，不从历史补回。'
-                  '按索引、在场人物与触发项读取相关key并沿指针继续；7条常驻key仍须取得，主角色对白须读其char。'
-                  '可读原源兼容，但提取只覆盖对应key/片段，不等于读完整原库。'
-                   '关系/知情按reading_policy.relationship_queries.key_lines定位，再实际读取第1行及所需行；目录不算正文，知情不互借。'
-                  '只允许现有文件只读工具；禁止命令、写文件、外部服务、开发日志与非本任务缓存。'
-                  '按output_contract交story_semantics_v1裸JSON：正文、记忆、选项、model_audit语义依据；'
-                  '事件/道具/任务等可选字段与memory_deltas同级，依field_layout输出；空可选字段省略。'
-                   '不输出system_log、读取次数、指纹或程序记忆统计；固定身份与空容器由程序补齐。'
-                  '提交前逐一对照model_audit.required_keys与本轮真实工具记录，evidence引用的每个key都先取得完整正文；遗漏先补读并重评，不用历史或删key掩盖。V1必须有真实依据，未满足先修正，仍失败则说明阻塞，不能伪造通过。')
-        turns = [{'kind': 'system', 'content': system},
-                 {'kind': 'user', 'content': json.dumps(envelope, ensure_ascii=False)}]
-        return {'protocol': STORY_PROTOCOL, 'turns': turns, 'audit': audit, 'reading_policy': policy,
-                'assembly_memory': assembly_memory, 'reading_bundle': bundle}
-
-    def _audit_path(self, raw, workspace):
-        if not isinstance(raw, str) or not raw:
-            raise rr.RoundError('工具审计缺少path')
-        raw = raw.replace('\\', '/')
-        for prefix in (workspace, str(self.root)):
-            if isinstance(prefix, str) and prefix and (raw == prefix or raw.startswith(prefix.rstrip('/') + '/')):
-                raw = raw[len(prefix.rstrip('/')):].lstrip('/') or '.'
-                break
-        path = Path(raw)
-        if path.is_absolute() or ':' in raw or '..' in path.parts:
-            raise rr.RoundError('工具读取越出项目工作区')
-        relative = path.as_posix()
-        first = path.parts[0] if path.parts else ''
-        if (first in {'开发者说明', '开发者功能', '.backup', '.operit', '.round-runtime', 'Operit世界书导出',
-                      '日志', '__pycache__', 'vosi', '语音仓库'}
-                or any('.into-backup-' in part for part in path.parts)):
-            raise rr.RoundError('工具读取了非运行数据源: ' + relative)
-        self.store._path(relative)
-        return relative
+        if entry_mode != ir.MODE:
+            raise rr.RoundError('仅支持正式连续互动入口 live_interaction')
+        return ir.packet(self, prepared, request_id, action, command, previous_error, selected)
 
     def _verify_audit(self, key, proof):
         context = json.loads(self._blob(key, '.context.json').read_bytes())
-        if context.get('entry_mode') == ir.MODE:
-            return ir.verify(self, key, proof)
-        if context.get('protocol') != STORY_PROTOCOL or context.get('reading_policy', {}).get('version') != sr.VERSION:
-            raise rr.RoundError('旧读取任务需显式重试以刷新正文提取契约')
-        if not isinstance(proof, dict) or proof.get('api') != 'Tools.Chat.sendMessageStreaming':
-            raise rr.RoundError('缺少Operit正式会话工具审计，未提交')
-        outcome = proof.get('outcome', {})
-        if not isinstance(outcome, dict):
-            raise rr.RoundError('正式会话回执无效')
-        assistant = outcome.get('assistant', {})
-        if (outcome.get('type') != 'committed' or outcome.get('status') != 'completed'
-                or not isinstance(assistant, dict) or type(assistant.get('messageTimestamp')) is not int
-                or proof.get('snapshot_message_timestamp') != assistant.get('messageTimestamp')
-                or not isinstance(proof.get('chat_id'), str) or not proof['chat_id']
-                or not isinstance(proof.get('participant_id'), str) or not proof['participant_id']):
-            raise rr.RoundError('正式会话未完成或消息快照不匹配')
-        tools = proof.get('tools')
-        if not isinstance(tools, list) or not 1 <= len(tools) <= 128:
-            raise rr.RoundError('文件工具调用数须为1至128')
-        passes = proof.get('read_passes')
-        repair_keys = proof.get('repair_keys', [])
-        if (not isinstance(repair_keys, list) or len(repair_keys) > 64
-                or not all(isinstance(item, str) for item in repair_keys)
-                or len(set(repair_keys)) != len(repair_keys)):
-            raise rr.RoundError('补读必需key清单无效')
-        if passes is not None:
-            if not isinstance(passes, list) or not 1 <= len(passes) <= 2:
-                raise rr.RoundError('正式会话补读阶段须为1至2次')
-            cursor, timestamps = 0, set()
-            for stage in passes:
-                if not isinstance(stage, dict):
-                    raise rr.RoundError('正式会话补读回执无效')
-                receipt = stage.get('outcome', {})
-                timestamp = stage.get('snapshot_message_timestamp')
-                count = stage.get('tool_count')
-                if (not isinstance(receipt, dict) or receipt.get('type') != 'committed'
-                        or receipt.get('status') != 'completed'
-                        or not isinstance(receipt.get('assistant'), dict)
-                        or type(timestamp) is not int or timestamp in timestamps
-                        or receipt['assistant'].get('messageTimestamp') != timestamp
-                        or type(stage.get('tool_start')) is not int or stage['tool_start'] != cursor
-                        or type(count) is not int or count < 1):
-                    raise rr.RoundError('正式会话补读回执或工具范围不符')
-                timestamps.add(timestamp)
-                cursor += count
-            if (cursor != len(tools) or passes[-1]['outcome'] != outcome
-                    or passes[-1]['snapshot_message_timestamp'] != proof['snapshot_message_timestamp']):
-                raise rr.RoundError('补读累计工具或最终快照不符')
-            if repair_keys and len(passes) != 2:
-                raise rr.RoundError('补读必需key缺少第二次完成回执')
-        elif repair_keys:
-            raise rr.RoundError('补读必需key缺少分阶段回执')
-
-        bundle = context['reading_bundle']
-        allowed_projections = {item['path'] for item in bundle['entries'].values()}
-        records, browse = [], set()
-        for call in tools:
-            if not isinstance(call, dict) or call.get('name') not in READONLY_TOOLS:
-                raise rr.RoundError('会话调用了白名单之外的工具')
-            name, params = call['name'], call.get('parameters')
-            if not isinstance(params, dict):
-                raise rr.RoundError('工具审计参数无效')
-            relative = self._audit_path(params.get('path'), proof.get('workspace'))
-            if relative == sr.CACHE or relative.startswith(sr.CACHE + '/'):
-                current_directory = sr.CACHE + '/' + bundle['nonce']
-                if relative not in allowed_projections and not (name == 'list_files' and relative == current_directory):
-                    raise rr.RoundError('读取了非本次任务提取件')
-            text = call.get('result_text')
-            if not isinstance(text, str) or len(text.encode('utf-8')) > 1024 * 1024:
-                raise rr.RoundError('工具结果审计文本无效')
-            record = {'name': name, 'path': relative, 'status': call.get('status'),
-                      'part_id': call.get('part_id'), 'result_sha256': hashlib.sha256(text.encode('utf-8')).hexdigest()}
-            if call.get('status') == 'success' and name in READ_TOOLS:
-                source = self.store._path(relative)
-                if not source.is_file():
-                    raise rr.ConflictError('读取过的资料已删除，请重新生成: ' + relative)
-                raw = source.read_bytes()
-                begin, end = 1, len(raw.decode('utf-8').splitlines())
-                if name == 'read_file_part':
-                    try:
-                        begin = int(params.get('start_line', 1))
-                        end = int(params.get('end_line', begin + 99))
-                    except (TypeError, ValueError):
-                        raise rr.RoundError('分段读取行号无效')
-                try:
-                    line_numbers = sr.verified_lines(raw, text, begin, end)
-                except (ValueError, OSError) as exc:
-                    raise rr.RoundError('实际读取正文未核验: ' + str(exc)) from exc
-                record.update(verified_lines=line_numbers, source_sha256_at_result=hashlib.sha256(raw).hexdigest())
-            if call.get('status') == 'success' and name == 'list_files':
-                browse.add(relative)
-            records.append(record)
-        try:
-            sr.check_required(context['reading_policy'], records)
-            sr.verify_bundle(self.root, bundle)
-        except (ValueError, OSError) as exc:
-            raise rr.RoundError('正文读取校验未通过: ' + str(exc)) from exc
-        if not set(context['reading_policy']['required_browse']) <= browse:
-            raise rr.RoundError('本轮未重新浏览规则、知识库及存档目录')
-        self._source_check(context)
-        return {**{k: proof.get(k) for k in ('api', 'chat_id', 'participant_id', 'workspace', 'outcome',
-                                           'snapshot_message_timestamp', 'started_at', 'completed_at')},
-                'verified_tools': records, 'tool_count': len(records), 'required_reads_verified': True,
-                'read_passes': passes, 'repair_keys': repair_keys}
+        if context.get('entry_mode') != ir.MODE:
+            raise rr.RoundError('仅支持正式连续互动入口 live_interaction')
+        return ir.verify(self, key, proof)
 
     def _source_check(self, context):
         for relative, expected in context['audit'].items():
             source = self.store._path(relative)
             if not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != expected:
                 raise rr.ConflictError('生成期间规则或存档已改变，请显式重试: ' + relative)
-
-    @staticmethod
-    def _read_coverage(records):
-        ranges = {}
-        for record in records:
-            if record['status'] == 'success' and record['name'] in READ_TOOLS:
-                ranges.setdefault(record['path'], set()).update(record.get('verified_lines', []))
-        result = {}
-        for path, lines in ranges.items():
-            reached = 0
-            while reached + 1 in lines:
-                reached += 1
-            result[path] = reached
-        return result
-
-    def _relationship_facts(self, records):
-        spans = []
-        for record in records:
-            if record['path'] != rq.VIEW or record['status'] != 'success' or record['name'] not in READ_TOOLS:
-                continue
-            spans.extend((line, line) for line in record.get('verified_lines', []))
-        if not spans:
-            return {}
-        if not any(begin <= 1 <= end for begin, end in spans):
-            raise rr.RoundError('关系查询缺少第1行元数据读取')
-        try:
-            registry = rq.RelationshipRegistry(self.root)
-            rows = registry.verify_view()
-        except (ValueError, OSError) as exc:
-            raise rr.RoundError('关系查询来源或视图无效: ' + str(exc)) from exc
-        digest = hashlib.sha256(self.store._path(rq.VIEW).read_bytes()).hexdigest()
-        result = {}
-        for line, row in enumerate(rows[1:], 2):
-            if any(begin <= line <= end for begin, end in spans):
-                result[row['key']] = {'path': rq.VIEW, 'sha256': digest, 'covered_lines': [1, line],
-                                      'source': registry.source, 'scope': 'query_row'}
-        for prefix in ('lore.称谓', 'lore.知情'):
-            keys = [key for key in result if key.startswith(prefix + '.')]
-            if keys:
-                result[prefix] = {'path': rq.VIEW, 'sha256': digest, 'scope': 'query_rows',
-                                  'keys': keys, 'covered_lines': sorted({1} | {result[k]['covered_lines'][1] for k in keys}),
-                                  'source': registry.source}
-        return result
-
-    def _bridge_facts(self, context, audit, enforce_required=True):
-        if audit.get('required_reads_verified') is not True:
-            raise rr.RoundError('缺少已核验的正式会话审计')
-        self._source_check(context)
-        records = audit['verified_tools']
-        coverage = self._read_coverage(records)
-        available, fingerprints = {}, {}
-        mapped = {rr.FILES[0]: 'state.memory', RULES[0]: 'contract.inject',
-                  RULES[1]: 'gate.V1', rr.FILES[1]: 'item.catalog',
-                  'txt文件/事件注册表.json': 'contract.events'}
-        for relative, reached in coverage.items():
-            path = self.store._path(relative)
-            raw = path.read_bytes()
-            text = raw.decode('utf-8')
-            through = len(text.splitlines())
-            if relative == RULES[0]:
-                through = len(text.split('【手动Python入口开始】', 1)[0].splitlines())
-            if reached < through:
-                continue
-            digest = hashlib.sha256(raw).hexdigest()
-            fingerprints[relative] = digest
-            keys = []
-            if relative in mapped:
-                keys.append(mapped[relative])
-            elif relative.startswith('txt文件/知识库/') and path.suffix == '.json':
-                obj = rr.load_request(text)
-                items = obj.get('data', {}).get('entries', []) or obj.get('entries', [])
-                for entry in items:
-                    match = re.search(r'※索引key※\s*([\w.]+)', entry.get('content', ''))
-                    name = entry.get('name', '').split('（', 1)[0]
-                    key = match.group(1) if match else name
-                    if re.fullmatch(r'(char|lore|narrative|sys)\.[\w]+', key):
-                        keys.append(key)
-            for key in keys:
-                if key in available:
-                    raise rr.RoundError('读取来源包含重复key: ' + key)
-                available[key] = {'path': relative, 'sha256': digest, 'through_line': through}
-        try:
-            projected = sr.projection_facts(self.root, context['reading_bundle'], records)
-        except (ValueError, OSError) as exc:
-            raise rr.RoundError('提取来源不可核验: ' + str(exc)) from exc
-        available.update(projected)
-        for required in context['reading_policy']['required_reads']:
-            alternative = required.get('source_alternative')
-            if alternative and required['key'] not in available:
-                spans = [(n,n) for record in records if record['path'] == alternative['path']
-                         for n in record.get('verified_lines', [])]
-                if all(sr._covers(spans, a, b) for a, b in alternative['ranges']):
-                    available[required['key']] = {'path': alternative['path'], 'sha256': alternative['sha256'],
-                        'scope': 'selected_source_ranges', 'covered_ranges': alternative['ranges']}
-                    fingerprints[alternative['path']] = alternative['sha256']
-        for item in projected.values():
-            for source in item['sources']:
-                fingerprints[source['path']] = source['sha256']
-        relationship_facts = self._relationship_facts(records)
-        available.update(relationship_facts)
-        if relationship_facts:
-            fingerprints[rq.VIEW] = hashlib.sha256(self.store._path(rq.VIEW).read_bytes()).hexdigest()
-            fingerprints[rq.SOURCE] = hashlib.sha256(self.store._path(rq.SOURCE).read_bytes()).hexdigest()
-        required_keys = sorted({key for key, item in context['reading_bundle']['entries'].items() if item.get('always_required')}
-                               | set(audit.get('repair_keys', [])))
-        if enforce_required and not set(required_keys) <= available.keys():
-            raise rr.RoundError('本轮缺必需正文: ' + ', '.join(sorted(set(required_keys) - available.keys())))
-        return {'required_reads_verified': True, 'available_keys': available, 'enforced_keys': required_keys,
-                'source_fingerprints': fingerprints, 'memory': context['assembly_memory'],
-                'read_call_count': sum(record['name'] in READ_TOOLS for record in records)}
 
     def _assemble_result(self, key, job):
         text = self._blob(key, '.result.txt').read_text(encoding='utf-8')
@@ -2494,43 +2078,21 @@ class StoryService:
             raise rr.RoundError('模型结果必须为JSON对象')
         context_path = self._blob(key, '.context.json')
         context = json.loads(context_path.read_bytes())
-        if context.get('reading_policy', {}).get('version') != sr.VERSION:
+        if context.get('reading_policy', {}).get('version') != ir.READING_VERSION:
             raise rr.RoundError('任务使用旧读取契约，请显式重试以刷新正文提取目录')
+        if context.get('entry_mode') != ir.MODE:
+            raise rr.RoundError('仅支持正式连续互动入口 live_interaction')
         assembly = self._blob(key, '.assembled.json')
         digest = hashlib.sha256(text.encode('utf-8')).hexdigest()
         context_digest = hashlib.sha256(context_path.read_bytes()).hexdigest()
-        if context.get('entry_mode') == ir.MODE:
-            if assembly.is_file():
-                saved = rr.load_request(assembly.read_text(encoding='utf-8'))
-                if saved.get('result_sha256') != digest or saved.get('context_sha256') != context_digest:
-                    raise rr.ConflictError('保存的互动结果与本次任务不符')
-                return saved['payload']
-            audit = rr.load_request(self._blob(key, '.read-audit.json').read_text(encoding='utf-8'))
-            payload = ir.assemble(self, key, job, result, context, audit)
-            rr._atomic(assembly, rr._json({'result_sha256': digest, 'context_sha256': context_digest, 'payload': payload}))
-            return payload
         if assembly.is_file():
             saved = rr.load_request(assembly.read_text(encoding='utf-8'))
             if saved.get('result_sha256') != digest or saved.get('context_sha256') != context_digest:
-                raise rr.ConflictError('保存的组装结果与本次任务不符')
-            payload = saved['payload']
-        else:
-            if 'model_audit' in result:
-                audit = rr.load_request(self._blob(key, '.read-audit.json').read_text(encoding='utf-8'))
-                identity = {'schema_version': 1, **{field: job[field] for field in
-                            ('request_id', 'base_revision', 'current_round')}}
-                payload = rr._assemble_bridge_result(self.root, result, identity, self._bridge_facts(context, audit))
-            else:
-                payload = result
-            for field, value in {'schema_version': 1, **{field: job[field] for field in
-                                 ('request_id', 'base_revision', 'current_round')}}.items():
-                if field not in payload or rr._json(payload[field]) != rr._json(value):
-                    raise rr.RoundError('模型结果的' + field + '与任务不符')
-            rr._atomic(assembly, rr._json({'result_sha256': digest, 'context_sha256': context_digest,
-                                        'payload': payload}))
-        with self.store._locked():
-            if key not in self.store._ledger()['receipts']:
-                self._source_check(context)
+                raise rr.ConflictError('保存的互动结果与本次任务不符')
+            return saved['payload']
+        audit = rr.load_request(self._blob(key, '.read-audit.json').read_text(encoding='utf-8'))
+        payload = ir.assemble(self, key, job, result, context, audit)
+        rr._atomic(assembly, rr._json({'result_sha256': digest, 'context_sha256': context_digest, 'payload': payload}))
         return payload
 
     @staticmethod
@@ -2764,7 +2326,7 @@ class StoryService:
             job['timing'] = timing
             job['claimed_at'] = time.time()
             context = json.loads(self._blob(job['request_id'], '.context.json').read_text(encoding='utf-8'))
-            if (context.get('protocol') != STORY_PROTOCOL or context.get('reading_policy', {}).get('version') != sr.VERSION
+            if (context.get('protocol') != STORY_PROTOCOL or context.get('reading_policy', {}).get('version') != ir.READING_VERSION
                     or (context.get('entry_mode') == ir.MODE and context.get('interaction_protocol') != (3 if sp.enabled(self.root) else 2))):
                 if job.get('reservation'):
                     sp.refund(self,state,job,'failed','任务来自旧入口，预扣已返还，请重试。')
@@ -2824,9 +2386,7 @@ class StoryService:
             job = self._leased(state, key, body['lease'])
             if job['status'] != 'generating' or job.get('entry_mode') != ir.MODE:
                 raise rr.ConflictError('仅生成中的正式任务可领取资料')
-            if body.get('delivery_version') == 2:
-                return ir.material_delivery_v2(self, key, job, body['chat_id'], body['participant_id'], options=body)
-            return ir.material_delivery(self, key, job, body['chat_id'], body['participant_id'])
+            return ir.material_delivery_v2(self, key, job, body['chat_id'], body['participant_id'], options=body)
 
     def stream_chunk(self, key, body):
         """Accept transient in-memory streaming preview nodes; never persists to RoundStore."""
@@ -2938,80 +2498,6 @@ class StoryService:
                 mon['received_at'] = now
             self._write(state)
             return {'status': job['status']}
-
-    def preflight(self, key, body):
-        """Validate real read receipts before commit; only return missing read locations."""
-        self.start()
-        rr._keys(body, {'lease', 'text', 'conversation_audit'}, '读取预检',
-                 {'lease', 'text', 'conversation_audit'})
-        with self.store._locked():
-            state = self._read()
-            job = self._leased(state, key, body.get('lease'))
-            if job['status'] != 'generating':
-                raise rr.ConflictError('仅生成中的任务可预检，原结果未替换')
-        text = body['text']
-        if not isinstance(text, str) or len(text.encode('utf-8')) > 4 * 1024 * 1024:
-            raise rr.RoundError('模型结果须为4MiB内的JSON文本')
-        result = rr.load_request(text)
-        if not isinstance(result, dict):
-            raise rr.RoundError('模型结果必须为JSON对象')
-        context = json.loads(self._blob(key, '.context.json').read_bytes())
-        if context.get('entry_mode') == ir.MODE:
-            audit=ir.verify(self,key,body['conversation_audit'],allow_missing=True)
-            if not audit['required_reads_verified']:
-                return {'ready':False,'missing_keys':audit['missing_keys'],'read_targets':audit['read_targets']}
-        else:audit = self._verify_audit(key, body['conversation_audit'])
-        if context.get('entry_mode') == ir.MODE:
-            payload = ir.assemble(self, key, job, result, context, audit)
-            with self.store._locked():
-                ir.validate(self.root, payload, self.store._files())
-            return {'ready': True, 'missing_keys': [], 'read_targets': []}
-        facts = self._bridge_facts(context, audit, enforce_required=False)
-        if 'model_audit' not in result:
-            return {'ready': True, 'missing_keys': [], 'read_targets': []}
-        model_audit = result['model_audit']
-        fields = {'intent', 'scene', 'required_keys', 'evidence', 'v1', 'task', 'breakout'}
-        rr._keys(model_audit, fields | {'notes'}, 'model_audit', fields)
-        requested = model_audit['required_keys']
-        if (not isinstance(requested, list) or len(requested) > 64
-                or not all(isinstance(item, str) for item in requested)
-                or len(set(requested)) != len(requested)):
-            raise rr.RoundError('required_keys须为不重复的key数组')
-        evidence = model_audit['evidence']
-        if not isinstance(evidence, dict):
-            raise rr.RoundError('model_audit.evidence须为对象')
-        nodes = result.get('story_nodes')
-        if not isinstance(nodes, list):
-            raise rr.RoundError('story_nodes须为数组')
-        speakers = {'char.' + node['speaker'] for node in nodes
-                    if isinstance(node, dict) and node.get('type') == 'dialogue'
-                    and node.get('speaker') in {'徐志北', '沈知韫', '徐念薇', '苏婉青', '徐承邺'}}
-        required = ({'state.memory', 'contract.inject', 'gate.V1'} | set(requested)
-                    | set(facts['enforced_keys']) | speakers | set(evidence))
-        missing = sorted(required - facts['available_keys'].keys())
-        locations = []
-        bundle = context['reading_bundle']['entries']
-        queries = context['reading_policy']['relationship_queries']
-        originals = {'state.memory': rr.FILES[0], 'gate.V1': RULES[1],
-                     'item.catalog': rr.FILES[1],
-                     'contract.events': 'txt文件/事件注册表.json'}
-        for item in missing:
-            if item in bundle:
-                entry = bundle[item]
-                reads = [{'path': entry['path'], 'start_line': 1, 'end_line': entry['through_line']}]
-            elif item in queries['key_lines']:
-                reads = [{'path': queries['path'], 'start_line': line, 'end_line': line}
-                         for line in (queries['header_line'], queries['key_lines'][item])]
-            elif item in originals:
-                path = originals[item]
-                reads = [{'path': path, 'start_line': 1,
-                          'end_line': len(self.store._path(path).read_text(encoding='utf-8').splitlines())}]
-            else:
-                raise rr.RoundError('未找到必需key的读取位置，请按当前索引核对具体key: ' + item)
-            locations.append({'key': item, 'reads': reads})
-        return {'ready': not missing, 'missing_keys': missing, 'read_targets': locations}
-
-
 
     def result(self, key, body):
         self.start()
@@ -3634,10 +3120,6 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
             raise rr.RoundError('请求必须是JSON对象')
         return value
 
-    @app.get('/api/story/snapshot')
-    def snapshot():
-        return jsonify(service.snapshot())
-
     @app.post('/api/story/preferences')
     def story_preferences():
         return jsonify(service.update_preferences(body()))
@@ -3877,11 +3359,6 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     def claim():
         return jsonify(service.claim(body()))
 
-    @app.post('/api/story/worker/shop-inquiry/claim')
-    def worker_claim_shop_inquiry():
-        payload = body() if request.get_data() else {}
-        return jsonify(service.claim_shop_inquiry(payload))
-
     @app.post('/api/story/worker/aux/claim')
     def worker_claim_aux():
         payload = body() if request.get_data() else {}
@@ -3903,15 +3380,8 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     def heartbeat(key):
         return jsonify(service.heartbeat(key, body().get('lease')))
 
-    @app.post('/api/story/worker/<key>/preflight')
-    def preflight(key):
-        return jsonify(service.preflight(key, body()))
-
     @app.post('/api/story/worker/<key>/result')
     def result(key):
         return jsonify(service.result(key, body()))
-
-    from scene_chat import register_scene_routes
-    service.experimental = register_scene_routes(app, root, service)
 
     return service

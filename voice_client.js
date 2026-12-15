@@ -147,7 +147,6 @@
         const job = channels.get(channel);
         if (job) job.controller.abort();
     }
-    function cancelAll() { for (const channel of channels.keys()) cancel(channel); }
     async function requestAudio(payload, { channel = 'audio', timeoutMs = TTS_TIMEOUT_MS, maxBytes = Infinity } = {}) {
         cancel(channel);
         const job = { controller: new AbortController(), timedOut: false };
@@ -342,6 +341,6 @@
     }
 
     global.VoiceClient = Object.freeze({ TTS_TIMEOUT_MS, fishDefaults, normalizeFish, buildPayload,
-        requestJson, requestAudio, requestStream, prefetchBatch, cancel, cancelAll, AudioUrlStore,
+        requestJson, requestAudio, requestStream, prefetchBatch, cancel, AudioUrlStore,
         getFishKeyStatus, saveFishKey, clearFishKey, setVoiceTier, setVoiceRouting, getAudioAssets, designVoice });
 })(typeof window === 'undefined' ? globalThis : window);

@@ -10,12 +10,147 @@ import time
 import urllib.parse
 import round_runtime as rr
 import save_store
-import story_reading as sr
 import story_progression as sp
 import story_compiler as sc
 
+READING_CACHE = 'txt文件/.story-reading'
+READING_VERSION = 2
+
+
+def _verified_lines(raw, result_text, begin=1, end=None):
+    """Authenticate displayed lines in read_file_part receipts."""
+    if not isinstance(result_text, str):
+        raise ValueError('读取回执没有文本')
+    lines = raw.decode('utf-8').splitlines()
+    end = min(end if end is not None else len(lines), len(lines))
+    if begin < 1 or end < begin:
+        raise ValueError('读取回执范围无效')
+    expected = '\n'.join(lines[begin - 1:end])
+    if result_text == expected or result_text == expected + '\n':
+        return list(range(begin, end + 1))
+    clipped = re.search(r'\n\n\.\.\. \(file content truncated\) \.\.\.\s*\Z', result_text)
+    payload = result_text[:clipped.start()].splitlines() if clipped else result_text.splitlines()
+    numbered = []
+    for position, line in enumerate(payload):
+        match = re.match(r'^\s*(\d+)\|(?: (.*)|)$', line)
+        if match:
+            numbered.append((position, int(match.group(1)), match.group(2) or ''))
+    if numbered:
+        found = set()
+        previous = begin - 1
+        for position, number, text in numbered:
+            if number < begin or number > end or number <= previous:
+                raise ValueError('读取回执正文或行号与当前文件不符')
+            previous = number
+            expected_line = lines[number - 1]
+            if text != expected_line:
+                if (clipped and position == len(payload) - 1
+                        and len(text) < len(expected_line) and expected_line.startswith(text)):
+                    continue
+                raise ValueError('读取回执正文或行号与当前文件不符')
+            found.add(number)
+        return sorted(found)
+    raise ValueError('读取回执没有可核验的实际正文')
+
 _DIGEST_LOCK = threading.Lock()
 _DIGEST_CACHE = {}
+_ALIAS_CACHE_LOCK = threading.RLock()
+_ALIAS_CACHE = {}
+
+
+def _build_reference_aliases(root):
+    root = Path(root)
+    view_p = root / 'txt文件/关系称谓查询.jsonl'
+    src_p = root / 'txt文件/关系称谓库.json'
+    sig = None
+    try:
+        st_v, st_s = view_p.stat(), src_p.stat()
+        sig = (str(view_p.resolve()), st_v.st_mtime_ns, st_v.st_size, str(src_p.resolve()), st_s.st_mtime_ns, st_s.st_size)
+        with _ALIAS_CACHE_LOCK:
+            cached = _ALIAS_CACHE.get(sig)
+        if cached is not None:
+            return cached
+    except OSError:
+        sig = None
+    rows = [json.loads(line) for line in view_p.read_text(encoding='utf-8').splitlines()]
+    entities = json.loads(src_p.read_text(encoding='utf-8'))['entities']
+    aliases = {}
+    for name, entity in entities.items():
+        if entity.get('status') == 'active':
+            for alias in (name, entity.get('short', '')):
+                if len(alias) >= 2:
+                    aliases.setdefault(alias, set()).add(name)
+    for row in rows:
+        if row.get('speaker') != '徐志北':
+            continue
+        for occasion in row.get('occasions', {}).values():
+            for target in occasion.get('targets', []):
+                for candidate in target.get('address_candidates', []):
+                    alias = candidate['text']
+                    if candidate.get('kind') == 'kinship' and len(alias) >= 2:
+                        aliases.setdefault(alias, set()).add(target['listener'])
+    active_entities = {n for n, ent in entities.items() if ent.get('status') == 'active'}
+    for canonical, extra_list in getattr(save_store, 'PERSON_REFERENCE_ALIASES', {}).items():
+        if canonical not in active_entities:
+            continue
+        for alias in extra_list:
+            if len(alias) >= 2:
+                aliases.setdefault(alias, set()).add(canonical)
+    frozen = tuple((alias, next(iter(names))) for alias, names in aliases.items() if len(names) == 1)
+    if sig is not None:
+        with _ALIAS_CACHE_LOCK:
+            if len(_ALIAS_CACHE) >= 32:
+                _ALIAS_CACHE.pop(next(iter(_ALIAS_CACHE)), None)
+            _ALIAS_CACHE[sig] = frozen
+    return frozen
+
+
+def extract_references(root, text, history=()):
+    """Resolve unambiguous character references from recent player inputs & surface speech (excluding thoughts/subtext)."""
+    unique_aliases = _build_reference_aliases(root)
+    inputs = [turn.get('input', '') for turn in (history or ())[-2:] if isinstance(turn, dict)] + [text or '']
+    if history and isinstance(history[-1], dict):
+        prev_msgs = history[-1].get('messages') or ()
+        if isinstance(prev_msgs, list):
+            for m in prev_msgs:
+                if isinstance(m, dict) and m.get('kind') != 'thought' and isinstance(m.get('text'), str) and m['text']:
+                    surface = re.sub(r'[｛{]([^｝}|｜]*)[｜|][^｝}]*[｝}]', r'\1', m['text'])
+                    inputs.append(surface)
+    found = {}
+    for alias, name in unique_aliases:
+        if any(alias in value for value in inputs):
+            found.setdefault(name, []).append(alias)
+    return [{'name': name, 'matched_aliases': sorted(set(hits)),
+             'basis': 'relationship_entities_and_player_address_candidates'} for name, hits in sorted(found.items())]
+
+
+def _collect_character_sources(root, cast, references=()):
+    root = Path(root)
+    names = [RULE, 'txt文件/知识库/角色类.json', 'txt文件/关系称谓查询.jsonl']
+    result = {name: _cached_digest(root / name) for name in names}
+    chars = json.loads((root / names[1]).read_text(encoding='utf-8'))['data']['entries']
+    bodies = []
+    for name in dict.fromkeys([*cast, *(r['name'] for r in references)]):
+        found = [e['content'] for e in chars if '※索引key※ char.' + name in e.get('content', '')]
+        if len(found) != 1:
+            raise rr.RoundError('角色原文缺失或不唯一: ' + name)
+        bodies.append({'key': 'char.' + name, 'body': found[0],
+            'scope': 'present' if name in cast else 'referenced_background_not_shared_knowledge'})
+    rows = [json.loads(row) for row in (root / names[2]).read_text(encoding='utf-8').splitlines()]
+    relation_source = rows[0]['source']
+    source_path = relation_source['path']
+    source_hash = _cached_digest(root / source_path)
+    if source_hash != relation_source['sha256']:
+        raise rr.RoundError('称谓查询源指纹已过期，请先更新原查询源')
+    result[source_path] = source_hash
+    participants = set((*cast, '徐志北'))
+    related = participants | {r['name'] for r in references}
+    selected = [rows[0]]
+    selected.extend(row for row in rows[1:] if
+        (row.get('key', '').startswith('lore.知情.') and row.get('perspective') in participants) or
+        (row.get('key', '').startswith('lore.称谓.') and row.get('speaker') in participants and
+         (row.get('listener') in related or row.get('listener') in ('未明确', '在场众人'))))
+    return result, bodies, selected
 
 
 def _cached_digest(path):
@@ -712,7 +847,6 @@ def view(store, files=None):
             'type': it.get('type', '永久性'),
             'desc': it.get('desc', ''),
             'note': it.get('note') or it.get('remark', ''),
-            'remark': it.get('remark') or it.get('note', ''),
             'status': it.get('status', '已交付'),
             'system_effect': it.get('system_effect', ''),
             'grade': it.get('grade', ''),
@@ -738,7 +872,7 @@ def view(store, files=None):
                    'stamina_bonus': host_sta_prof['bonus_max'],
                    'host_endure_level': host_sta_prof['endure_level'],
                    'host_laws': host_sta_prof['laws'],
-                   'costs': tier_costs, 'base_costs': sp.COSTS,
+                   'costs': tier_costs,
                    'intimate_mode': bool(intl_snap.get('scene_active')),
                    'stamina_guard': guard_info,
                    'item_budget': 20 - runtime['item_recovered']} if runtime is not None else None
@@ -825,7 +959,6 @@ def view(store, files=None):
             w_item['can_direct_equip'] = bool(gate['direct_allowed'])
             w_item['gate_hint'] = str(gate.get('direct_reason') or '')
             w_item['story_stance'] = str(gate.get('story_stance') or 'flustered_comply')
-            w_item['story_hint'] = str(gate.get('story_reason') or '')
             w_item['boldness_label'] = save_store.WARDROBE_BOLDNESS_LABELS.get(int(w_meta.get('boldness') or 2), '暧昧贴身')
             w_item['slot_label'] = save_store.WARDROBE_SLOT_LABELS.get(str(w_meta.get('slot') or ''), '')
     social_insight_hints = {}
@@ -861,8 +994,10 @@ def view(store, files=None):
                 social_insight_hints[hn] = {'tone': 'open', 'label': '嘴硬心软 · 独处适度试探易半推半就'}
             elif q_v == 'yielding' or pas_v >= 4:
                 social_insight_hints[hn] = {'tone': 'open', 'label': '心防松动 · 礼赠与亲密推进接受度高'}
+    rt_prologue = (bundle_state.get('runtime') or {}).get('prologue')
     return {'progression': progression, 'weekday': weekday, 'location': location, 'cast': cast,
             'presence': presence, 'panels': panels, 'items': items,
+            **({'prologue': copy.deepcopy(rt_prologue)} if isinstance(rt_prologue, dict) else {}),
             'deployed_items': deployed_items,
             'delivered_items': delivered_items,
             'delivered_intimate_gifts': delivered_intimate_gifts,
@@ -2188,8 +2323,6 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
 
 def packet(story, prepared, key, text, command=None, previous_error='', selected=None, reservation=None, *, lazy_live_txt=False):
     """Deterministic source extracts, scoped knowledge and original accepted messages."""
-    from scene_chat import SceneService, encode_packet
-    helper = SceneService(story.root, story)
     files = {n: v.encode('utf-8') if v is not None else None for n, v in prepared['snapshot'].items()}
     state = view(story.store, files)
     bundle_state, _, _ = save_store.load_bundle(story.root, files)
@@ -2297,7 +2430,7 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
     omitted_archive = [str(p.relative_to(story.root)) for p in visible_archive_paths if p not in included]
     last_cand_path = candidates[-1][0][0] if candidates else None
     required_history = [str(last_cand_path.relative_to(story.root))] if (last_cand_path is not None and last_cand_path not in included) else []
-    refs = helper.references(text, history)
+    refs = extract_references(story.root, text, history)
     if op_detail and op_detail.get('kind') == 'inspect_deployed':
         for rc_name in (op_detail.get('remote_cast') or []):
             if not any(r['name'] == rc_name for r in refs):
@@ -2307,14 +2440,14 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
     if lazy_live_txt:
         sources, characters, relationships = {}, [], []
     else:
-        sources, characters, relationships = helper.sources(effective['cast'], refs)
+        sources, characters, relationships = _collect_character_sources(story.root, effective['cast'], refs)
     from relationship_query import RelationshipRegistry
     RelationshipRegistry(story.root).verify_view()
     shop_cat_rel = sp.shop_catalog_path(story.root)
     intel_cat_rel = sp.intel_catalog_path(story.root)
     director_cat_rel = str(sp.director_config(story.root).get('catalog') or sp.DIRECTOR_CATALOG_DEFAULT).strip()
-    names = [RULE, CONFIG, 'txt文件/提示词.md', 'txt文件/一键注入指南.txt', 'txt文件/全局执行法典.md',
-             'txt文件/故事检索索引.md', 'txt文件/知识库/世界观类.json', 'txt文件/知识库/叙事判断.json',
+    names = [RULE, CONFIG, 'txt文件/全局执行法典.md',
+             'txt文件/知识库/世界观类.json', 'txt文件/知识库/叙事判断.json',
              'txt文件/知识库/系统标签类.json', 'txt文件/知识库/角色类.json', 'txt文件/关系称谓库.json',
              'interaction_runtime.py', 'round_runtime.py', 'injection_core.py',
              'relationship_query.py', *(['story_compiler.py'] if story.store._path('story_compiler.py').is_file() else []),
@@ -2334,7 +2467,11 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
         sources[path] = _cached_digest(story.store._path(path))
     memory = prepared['snapshot'][rr.FILES[0]]
     runtime=sp.state(story.root,files) if charged else {'memory_round':1,'last_closed':0,'phase':'ready'}
-    projection=memory_context(story.root,memory,text,runtime,cast=effective['cast'],location=effective['location'])
+    if lazy_live_txt:
+        projection = {'text': '', 'selected': [], 'omitted_count': 0, 'index': [], 'all_entries': [],
+                      'all_refs': [], 'allowed': [], 'required': [], 'current': None, 'transfers': {}}
+    else:
+        projection=memory_context(story.root,memory,text,runtime,cast=effective['cast'],location=effective['location'])
     is_action_turn = (not charged or preview_cost.get('kind') == 'action')
     pending_echoes = sp.parse_shop_echo_block(memory)['echoes'] if is_action_turn else []
     delivered_echo_ids = [e['id'] for e in pending_echoes]
@@ -2374,13 +2511,17 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
         for _da in _dir_actors:
             if _da not in effective['cast'] and not any(r['name'] == _da for r in refs):
                 refs.append({'name': _da, 'matched_aliases': [], 'basis': 'director_roll'})
-    cache=sr.CACHE+'/'+hashlib.sha256(key.encode()).hexdigest()[:32]
-    archive_index=cache+'/history-index.json'
-    rr._atomic(story.store._path(archive_index),rr._json({'paths':omitted_archive}))
-    sources[archive_index]=rr._digest(story.store._path(archive_index).read_bytes())
-    memory_index=cache+'/memory-index.json'
-    rr._atomic(story.store._path(memory_index),rr._json({'entries':projection['all_entries']}))
-    sources[memory_index]=rr._digest(story.store._path(memory_index).read_bytes())
+    cache=READING_CACHE+'/'+hashlib.sha256(key.encode()).hexdigest()[:32]
+    if lazy_live_txt:
+        archive_index = ''
+        memory_index = ''
+    else:
+        archive_index=cache+'/history-index.json'
+        rr._atomic(story.store._path(archive_index),rr._json({'paths':omitted_archive}))
+        sources[archive_index]=rr._digest(story.store._path(archive_index).read_bytes())
+        memory_index=cache+'/memory-index.json'
+        rr._atomic(story.store._path(memory_index),rr._json({'entries':projection['all_entries']}))
+        sources[memory_index]=rr._digest(story.store._path(memory_index).read_bytes())
     scenario_meta = {'location': effective['location'], 'cast': effective['cast'],
                      'present_actors': history_audience, 'presence': state['presence'],
                      'remote_vitals_targets': remote_vitals_targets}
@@ -2501,7 +2642,7 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
             'delivered_echo_ids': delivered_echo_ids,
             'director_roll': director_roll,
             **({'recent_room_continuity': recent_room_continuity} if recent_room_continuity else {}),
-            'reading_policy': {'version': sr.VERSION},
+            'reading_policy': {'version': READING_VERSION},
             'turns': [{'kind': 'user', 'content': json.dumps(envelope, ensure_ascii=False)}]}
 
 
@@ -2522,87 +2663,6 @@ def missing_read_target(key, path, raw, missing):
             elif begin is not None:
                 reads.append({'path':path,'start_line':begin,'end_line':number-1});begin=None
     return {'key':key,'reads':reads}
-
-
-def material_delivery(story, key, job, chat_id, participant_id):
-    """Read and freeze this task's source material for one direct session input."""
-    context = json.loads(story._blob(key, '.context.json').read_bytes())
-    if context.get('entry_mode') != MODE:
-        raise rr.RoundError('资料直送只用于正式互动')
-    story._source_check(context)
-    wanted = context['packet']
-    if wanted.get('lazy') and not story.store._path(wanted['path']).is_file():
-        raise rr.ConflictError('本次任务为精简v2上下文，请升级v2桥接或重试任务')
-    raw = story.store._path(wanted['path']).read_bytes()
-    if rr._digest(raw) != wanted['sha256']:
-        raise rr.ConflictError('本次资料包已经改变')
-    sources = [{'path': wanted['path'], 'source_sha256_at_result': rr._digest(raw),
-                'verified_lines': sorted(required_source_lines(raw, wanted['through_line']))}]
-    supplements = []
-    refs = list(context.get('required_memory_reads', []))
-    refs.extend({'path': path, 'start_line': 1,
-                 'end_line': len(story.store._path(path).read_bytes().decode().splitlines())}
-                for path in context.get('required_history_reads', []))
-    seen = set()
-    for ref in refs:
-        path, begin, end = ref['path'], ref['start_line'], ref['end_line']
-        if (path, begin, end) in seen:
-            continue
-        seen.add((path, begin, end))
-        source = story.store._path(path).read_bytes()
-        if context['audit'].get(path) != rr._digest(source):
-            raise rr.ConflictError('必要补读源未冻结或已经改变: ' + path)
-        lines = source.decode().splitlines()
-        if not 1 <= begin <= end <= len(lines):
-            raise rr.RoundError('必要补读源行号无效')
-        supplements.append({'path': path, 'start_line': begin, 'end_line': end,
-                            'body': '\n'.join(lines[begin-1:end])})
-        sources.append({'path': path, 'source_sha256_at_result': rr._digest(source),
-                        'verified_lines': list(range(begin, end+1))})
-    envelope = json.loads(context['turns'][0]['content'])
-    envelope.pop('instruction', None)
-    envelope['output_contract']['operation'] = ''
-    envelope['output_contract']['handoff'] = ''
-    resolution = envelope['output_contract'].get('resolution')
-    if resolution:
-        resolution['task'] = ''
-        resolution['sleep']['start'] = ''
-        if isinstance(resolution.get('conditions'), dict):
-            resolution['conditions']['npc'] = ''
-    v1_protag_style = load_story_prefs(story.root)['protagonist_style']
-    v1_max_dlg = sc.max_player_dialogue_for_style(v1_protag_style)
-    if v1_protag_style == 'natural':
-        v1_player_dlg_rule = (
-            f'dialogue.speaker只能取material.scenario.cast中的实际在场人物（自然流畅模式下允许围绕当前意图自然交锋的徐志北dialogue，防呆上限{v1_max_dlg}句、禁标签、不代做新决定或未授权升级）'
-        )
-    elif v1_protag_style == 'faithful':
-        v1_player_dlg_rule = (
-            f'dialogue.speaker只能取material.scenario.cast中的实际在场人物（克制忠实模式下另允许≤{v1_max_dlg}句紧扣玩家原意图的徐志北dialogue，禁标签、不代做新决定或升级）'
-        )
-    else:
-        v1_player_dlg_rule = 'dialogue.speaker只能取material.scenario.cast中的实际在场人物，严禁写徐志北或场外人物，不代写玩家台词'
-    payload = {'entry_mode': MODE, 'material_delivery': 'program_inline_v1',
-               'request_id': key, 'envelope': envelope, 'material': json.loads(raw),
-               'required_sources': supplements,
-               'instruction': f'本次material及required_sources是程序从当前冻结源完整读取后直接交付的正文，须完整理解，不为证明读取而再次逐段读packet；不虚构模型工具读取。旧会话、失败草稿均不替代本次正式存档。确需更早原文时，只按本任务索引和许可路径补查，保留实际听众与知情边界。messages按序排列：{v1_player_dlg_rule}；action.speaker为在场人物或徐志北；narration.speaker为空字符串。依据人物设定、世界规则、当前状态和玩家意图推演连贯剧情，保留完整回应与必要后果，在需要新决定处停下。不代替玩家决定，不将私有资料当共同知识。最终仅交envelope.output_contract要求的单个裸JSON，decision含A/B/C；按envelope.resolution_policy.category_policy执行：fixed_option的resolution.category只能为required_category，禁止重新判档；只有custom按实际行为分类，system为SYSTEM。conditions.intensity按现有契约与category一致，不因档位升级行为或虚构事件。按resolution_policy交完整conditions，只给事件原文依据、实际游戏时间和必要记忆，程序结算费用和数值。operation无操作、task无任务、sleep.start无起点、conditions.npc无对象时明确写空字符串，不能省略值。SYSTEM才允许无conditions；host_events对象固定为系统宿主。不执行命令、不写文件、不写旧整回合或SYSTEM_LOG。'}
-    content = json.dumps(payload, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
-    if len(content.encode('utf-8')) > 2 * 1024 * 1024:
-        raise rr.RoundError('资料直送超过2MiB，停止生成，不截断正文')
-    record = {'version': 1, 'id': secrets.token_hex(24), 'request_id': key,
-              'lease_sha256': rr._digest(job['lease'].encode()),
-              'context_sha256': rr._digest(story._blob(key, '.context.json').read_bytes()),
-              'input_sha256': rr._digest(content.encode('utf-8')),
-              'chat_id': chat_id, 'participant_id': participant_id, 'sources': sources}
-    existing = story._blob(key, '.delivery.json')
-    if existing.is_file():
-        old = json.loads(existing.read_bytes())
-        if old.get('lease_sha256') == record['lease_sha256']:
-            if any(old.get(field) != record[field] for field in
-                   ('version', 'request_id', 'context_sha256', 'input_sha256', 'chat_id', 'participant_id', 'sources')):
-                raise rr.ConflictError('同一租约的资料或会话已经改变')
-            record = old
-    rr._atomic(existing, rr._json(record))
-    return {'input_text': content, 'delivery': {k: record[k] for k in ('id', 'input_sha256')}}
 
 
 def material_delivery_v2(story, key, job, chat_id, participant_id, options=None):
@@ -3114,7 +3174,7 @@ def verify(story, key, proof, allow_missing=False):
             begin = 1 if raw_b in (None, '') else raw_b
             end = total_lines if raw_e in (None, '') else raw_e
             try:
-                lines = sr.verified_lines(source, call.get('result_text', ''), int(begin), int(end))
+                lines = _verified_lines(source, call.get('result_text', ''), int(begin), int(end))
             except (ValueError, TypeError) as exc:
                 raise rr.RoundError('读取内容未核验: ' + str(exc)) from exc
             entry.update(verified_lines=lines, source_sha256_at_result=rr._digest(source))

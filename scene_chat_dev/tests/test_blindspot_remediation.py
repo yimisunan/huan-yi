@@ -10,7 +10,6 @@ if str(ROOT) not in sys.path:
 
 import interaction_runtime as ir
 import save_store as ss
-import scene_chat
 import story_compiler as sc
 import story_progression as sp
 
@@ -135,23 +134,22 @@ class BlindspotRemediationTests(unittest.TestCase):
         self.assertIn('不再主动替徐承邺盯梢', brief_full)
 
     def test_p0_4_unified_person_aliases_and_npc_surface_scan(self):
-        svc = scene_chat.SceneService(ROOT, None)
-        refs = svc.references('趁我妈和嫂子不在，顺便提防我哥那边来电', [])
+        refs = ir.extract_references(ROOT, '趁我妈和嫂子不在，顺便提防我哥那边来电', [])
         self.assertEqual({r['name'] for r in refs}, {'沈知韫', '苏婉青', '徐承邺'})
 
         # Title aliases
-        refs_titles = svc.references('沈总和少奶奶下午去哪了？徐总还没回？', [])
+        refs_titles = ir.extract_references(ROOT, '沈总和少奶奶下午去哪了？徐总还没回？', [])
         self.assertEqual({r['name'] for r in refs_titles}, {'沈知韫', '苏婉青', '徐承邺'})
 
         # NPC surface line triggers follow-up pronoun resolution, but unspoken ｜subtext does NOT
         hist_surface = [{'input': '怎么了', 'messages': [{'speaker': '徐念薇', 'text': '大哥刚才来过电话'}]}]
-        self.assertEqual({r['name'] for r in svc.references('他怎么说的？', hist_surface)}, {'徐承邺'})
+        self.assertEqual({r['name'] for r in ir.extract_references(ROOT, '他怎么说的？', hist_surface)}, {'徐承邺'})
 
         hist_subtext_only = [{'input': '怎么了', 'messages': [{'speaker': '徐念薇', 'text': '｛没事｜可不能让大哥知道｝'}]}]
-        self.assertEqual(svc.references('好吧', hist_subtext_only), [])
+        self.assertEqual(ir.extract_references(ROOT, '好吧', hist_subtext_only), [])
 
         # Zero false positives on 小姐 / 大妈
-        self.assertEqual(svc.references('路过的小姐和保姆大妈聊了两句', []), [])
+        self.assertEqual(ir.extract_references(ROOT, '路过的小姐和保姆大妈聊了两句', []), [])
 
     def test_p1_1_stage2_compact_handoff_context(self):
         state = _make_state(

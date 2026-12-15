@@ -44,7 +44,6 @@ DEFAULT_CONFIG_PATH = ROOT / 'agy_worker_config.json'
 STAGE1_CWD = ROOT / '.round-runtime' / 'agy-stage1-cwd'
 STAGE1_RULES_DIR = STAGE1_CWD / '.agent' / 'rules'
 STAGE2_CWD = ROOT / '.round-runtime' / 'agy-stage2-cwd'
-STAGE2_RULES_DIR = STAGE2_CWD / '.agent' / 'rules'
 STAGE2_FAILED_DUMP_DIR = ROOT / '日志' / 'stage2_failed_raw'
 STAGE2_FAILED_DUMP_KEEP = 30
 FUSION_CWD = ROOT / '.round-runtime' / 'agy-fusion-cwd'
@@ -55,7 +54,7 @@ QUOTA_ERROR_COOLDOWN_SECONDS = 15.0
 _QUOTA_ERROR_KEYWORDS = ('quota', 'limit', '429', 'resource_exhausted', 'rate_limit')
 WORKER_LOCK_FILE = Path(tempfile.gettempdir()) / 'agy_story_worker.lock'
 PROJECT_RULES_DIR = ROOT / '.agent' / 'rules'
-BRIDGE_MANIFEST_FILE = ROOT / 'scene_chat_dev' / 'local.story.operit_bridge' / 'manifest.json'
+WORKER_PROTOCOL_VERSION = '2.3.5'
 TERMUX_AGY_BIN = '/data/data/com.termux/files/usr/bin/agy'
 
 DEFAULT_AGY_MODELS = [
@@ -206,14 +205,7 @@ def save_config(path: Path, cfg: dict) -> None:
 
 
 def read_expected_plugin_version() -> str:
-    try:
-        data = json.loads(BRIDGE_MANIFEST_FILE.read_text(encoding='utf-8'))
-        ver = str(data.get('version') or '').strip()
-        if ver:
-            return f'{ver}-agy'
-    except Exception:
-        pass
-    return '2.3.5-agy'
+    return f'{WORKER_PROTOCOL_VERSION}-agy'
 
 
 def estimate_tokens(text: str) -> int:
@@ -1909,6 +1901,7 @@ class AgyStoryWorker:
             'busy': self.busy,
             'last_error': self.last_error[:480],
             'plugin_version': self.plugin_version,
+            'worker_kind': 'agy',
             'model': primary,
             'dual_stage': True,
             'primary_model_mode': 'fixed',

@@ -70,7 +70,6 @@ _K01_SECRET_RE = re.compile(r'遗嘱|唯一合法继承人|唯一继承人|千�
 HEROINES = ('沈知韫', '苏婉青', '徐念薇')
 ACTORS = ('徐志北', '沈知韫', '苏婉青', '徐念薇', '徐承邺')
 PRESENCE_ORDER = ('沈知韫', '徐念薇', '苏婉青', '徐志北')
-PANEL_ORDER = ('系统宿主', '沈知韫', '徐念薇', '苏婉青')
 VIGILANCE_TARGETS = ('沈知韫', '苏婉青', '徐念薇', '徐志北')
 MICRO_STATES = ('momentary_ease', 'residual_tension', 'confusion_debt')  # Legacy compat only (manual execute_injection / historical tests); live_interaction uses npc_mind + traces + buffs.
 _BUFF_WASHABLE_RE = re.compile(r'秘油|温流|精油|凝胶|药膏|涂抹|外敷|润肤|护手|冷萃|芦荟|退红')
@@ -109,7 +108,6 @@ MEMORY_LAYER_HEADERS = (
     ('L3', '▲ 第三层：【近期事实缓存区】'),
     ('L4', '▲ 第四层：【深渊纪元浓缩区】'),
 )
-_EMPTY_MARKERS = frozenset({'', '（空）', '(空)', '无', '（无）', '(无)'})
 _LABEL_RE = re.compile(r'^【(\d+)(?:-(\d+))?】')
 _PROLOGUE_LINE_RE = re.compile(r'(?m)^\s*【系统隐藏标记：[^\n]*】\s*$')
 # Single source of truth for unambiguous person-referring aliases (shared by scene_chat.references & memory retrieval).
@@ -2298,34 +2296,6 @@ def _parse_int(value, default=0):
         return value
     m = re.search(r'-?\d+', str(value or ''))
     return int(m.group(0)) if m else default
-
-
-def _parse_entry_string(raw, *, known_by=None):
-    cleaned = strip_prologue_marker(raw)
-    m = _LABEL_RE.match(cleaned)
-    if not m:
-        return None
-    start = int(m.group(1))
-    end = int(m.group(2) or start)
-    label = f'【{start}】' if start == end else f'【{start}-{end}】'
-    body = cleaned[m.end():].strip()
-    return {
-        'start_round': start,
-        'end_round': end,
-        'label': label,
-        'text': body,
-        'known_by': list(known_by) if isinstance(known_by, list) else None,
-    }
-
-
-def entry_to_string(entry):
-    label = entry.get('label')
-    if not label:
-        s = int(entry.get('start_round', 1))
-        e = int(entry.get('end_round', s))
-        label = f'【{s}】' if s == e else f'【{s}-{e}】'
-    body = strip_prologue_marker(entry.get('text', ''))
-    return f'{label}{body}'
 
 
 def layer_strings(mem_store):

@@ -28,7 +28,7 @@ MESSAGES=[{'kind':'narration','speaker':'','text':'窗边的桌上放着一份�
 
 class PlaybackChecks(unittest.TestCase):
  def setUp(self):
-  self.temp=tempfile.TemporaryDirectory(prefix='playback-test-',dir=ROOT/'scene_chat_dev/tmp')
+  self.temp=tempfile.TemporaryDirectory(prefix='playback-test-')
   self.root=fixture(self.temp.name);self.store=rr.RoundStore(self.root);self.service=StoryService(self.root)
  def tearDown(self):self.temp.cleanup()
  def request(self,ident='segment-one',selected=None,text='继续当前剧情',op=None):

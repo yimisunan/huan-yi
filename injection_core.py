@@ -18,7 +18,6 @@ import save_store
 
 DATA_DIR = os.path.join(BASE_DIR, "存档")
 MEMORY_FILE = os.path.join(DATA_DIR, "全局记忆库.txt")
-NPC_ROSTER_FILE = os.path.join(DATA_DIR, "次要NPC名册.txt")  # 已移除，保留常量避免外部导入报错
 ITEM_FILE = os.path.join(DATA_DIR, "徐志北道具图鉴.txt")
 DATA_JSON_FILE = os.path.join(BASE_DIR, "data.json")
 
@@ -1395,31 +1394,6 @@ def charm_tier_info(charm):
         if row['min'] <= val <= row['max']:
             return dict(row, charm=val)
     return dict(CHARM_TIERS[0], charm=val)
-
-
-def wetness_tier_info(score):
-    val = max(0, min(100, int(score or 0)))
-    if val >= 80:
-        return {'level': 3, 'label': '泛滥湿透', 'val': val}
-    if val >= 50:
-        return {'level': 2, 'label': '明显泛水', 'val': val}
-    if val >= 20:
-        return {'level': 1, 'label': '微微濡湿', 'val': val}
-    return {'level': 0, 'label': '干爽平静', 'val': val}
-
-
-def host_climax_tier_info(climax, refractory=0):
-    val = max(0, min(100, int(climax or 0)))
-    ref = max(0, int(refractory or 0))
-    if ref > 0 and val < 40:
-        return {'level': 0, 'label': '射后不应期', 'val': val, 'refractory': ref}
-    if val >= 100:
-        return {'level': 3, 'label': '满槽待决', 'val': val, 'refractory': ref}
-    if val >= 80:
-        return {'level': 2, 'label': '临射边缘', 'val': val, 'refractory': ref}
-    if val >= 40:
-        return {'level': 1, 'label': '快感攀升', 'val': val, 'refractory': ref}
-    return {'level': 0, 'label': '平稳', 'val': val, 'refractory': ref}
 
 
 def body_dev_level(score):
@@ -3448,46 +3422,6 @@ def parse_item_timers(content):
     return result
 
 
-def update_counters(counter_updates):
-    """
-    回合计数器区块：维护跨回合计数器（破局触发计数/空耗连续回合/连续守护回合等）。
-    格式：【回合计数器】块位于 ▲第一层 之前（pre-L1 区，不受记忆引擎尾部重建影响）。
-    counter_updates 形如 {"破局_日常冗余": 2, "空耗_连续未纾解": 1}：
-      - 键已存在 → 覆写数值；键不存在 → 追加到块尾；未点名的键原样保留。
-    归零/重置：显式写入 0 即可清除计数。
-    """
-    if not counter_updates or not isinstance(counter_updates, dict):
-        return
-    if not os.path.exists(MEMORY_FILE):
-        return
-
-    with open(MEMORY_FILE, "r", encoding="utf-8") as f:
-        content = f.read()
-
-    anchor = "【回合计数器】"
-    l1_idx = content.find("▲ 第一层：")
-    if l1_idx == -1:
-        return
-
-    if anchor not in content:
-        block = anchor + "\n" + "".join(f"  {k}: {v}\n" for k, v in counter_updates.items())
-        content = content[:l1_idx] + block + "\n" + content[l1_idx:]
-    else:
-        for k, v in counter_updates.items():
-            pat = re.compile(rf"(?m)^(\s*{re.escape(k)}:\s*)(-?\d+)")
-            if pat.search(content):
-                content = pat.sub(rf"\g<1>{v}", content, count=1)
-            else:
-                m = re.search(rf"(?m)({re.escape(anchor)}.*?)(?=\n【监视状态】|\n【任务状态】|\n【道具倒计时】|\n▲ 第一层：|\Z)", content, re.DOTALL)
-                if m:
-                    block = m.group(1).rstrip() + f"\n  {k}: {v}\n"
-                    content = content[:m.start(1)] + block + content[m.end(1):]
-
-    with open(MEMORY_FILE, "w", encoding="utf-8") as f:
-        f.write(content)
-    print(f" [√] 回合计数器已更新：{list(counter_updates.keys())}")
-
-
 # ============ 徐承邺监视矩阵（分渠道·分人物·五阶警惕值机制） ============
 VIGILANCE_TARGETS = ("沈知韫", "苏婉青", "徐念薇", "徐志北")
 VIGILANCE_LOCKED_FLOOR = 50  # 目击锁定后警惕下限
@@ -3534,23 +3468,6 @@ _VIGILANCE_CHANNEL_RE = re.compile(
     r"管家|保姆|阿姨|佣人|物业|保安|门禁|司机|助理|秘书|眼线|打听|汇报|传话|通风报信|"
     r"照片|拍照|监控|摄像头|录音|账单|刷卡|快递|记录|撞见|看见|推门|敲门|门外|走廊|大厅|旁人|路人|同事|会议室|徐承邺"
 )
-
-
-def vigilance_stage_info(vigilance, discovery=0):
-    """Return (stage_0_to_4, stage_label) for the 5-tier vigilance model."""
-    v = int(vigilance or 0)
-    d = int(discovery or 0)
-    if d >= 3:
-        return 4, "目击锁定" if d == 3 else "证据实锤"
-    if v >= 85:
-        return 4, "摊牌"
-    if v >= 65:
-        return 3, "紧盯"
-    if v >= 40:
-        return 2, "查岗"
-    if v >= 20:
-        return 1, "起疑"
-    return 0, "无察"
 
 
 def _vigilance_return_prob(target, vigilance):
@@ -5030,12 +4947,6 @@ def _int_of(raw, default=1):
         return default
 
 
-def _next_item_id(content):
-    ids = re.findall(r"【道具ID】：ITEM-(\d+)", content)
-    nums = [int(x) for x in ids]
-    return f"ITEM-{max(nums) + 1 if nums else 1:03d}"
-
-
 def _normalize_item(item, current_round):
     """将传入条目规整为完整记录字段；desc/remark 空行归一；remaining 缺省取时效。"""
     item_name = str(item.get('name', '未命名道具')).strip() or '未命名道具'
@@ -5098,123 +5009,6 @@ def _normalize_item(item, current_round):
         "_timer": has_timer,
         "_turns": turns if has_timer else 0,
     }
-
-
-def _item_from_parsed(old, name=""):
-    """将 _parse_item_block 的中文键解析结果映射为 _record_text 所需英文键。"""
-    sys_eff = old.get("系统效果", "")
-    gift_raw = old.get("可赠予", "")
-    giftable = (gift_raw not in ("否", "false", "False", "0")) if gift_raw else (not bool(sys_eff))
-    rem_str = old.get("剩余时效", "")
-    rm = re.match(r"^(\d+)\s*回合$", rem_str)
-    return {
-        "name": name or old.get("道具名称", "") or "",
-        "id": old.get("道具ID", ""),
-        "type": old.get("类型", ""),
-        "usage_mode": save_store.infer_usage_mode(sys_eff, giftable, old.get("使用模式", "")),
-        "desc": old.get("描述", ""),
-        "quantity": _int_of(old.get("数量"), 1),
-        "obtain_round": old.get("获得回合", ""),
-        "status": old.get("当前状态", ""),
-        "location": old.get("位置", ""),
-        "spot": old.get("安装点位", ""),
-        "hidden": old.get("隐蔽部署", "是") not in ("否", "false", "False", "0"),
-        "installed_clock": old.get("部署时间", ""),
-        "target": old.get("使用对象", ""),
-        "duration": old.get("时效", ""),
-        "remaining": rem_str,
-        "remaining_turns": int(rm.group(1)) if rm else None,
-        "expire_rule": old.get("过期规则", ""),
-        "usage_record": old.get("使用记录", ""),
-        "remark": old.get("备注", ""),
-        "system_effect": sys_eff,
-        "giftable": giftable,
-    }
-
-
-def _record_text(item):
-    giftable = item.get("giftable")
-    if type(giftable) is not bool:
-        giftable = not bool(item.get("system_effect", ""))
-    usage_mode = save_store.infer_usage_mode(item.get("system_effect", ""), giftable, item.get("usage_mode", ""))
-    record = f"""【道具名称】：{item['name']}
-【道具ID】：{item['id']}
-【类型】：{item['type']}
-【使用模式】：{usage_mode}
-【描述】：{item['desc']}
-【数量】：{item['quantity']}
-【获得回合】：{item['obtain_round']}
-【当前状态】：{item['status']}
-【位置】：{item['location']}
-【使用对象】：{item['target']}
-【时效】：{item['duration']}
-【剩余时效】：{item['remaining']}
-【过期规则】：{item['expire_rule']}
-【使用记录】：{item['usage_record']}
-【备注】：{item['remark']}
-【系统效果】：{item.get('system_effect', '')}
-【可赠予】：{'是' if giftable else '否'}"""
-    return record.strip()
-
-
-def _archive_item(content, target, item, new_status, usage_record, current_round):
-    """兼容旧调用：从活跃区移除条目，写入历史区。"""
-    old = _parse_item_block(target["block"])
-    merged = old.get("使用记录", "")
-    if merged and usage_record not in merged:
-        merged = f"{merged} / {usage_record}"
-    elif not merged:
-        merged = usage_record
-    item["status"] = new_status
-    item["usage_record"] = merged
-    item["obtain_round"] = old.get("获得回合") or item.get("obtain_round", current_round)
-    record = _record_text(item)
-    content = content[:target["start"]] + content[target["end"]:]
-    m = re.search(r"(▼\s*已过期/已消耗道具历史区[^\n]*\n=+\n)([\s\S]*?)(?=\n=+\n▼\s*格式模板区|\Z)", content)
-    if not m:
-        raise RuntimeError("道具引擎：找不到历史区内容锚点！归档失败（已中止注入）。")
-    head, body = m.group(1), m.group(2)
-    cleaned = body.strip().replace("（当前为空）", "").strip()
-    new_body = record + "\n\n" + (cleaned + "\n\n" if cleaned else "")
-    return content[:m.start()] + head + "\n" + new_body + content[m.end():]
-
-
-def _sync_item_timers(memory_file, pending_add, pending_remove):
-    """同步记忆库【道具倒计时】区块（P2 下由 save_store 渲染统一维护；保留兼容直接调用）。"""
-    if not pending_add and not pending_remove:
-        return
-    if not os.path.exists(memory_file):
-        return
-    with open(memory_file, "r", encoding="utf-8") as f:
-        content = f.read()
-    anchor = "【道具倒计时】"
-    m = re.search(rf"(?m)({re.escape(anchor)}.*?)(?=\n【|\n▲ 第一层：|\Z)", content, re.DOTALL)
-    if not m:
-        insert_pos = next((content.find(k) for k in ("【商城与回响状态】", "【商业情报与杠杆状态】", "【世界导演状态】", "【回合生命周期】", "▲ 第一层：") if content.find(k) != -1), -1)
-        if insert_pos == -1:
-            return
-        content = content[:insert_pos] + anchor + "\n（空）\n\n" + content[insert_pos:]
-        m = re.search(rf"(?m)({re.escape(anchor)}.*?)(?=\n【|\n▲ 第一层：|\Z)", content, re.DOTALL)
-        if not m:
-            return
-    block = m.group(1)
-    lines = [ln.strip() for ln in block.split("\n")[1:] if ln.strip() and ln.strip() != "（空）"]
-    keep = []
-    for ln in lines:
-        idm = re.match(r"^(ITEM-\d+)：", ln)
-        if idm and idm.group(1) in pending_remove:
-            continue
-        keep.append(ln)
-    exist_ids = {re.match(r"^(ITEM-\d+)：", ln).group(1) for ln in keep if re.match(r"^(ITEM-\d+)：", ln)}
-    for item_id, turns, name in pending_add:
-        if item_id and item_id not in exist_ids:
-            keep.append(f"{item_id}：{turns}回合 | 名称：{name} | 状态：进行中")
-    if not keep:
-        keep = ["（空）"]
-    new_block = anchor + "\n" + "\n".join(keep) + "\n"
-    content = content[:m.start(1)] + new_block + content[m.end(1):]
-    with open(memory_file, "w", encoding="utf-8") as f:
-        f.write(content)
 
 
 def _merge_usage(old_usage, addition):
@@ -5717,31 +5511,6 @@ def _normalize_story_headers(story_nodes):
 
         processed.append(node)
     return processed, scene_title
-
-
-def _split_long_narrations(story_nodes, max_length=120):
-    """仅拆「过载墙」。主旁白 80–110 应原样保留；默认硬拆线 120。"""
-    processed_nodes = []
-    for node in story_nodes:
-        if node.get("type") == "narration" and len(node.get("text", "")) > max_length:
-            text = node.get("text")
-            if "【系统" in text or "深渊天平" in text:
-                processed_nodes.append(node)
-                continue
-            sentences = re.split(r'(?<=[。！？…])', text)
-            current_chunk = ""
-            for sentence in sentences:
-                if not sentence.strip(): continue
-                if len(current_chunk) + len(sentence) > max_length and current_chunk:
-                    processed_nodes.append({"type": "narration", "text": current_chunk.strip()})
-                    current_chunk = sentence
-                else:
-                    current_chunk += sentence
-            if current_chunk.strip():
-                processed_nodes.append({"type": "narration", "text": current_chunk.strip()})
-        else:
-            processed_nodes.append(node)
-    return processed_nodes
 
 
 # 【ENI 改造：JSON 生成器升级，支持注入选项】

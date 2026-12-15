@@ -81,7 +81,6 @@ def _initial_templates():
 
 TEMPLATES = _initial_templates()
 INITIAL_GLOBAL_MEMORY = TEMPLATES[save_store.RENDERED_MEMORY_PATH]
-INITIAL_ITEM_CATALOG = TEMPLATES[save_store.RENDERED_ITEMS_PATH]
 
 
 def project_root(root):
@@ -993,25 +992,6 @@ def read_record(root):
             if inventory(root, saved) != item['before']:
                 raise RuntimeError('恢复副本校验失败：' + rel)
     return record
-
-
-def prune_backups(root, keep=MAX_RESET_BACKUPS):
-    backups_dir = safe(root, BACKUPS)
-    if not backups_dir.is_dir():
-        return
-    dirs = sorted(
-        (p for p in backups_dir.iterdir() if p.is_dir() and not p.is_symlink()
-         and re.fullmatch(r'\d{8}_\d{6}_[0-9a-f]{32}', p.name)),
-        key=lambda p: p.name,
-    )
-    if len(dirs) <= keep:
-        return
-    for old in dirs[:-keep]:
-        try:
-            shutil.rmtree(old)
-        except OSError:
-            pass
-    sync_dir(backups_dir)
 
 
 def finish_record(root, record):

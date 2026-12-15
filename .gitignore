@@ -48,6 +48,7 @@ dist/
 *.rej
 *~
 .trashed-*
+.mcp-trash/
 .pytest_cache/
 .mypy_cache/
 /开发者功能/归档/

@@ -370,9 +370,9 @@ _SUBTEXT_RUBY_RE = re.compile(r"[｛{]([^｜|}\r\n]+)[｜|]([^｝}\r\n]+)[｝}]"
 ACTIVE_JOB_STATUSES = {'preparing', 'queued', 'generating', 'validating', 'refund_pending'}
 
 
-MEMORY_DEFAULTS = {'fact_chars':160, 'round_chars':600, 'l2_chars':240, 'l3_chars':600,
-                   'l4_chars':900, 'context_chars':6000, 'history_turns':6,
-                   'history_chars':12000, 'index_entries':24}
+MEMORY_DEFAULTS = {'fact_chars': 160, 'round_chars': 600, 'context_chars': 6000,
+                   'history_turns': 6, 'history_chars': 12000, 'index_entries': 24}
+_LEGACY_MEMORY_KEYS = frozenset({'l2_chars', 'l3_chars', 'l4_chars'})
 
 
 def _clean_single_line(text):
@@ -531,32 +531,6 @@ def _patch_state_panels(st_obj, panel_patch):
                     panels[who][ak] = int(m_lv.group(1))
             elif ak in panels[who]:
                 panels[who][ak] = int(av)
-
-
-def append_echo(content, kind, ref, summary):
-    shop_state = parse_shop_echo_block(content)
-    k = _clean_single_line(kind)
-    r = _clean_single_line(ref)
-    s = _clean_single_line(summary)
-    if not k or not r or not s:
-        return content
-    eid = f'{k}:{r}'
-    echoes = [e for e in shop_state['echoes'] if e['id'] != eid]
-    echoes.append({'id': eid, 'kind': k, 'ref': r, 'summary': s})
-    shop_state['echoes'] = echoes[-SHOP_ECHO_LIMIT:]
-    return write_shop_echo_block(content, shop_state)
-
-
-def consume_echoes(content, consumed_ids):
-    if not consumed_ids:
-        return content
-    wanted = set(consumed_ids)
-    shop_state = parse_shop_echo_block(content)
-    kept = [e for e in shop_state['echoes'] if e['id'] not in wanted]
-    if len(kept) == len(shop_state['echoes']):
-        return content
-    shop_state['echoes'] = kept
-    return write_shop_echo_block(content, shop_state)
 
 
 def shop_catalog_path(root):
@@ -876,14 +850,6 @@ def _resolve_buff_decay_mode(scope, domain, tier, turns):
     if int(turns or 0) >= 3 and (tr == 'L3' or dom in ('medical', 'proxy')):
         return 'overnight_decay'
     return 'presence_or_clock' if scope == 'actor' else 'global_turn'
-
-
-def _parse_buff_effect(eff_str):
-    """Compatibility 4-tuple wrapper -> (name, turns, level, desc) or None."""
-    parsed = parse_buff_effect_v3(eff_str)
-    if not parsed:
-        return None
-    return parsed['name'], parsed['turns'], parsed['tier'], parsed['desc']
 
 
 def load_shop_catalog(root, optional=False):
@@ -1656,46 +1622,6 @@ def parse_intel_block(content):
     if rfm:
         out['leverage_refill_day'] = max(0, int(rfm.group(1)))
     return out
-
-
-def write_intel_block(content, intel_state, catalog=None):
-    """Write 【商业情报与杠杆状态】 cleanly into pre-L1 region after 【商城与回响状态】."""
-    name_map = {it['id']: it['name'] for it in (catalog or {}).get('items', [])}
-    held = list(dict.fromkeys(intel_state.get('held') or []))
-    consumed = list(dict.fromkeys(x for x in (intel_state.get('consumed') or []) if x not in held))
-    su_ab = max(0, int(intel_state.get('su_ab_contacts') or 0))
-    armed = str(intel_state.get('leverage_armed') or '')
-    if armed not in held:
-        armed = ''
-    charges = max(0, min(4, int(intel_state.get('leverage_charges', 0) or 0)))
-    pr_day = max(0, int(intel_state.get('pr_suppress_day', 0) or 0))
-    refill_day = max(0, int(intel_state.get('leverage_refill_day', 0) or 0))
-    def fmt_id(iid):
-        return f'{iid}({name_map[iid]})' if iid in name_map else iid
-    lines = [
-        INTEL_ANCHOR,
-        '持有情报：' + (' | '.join(fmt_id(i) for i in held) if held else '（无）'),
-        '已耗情报：' + (' | '.join(fmt_id(i) for i in consumed) if consumed else '（无）'),
-        f'苏婉青AB接触：{su_ab}',
-        f'商业杠杆预备：已预备({fmt_id(armed)})' if armed else '商业杠杆预备：未启用',
-    ]
-    if charges > 0:
-        lines.append(f'商业杠杆护盾：剩余 {charges} 次')
-    if pr_day > 0:
-        lines.append(f'资本公关压风声：第 {pr_day} 天已动用')
-    if refill_day > 0:
-        lines.append(f'再生暗牌充能：第 {refill_day} 天已动用')
-    block = '\n'.join(lines) + '\n'
-    m = re.search(rf'(?m)({re.escape(INTEL_ANCHOR)}.*?)(?=\n【|\n▲ 第一层：|\Z)', content, re.S)
-    if m:
-        return content[:m.start(1)] + block + content[m.end(1):]
-    for anchor in ('【回合生命周期】', '▲ 第一层：'):
-        idx = content.find(anchor)
-        if idx != -1:
-            prefix = content[:idx]
-            sep = '' if prefix.endswith('\n\n') else ('\n' if prefix.endswith('\n') else '\n\n')
-            return prefix + sep + block + '\n' + content[idx:]
-    return content.rstrip('\n') + '\n\n' + block
 
 
 def director_config(root):
@@ -3497,11 +3423,6 @@ def reconcile_offstage_presence(engine, memory_path, new_clock, weekday, player_
     return moves
 
 
-def passive_level_info(level_int):
-    idx = max(0, min(len(PASSIVE_LEVELS) - 1, int(level_int)))
-    return PASSIVE_LEVELS[idx]
-
-
 def read_passive_level(content, target):
     m = re.search(rf'\[{re.escape(target)}\][^\n]*?被动\s*Lv\.(\d+)', content or '')
     return int(m.group(1)) if m else 0
@@ -3509,7 +3430,9 @@ def read_passive_level(content, target):
 
 def memory_policy(root):
     policy = rr.load_request((Path(root)/'txt文件/互动运行配置.json').read_text(encoding='utf-8')).get('memory', MEMORY_DEFAULTS)
-    if (not isinstance(policy, dict) or set(policy) != set(MEMORY_DEFAULTS)
+    if (not isinstance(policy, dict)
+            or not set(MEMORY_DEFAULTS).issubset(policy)
+            or not set(policy).issubset(set(MEMORY_DEFAULTS) | _LEGACY_MEMORY_KEYS)
             or any(type(v) is not int or v < 1 or v > 100000 for v in policy.values())):
         raise rr.RoundError('记忆预算配置无效')
     return policy
@@ -6432,21 +6355,6 @@ def claim_task_reward(service,body):
             return {'status':'committed','receipt':receipt,'replayed':False}
         finally:
             shutil.rmtree(stage)
-
-
-def _auto_fused_item_name(base_name, mat_name):
-    """Build a crisp <=18-char fused item name (e.g. '手作安神香囊' + '替换香囊内胆·暖沉方' -> '手作安神香囊·暖沉方')."""
-    bn = _clean_single_line(base_name)[:12]
-    mn = _clean_single_line(mat_name)
-    if '·' in mn:
-        suffix = mn.rsplit('·', 1)[-1].strip()[:6]
-    elif '（' in mn and '）' in mn:
-        suffix = mn.split('（', 1)[-1].split('）', 1)[0].strip()[:6]
-    else:
-        suffix = re.sub(r'^(?:替换|定制|特制|专用|便携|隐藏|迷你|手工|手作)', '', mn).strip()[:6] or mn[:6]
-    if suffix and suffix not in bn and len(bn) + 1 + len(suffix) <= 18:
-        return f'{bn}·{suffix}'
-    return f'{bn[:13]}·改制'
 
 
 _FUSION_SYSTEM_PROMPT = """你是互动都市暗黑情感剧《深渊天平》的【道具融合炼制引擎】。

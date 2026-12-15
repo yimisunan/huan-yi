@@ -48,27 +48,27 @@ def test_option_custom_edit_js_syntax_and_submission_resolution():
 
     harness = f"""
 const PURE_RECOVERY_RE = /^使用道具[:：]/;
-const COSTS = {{ A: 5, B: 10, C: 15 }};
+const COSTS = {{ A: 2, B: 5, C: 8 }};
 let curSegId = 'seg-1';
 let customOptionBase = null;
 let pendingItemAttachment = null;
 let snapshot = {{ world: {{}} }};
 function current() {{ return {{ id: curSegId }}; }}
 function optionCost(id) {{ return COSTS[id] || 0; }}
-function customReserveCost() {{ return 15; }}
+function customReserveCost() {{ return 8; }}
 
 {snippet}
 
 const results = {{}};
 
 // 1. Display text cleaning strips redundant stamina tags
-results.cleaned = cleanOptionDisplayText('（5体力）顺势接过茶杯轻声应下（5体力）');
+results.cleaned = cleanOptionDisplayText('（2体力）顺势接过茶杯轻声应下（2体力）');
 
 // 2. Unmodified option A preserves optionId A & exact A-tier cost
 customOptionBase = {{
   segmentId: 'seg-1',
   id: 'A',
-  originalText: '（5体力）顺势接过茶杯轻声应下',
+  originalText: '（2体力）顺势接过茶杯轻声应下',
   displayText: '顺势接过茶杯轻声应下',
   operation: null
 }};
@@ -118,13 +118,13 @@ console.log(JSON.stringify(results));
 
     assert data['unmodifiedA']['isUnmodified'] is True
     assert data['unmodifiedA']['optionId'] == 'A'
-    assert data['unmodifiedA']['submitText'] == '（5体力）顺势接过茶杯轻声应下'
-    assert data['unmodifiedA']['cost'] == 5
+    assert data['unmodifiedA']['submitText'] == '（2体力）顺势接过茶杯轻声应下'
+    assert data['unmodifiedA']['cost'] == 2
 
     assert data['addedA']['isUnmodified'] is False
     assert data['addedA']['optionId'] == 'CUSTOM'
     assert data['addedA']['submitText'] == '顺势接过茶杯轻声应下，顺手多问一句昨晚的事'
-    assert data['addedA']['cost'] == 15
+    assert data['addedA']['cost'] == 8
 
     assert data['reducedA']['isUnmodified'] is False
     assert data['reducedA']['optionId'] == 'CUSTOM'
@@ -132,7 +132,7 @@ console.log(JSON.stringify(results));
 
     assert data['unmodifiedMoveB']['isUnmodified'] is True
     assert data['unmodifiedMoveB']['optionId'] == 'B'
-    assert data['unmodifiedMoveB']['cost'] == 10
+    assert data['unmodifiedMoveB']['cost'] == 5
     assert data['unmodifiedMoveB']['submitOp'] == {'code': 'move_player', 'destination': '主宅厨房'}
 
     assert data['droppedMoveB']['isUnmodified'] is False
@@ -145,3 +145,9 @@ console.log(JSON.stringify(results));
 
     assert data['staleSeg']['base'] is None
     assert data['staleSeg']['optionId'] == 'CUSTOM'
+
+
+if __name__ == '__main__':
+    test_option_custom_edit_markup_and_styles()
+    test_option_custom_edit_js_syntax_and_submission_resolution()
+    print('test_option_custom_edit_ui: OK')

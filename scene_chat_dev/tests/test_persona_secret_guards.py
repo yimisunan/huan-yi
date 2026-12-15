@@ -36,8 +36,6 @@ def _copy_project(dst: Path):
         'save_store.py',
         'story_compiler.py',
         'story_progression.py',
-        'story_reading.py',
-        'scene_chat.py',
         'story_service.py',
     ):
         src = ROOT / rel

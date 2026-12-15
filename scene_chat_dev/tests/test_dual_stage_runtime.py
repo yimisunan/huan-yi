@@ -22,13 +22,11 @@ COPY_FILES = [
     'injection_core.py',
     'round_runtime.py',
     'save_store.py',
-    'story_reading.py',
     'story_compiler.py',
     'relationship_query.py',
     'interaction_runtime.py',
     'story_progression.py',
     'story_service.py',
-    'scene_chat.py',
     'data.json',
     '存档清理器.py',
 ]
@@ -872,7 +870,6 @@ class DualStageRuntimeTests(unittest.TestCase):
 
     def test_r4_r5_r7_thought_stream_isolation_k01_and_intimate_guide(self):
         import interaction_runtime as ir
-        import scene_chat
         import story_progression as sp
 
         # R4: stream_chunk accepts kind=='thought' without dropping it
@@ -905,13 +902,13 @@ class DualStageRuntimeTests(unittest.TestCase):
         pv = self.client.get('/api/story/live').get_json().get('stream_preview') or {}
         self.assertEqual([(m['kind'], m['speaker']) for m in pv.get('messages', [])], [('thought', speaker), ('dialogue', speaker)])
 
-        # R5a: scene_chat.SceneService.references() ignores unspoken thought messages
-        sc_svc = scene_chat.SceneService(self.root, self.service)
-        refs = sc_svc.references(
+        # R5a: ir.extract_references() ignores unspoken thought messages
+        refs = ir.extract_references(
+            self.root,
             '刚才发生了什么',
             [{'input': '', 'messages': [{'kind': 'thought', 'speaker': '沈知韫', 'text': '苏婉青刚才在门口，他绝对猜到南城那笔账了。'}]}],
         )
-        self.assertNotIn('苏婉青', refs)
+        self.assertFalse(any(r.get('name') == '苏婉青' for r in refs))
 
         # R5b: _is_transfer_gift_rejected ignores refusal words inside kind=='thought'
         op_gift = {'code': 'transfer_item', 'item_id': 'ITEM-999', 'recipient': '徐念薇', 'quantity': 1}

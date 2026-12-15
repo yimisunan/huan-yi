@@ -26,7 +26,7 @@ spec.loader.exec_module(cleaner)
 
 def fixture(folder, *, progression=False):
     folder = Path(folder)
-    names = ['save_store.py', 'injection_core.py', 'round_runtime.py', 'interaction_runtime.py', 'story_progression.py', 'story_reading.py', 'relationship_query.py',
+    names = ['save_store.py', 'injection_core.py', 'round_runtime.py', 'interaction_runtime.py', 'story_progression.py', 'relationship_query.py',
              'txt文件/事件注册表.json', 'txt文件/互动运行配置.json', 'txt文件/系统商城目录.json', 'txt文件/场景交流规范.md',
              'txt文件/提示词.md', 'txt文件/全局执行法典.md', 'txt文件/一键注入指南.txt',
              'txt文件/故事检索索引.md', 'txt文件/关系称谓库.json', 'txt文件/关系称谓查询.jsonl',
@@ -135,9 +135,9 @@ class InteractionChecks(unittest.TestCase):
     def test_read_audit_covers_all_packet_lines_and_real_result_commits(self):
         task,context,body=self.job()
         bad=copy.deepcopy(body);bad['conversation_audit']['tools'][0]['result_text']='1| {'
-        pre_bad=self.service.preflight('job',bad)
-        self.assertFalse(pre_bad['ready']);self.assertIn('packet',pre_bad['missing_keys'])
-        self.assertTrue(self.service.preflight('job',body)['ready'])
+        pre_bad=ir.verify(self.service,'job',bad['conversation_audit'],allow_missing=True)
+        self.assertFalse(pre_bad['required_reads_verified']);self.assertIn('packet',pre_bad['missing_keys'])
+        self.assertTrue(ir.verify(self.service,'job',body['conversation_audit'],allow_missing=True)['required_reads_verified'])
         timed={**body,'timing':{'generation_ms':1234,'preflight_ms':25,'generation_passes':1}}
         self.assertEqual(self.service.result('job',timed)['task']['status'],'committed')
         public=self.service.status('job')['task']

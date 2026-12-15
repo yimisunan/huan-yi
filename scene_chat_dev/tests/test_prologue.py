@@ -12,7 +12,7 @@ spec=importlib.util.spec_from_file_location('opening',ROOT/'存档开局随机�
 
 class PrologueChecks(unittest.TestCase):
  def setUp(self):
-  self.temp=tempfile.TemporaryDirectory(prefix='tmp_step22_case-',dir=ROOT/'scene_chat_dev/tmp');self.root=fixture(self.temp.name,progression=True);self.service=StoryService(self.root);self.store=self.service.store
+  self.temp=tempfile.TemporaryDirectory(prefix='tmp_step22_case-');self.root=fixture(self.temp.name,progression=True);self.service=StoryService(self.root);self.store=self.service.store
  def tearDown(self):self.temp.cleanup()
  def initialize(self,scenario=None):
   with self.store._locked():return opening.initialize_prologue(self.root,'new-save',scenario)
@@ -89,8 +89,8 @@ class PrologueChecks(unittest.TestCase):
   with patch.object(rr.RoundStore,'_publish',fail_once):
    with self.assertRaises(OSError):self.initialize()
   self.store.recover();self.assertEqual(before,self.store._files());self.assertFalse(ir.records(self.store))
- def test_room_known_by_isolation_and_scene_world_p2_parsing(self):
-  import save_store,scene_world
+ def test_room_known_by_isolation(self):
+  import save_store
   # zhiyun_rain_aftermath is in 徐家主宅 (沈知韫 + 徐念薇 both in house) but only 沈知韫 is in the small lounge
   self.initialize('zhiyun_rain_aftermath')
   st,ly,rc=save_store.load_bundle(self.root)
@@ -99,14 +99,6 @@ class PrologueChecks(unittest.TestCase):
   self.assertNotIn('徐念薇',ly['episodes'][0]['known_by'])
   seg=ir.segment(self.root,self.store._files())
   self.assertEqual(seg['known_by'],['徐志北','沈知韫'])
-  import shutil
-  vis_dst=self.root/'scene_chat_dev/src/legacy_visibility.json'
-  vis_dst.parent.mkdir(parents=True,exist_ok=True)
-  shutil.copyfile(ROOT/'scene_chat_dev/src/legacy_visibility.json',vis_dst)
-  lw=scene_world.LegacyWorld(self.root)
-  world=lw.parse(lw.sources())
-  self.assertEqual(world['memories'][0]['known_by'],['徐志北','沈知韫'])
-  self.assertEqual([x for x in world.get('issues',[]) if 'unresolved' in str(x) or 'memory_visibility' in str(x)],[])
  def test_cleaner_full_cleanup_slim_slots_roundtrip_and_reroll_only(self):
   import save_store
   self.initialize('zhiyun_sunday_noon')

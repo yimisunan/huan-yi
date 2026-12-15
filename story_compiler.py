@@ -44,7 +44,6 @@ def _sc_cache_set(key, val):
 
 PEOPLE = ('沈知韫', '苏婉青', '徐念薇')
 OPTION_NAMES = {'A': '日常互动', 'B': '社交接触', 'C': '主动行为'}
-STREAM_PROTOCOL_VERSION = 1
 
 _GEN_TABLE_RE = re.compile(r'【注册表生成表开始】.*?【注册表生成表结束】', re.S)
 _LIVE_FOOTER_RE = re.compile(r'\n*【正式互动入口适用边界】[^\n]*')
@@ -462,62 +461,6 @@ _FG_MANUAL_PTR_RES = (
     re.compile(r'（看望窗见\s*lore\.驻地）'),
 )
 _LEGACY_STAMINA_COMP_RE = re.compile(r'\n*【动态体力代偿※填入HOST_EVENTS※】[^\n]*')
-_SETTLE_DROP_SECTIONS_RE = re.compile(
-    r'\n*【(?:适用边界|意外白名单|插入时机|身体反应与阶段判断|耻感反弹|解离空洞|与其他系统硬耦合|'
-    r'AI操作清单|撤离压力|引擎被动规则|持续_体液锁定 BUFF|越界联动掉分与完好防线修正|'
-    r'警惕值阶梯后果|全角色联动·被发现事件|系统商城|商业嗅觉子系统[^】]*|一次性情报库[^】]*|'
-    r'单体定向被动技能[^】]*|机制与加权|五阶与发现|魅力阶梯与增减平衡|奖励档位[^】]*|'
-    r'定位|职责分工|条件校验|最高红线·任务只读不驱动|操作清单|'
-    r'宿主被动技能·动态体力代偿|肾上腺素奖励·触发标签|属性池白名单[^】]*|任务系统[^】]*)】[^\n]*(?:\n(?!【)[^\n]*)*'
-)
-_SETTLE_DUAL_DEDUP_SECTIONS_RE = re.compile(
-    r'\n*【(?:停滞与有效推进[^】]*|冷却与计数器生命周期[^】]*|烈度判定树[^】]*|修饰/状态锁|感知门禁|协议|规则)】[^\n]*(?:\n(?!【)[^\n]*)*'
-)
-_SETTLE_DIRECTOR_PROSE_RE = re.compile(r'\n*正式互动（live_interaction）同时启用后端活体世界导演 2\.0[^\n]*')
-_SETTLE_BACKEND_MATH_RES = (
-    # Pure Python arithmetic in sys.ds (preserve complete clauses & 恢复_小憩 tag mapping!)
-    re.compile(r'高潮(?:累积)?受欲望、堕落[^；。]*；'),
-    re.compile(r'（清空高潮、欲落35[^）]*）'),
-    re.compile(r'（清高潮、欲落40[^）]*）'),
-    re.compile(r'（跨夜高欲≥75[^）]*回体\+5）'),
-    re.compile(r'；纯A平和照料对体力≤25无消耗目标自动回神\+5（至30）'),
-    re.compile(r'，失眠防同夜叠加'),
-    re.compile(r'（\+15，单日限1次）'),
-    re.compile(r'\n*※AI叙事须符合已解锁等级，禁止未解锁却写出高等级效果。※'),
-    # Pure Python persistence notes in sys.affection / sys.depravity (preserving all AI trigger rules 100%)
-    re.compile(r'（其中深度操控首次/重复由后端据[^）]*）'),
-    re.compile(r'（即使好感暂未破 85，后续回合仍保持已解锁）'),
-    re.compile(r'（持久化保存于 mechanics\.depravity_unlocked_caps）'),
-    # Pure Python RNG math in sys.pregnancy (preserve 外射仅计羞耻-3与余韵，不进受孕 & complete clause!)
-    re.compile(r'（温养休整[^）]*）与状态（[^）]*）'),
-    re.compile(r'内射同步按 sys\.shame 计分并自动挂24回合【持续_体液锁定】（[^）]*）。'),
-    re.compile(r'\(determine_cycle_phase / process_pregnancy_rng\)'),
-    # Backend counter persistence implementation details in sys.breakout (preserving all 4 breakout & effective_progress rules)
-    re.compile(r'并在 breakout_triggered 非空时真实落盘冷却计数[^。]*。'),
-)
-_SETTLE_DUAL_DEDUP_INLINE_RES = (
-    # Pure backend arithmetic & manual cross-references in Stage 2 dual-stream settlement
-    re.compile(r'；奖励见生成表。'),
-    re.compile(r'三轨按主100%\+次50%协同，连续守护5回合与商业嗅觉\(封顶\+20\)独立入账；有效推进享确定性保底，空转无保底；魅力单回净涨封顶\+1。'),
-    re.compile(r'人物表现遵循对应char\.\*当前设定，不改变本条行为分类与事件判定。反应类型定义见 narrative\.pace【NPC反应四类定义】。'),
-    re.compile(r'(?:生理性)?断电(?:监控与硬)?锁：体力\s*≤\s*15\s*时[^。]*。'),
-    re.compile(r'\((?:<60:\+2,≥60:\+1|<80:\+1|<85:\+3,≥85:\+2|\+4|-5|-2)\)'),
-    re.compile(r'；内射类标签由后端在 sys\.shame 常规计分\(内射_常规-4、内射_首次核爆-10\)'),
-    re.compile(r'（羞耻-30且永久锁顶≤35）'),
-    re.compile(r'消耗/恢复按下方生成表。'),
-    re.compile(r'；纯日常/礼仪照料/正当护理/发夹勾挂等意外接触带来的普通社交微窘\(耳红/别扭\)零羞耻、禁打心理破冰与C烈度（看意图与语境，非接触部位）'),
-)
-_SETTLE_LEGACY_KEY_REPLACEMENTS = (
-    ('SHAME_EVENTS', 'shame_events'),
-    ('DEPRAVITY_EVENTS', 'depravity_events'),
-    ('DS_EVENTS', 'ds_events'),
-    ('AFFECTION_EVENTS', 'affection_events'),
-    ('VIGILANCE_EVENTS', 'vigilance_events'),
-    ('HOST_EVENTS', 'host_events'),
-    ('round_conditions', 'resolution.conditions'),
-    ('TASK_ISSUE', 'resolution.task'),
-    ('ITEM_ENTRIES', 'resolution.items'),
-)
 
 
 def _digest_text(text):
@@ -549,31 +492,6 @@ def _strip_kb_noise(content, keep_event_hint=False, mode='foreground',
             )
     elif mode == 'settlement':
         text = _LEGACY_STAMINA_COMP_RE.sub('', text)
-        text = _SETTLE_DROP_SECTIONS_RE.sub('', text)
-        if protocol_mode != 'single_prefix_v2':
-            text = _SETTLE_DUAL_DEDUP_SECTIONS_RE.sub('', text)
-        text = _SETTLE_DIRECTOR_PROSE_RE.sub('', text)
-        for rx in _SETTLE_BACKEND_MATH_RES:
-            text = rx.sub('', text)
-        if protocol_mode != 'single_prefix_v2':
-            for rx in _SETTLE_DUAL_DEDUP_INLINE_RES:
-                text = rx.sub('', text)
-            text = text.replace(
-                '潜伏期满自动转为面板怀孕=True。',
-                '潜伏期满或潜伏期内验孕命中【确诊怀孕】转为面板怀孕=True。',
-            )
-            text = text.replace(
-                '潜伏期满自动转为面板怀孕=True',
-                '潜伏期满或潜伏期内验孕命中【确诊怀孕】转为面板怀孕=True',
-            )
-        text = text.replace('高潮达到清算阈值(100)或打入 触发高潮_绝顶清算 时。', '高潮达到清算阈值(100)或打入 触发高潮_绝顶清算 时，后端自动完成绝顶清算。')
-        for old_k, new_k in _SETTLE_LEGACY_KEY_REPLACEMENTS:
-            text = text.replace(old_k, new_k)
-        # Drop empty section-title-only stubs left after dedup (e.g. sys.vigilance / sys.task)
-        if protocol_mode != 'single_prefix_v2':
-            lines_s = [ln for ln in text.splitlines() if ln.strip()]
-            if len(lines_s) == 1 and lines_s[0].startswith('【') and lines_s[0].endswith('】'):
-                text = ''
     return _clean_text(text)
 
 
@@ -1044,58 +962,18 @@ def compile_knowledge_rules(root, state, memory_text='', extra_text='', mode='fo
 
 
 def compile_codex_runtime(root):
-    """Deterministically slice runtime red-lines (Vol.0 §0~§3 & §5) from 全局执行法典.md."""
+    """Deterministically slice Vol.0 runtime red-lines directly from single-source 全局执行法典.md."""
     codex_path = Path(root) / 'txt文件/全局执行法典.md'
     key = ('codex', _stat_sig(codex_path))
     cached = _sc_cache_get(key)
     if cached is not None:
         return cached
     raw = codex_path.read_text(encoding='utf-8')
-    start = raw.find('# 【卷零：宿主主权宣言】')
+    start = raw.find('# 【卷零：')
     body = raw[start:] if start >= 0 else raw
-    # Strip §4 old round V1 checklist, §6 abolished legacy rules, and bottom non-codex table.
-    cut_v1 = body.find('### 4. 每回合硬验收')
-    cut_backlash = body.find('### 5. 反噬条款')
-    cut_old = body.find('### 6. 旧条废止声明')
-    if cut_v1 >= 0 and cut_backlash > cut_v1:
-        end_part = body[cut_backlash:cut_old] if cut_old > cut_backlash else body[cut_backlash:]
-        body = body[:cut_v1].rstrip() + '\n\n' + end_part.strip()
-    elif cut_old >= 0:
-        body = body[:cut_old].rstrip()
-    body = body.replace('禁止只写在 craft_note / SYSTEM_LOG。', '禁止省略或仅作后台概括。')
-    body = re.sub(r'\n-\s*craft_note\s*可标注[^\n]*', '', body)
-    body = re.sub(r'\n*正式连续入口\s*`?entry_mode=live_interaction`?[^\n]*\n*', '\n\n', body)
-    body = re.sub(
-        r'# 【卷零：宿主主权宣言】[\s\S]*?(?=### 0\. 卷零专用术语)',
-        '# 【卷零：宿主主权宣言（轨A红线 × 轨B主体感，禁止用轨A吞掉轨B）】\n',
-        body,
-    )
-    body = re.sub(
-        r'### 0\. 卷零专用术语[\s\S]*?(?=### 1\. 轨 A)',
-        (
-            '【界定】同意图连带微动作（接物/稳手/避让/应对突发）与自主神经生理本能反应均属轨B，绝不判换意图或反派滤镜；'
-            '关键行动（新重大决定/新承诺/转场/未授权性接触升级/把玩私密/强吻/脱衣/内射/主动揭遗嘱或对第三方泄密）未经授权严禁代打；'
-            '反派滤镜指未授权强加的「玩味/猎食/居高临下/视作猎物/侵略义『眼神转暗』」；禁编前史外病理史或擅替算计；NPC 不无故发情。\n\n'
-        ),
-        body,
-    )
-    body = re.sub(
-        r'### 1\. 轨 A[\s\S]*?(?=### 3\. 括号硬输入)',
-        (
-            '### 1. 轨A红线与轨B主体感（双轨并行）\n'
-            '- **轨A精准收口（V1-A）**：围绕玩家本轮意图展开，只收口四件事——不代做新重大决定、新承诺、场景转场、未授权肢体越界或关键行动；未获指令/括号授权时反派滤镜保持关闭；日常/商业/暧昧路线平等推进，NPC按实际动作回应。\n'
-            '- **轨B血肉在场（V1-C）**：主角是活生生的当事人而非复读机，默认保持连带动作 `[A:徐志北]`、第一视角五感质地（具体部位、温湿度、软弹阻尼）、2～4来回自然口语交锋与 1～3 条零滤镜 `[T:徐志北]` 心声。'
-            '**自主神经生理本能反应永远合法（身诚意控）**：面对美人曲线、贴身衣料或近距体香时，自然写出视线黏滞、心跳发重、呼吸变烫、小腹燥热与下身发紧发胀，再由理智稳住分寸，是否越界交由玩家定夺。\n\n'
-        ),
-        body,
-    )
-    body = body.replace('### 3. 括号硬输入（V1-B）', '### 2. 括号硬输入（V1-B）')
-    body = re.sub(
-        r'### 5\. 反噬条款[\s\S]*$',
-        '【输出前自检】确认主角血肉在场、括号意图已落地、未代做重大决定/承诺/转场/越界且未授权反派滤镜关闭。',
-        body,
-    )
-    body = re.sub(r'\n+---\n+', '\n\n', body)
+    cut_non_codex = body.find('# 【非本法典维护范围】')
+    if cut_non_codex >= 0:
+        body = body[:cut_non_codex].rstrip()
     return _sc_cache_set(key, _clean_text(body))
 
 
@@ -5316,7 +5194,6 @@ def strip_preview_decision_leak(text):
 
 
 _OPT_STOP_CONT_RE = re.compile(r'^\s*(?:#{1,6}\s|【|[（(]?\s*(?:注|说明|备注)\s*[:：]|```)')
-_LEADING_ASCII_FISH_RE = re.compile(r"^\s*(?:\[[a-zA-Z0-9_,\s;:'-]{1,180}\]\s*)+")
 _LEADING_VOICE_TAGS_RE = re.compile(r'^((?:\[[^\]\r\n]{1,180}\]\s*)*)(.*)$', re.S)
 _ANY_VOICE_BRACKET_RE = re.compile(r'\[[^\]\r\n]{1,180}\]\s*')
 _DRAMA3_XML_STRIP_RE = re.compile(

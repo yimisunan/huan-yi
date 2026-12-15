@@ -2753,9 +2753,6 @@
         renderEditor();
     }
 
-    function switchNarratorToFishFree() { switchRoleToFishFree('旁白'); }
-    function switchNarratorToEdge() { switchRoleToEdge('旁白'); }
-
     function sanitizeConfigForSave(src) {
         const out = JSON.parse(JSON.stringify(src || {}));
         out.__settings__ = out.__settings__ || {};
@@ -2889,10 +2886,6 @@
         configData[char].latency = ["low", "normal", "balanced"].includes(val) ? val : fishDefaults.latency;
         configData[char].emotion = "";
         updateSaveState();
-    }
-
-    function updateFishContinuation(char, checked) {
-        return updateFishBool(char, 'condition_on_previous_chunks', checked, false);
     }
 
     function applyFishPreset(char, presetId) {

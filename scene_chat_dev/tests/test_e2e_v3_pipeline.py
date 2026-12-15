@@ -41,7 +41,7 @@ class EndToEndV3PipelineTests(unittest.TestCase):
             for fname in (
                 'injection_core.py', 'round_runtime.py', 'save_store.py',
                 'interaction_runtime.py', 'story_progression.py', 'story_compiler.py',
-                'relationship_query.py', 'story_reading.py', 'scene_world.py',
+                'relationship_query.py',
                 '存档开局随机盲盒.py', '存档清理器.py', 'txt文件',
             ):
                 src = ROOT / fname

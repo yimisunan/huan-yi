@@ -1103,8 +1103,8 @@ def main(argv: list[str] | None = None) -> int:
     if summary.get('self_updated'):
         print('\n🔄 「一键同步GitHub.py」脚本自身已更新，下次运行将自动使用新逻辑。')
     if summary.get('legacy_save_pending_migration'):
-        print('\n💾 已完整保护本地旧版存档（未写入仓库里的空档 P2 JSON 模板）：')
-        print('   重启「语音运行.py」加载或提交新回合时，引擎将从现有存档自动无损迁移至 P2 结构。')
+        print('\n💾 已完整保护本地旧版存档（未写入仓库里的空档 Schema v3 JSON 模板）：')
+        print('   注意：当前引擎已升级至 Schema v3（不兼容旧版纯文本/P2 存档），如需继续游玩请在首页「档案中心 → 新游戏」开启新档，旧档文件已保留供手工备份。')
     print('\n📌 下一步：在 Pydroid 3 重新运行「语音运行.py」，并刷新浏览器页面即可生效。')
     return 0
 

@@ -268,7 +268,7 @@
     const b = state?.bridge;
     const bm = state?.bridge_model || b?.model;
     const pver = String(b?.plugin_version || '');
-    if (pver.endsWith('-agy') || bm?.provider_id === 'antigravity') return true;
+    if (b?.worker_kind === 'agy' || pver.endsWith('-agy') || bm?.provider_id === 'antigravity') return true;
     if (b?.present && pver && !pver.endsWith('-agy')) return false;
     return Boolean(agyConfigCache?.config_exists);
   }
@@ -1375,10 +1375,6 @@
     return el;
   }
 
-  function stripSubtextForTts(text) {
-    return String(text || '').replace(/[｛{]([^｜|}\r\n]+)[｜|][^｝}\r\n]+[｝}]/g, '$1');
-  }
-
   function stripVoiceTags(text) {
     return String(text || '')
       .replace(/[｛{]([^｜|}\r\n]+)[｜|][^｝}\r\n]+[｝}]/g, '$1')
@@ -1910,7 +1906,6 @@
   const progression = () => snapshot?.world?.progression;
   const resting = () => !!progression() && (progression().runtime.phase === 'resting' || (snapshot?.task?.reservation?.status !== 'held' && progression().stamina < COSTS.A));
   const PURE_RECOVERY_RE = /^\s*使用恢复道具\s*[：:]?\s*ITEM-\d+(?:\s*[×xX*]\s*[1-9]\d*)?\s*[。！!]?\s*$/;
-  const pureRecovery = () => PURE_RECOVERY_RE.test($('input').value);
   const afford = n => !progression() || progression().stamina >= n;
   const ordinaryBlocked = () => blocked() || resting();
   const canTransactDeterministic = () => online && !posting && !progressing && !catchingUp
@@ -4490,50 +4485,6 @@
     const list = w?.host_skills;
     if (!Array.isArray(list)) return false;
     return list.some(s => (typeof s === 'string' ? s === skillId : Boolean(s && s.id === skillId && s.unlocked)));
-  }
-
-  function buildSigilSvg(kind) {
-    const svg = svgEl('svg', { viewBox: '0 0 20 20', class: 'gal-sigil-svg', 'aria-hidden': 'true' });
-    const stroke = { fill: 'none', stroke: 'currentColor', 'stroke-width': '1.55', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
-    if (kind === 'heart') {
-      svg.append(svgEl('path', { ...stroke, d: 'M10 16.4s-5.8-3.6-5.8-7.9A3.3 3.3 0 0 1 10 6.3a3.3 3.3 0 0 1 5.8 2.2c0 4.3-5.8 7.9-5.8 7.9Z' }));
-      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.3', d: 'M7.4 9.5h1.5l.8-1.6 1.1 2.8.8-1.2h1.2' }));
-    } else if (kind === 'lock') {
-      svg.append(svgEl('rect', { ...stroke, x: '4.8', y: '9.2', width: '10.4', height: '7.2', rx: '2.1' }));
-      svg.append(svgEl('path', { ...stroke, d: 'M7.2 9.2V6.9a2.8 2.8 0 0 1 5.6 0v2.3' }));
-      svg.append(svgEl('circle', { cx: '10', cy: '12.8', r: '1.1', fill: 'currentColor' }));
-    } else if (kind === 'drop') {
-      svg.append(svgEl('path', { ...stroke, d: 'M10 3.2C10 3.2 5.2 8.8 5.2 12.1a4.8 4.8 0 1 0 9.6 0C14.8 8.8 10 3.2 10 3.2Z' }));
-      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.25', d: 'M8 12.3a2.1 2.1 0 0 0 2 2.1' }));
-    } else if (kind === 'flame') {
-      svg.append(svgEl('path', { ...stroke, d: 'M10.4 3.1c.6 2.8-1.4 4.1-1.4 6.1 0 1 .7 1.7 1.6 1.7 1.3 0 2-1.2 1.8-2.6 1.6 1.2 2.4 2.8 2.4 4.4a4.8 4.8 0 0 1-9.6 0c0-3.1 2.2-5.7 5.2-9.6Z' }));
-    } else if (kind === 'aroma') {
-      svg.append(svgEl('path', { ...stroke, d: 'M5.2 13.4h9.6a4.4 4.4 0 0 1-4.4 3.3h-.8a4.4 4.4 0 0 1-4.4-3.3Z' }));
-      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.35', d: 'M7.6 10.6c-.8-1.2.8-2.2 0-3.5M10.3 10.6c-.8-1.4.9-2.5 0-4.1M12.9 10.6c-.8-1.2.8-2.2 0-3.5' }));
-    } else if (kind === 'mind') {
-      svg.append(svgEl('circle', { ...stroke, cx: '10', cy: '10', r: '2.2' }));
-      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.35', d: 'M5.6 10a4.4 4.4 0 0 1 8.8 0M3.5 10a6.5 6.5 0 0 1 13 0M6.2 13.6a4.4 4.4 0 0 0 7.6 0' }));
-    } else if (kind === 'ease') {
-      svg.append(svgEl('path', { ...stroke, d: 'M4.5 14.5c2.2-5.4 6.2-8.8 11-10.2-1.1 5.2-4.2 8.7-9.6 10.2h-1.4Z' }));
-      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.25', d: 'M4.8 14.4 12.2 8.2' }));
-    } else if (kind === 'attire') {
-      svg.append(svgEl('path', { ...stroke, d: 'M6.6 4.4 10 7.4l3.4-3 2.4 2.2-2.2 2.4v6.6H6.4V9L4.2 6.6l2.4-2.2Z' }));
-    } else if (kind === 'trace') {
-      svg.append(svgEl('path', { ...stroke, d: 'M4.8 10.4c1.6-2.2 3.8-2.2 5.2-.4 1.4-1.8 3.6-1.8 5.2.4-1.7 2.5-3.9 3.6-5.2 3.6s-3.5-1.1-5.2-3.6Z' }));
-    } else if (kind === 'shield') {
-      svg.append(svgEl('path', { ...stroke, d: 'M10 3.2 15.8 5.4v4.4c0 3.4-2.4 5.9-5.8 7-3.4-1.1-5.8-3.6-5.8-7V5.4L10 3.2Z' }));
-      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.3', d: 'M7.5 10.2 9.4 12l3.4-3.6' }));
-    } else if (kind === 'chess') {
-      svg.append(svgEl('path', { ...stroke, d: 'M10 3.4v12.8M5.2 16.4h9.6M4.8 7.6h10.4' }));
-      svg.append(svgEl('path', { ...stroke, 'stroke-width': '1.3', d: 'M4.8 7.6 3.5 11h2.6L4.8 7.6Zm10.4 0-1.3 3.4h2.6l-1.3-3.4Z' }));
-    } else if (kind === 'crown') {
-      svg.append(svgEl('path', { ...stroke, d: 'M3.8 14.8 5 6.8l3.2 3L10 5.4l1.8 4.4 3.2-3 1.2 8H3.8Z' }));
-    } else if (kind === 'more') {
-      svg.append(svgEl('path', { ...stroke, d: 'M10 5.5v9M5.5 10h9' }));
-    } else {
-      svg.append(svgEl('path', { ...stroke, d: 'M10 3.2 11.9 8.1 16.8 10l-4.9 1.9L10 16.8l-1.9-4.9L3.2 10l4.9-1.9L10 3.2Z' }));
-    }
-    return svg;
   }
 
   function stripAuraSymbols(txt) {
@@ -8520,14 +8471,6 @@
     return '';
   }
 
-  function findAdjacentThoughtHint(messages, index, speaker) {
-    // 心声仅走独立心声轨点播，严禁注入对白 TTS（防止未解锁剧透与 Drama 3 括弧漏读）
-    void messages;
-    void index;
-    void speaker;
-    return '';
-  }
-
   function withContextHint(m, messages, index) {
     if (!m || m.kind !== 'dialogue' || !VOICED_SPEAKERS.has(m.speaker)) return m;
     const hint = m.context_hint || findAdjacentActionHint(messages, index, m.speaker);
@@ -10596,7 +10539,7 @@
     if (s.leverage_triggered) {
       const levObj = typeof s.leverage_triggered === 'object' ? s.leverage_triggered : null;
       const levName = levObj ? (levObj.intel_name || levObj.intel_id || '护盾生效') : String(s.leverage_triggered);
-      const remRaw = levObj ? (levObj.remaining_charges ?? levObj.charges_remaining) : null;
+      const remRaw = levObj ? levObj.remaining_charges : null;
       const rem = (remRaw !== null && remRaw !== undefined && Number.isFinite(Number(remRaw)) && !/（余\d+次）/.test(levName))
         ? ('，余 ' + Number(remRaw) + ' 次')
         : '';

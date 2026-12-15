@@ -223,17 +223,7 @@ async function run() {
     assert.match(storySource, /function invalidateVoiceConfig\(\)[\s\S]*?clearAudioCache\(\)/);
     assert.match(storySource, /function audioCacheKey\(id,\s*who,\s*cfg,\s*settings,\s*prosodyMod\s*=\s*null,\s*contextHint\s*=\s*'',\s*subtextHint\s*=\s*''(?:,\s*isThought\s*=\s*false)?\)/);
     assert.match(storySource, /function findAdjacentActionHint\(messages,\s*index,\s*speaker\)/);
-    assert.match(storySource, /function findAdjacentThoughtHint\(messages,\s*index,\s*speaker\)/);
-    const thoughtHintFn = storySource.match(/function findAdjacentThoughtHint\([\s\S]*?\n  \}/)[0];
-    vm.runInContext(thoughtHintFn, storyCtx);
-    assert.equal(
-        storyCtx.findAdjacentThoughtHint([
-            { kind: 'thought', speaker: '沈知韫', text: '华东那块地皮的并购底价我上周就让法务锁死了。' },
-            { kind: 'dialogue', speaker: '沈知韫', text: '[wry chuckle] 犯规倒不至于。' }
-        ], 1, '沈知韫'),
-        '',
-        'findAdjacentThoughtHint must stay disabled to prevent leaking unrevealed inner thoughts into dialogue TTS'
-    );
+    assert.doesNotMatch(storySource, /function findAdjacentThoughtHint\(/, 'dead findAdjacentThoughtHint must remain removed to prevent inner-thought TTS leakage');
     assert.match(storySource, /msg-retake-btn/);
     assert.match(storySource, /voice-d3-pill/);
     assert.match(storySource, /confirmMode:\s*'inline'/);
@@ -288,13 +278,13 @@ async function run() {
 
     assert.ok(!storySource.includes("'绝对掌控'"), 'Lv.4 passive name must be 深渊支配, not 绝对掌控');
     assert.match(storySource, /'深渊支配'/);
-    assert.match(storySource, /深渊支配 Lv\.4 · 压迫生效/);
-    assert.match(storySource, /心防瓦解 Lv\.3 · 躯体压迫/);
+    assert.match(storySource, /深渊支配 Lv\.4 · 锁门私密可令顺从/);
+    assert.match(storySource, /心防瓦解 Lv\.3 · 嘴硬身软易动摇/);
     assert.match(storySource, /局势研判/);
     assert.match(storySource, /biz_mastery/);
-    assert.match(storySource, /\['natural',\s*'自然流畅'\]/);
-    assert.match(storySource, /\['faithful',\s*'克制忠实'\]/);
-    assert.match(storySource, /\['natural',\s*'自然流畅'\],\s*\['faithful',\s*'克制忠实'\],\s*\['silent',\s*'仅动作'\]/);
+    assert.match(storySource, /\['natural',\s*'鲜活互动'\]/);
+    assert.match(storySource, /\['faithful',\s*'克制简练'\]/);
+    assert.match(storySource, /\['natural',\s*'鲜活互动'\],\s*\['faithful',\s*'克制简练'\],\s*\['silent',\s*'静默视角'\]/);
     assert.match(storySource, /if \(npcStam <= 15\)/);
     assert.match(storySource, /const physChecks = \[\];[\s\S]*?const passiveChecks = \[\];/);
     assert.match(storySource, /const prevEpoch = cache\.epoch;[\s\S]*?shopCatalog = null;[\s\S]*?clearAudioCache\(\);[\s\S]*?if \(intentionalEpochSwitch\)/);
@@ -508,6 +498,7 @@ async function run() {
         timeOfDay: () => ({ phase: 'night' }),
         parsePanels: () => ({}),
         characterBuffList: () => [],
+        deriveHeroineMindCues: () => ({}),
     });
     for (const fnName of ['getActiveStageContext', 'resolveCharacterAsset', 'primaryPortraitHero']) {
         const m = storySource.match(new RegExp(`function ${fnName}\\([\\s\\S]*?\\n  \\}`));

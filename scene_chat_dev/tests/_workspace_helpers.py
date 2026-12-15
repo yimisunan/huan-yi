@@ -38,7 +38,6 @@ def make_isolated_workspace():
         'story_progression.py',
         'story_compiler.py',
         'story_service.py',
-        'scene_chat.py',
         'relationship_query.py',
         '存档清理器.py',
         '存档开局随机盲盒.py',

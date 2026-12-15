@@ -20,7 +20,6 @@
     <div class="ambient-vignette"></div>
     <div class="ambient-grain" aria-hidden="true"></div>
     <div class="ambient-mood-rim" aria-hidden="true"></div>
-    <div class="neon-scanline" aria-hidden="true"></div>
     <div id="ambientRain" class="ambient-rain" aria-hidden="true"></div>
     <!-- Location-Reactive Architectural Linework SVG -->
     <div id="sceneVectorLayer" class="scene-vector-layer"></div>
@@ -303,9 +302,7 @@
     <!-- Immersive Stage Curtain (Default Mode: Holds Stage Until Atomic Commit) -->
     <div id="stageCurtain" class="stage-curtain" hidden role="status" aria-live="polite">
       <div class="curtain-backdrop-layer" aria-hidden="true">
-        <img id="curtainBackdropImg" class="curtain-backdrop-img" alt="" decoding="async">
         <div class="curtain-backdrop-vignette"></div>
-        <div class="curtain-ambient-rays"></div>
       </div>
       <div class="stage-curtain-card">
         <div class="curtain-card-sheen" aria-hidden="true"></div>
@@ -688,7 +685,7 @@
       <div class="action-row sr-sync-row move-form-actions">
         <label for="destination" class="sr-only">前往地点</label>
         <select id="destination" required></select>
-        <button id="moveAttach" type="button" class="btn-subtle move-attach-btn">附带到自由输入</button>
+        <button id="moveAttach" type="button" class="btn-outline move-attach-btn">附带到自由输入</button>
         <button id="move" type="submit" class="cta-gold">启程前往</button>
       </div>
     </form>
@@ -949,7 +946,7 @@
           </div>
 
           <div id="agySettlementActions" class="world-actions flush agy-only-block" hidden>
-            <button id="agySaveSettleBtn" type="button" class="btn-primary compact-btn">保存副模型配置</button>
+            <button id="agySaveSettleBtn" type="button" class="cta-gold compact-btn">保存副模型配置</button>
             <button id="agyTestSettleBtn" type="button" class="btn-outline compact-btn">测试连通</button>
           </div>
           <p id="agySettleTestResult" class="muted agy-test-result agy-only-block" role="status" hidden></p>

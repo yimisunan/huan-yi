@@ -11,7 +11,7 @@ import test_progression as progression
 
 class ActionContractChecks(unittest.TestCase):
  def setUp(self):
-  self.tmp=tempfile.TemporaryDirectory(prefix='tmp_step28_test-',dir=ROOT/'scene_chat_dev/tmp');self.root=fixture(self.tmp.name,progression=True)
+  self.tmp=tempfile.TemporaryDirectory(prefix='tmp_step28_test-');self.root=fixture(self.tmp.name,progression=True)
   self.service=StoryService(self.root);self.store=self.service.store;self.helper=progression.ProgressionChecks();self.helper.root=self.root;self.helper.store=self.store;self.helper.service=self.service;self.helper.counter=0
  def tearDown(self):self.tmp.cleanup()
  def begin_apartment(self):
@@ -32,18 +32,25 @@ class ActionContractChecks(unittest.TestCase):
   self.assertFalse(envelope['resolution_policy']['conditions_required']);self.assertEqual(envelope['output_contract']['resolution']['category'],'SYSTEM');self.assertIsNone(envelope['output_contract']['resolution']['conditions'])
   self.assertTrue(sp.resolution_policy('action')['conditions_required']);self.assertEqual(set(sp.contract(self.root,'action')['conditions']),rr.ROUND_CONDITION_FIELDS)
   for kind in ['begin','rest','item']:self.assertIsNone(sp.contract(self.root,kind)['conditions'])
+ def _validate_reply(self,task,body):
+  context=json.loads(self.service._blob(task['request_id'],'.context.json').read_bytes())
+  job=self.service._read()['jobs'][task['request_id']]
+  audit=ir.verify(self.service,task['request_id'],body['conversation_audit'])
+  payload=ir.assemble(self.service,task['request_id'],job,rr.load_request(body['text']),context,audit)
+  ir.validate(self.root,payload,self.store._files())
+  return True
  def test_alias_packet_and_transaction_move_once_without_moving_npc(self):
   self.begin_apartment();before=self.helper.energy();task=self.task('回到家里，看看妈妈在不在家');context=json.loads(self.service._blob(task['request_id'],'.context.json').read_text());envelope=json.loads(context['turns'][0]['content']);packet=json.loads((self.root/context['packet']['path']).read_text());move={'code':'move_player','destination':'徐家主宅'}
   self.assertEqual(context['command'],move);self.assertEqual(envelope['operation_context']['requested'],move);self.assertEqual(envelope['operation_context']['input_evidence']['destination_text'],'家里');self.assertEqual(packet['scenario']['location'],'徐家主宅');self.assertEqual(packet['scenario']['cast'],['沈知韫']);self.assertTrue(envelope['resolution_policy']['conditions_required'])
-  body=self.reply(task,operation=move);self.assertTrue(self.service.preflight(task['request_id'],body)['ready']);result=self.service.result(task['request_id'],body);self.assertEqual(result['task']['status'],'committed',result)
+  body=self.reply(task,operation=move);self.assertTrue(self._validate_reply(task,body));result=self.service.result(task['request_id'],body);self.assertEqual(result['task']['status'],'committed',result)
   after=self.store._files();presence=rr._engine(self.root,self.root).parse_presence_from_memory(after[rr.FILES[0]].decode());self.assertEqual(presence['徐志北']['location'],'徐家主宅');self.assertEqual(presence['苏婉青']['location'],'市中心顶层公寓');self.assertEqual(self.helper.energy(),before-sp.COSTS['A'])
   with self.assertRaises(rr.ConflictError):self.service.result(task['request_id'],body)
   self.assertEqual(self.store._files(),after);self.assertEqual(self.helper.energy(),before-sp.COSTS['A'])
  def test_paid_missing_or_renamed_conditions_rejected_then_valid_object_passes(self):
   self.begin_apartment();task=self.task('问问今天的安排')
   for value in [None,'',[],{'intensity':'A','progress':False,'scene':'市中心顶层公寓','npc':None,'action_change':False,'stress_count':0,'breakout':[]}]:
-   with self.subTest(value=value),self.assertRaisesRegex(rr.RoundError,'resolution.conditions'):self.service.preflight(task['request_id'],self.reply(task,conditions=value))
-  body=self.reply(task,text='你停在原处，先确认刚才提到的安排。');self.assertTrue(self.service.preflight(task['request_id'],body)['ready']);result=self.service.result(task['request_id'],body);self.assertEqual(result['task']['status'],'committed',result)
+   with self.subTest(value=value),self.assertRaisesRegex(rr.RoundError,'resolution.conditions'):self._validate_reply(task,self.reply(task,conditions=value))
+  body=self.reply(task,text='你停在原处，先确认刚才提到的安排。');self.assertTrue(self._validate_reply(task,body));result=self.service.result(task['request_id'],body);self.assertEqual(result['task']['status'],'committed',result)
  def test_unauthorized_movement_does_not_gain_alias_permission(self):
   self.begin_apartment();files=self.store._files();move={'code':'move_player','destination':'徐家主宅'}
   for text in ['不回家','明天回家','问问妈妈在不在家','回家还是去大学']:
@@ -97,7 +104,7 @@ class ActionContractChecks(unittest.TestCase):
   parsed_b = json.loads(body['text'])
   parsed_b['messages'].append({'kind': 'dialogue', 'speaker': '苏婉青', 'text': '总算到家了，一路上多亏你陪着。'})
   body['text'] = json.dumps(parsed_b, ensure_ascii=False)
-  self.assertTrue(self.service.preflight(task['request_id'], body)['ready'])
+  self.assertTrue(self._validate_reply(task, body))
   res = self.service.result(task['request_id'], body)
   self.assertEqual(res['task']['status'], 'committed', res)
   after = self.store._files()

@@ -19,7 +19,6 @@ from flask import Flask
 import interaction_runtime as ir
 import round_runtime as rr
 import save_store
-import scene_world as sw
 import story_compiler as sc
 import story_progression as sp
 from story_service import StoryService, register_story_routes
@@ -683,41 +682,12 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(r_claim.status_code, 200, r_claim.get_json())
         self.assertEqual(r_claim.get_json()['receipt']['item_name'], '银色书签')
 
-    # 8. scene_world.py & injection_core.py backward compatibility with 【商城与回响状态】
-    def test_scene_world_and_injection_core_block_boundary_compatibility(self):
-        import shutil
-        vis_dst = self.root / sw.VISIBILITY
-        vis_dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / sw.VISIBILITY, vis_dst)
-
-        # Sync data.json presence with 全局记忆库.txt so LegacyWorld consistency guard passes
+    # 8. injection_core.py block boundary preservation with 【商城与回响状态】
+    def test_injection_core_block_boundary_compatibility(self):
         mem_path = self.root / rr.FILES[0]
         engine = rr._engine(self.root, self.root)
-        data_path = self.root / 'data.json'
-        data_obj = json.loads(data_path.read_text(encoding='utf-8'))
-        data_obj['presence'] = engine.parse_presence_from_memory(mem_path.read_text(encoding='utf-8'))
-        data_path.write_text(json.dumps(data_obj, ensure_ascii=False), encoding='utf-8')
 
-        # 8a. With 【商城与回响状态】 present
-        mem_with = sp.write_shop_echo_block(mem_path.read_text(encoding='utf-8'), {
-            'redeemed': {'SHOP-001': 2},
-            'recent': ['第1天 09:00 | SHOP-001 | 清神薄荷糖×1 | -8积分 | ITEM-001'],
-            'echoes': [{'kind': 'shop_redeemed', 'ref': 'SHOP-001@1', 'summary': '测试回响'}],
-        })
-        mem_path.write_text(mem_with, encoding='utf-8')
-        w_with = sw.LegacyWorld(self.root).import_latest()
-        self.assertFalse(any(u.get('domain') == '【商城与回响状态】' for u in w_with['unresolved_source']))
-        self.assertIn('【商城与回响状态】', w_with['state_sections'])
-
-        # 8b. Legacy save WITHOUT 【商城与回响状态】 does not log unresolved_source
-        mem_legacy = re.sub(r'\n*【商城与回响状态】[\s\S]*?(?=\n【|\n▲ 第一层：|\Z)', '', mem_with)
-        self.assertNotIn('【商城与回响状态】', mem_legacy)
-        mem_path.write_text(mem_legacy, encoding='utf-8')
-        w_legacy = sw.LegacyWorld(self.root).import_latest()
-        self.assertFalse(any(u.get('domain') == '【商城与回响状态】' for u in w_legacy['unresolved_source']))
-        self.assertNotIn('【商城与回响状态】', w_legacy['state_sections'])
-
-        # 8c. injection_core._write_task_block and process_item_timers preserve 【商城与回响状态】 intact (Schema v3 JSON truth)
+        # injection_core._write_task_block and process_item_timers preserve 【商城与回响状态】 intact (Schema v3 JSON truth)
         st_b, ly_b, _ = save_store.load_bundle(self.root)
         st_b['shop'] = {
             'redeemed': {'SHOP-001': 2},
@@ -890,16 +860,7 @@ class TaskAndShopTests(unittest.TestCase):
         client = app.test_client()
         token = svc.bridge_info()['token']
 
-        # Legacy v2.1.8 bridge worker/shop-inquiry/claim remains a clean 200 no-op
-        r_claim = client.post(
-            '/api/story/worker/shop-inquiry/claim',
-            headers={'X-Story-Bridge': token},
-            json={},
-        )
-        self.assertEqual(r_claim.status_code, 200)
-        self.assertIsNone(r_claim.get_json()['inquiry'])
-
-        # Removed /api/story/shop/inquire no longer exists (404)
+        # Removed legacy shop inquiry endpoints return 404
         self.assertEqual(
             client.post('/api/story/shop/inquire', headers={'X-Story-Client': '1'}, json={}).status_code,
             404,

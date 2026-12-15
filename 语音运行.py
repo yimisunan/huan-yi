@@ -363,11 +363,6 @@ def _strip_edge_voice_markup(text):
     return cleaned.strip()
 
 
-def _strip_drama3_markup(text):
-    """非 drama-3 模型剥离 Drama 3 专属配对 XML / 语言标签，防止 S2.1 直接念出标签词。"""
-    return _DRAMA3_XML_RE.sub('', text).strip()
-
-
 def _clean_inline_cue(raw, max_len=18):
     s = re.sub(r'[\[\]\r\n{}｛｝<>「」『』""\'\'【】*]+', ' ', str(raw or ''))
     s = re.sub(r'\s+', ' ', s).strip(' ，,、。；;：:')

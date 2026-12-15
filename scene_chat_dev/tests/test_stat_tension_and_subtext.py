@@ -726,9 +726,9 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         table_block = '【注册表生成表开始】\n' + ic._render_event_table('affection_events') + '\n【注册表生成表结束】'
         self.assertEqual(guide.count(table_block), 1)
 
-        wb = json.loads((ROOT / 'Operit世界书导出/operit_worldbook_深渊天平.json').read_text(encoding='utf-8'))
-        wb_text = json.dumps(wb, ensure_ascii=False)
-        self.assertIn('欲拒还迎_嘴硬心软', wb_text)
+        kb_sys = json.loads((ROOT / 'txt文件/知识库/系统标签类.json').read_text(encoding='utf-8'))
+        kb_text = json.dumps(kb_sys, ensure_ascii=False)
+        self.assertIn('欲拒还迎_嘴硬心软', kb_text)
 
         state = {
             'location': '徐家主宅',

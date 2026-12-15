@@ -29,7 +29,7 @@ def _copy_minimal_workspace(dst: Path):
     for fn in (
         'injection_core.py', 'round_runtime.py', 'save_store.py', 'story_service.py',
         'story_progression.py', 'interaction_runtime.py', 'story_compiler.py',
-        'story_reading.py', 'relationship_query.py', '存档清理器.py', '存档开局随机盲盒.py',
+        'relationship_query.py', '存档清理器.py', '存档开局随机盲盒.py',
         'main_template.html', 'story_client.js',
     ):
         src = ROOT / fn
