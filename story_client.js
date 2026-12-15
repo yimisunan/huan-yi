@@ -191,7 +191,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   let cache = { epoch: '', draft: '', pending: null, voice: true };
-  let prefs = { theme: 'neon', stageMode: 'galgame', font: 'normal', textReveal: 'soft', galTelemetry: 'compact', stageMotion: 'on', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', insightThoughts: true, confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, charGreetings: true, charGreetingVolume: 0.9, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
+  let prefs = { theme: 'noir', stageMode: 'galgame', font: 'normal', textReveal: 'soft', galTelemetry: 'compact', stageMotion: 'on', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', insightThoughts: true, confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, charGreetings: true, charGreetingVolume: 0.9, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
   let galgameAttachedThoughts = [];
   let lastViewportMobile = null;
   let activeGalBuffId = '';
@@ -851,12 +851,13 @@
 
   try {
     const p = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
-    if (p.uiRev === 'neon_gal_v1') {
+    if (p.uiRev === 'editorial_dark_v1') {
       if (p.theme === 'neon' || p.theme === 'noir' || p.theme === 'ivory') prefs.theme = p.theme;
       if (p.stageMode === 'galgame' || p.stageMode === 'stream') prefs.stageMode = p.stageMode;
     } else {
-      prefs.theme = p.theme === 'ivory' ? 'ivory' : 'neon';
-      prefs.stageMode = 'galgame';
+      prefs.theme = p.theme === 'ivory' ? 'ivory' : 'noir';
+      if (p.stageMode === 'galgame' || p.stageMode === 'stream') prefs.stageMode = p.stageMode;
+      else prefs.stageMode = 'galgame';
     }
     if (p.font === 'normal' || p.font === 'large') prefs.font = p.font;
     if (p.textReveal === 'soft' || p.textReveal === 'instant') prefs.textReveal = p.textReveal;
@@ -904,7 +905,7 @@
     if (prefs.textReveal === 'instant' && typeof finishGalTypewriter === 'function') finishGalTypewriter();
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', prefs.theme === 'ivory' ? '#f4efe6' : (prefs.theme === 'neon' ? '#07060d' : '#0c0a09'));
+      metaTheme.setAttribute('content', prefs.theme === 'ivory' ? '#f5f2eb' : (prefs.theme === 'neon' ? '#0b090c' : '#0b0b0d'));
     }
     updateBackdrop();
     applyReadingFocus();
@@ -915,7 +916,7 @@
   }
 
   function savePrefs() {
-    try { localStorage.setItem(PREF_KEY, JSON.stringify({ ...prefs, uiRev: 'neon_gal_v1' })); } catch (_) {}
+    try { localStorage.setItem(PREF_KEY, JSON.stringify({ ...prefs, uiRev: 'editorial_dark_v1' })); } catch (_) {}
     applyPrefs();
   }
 
@@ -4510,7 +4511,10 @@
   }
 
   function stripAuraSymbols(txt) {
-    return String(txt || '').replace(/^[♥✦❀♛♾◈♟️⌛·•]+\s*/u, '').trim();
+    return String(txt || '')
+      .replace(/^[♥✦❀♛♾◈♟️⌛·•]+\s*/u, '')
+      .replace(/^(?:持续|临时|常驻|状态)_+/u, '')
+      .trim();
   }
 
   function formatAuraDuration(item, groupKey) {
@@ -4811,7 +4815,16 @@
       closeGalBuffPopover();
     }
 
-    const surfaced = sorted.filter(isGalBuffPinned).slice(0, 2);
+    const hasIntimateHeader = Boolean(!ctx.moved && w?.intimate?.scene_active);
+    const surfaced = sorted
+      .filter(it => {
+        if (!isGalBuffPinned(it)) return false;
+        if (hasIntimateHeader && (it.id === 'intimate' || /^亲密\s*·\s*第\d+拍/.test(stripAuraSymbols(it.surfaceText || it.shortTitle || it.label)))) {
+          return false;
+        }
+        return true;
+      })
+      .slice(0, 2);
     const hasRoseAny = sorted.some(isGalBuffRoseTone);
     const ribSig = [
       'SR1',
@@ -5052,7 +5065,7 @@
     if (im.scene_active) {
       const beat = Math.max(1, Number(im.session_beats) || 1);
       const c = activeCosts(w);
-      const disc = (c.B < COSTS.B || c.C < COSTS.C) ? ` · ${c.A}/${c.B}/${c.C}⚡` : '';
+      const disc = (c.B < COSTS.B || c.C < COSTS.C) ? ` · ${c.A}/${c.B}/${c.C} 体力` : '';
       push(`♥ 亲密第${beat}拍${disc}`, `亲密慢燃护航中，当前 A/B/C 体力消耗 ${c.A}/${c.B}/${c.C}`, 'is-intimate', {
         id: 'intimate:beat',
         shortTitle: `亲密第 ${beat} 拍`,
@@ -6222,7 +6235,7 @@
         if (base) {
           const badge = node('span', 'option-edit-badge is-opt-' + String(base.id || '').toLowerCase(), '✎ 基于选项 ' + base.id + ' 改写');
           const hintText = insufficient
-            ? ('需预扣 ' + meta.cost + '⚡（当前体力不足）')
+            ? ('需预扣 ' + meta.cost + ' 体力（当前体力不足）')
             : (meta.isUnmodified ? ('原样 · 按 ' + base.id + ' 档提交') : '已增删 · 按自由行动结算');
           const hint = node('span', 'option-edit-hint' + (insufficient ? ' is-warn' : ''), hintText);
           left.append(badge, hint);
@@ -6287,7 +6300,7 @@
         }
         if (base) {
           const statusText = insufficient
-            ? ('需 ' + meta.cost + '⚡')
+            ? ('需 ' + meta.cost + ' 体力')
             : (meta.isUnmodified ? (base.id + '档原样') : '已增删');
           left.append(node('span', 'option-edit-hint' + (insufficient ? ' is-warn' : ''), statusText));
         }
@@ -7469,7 +7482,7 @@
     const activeOptBase = submitMeta.base;
     const isPureRec = submitMeta.isPureRec;
     const effectiveSendCost = submitMeta.cost;
-    const sendCostLabel = isPureRec ? '免费恢复' : (pg ? (effectiveSendCost > 0 ? ('-' + effectiveSendCost + '⚡') : '护航0⚡') : '提交');
+    const sendCostLabel = isPureRec ? '免费恢复' : (pg ? (effectiveSendCost > 0 ? ('-' + effectiveSendCost + ' 体力') : '护航 0') : '提交');
     const inputDisabled = !ready || posting || progressing || !online || !storageOK || !!cache.pending || isAct;
     const hasDraftOrAttach = Boolean(draftStr.trim() || pendingItemAttachment);
     const sendDisabled = ordinaryBlocked() || (!isPureRec && !afford(effectiveSendCost));
@@ -9855,14 +9868,14 @@
         physChecks.push({
           tier: 'seep',
           badge: '体液锁定 · 激素共振',
-          text: `深处残留的滚烫体液正持续灼烧${who}的理智，欲望被强行锁在 ${st.phys?.fluid_lock_floor || 58} 底线之上（当前欲望 ${st.desire}）。`
+          text: `深处残留的滚烫体液仍在持续灼烧${who}的理智，心绪难以回落。`
         });
       }
       if (st.shame < 40 && st.affection > 75) {
         physChecks.push({
           tier: 'seep',
-          badge: '暗流渗漏 · 被动触发',
-          text: `高好感（${st.affection}）穿透低羞耻防线，无声的情欲暗流正在${who}心底自动滋长（欲望 ${st.desire}）。`
+          badge: '暗流渗漏 · 心绪失守',
+          text: `深厚情愫正无声穿透${who}松动的矜持防线，心底暗流悄然滋长。`
         });
       }
 
@@ -9872,27 +9885,27 @@
         const ctrlReady = st.control >= 15;
         passiveChecks.push({
           tier: 'deception',
-          badge: ctrlReady ? '深渊支配 Lv.4 · 压迫生效' : '深渊支配 Lv.4 · 蓄势待压',
+          badge: ctrlReady ? '深渊支配 · 气场压迫' : '深渊支配 · 蓄势待压',
           text: ctrlReady
-            ? `${who}的防线侵蚀加深（0.65×上限），且权力天平占优（+${st.control}）已豁免完好防线截断（羞耻 ${st.shame}）。`
-            : `${who}的防线侵蚀加深（0.65×上限），待权力天平推至 +15 以上后可在锁门私密场触发支配顺从（当前 ${st.control >= 0 ? '+' + st.control : st.control}）。`
+            ? `${who}的心理防线正被持续侵蚀，场间主导权已牢牢握在你手中。`
+            : `${who}的心理防线正在松动，待场间主导权进一步确立后即可彻底压服。`
         });
       }
       if (st.passiveLv >= 2 && (hadShameDrop || rat)) {
         const closedLoop = Boolean(rat && !hadAffChange && hadShameDrop);
         passiveChecks.push({
           tier: 'deception',
-          badge: closedLoop ? rat.text : '认知欺诈滤镜 Lv.2 · 检定生效',
+          badge: closedLoop ? rat.text : '认知欺诈 · 滤镜生效',
           text: closedLoop
-            ? `${who}的潜意识自动启动自我保护合理化，越界未损分毫好感（好感 ${st.affection}）。`
-            : `认知滤镜正在软化${who}的抵触情绪，越界带来的心理反扑被悄然折半。`
+            ? `${who}的潜意识悄然替你圆场，越界之举并未折损半分好感。`
+            : `微妙的心理滤镜正在软化${who}的抵触情绪，反扑之意已悄然折半。`
         });
       }
       if (st.passiveLv >= 3 && (hadStaDrop || st.stamina <= 45)) {
         passiveChecks.push({
           tier: 'fatigue',
-          badge: '心防瓦解 Lv.3 · 躯体压迫',
-          text: `交感神经高负荷紧绷正加倍抽空${who}的体力（当前体力 ${st.stamina} / 100）。`
+          badge: '心防瓦解 · 躯体疲倦',
+          text: `紧绷的心弦与呼吸正加速抽空${who}的力气，撑持的底气已见摇晃。`
         });
       }
       if (st.passiveLv >= 1) {
@@ -9900,7 +9913,7 @@
           passiveChecks.push({
             tier: 'insight',
             badge: '洞察之瞳 · 破冰戳破',
-            text: `${who}的矜持掩饰被当场看穿，羞耻防线额外松动（当前羞耻 ${st.shame}）。`
+            text: `${who}强装的矜持掩饰已被当场看穿，心防随之松动。`
           });
         } else if (st.mindCues?.coyFluster || st.mindCues?.afterglow) {
           passiveChecks.push({
@@ -9924,7 +9937,7 @@
     return banners.slice(0, 2).map(b => {
       const box = node('aside', 'disco-check-banner is-' + b.tier);
       const head = node('div', 'disco-check-head');
-      head.append(icon('sparkle', 'chip-svg'), node('strong', '', '[' + b.badge + ']'));
+      head.append(node('strong', '', b.badge));
       box.append(head, node('p', 'disco-check-text', b.text));
       return box;
     });
@@ -10327,7 +10340,7 @@
     mark.append(icon(s.sleep_completed ? 'moon' : s.phase === 'resting' ? 'clock' : 'scales'));
 
     const shortTitle = s.sleep_completed ? '安稳醒来' : s.phase === 'resting' ? '体力已尽' : '天平落印';
-    const badgeText = s.kind === 'item' ? '道具恢复' : s.kind === 'rest' ? '免费休息' : '-' + s.net_cost + '⚡';
+    const badgeText = s.kind === 'item' ? '道具恢复' : s.kind === 'rest' ? '免费休息' : '−' + s.net_cost + ' 体力';
     left.append(mark, node('span', 'settlement-summary-title', shortTitle), node('span', 'settlement-badge', badgeText));
 
     const pendingItems = Array.isArray(s.task_after?.pending_items)
@@ -10634,7 +10647,7 @@
       const left = node('div', 'settlement-ribbon-left');
       const mark = node('span', 'reward-mark');
       mark.append(icon('refund'));
-      left.append(mark, node('span', 'settlement-summary-title', '预扣已返还'), node('span', 'settlement-badge', '+' + refund.amount + '⚡'));
+      left.append(mark, node('span', 'settlement-summary-title', '预扣已返还'), node('span', 'settlement-badge', '+' + refund.amount + ' 体力'));
       if (refund.reason) left.append(node('span', 'muted', refund.reason));
       const dismissBtn = node('button', 'settlement-dismiss-btn');
       dismissBtn.type = 'button';
@@ -12735,7 +12748,7 @@
     const giftedItems = [...deliveredList, ...legacyGifted];
     const castHere = Array.isArray(w.cast) ? w.cast : [];
     const custCost = customReserveCost(w);
-    const custBadge = custCost > 0 ? (' (-' + custCost + '⚡)') : ' (护航0⚡)';
+    const custBadge = custCost > 0 ? (' (-' + custCost + ' 体力)') : ' (护航 0)';
     const keepsakes = Array.isArray(w?.intimate?.keepsakes) ? w.intimate.keepsakes.filter(k => k && k.id && k.name) : [];
 
     // Smart default sub-tab: prioritize claimable quest rewards, else held items
@@ -12894,7 +12907,7 @@
           if (isHostLaw) {
             return {
               operation: op,
-              label: '⚡ 启运「' + item.name + '」→ 自身',
+              label: '启运「' + item.name + '」→ 自身',
               defaultAction: '（暗中启运随身器物' + item.name + '，稳住气息并调动充沛体能）'
             };
           }
@@ -14444,7 +14457,7 @@
       const uiGroup = node('section', 'pref-group');
       uiGroup.append(node('h3', '', '画面与阅读体验'));
       uiGroup.append(
-        mkSwitchRow('视觉主题', '霓夜感官（默认）/ 暗夜黑金 / 昼间暖纸', [['neon', '霓夜'], ['noir', '黑金'], ['ivory', '暖纸']], prefs.theme, v => { prefs.theme = v; savePrefs(); }),
+        mkSwitchRow('视觉主题', '墨印刊（默认）/ 暗绯刊 / 象牙纸本', [['noir', '墨印'], ['neon', '暗绯'], ['ivory', '纸本']], prefs.theme, v => { prefs.theme = v; savePrefs(); }),
         mkSwitchRow('画面模式', '沉浸剧场为全屏立绘逐句演播；书卷长文支持连续上下滚动阅读', [['galgame', '沉浸剧场'], ['stream', '书卷长文']], prefs.stageMode || 'galgame', v => {
           prefs.stageMode = v;
           galgameExpanded = false;
@@ -16083,7 +16096,7 @@
 
       if (modeSig === 'stream') {
         actWrap.append(node('span', 'scene-ribbon-sep', ''));
-        const galBtn = node('button', 'scene-ribbon-link is-stage-switch', '✦ 焦点舞台');
+        const galBtn = node('button', 'scene-ribbon-link is-stage-switch', '焦点舞台');
         galBtn.type = 'button';
         galBtn.setAttribute('aria-label', '切回单句焦点剧场舞台');
         galBtn.onclick = ev => {
@@ -16494,7 +16507,7 @@
         return;
       }
       if ((shameDelta && shameDelta.delta <= -5) || (staDelta && staDelta.after <= 15)) {
-        triggerStageEffect('meltdown', `⚡ ${who} · ${staDelta && staDelta.after <= 15 ? '生理性断电' : '羞耻防线失守'}`);
+        triggerStageEffect('meltdown', `${who} · ${staDelta && staDelta.after <= 15 ? '生理性断电' : '羞耻防线失守'}`);
         return;
       }
     }
@@ -17322,7 +17335,7 @@
     card.title = '轻点立即落定，或点右侧收回';
 
     const head = node('div', 'ink-dry-head');
-    const costLabel = cost ? ('-' + cost + '⚡ · ') : '';
+    const costLabel = cost ? ('-' + cost + ' 体力 · ') : '';
     const moveComps = Array.isArray(op?.companions) ? op.companions.filter(Boolean) : [];
     const moveLabel = (op?.code === 'move_player' && op.destination)
       ? ('📍 前往' + placeShortLabel(op.destination) + (moveComps.length ? ('·携' + moveComps.join('、')) : '') + ' · ')
@@ -17990,7 +18003,7 @@
       const pg = progression();
       const meta = resolveComposerSubmissionMeta($('sheetInput').value, pendingItemAttachment);
       if ($('sheetSendCost')) {
-        $('sheetSendCost').textContent = meta.isPureRec ? '免费恢复' : (pg ? (meta.cost > 0 ? ('-' + meta.cost + '⚡') : '护航0⚡') : '提交');
+        $('sheetSendCost').textContent = meta.isPureRec ? '免费恢复' : (pg ? (meta.cost > 0 ? ('-' + meta.cost + ' 体力') : '护航 0') : '提交');
       }
       if ($('sheetSendBtn')) {
         $('sheetSendBtn').disabled = !hasContent || ordinaryBlocked() || (!meta.isPureRec && !afford(meta.cost));
