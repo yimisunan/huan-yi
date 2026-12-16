@@ -533,6 +533,132 @@ def toggle_wardrobe_item_pin(state, heroine, item_id):
     }
 
 
+def remove_owned_wardrobe_item(state, heroine, item_id, *, mark_retired=True):
+    """Unequip and permanently remove an owned item from heroine's wardrobe (e.g. moved to keepsakes / collected in story)."""
+    if heroine not in save_store.HEROINES or not isinstance(state, dict):
+        return None
+    item = find_wardrobe_owned_item(state, heroine, item_id)
+    if not item:
+        return None
+    box = _get_heroine_wardrobe_box(state, heroine)
+    wid = item['id']
+    src_id = str(item.get('source_item_id') or '').strip()
+    name = str(item.get('name') or '').strip()
+    for s in save_store.WARDROBE_SLOTS:
+        if box['equipped'].get(s) == wid:
+            box['equipped'][s] = ''
+            box['slot_state'][s] = 'intact'
+    box['owned'] = [x for x in (box.get('owned') or []) if x.get('id') != wid]
+    if mark_retired:
+        retired = list(box.get('retired') or [])
+        if src_id and src_id not in retired:
+            retired.append(src_id)
+        if name and name not in retired:
+            retired.append(name)
+        box['retired'] = retired[-96:]
+    # Clean attire.gifted_items legacy mirror so it does not re-migrate
+    intl = state.setdefault('intimate', save_store.default_intimate())
+    att_h = (intl.get('attire') or {}).get(heroine)
+    if isinstance(att_h, dict) and isinstance(att_h.get('gifted_items'), list) and name:
+        att_h['gifted_items'] = [g for g in att_h['gifted_items'] if g != name]
+    # Remove any pending just_equipped notice for this item
+    je = intl.get('just_equipped_wardrobe')
+    if isinstance(je, list):
+        intl['just_equipped_wardrobe'] = [
+            x for x in je if not (isinstance(x, dict) and x.get('heroine') == heroine and x.get('item_id') == wid)
+        ]
+    save_store.sync_attire_and_wardrobe(state, heroine, direction='from_wardrobe')
+    return item
+
+
+_PROSE_UNEQUIP_VERB_RE = re.compile(
+    r'脱下|脱掉|褪下|褪去|摘下|取下|扯下|撕下|撕烂|撕破.{0,8}(?:褪|脱|扯|拿|收)|脱了|摘了|收回|收走|拿走'
+)
+_PROSE_COLLECT_RE = re.compile(
+    r'收起|收好|揣进|装进|收进|珍藏|收回|收走|拿走|留作纪念|扔掉|丢掉|撕烂|撕破|破损|灌满精液|染满精液|灌注'
+)
+_SLOT_PROSE_KEYWORDS = {
+    'legs': re.compile(r'丝袜|黑丝|白丝|连裤袜|长筒袜|渔网袜|过膝袜|袜子'),
+    'panties': re.compile(r'内裤|底裤|丁字裤|三角裤'),
+    'bra': re.compile(r'文胸|胸罩|内衣|抹胸'),
+    'neck': re.compile(r'颈链|项圈|颈环|项链|丝巾|围巾|吊坠'),
+    'waist_hand': re.compile(r'腕链|手链|手镯|手套|束腰|腰封|手铐|臂环'),
+    'head_face': re.compile(r'眼罩|头套|面罩|发簪|发饰|耳环|耳坠'),
+    'feet': re.compile(r'高跟|凉鞋|拖鞋|脚链|短靴|长靴|单鞋'),
+    'outer': re.compile(r'睡裙|睡衣|长裙|短裙|外套|旗袍|连衣裙|西装|衬衫|包臀裙'),
+}
+_KEEP_SLOT_RE = {
+    'feet': re.compile(r'(?:穿回|留着|留下|没脱|不脱|踩着).{0,6}(?:高跟|细高跟|鞋)'),
+}
+
+
+def sync_wardrobe_removal_from_prose(state, *, player_input='', active_cast=None, keepsake_adds=None, clock_str='', location=''):
+    """Deterministically sync wardrobe unequip/retire when player removes or collects worn items in story prose."""
+    if not isinstance(state, dict):
+        return []
+    text = str(player_input or '').strip()
+    heroines = [h for h in (active_cast or ()) if h in save_store.HEROINES]
+    if not heroines:
+        return []
+    notes = []
+    # 1. If Stage 2 added a keepsake matching a heroine's worn/owned wardrobe item, retire it cleanly from her wardrobe
+    ks_kind_to_slots = {
+        'stockings': ('legs',),
+        'panties': ('panties',),
+        'bra': ('bra',),
+        'nightwear': ('outer',),
+        'accessory': ('neck', 'waist_hand', 'head_face', 'feet'),
+    }
+    for ks in (keepsake_adds or ()):
+        if not isinstance(ks, dict):
+            continue
+        owner = str(ks.get('owner') or '').strip()
+        if owner not in heroines:
+            continue
+        kname = str(ks.get('name') or '').strip()
+        kkind = str(ks.get('kind') or '').strip().lower()
+        eq_items = get_heroine_equipped_wardrobe_items(state, owner)
+        matched = None
+        for e in eq_items:
+            wi = e['item']
+            if (kname and (kname in wi['name'] or wi['name'] in kname)) or e['slot'] in ks_kind_to_slots.get(kkind, ()):
+                matched = wi
+                break
+        if matched:
+            remove_owned_wardrobe_item(state, owner, matched['id'], mark_retired=True)
+            notes.append({'kind': 'wardrobe', 'level': 'info', 'text': f"🎀 已从{owner}衣橱移出并收入珍藏：「{matched['name']}」"})
+
+    # 2. Explicit player removal/collect verbs in player_input
+    if not text or not _PROSE_UNEQUIP_VERB_RE.search(text):
+        return notes
+    wants_collect = bool(_PROSE_COLLECT_RE.search(text))
+    for h in heroines:
+        if len(heroines) > 1 and h not in text:
+            continue
+        eq_items = get_heroine_equipped_wardrobe_items(state, h)
+        for e in eq_items:
+            wi = e['item']
+            sl = e['slot']
+            keep_rx = _KEEP_SLOT_RE.get(sl)
+            if keep_rx and keep_rx.search(text):
+                continue
+            slot_rx = _SLOT_PROSE_KEYWORDS.get(sl)
+            hit_name = bool(wi['name'] and wi['name'] in text)
+            hit_slot = bool(slot_rx and slot_rx.search(text))
+            if not (hit_name or hit_slot):
+                continue
+            # Check local negation right before keyword
+            if re.search(r'(?:别|不要|不用|没|不许)(?:脱|摘|取|扯|收)', text):
+                continue
+            if wants_collect:
+                remove_owned_wardrobe_item(state, h, wi['id'], mark_retired=True)
+                notes.append({'kind': 'wardrobe', 'level': 'info', 'text': f"👗 已从{h}身上褪下并移出衣橱：「{wi['name']}」"})
+            else:
+                unequip_wardrobe_slot(state, h, sl)
+                notes.append({'kind': 'wardrobe', 'level': 'info', 'text': f"👗 {h}已褪下「{wi['name']}」（收回衣橱）"})
+    return notes
+
+
 def _det_roll_float(seed_str):
     h = hashlib.sha256(seed_str.encode('utf-8')).digest()
     return int.from_bytes(h[:4], 'big') / float(0x100000000)

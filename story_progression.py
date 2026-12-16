@@ -5799,6 +5799,14 @@ def apply_staged(store,engine,stage,body,files,parsed):
             secrets_unlocked=cur_secrets,
             blinded_actors=blinded_now,
         )
+    wardrobe_prose_notes = engine.sync_wardrobe_removal_from_prose(
+        st_final,
+        player_input=str(body.get('input') or body.get('action') or ''),
+        active_cast=active_cast,
+        keepsake_adds=(scene_state.get('keepsake_adds') if isinstance(scene_state, dict) else None),
+        clock_str=_clock_label(runtime),
+        location=str(((st_final.get('presence') or {}).get('徐志北') or {}).get('location') or ''),
+    )
     # Anti-checklist outfit announcement tracking + daily outfit rotation & proactive gifted wear on day advance
     try:
         import interaction_runtime as _ir_outfit
@@ -5881,6 +5889,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
             'level': 'info',
             'text': f"👗 {twd['recipient']}已将「{twd['item_name']}」收进私人衣橱（待合适私密场合再换穿）",
         })
+    for wpn in (wardrobe_prose_notes if 'wardrobe_prose_notes' in locals() else []):
+        state_notes.append(wpn)
     if gift_bonus_info and (int(gift_bonus_info.get('aff_delta') or 0) > 0 or int(gift_bonus_info.get('resentment_delta') or 0) < 0):
         gb_bits=[]
         if int(gift_bonus_info.get('aff_delta') or 0) > 0:
@@ -8576,8 +8586,7 @@ def wardrobe_move_to_keepsake(service, body):
             )
             if int(w_item.get('worn_count') or 0) < 1 and not is_removed_now:
                 raise rr.RoundError('这件衣物尚未穿戴过，须由她亲身穿过或亲密褪下后方可收入私密珍藏盒')
-            if is_equipped_now:
-                engine.unequip_wardrobe_slot(st_obj, heroine, slot)
+            engine.remove_owned_wardrobe_item(st_obj, heroine, w_item['id'], mark_retired=True)
             slot_to_ks_kind = {
                 'panties': 'panties',
                 'legs': 'stockings',

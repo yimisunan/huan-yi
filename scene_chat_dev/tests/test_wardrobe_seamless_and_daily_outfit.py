@@ -236,6 +236,57 @@ class WardrobeSeamlessAndDailyOutfitTests(unittest.TestCase):
         finally:
             shutil.rmtree(ws, ignore_errors=True)
 
+    def test_05_to_keepsake_removes_from_wardrobe_no_resurrect_and_prose_unequip(self):
+        ws = make_isolated_workspace()
+        try:
+            svc = ss.StoryService(ws)
+            svc.start()
+            st, ly, _ = save_store.load_bundle(ws)
+            deliv = save_store.normalize_item_dict({
+                'id': 'ITEM-006', 'name': '15D素面哑光黑丝连裤袜', 'target': '沈知韫', 'status': '已交付',
+                'desc': '15D素面哑光黑丝', 'wardrobe': {'slot': 'legs', 'layer': 'under', 'boldness': 1, 'public_ok': True},
+            })
+            st['items']['delivered'].append(deliv)
+            st['intimate']['attire']['沈知韫']['gifted_items'] = ['15D素面哑光黑丝连裤袜']
+            w_stk = ic.add_owned_wardrobe_item(st, '沈知韫', deliv)
+            ic.equip_wardrobe_item(st, '沈知韫', w_stk['id'], record_just_equipped=False)
+            save_store.save_bundle(ws, st, ly)
+
+            # 1) Moving to keepsake removes it from owned AND survives normalize_state without resurrecting
+            snap = svc.interaction_snapshot()
+            r_ks = svc.wardrobe_to_keepsake({
+                'request_id': 'ks-rm-1', 'base_revision': snap['revision'], 'save_epoch': snap['save_epoch'],
+                'heroine': '沈知韫', 'item_id': w_stk['id'],
+            })
+            self.assertEqual(r_ks['status'], 'committed')
+            st_after, _, _ = save_store.load_bundle(ws)
+            self.assertEqual(st_after['intimate']['wardrobe']['沈知韫']['equipped']['legs'], '')
+            self.assertEqual(st_after['intimate']['wardrobe']['沈知韫']['owned'], [])
+            # Reload through normalize_state must NOT resurrect ITEM-006 from delivered!
+            st_renorm = save_store.normalize_state(copy.deepcopy(st_after))
+            self.assertEqual(st_renorm['intimate']['wardrobe']['沈知韫']['owned'], [])
+
+            # 2) Prose removal: removing ruined stockings while keeping heels retires stockings & preserves heels
+            w_stk2 = ic.add_owned_wardrobe_item(st_renorm, '沈知韫', {
+                'id': 'ITEM-099', 'name': '15D素面哑光黑丝连裤袜', 'wardrobe': {'slot': 'legs', 'layer': 'under', 'boldness': 1},
+            })
+            w_heel = ic.add_owned_wardrobe_item(st_renorm, '沈知韫', {
+                'id': 'ITEM-100', 'name': '红底尖头高跟鞋', 'wardrobe': {'slot': 'feet', 'layer': 'accessory', 'boldness': 1},
+            })
+            ic.equip_wardrobe_item(st_renorm, '沈知韫', w_stk2['id'], record_just_equipped=False)
+            ic.equip_wardrobe_item(st_renorm, '沈知韫', w_heel['id'], record_just_equipped=False)
+            notes = ic.sync_wardrobe_removal_from_prose(
+                st_renorm,
+                player_input='脱下被精液灌注的丝袜，替她穿回高跟鞋',
+                active_cast=['沈知韫'],
+            )
+            self.assertTrue(notes)
+            self.assertEqual(st_renorm['intimate']['wardrobe']['沈知韫']['equipped']['legs'], '')
+            self.assertFalse(any(x['id'] == w_stk2['id'] for x in st_renorm['intimate']['wardrobe']['沈知韫']['owned']))
+            self.assertEqual(st_renorm['intimate']['wardrobe']['沈知韫']['equipped']['feet'], w_heel['id'])
+        finally:
+            shutil.rmtree(ws, ignore_errors=True)
+
 
 if __name__ == '__main__':
     unittest.main()

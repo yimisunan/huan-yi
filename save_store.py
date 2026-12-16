@@ -371,6 +371,7 @@ def default_wardrobe_heroine():
         'owned': [],
         'equipped': {slot: '' for slot in WARDROBE_SLOTS},
         'slot_state': {slot: 'intact' for slot in WARDROBE_SLOTS},
+        'retired': [],
     }
 
 
@@ -2797,10 +2798,13 @@ def normalize_state(raw):
             clean_st[slot] = st if st in WARDROBE_SLOT_STATES else 'intact'
             if not clean_eq[slot]:
                 clean_st[slot] = 'intact'
+        raw_ret = rw.get('retired') if isinstance(rw.get('retired'), list) else []
+        clean_ret = list(dict.fromkeys(str(x).strip()[:40] for x in raw_ret if isinstance(x, str) and str(x).strip()))[-96:]
         wd_map[name] = {
             'owned': clean_owned,
             'equipped': clean_eq,
             'slot_state': clean_st,
+            'retired': clean_ret,
         }
     intl['wardrobe'] = wd_map
     raw_je = raw_int.get('just_equipped_wardrobe')
@@ -2967,6 +2971,9 @@ def normalize_state(raw):
         if not name_val:
             return
         src_id = str((item_dict or {}).get('id') or '').strip()
+        retired_set = set(w_box.get('retired') or ())
+        if (src_id and src_id in retired_set) or (not src_id and name_val in retired_set) or (f'name:{name_val}' in retired_set and not src_id):
+            return
         for existing in owned_list:
             if (src_id and existing.get('source_item_id') == src_id) or existing.get('name') == name_val:
                 return

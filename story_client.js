@@ -12767,13 +12767,13 @@
           pinBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
           pinBtn.onclick = () => void toggleWardrobePin(name, eqItemCur.id);
           curActs.append(pinBtn);
-          const unBtn = node('button', 'btn-outline', wardrobeBusy ? '处理中…' : '收回衣橱');
+          const unBtn = node('button', 'btn-outline', wardrobeBusy ? '处理中…' : '脱下（留衣橱）');
           unBtn.type = 'button';
           unBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
           unBtn.onclick = () => void directUnequipWardrobe(name, curSlot);
           curActs.append(unBtn);
           if (Number(eqItemCur.worn_count || 0) >= 1 || slStateCur === 'removed') {
-            const ksBtn = node('button', 'btn-outline', '🎀 收入私密珍藏盒');
+            const ksBtn = node('button', 'btn-outline', '🎀 取走收入珍藏盒');
             ksBtn.type = 'button';
             ksBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
             ksBtn.onclick = () => void moveWardrobeToKeepsake(name, eqItemCur.id);
@@ -12824,7 +12824,7 @@
               }
             }
             if (Number(wi.worn_count || 0) >= 1 && !isWearing) {
-              const ks2 = node('button', 'btn-outline', '🎀 收入珍藏盒');
+              const ks2 = node('button', 'btn-outline', '🎀 取走收入珍藏盒');
               ks2.type = 'button';
               ks2.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
               ks2.onclick = () => void moveWardrobeToKeepsake(name, wi.id);
