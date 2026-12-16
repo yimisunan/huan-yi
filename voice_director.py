@@ -309,6 +309,7 @@ def build_voice_director_prompt(
     intimate_level: int = 0,
     target_indices: list[int] | None = None,
     recent_tags: list[str] | tuple[str, ...] = (),
+    custom_rules: dict | None = None,
 ) -> tuple[str, str]:
     """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
     eff_tier = normalize_tier(tier, default='free')
@@ -362,6 +363,21 @@ def build_voice_director_prompt(
     )
     if spine_lines:
         system_prompt += '\n\n【在场女主声线脊梁】\n' + '\n'.join(spine_lines)
+
+    if isinstance(custom_rules, dict) and custom_rules.get('settlement_custom_rules_enabled') and custom_rules.get('settlement_custom_rules_aux_enabled'):
+        cr_body = str(custom_rules.get('settlement_custom_rules_text') or '').replace('\r\n', '\n').replace('\r', '\n').strip()
+        if cr_body:
+            cr_pos = str(custom_rules.get('settlement_custom_rules_position') or 'append').strip().lower()
+            cr_block = (
+                '【玩家自定义副模型规则（已开启同步作用于 Stage 1.5 语音导演精修；严禁违背上述台词零篡改、字节上限与裸 JSON 铁律）】\n'
+                + cr_body
+                + '\n【自定义副模型规则结束】'
+            )
+            system_prompt = (
+                f'{cr_block}\n\n{system_prompt}'
+                if cr_pos == 'prepend'
+                else f'{system_prompt}\n\n{cr_block}'
+            )
 
     scene_window = []
     for idx in sorted(keep_indices):

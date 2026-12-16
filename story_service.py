@@ -806,6 +806,7 @@ class StoryService:
             raise rr.RoundError('仅支持对三大女主对白执行导演精修')
 
         intimate_level = int(body.get('intimate_level') or 0)
+        story_prefs = ir.load_story_prefs(self.root)
         res = agy_w.run_voice_director_pass(
             cfg,
             target_msgs,
@@ -815,6 +816,7 @@ class StoryService:
             target_indices=[msg_idx],
             agy_bin=agy_w.resolve_agy_bin(str((cfg.get('primary') or {}).get('agy_bin') or 'agy')),
             force=True,
+            custom_rules=story_prefs,
         )
         if not res.get('ok') or msg_idx not in (res.get('accepted') or {}):
             raise rr.RoundError(f'导演精修未通过校验：{res.get("reason") or res.get("status")}')
@@ -1119,6 +1121,12 @@ class StoryService:
     def call_fusion_llm(self, system_prompt, user_content, *, target=None, attempt=1, timeout=None, kind='item_fusion', op_label='融合'):
         """Invoke configured secondary or primary model seamlessly for isolated aux tasks (fusion / custom shop forge)."""
         import agy_story_worker as agy_w
+        story_prefs = ir.load_story_prefs(self.root)
+        system_prompt = sc.apply_aux_settlement_custom_rules(
+            system_prompt,
+            story_prefs,
+            task_label=f'{op_label}推演',
+        )
         cfg = agy_w.load_config(self._agy_config_path())
         fcfg = cfg.get('fusion') or {}
         eff_target = str(target or fcfg.get('target') or 'secondary').strip().lower()

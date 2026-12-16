@@ -14853,14 +14853,15 @@
           posTitle: 'Stage 2 注入位置',
           posSub: '置底紧接事件判准后；置顶置于结算指令最前方',
           placeholder: '填写副模型（后台结构化结算 Stage 2 system_prompt）的自定义系统级规则，不限字数。\n例如：\n- 当正文出现明显口是心非时，在 quality_flags 额外留意记录\n- 严禁改变裸 JSON 结构与合法标签白名单',
-          hint: '仅编译注入副模型后台结算（Stage 2 静态 system_prompt），与主模型互不干扰；跨回合静态保前缀缓存，重置存档与同步 GitHub 均自动保留。',
+          hint: '默认编译注入副模型后台结算（Stage 2 静态 system_prompt），与主模型互不干扰；开启上方同步开关后亦会一并作用于道具融合、商城/服装工坊与 Stage 1.5 语音精修，重置存档与同步 GitHub 均自动保留。',
         },
       };
       const pLen = ruleConfigs.primary.savedText.trim().length;
       const sLen = ruleConfigs.settlement.savedText.trim().length;
+      const sAuxOn = !!bp.settlement_custom_rules_aux_enabled;
       const summaryParts = [];
       if (ruleConfigs.primary.enabled) summaryParts.push('主模型已开' + (pLen ? `(${pLen}字)` : '(空)'));
-      if (ruleConfigs.settlement.enabled) summaryParts.push('副模型已开' + (sLen ? `(${sLen}字)` : '(空)'));
+      if (ruleConfigs.settlement.enabled) summaryParts.push('副模型已开' + (sAuxOn ? '+旁路' : '') + (sLen ? `(${sLen}字)` : '(空)'));
       const ruleFold = node('details', 'hub-fold pref-fold custom-rule-fold');
       ruleFold.open = !!customRuleFoldOpen;
       ruleFold.ontoggle = () => { customRuleFoldOpen = !!ruleFold.open; };
@@ -14944,6 +14945,25 @@
           }
         )
       );
+      if (activeKey === 'settlement') {
+        rBody.append(
+          mkSwitchRow(
+            '同步作用于道具推演与语音导演',
+            '开启后将下方副模型自定义 Rule 一并注入道具融合、商城/服装工坊与 Stage 1.5 语音精修（保持各自 JSON 铁律）',
+            [[true, '开启'], [false, '关闭']],
+            !!bp.settlement_custom_rules_aux_enabled,
+            v => {
+              const payload = { settlement_custom_rules_aux_enabled: !!v };
+              if (existingDraft && existingDraft.dirty) payload[activeCfg.txtKey] = existingDraft.text;
+              void saveRulePatch(
+                payload,
+                v ? '已开启：副模型自定义 Rule 同步作用于道具推演与语音导演' : '已关闭：道具推演与语音导演恢复仅用内置专用提示词',
+                !!(existingDraft && existingDraft.dirty)
+              );
+            }
+          )
+        );
+      }
 
       const editorWrap = node('div', 'custom-rule-editor');
       const ta = node('textarea', 'custom-rule-textarea');

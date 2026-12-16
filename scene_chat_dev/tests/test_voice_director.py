@@ -418,6 +418,58 @@ class TestVoiceDirectorAndPhase1Base(unittest.TestCase):
             self.assertNotIn('<bogus', sent)
             self.assertIn('<soft>进来吧。</soft>', sent)
 
+    def test_aux_settlement_custom_rules_toggle_for_fusion_and_voice_director(self):
+        from scene_chat_dev.tests._workspace_helpers import make_isolated_workspace
+        ws = make_isolated_workspace()
+        try:
+            # 1. Default prefs have settlement_custom_rules_aux_enabled == False
+            p0 = ir.load_story_prefs(ws)
+            self.assertFalse(p0['settlement_custom_rules_aux_enabled'])
+
+            # 2. When aux switch is OFF, neither fusion nor voice director receives settlement custom rules
+            p_off = ir.save_story_prefs(ws, {
+                'settlement_custom_rules_enabled': True,
+                'settlement_custom_rules_aux_enabled': False,
+                'settlement_custom_rules_position': 'prepend',
+                'settlement_custom_rules_text': '测试副模型自定义规则正文XYZ',
+            })
+            self.assertEqual(sc.apply_aux_settlement_custom_rules('BASE_PROMPT', p_off, task_label='融合推演'), 'BASE_PROMPT')
+            msgs = [{'kind': 'dialogue', 'speaker': '沈知韫', 'text': '把文件放桌上。'}]
+            sys_off, _ = vd.build_voice_director_prompt(msgs, tier='drama', tts_model='drama-3', custom_rules=p_off)
+            self.assertNotIn('测试副模型自定义规则正文XYZ', sys_off)
+
+            # 3. When aux switch is ON, both fusion (call_fusion_llm) and voice director inject custom rules at chosen position
+            p_on = ir.save_story_prefs(ws, {'settlement_custom_rules_aux_enabled': True})
+            merged_fusion = sc.apply_aux_settlement_custom_rules('BASE_PROMPT', p_on, task_label='融合推演')
+            self.assertTrue(merged_fusion.startswith('【玩家自定义副模型规则'))
+            self.assertIn('测试副模型自定义规则正文XYZ', merged_fusion)
+            self.assertIn('BASE_PROMPT', merged_fusion)
+
+            sys_on, _ = vd.build_voice_director_prompt(msgs, tier='drama', tts_model='drama-3', custom_rules=p_on)
+            self.assertTrue(sys_on.startswith('【玩家自定义副模型规则'))
+            self.assertIn('测试副模型自定义规则正文XYZ', sys_on)
+
+            # 4. End-to-end call_fusion_llm forwards injected system prompt to call_settlement_api
+            svc = ss.StoryService(ws)
+            svc.start()
+            svc.update_agy_config({
+                'settlement': {
+                    'protocol': 'openai',
+                    'base_url': 'https://api.example.com/v1',
+                    'model_id': 'deepseek-chat',
+                    'api_key': 'sk-test-aux',
+                },
+            })
+            seen_sys = []
+            with patch.object(agy_w, 'call_settlement_api', side_effect=lambda _cfg, sp_txt, _u, **_kw: (seen_sys.append(sp_txt), '{"ok":true}')[1]):
+                svc.call_fusion_llm('FUSION_BASE', '{"items":[]}', kind='item_fusion', op_label='融合')
+            self.assertEqual(len(seen_sys), 1)
+            self.assertIn('测试副模型自定义规则正文XYZ', seen_sys[0])
+            self.assertIn('FUSION_BASE', seen_sys[0])
+        finally:
+            import shutil
+            shutil.rmtree(ws, ignore_errors=True)
+
 
 if __name__ == '__main__':
     unittest.main()

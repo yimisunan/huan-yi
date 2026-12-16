@@ -2385,6 +2385,26 @@ def _apply_custom_rules_section(base_text, cfg, *, enabled_key, position_key, te
     return _clean_text(f'{base_text}\n\n{block}')
 
 
+def apply_aux_settlement_custom_rules(base_text, story_prefs, *, task_label='旁路推演'):
+    """Apply secondary settlement custom rules to aux tasks (fusion / shop forge / voice director) only when explicitly opted in."""
+    if not isinstance(story_prefs, dict):
+        return base_text
+    if not (
+        bool(story_prefs.get('settlement_custom_rules_enabled', False))
+        and bool(story_prefs.get('settlement_custom_rules_aux_enabled', False))
+    ):
+        return base_text
+    return _apply_custom_rules_section(
+        base_text,
+        story_prefs,
+        enabled_key='settlement_custom_rules_enabled',
+        position_key='settlement_custom_rules_position',
+        text_key='settlement_custom_rules_text',
+        header=f'【玩家自定义副模型规则（已开启同步作用于{task_label}；严禁违背上述裸 JSON 输出格式与核心校验铁律）】',
+        footer='【自定义副模型规则结束】',
+    )
+
+
 def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural', custom_rules=None):
     """Build globally frozen Zone 0 system prompt (injected via Operit native system prompt hook)."""
     style = normalize_protagonist_style(protagonist_style)

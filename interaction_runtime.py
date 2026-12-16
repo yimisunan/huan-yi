@@ -317,6 +317,7 @@ def load_story_prefs(root):
         'custom_rules_position': 'append',
         'custom_rules_text': '',
         'settlement_custom_rules_enabled': False,
+        'settlement_custom_rules_aux_enabled': False,
         'settlement_custom_rules_position': 'append',
         'settlement_custom_rules_text': '',
     }
@@ -337,6 +338,7 @@ def load_story_prefs(root):
             'custom_rules_position': sc.normalize_custom_rules_position(raw.get('custom_rules_position', 'append')),
             'custom_rules_text': sc.normalize_custom_rules_text(raw.get('custom_rules_text', '')),
             'settlement_custom_rules_enabled': bool(raw.get('settlement_custom_rules_enabled', False)),
+            'settlement_custom_rules_aux_enabled': bool(raw.get('settlement_custom_rules_aux_enabled', False)),
             'settlement_custom_rules_position': sc.normalize_custom_rules_position(raw.get('settlement_custom_rules_position', 'append')),
             'settlement_custom_rules_text': sc.normalize_custom_rules_text(raw.get('settlement_custom_rules_text', '')),
         }
@@ -351,7 +353,8 @@ def save_story_prefs(root, updates):
     allowed_keys = {
         'protagonist_style', 'director_pacing', 'anchor_history_mode', 'drift_review_mode', 'voice_playback_enabled',
         'custom_rules_enabled', 'custom_rules_position', 'custom_rules_text',
-        'settlement_custom_rules_enabled', 'settlement_custom_rules_position', 'settlement_custom_rules_text',
+        'settlement_custom_rules_enabled', 'settlement_custom_rules_aux_enabled',
+        'settlement_custom_rules_position', 'settlement_custom_rules_text',
     }
     rr._keys(updates, allowed_keys, '偏好设置')
     cur = load_story_prefs(root)
@@ -380,6 +383,11 @@ def save_story_prefs(root, updates):
         if type(val) is not bool:
             raise rr.RoundError('语音播放开关须为布尔值')
         cur['voice_playback_enabled'] = val
+    if 'settlement_custom_rules_aux_enabled' in updates:
+        val = updates['settlement_custom_rules_aux_enabled']
+        if type(val) is not bool:
+            raise rr.RoundError('副模型旁路规则同步开关须为布尔值')
+        cur['settlement_custom_rules_aux_enabled'] = val
     for prefix, label in (
         ('custom_rules', '主模型自定义系统提示词'),
         ('settlement_custom_rules', '副模型自定义系统提示词'),
@@ -3039,6 +3047,18 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
     intl_level_mat = 0
     if intl_active_mat:
         intl_level_mat = 2 if intl_beats_mat >= 2 else 1
+    aux_custom_rules = None
+    if (
+        story_prefs.get('settlement_custom_rules_enabled')
+        and story_prefs.get('settlement_custom_rules_aux_enabled')
+        and str(story_prefs.get('settlement_custom_rules_text') or '').strip()
+    ):
+        aux_custom_rules = {
+            'settlement_custom_rules_enabled': True,
+            'settlement_custom_rules_aux_enabled': True,
+            'settlement_custom_rules_position': story_prefs.get('settlement_custom_rules_position', 'append'),
+            'settlement_custom_rules_text': story_prefs.get('settlement_custom_rules_text', ''),
+        }
     res_payload = {
         'delivery_version': 2,
         'protocol_mode': protocol_mode,
@@ -3061,6 +3081,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             'intimate_active': intl_active_mat,
             'intimate_level': intl_level_mat,
             'recent_repeated_tags': recent_repeated_voice_tags,
+            **({'aux_custom_rules': aux_custom_rules} if aux_custom_rules else {}),
         },
         'session_meta': {
             'zone1_flags': zone1_flags,
