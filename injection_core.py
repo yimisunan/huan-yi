@@ -4080,11 +4080,16 @@ def _read_attr_value(content, target, attr):
 
 
 def _read_host_panel(memory_file):
-    """读宿主面板绝对值 → {'积分','经验值','体力','商业嗅觉'}；读不到返回 None"""
-    if not os.path.exists(memory_file):
+    """读宿主面板绝对值 → {'积分','经验值','体力','商业嗅觉'}；兼容文件路径与已读取正文，读不到返回 None"""
+    if not memory_file:
         return None
-    with open(memory_file, "r", encoding="utf-8") as f:
-        content = f.read()
+    if isinstance(memory_file, str) and "[系统宿主]" in memory_file and "\n" in memory_file:
+        content = memory_file
+    elif os.path.exists(memory_file):
+        with open(memory_file, "r", encoding="utf-8") as f:
+            content = f.read()
+    else:
+        return None
     m = re.search(r"\[系统宿主\].*?积分\s*(-?\d+).*?经验值\s*(-?\d+).*?体力\s*(-?\d+).*?商业嗅觉\s*(-?\d+)", content)
     if not m:
         return None

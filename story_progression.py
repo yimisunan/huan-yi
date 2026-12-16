@@ -4984,12 +4984,19 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     new_v=min(cap,max(0,old_v+int(eff['delta'])))
                     patch.setdefault(itarget,{})[attr]=new_v
             if 'host_bonus' in eff:
-                host_now=engine._read_host_panel(cur_mem) or {'积分':0,'经验值':0,'体力':100,'商业嗅觉':0}
-                for hk,hv in eff['host_bonus'].items():
-                    nv=host_now.get(hk,0)+int(hv)
-                    if hk=='商业嗅觉': nv=min(100,max(0,nv))
-                    host_now[hk]=nv
-                patch['系统宿主']=host_now
+                host_panel_json = (st_chk.get('panels') or {}).get('系统宿主')
+                if isinstance(host_panel_json, dict) and host_panel_json:
+                    host_base = dict(host_panel_json)
+                else:
+                    host_base = engine._read_host_panel(str(memory_path)) or {}
+                host_patch = {}
+                for hk, hv in eff['host_bonus'].items():
+                    nv = int(host_base.get(hk, 0) or 0) + int(hv)
+                    if hk == '商业嗅觉':
+                        nv = min(100, max(0, nv))
+                    host_patch[hk] = nv
+                if host_patch:
+                    patch['系统宿主'] = host_patch
             if patch:
                 st_iu,ly_iu,_=save_store.load_bundle(stage)
                 _patch_state_panels(st_iu,patch)

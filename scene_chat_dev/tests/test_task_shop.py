@@ -2051,6 +2051,49 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertIsNotNone(rem_903, 'ITEM-903 should still remain active with qty=1')
         self.assertEqual(rem_903['quantity'], 1, 'Must not double-deduct ITEM-903 when resolution.items echoes operation')
 
+    def test_intel_used_host_bonus_accumulates_without_wiping_host_panel(self):
+        """Regression: consuming intel with host_bonus (e.g. INTEL-001 vs 徐承邺) must add on top of live host stats, never wipe to 0+8."""
+        import shutil
+        shutil.copy2(ROOT / 'txt文件' / '商业情报目录.json', self.root / 'txt文件' / '商业情报目录.json')
+        self._begin()
+        self._set_host_attr('积分', 737)
+        self._set_host_attr('经验值', 324)
+        self._set_host_attr('体力', 30)
+        self._set_host_attr('魅力', 92)
+        self._set_host_attr('商业嗅觉', 100)
+        st, ly, _ = save_store.load_bundle(self.root)
+        st.setdefault('intel', {}).setdefault('held', [])
+        if 'INTEL-001' not in st['intel']['held']:
+            st['intel']['held'].append('INTEL-001')
+        save_store.save_bundle(self.root, st, ly)
+
+        # Defense-in-depth: _read_host_panel accepts both file path and raw text content
+        engine = rr._engine(self.root, self.root)
+        mem_path = str(self.root / rr.FILES[0])
+        mem_text = (self.root / rr.FILES[0]).read_text(encoding='utf-8')
+        self.assertEqual(engine._read_host_panel(mem_path)['积分'], 737)
+        self.assertEqual(engine._read_host_panel(mem_text)['积分'], 737)
+
+        req = self._make_req('CUSTOM', text='将深圳账目异常流水半截发给徐承邺敲打他。')
+        self.service.create(req)
+        task = self.service.claim()['task']
+        ev = '把深圳账目异常的前半截流水发给徐承邺，听筒那端瞬间陷入死寂。'
+        resp = self._make_response(task, category='B', time='09:10', text=ev)
+        body_obj = json.loads(resp['text'])
+        body_obj['resolution']['intel_used'] = {'id': 'INTEL-001', 'target': '徐承邺', 'evidence': ev}
+        resp['text'] = json.dumps(body_obj, ensure_ascii=False)
+        res = self.service.result(task['request_id'], resp)
+        self.assertEqual(res['task']['status'], 'committed', res)
+        self._play_all()
+
+        st_after, _, _ = save_store.load_bundle(self.root)
+        host_after = st_after['panels']['系统宿主']
+        self.assertGreaterEqual(host_after['积分'], 745, f'积分 must accumulate (+8), got {host_after}')
+        self.assertGreaterEqual(host_after['经验值'], 332, f'经验值 must accumulate (+8), got {host_after}')
+        self.assertEqual(host_after['商业嗅觉'], 100, f'商业嗅觉 must stay capped at 100, got {host_after}')
+        self.assertLessEqual(host_after['体力'], 30, f'体力 must not reset to 100, got {host_after}')
+        self.assertEqual(host_after['魅力'], 92)
+
 
 if __name__ == '__main__':
     unittest.main()
