@@ -1544,7 +1544,7 @@ def _collect_view_passive_auras(state, cast_names, location='', sub_location=Non
     return levels, cues, per_char
 
 
-def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, include_points=False, intel_catalog=None, text=''):
+def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, include_points=False, intel_catalog=None, text='', *, root=None, daily_rotation_enabled=True, clock=None):
     """Translate raw panel stats into human psychological director guidance without RPG number leakage."""
     panels = (state or {}).get('panels', [])
     panel_map = _parse_panel_map(panels)
@@ -2014,6 +2014,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         att_outfit = str(att.get('outfit') or 'default')
         att_gifts = list(att.get('gifted_items') or [])
         eq_wd_list = ic.get_heroine_equipped_wardrobe_items(state, name) if not remote else []
+        resolved_outfit = (
+            save_store.resolve_heroine_active_outfit(
+                state, name, root=root, location=location, clock=clock,
+                daily_rotation_enabled=daily_rotation_enabled,
+            )
+            if (not remote and name in save_store.HEROINES) else None
+        )
         if att_state == 'nude':
             kept_acc = []
             for eq_e in eq_wd_list:
@@ -2025,47 +2032,26 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             kept_part = f"（仅留穿戴：{'、'.join(kept_acc)}）" if kept_acc else ''
             flags.append(f'【此刻真实穿着】：赤裸{kept_part}（严禁写回完整衣着）')
         elif eq_wd_list:
-            wd_outer, wd_under, wd_acc = [], [], []
-            for eq_e in eq_wd_list:
-                wi = eq_e['item']
-                wm = wi.get('wardrobe') if isinstance(wi.get('wardrobe'), dict) else {}
-                sl_lbl = save_store.WARDROBE_SLOT_LABELS.get(eq_e['slot'], eq_e['slot'])
-                st_v = eq_e['state']
-                st_tag = '' if st_v == 'intact' else f"[{save_store.WARDROBE_SLOT_STATE_LABELS.get(st_v, st_v)}]"
-                s_tags = '·'.join((wm.get('sensory_tags') or ())[:2])
-                tag_str = f'({s_tags})' if s_tags else ''
-                chunk = f"{sl_lbl}·{wi['name']}{st_tag}{tag_str}"
-                ly = str(wm.get('layer') or 'outer')
-                if ly == 'under':
-                    wd_under.append(chunk)
-                elif ly == 'accessory':
-                    wd_acc.append(chunk)
-                else:
-                    wd_outer.append(chunk)
-            wd_groups = []
-            if wd_outer:
-                wd_groups.append('外显[' + '、'.join(wd_outer) + ']')
-            if wd_under:
-                wd_groups.append('内藏贴身(外人不可见)[' + '、'.join(wd_under) + ']')
-            if wd_acc:
-                wd_groups.append('配饰鞋履[' + '、'.join(wd_acc) + ']')
-            if wd_groups:
-                active_tr = ic.collect_equipped_wardrobe_traits(state, name)
-                tr_cues = []
-                if 'blindfold' in active_tr or 'hood_muffle' in active_tr:
-                    tr_cues.append('盲视听触倍增')
-                if 'open_crotch' in active_tr:
-                    tr_cues.append('隐秘开档无阻隔')
-                if 'collar_leash' in active_tr:
-                    tr_cues.append('颈环标记顺从压迫')
-                tr_suffix = f"（特性：{'/'.join(tr_cues)}）" if tr_cues else ''
-                state_prefix = f"{save_store.ATTIRE_LABELS.get(att_state, att_state)}｜" if att_state != 'neat' else ''
-                flags.append('【此刻真实穿着（覆盖默认档案对应部位，严禁写回旧默认衣着）】：' + state_prefix + '；'.join(wd_groups) + tr_suffix)
+            active_tr = ic.collect_equipped_wardrobe_traits(state, name)
+            tr_cues = []
+            if 'blindfold' in active_tr or 'hood_muffle' in active_tr:
+                tr_cues.append('盲视听触倍增')
+            if 'open_crotch' in active_tr:
+                tr_cues.append('隐秘开档无阻隔')
+            if 'collar_leash' in active_tr:
+                tr_cues.append('颈环标记顺从压迫')
+            tr_suffix = f"（特性：{'/'.join(tr_cues)}）" if tr_cues else ''
+            state_prefix = f"{save_store.ATTIRE_LABELS.get(att_state, att_state)}｜" if att_state != 'neat' else ''
+            merged_line = (resolved_outfit or {}).get('summary_line') or ''
+            if merged_line:
+                flags.append('【此刻真实穿着（覆盖默认档案对应部位，严禁写回旧默认衣着）】：' + state_prefix + merged_line + tr_suffix)
         else:
             if att_state != 'neat' or att_outfit != 'default':
                 st_lbl = save_store.ATTIRE_LABELS.get(att_state, att_state)
                 outfit_part = f'穿搭={att_outfit}，' if att_outfit != 'default' else ''
                 flags.append(f'当前衣着：{outfit_part}{st_lbl}')
+            elif resolved_outfit and resolved_outfit.get('summary_line'):
+                flags.append(f"今日常服：{resolved_outfit['summary_line']}")
             if att_gifts:
                 flags.append(f'已获赠私密穿戴礼盒：{"、".join(att_gifts)}（居家/私密情境可自然换穿或作为试探引子）')
 
@@ -3418,13 +3404,20 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     new_history_only = sanitize_history_for_context(new_history_only, keep_thought_turns=keep_t_turns)
     is_single = (mode == 'single_prefix_v2')
     cat = intel_catalog if intel_catalog is not None else sp.load_intel_catalog(root, optional=True)
+    clock = (runtime or {}).get('clock')
+    try:
+        import interaction_runtime as _ir_prefs_sc
+        _prefs_sc = _ir_prefs_sc.load_story_prefs(root)
+    except Exception:
+        _prefs_sc = {'daily_outfit_rotation_enabled': True}
+    _daily_rot_sc = bool(_prefs_sc.get('daily_outfit_rotation_enabled', True))
     brief = compile_state_qualitative_brief(
         state, memory_text, include_tasks=is_single, include_points=is_single, intel_catalog=cat, text=text,
+        root=root, daily_rotation_enabled=_daily_rot_sc, clock=clock,
     )
     cast = (state or {}).get('cast', [])
     location = (state or {}).get('location', '')
     cur_weekday = weekday or (state or {}).get('weekday', '')
-    clock = (runtime or {}).get('clock')
 
     dcfg = sp.director_config(root)
     if isinstance(director_roll, dict) and isinstance(director_roll.get('scene_turns_in_place'), int):
@@ -3931,6 +3924,28 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             if _trait_rules_seen:
                 delta['wardrobe_special_traits'] = (
                     '【当前衣饰物理与声演硬约束（必须严格兑现）】' + '；'.join(_trait_rules_seen[:4]) + '。'
+                )
+            # Anti-checklist first-sight daily outfit / proactive gifted wear hint (emitted once per scene/day, silent afterwards)
+            _first_sight_bits = []
+            _je_heroines = {str(x.get('heroine') or '') for x in _just_eq_raw if isinstance(x, dict)}
+            for _h in _heroines_here:
+                if _h in _je_heroines:
+                    continue
+                _res_fs = save_store.resolve_heroine_active_outfit(
+                    state, _h, root=root, location=location, clock=clock,
+                    daily_rotation_enabled=_daily_rot_sc,
+                )
+                if not _res_fs:
+                    continue
+                if _res_fs.get('auto_gifted_name'):
+                    _first_sight_bits.append(f"{_h}今日特意挑了你送的「{_res_fs['auto_gifted_name']}」穿戴在身")
+                elif _daily_rot_sc and _res_fs.get('is_first_sight') and not str(_res_fs['base_set'].get('id') or '').endswith('_01'):
+                    _first_sight_bits.append(f"{_h}今日常服换为「{_res_fs['base_set'].get('name', '')}」")
+            if _first_sight_bits:
+                delta['daily_outfit_first_sight'] = (
+                    '【本幕衣着初见轻注（仅一次性，禁报菜名打卡）】'
+                    + '；'.join(_first_sight_bits[:2])
+                    + '。仅作场景一致底色，可在视线交汇或动作间隙自然轻带1笔，严禁开场逐件列清单。'
                 )
         _pm_sens = _parse_panel_map((state or {}).get('panels', []))
         _wet_sens = intl_now.get('wetness') if isinstance(intl_now.get('wetness'), dict) else {}

@@ -4747,6 +4747,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
     intel_state={}
     intel_catalog={}
     gift_rejected_info=None
+    transfer_wear_equipped=[]
+    transfer_wear_deferred=[]
     gift_bonus_info=None
     gift_buff_triggered=[]
     mounted_this_turn_buff_keys=set()
@@ -5059,7 +5061,20 @@ def apply_staged(store,engine,stage,body,files,parsed):
                             'recipient':rec_name_op,
                         }
                     continue
-                rr._engine_call(engine.apply_interaction_operation,sub_op,clock_str=op_clock)
+                tr_op_res = rr._engine_call(engine.apply_interaction_operation,sub_op,clock_str=op_clock)
+                if isinstance(tr_op_res, dict) and tr_op_res.get('wardrobe_equipped'):
+                    transfer_wear_equipped.append({
+                        'recipient': rec_name_op,
+                        'item_id': tr_op_res.get('wardrobe_item_id', ''),
+                        'item_name': tr_op_res.get('item_name', ''),
+                        'slot': tr_op_res.get('wardrobe_slot', ''),
+                    })
+                elif isinstance(tr_op_res, dict) and tr_op_res.get('wardrobe_wear_deferred'):
+                    transfer_wear_deferred.append({
+                        'recipient': rec_name_op,
+                        'item_name': tr_op_res.get('item_name', ''),
+                        'reason': tr_op_res.get('wardrobe_wear_deferred', ''),
+                    })
                 if rec_name_op in save_store.HEROINES and isinstance(gift_item_pre,dict):
                     g_name=str(gift_item_pre.get('name') or '')
                     pref_list=list(gift_item_pre.get('preferred_by') or [])
@@ -5784,6 +5799,37 @@ def apply_staged(store,engine,stage,body,files,parsed):
             secrets_unlocked=cur_secrets,
             blinded_actors=blinded_now,
         )
+    # Anti-checklist outfit announcement tracking + daily outfit rotation & proactive gifted wear on day advance
+    try:
+        import interaction_runtime as _ir_outfit
+        _outfit_prefs = _ir_outfit.load_story_prefs(store.root)
+    except Exception:
+        _outfit_prefs = {'daily_outfit_rotation_enabled': True, 'heroine_auto_wear_gifted_enabled': True}
+    _rot_on = bool(_outfit_prefs.get('daily_outfit_rotation_enabled', True))
+    _auto_gw_on = bool(_outfit_prefs.get('heroine_auto_wear_gifted_enabled', True))
+    _clk_fin = runtime.get('clock') if isinstance(runtime.get('clock'), dict) else {'day': 1, 'time': '08:00'}
+    _day_fin = max(1, int(_clk_fin.get('day') or 1))
+    _intl_fin = st_final.setdefault('intimate', save_store.default_intimate())
+    _daily_fin = _intl_fin.setdefault('daily_outfit', save_store.default_daily_outfit())
+    for _h_ann in active_cast:
+        if _h_ann not in save_store.HEROINES:
+            continue
+        _h_loc_fin = str(((st_final.get('presence') or {}).get(_h_ann) or {}).get('location') or '')
+        _res_ann = save_store.resolve_heroine_active_outfit(
+            st_final, _h_ann, root=store.root, location=_h_loc_fin, clock=_clk_fin, daily_rotation_enabled=_rot_on,
+        )
+        if _res_ann:
+            _de_ann = _daily_fin.setdefault(_h_ann, save_store.default_daily_outfit()[_h_ann])
+            _de_ann['announced_key'] = _res_ann['announced_key']
+            if _de_ann.get('auto_gifted_name'):
+                _de_ann['auto_gifted_announced'] = True
+    engine.roll_daily_outfits_and_gifted_wear(
+        st_final,
+        root=store.root,
+        day=_day_fin,
+        rotation_enabled=_rot_on,
+        auto_gift_wear_enabled=_auto_gw_on,
+    )
     save_store.save_bundle(stage,st_final,ms_final)
     after_memory=memory_path.read_text(encoding='utf-8');after_values=panel_values(engine,after_memory)
     changes=[{'target':name,'attribute':attr,'before':old,'after':after_values[key],
@@ -5822,6 +5868,18 @@ def apply_staged(store,engine,stage,body,files,parsed):
             'kind': 'wardrobe',
             'level': 'positive',
             'text': f"👗 {wardrobe_equipped_info['recipient']}已换上「{wardrobe_equipped_info['item_name']}」{rep_txt}",
+        })
+    for twe in transfer_wear_equipped:
+        state_notes.append({
+            'kind': 'wardrobe',
+            'level': 'positive',
+            'text': f"👗 {twe['recipient']}收下并已换上「{twe['item_name']}」",
+        })
+    for twd in transfer_wear_deferred:
+        state_notes.append({
+            'kind': 'wardrobe',
+            'level': 'info',
+            'text': f"👗 {twd['recipient']}已将「{twd['item_name']}」收进私人衣橱（待合适私密场合再换穿）",
         })
     if gift_bonus_info and (int(gift_bonus_info.get('aff_delta') or 0) > 0 or int(gift_bonus_info.get('resentment_delta') or 0) < 0):
         gb_bits=[]
@@ -8559,6 +8617,82 @@ def wardrobe_move_to_keepsake(service, body):
                 'keepsake_id': ks_id,
                 'condition': ks_cond,
                 'condition_label': save_store.KEEPSAKE_CONDITION_LABELS.get(ks_cond, '尚带体温余香'),
+            })
+            return {'status': 'committed', 'receipt': receipt, 'replayed': False}
+        finally:
+            shutil.rmtree(stage)
+
+
+def cycle_daily_outfit(service, body):
+    """Deterministic zero-stamina cycle of heroine's daily base outfit (0 LLM cost)."""
+    heroine = str((body or {}).get('heroine') or '').strip()
+    if heroine not in save_store.HEROINES:
+        raise rr.RoundError('请指定有效的女主')
+    with service.store._locked():
+        guard = _guard_deterministic_tx(
+            service,
+            body,
+            {'request_id', 'base_revision', 'save_epoch', 'heroine'},
+            '切换今日常服',
+        )
+        if guard['replayed']:
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        files = guard['files']
+        stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
+        try:
+            for name, raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            engine = rr._engine(service.root, stage)
+            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            runtime = state(service.root, files) if enabled(service.root) else {'clock': {'day': 1, 'time': '08:00'}}
+            res = engine.cycle_heroine_daily_outfit(
+                st_obj, heroine, root=service.root, clock=runtime.get('clock'),
+            )
+            save_store.save_bundle(stage, st_obj, layers)
+            receipt = _publish_deterministic_stage(service, guard, stage, {
+                'kind': 'wardrobe_cycle_daily',
+                'heroine': heroine,
+                'context_kind': res['context_kind'],
+                'outfit_id': res['outfit']['id'],
+                'outfit_name': res['outfit']['name'],
+            })
+            return {'status': 'committed', 'receipt': receipt, 'replayed': False}
+        finally:
+            shutil.rmtree(stage)
+
+
+def toggle_wardrobe_pin(service, body):
+    """Deterministic zero-stamina pin/unpin of an owned wardrobe item so daily rotation won't swap it off."""
+    heroine = str((body or {}).get('heroine') or '').strip()
+    item_id = str((body or {}).get('item_id') or '').strip()
+    if heroine not in save_store.HEROINES or not item_id:
+        raise rr.RoundError('请指定有效的女主与衣饰编号')
+    with service.store._locked():
+        guard = _guard_deterministic_tx(
+            service,
+            body,
+            {'request_id', 'base_revision', 'save_epoch', 'heroine', 'item_id'},
+            '固定穿戴衣饰',
+        )
+        if guard['replayed']:
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        files = guard['files']
+        stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
+        try:
+            for name, raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            engine = rr._engine(service.root, stage)
+            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            res = engine.toggle_wardrobe_item_pin(st_obj, heroine, item_id)
+            save_store.save_bundle(stage, st_obj, layers)
+            receipt = _publish_deterministic_stage(service, guard, stage, {
+                'kind': 'wardrobe_pin',
+                'heroine': heroine,
+                'item_id': res['item_id'],
+                'item_name': res['item_name'],
+                'pinned': res['pinned'],
             })
             return {'status': 'committed', 'receipt': receipt, 'replayed': False}
         finally:

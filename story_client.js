@@ -820,6 +820,89 @@
       renderWorld(true);
     }
   }
+
+  function isWearableBagItem(item) {
+    if (!item || typeof item !== 'object') return false;
+    if (item.wardrobe && item.wardrobe.slot) return true;
+    const nm = String(item.name || '');
+    const ds = String(item.desc || '');
+    if (/(香氛|香薰|香水|口红|咖啡|手办|相机|监听|针孔|录音|药|补剂|饮料|红酒|茶|鲜花|捧花|零食|蛋糕|手账|钢笔|画笔|印章|傀儡)/.test(nm)
+      && !/(丝袜|睡裙|睡衣|内衣|内裤|高跟|项圈|眼罩|头套|套装|裙|袜|鞋|手套|束腰|颈环|颈链|颈带|项链|锁骨链|腕链|手链|手镯|脚链|踝链|耳环|耳坠|发簪|发夹)/.test(nm)) {
+      return false;
+    }
+    return /(头套|面罩|眼罩|面纱|发饰|发箍|发卡|发夹|发簪|发带|耳环|耳坠|耳钉|耳饰|项圈|颈环|颈链|颈带|颈饰|锁骨链|choker|丝巾|围巾|项链|吊坠|丝袜|黑丝|白丝|渔网袜|过膝袜|连裤袜|长筒袜|腿环|内裤|底裤|丁字裤|文胸|胸罩|内衣|抹胸|高跟|红底鞋|漆皮鞋|凉鞋|玛丽珍|短靴|长靴|脚链|踝链|束腰|腰封|腰链|手套|臂环|手铐|腕带|腕链|手链|手镯|手环|吊袜带|戒指|指环|睡裙|睡衣|真丝裙|吊带裙|连衣裙|旗袍|礼服|衬衫|风衣|外套|短裙|百褶裙|制服|套装)/i.test(nm + ' ' + ds);
+  }
+
+  function buildWardrobeCarryPrompt(heroine, itemName, slot, boldness, isGift = false) {
+    const b = Number(boldness || 2);
+    const isAcc = ['neck', 'head_face', 'waist_hand'].includes(String(slot || ''));
+    if (isAcc && b <= 1) {
+      return isGift
+        ? `（取出「${itemName}」递到${heroine}面前，带着笑意替她戴上）挑给你的，挺衬你，先戴着看看。`
+        : `（拿出「${itemName}」走到${heroine}身侧，轻声笑着替她戴好）挺衬你的，戴着看看。`;
+    }
+    if (b <= 2 && !['bra', 'panties'].includes(String(slot || ''))) {
+      return isGift
+        ? `（把装好的「${itemName}」递给${heroine}，目光温和带笑）特地给你挑的，方便的话换上试试看？`
+        : `（把收好的「${itemName}」递给${heroine}，眼含笑意）这件很合你的气质，换上试试看？`;
+    }
+    return isGift
+      ? `（将「${itemName}」轻轻递到${heroine}手边，俯身压低嗓音）送你的，换上给我看看。`
+      : `（将收好的「${itemName}」递到${heroine}手边，俯身低声道）此刻换上它给我看。`;
+  }
+
+  async function cycleHeroineDailyOutfit(heroine) {
+    if (wardrobeBusy || shopBusy || !canTransactDeterministic()) return;
+    haptic(8);
+    uiCue('tap');
+    wardrobeBusy = true;
+    renderWorld(true);
+    try {
+      const res = await api('wardrobe/cycle-daily', {
+        request_id: makeReqId('wd_day'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch,
+        heroine
+      });
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      const rcpt = res?.receipt || {};
+      toast(`👗 ${heroine}今日常服已切换为「${rcpt.outfit_name || '新常服'}」`);
+    } catch (e) {
+      uiCue('warn', { force: true });
+      toast(e?.message || '切换今日常服失败');
+    } finally {
+      wardrobeBusy = false;
+      renderWorld(true);
+    }
+  }
+
+  async function toggleWardrobePin(heroine, itemId) {
+    if (wardrobeBusy || shopBusy || !canTransactDeterministic()) return;
+    haptic(8);
+    uiCue('tap');
+    wardrobeBusy = true;
+    renderWorld(true);
+    try {
+      const res = await api('wardrobe/pin', {
+        request_id: makeReqId('wd_pin'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch,
+        heroine,
+        item_id: itemId
+      });
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      const rcpt = res?.receipt || {};
+      toast(rcpt.pinned ? `已固定「${rcpt.item_name || '该衣饰'}」，跨日不自动换走` : `已取消固定「${rcpt.item_name || '该衣饰'}」`);
+    } catch (e) {
+      uiCue('warn', { force: true });
+      toast(e?.message || '固定穿戴切换失败');
+    } finally {
+      wardrobeBusy = false;
+      renderWorld(true);
+    }
+  }
   let panelsCacheSig = '', panelsCacheVal = null;
   let lastFocusedBeats = [];
   const visiblePlates = new Set();
@@ -2302,6 +2385,24 @@
 
     const actions = node('div', 'confirm-actions acquired-actions');
     const isHostLawModal = /^host_(?:cap|endure|vital):/.test(String(eff || ''));
+    const castNowModal = Array.isArray(snapshot?.world?.cast) ? snapshot.world.cast.filter(c => PEOPLE.includes(c)) : [];
+    const quickGiftHero = (wdMeta && itemId && kind !== 'shop_custom_list' && castNowModal.length)
+      ? (prefs.find(p => castNowModal.includes(p)) || castNowModal[0])
+      : '';
+    if (quickGiftHero && !ordinaryBlocked()) {
+      const quickWearBtn = node('button', 'btn-gold', '👗 直接送给' + quickGiftHero + '并试穿');
+      quickWearBtn.type = 'button';
+      quickWearBtn.onclick = () => {
+        haptic(12);
+        dlg.close();
+        attachOperationToComposer({
+          operation: { code: 'transfer_item', item_id: itemId, recipient: quickGiftHero, quantity: 1, wear_after: true },
+          label: '👗 赠予并请' + quickGiftHero + '试穿「' + itemName + '」',
+          defaultAction: buildWardrobeCarryPrompt(quickGiftHero, itemName, wdMeta.slot, wdMeta.boldness, true),
+        });
+      };
+      actions.append(quickWearBtn);
+    }
     if (itemId && kind !== 'shop_custom_list') {
       const locateBtn = node('button', 'btn-outline', '前往行囊定位查看');
       locateBtn.type = 'button';
@@ -12561,6 +12662,27 @@
       wdCard.append(wdHead);
 
       const wdBody = node('div', 'hub-fold-body wardrobe-body');
+      const dailySum = w.intimate?.daily_outfit_summary?.[name] || null;
+      if (dailySum && dailySum.base_name) {
+        const dailyBar = node('div', 'wardrobe-daily-bar');
+        const dLeft = node('div', 'wardrobe-daily-info');
+        dLeft.append(
+          node('span', 'muted', dailySum.context_kind === 'home' ? '今日居家常服：' : '今日外出常服：'),
+          node('strong', '', dailySum.base_name)
+        );
+        if (dailySum.auto_gifted_name) {
+          dLeft.append(node('span', 'item-tag is-effect', '主动穿戴·' + dailySum.auto_gifted_name));
+        }
+        dailyBar.append(dLeft);
+        if (dailySum.rotation_enabled !== false) {
+          const cycBtn = node('button', 'btn-outline is-tiny', wardrobeBusy ? '切换中…' : '换一套');
+          cycBtn.type = 'button';
+          cycBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
+          cycBtn.onclick = () => void cycleHeroineDailyOutfit(name);
+          dailyBar.append(cycBtn);
+        }
+        wdBody.append(dailyBar);
+      }
       const curSlot = wardrobeSelectedSlot[name] || '';
       const grid8 = node('div', 'wardrobe-grid-8');
       for (const sl of WARDROBE_SLOT_ORDER) {
@@ -12640,6 +12762,11 @@
           curBox.append(tagRow);
           if (eqItemCur.desc) curBox.append(node('p', 'item-desc', eqItemCur.desc));
           const curActs = node('div', 'wardrobe-item-actions');
+          const pinBtn = node('button', 'btn-outline', eqItemCur.pinned ? '已固定 · 取消' : '固定穿戴');
+          pinBtn.type = 'button';
+          pinBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
+          pinBtn.onclick = () => void toggleWardrobePin(name, eqItemCur.id);
+          curActs.append(pinBtn);
           const unBtn = node('button', 'btn-outline', wardrobeBusy ? '处理中…' : '收回衣橱');
           unBtn.type = 'button';
           unBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
@@ -12684,7 +12811,7 @@
                 attachOperationToComposer({
                   operation: { code: 'equip_wardrobe', recipient: name, item_id: wi.id },
                   label: '👗 请' + name + '换上「' + wi.name + '」',
-                  defaultAction: '（拿出收好的「' + wi.name + '」递到' + name + '面前，低声道）此刻换上它给我看。'
+                  defaultAction: buildWardrobeCarryPrompt(name, wi.name, wi.wardrobe?.slot, wi.wardrobe?.boldness, false)
                 });
               };
               rActs.append(storyBtn);
@@ -13258,13 +13385,34 @@
           qtyRow.append(minusBtn, node('strong', '', curQty + ' / ' + maxQty), plusBtn);
           box.append(qtyRow);
         }
+        const wearableGift = PEOPLE.includes(giftTarget) && isWearableBagItem(item);
+        const defaultWear = wearableGift && Number(item.wardrobe?.boldness || 1) <= 1;
+        const wearAfterNow = wearableGift
+          ? (typeof bagPickerState.wearAfter === 'boolean' ? bagPickerState.wearAfter : defaultWear)
+          : false;
+        if (wearableGift) {
+          const wearRow = node('label', 'bag-wear-toggle');
+          const wearChk = document.createElement('input');
+          wearChk.type = 'checkbox';
+          wearChk.checked = wearAfterNow;
+          wearChk.onchange = () => {
+            bagPickerState = { ...bagPickerState, wearAfter: wearChk.checked };
+            renderWorld(true);
+          };
+          wearRow.append(wearChk, node('span', '', '顺手请' + giftTarget + '当场试穿 / 替她戴上（若场所或防线不宜则自动妥善收进衣橱）'));
+          box.append(wearRow);
+        }
         const buildGiftPayload = () => {
           const who = bagPickerState.recipient || castHere[0];
           const qty = bagPickerState.qty || 1;
+          const opObj = { code: 'transfer_item', item_id: item.id, recipient: who, quantity: qty };
+          if (wearAfterNow && PEOPLE.includes(who)) opObj.wear_after = true;
           return {
-            operation: { code: 'transfer_item', item_id: item.id, recipient: who, quantity: qty },
-            label: '🎁 赠予「' + item.name + (qty > 1 ? ('×' + qty) : '') + '」→ ' + who,
-            defaultAction: '（把' + (qty > 1 ? (qty + '份') : '') + item.name + '递给' + who + '）'
+            operation: opObj,
+            label: (opObj.wear_after ? '👗 赠予并试穿「' : '🎁 赠予「') + item.name + (qty > 1 ? ('×' + qty) : '') + '」→ ' + who,
+            defaultAction: opObj.wear_after
+              ? buildWardrobeCarryPrompt(who, item.name, item.wardrobe?.slot, item.wardrobe?.boldness, true)
+              : ('（把' + (qty > 1 ? (qty + '份') : '') + item.name + '递给' + who + '）')
           };
         };
         const foot = node('div', 'bag-picker-foot');
@@ -14700,6 +14848,8 @@
     const curDriftReviewMode = ['ask', 'auto_regen', 'soft_only'].includes(snapshot?.preferences?.drift_review_mode)
       ? snapshot.preferences.drift_review_mode
       : 'ask';
+    const curDailyOutfitRot = snapshot?.preferences?.daily_outfit_rotation_enabled !== false;
+    const curAutoWearGifted = snapshot?.preferences?.heroine_auto_wear_gifted_enabled !== false;
 
     // Sub-tab 1: Display, Narrative & Haptics
     if (subKey === 'display') {
@@ -14815,6 +14965,34 @@
             if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
             const labels = { ask: '待我定夺', auto_regen: '自动重演一次', soft_only: '顺势回拉' };
             toast(`偏离处理已设为「${labels[v] || v}」`);
+            renderWorld(true);
+          } catch (err) {
+            toast('保存偏好失败：' + (err?.message || err));
+          } finally {
+            backendPrefBusy = false;
+          }
+        }),
+        mkSwitchRow('女主日常常服轮换', '按日与外出/居家场合切换贴合人设的优雅常服（纯后台确定性托管，绝不报菜名打卡）', [[true, '开启'], [false, '经典单套']], curDailyOutfitRot, async v => {
+          if (backendPrefBusy) return;
+          backendPrefBusy = true;
+          try {
+            const res = await api('preferences', { daily_outfit_rotation_enabled: v });
+            if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
+            toast(v ? '已开启女主日常常服轮换' : '已切回经典单套常服');
+            await restore();
+          } catch (err) {
+            toast('保存偏好失败：' + (err?.message || err));
+          } finally {
+            backendPrefBusy = false;
+          }
+        }),
+        mkSwitchRow('女主主动挑穿赠衣', '好感与场合达标时偶有惊喜主动穿戴你送过的藏衣（可随时在衣橱固定或换下）', [[true, '开启'], [false, '关闭']], curAutoWearGifted, async v => {
+          if (backendPrefBusy) return;
+          backendPrefBusy = true;
+          try {
+            const res = await api('preferences', { heroine_auto_wear_gifted_enabled: v });
+            if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
+            toast(v ? '已开启女主主动挑穿赠衣' : '已关闭女主主动挑穿赠衣');
             renderWorld(true);
           } catch (err) {
             toast('保存偏好失败：' + (err?.message || err));

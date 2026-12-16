@@ -664,6 +664,213 @@ def normalize_wardrobe_owned_item(raw, fallback_id='WD-001'):
         'worn_count': max(0, _parse_int(raw.get('worn_count'), 0)),
         'acquired_round': max(0, _parse_int(raw.get('acquired_round'), 0)),
         'last_worn_round': max(0, _parse_int(raw.get('last_worn_round'), 0)),
+        'pinned': bool(raw.get('pinned')),
+    }
+
+
+_DAILY_OUTFIT_POOL_CACHE = {'path': '', 'mtime': -1.0, 'data': None}
+
+
+def default_daily_outfit():
+    return {
+        name: {
+            'day': 0,
+            'outer_id': '',
+            'home_id': '',
+            'recent_outer': [],
+            'recent_home': [],
+            'announced_key': '',
+            'auto_gifted_id': '',
+            'auto_gifted_name': '',
+            'auto_gifted_announced': False,
+        }
+        for name in HEROINES
+    }
+
+
+def load_daily_outfit_pool(root=None):
+    """Load txt文件/女主常服衣橱池.json with mtime cache; returns empty dict if absent."""
+    base = Path(root) if root else Path(__file__).resolve().parent
+    path = base / 'txt文件' / '女主常服衣橱池.json'
+    if not path.is_file():
+        # Fallback to repo root next to save_store.py (e.g. isolated test workspaces)
+        alt = Path(__file__).resolve().parent / 'txt文件' / '女主常服衣橱池.json'
+        if alt.is_file():
+            path = alt
+        else:
+            return {}
+    try:
+        mt = path.stat().st_mtime
+    except OSError:
+        return {}
+    p_str = str(path)
+    if _DAILY_OUTFIT_POOL_CACHE['path'] == p_str and _DAILY_OUTFIT_POOL_CACHE['mtime'] == mt and isinstance(_DAILY_OUTFIT_POOL_CACHE['data'], dict):
+        return _DAILY_OUTFIT_POOL_CACHE['data']
+    try:
+        raw = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(raw, dict):
+            return {}
+    except Exception:
+        return {}
+    _DAILY_OUTFIT_POOL_CACHE.update({'path': p_str, 'mtime': mt, 'data': raw})
+    return raw
+
+
+def _parse_clock_hour(clock):
+    if isinstance(clock, dict):
+        tm = str(clock.get('time') or '').strip()
+    else:
+        tm = str(clock or '').strip()
+    m = re.match(r'^(\d{1,2}):\d{2}', tm)
+    return max(0, min(23, int(m.group(1)))) if m else 12
+
+
+def determine_outfit_context_kind(heroine, location, clock=None, pool=None):
+    """Determine whether heroine wears 'home' or 'outer' set at given location & hour."""
+    h_cfg = ((pool or {}).get('heroines') or {}).get(heroine) or {}
+    loc = str(location or '').strip()
+    home_locs = list(h_cfg.get('home_locations') or [])
+    if not home_locs:
+        home_locs = {'沈知韫': ['徐家主宅'], '苏婉青': ['市中心顶层公寓'], '徐念薇': ['工作室', '徐家主宅']}.get(heroine, [])
+    if loc not in home_locs:
+        return 'outer'
+    if heroine == '苏婉青':
+        return 'home'
+    if heroine == '徐念薇' and loc == '工作室':
+        return 'home'
+    hour = _parse_clock_hour(clock)
+    home_start = _parse_int(h_cfg.get('home_hours_start'), 18)
+    # Night / early morning or evening at home => home set; daytime weekend/morning at home => outer or home
+    if hour >= home_start or hour < 8:
+        return 'home'
+    return 'outer'
+
+
+def resolve_heroine_active_outfit(state, heroine, *, root=None, location='', clock=None, daily_rotation_enabled=True):
+    """Slot-level merge of today's base daily outfit and 8-slot equipped custom wardrobe items.
+
+    Returns dict:
+        context_kind: 'home' | 'outer'
+        base_set: dict (id, name, outer, legs, feet, mood_hint)
+        merged_outer_parts: list[str]
+        merged_under_parts: list[str]
+        merged_acc_parts: list[str]
+        summary_line: str (compact single-line factual anchor for Zone 2)
+        has_custom_equipped: bool
+        custom_slots: set[str]
+        announced_key: str
+    """
+    if heroine not in HEROINES:
+        return None
+    pool = load_daily_outfit_pool(root)
+    h_pool = ((pool.get('heroines') or {}).get(heroine) or {}) if isinstance(pool, dict) else {}
+    intl = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
+    if not location:
+        pres = ((state or {}).get('presence') or {}).get(heroine) or {}
+        location = str(pres.get('location') or '')
+    if clock is None:
+        clock = ((state or {}).get('lifecycle') or {}).get('clock') or {}
+    ctx_kind = determine_outfit_context_kind(heroine, location, clock=clock, pool=pool)
+    candidates = list(h_pool.get(ctx_kind) or [])
+    daily_map = intl.get('daily_outfit') if isinstance(intl.get('daily_outfit'), dict) else {}
+    d_entry = daily_map.get(heroine) if isinstance(daily_map.get(heroine), dict) else {}
+    chosen_id = str(d_entry.get(f'{ctx_kind}_id') or '').strip() if daily_rotation_enabled else ''
+    base_set = next((x for x in candidates if isinstance(x, dict) and x.get('id') == chosen_id), None)
+    if base_set is None and candidates:
+        base_set = candidates[0]
+    base_set = dict(base_set or {'id': '', 'name': '默认常服', 'outer': '', 'legs': '', 'feet': '', 'mood_hint': ''})
+
+    # Inspect equipped custom wardrobe items
+    wd_box = (intl.get('wardrobe') or {}).get(heroine) if isinstance(intl.get('wardrobe'), dict) else {}
+    owned_by_id = {
+        str(it.get('id') or ''): it
+        for it in (wd_box.get('owned') or [])
+        if isinstance(it, dict) and it.get('id')
+    } if isinstance(wd_box, dict) else {}
+    eq_map = (wd_box.get('equipped') or {}) if isinstance(wd_box, dict) else {}
+    st_map = (wd_box.get('slot_state') or {}) if isinstance(wd_box, dict) else {}
+
+    seen_ids = set()
+    custom_slots = set()
+    custom_outer = []
+    custom_legs = []
+    custom_feet = []
+    custom_under = []
+    custom_acc = []
+
+    for sl in WARDROBE_SLOTS:
+        wid = str(eq_map.get(sl) or '').strip()
+        if not wid or wid not in owned_by_id:
+            continue
+        sl_st = str(st_map.get(sl) or 'intact')
+        if sl_st == 'removed':
+            continue
+        it = owned_by_id[wid]
+        wm = it.get('wardrobe') if isinstance(it.get('wardrobe'), dict) else {}
+        occ = [s for s in (wm.get('occupies') or [wm.get('slot') or sl]) if s in WARDROBE_SLOTS]
+        for s_occ in occ:
+            custom_slots.add(s_occ)
+        if wid in seen_ids:
+            continue
+        seen_ids.add(wid)
+        st_tag = '' if sl_st == 'intact' else f"[{WARDROBE_SLOT_STATE_LABELS.get(sl_st, sl_st)}]"
+        s_tags = '·'.join((wm.get('sensory_tags') or ())[:2])
+        tag_str = f'({s_tags})' if s_tags else ''
+        primary_sl = str(wm.get('slot') or sl)
+        sl_lbl = WARDROBE_SLOT_LABELS.get(primary_sl, primary_sl)
+        chunk = f"{sl_lbl}·{it['name']}{st_tag}{tag_str}"
+        ly = str(wm.get('layer') or 'outer')
+        if primary_sl == 'outer' or (ly == 'outer' and primary_sl not in ('legs', 'feet', 'neck', 'head_face', 'waist_hand')):
+            custom_outer.append(chunk)
+        elif primary_sl == 'legs':
+            custom_legs.append(chunk)
+        elif primary_sl == 'feet':
+            custom_feet.append(chunk)
+        elif ly == 'under':
+            custom_under.append(chunk)
+        else:
+            custom_acc.append(chunk)
+
+    # Slot-level merge: custom equipped slots cleanly replace corresponding base slots
+    visible_parts = []
+    if custom_outer:
+        visible_parts.extend(custom_outer)
+    elif base_set.get('outer'):
+        visible_parts.append(str(base_set['outer']))
+
+    if custom_legs:
+        visible_parts.extend(custom_legs)
+    elif base_set.get('legs'):
+        visible_parts.append(str(base_set['legs']))
+
+    if custom_feet:
+        visible_parts.extend(custom_feet)
+    elif base_set.get('feet'):
+        visible_parts.append(str(base_set['feet']))
+
+    if custom_acc:
+        visible_parts.extend(custom_acc)
+
+    groups = []
+    if visible_parts:
+        groups.append('、'.join(visible_parts))
+    if custom_under:
+        groups.append('衣下暗藏(外人不可见)[' + '、'.join(custom_under) + ']')
+
+    day_num = max(1, _parse_int((clock or {}).get('day') if isinstance(clock, dict) else 1, 1))
+    announced_key = f"d{day_num}:{ctx_kind}:{base_set.get('id') or 'default'}"
+    return {
+        'context_kind': ctx_kind,
+        'base_set': base_set,
+        'merged_outer_parts': visible_parts,
+        'merged_under_parts': custom_under,
+        'merged_acc_parts': custom_acc,
+        'summary_line': '；'.join(groups),
+        'has_custom_equipped': bool(seen_ids),
+        'custom_slots': custom_slots,
+        'announced_key': announced_key,
+        'is_first_sight': str(d_entry.get('announced_key') or '') != announced_key,
+        'auto_gifted_name': str(d_entry.get('auto_gifted_name') or '') if not d_entry.get('auto_gifted_announced') else '',
     }
 
 
@@ -864,6 +1071,7 @@ def default_intimate():
         'body_cue_cooldown': {name: 0 for name in HEROINES},
         'wardrobe': default_wardrobe(),
         'just_equipped_wardrobe': [],
+        'daily_outfit': default_daily_outfit(),
         'adrenaline_window': {name: {'turns': 0, 'source': ''} for name in HEROINES},
         'public_mask': {name: {'turns': 0, 'reason': ''} for name in HEROINES},
         'acute_shame': {name: 0 for name in HEROINES},
@@ -2616,6 +2824,22 @@ def normalize_state(raw):
                 'traits': [str(t).strip().lower() for t in (je.get('traits') or []) if str(t).strip().lower() in WARDROBE_TRAITS][:4],
             })
     intl['just_equipped_wardrobe'] = clean_je
+    raw_daily = raw_int.get('daily_outfit') if isinstance(raw_int.get('daily_outfit'), dict) else {}
+    daily_clean = default_daily_outfit()
+    for name in HEROINES:
+        rd = raw_daily.get(name) if isinstance(raw_daily.get(name), dict) else {}
+        daily_clean[name] = {
+            'day': max(0, _parse_int(rd.get('day'), 0)),
+            'outer_id': str(rd.get('outer_id') or '').strip()[:32],
+            'home_id': str(rd.get('home_id') or '').strip()[:32],
+            'recent_outer': [str(x).strip()[:32] for x in (rd.get('recent_outer') or []) if str(x).strip()][-3:],
+            'recent_home': [str(x).strip()[:32] for x in (rd.get('recent_home') or []) if str(x).strip()][-3:],
+            'announced_key': str(rd.get('announced_key') or '').strip()[:64],
+            'auto_gifted_id': str(rd.get('auto_gifted_id') or '').strip()[:32],
+            'auto_gifted_name': str(rd.get('auto_gifted_name') or '').strip()[:32],
+            'auto_gifted_announced': bool(rd.get('auto_gifted_announced')),
+        }
+    intl['daily_outfit'] = daily_clean
     raw_adr = raw_int.get('adrenaline_window') if isinstance(raw_int.get('adrenaline_window'), dict) else {}
     intl['adrenaline_window'] = {}
     for name in HEROINES:

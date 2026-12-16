@@ -4,6 +4,7 @@
 # 迭代历史见开发者功能/修订日志/
 
 import copy
+import hashlib
 import os
 import sys
 import json
@@ -514,6 +515,213 @@ def unequip_wardrobe_slot(state, heroine, slot):
             cleared.append(s)
     save_store.sync_attire_and_wardrobe(state, heroine, direction='from_wardrobe')
     return {'item': item, 'item_id': item_id, 'cleared_slots': cleared}
+
+
+def toggle_wardrobe_item_pin(state, heroine, item_id):
+    """Toggle `pinned` flag on an owned wardrobe item so daily rotation won't swap it off."""
+    if heroine not in save_store.HEROINES:
+        raise ValueError(f'未知女主：{heroine}')
+    item = find_wardrobe_owned_item(state, heroine, item_id)
+    if not item:
+        raise ValueError('私人衣橱中未找到该衣饰')
+    item['pinned'] = not bool(item.get('pinned'))
+    return {
+        'heroine': heroine,
+        'item_id': item['id'],
+        'item_name': item['name'],
+        'pinned': item['pinned'],
+    }
+
+
+def _det_roll_float(seed_str):
+    h = hashlib.sha256(seed_str.encode('utf-8')).digest()
+    return int.from_bytes(h[:4], 'big') / float(0x100000000)
+
+
+def _pick_daily_set(candidates, recent_ids, seed_str):
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+    recent_set = set(recent_ids[-2:]) if recent_ids else set()
+    fresh = [c for c in candidates if c.get('id') not in recent_set]
+    pool = fresh if fresh else [c for c in candidates if not recent_ids or c.get('id') != recent_ids[-1]] or candidates
+    idx = int(_det_roll_float(seed_str) * len(pool)) % len(pool)
+    return pool[idx]
+
+
+def roll_daily_outfits_and_gifted_wear(
+    state,
+    *,
+    root=None,
+    day=1,
+    rotation_enabled=True,
+    auto_gift_wear_enabled=True,
+    force=False,
+):
+    """Deterministic daily outfit rotation + tasteful heroine auto-wear of gifted wardrobe items.
+
+    Runs only when day advances (or uninitialized / force=True). Zero LLM cost; respects `pinned` items.
+    """
+    if not isinstance(state, dict):
+        return {}
+    pool = save_store.load_daily_outfit_pool(root)
+    h_pools = pool.get('heroines') if isinstance(pool, dict) else {}
+    if not isinstance(h_pools, dict) or not h_pools:
+        return {}
+    day_num = max(1, int(day or 1))
+    intl = state.setdefault('intimate', save_store.default_intimate())
+    daily_map = intl.setdefault('daily_outfit', save_store.default_daily_outfit())
+    panels = state.get('panels') if isinstance(state.get('panels'), dict) else {}
+    presence = state.get('presence') if isinstance(state.get('presence'), dict) else {}
+    changed = {}
+
+    for hname in save_store.HEROINES:
+        hp = h_pools.get(hname) if isinstance(h_pools.get(hname), dict) else {}
+        outer_list = list(hp.get('outer') or [])
+        home_list = list(hp.get('home') or [])
+        entry = daily_map.get(hname)
+        if not isinstance(entry, dict):
+            entry = save_store.default_daily_outfit()[hname]
+            daily_map[hname] = entry
+
+        if not rotation_enabled:
+            o0 = outer_list[0]['id'] if outer_list else ''
+            h0 = home_list[0]['id'] if home_list else ''
+            if entry.get('outer_id') != o0 or entry.get('home_id') != h0:
+                entry['outer_id'] = o0
+                entry['home_id'] = h0
+                entry['announced_key'] = ''
+            entry['day'] = day_num
+            continue
+
+        if (not force) and int(entry.get('day') or 0) == day_num and entry.get('outer_id') and entry.get('home_id'):
+            continue
+
+        rec_out = list(entry.get('recent_outer') or [])
+        rec_home = list(entry.get('recent_home') or [])
+        picked_out = _pick_daily_set(outer_list, rec_out, f'daily-out:{day_num}:{hname}')
+        picked_home = _pick_daily_set(home_list, rec_home, f'daily-home:{day_num}:{hname}')
+        if picked_out:
+            entry['outer_id'] = picked_out['id']
+            rec_out = [x for x in rec_out if x != picked_out['id']] + [picked_out['id']]
+            entry['recent_outer'] = rec_out[-3:]
+        if picked_home:
+            entry['home_id'] = picked_home['id']
+            rec_home = [x for x in rec_home if x != picked_home['id']] + [picked_home['id']]
+            entry['recent_home'] = rec_home[-3:]
+        prev_day = int(entry.get('day') or 0)
+        entry['day'] = day_num
+        entry['announced_key'] = ''
+
+        # Auto-wear gifted wardrobe item on day advance (never on uninitialized day 0 -> 1 unless explicitly owned & advancing)
+        prev_auto_id = str(entry.get('auto_gifted_id') or '').strip()
+        if prev_auto_id and prev_day > 0 and prev_day != day_num:
+            prev_item = find_wardrobe_owned_item(state, hname, prev_auto_id)
+            if prev_item and not prev_item.get('pinned'):
+                p_slot = str((prev_item.get('wardrobe') or {}).get('slot') or '')
+                if p_slot:
+                    try:
+                        unequip_wardrobe_slot(state, hname, p_slot)
+                    except Exception:
+                        pass
+            entry['auto_gifted_id'] = ''
+            entry['auto_gifted_name'] = ''
+            entry['auto_gifted_announced'] = False
+
+        if auto_gift_wear_enabled and prev_day > 0 and prev_day != day_num:
+            w_box = _get_heroine_wardrobe_box(state, hname)
+            owned = w_box.get('owned') or []
+            equipped = w_box.get('equipped') or {}
+            owned_by_id = {x.get('id'): x for x in owned if isinstance(x, dict) and x.get('id')}
+            pinned_slots = {
+                sl for sl, eq_id in equipped.items()
+                if eq_id and bool((owned_by_id.get(eq_id) or {}).get('pinned'))
+            }
+            aff = int((panels.get(hname) or {}).get('好感', 0) or 0)
+            loc_h = str((presence.get(hname) or {}).get('location') or '')
+            home_locs = list(hp.get('home_locations') or [])
+            is_home_loc = loc_h in home_locs
+
+            eligible_daily = []
+            eligible_home = []
+            for wi in owned:
+                if not isinstance(wi, dict) or not wi.get('id'):
+                    continue
+                wm = wi.get('wardrobe') if isinstance(wi.get('wardrobe'), dict) else {}
+                occ = set(wm.get('occupies') or [wm.get('slot') or ''])
+                if occ & pinned_slots:
+                    continue
+                if any(equipped.get(s) == wi['id'] for s in occ if s):
+                    continue
+                bold = int(wm.get('boldness') or 2)
+                if bold <= 1 and wm.get('public_ok', True) and aff >= 50:
+                    eligible_daily.append(wi)
+                elif bold >= 2 and is_home_loc:
+                    gate = evaluate_wardrobe_wear_gate(state, hname, wi, privacy='locked_private', in_story=True)
+                    if gate.get('story_stance') in ('willing', 'flustered_comply'):
+                        eligible_home.append(wi)
+
+            chosen_gift = None
+            roll_v = _det_roll_float(f'auto-gift:{day_num}:{hname}')
+            if eligible_home and roll_v < 0.40:
+                idx_g = int(_det_roll_float(f'auto-gift-pick-h:{day_num}:{hname}') * len(eligible_home)) % len(eligible_home)
+                chosen_gift = eligible_home[idx_g]
+            elif eligible_daily and roll_v < 0.35:
+                idx_g = int(_det_roll_float(f'auto-gift-pick-d:{day_num}:{hname}') * len(eligible_daily)) % len(eligible_daily)
+                chosen_gift = eligible_daily[idx_g]
+
+            if chosen_gift is not None:
+                try:
+                    equip_wardrobe_item(
+                        state, hname, chosen_gift['id'],
+                        record_just_equipped=False,
+                        current_round=int(state.get('current_round') or 0),
+                    )
+                    entry['auto_gifted_id'] = chosen_gift['id']
+                    entry['auto_gifted_name'] = chosen_gift['name']
+                    entry['auto_gifted_announced'] = False
+                except Exception:
+                    pass
+
+        changed[hname] = {
+            'outer_id': entry.get('outer_id', ''),
+            'home_id': entry.get('home_id', ''),
+            'auto_gifted_name': entry.get('auto_gifted_name', ''),
+        }
+    return changed
+
+
+def cycle_heroine_daily_outfit(state, heroine, *, root=None, location='', clock=None):
+    """Cycle heroine's daily base outfit to the next look in today's outer/home pool (0 stamina)."""
+    if heroine not in save_store.HEROINES:
+        raise ValueError(f'未知女主：{heroine}')
+    pool = save_store.load_daily_outfit_pool(root)
+    hp = ((pool.get('heroines') or {}).get(heroine) or {}) if isinstance(pool, dict) else {}
+    if not location:
+        location = str(((state.get('presence') or {}).get(heroine) or {}).get('location') or '')
+    if clock is None:
+        clock = ((state.get('lifecycle') or {}).get('clock') or {})
+    ctx_kind = save_store.determine_outfit_context_kind(heroine, location, clock=clock, pool=pool)
+    candidates = list(hp.get(ctx_kind) or [])
+    if not candidates:
+        raise ValueError('未找到该女主的常服衣橱池')
+    intl = state.setdefault('intimate', save_store.default_intimate())
+    daily_map = intl.setdefault('daily_outfit', save_store.default_daily_outfit())
+    entry = daily_map.setdefault(heroine, save_store.default_daily_outfit()[heroine])
+    cur_id = str(entry.get(f'{ctx_kind}_id') or '').strip()
+    cur_idx = next((i for i, c in enumerate(candidates) if c.get('id') == cur_id), 0)
+    nxt = candidates[(cur_idx + 1) % len(candidates)]
+    entry[f'{ctx_kind}_id'] = nxt['id']
+    rec_key = f'recent_{ctx_kind}'
+    entry[rec_key] = ([x for x in (entry.get(rec_key) or []) if x != nxt['id']] + [nxt['id']])[-3:]
+    entry['day'] = max(1, int((clock.get('day') if isinstance(clock, dict) else 1) or 1))
+    entry['announced_key'] = ''
+    return {
+        'heroine': heroine,
+        'context_kind': ctx_kind,
+        'outfit': nxt,
+    }
 
 
 def get_heroine_equipped_wardrobe_items(state, heroine):
@@ -6464,6 +6672,9 @@ def apply_interaction_operation(operation, *, clock_str=''):
         # 赠予可穿戴衣物同步登记至该女主 8 槽私人衣橱（并向下兼容保留 attire.gifted_items）
         rec_name = operation['recipient']
         wd_added = None
+        wd_equipped = False
+        wd_slot = ''
+        wd_wear_deferred = ''
         if rec_name in save_store.HEROINES:
             wd_added = add_owned_wardrobe_item(
                 state,
@@ -6477,6 +6688,21 @@ def apply_interaction_operation(operation, *, clock_str=''):
                 glist = att_map.setdefault('gifted_items', [])
                 if norm_deliv['name'] not in glist:
                     glist.append(norm_deliv['name'])
+            if wd_added and bool(operation.get('wear_after')):
+                cur_priv = str(((state.get('intimate') or {}).get('privacy')) or 'open_public')
+                gate_w = evaluate_wardrobe_wear_gate(state, rec_name, wd_added, privacy=cur_priv, in_story=True)
+                if gate_w.get('story_stance') in ('willing', 'flustered_comply'):
+                    eq_r = equip_wardrobe_item(
+                        state,
+                        rec_name,
+                        wd_added['id'],
+                        record_just_equipped=True,
+                        current_round=int(state.get('current_round') or 0),
+                    )
+                    wd_equipped = True
+                    wd_slot = eq_r.get('slot') or ''
+                else:
+                    wd_wear_deferred = str(gate_w.get('story_reason') or '当前场合或防线暂不宜当场换穿，已收进她的私人衣橱')
         save_store.save_bundle(BASE_DIR, state, layers)
         return {
             'code': code,
@@ -6486,6 +6712,9 @@ def apply_interaction_operation(operation, *, clock_str=''):
             'recipient': operation['recipient'],
             'wardrobe_added': bool(wd_added),
             'wardrobe_item_id': wd_added['id'] if wd_added else '',
+            'wardrobe_equipped': wd_equipped,
+            'wardrobe_slot': wd_slot,
+            'wardrobe_wear_deferred': wd_wear_deferred,
         }
     if code == 'equip_wardrobe':
         state, layers, _ = save_store.load_bundle(BASE_DIR)

@@ -4942,6 +4942,11 @@
   }
   .wardrobe-owned-row { display: grid; gap: 6px; padding: 9px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line-strong); }
   .wardrobe-owned-row.is-wearing { border-color: color-mix(in srgb, var(--rose) 45%, transparent); }
+  .wardrobe-daily-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; margin-bottom: 8px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); font-size: 12px; }
+  .wardrobe-daily-info { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-width: 0; flex: 1; }
+  .wardrobe-daily-info strong { color: var(--ink); font-weight: 600; }
+  .bag-wear-toggle { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; margin: 6px 0; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); font-size: 12px; color: var(--ink-soft); cursor: pointer; line-height: 1.45; }
+  .bag-wear-toggle input[type="checkbox"] { width: 16px; height: 16px; margin-top: 1px; accent-color: var(--gold); flex: none; }
   .wardrobe-owned-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
   .wardrobe-owned-hint { font-size: 11px; line-height: 1.4; }
   .wardrobe-item-actions > button { min-height: 32px; padding: 4px 11px; font-size: 12px; }

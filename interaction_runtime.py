@@ -320,6 +320,8 @@ def load_story_prefs(root):
         'settlement_custom_rules_aux_enabled': False,
         'settlement_custom_rules_position': 'append',
         'settlement_custom_rules_text': '',
+        'daily_outfit_rotation_enabled': True,
+        'heroine_auto_wear_gifted_enabled': True,
     }
     p = Path(root) / STORY_PREFS_PATH
     if not p.is_file():
@@ -341,6 +343,8 @@ def load_story_prefs(root):
             'settlement_custom_rules_aux_enabled': bool(raw.get('settlement_custom_rules_aux_enabled', False)),
             'settlement_custom_rules_position': sc.normalize_custom_rules_position(raw.get('settlement_custom_rules_position', 'append')),
             'settlement_custom_rules_text': sc.normalize_custom_rules_text(raw.get('settlement_custom_rules_text', '')),
+            'daily_outfit_rotation_enabled': bool(raw.get('daily_outfit_rotation_enabled', True)),
+            'heroine_auto_wear_gifted_enabled': bool(raw.get('heroine_auto_wear_gifted_enabled', True)),
         }
     except Exception:
         return dict(defaults)
@@ -355,6 +359,7 @@ def save_story_prefs(root, updates):
         'custom_rules_enabled', 'custom_rules_position', 'custom_rules_text',
         'settlement_custom_rules_enabled', 'settlement_custom_rules_aux_enabled',
         'settlement_custom_rules_position', 'settlement_custom_rules_text',
+        'daily_outfit_rotation_enabled', 'heroine_auto_wear_gifted_enabled',
     }
     rr._keys(updates, allowed_keys, '偏好设置')
     cur = load_story_prefs(root)
@@ -388,6 +393,16 @@ def save_story_prefs(root, updates):
         if type(val) is not bool:
             raise rr.RoundError('副模型旁路规则同步开关须为布尔值')
         cur['settlement_custom_rules_aux_enabled'] = val
+    if 'daily_outfit_rotation_enabled' in updates:
+        val = updates['daily_outfit_rotation_enabled']
+        if type(val) is not bool:
+            raise rr.RoundError('女主日常常服轮换开关须为布尔值')
+        cur['daily_outfit_rotation_enabled'] = val
+    if 'heroine_auto_wear_gifted_enabled' in updates:
+        val = updates['heroine_auto_wear_gifted_enabled']
+        if type(val) is not bool:
+            raise rr.RoundError('女主主动挑穿赠衣开关须为布尔值')
+        cur['heroine_auto_wear_gifted_enabled'] = val
     for prefix, label in (
         ('custom_rules', '主模型自定义系统提示词'),
         ('settlement_custom_rules', '副模型自定义系统提示词'),
@@ -960,6 +975,10 @@ def view(store, files=None):
     # Annotate 8-slot wardrobe owned items with backend-computed wear gate hints (UI zero duplicate logic)
     priv_wd = str((intl_snap or {}).get('privacy') or 'open_public')
     wd_snap = intl_snap.setdefault('wardrobe', save_store.default_wardrobe())
+    story_prefs_view = load_story_prefs(store.root)
+    daily_rot_on = bool(story_prefs_view.get('daily_outfit_rotation_enabled', True))
+    clock_view = ((bundle_state.get('lifecycle') or {}).get('clock') or {})
+    daily_outfit_summary = {}
     for hname in save_store.HEROINES:
         hbox = wd_snap.setdefault(hname, save_store.default_wardrobe_heroine())
         for w_item in (hbox.get('owned') or ()):
@@ -974,6 +993,21 @@ def view(store, files=None):
             w_item['story_stance'] = str(gate.get('story_stance') or 'flustered_comply')
             w_item['boldness_label'] = save_store.WARDROBE_BOLDNESS_LABELS.get(int(w_meta.get('boldness') or 2), '暧昧贴身')
             w_item['slot_label'] = save_store.WARDROBE_SLOT_LABELS.get(str(w_meta.get('slot') or ''), '')
+        h_loc_v = str((presence.get(hname) or {}).get('location') or '')
+        resolved_o = save_store.resolve_heroine_active_outfit(
+            bundle_state, hname, root=store.root, location=h_loc_v, clock=clock_view,
+            daily_rotation_enabled=daily_rot_on,
+        )
+        if resolved_o:
+            daily_outfit_summary[hname] = {
+                'context_kind': resolved_o['context_kind'],
+                'base_id': resolved_o['base_set'].get('id', ''),
+                'base_name': resolved_o['base_set'].get('name', '默认常服'),
+                'summary_line': resolved_o['summary_line'],
+                'rotation_enabled': daily_rot_on,
+                'auto_gifted_name': resolved_o.get('auto_gifted_name', ''),
+            }
+    intl_snap['daily_outfit_summary'] = daily_outfit_summary
     social_insight_hints = {}
     if 'social_insight' in set(mech.get('host_skills') or []):
         priv_v = str((intl_snap or {}).get('privacy') or 'open_public')
@@ -1208,6 +1242,71 @@ def _extract_companions_from_phrase(phrase, cast_here):
     return matched[:4]
 
 
+_WARDROBE_WEAR_VERB_RE = re.compile(
+    r'换上|穿上|戴上|系上|套上|试穿|换穿|披上|帮.{0,6}[戴穿系套换]|替.{0,6}[戴穿系套换]|给.{0,6}[戴穿系套换]|穿给我看|戴给我看'
+)
+_WARDROBE_WEAR_NEG_RE = re.compile(
+    r'(?:不用|不必|别|不要|先不|暂不|不许|别急着).{0,6}(?:换|穿|戴|系|套)|(?:脱掉|脱下|摘下|取下|收起来|放回去)'
+)
+
+
+def wardrobe_intent(root, bundle_state, text, cast_here=None):
+    """Deterministically infer equip_wardrobe or transfer_item(wear_after=True) from natural player text."""
+    raw = str(text or '').strip()
+    if not raw or not _WARDROBE_WEAR_VERB_RE.search(raw) or _WARDROBE_WEAR_NEG_RE.search(raw):
+        return None
+    heroines_here = [h for h in (cast_here or ()) if h in save_store.HEROINES]
+    if not heroines_here:
+        return None
+    if len(heroines_here) == 1:
+        targets = heroines_here
+    else:
+        targets = [h for h in heroines_here if _recipient_mentioned_in_text(raw, h, heroines_here)]
+        if len(targets) != 1:
+            return None
+    target = targets[0]
+    wd_map = ((bundle_state.get('intimate') or {}).get('wardrobe') or {}) if isinstance(bundle_state, dict) else {}
+    h_wd = wd_map.get(target) if isinstance(wd_map.get(target), dict) else {}
+    owned = [x for x in (h_wd.get('owned') or ()) if isinstance(x, dict) and x.get('id')]
+    eq_vals = set((h_wd.get('equipped') or {}).values()) if isinstance(h_wd.get('equipped'), dict) else set()
+    # 1. Check heroine's owned wardrobe items not currently worn
+    owned_hits = []
+    for wi in owned:
+        if wi['id'] in eq_vals:
+            continue
+        if wi['id'] in raw or (wi.get('name') and wi['name'] in raw) or match_item_in_text(raw, wi, owned):
+            owned_hits.append(wi)
+    if len(owned_hits) == 1:
+        return {
+            'operation': {'code': 'equip_wardrobe', 'recipient': target, 'item_id': owned_hits[0]['id']},
+            'source': 'owned',
+        }
+    # 2. Check player's active wearable gifts for 1-step gift + wear
+    active_list = ((bundle_state.get('items') or {}).get('active') or []) if isinstance(bundle_state, dict) else []
+    gift_hits = []
+    for it in active_list:
+        if not isinstance(it, dict) or it.get('status', '仓库中') != '仓库中' or int(it.get('quantity', 1) or 0) < 1:
+            continue
+        if it.get('giftable') is False:
+            continue
+        if not save_store.infer_wardrobe_meta(it):
+            continue
+        if match_item_in_text(raw, it, active_list):
+            gift_hits.append(it)
+    if len(gift_hits) == 1:
+        return {
+            'operation': {
+                'code': 'transfer_item',
+                'item_id': gift_hits[0]['id'],
+                'recipient': target,
+                'quantity': 1,
+                'wear_after': True,
+            },
+            'source': 'active',
+        }
+    return None
+
+
 def travel_intent(root, text, cast_here=None):
     """Resolve a direct present player travel command (solo or with co-present companions), using registered aliases."""
     cleaned = _strip_leading_thought_clauses(text)
@@ -1347,7 +1446,9 @@ def operation(root, files, proposed, text='', explicit=False):
             out['companions'] = comps
         return out
     if code == 'transfer_item':
-        rr._keys(proposed, {'code', 'item_id', 'recipient', 'quantity'}, 'transfer_item', {'code', 'item_id', 'recipient'})
+        rr._keys(proposed, {'code', 'item_id', 'recipient', 'quantity', 'wear_after'}, 'transfer_item', {'code', 'item_id', 'recipient'})
+        if 'wear_after' in proposed and proposed['wear_after'] is not None and type(proposed['wear_after']) is not bool:
+            raise rr.RoundError('transfer_item.wear_after 须为布尔值')
         who = proposed['recipient']
         if who not in cast_here:
             raise rr.RoundError('接收人必须实际在场')
@@ -2238,6 +2339,32 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
                 f"【宿主私下改装暗线·禁NPC凭空读心看穿】该礼{src_note}{eff_note}"
                 "外表看似寻常礼赠，若对方收下并凑近嗅闻/贴身接触，可自然写出细微温热、气息发软或防备渐松的隐秘质感（严禁直呼机制词或当场拆穿暗料）。"
             )
+        wear_after = bool(resolved.get('wear_after'))
+        wear_guide = ''
+        if wear_after and recipient in save_store.HEROINES:
+            w_meta_tr = save_store.infer_wardrobe_meta(item)
+            if w_meta_tr:
+                import injection_core as ic_mod
+                gate_tr = ic_mod.evaluate_wardrobe_wear_gate(
+                    bundle_state, recipient, {'name': item['name'], 'desc': item.get('desc', ''), 'wardrobe': w_meta_tr},
+                    privacy=privacy, in_story=True,
+                )
+                st_tr = gate_tr.get('story_stance', 'flustered_comply')
+                tags_tr = '、'.join(w_meta_tr.get('sensory_tags') or ())
+                if st_tr == 'willing':
+                    wear_guide = (
+                        f" 玩家并顺势请 {recipient} 当场试穿/替她戴上（材质：{tags_tr or '贴肤合衬'}）："
+                        "她欣然接受并当场戴好或换上，自然落笔初穿时的贴肤温差、微颤与眼神交互。"
+                    )
+                elif st_tr == 'flustered_comply':
+                    wear_guide = (
+                        f" 玩家并顺势请 {recipient} 试穿/戴上（材质：{tags_tr or '贴肤合衬'}）："
+                        "她耳根发烫略作嗔怪推辞，但半推半就还是换上/让你替她戴好，自然写出初穿后的羞赧反差。"
+                    )
+                else:
+                    wear_guide = (
+                        f" 玩家顺势提出请她当场试穿，但【当前场合或防线暂不宜当场换穿（{gate_tr.get('story_reason', '')}）】：请优雅演出她收下放进私人衣橱，却红着脸或压低声线推说此处不便、留待日后私密独处再换给你看（不报错、不强行当场脱换）。"
+                    )
         return {
             'kind': 'transfer_item',
             'item': {
@@ -2248,10 +2375,11 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
             },
             'recipient': recipient,
             'quantity': qty,
+            'wear_after': wear_after,
             'is_intimate_gift': is_intimate_gift,
             'is_preferred_gift': is_preferred_gift,
             'tension_quadrant': tension_quadrant,
-            'instruction': f"玩家试图将「{item['name']}」×{qty} 亲手赠予在场的 {recipient}（{item.get('desc', '')[:80]}）；{react_guide}",
+            'instruction': f"玩家试图将「{item['name']}」×{qty} 亲手赠予在场的 {recipient}（{item.get('desc', '')[:80]}）；{react_guide}{wear_guide}",
         }
     if code == 'keepsake_action':
         ks_list = (bundle_state.get('intimate') or {}).get('keepsakes') or []
@@ -2359,6 +2487,10 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
     intent=travel_intent(story.root,text,cast_here=state['cast'])
     if command is None and intent and intent['operation']['destination']!=state['location']:
         command=copy.deepcopy(intent['operation'])
+    if command is None:
+        w_intent = wardrobe_intent(story.root, bundle_state, text, cast_here=state['cast'])
+        if w_intent:
+            command = copy.deepcopy(w_intent['operation'])
     resolved = operation(story.root, files, command, text, explicit=True) if command else None
     all_rows, older_disk_paths = recent_rows_tail(story.store, files, limit=24)
     move_origin_bridge = None
@@ -3719,7 +3851,7 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
                     if not w_rec:
                         return False
                     wname = str(w_rec.get('name') or '').strip()
-                    return bool((wid and wid in _raw_in_txt) or (wname and wname in _raw_in_txt))
+                    return bool((wid and wid in _raw_in_txt) or (wname and wname in _raw_in_txt) or match_item_in_text(_raw_in_txt, w_rec, w_owned))
                 return True
 
             def _collect_dropped(sub):

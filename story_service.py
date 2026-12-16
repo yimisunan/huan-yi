@@ -2235,6 +2235,16 @@ class StoryService:
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'wardrobe_to_keepsake'})
         return {**result, 'snapshot': self.interaction_snapshot()}
 
+    def wardrobe_cycle_daily(self, body):
+        result = sp.cycle_daily_outfit(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'wardrobe_cycle_daily'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
+    def wardrobe_pin(self, body):
+        result = sp.toggle_wardrobe_pin(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'wardrobe_pin'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
     def discard_item(self, body):
         result = sp.discard_item(self, body)
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'item_discard'})
@@ -3536,6 +3546,14 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/wardrobe/to-keepsake')
     def wardrobe_to_keepsake():
         return jsonify(service.wardrobe_to_keepsake(body()))
+
+    @app.post('/api/story/wardrobe/cycle-daily')
+    def wardrobe_cycle_daily():
+        return jsonify(service.wardrobe_cycle_daily(body()))
+
+    @app.post('/api/story/wardrobe/pin')
+    def wardrobe_pin():
+        return jsonify(service.wardrobe_pin(body()))
 
     @app.post('/api/story/passive/upgrade')
     def passive_upgrade():
