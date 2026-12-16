@@ -418,6 +418,10 @@ class TestVoiceDirectorAndPhase1Base(unittest.TestCase):
             self.assertNotIn('<bogus', sent)
             self.assertIn('<soft>进来吧。</soft>', sent)
 
+        # 4. Worker module imports `copy` so Stage 1.5 config snapshotting never raises NameError
+        self.assertTrue(hasattr(agy_w, 'copy'))
+        self.assertEqual(agy_w.copy.deepcopy({'voice_director': {'mode': 'on'}}), {'voice_director': {'mode': 'on'}})
+
     def test_aux_settlement_custom_rules_toggle_for_fusion_and_voice_director(self):
         from scene_chat_dev.tests._workspace_helpers import make_isolated_workspace
         ws = make_isolated_workspace()
