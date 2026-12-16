@@ -137,6 +137,8 @@
 | 21e | `POST` | `/api/story/wardrobe/equip` | Client | `{request_id, base_revision, save_epoch, heroine, item_id}` | 确定性 0 体力 2PC WAL 直接换穿合资格私人衣橱衣饰（尺度 1 / 曾穿过且隐私允许 / 被动 Lv.4），处理 `occupies` 跨槽顶替并写入 `just_equipped_wardrobe` |
 | 21f | `POST` | `/api/story/wardrobe/unequip` | Client | `{request_id, base_revision, save_epoch, heroine, slot}` | 确定性 0 体力 2PC WAL 将指定槽位衣饰收回该女主衣橱（同步清空连体多槽占用） |
 | 21g | `POST` | `/api/story/wardrobe/to-keepsake` | Client | `{request_id, base_revision, save_epoch, heroine, item_id}` | 确定性 0 体力 2PC WAL 将已穿戴过或刚褪下的贴身衣饰一键转存至 `intimate.keepsakes` 私密珍藏盒（`taken_intimate`，按湿润度标 `fresh_warm`/`stained_damp`） |
+| 21h | `POST` | `/api/story/wardrobe/cycle-daily` | Client | `{request_id, base_revision, save_epoch, heroine}` | 确定性 0 体力 2PC WAL 在 `txt文件/女主常服衣橱池.json` 中为指定女主切换下一套今日外出/居家常服（重置 `announced_key`） |
+| 21i | `POST` | `/api/story/wardrobe/pin` | Client | `{request_id, base_revision, save_epoch, heroine, item_id}` | 确定性 0 体力 2PC WAL 切换指定已拥有定制衣饰的 `pinned` 固定标记（跨日轮换与主动挑穿不自动卸下） |
 | 22 | `POST` | `/api/story/passive/upgrade` | Client | `{request_id, base_revision, save_epoch, target}` | 确定性 0 体力将目标女主被动升阶 `Lv.N→Lv.(N+1)`（`20/50/90/150 EXP`，升 Lv.4 即刻按 `0.7` 夹紧羞耻上限并奖 `+1` 魅力） |
 | 23 | `POST` | `/api/story/skill/unlock` | Client | `{request_id, base_revision, save_epoch, skill_id}` | 确定性 0 体力解锁 4 项宿主全局专长（`biz_mastery`/`social_insight`/`stealth_cover`/`vitality_pacing`，兼容旧别名 `biz_radar`/`biz_leverage_plus` 自动归一至 `biz_mastery`，解锁同步奖 `+1` 魅力） |
 | 24 | `POST` | `/api/story/intel/acquire` | Client | `{request_id, base_revision, save_epoch, intel_id}` | 确定性 0 体力获取一次性商业情报 |

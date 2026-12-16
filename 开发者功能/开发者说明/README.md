@@ -86,7 +86,8 @@ huan-yi/                                    # 项目根目录（Android: /storag
 │   ├── 互动运行配置.json                    # 唯一运行参数源（locations、aliases、intimate_continuation_costs 1/2/3 + floor 10 + vigor_*、8 项 operations、director 双轨保底与三档节奏预设）
 │   ├── 隐秘守卫注册表.json                  # 全员暗线秘密与话量基准唯一 SSOT（S01～S04 surface_cover/unlocked_branch/leak_patterns/裁决文案 + 4 人 voice_budgets）
 │   ├── 世界变故库.json                      # 活体世界导演 2.2 统一数据源（95 拍：15 条 sensual_hook、43 条 erotic_accident 含老档单人同室 T3 与全量 motif 主题标签、6 条冷启动 max_shame=100 解锁、分阶段 sensual_spark_matrix）
-│   ├── 系统商城目录.json                    # 27 件双轨分类商品目录（深渊秘库 18 + 私人买手 9，T1~T4 统一价带、三级官能 Buff、aroma/camera_pro 装置、preferred_by 偏好礼、pack_qty 与 unlock_req）
+│   ├── 系统商城目录.json                    # 37 件双轨分类商品目录（深渊秘库 + 私人买手，T1~T4 统一价带、三级官能 Buff、aroma/camera_pro 装置、全 8 槽衣饰、preferred_by 偏好礼、pack_qty 与 unlock_req）
+│   ├── 女主常服衣橱池.json                  # 三女主各 4 外出 + 3 居家结构化常服池（供后端确定性每日轮换与 8 槽定制衣饰槽位级覆写合并，不进静态 Prompt）
 │   ├── 商业情报目录.json                    # 商业嗅觉一次性情报唯一目录
 │   ├── 事件注册表.json                      # 6 组 86 个事件标签与算分参数唯一原源（含 HOST_16 魅力精进、AFFECTION_12 与 SHAME_02 校准）
 │   ├── 关系称谓库.json & 查询.jsonl         # 血缘/社会/法理事实、秘密知情名单与四场合（含 intimate）称谓查询
