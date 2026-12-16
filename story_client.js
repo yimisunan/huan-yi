@@ -253,7 +253,7 @@
   let customRuleTab = 'primary', customRuleFoldOpen = false;
   let customRuleDrafts = { primary: null, settlement: null };
   let bridgePrimaryTargetSig = '', bridgePrimarySyncedKey = '', bridgeSettleSlotSig = '', bridgeBindModelSig = '', bridgeBindSyncedKey = '';
-  let agyConfigCache = null, agyConfigLoading = false, agyConfigBusy = false, agyFormSyncedSig = '', agySettleModelSig = '';
+  let agyConfigCache = null, agyConfigLoading = false, agyConfigBusy = false, agyFormSyncedSig = '', agySettleModelSig = '', agyVdFormSyncedSig = '', agyVdModelSig = '';
   let agyQuotaCooldownUntil = 0, agyQuotaCooldownTimer = null, agyQuotaBodySig = '';
   const AGY_PROTOCOL_LABELS = { antigravity: 'Antigravity CLI', openai: 'OpenAI 兼容', gemini: 'Gemini 原生', anthropic: 'Anthropic' };
   const AGY_FALLBACK_MODELS = [
@@ -279,9 +279,17 @@
     try {
       const data = await api('agy-config');
       if (data && typeof data === 'object') {
+        const prevVdReady = Boolean(agyConfigCache?.voice_director?.channel_ready);
+        const nextVdReady = Boolean(data?.voice_director?.channel_ready);
         agyConfigCache = data;
         agyFormSyncedSig = '';
+        agyVdFormSyncedSig = '';
         controls();
+        if (prevVdReady !== nextVdReady && snapshot) {
+          segmentDomCache.clear();
+          signature = '';
+          render();
+        }
         if ($('worldDialog')?.open && activeHubTab === 'system') renderWorld();
       }
       return agyConfigCache;
@@ -1702,6 +1710,17 @@
     }
     return migratedSpeaking;
   }
+  function resolveEffectiveVoiceScript(m, config) {
+    if (!m || typeof m !== 'object') return { script: '', polished: false };
+    const tier = String(config?.__settings__?.voice_tier || activeVoiceTier || 'free').trim().toLowerCase();
+    const vmap = (m.voice_scripts && typeof m.voice_scripts === 'object') ? m.voice_scripts : null;
+    const tiered = (vmap && typeof vmap[tier] === 'string' && vmap[tier].trim()) ? vmap[tier].trim() : '';
+    const direct = (typeof m.voice_script === 'string' && m.voice_script.trim()) ? m.voice_script.trim() : '';
+    const script = tiered || direct;
+    const polished = Boolean(script && (m.voice_director_polished === true || Boolean(tiered)));
+    return { script, polished };
+  }
+
   async function prewarmFirstLineForCurtain(msgs, reqId, firstIdx = 0, timeoutMs = 2600) {
     if (!cache.voice || !gesture || document.hidden || !Array.isArray(msgs) || !msgs[firstIdx]) return false;
     try {
@@ -1716,17 +1735,22 @@
       if (!isEdge && !(await ensureFishKeyReady())) return false;
       const id = 'preview:' + reqId + ':' + firstIdx;
       const prosodyMod = resolveFrozenProsodyMod(id, m, who);
-      const contextHint = String(m.context_hint || '');
-      const subtextHint = String(m.subtext_hint || '');
-      const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, m.kind === 'thought');
+      const { script: effScript, polished: effPolished } = resolveEffectiveVoiceScript(m, config);
+      if (streamPreview && streamPreview.request_id === reqId && streamPreview.voice_director_pending && m.kind === 'dialogue' && VOICED_SPEAKERS.has(m.speaker) && !effPolished) {
+        return false;
+      }
+      const contextHint = effPolished ? '' : String(m.context_hint || '');
+      const subtextHint = effPolished ? '' : String(m.subtext_hint || '');
+      const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, m.kind === 'thought', effScript, effPolished);
       const existing = audioCache.get(cacheKey);
       if (existing && urls.has(existing)) return true;
       const extra = {};
       if (contextHint) extra.context_hint = contextHint;
       if (subtextHint) extra.subtext_hint = subtextHint;
-      if (m.voice_script) extra.voice_script = m.voice_script;
+      if (effScript) extra.voice_script = effScript;
+      if (effPolished) extra.skip_auto_cue = true;
       const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
-      const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
+      const payload = VoiceClient.buildPayload(effScript || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
       let timeoutHandle = null;
       const blob = await Promise.race([
         VoiceClient.requestAudio(payload, { channel: 'live', maxBytes: 16 * 1024 * 1024 }).catch(() => null),
@@ -3685,7 +3709,7 @@
     if (playBtn) {
       const playingThis = thoughtPopoverPlaying && isSpeaking;
       playBtn.classList.toggle('is-speaking', playingThis);
-      playBtn.title = playingThis ? '停止朗读心声' : '朗读心声（免费 s2.1-pro-free）';
+      playBtn.title = playingThis ? '停止朗读心声' : '朗读心声（免费 S3 Pro Free）';
       playBtn.setAttribute('aria-label', playingThis ? '停止朗读心声' : '朗读心声');
     }
     pop.querySelectorAll('.thought-pop-item').forEach(row => {
@@ -3772,7 +3796,7 @@
       const speakBtn = node('button', 'thought-pop-speak');
       speakBtn.type = 'button';
       speakBtn.setAttribute('aria-label', '朗读心声');
-      speakBtn.title = '朗读心声（免费 s2.1-pro-free）';
+      speakBtn.title = '朗读心声（免费 S3 Pro Free）';
       speakBtn.append(icon('volume', 'chip-svg'));
       speakBtn.onclick = ev => {
         ev.stopPropagation();
@@ -3832,7 +3856,7 @@
     const foot = node('div', 'lore-pop-foot thought-pop-foot');
     const hintText = !anyVoiced
       ? '轻触空白处关闭'
-      : (cache.voice ? 's2.1-pro-free 轻声显影 · 关闭即停' : '当前语音已静音 · 点上方喇叭收听');
+      : (cache.voice ? '免费 S3 Pro 轻声显影 · 关闭即停' : '当前语音已静音 · 点上方喇叭收听');
     foot.append(node('span', 'thought-pop-hint', hintText));
     if (speakers.length === 1 && PEOPLE.includes(primarySpeaker)) {
       const jumpBtn = node('button', 'lore-pop-jump', '查看 ' + primarySpeaker + ' 档案 →');
@@ -7967,11 +7991,50 @@
       const isSettleAgyProto = selectedProto === 'antigravity';
       if ($('agySettleAgyFields')) $('agySettleAgyFields').hidden = !isSettleAgyProto;
       if ($('agySettleApiFields')) $('agySettleApiFields').hidden = isSettleAgyProto;
-      for (const id of ['agySettleProtocol', 'agySettleAgyModel', 'agySettleBaseUrl', 'agySettleModelId', 'agySettleApiKey', 'agySaveSettleBtn', 'agyTestSettleBtn', 'agyFusionTarget']) {
+      for (const id of ['agySettleProtocol', 'agySettleAgyModel', 'agySettleBaseUrl', 'agySettleModelId', 'agySettleApiKey', 'agySaveSettleBtn', 'agyTestSettleBtn', 'agyFusionTarget', 'agyVdProvider', 'agyVdAgyModel', 'agyVdProtocol', 'agyVdBaseUrl', 'agyVdModelId', 'agyVdApiKey', 'agySaveVdBtn']) {
         if ($(id)) $(id).disabled = !!agyEditableBusy;
       }
       if ($('agyFusionTarget')) {
         $('agyFusionTarget').value = agyConfigCache?.fusion?.target === 'primary' ? 'primary' : 'secondary';
+      }
+      const agyVd = agyConfigCache?.voice_director;
+      if (agyVd) {
+        const vdAgySel = $('agyVdAgyModel');
+        if (vdAgySel) {
+          const sOpts = availModels.map(m => ({ value: m.model_id, label: m.model_id }));
+          const curVdAgyMid = agyVd.agy_model_id || 'gemini-4-carbon-low';
+          agyVdModelSig = syncSelectOptions(vdAgySel, sOpts, agyVdModelSig, curVdAgyMid);
+          vdAgySel.disabled = !!agyEditableBusy;
+        }
+        const vdSig = JSON.stringify([
+          agyVd.provider, agyVd.agy_model_id, agyVd.protocol,
+          agyVd.base_url, agyVd.model_id, agyVd.api_key_masked
+        ]);
+        if (agyVdFormSyncedSig !== vdSig) {
+          agyVdFormSyncedSig = vdSig;
+          if ($('agyVdProvider')) $('agyVdProvider').value = agyVd.provider || 'follow_settlement';
+          if ($('agyVdAgyModel')) $('agyVdAgyModel').value = agyVd.agy_model_id || 'gemini-4-carbon-low';
+          if ($('agyVdProtocol')) $('agyVdProtocol').value = agyVd.protocol || 'openai';
+          if ($('agyVdBaseUrl')) $('agyVdBaseUrl').value = agyVd.base_url || '';
+          if ($('agyVdModelId')) $('agyVdModelId').value = agyVd.model_id || '';
+          if ($('agyVdApiKey')) {
+            $('agyVdApiKey').placeholder = agyVd.api_key_configured
+              ? '已保存：' + agyVd.api_key_masked + '（留空保持不变）'
+              : '输入新的 API Key（留空保持不变）';
+          }
+        }
+        const selVdProv = $('agyVdProvider')?.value || agyVd.provider || 'follow_settlement';
+        if ($('agyVdAgyFields')) $('agyVdAgyFields').hidden = selVdProv !== 'antigravity';
+        if ($('agyVdApiFields')) $('agyVdApiFields').hidden = selVdProv !== 'custom_api';
+        if ($('agyVdStatus')) {
+          const modeLbl = agyVd.mode === 'always' ? '全开' : (agyVd.mode === 'smart' ? '智能按需' : '已关闭（默认）');
+          const chLbl = agyVd.channel_ready
+            ? (agyVd.channel_kind === 'antigravity'
+              ? '通道就绪 · Antigravity (' + (agyVd.channel_model_id || 'gemini-4-carbon-low') + ' · 消耗额外反重力额度)'
+              : '通道就绪 · 外部极速 API (' + (agyVd.channel_model_id || '未命名') + ' · 0 反重力消耗)')
+            : ('通道待配置：' + (agyVd.channel_reason || '请先填写外部 API'));
+          $('agyVdStatus').textContent = '当前开关：' + modeLbl + ' · ' + chLbl;
+        }
       }
     }
 
@@ -8525,7 +8588,8 @@
     const rawActors = w?.intimate?.present_actors;
     const actorAllowed = !Array.isArray(rawActors) || !rawActors.length || rawActors.includes(who);
     const isIntimate = actorAllowed && (intimateActive || intimateBeat >= 1);
-    const txt = String(m.voice_script || m.text || '');
+    const effVs = resolveEffectiveVoiceScript(m, voiceConfigCache).script;
+    const txt = String(effVs || m.text || '');
     const hasPeakTag = VOICE_PEAK_TAG_RE.test(txt);
     const hasTensionTag = hasPeakTag || VOICE_TENSION_TAG_RE.test(txt);
     if (stam <= 15) {
@@ -8788,7 +8852,7 @@
           ...protag,
           ...slot,
           voice: pv,
-          tts_model: slot.tts_model || 's2.1-pro-free',
+          tts_model: slot.tts_model || 's3-pro-free',
           speed: typeof slot.speed === 'number' ? slot.speed : 0.94,
           volume: typeof slot.volume === 'number' ? slot.volume : -2.5,
           normalize_loudness: false,
@@ -8799,7 +8863,7 @@
       const sameAsProtag = Boolean(pv && v === pv);
       return {
         ...slot,
-        tts_model: slot.tts_model || 's2.1-pro-free',
+        tts_model: slot.tts_model || 's3-pro-free',
         _innerVoiceFx: sameAsProtag,
         ...(sameAsProtag ? { _thoughtEmotion: 'soft' } : {})
       };
@@ -8824,7 +8888,7 @@
       const baseVol = typeof raw.volume === 'number' ? raw.volume : 0;
       return {
         ...raw,
-        tts_model: 's2.1-pro-free',
+        tts_model: 's3-pro-free',
         speed: +Math.max(0.82, Math.min(1.15, baseSpeed * 0.96)).toFixed(2),
         volume: +Math.max(-12, baseVol - 2.0).toFixed(1),
         normalize_loudness: false,
@@ -8845,10 +8909,21 @@
   function resolveVoiceModelKey(who, cfg, settings) {
     const voice = String(cfg?.voice || '');
     if (voice.startsWith('edge:')) return 'edge';
-    return String(cfg?.tts_model || (FREE_DEFAULT_VOICE_ROLES.has(who) ? 's2.1-pro-free' : (settings?.fish_tts_model || 's2.1-pro-free'))).trim() || 's2.1-pro-free';
+    return String(cfg?.tts_model || (FREE_DEFAULT_VOICE_ROLES.has(who) ? 's3-pro-free' : (settings?.fish_tts_model || 's3-pro-free'))).trim() || 's3-pro-free';
   }
 
-  function audioCacheKey(id, who, cfg, settings, prosodyMod = null, contextHint = '', subtextHint = '', isThought = false) {
+  function shortVoiceScriptSig(text) {
+    const s = String(text || '');
+    if (!s) return '';
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return s.length + ':' + (h >>> 0).toString(36);
+  }
+
+  function audioCacheKey(id, who, cfg, settings, prosodyMod = null, contextHint = '', subtextHint = '', isThought = false, voiceScript = '', skipAutoCue = false) {
     const voiceTag = String(cfg?.voice || '');
     let key = id + '|' + who + '|' + voiceTag + '|' + resolveVoiceModelKey(who, cfg, settings);
     if (isThought) key += '|thought:1';
@@ -8860,6 +8935,12 @@
     }
     if (subtextHint) {
       key += '|sub:' + String(subtextHint).slice(0, 24);
+    }
+    if (voiceScript) {
+      key += '|vs:' + shortVoiceScriptSig(voiceScript);
+    }
+    if (skipAutoCue) {
+      key += '|sac:1';
     }
     return key;
   }
@@ -8958,9 +9039,10 @@
         const cfg = resolveEffectiveVoiceCfg(who, config, m);
         if (!cfg) return;
         const prosodyMod = resolveFrozenProsodyMod(id, m, who);
-        const contextHint = String(m.context_hint || '');
-        const subtextHint = String(m.subtext_hint || '');
-        const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, m.kind === 'thought');
+        const { script: effScript, polished: effPolished } = resolveEffectiveVoiceScript(m, config);
+        const contextHint = effPolished ? '' : String(m.context_hint || '');
+        const subtextHint = effPolished ? '' : String(m.subtext_hint || '');
+        const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, m.kind === 'thought', effScript, effPolished);
         const existing = audioCache.get(cacheKey);
         if (existing && urls.has(existing)) return;
         const isEdge = String(cfg.voice).startsWith('edge:');
@@ -8968,9 +9050,10 @@
         const extra = {};
         if (contextHint) extra.context_hint = contextHint;
         if (subtextHint) extra.subtext_hint = subtextHint;
-        if (m.voice_script) extra.voice_script = m.voice_script;
+        if (effScript) extra.voice_script = effScript;
+        if (effPolished) extra.skip_auto_cue = true;
         const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
-        const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
+        const payload = VoiceClient.buildPayload(effScript || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
         const blob = await VoiceClient.requestAudio(payload, { channel: 'prefetch', maxBytes: 16 * 1024 * 1024 });
         if (!cache.voice || document.hidden) return;
         const blobUrl = urls.add(blob);
@@ -9004,15 +9087,19 @@
       const ready = voiced.filter(v => v.isEdge || fishOk);
       if (!ready.length) return;
       if (typeof VoiceClient.prefetchBatch === 'function') {
-        void VoiceClient.prefetchBatch(ready.map(v => ({
-          text: v.m.voice_script || v.m.text,
-          speaker: v.who,
-          ...(v.emotion ? { emotion: v.emotion } : {}),
-          ...(v.m.context_hint ? { context_hint: v.m.context_hint } : {}),
-          ...(v.m.subtext_hint ? { subtext_hint: v.m.subtext_hint } : {}),
-          ...(v.m.voice_script ? { voice_script: v.m.voice_script } : {}),
-          ...(v.prosodyMod || {})
-        })));
+        void VoiceClient.prefetchBatch(ready.map(v => {
+          const { script: effScript, polished: effPolished } = resolveEffectiveVoiceScript(v.m, config);
+          return {
+            text: effScript || v.m.text,
+            speaker: v.who,
+            ...(v.emotion ? { emotion: v.emotion } : {}),
+            ...(!effPolished && v.m.context_hint ? { context_hint: v.m.context_hint } : {}),
+            ...(!effPolished && v.m.subtext_hint ? { subtext_hint: v.m.subtext_hint } : {}),
+            ...(effScript ? { voice_script: effScript } : {}),
+            ...(effPolished ? { skip_auto_cue: true } : {}),
+            ...(v.prosodyMod || {})
+          };
+        }));
       }
       if (gesture) {
         schedulePrefetch(ready[0].m, ready[0].id);
@@ -9036,7 +9123,7 @@
   async function speak(m, id, opts = {}) {
     stopVoice();
     stopCharGreeting({ resumeAmbient: false });
-    if (!m || m.isPlayerInput || !String(m.voice_script || m.text || '').trim()) {
+    if (!m || m.isPlayerInput || !String(resolveEffectiveVoiceScript(m, voiceConfigCache).script || m.text || '').trim()) {
       audioMessage = null;
       audioStatus = '';
       controls();
@@ -9116,9 +9203,10 @@
         prosodyModCache.delete(id);
       }
       const prosodyMod = resolveFrozenProsodyMod(id, m, who);
-      const contextHint = String(m.context_hint || '');
-      const subtextHint = String(m.subtext_hint || '');
-      const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, isThoughtLine);
+      const { script: effScript, polished: effPolished } = resolveEffectiveVoiceScript(m, config);
+      const contextHint = effPolished ? '' : String(m.context_hint || '');
+      const subtextHint = effPolished ? '' : String(m.subtext_hint || '');
+      const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, isThoughtLine, effScript, effPolished);
       if (isRetake) {
         audioCache.delete(cacheKey);
       }
@@ -9168,10 +9256,11 @@
         const extra = {};
         if (contextHint) extra.context_hint = contextHint;
         if (subtextHint) extra.subtext_hint = subtextHint;
-        if (m.voice_script) extra.voice_script = m.voice_script;
+        if (effScript) extra.voice_script = effScript;
+        if (effPolished) extra.skip_auto_cue = true;
         if (isRetake) extra.retake = true;
         const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
-        const payload = VoiceClient.buildPayload(m.voice_script || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
+        const payload = VoiceClient.buildPayload(effScript || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
         if (isRetake) {
           await playBuffered(payload);
         } else {
@@ -9796,6 +9885,11 @@
         }
       }
       if (opts.previewTag) h.append(node('span', 'stream-preview-tag', opts.previewTag));
+      if (opts.voiceDirectorPolished && kind === 'dialogue' && VOICED_SPEAKERS.has(speaker)) {
+        const vdChip = node('span', 'voice-director-chip', '✦ 导演');
+        vdChip.title = '已由语音导演按当前 Fish 档位精修声演标签（原文零改写）';
+        h.append(vdChip);
+      }
       if (!opts.isPlayerInput && (kind === 'dialogue' || kind === 'action' || (isThought && !isInsightLocked))) {
         const actions = node('span', 'msg-head-actions');
         const allowNpcThoughtReplay = isThought && !isPlayer && !isInsightLocked;
@@ -9806,12 +9900,14 @@
             text,
             ...(opts.contextHint ? { context_hint: opts.contextHint } : {}),
             ...(opts.subtextHint ? { subtext_hint: opts.subtextHint } : {}),
-            ...(opts.voiceScript ? { voice_script: opts.voiceScript } : {})
+            ...(opts.voiceScript ? { voice_script: opts.voiceScript } : {}),
+            ...(opts.voiceScripts ? { voice_scripts: opts.voiceScripts } : {}),
+            ...(opts.voiceDirectorPolished ? { voice_director_polished: true } : {})
           };
           const replay = node('button', 'msg-replay-btn');
           replay.type = 'button';
           replay.setAttribute('aria-label', isThought ? '重听本条心声' : '重听本句语音');
-          replay.title = isThought ? '重听心声（免费 s2.1-pro-free）' : '重听语音';
+          replay.title = isThought ? '重听心声（免费）' : '重听语音';
           replay.append(icon('volume', 'chip-svg'), makeSpeakingWave('is-in-btn'));
           replay.onclick = e => {
             e.stopPropagation();
@@ -9842,6 +9938,59 @@
               void speak(voiceMsg, id, { retake: true });
             };
             actions.append(retake);
+            if (agyConfigCache?.voice_director?.channel_ready && opts.segmentId && Number.isInteger(opts.msgIndex)) {
+              const vdBtn = node('button', 'msg-director-retake-btn', '✦');
+              vdBtn.type = 'button';
+              vdBtn.setAttribute('aria-label', '导演精修重演本句');
+              vdBtn.title = '语音导演按当前档位精修本句标签并重演';
+              vdBtn.onclick = async e => {
+                e.stopPropagation();
+                if (vdBtn.classList.contains('is-busy')) return;
+                haptic(10);
+                unlock();
+                const wasMuted = !cache.voice;
+                cache.voice = true;
+                save();
+                if (wasMuted) syncVoicePlaybackPref(true);
+                vdBtn.classList.add('is-busy');
+                toast('语音导演正在精修本句…');
+                try {
+                  const res = await api('voice-director/retake', {
+                    segment_id: opts.segmentId,
+                    message_index: opts.msgIndex,
+                    tier: activeVoiceTier || 'free'
+                  });
+                  if (res && res.ok && res.voice_script) {
+                    const effT = res.tier || activeVoiceTier || 'free';
+                    voiceMsg.voice_script = res.voice_script;
+                    voiceMsg.voice_scripts = { ...(voiceMsg.voice_scripts || {}), [effT]: res.voice_script };
+                    voiceMsg.voice_director_polished = true;
+                    // 同步回写 snapshot.history，确保刷新 DOM 与后续重听保留精修剧本及 ✦ 导演徽章
+                    if (Array.isArray(snapshot?.history)) {
+                      const targetSeg = snapshot.history.find(seg => seg && seg.id === opts.segmentId);
+                      const targetMsg = targetSeg?.messages?.[opts.msgIndex];
+                      if (targetMsg) {
+                        targetMsg.voice_script = res.voice_script;
+                        targetMsg.voice_scripts = { ...(targetMsg.voice_scripts || {}), [effT]: res.voice_script };
+                        targetMsg.voice_director_polished = true;
+                      }
+                    }
+                    segmentDomCache.clear();
+                    signature = '';
+                    render();
+                    toast('精修完成（' + (res.duration_ms || 0) + 'ms），正在重演…');
+                    void speak(voiceMsg, id, { retake: true });
+                  } else {
+                    toast('导演精修未生效，已保留原演法');
+                  }
+                } catch (err) {
+                  toast('导演精修失败：' + (err?.message || err));
+                } finally {
+                  vdBtn.classList.remove('is-busy');
+                }
+              };
+              actions.append(vdBtn);
+            }
           }
         }
 
@@ -10128,7 +10277,12 @@
         const contextHint = m.kind === 'dialogue' ? findAdjacentActionHint(turnMessages, i, m.speaker) : '';
         pushNode(entry(m.kind, m.speaker, m.text, t.id + ':' + i, {
           showNarrationMark, showRelationChip, inHistory, isHistoricTurn, contextHint,
-          voiceScript: m.voice_script || '', loreSeen: turnLoreSeen
+          voiceScript: m.voice_script || '',
+          voiceScripts: m.voice_scripts || null,
+          voiceDirectorPolished: !!m.voice_director_polished,
+          segmentId: t.id,
+          msgIndex: i,
+          loreSeen: turnLoreSeen
         }));
         prevKind = m.kind;
       });
@@ -10193,7 +10347,10 @@
           : '';
         const contextHint = m.kind === 'dialogue' ? findAdjacentActionHint(readerPv.messages, i, m.speaker) : '';
         out.push(entry(m.kind, m.speaker, m.text, 'preview:' + reqId + ':' + i, {
-          showNarrationMark, isPreview: true, previewTag, inHistory, contextHint, voiceScript: m.voice_script || ''
+          showNarrationMark, isPreview: true, previewTag, inHistory, contextHint,
+          voiceScript: m.voice_script || '',
+          voiceScripts: m.voice_scripts || null,
+          voiceDirectorPolished: !!m.voice_director_polished
         }));
         prevKind = m.kind;
       });
@@ -15018,7 +15175,49 @@
         tierSwitch.append(b);
       }
       tierRow.append(tierLbl, tierSwitch);
-      voiceGroup.append(tierRow, protagRow, actModeRow, actScopeRow);
+
+      const vdRow = node('div', 'pref-row');
+      const vdLbl = node('div', 'pref-row-label');
+      const vdDesc = node('span', '', '默认关闭；开启后并行精修三女主 Fish 导演词（默认复用外部副模型 API，0 反重力消耗，不阻塞拉幕）。');
+      vdLbl.append(node('strong', '', '语音导演精修'), vdDesc);
+      const vdSwitch = node('div', 'seg-switch');
+      const vdButtons = new Map();
+      const markVdUI = agyCfg => {
+        const vdCfg = agyCfg?.voice_director || {};
+        const curMode = ['off', 'smart', 'always'].includes(vdCfg.mode) ? vdCfg.mode : 'off';
+        for (const [val, btn] of vdButtons) btn.setAttribute('aria-pressed', String(val === curMode));
+        if (curMode === 'off') {
+          vdDesc.textContent = '已关闭（默认 · 0 额外费用）：走 S3 Pro 底座 + 动态档位感知与防复读。';
+        } else if (vdCfg.channel_ready) {
+          const chTxt = vdCfg.channel_kind === 'antigravity'
+            ? ('Antigravity ' + (vdCfg.channel_model_id || 'carbon-low') + ' · 消耗额外反重力额度')
+            : ('外部极速 API ' + (vdCfg.channel_model_id || '') + ' · 约 ¥0.005/幕 · 0 反重力消耗');
+          const scopeTxt = curMode === 'smart' ? '仅 Drama 3 / 亲密高张力场自动并行精修' : '三档每幕全自动并行精修';
+          vdDesc.textContent = scopeTxt + '（' + chTxt + '）。';
+        } else {
+          vdDesc.textContent = '已选「' + (curMode === 'smart' ? '智能按需' : '全开') + '」，但' + (vdCfg.channel_reason || '尚未配置外部副模型 API') + '（将自动安全降级走免费底座；可在「AI 连接」配置通道）。';
+        }
+      };
+      for (const [val, label] of [['off', '关闭'], ['smart', '智能按需'], ['always', '全开']]) {
+        const b = node('button', '', label);
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(val === 'off'));
+        b.onclick = async () => {
+          haptic(8);
+          const msgMap = {
+            off: '已关闭语音导演精修（0 额外费用）',
+            smart: '语音导演已切至「智能按需」（Drama 3 / 亲密高张力场自动并行精修）',
+            always: '语音导演已切至「全开」（三档每幕自动并行精修）'
+          };
+          const saved = await saveAgyConfigPatch({ voice_director: { mode: val } }, msgMap[val]);
+          if (saved) markVdUI(agyConfigCache);
+        };
+        vdButtons.set(val, b);
+        vdSwitch.append(b);
+      }
+      vdRow.append(vdLbl, vdSwitch);
+
+      voiceGroup.append(tierRow, vdRow, protagRow, actModeRow, actScopeRow);
       pane.append(voiceGroup);
 
       // Collapsible Fish API Key Card (auto-opens only when unconfigured)
@@ -15054,9 +15253,10 @@
 
       const refreshVoiceKeyAndTier = async () => {
         try {
-          const [st, cfg] = await Promise.all([
+          const [st, cfg, agyC] = await Promise.all([
             VoiceClient.getFishKeyStatus().catch(() => null),
-            loadVoiceConfig().catch(() => null)
+            loadVoiceConfig().catch(() => null),
+            (agyConfigCache ? Promise.resolve(agyConfigCache) : api('agy-config').then(d => { agyConfigCache = d; return d; }).catch(() => null))
           ]);
           if (st && st.configured) {
             keyBadge.textContent = '已配置';
@@ -15070,6 +15270,7 @@
           const curTier = cfg?.__settings__?.voice_tier || 'free';
           markTierActive(curTier);
           markRoutingUI(cfg);
+          markVdUI(agyC || agyConfigCache);
         } catch (_) {
           keyBadge.textContent = '待检测';
         }
@@ -16656,6 +16857,11 @@
     if (isGalgameMobileActive() && revealed > 0 && msgs.length > 0) {
       revealed = packGalgameRevealed(msgs, revealed);
     }
+    const prevVdPolishedCount = prev
+      ? prev.messages.filter(m => m && m.voice_director_polished).length
+      : 0;
+    const nextVdPolishedCount = msgs.filter(m => m && m.voice_director_polished).length;
+    const voiceScriptHotPatched = Boolean(prev && nextVdPolishedCount > prevVdPolishedCount);
     streamPreview = {
       request_id: pv.request_id,
       stage: pv.stage || 'streaming',
@@ -16664,6 +16870,7 @@
       revealed: Math.min(msgs.length, revealed),
       stage1_ready: pv.stage1_ready !== false,
       stage1_guard_error: typeof pv.stage1_guard_error === 'string' ? pv.stage1_guard_error : '',
+      voice_director_pending: Boolean(pv.voice_director_pending),
       action: snapshot?.task?.action || prev?.action || '',
       selection: snapshot?.task?.selection || prev?.selection || null,
       operation: snapshot?.task?.operation || prev?.operation || null
@@ -16675,6 +16882,9 @@
       } else if (['settling', 'settling_retry'].includes(streamPreview.stage) && msgs.length > 0 && streamPreview.stage1_ready !== false) {
         if (previewRevealedChanged) render();
         armStagedReveal(streamPreview);
+        if (voiceScriptHotPatched && stagedRevealReqId === pv.request_id && streamPreview.messages.length > streamPreview.revealed) {
+          schedulePrefetchWindow(streamPreview.messages, 'preview:' + pv.request_id, streamPreview.revealed);
+        }
       } else {
         if (previewRevealedChanged) render();
         controls();
@@ -18909,6 +19119,34 @@
         : '副模型 API 配置已保存并触发热重载';
       const saved = await saveAgyConfigPatch({ settlement: payload }, okMsg);
       if (saved && $('agySettleApiKey')) $('agySettleApiKey').value = '';
+    };
+  }
+  if ($('agyVdProvider')) {
+    $('agyVdProvider').onchange = () => {
+      const prov = $('agyVdProvider').value || 'follow_settlement';
+      if ($('agyVdAgyFields')) $('agyVdAgyFields').hidden = prov !== 'antigravity';
+      if ($('agyVdApiFields')) $('agyVdApiFields').hidden = prov !== 'custom_api';
+      controls();
+    };
+  }
+  if ($('agySaveVdBtn')) {
+    $('agySaveVdBtn').onclick = async () => {
+      const provider = $('agyVdProvider')?.value || 'follow_settlement';
+      const payload = { provider };
+      if (provider === 'antigravity') {
+        payload.agy_model_id = ($('agyVdAgyModel')?.value || 'gemini-4-carbon-low').trim();
+      } else if (provider === 'custom_api') {
+        payload.protocol = $('agyVdProtocol')?.value || 'openai';
+        payload.base_url = ($('agyVdBaseUrl')?.value || '').trim();
+        payload.model_id = ($('agyVdModelId')?.value || '').trim();
+        const apiKey = ($('agyVdApiKey')?.value || '').trim();
+        if (apiKey) payload.api_key = apiKey;
+      }
+      const okMsg = provider === 'antigravity'
+        ? '语音导演通道已保存为 Antigravity (' + payload.agy_model_id + ')'
+        : (provider === 'custom_api' ? '语音导演独立 API 通道已保存并热重载' : '语音导演通道已设为复用外部副模型 API（0 反重力消耗）');
+      const saved = await saveAgyConfigPatch({ voice_director: payload }, okMsg);
+      if (saved && $('agyVdApiKey')) $('agyVdApiKey').value = '';
     };
   }
   if ($('agyTestSettleBtn')) {

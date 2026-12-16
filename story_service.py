@@ -19,6 +19,7 @@ import save_store
 import interaction_runtime as ir
 import story_compiler as sc
 import story_progression as sp
+import voice_director as vd
 
 STORY_PROTOCOL = 3
 LEASE_SECONDS = 120
@@ -203,7 +204,7 @@ class StoryService:
             return {'expressive_boost': 0.04}
         return {}
 
-    def _trigger_tts_prewarm(self, messages, *, dedup_prefix='', stage='streaming'):
+    def _trigger_tts_prewarm(self, messages, *, dedup_prefix='', stage='streaming', voice_director_pending=False):
         fn = self._tts_prewarmer
         if not callable(fn) or not messages:
             return
@@ -221,7 +222,7 @@ class StoryService:
         has_paid_role_model = any(
             isinstance(voice_cfg.get(rname), dict)
             and not str(voice_cfg[rname].get('voice') or '').strip().startswith('edge:')
-            and str(voice_cfg[rname].get('tts_model') or 's2.1-pro-free').strip() not in ('', 's2.1-pro-free')
+            and str(voice_cfg[rname].get('tts_model') or 's3-pro-free').strip() not in ('', 's2.1-pro-free', 's3-pro-free')
             for rname in ('沈知韫', '苏婉青', '徐念薇', '旁白', '动作', '徐志北')
         )
         is_paid_tier = (voice_tier not in ('', 'free')) or has_paid_role_model
@@ -268,7 +269,10 @@ class StoryService:
                 continue
             kind = m.get('kind')
             speaker = m.get('speaker', '')
-            voice_script = (m.get('voice_script') or '').strip()
+            vmap = m.get('voice_scripts') if isinstance(m.get('voice_scripts'), dict) else {}
+            tiered_vs = str(vmap.get(voice_tier) or '').strip() if voice_tier in vd.VALID_TIERS else ''
+            voice_script = tiered_vs or (m.get('voice_script') or '').strip()
+            polished = bool(m.get('voice_director_polished')) and bool(voice_script)
             text = (voice_script or m.get('text') or '').strip()
             if not text:
                 continue
@@ -278,6 +282,9 @@ class StoryService:
                 voice_who = '旁白'
             elif kind == 'dialogue':
                 if speaker in ('沈知韫', '苏婉青', '徐念薇'):
+                    # 当 Stage 1.5 并行语音导演正在精修本幕对白时，暂缓预热未精修女主台词，避免抢先消耗 Fish 额度
+                    if voice_director_pending and not polished:
+                        continue
                     voice_who = speaker
                 elif speaker == '徐志北' and protag_usable:
                     voice_who = '徐志北'
@@ -316,7 +323,9 @@ class StoryService:
             item = {'speaker': voice_who, 'text': text}
             if voice_script:
                 item['voice_script'] = voice_script
-            if ctx_hint:
+            if polished:
+                item['skip_auto_cue'] = True
+            if ctx_hint and not polished:
                 item['context_hint'] = ctx_hint
             if prosody:
                 item.update(prosody)
@@ -536,11 +545,14 @@ class StoryService:
         s = cfg.get('session') or {}
         st = cfg.get('settlement') or {}
         fu = cfg.get('fusion') or {}
+        vd_cfg = cfg.get('voice_director') or {}
         rule_files = [name for name, _body in agy_w.collect_project_rule_files()]
         api_key = str(st.get('api_key') or '').strip()
+        vd_api_key = str(vd_cfg.get('api_key') or '').strip()
         fu_target = str(fu.get('target') or 'secondary').strip().lower()
         if fu_target not in ('secondary', 'primary'):
             fu_target = 'secondary'
+        vd_channel = agy_w.resolve_voice_director_channel(cfg)
         return {
             'config_exists': cfg_path.is_file(),
             'primary': {
@@ -571,13 +583,30 @@ class StoryService:
                 'target': fu_target,
                 'timeout_seconds': int(fu.get('timeout_seconds') or 90),
             },
+            'voice_director': {
+                'mode': vd.normalize_mode(vd_cfg.get('mode'), default='off'),
+                'provider': vd.normalize_provider(vd_cfg.get('provider'), default='follow_settlement'),
+                'agy_model_id': str(vd_cfg.get('agy_model_id') or 'gemini-4-carbon-low'),
+                'protocol': str(vd_cfg.get('protocol') or 'openai').strip().lower(),
+                'base_url': str(vd_cfg.get('base_url') or ''),
+                'model_id': str(vd_cfg.get('model_id') or ''),
+                'timeout_seconds': int(vd_cfg.get('timeout_seconds') or 12),
+                'max_tokens': int(vd_cfg.get('max_tokens') or 1400),
+                'temperature': vd_cfg.get('temperature', 0.45),
+                'api_key_configured': bool(vd_api_key),
+                'api_key_masked': self._mask_secret(vd_api_key),
+                'channel_ready': bool(vd_channel.get('ready')),
+                'channel_kind': str(vd_channel.get('kind') or 'none'),
+                'channel_model_id': str(vd_channel.get('model_id') or ''),
+                'channel_reason': str(vd_channel.get('reason') or ''),
+            },
         }
 
     def update_agy_config(self, body):
         import agy_story_worker as agy_w
         if not isinstance(body, dict):
             raise rr.RoundError('Antigravity 配置载荷必须为 JSON 对象')
-        allowed_top = {'primary', 'session', 'settlement', 'fusion'}
+        allowed_top = {'primary', 'session', 'settlement', 'fusion', 'voice_director'}
         if set(body) - allowed_top:
             raise rr.RoundError('Antigravity 配置包含未知字段')
         cfg_path = self._agy_config_path()
@@ -664,9 +693,187 @@ class StoryService:
                     if type(ts) is not int or not 15 <= ts <= 180:
                         raise rr.RoundError('融合超时时间须为 15～180 秒的整数')
                     cfg['fusion']['timeout_seconds'] = ts
+            if isinstance(body.get('voice_director'), dict):
+                vdin = body['voice_director']
+                cfg.setdefault('voice_director', agy_w.default_config()['voice_director'])
+                if 'mode' in vdin:
+                    vm = str(vdin['mode'] or '').strip().lower()
+                    if vm not in vd.VALID_MODES:
+                        raise rr.RoundError('语音导演开关须为 off / smart / always')
+                    cfg['voice_director']['mode'] = vm
+                if 'provider' in vdin:
+                    vp = str(vdin['provider'] or '').strip().lower()
+                    if vp not in vd.VALID_PROVIDERS:
+                        raise rr.RoundError('语音导演通道须为 follow_settlement / custom_api / antigravity')
+                    cfg['voice_director']['provider'] = vp
+                if 'agy_model_id' in vdin:
+                    va = str(vdin['agy_model_id'] or '').strip()
+                    if not va or len(va) > 128:
+                        raise rr.RoundError('语音导演 Antigravity 模型标识无效')
+                    cfg['voice_director']['agy_model_id'] = va
+                if 'protocol' in vdin:
+                    vproto = str(vdin['protocol'] or '').strip().lower()
+                    if vproto not in ('openai', 'gemini', 'anthropic'):
+                        raise rr.RoundError('语音导演独立 API 协议须为 openai / gemini / anthropic')
+                    cfg['voice_director']['protocol'] = vproto
+                if 'base_url' in vdin:
+                    vbu = str(vdin['base_url'] or '').strip()
+                    if len(vbu) > 512 or (vbu and not re.match(r'^https?://', vbu, re.I)):
+                        raise rr.RoundError('语音导演 API Base URL 须以 http:// 或 https:// 开头')
+                    cfg['voice_director']['base_url'] = vbu
+                if 'model_id' in vdin:
+                    vmid = str(vdin['model_id'] or '').strip()
+                    if len(vmid) > 256:
+                        raise rr.RoundError('语音导演模型名称过长')
+                    cfg['voice_director']['model_id'] = vmid
+                if 'timeout_seconds' in vdin:
+                    vts = vdin['timeout_seconds']
+                    if type(vts) is not int or not 5 <= vts <= 60:
+                        raise rr.RoundError('语音导演超时时间须为 5～60 秒的整数')
+                    cfg['voice_director']['timeout_seconds'] = vts
+                if vdin.get('clear_api_key') is True:
+                    cfg['voice_director']['api_key'] = ''
+                elif 'api_key' in vdin:
+                    vak = str(vdin['api_key'] or '').strip()
+                    if vak:
+                        if len(vak) > 512:
+                            raise rr.RoundError('语音导演 API Key 过长')
+                        cfg['voice_director']['api_key'] = vak
             agy_w.save_config(cfg_path, cfg)
         self.hub.publish('bridge_control', {'action': 'reload_agy_config'}, wake_worker=True)
         return self.agy_config_view()
+
+    def retake_voice_director_line(self, body):
+        """On-demand single-line Voice Director polish for a specific tier (works on preview or persisted history)."""
+        import agy_story_worker as agy_w
+        if not isinstance(body, dict):
+            raise rr.RoundError('单句精修请求体无效')
+        msg_idx = body.get('message_index')
+        if type(msg_idx) is not int or msg_idx < 0:
+            raise rr.RoundError('message_index 须为非负整数')
+        seg_id = str(body.get('segment_id') or '').strip()
+        req_id = str(body.get('request_id') or '').strip()
+        voice_prof = vd.read_active_voice_profile(self.root)
+        tier = vd.normalize_tier(body.get('tier') or voice_prof['tier'], default=voice_prof['tier'])
+        tts_model = str(body.get('tts_model') or '').strip()
+        if not tts_model:
+            if tier == 'drama':
+                tts_model = 'drama-3'
+            elif tier == 'pro':
+                tts_model = 's3-pro' if voice_prof.get('is_xml_native', True) else 's2.1-pro'
+            else:
+                tts_model = 's3-pro-free' if voice_prof.get('is_xml_native', True) else 's2.1-pro-free'
+
+        cfg = agy_w.load_config(self._agy_config_path())
+        channel = agy_w.resolve_voice_director_channel(cfg)
+        if not channel.get('ready'):
+            raise rr.RoundError(str(channel.get('reason') or '请先在「AI 连接」配置外部副模型 API 或语音导演通道'))
+
+        target_msgs = None
+        source_kind = ''
+        disk_record_path = None
+        if req_id:
+            with self._stream_lock:
+                pv = self._stream_preview.get(req_id)
+                if isinstance(pv, dict) and isinstance(pv.get('messages'), list):
+                    target_msgs = copy.deepcopy(pv['messages'])
+                    source_kind = 'preview'
+        if target_msgs is None and seg_id:
+            with self.store._locked():
+                # 优先查 .round-runtime/interaction/*.json（与 recent_rows_page 读取优先级保持一致）
+                for p in reversed(ir.records(self.store)):
+                    try:
+                        row = rr.load_request(p.read_text(encoding='utf-8'))
+                    except Exception:
+                        continue
+                    if isinstance(row, dict) and str(row.get('id') or '') == seg_id and isinstance(row.get('messages'), list):
+                        target_msgs = copy.deepcopy(row['messages'])
+                        source_kind = 'segment'
+                        disk_record_path = p
+                        break
+                if target_msgs is None:
+                    _, _, recent = save_store.load_bundle(self.root)
+                    segs = recent.get('segments') if isinstance(recent, dict) else []
+                    for seg in segs or []:
+                        if isinstance(seg, dict) and str(seg.get('id') or '') == seg_id and isinstance(seg.get('messages'), list):
+                            target_msgs = copy.deepcopy(seg['messages'])
+                            source_kind = 'segment'
+                            break
+        if target_msgs is None or msg_idx >= len(target_msgs):
+            raise rr.RoundError('未找到目标台词节点')
+        target_msg = target_msgs[msg_idx]
+        if target_msg.get('kind') != 'dialogue' or target_msg.get('speaker') not in vd.VOICED_HEROINES:
+            raise rr.RoundError('仅支持对三大女主对白执行导演精修')
+
+        intimate_level = int(body.get('intimate_level') or 0)
+        res = agy_w.run_voice_director_pass(
+            cfg,
+            target_msgs,
+            tier=tier,
+            tts_model=tts_model,
+            intimate_level=intimate_level,
+            target_indices=[msg_idx],
+            agy_bin=agy_w.resolve_agy_bin(str((cfg.get('primary') or {}).get('agy_bin') or 'agy')),
+            force=True,
+        )
+        if not res.get('ok') or msg_idx not in (res.get('accepted') or {}):
+            raise rr.RoundError(f'导演精修未通过校验：{res.get("reason") or res.get("status")}')
+        polished_script = res['accepted'][msg_idx]
+
+        # Persist back into preview OR both .round-runtime/interaction/*.json and 存档/近期演播.json
+        if source_kind == 'preview' and req_id:
+            with self._stream_lock:
+                pv = self._stream_preview.get(req_id)
+                if isinstance(pv, dict) and isinstance(pv.get('messages'), list) and msg_idx < len(pv['messages']):
+                    pm = pv['messages'][msg_idx]
+                    pm['voice_script'] = polished_script
+                    vmap = dict(pm.get('voice_scripts') or {}) if isinstance(pm.get('voice_scripts'), dict) else {}
+                    vmap[tier] = polished_script
+                    pm['voice_scripts'] = vmap
+                    pm['voice_director_polished'] = True
+        elif source_kind == 'segment' and seg_id:
+            with self.store._locked():
+                if disk_record_path is not None and disk_record_path.is_file():
+                    try:
+                        drow = rr.load_request(disk_record_path.read_text(encoding='utf-8'))
+                        dmsgs = drow.get('messages') if isinstance(drow, dict) else None
+                        if isinstance(dmsgs, list) and msg_idx < len(dmsgs):
+                            dm = dmsgs[msg_idx]
+                            dm['voice_script'] = polished_script
+                            vmap = dict(dm.get('voice_scripts') or {}) if isinstance(dm.get('voice_scripts'), dict) else {}
+                            vmap[tier] = polished_script
+                            dm['voice_scripts'] = vmap
+                            dm['voice_director_polished'] = True
+                            rr._atomic(disk_record_path, rr._json(drow))
+                    except Exception:
+                        pass
+                _, _, recent = save_store.load_bundle(self.root)
+                segs = recent.get('segments') if isinstance(recent, dict) else []
+                changed = False
+                for seg in segs or []:
+                    if isinstance(seg, dict) and str(seg.get('id') or '') == seg_id:
+                        smsgs = seg.get('messages')
+                        if isinstance(smsgs, list) and msg_idx < len(smsgs):
+                            sm = smsgs[msg_idx]
+                            sm['voice_script'] = polished_script
+                            vmap = dict(sm.get('voice_scripts') or {}) if isinstance(sm.get('voice_scripts'), dict) else {}
+                            vmap[tier] = polished_script
+                            sm['voice_scripts'] = vmap
+                            sm['voice_director_polished'] = True
+                            changed = True
+                        break
+                if changed:
+                    rr._atomic(self.root / '存档' / '近期演播.json', rr._json(recent))
+
+        return {
+            'ok': True,
+            'tier': tier,
+            'tts_model': tts_model,
+            'voice_script': polished_script,
+            'polished': True,
+            'duration_ms': int(res.get('duration_ms') or 0),
+            'stats': res.get('stats') or {},
+        }
 
     def test_agy_settlement(self, body):
         import agy_story_worker as agy_w
@@ -2397,10 +2604,16 @@ class StoryService:
     def stream_chunk(self, key, body):
         """Accept transient in-memory streaming preview nodes; never persists to RoundStore."""
         self.start()
-        rr._keys(body, {'lease', 'stage', 'messages', 'revision', 'stage1_checkpoint'}, '流式预览', {'lease', 'stage'})
+        rr._keys(
+            body,
+            {'lease', 'stage', 'messages', 'revision', 'stage1_checkpoint', 'voice_director_pending'},
+            '流式预览',
+            {'lease', 'stage'},
+        )
         stage = body['stage']
         if stage not in ('thinking', 'streaming', 'settling', 'settling_retry'):
             raise rr.RoundError('流式阶段无效')
+        voice_director_pending = bool(body.get('voice_director_pending', False))
         revision = body.get('revision', 0)
         if type(revision) is not int or revision < 0:
             raise rr.RoundError('流式版本号无效')
@@ -2449,7 +2662,22 @@ class StoryService:
                     continue
             elif kind in ('action', 'thought') and speaker not in (allowed_cast | {'徐志北'}):
                 continue
-            clean_msgs.append({'kind': kind, 'speaker': speaker, 'text': text})
+            item_clean = {'kind': kind, 'speaker': speaker, 'text': text}
+            raw_vs = m.get('voice_script')
+            if isinstance(raw_vs, str) and raw_vs.strip() and len(raw_vs.strip()) <= 5000:
+                item_clean['voice_script'] = raw_vs.strip()
+            raw_vmap = m.get('voice_scripts')
+            if isinstance(raw_vmap, dict):
+                safe_vmap = {
+                    vk: vv.strip()
+                    for vk, vv in raw_vmap.items()
+                    if vk in vd.VALID_TIERS and isinstance(vv, str) and vv.strip() and len(vv.strip()) <= 5000
+                }
+                if safe_vmap:
+                    item_clean['voice_scripts'] = safe_vmap
+            if m.get('voice_director_polished') is True and ('voice_script' in item_clean or 'voice_scripts' in item_clean):
+                item_clean['voice_director_polished'] = True
+            clean_msgs.append(item_clean)
         stage1_ready = False
         stage1_guard_error = ''
         if stage in ('settling', 'settling_retry') and clean_msgs:
@@ -2471,7 +2699,8 @@ class StoryService:
                 stage1_guard_error = str(exc)
         preview = {'request_id': key, 'stage': stage, 'messages': clean_msgs,
                    'revision': revision, 'updated_at': time.time(),
-                   'stage1_ready': stage1_ready}
+                   'stage1_ready': stage1_ready,
+                   'voice_director_pending': voice_director_pending}
         if stage1_guard_error:
             preview['stage1_guard_error'] = stage1_guard_error
         with self._stream_lock:
@@ -2482,7 +2711,12 @@ class StoryService:
         self.hub.publish('story_stream', preview)
         if clean_msgs and stage in ('streaming', 'settling'):
             if stage == 'streaming' or stage1_ready:
-                self._trigger_tts_prewarm(clean_msgs[:5], dedup_prefix=key, stage=stage)
+                self._trigger_tts_prewarm(
+                    clean_msgs[:5],
+                    dedup_prefix=key,
+                    stage=stage,
+                    voice_director_pending=voice_director_pending,
+                )
         return {
             'ok': True,
             'count': len(clean_msgs),
@@ -2508,8 +2742,11 @@ class StoryService:
     def result(self, key, body):
         self.start()
         timing_update = body.get('timing', {})
-        int_timing = {'generation_ms', 'settlement_ms', 'preflight_ms', 'generation_passes', 'settlement_passes'}
-        str_timing = {'settlement_model_id'}
+        int_timing = {
+            'generation_ms', 'settlement_ms', 'preflight_ms',
+            'generation_passes', 'settlement_passes', 'voice_director_ms',
+        }
+        str_timing = {'settlement_model_id', 'voice_director_tier', 'voice_director_status'}
         allowed_timing = int_timing | str_timing
         if (not isinstance(timing_update, dict) or set(timing_update) - allowed_timing
                 or any(type(timing_update.get(k)) is not int or not 0 <= timing_update[k] <= 3600000
@@ -3344,6 +3581,10 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/agy-config/test-settlement')
     def agy_config_test():
         return jsonify(service.test_agy_settlement(body() if request.get_data() else {}))
+
+    @app.post('/api/story/voice-director/retake')
+    def voice_director_retake():
+        return jsonify(service.retake_voice_director_line(body()))
 
     @app.post('/api/story/worker/control')
     def worker_control():

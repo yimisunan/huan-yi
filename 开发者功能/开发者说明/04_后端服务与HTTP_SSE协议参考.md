@@ -67,7 +67,7 @@
   - 仅在任务为 `live_interaction` 且处于 `generating`、持有合法租约时接受 `POST /api/story/worker/<key>/stream`（可选附带 `stage1_checkpoint`）。
   - 要求单调 `revision >= 0`（旧帧忽略）、`stage ∈ {'thinking', 'streaming', 'settling', 'settling_retry'}`，并按 `context['cast']` 过滤非法说话人与超长句（≤4000 字传输防呆）。
   - **零延迟前置护栏门禁与提前保底**：当 `stage ∈ {'settling', 'settling_retry'}` 时，若携带 `stage1_checkpoint` 立即调用 `ir.save_stage1_checkpoint()` 原子落盘并置位 `has_stage1_checkpoint = True`（防止 Stage 2 途中崩溃或断网丢稿，且 `submit_result()` 收到无断点的裸错误上报时自动经 `ir.load_stage1_checkpoint()` 校验并保留已有早期断点）；同时对清洗后的 `clean_msgs` 执行 `< 2ms` 一级 `guardrail_check()`，将 `stage1_ready`（布尔）与 `stage1_guard_error` 写入预览帧、SSE `story_stream` 及接口返回，未过检时阻止前端「先幕后结」揭幕与 `settling` 语音预热。
-  - 流式到达触发 `_trigger_tts_prewarm(..., stage=stage)`：默认免费档 `voice_tier: "free"` 保持 100% 原样（`streaming` 与过检 `settling` 预热前 3 句），切换付费档时自动启用保护门禁（客户端静音跳过、跳过 `streaming` 待过检 `settling` 再预热且限前 2 句），并同构附带 `context_hint`（相邻同角色动作兜底）、`voice_script`（若存在）与校验 `intimate.present_actors` 后的韵律参数，同时通过跨阶段行级去重键 `line:{dedup_prefix}:...` 防止 `settling` 已预热台词在 `committed` 落盘后二次外呼。
+  - 流式到达触发 `_trigger_tts_prewarm(..., stage=stage, voice_director_pending=...)`：默认免费档 `voice_tier: "free"`（`s3-pro-free` / `s2.1-pro-free`）保持 100% 原样（`streaming` 与过检 `settling` 预热前 3 句），切换付费档时自动启用保护门禁（客户端静音跳过、跳过 `streaming` 待过检 `settling` 再预热且限前 2 句），当 Stage 1.5 并行语音导演运行中（`voice_director_pending=True`）暂缓未精修女主台词预热以防重复计费，待精修热补丁到达后自动带 `skip_auto_cue=True` 预热精修剧本；并同构附带 `context_hint`（未精修句的相邻同角色动作兜底）、分档 `voice_scripts[tier]` / `voice_script` 与校验 `intimate.present_actors` 后的韵律参数，同时通过跨阶段行级去重键 `line:{dedup_prefix}:...` 防止 `settling` 已预热台词在 `committed` 落盘后二次外呼。
   - 预览帧数据仅存 `self._stream_preview` 内存字典，**绝不写入 `tasks.json` 或 `RoundStore`**；在 `new_game`、`claim`、租约超时、失败、取消或 `_finish()` 结束时立即 `_clear_preview()`。
 - **后台结算原地重试协议（[`result()`](../../story_service.py)）**：
   - 双阶段第 1、2 次提交携带 `allow_settlement_retry: true` 与 `dual_stage_version: 1`；服务端先经 `_sanitize_settlement_mechanical_noise()` 清洗无歧义机械噪声，再试运行 `ir.assemble()` 与 `ir.validate()`。
@@ -146,9 +146,10 @@
 | 26 | `GET` | `/api/story/bridge-info` | 同源 | — | 读取或懒生成 `.round-runtime/story/bridge-key.json` 返回 `{token}`（Worker 侧缓存复用） |
 | 27 | `GET` | `/api/story/diagnostics` | 同源 | `?request_id=<id>&limit=<1..20>` | 读取 `日志/story_diagnostics.jsonl` 返回近期异常记录与可直接粘贴的 Markdown 诊断文本 `copy_text`（同步持久化至自动滚动的 `日志/story_diagnostics.log`） |
 | 28 | `POST` | `/api/story/bridge/control` | Client | `{action, ...}` | 下发 Worker/桥接控制指令并 `wake_worker=True`（含无参 `refresh_quota` 触发 Antigravity Worker 手动刷新官方额度） |
-| 28a | `GET` | `/api/story/agy-config` | 同源 | — | 读取 `agy_worker_config.json` 脱敏视图（含 `primary` / `session` / `settlement` / `fusion` 与实时 `.agent/rules/*.md` 列表，绝不回传明文 `api_key`） |
-| 28b | `POST` | `/api/story/agy-config` | Client | `{primary?, session?, settlement?, fusion?}` | 校验并原子保存 `agy_worker_config.json`（含 `fusion.target`: `secondary\|primary` 与 `fusion.timeout_seconds`），唤醒运行中的 `agy_story_worker.py` 实时热重载 |
+| 28a | `GET` | `/api/story/agy-config` | 同源 | — | 读取 `agy_worker_config.json` 脱敏视图（含 `primary` / `session` / `settlement` / `fusion` / `voice_director`［含通道就绪态与默认 `mode: "off"`］及实时 `.agent/rules/*.md` 列表，绝不回传明文 `api_key`） |
+| 28b | `POST` | `/api/story/agy-config` | Client | `{primary?, session?, settlement?, fusion?, voice_director?}` | 校验并原子保存 `agy_worker_config.json`（含 `fusion.target` 与 `voice_director` 开关/通道参数），唤醒运行中的 `agy_story_worker.py` 实时热重载 |
 | 28c | `POST` | `/api/story/agy-config/test-settlement` | Client | `{protocol?, base_url?, model_id?, api_key?}` | 使用已保存或表单临时参数执行副模型 JSON 连通自检，返回 `{ok, latency_ms, model_id, error?}` |
+| 28d | `POST` | `/api/story/voice-director/retake` | Client | `{segment_id?, request_id?, message_index, tier?, tts_model?, intimate_level?}` | 对预览或已提交历史中的单句女主对白按需调用 Stage 1.5 语音导演精修，经原文零篡改与 UTF-8 字节硬锁校验后原子回写 `.round-runtime/interaction/*.json`、`存档/近期演播.json` 或 `_stream_preview` 并返回 `{ok, tier, voice_script, polished, duration_ms, stats}` |
 | 29 | `POST` | `/api/story/worker/control` | Bridge | `{runtime, ack_id?, ack_error?}` | Worker 上报运行态与确认指令结果（含可选 `runtime.quota`，经 `_sanitize_quota()` 严格白名单清洗、范围钳制后落盘并通过 `_bridge_view()` / SSE `bridge_state` 透传给前端） |
 | 30 | `GET` | `/api/story/worker/wait` | Bridge | `?since=<int>&timeout=<float>` | Long-Polling 等待剧情任务、控制指令或旁路 AI 任务（返回 `has_task` / `has_control` / `has_aux`），同步刷新内存保活时间 |
 | 31 | `POST` | `/api/story/worker/claim` | Bridge | `{model?}` | 领取队首 `queued` 剧情任务，签发 120s `lease` 并附带仅哈希 Zone 0 偏好的 `prefs_epoch` |
@@ -156,7 +157,7 @@
 | 32a | `POST` | `/api/story/worker/aux/claim` | Bridge | `{}` | Antigravity Worker 领取队首待执行的轻量旁路 AI 任务（`item_fusion` / `shop_custom` / `shop_wardrobe`，按 `kind` 隔离运行锁），返回 `{aux_task}` 或 `{aux_task: null}` |
 | 32b | `POST` | `/api/story/worker/aux/<aux_id>/result` | Bridge | `{text?, model_id?, protocol?, target?, duration_ms?, error?}` | Antigravity Worker 回传旁路 AI 任务结果或错误信息，即时唤醒等待中的前端同步接口 |
 | 33 | `POST` | `/api/story/worker/<key>/material` | Bridge | `{lease, chat_id, participant_id, synced_zone1_flags?, injected_refs?, injected_guides?, injected_memory_fps?, prev_state_hashes?, ...}` | 颁发 v1 / v2 冻结资料（含 `protagonist_style` 与动态 `max_player_dialogue`: `10/5/0`）、`settlement_spec` 与待提交 `session_meta`（含 `char_stage`/`unlocked_secrets`） |
-| 34 | `POST` | `/api/story/worker/<key>/stream` | Bridge | `{lease, stage, messages?, revision?}` | 上报瞬时流式预览节点（含合法 `[T:]` 心声）、广播 SSE `story_stream` 并触发分档语音预热 |
+| 34 | `POST` | `/api/story/worker/<key>/stream` | Bridge | `{lease, stage, messages?, revision?, stage1_checkpoint?, voice_director_pending?}` | 上报瞬时流式预览节点（含合法 `[T:]` 心声与可选 `voice_script`/`voice_scripts`/`voice_director_polished` 热补丁）、广播 SSE `story_stream` 并触发分档语音预热 |
 | 35 | `POST` | `/api/story/worker/<key>/heartbeat` | Bridge | `{lease}` | 续期 `lease_until = now + 120` |
 | 36 | `POST` | `/api/story/worker/<key>/preflight` | Bridge | `{lease, text, conversation_audit}` | v1 / 旧回合提交前读审计预检 |
 | 37 | `POST` | `/api/story/worker/<key>/result` | Bridge | `{lease, text?, error?, conversation_audit?, timing?, allow_settlement_retry?}` | 提交最终结果或报错；经机械预清洗、审计、硬校验与两级偏离检测后按 `drift_review_mode` 分流（正常落盘 / `awaiting_review` / `auto_regen` / `soft_only`），失败与重试均自动写入异常诊断日志 |

@@ -1,0 +1,543 @@
+"""Stage 1.5 Voice Director: tier-aware Fish Audio prosody polishing, prompt builder, and deterministic guardrails.
+
+Keeps spoken display text (`message.text`) 100% untouched while generating and validating
+tier-specific `voice_script` overrides for heroine `[D:]` lines.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import re
+from pathlib import Path
+
+VOICED_HEROINES = ('沈知韫', '苏婉青', '徐念薇')
+VALID_MODES = ('off', 'smart', 'always')
+VALID_PROVIDERS = ('follow_settlement', 'custom_api', 'antigravity')
+VALID_TIERS = ('free', 'pro', 'drama')
+SCOPED_XML_MODELS = frozenset({'drama-3', 's3-pro', 's3-pro-free'})
+VALID_XML_TAG_NAMES = frozenset({
+    'whisper', 'soft', 'emphasis', 'stress', 'slow', 'fast', 'forceful',
+})
+
+HEROINE_VOICE_SPINES = {
+    '沈知韫': '40岁高冷掌权生母：声线低稳有压迫感，克制冷嘲或微倦带钩；失守时也先咬牙强压发哑，忌甜腻撒娇腔。',
+    '苏婉青': '24岁风情端庄大嫂：日常温软灵动带一点小打趣与气音；紧张心虚时语速略慌发虚，亲密时水汽软媚讨饶。',
+    '徐念薇': '23岁清冷孤傲二姐：咬字清脆略带冷刺与别扭嘴硬，关心人时压低放软；失守时死咬牙关冷颤破音，忌娇媚叠词。',
+}
+
+_BRACKET_TAG_RE = re.compile(r'\[([^\]\r\n]{1,180})\]')
+_LEADING_BRACKET_RE = re.compile(r'^\s*\[([^\]\r\n]{1,180})\]')
+_ANY_XML_TAG_RE = re.compile(r'<(/?)([a-zA-Z][a-zA-Z0-9_-]{0,30})(?:\s+[^>\r\n]{1,120})?>')
+_PHONEME_SPAN_RE = re.compile(r'<\|phoneme_start\|>[^<]{1,40}<\|phoneme_end\|>')
+_PHONEME_TOKEN_RE = re.compile(r'<\|[^|]{1,40}\|>')
+_SUBTEXT_SURFACE_RE = re.compile(r'[｛{]([^｜|}\r\n]+)[｜|][^｝}\r\n]+[｝}]')
+_SPOKEN_CORE_RE = re.compile(r'[\u4e00-\u9fffA-Za-z0-9]+')
+_FENCE_RE = re.compile(r'```(?:json)?\s*([\s\S]*?)```', re.IGNORECASE)
+_VOICE_CFG_CACHE: dict[str, tuple[tuple[int, int], dict]] = {}
+
+
+def normalize_mode(value: object, default: str = 'off') -> str:
+    s = str(value or '').strip().lower()
+    return s if s in VALID_MODES else default
+
+
+def normalize_provider(value: object, default: str = 'follow_settlement') -> str:
+    s = str(value or '').strip().lower()
+    return s if s in VALID_PROVIDERS else default
+
+
+def normalize_tier(value: object, default: str = 'free') -> str:
+    s = str(value or '').strip().lower()
+    return s if s in VALID_TIERS else default
+
+
+def read_active_voice_profile(root: str | Path) -> dict:
+    """Read active voice_tier and heroine tts_model from voice_config.json with mtime caching."""
+    cfg_path = Path(root) / 'voice_config.json'
+    key = str(cfg_path.resolve())
+    try:
+        st = cfg_path.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {
+            'tier': 'free',
+            'heroine_model': 's3-pro-free',
+            'is_xml_native': True,
+        }
+    cached = _VOICE_CFG_CACHE.get(key)
+    if cached and cached[0] == sig:
+        return dict(cached[1])
+    try:
+        raw = json.loads(cfg_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    settings = raw.get('__settings__') if isinstance(raw.get('__settings__'), dict) else {}
+    tier = str(settings.get('voice_tier') or '').strip().lower()
+    heroine_models = []
+    for name in VOICED_HEROINES:
+        hcfg = raw.get(name) if isinstance(raw.get(name), dict) else {}
+        hm = str(hcfg.get('tts_model') or '').strip()
+        if hm:
+            heroine_models.append(hm)
+    heroine_model = heroine_models[0] if heroine_models else str(settings.get('fish_tts_model') or 's3-pro-free').strip()
+    if tier not in VALID_TIERS:
+        if heroine_model == 'drama-3':
+            tier = 'drama'
+        elif heroine_model in ('s3-pro', 's2.1-pro'):
+            tier = 'pro'
+        else:
+            tier = 'free'
+    prof = {
+        'tier': tier,
+        'heroine_model': heroine_model or 's3-pro-free',
+        'is_xml_native': heroine_model in SCOPED_XML_MODELS,
+    }
+    _VOICE_CFG_CACHE[key] = (sig, prof)
+    return dict(prof)
+
+
+def extract_recent_repeated_tags(
+    history: list[dict] | tuple[dict, ...] | None,
+    *,
+    max_turns: int = 3,
+    min_repeats: int = 2,
+    limit: int = 3,
+) -> list[str]:
+    """Detect over-repeated leading `[...]` tags across recent heroine dialogue lines."""
+    if not isinstance(history, (list, tuple)) or not history:
+        return []
+    counts: dict[str, int] = {}
+    display: dict[str, str] = {}
+    for turn in list(history)[-max_turns:]:
+        if not isinstance(turn, dict):
+            continue
+        msgs = turn.get('messages')
+        if not isinstance(msgs, list):
+            continue
+        for m in msgs:
+            if not isinstance(m, dict):
+                continue
+            if m.get('kind') != 'dialogue' or m.get('speaker') not in VOICED_HEROINES:
+                continue
+            src = str(m.get('voice_script') or m.get('text') or '').strip()
+            lm = _LEADING_BRACKET_RE.match(src)
+            if not lm:
+                continue
+            raw_tag = lm.group(1).strip()
+            norm = re.sub(r'\s+', ' ', raw_tag).lower()
+            if not norm or norm in ('pause', 'break', 'long pause', 'long-break'):
+                continue
+            counts[norm] = counts.get(norm, 0) + 1
+            display.setdefault(norm, raw_tag)
+    repeated = [
+        display[k]
+        for k, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        if cnt >= min_repeats
+    ]
+    return repeated[:limit]
+
+
+def build_zone2_voice_cue(
+    root: str | Path,
+    history: list[dict] | tuple[dict, ...] | None = None,
+    *,
+    voice_director_active: bool = False,
+) -> str:
+    """Build a compact (<80 chars) dynamic Zone 2 voice cue (zero static Zone 0 bloat)."""
+    if voice_director_active:
+        return '【声演】主模型专注写自然口语与戏感即可，三女主精细声演标签由后台语音导演按档接管。'
+    prof = read_active_voice_profile(root)
+    tier = prof['tier']
+    model = prof['heroine_model']
+    if tier == 'drama' or model == 'drama-3':
+        base = '【声演·Drama3】三女主善用具象短导演词与长句换挡，按需用<soft>/<whisper>/<emphasis>点缀2~10字；'
+    elif prof['is_xml_native']:
+        base = '【声演·S3】三女主每句1~2处精炼短标签与必要词级XML，忌冗长堆砌；'
+    else:
+        base = '【声演·S2.1】三女主优先精炼短英文情绪标，少用XML；'
+    rep = extract_recent_repeated_tags(history, max_turns=3, min_repeats=2, limit=2)
+    if rep:
+        joined = '/'.join(f'[{t[:36].strip()}]' for t in rep)
+        return f'{base}忌复读近期高频标:{joined}。'
+    return base
+
+
+def has_heroine_dialogue(messages: list[dict] | None) -> bool:
+    if not isinstance(messages, list):
+        return False
+    return any(
+        isinstance(m, dict)
+        and m.get('kind') == 'dialogue'
+        and m.get('speaker') in VOICED_HEROINES
+        and str(m.get('text') or '').strip()
+        for m in messages
+    )
+
+
+def detect_high_tension_messages(messages: list[dict] | None) -> bool:
+    """Lightweight heuristic for smart-mode activation on high-tension / emotional confrontation turns."""
+    if not isinstance(messages, list):
+        return False
+    cue_re = re.compile(
+        r'cry|sob|chok|whisper|trembl|crack|moan|pant|gasp|whimper|furious|sharp|icy|'
+        r'耳语|哽咽|哭腔|破音|发颤|质问|摊牌|撞见|压低|贴耳|喘|呻吟|冷笑|咬牙',
+        re.I,
+    )
+    hits = 0
+    for m in messages:
+        if not isinstance(m, dict):
+            continue
+        if m.get('kind') == 'dialogue' and m.get('speaker') in VOICED_HEROINES:
+            txt = str(m.get('text') or '')
+            if cue_re.search(txt):
+                hits += 1
+    return hits >= 1
+
+
+def should_run_voice_director(
+    mode: object,
+    *,
+    tier: str,
+    messages: list[dict] | None,
+    intimate_active: bool = False,
+    tension_high: bool = False,
+) -> bool:
+    eff_mode = normalize_mode(mode, default='off')
+    if eff_mode == 'off':
+        return False
+    if not has_heroine_dialogue(messages):
+        return False
+    if eff_mode == 'always':
+        return True
+    # smart mode: fire on Drama 3, intimate scenes, or high-tension dialogue
+    eff_tier = normalize_tier(tier, default='free')
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or detect_high_tension_messages(messages))
+
+
+def _tier_directive_card(tier: str, tts_model: str) -> str:
+    m = str(tts_model or '').strip().lower()
+    if tier == 'drama' or m == 'drama-3':
+        return (
+            '目标引擎：Fish Audio Drama 3（35B 旗舰导演模型）。\n'
+            '1. 导演词 `[...]` 可用精炼短英文或具体发声中文（每标 ≤16 字），写出真实气息落点与反差（如 `[dry, amused]`、`[压低嗓音，尾音微哑]`），忌空洞抽象词与长篇散文。\n'
+            '2. 仅在长句（≥22字）真正发生情绪拐弯处插入 1 处中段换挡；短句单标一口气说完，禁句句 `[pause]`。\n'
+            '3. 可按需用配对 XML 精准包裹 2～10 字局部词句（每句至多 1～2 处）：`<whisper>`/`<soft>`/`<emphasis>`/`<stress>`/`<slow>`/`<fast>`/`<forceful>`。\n'
+            '4. 严控字节成本：整体标签精炼克制，禁止无意义堆叠。'
+        )
+    if m in SCOPED_XML_MODELS:
+        return (
+            '目标引擎：Fish Audio S3 Pro（高响应生产模型，原生支持配对 XML）。\n'
+            '1. 导演词 `[...]` 优先使用精炼短英文（2～4 词，如 `[warm, playful]`、`[hushed, tense]`），准确、干脆、省 UTF-8 字节。\n'
+            '2. 每句 1～2 处主情绪/转折标签即可，仅在关键耳语/重音/轻落尾处使用 1 处配对 XML（`<whisper>`/`<soft>`/`<emphasis>`/`<slow>`/`<fast>`/`<forceful>`）。\n'
+            '3. 禁止长句堆砌多个冲突标签，确保低延迟自然流畅。'
+        )
+    return (
+        '目标引擎：Fish Audio S2.1 Pro（兼容生产模型，不支持 XML 标签）。\n'
+        '1. 严禁输出任何 `<...>` XML 标签！全部使用精炼短英文 `[...]` 控制词（如 `[whispering]`、`[soft gentle voice]`、`[voice trembling]`、`[break]`）。\n'
+        '2. 每句 1～2 处精准标签，忌中英文混杂长句。'
+    )
+
+
+def strip_voice_markup_to_spoken(text: str) -> str:
+    """Strip `[...]` cues, XML tags, phoneme spans, and `｛surface｜subtext｝` annotations down to pure spoken surface text."""
+    s = str(text or '')
+    s = _SUBTEXT_SURFACE_RE.sub(r'\1', s)
+    s = _PHONEME_SPAN_RE.sub('', s)
+    s = _PHONEME_TOKEN_RE.sub('', s)
+    s = _BRACKET_TAG_RE.sub('', s)
+    s = _ANY_XML_TAG_RE.sub('', s)
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+def _spoken_core_signature(text: str) -> str:
+    return ''.join(_SPOKEN_CORE_RE.findall(strip_voice_markup_to_spoken(text)))
+
+
+def _sanitize_xml_tags(text: str, *, allow_xml: bool) -> str:
+    if not text or '<' not in text:
+        return text
+    if not allow_xml:
+        return _ANY_XML_TAG_RE.sub('', text)
+
+    def _keep_valid(match: re.Match) -> str:
+        slash = match.group(1) or ''
+        name = (match.group(2) or '').lower()
+        if name in VALID_XML_TAG_NAMES:
+            return f'<{slash}{name}>'
+        return ''
+
+    cleaned = _ANY_XML_TAG_RE.sub(_keep_valid, text)
+    # Remove unbalanced valid XML tags so Fish never sees a dangling <whisper> or </whisper>
+    stack: list[tuple[str, int, int]] = []
+    drop_spans: list[tuple[int, int]] = []
+    for m in _ANY_XML_TAG_RE.finditer(cleaned):
+        slash = m.group(1) or ''
+        name = (m.group(2) or '').lower()
+        if not slash:
+            stack.append((name, m.start(), m.end()))
+        else:
+            found_idx = -1
+            for i in range(len(stack) - 1, -1, -1):
+                if stack[i][0] == name:
+                    found_idx = i
+                    break
+            if found_idx == -1:
+                drop_spans.append((m.start(), m.end()))
+            else:
+                # Any unclosed inner tags above found_idx are dropped
+                for orphan in stack[found_idx + 1:]:
+                    drop_spans.append((orphan[1], orphan[2]))
+                del stack[found_idx:]
+    for orphan in stack:
+        drop_spans.append((orphan[1], orphan[2]))
+    if not drop_spans:
+        return cleaned
+    drop_spans.sort(reverse=True)
+    out = cleaned
+    for start, end in drop_spans:
+        out = out[:start] + out[end:]
+    return out
+
+
+def build_voice_director_prompt(
+    messages: list[dict],
+    *,
+    tier: str,
+    tts_model: str,
+    intimate_level: int = 0,
+    target_indices: list[int] | None = None,
+    recent_tags: list[str] | tuple[str, ...] = (),
+) -> tuple[str, str]:
+    """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
+    eff_tier = normalize_tier(tier, default='free')
+    targets: list[int] = []
+    if target_indices is not None:
+        wanted = set(int(i) for i in target_indices)
+        for idx, m in enumerate(messages):
+            if idx in wanted and isinstance(m, dict) and m.get('kind') == 'dialogue' and m.get('speaker') in VOICED_HEROINES:
+                targets.append(idx)
+    else:
+        for idx, m in enumerate(messages):
+            if isinstance(m, dict) and m.get('kind') == 'dialogue' and m.get('speaker') in VOICED_HEROINES:
+                targets.append(idx)
+
+    # Include compact context window: targets + up to 2 adjacent lines before and 1 after each target
+    keep_indices: set[int] = set()
+    for t in targets:
+        for j in range(max(0, t - 2), min(len(messages), t + 2)):
+            keep_indices.add(j)
+
+    present_heroines = []
+    for t in targets:
+        sp = str(messages[t].get('speaker') or '')
+        if sp and sp not in present_heroines:
+            present_heroines.append(sp)
+
+    spine_lines = [f'- {h}：{HEROINE_VOICE_SPINES[h]}' for h in present_heroines if h in HEROINE_VOICE_SPINES]
+    intimate_note = ''
+    if intimate_level == -1:
+        intimate_note = '当前处于事后体力透支余韵态：声线虚软低哑耳语，切勿塞入剧烈喘息。'
+    elif intimate_level >= 2:
+        intimate_note = (
+            f'当前处于亲密肢体推进态（L{intimate_level}）：保持边喘边说气息连续，'
+            '句号后重挂呼吸底色，高压句严禁插 `[pause]` 断气，同时坚守各人声线脊梁不串味。'
+        )
+    elif intimate_level == 1:
+        intimate_note = '当前处于亲密初防贴近态（L1）：克制压喘、微颤发紧或耳语反差，勿过早失控娇喘。'
+
+    repeat_note = ''
+    if recent_tags:
+        repeat_note = '近期高频复读标签（本轮请换新表达）：' + '、'.join(f'[{t}]' for t in recent_tags[:3]) + '。'
+
+    system_prompt = (
+        '你是深渊天平专属「配音导演（Voice Director）」。你不写剧情、不改台词，只负责为指定女主台词编排最贴合当前语境与目标 Fish 引擎的声演标签。\n\n'
+        + _tier_directive_card(eff_tier, tts_model)
+        + '\n\n【最高铁律】\n'
+        '1. **台词原文零篡改**：去除 `[...]` 与 XML 标签后，你的 `voice_script` 必须与原句去标后的纯开口台词**100% 逐字一致**，严禁增删改哪怕一个字！若原句含 `｛表层｜潜台词｝`，只保留左侧表层台词，并将潜台词转化为短导演词（绝不把潜台词文字放进方括号）。\n'
+        '2. **精准克制**：每条方括号标签 ≤40 字符，禁止把旁白/动作/内心戏全文塞进括号；严禁输出带属性的 XML 或未知标签。\n'
+        '3. **输出格式**：严格输出单个合法裸 JSON 对象（严禁代码围栏、解释或多余键）：\n'
+        '{"scripts":[{"idx":整数索引,"voice_script":"打磨后的该句完整声演文本"}]}'
+    )
+    if spine_lines:
+        system_prompt += '\n\n【在场女主声线脊梁】\n' + '\n'.join(spine_lines)
+
+    scene_window = []
+    for idx in sorted(keep_indices):
+        m = messages[idx]
+        if not isinstance(m, dict):
+            continue
+        kind = str(m.get('kind') or '')
+        speaker = str(m.get('speaker') or '')
+        raw_text = str(m.get('text') or '').strip()
+        item: dict = {
+            'idx': idx,
+            'kind': kind,
+            'speaker': speaker,
+            'text': raw_text[:480] if idx not in targets else raw_text,
+        }
+        if idx in targets:
+            item['polish_target'] = True
+            item['plain_spoken'] = strip_voice_markup_to_spoken(raw_text)
+        scene_window.append(item)
+
+    user_obj: dict = {
+        'tier': eff_tier,
+        'tts_model': str(tts_model or ''),
+        'intimate_level': int(intimate_level),
+        'target_indices': targets,
+        'scene_window': scene_window,
+    }
+    if intimate_note:
+        user_obj['intimate_note'] = intimate_note
+    if repeat_note:
+        user_obj['avoid_repeat'] = repeat_note
+
+    return system_prompt, json.dumps(user_obj, ensure_ascii=False, separators=(',', ':'))
+
+
+def _extract_json_object(raw_text: str) -> dict:
+    s = str(raw_text or '').strip()
+    if not s:
+        raise ValueError('语音导演返回为空')
+    m = _FENCE_RE.search(s)
+    if m:
+        s = m.group(1).strip()
+    try:
+        obj = json.loads(s)
+        if isinstance(obj, dict):
+            return obj
+    except ValueError:
+        pass
+    start = s.find('{')
+    end = s.rfind('}')
+    if start != -1 and end > start:
+        obj = json.loads(s[start:end + 1])
+        if isinstance(obj, dict):
+            return obj
+    raise ValueError('语音导演输出不是合法 JSON 对象')
+
+
+def validate_and_apply_voice_scripts(
+    messages: list[dict],
+    raw_output: str | dict,
+    *,
+    tier: str,
+    tts_model: str,
+    target_indices: list[int] | None = None,
+) -> dict:
+    """Validate Voice Director output against zero-tamper & UTF-8 byte bloat locks, returning patched messages."""
+    eff_tier = normalize_tier(tier, default='free')
+    allow_xml = str(tts_model or '').strip().lower() in SCOPED_XML_MODELS
+    allowed_targets = (
+        {int(i) for i in target_indices}
+        if target_indices is not None
+        else {
+            idx for idx, m in enumerate(messages)
+            if isinstance(m, dict) and m.get('kind') == 'dialogue' and m.get('speaker') in VOICED_HEROINES
+        }
+    )
+
+    if isinstance(raw_output, dict):
+        parsed = raw_output
+    else:
+        parsed = _extract_json_object(raw_output)
+
+    scripts_list = parsed.get('scripts')
+    if not isinstance(scripts_list, list):
+        raise ValueError('语音导演 JSON 缺少 scripts 数组')
+
+    accepted: dict[int, str] = {}
+    rejected: dict[int, str] = {}
+    bytes_before_total = 0
+    bytes_after_total = 0
+
+    for entry in scripts_list:
+        if not isinstance(entry, dict):
+            continue
+        idx = entry.get('idx')
+        if type(idx) is not int or idx < 0 or idx >= len(messages):
+            continue
+        if idx not in allowed_targets:
+            rejected[idx] = 'non_target_index'
+            continue
+        msg = messages[idx]
+        if not isinstance(msg, dict) or msg.get('kind') != 'dialogue' or msg.get('speaker') not in VOICED_HEROINES:
+            rejected[idx] = 'not_heroine_dialogue'
+            continue
+        raw_vs = entry.get('voice_script')
+        if not isinstance(raw_vs, str) or not raw_vs.strip():
+            rejected[idx] = 'empty_voice_script'
+            continue
+
+        orig_text = str(msg.get('text') or '').strip()
+        orig_plain = strip_voice_markup_to_spoken(orig_text)
+        orig_core = _spoken_core_signature(orig_text)
+        if not orig_core:
+            rejected[idx] = 'empty_original_spoken'
+            continue
+
+        # Normalize whitespace/newlines and strip illegal/unbalanced XML & raw subtext
+        cand = re.sub(r'[\r\n]+', ' ', raw_vs).strip()
+        cand = _SUBTEXT_SURFACE_RE.sub(r'\1', cand)
+        cand = _sanitize_xml_tags(cand, allow_xml=allow_xml)
+        cand = re.sub(r'\s{2,}', ' ', cand).strip()
+
+        # Check unmatched brackets
+        if cand.count('[') != cand.count(']'):
+            rejected[idx] = 'unbalanced_brackets'
+            continue
+
+        # Guardrail 1: Zero-tamper spoken text lock
+        cand_core = _spoken_core_signature(cand)
+        if cand_core != orig_core:
+            rejected[idx] = 'spoken_text_tampered'
+            continue
+
+        # Guardrail 2: Per-tag length & tag density lock
+        tags = _BRACKET_TAG_RE.findall(cand)
+        if any((not t.strip()) or len(t.strip()) > 48 or '[' in t or ']' in t for t in tags):
+            rejected[idx] = 'tag_too_long_or_malformed'
+            continue
+        max_tags = max(3, len(orig_core) // 16 + 2)
+        if len(tags) > max_tags:
+            rejected[idx] = f'too_many_tags({len(tags)}>{max_tags})'
+            continue
+
+        # Guardrail 3: UTF-8 byte bloat lock (protects Fish UTF-8 billing)
+        plain_bytes = len(orig_plain.encode('utf-8'))
+        cand_bytes = len(cand.encode('utf-8'))
+        ratio = 1.55 if str(tts_model or '').strip().lower() == 'drama-3' else 1.45
+        margin = 80 if str(tts_model or '').strip().lower() == 'drama-3' else 64
+        max_bytes = int(plain_bytes * ratio) + margin
+        if cand_bytes > max_bytes:
+            rejected[idx] = f'utf8_byte_bloat({cand_bytes}>{max_bytes})'
+            continue
+
+        accepted[idx] = cand
+        bytes_before_total += len(orig_text.encode('utf-8'))
+        bytes_after_total += cand_bytes
+
+    patched = copy.deepcopy(messages)
+    for idx, script in accepted.items():
+        m = patched[idx]
+        m['voice_script'] = script
+        vmap = dict(m.get('voice_scripts') or {}) if isinstance(m.get('voice_scripts'), dict) else {}
+        vmap[eff_tier] = script
+        m['voice_scripts'] = vmap
+        m['voice_director_polished'] = True
+
+    return {
+        'tier': eff_tier,
+        'accepted': accepted,
+        'rejected': rejected,
+        'patched_messages': patched,
+        'stats': {
+            'targets': len(allowed_targets),
+            'accepted': len(accepted),
+            'rejected': len(rejected),
+            'bytes_before': bytes_before_total,
+            'bytes_after': bytes_after_total,
+        },
+    }

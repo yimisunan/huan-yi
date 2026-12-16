@@ -123,32 +123,45 @@ register_story_routes(app, BASE_DIR, tts_prewarmer=lambda items: prewarm_tts_ite
 # ==========================================
 FISH_API_KEY = os.environ.get("FISH_API_KEY", "").strip()
 FISH_BASE_URL = "https://api.fish.audio"
-FISH_TTS_MODEL = "s2.1-pro-free"  # 默认零成本主力（与 s2.1-pro 同权重同音质，按需可切分档）
+FISH_TTS_MODEL = "s3-pro-free"  # 默认零成本主力（S3 Pro Free 原生支持 XML 词级标签，不可用时自动无缝回退 S2.1）
 FISH_TTS_MODELS = [
-    {"id": "s2.1-pro-free", "name": "S2.1 Pro Free（同质零费用主力 · 推荐）"},
-    {"id": "s2.1-pro", "name": "S2.1 Pro（付费稳定生产档 · $15/M字节）"},
+    {"id": "s3-pro-free", "name": "S3 Pro Free（新一代零费用主力 · 原生 XML · 推荐）"},
+    {"id": "s3-pro", "name": "S3 Pro（新一代稳定生产档 · 原生 XML · $15/M字节）"},
     {"id": "drama-3", "name": "Drama 3（高消费旗舰导演 · 原价$50/M字节）"},
+    {"id": "s2.1-pro-free", "name": "S2.1 Pro Free（兼容零费用主力）"},
+    {"id": "s2.1-pro", "name": "S2.1 Pro（兼容稳定生产档 · $15/M字节）"},
     {"id": "s2-pro", "name": "S2 Pro（上一代开源 S2）"},
 ]
-FISH_FREE_TTS_MODEL = "s2.1-pro-free"
+FISH_FREE_TTS_MODEL = "s3-pro-free"
+_FREE_FISH_MODELS = frozenset({"s3-pro-free", "s2.1-pro-free"})
+_SCOPED_XML_MODELS = frozenset({"drama-3", "s3-pro", "s3-pro-free"})
+_S3_FALLBACK_MAP = {
+    "s3-pro-free": "s2.1-pro-free",
+    "s3-pro": "s2.1-pro",
+}
+_S3_FALLBACK_LOCK = threading.Lock()
+_S3_FALLBACK_ACTIVE = set()
 VOICED_HEROINES = ("沈知韫", "苏婉青", "徐念薇")
 FREE_DEFAULT_ROLES = ("旁白", "动作", "徐志北", "徐志北·心声")
 VALID_ACTION_VOICE_MODES = ("follow_narrator", "separate", "muted")
 VALID_ACTION_VOICE_SCOPES = ("all", "heroines")
 VOICE_TIERS = {
     "free": {
-        "heroine_model": "s2.1-pro-free",
-        "narrator_model": "s2.1-pro-free",
-        "label": "标准免费档（推荐 · $0）",
+        "heroine_model": "s3-pro-free",
+        "narrator_model": "s3-pro-free",
+        "aliases": ("s3-pro-free", "s2.1-pro-free"),
+        "label": "标准免费档（S3 Pro Free · 推荐 · $0）",
     },
     "pro": {
-        "heroine_model": "s2.1-pro",
-        "narrator_model": "s2.1-pro-free",
-        "label": "稳定生产档（三女主 $15/M字节 · 旁白/动作/主角免费）",
+        "heroine_model": "s3-pro",
+        "narrator_model": "s3-pro-free",
+        "aliases": ("s3-pro", "s2.1-pro"),
+        "label": "稳定生产档（三女主 S3 Pro $15/M字节 · 旁白/动作/主角免费）",
     },
     "drama": {
         "heroine_model": "drama-3",
-        "narrator_model": "s2.1-pro-free",
+        "narrator_model": "s3-pro-free",
+        "aliases": ("drama-3",),
         "label": "旗舰导演档（三女主 Drama 3 高消费 · 旁白/动作/主角免费）",
     },
 }
@@ -579,7 +592,7 @@ def _normalize_intimate_level(value):
 
 
 def _degrade_drama3_for_s2(text, *, intimate_level=0):
-    """将 Drama 3 配对 XML 与 [pause] 点标签无损降级为 S2.1/S2 原生可识别的英文控制标签；亲密态保留气息连续性。"""
+    """将 Drama 3 配对 XML 与 [pause] 点标签无损降级为 S2.1/S2 原生可识别的英文控制标签；修复闭合标签作用域泄漏，亲密态保留气息连续性。"""
     if not text or ('<' not in text and '[' not in text):
         return text
     lvl = _normalize_intimate_level(intimate_level)
@@ -600,12 +613,36 @@ def _degrade_drama3_for_s2(text, *, intimate_level=0):
                 inner = (match.group(1) or '').strip()
                 if not inner:
                     return ''
-                return f'[{tag}] {inner}'
+                # 检测闭合标签后的同句剩余文本：若后接实质口语且无紧随的新标签，补回基线语气以防耳语/语速泄漏到整句末尾
+                full_s = match.string
+                after = full_s[match.end():]
+                after_strip = after.lstrip()
+                need_restore = False
+                if after_strip and not after_strip.startswith('[') and not after_strip.startswith('<'):
+                    # 取到下一个标签或句末标点之前的部分
+                    next_seg = re.split(r'[\[<。！？!?]', after_strip, maxsplit=1)[0]
+                    if _CJK_RE.search(next_seg) or re.search(r'[A-Za-z0-9]', next_seg):
+                        need_restore = True
+                if not need_restore:
+                    return f'[{tag}] {inner}'
+                # 优先恢复本句前导情绪标签，无前导则回落到合理基线
+                before = full_s[:match.start()]
+                sent_before = re.split(r'[。！？!?]', before)[-1]
+                prev_tags = _BRACKET_TAG_RE.findall(sent_before)
+                restore_cue = ''
+                for cand in reversed(prev_tags):
+                    c = cand.strip()
+                    if c and c.lower() not in ('break', 'long-break', 'pause', 'long pause', tag.lower()):
+                        restore_cue = c
+                        break
+                if not restore_cue:
+                    restore_cue = 'breathy' if intimate_ctx else 'normal tone'
+                return f'[{tag}] {inner} [{restore_cue}] '
             out = pattern.sub(_convert, out)
         out = _DRAMA3_XML_RE.sub('', out)
     # 折叠紧邻重复的同类控制标签（如 [whispering] [whispering]）
     out = re.sub(r'(\[[^\]\r\n]{1,40}\])\s*\1', r'\1', out)
-    return out.strip()
+    return re.sub(r'\s{2,}', ' ', out).strip()
 
 
 _LEADING_TAG_RUN_RE = re.compile(r'^(?:\s*\[[^\]\r\n]{1,180}\])+\s*')
@@ -886,6 +923,10 @@ def _normalize_s2_chinese_aliases(text):
                 break
         if mapped:
             return '[' + ', '.join(mapped[:3]) + ']'
+        # 未命中固定别名表但属于简短自然表演描述时，温和保留原文描述而非静默丢弃
+        cleaned_keep = _clean_inline_cue(inner, max_len=18)
+        if cleaned_keep:
+            return f'[{cleaned_keep}]'
         return ''
 
     out = _BRACKET_TAG_RE.sub(_repl, text)
@@ -905,12 +946,13 @@ def _infer_voice_tier(cfg):
         r_cfg = cfg.get(role_name) or {}
         if str(r_cfg.get('voice') or '').strip().startswith('edge:'):
             continue
-        if str(r_cfg.get('tts_model') or FISH_FREE_TTS_MODEL).strip() != FISH_FREE_TTS_MODEL:
+        if str(r_cfg.get('tts_model') or FISH_FREE_TTS_MODEL).strip() not in _FREE_FISH_MODELS:
             return 'custom'
     if len(heroine_models) == 1:
         hm = next(iter(heroine_models))
         for tier_id, spec in VOICE_TIERS.items():
-            if spec['heroine_model'] == hm:
+            aliases = spec.get('aliases') or (spec['heroine_model'],)
+            if hm in aliases:
                 return tier_id
     return 'custom'
 
@@ -1711,7 +1753,7 @@ def _build_fish_payload(text, voice_id, cfg=None, tts_model=None, *, expressive_
             "max_new_tokens": fish_cfg["max_new_tokens"],
             "early_stop_threshold": fish_cfg["early_stop_threshold"],
         }
-        if model not in ("s2.1-pro", "s2.1-pro-free"):
+        if model not in ("s2.1-pro", "s2.1-pro-free", "s3-pro", "s3-pro-free"):
             payload["repetition_penalty"] = fish_cfg["repetition_penalty"]
         if boost >= 0.01:
             payload["temperature"] = round(min(0.92, float(payload["temperature"]) + boost), 2)
@@ -2578,9 +2620,28 @@ def _edge_audio(text, voice_id, rate, pitch, volume):
             os.remove(output_file)
 
 
+def _resolve_effective_fish_model(tts_model):
+    """若账号暂未开放 s3-pro* 且已触发回退标记，则透明映射到对应的 s2.1-pro*。"""
+    m = str(tts_model or FISH_TTS_MODEL).strip()
+    with _S3_FALLBACK_LOCK:
+        if m in _S3_FALLBACK_ACTIVE and m in _S3_FALLBACK_MAP:
+            return _S3_FALLBACK_MAP[m]
+    return m
+
+
+def _mark_s3_fallback(tts_model):
+    m = str(tts_model or '').strip()
+    if m not in _S3_FALLBACK_MAP:
+        return ''
+    with _S3_FALLBACK_LOCK:
+        _S3_FALLBACK_ACTIVE.add(m)
+    return _S3_FALLBACK_MAP[m]
+
+
 def _fish_audio(payload, tts_model, on_chunk=None, api_key=None):
+    eff_model = _resolve_effective_fish_model(tts_model)
     fmt = str((payload or {}).get('format') or 'mp3').lower()
-    headers = _fish_headers(tts_model, fmt, api_key=api_key)
+    headers = _fish_headers(eff_model, fmt, api_key=api_key)
     if not headers:
         raise TtsError('尚未配置 Fish Audio 密钥，请在主页「系统 → 语音与密钥」或「声学工坊」填入保存。', 503)
     try:
@@ -2609,7 +2670,23 @@ def _fish_audio(payload, tts_model, on_chunk=None, api_key=None):
                     err_snippet = (response.text or '')[:300].replace('\n', ' ')
                 except Exception:
                     err_snippet = ''
-                print(f"⚠️ Fish /v1/tts 请求失败 [{status}] model={tts_model}: {err_snippet}")
+                # 账号暂未灰度 s3-pro* 时自动无缝回退至对应 s2.1-pro*（400/404 不产生计费）
+                if (
+                    status in (400, 404, 422)
+                    and eff_model in _S3_FALLBACK_MAP
+                    and any(k in err_snippet.lower() for k in ('model', 'unsupported', 'not found', 'invalid', 'unknown'))
+                ):
+                    fb_model = _mark_s3_fallback(eff_model)
+                    print(f"⚠️ Fish 账号暂不支持 {eff_model} [{status}]，已自动回退至 {fb_model}: {err_snippet}")
+                    fb_payload = dict(payload or {})
+                    if isinstance(fb_payload.get('text'), str):
+                        fb_txt = fb_payload['text']
+                        if '<' in fb_txt or '[' in fb_txt:
+                            fb_txt = _degrade_drama3_for_s2(fb_txt)
+                            fb_txt = _normalize_s2_chinese_aliases(fb_txt)
+                        fb_payload['text'] = fb_txt
+                    return _fish_audio(fb_payload, fb_model, on_chunk=on_chunk, api_key=api_key)
+                print(f"⚠️ Fish /v1/tts 请求失败 [{status}] model={eff_model}: {err_snippet}")
                 message = '语音服务暂时不可用，请稍后重试。'
                 if status in (401, 403):
                     message = '语音服务授权失败，请检查 Fish Audio 密钥或音色权限。'
@@ -2786,33 +2863,61 @@ def _prepare_tts_job(data):
         expressive_boost = _clamp_float((data or {}).get('expressive_boost'), 0.0, 0.0, 0.12)
         intimate_level = _normalize_intimate_level((data or {}).get('intimate_level'))
         raw_params = _normalize_bool((data or {}).get('raw_params'), False)
-        tts_model = _normalize_fish_tts_model(
-            (data or {}).get('tts_model') or matched.get('tts_model') or _get_current_fish_tts_model()
+        tts_model = _resolve_effective_fish_model(
+            _normalize_fish_tts_model(
+                (data or {}).get('tts_model') or matched.get('tts_model') or _get_current_fish_tts_model()
+            )
         )
         resolved_tts_model = tts_model
-        if tts_model == 'drama-3':
+        skip_auto_cue = _normalize_bool((data or {}).get('skip_auto_cue'), False)
+        if skip_auto_cue:
+            # 由 Stage 1.5 语音导演专精打磨的 voice_script：后端不再叠加机械动作提炼、亲密硬插或 emotion 覆写
+            text = _SUBTEXT_RUBY_RE.sub(r'\1', raw_input).strip()
+            if tts_model in _SCOPED_XML_MODELS:
+                if '<' in text:
+                    import voice_director as _vd_mod
+                    text = _vd_mod._sanitize_xml_tags(text, allow_xml=True)
+            else:
+                text = _degrade_drama3_for_s2(text, intimate_level=intimate_level)
+                text = _normalize_s2_chinese_aliases(text)
+        elif tts_model == 'drama-3':
             text, _ = _extract_subtext_for_drama3(raw_input)
             text = _apply_context_hint_for_drama3(
                 text,
                 (data or {}).get('context_hint'),
                 (data or {}).get('subtext_hint'),
             )
+            text = _apply_intimate_vocal_continuity(
+                text,
+                tts_model=tts_model,
+                intimate_level=intimate_level,
+                speaker=speaker,
+            )
+        elif tts_model in _SCOPED_XML_MODELS:
+            # S3 Pro / S3 Pro Free：原生保留配对 XML 词级标签与开放自然语言控制词，无需暴力剥离降级
+            text = _SUBTEXT_RUBY_RE.sub(r'\1', raw_input).strip()
+            text = _apply_intimate_vocal_continuity(
+                text,
+                tts_model=tts_model,
+                intimate_level=intimate_level,
+                speaker=speaker,
+            )
         else:
             text = _SUBTEXT_RUBY_RE.sub(r'\1', raw_input).strip()
             text = _degrade_drama3_for_s2(text, intimate_level=intimate_level)
             text = _normalize_s2_chinese_aliases(text)
-        text = _apply_intimate_vocal_continuity(
-            text,
-            tts_model=tts_model,
-            intimate_level=intimate_level,
-            speaker=speaker,
-        )
-        emotion = str((data or {}).get('emotion') or '').strip()
+            text = _apply_intimate_vocal_continuity(
+                text,
+                tts_model=tts_model,
+                intimate_level=intimate_level,
+                speaker=speaker,
+            )
+        emotion = '' if skip_auto_cue else str((data or {}).get('emotion') or '').strip()
         existing_tags = len(re.findall(r'\[[^\]\r\n]{1,180}\]', text))
         if emotion and len(emotion) <= 48 and existing_tags < 2:
             allow_emotion = (
                 bool(re.fullmatch(r'[\u4e00-\u9fffA-Za-z0-9 ，,、_-]+', emotion))
-                if tts_model == 'drama-3'
+                if tts_model in _SCOPED_XML_MODELS
                 else bool(re.fullmatch(r'[A-Za-z0-9 ,_-]+', emotion))
             )
             if allow_emotion:

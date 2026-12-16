@@ -21,7 +21,7 @@
     "api_key": "",
     "model_id": "",
     "provider_name": "副模型 API",
-    "thinking_mode": "auto",
+    "thinking_mode": "max",
     "temperature": 0.2,
     "max_tokens": 4096,
     "timeout_seconds": 120,
@@ -31,5 +31,17 @@
   "fusion": {
     "target": "secondary",
     "timeout_seconds": 90
+  },
+  "voice_director": {
+    "mode": "off",
+    "provider": "follow_settlement",
+    "agy_model_id": "gemini-4-carbon-low",
+    "protocol": "openai",
+    "base_url": "",
+    "api_key": "",
+    "model_id": "",
+    "timeout_seconds": 12,
+    "max_tokens": 1400,
+    "temperature": 0.45
   }
 }

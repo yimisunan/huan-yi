@@ -14,6 +14,7 @@ import injection_core as ic
 import round_runtime as rr
 import save_store
 import story_progression as sp
+import voice_director as vd
 from relationship_query import RelationshipRegistry
 
 _SC_CACHE_LOCK = threading.RLock()
@@ -1008,8 +1009,11 @@ def strip_dialogue_subtext(text):
     return _SUBTEXT_PAIR_RE.sub(lambda m: m.group(1), text)
 
 
+_VOICE_META_KEYS = frozenset({'voice_script', 'voice_scripts', 'voice_director_polished'})
+
+
 def sanitize_history_for_context(history, *, keep_thought_turns=2):
-    """Return a shallow-copied history list with unspoken ｜subtext removed and [T:] thoughts privacy-isolated."""
+    """Return a shallow-copied history list with unspoken ｜subtext & internal voice_script metadata removed and [T:] thoughts privacy-isolated."""
     if not isinstance(history, (list, tuple)):
         return history
     total = len(history)
@@ -1026,6 +1030,9 @@ def sanitize_history_for_context(history, *, keep_thought_turns=2):
         changed = False
         new_msgs = []
         for m in msgs:
+            if isinstance(m, dict) and any(k in m for k in _VOICE_META_KEYS):
+                m = {k: v for k, v in m.items() if k not in _VOICE_META_KEYS}
+                changed = True
             if isinstance(m, dict) and m.get('kind') == 'thought':
                 changed = True
                 if not is_recent:
@@ -3380,12 +3387,13 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                      references=(), injected_refs=(), zone1_flags=None,
                      injected_guides=(), session_delta_out=None,
                      prev_state_hashes=None, anchor_history_mode='balanced',
-                     persona_correction=''):
+                     persona_correction='', voice_director_active=False):
     """Build compact per-turn user message (tiny diff-only delta on turns 2..N, bounded anchor on turn 1)."""
     style = normalize_protagonist_style(protagonist_style)
     intl_now = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
     intimate_active_now = bool(intl_now.get('scene_active'))
     keep_t_turns = 3 if intimate_active_now else 2
+    raw_history_for_voice = history
     history = sanitize_history_for_context(history, keep_thought_turns=keep_t_turns)
     new_history_only = sanitize_history_for_context(new_history_only, keep_thought_turns=keep_t_turns)
     is_single = (mode == 'single_prefix_v2')
@@ -4392,25 +4400,30 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             )
         else:
             decision_clause = f'文末完整单行---DECISION---后接PROMPT:与A:/B:/C:三项互异抉择。{multi_hint}'
+        voice_tier_cue = vd.build_zone2_voice_cue(
+            root,
+            raw_history_for_voice,
+            voice_director_active=bool(voice_director_active),
+        )
         if include_full_anchor:
             if style == 'natural':
                 delta['output_format'] = (
                     '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头：动作、视觉肉感与流利现代口语复句自然交锋；'
                     '[D:徐志北]顺戏流自然完成2～4个来回的完整口语接话（零标签、防呆≤10句，不代做新重大决定或未授权升级），[T:徐志北]独立享有1～3条零滤镜真念头；'
                     '[D:名]只写纯台词（无外层引号及动作旁白），三女主按需轻点导演[...]与词级标签。'
-                    + lateral_hint + acting_anchor + decision_clause
+                    + voice_tier_cue + lateral_hint + acting_anchor + decision_clause
                 )
             elif style == 'faithful':
                 delta['output_format'] = (
                     '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头：动作、视觉质感与流利现代口语自然穿插；'
                     '允许≤5句紧扣原意图的完整口语[D:徐志北]（零标签），[T:徐志北]独立享有1～2条零滤镜心声；'
                     '[D:名]只写纯台词（无外层引号及动作旁白），三女主按需轻点导演[...]与词级标签。'
-                    + lateral_hint + acting_anchor + decision_clause
+                    + voice_tier_cue + lateral_hint + acting_anchor + decision_clause
                 )
             else:
                 delta['output_format'] = (
                     '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头（不输出[D:徐志北]，全程以[A:徐志北]/[N]呈现主角连带动作、触感、生理悸动与追问，[T:徐志北]享有1～2条零滤镜心声；[D:名]只写纯台词无动作旁白或外层引号，用自然流利现代口语对话）。'
-                    + lateral_hint + acting_anchor + decision_clause
+                    + voice_tier_cue + lateral_hint + acting_anchor + decision_clause
                 )
         else:
             # Zone 0 already freezes line-tag syntax; Turn 2+ carries compact embodiment + speaker lock + dynamic cues.
@@ -4428,7 +4441,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 )
             else:
                 embody_cue = '先将player_input自然演成[A:徐志北]/[N]动作与体感，再顺势接出流利口语交锋与女主实时反应；'
-            dyn_format = (embody_cue + protag_cue + lateral_hint + decision_clause).strip()
+            dyn_format = (embody_cue + protag_cue + voice_tier_cue + lateral_hint + decision_clause).strip()
             if dyn_format:
                 delta['output_format'] = dyn_format
 

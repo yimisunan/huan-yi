@@ -12,6 +12,7 @@ import round_runtime as rr
 import save_store
 import story_progression as sp
 import story_compiler as sc
+import voice_director as vd
 
 READING_CACHE = 'txt文件/.story-reading'
 READING_VERSION = 2
@@ -1580,8 +1581,24 @@ def validate(root, request, files):
     max_player_dlg = sc.max_player_dialogue_for_style(cur_protag_style)
     player_dlg_count = 0
     for m in messages:
-        rr._keys(m, {'kind', 'speaker', 'text'}, 'message', {'kind', 'speaker', 'text'})
+        rr._keys(
+            m,
+            {'kind', 'speaker', 'text', 'voice_script', 'voice_scripts', 'voice_director_polished'},
+            'message',
+            {'kind', 'speaker', 'text'},
+        )
         rr._text(m['text'], 'message.text', 4000)
+        if 'voice_script' in m and m['voice_script'] not in (None, ''):
+            rr._text(m['voice_script'], 'message.voice_script', 5000)
+        if 'voice_scripts' in m and m['voice_scripts'] is not None:
+            vmap = m['voice_scripts']
+            if not isinstance(vmap, dict) or set(vmap) - set(vd.VALID_TIERS):
+                raise rr.RoundError('message.voice_scripts 仅允许 free / pro / drama 键')
+            for vk, vv in vmap.items():
+                if not isinstance(vv, str) or not vv.strip() or len(vv) > 5000:
+                    raise rr.RoundError(f'message.voice_scripts.{vk} 无效')
+        if 'voice_director_polished' in m and type(m['voice_director_polished']) is not bool:
+            raise rr.RoundError('message.voice_director_polished 须为布尔值')
         if m['kind'] not in ('dialogue', 'action', 'narration', 'thought'):
             raise rr.RoundError('消息类型无效')
         if m['kind'] == 'narration':
@@ -2909,6 +2926,22 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             pending_corr = load_persona_correction(story.root, save_epoch=cur_epoch)
             if isinstance(pending_corr, dict) and pending_corr.get('hint'):
                 persona_correction = str(pending_corr['hint'])
+    voice_prof = vd.read_active_voice_profile(story.root)
+    voice_director_active = False
+    try:
+        import agy_story_worker as _agy_w
+        agy_cfg = _agy_w.load_config(Path(story.root) / 'agy_worker_config.json')
+        vd_ch = _agy_w.resolve_voice_director_channel(agy_cfg)
+        vd_mode = str(vd_ch.get('mode') or 'off')
+        if vd_ch.get('ready') and (
+            vd_mode == 'always'
+            or (vd_mode == 'smart' and (voice_prof['tier'] == 'drama' or bool((effective_state.get('intimate') or {}).get('scene_active'))))
+        ):
+            voice_director_active = True
+    except Exception:
+        voice_director_active = False
+    recent_repeated_voice_tags = vd.extract_recent_repeated_tags(history, max_turns=3, min_repeats=2, limit=3)
+
     session_delta = {}
     user_delta = sc.build_user_delta(
         story.root, effective_state, projection, history, new_history_only,
@@ -2941,6 +2974,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         prev_state_hashes=prev_state_hashes if not include_full_anchor else None,
         anchor_history_mode=anchor_history_mode,
         persona_correction=persona_correction,
+        voice_director_active=voice_director_active,
     )
     total_bytes = len(zone0_global.encode('utf-8')) + len(zone1_scene.encode('utf-8')) + len(user_delta.encode('utf-8'))
     if total_bytes > 2 * 1024 * 1024:
@@ -2999,6 +3033,12 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         *injected_memory_fps,
         *(mem_view.get('selected_fingerprints') or ()),
     ]))[-256:]
+    intl_mat = effective_state.get('intimate') if isinstance(effective_state.get('intimate'), dict) else {}
+    intl_active_mat = bool(intl_mat.get('scene_active'))
+    intl_beats_mat = int(intl_mat.get('session_beats') or 0) if intl_active_mat else 0
+    intl_level_mat = 0
+    if intl_active_mat:
+        intl_level_mat = 2 if intl_beats_mat >= 2 else 1
     res_payload = {
         'delivery_version': 2,
         'protocol_mode': protocol_mode,
@@ -3014,6 +3054,14 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         'last_committed_sequence': context.get('last_committed_sequence', 0),
         'envelope': envelope,
         'settlement_spec': settlement_spec,
+        'voice_context': {
+            'tier': voice_prof['tier'],
+            'heroine_model': voice_prof['heroine_model'],
+            'is_xml_native': voice_prof['is_xml_native'],
+            'intimate_active': intl_active_mat,
+            'intimate_level': intl_level_mat,
+            'recent_repeated_tags': recent_repeated_voice_tags,
+        },
         'session_meta': {
             'zone1_flags': zone1_flags,
             'injected_refs': merged_injected_refs,
@@ -3974,8 +4022,12 @@ def normalize_dual_stage(story, context, result, *, raw_input=''):
     """Merge dual-stage foreground script + background SUMMARY settlement into canonical result."""
     if not isinstance(result, dict) or result.get('dual_stage_version') != 1:
         return result, {}
-    rr._keys(result, {'dual_stage_version', 'foreground_text', 'settlement'}, '双阶段结果',
-             {'dual_stage_version', 'foreground_text', 'settlement'})
+    rr._keys(
+        result,
+        {'dual_stage_version', 'foreground_text', 'settlement', 'voice_scripts'},
+        '双阶段结果',
+        {'dual_stage_version', 'foreground_text', 'settlement'},
+    )
     settlement = copy.deepcopy(result['settlement'])
     if not isinstance(settlement, dict):
         raise rr.RoundError('后台结算结果须为JSON对象')
@@ -4068,6 +4120,22 @@ def normalize_dual_stage(story, context, result, *, raw_input=''):
                 '请结合 shop_custom_query 与当前剧情直接构思 1～3 件不重名的适配新道具填入 '
                 'resolution.scene_state.shop_adds（优先包含当前已解锁品级立即可用款）'
             )
+    raw_vs_bundle = result.get('voice_scripts')
+    if isinstance(raw_vs_bundle, dict):
+        vs_tier = vd.normalize_tier(raw_vs_bundle.get('tier'), default='free')
+        vs_model = str(raw_vs_bundle.get('tts_model') or '').strip()
+        vs_entries = raw_vs_bundle.get('scripts')
+        if isinstance(vs_entries, list) and vs_entries:
+            try:
+                vd_checked = vd.validate_and_apply_voice_scripts(
+                    fg['messages'],
+                    {'scripts': vs_entries},
+                    tier=vs_tier,
+                    tts_model=vs_model,
+                )
+                fg['messages'] = vd_checked['patched_messages']
+            except Exception:
+                pass
     merged = {
         'messages': fg['messages'],
         'decision': resolved_decision,

@@ -951,6 +951,52 @@
           </div>
           <p id="agySettleTestResult" class="muted agy-test-result agy-only-block" role="status" hidden></p>
           <p id="storySettlementStatus" class="muted" role="status"></p>
+
+          <details id="agyVoiceDirectorFold" class="tech-details agy-only-block" hidden>
+            <summary>语音导演模型通道（Stage 1.5 可选精修）</summary>
+            <div class="bridge-subgrid" style="margin-top:8px;">
+              <div class="picker-block">
+                <label for="agyVdProvider">语音导演推理通道</label>
+                <select id="agyVdProvider">
+                  <option value="follow_settlement">复用外部副模型 API（推荐 · 约 ¥0.005/幕 · 0 反重力消耗）</option>
+                  <option value="custom_api">独立极速 API（单独指定 Flash Lite / DeepSeek 等）</option>
+                  <option value="antigravity">Antigravity 轻量模型（消耗额外反重力额度）</option>
+                </select>
+              </div>
+              <div id="agyVdAgyFields" class="bridge-subgrid" hidden>
+                <div class="picker-block">
+                  <label for="agyVdAgyModel">Antigravity 语音导演模型</label>
+                  <select id="agyVdAgyModel"></select>
+                </div>
+              </div>
+              <div id="agyVdApiFields" class="bridge-subgrid" hidden>
+                <div class="picker-block">
+                  <label for="agyVdProtocol">独立 API 协议</label>
+                  <select id="agyVdProtocol">
+                    <option value="openai">OpenAI 兼容（DeepSeek / Qwen / OpenRouter）</option>
+                    <option value="gemini">Google Gemini 原生</option>
+                    <option value="anthropic">Anthropic Claude 原生</option>
+                  </select>
+                </div>
+                <div class="picker-block">
+                  <label for="agyVdBaseUrl">独立 API Base URL</label>
+                  <input id="agyVdBaseUrl" class="agy-input" type="url" inputmode="url" placeholder="https://example.com/v1" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="picker-block">
+                  <label for="agyVdModelId">独立模型 ID</label>
+                  <input id="agyVdModelId" class="agy-input" type="text" placeholder="例如 gemini-2.5-flash-lite / deepseek-chat" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="picker-block">
+                  <label for="agyVdApiKey">独立 API Key（留空保持不变）</label>
+                  <input id="agyVdApiKey" name="agy_vd_token_field" class="agy-input agy-key-input is-masked" type="text" placeholder="输入新的 API Key（留空保持不变）" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true">
+                </div>
+              </div>
+              <div class="world-actions flush">
+                <button id="agySaveVdBtn" type="button" class="btn-outline compact-btn">保存语音导演通道</button>
+              </div>
+              <p id="agyVdStatus" class="muted" role="status">语音导演默认关闭；可在「设置 → 语音与密钥」手动切换关闭 / 智能按需 / 全开。</p>
+            </div>
+          </details>
         </div>
       </details>
 

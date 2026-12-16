@@ -1531,7 +1531,7 @@
         <div id="fish-wallet-data" class="wallet-data">尚未查询 · 点右上刷新</div>
       </div>
       <div class="key-drawer-note">
-        <div><strong>多声道路由：</strong><strong>沈知韫 / 苏婉青 / 徐念薇</strong>对白随全局分档切换模型，女主心声恒走免费 <code>s2.1-pro-free</code>；<strong>旁白 / 动作 / 徐志北 / 徐志北·心声</strong>恒走免费档（$0）；徐承邺及次要 NPC 静默无声。</div>
+        <div><strong>多声道路由：</strong><strong>沈知韫 / 苏婉青 / 徐念薇</strong>对白随全局分档切换模型，女主心声恒走免费 <code>s3-pro-free</code>（未灰度自动回退 S2.1）；<strong>旁白 / 动作 / 徐志北 / 徐志北·心声</strong>恒走免费档（$0）；徐承邺及次要 NPC 静默无声。</div>
         <div style="margin-top:6px;">正式语气由台词内标签驱动；「试听情绪」仅用于试听，保存配置时 <code>emotion</code> 自动清空。</div>
       </div>
     </div>
@@ -1596,16 +1596,20 @@
     const FREE_DEFAULT_ROLES = new Set(['旁白', '动作', '徐志北', '徐志北·心声']);
 
     let fishTtsModels = [
-        { id: "s2.1-pro", name: "S2.1 Pro（官方生产主力 · 高质稳定）" },
-        { id: "s2.1-pro-free", name: "S2.1 Pro Free（同质免费开发档）" },
+        { id: "s3-pro-free", name: "S3 Pro Free（新一代零费用主力 · 原生 XML · 推荐）" },
+        { id: "s3-pro", name: "S3 Pro（新一代稳定生产档 · 原生 XML · $15/M字节）" },
         { id: "drama-3", name: "Drama 3（自然语言导演 / 局部标签旗舰）" },
+        { id: "s2.1-pro-free", name: "S2.1 Pro Free（兼容免费档）" },
+        { id: "s2.1-pro", name: "S2.1 Pro（兼容生产档 · $15/M字节）" },
         { id: "s2-pro", name: "S2 Pro（上一代开源 S2）" }
     ];
 
     const MODEL_NOTES = {
-        "s2.1-pro": "官方生产主力（$15/M字节）：原生直认英文 [自然语言] 标签与中文注音；注意官方注明 repetition_penalty 在 S2.1 上不生效。",
-        "s2.1-pro-free": "同质免费开发档（$0）：与 S2.1 Pro 同等音质与标签能力，适合旁白或日常游玩零成本使用（无 TTFA 延迟保障）。",
-        "drama-3": "35B 导演级旗舰：官方推荐 temp 0.90–1.00 / top_p 0.88–0.95 / speed 1.00 / 关 quality-guard；原生支持精炼英文/双语导演词、句中转折、[pause]、7 种词级 XML 与潜台词自动演播。",
+        "s3-pro-free": "新一代免费主力（$0）：原生支持配对 XML 词级标签（<whisper>/<soft>/<emphasis> 等）与开放 [自然语言] 导演词；账号未灰度时自动无缝回退 S2.1 Pro Free。",
+        "s3-pro": "新一代稳定生产档（$15/M字节）：超低延迟与高多音字鲁棒性，原生支持全套配对 XML 词级标签与开放导演词。",
+        "s2.1-pro": "兼容生产档（$15/M字节）：原生直认英文 [自然语言] 标签与中文注音；repetition_penalty 不生效。",
+        "s2.1-pro-free": "兼容免费开发档（$0）：与 S2.1 Pro 同等音质与标签能力，适合旁白或日常游玩零成本使用。",
+        "drama-3": "35B 导演级旗舰（$50/M字节）：官方推荐 temp 0.90–1.00 / top_p 0.88–0.95 / speed 1.00 / 关 quality-guard；原生支持精炼英文/双语导演词、句中转折、[pause]、7 种词级 XML 与潜台词自动演播。",
         "s2-pro": "上一代开源 S2 模型：支持 [bracket] 标签与多角色对话，可作音色听感对照。"
     };
 
@@ -1659,11 +1663,11 @@
         zhiyun: { name: "沈知韫 · D3 掌权反差", tts_model: "drama-3", speed: 1.00, volume: 0, normalize_loudness: false, temperature: 0.94, top_p: 0.90, latency: "normal", chunk_length: 240, min_chunk_length: 45, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 192, sample_rate: 44100, quality_guard: false },
         wanqing: { name: "苏婉青 · D3 灵动气声", tts_model: "drama-3", speed: 1.00, volume: 0, normalize_loudness: false, temperature: 0.98, top_p: 0.93, latency: "normal", chunk_length: 190, min_chunk_length: 30, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 192, sample_rate: 44100, quality_guard: false },
         nianwei: { name: "徐念薇 · D3 清脆冷刺", tts_model: "drama-3", speed: 1.02, volume: 0, normalize_loudness: false, temperature: 0.92, top_p: 0.88, latency: "normal", chunk_length: 220, min_chunk_length: 40, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: false },
-        balanced: { name: "S2.1 均衡对话", tts_model: "s2.1-pro-free", speed: 1.00, volume: 0, normalize_loudness: false, temperature: 0.80, top_p: 0.84, latency: "normal", chunk_length: 220, min_chunk_length: 40, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true },
-        narrator_free: { name: "旁白 · 免费电影腔", tts_model: "s2.1-pro-free", speed: 0.94, volume: 0, normalize_loudness: true, temperature: 0.58, top_p: 0.66, latency: "balanced", chunk_length: 260, min_chunk_length: 55, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true },
-        action_crisp: { name: "动作 · 轻快克制", tts_model: "s2.1-pro-free", speed: 1.03, volume: -1.5, normalize_loudness: true, temperature: 0.64, top_p: 0.72, latency: "balanced", chunk_length: 220, min_chunk_length: 40, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true },
-        zhibei: { name: "徐志北 · 沉稳男声", tts_model: "s2.1-pro-free", speed: 0.98, volume: 0, normalize_loudness: true, temperature: 0.60, top_p: 0.70, latency: "balanced", chunk_length: 200, min_chunk_length: 35, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true },
-        zhibei_thought: { name: "徐志北·心声 · 内敛低语", tts_model: "s2.1-pro-free", speed: 0.94, volume: -2.5, normalize_loudness: false, temperature: 0.56, top_p: 0.68, latency: "balanced", chunk_length: 200, min_chunk_length: 35, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true }
+        balanced: { name: "S3 均衡对话", tts_model: "s3-pro-free", speed: 1.00, volume: 0, normalize_loudness: false, temperature: 0.80, top_p: 0.84, latency: "normal", chunk_length: 220, min_chunk_length: 40, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true },
+        narrator_free: { name: "旁白 · 免费电影腔", tts_model: "s3-pro-free", speed: 0.94, volume: 0, normalize_loudness: true, temperature: 0.58, top_p: 0.66, latency: "balanced", chunk_length: 260, min_chunk_length: 55, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true },
+        action_crisp: { name: "动作 · 轻快克制", tts_model: "s3-pro-free", speed: 1.03, volume: -1.5, normalize_loudness: true, temperature: 0.64, top_p: 0.72, latency: "balanced", chunk_length: 220, min_chunk_length: 40, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true },
+        zhibei: { name: "徐志北 · 沉稳男声", tts_model: "s3-pro-free", speed: 0.98, volume: 0, normalize_loudness: true, temperature: 0.60, top_p: 0.70, latency: "balanced", chunk_length: 200, min_chunk_length: 35, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true },
+        zhibei_thought: { name: "徐志北·心声 · 内敛低语", tts_model: "s3-pro-free", speed: 0.94, volume: -2.5, normalize_loudness: false, temperature: 0.56, top_p: 0.68, latency: "balanced", chunk_length: 200, min_chunk_length: 35, condition_on_previous_chunks: true, normalize: true, language: "zh-CN", format: "mp3", mp3_bitrate: 128, sample_rate: 44100, quality_guard: true }
     };
 
     const testEmotions = {};
@@ -1806,8 +1810,8 @@
     }
 
     const STUDIO_TIER_LABELS = {
-        free: '标准免费档（s2.1-pro-free · $0 推荐）',
-        pro: '稳定生产档（三女主 s2.1-pro · 旁白/动作/主角免费）',
+        free: '标准免费档（S3 Pro Free · $0 推荐）',
+        pro: '稳定生产档（三女主 S3 Pro · 旁白/动作/主角免费）',
         drama: '旗舰导演档（三女主 drama-3 高消费 · 旁白/动作/主角免费）',
         custom: '自定义（逐角色独立设置）'
     };

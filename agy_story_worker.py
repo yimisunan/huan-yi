@@ -39,6 +39,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import story_compiler as sc  # noqa: E402
+import voice_director as vd  # noqa: E402
 
 DEFAULT_CONFIG_PATH = ROOT / 'agy_worker_config.json'
 STAGE1_CWD = ROOT / '.round-runtime' / 'agy-stage1-cwd'
@@ -47,7 +48,9 @@ STAGE2_CWD = ROOT / '.round-runtime' / 'agy-stage2-cwd'
 STAGE2_FAILED_DUMP_DIR = ROOT / '日志' / 'stage2_failed_raw'
 STAGE2_FAILED_DUMP_KEEP = 30
 FUSION_CWD = ROOT / '.round-runtime' / 'agy-fusion-cwd'
+VOICE_DIRECTOR_CWD = ROOT / '.round-runtime' / 'agy-voice-director-cwd'
 _FUSION_AGY_LOCK = threading.Lock()
+_VOICE_DIRECTOR_AGY_LOCK = threading.Lock()
 QUOTA_AUTO_COOLDOWN_SECONDS = 120.0
 QUOTA_MANUAL_COOLDOWN_SECONDS = 30.0
 QUOTA_ERROR_COOLDOWN_SECONDS = 15.0
@@ -110,6 +113,14 @@ Follow these runtime constraints with zero exceptions:
 2. Output ONLY ONE raw, valid JSON object matching the custom shop / wardrobe forge schema (`scene_diagnosis`, `existing_recommendations`, `custom_items`). NEVER wrap it in markdown code fences (```), and NEVER add explanations or prose before or after the JSON object.
 """
 
+VOICE_DIRECTOR_RUNTIME_LOCK_TEXT = """# Stage 1.5 Voice Director JSON Polish Lock
+
+You are executing a stateless voice-direction polishing request for a live interactive theater engine.
+Follow these runtime constraints with zero exceptions:
+1. NEVER invoke any tools (no file reading, no shell commands, no web search, no subagents). All dialogue context and target Fish TTS tier rules are already provided in your system rules and user JSON payload.
+2. Output ONLY ONE raw, valid JSON object matching `{"scripts":[{"idx":int,"voice_script":"..."}]}`. NEVER wrap it in markdown code fences (```), NEVER alter spoken words, and NEVER add prose before or after the JSON object.
+"""
+
 _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 _THINK_TAG_RE = re.compile(r'<think(?:ing)?>[\s\S]*?</think(?:ing)?>', re.IGNORECASE)
 _FENCE_RE = re.compile(r'```(?:json)?\s*([\s\S]*?)```', re.IGNORECASE)
@@ -167,6 +178,18 @@ def default_config() -> dict:
         'fusion': {
             'target': 'secondary',
             'timeout_seconds': 90,
+        },
+        'voice_director': {
+            'mode': 'off',
+            'provider': 'follow_settlement',
+            'agy_model_id': 'gemini-4-carbon-low',
+            'protocol': 'openai',
+            'base_url': '',
+            'api_key': '',
+            'model_id': '',
+            'timeout_seconds': 12,
+            'max_tokens': 1400,
+            'temperature': 0.45,
         },
     }
 
@@ -1547,6 +1570,240 @@ def call_fusion_via_agy_oneshot(
             sess.close()
 
 
+def call_voice_director_via_agy_oneshot(
+    agy_bin: str,
+    model_id: str,
+    system_prompt: str,
+    user_content: str,
+    *,
+    timeout: float = 25.0,
+) -> str:
+    """Run an isolated lightweight Antigravity CLI pass for Voice Director (opt-in only)."""
+    with _VOICE_DIRECTOR_AGY_LOCK:
+        overflow, _stats = prepare_stage2_rules(
+            system_prompt,
+            cwd=VOICE_DIRECTOR_CWD,
+            lock_text=VOICE_DIRECTOR_RUNTIME_LOCK_TEXT,
+        )
+        prompt = f'{overflow}\n\n{user_content}' if overflow else user_content
+        sess = AgyPersistentSession(agy_bin, model_id, cwd=VOICE_DIRECTOR_CWD, label='Voice Director')
+        try:
+            sess.start()
+            res = sess.send_turn(prompt, timeout=timeout)
+            return str(res.get('text') or '')
+        finally:
+            sess.close()
+
+
+def resolve_voice_director_channel(cfg: dict) -> dict:
+    """Resolve effective inference channel for Stage 1.5 Voice Director without silently burning Antigravity quota."""
+    vd_cfg = dict((cfg or {}).get('voice_director') or {})
+    st_cfg = dict((cfg or {}).get('settlement') or {})
+    mode = vd.normalize_mode(vd_cfg.get('mode'), default='off')
+    provider = vd.normalize_provider(vd_cfg.get('provider'), default='follow_settlement')
+    timeout_sec = max(5.0, min(60.0, float(vd_cfg.get('timeout_seconds') or 12)))
+    max_tokens = max(400, min(4096, int(vd_cfg.get('max_tokens') or 1400)))
+    temperature = max(0.0, min(1.0, float(vd_cfg.get('temperature') if vd_cfg.get('temperature') is not None else 0.45)))
+
+    if provider == 'antigravity':
+        return {
+            'ready': True,
+            'mode': mode,
+            'provider': 'antigravity',
+            'kind': 'antigravity',
+            'model_id': str(vd_cfg.get('agy_model_id') or 'gemini-4-carbon-low').strip() or 'gemini-4-carbon-low',
+            'timeout_seconds': max(timeout_sec, 18.0),
+            'max_tokens': max_tokens,
+            'temperature': temperature,
+            'reason': '',
+        }
+
+    if provider == 'custom_api':
+        proto = str(vd_cfg.get('protocol') or 'openai').strip().lower()
+        if proto not in ('openai', 'gemini', 'anthropic'):
+            proto = 'openai'
+        api_key = str(vd_cfg.get('api_key') or '').strip()
+        model_id = str(vd_cfg.get('model_id') or '').strip()
+        base_url = str(vd_cfg.get('base_url') or 'https://api.openai.com/v1').strip()
+        if not api_key or not model_id:
+            return {
+                'ready': False,
+                'mode': mode,
+                'provider': 'custom_api',
+                'kind': 'api',
+                'model_id': model_id,
+                'reason': '语音导演独立 API 未配置密钥或模型名',
+            }
+        return {
+            'ready': True,
+            'mode': mode,
+            'provider': 'custom_api',
+            'kind': 'api',
+            'model_id': model_id,
+            'api_cfg': {
+                'protocol': proto,
+                'base_url': base_url,
+                'api_key': api_key,
+                'model_id': model_id,
+                'temperature': temperature,
+                'max_tokens': max_tokens,
+                'timeout_seconds': timeout_sec,
+                'extra_headers': {},
+                'extra_body': {},
+            },
+            'timeout_seconds': timeout_sec,
+            'max_tokens': max_tokens,
+            'temperature': temperature,
+            'reason': '',
+        }
+
+    # Default: follow_settlement — reuse external secondary API with thinking=off; NEVER silently burn Antigravity quota
+    st_proto = str(st_cfg.get('protocol') or 'openai').strip().lower()
+    if st_proto == 'antigravity':
+        return {
+            'ready': False,
+            'mode': mode,
+            'provider': 'follow_settlement',
+            'kind': 'none',
+            'model_id': '',
+            'reason': '副模型当前走 Antigravity，为保护反重力额度默认跳过语音导演（如需消耗反重力请手动切换语音导演通道）',
+        }
+    api_key = str(st_cfg.get('api_key') or '').strip()
+    model_id = str(st_cfg.get('model_id') or '').strip()
+    if not api_key or not model_id:
+        return {
+            'ready': False,
+            'mode': mode,
+            'provider': 'follow_settlement',
+            'kind': 'none',
+            'model_id': model_id,
+            'reason': '未配置外部副模型 API 密钥或模型名，已自动走底座直出',
+        }
+    return {
+        'ready': True,
+        'mode': mode,
+        'provider': 'follow_settlement',
+        'kind': 'api',
+        'model_id': model_id,
+        'api_cfg': {
+            'protocol': st_proto,
+            'base_url': str(st_cfg.get('base_url') or 'https://api.openai.com/v1').strip(),
+            'api_key': api_key,
+            'model_id': model_id,
+            'temperature': temperature,
+            'max_tokens': max_tokens,
+            'timeout_seconds': timeout_sec,
+            'extra_headers': dict(st_cfg.get('extra_headers') or {}),
+            'extra_body': dict(st_cfg.get('extra_body') or {}),
+        },
+        'timeout_seconds': timeout_sec,
+        'max_tokens': max_tokens,
+        'temperature': temperature,
+        'reason': '',
+    }
+
+
+def run_voice_director_pass(
+    cfg: dict,
+    messages: list[dict],
+    *,
+    tier: str,
+    tts_model: str,
+    intimate_level: int = 0,
+    recent_tags: list[str] | tuple[str, ...] = (),
+    target_indices: list[int] | None = None,
+    agy_bin: str = 'agy',
+    force: bool = False,
+) -> dict:
+    """Execute one Stage 1.5 Voice Director pass and validate output against zero-tamper & UTF-8 byte locks."""
+    channel = resolve_voice_director_channel(cfg)
+    if not channel.get('ready'):
+        return {
+            'ok': False,
+            'status': 'skipped_unconfigured',
+            'reason': str(channel.get('reason') or '语音导演通道未就绪'),
+            'duration_ms': 0,
+            'accepted': {},
+            'rejected': {},
+            'patched_messages': messages,
+        }
+    if not force and channel.get('mode') == 'off':
+        return {
+            'ok': False,
+            'status': 'skipped_off',
+            'reason': '语音导演开关已关闭',
+            'duration_ms': 0,
+            'accepted': {},
+            'rejected': {},
+            'patched_messages': messages,
+        }
+
+    t0 = time.monotonic()
+    sys_prompt, user_json = vd.build_voice_director_prompt(
+        messages,
+        tier=tier,
+        tts_model=tts_model,
+        intimate_level=intimate_level,
+        target_indices=target_indices,
+        recent_tags=recent_tags,
+    )
+    try:
+        if channel['kind'] == 'antigravity':
+            raw = call_voice_director_via_agy_oneshot(
+                agy_bin,
+                channel['model_id'],
+                sys_prompt,
+                user_json,
+                timeout=float(channel.get('timeout_seconds') or 25.0),
+            )
+        else:
+            raw = call_settlement_api(
+                channel['api_cfg'],
+                sys_prompt,
+                user_json,
+                enable_thinking=False,
+                max_tokens_override=int(channel.get('max_tokens') or 1400),
+            )
+        checked = vd.validate_and_apply_voice_scripts(
+            messages,
+            raw,
+            tier=tier,
+            tts_model=tts_model,
+            target_indices=target_indices,
+        )
+        elapsed_ms = max(0, int((time.monotonic() - t0) * 1000))
+        ok = bool(checked['accepted'])
+        return {
+            'ok': ok,
+            'status': 'polished' if ok else 'rejected_all',
+            'reason': '' if ok else str(checked.get('rejected') or '无通过校验的对白'),
+            'duration_ms': elapsed_ms,
+            'tier': checked['tier'],
+            'tts_model': tts_model,
+            'model_id': channel.get('model_id') or '',
+            'provider': channel.get('provider') or '',
+            'accepted': checked['accepted'],
+            'rejected': checked['rejected'],
+            'patched_messages': checked['patched_messages'],
+            'stats': checked['stats'],
+        }
+    except Exception as exc:
+        elapsed_ms = max(0, int((time.monotonic() - t0) * 1000))
+        return {
+            'ok': False,
+            'status': 'error',
+            'reason': str(exc)[:300],
+            'duration_ms': elapsed_ms,
+            'tier': vd.normalize_tier(tier, default='free'),
+            'tts_model': tts_model,
+            'model_id': channel.get('model_id') or '',
+            'provider': channel.get('provider') or '',
+            'accepted': {},
+            'rejected': {},
+            'patched_messages': messages,
+        }
+
+
 def build_tail_hook(messages: list[dict]) -> str:
     """Build cross-window continuity tail hook (surface beats only; never leaks [T:] thoughts or subtext)."""
     if not messages:
@@ -2221,46 +2478,57 @@ class AgyStoryWorker:
             stream_rev = 0
             last_pushed_count = -1
             last_push_at = 0.0
+            preview_lock = threading.Lock()
 
-            def push_preview(stage: str, messages: list[dict], cp: dict | None = None) -> None:
+            def push_preview(
+                stage: str,
+                messages: list[dict],
+                cp: dict | None = None,
+                *,
+                voice_director_pending: bool = False,
+            ) -> None:
                 nonlocal stream_rev
                 if cancel_event.is_set():
                     return
-                stream_rev += 1
-                s_body: dict = {
-                    'lease': lease,
-                    'stage': stage,
-                    'messages': messages,
-                    'revision': stream_rev,
-                }
-                if cp is not None:
-                    s_body['stage1_checkpoint'] = cp
-                try:
-                    self._worker_http(
-                        f'/api/story/worker/{urllib.parse.quote(key, safe="")}/stream',
-                        method='POST',
-                        body=s_body,
-                        timeout=10,
-                    )
-                except Exception as exc:
-                    if 'HTTP 409' in str(exc) or '已失效' in str(exc):
-                        if not cancel_event.is_set():
-                            _log(f'流式推送收到 409（任务已取消/失效），立即中止当前生成')
-                            cancel_event.set()
-                        return
+                with preview_lock:
+                    stream_rev += 1
+                    cur_rev = stream_rev
+                    s_body: dict = {
+                        'lease': lease,
+                        'stage': stage,
+                        'messages': messages,
+                        'revision': cur_rev,
+                    }
                     if cp is not None:
-                        s_body.pop('stage1_checkpoint', None)
-                        try:
-                            self._worker_http(
-                                f'/api/story/worker/{urllib.parse.quote(key, safe="")}/stream',
-                                method='POST',
-                                body=s_body,
-                                timeout=10,
-                            )
-                        except Exception:
-                            pass
-                    else:
-                        _log(f'流式预览推送跳过: {exc}')
+                        s_body['stage1_checkpoint'] = cp
+                    if voice_director_pending:
+                        s_body['voice_director_pending'] = True
+                    try:
+                        self._worker_http(
+                            f'/api/story/worker/{urllib.parse.quote(key, safe="")}/stream',
+                            method='POST',
+                            body=s_body,
+                            timeout=10,
+                        )
+                    except Exception as exc:
+                        if 'HTTP 409' in str(exc) or '已失效' in str(exc):
+                            if not cancel_event.is_set():
+                                _log(f'流式推送收到 409（任务已取消/失效），立即中止当前生成')
+                                cancel_event.set()
+                            return
+                        if cp is not None:
+                            s_body.pop('stage1_checkpoint', None)
+                            try:
+                                self._worker_http(
+                                    f'/api/story/worker/{urllib.parse.quote(key, safe="")}/stream',
+                                    method='POST',
+                                    body=s_body,
+                                    timeout=10,
+                                )
+                            except Exception:
+                                pass
+                        else:
+                            _log(f'流式预览推送跳过: {exc}')
 
             resume_cp = material.get('stage1_checkpoint')
             if (
@@ -2417,7 +2685,90 @@ class AgyStoryWorker:
                 'generation_ms': gen_ms,
                 'base_audit': base_audit,
             }
-            push_preview('settling', final_msgs, stage1_checkpoint)
+
+            # ---- Stage 1.5: Parallel Zero-Block Voice Director ----
+            v_ctx = material.get('voice_context') if isinstance(material.get('voice_context'), dict) else {}
+            vd_tier = vd.normalize_tier(v_ctx.get('tier'), default='free')
+            vd_tts_model = str(v_ctx.get('heroine_model') or 's3-pro-free').strip()
+            vd_intimate_active = bool(v_ctx.get('intimate_active'))
+            vd_intimate_level = int(v_ctx.get('intimate_level') or 0)
+            vd_recent_tags = list(v_ctx.get('recent_repeated_tags') or ())
+            vd_channel = resolve_voice_director_channel(self.cfg)
+            prev_cp_bundle = (
+                resume_cp.get('voice_scripts')
+                if (resumed_stage2 and isinstance(resume_cp, dict) and isinstance(resume_cp.get('voice_scripts'), dict))
+                else None
+            )
+            vd_should_run = bool(
+                prev_cp_bundle is None
+                and vd_channel.get('ready')
+                and vd.should_run_voice_director(
+                    vd_channel.get('mode'),
+                    tier=vd_tier,
+                    messages=final_msgs,
+                    intimate_active=vd_intimate_active,
+                )
+            )
+            if prev_cp_bundle is not None:
+                stage1_checkpoint['voice_scripts'] = prev_cp_bundle
+            push_preview('settling', final_msgs, stage1_checkpoint, voice_director_pending=vd_should_run)
+
+            vd_state: dict = {
+                'done': not vd_should_run,
+                'status': (
+                    'reused_checkpoint' if prev_cp_bundle is not None
+                    else ('pending' if vd_should_run else ('skipped_off' if vd_channel.get('mode') == 'off' else 'skipped'))
+                ),
+                'duration_ms': 0,
+                'tier': vd_tier,
+                'tts_model': vd_tts_model,
+                'bundle': prev_cp_bundle,
+                'patched_msgs': final_msgs,
+                'current_stage': 'settling',
+            }
+            vd_thread: threading.Thread | None = None
+            if vd_should_run:
+                vd_cfg_snap = copy.deepcopy(self.cfg)
+
+                def _run_vd_worker():
+                    res_vd = run_voice_director_pass(
+                        vd_cfg_snap,
+                        final_msgs,
+                        tier=vd_tier,
+                        tts_model=vd_tts_model,
+                        intimate_level=vd_intimate_level,
+                        recent_tags=vd_recent_tags,
+                        agy_bin=self.agy_bin,
+                    )
+                    vd_state['duration_ms'] = int(res_vd.get('duration_ms') or 0)
+                    vd_state['status'] = str(res_vd.get('status') or 'error')
+                    if res_vd.get('ok') and res_vd.get('accepted'):
+                        vd_state['patched_msgs'] = res_vd['patched_messages']
+                        vd_state['bundle'] = {
+                            'tier': vd_tier,
+                            'tts_model': vd_tts_model,
+                            'scripts': [
+                                {'idx': idx, 'voice_script': script}
+                                for idx, script in sorted(res_vd['accepted'].items())
+                            ],
+                        }
+                        stage1_checkpoint['foreground_messages'] = vd_state['patched_msgs']
+                        stage1_checkpoint['voice_scripts'] = vd_state['bundle']
+                        st = res_vd.get('stats') or {}
+                        _log(
+                            f'Stage 1.5 语音导演完成 ({vd_state["duration_ms"]}ms, tier={vd_tier}, '
+                            f'accepted={st.get("accepted", 0)}/{st.get("targets", 0)}, '
+                            f'bytes={st.get("bytes_before", 0)}->{st.get("bytes_after", 0)})'
+                        )
+                        if not cancel_event.is_set():
+                            cur_stg = str(vd_state.get('current_stage') or 'settling')
+                            push_preview(cur_stg, vd_state['patched_msgs'], voice_director_pending=False)
+                    else:
+                        _log(f'Stage 1.5 语音导演回退原句 ({vd_state["status"]}): {res_vd.get("reason") or ""}')
+                    vd_state['done'] = True
+
+                vd_thread = threading.Thread(target=_run_vd_worker, daemon=True)
+                vd_thread.start()
 
             # ---- Stage 2: Direct Secondary Model Settlement ----
             settle_spec = material.get('settlement_spec') or {}
@@ -2472,7 +2823,8 @@ class AgyStoryWorker:
                     else settle_model_id
                 )
                 if attempt > 1:
-                    push_preview('settling_retry', final_msgs)
+                    vd_state['current_stage'] = 'settling_retry'
+                    push_preview('settling_retry', vd_state['patched_msgs'], voice_director_pending=not vd_state['done'])
                 settle_user_obj = {
                     'context': settle_spec.get('user_context'),
                     'foreground_messages': final_msgs,
@@ -2544,14 +2896,16 @@ class AgyStoryWorker:
                     raise RuntimeError(f'后台结算失败：{last_settle_err}{diag_suffix}') from exc
 
                 settle_ms = max(0, int((time.monotonic() - settle_started) * 1000))
-                dual_text = json.dumps(
-                    {
-                        'dual_stage_version': 1,
-                        'foreground_text': fg_text,
-                        'settlement': settlement_obj,
-                    },
-                    ensure_ascii=False,
-                )
+                if vd_thread is not None and vd_thread.is_alive():
+                    vd_thread.join(timeout=1.5)
+                dual_payload: dict = {
+                    'dual_stage_version': 1,
+                    'foreground_text': fg_text,
+                    'settlement': settlement_obj,
+                }
+                if isinstance(vd_state.get('bundle'), dict):
+                    dual_payload['voice_scripts'] = vd_state['bundle']
+                dual_text = json.dumps(dual_payload, ensure_ascii=False)
                 submit_body: dict = {
                     'lease': lease,
                     'text': dual_text,
@@ -2576,6 +2930,9 @@ class AgyStoryWorker:
                         'generation_passes': gen_passes,
                         'settlement_passes': attempt,
                         'settlement_model_id': eff_settle_model,
+                        'voice_director_ms': int(vd_state.get('duration_ms') or 0),
+                        'voice_director_tier': str(vd_state.get('tier') or ''),
+                        'voice_director_status': str(vd_state.get('status') or ''),
                     },
                 }
                 if attempt < 3:

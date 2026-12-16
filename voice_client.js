@@ -75,7 +75,7 @@
         if (voice.startsWith('edge:')) {
             Object.assign(body, { rate: cfg.rate || '-8%', pitch: cfg.pitch || '-4Hz', volume: cfg.volume || '+0%', emotion: '' });
         } else {
-            Object.assign(body, normalizeFish(cfg), { tts_model: cfg.tts_model || settings.fish_tts_model || 's2.1-pro-free' });
+            Object.assign(body, normalizeFish(cfg), { tts_model: cfg.tts_model || settings.fish_tts_model || 's3-pro-free' });
             if (prosodyMod && typeof prosodyMod === 'object') {
                 const sc = number(prosodyMod.speed_scale, 1, 0.85, 1.10);
                 if (Math.abs(sc - 1) >= 0.005) body.speed_scale = +sc.toFixed(2);
@@ -94,6 +94,7 @@
                 if (typeof extra.voice_script === 'string' && extra.voice_script.trim()) {
                     body.voice_script = extra.voice_script.trim();
                 }
+                if (extra.skip_auto_cue === true) body.skip_auto_cue = true;
                 if (extra.retake === true) body.retake = true;
                 if (extra.raw_params === true) body.raw_params = true;
             }
@@ -322,6 +323,9 @@
             }
             if (typeof it.voice_script === 'string' && it.voice_script.trim()) {
                 row.voice_script = it.voice_script.trim();
+            }
+            if (it.skip_auto_cue === true) {
+                row.skip_auto_cue = true;
             }
             return row;
         });

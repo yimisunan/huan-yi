@@ -90,7 +90,7 @@ class TestDrama3VoicePipeline(unittest.TestCase):
             res = self.client.post('/api/tts', json={'text': '[warm teasing] 喝口茶。', 'speaker': '苏婉青'})
             self.assertEqual(res.status_code, 200)
             model, payload = captured[-1]
-            self.assertEqual(model, 's2.1-pro-free')
+            self.assertEqual(model, 's3-pro-free')
             self.assertEqual(payload['temperature'], 0.84)
             self.assertEqual(payload['top_p'], 0.87)
             self.assertEqual(payload['prosody']['speed'], 0.99)
@@ -609,7 +609,7 @@ class TestDrama3VoicePipeline(unittest.TestCase):
         j_pre = voice_mod._prepare_tts_job({'speaker': '徐志北·心声', 'text': '今晚先按兵不动。', 'emotion': 'soft'})
         j_live = voice_mod._prepare_tts_job({
             'speaker': '徐志北·心声', 'voice': 'fish:protag-id', 'text': '今晚先按兵不动。',
-            'emotion': 'soft', 'tts_model': 's2.1-pro-free',
+            'emotion': 'soft', 'tts_model': voice_mod.FISH_FREE_TTS_MODEL,
             'speed': 0.94, 'volume': -2.5, 'normalize_loudness': False,
             'temperature': 0.56, 'top_p': 0.68, 'latency': 'balanced',
             'chunk_length': 200, 'min_chunk_length': 35, 'repetition_penalty': 1.18,
