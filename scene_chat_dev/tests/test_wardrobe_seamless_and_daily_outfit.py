@@ -57,6 +57,31 @@ class WardrobeSeamlessAndDailyOutfitTests(unittest.TestCase):
             ]
             save_store.save_bundle(ws, st, ly)
             engine = rr._engine(ws, ws)
+            files_map = {
+                rr.FILES[0]: (ws / rr.FILES[0]).read_bytes(),
+                rr.FILES[1]: (ws / rr.FILES[1]).read_bytes(),
+                '存档/save_state.json': (ws / '存档/save_state.json').read_bytes(),
+            }
+            # 0) ir.operation() accepts wear_after both standalone AND inside batch_item_actions
+            v_single = ir.operation(
+                ws, files_map,
+                {'code': 'transfer_item', 'item_id': 'ITEM-050', 'recipient': '苏婉青', 'quantity': 1, 'wear_after': True},
+                explicit=True,
+            )
+            self.assertTrue(v_single.get('wear_after'))
+            v_batch = ir.operation(
+                ws, files_map,
+                {
+                    'code': 'batch_item_actions',
+                    'actions': [
+                        {'code': 'transfer_item', 'item_id': 'ITEM-050', 'recipient': '苏婉青', 'quantity': 1, 'wear_after': True},
+                        {'code': 'transfer_item', 'item_id': 'ITEM-051', 'recipient': '苏婉青', 'quantity': 1, 'wear_after': True},
+                    ],
+                },
+                explicit=True,
+            )
+            self.assertEqual(len(v_batch['actions']), 2)
+            self.assertTrue(all(a.get('wear_after') for a in v_batch['actions']))
 
             # 1) boldness=1 accessory with wear_after=True equips immediately in 1 step!
             res_ok = engine.apply_interaction_operation(

@@ -1410,7 +1410,7 @@ def operation(root, files, proposed, text='', explicit=False):
         return None
     rr._keys(
         proposed,
-        {'code', 'destination', 'companions', 'item_id', 'recipient', 'quantity', 'target', 'spot', 'hidden', 'keepsake_id', 'action_type', 'actions'},
+        {'code', 'destination', 'companions', 'item_id', 'recipient', 'quantity', 'wear_after', 'target', 'spot', 'hidden', 'keepsake_id', 'action_type', 'actions'},
         'operation',
         {'code'},
     )
