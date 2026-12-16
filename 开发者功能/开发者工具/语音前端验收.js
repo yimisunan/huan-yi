@@ -94,7 +94,7 @@ async function run() {
         return Promise.resolve(response({ configured: false }));
     });
     const defaultPayload = csrfCtx.client.buildPayload('测试文本', { voice: 'fish:abc' }, {}, '', '沈知韫');
-    assert.equal(defaultPayload.tts_model, 's2.1-pro-free');
+    assert.equal(defaultPayload.tts_model, 's3-pro-free');
     assert.equal(defaultPayload.speaker, '沈知韫');
     assert.equal(defaultPayload.language, 'zh-CN');
     assert.equal(defaultPayload.latency, 'balanced');
@@ -221,7 +221,7 @@ async function run() {
     // Verify audioCache model-keying + invalidation on tier switch + Scheme A/B confirmation hooks + Drama 3 retake & subtext forwarding
     assert.match(storySource, /function clearAudioCache\(\)[\s\S]*?audioCache\.clear\(\)/);
     assert.match(storySource, /function invalidateVoiceConfig\(\)[\s\S]*?clearAudioCache\(\)/);
-    assert.match(storySource, /function audioCacheKey\(id,\s*who,\s*cfg,\s*settings,\s*prosodyMod\s*=\s*null,\s*contextHint\s*=\s*'',\s*subtextHint\s*=\s*''(?:,\s*isThought\s*=\s*false)?\)/);
+    assert.match(storySource, /function audioCacheKey\(id,\s*who,\s*cfg,\s*settings,\s*prosodyMod\s*=\s*null,\s*contextHint\s*=\s*'',\s*subtextHint\s*=\s*''(?:,\s*isThought\s*=\s*false)?(?:,\s*voiceScript\s*=\s*''(?:,\s*skipAutoCue\s*=\s*false)?)?\)/);
     assert.match(storySource, /function findAdjacentActionHint\(messages,\s*index,\s*speaker\)/);
     assert.doesNotMatch(storySource, /function findAdjacentThoughtHint\(/, 'dead findAdjacentThoughtHint must remain removed to prevent inner-thought TTS leakage');
     assert.match(storySource, /msg-retake-btn/);

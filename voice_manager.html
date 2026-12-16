@@ -3,1551 +3,2044 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#0d0b09">
+  <meta name="theme-color" content="#0b0b0d">
   <title>深渊天平 · 声学工坊</title>
   <style>
-    :root {
-      color-scheme: dark;
-      --bg: #0c0a09;
-      --bg-elev: #15120f;
-      --surface: #1b1713;
-      --surface-2: #241f1a;
-      --surface-3: #2e2720;
-      --glass: rgba(18, 15, 12, 0.88);
-      --ink: #f2ebe0;
-      --ink-soft: #cdc2b2;
-      --muted: #938676;
-      --gold: #d8b476;
-      --gold-bright: #f1d9a8;
-      --gold-deep: #8b6836;
-      --gold-soft: rgba(216, 180, 118, 0.14);
-      --jade: #6db592;
-      --jade-soft: rgba(109, 181, 146, 0.14);
-      --mist: #8eb7d1;
-      --mist-soft: rgba(142, 183, 209, 0.15);
-      --rose: #df9a8b;
-      --rose-soft: rgba(223, 154, 139, 0.15);
-      --amber: #e2a957;
-      --amber-soft: rgba(226, 169, 87, 0.14);
-      --danger: #d46969;
-      --danger-soft: rgba(212, 105, 105, 0.15);
-      --line: rgba(216, 180, 118, 0.15);
-      --line-strong: rgba(216, 180, 118, 0.34);
-      --shadow: 0 12px 32px rgba(0, 0, 0, 0.44);
-      --font-serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "STSong", Georgia, serif;
-      --font-sans: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
-    }
-
-    html[data-theme="ivory"] {
-      color-scheme: light;
-      --bg: #f4efe6;
-      --bg-elev: #faf6ee;
-      --surface: #ffffff;
-      --surface-2: #eee6d9;
-      --surface-3: #e3d7c4;
-      --glass: rgba(250, 246, 238, 0.92);
-      --ink: #221d18;
-      --ink-soft: #4c4237;
-      --muted: #7a6e60;
-      --gold: #9a7438;
-      --gold-bright: #7d5b25;
-      --gold-deep: #6b4e21;
-      --gold-soft: rgba(154, 116, 56, 0.11);
-      --jade: #2f7755;
-      --jade-soft: rgba(47, 119, 85, 0.12);
-      --mist: #3b6f8c;
-      --mist-soft: rgba(59, 111, 140, 0.12);
-      --rose: #b65e4d;
-      --rose-soft: rgba(182, 94, 77, 0.12);
-      --amber: #a36514;
-      --amber-soft: rgba(163, 101, 20, 0.11);
-      --danger: #b53a3a;
-      --danger-soft: rgba(181, 58, 58, 0.11);
-      --line: rgba(114, 86, 44, 0.16);
-      --line-strong: rgba(114, 86, 44, 0.34);
-      --shadow: 0 8px 24px rgba(42, 32, 18, 0.09);
-    }
-
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-
-    body {
-      margin: 0;
-      min-height: 100dvh;
-      background:
-        radial-gradient(ellipse 90% 34% at 50% 0%, rgba(216, 180, 118, 0.09), transparent 72%),
-        var(--bg);
-      color: var(--ink);
-      font: 14px/1.6 var(--font-sans);
-      padding: calc(12px + env(safe-area-inset-top, 0px)) 14px calc(138px + env(safe-area-inset-bottom, 0px));
-      -webkit-font-smoothing: antialiased;
-    }
-
-    .shell {
-      width: min(1120px, 100%);
-      margin: 0 auto;
-    }
-
-    /* Studio Top Bar */
-    .studio-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 8px 2px 14px;
-      border-bottom: 1px solid var(--line);
-      margin-bottom: 14px;
-    }
-
-    .brand-lockup {
-      display: flex;
-      align-items: center;
-      gap: 11px;
-      min-width: 0;
-    }
-
-    .crest-svg {
-      width: 36px;
-      height: 36px;
-      color: var(--gold-bright);
-      flex: none;
-    }
-
-    .brand-copy {
-      min-width: 0;
-    }
-
-    .brand-copy h1 {
-      margin: 0;
-      font: 600 18px/1.2 var(--font-serif);
-      letter-spacing: 1.5px;
-      color: var(--ink);
-    }
-
-    .brand-copy p {
-      margin: 2px 0 0;
-      font-size: 11.5px;
-      color: var(--muted);
-      line-height: 1.45;
-      overflow-wrap: anywhere;
-    }
-
-    .header-actions {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      flex: none;
-    }
-
-    .pill-link, .icon-pill-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 5px;
-      min-height: 40px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      background: var(--surface);
-      border: 1px solid var(--line);
-      color: var(--ink-soft);
-      font-size: 12.5px;
-      font-weight: 600;
-      text-decoration: none;
-      cursor: pointer;
-      touch-action: manipulation;
-      transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
-    }
-
-    .pill-link:hover, .icon-pill-btn:hover {
-      border-color: var(--line-strong);
-      color: var(--gold-bright);
-    }
-
-    .icon-svg {
-      width: 16px;
-      height: 16px;
-      flex: none;
-    }
-
-    /* Compact Info & Wallet Strip */
-    .top-meta-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
-      gap: 10px;
-      margin-bottom: 12px;
-    }
-
-    .wallet-panel, .protocol-banner {
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: 14px;
-      padding: 11px 14px;
-    }
-
-    .wallet-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-
-    .wallet-title {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12.5px;
-      font-weight: 700;
-      color: var(--gold-bright);
-    }
-
-    .wallet-data {
-      margin-top: 6px;
-      font-size: 12px;
-      color: var(--muted);
-      line-height: 1.55;
-    }
-
-    .wallet-data strong { color: var(--ink); }
-
-    .protocol-banner {
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: 3px;
-      font-size: 12px;
-      color: var(--muted);
-      line-height: 1.55;
-    }
-
-    .protocol-banner strong { color: var(--ink-soft); }
-
-    .btn-wallet {
-      min-height: 34px;
-      padding: 4px 11px;
-      border-radius: 999px;
-      border: 1px solid var(--line-strong);
-      background: var(--gold-soft);
-      color: var(--gold-bright);
-      font-size: 11.5px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-
-    /* Status Line */
-    .manager-status {
-      min-height: 20px;
-      margin: 0 2px 10px;
-      font-size: 12.5px;
-      color: var(--muted);
-    }
-    .manager-status.is-error { color: var(--danger); }
-
-    /* Character Role Switcher */
-    .pager {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-bottom: 14px;
-      padding: 8px;
-      border-radius: 16px;
-      background: var(--surface);
-      border: 1px solid var(--line);
-      overflow-x: auto;
-      scrollbar-width: none;
-    }
-    .pager::-webkit-scrollbar { display: none; }
-
-    .pager-nav-group {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      flex: none;
-    }
-
-    .pager-info {
-      font-size: 11.5px;
-      font-weight: 700;
-      color: var(--muted);
-      font-variant-numeric: tabular-nums;
-      padding: 0 4px;
-    }
-
-    .pager-btn {
-      min-height: 38px;
-      padding: 6px 10px;
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      background: var(--bg-elev);
-      color: var(--ink-soft);
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-      flex: none;
-    }
-
-    .pager-chips {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      flex: 1 1 auto;
-    }
-
-    .pager-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      min-height: 40px;
-      padding: 4px 12px 4px 5px;
-      border-radius: 999px;
-      border: 1px solid var(--line);
-      background: var(--bg-elev);
-      color: var(--ink-soft);
-      font-size: 12.5px;
-      font-weight: 700;
-      cursor: pointer;
-      white-space: nowrap;
-      flex: none;
-      transition: all 0.18s ease;
-    }
-
-    .pager-chip.active {
-      background: linear-gradient(135deg, rgba(216, 180, 118, 0.24), rgba(139, 104, 54, 0.18));
-      border-color: var(--gold);
-      color: var(--gold-bright);
-    }
-
-    .pager-avatar {
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      object-fit: cover;
-      object-position: 50% 18%;
-      border: 1px solid var(--line-strong);
-      flex: none;
-    }
-
-    .pager-monogram {
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      display: grid;
-      place-items: center;
-      background: var(--surface-3);
-      border: 1px solid var(--line-strong);
-      color: var(--gold-bright);
-      font: 600 12px/1 var(--font-serif);
-      flex: none;
-    }
-
-    .role-dot {
-      display: inline-block;
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--jade);
-      flex: none;
-    }
-    .role-dot.edge { background: var(--mist); }
-    .role-dot.drama { background: var(--rose); }
-
-    .dirty-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--amber);
-      display: inline-block;
-    }
-
-    /* Main Character Card & Grid */
-    .card { margin-bottom: 18px; }
-
-    .card-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 12px;
-      flex-wrap: wrap;
-    }
-
-    .card-identity {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      min-width: 0;
-    }
-
-    .card-avatar {
-      width: 48px;
-      height: 48px;
-      border-radius: 14px;
-      object-fit: cover;
-      object-position: 50% 18%;
-      border: 1.5px solid var(--gold);
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-      flex: none;
-    }
-
-    .card-title {
-      margin: 0;
-      font: 600 20px/1.2 var(--font-serif);
-      letter-spacing: 1px;
-      color: var(--ink);
-    }
-
-    .tag-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-      margin-top: 4px;
-    }
-
-    .engine-tag {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      font-size: 11px;
-      padding: 2px 9px;
-      border-radius: 999px;
-      border: 1px solid transparent;
-      font-weight: 700;
-    }
-
-    .engine-tag.fish { background: var(--gold-soft); color: var(--gold-bright); border-color: var(--line-strong); }
-    .engine-tag.drama { background: var(--rose-soft); color: var(--rose); border-color: rgba(223, 154, 139, 0.35); }
-    .engine-tag.free { background: var(--jade-soft); color: var(--jade); border-color: rgba(109, 181, 146, 0.35); }
-    .engine-tag.edge { background: var(--mist-soft); color: var(--mist); border-color: rgba(142, 183, 209, 0.35); }
-
-    .voice-dashboard {
-      display: grid;
-      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-      gap: 12px;
-      align-items: start;
-    }
-
-    .tool-panel {
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: 16px;
-      padding: 15px;
-      box-shadow: var(--shadow);
-      min-width: 0;
-    }
-
-    .tool-panel.wide { grid-column: 1 / -1; }
-
-    .panel-title {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin: 0 0 13px;
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--gold-bright);
-      letter-spacing: 0.6px;
-    }
-
-    .panel-title span {
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--muted);
-    }
-
-    .form-group { margin-bottom: 13px; }
-    .form-group:last-child { margin-bottom: 0; }
-
-    .form-group label {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--ink-soft);
-      margin-bottom: 6px;
-    }
-
-    select, input[type="text"], input[type="password"], input[type="number"], textarea {
-      width: 100%;
-      min-height: 44px;
-      padding: 9px 12px;
-      border-radius: 11px;
-      border: 1px solid var(--line-strong);
-      background: var(--bg-elev);
-      color: var(--ink);
-      font: 13.5px/1.5 var(--font-sans);
-      outline: none;
-      transition: border-color 0.18s ease, box-shadow 0.18s ease;
-    }
-
-    select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type="number"]:focus, textarea:focus {
-      border-color: var(--gold);
-      box-shadow: 0 0 0 3px var(--gold-soft);
-    }
-
-    textarea { resize: vertical; min-height: 92px; }
-
-    .inline-row {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-    }
-    .inline-row input { flex: 1; min-width: 0; }
-
-    .current-summary {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 10px 12px;
-      border-radius: 12px;
-      background: linear-gradient(135deg, var(--gold-soft), var(--bg-elev));
-      border: 1px solid var(--line-strong);
-      margin-bottom: 13px;
-    }
-    .current-summary strong { display: block; font-size: 13.5px; color: var(--ink); }
-    .current-summary small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); word-break: break-all; }
-
-    .model-callout {
-      margin-top: 7px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      background: var(--bg-elev);
-      border: 1px solid var(--line);
-      font-size: 11.5px;
-      color: var(--ink-soft);
-      line-height: 1.5;
-    }
-
-    /* Quick Tag / Phoneme Insert Chips */
-    .cue-bar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 8px;
-    }
-
-    .cue-chip {
-      min-height: 30px;
-      padding: 3px 9px;
-      border-radius: 999px;
-      border: 1px solid var(--line);
-      background: var(--bg-elev);
-      color: var(--ink-soft);
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
-      flex: none;
-    }
-    .cue-chip:hover { border-color: var(--gold); color: var(--gold-bright); }
-    .cue-chip.is-drama { border-color: rgba(223, 154, 139, 0.35); color: var(--rose); background: var(--rose-soft); }
-    .cue-chip.is-phoneme { border-color: rgba(109, 181, 146, 0.35); color: var(--jade); background: var(--jade-soft); }
-
-    /* Sliders & Parameter Groups */
-    .preset-strip {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 7px;
-      margin-bottom: 14px;
-    }
-
-    .preset-pill {
-      min-height: 36px;
-      padding: 5px 12px;
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      background: var(--bg-elev);
-      color: var(--ink-soft);
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      flex: none;
-    }
-    .preset-pill:hover { border-color: var(--gold); color: var(--gold-bright); background: var(--gold-soft); }
-
-    .param-section {
-      padding: 13px;
-      border-radius: 13px;
-      background: var(--bg-elev);
-      border: 1px solid var(--line);
-      margin-bottom: 12px;
-    }
-    .param-section:last-child { margin-bottom: 0; }
-
-    .param-section-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 11px;
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--gold);
-      letter-spacing: 0.5px;
-    }
-    .param-section-head small { color: var(--muted); font-weight: 500; font-size: 11px; }
-
-    .param-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 13px 16px;
-    }
-
-    .param-grid.three {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-
-    .slider-row {
-      display: flex;
-      flex-direction: column;
-    }
-
-    .slider-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--ink-soft);
-      margin-bottom: 4px;
-    }
-
-    .slider-val {
-      font-weight: 700;
-      color: var(--gold-bright);
-      font-variant-numeric: tabular-nums;
-      min-width: 44px;
-      text-align: right;
-    }
-
-    input[type="range"] {
-      width: 100%;
-      min-height: 36px;
-      accent-color: var(--gold);
-      cursor: pointer;
-      margin: 0;
-    }
-
-    .toggle-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-      margin-top: 10px;
-    }
-
-    .toggle-card {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      padding: 10px 11px;
-      border-radius: 11px;
-      background: var(--surface);
-      border: 1px solid var(--line);
-      cursor: pointer;
-    }
-
-    .toggle-card input[type="checkbox"] {
-      width: 18px;
-      height: 18px;
-      margin-top: 2px;
-      accent-color: var(--gold);
-      flex: none;
-      cursor: pointer;
-    }
-
-    .toggle-card strong {
-      display: block;
-      font-size: 12.5px;
-      color: var(--ink);
-    }
-
-    .toggle-card span {
-      display: block;
-      margin-top: 2px;
-      font-size: 11px;
-      color: var(--muted);
-      line-height: 1.45;
-    }
-
-    .warn-chip {
-      display: inline-flex;
-      align-items: center;
-      padding: 1px 7px;
-      border-radius: 999px;
-      font-size: 10.5px;
-      font-weight: 700;
-      background: var(--amber-soft);
-      color: var(--amber);
-      border: 1px solid rgba(226, 169, 87, 0.32);
-    }
-
-    .hint, .param-help, .fish-search-status {
-      display: block;
-      margin-top: 5px;
-      font-size: 11.5px;
-      line-height: 1.5;
-      color: var(--muted);
-    }
-
-    details.advanced-panel > summary {
-      cursor: pointer;
-      min-height: 42px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--gold-bright);
-      list-style: none;
-    }
-    details.advanced-panel > summary::-webkit-details-marker { display: none; }
-    details.advanced-panel > summary::after { content: '展开 ▾'; font-size: 11.5px; color: var(--muted); }
-    details.advanced-panel[open] > summary::after { content: '收起 ▴'; }
-
-    /* Voice Chips & Search */
-    .voice-chips, .fish-search-results {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 7px;
-      align-items: center;
-      margin-top: 9px;
-    }
-    .chips-label { font-size: 11.5px; color: var(--muted); font-weight: 700; }
-
-    .voice-chip, .fish-search-result {
-      max-width: 100%;
-      min-height: 36px;
-      padding: 5px 11px;
-      border-radius: 999px;
-      border: 1px solid var(--line);
-      background: var(--bg-elev);
-      color: var(--ink-soft);
-      font-size: 12px;
-      cursor: pointer;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .voice-chip.current {
-      background: var(--gold-soft);
-      border-color: var(--gold);
-      color: var(--gold-bright);
-      font-weight: 700;
-    }
-    .fish-search-result {
-      background: var(--mist-soft);
-      border-color: rgba(142, 183, 209, 0.35);
-      color: var(--mist);
-    }
-    .chip-cur { margin-left: 5px; font-size: 10px; }
-    .voice-chip-del {
-      min-width: 34px;
-      min-height: 34px;
-      padding: 2px 6px;
-      border: 0;
-      background: transparent;
-      color: var(--muted);
-      font-size: 14px;
-      cursor: pointer;
-      flex: none;
-    }
-    .voice-chip-del:hover { color: var(--danger); }
-
-    /* Buttons */
-    .btn-group {
-      display: flex;
-      gap: 9px;
-      flex-wrap: wrap;
-    }
-
-    button {
-      font-family: inherit;
-      touch-action: manipulation;
-    }
-
-    .btn-primary, .btn-test, .secondary-action, .btn-small {
-      min-height: 46px;
-      padding: 10px 14px;
-      border-radius: 12px;
-      font-size: 13.5px;
-      font-weight: 700;
-      cursor: pointer;
-      transition: transform 0.12s ease, opacity 0.16s ease, border-color 0.16s ease;
-    }
-
-    .btn-primary:active, .btn-test:active, .secondary-action:active {
-      transform: scale(0.975);
-    }
-
-    .btn-test {
-      flex: 1 1 auto;
-      border: 1px solid var(--line-strong);
-      background: linear-gradient(135deg, rgba(216, 180, 118, 0.25), rgba(139, 104, 54, 0.18));
-      color: var(--gold-bright);
-    }
-
-    .secondary-action {
-      flex: 0 0 auto;
-      border: 1px solid var(--line-strong);
-      background: var(--surface-2);
-      color: var(--ink-soft);
-    }
-
-    .btn-small {
-      flex: 0 0 auto;
-      min-height: 42px;
-      padding: 8px 13px;
-      font-size: 12.5px;
-      border: 1px solid var(--line-strong);
-      background: var(--surface-2);
-      color: var(--ink-soft);
-    }
-
-    .btn-small:hover {
-      border-color: var(--gold);
-      color: var(--gold-bright);
-    }
-
-    .btn-small:active {
-      transform: scale(0.975);
-    }
-
-    .btn-small.is-tier-active {
-      border-color: var(--gold);
-      background: var(--gold-soft);
-      color: var(--gold-bright);
-      box-shadow: 0 0 0 1px rgba(216, 180, 118, 0.25);
-    }
-
-    .download-btn {
-      display: none;
-      flex: 0 0 auto;
-      min-height: 46px;
-      padding: 10px 14px;
-      border-radius: 12px;
-      background: var(--amber-soft);
-      color: var(--amber);
-      border: 1px solid rgba(226, 169, 87, 0.38);
-      font-size: 13px;
-      font-weight: 700;
-      text-decoration: none;
-      align-items: center;
-      justify-content: center;
-    }
-
-    button:disabled { opacity: 0.48; cursor: wait; }
-
-    /* Sticky Bottom Studio Dock (Audition Player + Save Bar) */
-    .studio-dock {
-      position: fixed;
-      inset: auto 0 0 0;
-      z-index: 90;
-      background: var(--glass);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      border-top: 1px solid var(--line-strong);
-      padding: 8px 14px max(10px, env(safe-area-inset-bottom, 0px));
-    }
-
-    .studio-dock-inner {
-      width: min(1120px, 100%);
-      margin: 0 auto;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .studio-dock.is-idle .player-wrap {
-      display: none;
-    }
-
-    .studio-dock.is-idle .studio-dock-inner {
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-
-    .dock-idle-hint {
-      display: none;
-      font-size: 12px;
-      color: var(--muted);
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .studio-dock.is-idle .dock-idle-hint {
-      display: block;
-    }
-
-    .player-close-btn {
-      width: 32px;
-      height: 32px;
-      min-height: 32px;
-      padding: 0;
-      border-radius: 50%;
-      border: 1px solid var(--line);
-      background: var(--surface-2);
-      color: var(--muted);
-      font-size: 15px;
-      line-height: 1;
-      cursor: pointer;
-      flex: none;
-      display: grid;
-      place-items: center;
-    }
-    .player-close-btn:hover { color: var(--gold-bright); border-color: var(--line-strong); }
-
-    .player-wrap {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      min-width: 0;
-    }
-
-    .vu-svg {
-      width: 28px;
-      height: 24px;
-      color: var(--gold);
-      flex: none;
-    }
-
-    .vu-bar {
-      fill: currentColor;
-      transform-box: fill-box;
-      transform-origin: center bottom;
-      opacity: 0.45;
-    }
-
-    .vu-svg.is-playing .vu-bar {
-      opacity: 1;
-      animation: vu-pulse 0.8s ease-in-out infinite;
-    }
-    .vu-svg.is-playing .v2 { animation-delay: 0.14s; }
-    .vu-svg.is-playing .v3 { animation-delay: 0.28s; }
-    .vu-svg.is-playing .v4 { animation-delay: 0.42s; }
-    .vu-svg.is-playing .v5 { animation-delay: 0.56s; }
-
-    .player-meta {
-      flex: 1 1 auto;
-      min-width: 0;
-    }
-
-    .player-status {
-      font-size: 11.5px;
-      color: var(--muted);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      margin-bottom: 3px;
-    }
-
-    #tester-audio {
-      width: 100%;
-      height: 32px;
-      display: block;
-    }
-
-    .btn-save-all {
-      min-height: 46px;
-      min-width: 146px;
-      padding: 10px 18px;
-      border: 0;
-      border-radius: 12px;
-      background: linear-gradient(135deg, #e5c68e 0%, #c19652 60%, #9f7535 100%);
-      color: #19130c;
-      font-size: 14px;
-      font-weight: 800;
-      letter-spacing: 0.4px;
-      cursor: pointer;
-      box-shadow: 0 6px 18px rgba(193, 150, 82, 0.28);
-      white-space: nowrap;
-    }
-
-    html[data-theme="ivory"] .btn-save-all {
-      background: linear-gradient(135deg, #a67e3d, #835f27);
-      color: #fffdf8;
-    }
-
-    .btn-save-all.is-dirty {
-      box-shadow: 0 0 0 2px var(--gold-bright), 0 8px 24px rgba(216, 180, 118, 0.38);
-    }
-
-    .error-panel {
-      margin: 18px 0;
-      padding: 16px;
-      border-radius: 14px;
-      background: var(--danger-soft);
-      border: 1px solid rgba(212, 105, 105, 0.35);
-      color: var(--danger);
-    }
-
-    @keyframes vu-pulse {
-      0%, 100% { transform: scaleY(0.32); }
-      50% { transform: scaleY(1.1); }
-    }
-
-    @media (max-width: 820px) {
-      .top-meta-grid, .voice-dashboard, .param-grid, .param-grid.three, .toggle-grid {
-        grid-template-columns: 1fr;
+    @layer tokens, base, header, layout, rail, workspace, dock, themes;
+
+    @layer tokens {
+      :root,
+      html[data-theme="noir"] {
+        color-scheme: dark;
+        --bg: #0b0b0d;
+        --bg-elev: #121215;
+        --surface: #17171b;
+        --surface-2: #1f1f25;
+        --surface-3: #282830;
+        --surface-glass: rgba(11, 11, 13, 0.90);
+        --ink: #ece8e0;
+        --ink-soft: #b7b2a8;
+        --muted: #7a766e;
+        --gold: #cbb58e;
+        --gold-bright: #e4d5b7;
+        --gold-deep: #8b7856;
+        --gold-soft: rgba(203, 181, 142, 0.11);
+        --gold-glow: rgba(203, 181, 142, 0.22);
+        --gold-ink: #0b0b0d;
+        --jade: #74a88d;
+        --jade-soft: rgba(116, 168, 141, 0.13);
+        --sage: #74a88d;
+        --rose: #c47b86;
+        --rose-soft: rgba(196, 123, 134, 0.13);
+        --crimson: #c96868;
+        --crimson-soft: rgba(201, 104, 104, 0.14);
+        --danger: #c96868;
+        --danger-soft: rgba(201, 104, 104, 0.14);
+        --amber: #d4a664;
+        --amber-soft: rgba(212, 166, 100, 0.13);
+        --mist: #8ba3b8;
+        --mist-soft: rgba(139, 163, 184, 0.13);
+        --plum: #9f85a6;
+        --line: rgba(236, 232, 224, 0.085);
+        --line-strong: rgba(203, 181, 142, 0.26);
+        --shadow-soft: 0 4px 16px rgba(0, 0, 0, 0.34);
+        --r-xs: 3px;
+        --r-sm: 6px;
+        --r-md: 10px;
+        --r-lg: 14px;
+        --r-pill: 999px;
+        --font-serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "STSong", "SimSun", Georgia, serif;
+        --font-sans: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+        --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+        --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+        --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
       }
-      .tool-panel.wide { grid-column: auto; }
-      .studio-dock:not(.is-idle) .studio-dock-inner {
-        grid-template-columns: 1fr;
+
+      html[data-theme="ivory"] {
+        color-scheme: light;
+        --bg: #f5f2eb;
+        --bg-elev: #faf8f3;
+        --surface: #ffffff;
+        --surface-2: #ece7dd;
+        --surface-3: #e1dad0;
+        --surface-glass: rgba(245, 242, 235, 0.92);
+        --ink: #1d1b18;
+        --ink-soft: #4e4942;
+        --muted: #7d776e;
+        --gold: #8a6b39;
+        --gold-bright: #6d5227;
+        --gold-deep: #5d451f;
+        --gold-soft: rgba(138, 107, 57, 0.10);
+        --gold-glow: rgba(138, 107, 57, 0.20);
+        --gold-ink: #faf8f3;
+        --jade: #2d6e4f;
+        --jade-soft: rgba(45, 110, 79, 0.11);
+        --sage: #2d6e4f;
+        --rose: #a44d59;
+        --rose-soft: rgba(164, 77, 89, 0.11);
+        --crimson: #9e3b3b;
+        --crimson-soft: rgba(158, 59, 59, 0.12);
+        --danger: #9e3b3b;
+        --danger-soft: rgba(158, 59, 59, 0.12);
+        --amber: #9c6216;
+        --amber-soft: rgba(156, 98, 22, 0.11);
+        --mist: #456d88;
+        --mist-soft: rgba(69, 109, 136, 0.11);
+        --plum: #765480;
+        --line: rgba(29, 27, 24, 0.09);
+        --line-strong: rgba(138, 107, 57, 0.28);
+        --shadow-soft: 0 4px 14px rgba(29, 27, 24, 0.07);
+      }
+
+      html[data-theme="neon"] {
+        color-scheme: dark;
+        --bg: #0b090c;
+        --bg-elev: #131016;
+        --surface: #1a151e;
+        --surface-2: #231c28;
+        --surface-3: #2d2434;
+        --surface-glass: rgba(11, 9, 12, 0.90);
+        --ink: #efeaf0;
+        --ink-soft: #bdb3bf;
+        --muted: #847989;
+        --gold: #cfa0ae;
+        --gold-bright: #e6c6d0;
+        --gold-deep: #8f5b6c;
+        --gold-soft: rgba(207, 160, 174, 0.12);
+        --gold-glow: rgba(207, 160, 174, 0.22);
+        --gold-ink: #0b090c;
+        --jade: #7da89e;
+        --jade-soft: rgba(125, 168, 158, 0.13);
+        --sage: #7da89e;
+        --rose: #d47d96;
+        --rose-soft: rgba(212, 125, 150, 0.14);
+        --crimson: #cc5b72;
+        --crimson-soft: rgba(204, 91, 114, 0.15);
+        --danger: #cc5b72;
+        --danger-soft: rgba(204, 91, 114, 0.15);
+        --amber: #d4a678;
+        --amber-soft: rgba(212, 166, 120, 0.13);
+        --mist: #8da8c7;
+        --mist-soft: rgba(141, 168, 199, 0.13);
+        --plum: #ad82b3;
+        --line: rgba(239, 234, 240, 0.09);
+        --line-strong: rgba(207, 160, 174, 0.28);
+        --shadow-soft: 0 4px 16px rgba(0, 0, 0, 0.36);
+      }
+    }
+
+    @layer base {
+      *, *::before, *::after {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      html {
+        background: var(--bg);
+        -webkit-text-size-adjust: 100%;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        background: var(--bg);
+        color: var(--ink);
+        font: 14px/1.6 var(--font-sans);
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+        overscroll-behavior-y: none;
+        caret-color: var(--gold-bright);
+        padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+      }
+
+      body.dock-audio-open {
+        padding-bottom: calc(158px + env(safe-area-inset-bottom, 0px));
+      }
+
+      ::selection {
+        background: color-mix(in srgb, var(--gold) 28%, transparent);
+        color: var(--ink);
+      }
+
+      button, input, textarea, select {
+        font: inherit;
+        color: inherit;
+      }
+
+      button, a, summary {
+        touch-action: manipulation;
+      }
+
+      button {
+        cursor: pointer;
+        border: 0;
+        background: none;
+        padding: 0;
+        user-select: none;
+        -webkit-user-select: none;
+        transition: transform 0.14s var(--ease-out), background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+      }
+
+      button:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+
+      button:disabled {
+        opacity: 0.42;
+        cursor: default;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      code {
+        font-family: var(--font-mono);
+        font-size: 0.9em;
+        color: var(--gold-bright);
+        background: var(--surface-2);
+        padding: 1px 5px;
+        border-radius: var(--r-xs);
+      }
+
+      :focus-visible {
+        outline: 1.5px solid var(--gold);
+        outline-offset: 2px;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      ::-webkit-scrollbar {
+        width: 4px;
+        height: 4px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: var(--line-strong);
+        border-radius: var(--r-pill);
+      }
+
+      .icon-svg {
+        width: 15px;
+        height: 15px;
+        flex: none;
+        display: block;
+      }
+
+      .icon-svg.sm {
+        width: 13px;
+        height: 13px;
+      }
+
+      @media (pointer: coarse) {
+        input:not([type="checkbox"]):not([type="range"]),
+        textarea,
+        select {
+          font-size: 16px;
+        }
+      }
+
+      @keyframes vu-dance {
+        0%, 100% { transform: scaleY(0.28); }
+        50% { transform: scaleY(1); }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+          scroll-behavior: auto !important;
+        }
+      }
+    }
+
+    @layer header {
+      .studio-header {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        background: var(--surface-glass);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border-bottom: 1px solid var(--line);
+        padding-top: env(safe-area-inset-top, 0px);
+      }
+
+      .studio-header-inner {
+        max-width: 1120px;
+        margin: 0 auto;
+        height: 48px;
+        padding: 0 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .header-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        min-height: 36px;
+        padding: 0 4px 0 0;
+        color: var(--ink-soft);
+        font-size: 13px;
+        white-space: nowrap;
+        flex: none;
+      }
+
+      .header-sep {
+        width: 1px;
+        height: 14px;
+        background: var(--line);
+        flex: none;
+      }
+
+      .brand-title {
+        margin: 0;
+        font: 600 15.5px/1.2 var(--font-serif);
+        letter-spacing: 0.08em;
+        color: var(--ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: none;
+      }
+
+      .hdr-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 32px;
+        padding: 0 10px;
+        border-radius: var(--r-pill);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink-soft);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+
+      .hdr-pill.is-active {
+        border-color: var(--line-strong);
+        background: var(--gold-soft);
+        color: var(--gold-bright);
+      }
+
+      .key-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--amber);
+        flex: none;
+      }
+
+      .key-dot.is-ok {
+        background: var(--jade);
+      }
+
+      .studio-key-drawer {
+        background: var(--bg-elev);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .key-drawer-inner {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 14px 16px 16px;
+        display: grid;
+        grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.9fr);
+        gap: 16px;
+      }
+
+      .wallet-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 8px;
+      }
+
+      .wallet-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .wallet-data {
+        font-size: 12px;
+        color: var(--ink-soft);
+        line-height: 1.55;
+      }
+
+      .key-input-row {
+        display: flex;
+        align-items: stretch;
+        gap: 8px;
+        margin: 8px 0;
+        flex-wrap: wrap;
+      }
+
+      .key-input-row input {
+        flex: 1 1 200px;
+        min-width: 0;
+      }
+
+      .key-drawer-note {
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.6;
+        padding-left: 16px;
+        border-left: 1px solid var(--line);
+      }
+
+      .key-drawer-note strong {
+        color: var(--ink-soft);
+        font-weight: 600;
+      }
+
+      @media (max-width: 820px) {
+        .key-drawer-inner {
+          grid-template-columns: 1fr;
+          gap: 12px;
+        }
+        .key-drawer-note {
+          padding-left: 0;
+          padding-top: 10px;
+          border-left: 0;
+          border-top: 1px solid var(--line);
+        }
+      }
+    }
+
+    @layer layout {
+      .shell {
+        max-width: 1120px;
+        margin: 0 auto;
+      }
+
+      .studio-tier-bar {
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px 16px;
+        flex-wrap: wrap;
+      }
+
+      .tier-group {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        min-width: 0;
+      }
+
+      .tier-label {
+        font-size: 12px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+
+      .tier-segmented {
+        display: inline-grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        padding: 2px;
+        gap: 2px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line);
+        background: var(--surface);
+      }
+
+      .tier-chip {
+        min-height: 32px;
+        padding: 0 11px;
+        border-radius: calc(var(--r-sm) - 2px);
+        font-size: 12.5px;
+        color: var(--ink-soft);
+        white-space: nowrap;
+        text-align: center;
+      }
+
+      .tier-chip.is-tier-active {
+        background: var(--surface-2);
+        color: var(--gold-bright);
+        font-weight: 600;
+        box-shadow: inset 0 0 0 1px var(--line-strong);
+      }
+
+      .tier-caption {
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.45;
+      }
+
+      .manager-status {
+        font-size: 12px;
+        color: var(--muted);
+        padding: 7px 16px;
+        border-bottom: 1px solid var(--line);
+        background: var(--bg-elev);
+        line-height: 1.45;
+      }
+
+      .manager-status:empty {
+        display: none;
+      }
+
+      .manager-status.is-error {
+        color: var(--crimson);
+        background: var(--crimson-soft);
+        border-bottom-color: color-mix(in srgb, var(--crimson) 24%, transparent);
+      }
+
+      .studio-layout {
+        display: block;
+      }
+
+      @media (max-width: 560px) {
+        .studio-tier-bar {
+          padding: 10px 14px;
+          gap: 6px;
+        }
+        .tier-group {
+          width: 100%;
+        }
+        .tier-label {
+          display: none;
+        }
+        .tier-segmented {
+          width: 100%;
+        }
+        .tier-chip {
+          padding: 0 6px;
+          font-size: 12.5px;
+        }
+        .tier-caption {
+          width: 100%;
+          font-size: 11.5px;
+        }
+      }
+
+      @media (min-width: 900px) {
+        .studio-layout {
+          display: grid;
+          grid-template-columns: 208px minmax(0, 1fr);
+          align-items: start;
+        }
+      }
+    }
+
+    @layer rail {
+      .pager {
+        border-bottom: 1px solid var(--line);
+        background: var(--bg);
+        padding: 8px 0;
+      }
+
+      .pager-rail-head {
+        display: none;
+      }
+
+      .pager-chips {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        overflow-x: auto;
+        padding: 0 14px;
+        scroll-snap-type: x proximity;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+      }
+
+      .pager-chips::-webkit-scrollbar {
+        display: none;
+      }
+
+      .pager-chip {
+        flex: none;
+        scroll-snap-align: center;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        min-height: 36px;
+        padding: 4px 11px 4px 5px;
+        border-radius: var(--r-pill);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink-soft);
+        font-size: 13px;
+        white-space: nowrap;
+      }
+
+      .pager-chip.active {
+        background: var(--surface-2);
+        border-color: var(--line-strong);
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .pager-avatar,
+      .pager-monogram {
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        flex: none;
+        border: 1px solid var(--line);
+      }
+
+      .pager-avatar {
+        object-fit: cover;
+        object-position: 50% 18%;
+        background: var(--surface-2);
+      }
+
+      .pager-monogram {
+        display: grid;
+        place-items: center;
+        background: var(--surface-2);
+        color: var(--gold);
+        font: 600 11.5px/1 var(--font-serif);
+      }
+
+      .role-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--jade);
+        flex: none;
+      }
+
+      .role-dot.edge {
+        background: var(--mist);
+      }
+
+      .role-dot.drama {
+        background: var(--gold);
+      }
+
+      @media (min-width: 900px) {
+        .pager {
+          position: sticky;
+          top: 49px;
+          border-bottom: 0;
+          border-right: 1px solid var(--line);
+          padding: 14px 10px 20px;
+          min-height: calc(100dvh - 160px);
+        }
+
+        .pager-rail-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 0 8px 8px;
+          font-size: 11.5px;
+          color: var(--muted);
+          font-variant-numeric: tabular-nums;
+        }
+
+        .pager-chips {
+          flex-direction: column;
+          align-items: stretch;
+          overflow-x: visible;
+          padding: 0;
+          gap: 3px;
+        }
+
+        .pager-chip {
+          width: 100%;
+          justify-content: flex-start;
+          border-radius: var(--r-sm);
+          border-color: transparent;
+          background: transparent;
+          padding: 7px 10px;
+        }
+
+        .pager-chip.active {
+          background: var(--surface);
+          border-color: var(--line-strong);
+        }
+
+        .role-dot {
+          margin-left: auto;
+        }
+      }
+    }
+
+    @layer workspace {
+      .editor-loading {
+        text-align: center;
+        padding: 48px 16px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .error-panel {
+        margin: 20px 16px 12px;
+        padding: 12px 14px;
+        border-radius: var(--r-sm);
+        border: 1px solid color-mix(in srgb, var(--crimson) 30%, transparent);
+        background: var(--crimson-soft);
+        color: var(--crimson);
+        font-size: 13px;
+      }
+
+      .editor-surface {
+        min-width: 0;
+      }
+
+      .role-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 14px 16px 12px;
+        flex-wrap: wrap;
+      }
+
+      .role-identity {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        min-width: 0;
+        flex: 1 1 180px;
+      }
+
+      .card-avatar {
+        width: 40px;
+        height: 40px;
+        border-radius: var(--r-md);
+        object-fit: cover;
+        object-position: 50% 18%;
+        border: 1px solid var(--line);
+        background: var(--surface-2);
+        flex: none;
+      }
+
+      .card-avatar.is-monogram {
+        display: grid;
+        place-items: center;
+        color: var(--gold-bright);
+        font: 600 18px/1 var(--font-serif);
+      }
+
+      .card-title-wrap {
+        min-width: 0;
+      }
+
+      .card-title {
+        margin: 0;
+        font: 600 17px/1.25 var(--font-serif);
+        letter-spacing: 0.04em;
+        color: var(--ink);
+      }
+
+      .tag-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 4px;
+      }
+
+      .engine-tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 6px;
+        border-radius: var(--r-xs);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink-soft);
+        font-size: 11px;
+        line-height: 1.5;
+        white-space: nowrap;
+      }
+
+      .engine-tag.fish {
+        color: var(--ink-soft);
+      }
+
+      .engine-tag.drama {
+        border-color: var(--line-strong);
+        background: var(--gold-soft);
+        color: var(--gold-bright);
+      }
+
+      .engine-tag.free {
+        border-color: color-mix(in srgb, var(--jade) 28%, transparent);
+        background: var(--jade-soft);
+        color: var(--jade);
+      }
+
+      .engine-tag.edge {
+        border-color: color-mix(in srgb, var(--mist) 28%, transparent);
+        background: var(--mist-soft);
+        color: var(--mist);
+      }
+
+      .role-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: none;
+      }
+
+      .role-callout {
+        padding: 10px 16px;
+        background: var(--bg-elev);
+        border-top: 1px solid var(--line);
+        font-size: 12.5px;
+        color: var(--ink-soft);
+        line-height: 1.55;
+      }
+
+      .role-callout strong {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .routing-controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 8px;
+      }
+
+      .routing-controls select {
+        flex: 1 1 140px;
+        min-height: 36px;
+      }
+
+      .routing-check {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        cursor: pointer;
+      }
+
+      .routing-check input[type="checkbox"] {
+        width: 17px;
+        height: 17px;
+        margin-top: 2px;
+        accent-color: var(--gold);
+        flex: none;
+      }
+
+      /* 4-column hairline tabs — never truncates on 360px */
+      .studio-tabs {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+        background: var(--bg);
+      }
+
+      .studio-tabs.is-two-col {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .studio-tab {
+        position: relative;
+        min-height: 42px;
+        padding: 8px 4px;
+        font-size: 13px;
+        color: var(--muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        white-space: nowrap;
+        min-width: 0;
+      }
+
+      .studio-tab.is-active {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .studio-tab.is-active::after {
+        content: "";
+        position: absolute;
+        left: 16%;
+        right: 16%;
+        bottom: 0;
+        height: 2px;
+        background: var(--gold);
+        border-radius: 2px 2px 0 0;
+      }
+
+      .tab-count {
+        font-size: 11px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .studio-tab.is-active .tab-count {
+        color: var(--gold);
+      }
+
+      /* Flat sections — zero card-in-card */
+      .voice-dashboard {
+        display: block;
+      }
+
+      .editor-section {
+        padding: 18px 16px 20px;
+      }
+
+      .editor-section + .editor-section {
+        border-top: 1px solid var(--line);
+      }
+
+      @media (min-width: 1060px) {
+        .role-head {
+          padding: 16px 24px 14px;
+        }
+        .role-callout {
+          padding: 12px 24px;
+        }
+        .voice-dashboard {
+          display: grid;
+          grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr);
+          align-items: start;
+        }
+        .editor-section {
+          padding: 20px 24px 24px;
+        }
+        .voice-dashboard .editor-section + .editor-section {
+          border-top: 0;
+          border-left: 1px solid var(--line);
+        }
+      }
+
+      .section-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+
+      .section-head h3 {
+        margin: 0;
+        font: 600 14.5px/1.3 var(--font-serif);
+        letter-spacing: 0.04em;
+        color: var(--ink);
+      }
+
+      .section-head span {
+        font-size: 11.5px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+
+      .current-summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        border-radius: var(--r-md);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        margin-bottom: 16px;
+      }
+
+      .current-summary-info {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .current-summary-info strong {
+        display: block;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .current-summary-info small {
+        display: block;
+        margin-top: 2px;
+        font-size: 11.5px;
+        color: var(--muted);
+        font-family: var(--font-mono);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .form-group {
+        margin-bottom: 14px;
+      }
+
+      .form-group:last-child {
+        margin-bottom: 0;
+      }
+
+      .form-group > label,
+      .field-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 6px;
+        font-size: 12.5px;
+        color: var(--ink-soft);
+      }
+
+      .field-head label {
+        margin: 0;
+        font-size: 12.5px;
+        color: var(--ink-soft);
+      }
+
+      .text-link {
+        font-size: 12px;
+        color: var(--gold);
+        white-space: nowrap;
+        flex: none;
+        min-height: 24px;
+        padding: 0 2px;
+      }
+
+      .hint,
+      .param-help {
+        display: block;
+        margin-top: 6px;
+        font-size: 11.5px;
+        color: var(--muted);
+        line-height: 1.5;
+      }
+
+      input[type="text"],
+      input[type="password"],
+      input[type="number"],
+      select,
+      textarea {
+        width: 100%;
+        min-height: 40px;
+        padding: 8px 11px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink);
+        outline: none;
+        transition: border-color 0.16s ease, background-color 0.16s ease;
+      }
+
+      textarea {
+        min-height: 92px;
+        resize: vertical;
+        line-height: 1.6;
+      }
+
+      select {
+        appearance: none;
+        -webkit-appearance: none;
+        padding-right: 32px;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238c867c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 11px center;
+      }
+
+      input[type="text"]:focus,
+      input[type="password"]:focus,
+      input[type="number"]:focus,
+      select:focus,
+      textarea:focus {
+        border-color: var(--gold);
+        background: var(--bg-elev);
+      }
+
+      input:disabled,
+      select:disabled,
+      textarea:disabled {
+        opacity: 0.55;
+      }
+
+      .inline-row,
+      .search-row {
+        display: flex;
+        align-items: stretch;
         gap: 8px;
       }
-      .studio-dock:not(.is-idle) .btn-save-all { width: 100%; }
-      body { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
-      body.dock-audio-open { padding-bottom: calc(176px + env(safe-area-inset-bottom, 0px)); }
+
+      .search-row input {
+        flex: 1 1 0%;
+        min-width: 0;
+      }
+
+      .search-row button {
+        flex: none;
+      }
+
+      /* Buttons */
+      .btn-primary,
+      .btn-test {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 40px;
+        padding: 0 16px;
+        border-radius: var(--r-sm);
+        background: var(--gold);
+        color: var(--gold-ink);
+        font-size: 13.5px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .btn-secondary,
+      .secondary-action,
+      .btn-small,
+      .btn-wallet {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        min-height: 36px;
+        padding: 0 12px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink-soft);
+        font-size: 12.5px;
+        white-space: nowrap;
+      }
+
+      .btn-small.is-accent {
+        border-color: var(--line-strong);
+        background: var(--gold-soft);
+        color: var(--gold-bright);
+      }
+
+      .star-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-height: 34px;
+        padding: 0 10px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink-soft);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+
+      .star-btn.is-faved {
+        border-color: var(--line-strong);
+        background: var(--gold-soft);
+        color: var(--gold-bright);
+      }
+
+      .mini-act-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        min-height: 32px;
+        padding: 0 10px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink-soft);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+
+      .mini-act-btn.is-primary {
+        border-color: var(--line-strong);
+        background: var(--gold-soft);
+        color: var(--gold-bright);
+      }
+
+      .mini-act-btn.is-faved {
+        border-color: var(--line-strong);
+        background: var(--gold-soft);
+        color: var(--gold-bright);
+      }
+
+      .mini-act-btn.is-danger {
+        color: var(--crimson);
+        border-color: color-mix(in srgb, var(--crimson) 24%, transparent);
+      }
+
+      .btn-group {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 12px;
+      }
+
+      .btn-group .btn-test {
+        flex: 1 1 160px;
+      }
+
+      .download-btn {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        min-height: 40px;
+        padding: 0 14px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink-soft);
+        font-size: 13px;
+        white-space: nowrap;
+      }
+
+      /* Candidate chips */
+      .voice-chips-block {
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+
+      .chips-label {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        margin-bottom: 8px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .voice-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .voice-chip-wrap {
+        display: inline-flex;
+        align-items: center;
+        max-width: 100%;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        overflow: hidden;
+      }
+
+      .voice-chip-wrap.is-current {
+        border-color: var(--line-strong);
+        background: var(--gold-soft);
+      }
+
+      .voice-chip {
+        min-height: 32px;
+        padding: 0 9px;
+        font-size: 12px;
+        color: var(--ink-soft);
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        max-width: 190px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .voice-chip.current {
+        color: var(--gold-bright);
+        font-weight: 600;
+      }
+
+      .chip-cur {
+        font-size: 10.5px;
+        padding: 0 4px;
+        border-radius: var(--r-xs);
+        background: color-mix(in srgb, var(--gold) 20%, transparent);
+        color: var(--gold-bright);
+        flex: none;
+      }
+
+      .voice-chip-del {
+        min-width: 28px;
+        min-height: 32px;
+        display: inline-grid;
+        place-items: center;
+        border-left: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      /* Search results */
+      .fish-search-status {
+        margin-top: 8px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .search-list {
+        margin-top: 8px;
+        border-top: 1px solid var(--line);
+        max-height: 280px;
+        overflow-y: auto;
+      }
+
+      .search-row-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 2px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .search-row-info {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .search-row-info strong {
+        display: block;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .search-row-info small {
+        display: block;
+        font-size: 11px;
+        color: var(--muted);
+        font-family: var(--font-mono);
+      }
+
+      .row-actions {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        flex: none;
+      }
+
+      /* Hairline Accordions */
+      .param-fold {
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .param-fold + .param-fold {
+        border-top: 0;
+      }
+
+      .param-fold > summary {
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        min-height: 44px;
+        padding: 10px 2px;
+        cursor: pointer;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--ink);
+      }
+
+      .param-fold > summary::-webkit-details-marker {
+        display: none;
+      }
+
+      .param-fold-sum-val {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 11.5px;
+        font-weight: 400;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+      }
+
+      .fold-chevron {
+        width: 14px;
+        height: 14px;
+        flex: none;
+        transition: transform 0.18s var(--ease-out);
+      }
+
+      .param-fold[open] .fold-chevron {
+        transform: rotate(180deg);
+      }
+
+      .param-fold-body {
+        padding: 4px 2px 16px;
+      }
+
+      /* Cue & Preset pills */
+      .cue-bar,
+      .preset-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .preset-strip {
+        margin-bottom: 16px;
+      }
+
+      .cue-chip,
+      .preset-pill {
+        min-height: 30px;
+        padding: 0 9px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink-soft);
+        font-size: 12px;
+      }
+
+      .cue-chip.is-drama {
+        border-color: var(--line-strong);
+        color: var(--gold-bright);
+      }
+
+      .cue-chip.is-phoneme {
+        color: var(--mist);
+      }
+
+      /* Parameters & Sliders */
+      .param-section {
+        margin-bottom: 16px;
+      }
+
+      .param-section-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+
+      .param-section-head span {
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .param-section-head small {
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+
+      .param-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px 18px;
+      }
+
+      .param-grid.three {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      @media (max-width: 680px) {
+        .param-grid,
+        .param-grid.three {
+          grid-template-columns: 1fr;
+          gap: 12px;
+        }
+      }
+
+      .slider-row {
+        display: grid;
+        gap: 6px;
+      }
+
+      .slider-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12.5px;
+        color: var(--ink-soft);
+      }
+
+      .slider-val {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--gold-bright);
+        font-variant-numeric: tabular-nums;
+      }
+
+      input[type="range"] {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 100%;
+        height: 22px;
+        background: transparent;
+        margin: 0;
+        cursor: pointer;
+      }
+
+      input[type="range"]::-webkit-slider-runnable-track {
+        height: 3px;
+        border-radius: 3px;
+        background: var(--surface-3);
+      }
+
+      input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        background: var(--gold);
+        border: 2px solid var(--bg);
+        margin-top: -6px;
+      }
+
+      input[type="range"]::-moz-range-track {
+        height: 3px;
+        border-radius: 3px;
+        background: var(--surface-3);
+      }
+
+      input[type="range"]::-moz-range-thumb {
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        background: var(--gold);
+        border: 2px solid var(--bg);
+      }
+
+      .toggle-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0 20px;
+        margin-top: 14px;
+        border-top: 1px solid var(--line);
+      }
+
+      @media (max-width: 680px) {
+        .toggle-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .toggle-card {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 11px 0;
+        border-bottom: 1px solid var(--line);
+        cursor: pointer;
+      }
+
+      .toggle-card input[type="checkbox"] {
+        width: 17px;
+        height: 17px;
+        margin-top: 2px;
+        accent-color: var(--gold);
+        flex: none;
+      }
+
+      .toggle-card strong {
+        display: block;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--ink);
+      }
+
+      .toggle-card span {
+        display: block;
+        margin-top: 2px;
+        font-size: 11.5px;
+        color: var(--muted);
+        line-height: 1.5;
+      }
+
+      .warn-chip {
+        display: inline-block;
+        margin-left: 4px;
+        padding: 0 5px;
+        border-radius: var(--r-xs);
+        background: var(--surface-2);
+        color: var(--muted);
+        font-size: 10.5px;
+        font-weight: 400;
+      }
+
+      /* Favorites Panel */
+      .fav-toolbar {
+        display: flex;
+        align-items: stretch;
+        gap: 8px;
+        margin-bottom: 12px;
+        flex-wrap: wrap;
+      }
+
+      .fav-toolbar input {
+        flex: 1 1 200px;
+        min-width: 0;
+      }
+
+      .fav-empty {
+        padding: 28px 12px;
+        text-align: center;
+        font-size: 13px;
+        color: var(--muted);
+        line-height: 1.65;
+        border-top: 1px solid var(--line);
+      }
+
+      .fav-list {
+        border-top: 1px solid var(--line);
+      }
+
+      .fav-card {
+        padding: 12px 2px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .fav-card.is-current {
+        background: color-mix(in srgb, var(--gold) 4%, transparent);
+        margin: 0 -10px;
+        padding: 12px 10px;
+      }
+
+      .fav-card-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .fav-card-note {
+        margin-top: 3px;
+        font-size: 12px;
+        color: var(--ink-soft);
+      }
+
+      .fav-card-id {
+        margin-top: 2px;
+        font-size: 11px;
+        color: var(--muted);
+        font-family: var(--font-mono);
+      }
+
+      .fav-card-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-top: 9px;
+      }
+
+      .fav-edit-box {
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px dashed var(--line);
+        display: grid;
+        gap: 8px;
+      }
+
+      .fav-edit-inputs {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      @media (max-width: 600px) {
+        .fav-edit-inputs {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      /* A/B Compare */
+      .ab-script-box {
+        padding: 9px 11px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        font-size: 12px;
+        color: var(--ink-soft);
+        line-height: 1.55;
+        margin-bottom: 8px;
+      }
+
+      .ab-script-box strong {
+        display: block;
+        margin-bottom: 4px;
+        font-size: 11.5px;
+        color: var(--gold-bright);
+        font-weight: 600;
+      }
+
+      .ab-btn-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      .ab-btn {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+        padding: 9px 11px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink);
+        font-size: 12.5px;
+        font-weight: 600;
+        text-align: left;
+      }
+
+      .ab-btn small {
+        font-size: 11px;
+        font-weight: 400;
+        color: var(--muted);
+      }
+
+      .ab-btn.is-drama {
+        border-color: var(--line-strong);
+        background: var(--gold-soft);
+        color: var(--gold-bright);
+      }
+
+      /* Voice Design Workshop */
+      .design-notice {
+        padding: 10px 12px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line);
+        background: var(--bg-elev);
+        font-size: 12px;
+        color: var(--ink-soft);
+        line-height: 1.6;
+        margin-bottom: 14px;
+      }
+
+      .design-notice strong {
+        color: var(--ink);
+      }
+
+      .design-cand-list {
+        margin-top: 16px;
+        border-top: 1px solid var(--line);
+      }
+
+      .design-cand-card {
+        padding: 12px 0;
+        border-bottom: 1px solid var(--line);
+        display: grid;
+        gap: 8px;
+      }
+
+      .design-cand-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        font-size: 12.5px;
+      }
+
+      .cand-meta {
+        font-size: 11.5px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .design-cand-card audio {
+        width: 100%;
+        height: 36px;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .back-link:hover { color: var(--ink); }
+        .hdr-pill:hover,
+        .btn-secondary:hover,
+        .secondary-action:hover,
+        .btn-small:hover,
+        .btn-wallet:hover,
+        .star-btn:hover,
+        .mini-act-btn:hover,
+        .cue-chip:hover,
+        .preset-pill:hover,
+        .ab-btn:hover,
+        .download-btn:hover {
+          border-color: var(--line-strong);
+          color: var(--ink);
+        }
+        .pager-chip:hover {
+          background: var(--surface);
+          color: var(--ink);
+        }
+        .studio-tab:hover {
+          color: var(--ink);
+        }
+        .btn-primary:hover,
+        .btn-test:hover {
+          opacity: 0.9;
+        }
+        .text-link:hover {
+          color: var(--gold-bright);
+        }
+      }
     }
 
-    @media (max-width: 480px) {
-      .studio-header { flex-wrap: wrap; gap: 8px; }
-      .brand-copy h1 { font-size: 16.5px; }
-      .brand-copy p { font-size: 11px; }
-      .header-actions { width: 100%; justify-content: flex-end; }
-      .inline-row { flex-wrap: wrap; }
-      .inline-row .btn-small { flex: 1 1 auto; }
-      .studio-dock.is-idle .dock-idle-hint { font-size: 11.5px; }
-      .studio-dock.is-idle .btn-save-all { min-width: 124px; min-height: 42px; padding: 8px 14px; font-size: 13px; }
-    }
+    @layer dock {
+      .studio-dock {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 45;
+        background: var(--surface-glass);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border-top: 1px solid var(--line);
+        padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+      }
 
-    /* Compact Global Toolbar & Collapsible Key Drawer */
-    .studio-toolbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px 10px;
-      padding: 9px 12px;
-      margin-bottom: 10px;
-      border-radius: 14px;
-      border: 1px solid var(--line);
-      background: var(--surface);
-    }
-    .toolbar-tiers {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .toolbar-label {
-      font-size: 11.5px;
-      color: var(--muted);
-      font-weight: 600;
-      margin-right: 2px;
-    }
-    .tier-chip {
-      min-height: 32px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--line);
-      background: var(--surface-2);
-      color: var(--ink-soft);
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .tier-chip.is-tier-active {
-      border-color: var(--gold);
-      background: var(--gold-soft);
-      color: var(--gold-bright);
-    }
-    .toolbar-tools {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      margin-left: auto;
-    }
-    .tool-chip-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      min-height: 34px;
-      padding: 4px 11px;
-      border-radius: 999px;
-      border: 1px solid var(--line-strong);
-      background: var(--surface-2);
-      color: var(--ink-soft);
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .tool-chip-btn:hover,
-    .tool-chip-btn.is-active {
-      border-color: var(--gold);
-      background: var(--gold-soft);
-      color: var(--gold-bright);
-    }
-    .key-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--amber);
-      flex: none;
-    }
-    .key-dot.is-ok { background: var(--jade, #6eb893); }
-    .fav-count-badge {
-      padding: 0 6px;
-      border-radius: 999px;
-      font-size: 11px;
-      background: rgba(216, 180, 118, 0.18);
-      color: var(--gold-bright);
-      font-variant-numeric: tabular-nums;
-    }
+      .studio-dock-inner {
+        max-width: 1120px;
+        margin: 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
 
-    .studio-key-drawer {
-      margin-bottom: 12px;
-      padding: 12px 14px;
-      border-radius: 14px;
-      border: 1px solid var(--line-strong);
-      background: var(--surface);
-      display: grid;
-      gap: 10px;
-    }
-    .studio-key-drawer[hidden] { display: none; }
-    .key-drawer-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-      gap: 12px;
-    }
-    .key-drawer-note {
-      font-size: 12px;
-      line-height: 1.55;
-      color: var(--muted);
-      padding: 10px 12px;
-      border-radius: 10px;
-      background: var(--surface-2);
-      border: 1px solid var(--line);
-    }
-    .key-drawer-note strong { color: var(--ink-soft); }
+      .dock-idle-hint {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12px;
+        color: var(--muted);
+        min-width: 0;
+      }
 
-    /* 3-Tab Role Workbench */
-    .studio-tabs {
-      display: flex;
-      gap: 6px;
-      padding: 4px;
-      margin: 0 0 14px;
-      border-radius: 12px;
-      background: var(--surface-2);
-      border: 1px solid var(--line);
-    }
-    .studio-tab {
-      flex: 1 1 0;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 5px;
-      min-height: 38px;
-      padding: 6px 10px;
-      border: 0;
-      border-radius: 9px;
-      background: transparent;
-      color: var(--muted);
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: background 0.16s ease, color 0.16s ease;
-    }
-    .studio-tab.is-active {
-      background: var(--gold-soft);
-      color: var(--gold-bright);
-      box-shadow: inset 0 0 0 1px rgba(216, 180, 118, 0.32);
-    }
+      .dock-idle-hint::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--jade);
+        flex: none;
+      }
 
-    .star-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      min-height: 36px;
-      padding: 6px 12px;
-      border-radius: 10px;
-      border: 1px solid var(--line-strong);
-      background: var(--surface-2);
-      color: var(--ink-soft);
-      font-size: 12.5px;
-      font-weight: 700;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .star-btn.is-faved {
-      border-color: var(--gold);
-      background: var(--gold-soft);
-      color: var(--gold-bright);
-    }
+      .dock-idle-hint.is-dirty {
+        color: var(--gold-bright);
+      }
 
-    /* Rich Search Result Rows (Audition / Apply / Star) */
-    .search-list {
-      display: grid;
-      gap: 7px;
-      margin-top: 8px;
-      max-height: 290px;
-      overflow-y: auto;
-      padding-right: 2px;
-    }
-    .search-row-card {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      background: var(--surface-2);
-    }
-    .search-row-info {
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-    .search-row-info strong {
-      font-size: 12.5px;
-      color: var(--ink);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .search-row-info small {
-      font-size: 11px;
-      color: var(--muted);
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    }
-    .row-actions {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      flex: none;
-    }
-    .mini-act-btn {
-      min-height: 30px;
-      padding: 4px 9px;
-      border-radius: 8px;
-      border: 1px solid var(--line-strong);
-      background: var(--surface);
-      color: var(--ink-soft);
-      font-size: 11.5px;
-      font-weight: 600;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .mini-act-btn:hover { border-color: var(--gold); color: var(--gold-bright); }
-    .mini-act-btn.is-primary {
-      border-color: rgba(216, 180, 118, 0.45);
-      background: var(--gold-soft);
-      color: var(--gold-bright);
-    }
-    .mini-act-btn.is-faved {
-      border-color: var(--gold);
-      color: var(--gold-bright);
-    }
-    .mini-act-btn.is-danger:hover {
-      border-color: rgba(212, 105, 105, 0.55);
-      color: var(--danger);
-    }
+      .dock-idle-hint.is-dirty::before {
+        background: var(--gold);
+      }
 
-    /* Visual Favorites Manager */
-    .fav-toolbar {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      align-items: center;
-      margin-bottom: 10px;
-    }
-    .fav-toolbar input {
-      flex: 1 1 180px;
-    }
-    .fav-list {
-      display: grid;
-      gap: 9px;
-    }
-    .fav-card {
-      padding: 11px 13px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: var(--surface-2);
-      display: grid;
-      gap: 8px;
-    }
-    .fav-card.is-current {
-      border-color: var(--gold);
-      background: linear-gradient(135deg, rgba(216, 180, 118, 0.1), var(--surface-2));
-    }
-    .fav-card-top {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .fav-card-meta {
-      min-width: 0;
-      display: grid;
-      gap: 2px;
-    }
-    .fav-card-title {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-      font-size: 13.5px;
-      font-weight: 700;
-      color: var(--ink);
-    }
-    .fav-card-note {
-      font-size: 12px;
-      color: var(--ink-soft);
-      line-height: 1.45;
-    }
-    .fav-card-id {
-      font-size: 11px;
-      color: var(--muted);
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    }
-    .fav-card-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      align-items: center;
-    }
-    .fav-edit-box {
-      display: grid;
-      gap: 8px;
-      padding-top: 8px;
-      border-top: 1px solid var(--line);
-    }
-    .fav-empty {
-      padding: 26px 16px;
-      text-align: center;
-      border-radius: 12px;
-      border: 1px dashed var(--line-strong);
-      color: var(--muted);
-      font-size: 13px;
-      line-height: 1.6;
-    }
+      .player-wrap {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex: 1 1 0%;
+        min-width: 0;
+      }
 
-    /* Folded Parameter Groups */
-    .param-fold {
-      margin-top: 10px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: var(--surface-2);
-      overflow: hidden;
-    }
-    .param-fold > summary {
-      list-style: none;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 11px 13px;
-      cursor: pointer;
-      user-select: none;
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--ink);
-    }
-    .param-fold > summary::-webkit-details-marker { display: none; }
-    .param-fold-sum-val {
-      font-size: 11.5px;
-      font-weight: 500;
-      color: var(--muted);
-      margin-left: auto;
-      text-align: right;
-    }
-    .param-fold-body {
-      padding: 10px 13px 13px;
-      border-top: 1px solid var(--line);
-    }
-    .voice-chip-wrap {
-      display: inline-flex;
-      align-items: center;
-      border-radius: 999px;
-      border: 1px solid var(--line);
-      background: var(--surface-2);
-      padding-right: 2px;
-    }
-    .voice-chip-wrap .voice-chip { border: 0; background: transparent; }
+      .studio-dock.is-idle .player-wrap {
+        display: none;
+      }
 
-    /* A/B Contrast Tester & Voice Design Studio */
-    .ab-script-box {
-      padding: 9px 11px;
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      background: var(--surface);
-      font-size: 12px;
-      line-height: 1.55;
-      color: var(--ink-soft);
-      margin-bottom: 10px;
-      word-break: break-word;
-    }
-    .ab-script-box strong {
-      display: block;
-      font-size: 11px;
-      color: var(--gold-bright);
-      margin-bottom: 3px;
-      letter-spacing: 0.3px;
-    }
-    .ab-btn-row {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-    }
-    .ab-btn {
-      min-height: 40px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      border: 1px solid var(--line-strong);
-      background: var(--surface);
-      color: var(--ink);
-      font-size: 12.5px;
-      font-weight: 700;
-      cursor: pointer;
-      text-align: center;
-      transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
-    }
-    .ab-btn small {
-      display: block;
-      font-size: 10.5px;
-      font-weight: 500;
-      color: var(--muted);
-      margin-top: 2px;
-    }
-    .ab-btn:hover { border-color: var(--gold); }
-    .ab-btn.is-drama {
-      border-color: rgba(216, 180, 118, 0.52);
-      background: var(--gold-soft);
-      color: var(--gold-bright);
-    }
-    .design-notice {
-      padding: 10px 12px;
-      border-radius: 10px;
-      border: 1px solid rgba(216, 180, 118, 0.34);
-      background: var(--gold-soft);
-      color: var(--ink-soft);
-      font-size: 12px;
-      line-height: 1.55;
-      margin-bottom: 12px;
-    }
-    .design-cand-list {
-      display: grid;
-      gap: 10px;
-      margin-top: 12px;
-    }
-    .design-cand-card {
-      padding: 11px 13px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: var(--surface-2);
-      display: grid;
-      gap: 8px;
-    }
-    .design-cand-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-      font-size: 12.5px;
-      color: var(--ink);
-    }
-    .design-cand-card audio {
-      width: 100%;
-      height: 36px;
-    }
+      .studio-dock:not(.is-idle) .dock-idle-hint {
+        display: none;
+      }
 
-    @media (max-width: 820px) {
-      .key-drawer-grid { grid-template-columns: 1fr; }
-      .studio-toolbar { padding: 8px 10px; }
-      .toolbar-tools { width: 100%; justify-content: space-between; margin-left: 0; }
+      .vu-svg {
+        width: 24px;
+        height: 20px;
+        color: var(--gold);
+        flex: none;
+      }
+
+      .vu-bar {
+        fill: currentColor;
+        transform-box: fill-box;
+        transform-origin: bottom;
+        opacity: 0.45;
+      }
+
+      .vu-svg.is-playing .vu-bar {
+        opacity: 1;
+        animation: vu-dance 0.9s ease-in-out infinite;
+      }
+
+      .vu-svg.is-playing .v2 { animation-delay: 0.14s; }
+      .vu-svg.is-playing .v3 { animation-delay: 0.28s; }
+      .vu-svg.is-playing .v4 { animation-delay: 0.08s; }
+      .vu-svg.is-playing .v5 { animation-delay: 0.22s; }
+
+      .player-meta {
+        flex: 1 1 0%;
+        min-width: 0;
+        display: grid;
+        gap: 4px;
+      }
+
+      .player-status {
+        font-size: 11.5px;
+        color: var(--ink-soft);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      #tester-audio {
+        width: 100%;
+        height: 32px;
+      }
+
+      .player-close-btn {
+        width: 32px;
+        height: 32px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--muted);
+        display: grid;
+        place-items: center;
+        font-size: 16px;
+        flex: none;
+      }
+
+      .btn-save-all {
+        min-height: 38px;
+        padding: 0 18px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line-strong);
+        background: var(--surface-2);
+        color: var(--ink);
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+        flex: none;
+      }
+
+      .btn-save-all.is-dirty {
+        background: var(--gold);
+        border-color: transparent;
+        color: var(--gold-ink);
+      }
+
+      @media (max-width: 640px) {
+        .studio-dock:not(.is-idle) .studio-dock-inner {
+          flex-direction: column;
+          align-items: stretch;
+          gap: 8px;
+        }
+        .studio-dock:not(.is-idle) .btn-save-all {
+          width: 100%;
+        }
+      }
     }
   </style>
 </head>
 <body>
-<div class="shell">
-  <header class="studio-header">
-    <div class="brand-lockup">
-      <svg viewBox="0 0 40 40" class="crest-svg" aria-hidden="true" focusable="false">
-        <circle cx="20" cy="20" r="18" fill="none" stroke="currentColor" stroke-opacity="0.24" stroke-width="1"/>
-        <path d="M20 7v24M14 31h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-        <path d="M9 14h22" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-        <path d="M9 14 6.5 21h5L9 14Zm22 0-2.5 7h5L31 14Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/>
-        <path d="M14.5 24.5c1.5-3.2 3-3.2 4.2 0s2.5 3.2 3.8 0 2.3-3.2 3 0" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
-        <circle cx="20" cy="14" r="1.9" fill="currentColor"/>
-      </svg>
-      <div class="brand-copy">
-        <h1>深渊天平 · 声学工坊</h1>
-        <p>Fish Audio S2.1 / Drama 3 双引擎中控 · 密钥仅存本机受保护缓存 · 三女主 + 旁白 + 动作 + 可选主角多声道配音</p>
-      </div>
+<header class="studio-header">
+  <div class="studio-header-inner">
+    <div class="header-left">
+      <a href="/" class="back-link">
+        <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true"><path d="m15 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>剧场</span>
+      </a>
+      <span class="header-sep" aria-hidden="true"></span>
+      <h1 class="brand-title">声学工坊</h1>
     </div>
     <div class="header-actions">
-      <button type="button" class="icon-pill-btn" id="theme-toggle-btn" onclick="toggleStudioTheme()">昼夜切换</button>
-      <a href="/" class="pill-link">
-        <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true"><path d="m15 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span>返回剧场</span>
-      </a>
-    </div>
-  </header>
-
-  <section class="studio-toolbar" aria-label="全局音质与快捷工具">
-    <div class="toolbar-tiers">
-      <span class="toolbar-label">全局分档</span>
-      <button class="tier-chip" type="button" data-tier-btn="free" onclick="applyStudioVoiceTier('free')">免费 $0</button>
-      <button class="tier-chip" type="button" data-tier-btn="pro" onclick="applyStudioVoiceTier('pro')">稳定 Pro</button>
-      <button class="tier-chip" type="button" data-tier-btn="drama" onclick="applyStudioVoiceTier('drama')">旗舰 Drama3</button>
-      <span id="studio-tier-badge" class="toolbar-label" style="color:var(--gold);margin-left:4px;">检测中…</span>
-    </div>
-    <div class="toolbar-tools">
-      <button type="button" class="tool-chip-btn" id="toggle-key-drawer-btn" onclick="toggleKeyDrawer()">
+      <button type="button" class="hdr-pill" id="toggle-key-drawer-btn" onclick="toggleKeyDrawer()">
         <i id="key-drawer-dot" class="key-dot"></i>
-        <span>密钥与额度</span>
+        <span>密钥</span>
       </button>
-      <button type="button" class="tool-chip-btn" id="open-fav-tab-btn" onclick="openStudioFavorites()">
-        <span>★ 收藏夹</span>
-        <span id="toolbar-fav-count" class="fav-count-badge">0</span>
-      </button>
+      <button type="button" class="hdr-pill" id="theme-toggle-btn" onclick="toggleStudioTheme()">墨印</button>
     </div>
-  </section>
+  </div>
+</header>
 
-  <section id="studio-key-drawer" class="studio-key-drawer" hidden aria-label="Fish Audio 密钥与额度">
-    <div class="key-drawer-grid">
-      <div>
-        <div class="wallet-row" style="margin-bottom:6px;">
-          <div class="wallet-title">
-            <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M16 12h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            <span>Fish Audio 密钥与账户额度</span>
-          </div>
-          <button class="btn-wallet" type="button" onclick="loadFishWallet()">刷新余额</button>
+<section id="studio-key-drawer" class="studio-key-drawer" hidden aria-label="Fish Audio 密钥与额度">
+  <div class="key-drawer-inner">
+    <div>
+      <div class="wallet-row">
+        <div class="wallet-title">
+          <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M16 12h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Fish Audio 密钥与账户额度</span>
         </div>
-        <div id="fish-key-status" class="wallet-data" style="margin-bottom:8px;">正在检测本机受保护密钥缓存…</div>
-        <div class="inline-row" style="margin-bottom:8px;">
-          <input id="studio-fish-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴你的 Fish Audio API Key（仅存本机 .cache/）" style="flex:1;min-width:160px;">
-          <button class="btn-small" type="button" onclick="saveStudioFishKey()">保存密钥</button>
-          <button class="btn-small" type="button" onclick="clearStudioFishKey()">清除</button>
-        </div>
-        <div id="fish-wallet-data" class="wallet-data">尚未查询 · 点右上刷新</div>
+        <button class="btn-wallet" type="button" onclick="loadFishWallet()">刷新余额</button>
       </div>
-      <div class="key-drawer-note">
-        <div><strong>多声道路由：</strong><strong>沈知韫 / 苏婉青 / 徐念薇</strong>对白随全局分档切换模型，女主心声恒走免费 <code>s3-pro-free</code>（未灰度自动回退 S2.1）；<strong>旁白 / 动作 / 徐志北 / 徐志北·心声</strong>恒走免费档（$0）；徐承邺及次要 NPC 静默无声。</div>
-        <div style="margin-top:6px;">正式语气由台词内标签驱动；「试听情绪」仅用于试听，保存配置时 <code>emotion</code> 自动清空。</div>
+      <div id="fish-key-status" class="wallet-data">正在检测本机受保护密钥缓存…</div>
+      <div class="key-input-row">
+        <input id="studio-fish-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 Fish Audio API Key（仅存本机 .cache/）">
+        <button class="btn-small is-accent" type="button" onclick="saveStudioFishKey()">保存密钥</button>
+        <button class="btn-small" type="button" onclick="clearStudioFishKey()">清除</button>
+      </div>
+      <div id="fish-wallet-data" class="wallet-data">尚未查询 · 点右上刷新</div>
+    </div>
+    <div class="key-drawer-note">
+      <div><strong>多声道路由：</strong><strong>沈知韫 / 苏婉青 / 徐念薇</strong>对白随全局分档切换模型（S3 Pro / Drama 3），女主心声恒走免费 <code>s3-pro-free</code>；<strong>旁白 / 动作 / 徐志北 / 徐志北·心声</strong>恒走免费档（$0）；徐承邺及次要 NPC 静默无声。</div>
+      <div style="margin-top:6px;">正式语气由台词内导演词与词级 XML 驱动；「试听情绪」仅用于试听，保存配置时 <code>emotion</code> 自动清空。</div>
+    </div>
+  </div>
+</section>
+
+<div class="shell">
+  <section class="studio-tier-bar" aria-label="全局音质分档">
+    <div class="tier-group">
+      <span class="tier-label">全局分档</span>
+      <div class="tier-segmented" role="group" aria-label="全局音质档位">
+        <button class="tier-chip" type="button" data-tier-btn="free" onclick="applyStudioVoiceTier('free')">免费 $0</button>
+        <button class="tier-chip" type="button" data-tier-btn="pro" onclick="applyStudioVoiceTier('pro')">稳定 Pro</button>
+        <button class="tier-chip" type="button" data-tier-btn="drama" onclick="applyStudioVoiceTier('drama')">旗舰 Drama3</button>
       </div>
     </div>
+    <span id="studio-tier-badge" class="tier-caption">检测中…</span>
   </section>
 
   <div id="manager-status" class="manager-status" role="status" aria-live="polite"></div>
-  <nav id="pager" class="pager" aria-label="角色音色切换"></nav>
 
-  <main id="editor-container">
-    <div style="text-align:center; padding: 48px 16px; color: var(--muted);">正在同步本地语音配置与音色库…</div>
-  </main>
+  <div class="studio-layout">
+    <nav id="pager" class="pager" aria-label="角色音色切换"></nav>
+    <main id="editor-container">
+      <div class="editor-loading">正在同步本地语音配置与音色库…</div>
+    </main>
+  </div>
 </div>
 
 <footer id="studio-dock" class="studio-dock is-idle">
   <div class="studio-dock-inner">
-    <div id="dock-idle-hint" class="dock-idle-hint">点角色卡「试听与生成」时自动展开播放器</div>
+    <div id="dock-idle-hint" class="dock-idle-hint">配置已同步</div>
     <div class="player-wrap">
       <svg id="studio-vu" viewBox="0 0 28 24" class="vu-svg" aria-hidden="true">
         <rect class="vu-bar v1" x="2" y="10" width="3" height="10" rx="1.5"/>
@@ -1756,24 +2249,72 @@
     const designState = {};
     const designAudioStore = new VoiceClient.AudioUrlStore(24, 32 * 1024 * 1024);
 
-    function applyStudioTheme(theme) {
+    const STUDIO_THEMES = ['noir', 'neon', 'ivory'];
+    const STUDIO_THEME_LABELS = { noir: '墨印', neon: '暗绯', ivory: '纸本' };
+    const STUDIO_THEME_META = { noir: '#0b0b0d', neon: '#0b090c', ivory: '#f5f2eb' };
+    const MAIN_PREF_KEY = 'abyss_ui_prefs_v1';
+
+    const STUDIO_ICONS = {
+        star: '<svg viewBox="0 0 24 24" class="icon-svg sm" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8-4.2-4.1 5.8-.8Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
+        starFilled: '<svg viewBox="0 0 24 24" class="icon-svg sm" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8-4.2-4.1 5.8-.8Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+        chevron: '<svg viewBox="0 0 24 24" class="fold-chevron" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        play: '<svg viewBox="0 0 24 24" class="icon-svg sm" aria-hidden="true"><path d="M8 5.5v13l10-6.5Z" fill="currentColor"/></svg>',
+        check: '<svg viewBox="0 0 24 24" class="icon-svg sm" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        edit: '<svg viewBox="0 0 24 24" class="icon-svg sm" aria-hidden="true"><path d="M16.5 4.5 19.5 7.5 8 19H5v-3Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>',
+        trash: '<svg viewBox="0 0 24 24" class="icon-svg sm" aria-hidden="true"><path d="M5 7h14M9 7V5h6v2m-8 0 1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        download: '<svg viewBox="0 0 24 24" class="icon-svg sm" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    };
+
+    function readMainTheaterTheme() {
         try {
-            const next = theme === 'ivory' ? 'ivory' : 'noir';
-            if (document.documentElement) document.documentElement.dataset.theme = next;
+            if (typeof localStorage === 'undefined' || !localStorage) return '';
+            const raw = localStorage.getItem(MAIN_PREF_KEY);
+            if (!raw) return '';
+            const parsed = JSON.parse(raw);
+            return parsed && STUDIO_THEMES.includes(parsed.theme) ? parsed.theme : '';
+        } catch (_) {
+            return '';
+        }
+    }
+
+    function applyStudioTheme(theme, persist = true) {
+        try {
+            const next = STUDIO_THEMES.includes(theme) ? theme : 'noir';
+            if (document.documentElement && document.documentElement.dataset) {
+                document.documentElement.dataset.theme = next;
+            }
             const meta = document.querySelector && document.querySelector('meta[name="theme-color"]');
-            if (meta && meta.setAttribute) meta.setAttribute('content', next === 'ivory' ? '#f4efe6' : '#0c0a09');
-            try { localStorage.setItem(STUDIO_THEME_KEY, next); } catch (_) {}
+            if (meta && meta.setAttribute) meta.setAttribute('content', STUDIO_THEME_META[next] || '#0b0b0d');
+            const btn = document.getElementById && document.getElementById('theme-toggle-btn');
+            if (btn) btn.textContent = STUDIO_THEME_LABELS[next] || '墨印';
+            if (persist && typeof localStorage !== 'undefined' && localStorage) {
+                try { localStorage.setItem(STUDIO_THEME_KEY, next); } catch (_) {}
+                try {
+                    const raw = localStorage.getItem(MAIN_PREF_KEY);
+                    if (raw) {
+                        const parsed = JSON.parse(raw);
+                        if (parsed && typeof parsed === 'object' && parsed.theme !== next) {
+                            parsed.theme = next;
+                            localStorage.setItem(MAIN_PREF_KEY, JSON.stringify(parsed));
+                        }
+                    }
+                } catch (_) {}
+            }
         } catch (_) {}
     }
 
     function toggleStudioTheme() {
         const cur = (document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme) || 'noir';
-        applyStudioTheme(cur === 'noir' ? 'ivory' : 'noir');
+        const idx = STUDIO_THEMES.indexOf(cur);
+        const next = STUDIO_THEMES[(idx + 1) % STUDIO_THEMES.length];
+        applyStudioTheme(next, true);
     }
 
     try {
-        const savedTheme = localStorage.getItem(STUDIO_THEME_KEY);
-        if (savedTheme === 'ivory' || savedTheme === 'noir') applyStudioTheme(savedTheme);
+        const mainTheme = readMainTheaterTheme();
+        const savedTheme = (typeof localStorage !== 'undefined' && localStorage) ? localStorage.getItem(STUDIO_THEME_KEY) : '';
+        const initialTheme = mainTheme || (STUDIO_THEMES.includes(savedTheme) ? savedTheme : 'noir');
+        applyStudioTheme(initialTheme, false);
     } catch (_) {}
 
     function isEdgeChar(character, cfg) {
@@ -1836,10 +2377,7 @@
             return;
         }
         const badge = document.createElement('span');
-        badge.className = isPager ? 'pager-monogram' : 'card-avatar';
-        if (!isPager) {
-            badge.style.cssText = 'display:grid;place-items:center;background:var(--surface-2);color:var(--gold-bright);font:600 20px/1 var(--font-serif);';
-        }
+        badge.className = isPager ? 'pager-monogram' : 'card-avatar is-monogram';
         badge.textContent = String(char || '?').slice(0, 1);
         img.replaceWith(badge);
     }
@@ -1965,7 +2503,7 @@
             if (res && res.config) {
                 configData = res.config;
                 window.fishTtsModel = (configData.__settings__ && configData.__settings__.fish_tts_model) || 's2.1-pro-free';
-                savedConfigSnapshot = JSON.stringify(sanitizeConfigForSave(configData));
+                savedConfigSnapshot = canonicalJson(sanitizeConfigForSave(configData));
                 renderEditor();
                 updateStudioTierUI();
                 updateSaveState();
@@ -2075,7 +2613,7 @@
             voiceList = [{ id: '', name: 'Fish 默认音色' }];
             const narrator = editablePageNames().indexOf('旁白');
             currentPage = narrator >= 0 ? narrator : 0;
-            savedConfigSnapshot = JSON.stringify(sanitizeConfigForSave(configData));
+            savedConfigSnapshot = canonicalJson(sanitizeConfigForSave(configData));
             configReady = true;
             renderEditor();
             updateStudioTierUI();
@@ -2109,7 +2647,7 @@
         try {
             const latest = await VoiceClient.requestJson('/api/config?t=' + Date.now(), { cache: 'no-store' });
             if (!latest || typeof latest !== 'object') return;
-            const latestSnap = JSON.stringify(sanitizeConfigForSave(latest));
+            const latestSnap = canonicalJson(sanitizeConfigForSave(latest));
             if (latestSnap === savedConfigSnapshot) return;
             if (isDirty()) {
                 setManagerStatus('检测到主页或其他页面已修改语音配置，当前页存在未保存草稿，请谨慎保存或刷新同步。', true);
@@ -2135,6 +2673,10 @@
     });
     window.addEventListener('storage', event => {
         if (event && event.key === 'abyss_voice_cfg_ts') void syncExternalVoiceConfig();
+        if (event && event.key === MAIN_PREF_KEY) {
+            const synced = readMainTheaterTheme();
+            if (synced) applyStudioTheme(synced, false);
+        }
     });
     window.addEventListener('focus', () => { void syncExternalVoiceConfig(); });
     if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
@@ -2197,41 +2739,39 @@
         }
 
         const card = document.createElement('div');
-        card.className = 'card';
+        card.className = 'editor-surface';
         const avatarHtml = PORTRAIT_CHARS.has(character)
             ? `<img class="card-avatar" src="/txt文件/image/${encodeURIComponent(character)}/into.png" alt="${escapeHtml(character)}" decoding="async" onerror="handleStudioAvatarError(this,'${escapeJsStr(character)}',false)">`
-            : `<span class="card-avatar" style="display:grid;place-items:center;background:var(--surface-2);color:var(--gold-bright);font:600 20px/1 var(--font-serif);">${escapeHtml(character.slice(0, 1))}</span>`;
+            : `<span class="card-avatar is-monogram">${escapeHtml(character.slice(0, 1))}</span>`;
 
         const attrChar = escapeHtml(character);
         const jsChar = escapeJsStr(character);
         const settingsObj = configData.__settings__ || {};
         const roleRoutingBanner = isActionRole ? `
-            <div class="model-callout" style="margin-bottom:14px;">
-                <div class="inline-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
-                    <div><strong>动作声线路由（[A:*]）：</strong>留空音色即自动继承「旁白」音色并套用下方独立语速/音量（默认 <code>1.03x / -1.5dB</code>，零费用区分听感）；也可绑定独立第二音色。</div>
-                    <div class="inline-row" style="gap:6px;">
-                        <select onchange="updateStudioRouting('action_voice_mode', this.value)">
-                            <option value="follow_narrator" ${(settingsObj.action_voice_mode || 'follow_narrator') === 'follow_narrator' ? 'selected' : ''}>跟随旁白</option>
-                            <option value="separate" ${settingsObj.action_voice_mode === 'separate' ? 'selected' : ''}>独立动作声线</option>
-                            <option value="muted" ${settingsObj.action_voice_mode === 'muted' ? 'selected' : ''}>动作静音</option>
-                        </select>
-                        <select onchange="updateStudioRouting('action_voice_scope', this.value)">
-                            <option value="all" ${(settingsObj.action_voice_scope || 'all') === 'all' ? 'selected' : ''}>全部动作（含主角）</option>
-                            <option value="heroines" ${settingsObj.action_voice_scope === 'heroines' ? 'selected' : ''}>仅三女主动作</option>
-                        </select>
-                    </div>
+            <div class="role-callout">
+                <div><strong>动作声线路由（[A:*]）：</strong>留空音色即自动继承「旁白」音色并套用下方独立语速/音量（默认 <code>1.03x / -1.5dB</code>，零费用区分听感）；也可绑定独立第二音色。</div>
+                <div class="routing-controls">
+                    <select onchange="updateStudioRouting('action_voice_mode', this.value)">
+                        <option value="follow_narrator" ${(settingsObj.action_voice_mode || 'follow_narrator') === 'follow_narrator' ? 'selected' : ''}>跟随旁白</option>
+                        <option value="separate" ${settingsObj.action_voice_mode === 'separate' ? 'selected' : ''}>独立动作声线</option>
+                        <option value="muted" ${settingsObj.action_voice_mode === 'muted' ? 'selected' : ''}>动作静音</option>
+                    </select>
+                    <select onchange="updateStudioRouting('action_voice_scope', this.value)">
+                        <option value="all" ${(settingsObj.action_voice_scope || 'all') === 'all' ? 'selected' : ''}>全部动作（含主角）</option>
+                        <option value="heroines" ${settingsObj.action_voice_scope === 'heroines' ? 'selected' : ''}>仅三女主动作</option>
+                    </select>
                 </div>
             </div>
         ` : (isProtagRole ? `
-            <div class="model-callout" style="margin-bottom:14px;">
-                <label class="inline-row" style="gap:8px;cursor:pointer;">
+            <div class="role-callout">
+                <label class="routing-check">
                     <input type="checkbox" ${settingsObj.protagonist_voice_enabled === true ? 'checked' : ''} onchange="updateStudioRouting('protagonist_voice_enabled', this.checked)">
                     <span><strong>启用主角配音（徐志北）</strong>：开启并绑定下方男声音色（Fish 或 Edge）后，将朗读 AI 正文中的 <code>[D:徐志北]</code> 与 <code>[T:徐志北]</code> 心声（恒走免费档，绝不朗读玩家提交气泡）。</span>
                 </label>
             </div>
         ` : (isProtagThoughtRole ? `
-            <div class="model-callout" style="margin-bottom:14px;">
-                <div><strong>男主心声专属声道（<code>[T:徐志北]</code>）：</strong>留空音色即自动继承「徐志北」音色并叠加“脑内低语/轻混响”听感滤镜（默认 <code>0.94x / -2.5dB</code>，零费用 <code>s2.1-pro-free</code>），与开口对白 <code>[D:徐志北]</code> 明显区分；也可在此绑定独立男声音色实现完全双声线。</div>
+            <div class="role-callout">
+                <div><strong>男主心声专属声道（<code>[T:徐志北]</code>）：</strong>留空音色即自动继承「徐志北」音色并叠加“脑内低语/轻混响”听感滤镜（默认 <code>0.94x / -2.5dB</code>，零费用 <code>s3-pro-free</code>），与开口对白 <code>[D:徐志北]</code> 明显区分；也可在此绑定独立男声音色实现完全双声线。</div>
             </div>
         ` : ''));
 
@@ -2249,8 +2789,8 @@
                 ? renderFavoritesPanelHtml(character, currentSpeaker, true)
                 : `
                     <div class="voice-dashboard">
-                        <section class="tool-panel">
-                            <div class="panel-title">Edge 发音人与韵律 <span>${escapeHtml(currentSpeaker || edgeDefaultVoice)}</span></div>
+                        <section class="editor-section">
+                            <div class="section-head"><h3>Edge 发音人与韵律</h3><span>${escapeHtml(currentSpeaker || edgeDefaultVoice)}</span></div>
                             <div class="form-group">
                                 <label>发音人</label>
                                 <select onchange="updateEdgeSpeaker('${jsChar}', this.value)">${speakerHtml}</select>
@@ -2269,8 +2809,8 @@
                             <button type="button" class="secondary-action" style="margin-top:12px;" onclick="applyNarrationFilmPreset('${jsChar}')">应用电影旁白预设（-8% / -4Hz）</button>
                             <div class="hint">Edge 回退会自动剥除 Fish 方括号、Drama 3 尖括号和音素标签。</div>
                         </section>
-                        <section class="tool-panel">
-                            <div class="panel-title">试听台 <span>Edge 实时合成</span></div>
+                        <section class="editor-section">
+                            <div class="section-head"><h3>试听台</h3><span>Edge 实时合成</span></div>
                             <div class="form-group">
                                 <label>试听文本</label>
                                 <textarea id="test-text-${attrChar}" rows="5">${escapeHtml(sampleTexts[character] || sampleTexts["default"])}</textarea>
@@ -2284,24 +2824,24 @@
                 `;
 
             card.innerHTML = `
-                <div class="card-head">
-                    <div class="card-identity">
+                <div class="role-head">
+                    <div class="role-identity">
                         ${avatarHtml}
-                        <div>
+                        <div class="card-title-wrap">
                             <h2 class="card-title">${attrChar}</h2>
                             <div class="tag-row"><span class="engine-tag edge">Edge 免费回退</span></div>
                         </div>
                     </div>
-                    <div class="inline-row" style="gap:6px;">
+                    <div class="role-actions">
                         ${isActionRole ? `<button type="button" class="secondary-action" onclick="resetActionInheritVoice()">恢复继承旁白</button>` : ''}
                         ${isProtagThoughtRole ? `<button type="button" class="secondary-action" onclick="resetProtagThoughtInheritVoice()">恢复继承徐志北</button>` : ''}
-                        ${FREE_DEFAULT_ROLES.has(character) ? `<button type="button" class="secondary-action" onclick="switchRoleToFishFree('${jsChar}')">切换 Fish 免费档</button>` : ''}
+                        ${FREE_DEFAULT_ROLES.has(character) ? `<button type="button" class="secondary-action" onclick="switchRoleToFishFree('${jsChar}')">切 Fish 免费</button>` : ''}
                     </div>
                 </div>
                 ${roleRoutingBanner}
-                <div class="studio-tabs" role="tablist">
-                    <button type="button" class="studio-tab ${tabKey === 'voice' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'voice'}" onclick="setStudioTab('voice')">Edge 音色与试听</button>
-                    <button type="button" class="studio-tab ${tabKey === 'favorites' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'favorites'}" onclick="setStudioTab('favorites')">★ Fish 收藏夹 (${repoItems.length})</button>
+                <div class="studio-tabs is-two-col" role="tablist">
+                    <button type="button" class="studio-tab ${tabKey === 'voice' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'voice'}" onclick="setStudioTab('voice')">Edge 音色试听</button>
+                    <button type="button" class="studio-tab ${tabKey === 'favorites' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'favorites'}" onclick="setStudioTab('favorites')">Fish 收藏夹 <span class="tab-count">(${repoItems.length})</span></button>
                 </div>
                 ${edgeBodyHtml}
             `;
@@ -2312,11 +2852,11 @@
             Object.assign(cfg, normalizeFishCfg(cfg));
             const fishCfg = normalizeFishCfg(cfg);
 
-            const currentFishTtsModel = cfg.tts_model || (FREE_DEFAULT_ROLES.has(character) ? 's2.1-pro-free' : ((configData.__settings__ && configData.__settings__.fish_tts_model) || window.fishTtsModel || "s2.1-pro"));
-            const isS21 = currentFishTtsModel === 's2.1-pro' || currentFishTtsModel === 's2.1-pro-free';
+            const currentFishTtsModel = cfg.tts_model || (FREE_DEFAULT_ROLES.has(character) ? 's3-pro-free' : ((configData.__settings__ && configData.__settings__.fish_tts_model) || window.fishTtsModel || "s3-pro-free"));
+            const isS21 = currentFishTtsModel === 's2.1-pro' || currentFishTtsModel === 's2.1-pro-free' || currentFishTtsModel === 's3-pro' || currentFishTtsModel === 's3-pro-free';
             const isDrama3 = currentFishTtsModel === 'drama-3';
             const repIgnored = isS21 || isDrama3;
-            const isFree = currentFishTtsModel === 's2.1-pro-free';
+            const isFree = currentFishTtsModel === 's2.1-pro-free' || currentFishTtsModel === 's3-pro-free';
             const curFaved = !inheritsParent && currentSpeaker && isVoiceFavorited(currentSpeaker);
             const curDisplayName = inheritsNarrator
                 ? '自动继承「旁白」音色'
@@ -2361,14 +2901,14 @@
             if (tabKey === 'voice') {
                 bodyPanelHtml = `
                     <div class="voice-dashboard">
-                        <section class="tool-panel">
-                            <div class="panel-title">当前音色与查找 <span>${inheritsNarrator ? '继承「旁白」' : (inheritsProtag ? '继承「徐志北」' : (currentSpeaker ? '已绑定' : '未绑定'))}</span></div>
+                        <section class="editor-section">
+                            <div class="section-head"><h3>当前音色与查找</h3><span>${inheritsNarrator ? '继承「旁白」' : (inheritsProtag ? '继承「徐志北」' : (currentSpeaker ? '已绑定' : '未绑定'))}</span></div>
                             <div class="current-summary">
-                                <div>
+                                <div class="current-summary-info">
                                     <strong>${escapeHtml(curDisplayName)}</strong>
                                     <small>${inheritsNarrator ? '可从收藏夹或下方搜索绑定独立第二音色' : (currentSpeaker ? escapeHtml(shortenRepoId(currentSpeaker)) : '请从收藏夹或下方搜索绑定音色 ID')} · ${escapeHtml(currentFishTtsModel)}</small>
                                 </div>
-                                ${(!inheritsNarrator && currentSpeaker) ? `<button type="button" class="mini-act-btn ${curFaved ? 'is-faved' : 'is-primary'}" onclick="quickFavoriteVoice(decodeURIComponent('${encodeURIComponent(currentSpeaker)}'), decodeURIComponent('${encodeURIComponent(curDisplayName)}'), '${jsChar}')">${curFaved ? '★ 已收藏' : '☆ 收藏当前'}</button>` : '<span class="engine-tag fish">当前生效</span>'}
+                                ${(!inheritsNarrator && currentSpeaker) ? `<button type="button" class="mini-act-btn ${curFaved ? 'is-faved' : 'is-primary'}" onclick="quickFavoriteVoice(decodeURIComponent('${encodeURIComponent(currentSpeaker)}'), decodeURIComponent('${encodeURIComponent(curDisplayName)}'), '${jsChar}')">${curFaved ? STUDIO_ICONS.starFilled + '已收藏' : STUDIO_ICONS.star + '收藏'}</button>` : '<span class="engine-tag fish">当前生效</span>'}
                             </div>
                             <div class="form-group">
                                 <label>Fish TTS 推理模型</label>
@@ -2376,35 +2916,38 @@
                                 <div class="hint">${escapeHtml(MODEL_NOTES[currentFishTtsModel] || '')}</div>
                             </div>
                             <div class="form-group">
-                                <label>快速从收藏夹切换（共 ${repoItems.length} 个 · <a href="javascript:void(0)" style="color:var(--gold);text-decoration:none;" onclick="setStudioTab('favorites')">打开收藏夹试听管理 →</a>）</label>
+                                <div class="field-head">
+                                    <label for="repo-select-${attrChar}">收藏夹速切（${repoItems.length}）</label>
+                                    <button type="button" class="text-link" onclick="setStudioTab('favorites')">管理收藏夹 →</button>
+                                </div>
                                 <select id="repo-select-${attrChar}" onchange="pullRepoVoice('${jsChar}', this.value)">${repoOptionsHtml(currentSpeaker)}</select>
                             </div>
                             <div class="form-group">
-                                <label>搜索 Fish 公开音色，或直接粘贴 reference_id</label>
-                                <div class="inline-row">
+                                <label for="fish-search-${attrChar}">搜索公开音色，或直接粘贴 reference_id</label>
+                                <div class="search-row">
                                     <input type="text" id="fish-search-${attrChar}" value="${escapeHtml(fishVoiceSearchQuery)}" placeholder="例如：温柔、御姐、旁白，或完整 ID" onkeydown="if(event.key==='Enter'){event.preventDefault();searchOrApplyVoice('${jsChar}');}">
-                                    <button type="button" class="btn-small btn-test" onclick="searchOrApplyVoice('${jsChar}')">搜索 / 应用</button>
+                                    <button type="button" class="btn-small is-accent" onclick="searchOrApplyVoice('${jsChar}')">搜索 / 应用</button>
                                 </div>
                                 ${fishVoiceSearchHtml(character)}
                             </div>
                             ${fishVoiceChipsHtml(character, cfg, currentSpeaker)}
                         </section>
 
-                        <section class="tool-panel">
-                            <div class="panel-title">导演试听台 <span>支持潜台词｛表层｜潜台词｝直测</span></div>
+                        <section class="editor-section">
+                            <div class="section-head"><h3>导演试听台</h3><span>支持潜台词｛表层｜潜台词｝直测</span></div>
                             <div class="form-group">
-                                <label>试听文本</label>
+                                <label for="test-text-${attrChar}">试听文本</label>
                                 <textarea id="test-text-${attrChar}" rows="5">${escapeHtml(sampleTexts[character] || sampleTexts["default"])}</textarea>
                             </div>
-                            <details class="param-fold" style="margin:0 0 12px;">
-                                <summary><span>试听情绪与快捷导演标签</span><span class="param-fold-sum-val">${currentEmotion ? escapeHtml(currentEmotion) : '按需展开'} ▾</span></summary>
+                            <details class="param-fold">
+                                <summary><span>试听情绪与快捷导演标签</span><span class="param-fold-sum-val">${currentEmotion ? escapeHtml(currentEmotion) : '按需展开'}${STUDIO_ICONS.chevron}</span></summary>
                                 <div class="param-fold-body">
                                     <div class="form-group">
                                         <label>临时试听情绪前置</label>
                                         <select onchange="setTestEmotion('${jsChar}', this.value)">${emotionHtml}</select>
                                     </div>
-                                    <div class="form-group" style="margin-bottom:0;">
-                                        <label>一键插入标签（Drama 3 / S2.1 / 潜台词 / 注音）</label>
+                                    <div class="form-group">
+                                        <label>一键插入标签（Drama 3 / S3 / 潜台词 / 注音）</label>
                                         <div class="cue-bar">${cueButtons}</div>
                                     </div>
                                 </div>
@@ -2426,12 +2969,12 @@
                 const sampleSummary = `temp ${fishCfg.temperature.toFixed(2)} · top_p ${fishCfg.top_p.toFixed(2)} · ${fishCfg.latency}`;
                 const advSummary = `tokens ${fishCfg.max_new_tokens} · 守卫${fishCfg.quality_guard ? '开' : '关'}${fishCfg.pronunciation_dictionary_id ? ' · 词典已配' : ''}`;
                 bodyPanelHtml = `
-                    <section class="tool-panel wide">
-                        <div class="panel-title">角色声学预设与核心参数 <span>按需展开进阶项</span></div>
+                    <section class="editor-section">
+                        <div class="section-head"><h3>声学预设与参数微调</h3><span>按需展开进阶项</span></div>
                         <div class="preset-strip">${presetButtons}</div>
 
                         <div class="param-section">
-                            <div class="param-section-head"><span>1. 韵律与动态响度（最常用）</span><small>影响语速、响度与贴耳低语质感</small></div>
+                            <div class="param-section-head"><span>韵律与动态响度</span><small>影响语速、响度与贴耳低语质感</small></div>
                             <div class="param-grid">
                                 <div class="slider-row"><div class="slider-header"><span>语速 speed</span><span class="slider-val" id="fish-speed-val-${attrChar}">${fishCfg.speed.toFixed(2)}</span></div><input type="range" min="0.5" max="2.0" step="0.01" value="${fishCfg.speed}" oninput="updateFishParam('${jsChar}', 'speed', this.value, 'fish-speed-val-${jsChar}', 2)"></div>
                                 <div class="slider-row"><div class="slider-header"><span>音量增益 volume (dB)</span><span class="slider-val" id="fish-volume-val-${attrChar}">${fishCfg.volume.toFixed(1)}</span></div><input type="range" min="-20" max="20" step="0.5" value="${fishCfg.volume}" oninput="updateFishParam('${jsChar}', 'volume', this.value, 'fish-volume-val-${jsChar}', 1)"></div>
@@ -2449,15 +2992,15 @@
                         </div>
 
                         <details class="param-fold">
-                            <summary><span>2. 表现力、采样与响应延迟</span><span class="param-fold-sum-val">${escapeHtml(sampleSummary)} ▾</span></summary>
+                            <summary><span>表现力、采样与响应延迟</span><span class="param-fold-sum-val">${escapeHtml(sampleSummary)}${STUDIO_ICONS.chevron}</span></summary>
                             <div class="param-fold-body">
                                 <div class="param-grid">
-                                    <div class="slider-row"><div class="slider-header"><span>表现力 temperature</span><span class="slider-val" id="fish-temperature-val-${attrChar}">${fishCfg.temperature.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${fishCfg.temperature}" oninput="updateFishParam('${jsChar}', 'temperature', this.value, 'fish-temperature-val-${jsChar}', 2)"><small class="param-help">${isDrama3 ? 'Drama 3 推荐 0.90–1.00；低于 0.80 时后端常规演播会自动抬升至 0.92。' : 'S2.1 推荐 0.78–0.88；越低越稳，越高起伏越大。'}</small></div>
-                                    <div class="slider-row"><div class="slider-header"><span>核采样 top_p</span><span class="slider-val" id="fish-top-p-val-${attrChar}">${fishCfg.top_p.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${fishCfg.top_p}" oninput="updateFishParam('${jsChar}', 'top_p', this.value, 'fish-top-p-val-${jsChar}', 2)"><small class="param-help">${isDrama3 ? 'Drama 3 推荐 0.88–0.95；低于 0.82 时后端常规演播会自动抬升至 0.88。' : 'S2.1 推荐 0.80–0.88；过低容易声音发呆。'}</small></div>
+                                    <div class="slider-row"><div class="slider-header"><span>表现力 temperature</span><span class="slider-val" id="fish-temperature-val-${attrChar}">${fishCfg.temperature.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${fishCfg.temperature}" oninput="updateFishParam('${jsChar}', 'temperature', this.value, 'fish-temperature-val-${jsChar}', 2)"><small class="param-help">${isDrama3 ? 'Drama 3 推荐 0.90–1.00；低于 0.80 时后端常规演播会自动抬升至 0.92。' : 'S3 / S2.1 推荐 0.78–0.88；越低越稳，越高起伏越大。'}</small></div>
+                                    <div class="slider-row"><div class="slider-header"><span>核采样 top_p</span><span class="slider-val" id="fish-top-p-val-${attrChar}">${fishCfg.top_p.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${fishCfg.top_p}" oninput="updateFishParam('${jsChar}', 'top_p', this.value, 'fish-top-p-val-${jsChar}', 2)"><small class="param-help">${isDrama3 ? 'Drama 3 推荐 0.88–0.95；低于 0.82 时后端常规演播会自动抬升至 0.88。' : 'S3 / S2.1 推荐 0.80–0.88；过低容易声音发呆。'}</small></div>
                                     <div class="slider-row" style="${isDrama3 ? 'opacity:0.55;' : ''}"><div class="slider-header"><span>分块长度 chunk_length ${isDrama3 ? '<span class="warn-chip">Drama 3 已忽略</span>' : ''}</span><span class="slider-val" id="fish-chunk-val-${attrChar}">${fishCfg.chunk_length}</span></div><input type="range" min="100" max="300" step="10" value="${fishCfg.chunk_length}" ${isDrama3 ? 'disabled' : ''} oninput="updateFishParam('${jsChar}', 'chunk_length', this.value, 'fish-chunk-val-${jsChar}', 0)"><small class="param-help">${isDrama3 ? 'Drama 3 内部自动切块，发包时已省略。' : '100–300；小块出声快，大块语境连贯。'}</small></div>
                                     <div class="slider-row" style="${isDrama3 ? 'opacity:0.55;' : ''}"><div class="slider-header"><span>最小分块 min_chunk_length ${isDrama3 ? '<span class="warn-chip">Drama 3 已忽略</span>' : ''}</span><span class="slider-val" id="fish-min-chunk-val-${attrChar}">${fishCfg.min_chunk_length}</span></div><input type="range" min="0" max="100" step="5" value="${fishCfg.min_chunk_length}" ${isDrama3 ? 'disabled' : ''} oninput="updateFishParam('${jsChar}', 'min_chunk_length', this.value, 'fish-min-chunk-val-${jsChar}', 0)"><small class="param-help">${isDrama3 ? 'Drama 3 发包时已自动省略。' : '末段短句最小阈值，不超过分块长度。'}</small></div>
                                 </div>
-                                <div class="form-group" style="margin-top:12px;margin-bottom:0;">
+                                <div class="form-group" style="margin-top:12px;">
                                     <label>延迟与稳定模式 latency${isDrama3 ? ' <span class="warn-chip">Drama 3 将 balanced 自动升为 normal</span>' : ''}</label>
                                     <select onchange="updateFishLatency('${jsChar}', this.value)">
                                         <option value="normal" ${fishCfg.latency === 'normal' ? 'selected' : ''}>normal（最高音质与稳定度 · 叙事首选）</option>
@@ -2469,7 +3012,7 @@
                         </details>
 
                         <details class="param-fold">
-                            <summary><span>3. 音频格式、码率与中文规范</span><span class="param-fold-sum-val">${escapeHtml(fmtSummary)} ▾</span></summary>
+                            <summary><span>音频格式、码率与中文规范</span><span class="param-fold-sum-val">${escapeHtml(fmtSummary)}${STUDIO_ICONS.chevron}</span></summary>
                             <div class="param-fold-body">
                                 <div class="param-grid three">
                                     <div class="form-group">
@@ -2486,8 +3029,8 @@
                                         <select onchange="updateFishField('${jsChar}', 'sample_rate', Number(this.value), true)">${rateOpts}</select>
                                     </div>
                                 </div>
-                                <div class="param-grid" style="margin-top:6px;">
-                                    <div class="form-group" style="margin-bottom:0;">
+                                <div class="param-grid" style="margin-top:10px;">
+                                    <div class="form-group">
                                         <label>文本规范化语言 language</label>
                                         <select onchange="updateFishField('${jsChar}', 'language', this.value, false)">
                                             <option value="" ${fishCfg.language === '' ? 'selected' : ''}>自动检测（中英混排推荐）</option>
@@ -2497,7 +3040,7 @@
                                             <option value="ja" ${fishCfg.language === 'ja' ? 'selected' : ''}>ja（日文规范）</option>
                                         </select>
                                     </div>
-                                    <label class="toggle-card" style="align-self:end;">
+                                    <label class="toggle-card" style="border-bottom:0;padding-top:20px;">
                                         <input type="checkbox" ${fishCfg.normalize ? 'checked' : ''} onchange="updateFishBool('${jsChar}', 'normalize', this.checked, false)">
                                         <div><strong>文本规范化 normalize</strong><span>自动把时间、数字、百分比转为自然口语。</span></div>
                                     </label>
@@ -2506,35 +3049,35 @@
                         </details>
 
                         <details class="param-fold">
-                            <summary><span>4. 高级推理、质量守卫与发音词典</span><span class="param-fold-sum-val">${escapeHtml(advSummary)} ▾</span></summary>
+                            <summary><span>高级推理、质量守卫与发音词典</span><span class="param-fold-sum-val">${escapeHtml(advSummary)}${STUDIO_ICONS.chevron}</span></summary>
                             <div class="param-fold-body">
                                 <div class="param-grid">
                                     <div class="slider-row"><div class="slider-header"><span>单块最大帧数 max_new_tokens</span><span class="slider-val" id="fish-tokens-val-${attrChar}">${fishCfg.max_new_tokens}</span></div><input type="range" min="256" max="4096" step="128" value="${fishCfg.max_new_tokens}" oninput="updateFishParam('${jsChar}', 'max_new_tokens', this.value, 'fish-tokens-val-${jsChar}', 0)"><small class="param-help">默认 1024；长情绪戏或慢语速被截断时可调高。</small></div>
                                     <div class="slider-row" style="${isDrama3 ? 'opacity:0.55;' : ''}"><div class="slider-header"><span>早停阈值 early_stop_threshold ${isDrama3 ? '<span class="warn-chip">Drama 3 已忽略</span>' : ''}</span><span class="slider-val" id="fish-early-val-${attrChar}">${fishCfg.early_stop_threshold.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.05" value="${fishCfg.early_stop_threshold}" ${isDrama3 ? 'disabled' : ''} oninput="updateFishParam('${jsChar}', 'early_stop_threshold', this.value, 'fish-early-val-${jsChar}', 2)"><small class="param-help">${isDrama3 ? 'Drama 3 后端发包已自动省略。' : '默认 1.00；一般无需调低。'}</small></div>
                                     <div class="slider-row" style="${repIgnored ? 'opacity:0.55;' : ''}">
                                         <div class="slider-header">
-                                            <span>重复抑制 repetition_penalty ${repIgnored ? '<span class="warn-chip">S2.1 / Drama 3 已忽略</span>' : ''}</span>
+                                            <span>重复抑制 repetition_penalty ${repIgnored ? '<span class="warn-chip">S3 / S2.1 / D3 已忽略</span>' : ''}</span>
                                             <span class="slider-val" id="fish-repetition-val-${attrChar}">${fishCfg.repetition_penalty.toFixed(2)}</span>
                                         </div>
                                         <input type="range" min="1.0" max="2.0" step="0.01" value="${fishCfg.repetition_penalty}" ${repIgnored ? 'disabled' : ''} oninput="updateFishParam('${jsChar}', 'repetition_penalty', this.value, 'fish-repetition-val-${jsChar}', 2)">
-                                        <small class="param-help">${repIgnored ? 'S2.1 与 Drama 3 后端发包已自动省略。' : '仅对旧版 S1/S2 兼容模型生效。'}</small>
+                                        <small class="param-help">${repIgnored ? 'S3、S2.1 与 Drama 3 后端发包已自动省略。' : '仅对旧版 S1/S2 兼容模型生效。'}</small>
                                     </div>
-                                    <label class="toggle-card" style="align-self:start;${isDrama3 ? 'opacity:0.55;' : ''}">
+                                    <label class="toggle-card" style="border-bottom:0;${isDrama3 ? 'opacity:0.55;' : ''}">
                                         <input type="checkbox" ${!isDrama3 && fishCfg.quality_guard ? 'checked' : ''} ${isDrama3 ? 'disabled' : ''} onchange="updateFishBool('${jsChar}', 'quality_guard', this.checked, false)">
-                                        <div><strong>质量守卫 quality-guard ${isDrama3 ? '<span class="warn-chip">Drama 3 常规恒关</span>' : ''}</strong><span>${isDrama3 ? 'Drama 3 常规演播恒关闭护栏以保留气声、哽咽和轻笑（仅 A/B 对照测试透传）。' : '自动拦截异常破音/吞字（S2.1 推荐开启）。'}</span></div>
+                                        <div><strong>质量守卫 quality-guard ${isDrama3 ? '<span class="warn-chip">Drama 3 常规恒关</span>' : ''}</strong><span>${isDrama3 ? 'Drama 3 常规演播恒关闭护栏以保留气声、哽咽和轻笑（仅 A/B 对照测试透传）。' : '自动拦截异常破音/吞字（S3 / S2.1 推荐开启）。'}</span></div>
                                     </label>
                                 </div>
                                 <div class="param-grid" style="margin-top:12px;">
-                                    <div class="form-group" style="margin-bottom:0;">
+                                    <div class="form-group">
                                         <label>云端发音词典 ID（可选）</label>
                                         <input type="text" id="fish-dict-id-${attrChar}" value="${escapeHtml(fishCfg.pronunciation_dictionary_id)}" placeholder="Fish 官网发布的 Dictionary ID" oninput="updateFishField('${jsChar}', 'pronunciation_dictionary_id', this.value, false)">
                                     </div>
-                                    <div class="form-group" style="margin-bottom:0;">
+                                    <div class="form-group">
                                         <label>词典版本 version（可选）</label>
                                         <input type="text" id="fish-dict-ver-${attrChar}" value="${escapeHtml(fishCfg.pronunciation_dictionary_version)}" placeholder="留空或填已发布版本号" oninput="updateFishField('${jsChar}', 'pronunciation_dictionary_version', this.value, false)">
                                     </div>
                                 </div>
-                                <span class="hint" style="margin-top:8px;">专有词/多音字（如 沈知韫 yùn、徐承邺 yè）可在 Fish 平台创建 Pronunciation Dictionary 并填入此处，详见项目内 <code>开发者功能/开发者说明/语音引擎升级方案/</code>。</span>
+                                <span class="hint">专有词/多音字（如 沈知韫 yùn、徐承邺 yè）可在 Fish 平台创建 Pronunciation Dictionary 并填入此处。</span>
                             </div>
                         </details>
                     </section>
@@ -2542,22 +3085,22 @@
             }
 
             card.innerHTML = `
-                <div class="card-head">
-                    <div class="card-identity">
+                <div class="role-head">
+                    <div class="role-identity">
                         ${avatarHtml}
-                        <div>
+                        <div class="card-title-wrap">
                             <h2 class="card-title">${attrChar}</h2>
                             <div class="tag-row">
                                 <span class="engine-tag ${isDrama3 ? 'drama' : 'fish'}">${escapeHtml(currentFishTtsModel)}</span>
-                                ${isFree ? '<span class="engine-tag free">$0 免费档</span>' : ''}
-                                ${inheritsNarrator ? '<span class="engine-tag edge">继承「旁白」</span>' : ''}
-                                ${inheritsProtag ? '<span class="engine-tag edge">继承「徐志北」· 脑内混响</span>' : ''}
+                                ${isFree ? '<span class="engine-tag free">$0 免费</span>' : ''}
+                                ${inheritsNarrator ? '<span class="engine-tag edge">继承旁白</span>' : ''}
+                                ${inheritsProtag ? '<span class="engine-tag edge">继承徐志北 · 脑内混响</span>' : ''}
                                 ${!fishCfg.normalize_loudness ? '<span class="engine-tag drama">保留低语</span>' : ''}
                             </div>
                         </div>
                     </div>
-                    <div class="inline-row" style="gap:6px;">
-                        ${(!inheritsParent && currentSpeaker) ? `<button type="button" class="star-btn ${curFaved ? 'is-faved' : ''}" onclick="quickFavoriteVoice(decodeURIComponent('${encodeURIComponent(currentSpeaker)}'), decodeURIComponent('${encodeURIComponent(curDisplayName)}'), '${jsChar}')">${curFaved ? '★ 已收藏' : '☆ 收藏当前'}</button>` : ''}
+                    <div class="role-actions">
+                        ${(!inheritsParent && currentSpeaker) ? `<button type="button" class="star-btn ${curFaved ? 'is-faved' : ''}" onclick="quickFavoriteVoice(decodeURIComponent('${encodeURIComponent(currentSpeaker)}'), decodeURIComponent('${encodeURIComponent(curDisplayName)}'), '${jsChar}')">${curFaved ? STUDIO_ICONS.starFilled + '<span>已收藏</span>' : STUDIO_ICONS.star + '<span>收藏</span>'}</button>` : ''}
                         ${isActionRole && !inheritsNarrator ? `<button type="button" class="secondary-action" onclick="resetActionInheritVoice()">继承旁白</button>` : ''}
                         ${isProtagThoughtRole && !inheritsProtag ? `<button type="button" class="secondary-action" onclick="resetProtagThoughtInheritVoice()">继承徐志北</button>` : ''}
                         ${FREE_DEFAULT_ROLES.has(character) ? `<button type="button" class="secondary-action" onclick="switchRoleToEdge('${jsChar}')">切 Edge</button>` : ''}
@@ -2565,10 +3108,10 @@
                 </div>
                 ${roleRoutingBanner}
                 <div class="studio-tabs" role="tablist">
-                    <button type="button" class="studio-tab ${tabKey === 'voice' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'voice'}" onclick="setStudioTab('voice')">音色与试听</button>
-                    <button type="button" class="studio-tab ${tabKey === 'favorites' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'favorites'}" onclick="setStudioTab('favorites')">★ 收藏夹 (${repoItems.length})</button>
+                    <button type="button" class="studio-tab ${tabKey === 'voice' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'voice'}" onclick="setStudioTab('voice')">音色试听</button>
+                    <button type="button" class="studio-tab ${tabKey === 'favorites' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'favorites'}" onclick="setStudioTab('favorites')">收藏夹<span class="tab-count">(${repoItems.length})</span></button>
                     <button type="button" class="studio-tab ${tabKey === 'params' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'params'}" onclick="setStudioTab('params')">参数微调</button>
-                    <button type="button" class="studio-tab ${tabKey === 'design' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'design'}" onclick="setStudioTab('design')">✦ 母带工坊</button>
+                    <button type="button" class="studio-tab ${tabKey === 'design' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'design'}" onclick="setStudioTab('design')">母带工坊</button>
                 </div>
                 ${bodyPanelHtml}
             `;
@@ -2600,14 +3143,27 @@
             return a.localeCompare(b, 'zh-CN');
         });
     }
-    function isDirty() { return !!savedConfigSnapshot && JSON.stringify(sanitizeConfigForSave(configData)) !== savedConfigSnapshot; }
+    function canonicalJson(val) {
+        if (Array.isArray(val)) return '[' + val.map(canonicalJson).join(',') + ']';
+        if (val && typeof val === 'object') {
+            const keys = Object.keys(val).sort();
+            return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalJson(val[k])).join(',') + '}';
+        }
+        return JSON.stringify(val);
+    }
+    function isDirty() { return !!savedConfigSnapshot && canonicalJson(sanitizeConfigForSave(configData)) !== savedConfigSnapshot; }
     function updateSaveState() {
         const button = document.getElementById('save-all-button');
+        const dirty = isDirty();
         if (button) {
-            const dirty = isDirty();
             button.disabled = !configReady || savingConfig;
             button.textContent = savingConfig ? '正在保存…' : (dirty ? '保存全部 · 未保存' : '保存全部');
             if (button.classList && button.classList.toggle) button.classList.toggle('is-dirty', dirty && !savingConfig);
+        }
+        const dockHint = document.getElementById('dock-idle-hint');
+        if (dockHint) {
+            dockHint.textContent = savingConfig ? '正在写入本地配置…' : (dirty ? '有未保存的声学修改' : '配置已同步');
+            if (dockHint.classList && dockHint.classList.toggle) dockHint.classList.toggle('is-dirty', dirty && !savingConfig);
         }
     }
     function voiceDisplayName(id) {
@@ -2648,30 +3204,17 @@
         if (!el) return;
         el.innerHTML = '';
         if (!names.length) return;
-        const navGroup = document.createElement('div');
-        navGroup.className = 'pager-nav-group';
-        const prev = document.createElement('button');
-        prev.className = 'pager-btn';
-        prev.textContent = '◀';
-        prev.setAttribute('aria-label', '上一个角色');
-        prev.onclick = () => gotoPage(page - 1);
-        const info = document.createElement('span');
-        info.className = 'pager-info';
-        info.textContent = `${page + 1}/${names.length}`;
-        const next = document.createElement('button');
-        next.className = 'pager-btn';
-        next.textContent = '▶';
-        next.setAttribute('aria-label', '下一个角色');
-        next.onclick = () => gotoPage(page + 1);
-        navGroup.appendChild(prev);
-        navGroup.appendChild(info);
-        navGroup.appendChild(next);
-        el.appendChild(navGroup);
+        const head = document.createElement('div');
+        head.className = 'pager-rail-head';
+        head.innerHTML = `<span>角色声道</span><span>${page + 1}/${names.length}</span>`;
+        el.appendChild(head);
 
         const chips = document.createElement('div');
         chips.className = 'pager-chips';
+        let activeBtn = null;
         names.forEach((nm, i) => {
             const btn = document.createElement('button');
+            btn.type = 'button';
             btn.className = 'pager-chip' + (i === page ? ' active' : '');
             const cf = configData[nm] || {};
             const edge = isEdgeChar(nm, cf);
@@ -2681,9 +3224,13 @@
                 : `<span class="pager-monogram">${escapeHtml(nm.slice(0, 1))}</span>`;
             btn.innerHTML = `${avatar}<span>${escapeHtml(nm)}</span><span class="role-dot${edge ? ' edge' : drama ? ' drama' : ''}"></span>`;
             btn.onclick = () => gotoPage(i);
+            if (i === page) activeBtn = btn;
             chips.appendChild(btn);
         });
         el.appendChild(chips);
+        if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+            try { activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' }); } catch (_) {}
+        }
     }
 
     function setTestEmotion(char, val) { testEmotions[char] = val || ""; }
@@ -2984,9 +3531,9 @@
                         <small>${escapeHtml(shortenRepoId(id))}</small>
                     </div>
                     <div class="row-actions">
-                        <button type="button" class="mini-act-btn" onclick="previewLibraryVoice('${jsChar}', decodeURIComponent('${encId}'))">▶ 试听</button>
-                        <button type="button" class="mini-act-btn is-primary" onclick="setCurrentVoiceId('${jsChar}', decodeURIComponent('${encId}'))">✓ 选用</button>
-                        <button type="button" class="mini-act-btn ${faved ? 'is-faved' : ''}" title="${faved ? '取消收藏' : '收藏到全局语音库'}" onclick="quickFavoriteVoice(decodeURIComponent('${encId}'), decodeURIComponent('${encName}'), '${jsChar}')">${faved ? '★' : '☆'}</button>
+                        <button type="button" class="mini-act-btn" onclick="previewLibraryVoice('${jsChar}', decodeURIComponent('${encId}'))">${STUDIO_ICONS.play}试听</button>
+                        <button type="button" class="mini-act-btn is-primary" onclick="setCurrentVoiceId('${jsChar}', decodeURIComponent('${encId}'))">${STUDIO_ICONS.check}选用</button>
+                        <button type="button" class="mini-act-btn ${faved ? 'is-faved' : ''}" aria-label="${faved ? '取消收藏' : '收藏到全局语音库'}" title="${faved ? '取消收藏' : '收藏到全局语音库'}" onclick="quickFavoriteVoice(decodeURIComponent('${encId}'), decodeURIComponent('${encName}'), '${jsChar}')">${faved ? STUDIO_ICONS.starFilled : STUDIO_ICONS.star}</button>
                     </div>
                 </div>
             `;
@@ -3028,13 +3575,13 @@
             const encName = encodeURIComponent(display === id ? '' : display);
             const faved = isVoiceFavorited(id);
             const curTag = isCur ? '<span class="chip-cur">当前</span>' : '';
-            return `<span class="voice-chip-wrap">` +
+            return `<span class="voice-chip-wrap${isCur ? ' is-current' : ''}">` +
                    `<button type="button" class="voice-chip${isCur ? ' current' : ''}" title="${escapeHtml(id)}" onclick="setCurrentVoiceId('${jsChar}', decodeURIComponent('${enc}'))">${label}${curTag}</button>` +
-                   `<button type="button" class="voice-chip-del" style="color:${faved ? 'var(--gold-bright)' : 'var(--muted)'};" aria-label="${faved ? '已收藏' : '收藏该音色'}" title="${faved ? '已收藏（点击取消）' : '一键收藏'}" onclick="quickFavoriteVoice(decodeURIComponent('${enc}'), decodeURIComponent('${encName}'), '${jsChar}')">${faved ? '★' : '☆'}</button>` +
+                   `<button type="button" class="voice-chip-del" style="color:${faved ? 'var(--gold-bright)' : 'var(--muted)'};" aria-label="${faved ? '已收藏' : '收藏该音色'}" title="${faved ? '已收藏（点击取消）' : '一键收藏'}" onclick="quickFavoriteVoice(decodeURIComponent('${enc}'), decodeURIComponent('${encName}'), '${jsChar}')">${faved ? STUDIO_ICONS.starFilled : STUDIO_ICONS.star}</button>` +
                    `<button type="button" class="voice-chip-del" aria-label="删除候选音色" title="移除候选" onclick="removeVoiceId('${jsChar}', decodeURIComponent('${enc}'))">×</button>` +
                    `</span>`;
         }).join('');
-        return `<div class="voice-chips"><span class="chips-label">角色候选 (${ids.length})：</span>${chips}</div>`;
+        return `<div class="voice-chips-block"><span class="chips-label">角色候选 (${ids.length})</span><div class="voice-chips">${chips}</div></div>`;
     }
 
     function shortenRepoId(id) {
@@ -3043,7 +3590,7 @@
     }
 
     function repoOptionsHtml(currentSpeaker) {
-        if (!repoItems.length) return '<option value="">（收藏夹为空 · 切至「★ 收藏夹」或点星标收藏）</option>';
+        if (!repoItems.length) return '<option value="">（收藏夹为空 · 切至「收藏夹」或点星标收藏）</option>';
         const opts = repoItems.map(v => {
             const sel = currentSpeaker === v.id ? ' selected' : '';
             const label = v.name ? `${v.name} · ${shortenRepoId(v.id)}` : shortenRepoId(v.id);
@@ -3148,9 +3695,9 @@
                 const title = v.name ? escapeHtml(v.name) : '<span style="color:var(--muted);">未命名音色</span>';
                 const editHtml = isEditing ? `
                     <div class="fav-edit-box">
-                        <div class="inline-row">
-                            <input type="text" id="fav-edit-name" value="${escapeHtml(v.name || '')}" placeholder="音色名称（如：冷感御姐 / 轻柔人妻）" style="flex:1;">
-                            <input type="text" id="fav-edit-note" value="${escapeHtml(v.note || '')}" placeholder="备注（适用角色/语气特点）" style="flex:1;">
+                        <div class="fav-edit-inputs">
+                            <input type="text" id="fav-edit-name" value="${escapeHtml(v.name || '')}" placeholder="音色名称（如：冷感御姐 / 轻柔人妻）">
+                            <input type="text" id="fav-edit-note" value="${escapeHtml(v.note || '')}" placeholder="备注（适用角色/语气特点）">
                         </div>
                         <div class="row-actions" style="justify-content:flex-end;">
                             <button type="button" class="mini-act-btn" onclick="cancelEditRepo()">取消</button>
@@ -3164,17 +3711,17 @@
                             <div class="fav-card-meta">
                                 <div class="fav-card-title">
                                     <span>${title}</span>
-                                    ${isCur ? '<span class="engine-tag fish">当前生效</span>' : ''}
+                                    ${isCur ? '<span class="engine-tag drama">当前生效</span>' : ''}
                                 </div>
                                 ${v.note ? `<div class="fav-card-note">${escapeHtml(v.note)}</div>` : ''}
                                 <div class="fav-card-id">${escapeHtml(shortenRepoId(id))}</div>
                             </div>
                         </div>
                         <div class="fav-card-actions">
-                            <button type="button" class="mini-act-btn" onclick="previewLibraryVoice('${jsChar}', decodeURIComponent('${encId}'))">▶ 试听</button>
-                            <button type="button" class="mini-act-btn is-primary" onclick="applyFavoriteToRole('${jsChar}', decodeURIComponent('${encId}'))">${isCur ? '✓ 当前已用' : `✓ 设为「${attrChar}」`}</button>
-                            <button type="button" class="mini-act-btn" onclick="startEditRepo(decodeURIComponent('${encId}'))">✎ ${isEditing ? '收起' : '改名/备注'}</button>
-                            <button type="button" class="mini-act-btn is-danger" style="margin-left:auto;" onclick="deleteRepoVoice(decodeURIComponent('${encId}'))">🗑 删除</button>
+                            <button type="button" class="mini-act-btn" onclick="previewLibraryVoice('${jsChar}', decodeURIComponent('${encId}'))">${STUDIO_ICONS.play}试听</button>
+                            <button type="button" class="mini-act-btn is-primary" onclick="applyFavoriteToRole('${jsChar}', decodeURIComponent('${encId}'))">${STUDIO_ICONS.check}${isCur ? '当前已用' : `设为「${attrChar}」`}</button>
+                            <button type="button" class="mini-act-btn" onclick="startEditRepo(decodeURIComponent('${encId}'))">${STUDIO_ICONS.edit}${isEditing ? '收起' : '编辑'}</button>
+                            <button type="button" class="mini-act-btn is-danger" style="margin-left:auto;" onclick="deleteRepoVoice(decodeURIComponent('${encId}'))">${STUDIO_ICONS.trash}删除</button>
                         </div>
                         ${editHtml}
                     </article>
@@ -3182,20 +3729,22 @@
             }).join('')}</div>`;
 
         return `
-            <section class="tool-panel wide">
-                <div class="panel-title">★ 全局音色收藏夹（跨角色通用） <span>共 ${repoItems.length} 个收藏</span></div>
+            <section class="editor-section">
+                <div class="section-head"><h3>全局音色收藏夹</h3><span>跨角色通用 · 共 ${repoItems.length} 个</span></div>
                 <div class="fav-toolbar">
                     <input type="text" id="fav-filter-input" value="${escapeHtml(repoFilterQuery)}" placeholder="按名称、备注或 ID 筛选收藏…" oninput="setRepoFilter(this.value)">
-                    ${canQuickFavCurrent ? `<button type="button" class="btn-small btn-test" onclick="quickFavoriteVoice(decodeURIComponent('${encodeURIComponent(currentSpeaker)}'), decodeURIComponent('${encodeURIComponent(curName)}'), '${jsChar}')">☆ 收藏当前「${attrChar}」</button>` : ''}
+                    ${canQuickFavCurrent ? `<button type="button" class="btn-small is-accent" onclick="quickFavoriteVoice(decodeURIComponent('${encodeURIComponent(currentSpeaker)}'), decodeURIComponent('${encodeURIComponent(curName)}'), '${jsChar}')">${STUDIO_ICONS.star}收藏当前「${attrChar}」</button>` : ''}
                 </div>
-                <details class="param-fold" style="margin:0 0 12px;">
-                    <summary><span>＋ 手动粘贴音色 ID 加入收藏夹</span><span class="param-fold-sum-val">粘贴 ID ▾</span></summary>
+                <details class="param-fold" style="margin-bottom:12px;">
+                    <summary><span>手动粘贴音色 ID 加入收藏夹</span><span class="param-fold-sum-val">粘贴 ID${STUDIO_ICONS.chevron}</span></summary>
                     <div class="param-fold-body">
-                        <div class="inline-row">
-                            <input type="text" id="repo-id-${attrChar}" placeholder="粘贴 Fish reference_id" style="flex:1.4;">
-                            <input type="text" id="repo-name-${attrChar}" placeholder="名称（如：冷感御姐）" style="flex:1;">
-                            <input type="text" id="repo-note-${attrChar}" placeholder="备注（可选）" style="flex:1;">
-                            <button type="button" class="btn-small btn-test" onclick="addRepoVoice('${jsChar}')">加入收藏</button>
+                        <div class="fav-edit-inputs" style="margin-bottom:8px;">
+                            <input type="text" id="repo-id-${attrChar}" placeholder="粘贴 Fish reference_id">
+                            <input type="text" id="repo-name-${attrChar}" placeholder="名称（如：冷感御姐）">
+                        </div>
+                        <div class="search-row">
+                            <input type="text" id="repo-note-${attrChar}" placeholder="备注（适用角色或语气特点，可选）">
+                            <button type="button" class="btn-small is-accent" onclick="addRepoVoice('${jsChar}')">加入收藏</button>
                         </div>
                     </div>
                 </details>
@@ -3259,8 +3808,8 @@
         const item = list[idx];
         const opts = list.map((s, i) => `<option value="${i}" ${i === idx ? 'selected' : ''}>${escapeHtml(s.title)}</option>`).join('');
         return `
-            <details class="param-fold" style="margin-top:12px;">
-                <summary><span>高反差 A/B 对比试听（验效 / 母带体检）</span><span class="param-fold-sum-val">同音色直出对比 ▾</span></summary>
+            <details class="param-fold" style="margin-top:14px;">
+                <summary><span>高反差 A/B 对比试听（验效 / 母带体检）</span><span class="param-fold-sum-val">同音色直出对比${STUDIO_ICONS.chevron}</span></summary>
                 <div class="param-fold-body">
                     <div class="form-group">
                         <label>选择「${attrChar}」高反差试金石脚本</label>
@@ -3275,10 +3824,10 @@
                         ${escapeHtml(item.drama)}
                     </div>
                     <div class="ab-btn-row">
-                        <button type="button" class="ab-btn" onclick="runAbCompare('${jsChar}', 'legacy')">▶ 试听 A 组<small>旧保守平调基线</small></button>
-                        <button type="button" class="ab-btn is-drama" onclick="runAbCompare('${jsChar}', 'drama')">▶ 试听 B 组<small>Drama 3 满血戏感</small></button>
+                        <button type="button" class="ab-btn" onclick="runAbCompare('${jsChar}', 'legacy')"><span>试听 A 组</span><small>旧保守平调基线</small></button>
+                        <button type="button" class="ab-btn is-drama" onclick="runAbCompare('${jsChar}', 'drama')"><span>试听 B 组</span><small>Drama 3 满血戏感</small></button>
                     </div>
-                    <div class="hint" style="margin-top:8px;">若同一把音色在 B 组满血参数下仍偏朗读平调，说明当前参考母带动态天花板偏低，可切到「✦ 母带工坊」生成高动态候选母带。</div>
+                    <div class="hint">若同一把音色在 B 组满血参数下仍偏朗读平调，说明当前参考母带动态天花板偏低，可切到「母带工坊」生成高动态候选母带。</div>
                 </div>
             </details>
         `;
@@ -3446,20 +3995,20 @@
                 <article class="design-cand-card">
                     <div class="design-cand-head">
                         <strong>候选母带 #${idx + 1}</strong>
-                        <small style="color:var(--muted);">${c.durationSec ? (c.durationSec + 's · ') : ''}${Math.round(c.sampleRate / 1000)}kHz WAV · ${c.sizeKb} KB</small>
-                        <a class="mini-act-btn is-primary" href="${c.url}" download="${attrChar}_母带_${idx + 1}.wav" style="text-decoration:none;">⬇ 下载 WAV</a>
+                        <small class="cand-meta">${c.durationSec ? (c.durationSec + 's · ') : ''}${Math.round(c.sampleRate / 1000)}kHz WAV · ${c.sizeKb} KB</small>
+                        <a class="mini-act-btn is-primary" href="${c.url}" download="${attrChar}_母带_${idx + 1}.wav">${STUDIO_ICONS.download}下载 WAV</a>
                     </div>
                     <audio controls preload="metadata" src="${c.url}"></audio>
                 </article>
             `).join('')}</div>`
-            : `<div class="fav-empty">尚未生成「${attrChar}」的候选母带。点击上方「✦ 生成候选母带」后将在此逐条试听并下载无损 WAV。</div>`;
+            : `<div class="fav-empty">尚未生成「${attrChar}」的候选母带。点击上方「生成候选母带」后将在此逐条试听并下载无损 WAV。</div>`;
 
         return `
-            <section class="tool-panel wide">
-                <div class="panel-title">✦ Voice Design 角色母带工坊 <span>Fish voice-design-1</span></div>
+            <section class="editor-section">
+                <div class="section-head"><h3>Voice Design 角色母带工坊</h3><span>Fish voice-design-1</span></div>
                 <div class="design-notice">
-                    <strong>按次计费提示与使用流程：</strong>本页仅在你手动点击「✦ 生成候选母带」时调用 Fish Audio 官方 <code>POST /v1/voice-design</code>，日常游玩零调用、零额外费用。<br>
-                    下载最贴合人设的 <strong>1～3 条多情绪无损 WAV</strong> 后，上传至 Fish Audio 官网创建专属私有克隆模型，再把新的 <code>reference_id</code> 粘贴到「音色与试听 / 收藏夹」即可彻底打穿参考母带动态天花板。
+                    <strong>按次计费提示与使用流程：</strong>本页仅在你手动点击「生成候选母带」时调用 Fish Audio 官方 <code>POST /v1/voice-design</code>，日常游玩零调用、零额外费用。<br>
+                    下载最贴合人设的 <strong>1～3 条多情绪无损 WAV</strong> 后，上传至 Fish Audio 官网创建专属私有克隆模型，再把新的 <code>reference_id</code> 粘贴到「音色试听 / 收藏夹」即可彻底打穿参考母带动态天花板。
                 </div>
                 <div class="form-group">
                     <label>角色音色描述（建议英文精细描述年龄、音域、吐字质感与动态跨度）</label>
@@ -3470,7 +4019,7 @@
                     <textarea id="design-text-${attrChar}" rows="3">${escapeHtml(st.text)}</textarea>
                 </div>
                 <div class="param-grid">
-                    <div class="form-group" style="margin-bottom:0;">
+                    <div class="form-group">
                         <label>单次生成候选条数（2～4）</label>
                         <select id="design-count-${attrChar}">
                             <option value="2" ${st.count === 2 ? 'selected' : ''}>2 条候选</option>
@@ -3478,14 +4027,14 @@
                             <option value="4" ${st.count === 4 ? 'selected' : ''}>4 条候选</option>
                         </select>
                     </div>
-                    <div class="form-group" style="margin-bottom:0;">
+                    <div class="form-group">
                         <label>多样性 temperature（0.3–1.0）</label>
                         <input type="number" id="design-temp-${attrChar}" min="0.3" max="1.0" step="0.05" value="${st.temperature.toFixed(2)}">
                     </div>
                 </div>
-                ${st.error ? `<div class="hint" style="color:var(--danger);margin-top:8px;">${escapeHtml(st.error)}</div>` : ''}
-                <div class="btn-group" style="margin-top:12px;">
-                    <button type="button" class="btn-test" ${st.pending ? 'disabled' : ''} onclick="runVoiceDesign('${jsChar}')">${st.pending ? '生成候选母带中…' : '✦ 生成候选母带（按次计费）'}</button>
+                ${st.error ? `<div class="hint" style="color:var(--crimson);">${escapeHtml(st.error)}</div>` : ''}
+                <div class="btn-group">
+                    <button type="button" class="btn-test" ${st.pending ? 'disabled' : ''} onclick="runVoiceDesign('${jsChar}')">${st.pending ? '生成候选母带中…' : '生成候选母带（按次计费）'}</button>
                     ${hasPreset ? `<button type="button" class="secondary-action" onclick="resetVoiceDesignTemplate('${jsChar}')">恢复「${attrChar}」推荐模板</button>` : ''}
                 </div>
                 ${candHtml}
@@ -3580,7 +4129,7 @@
             });
             if (result.status !== 'success' || !result.config) throw new Error(result.error || '配置未保存，请重试。');
             const editedDuringSave = JSON.stringify(sanitizeConfigForSave(configData)) !== submitted;
-            savedConfigSnapshot = JSON.stringify(sanitizeConfigForSave(result.config));
+            savedConfigSnapshot = canonicalJson(sanitizeConfigForSave(result.config));
             if (!editedDuringSave) configData = result.config;
             updateStudioTierUI();
             notifyVoiceConfigUpdated();
