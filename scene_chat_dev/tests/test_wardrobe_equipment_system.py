@@ -60,6 +60,20 @@ class WardrobeEquipmentSystemTests(unittest.TestCase):
                 'status': '已交付',
                 'desc': '埃塞俄比亚浅烘咖啡豆',
             }),
+            save_store.normalize_item_dict({
+                'id': 'ITEM-017',
+                'name': '珍珠丝绒颈链',
+                'target': '苏婉青',
+                'status': '已交付',
+                'desc': '温润淡水珍珠配浅杏丝绒细带，衬得锁骨颈线愈发白腻柔媚。',
+            }),
+            save_store.normalize_item_dict({
+                'id': 'ITEM-018',
+                'name': '微颤金丝腕链',
+                'target': '沈知韫',
+                'status': '已交付',
+                'desc': '极简碎金编织的细腕链，贴腕佩戴。',
+            }),
         ]
         norm1 = save_store.normalize_state(st)
         wd_shen = norm1['intimate']['wardrobe']['沈知韫']
@@ -67,6 +81,7 @@ class WardrobeEquipmentSystemTests(unittest.TestCase):
         self.assertIn('触感记忆丝袜（深渊织物）', names)
         self.assertIn('黑漆皮红底尖头高跟鞋', names)
         self.assertIn('余温贴身真丝睡裙（深渊织物）', names)
+        self.assertIn('微颤金丝腕链', names)
         # Non-clothing gift must NOT pollute wardrobe
         self.assertNotIn('单品手冲咖啡豆礼盒', names)
         # Verify slot classification
@@ -74,6 +89,16 @@ class WardrobeEquipmentSystemTests(unittest.TestCase):
         self.assertEqual(by_name['触感记忆丝袜（深渊织物）']['wardrobe']['slot'], 'legs')
         self.assertEqual(by_name['黑漆皮红底尖头高跟鞋']['wardrobe']['slot'], 'feet')
         self.assertEqual(by_name['余温贴身真丝睡裙（深渊织物）']['wardrobe']['slot'], 'outer')
+        self.assertEqual(by_name['微颤金丝腕链']['wardrobe']['slot'], 'waist_hand')
+        # Verify Su Wanqing's pearl velvet choker/necklace migrates to neck (boldness 1, public_ok)
+        wd_su = norm1['intimate']['wardrobe']['苏婉青']
+        su_by_name = {x['name']: x for x in wd_su['owned']}
+        self.assertIn('珍珠丝绒颈链', su_by_name)
+        self.assertEqual(su_by_name['珍珠丝绒颈链']['wardrobe']['slot'], 'neck')
+        self.assertEqual(su_by_name['珍珠丝绒颈链']['wardrobe']['boldness'], 1)
+        self.assertTrue(su_by_name['珍珠丝绒颈链']['wardrobe']['public_ok'])
+        self.assertEqual(save_store.infer_wardrobe_meta('白玉发簪')['slot'], 'head_face')
+        self.assertEqual(save_store.infer_wardrobe_meta('银铃脚链')['slot'], 'feet')
         # Second normalization must be strictly idempotent
         norm2 = save_store.normalize_state(norm1)
         self.assertEqual(len(norm2['intimate']['wardrobe']['沈知韫']['owned']), len(wd_shen['owned']))

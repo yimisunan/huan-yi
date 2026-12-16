@@ -506,7 +506,7 @@ def infer_wardrobe_meta(item_or_name, desc=''):
         return None
     text = f'{name} {desc_text}'
     # Exclude clear non-clothing props unless explicitly carrying clothing nouns
-    if re.search(r'(香氛|香薰|香水|口红|咖啡|手办|相机|监听|针孔|录音|药|补剂|饮料|红酒|茶|鲜花|捧花|零食|蛋糕|手账|钢笔)', name) and not re.search(r'(丝袜|睡裙|睡衣|内衣|内裤|高跟|项圈|眼罩|头套|套装|裙|袜|鞋|手套|束腰|颈环)', name):
+    if re.search(r'(香氛|香薰|香水|口红|咖啡|手办|相机|监听|针孔|录音|药|补剂|饮料|红酒|茶|鲜花|捧花|零食|蛋糕|手账|钢笔|画笔|印章|傀儡)', name) and not re.search(r'(丝袜|睡裙|睡衣|内衣|内裤|高跟|项圈|眼罩|头套|套装|裙|袜|鞋|手套|束腰|颈环|颈链|颈带|项链|锁骨链|腕链|手链|手镯|脚链|踝链|耳环|耳坠|发簪|发夹)', name):
         return None
     slot = ''
     occupies = []
@@ -522,7 +522,7 @@ def infer_wardrobe_meta(item_or_name, desc=''):
         traits = ['blindfold', 'hood_muffle', 'collar_leash']
         sensory = ['软皮裹覆', '闷热潮气', '视线剥夺']
         linked_zone = 'oral'
-    elif re.search(r'(眼罩|面纱|发饰|发箍|兔耳|发卡|眼镜)', text):
+    elif re.search(r'(眼罩|面纱|发饰|发箍|兔耳|发卡|发夹|发簪|发带|头花|耳环|耳坠|耳钉|耳饰|眼镜)', text):
         slot = 'head_face'
         layer = 'accessory'
         if re.search(r'(眼罩|盲感)', text):
@@ -533,10 +533,10 @@ def infer_wardrobe_meta(item_or_name, desc=''):
             boldness = 1
             sensory = ['细腻点缀', '垂落微晃']
         linked_zone = 'oral'
-    elif re.search(r'(项圈|颈环|choker|丝巾|项链|吊坠)', text):
+    elif re.search(r'(项圈|颈环|颈链|颈带|颈饰|锁骨链|脖链|choker|丝巾|围巾|领结|项链|吊坠)', text, re.IGNORECASE):
         slot = 'neck'
         layer = 'accessory'
-        if re.search(r'(项圈|颈环|choker|狗环|锁扣)', text):
+        if re.search(r'(项圈|颈环|choker|狗环|锁扣)', text, re.IGNORECASE):
             boldness = 3 if re.search(r'(牵引|链|锁|支配|皮)', text) else 2
             traits = ['collar_leash']
             sensory = ['贴颈微勒', '锁骨凉意']
@@ -584,17 +584,19 @@ def infer_wardrobe_meta(item_or_name, desc=''):
         traits = ['sheer', 'tight_fit']
         sensory = ['蕾丝贴胸', '承托勒感', '微露沟壑']
         linked_zone = 'chest'
-    elif re.search(r'(高跟|红底鞋|漆皮鞋|凉鞋|玛丽珍|短靴|长靴|舞鞋|拖鞋)', text):
+    elif re.search(r'(高跟|红底鞋|漆皮鞋|凉鞋|玛丽珍|短靴|长靴|舞鞋|拖鞋|单鞋|平底鞋|脚链|脚环|踝链)', text):
         slot = 'feet'
         layer = 'accessory'
         boldness = 1
         if re.search(r'(高跟|细跟|红底|恨天高)', text):
             traits = ['high_heel']
             sensory = ['鞋跟脆响', '足弓高拱', '冷艳步态']
+        elif re.search(r'(脚链|脚环|踝链)', text):
+            sensory = ['贴踝细晃', '步履微响']
         else:
             sensory = ['贴合足踝', '步履轻盈']
         linked_zone = 'foot'
-    elif re.search(r'(束腰|腰封|手套|臂环|手铐|腕带|吊袜带)', text):
+    elif re.search(r'(束腰|腰封|腰链|手套|臂环|手铐|腕带|腕链|手链|手镯|手环|吊袜带|戒指|指环|腕表)', text):
         slot = 'waist_hand'
         layer = 'accessory'
         if re.search(r'(手铐|拘束|皮带)', text):
@@ -609,7 +611,7 @@ def infer_wardrobe_meta(item_or_name, desc=''):
             boldness = 1
             traits = ['sheer'] if re.search(r'(纱|蕾丝|透)', text) else []
             sensory = ['丝滑贴腕', '指尖细腻']
-        linked_zone = 'hand' if re.search(r'(手套|腕|手铐|臂)', text) else 'chest'
+        linked_zone = 'hand' if re.search(r'(手套|腕|手铐|臂|手链|手镯|手环|戒|指环)', text) else 'chest'
     elif re.search(r'(睡裙|睡衣|真丝裙|吊带裙|连衣裙|旗袍|礼服|衬衫|风衣|外套|短裙|百褶裙|制服|OL装|套装)', text):
         slot = 'outer'
         layer = 'outer'
