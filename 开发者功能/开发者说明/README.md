@@ -74,7 +74,7 @@ huan-yi/                                    # 项目根目录（Android: /storag
 ├── story_client.js                         # 正式剧场前端主逻辑（墨印/暗绯/纸本三主题与 `editorial_dark_v1` 迁移、#undoConfirmDialog 撤回回填、#stageCurtain.is-review 裁决交互、一体化档案室、方案A+B无弹窗确认、纯文学机制边注与工程前缀清洗、Drama 3 潜台词透传/重录/情绪胶囊、Lv.1洞察雷达、付费 TTS 预热门禁与 v4 面板）
 ├── story_client.css                        # 单源 8 层 `@layer` 极简暗黑出版物设计系统（~6,550 行，tokens→themes 贯通 noir/neon/ivory 三主题，阅读流去框、独立可滚动抉择舱、零中文伪斜体、零裸 `:hover`，由 `test_css_design_system.py` 防腐化守卫）
 ├── voice_client.js                         # 共享语音传输库（支持 context_hint/voice_script/retake/raw_params 与 designVoice()）
-├── voice_manager.html                      # /admin 声学工坊（音色与 A/B 盲测 / ★ 收藏夹 / 参数微调 / ✦ 母带工坊 4 页签）
+├── voice_manager.html                      # /admin 声学工坊（与主剧场同源 Editorial Dark 三主题、移动端横向角色滑轨/桌面左栏、音色试听与 A/B 盲测 / 收藏夹 / 参数微调 / 母带工坊 4 列页签）
 │
 ├── 存档开局随机盲盒.py                      # P3 12 幕差异化去剧透序幕池（5 大地点全覆盖、沈3+苏3+薇3+多人修罗场3、4 拍含 OPENING_THOUGHTS 零滤镜心声、Drama 3 导演词开场白、日常 Option B 校准、房内 present_actors 隔离、差异化首环任务、CLI argparse）
 ├── 存档清理器.py                            # 2PC P3 新档初始化 + .round-runtime/save-slots/ 精简可回档存档槽 + .round-runtime/undo-stack/ 5 步 O(1) 滚动撤回栈（CLI --list-backups/--restore/--scenario）
