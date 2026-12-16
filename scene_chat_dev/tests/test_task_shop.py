@@ -2094,6 +2094,36 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertLessEqual(host_after['体力'], 30, f'体力 must not reset to 100, got {host_after}')
         self.assertEqual(host_after['魅力'], 92)
 
+    def test_delete_dynamic_shop_item_with_request_id_and_replay(self):
+        """Regression: DELETE /api/story/shop/dynamic/DYN-* with request_id must use rr._digest(rr._json(...)), not nonexistent rr._hash."""
+        self._begin()
+        st, ly, _ = save_store.load_bundle(self.root)
+        st.setdefault('shop', {}).setdefault('dynamic_catalog', []).append({
+            'id': 'DYN-001',
+            'name': '虚境沉沦微囊',
+            'price': 32,
+            'shelf': 'abyss',
+            'grade': 'T2',
+            'usage_mode': 'consumable_target',
+            'system_effect': 'buff:绮靡暗息:3:L2:sensual:zone:测试',
+        })
+        save_store.save_bundle(self.root, st, ly)
+        snap = self.service.interaction_snapshot()
+        body = {
+            'save_epoch': snap['save_epoch'],
+            'base_revision': snap['revision'],
+            'request_id': 'shopdel-test-001',
+        }
+        res1 = self.service.delete_dynamic_shop_item('DYN-001', body)
+        self.assertEqual(res1['removed_id'], 'DYN-001')
+        self.assertEqual(res1['remaining_count'], 0)
+        st_after, _, _ = save_store.load_bundle(self.root)
+        self.assertEqual(st_after['shop']['dynamic_catalog'], [])
+        # Idempotent replay with same request_id succeeds cleanly
+        res2 = self.service.delete_dynamic_shop_item('DYN-001', body)
+        self.assertTrue(res2.get('replayed'))
+        self.assertEqual(res2['removed_id'], 'DYN-001')
+
 
 if __name__ == '__main__':
     unittest.main()

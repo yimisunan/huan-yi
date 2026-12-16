@@ -6300,7 +6300,7 @@ def delete_dynamic_shop_item(service, item_id, *, save_epoch=None, base_revision
         ledger = service.store._ledger()
         req_key = str(request_id or '').strip()
         if req_key:
-            payload_hash = rr._hash({'op': 'delete_dynamic_shop', 'item_id': item_id})
+            payload_hash = rr._digest(rr._json({'op': 'delete_dynamic_shop', 'item_id': item_id}))
             prev_rec = (ledger.get('receipts') or {}).get(req_key)
             if isinstance(prev_rec, dict):
                 if prev_rec.get('payload_hash') != payload_hash:
@@ -6330,7 +6330,7 @@ def delete_dynamic_shop_item(service, item_id, *, save_epoch=None, base_revision
         res_out = {'removed_id': item_id, 'remaining_count': len(kept), 'revision': revision, 'state_version': sequence}
         if req_key:
             ledger.setdefault('receipts', {})[req_key] = {
-                'payload_hash': rr._hash({'op': 'delete_dynamic_shop', 'item_id': item_id}),
+                'payload_hash': rr._digest(rr._json({'op': 'delete_dynamic_shop', 'item_id': item_id})),
                 'receipt': {**res_out, 'request_id': req_key, 'status': 'committed', 'replayed': False},
             }
         after[rr.META] = rr._json(ledger)
