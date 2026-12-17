@@ -25,13 +25,13 @@
 |---|---|---|---|
 | **声明** | [`Operit2暂停维护声明.md`](Operit2暂停维护声明.md) | **重要维护边界**：暂停 Operit 2 桥接插件新功能同步与日常维护、聚焦 Antigravity Worker 单轨路线的正式声明与开发约束 | **所有开发者与维护代理必读** |
 | **01** | [`01_系统总架构与模块依赖.md`](01_系统总架构与模块依赖.md) | 四端拓扑、软件分层、全仓模块依赖图、五大入口模式矩阵、`dual_stream_v2` 端到端时序图与安全隔离边界 | **所有人必读（入门首篇）** |
-| **02** | [`02_核心引擎与事务存储层.md`](02_核心引擎与事务存储层.md) | `save_store.py` P3 纯 JSON 三轨自包含存档、`RoundStore` 单一写者锁与 2PC WAL、`story_compiler.py` 三区零漂移精编（`Zone 0 < 9,600` 含无痕防 OOC 思考自检门 / `Zone 1` 脱敏切片含永不切片的「不可让渡内核」、三女主绝对分叉 `【仅私密亲密边界】` 与提纯版 `narrative.intimate` `< 8,500` / `Zone 2` 指纹去重、公私双轨作用域锁、分角色生理态势转译、按在场女主×阶段动态下发的 `intimate_heroine_acting_card` 床戏演出卡、只读后台体感刻度、`held_items_guard` 道具静置锁、每轮第二人称「你」`pov_gaze_anchor`、`sensual_pacing_lock`、亲密高光轮盘 `_pick_intimate_spark_cue` 与 14 项零延迟雷达 / 分声线 `_ensure_intimate_sentence_retag` / `Stage 2 < 12,000` 补盲高阶段 `persona_ooc` / 两级 `guardrail_check()`）、`interaction_runtime.py`（含未请求道具操作防崩自愈清洗）、认证读回执与关系称谓缓存 | 后端 / 引擎 / 事务维护者 |
-| **03** | [`03_数值结算与规则推进体系.md`](03_数值结算与规则推进体系.md) | `story_progression.py` 双态三档体力、9 类登记操作、12 序幕池与九大零体力 WAL 交易（37 件双轨商城 + AI 无感融合定制 + 任务防连刷 + 双轨经验被动与 4 项宿主专长）、活体导演 2.2（95 拍）、`injection_core.py` 86 项事件全量数值闭环（双轴张力 + 激发转移/体面面具/双层羞耻 `acute_shame`/Basson 余温连潮 `afterglow_window`、六域 Buff 机械兑现与时钟/沐浴/跨夜缓退、三大自然生理态、10 日四相 HPG 周期、三女主 `HEROINE_PHYS_PROFILE` 生理指纹、双向权力天平 `control`、合意沉沦免罚闭环、5 区开发与身体记忆锚点 `body_cues`） | 游戏机制 / 规则 / 数值开发者 |
+| **02** | [`02_核心引擎与事务存储层.md`](02_核心引擎与事务存储层.md) | `save_store.py` P3 纯 JSON 三轨自包含存档、`RoundStore` 单一写者锁与 2PC WAL、`story_compiler.py` 三区零漂移精编（`Zone 0 < 9,600` 含无痕防 OOC 思考自检门 / `Zone 1` 脱敏切片含永不切片的「不可让渡内核」、三女主绝对分叉 `【仅私密亲密边界】` 与提纯版 `narrative.intimate` `< 8,500` / `Zone 2` 指纹去重、公私双轨作用域锁、分角色生理态势转译、按在场女主×阶段动态下发的 `intimate_heroine_acting_card` 床戏演出卡、只读后台体感刻度、`held_items_guard` 道具静置锁、每轮第二人称「你」`pov_gaze_anchor`、`sensual_pacing_lock`、亲密高光轮盘 `_pick_intimate_spark_cue` 与含念薇容颜干旱检测在内的零延迟雷达 / 分声线 `_ensure_intimate_sentence_retag` / `Stage 2 < 12,000` 补盲高阶段 `persona_ooc` / 两级 `guardrail_check()`）、`interaction_runtime.py`（含未请求道具操作防崩自愈清洗）、认证读回执与关系称谓缓存 | 后端 / 引擎 / 事务维护者 |
+| **03** | [`03_数值结算与规则推进体系.md`](03_数值结算与规则推进体系.md) | `story_progression.py` 双态三档体力、9 类登记操作、12 序幕池与九大零体力 WAL 交易（37 件双轨商城 + AI 无感融合定制 + 任务防连刷 + 双轨经验被动与 4 项宿主专长）、活体导演 2.2（95 拍）、场外作息抵达与 `arrivals` ETA 约定到场通道、`injection_core.py` 86 项事件全量数值闭环（双轴张力 + 激发转移/体面面具/双层羞耻 `acute_shame`/Basson 余温连潮 `afterglow_window`、六域 Buff 机械兑现与时钟/沐浴/跨夜缓退、三大自然生理态、10 日四相 HPG 周期、三女主 `HEROINE_PHYS_PROFILE` 生理指纹、双向权力天平 `control`、合意沉沦免罚闭环、5 区开发与身体记忆锚点 `body_cues`） | 游戏机制 / 规则 / 数值开发者 |
 | **04** | [`04_后端服务与HTTP_SSE协议参考.md`](04_后端服务与HTTP_SSE协议参考.md) | Flask 入口与双同源/CSRF 安全边界、`_EventHub` + Long-Polling + SSE（`epoch` 重同步）、流式预览与付费预热门禁、正式互动/撤回/裁决/交易/AI 融合/旁路 aux/衣橱/语音全量 HTTP 路由（历史 `/api/story/snapshot`、`/preflight`、`/shop-inquiry/claim` 及实验 `scene_chat` 已下线） | API / 前后端联调 / Worker 联调开发者 |
 | **05** | [`05_前端剧场与语音引擎架构.md`](05_前端剧场与语音引擎架构.md) | 原生零构建剧场前端（`DESIGN.md` 极简现代出版物暗黑风「墨印刊 `noir`」默认主题 + 8 层原生 `@layer` 单源 CSS 架构、阅读流去框与纯文学边注、独立可滚动抉择舱、100% 可打断物理抽屉、安卓 120Hz GPU 遮挡裁剪/去动态模糊与长会话防泄漏治理、5 步撤回、独立心声 `[T:]`、中轴双向权力天平与身体记忆锚点、双模式沉浸态息与六大档案中心）、Drama 3 声学全链路、`voice_client.js` 与 `/admin` 声学工坊 | 前端 / UI / 语音引擎开发者 |
 | **06** | [`06_Operit2桥接插件架构.md`](06_Operit2桥接插件架构.md) | **[已暂停维护 · 历史归档]** Operit 2 桥接插件 `local.story.operit_bridge`（冻结于 **v2.3.5**）架构参考，详见 [`Operit2暂停维护声明.md`](Operit2暂停维护声明.md) | 仅历史查阅（非日常开发路径） |
 | **07** | [`07_数据模型_SSOT与文件格式规范.md`](07_数据模型_SSOT与文件格式规范.md) | SSOT 依赖总图与派生视图同步表、`txt文件/` 全量 JSON Schema、P3 自包含存档（`save_state.json` 含六域 Buff `carry_minutes`/`washable`/`overnight_decay`、`acute_shame`/`afterglow_window`/`tipsy_turns`/`withdrawal_tracker`/`adrenaline_window`/`public_mask`/`control`/`body_cues` 与 `attire↔wardrobe` 同步、`memory_store.json`、`近期演播.json`）、档槽格式与暗箱隔离边界 | 设定维护 / 数据结构 / 存档工具开发者 |
-| **08** | [`08_开发维护_测试排障与二次开发指南.md`](08_开发维护_测试排障与二次开发指南.md) | Android Termux / Pydroid 3 / Linux 环境生效路径、全仓 52 组活跃 Schema v3 自动化测试（含可选 `--legacy-operit` 10 组冻结桥接测试）、二次开发 Checklist、运维脚本与常见故障恢复手册 | 接手维护 / QA / 二次开发工程师 |
+| **08** | [`08_开发维护_测试排障与二次开发指南.md`](08_开发维护_测试排障与二次开发指南.md) | Android Termux / Pydroid 3 / Linux 环境生效路径、全仓 57 组活跃 Schema v3 自动化测试（含可选 `--legacy-operit` 10 组冻结桥接测试）、二次开发 Checklist、运维脚本与常见故障恢复手册 | 接手维护 / QA / 二次开发工程师 |
 | **附** | [`语音引擎升级方案/`](语音引擎升级方案/README.md) | 已落地 Fish Audio / Drama 3 参数与语法速查（非数据源） | 语音调参参考 |
 
 ### 快捷阅读路径
@@ -101,7 +101,7 @@ huan-yi/                                    # 项目根目录（Android: /storag
 ├── scene_chat_dev/                         # 历史 Operit 2 桥接归档（已暂停维护，冻结于 v2.3.5）与核心回归测试
 │   ├── local.story.operit_bridge/          # [已暂停维护] 插件 v2.3.5 历史归档源码，见 开发者说明/Operit2暂停维护声明.md
 │   ├── build.py                            # [已暂停维护] 历史打包脚本 → artifacts/故事桥接-continuous-2.3.5.toolpkg
-│   └── tests/ & run_tests.sh               # 核心自动化回归测试套件（52 组活跃 Py + 可选 --legacy-operit 10 组 Node）
+│   └── tests/ & run_tests.sh               # 核心自动化回归测试套件（57 组活跃 Py + 可选 --legacy-operit 10 组 Node）
 │
 └── 开发者功能/                             # 统一开发文档、变更归档与离线工具（非 AI 数据源，不散落根目录）
     ├── 开发者说明/                          # 【本目录】完整工程开发者说明书体系（含 Operit2暂停维护声明.md 与 语音引擎升级方案/）
