@@ -1276,6 +1276,7 @@ def default_state():
         },
         'mechanics': default_mechanics(),
         'intimate': default_intimate(),
+        'arrivals': default_arrivals(),
         'vigilance': {
             '位置': '外地',
             '目标': {
@@ -2548,6 +2549,72 @@ def set_layer_strings(mem_layers, str_layers, *, prologue_active=None):
     return out
 
 
+_ARRIVAL_PEOPLE = ('沈知韫', '徐念薇', '苏婉青', '徐承邺')
+_ARRIVAL_LOCS = ('徐家主宅', '公司', '大学', '工作室', '市中心顶层公寓')
+
+
+def default_arrivals():
+    return {'pending': [], 'landed': []}
+
+
+def _norm_arrival_clock(raw):
+    if not isinstance(raw, dict):
+        return None
+    day = _parse_int(raw.get('day'), 0)
+    t = str(raw.get('time') or '').strip()
+    if day < 1 or not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', t):
+        return None
+    return {'day': day, 'time': t}
+
+
+def normalize_arrivals_state(raw):
+    """Whitelist-normalize arrivals (pending ETA / landed this turn); missing or legacy data yields empty queues."""
+    base = default_arrivals()
+    if not isinstance(raw, dict):
+        return base
+    pending = []
+    raw_pending = raw.get('pending') if isinstance(raw.get('pending'), list) else []
+    for entry in raw_pending:
+        if not isinstance(entry, dict):
+            continue
+        who = str(entry.get('who') or '').strip()
+        dest = str(entry.get('dest') or '').strip()
+        eta = _norm_arrival_clock(entry.get('eta'))
+        set_at = _norm_arrival_clock(entry.get('set_at'))
+        if who not in _ARRIVAL_PEOPLE or dest not in _ARRIVAL_LOCS or not eta or not set_at:
+            continue
+        clean = {
+            'who': who,
+            'dest': dest,
+            'eta': eta,
+            'reason': str(entry.get('reason') or '赶赴约定').strip()[:40] or '赶赴约定',
+            'source': str(entry.get('source') or 'story').strip()[:16] or 'story',
+            'set_at': set_at,
+        }
+        pending = [p for p in pending if p['who'] != who]
+        pending.append(clean)
+    base['pending'] = pending[-3:]
+    landed = []
+    raw_landed = raw.get('landed') if isinstance(raw.get('landed'), list) else []
+    for entry in raw_landed:
+        if not isinstance(entry, dict):
+            continue
+        who = str(entry.get('who') or '').strip()
+        dest = str(entry.get('dest') or '').strip()
+        if who not in _ARRIVAL_PEOPLE or dest not in _ARRIVAL_LOCS:
+            continue
+        landed.append({
+            'who': who,
+            'from': str(entry.get('from') or '').strip()[:24],
+            'dest': dest,
+            'reason': str(entry.get('reason') or '赶赴约定').strip()[:40] or '赶赴约定',
+            'source': str(entry.get('source') or 'story').strip()[:16] or 'story',
+            'action_index': max(0, _parse_int(entry.get('action_index'), 0)),
+        })
+    base['landed'] = landed[:6]
+    return base
+
+
 def normalize_state(raw):
     base = default_state()
     if not isinstance(raw, dict):
@@ -3097,6 +3164,7 @@ def normalize_state(raw):
         for k in base['rendered_sha256']:
             if isinstance(raw['rendered_sha256'].get(k), str):
                 base['rendered_sha256'][k] = raw['rendered_sha256'][k]
+    base['arrivals'] = normalize_arrivals_state(raw.get('arrivals'))
     return base
 
 

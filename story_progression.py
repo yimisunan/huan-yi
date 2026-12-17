@@ -3352,55 +3352,40 @@ def derive_weekday(data, memory_text, clock, save_state=None):
     return WEEKDAYS[idx]
 
 
-def reconcile_offstage_presence(engine, memory_path, new_clock, weekday, player_location, *, overnight=False, day_crossed=False, player_moved=False):
-    """Deterministically reconcile OFFSTAGE NPC locations per lore.驻地; never teleports co-present NPCs."""
-    if not new_clock or not weekday or weekday not in WEEKDAYS:
-        return []
-    content = Path(memory_path).read_text(encoding='utf-8')
-    presence = engine.parse_presence_from_memory(content)
-    if not presence:
-        return []
-    hour, part = map(int, new_clock['time'].split(':'))
-    hhmm = hour * 60 + part
+def _clock_after_minutes(clock, delta_minutes):
+    """Return {'day','time'} advanced by delta minutes (day rolls over at 24:00)."""
+    total = minute(clock) + max(0, int(delta_minutes))
+    day = (total // 1440) + 1
+    mm = total % 1440
+    return {'day': day, 'time': f'{mm // 60:02d}:{mm % 60:02d}'}
+
+
+def schedule_target(name, weekday, hhmm, info, overnight=False, day_crossed=False):
+    """Pure hourly schedule lookup: return (location, reason) the NPC should be at, or None to stay put."""
+    if not weekday or weekday not in WEEKDAYS:
+        return None
     is_workday = weekday in ('周一', '周二', '周三', '周四', '周五')
-    updates = {}
-    moves = []
-
-    def plan_move(name, target_loc, target_reason):
-        info = presence.get(name)
-        if not info or info.get('location') == player_location:
-            return  # Never move an NPC currently in the same scene as the player.
-        if target_loc == player_location and not (player_moved or overnight or day_crossed):
-            return  # Never silently pop an offstage NPC into an ongoing same-scene conversation.
-        if info.get('location') != target_loc:
-            updates[name] = {'location': target_loc, 'reason': target_reason}
-            moves.append({'name': name, 'from': info.get('location'), 'to': target_loc, 'reason': target_reason})
-
-    # 沈知韫：工作日 08:00-15:59 在公司，其余时段/周末在徐家主宅（临时加班事由在跨夜前不强行迁离）
-    shen_info = presence.get('沈知韫') or {}
-    shen_reason = str(shen_info.get('reason') or '')
-    shen_overtime = (
-        shen_info.get('location') == '公司'
-        and not overnight
-        and not day_crossed
-        and any(k in shen_reason for k in ('加班', '复核', '并购', '临时工作'))
-    )
-    if is_workday and 480 <= hhmm < 960:
-        plan_move('沈知韫', '公司', '工作日上班中')
-    elif not shen_overtime:
-        plan_move('沈知韫', '徐家主宅', '常住')
-
-    # 徐念薇：工作日 08:00-16:59 在大学，17:00-21:59 在校外画室（工作室），22:00后及周末在徐家主宅
-    if is_workday and 480 <= hhmm < 1020:
-        plan_move('徐念薇', '大学', '工作日在大学')
-    elif is_workday and 1020 <= hhmm < 1320:
-        plan_move('徐念薇', '工作室', '校外画室作画')
-    else:
-        plan_move('徐念薇', '徐家主宅', '周末在家' if not is_workday else '晚间回宅')
-
-    # 苏婉青：常住市中心顶层公寓；周二/五 15:30-18:30 到访、最晚留至 20:30，周日 10:00-15:00 请安午餐；若宿主显式留住/过夜则不强行驱回公寓
-    su_info = presence.get('苏婉青')
-    if su_info:
+    info = info if isinstance(info, dict) else {}
+    if name == '沈知韫':
+        shen_reason = str(info.get('reason') or '')
+        shen_overtime = (
+            info.get('location') == '公司'
+            and not overnight
+            and not day_crossed
+            and any(k in shen_reason for k in ('加班', '复核', '并购', '临时工作'))
+        )
+        if is_workday and 480 <= hhmm < 960:
+            return ('公司', '工作日上班中')
+        if shen_overtime:
+            return None
+        return ('徐家主宅', '常住')
+    if name == '徐念薇':
+        if is_workday and 480 <= hhmm < 1020:
+            return ('大学', '工作日在大学')
+        if is_workday and 1020 <= hhmm < 1320:
+            return ('工作室', '校外画室作画')
+        return ('徐家主宅', '周末在家' if not is_workday else '晚间回宅')
+    if name == '苏婉青':
         in_arrival_window = (
             (weekday in ('周二', '周五') and 930 <= hhmm <= 1110)
             or (weekday == '周日' and 600 <= hhmm <= 900)
@@ -3409,14 +3394,134 @@ def reconcile_offstage_presence(engine, memory_path, new_clock, weekday, player_
             (weekday in ('周二', '周五') and 930 <= hhmm <= 1230)
             or (weekday == '周日' and 600 <= hhmm <= 900)
         )
-        su_reason = str(su_info.get('reason') or '')
+        su_reason = str(info.get('reason') or '')
         explicit_stay = any(k in su_reason for k in ('留住', '过夜', '宿', '留下', '午宴', '茶席', '长辈', '临时', '家宴', '张罗', '应酬'))
-        if su_info.get('location') == '徐家主宅':
+        if info.get('location') == '徐家主宅':
             if overnight or day_crossed or (not in_stay_window and not explicit_stay):
-                plan_move('苏婉青', '市中心顶层公寓', '常住')
-        elif su_info.get('location') == '市中心顶层公寓':
+                return ('市中心顶层公寓', '常住')
+            return None
+        if info.get('location') == '市中心顶层公寓':
             if in_arrival_window and not overnight:
-                plan_move('苏婉青', '徐家主宅', '回主宅请安看望')
+                return ('徐家主宅', '回主宅请安看望')
+            return None
+    return None
+
+
+def next_arrival_minutes(name, weekday, hhmm, info, player_location, *, limit=45):
+    """Minutes until the hourly schedule would bring this offstage NPC to the player's location (None if > limit)."""
+    if not weekday or weekday not in WEEKDAYS or not player_location:
+        return None
+    info = info if isinstance(info, dict) else {}
+    if info.get('location') == player_location:
+        return None
+    base_idx = WEEKDAYS.index(weekday)
+    for delta in range(1, limit + 1):
+        total = hhmm + delta
+        day_off = total // 1440
+        tgt = schedule_target(
+            name, WEEKDAYS[(base_idx + day_off) % 7], total % 1440, info,
+            overnight=False, day_crossed=bool(day_off),
+        )
+        if tgt and tgt[0] == player_location:
+            return delta
+    return None
+
+
+def reconcile_offstage_presence(engine, memory_path, new_clock, weekday, player_location, *,
+                                overnight=False, day_crossed=False, player_moved=False,
+                                intimate=None, arrivals=None, action_index=0):
+    """Deterministically reconcile OFFSTAGE NPC locations per lore.驻地; never teleports co-present NPCs.
+
+    Waiting in place now allows scheduled arrivals (kind='arrival'), except while an intimate/locked-private
+    scene is active. When `arrivals` is passed, registered ETA entries land on time and are written back in place.
+    """
+    if not new_clock or not weekday or weekday not in WEEKDAYS:
+        return []
+    content = Path(memory_path).read_text(encoding='utf-8')
+    presence = engine.parse_presence_from_memory(content)
+    if not presence:
+        return []
+    hhmm = minute(new_clock) % 1440
+    now_min = minute(new_clock)
+    updates = {}
+    moves = []
+    arrival_cfg = arrivals if isinstance(arrivals, dict) else None
+    landed = []
+    new_pending = []
+    if isinstance(arrival_cfg, dict):
+        old_pending = arrival_cfg.get('pending') if isinstance(arrival_cfg.get('pending'), list) else []
+    else:
+        old_pending = []
+    intl = intimate if isinstance(intimate, dict) else {}
+    arrival_blocked = bool(
+        intl.get('scene_active')
+        or str(intl.get('privacy') or '') in ('locked_private', 'under_cover')
+    )
+
+    def plan_move(name, target_loc, target_reason):
+        info = presence.get(name)
+        if not info or info.get('location') == player_location:
+            return  # Never move an NPC currently in the same scene as the player.
+        arriving = (target_loc == player_location)
+        if arriving and not (player_moved or overnight or day_crossed):
+            if arrival_blocked:
+                return  # Intimate or locked-private scene: defer scheduled arrival until next turn.
+        if info.get('location') != target_loc:
+            updates[name] = {'location': target_loc, 'reason': target_reason}
+            moves.append({
+                'name': name, 'from': info.get('location'), 'to': target_loc,
+                'reason': target_reason, 'kind': 'arrival' if arriving else 'move',
+            })
+            if arriving and isinstance(arrival_cfg, dict):
+                landed.append({
+                    'who': name, 'from': info.get('location'), 'dest': target_loc,
+                    'reason': target_reason, 'source': 'schedule',
+                    'action_index': int(action_index or 0),
+                })
+
+    for nm in ('沈知韫', '徐念薇', '苏婉青'):
+        tgt = schedule_target(nm, weekday, hhmm, presence.get(nm) or {}, overnight=overnight, day_crossed=day_crossed)
+        if tgt:
+            plan_move(nm, tgt[0], tgt[1])
+
+    for entry in old_pending:
+        if not isinstance(entry, dict):
+            continue
+        who = str(entry.get('who') or '').strip()
+        dest = str(entry.get('dest') or '').strip()
+        eta = entry.get('eta') if isinstance(entry.get('eta'), dict) else None
+        info = presence.get(who)
+        if not who or not info or not eta or not dest:
+            continue
+        if dest != player_location:
+            continue  # Player left the promised destination: drop ETA (no cross-location chasing).
+        loc_after = (updates.get(who) or {}).get('location') or info.get('location')
+        if loc_after == player_location:
+            continue  # Already arrived via schedule.
+        try:
+            eta_min = minute(eta)
+        except Exception:
+            continue
+        if now_min >= eta_min:
+            if arrival_blocked:
+                new_pending.append(entry)
+                continue
+            reason = str(entry.get('reason') or '赶赴约定').strip()[:40] or '赶赴约定'
+            updates[who] = {'location': player_location, 'reason': reason}
+            landed.append({
+                'who': who, 'from': info.get('location'), 'dest': player_location,
+                'reason': reason, 'source': str(entry.get('source') or 'story'),
+                'action_index': int(action_index or 0),
+            })
+            moves.append({
+                'name': who, 'from': info.get('location'), 'to': player_location,
+                'reason': reason, 'kind': 'arrival',
+            })
+        else:
+            new_pending.append(entry)
+    if isinstance(arrival_cfg, dict):
+        arrival_cfg['pending'] = new_pending[-3:]
+        arrival_cfg['landed'] = landed
 
     if updates:
         rr._engine_call(engine.update_presence, updates)
@@ -5300,11 +5405,35 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     npc_moves_applied.append({'name':nm_who,'from':info_cur.get('location'),'to':dst_loc,'reason':dst_reason})
             if nm_updates:
                 rr._engine_call(engine.update_presence, nm_updates)
-        # 4. 先同步离场作息日程，再结算徐承邺监视矩阵（保证 co_present 与发现几率基于最新坐标）
+        # 3.95 剧情约定到场 ETA 登记（scene_state.npc_arrivals，目的地固定为玩家当前所在地）
+        arrivals_state=save_store.normalize_arrivals_state((st_pre.get('arrivals') if isinstance(st_pre,dict) else None))
+        if kind=='action' and isinstance(scene_state,dict) and isinstance(scene_state.get('npc_arrivals'),dict):
+            for na_who, na_spec in scene_state['npc_arrivals'].items():
+                info_cur=cur_presence.get(na_who)
+                if not info_cur or info_cur.get('location')==player_loc_now:
+                    continue
+                na_reason=str(na_spec.get('reason') or '赶赴约定').strip()[:40] or '赶赴约定'
+                try:
+                    na_eta_min=max(5,min(120,int(na_spec.get('eta_min'))))
+                except (TypeError,ValueError):
+                    continue
+                pending_new=[p for p in arrivals_state['pending'] if p.get('who')!=na_who]
+                pending_new.append({
+                    'who':na_who,'dest':player_loc_now,
+                    'eta':_clock_after_minutes(new_clock,na_eta_min),
+                    'reason':na_reason,'source':'story','set_at':copy.deepcopy(new_clock),
+                })
+                arrivals_state['pending']=pending_new[-3:]
+        # 4. 先同步离场作息日程与已登记 ETA，再结算徐承邺监视矩阵（保证 co_present 与发现几率基于最新坐标）
+        gate_intl={
+            'scene_active':bool(intl_pre.get('scene_active') or (isinstance(scene_state,dict) and scene_state.get('intimate_active') is True)),
+            'privacy':eff_privacy,
+        }
         schedule_moves=npc_moves_applied+reconcile_offstage_presence(
             engine,memory_path,new_clock,weekday,player_loc_now,
             overnight=(parsed['sleep']['kind']=='overnight'),day_crossed=crossed,
             player_moved=bool(body.get('operation') and body['operation'].get('code')=='move_player'),
+            intimate=gate_intl,arrivals=arrivals_state,action_index=runtime['action_index'],
         )
         if kind=='action' or hours:
             vig_evidences={}
@@ -5548,6 +5677,11 @@ def apply_staged(store,engine,stage,body,files,parsed):
     else:runtime['phase']='ready'
     # 最终统一同步 P3 纯 JSON 真相（save_state.json + memory_store.json）与单向可读视图
     st_final,ms_final,_=save_store.load_bundle(stage,sync_txt_drift=True)
+    if kind!='item':
+        st_final['arrivals']=arrivals_state
+    else:
+        arrivals_prev=save_store.normalize_arrivals_state(st_final.get('arrivals'))
+        st_final['arrivals']=arrivals_prev
     st_final['runtime'].update({
         'clock':copy.deepcopy(runtime['clock']),
         'weekday':weekday,
