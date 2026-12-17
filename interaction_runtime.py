@@ -1049,6 +1049,7 @@ def view(store, files=None):
             'delivered_items': delivered_items,
             'delivered_intimate_gifts': delivered_intimate_gifts,
             'intimate': intl_snap,
+            'arrivals': copy.deepcopy(bundle_state.get('arrivals') or save_store.default_arrivals()),
             'host_charm_tier': host_charm_tier,
             'body_zone_meta': {
                 'zones': list(save_store.BODY_ZONES),
@@ -2648,10 +2649,19 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
     if prior_roll is not None:
         director_roll = prior_roll
     elif is_action_turn:
-        director_roll = sp.roll_director_beat(
-            story.root, effective, memory, runtime, state.get('weekday', ''),
-            pacing_mode=load_story_prefs(story.root)['director_pacing'],
-        )
+        _arr_landed_now = [
+            e for e in (save_store.normalize_arrivals_state((effective or {}).get('arrivals'))['landed'])
+            if int(e.get('action_index') or 0) == max(0, int((runtime or {}).get('action_index') or 0))
+        ]
+        if _arr_landed_now:
+            dstate_l = sp.parse_director_block(memory)
+            _st_cnt_l = (dstate_l['scene_turns'] + 1) if dstate_l['scene_location'] == effective['location'] else 1
+            director_roll = {'triggered': False, 'probability': 0.0, 'scene_turns_in_place': _st_cnt_l}
+        else:
+            director_roll = sp.roll_director_beat(
+                story.root, effective, memory, runtime, state.get('weekday', ''),
+                pacing_mode=load_story_prefs(story.root)['director_pacing'],
+            )
     else:
         dstate = sp.parse_director_block(memory)
         st_cnt = (dstate['scene_turns'] + 1) if dstate['scene_location'] == effective['location'] else 1

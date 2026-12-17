@@ -578,7 +578,7 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
         'intimate_active', 'privacy', 'sub_location', 'present_actors',
         'attire_updates', 'trace_adds', 'trace_clears', 'inter_heroine_deltas',
         'body_acts', 'host_release', 'keepsake_adds', 'keepsake_updates',
-        'shop_adds', 'unlock_secrets', 'gift_rejected', 'npc_moves',
+        'shop_adds', 'unlock_secrets', 'gift_rejected', 'npc_moves', 'npc_arrivals',
     }
     _keys(raw, allowed_keys, 'scene_state')
     out = {}
@@ -798,6 +798,26 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
             clean_nm[who] = {'location': loc_to, 'reason': reason}
         if clean_nm:
             out['npc_moves'] = clean_nm
+    if 'npc_arrivals' in raw and raw['npc_arrivals'] not in (None, ''):
+        na = raw['npc_arrivals']
+        if not isinstance(na, dict):
+            raise RoundError('scene_state.npc_arrivals须为对象')
+        present_here = set(active_cast or ()) | set(building_cast or ())
+        clean_na = {}
+        for who, spec in na.items():
+            if who not in CONDITION_NPCS or who in present_here or not isinstance(spec, dict):
+                continue
+            try:
+                eta = int(spec.get('eta_min'))
+            except (TypeError, ValueError):
+                continue
+            if eta <= 0:
+                continue
+            eta = max(5, min(120, eta))
+            reason = str(spec.get('reason') or '赶赴约定').strip()[:40] or '赶赴约定'
+            clean_na[who] = {'eta_min': eta, 'reason': reason}
+        if clean_na:
+            out['npc_arrivals'] = clean_na
     return out or None
 
 
