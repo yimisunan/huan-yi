@@ -8303,11 +8303,14 @@
     if (mood === 'intimate') {
       const cast = w?.cast || [];
       const panels = parsePanels(w?.panels || []);
+      // 实质亲密进行中不因 scene_active 并入的 afterglow 提前切余韵，仅耗竭才切；收束后再看余韵痕迹
+      const sceneActive = Boolean(w?.intimate?.scene_active);
       const isAftermath = cast.some(name => {
         if (!PEOPLE.includes(name)) return false;
         const cues = deriveHeroineMindCues(w, name);
         const stam = panels[name]?.stats?.['体力']?.num;
-        return Boolean(cues.afterglow) || (Number.isFinite(stam) && stam <= 15);
+        const exhausted = Number.isFinite(stam) && stam <= 15;
+        return exhausted || (!sceneActive && Boolean(cues.afterglow));
       });
       if (isAftermath) {
         return pick(['aftermath_quiet', 'intimate_warm', 'rain_night', 'calm_home']);
