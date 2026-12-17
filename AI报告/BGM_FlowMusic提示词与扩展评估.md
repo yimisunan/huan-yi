@@ -1,6 +1,6 @@
 # BGM 重录：Google Flow Music 提示词与扩展评估
 
-适用目录：`txt文件/audio/ambient/`。文件名主干就是槽位 key，放入后点「刷新」即识别（`语音运行.py` 的 `_scan_audio_bucket`）。
+适用目录：`txt文件/audio/ambient/`。新槽位已接入前端并按子目录分类，维护说明见该目录下的 `README.md`（触发条件与优先级以它为准）。文件名主干就是槽位 key，放入后点「刷新」即识别（`语音运行.py` 的 `_scan_audio_bucket`）。
 本报告只是文档，没有改任何代码。表中「已接入」的槽位放进去就能播，「待接入」的需要后续在 `story_client.js` 的 `chooseAmbientTrackKey()` 里加分支，文件可以先录好存着。
 
 ---
@@ -94,7 +94,7 @@ Sparse quiet afterglow ambient, single felted piano notes with long decay, airy 
 | key | 触发条件 | 提示词（再加通用后缀） | 回退 |
 |---|---|---|---|
 | `dawn_soft` | 时段 dawn（05–09 点） | `Soft early-morning ambient, pale light through curtains, felted piano with gentle rising motifs, warm string pad, light glockenspiel hints, 72 BPM, F major` | calm_home |
-| `office_pressure` | 地点「公司」且白天 | `Restrained corporate noir underscore, muted pulse, low strings, soft electric piano stabs, glassy pad, polished and controlled, 84 BPM, D minor` | calm_home |
+| `office_pressure` | 地点「公司」（任意时段，加班夜也适用） | `Restrained corporate noir underscore, muted pulse, low strings, soft electric piano stabs, glassy pad, polished and controlled, 84 BPM, D minor` | calm_home |
 | `studio_turpentine` | 地点「工作室」 | `Quiet artist studio ambient, dusty afternoon light, felted piano, bowed vibraphone, soft paper-scratch texture, warm analog tape feel, 72 BPM, F major` | calm_home |
 | `penthouse_night` | 地点「市中心顶层公寓」且夜间 | `Glass-and-skyline night ambient, soft glassy synth pad, deep warm sub, distant sparse piano, slow city hush, 60 BPM, D minor` | rain_night |
 | `campus_day` | 地点「大学」 | `Light academic daytime ambient, soft pizzicato strings, gentle glockenspiel, airy piano figures, bright but calm, 84 BPM, F major` | calm_home |
@@ -112,7 +112,7 @@ Sparse quiet afterglow ambient, single felted piano notes with long decay, airy 
 | `title_theme` | 首页 / 开场 | `Cinematic opening theme, felted piano motif, warm strings, slow build kept gentle, 72 BPM, D minor to F major, can end on a long tail` | 需挂接手势解锁和首页生命周期；唯一允许有渐强的曲子，且不循环也可以 |
 | 多变体轮换 | 同槽位有 `_02` `_03` 时随机选 | 同主槽位提示词，只换动机 | 前端按前缀取数组并随机，约 15 行，后端不动 |
 
-优先级建议：场景/地点 > 警惕 > 亲密 > 角色主题 > 默认。角色主题只在没有更强信号时才替换默认曲。
+实际接入的优先级：首页 > 警惕 > 亲密 > 地点/时段场景 > 白天单女主角色主题 > 默认。角色主题只在没有更强信号时才替换默认曲。
 
 推荐理由：变体轮换是用积分最划算的方式，能直接降低「同一首循环到烦」的问题；角色主题能强化人物辨识，但会和地点槽位争优先级，需要你确认后再接入。
 
@@ -167,11 +167,6 @@ ffmpeg -y -i "$SRC" -filter_complex \
 
 ---
 
-## 6. 后续接入（需要你决定要不要做）
+## 6. 接入状态
 
-录好的文件放进目录即可被后端识别，后端不用改。接入新槽位需要的代码改动：
-1. `chooseAmbientTrackKey()` 增加地点/时段/警惕/角色分支（★ 约 3–5 行/个，★★ 约 15–30 行）。
-2. 设置页提示文案（`story_client.js` 约 L15633）补上新槽位名，纯文案。
-3. 对应测试补一条选曲断言。
-
-如果你确认要接入，告诉我接入哪一档（只 ★，或 ★ 加 ★★），我另开一轮实现并走 `node --check` 与前端测试。
+除 `stinger_reveal`（暂无可靠触发信号，已录入预留）外，全部槽位已接入。文件按 `scene/`、`mood/`、`theme/`、`stinger/` 分类，选曲逻辑与维护步骤见 `txt文件/audio/ambient/README.md`。

@@ -1821,9 +1821,8 @@ def _audio_dir_sig(audio_root):
         amb = audio_root / 'ambient'
         if amb.is_dir():
             items.append(('ambient', amb.stat().st_mtime_ns))
-            for p in sorted(amb.iterdir(), key=lambda x: x.name):
-                if p.is_file() and not p.name.startswith('.') and p.suffix.lower() in AUDIO_EXTENSIONS:
-                    items.append(('ambient/' + p.name, p.stat().st_mtime_ns))
+            for p in _iter_ambient_files(amb):
+                items.append(('ambient/' + p.relative_to(amb).as_posix(), p.stat().st_mtime_ns))
         greet = audio_root / 'greetings'
         if greet.is_dir():
             items.append(('greetings', greet.stat().st_mtime_ns))
@@ -1839,18 +1838,29 @@ def _audio_dir_sig(audio_root):
         return None
 
 
+def _iter_ambient_files(folder):
+    """递归列出背景音文件：允许按「场景/心绪/主题/提示音」分子目录归档；跳过以 . 或 _ 开头的目录（如 _unused 存放停用文件）。"""
+    out = []
+    try:
+        for cur, dirs, files in os.walk(folder):
+            dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not d.startswith('_'))
+            for name in sorted(files):
+                if name.startswith('.') or Path(name).suffix.lower() not in AUDIO_EXTENSIONS:
+                    continue
+                out.append(Path(cur) / name)
+    except OSError:
+        pass
+    return out
+
+
 def _scan_audio_bucket(audio_root, subdir):
     bucket = {}
     folder = audio_root / subdir
     if not folder.is_dir():
         return bucket
-    for path in folder.iterdir():
-        if not path.is_file() or path.name.startswith('.'):
-            continue
+    for path in _iter_ambient_files(folder):
         ext = path.suffix.lower()
         prio = _AUDIO_EXT_PRIORITY.get(ext, 0)
-        if not prio:
-            continue
         try:
             st = path.stat()
         except OSError:
@@ -1859,7 +1869,8 @@ def _scan_audio_bucket(audio_root, subdir):
         rank = (st.st_mtime_ns, prio)
         prev = bucket.get(key)
         if prev is None or rank > prev[0]:
-            url = '/txt文件/audio/' + subdir + '/' + url_quote(path.name, safe='') + f'?v={int(st.st_mtime)}'
+            rel = '/'.join(url_quote(part, safe='') for part in path.relative_to(folder).parts)
+            url = '/txt文件/audio/' + subdir + '/' + rel + f'?v={int(st.st_mtime)}'
             bucket[key] = (rank, url, path)
     return bucket
 

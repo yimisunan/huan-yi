@@ -227,6 +227,19 @@
   let audioAssets = { ambient: {}, greetings: {} };
   let audioAssetsLoaded = false, ambientTrackKey = '', ambientActiveIdx = 0;
   let ambientPlayers = null, ambientFadeRaf = 0, ambientDuckTimer = null, ambientDucked = false;
+  let ambientSlotPick = { slot: '', key: '' }, ambientStingerEl = null, ambientStingerAt = 0, ambientStingerStopTimer = null, ambientEvtPrev = null, ambientEmptyMode = null;
+  const ambientLastVariant = Object.create(null);
+  // 背景音槽位目录：唯一事实源，与 txt文件/audio/ambient/ 的 scene/mood/theme/stinger 子目录及 README.md 一一对应。
+  // 文件名主干即槽位 key；同槽位变体用数字后缀（calm_home_02 / calm_home2），进入槽位时随机择一并避开上次。
+  const AMBIENT_CATALOG = {
+    scene: { label: '场景', slots: ['calm_home', 'rain_night', 'dawn_soft', 'office_pressure', 'studio_turpentine', 'penthouse_night', 'campus_day'] },
+    mood: { label: '心绪', slots: ['tension_stealth', 'tension_peak', 'intimate_warm', 'aftermath_quiet'] },
+    theme: { label: '主题', slots: ['theme_shen', 'theme_su', 'theme_xu', 'title_theme'] },
+    stinger: { label: '提示音', slots: ['stinger_alert', 'stinger_resolve', 'stinger_reveal'] }
+  };
+  const AMBIENT_LOOP_SLOTS = [...AMBIENT_CATALOG.scene.slots, ...AMBIENT_CATALOG.mood.slots, ...AMBIENT_CATALOG.theme.slots];
+  const AMBIENT_ALL_SLOTS = [...AMBIENT_LOOP_SLOTS, ...AMBIENT_CATALOG.stinger.slots];
+  const AMBIENT_HEROINE_THEME = { '沈知韫': 'theme_shen', '苏婉青': 'theme_su', '徐念薇': 'theme_xu' };
   let greetingAudio = null, greetingSerial = 0, isGreetingSpeaking = false, greetingSpeaker = '';
   const greetingLastPlayedAt = Object.create(null);
   const greetingLastUrl = Object.create(null);
@@ -3184,12 +3197,15 @@
     return { afterglow, coyFluster, eased };
   }
 
+  function peakVigilance(w) {
+    return Math.max(0, ...(w?.vigilance?.targets || []).map(t => Number(t?.vigilance) || 0));
+  }
+
   function deriveAtmosphereMood(w) {
     if (!w) return 'calm';
     const cast = w.cast || [];
     if (cast.includes('徐承邺')) return 'vigilance';
-    const maxVig = Math.max(0, ...(w.vigilance?.targets || []).map(t => Number(t.vigilance) || 0));
-    if (maxVig >= 50) return 'vigilance';
+    if (peakVigilance(w) >= 50) return 'vigilance';
     const panels = parsePanels(w.panels || []);
     for (const name of cast) {
       if (!PEOPLE.includes(name)) continue;
@@ -7544,6 +7560,10 @@
     const mode = previewOn ? 'playback' : !hasSegment ? 'empty' : !ready ? 'playback' : 'decision';
 
     document.body.classList.toggle('mode-empty', mode === 'empty');
+    if (ambientEmptyMode !== (mode === 'empty')) {
+      ambientEmptyMode = mode === 'empty';
+      syncAmbientSoundscape();
+    }
     document.body.classList.toggle('mode-playback', mode === 'playback');
     document.body.classList.toggle('mode-decision', mode === 'decision');
     document.body.classList.toggle('is-thinking', isAct && !isReviewing);
@@ -8291,13 +8311,26 @@
     return ambientDucked ? +(base * 0.28).toFixed(3) : +base.toFixed(3);
   }
 
-  function chooseAmbientTrackKey(w = snapshot?.world) {
+  function ambientSlotOf(key) {
+    return String(key || '').replace(/[_-]?\d+$/, '');
+  }
+
+  function ambientVariantKeys(slot) {
+    return Object.keys(audioAssets?.ambient || {}).filter(k => ambientSlotOf(k) === slot).sort();
+  }
+
+  // 选槽位（不含变体）：标题页 > 警惕 > 亲密 > 地点/时段场景 > 单女主主题 > 默认；缺文件沿回退链降级，绝不落到提示音或主题等非底曲。
+  function chooseAmbientSlot(w = snapshot?.world) {
     const avail = audioAssets?.ambient || {};
-    const keys = Object.keys(avail);
-    if (!keys.length) return '';
-    const pick = list => list.find(k => Boolean(avail[k])) || keys[0];
+    if (!Object.keys(avail).length) return '';
+    const has = slot => ambientVariantKeys(slot).length > 0;
+    const pick = list => list.find(has) || [...AMBIENT_CATALOG.scene.slots, ...AMBIENT_CATALOG.mood.slots].find(has) || '';
+    if (document.body?.classList.contains('mode-empty')) {
+      return pick(['title_theme', 'calm_home', 'rain_night']);
+    }
     const mood = deriveAtmosphereMood(w);
     if (mood === 'vigilance') {
+      if (peakVigilance(w) >= 80) return pick(['tension_peak', 'tension_stealth', 'rain_night', 'calm_home']);
       return pick(['tension_stealth', 'rain_night', 'calm_home']);
     }
     if (mood === 'intimate') {
@@ -8318,11 +8351,92 @@
       return pick(['intimate_warm', 'rain_night', 'calm_home']);
     }
     const tod = timeOfDay(w?.progression?.runtime?.clock?.time || '').phase;
+    const loc = getActiveStageContext(w).location || '';
+    const isNightish = tod === 'night' || tod === 'dusk';
+    if (loc === '公司') return pick(['office_pressure', 'calm_home']);
+    if (loc === '工作室') return pick(['studio_turpentine', 'calm_home']);
+    if (loc === '大学' && tod !== 'night') return pick(['campus_day', 'calm_home']);
+    if (loc === '市中心顶层公寓' && isNightish) return pick(['penthouse_night', 'rain_night', 'calm_home']);
     const isRainScene = /雨/.test(String(w?.prologue?.title || '') + String(w?.intimate?.sub_location || ''));
-    if (tod === 'night' || tod === 'dusk' || isRainScene) {
-      return pick(['rain_night', 'calm_home']);
-    }
+    if (isNightish || isRainScene) return pick(['rain_night', 'calm_home']);
+    if (tod === 'dawn') return pick(['dawn_soft', 'calm_home']);
+    const heroines = (w?.cast || []).filter(name => PEOPLE.includes(name));
+    if (heroines.length === 1) return pick([AMBIENT_HEROINE_THEME[heroines[0]], 'calm_home']);
     return pick(['calm_home', 'rain_night']);
+  }
+
+  // 槽位内变体：同一槽位持续期间固定一首，换槽位时再随机并避开该槽位上次所选。
+  function resolveAmbientVariant(slot) {
+    if (!slot) return '';
+    const keys = ambientVariantKeys(slot);
+    if (!keys.length) return '';
+    if (ambientSlotPick.slot === slot && keys.includes(ambientSlotPick.key)) return ambientSlotPick.key;
+    const last = ambientLastVariant[slot];
+    const pool = keys.length > 1 && last ? keys.filter(k => k !== last) : keys;
+    const key = pool[Math.floor(Math.random() * pool.length)];
+    ambientSlotPick = { slot, key };
+    ambientLastVariant[slot] = key;
+    return key;
+  }
+
+  function chooseAmbientTrackKey(w = snapshot?.world) {
+    return resolveAmbientVariant(chooseAmbientSlot(w));
+  }
+
+  function stopAmbientStinger() {
+    if (ambientStingerStopTimer) { clearTimeout(ambientStingerStopTimer); ambientStingerStopTimer = null; }
+    if (ambientStingerEl) {
+      try { ambientStingerEl.pause(); } catch (_) {}
+    }
+  }
+
+  // 一次性提示音：叠在底曲之上，15 秒冷却，最长 12 秒并在末段淡出，避免盖过台词。
+  function playAmbientStinger(slot) {
+    if (!prefs.ambientAudio || document.hidden || !gesture) return;
+    if (document.body?.classList.contains('mode-empty')) return;
+    const now = Date.now();
+    if (now - ambientStingerAt < 15000) return;
+    const keys = ambientVariantKeys(slot);
+    if (!keys.length) return;
+    const key = keys[Math.floor(Math.random() * keys.length)];
+    ambientStingerAt = now;
+    stopAmbientStinger();
+    if (!ambientStingerEl) {
+      ambientStingerEl = new Audio();
+      ambientStingerEl.preload = 'auto';
+    }
+    const el = ambientStingerEl;
+    const vol = Math.max(0.1, Math.min(0.7, ambientTargetVolume() * 1.6));
+    el.src = audioAssets.ambient[key];
+    el.volume = vol;
+    const pr = el.play();
+    if (pr?.catch) pr.catch(() => {});
+    ambientStingerStopTimer = setTimeout(() => {
+      ambientStingerStopTimer = null;
+      const t0 = performance.now();
+      const fade = t => {
+        const p = Math.min(1, (t - t0) / 1200);
+        el.volume = Math.max(0, vol * (1 - p));
+        if (p < 1) requestAnimationFrame(fade);
+        else { try { el.pause(); } catch (_) {} }
+      };
+      requestAnimationFrame(fade);
+    }, 10800);
+  }
+
+  // 提示音触发：仅在警惕心绪发生跃迁时（进入警惕或峰值首次跨 80 → alert；脱离警惕 → resolve）。stinger_reveal 暂无可靠触发信号，已录入预留。
+  function trackAmbientStingers(w) {
+    if (!w) return;
+    const mood = deriveAtmosphereMood(w);
+    const peak = peakVigilance(w);
+    const prev = ambientEvtPrev;
+    ambientEvtPrev = { mood, peak };
+    if (!prev) return;
+    if (mood === 'vigilance' && (prev.mood !== 'vigilance' || (peak >= 80 && prev.peak < 80))) {
+      playAmbientStinger('stinger_alert');
+    } else if (prev.mood === 'vigilance' && mood !== 'vigilance') {
+      playAmbientStinger('stinger_resolve');
+    }
   }
 
   function rampAmbientVolumes(activeEl, inactiveEl, targetActive, durationMs = 900) {
@@ -8348,6 +8462,7 @@
   }
 
   function pauseAmbient() {
+    stopAmbientStinger();
     if (ambientFadeRaf) { cancelAnimationFrame(ambientFadeRaf); ambientFadeRaf = 0; }
     if (ambientDuckTimer) { clearTimeout(ambientDuckTimer); ambientDuckTimer = null; }
     if (!ambientPlayers) return;
@@ -8358,6 +8473,7 @@
   }
 
   function syncAmbientSoundscape() {
+    trackAmbientStingers(snapshot?.world);
     if (!prefs.ambientAudio || document.hidden || !gesture) {
       pauseAmbient();
       return;
@@ -15621,6 +15737,10 @@
 
       const ambKeys = Object.keys(audioAssets?.ambient || {});
       const ambCount = ambKeys.length;
+      const ambCatSummary = Object.values(AMBIENT_CATALOG)
+        .map(c => `${c.label} ${ambKeys.filter(k => c.slots.includes(ambientSlotOf(k))).length}`)
+        .join(' / ');
+      const ambUnknown = ambKeys.filter(k => !AMBIENT_ALL_SLOTS.includes(ambientSlotOf(k)));
       const assetRow = node('div', 'pref-row');
       const assetLbl = node('div', 'pref-row-label');
       assetLbl.append(
@@ -15629,8 +15749,8 @@
           'span',
           '',
           ambCount > 0
-            ? `已加载：${ambKeys.join(' / ')}（目录：txt文件/audio/ambient/）`
-            : '将背景音（calm_home / rain_night / tension_stealth / intimate_warm / aftermath_quiet，支持 .mp3/.ogg/.wav）放入 txt文件/audio/ambient/ 后点刷新即刻生效。'
+            ? `按分类已加载：${ambCatSummary}${ambUnknown.length ? `；未识别 ${ambUnknown.length} 首（${ambUnknown.join('、')}，不会播放）` : ''}（目录：txt文件/audio/ambient/，槽位清单见该目录 README.md）`
+            : '将背景音按「场景 / 心绪 / 主题 / 提示音」分子目录放入 txt文件/audio/ambient/（槽位清单见该目录 README.md，支持 .mp3/.ogg/.wav）后点刷新即刻生效。'
         )
       );
       const assetRefreshBtn = node('button', 'btn-outline', '刷新检测');
