@@ -5965,6 +5965,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             _de_ann['announced_key'] = _res_ann['announced_key']
             if _de_ann.get('auto_gifted_name'):
                 _de_ann['auto_gifted_announced'] = True
+    save_store.reconcile_attire_outfit_context(st_final, root=store.root, clock=_clk_fin)
     engine.roll_daily_outfits_and_gifted_wear(
         st_final,
         root=store.root,

@@ -2011,7 +2011,6 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
 
         att = attire_map.get(name) if isinstance(attire_map.get(name), dict) else {}
         att_state = str(att.get('state') or 'neat')
-        att_outfit = str(att.get('outfit') or 'default')
         att_gifts = list(att.get('gifted_items') or [])
         eq_wd_list = ic.get_heroine_equipped_wardrobe_items(state, name) if not remote else []
         resolved_outfit = (
@@ -2020,6 +2019,11 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 daily_rotation_enabled=daily_rotation_enabled,
             )
             if (not remote and name in save_store.HEROINES) else None
+        )
+        # Story-set outfit strings are context-bound: a work suit must not stay glued on at home in the evening.
+        att_outfit = (
+            save_store.effective_attire_outfit(att, resolved_outfit['context_kind'], location, clock)
+            if resolved_outfit else str(att.get('outfit') or 'default')
         )
         if att_state == 'nude':
             kept_acc = []
@@ -4019,7 +4023,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                     continue
                 if _res_fs.get('auto_gifted_name'):
                     _first_sight_bits.append(f"{_h}今日特意挑了你送的「{_res_fs['auto_gifted_name']}」穿戴在身")
-                elif _daily_rot_sc and _res_fs.get('is_first_sight') and not str(_res_fs['base_set'].get('id') or '').endswith('_01'):
+                elif _daily_rot_sc and _res_fs.get('is_first_sight') and not (_res_fs.get('context_kind') == 'outer' and str(_res_fs['base_set'].get('id') or '').endswith('_01')):
                     _first_sight_bits.append(f"{_h}今日常服换为「{_res_fs['base_set'].get('name', '')}」")
             if _first_sight_bits:
                 delta['daily_outfit_first_sight'] = (
@@ -4603,7 +4607,7 @@ def _compact_intimate_for_settlement(intl, cast):
             or bool(att.get('gifted_items'))
         )
         if is_non_default or (scene_active and who in cast_set):
-            attire_out[who] = att
+            attire_out[who] = {k: v for k, v in att.items() if k != 'outfit_ctx'}
     raw_traces = intl.get('traces') if isinstance(intl.get('traces'), dict) else {}
     traces_out = {who: tr for who, tr in raw_traces.items() if tr}
     keepsakes_out = [

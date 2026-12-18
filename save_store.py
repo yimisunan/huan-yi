@@ -747,6 +747,111 @@ def determine_outfit_context_kind(heroine, location, clock=None, pool=None):
     return 'outer'
 
 
+_HOME_OUTFIT_RE = re.compile(r'睡袍|睡裙|睡衣|浴袍|居家|家居|吊带睡|软底|拖鞋')
+OUTFIT_CTX_MIN_ELAPSED = 45
+
+
+def classify_outfit_nature(text):
+    """'home' for sleep/lounge wear, otherwise 'outer' (daytime/going-out wear)."""
+    return 'home' if _HOME_OUTFIT_RE.search(str(text or '')) else 'outer'
+
+
+def _clock_abs_minutes(clock):
+    if not isinstance(clock, dict):
+        return None
+    day = _parse_int(clock.get('day'), 0)
+    m = re.match(r'^(\d{1,2}):(\d{2})$', str(clock.get('time') or '').strip())
+    if day < 1 or not m:
+        return None
+    return (day - 1) * 1440 + int(m.group(1)) * 60 + int(m.group(2))
+
+
+def _normalize_outfit_ctx(raw):
+    if not isinstance(raw, dict):
+        return None
+    nature = str(raw.get('nature') or '').strip()
+    if nature not in ('home', 'outer'):
+        return None
+    return {
+        'text': str(raw.get('text') or '').strip()[:64],
+        'nature': nature,
+        'day': max(1, _parse_int(raw.get('day'), 1)),
+        'min': max(0, _parse_int(raw.get('min'), 0)),
+        'loc': str(raw.get('loc') or '').strip()[:24],
+    }
+
+
+def attire_outfit_expired(att, ctx_kind, location, clock):
+    """Whether a story-set `attire.outfit` string no longer fits the current context.
+
+    Outer-nature outfits (work suits, going-out wear) lapse once the heroine is in a home context
+    (home location in the evening/night) and 45+ game minutes have passed since it was set, or on a new day.
+    Home-nature outfits lapse when she is back in an outer context at another location, or on a new day.
+    Legacy outfits without a stamp are left untouched until the engine stamps them.
+    """
+    if not isinstance(att, dict) or str(att.get('outfit') or 'default') == 'default':
+        return False
+    oc = _normalize_outfit_ctx(att.get('outfit_ctx'))
+    if not oc:
+        return False
+    now_abs = _clock_abs_minutes(clock)
+    if now_abs is None:
+        return False
+    day_now = now_abs // 1440 + 1
+    if day_now != oc['day']:
+        return True
+    elapsed = now_abs - oc['min']
+    if oc['nature'] == 'outer' and ctx_kind == 'home' and elapsed >= OUTFIT_CTX_MIN_ELAPSED:
+        return True
+    if oc['nature'] == 'home' and ctx_kind == 'outer' and str(location or '') != oc['loc']:
+        return True
+    return False
+
+
+def effective_attire_outfit(att, ctx_kind, location, clock):
+    outfit = str((att or {}).get('outfit') or 'default')
+    return 'default' if attire_outfit_expired(att, ctx_kind, location, clock) else outfit
+
+
+def reconcile_attire_outfit_context(state, *, root=None, clock=None):
+    """Stamp freshly set outfits and reset lapsed ones to 'default' (so the daily set for the context shows again).
+
+    Returns list of heroine names whose outfit was reset.
+    """
+    if not isinstance(state, dict):
+        return []
+    intl = state.get('intimate') if isinstance(state.get('intimate'), dict) else None
+    attire = (intl or {}).get('attire') if isinstance((intl or {}).get('attire'), dict) else None
+    now_abs = _clock_abs_minutes(clock)
+    if not attire or now_abs is None:
+        return []
+    pool = load_daily_outfit_pool(root)
+    presence = state.get('presence') if isinstance(state.get('presence'), dict) else {}
+    reset = []
+    for name in HEROINES:
+        att = attire.get(name)
+        if not isinstance(att, dict):
+            continue
+        outfit = str(att.get('outfit') or 'default')
+        if outfit == 'default':
+            att.pop('outfit_ctx', None)
+            continue
+        loc = str((presence.get(name) or {}).get('location') or '')
+        oc = _normalize_outfit_ctx(att.get('outfit_ctx'))
+        if not oc or oc['text'] != outfit:
+            att['outfit_ctx'] = {
+                'text': outfit[:64], 'nature': classify_outfit_nature(outfit),
+                'day': now_abs // 1440 + 1, 'min': now_abs, 'loc': loc[:24],
+            }
+            continue
+        ctx_kind = determine_outfit_context_kind(name, loc, clock=clock, pool=pool)
+        if attire_outfit_expired(att, ctx_kind, loc, clock):
+            att['outfit'] = 'default'
+            att.pop('outfit_ctx', None)
+            reset.append(name)
+    return reset
+
+
 def resolve_heroine_active_outfit(state, heroine, *, root=None, location='', clock=None, daily_rotation_enabled=True):
     """Slot-level merge of today's base daily outfit and 8-slot equipped custom wardrobe items.
 
@@ -2751,7 +2856,11 @@ def normalize_state(raw):
         clean_gifted = list(dict.fromkeys(
             str(g).strip()[:64] for g in (gifted or []) if isinstance(g, str) and str(g).strip()
         ))[:12] if isinstance(gifted, list) else []
-        intl['attire'][name] = {'outfit': outfit, 'state': astate, 'gifted_items': clean_gifted}
+        att_clean = {'outfit': outfit, 'state': astate, 'gifted_items': clean_gifted}
+        oc = _normalize_outfit_ctx(ra.get('outfit_ctx')) if outfit != 'default' else None
+        if oc:
+            att_clean['outfit_ctx'] = oc
+        intl['attire'][name] = att_clean
     raw_traces = raw_int.get('traces') if isinstance(raw_int.get('traces'), dict) else {}
     for name in HEROINES:
         tlist = raw_traces.get(name)
