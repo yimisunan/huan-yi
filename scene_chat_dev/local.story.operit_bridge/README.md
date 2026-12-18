@@ -1,6 +1,8 @@
 # 故事桥接
 
-当前源码维护入口为本目录的 `main.js`、`ui/settings.ui.js`、`ui/theater.ui.js`、`tools.js` 和 `manifest.json`；插件 ID 为 `local.story.operit_bridge`，当前版本 **2.3.6**，API 2.0.0。根目录运行 `python3 scene_chat_dev/build.py` 构建到 `scene_chat_dev/artifacts/`，再在 Operit 同 ID 导入才会更新已安装插件（每次改动源码必须递增版本号再打包）。
+当前源码维护入口为本目录的 `main.js`、`ui/settings.ui.js`、`ui/theater.ui.js`、`tools.js` 和 `manifest.json`；插件 ID 为 `local.story.operit_bridge`，当前版本 **2.3.7**，API 2.0.0。根目录运行 `python3 scene_chat_dev/build.py` 构建到 `scene_chat_dev/artifacts/`，再在 Operit 同 ID 导入才会更新已安装插件（每次改动源码必须递增版本号再打包）。
+
+**v2.3.7 Schema v3 结算兼容加固与思考超时降级重试**：`normalizeSettlementJson()` 兼容无开头标签的孤立 `</think>`/`</thinking>` 推理后缀、移除旧版 `resolution.conditions` 本地硬拦截与易碎的 `jsonMemberSpan` 字符串偏移替换（改为安全对象级空串归零，适配 Schema v3 嵌套字段）；Stage 2 重试新增 `previous_settlement_errors` 错因历史并在超时/思考耗尽时自动降级关闭思考重试。
 
 **v2.3.6 后台结算 `user_tail` 消息末尾规则透传**：Stage 2 组装 `user` 消息时自动识别并追加 `material.settlement_spec.user_tail`，与后端 `agy_story_worker.py` 100% 对齐主/副模型三档自定义规则注入位置（`系统置顶` / `系统置底` / `消息末尾`）。
 

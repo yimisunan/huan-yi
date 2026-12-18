@@ -279,6 +279,8 @@
 
   function isAgyBridgeMode(state = snapshot) {
     const b = state?.bridge;
+    if (b?.active_runner === 'operit') return false;
+    if (b?.active_runner === 'agy') return true;
     const bm = state?.bridge_model || b?.model;
     const pver = String(b?.plugin_version || '');
     if (b?.worker_kind === 'agy' || pver.endsWith('-agy') || bm?.provider_id === 'antigravity') return true;
@@ -15846,7 +15848,47 @@
     const isAgy = isAgyBridgeMode(snapshot);
     if (!agyConfigCache && !agyConfigLoading) void loadAgyConfig();
     const srvGroup = node('section', 'pref-group');
-    srvGroup.append(node('h3', '', isAgy ? 'Antigravity 独立引擎与维护' : '本地服务与桥接'));
+    srvGroup.append(node('h3', '', isAgy ? 'Antigravity 独立引擎与维护' : 'Operit 2 桥接与维护'));
+
+    const curRunnerPref = ['agy', 'operit', 'auto'].includes(snapshot?.preferences?.worker_runner)
+      ? snapshot.preferences.worker_runner
+      : (snapshot?.bridge?.worker_runner || 'auto');
+    const runnersInfo = snapshot?.bridge?.runners || {};
+    const fmtRunnerState = (r, label) => {
+      if (!r || !r.present) return `${label}：离线`;
+      const tag = r.online ? '在线' : (r.last_error ? '异常' : (r.phase === 'paused' ? '已暂停' : '待命'));
+      return `${label}：${tag}` + (r.model_id ? `(${r.model_id})` : '');
+    };
+    const runnerDesc = `${fmtRunnerState(runnersInfo.agy, '反重力')} · ${fmtRunnerState(runnersInfo.operit, 'Operit 2')}。锁定单端接单绝不抢单打架；自动模式优先反重力，离线/报错时自动切 Operit 2 顶上。`;
+    srvGroup.append(
+      mkSwitchRow(
+        '接单执行通道',
+        runnerDesc,
+        [['agy', '仅反重力'], ['operit', 'Operit 2'], ['auto', '自动回退']],
+        curRunnerPref,
+        async v => {
+          if (backendPrefBusy) return;
+          backendPrefBusy = true;
+          try {
+            const res = await api('preferences', { worker_runner: v });
+            if (snapshot && res) {
+              if (res.preferences) snapshot.preferences = res.preferences;
+              if (res.bridge) snapshot.bridge = res.bridge;
+              if (typeof res.bridge_connected === 'boolean') snapshot.bridge_connected = res.bridge_connected;
+              if ('bridge_model' in res) snapshot.bridge_model = res.bridge_model;
+            }
+            const labelMap = { agy: '仅反重力（屏蔽 Operit 2 抢单）', operit: '仅 Operit 2（反重力静默待命）', auto: '自动回退（反重力优先，离线自动切 Operit 2）' };
+            toast('接单通道已切至：' + (labelMap[v] || v));
+            controls();
+            renderWorld(true);
+          } catch (err) {
+            toast('切换接单通道失败：' + (err?.message || err));
+          } finally {
+            backendPrefBusy = false;
+          }
+        }
+      )
+    );
 
     const bRow = node('div', 'pref-row');
     const bLbl = node('div', 'pref-row-label');
@@ -15950,6 +15992,9 @@
       voiceSig: voiceConfigCache ? voiceRoutingSig(voiceConfigCache) : activeVoiceTier,
       bridge: snapshot?.bridge_connected,
       model: snapshot?.bridge_model?.model_id,
+      workerRunner: snapshot?.preferences?.worker_runner || snapshot?.bridge?.worker_runner || 'auto',
+      activeRunner: snapshot?.bridge?.active_runner || '',
+      runners: snapshot?.bridge?.runners || null,
       quota: snapshot?.bridge?.quota || null,
       w: w ? {
         loc: w.location,

@@ -484,30 +484,136 @@ class StoryService:
         try:
             st = manifest_path.stat()
         except OSError:
-            return '2.3.5'
+            return '2.3.7'
         cached = getattr(self, '_plugin_ver_cache', None)
         if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
             return cached[2]
         try:
-            ver = str(json.loads(manifest_path.read_text(encoding='utf-8')).get('version') or '').strip() or '2.3.5'
+            ver = str(json.loads(manifest_path.read_text(encoding='utf-8')).get('version') or '').strip() or '2.3.7'
         except Exception:
-            ver = '2.3.5'
+            ver = '2.3.7'
         self._plugin_ver_cache = (st.st_mtime_ns, st.st_size, ver)
         return ver
 
+    @staticmethod
+    def _identify_runner(runtime=None, model=None):
+        rt = runtime if isinstance(runtime, dict) else {}
+        md = model if isinstance(model, dict) else (rt.get('model') if isinstance(rt.get('model'), dict) else {})
+        if str(rt.get('worker_kind') or '').strip().lower() == 'agy':
+            return 'agy'
+        if str(rt.get('plugin_version') or '').strip().endswith('-agy'):
+            return 'agy'
+        if str((md or {}).get('provider_id') or '').strip().lower() == 'antigravity':
+            return 'agy'
+        return 'operit'
+
+    def _get_runners_map(self, state):
+        raw = state.get('bridge_runners')
+        runners = {}
+        if isinstance(raw, dict):
+            for k in ('agy', 'operit'):
+                if isinstance(raw.get(k), dict):
+                    runners[k] = dict(raw[k])
+        if not runners:
+            mon = state.get('bridge_monitor')
+            mod = state.get('bridge_model')
+            seen = float(state.get('bridge_seen') or 0)
+            if isinstance(mon, dict) or mod or seen > 0:
+                kind = self._identify_runner(runtime=mon, model=mod)
+                runners[kind] = {
+                    'monitor': dict(mon) if isinstance(mon, dict) else None,
+                    'model': mod,
+                    'seen': seen,
+                }
+        return runners
+
+    def _runner_presence(self, bucket, now, runner_key=None):
+        wait_ts = float(getattr(self, '_runner_wait_at', {}).get(runner_key, 0.0)) if runner_key else 0.0
+        if not isinstance(bucket, dict):
+            present = (now - wait_ts < 40) if wait_ts > 0 else False
+            return present, present
+        mon = bucket.get('monitor') if isinstance(bucket.get('monitor'), dict) else None
+        seen = float(bucket.get('seen') or 0)
+        if mon:
+            recv = float(mon.get('received_at') or 0)
+            present = (now - recv < 45) or (now - seen < 45) or (wait_ts > 0 and now - wait_ts < 40)
+            healthy = (
+                present
+                and bool(mon.get('running'))
+                and mon.get('phase') in ('ready', 'generating')
+                and not str(mon.get('last_error') or '').strip()
+            )
+            return present, healthy
+        present = (seen > 0 and now - seen < 45) or (wait_ts > 0 and now - wait_ts < 40)
+        return present, present
+
+    def _resolve_active_runner(self, state, now=None):
+        now = time.time() if now is None else now
+        pref = ir.load_story_prefs(self.root).get('worker_runner', 'auto')
+        if pref in ('agy', 'operit'):
+            return pref
+        runners = self._get_runners_map(state)
+        agy_present, agy_healthy = self._runner_presence(runners.get('agy'), now, 'agy')
+        op_present, op_healthy = self._runner_presence(runners.get('operit'), now, 'operit')
+        if agy_healthy:
+            return 'agy'
+        if op_healthy:
+            return 'operit'
+        if agy_present:
+            return 'agy'
+        if op_present:
+            return 'operit'
+        return 'agy' if self._agy_config_path().is_file() else 'operit'
+
+    def _runner_summary(self, bucket, now, runner_key=None):
+        present, healthy = self._runner_presence(bucket, now, runner_key)
+        mon = bucket.get('monitor') if isinstance(bucket, dict) and isinstance(bucket.get('monitor'), dict) else None
+        mod = bucket.get('model') if isinstance(bucket, dict) and isinstance(bucket.get('model'), dict) else None
+        if not mod and mon and isinstance(mon.get('model'), dict):
+            mod = mon.get('model')
+        return {
+            'present': bool(present),
+            'online': bool(healthy),
+            'phase': (mon.get('phase') if (mon and present) else ('legacy' if present else 'offline')),
+            'model_id': str((mod or {}).get('model_id') or ''),
+            'plugin_version': str((mon or {}).get('plugin_version') or ''),
+            'last_error': str((mon or {}).get('last_error') or '') if present else '',
+        }
+
     def _bridge_view(self, state):
         now = time.time()
-        monitor = state.get('bridge_monitor')
         expected_ver = self._expected_plugin_version()
+        pref = ir.load_story_prefs(self.root).get('worker_runner', 'auto')
+        runners = self._get_runners_map(state)
+        active_runner = self._resolve_active_runner(state, now=now)
+        active_bucket = runners.get(active_runner) or {}
+        monitor = active_bucket.get('monitor') if isinstance(active_bucket.get('monitor'), dict) else None
+        active_seen = float(active_bucket.get('seen') or 0)
+        active_wait = float(getattr(self, '_runner_wait_at', {}).get(active_runner, 0.0))
         command = dict(state['bridge_control']) if state.get('bridge_control') else None
         if command and command['status'] == 'requested' and now - command['issued_at'] > 120:
             command['status'] = 'expired'
+        runners_summary = {
+            'agy': self._runner_summary(runners.get('agy'), now, 'agy'),
+            'operit': self._runner_summary(runners.get('operit'), now, 'operit'),
+        }
+        route_meta = {
+            'worker_runner': pref,
+            'active_runner': active_runner,
+            'runners': runners_summary,
+        }
         if not monitor:
-            connected = now - state.get('bridge_seen', 0) < 45
+            connected = (now - active_seen < 45) or (active_wait > 0 and now - active_wait < 40)
             return {'present': connected, 'phase': 'legacy' if connected else 'offline',
                     'running': connected, 'busy': False, 'last_error': '',
-                    'expected_plugin_version': expected_ver, 'control': command}
-        present = (now - monitor['received_at'] < 45) or (now - getattr(self, '_last_worker_wait_at', 0.0) < 40)
+                    'worker_kind': 'agy' if active_runner == 'agy' else 'operit',
+                    'expected_plugin_version': expected_ver, 'control': command,
+                    **route_meta}
+        present = (
+            (now - float(monitor.get('received_at') or 0) < 45)
+            or (now - active_seen < 45)
+            or (active_wait > 0 and now - active_wait < 40)
+        )
         extra = {}
         for opt_key in (
             'worker_kind', 'dual_stage', 'primary_model_mode', 'primary_function_type',
@@ -517,13 +623,16 @@ class StoryService:
         ):
             if opt_key in monitor:
                 extra[opt_key] = monitor[opt_key]
+        if 'worker_kind' not in extra:
+            extra['worker_kind'] = 'agy' if active_runner == 'agy' else 'operit'
         if 'settlement_thinking_mode' not in extra and 'settlement_thinking' in extra:
             extra['settlement_thinking_mode'] = 'on' if extra['settlement_thinking'] else 'off'
         return {'present': present,
                 **{key: monitor[key] for key in ('running', 'busy', 'last_error', 'plugin_version')},
                 'expected_plugin_version': expected_ver,
                 'session': monitor.get('session'), **extra,
-                'phase': monitor['phase'] if present else 'offline', 'control': command}
+                'phase': monitor['phase'] if present else 'offline', 'control': command,
+                **route_meta}
 
     def _agy_config_path(self):
         return self.root / 'agy_worker_config.json'
@@ -1372,9 +1481,15 @@ class StoryService:
             if action in idle_only_actions and any(
                     j['status'] in ACTIVE or j['status'] in ('preparing', 'refund_pending') for j in state['jobs'].values()):
                 raise rr.ConflictError('请等待当前行动结束后调整会话或模型配置')
+            target_runner = (
+                'agy' if action in ('refresh_quota', 'reload_agy_config')
+                else ('operit' if action in ('cleanup_old_chats', 'auto_delete_old_chats')
+                      else self._resolve_active_runner(state))
+            )
             previous = state.get('bridge_control')
-            prev_payload = {k: v for k, v in previous.items() if k not in ('id', 'action', 'issued_at', 'status', 'completed_at', 'error')} if isinstance(previous, dict) else None
+            prev_payload = {k: v for k, v in previous.items() if k not in ('id', 'action', 'issued_at', 'status', 'completed_at', 'error', 'target_runner')} if isinstance(previous, dict) else None
             same_cmd = (previous and previous['action'] == action
+                        and previous.get('target_runner') == target_runner
                         and prev_payload == payload
                         and previous['status'] == 'requested'
                         and time.time() - previous['issued_at'] <= 120)
@@ -1382,6 +1497,7 @@ class StoryService:
                 state['bridge_control'] = {
                     'id': secrets.token_hex(16), 'action': action,
                     'issued_at': time.time(), 'status': 'requested',
+                    'target_runner': target_runner,
                     **payload,
                 }
                 self._write(state)
@@ -1571,7 +1687,6 @@ class StoryService:
         changed = False
         with self.store._locked():
             state = self._read()
-            prev = state.get('bridge_monitor') or {}
             clean_runtime = {**runtime, 'model': model}
             if 'settlement_model' in runtime:
                 clean_runtime['settlement_model'] = settlement_model
@@ -1583,6 +1698,11 @@ class StoryService:
                 clean_runtime['last_cleanup'] = clean_last_cleanup
             if has_quota:
                 clean_runtime['quota'] = clean_quota
+            now = time.time()
+            caller = self._identify_runner(runtime=clean_runtime, model=model)
+            runners = self._get_runners_map(state)
+            prev_bucket = runners.get(caller) or {}
+            prev = prev_bucket.get('monitor') if isinstance(prev_bucket.get('monitor'), dict) else {}
             changed = any(prev.get(k) != clean_runtime.get(k) for k in (
                 'worker_kind', 'phase', 'running', 'busy', 'last_error', 'plugin_version', 'model',
                 'session', 'dual_stage', 'primary_model_mode', 'primary_function_type',
@@ -1590,34 +1710,64 @@ class StoryService:
                 'settlement_thinking', 'settlement_thinking_mode', 'available_models', 'function_bindings',
                 'auto_delete_old_chats', 'last_cleanup', 'quota',
             ))
-            state['bridge_monitor'] = {**clean_runtime, 'received_at': time.time()}
-            state['bridge_model'] = model
+            new_seen = (
+                now if (runtime['running'] and runtime['phase'] in ('ready', 'generating') and not runtime['last_error'])
+                else float(prev_bucket.get('seen') or 0)
+            )
+            runners[caller] = {
+                'monitor': {**clean_runtime, 'received_at': now},
+                'model': model,
+                'seen': new_seen,
+            }
+            state['bridge_runners'] = runners
+            active_runner = self._resolve_active_runner(state, now=now)
+            if caller == active_runner:
+                state['bridge_monitor'] = runners[caller]['monitor']
+                state['bridge_model'] = model
+                if new_seen == now:
+                    state['bridge_seen'] = now
             command = state.get('bridge_control')
-            if command and command['id'] == body.get('ack_id') and command['status'] == 'requested':
-                command.update(status='failed' if body.get('ack_error') else 'applied', completed_at=time.time())
+            cmd_target = command.get('target_runner') if isinstance(command, dict) else None
+            cmd_for_caller = (
+                isinstance(command, dict)
+                and command.get('status') == 'requested'
+                and (cmd_target is None or cmd_target == caller)
+            )
+            if cmd_for_caller and command['id'] == body.get('ack_id'):
+                command.update(status='failed' if body.get('ack_error') else 'applied', completed_at=now)
                 if body.get('ack_error'):
                     command['error'] = body['ack_error']
                 changed = True
-            if runtime['running'] and runtime['phase'] in ('ready', 'generating') and not runtime['last_error']:
-                state['bridge_seen'] = time.time()
             self._write(state)
             pending = self._bridge_view(state)['control']
-            response = {'command': pending if pending and pending['status'] == 'requested' else None,
+            pending_for_caller = (
+                pending if (
+                    pending and pending.get('status') == 'requested'
+                    and (pending.get('target_runner') is None or pending.get('target_runner') == caller)
+                ) else None
+            )
+            response = {'command': pending_for_caller,
+                        'active_runner': active_runner,
                         'story_protocol': STORY_PROTOCOL, 'service_epoch': self.service_epoch}
         if changed:
-            self.hub.publish('bridge_state', {'phase': runtime['phase'], 'running': runtime['running']})
+            self.hub.publish('bridge_state', {'phase': runtime['phase'], 'running': runtime['running'], 'runner': caller})
         return response
 
     def _status(self, state):
         bridge = self._bridge_view(state)
         connected = bridge['present'] and bridge['running'] and bridge['phase'] in ('ready', 'generating', 'legacy') and not bridge['last_error']
+        runners = self._get_runners_map(state)
+        active_bucket = runners.get(bridge.get('active_runner')) or {}
+        active_model = active_bucket.get('model')
+        if active_model is None and isinstance(active_bucket.get('monitor'), dict):
+            active_model = active_bucket['monitor'].get('model')
         return {'task': self._public(state['jobs'].get(state['latest'])),
                 'bridge_connected': bool(connected), 'bridge': bridge,
                 'reading_preflight': 1, 'live_reading_revision': 2, 'action_contract_revision':1,
                 'material_delivery_revision': 1, 'material_delivery_v2': 1,
                 'dual_stage_protocol': 1, 'worker_wait_supported': True, 'sse_supported': True,
                 'service_epoch':self.service_epoch,
-                'story_protocol': STORY_PROTOCOL, 'bridge_model': state.get('bridge_model'),
+                'story_protocol': STORY_PROTOCOL, 'bridge_model': active_model,
                 'save_epoch': self._save_epoch(), 'interaction_protocol': 3 if sp.enabled(self.root) else 2}
 
     def status(self, request_id=None):
@@ -1962,7 +2112,7 @@ class StoryService:
                 # Keep live bridge telemetry intact across tasks.json reset so UI does not blink offline.
                 keep_bridge = {
                     k: state[k]
-                    for k in ('bridge_monitor', 'bridge_seen', 'bridge_model', 'bridge_control')
+                    for k in ('bridge_monitor', 'bridge_seen', 'bridge_model', 'bridge_control', 'bridge_runners')
                     if k in state
                 }
                 try:
@@ -2056,10 +2206,32 @@ class StoryService:
 
     def update_preferences(self, body):
         self.start()
+        runner_changed = isinstance(body, dict) and 'worker_runner' in body
+        extra_status = {}
         with self.store._locked():
             prefs = ir.save_story_prefs(self.root, body)
+            if runner_changed:
+                state = self._read()
+                runners = self._get_runners_map(state)
+                active_runner = self._resolve_active_runner(state)
+                active_bucket = runners.get(active_runner) or {}
+                if isinstance(active_bucket.get('monitor'), dict):
+                    state['bridge_monitor'] = active_bucket['monitor']
+                if active_bucket.get('model') is not None:
+                    state['bridge_model'] = active_bucket['model']
+                if active_bucket.get('seen'):
+                    state['bridge_seen'] = active_bucket['seen']
+                self._write(state)
+                st = self._status(state)
+                extra_status = {
+                    'bridge': st['bridge'],
+                    'bridge_connected': st['bridge_connected'],
+                    'bridge_model': st['bridge_model'],
+                }
         self.hub.publish('preferences_updated', prefs)
-        return {'preferences': prefs}
+        if runner_changed:
+            self.hub.publish('bridge_state', {'worker_runner': prefs.get('worker_runner', 'auto')}, wake_worker=True)
+        return {'preferences': prefs, **extra_status}
 
     def playback_progress(self, body):
         self.start()
@@ -2493,21 +2665,30 @@ class StoryService:
         if not hmac.compare_digest(str(token), str(json.loads(path.read_bytes())['token'])):
             abort(403)
 
-    def _pending_flags(self):
+    def _pending_flags(self, runner=''):
         has_task = False
         has_control = False
+        r_filter = str(runner or '').strip().lower()
+        if r_filter not in ('agy', 'operit'):
+            r_filter = ''
         with self._aux_lock:
-            has_aux = any(j.get('status') == 'queued' for j in self._aux_jobs.values())
+            has_aux = (
+                any(j.get('status') == 'queued' for j in self._aux_jobs.values())
+                if r_filter in ('', 'agy') else False
+            )
         with self.store._locked():
             state = self._read()
             self._expire(state)
+            active_runner = self._resolve_active_runner(state)
             job = state['jobs'].get(state['latest'])
-            if job and job.get('status') == 'queued':
+            if job and job.get('status') == 'queued' and (not r_filter or active_runner == r_filter):
                 has_task = True
             cmd = self._bridge_view(state).get('control')
             if cmd and cmd.get('status') == 'requested':
-                has_control = True
-        if not has_task:
+                cmd_target = cmd.get('target_runner')
+                if not r_filter or cmd_target in (None, r_filter):
+                    has_control = True
+        if not has_task and r_filter in ('', 'operit'):
             experimental = getattr(self, 'experimental', None)
             if experimental is not None:
                 with experimental.lock, experimental.db() as db:
@@ -2516,10 +2697,18 @@ class StoryService:
                         has_task = True
         return has_task, has_control, has_aux
 
-    def worker_wait(self, since_seq=0, timeout=25.0):
+    def worker_wait(self, since_seq=0, timeout=25.0, runner=''):
         self.start()
-        self._last_worker_wait_at = time.time()
-        has_task, has_control, has_aux = self._pending_flags()
+        now = time.time()
+        self._last_worker_wait_at = now
+        r_key = str(runner or '').strip().lower()
+        if r_key in ('agy', 'operit'):
+            wait_map = getattr(self, '_runner_wait_at', None)
+            if not isinstance(wait_map, dict):
+                wait_map = {}
+                self._runner_wait_at = wait_map
+            wait_map[r_key] = now
+        has_task, has_control, has_aux = self._pending_flags(runner=r_key)
         if has_task or has_control or has_aux:
             seq = self.hub.worker_seq
             reason = 'aux' if has_aux else ('task' if has_task else 'control')
@@ -2527,8 +2716,11 @@ class StoryService:
                     'has_task': has_task, 'has_control': has_control, 'has_aux': has_aux,
                     'service_epoch': self.service_epoch}
         seq = self.hub.wait_worker(since_seq, timeout=timeout)
-        self._last_worker_wait_at = time.time()
-        has_task, has_control, has_aux = self._pending_flags()
+        now2 = time.time()
+        self._last_worker_wait_at = now2
+        if r_key in ('agy', 'operit'):
+            self._runner_wait_at[r_key] = now2
+        has_task, has_control, has_aux = self._pending_flags(runner=r_key)
         wake = has_task or has_control or has_aux or seq > since_seq
         reason = 'aux' if has_aux else ('task' if has_task else ('control' if has_control else ('event' if seq > since_seq else 'timeout')))
         return {'wake': wake, 'reason': reason, 'seq': seq, 'worker_seq': seq,
@@ -2541,7 +2733,20 @@ class StoryService:
         with self.store._locked():
             state = self._read()
             self._expire(state)
-            state['bridge_seen'] = time.time()
+            now = time.time()
+            caller = self._identify_runner(model=model)
+            runners = self._get_runners_map(state)
+            bucket = dict(runners.get(caller) or {})
+            bucket['seen'] = now
+            if model is not None:
+                bucket['model'] = model
+            runners[caller] = bucket
+            state['bridge_runners'] = runners
+            active_runner = self._resolve_active_runner(state, now=now)
+            if caller != active_runner:
+                self._write(state)
+                return {'task': None}
+            state['bridge_seen'] = now
             state['bridge_model'] = model
             job = state['jobs'].get(state['latest'])
             if not job or job['status'] != 'queued':
@@ -3631,7 +3836,8 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
             timeout = float(request.args.get('timeout', 25.0))
         except (TypeError, ValueError):
             timeout = 25.0
-        return jsonify(service.worker_wait(since_seq=since, timeout=timeout))
+        runner = str(request.args.get('runner', '') or '').strip().lower()
+        return jsonify(service.worker_wait(since_seq=since, timeout=timeout, runner=runner))
 
     @app.post('/api/story/worker/claim')
     def claim():

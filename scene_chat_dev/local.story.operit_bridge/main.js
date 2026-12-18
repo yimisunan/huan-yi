@@ -8,7 +8,7 @@ let busy = null;
 let lastError = '';
 let monitorTimer = null, monitorBusy = false, starting = null;
 let controlSupported = null, sessionReady = false;
-const PLUGIN_VERSION = '2.3.6';
+const PLUGIN_VERSION = '2.3.7';
 const SETTINGS_ROUTE = 'toolpkg:local.story.operit_bridge:ui:settings';
 const THEATER_ROUTE = 'toolpkg:local.story.operit_bridge:ui:theater';
 const BRIDGE_PARTICIPANT_ID = 'model:chat';
@@ -1207,10 +1207,21 @@ function extractBalancedJsonObjects(source) {
     return found;
 }
 
+function isSettlementTimeoutOrTruncationError(errText) {
+    const low = String(errText || '').toLowerCase();
+    return ['超时', 'timeout', 'timed out', '思考未结束', '思考耗尽', '截断', 'max_tokens', 'max_output_tokens', 'finish_reason=length'].some(tok => low.includes(tok));
+}
+
 function normalizeSettlementJson(rawText) {
     if (typeof rawText !== 'string' || !rawText.trim()) throw new Error('后台结算回复为空');
-    const hadUnclosedThink = /<think>/i.test(rawText) && !/<\/think>/i.test(rawText);
-    let cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    const hadUnclosedThink = /<think(?:ing)?>/i.test(rawText) && !/<\/think(?:ing)?>/i.test(rawText);
+    let cleaned = rawText.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+    // Handle DeepSeek/OpenAI-compat gateways that omit opening <think> and emit `...reasoning...</think>{json}`
+    const closeThinkMatch = cleaned.match(/<\/think(?:ing)?>/i);
+    if (closeThinkMatch && Number.isInteger(closeThinkMatch.index)) {
+        const after = cleaned.slice(closeThinkMatch.index + closeThinkMatch[0].length).trim();
+        if (after) cleaned = after;
+    }
     if (!cleaned && hadUnclosedThink) {
         throw new Error('后台结算思考未结束或回复被截断');
     }
@@ -1228,7 +1239,6 @@ function normalizeSettlementJson(rawText) {
     for (const block of extractBalancedJsonObjects(strippedFence)) {
         candidates.push(block);
     }
-    let text = '';
     let value = null;
     const seen = new Set();
     for (const cand of candidates) {
@@ -1239,7 +1249,6 @@ function normalizeSettlementJson(rawText) {
             if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
                 const looksSettlement = ('resolution' in parsed) || ('checks' in parsed) || ('operation' in parsed);
                 if (!value || looksSettlement) {
-                    text = cand;
                     value = parsed;
                     if (looksSettlement) break;
                 }
@@ -1253,35 +1262,27 @@ function normalizeSettlementJson(rawText) {
         const preview = cleaned.replace(/\s+/g, ' ').slice(0, 60);
         throw new Error('后台结算回复不是合法JSON对象' + (preview ? '（摘要：' + preview + '）' : ''));
     }
-    if (value.resolution && ['A', 'B', 'C'].includes(value.resolution.category)
-            && (!value.resolution.conditions || typeof value.resolution.conditions !== 'object' || Array.isArray(value.resolution.conditions))) {
-        throw new Error('普通付费行动的resolution.conditions必须是完整对象；澄清或未移动也须填写，无NPC只将npc留空');
-    }
-    const paths = [['operation'], ['resolution', 'task'], ['resolution', 'conditions'],
+    // Mutate empty-string sentinel fields to null directly on parsed object (safe across Schema v3 nested keys).
+    const nullPaths = [['operation'], ['resolution', 'task'], ['resolution', 'conditions'],
         ['resolution', 'sleep', 'start'], ['resolution', 'conditions', 'npc']];
-    const edits = [];
-    for (const path of paths) {
-        let current = value;
-        for (const key of path) current = current && typeof current === 'object' ? current[key] : undefined;
-        if (current !== '') continue;
-        let offset = 0, span = null;
-        for (const key of path) {
-            span = jsonMemberSpan(text, offset, key);
-            if (!span) throw new Error('后台结算' + path.join('.') + '字段重复或缺失');
-            offset = span[0];
+    for (const path of nullPaths) {
+        let cur = value;
+        for (let i = 0; i < path.length - 1; i++) {
+            cur = cur && typeof cur === 'object' ? cur[path[i]] : null;
         }
-        edits.push(span);
+        const leaf = path[path.length - 1];
+        if (cur && typeof cur === 'object' && cur[leaf] === '') {
+            cur[leaf] = null;
+        }
     }
-    for (const span of edits.sort((a, b) => b[0] - a[0])) text = text.slice(0, span[0]) + 'null' + text.slice(span[1]);
-    const parsedOut = JSON.parse(text);
-    if (parsedOut.fallback_decision && Array.isArray(parsedOut.fallback_decision.options)) {
-        for (const opt of parsedOut.fallback_decision.options) {
+    if (value.fallback_decision && Array.isArray(value.fallback_decision.options)) {
+        for (const opt of value.fallback_decision.options) {
             if (opt && typeof opt === 'object' && (opt.operation === '' || opt.operation === null)) {
                 delete opt.operation;
             }
         }
     }
-    return parsedOut;
+    return value;
 }
 
 function extractRawForeground(receipt, snapshots) {
@@ -1513,6 +1514,7 @@ async function executeSessionV2(config, task, model, session) {
             const settleThinkMode = effectiveSettlementThinkingMode(config);
             const settleStarted = Date.now();
             let lastSettleError = '';
+            const retryErrHistory = [];
             for (let attempt = 1; attempt <= 3; attempt++) {
                 if (expired) {
                     await markLiveDirty(config);
@@ -1520,7 +1522,10 @@ async function executeSessionV2(config, task, model, session) {
                     expErr.stage1Checkpoint = stage1Checkpoint;
                     throw expErr;
                 }
-                const effectiveThinking = settleThinkMode === 'on' || (settleThinkMode === 'auto' && attempt > 1);
+                const steppedDownThinking = attempt > 1 && isSettlementTimeoutOrTruncationError(lastSettleError);
+                const effectiveThinking = steppedDownThinking
+                    ? false
+                    : (settleThinkMode === 'on' || (settleThinkMode === 'auto' && attempt > 1));
                 if (attempt > 1) {
                     await pushPreview('settling_retry', finalPreviewMsgs);
                 }
@@ -1542,7 +1547,11 @@ async function executeSessionV2(config, task, model, session) {
                     ...(fgDecisionTail ? { foreground_decision_tail: fgDecisionTail } : {}),
                     foreground_decision_missing: fgDecisionMissing,
                     ...(!finalPreviewMsgs.length ? { foreground_script: fg.text } : {}),
-                    ...(lastSettleError ? { previous_settlement_error: lastSettleError, retry_attempt: attempt } : {})
+                    ...(lastSettleError ? {
+                        previous_settlement_error: lastSettleError,
+                        ...(retryErrHistory.length > 1 ? { previous_settlement_errors: [...retryErrHistory] } : {}),
+                        retry_attempt: attempt
+                    } : {})
                 });
                 const settleUserTail = typeof material.settlement_spec.user_tail === 'string'
                     ? material.settlement_spec.user_tail.trim() : '';
@@ -1568,6 +1577,7 @@ async function executeSessionV2(config, task, model, session) {
                 } catch (err) {
                     if (settleTimer !== null) { clearTimeout(settleTimer); settleTimer = null; }
                     lastSettleError = String(err.message || err);
+                    if (lastSettleError && !retryErrHistory.includes(lastSettleError)) retryErrHistory.push(lastSettleError);
                     if (attempt < 3) continue;
                     await markLiveDirty(config);
                     const settleErr = new Error('后台结算(' + settleTarget.slot + ')失败：' + lastSettleError);
@@ -1607,6 +1617,7 @@ async function executeSessionV2(config, task, model, session) {
                         attempt < 3 ? { ...submitBody, allow_settlement_retry: true } : submitBody, token);
                     if (res && res.retryable_settlement === true && attempt < 3) {
                         lastSettleError = res.error || '后台结算校验未通过';
+                        if (lastSettleError && !retryErrHistory.includes(lastSettleError)) retryErrHistory.push(lastSettleError);
                         continue;
                     }
                     await rememberRejection(config, res && res.task);
@@ -2676,7 +2687,7 @@ async function waitLoop() {
             try {
                 const cfg = await settings();
                 const token = await getBridgeToken(cfg);
-                const waited = await http('/api/story/worker/wait?since=' + workerSeq + '&timeout=25', undefined, token, 35);
+                const waited = await http('/api/story/worker/wait?since=' + workerSeq + '&timeout=25&runner=operit', undefined, token, 35);
                 if (!running) break;
                 if (waited && waited.service_epoch) syncServiceEpoch(waited.service_epoch);
                 if (waited && Number.isSafeInteger(waited.seq)) workerSeq = waited.seq;

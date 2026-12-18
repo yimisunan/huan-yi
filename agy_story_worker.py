@@ -3181,7 +3181,7 @@ class AgyStoryWorker:
                         continue
 
                 wait_res = self._worker_http(
-                    f'/api/story/worker/wait?since={self.worker_seq}&timeout=20',
+                    f'/api/story/worker/wait?since={self.worker_seq}&timeout=20&runner=agy',
                     method='GET',
                     timeout=30,
                 )

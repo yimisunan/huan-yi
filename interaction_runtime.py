@@ -302,6 +302,12 @@ def selection(root, files, proposed, text, command=None, *, allow_handoff_drop=F
 
 
 STORY_PREFS_PATH = '.round-runtime/story/prefs.json'
+WORKER_RUNNERS = ('auto', 'agy', 'operit')
+
+
+def normalize_worker_runner(value):
+    val = str(value or '').strip().lower()
+    return val if val in WORKER_RUNNERS else 'auto'
 PERSONA_CORRECTION_PATH = '.round-runtime/story/persona-correction.json'
 
 
@@ -322,6 +328,7 @@ def load_story_prefs(root):
         'settlement_custom_rules_text': '',
         'daily_outfit_rotation_enabled': True,
         'heroine_auto_wear_gifted_enabled': True,
+        'worker_runner': 'auto',
     }
     p = Path(root) / STORY_PREFS_PATH
     if not p.is_file():
@@ -345,6 +352,7 @@ def load_story_prefs(root):
             'settlement_custom_rules_text': sc.normalize_custom_rules_text(raw.get('settlement_custom_rules_text', '')),
             'daily_outfit_rotation_enabled': bool(raw.get('daily_outfit_rotation_enabled', True)),
             'heroine_auto_wear_gifted_enabled': bool(raw.get('heroine_auto_wear_gifted_enabled', True)),
+            'worker_runner': normalize_worker_runner(raw.get('worker_runner', 'auto')),
         }
     except Exception:
         return dict(defaults)
@@ -359,7 +367,7 @@ def save_story_prefs(root, updates):
         'custom_rules_enabled', 'custom_rules_position', 'custom_rules_text',
         'settlement_custom_rules_enabled', 'settlement_custom_rules_aux_enabled',
         'settlement_custom_rules_position', 'settlement_custom_rules_text',
-        'daily_outfit_rotation_enabled', 'heroine_auto_wear_gifted_enabled',
+        'daily_outfit_rotation_enabled', 'heroine_auto_wear_gifted_enabled', 'worker_runner',
     }
     rr._keys(updates, allowed_keys, '偏好设置')
     cur = load_story_prefs(root)
@@ -403,6 +411,11 @@ def save_story_prefs(root, updates):
         if type(val) is not bool:
             raise rr.RoundError('女主主动挑穿赠衣开关须为布尔值')
         cur['heroine_auto_wear_gifted_enabled'] = val
+    if 'worker_runner' in updates:
+        val = updates['worker_runner']
+        if val not in WORKER_RUNNERS:
+            raise rr.RoundError('接单执行通道须为 auto、agy 或 operit')
+        cur['worker_runner'] = val
     for prefix, label in (
         ('custom_rules', '主模型自定义系统提示词'),
         ('settlement_custom_rules', '副模型自定义系统提示词'),
