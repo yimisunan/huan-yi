@@ -1127,6 +1127,11 @@ class StoryService:
             story_prefs,
             task_label=f'{op_label}推演',
         )
+        user_content = sc.apply_aux_settlement_custom_rules_user_tail(
+            user_content,
+            story_prefs,
+            task_label=f'{op_label}推演',
+        )
         cfg = agy_w.load_config(self._agy_config_path())
         fcfg = cfg.get('fusion') or {}
         eff_target = str(target or fcfg.get('target') or 'secondary').strip().lower()

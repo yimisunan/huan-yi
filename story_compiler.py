@@ -2328,7 +2328,7 @@ PLAYER_DIALOGUE_LIMITS = {'natural': 10, 'faithful': 5, 'silent': 0}
 MAX_PLAYER_DIALOGUE_PER_TURN = PLAYER_DIALOGUE_LIMITS['natural']
 
 
-CUSTOM_RULES_POSITIONS = ('append', 'prepend')
+CUSTOM_RULES_POSITIONS = ('append', 'prepend', 'user_tail')
 DRIFT_REVIEW_MODES = ('ask', 'auto_regen', 'soft_only')
 
 
@@ -2347,7 +2347,10 @@ def normalize_drift_review_mode(value):
 
 
 def normalize_custom_rules_position(value):
-    return 'prepend' if str(value or '').strip().lower() == 'prepend' else 'append'
+    val = str(value or '').strip().lower()
+    if val in ('prepend', 'user_tail'):
+        return val
+    return 'append'
 
 
 def normalize_custom_rules_text(value):
@@ -2356,9 +2359,9 @@ def normalize_custom_rules_text(value):
     return value.replace('\r\n', '\n').replace('\r', '\n')
 
 
-def _apply_custom_rules_section(base_text, cfg, *, enabled_key, position_key, text_key, header, footer):
+def _extract_custom_rules(cfg, *, enabled_key, position_key, text_key):
     if not isinstance(cfg, dict):
-        return base_text
+        return False, 'append', ''
     if enabled_key in cfg or text_key in cfg or position_key in cfg:
         enabled = bool(cfg.get(enabled_key, False))
         position = normalize_custom_rules_position(cfg.get(position_key, 'append'))
@@ -2367,7 +2370,14 @@ def _apply_custom_rules_section(base_text, cfg, *, enabled_key, position_key, te
         enabled = bool(cfg.get('enabled', False))
         position = normalize_custom_rules_position(cfg.get('position', 'append'))
         body = normalize_custom_rules_text(cfg.get('text', '')).strip()
-    if not enabled or not body:
+    return enabled, position, body
+
+
+def _apply_custom_rules_section(base_text, cfg, *, enabled_key, position_key, text_key, header, footer):
+    enabled, position, body = _extract_custom_rules(
+        cfg, enabled_key=enabled_key, position_key=position_key, text_key=text_key,
+    )
+    if not enabled or not body or position == 'user_tail':
         return base_text
     block = f'{header}\n{body}\n{footer}'
     if position == 'prepend':
@@ -2375,8 +2385,27 @@ def _apply_custom_rules_section(base_text, cfg, *, enabled_key, position_key, te
     return _clean_text(f'{base_text}\n\n{block}')
 
 
+def _build_custom_rules_user_tail(cfg, *, enabled_key, position_key, text_key, header=''):
+    enabled, position, body = _extract_custom_rules(
+        cfg, enabled_key=enabled_key, position_key=position_key, text_key=text_key,
+    )
+    if not enabled or not body or position != 'user_tail':
+        return ''
+    return _clean_text(f'{header}\n{body}') if header else _clean_text(body)
+
+
+def _apply_custom_rules_user_tail(base_user_text, cfg, *, enabled_key, position_key, text_key, header=''):
+    tail = _build_custom_rules_user_tail(
+        cfg, enabled_key=enabled_key, position_key=position_key, text_key=text_key, header=header,
+    )
+    if not tail:
+        return base_user_text
+    base = str(base_user_text or '')
+    return f'{base}\n\n{tail}' if base else tail
+
+
 def apply_aux_settlement_custom_rules(base_text, story_prefs, *, task_label='旁路推演'):
-    """Apply secondary settlement custom rules to aux tasks (fusion / shop forge / voice director) only when explicitly opted in."""
+    """Apply secondary settlement custom rules to aux task system prompts (prepend/append) only when opted in."""
     if not isinstance(story_prefs, dict):
         return base_text
     if not (
@@ -2392,6 +2421,25 @@ def apply_aux_settlement_custom_rules(base_text, story_prefs, *, task_label='旁
         text_key='settlement_custom_rules_text',
         header=f'【玩家自定义副模型规则（已开启同步作用于{task_label}；严禁违背上述裸 JSON 输出格式与核心校验铁律）】',
         footer='【自定义副模型规则结束】',
+    )
+
+
+def apply_aux_settlement_custom_rules_user_tail(user_text, story_prefs, *, task_label='旁路推演'):
+    """Apply secondary settlement custom rules to aux task user message tail when position == user_tail."""
+    if not isinstance(story_prefs, dict):
+        return user_text
+    if not (
+        bool(story_prefs.get('settlement_custom_rules_enabled', False))
+        and bool(story_prefs.get('settlement_custom_rules_aux_enabled', False))
+    ):
+        return user_text
+    return _apply_custom_rules_user_tail(
+        user_text,
+        story_prefs,
+        enabled_key='settlement_custom_rules_enabled',
+        position_key='settlement_custom_rules_position',
+        text_key='settlement_custom_rules_text',
+        header=f'【玩家自定义副模型规则（消息末尾补充；已开启同步作用于{task_label}；严禁违背上述裸 JSON 输出格式与核心校验铁律）】',
     )
 
 
@@ -3410,7 +3458,8 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                      references=(), injected_refs=(), zone1_flags=None,
                      injected_guides=(), session_delta_out=None,
                      prev_state_hashes=None, anchor_history_mode='balanced',
-                     persona_correction='', voice_director_active=False):
+                     persona_correction='', voice_director_active=False,
+                     custom_rules=None):
     """Build compact per-turn user message (tiny diff-only delta on turns 2..N, bounded anchor on turn 1)."""
     style = normalize_protagonist_style(protagonist_style)
     intl_now = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
@@ -4564,7 +4613,15 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             if dyn_format:
                 delta['output_format'] = dyn_format
 
-    return json.dumps(delta, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+    raw_delta = json.dumps(delta, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+    return _apply_custom_rules_user_tail(
+        raw_delta,
+        custom_rules,
+        enabled_key='custom_rules_enabled',
+        position_key='custom_rules_position',
+        text_key='custom_rules_text',
+        header='【玩家自定义规则（消息末尾补充；严禁违背上述演播标签格式、在场发言白名单与未解锁知情红线）】',
+    )
 
 
 def _extract_transfer_source_bodies(memory_text, transfers):
@@ -5176,11 +5233,21 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '若接收人明确拒收、当场推回或退还该礼物（并未收下），必须在 resolution.scene_state.gift_rejected 填 true；'
             '若已收下（含嘴硬半推半就收下或暂留手边）则省略或填 false。'
         )
-    return {
+    user_tail = _build_custom_rules_user_tail(
+        settlement_custom_rules,
+        enabled_key='settlement_custom_rules_enabled',
+        position_key='settlement_custom_rules_position',
+        text_key='settlement_custom_rules_text',
+        header='【玩家自定义后台结算规则（消息末尾补充；严禁违背裸JSON输出格式、合法标签白名单与原文evidence逐字引用铁律）】',
+    )
+    out_spec = {
         'system_prompt': system_prompt,
         'system_sha256': _digest_text(system_prompt),
         'user_context': user_context,
     }
+    if user_tail:
+        out_spec['user_tail'] = user_tail
+    return out_spec
 
 
 _OPTION_COMPANION_ALIAS_MAP = {

@@ -15125,6 +15125,8 @@
 
       // Custom System-Level Rules (Primary Zone 0 + Secondary Stage 2, unlimited length)
       const bp = snapshot?.preferences || {};
+      const normRulePos = v => (v === 'prepend' || v === 'user_tail') ? v : 'append';
+      const rulePosLabel = v => (v === 'prepend' ? '系统置顶' : (v === 'user_tail' ? '消息末尾' : '系统置底'));
       const ruleConfigs = {
         primary: {
           tabLabel: '主模型 · 前景演播',
@@ -15132,12 +15134,12 @@
           posKey: 'custom_rules_position',
           txtKey: 'custom_rules_text',
           enabled: !!bp.custom_rules_enabled,
-          position: bp.custom_rules_position === 'prepend' ? 'prepend' : 'append',
+          position: normRulePos(bp.custom_rules_position),
           savedText: typeof bp.custom_rules_text === 'string' ? bp.custom_rules_text : '',
-          posTitle: 'Zone 0 注入位置',
-          posSub: '置底紧贴场景人设前权重高且保缓存；置顶置于协议最前方',
-          placeholder: '填写主模型（前景演播 Zone 0）的自定义系统级规则，不限字数。\n例如：\n- 对话节奏偏电影质感，减少解释性内心独白\n- 描写更侧重环境声响、光影与肢体微反应',
-          hint: '仅编译注入主模型前景演播（Zone 0），不污染后台数值结算；内容不变时 100% 命中 KV 前缀缓存，重置存档与同步 GitHub 均自动保留。',
+          posTitle: '注入位置',
+          posSub: '系统置顶/置底写入 Zone 0（命中前缀缓存）；消息末尾挂在每轮 User 最底部（贴合最新上下文且不破坏系统缓存）',
+          placeholder: '填写主模型（前景演播）的自定义规则，不限字数。\n例如：\n- 对话节奏偏电影质感，减少解释性内心独白\n- 描写更侧重环境声响、光影与肢体微反应',
+          hint: '仅作用于主模型前景演播，不污染后台数值结算；系统置顶/置底内容不变时 100% 命中 KV 前缀缓存，消息末尾直接拼在每轮 User 尾部，重置存档与同步 GitHub 均自动保留。',
         },
         settlement: {
           tabLabel: '副模型 · 后台结算',
@@ -15145,12 +15147,12 @@
           posKey: 'settlement_custom_rules_position',
           txtKey: 'settlement_custom_rules_text',
           enabled: !!bp.settlement_custom_rules_enabled,
-          position: bp.settlement_custom_rules_position === 'prepend' ? 'prepend' : 'append',
+          position: normRulePos(bp.settlement_custom_rules_position),
           savedText: typeof bp.settlement_custom_rules_text === 'string' ? bp.settlement_custom_rules_text : '',
-          posTitle: 'Stage 2 注入位置',
-          posSub: '置底紧接事件判准后；置顶置于结算指令最前方',
-          placeholder: '填写副模型（后台结构化结算 Stage 2 system_prompt）的自定义系统级规则，不限字数。\n例如：\n- 当正文出现明显口是心非时，在 quality_flags 额外留意记录\n- 严禁改变裸 JSON 结构与合法标签白名单',
-          hint: '默认编译注入副模型后台结算（Stage 2 静态 system_prompt），与主模型互不干扰；开启上方同步开关后亦会一并作用于道具融合、商城/服装工坊与 Stage 1.5 语音精修，重置存档与同步 GitHub 均自动保留。',
+          posTitle: '注入位置',
+          posSub: '系统置顶/置底写入 Stage 2 系统提示词；消息末尾挂在每轮 User 尾部（同步作用于旁路任务）',
+          placeholder: '填写副模型（后台结构化结算 Stage 2）的自定义规则，不限字数。\n例如：\n- 当正文出现明显口是心非时，在 quality_flags 额外留意记录\n- 严禁改变裸 JSON 结构与合法标签白名单',
+          hint: '默认作用于副模型后台结算，与主模型互不干扰；开启上方同步开关后亦会按所选位置一并作用于道具融合、商城/服装工坊与 Stage 1.5 语音精修，重置存档与同步 GitHub 均自动保留。',
         },
       };
       const pLen = ruleConfigs.primary.savedText.trim().length;
@@ -15232,12 +15234,12 @@
         mkSwitchRow(
           activeCfg.posTitle,
           activeCfg.posSub,
-          [['append', '置底（推荐）'], ['prepend', '置顶']],
+          [['prepend', '系统置顶'], ['append', '系统置底'], ['user_tail', '消息末尾']],
           activeCfg.position,
           v => {
             void saveRulePatch(
               { [activeCfg.posKey]: v },
-              (activeKey === 'primary' ? '主模型' : '副模型') + '注入位置已设为' + (v === 'prepend' ? '置顶' : '置底') + '（下幕生效）'
+              (activeKey === 'primary' ? '主模型' : '副模型') + '注入位置已设为' + rulePosLabel(v) + '（下幕生效）'
             );
           }
         )

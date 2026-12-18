@@ -364,20 +364,27 @@ def build_voice_director_prompt(
     if spine_lines:
         system_prompt += '\n\n【在场女主声线脊梁】\n' + '\n'.join(spine_lines)
 
+    cr_user_tail = ''
     if isinstance(custom_rules, dict) and custom_rules.get('settlement_custom_rules_enabled') and custom_rules.get('settlement_custom_rules_aux_enabled'):
         cr_body = str(custom_rules.get('settlement_custom_rules_text') or '').replace('\r\n', '\n').replace('\r', '\n').strip()
         if cr_body:
             cr_pos = str(custom_rules.get('settlement_custom_rules_position') or 'append').strip().lower()
-            cr_block = (
-                '【玩家自定义副模型规则（已开启同步作用于 Stage 1.5 语音导演精修；严禁违背上述台词零篡改、字节上限与裸 JSON 铁律）】\n'
-                + cr_body
-                + '\n【自定义副模型规则结束】'
-            )
-            system_prompt = (
-                f'{cr_block}\n\n{system_prompt}'
-                if cr_pos == 'prepend'
-                else f'{system_prompt}\n\n{cr_block}'
-            )
+            if cr_pos == 'user_tail':
+                cr_user_tail = (
+                    '【玩家自定义副模型规则（消息末尾补充；已开启同步作用于 Stage 1.5 语音导演精修；严禁违背上述台词零篡改、字节上限与裸 JSON 铁律）】\n'
+                    + cr_body
+                )
+            else:
+                cr_block = (
+                    '【玩家自定义副模型规则（已开启同步作用于 Stage 1.5 语音导演精修；严禁违背上述台词零篡改、字节上限与裸 JSON 铁律）】\n'
+                    + cr_body
+                    + '\n【自定义副模型规则结束】'
+                )
+                system_prompt = (
+                    f'{cr_block}\n\n{system_prompt}'
+                    if cr_pos == 'prepend'
+                    else f'{system_prompt}\n\n{cr_block}'
+                )
 
     scene_window = []
     for idx in sorted(keep_indices):
@@ -410,7 +417,10 @@ def build_voice_director_prompt(
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 
-    return system_prompt, json.dumps(user_obj, ensure_ascii=False, separators=(',', ':'))
+    user_text = json.dumps(user_obj, ensure_ascii=False, separators=(',', ':'))
+    if cr_user_tail:
+        user_text = f'{user_text}\n\n{cr_user_tail}'
+    return system_prompt, user_text
 
 
 def _extract_json_object(raw_text: str) -> dict:

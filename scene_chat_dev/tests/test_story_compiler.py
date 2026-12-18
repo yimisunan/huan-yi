@@ -682,20 +682,58 @@ class StoryCompilerTests(unittest.TestCase):
         )
         self.assertTrue(settle_pre['system_prompt'].startswith('【玩家自定义后台结算规则'))
         self.assertTrue(settle_pre['system_prompt'].endswith(base_settle['system_prompt']))
+        self.assertNotIn('user_tail', settle_pre)
+
+        # user_tail: leaves Zone 0 / Stage 2 system_prompt 100% byte-identical and appends cleanly at User tail!
+        primary_tail_prefs = {**off_prefs, 'custom_rules_enabled': True, 'custom_rules_position': 'user_tail'}
+        self.assertEqual(sc.build_zone0_global(ROOT, mode='dual_stream_v2', custom_rules=primary_tail_prefs), base_z0)
+        base_delta_raw = sc.build_user_delta(
+            ROOT, self.state, dummy_proj, [], [], '测试输入', None, None, None,
+            {'kind': 'system'}, {'memory_round': 1, 'phase': 'ready'}, self.memory_text,
+        )
+        tail_delta_raw = sc.build_user_delta(
+            ROOT, self.state, dummy_proj, [], [], '测试输入', None, None, None,
+            {'kind': 'system'}, {'memory_round': 1, 'phase': 'ready'}, self.memory_text,
+            custom_rules=primary_tail_prefs,
+        )
+        self.assertTrue(tail_delta_raw.startswith(base_delta_raw + '\n\n【玩家自定义规则（消息末尾补充'))
+        self.assertTrue(tail_delta_raw.endswith(long_primary))
+        # Append/prepend mode must NOT alter build_user_delta
+        self.assertEqual(
+            sc.build_user_delta(
+                ROOT, self.state, dummy_proj, [], [], '测试输入', None, None, None,
+                {'kind': 'system'}, {'memory_round': 1, 'phase': 'ready'}, self.memory_text,
+                custom_rules=primary_append_prefs,
+            ),
+            base_delta_raw,
+        )
+
+        settle_tail_prefs = {**off_prefs, 'settlement_custom_rules_enabled': True, 'settlement_custom_rules_position': 'user_tail'}
+        settle_tail = sc.build_settlement_spec(
+            ROOT, self.state, dummy_proj, '测试输入', None, None, None,
+            {'kind': 'system'}, {'memory_round': 1, 'phase': 'ready'}, self.memory_text,
+            {}, dummy_contract, None, settlement_custom_rules=settle_tail_prefs,
+        )
+        self.assertEqual(settle_tail['system_prompt'], base_settle['system_prompt'])
+        self.assertEqual(settle_tail['system_sha256'], base_settle['system_sha256'])
+        self.assertTrue(settle_tail.get('user_tail', '').startswith('【玩家自定义后台结算规则（消息末尾补充'))
+        self.assertTrue(settle_tail.get('user_tail', '').endswith(long_settle))
 
         # Persistence via save_story_prefs/load_story_prefs + preservation across 存档清理器.plan_reset().
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             saved = ir.save_story_prefs(td_path, {
                 'custom_rules_enabled': True,
-                'custom_rules_position': 'prepend',
+                'custom_rules_position': 'user_tail',
                 'custom_rules_text': long_primary + '\r\n第二行',
                 'settlement_custom_rules_enabled': True,
-                'settlement_custom_rules_position': 'append',
+                'settlement_custom_rules_position': 'user_tail',
                 'settlement_custom_rules_text': long_settle,
             })
             loaded = ir.load_story_prefs(td_path)
             self.assertEqual(loaded, saved)
+            self.assertEqual(loaded['custom_rules_position'], 'user_tail')
+            self.assertEqual(loaded['settlement_custom_rules_position'], 'user_tail')
             self.assertEqual(loaded['custom_rules_text'], long_primary + '\n第二行')
             self.assertEqual(loaded['settlement_custom_rules_text'], long_settle)
 

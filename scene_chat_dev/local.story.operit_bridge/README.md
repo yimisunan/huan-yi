@@ -1,6 +1,8 @@
 # 故事桥接
 
-当前源码维护入口为本目录的 `main.js`、`ui/settings.ui.js`、`ui/theater.ui.js`、`tools.js` 和 `manifest.json`；插件 ID 为 `local.story.operit_bridge`，当前版本 **2.3.5**，API 2.0.0。根目录运行 `python3 scene_chat_dev/build.py` 构建到 `scene_chat_dev/artifacts/`，再在 Operit 同 ID 导入才会更新已安装插件（每次改动源码必须递增版本号再打包）。
+当前源码维护入口为本目录的 `main.js`、`ui/settings.ui.js`、`ui/theater.ui.js`、`tools.js` 和 `manifest.json`；插件 ID 为 `local.story.operit_bridge`，当前版本 **2.3.6**，API 2.0.0。根目录运行 `python3 scene_chat_dev/build.py` 构建到 `scene_chat_dev/artifacts/`，再在 Operit 同 ID 导入才会更新已安装插件（每次改动源码必须递增版本号再打包）。
+
+**v2.3.6 后台结算 `user_tail` 消息末尾规则透传**：Stage 2 组装 `user` 消息时自动识别并追加 `material.settlement_spec.user_tail`，与后端 `agy_story_worker.py` 100% 对齐主/副模型三档自定义规则注入位置（`系统置顶` / `系统置底` / `消息末尾`）。
 
 **v2.3.5 流式混写动作拆轨与动态主角戏份同步**：`normalizeStreamNodeJs()` 新增与后端 Python 对称的 `splitMixedProtagonistActionJs()`，在流式预览阶段即按句界自动拆分非主角 `[A:名]` 中混写的主角「你」动作（不误拆宾语「你」）；同步纳入动态 `material.max_player_dialogue` 主角三档对白上限读取。
 

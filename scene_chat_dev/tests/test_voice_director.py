@@ -465,10 +465,31 @@ class TestVoiceDirectorAndPhase1Base(unittest.TestCase):
                 },
             })
             seen_sys = []
-            with patch.object(agy_w, 'call_settlement_api', side_effect=lambda _cfg, sp_txt, _u, **_kw: (seen_sys.append(sp_txt), '{"ok":true}')[1]):
+            seen_usr = []
+            with patch.object(agy_w, 'call_settlement_api', side_effect=lambda _cfg, sp_txt, u_txt, **_kw: (seen_sys.append(sp_txt), seen_usr.append(u_txt), '{"ok":true}')[2]):
                 svc.call_fusion_llm('FUSION_BASE', '{"items":[]}', kind='item_fusion', op_label='融合')
             self.assertEqual(len(seen_sys), 1)
             self.assertIn('测试副模型自定义规则正文XYZ', seen_sys[0])
+            self.assertEqual(seen_usr[0], '{"items":[]}')
+
+            # 5. user_tail mode moves custom rule from system_prompt to the very end of user_content (fusion + voice director)
+            p_tail = ir.save_story_prefs(ws, {'settlement_custom_rules_position': 'user_tail'})
+            self.assertEqual(sc.apply_aux_settlement_custom_rules('BASE_PROMPT', p_tail, task_label='融合推演'), 'BASE_PROMPT')
+            tail_usr = sc.apply_aux_settlement_custom_rules_user_tail('{"items":[]}', p_tail, task_label='融合推演')
+            self.assertTrue(tail_usr.startswith('{"items":[]}\n\n【玩家自定义副模型规则（消息末尾补充'))
+            self.assertTrue(tail_usr.endswith('测试副模型自定义规则正文XYZ'))
+
+            sys_tail, vd_usr_tail = vd.build_voice_director_prompt(msgs, tier='drama', tts_model='drama-3', custom_rules=p_tail)
+            self.assertNotIn('测试副模型自定义规则正文XYZ', sys_tail)
+            self.assertIn('【玩家自定义副模型规则（消息末尾补充', vd_usr_tail)
+            self.assertTrue(vd_usr_tail.endswith('测试副模型自定义规则正文XYZ'))
+
+            seen_sys2, seen_usr2 = [], []
+            with patch.object(agy_w, 'call_settlement_api', side_effect=lambda _cfg, sp_txt, u_txt, **_kw: (seen_sys2.append(sp_txt), seen_usr2.append(u_txt), '{"ok":true}')[2]):
+                svc.call_fusion_llm('FUSION_BASE', '{"items":[]}', kind='item_fusion', op_label='融合')
+            self.assertEqual(seen_sys2[0], 'FUSION_BASE')
+            self.assertTrue(seen_usr2[0].startswith('{"items":[]}\n\n【玩家自定义副模型规则（消息末尾补充'))
+            self.assertTrue(seen_usr2[0].endswith('测试副模型自定义规则正文XYZ'))
             self.assertIn('FUSION_BASE', seen_sys[0])
         finally:
             import shutil

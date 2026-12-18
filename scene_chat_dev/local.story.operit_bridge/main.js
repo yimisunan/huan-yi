@@ -8,7 +8,7 @@ let busy = null;
 let lastError = '';
 let monitorTimer = null, monitorBusy = false, starting = null;
 let controlSupported = null, sessionReady = false;
-const PLUGIN_VERSION = '2.3.5';
+const PLUGIN_VERSION = '2.3.6';
 const SETTINGS_ROUTE = 'toolpkg:local.story.operit_bridge:ui:settings';
 const THEATER_ROUTE = 'toolpkg:local.story.operit_bridge:ui:theater';
 const BRIDGE_PARTICIPANT_ID = 'model:chat';
@@ -1536,7 +1536,7 @@ async function executeSessionV2(config, task, model, session) {
                     if (unmarkedIdx >= 0) fgDecisionTail = fgLines.slice(unmarkedIdx).join('\n').trim();
                 }
                 const fgDecisionMissing = !fgDecisionTail;
-                const settleUser = JSON.stringify({
+                const settleUserBase = JSON.stringify({
                     context: material.settlement_spec.user_context,
                     foreground_messages: finalPreviewMsgs,
                     ...(fgDecisionTail ? { foreground_decision_tail: fgDecisionTail } : {}),
@@ -1544,6 +1544,9 @@ async function executeSessionV2(config, task, model, session) {
                     ...(!finalPreviewMsgs.length ? { foreground_script: fg.text } : {}),
                     ...(lastSettleError ? { previous_settlement_error: lastSettleError, retry_attempt: attempt } : {})
                 });
+                const settleUserTail = typeof material.settlement_spec.user_tail === 'string'
+                    ? material.settlement_spec.user_tail.trim() : '';
+                const settleUser = settleUserTail ? `${settleUserBase}\n\n${settleUserTail}` : settleUserBase;
                 let settlementObj;
                 let settleTimer = null;
                 try {

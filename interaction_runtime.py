@@ -418,7 +418,7 @@ def save_story_prefs(root, updates):
         if pos_key in updates:
             val = updates[pos_key]
             if val not in sc.CUSTOM_RULES_POSITIONS:
-                raise rr.RoundError(f'{label}注入位置须为 append 或 prepend')
+                raise rr.RoundError(f'{label}注入位置须为 append、prepend 或 user_tail')
             cur[pos_key] = val
         if txt_key in updates:
             val = updates[txt_key]
@@ -3125,6 +3125,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         anchor_history_mode=anchor_history_mode,
         persona_correction=persona_correction,
         voice_director_active=voice_director_active,
+        custom_rules=story_prefs,
     )
     total_bytes = len(zone0_global.encode('utf-8')) + len(zone1_scene.encode('utf-8')) + len(user_delta.encode('utf-8'))
     if total_bytes > 2 * 1024 * 1024:

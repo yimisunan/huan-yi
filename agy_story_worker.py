@@ -2845,6 +2845,9 @@ class AgyStoryWorker:
                         settle_user_obj['previous_settlement_errors'] = list(retry_err_history)
                     settle_user_obj['retry_attempt'] = attempt
                 settle_user_str = json.dumps(settle_user_obj, ensure_ascii=False)
+                settle_user_tail = str(settle_spec.get('user_tail') or '').strip()
+                if settle_user_tail:
+                    settle_user_str = f'{settle_user_str}\n\n{settle_user_tail}'
 
                 raw_settle = ''
                 api_meta: dict = {}
