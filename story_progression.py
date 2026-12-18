@@ -3463,16 +3463,16 @@ def reconcile_offstage_presence(engine, memory_path, new_clock, weekday, player_
         if not info or info.get('location') == player_location:
             return  # Never move an NPC currently in the same scene as the player.
         arriving = (target_loc == player_location)
-        if arriving and not (player_moved or overnight or day_crossed):
-            if arrival_blocked:
-                return  # Intimate or locked-private scene: defer scheduled arrival until next turn.
+        waiting_arrival = arriving and not (player_moved or overnight or day_crossed)
+        if waiting_arrival and arrival_blocked:
+            return  # Intimate or locked-private scene: defer scheduled arrival until next turn.
         if info.get('location') != target_loc:
             updates[name] = {'location': target_loc, 'reason': target_reason}
             moves.append({
                 'name': name, 'from': info.get('location'), 'to': target_loc,
-                'reason': target_reason, 'kind': 'arrival' if arriving else 'move',
+                'reason': target_reason, 'kind': 'arrival' if waiting_arrival else 'move',
             })
-            if arriving and isinstance(arrival_cfg, dict):
+            if waiting_arrival and isinstance(arrival_cfg, dict):
                 landed.append({
                     'who': name, 'from': info.get('location'), 'dest': target_loc,
                     'reason': target_reason, 'source': 'schedule',

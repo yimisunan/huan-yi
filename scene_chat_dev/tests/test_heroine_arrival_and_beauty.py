@@ -279,7 +279,7 @@ class HeroineArrivalTests(unittest.TestCase):
         self.assertEqual(arrivals['landed'], [])
 
     # ---------- compiler-side prompts ----------
-    def _delta(self, *, cast, location, weekday='周三', clock_time='09:10', arrivals=None, action_index=0, history=()):
+    def _delta(self, *, cast, location, weekday='周三', clock_time='09:10', arrivals=None, action_index=0, history=(), text='站在原地等一会儿'):
         mem = save_store.render_memory_txt(save_store.default_state(), save_store.default_layers())
         st = {
             'location': location, 'cast': list(cast), 'presence': {}, 'panels': [], 'items': [],
@@ -289,7 +289,7 @@ class HeroineArrivalTests(unittest.TestCase):
             st['arrivals'] = arrivals
         proj = {'text': '【L1】x', 'current': None, 'index': [], 'transfers': {}, 'limits': {'round_chars': 600}}
         raw = sc.build_user_delta(
-            REPO, st, proj, history=list(history), new_history_only=[], text='站在原地等一会儿',
+            REPO, st, proj, history=list(history), new_history_only=[], text=text,
             selected={'segment_id': 's1', 'option_id': 'A'}, resolved_op=None, intent_evidence=None,
             preview_cost={'before': 100, 'reserved': 5},
             runtime={'clock': _clock(clock_time), 'memory_round': 1, 'phase': 'ready', 'action_index': action_index},
@@ -367,6 +367,33 @@ class HeroineArrivalTests(unittest.TestCase):
         d = self._delta(cast=['沈知韫'], location='公司', clock_time='10:00')
         self.assertNotIn('arrival_now', d)
         self.assertNotIn('campus_reputation_hint', d)
+
+    def test_15b_player_move_or_overnight_schedule_shift_is_not_an_arrival(self):
+        for kw in ({'player_moved': True}, {'overnight': True}, {'day_crossed': True}):
+            arrivals = {'pending': [], 'landed': []}
+            args = {'overnight': False, 'day_crossed': False, 'player_moved': False}
+            args.update(kw)
+            moves, after = self._reconcile(
+                _clock('16:05'), '周一', '徐家主宅', self._base_presence(),
+                arrivals=arrivals, action_index=3, **args,
+            )
+            self.assertEqual(after['沈知韫']['location'], '徐家主宅', kw)
+            self.assertEqual(arrivals['landed'], [], kw)
+            self.assertNotIn('arrival', [m.get('kind') for m in moves], kw)
+
+    def test_15c_offstage_arrival_channel_only_in_waiting_context(self):
+        d = self._delta(cast=[], location='徐家主宅', weekday='周三', clock_time='17:10', text='家宴快开席了，我在厅里等她们到齐')
+        self.assertIn('offstage_arrival_channel', d)
+        self.assertIn('分钟', d['offstage_arrival_channel'])
+        self.assertIn('arrival_now', d['offstage_arrival_channel'])
+        d_plain = self._delta(cast=[], location='徐家主宅', weekday='周三', clock_time='17:10', text='翻看桌上的账本')
+        self.assertNotIn('offstage_arrival_channel', d_plain)
+        d_full = self._delta(cast=['沈知韫', '徐念薇', '苏婉青'], location='徐家主宅', text='家宴开席了')
+        self.assertNotIn('offstage_arrival_channel', d_full)
+
+    def test_15d_campus_reputation_hint_on_first_turn_at_university(self):
+        d = self._delta(cast=['徐念薇'], location='大学', weekday='周三', clock_time='10:00', text='去画室找二姐')
+        self.assertIn('校花', d.get('campus_reputation_hint', ''))
 
     # ---------- 徐念薇 face drought ----------
     def _hist(self, texts):

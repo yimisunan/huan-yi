@@ -3468,8 +3468,8 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             'entries': _arr_now,
             'rule': '开头用1~2拍自然入场（门响/脚步/车灯/一声招呼，贴合其性格与当下事由），再接玩家行动；其不知晓玩家此前与他人的私下对话（沿用房间级known_by）；不替玩家做决定。',
         }
-        if location == '大学' and any(e['who'] == '徐念薇' for e in _arr_now):
-            delta['campus_reputation_hint'] = '此处是美院：认得徐念薇的人会不自觉侧目、压低声音——她是公认的校花。只用旁人反应或环境细节带过，不写成旁白夸赞。'
+    if location == '大学' and '徐念薇' in _cast_set_arr and (scene_turns <= 1 or any(e['who'] == '徐念薇' for e in _arr_now)):
+        delta['campus_reputation_hint'] = '此处是美院：认得徐念薇的人会不自觉侧目、压低声音——她是公认的校花。只用旁人反应或环境细节带过，不写成旁白夸赞。'
     _outlook = []
     if clock and isinstance(clock, dict):
         try:
@@ -3500,6 +3500,27 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             'entries': _outlook,
             'rule': '可在[N]借传话/车声/管家通报带一笔“她快到了”；到场前不得开口或有当场动作，入场只认程序的arrival_now。',
         }
+    # Waiting/appointment context with heroines still offstage: grant the legal announce channel (zero cost otherwise).
+    _off_heroines = [
+        h for h in ('沈知韫', '徐念薇', '苏婉青')
+        if h not in _cast_set_arr and not any(o['who'] == h for o in _outlook)
+    ]
+    if _off_heroines:
+        _wait_parts = [str(text or '')]
+        if isinstance(selected, dict):
+            _wait_parts.append(str(selected.get('text') or ''))
+        try:
+            _last_turn = next((t for t in reversed(list(new_history_only or history or ())) if isinstance(t, dict)), None)
+            for _m in ((_last_turn or {}).get('messages') or ()):
+                if isinstance(_m, dict) and _m.get('kind') in ('narration', 'dialogue'):
+                    _wait_parts.append(str(_m.get('text') or ''))
+        except Exception:
+            pass
+        if re.search(r'家宴|开席|宴席|赴宴|等(?:她|他|着|一下|一会|人|开)|还没(?:到|来|回)|迟到|在路上|赶(?:来|过来|回来)|约好|叫.{0,2}来|到齐|人齐|回来吃', '\n'.join(_wait_parts)):
+            delta['offstage_arrival_channel'] = (
+                f'场外女主（{"、".join(_off_heroines)}）若按剧情本该赴约/回家却未到，可在[N]借传话/来电/车声交代“她正赶来，约N分钟后到”'
+                '（须写明具体分钟数供程序登记）；到场前不得开口或有当场动作，真正入场只认程序的arrival_now；不必用外部意外填充等待。'
+            )
     dests_hash = _short_hash(avail_dests)
     if can_diff_blocks and prev_state_hashes.get('dests') == dests_hash:
         unchanged_blocks.append('available_destinations')
@@ -3768,7 +3789,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                     '冷白修长玉手、清瘦精致腕骨与指尖微动/颜料痕迹',
                     '高脚凳/裙摆下冷白修长美腿与收腰勾出的纤韧腰臀轮廓',
                     '散落碎发的冷白后颈、清瘦锁骨与清冽皂香/松节油气味',
-                    '清冷眉眼一瞬失神、极易透红的耳尖与嘴硬紧绷时的呼吸轻乱',
+                    '冷白瓜子脸上垂睫又抬眼的一瞬、眼尾微红与抿紧的唇线，清冷五官裂开一道缝（嘴硬紧绷时耳尖透红）',
                 ),
             }
             _gaze_seed = len(history or new_history_only or ()) + int(delta.get('scene_turns_in_place') or 0)
@@ -4879,7 +4900,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             f'channels_enum={channels_enum_json}；mind_updates禁泄未解锁绝密或K01。\n'
             '13. 抉择兜底：foreground_decision_missing为false省略fallback_decision；true补{"prompt":"<=300字","options":[{"id":"A","text":"<=500字"},{"id":"B","text":"<=500字"},{"id":"C","text":"<=500字"}]}。\n'
             '14. resolution.scene_state（无变化省略/""）：仅隐私/子区/衣着/痕迹/女主暗流/部位开发/释放/贴身衣物/【商城定制】/赠礼拒收/画室旧画揭破或进出亲密态时填：'
-            '{"intimate_active":bool,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["房内同席"],"attire_updates":{"女主":{"outfit":"名或default","state":"neat(整理/换衣)|disheveled(滑肩/散乱)|half_undressed(明确褪衣)|wet|torn"}},"trace_adds":{"女主":[{"kind":"吻痕|指印|潮红|发丝凌乱","desc":"<=60字","turns":4,"visible":true}]},"trace_clears":{"女主":["凌乱项"]},"inter_heroine_deltas":{"A->B":1或-1},"body_acts":{"女主":["oral|hand|chest|foot|core"]},"host_release":true,"gift_rejected":false,"npc_moves":{"场外角色":{"location":"徐家主宅|公司|大学|工作室|市中心顶层公寓","reason":"<=40字"}},"keepsake_adds":[{"owner":"女主","name":"名","kind":"panties|stockings|bra|nightwear|accessory","method":"stolen|taken_intimate|gifted","condition":"fresh_warm|stained_damp|faded","desc":"<=60字"}],"keepsake_updates":[{"id":"KS-号","owner_aware":true,"condition":"stained_damp"}],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}'
+            '{"intimate_active":bool,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["房内同席"],"attire_updates":{"女主":{"outfit":"名或default","state":"neat(整理/换衣)|disheveled(滑肩/散乱)|half_undressed(明确褪衣)|wet|torn"}},"trace_adds":{"女主":[{"kind":"吻痕|指印|潮红|发丝凌乱","desc":"<=60字","turns":4,"visible":true}]},"trace_clears":{"女主":["凌乱项"]},"inter_heroine_deltas":{"A->B":1或-1},"body_acts":{"女主":["oral|hand|chest|foot|core"]},"host_release":true,"gift_rejected":false,"npc_moves":{"场外角色":{"location":"徐家主宅|公司|大学|工作室|市中心顶层公寓","reason":"<=40字"}},"npc_arrivals":{"场外角色":{"eta_min":5-120,"reason":"<=40字"}},"keepsake_adds":[{"owner":"女主","name":"名","kind":"panties|stockings|bra|nightwear|accessory","method":"stolen|taken_intimate|gifted","condition":"fresh_warm|stained_damp|faded","desc":"<=60字"}],"keepsake_updates":[{"id":"KS-号","owner_aware":true,"condition":"stained_damp"}],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}'
             '（均可选；npc_moves仅正文借来电/消息交代场外角色改地；npc_arrivals仅正文已交代其正赶来本幕所在地时填eta_min；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true按context.shop_custom_rule填；念薇在场揭破旧画/画展填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n'
             '15. 全员基准：志北20生子(K01亡夫遗嘱唯一合法继承人,仅母子知)/知韫40生母(主宅)/承邺25养兄/婉青24大嫂(公寓)/念薇23二姐(工作室,长3岁禁称妹妹)。\n\n'
             '【合法事件标签白名单】\n'
