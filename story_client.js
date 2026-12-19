@@ -8802,35 +8802,14 @@
     const w = snapshot?.world;
     const panels = w ? parsePanels(w.panels || []) : {};
     const stats = panels[who]?.stats || {};
-    const desire = stats['欲望']?.num ?? 0;
-    const orgasm = stats['高潮']?.num ?? 0;
+    // The line supplies its own performance cues. Scene counters do not describe the speaker's breathing.
     const stam = stats['体力']?.num ?? 100;
-    const intimateActive = Boolean(w?.intimate?.scene_active);
-    const intimateBeat = Number(w?.intimate?.session_beats || 0);
-    const rawActors = w?.intimate?.present_actors;
-    const actorAllowed = !Array.isArray(rawActors) || !rawActors.length || rawActors.includes(who);
-    const isIntimate = actorAllowed && (intimateActive || intimateBeat >= 1);
     const effVs = resolveEffectiveVoiceScript(m, voiceConfigCache).script;
     const txt = String(effVs || m.text || '');
     const hasPeakTag = VOICE_PEAK_TAG_RE.test(txt);
     const hasTensionTag = hasPeakTag || VOICE_TENSION_TAG_RE.test(txt);
-    if (stam <= 15) {
-      return isIntimate
-        ? { speed_scale: 0.94, expressive_boost: 0.08, intimate_level: -1 }
-        : { speed_scale: 0.95, expressive_boost: 0.08 };
-    }
-    if (isIntimate) {
-      if (orgasm >= 70 || desire >= 85 || hasPeakTag) {
-        return { speed_scale: 0.96, expressive_boost: 0.10, intimate_level: 3 };
-      }
-      if (orgasm >= 35 || desire >= 45 || intimateBeat >= 2) {
-        return { speed_scale: 0.97, expressive_boost: 0.08, intimate_level: 2 };
-      }
-      return { expressive_boost: 0.05, intimate_level: 1 };
-    }
-    if (orgasm >= 70 || desire >= 85 || hasPeakTag) {
-      return { expressive_boost: 0.08 };
-    }
+    if (stam <= 15) return { speed_scale: 0.95, expressive_boost: 0.08 };
+    if (hasPeakTag) return { expressive_boost: 0.08 };
     if (hasTensionTag) {
       return { expressive_boost: 0.04 };
     }

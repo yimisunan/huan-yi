@@ -4337,6 +4337,20 @@ def normalize_dual_stage(story, context, result, *, raw_input=''):
     return merged, extra
 
 
+def _accepted_checks(checks, raw_input, selection):
+    """Bind accepted intent to player evidence, without turning model commentary into player motives."""
+    out = dict(checks)
+    option = (selection or {}).get('option_id') if isinstance(selection, dict) else None
+    label = f'选项{option}，' if option in ('A', 'B', 'C', 'CUSTOM', 'BEGIN', 'REST') else ''
+    text = ' '.join(str(raw_input or '').splitlines()).strip()
+    prefix = label + '玩家原文 '
+    if len(text) > 2000 - len(prefix):
+        text = text[:1950] + '…（全文见本幕 input）'
+    out['intent'] = prefix + text if text else (label + '无文字输入，操作单列')
+    rr._audit_line(out['intent'], 'checks.intent', reason=True)
+    return out
+
+
 def assemble(story, key, job, result, context, audit):
     result, extra_audit = normalize_dual_stage(
         story, context, result, raw_input=str((job or {}).get('action') or ''),
@@ -4379,7 +4393,11 @@ def assemble(story, key, job, result, context, audit):
         player_input=str(job.get('action') or ''),
         held_intel=held_intel_ids,
     )
-    accepted_audit = {**audit, **extra_audit, 'checks': result['checks']}
+    accepted_audit = {**audit, **extra_audit,
+                      'checks': _accepted_checks(result['checks'], job.get('action'), job.get('selection'))}
+    # Model interpretation is diagnostic only. Never feed it into memory or player intent.
+    if result['checks']['intent'] != accepted_audit['checks']['intent']:
+        accepted_audit['model_intent_note'] = result['checks']['intent']
     if context.get('delivered_echo_ids'):
         accepted_audit['delivered_echo_ids'] = list(context['delivered_echo_ids'])
     if isinstance(context.get('director_roll'), dict):

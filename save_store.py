@@ -2578,6 +2578,7 @@ def retrieve_memory_view(mem_store, *, query='', cast=(), present_actors=None,
         'selected_fingerprints': selected_fps,
         'used_chars': used,
         'pending_facts': list(pb.get('facts') or []),
+        'pending_known_by': list(pb.get('known_by') or []),
         'active_anchors_index': anchors_for_stage2,
         'chronicle_archive_batch': chronicle_archive_batch(ms),
         'stats': {

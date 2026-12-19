@@ -2386,7 +2386,7 @@ def format_surprise_directive(director_roll, catalog=None):
             'anchor': director_roll.get('anchor', ''),
             'spark_pair': director_roll.get('spark_pair', ''),
             'rule': (
-                '本幕围绕在场女主的暗流破绽与暧昧微距火花：将锚点与双词意象自然融合成真实近距细节或失守瞬间，在需要主角表态/接茬的半拍停住；严禁使用banned_channels所列近期媒介套路，禁提系统/随机/概率/导演词，禁替主角做决定，禁让场外人物瞬移发言，严守K01知情边界。'
+                '锚点只涉及当事人。双词意象是可选素材，按距离、衣着和双方意愿取舍，旁人只知亲历部分；严禁使用banned_channels所列近期媒介套路，禁提系统/随机/概率/导演词，禁替主角做决定，禁让场外人物瞬移发言，严守K01知情边界。'
                 if is_heroine_spark else
                 '将锚点与双词意象火花自然融合成真实生活细节或局部变故（软动作留出试探博弈余地，硬动作令既有压力落地）；严禁使用banned_channels所列近期媒介套路，禁提系统/随机/概率/导演词，禁替主角做决定，禁让场外人物瞬移发言，严守K01知情边界。'
             ),
@@ -2394,7 +2394,7 @@ def format_surprise_directive(director_roll, catalog=None):
         if is_heroine_spark:
             sd['sub_mode'] = 'heroine_spark'
             sd['choice_hook_guide'] = (
-                '段末---DECISION---直接顺着眼前女主的暧昧破绽或诱惑契机来写：A 稳住场面自然带过；B 借递物照料顺手解围把距离拉近半步；C 顺势压近、挑明调侃或主动试探推进。'
+                '按当前档位提供选择，允许办完原事、维持距离或离开。'
             )
         if banned:
             sd['banned_channels'] = banned
@@ -2429,30 +2429,15 @@ def format_surprise_directive(director_roll, catalog=None):
         'tier': director_roll.get('tier', 'tier1'),
         'objective_event': director_roll.get('objective_event', ''),
         'rule': (
-            '本幕真实突发的贴身/香艳意外：直白细腻地写活眼前的肉感视觉、体香体温、衣料滑落与女主当下真实的慌乱、强撑或生理失守，在最需要你伸手、开口或决定进退的半拍定格，把爽快的抉择交给段末---DECISION---；不提系统/导演词，不替主角做决定，严守K01知情边界。'
-            if is_erotic else (
-                '本幕真实发生的近距诱惑契机：自然写活眼前美人勾人的身段线条（黑丝美腿玉足/36D饱满曲线/冷白玉手细腰）、呼吸与体香，以及你压不住的生理悸动，在视线撞上或身距贴近的半拍把主动权交给段末---DECISION---；不提系统/导演词，不替主角做决定，严守K01知情边界。'
-                if is_sensual else (
-                    '本幕真实发生的客观微兆：只露出客观物件/声响微兆，当事人若被察觉必须按人设本能用无害日常敷衍遮掩，严禁借此主动坦白或交底；禁提系统/随机/概率/导演词，禁替主角做决定，严守K01知情边界。'
-                    if is_subtext_leak else
-                    '本幕真实发生的客观外部变数：自然织入剧情并触发人物反应；禁提系统/随机/概率/导演词，禁替主角做决定，严守K01知情边界。'
-                )
-            )
-        ),
+            '只落实与位置、当前衣物和既有事实相容的意外或感官细节。视线、接触、感受和意愿各有依据，旁人只知可感知部分。'
+            if is_erotic or is_sensual else
+            '只呈现可见的物件或动静，未解锁的隐情不借此公开。' if is_subtext_leak else
+            '自然织入客观外部变数，人物自行判断如何回应。'
+        ) + '不提机制，不代主角做决定，严守K01知情边界。',
     }
     if is_erotic or is_sensual:
         sd['category'] = cat
-        sd['choice_hook_guide'] = (
-            '段末---DECISION---的PROMPT与B/C选项直接接住这场突发意外（不切回无关客套）：'
-            'A（2体力）顺手圆场或替她留住体面；'
-            'B（5体力）借意外名正言顺近身帮手（递纸巾帮拭、扶稳肩臂、帮理衣角或代解缠绕——守日常礼仪分寸，却实打实把距离拉近、让气氛升温）；'
-            'C（8体力）趁她失衡或窘迫借势压近、贴耳调侃或大胆试探越界。'
-            if is_erotic else
-            '段末---DECISION---的PROMPT与B/C选项直接接住此刻眼前勾人的近距契机（不绕回平淡寒暄）：'
-            'A（2体力）不动声色移开视线，顺势把话往下推进；'
-            'B（5体力）借递物、斟茶或照料凑近半步，带点打趣或关切试探她的反应；'
-            'C（8体力）顺着诱惑信号直接压近距离，直球撩拨或大胆试探。'
-        )
+        sd['choice_hook_guide'] = '可继续原事、提供帮助或结束。照顾不默认接触，主动提议不预售接受。'
     if director_roll.get('linked_seed'):
         sd['linked_foreshadowing'] = director_roll['linked_seed']
     if banned:
@@ -2594,7 +2579,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     banned_labels = [channels_map[c] for c in recent_channels if c in channels_map]
     tier_weights = cfg.get('tier_weights') or {'tier1': 50, 'tier2': 38, 'tier3': 12}
 
-    heroines_here = [c for c in cast if c in char_stats]
+    heroines_here = [c for c in char_stats if c in eff_present]
     has_heroine_here = bool(heroines_here) and location in ('徐家主宅', '市中心顶层公寓', '工作室', '公司')
     pity_turns = pacing['heroine_pity_turns']
     pity_ready = bool(has_heroine_here and not intimate_active and heroine_cd <= 0 and sensual_drought >= pity_turns)
@@ -2624,6 +2609,8 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             is_door_catch = bool(beat.get('requires_door_catch'))
         else:
             is_door_catch = bid.startswith(('BEAT-T2-EROTIC-', 'BEAT-T3-EROTIC-', 'BEAT-T4-EROTIC-'))
+        if is_heroine_beat and not is_door_catch and any(c not in eff_present for c in req_cast):
+            continue
         if is_door_catch and scene_turns >= 2:
             if req_cast and all(c in eff_present for c in req_cast):
                 continue
@@ -2696,7 +2683,9 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             w *= 2.80
 
         if is_heroine_beat:
-            beat_stage = _heroine_stage(char_stats, gate_target_names or heroines_here)
+            # A bystander cannot raise the tier of a shared incident.
+            beat_stage = min((_heroine_stage(char_stats, [n]) for n in gate_target_names),
+                             key=('early', 'mid', 'deep').index, default='early')
             stage_mult = _STAGE_TIER_MULT.get(beat_stage, _STAGE_TIER_MULT['early']).get(btier, 1.0)
             w *= stage_mult
             beat_motif = str(beat.get('motif') or '').strip()
@@ -2733,7 +2722,6 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 for b, w, is_er in active_heroine_pool
             ]
             sensual_spark_cfg = catalog.get('sensual_spark_matrix') if isinstance(catalog.get('sensual_spark_matrix'), dict) else {}
-            scene_stage = _heroine_stage(char_stats, heroines_here)
             spark_ratio = max(0.0, min(0.6, float(cfg.get('heroine_spark_ratio', 0.22))))
             if sensual_spark_cfg and heroines_here and spark_ratio > 0 and weighted_h:
                 saturated = sum(1 for b, _, _ in active_heroine_pool if str(b.get('motif') or '').strip() in recent_motif_set)
@@ -2744,6 +2732,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             chosen = _weighted_choice(weighted_h, gen)
             if chosen == '__HEROINE_SPARK__':
                 target_h = heroines_here[int(gen.random() * len(heroines_here))]
+                scene_stage = _heroine_stage(char_stats, [target_h])
                 if scene_stage == 'early' and sensual_spark_cfg.get('early_actions') and sensual_spark_cfg.get('early_textures'):
                     s_acts = list(sensual_spark_cfg['early_actions'])
                     s_texs = [tx for tx in sensual_spark_cfg['early_textures'] if isinstance(tx, dict)]
@@ -2765,7 +2754,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 chosen_tex = _weighted_choice([(tx, 1.0) for tx in (allowed_texs or [{'label': '指尖停顿与呼吸变化', 'channel': 'sensory_slip'}])], gen)
                 tex_label = str(chosen_tex.get('label') or '')
                 chan_hint = str(chosen_tex.get('channel') or 'sensory_slip')
-                anchor_text = f'围绕{location}中与{target_h}此刻近距相处中的微妙暗流与失守破绽'
+                anchor_text = f'留意{location}中{target_h}正在做的事、身体感受与双方距离'
                 spark_pair = f'{chosen_act} × {tex_label}'
                 return {
                     'triggered': True,
@@ -2961,14 +2950,14 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     if chosen_track == 'thread_spark':
         threads = dstate['active_threads']
         chosen_thread = None
-        heroines_here = [c for c in cast if c in char_stats]
         is_heroine_spark = bool(use_sensual_spark and heroines_here)
         if is_heroine_spark and (not threads or gen.random() < 0.6):
             thread_id = ''
             target_h = heroines_here[int(gen.random() * len(heroines_here))]
-            anchor_text = f'围绕{location}中与{target_h}此刻近距相处中的微妙暗流与失守破绽'
-            s_acts = list(sensual_spark_cfg.get('actions') or actions)
-            s_texs = [tx for tx in (sensual_spark_cfg.get('textures') or textures) if isinstance(tx, dict)]
+            anchor_text = f'留意{location}中{target_h}正在做的事、身体感受与双方距离'
+            prefix = 'early_' if _heroine_stage(char_stats, [target_h]) == 'early' else ''
+            s_acts = list(sensual_spark_cfg.get(prefix + 'actions') or actions)
+            s_texs = [tx for tx in (sensual_spark_cfg.get(prefix + 'textures') or textures) if isinstance(tx, dict)]
             actions = s_acts
             textures = s_texs
         elif threads:
@@ -3062,7 +3051,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             'label': cid, 'soft_omen': '', 'hard_landing': '', 'channel_hint': 'offstage_ripple',
         }
         owner = str(meta.get('owner') or '')
-        owner_in_scene = owner in cast
+        owner_in_scene = owner in eff_present
         clock_event = str(phase.get('hard_landing' if stage_kind == 'hard' else 'soft_omen') or '')
         chan_hint = str(phase.get('channel_hint') or 'offstage_ripple')
         progress_label = f"{min(cst['p'], max_seg)}/{max_seg}"

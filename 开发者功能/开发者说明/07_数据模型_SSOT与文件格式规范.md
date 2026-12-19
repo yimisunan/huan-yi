@@ -205,6 +205,8 @@ flowchart LR
   - `version: 3`、`prologue_active`、`next_anchor_seq` / `next_episode_seq` / `next_chronicle_seq`；
   - `anchors`（上限 60）与 `resolved_anchors`（上限 40）：单条含 `id`/`kind`/`importance`/`day`/`topic_key`/`keywords`（零依赖自动提取 2～6 核心检索词元）/`entities`/`known_by`/`status`（`active` / `resolved` / `superseded`）/`superseded_by`/`text`；支持 `anchor_ops` 的 `add`/`supersede`（带 `replaces` 或同 `topic_key` 自动归档旧锚点）/`update`/`share`（揭秘批量同步 `known_by`）/`resolve`；非 `secret` 在场锚点自动补齐未受遮目（`blinded_actors`）的同室女主 `known_by`（仍受 K01 遗嘱锁守卫），并内置单日同人 `milestone <= 3` 自动归并防刷屏安全阀；
   - `episodes`（热窗 24，硬上限 32）+ `pending_buffer`（满 4 条/360 字或地点/知情者/跨日/过夜自动封箱）；
+  - `retrieve_memory_view()` 从 `pending_buffer.known_by` 投影 `pending_known_by`，与 `pending_facts` 一起交给单阶段及双阶段后台的 `memory_store_context`。该字段属于读取视图，无需在存档根部增设同名字段。第三人加入时检查 `shared_scene_memory`、`actor_private_memory` 与 `host_private_memory` 的归属。私人牵挂保留在 `npc_mind`，不得仅因同桌就当成共同记忆。
+  - 例子中，玩家答应取稿时保留未履行的 `promise`。交还画稿后用 `resolve` 关闭。提前改到明天则用 `supersede` 替换。次日改口后的偏好以新锚点为准，旧经历仍可保留在历史中。
   - `chronicle`（上限 16 章）：达到 24 幕时由 Stage 2 搭车将最旧 8 幕折算为 `{id, day_range, episode_range, entities, public, views}` 分视角编年史。
 - **`存档/近期演播.json`**：滚动保存最新 **16 幕**（`MAX_RECENT_SEGMENTS`）已接受演播原文与 `playback` 播放游标；刻意置于 `round_runtime.FILES` 之外，避免单纯推进播放进度改变世界版本指纹。
 - **轻量化可回档存档槽（`.round-runtime/save-slots/<slot_id>/`）**：由 `存档清理器.py` 管理，单槽仅打包必要核心文件；`list_save_slots()` 自动核验 `schema_version < 3`（含缺失 `save_state.json` 的极旧备份 `schema_version=0`）并标注 `incompatible: true`，`restore_save_slot()` 与 `restore_latest_undo()` 硬拦截不兼容旧档还原。
