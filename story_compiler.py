@@ -120,19 +120,6 @@ _OPT_INLINE_MOVE_RE = re.compile(r'^\s*\[(?i:MOVE)[:：]\s*([^\]]+?)\s*\]\s*')
 _OPT_TRAILING_MOVE_RE = re.compile(r'\s*\[(?i:MOVE)[:：]\s*([^\]]+?)\s*\]\s*[。.]?\s*$')
 _OPT_ANY_MOVE_RE = re.compile(r'\s*\[(?i:MOVE)[:：]\s*([^\]]+?)\s*\]\s*')
 _DEFAULT_DECISION_PROMPT = '此刻，你准备怎么回应？'
-_INTIMATE_TURN_RE = re.compile(
-    r'强吻|亲吻|舌吻|拥吻|轻吻|热吻|亲她|亲他|亲一下|亲额头|亲脸|亲嘴|嘴唇|红唇|唇瓣|舌头|伸舌|法式|吻(?:上|住|下|向|过|了|进|着|落|她|在)|'
-    r'抚摸|爱抚|轻揉|揉捏|按摩|按揉|摩挲|轻抚|抚过|贴近|凑近|抱紧|抱住|抱起|抱她|抱一下|搂住|搂她|搂腰|掐腰|揽住|拉进怀里|依偎|贴住|靠在怀里|'
-    r'摸她|碰她|撩她|勾引|调情|挑逗|暧昧|桌下|压倒|推倒|扑倒|按倒|压住|按住|跨到|骑在|壁咚|坐到腿上|抱上床|抱进卧室|上床|反锁房门|反锁|关灯|'
-    r'脱衣|脱掉|褪下|掀起裙|裙摆|吊带|解开衣|解开扣|解扣|解开[^\n。！？]{0,4}(?:衣|扣|裙|领|胸|带|袜|裤)|纽扣|扣子|扯开|扯掉|撕破|扒开|扒衣|撩起|衣领|领口|肩带|'
-    r'睡裙|睡衣|内衣|文胸|胸罩|蕾丝|内裤|底裤|丝袜|黑丝|白丝|丝袜脚|偷藏|私藏|嗅闻|脚踝|玉足|美足|足背|足弓|脚心|足底|足尖|脚尖|脚趾|袜尖|'
-    r'手腕|指尖|掌心|锁骨|后颈|颈侧|腰线|腰侧|胸线|36D|大腿内侧|大腿|腿根|小腿|膝盖|腿间|腿软|'
-    r'胸部|胸口|胸前|体温|双乳|乳房|乳尖|乳头|奶头|乳晕|奶子|大奶|酥胸|丰臀|屁股|臀部|肉臀|翘臀|胴体|私处|下身|小穴|穴口|骚逼|嫩逼|花穴|阴蒂|阴唇|鸡巴|肉棒|龟头|阳具|阴茎|大屌|卵蛋|淫水|爱液|'
-    r'体香|沐浴露|耳垂|耳畔|耳边|喘息|呻吟|精油|催情|桃露|香薰|眼罩|滚轮|润滑|束缚|项圈|丝带|摄像头|针孔|偷拍|监听|'
-    r'足交|乳交|手交|素股|胸推|口交|颜射|射精|潮吹|舔|吮|咬|啃|捏|掐|揉|摸胸|揉胸|抓奶|捏奶|磨|蹭|蹭她|探进去|插进去|伸进去|含进去|吞下去|跨坐|压在身下|按在墙上|把玩|掰开|'
-    r'挺入|抽插|顶入|顶进|顶她|插进|插她|捅|操|肏|干她|睡她|上她|要她|想要她|做那事|帮我解决|用手帮我|用嘴帮我|用脚帮我|撸|撞击|调教|侍奉|跪下含|含住|指奸|后入|骑乘|内射|外射|吞精|自慰|自渎|换衣|洗澡|沐浴|走光|湿身|高潮|性爱|做爱|情欲|亲密接触|'
-    r'(?:感受|摸|揉|捏|抓|贴|搂|抱|压|蹭|吻|舔|抚|触)[^\n。！？]{0,6}(?:身体|身子|胸|乳|奶|腰|臀|腿|温度|曲线|触感|软)'
-)
 _PLAYER_BODY_SENSORY_RE = re.compile(
     r'感受[^\n。！？]{0,6}(?:身|胸|乳|奶|腰|臀|腿|温度|曲线|触感|软)|'
     r'(?:摸|揉|捏|抓|掐|托|捧|贴|搂|抱|压|吻|舔|吮|咬|蹭|操|肏|插|顶|捅|撸)[^\n。！？]{0,8}'
@@ -190,7 +177,7 @@ _SU_RESIDENCE_CONFLICT_RE = re.compile(
 )
 _LIVE_FORBIDDEN_HOST_IDS = frozenset({
     'HOST_07', 'HOST_12', 'HOST_13', 'HOST_14', 'HOST_15',
-    'DS_11', 'SHAME_15', 'SHAME_16', 'SHAME_17', 'SHAME_18',
+    'DS_11', 'SHAME_10', 'SHAME_15', 'SHAME_16', 'SHAME_17', 'SHAME_18',
 })
 _FG_MANUAL_PTR_RES = (
     re.compile(r'关系与知情唯一源为\s*txt文件/关系称谓库\.json。'),
@@ -551,42 +538,25 @@ def _needs_vigilance_rules(state, memory_text='', extra_text=''):
 
 def _needs_intimate_zone1(state, memory_text=''):
     # Only an ongoing scene warrants a persistent physical continuity reference.
-    return bool(((state or {}).get('intimate') or {}).get('scene_active'))
+    intl = (state or {}).get('intimate') or {}
+    return bool(intl.get('scene_active') and not (state or {}).get('contact_stopped'))
+
+
+def contact_stopped(text):
+    return bool(re.search(r'叫停|说停|停一下|停下来|停手|松开|别碰|不要继续|有人进来|(?:^|[，。！「“\s])停(?:$|[，。！」”\s])', str(text or '')))
 
 
 def _needs_intimate_turn(text='', selected=None, operation_context=None, state=None):
     """Transient per-turn check for loading narrative.intimate in Zone 2 delta without touching Zone 1."""
-    if bool(((state or {}).get('intimate') or {}).get('scene_active')):
-        return True
-    sel_text = selected.get('text', '') if isinstance(selected, dict) else ''
-    op_blobs = []
-
-    def _inspect_op_detail(det):
-        if not isinstance(det, dict):
-            return False
-        kind = det.get('kind')
-        if kind in ('inspect_deployed', 'keepsake_action'):
-            return True
-        if kind == 'batch_item_actions':
-            for sub in (det.get('items') or ()):
-                if _inspect_op_detail(sub):
-                    return True
-            return False
-        if kind in ('use_item', 'transfer_item'):
-            if det.get('is_intimate_gift'):
-                return True
-            it = det.get('item') or {}
-            if it.get('has_buff') or str(it.get('system_effect', '')).startswith('buff:'):
-                return True
-            op_blobs.append(
-                f"{it.get('name', '')} {it.get('desc', '')} {it.get('effect', '')} {it.get('system_effect', '')}"
-            )
+    current = str(text or '') + ' ' + str(selected.get('text','') if isinstance(selected,dict) else '')
+    if contact_stopped(current) or (state or {}).get('contact_stopped'):
         return False
-
-    if isinstance(operation_context, dict):
-        if _inspect_op_detail(operation_context.get('detail')):
-            return True
-    return bool(_INTIMATE_TURN_RE.search((text or '') + '\n' + (sel_text or '') + '\n' + '\n'.join(op_blobs)))
+    if _needs_intimate_zone1(state):
+        return True
+    detail = (operation_context or {}).get('detail') if isinstance(operation_context,dict) else None
+    if isinstance(detail,dict) and detail.get('is_intimate_gift'):
+        return True
+    return bool(re.search(r'亲吻|拥吻|轻吻|接吻|爱抚|亲密接触|吻她|舌吻|性爱|做爱|射精|自慰|调情|挑逗|抚摸|抱紧她',current))
 
 
 def _load_intimate_body(root):
@@ -612,12 +582,11 @@ def _needs_pregnancy_rules(state, memory_text='', extra_text=''):
     phys = (state or {}).get('physiology') if isinstance((state or {}).get('physiology'), dict) else {}
     for pinfo in phys.values():
         if isinstance(pinfo, dict) and (
-            pinfo.get('pregnancy_stage') in ('latent', 'confirmed')
-            or int(pinfo.get('latent_days_left') or 0) > 0
+            pinfo.get('pregnancy_stage') in ('observed', 'confirmed')
             or int(pinfo.get('creampie_count') or 0) > 0
         ):
             return True
-    if re.search(r'怀孕\s+True|内射\s+[1-9]\d*次|持续_体液锁定|着床潜伏', (memory_text or '') + '\n' + panel_text):
+    if re.search(r'内射\s+[1-9]\d*次|持续_体液锁定', (memory_text or '') + '\n' + panel_text):
         return True
     if re.search(r'内射|外射|精液|怀孕|受孕|危险期|体液锁定|早孕|孕吐|验孕|试纸', extra_text or ''):
         return True
@@ -741,7 +710,7 @@ def sanitize_history_for_context(history, *, keep_thought_turns=2):
                 changed = True
             if isinstance(m, dict) and m.get('kind') == 'thought':
                 changed = True
-                if not is_recent:
+                if not is_recent or m.get('speaker') in save_store.HEROINES:
                     continue
                 who = str(m.get('speaker') or '').strip()
                 raw_t = strip_dialogue_subtext(str(m.get('text') or '')).strip()
@@ -792,11 +761,9 @@ def compute_zone1_persona_flags(state, memory_text=''):
         dep = int(dep_m.group(0)) if dep_m else 0
         aff = int(aff_m.group(0)) if aff_m else 0
         desire = int(des_m.group(0)) if des_m else 0
-        pas_m = re.search(r'(\d+)', str(stats.get('被动', '0')))
-        pas_lv = int(pas_m.group(1)) if pas_m else 0
         wet = int(wet_map.get(name, 0) or 0)
         resentment = int(((mind_map.get(name) or {}).get('resentment') or 0))
-        coy_floor = max(20, ic.COY_AFF_FLOORS.get(name, 65) - (5 if pas_lv >= 3 else 0))
+        coy_floor = max(20, ic.COY_AFF_FLOORS.get(name, 65))
         coy_unlock = (
             resentment < 30
             and aff >= coy_floor
@@ -821,9 +788,6 @@ def compute_zone1_persona_flags(state, memory_text=''):
     raw_unlocked = list(mech.get('secrets_unlocked') or ())
     if not raw_unlocked and isinstance((state or {}).get('secrets_unlocked'), (list, tuple)):
         raw_unlocked = list(state.get('secrets_unlocked') or ())
-    intel_consumed = ((state or {}).get('intel') or {}).get('consumed') if isinstance((state or {}).get('intel'), dict) else ()
-    if 'INTEL-002' in (intel_consumed or ()) and 'INTEL-002' not in raw_unlocked:
-        raw_unlocked.append('INTEL-002')
     unlocked = sorted({str(x).strip() for x in raw_unlocked if str(x).strip()})
     return {'char_stage': char_stage, 'unlocked_secrets': unlocked}
 
@@ -1087,6 +1051,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
     mech = (state or {}).get('mechanics') if isinstance((state or {}).get('mechanics'), dict) else {}
     mind_map = (state or {}).get('npc_mind') if isinstance((state or {}).get('npc_mind'), dict) else {}
 
+    physical = _needs_intimate_turn(text,state=state)
     notes = []
     host = panel_map.get('系统宿主', {})
     if host:
@@ -1147,8 +1112,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             elif h_vig < 45:
                 phys_parts.append('亲密耐力偏低(体能消耗明显)')
             else:
-                phys_parts.append('亲密耐力充沛(护航中，日间体力锁底不中断)')
-        phys_clause = ('；' + '；'.join(phys_parts)) if phys_parts else ''
+                phys_parts.append('亲密耐力充沛，进行态可护底' if intl.get('scene_active') else '耐力尚可，当前为日常态')
+        phys_clause = ('；' + '；'.join(phys_parts)) if physical and phys_parts else ''
         extra = f'，积分{host.get("积分", "0")}，经验值{host.get("经验值", "0")}' if include_points else ''
         biz_base = _biz_sense_desc(biz, has_leverage_plus=has_lev_plus_sc)
         biz_note = f'{biz_base}·深局棋手' if biz >= 80 else biz_base
@@ -1248,7 +1213,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             notes.append('【本轮刚刚消退的状态（仅一次性过渡提示）】：' + '、'.join(exp_bits) + ' 已于上刻彻底散去，严禁继续按仍在生效状态书写，可自然承接余韵消退或声色/防线回归常态的转折。')
 
     def _int_stat(raw_val, default=0):
-        m = re.match(r'-?\d+', str(raw_val or ''))
+        m = re.match(r'-?\d+', str(raw_val if raw_val is not None else ''))
         return int(m.group(0)) if m else default
 
     su_unlocked = bool(mech.get('su_affection_85_unlocked'))
@@ -1258,6 +1223,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
     sess_orgasms = intl.get('session_orgasms') if isinstance(intl.get('session_orgasms'), dict) else {}
     cast = (state or {}).get('cast', [])
     location = (state or {}).get('location', '')
+    room_now = save_store.room_actors(intl, cast)
     priv_now = str(intl.get('privacy') or 'open_public')
     public_crowded = (priv_now == 'open_public') and (len(cast) >= 2 or '徐承邺' in cast)
     stealth_flags_sc = ic.collect_stealth_buff_flags(
@@ -1280,12 +1246,12 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         lv_m = re.search(r'Lv\.(\d+)', passive)
         lv_num = int(lv_m.group(1)) if lv_m else 0
 
-        core_parts = [f'当前体力{npc_st}，被动等级{lv_num}']
+        core_parts = ['体力不足' if npc_st < 35 else '体力尚可']
         mind_slot = mind_map.get(name) or {}
         aff_trend = int(mind_slot.get('aff_delta_last') or 0)
         resentment = int(mind_slot.get('resentment') or 0)
         shift_kind = str(mind_slot.get('last_shift_kind') or '').strip()
-        if shift_kind or aff_trend or resentment:
+        if not remote and (shift_kind or aff_trend or resentment):
             core_parts.append(f'近期关系变化{aff_trend:+d}，未消芥蒂{resentment}，记录类型{shift_kind or "未标注"}（仅供判断）')
 
         char_buffs = buff_map.get(name, [])
@@ -1304,7 +1270,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         ctrl_map_sc = intl.get('control') if isinstance(intl.get('control'), dict) else {}
         ctrl_val = int(ctrl_map_sc.get(name, save_store.DEFAULT_HEROINE_CONTROL.get(name, -30)))
         phys_pre_sc = ((state or {}).get('physiology') or {}).get(name) or {}
-        is_preg_sc = bool(stats.get('怀孕') == 'True' or phys_pre_sc.get('pregnancy_stage') == 'confirmed')
+        is_preg_sc = bool(phys_pre_sc.get('pregnancy_stage') == 'confirmed')
         cur_day_sc = int(((((state or {}).get('progression') or {}).get('runtime') or {}).get('clock') or {}).get('day') or 1)
         h_phase_sc = ''
         if not is_preg_sc:
@@ -1338,50 +1304,44 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if ac_sh_val >= 45:
                 core_parts.append('当前羞窘感强')
             if ag_turns_sc > 0:
-                core_parts.append('身体余韵仍在'+('，已有满足感' if ag_satiated_sc else ''))
+                core_parts.append('余温中可安静休息，照料须有明确接纳'+('，已有满足感' if ag_satiated_sc else ''))
             if tipsy_t_sc > 0:
                 core_parts.append('有酒意，注意判断与行动能力')
             if wd_turns_sc > 0:
-                core_parts.append('上次接触中断后仍有余感')
+                core_parts.append('刚被打断，这一拍可先询问，也可换话题，不预设回答')
             if pm_turns > 0 and priv_now != 'locked_private':
                 core_parts.append('顾及公开场合的分寸')
 
         flags = []
         if not remote and lv_num >= 1:
-            flags.append('洞察可用，仅依可见迹象判断，隐性留痕与私人想法不能当作目击证据')
+            flags.append('心声仅玩家可见，志北不能据此问话，选项和共同记忆只引用可见事实')
 
         if char_buffs:
             b_parts = []
             for b in char_buffs:
-                is_fl_b = (b.get('name') == '持续_体液锁定' or b.get('domain') == 'physiology')
+                is_fl_b = save_store.is_fluid_lock(b)
                 eff_txt = '绝顶余温暂缓中，暂不迫燥' if (is_fl_b and ag_satiated_sc) else (_strip_buff_math_jargon(b.get('effect', '')) or b.get('effect', ''))
                 b_parts.append(f"{b['name']}[{save_store.BUFF_DOMAIN_LABELS.get(b.get('domain', ''), '状态')}](剩{b['turns']}轮:{eff_txt})")
             flags.append('生效持久化状态：' + '、'.join(b_parts))
 
-        w_val = int((intl.get('wetness') or {}).get(name, 0) or 0)
+        relevant = physical and not remote and name in room_now
         bd_all = intl.get('body_dev') if isinstance(intl.get('body_dev'), dict) else {}
         h_bd = bd_all.get(name) if isinstance(bd_all.get(name), dict) else {}
         sig_z = save_store.HEROINE_SIGNATURE_ZONES.get(name)
 
-        # Compact read-only telemetry so the main model perceives every incremental climb (also prevents qual_hash diff freeze).
-        dev_telemetry = [
-            f"{save_store.BODY_ZONE_LABELS.get(z, z)}{int(h_bd.get(z, 0) or 0)}"
-            for z in save_store.BODY_ZONES
-            if int(h_bd.get(z, 0) or 0) > 0
-        ]
-        dev_t_part = f'｜部位开发[{"/".join(dev_telemetry)}]' if dev_telemetry else ''
-        telemetry_str = (
-            f'后台体感刻度(仅导演标尺、严禁写进正文)：'
-            f'好感{aff}｜欲望{desire}/100｜羞耻{shame}/100｜堕落{dep}/100｜高潮{orgasm}%｜湿润{w_val}%{dev_t_part}'
-        )
-
         somatic_lead = []
+        if relevant and intl.get('scene_active'):
+            if orgasm >= 80:
+                somatic_lead.append('当下刺激负荷高，留意本人反馈')
+            elif desire >= 60:
+                somatic_lead.append('当下已有身体反应，不能据此推断同意')
         cues_for_h = [
             save_store.HEROINE_BODY_CUE_INDEX[cid]['name']
             for cid in ((intl.get('body_cues') or {}).get(name) or ())
-            if cid in save_store.HEROINE_BODY_CUE_INDEX
+            if cid in save_store.HEROINE_BODY_CUE_INDEX and cid in intl.get('cue_sources',{}).get(name,{})
+            and ic._cue_allowed(intl,name,save_store.HEROINE_BODY_CUE_INDEX[cid])
         ]
-        if cues_for_h and not remote:
+        if relevant and cues_for_h and set(room_now)-{'徐志北'}=={name} and priv_now=='locked_private':
             somatic_lead.append('本人已有的身体记忆：' + '、'.join(cues_for_h))
 
         h_skills_sc = set(mech.get('host_skills') or [])
@@ -1390,19 +1350,20 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 h_skills_sc.add(str(sk_it['id']))
             elif isinstance(sk_it, str) and sk_it:
                 h_skills_sc.add(sk_it)
-        if (not remote) and ('social_insight' in h_skills_sc):
-            cast_now_sc = [c for c in ((state or {}).get('cast') or []) if isinstance(c, str) and c and c != '徐志北']
-            multi_room_cue = '；当前多人同席，玩家若出言周旋可自然支开旁人制造独处' if len(cast_now_sc) >= 2 else ''
-            if resentment >= 30:
-                flags.append(f'【局势斡旋研判】她心底积压着明显芥蒂与抵触，宜借温和话题顺势圆场安抚、暂避硬推{multi_room_cue}')
-            elif resentment >= 15:
-                flags.append(f'【局势斡旋研判】她尚留有轻微顾虑与心结，宜顺水推舟温言递梯化解{multi_room_cue}')
-            elif tension_prof.get('quadrant') == 'true_reject' and lv_num < 4:
-                flags.append(f'【局势斡旋研判】她此刻防线严密，硬推或贴身礼极易遭当场退回，但借体面借口圆场可全身而退{multi_room_cue}')
-            elif tension_prof.get('quadrant') == 'yielding' or lv_num >= 4:
-                flags.append(f'【局势斡旋研判】她对你的近距示好与贴身礼赠接受度颇高{multi_room_cue}')
-            elif multi_room_cue:
-                flags.append(f'【局势斡旋研判】场面可借话术掌控{multi_room_cue}')
+        if not remote and name in room_now:
+            options = ic.relation_options(name, tension_prof, affection=aff, shame=shame, depravity=dep,
+                passive=lv_num, energy=npc_st, privacy=priv_now, room=room_now, mind=mind_slot,
+                mechanics=mech, intimate=intl, location=location, clock=clock, weekday=(state or {}).get('weekday', ''),host_energy=_int_stat(host.get('体力'),100))
+            if relevant and options.get('can_suggest'):
+                for z,method in intl.get('agreed_methods',{}).get(name,{}).items():
+                    if h_bd.get(z,0)==100:
+                        flags.append(f"她曾说「{method}」，可主动提出自己的配合或改法，当下仍须双方确认")
+            route = '、'.join(opt['label'] for opt in options['options'] if opt['id'] not in ('time', 'rest'))
+            flags.append(options['hint'] + (f'。可商量的方向有{route}' if route else '') + '。不预判答复')
+            if relevant and options['ready']:
+                flags.append('私下安排需当事人亲口确认谁带节奏和举手就停。接回需另行答复，允许调整或拒绝。同步仅是提议，不预写结果。')
+            if any(o['id']=='clarify' for o in options['options']):
+                flags.append('解释误会时由本人说明具体事项和是否已澄清，失约、拒绝照常保留。')
         if (not remote) and ('stealth_cover' in h_skills_sc):
             stealth_priv = str(intl.get('privacy') or '')
             vig_targets_now = ((state or {}).get('vigilance') or {}).get('targets') or []
@@ -1411,22 +1372,24 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 flags.append('具备掩护能力，隔墙、动静和知情范围依现场证据处理')
 
         s_org = int(sess_orgasms.get(name, 0) or 0)
-        if s_org >= 1:
-            somatic_lead.append(f'本场已达高潮{s_org}次(余韵敏锐且耐受下降)')
+        if relevant and s_org:
+            somatic_lead.append('本场仍有余韵，耐受下降')
 
-        if npc_st <= 15:
-            flags.append('体力耗尽，停下并照料，不能继续加深接触')
-        elif npc_st < 40:
-            flags.append('神态略显疲倦，支撑克制更耗心力')
+        if npc_st == 0:
+            flags.append('体力耗尽，只能无负荷相处、休息或照料')
+        elif npc_st <= 15:
+            flags.append('只可低负荷互动，不能继续加深接触，允许换支点、坐下或暂停')
+        elif npc_st < 35:
+            flags.append('可减轻负担或改约，疲劳不表示愿意')
         elif npc_st < 60 and lv_num >= 3:
             flags.append('精力已有消耗')
 
         cap_val = int(dep_caps.get(name, 30) or 30)
-        if dep >= cap_val - 3 and cap_val < 100 and dep > 0:
-            flags.append('心理沉沦触及阶段瓶颈(须清醒主动顺从或重大心理破口方能更进一步)')
+        if relevant and dep >= cap_val - 3 and cap_val < 100 and dep > 0:
+            flags.append('临近阶段上限，只有本人清醒主动的实际行为才可能突破')
         c_streak_raw = (mech.get('c_streak') or {}).get(name) if isinstance(mech.get('c_streak'), dict) else None
         c_streak = int((c_streak_raw or {}).get('count', 0) or 0) if isinstance(c_streak_raw, dict) else int(c_streak_raw or 0)
-        if c_streak >= 1 and not remote:
+        if relevant and c_streak >= 1:
             flags.append(f'近轮连续高压接触({c_streak}轮，重复同套路易钝化，宜换节奏/换区/言语心理变奏)')
 
         att = attire_map.get(name) if isinstance(attire_map.get(name), dict) else {}
@@ -1486,49 +1449,30 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 for t in tr_list[:4] if isinstance(t, dict) and t.get('kind')
             )
             if tr_txt:
-                flags.append('身体留痕/余韵：' + tr_txt)
+                flags.append('身体留痕/余韵：' + tr_txt + '。隐性痕迹不外传，衣料水痕须有观察路径，不能推断成因。')
 
-        if sig_z and not remote:
+        if relevant and sig_z:
             somatic_lead.append('个人敏感差异（仅相关接触时参考）：'+save_store.BODY_ZONE_LABELS.get(sig_z,sig_z))
 
         if name == '苏婉青':
-            if not (su_unlocked or aff > 85) and aff >= 75:
+            if not su_unlocked and aff >= 75:
                 flags.append('心底仍对大房名分与徐承邺留着最后一层顾忌，尚未彻底交底')
-            su_exposed = (
-                'INTEL-002' in (mech.get('secrets_unlocked') or ())
-                or 'INTEL-002' in (intel_state.get('consumed') or ())
-            )
+            su_exposed = 'INTEL-002' in (mech.get('secrets_unlocked') or ())
             if su_exposed:
-                flags.append('此前身份已经揭穿，后续立场依实际选择与既有承诺判断')
+                flags.append('此前身份已经揭穿，她已明确决定替志北掩护' if save_store.su_cover_confirmed(intel_state) else '此前身份已经揭穿，尚无有效掩护承诺')
             elif not remote and location == '徐家主宅' and (aff < 70 or shame > 80):
                 flags.append('顾及大房身份及主宅礼数')
         phys = ((state or {}).get('physiology') or {}).get(name) or {}
-        cp_cnt = int(phys.get('creampie_count', _int_stat(stats.get('内射', '0'), 0)) or 0)
-        if cp_cnt:
-            flags.append(f'既往内射记录{cp_cnt}次，注意身体连续性')
-        if stats.get('怀孕') == 'True' or phys.get('pregnancy_stage') == 'confirmed':
-            flags.append('已确诊怀孕，留意实际体力')
-        elif phys.get('pregnancy_stage') == 'latent':
-            flags.append('早孕潜伏微兆(尚在2日观察期未确诊，偶现嗜睡/晨起微恶心/小腹微胀，未正式验孕前禁直断已怀孕)')
-        elif not remote:
-            c_phase = phys.get('cycle_phase') or ic.determine_cycle_phase(name, cur_day_sc)
-            if h_phase_sc == '温养休整期':
-                flags.append('自然体态线索：这日小腹微凉喜暖、精神略带温倦，格外受用热饮轻抚与温柔体贴（仅作轻淡底色，禁写医疗术语、不必每轮重复，非核心亲密照常自然过渡）')
-            elif (h_phase_sc == '排卵高欲期' or c_phase == '危险期') and (intl.get('scene_active') or desire >= 25 or shame <= 85 or aff >= 65):
-                flags.append('周期敏感期，仅供本人身体感受参考')
-            elif h_phase_sc == '黄体敏倦期' and (intl.get('scene_active') or desire >= 30 or aff >= 60):
-                flags.append('周期敏倦期，可能有轻微胀感')
-        if int(phys.get('masturbation_trace', 0) or 0) > 0:
-            flags.append('近期有自渎记录，遵守私人知情范围')
-        if int(phys.get('unrelieved_streak', 0) or 0) >= 1 and (not ag_satiated_sc) and npc_st > 15:
-            flags.append('高欲久未纾解，气息与心神暗藏燥意')
-
+        if not remote and phys.get('pregnancy_stage') == 'confirmed':
+            flags.append('在场知情人可商量是否陪同、调整会面或由谁安排，不代其他人决定')
+        elif not remote and phys.get('pregnancy_stage') == 'observed':
+            flags.append('只知道周期有变化，尚未确认原因，不推断结果')
         prefix = f'【远程监控对象态势】{name}' if remote else f'{name}当下心理与边界'
         core_txt = '；'.join(core_parts)
         all_flags = somatic_lead + flags
         if all_flags:
-            return f'{prefix}：{telemetry_str}；{core_txt}（{"；".join(all_flags)}）。'
-        return f'{prefix}：{telemetry_str}；{core_txt}。'
+            return f'{prefix}：{core_txt}（{"；".join(all_flags)}）。'
+        return f'{prefix}：{core_txt}。'
 
     vig_pub = (state or {}).get('vigilance') if isinstance((state or {}).get('vigilance'), dict) else {}
     vig_targets_raw = vig_pub.get('targets')
@@ -1551,7 +1495,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             continue
         ploc = str(pinfo.get('location') or '').strip()
         preason = str(pinfo.get('reason') or '').strip()
-        if pname in cast:
+        if pname in room_now:
             if preason:
                 onstage_reasons.append(f'{pname}({preason[:36]})')
         elif ploc:
@@ -1559,9 +1503,9 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             offstage_locs.append(f'{pname}在{ploc}{r_part}')
     if onstage_reasons:
         notes.append('在场角色此刻事由：' + '；'.join(onstage_reasons) + '。')
-    if offstage_locs:
+    if offstage_locs and any(w in (text or '') for w in pres_map if w not in room_now):
         notes.append('场外人物当前所在（背景事实，严禁写成在场对白）：' + '；'.join(offstage_locs) + '。')
-    for name in cast:
+    for name in room_now:
         if name == '徐承邺':
             place_label = location or '徐家主宅'
             top_v = 0
@@ -1596,20 +1540,20 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
     # 空间隐私、房间级同席与女主间暗流态势
     priv = priv_now
     sub_loc = str(intl.get('sub_location') or '').strip()
-    p_actors = [a for a in (intl.get('present_actors') or []) if a in cast]
+    p_actors = room_now
     noise = int(intl.get('noise_risk') or 0)
     ih_map = intl.get('inter_heroine') if isinstance(intl.get('inter_heroine'), dict) else {}
     ih_hot = [
         f'{pair}={save_store.INTER_HEROINE_LABELS.get(int(lv), str(lv))}'
-        for pair, lv in ih_map.items() if int(lv or 0) > 0
+        for pair, lv in ih_map.items() if int(lv or 0) > 0 and pair.split('->')[0] in room_now
     ]
-    if intl.get('scene_active') or priv != 'open_public' or sub_loc or noise > 0 or (p_actors and set(p_actors) != set(cast)) or ih_hot:
+    if intl.get('scene_active') or priv != 'open_public' or sub_loc or noise > 0 or (set(p_actors) != set(cast)) or ih_hot:
         sp_parts = [f'隐私={save_store.PRIVACY_LABELS.get(priv, priv)}']
         if sub_loc:
             sp_parts.append(f'当前子区={sub_loc}')
-        if p_actors and set(p_actors) != set(cast):
+        if set(p_actors) != set(cast):
             offroom = [c for c in cast if c not in p_actors]
-            sp_parts.append(f'本房间在场={"、".join(p_actors)}（同栋楼门外/另室：{"、".join(offroom)}，须守信息差与隔墙听觉张力）')
+            sp_parts.append(f'本房间在场={"、".join(p_actors) or "仅徐志北"}（同栋楼门外/另室：{"、".join(offroom)}，须守信息差与隔墙听觉张力）')
         if intl.get('scene_active'):
             sp_parts.append(f'亲密进行态(第{int(intl.get("session_beats", 0) or 0) + 1}拍，仅表示此前状态，本轮以实际选择为准)')
         if noise > 0:
@@ -1617,12 +1561,12 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             risk_tag = '【高危：随时可能被门外/同席察觉】' if noise >= noise_warn_thr else '须压低呼吸与动静'
             sp_parts.append(f'声响暴露压迫={noise}%({risk_tag})')
         if ih_hot:
-            sp_parts.append('女主间暗流：' + '、'.join(ih_hot))
+            sp_parts.append('仅箭头左侧人物知情，疑心不代表目击：' + '、'.join(ih_hot))
         notes.append('空间与私密态势：' + '；'.join(sp_parts) + '。')
 
     # 私密贴身收藏态势（跳过已封存归箱项；优先在场角色藏品，同时若玩家明确提及场外藏品/衣物也一并带出，守知情隔离）
     ks_list = [k for k in (intl.get('keepsakes') or []) if isinstance(k, dict) and k.get('name') and not k.get('sealed')]
-    if ks_list:
+    if ks_list and (physical or re.search('收藏|藏品|信物',text or '')):
         onstage_ks = [k for k in ks_list if k.get('owner') in cast]
         offstage_ks = [k for k in ks_list if k.get('owner') not in cast]
         picked_ks = list(onstage_ks[:3]) if onstage_ks else list(ks_list[:3])
@@ -1912,11 +1856,12 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                 + single_player_rule +
                 'dialogue.text只写纯台词不混入第三人称动作旁白或外层引号；thought写角色未说出口第一人称零滤镜心声（零声学/XML标签及外层引号）。'
                 '无操作operation、无待处理handoff、无任务resolution.task、无睡眠起点resolution.sleep.start及无对象conditions.npc明确写空字符串""（decision.options内无转场时省略operation键，不写operation:""），不得省略顶层值。'
-                '普通付费action必须交完整7字段conditions；固定A/B/C不得重新判档（日常态固定A/B禁C烈度_*；亲密进行态A允许C烈度_轻度、B允许C烈度_轻度/中度）；host_events对象固定为“系统宿主”；vigilance_events.target只能填被徐承邺监视的人（沈知韫/苏婉青/徐念薇/徐志北），严禁填徐承邺本人；「首次/同质化免疫_回合2/3/小憩限次/空耗惩罚/生理周期」由后端确定性派生拦截；不写文件、不执行命令。\n'
+                '普通付费action必须交完整7字段conditions；固定A/B/C不得重新判档（日常态固定A/B禁C烈度_*；亲密进行态A允许C烈度_轻度、B允许C烈度_轻度/中度）；host_events对象固定为“系统宿主”；vigilance_events.target只能填被徐承邺监视的人（沈知韫/苏婉青/徐念薇/徐志北），严禁填徐承邺本人；「首次/同质化免疫_回合2/3/小憩限次/生理周期」由后端确定性派生拦截；不写文件、不执行命令。\n'
                 'memory 填 {"fact":"<=160字新因果事实或空串","anchor_ops":[],"chronicle_digest":""}：长期重要承诺/关系转折用 anchor_ops(add/update/resolve) 原子维护；仅当 delta 携带 chronicle_archive_request 时交 chronicle_digest。\n'
                 '进行中任务不驱动剧情；仅当delta携带milestone_echo时用1句低侵入氛围轻顿且不提系统词。'
                 '若cost_preview.kind=="action"且tasks.current为空或status=="已完成"，结合task_whitelist_current按task_schema六键续接新任务（value严格大于当前值）；进行中或SYSTEM时resolution.task写""。'
                 '仅当玩家在正文中明确亮牌动用 delta.held_intel 中某条情报时才填 resolution.intel_used；action回合可选填 resolution.director_echo 维护未完线头、暗钟与角色心绪印象(mind_updates)，不编造。'
+                '具体偏好与改意用本人对白说明部位和做法，不从熟练度推断经历或意愿。身体互动按本幕可见动作逐人核实，引用含动作和对象的短原文。署名、计划、否定、旧事、心声、普通照料和物件名不能证明触碰。停止后不追加动作，已发生的照实保留。主动破锁只报当前一阶，引用她清醒主动发起的实际动作或明确请求。停止立即生效，体力、酒意、应激和天平都不能代答。失约与修复写清本人、事项和实际结果。暂停由提出者重提，生理反应不能单独免罚。听闻不作目击，目击不作共谋。body_acts仅报实际亲密部位。收礼、暂存、退还、穿用各自核实。对人使用消耗品，正文写清谁实际用了哪件，未使用不提交操作。'
                 '可选填 resolution.scene_state（无变化省略或写""）：{"intimate_active":true/false,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["当前房内实际在场女主"],"attire_updates":{},"trace_adds":{},"inter_heroine_deltas":{},"body_acts":{},"host_release":true,"gift_rejected":false,"keepsake_adds":[],"keepsake_updates":[],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}（所有子键可选；shop_adds 仅当 delta.shop_custom_directive 生效时按定制诉求填写；unlock_secrets 仅当徐念薇在场且正文确已揭开蒙布旧画或点破画展赞助受阻时填写）。'
             )
 
@@ -2806,24 +2751,17 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         delta['memory_boundary'] = '只记实际发生、知情渠道和约定状态。偏好注明情境，改口以较新事实为准。私人记忆与心声不得当作公共证据。'
 
     # Mentioning an unlocked cue supplies context only, subject to cooldown.
-    pre_cue_hits = ic.detect_body_cue_triggers(
-        text, '', intl_now.get('body_cues'), cast, cooldown_map=intl_now.get('body_cue_cooldown'),
-    )
-    if pre_cue_hits:
-        delta['body_cue_trigger'] = [
-            f"{h['heroine']}的既有身体记忆【{h['name']}】与用词“{h['keyword']}”相关。仅供参考，提及不代表触碰、意图或反应。"
-            for h in pre_cue_hits
-        ]
-
     raw_mind = (state or {}).get('npc_mind') if isinstance((state or {}).get('npc_mind'), dict) else {}
     cast_mind_view = {}
-    for cname in cast:
+    for cname in save_store.room_actors(state.get('intimate') or {}, cast):
         cm = raw_mind.get(cname)
         if not isinstance(cm, dict):
             continue
         entry = {}
         if cm.get('mood') and int(cm.get('mood_ttl') or 0) > 0:
             entry['余绪'] = cm['mood']
+        if (cm.get('relations') or {}).get('pending'):
+            entry['本人未了事项，勿向旁人透露'] = list(cm['relations']['pending'])
         if cm.get('preoccupation'):
             entry['手头牵挂'] = cm['preoccupation']
         imps = [it['text'] for it in (cm.get('impressions') or []) if isinstance(it, dict) and it.get('text')]
@@ -2865,7 +2803,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             sp.build_scene_entry_snapshot(
                 root, location, entry_cast, weekday=cur_weekday, clock=clock,
                 director_state=dstate_entry, npc_mind=raw_mind,
-                present_actors=intl_now.get('present_actors') if not is_move_op else None,
+                present_actors=save_store.room_actors(intl_now, entry_cast) if not is_move_op else None,
             )
             if entry_cast else []
         )
@@ -2990,7 +2928,9 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     # A keyword or item can request reference material, never a scene transition.
     need_intl_now = intimate_active_now or _needs_intimate_turn(
         text, selected, operation_context=operation_context, state=state)
-    if intimate_active_now:
+    if state.get('contact_stopped') or contact_stopped(text):
+        delta['contact_boundary'] = '立即停止，旧约和上次动作不能续用。重新开始须当事人重新明确表达。'
+    elif intimate_active_now:
         delta['contact_boundary'] = '维持就保持当前节奏。说停或出现不适时当场停止相应动作，给对方空间。重新开始须另有双方意愿。'
     if mode in ('dual_stream_v2', 'single_prefix_v2') and need_intl_now and not z1_intl and 'intimate' not in seen_guides_set:
         intimate_body = _load_intimate_body(root)
@@ -3008,7 +2948,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 _jh = str(_jl.get('heroine') or '')
                 _jz = str(_jl.get('zone') or '')
                 _jnl = int(_jl.get('new_level', 0) or 0)
-                if _jh in _heroines_here and _jz in save_store.BODY_ZONES and _jnl >= 1:
+                if need_intl_now and _jh in save_store.room_actors(intl_now,cast) and _jz in save_store.BODY_ZONES and _jnl >= 1:
                     _jlbl = str(_jl.get('label') or save_store.BODY_ZONE_LABELS.get(_jz, _jz))
                     _jtier = ic.BODY_DEV_LEVEL_LABELS.get(_jnl, '')
                     _lv_echo_parts.append(f'{_jh}的{_jlbl}敏感程度变为「{_jtier}」')
@@ -3467,9 +3407,8 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         heroines_here = [c for c in cast if c in save_store.HEROINES]
         lateral_hint = '同桌各有手头的事，可彼此交流或继续忙。' if len(cast) > 1 else ''
         multi_hint = ''
-        acting_anchor = '按原意落实玩家输入，人物依可知事实回应。'
+        acting_anchor = '按原意落实玩家输入，人物依可知事实回应。维持只微调当下，交权须等她回应。来电可暂歇，入室或叫停即停，独处和数值不代表愿意。'
         if intimate_active_now:
-            tier_c = intl_now.get('active_costs') or sp.COSTS
             hp_now_d = intl_now.get('host_phys') if isinstance(intl_now.get('host_phys'), dict) else {}
             att_now_d = intl_now.get('attire') if isinstance(intl_now.get('attire'), dict) else {}
             dir_now_d = (state or {}).get('director') if isinstance((state or {}).get('director'), dict) else {}
@@ -3494,9 +3433,8 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             )
             decision_clause = (
                 f'文末完整单行---DECISION---后接PROMPT:与三档A:/B:/C:，档位是代价和权限上限，暂停后只给符合边界的可行选择。'
-                f'A=维持、放缓、暂停或照料({tier_c["A"]}体力)；'
-                f'B=调整或中档互动({tier_c["B"]}体力)；'
-                f'C=主动选择，至多高烈度，不预设接受({tier_c["C"]}体力)。{aftercare_exit_cue}{multi_hint}'
+                'A=维持、放缓或照料，B=调整或中档互动，C=主动选择。费用由系统结算，不口算。'
+                f'允许主动换轻或结束，不能替玩家选择释放方式。临界与保持不代表释放。{aftercare_exit_cue}{multi_hint}'
             )
         else:
             decision_clause = f'文末完整单行---DECISION---后接PROMPT:与A:/B:/C:三项互异抉择。{multi_hint}'
@@ -3588,17 +3526,17 @@ def _compact_intimate_for_settlement(intl, cast):
             or str(att.get('outfit') or 'default') != 'default'
             or bool(att.get('gifted_items'))
         )
-        if is_non_default or (scene_active and who in cast_set):
+        if who in cast_set and (is_non_default or scene_active):
             attire_out[who] = {k: v for k, v in att.items() if k != 'outfit_ctx'}
     raw_traces = intl.get('traces') if isinstance(intl.get('traces'), dict) else {}
-    traces_out = {who: tr for who, tr in raw_traces.items() if tr}
+    traces_out = {who: tr for who, tr in raw_traces.items() if tr and who in cast_set}
     keepsakes_out = [
         {k: ks[k] for k in ('id', 'owner', 'name', 'kind', 'method', 'condition', 'owner_aware') if k in ks}
         for ks in (intl.get('keepsakes') or ())
-        if isinstance(ks, dict) and not ks.get('sealed')
+        if isinstance(ks, dict) and ks.get('owner') in cast_set and not ks.get('sealed')
     ]
     raw_ih = intl.get('inter_heroine') if isinstance(intl.get('inter_heroine'), dict) else {}
-    ih_hot = {k: int(v) for k, v in raw_ih.items() if int(v or 0) > 0}
+    ih_hot = {k: int(v) for k, v in raw_ih.items() if set(k.split('->')) <= cast_set and int(v or 0) > 0}
     heroines_in_cast = [c for c in (cast or ()) if c in save_store.HEROINES]
     out = {
         'scene_active': scene_active,
@@ -3746,15 +3684,6 @@ def _build_prev_turn_brief(history):
     inp = str(last.get('input') or '').strip()
     if inp:
         brief['input'] = inp[:60]
-    dec = last.get('decision')
-    if isinstance(dec, dict) and isinstance(dec.get('options'), list):
-        opts = []
-        for o in dec['options'][:3]:
-            if isinstance(o, dict) and o.get('text'):
-                oid = str(o.get('id') or '').strip()
-                opts.append(f"{oid}:{str(o['text']).strip()[:24]}" if oid else str(o['text']).strip()[:24])
-        if opts:
-            brief['prev_options'] = opts
     msgs = last.get('messages')
     if isinstance(msgs, list) and msgs:
         speakers = list(dict.fromkeys(
@@ -3846,8 +3775,8 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '3. 事件与依据：events含group/target/tags/evidence（group限6英文组名禁中文；tags限白名单原名）；'
             'evidence须为foreground_messages逐字子串(禁改字/引decision；thought仅佐证心理，禁作公开/目击/vigilance/sleep/intel/items/body_acts或阻止侵犯_成功依据)；'
             'host_events固定"系统宿主"(严禁填女主名；优雅掌控_魅力精进每场限1次)；vigilance_events限四目标禁填徐承邺，无变省略；'
-            'shame/depravity/ds/affection禁填徐承邺(死亡查岗_沉沦期填在场女主)；inspect_deployed允remote_cast结自慰/自渎类，余须在场；体力 ≤ 15 无括号强推禁C烈度_深度/重度；SYSTEM禁附事件/任务/物品。'
-            '首次/首次核爆/同质化免疫/小憩限次/失眠防叠加/空耗惩罚/危险期由后端派生，只标基础事件。'
+            'shame/depravity/ds/affection禁填徐承邺(死亡查岗_沉沦期填在场女主)；inspect_deployed允remote_cast结自慰/自渎类，余须在场；女主体力<35应给减负选项，≤15禁高负荷，0只留无负荷相处和恢复。括号、快捷、固定选项或补标签同限，明确停止即时生效；SYSTEM禁附事件/任务/物品。'
+            '首次/首次核爆/同质化免疫/小憩限次/失眠防叠加/危险期由后端派生，只标基础事件。勿报空耗，维持与释放分开。衣物水痕按实际衣料和遮挡写，禁止按湿润值加痕迹。'
             '【三层判标】①纯礼仪照料(递水/挪椅/发夹勾挂无暧昧)→仅日常/好感，禁羞耻/刺激_物理/欲拒还迎；'
             '②香艳意外/走光/体香扑面/主动暧昧试探或商业探底→实标温和感官、心理破冰_暧昧试探或商业轨，禁避错空标；'
             '③逐项依据实际行为与结果核对C烈度_*、刺激_物理、堕落与高潮，禁止联动推定。明确拒绝、叫停、沉默或单一生理信号不能证明同意或好感上升。履约须有完成证据。'
@@ -3857,16 +3786,16 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '高潮_轻度累积(爱抚喘息)、高潮_中度累积(密集快感)、高潮_重度累积(临界未泄)、触发高潮_绝顶清算(仅正文实泄/潮吹才打)；'
             '刺激_视觉(走光/凝视)、刺激_嗅觉(贴颈/体香)、刺激_听觉(耳语/喘息)、刺激_物理(亲密抚触；礼仪扶人禁)；'
             '临界突破_魅力压迫(魅力破欲80)、临界突破_心理羞辱(羞辱破80)；'
-            '解离保护(空洞解离)；确诊怀孕(限潜伏/已孕)；'
+            '解离保护(空洞解离)；验孕只写实际完成的动作，结果和知情人由引擎记录；'
             '无意识被侵_苏醒发现(断电苏醒察觉)、耻感反弹_苏醒(失守反扑)、外射_体表面部(体外不进受孕)；'
             '消耗_轻微焦虑(心虚防备)、消耗_日常劳作(奔波/失眠)、消耗_剧烈抗拒(剧烈挣扎)；'
             'VIGILANCE（专指徐承邺监控；女主盘问/起疑禁打走mind_updates；外地无外传渠道禁目击/异常行迹）：目击确认(撞见)、异常行迹(向承邺侧露馅)、'
             '降警惕_轻度(缓疑)、降警惕_中度(圆场)、降警惕_深度(消痕)，余见白名单。\n'
             '4. conditions：付费action交完整7字段对象，intensity=category；npc限四登记角色(沈知韫/苏婉青/徐念薇/徐承邺)，无登记角色或仅配角(林秘书等)时npc写""且stress_signals=0；对照context.prev_turn_brief判断action_changed与effective_progress（仅新线索/态度实变/明确约定/转场/有效事件判true，寒暄客套判false）；'
             'breakout_triggered仅在触发破局时填精确键名("破局_日常冗余"/"破局_模式重复"/"破局_社交淤积"/"破局_张力淤积")否则[]；SYSTEM写""。\n'
-            '5. clock：单调向前，首次第1天初始化；sleep.kind=overnight须连续>=6h跨夜至05:00~12:59且含正文evidence。\n'
+            '5. clock：单调向前，首次第1天初始化；休息按实际时间，至少30分钟才计小憩。sleep.kind=overnight须连续>=6h跨夜至05:00~12:59且引用主角实际入睡或醒来的叙述，短休引用实际休息的叙述，不另打整夜恢复标签。劳动只计实际承担者，不替本人承担身体反应。\n'
             '6. memory：{"fact":"<=160字新因果或空串","anchor_ops":[],"chronicle_digest":""}。'
-            'fact记长期因果（禁换行、不复述pending_facts）；只写实际发生的事，分开答应、履约、改约和失约。单次偏好限当时，改口按新事实，勿把猜想或心声归为共同事实。'
+            'fact记长期因果（禁换行、不复述pending_facts）；只写实际发生的事，分开答应、履约、改约和失约。单次偏好限当时，改口按新事实，勿把猜想或心声归为共同事实。本人当面说清误会及误认的具体事项时保留原话，拒绝或违约不算误会。'
             'anchor_ops（<=3条，仅跨幕持久约定/线索/秘密/质变，禁逐拍建milestone、常规imp<=3，无变化[]）：'
             '{"op":"add|supersede","kind":"promise|milestone|secret|clue|relationship","importance":1-5,"topic_key":"主题","keywords":["2~4词"],"replaces":["旧A"],"text":"<=100字","private_host":false,"known_by":["知情人"]} / '
             '{"op":"update","id":"A-号","text":"<=100字"} / {"op":"share","ids":["A-号"],"add_known_by":["知情人"]} / {"op":"resolve","id":"A-号","note":"<=40字"}（仅暗谋private_host:true；共历留当事人或省略自动继承）；'
@@ -3885,6 +3814,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '{"new_thread":{"who":["名"],"topic":"<=28字","tension":"soft|hard"}或"","close_thread":"编号或""","clock_nudges":{"CLK_XXX":1或-1}或{},"used_channel":"媒介或\\"\\"","mind_updates":{"在场角色":{"mood":"<=32字","preoccupation":"<=36字","impression":"<=36字"}}}；'
             f'channels_enum={channels_enum_json}；mind_updates禁泄未解锁绝密或K01。\n'
             '13. 抉择兜底：foreground_decision_missing为false省略fallback_decision；true补{"prompt":"<=300字","options":[{"id":"A","text":"<=500字"},{"id":"B","text":"<=500字"},{"id":"C","text":"<=500字"}]}。\n'
+            '具体偏好与改意用本人对白说明部位和做法，不从熟练度推断经历或意愿。身体互动按本幕可见动作逐人核实，引用含动作和对象的短原文。署名、计划、否定、旧事、心声、普通照料和物件名不能证明触碰。停止后不追加动作，已发生的照实保留。主动破锁只报当前一阶，引用她清醒主动发起的实际动作或明确请求。停止立即生效，体力、酒意、应激和天平都不能代答。失约与修复写清本人、事项和实际结果。暂停由提出者重提，生理反应不能单独免罚。听闻不作目击，目击不作共谋。body_acts仅报实际亲密部位。收礼、暂存、退还、穿用各自核实。对人使用消耗品，正文写清谁实际用了哪件，未使用不提交操作。'
             '14. resolution.scene_state（无变化省略/""）：仅隐私/子区/衣着/痕迹/女主暗流/部位开发/释放/贴身衣物/【商城定制】/赠礼拒收/画室旧画揭破或进出亲密态时填：'
             '{"intimate_active":bool,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["房内同席"],"attire_updates":{"女主":{"outfit":"名或default","state":"neat(整理/换衣)|disheveled(滑肩/散乱)|half_undressed(明确褪衣)|wet|torn"}},"trace_adds":{"女主":[{"kind":"吻痕|指印|潮红|发丝凌乱","desc":"<=60字","turns":4,"visible":true}]},"trace_clears":{"女主":["凌乱项"]},"inter_heroine_deltas":{"A->B":1或-1},"body_acts":{"女主":["oral|hand|chest|foot|core"]},"host_release":true,"gift_rejected":false,"npc_moves":{"场外角色":{"location":"徐家主宅|公司|大学|工作室|市中心顶层公寓","reason":"<=40字"}},"npc_arrivals":{"场外角色":{"eta_min":5-120,"reason":"<=40字"}},"keepsake_adds":[{"owner":"女主","name":"名","kind":"panties|stockings|bra|nightwear|accessory","method":"stolen|taken_intimate|gifted","condition":"fresh_warm|stained_damp|faded","desc":"<=60字"}],"keepsake_updates":[{"id":"KS-号","owner_aware":true,"condition":"stained_damp"}],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}'
             '（均可选；npc_moves仅正文借来电/消息交代场外角色改地；npc_arrivals仅正文已交代其正赶来本幕所在地时填eta_min；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true按context.shop_custom_rule填；念薇在场揭破旧画/画展填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n'
@@ -3915,25 +3845,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         }
         for it in icat.get('items', []) if it['id'] in istate['held']
     ]
-    raw_mind_s2 = (state or {}).get('npc_mind') if isinstance((state or {}).get('npc_mind'), dict) else {}
-    cast_mind_s2 = {}
-    for cname in cast_s2:
-        if cname not in raw_mind_s2 or not isinstance(raw_mind_s2.get(cname), dict):
-            continue
-        cm = raw_mind_s2[cname]
-        entry_m = {
-            'mood': cm.get('mood', ''),
-            'preoccupation': cm.get('preoccupation', ''),
-            'impressions': [it.get('text', '') for it in (cm.get('impressions') or []) if isinstance(it, dict) and it.get('text')],
-        }
-        res_v = int(cm.get('resentment') or 0)
-        if res_v > 0:
-            entry_m['resentment'] = res_v
-        sk = str(cm.get('last_shift_kind') or '').strip()
-        if sk:
-            entry_m['last_shift_kind'] = sk
-        cast_mind_s2[cname] = entry_m
-
+    room_s2 = save_store.room_actors(state.get('intimate') or {},cast_s2)
     if isinstance(memory_view, dict):
         mem_store_ctx = {
             'active_anchors': _format_anchors_compact_lossless(memory_view.get('active_anchors_index', [])),
@@ -3984,7 +3896,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         if str(x).strip()
     })
 
-    # Compact handoff context: vigilance position/hot targets, active cast buffs, latent pregnancy, prev turn brief
+    # Compact handoff context: vigilance position/hot targets, active cast buffs, prev turn brief
     vig_s2 = _parse_vigilance_state(memory_text)
     vig_pub_s2 = (state or {}).get('vigilance') if isinstance((state or {}).get('vigilance'), dict) else {}
     vig_pos_s2 = str(vig_pub_s2.get('position') or vig_s2.get('position') or '外地')
@@ -4030,15 +3942,6 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         entries.extend(passive_aura_s2.get(cname) or [])
         if entries:
             active_buffs_s2[cname] = entries
-    phys_s2 = (state or {}).get('physiology') if isinstance((state or {}).get('physiology'), dict) else {}
-    latent_preg_s2 = [
-        cname for cname in cast_s2
-        if isinstance(phys_s2.get(cname), dict) and (
-            phys_s2[cname].get('pregnancy_stage') == 'latent'
-            or int(phys_s2[cname].get('latent_days_left') or 0) > 0
-            or bool(phys_s2[cname].get('latent_until'))
-        )
-    ]
     prev_turn_brief = _build_prev_turn_brief(history)
     counters_s2 = (state or {}).get('counters') if isinstance((state or {}).get('counters'), dict) else (
         rr._counters(memory_text) if memory_text else {}
@@ -4059,14 +3962,12 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         'protagonist_style': normalize_protagonist_style(protagonist_style),
         'presence': (state or {}).get('presence', {}),
         'vigilance_brief': vig_brief_s2,
-        'intimate': _compact_intimate_for_settlement((state or {}).get('intimate'), cast_s2),
-        **({'cast_mind': cast_mind_s2} if cast_mind_s2 else {}),
+        'intimate': _compact_intimate_for_settlement((state or {}).get('intimate'), room_s2),
         **({'persona_anchors': persona_anchors} if persona_anchors else {}),
         **({'unlocked_secrets': unlocked_s2} if unlocked_s2 else {}),
         **({'active_buffs': active_buffs_s2} if active_buffs_s2 else {}),
-        **({'pregnancy_latent': latent_preg_s2} if latent_preg_s2 else {}),
         **({'breakout_status': breakout_status_s2} if breakout_status_s2 else {}),
-        'panels': panels,
+        'evidence_rule': '仅据本幕实际操作、动作和原话逐项列明对象与来源。旧记录、推断、心声和未选项不能证明本幕发生。',
         **({'task_whitelist_current': _extract_task_whitelist_values(panels), 'task_caps': task_caps_s2, 'task_pacing_hint': '好感目标步进≥5（85+≥4）且优先轮换未饱和女主'} if can_issue_task else {}),
         **({'held_intel': held_intel} if held_intel else {}),
         'director_context': dir_ctx_dynamic,
@@ -4148,8 +4049,8 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     if has_resolved_transfer or has_free_text_transfer:
         user_context['transfer_gift_rule'] = (
             '本轮执行或可能触发道具赠予（transfer_item）。请核对前台正文：'
-            '若接收人明确拒收、当场推回或退还该礼物（并未收下），必须在 resolution.scene_state.gift_rejected 填 true；'
-            '若已收下（含嘴硬半推半就收下或暂留手边）则省略或填 false。'
+            '单件明确拒收、当场推回、退还或整批拒收，在 resolution.scene_state.gift_rejected 填 true；'
+            '暂留、代管不视作收下。批量转交逐人逐物核对，部分拒收时省略全局标记。只有实际换上才算穿用。'
         )
     user_tail = _build_custom_rules_user_tail(
         settlement_custom_rules,

@@ -164,14 +164,6 @@ SHOP_CUSTOM_TAG_RE = re.compile(
 _SHOP_BRACKET_SPAN_RE = re.compile(r'[（(]([^）)]*)[）)]')
 
 
-_GIFT_REJECT_PROSE_RE = re.compile(
-    r'推了回去|推回(?:你|他|桌|礼盒|手边|怀里)|退回(?:去|给|礼盒)?|还给你|拿回去|收回去|绝不收|不会收|别拿这种东西|不要这种东西|拒收|当场拒绝|原封不动(?:地)?推'
-)
-_GIFT_ACCEPT_PROSE_RE = re.compile(
-    r'收下|接过(?:礼盒|袋子|丝袜|睡裙|它|过来|手)|还是收了|揣进|放进(?:包|抽屉|衣柜)|留着吧'
-)
-
-
 def _visible_prose_messages(messages):
     """Return only externally visible messages (exclude unspoken kind=='thought' inner monologues)."""
     return [m for m in (messages or ()) if isinstance(m, dict) and m.get('kind') != 'thought']
@@ -222,35 +214,87 @@ def _filter_operation_duplicate_items(items, operation, *, items_raw='', engine=
     return kept, skipped
 
 
+_GIFT_RETURN = re.compile(r'退还|退回|还给|推了?回|推还|塞回|原封不动.{0,4}推')
+_GIFT_PENDING = re.compile(r'暂存|暂留|暂放|暂时|代管|代收|保管|先放|先搁|先存|留在手边|暂且|回头再说')
+_GIFT_NO = re.compile(r'拒收|拒绝.{0,6}(?:礼|收|接)|不(?:愿|能|肯|想|会|要)?收|不(?:愿|肯|想)?接|没(?:有)?(?:接|收)|未(?:接|收)|拿回去|收回去|别拿|不要这|谢绝')
+_GIFT_YES = re.compile(r'收下|收了|接过|接下|接住|揣进|放进(?:包|抽屉|衣柜)|收入(?:包|怀中)|收进')
+_GIFT_WORN = re.compile(r'穿上|换上|戴上|套上|穿好|系上|佩戴上')
+_GIFT_NO_WEAR = re.compile(r'(?:不|没|没能|没有|未|拒绝|别|等会儿再|回头再|明天再).{0,3}(?:穿|戴|换|套)|脱下|摘下')
+
+
+def _gift_outcome(op, scene_state, events, messages, *, item_name='', require_name=False, present=None):
+    who = op.get('recipient')
+    hits = []
+    worn = False
+    declined_wear = False
+    tags = set(((events or {}).get('affection_events') or {}).get(who) or ())
+    blocked = bool((scene_state or {}).get('gift_rejected') or tags & {'阻止侵犯_成功','暴力下流_雪崩'})
+    for index, m in enumerate(messages or ()):
+        kind = m.get('kind')
+        if kind not in ('action','narration','dialogue'):
+            continue
+        subject = m.get('speaker')
+        raw = re.sub(r'｛([^｜｝]*)｜[^｝]*｝',r'\1',str(m.get('text') or ''))
+        for part in re.split(r'[，,。；;！!\n]',re.sub(r'“[^”]*”|「[^」]*」|\[[^\]]*\]', '', raw)):
+            if not part:
+                continue
+            names = [h for h in (*save_store.HEROINES,'徐志北','徐承邺') if h in part or h[1:] in part]
+            if kind != 'dialogue' and names:
+                first = min(names,key=lambda h:part.index(h[1:]))
+                if not subject or not re.search(r'^(?:她|自己|从|把|向|替|给|将|接过|递给|推回|退还|还给)',part):
+                    subject = first
+            if not subject and present is not None and len(present)==1 and part.startswith('她'):
+                subject = present[0]
+            if subject != who or (present is not None and who not in present):
+                continue
+            if re.search(r'昨天|上次|曾经|如果|假如|准备|打算|想要|将要|正要|回忆|说过|提起|[?？]',part):
+                continue
+            named = (item_name and item_name in part) or (op.get('item_id') and op['item_id'] in part)
+            if require_name and not named and not (hits and hits[-1]['message_index']==index and not names):
+                continue
+            if not named and re.search(r'接过|收下|穿上|戴上|换上',part) and re.search(r'杯|水|茶|文件|电话|话筒|报价|画稿|纸巾|外套|别的|另一',part):
+                continue
+            if _GIFT_NO_WEAR.search(part):
+                declined_wear = True
+            if re.search(r'看见|听见|目睹|以为|想象|谈及|说起|提到|答应|告诉|提醒|声称|希望|要她|会收下|将收下|本想|差点|险些',part):
+                continue
+            if _GIFT_NO.search(part):
+                status = 'rejected'
+            elif _GIFT_RETURN.search(part) and not re.search(r'没(?:有)?退|不退|没(?:有)?推',part):
+                status = 'returned'
+            elif _GIFT_PENDING.search(part):
+                status = 'pending'
+            elif kind == 'dialogue':
+                continue
+            elif _GIFT_WORN.search(part) and not declined_wear and (named or hits or re.search('这件|这条|它|穿上了?$|换上了?$|戴上了?$',part)):
+                worn = True
+                status = 'worn'
+            elif _GIFT_YES.search(part) and (named or re.search(r'礼物|礼盒|袋子|盒子|礼品|包装|包裹|收下了?[。！!]*$|接过了?[。！!]*$|收下它|接过它|接过来',part)):
+                status = 'accepted'
+            else:
+                continue
+            hits.append(dict(message_index=index, evidence=part[:160], result=status))
+    results = {row['result'] for row in hits}
+    if 'returned' in results:
+        status = 'returned'
+    elif blocked or 'rejected' in results:
+        status = 'conflict' if results & {'accepted','worn'} else 'rejected'
+    elif 'pending' in results:
+        status = 'pending'
+    elif worn and not declined_wear:
+        status = 'worn'
+    elif 'accepted' in results:
+        status = 'accepted'
+    else:
+        status = 'unconfirmed'
+    return dict(item_id=op.get('item_id'),item_name=item_name or op.get('item_id'),recipient=who,
+                result=status, evidence=hits, transferred=status in ('accepted','worn'), equipped=False)
+
+
 def _is_transfer_gift_rejected(op, scene_state, events, messages, *, coy_chars=None, engine=None, target_passive=0):
-    """Dual-guard check determining whether a transfer_item gift was rejected by the recipient."""
-    if not isinstance(op, dict) or op.get('code') != 'transfer_item':
+    if not isinstance(op,dict) or op.get('code') != 'transfer_item':
         return False
-    if isinstance(scene_state, dict) and scene_state.get('gift_rejected') is True:
-        return True
-    recipient = str(op.get('recipient') or '').strip()
-    if recipient and recipient in (coy_chars or ()):
-        return False
-    # Event-based hard rejection (explicit refusal/avalanche events on recipient)
-    if recipient and isinstance(events, dict):
-        aff_tags = set((events.get('affection_events') or {}).get(recipient) or [])
-        hard_rej_tags = {'阻止侵犯_成功', '暴力下流_雪崩'}
-        if engine is not None:
-            try:
-                hard_rej_tags.add(engine._event_tag('AFFECTION_01'))
-                hard_rej_tags.add(engine._event_tag('AFFECTION_02'))
-            except Exception:
-                pass
-        if aff_tags & hard_rej_tags:
-            return True
-    # Prose fallback: strong rejection wording without acceptance reversal (Lv.4 深渊支配免除正文误判；不扫未说出口心声)
-    if int(target_passive or 0) >= 4:
-        return False
-    if isinstance(messages, list) and messages:
-        joined = '\n'.join(str(m.get('text') or '') for m in _visible_prose_messages(messages))
-        if _GIFT_REJECT_PROSE_RE.search(joined) and not _GIFT_ACCEPT_PROSE_RE.search(joined):
-            return True
-    return False
+    return not _gift_outcome(op,scene_state,events,messages)['transferred']
 
 
 def detect_shop_custom_request(text):
@@ -325,18 +369,279 @@ WEEKDAYS = ('周一', '周二', '周三', '周四', '周五', '周六', '周日'
 PASSIVE_TARGETS = ('沈知韫', '苏婉青', '徐念薇')
 PASSIVE_LEVELS = (
     {'level': 0, 'tag': 'Lv.0', 'name': '凡人体质', 'cost': 0, 'effect': '无被动增益；越界面临正常防御或反击'},
-    {'level': 1, 'tag': 'Lv.1', 'name': '洞察之瞳', 'cost': 20, 'effect': '解锁该女主心声显影并可自由开关；捕捉动态破绽与隐性余韵；高羞耻(>70)暧昧试探破冰额外降羞-1；凝视镜显示破防战术雷达'},
-    {'level': 2, 'tag': 'Lv.2', 'name': '认知欺诈滤镜', 'cost': 50, 'effect': 'C烈度越界好感惩罚减半（叠加封顶75%且保底-1）；目标潜意识优先替你的反常靠近脑补合理解释'},
-    {'level': 3, 'tag': 'Lv.3', 'name': '心防瓦解', 'cost': 90, 'effect': '解锁「嘴硬身软」剧情质变（轻触敏感处即泛热发软、不躲反迎，半私密暗触难生决绝抗拒）与专属试探筹码；湿润+20%/开发+15%/抗拒耗体×1.25/正向权力天平推进×1.35'},
-    {'level': 4, 'tag': 'Lv.4', 'name': '深渊支配', 'cost': 150, 'effect': '解锁终盘「支配服从指令权」（仅限锁门私密场且天平占优≥+15或堕落≥30时压下矜持低声顺从）与专属支配筹码；侵蚀×0.65/二轮穿透80%/私密礼免强拒/同频绝顶门槛65'},
+    {'level': 1, 'tag': 'Lv.1', 'name': '洞察之瞳', 'cost': 20, 'effect': '可开关本人心声、回看同类可见反馈。心声仅玩家可见。有据试探且羞耻高于70时额外降1。'},
+    {'level': 2, 'tag': 'Lv.2', 'name': '认知欺诈滤镜', 'cost': 50, 'effect': '私下解释具体误会，经本人确认后恢复该次实际损失一次。拒绝、违约和越界不适用。'},
+    {'level': 3, 'tag': 'Lv.3', 'name': '心防瓦解', 'cost': 90, 'effect': '可商量微调已确认偏好。有效动作湿润+20%、开发+15%，实际交出主导权时天平由+3变为+4。'},
+    {'level': 4, 'tag': 'Lv.4', 'name': '深渊支配', 'cost': 150, 'effect': '锁门独处，天平≥+16或堕落≥30，双方状态合适可商量谁带。约好且配合过，来电后可询问接回一次。临界65至79可提议同步。'},
 )
 
 HOST_SKILLS = (
-    {'id': 'biz_mastery', 'name': '商战统御', 'track': '商业线', 'cost': 60, 'effect': '商业事件(HOST_09~11)嗅觉+2且积分/经验双+15%（嗅觉满80后自动折算+3分/+3经）；杠杆门槛60→45、护盾增至4次且非目击警惕压制提至14'},
-    {'id': 'social_insight', 'name': '局势斡旋', 'track': '社交控场', 'cost': 45, 'effect': '解锁「支开旁人/体面圆场」主动控场剧情权（多人同席可顺理成章制造独处、试探遇冷顺水推舟不冷场）与专属筹码；委托分/经双+15%、裂痕安抚治愈+50%与局势研判'},
-    {'id': 'stealth_cover', 'name': '暗线风声掩护', 'track': '隐秘反侦察', 'cost': 60, 'effect': '解锁「隔墙/高危化险为夷」背德护航剧情权（门外脚步或旁人回眸时从容借位遮掩、偷欢不中断）与专属掩护筹码；非目击警惕衰减+1/增幅-25%、隔墙声响-25%、装置风险降档'},
-    {'id': 'vitality_pacing', 'name': '精力调息统筹', 'track': '节奏续航', 'cost': 50, 'effect': '非亲密跨整点回体+6/h(封顶30)、亲密耐力+12/h；短暂休整/打断休息额外+15宿主体力；释放耐力-2、亲密连战免+3惩罚且不应期封顶1轮'},
+    {'id': 'biz_mastery', 'name': '商战统御', 'track': '商业线', 'cost': 60, 'effect': '凭单据提前核实二次打样与返程费。实际免返工后可商量空出的时间。杠杆门槛45，护盾4次。'},
+    {'id': 'social_insight', 'name': '局势斡旋', 'track': '社交控场', 'cost': 45, 'effect': '可接手招呼、另约或重提被打断的话题。以在场人员实际离开为准。'},
+    {'id': 'stealth_cover', 'name': '暗线风声掩护', 'track': '隐秘反侦察', 'cost': 60, 'effect': '降低非目击警惕与装置风险。独处时收好批注可免一次无依据的猜测，目击仍有效。'},
+    {'id': 'vitality_pacing', 'name': '精力调息统筹', 'track': '节奏续航', 'cost': 50, 'effect': '非亲密跨整点回体+6/h(封顶30)、亲密耐力+12/h；短休至少30分钟额外+15宿主体力；释放耐力-2、亲密连战免+3惩罚且不应期封顶1轮'},
 )
+
+
+ACHIEVEMENTS = {
+    'outside_frame': ('站到画外', '徐念薇', ('trial_hung','changed_view','verified')),
+    'draft_counts': ('草稿也算数', '沈知韫', ('adopted','aware')),
+    'two_settings': ('两副碗筷', '苏婉青', ('private_invite','attended','alone')),
+    'remembered': ('不用从头猜', '', ('prior','adjusted','confirmed')),
+    'both_done': ('两件事都办妥', '', ('delivered','protected')),
+    'resume': ('还照刚才那样', '', ('brief_pause','mutual','continued')),
+}
+SPECIALIZATIONS = {
+    'hold': ('临界维持',80,'维持临界，按彼此的示意再放慢一档'),
+    'compare': ('对照两版',100,'请她并排核对原稿和改稿，指出保留哪一处，等她决定'),
+    'swap': ('临时换分工',120,'提议临时互换分工，问她愿意接哪一步，也可以照旧'),
+}
+
+
+def record_achievement(state, code, actor, goal, turn, **facts):
+    """Only called by trusted result handlers. No second economic reward."""
+    if code not in ACHIEVEMENTS or actor not in save_store.HEROINES or not save_store._progress_key(goal):
+        return False
+    name, owner, required = ACHIEVEMENTS[code]
+    if (owner and actor != owner) or type(turn) is not int or turn < 1 or any(facts.get(k) is not True for k in required):
+        return False
+    if code == 'both_done' and (not facts.get('delivery_id') or not facts.get('protection_id')
+            or facts['delivery_id'] == facts['protection_id']):
+        return False
+    rows = state['mechanics']['achievements']
+    if any((r['id'],r['actor'],r['goal']) == (code,actor,goal) for r in rows):
+        return False
+    rows.append(dict(id=code, actor=actor, goal=goal, round=turn))
+    return True
+
+
+def growth_view(state):
+    mech = state['mechanics']
+    spec = mech['specializations']
+    active = spec['equipped'] or spec.get('trial','')
+    return dict(records=[dict(r,name=ACHIEVEMENTS[r['id']][0]) for r in mech['achievements'] if r['id'] in ACHIEVEMENTS],
+                locked=bool(spec.get('locked')), free=not spec.get('tried'),
+                choices=[dict(id=k,name=n,cost=c,owned=k in spec['owned'],active=active==k,
+                    snippet=text if active==k and not spec.get('used') else '') for k,(n,c,text) in SPECIALIZATIONS.items()])
+
+
+def specialize(service, body):
+    with service.store._locked():
+        guard = _guard_deterministic_tx(service,body,{'request_id','base_revision','save_epoch','mode','spec_id'},'横向专精')
+        if guard['replayed']:
+            return dict(status='committed',receipt=guard['receipt'],replayed=True)
+        key, mode = body['spec_id'], body['mode']
+        if not isinstance(key,str) or key not in SPECIALIZATIONS or mode not in ('try','buy','equip'):
+            raise rr.RoundError('专精或操作无效')
+        state, memory, recent = save_store.load_bundle(service.root,guard['files'])
+        spec = state['mechanics']['specializations']
+        host = state['panels']['系统宿主']
+        before = host['经验值']
+        price = SPECIALIZATIONS[key][1] if mode=='buy' else 0
+        if mode=='buy':
+            if key in spec['owned'] or before < price:
+                raise rr.RoundError('已掌握或经验不足')
+            spec['owned'].append(key)
+            host['经验值'] -= price
+            if spec.get('trial')==key:
+                spec.pop('trial'); spec.pop('used',None)
+                spec['equipped']=key
+        else:
+            if spec.get('locked'):
+                raise rr.RoundError('本场已准备，转场或过夜后可换')
+            if mode=='try':
+                if spec.get('tried') or key in spec['owned']:
+                    raise rr.RoundError('已试用或已掌握')
+                spec.update(tried=True,trial=key,equipped='')
+            elif key in spec['owned']:
+                spec['equipped']=key
+                spec.pop('trial',None); spec.pop('used',None)
+            else:
+                raise rr.RoundError('尚未掌握')
+            spec['locked']=True
+        with tempfile.TemporaryDirectory(prefix='work-',dir=service.store.runtime) as name:
+            stage=Path(name)
+            for filename,raw in guard['files'].items():
+                if raw is not None:
+                    rr._atomic(stage/filename,raw)
+            save_store.save_bundle(stage,state,memory,recent)
+            receipt=_publish_deterministic_stage(service,guard,stage,dict(kind='specialize',spec_id=key,mode=mode,
+                cost_exp=price,exp_before=before,exp_after=host['经验值']))
+        return dict(status='committed',receipt=receipt,replayed=False)
+
+
+def _settle_visits(state, body, parsed, facts, moved):
+    """Use ordered onstage results only. Dialogue establishes a choice, never a completed action."""
+    clock = state['runtime'].get('clock') or parsed.get('clock') or {}
+    day = clock.get('day')
+    turn = state['runtime']['action_index']
+    if not day or turn < 1:
+        return
+    visits = state['mechanics']['visits']
+    room = set(parsed.get('present') or ()) - {'徐志北'}
+    intl = state['intimate']
+    place = state['presence']['徐志北']['location']
+    stable = parsed['cost']['kind']=='action' and not moved and not parsed.get('interruption') and parsed['sleep']['kind']=='none'
+    for h, row in visits.items():
+        def clear(*keys):
+            for k in keys:
+                row.pop(k,None)
+        if any(row.get(k,{}).get('day',day)!=day for k in ('tired','closer','lead','delegate','bag','led')):
+            clear('tired','closer','lead','delegate','bag','led')
+        if 'invite' in row and day > row['invite']['day']+1:
+            clear('invite')
+        if 'hung' in row and day > row['hung']['day']+1:
+            clear('hung','view')
+        if not stable or h not in room or state['presence'][h]['location'] != place:
+            clear('tired','closer','bag','led','lead','delegate')
+            continue
+        private = room == {h} and intl.get('privacy')=='locked_private' and set(intl.get('present_actors',()))==room
+        stopped = any(f['heroine']==h and f['kind']=='stop' for f in facts)
+        if not private or stopped or (h=='沈知韫' and place=='公司'):
+            clear('tired','closer','led','lead','delegate')
+        if (intl['body_feedback'][h].get('hand') or {}).get('withdrawn'):
+            clear('gesture','public','led')
+        for i,m in enumerate(body['messages']):
+            kind, speaker = m.get('kind'), m.get('speaker')
+            text = m.get('text','').strip().rstrip('。！!')
+            speech = kind=='dialogue' and speaker==h
+            if kind=='narration' and text.startswith(h):
+                text = text[len(h):]
+            elif kind=='action' and speaker==h:
+                text = text.removeprefix(h).removeprefix('我')
+            elif not speech:
+                continue
+            def match(pattern):
+                return re.fullmatch(pattern,text)
+            def mark(key):
+                row[key] = dict(day=day,round=turn,message_index=i)
+            def prior(key):
+                return key in row and row[key]['day']<=day and (row[key]['round'],row[key]['message_index']) < (turn,i)
+            if h=='徐念薇':
+                studio = place=='工作室' or (place=='徐家主宅' and '画室' in intl.get('sub_location',''))
+                if speech:
+                    if match('(?:我想|请你)?(?:松手|停一下|别再用掌心手势|以后不用这个手势了)'):
+                        clear('gesture','public','led'); mark('corrected')
+                    elif private and not stopped and match('(?:以后|下次|我们约好)[，,]?(?:我)?(?:用|就用)掌心手势(?:示意|提醒你)(?:换支点|换个地方握|松手)'):
+                        clear('public','led','corrected'); mark('gesture')
+                        row['gesture']['detail'] = re.search('换支点|换个地方握|松手',text)[0]
+                    elif prior('gesture') and not stopped and match('我同意(?:把掌心手势用于公开试挂|公开试挂时也用掌心手势)'):
+                        mark('public')
+                    elif match('(?:公开试挂时)?不要再用掌心手势'):
+                        clear('public','led')
+                    elif studio and match('(?:我同意你|请你|你可以)(?:去)?取(?:回)?稿袋'):
+                        mark('bag')
+                    elif match('(?:别|不要|不用)取稿袋'):
+                        clear('bag')
+                    elif studio and prior('hung') and prior('view') and day==row['hung']['day']+1 and row['view']['day']==day and match('我(?:已经)?(?:核实|确认)(?:了)?这幅画的(?:角度|位置|尺寸)(?:合适|没问题|无误)'):
+                        mark('verified')
+                        record_achievement(state,'outside_frame',h,'studio',turn,trial_hung=True,changed_view=True,verified=True)
+                    continue
+                if match('(?:立即|随即)?(?:收回了?手|抽回了?手)'):
+                    clear('gesture','public','led'); mark('corrected')
+                elif prior('gesture') and row['gesture']['round']<turn and (private or prior('public')) and not stopped and match('(?:主动)?用掌心手势(?:示意|带着)徐志北(?:换支点|换个地方握|松手)'):
+                    if text.endswith(row['gesture']['detail']):
+                        mark('led')
+                    else:
+                        clear('led','public','gesture'); mark('corrected')
+                elif studio and prior('bag') and row['bag']['day']==day and match('接过了?徐志北取回的稿袋'):
+                    clear('bag'); mark('collected')
+                elif studio and match('(?:(?:和|与)徐志北(?:一起)?)?(?:完成了?试挂|试挂好(?:了)?(?:画稿|画框)|把画稿试挂在了?墙上)'):
+                    clear('view','verified'); mark('hung')
+                elif studio and match('(?:撤下|取下)了?(?:画稿|画框)'):
+                    clear('hung','view')
+                elif studio and prior('hung') and day==row['hung']['day']+1 and match('(?:换了?(?:一个)?(?:观看位置|位置|角度)|退到门口|走到侧面)(?:重新)?(?:看|查看|核对)(?:了)?(?:这幅画|画稿|试挂效果)'):
+                    mark('view')
+            elif h=='沈知韫':
+                if place=='公司':
+                    if not speech and match('(?:翻开|核对了?)报价附件[，,]确认(?:报价)?(?:已含|包含|不含|未含)返程费'):
+                        clear('included','excluded','adopted','aware','consult')
+                        mark('excluded' if re.search('不含|未含',text) else 'included')
+                    elif not speech and (prior('included') or prior('excluded')) and match('(?:将|把)徐志北(?:在)?草稿(?:里|中|上)?的返程费修改(?:写入|纳入|列入)了?(?:最终)?(?:报价决议|会议决议|最终报价)'):
+                        clear('aware'); mark('adopted')
+                    elif match('(?:我)?(?:撤回|否决|拒绝)了?(?:草稿中)?(?:这处|这项|返程费)修改'):
+                        clear('adopted','aware')
+                    elif speech and (prior('included') or prior('excluded')) and prior('adopted') and match('我(?:知道|确认|看到了?)[，,]?你(?:在)?草稿(?:里|中|上)?的返程费修改(?:已|已经)?(?:进入|写入|纳入)了?(?:最终)?(?:报价决议|会议决议|最终报价)'):
+                        mark('aware')
+                        record_achievement(state,'draft_counts',h,'return_fee',turn,adopted=True,aware=True)
+                    elif speech and prior('aware') and day>row['aware']['day'] and match('(?:这次|今天)?(?:我想|我来)找你(?:一起)?商量(?:一下)?(?:新|下一份|这份)(?:报价|草稿)'):
+                        mark('consult')
+                if private and speech and not stopped:
+                    if match('(?:我)?(?:只是|就是)?(?:站久了|脚酸了|脚酸)[，,]?(?:只)?想坐(?:下|一会儿)'):
+                        clear('closer','lead','delegate'); mark('tired')
+                    elif place!='公司' and match('我想靠近你[，,](?:这次我来带|这次你来安排)'):
+                        clear('tired','lead','delegate'); mark('closer'); mark('lead' if '我来带' in text else 'delegate')
+            elif h=='苏婉青':
+                if speech and match('我(?:不想|不愿|不再|不会)(?:替你|帮你)?传话'):
+                    mark('declined')
+                elif speech and match('(?:我决定)?(?:取消|改天再约|明天不去)(?:明天的)?(?:私人饭约|吃饭)?'):
+                    clear('invite')
+                elif speech and match('我(?:今天)?(?:失约了|没能赴约)'):
+                    clear('invite'); mark('missed')
+                elif private and speech and match('(?:我愿意|我答应|好)[，,]?明天(?:中午|晚上)?(?:只和你|就我们两个|咱们俩单独)(?:一起)?吃饭'):
+                    if prior('attended'):
+                        mark('next')
+                    clear('missed'); mark('invite')
+                    row['invite']['detail'] = '中午' if '中午' in text else '晚上' if '晚上' in text else '不限'
+                elif private and not speech and prior('invite') and day==row['invite']['day']+1 and match('(?:如约|按约)(?:和|与)徐志北(?:单独|两个人一起)(?:吃完了?|用完了?)(?:这顿饭|午饭|晚饭|午餐|晚餐)'):
+                    slot = row['invite']['detail']
+                    time = clock.get('time','')
+                    if slot=='中午' and (not '10:00'<=time<'15:00' or '晚' in text):
+                        continue
+                    if slot=='晚上' and (not '17:00'<=time<'24:00' or '午' in text):
+                        continue
+                    mark('attended'); clear('invite')
+                    record_achievement(state,'two_settings',h,'meal',turn,private_invite=True,attended=True,alone=True)
+                elif private and not speech and match('在小票上写下了?[「“]?三克[」”]?'):
+                    clear('seen'); mark('written')
+                elif private and not speech and prior('written') and match('把写着[「“]?三克[」”]?的小票给徐志北看了[，,]徐志北(?:也)?看清了(?:字迹|那两个字)'):
+                    mark('seen')
+                elif private and speech and match('(?:我)?今天(?:想|要)自己来'):
+                    clear('care'); mark('own')
+                elif private and not speech and match('把餐盘交给了?徐志北[，,]自己坐下休息(?:了)?'):
+                    clear('own'); mark('care')
+
+
+def settle_growth(state, previous, meta, facts, body, parsed, moved, gifts=()):
+    spec = state['mechanics']['specializations']
+    turn = state['runtime']['action_index']
+    records = state['mechanics']['achievements']
+    start = len(records)
+    _settle_visits(state, body, parsed, facts, moved)
+    changed = moved or parsed['sleep']['kind']=='overnight'
+    if parsed['cost']['kind']=='action':
+        key = spec['equipped'] or spec.get('trial')
+        if key in SPECIALIZATIONS and not spec.get('used'):
+            spec['locked']=True
+            if key!='hold' and spec.get('trial') and body['input'].strip(' （）()。')==SPECIALIZATIONS[key][2]:
+                spec['used']=True
+        for who in meta.get('resumed_arrangements',{}):
+            agreed = [r['message_index'] for r in facts if r['heroine']==who and r['kind']=='resume_agreed' and r['occurred']]
+            if agreed and any(r['heroine']==who and r['kind']=='touch' and r['occurred'] and r.get('eligible')
+                              and r['message_index']>min(agreed) for r in facts):
+                record_achievement(state,'resume',who,'call',turn,brief_pause=True,mutual=True,continued=True)
+        for who in save_store.HEROINES:
+            for zone, old in previous['intimate']['body_feedback'][who].items():
+                now=state['intimate']['body_feedback'][who].get(zone,{})
+                if (old.get('anchor_id') and now.get('anchor_id') and old.get('preference')!=now.get('preference')
+                        and not moved and not parsed.get('interruption') and who in parsed.get('present',())
+                        and not any(r['heroine']==who and r['kind']=='stop' for r in facts)):
+                    if any(r['heroine']==who and r.get('zone')==zone and r['kind']=='touch' and r['occurred'] and r.get('eligible') for r in facts):
+                        record_achievement(state,'remembered',who,zone,turn,prior=True,adjusted=True,confirmed=True)
+        for gift in gifts:
+            who=gift['recipient']
+            if not gift['transferred'] or who not in save_store.HEROINES:
+                continue
+            for i,msg in enumerate(body['messages']):
+                if not any(hit['result']=='accepted' and hit['message_index']<i for hit in gift['evidence']):
+                    continue
+                if msg.get('kind')=='action' and msg.get('speaker')==who and re.fullmatch(r'(?:我|'+who+r')?把刚收到的'+re.escape(gift['item_name'])+r'锁进了保险柜[。]?',msg['text']):
+                    record_achievement(state,'both_done',who,gift['item_id'],turn,delivered=True,protected=True,
+                        delivery_id='transfer',protection_id=f'message.{i}')
+    if changed:
+        spec.pop('locked',None)
+        spec.pop('trial',None); spec.pop('used',None)
+    return [f"{r['actor']} · 成就「{ACHIEVEMENTS[r['id']][0]}」" for r in records[start:]]
 
 
 def host_skills_view(st=None):
@@ -699,7 +1004,7 @@ def infer_buff_domain_and_scope(bname, bdesc, *, item_category='', item_blob='',
     tgt = str(target_hint or '').strip()
 
     # 1. Domain inference (strict separation: non-sensual tools NEVER leak into 'sensual')
-    if '体液锁定' in str(bname or ''):
+    if bname == '持续_体液锁定':
         domain = 'physiology'
     elif _BUFF_DOMAIN_PROXY_RE.search(blob):
         domain = 'proxy'
@@ -738,46 +1043,46 @@ def infer_buff_domain_and_scope(bname, bdesc, *, item_category='', item_blob='',
 
 
 def apply_impression_rewrite(state, who, calc_notes_out=None):
-    """Apply T4 覆水沙漏（印象改写）dark-box relief: lower resentment by 35 and clear latest negative impression."""
-    if not isinstance(state, dict) or who not in save_store.HEROINES:
+    """Compatibility hook. Only an unspent rephrasing invitation is available."""
+    if who not in save_store.HEROINES:
         return None
-    mind_box = state.setdefault('npc_mind', save_store.default_npc_mind())
-    mslot = mind_box.setdefault(
-        who,
-        {'mood': '', 'mood_ttl': 0, 'preoccupation': '', 'impressions': [], 'aff_delta_last': 0, 'resentment': 0, 'last_shift_kind': ''},
-    )
-    old_res = max(0, int(mslot.get('resentment') or 0))
-    new_res = max(0, old_res - 35)
-    mslot['resentment'] = new_res
-    if mslot.get('last_shift_kind') == 'true_friction':
-        mslot['last_shift_kind'] = ''
-    imps = list(mslot.get('impressions') or [])
-    neg_rx = re.compile(r'惊怒|抗拒|厌恶|崩溃|粗暴|强行|羞辱|反感|戒备|芥蒂|不快|狼狈|失态')
-    neg_idx = next(
-        (i for i in range(len(imps) - 1, -1, -1) if isinstance(imps[i], dict) and neg_rx.search(str(imps[i].get('text') or ''))),
-        None,
-    )
-    removed_imp = ''
-    if neg_idx is not None:
-        removed_imp = str(imps.pop(neg_idx).get('text') or '')
-        mslot['impressions'] = imps
-    elif imps:
-        removed_imp = str(imps.pop().get('text') or '')
-        mslot['impressions'] = imps
-    if isinstance(calc_notes_out, list):
-        calc_notes_out.append({
-            'scope': 'mind',
-            'target': who,
-            'text': f'{who} 覆水沙漏（印象改写）生效：心理裂痕大幅淡化（{old_res} → {new_res}），近期负面印象已重写',
-            'level': 'positive',
-        })
-    return {'old_resentment': old_res, 'new_resentment': new_res, 'removed_impression': removed_imp}
-
-
-def _apply_live_impression_rewrite_if_needed(state, who, blob, calc_notes_out=None):
-    if re.search(r'印象改写|记忆改写|覆水沙漏', str(blob or '')):
-        return apply_impression_rewrite(state, who, calc_notes_out=calc_notes_out)
+    rows = state.get('buffs',{}).get('actors',{}).get(who,())
+    if any(save_store.buff_effect_id(b)=='rephrase' and b.get('turns',0)>0 and not b.get('spent') for b in rows):
+        return {'opportunity':'rephrase', 'target':who}
     return None
+
+
+def _advance_item_choices(state, present, player, messages, notes):
+    # One verified step per action. No history edits or invented deliveries.
+    buffs = state['buffs']
+    for who in present:
+        if (who in save_store.HEROINES and who in player and '重新表达刚才的话' in player
+                and not re.search('不想|不要|不再|没有|拒绝',player)):
+            for b in buffs['actors'][who]:
+                if save_store.buff_effect_id(b)=='rephrase':
+                    b['spent'] = True
+    rows = [b for b in buffs['host'] if save_store.buff_effect_id(b,'host')=='errand' and b['turns']>0]
+    if not rows:
+        return False
+    row = max(rows,key=lambda b:(bool(b.get('phase')),b['tier'],b['turns']))
+    step = row.get('phase','')
+    lines = [t for m in messages if m['kind'] in ('action','narration') for t in re.split('[。！？，,]',m['text'])
+             if not re.search('没有|没能|未|不|拒绝|打算|准备|假如|可能|如果|“|「',t)]
+    path = {'':('ordered',r'(?:委托|请|派)(?:助理|代行人).{0,8}(?:取|送|跑腿|核对)'),
+            'ordered':('accepted',r'(?:助理|代行人).{0,6}(?:接单|接下了委托|答应了)'),
+            'accepted':('returned',r'(?:助理|代行人).{0,8}(?:送回|取回|带回).{0,6}(?:材料|文件|单据)'),
+            'returned':('verified',r'(?:我|徐志北).{0,6}(?:核验|核对).{0,8}(?:材料|文件|单据).{0,4}(?:无误|属实)')}
+    if step not in path:
+        return False
+    phase, pattern = path[step]
+    if not step and (not re.search(pattern,player) or re.search('不|别|取消',player)):
+        return False
+    if not any(re.search(pattern,t) for t in lines):
+        return False
+    row['phase'] = phase
+    label = {'ordered':'已委托，等待接单','accepted':'已接单，可以留在原地处理其他事','returned':'材料已送回，等待核验','verified':'已核对材料'}[phase]
+    notes.append(dict(scope='proxy',target='系统宿主',text=label,level='info'))
+    return phase=='verified'
 
 
 def parse_buff_effect_v3(eff_str, *, item_category='', item_blob='', usage_mode='', target_hint=''):
@@ -812,6 +1117,7 @@ def parse_buff_effect_v3(eff_str, *, item_category='', item_blob='', usage_mode=
             'tier': tier,
             'domain': domain,
             'scope': scope,
+            'effect_id': save_store.buff_effect_id({'domain':domain},scope),
             'desc': bdesc,
         }
     # 5-part or 4-part static catalog format -> deterministic domain/scope classification
@@ -827,16 +1133,15 @@ def parse_buff_effect_v3(eff_str, *, item_category='', item_blob='', usage_mode=
         else:
             tier = 'L1'
             bdesc = rest
-    domain, scope = infer_buff_domain_and_scope(
-        bname, bdesc, item_category=item_category, item_blob=item_blob,
-        usage_mode=usage_mode, target_hint=target_hint,
-    )
+    # Legacy short strings have no reliable mechanical scope. Never parse prose as permission.
+    domain, scope = ('sensual','actor') if item_category=='sensual' else ('mental','actor')
     return {
         'name': bname,
         'turns': bturns,
         'tier': tier,
         'domain': domain,
         'scope': scope,
+        'effect_id': save_store.buff_effect_id({'domain':domain},scope),
         'desc': bdesc,
     }
 
@@ -1268,6 +1573,11 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         eff = ''
         blevel_now = ''
         bturns_now = 0
+        if raw_eff.startswith('buff:'):
+            parsed_raw = parse_buff_effect_v3(raw_eff) if VALID_SYSTEM_EFFECT_RE.fullmatch(raw_eff) else None
+            if not parsed_raw or parsed_raw['effect_id'] in ('inactive','physiology'):
+                rejected.append(f'{name} 作用对象与效果不匹配')
+                continue
         if raw_eff.startswith('host_stamina:'):
             eff = ''
         elif is_host_law:
@@ -1987,7 +2297,6 @@ def _sanitize_director_echo(raw, catalog, dstate, is_action, *, secrets_unlocked
 _STALE_MORNING_TIME_RE = re.compile(r'明早|今早|早间|清晨|八点|九点|十点|上午')
 _STALE_ANY_TIME_RE = re.compile(r'明早|明天|今早|早间|清晨|八点|九点|十点|午间|中午|午后|今晚|深夜|今夜')
 _TRANSIENT_WEATHER_SEED_RE = re.compile(r'STORM|RAIN|WEATHER|WIND|雷|急雨|暴雨|起风|阴沉|天气|阵雨|骤雨', re.I)
-_BLINDED_BUFF_RE = re.compile(r'归声覆目|眼罩|蒙眼|视觉全屏蔽|盲目')
 
 
 def heal_stale_task_if_needed(st_obj, *, cur_round=1):
@@ -2017,7 +2326,7 @@ def heal_stale_task_if_needed(st_obj, *, cur_round=1):
         tier = str(cur.get('tier') or 'small').strip()
         step = 8 if tier == 'small' else (14 if tier == 'medium' else 20)
         su_unlk = bool((st_obj.get('mechanics') or {}).get('su_affection_85_unlocked'))
-        cap = (95 if (su_unlk or cur_val > 85) else 85) if target == '苏婉青' else 100
+        cap = (95 if su_unlk else 85) if target == '苏婉青' else 100
         new_goal = min(cap, max(cur_val + 4, min(goal_val, cur_val + step)))
         if new_goal < goal_val:
             cur['value'] = new_goal
@@ -2044,6 +2353,9 @@ def advance_npc_mind(
     slot_changed=False,
     physiology_map=None,
     body_acts=None,
+    facts=(),
+    source_round=1,
+    resting_in_afterglow=(),
 ):
     """Decay transient moods/impressions, maintain dark-box resentment/shift kind, and apply Stage 2 mind_updates."""
     if not isinstance(st_final, dict):
@@ -2120,7 +2432,7 @@ def advance_npc_mind(
         # 3. Apply Stage 2 mind_updates (zero-cost piggyback on director_echo)
         patch = updates.get(name)
         preocc_updated = False
-        if isinstance(patch, dict):
+        if name in cast_set and isinstance(patch, dict):
             if patch.get('mood'):
                 slot['mood'] = _clean_single_line(patch['mood'])[:40]
                 slot['mood_ttl'] = 2
@@ -2165,9 +2477,9 @@ def advance_npc_mind(
             has_explicit_reject = (t_aff01 in a_tags) or (t_aff02 in a_tags)
             if t_aff02 in a_tags:
                 res_gain += 35
-            if t_aff01 in a_tags:
+            elif t_aff01 in a_tags:
                 res_gain += 12
-            if t_ds10 in d_tags:
+            elif t_ds10 in d_tags:
                 res_gain += 8
             if (t_sh09 in s_tags) or (t_sh14 in s_tags):
                 res_gain += 12
@@ -2175,7 +2487,7 @@ def advance_npc_mind(
             if pre_sta is not None and int(pre_sta) <= 15 and ((t_sh03 in s_tags) or (t_sh04 in s_tags)):
                 res_gain += 15
             # Only add drop-based resentment when no explicit rejection tag already accounted for it
-            if (not is_coy) and (not is_consensual) and (not has_explicit_reject) and dval <= -6:
+            if (not is_coy) and (not is_consensual) and not res_gain and dval <= -6:
                 res_gain += 8
             h_phys_m = (physiology_map or {}).get(name) if isinstance(physiology_map, dict) else None
             h_hormone_m = str((h_phys_m or {}).get('hormone_phase') or '') if isinstance(h_phys_m, dict) else ''
@@ -2192,10 +2504,41 @@ def advance_npc_mind(
                 res_cap = 18 if (engine is not None and float((getattr(engine, 'HEROINE_PHYS_PROFILE', {}).get(name) or {}).get('coercion_resentment_mult') or 1.0) > 1.0) else 15
                 res_gain = min(res_cap, res_gain)
 
+            # Time, gifts and skills may ease tension. Only a matching action settles an issue.
+            if name in cast_set:
+                history = slot.setdefault('relations', {})
+                pending = dict(history.get('pending') or {})
+                shared = dict(history.get('shared') or {})
+                rows = [r for r in facts if r['heroine']==name and r['occurred']]
+                if name == '苏婉青' and 'INTEL-002' in st_final['mechanics']['secrets_unlocked']:
+                    for row in rows:
+                        if row['kind'] in ('protect', 'report'):
+                            st_final['intel']['su_defection_confirmed'] = row['kind']=='protect'
+                new_issues = {r['topic'] for r in rows if r['kind']=='rupture'}
+                if has_explicit_reject or any(r['kind']=='stop' and r['initiator']==name and r.get('boundary') for r in rows):
+                    new_issues.add('接触')
+                if any(r['kind']=='stop' and r.get('player_pause') for r in rows):
+                    new_issues.add('玩家暂停')
+                elif any(r['kind']=='resume_offer' for r in rows):
+                    pending.pop('玩家暂停', None)
+                for r in rows:
+                    if r['kind']=='repair' and r['topic'] in pending and r['topic'] not in new_issues:
+                        pending.pop(r['topic'])
+                        if r['topic'] not in ('空间','接触'):
+                            shared[r['topic']] = source_round
+                    elif r['kind']=='shared' and r['topic'] not in pending:
+                        shared[r['topic']] = source_round
+                    elif (r['kind']=='touch' and _active_initiative(r,name)
+                          and not {'空间','接触','玩家暂停'}.intersection(pending.keys() | new_issues)):
+                        shared['接触'] = source_round
+                for topic in sorted(new_issues):
+                    pending[topic] = source_round
+                slot['relations'] = save_store.normalize_relations(dict(pending=pending,shared=shared))
+
             # 4b. Resentment healing on sincere respectful interaction & time cooling
             res_heal = 0
             if res_gain == 0:
-                if action_category in ('A', 'B') and name in cast_set and not s_tags and (t_aff01 not in a_tags) and (t_aff02 not in a_tags) and (t_ds10 not in d_tags):
+                if name not in resting_in_afterglow and action_category in ('A', 'B') and name in cast_set and not s_tags and (t_aff01 not in a_tags) and (t_aff02 not in a_tags) and (t_ds10 not in d_tags):
                     if any(t in deep_warm_aff for t in a_tags):
                         res_heal += 20
                     elif any(t in mild_warm_aff for t in a_tags) or has_warm_host:
@@ -2208,14 +2551,6 @@ def advance_npc_mind(
                 h_skills_mind = set(((st_final.get('mechanics') or {}).get('host_skills') or []))
                 heal_mult = 1.0
                 if 'social_insight' in h_skills_mind:
-                    heal_mult *= 1.5
-                has_med_buff = any(
-                    isinstance(b, dict) and str(b.get('domain') or '').strip().lower() == 'medical' and int(b.get('turns') or 0) > 0
-                    for b in (((st_final.get('buffs') or {}).get('actors') or {}).get(name) or ())
-                )
-                if has_med_buff:
-                    heal_mult *= 1.5
-                if pre_sta is not None and int(pre_sta) < 35 and action_category in ('A', 'B') and name in cast_set and not s_tags:
                     heal_mult *= 1.5
                 if (not is_preg_m) and h_hormone_m == '温养休整期' and action_category in ('A', 'B') and name in cast_set and not s_tags:
                     heal_mult *= 1.5
@@ -2291,7 +2626,7 @@ def build_scene_entry_snapshot(root, location, cast, weekday='', clock=None, dir
     if not cast:
         return {}
     room_set = {a for a in (present_actors or ()) if a in cast}
-    target_cast = [c for c in cast if (not room_set or c in room_set)]
+    target_cast = [c for c in cast if present_actors is None or c in room_set]
     if not target_cast:
         return {}
     slot = _clock_time_slot(clock)
@@ -2553,8 +2888,8 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
 
     intl_state = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
     intimate_active = bool(intl_state.get('scene_active'))
-    present_actors = [a for a in (intl_state.get('present_actors') or []) if a in cast]
-    eff_present = set(present_actors) if present_actors else set(cast)
+    present_actors = save_store.room_actors(intl_state, cast)
+    eff_present = set(present_actors)
     cur_privacy = str(intl_state.get('privacy') or 'open_public')
     attire_map = intl_state.get('attire') if isinstance(intl_state.get('attire'), dict) else {}
     deployed_items = [d for d in ((state or {}).get('deployed_items') or []) if isinstance(d, dict)]
@@ -2579,7 +2914,10 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     banned_labels = [channels_map[c] for c in recent_channels if c in channels_map]
     tier_weights = cfg.get('tier_weights') or {'tier1': 50, 'tier2': 38, 'tier3': 12}
 
-    heroines_here = [c for c in char_stats if c in eff_present]
+    blocked = {name for name,plan in ((state or {}).get('relation_options') or {}).items() if plan.get('strained')}
+    blocked.update(name for name,mind in ((state or {}).get('npc_mind') or {}).items()
+                   if {'玩家暂停','空间','接触'}.intersection(mind.get('relations',{}).get('pending',{})))
+    heroines_here = [c for c in char_stats if c in eff_present and c not in blocked]
     has_heroine_here = bool(heroines_here) and location in ('徐家主宅', '市中心顶层公寓', '工作室', '公司')
     pity_turns = pacing['heroine_pity_turns']
     pity_ready = bool(has_heroine_here and not intimate_active and heroine_cd <= 0 and sensual_drought >= pity_turns)
@@ -2603,6 +2941,8 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         if locs and location not in locs:
             continue
         req_cast = beat.get('required_cast') or []
+        if is_heroine_beat and blocked.intersection(req_cast):
+            continue
         if any(c not in cast for c in req_cast):
             continue
         if 'requires_door_catch' in beat:
@@ -2643,7 +2983,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 if cst['aff'] < min_aff or cst['sha'] > max_sha or cst['des'] < min_des or cst['dep'] < min_dep:
                     gate_ok = False
                     break
-                if req_unrel and not (cst['unrelieved'] >= 1 or cst['fluid_lock'] or cst['des'] >= 80):
+                if req_unrel and (cst['unrelieved'] < 1 or cname not in eff_present):
                     gate_ok = False
                     break
             if not gate_ok:
@@ -2828,8 +3168,8 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     traces_dir = intl_state.get('traces') if isinstance(intl_state.get('traces'), dict) else {}
     if any(
         str((mind_dir.get(n) or {}).get('last_shift_kind') or '') == 'coy_fluster'
-        or any(str((t or {}).get('kind') or '') in ('极敏余韵', '腿软潮红', '湿润水痕') for t in (traces_dir.get(n) or []))
-        for n in cast
+        or any(str((t or {}).get('kind') or '') in ('极敏余韵', '腿软潮红') for t in (traces_dir.get(n) or []))
+        for n in heroines_here
     ):
         p_tension += 0.08
     if location == '徐家主宅' and '苏婉青' in cast:
@@ -3675,10 +4015,117 @@ def minute(clock):
     return (clock['day']-1)*1440+hour*60+part
 
 
+# Only whole, unaccompanied commands use the local pause path.
+PURE_PAUSE = re.compile(r'\s*[（(]?\s*(?:我|请)?(?:先)?(?:停一下|停下来|停下|停手|停|住手|别继续|不要了|放开我|到此为止|暂停|结束|停止)(?:接触|亲吻|拥抱|动作|互动)?[吧。！!…\s]*[）)]?[。！!\s]*')
+
+
+def is_pause(text, command=None):
+    return not command and bool(PURE_PAUSE.fullmatch(text or ''))
+
+
+def check_load(engine, panels, facts, grouped=None):
+    # Draft checks and final validation share limits. Only confirmed facts reach settlement.
+    heavy = {engine._event_tag(k) for k in ('SHAME_03','SHAME_04','DS_10','DS_16','DS_17','DS_18')}
+    light = {engine._event_tag(k) for k in ('SHAME_01','SHAME_02','DS_04','DS_08','DS_09','DS_14','DS_15')}
+    for who in save_store.HEROINES:
+        sta = panels[who]['体力']
+        if sta > 15:
+            continue
+        own = [r for r in facts if r['heroine']==who and r['occurred']]
+        tags = {t for g in ('shame_events','ds_events') for t in (grouped or {}).get(g,{}).get(who,())}
+        touches = [r for r in own if r['kind']=='touch']
+        high = bool(tags & heavy or any(r['rank']>=3 for r in touches) or any(r['kind']=='peak' for r in own))
+        load = high or tags & light or any(r.get('zone') or r.get('stim') or r['rank']>=2 for r in touches)
+        if high or (sta==0 and load):
+            rule = '只保留无负荷相处、休息与照料' if sta==0 else '请改成轻负荷动作、换支点或休息'
+            raise rr.RoundError(f'{who}体力{sta}，{rule}。括号或补标签不能提高可承受负荷')
+
+
+_LABOR = re.compile(r'搬(?:起|动|着|运|完|了)|扛(?:起|着|了)|抬(?:起|着|了).{0,6}(?:箱|桌|画框|行李)|负重|长跑|冲刺跑|剧烈运动|跑完.{0,4}公里')
+_RESTLESS = re.compile(r'失眠|彻夜未眠|一夜(?:没|未)睡|没合眼|睡不着|通宵未眠')
+
+
+_SLEEP = re.compile(r'入睡|睡着|睡去|睡到|睡了|睡过|睡下|安睡|安稳.{0,4}睡|一夜好眠|熟睡|酣睡|沉睡|醒来|醒时|一觉|入眠|安眠')
+_NAP = re.compile(r'午睡|小憩|小睡|打盹|眯了|睡了|睡着')
+_BREAK = re.compile(r'休[息整]|歇|小憩|小睡|午睡|打盹|眯|闭目|缓一缓|养神|躺下|睡|醒来|入眠')
+_UNREAL_REST = re.compile(r'没有|没能|没[睡歇]|并未|还没|未曾|未能|未睡|不曾|不想|不肯|拒绝|别再|计划|打算|准备|想要|如果|假如|提议|建议|听说|[？?]')
+
+
+def _rest_evidence(messages, evidence, pattern, target='徐志北'):
+    """Check the containing clause too, so a clipped quote cannot drop a negation."""
+    quote = _norm_evidence_text(evidence,'surface').strip('。！!；; ')
+    for msg in messages:
+        if msg.get('kind') not in ('narration','action'):
+            continue
+        line = _norm_evidence_text(msg['text'],'surface')
+        if not quote or quote not in line:
+            continue
+        for clause in re.split(r'[，,。；;！!]',line):
+            if not (clause and (quote in clause or clause in quote) and pattern.search(clause)):
+                continue
+            if _UNREAL_REST.search(clause) or _RESTLESS.search(clause) or re.search('[“「]',clause):
+                continue
+            named = [h for h in (*save_store.HEROINES,'徐志北') if h in clause]
+            if named and target not in named:
+                continue
+            if target!='徐志北' and re.search(r'^(?:我|你)(?:在|从|已经|睡|午睡|小憩|眯)',clause):
+                continue
+            return True
+    return False
+
+
+def physical_work(engine, text, cast):
+    """Find explicit exertion and completed handovers. Do not infer consent or fatigue from a pose."""
+    workers, relieved = set(),set()
+    for clause in re.split(r'[，,。；;！!\n]', text):
+        clause = _norm_evidence_text(clause,'surface')
+        if engine._NOT_FACT.search(clause) or re.search(r'不再|没有|拒绝|别再|不必|提议|询问|“|「|未能|不用',clause):
+            continue
+        for who in cast:
+            if who not in save_store.HEROINES:
+                continue
+            if re.search(r'(?:我|徐志北|你)(?:已经|主动|走过去)?(?:替|帮|从)'+who+r'(?:手里|手中|肩上)?(?:接过|接下|搬走|搬起|搬完|扛起|扛走|承担了)',clause):
+                relieved.add(who)
+            elif re.match(r'\s*'+who+r'(?:自己|独自|主动|亲自|仍然|又|继续|已经|正|一口气|用力|勉强)*'+r'(?:'+_LABOR.pattern+r')',clause):
+                workers.add(who)
+    return workers, relieved-workers
+
+
+def check_proposal(root, files, text):
+    st,_,recent = save_store.load_bundle(Path(root),files)
+    history = [m for seg in recent.get('segments',[]) for m in seg.get('messages',[])]
+    _protect_thoughts(history,[text])
+    if re.search(r'(?:听见|听到|读到|看到|看穿|根据|引用).{0,8}(?:她|沈知韫|苏婉青|徐念薇|你)的?(?:心声|内心独白)',text):
+        raise rr.RoundError('只能根据可见反馈发问，心声仅供玩家查看')
+    here = st['presence']['徐志北']['location']
+    room = save_store.room_actors(st['intimate'], [h for h in save_store.HEROINES if st['presence'][h]['location']==here])
+    named = [h for h in save_store.HEROINES if h in text]
+    cast = [h for h in room if not named or h in named]
+    if re.match(r'^（向(?:沈知韫|苏婉青|徐念薇)(?:解释刚才关于|提议私下由|询问能否接回来电前|提议按彼此的示意同步)',text):
+        import interaction_runtime as ir
+        who = named[0]
+        plan = ir.view(rr.RoundStore(root),files)['relation_options'][who]
+        if not any(o['snippet']==text for o in plan['options']):
+            raise rr.RoundError('该提议当前不可用，'+plan['hint'])
+    if not any(st['panels'][h]['体力']<=15 for h in cast):
+        return
+    engine = rr._engine(Path(root),Path(root))
+    draft = text.strip(' （()）！!。')
+    workers,_ = physical_work(engine,draft,cast)
+    for who in workers:
+        if st['panels'][who]['体力']<=15:
+            raise rr.RoundError(f'{who}体力过低，请改成轻负荷动作或由你接手')
+    if not draft.startswith(('我','徐志北',*save_store.HEROINES)):
+        draft = '我' + draft
+    check_load(engine,st['panels'],engine.action_facts([dict(kind='narration',text=draft)],cast))
+
+
 def item_quote(root, files, item_id, quantity=1):
     if not isinstance(item_id,str) or not re.fullmatch(r'ITEM-\d+',item_id):
         raise rr.RoundError('恢复道具ID无效')
-    req_qty = max(1, min(5, int(quantity or 1)))
+    if type(quantity) is not int or not 1 <= quantity <= 5:
+        raise rr.RoundError('单次恢复须为1至5份，未消耗道具')
+    req_qty = quantity
     engine=rr._engine(Path(root),Path(root))
     text=(files[rr.FILES[1]] or b'').decode()
     found=engine._find_item_block(text,item_id=item_id)
@@ -3709,33 +4156,25 @@ def item_quote(root, files, item_id, quantity=1):
     actual_qty = min(req_qty, stock_qty, needed_qty)
     gain=min(single_eff * actual_qty, room)
     return {'item_id':item_id,'name':re.search(r'【道具名称】：([^\n]+)',found['block'])[1].strip(),
-            'effect':single_eff,'recovery':gain,'quantity':actual_qty,'remaining_budget':20-runtime['item_recovered']-gain}
+            'effect':single_eff,'requested':req_qty,'overflow':single_eff*actual_qty-gain,'recovery':gain,'quantity':actual_qty,'remaining_budget':20-runtime['item_recovered']-gain}
 
 
-def active_costs(root, files=None):
-    """Return active A/B/C stamina costs (applies slow-burn intimate continuation discount and carried host_endure law)."""
-    cfg = config(root)
-    res = cfg.get('resource') or {}
+def cost_profile(root, files=None):
+    st_obj = save_store.load_bundle(Path(root),files)[0] if files is not None else None
+    return _cost_profile(config(root)['resource'],st_obj)
+
+
+def _cost_profile(res, st_obj):
     base = dict(COSTS)
-    if files is None:
-        return base
     in_intimate_disc = False
     endure_lv = 0
-    try:
-        st_obj, _, _ = save_store.load_bundle(Path(root), files)
-        intl = (st_obj.get('intimate') or {})
-        min_beats = int(res.get('intimate_min_beats_for_discount', 1))
-        if intl.get('scene_active') and int(intl.get('session_beats', 0) or 0) >= min_beats:
-            disc = res.get('intimate_continuation_costs') or {}
-            base = {
-                'A': int(disc.get('A', base['A'])),
-                'B': int(disc.get('B', base['B'])),
-                'C': int(disc.get('C', base['C'])),
-            }
-            in_intimate_disc = True
-        endure_lv = int(save_store.compute_host_stamina_profile(st_obj, base_max=int(res.get('maximum', 100) or 100)).get('endure_level', 0) or 0)
-    except Exception:
-        pass
+    if st_obj is not None:
+        intl = st_obj['intimate']
+        in_intimate_disc = bool(intl['scene_active'] and intl['session_beats'] >= res.get('intimate_min_beats_for_discount',1))
+        if in_intimate_disc:
+            base.update(res['intimate_continuation_costs'])
+        endure_lv = save_store.compute_host_stamina_profile(st_obj)['endure_level']
+    before_law = dict(base)
     if endure_lv >= 1:
         if in_intimate_disc:
             if endure_lv >= 2:
@@ -3746,7 +4185,12 @@ def active_costs(root, files=None):
             base['A'] = max(1, base['A'] - 1)
             base['B'] = max(1, base['B'] - 1)
             base['C'] = max(1, base['C'] - (2 if endure_lv >= 3 else 1))
-    return base
+    return dict(costs=base, continuation=in_intimate_disc, endure_level=endure_lv,
+                before_law=before_law, minimum=max(1,min(base.values())))
+
+
+def active_costs(root, files=None):
+    return cost_profile(root,files)['costs']
 
 
 def stamina_guard_info(root, files=None):
@@ -3794,19 +4238,31 @@ def quote(root, files, selected, text, command=None):
             rr._integer(item['quantity'],'use_recovery_item.quantity',1)
         if option!='CUSTOM' or not match or match[1]!=item['item_id']:
             raise rr.RoundError('免费道具只能提交纯使用命令，不可混入额外行动')
+    if match and command and not item:
+        raise rr.RoundError('恢复道具不能附带其他操作')
     if match:
+        if item and match[2] and item.get('quantity') is not None and int(match[2])!=item['quantity']:
+            raise rr.RoundError('恢复份数与指令不一致')
         qty_m = int(match[2]) if match[2] else (int(item.get('quantity') or 1) if isinstance(item, dict) else 1)
         item={'code':'use_recovery_item','item_id':match[1],'quantity':qty_m}
-    if runtime['phase']=='resting' or current < MIN_ACTION_COST:
-        if option not in ('REST','BEGIN') or item:
-            raise rr.RoundError('体力不足或正在强制休息，普通行动暂停')
+    profile = cost_profile(root,files)
+    tired = runtime['phase']=='resting' or current < profile['minimum']
+    if option=='REST' or (option=='BEGIN' and tired):
+        if command or (option=='REST' and text!='继续休息'):
+            raise rr.RoundError('休息只能提交单独休息指令')
         kind='rest'
-    elif option=='REST':
-        raise rr.ConflictError('当前没有待完成的强制休息')
-    elif option=='BEGIN':kind='begin'
-    elif item:kind='item'
-    else:kind='action'
-    tier_costs = active_costs(root, files)
+    elif option=='BEGIN':
+        kind='begin'
+    elif is_pause(text,command):
+        kind='pause'
+    elif item:
+        kind='item'
+    elif tired:
+        raise rr.RoundError('体力不足，仍可叫停、休息或使用恢复道具')
+    else:
+        kind='action'
+        check_proposal(root,files,text)
+    tier_costs = profile['costs']
     guard = stamina_guard_info(root, files)
     raw_amount = tier_costs.get(option, tier_costs['C']) if kind=='action' else 0
     amount = apply_stamina_floor(current, raw_amount, guard) if kind=='action' else 0
@@ -3814,9 +4270,11 @@ def quote(root, files, selected, text, command=None):
         raise rr.RoundError('体力不足以预扣本档费用，请选择可用档位或提前使用恢复道具')
     value={'status':'active','scheme':'fixed_tiers','kind':kind,'attribute':'体力','total':amount,
            'before':current,'after':current-amount,'policy_version':2,'option_id':option,
-           'intimate_discount': tier_costs != COSTS,
+           'intimate_discount':profile['continuation'], 'endure_level':profile['endure_level'],
+           'before_law':profile['before_law'], 'tier_costs':tier_costs,
            'stamina_guard': guard['active'], 'stamina_floor': guard['floor'], 'vigor_before': guard['vigor']}
-    if kind=='item':value['item']=item_quote(root,files,item['item_id'],quantity=item.get('quantity',1))
+    if kind=='item':
+        value['item']=item_quote(root,files,item['item_id'],quantity=item.get('quantity',1))
     return value
 
 
@@ -3931,6 +4389,556 @@ def refund(service,tasks,job,status,error):
         commit_tasks(service.store,service.store._files(),tasks)
 
 
+def _verified_keepsakes(items, messages, room):
+    verified = []
+    for item in items:
+        h = item['owner']
+        if h not in room:
+            continue
+        method = item['method']
+        pattern = {'gifted':r'交给我|送给我|递给我|交给徐志北|送给徐志北',
+                   'stolen':r'我.{0,12}(?:偷藏|偷偷收起|藏进|悄悄收起)',
+                   'taken_intimate':r'我.{0,12}(?:收好|收起|留下|保管|收进)'}[method]
+        for m in messages:
+            if m.get('kind') not in ('narration','action'):
+                continue
+            lines = re.split(r'[。！？；\n]',str(m.get('text') or ''))
+            if any(item['name'] in line and (h in line or m.get('speaker')==h) and re.search(pattern,line)
+                   and not re.search('没有|没能|并未|不|别|想|假如|准备|打算|昨天|回想|曾经|说|[“「？?]',line)
+                   and not any(other in line for other in save_store.HEROINES if other!=h) for line in lines):
+                verified.append(dict(item,owner_aware=method=='gifted'))
+                break
+    return verified
+
+
+def _target_item_result(engine, op, item, messages, present, facts):
+    """Actor consumables need a named recipient and an actual use before stock or buffs move."""
+    effect = str(item.get('system_effect') or '')
+    target = op.get('target','')
+    spec = parse_buff_effect_v3(effect, item_category=item.get('category',''),
+                                item_blob=item.get('name','')+' '+item.get('desc',''),
+                                usage_mode=item.get('usage_mode',''), target_hint=target)
+    if spec and spec['scope']!='actor':
+        if spec['scope']=='host' and target not in ('','徐志北','系统宿主'):
+            return dict(item_id=op['item_id'],item_name=item['name'],target=target,result='unconfirmed')
+        if spec['scope']=='zone' and target not in ('','室内','室内氛围','当前场景'):
+            return dict(item_id=op['item_id'],item_name=item['name'],target=target,result='unconfirmed')
+        for m in messages:
+            if m['kind'] not in ('action','narration'):
+                continue
+            for c in re.split('[。！？，,]',m['text']):
+                if (not engine._NOT_FACT.search(c) and not re.search('没有|未|拒绝|不想',c)
+                        and any(k in c for k in (item['id'],item['name'].split('（')[0]))
+                        and re.search('用上|使用了|捻碎|启用|启动|激活|布下|贴上|喝下|服下|张开',c)):
+                    return None
+        return dict(item_id=op['item_id'],item_name=item['name'],target=target,result='unconfirmed')
+    if not spec and item.get('usage_mode')!='consumable_target':
+        return None
+    outcome = dict(item_id=op['item_id'],item_name=item['name'],target=target,result='unconfirmed')
+    if target not in present or target not in save_store.HEROINES:
+        return outcome
+    if any(r['kind']=='care' and r['heroine']==target and r['result']=='refused' for r in facts):
+        outcome['result']='refused'
+        return outcome
+    for index,m in enumerate(messages):
+        if m['kind'] not in ('action','narration','dialogue'):
+            continue
+        for clause in re.split(r'[，,。；;！!\n]',m['text']):
+            if not clause:
+                continue
+            speaker=m.get('speaker','')
+            refs=engine._person_refs(clause,present,speaker)
+            names={h for _,h in refs if h in save_store.HEROINES}
+            if names!={target} and not (not names and speaker==target):
+                continue
+            if re.search(r'拒绝|不要|不必|不用|推开|不喝|没喝|没用|不肯|摇头|别用|别碰',clause):
+                outcome.update(result='refused',message_index=index,evidence=clause[:160])
+                return outcome
+            if m['kind']=='dialogue' or engine._NOT_FACT.search(clause):
+                continue
+            if not any(key and key in clause for key in (item['name'],item['id'],item['name'].split('（')[0])):
+                continue
+            if item.get('catalog_id')=='SHOP-025' and not re.search('启用|启动|激活|轻捻|按下|触发',clause):
+                continue
+            if re.search(r'启用|启动|激活|轻捻|按下|触发|戴上|缠上|点燃|翻转|倒转|涂上|涂在|涂了|抹在|抹上|用上|用掉|使用了|喷在|喷上|敷在|敷上|贴上|喝了|喝下|饮下|吞下|吃了|吃下|服下|擦在|揉开|抹开|涂开|点上|滴在|滴了|擦上|含住',clause):
+                outcome.update(result='applied',message_index=index,evidence=clause[:160])
+    return outcome
+
+
+def _room_cast(active_cast, scene, previous, moved):
+    if isinstance(scene,dict) and isinstance(scene.get('present_actors'),list):
+        return [a for a in scene['present_actors'] if a in active_cast]
+    return sorted(active_cast) if moved else save_store.room_actors(previous, sorted(active_cast))
+
+
+def _su_exposure(messages, evidence):
+    for msg in _visible_prose_messages(messages):
+        speech = msg['kind']=='dialogue'
+        if speech and msg.get('speaker')!='徐志北':
+            continue
+        text = re.sub(r'｛([^｜｝]*)｜[^｝]*｝',r'\1',msg['text'])
+        text = re.sub(r'“[^”]*”|「[^」]*」|"[^"]*"|\[[^\]]*\]|<[^>]*>', '', text)
+        for line in re.findall(r'[^。；;！!\n]+',text):
+            if not _evidence_matches(evidence.strip('。；;！! '),line,allow_subtext=False):
+                continue
+            if re.search(r'没|未|不曾|还不|不想|不会|别|假如|如果|要是|准备|打算|险些|想象|听说|传闻|曾经|昨天|回想|是否|猜|吗|[？?]',line):
+                continue
+            if not re.search(r'眼线|替(?:徐承邺|承邺|大哥).{0,6}(?:留意|监视|盯梢|汇报|打听)|向徐承邺汇报',line):
+                continue
+            if speech and re.search(r'你|大嫂|婉青',line):
+                return True
+            if not speech and re.search(r'徐志北|我|你',line) and re.search(r'苏婉青|大嫂|婉青',line) and re.search(r'当面揭穿|当面点破|当面说破|当面亮出|揭穿了|点破了|摊牌',line):
+                return True
+    return False
+
+
+def _painting_clue(messages):
+    for msg in _visible_prose_messages(messages):
+        if msg['kind']=='dialogue' and msg.get('speaker')!='徐念薇':
+            continue
+        text = re.sub(r'｛([^｜｝]*)｜[^｝]*｝',r'\1',msg['text'])
+        for line in re.findall(r'[^。；;！!\n]+',text):
+            if re.search(r'没|未|别|不要|拒绝|如果|可能|听说|猜|想象|准备|打算|差点|险些|回忆|吗|[？?]',line):
+                continue
+            if (re.search(r'旧画|画中人|画展受阻',line) and
+                    (msg.get('speaker')=='徐念薇' and msg['kind']=='dialogue'
+                     or re.search(r'揭开|掀开|露出|看清|打开|看见|承认|说起|提起|指着|问起|讲起',line))):
+                return True
+    return False
+
+
+def _protect_thoughts(messages, surfaces):
+    """Reject copied private clauses unless independently spoken or shown."""
+    def flat(text):
+        return re.sub(r'[\W_]+','',re.sub(r'｛([^｜｝]*)｜[^｝]*｝',r'\1',str(text)))
+    visible = [flat(m['text']) for m in _visible_prose_messages(messages)]
+    checks = [flat(x) for x in surfaces if x]
+    for m in messages:
+        if m.get('kind')!='thought' or m.get('speaker') not in PASSIVE_TARGETS:
+            continue
+        for part in re.split('[，,。！？!?；;\n]',m['text']):
+            token = flat(part)
+            if len(token)>=4 and not any(token in v for v in visible) and any(token in x for x in checks):
+                raise rr.RoundError('私人心声仅供玩家查看，请改用已说出口或实际可见的事实')
+
+
+_MATERIAL = {
+    'label':r'外标签(?:上)?(?:写着|标明|为|是|标注)?[：:]?40[×xX*]60(?![0-9])',
+    'receipt':r'回执(?:上)?(?:写着|标明|为|是|标注)?[：:]?60[×xX*]40(?![0-9])',
+    'quote':r'报价单|正式报价', 'voucher':r'收据(?:编号|日期|上|显示|写着)|(?:出示|递给|展示|摊开)(?:了)?收据', 'agent':r'经手人(?:是|为|签字)|经手人已签字',
+    'fee':r'二次打样费|返程费',
+    'axis':r'(?:核实|核对|确认).{0,14}表头轴向不同',
+    'template':r'(?:核实|核对|确认).{0,14}沿用(?:了)?旧模板',
+    'saved':r'(?:确认|实际|已经|确实)(?:已)?(?:省下|免去)了?一趟(?:返工|往返)',
+    'plan_a':r'甲(?:方)?方案由[一-龥]{2,6}负责|甲案由[一-龥]{2,6}负责',
+    'plan_b':r'乙(?:方)?方案由[一-龥]{2,6}负责|乙案由[一-龥]{2,6}负责',
+}
+_INTEL_PROOF = {
+    'INTEL-001':r'深圳(?:分部)?(?:账目|流水|账单).{0,8}(?:存在异常|异常走账|走账异常)',
+    'INTEL-002':r'苏婉青(?:向|给)徐承邺(?:暗中)?汇报(?:了)?(?:主宅)?动向',
+    'INTEL-003':r'徐承邺(?:的)?(?:并购|收购)案.{0,8}(?:合规|估值)(?:存在|有)?漏洞',
+}
+
+
+def intel_view(state, items):
+    proof = state['mechanics']['host_opportunities']['intel']
+    known = set(state['intel']['held']+state['intel']['consumed'])
+    rows = []
+    for item in items:
+        key = item['id']
+        if key in proof or key in known:
+            rows.append(dict(item,verified=True,source_round=proof.get(key)))
+        else:
+            rows.append(dict(id=key,min_biz=item['min_biz'],min_su_ab_contacts=item['min_su_ab_contacts'],
+                verified=False,name='待核线索 '+key[-3:],effect_summary='请核实原始流水、往来记录或审计报告，确认后再整理。'))
+    return rows
+
+
+def _record_opportunities(state, before, body, room, day, number, facts, notes):
+    book = state['mechanics']['host_opportunities']
+    host = before['panels']['系统宿主']
+    skills = before['mechanics']['host_skills']
+    request = str(body.get('input') or '').strip(' （）()。')
+    for who in set(room) & set(before['intimate']['present_actors']) & set(save_store.HEROINES):
+        row = book[who]
+        if row.get('day')!=day:
+            row.clear()
+            row['day']=day
+        if request==f'向{who}询问是否方便接着谈刚才中断的话题' and row.get('retry') and (host['魅力']>=75 or 'social_insight' in skills):
+            row['used']=number
+        if request==f'向{who}询问省下的时间她想独自休息还是一起坐坐':
+            row.pop('saved',None)
+        blocked = any(r.get('heroine')==who and (r.get('kind') in ('stop','rupture','passive_cancel') or r.get('result')=='refused') for r in facts)
+        for m in body.get('messages',()):
+            kind = m.get('kind')
+            if kind not in ('dialogue','action','narration') or kind!='narration' and m.get('speaker')!=who:
+                continue
+            for line in re.split(r'[。！!；;\n]',m['text']):
+                if kind=='narration' and (who not in line or any(h in line for h in save_store.HEROINES if h!=who)):
+                    continue
+                if re.search('别再|不想谈|不愿|拒绝|不要|算了|先别|不谈了',line):
+                    blocked=True
+                if re.search(r'没|未|不曾|并非|不是|否认|猜|如果|假如|可能|也许|似乎|听说|据说|打算|准备|计划|是否|能否|想象|心想|暗想|[？?吗]|待核|尚无|不确定',line):
+                    continue
+                if re.search('话题被打断|刚才被打断|刚才中断|一时尴尬|刚才听岔',line) and not row.get('used'):
+                    row['retry']=number
+                if kind!='dialogue' and not re.search('出示|递给|展示|摊开|志北(?:看见|看到|核实|核对)|当面确认',line):
+                    continue
+                line = re.sub(r'\s+','',line)
+                for key,pattern in _MATERIAL.items():
+                    if key in ('axis','template') and not (row.get('label') and row.get('receipt')):
+                        continue
+                    if key=='saved' and not (row.get('quote') or row.get('receipt')):
+                        continue
+                    if re.search(pattern,line):
+                        row[key]=number
+                if kind!='dialogue' and re.search(r'(?:志北|我)(?:当面)?(?:已)?(?:核实|核对|查验)(?:了)?(?:原始流水|往来记录|审计报告|原件)',line):
+                    for key,pattern in _INTEL_PROOF.items():
+                        if re.search(pattern,line):
+                            book['intel'].setdefault(key,number)
+        if blocked:
+            for k in ('retry','saved'):
+                row.pop(k,None)
+        if any(row.get(k)==number for k in _MATERIAL):
+            notes.append(f'{who} · 本轮可核对材料已记录，可从快捷草稿继续查证')
+
+
+def _protect_annotation(engine, state, body, room, privacy, events, evidence, day, number, notes):
+    people=set(room)-{'徐志北'}
+    if len(people)!=1 or privacy!='locked_private' or state['intimate']['privacy']!=privacy or 'stealth_cover' not in state['mechanics']['host_skills']:
+        return
+    who=next(iter(people))
+    if who not in save_store.HEROINES or set(state['intimate']['present_actors'])!={who}:
+        return
+    row=state['mechanics']['host_opportunities'][who]
+    if row.get('day')==day and row.get('cover'):
+        return
+    if not any(m.get('kind') in ('action','narration') and re.search(r'志北(?:已)?收好(?:了)?私密批注',m['text']) and not re.search('未|没|如果|打算|准备|想要|[？?]',m['text']) for m in body.get('messages',())):
+        return
+    tags=events.get(who,[])
+    tag=engine._event_tag('VIGILANCE_03')
+    if tag in tags and re.fullmatch(r'(?:门外|旁人)?(?:猜测|怀疑|猜想)(?:屋内|有人|她)?(?:藏有|有|写了)?私密批注[。]?',evidence.get(who,'')):
+        tags.remove(tag)
+        if row.get('day')!=day:
+            row.clear()
+        row.update(day=day,cover=number)
+        notes.append(who+' 的批注已收好，免去一次无依据的猜测，目击仍有效')
+
+
+def _passive_facts(engine, state, body, room, facts, grouped, privacy, interruption, clock):
+    """Match one invitation from the pre-turn view and a separate, attributable reply."""
+    import interaction_runtime as ir
+    intl = state['intimate']
+    request = str(body.get('input') or '').strip(' （）()。')
+    for who in sorted(set(room) & set(PASSIVE_TARGETS)):
+        own = [r for r in facts if r['heroine']==who]
+        panel = state['panels'][who]
+        lines = [(i,m['kind'],re.sub(r'｛([^｜｝]*)｜[^｝]*｝',r'\1',m['text']).strip(' 。！!'))
+                 for i,m in enumerate(body['messages']) if m.get('kind') in ('dialogue','action','narration')
+                 and (m.get('speaker')==who or m.get('kind')=='narration' and who in m['text'])]
+        def add(kind, i, text, **fields):
+            facts.append(dict(order=len(facts),message_index=i,offset=0,evidence=text[:160],kind=kind,
+                              heroine=who,initiator=who,target=who,region='',observers=[],occurred=True,result='confirmed',**fields))
+        blocked = (any(r['kind'] in ('stop','rupture','drink') or r['result']=='refused' for r in own)
+                   or any(re.search('违约|失约|食言|拒绝|拒收|退回|不愿|不要|不想继续|不接受|不行|不可以|改主意|算了|别再|取消安排|不带了|换人|不同意|先别|不继续|不答应|不再继续',line) for _,_,line in lines)
+                   or any(engine._event_tag(k) in grouped[g].get(who,()) for g,keys in
+                          [('affection_events',('AFFECTION_01','AFFECTION_02')),('ds_events',('DS_10',)),
+                           ('shame_events',('SHAME_09','SHAME_11','SHAME_12','SHAME_13','SHAME_14'))] for k in keys))
+        if blocked:
+            if state['mechanics']['passive_events'][who]:
+                add('passive_cancel',None,'当事人已拒绝或暂停')
+            continue
+        if interruption:
+            continue
+        if privacy!='locked_private' or intl.get('privacy')!=privacy or set(room)-{'徐志北'}!={who}:
+            if who in intl.get('present_actors',()) and not state['mechanics']['passive_events'][who].get('misunderstanding'):
+                for i,kind,text in lines:
+                    if kind=='dialogue' and re.fullmatch(r'我(?:刚才)?(?:误会了你|听岔了)[，,]以为你(?:改了|说的是|指的是)?(?:画稿|报价|午餐|约定|传话)',text):
+                        add('misunderstood',i,text,topic=text[-2:])
+                        break
+            continue
+        prof = ir._compute_tension_from_bundle(engine,state,who,privacy=privacy)
+        plan = engine.relation_options(who,prof,affection=panel['好感'],shame=panel['羞耻'],depravity=panel['堕落'],
+            host_charm=state['panels']['系统宿主']['魅力'],host_biz=state['panels']['系统宿主']['商业嗅觉'],
+            passive=panel['被动'],energy=panel['体力'],host_energy=body.get('audit',{}).get('reservation',{}).get('quote',{}).get('before',state['panels']['系统宿主']['体力']),privacy=privacy,
+            room=room,mind=state['npc_mind'][who],mechanics=state['mechanics'],intimate=intl,
+            location=state['presence']['徐志北']['location'],clock=clock,weekday=derive_weekday({},'',clock,state))
+        if not plan['can_suggest'] or plan['strained'] or prof['public_mask_active']:
+            continue
+        chosen = next((o for o in plan['options'] if o['snippet'].strip(' （）()。')==request),{})
+        option = chosen.get('id')
+        topic = (state['mechanics']['passive_events'][who].get('misunderstanding') or {}).get('topic')
+        for i,kind,text in lines:
+            if kind!='dialogue':
+                if re.fullmatch(r'(?:'+who+r'|我)(?:主动|亲自)把(?:这次的)?(?:节奏|主导权|决定权)交给了?(?:徐志北|志北|你|我)',text) and (text.startswith(who) or kind=='action' and not text.endswith('我')):
+                    add('hand_over',i,text)
+                continue
+            issue = re.fullmatch(r'我(?:刚才)?(?:误会了你|误解了你|听错了|听岔了)[，,](?:还)?以为你(?:把|要|已经|改了|说的是|指的是)?([^。！？?]{2,36})',text)
+            if issue and not topic and not re.search('你说过|昨天|如果|上次|没有误会|已经说清|爽约|擅自|骗我',text):
+                topics = [t for t in save_store.RELATION_TOPICS[:-3] if t in issue[1]]
+                if len(topics)==1 and not any(r['kind'] in ('touch','peak') for r in own):
+                    add('misunderstood',i,text,topic=topics[0])
+            if option=='clarify' and topic and re.fullmatch(r'(?:我确认|我明白了[，,]|刚才)?(?:关于)?'+topic+r'(?:这件事)?的?误会(?:已经|已)?(?:说清楚了|澄清了?|解开了)',text):
+                add('clarified',i,text,topic=topic,event_id=chosen['event_id'])
+            if option in ('lv4','lv4_follow'):
+                lead = '你' if option=='lv4' else '我'
+                if re.fullmatch(r'(?:好|我同意|可以)[，,](?:这次)?(?:由)?'+lead+r'(?:来)?带(?:节奏)?[，,]举手就停',text):
+                    add('arranged',i,text,lead='host' if lead=='你' else 'partner')
+            if option=='lv4_resume' and re.fullmatch(r'(?:好|可以|我愿意)[，,](?:就)?按(?:来电前|刚才|约好)的(?:配合|节奏|安排)继续',text):
+                add('resume_agreed',i,text,event_id=chosen['event_id'])
+            if option=='lv4_sync' and re.fullmatch(r'(?:好|可以|我愿意)[，,](?:我们)?(?:一起|同步)(?:来|节奏|试试)?',text):
+                if not any(r['kind'] in ('peak','touch') and r['message_index']<=i for r in own):
+                    add('sync_agreed',i,text)
+
+
+def _settle_passives(state, facts, number, notes):
+    for who,slot in state['mechanics']['passive_events'].items():
+        panel = state['panels'][who]
+        rows = [r for r in facts if r['heroine']==who and r['occurred']]
+        if any(r['kind']=='passive_cancel' for r in rows):
+            slot.clear()
+            continue
+        for r in rows:
+            src = dict(round=number,message_index=r['message_index'])
+            if r['kind']=='misunderstood' and not slot.get('misunderstanding') and panel['好感']>0:
+                panel['好感'] -= 1
+                slot['misunderstanding'] = dict(src,topic=r['topic'],loss=1)
+                notes.append(f"{who} 对{r['topic']}产生误会，好感 -1")
+            if r['kind']=='clarified' and slot.get('misunderstanding') and (panel['被动']>=2 or state['panels']['系统宿主']['魅力']>=85):
+                old = slot['misunderstanding']
+                if r['event_id']!=f"{who}/{old['round']}/{old['message_index']}" or old['topic']!=r['topic']:
+                    continue
+                cap = (95 if state['mechanics']['su_affection_85_unlocked'] else 85) if who=='苏婉青' else 100
+                gain = max(0,min(old['loss'],cap-panel['好感']))
+                panel['好感'] += gain
+                del slot['misunderstanding']
+                notes.append(f"{who} 确认{r['topic']}误会已澄清，好感 +{gain}（{r['event_id']}）")
+            if r['kind']=='arranged' and panel['被动']>=4:
+                slot['arrangement'] = dict(src,lead=r['lead'],practiced=False)
+                notes.append(who+' 已约好带领方式和暂停手势，实际配合后可在短暂来电后重提')
+
+
+def _relation_facts(messages, room, building, facts):
+    """Keep topic and observer attribution local to an explicit clause in visible prose."""
+    names = '|'.join((*save_store.HEROINES, '徐承邺'))
+    for index, msg in enumerate(messages):
+        kind = msg.get('kind')
+        if kind not in ('action', 'dialogue', 'narration'):
+            continue
+        speaker = msg.get('speaker') if kind != 'narration' else ''
+        text = re.sub(r'｛([^｜｝]*)｜[^｝]*｝',r'\1',msg['text'])
+        text = re.sub(r'“[^”]*”|「[^」]*」|"[^"]*"|\[[^\]]*\]|<[^>]*>', '', text)
+        for part in re.finditer(r'[^。；;！？!?\n]+',text):
+            clause = part[0].strip()
+            if re.search(r'假如|如果|要是|听说|传闻|转述|想象|猜测|据说|梦见|似乎|也许|以为|可能|打算|准备|计划|想起|昨天|当年|照片|假装|并未|没有|没见|未曾|不曾|尚未|差点|险些|并不|不想|不愿|说过|声称|要不要',clause):
+                continue
+            def add(tag, who, topic='', observer=''):
+                facts.append(dict(order=len(facts), message_index=index, offset=part.start(), evidence=clause[:160],
+                    kind=tag, heroine=who, initiator=observer or who, target=who, region='', topic=topic,
+                    observers=[observer] if observer else [], occurred=True, result='confirmed'))
+            if kind != 'dialogue':
+                watch = re.match(rf'({names})(?:亲眼|隔墙|隔着门|在门外|亲耳)?(看见|看到了|目睹|撞见|听见|听到|答应替|主动替)(.+)',clause)
+                if watch and watch[1] in building:
+                    observer, verb, detail = watch.groups()
+                    if not re.search(r'并非|没|未|不曾|不再|误以为|视频|屏幕|监控|回放|消息|不在|只是|并无',detail):
+                        for target in [*save_store.HEROINES, '徐志北']:
+                            if target not in detail or target == observer or (target != '徐志北' and target not in room):
+                                continue
+                            if verb.startswith('听') and re.search('声音|喘息|私语|低语|说话|动静|耳语|喊|对话',detail):
+                                add('heard', target, observer=observer)
+                            elif observer in room and verb.endswith('替') and re.search('保密|掩护|隐瞒',detail):
+                                add('cover', target, observer=observer)
+                            elif observer in room and verb in ('看见','看到了','目睹','撞见') and re.search('接吻|亲吻|拥吻|偷吻|私会|相拥|递交密件|交换密件|藏起|偷看', detail):
+                                add('witness', target, observer=observer)
+            subjects = [h for h in save_store.HEROINES if h in clause]
+            who = speaker if kind == 'dialogue' else subjects[0] if len(subjects)==1 else speaker
+            if who not in room or who not in save_store.HEROINES or any(h != who for h in subjects):
+                continue
+            if kind == 'dialogue' and ('？' in text or '?' in text or clause.endswith(('吗','么','呢'))):
+                continue
+            if kind == 'dialogue' and not re.match(r'我|请|让|这次|别|给|今天|那件|关于|刚才|谢谢你|可以|愿意|你|现在',clause):
+                continue
+            if kind != 'dialogue' and (not (clause.startswith(who) or (speaker==who and not subjects)) or re.search('转告|看见|听到|提及|说起|提到|回忆|听见', clause)):
+                continue
+            topics = [x for x in save_store.RELATION_TOPICS if x in clause and x not in ('空间','接触','玩家暂停','约定')]
+            if len(topics)>1:
+                continue
+            topic = topics[0] if topics else '约定'
+            if who == '苏婉青' and kind == 'dialogue':
+                if re.fullmatch('我(?:决定|会|愿意)替你(?:掩护|保密)[，,]不再(?:替|给)徐承邺(?:传话|报告)',clause):
+                    add('protect',who)
+                elif re.fullmatch('我(?:决定|会)?继续(?:替|给)徐承邺(?:传话|报告)',clause):
+                    add('report',who)
+            if re.search('不会失约|没失约|没有食言|没食言|并非|不算失约|并没|未失约|不必给我|不需要独处',clause):
+                continue
+            if re.search('我失约|我食言|我失信|我爽约|我没守约|我擅自|担心|恐怕|你会|你可能|你要是|你怕|以免|万一|上次你说',clause) or (kind!='dialogue' and re.match(who+r'(?:又|再次)?(?:失约|食言|失信|爽约)',clause)):
+                continue
+            if re.search('我想一个人待|给我一点空间|让我静一静|今天别来打扰|我需要独处|'+who+'(?:表示|说)?需要独处',clause):
+                add('rupture',who,'空间')
+            elif re.search('(?:你|徐志北|志北).{0,14}(?:失约|失信|爽约|食言|没守约|擅自翻看)|别再提|不再替(?:你|志北|徐志北)传话|拒绝.*传话',clause):
+                add('rupture',who,topic)
+            elif not re.search('别|拒绝|没|不|未|希望|将来|以后会|会不会|下次再|醉|被迫|勉强|无意识|反射|吓|害怕|被要求',clause):
+                if re.search('谢谢你给我留了空间|确认.*给她留了空间|我休息好了.*可以聊|按她要求.*独处后主动回来',clause):
+                    add('repair',who,'空间')
+                elif kind=='dialogue' and re.fullmatch('(?:我|我们|现在|我现在)?(?:可以重新牵手|愿意重新接触|可以再碰我的手|愿意再牵手|想重新牵手)(?:了|吧)?',clause):
+                    add('repair',who,'接触')
+                elif (topics or '约定' in clause) and re.search('确认.*(?:履约|如约|兑现|误会已澄清|已澄清|守约|按约|说清了)|谢谢你.*(?:如约|守约|按约)|误会解开了|误会已经澄清|我收到了你按约',clause):
+                    add('repair',who,topic)
+                elif kind != 'dialogue' and topics and re.search(r'(?:和|与|同)(?:徐志北|我|你).{0,6}(?:一起|共同|核完|核对完|完成|吃完|商定)',clause) and re.search('完|敲定|确认了|办妥|商定了',clause):
+                    add('shared',who,topic)
+                if kind == 'dialogue' and re.fullmatch('(?:我想吻你|让我来吻你|请吻我|这次让我来带|我想试试换个节奏|我来引导你)(?:吧|啊)?',clause):
+                    add('request',who)
+                if who == '苏婉青':
+                    if re.search('坦白|承认|说清了|我一直|我曾',clause) and re.search('替.*(?:承邺|大房).*(?:传话|留意|监视|报告)|眼线',clause):
+                        add('disclose',who)
+                    elif (kind=='dialogue' and re.fullmatch('我愿意把(?:这件私事|我的秘密)交给你(?:了)?|我(?:愿意)?信任你[，,](?:这件私事|我的秘密)交给你(?:了)?',clause) or kind!='dialogue' and re.search('苏婉青(?:当面|明确|主动)?把(?:这件私事|自己的秘密)交给了徐志北',clause)):
+                        add('trust',who)
+
+
+def _player_pause_facts(player_input, room, facts, state):
+    """Only a new player proposal can lift the player's own pause, never the other person's."""
+    text = str(player_input or '').strip(' （()）。！!')
+    people = [h for h in room if h in save_store.HEROINES]
+    named = [h for h in people if h in text]
+    for who in people:
+        own = [r for r in facts if r['heroine']==who]
+        if who in named or (not named and (len(people)==1 or state['intimate'].get('scene_active'))):
+            for row in own:
+                if row['kind']=='stop' and row['message_index'] is None:
+                    row['player_pause'] = True
+        pending = state['npc_mind'][who].get('relations',{}).get('pending',{})
+        space_at = min((r['message_index'] for r in own if r['kind']=='rupture' and r['topic']=='空间'),default=None)
+        paused = bool({'玩家暂停','接触','空间'}.intersection(pending))
+        if not paused and space_at is None:
+            continue
+        if ('玩家暂停' in pending and (len(people)==1 or named==[who])
+                and re.fullmatch(r'(?:我)?(?:向'+who+r'提议|想|愿意|提议)?(?:重新|恢复|继续)(?:和'+who+r')?(?:牵手|接触|亲吻|拥抱)',text)):
+            facts.append(dict(order=len(facts),message_index=None,offset=0,evidence=text,kind='resume_offer',
+                              heroine=who,initiator='徐志北',target=who,region='',observers=[],occurred=True,result='confirmed'))
+        # A new proposal takes effect on the next beat. Current boundaries still apply.
+        for row in own:
+            if row['kind'] in ('touch','peak','sense') and (paused or row['message_index'] >= space_at):
+                row.update(result='blocked',occurred=False)
+
+
+def _active_initiative(row, target):
+    if row['initiator'] != target or not row['occurred'] or row['result'] != 'confirmed':
+        return False
+    if row['kind'] == 'request':
+        return True
+    return bool(row['kind']=='touch' and row.get('eligible')
+                and re.search(r'主动|率先|反过来|牵起|引着|自己伸手',row['evidence'])
+                and not re.search(r'被迫|勉强|害怕|无意识|醉|反射|挣扎|推开|阻止|拒绝|制止|拦住|被要求|避开|挣脱|不许|扶稳|支撑|站稳|把脉|包扎',row['evidence']))
+
+
+def _gate_relations(engine, grouped, facts, state, category, intimate, notes):
+    """Block contradictory or premature milestones before any secondary effects."""
+    mech = state['mechanics']
+    initiated = []
+    for name in save_store.HEROINES:
+        own = [x for x in facts if x['heroine']==name]
+        panel = state['panels'][name]
+        unresolved = (state['npc_mind'][name].get('relations') or {}).get('pending', {})
+        aff = grouped['affection_events'].get(name, [])
+        dep = grouped['depravity_events'].get(name, [])
+        rejected = any(x['kind']=='stop' for x in own) or any(engine._event_tag(t) in aff for t in ('AFFECTION_01','AFFECTION_02'))
+        blocked = (rejected or {'空间','接触','玩家暂停'}.intersection(unresolved)
+                   or any(r['kind']=='rupture' and r['topic']=='空间' for r in own) or panel['体力'] <= 15 or state['intimate']['tipsy_turns'].get(name,0) > 0
+                   or any(x['kind']=='drink' for x in own) or engine._event_tag('DS_10') in grouped['ds_events'].get(name,[])
+                   or any(engine._event_tag(t) in grouped['shame_events'].get(name,[]) for t in ('SHAME_09','SHAME_11','SHAME_12','SHAME_13','SHAME_14')))
+        if not blocked and any(_active_initiative(row,name) for row in own):
+            initiated.append(name)
+        cap = mech['depravity_unlocked_caps'][name]
+        normal = sum(engine._event_param(f'DEPRAVITY_{n:02d}', 'base_delta_01') for n in (1,2,3,7,8,9,10)
+                     if engine._event_tag(f'DEPRAVITY_{n:02d}') in dep)
+        for no, threshold in enumerate((30,60,90),4):
+            eid = f'DEPRAVITY_{no:02d}'
+            tag = engine._event_tag(eid)
+            if tag in dep and (name not in initiated or threshold!=cap or (category!='C' and not intimate)
+                               or panel['堕落']+normal+engine._event_param(eid,'base_delta_01') < cap):
+                dep.remove(tag)
+                notes.append(dict(scope='depravity',target=name,level='info',text=f'{name} 本拍未满足当前阶梯的主动突破条件'))
+        if name not in initiated:
+            aff[:] = [tag for tag in aff if tag != engine._event_tag('AFFECTION_12')]
+        if rejected or any(r['kind']=='drink' for r in own) or state['intimate']['tipsy_turns'].get(name,0):
+            aff[:] = [tag for tag in aff if tag not in (engine._event_tag('AFFECTION_08'),engine._event_tag('AFFECTION_09'))]
+        for group in ('affection_events','depravity_events'):
+            if not grouped[group].get(name):
+                grouped[group].pop(name,None)
+    return initiated
+
+
+def _admit_tags(engine, tags, target, quote, facts, category, intimate):
+    """Use the original clause even if the submitted substring omits negation or subject."""
+    matched = []
+    for row in facts:
+        if target != '系统宿主' and row['heroine'] != target:
+            continue
+        if not (row['evidence'] in quote or (len(quote)>=2 and quote in row['evidence'])):
+            continue
+        if row['result']=='duplicate':
+            row = facts[row['source_order']]
+        if row['occurred']:
+            matched.append(row)
+    touch = [r for r in matched if r['kind']=='touch']
+    rank = max((r['rank'] for r in touch),default=0)
+    limit = 4 if category=='C' else (2 if category=='B' else 1) if intimate else 0
+    release = any(engine.release_fact(r) for r in touch)
+    levels = [engine._event_tag(f'SHAME_{n:02d}') for n in range(1,5)]
+    senses = [engine._event_tag(f'DS_{n:02d}') for n in range(1,4)]
+    allowed = []
+    for tag in tags:
+        if tag in (engine._event_tag('DS_11'),engine._event_tag('SHAME_10'),engine._event_tag('SHAME_18')):
+            continue
+        if tag in {engine._event_tag('DS_06'),engine._event_tag('DS_07')} and not (any(r.get('eligible') for r in touch) or any(r['kind']=='sense' for r in matched)):
+            continue
+        if tag in {engine._event_tag(x) for x in ('DEPRAVITY_04','DEPRAVITY_05','DEPRAVITY_06','AFFECTION_12')}:
+            if not any(_active_initiative(row,target) for row in matched):
+                continue
+        elif tag in (engine._event_tag('AFFECTION_08'),engine._event_tag('AFFECTION_09')):
+            needed = 'disclose' if tag==engine._event_tag('AFFECTION_08') else 'trust'
+            if target!='苏婉青' or not any(row['kind']==needed for row in matched):
+                continue
+        elif tag==engine._event_tag('VIGILANCE_01'):
+            if not any('徐承邺' in row['observers'] and row['kind']=='witness' for row in matched):
+                continue
+        elif tag in levels:
+            tier = min(rank,limit,levels.index(tag)+1) if rank <= limit else 0
+            if tier:
+                allowed.append(levels[tier-1])
+            continue
+        if tag in senses:
+            if not any(r.get('channel')==senses.index(tag)+1 for r in matched):
+                continue
+        elif tag in {engine._event_tag('SHAME_05'),engine._event_tag('SHAME_06'),engine._event_tag('SHAME_07'),
+                     engine._event_tag('DEPRAVITY_03'),engine._event_tag('HOST_04')}:
+            if not release or limit < 4:
+                continue
+            if tag == engine._event_tag('SHAME_05') and not any(re.search('外射|射在.{0,6}(?:脸|身上|体表)',r['evidence']) for r in touch):
+                continue
+            if tag != engine._event_tag('SHAME_05') and not any(engine.internal_release(r) for r in touch):
+                continue
+        elif tag in {engine._event_tag('DS_04'),engine._event_tag('HOST_02')}:
+            if not rank or rank > max(1,limit):
+                continue
+        elif tag in {engine._event_tag(f'DS_{n}') for n in (14,15,16,17)} | {engine._event_tag('DEPRAVITY_09')}:
+            if not limit or rank > limit or not (rank or any(r['kind']=='peak' for r in matched)):
+                continue
+            if tag in (engine._event_tag('DS_17'),engine._event_tag('DEPRAVITY_09')) and not any(r['kind']=='peak' for r in matched):
+                continue
+        elif tag == engine._event_tag('AFFECTION_03') and (any(r['kind']=='care' and r['heroine']==target for r in facts)
+                or engine._CARE_OBJECT.search(quote)):
+            if not any(r['kind']=='care' and r['result']=='accepted' for r in matched) or any(r['kind']=='care' and r['heroine']==target and r['result']=='refused' for r in facts):
+                continue
+        elif tag in {engine._event_tag('SHAME_19'),engine._event_tag('AFFECTION_12')}:
+            if not touch and (engine._NOT_FACT.search(quote) or engine._PART.search(quote) or engine._STOP.search(quote)
+                              or re.search('高跟|鞋尖|画架|围裙|黑丝|碰|亲吻|触摸|轻按',quote)
+                              or any(r['heroine']==target and r['kind']=='stop' for r in facts)):
+                continue
+        allowed.append(tag)
+    return list(dict.fromkeys(allowed))
+
+
 def resolution(root,files,body):
     value=body['resolution']
     required={'category','basis','clock','events','memory','conditions','sleep','task','items'}
@@ -3969,6 +4977,10 @@ def resolution(root,files,body):
             raise rr.RoundError('休息依据必须引用本段实际可见正文（不可仅引用未说出口心声）')
     elif sleep['start'] is not None or sleep['evidence']!='':
         raise rr.RoundError('无睡眠不应携带伪起点或依据')
+    if sleep['kind'] in ('overnight','interrupted'):
+        pattern = _SLEEP if sleep['kind']=='overnight' else _BREAK
+        if not _rest_evidence(body['messages'],sleep['evidence'],pattern):
+            raise rr.RoundError('休息依据须写明主角实际休息，整夜须有真实入睡或睡醒的叙述')
     if sleep['kind']=='overnight':
         raw_start=sleep['start']
         if isinstance(raw_start,str) and re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',raw_start.strip()):
@@ -3990,6 +5002,8 @@ def resolution(root,files,body):
                 or (begun//1440>=end//1440 and int(sleep['start']['time'][:2])>=6)
                 or not 5<=int(clock['time'][:2])<=12):
             raise rr.RoundError('安稳一晚须有至少六小时、跨夜至清晨的连续起止时间；短休不满恢复')
+    if kind=='rest' and body.get('operation'):
+        raise rr.RoundError('休息不能附带其他操作')
     if kind=='rest' and (sleep['kind'] not in ('interrupted','overnight') or (start is not None and end<=start)):
         raise rr.RoundError('免费休息须实际推进休息过渡；中断保持休息')
     if kind=='begin' and sleep['kind']!='none':
@@ -4087,6 +5101,10 @@ def resolution(root,files,body):
         if pub_txt or clean_views:
             parsed_chronicle_digest={'public':pub_txt,'views':clean_views}
     parsed_mem_tags=[str(t).strip()[:16] for t in (mem_raw_obj.get('tags') or []) if isinstance(t,str) and t.strip()][:6] if isinstance(mem_raw_obj.get('tags'),list) else []
+    _protect_thoughts(body['messages'],[clean_fact,parsed_mem_tags,(parsed_chronicle_digest or {}).get('public'),
+                        ((parsed_chronicle_digest or {}).get('views') or {}).get('徐志北'),
+                        *[op for op in parsed_anchor_ops if '徐志北' in op.get('known_by',[]) or not op.get('known_by')],
+                        body.get('decision'),body.get('handoff')])
     parsed_memory_payload={'fact':clean_fact,'anchor_ops':parsed_anchor_ops,'chronicle_digest':parsed_chronicle_digest,'tags':parsed_mem_tags}
     engine=rr._engine(Path(root),Path(root))
     memory_raw=files[rr.FILES[0]].decode('utf-8')
@@ -4106,19 +5124,8 @@ def resolution(root,files,body):
     if ((place=='徐家主宅' and re.search(r'^徐承邺位置：\s*(?:徐家主宅|徐家住宅)\b',memory_raw,re.M))
             or (place=='市中心顶层公寓' and re.search(r'^徐承邺位置：\s*市中心顶层公寓\b',memory_raw,re.M))):
         active_cast.add('徐承邺')
-    remote_cast = set()
+    # Checking a device does not authorize any offstage body or relationship events.
     op_body = body.get('operation')
-    if isinstance(op_body, dict) and op_body.get('code') == 'inspect_deployed':
-        dev_id = op_body.get('item_id')
-        dev_obj = next((d for d in (bundle_st.get('items', {}).get('deployed') or []) if d.get('id') == dev_id), None)
-        if dev_obj and dev_obj.get('location'):
-            dloc = dev_obj['location']
-            remote_cast = {n for n, info in presence.items() if n != '徐志北' and info['location'] == dloc}
-    remote_allowed_tags = {
-        'ds_events': {engine._event_tag('DS_18')},
-        'depravity_events': {engine._event_tag('DEPRAVITY_10')},
-        'shame_events': {engine._event_tag('SHAME_20')},
-    }
     grouped={key:[] if key=='host_events' else {} for key in engine._load_event_registry()['groups']}
     if not isinstance(value['events'],list) or len(value['events'])>40:
         raise rr.RoundError('事件须为最多40组的数组')
@@ -4130,6 +5137,73 @@ def resolution(root,files,body):
     _real_climax_re=re.compile(r'喷水|潮吹|喷涌而出|泄了|泄身|泄出|高潮痉挛|迎向高潮|迎来.*高潮|攀上.*高潮|失控绝顶|彻底泄|绝顶喷')
     insomnia_targets=set()
     climax_held_targets=set()
+    scene_state = rr._validate_scene_state(value.get('scene_state'), active_cast, building_cast=active_cast) if kind == 'action' else None
+    present = _room_cast(active_cast,scene_state,intl_now,op_res_move)
+    facts = engine.action_facts(body['messages'],present,player_input=body.get('input')) if kind=='action' else []
+    interruption = ''
+    if kind=='action':
+        interruption = engine.interrupt_facts(intl_now,present,body['messages'],facts,bool(op_res_move),
+                                              (scene_state or {}).get('sub_location'))
+        if interruption:
+            scene_state = scene_state or {}
+            scene_state['intimate_active'] = False
+            if interruption=='entry' or (interruption=='leave' and not scene_state.get('privacy')):
+                scene_state['privacy'] = 'open_public'
+    if kind=='pause':
+        facts = engine.action_facts([],present,player_input='停一下')
+        for row in facts:
+            row['evidence']=body['input'][:80]
+        _player_pause_facts('停一下',present,facts,bundle_st)
+    if kind=='action':
+        _relation_facts(body['messages'],present,active_cast,facts)
+        _player_pause_facts(body.get('input'),present,facts,bundle_st)
+    soft_adjustments=[]
+    workload_text='\n'.join(m['text'] for m in body['messages'] if m.get('kind') in ('narration','action'))
+    workers, relieved=physical_work(engine,workload_text,present) if kind=='action' else (set(),set())
+    tier = value['category']
+    for row in facts:
+        if row['kind']=='touch' and row['result']=='confirmed':
+            row['eligible'] = engine.permitted_contact(row,tier,intimate_mode)
+    # Keep a disputed transfer out of event rewards before any lifecycle effects run.
+    raw_ops = (op_body or {}).get('actions') or [op_body]
+    for op in raw_ops:
+        if not op or op['code']!='keepsake_action' or op.get('action_type') not in ('confront','use_intimate'):
+            continue
+        ks = next((k for k in intl_now['keepsakes'] if k['id']==op['keepsake_id']),None)
+        if not ks or ks.get('sealed') or ks['owner'] not in present:
+            raise rr.RoundError('珍藏不可用或本人不在场')
+        owner = ks['owner']
+        seen = any(ks['name'] in line and (owner in line or m.get('speaker')==owner)
+                   and re.search('看到|看见|看清|认出|接过|接下|拿过',line) and not re.search('想|未|不|没|仿佛|说|假如|如果|准备|打算|[“「？?]',line)
+                   for m in body['messages'] if m.get('kind') in ('narration','action')
+                   for line in re.split(r'[。；！\n]',m['text']))
+        if not seen:
+            raise rr.RoundError('缺少本人实际看到或接过珍藏的依据')
+    transfers = [op for op in raw_ops if op and op['code']=='transfer_item']
+    inventory = {it['id']:it for it in bundle_st['items']['active']}
+    uses = []
+    for op in raw_ops:
+        if op and op['code']=='use_item' and op['item_id'] in inventory:
+            use = _target_item_result(engine,op,inventory[op['item_id']],body['messages'],present,facts)
+            if use:
+                uses.append(use)
+    gift_outcomes = []
+    for op in transfers:
+        name = inventory.get(op['item_id'],{}).get('name','')
+        repeated = sum(x['recipient']==op['recipient'] for x in transfers)>1
+        gift_outcomes.append(_gift_outcome(op,scene_state,{},body['messages'],item_name=name,
+                                          require_name=repeated,present=present))
+    if scene_state:
+        if scene_state.get('keepsake_adds'):
+            scene_state['keepsake_adds'] = _verified_keepsakes(scene_state['keepsake_adds'], body['messages'], present)
+        if 'body_acts' in scene_state:
+            scene_state['body_acts'] = engine.infer_body_acts_from_prose('',{},scene_state['body_acts'],facts=facts)
+        if any(r['kind']=='stop' for r in facts):
+            scene_state['intimate_active'] = False
+        elif not intimate_mode and not any(r.get('eligible') and (r.get('stim') or r.get('zone')) for r in facts):
+            scene_state.pop('intimate_active',None)
+        if not any(engine.release_fact(r) for r in facts):
+            scene_state.pop('host_release',None)
     for event in value['events']:
         rr._keys(event,{'group','target','tags','evidence'},'event',{'group','target','tags','evidence'})
         group=event['group'];target=event['target'];tags=list(event['tags'])
@@ -4148,11 +5222,8 @@ def resolution(root,files,body):
         elif group=='depravity_events' and target=='徐承邺':
             raise rr.RoundError('徐承邺为男性对手，无堕落面板；死亡查岗_沉沦期的 target 须填在场女主姓名（沈知韫/苏婉青/徐念薇），若本幕无女主沉沦请删除该条事件')
         elif target!='系统宿主' and target not in active_cast:
-            if target in remote_cast and group in remote_allowed_tags and set(tags) <= remote_allowed_tags[group]:
-                pass
-            else:
-                valid_cast = '、'.join(sorted(active_cast)) or '无'
-                raise rr.RoundError(f'事件对象不在本段实际场内：{target}（当前合法在场角色：{valid_cast}；请核对target或删除场外人物事件）')
+            valid_cast = '、'.join(sorted(active_cast)) or '无'
+            raise rr.RoundError(f'事件对象不在本段实际场内：{target}（当前合法在场角色：{valid_cast}；请核对target或删除场外人物事件）')
         rr._text(event['evidence'],'event.evidence',1200)
         require_visible = (
             group == 'vigilance_events'
@@ -4163,6 +5234,42 @@ def resolution(root,files,body):
             if require_visible:
                 raise rr.RoundError('监视或明确阻止侵犯事件必须引用本段实际可见正文（严禁以未说出口的 [T:] 心声作依据）')
             raise rr.RoundError('事件必须引用本段实际正文，不以选项或计划作已发生依据（请从 foreground_messages 的 text 中原样逐字截取子串作为 evidence）')
+        admitted = _admit_tags(engine,tags,target,event['evidence'],facts,tier,intimate_mode)
+        if not _evidence_matches(event['evidence'],visible_texts,allow_subtext=False):
+            admitted = [t for t in admitted if t!=engine._event_tag('SHAME_19')]
+        if group=='affection_events' and (intl_now['afterglow_window'].get(target) or {}).get('turns'):
+            # Afterglow care has a single credit path, even if a generic comfort tag was also submitted.
+            if any(r['kind']=='care' and r['heroine']==target for r in facts) or not re.search('安抚|安慰|宽慰|开解',event['evidence']):
+                admitted = [t for t in admitted if t!=engine._event_tag('AFFECTION_03')]
+        if (group in ('affection_events','depravity_events','shame_events','ds_events') and target in save_store.HEROINES
+                and target not in present):
+            admitted = []
+        disputed = [g for g in gift_outcomes if not g['transferred'] and target in (g['recipient'],'系统宿主')]
+        if any(g['item_name'] in event['evidence'] or re.search(r'礼物|礼盒|收下|接过|退回|拒收|赠送|送给',event['evidence']) for g in disputed):
+            blocked_tags = {engine._event_tag(eid) for eid in ('AFFECTION_03','AFFECTION_06','AFFECTION_12',
+                            'HOST_05','HOST_06','HOST_08','SHAME_19','DS_04')}
+            admitted = [t for t in admitted if t not in blocked_tags]
+        if group=='ds_events':
+            evidence=event['evidence']
+            visible=_evidence_matches(evidence,visible_texts,allow_subtext=False)
+            if ((target in relieved or (_LABOR.search(evidence) and target not in workers))
+                    and not _RESTLESS.search(evidence) and not re.search('奔波|久劳|情绪|加班',evidence)):
+                admitted=[t for t in admitted if t!=ds09_tag]
+            # Never grant a second night's recovery from the same sleep evidence.
+            night = (visible and start is not None and end-start>=360 and sleep['kind']!='overnight'
+                     and (start//1440 < end//1440 or start%1440 < 360) and 5 <= end%1440//60 <= 12
+                     and _rest_evidence(body['messages'],evidence,_SLEEP,target))
+            if not night:
+                admitted=[t for t in admitted if t!=engine._event_tag('DS_13')]
+            if (not visible or start is None or end-start<30 or sleep['kind']=='overnight'
+                    or night or not _rest_evidence(body['messages'],evidence,_NAP,target)):
+                admitted=[t for t in admitted if t!=engine._event_tag('DS_12')]
+        if admitted != tags:
+            soft_adjustments.append(dict(scope='evidence',target=target,level='info',
+                text=f'{target} 本拍只结算有对应正文且符合档位的事件，已调整「{"、".join(tags)}」'))
+            tags = admitted
+        if not tags:
+            continue
         if group=='ds_events' and ds17_tag in tags and target in save_store.HEROINES:
             ev_txt_clx = str(event.get('evidence') or '')
             if _edge_hold_re.search(ev_txt_clx) and not _real_climax_re.search(ev_txt_clx):
@@ -4174,7 +5281,7 @@ def resolution(root,files,body):
             ev_txt_clx = str(event.get('evidence') or '')
             if _edge_hold_re.search(ev_txt_clx) and not _real_climax_re.search(ev_txt_clx):
                 climax_held_targets.add(target)
-        if group=='ds_events' and ds09_tag in tags and re.search(r'失眠|彻夜未眠|一夜未睡|没合眼|睡不着|通宵未眠', event['evidence']):
+        if group=='ds_events' and ds09_tag in tags and _RESTLESS.search(event['evidence']):
             insomnia_targets.add(target)
         if group=='host_events':
             for t in tags:
@@ -4185,60 +5292,36 @@ def resolution(root,files,body):
             for t in tags:
                 if t not in bucket:
                     bucket.append(t)
+    # A directly observed peak survives omission of a redundant label, including during a hold.
+    for row in facts:
+        if row['kind']=='peak' and row['occurred'] and row['heroine'] in present:
+            bucket=grouped['ds_events'].setdefault(row['heroine'],[])
+            if ds17_tag not in bucket:
+                bucket.append(ds17_tag)
+    for who in sorted(workers):
+        if bundle_st['panels'][who]['体力']<=15:
+            raise rr.RoundError(f'{who}体力过低，不能承担高负荷劳动')
+        tags=grouped['ds_events'].setdefault(who,[])
+        if ds09_tag not in tags:
+            tags.append(ds09_tag)
+    for who,tags in list(grouped['ds_events'].items()):
+        if engine._event_tag('DS_13') in tags:
+            tags[:] = [t for t in tags if t!=engine._event_tag('DS_12')]
+        if who in insomnia_targets or bundle_st['mechanics']['insomnia_applied'].get(who):
+            tags[:] = [t for t in tags if t!=engine._event_tag('DS_13')]
+        if not tags:
+            grouped['ds_events'].pop(who)
+    initiated = _gate_relations(engine, grouped, facts, bundle_st, tier, intimate_mode, soft_adjustments)
+    if kind=='action' and sleep['kind']=='none' and not op_res_move:
+        _passive_facts(engine,bundle_st,body,present,facts,grouped,(scene_state or {}).get('privacy') or intl_now.get('privacy'),interruption,clock)
+    # Keep one intensity per participant before lifecycle, first-time and economic effects.
+    levels = [engine._event_tag(f'SHAME_{n:02d}') for n in range(1,5)]
+    for who, tags in grouped['shame_events'].items():
+        strongest = next((t for t in reversed(levels) if t in tags),None)
+        grouped['shame_events'][who] = [t for t in tags if t not in levels or t==strongest]
     rr._validate_event_fields(Path(root),engine,grouped)
-    soft_adjustments=[]
-    if kind == 'action':
-        # 固定 A/B 选项锁档温和降级：避免副模型因轻微越界边界被整轮暴力退回而转向消极空标
-        opt_id_now = str((selected or {}).get('option_id') or '').upper()
-        if opt_id_now in ('A', 'B') and grouped.get('shame_events'):
-            t_c1 = engine._event_tag('SHAME_01')
-            t_c2 = engine._event_tag('SHAME_02')
-            t_c3 = engine._event_tag('SHAME_03')
-            t_c4 = engine._event_tag('SHAME_04')
-            t_ice = engine._event_tag('SHAME_19')
-            panels_pre_res = bundle_st.get('panels') or {}
-            for who in list(grouped['shame_events'].keys()):
-                stags = list(grouped['shame_events'].get(who) or [])
-                has_deep_heavy = (t_c3 in stags) or (t_c4 in stags)
-                if has_deep_heavy:
-                    continue
-                if not intimate_mode and t_c1 in stags and t_c2 not in stags:
-                    stags = [t for t in stags if t != t_c1]
-                    cur_sh = int(((panels_pre_res.get(who) or {}).get('羞耻', 100)) or 0)
-                    if who in save_store.HEROINES and cur_sh > 70 and t_ice not in stags:
-                        stags.append(t_ice)
-                        soft_adjustments.append({
-                            'scope': 'shame', 'target': who, 'level': 'info',
-                            'text': f'{who} 日常固定{opt_id_now}档的「{t_c1}」已温和降级为「{t_ice}」',
-                        })
-                    else:
-                        soft_adjustments.append({
-                            'scope': 'shame', 'target': who, 'level': 'info',
-                            'text': f'{who} 日常固定{opt_id_now}档不计「{t_c1}」，已温和裁剪',
-                        })
-                    if stags:
-                        grouped['shame_events'][who] = stags
-                    else:
-                        grouped['shame_events'].pop(who, None)
-                elif intimate_mode and opt_id_now == 'A' and t_c2 in stags:
-                    stags = [t for t in stags if t != t_c2]
-                    if t_c1 not in stags:
-                        stags.append(t_c1)
-                    grouped['shame_events'][who] = stags
-                    soft_adjustments.append({
-                        'scope': 'shame', 'target': who, 'level': 'info',
-                        'text': f'{who} 亲密固定A档的「{t_c2}」已按档位上限温和降级为「{t_c1}」',
-                    })
-        player_in_txt = str(body.get('input') or body.get('action') or '')
-        force_blackout_auth = bool(re.search(r'[（(][^）)]*(?:强行|强制|继续|不管断电|趁虚)[^）)]*[）)]', player_in_txt))
-        if not force_blackout_auth:
-            deep_heavy_tags = {engine._event_tag('SHAME_03'), engine._event_tag('SHAME_04')}
-            for who, stags in grouped['shame_events'].items():
-                if who in save_store.HEROINES and (set(stags) & deep_heavy_tags):
-                    cur_npc_sta = int(((bundle_st.get('panels') or {}).get(who) or {}).get('体力', 100) or 0)
-                    if cur_npc_sta <= 15:
-                        raise rr.RoundError(f'{who}当前处于生理断电期（体力{cur_npc_sta}≤15），未获玩家括号强行授权前禁止继续施加深度/重度越界，请改为照料、低语余韵或收束场景')
-    scene_state = rr._validate_scene_state(value.get('scene_state'), active_cast, building_cast=active_cast) if kind == 'action' else None
+    if kind=='action':
+        check_load(engine,bundle_st['panels'],facts,grouped)
     intel_used_raw=value.get('intel_used')
     intel_used=None
     if intel_used_raw not in (None,''):
@@ -4260,8 +5343,10 @@ def resolution(root,files,body):
             raise rr.RoundError('宿主当前未持有该商业情报：'+str(iid))
         if itarget not in item_cfg['effects']:
             raise rr.RoundError(f'情报 {iid} 不支持作用于目标 {itarget}')
-        if itarget!='徐承邺' and itarget not in active_cast:
+        if itarget not in present:
             raise rr.RoundError('情报作用对象不在本段实际场内：'+str(itarget))
+        if iid=='INTEL-002' and not _su_exposure(body['messages'],intel_used_raw['evidence']):
+            raise rr.RoundError('揭穿眼线身份须引用徐志北向苏婉青当面亮明此事的可见原句')
         intel_used={'id':iid,'target':itarget,'evidence':intel_used_raw['evidence'],'item':item_cfg}
     if not isinstance(value['items'],list) or len(value['items'])>8:
         raise rr.RoundError('道具增量须为数组')
@@ -4269,8 +5354,13 @@ def resolution(root,files,body):
     effective_items,_=_filter_operation_duplicate_items(
         value['items'], body.get('operation'), items_raw=items_raw, engine=engine
     )
-    if kind=='item' and (runtime['clock'] is None or clock!=runtime['clock'] or sleep['kind']!='none'):
-        raise rr.RoundError('道具系统不推进游戏时间或睡眠')
+    if kind in ('item','pause') and (clock!=runtime['clock'] or sleep['kind']!='none'):
+        raise rr.RoundError('恢复与暂停不推进游戏时间或睡眠')
+    if kind=='pause' and not is_pause(body['input'],op_body):
+        raise rr.RoundError('暂停不能附带其他操作')
+    if kind=='item' and (not op_body or op_body.get('code')!='use_recovery_item'
+            or op_body.get('item_id')!=cost['item']['item_id'] or op_body.get('quantity',1)!=cost['item']['quantity']):
+        raise rr.RoundError('恢复道具与预扣记录不符')
     if kind!='action' and (value['events'] or value['task'] is not None or effective_items or intel_used is not None):
         raise rr.RoundError('免费系统操作不可附带额外数值事件、任务、情报消耗或物品奖励')
     if engine._event_tag('HOST_15') in grouped['host_events'] and sleep['kind']!='overnight':
@@ -4340,6 +5430,8 @@ def resolution(root,files,body):
             elif not isinstance(text,str) or '\n' in text or '\r' in text:raise rr.RoundError('道具字段须为单行文本')
         if entry['action'] not in ('add','consume','update','archive'):raise rr.RoundError('道具动作无效')
         if entry.get('system_effect') and not VALID_SYSTEM_EFFECT_RE.fullmatch(entry['system_effect']):raise rr.RoundError('道具系统效果未登记')
+        if str(entry.get('system_effect','')).startswith('buff:') and parse_buff_effect_v3(entry['system_effect'])['effect_id'] in ('inactive','physiology'):
+            raise rr.RoundError('道具效果与作用对象不匹配')
         if entry['action']=='update':
             raise rr.RoundError('当前正式入口不允许任意覆写已有道具字段')
         if entry['action']=='add':
@@ -4390,13 +5482,21 @@ def resolution(root,files,body):
     ):
         guard = {**guard, 'active': True, 'entry_turn': True}
     final_cost=apply_stamina_floor(cost['before'],tier_costs[value['category']],guard) if kind=='action' else 0
-    return {'runtime':runtime,'cost':cost,'refund':max(0,cost['total']-final_cost),'net':final_cost,
+    if final_cost>cost['total']:
+        raise rr.ConflictError('实际费用超过预扣，终止本次结算')
+    conditions = copy.deepcopy(value['conditions'])
+    if conditions and not any(grouped.values()):
+        if (uses and len(uses)==len(raw_ops) and not any(u['result']=='applied' for u in uses)) or (value['events'] and soft_adjustments and not op_body) or (
+            gift_outcomes and not any(g['transferred'] for g in gift_outcomes) and len(raw_ops)==len(transfers)
+        ):
+            conditions['effective_progress'] = False
+    return {'uses':uses,'gift_outcomes':gift_outcomes,'conditions':conditions,'runtime':runtime,'cost':cost,'refund':max(0,cost['total']-final_cost),'net':final_cost,
             'events':grouped,'clock':clock,'elapsed':0 if start is None else end-start,'sleep':sleep,
             'intel_used':intel_used,'director_echo':director_echo,'active_cast':sorted(active_cast),
             'insomnia_targets':sorted(insomnia_targets),'climax_held_targets':sorted(climax_held_targets),'scene_state':scene_state,
-            'intimate_mode':intimate_mode,'remote_cast':sorted(remote_cast),
+            'intimate_mode':intimate_mode,'remote_cast':[],
             'stamina_guard':guard,'memory_payload':parsed_memory_payload,'soft_adjustments':soft_adjustments,
-            'effective_items':effective_items}
+            'effective_items':effective_items,'facts':facts,'present':present,'initiated':initiated,'interruption':interruption}
 
 
 def panel_values(engine,text):
@@ -4442,6 +5542,8 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
     for hname in save_store.HEROINES:
         ow = int(wb.get(hname, 0) or 0)
         nw = int(wa.get(hname, 0) or 0)
+        if nw != ow:
+            extra_changes.append(dict(target=hname,attribute='湿润',before=ow,after=nw,delta=nw-ow))
         if nw >= 80 and ow < 80:
             notes.append({'level': 'milestone', 'text': f'{hname}生理反应升阶：泛滥湿透'})
         elif nw >= 50 and ow < 50:
@@ -4506,18 +5608,18 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
     # 4. Newly mounted or refreshed persistent BUFFs (Schema v3: host / zones / actors) & expired notices
     bb = save_store.normalize_buffs_state(sb.get('buffs'))
     ba = save_store.normalize_buffs_state(sa.get('buffs'))
-    old_host_map = {b['name']: int(b.get('turns') or 0) for b in bb['host']}
+    old_host_map = {save_store.buff_source_key(b): int(b.get('turns') or 0) for b in bb['host']}
     for b in ba['host']:
-        if b['turns'] > 0 and (b['name'] not in old_host_map or b['turns'] > old_host_map[b['name']]):
+        if b['turns'] > 0 and b['turns'] > old_host_map.get(save_store.buff_source_key(b),0):
             dlbl = save_store.BUFF_DOMAIN_LABELS.get(b.get('domain', ''), '')
             notes.append({
                 'kind': 'buff',
                 'level': 'info',
                 'text': f"宿主生效法则：[{b['name']}]（{dlbl} · 剩 {b['turns']} 回合）",
             })
-    old_zone_map = {(b['name'], b.get('location', ''), b.get('sub_location', '')): int(b.get('turns') or 0) for b in bb['zones']}
+    old_zone_map = {save_store.buff_source_key(b): int(b.get('turns') or 0) for b in bb['zones']}
     for b in ba['zones']:
-        zk = (b['name'], b.get('location', ''), b.get('sub_location', ''))
+        zk = save_store.buff_source_key(b)
         if b['turns'] > 0 and (zk not in old_zone_map or b['turns'] > old_zone_map[zk]):
             loc_tag = b.get('location') or '当前场所'
             if b.get('sub_location'):
@@ -4528,11 +5630,11 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
                 'text': f"房间法则生效（{loc_tag}）：[{b['name']}]（剩 {b['turns']} 回合）",
             })
     for hname in save_store.HEROINES:
-        old_map = {b['name']: int(b.get('turns') or 0) for b in (bb['actors'].get(hname) or [])}
+        old_map = {save_store.buff_source_key(b): int(b.get('turns') or 0) for b in (bb['actors'].get(hname) or [])}
         for b in (ba['actors'].get(hname) or []):
             bname = str(b['name'])
             turns = int(b.get('turns') or 0)
-            if turns > 0 and (bname not in old_map or turns > old_map[bname]):
+            if turns > 0 and turns > old_map.get(save_store.buff_source_key(b),0):
                 notes.append({
                     'kind': 'buff',
                     'level': 'info',
@@ -4547,23 +5649,11 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
                 'text': f"⌛ 状态已消退：{who_tag} · [{eb['name']}]",
             })
 
-    # 5. Newly entered latent pregnancy & masturbation trace
-    mb = sb.get('mechanics') if isinstance(sb.get('mechanics'), dict) else {}
-    ma = sa.get('mechanics') if isinstance(sa.get('mechanics'), dict) else {}
-    lb = mb.get('pregnancy_latent_until') if isinstance(mb.get('pregnancy_latent_until'), dict) else {}
-    la = ma.get('pregnancy_latent_until') if isinstance(ma.get('pregnancy_latent_until'), dict) else {}
+    # Private rolls and deadlines never enter public settlement.
+    mb, ma = sb.get('mechanics') or {}, sa.get('mechanics') or {}
     mtb = mb.get('masturbation_trace') if isinstance(mb.get('masturbation_trace'), dict) else {}
     mta = ma.get('masturbation_trace') if isinstance(ma.get('masturbation_trace'), dict) else {}
     for hname in save_store.HEROINES:
-        old_due = int(lb.get(hname, 0) or 0)
-        new_due = int(la.get(hname, 0) or 0)
-        if old_due == 0 and new_due > 0:
-            notes.append({
-                'kind': 'pregnancy_latent',
-                'level': 'milestone',
-                'target': hname,
-                'text': f'{hname} 受孕暗骰命中：进入早孕着床潜伏期（预计第 {new_due} 天显影）',
-            })
         old_mt = int(mtb.get(hname, 0) or 0)
         new_mt = int(mta.get(hname, 0) or 0)
         if new_mt > old_mt:
@@ -4680,7 +5770,7 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
             notes.append({
                 'kind': 'unrelieved',
                 'level': 'info',
-                'text': f'{hname} 欲求积压：{old_u} → {new_u} 段',
+                'text': f'{hname} 连续投入 {old_u} → {new_u} 拍，可缓一缓或换个方式',
             })
         oa = int((adr_b.get(hname) or {}).get('turns') or 0)
         na = int((adr_a.get(hname) or {}).get('turns') or 0)
@@ -4700,13 +5790,16 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
                 'level': 'info',
                 'text': f'🧊 体面面具：{hname} 重回体面场合强撑端庄反差（{npm} 轮）',
             })
+    for who,credit in ((intimate_meta or {}).get('natural_recovery') or {}).items():
+        if credit.get('effective'):
+            notes.append(dict(kind='aftercare',level='positive',text=f"{who} 余温休息，体力 +{credit['effective']}"))
     for ac_hit in ((intimate_meta or {}).get('aftercare_triggered') or ()):
         if isinstance(ac_hit, dict) and ac_hit.get('heroine'):
             h_ac = ac_hit['heroine']
             notes.append({
                 'kind': 'aftercare',
                 'level': 'positive',
-                'text': f'💞 绝顶余温安抚：{h_ac} 在催产素余韵中卸下防备，依恋与神思同步缓和',
+                'text': ac_hit['text'],
             })
     for sh_peak in ((intimate_meta or {}).get('acute_shame_peaks') or ()):
         if isinstance(sh_peak, str) and sh_peak:
@@ -4720,14 +5813,14 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
             notes.append({
                 'kind': 'tipsy',
                 'level': 'info',
-                'text': f'🍷 微醺松防：{tp_who} 酒意渐起，理智克制悄悄放软半分',
+                'text': f'🍷 {tp_who} 有酒意，私下安排可留到清醒时再谈',
             })
     for wd_who in ((intimate_meta or {}).get('withdrawal_triggered') or ()):
         if isinstance(wd_who, str) and wd_who:
             notes.append({
                 'kind': 'withdrawal',
                 'level': 'positive',
-                'text': f'🌙 撤离空虚回涌：{wd_who} 重逢时难掩先前被悬在半空的悸动与空虚',
+                'text': f'刚才被打断了。下一拍可以问{wd_who}还想不想继续，也可以换话题。',
             })
 
     # 9. Bidirectional power balance (control: -100..+100)
@@ -4765,21 +5858,26 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
                 notes.append({
                     'kind': 'body_cue_unlock',
                     'level': 'milestone',
-                    'text': f'✨ 铭刻身体记忆锚点：{hname}【{cname}】（日常对话提及即可触发生理回响）',
+                    'text': f'✨ 铭刻身体记忆锚点：{hname}【{cname}】（实际互动时可触发回响）',
                 })
+    for choice in (intimate_meta or {}).get('cue_decisions',()):
+        if choice['result']=='covered':
+            notes.append(dict(kind='body_cue_limit',level='info',text=f"{choice['heroine']} 本拍回响已结算，后续动作不重复计入。"))
+    for credit in (intimate_meta or {}).get('body_credits',()):
+        notes.append(dict(kind='body',level='info',text=credit['text']))
     for hit in ((intimate_meta or {}).get('cue_triggered') or ()):
         if isinstance(hit, dict) and hit.get('heroine') and hit.get('name'):
             notes.append({
                 'kind': 'body_cue',
                 'level': 'positive',
-                'text': f"⚡ 身体记忆回响：{hit['heroine']}【{hit['name']}】条件反射触发（欲望+5 / 湿润+6 / 天平+3）",
+                'text': hit['text'],
             })
 
     return extra_changes, notes
 
 
 def apply_staged(store,engine,stage,body,files,parsed):
-    runtime=copy.deepcopy(parsed['runtime']);value=body['resolution'];kind=parsed['cost']['kind']
+    runtime=copy.deepcopy(parsed['runtime']);value=dict(body['resolution'],conditions=parsed['conditions']);kind=parsed['cost']['kind']
     memory_path=stage/rr.FILES[0]
     before=base64.b64decode(body['audit']['reservation']['before_memory'],validate=True).decode()
     st_pre,ly_pre,_=save_store.load_bundle(stage)
@@ -4797,23 +5895,13 @@ def apply_staged(store,engine,stage,body,files,parsed):
     scene_state=parsed.get('scene_state')
     op_now_all=body.get('operation')
     moved_now=bool(isinstance(op_now_all,dict) and op_now_all.get('code')=='move_player')
-    if isinstance(scene_state,dict) and 'present_actors' in scene_state and isinstance(scene_state['present_actors'],list):
-        present_actors=[a for a in scene_state['present_actors'] if a in active_cast]
-        if not present_actors and active_cast:
-            spoken_cast=[
-                str(m.get('speaker') or '').strip()
-                for m in (body.get('messages') or [])
-                if isinstance(m,dict) and m.get('kind') in ('dialogue','action')
-                and str(m.get('speaker') or '').strip() in active_cast
-            ]
-            if spoken_cast:
-                present_actors=list(dict.fromkeys(spoken_cast))
-    elif (not moved_now) and intl_pre.get('present_actors'):
-        present_actors=[a for a in intl_pre['present_actors'] if a in active_cast]
-        if not present_actors and active_cast:
-            present_actors=list(active_cast)
-    else:
-        present_actors=list(active_cast)
+    present_actors = parsed['present']
+    facts = parsed['facts']
+    beat_levels = beat_buffs = None
+    gifts, gift_bonuses = [], []
+    skipped_uses = {(u['item_id'],u['target']) for u in parsed['uses'] if u['result']!='applied'}
+    def skipped(op):
+        return (op.get('item_id'),op.get('target','')) in skipped_uses
     eff_privacy=(
         (scene_state.get('privacy') if isinstance(scene_state,dict) and scene_state.get('privacy') in save_store.PRIVACY_LEVELS else None)
         or ('open_public' if moved_now else intl_pre.get('privacy'))
@@ -4853,11 +5941,14 @@ def apply_staged(store,engine,stage,body,files,parsed):
         use_ops_pre = []
         if isinstance(op_now, dict):
             if op_now.get('code') == 'use_item':
-                use_ops_pre.append(op_now)
+                if skipped(op_now):
+                    op_handled_early=True
+                else:
+                    use_ops_pre.append(op_now)
             elif op_now.get('code') == 'batch_item_actions':
                 use_ops_pre.extend(
                     sub for sub in (op_now.get('actions') or [])
-                    if isinstance(sub, dict) and sub.get('code') == 'use_item'
+                    if isinstance(sub, dict) and sub.get('code') == 'use_item' and not skipped(sub)
                 )
         if use_ops_pre:
             st_op,ly_op,_=save_store.load_bundle(stage)
@@ -4890,6 +5981,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
                         decay_mode = _resolve_buff_decay_mode(scope, domain, pb['tier'], eff_turns)
                         base_spec = {
                             'name': pb['name'],
+                            'effect_id': pb['effect_id'],
+                            'washable': op_item.get('catalog_id')=='SHOP-009',
+                            'modifier': {'SHOP-013':'blindfold','SHOP-018':'wine'}.get(op_item.get('catalog_id')),
                             'domain': domain,
                             'tier': pb['tier'],
                             'turns': eff_turns + 1,
@@ -4898,59 +5992,30 @@ def apply_staged(store,engine,stage,body,files,parsed):
                             'effect': pb['desc'],
                         }
                         if scope == 'host':
-                            engine.upsert_state_buff(st_op, 'host', '系统宿主', base_spec, clock=parsed['clock'])
-                            mounted_this_turn_buff_keys.add(('host', '系统宿主', pb['name']))
+                            mounted=engine.upsert_state_buff(st_op, 'host', '系统宿主', base_spec, clock=parsed['clock'])
+                            mounted_this_turn_buff_keys.add(('host', '系统宿主',save_store.buff_source_key(mounted)))
                             op_dirty = True
                         elif scope == 'zone':
                             z_spec = {**base_spec, 'location': player_loc_pre, 'sub_location': eff_sub_loc}
-                            engine.upsert_state_buff(st_op, 'zone', player_loc_pre, z_spec, clock=parsed['clock'])
-                            mounted_this_turn_buff_keys.add(('zone', player_loc_pre, pb['name']))
+                            mounted=engine.upsert_state_buff(st_op, 'zone', player_loc_pre, z_spec, clock=parsed['clock'])
+                            mounted_this_turn_buff_keys.add(('zone', player_loc_pre,save_store.buff_source_key(mounted)))
                             op_dirty = True
                         else:
-                            recipients = [op_target] if op_target in save_store.HEROINES else [c for c in present_actors if c in save_store.HEROINES]
-                            if recipients:
-                                imp_blob = f"{pb['name']} {pb['desc']} {item_blob}"
-                                for who in recipients:
-                                    engine.upsert_state_buff(st_op, 'actor', who, base_spec, clock=parsed['clock'])
-                                    mounted_this_turn_buff_keys.add(('actor', who, pb['name']))
-                                    _apply_live_impression_rewrite_if_needed(st_op, who, imp_blob, calc_notes_out=ev_calc_notes)
-                                op_dirty = True
-                            else:
-                                # 独处使用不静默丢弃：降级挂载至宿主槽位
-                                h_spec = {**base_spec, 'decay_mode': _resolve_buff_decay_mode('host', domain, pb['tier'], eff_turns)}
-                                engine.upsert_state_buff(st_op, 'host', '系统宿主', h_spec, clock=parsed['clock'])
-                                mounted_this_turn_buff_keys.add(('host', '系统宿主', pb['name']))
-                                op_dirty = True
-                elif not eff_str and isinstance(op_item, dict) and str(op_item.get('usage_mode') or '') == 'consumable_target':
-                    item_blob = f"{op_item.get('name', '')} {op_item.get('desc', '')}"
-                    if re.search(r'热敷|舒压|甘菊|艾草|润肤|护手|按摩|理疗|润喉|醒神|舒缓|散寒|活血', item_blob):
-                        op_target=str(u_op.get('target') or '').strip()
-                        recipients=[op_target] if op_target in save_store.HEROINES else [c for c in present_actors if c in save_store.HEROINES]
-                        if recipients:
-                            for who in recipients:
-                                cur_s=int((st_op.get('panels',{}).get(who) or {}).get('体力',100) or 0)
-                                if cur_s<100:
-                                    st_op['panels'][who]['体力']=min(100,cur_s+5)
-                                engine.upsert_state_buff(
-                                    st_op, 'actor', who,
-                                    {
-                                        'name': '舒缓照料',
-                                        'domain': 'medical',
-                                        'tier': 'L1',
-                                        'turns': 3,
-                                        'decay_mode': _resolve_buff_decay_mode('actor', 'medical', 'L1', 2),
-                                        'source_item_id': str(op_item.get('id') or ''),
-                                        'effect': '温润护理缓解酸软疲倦，拉近照料距离',
-                                    },
-                                    clock=parsed['clock'],
-                                )
-                                mounted_this_turn_buff_keys.add(('actor', who, '舒缓照料'))
+                            if op_target not in present_actors or op_target not in save_store.HEROINES:
+                                raise rr.RoundError('人物道具缺少已核实的在场对象')
+                            mounted=engine.upsert_state_buff(st_op,'actor',op_target,base_spec,clock=parsed['clock'])
+                            mounted_this_turn_buff_keys.add(('actor',op_target,save_store.buff_source_key(mounted)))
                             op_dirty = True
             if op_dirty:
                 save_store.save_bundle(stage, st_op, ly_op)
         # Lifecycle units are accepted paid actions, independently of memory rounds.
         action=runtime['action_index']+1
         st_lc_pre,ly_lc_pre,_=save_store.load_bundle(stage)
+        before_choices = copy.deepcopy(st_lc_pre['buffs'])
+        proxy_verified = _advance_item_choices(st_lc_pre,present_actors,body['input'],body['messages'],ev_calc_notes)
+        beat_buffs = copy.deepcopy(st_lc_pre['buffs'])
+        if beat_buffs != before_choices:
+            save_store.save_bundle(stage,st_lc_pre,ly_lc_pre)
         pre_mem=memory_path.read_text(encoding='utf-8')
         intimate_body_active_lc = bool(intl_pre.get('scene_active') or (isinstance(scene_state, dict) and scene_state.get('intimate_active')))
         elapsed_hours_lc = (
@@ -4958,34 +6023,29 @@ def apply_staged(store,engine,stage,body,files,parsed):
             if runtime.get('clock') and parsed.get('clock')
             else 0
         )
-        allow_cool_lc = (not intimate_body_active_lc) and (parsed['sleep']['kind'] != 'overnight')
         resolved_body_acts=engine.infer_body_acts_from_prose(
-            prose_joined, events,
+            prose_joined, events, facts=facts,
             explicit_acts=(scene_state or {}).get('body_acts') if isinstance(scene_state,dict) else None,
             intimate_active=intimate_body_active_lc,
             calc_notes_out=ev_calc_notes,
         )
-        exhaust_tag_sp = engine._event_tag('DS_11')
-        pre_lc_ds_snapshot = {
-            h: list((events.get('ds_events') or {}).get(h) or ())
-            for h in save_store.HEROINES
-        }
-        # live_interaction uses npc_mind + traces + buffs; micro_states stays {} for legacy _derive_lifecycle compat
+        # Read both equipment sources once, before this action consumes the last turn.
+        aura_levels, _ = engine.collect_passive_aura_map(st_lc_pre,active_cast=present_actors,
+            location=player_loc_pre,sub_location=eff_sub_loc)
+        beat_levels = {h:engine._sensual_buff_level(st_lc_pre['buffs']['actors'].get(h,[]),
+                       aroma_active=aura_levels.get(h,0)) for h in present_actors if h in save_store.HEROINES}
+        participants = {r['heroine'] for r in facts if r['kind']=='touch' and r.get('eligible') and r['occurred']
+                        and (r.get('zone') or r.get('stim') or engine._event_tag('DS_04') in events['ds_events'].get(r['heroine'],()))}
+        slow_targets = participants if engine.slow_beat(body['input']) else set()
         lifecycle_body={'current_round':action,'memory_deltas':{'round_conditions':value['conditions']},
                         'micro_state_changes':{},'counter_updates':{},'system_log':'',**copy.deepcopy(events)}
         derived,lifecycle,states,counts=rr._derive_lifecycle(
             engine,lifecycle_body,st_lc_pre,active_cast=present_actors,
-            allow_natural_cooling=allow_cool_lc,
             elapsed_hours=elapsed_hours_lc,
             action_category=value.get('category') or 'A',
             body_acts=resolved_body_acts,
         )
         events={k:derived[k] for k in events};runtime['action_index']=action
-        auto_exhaust_injected = {
-            h for h in save_store.HEROINES
-            if exhaust_tag_sp in ((events.get('ds_events') or {}).get(h) or ())
-            and exhaust_tag_sp not in pre_lc_ds_snapshot.get(h, ())
-        }
         # 魅力精进(HOST_16)严格防刷冷却：每场景最多触发 1 次（切换地点或跨夜后重置）
         host16_tag=engine._event_tag('HOST_16')
         if host16_tag and host16_tag in events.get('host_events',[]):
@@ -5012,14 +6072,13 @@ def apply_staged(store,engine,stage,body,files,parsed):
         existing_charges=max(0,int(intel_state.get('leverage_charges',0) or 0))
         leverage_armed=intel_state['leverage_armed'] if intel_state['leverage_armed'] in intel_state['held'] else ''
         use_leverage=(existing_charges>0) or (bool(leverage_armed) and (not parsed.get('intel_used') or parsed['intel_used']['id']!=leverage_armed))
-        intimate_body_active = intimate_body_active_lc
         # 1. 先结算常规事件（延迟任务结算，待 intel_used 与偏好赠礼数值生效后统一判任务完成）
         elapsed_hours_pre = (
             max(0, (minute(parsed['clock']) - minute(runtime['clock'])) // 60)
             if runtime.get('clock') and parsed.get('clock')
             else 0
         )
-        allow_cool_pre = (not intimate_body_active) and (parsed['sleep']['kind'] != 'overnight')
+        allow_cool_pre = parsed['sleep']['kind'] != 'overnight'
         ev_meta=rr._engine_call(
             engine.apply_story_events,events,value['task'],runtime['memory_round'],
             business_leverage=use_leverage,current_day=parsed['clock']['day'],
@@ -5028,19 +6087,29 @@ def apply_staged(store,engine,stage,body,files,parsed):
             privacy=eff_privacy,body_acts=resolved_body_acts,
             action_category=value.get('category'),
             effective_progress=bool((value.get('conditions') or {}).get('effective_progress')),
-            action_index=action,
+            action_index=action, messages=body['messages'], release_proofs=engine.release_measures(facts),
+            restart_targets=(participants if not parsed['interruption'] and not moved_now and parsed['sleep']['kind']=='none'
+                             and not any(r['kind']=='stop' for r in facts) else set()),
             climax_held_targets=parsed.get('climax_held_targets'),
             elapsed_hours=elapsed_hours_pre,
-            allow_natural_cooling=allow_cool_pre,
+            allow_natural_cooling=allow_cool_pre, initiated=parsed['initiated'],
+            slow_targets=slow_targets, event_room=(player_loc_pre,eff_sub_loc),
+            proxy_verified=proxy_verified,
+            care_targets={r['heroine'] for r in facts if r['kind']=='care' and r['result']=='accepted'} - participants,
         )
         if isinstance(ev_meta,dict) and isinstance(ev_meta.get('normalized_events'),dict):
             events=ev_meta['normalized_events']
+            for who, tags in events.get('affection_events', {}).items():
+                if who not in (ev_meta.get('coy_chars') or ()) and engine._event_tag('AFFECTION_12') in tags:
+                    tags.remove(engine._event_tag('AFFECTION_12'))
         ev_mech_notes = [str(n).strip() for n in ((ev_meta or {}).get('mechanics_notes') or []) if isinstance(n, str) and str(n).strip()]
         if isinstance((ev_meta or {}).get('calc_notes'), list):
             ev_calc_notes.extend(ev_meta['calc_notes'])
         coy_chars = (ev_meta or {}).get('coy_chars') or []
         consensual_chars = (ev_meta or {}).get('consensual_chars') or []
         auto_climax = (ev_meta or {}).get('auto_climax') or []
+        if auto_climax:
+            check_load(engine,st_pre_snap['panels'],facts,events)
         lev_meta=(ev_meta or {}).get('leverage_meta') or {}
         if use_leverage and lev_meta.get('applied'):
             if existing_charges>0:
@@ -5062,7 +6131,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             (value.get('conditions') or {}).get('npc') == '苏婉青'
             or any(m.get('kind') == 'dialogue' and m.get('speaker') == '苏婉青' for m in body.get('messages', []))
         )
-        if '苏婉青' in active_cast and value['category'] in ('A','B') and su_targeted:
+        if '苏婉青' in present_actors and value['category'] in ('A','B') and su_targeted:
             intel_state['su_ab_contacts']+=1
             intel_dirty=True
         # 2. 结算一次性商业情报亮牌（先于任务完成判定，消除任务迟 1 轮完成问题）
@@ -5076,7 +6145,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             if 'attr' in eff and 'delta' in eff:
                 attr=eff['attr'];old_v=engine._read_attr_value(cur_mem,itarget,attr)
                 if old_v is not None:
-                    cap=(95 if su_unlocked or old_v>85 else 85) if (itarget=='苏婉青' and attr=='好感') else 100
+                    cap=(95 if su_unlocked else 85) if (itarget=='苏婉青' and attr=='好感') else 100
                     new_v=min(cap,max(0,old_v+int(eff['delta'])))
                     patch.setdefault(itarget,{})[attr]=new_v
             if 'host_bonus' in eff:
@@ -5129,33 +6198,32 @@ def apply_staged(store,engine,stage,body,files,parsed):
             sub_ops = [op_now] if op_now.get('code')=='transfer_item' else [
                 sub for sub in (op_now.get('actions') or []) if isinstance(sub, dict) and sub.get('code') in ('transfer_item', 'use_item')
             ]
-            ss_pre=value.get('scene_state') if isinstance(value.get('scene_state'),dict) else {}
             static_cat_cache=None
             aff_cap_by_rec={}
             res_cap_by_rec={}
             for sub_op in sub_ops:
                 if sub_op.get('code')=='use_item':
+                    if skipped(sub_op):
+                        continue
                     rr._engine_call(engine.apply_interaction_operation,sub_op,clock_str=op_clock)
                     continue
                 rec_name_op=str(sub_op.get('recipient') or '')
-                rec_pas_lv=int((re.search(r'(\d+)', str(((st_pre.get('panels') or {}).get(rec_name_op) or {}).get('被动', '0'))) or [0, 0])[1])
                 st_cur_sub,_,_=save_store.load_bundle(stage)
                 gift_item_pre=next(
                     (it for it in ((st_cur_sub.get('items') or {}).get('active') or []) if isinstance(it,dict) and it.get('id')==sub_op.get('item_id')),
                     None,
                 )
-                if _is_transfer_gift_rejected(
-                    sub_op, ss_pre, events, body.get('messages') or value.get('messages') or [],
-                    coy_chars=coy_chars, engine=engine, target_passive=rec_pas_lv,
-                ):
-                    if gift_rejected_info is None:
-                        gift_rejected_info={
-                            'item_id':str(sub_op.get('item_id') or ''),
-                            'item_name':str((gift_item_pre or {}).get('name') or sub_op.get('item_id') or '该物品'),
-                            'recipient':rec_name_op,
-                        }
+                outcome = copy.deepcopy(parsed['gift_outcomes'][len(gifts)])
+                if set(events.get('affection_events',{}).get(rec_name_op,())) & {'阻止侵犯_成功','暴力下流_雪崩'}:
+                    outcome.update(result='conflict' if outcome['transferred'] else 'rejected',transferred=False)
+                gifts.append(outcome)
+                if not outcome['transferred']:
+                    if gift_rejected_info is None and outcome['result'] in ('rejected','returned','conflict'):
+                        gift_rejected_info=outcome
                     continue
-                tr_op_res = rr._engine_call(engine.apply_interaction_operation,sub_op,clock_str=op_clock)
+                accepted_op = dict(sub_op, wear_after=bool(sub_op.get('wear_after') and outcome['result']=='worn'))
+                tr_op_res = rr._engine_call(engine.apply_interaction_operation,accepted_op,clock_str=op_clock)
+                outcome.update(equipped=bool(tr_op_res.get('wardrobe_equipped')),quantity=tr_op_res.get('quantity'))
                 if isinstance(tr_op_res, dict) and tr_op_res.get('wardrobe_equipped'):
                     transfer_wear_equipped.append({
                         'recipient': rec_name_op,
@@ -5193,7 +6261,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                             st_g,ly_g,_=save_store.load_bundle(stage)
                             su_unlk_g=bool((st_g.get('mechanics') or {}).get('su_affection_85_unlocked'))
                             old_aff_g=int((st_g.get('panels',{}).get(rec_name_op) or {}).get('好感',0) or 0)
-                            cap_g=(95 if (su_unlk_g or old_aff_g>85) else 85) if rec_name_op=='苏婉青' else 100
+                            cap_g=(95 if su_unlk_g else 85) if rec_name_op=='苏婉青' else 100
                             new_aff_g=min(cap_g,old_aff_g+aff_add)
                             actual_aff_delta=new_aff_g-old_aff_g
                             if actual_aff_delta>0:
@@ -5201,21 +6269,13 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                 save_store.save_bundle(stage,st_g,ly_g)
                         aff_cap_by_rec[rec_name_op] = used_aff + actual_aff_delta
                         res_cap_by_rec[rec_name_op] = used_res + res_drop
-                        if actual_aff_delta > 0 or res_drop > 0:
-                            if gift_bonus_info is None:
-                                gift_bonus_info={
-                                    'item_id':str(sub_op.get('item_id') or ''),
-                                    'item_name':g_name or str(sub_op.get('item_id') or ''),
-                                    'recipient':rec_name_op,
-                                    'grade':g_grade or 'T1',
-                                    'aff_delta':actual_aff_delta,
-                                    'resentment_drop':res_drop,
-                                    'resentment_delta':0,
-                                }
-                            else:
-                                gift_bonus_info['aff_delta']=int(gift_bonus_info.get('aff_delta') or 0)+actual_aff_delta
-                                gift_bonus_info['resentment_drop']=int(gift_bonus_info.get('resentment_drop') or 0)+res_drop
-                    # 若被收下的礼赠（如融合改装香囊/饮品）携带 buff: 暗料效果，自动为接收人生效满额回合（纯 JSON Schema v3）
+                        bonus=dict(item_id=sub_op['item_id'],item_name=g_name,recipient=rec_name_op,grade=g_grade or 'T1',
+                                   nominal_aff=2 if is_t2_plus else 1,aff_delta=actual_aff_delta,
+                                   resentment_drop=res_drop,resentment_delta=0)
+                        gift_bonuses.append(bonus)
+                        if gift_bonus_info is None:
+                            gift_bonus_info=bonus
+
                     g_eff=str(gift_item_pre.get('system_effect') or '').strip()
                     if g_eff.startswith('buff:'):
                         parsed_gb=parse_buff_effect_v3(
@@ -5225,9 +6285,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
                             usage_mode=str(gift_item_pre.get('usage_mode') or 'gift'),
                             target_hint=rec_name_op,
                         )
-                        if parsed_gb:
+                        if parsed_gb and parsed_gb['scope']=='actor' and parsed_gb['effect_id']!='inactive':
                             st_gb,ly_gb,_=save_store.load_bundle(stage)
-                            engine.upsert_state_buff(
+                            mounted=engine.upsert_state_buff(
                                 st_gb, 'actor', rec_name_op,
                                 {
                                     'name': parsed_gb['name'],
@@ -5240,7 +6300,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                 },
                                 clock=parsed['clock'],
                             )
-                            mounted_this_turn_buff_keys.add(('actor', rec_name_op, parsed_gb['name']))
+                            mounted_this_turn_buff_keys.add(('actor', rec_name_op,save_store.buff_source_key(mounted)))
                             save_store.save_bundle(stage,st_gb,ly_gb)
                             gift_buff_triggered.append({
                                 'item_name':g_name or str(sub_op.get('item_id') or ''),
@@ -5250,6 +6310,10 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                 'level':parsed_gb['tier'],
                                 'domain':parsed_gb['domain'],
                             })
+        if any(r['kind'] in ('misunderstood','clarified','arranged','passive_cancel') for r in facts):
+            ps,pm,_ = save_store.load_bundle(stage)
+            _settle_passives(ps,facts,action,ev_mech_notes)
+            save_store.save_bundle(stage,ps,pm)
         # 3. 统一结算任务完成与新任务挂载（纯 JSON 同步）
         post_ev_mem=memory_path.read_text(encoding='utf-8')
         task_reward=rr._engine_call(
@@ -5290,25 +6354,15 @@ def apply_staged(store,engine,stage,body,files,parsed):
             overnight=False,
             clear_prev_expired=True,
         )
-        # 后置确定性对账：防止后端自动高潮/实际降温/断电与前置试算偏差导致漏清欲求未平或误扣空耗体力
-        ds17_sp = engine._event_tag('DS_17')
-        ds18_sp = engine._event_tag('DS_18')
-        auto_climax_set = set(auto_climax or ())
-        for hname in save_store.HEROINES:
-            uk_sp = f'空耗_连续未纾解_{hname}'
-            hpan_post = (st_post_t.get('panels') or {}).get(hname) or {}
-            final_des_sp = int(hpan_post.get('欲望', 0) or 0)
-            final_sta_sp = int(hpan_post.get('体力', 100) if hpan_post.get('体力') is not None else 100)
-            h_ds_final = list((events.get('ds_events') or {}).get(hname) or ())
-            had_relief_sp = (hname in auto_climax_set) or (ds17_sp in h_ds_final) or (ds18_sp in h_ds_final)
-            if had_relief_sp or final_des_sp <= 70 or final_sta_sp <= 15:
-                counts[uk_sp] = 0
-                if hname in auto_exhaust_injected and (had_relief_sp or final_sta_sp <= 15):
-                    if exhaust_tag_sp in h_ds_final:
-                        events['ds_events'][hname] = [t for t in h_ds_final if t != exhaust_tag_sp]
-                    if isinstance(hpan_post, dict) and '体力' in hpan_post:
-                        refund_sta = int(engine._event_param('DS_11', 'new_sta_01') or 5)
-                        hpan_post['体力'] = min(100, final_sta_sp + refund_sta)
+        # Short-lived, per participant. No charge or offscreen action is derived from this value.
+        for h in participants:
+            panel = st_post_t['panels'][h]
+            key = '空耗_连续未纾解_'+h
+            seen = set(events['ds_events'].get(h,()))
+            if (panel['欲望']>70 and panel['体力']>15 and not elapsed_hours_pre and not moved_now
+                    and not seen.intersection({engine._event_tag('DS_17'),engine._event_tag('DS_18')})
+                    and not intl_pre['afterglow_window'][h]['fluid_relief_grace']):
+                counts[key] = min(2,st_pre_snap['counters'].get(key,0)+1)
         st_post_t['micro_states']=copy.deepcopy(states)
         st_post_t['counters']=copy.deepcopy(counts)
         st_post_t['lifecycle']=copy.deepcopy(lifecycle)
@@ -5372,7 +6426,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
     weekday=derive_weekday(data_before,memory_path.read_text(encoding='utf-8'),parsed['clock'],save_state=st_pre)
     hours=0
     clock_hour_ticks=0
-    if kind!='item':
+    if kind not in ('item','pause'):
         old_clock=runtime['clock'];new_clock=parsed['clock']
         hours=max(0,(minute(new_clock)-minute(old_clock))//60) if old_clock else 0
         clock_hour_ticks=max(0,(minute(new_clock)//60)-(minute(old_clock)//60)) if old_clock else 0
@@ -5415,7 +6469,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 arrivals_state['pending']=pending_new[-3:]
         # 4. 先同步离场作息日程与已登记 ETA，再结算徐承邺监视矩阵（保证 co_present 与发现几率基于最新坐标）
         gate_intl={
-            'scene_active':bool(intl_pre.get('scene_active') or (isinstance(scene_state,dict) and scene_state.get('intimate_active') is True)),
+            'scene_active':bool(kind=='action' and participants and not parsed['interruption'] and
+                                (scene_state or {}).get('intimate_active',intl_pre.get('scene_active'))),
             'privacy':eff_privacy,
         }
         schedule_moves=npc_moves_applied+reconcile_offstage_presence(
@@ -5433,7 +6488,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     if ev_t and ev_s:
                         vig_evidences[ev_t]=(vig_evidences.get(ev_t,'')+' '+ev_s).strip()
             scene_prose_all=' '.join(str(m.get('text') or '') for m in _visible_prose_messages(body.get('messages') or []))
-            st_vig_now,_,_=save_store.load_bundle(stage,sync_txt_drift=True)
+            st_vig_now,ms_vig,_=save_store.load_bundle(stage,sync_txt_drift=True)
             intl_vig=st_vig_now.get('intimate') or {}
             vig_privacy_now=str(eff_privacy or intl_vig.get('privacy') or '')
             if events.get('vigilance_events'):
@@ -5448,6 +6503,10 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     su_stats=(st_vig_now.get('panels') or {}).get('苏婉青') or {},
                     enforce_channel_gate=True,
                 )
+            if kind=='action' and not moved_now and parsed['sleep']['kind']=='none':
+                _record_opportunities(st_vig_now,st_pre_snap,body,present_actors,new_clock['day'],action,facts,ev_mech_notes)
+                _protect_annotation(engine,st_vig_now,body,present_actors,vig_privacy_now,events.get('vigilance_events') or {},vig_evidences,new_clock['day'],action,ev_mech_notes)
+                save_store.save_bundle(stage,st_vig_now,ms_vig)
             host_biz_now=int(((st_vig_now.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉',0) or 0)
             h_skills_vig_now=list((st_vig_now.get('mechanics') or {}).get('host_skills') or [])
             non_witness_vig_tags={engine._event_tag('VIGILANCE_03'),engine._event_tag('VIGILANCE_04')}
@@ -5473,13 +6532,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     save_store.save_bundle(stage,st_vi,ly_vi)
                 else:
                     leverage_triggered={'intel_id':'SHIELD','intel_name':'商业杠杆护盾','targets':sorted((events.get('vigilance_events') or {}).keys()),'remaining_charges':existing_charges}
-            vig_stealth_flags = engine.collect_stealth_buff_flags(
-                st_vig_now,
-                active_cast=active_cast,
-                location=player_loc_now,
-                sub_location=str(intl_vig.get('sub_location') or ''),
-            )
-            vig_domain_bonuses = engine.collect_domain_buff_bonuses(st_vig_now, active_cast=active_cast)
+
             rr._engine_call(
                 engine.process_vigilance_system,
                 events['vigilance_events'],
@@ -5503,8 +6556,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     hn: int((re.search(r'(\d+)', str(((st_vig_now.get('panels') or {}).get(hn) or {}).get('被动', '0'))) or [0, 0])[1])
                     for hn in save_store.HEROINES
                 },
-                stealth_cover_buff=vig_stealth_flags['max_stealth_level'],
-                mental_focus_buff=bool(vig_domain_bonuses.get('mental_host')),
+                stealth_cover_buff=0, mental_focus_buff=False,
                 calc_notes_out=ev_calc_notes,
             )
         if kind=='action':
@@ -5527,20 +6579,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
     if crossed or parsed['sleep']['kind']=='overnight':
         st_day,ly_day,_=save_store.load_bundle(stage,sync_txt_drift=True)
         cur_day_num=int((parsed.get('clock') or {}).get('day') or 1)
-        lat_map=st_day['mechanics'].setdefault('pregnancy_latent_until',{h:0 for h in save_store.HEROINES})
-        day_dirty=False
-        for hname in save_store.HEROINES:
-            due_day=int(lat_map.get(hname,0) or 0)
-            if due_day>0 and cur_day_num>=due_day:
-                was_preg=bool(st_day['panels'][hname].get('怀孕'))
-                st_day['panels'][hname]['怀孕']=True
-                if not was_preg:
-                    cur_shame=int(st_day['panels'][hname].get('羞耻',100))
-                    st_day['panels'][hname]['羞耻']=min(35,max(0,cur_shame-30))
-                lat_map[hname]=0
-                day_dirty=True
-        if day_dirty:
-            save_store.save_bundle(stage,st_day,ly_day)
+        engine.advance_physiology(st_day,cur_day_num,max(1,runtime['action_index']))
+        save_store.save_bundle(stage,st_day,ly_day)
     st_cap_check,_,_=save_store.load_bundle(stage,sync_txt_drift=True)
     host_law_prof_commit=save_store.compute_host_stamina_profile(
         st_cap_check,
@@ -5549,11 +6589,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
     host_sta_max_commit=int(host_law_prof_commit['stamina_max'])
     host_endure_commit=int(host_law_prof_commit['endure_level'])
     if parsed['sleep']['kind']=='overnight':
-        # 跨夜安稳睡眠：宿主恢复至动态体力上限；体液锁定跨夜衰减6回合；高欲求/空耗女主触发夜间暗中自渎纾解；未失眠女主恢复体力(孕期上限88)、残余高潮清零、堕落<30且欲望<15时羞耻防线微幅回弹+1，并即时夹紧羞耻上限
+        # 跨夜安稳睡眠：宿主恢复至动态体力上限；体液锁定跨夜衰减6回合；未失眠女主恢复体力(孕期上限88)、残余高潮清零、堕落<30且欲望<15时羞耻防线微幅回弹+1，并即时夹紧羞耻上限
         st_ov,ly_ov,_=save_store.load_bundle(stage)
         ins_map=st_ov['mechanics'].get('insomnia_applied') or {}
-        unlocked_caps=st_ov['mechanics'].setdefault('depravity_unlocked_caps',{h:30 for h in save_store.HEROINES})
-        m_trace=st_ov['mechanics'].setdefault('masturbation_trace',{h:0 for h in save_store.HEROINES})
         # 1. 统一跨夜 Buff 衰减（体液锁定 -6，其余常规临时 host/zone/actor Buff 跨夜自然消退并记入 just_expired_buffs；本轮睡前新挂道具 Buff 豁免首夜秒清）
         engine.tick_state_buffs(
             st_ov,
@@ -5572,41 +6610,18 @@ def apply_staged(store,engine,stage,body,files,parsed):
             cur_h_shame=int(st_ov['panels'][hname].get('羞耻',100))
             cur_h_dep=int(st_ov['panels'][hname].get('堕落',0))
             cur_h_des=int(st_ov['panels'][hname].get('欲望',0))
-            cur_h_pas=int(st_ov['panels'][hname].get('被动',0))
-            cur_h_cp=int(st_ov['panels'][hname].get('内射',0))
             is_h_preg=bool(st_ov['panels'][hname].get('怀孕'))
-            rem_lock_turns=0
-            for bitem in ((st_ov.get('buffs',{}).get('actors',{}).get(hname)) or []):
-                if isinstance(bitem, dict) and (bitem.get('name')=='持续_体液锁定' or bitem.get('domain')=='physiology'):
-                    rem_lock_turns=max(rem_lock_turns, int(bitem.get('turns') or 0))
-            lock_floor=engine.fluid_lock_floor_for_turns(rem_lock_turns,creampie_count=cur_h_cp)
-            # 2. 夜间私密自渎自动纾解判定
-            unrel_key=f'空耗_连续未纾解_{hname}'
-            cur_unrel=int(st_ov.get('counters',{}).get(unrel_key,0))
-            secret_relief=bool((cur_h_des>=75 or rem_lock_turns>0) and (cur_h_dep>=15 or cur_unrel>=1))
-            if secret_relief:
-                ov_patch[hname]['欲望']=max(45,lock_floor)
-                cap_val=int(unlocked_caps.get(hname,30))
-                if cur_h_dep<cap_val:
-                    cur_h_dep=min(cap_val,cur_h_dep+2)
-                    ov_patch[hname]['堕落']=cur_h_dep
-                st_ov.setdefault('counters',{})[unrel_key]=0
-                m_trace[hname]=2
-            elif rem_lock_turns>0 and cur_h_des<lock_floor:
-                ov_patch[hname]['欲望']=lock_floor
-            elif cur_h_des>20:
-                des_floor=max(30 if cur_h_dep>=60 else 15,lock_floor)
-                cooled_des=max(des_floor,cur_h_des-20)
-                if cooled_des!=cur_h_des:
-                    ov_patch[hname]['欲望']=cooled_des
-            dep_coef=0.65 if cur_h_pas>=4 else 0.6
+            st_ov['counters'][f'空耗_连续未纾解_{hname}']=0
+            if cur_h_des>20:
+                ov_patch[hname]['欲望']=min(cur_h_des,max(30 if cur_h_dep>=60 else 15,cur_h_des-20))
+            dep_coef=0.6
             shame_cap=min(35 if is_h_preg else 100,max(0,100-int(cur_h_dep*dep_coef)))
             if not ins_map.get(hname,False):
                 h_ov_hormone=str(((ov_phys_map or {}).get(hname) or {}).get('hormone_phase') or '')
-                sta_gain=(32 if secret_relief else 40)+(5 if ((not is_h_preg) and h_ov_hormone=='卵泡清醒期') else 0)
-                sta_cap=88 if is_h_preg else (90 if h_ov_hormone=='温养休整期' else 100)
+                sta_gain=40+(0 if is_h_preg else engine.cycle_recovery(hname,h_ov_hormone,cur_h_sta))
+                sta_cap=88 if is_h_preg else 100
                 ov_patch[hname]['体力']=min(sta_cap,cur_h_sta+sta_gain) if cur_h_sta<sta_cap else cur_h_sta
-                if cur_h_dep<30 and not secret_relief and cur_h_des<15:
+                if cur_h_dep<30 and cur_h_des<15:
                     ov_patch[hname]['羞耻']=min(shame_cap,cur_h_shame+1)
             # 堕落抬升或孕期后确保羞耻立即夹紧至 shame_cap
             if '羞耻' not in ov_patch[hname] and cur_h_shame>shame_cap:
@@ -5619,7 +6634,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
         runtime['item_recovered']=0
     # 短暂休整/打断休息（sleep.kind == 'interrupted'）解锁精力调息统筹或持有 L3 宿主续航法则时为宿主回体
     h_skills_hr=set(((st_pre.get('mechanics') or {}).get('host_skills') or []))
-    if parsed['sleep']['kind']=='interrupted' and ('vitality_pacing' in h_skills_hr or host_endure_commit>=3):
+    if parsed['sleep']['kind']=='interrupted' and parsed['elapsed']>=30 and ('vitality_pacing' in h_skills_hr or host_endure_commit>=3):
         st_nap,ly_nap,_=save_store.load_bundle(stage)
         cur_sta_nap=int(st_nap['panels']['系统宿主'].get('体力',0) or 0)
         nap_raw=(15 if 'vitality_pacing' in h_skills_hr else 0)+(5 if host_endure_commit>=3 else 0)
@@ -5630,10 +6645,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 save_store.save_bundle(stage,st_nap,ly_nap)
                 ev_mech_notes.append(f'短暂休整回体 +{gain_nap}')
     # 非亲密跨完整整点宿主自然微缓气：+4/h（vitality_pacing 专长 +6/h，封顶 30），默认封顶 +24，不绕过整夜满血机制
-    if (kind=='action' and clock_hour_ticks>=1
+    if (kind in ('action','rest') and clock_hour_ticks>=1
             and parsed['sleep']['kind'] not in ('overnight','collapse')
-            and runtime['phase']!='resting'
-            and not bool(intl_pre.get('scene_active'))
+            and (kind=='rest' or not bool(intl_pre.get('scene_active')))
             and not bool((scene_state or {}).get('intimate_active'))):
         rec_cfg=(config(store.root).get('resource') or {}).get('hourly_stamina_recovery') or {}
         has_vp_hr='vitality_pacing' in h_skills_hr
@@ -5650,39 +6664,33 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 st_hr['panels']['系统宿主']['体力']=cur_sta_hr+gain_hr
                 save_store.save_bundle(stage,st_hr,ly_hr)
                 ev_mech_notes.append(f'跨时缓气回体 +{gain_hr}（{clock_hour_ticks}小时）')
-    st_final_chk,_,_=save_store.load_bundle(stage)
-    final=int(st_final_chk['panels']['系统宿主'].get('体力',0) or 0)
-    guard_pre=parsed.get('stamina_guard') if isinstance(parsed.get('stamina_guard'),dict) else stamina_guard_info(store.root,files)
-    low=(final<MIN_ACTION_COST and not (guard_pre.get('active') and final>=MIN_ACTION_COST)) or parsed['sleep']['kind']=='collapse'
+    # Phase is decided after the scene transition, using the next available A tier.
     was_resting=runtime['phase']=='resting'
-    closed=False
-    if not was_resting and (crossed or low):
-        runtime['last_closed']=runtime['memory_round'];runtime['memory_round']+=1;runtime['closed_by']=body['request_id'];closed=True
-    if kind=='rest' or low:
-        if not closed and not was_resting and kind=='rest':
-            runtime['last_closed']=runtime['memory_round'];runtime['memory_round']+=1;runtime['closed_by']=body['request_id'];closed=True
-        # 短休回体达到最低行动门槛且非晕厥时即解除 resting 死锁；未达门槛则继续要求休整
-        runtime['phase']='ready' if parsed['sleep']['kind']!='collapse' and final>=MIN_ACTION_COST else 'resting'
-    else:runtime['phase']='ready'
     # 最终统一同步 P3 纯 JSON 真相（save_state.json + memory_store.json）与单向可读视图
     st_final,ms_final,_=save_store.load_bundle(stage,sync_txt_drift=True)
-    if kind!='item':
+    if kind not in ('item','pause'):
         st_final['arrivals']=arrivals_state
     else:
         arrivals_prev=save_store.normalize_arrivals_state(st_final.get('arrivals'))
         st_final['arrivals']=arrivals_prev
-    st_final['runtime'].update({
-        'clock':copy.deepcopy(runtime['clock']),
-        'weekday':weekday,
-        'memory_round':runtime['memory_round'],
-        'last_closed':runtime['last_closed'],
-        'phase':runtime['phase'],
-        'item_recovered':runtime['item_recovered'],
-        'action_index':runtime['action_index'],
-        'closed_by':runtime['closed_by'],
-    })
+    st_final['runtime'].update({k:v for k,v in runtime.items() if k!='version'})
     intimate_meta={'stealth_alert':False,'high_risk_devices':[]}
-    if kind!='item':
+    if kind=='pause':
+        intimate_meta['pace']='ended'
+        engine.break_pace(st_final)
+        for slot in st_final['mechanics']['passive_events'].values():
+            slot.pop('arrangement',None)
+        for slot in st_final['mechanics']['passive_events'].values():
+            slot.pop('arrangement',None)
+        intl = st_final['intimate']
+        intl.update(scene_active=False,session_beats=0,session_orgasms={h:0 for h in save_store.HEROINES},
+                    session_charm_gained=False,session_econ_climax_paid=False)
+        intl['host_phys'].update(session_releases=0,edging_streak=0)
+        for row in facts:
+            if row.get('player_pause'):
+                rel = st_final['npc_mind'][row['heroine']].setdefault('relations',{})
+                rel.setdefault('pending',{}).setdefault('玩家暂停',runtime['memory_round'])
+    elif kind!='item':
         res_cfg=(config(store.root).get('resource') or {})
         dir_roll_cat=str(((body.get('audit') or {}).get('director_roll') or {}).get('category') or '')
         pre_loc_snap = str((((st_pre_snap.get('presence') or {}).get('徐志北') or {}).get('location')) or '')
@@ -5701,7 +6709,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             sleep_kind=parsed['sleep']['kind'],
             location_changed=moved_now,
             category=value.get('category','A'),
-            prose_text=prose_joined,
+            prose_text=prose_joined, facts=facts,
             player_input=str(body.get('input') or body.get('action') or ''),
             clock_str=_clock_label({'clock':parsed['clock']}),
             location=player_loc_now,
@@ -5712,7 +6720,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
             charm_gained_this_turn=charm_gained_now,
             physiology_map=engine.physiology_cycle_info(int((parsed.get('clock') or runtime.get('clock') or {}).get('day', 1) or 1)) if hasattr(engine, 'physiology_cycle_info') else None,
             director_category=dir_roll_cat,
-            prev_present_actors=prev_present_for_wd,
+            beat_buffs=beat_buffs, prior_panels=st_pre_snap['panels'], elapsed_minutes=parsed['elapsed'],
+            prev_present_actors=prev_present_for_wd, beat_levels=beat_levels, interruption=parsed['interruption'],
             calc_notes_out=ev_calc_notes,
         )
         washed_now = intimate_meta.get('washed_heroines') if isinstance(intimate_meta, dict) else None
@@ -5737,6 +6746,16 @@ def apply_staged(store,engine,stage,body,files,parsed):
             st_final.setdefault('mechanics',{})['charm_scene_used']=False
         elif charm_gained_now:
             st_final.setdefault('mechanics',{})['charm_scene_used']=True
+    final=st_final['panels']['系统宿主']['体力']
+    minimum=_cost_profile(config(store.root)['resource'],st_final)['minimum']
+    low=final<minimum or parsed['sleep']['kind']=='collapse' or (kind=='pause' and was_resting)
+    closed=not was_resting and (crossed or low) and kind not in ('pause','item')
+    if closed:
+        runtime['last_closed']=runtime['memory_round']
+        runtime['memory_round']+=1
+        runtime['closed_by']=body['request_id']
+    runtime['phase']='resting' if low else 'ready'
+    st_final['runtime'].update({k:runtime[k] for k in ('phase','last_closed','memory_round','closed_by')})
     wardrobe_equipped_info=None
     wardrobe_rejected_info=None
     if kind!='item' and isinstance(op_now_all,dict) and op_now_all.get('code')=='equip_wardrobe':
@@ -5745,7 +6764,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
         w_item_obj=engine.find_wardrobe_owned_item(st_final, rec_w, wid_w)
         if w_item_obj:
             ss_w=scene_state if isinstance(scene_state,dict) else {}
-            rejected_w=bool(ss_w.get('gift_rejected')) or bool(engine._WARDROBE_REFUSAL_RE.search(prose_joined))
+            wear_result = _gift_outcome(op_now_all,ss_w,events,body['messages'],
+                                        item_name=w_item_obj['name'],present=present_actors)
+            rejected_w=wear_result['result']!='worn'
             if rejected_w:
                 wardrobe_rejected_info={'recipient':rec_w,'item_id':wid_w,'item_name':w_item_obj['name']}
             else:
@@ -5817,7 +6838,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     body['messages'], shop_added=shop_added, shop_rejected=shop_rejected,
                 )
     before_values=panel_values(engine,before)
-    if kind!='item':
+    if kind not in ('item','pause'):
         aff_deltas={
             h: int((st_final.get('panels',{}).get(h) or {}).get('好感',0)) - int(before_values.get((h,'好感'), (st_final.get('panels',{}).get(h) or {}).get('好感',0)))
             for h in save_store.HEROINES
@@ -5830,6 +6851,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
         advance_npc_mind(
             st_final,
             mind_updates=de_obj.get('mind_updates') if kind=='action' else None,
+            facts=facts, source_round=runtime['memory_round'],
+            resting_in_afterglow=intimate_meta.get('natural_recovery',{}),
             active_cast=present_actors if kind=='action' else active_cast,
             overnight=(parsed['sleep']['kind']=='overnight'),
             day_crossed=crossed,
@@ -5848,17 +6871,14 @@ def apply_staged(store,engine,stage,body,files,parsed):
         task_reanchor_note=heal_stale_task_if_needed(st_final,cur_round=runtime['memory_round'])
         if task_reanchor_note:
             ev_mech_notes.append(task_reanchor_note)
-        if gift_bonus_info and int(gift_bonus_info.get('resentment_drop') or 0) > 0:
-            rec_gb=gift_bonus_info['recipient']
+        for bonus in gift_bonuses:
+            rec_gb=bonus['recipient']
             mind_gb=st_final.setdefault('npc_mind',{}).setdefault(rec_gb,{})
             old_res_gb=max(0,int(mind_gb.get('resentment',0) or 0))
-            if old_res_gb>0:
-                new_res_gb=max(0,old_res_gb-int(gift_bonus_info['resentment_drop']))
-                mind_gb['resentment']=new_res_gb
-                gift_bonus_info['resentment_delta']=new_res_gb-old_res_gb
-        # S03_XU_PAINTING (SECRET-XNW-PAINTING) 双通道自然解锁：
-        # 通道A：导演世界变故命中 BEAT-T2-STUDIO-PAINTING-QUESTION 或 BEAT-T2-STUDIO-MENTOR-CALL 确定性解锁；
-        # 通道B：Stage 2 scene_state.unlock_secrets 申请非 INTEL-* 个人心防暗线，经在场角色+地点/好感+正文实证核验后持久化。
+            bonus['resentment_delta']=-min(old_res_gb,bonus['resentment_drop'])
+            mind_gb['resentment']=old_res_gb+bonus['resentment_delta']
+            bonus['aff_balance']=st_final['panels'][rec_gb]['好感']
+
         sec_list_final=st_final.setdefault('mechanics',{}).setdefault('secrets_unlocked',[])
         droll_audit=(body.get('audit') or {}).get('director_roll') if isinstance(body.get('audit'),dict) else None
         if isinstance(droll_audit,dict):
@@ -5868,7 +6888,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 or ((droll_audit.get('beat') or {}).get('id') if isinstance(droll_audit.get('beat'),dict) else '')
                 or ''
             ).strip()
-            if d_beat_id in ('BEAT-T2-STUDIO-PAINTING-QUESTION','BEAT-T2-STUDIO-MENTOR-CALL') and 'SECRET-XNW-PAINTING' not in sec_list_final:
+            if (d_beat_id in ('BEAT-T2-STUDIO-PAINTING-QUESTION','BEAT-T2-STUDIO-MENTOR-CALL')
+                    and '徐念薇' in present_actors and _painting_clue(body['messages'])
+                    and 'SECRET-XNW-PAINTING' not in sec_list_final):
                 sec_list_final.append('SECRET-XNW-PAINTING')
         if kind=='action' and isinstance(scene_state,dict) and scene_state.get('unlock_secrets'):
             import story_compiler as sc
@@ -5885,10 +6907,10 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 if not smeta:
                     continue
                 owner=str(smeta.get('owner') or '').strip()
-                owner_here=(owner in present_actors) or (owner in active_cast)
+                owner_here=owner in present_actors
                 if ukey=='SECRET-XNW-PAINTING':
                     xnw_aff=int(((st_final.get('panels') or {}).get('徐念薇') or {}).get('好感',0))
-                    has_clue=bool(re.search(r'旧画|蒙布|画框|画布|画展|赞助|画中人',prose_joined))
+                    has_clue=_painting_clue(body['messages'])
                     if owner_here and (player_loc_now=='工作室' or xnw_aff>=70) and has_clue:
                         sec_list_final.append(ukey)
                 elif owner_here and prose_joined:
@@ -5897,14 +6919,41 @@ def apply_staged(store,engine,stage,body,files,parsed):
         mem_payload=parsed.get('memory_payload') or {'fact':str((value.get('memory') or {}).get('fact') or ''),'anchor_ops':[],'chronicle_digest':None,'tags':[]}
         cur_sub_loc=str(((st_final.get('intimate') or {}).get('sub_location')) or '')
         cur_secrets=tuple(((st_final.get('mechanics') or {}).get('secrets_unlocked')) or ())
-        actors_buffs_mem=((st_final.get('buffs') or {}).get('actors') or {})
+        actors_buffs_mem=((beat_buffs or st_final.get('buffs') or {}).get('actors') or {})
         blinded_now=[
             h for h in present_actors
             if h in save_store.HEROINES and any(
-                isinstance(b,dict) and _BLINDED_BUFF_RE.search(f"{b.get('name','')} {b.get('effect','')}")
+                isinstance(b,dict) and b.get('modifier')=='blindfold'
                 for b in (actors_buffs_mem.get(h) or [])
             )
         ]
+        # One memory fact can include several clauses. Keep the intersection of proven audiences.
+        fabric = [r for r in facts if r['kind'] in ('wet_cloth','see_cloth','dry_cloth','cover_cloth')]
+        if fabric or re.search('湿润|湿痕|水痕|水渍|洇湿|湿透|浸湿',str(mem_payload.get('fact') or '')):
+            covered = set(blinded_now)
+            for actor in present_actors:
+                if actor in save_store.HEROINES and ({'blindfold','hood_muffle'} & engine.collect_equipped_wardrobe_traits(st_pre_snap,actor)
+                    or any(b.get('modifier')=='blindfold' for b in st_pre_snap['buffs']['actors'].get(actor,()))):
+                    covered.add(actor)
+            seen = [x for x in intimate_meta.get('cloth_seen',[]) if x['observer'] not in covered]
+            intimate_meta['cloth_seen'] = seen
+            owners = {r['heroine'] for r in fabric}
+            audience = set(scene_known_by) if owners else {'徐志北'}
+            for owner in owners:
+                audience &= {'徐志北',owner} | {x['observer'] for x in seen if x['heroine']==owner}
+            scene_known_by = [a for a in scene_known_by if a in audience]
+        # Private results have their own audience. Ordinary memory always adds the host.
+        if save_store.PHYS_RESULT.search(prose_joined):
+            for owner, rows in st_final['mechanics']['physiology_history'].items():
+                if owner in prose_joined or any(r['round']==runtime['action_index'] for r in rows):
+                    scene_known_by = [v for v in scene_known_by if save_store.physiology_status(st_final,owner,v)=='confirmed']
+        if save_store.PHYS_RESULT.search(str(mem_payload)):
+            mem_payload = dict(mem_payload)
+            if save_store.PHYS_RESULT.search(mem_payload.get('fact') or ''):
+                mem_payload.update(fact='',tags=[])
+            mem_payload['anchor_ops'] = [op for op in mem_payload.get('anchor_ops') or [] if not save_store.PHYS_RESULT.search(str(op))]
+            if save_store.PHYS_RESULT.search(str(mem_payload.get('chronicle_digest'))):
+                mem_payload['chronicle_digest'] = None
         ms_final=save_store.record_memory_turn(
             ms_final,
             fact=mem_payload.get('fact',''),
@@ -5922,46 +6971,51 @@ def apply_staged(store,engine,stage,body,files,parsed):
             secrets_unlocked=cur_secrets,
             blinded_actors=blinded_now,
         )
-    wardrobe_prose_notes = engine.sync_wardrobe_removal_from_prose(
-        st_final,
-        player_input=str(body.get('input') or body.get('action') or ''),
-        active_cast=active_cast,
-        keepsake_adds=(scene_state.get('keepsake_adds') if isinstance(scene_state, dict) else None),
-        clock_str=_clock_label(runtime),
-        location=str(((st_final.get('presence') or {}).get('徐志北') or {}).get('location') or ''),
-    )
-    # Anti-checklist outfit announcement tracking + daily outfit rotation & proactive gifted wear on day advance
-    try:
-        import interaction_runtime as _ir_outfit
-        _outfit_prefs = _ir_outfit.load_story_prefs(store.root)
-    except Exception:
-        _outfit_prefs = {'daily_outfit_rotation_enabled': True, 'heroine_auto_wear_gifted_enabled': True}
-    _rot_on = bool(_outfit_prefs.get('daily_outfit_rotation_enabled', True))
-    _auto_gw_on = bool(_outfit_prefs.get('heroine_auto_wear_gifted_enabled', True))
-    _clk_fin = runtime.get('clock') if isinstance(runtime.get('clock'), dict) else {'day': 1, 'time': '08:00'}
-    _day_fin = max(1, int(_clk_fin.get('day') or 1))
-    _intl_fin = st_final.setdefault('intimate', save_store.default_intimate())
-    _daily_fin = _intl_fin.setdefault('daily_outfit', save_store.default_daily_outfit())
-    for _h_ann in active_cast:
-        if _h_ann not in save_store.HEROINES:
-            continue
-        _h_loc_fin = str(((st_final.get('presence') or {}).get(_h_ann) or {}).get('location') or '')
-        _res_ann = save_store.resolve_heroine_active_outfit(
-            st_final, _h_ann, root=store.root, location=_h_loc_fin, clock=_clk_fin, daily_rotation_enabled=_rot_on,
+        if kind=='action':
+            ms_final = engine.record_body_feedback(st_final, ms_final, body['messages'], facts,
+                present_actors, int(parsed['clock']['day']), runtime['action_index'])
+    if kind not in ('item','pause'):
+        wardrobe_prose_notes = engine.sync_wardrobe_removal_from_prose(
+            st_final,
+            player_input=str(body.get('input') or body.get('action') or ''),
+            active_cast=active_cast,
+            keepsake_adds=(scene_state.get('keepsake_adds') if isinstance(scene_state, dict) else None),
+            clock_str=_clock_label(runtime),
+            location=str(((st_final.get('presence') or {}).get('徐志北') or {}).get('location') or ''),
         )
-        if _res_ann:
-            _de_ann = _daily_fin.setdefault(_h_ann, save_store.default_daily_outfit()[_h_ann])
-            _de_ann['announced_key'] = _res_ann['announced_key']
-            if _de_ann.get('auto_gifted_name'):
-                _de_ann['auto_gifted_announced'] = True
-    save_store.reconcile_attire_outfit_context(st_final, root=store.root, clock=_clk_fin)
-    engine.roll_daily_outfits_and_gifted_wear(
-        st_final,
-        root=store.root,
-        day=_day_fin,
-        rotation_enabled=_rot_on,
-        auto_gift_wear_enabled=_auto_gw_on,
-    )
+        # Anti-checklist outfit announcement tracking + daily outfit rotation & proactive gifted wear on day advance
+        try:
+            import interaction_runtime as _ir_outfit
+            _outfit_prefs = _ir_outfit.load_story_prefs(store.root)
+        except Exception:
+            _outfit_prefs = {'daily_outfit_rotation_enabled': True, 'heroine_auto_wear_gifted_enabled': True}
+        _rot_on = bool(_outfit_prefs.get('daily_outfit_rotation_enabled', True))
+        _auto_gw_on = bool(_outfit_prefs.get('heroine_auto_wear_gifted_enabled', True))
+        _clk_fin = runtime.get('clock') if isinstance(runtime.get('clock'), dict) else {'day': 1, 'time': '08:00'}
+        _day_fin = max(1, int(_clk_fin.get('day') or 1))
+        _intl_fin = st_final.setdefault('intimate', save_store.default_intimate())
+        _daily_fin = _intl_fin.setdefault('daily_outfit', save_store.default_daily_outfit())
+        for _h_ann in active_cast:
+            if _h_ann not in save_store.HEROINES:
+                continue
+            _h_loc_fin = str(((st_final.get('presence') or {}).get(_h_ann) or {}).get('location') or '')
+            _res_ann = save_store.resolve_heroine_active_outfit(
+                st_final, _h_ann, root=store.root, location=_h_loc_fin, clock=_clk_fin, daily_rotation_enabled=_rot_on,
+            )
+            if _res_ann:
+                _de_ann = _daily_fin.setdefault(_h_ann, save_store.default_daily_outfit()[_h_ann])
+                _de_ann['announced_key'] = _res_ann['announced_key']
+                if _de_ann.get('auto_gifted_name'):
+                    _de_ann['auto_gifted_announced'] = True
+        save_store.reconcile_attire_outfit_context(st_final, root=store.root, clock=_clk_fin)
+        engine.roll_daily_outfits_and_gifted_wear(
+            st_final,
+            root=store.root,
+            day=_day_fin,
+            rotation_enabled=_rot_on,
+            auto_gift_wear_enabled=_auto_gw_on,
+        )
+    ev_mech_notes.extend(settle_growth(st_final,st_pre_snap,intimate_meta,facts,body,parsed,moved_now,gifts))
     save_store.save_bundle(stage,st_final,ms_final)
     after_memory=memory_path.read_text(encoding='utf-8');after_values=panel_values(engine,after_memory)
     changes=[{'target':name,'attribute':attr,'before':old,'after':after_values[key],
@@ -5983,16 +7037,25 @@ def apply_staged(store,engine,stage,body,files,parsed):
             state_notes.append({'kind': 'keepsake_action', 'level': 'info', 'text': f"已悄悄放回私密珍藏「{ks_name_op}」"})
         elif ks_act_fin == 'confront':
             state_notes.append({'kind': 'keepsake_action', 'level': 'info', 'text': f"已当面出示私密珍藏「{ks_name_op}」（失主已知情）"})
-    if gift_rejected_info:
-        state_notes.append({
-            'level': 'warn',
-            'text': f"「{gift_rejected_info['item_name']}」被{gift_rejected_info['recipient']}拒收退回，已保留在行囊中",
-        })
+    for use in parsed['uses']:
+        if use['result']!='applied':
+            reason='已拒绝' if use['result']=='refused' else '未确认对象和实际使用'
+            state_notes.append(dict(kind='use_item',level='info',text=f"{use['item_name']} · {reason}，未消耗"))
+    for gift in gifts:
+        label={'unconfirmed':'交接未确认','pending':'暂存，未转交','rejected':'拒收','returned':'退回',
+               'conflict':'证据冲突，暂停交付','accepted':'收下','worn':'收下'}[gift['result']]
+        if not gift['transferred']:
+            label+='，仍在行囊中'
+        elif gift['equipped']:
+            label+='并穿用'
+        detail=f"{gift['recipient']} · {gift['item_name']} · {label}"
+        state_notes.append(dict(kind='gift',level='info',text=detail))
+        engine._append_calc_note(ev_calc_notes,'gift',gift['recipient'],detail)
     if wardrobe_rejected_info:
         state_notes.append({
             'kind': 'wardrobe',
             'level': 'warn',
-            'text': f"{wardrobe_rejected_info['recipient']}此刻拒绝换上「{wardrobe_rejected_info['item_name']}」，衣物仍妥善收在她的衣橱中",
+            'text': f"{wardrobe_rejected_info['recipient']}未确认换上「{wardrobe_rejected_info['item_name']}」，衣物仍妥善收在她的衣橱中",
         })
     if wardrobe_equipped_info:
         rep_txt = f"（替下「{'、'.join(wardrobe_equipped_info['replaced'])}」）" if wardrobe_equipped_info.get('replaced') else ''
@@ -6015,16 +7078,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
         })
     for wpn in (wardrobe_prose_notes if 'wardrobe_prose_notes' in locals() else []):
         state_notes.append(wpn)
-    if gift_bonus_info and (int(gift_bonus_info.get('aff_delta') or 0) > 0 or int(gift_bonus_info.get('resentment_delta') or 0) < 0):
-        gb_bits=[]
-        if int(gift_bonus_info.get('aff_delta') or 0) > 0:
-            gb_bits.append(f"好感 +{gift_bonus_info['aff_delta']}")
-        if int(gift_bonus_info.get('resentment_delta') or 0) < 0:
-            gb_bits.append('心防芥蒂缓和')
-        state_notes.append({
-            'level': 'positive',
-            'text': f"🎁 投其所好：「{gift_bonus_info['item_name']}」正合{gift_bonus_info['recipient']}心意（{'，'.join(gb_bits)}）",
-        })
+    for bonus in gift_bonuses:
+        limit='（受上限限制）' if bonus['aff_delta']<bonus['nominal_aff'] else ''
+        detail=(f"{bonus['recipient']} 收下「{bonus['item_name']}」好感{bonus['aff_delta']:+d}{limit}"
+                f"，本拍余额{bonus['aff_balance']}" + ('，芥蒂有所缓和' if bonus['resentment_delta'] else ''))
+        state_notes.append(dict(kind='gift_bonus',level='info',text=detail))
+        engine._append_calc_note(ev_calc_notes,'gift_bonus',bonus['recipient'],detail)
     if gift_buff_triggered:
         for gb in gift_buff_triggered:
             state_notes.append({
@@ -6033,7 +7092,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             })
     calc_notes_clean = []
     seen_cn = set()
-    for cn in ev_calc_notes:
+    for cn in sorted(ev_calc_notes,key=lambda r: not (isinstance(r,dict) and r.get('scope') in ('body','body_cue','aftercare','gift','gift_bonus'))):
         if not isinstance(cn, dict):
             continue
         cn_txt = str(cn.get('text') or '').strip()
@@ -6055,6 +7114,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
              'items_changed':(files[rr.FILES[1]] or b'')!=(stage/rr.FILES[1]).read_bytes(),
              'task_after':engine._parse_task_block(after_memory),
              'task_completed':task_completed,'task_issued':task_issued,
+             'stamina_max':host_sta_max_commit, 'vigor_before':parsed['cost']['vigor_before'],
+             'vigor_after':st_final['intimate']['host_phys']['vigor'],
+             'intimate_discount':parsed['cost']['intimate_discount'], 'endure_level':parsed['cost']['endure_level'],
              'net_cost':parsed['net'],'stamina_before':parsed['cost']['before'],'stamina_after':final,'changes':changes,
              'state_notes':state_notes,'calc_notes':calc_notes_clean,
              'events':events,'item':item_receipt,'clock':runtime['clock'],'weekday':weekday,
@@ -6063,7 +7125,10 @@ def apply_staged(store,engine,stage,body,files,parsed):
              'closed_round':runtime['last_closed'] if closed else None,'phase':runtime['phase'],'item_budget':20-runtime['item_recovered'],
              'sleep_completed':parsed['sleep']['kind']=='overnight','_scene_known_by':scene_known_by,
              'intimate_meta':intimate_meta,'shop_added':shop_added,'shop_rejected':shop_rejected,'gift_rejected':gift_rejected_info,
-             'gift_bonus':gift_bonus_info,'gift_buff_triggered':gift_buff_triggered}
+             'gift_bonus':gift_bonus_info,'gift_buff_triggered':gift_buff_triggered,
+             'gift_results':gifts, 'gift_bonuses':gift_bonuses, 'target_item_results':parsed['uses'],
+             'action_evidence':dict(request_id=body['request_id'],selection=body.get('selection'),
+                                    operation=op_now_all, facts=facts)}
     return runtime,receipt
 
 
@@ -6140,12 +7205,13 @@ def create(service,body,retry_key=None,resume_stage2=False):
         if service._save_epoch()!=body['save_epoch'] or rr._revision(files)!=revision:raise rr.ConflictError('存档或选择已更新，请恢复当前段落')
         ir.selection(service.root,files,selected,action,command)
         cost=quote(service.root,files,selected,action,command)
+        local = cost['kind'] in ('item','pause')
         if cost['kind']=='item':
             command={'code':'use_recovery_item','item_id':cost['item']['item_id']}
             if int(cost['item'].get('quantity') or 1) > 1:
                 command['quantity']=int(cost['item']['quantity'])
         if command:ir.operation(service.root,files,command,action,True)
-        use_stage2_resume = bool(retry_key is not None and resume_stage2 and cost['kind'] != 'item')
+        use_stage2_resume = bool(retry_key is not None and resume_stage2 and not local)
         if use_stage2_resume:
             if ir.load_stage1_checkpoint(service, key, existing) is None:
                 raise rr.RoundError('未找到可复用的前台剧情断点，请使用完整重推')
@@ -6159,7 +7225,7 @@ def create(service,body,retry_key=None,resume_stage2=False):
              'resume_stage2':use_stage2_resume,'has_stage1_checkpoint':use_stage2_resume}
         job.pop('refund',None);job.pop('receipt',None);job.pop('generation_model',None);job.pop('review',None)
         service._blob(key,'.assembled.json').unlink(missing_ok=True)
-        if retry_key is None and cost['kind'] != 'item' and str((selected or {}).get('option_id') or '') != 'BEGIN':
+        if retry_key is None and str((selected or {}).get('option_id') or '') != 'BEGIN':
             if hasattr(service, '_stage_pending_undo'):
                 service._stage_pending_undo(
                     key,
@@ -6172,7 +7238,7 @@ def create(service,body,retry_key=None,resume_stage2=False):
     try:
         prepared={'base_revision':job['working_revision'],'current_round':job['current_round'],
                   'snapshot':{n:data.decode() if data is not None else None for n,data in held_files(service,job).items()}}
-        if cost['kind']=='item':
+        if local:
             context={'protocol':3,'interaction_protocol':3,'entry_mode':ir.MODE,'audit':{n:rr._digest(service.store._path(n).read_bytes()) for n in ('story_progression.py','injection_core.py','txt文件/互动运行配置.json','txt文件/事件注册表.json')},'system_item':True,'command':command,'selection':selected}
         else:
             context=ir.packet(service,prepared,key,action,command,previous_error=previous_error,selected=selected,reservation=job['reservation'],lazy_live_txt=lazy_live_txt)
@@ -6180,17 +7246,25 @@ def create(service,body,retry_key=None,resume_stage2=False):
             tasks=service._read();current=tasks['jobs'][key]
             if current['status']!='preparing' or current['reservation']!=job['reservation']:raise rr.ConflictError('任务已取消')
             rr._atomic(service._blob(key,'.context.json'),rr._json(context))
-            if cost['kind']=='item':
+            if local:
                 runtime=state(service.root,service.store._files())
                 clock=runtime['clock'] or {'day':1,'time':'12:00'}
-                rec_qty_n = int(cost['item'].get('quantity') or 1)
-                qty_lbl = f' ×{rec_qty_n}' if rec_qty_n > 1 else ''
-                text='使用'+cost['item']['name']+qty_lbl+'后，体力恢复了'+str(cost['item']['recovery'])+'点。'
+                if cost['kind']=='pause':
+                    text='你停了下来。'
+                    basis='玩家明确暂停，交还选择权。'
+                else:
+                    rec=cost['item']
+                    text=f"使用{rec['name']} ×{rec['quantity']}，体力恢复{rec['recovery']}点，补给额度剩余{rec['remaining_budget']}点。"
+                    basis='玩家使用已登记的恢复道具。'
                 row=ir.segment(service.root,service.store._files())
                 decision=copy.deepcopy(row['decision'])
+                if cost['kind']=='pause':
+                    decision=dict(prompt='已经停下，接下来怎么做？',options=[
+                        dict(id='A',text='我坐下缓一缓。'),dict(id='B',text='我去倒杯水。'),
+                        dict(id='C',text='我重新安排接下来的行程。')])
                 result={'messages':[{'kind':'narration','speaker':'','text':text}],'decision':decision,'operation':command,'handoff':'',
-                        'checks':{'intent':'玩家只使用已登记恢复道具。','knowledge':'恢复信息仅供玩家。','action':'使用明确ID的实际道具。','pace':'系统恢复结束，仍由玩家选择下一步。'},
-                        'resolution':{'category':'SYSTEM','basis':'纯道具系统操作','clock':{**clock,'basis':'纯道具使用不推进剧情时间'},
+                        'checks':{'intent':basis,'knowledge':'仅当前操作','action':basis,'pace':'不推进剧情时间。'},
+                        'resolution':{'category':'SYSTEM','basis':basis,'clock':{**clock,'basis':'本次操作不推进剧情时间'},
                                       'events':[],'memory':{'fact':'','anchor_ops':[],'chronicle_digest':''},'conditions':None,'sleep':{'kind':'none','start':None,'evidence':''},'task':None,'items':[]}}
                 audit={'required_reads_verified':True,'origin':'player_action','reservation':current['reservation'],'checks':result['checks']}
                 payload={'schema_version':3,'entry_mode':ir.MODE,'request_id':key,'base_revision':current['working_revision'],'input':action,
@@ -6199,7 +7273,9 @@ def create(service,body,retry_key=None,resume_stage2=False):
                 current.update(status='validating')
             else:current.update(status='queued')
             commit_tasks(service.store,service.store._files(),tasks)
-        return finish(service,key) if cost['kind']=='item' else {'task':service._public(current)}
+        if not local:
+            return {'task':service._public(current)}
+        return finish(service,key)
     except Exception:
         with service.store._locked():
             tasks=service._read();current=tasks['jobs'][key]
@@ -6239,7 +7315,10 @@ def finish(service,key):
             proof=rr.load_request(service._blob(key,'.read-audit.json').read_text(encoding='utf-8'))
             baseline.update({item['path']:item['source_sha256_at_result'] for item in proof['verified_tools'] if 'source_sha256_at_result' in item})
         receipt=service.store.submit(payload,_source_baseline=baseline)
-        with service.store._locked():return {'task':service._public(service._read()['jobs'][key])}
+        with service.store._locked():
+            if context.get('system_item') and hasattr(service,'_promote_pending_undo'):
+                service._promote_pending_undo(key)
+            return {'task':service._public(service._read()['jobs'][key])}
     except rr.RoundError as error:
         with service.store._locked():
             tasks=service._read();current=tasks['jobs'][key]
@@ -6406,6 +7485,7 @@ def redeem_shop_item(service,body):
             disc_note=f"（{' · '.join(disc_parts)}）" if disc_parts else ""
             entry={
                 'name':product['name'],
+                'catalog_id':product['id'],
                 'type':product['type'],
                 'category':product.get('category','daily'),
                 'grade':product.get('grade',''),
@@ -6430,12 +7510,8 @@ def redeem_shop_item(service,body):
             rr._engine_call(engine.update_item_catalog,memory_round,[entry])
             st_post_rd, ly_post_rd, _ = save_store.load_bundle(stage)
             cap_after_rd = save_store.compute_host_stamina_profile(st_post_rd)['stamina_max']
-            cap_delta_rd = max(0, cap_after_rd - cap_before_rd)
-            if cap_delta_rd > 0:
-                cur_sta_rd = int(st_post_rd['panels']['系统宿主'].get('体力', 0) or 0)
-                st_post_rd['panels']['系统宿主']['体力'] = min(cap_after_rd, cur_sta_rd + cap_delta_rd)
             catalog_item_id = next(
-                (str(it.get('id') or '') for it in (st_post_rd.get('items', {}).get('active') or []) if isinstance(it, dict) and it.get('name') == product['name']),
+                (str(it.get('id') or '') for it in (st_post_rd.get('items', {}).get('active') or []) if isinstance(it, dict) and it.get('catalog_id') == product['id'] and it.get('name') == product['name']),
                 'ITEM-001',
             ) or 'ITEM-001'
             shop_box_rd = st_post_rd.setdefault('shop', {'redeemed': {}, 'recent': [], 'echoes': [], 'dynamic_catalog': [], 'next_dyn_seq': 1})
@@ -6453,6 +7529,7 @@ def redeem_shop_item(service,body):
             save_store.save_bundle(stage, st_post_rd, ly_post_rd)
             receipt=_publish_deterministic_stage(service,guard,stage,{
                 'kind':'shop_redeem',
+                'cap_gain':cap_after_rd-cap_before_rd, 'stamina_gain':0,
                 'shop_id':product['id'],
                 'item_id':catalog_item_id,
                 'item_name':product['name'],
@@ -6543,14 +7620,11 @@ def claim_task_reward(service,body):
                 if raw is not None:
                     rr._atomic(stage/name,raw)
             engine=rr._engine(service.root,stage)
-            memory_path=stage/rr.FILES[0]
-            memory=memory_path.read_text(encoding='utf-8')
-            task_state=engine._parse_task_block(memory)
-            pending_list=list((task_state or {}).get('pending_items') or ([] if not (task_state and task_state.get('pending_item')) else [task_state['pending_item']]))
+            pending_list=list(save_store.load_bundle(stage)[0]['tasks']['pending_items'])
             pending=pending_list[0] if pending_list else None
             if not pending:
                 raise rr.RoundError('当前没有待领取的委托奖励道具')
-            pm=re.fullmatch(r'(TASK-\d+)\s*\|\s*([^|]+?)\s*\|完成回合(\d+)',pending.strip())
+            pm=re.fullmatch(r'(TASK-\d+)\s*\|\s*([^|]+?)\s*\|\s*完成回合(\d+)',pending.strip())
             if not pm:
                 raise rr.RoundError('待发道具记录格式无法解析：'+str(pending))
             task_id,item_desc=pm.group(1),pm.group(2).strip()
@@ -6766,7 +7840,7 @@ def _validate_ai_fusion_result(
                         item_category=fusion_cat_hint,
                         item_blob=f"{fused_name} {fused_desc} {base_it.get('name','')} {mat_it.get('name','')}",
                     )
-                    if not parsed_b:
+                    if not parsed_b or parsed_b['effect_id'] in ('inactive','physiology'):
                         raise rr.RoundError('融合生成的 system_effect 格式无效，须为 buff:状态名:回合数:L1|L2|L3:domain:scope:效果说明 或 aura:状态名:L1|L2:效果说明')
                     bname = parsed_b['name'].replace(':', '').replace('|', '').strip()[:12]
                     bdesc = parsed_b['desc'].replace(':', '').replace('|', '').strip()[:55]
@@ -7311,27 +8385,15 @@ def upgrade_passive_skill(service,body):
             if exp_before<cost_exp:
                 raise rr.RoundError(f"当前经验值不足（解锁 {next_info['tag']} {next_info['name']} 需 {cost_exp}，现有 {exp_before}）")
             exp_after=exp_before-cost_exp
-            charm_before=engine._read_attr_value(memory,'系统宿主','魅力')
             host_patch={'经验值':exp_after}
             charm_gain=0
-            if charm_before is not None and charm_before<100:
-                host_patch['魅力']=min(100,charm_before+1)
-                charm_gain=host_patch['魅力']-charm_before
             target_patch={'被动':next_info['tag']}
             shame_clamped=None
-            if cur_lv+1>=4:
-                cur_sh=engine._read_attr_value(memory,target,'羞耻')
-                cur_dp=engine._read_attr_value(memory,target,'堕落') or 0
-                new_cap=max(0,100-int(cur_dp*0.65))
-                if cur_sh is not None and cur_sh>new_cap:
-                    target_patch['羞耻']=new_cap
-                    shame_clamped={'before':cur_sh,'after':new_cap}
             st_up,ly_up,_=save_store.load_bundle(stage)
             _patch_state_panels(st_up,{'系统宿主':host_patch,target:target_patch})
-            charm_note=f"，魅力+{charm_gain}" if charm_gain else ""
             _append_state_echo(
                 st_up,'passive_upgraded',f"{target}@{next_info['tag']}",
-                f"对{target}解锁「{next_info['name']}」（{next_info['tag']}，-{cost_exp}经验{charm_note}）",
+                f"对{target}解锁「{next_info['name']}」（{next_info['tag']}，-{cost_exp}经验）",
             )
             save_store.save_bundle(stage,st_up,ly_up)
             receipt=_publish_deterministic_stage(service,guard,stage,{
@@ -7382,19 +8444,11 @@ def unlock_host_skill(service,body):
             if exp_before<cost_exp:
                 raise rr.RoundError(f"当前经验值不足（解锁「{skill['name']}」需 {cost_exp}，现有 {exp_before}）")
             exp_after=exp_before-cost_exp
-            charm_before=engine._read_attr_value(memory,'系统宿主','魅力')
-            host_patch={'经验值':exp_after}
             charm_gain=0
-            if charm_before is not None and charm_before<100:
-                host_patch['魅力']=min(100,charm_before+1)
-                charm_gain=host_patch['魅力']-charm_before
-            charm_note=f"，魅力+{charm_gain}" if charm_gain else ""
             st_cur.setdefault('panels',{}).setdefault('系统宿主',{})['经验值']=exp_after
-            if charm_gain:
-                st_cur['panels']['系统宿主']['魅力']=host_patch['魅力']
             _append_state_echo(
                 st_cur,'host_skill_unlocked',skill_id,
-                f"解锁宿主全局专长「{skill['name']}」（-{cost_exp}经验{charm_note}）",
+                f"解锁宿主全局专长「{skill['name']}」（-{cost_exp}经验）",
             )
             cur_skills=list((st_cur.get('mechanics') or {}).get('host_skills') or [])
             if skill_id not in cur_skills:
@@ -7438,6 +8492,9 @@ def acquire_intel(service,body):
             memory_path=stage/rr.FILES[0]
             memory=memory_path.read_text(encoding='utf-8')
             istate=parse_intel_block(memory)
+            st_ai,ly_ai,_=save_store.load_bundle(stage)
+            if intel_id not in st_ai['mechanics']['host_opportunities']['intel']:
+                raise rr.RoundError('缺少当面核实的原始材料，暂不能入库')
             if intel_id in istate['held']:
                 raise rr.RoundError(f"已持有情报「{item['name']}」")
             if intel_id in istate['consumed']:
@@ -7449,8 +8506,7 @@ def acquire_intel(service,body):
             if istate['su_ab_contacts']<item['min_su_ab_contacts']:
                 raise rr.RoundError(f"与苏婉青的A/B级接触次数不足（需 ≥ {item['min_su_ab_contacts']}，当前 {istate['su_ab_contacts']}）")
             istate['held'].append(intel_id)
-            st_ai,ly_ai,_=save_store.load_bundle(stage)
-            st_ai['intel']=copy.deepcopy(istate)
+            st_ai['intel'].update(istate)
             _append_state_echo(
                 st_ai,'intel_acquired',intel_id,
                 f"整理掌握商业情报「{item['name']}」（一次性筹码）",
@@ -7502,7 +8558,7 @@ def toggle_business_leverage(service,body):
             else:
                 istate['leverage_armed']=''
             st_bl,ly_bl,_=save_store.load_bundle(stage)
-            st_bl['intel']=copy.deepcopy(istate)
+            st_bl['intel'].update(istate)
             save_store.save_bundle(stage,st_bl,ly_bl)
             iname=next((it['name'] for it in catalog['items'] if it['id']==istate['leverage_armed']),'')
             receipt=_publish_deterministic_stage(service,guard,stage,{
@@ -7558,41 +8614,34 @@ def suppress_vigilance_pr(service, body):
             vig = st_obj.setdefault('vigilance', save_store.default_state()['vigilance'])
             targets_map = vig.get('目标') if isinstance(vig.get('目标'), dict) else {}
             any_vig = any(int((t or {}).get('警惕', 0) or 0) > 0 for t in targets_map.values() if isinstance(t, dict))
-            any_lock = any(int((t or {}).get('发现', 0) or 0) >= 3 for t in targets_map.values() if isinstance(t, dict))
-            if not any_vig and not (biz >= 100 and any_lock):
+            if not any_vig:
                 raise rr.RoundError('当前监视风声平稳（全员警惕为 0），无需白白消耗今日公关额度')
 
             drop_amt = 28 if biz >= 100 else (18 if biz >= 80 else 10)
             lock_floor = int(getattr(engine, 'VIGILANCE_LOCKED_FLOOR', 65))
-            lock_broken = []
             changes = {}
             for who, t in targets_map.items():
                 if not isinstance(t, dict):
                     continue
                 before_v = int(t.get('警惕', 0) or 0)
-                before_f = int(t.get('发现', 0) or 0)
-                # 100 阶继承者视野：资本封口可破除一次目击锁死（发现 3 -> 2）
-                if biz >= 100 and before_f == 3:
-                    t['发现'] = 2
-                    lock_broken.append(who)
                 locked_now = int(t.get('发现', 0) or 0) >= 3
                 after_v = max(0, before_v - drop_amt)
                 if locked_now and after_v < lock_floor:
                     after_v = min(before_v, lock_floor)
                 t['警惕'] = after_v
-                if after_v < before_v or int(t.get('发现', 0) or 0) < before_f:
-                    t['动因'] = '资本公关截断风声' if biz < 100 else '继承者令箭封口压平风声'
+                if after_v < before_v:
+                    if not locked_now:
+                        t['动因'] = '资本公关截断风声'
                     changes[who] = {'before': before_v, 'after': after_v, 'delta': after_v - before_v}
 
             if not changes:
-                raise rr.RoundError('当前警惕已被目击锁死于底线（需商业嗅觉满 100 阶「继承者视野」方可强行封口破锁）')
+                raise rr.RoundError('当前警惕已到目击底线，公关不能消除目击记录')
 
             intel['pr_suppress_day'] = cur_day
-            lock_note = f"，并强行封口破除 {'/'.join(lock_broken)} 目击锁死" if lock_broken else ''
             summary_parts = [f"{w}警惕{c['delta']}" for w, c in changes.items() if c['delta'] < 0]
             _append_state_echo(
                 st_obj, 'intel_pr_suppress', f'day-{cur_day}',
-                f"动用资本公关掐断风声（{'、'.join(summary_parts) or '压平风声'}{lock_note}）",
+                f"动用资本公关掐断风声（{'、'.join(summary_parts) or '压平风声'}）",
             )
             save_store.save_bundle(stage, st_obj, layers)
             receipt = _publish_deterministic_stage(service, guard, stage, {
@@ -7601,7 +8650,7 @@ def suppress_vigilance_pr(service, body):
                 'biz': biz,
                 'drop_amount': drop_amt,
                 'changes': changes,
-                'lock_broken': lock_broken,
+                'lock_broken': [],
             })
             return {'status': 'committed', 'receipt': receipt, 'replayed': False}
         finally:
@@ -7692,7 +8741,7 @@ _CUSTOM_SHOP_FORGE_PROMPT = """你是互动都市暗黑情感剧《深渊天平�
 4. **长期常置物件 vs 宿主体能法则 vs 一次性消耗品（极重要）**：
    - 随身携带/赠予常置手边的长期物件（画册、饰品、名片匣、胸针、香囊、摆件等）优先用 **`aura:状态名:L1或L2:效果说明`**（永久常驻、无回合倒计时；T1/T2 上限 L1，T3/T4 上限 L2），切勿硬塞短期倒计时；
    - **宿主体力上限 / 持久续航 / 省力抗疲劳类法则奇物**：当玩家明确想要增强自身体力上限、续航或抗疲劳能力时，**必须**设为 `usage_mode:"reusable_tool"`、`giftable:false`、`category:"covert"`，并三选一使用宿主专属效果令牌（严禁拿女主 `buff:` 假冒）：
-     - `host_cap:stamina:<增量>:<说明>`：随身常驻永久拓宽宿主体力上限（T2≤10，T3≤20，T4≤35，全局上限封顶 200；买下入囊即同步补发等额体力）；
+     - `host_cap:stamina:<增量>:<说明>`：随身常驻永久拓宽宿主体力上限（T2≤10，T3≤20，T4≤35，全局上限封顶 200；扩容不补当前体力）；
      - `host_endure:<L1|L2|L3>:<说明>`：随身常驻省耗续航（T2=L1 日常耗体-1；T3=L2 加亲密耐力消耗减半；T4=L3 再加 C档-2 与休整/跨时额外回体）；
      - `host_vital:<增量>:<L1|L2>:<说明>`：复合体能法则，同时扩容体力上限与减耗（T2≤10+L1，T3≤15+L1，T4≤35+L2）；
    - 房间常驻扩香/氛围摆件可用 **`deploy_device:aroma`**（`usage_mode:"deployable_device"`，永久生效）；
@@ -8059,7 +9108,7 @@ def _validate_custom_shop_forge_output(
                     item_blob=f'{name} {desc} {tip}',
                     usage_mode=raw_mode_in,
                 )
-                if not pb:
+                if not pb or pb['effect_id'] in ('inactive','physiology'):
                     raise rr.RoundError(f'定制方案「{name}」buff 格式无效')
                 max_t = _FUSION_GRADE_MAX_TURNS[grade]
                 max_l = _FUSION_GRADE_MAX_LEVEL[grade]
@@ -8527,12 +9576,8 @@ def commit_custom_shop_draft(service, body):
             rr._engine_call(engine.update_item_catalog, memory_round, [entry])
             st_post, ly_post, _ = save_store.load_bundle(stage)
             cap_after_buy = save_store.compute_host_stamina_profile(st_post)['stamina_max']
-            cap_delta_buy = max(0, cap_after_buy - cap_before_buy)
-            if cap_delta_buy > 0:
-                cur_sta_buy = int(st_post['panels']['系统宿主'].get('体力', 0) or 0)
-                st_post['panels']['系统宿主']['体力'] = min(cap_after_buy, cur_sta_buy + cap_delta_buy)
             new_item_id = next(
-                (str(it.get('id') or '') for it in (st_post.get('items', {}).get('active') or []) if isinstance(it, dict) and it.get('name') == product['name']),
+                (str(it.get('id') or '') for it in (st_post.get('items', {}).get('active') or []) if isinstance(it, dict) and it.get('catalog_id') == product['id'] and it.get('name') == product['name']),
                 'ITEM-001',
             ) or 'ITEM-001'
             shop_box_post = st_post.setdefault('shop', {'redeemed': {}, 'recent': [], 'echoes': [], 'dynamic_catalog': [], 'next_dyn_seq': 1})
@@ -8549,6 +9594,7 @@ def commit_custom_shop_draft(service, body):
             save_store.save_bundle(stage, st_post, ly_post)
             receipt = _publish_deterministic_stage(service, guard, stage, {
                 'kind': 'shop_custom_buy',
+                'cap_gain':cap_after_buy-cap_before_buy, 'stamina_gain':0,
                 'shop_id': dyn_id,
                 'item_id': new_item_id,
                 'item_name': product['name'],

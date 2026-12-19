@@ -1831,6 +1831,8 @@ class StoryService:
                 keep_backup = True
                 chosen_sid = scenario_id
                 if reroll_only:
+                    if cur_summary['incompatible']:
+                        raise rr.ConflictError('当前档案不能免费重摇，请确认留档后开启新档')
                     if int(cur_summary.get('actions') or 0) > 0:
                         raise rr.ConflictError('已有正式行动，无法免费重摇序幕，请使用重开新档')
                     keep_backup = False
@@ -1876,7 +1878,9 @@ class StoryService:
                 'scenarios': opening.list_scenarios(),
                 'current': data.get('prologue'),
                 'actions': actions,
-                'can_reroll': actions == 0,
+                'can_reroll': actions == 0 and not summary['incompatible'],
+                'incompatible': summary['incompatible'],
+                'schema_label': save_store.schema_label(),
                 'save_epoch': self._save_epoch(),
             }
 
@@ -3523,7 +3527,7 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.errorhandler(save_store.IncompatibleSaveVersionError)
     def story_incompatible_save(exc):
         return jsonify(
-            error=f'{exc}（请点击右上角「档案室 → 重开新档」或运行 python3 存档清理器.py --yes 初始化 Schema v3 新档）',
+            error=f'{exc} 请打开档案室，选择匹配的存档或留档后开启新档。',
             code='incompatible_save',
             action='new_game',
             status=409,
@@ -3652,6 +3656,18 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     def playback_progress():
         return jsonify(service.playback_progress(body()))
 
+    @app.get('/api/story/physiology')
+    def player_physiology():
+        with service.store._locked():
+            files = service.store._files()
+            row = ir.segment(service.root, files)
+            if row and not ir.playback(service.root, row)['completed']:
+                raise rr.RoundError('请在本段演播完毕后查看机制详情')
+            state, _, _ = save_store.load_bundle(service.root, files)
+            response = jsonify(ir.physiology_timelines(state))
+            response.headers['Cache-Control'] = 'no-store'
+            return response
+
     @app.get('/api/story/tasks')
     def tasks():
         return jsonify(service.status())
@@ -3747,6 +3763,12 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/passive/upgrade')
     def passive_upgrade():
         return jsonify(service.upgrade_passive(body()))
+
+    @app.post('/api/story/skill/specialize')
+    def specialize():
+        result = sp.specialize(service, body())
+        service.hub.publish('committed', {'request_id':result['receipt']['request_id'],'kind':'specialize'})
+        return jsonify(result)
 
     @app.post('/api/story/skill/unlock')
     def host_skill_unlock():

@@ -684,16 +684,6 @@
     return LABELS[optId] || optId;
   }
 
-  function rationalizationTier(st) {
-    if (!st) return null;
-    const intactDefense = st.shame >= 85 && st.depravity < 15 && st.passiveLv < 4;
-    if (intactDefense || st.affection <= 60) return null;
-    if (st.shame < 30) return { level: 'all', text: '合理化闭环 · 全档豁免', tone: 'rose' };
-    if (st.shame < 40) return { level: 'deep', text: '合理化闭环 · 深度豁免', tone: 'rose' };
-    if (st.shame < 50) return { level: 'medium', text: '合理化闭环 · 中度豁免', tone: 'rose' };
-    if (st.shame < 70) return { level: 'light', text: '合理化闭环 · 轻度豁免', tone: 'rose' };
-    return null;
-  }
   let bagPickerState = null;
   const bagExpandedIds = new Set();
   let justAcquiredItemId = '';
@@ -955,6 +945,7 @@
     const v = JSON.parse(localStorage.getItem(KEY) || '{}');
     if (typeof v.epoch === 'string') cache.epoch = v.epoch;
     if (typeof v.draft === 'string') cache.draft = v.draft;
+    if (typeof v.expression === 'string') cache.expression = v.expression.slice(0, 160);
     if (typeof v.voice === 'boolean') cache.voice = v.voice;
     if (v.confirmCommit === false) legacyConfirmOff = true;
     if (v.pending && typeof v.pending.request_id === 'string'
@@ -1650,6 +1641,44 @@
     return storageOK;
   }
 
+  function isFluidLock(b) {
+    return b?.effect_id === 'fluid_lock' && b.domain === 'physiology' && !b.source_item_id && Number(b.turns) > 0;
+  }
+
+  function physiologyDetails(name) {
+    const box = node('details', 'stat-guide-panel');
+    const rows = node('div', '');
+    box.append(node('summary', '', '玩家机制页 · 生理与知情时间轴'), rows);
+    box.ontoggle = async () => {
+      rows.replaceChildren();
+      if (!box.open) return;
+      try {
+        const data = await api('physiology');
+        if (!box.isConnected || !box.open) return;
+        const add = text => rows.append(node('p', '', text));
+        const stamp = r => `第 ${r.day} 天 · 行动 ${r.round}`;
+        const labels = {ready: '已到最早可检测日', early: '检测未确认', test: '检测已确认，知情另记',
+          observe: '观察到变化', learn: '本人读到结果', tell: '收到本人告知'};
+        rows.append(node('b', '', `${name} · 仅玩家可见`));
+        add('游戏机会为低 3%、常规 10%、高 20%。命中后最早两天可检测。');
+        const events = data.mechanics.filter(r => r.who === name);
+        if (!events.length) add('暂无记录');
+        for (const r of events) {
+          if (r.kind !== 'event') { add(`${stamp(r)} · ${labels[r.kind]}`); continue; }
+          const detail = r.protected ? '措施生效，跳过判定' : !r.roll ? '已有结果，不再判定' :
+            `无已确认措施 · ${r.chance}% · 骰值 ${r.roll} · ` + (r.roll <= r.chance ? `命中，最早第 ${r.day + 2} 天可检测` : '未命中');
+          add(`${stamp(r)} · 第 ${r.count} 次 · ${detail}`);
+        }
+        rows.append(node('b', '', '各角色实际知情时间轴'));
+        for (const [viewer, history] of Object.entries(data.knowledge)) {
+          const facts = history.filter(r => r.who === name).map(r => `${stamp(r)} ${labels[r.kind]}`);
+          add(viewer + ' · ' + (facts.join(' / ') || '无已知迹象'));
+        }
+      } catch (error) { rows.textContent = error.message || '暂时无法读取时间轴'; }
+    };
+    return box;
+  }
+
   async function api(path, body, method = null, timeoutMs = 12000) {
     const reqMethod = method || (body === undefined ? 'GET' : 'POST');
     const headers = reqMethod === 'GET' ? {} : { 'X-Story-Client': '1' };
@@ -1700,7 +1729,7 @@
   const isGalgameMobileActive = () => Boolean(
     (prefs.stageMode || 'galgame') === 'galgame' && isMobileViewport()
   );
-  const isHiddenNpcThoughtMsg = () => false;
+  const isHiddenNpcThoughtMsg = m => isNpcThoughtMsg(m) && !getNpcThoughtAccess(m.speaker).canReveal;
   function getNpcThoughtAccess(speaker) {
     const who = String(speaker || '').trim();
     const isHeroine = Boolean(who && PEOPLE.includes(who));
@@ -2050,8 +2079,62 @@
   const blocked = () => baseBlocked() || !canDecide();
   const current = () => history.find(t => t.id === snapshot?.playback?.segment_id);
   const progression = () => snapshot?.world?.progression;
-  const resting = () => !!progression() && (progression().runtime.phase === 'resting' || (snapshot?.task?.reservation?.status !== 'held' && progression().stamina < COSTS.A));
+  const resting = () => !!progression() && (progression().runtime.phase === 'resting' || (snapshot?.task?.reservation?.status !== 'held' && progression().stamina < (progression().minimum ?? COSTS.A)));
   const PURE_RECOVERY_RE = /^\s*使用恢复道具\s*[：:]?\s*ITEM-\d+(?:\s*[×xX*]\s*[1-9]\d*)?\s*[。！!]?\s*$/;
+  const PURE_PAUSE_RE = /^\s*[（(]?\s*(?:我|请)?(?:先)?(?:停一下|停下来|停下|停手|停|住手|别继续|不要了|放开我|到此为止|暂停|结束|停止)(?:接触|亲吻|拥抱|动作|互动)?[吧。！!…\s]*[）)]?[。！!\s]*$/;
+  function recoveryPreview(effect, pg, quantity = 1) {
+    const budget = Math.max(0, Number(pg?.item_budget || 0));
+    const room = Math.max(0, Number(pg?.stamina_max || 100) - Number(pg?.stamina || 0));
+    if (!room) return '体力已满 · 不消耗';
+    if (!budget) return '额度已用完 · 不消耗';
+    const nominal = effect * Math.min(quantity, Math.ceil(Math.min(room, budget) / effect));
+    const gain = Math.min(room, budget, nominal);
+    return `回体 +${gain} · 余 ${budget - gain}` + (gain < nominal ? ` · 溢出 ${nominal - gain}` : '');
+  }
+  function energyHint(w) {
+    const pg = w.progression, g = staminaGuard(w);
+    if (pg.runtime?.phase === 'resting' || pg.stamina < (pg.minimum ?? COSTS.A)) {
+      return `体力 ${pg.stamina}/${pg.stamina_max || 100} · 补给余额 ${pg.item_budget} · 可暂停、休息或恢复`;
+    }
+    const tiers = ['A','B','C'];
+    const fees = tiers.map(k => `${k} ${optionCost(k,w)}`).join(' · ');
+    const notes = [fees + ' 体力', `自定义暂扣 ${customReserveCost(w)}，按实退差`];
+    if (pg.continuation) notes.push('续拍');
+    if (pg.host_endure_level) notes.push(`续航 L${pg.host_endure_level}`);
+    if (g.active) notes.push(`护底 ${g.floor}`);
+    if (isIntimateActive(w) && pg.vigor_costs) {
+      notes.push('下一拍基础耗耐 ' + tiers.map(k => pg.vigor_costs[k]).join('/'));
+      if (w.intimate?.host_phys?.climax >= 80) notes.push('维持时进度增量减半，体耗照计，可免费停下');
+      if (w.intimate?.host_phys?.refractory) notes.push('恢复中，可交流或休息');
+    }
+    return notes.join(' · ');
+  }
+  function energyControls(ready, rest, previewOn) {
+    let row = $('energyChoices');
+    if (!row) {
+      row = node('div', 'item-card-actions');
+      row.id = 'energyChoices';
+      const hint = node('small', 'recovery-hint');
+      hint.id = 'energySummary';
+      hint.style.flexBasis = '100%';
+      row.append(hint);
+      for (const [label,text,id] of [['停一下 · 免费','停一下。','CUSTOM'],['休息 · 免费','继续休息','REST']]) {
+        const btn = node('button','btn-outline',label);
+        btn.type = 'button';
+        btn.onclick = () => void enqueue(text,null,id);
+        row.append(btn);
+      }
+      $('resourceStatus').after(row);
+    }
+    row.hidden = !ready || previewOn || !progression();
+    row.style.display = row.hidden ? 'none' : '';
+    row.lastElementChild.hidden = rest;
+    if (!row.hidden) {
+      const label = energyHint(snapshot.world);
+      if (row.firstElementChild.textContent !== label) row.firstElementChild.textContent = label;
+    }
+    for (const b of row.querySelectorAll('button')) b.disabled = blocked();
+  }
   const afford = n => !progression() || progression().stamina >= n;
   const ordinaryBlocked = () => blocked() || resting();
   const canTransactDeterministic = () => online && !posting && !progressing && !catchingUp
@@ -2354,6 +2437,9 @@
       qty > 1 ? node('span', 'item-qty-pill', '× ' + qty) : node('span', 'item-tag', itemId || shopId || '已入库')
     );
     heroCard.append(top);
+    if (/^host_(cap|vital):/.test(eff) && Number.isFinite(receipt.cap_gain)) {
+      heroCard.append(node('p','',`实际扩容 +${receipt.cap_gain} · 当前体力不变`));
+    }
 
     const tags = node('div', 'item-tags');
     if (grade) tags.append(node('span', 'item-tag is-grade-' + grade.toLowerCase(), grade));
@@ -2864,10 +2950,7 @@
       else await restore();
       uiCue('reward', { force: true });
       const rcpt = res?.receipt || {};
-      const broken = Array.isArray(rcpt.lock_broken) && rcpt.lock_broken.length
-        ? ('，并破除 ' + rcpt.lock_broken.join('/') + ' 目击锁死！')
-        : '';
-      toast('🛡️ 资本公关生效：全员风声警惕已压降（至多 -' + (rcpt.drop_amount || 10) + '）' + broken);
+      toast('🛡️ 资本公关生效，警惕最多降低 ' + (rcpt.drop_amount || 10) + '，保留目击记录');
     } catch (e) {
       uiCue('warn', { force: true });
       toast(e.message || '资本公关未完成，已刷新状态');
@@ -3155,7 +3238,7 @@
       const desire = st['欲望']?.num ?? 0;
       const shame = st['羞耻']?.num ?? 100;
       const npcStam = st['体力']?.num ?? 100;
-      const hasFluidLock = characterBuffList(w, name).some(b => String(b?.name || '').includes('体液锁定'));
+      const hasFluidLock = characterBuffList(w, name).some(b => isFluidLock(b));
       const vigRow = (w.vigilance?.targets || []).find(t => t.name === name);
       const highVig = (vigRow?.vigilance || 0) >= 50;
 
@@ -3163,7 +3246,7 @@
         const hit = pick('mood_sleep', '深夜余韵');
         if (hit) return hit;
       }
-      if (desire >= 70 || hasFluidLock || cues.afterglow) {
+      if (desire >= 70 || cues.afterglow) {
         const hit = pick('mood_desire', '高欲沉溺');
         if (hit) return hit;
       }
@@ -3190,13 +3273,11 @@
 
   function deriveHeroineMindCues(w, name) {
     const mc = w?.mind_cues?.[name] || {};
-    const traces = Array.isArray(w?.intimate?.traces?.[name]) ? w.intimate.traces[name] : [];
-    const afterglow = Boolean(w?.intimate?.scene_active)
-      || Number(w?.physiology?.[name]?.afterglow_turns || 0) > 0
-      || traces.some(t => ['极敏余韵', '腿软潮红', '湿润水痕'].includes(String(t?.kind || '')));
+    const afterglow = Number(w?.physiology?.[name]?.afterglow_turns || 0) > 0;
     const coyFluster = Boolean(mc.coy_fluster);
-    const eased = Boolean(mc.eased) && !afterglow && !coyFluster;
-    return { afterglow, coyFluster, eased };
+    const relation = w?.relation_options?.[name];
+    const eased = Boolean(mc.eased && relation?.available && !relation.strained && !afterglow && !coyFluster);
+    return { afterglow, coyFluster, eased, ready: Boolean(relation?.ready), clarify: relation?.options?.some(o => o.id === 'clarify') };
   }
 
   function peakVigilance(w) {
@@ -3213,8 +3294,8 @@
       if (!PEOPLE.includes(name)) continue;
       const st = panels[name]?.stats || {};
       const cues = deriveHeroineMindCues(w, name);
-      const hasFluidLock = characterBuffList(w, name).some(b => String(b?.name || '').includes('体液锁定'));
-      if ((st['欲望']?.num ?? 0) >= 65 || hasFluidLock || cues.afterglow || cues.coyFluster) {
+      const hasFluidLock = characterBuffList(w, name).some(b => isFluidLock(b));
+      if ((st['欲望']?.num ?? 0) >= 65 || cues.afterglow || cues.coyFluster) {
         return 'intimate';
       }
     }
@@ -3348,7 +3429,7 @@
       ? DEFAULT_HEROINE_CONTROL[name]
       : -30;
     const n = Number(raw);
-    const val = Number.isFinite(n) ? Math.round(n) : fallback;
+    const val = raw != null && Number.isFinite(n) ? Math.round(n) : fallback;
     return Math.max(-100, Math.min(100, val));
   }
 
@@ -3381,7 +3462,7 @@
     const st = panels[name]?.stats || {};
     const mindCues = deriveHeroineMindCues(w, name);
     const buffs = characterBuffList(w, name);
-    const hasFluidLock = buffs.some(b => String(b?.name || '').includes('体液锁定'));
+    const hasFluidLock = buffs.some(b => isFluidLock(b));
     const passiveRaw = st['被动']?.raw || 'Lv.0';
     const passiveMatch = /Lv\.(\d+)/i.exec(passiveRaw);
     const phys = w.physiology?.[name] || {};
@@ -3416,8 +3497,8 @@
     tagsRow.append(node('span', 'gaze-vital-chip' + (st.stamina <= 15 ? ' is-alert' : ''), `体力 ${st.stamina}`));
     if (st.pregnant) {
       tagsRow.append(node('span', 'gaze-vital-chip is-pregnant', '已确诊怀孕'));
-    } else if (st.phys?.pregnancy_stage === 'latent') {
-      tagsRow.append(node('span', 'gaze-vital-chip is-latent', '早孕微兆'));
+    } else if (st.phys?.pregnancy_stage === 'observed') {
+      tagsRow.append(node('span', 'gaze-vital-chip is-latent', '尚未确认'));
     } else if (st.phys?.hormone_phase === '排卵高欲期' || st.phys?.cycle_phase === '危险期') {
       tagsRow.append(node('span', 'gaze-vital-chip is-danger', st.phys?.hormone_short_tag || '排卵高敏'));
     } else if (st.phys?.hormone_phase === '温养休整期') {
@@ -3443,7 +3524,7 @@
         tagsRow.append(node('span', 'gaze-vital-chip is-ease', '体液锁定(余温暂缓)'));
       } else {
         const flFloor = st.phys?.fluid_lock_floor ? ` ≥${st.phys.fluid_lock_floor}` : '';
-        tagsRow.append(node('span', 'gaze-vital-chip is-desire', `体液锁定${flFloor}`));
+        tagsRow.append(node('span', 'gaze-vital-chip is-desire', `重启输入${flFloor}`));
       }
     }
     if (st.phys?.satiated) {
@@ -3451,7 +3532,7 @@
     } else if (st.phys?.masturbation_trace > 0) {
       tagsRow.append(node('span', 'gaze-vital-chip is-tension', '自渎余韵'));
     } else if (st.phys?.unrelieved_streak >= 1 && st.stamina > 15) {
-      tagsRow.append(node('span', 'gaze-vital-chip is-desire', '欲求未平'));
+      tagsRow.append(node('span', 'gaze-vital-chip is-desire', '连续投入'));
     }
     if (!st.phys?.satiated && (st.mindCues.afterglow || Number(st.phys?.afterglow_turns || 0) > 0)) {
       tagsRow.append(node('span', 'gaze-vital-chip is-tension', '余韵未平'));
@@ -3462,7 +3543,7 @@
     }
     if (st.control >= -15 && st.control <= 15) {
       tagsRow.append(node('span', 'gaze-vital-chip is-tension', '⚖ 危险拉锯'));
-    } else if (st.control >= 15) {
+    } else if (st.control >= 16) {
       tagsRow.append(node('span', 'gaze-vital-chip is-passive', `⚖ 天平占优 +${st.control}`));
     }
     if (Array.isArray(st.bodyCues) && st.bodyCues.length) {
@@ -4592,7 +4673,6 @@
         72 + desire * 0.34 + depravity * 0.16 + (100 - shame) * 0.12
         + (im.scene_active ? 14 : 0)
         + (cStats.mindCues?.afterglow ? 8 : 0)
-        + (cStats.hasFluidLock ? 10 : 0)
       )));
       if (bpmValEl) animateNumberText(bpmValEl, bpm);
       if (bpmPill) bpmPill.classList.toggle('is-high', bpm >= 108);
@@ -4838,8 +4918,9 @@
       body.append(sec);
     }
 
-    const recentExpired = Array.isArray(snapshot?.world?.just_expired_buffs) ? snapshot.world.just_expired_buffs : [];
-    const castNowPop = Array.isArray(snapshot?.world?.cast) ? snapshot.world.cast : [];
+    const ctxPop = getActiveStageContext(snapshot?.world);
+    const recentExpired = visibleExpired(snapshot?.world,ctxPop);
+    const castNowPop = (ctxPop.cast || []).filter(n => snapshot?.world?.relation_options?.[n]?.available !== false);
     const wdRowsPop = [];
     for (const hName of castNowPop) {
       if (!PEOPLE.includes(hName)) continue;
@@ -4960,6 +5041,7 @@
     }
 
     const sorted = sortStageBuffs(items);
+    const effectSig = JSON.stringify([sorted,snapshot?.revision,snapshot?.world?.cast,snapshot?.world?.just_expired_buffs]);
     galBuffCacheItems = sorted;
     if (activeGalBuffId && activeGalBuffId !== '__summary__' && !sorted.some(x => x.id === activeGalBuffId)) {
       closeGalBuffPopover();
@@ -4977,13 +5059,14 @@
       .slice(0, 2);
     const hasRoseAny = sorted.some(isGalBuffRoseTone);
     const ribSig = [
-      'SR1',
+      'SR1', effectSig,
       sorted.length,
       hasRoseAny ? 'R1' : 'R0',
       ...surfaced.map(x => x.id + ':' + (x.shortTitle || '') + ':' + (x.turns ?? ''))
     ].join('|');
     ribbon.hidden = false;
     if (ribbon.dataset.sig === ribSig) return;
+    if (activeGalBuffId) closeGalBuffPopover();
     ribbon.dataset.sig = ribSig;
 
     const nodes = [];
@@ -5094,6 +5177,7 @@
       return;
     }
     const sorted = sortStageBuffs(items);
+    const effectSig = JSON.stringify([sorted,snapshot?.revision,snapshot?.world?.cast,snapshot?.world?.just_expired_buffs]);
     galBuffCacheItems = sorted;
     if (activeGalBuffId && activeGalBuffId !== '__summary__' && !sorted.some(x => x.id === activeGalBuffId)) {
       closeGalBuffPopover();
@@ -5103,13 +5187,14 @@
     const surfaced = sorted.filter(isGalBuffPinned).slice(0, 2);
     const hasRoseAny = sorted.some(isGalBuffRoseTone);
     const barSig = [
-      'BC2',
+      'BC2', effectSig,
       sorted.length,
       hasRoseAny ? 'R1' : 'R0',
       ...surfaced.map(x => x.id + ':' + (x.shortTitle || '') + ':' + (x.turns ?? ''))
     ].join('|');
     buffBar.hidden = false;
     if (buffBar.dataset.sig === barSig) return;
+    if (activeGalBuffId) closeGalBuffPopover();
     buffBar.dataset.sig = barSig;
 
     const nodes = [];
@@ -5180,19 +5265,37 @@
     seenGalBuffIds = new Set(sorted.map(x => x.id));
   }
 
+  function visibleExpired(w, ctx) {
+    return (w?.just_expired_buffs || []).filter(b => {
+      if (!b?.name) return false;
+      if (b.scope === 'host') return true;
+      if (ctx.moved) return false;
+      if (b.scope === 'zone') return (!b.location || b.location === (ctx.location || w.location)) &&
+        (!b.sub_location || b.sub_location === w.intimate?.sub_location);
+      return ctx.cast?.includes(b.target) && w.relation_options?.[b.target]?.available !== false;
+    });
+  }
+
+  function effectInfo(b, target) {
+    const clock = {global_turn:'全局拍',presence_or_clock:'在场或计时',overnight_decay:'过夜衰减'}[b.decay_mode];
+    const phase = {ordered:'待接单',accepted:'已接单',returned:'待核实',verified:'已核实'}[b.phase];
+    return [target, b.source_item_id && `来源 ${b.source_item_id}`, clock, phase, b.effect].filter(Boolean).join(' · ');
+  }
+
   function collectActiveStageBuffs(w, stageCtx = getActiveStageContext(w), focusHero = '', opts = null) {
     if (!w || typeof w !== 'object') return [];
     const im = (!stageCtx.moved && w.intimate && typeof w.intimate === 'object') ? w.intimate : {};
-    const heroCast = (stageCtx.cast || []).filter(n => PEOPLE.includes(n));
-    const watchHeroes = focusHero && PEOPLE.includes(focusHero)
+    const heroCast = (stageCtx.cast || []).filter(n => PEOPLE.includes(n) && w.relation_options?.[n]?.available !== false);
+    const watchHeroes = focusHero && heroCast.includes(focusHero)
       ? [focusHero, ...heroCast.filter(n => n !== focusHero)]
       : heroCast;
     const multiHero = watchHeroes.length > 1;
     const out = [];
     const seen = new Set();
     const push = (label, detail, tone, meta = {}) => {
-      if (!label || seen.has(label)) return;
-      seen.add(label);
+      const key = meta.id || label;
+      if (!label || seen.has(key)) return;
+      seen.add(key);
       out.push({
         id: meta.id || (tone + ':' + label),
         label,
@@ -5202,7 +5305,7 @@
         tone: tone || 'is-buff',
         icon: meta.icon || 'spark',
         badge: meta.badge || '',
-        turns: Number.isFinite(Number(meta.turns)) ? Number(meta.turns) : null,
+        turns: meta.turns != null && Number.isFinite(Number(meta.turns)) ? Number(meta.turns) : null,
         category: meta.category || '生效状态',
         tier: meta.tier || 'aura',
         group: meta.group || '',
@@ -5214,9 +5317,9 @@
 
     if (im.scene_active) {
       const beat = Math.max(1, Number(im.session_beats) || 1);
-      const c = activeCosts(w);
+      const c = Object.fromEntries(['A','B','C'].map(k => [k,optionCost(k,w)]));
       const disc = (c.B < COSTS.B || c.C < COSTS.C) ? ` · ${c.A}/${c.B}/${c.C} 体力` : '';
-      push(`♥ 亲密第${beat}拍${disc}`, `亲密慢燃护航中，当前 A/B/C 体力消耗 ${c.A}/${c.B}/${c.C}`, 'is-intimate', {
+      push(`♥ 亲密第${beat}拍${disc}`, `亲密慢燃护航中，当前 A/B/C 预扣体力 ${c.A}/${c.B}/${c.C}`, 'is-intimate', {
         id: 'intimate:beat',
         shortTitle: `亲密第 ${beat} 拍`,
         surfaceText: `亲密 · 第${beat}拍`,
@@ -5254,7 +5357,7 @@
     const maxVigStage = Math.max(0, ...(w.vigilance?.targets || []).map(t => Number(t.vigilance) || 0));
     const privStage = String(im.privacy || '');
     if (hasHostSkill(w, 'stealth_cover') && (['thin_wall', 'under_cover', 'semi_open', 'open_public'].includes(privStage) || maxVigStage >= 30)) {
-      push('✦ 暗线风声掩护', '隔墙声响-25% · 异常警惕-25% · 遭遇脚步或旁人回眸可借位遮掩化险为夷', 'is-aroma', {
+      push('✦ 暗线风声掩护', '非目击警惕增幅降低25%，目击仍有效', 'is-aroma', {
         id: 'skill:stealth_cover',
         shortTitle: '风声掩护',
         icon: 'shield',
@@ -5264,7 +5367,7 @@
       });
     }
     if (hasHostSkill(w, 'social_insight') && (stageCtx.cast || []).length >= 2) {
-      push('✦ 局势斡旋控场', '多人同席可借体面借口自然支开旁人制造独处；试探或送礼遇冷亦可顺水推舟圆场', 'is-ease', {
+      push('✦ 局势斡旋控场', '可接手招呼或另约时间，等在场人回应', 'is-ease', {
         id: 'skill:social_insight',
         shortTitle: '局势斡旋',
         icon: 'chess',
@@ -5275,7 +5378,7 @@
     }
     const bizStage = Number(parsePanels(w.panels)['系统宿主']?.stats?.['商业嗅觉']?.num ?? 0);
     if (bizStage >= 100) {
-      push('♛ 继承者威压 (100)', '徐家实际话事人威压：越界减罚 25%、资本公关每日 -28 警惕且可破除目击锁死、买手 6.5 折、三女主直面掌局气场', 'is-peak', {
+      push('♛ 继承者威压 (100)', '徐家实际话事人威压：越界减罚 25%、资本公关每日 -28 警惕且保留目击、买手 6.5 折、三女主直面掌局气场', 'is-peak', {
         id: 'biz:tier100',
         shortTitle: '继承者威压',
         icon: 'crown',
@@ -5284,7 +5387,7 @@
         tier: 'core'
       });
     } else if (bizStage >= 80) {
-      push('♟️ 上位者气场 (80+)', '资本上位者反差压迫：越界减罚 15%、三轨收益 +15%、装置降险、资本公关每日 -18 警惕、买手 7.5 折', 'is-ease', {
+      push('♟️ 上位者气场 (80+)', '资本上位者反差压迫：越界减罚 15%、商业轨收益 +15%、装置降险、资本公关每日 -18 警惕、买手 7.5 折', 'is-ease', {
         id: 'biz:tier80',
         shortTitle: '上位者气场',
         icon: 'chess',
@@ -5294,7 +5397,7 @@
       });
     }
     if (bizStage >= 60 && ['open_public', 'semi_open', 'thin_wall'].includes(privStage)) {
-      push('◈ 商界清场调度', '可以商业密谈、临时清场或锁门拒访为由自然屏退闲人，将半公开/公开场所转为私密独处空间', 'is-aroma', {
+      push('◈ 商界清场调度', '单据冲突可向经手人核实，独处需旁人实际离开', 'is-aroma', {
         id: 'biz:tier60_clear',
         shortTitle: '清场调度',
         icon: 'shield',
@@ -5303,15 +5406,40 @@
         tier: 'aura'
       });
     }
+    const strongest = (rows, target) => {
+      const byEffect = new Map();
+      for (const b of rows || []) {
+        if (!b || b.turns <= 0 || b.spent || b.effect_id === 'inactive') continue;
+        const key = b.effect_id || b.id || b.name;
+        const prev = byEffect.get(key);
+        if (!prev || b.tier > prev.tier || (b.tier === prev.tier && b.turns > prev.turns)) byEffect.set(key, b);
+      }
+      const winners = [...byEffect.values()];
+      for (const b of rows || []) {
+        if (!b?.name || b.turns <= 0 || b.effect_id === 'inactive') continue;
+        const covered = b.effect_id === 'sensory' && PEOPLE.includes(target) && passiveLevel(target) > sensoryLevel(target);
+        if (!covered && winners.includes(b)) continue;
+        const status = b.spent ? '已用完' : '被覆盖';
+        push(`${target} · ${b.name} · ${status}`,effectInfo(b,target),'is-buff',{
+          id:`reserve:${target}:${b.id}:${b.source_item_id}`, turns:b.turns, pinned:false, group:'timed', speaker:target
+        });
+      }
+      return winners;
+
+    };
+    const sensoryLevel = who => Math.max(0, ...characterBuffList(w, who)
+      .filter(b => b.effect_id === 'sensory' && b.turns > 0).map(b => Number(b.tier?.[1]) || 0));
+    const passiveLevel = who => Math.max(0, ...(w.effective_auras || [])
+      .filter(a => a.targets?.includes(who) && !stageCtx.moved).map(a => Number(a.level) || 0));
     // Host active scoped buffs (Schema v3: buffs.host)
     const hostBuffs = Array.isArray(w.host_buffs) ? w.host_buffs : [];
-    for (const hb of hostBuffs) {
+    for (const hb of strongest(hostBuffs,'宿主')) {
       if (!hb || !hb.name) continue;
       const hasTurns = Number.isFinite(Number(hb.turns));
       const turnsNum = hasTurns ? Number(hb.turns) : null;
       const turnsTxt = hasTurns ? `·${turnsNum}轮` : '';
       const domMeta = BUFF_DOMAIN_META[hb.domain] || BUFF_DOMAIN_META.proxy;
-      push(`◈ ${hb.name}${turnsTxt}`, hb.effect || `宿主${domMeta.label}持续生效中`, domMeta.tone, {
+      push(`◈ ${hb.name}${turnsTxt}`, effectInfo(hb,'宿主'), domMeta.tone, {
         id: `hostbuff:${hb.name}`,
         shortTitle: hb.name,
         surfaceText: `${hb.name}`,
@@ -5328,14 +5456,14 @@
 
     // Current room zone buffs (Schema v3: buffs.zones filtered by location + sub_location)
     const zoneBuffs = (!stageCtx.moved && Array.isArray(w.zone_buffs)) ? w.zone_buffs : [];
-    for (const zb of zoneBuffs) {
+    for (const zb of strongest(zoneBuffs,'本室')) {
       if (!zb || !zb.name) continue;
       const hasTurns = Number.isFinite(Number(zb.turns));
       const turnsNum = hasTurns ? Number(zb.turns) : null;
       const turnsTxt = hasTurns ? `·${turnsNum}轮` : '';
       const domMeta = BUFF_DOMAIN_META[zb.domain] || BUFF_DOMAIN_META.stealth;
       const roomTag = zb.sub_location ? `${zb.location || stageCtx.location}·${zb.sub_location}` : (zb.location || stageCtx.location || '当前房间');
-      push(`◈ ${zb.name}${turnsTxt}`, `${roomTag} · ${zb.effect || '当前房间环境法则生效中'}`, 'is-zone-buff', {
+      push(`◈ ${zb.name}${turnsTxt}`, effectInfo(zb,roomTag), 'is-zone-buff', {
         id: `zonebuff:${zb.name}`,
         shortTitle: zb.name,
         surfaceText: `${zb.name}`,
@@ -5352,13 +5480,24 @@
 
     // Single-source passive auras from backend (already enforces spot/room isolation, slot exclusivity & attire suspension)
     const castSetAura = new Set(watchHeroes);
-    if (Array.isArray(w.effective_auras)) {
+    if (!stageCtx.moved) for (const a of w.suspended_auras || []) {
+      if (!a.name || (a.target && !castSetAura.has(a.target))) continue;
+      push(`${a.name} · 暂停`,a.reason,'is-buff',{id:`suspended:${a.target || ''}:${a.item_id || a.name}`, speaker:a.target || '本室', pinned:false});
+    }
+    if (!stageCtx.moved && Array.isArray(w.effective_auras)) {
       for (const ea of w.effective_auras) {
-        if (!ea || !ea.name) continue;
+        if (!ea || !ea.name || stageCtx.moved) continue;
+        const targets = (ea.targets || []).filter(n => castSetAura.has(n));
+        for (const n of targets) if (ea.level < passiveLevel(n) || ea.level <= sensoryLevel(n)) {
+          push(`${ea.name} · 被覆盖`,`${n} · ${ea.item_id || ea.name} · 同类效果取最高有效强度`,'is-buff',{
+            id:`covered:${n}:${ea.item_id || ea.name}`, speaker:n, pinned:false});
+        }
+        const activeNames = targets.filter(n => ea.level >= passiveLevel(n) && ea.level > sensoryLevel(n)).join('、');
+        if (!activeNames) continue;
         if (ea.kind === 'deployed_aroma') {
           if (stageCtx.moved) continue;
           const spotLbl = ea.spot ? `${ea.location || stageCtx.location}·${ea.spot}` : (ea.location || stageCtx.location || '本室');
-          push(`❀ ${ea.name}`, ea.desc || `安置于${spotLbl}，同室扩香光环持续浸润现场氛围`, 'is-aroma', {
+          push(`❀ ${ea.name}`, activeNames + ' · ' + (ea.desc || `安置于${spotLbl}，同室生效`), 'is-aroma', {
             id: `aroma:${ea.item_id || ea.name}`,
             shortTitle: ea.name,
             icon: 'aroma',
@@ -5367,12 +5506,12 @@
             tier: 'aura',
             group: 'passive'
           });
-        } else if (ea.kind === 'delivered_aura') {
+        } else if (ea.kind === 'delivered_aura' || ea.kind === 'wardrobe_aura') {
           if (ea.target && !castSetAura.has(String(ea.target))) continue;
           const tLv = ea.tier || ('L' + (ea.level || 1));
           const aName = ea.aura_name || ea.name;
-          push('♾ ' + ea.name + ' (' + tLv + ')', (ea.target || '') + '常置/随身长期光环：' + aName + (ea.desc ? (' — ' + ea.desc) : ''), 'is-aroma', {
-            id: 'aura:deliv:' + (ea.item_id || ea.name),
+          push('♾ ' + ea.name + ' (' + tLv + ')', activeNames + ' · ' + ea.name + ' · ' + aName + (ea.desc ? (' — ' + ea.desc) : ''), 'is-aroma', {
+            id: 'aura:deliv:' + activeNames + ':' + (ea.item_id || ea.name),
             shortTitle: String(aName).slice(0, 6),
             icon: 'aroma',
             badge: '常驻',
@@ -5384,7 +5523,7 @@
         } else if (ea.kind === 'carried_aura') {
           const tLv = ea.tier || ('L' + (ea.level || 1));
           const aName = ea.aura_name || ea.name;
-          push('♾ ' + ea.name + ' (' + tLv + ')', '随身携带长期光环：' + aName + (ea.desc ? (' — ' + ea.desc) : ''), 'is-aroma', {
+          push('♾ ' + ea.name + ' (' + tLv + ')', activeNames + ' · ' + ea.name + ' · ' + aName + (ea.desc ? (' — ' + ea.desc) : ''), 'is-aroma', {
             id: 'aura:carry:' + (ea.item_id || ea.name),
             shortTitle: String(aName).slice(0, 6),
             icon: 'aroma',
@@ -5401,10 +5540,10 @@
       const pfx = multiHero ? (who.slice(-2) + '·') : '';
       const hStats = getLiveCharStats(who);
       if (hStats && hStats.passiveLv >= 4) {
-        const lv4Ready = (hStats.control >= 15 || hStats.depravity >= 30);
+        const lv4Ready = hStats.mindCues.ready;
         push(`♛ ${pfx}深渊支配 Lv.4`, lv4Ready
-          ? '终盘支配指令权就绪：锁门私密场下达姿态、着装与亲密配合指令，她会压下矜持低声顺从'
-          : '终盘支配已解锁：需先在锁门私密场把权力天平推至 +15 以上（或堕落 ≥30）方可压服顺从', 'is-peak', {
+          ? '可提出主导方案，也可以请她带领。具体配合由双方商量。'
+          : '锁门独处、状态合适，天平达到 +16 或堕落达到 30 时可提议主导。', 'is-peak', {
           id: `passive:${who}:lv4`,
           shortTitle: `${pfx}深渊支配`,
           icon: 'crown',
@@ -5414,7 +5553,7 @@
           speaker: who
         });
       } else if (hStats && hStats.passiveLv >= 3) {
-        push(`✦ ${pfx}心防瓦解 Lv.3`, '嘴硬身软质变生效：轻触敏感处即泛热发软、不躲反迎，湿润+20%/开发+15%/正向天平推进×1.35', 'is-intimate', {
+        push(`✦ ${pfx}心防瓦解 Lv.3`, '可商量偏好微调，有效动作湿润+20%/开发+15%，实际交出主导权时天平+4', 'is-intimate', {
           id: `passive:${who}:lv3`,
           shortTitle: `${pfx}心防瓦解`,
           icon: 'mind',
@@ -5424,16 +5563,16 @@
           speaker: who
         });
       }
-      for (const b of characterBuffList(w, who)) {
-        if (!b || !b.name) continue;
+      for (const b of strongest(characterBuffList(w, who),who)) {
+        if (!b || !b.name || (b.effect_id === 'sensory' && passiveLevel(who) > sensoryLevel(who))) continue;
         const hasTurns = Number.isFinite(Number(b.turns));
         const turnsNum = hasTurns ? Number(b.turns) : null;
         const turnsTxt = hasTurns ? `·${turnsNum}轮` : '';
-        const isFluid = String(b.name).includes('体液锁定') || b.domain === 'physiology';
+        const isFluid = isFluidLock(b);
         const domKey = isFluid ? 'physiology' : (BUFF_DOMAIN_META[b.domain] ? b.domain : 'sensual');
         const domMeta = BUFF_DOMAIN_META[domKey];
-        push(`✦ ${pfx}${b.name}${turnsTxt}`, b.effect || (isFluid ? '持续体液锁定中，高敏余波持续生效' : `${domMeta.label}持续生效中`), domMeta.tone, {
-          id: `buff:${who}:${b.name}`,
+        push(`✦ ${pfx}${b.name} ${b.tier || ""}${turnsTxt}`, effectInfo(b,who) + (isFluid && w.physiology?.[who]?.fluid_lock_suspended ? ' · 余温中暂缓' : b.effect_id === 'rephrase' ? ' · 待触发' : ''), domMeta.tone, {
+          id: `buff:${who}:${b.effect_id || b.id}:${b.source_item_id || b.id}`,
           shortTitle: `${pfx}${b.name}`,
           icon: domMeta.icon,
           badge: hasTurns ? `${turnsNum}轮` : domMeta.label,
@@ -5460,7 +5599,7 @@
           speaker: who
         });
       } else if (cues.coyFluster) {
-        push(`${pfx}心绪失守`, '理智出现缝隙，防线承压动摇', 'is-micro', {
+        push(`${pfx}心绪失守`, '仍有些羞窘，听她怎么说', 'is-micro', {
           id: `micro:${who}:confusion`,
           shortTitle: `${pfx}心绪失守`,
           icon: 'mind',
@@ -5469,7 +5608,7 @@
           speaker: who
         });
       } else if (cues.eased) {
-        push(`${pfx}戒备微松`, '当下态度缓和，适合顺势拉近', 'is-ease', {
+        push(`${pfx}戒备微松`, '近期互动有所缓和，当下意愿另看回应', 'is-ease', {
           id: `micro:${who}:ease`,
           shortTitle: `${pfx}戒备微松`,
           icon: 'ease',
@@ -5548,6 +5687,9 @@
     }
 
     // 冰山水上收敛：默认返回完整列表供「现场态息单 / 局势札记卡」零丢失展示；仅当调用方传入 maxPerHero > 0（表面 HUD 收敛）时按优先级截断
+    if (!out.length && visibleExpired(w,stageCtx).length) {
+      push('刚到期','查看下方到期记录','is-buff',{id:'expiry', group:'timed', badge:'到期', pinned:false});
+    }
     const MAX_HERO_STAGE_CHIPS = 3;
     const capPerHero = Number(opts?.maxPerHero || 0);
     if (!(capPerHero > 0)) return out;
@@ -6222,11 +6364,13 @@
         optionId: base.id,
         submitText: base.originalText,
         submitOp: base.operation ? cloneSimpleObj(base.operation) : null,
-        cost: optionCost(base.id, w),
+        isPause: !base.operation && PURE_PAUSE_RE.test(base.originalText),
+        cost: !base.operation && PURE_PAUSE_RE.test(base.originalText) ? 0 : optionCost(base.id, w),
         isPureRec: false
       };
     }
     const submitText = trimmed || (attached?.defaultAction || '');
+    const isPause = !attached && PURE_PAUSE_RE.test(submitText);
     const isPureRec = !attached && PURE_RECOVERY_RE.test(submitText);
     return {
       base,
@@ -6234,7 +6378,8 @@
       optionId: 'CUSTOM',
       submitText,
       submitOp: attached?.operation ? cloneSimpleObj(attached.operation) : null,
-      cost: isPureRec ? 0 : customReserveCost(w),
+      isPause,
+      cost: isPureRec || isPause ? 0 : customReserveCost(w),
       isPureRec
     };
   }
@@ -6681,12 +6826,19 @@
     }).slice(0, 4);
   }
 
-  function insertChipSnippet(snippet, isSheetBar) {
+  function insertChipSnippet(snippet, isSheetBar, fromRoster = false) {
+    const input = activeComposerInput();
+    if (!input || input.disabled || !snippet) return toast('请在本段读完、可编辑时再添加');
+    const cur = input.value || '';
+    const removeLast = !fromRoster && cur.endsWith(snippet);
+    if (!removeLast && cur.includes(snippet)) return toast('这条提议已在草稿里');
+    const nextVal = removeLast ? cur.slice(0, -snippet.length).trimEnd() : cur ? (cur.trimEnd() + (cur.trimEnd().endsWith('）') ? '' : ' ') + snippet) : snippet;
+    if (nextVal.length > 2000) return toast('加入后超过 2000 字，请缩短草稿');
     haptic(8);
-    const cur = (activeComposerInput()?.value || '');
-    const nextVal = cur ? (cur.trimEnd() + (cur.trimEnd().endsWith('）') ? '' : ' ') + snippet) : snippet;
+    if (fromRoster && $('worldDialog')?.open) $('worldDialog').close();
     syncDraftInputs(nextVal);
     save();
+    if (fromRoster) toast('已加入草稿，可修改或删掉，尚未提交');
     if (!isSheetBar && isMobileViewport() && !composerSheetOpen) {
       openComposerSheet({ focus: true });
     } else {
@@ -6703,89 +6855,37 @@
   function collectSkillActionChips(w, castHere = []) {
     if (!w || typeof w !== 'object') return [];
     const out = [];
-    const presentHeroines = (castHere || []).filter(n => PEOPLE.includes(n));
-    const maxVig = Math.max(0, ...(w.vigilance?.targets || []).map(t => Number(t.vigilance) || 0));
+    const presentHeroines = castHere.filter(n => PEOPLE.includes(n) && w.relation_options?.[n]?.available);
     const priv = String(w.intimate?.privacy || '');
 
-    if (hasHostSkill(w, 'social_insight') && (castHere || []).length >= 2) {
-      out.push({
-        id: 'sk:social_insight',
-        cls: 'is-skill',
-        label: '◈ 局势斡旋：支开旁人',
-        title: '借助「局势斡旋」以得体家事由头支开旁人，自然制造独处机会',
-        snippet: '（借局势斡旋顺势寻个得体由头，不动声色支开旁人、留出独处空间）'
-      });
+    for (const sk of w.growth?.choices || []) {
+      if (!sk.snippet || presentHeroines.length !== 1) continue;
+      if (sk.id === 'hold' && (priv !== 'locked_private' || !w.intimate?.scene_active)) continue;
+      out.push({id:'spec:'+sk.id,cls:'is-skill',label:sk.name,title:sk.snippet,snippet:'（'+sk.snippet+'）'});
     }
-    if (hasHostSkill(w, 'stealth_cover') && (['thin_wall', 'under_cover', 'semi_open', 'open_public'].includes(priv) || maxVig >= 30)) {
-      out.push({
-        id: 'sk:stealth_cover',
-        cls: 'is-skill is-stealth',
-        label: '◈ 风声掩护：借位暗触',
-        title: '借助「暗线风声掩护」利用视线死角与控声遮掩，在隐秘处从容试探而不露破绽',
-        snippet: '（借暗线风声掩护利用视线死角与控声遮掩，在隐秘处从容试探而不露破绽）'
-      });
-    }
-    const lv4Hero = presentHeroines.find(n => (getLiveCharStats(n)?.passiveLv || 0) >= 4);
-    const lv3Hero = presentHeroines.find(n => (getLiveCharStats(n)?.passiveLv || 0) >= 3);
-    if (lv4Hero && !(priv === 'open_public' && (castHere || []).length >= 2)) {
-      out.push({
-        id: 'sk:lv4:' + lv4Hero,
-        cls: 'is-skill is-dom',
-        label: `♛ 深渊支配：${lv4Hero.slice(-2)}服从指令`,
-        title: `对已达 Lv.4「深渊支配」的${lv4Hero}下达姿态、着装或亲密顺从指令`,
-        snippet: `（压低声音，以深渊支配之势向${lv4Hero}下达贴身姿态与顺从指令：）`
-      });
-    } else if (lv3Hero) {
-      out.push({
-        id: 'sk:lv3:' + lv3Hero,
-        cls: 'is-skill is-intimate',
-        label: `✦ 心防瓦解：试探${lv3Hero.slice(-2)}`,
-        title: `对已达 Lv.3「心防瓦解」的${lv3Hero}轻触敏感处，触发嘴硬身软质变反应`,
-        snippet: `（借心防瓦解之势贴近${lv3Hero}，指尖顺势轻掠她的敏感处，试探她嘴硬身软的反应）`
-      });
-    }
-    const bizNow = Number(parsePanels(w.panels)['系统宿主']?.stats?.['商业嗅觉']?.num ?? 0);
-    if (bizNow >= 60 && ['open_public', 'semi_open', 'thin_wall'].includes(priv)) {
-      out.push({
-        id: 'biz:clear_room',
-        cls: 'is-skill is-stealth',
-        label: '◈ 商界清场：支开旁人独处',
-        title: '商业嗅觉 ≥ 60：以商业密谈、临时清场或锁门拒访为由屏退闲人，将现场转为私密独处空间',
-        snippet: '（以商业密谈与临时清场为由屏退闲人、带上门锁，顺势将现场转为二人独处空间）'
-      });
-    }
-    const bizHero = presentHeroines.includes('沈知韫')
-      ? '沈知韫'
-      : (presentHeroines.includes('苏婉青') ? '苏婉青' : presentHeroines[0]);
-    if (bizNow >= 100 && bizHero && !(priv === 'open_public' && (castHere || []).length >= 2)) {
-      out.push({
-        id: 'biz:heir_decree:' + bizHero,
-        cls: 'is-skill is-dom',
-        label: `♛ 继承者令箭：掌局${bizHero.slice(-2)}`,
-        title: `商业嗅觉 100：以徐家实际话事人威压直接定调，对${bizHero}提出强硬贴身要求`,
-        snippet: `（以徐家实际话事人之势稳住场面，借资本筹码与上位威压向${bizHero}提出贴身要求：）`
-      });
-    } else if (bizNow >= 80 && bizHero) {
-      out.push({
-        id: 'biz:alpha_aura:' + bizHero,
-        cls: 'is-skill',
-        label: `♟️ 上位者气场：权势压近${bizHero.slice(-2)}`,
-        title: `商业嗅觉 ≥ 80：借资本上位者气场与身份反差贴近${bizHero}，减免越界惩罚并撬动防线`,
-        snippet: `（借商界上位者从容气场贴近${bizHero}，以筹码与底气压住她的矜持防线：）`
-      });
+    for (const who of presentHeroines) {
+      const plan = w.relation_options[who];
+      for (const opt of plan.options || []) {
+        out.push({ id: `relation:${who}:${opt.id}`, cls: opt.id.startsWith('lv4') ? 'is-skill is-dom' : 'is-skill',
+          label: `${who} · ${opt.label}`, title: plan.hint, snippet: opt.snippet });
+      }
+      if (plan.can_suggest && !plan.ready && getLiveCharStats(who)?.passiveLv >= 3) {
+        out.push({ id: `sk:lv3:${who}`, cls: 'is-skill is-intimate', label: `${who.slice(-2)} · 商量轻重`,
+          title: '请她指出需要调整的地方', snippet: `（问${who}想让我怎样调整力度，等她示意）` });
+      }
     }
     for (const hName of presentHeroines) {
+      if (!w.relation_options[hName].can_suggest) continue;
       const cues = heroineUnlockedBodyCues(w, hName);
       const readyCue = cues.find(c => !c.cooldown);
       if (readyCue) {
         out.push({
-          id: 'cue:' + readyCue.id,
+          id: 'cue:' + hName + ':' + readyCue.id,
           cls: 'is-skill is-intimate',
-          label: `✦ 暗拨：${readyCue.name}`,
+          label: `${hName} · ${readyCue.name}`,
           title: `${hName}已铭刻身体记忆锚点：${readyCue.cue_hint}`,
-          snippet: readyCue.snippet || ''
+          snippet: `（向${hName}询问是否愿意再试${readyCue.name}，等她答复）`
         });
-        break;
       }
     }
     return out;
@@ -6795,7 +6895,7 @@
     if (!bar) return;
     const sIds = (sensualItems || []).map(x => x.id + ':' + x.name).join(',');
     const kIds = (keepsakes || []).slice(0, 2).map(k => (k.id || '') + ':' + (k.name || '') + ':' + (castHere.includes(k.owner) ? '1' : '0')).join(',');
-    const skIds = (skillChips || []).map(x => x.id).join(',');
+    const skIds = JSON.stringify([skillChips, customReserveCost()]);
     const armedMoveDest = pendingItemAttachment?.operation?.code === 'move_player'
       ? String(pendingItemAttachment.operation.destination || '')
       : '';
@@ -6856,17 +6956,25 @@
       }
     };
 
-    const domChip = node('button', 'bracket-chip is-intimate', '＋（强势压迫授权）');
-    domChip.type = 'button';
-    domChip.onclick = () => insertChipSnippet('（强势压迫授权）', isSheetBar);
-
-    bar.append(actChip, thChip, domChip);
+    bar.append(actChip, thChip);
 
     for (const sk of (skillChips || [])) {
       const chip = node('button', 'bracket-chip ' + (sk.cls || 'is-skill'), sk.label);
       chip.type = 'button';
-      if (sk.title) chip.title = sk.title;
-      chip.onclick = () => insertChipSnippet(sk.snippet, isSheetBar);
+      chip.dataset.skill = sk.id;
+      const stopNow = PURE_PAUSE_RE.test(sk.snippet);
+      chip.append(node('small','chip-fee',stopNow ? '立即暂停 · 免费' : '草稿 · 自定义预扣 ' + customReserveCost()));
+      chip.title = (sk.title || '') + ' · 可编辑，再点一次撤回末尾草稿';
+      if (PURE_PAUSE_RE.test(sk.snippet)) {
+        chip.title = '立即停下，保留输入框里的草稿';
+        chip.onclick = () => { if (!blocked()) void enqueue(sk.snippet, null, 'CUSTOM'); };
+      } else {
+        chip.onclick = () => {
+          const w = snapshot?.world;
+          if (!collectSkillActionChips(w, w?.cast || []).some(x => x.id === sk.id && x.snippet === sk.snippet)) return toast('对象或条件已改变');
+          insertChipSnippet(sk.snippet, isSheetBar);
+        };
+      }
       bar.append(chip);
     }
 
@@ -6899,26 +7007,12 @@
     for (const iid of heldIds) {
       const item = catalog.find(x => x.id === iid);
       const label = item?.name || iid;
-      const chip = node('button', 'bracket-chip is-intel', '◆ 亮牌：' + label);
-      chip.type = 'button';
-      chip.onclick = () => {
-        haptic(8);
-        const text = '（我把暗中掌握的「' + label + '」线索摊在眼前）这件事，你打算怎么解释？';
-        syncDraftInputs(text);
-        save();
-        if (!isSheetBar && isMobileViewport() && !composerSheetOpen) {
-          openComposerSheet({ focus: true });
-        } else {
-          const inp = isSheetBar ? $('sheetInput') : activeComposerInput();
-          if (inp) {
-            inp.focus();
-            syncInputHeight(inp);
-          }
-          controls();
-          sizing();
-        }
-      };
-      bar.append(chip);
+      for (const target of castHere.filter(name => item?.effects?.[name])) {
+        const chip = node('button', 'bracket-chip is-intel', `◆ ${target} · ${label}`);
+        chip.type = 'button';
+        chip.onclick = () => insertChipSnippet(`（打算向${target}出示「${label}」，听听对方的解释）`, isSheetBar);
+        bar.append(chip);
+      }
     }
   }
 
@@ -6927,7 +7021,7 @@
     const catalog = w?.intel?.catalog || [];
     const sensual = heldSensualItems(w);
     const keepsakes = Array.isArray(w?.intimate?.keepsakes) ? w.intimate.keepsakes.filter(k => k && !k.sealed) : [];
-    const castHere = Array.isArray(w?.cast) ? w.cast : [];
+    const castHere = (w?.cast || []).filter(name => w.intimate?.present_actors?.includes(name) && w.relation_options?.[name]?.available !== false);
     const skillChips = collectSkillActionChips(w, castHere);
     populateQuickChipsInto($('bracketChips'), heldIds, catalog, sensual, false, keepsakes, castHere, skillChips);
     if (forceSheet || composerSheetOpen || $('sheetQuickChips')) {
@@ -7571,18 +7665,19 @@
     document.body.classList.toggle('is-thinking', isAct && !isReviewing);
     $('statusSpinner').hidden = !(isAct && !isReviewing);
 
-    const showDecisions = ready && !rest && !previewOn;
-    const isCollapsed = showDecisions && deckCollapsed;
+    const showDecisions = ready && !previewOn;
+    energyControls(ready, rest, previewOn);
+    const isCollapsed = showDecisions && !rest && deckCollapsed;
     document.body.classList.toggle('is-deck-open', Boolean(showDecisions && !isCollapsed));
     const optCount = current()?.decision?.options?.length || 0;
-    const hasChoices = showDecisions && optCount > 0;
+    const hasChoices = showDecisions && !rest && optCount > 0;
     const draftTrim = ($('input')?.value || '').trim();
     const hasDraft = Boolean(draftTrim || pendingItemAttachment || movePickerOpenInline);
     const activeBaseNow = getActiveOptionBase();
     const mobileCompactChoiceForm = isMobileViewport() && hasChoices && !movePickerOpenInline && !document.body.classList.contains('kb-open');
     const formCompact = mobileCompactChoiceForm
       || (hasChoices && !customComposerExpanded && !hasDraft && !document.body.classList.contains('kb-open'));
-    $('decisionPanel').hidden = !showDecisions || isCollapsed;
+    $('decisionPanel').hidden = !showDecisions || rest || isCollapsed;
     $('form').hidden = !showDecisions || isCollapsed;
     $('form').classList.toggle('has-choices', hasChoices);
     $('form').classList.toggle('is-compact', formCompact);
@@ -7639,6 +7734,12 @@
     }
 
     $('restCard').hidden = !ready || !rest || previewOn;
+    if (rest && ready) {
+      const note = $('restCard').querySelector('p');
+      const title = $('restCard').querySelector('strong');
+      if (title) title.textContent = '休整时刻';
+      if (note) note.textContent = '休息或补给后，体力够用即可继续。安稳睡足一晚才重置补给额度。';
+    }
     $('rest').hidden = !ready || !rest || previewOn;
     $('rest').disabled = base;
     $('cancelTask').hidden = !isAct || !task?.reservation;
@@ -7657,16 +7758,16 @@
     $('resourceStatus').textContent = pg
       ? (res?.status === 'held'
           ? '本幕暂存 ' + res.quote.total + ' 体力（原 ' + res.quote.before + '）'
-          : '体力 ' + pg.stamina + ' / ' + Math.max(100, Number(pg.stamina_max || 100)) + vigorTxt + ' · 今夜补给 ' + pg.item_budget)
+          : '体力 ' + pg.stamina + ' / ' + Math.max(100, Number(pg.stamina_max || 100)) + vigorTxt + ' · 补给余额 ' + pg.item_budget)
         + (pg.runtime.clock ? ' · 第' + pg.runtime.clock.day + '天 ' + pg.runtime.clock.time : '')
       : '';
     $('resourceStatus').hidden = !pg;
 
     const hasUsableRecovery = $('recoveryItem').options.length > 1;
-    const hideMobileRecovery = isMobileViewport() && pg && pg.stamina > 30;
+    const hideMobileRecovery = isMobileViewport() && !rest && pg && pg.stamina > 30;
     $('recoveryWrap').hidden = !hasUsableRecovery || hideMobileRecovery;
     $('form').classList.toggle('is-low-stamina', !!(pg && pg.stamina <= 45 && !sg.active));
-    $('useRecovery').disabled = ordinaryBlocked() || !$('recoveryItem').value || !pg || pg.item_budget <= 0 || pg.stamina >= 100;
+    $('useRecovery').disabled = blocked() || !$('recoveryItem').value || !pg || pg.item_budget <= 0 || pg.stamina >= (pg.stamina_max || 100);
 
     const custCost = customReserveCost();
     const draftStr = ($('input')?.value || '');
@@ -7674,10 +7775,10 @@
     const activeOptBase = submitMeta.base;
     const isPureRec = submitMeta.isPureRec;
     const effectiveSendCost = submitMeta.cost;
-    const sendCostLabel = isPureRec ? '免费恢复' : (pg ? (effectiveSendCost > 0 ? ('-' + effectiveSendCost + ' 体力') : '护航 0') : '提交');
+    const sendCostLabel = submitMeta.isPause ? '免费暂停' : isPureRec ? '免费恢复' : (pg ? (effectiveSendCost > 0 ? ('预扣 ' + effectiveSendCost) : '护航 0') : '提交');
     const inputDisabled = !ready || posting || progressing || !online || !storageOK || !!cache.pending || isAct;
     const hasDraftOrAttach = Boolean(draftStr.trim() || pendingItemAttachment);
-    const sendDisabled = ordinaryBlocked() || (!isPureRec && !afford(effectiveSendCost));
+    const sendDisabled = blocked() || (!submitMeta.isPause && !isPureRec && (rest || !afford(effectiveSendCost)));
     $('sendCost').textContent = sendCostLabel;
     $('send').disabled = sendDisabled;
     $('input').disabled = inputDisabled;
@@ -7698,7 +7799,7 @@
     $('give').disabled = ordinaryBlocked() || !afford(custCost) || !$('item').value || !$('recipient').value;
 
     $('choices').querySelectorAll('.story-option').forEach(card => {
-      const dis = ordinaryBlocked() || !afford(optionCost(card.dataset.option));
+      const dis = card.dataset.pause === '1' ? blocked() : ordinaryBlocked() || !afford(optionCost(card.dataset.option));
       card.dataset.disabled = dis ? '1' : '0';
       card.classList.toggle('is-disabled', dis);
       card.setAttribute('aria-disabled', String(dis));
@@ -7769,6 +7870,7 @@
     $('audioStatus').textContent = audioStatus;
 
     $('begin').hidden = hasSegment || previewOn;
+    $('begin').hidden = !$('archiveRecovery').hidden;
     $('begin').disabled = base;
     if (!hasSegment) $('begin').textContent = rest ? '开始休息 · 免费' : '踏入此刻 · 继续剧情';
 
@@ -7778,7 +7880,7 @@
     $('retry').disabled = base;
     $('retry').textContent = task?.has_stage1_checkpoint ? '续接记录（保留本幕）' : '重试';
     $('older').disabled = posting || polling || progressing;
-    if ($('confirmNewGame')) $('confirmNewGame').disabled = base || archiveBusy;
+    if ($('confirmNewGame')) $('confirmNewGame').disabled = archiveBlocked() || archiveBusy;
     if ($('rerollPrologueBtn')) $('rerollPrologueBtn').disabled = base || archiveBusy;
     if ($('saveSlotCreateBtn')) $('saveSlotCreateBtn').disabled = base || archiveBusy;
     const undoInfo = snapshot?.undo;
@@ -7854,7 +7956,7 @@
       : bridgeWarn ? '抉择已就绪 · 请先在连接配置中开启连接。'
       : !hasSegment ? '幕布已备好，轻触下方按钮进入此刻现场。'
       : !p.completed ? '轻触屏幕继续阅读。'
-      : rest ? '夜色已深，本段收束，请安稳休整后再启程。'
+      : rest ? '可以暂停、使用补给或继续休息。'
       : '此刻由你决定下一步。')
     );
 
@@ -9010,7 +9112,7 @@
         const usable = hasUsableVoiceSlot(cfg?.['徐志北·心声']) || hasUsableVoiceSlot(cfg?.['徐志北']);
         return settings.protagonist_voice_enabled === true && usable ? '徐志北·心声' : '';
       }
-      if (opts && opts.allowNpcThought && VOICED_SPEAKERS.has(m.speaker)) {
+      if (opts && opts.allowNpcThought && getNpcThoughtAccess(m.speaker).canReveal && VOICED_SPEAKERS.has(m.speaker)) {
         return hasUsableVoiceSlot(cfg?.[m.speaker]) ? m.speaker : '';
       }
       return '';
@@ -9696,7 +9798,7 @@
 
   function appendEnrichedSegment(target, segText, kind, charStats, anchorState, loreSeen, speaker) {
     if (!segText) return;
-    const highArousal = (charStats?.desire ?? 0) >= 65 || (charStats?.orgasm ?? 0) >= 50 || Boolean(charStats?.hasFluidLock);
+    const highArousal = (charStats?.desire ?? 0) >= 65 || (charStats?.orgasm ?? 0) >= 50;
     const parts = String(segText).split(SENSORY_TOKEN_RE);
     for (const part of parts) {
       if (!part) continue;
@@ -9950,7 +10052,7 @@
       : (kind + '|' + (speaker || '') + '|' + String(text || '').slice(0, 120) + '|' + String(text || '').length);
     if (speaker) el.dataset.speaker = speaker;
     if (cStats && isLiveTurn) {
-      if (cStats.desire >= 85 || cStats.orgasm >= 75 || cStats.hasFluidLock) el.dataset.arousal = 'peak';
+      if (cStats.desire >= 85 || cStats.orgasm >= 75) el.dataset.arousal = 'peak';
       else if (cStats.desire >= 70 || cStats.orgasm >= 50) el.dataset.arousal = 'high';
       if (cStats.stamina <= 15) el.dataset.defense = 'blackout';
       else if (cStats.shame < 40) el.dataset.defense = 'melted';
@@ -10056,10 +10158,10 @@
       const stateStrip = node('div', 'msg-state-strip');
       if (cStats && !opts.inHistory) {
         if (cStats.pregnant) {
-          stateStrip.append(node('span', 'micro-state-chip is-pregnant', '孕期敏感'));
-        } else if (cStats.phys?.pregnancy_stage === 'latent') {
-          stateStrip.append(node('span', 'micro-state-chip is-latent', '早孕微兆'));
-        } else if (cStats.phys?.cycle_phase === '危险期' && (cStats.desire >= 45 || cStats.hasFluidLock)) {
+          stateStrip.append(node('span', 'micro-state-chip is-pregnant', '已确认'));
+        } else if (cStats.phys?.pregnancy_stage === 'observed') {
+          stateStrip.append(node('span', 'micro-state-chip is-latent', '尚未确认'));
+        } else if (cStats.phys?.cycle_phase === '危险期' && (cStats.desire >= 45)) {
           stateStrip.append(node('span', 'micro-state-chip is-danger', '危险期'));
         }
         if (cStats.stamina <= 15) {
@@ -10075,7 +10177,7 @@
         } else if (cStats.phys?.masturbation_trace > 0) {
           stateStrip.append(node('span', 'micro-state-chip is-tension', '自渎余韵'));
         } else if (cStats.phys?.unrelieved_streak >= 1 && cStats.stamina > 15) {
-          stateStrip.append(node('span', 'micro-state-chip is-desire', '欲求未平'));
+          stateStrip.append(node('span', 'micro-state-chip is-desire', '连续投入'));
         }
         if (!cStats.phys?.satiated && cStats.mindCues.afterglow) {
           stateStrip.append(node('span', 'micro-state-chip is-tension', '余韵未平'));
@@ -10253,22 +10355,12 @@
       if (!st) continue;
       const charChanges = changes.filter(c => c.target === who);
       const hadShameDrop = charChanges.some(c => c.attribute === '羞耻' && c.delta < 0);
-      const hadAffChange = charChanges.some(c => c.attribute === '好感');
       const hadStaDrop = charChanges.some(c => c.attribute === '体力' && c.delta < 0);
 
       const physChecks = [];
-      if (st.pregnant) {
-        physChecks.push({
-          tier: 'seep',
-          badge: '孕期本能 · 防线坍缩',
-          text: `${who}腹中已孕育着禁忌的骨血，孕期敏感与既成事实将羞耻上限压在低位（羞耻 ${st.shame} / 上限35）。`
-        });
-      } else if (st.phys?.pregnancy_stage === 'latent') {
-        physChecks.push({
-          tier: 'deception',
-          badge: '生命微兆 · 潜伏着床',
-          text: `${who}尚未知晓体内已悄然受孕，莫名的困倦与小腹微酸正悄然瓦解她的敏锐戒备。`
-        });
+      if (st.pregnant || st.phys?.pregnancy_stage === 'observed') {
+        physChecks.push({tier: 'seep', badge: st.pregnant ? '已确认' : '尚未确认',
+          text: `可以问问${who}想自己安排还是需要陪同，也可以另约时间。`});
       }
       if (st.phys?.masturbation_trace > 0) {
         physChecks.push({
@@ -10277,64 +10369,47 @@
           text: `${who}独处时借你气息暗中泄欲的余韵尚未散尽，面对你的目光时耳根发烫、底气尽失。`
         });
       }
-      if (st.hasFluidLock) {
-        physChecks.push({
-          tier: 'seep',
-          badge: '体液锁定 · 激素共振',
-          text: `深处残留的滚烫体液仍在持续灼烧${who}的理智，心绪难以回落。`
-        });
-      }
       if (st.shame < 40 && st.affection > 75) {
         physChecks.push({
           tier: 'seep',
-          badge: '暗流渗漏 · 心绪失守',
-          text: `深厚情愫正无声穿透${who}松动的矜持防线，心底暗流悄然滋长。`
+          badge: '相处提示 · 可以先问一问',
+          text: `靠近前先听听${who}的想法。她也可以换个话题。`
         });
       }
 
       const passiveChecks = [];
-      const rat = rationalizationTier(st);
       if (st.passiveLv >= 4) {
-        const ctrlReady = st.control >= 15;
+        const ctrlReady = st.mindCues.ready;
         passiveChecks.push({
           tier: 'deception',
-          badge: ctrlReady ? '深渊支配 · 气场压迫' : '深渊支配 · 蓄势待压',
-          text: ctrlReady
-            ? `${who}的心理防线正被持续侵蚀，场间主导权已牢牢握在你手中。`
-            : `${who}的心理防线正在松动，待场间主导权进一步确立后即可彻底压服。`
+          badge: ctrlReady ? '深渊支配 · 可提案' : '深渊支配 · 暂缓',
+          text: ctrlReady ? `可以和${who}商量由谁带领。` : `等${who}方便时再商量。`
         });
       }
-      if (st.passiveLv >= 2 && (hadShameDrop || rat)) {
-        const closedLoop = Boolean(rat && !hadAffChange && hadShameDrop);
-        passiveChecks.push({
-          tier: 'deception',
-          badge: closedLoop ? rat.text : '认知欺诈 · 滤镜生效',
-          text: closedLoop
-            ? `${who}的潜意识悄然替你圆场，越界之举并未折损半分好感。`
-            : `微妙的心理滤镜正在软化${who}的抵触情绪，反扑之意已悄然折半。`
-        });
+      if (st.mindCues.clarify) {
+        passiveChecks.push({ tier: 'deception', badge: '认知欺诈滤镜 · 可澄清', text: `可向${who}说明原意，等她确认。` });
       }
       if (st.passiveLv >= 3 && (hadStaDrop || st.stamina <= 45)) {
         passiveChecks.push({
           tier: 'fatigue',
           badge: '心防瓦解 · 躯体疲倦',
-          text: `紧绷的心弦与呼吸正加速抽空${who}的力气，撑持的底气已见摇晃。`
+          text: `${who}需要减轻负担，问问她想怎么休息。`
         });
       }
       if (st.passiveLv >= 1) {
         if (hadShameDrop && st.shame >= 65) {
           passiveChecks.push({
             tier: 'insight',
-            badge: '洞察之瞳 · 破冰戳破',
-            text: `${who}强装的矜持掩饰已被当场看穿，心防随之松动。`
+            badge: '洞察之瞳 · 留意回应',
+            text: `${who}仍有顾虑，等她自己说说想法。`
           });
         } else if (st.mindCues?.coyFluster || st.mindCues?.afterglow) {
           passiveChecks.push({
             tier: 'insight',
             badge: '洞察之瞳 · 破绽捕捉',
             text: st.mindCues.coyFluster
-              ? `${who}心绪失守、语调微乱，正是顺势追击的破防窗口。`
-              : `${who}余韵未平、指尖微颤，故作镇定一戳即破。`
+              ? `${who}仍有些羞窘，留意她是否愿意继续。`
+              : `${who}余韵未平，下一步可以重新商量。`
           });
         }
       }
@@ -10633,18 +10708,19 @@
 
   let svgGradUid = 0;
 
-  function buildSettlementMeterSvg(before, after, refunded) {
-    const b = Math.max(0, Math.min(100, Number(before) || 0));
-    const a = Math.max(0, Math.min(100, Number(after) || 0));
+  function buildSettlementMeterSvg(before, after, refunded, maximum = 100) {
+    const cap = Math.max(100, Number(maximum || 100));
+    const b = Math.max(0, Math.min(cap, Number(before) || 0));
+    const a = Math.max(0, Math.min(cap, Number(after) || 0));
     const ref = Math.max(0, Number(refunded) || 0);
     const gid = 'settleMeterGrad-' + (++svgGradUid);
     const svg = svgEl('svg', {
       viewBox: '0 0 240 14',
       class: 'settlement-svg-meter',
       role: 'meter',
-      'aria-label': '结算后体力 ' + a + ' / 100',
+      'aria-label': '结算后体力 ' + a + ' / ' + cap,
       'aria-valuemin': '0',
-      'aria-valuemax': '100',
+      'aria-valuemax': String(cap),
       'aria-valuenow': String(a)
     });
     const defs = svgEl('defs');
@@ -10660,17 +10736,17 @@
     svg.append(svgEl('rect', { x: ox, y, width: w, height: h, rx: 3, fill: 'var(--surface-3)' }));
     if (b > a) {
       svg.append(svgEl('rect', {
-        x: ox, y, width: ((b / 100) * w).toFixed(1), height: h, rx: 3,
+        x: ox, y, width: ((b / cap) * w).toFixed(1), height: h, rx: 3,
         fill: 'var(--gold)', 'fill-opacity': '0.2'
       }));
     }
     svg.append(svgEl('rect', {
-      x: ox, y, width: Math.max(2, (a / 100) * w).toFixed(1), height: h, rx: 3,
+      x: ox, y, width: Math.max(0, (a / cap) * w).toFixed(1), height: h, rx: 3,
       fill: 'url(#' + gid + ')'
     }));
     if (ref > 0 && a > 0) {
-      const rw = Math.min(a, ref) / 100 * w;
-      const rx = Math.max(ox, ox + (a / 100) * w - rw);
+      const rw = Math.min(a, ref) / cap * w;
+      const rx = Math.max(ox, ox + (a / cap) * w - rw);
       svg.append(svgEl('rect', {
         x: rx.toFixed(1), y, width: rw.toFixed(1), height: h, rx: 3,
         fill: '#8be0b6', 'fill-opacity': '0.55'
@@ -10680,7 +10756,7 @@
       const tx = (ox + (tick / 100) * w).toFixed(1);
       svg.append(svgEl('line', { x1: tx, y1: y, x2: tx, y2: y + h, stroke: 'var(--bg)', 'stroke-width': '1', 'stroke-opacity': '0.55' }));
     }
-    const markerX = (ox + (a / 100) * w).toFixed(1);
+    const markerX = (ox + (a / cap) * w).toFixed(1);
     svg.append(svgEl('circle', { cx: markerX, cy: y + h / 2, r: 3.4, fill: '#f6e2b8', stroke: 'var(--bg)', 'stroke-width': '1.2' }));
     return svg;
   }
@@ -10737,11 +10813,7 @@
         list.push(p);
       }
       for (const n of stateNotes) {
-        if (n && n.kind === 'pregnancy_latent') {
-          const p = node('span', 'reward-pill is-heart');
-          p.append(icon('heart'), node('span', '', (n.target ? (n.target + ' ') : '') + '早孕潜伏'));
-          list.push(p);
-        } else if (n && n.kind === 'vigilance_pos') {
+        if (n && n.kind === 'vigilance_pos') {
           const p = node('span', 'reward-pill is-negative');
           p.append(icon('eye'), node('span', '', n.text.replace(/^徐承邺行踪变化：/, '徐承邺 ')));
           list.push(p);
@@ -10760,8 +10832,9 @@
     const mark = node('span', 'reward-mark');
     mark.append(icon(s.sleep_completed ? 'moon' : s.phase === 'resting' ? 'clock' : 'scales'));
 
-    const shortTitle = s.sleep_completed ? '安稳醒来' : s.phase === 'resting' ? '体力已尽' : '天平落印';
-    const badgeText = s.kind === 'item' ? '道具恢复' : s.kind === 'rest' ? '免费休息' : '−' + s.net_cost + ' 体力';
+    const highlight = stateNotes.find(n => n?.level === 'milestone' && n.text && n.text.length <= 40);
+    const shortTitle = s.sleep_completed ? '安稳醒来' : s.phase === 'resting' ? '需要休整' : highlight?.text || (s.task_completed ? '委托完成' : '本幕结算');
+    const badgeText = s.kind === 'pause' ? '免费暂停' : s.kind === 'item' ? '道具恢复' : s.kind === 'rest' ? '免费休息' : '实付 ' + s.net_cost + ' 体力';
     left.append(mark, node('span', 'settlement-summary-title', shortTitle), node('span', 'settlement-badge', badgeText));
 
     const pendingItems = Array.isArray(s.task_after?.pending_items)
@@ -10801,11 +10874,11 @@
       return list;
     };
 
-    if (foldable && (rewards.length || shopAdded.length || s.task_completed || s.task_issued || hasPendingReward)) {
+    if (foldable && !highlight && (rewards.length || shopAdded.length || s.task_completed || s.task_issued || hasPendingReward)) {
       const wrap = buildRewardPills('settlement-inline-pills', true);
       for (const pill of makeTaskPills(true)) wrap.append(pill);
       left.append(wrap);
-    } else if (foldable) {
+    } else if (foldable && !highlight) {
       const wrap = node('div', 'settlement-inline-pills');
       const stChip = node('span', 'reward-pill is-mini');
       stChip.append(icon('energy'), node('span', '', s.stamina_before + '→' + s.stamina_after));
@@ -10818,10 +10891,12 @@
     if (foldable) {
       const foldBtn = node('button', 'settlement-fold-btn', isFolded ? '明细 ▾' : '收起 ▴');
       foldBtn.type = 'button';
+      foldBtn.setAttribute('aria-expanded', String(!isFolded));
       foldBtn.onclick = () => {
         haptic(8);
         if (typeof uiCue === 'function') uiCue(settlementFolded ? 'sheet_open' : 'sheet_close');
         settlementFolded = !settlementFolded;
+        foldBtn.setAttribute('aria-expanded', String(!settlementFolded));
         body.classList.toggle('is-folded', settlementFolded);
         box.classList.toggle('is-expanded', !settlementFolded);
         foldBtn.textContent = settlementFolded ? '明细 ▾' : '收起 ▴';
@@ -10846,10 +10921,10 @@
     const balance = node('div', 'balance-line');
     const label = node('span', '');
     label.append(icon('energy', 'chip-svg'), node('span', '', '宿主体力'));
-    balance.append(label, node('strong', '', s.stamina_before + ' → ' + s.stamina_after), node('span', 'balance-cap', '/ 100'));
+    balance.append(label, node('strong', '', s.stamina_before + ' → ' + s.stamina_after), node('span', 'balance-cap', '/ ' + (s.stamina_max || 100)));
     body.append(balance);
 
-    body.append(buildSettlementMeterSvg(s.stamina_before, s.stamina_after, s.refunded));
+    body.append(buildSettlementMeterSvg(s.stamina_before, s.stamina_after, s.refunded, s.stamina_max));
 
     const fees = node('div', 'fee-line');
     for (const [key, value] of [['暂扣', s.reserved], ['返还', s.refunded], ['实耗', s.net_cost]]) {
@@ -10858,6 +10933,12 @@
       fees.append(part);
     }
     body.append(fees);
+    const effort = [];
+    if (s.cost_detail) effort.push(`原价 ${s.cost_detail.original} · 共省 ${s.cost_detail.original - s.net_cost} 体力`);
+    if (s.kind === 'action' && s.intimate_discount) effort.push('续拍');
+    if (s.kind === 'action' && s.endure_level) effort.push('续航 L' + s.endure_level);
+    if (s.vigor_before !== s.vigor_after) effort.push(`耐力 ${s.vigor_before} → ${s.vigor_after}`);
+    if (effort.length) body.append(node('p','round-receipt',effort.join(' · ')));
 
     const bodyTaskPills = makeTaskPills(false);
     const bodyMilestonePills = makeMilestonePills();
@@ -10870,7 +10951,7 @@
 
     if (s.item) {
       const note = node('p', 'item-receipt');
-      note.append(icon('bag', 'chip-svg'), node('span', '', s.item.name + ' × 1 · 恢复 ' + s.item.recovery + ' · 剩余额度 ' + s.item_budget));
+      note.append(icon('bag', 'chip-svg'), node('span', '', s.item.name + ' × ' + (s.item.quantity || 1) + ' · 恢复 ' + s.item.recovery + (s.item.overflow ? ' · 溢出 ' + s.item.overflow : '') + ' · 剩余额度 ' + s.item_budget));
       body.append(note);
     }
     if (shopAdded.length) {
@@ -10886,6 +10967,10 @@
 
     const detail = node('details', 'settlement-details');
     detail.append(node('summary', '', '展开本次明细 ▾'));
+    const bill = s.cost_detail;
+    if (bill) detail.append(node('p','',costPath(bill.tier,bill.original,bill.before_law,bill.quoted,s.net_cost,bill.floor,bill.entry) + ` · 实付 ${s.net_cost}`));
+    if (s.item_budget != null) detail.append(node('p','',`补给剩余额度 ${s.item_budget} / 20`));
+    if (changes.length) detail.append(node('p','settlement-subhead','实际变化 · 已含本次入账的奖励与抵扣'));
     for (const c of changes) {
       if (c.attribute === '怀孕') {
         detail.append(node('p', 'is-milestone', '✦ ' + c.target + ' · 怀孕 ' + (c.before ? '已孕' : '未孕') + ' → ' + (c.after ? '确诊怀孕' : '未孕')));
@@ -10917,7 +11002,7 @@
       if (!n || !n.text) continue;
       const lvl = n.level === 'warn' ? 'is-warn' : n.level === 'milestone' ? 'is-milestone' : '';
       const prefix = n.level === 'warn' ? '⚠ ' : n.level === 'milestone' ? '✦ ' : '· ';
-      detail.append(node('p', lvl, prefix + n.text));
+      detail.append(node('p', lvl, prefix + (n.kind === 'buff' ? '本次效果 · ' : '') + n.text));
     }
     if (shopAdded.length) {
       const shopSum = shopAdded.map(it => {
@@ -11005,11 +11090,11 @@
     const calcNotes = Array.isArray(s.calc_notes) ? s.calc_notes.filter(cn => cn && cn.text) : [];
     if (calcNotes.length) {
       const calcBlock = node('div', 'settlement-calc-block');
-      calcBlock.append(node('p', 'settlement-subhead', '◈ 深层影响（' + calcNotes.length + '项）'));
+      calcBlock.append(node('p', 'settlement-subhead', '来源与计算（' + calcNotes.length + '项）'));
       for (const cn of calcNotes) {
         const cls = cn.level === 'warn' ? 'is-warn' : cn.level === 'positive' ? 'is-positive' : 'muted';
-        const mark = cn.level === 'warn' ? '⚠ ' : cn.level === 'positive' ? '＋ ' : '· ';
-        calcBlock.append(node('p', cls, mark + cn.text));
+        const mark = cn.level === 'warn' ? '⚠ ' : /封顶|上限/.test(cn.text) ? '上限 · ' : '· ';
+        calcBlock.append(node('p', cls, mark + (cn.target && !cn.text.includes(cn.target) ? cn.target + ' · ' : '') + cn.text));
       }
       detail.append(calcBlock);
     }
@@ -11027,17 +11112,19 @@
     }
     const s = refund ? null : snapshot?.settlement;
     const key = s?.request_id || (refund ? snapshot.task.request_id + ':refund' : '');
+    const receiptSig = JSON.stringify([cache.epoch, key, refund?.amount, s?.cost_detail, s?.net_cost, s?.state_notes, s?.calc_notes]);
     if (!key) {
       box.hidden = true;
       box.dataset.id = '';
       box.replaceChildren();
       return;
     }
-    if (box.dataset.id === key) {
+    if (box.dataset.id === key && box._receiptSig === receiptSig) {
       box.hidden = settlementDismissedId === key;
       return;
     }
-    const hadPrev = Boolean(box.dataset.id);
+    const hadPrev = Boolean(box.dataset.id && box.dataset.id !== key);
+    box._receiptSig = receiptSig;
     box.dataset.id = key;
     settlementDismissedId = '';
     settlementFolded = true;
@@ -11097,6 +11184,8 @@
     const st = Math.max(0, Math.min(stMax, stamina));
     const bud = Math.max(0, Math.min(20, itemBudget));
     const wrap = node('div', 'gauge-ring-wrap');
+    wrap.setAttribute('role','img');
+    wrap.setAttribute('aria-label',`体力 ${st} / ${stMax}，道具恢复额度 ${bud} / 20`);
     const svg = svgEl('svg', { viewBox: '0 0 124 124', class: 'gauge-ring-svg', 'aria-hidden': 'true' });
 
     const defs = svgEl('defs');
@@ -11319,9 +11408,9 @@
       '体力': {
         title: '当前体力',
         subtitle: '日常周旋与亲密拉扯的体能底盘',
-        effect: '支撑每次行动消耗：日常轻 / 中 / 重度分别消耗 2 / 5 / 8（自定义暂扣 8 退差）；进入亲密纠缠第 2 拍起折减为 1 / 2 / 3，且只要亲密耐力 ≥ 15，体力最多锁底 10 不会中途断电。',
-        gain: '非亲密态下游戏时钟每跨完整 1 小时自然微缓气 +4（解锁「精力调息统筹」专长升至 +6/h 且单次封顶 30，短暂休整/打断休息额外 +15）；默认单次跨时封顶 +24；安稳整夜入睡后满额恢复至 100；使用恢复类道具回补（两整夜间上限 20）；触发首次深层突破等强肾上腺素节点时可即时回涌 +30。',
-        loss: '每次有效行动均按烈度扣减；若体力低于 2 进入强制休整，或体力与耐力双双耗竭会触发力竭状态并折损 1 点魅力。',
+        effect: '固定选项按标示档位预扣。自定义按最高档预扣，结算退差。续拍、续航与护底分别计算。',
+        gain: '非亲密态下游戏时钟每跨完整 1 小时自然微缓气 +4（解锁「精力调息统筹」专长升至 +6/h 且单次封顶 30，短休至少 30 分钟额外 +15）；默认单次跨时封顶 +24；睡足整夜恢复至当前上限；使用恢复类道具回补（两整夜间上限 20）；触发首次深层突破等强肾上腺素节点时可即时回涌 +30。',
+        loss: '每次有效行动均按烈度扣减；余额低于当前最低行动费用时休整。暂停和补给免费，累倒时魅力可能下降。',
         live: ctx => {
           const stMax = Math.max(100, Number(ctx.staminaMax || 100));
           const bonus = Math.max(0, stMax - 100);
@@ -11337,11 +11426,9 @@
         subtitle: '深水纠缠中的持久续航与护航盾',
         effect: '决定亲密阶段的持久承压：耐力 ≥ 15 时可替当前体力托底（锁底 10 不断电）；魅力越高，每次释放消耗的耐力越少（<68 需 14，68–74 需 12，75 降为 11，85 降为 9，95 降为 8）。若耐力跌破 15，不仅失去锁底护航，且动作发沉令对方高潮推进倍率 -15%。',
         gain: '安稳整夜入睡后满额回满 100；非亲密跨小时自然回补（+8/小时，解锁「精力调息统筹」专长升至 +12/小时、释放耗耐 -2 且连战免 +3 惩罚）；使用体力 / 精力补给道具可同步回补 +15～+25；强肾上腺素突破可提振 +25。',
-        loss: '亲密持续推进与临界释放会持续消耗耐力；连续 3 轮以上卡「极限控场」每轮额外消耗 -2；彻底力竭会折损 1 点魅力。',
+        loss: '亲密持续推进与临界释放会持续消耗耐力；临界达到 80 后连续维持 3 拍起每拍额外耗耐 2，满槽时额外耗耐 4。',
         live: ctx => {
-          const cost = ctx.charm >= 95 ? 8 : ctx.charm >= 85 ? 9 : ctx.charm >= 75 ? 11 : ctx.charm >= 68 ? 12 : 14;
-          const guard = ctx.vigor >= 15 ? '护航就绪（≥15）' : '已跌破护航线（<15，高潮 -15%）';
-          return '当前 ' + ctx.vigor + ' / 100 · ' + guard + ' · 当前释放耗耐约 ' + cost;
+          return `当前 ${ctx.vigor} / 100 · ` + (ctx.sg?.active ? `护底 ${ctx.sg.floor}` : '护底未生效') + ' · 释放与维持另计';
         }
       },
       '宿主欲望': {
@@ -11362,8 +11449,8 @@
         title: '射精临界（快感累积）',
         subtitle: '单场针对主角下身的实质刺激进度（严守宿主主权）',
         effect: '仅在对方口/手/胸/足直接侍奉主角下身或核心性交时稳步攀升（单方面亲吻或爱抚女主胸/足/锁骨仅涨对方开发度与欲火，高欲下临界最多缓升至 25～40 封顶，绝不早泄）；受欲火倍率（0.90–1.15×）、核心性交高湿润顺滑（+1/+3）与不应期调制。80–99 进临射边缘，蓄满 100 进入满槽待决，引擎绝不代主角强射。',
-        gain: '口/手/胸/足实质侍奉每轮稳步推升（约 7–9 轮满槽），深度/重度核心性交配合高湿润约 5–7 轮自然临射；亲密场内选 A 档停顿喘息控场可主动回落（-12/轮）。',
-        loss: '选择释放后立即归零并进入 1～2 轮射后不应期；亲密场内 A 档控场暂停回落（-12/轮），退出亲密场快速回落（-40/轮），整夜入睡清零。',
+        gain: '维持或放慢时，本拍可控增量减半并向下取整，实际体耗照计。已发生的结果照常记录。',
+        loss: '释放后归零，恢复期为一至两拍。单独暂停免费，后续普通行动会自然降温。',
         live: ctx => {
           const c = Number(ctx.climax || 0);
           const r = Number(ctx.refractory || 0);
@@ -11374,17 +11461,17 @@
       },
       '道具恢复额度': {
         title: '道具恢复额度',
-        subtitle: '单日借由补给品回血的安全上限',
-        effect: '限制同一游戏日内通过随身补给品直接恢复体力的总量（每日上限 20 点），防止全靠药物透支身体。',
-        gain: '每个新游戏日跨夜安稳入睡后自动重置回满至 20 / 20。',
-        loss: '使用体力恢复类道具时按实际回复量扣减；额度耗尽后当日无法再借补给品强拉体力。',
-        live: ctx => '今日剩余 ' + ctx.budget + ' / 20'
+        subtitle: '两次安稳整夜之间的补给上限',
+        effect: '两次整夜之间最多补充 20 点体力，扩容不增加额度。',
+        gain: '睡足整夜后恢复至 20 / 20，跨零点不重置。',
+        loss: '使用体力恢复类道具时按实际回复量扣减；额度耗尽后不再消耗补给品。',
+        live: ctx => '剩余额度 ' + ctx.budget + ' / 20'
       },
       '积分': {
         title: '系统积分',
         subtitle: '深渊天平结算出的硬通货',
         effect: '用于在「系统商城」零体力兑换感官助兴器物、隐蔽布防装置、恢复补给及剧情定制稀缺品；魅力 ≥ 75 享 9 折，≥ 85 享 85 折。',
-        gain: '每段有效互动按「情欲侵蚀 / 日常守护 / 商业权力」三轨协同结算（主轨 100% + 次轨 50%；商业嗅觉 ≥ 80 时三轨收益额外 +15%），完成委托任务亦可领赏 +20～+80（解锁「局势斡旋」专长再 +15%）。',
+        gain: '每段有效互动按「情欲侵蚀 / 日常守护 / 商业权力」三轨协同结算（主轨 100% + 次轨 50%；商业嗅觉 ≥ 80 时商业轨收益额外 +15%），完成委托任务亦可领赏 +20～+80（解锁「局势斡旋」专长再 +15%）。',
         loss: '在系统商城兑换道具时按折后标价扣除。',
         live: ctx => {
           const disc = ctx.charm >= 85 ? '当前享 85 折' : ctx.charm >= 75 ? '当前享 9 折' : '魅力达 75 起解锁商城折扣';
@@ -11395,8 +11482,8 @@
       '经验值': {
         title: '掌控经验值',
         subtitle: '沉淀于心智博弈中的支配阅历',
-        effect: '用于在「人物名册」为每位女主零体力解锁定向被动（Lv.1 需 20、Lv.2 需 50、Lv.3 需 90、Lv.4 需 150），亦可在主角档案解锁 4 项「宿主全局专长」（商战/社交/隐秘/续航，45–60 EXP）；每次成功解锁被动或专长均永久提升主角 +1 魅力。',
-        gain: '与积分同源，随每轮互动三轨协同（主 100% + 次 50%，商业嗅觉 ≥ 80 时额外 +15%）同步积累，完成委托任务也可获赠 +12～+50（解锁「局势斡旋」专长再 +15%）。',
+        effect: '用于在「人物名册」为每位女主零体力解锁定向被动（Lv.1 需 20、Lv.2 需 50、Lv.3 需 90、Lv.4 需 150），亦可在主角档案解锁 4 项「宿主全局专长」（商战/社交/隐秘/续航，45–60 EXP）。',
+        gain: '与积分同源，随每轮互动三轨协同（主 100% + 次 50%，商业嗅觉 ≥ 80 时商业轨额外 +15%）同步积累，完成委托任务也可获赠 +12～+50（解锁「局势斡旋」专长再 +15%）。',
         loss: '在人物名册解锁女主定向被动阶梯，或在主角档案解锁「宿主全局专长」时按门槛消耗。',
         live: ctx => {
           const ready = ctx.readyPassives || [];
@@ -11408,8 +11495,8 @@
       '魅力': {
         title: '主角魅力',
         subtitle: '无声改写气场、容错与吸引力的个人磁力（底线 60）',
-        effect: '五阶递进：<68（气场受挫：释放耐力增至 14、魅力突破门限升至 75）；68–74（清俊克制基准）；75（锋芒初显：正好感 +1、轻中越界减伤 25%、门限降 60、商城 9 折）；85（磁吸掌控：轻中减伤 40%、额外降羞 -1、高潮 +8%、商城 85 折）；95（深渊魅影：正好感 +2、轻中 50% / 深重 20% 减伤、额外降羞 -2、高潮 +15%）。',
-        gain: '情欲温水攻心（同场限 1 次）、升级任意女主被动或解锁宿主全局专长（+1）、女主身体任意部位首次突破 Lv.2 或 Lv.3（+1）、与女主达成同频绝顶（单场限 1 次）；单轮常规净增上限 +1。',
+        effect: '低于 68 可直接问，68 恢复常态。75 可重提中断话题一次，商城九折。85 可私下澄清具体误会一次，商城八五折。95 可让她挑选邀约，100 可在魅力阶梯保存常用表达。',
+        gain: '情欲温水攻心（同场限 1 次）、女主身体任意部位首次突破 Lv.2 或 Lv.3（+1）、与女主达成同频绝顶（单场限 1 次）；单轮常规净增上限 +1。',
         loss: '单轮最多折损 -2 且不低于 60：遭徐承邺目击撞破（-2）、引发强烈羞耻反噬（-1）、自身彻底力竭（-1），或对高羞耻低堕落女主冒进亮出私密珍藏对峙（-1）。',
         live: ctx => {
           const ct = ctx.cTier;
@@ -11422,15 +11509,15 @@
       '商业嗅觉': {
         title: '商业嗅觉',
         subtitle: '看穿资本暗流、掌局清场与压制风声的上位者权势（上限 100）',
-        effect: '五阶递进：10（入门情报与隐秘货架）；30（跻身牌桌、买手 9.2 折）；60（解锁「清场调度权」借商业密谈制造独处、每日 0 体力「资本公关」压降全员警惕 -10、隐蔽装置部署降险、买手 8.5 折与商业杠杆护盾，且一次性情报耗尽后每日可再生暗牌续盾；持「商战统御」门槛降至 45）；80（上位者气场：越界掉好感减罚 15%、资本公关 -18 警惕、装置部署与回看双降险、买手 7.5 折、三轨收益 +15% 与非目击警惕 -15%）；100（继承者令箭：越界减罚 25%、资本公关 -28 警惕且可强行封口破除目击锁死、买手 6.5 折、溢出嗅觉自动按 1:2 转积分 / 1:1 转经验）。',
+        effect: '凭实际单据和经手人核对。60 可指出尺寸冲突，80 可拆谈费用，100 可对照两套有负责人的方案。买手在 30、60、80、100 分别享九二、八五、七五、六五折。杠杆需已核实并持有情报，门槛 60，商战统御降至 45。',
         gain: '在涉及商业情报、资本布局、股权筹码与职场博弈的行动中按深度独立结算 +4 / +8 / +20（解锁「商战统御」专长额外 +2 且商业轨积分/经验 +15%）；满 100 后所有溢出嗅觉自动按 1:2 折算积分与 1:1 折算经验，永不浪费。',
         loss: '一旦沉淀不会随时间自然衰减；每日动用「资本公关」或「再生暗牌」均 0 体力且不扣嗅觉数值。',
         live: ctx => {
           const levMin = ctx.hasLevPlus ? 45 : 60;
-          const lv = ctx.biz >= 100 ? '继承者令箭（越界-25% · 每日公关-28且破锁 · 买手6.5折）'
-            : ctx.biz >= 80 ? '上位者气场（越界-15% · 每日公关-18 · 买手7.5折 · 三轨+15%）'
-            : ctx.biz >= levMin ? '清场/公关/杠杆已解锁（每日公关-10 · 距 80 阶上位者气场还差 ' + (80 - ctx.biz) + '）'
-            : ctx.biz >= 30 ? '已跻身牌桌（买手9.2折 · 距清场与公关 ' + levMin + ' 阶还差 ' + (levMin - ctx.biz) + '）'
+          const lv = ctx.biz >= 100 ? '继承者令箭（越界-25% · 每日公关最多-28 · 买手6.5折）'
+            : ctx.biz >= 80 ? '上位者气场（越界-15% · 每日公关-18 · 买手7.5折 · 商业轨+15%）'
+            : ctx.biz >= levMin ? '杠杆/公关已解锁（每日公关-10 · 距 80 阶上位者气场还差 ' + (80 - ctx.biz) + '）'
+            : ctx.biz >= 30 ? '已跻身牌桌（买手9.2折 · 距杠杆与公关 ' + levMin + ' 阶还差 ' + (levMin - ctx.biz) + '）'
             : ctx.biz >= 10 ? '初探暗流（距 30 阶还差 ' + (30 - ctx.biz) + '）'
             : '尚未入门（距 10 阶还差 ' + (10 - ctx.biz) + '）';
           return '当前 ' + ctx.biz + ' / 100 · ' + lv;
@@ -11440,26 +11527,22 @@
     char: {
       '好感': {
         title: '好感度',
-        subtitle: '信任、偏爱与越界时的心理缓冲垫',
-        effect: '好感越高，她越愿为你破例与自我合理化；但若羞耻防线仍完好（≥90 且低堕落），单靠亲情好感不会免除硬闯反感。',
-        gain: '耐心安抚、深度交心、危机关头并肩、贴心赠礼，以及在她疲惫、温养休整或绝顶余温里温柔照料，都能显著拉升好感。',
-        loss: '高防线时强推或冒犯会明显掉分；高魅力、感官铺垫、被动 Lv.2 与商业杠杆均可有效减缓冲击。',
+        subtitle: '信任与相处机会',
+        effect: '好感高时可以请求多留一会儿。有双方实际完成的事，才有继续商量或回访的依据。仍可拒绝重谈尚未解决的事。',
+        gain: '基础安抚、深度交心、危机并肩、实际收礼和接受照料均有机会增进感情。',
+        loss: '高防线时强推或冒犯会明显掉分；感官铺垫与商业杠杆均可有效减缓冲击。',
         live: ctx => {
-          const notes = ['当前 ' + ctx.aff + ' / 100'];
-          if (ctx.name === '苏婉青') {
-            notes.push(ctx.aff >= 85 ? '已触及或突破 85 门槛（需真相揭露 / 温柔侵蚀放宽至 95）' : '默认封顶 85（可通过真相揭露或温柔侵蚀破限至 95）');
-          } else if (ctx.shame >= 90 && ctx.dep < 10 && ctx.passiveLv < 4) {
-            notes.push('当前防线完好：高好感暂不豁免越界掉分，宜先破冰降羞（<90）或升至被动 Lv.4');
-          } else if (ctx.aff > 60) {
-            notes.push('已入高好感缓冲段，配合降羞可大幅压低越界摩擦');
-          }
+          const notes = ['当前 ' + ctx.aff + ' / ' + (ctx.relation.aff_cap ?? 100)];
+          if (ctx.name === '苏婉青') notes.push(ctx.relation.aff_cap === 95 ? '交底或交托私事后上限已开放' : '需本人交底或明确交托私事，才可升至 95');
+          if (ctx.shame >= 90 && ctx.dep < 10) notes.push('长期顾虑仍在，四级被动保留这一限制');
+          if (ctx.relation.hint) notes.push(ctx.relation.hint);
           return notes.join(' · ');
         }
       },
       '羞耻': {
         title: '羞耻防线',
-        subtitle: '矜持底线与道德束缚（越低越松动）',
-        effect: '羞耻走低会逐步卸下她的言辞与距离防线，低于 55 且高好感时身体会不自觉渗出欲意；天花板受堕落永久压制，确诊怀孕后锁顶 ≤ 35。',
+        subtitle: '长期顾虑与表达分寸',
+        effect: '羞耻较低时私下更方便直说需要，公开仍会顾及身份，低于 55 且高好感时身体会不自觉渗出欲意；天花板受堕落永久压制，确诊怀孕后锁顶 ≤ 35。',
         gain: '骤然清醒回神会触发耻感反弹；低堕落阶段安稳跨夜也会微幅回稳。',
         loss: '暧昧试探破冰、亲密推进、偷情潜行压迫、撞破私密自渎与命中招牌敏感带都会瓦解防线；即便后期长期羞耻很低，公开/遮蔽反差仍会激发短效瞬时羞耻灼热。',
         live: ctx => {
@@ -11471,16 +11554,16 @@
         title: '情欲燥热',
         subtitle: '感官沉溺与理智融化的即时火候',
         effect: '直接放大高潮推进并软化羞耻防线；常规刺激在 80 附近进入平台期，高湿润/招牌敏感/强反差可平滑推升，魅力压迫或心理羞辱可直接破百。',
-        gain: '多通道感官撩拨、肢体亲密、偷情潜行紧张感、感官 Buff、命中招牌敏感带，以及高欲克制撤离后重逢的反噬空虚都会推高欲火。',
+        gain: '实际接触或明确的感官刺激可推动变化。官能效果需有本拍依据，短暂打断后可以先问是否继续。',
         loss: '非亲密平缓互动、生理断电与跨小时会自然降温；切换场景、绝顶清算（开启催产素饱足暂缓窗）、暗中自渎与洗漱清洗均会明显回落。',
         live: ctx => {
           const tags = ['当前 ' + ctx.des + ' / 100'];
-          if (ctx.phys?.satiated) tags.push('绝顶饱足余温中（暂缓回潮）');
-          else if (ctx.hasFluidLock) tags.push('体液锁定保底生效中');
+          if (ctx.phys?.satiated) tags.push('余温中，静息可恢复体力');
+          else if (ctx.hasFluidLock) tags.push('重启拍可获临时加成');
           else if (ctx.des >= 80) tags.push('已抵 80 临界，可凭高湿润/反差推进或魅力压迫破百');
           if (ctx.stamina > 15 && ctx.des < 65 && !ctx.phys?.satiated) {
-            if (ctx.shame < 40 && ctx.aff > 75) tags.push('已触发低羞高好感暗流微渗（+3/段，封顶65）');
-            else if (ctx.shame < 55 && ctx.aff > 70) tags.push('已触发暗流微渗（+2/段，封顶65）');
+            if (ctx.shame < 40 && ctx.aff > 75) tags.push('有实际互动时可额外增加 3，至多到 65');
+            else if (ctx.shame < 55 && ctx.aff > 70) tags.push('有实际互动时可额外增加 2，至多到 65');
           }
           return tags.join(' · ');
         }
@@ -11488,104 +11571,101 @@
       '堕落': {
         title: '堕落刻痕',
         subtitle: '越界沉沦的不可逆印记与阶梯破锁',
-        effect: '每 10 点堕落永久压低 6 点羞耻上限（Lv.4 为 6.5 点）并即时夹紧；超过 60 后一切降羞效果额外放大 1.5 倍，并同步加快高潮推进、解锁更私密的称谓与深水区主动迎合。',
+        effect: '每 10 点堕落永久压低 6 点羞耻上限（Lv.4 为 6.5 点）并即时夹紧；超过 60 后一切降羞效果额外放大 1.5 倍，并同步加快高潮推进、逐阶开放重谈、变化和共同安排。满值可拟常用方案，行动前仍可修改。',
         gain: '背德共谋（+2）、防线失守（+3）、绝顶蚀刻（+4）、私密自渎（+3）、深层屈从与首次突破（+5～+15）持续累积。设有 30 / 60 / 90 三道阶梯锁，触顶后须以关键主动破锁事件解开下一阶。',
         loss: '刻入认知与身体的习惯化印记，通常只增不退，不会因日常安抚或睡眠回退。',
         live: ctx => {
-          const coef = ctx.passiveLv >= 4 ? 0.65 : 0.6;
+          const coef = 0.6;
           const stage = ctx.dep >= 90 ? '深渊沉溺（90+）' : ctx.dep >= 60 ? '沉沦加速（降羞 ×1.5）' : ctx.dep >= 30 ? '防线松动（30–59）' : '初生裂隙（0–29）';
-          return '当前 ' + ctx.dep + ' / 100 · ' + stage + ' · 压低羞耻上限 ' + Math.floor(ctx.dep * coef);
+          return '当前 ' + ctx.dep + ' / ' + (ctx.relation.dep_cap ?? 30) + ' · ' + stage + ' · 压低羞耻上限 ' + Math.floor(ctx.dep * coef);
         }
       },
       '体力': {
         title: '对方体力',
-        subtitle: '精力余量、疲惫卸甲与软倒红线',
-        effect: '低于 35 会进入隐性疲惫卸甲，此时防线发软、温柔照料收益更高；跌至 ≤ 15 触发软倒断电，应转入安抚、抱歇或休整。',
-        gain: '白日小憩、虚脱期温柔照料与安稳整夜入睡均可回补（卵泡清醒期回血更充沛，温养休整期与孕期上限略低）。',
+        subtitle: '精力余量与休息时机',
+        effect: '低于 35 时可提议减负、休息或另约。疲惫不会增加好感收益、天平推进或接受意愿。15 及以下不能承担高负荷，0 时只保留无负荷相处与恢复。',
+        gain: '白日小憩、虚脱期温柔照料与安稳整夜入睡均可回补（恢复幅度随人物、疲劳和周期变化）。',
         loss: '劳作紧绷、剧烈抗拒、持续亲密与连潮绝顶会阶梯消耗体能。',
         live: ctx => {
           const tags = ['当前 ' + ctx.stamina + ' / 100'];
           if (ctx.stamina <= 15) tags.push('已触发低体力软倒红线（≤15），温和日常照料可缓气回体');
-          else if (ctx.stamina < 35) tags.push('精力偏倦，此刻温柔照料更易撬开心防');
-          if (ctx.passiveLv >= 3) tags.push('被动 Lv.3 生效：剧烈抗拒耗体 ×1.25');
+          else if (ctx.stamina < 35) tags.push('精力有限，可以先歇一会儿');
           return tags.join(' · ');
         }
       },
       '高潮': {
         title: '高潮累积',
         subtitle: '濒临失控的感官峰谷与连潮余韵',
-        effect: '蓄满 100 触发绝顶清算并开启 2 轮催产素余温窗：此刻温柔拥抚可加深依恋、平复芥蒂，顺势继续挑逗则会从余波基线直滑连潮（体力阶梯消耗，与主角同拍首潮奖 +1 魅力）。',
+        effect: '达到阈值或确认达峰后有两拍余温。同室静息每拍回体 2，明确接受照料可额外回 4 并延一拍，限一次。双方实际同步才有同场奖励。',
         gain: '亲密刺激结合欲望、堕落、部位开发、主角控欲与瞬时羞耻反差共同加速推进。',
-        loss: '非亲密平缓互动与切换场景会自然回落，整夜入睡清零。'
+        loss: '无相关动作时自然回落，整夜入睡清零。',
+        live: ctx => {
+          const it = snapshot?.world?.intimate;
+          return `本场 ${it?.session_orgasms?.[ctx.name] || 0} 次 · 累计 ${it?.total_orgasms?.[ctx.name] || 0} 次 · 余温 ${ctx.phys?.afterglow_turns || 0} 拍`;
+        }
       },
       '内射': {
         title: '深层内释次数',
-        subtitle: '不可逆越界的累计刻印与受孕检定入口',
-        effect: '每次触发都会递增计数、挂上 24 回合「持续_体液锁定」（三阶锁底 78/66/54，绝顶饱足期暂缓回潮，沐浴清洗可大幅削减），并自动触发一次受孕暗骰；累计达 3 次及以上时，末段底线升至 58 且高潮倍率额外 +5%。',
-        gain: '在亲密顶点选择深层内释时自动累加。',
-        loss: '历史累计记录，不会减少。'
-      },
-      '怀孕': {
-        title: '孕育状态',
-        subtitle: '彻底改写关系走向的身份转折',
-        effect: '确诊后立即扣减 30 点羞耻并将羞耻上限永久锁死在 ≤ 35，伴随孕期易倦体态（整夜体力恢复上限 88），深刻影响后续亲密互动、隐瞒博弈与家族暗线。',
-        gain: '仅在未孕状态下发生深层内释时进行隐秘检定（常规 10%，高堕落 >80 或绝顶同拍达 40%；安全期 ×0.25、危险期 ×2）；命中后先经 2 天早孕潜伏期，跨日自动显影确诊。',
-        loss: '一旦显影确诊为持久剧情状态，不会自行消退。'
+        subtitle: '确认发生后按实际次数记录',
+        effect: '体液锁刷新至 24 刻。剩 17–24、9–16、1–8 刻时，有效重启拍的倍率输入下限为 78、66、54。累计三次后末段为 58。余温暂缓，普通日常照常冷却。',
+        gain: '先核对措施，再按游戏规则判定。可在玩家机制页查看。',
+        loss: '清洗减少 8 刻，余量不超过 4 时不再扣。过夜额外减少 6 刻。'
       },
       '生理湿润': {
         title: '生理湿润度',
         subtitle: '身体随情动与刺激自然流露的真实反应',
-        effect: '从微微濡湿演进到明显泛水与泛滥湿透；高湿润会自然浸湿贴身衣物并形成强烈身心反差，同时帮欲望平滑穿透 80 平台期。',
-        gain: '亲密在场、核心/敏感处刺激、排卵高敏期与 Lv.3 心防瓦解均会明显加速泛水。',
-        loss: '脱离亲密、整理更衣或洗漱清洁后自然回落，整夜安睡归零（体液锁定期留有微温底线）。'
+        effect: '个人的身体反应会影响进度。衣物是否沾湿、旁人能否看见都要看现场，不能由数值推断。',
+        gain: '实际发生的相关互动会带来变化。官能等级和周期可能影响幅度。',
+        loss: '无相关动作通常每拍回落 15，同室官能 L2 及以上回落 10。清洗和睡眠另计。'
       },
       '孕育状态': {
-        title: '早孕潜伏期',
-        subtitle: '尚未察觉却已在体内悄然生根的微兆',
-        effect: '处于 2 天着床潜伏期内，表面尚无明显察觉；跨日到期后自动转正为确诊怀孕，并瞬间压低羞耻至 ≤ 35。',
-        gain: '深层内释命中受孕暗骰后自动进入潜伏着床。',
-        loss: '随游戏日历倒计时归零自动显影转正。'
+        title: '孕育状态',
+        subtitle: '徐志北当前知道的情况',
+        effect: '观察只代表发现变化。检测、本人查看报告、告诉具体的人分开记录。',
+        gain: '可以提出陪同、调整会面，或让本人安排。',
+        loss: '经过时间或同场都不会自动知情。'
       },
       '被动': {
         title: '定向支配被动',
         subtitle: '以主角经验值刻下的专属心理支配阶梯',
-        effect: 'Lv.1 洞察之瞳（解锁该女主心声显影并可自由开关、捕捉动态破绽与隐性余韵、高羞耻>70试探破冰额外降羞-1、凝视镜显示战术雷达）；Lv.2 认知欺诈滤镜（越界掉好感减半，与道具/杠杆共享 75% 减免封顶且保底 -1，目标潜意识脑补合理化）；Lv.3 心防瓦解（解锁「嘴硬身软」剧情质变与敏感试探筹码、焦虑/劳作耗体 ×2、剧烈抗拒耗体 ×1.25、湿润 +20%、开发 +15%、正向权力天平推进 ×1.35、欲拒还迎底线 -5）；Lv.4 深渊支配（解锁终盘「支配服从指令权」：仅限锁门私密场且天平占优 ≥+15 或堕落 ≥30 生效、侵蚀系数 ×0.65 升级即时压实、同质化回合2保留 80%、私密礼赠免强拒、同频临界降至 65）。',
+        effect: '一级开关玩家心声、回看反馈。二级澄清具体误会一次。三级微调已确认偏好，有效动作湿润+20%、开发+15%。四级私下约定谁带，短暂来电后可询问接回一次，临界前可提议同步。',
         gain: '消耗主角「经验值」在下方被动卡片零体力逐阶解锁（20 / 50 / 90 / 150），每次升阶同时永久奖主角 +1 魅力。',
         loss: '永久生效，不会降级。'
       },
       '权力天平': {
         title: '双向权力天平',
         subtitle: '关系主导权的实时拉锯（-100 她主导 ↔ +100 你主导）',
-        effect: '分五阶：≤-45 她稳占上位、-44～-16 她略占主导、-15～+15 势均力敌·危险拉锯（有效天平落入 -20～+20 时公开与私密交锋张力额外 +10）、+16～+44 你渐占上风、≥+45 你主导节奏。公开/半公开场合她的体面身份会自动将有效天平拉回 -25（白日她端庄压人、私下天平倒转的反差）；Lv.4 深渊支配在锁门私密场须占优 ≥+15（或堕落 ≥30）才可压服顺从。',
-        gain: '商战交锋胜出（+4/+8/+12）、欲拒还迎失守（+3）、命中招牌敏感部位（+4）、开发升阶（+6）、临界控场/绝顶压制（+5）、撞破私密自渎把柄（+8）、项圈/牵引穿戴配合越界（+2）均会正向推进；Lv.3 心防瓦解将正向推进放大 ×1.35。',
+        effect: '分五阶：≤-45 她稳占上位、-44～-16 她略占主导、-15～+15 势均力敌·危险拉锯（有效天平落入 -20～+20 时公开与私密交锋张力额外 +10）、+16～+44 你渐占上风、≥+45 你主导节奏。公开/半公开场合她的体面身份使有效天平降低 25 点。锁门独处且状态合适，Lv.4 在天平 ≥+16 或堕落 ≥30 时可提议主导，也可交还节奏。',
+        gain: '商战交锋胜出 +4/+8/+12。私下由她实际交出主导权 +3，三级起 +4。仅有提议或生理反应不加分。',
         loss: '强行越界遭拒（-8/-12）、反噬或耻感反弹（-10）、监视撞破/魅力受挫（-8）或体力透支晕厥（-6）会将主导权重新拉回她手里（单轮双向封顶 ±15）。',
         live: ctx => {
           const v = Number(ctx.control) || 0;
           const signed = v > 0 ? '+' + v : String(v);
           const tier = controlTierLabel(v);
-          const extra = (v >= -20 && v <= 20) ? ' · 处于危险拉锯带（张力 +10）' : (v >= 15 ? ' · 已达私密主导门槛' : '');
+          const effective = ctx.relation.effective_control ?? v;
+          const extra = ' · 场合值 ' + effective + (Math.abs(effective) <= 20 ? ' · 张力 +10' : '') + (ctx.relation.ready ? ' · 可提议主导' : '');
           return '当前 ' + signed + ' · ' + tier + extra;
         }
       },
       '生理周期': {
         title: '生理周期',
-        subtitle: '十日四相自然内分泌节律',
-        effect: '温养休整（安全期，宜热饮安抚与非核心轻抚，温柔照料收益更高）→ 卵泡清醒（常规期，精力充沛）→ 排卵高敏（危险期，易泛水动情且受孕率翻倍）→ 黄体细腻（常规期，胸口更敏软渴望贴身温存）。',
+        subtitle: '十日轮转的游戏节律',
+        effect: '温养、清醒、高敏、敏倦四相错开。近期疲劳和个人差异影响恢复，同一阶段也可以没有明显表现。',
         gain: '随游戏日历按每位女主各自固定相位自然轮转（每 10 天一轮）。',
         loss: '自然周期循环，不受单次互动直接改写。'
       },
-      '欲求积压': {
-        title: '欲求积压',
-        subtitle: '在场高欲却停在半途未得纾解的焦灼段数',
-        effect: '在场且高欲（>70）连续停在半途未得释放时积压；满 2 段会触发空耗疲惫扣除体力，并提高整夜独处时对方暗中自渎纾解的倾向。绝顶饱足窗与生理断电期自动豁免。',
-        gain: '女主在场且处于高欲状态（非饱足、非断电），却未迎来绝顶或纾解时每段 +1。',
-        loss: '绝顶清算、事后温存安抚、沐浴清洗、生理断电、离场跨小时或触发一次空耗结算后清零。'
+      '连续投入': {
+        title: '连续投入',
+        subtitle: '最近连续参与的拍数',
+        effect: '可放慢、换个方式或停下。这个计数不会扣体力，也不会替你们决定是否继续。',
+        gain: '欲望超过 70 且体力高于 15，实际连续参与时最多记录两拍。',
+        loss: '暂停、中断、离场、休息或没有继续参与时清零。'
       },
       '警惕': {
         title: '徐承邺监视态势',
         subtitle: '分渠道感知 · 分人物敏感度 · 五阶递进压迫',
         effect: '五阶推进：0–19 无察；20–39 起疑（远程消息/电话试探）；40–64 查岗（妻子苏婉青 40 起就有 15% 概率折返公寓，母亲/二姐 50 起 10% 回主宅）；65–84 紧盯（高频返城 30%–40%）；85+ 摊牌搜证（65% 在场）。母亲沈知韫在警惕 <45 时存在伦理盲区，徐承邺只会疑心争家业而不疑母子私情；发现 ≥3 目击锁定后警戒底线锁死 ≥50。',
-        gain: '遵循「无现实渠道不涨警惕」铁律：徐承邺在外地且密室独处无来电/旁人时绝不凭空涨警惕；仅在当场察觉、来电/消息露馅或第三方外传时触发。按关系加权：妻子苏婉青 ×1.4（极敏，揭穿眼线且高好感低羞耻反水后降为 ×1.0）、母亲沈知韫 ×1.0、二姐徐念薇（承邺养妹）×0.65（易掩护，但目击按满额）；身上留有可见痕迹额外 +3，同场女主涨警惕时徐志北连带分担 30%。',
+        gain: '遵循「无现实渠道不涨警惕」铁律：徐承邺在外地且密室独处无来电/旁人时绝不凭空涨警惕；仅在当场察觉、来电/消息露馅或第三方外传时触发。按关系加权：妻子苏婉青 ×1.4（极敏，揭穿眼线且本人明确选择掩护后降为 ×1.0）、母亲沈知韫 ×1.0、二姐徐念薇（承邺养妹）×0.65（易掩护，但目击按满额）；身上留有可见痕迹额外 +3，同场女主涨警惕时徐志北连带分担 30%。',
         loss: '未目击锁定前每完整游戏小时自然回落：苏婉青 -1.5/h（最慢）、沈知韫/徐志北 -2/h、徐念薇 -3/h（最快；解锁「隐匿掩护」专长额外 -1/h）；合理解释、转移注意、查岗化解（-5～-15）可主动压低，归零后清除疑点记录。一旦目击锁定，一切衰减与解释均失效。'
       }
     }
@@ -11610,6 +11690,7 @@
     head.append(titleWrap, closeBtn);
     panel.append(head);
 
+    if (scope === 'host' && ['体力','亲密耐力'].includes(statKey) && ctx?.fees) panel.append(node('p','stat-guide-text',ctx.fees));
     if (typeof entry.live === 'function') {
       const liveText = entry.live(ctx || {});
       if (liveText) {
@@ -11644,6 +11725,70 @@
       }
     }
     return panel;
+  }
+
+  function costPath(tier, original, step, price, paid, floor, entry = false) {
+    const parts = [`${tier} 档原价 ${original}`];
+    if (step != null && step !== original) parts.push(`续拍减 ${original - step}`);
+    if (step != null && step !== price) parts.push(`续航减 ${step - price}`);
+    if (floor != null) parts.push(`${entry ? '首拍' : ''}护底 ${floor}，减 ${price - paid}`);
+    return parts.join(' · ');
+  }
+
+  function hostLedger(w, panels, exp) {
+    const pg = w.progression, guard = staminaGuard(w), costs = activeCosts(w);
+    const ledger = node('details', 'play-ledger host-ledger');
+    const tiers = ['A','B','C'];
+    const fees = tiers.map(k => `${k} ${optionCost(k,w)}`).join(' / ');
+    const head = node('summary', '', `体力 ${fees} · 自定义预扣 ${customReserveCost(w)}`);
+    ledger.append(head);
+    for (const k of tiers) {
+      const paid = optionCost(k,w);
+      const line = costPath(k, COSTS[k], pg.before_law?.[k], costs[k], paid, guard.active ? guard.floor : null);
+      ledger.append(node('p','',`${line} · 预扣 ${paid}`));
+    }
+    ledger.append(node('p','', '自定义按实际档位退差。首拍若触发护底，差额随结算返还。'));
+    if (isIntimateActive(w) && pg.vigor_costs) ledger.append(node('p','', '下一拍基础耗耐 ' + tiers.map(k => k + ' ' + pg.vigor_costs[k]).join(' / ') + '，临界与释放另计。'));
+    const held = snapshot?.task?.reservation;
+    const last = hasPreview() || snapshot?.task?.refund ? null : snapshot?.settlement;
+    if (held?.status === 'held' && held.quote) ledger.append(node('p','',`本幕已预扣 ${held.quote.total}，等待结算`));
+    else if (snapshot?.task?.refund) ledger.append(node('p','','预扣已退回 ' + snapshot.task.refund.amount + ' 体力'));
+    else if (last?.net_cost != null && !hasPreview()) ledger.append(node('p','',`上次预扣 ${last.reserved} · 返还 ${last.refunded} · 实付 ${last.net_cost}`));
+    const buys = [...(w.host_skills || []).filter(x => !x.unlocked), ...(w.growth?.choices || []).filter(x => !x.owned)];
+    for (const name of PEOPLE) {
+      const raw = panels[name]?.stats?.['被动']?.raw;
+      if (!raw) continue;
+      const next = w.passive_tiers?.[Number(/Lv\.(\d+)/.exec(raw)?.[1] || 0) + 1];
+      if (next) buys.push({name:name+' · '+next.name, cost:next.cost});
+    }
+    const first = buys.sort((a,b) => a.cost - b.cost)[0];
+    const hint = first ? `${first.name} ${first.cost} 经验 · ` + (exp >= first.cost ? '经验足够' : `还差 ${first.cost-exp}`) : '暂无待解锁能力';
+    head.append(node('span','ledger-next',`${exp} 经验 · ${hint}`));
+    ledger.append(node('p','', '人物被动在羁绊页升级。全局专长和横向专精在本页解锁。'));
+    for (const c of last?.changes || []) if (c.target === '系统宿主' && c.attribute === '经验值') ledger.append(node('p','',`上次经验 ${c.before} → ${c.after}，来源见本幕明细`));
+    return ledger;
+  }
+
+  function zoneDistance(score) {
+    const next = [20,50,80,100].find(n => score < n);
+    return next ? `距${next}差${next-score}` : '满级';
+  }
+
+  function relationLedger(ctx, tiers) {
+    const {name, relation:r, stamina, phys, aff, dep, control, passiveLv} = ctx;
+    const card = node('details','play-ledger relation-ledger');
+    const load = stamina <= 0 ? '仅休息或无负荷相处' : stamina <= 15 ? '不能承担高负荷' : stamina < 35 ? '可减负或另约' : '按当下回应商量';
+    const head = node('summary','',`${name} · ${r.available ? '同场' : '不在场'} · 体力 ${stamina} · ${load}`);
+    const memory = r.recalled;
+    if (r.available && memory?.text) head.append(node('span','ledger-next',`她曾说「${memory.text}」 · 第 ${memory.round} 次行动`));
+    else if (r.hint) head.append(node('span','ledger-next',r.hint));
+    card.append(head, node('p','',`好感 ${aff} / ${r.aff_cap ?? '—'} · 堕落 ${dep} / ${r.dep_cap ?? '—'} · 天平 ${control > 0 ? '+' : ''}${control}`));
+    if (r.aff_cap === 85) card.append(node('p','','本人具体交底或交托私事后，后续好感上限可到 95。'));
+    if (r.dep_cap < 100) card.append(node('p','',`到 ${r.dep_cap} 后需本人清醒、主动的对应事件，每次最多解一道锁。`));
+    if (memory && r.hint) card.append(node('p','',r.hint));
+    if (phys?.afterglow_turns) card.append(node('p','',`余温剩 ${phys.afterglow_turns} 拍`));
+    for (const t of tiers || []) if (t.level > 0) card.append(node('p','',`${t.tag} ${t.level <= passiveLv ? '已解锁' : '未解锁'} · ${t.effect}`));
+    return card;
   }
 
   function renderHostTab(w, panels) {
@@ -11696,7 +11841,7 @@
     const refVal = Number.isFinite(Number(hp.refractory)) ? Number(hp.refractory) : 0;
     const edgeVal = Number(hp.edging_streak || 0);
     const desireTag = (desireVal >= 85 && edgeVal > 0) ? (' · 控场连蓄' + edgeVal + '轮') : (desireVal >= 85 ? ' · 欲火高炽' : (desireVal >= 60 ? ' · 欲火灼烫' : ''));
-    const vigorTag = sg.active ? (' · 护航锁底' + sg.floor) : (vigorVal <= 15 ? ' · 耐力见底' : '');
+    const vigorTag = sg.active ? (' · 护航锁底' + sg.floor) : (vigorVal < 15 ? ' · 耐力见底' : '');
     const climaxTag = climaxVal >= 100 ? ' · 满槽待决' : (climaxVal >= 80 ? ' · 临射边缘' : (refVal > 0 ? ' · 不应期' : ''));
     const charmVal = host.stats['魅力']?.num ?? w.host_charm_tier?.charm ?? 70;
     const bizVal = host.stats['商业嗅觉']?.num ?? 0;
@@ -11735,6 +11880,7 @@
       readyPassives,
       hasLevPlus: hasLevPlusHost
     };
+    hostGuideCtx.fees = pg ? energyHint(w) : '';
     const toggleHostInspect = key => {
       haptic(8);
       inspectedHostStat = inspectedHostStat === key ? '' : key;
@@ -11769,18 +11915,19 @@
       + (hostEndureLv > 0 ? (' · 续航L' + hostEndureLv) : '');
     vDetails.append(
       mkVitalRow('体力', '当前体力', staminaLabelText, (staminaVal / staminaMax) * 100, staminaVal < 20 ? 'var(--crimson)' : 'linear-gradient(90deg, var(--jade), var(--gold-bright))'),
-      mkVitalRow('亲密耐力', '亲密耐力（精力）', vigorVal + ' / 100' + vigorTag, vigorVal, vigorVal <= 15 ? 'var(--crimson)' : 'linear-gradient(90deg, #6e59a8, #b694f6)'),
+      mkVitalRow('亲密耐力', '亲密耐力（精力）', vigorVal + ' / 100' + vigorTag, vigorVal, vigorVal < 15 ? 'var(--crimson)' : 'linear-gradient(90deg, #6e59a8, #b694f6)'),
       mkVitalRow('宿主欲望', '宿主欲望', desireVal + ' / 100' + desireTag, desireVal, desireVal >= 85 ? 'linear-gradient(90deg, #b83b5e, #ff7096)' : 'linear-gradient(90deg, #8e4658, #d87a8f)'),
       ...((climaxVal > 0 || refVal > 0 || isIntimateActive()) ? [
         mkVitalRow('射精临界', '射精临界（快感）', climaxVal + ' / 100' + climaxTag, climaxVal, climaxVal >= 80 ? 'linear-gradient(90deg, #b83b5e, #ff7096)' : 'linear-gradient(90deg, #6e59a8, #b694f6)')
       ] : []),
       mkVitalRow('道具恢复额度', '道具恢复额度', budgetVal + ' / 20', (budgetVal / 20) * 100, 'linear-gradient(90deg, var(--gold-deep), var(--gold-bright))')
     );
-    const note = node('p', 'muted', '轻点任一体能条或下方属性卡，查看沉浸作用与增减途径。');
+    const note = node('p', 'muted', pg ? energyHint(w) : '轻点体能条查看说明。');
     note.style.margin = '2px 0 0';
     vDetails.append(note);
     vitals.append(vDetails);
     pane.append(vitals);
+    if (pg) pane.append(hostLedger(w, panels, expVal));
 
     if (HOST_VITAL_GUIDE_KEYS.has(inspectedHostStat)) {
       const gPanel = buildStatGuidePanel('host', inspectedHostStat, hostGuideCtx, () => {
@@ -11872,8 +12019,61 @@
       }
       cBody.append(strip);
       if (cTier.summary) cBody.append(node('p', 'intel-desc', cTier.summary));
+      if (cTier.can_save) {
+        const field = node('input', '');
+        field.placeholder = '常用表达 · 仅本机本档，留空保存可清除';
+        field.maxLength = 160;
+        field.value = cache.expression || '';
+        const keep = node('button', 'btn-outline', '保存表达');
+        const use = node('button', 'btn-jade', '填入草稿');
+        keep.type = use.type = 'button';
+        keep.onclick = () => {
+          cache.expression = field.value.trim();
+          save();
+          toast(storageOK ? '常用表达已更新' : '仅本次可用');
+        };
+        use.onclick = () => {
+          if (!field.value.trim()) return;
+          $('worldDialog').close();
+          insertChipSnippet(field.value.trim(), false);
+        };
+        cBody.append(field, keep, use);
+      }
       cCard.append(cBody);
       pane.append(cCard);
+    }
+
+    if (w.growth) {
+      const g = w.growth;
+      const fold = node('details', 'hub-fold intel-section');
+      fold.append(node('summary','hub-fold-summary',`成就 ${g.records.length} · 横向专精 · ${expVal} 经验`));
+      fold.append(node('p','intel-desc',g.locked ? '本场已准备，转场或过夜可换。' : '每场准备一项，首次可免费试用一次。转场或过夜试用结束。'));
+      for (const sk of g.choices) {
+        const line = node('div','intel-desc');
+        line.append(node('strong','',sk.name + (sk.active ? (sk.snippet ? ' · 待触发' : ' · 本场已用') : '')));
+        const button = (label, mode, disabled) => {
+          const b = node('button','btn',label);
+          b.disabled = disabled || !canTransactDeterministic();
+          b.onclick = async () => {
+            if (!canTransactDeterministic()) return;
+            shopBusy = true;
+            try {
+              await api('skill/specialize',{request_id:makeReqId('spec'),base_revision:snapshot.revision,save_epoch:cache.epoch,spec_id:sk.id,mode});
+              toast(sk.name + (mode==='buy' ? '已掌握' : '已准备'));
+            } catch (e) { toast(e.message); }
+            finally { shopBusy=false; await restore(); renderWorld(true); }
+          };
+          line.append(b);
+        };
+        if (sk.snippet) line.append(node('p','',sk.snippet));
+        if (!sk.owned && expVal < sk.cost) line.append(node('span','muted',' · 还差 '+(sk.cost-expVal)+' 经验'));
+        if (!sk.owned && g.free) button('免费试用','try',g.locked);
+        if (!sk.owned) button('掌握 · '+sk.cost+' 经验','buy',expVal<sk.cost);
+        else button('准备','equip',g.locked || sk.active);
+        fold.append(line);
+      }
+      for (const r of g.records) fold.append(node('p','intel-desc',`${r.name} · ${r.actor} · 第${r.round}次行动`));
+      pane.append(fold);
     }
 
     // 3a-2. Host Global EXP Skills Card (Plan B: Commerce / Stealth / Pacing / Insight)
@@ -11926,7 +12126,7 @@
       const armedId = intel.leverage_armed || '';
       const levCharges = Math.max(0, Number(intel.leverage_charges || 0));
       const suAb = intel.su_ab_contacts ?? 0;
-      const availCount = intel.catalog.filter(it => !heldSet.has(it.id) && !consumedSet.has(it.id) && bizVal >= (it.min_biz || 0) && suAb >= (it.min_su_ab_contacts || 0)).length;
+      const availCount = intel.catalog.filter(it => !heldSet.has(it.id) && !consumedSet.has(it.id) && it.verified && bizVal >= (it.min_biz || 0) && suAb >= (it.min_su_ab_contacts || 0)).length;
 
       const iSec = node('details', 'hub-fold intel-section');
       if (armedId || levCharges > 0 || availCount > 0) iSec.open = true;
@@ -11945,7 +12145,7 @@
       const hasLevPlusBanner = Array.isArray(w.host_skills) && w.host_skills.some(s => (s.id === 'biz_mastery' || s.id === 'biz_leverage_plus') && s.unlocked);
       const levBarTh = hasLevPlusBanner ? 45 : 60;
       const tierStrip = node('div', 'intel-tier-strip is-five');
-      for (const [th, lbl] of [[10, '10 入门'], [30, '30 买手'], [levBarTh, levBarTh + ' 清场/公关'], [80, '80 上位者'], [100, '100 令箭']]) {
+      for (const [th, lbl] of [[10, '10 入门'], [30, '30 买手'], [levBarTh, levBarTh + ' 杠杆/公关'], [80, '80 拆条件'], [100, '100 比方案']]) {
         tierStrip.append(node('span', 'intel-tier-pill' + (bizVal >= th ? ' is-reached' : ''), lbl));
       }
       iBody.append(tierStrip);
@@ -11981,18 +12181,18 @@
       // Daily Zero-Stamina Capital PR Vigilance Suppression (unlocked at >= levMin)
       const vigTargets = Array.isArray(w.vigilance?.targets) ? w.vigilance.targets : [];
       const maxVigNow = Math.max(0, ...vigTargets.map(t => Number(t.vigilance) || 0));
-      const hasWitnessLockNow = vigTargets.some(t => Number(t.discovery) >= 3);
+      const canLowerVigilance = vigTargets.some(t => Number(t.vigilance) > (Number(t.discovery) >= 3 ? 50 : 0));
       const prAmt = Number(intel.pr_suppress_amount || (bizVal >= 100 ? 28 : (bizVal >= 80 ? 18 : 10)));
       const prUsed = Boolean(intel.pr_suppress_used_today);
       if (bizVal >= levMin) {
         const prBanner = node('div', 'leverage-banner');
-        const prDesc = '🛡️ 资本公关 · 压制风声（每日 1 次 · 0 体力）：全员警惕直降 -' + prAmt
-          + (bizVal >= 100 ? '，且可强行封口破除目击锁死' : '')
+        const prDesc = '🛡️ 资本公关 · 压制风声（每日 1 次 · 0 体力）：警惕最多降低 ' + prAmt
+          + '，保留目击与警惕底线'
           + '（当前最高警惕 ' + maxVigNow + (prUsed ? ' · 今日已动用，明日刷新' : '') + '）';
         prBanner.append(node('span', '', prDesc));
         const prBtn = node('button', prUsed ? 'btn-outline' : 'btn-jade', prUsed ? '今日已公关' : ('压制风声 -' + prAmt));
         prBtn.type = 'button';
-        prBtn.disabled = prUsed || shopBusy || !canTransactDeterministic() || (maxVigNow <= 0 && !(bizVal >= 100 && hasWitnessLockNow));
+        prBtn.disabled = prUsed || shopBusy || !canTransactDeterministic() || !canLowerVigilance;
         prBtn.onclick = () => void prSuppressVigilance();
         prBanner.append(prBtn);
         iBody.append(prBanner);
@@ -12017,7 +12217,7 @@
         const isConsumed = consumedSet.has(it.id);
         const bizOk = bizVal >= (it.min_biz || 0);
         const abOk = suAb >= (it.min_su_ab_contacts || 0);
-        const canAcquire = !isHeld && !isConsumed && bizOk && abOk;
+        const canAcquire = !isHeld && !isConsumed && it.verified && bizOk && abOk;
 
         const ic = node('article', 'intel-card' + (isHeld ? ' is-held' : '') + (isConsumed ? ' is-consumed' : ''));
         const cTop = node('div', 'intel-head');
@@ -12028,7 +12228,7 @@
         cTop.append(node('strong', '', it.name), node('span', 'item-tag' + (isHeld ? ' is-effect' : ''), badgeText));
         ic.append(cTop);
 
-        const reqParts = ['嗅觉 ≥ ' + it.min_biz];
+        const reqParts = ['嗅觉 ≥ ' + it.min_biz, it.source_round ? `第${it.source_round}次行动核实` : (it.verified ? '已核实' : '待核实原件')];
         if (it.min_su_ab_contacts > 0) reqParts.push('苏婉青A/B接触 ' + suAb + '/' + it.min_su_ab_contacts);
         ic.append(
           node('p', 'intel-desc', it.effect_summary),
@@ -12089,7 +12289,7 @@
     const summary = node('section', 'host-chronicle-strip');
     summary.append(
       node('strong', '', w.interaction.count + ' 段已存剧情 · ' + w.interaction.actions + ' 次行动'),
-      node('span', 'muted', pg ? '跨零点或体力 < 2 自动收束回合' : '正式演播存档')
+      node('span', 'muted', pg ? '跨零点或不够最低行动费用时收束回合' : '正式演播存档')
     );
     pane.append(summary);
 
@@ -12401,7 +12601,7 @@
     const passiveLvNum = passiveLvM ? Number(passiveLvM[1]) : 0;
     const depNum = charPanel.stats['堕落']?.num ?? 0;
     const isPregBool = charPanel.stats['怀孕']?.bool === true;
-    const depCoef = passiveLvNum >= 4 ? 0.65 : 0.6;
+    const depCoef = 0.6;
     const baseShameCap = Math.max(0, 100 - Math.floor(depNum * depCoef));
     const charControlVal = PEOPLE.includes(name) ? heroineControlValue(w, name) : 0;
     const charGuideCtx = {
@@ -12414,10 +12614,12 @@
       passiveLv: passiveLvNum,
       isPreg: isPregBool,
       shameCap: isPregBool ? Math.min(35, baseShameCap) : baseShameCap,
-      hasFluidLock: charBuffs.some(b => String(b?.name || '').includes('体液锁定')),
+      hasFluidLock: charBuffs.some(b => isFluidLock(b)),
       control: charControlVal,
+      relation: w.relation_options?.[name] || {},
       phys: w.physiology?.[name] || null
     };
+    if (PEOPLE.includes(name)) body.prepend(relationLedger(charGuideCtx, w.passive_tiers));
     const toggleCharInspect = key => {
       haptic(8);
       inspectedCharStat = inspectedCharStat === key ? '' : key;
@@ -12461,7 +12663,7 @@
     }
 
     // Remaining Secondary Status Chips (高潮 / 内射 / 怀孕 / 被动 / etc.)
-    const chipItems = charPanel.ordered.filter(it => !barMeta[it.key]);
+    const chipItems = charPanel.ordered.filter(it => !barMeta[it.key] && it.key !== '怀孕');
     const phys = w.physiology?.[name];
     const renderedChipKeys = new Set();
     const mkStatusChip = (chipKey, label, valueText) => {
@@ -12491,12 +12693,10 @@
             : (phys.cycle_phase + '·' + phys.hormone_short_tag);
           chips.append(mkStatusChip('生理周期', '生理周期', cycVal));
         }
-        if (phys.pregnancy_stage === 'latent') {
-          const daysTxt = Number.isFinite(Number(phys.latent_days_left)) ? ('（剩' + phys.latent_days_left + '天显影）') : '';
-          chips.append(mkStatusChip('孕育状态', '孕育状态', '潜伏着床' + daysTxt));
-        }
+        const known = {none: '无已知迹象', observed: '尚未确认', confirmed: '已确认'};
+        chips.append(mkStatusChip('孕育状态', '孕育状态', known[phys.pregnancy_stage] || known.none));
         if (Number(phys.unrelieved_streak) > 0 && !phys.satiated) {
-          chips.append(mkStatusChip('欲求积压', '欲求积压', phys.unrelieved_streak + ' 段'));
+          chips.append(mkStatusChip('连续投入', '连续投入', phys.unrelieved_streak + ' 拍'));
         } else if (phys.satiated) {
           chips.append(mkStatusChip('高潮', '绝顶饱足', '余温缓流'));
         }
@@ -12507,6 +12707,7 @@
         chips.append(mkStatusChip('生理湿润', '生理湿润', wetLbl + ' (' + wetVal + ')'));
       }
       body.append(chips);
+      if (phys) body.append(physiologyDetails(name));
       if (renderedChipKeys.has(inspectedCharStat) && STAT_GUIDE.char[inspectedCharStat]) {
         const gPanel = buildStatGuidePanel('char', inspectedCharStat, charGuideCtx, () => {
           inspectedCharStat = '';
@@ -12665,6 +12866,14 @@
         sigZone ? node('span', 'sig-zone-pill', '★ 招牌：' + (zLabels[sigZone] || sigZone)) : node('span', 'item-tag', '5 部位'),
         node('span', 'fold-caret', '▾')
       );
+      const overview = node('span','zone-overview');
+      for (const z of zones) {
+        const score = Number(hDev[z]) || 0;
+        const learn = w.relation_options?.[name]?.learning?.[z];
+        const method = score === 100 ? ' · ' + (learn?.label || '暂不可提议') : '';
+        overview.append(node('span','',`${z === sigZone ? '★ ' : ''}${zLabels[z] || z} ${score} · ${zoneDistance(score)}${method}`));
+      }
+      bdTitle.append(overview);
       bdHead.append(bdTitle, bdRight);
       bdCard.append(bdHead);
 
@@ -12688,12 +12897,32 @@
           : 'linear-gradient(90deg, #7d4a69, #d48ba8)';
         track.append(fill);
         item.append(top, track, node('div', 'body-dev-lv', lvLabels[lv] || ''));
+        const learning = w.relation_options?.[name]?.learning?.[z];
+        item.append(node('p','stat-inline-note', `熟练 ${sc} / 100 · ${zoneDistance(sc)}`));
+        const history = learning?.history || [];
+        if (history.length) {
+          const recall = node('details','zone-recall');
+          recall.append(node('summary','',`回看 ${history.length} 条原话 · 不计行动`));
+          for (const row of history) recall.append(node('p','stat-inline-note',`第 ${row.round} 次行动 · ${row.text}`));
+          item.append(recall);
+        } else item.append(node('p','stat-inline-note','暂无可回看的原话'));
+        if (learning?.withdrawn) item.append(node('p','stat-inline-note','本人已撤回，旧提议停用'));
+        else if (learning?.snippet) {
+          const tryBtn = node('button','body-cue-chip',learning.label + ' · 加入草稿');
+          tryBtn.type = 'button';
+          tryBtn.onclick = () => {
+            const live = snapshot?.world?.relation_options?.[name];
+            if (selectedChar !== name || !live?.available || live.learning?.[z]?.snippet !== learning.snippet) return toast('现场已变，请重新查看');
+            insertChipSnippet(learning.snippet, composerSheetOpen, true);
+          };
+          item.append(tryBtn);
+        } else item.append(node('p','stat-inline-note','当前暂无可用提议'));
         bdGrid.append(item);
       }
       bdBody.append(bdGrid);
       if (unlockedCues.length) {
         const cueStrip = node('div', 'body-cue-strip');
-        cueStrip.append(node('span', 'body-cue-label', '✦ 身体记忆锚点（日常提及即可暗中拨动）'));
+        cueStrip.append(node('span', 'body-cue-label', '✦ 身体记忆锚点（实际互动时可触发）'));
         const cueList = node('div', 'body-cue-list');
         const castHere = Array.isArray(w.cast) ? w.cast : [];
         const isHereNow = castHere.includes(name);
@@ -12708,18 +12937,13 @@
               toast(`${cue.name} 刚触发过，隔 1 轮可再拨动`);
               return;
             }
-            if (isHereNow && cue.snippet) {
-              const inp = activeComposerInput();
-              if (inp) {
-                const cur = String(inp.value || '').trim();
-                inp.value = cur ? (cur + ' ' + cue.snippet) : cue.snippet;
-                syncInputHeight(inp);
-                controls();
-                toast(`已填入【${cue.name}】暗拨动作`);
-                return;
-              }
+            const live = snapshot?.world;
+            if (isHereNow && selectedChar === name && live?.relation_options?.[name]?.can_suggest && cue.snippet &&
+                heroineUnlockedBodyCues(live,name).some(c => c.id === cue.id && !c.cooldown && c.snippet === cue.snippet)) {
+              insertChipSnippet(cue.snippet, composerSheetOpen, true);
+              return;
             }
-            toast(`${cue.name}：${cue.cue_hint || '日常对话提及即可触发隐秘生理回响'}`);
+            toast(`${cue.name}：${cue.cue_hint || '实际互动时可触发回响'}`);
           };
           cueList.append(btn);
         }
@@ -12727,7 +12951,8 @@
         bdBody.append(cueStrip);
       }
       bdBody.append(
-        node('p', 'stat-inline-note', '五区开发只增不退（Lv.0–3：0 / 20 / 50 / 80），单回至多聚焦 2 区（轻中 +4 / 深度 +8），随阶梯叠加 +5% / +12% / +22% 高潮推进；开发达 Lv.2（≥50）自动铭刻「身体记忆锚点」，日常谈事拨动即可触发条件反射回响（欲望+5 / 湿润+6 / 天平+3）。')
+        node('p', 'stat-inline-note', '提议可在草稿中修改或删除。只有本人明确回应才会更改或撤回约定，历史原话仅供回看。'),
+        node('p', 'stat-inline-note', '五区开发只增不退（Lv.0–3：0 / 20 / 50 / 80），单回至多聚焦 2 区（轻中 +4 / 深度 +8），随阶梯叠加 +5% / +12% / +22% 高潮推进；20 回看、50 对照、80 微调、100 可商量共同做法。具体记忆须有对应经历和 50 点熟练，改意后停用，实际互动且对象明确时可触发回响（每人每拍最多一次，冷却一拍，实际增量见结算）。')
       );
       bdCard.append(bdBody);
       body.append(bdCard);
@@ -12988,6 +13213,7 @@
 
       const pBody = node('div', 'hub-fold-body');
       pBody.append(node('p', 'passive-effect', curTier.effect));
+      if (curLv >= 2 && w.relation_options?.[name]?.hint) pBody.append(node('p', 'muted', w.relation_options[name].hint));
 
       if (nextTier) {
         const nextBox = node('div', 'passive-next-box');
@@ -13815,9 +14041,9 @@
           const staMaxNow = Math.max(100, Number(pg?.stamina_max || 100));
           const room = pg ? Math.min(pg.item_budget || 0, Math.max(0, staMaxNow - (pg.stamina || 0))) : 0;
           const maxUseRec = Math.min(Number(item.quantity) || 1, 5, Math.max(1, Math.ceil(room / singleRec)));
-          const useBtn = node('button', 'btn-jade', '使用恢复 · 免费');
+          const useBtn = node('button', 'btn-jade', recoveryPreview(singleRec,pg));
           useBtn.type = 'button';
-          useBtn.disabled = ordinaryBlocked() || !pg || pg.item_budget <= 0 || pg.stamina >= staMaxNow;
+          useBtn.disabled = blocked() || !pg || pg.item_budget <= 0 || pg.stamina >= staMaxNow;
           useBtn.onclick = async () => {
             if (useBtn.disabled) return;
             haptic(14);
@@ -13826,7 +14052,7 @@
           };
           acts.append(useBtn);
           if (Number(item.quantity) > 1 && maxUseRec >= 2 && room > singleRec) {
-            const multiBtn = node('button', 'btn-outline', '连用 ×' + maxUseRec + ' · 免费');
+            const multiBtn = node('button', 'btn-outline', '连用 ×' + maxUseRec + ' · ' + recoveryPreview(singleRec,pg,maxUseRec));
             multiBtn.type = 'button';
             multiBtn.disabled = useBtn.disabled;
             multiBtn.onclick = async () => {
@@ -14997,7 +15223,7 @@
           controls();
           toast(v === 'staged' ? '已设为先行揭幕（写就即开演）' : '已设为完整揭幕（全部定格后开演）');
         }),
-        mkSwitchRow('洞察之瞳 · 心声显影', '角色解锁「洞察之瞳」后可随时开关其内心独白；关闭时仅留淡淡微痕（主角心声不受影响）', [['on', '开启显影'], ['off', '暂时隐藏']], prefs.insightThoughts !== false ? 'on' : 'off', v => {
+        mkSwitchRow('洞察之瞳 · 心声显影', '仅玩家可见，志北不能据此提问；关闭时仅留淡淡微痕（主角心声不受影响）', [['on', '开启显影'], ['off', '暂时隐藏']], prefs.insightThoughts !== false ? 'on' : 'off', v => {
           prefs.insightThoughts = v === 'on';
           savePrefs();
           segmentDomCache.clear();
@@ -15984,7 +16210,9 @@
         items: w.items,
         deployed_items: w.deployed_items,
         delivered_items: w.delivered_items,
-        buffs: w.buffs,
+        buffs: w.buffs, growth: w.growth, relation: w.relation_options, skills: w.host_skills,
+        auras: [w.effective_auras, w.suspended_auras, w.host_buffs, w.zone_buffs, w.just_expired_buffs],
+        receipt: snapshot?.settlement?.request_id, refund: snapshot?.task?.refund,
         vigilance: w.vigilance,
         intel: w.intel,
         tasks: w.tasks,
@@ -16556,9 +16784,7 @@
 
     // 1.5 Active Immersive Aura Traces & Scene Status (Unified Theatrical Note Cards)
     const activeBuffs = sortStageBuffs(collectActiveStageBuffs(w, stageCtx, primaryPortraitHero(w)));
-    const expiredBuffs = Array.isArray(w.just_expired_buffs)
-      ? w.just_expired_buffs.filter(eb => eb && eb.name)
-      : [];
+    const expiredBuffs = visibleExpired(w,stageCtx);
     const buffSecTitle = node('div', 'atl-section-title');
     buffSecTitle.append(
       node('strong', '', '此刻态息 · 场间余韵'),
@@ -16767,14 +16993,8 @@
   function render() {
     const w = snapshot?.world, p = snapshot?.playback;
     const c = activeCosts(w);
-    const sg = staminaGuard(w);
-    const custCost = customReserveCost(w);
     const intimateOn = isIntimateActive(w);
-    $('policyNote').textContent = progression()
-      ? (intimateOn
-        ? `亲密护航 · A ${optionCost('A', w)} · B ${optionCost('B', w)} · C ${optionCost('C', w)} 体力${sg.active ? `（锁底${sg.floor} · 耐力${sg.vigor}）` : ''} · 自定义暂扣${custCost}退差`
-        : `A ${c.A} · B ${c.B} · C ${c.C} 体力 · 自定义暂扣${custCost}退差`)
-      : '按设定与存档推进 · 本段读完后抉择';
+    $('policyNote').textContent = w?.progression ? energyHint(w) : '按设定与存档推进 · 本段读完后抉择';
     const stageCtx = getActiveStageContext(w);
     const stageLoc = stageCtx.location;
     const stageCast = stageCtx.cast;
@@ -16941,7 +17161,7 @@
       cueEl.classList.toggle('is-accident', oppCue === 'accident');
       cueEl.textContent = oppCue === 'accident' ? '· 契机' : (oppCue === 'subtle' ? '· 暗涌' : '');
     }
-    const costSig = (intimateOn ? 'I1' : 'I0') + ':' + c.A + ',' + c.B + ',' + c.C;
+    const costSig = JSON.stringify([intimateOn,c,w?.progression?.vigor_costs,w?.progression?.stamina,staminaGuard(w),decision?.options]);
     const decisionKey = p?.completed && turn?.id ? (turn.id + '|' + costSig + '|' + oppCue) : '';
     if ($('choices')) $('choices').classList.toggle('is-intimate-mode', intimateOn);
     if ($('choices').dataset.key !== decisionKey) {
@@ -16983,10 +17203,13 @@
 
           const aside = node('span', 'option-aside');
           if (progression()) {
-            const costVal = optionCost(opt.id, w);
+            const isPause = !opt.operation && PURE_PAUSE_RE.test(opt.text);
+            if (isPause) b.dataset.pause = '1';
+            const costVal = isPause ? 0 : optionCost(opt.id, w);
             const cost = node('span', 'option-cost' + (costVal < (COSTS[opt.id] || 0) ? ' is-discounted' : ''));
-            cost.append(icon('energy', 'chip-svg'), node('span', '', String(costVal)));
+            cost.append(icon('energy', 'chip-svg'), node('span', '', isPause ? '免费暂停' : `预扣 ${costVal}`));
             aside.append(cost);
+            if (intimateOn && !isPause && w.progression?.vigor_costs) aside.append(node('small', '', '基础耗耐 ' + w.progression.vigor_costs[opt.id]));
           }
           const editBtn = node('button', 'option-edit-btn');
           editBtn.type = 'button';
@@ -17036,7 +17259,7 @@
           .filter(i => i.fields['当前状态'] === '仓库中'
             && /^host_stamina:[1-9]\d*$/.test(i.fields['系统效果'] || '')
             && ['', '无', '未使用', '徐志北'].includes(i.fields['使用对象']))
-          .map(i => [i.id, i.name + ' × ' + i.quantity])
+          .map(i => [i.id, i.name + ' × ' + i.quantity + ' · ' + recoveryPreview(Number(i.fields['系统效果'].split(':')[1]),w.progression)])
       ]);
       renderBracketChips(w);
       renderMoveQuickPickers(w);
@@ -17051,7 +17274,7 @@
 
   function deriveOptionResonance(optId, w) {
     if (!w) return null;
-    const present = (w.cast || []).filter(n => PEOPLE.includes(n)).map(n => getLiveCharStats(n)).filter(Boolean);
+    const present = (w.cast || []).filter(n => PEOPLE.includes(n) && w.relation_options?.[n]?.available).map(n => getLiveCharStats(n)).filter(Boolean);
     if (!present.length) return null;
     const primary = present[0];
     const maxVig = Math.max(0, ...(w.vigilance?.targets || []).map(t => Number(t.vigilance) || 0));
@@ -17061,23 +17284,23 @@
     const bizNow = Number(parsePanels(w.panels)['系统宿主']?.stats?.['商业嗅觉']?.num ?? 0);
     if (optId === 'A') {
       if (present.some(s => s.stamina <= 15)) return { text: '断电照护 · 温和收束', tone: 'jade' };
-      if (present.some(s => s.phys?.satiated)) return { text: '绝顶余温 · 温存安抚增依恋并延缓回潮', tone: 'jade' };
+      if (present.some(s => s.phys?.satiated)) return { text: '余温中 · 可安静休息或递毯子', tone: 'jade' };
       if (intimateOn) return { text: '缓拍挑逗 · 喘息过渡', tone: 'gold' };
-      if (present.some(s => s.mindCues.eased)) return { text: '戒备已松 · 乘势定心', tone: 'jade' };
-      if (hasHostSkill(w, 'social_insight') && (w.cast || []).length >= 2) return { text: '局势斡旋 · 借势支开旁人', tone: 'gold' };
-      if (bizNow >= 60 && ['open_public', 'semi_open', 'thin_wall'].includes(privNow)) return { text: '商界清场 · 借密谈转为独处', tone: 'jade' };
+      if (present.some(s => s.mindCues.eased)) return { text: '近期相处缓和', tone: 'jade' };
+      if (hasHostSkill(w, 'social_insight') && (w.cast || []).length >= 2) return { text: '局势斡旋 · 接手招呼或另约', tone: 'gold' };
+      if (bizNow >= 60 && ['open_public', 'semi_open', 'thin_wall'].includes(privNow)) return { text: '商业查证 · 核对单据冲突', tone: 'jade' };
       if (maxVig >= 50) return { text: '稳妥周旋 · 避开耳目', tone: 'gold' };
       return null;
     }
     if (optId === 'B') {
       if (intimateOn) return { text: '亲密加深 · 轻中度放行', tone: 'rose' };
-      if (hasHostSkill(w, 'stealth_cover') && ['thin_wall', 'under_cover', 'semi_open'].includes(privNow)) return { text: '风声掩护 · 借位暗触护航', tone: 'jade' };
+      if (hasHostSkill(w, 'stealth_cover') && ['thin_wall', 'under_cover', 'semi_open'].includes(privNow)) return { text: '风声掩护 · 收好私密批注', tone: 'jade' };
       if (present.some(s => s.phys?.masturbation_trace > 0)) return { text: '自渎心虚 · 羞耻易溃', tone: 'rose' };
-      if (present.some(s => s.phys?.pregnancy_stage === 'latent')) return { text: '早孕慵懒 · 防备松弛', tone: 'rose' };
-      if (present.some(s => s.passiveLv >= 3)) return { text: '心防瓦解 Lv.3 · 嘴硬身软易动摇', tone: 'rose' };
+      if (present.some(s => s.phys?.pregnancy_stage === 'observed')) return { text: '尚未确认 · 可商量是否陪同', tone: 'rose' };
+      if (present.some(s => s.passiveLv >= 3)) return { text: '心防瓦解 Lv.3 · 可商量轻重', tone: 'rose' };
       if (bizNow >= 80) return { text: bizNow >= 100 ? '继承者威压 · 权势压近' : '上位者气场 · 反差松动', tone: 'gold' };
       if (present.some(s => s.shame > 70)) return { text: '暧昧破冰 · 羞耻松动', tone: 'rose' };
-      if (present.some(s => s.mindCues.coyFluster)) return { text: '心绪未平 · 易触动摇', tone: 'rose' };
+      if (present.some(s => s.mindCues.coyFluster)) return { text: '心绪未平 · 可缓一缓', tone: 'rose' };
       if (primary.affection >= 60) return { text: '亲近默契 · 自然贴近', tone: 'gold' };
       return null;
     }
@@ -17085,21 +17308,16 @@
       if (present.some(s => s.stamina <= 15)) return { text: '体力透支 · 断电锁限制', tone: 'alert' };
       if (present.some(s => s.phys?.satiated)) return { text: '极敏连潮窗 · 追击易入二段绝顶', tone: 'climax' };
       if (present.some(s => s.orgasm >= 70 || s.desire >= 80)) return { text: '临近峰值 · 易触发绝顶', tone: 'climax' };
-      if (present.some(s => s.pregnant)) return { text: '孕期锁顶 · 羞耻上限35', tone: 'climax' };
-      if (present.some(s => s.hasFluidLock && !s.phys?.fluid_lock_suspended)) return { text: '体液锁定 · 欲火难抑', tone: 'climax' };
-      if (present.some(s => s.phys?.unrelieved_streak >= 1 && !s.phys?.satiated)) return { text: '欲求积压 · 渴望纾解', tone: 'rose' };
-      if (present.some(s => s.phys?.cycle_phase === '危险期' && s.desire >= 50)) return { text: '危险期躁动 · 受孕高危', tone: 'climax' };
-      if (present.some(s => s.passiveLv >= 4 && (s.control >= 15 || s.depravity >= 30))) return { text: '深渊支配 Lv.4 · 锁门私密可令顺从', tone: 'gold' };
-      if (present.some(s => s.passiveLv >= 4)) return { text: '深渊支配 Lv.4 · 需压过天平(+15)', tone: 'gold' };
-      const bestRat = present.map(rationalizationTier).filter(Boolean).sort((a, b) => {
-        const order = { all: 4, deep: 3, medium: 2, light: 1 };
-        return (order[b.level] || 0) - (order[a.level] || 0);
-      })[0];
-      if (bestRat) return { text: bestRat.text, tone: bestRat.tone };
-      if (present.some(s => s.passiveLv >= 3)) return { text: '心防瓦解 Lv.3 · 身体先于理智投降', tone: 'rose' };
-      if (present.some(s => s.passiveLv >= 2)) return { text: '认知滤镜 · 惩罚减半', tone: 'gold' };
+      if (present.some(s => s.pregnant)) return { text: '已确认 · 可商量后续安排', tone: 'climax' };
+      if (present.some(s => s.hasFluidLock && !s.phys?.fluid_lock_suspended)) return { text: '体液锁定 · 重启窗口', tone: 'climax' };
+      if (present.some(s => s.phys?.unrelieved_streak >= 1 && !s.phys?.satiated)) return { text: '连续投入 · 可缓一缓或换个方式', tone: 'rose' };
+      if (present.some(s => s.phys?.cycle_phase === '危险期' && s.desire >= 50)) return { text: '周期提示 · 以本人感受为准', tone: 'climax' };
+      if (present.some(s => s.mindCues.ready)) return { text: '深渊支配 Lv.4 · 可商量主导', tone: 'gold' };
+      if (present.some(s => s.passiveLv >= 4)) return { text: '深渊支配 Lv.4 · 提案暂缓', tone: 'gold' };
+      if (present.some(s => s.passiveLv >= 3)) return { text: '心防瓦解 Lv.3 · 可商量轻重', tone: 'rose' };
+      if (present.some(s => s.passiveLv >= 2)) return { text: '认知滤镜 · 仅限澄清具体误会', tone: 'gold' };
       if (bizNow >= 80) return { text: bizNow >= 100 ? '继承者威压 · 越界减罚 25%' : '上位者气场 · 越界减罚 15%', tone: 'gold' };
-      if (present.some(s => s.shame >= 90 && s.depravity < 10 && !(s.passiveLv >= 4 && s.control >= 15))) return { text: '防线完好 · 强推易掉好感', tone: 'alert' };
+      if (present.some(s => s.shame >= 90 && s.depravity < 10)) return { text: '防线完好 · 强推易掉好感', tone: 'alert' };
       return null;
     }
     return null;
@@ -17138,7 +17356,7 @@
       const pregDelta = charChanges.find(c => c.attribute === '怀孕');
 
       if (pregDelta && pregDelta.after === true) {
-        triggerStageEffect('climax', `🌺 ${who} · 禁忌骨血着床 · 确诊怀孕`);
+        triggerStageEffect('climax', `🌺 ${who} · 已得知确认结果`);
         return;
       }
       if (creampieDelta && creampieDelta.delta > 0) {
@@ -17570,6 +17788,8 @@
     controls();
     try {
       const fresh = await api('live');
+      if (!$('archiveRecovery').hidden) error = '';
+      $('archiveRecovery').hidden = true;
       online = true;
       if (!preserveError) error = '';
       if (cache.pending) {
@@ -17588,6 +17808,12 @@
     } catch (e) {
       online = false;
       error = e.message;
+      if (e.status === 409) {
+        try {
+          const info = await api('prologues');
+          $('archiveRecovery').hidden = !info.incompatible;
+        } catch (_) { /* Keep the original error visible while disconnected. */ }
+      }
     } finally {
       polling = false;
       controls();
@@ -18042,7 +18268,8 @@
 
   async function enqueue(text, op = null, optionId = 'CUSTOM') {
     if (baseBlocked() || !text.trim() || (optionId !== 'BEGIN' && !canDecide())) return;
-    if (optionId !== 'REST' && optionId !== 'BEGIN') {
+    const local = (!op && PURE_PAUSE_RE.test(text)) || (optionId === 'CUSTOM' && (!op || op.code === 'use_recovery_item') && PURE_RECOVERY_RE.test(text));
+    if (!local && optionId !== 'REST' && optionId !== 'BEGIN') {
       const neededCost = optionId === 'CUSTOM'
         ? (PURE_RECOVERY_RE.test(text) ? 0 : customReserveCost())
         : optionCost(optionId);
@@ -18053,7 +18280,7 @@
           save();
         }
         controls();
-        toast(resting() ? '体力已尽，请先进入休息过渡' : ('当前体力不足以暂扣 ' + neededCost + ' 体力'));
+        toast(resting() ? '当前可免费暂停、休息或使用恢复道具' : ('当前体力不足以暂扣 ' + neededCost + ' 体力'));
         return;
       }
     }
@@ -18068,18 +18295,19 @@
       selection: selected,
       ...(op ? { operation: op } : {})
     };
-    if (optionId === 'CUSTOM' && !op) cache.draft = '';
+    const keepDraft = local && Boolean(cache.draft) && cache.draft.trim() !== text.trim();
+    if (optionId === 'CUSTOM' && !op && !keepDraft) cache.draft = '';
     missing = false;
     mismatch = false;
     if (!save()) {
       cache.pending = null;
-      cache.draft = text;
+      if (!keepDraft) cache.draft = text;
       controls();
       return;
     }
     if (optionId === 'CUSTOM') {
       clearCustomOptionBase();
-      syncDraftInputs('');
+      syncDraftInputs(keepDraft ? cache.draft : '');
       if ($('input')) $('input').style.height = 'auto';
       if ($('sheetInput')) $('sheetInput').style.height = 'auto';
       if (composerSheetOpen) closeComposerSheet();
@@ -18557,8 +18785,8 @@
     const attached = pendingItemAttachment;
     if (baseBlocked() || (!rawDraft.trim() && !attached)) return;
     const meta = resolveComposerSubmissionMeta(rawDraft, attached);
-    if (!meta.isPureRec && !afford(meta.cost)) {
-      toast(resting() ? '体力已尽，请先进入休息过渡' : ('当前体力不足以暂扣 ' + meta.cost + ' 体力'));
+    if (!meta.isPause && !meta.isPureRec && (resting() || !afford(meta.cost))) {
+      toast(resting() ? '当前可免费暂停、休息或使用恢复道具' : ('当前体力不足以暂扣 ' + meta.cost + ' 体力'));
       return;
     }
     haptic(14);
@@ -18580,7 +18808,7 @@
     renderBracketChips(snapshot?.world, true);
     renderOptionEditBars(true);
 
-    if (prefs.confirmMode === 'off') {
+    if (meta.isPause || prefs.confirmMode === 'off') {
       cache.draft = '';
       syncDraftInputs('');
       if ($('input')) $('input').style.height = 'auto';
@@ -18663,10 +18891,10 @@
       const pg = progression();
       const meta = resolveComposerSubmissionMeta($('sheetInput').value, pendingItemAttachment);
       if ($('sheetSendCost')) {
-        $('sheetSendCost').textContent = meta.isPureRec ? '免费恢复' : (pg ? (meta.cost > 0 ? ('-' + meta.cost + ' 体力') : '护航 0') : '提交');
+        $('sheetSendCost').textContent = meta.isPause ? '免费暂停' : meta.isPureRec ? '免费恢复' : (pg ? (meta.cost > 0 ? ('-' + meta.cost + ' 体力') : '护航 0') : '提交');
       }
       if ($('sheetSendBtn')) {
-        $('sheetSendBtn').disabled = !hasContent || ordinaryBlocked() || (!meta.isPureRec && !afford(meta.cost));
+        $('sheetSendBtn').disabled = !hasContent || blocked() || (!meta.isPause && !meta.isPureRec && (resting() || !afford(meta.cost)));
       }
       scheduleDraftControlsSave();
     });
@@ -18875,11 +19103,17 @@
     syncTabRailIndicator($('archiveTabs'));
   }
 
+  // An incompatible live save has no playable snapshot. Only the archive may recover it.
+  function archiveBlocked() {
+    if (!archivePrologues || archivePrologues.save_epoch !== archiveSaves?.save_epoch) return true;
+    if (!archivePrologues.incompatible) return baseBlocked();
+    return posting || polling || progressing || catchingUp || !storageOK || !!inkCommit || !!cache.pending || active();
+  }
+
   function renderArchiveNewGame() {
     const data = archivePrologues;
     const scenarios = Array.isArray(data?.scenarios) ? data.scenarios : [];
-    const actions = Number(data?.actions ?? snapshot?.world?.interaction?.actions ?? 0);
-    const canReroll = Boolean(data?.can_reroll ?? (actions === 0));
+    const canReroll = data?.can_reroll === true;
     const curTitle = data?.current?.title || snapshot?.world?.prologue?.title || '未命名序幕';
     const curSid = data?.current?.scenario_id || '';
 
@@ -18952,15 +19186,16 @@
       const isRand = !picked;
       const armed = archiveArmKey === 'newgame';
       confirmBtn.classList.toggle('is-armed', armed);
+      confirmBtn.disabled = archiveBlocked() || archiveBusy;
       if (canReroll) {
         confirmBtn.textContent = isRand ? '🎲 免费重摇随机序幕' : `免费切换至「${picked.title}」`;
         if (noteEl) noteEl.textContent = '当前尚未产生正式行动，切换或重摇序幕不会生成多余空档备份。';
       } else if (armed) {
         confirmBtn.textContent = isRand ? '再次轻触确认 · 开启随机新档' : `再次轻触确认 · 开启「${picked.title}」`;
-        if (noteEl) noteEl.textContent = '旧档会自动保存至轻量存档槽，确认后立刻切换新局。';
+        if (noteEl) noteEl.textContent = '确认后自动留档并切换新局。版本不匹配的旧档无法在当前版本恢复。';
       } else {
         confirmBtn.textContent = isRand ? '开启随机盲盒新档' : `开启「${picked.title}」新档`;
-        if (noteEl) noteEl.textContent = '开启新档前，当前进度将自动存入精简存档槽，随时可在「存档槽」页签一键回档。';
+        if (noteEl) noteEl.textContent = data?.incompatible ? `当前没有匹配的存档。需要${data.schema_label}。旧档保留，无法直接恢复。` : '重开前自动备份当前进度，只有版本匹配的存档可以回档。';
       }
     }
   }
@@ -19029,7 +19264,7 @@
       );
       const vitalsLine = node('p', 'archive-slot-vitals',
         slot.incompatible
-          ? (slot.incompatible_reason || '该旧测试档低于 Schema v3，已禁止回档，可直接删除清理')
+          ? (slot.incompatible_reason || '存档版本不匹配，已保留原档，无法回档')
           : formatHeroinesCompact(slot.panel_summary)
       );
 
@@ -19039,9 +19274,9 @@
       const restoreBtn = node('button', 'btn-outline archive-slot-btn' + (archiveArmKey === restoreKey ? ' is-armed' : ''),
         slot.incompatible ? '不兼容(需新档)' : (archiveArmKey === restoreKey ? '确认回档（自动留存现档）' : '一键回档'));
       restoreBtn.type = 'button';
-      restoreBtn.disabled = Boolean(slot.incompatible) || archiveBusy || baseBlocked();
+      restoreBtn.disabled = Boolean(slot.incompatible) || archiveBusy || archiveBlocked();
       restoreBtn.onclick = async () => {
-        if (archiveBusy || baseBlocked()) return;
+        if (archiveBusy || archiveBlocked()) return;
         haptic(12);
         if (archiveArmKey !== restoreKey) {
           armArchiveAction(restoreKey);
@@ -19058,7 +19293,7 @@
         try {
           const reqId = 'restore-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36));
           await api('saves/restore', {
-            save_epoch: cache.epoch,
+            save_epoch: archiveSaves.save_epoch,
             slot_id: slot.id,
             confirm: 'restore_save',
             request_id: reqId
@@ -19120,6 +19355,7 @@
   async function refreshArchiveData() {
     try {
       const [pro, sav] = await Promise.all([api('prologues'), api('saves')]);
+      if (pro.save_epoch !== sav.save_epoch) throw new Error('存档已切换，请重新打开档案室。');
       archivePrologues = pro;
       archiveSaves = sav;
       renderArchiveDialog();
@@ -19133,6 +19369,7 @@
     if ($('worldDialog')?.open) $('worldDialog').close();
     $('newGameStatus').textContent = '';
     resetRequest = null;
+    archivePrologues = archiveSaves = null;
     archiveSelectedScenario = 'random';
     archiveFilterHero = 'all';
     clearArchiveArm();
@@ -19144,6 +19381,7 @@
   }
 
   $('newGame').onclick = () => openArchiveDialog('newgame');
+  $('archiveRecovery').onclick = () => openArchiveDialog('newgame');
   if ($('archiveQuickBtn')) $('archiveQuickBtn').onclick = () => openArchiveDialog('newgame');
 
   $('archiveTabs')?.querySelectorAll('[data-archive-tab]').forEach(btn => {
@@ -19226,9 +19464,8 @@
   }
 
   $('confirmNewGame').onclick = async () => {
-    if (baseBlocked() || archiveBusy) return;
-    const actions = Number(archivePrologues?.actions ?? snapshot?.world?.interaction?.actions ?? 0);
-    const canReroll = Boolean(archivePrologues?.can_reroll ?? (actions === 0));
+    if (archiveBlocked() || archiveBusy) return;
+    const canReroll = archivePrologues.can_reroll === true;
     if (!canReroll && archiveArmKey !== 'newgame') {
       haptic(10);
       armArchiveAction('newgame');
@@ -19244,7 +19481,7 @@
     const chosen = archiveSelectedScenario && archiveSelectedScenario !== 'random' ? archiveSelectedScenario : 'random';
     resetRequest = resetRequest || {
       request_id: (canReroll ? 'reroll-' : 'reset-') + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)),
-      save_epoch: cache.epoch,
+      save_epoch: archivePrologues.save_epoch,
       confirm: 'new_game',
       scenario_id: chosen,
       ...(canReroll ? { reroll_only: true } : {})
@@ -19261,6 +19498,7 @@
     } finally {
       archiveBusy = false;
       posting = false;
+      if ($('newGameDialog').open) renderArchiveNewGame();
       await restore({ preserveError: true });
     }
   };

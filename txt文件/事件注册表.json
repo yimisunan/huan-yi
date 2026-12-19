@@ -140,7 +140,7 @@
         "parameter_usage": {
           "base_delta_01": "base_delta 扣减"
         },
-        "description": "内射_常规；触发条件见对应sys条目，数值不由模型计算。",
+        "description": "仅限已发生且能指向本人的事件。措施和后续由引擎分开记录。",
         "pattern": null,
         "shared_parameters": []
       },
@@ -153,7 +153,7 @@
         "parameter_usage": {
           "base_delta_01": "base_delta 扣减"
         },
-        "description": "内射_首次核爆；触发条件见对应sys条目，数值不由模型计算。",
+        "description": "首次由引擎派生，与常规标签指向同一事实时只记一次。",
         "pattern": null,
         "shared_parameters": []
       },
@@ -193,14 +193,14 @@
         "id": "SHAME_10",
         "tag": "确诊怀孕",
         "parameters": {
-          "base_delta_01": 30,
+          "base_delta_01": 0,
           "shame_cap_02": 35
         },
         "parameter_usage": {
           "base_delta_01": "base_delta 扣减",
           "shame_cap_02": "computed_shame_changes[char_name] 上限夹紧值"
         },
-        "description": "确诊怀孕；羞耻大幅扣减并永久压制上限至35，保留背德隐瞒张力，数值不由模型计算。",
+        "description": "保留标识，不接受模型自行确诊。检测、本人查看、告知按实际发生顺序处理。",
         "pattern": null,
         "shared_parameters": []
       },
@@ -287,12 +287,12 @@
         "id": "SHAME_18",
         "tag": "生理_危险期",
         "parameters": {
-          "prob_01": 2
+          "prob_01": 1
         },
         "parameter_usage": {
           "prob_01": "prob 赋值/条件值"
         },
-        "description": "生理_危险期；触发条件见对应sys条目，数值不由模型计算。",
+        "description": "仅作周期标识。模型标签不能改变游戏机会。",
         "pattern": null,
         "shared_parameters": []
       },
@@ -361,7 +361,7 @@
         "parameter_usage": {
           "base_delta_01": "base_delta 增加"
         },
-        "description": "内射_首次核爆；触发条件见对应sys条目，数值不由模型计算。",
+        "description": "首次由引擎派生，与常规标签指向同一事实时只记一次。",
         "pattern": null,
         "shared_parameters": []
       },
@@ -458,7 +458,7 @@
         "parameter_usage": {
           "base_delta_01": "base_delta 增加"
         },
-        "description": "堕落_私密自渎；因高欲望、体液锁定或撤离压力在独处时暗中自慰纾解，数值不由模型计算。",
+        "description": "堕落_私密自渎；仅在正文明确发生私下纾解时记录，数值不由模型计算。",
         "pattern": null,
         "shared_parameters": []
       }
@@ -603,7 +603,7 @@
         "parameter_usage": {
           "new_sta_01": "new_sta 扣减"
         },
-        "description": "状态_空耗惩罚；触发条件见对应sys条目，数值不由模型计算。",
+        "description": "已停用，仅保留旧编号。禁止提交，不再自动扣体力。",
         "pattern": null,
         "shared_parameters": []
       },

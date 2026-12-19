@@ -196,11 +196,21 @@ flowchart LR
 }
 ```
 
-### 3.2 Schema v3 纯 JSON 自包含存档真相层（`存档/*.json`）、轻量化档槽与单向只读视图（`save_store.py`）
+### 3.2 新档结构、档槽和单向视图
 
-`存档/` 为完全自包含的 **Schema v3** 累积事实层（`SAVE_SCHEMA_VERSION = 3`、`MEMORY_SCHEMA_VERSION = 3`），单目录迁移即可在无 `.round-runtime/` 与 `data.json` 时零 500 恢复运行态；遇到旧版 `version < 3` 存档时抛出 `IncompatibleSaveVersionError`（HTTP 层由 `story_service.py` 统一映射为 `409` + `{code:'incompatible_save', action:'new_game'}` 友好引导 JSON）：
+`save_store.py` 对 `save_state.json` 使用整数版本 **4**，对 `memory_store.json` 使用整数版本 **3**。任务的 `schema_version` 独立于这两个版本。存档文件版本不匹配时，`require_schema()` 抛出 `IncompatibleSaveVersionError` 并保留原始文件。禁止通过修改版本号绕过校验。
 
-- **`存档/save_state.json`（唯一机器状态真相）**：包含 `version: 3`、`panels`（开局默认：沈知韫 `好感 82 / 羞耻 100`、徐念薇 `好感 30 / 羞耻 96`、苏婉青 `好感 40 / 羞耻 92`，无徐承邺面板）、`presence`、**三分域 `buffs: {host: [], actors: {沈知韫, 苏婉青, 徐念薇}, zones: []}`**（单条结构化含 `name`/`domain`∈`{sensual,physiology,medical,stealth,proxy,mental}`/`tier`∈`{L1,L2,L3}`/`turns`/`decay_mode`∈`{global_turn,presence_or_clock,overnight_decay}`/`carry_minutes`/`washable`/`effect`，`zones` 另绑 `location`+`sub_location`）、**一次性消退播报队列 `just_expired_buffs[]`**（Buff 归零瞬间写入，下一轮主模型与前端态息单消费后清空）、`counters`、**`mechanics`**（含 `host_skills` 4 项全局专长与 `shame19_last_action` 单角色心理破冰冷却记录）、**`intimate`**（`sub_location`、`privacy`、`attire` 与 **8 槽私人衣橱 `wardrobe[女主]{owned[](含 pinned), equipped{8槽}, slot_state{8槽}}`** 双向同步、`just_equipped_wardrobe[]`、**`daily_outfit[女主]`**（后端确定性每日外出/居家常服轮换 `{day, outer_id, home_id, recent_outer, recent_home, announced_key, auto_gifted_id, auto_gifted_name, auto_gifted_announced}`，配合 `txt文件/女主常服衣橱池.json` 做槽位级覆盖合并与初见后静默防打卡）、`intimate_beat`、`present_actors`、`active_scene_location`、`inter_heroine`，及 v4/v5 持久化子结构 `host_phys`（已移除空转 `fetishes`，严格分离 `desire` 与 `climax`）、`body_dev`、`just_leveled_body_dev[]`、**`body_cues` / `body_cue_cooldown`**（每女主至多 2 枚身体记忆锚点与 1 轮冷却）、**`adrenaline_window`**（2 轮激发转移余波）、**`public_mask`**（3 轮事后体面面具）、**`acute_shame`**（`0..100` 瞬时羞耻潮）、**`afterglow_window`**（基础 2 轮、温柔安抚可续 1 轮至多 3 轮的催产素饱足/连潮窗 `{turns, orgasm_count, fluid_relief_grace, aftercare_extended}`）、**`tipsy_turns`**（`0..3` 微醺松防）、**`withdrawal_tracker`**（撤离空虚回涌 `{armed, turns}`）、**`control`**（双向权力天平 `-100..+100`，初始 `-60/-35/-15`）、`wetness`、`keepsakes`（含 `sealed` 密盒封存标记）、`session_charm_gained`）、`vigilance`、`tasks`（含 `pending_items` 队列与防连刷/重锚字段）、`items`（`next_seq` + `active` / `deployed` / `delivered`（封顶 40）/ `history`（封顶 50）四分仓）、`shop`（`redeemed` / `recent` / `echoes` / `dynamic_catalog` / `next_dyn_seq`）、`intel`（含 `held` / `consumed` / `su_ab_contacts` / `leverage_armed` / `leverage_charges` `0..4` / `pr_suppress_day` / `leverage_refill_day`）、`director`（含 `sensual_drought` / `heroine_cd` / `recent_channels` / `recent_motifs`）、**`arrivals`**（场外人物自行入场的通道 `{pending: [{who, dest, eta, reason, source, set_at}], landed: [{who, from, dest, reason, source, action_index}]}`；`pending` 按 who 去重截末 3、`dest` 限登记地点、`eta`/`set_at` 须合法 `{day, time}`，`landed` 截 6，由 `default_arrivals()` / `normalize_arrivals_state()` 白名单归一化）、**`npc_mind`**（4 人持久化心智，经 `ir.view()` 对外严格仅暴露 `{'resentment'}` 并将前端脱敏显示标志归入 `mind_cues`，同时在 `view().physiology[hname]` 透出只读语义字段 `hormone_phase`/`hormone_short_tag`/`hormone_hint`/`afterglow_turns`/`satiated`/`fluid_lock_suspended`/`acute_shame_active`）、`lifecycle`（`version: 2`）、`runtime` 及 `rendered_sha256`。
+**`存档/save_state.json`** 保存 `panels`、`presence`、`runtime`、`npc_mind`、交易状态和正式机制记录。维护时按下表检查字段的来源。
+
+| 字段 | 记录与读取约束 |
+|---|---|
+| `intimate.body_dev`、`body_feedback`、`cue_sources` | 按人物和部位区分熟练度、反馈原话与记忆来源。撤回状态优先于历史推荐。`body_cues` 只保留有来源的项。 |
+| `buffs.host`、`actors`、`zones` | 分别保存宿主、人物和区域效果。按 `effect_id` 归类，同类效果仍保留各自的来源、覆盖条件和剩余时长。 |
+| `mechanics.passive_events`、`host_opportunities`、`visits` | 分别登记被动使用依据、材料核验和人物回访。只按白名单保留有效记录，界面从中推导可用提议。 |
+| `mechanics.achievements`、`specializations` | 成就以编号、人物和目标去重。专精区分已拥有、当前装备、试用和场内锁定。 |
+| `mechanics.physiology_seed`、`physiology_history`、`pregnancy_latent_until` | 保存重放所需的种子、事件顺序和潜伏日期。事件发生、检测与谁已知情各自记录，禁止将整张时间轴交给角色。 |
+
+
 - **`存档/memory_store.json`（v3 三轨结构化记忆真相）**：
   - `version: 3`、`prologue_active`、`next_anchor_seq` / `next_episode_seq` / `next_chronicle_seq`；
   - `anchors`（上限 60）与 `resolved_anchors`（上限 40）：单条含 `id`/`kind`/`importance`/`day`/`topic_key`/`keywords`（零依赖自动提取 2～6 核心检索词元）/`entities`/`known_by`/`status`（`active` / `resolved` / `superseded`）/`superseded_by`/`text`；支持 `anchor_ops` 的 `add`/`supersede`（带 `replaces` 或同 `topic_key` 自动归档旧锚点）/`update`/`share`（揭秘批量同步 `known_by`）/`resolve`；非 `secret` 在场锚点自动补齐未受遮目（`blinded_actors`）的同室女主 `known_by`（仍受 K01 遗嘱锁守卫），并内置单日同人 `milestone <= 3` 自动归并防刷屏安全阀；
@@ -209,8 +219,8 @@ flowchart LR
   - 例子中，玩家答应取稿时保留未履行的 `promise`。交还画稿后用 `resolve` 关闭。提前改到明天则用 `supersede` 替换。次日改口后的偏好以新锚点为准，旧经历仍可保留在历史中。
   - `chronicle`（上限 16 章）：达到 24 幕时由 Stage 2 搭车将最旧 8 幕折算为 `{id, day_range, episode_range, entities, public, views}` 分视角编年史。
 - **`存档/近期演播.json`**：滚动保存最新 **16 幕**（`MAX_RECENT_SEGMENTS`）已接受演播原文与 `playback` 播放游标；刻意置于 `round_runtime.FILES` 之外，避免单纯推进播放进度改变世界版本指纹。
-- **轻量化可回档存档槽（`.round-runtime/save-slots/<slot_id>/`）**：由 `存档清理器.py` 管理，单槽仅打包必要核心文件；`list_save_slots()` 自动核验 `schema_version < 3`（含缺失 `save_state.json` 的极旧备份 `schema_version=0`）并标注 `incompatible: true`，`restore_save_slot()` 与 `restore_latest_undo()` 硬拦截不兼容旧档还原。
-- **纯单向 TXT 导出（零逆向解析）**：Schema v3 已彻底移除历史 `migrate_from_legacy_texts()`、`_parse_legacy_items()` 与 `harvest_engine_txt_mutations()`，`load_bundle()` 与 `round_runtime._memory_state()` 100% 直读 JSON 真相，外部修改 `.txt` 绝不反向污染 JSON 状态。
+- **档槽**　`存档清理器.py` 的 `list_save_slots()` 检查状态和记忆两个文件。缺失或版本不匹配的槽标为 `incompatible`，恢复前还要复核来源。重开前自动备份失败即中止。保留旧槽不表示当前引擎能读取其中的进度。
+- **派生视图**　`全局记忆库.txt` 和 `徐志北道具图鉴.txt` 由 JSON 单向渲染。不要通过编辑文本、`data.json` 或运行缓存修复版本冲突。
 
 ### 3.3 `存档/全局记忆库.txt`（单向自动渲染的人类/手动只读视图）
 由 `save_store.render_memory_txt()` 从 `save_state.json + memory_store.json` 单向渲染供人工与手动入口查阅（已移除冗余的 `▶ 上回合历史快照` 与序幕隐藏标记行），**区块锚点顺序严格固定**：

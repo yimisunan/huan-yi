@@ -6430,3 +6430,43 @@
     }
   }
 }
+
+@layer themes {
+  /* Mobile account and character disclosures */
+  .play-ledger, .zone-recall { min-width: 0; overflow-wrap: anywhere; font: 400 .875rem/1.6 var(--font-sans); font-variant-numeric: tabular-nums; }
+  .play-ledger { padding: 6px 12px; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; }
+  .play-ledger summary, .zone-recall summary, .settlement-details summary, .stat-guide-panel summary { cursor: pointer; min-height: 44px; padding-block: 10px; white-space: normal; }
+  .play-ledger p { margin: 0; padding-block: 7px; color: var(--ink-soft); border-top: 1px solid var(--line); }
+  .ledger-next { display: block; color: var(--gold-bright); font-size: .825rem; margin-top: 3px; }
+  .body-dev-card .hub-fold-title, .body-dev-card .hub-fold-title > span, .zone-overview > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .body-dev-card .zone-overview { display: grid; width: 100%; gap: 5px; grid-template-columns: repeat(auto-fit,minmax(min(100%,10rem),1fr)); margin-top: 6px; font-size: .8125rem; color: var(--ink-soft); line-height: 1.5; }
+  .zone-recall summary { color: var(--jade); }
+  .bracket-chip[data-skill] { display: inline-flex; flex-direction: column; justify-content: center; gap: 3px; height: auto; }
+  .chip-fee { font-size: .72rem; color: var(--ink-soft); line-height: 1.25; }
+  .body-dev-item, .gal-sheet-row-desc, .settlement-details p, .host-ledger, .stat-guide-text { overflow-wrap: anywhere; min-width: 0; }
+  .settlement-ribbon-left { flex-wrap: wrap; }
+  .settlement-summary-title { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+  .game-settlement .settlement-inline-pills { overflow-x: auto; }
+  .game-settlement .reward-pill.is-mini { flex: none; }
+  @media (max-width: 720px), (pointer: coarse) {
+    .story-option .option-edit-btn, .game-settlement .settlement-fold-btn, .game-settlement .settlement-dismiss-btn,
+    .body-dev-card .body-cue-chip, .bracket-chip, .hub-pane .stat-guide-close, .hub-pane .is-inspectable,
+    .hub-pane .btn, .hub-pane .btn-jade, .hub-pane .hub-fold-summary, .roster-rail button, .galgame-buff-bar button, #energyChoices button { min-height: 44px; min-width: 44px; touch-action: manipulation; }
+    .story-option .option-aside, .vital-row-top, .body-dev-top, .gal-sheet-row-top, .passive-next-meta, .power-balance-head, .hub-pane .intel-top { flex-wrap: wrap; min-width: 0; }
+    .game-settlement .reward-list .reward-pill, .hub-pane .body-cue-chip, .vital-row-top b, .hub-pane .btn-jade, .gal-sheet-row-name, .hub-pane .buff-badge { white-space: normal; overflow-wrap: anywhere; max-width: 100%; height: auto; }
+    .story-option .option-cost, .story-option .option-edit-btn, .game-settlement .settlement-badge, .game-settlement .settlement-summary-title, .body-dev-card .stat-inline-note { font-size: .8125rem; }
+    .story-option { grid-template-columns: 24px minmax(0,1fr); grid-template-rows: auto auto auto; }
+    .story-option .option-aside { grid-column: 1 / -1; grid-row: 3; flex-direction: row; }
+    .story-option .option-edit-btn { margin-inline-start: auto; }
+    .game-settlement .settlement-ribbon { align-items: flex-start; }
+    .game-settlement .settlement-inline-pills { flex-basis: 100%; }
+    .body-dev-card .hub-fold-summary { align-items: flex-start; flex-wrap: wrap; }
+    .body-dev-card .hub-fold-title { flex: 1 1 100%; }
+    .body-dev-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); }
+  }
+  @media (max-width: 30rem) {
+    .hub-pane .vitals-card { grid-template-columns: minmax(0,1fr); gap: 8px; }
+    .vitals-card .gauge-ring-wrap { justify-self: center; }
+    .hub-pane .stat-guide-row { flex-wrap: wrap; }
+  }
+}

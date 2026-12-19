@@ -101,7 +101,7 @@
 | `GET`/`POST` | `/api/tts` | `tts_api` | `text`(1–12000), `voice_script?`, `voice`, `speaker?`, `emotion?`, `tts_model?`, `context_hint?`, `speed_scale?`, `expressive_boost?`, `retake?`, `raw_params?`, `stream?` | 剥离 `【】*`；`drama-3` 物理丢弃 `subtext_hint` 与 `hiding:` 拼接，仅对无标/单薄单标启用 `context_hint` 安全英文声学白名单转译（多标/饱满标直通、纯物理动作不注入）及精简高动态参数载荷（省略无用 S2 参数、默认关 `quality-guard`），非 `drama-3` 执行 `[pause]→[break]`、XML 与反义词安全中文降级；`retake: true` 绕过并原子覆写内存/磁盘 LRU（返 `X-TTS-Retake: 1`）；Singleflight + 4 并发槽 |
 | `POST` | `/api/tts/prefetch` | `tts_prefetch_api` | `{items: [{text, voice_script?, voice, speaker?, emotion?, context_hint?, speed_scale?, expressive_boost?, intimate_level?}]}`（须 `X-Voice-Client: 1`） | 批量向后预热接下来 3 句台词（与 `/api/tts` 共享同一 `_prepare_tts_job` 缓存键及付费/免费分区磁盘缓存），闲置槽位并发 2，先抢槽再入在途表（100ms 满槽静默放弃，不毒化实时播放） |
 
-### 3.2 正式互动、档案室、确定性交易、任务、流式推送与 Worker 路由（`story_service.py`，42 个路由）
+### 3.2 正式互动、档案室、确定性交易、任务、流式推送与 Worker 路由（`story_service.py`）
 
 > **统一行动、零体力交易与无感旁路 AI 融合分界**：地图移动、道具部分/整组赠予（`transfer_item`，含融合暗料 Buff 继承）、主动道具单/多份使用（`use_item`）、单轮多物批量组合（`batch_item_actions`）、隐蔽装置部署/回收/远程查看（`deploy_item` / `retrieve_item` / `inspect_deployed`）、私密珍藏互动（`keepsake_action`）、剧情内 `【商城定制】` 进货、免费恢复道具（含 `×N` 多份封顶连用）与强制休息统一经 `POST /api/story/tasks` 进入 `story_progression.create()`；**档案室存档槽快照/回档/删除、系统商城兑换、动态进货下架、委托奖励实体化领取、行囊道具轻量改名（`POST /api/story/item/rename`）、经验被动升级、宿主全局专长解锁（`POST /api/story/skill/unlock`）、商业情报获取与商业杠杆切换**为 0 体力、0 模型调用的纯确定性事务；**行囊道具 AI 无感融合（`POST /api/story/item/combine`）**为 0 体力三阶段无锁事务（先预检、释放锁调用副/主模型推演新道具与合规 Buff、再 2PC WAL 落盘，失败零扣料）；以上全部经独立路由共用 `RoundStore` WAL 原子落盘并广播 SSE `committed` / `save_reset` / `shop_updated`。
 
@@ -110,8 +110,8 @@
 | 1 | `GET` | `/api/story/live` | 同源 | `?before=<seq>&limit=<1..60>` | 正式剧场快照（`DEFAULT_LIVE_LIMIT = 10` 倒序懒加载）：`world`（含 `weekday`、`buffs`、`vigilance`、`passive_tiers`、`host_skills`、`social_insight_hints`、`secrets_unlocked`、`intel`、`shop_state`、`micro_states`、`physiology`、`intimate`、`active_costs`、`stamina_guard`、`host_charm_tier`、`body_zone_meta`、`keepsake_meta`、`items`（含 `fused_from`）、独立 `deployed_items`、`delivered_items`、`visual_assets`）、`settlement`、`playback`、`history`、`has_older`、`stream_preview`、`undo`（5 步滚动撤回摘要）、`revision`、`bridge`（含 `auto_delete_old_chats`/`last_cleanup`）、`save_epoch`、`interaction_protocol` |
 | 2 | `GET` | `/api/story/stream` | 同源 | `?since=<seq>` | SSE 实时推送流（`ready` / `story_stream` / `committed` / `task_state` / `bridge_state` / `save_reset` / `shop_updated`） |
 | 3 | `POST` | `/api/story/live/progress` | Client | `{save_epoch, segment_id, revealed, completed, catchup?}` | 单调步进演播进度并仅写入 `playback.json` 与 `存档/近期演播.json`，默认返回 `compact: true` 单幕轻量增量降低长局刷新开销；演播未完成时 `_public_segment()` 仅在 `in_progress` 分支附带只读 `trailing_npc_thought_count`（紧随 `messages[:revealed]` 后连续非主角 `thought` 条数，不泄露未揭露文本），供移动端单句焦点舞台与 `catchup: true` 同拍打包女主心声 |
-| 4 | `POST` | `/api/story/new-game` | Client | `{request_id, save_epoch, confirm:"new_game", scenario_id?, reroll_only?}` | 统一按 `experimental.lock → store._locked()` 锁序防 AB-BA 死锁；支持指定 10 序幕之一或随机抽取、`reroll_only` 仅在 `actions==0` 时零备份原地重抽序幕，否则自动保存轻量化 `auto` 存档槽后重建新档，清理一次性 `persona-correction.json` 与撤回栈并发 `save_reset` 事件 |
-| 5 | `GET` | `/api/story/prologues` | 同源 | — | 返回全部 10 组开局剧本元数据（`id/title/heroine/summary/sub_location/privacy/present_actors`）、当前开局 `current`、`actions`、`can_reroll` 与 `save_epoch` |
+| 4 | `POST` | `/api/story/new-game` | Client | `request_id, save_epoch, confirm, scenario_id?, reroll_only?` | 确认值 `new_game`。仅兼容且尚无正式行动的档案可免费重摇。完整重开前自动备份，备份失败即中止。 |
+| 5 | `GET` | `/api/story/prologues` | 同源 | — | 返回 12 个序幕的元数据及 `current`、`actions`、`can_reroll`、`incompatible` 和 `save_epoch`。 |
 | 6 | `GET` | `/api/story/saves` | 同源 | — | 返回当前存档摘要 `current`（天数/时刻/地点/行动数/魅力/珍藏/剧本标题）、全部轻量化档槽 `slots[]` 与 `save_epoch` |
 | 7 | `POST` | `/api/story/saves/snapshot` | Client | `{save_epoch, label?}`（备注 ≤60 字） | 零体力原子创建手工存档槽（`.round-runtime/save-slots/<slot_id>/`）并返回新档槽元数据 |
 | 8 | `POST` | `/api/story/saves/restore` | Client | `{save_epoch, slot_id, confirm:"restore_save", request_id?}` | 按 `experimental.lock → store._locked()` 锁序先自动留存当前档 `pre_restore` 快照，再通过 2PC 回档至指定档槽、清理一次性 `persona-correction.json` 与撤回栈、刷新 `save_epoch` 并广播 SSE `save_reset` |
@@ -139,10 +139,11 @@
 | 21g | `POST` | `/api/story/wardrobe/to-keepsake` | Client | `{request_id, base_revision, save_epoch, heroine, item_id}` | 确定性 0 体力 2PC WAL 将已穿戴过或刚褪下的贴身衣饰一键转存至 `intimate.keepsakes` 私密珍藏盒（`taken_intimate`，按湿润度标 `fresh_warm`/`stained_damp`） |
 | 21h | `POST` | `/api/story/wardrobe/cycle-daily` | Client | `{request_id, base_revision, save_epoch, heroine}` | 确定性 0 体力 2PC WAL 在 `txt文件/女主常服衣橱池.json` 中为指定女主切换下一套今日外出/居家常服（重置 `announced_key`） |
 | 21i | `POST` | `/api/story/wardrobe/pin` | Client | `{request_id, base_revision, save_epoch, heroine, item_id}` | 确定性 0 体力 2PC WAL 切换指定已拥有定制衣饰的 `pinned` 固定标记（跨日轮换与主动挑穿不自动卸下） |
-| 22 | `POST` | `/api/story/passive/upgrade` | Client | `{request_id, base_revision, save_epoch, target}` | 确定性 0 体力将目标女主被动升阶 `Lv.N→Lv.(N+1)`（`20/50/90/150 EXP`，升 Lv.4 即刻按 `0.7` 夹紧羞耻上限并奖 `+1` 魅力） |
-| 23 | `POST` | `/api/story/skill/unlock` | Client | `{request_id, base_revision, save_epoch, skill_id}` | 确定性 0 体力解锁 4 项宿主全局专长（`biz_mastery`/`social_insight`/`stealth_cover`/`vitality_pacing`，兼容旧别名 `biz_radar`/`biz_leverage_plus` 自动归一至 `biz_mastery`，解锁同步奖 `+1` 魅力） |
-| 24 | `POST` | `/api/story/intel/acquire` | Client | `{request_id, base_revision, save_epoch, intel_id}` | 确定性 0 体力获取一次性商业情报 |
-| 25 | `POST` | `/api/story/intel/leverage` | Client | `{request_id, base_revision, save_epoch, armed, intel_id?}` | 确定性 0 体力武装/解除商业杠杆（3 次护盾，解锁 `biz_mastery` 增至 4 次） |
+| 22 | `POST` | `/api/story/passive/upgrade` | Client | `request_id, base_revision, save_epoch, target` | 对指定人物逐级扣经验，升级本身不奖励魅力。 |
+| 23 | `POST` | `/api/story/skill/unlock` | Client | `request_id, base_revision, save_epoch, skill_id` | 解锁宿主全局专长。 |
+| 23a | `POST` | `/api/story/skill/specialize` | Client | `request_id, base_revision, save_epoch, mode, spec_id` | `try` 试用、`buy` 购买、`equip` 装备。按原请求号重试时复用收据。 |
+| 24 | `POST` | `/api/story/intel/acquire` | Client | `request_id, base_revision, save_epoch, intel_id` | 核验当面确认的材料、目录条件及持有和消耗状态。 |
+| 25 | `POST` | `/api/story/intel/leverage` | Client | `request_id, base_revision, save_epoch, action, intel_id` | `arm` 绑定可用情报，`disarm` 解除绑定。 |
 | 25a | `POST` | `/api/story/intel/pr-suppress` | Client | `{request_id, base_revision, save_epoch}` | 确定性 0 体力「资本公关 · 压制风声」（`商业嗅觉 >= 60`，`biz_mastery` 降为 `45`，每日 1 次）：压降全员警惕 `-10 / -18 / -28`，满 `100` 阶可破除一次目击锁死（`发现 3→2`），广播 SSE `committed` |
 | 25b | `POST` | `/api/story/intel/leverage-refill` | Client | `{request_id, base_revision, save_epoch}` | 确定性 0 体力「再生商战暗牌」（一次性情报耗尽且无持有/无护盾，`商业嗅觉 >= 60`/`45`，每日 1 次）：直接重开 `3` 次（`biz_mastery` `4` 次）商业杠杆护盾，广播 SSE `committed` |
 | 26 | `GET` | `/api/story/bridge-info` | 同源 | — | 读取或懒生成 `.round-runtime/story/bridge-key.json` 返回 `{token}`（Worker 侧缓存复用） |
@@ -164,6 +165,13 @@
 | 36 | `POST` | `/api/story/worker/<key>/preflight` | Bridge | `{lease, text, conversation_audit}` | v1 / 旧回合提交前读审计预检 |
 | 37 | `POST` | `/api/story/worker/<key>/result` | Bridge | `{lease, text?, error?, conversation_audit?, timing?, allow_settlement_retry?}` | 提交最终结果或报错；经机械预清洗、审计、硬校验与两级偏离检测后按 `drift_review_mode` 分流（正常落盘 / `awaiting_review` / `auto_regen` / `soft_only`），失败与重试均自动写入异常诊断日志 |
 | 38 | `POST` | `/api/story/preferences` | Client | `{protagonist_style?, director_pacing?, anchor_history_mode?, drift_review_mode?, voice_playback_enabled?, custom_rules_enabled?, custom_rules_position?, custom_rules_text?, settlement_custom_rules_enabled?, settlement_custom_rules_position?, settlement_custom_rules_text?}` | 保存并广播玩家演播偏好至 `.round-runtime/story/prefs.json`（含三档 `protagonist_style`: `natural`/`faithful`/`silent`；重置存档与同步 GitHub 均自动保留） |
+
+#### 行动收据和读取视图
+版本校验失败时，服务返回 HTTP 409，正文包含 `code=incompatible_save` 和 `action=new_game`。客户端显示档案室入口，等待玩家选择。自动重试同一请求无法消除版本冲突。
+
+固定选项按选中档报价，自定义输入预扣当时的最高档并按最终档退差。结算中用 `reserved`、`refunded`、`net_cost` 核对预扣、返还和实付。`cost_detail` 仅在有完整报价的行动中提供，记录档位、日常基价、续拍适用价、续航后报价和保护抵扣。缺少明细时保留原回执金额，不按当前装备倒算。
+
+`growth` 提供成就与专精选项。人物 `relation_options` 按本幕现场生成，`recalled` 仅在有来源、未撤回且仍有适用提议时提供。换场后需重新读取视图。客户端选择提议只修改草稿，提交时服务端再次检查条件。
 
 ### 3.3 隔离实验场景与只读旧档导入路由（`scene_chat.py`，15 个路由）
 
