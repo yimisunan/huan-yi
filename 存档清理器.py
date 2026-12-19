@@ -274,33 +274,19 @@ def _read_json_schema_version(path):
     try:
         obj = json.loads(Path(path).read_text(encoding='utf-8'))
         if isinstance(obj, dict):
-            return int(obj.get('version') or 0)
+            return obj['version'] if type(obj.get('version')) is int else 0
     except Exception:
         return 0
     return 0
 
 
-def _assert_v3_restore_compatible(restore_sources, label='存档槽'):
-    ss_src = restore_sources.get(save_store.SAVE_STATE_PATH)
-    ms_src = restore_sources.get(save_store.MEMORY_STORE_PATH)
-    if ss_src is None or not Path(ss_src).is_file():
-        raise save_store.IncompatibleSaveVersionError(
-            f'{label}缺少核心状态文件 {save_store.SAVE_STATE_PATH}，与 Schema v3 不兼容，无法还原'
-        )
-    ss_ver = _read_json_schema_version(ss_src)
-    if ss_ver < save_store.SAVE_SCHEMA_VERSION:
-        raise save_store.IncompatibleSaveVersionError(
-            f'{label}为旧版测试存档（save_state version={ss_ver} < {save_store.SAVE_SCHEMA_VERSION}），与 Schema v3 不兼容，无法还原'
-        )
-    if ms_src is None or not Path(ms_src).is_file():
-        raise save_store.IncompatibleSaveVersionError(
-            f'{label}缺少核心记忆文件 {save_store.MEMORY_STORE_PATH}，与 Schema v3 不兼容，无法还原'
-        )
-    ms_ver = _read_json_schema_version(ms_src)
-    if ms_ver < save_store.MEMORY_SCHEMA_VERSION:
-        raise save_store.IncompatibleSaveVersionError(
-            f'{label}为旧版测试记忆存档（memory_store version={ms_ver} < {save_store.MEMORY_SCHEMA_VERSION}），与 Schema v3 不兼容，无法还原'
-        )
+def _assert_restore_compatible(restore_sources, label='存档槽'):
+    for key, version in ((save_store.SAVE_STATE_PATH, save_store.SAVE_SCHEMA_VERSION),
+                         (save_store.MEMORY_STORE_PATH, save_store.MEMORY_SCHEMA_VERSION)):
+        src = restore_sources.get(key)
+        if src is None or _read_json_schema_version(src) != version:
+            raise save_store.IncompatibleSaveVersionError(
+                f'{label} 的 {key} 缺失或版本不符，需要{save_store.schema_label()}，无法还原')
 
 
 def _summarize_save_state(st_obj, data_obj):
@@ -320,7 +306,7 @@ def _summarize_save_state(st_obj, data_obj):
     vig_targets = vig_obj.get('目标') if isinstance(vig_obj.get('目标'), dict) else {}
     max_vig = max((int((t or {}).get('警惕', 0) or 0) for t in vig_targets.values() if isinstance(t, dict)), default=0)
     schema_ver = int(st_obj.get('version') or 0) if isinstance(st_obj, dict) else 0
-    incompat = (schema_ver < save_store.SAVE_SCHEMA_VERSION)
+    incompat = (schema_ver != save_store.SAVE_SCHEMA_VERSION)
     panel_summary = {
         'host': {
             '体力': int(host_p.get('体力', 100) or 0),
@@ -380,10 +366,14 @@ def current_save_summary(root):
             data_obj = json.loads(data_path.read_text(encoding='utf-8'))
         except Exception:
             data_obj = {}
-    return _summarize_save_state(st_obj, data_obj)
+    summary = _summarize_save_state(st_obj, data_obj)
+    versions = (_read_json_schema_version(safe(root, save_store.SAVE_STATE_PATH)),
+                _read_json_schema_version(safe(root, save_store.MEMORY_STORE_PATH)))
+    summary['incompatible'] = versions != (save_store.SAVE_SCHEMA_VERSION, save_store.MEMORY_SCHEMA_VERSION)
+    return summary
 
 
-def _prune_auto_slots(root, keep=MAX_RESET_BACKUPS):
+def _prune_auto_slots(root, keep=MAX_RESET_BACKUPS, *, protected=None):
     slots_dir = safe(root, SAVE_SLOTS)
     if not slots_dir.is_dir():
         return
@@ -398,11 +388,13 @@ def _prune_auto_slots(root, keep=MAX_RESET_BACKUPS):
             meta = json.loads(meta_path.read_text(encoding='utf-8'))
         except Exception:
             continue
-        if meta.get('kind') != 'manual':
+        if (p.name != protected and meta.get('kind') != 'manual' and not meta.get('incompatible')
+                and meta.get('schema_version') == save_store.SAVE_SCHEMA_VERSION):
             auto_dirs.append(p)
-    if len(auto_dirs) <= keep:
+    limit = max(0, keep - int(protected is not None))
+    if len(auto_dirs) <= limit:
         return
-    for old in auto_dirs[:-keep]:
+    for old in auto_dirs[:len(auto_dirs) - limit]:
         try:
             shutil.rmtree(old)
         except OSError:
@@ -435,6 +427,8 @@ def create_save_slot(root, label='', kind='manual'):
             inv = inventory(root, rel)
             dst = files_root / rel
             copy_saved(src, dst)
+            if inventory(root, str(dst.relative_to(root))) != inv:
+                raise RuntimeError('存档槽备份校验失败：' + rel)
             manifest[rel] = inv
         summary = current_save_summary(root)
         meta = {
@@ -451,8 +445,8 @@ def create_save_slot(root, label='', kind='manual'):
     except BaseException:
         shutil.rmtree(slot_dir, ignore_errors=True)
         raise
-    if kind != 'manual':
-        _prune_auto_slots(root)
+    if kind != 'manual' and not summary['incompatible']:
+        _prune_auto_slots(root, protected=slot_id)
     return {k: v for k, v in meta.items() if k != 'files_manifest'}
 
 
@@ -500,7 +494,7 @@ def _inspect_legacy_backup(root, backup_dir):
         'size_bytes': _dir_size_bytes(backup_dir),
         'legacy': True,
         'incompatible': True,
-        'incompatible_reason': '旧版备份格式，与 Schema v3 不兼容',
+        'incompatible_reason': f'旧版备份格式，当前需要{save_store.schema_label()}',
     }
 
 
@@ -528,10 +522,10 @@ def list_save_slots(root):
             ss_ver = _read_json_schema_version(ss_file) if ss_file.is_file() else 0
             ms_ver = _read_json_schema_version(ms_file) if ms_file.is_file() else 0
             item['schema_version'] = ss_ver
-            incompat = (ss_ver < save_store.SAVE_SCHEMA_VERSION) or (ms_ver < save_store.MEMORY_SCHEMA_VERSION)
+            incompat = (ss_ver != save_store.SAVE_SCHEMA_VERSION) or (ms_ver != save_store.MEMORY_SCHEMA_VERSION)
             item['incompatible'] = bool(incompat)
             if incompat:
-                item['incompatible_reason'] = f'旧版测试存档（save v{ss_ver}/mem v{ms_ver}），与 Schema v3 不兼容'
+                item['incompatible_reason'] = f'档案为状态 v{ss_ver}、记忆 v{ms_ver}，需要{save_store.schema_label()}'
             results.append(item)
             seen.add(child.name)
     legacy_dir = safe(root, BACKUPS)
@@ -591,7 +585,7 @@ def restore_save_slot(root, slot_id, *, auto_backup_current=True, request_id=Non
             restore_sources[rel] = src
         if save_store.SAVE_STATE_PATH not in restore_sources and save_store.RENDERED_MEMORY_PATH not in restore_sources:
             raise RuntimeError('存档槽缺少核心存档文件')
-        _assert_v3_restore_compatible(restore_sources, label=f'存档槽({slot_id})')
+        _assert_restore_compatible(restore_sources, label=f'存档槽({slot_id})')
     else:
         rec = json.loads((slot_dir / 'manifest.json').read_text(encoding='utf-8'))
         for idx, item in enumerate(rec.get('entries') or []):
@@ -606,7 +600,7 @@ def restore_save_slot(root, slot_id, *, auto_backup_current=True, request_id=Non
             restore_sources[rel] = saved
         if save_store.SAVE_STATE_PATH not in restore_sources and save_store.RENDERED_MEMORY_PATH not in restore_sources:
             raise RuntimeError('旧版备份缺少核心存档文件')
-        _assert_v3_restore_compatible(restore_sources, label=f'旧版备份({slot_id})')
+        _assert_restore_compatible(restore_sources, label=f'旧版备份({slot_id})')
 
     auto_backup = None
     if auto_backup_current:
@@ -861,7 +855,7 @@ def restore_latest_undo(root, *, request_id=None):
         restore_sources[rel] = src
     if save_store.SAVE_STATE_PATH not in restore_sources and save_store.RENDERED_MEMORY_PATH not in restore_sources:
         raise RuntimeError('撤回快照缺少核心存档文件')
-    _assert_v3_restore_compatible(restore_sources, label=f'撤回快照({snap_dir.name})')
+    _assert_restore_compatible(restore_sources, label=f'撤回快照({snap_dir.name})')
     last_seg_seq = int(meta.get('last_segment_seq') or 0)
 
     # 2PC WAL safeguard (identical durability guarantee to restore_save_slot)
@@ -1055,12 +1049,17 @@ def _reset_files(root, keep_backup=True, request_id=None, scenario_id=None, no_p
     """Caller must hold the same RoundStore lock; CLI additionally requires stopped service."""
     if safe(root, TX).exists():
         raise RuntimeError('存在未完成清理，请先运行 --recover，再决定是否重置')
+    if not keep_backup and any(safe(root, key).exists() for key in
+                               (save_store.SAVE_STATE_PATH, save_store.MEMORY_STORE_PATH)):
+        summary = current_save_summary(root)
+        if summary['incompatible'] or summary['actions']:
+            raise RuntimeError('当前档案需要先留档，禁止直接重摇')
     slim_slot = None
-    if keep_backup:
+    if keep_backup and any(safe(root, key).exists() for key in SLIM_SLOT_FILES):
         try:
             slim_slot = create_save_slot(root, label='重开新档前自动备份', kind='auto_before_reset')
-        except Exception:
-            slim_slot = None
+        except Exception as exc:
+            raise RuntimeError('重开前自动备份失败，已中止重开以保护当前存档：' + str(exc)) from exc
     entries = plan_reset(root)
     ident = datetime.now().strftime('%Y%m%d_%H%M%S_') + uuid.uuid4().hex
     backup = safe(root, BACKUPS + '/' + ident)

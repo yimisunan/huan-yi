@@ -1,7 +1,7 @@
-"""Unified Schema v3 save storage: pure JSON single-source-of-truth + one-way .txt export.
+"""Versioned save storage: pure JSON single-source-of-truth + one-way .txt export.
 
 Authoritative files inside 存档/:
-  - 存档/save_state.json   : Schema v3 structured machine state (panels, presence, micro,
+  - 存档/save_state.json   : Schema v4 structured machine state (panels, presence, micro,
                              scoped/domain-tagged buffs [host/actors/zones], just_expired_buffs,
                              counters, mechanics, intimate, vigilance, tasks, items, shop,
                              intel, director, npc_mind, lifecycle, runtime).
@@ -22,12 +22,12 @@ from pathlib import Path
 import re
 import uuid
 
-SAVE_SCHEMA_VERSION = 3
+SAVE_SCHEMA_VERSION = 4
 MEMORY_SCHEMA_VERSION = 3
 
 
 class IncompatibleSaveVersionError(ValueError):
-    """Raised when loading a legacy save_state.json or memory_store.json with version < 3."""
+    """Raised when a stored state or memory schema cannot be read safely."""
 
 
 SAVE_STATE_PATH = '存档/save_state.json'
@@ -192,6 +192,33 @@ def default_director():
 NPC_MIND_TARGETS = ('沈知韫', '苏婉青', '徐念薇', '徐承邺')
 
 
+# Only locally verified subjects and their source rounds survive normalization.
+RELATION_TOPICS = ('约定', '传话', '画稿', '报价', '午餐', '私事', '空间', '接触', '玩家暂停')
+
+
+def normalize_relations(raw):
+    if not isinstance(raw, dict):
+        return {}
+    result = {}
+    for key in ('pending', 'shared'):
+        group = raw.get(key)
+        if isinstance(group, dict):
+            valid = {topic: n for topic, n in group.items()
+                     if topic in RELATION_TOPICS and type(n) is int and n > 0}
+            if valid:
+                result[key] = valid
+    return result
+
+
+def su_cover_confirmed(intel):
+    return (intel or {}).get('su_defection_confirmed') is True
+
+
+def room_actors(intimate, cast):
+    known = intimate.get('present_actors') or intimate.get('room_confirmed')
+    return [h for h in (intimate.get('present_actors', []) if known else cast) if h in cast]
+
+
 def default_npc_mind():
     return {
         '沈知韫': {
@@ -202,6 +229,7 @@ def default_npc_mind():
             'aff_delta_last': 0,
             'resentment': 0,
             'last_shift_kind': '',
+            'relations': {},
         },
         '苏婉青': {
             'mood': '',
@@ -211,6 +239,7 @@ def default_npc_mind():
             'aff_delta_last': 0,
             'resentment': 0,
             'last_shift_kind': '',
+            'relations': {},
         },
         '徐念薇': {
             'mood': '',
@@ -220,6 +249,7 @@ def default_npc_mind():
             'aff_delta_last': 0,
             'resentment': 0,
             'last_shift_kind': '',
+            'relations': {},
         },
         '徐承邺': {
             'mood': '',
@@ -229,6 +259,7 @@ def default_npc_mind():
             'aff_delta_last': 0,
             'resentment': 0,
             'last_shift_kind': '',
+            'relations': {},
         },
     }
 
@@ -498,6 +529,8 @@ def infer_wardrobe_meta(item_or_name, desc=''):
         explicit = normalize_wardrobe_meta(item_or_name.get('wardrobe'))
         if explicit:
             return explicit
+        if item_or_name.get('catalog_id'):
+            return None
         name = str(item_or_name.get('name') or '').strip()
         desc_text = str(item_or_name.get('desc') or desc or '').strip()
     else:
@@ -1092,7 +1125,7 @@ HEROINE_BODY_CUES = {
             'min_dev': 50,
             'keywords': ('高跟', '鞋尖', '脚踝', '足弓', '黑丝', '丝袜脚', '足尖'),
             'snippet': '（桌下鞋尖似无意地轻蹭过沈知韫的黑丝脚踝，视线却仍停留在手头文件上）',
-            'cue_hint': '日常提及高跟/鞋尖/脚踝/足弓/黑丝轻触即可触发隐秘回响',
+            'cue_hint': '轻触她的脚踝或足弓，实际发生才可触发',
         },
         {
             'id': 'shen_ear_whisper',
@@ -1101,7 +1134,7 @@ HEROINE_BODY_CUES = {
             'min_dev': 50,
             'keywords': ('耳后', '后颈', '轻咬耳垂', '耳垂', '低唤知韫', '贴耳低语'),
             'snippet': '（借递茶之机俯身掠过沈知韫耳后，压低嗓音极轻地唤了声她的名字）',
-            'cue_hint': '日常提及耳后/后颈/耳垂/低唤知韫即可触发隐秘回响',
+            'cue_hint': '贴近她的耳后低语或轻触耳垂，实际发生才可触发',
         },
     ),
     '苏婉青': (
@@ -1111,8 +1144,8 @@ HEROINE_BODY_CUES = {
             'zones': ('chest',),
             'min_dev': 50,
             'keywords': ('锁骨', '肩带', '胸口', '领口', '滑落肩带'),
-            'snippet': '（目光自然掠过苏婉青微露的锁骨与肩带边缘，抬手替她慢条斯理理了理领口）',
-            'cue_hint': '日常提及锁骨/肩带/胸口/领口即可触发隐秘回响',
+            'snippet': '（我轻触苏婉青的锁骨）',
+            'cue_hint': '轻触她的锁骨，实际发生才可触发',
         },
         {
             'id': 'su_lip_finger',
@@ -1121,7 +1154,7 @@ HEROINE_BODY_CUES = {
             'min_dev': 50,
             'keywords': ('唇瓣', '嘴角', '下巴', '摩挲嘴唇', '擦拭嘴角'),
             'snippet': '（指腹不轻不重地擦过苏婉青微润的嘴角与下巴，语调如常却不撤手）',
-            'cue_hint': '日常提及唇瓣/嘴角/下巴轻抚即可触发隐秘回响',
+            'cue_hint': '用指腹轻抚她的唇角，实际发生才可触发',
         },
     ),
     '徐念薇': (
@@ -1132,7 +1165,7 @@ HEROINE_BODY_CUES = {
             'min_dev': 50,
             'keywords': ('手腕', '腕骨', '指缝', '十指相扣', '扣住手腕', '捏住手腕'),
             'snippet': '（顺势扣住徐念薇冷白的腕骨，指腹缓慢摩挲她敏感的指缝却神色自若）',
-            'cue_hint': '日常提及手腕/腕骨/指缝/十指相扣即可触发隐秘回响',
+            'cue_hint': '扣住她的手腕或与她十指相扣，实际发生才可触发',
         },
         {
             'id': 'xu_nape_press',
@@ -1140,8 +1173,8 @@ HEROINE_BODY_CUES = {
             'zones': ('chest', 'core'),
             'min_dev': 50,
             'keywords': ('后颈', '耳垂', '画架', '围裙系带', '脖颈'),
-            'snippet': '（从身后贴近徐念薇的后颈与耳垂，指尖顺势勾了勾她腰后的围裙系带）',
-            'cue_hint': '日常提及后颈/耳垂/画架/围裙系带即可触发隐秘回响',
+            'snippet': '（我轻按徐念薇的后颈）',
+            'cue_hint': '轻按她的后颈或轻触耳垂，实际发生才可触发',
         },
     ),
 }
@@ -1157,11 +1190,14 @@ def default_intimate():
         'scene_active': False,
         'session_beats': 0,
         'session_orgasms': {name: 0 for name in HEROINES},
+        'total_orgasms': {name: 0 for name in HEROINES},
+        'session_participants': [],
         'session_charm_gained': False,
         'session_econ_climax_paid': False,
         'privacy': 'open_public',
         'sub_location': '',
         'present_actors': [],
+        'room_confirmed': False,
         'noise_risk': 0,
         'attire': {
             name: {'outfit': 'default', 'state': 'neat', 'gifted_items': []}
@@ -1173,6 +1209,8 @@ def default_intimate():
         'wetness': {name: 0 for name in HEROINES},
         'body_dev': default_body_dev(),
         'just_leveled_body_dev': [],
+        'body_feedback': {name: {} for name in HEROINES},
+        'cue_sources': {name: {} for name in HEROINES},
         'body_cues': {name: [] for name in HEROINES},
         'body_cue_cooldown': {name: 0 for name in HEROINES},
         'wardrobe': default_wardrobe(),
@@ -1186,6 +1224,7 @@ def default_intimate():
             for name in HEROINES
         },
         'tipsy_turns': {name: 0 for name in HEROINES},
+        'retention_used': [],
         'withdrawal_tracker': {name: {'armed': False, 'turns': 0} for name in HEROINES},
         'control': dict(DEFAULT_HEROINE_CONTROL),
         'keepsakes': [],
@@ -1193,16 +1232,227 @@ def default_intimate():
     }
 
 
+def _progress_key(value):
+    return value if isinstance(value, str) and re.fullmatch(r'[\w.:-]{1,128}', value) else ''
+
+
+# Only the latest accepted source for each route milestone, never prose or model patches.
+VISIT_KEYS = {
+    '徐念薇': ('hung','view','verified','gesture','public','led','corrected','bag','collected'),
+    '沈知韫': ('included','excluded','adopted','aware','consult','tired','closer','lead','delegate'),
+    '苏婉青': ('declined','invite','attended','missed','written','seen','care','own','next'),
+}
+
+
+def _visit_sources(raw):
+    result = {h: {} for h in HEROINES}
+    for h, keys in VISIT_KEYS.items():
+        rows = raw.get(h) if isinstance(raw, dict) else None
+        if not isinstance(rows, dict):
+            continue
+        for key in keys:
+            row = rows.get(key)
+            if not isinstance(row, dict):
+                continue
+            if all(type(row.get(k)) is int and row[k] >= low for k,low in
+                   (('day',1),('round',1),('message_index',0))):
+                detail = row.get('detail')
+                choices = {'gesture': ('换支点','换个地方握','松手'), 'invite': ('中午','晚上','不限')}
+                if key in choices and detail not in choices[key]:
+                    continue
+                result[h][key] = {k: row[k] for k in ('day','round','message_index')}
+                if key in choices:
+                    result[h][key]['detail'] = detail
+    return result
+
+
+def _normalize_progress(mech, raw):
+    # A claim belongs to the saved timeline. Transport epochs rotate on restore.
+    seen = set()
+    records = raw.get('achievements')
+    for row in records if isinstance(records, list) else ():
+        if not isinstance(row, dict):
+            continue
+        actor, turn = row.get('actor'), row.get('round')
+        if actor not in (*HEROINES, '系统宿主') or type(turn) is not int or turn < 1:
+            continue
+        code, goal = _progress_key(row.get('id')), _progress_key(row.get('goal'))
+        key = (code, actor, goal)
+        if code and goal and key not in seen:
+            seen.add(key)
+            mech['achievements'].append({'id': code, 'actor': actor, 'goal': goal, 'round': turn})
+    spec = raw.get('specializations')
+    if isinstance(spec, dict) and isinstance(spec.get('owned'), list):
+        owned = list(dict.fromkeys(k for k in spec['owned'] if _progress_key(k)))
+        active = spec.get('equipped')
+        mech['specializations'] = {'owned': owned, 'equipped': active if active in owned else ''}
+        progress = mech['specializations']
+        trial = _progress_key(spec.get('trial'))
+        if spec.get('tried') is True:
+            progress['tried'] = True
+            if trial and not progress['equipped'] and trial not in owned:
+                progress['trial'] = trial
+        if spec.get('locked') is True:
+            progress['locked'] = True
+        if spec.get('used') is True and progress.get('trial'):
+            progress['used'] = True
+
+
+
+def sync_body_preferences(intl, memory):
+    active = {a['id']:a for a in memory['anchors']}
+    for h, zones in intl['body_feedback'].items():
+        for z, slot in zones.items():
+            if not slot.get('anchor_id'):
+                continue
+            a = active.get(slot['anchor_id'])
+            if not (a and a['topic_key']==f'body.{h}.{z}' and a['text']==f"{h}曾说「{slot['preference']}」" and {h,'徐志北'} <= set(a['known_by'])):
+                slot.pop('anchor_id',None)
+                slot.pop('preference',None)
+                slot['withdrawn'] = True
+
+
+def _normalize_body_feedback(raw):
+    out = {h:{} for h in HEROINES}
+    for h in HEROINES:
+        zones = raw.get(h) if isinstance(raw,dict) else None
+        if not isinstance(zones,dict):
+            continue
+        for z,slot in zones.items():
+            if z not in BODY_ZONES or not isinstance(slot,dict) or not isinstance(slot.get('history'),list):
+                continue
+            history = []
+            for row in slot['history'][-2:]:
+                if not isinstance(row,dict) or type(row.get('round')) is not int or row['round']<1 or type(row.get('message_index')) is not int or row['message_index']<0:
+                    continue
+                if isinstance(row.get('text'),str) and 0<len(row['text'])<=64:
+                    history.append(dict(round=row['round'], message_index=row['message_index'], text=row['text']))
+            if not history:
+                continue
+            dest = out[h][z] = dict(history=history)
+            if slot.get('withdrawn') is True:
+                dest['withdrawn'] = True
+            elif re.fullmatch(r'A-\d+',str(slot.get('anchor_id'))) and isinstance(slot.get('preference'),str) and 0<len(slot['preference'])<=64:
+                dest.update(anchor_id=slot['anchor_id'],preference=slot['preference'])
+    return out
+
+
+def _normalize_cue_sources(raw):
+    out = {name: {} for name in HEROINES}
+    for name in HEROINES:
+        records = raw.get(name) if isinstance(raw, dict) else None
+        if not isinstance(records, dict):
+            continue
+        for cue_id, record in records.items():
+            if HEROINE_BODY_CUE_INDEX.get(cue_id, {}).get('heroine') != name or not isinstance(record, dict):
+                continue
+            turn, index, who = record.get('round'), record.get('message_index'), record.get('initiator')
+            if type(turn) is not int or turn < 1 or type(index) is not int or index < 0 or who not in (name, '徐志北'):
+                continue
+            source = {'round': turn, 'message_index': index, 'initiator': who}
+            if _progress_key(record.get('anchor_id')):
+                source['anchor_id'] = record['anchor_id']
+            out[name][cue_id] = source
+    return out
+
+
+PHYS_RESULT = re.compile('怀孕|受孕|有孕|验孕|妊娠|早孕|孕检|着床|孕期|孕吐|两道杠')
+PHYS_VIEWERS = (*HEROINES, '徐志北', '徐承邺')
+
+
+def _normalize_physiology(raw):
+    # Only compact accepted facts. Prose, proposed operations and calculation notes stay out.
+    result = {h: [] for h in HEROINES}
+    for h in HEROINES:
+        seen = set()
+        rows = raw.get(h) if isinstance(raw, dict) else None
+        for row in rows if isinstance(rows, list) else ():
+            if not isinstance(row, dict):
+                continue
+            day, turn, seq = (_parse_int(row.get(k), 0) for k in ('day', 'round', 'seq'))
+            kind, viewer = row.get('kind'), row.get('viewer')
+            if not isinstance(kind, str) or min(day, turn) < 1 or seq < 0 or (turn, seq, kind) in seen:
+                continue
+            entry = dict(day=day, round=turn, seq=seq, kind=kind)
+            if kind == 'event':
+                chance, roll = row.get('chance'), row.get('roll')
+                if chance not in (3, 10, 20) or type(roll) is not int or not 0 <= roll <= 100:
+                    continue
+                entry.update(chance=chance, roll=roll, protected=row.get('protected') is True,
+                             count=max(1, _parse_int(row.get('count'), 1)))
+            elif kind in ('observe', 'learn', 'tell') and viewer in PHYS_VIEWERS:
+                entry['viewer'] = viewer
+            elif kind not in ('ready', 'test', 'early'):
+                continue
+            result[h].append(entry)
+            seen.add((turn, seq, kind))
+    return result
+
+
+def physiology_status(state, who, viewer):
+    rows = state['mechanics']['physiology_history'][who]
+    known = {r['kind'] for r in rows if r.get('viewer') == viewer}
+    if known & {'learn', 'tell'}:
+        return 'confirmed'
+    return 'observed' if 'observe' in known else 'none'
+
+
+def is_fluid_lock(buff):
+    return (isinstance(buff, dict) and buff.get('effect_id') == 'fluid_lock'
+            and buff.get('domain', 'physiology') == 'physiology' and not buff.get('source_item_id')
+            and _parse_int(buff.get('turns'), 0) > 0)
+
+
+def _passive_events(raw):
+    out = {h: {} for h in HEROINES}
+    for h in HEROINES:
+        row = raw.get(h) if isinstance(raw, dict) else None
+        if not isinstance(row, dict):
+            continue
+        for key in ('misunderstanding', 'arrangement'):
+            x = row.get(key)
+            if not isinstance(x, dict) or type(x.get('round')) is not int or x['round'] < 1:
+                continue
+            if type(x.get('message_index')) is not int or x['message_index'] < 0:
+                continue
+            src = dict(round=x['round'], message_index=x['message_index'])
+            if key == 'misunderstanding' and x.get('topic') in RELATION_TOPICS and x['topic'] not in ('接触','空间','玩家暂停') and x.get('loss') == 1:
+                out[h][key] = dict(src, topic=x['topic'], loss=1)
+            if key == 'arrangement' and x.get('lead') in ('host','partner'):
+                out[h][key] = dict(src, lead=x['lead'], practiced=x.get('practiced') is True)
+    return out
+
+
+def _host_opportunities(raw):
+    # Only bounded, attributed facts survive a reload. Never store free-form prose here.
+    raw = raw if isinstance(raw,dict) else {}
+    result = {}
+    for who in (*HEROINES,'intel'):
+        data = raw.get(who)
+        keys = ('INTEL-001','INTEL-002','INTEL-003') if who=='intel' else (
+            'day','retry','used','label','receipt','voucher','quote','agent','axis','template','fee','saved','cover',
+            'plan_a','plan_b')
+        result[who] = {k:data[k] for k in keys if isinstance(data,dict) and type(data.get(k)) is int and data[k]>0}
+    return result
+
+
 def default_mechanics():
     return {
+        'passive_events': _passive_events({}),
+        'host_opportunities': _host_opportunities({}),
         'su_affection_85_unlocked': False,
         'secrets_unlocked': [],
         'host_skills': [],
         'nap_last_day': {name: 0 for name in HEROINES},
         'insomnia_applied': {name: False for name in HEROINES},
+        'visits': _visit_sources({}),
+        'achievements': [],
+        'specializations': {'owned': [], 'equipped': ''},
         'first_triggers': {name: [] for name in HEROINES},
         'c_streak': {name: {'tier': '', 'count': 0} for name in HEROINES},
         'depravity_unlocked_caps': {name: 30 for name in HEROINES},
+        'physiology_history': {name: [] for name in HEROINES},
+        'physiology_seed': uuid.uuid4().hex,
         'pregnancy_latent_until': {name: 0 for name in HEROINES},
         'masturbation_trace': {name: 0 for name in HEROINES},
         'charm_scene_used': False,
@@ -1230,6 +1480,42 @@ def _clean_clock_dict(raw):
     return {'day': day, 'time': tm}
 
 
+# Effect families are mechanical keys. Different sources retain independent timers.
+BUFF_EFFECTS = {
+    ('sensual','actor'): 'sensory', ('medical','actor'): 'care',
+    ('stealth','zone'): 'silence', ('stealth','actor'): 'blindspot',
+    ('stealth','host'): 'blindspot', ('mental','actor'): 'rephrase',
+    ('mental','host'): 'focus', ('proxy','host'): 'errand',
+}
+
+
+def buff_effect_id(raw, scope='actor'):
+    domain = str(raw.get('domain') or '').strip().lower()
+    key = str(raw.get('effect_id') or '').strip()
+    if domain == 'physiology':
+        return 'fluid_lock' if key=='fluid_lock' and scope=='actor' and not raw.get('source_item_id') else 'physiology'
+    expected = BUFF_EFFECTS.get((domain,scope),'inactive')
+    return expected if not key or key == expected else 'inactive'
+
+
+def buff_source_key(row):
+    return (row.get('effect_id'), row.get('source_item_id') or row.get('id'), row.get('tier'),
+            row.get('location',''), row.get('sub_location',''))
+
+
+def usable_item(row):
+    return (row.get('remaining_turns') != 0 and int(row.get('quantity',1)) > 0
+            and row.get('status','仓库中') == '仓库中')
+
+
+def device_channel(row):
+    if (row.get('status') != '已部署' or not row.get('location') or row.get('remaining_turns') == 0
+            or row.get('target') not in (None,'','未使用','徐志北','系统宿主','无')):
+        return ''
+    return {'deploy_device:camera':'video', 'deploy_device:camera_pro':'video',
+            'deploy_device:audio':'audio','deploy_device:aroma':'status'}.get(row.get('system_effect'),'')
+
+
 def normalize_buff_entry(raw, *, scope='actor', fallback_id='BUFF-001'):
     if not isinstance(raw, dict):
         return None
@@ -1240,14 +1526,7 @@ def normalize_buff_entry(raw, *, scope='actor', fallback_id='BUFF-001'):
     sc = scope if scope in BUFF_SCOPES else 'actor'
     domain = str(raw.get('domain') or '').strip().lower()
     if domain not in BUFF_DOMAINS:
-        if '体液锁定' in name:
-            domain = 'physiology'
-        elif sc == 'host':
-            domain = 'proxy'
-        elif sc == 'zone':
-            domain = 'stealth'
-        else:
-            domain = 'sensual'
+        return None
     tier = str(raw.get('tier') or '').strip().upper()
     if tier not in BUFF_TIERS:
         tier = 'L3' if domain == 'physiology' else 'L1'
@@ -1260,12 +1539,9 @@ def normalize_buff_entry(raw, *, scope='actor', fallback_id='BUFF-001'):
     created_clk = _clean_clock_dict(raw.get('created_clock'))
     last_tick_clk = _clean_clock_dict(raw.get('last_tick_clock')) or created_clk
     carry_minutes = max(0, min(44, _parse_int(raw.get('carry_minutes'), 0)))
-    raw_washable = raw.get('washable')
-    if isinstance(raw_washable, bool):
-        washable = raw_washable
-    else:
-        washable = bool(sc == 'actor' and domain != 'physiology' and _BUFF_WASHABLE_RE.search(f'{name} {effect}'))
+    washable = sc == 'actor' and raw.get('washable') is True
     entry = {
+        'effect_id': buff_effect_id(raw, sc),
         'id': bid,
         'name': name,
         'domain': domain,
@@ -1275,6 +1551,12 @@ def normalize_buff_entry(raw, *, scope='actor', fallback_id='BUFF-001'):
         'source_item_id': src_item,
         'effect': effect,
     }
+    if raw.get('modifier') in ('blindfold','wine') and entry['effect_id']=='sensory':
+        entry['modifier'] = raw['modifier']
+    if entry['effect_id']=='errand' and raw.get('phase') in ('ordered','accepted','returned','verified'):
+        entry['phase'] = raw['phase']
+    if entry['effect_id']=='rephrase' and raw.get('spent') is True:
+        entry['spent'] = True
     if carry_minutes > 0:
         entry['carry_minutes'] = carry_minutes
     if washable:
@@ -1303,7 +1585,7 @@ def normalize_buffs_state(raw):
             if not norm:
                 continue
             idx += 1
-            key = (norm['name'], norm.get('location', ''), norm.get('sub_location', '')) if scope == 'zone' else norm['name']
+            key = buff_source_key(norm)
             if key not in dedup:
                 order.append(key)
             dedup[key] = norm
@@ -1414,6 +1696,7 @@ def default_state():
             'su_ab_contacts': 0,
             'leverage_armed': '',
             'leverage_charges': 0,
+            'su_defection_confirmed': False,
             'pr_suppress_day': 0,
             'leverage_refill_day': 0,
         },
@@ -1621,16 +1904,23 @@ def _clean_anchor_keywords(raw_keywords):
     return out
 
 
+def schema_label():
+    return f'状态 v{SAVE_SCHEMA_VERSION}、记忆 v{MEMORY_SCHEMA_VERSION}'
+
+
+def require_schema(raw, expected, label):
+    version = raw.get('version') if isinstance(raw, dict) else None
+    if type(version) is not int or version != expected:
+        raise IncompatibleSaveVersionError(f'{label}版本不匹配，当前需要{schema_label()}。原文件已保留。')
+
+
 def normalize_memory_store(raw):
     if not isinstance(raw, dict):
         return default_memory_store('', prologue_active=False)
     if 'layers' in raw and 'episodes' not in raw:
         raise IncompatibleSaveVersionError('检测到旧版记忆存档（v1 四层结构），与 Schema v3 不兼容，请通过「重开新档」初始化新存档')
-    if 'version' in raw and _parse_int(raw.get('version'), 0) < MEMORY_SCHEMA_VERSION:
-        raise IncompatibleSaveVersionError(
-            f"检测到旧版记忆存档（version={raw.get('version')} < {MEMORY_SCHEMA_VERSION}），与 Schema v3 不兼容，请通过「重开新档」初始化新存档"
-        )
-
+    if 'version' in raw:
+        require_schema(raw, MEMORY_SCHEMA_VERSION, '记忆')
     out = default_memory_store('', prologue_active=False)
     out['prologue_active'] = bool(raw.get('prologue_active', False))
 
@@ -2079,11 +2369,7 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
                 if isinstance(op.get('known_by'), list) and op['known_by']:
                     allowed_kb = set(cur_kb)
                     scoped = [w for w in op['known_by'] if w in allowed_kb]
-                    if not is_covert_text:
-                        for w in unblinded_kb:
-                            if w != '徐志北' and w not in scoped:
-                                scoped.append(w)
-                    akb = _clean_known_by(scoped or unblinded_kb)
+                    akb = _clean_known_by(scoped or ['徐志北'])
                 else:
                     akb = ['徐志北'] if is_covert_text else list(unblinded_kb)
             akb = _guard_k01_known_by(atxt, akb, secrets_unlocked)
@@ -2100,7 +2386,7 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
                     (
                         a for a in ms['anchors']
                         if (topic_key and a.get('topic_key') == topic_key)
-                        or (a['kind'] == kind and _text_similar(a['text'], atxt))
+                        or (not topic_key.startswith('body.') and not a.get('topic_key','').startswith('body.') and a['kind'] == kind and _text_similar(a['text'], atxt))
                     ),
                     None,
                 )
@@ -2110,8 +2396,8 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
                 dup['importance'] = max(dup['importance'], imp)
                 if topic_key:
                     dup['topic_key'] = topic_key
-                dup['keywords'] = _auto_extract_anchor_keywords(atxt, list(dup.get('keywords') or ()) + keywords)
-                dup['known_by'] = _guard_k01_known_by(atxt, _clean_known_by(list(dup['known_by']) + akb), secrets_unlocked)
+                dup['keywords'] = _auto_extract_anchor_keywords(atxt, keywords)
+                dup['known_by'] = akb
                 dup['entities'] = list(dict.fromkeys(dup['entities'] + ents))
                 new_aid = dup['id']
             else:
@@ -2163,6 +2449,7 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
             if target is not None:
                 atxt = _clean_mem_line(op.get('text') or '', 110)
                 if atxt:
+                    target['known_by'] = _clean_known_by([w for w in target['known_by'] if w in cur_kb],default_actors=['徐志北'])
                     target['text'] = atxt
                     target['day'] = cur_day
                     if 'importance' in op:
@@ -2170,7 +2457,7 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
                     if op.get('topic_key'):
                         target['topic_key'] = _clean_mem_line(op['topic_key'], 40)
                     target['keywords'] = _auto_extract_anchor_keywords(
-                        atxt, list(target.get('keywords') or ()) + _clean_anchor_keywords(op.get('keywords'))
+                        atxt, _clean_anchor_keywords(op.get('keywords'))
                     )
                     if isinstance(op.get('add_known_by'), list):
                         add_kb = [w for w in op['add_known_by'] if w in set(cur_kb)]
@@ -2247,6 +2534,8 @@ def select_stage2_anchors(mem_store, *, cast=(), query='', text='', max_count=18
 
     scored = []
     for idx, a in enumerate(anchors):
+        if a['topic_key'].startswith('body.') and (not cast_set or not cast_set.issubset(a['known_by'])):
+            continue
         kws = a.get('keywords') or []
         kw_hits = sum(1 for kw in kws if kw and kw in probe_raw)
         toks = _extract_tokens(a['text'] + ' ' + ' '.join(kws))
@@ -2284,7 +2573,7 @@ def select_stage2_anchors(mem_store, *, cast=(), query='', text='', max_count=18
 
 def retrieve_memory_view(mem_store, *, query='', cast=(), present_actors=None,
                          location='', max_chars=2400, incremental=False,
-                         exclude_fingerprints=None, stage2_anchor_limit=18):
+                         exclude_fingerprints=None, stage2_anchor_limit=18, model_scope=False, body_context=False):
     """Schema v3 four-slot quota retriever with keyword recall guarantee, EP/Anchor 4-gram dedup,
     and deterministic epistemic partitioning by known_by.
 
@@ -2298,6 +2587,22 @@ def retrieve_memory_view(mem_store, *, query='', cast=(), present_actors=None,
     cast_list = [c for c in (cast or ()) if c in _VALID_MEMORY_ACTORS]
     room_actors = [a for a in (present_actors if present_actors is not None else cast_list) if a in _VALID_MEMORY_ACTORS and a != '徐志北']
     room_set = set(room_actors)
+    if model_scope:
+        # Apply the same witness filter before ranking, indexing and archive requests.
+        def visible(row):
+            witnesses = set(row.get('known_by') or ())
+            if not room_set.issubset(witnesses) or '徐志北' not in witnesses:
+                return False
+            if row.get('topic_key','').startswith('body.'):
+                return body_context and len(room_set)==1
+            return True
+        ms['anchors'] = [a for a in ms['anchors'] if visible(a)]
+        if not visible(ms['pending_buffer']):
+            ms['pending_buffer'] = _default_pending_buffer()
+        archive = chronicle_archive_batch(ms)
+        if not all(visible(ep) for ep in archive):
+            archive = []
+        ms['episodes'] = [ep for ep in ms['episodes'] if visible(ep)]
     query_raw = str(query or '').strip()
     query_ents = set(_extract_entities_from_text(query_raw, list(room_actors) + list(cast_list)))
     query_tokens = _extract_tokens(f"{query_raw} {location or ''}")
@@ -2359,6 +2664,8 @@ def retrieve_memory_view(mem_store, *, query='', cast=(), present_actors=None,
 
     anchor_cands = []
     for a in ms['anchors']:
+        if a['topic_key'].startswith('body.') and (not room_set or not room_set.issubset(a['known_by'])):
+            continue
         kws = a.get('keywords') or _auto_extract_anchor_keywords(a['text'])
         sc, lx, kwh = _score_detail(
             a['text'], a['entities'], [a['kind']], '', a['day'],
@@ -2404,6 +2711,8 @@ def retrieve_memory_view(mem_store, *, query='', cast=(), present_actors=None,
                 'text': f"[{ch['id']}·D{dr[0]}-{dr[1]}编年] {ch['public']}",
             })
         for wname, wtxt in (ch.get('views') or {}).items():
+            if model_scope and room_set != {wname}:
+                continue
             sc, lx, kwh = _score_detail(wtxt, [wname, '徐志北'], [], '', dr[1], importance=3, is_anchor=False)
             chronicle_view_cands.append({
                 'source': 'chronicle_view', 'id': f"{ch['id']}:{wname}", 'score': sc * 0.95, 'lex_score': lx, 'kw_hits': kwh,
@@ -2580,7 +2889,7 @@ def retrieve_memory_view(mem_store, *, query='', cast=(), present_actors=None,
         'pending_facts': list(pb.get('facts') or []),
         'pending_known_by': list(pb.get('known_by') or []),
         'active_anchors_index': anchors_for_stage2,
-        'chronicle_archive_batch': chronicle_archive_batch(ms),
+        'chronicle_archive_batch': archive if model_scope else chronicle_archive_batch(ms),
         'stats': {
             'anchors': len(ms['anchors']),
             'resolved_anchors': len(ms['resolved_anchors']),
@@ -2725,10 +3034,8 @@ def normalize_state(raw):
     base = default_state()
     if not isinstance(raw, dict):
         return base
-    if 'version' in raw and _parse_int(raw.get('version'), 0) < SAVE_SCHEMA_VERSION:
-        raise IncompatibleSaveVersionError(
-            f"检测到旧版状态存档（version={raw.get('version')} < {SAVE_SCHEMA_VERSION}），与 Schema v3 不兼容，请通过「重开新档」初始化新存档"
-        )
+    if 'version' in raw:
+        require_schema(raw, SAVE_SCHEMA_VERSION, '状态')
     # Panels
     raw_panels = raw.get('panels') if isinstance(raw.get('panels'), dict) else {}
     for name, defaults in base['panels'].items():
@@ -2779,10 +3086,12 @@ def normalize_state(raw):
     # Mechanics
     raw_mech = raw.get('mechanics') if isinstance(raw.get('mechanics'), dict) else {}
     mech = base['mechanics']
-    mech['su_affection_85_unlocked'] = bool(
-        raw_mech.get('su_affection_85_unlocked', False)
-        or base['panels']['苏婉青']['好感'] > 85
-    )
+    mech['host_opportunities'] = _host_opportunities(raw_mech.get('host_opportunities'))
+    mech['passive_events'] = _passive_events(raw_mech.get('passive_events'))
+    su_open = raw_mech.get('su_affection_85_unlocked') is True
+    mech['su_affection_85_unlocked'] = su_open
+    su = base['panels']['苏婉青']
+    su['好感'] = min(95 if su_open else 85, max(0, _parse_int(su.get('好感'), 40)))
     if isinstance(raw_mech.get('secrets_unlocked'), list):
         mech['secrets_unlocked'] = list(dict.fromkeys(
             str(x).strip() for x in raw_mech['secrets_unlocked'] if isinstance(x, str) and x.strip()
@@ -2795,6 +3104,8 @@ def normalize_state(raw):
     raw_ins = raw_mech.get('insomnia_applied') if isinstance(raw_mech.get('insomnia_applied'), dict) else {}
     for name in HEROINES:
         mech['insomnia_applied'][name] = bool(raw_ins.get(name, False))
+    _normalize_progress(mech, raw_mech)
+    mech['visits'] = _visit_sources(raw_mech.get('visits'))
     raw_first = raw_mech.get('first_triggers') if isinstance(raw_mech.get('first_triggers'), dict) else {}
     for name in HEROINES:
         vals = raw_first.get(name)
@@ -2813,10 +3124,13 @@ def normalize_state(raw):
     raw_dep_caps = raw_mech.get('depravity_unlocked_caps') if isinstance(raw_mech.get('depravity_unlocked_caps'), dict) else {}
     for name in HEROINES:
         cur_dep_val = _parse_int((base.get('panels', {}).get(name) or {}).get('堕落'), 0)
-        implied_cap = 100 if cur_dep_val > 90 else (90 if cur_dep_val > 60 else (60 if cur_dep_val > 30 else 30))
-        saved_cap = _parse_int(raw_dep_caps.get(name), 30)
-        merged_cap = max(implied_cap, saved_cap)
-        mech['depravity_unlocked_caps'][name] = 100 if merged_cap >= 100 else (90 if merged_cap >= 90 else (60 if merged_cap >= 60 else 30))
+        cap = raw_dep_caps.get(name)
+        cap = cap if type(cap) is int and cap in (30, 60, 90, 100) else 30
+        mech['depravity_unlocked_caps'][name] = cap
+        base['panels'][name]['堕落'] = min(cap, max(0, cur_dep_val))
+    mech['physiology_history'] = _normalize_physiology(raw_mech.get('physiology_history'))
+    seed = str(raw_mech.get('physiology_seed') or '')
+    mech['physiology_seed'] = seed if re.fullmatch('[a-f0-9]{32}', seed) else '0' * 32
     raw_latent = raw_mech.get('pregnancy_latent_until') if isinstance(raw_mech.get('pregnancy_latent_until'), dict) else {}
     raw_mast = raw_mech.get('masturbation_trace') if isinstance(raw_mech.get('masturbation_trace'), dict) else {}
     for name in HEROINES:
@@ -2833,12 +3147,19 @@ def normalize_state(raw):
     intl['session_beats'] = max(0, _parse_int(raw_int.get('session_beats'), 0)) if intl['scene_active'] else 0
     intl['session_charm_gained'] = bool(raw_int.get('session_charm_gained', False)) if intl['scene_active'] else False
     intl['session_econ_climax_paid'] = bool(raw_int.get('session_econ_climax_paid', False)) if intl['scene_active'] else False
+    totals = raw_int.get('total_orgasms')
+    if isinstance(totals,dict):
+        intl['total_orgasms'] = {h:max(0,_parse_int(totals.get(h),0)) for h in HEROINES}
+    participants = raw_int.get('session_participants')
+    if intl['scene_active'] and isinstance(participants,list):
+        intl['session_participants'] = [h for h in HEROINES if h in participants]
     raw_sorg = raw_int.get('session_orgasms') if isinstance(raw_int.get('session_orgasms'), dict) else {}
     for name in HEROINES:
         intl['session_orgasms'][name] = max(0, _parse_int(raw_sorg.get(name), 0)) if intl['scene_active'] else 0
     priv = str(raw_int.get('privacy') or 'open_public').strip()
     intl['privacy'] = priv if priv in PRIVACY_LEVELS else 'open_public'
     intl['sub_location'] = str(raw_int.get('sub_location') or '').strip()[:48]
+    intl['room_confirmed'] = raw_int.get('room_confirmed') is True
     raw_actors = raw_int.get('present_actors')
     if isinstance(raw_actors, list):
         valid_actors = set(HEROINES) | {'徐承邺'}
@@ -2907,7 +3228,7 @@ def normalize_state(raw):
     raw_jl = raw_int.get('just_leveled_body_dev')
     clean_jl = []
     if isinstance(raw_jl, list):
-        for it in raw_jl[:4]:
+        for it in raw_jl[:6]:
             if not isinstance(it, dict):
                 continue
             h_jl = str(it.get('heroine') or '').strip()
@@ -3057,27 +3378,31 @@ def normalize_state(raw):
         name: max(0, min(3, _parse_int(raw_tipsy.get(name), 0)))
         for name in HEROINES
     }
+    used = raw_int.get('retention_used')
+    intl['retention_used'] = [h for h in HEROINES if isinstance(used,list) and h in used and h in intl['present_actors']]
     raw_wd_tr = raw_int.get('withdrawal_tracker') if isinstance(raw_int.get('withdrawal_tracker'), dict) else {}
     intl['withdrawal_tracker'] = {}
     for name in HEROINES:
         rw = raw_wd_tr.get(name) if isinstance(raw_wd_tr.get(name), dict) else {}
-        wt = max(0, min(2, _parse_int(rw.get('turns'), 0)))
+        wt = int(rw.get('source')=='call' and _parse_int(rw.get('turns'), 0)==1 and name in intl['present_actors'] and not intl['scene_active'])
         intl['withdrawal_tracker'][name] = {
-            'armed': bool(rw.get('armed', False)) if wt == 0 else False,
-            'turns': wt,
+            'armed': False,
+            'turns': wt, **({'source':'call'} if wt else {}),
         }
     raw_ctrl = raw_int.get('control') if isinstance(raw_int.get('control'), dict) else {}
     intl['control'] = {
         name: max(-100, min(100, _parse_int(raw_ctrl.get(name), DEFAULT_HEROINE_CONTROL[name])))
         for name in HEROINES
     }
+    intl['body_feedback'] = _normalize_body_feedback(raw_int.get('body_feedback'))
+    intl['cue_sources'] = _normalize_cue_sources(raw_int.get('cue_sources'))
     raw_cues = raw_int.get('body_cues') if isinstance(raw_int.get('body_cues'), dict) else {}
     intl['body_cues'] = {}
     for name in HEROINES:
         valid_ids = {c['id'] for c in HEROINE_BODY_CUES.get(name, ())}
         vals = raw_cues.get(name) if isinstance(raw_cues.get(name), list) else []
         intl['body_cues'][name] = list(dict.fromkeys(
-            str(cid).strip() for cid in vals if isinstance(cid, str) and str(cid).strip() in valid_ids
+            str(cid).strip() for cid in vals if isinstance(cid, str) and str(cid).strip() in valid_ids and cid in intl['cue_sources'][name]
         ))[:2]
     raw_cd = raw_int.get('body_cue_cooldown') if isinstance(raw_int.get('body_cue_cooldown'), dict) else {}
     intl['body_cue_cooldown'] = {
@@ -3212,6 +3537,7 @@ def normalize_state(raw):
         ri = raw['intel']
         base['intel']['held'] = list(dict.fromkeys(str(x) for x in (ri.get('held') or []) if str(x)))
         base['intel']['consumed'] = list(dict.fromkeys(str(x) for x in (ri.get('consumed') or []) if str(x) and str(x) not in base['intel']['held']))
+        base['intel']['su_defection_confirmed'] = ri.get('su_defection_confirmed') is True and 'INTEL-002' in mech['secrets_unlocked']
         base['intel']['su_ab_contacts'] = max(0, _parse_int(ri.get('su_ab_contacts'), 0))
         armed = str(ri.get('leverage_armed') or '')
         base['intel']['leverage_armed'] = armed if armed in base['intel']['held'] else ''
@@ -3259,6 +3585,7 @@ def normalize_state(raw):
             'aff_delta_last': aff_delta,
             'resentment': resentment,
             'last_shift_kind': shift_kind,
+            'relations': normalize_relations(rm.get('relations')) if name in HEROINES else {},
         }
     if isinstance(raw.get('lifecycle'), dict):
         rlc = copy.deepcopy(raw['lifecycle'])
@@ -3341,7 +3668,7 @@ def compute_host_stamina_profile(state, *, base_max=100, cap_ceiling=HOST_STAMIN
             continue
         status = str(it.get('status') or '仓库中').strip()
         qty = _parse_int(it.get('quantity'), 1)
-        if status != '仓库中' or qty < 1:
+        if status != '仓库中' or qty < 1 or it.get('remaining_turns') == 0:
             continue
         eff = str(it.get('system_effect') or '').strip()
         if not eff:
@@ -3488,6 +3815,10 @@ def normalize_item_dict(it):
         'giftable': giftable,
         'preferred_by': pref_list,
     }
+    if 'sub_location' in it and out['status']=='已部署':
+        out['sub_location'] = str(it['sub_location'] or '')[:48]
+    if re.fullmatch(r'(?:SHOP|DYN)-[0-9]+', str(it.get('catalog_id') or '')):
+        out['catalog_id'] = it['catalog_id']
     if fused_from:
         out['fused_from'] = fused_from
     wd_meta = normalize_wardrobe_meta(it.get('wardrobe'))
@@ -3793,7 +4124,7 @@ def render_memory_txt(state, mem_layers):
         priv_lbl = PRIVACY_LABELS.get(intl.get('privacy', 'open_public'), '公共开放')
         sub_loc = intl.get('sub_location') or '主区'
         mode_lbl = f"亲密进行中(第{intl.get('session_beats', 0)}拍)" if intl.get('scene_active') else '常规态'
-        actors_lbl = '、'.join(intl.get('present_actors') or []) or '按地点常规在场'
+        actors_lbl = '、'.join(intl.get('present_actors') or []) or ('独处' if intl.get('room_confirmed') else '按地点常规在场')
         lines.append(f"场景：{sub_loc} | 隐私：{priv_lbl} | 状态：{mode_lbl} | 声响风险：{int(intl.get('noise_risk') or 0)} | 同室：{actors_lbl}")
         if has_host_phys:
             lines.append(
@@ -3958,7 +4289,7 @@ def _runtime_sig(data_dict):
 
 
 def load_bundle(root, files=None, *, sync_txt_drift=False):
-    """Load (state, memory_store, recent) strictly from Schema v3 JSON truth.
+    """Load (state, memory_store, recent) from independently versioned JSON files.
 
     Legacy TXT reverse-parsing and v1/v2 save migration have been removed in Schema v3.
     The `sync_txt_drift` keyword is retained as a no-op signature parameter during phased transition.
@@ -3976,6 +4307,8 @@ def load_bundle(root, files=None, *, sync_txt_drift=False):
     raw_mem_store = _read_bytes(MEMORY_STORE_PATH)
     raw_recent = _read_bytes(RECENT_PLAYBACK_PATH)
 
+    if (raw_state is None) != (raw_mem_store is None):
+        raise IncompatibleSaveVersionError('状态或记忆文件缺失，已停止读取该档案。')
     recent = default_recent()
     if raw_recent:
         try:
@@ -3989,23 +4322,24 @@ def load_bundle(root, files=None, *, sync_txt_drift=False):
             pass
 
     state = default_state()
-    if raw_state:
+    if raw_state is not None:
         try:
             obj = json.loads(raw_state.decode('utf-8'))
         except (ValueError, UnicodeDecodeError) as exc:
             raise ValueError(f'存档状态文件损坏（{SAVE_STATE_PATH}）：{exc}') from exc
-        if isinstance(obj, dict):
-            state = normalize_state(obj)
+        require_schema(obj, SAVE_SCHEMA_VERSION, '状态')
+        state = normalize_state(obj)
 
     mem_store = default_memory_store('', prologue_active=False)
-    if raw_mem_store:
+    if raw_mem_store is not None:
         try:
             obj = json.loads(raw_mem_store.decode('utf-8'))
         except (ValueError, UnicodeDecodeError) as exc:
             raise ValueError(f'记忆存档文件损坏（{MEMORY_STORE_PATH}）：{exc}') from exc
-        if isinstance(obj, dict):
-            mem_store = normalize_memory_store(obj)
+        require_schema(obj, MEMORY_SCHEMA_VERSION, '记忆')
+        mem_store = normalize_memory_store(obj)
 
+    sync_body_preferences(state['intimate'], mem_store)
     return state, mem_store, recent
 
 

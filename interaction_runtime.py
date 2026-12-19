@@ -278,12 +278,14 @@ def selection(root, files, proposed, text, command=None, *, allow_handoff_drop=F
         return None  # Compatibility for pre-playback callers; the page uses BEGIN.
     rr._keys(proposed, {'segment_id', 'option_id'}, 'selection', {'segment_id', 'option_id'})
     if sp.enabled(root) and row is not None:
-        runtime = sp.state(root, files)
-        resting = runtime['phase'] == 'resting' or sp.stamina(root, files) < sp.MIN_ACTION_COST
-        if resting:
-            if (not state['completed'] or proposed != {'segment_id':row['id'], 'option_id':'REST'} or text != '继续休息' or command):
-                raise rr.ConflictError('本段读完后须进入免费强制休息')
+        if proposed['option_id']=='REST':
+            if not state['completed'] or proposed['segment_id']!=row['id'] or text!='继续休息' or command:
+                raise rr.ConflictError('请读完当前段落并单独提交休息')
             return copy.deepcopy(proposed)
+        pure = sp.is_pause(text,command) or (proposed['option_id']=='CUSTOM' and sp.PURE_ITEM.fullmatch(text)
+                and (not command or command.get('code')=='use_recovery_item'))
+        if not pure and (sp.state(root,files)['phase']=='resting' or sp.stamina(root,files)<sp.cost_profile(root,files)['minimum']):
+            raise rr.ConflictError('当前仅可暂停、恢复或休息')
     if row is None:
         if proposed != {'segment_id': '', 'option_id': 'BEGIN'} or text != '继续当前剧情' or command:
             raise rr.ConflictError('当前没有可消费的抉择，请从继续剧情开始')
@@ -623,12 +625,7 @@ def parse_public_vigilance(memory_text, save_state=None):
     """Parse 【监视状态】 for frontend display: exposes position, vigilance, discovery, reason, stage & sensitivity; STRICTLY hides 发现几率."""
     pos_m = re.search(r'^徐承邺位置：([^\n]+)', memory_text or '', re.M)
     position = pos_m.group(1).strip() if pos_m else '外地'
-    su_defected = False
-    if isinstance(save_state, dict):
-        consumed = set((save_state.get('intel') or {}).get('consumed') or [])
-        su_p = (save_state.get('panels') or {}).get('苏婉青') or {}
-        if 'INTEL-002' in consumed and int(su_p.get('好感', 0) or 0) >= 70 and int(su_p.get('羞耻', 100) or 100) <= 50:
-            su_defected = True
+    su_defected = save_store.su_cover_confirmed((save_state or {}).get('intel'))
     role_meta = {
         '苏婉青': ('妻子 · 反水掩护' if su_defected else '妻子 · 极敏', 1.5),
         '沈知韫': ('母亲 · 伦理盲区', 2.0),
@@ -781,7 +778,7 @@ def scan_visual_assets(root):
 
 
 def _compute_tension_from_bundle(engine, bundle_state, char_name, *, cur_day=1, privacy='open_public', has_buff=False, resentment=None):
-    """Single-source tension profile helper feeding view() social insight and gift-reaction guidance."""
+    """Read current tension for internal guidance only."""
     hp = (bundle_state.get('panels') or {}).get(char_name) or {}
     mind = (bundle_state.get('npc_mind') or {}).get(char_name) or {}
     intl = bundle_state.get('intimate') if isinstance(bundle_state.get('intimate'), dict) else {}
@@ -816,6 +813,64 @@ def _compute_tension_from_bundle(engine, bundle_state, char_name, *, cur_day=1, 
         withdrawal_active=(wd_turns > 0),
         hormone_phase=h_phase,
     )
+
+
+def project_physiology(effective_state, bundle_state, cast):
+    # Use the intersection of the actual audience's knowledge in shared prompts.
+    for h in save_store.HEROINES:
+        statuses = {save_store.physiology_status(bundle_state,h,v) for v in [*cast,'徐志北']}
+        public = 'none' if 'none' in statuses else ('observed' if 'observed' in statuses else 'confirmed')
+        slot = effective_state['physiology'][h]
+        slot['pregnancy_stage'] = public
+        if public != 'confirmed' and slot.get('cycle_phase') == '孕期停经':
+            slot.update(cycle_phase='',hormone_phase='',hormone_short_tag='')
+    effective_state['panels'] = [re.sub(r'\s*\| 怀孕 (True|False)', '', line) for line in effective_state['panels']]
+
+
+def physiology_timelines(state):
+    day = int((state['runtime'].get('clock') or {}).get('day') or 1)
+    mechanics, knowledge = [], {v:[] for v in save_store.PHYS_VIEWERS}
+    for h, rows in state['mechanics']['physiology_history'].items():
+        for row in rows:
+            if row.get('viewer'):
+                knowledge[row['viewer']].append(dict(who=h, **row))
+            else:
+                mechanics.append(dict(who=h, **row))
+    for timeline in [mechanics, *knowledge.values()]:
+        timeline.sort(key=lambda r:(r['day'], r['round'], r['seq']))
+    return dict(day=day, mechanics=mechanics, knowledge=knowledge)
+
+
+def _learning_display(plan, intl, name):
+    # Only expose an anchored statement already visible in the player's recall.
+    recent = []
+    slots = (intl.get('body_feedback') or {}).get(name, {})
+    for zone, row in plan.get('learning', {}).items():
+        slot = slots.get(zone) or {}
+        if slot.get('withdrawn'):
+            row['withdrawn'] = True
+            continue
+        if not (slot.get('anchor_id') and slot.get('preference') and row.get('snippet')):
+            continue
+        for entry in row.get('history', []):
+            if entry.get('text') == slot['preference']:
+                recent.append((entry['round'], entry.get('message_index', 0), zone, entry['text']))
+    if recent:
+        turn, _, zone, text = max(recent)
+        plan['recalled'] = dict(round=turn, zone=zone, text=text)
+
+
+def _display_cost(cost, tier, parsed):
+    if cost.get('kind') != 'action' or tier not in sp.COSTS:
+        return None
+    step = (cost.get('before_law') or {}).get(tier)
+    price = (cost.get('tier_costs') or {}).get(tier)
+    if step is None or price is None:
+        return None
+    guard = parsed.get('stamina_guard') or {}
+    return dict(tier=tier, original=sp.COSTS[tier], before_law=step, quoted=price,
+                floor=guard.get('floor') if guard.get('active') else None,
+                entry=bool(guard.get('entry_turn')), protected=max(0, price-parsed['net']))
 
 
 def view(store, files=None):
@@ -898,7 +953,8 @@ def view(store, files=None):
     runtime = sp.state(store.root, files) if sp.enabled(store.root) else None
     weekday = sp.derive_weekday(data, memory, (runtime or {}).get('clock'), save_state=bundle_state)
     intl_snap = copy.deepcopy(bundle_state.get('intimate') or save_store.default_intimate())
-    tier_costs = sp.active_costs(store.root, files) if runtime is not None else dict(sp.COSTS)
+    profile = sp.cost_profile(store.root,files) if runtime is not None else None
+    tier_costs = profile['costs'] if profile else dict(sp.COSTS)
     guard_info = sp.stamina_guard_info(store.root, files) if runtime is not None else {'active': False, 'floor': 10, 'vigor': 100, 'min_vigor': 15}
     host_sta_prof = sp.host_stamina_profile(store.root, files) if runtime is not None else {'base_max': 100, 'bonus_max': 0, 'stamina_max': 100, 'endure_level': 0, 'laws': []}
     intl_snap['active_costs'] = tier_costs
@@ -910,6 +966,10 @@ def view(store, files=None):
                    'host_endure_level': host_sta_prof['endure_level'],
                    'host_laws': host_sta_prof['laws'],
                    'costs': tier_costs,
+                   'minimum':profile['minimum'], 'continuation':profile['continuation'],
+                   'before_law':profile['before_law'],
+                   'vigor_costs':engine.vigor_loads(bundle_state,sp.config(store.root)['resource']['vigor_costs'],
+                                                  save_store.room_actors(intl_snap,cast)),
                    'intimate_mode': bool(intl_snap.get('scene_active')),
                    'stamina_guard': guard_info,
                    'item_budget': 20 - runtime['item_recovered']} if runtime is not None else None
@@ -933,30 +993,28 @@ def view(store, files=None):
     ]
     just_expired_buffs = list(bundle_state.get('just_expired_buffs') or [])
     aura_detail_v = engine.collect_passive_aura_detail(
-        bundle_state, active_cast=cast, location=location, sub_location=sub_loc_now,
+        bundle_state, active_cast=save_store.room_actors(intl_snap,cast), location=location, sub_location=sub_loc_now,
     )
     aura_map_v = aura_detail_v['levels']
     cur_day = int(((runtime or {}).get('clock') or {}).get('day') or ((bundle_state.get('runtime') or {}).get('clock') or {}).get('day') or 1)
     mech = bundle_state.get('mechanics') or {}
-    latent_map = mech.get('pregnancy_latent_until') or {}
     trace_map = mech.get('masturbation_trace') or {}
     counters_map = bundle_state.get('counters') or {}
     panels_dict = bundle_state.get('panels') or {}
-    host_charm_val = int(((panels_dict.get('系统宿主') or {}).get('魅力', 70)) or 70)
+    host_charm_val = int(bundle_state['panels']['系统宿主']['魅力'])
     host_charm_tier = engine.charm_tier_info(host_charm_val)
     physiology = {}
     ag_map_v = intl_snap.get('afterglow_window') if isinstance(intl_snap.get('afterglow_window'), dict) else {}
     ac_map_v = intl_snap.get('acute_shame') if isinstance(intl_snap.get('acute_shame'), dict) else {}
     for hname in save_store.HEROINES:
         hpanel = panels_dict.get(hname) or {}
-        is_preg = bool(hpanel.get('怀孕'))
-        lat_until = int(latent_map.get(hname, 0) or 0)
-        lat_left = max(0, lat_until - cur_day) if (not is_preg and lat_until > cur_day) else 0
+        stage = save_store.physiology_status(bundle_state,hname,'徐志北')
+        is_preg = stage == 'confirmed'
         c_detail = engine.determine_cycle_detail(hname, cur_day) if hasattr(engine, 'determine_cycle_detail') else {'phase': engine.determine_cycle_phase(hname, cur_day), 'hormone_phase': '', 'short_tag': '', 'hint': ''}
         c_phase = c_detail.get('phase') or engine.determine_cycle_phase(hname, cur_day)
         fl_turns = 0
         for bitem in (parsed_buffs.get(hname) or []):
-            if isinstance(bitem, dict) and ('持续_体液锁定' in str(bitem.get('name', '')) or bitem.get('domain') == 'physiology'):
+            if save_store.is_fluid_lock(bitem):
                 fl_turns = int(bitem.get('turns', 0) or 0)
                 break
         ag_entry_v = ag_map_v.get(hname) if isinstance(ag_map_v.get(hname), dict) else {}
@@ -972,8 +1030,7 @@ def view(store, files=None):
             'satiated': ag_grace_v,
             'fluid_lock_suspended': bool(fl_turns > 0 and ag_grace_v),
             'acute_shame_active': bool(ac_val_v >= 45),
-            'pregnancy_stage': 'confirmed' if is_preg else ('latent' if lat_left > 0 else 'none'),
-            'latent_days_left': lat_left,
+            'pregnancy_stage': stage,
             'creampie_count': int(hpanel.get('内射', 0) or 0),
             'unrelieved_streak': int(counters_map.get(f'空耗_连续未纾解_{hname}', 0) or 0),
             'masturbation_trace': int(trace_map.get(hname, 0) or 0),
@@ -1022,38 +1079,30 @@ def view(store, files=None):
             }
     intl_snap['daily_outfit_summary'] = daily_outfit_summary
     social_insight_hints = {}
-    if 'social_insight' in set(mech.get('host_skills') or []):
-        priv_v = str((intl_snap or {}).get('privacy') or 'open_public')
-        for hn in save_store.HEROINES:
-            hp_v = (bundle_state.get('panels') or {}).get(hn) or {}
-            mind_v = (bundle_state.get('npc_mind') or {}).get(hn) or {}
-            res_v = max(0, int(mind_v.get('resentment', 0) or 0))
-            in_loc_v = ((presence.get(hn) or {}).get('location') == location)
-            has_sens_v = engine._sensual_buff_level(
-                parsed_buffs.get(hn) or [],
-                aroma_active=(aura_map_v.get(hn, 0) if in_loc_v else 0),
-            ) >= 1
-            tp_v = _compute_tension_from_bundle(
-                engine,
-                bundle_state,
-                hn,
-                cur_day=cur_day,
-                privacy=priv_v,
-                has_buff=has_sens_v,
-                resentment=res_v,
-            )
-            q_v = tp_v.get('quadrant', 'neutral')
-            pas_v = int((re.search(r'(\d+)', str(hp_v.get('被动', '0'))) or [0, 0])[1])
-            if res_v >= 30:
-                social_insight_hints[hn] = {'tone': 'warn', 'label': '情绪芥蒂明显 · 宜先安抚，慎送私密礼'}
-            elif res_v >= 15:
-                social_insight_hints[hn] = {'tone': 'caution', 'label': '心存微芥 · 宜温言递梯，暂避越界试探'}
-            elif q_v == 'true_reject' and pas_v < 4:
-                social_insight_hints[hn] = {'tone': 'caution', 'label': '防线严密 · 私密贴身礼易遭当场退回'}
-            elif q_v == 'coy_tension':
-                social_insight_hints[hn] = {'tone': 'open', 'label': '嘴硬心软 · 独处适度试探易半推半就'}
-            elif q_v == 'yielding' or pas_v >= 4:
-                social_insight_hints[hn] = {'tone': 'open', 'label': '心防松动 · 礼赠与亲密推进接受度高'}
+    proposals = {}
+    room = save_store.room_actors(intl_snap, cast)
+    for hn in save_store.HEROINES:
+        hp_v = bundle_state['panels'][hn]
+        mind_v = bundle_state['npc_mind'][hn]
+        priv_v = intl_snap.get('privacy') or 'open_public'
+        tp_v = _compute_tension_from_bundle(engine, bundle_state, hn, cur_day=cur_day, privacy=priv_v)
+        plan = engine.relation_options(hn, tp_v, affection=hp_v['好感'], shame=hp_v['羞耻'],
+            depravity=hp_v['堕落'], passive=hp_v['被动'], energy=hp_v['体力'], privacy=priv_v,
+            host_charm=host_charm_val, host_biz=bundle_state['panels']['系统宿主']['商业嗅觉'],
+            room=room, mind=mind_v, mechanics=mech, intimate=intl_snap, location=location,
+            clock=bundle_state['runtime'].get('clock'), weekday=weekday,host_energy=bundle_state['panels']['系统宿主']['体力'])
+        plan['learning'] = engine.body_learning(intl_snap,hn,hp_v['被动'],plan.get('can_suggest',False) and not tp_v['public_mask_active'] and bundle_state['panels']['系统宿主']['体力']>0 and intl_snap['host_phys']['vigor']>0)
+        intl_snap['body_cues'][hn] = [cid for cid in intl_snap['body_cues'][hn]
+            if engine._cue_allowed(intl_snap,hn,save_store.HEROINE_BODY_CUE_INDEX[cid])]
+        if (plan['available'] and priv_v=='locked_private' and len(room)==1
+                and '空间' not in (mind_v.get('relations',{}).get('pending') or {})
+                and sp.apply_impression_rewrite(bundle_state,hn)):
+            plan['options'].append(dict(id='rephrase',label='换个说法',snippet=f'（向{hn}重新表达刚才的话，等她决定是否回应）'))
+        _learning_display(plan, intl_snap, hn)
+        proposals[hn] = plan
+        if plan['available'] and 'social_insight' in (mech.get('host_skills') or []):
+            social_insight_hints[hn] = {'tone': 'caution' if plan['strained'] else 'open', 'label': plan['hint']}
+    intl_snap.pop('body_feedback',None)
     rt_prologue = (bundle_state.get('runtime') or {}).get('prologue')
     return {'progression': progression, 'weekday': weekday, 'location': location, 'cast': cast,
             'presence': presence, 'panels': panels, 'items': items,
@@ -1077,7 +1126,7 @@ def view(store, files=None):
                         'name': c['name'],
                         'zones': list(c['zones']),
                         'min_dev': int(c['min_dev']),
-                        'snippet': c['snippet'],
+                        'snippet': f"（询问{hname}是否还愿意试试{c['cue_hint'].split('，')[0]}，等她回应）",
                         'cue_hint': c['cue_hint'],
                     }
                     for c in cues
@@ -1109,6 +1158,7 @@ def view(store, files=None):
                 for k, v in (bundle_state.get('npc_mind') or {}).items()
                 if isinstance(v, dict)
             },
+            'relation_options': proposals,
             'mind_cues': {
                 k: {
                     'coy_fluster': str((v or {}).get('last_shift_kind') or '') == 'coy_fluster',
@@ -1122,10 +1172,12 @@ def view(store, files=None):
             'vigilance': parse_public_vigilance(memory, save_state=bundle_state),
             'passive_tiers': [dict(x) for x in sp.passive_levels(store.root)],
             'host_skills': sp.host_skills_view(bundle_state),
+            'growth': sp.growth_view(bundle_state),
             'social_insight_hints': social_insight_hints,
             'secrets_unlocked': list(mech.get('secrets_unlocked', [])),
             'intel': {
                 **intel_state,
+                'su_defection_confirmed': save_store.su_cover_confirmed(bundle_state.get('intel')),
                 'cur_day': max(1, cur_day),
                 'leverage_min_biz': (
                     min(int(intel_cat.get('leverage_min_biz', 60)), 45)
@@ -1136,7 +1188,7 @@ def view(store, files=None):
                     28 if int(((bundle_state.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉', 0) or 0) >= 100
                     else (18 if int(((bundle_state.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉', 0) or 0) >= 80 else 10)
                 ),
-                'pr_suppress_breaks_lock': int(((bundle_state.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉', 0) or 0) >= 100,
+                'pr_suppress_breaks_lock': False,
                 'pr_suppress_used_today': int((intel_state or {}).get('pr_suppress_day', 0) or 0) >= max(1, cur_day),
                 'leverage_refill_used_today': int((intel_state or {}).get('leverage_refill_day', 0) or 0) >= max(1, cur_day),
                 'all_catalog_consumed': (
@@ -1150,7 +1202,7 @@ def view(store, files=None):
                 'concierge_biz_discount': sp.concierge_biz_discount(
                     int(((bundle_state.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉', 0) or 0)
                 ),
-                'catalog': intel_cat.get('items', []),
+                'catalog': sp.intel_view(bundle_state,intel_cat.get('items', [])),
             },
             'tasks': engine._parse_task_block(memory),
             'shop_state': sp.parse_shop_echo_block(memory),
@@ -1480,12 +1532,8 @@ def operation(root, files, proposed, text='', explicit=False):
         active_list = bundle_state['items'].get('active', [])
         rec = next((it for it in active_list if it.get('id') == proposed['item_id']), None)
         non_giftable = (fields.get('可赠予') == '否') or (isinstance(rec, dict) and rec.get('giftable') is False)
-        if not non_giftable:
-            shop_cat = sp.load_shop_catalog(root, optional=True)
-            for shop_it in shop_cat.get('items', []):
-                if shop_it.get('name') == item_name and shop_it.get('giftable') is False:
-                    non_giftable = True
-                    break
+        if rec is None or not save_store.usable_item(rec):
+            raise rr.RoundError('物品未持有或已过期')
         if non_giftable:
             raise rr.RoundError('该道具为宿主专用不可赠予物品')
         qty = engine._int_of(fields.get('数量', '1'), 1)
@@ -1511,7 +1559,7 @@ def operation(root, files, proposed, text='', explicit=False):
         bundle_state, _, _ = save_store.load_bundle(root, files)
         active_list = bundle_state['items'].get('active', [])
         rec = next((it for it in active_list if it.get('id') == proposed['item_id']), None)
-        if rec is None or rec.get('status') != '仓库中' or int(rec.get('quantity', 0)) < 1:
+        if rec is None or not save_store.usable_item(rec):
             raise rr.RoundError('该活跃道具不存在或不可使用')
         if rec.get('usage_mode') == 'consumable_host' or str(rec.get('system_effect', '')).startswith('host_stamina:'):
             raise rr.RoundError('宿主体力恢复道具请通过免费恢复入口使用')
@@ -1574,7 +1622,7 @@ def operation(root, files, proposed, text='', explicit=False):
         bundle_state, _, _ = save_store.load_bundle(root, files)
         active_list = bundle_state['items'].get('active', [])
         rec = next((it for it in active_list if it.get('id') == proposed['item_id']), None)
-        if rec is None or rec.get('status') != '仓库中' or int(rec.get('quantity', 0)) < 1:
+        if rec is None or not save_store.usable_item(rec):
             raise rr.RoundError('待部署装置不存在或不可用')
         if rec.get('usage_mode') != 'deployable_device' and not str(rec.get('system_effect', '')).startswith('deploy_device:'):
             raise rr.RoundError('该道具不是可部署的场景装置')
@@ -1611,7 +1659,7 @@ def operation(root, files, proposed, text='', explicit=False):
         bundle_state, _, _ = save_store.load_bundle(root, files)
         deployed_list = bundle_state['items'].get('deployed', [])
         dev = next((it for it in deployed_list if it.get('id') == proposed['item_id']), None)
-        if dev is None:
+        if dev is None or not save_store.device_channel(dev):
             raise rr.RoundError('未找到可远程查看的已部署装置')
         if not explicit:
             has_inspect = bool(re.search(r'远程|监控|画面|针孔|摄像头|录音|监听|窃听|回看|回听|查看.*装置|看一眼.*画面', text or ''))
@@ -1632,7 +1680,9 @@ def operation(root, files, proposed, text='', explicit=False):
         if ks is None:
             raise rr.RoundError('该私密珍藏物品不存在或已归还')
         owner = ks.get('owner', '')
-        if act_type in ('confront', 'use_intimate') and owner not in cast_here:
+        if ks.get('sealed') and act_type!='return_secret':
+            raise rr.RoundError('珍藏已封存')
+        if act_type in ('confront', 'use_intimate') and owner not in save_store.room_actors(bundle_state['intimate'],cast_here):
             raise rr.RoundError(f'当面出示或亲密复用须与失主 {owner} 身处同一场景')
         if act_type == 'return_secret':
             owner_loc = (presence.get(owner) or {}).get('location', '')
@@ -1776,6 +1826,9 @@ def settle(store, body, files, sequence, request_id):
             parsed = sp.resolution(store.root, files, body)
             cost = parsed['cost']
             runtime, settlement = sp.apply_staged(store, engine, stage, body, files, parsed)
+            cost_detail = _display_cost(cost, body['resolution'].get('category'), parsed)
+            if cost_detail and isinstance(settlement, dict):
+                settlement['cost_detail'] = cost_detail
             if isinstance(settlement, dict) and '_scene_known_by' in settlement:
                 scene_known_by = settlement.pop('_scene_known_by')
         else: cost = quote(store.root, files, op)
@@ -2112,8 +2165,16 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
         if not dev:
             return None
         dev_loc = dev.get('location', '')
-        remote_cast = scene_cast(state.get('presence') or {}, mem_text, dev_loc)
-        eff = str(dev.get('system_effect') or '')
+        channel = save_store.device_channel(dev)
+        if not channel:
+            return None
+        import injection_core as ic
+        intl = bundle_state.get('intimate') or {}
+        sub = intl.get('sub_location','')
+        known = (state.get('location') == dev_loc and intl.get('room_confirmed')
+                 and ic.zone_matches_scene(dev,dev_loc,sub) and ic.spot_matches_sub_location(dev.get('spot'),sub))
+        remote_cast = save_store.room_actors(intl,state.get('cast',[])) if known else []
+        eff = dev['system_effect']
         if 'aroma' in eff:
             instr = (
                 f"玩家正通过手机端查验暗藏于【{dev_loc} · {dev.get('spot') or '隐蔽角落'}】的定时扩香装置「{dev['name']}」的运行状态与香氛余量。"
@@ -2130,25 +2191,12 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
                 'remote_cast': [],
                 'instruction': instr,
             }
-        feed_kind = (
-            '远程监听实时录音' if 'audio' in eff
-            else ('抗反窃听加密终端远程查看广角实时画面' if 'camera_pro' in eff else '加密手机端远程查看针孔实时画面')
-        )
-        return {
-            'kind': 'inspect_deployed',
-            'device': {
-                'id': dev['id'], 'name': dev['name'], 'location': dev_loc,
-                'spot': dev.get('spot') or '隐蔽角落', 'hidden': bool(dev.get('hidden', True)),
-                'installed_clock': dev.get('installed_clock', ''), 'desc': dev.get('desc', ''),
-            },
-            'remote_location': dev_loc,
-            'remote_cast': remote_cast,
-            'instruction': (
-                f"玩家正通过{feed_kind}，目标装置「{dev['name']}」暗藏于【{dev_loc} · {dev.get('spot') or '隐蔽角落'}】。"
-                f"此刻该地点真实在场人物为：{('、'.join(remote_cast) if remote_cast else '空无一人')}。"
-                "请用 [N] 旁白与 [A:徐志北] 细腻描写主角透过屏幕/耳机窥见的该处实时私密画面或听到的真实动静（遵循信息差，严禁把远程人物写成 [D:远程人物] 台词行，远处人声一律在 [N] 中用引号自然呈现）。"
-            ),
-        }
+        rule = '只描述已确认的声音，禁止画面或视觉推断' if channel=='audio' else '只描述已确认的可见动作，禁止声音或台词'
+        return {'kind':'inspect_deployed', 'channel':channel,
+                'device':{k:dev.get(k) for k in ('id','name','location','spot','hidden','installed_clock')},
+                'remote_location':dev_loc,'remote_cast':remote_cast,
+                'instruction': f'检查{dev["name"]}。{rule}。人物范围限于已确认同室的名单。'
+                               + ('、'.join(remote_cast) if remote_cast else '缺少同室依据，只描述设备状态，不能推断无人。')}
     if code == 'deploy_item':
         item = next((it for it in active_list if it.get('id') == resolved.get('item_id')), None)
         if not item:
@@ -2252,8 +2300,8 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
             )
         else:
             use_instr = (
-                f"玩家在本轮行动中正式动用随身道具「{qty_prefix}{item['name']}」（目标：{target}；{use_boundary}；质感与用法：{desc_txt}）。"
-                + (f"该道具触发【{eff_human}】，请将触感、气味、温热/潮红与神态松动自然融入本幕互动（禁直呼机制或数值词）。" if eff_human else "请将道具实物触感与用法自然融入本幕互动。")
+                f"玩家提议使用道具「{qty_prefix}{item['name']}」（目标：{target}；{use_boundary}；质感与用法：{desc_txt}）。"
+                + (f"如实际使用，在同一句写清物品、对象和具体动作。拒绝或仅持有不生效。仅按已登记用途【{eff_human}】描写，不推断同意、泄密或态度改变。" if eff_human else "请将道具实物触感与用法自然融入本幕互动。")
             )
         return {
             'kind': 'use_item',
@@ -2280,69 +2328,15 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
         )
         pref_list = list(item.get('preferred_by') or [])
         is_preferred_gift = bool(recipient and recipient in pref_list)
-        tension_quadrant = 'neutral'
-        cast_here = list(state.get('cast') or []) if isinstance(state, dict) else []
-        privacy = str(((bundle_state.get('intimate') or {}).get('privacy') or 'open_public'))
-        if recipient in save_store.HEROINES:
-            import injection_core as ic_mod
-            hp = (bundle_state.get('panels') or {}).get(recipient) or {}
-            mind = (bundle_state.get('npc_mind') or {}).get(recipient) or {}
-            buffs_map = (((bundle_state.get('buffs') or {}).get('actors') or {}).get(recipient)) or []
-            p_loc_op = str((((bundle_state.get('presence') or {}).get('徐志北') or {}).get('location')) or '')
-            sub_loc_op = str(((bundle_state.get('intimate') or {}).get('sub_location')) or '')
-            aura_map_op, _ = ic_mod.collect_passive_aura_map(
-                bundle_state, active_cast=[recipient], location=p_loc_op, sub_location=sub_loc_op,
-            )
-            has_sens_op = ic_mod._sensual_buff_level(buffs_map, aroma_active=aura_map_op.get(recipient, 0)) >= 1
-            cur_day_op = int((((bundle_state.get('runtime') or {}).get('clock') or {}).get('day')) or 1)
-            tp = _compute_tension_from_bundle(
-                ic_mod,
-                bundle_state,
-                recipient,
-                cur_day=cur_day_op,
-                privacy=privacy,
-                has_buff=has_sens_op,
-                resentment=mind.get('resentment', 0),
-            )
-            tension_quadrant = tp.get('quadrant', 'neutral')
-        public_multi = (privacy == 'open_public' and len(cast_here) >= 2)
-        rec_passive_lv = 0
-        if recipient in save_store.HEROINES:
-            raw_pas_str = str(((bundle_state.get('panels') or {}).get(recipient) or {}).get('被动', '0'))
-            m_pas = re.search(r'(\d+)', raw_pas_str)
-            rec_passive_lv = int(m_pas.group(1)) if m_pas else 0
+        privacy = str((bundle_state.get('intimate') or {}).get('privacy') or 'open_public')
+        react_guide = (
+            f'由{recipient}根据当下意愿回应。收下、暂存、推回和试穿分开写清，未发生的步骤留待之后。'
+            '同场有其他人或同时交付多件时，写清谁接了哪一件。'
+        )
         if is_intimate_gift:
-            if rec_passive_lv >= 4 and tension_quadrant != 'resentful' and not public_multi:
-                react_guide = (
-                    f"该物品属私密贴身礼赠，但你对 {recipient} 已具备「深渊支配 Lv.4」心理压制，"
-                    "她虽略感羞赧或矜持犹豫，仍会顺从或半推半就收下（无须强硬拒收）。"
-                )
-            elif tension_quadrant in ('resentful', 'true_reject') or (public_multi and tension_quadrant != 'yielding'):
-                react_guide = (
-                    f"该物品属明显越界的私密贴身礼赠，且当前 {recipient} 防线严密/存在反感或有他人在场，"
-                    "请严格贴合角色性格与当前态势演出惊愕、冷脸斥责或尴尬当场推回礼盒（严禁强行欣然收下）。"
-                )
-            elif tension_quadrant == 'coy_tension':
-                react_guide = (
-                    f"该物品属私密贴身礼赠，当前 {recipient} 处于欲拒还迎张力态，"
-                    "可刻画耳根发烫、嘴上嗔怪没分寸或不合适，但未真推开而半推半就收下或先搁在手边。"
-                )
-            elif tension_quadrant == 'yielding':
-                react_guide = (
-                    f"该物品属私密贴身礼赠，当前 {recipient} 防线已松动且关系到位，"
-                    "可自然流露隐秘悸动并欣然收下，顺势谈及质感贴合度或留待独处试穿。"
-                )
-            else:
-                react_guide = (
-                    f"该物品属私密贴身礼赠，请结合 {recipient} 当前好感、羞耻与场合隐私审慎演绎回应；"
-                    "若防线仍高或场合不宜则婉拒退回，不可生硬顺从。"
-                )
-        elif tension_quadrant == 'resentful':
-            react_guide = f"当前 {recipient} 对主角心存明显裂痕与防备，请按人设体现冷淡疏离，可直接拒收推回或冷处理。"
-        else:
-            react_guide = "请具体描写递交时的手部接触、拆看反应与角色性格回应。"
-        if is_preferred_gift and tension_quadrant not in ('resentful', 'true_reject'):
-            react_guide += f"（该礼正合 {recipient} 平日品味偏好，收下时可自然流露惊喜与受用神色。）"
+            react_guide += '涉及贴身物品，考虑她此刻的隐私与场合。'
+        if is_preferred_gift:
+            react_guide += '这件礼物符合她平时的喜好，仍由她决定是否接收。'
         gift_eff = str(item.get('system_effect') or '').strip()
         gift_eff_human = humanize_item_effect(gift_eff) if gift_eff.startswith('buff:') else ''
         fused_from = list(item.get('fused_from') or [])
@@ -2365,20 +2359,9 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
                 )
                 st_tr = gate_tr.get('story_stance', 'flustered_comply')
                 tags_tr = '、'.join(w_meta_tr.get('sensory_tags') or ())
-                if st_tr == 'willing':
-                    wear_guide = (
-                        f" 玩家并顺势请 {recipient} 当场试穿/替她戴上（材质：{tags_tr or '贴肤合衬'}）："
-                        "她欣然接受并当场戴好或换上，自然落笔初穿时的贴肤温差、微颤与眼神交互。"
-                    )
-                elif st_tr == 'flustered_comply':
-                    wear_guide = (
-                        f" 玩家并顺势请 {recipient} 试穿/戴上（材质：{tags_tr or '贴肤合衬'}）："
-                        "她耳根发烫略作嗔怪推辞，但半推半就还是换上/让你替她戴好，自然写出初穿后的羞赧反差。"
-                    )
-                else:
-                    wear_guide = (
-                        f" 玩家顺势提出请她当场试穿，但【当前场合或防线暂不宜当场换穿（{gate_tr.get('story_reason', '')}）】：请优雅演出她收下放进私人衣橱，却红着脸或压低声线推说此处不便、留待日后私密独处再换给你看（不报错、不强行当场脱换）。"
-                    )
+                wear_guide = f'玩家请{recipient}试穿或戴上。材质{tags_tr or "见物品说明"}。'
+                if st_tr not in ('willing', 'flustered_comply'):
+                    wear_guide += f'当前不宜换穿（{gate_tr.get("story_reason", "")}），收礼与否另判。'
         return {
             'kind': 'transfer_item',
             'item': {
@@ -2392,7 +2375,7 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
             'wear_after': wear_after,
             'is_intimate_gift': is_intimate_gift,
             'is_preferred_gift': is_preferred_gift,
-            'tension_quadrant': tension_quadrant,
+
             'instruction': f"玩家试图将「{item['name']}」×{qty} 亲手赠予在场的 {recipient}（{item.get('desc', '')[:80]}）；{react_guide}{wear_guide}",
         }
     if code == 'keepsake_action':
@@ -2406,11 +2389,6 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
         cond_lbl = save_store.KEEPSAKE_CONDITION_LABELS.get(ks.get('condition', ''), '尚带余香')
         method_lbl = save_store.KEEPSAKE_METHOD_LABELS.get(ks.get('method', ''), '私密留存')
         aware_str = '失主此前已知晓' if ks.get('owner_aware') else '失主此前浑然未觉'
-        reaction_spine = {
-            '沈知韫': '端庄克制骤裂、耳根与锁骨泛起潮红、声音压低发颤，羞愤与隐秘悸动交织',
-            '苏婉青': '先是一瞬微怔随即唇角挑起危险魅惑的弧度，反客为主试探质问或顺势挑逗',
-            '徐念薇': '清冷疏离外壳骤然绷紧、耳尖发烫、眼神冷厉闪躲并强装镇定低声斥责',
-        }.get(owner, '神色微妙变化')
         if act_type == 'sniff_play':
             inst = (
                 f"玩家取出私密珍藏「{owner}的{kname}」（来源：{method_lbl}；状态：{cond_lbl}；{aware_str}）私下嗅闻把玩。"
@@ -2420,13 +2398,10 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
         elif act_type == 'confront':
             inst = (
                 f"玩家当着在场的 {owner} 面亮出私密珍藏「{kname}」（来源：{method_lbl}；状态：{cond_lbl}；{aware_str}）以试探其反应。"
-                f"请紧扣 {owner} 性格呈现即时反应（{reaction_spine}），并依据当前堕落/羞耻/好感深度推进羞耻破防或拉扯博弈。"
+                f"只写 {owner} 实际看见的物品和当下答复，不替她推断来历。"
             )
         elif act_type == 'use_intimate':
-            inst = (
-                f"玩家在亲密互动中拿出「{owner}的{kname}」（状态：{cond_lbl}；{aware_str}），让 {owner} 重新穿戴、套弄或作为缠绕/擦拭的贴身情趣道具复用。"
-                f"请落实布料拉扯、温热贴肤、湿润水痕与 {owner} 羞耻又顺从/挣扎的声息反应（{reaction_spine}）。"
-            )
+            inst = f"玩家拿出「{owner}的{kname}」，询问她是否愿意再用。等她明确回应，可以拒绝、改法或收起。"
         else:
             inst = (
                 f"玩家将此前收存的「{owner}的{kname}」（状态：{cond_lbl}；{aware_str}）悄然放回原处或留置在 {owner} 容易发现的隐蔽位置。"
@@ -2457,17 +2432,8 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
         slot_lbl = save_store.WARDROBE_SLOT_LABELS.get(str(w_meta.get('slot') or ''), '服饰')
         bold_lbl = save_store.WARDROBE_BOLDNESS_LABELS.get(int(w_meta.get('boldness') or 2), '贴身')
         tags_str = '、'.join(w_meta.get('sensory_tags') or ())
-        spine = {
-            '沈知韫': '端庄克制与羞耻反差并存，嘴上轻斥不合体统、耳根潮红微颤',
-            '苏婉青': '表面从容含笑打量甚至反撩试探，眼底却掠过明艳纵容与暗涌潮意',
-            '徐念薇': '清冷孤傲外壳骤紧、别开视线咬唇僵持，指节微白却藏不住羞赧',
-        }.get(rec, '贴合人设真实反应')
-        stance_guide = {
-            'willing': f"{rec} 对此接受度足够，会自然收下并按你意思当场或转身换上，随后展现新衣贴肤后的体态与微颤（{spine}）。",
-            'flustered_comply': f"{rec} 初看略显窘迫羞赧、嘴上稍作推辞，但并未真拒，终在你的注视或哄劝下半推半就换上（{spine}）。",
-            'reluctant_negotiate': f"{rec} 对该尺度衣物明显抗拒与迟疑，请真实刻画拉扯试探、顾忌场合与心理防线（只有顺势哄劝或氛围压迫到位才可能松口，否则可先搁置或暂拒）。",
-            'refuse': f"{rec} 当前防线或场所隐私绝对无法接受这件「{bold_lbl}」衣物，请严格按人设演出惊愕、冷脸斥责或当场推回（严禁无视人设强行顺从穿上）。",
-        }.get(stance, '')
+        stance_guide = ('由她决定是否换穿，明确拒绝立刻生效。' if stance in ('willing','flustered_comply')
+                        else '当前不宜换穿，可以搁置或另作安排。')
         wear_hint = str(w_meta.get('wear_prompt_hint') or w_item.get('desc') or '')[:80]
         inst = (
             f"玩家取出 {rec} 私人衣橱中的{slot_lbl}「{w_item['name']}」（尺度：{bold_lbl}"
@@ -2490,6 +2456,16 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
             'instruction': inst,
         }
     return None
+
+
+def _delivery_scope(state, memory, text):
+    intl = state.get('intimate') or {}
+    room = save_store.room_actors(intl,state['cast'])
+    anchors = [(a['id'],a['text'],a['known_by']) for a in memory.get('anchors',[])]
+    return rr._digest(rr._json([state['location'],room,intl.get('sub_location'),intl.get('privacy'),
+        bool(intl.get('scene_active')),sc.contact_stopped(text),anchors,
+        [(w,(intl.get('withdrawal_tracker') or {}).get(w), (intl.get('tipsy_turns') or {}).get(w),
+          (intl.get('afterglow_window') or {}).get(w)) for w in room]]))
 
 
 def packet(story, prepared, key, text, command=None, previous_error='', selected=None, reservation=None, *, lazy_live_txt=False):
@@ -2532,12 +2508,11 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
         effective['intimate'] = {
             **(effective.get('intimate') or save_store.default_intimate()),
             'scene_active': False, 'session_beats': 0, 'privacy': 'open_public',
-            'sub_location': '', 'present_actors': list(effective['cast']) if move_comps else [], 'noise_risk': 0,
+            'sub_location': '', 'room_confirmed': False, 'present_actors': list(effective['cast']) if move_comps else [], 'noise_risk': 0,
         }
     eff_intl = effective.get('intimate') or {}
-    eff_present = [a for a in (eff_intl.get('present_actors') or []) if a in effective['cast']]
-    history_audience = eff_present if eff_present else effective['cast']
-    remote_vitals_targets = list(op_detail.get('remote_cast') or []) if (op_detail and op_detail.get('kind') == 'inspect_deployed') else []
+    history_audience = save_store.room_actors(eff_intl, effective['cast'])
+    remote_vitals_targets = []  # Device feeds never grant access to private panels.
     effective['remote_vitals_targets'] = remote_vitals_targets
     limits=sp.memory_policy(story.root)
     visible_rows = []
@@ -2546,6 +2521,8 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
         path, turn = pair
         input_visible = all(n in turn.get('input_known_by', turn.get('known_by', [])) for n in history_audience)
         reply_visible = all(n in turn.get('messages_known_by', turn.get('known_by', [])) for n in history_audience)
+        if '徐志北' not in turn.get('messages_known_by', turn.get('known_by', [])) and save_store.PHYS_RESULT.search(str(turn.get('messages'))):
+            reply_visible = False
         if not (input_visible or reply_visible):
             continue
         if path is not None:
@@ -2585,6 +2562,8 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
                 ]
                 for m in visible_last[-2:]:
                     raw_t = sc.strip_dialogue_subtext(str(m['text']))
+                    if save_store.PHYS_RESULT.search(raw_t):
+                        continue
                     t_clean = re.sub(r'\s+', ' ', raw_t).strip()[:90]
                     if not t_clean:
                         continue
@@ -2796,10 +2775,10 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
                 **({'resolution_policy':sp.resolution_policy(preview_cost['kind'], (selected or {}).get('option_id'), intimate_mode=intimate_mode_now)} if charged else {}),
                 'output_contract': contract, 'instruction': '先执行读取阶段：逐一照用packet.path和packet.read_ranges中的start_line/end_line调用read_file_part，读完每一段；header显示请求范围不代表正文已齐，核对实际返回的末行。需要时补齐截断正文，文件末尾空白不作为未读正文。再读required_memory_reads与required_history_reads，最后生成完整JSON；只允许reading_tools和本任务文件路径，grep_code只定位不计正文覆盖，禁止list_files/find_files或读取许可外文件；其余旧事实按本任务精确行号或归档索引补读。返回单个裸JSON，生成连贯剧情及decision中的A/B/C；无需演完一场戏，不写旧完整回合、L1或SYSTEM_LOG。'}
     if charged:
-        envelope['instruction'] += ' 必须同时返回resolution并逐项遵循resolution_policy：普通付费action即使只澄清或未发生移动也必须交完整conditions对象，字段名称不改；SYSTEM才允许无条件。已预检的operation_context.requested直接对应玩家原文与登记别名，不再猜地点。只分类和提供依据，不计算成本/最终面板；免费休息为SYSTEM且实际休息推进，睡眠有正文起止，不以短休冒充整夜。判档/事件/事实/时间只按当前资料；不能把人物系统数值或玩家私有记忆写成NPC知情。'
+        envelope['instruction'] += ' 必须同时返回resolution并逐项遵循resolution_policy：普通付费action即使只澄清或未发生移动也必须交完整conditions对象，字段名称不改；SYSTEM才允许无条件。已预检的operation_context.requested直接对应玩家原文与登记别名，不再猜地点。只分类和提供依据，不计算成本/最终面板；女主体力低于35要给减负选项，15及以下禁止高负荷，零只保留无负荷相处与恢复。括号、快捷和补标签同限。停止立即生效。免费休息为SYSTEM且实际休息推进，睡眠有正文起止，不以短休冒充整夜。判档/事件/事实/时间只按当前资料；不能把人物系统数值或玩家私有记忆写成NPC知情。'
     last_seq = int(all_rows[-1][1].get('sequence', 0)) if all_rows else 0
     recent_seqs = [meta[1] for meta, _ in recent]
-    bundle_state_scope, _, _ = save_store.load_bundle(story.root, files)
+    bundle_state_scope, memory_scope, _ = save_store.load_bundle(story.root, files)
     all_unlocked_scope = [str(x).strip() for x in ((bundle_state_scope.get('mechanics') or {}).get('secrets_unlocked') or ()) if str(x).strip()]
     sec_reg_scope = sc.load_secret_guard_registry(story.root)
     cast_set_scope = set(effective['cast'])
@@ -2821,7 +2800,7 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
             'references': refs, 'last_committed_sequence': last_seq, 'recent_sequences': recent_seqs,
             'archive_index': archive_index, 'memory_index': memory_index, 'omitted_archive': omitted_archive,
             'selection': selected, 'previous_validation_error':previous_error,
-            'interaction_scope': rr._digest(rr._json([effective['location'], effective['cast'], active_unlocked_scope])),
+            'interaction_scope': rr._digest(rr._json([effective['location'], effective['cast'], active_unlocked_scope, _delivery_scope(effective,memory_scope,text)])),
             'cost_preview': preview_cost,
             'delivered_echo_ids': delivered_echo_ids,
             'director_roll': director_roll,
@@ -2929,7 +2908,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         move_comps_v2 = _normalize_move_companions(req_op_v2.get('companions'), live_state.get('cast'), strict=False)
         eff_intl_v2.update({
             'scene_active': False, 'session_beats': 0, 'privacy': 'open_public',
-            'sub_location': '', 'present_actors': list(scenario.get('cast') or move_comps_v2) if move_comps_v2 else [], 'noise_risk': 0,
+            'sub_location': '', 'room_confirmed': False, 'present_actors': list(scenario.get('cast') or move_comps_v2) if move_comps_v2 else [], 'noise_risk': 0,
         })
     eff_loc_v2 = scenario.get('location', live_state['location'])
     eff_cast_v2 = scenario.get('cast', live_state['cast'])
@@ -2964,11 +2943,23 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         'suspended_auras': eff_susp_auras_v2,
         'counters': copy.deepcopy(bundle_state.get('counters') or {}),
         'remote_vitals_targets': list(scenario.get('remote_vitals_targets') or []),
-        'mechanics': copy.deepcopy(bundle_state.get('mechanics') or {}),
+        'mechanics': {k:copy.deepcopy(v) for k,v in bundle_state['mechanics'].items()
+                      if k not in ('visits','passive_events','achievements','specializations','physiology_history','physiology_seed','pregnancy_latent_until','host_opportunities')},
         'npc_mind': copy.deepcopy(bundle_state.get('npc_mind') or save_store.default_npc_mind()),
         'prologue_active': bool((layers_bundle or {}).get('prologue_active', False)),
     }
     cast = effective_state['cast']
+    audience = save_store.room_actors(eff_intl_v2,cast)
+    project_physiology(effective_state, bundle_state, audience)
+    # Player-only history and drafts must not enter either model protocol.
+    effective_state.pop('growth',None)
+    plans = effective_state.pop('relation_options',{})
+    if len(audience)==1 and eff_intl_v2.get('privacy')=='locked_private' and not scenario.get('remote_vitals_targets'):
+        owner = next(iter(audience))
+        methods = {z:row['agreed_method'] for z,row in plans.get(owner,{}).get('learning',{}).items() if row.get('agreed_method')}
+        if methods:
+            eff_intl_v2['agreed_methods'] = {owner:methods}
+    memory_text = re.sub(r' *\| 怀孕 (True|False)', '', memory_text)
     references = context.get('references', [])
     text_input = packet_data.get('input', '')
     story_prefs = load_story_prefs(story.root)
@@ -2980,58 +2971,34 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
     last_seen_seq = opts.get('last_committed_sequence', 0)
     if type(last_seen_seq) is not int or last_seen_seq < 0:
         last_seen_seq = 0
-    raw_synced_flags = opts.get('synced_zone1_flags')
+    stopped = sc.contact_stopped(text_input) or bool(eff_intl_v2.get('scene_active') and
+        set(audience) - set(eff_intl_v2.get('session_participants') or audience))
+    if stopped:
+        effective_state['contact_stopped'] = True
+        eff_intl_v2.update(scene_active=False,session_beats=0,agreed_methods={})
     pflags_now = sc.compute_zone1_persona_flags(effective_state, memory_text)
-    can_reuse_synced_flags = False
-    if (not is_fresh) and isinstance(raw_synced_flags, dict) and 'vig' in raw_synced_flags and 'intl' in raw_synced_flags:
-        synced_stage = raw_synced_flags.get('char_stage')
-        synced_sec = raw_synced_flags.get('unlocked_secrets')
-        stage_keys_match = (
-            isinstance(synced_stage, dict)
-            and set(synced_stage.keys()) == set(pflags_now['char_stage'].keys())
-        )
-        synced_sec_norm = (
-            [str(x).strip() for x in synced_sec if str(x).strip()]
-            if isinstance(synced_sec, list) else None
-        )
-        sec_match = (
-            synced_sec_norm is not None
-            and set(synced_sec_norm) == set(pflags_now['unlocked_secrets'])
-        )
-        can_reuse_synced_flags = stage_keys_match and sec_match
-    if can_reuse_synced_flags:
-        zone1_flags = {
-            'vig': bool(raw_synced_flags.get('vig')),
-            'intl': bool(raw_synced_flags.get('intl')),
-            'char_stage': dict(synced_stage),
-            'unlocked_secrets': list(synced_sec_norm),
-        }
-    else:
-        zone1_flags = {
-            'vig': sc._needs_vigilance_rules(effective_state, memory_text),
-            'intl': sc._needs_intimate_zone1(effective_state, memory_text),
-            'char_stage': pflags_now['char_stage'],
-            'unlocked_secrets': list(pflags_now['unlocked_secrets']),
-        }
+    zone1_flags = dict(pflags_now, vig=sc._needs_vigilance_rules(effective_state,memory_text),
+                       intl=sc._needs_intimate_zone1(effective_state,memory_text))
+    scope = _delivery_scope(effective_state,layers_bundle,text_input)
     anchor_history_mode = story_prefs.get('anchor_history_mode', 'balanced')
 
     zone0_global = sc.build_zone0_global(
         story.root, mode=protocol_mode, protagonist_style=protagonist_style,
         custom_rules=story_prefs,
     )
-    # Zone 1 strictly excludes transient offstage references and freezes vig/intl/char_stage flags per session
-    # so same-scene KV prefix cache stays 100% byte-identical across turns; offstage profiles/address locks
-    # and mid-session craft guides are delivered losslessly once per session in Zone 2.
+    # Freeze only within the current witness and continuity boundary.
     zone1_scene = sc.build_zone1_scene(
         story.root, effective_state, cast, (),
         memory_text=memory_text, extra_text='', mode=protocol_mode,
         protagonist_style=protagonist_style, frozen_flags=zone1_flags,
     )
+    zone1_scene += '\n当前房间知情范围为' + ('、'.join(audience) or '仅徐志北') + '。另室人员没有目击权限。'
     zone0_sha = rr._digest(zone0_global.encode('utf-8'))
     zone1_sha = rr._digest(zone1_scene.encode('utf-8'))
 
     include_full_anchor = (
-        is_fresh or last_seen_seq <= 0
+        is_fresh or last_seen_seq <= 0 or not synced_z0 or not synced_z1
+        or not isinstance(opts.get('prev_state_hashes'),dict) or opts['prev_state_hashes'].get('scope') != scope
         or (bool(synced_z0) and synced_z0 != zone0_sha)
         or (bool(synced_z1) and synced_z1 != zone1_sha)
     )
@@ -3040,7 +3007,10 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
     injected_memory_fps = [x for x in (opts.get('injected_memory_fps') or ()) if isinstance(x, str) and x] if not include_full_anchor else []
     prev_state_hashes = opts.get('prev_state_hashes') if (not include_full_anchor and isinstance(opts.get('prev_state_hashes'), dict)) else None
 
-    history = packet_data.get('accepted_history', [])
+    history = sc.sanitize_history_for_context([
+        {k:v for k,v in turn.items() if k not in ('decision','handoff')}
+        for turn in packet_data.get('accepted_history', []) if isinstance(turn,dict)
+    ],keep_thought_turns=0)
     recent_seqs = context.get('recent_sequences', [])
     new_history_only = [
         item for item, seq in zip(history, recent_seqs) if seq > last_seen_seq
@@ -3054,23 +3024,20 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         story.root, memory_text, text_input, runtime,
         cast=cast, location=effective_state['location'], is_single=(protocol_mode == 'single_prefix_v2'),
     )
-    room_actors_v2 = [a for a in (eff_intl_v2.get('present_actors') or []) if a in cast] or list(cast)
+    room_actors_v2 = save_store.room_actors(eff_intl_v2, cast)
     sel_query_txt = str((packet_data.get('selection') or {}).get('text') or '').strip() if isinstance(packet_data.get('selection'), dict) else ''
     mem_query_v2 = (f'{text_input} {sel_query_txt}').strip()
     mem_view = save_store.retrieve_memory_view(
         layers_bundle,
-        query=mem_query_v2,
+        query=mem_query_v2, model_scope=True,
+        body_context=not stopped and eff_intl_v2.get('privacy')=='locked_private' and
+            (zone1_flags['intl'] or bool(re.search('手腕|腕部|支点|掌心',mem_query_v2))),
         cast=cast,
         present_actors=room_actors_v2,
         location=effective_state['location'],
         max_chars=3600 if include_full_anchor else 1400,
         incremental=not include_full_anchor,
         exclude_fingerprints=injected_memory_fps if not include_full_anchor else None,
-    )
-    raw_chook = opts.get('continuity_hook')
-    continuity_hook = (
-        sc.strip_dialogue_subtext(re.sub(r'[\r\n]+', ' ', str(raw_chook)).strip())[-280:]
-        if isinstance(raw_chook, str) and raw_chook.strip() else ''
     )
     is_action_turn = (not charged or (packet_data.get('cost_preview') or {}).get('kind') == 'action')
     pending_echoes = list(((bundle_state.get('shop') or {}).get('echoes') or [])) if is_action_turn else []
@@ -3127,8 +3094,8 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         director_roll=context.get('director_roll'),
         protagonist_style=protagonist_style,
         memory_view=mem_view,
-        continuity_hook=continuity_hook,
-        recent_room_continuity=context.get('recent_room_continuity'),
+        continuity_hook='',
+        recent_room_continuity=None,
         references=references,
         injected_refs=injected_refs,
         zone1_flags=zone1_flags,
@@ -3244,7 +3211,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             'injected_refs': merged_injected_refs,
             'injected_guides': merged_injected_guides,
             'memory_fps': merged_memory_fps,
-            'state_hashes': session_delta.get('state_hashes') or {},
+            'state_hashes': {**(session_delta.get('state_hashes') or {}),'scope':scope},
         },
         'delivery': {
             'id': record['id'],

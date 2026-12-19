@@ -2,7 +2,7 @@
 
 > **文档性质**：本项目完整工程架构、协议契约、内部实现与维护开发参考手册。
 > **非数据源硬声明**：本目录（`开发者功能/开发者说明/`）仅供人类开发者与工程维护代理阅读，**严禁作为 AI 剧情运行时提示词、世界书条目、知识库或上下文注入**。
-> **适用版本基线**：协议 v3 / 资料交付 v2（`dual_stream_v2` + `single_prefix_v2`） / P3 纯 JSON 三轨自包含存档（`save_store.py`） / **主推运行通道：Antigravity 独立 Worker（`agy_story_worker.py` + 独立副模型 API / 本机 `agy`）**
+> **适用范围**　任务协议 v3，资料交付 `dual_stream_v2` 与 `single_prefix_v2`，新档状态 v4、记忆 v3。正式服务由 `语音运行.py` 与 `agy_story_worker.py` 运行。
 > **Operit 2 暂停维护声明**：自 **2026-12-08** 起，为减轻两头维护负担，项目计划停止并**暂停对 Operit 2 桥接插件（`scene_chat_dev/local.story.operit_bridge/`，冻结基线 v2.3.5）的新功能同步与日常维护**，后续新能力（含 AI 道具融合旁路等）仅对接 Antigravity Worker；详情与开发约束见专项声明 [`Operit2暂停维护声明.md`](Operit2暂停维护声明.md)。
 > **面向玩家的日常使用手册**：见根目录 [`游玩指南.md`](../../游玩指南.md)；历史版本演进归档见 [`开发者功能/修订日志/README.md`](../修订日志/README.md)。
 
@@ -26,15 +26,19 @@
 | **声明** | [`Operit2暂停维护声明.md`](Operit2暂停维护声明.md) | **重要维护边界**：暂停 Operit 2 桥接插件新功能同步与日常维护、聚焦 Antigravity Worker 单轨路线的正式声明与开发约束 | **所有开发者与维护代理必读** |
 | **01** | [`01_系统总架构与模块依赖.md`](01_系统总架构与模块依赖.md) | 四端拓扑、软件分层、全仓模块依赖图、五大入口模式矩阵、`dual_stream_v2` 端到端时序图与安全隔离边界 | **所有人必读（入门首篇）** |
 | **02** | [`02_核心引擎与事务存储层.md`](02_核心引擎与事务存储层.md) | `RoundStore` 单一写者与 2PC WAL、P3 记忆知情分区、三区编译与前缀复用、人物设定和暗线过滤、玩家意图审计、后台复核与重排、认证读回执和称谓缓存 | 后端 / 引擎 / 事务维护者 |
-| **03** | [`03_数值结算与规则推进体系.md`](03_数值结算与规则推进体系.md) | `story_progression.py` 双态三档体力、9 类登记操作、12 序幕池与九大零体力 WAL 交易（37 件双轨商城 + AI 无感融合定制 + 任务防连刷 + 双轨经验被动与 4 项宿主专长）、活体导演的同室目标筛选与逐人阶段权重、场外作息抵达与 `arrivals` ETA 约定到场通道、`injection_core.py` 86 项事件全量数值闭环（双轴张力 + 激发转移/体面面具/双层羞耻 `acute_shame`/Basson 余温连潮 `afterglow_window`、六域 Buff 机械兑现与时钟/沐浴/跨夜缓退、三大自然生理态、10 日四相 HPG 周期、三女主 `HEROINE_PHYS_PROFILE` 生理指纹、双向权力天平 `control`、合意沉沦免罚闭环、5 区开发与身体记忆锚点 `body_cues`） | 游戏机制 / 规则 / 数值开发者 |
+| **03** | [数值结算与规则推进体系](03_数值结算与规则推进体系.md) | 行动证据与同场判断、体力和耐力、装备来源、五区熟练度、被动与回访、商业三轨、成就和专精 | 机制与数值开发者 |
 | **04** | [`04_后端服务与HTTP_SSE协议参考.md`](04_后端服务与HTTP_SSE协议参考.md) | Flask 入口与双同源/CSRF 安全边界、`_EventHub` + Long-Polling + SSE（`epoch` 重同步）、流式预览与付费预热门禁、正式互动/撤回/裁决/交易/AI 融合/旁路 aux/衣橱/语音全量 HTTP 路由（历史 `/api/story/snapshot`、`/preflight`、`/shop-inquiry/claim` 及实验 `scene_chat` 已下线） | API / 前后端联调 / Worker 联调开发者 |
 | **05** | [`05_前端剧场与语音引擎架构.md`](05_前端剧场与语音引擎架构.md) | 原生零构建剧场前端（`DESIGN.md` 极简现代出版物暗黑风「墨印刊 `noir`」默认主题 + 8 层原生 `@layer` 单源 CSS 架构、阅读流去框与纯文学边注、独立可滚动抉择舱、100% 可打断物理抽屉、安卓 120Hz GPU 遮挡裁剪/去动态模糊与长会话防泄漏治理、5 步撤回、独立心声 `[T:]`、中轴双向权力天平与身体记忆锚点、双模式沉浸态息与六大档案中心）、逐句韵律、双端预热与 Drama 3 声学链路、`voice_client.js` 与 `/admin` 声学工坊 | 前端 / UI / 语音引擎开发者 |
 | **06** | [`06_Operit2桥接插件架构.md`](06_Operit2桥接插件架构.md) | **[已暂停维护 · 历史归档]** Operit 2 桥接插件 `local.story.operit_bridge`（冻结于 **v2.3.5**）架构参考，详见 [`Operit2暂停维护声明.md`](Operit2暂停维护声明.md) | 仅历史查阅（非日常开发路径） |
-| **07** | [`07_数据模型_SSOT与文件格式规范.md`](07_数据模型_SSOT与文件格式规范.md) | SSOT 依赖总图与派生视图同步表、`txt文件/` 全量 JSON Schema、P3 自包含存档（`save_state.json` 含六域 Buff `carry_minutes`/`washable`/`overnight_decay`、`acute_shame`/`afterglow_window`/`tipsy_turns`/`withdrawal_tracker`/`adrenaline_window`/`public_mask`/`control`/`body_cues` 与 `attire↔wardrobe` 同步、`memory_store.json`、`近期演播.json`）、档槽格式与暗箱隔离边界 | 设定维护 / 数据结构 / 存档工具开发者 |
-| **08** | [`08_开发维护_测试排障与二次开发指南.md`](08_开发维护_测试排障与二次开发指南.md) | Android Termux / Pydroid 3 / Linux 环境生效路径、全仓 57 组活跃 Schema v3 自动化测试（含可选 `--legacy-operit` 10 组冻结桥接测试）、人物、记忆与语音回归检查，二次开发 Checklist、运维脚本与常见故障恢复手册 | 接手维护 / QA / 二次开发工程师 |
+| **07** | [数据模型与文件格式](07_数据模型_SSOT与文件格式规范.md) | 状态与记忆版本、档槽兼容性、事件来源、可见范围和单向视图 | 存档和工具开发者 |
+| **08** | [维护与验收指南](08_开发维护_测试排障与二次开发指南.md) | 隔离新档复跑、费用与回滚对账、浏览器联调、通用回归与运维 | 开发与测试人员 |
 | **附** | [`语音引擎升级方案/`](语音引擎升级方案/README.md) | 已落地 Fish Audio / Drama 3 参数与语法速查（非数据源） | 语音调参参考 |
 
 ### 快捷阅读路径
+
+**新档维护入口**　遇到版本不匹配，按 [07 存档格式](07_数据模型_SSOT与文件格式规范.md) 核对两个版本号。档案室会保留不兼容的文件，备份不保证能在当前引擎中恢复。验证使用 [08 的隔离新档命令](08_开发维护_测试排障与二次开发指南.md)，避免用现用进度测试重开或撤销。
+
+排查一次提议为何消失，可按「实际动作与回应 → 记录的来源和有效期 → 同室成员与知情范围 → 当前可选动作 → 可编辑草稿」追踪。详见[本次修订与实测范围](../修订日志/2026.12-19-新档机制、人物回访与行动账单.md)。
 
 - **刚接手项目、快速建立全景认知**：`Operit2暂停维护声明` → `01` → `07` → `08`
 - **排查「提交后卡住 / 校验失败 / 体力退款 / 断网恢复」**：`02` → `04` → `agy_story_worker.py`
@@ -60,13 +64,13 @@
 ```text
 huan-yi/                                    # 项目根目录（Android: /storage/emulated/0/互动对话项目/Gemini网页版）
 ├── 语音运行.py                              # 唯一服务端启动入口：Flask 托管 + ?thumb=avatar|plate 缩略图 + Fish/Edge TTS（Drama 3 分角色参数解禁/潜台词自动导演/context_hint/retake 重录/S2 反义词安全降级/POST /api/voice_design 代理）+ CSRF + 静态白名单
-├── save_store.py                           # P3 纯 JSON 三轨自包含存档存储层：save_state.json + memory_store.json + 近期演播.json 读写、懒/轻量单向 .txt 渲染与旧档迁移
+├── save_store.py                           # 状态 v4、三轨记忆 v3、近期 16 幕，校验版本并单向渲染文本
 ├── story_service.py                        # 正式互动 HTTP/SSE/Long-Polling 服务（37 路由：含 POST /api/story/undo 5 步无污染撤回、GET /api/story/diagnostics 诊断导出、awaiting_review 偏离裁决 /review-decision、DEFAULT_LIVE_LIMIT=10、compact 演播进度、prefs_epoch 心跳与桥接旧窗清理控制）
 ├── story_compiler.py                       # 只读确定性精编器：Zone 0 冻结规则 + 零漂移脱敏切片 Zone 1 + Zone 2 统一自然语言化道具/按需召回/指纹去重/潜台词清洗/一次性软纠偏 + Stage 2 独立缓存 stage2_system、自由文本道具提示与两级 guardrail_check
 ├── interaction_runtime.py                  # 正式连续互动协议：O(limit) 倒序分页、房间级 present_actors 历史可见性、v2 桥接跳过 170 KB live.txt 懒生成与自动 GC（保近 3 任务）、一次性 persona-correction.json 与 8 类登记操作（含 室内氛围 / use_recovery_item / 自由文本实证守卫）
-├── story_progression.py                    # 确定性资源与推进：双态三档体力(日常2/5/8·亲密1/2/3 + floor 10 + vigor双池 + 非亲密跨整点微缓气+4/+6h)、行动前撤回暂存、断电<=15硬锁、活体导演(75拍+subtext_leak遮掩铁律)、23件商城+剧情内【商城定制】T1~T4分阶解耦锁门、偏好礼确定性加值与非修改器硬护栏
+├── story_progression.py                    # 报价、结算、暂停、补给、回访、专精及商品交易
 ├── round_runtime.py                        # RoundStore 单一写者事务引擎：可重入 POSIX 锁、_ENGINE_CODE_CACHE、2PC WAL、亲密态 B 档放行与 scene_state 校验
-├── injection_core.py                       # 底层数值与存档引擎：9 大数值系统 + v4 成人深度机制（主角欲火控欲/5区身体开发与特色部位/5阶魅力收支平衡/私密珍藏盒/三级官能Buff与同室扩香光环/camera_pro低风险/advance_intimate_state）
+├── injection_core.py                       # 行动事实、人物关系、五区反馈、周期、效果与三轨经济
 ├── relationship_query.py                   # 方向性亲属称谓查询（含 intimate 私密层）、进程内 mtime JSON/JSONL 缓存与 known_by 秘密隔离视图生成器
 │
 ├── DESIGN.md                               # 前端「极简现代出版物暗黑风（Editorial Dark）」设计系统规范与 8 层 `@layer` 单源维护红线
@@ -83,7 +87,7 @@ huan-yi/                                    # 项目根目录（Android: /storag
 ├── 一键同步GitHub.py                        # 手机端纯标准库增量同步工具
 
 ├── txt文件/                                # 权威设定、规则、配置与现用资源（SSOT）
-│   ├── 互动运行配置.json                    # 唯一运行参数源（locations、aliases、intimate_continuation_costs 1/2/3 + floor 10 + vigor_*、8 项 operations、director 双轨保底与三档节奏预设）
+│   ├── 互动运行配置.json                    # 地点、操作、续拍定价、体力保护与导演配置
 │   ├── 隐秘守卫注册表.json                  # 全员暗线秘密与话量基准唯一 SSOT（S01～S04 surface_cover/unlocked_branch/leak_patterns/裁决文案 + 4 人 voice_budgets）
 │   ├── 世界变故库.json                      # 活体世界导演 2.2 统一数据源（95 拍：15 条 sensual_hook、43 条 erotic_accident 含老档单人同室 T3 与全量 motif 主题标签、6 条冷启动 max_shame=100 解锁、分阶段 sensual_spark_matrix）
 │   ├── 系统商城目录.json                    # 37 件双轨分类商品目录（深渊秘库 + 私人买手，T1~T4 统一价带、三级官能 Buff、aroma/camera_pro 装置、全 8 槽衣饰、preferred_by 偏好礼、pack_qty 与 unlock_req）
