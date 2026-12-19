@@ -167,38 +167,17 @@ class StoryService:
         panels = (state_bundle or {}).get('panels') if isinstance(state_bundle, dict) else {}
         stats = panels.get(who) if isinstance(panels, dict) else {}
         stats = stats if isinstance(stats, dict) else {}
-        try:
-            desire = int(stats.get('欲望', 0) or 0)
-        except (TypeError, ValueError):
-            desire = 0
-        try:
-            orgasm = int(stats.get('高潮', 0) or 0)
-        except (TypeError, ValueError):
-            orgasm = 0
+        # Match computeProsodyMod. An explicit voice tag can shape this line, never the whole room.
         try:
             stam = int(stats.get('体力', 100) if stats.get('体力') is not None else 100)
         except (TypeError, ValueError):
             stam = 100
-        intl = (state_bundle or {}).get('intimate') if isinstance(state_bundle, dict) else {}
-        intimate_active = bool((intl or {}).get('scene_active')) if isinstance(intl, dict) else False
-        intimate_beat = int((intl or {}).get('session_beats', 0) or 0) if isinstance(intl, dict) else 0
-        raw_actors = (intl or {}).get('present_actors') if isinstance(intl, dict) else None
-        actor_allowed = (not isinstance(raw_actors, list)) or (not raw_actors) or (who in raw_actors)
-        is_intimate = actor_allowed and (intimate_active or intimate_beat >= 1)
         s = text or ''
         has_peak_tag = bool(self._PREWARM_PEAK_TAG_RE.search(s))
         has_tension_tag = has_peak_tag or bool(self._PREWARM_TENSION_TAG_RE.search(s))
         if stam <= 15:
-            if is_intimate:
-                return {'speed_scale': 0.94, 'expressive_boost': 0.08, 'intimate_level': -1}
             return {'speed_scale': 0.95, 'expressive_boost': 0.08}
-        if is_intimate:
-            if orgasm >= 70 or desire >= 85 or has_peak_tag:
-                return {'speed_scale': 0.96, 'expressive_boost': 0.10, 'intimate_level': 3}
-            if orgasm >= 35 or desire >= 45 or intimate_beat >= 2:
-                return {'speed_scale': 0.97, 'expressive_boost': 0.08, 'intimate_level': 2}
-            return {'expressive_boost': 0.05, 'intimate_level': 1}
-        if orgasm >= 70 or desire >= 85 or has_peak_tag:
+        if has_peak_tag:
             return {'expressive_boost': 0.08}
         if has_tension_tag:
             return {'expressive_boost': 0.04}
@@ -272,7 +251,7 @@ class StoryService:
             vmap = m.get('voice_scripts') if isinstance(m.get('voice_scripts'), dict) else {}
             tiered_vs = str(vmap.get(voice_tier) or '').strip() if voice_tier in vd.VALID_TIERS else ''
             voice_script = tiered_vs or (m.get('voice_script') or '').strip()
-            polished = bool(m.get('voice_director_polished')) and bool(voice_script)
+            polished = bool(voice_script) and (m.get('voice_director_polished') is True or bool(tiered_vs))
             text = (voice_script or m.get('text') or '').strip()
             if not text:
                 continue

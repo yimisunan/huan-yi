@@ -143,271 +143,7 @@ _PLAYER_ACTION_EMBODIMENT_RE = re.compile(
 )
 
 # 5-Zone × 3-Tier concrete sensory enactment bank (replaces bare 4-char labels in Zone 2)
-_BODY_DEV_TIER_CUES = {
-    'oral': {
-        1: '唇舌被吻或轻含时不再只剩僵硬，呼吸易乱、唇瓣发软微启',
-        2: '唇齿已生习惯记忆，贴近或吻入便本能发软迎合、呼吸急促带湿意，喉间易漏闷哼',
-        3: '口舌彻底熟稔敏感，仅指腹摩挲唇瓣或温热吐息逼近便唇舌微颤湿软、下意识轻含迎缠',
-    },
-    'hand': {
-        1: '指节与腕心被握揉时易泛红发烫，力道不知不觉松软',
-        2: '掌心指腹形成条件反射，十指相扣或摩挲腕骨便指尖发麻脱力、无意识回勾抓紧',
-        3: '双手与腕心已成开关，轻蹭指缝或握腕便整条手臂发软泛红、指尖本能颤着贴合摩挲',
-    },
-    'chest': {
-        1: '隔衣轻触或揉捏双乳时乳尖很快发硬发烫，胸口起伏变急',
-        2: '双乳与乳尖极度敏锐，隔衣轻蹭便迅速挺立发酸、喉间压不住抽气，衣料摩擦即起酥麻',
-        3: '胸乳已彻底调教成敏带开关，轻拂锁骨乳尖或冷风微掠便硬挺发颤、胸脯无意识前挺迎蹭并带动身下发湿',
-    },
-    'foot': {
-        1: '脚踝与足弓被握揉时足趾无意识蜷紧，脚背泛起薄红发烫',
-        2: '足心与脚踝形成敏锐记忆，隔丝袜轻捏或指腹划过足弓便脚趾猛蜷、小腿发软漏出低喘',
-        3: '玉足丝袜已成破防开关，目光落向脚踝或指尖轻勾足心便瞬间战栗塌软、足尖不自觉贴蹭求抚',
-    },
-    'core': {
-        1: '腿根与小穴初开记忆，贴近或浅触便很快发烫泛潮、小腹发紧',
-        2: '花穴熟稔记住了节奏，刚触腿心或隔衣轻抵便迅速潮湿发软、不自觉收紧迎合',
-        3: '深处已彻底烙下身体记忆，稍受挑逗或近身压迫便湿滑发烫、穴肉本能轻绞发颤、难以自控',
-    },
-}
-_HEROINE_SIGNATURE_CONTRAST = {
-    '沈知韫': '掌权长辈越端着冷傲仪态，黑丝足踝/足弓被触时足趾蜷缩与嗓音走调的反差越刺骨',
-    '苏婉青': '温婉大嫂越顾忌名分强撑微笑，丰盈胸乳被隔衣轻蹭或托揉时越快发烫漏喘、软进怀里',
-    '徐念薇': '清冷画手越嘴硬拒人，修长冷白指节与腕骨被摩挲时越瞬间失力泛红、嘴上冷斥手却抽不回',
-}
-
-# Dynamic Zone-2-only intimate acting blueprints (zero Zone 0 / calm Zone 1 KV impact)
-_HEROINE_INTIMATE_PROFILES = {
-    '沈知韫': {
-        'archetype': '神坛跌落 × 上位反噬（40岁铁腕掌舵人/生母）',
-        'power_posture': '高位博弈、争抢主导：哪怕身处下位喘得嗓子发哑仍在冷声发号施令或咬牙反呛，绝不做逆来顺受的木偶；防线彻底碎裂时表现为反客为主死死箍住你腰身不准退的熟女病态独占',
-        'somatic_tells': '乌发散贴冷白脖颈、指尖死掐你肩背/后颈留下红痕、超薄黑丝长腿本能盘绞腰际或细跟/足尖抵胸推拒又泄力滑落、下巴微扬强压喉间低哑鼻音',
-        'voice_and_thought': '床话短促带命令与冷嘲反问，破防后转低哑沙哑失控低唤；[T:] 为掌舵人威严寸裂的冷厉自嘲与滚烫母兽独占',
-        'forbidden': '严禁写成哭哭啼啼求饶的软糯小媳妇，严禁喊「轻一点嘛/人家受不了了」等娇嗔腔',
-        'retag': '[clenched teeth, husky, breathless]',
-        'stage_samples': {
-            'stage1': (
-                '[A:沈知韫] 她被你按在桌沿动弹不得，乌发散开一缕贴在冷白脖颈上，非但没软着躲开，反而反手死死扣住你手腕、黑丝脚尖绷直抵在你小腹上发狠外推，指尖却把你袖口掐出了褶。\n'
-                '[T:沈知韫] 胆子真是肥了，连亲妈都敢这么按着揉……腿根怎么不受控发烫了，不行，绝不能让他看出我呼吸已经乱了。\n'
-                '[D:沈知韫] [clenched teeth, husky, breathless] 嗯、唔……手松开！[panting low, forced cold] 徐志北，你把那点小心思收一收——哈啊，别以为按住我就能骑到妈头上来。'
-            ),
-            'stage2': (
-                '[A:沈知韫] 你的掌心骤然收紧狠揉她臀肉往怀里按，她下巴微扬强撑着不肯闭眼，指甲却猛地掐进你后肩留下一排红印，超薄黑丝包裹的小腿在半空绷直又无力垂落。\n'
-                '[T:沈知韫] 疯了……他那根硬烫的东西隔着布料抵得我小腹直发麻，明明该一巴掌扇醒他，我的手怎么只会死抠着他肩膀不放……\n'
-                '[D:沈知韫] [clenched teeth, husky, breathless] 哈啊……力气就这点？[gasp] 抬起头看着妈——[panting low, husky] 既然敢做到这一步，嗯……就别缩手缩脚的。'
-            ),
-            'stage3': (
-                '[A:沈知韫] 被整根顶到最深处那一下，平日高不可攀的董事长彻底卸了铠甲，修长黑丝长腿死死盘绞住你的精腰不准你抽离半寸，滚烫红唇贴着你耳骨咬出细碎沙哑的喘息。\n'
-                '[T:沈知韫] 什么董事长、什么亲妈体面全被他操碎了……往死里顶吧，反正这辈子他只准这么压着我一个人发疯。\n'
-                '[D:沈知韫] [panting heavily, husky, breathless] 嗯啊……志北、别退——[moaning low, husky] 往里顶，再深一点……哈啊，操死妈算了，你眼里以后只准看我一个……'
-            ),
-        },
-    },
-    '苏婉青': {
-        'archetype': '外媚内怯 × 偷情背德 × 软媚浪荡觉醒（24岁36D娇媚少妇/大嫂）',
-        'power_posture': '诱敌深入、软媚迎合：日常晃着36D风情游刃有余，真被粗暴按住揉奶狠顶时风情面具瞬间烧穿变眼尾泛泪的纸老虎；对「大嫂名分/承邺来电」背德刺激最敏感，一边泪眼软求一边身体最诚实主动迎合讨欢',
-        'somatic_tells': '雪白沉甸的36D奶子随撞击剧烈晃颤变形、细肩带滑落勒出粉痕、锁骨到胸口大片洇粉、水汽最快泛滥腿根发黏、软腰自发微挪角度吃得更深、眼尾泛水雾埋进你颈窝',
-        'voice_and_thought': '床话尾音软糯湿滑，夹杂偷情羞耻与浪荡讨好；[T:] 交织背德惊慌、肉体贪欢与「彻底绑住他摆脱徐承邺」的清醒沉沦',
-        'forbidden': '严禁写成高冷冷斥或咬死不吭声的冰山，严禁丢掉丰盈水汽与主动讨好迎合感',
-        'retag': '[moaning softly, breathy, whimpering]',
-        'stage_samples': {
-            'stage1': (
-                '[A:苏婉青] 你的大掌刚罩住她隔着碎花睡裙的饱满36D狠狠揉了一把，她刚才那副游刃有余的娇媚笑意瞬间烧穿，肩带滑到臂弯、胸口雪白皮肉一下子洇开大片绯红，推在你胸口的小手软绵绵的毫无力道。\n'
-                '[T:苏婉青] 完、完了……原本只是想逗他多留一会儿，他怎么真敢下手揉得这么重，奶头隔着布料都被他捏硬了，腿根怎么一下就湿热起来……\n'
-                '[D:苏婉青] [flustered, breathy, whimpering] 呀、唔……小叔、你手别那么重嘛……[panting softly, breathy] 万一叫人看见……哈啊，嫂子真要没脸见人了……'
-            ),
-            'stage2': (
-                '[A:苏婉青] 茶几上徐承邺的手机屏刚亮了一瞬，你偏偏在这拍狠狠顶进她湿透的小穴，她惊得浑身一颤、饱满双乳剧烈晃荡，眼尾瞬间泛起水雾，细腰却诚实地往你胯下塌软贴紧。\n'
-                '[T:苏婉青] 承邺还在发消息呢，他的亲弟弟就在这儿把我的骚逼顶得直冒水……好丢人可又好舒服，反正承邺根本赢不了，不如就这么被志北彻底占透算了……\n'
-                '[D:苏婉青] [moaning softly, breathy, whimpering] 嗯啊……手机还亮着呢，轻、[gasp] 轻一点嘛……[panting, soft whimper] 别顶那么深，哈啊……嫂子底下全湿透了……'
-            ),
-            'stage3': (
-                '[A:苏婉青] 她彻底抛开大房少奶奶的矜持，主动跪起身挺起两团雪白晃眼的36D大奶往你掌心里蹭，水汪汪的桃花眼仰望着你，软腰扭着自己往你粗烫鸡巴上套弄迎合。\n'
-                '[T:苏婉青] 管他什么徐家大嫂，承邺那点本事连志北一根手指头都比不上……只要把他伺候爽了，往后这屋里屋外谁还敢轻看我。\n'
-                '[D:苏婉青] [moaning softly, panting heavily, breathy] 哈啊……志北、比承邺厉害多了……[panting, soft whimper] 再重一点揉嫂子奶子，嗯啊……狠狠操进去，把嫂子彻底操成你的人嘛……'
-            ),
-        },
-    },
-    '徐念薇': {
-        'archetype': '亵渎神明 × 冰山自虐崩裂（23岁清冷美院画家/二姐）',
-        'power_posture': '针锋抗衡、拒绝驯服：绝不闭眼装死或撒娇求饶，红着眼眶强睁黑眸用画家之眼直盯你拆穿欲望、冷言反呛，宁可死咬下唇或你肩头借痛感对抗快感；冰山被顶碎时落下一滴清醒绝望的热泪并带刺反咬拉你共沉沦',
-        'somatic_tells': '冷白如画纸的肌肤极易留刺眼红痕与指印（极强色差冲击）、死咬下唇或你肩头尝出血锈味、修长冰凉十指痉挛抓皱床单或反攥你手腕、修长小腿绷直发颤、黑眸失焦仍直锁你视线',
-        'voice_and_thought': '床话干净冷削带刺、字字戳破虚伪，绝不示弱讨好；[T:] 为画家式冷锐感官解剖、高傲被亵渎的痛爽痉挛与偏执占有',
-        'forbidden': '严禁写成娇滴滴撒娇献媚或上位发号施令霸总，严禁闭眼装死或用甜腻叠词软求',
-        'retag': '[tight, breathless, shaky breath]',
-        'stage_samples': {
-            'stage1': (
-                '[A:徐念薇] 你反手将她修长冷白的双腕按死在画桌边缘，冷白皮肤瞬间被你的指腹攥出几道刺眼绯红；她非但没偏头躲开，黑眸红着眼尾死死锁住你的脸，下唇咬得泛白硬生生咽回喉间抽气。\n'
-                '[T:徐念薇] 装了这么多年老实人，眼神终于藏不住这股下流劲了……他掌心怎么烫成这样，手腕一被扣紧整条小臂都在发麻，绝不能在他面前露怯。\n'
-                '[D:徐念薇] [tight, breathless, holding back moan] 嘶、唔……装了这么多年乖弟弟，[shaky breath, biting] 原来私底下就这副德行？[panting, stubborn, breathless] 手拿开，哈啊……我没准你碰我。'
-            ),
-            'stage2': (
-                '[A:徐念薇] 你的指节顶开她冷白腿根探进湿热嫩逼搅弄时，她整条脊背骤然弓起，纤长微凉的十指死死揪皱身下画布，一口狠狠咬在你肩头渗出一点铁锈味，借痛感硬撑着不肯闭眼求饶。\n'
-                '[T:徐念薇] 脏死了……我的小穴怎么会发出这么下流的水声，连脚趾都绷直发抖，可他盯着我看的眼神像要把我从里到外拆开画一遍……真该死，根本停不下来。\n'
-                '[D:徐念薇] [tight, breathless, shaky breath] 唔……别用那种眼神看我——[gasp] 嘶、你故意的……[panting, stubborn, breathless] 别停在那里磨，哈啊……有本事就别装好人。'
-            ),
-            'stage3': (
-                '[A:徐念薇] 连续狠顶撞碎最后一道清高防线，冷白锁骨与腰侧遍布刺眼指痕，这位从不肯低头的画手眼尾骤然滚下一滴清醒又绝望的热泪，却反手死攥住你后颈衣领把你拽下来逼着对视。\n'
-                '[T:徐念薇] 彻底毁了……这座冰山被他亲手捅碎染满脏东西，连哭都止不住。既然把我拖进泥里了，他这辈子都别想再干净抽身去碰别人。\n'
-                '[D:徐念薇] [crying softly, tight, breathless] 嗯啊……你把我弄成这样，[panting, stubborn, voice cracking] 满意了没有……[shaky breath, intense] 不准停，哈啊……也不准以后再看别人，听见没有……'
-            ),
-        },
-    },
-}
-
-_HEROINE_PAIR_INTIMATE_CONTRAST = {
-    ('沈知韫', '苏婉青'): '同框双女主极致反差：沈知韫死扛掌舵威仪、咬牙低哑压喘绝不软求；苏婉青水汽泛滥、36D晃颤眼尾泛泪软声迎合还心虚偷瞥婆婆神色——严禁把婆媳二人写成同款反应。',
-    ('沈知韫', '徐念薇'): '同框双女主极致反差：两代冷艳美人本质截然不同——沈知韫是40岁上位权贵争抢主导与低哑命令反噬，徐念薇是23岁冷白画家死盯冷嘲、咬肩忍痛自虐抗衡——严禁写成同款冷脸。',
-    ('苏婉青', '徐念薇'): '同框双女主极致反差：苏婉青丰盈软媚、一触即湿、泪眼娇吟主动讨欢；徐念薇冷白孤傲、红痕刺眼、咬唇倔颤冷声呛人绝不讨好——严禁情绪与床话串味。',
-}
-
-_HEROINE_INTIMATE_SPARK_LENSES = {
-    '沈知韫': (
-        '【沈知韫高光切口·上位反噬】让她即使在身下喘得发哑也突然反手扣腕、扯领带或冷声发号施令争抢节奏，再写你加力把她重新按回失控边缘的权力反转张力。',
-        '【沈知韫高光切口·黑丝玉足与掌权仪态反差】将镜头钉在超薄黑丝包裹的足弓/脚踝、半挂细跟鞋尖抵胸推拒又彻底泄力滑落，与她平日冷艳执棋的威仪撞出窒息反差。',
-        '【沈知韫高光切口·掐肩留痕与咬牙破防】写她越接近失神越死扛不求饶，指甲掐进你肩背留痕、喉间闷压低哑鼻音，直到你骤停悬停或一句贴耳逼问瞬间扯裂她最后的端持。',
-        '【沈知韫高光切口·熟女病态独占】借近距交缠写出她卸下守墓人铠甲后的偏执母兽本能——长腿盘绞不准你退、嗓音沙哑逼你看着她，只准她一人独占你的失控。',
-    ),
-    '苏婉青': (
-        '【苏婉青高光切口·外媚内怯瞬间烧穿】先让她用娇柔眼波或36D曲线半开玩笑似地撩拨，下一拍你粗暴按住狠揉深顶，写她风情面具瞬间烧穿变眼尾泛水雾的纸老虎。',
-        '【苏婉青高光切口·偷情背德感爆燃】借手机微亮/门外细响/「大嫂」「小叔」称呼刺激她最敏感的神经，写她一边惊慌软求压喘、一边身下反而更滚烫湿滑的极致背德反差。',
-        '【苏婉青高光切口·36D视觉与软腰迎合暴击】聚焦滑落肩带、雪白饱满胸乳在掌下揉挤晃颤与锁骨大片洇粉，嘴上说受不了、软腰却最诚实自己挪角度吃得更深。',
-        '【苏婉青高光切口·浪荡讨好与清醒沉沦】写出她被彻底点燃后的主动献媚——主动挺胸黏缠、尾音软糯吐出羞人浪语，同时在[T:]里闪过一句抓住你彻底甩开徐承邺的清醒暗算。',
-    ),
-    '徐念薇': (
-        '【徐念薇高光切口·冷白玉肌刺眼红痕】用画家对色彩的敏锐放大冷白皮肉被你揉捏攥出刺眼红印与湿滑汗光的视觉冲击，写出把高岭之花染脏亵渎的强烈禁忌快感。',
-        '【徐念薇高光切口·画家之眼死盯冷嘲】严禁她闭眼逃避！写她眼眶通红、呼吸发乱却仍强睁黑眸死盯你脸上欲望，一句带刺冷嘲戳破你伪装，反把你激出更狠的侵略欲。',
-        '【徐念薇高光切口·咬肩自虐对抗快感】写她不肯像常人那样软声讨饶，而是死咬自己下唇或你肩头尝出血锈味借痛保清醒，纤长冷白十指抓皱床单发抖，把隐忍拉到崩断临界。',
-        '【徐念薇高光切口·冰山碎裂清醒热泪】写清高防线被骤然狠顶击穿的瞬间——眼尾滚落一滴清醒又绝望的热泪，嘴上仍不服输却反攥住你衣领发出带刺偏执占有宣言。',
-    ),
-}
-
-_HEROINE_SOMATIC_ESCALATION = {
-    '沈知韫': {
-        'shame_betrayal': '【高羞耻生理背叛反差·掌舵人失控】嘴上与眼神仍死撑严母与董事长威严冷斥，身下却已不受控发烫濡湿、黑丝足弓骤绷指甲掐紧，上位面具与肉体诚实剧烈撕裂',
-        'desire_85': '欲火烧穿冷傲外壳(脖颈洇红、低哑压喘难掩滚烫侵略感，哪怕身处下位仍本能想反客为主锁住你)',
-        'desire_70': '情潮翻涌难压(成熟熟女的温热体息混着急促低喘，指尖发紧却仍咬牙强撑掌权者体面)',
-        'desire_50': '欲火明显升温(冷白脖颈与黑丝足踝发烫，声线沉哑紧绷，平日从容的威仪已出现裂口)',
-        'orgasm_85': '濒临生理绝顶(高潮累积{orgasm}%，掌舵人最后的理性即将被顶碎，长腿痉挛绷紧、喉间压不住沙哑低叫)',
-        'orgasm_70': '临近生理峰值(高潮累积{orgasm}%，指甲死掐进你肩背、咬牙冷嘲已被喘息撞碎成断续低哑命令)',
-        'orgasm_35': '快感持续叠高(高潮进度{orgasm}%，腰臀紧绷发烫、咽喉压出低沉闷哼却死不肯先松口示弱)',
-        'orgasm_15': '快感在敏感带与小腹攒聚(高潮进度{orgasm}%，黑丝足弓微绷、呼吸沉乱半拍，冷艳眼尾透出隐忍躁意)',
-    },
-    '苏婉青': {
-        'shame_betrayal': '【高羞耻生理背叛反差·大嫂风情烧穿】表面还顾忌大房礼数柔声推辞，身下早已水汽泛滥浸湿布料、36D胸口大片晕粉、眼尾泛水雾软腰无力反迎',
-        'desire_85': '欲火彻底泛滥(浑身滚烫软成一滩水、眼尾湿红发颤，丰盈身段本能贴蹭迎合、软糯尾音满是渴求)',
-        'desire_70': '情潮灼烧发软(锁骨到36D深沟洇满绯红，呼吸湿热软糯，背德羞耻反把她烘得愈发敏感贪欢)',
-        'desire_50': '欲火明显升温(风情面具已发虚烧穿，指尖发软、腿根泛热，软声推拒里藏不住娇媚漏喘)',
-        'orgasm_85': '濒临生理绝顶(高潮累积{orgasm}%，眼泪在眼眶打转、饱满双乳剧烈颤晃，软腰痉挛着快哭着求你狠狠顶到底)',
-        'orgasm_70': '临近生理峰值(高潮累积{orgasm}%，软湿哭喘收不住、自己忍不住调整软腰角度迎着深顶)',
-        'orgasm_35': '快感持续叠高(高潮进度{orgasm}%，湿滑水声渐重、每揉一下胸乳都惹出软糯发颤的娇吟)',
-        'orgasm_15': '快感在小腹与胸口泛开(高潮进度{orgasm}%，锁骨泛粉、呼吸湿软微乱，推拒的手早已绵软无力)',
-    },
-    '徐念薇': {
-        'shame_betrayal': '【高羞耻生理背叛反差·冰山孤傲撕裂】黑眸红着眼尾冷嘲抗衡绝不软求，冷白肌肤却泛出刺眼潮红、身下发烫濡湿、宁肯咬唇借痛也不肯承认失控',
-        'desire_85': '欲火焚穿冰壳(冷白玉肌泛满刺眼绯红与细汗，死咬唇齿仍压不住剧烈颤栗，眼神失焦却死锁你不放)',
-        'desire_70': '情潮剧烈反噬(高傲理性与肉体背叛天人交战，修长十指痉挛抓皱床单，抽气发颤却句句带刺不认输)',
-        'desire_50': '欲火明显升温(冷白腕骨与耳尖透红发烫，呼吸发紧发脆，话锋越冷越掩不住细微颤音)',
-        'orgasm_85': '濒临生理绝顶(高潮累积{orgasm}%，冰山防线濒临彻底炸裂，眼尾泛起清醒绝望的泪光、咬肩反攥的手剧烈发抖)',
-        'orgasm_70': '临近生理峰值(高潮累积{orgasm}%，脊背弓紧、紧绷抽气几近破音，死盯着你的黑眸彻底失焦发红)',
-        'orgasm_35': '快感持续叠高(高潮进度{orgasm}%，冷白小腿绷直发抖，牙关咬紧仍漏出脆哑颤气)',
-        'orgasm_15': '快感在腕骨与小腹窜起(高潮进度{orgasm}%，指节泛白收紧、呼吸骤短一拍，冷傲神色出现细碎裂纹)',
-    },
-}
-
-
-def _heroine_somatic_escalation(name, kind, orgasm=0):
-    tbl = _HEROINE_SOMATIC_ESCALATION.get(name) or {}
-    tmpl = tbl.get(kind)
-    if tmpl:
-        return tmpl.format(orgasm=orgasm)
-    fallbacks = {
-        'shame_betrayal': '【高羞耻生理背叛反差】嘴上与理智仍死守端庄，身下却已不受控地发烫濡湿，极度反差',
-        'desire_85': '欲望处于高位滞留(全身发烫紧绷、呼吸与克制极难维持)',
-        'desire_70': '情潮灼烧难耐(呼吸紊乱、嗓音易颤漏喘，体面自持摇摇欲坠)',
-        'desire_50': '欲火明显升温(体温发烫、声息紧绷难再维持平日冷静语调)',
-        'orgasm_85': f'濒临生理绝顶(高潮累积{orgasm}%，全身痉挛发颤、随时在加码刺激下崩泄)',
-        'orgasm_70': f'临近生理峰值(高潮累积{orgasm}%，呼吸失控、声线发抖难以端住体面)',
-        'orgasm_35': f'生理快感持续叠高(高潮进度{orgasm}%，肢体微颤、喉间压不住轻吟)',
-        'orgasm_15': f'快感已在敏感带与小腹攒聚发麻(高潮进度{orgasm}%，须写出呼吸打乱等递进反应)',
-    }
-    return fallbacks.get(kind, '')
-
-
-def _build_intimate_heroine_acting_card(heroines_here, char_stage_map=None):
-    """Build concise, high-impact Zone 2 per-heroine intimate acting card (only present heroines x active stage)."""
-    stage_map = char_stage_map if isinstance(char_stage_map, dict) else {}
-    cards = []
-    present_h = [h for h in (heroines_here or ()) if h in _HEROINE_INTIMATE_PROFILES]
-    if not present_h:
-        return ''
-    for h in present_h[:2]:
-        prof = _HEROINE_INTIMATE_PROFILES[h]
-        st_key = stage_map.get(h, 'stage1')
-        if st_key not in ('stage1', 'stage2', 'stage3'):
-            st_key = 'stage1'
-        sample = prof['stage_samples'][st_key]
-        cards.append(
-            f'《{h}·{prof["archetype"]}｜当前阶段={st_key}》\n'
-            f'- 权力姿态：{prof["power_posture"]}\n'
-            f'- 专属躯体暗语：{prof["somatic_tells"]}\n'
-            f'- 床话与[T:]风味：{prof["voice_and_thought"]}\n'
-            f'- 严禁串味禁区：{prof["forbidden"]}\n'
-            f'- 语感节奏微标本（仅学张力与腔调，禁照抄情节台词）：\n{sample}'
-        )
-    pair_note = ''
-    if len(present_h) >= 2:
-        pair_key = tuple(sorted(present_h[:2]))
-        for pk, ptxt in _HEROINE_PAIR_INTIMATE_CONTRAST.items():
-            if set(pk) == set(pair_key):
-                pair_note = '\n【同场双女主反差铁律】' + ptxt
-                break
-    return (
-        '【本幕在场女主专属床戏演出卡（最高优先级·禁止换皮趋同）】\n'
-        + '\n\n'.join(cards)
-        + pair_note
-    )
-
-
-def _pick_intimate_spark_cue(history, heroines_here, *, scene_turns=0):
-    """Deterministically rotate heroine-specific high-voltage intimate lenses so multi-turn bed scenes never go bland."""
-    present_h = [h for h in (heroines_here or ()) if h in _HEROINE_INTIMATE_SPARK_LENSES]
-    if not present_h:
-        return ''
-    valid_hist = [t for t in (history or ()) if isinstance(t, dict)]
-    seed = len(valid_hist) + int(scene_turns or 0)
-    target_h = present_h[seed % len(present_h)]
-    lenses = _HEROINE_INTIMATE_SPARK_LENSES[target_h]
-    return lenses[seed % len(lenses)]
-_BODY_ZONE_DAILY_TELLS = {
-    'oral': {
-        2: '说话凑近或视线落在她唇瓣时，她唇角微不可察轻颤、下意识抿唇吞咽',
-        3: '仅靠近吐息或被你凝视嘴唇便唇瓣微润发烫、话音漏半拍显出藏不住的渴意',
-    },
-    'hand': {
-        2: '递物或并肩时手指一旦擦过你的指节，便瞬时发软发红、差点拿不稳手里物件',
-        3: '被你轻碰手腕或指尖就整条小臂泛酥微颤，嘴上移开视线手指却迟半拍才肯抽回',
-    },
-    'chest': {
-        2: '俯身、抱臂或衣料擦过胸前时耳根发红、胸口起伏陡然变浅，无意识收紧双臂遮掩乳尖发硬',
-        3: '单是你目光停在她领口胸线或衣料轻摩，她便呼吸一窒、胸前发烫微挺且下意识夹紧双腿',
-    },
-    'foot': {
-        2: '落座交叠双腿或察觉你视线扫向脚踝丝袜时，鞋尖与足趾无意识蜷紧、脚踝泛薄红',
-        3: '听见你脚步靠近或目光落在丝袜足背上，小腿便一阵发软发烫、足尖克制不住轻蹭鞋沿',
-    },
-    'core': {
-        2: '贴近落座或被你低声逗弄时，腿根隐秘发烫发软、双膝不自觉并紧夹住掩饰异样',
-        3: '单是近身压迫与体温靠近便惹得小腹一缩、贴身布料隐隐泛潮，起身迈步都带一丝发软',
-    },
-}
-_BODY_ZONE_GAZE_FACETS = {
-    'oral': '被你彻底吻软开发过的嫣红微润唇瓣与说话间隐约发颤的唇角呼吸',
-    'hand': '已被你摩挲出敏感记忆的纤长手指、泛红指节与微微发颤的腕骨',
-    'chest': '衣料下愈发敏锐挺立的饱满胸线、泛红锁骨与随呼吸轻颤的乳沟轮廓',
-    'foot': '丝袜包裹下已记住你掌心温度的纤细脚踝、绷紧足弓与鞋尖微蜷的玉足',
-    'core': '裙摆/衣褶下隐隐发软夹紧的修长腿根弧度与强撑镇定却藏不住的腰臀微颤',
-}
+_HEROINE_RETAG = {'沈知韫': '[clenched teeth, husky, breathless]', '苏婉青': '[moaning softly, breathy, whimpering]', '徐念薇': '[tight, breathless, shaky breath]'}
 _PLAYER_ZONE_TOUCH_PATTERNS = {
     'oral': re.compile(
         r'亲吻|深吻|热吻|轻吻|吻她|吻住|亲她|亲嘴|堵住[^\n。！？]{0,4}嘴|唇舌|舌尖|含住|舔|吮|口交|深喉|用嘴|'
@@ -814,31 +550,8 @@ def _needs_vigilance_rules(state, memory_text='', extra_text=''):
 
 
 def _needs_intimate_zone1(state, memory_text=''):
-    """Scene-level gating for narrative.intimate in Zone 1 (activates smoothly once arousal/intimacy ramps up,
-    while calm daily scenes rely on the enriched always-on narrative.sensory)."""
-    if bool(((state or {}).get('intimate') or {}).get('scene_active')):
-        return True
-    cast = (state or {}).get('cast', [])
-    if not cast:
-        return False
-    panel_map = _parse_panel_map((state or {}).get('panels', []))
-    actor_buffs_z1, _, _, _ = _extract_state_buffs_v3(state)
-    for name in cast:
-        stats = panel_map.get(name, {})
-        des_m = re.match(r'-?\d+', str(stats.get('欲望', '0')))
-        dep_m = re.match(r'-?\d+', str(stats.get('堕落', '0')))
-        shame_m = re.match(r'-?\d+', str(stats.get('羞耻', '100')))
-        des = int(des_m.group(0)) if des_m else 0
-        dep = int(dep_m.group(0)) if dep_m else 0
-        shame = int(shame_m.group(0)) if shame_m else 100
-        if des >= 35 or dep >= 10 or shame <= 85:
-            return True
-        if any(
-            isinstance(b, dict) and ('体液锁定' in str(b.get('name', '')) or b.get('domain') == 'physiology')
-            for b in (actor_buffs_z1.get(name) or [])
-        ):
-            return True
-    return False
+    # Only an ongoing scene warrants a persistent physical continuity reference.
+    return bool(((state or {}).get('intimate') or {}).get('scene_active'))
 
 
 def _needs_intimate_turn(text='', selected=None, operation_context=None, state=None):
@@ -980,13 +693,6 @@ def compile_codex_runtime(root):
 
 _SUBTEXT_PAIR_RE = re.compile(r'｛([^｜｝]*)｜[^｝]*｝')
 _SECRET_BOUNDARY_LINE_RE = re.compile(r'【暗线边界:([A-Za-z0-9_-]+)】[^\n]*')
-_SPINE_BLOCK_RE = re.compile(
-    r'【三阶亲密心理脊梁】\s*\n((?:\[阶段[123]:[^\]]+\][^\n]*(?:\n|$))+)',
-    re.M,
-)
-_SPINE_STAGE_LINE_RE = re.compile(r'^\[阶段([123]):[^\]]+\]\s*(.+)$')
-
-
 def load_secret_guard_registry(root):
     """Load canonical secret-isolation & voice-budget registry with mtime caching."""
     path = Path(root) / 'txt文件/隐秘守卫注册表.json'
@@ -1122,27 +828,8 @@ def compute_zone1_persona_flags(state, memory_text=''):
     return {'char_stage': char_stage, 'unlocked_secrets': unlocked}
 
 
-def _extract_character_stage_spine(root, name, stage_bucket):
-    """Extract only the single-line active psychological spine for a heroine's stage (for Zone 2 mid-session upgrade patches)."""
-    if stage_bucket not in ('stage1', 'stage2', 'stage3') or name not in PEOPLE:
-        return ''
-    entries = _load_kb_entries(root, '角色类')
-    found = [e.get('content', '') for e in entries if '※索引key※ char.' + name in e.get('content', '')]
-    if len(found) != 1:
-        return ''
-    m = _SPINE_BLOCK_RE.search(found[0])
-    if not m:
-        return ''
-    target_num = stage_bucket[-1]
-    for ln in (x.strip() for x in m.group(1).splitlines() if x.strip()):
-        sm = _SPINE_STAGE_LINE_RE.match(ln)
-        if sm and sm.group(1) == target_num:
-            return sm.group(2).strip()
-    return ''
-
-
 def _filter_character_body_for_scene(root, name, body, *, stage_bucket=None, unlocked_secrets=()):
-    """Deterministically desensitize locked secret branches and slice psychological spine to active stage."""
+    """Deterministically desensitize locked secret branches without deriving personality from numeric stages."""
     reg = load_secret_guard_registry(root)
     secrets_map = reg.get('secrets') or {}
     unlocked_set = {str(x).strip() for x in (unlocked_secrets or ()) if str(x).strip()}
@@ -1161,29 +848,12 @@ def _filter_character_body_for_scene(root, name, body, *, stage_bucket=None, unl
 
     text = _SECRET_BOUNDARY_LINE_RE.sub(_replace_secret, body)
 
-    if stage_bucket in ('stage1', 'stage2', 'stage3'):
-        target_num = stage_bucket[-1]
-
-        def _slice_spine(match):
-            lines = [ln.strip() for ln in match.group(1).splitlines() if ln.strip()]
-            picked = ''
-            for ln in lines:
-                sm = _SPINE_STAGE_LINE_RE.match(ln)
-                if sm and sm.group(1) == target_num:
-                    picked = sm.group(2).strip()
-                    break
-            if not picked:
-                return match.group(0)
-            return f'【仅私密亲密边界】{picked}\n'
-
-        text = _SPINE_BLOCK_RE.sub(_slice_spine, text)
-
     return _clean_text(text)
 
 
 def compile_characters(root, cast, references=(), *, include_host=True,
                        stage_filter=None, unlocked_secrets=None):
-    """Compile character profiles; when stage_filter/unlocked_secrets are given, slice spine & desensitize secrets."""
+    """Compile character profiles; when stage_filter/unlocked_secrets are given, filter private facts."""
     entries = _load_kb_entries(root, '角色类')
     ref_names = [r['name'] if isinstance(r, dict) else str(r) for r in references]
     base = [*cast, *ref_names, '徐志北'] if include_host else [*cast, *ref_names]
@@ -1268,13 +938,13 @@ def _strip_active_task_from_memory(memory_text):
 def _biz_sense_desc(biz, has_leverage_plus=False):
     lev_min = 45 if has_leverage_plus else 60
     if biz >= 100:
-        return '继承者视野(沈知韫承认你已具备同桌执棋资格，愿在关键局势上互通战略级情报，但依然保持顶级操盘手的独立主见与暗中较劲)'
+        return '继承者视野(可独立研判战略级交易，信息仍受知情边界限制)'
     if biz >= lev_min:
-        return '成为变量(徐承邺视宿主为威胁；可动用商业杠杆)'
+        return '成为变量(可动用商业杠杆)'
     if biz >= 30:
-        return '被看见(沈知韫主动讨论非机密决策；苏婉青不再刻意隐瞒承邺动向)'
+        return '可参与非机密决策讨论'
     if biz >= 10:
-        return '商业入门(沈知韫商业对话不再视宿主为外行)'
+        return '商业入门'
     return '商业外行(初阶观察阶段)'
 
 
@@ -1333,146 +1003,6 @@ def _extract_state_buffs_v3(state):
         zone_b = [b for b in (st.get('zone_buffs') or []) if isinstance(b, dict) and b.get('name') and int(b.get('turns') or 0) > 0]
     expired_b = [e for e in (st.get('just_expired_buffs') or []) if isinstance(e, dict) and e.get('name')]
     return actors, host_b, zone_b, expired_b
-
-
-def _heroine_affection_desc(name, aff):
-    if name == '沈知韫':
-        if aff >= 95:
-            return '卸下对外冷漠伪装，对你倾注极深的私密偏爱与掌控式独占，但骨子里仍是杀伐果断的徐氏执棋人——公事与家族局势上绝不示弱依附，爱得越深越习惯以女王姿态拿捏节奏、反将一军'
-        if aff >= 88:
-            return '严苛保护壳已裂开大半，私下流露隐秘偏护与怕你抽身的控制欲；台面仍端着顶级掌权者的定力与冷幽默，遇你试探或插手公事常嘴硬反制、以退为进，绝不轻言退让'
-        if aff >= 80:
-            return '表面仍端着严苛冷艳的长辈保护壳与克制威严，实则底层对你天然偏护信任、日常容错率极高且暗藏怕你独立抽身的控制欲；独处疲惫卸防时易漏熟女反差与默许试探，不变成苦情倒苦水'
-        if aff >= 70:
-            return '台面冷淡严苛、习惯以懂事分寸施压，心底却暗护着你、日常容错率高，偶有冒失多半冷声轻斥却不真发火'
-        if aff >= 55:
-            return '对你表面严苛疏离、公事公办地过问作息，长辈保护壳与底线分明'
-        if aff >= 40:
-            return '对你冷淡克制、刻意保持距离，谈话多停在敲打与规矩面上'
-        return '对你极度冷峻疏离、心存戒备，言行满是上位者威严与距离'
-    if name == '徐念薇':
-        if aff >= 90:
-            return '卸下独立疏离的硬壳，对你极度坦诚且带着不肯明说的执拗偏爱'
-        if aff >= 78:
-            return '对你产生明显依赖与偏心，清冷外壳下藏着怕被敷衍的敏感与占有欲'
-        if aff >= 65:
-            return '私下已把你当同病相怜的自己人，虽仍冷面克制，真有事会暗中替你预警或留门'
-        if aff >= 50:
-            return '嘴上仍维持疏离锋芒、暗中审视你是否还在装睡，但戒心已松，嫌弃之余会顺手照料细节'
-        if aff >= 35:
-            return '对你维持礼貌疏离、安静旁观，暗中隐约察觉你的懦弱并不简单'
-        return '对你表面冷淡疏离、沉默旁观，偶一句冷话直戳要害却不愿多掺和'
-    if name == '苏婉青':
-        if aff >= 86:
-            return '彻底看清退路并向你倾斜，甘愿站在你这边暗中替你周全、做你最贴心的活棋'
-        if aff >= 78:
-            return '对你心生强烈眷恋并看清你深不可测，只在名分与处境上留着最后一层清醒迟疑'
-        if aff >= 65:
-            return '对你颇为亲近依赖，柔顺试探里渐渐卸下大房少奶奶拘谨、暗动另寻出路之心'
-        if aff >= 50:
-            return '对你已熟稔不少、娇柔里带清醒权衡，独处时会悄悄希望你多坐一会儿'
-        if aff >= 35:
-            return '对你礼貌温和中带着隐忍克制与察言观色，初时只当同情边缘小叔子'
-        return '对你客气周全却藏着明显拘谨与清醒防备，言谈事事留后路'
-    return '态度平和自然'
-
-
-def _heroine_shame_desc(shame, name=''):
-    if shame >= 90:
-        return '礼法与体面防线完好，任何越矩试探都会立刻触及她的自持与警觉'
-    if shame >= 75:
-        return '体面防线仍在，但近距试探时偶会出现一瞬迟疑或耳根发烫'
-    if shame >= 55:
-        return '端庄外壳已现松动，嘴硬掩饰与心虚破绽并存'
-    if shame >= 35:
-        return '私密羞赧防线大幅瓦解，亲密接触时理智克制与本能顺从剧烈拉扯（公事判断与日常人格底色不受削弱）'
-    return '亲密维度羞耻防线大半溃散，仅限私密独处压迫时极易失守（公事手腕与日常独立判断不受削弱）'
-
-
-def _heroine_depravity_desc(dep, name=''):
-    if dep >= 60:
-        if name == '沈知韫':
-            return '私密维度深陷沉沦与掌控式独占，仅在卧房独处显露熟女失守反差；切回公事与外局仍手腕铁血、绝不沦为依附者'
-        if name == '苏婉青':
-            return '私密维度沉溺贪欢、主动黏缠，但内里仍保清醒权衡与察言观色，绝不退化成失去判断力的盲从附庸'
-        if name == '徐念薇':
-            return '私密维度渗出带刺偏执与嘴硬占有欲，即便失守仍不肯轻言讨好认输，日常清冷独立棱角不减'
-        return '私密维度深陷沉沦与独占欲，仅作用于亲密互动，不削弱角色固有性格棱角'
-    if dep >= 30:
-        if name == '沈知韫':
-            return '亲密场下已生较深身体记忆与隐秘失守惯性，但日常与公事台面仍死守掌舵人威仪'
-        if name == '苏婉青':
-            return '亲密场下身体已难压住迎合惯性，同时仍清醒权衡筹码与自身退路'
-        if name == '徐念薇':
-            return '私密接触时理智已难压住颤栗惯性，嘴上却依旧清冷带刺、拒绝被驯服'
-        return '亲密维度已有较深身体记忆惯性，但不外溢为日常降智或盲从'
-    if dep >= 10:
-        return '亲密试探时已有轻微沉沦惯性，身体偶会先于理智放软'
-    return ''
-
-
-def _heroine_passive_desc(lv_num, *, remote=False, char_name='', control=None, dep=0, privacy='open_public'):
-    if lv_num <= 0:
-        return ''
-    if lv_num == 1:
-        if remote:
-            return ''
-        if char_name == '沈知韫':
-            return '洞察之瞳生效(她城府极深难以一眼看透全貌，但你仍能精准捕捉她极细微的呼吸停顿、足弓绷紧与言不由衷破绽)'
-        return '洞察之瞳生效(你极易捕捉她眼神躲闪、呼吸停顿与言不由衷的微妙破绽)'
-    if lv_num == 2:
-        eye = '；你亦能捕捉她细微的心虚破绽' if not remote else ''
-        return f'认知欺诈滤镜生效(仅在近距试探与私密互动中，她潜意识会优先替你的反常靠近找合理解释，不影响她对商战公事的清醒判断{eye})'
-    if lv_num == 3:
-        eye = '；你亦能敏锐捕捉她的心虚与防线裂口' if not remote else ''
-        return (
-            '心防瓦解Lv.3生效(承袭Lv.2认知欺诈并触发天平撬动与嘴硬身软质变：仅作用于近距亲密与敏感处轻触，'
-            '即便口头轻斥或强装端庄，身躯也会泛热发软、不躲反迎，且你在心理博弈中更易撬动主导权；'
-            f'严禁外溢削弱其在商战、公事或日常立场中的智谋与独立人格{eye})'
-        )
-    eye4 = '与洞察之瞳细微破绽捕捉' if not remote else ''
-    raw_c = save_store.DEFAULT_HEROINE_CONTROL.get(char_name, -30) if control is None else int(control)
-    dom_ready = (privacy == 'locked_private') and (raw_c >= 15 or int(dep or 0) >= 30)
-    if dom_ready:
-        return (
-            f'深渊支配Lv.4生效(承袭Lv.2认知欺诈、Lv.3天平撬动与嘴硬身软{eye4}，且私密主导权已就绪：'
-            '当前独处私密场下，她对你下达的姿态、着装调整与亲密配合指令会压下矜持低声顺从、红着耳根照做；'
-            '切回商战、家族博弈或公开场合仍保持铁腕独立人格)'
-        )
-    return (
-        f'深渊支配Lv.4生效(承袭Lv.2认知欺诈、Lv.3天平撬动与嘴硬身软{eye4}；'
-        '当前尚未在独处私密场彻底压过她的主导权，直接发号施令仍会遭遇她的自尊反制与危险拉锯，须先借商战筹码、把柄或私密破防扳转天平)'
-    )
-
-
-def _heroine_power_balance_cue(name, eff_ctrl, privacy='open_public'):
-    """Character-specific acting cue for bidirectional Power Balance (Control -100..+100)."""
-    is_pub = privacy in ('open_public', 'semi_open')
-    if -20 <= eff_ctrl <= 20:
-        if name == '沈知韫':
-            return '【权力天平·危险拉锯】母子与棋手身份势均力敌，她暗惊你已不再好拿捏，试探与反试探间谁也不肯先低头'
-        if name == '苏婉青':
-            return '【权力天平·危险拉锯】她的娇柔试探与你的反制势均力敌，眼神暗递间既心动又在衡量底牌'
-        if name == '徐念薇':
-            return '【权力天平·危险拉锯】清冷锋芒与你的近身压迫针锋相对，嘴上不饶人却谁都退不得半步'
-        return '【权力天平·危险拉锯】双方主导权势均力敌，心理博弈张力拉满'
-    if eff_ctrl < -20:
-        if name == '沈知韫':
-            return '【权力天平·她占上位】她仍以掌权长辈之姿从容拿捏分寸，遇冒进会反过来按住你的节奏冷笑审视'
-        if name == '苏婉青':
-            return '【权力天平·她略占主导】她游刃有余地用温柔礼数与留白拿捏距离，把主动权悄然握在手里'
-        if name == '徐念薇':
-            return '【权力天平·她占主导】她以冷静审视居高临下戳破你的小动作，绝不轻易顺着你的步调走'
-        return '【权力天平·她占主导】她稳握场面节奏，遇试探会从容反制'
-    if is_pub:
-        return '【权力天平·私下你占上风（公开仍端体面）】她私下已被你扳转节奏，但公事或公开场合仍强撑独立威仪与体面外壳'
-    if name == '沈知韫':
-        return '【权力天平·私密你反客为主】独处时她掌权者的防线已被你压过一头，强撑冷艳却不得不顺着你的呼吸与节奏失守'
-    if name == '苏婉青':
-        return '【权力天平·你主导节奏】她看清你深不可测后甘愿贴近迎合，娇软黏缠中仍透着清醒的试探与依赖'
-    if name == '徐念薇':
-        return '【权力天平·你占上风】她虽被你的步步紧逼压得耳热退让，眼神却仍带着不肯服输的倔强偏执'
-    return '【权力天平·你主导节奏】你在私密博弈中占据上风，能够拿捏当下互动节奏'
 
 
 def _collect_view_passive_auras(state, cast_names, location='', sub_location=None):
@@ -1566,9 +1096,9 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         charm = int(re.match(r'-?\d+', host.get('魅力', '70')).group(0)) if re.match(r'-?\d+', host.get('魅力', '70')) else 70
         ctier = ic.charm_tier_info(charm)
         if charm >= 75 and ctier.get('brief'):
-            charm_part = f'，个人气场：{ctier["name"]}（{ctier["brief"]}）'
+            charm_part = f'，个人气场：{ctier["name"]}'
         elif charm < 68:
-            charm_part = f'，个人气场：{ctier["name"]}（气场略显局促受挫，初次压场易遭反问）'
+            charm_part = f'，个人气场：{ctier["name"]}'
         else:
             charm_part = ''
         h_skills_host_sc = set(mech.get('host_skills') or [])
@@ -1580,9 +1110,9 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         has_lev_plus_sc = bool({'biz_mastery', 'biz_leverage_plus'} & h_skills_host_sc)
         extra_skill_tags = []
         if 'social_insight' in h_skills_host_sc:
-            extra_skill_tags.append('局势斡旋(极擅借家事与体面借口掌控场面：玩家出言周旋时可顺理成章支开旁人创造独处，试探或送礼遇冷亦可顺水推舟圆场不冷场)')
+            extra_skill_tags.append('局势斡旋(善于协调人情和安排独处，须有实际行动与相应结果)')
         if 'stealth_cover' in h_skills_host_sc:
-            extra_skill_tags.append('暗线风声掩护(善隐行迹控声消痕：隔墙/半私密/同席暗触遭遇脚步或旁人回眸时，可从容借位遮掩化险为夷、维持偷欢暗流而不中断暴露)')
+            extra_skill_tags.append('暗线风声掩护(擅长控声和遮掩行迹，是否被察觉按现场判定)')
         if 'vitality_pacing' in h_skills_host_sc:
             extra_skill_tags.append('气息调息回神极快')
         skill_clause = f'（特质：{"；".join(extra_skill_tags)}）' if extra_skill_tags else ''
@@ -1594,17 +1124,17 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         h_edge = int(hp.get('edging_streak', 0) or 0)
         phys_parts = []
         if h_climax >= 100:
-            phys_parts.append('宿主射精临界已满(一触即发，严禁代打擅自射精，须在段末交由玩家自主选择顺势释放或咬牙强忍)')
+            phys_parts.append('宿主射精临界已满(一触即发，后续选择由玩家决定，不代为释放)')
         elif h_climax >= 80:
             if h_edge >= 3:
-                phys_parts.append(f'宿主极限控场(临射边缘已连蓄{h_edge}轮，侵略张力极强且耐力承压，严禁代打擅自射精)')
+                phys_parts.append(f'宿主极限控场(临射边缘已连蓄{h_edge}轮，耐力承压，严禁代打擅自射精)')
             else:
                 edge_tag = f'，已连蓄{h_edge}轮' if h_edge >= 2 else ''
                 phys_parts.append(f'宿主临射边缘(小腹发紧克制控场{edge_tag}，严禁代打擅自射精)')
         elif h_climax >= 40:
             phys_parts.append('宿主快感明显攀升(刺激累积中)')
         elif h_des >= 60:
-            phys_parts.append('宿主欲火灼烫(呼吸沉热、侵略感抬升)')
+            phys_parts.append('宿主欲望较高')
         elif h_des >= 30:
             phys_parts.append('宿主情欲渐起')
         if h_ref > 0:
@@ -1653,11 +1183,11 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         cast_host_sc = list((state or {}).get('cast') or [])
         biz_priv_parts = []
         if biz >= 60 and priv_host_sc in ('open_public', 'semi_open', 'thin_wall'):
-            biz_priv_parts.append('【60阶清场调度权】宿主在半公开/公开场所可以商业密谈、临时清场、锁门拒访或包厢静谈为由自然屏退闲人，顺势将现场转为二人私密独处空间')
+            biz_priv_parts.append('【60阶清场调度权】可提出另约密谈或安排清场，实际在场与隐私状态依执行结果')
         if biz >= 80 and any(h in cast_host_sc for h in ('沈知韫', '苏婉青', '徐念薇')):
-            biz_priv_parts.append('【80阶资本上位者气场】宿主在商战或权力语境下展露锋芒时，女强人沈知韫会因亲生子亮出的筹码生出棋逢对手的暗惊与隐秘压迫感（仅在私密试探时化作反客为主的失守张力，公事台面绝不降智示弱）；苏婉青愈发清醒地评估宿主筹码；徐承邺暗生忌惮')
+            biz_priv_parts.append('【80阶商业谈判】具备独立议价筹码，是否亮牌由玩家决定')
         if biz >= 100:
-            biz_priv_parts.append('【100阶继承者令箭】宿主已具与掌舵人平起平坐的资本筹码与话事威压：沈知韫视你为唯一可同桌对弈的继承者（公事仍手腕铁血、各有后手绝不退成附庸，仅私密独处时容你反客为主）；苏婉青出于清醒权衡将你视为最优同盟与退路；徐念薇即便面对你的权势仍守住独立清冷自尊、绝不沦为顺从挂件')
+            biz_priv_parts.append('【100阶继承者令箭】有与掌舵人平等谈判的实力。各方独立判断，结盟和披露仍需实际依据')
         if biz_priv_parts:
             notes.append('商业权力剧情特权：' + '；'.join(biz_priv_parts) + '（自然融于行动与气场，严禁口播数值或机制词）。')
 
@@ -1735,39 +1265,6 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         location=cur_loc_brief, sub_location=cur_sub_brief,
     )
 
-    def _heroine_tension_directive(name, tension_prof, last_shift_kind='', blindspot_lv=0):
-        """Translate dual-axis SES/SIS tension & dark-box resentment into concise character-faithful acting cues."""
-        res = int((tension_prof or {}).get('resentment') or 0)
-        quad = str((tension_prof or {}).get('quadrant') or 'neutral')
-        if res >= 50:
-            return '【真实裂痕·严正冷淡】近期粗暴越界或失信已伤及底线，明确抗拒亲近与敷衍哄骗，禁演成嘴硬心软，须见实质道歉与退让方能缓和'
-        if res >= 30:
-            return '【真实裂痕·委屈戒备】因先前越界或压迫仍存真实委屈与戒心，防备收紧且拒走半推半就，须先展现尊重与诚意方渐冰释'
-        if quad == 'coy_tension' or last_shift_kind == 'coy_fluster':
-            if public_crowded:
-                if blindspot_lv >= 1:
-                    return '【盲区掩护·同席暗涌】虽身处多人公开场合，但有视线/认知盲区遮掩旁人目光，适合桌下/死角隐秘拉扯，她表面强装镇定应答却耳热发颤'
-                return '【公开顾忌·压抑局促】心底虽有隐秘软意，但此刻身处多人公开场合顾忌旁人视线，遇明显肢体越界必先抽身挡驾，绝不可当众顺水迎合'
-            if name == '沈知韫':
-                return '【表里拉扯】嘴上端着长辈体面低声轻斥或借正事岔开，耳尖泛红、呼吸发软却未真推开，显出默许试探的隐秘偏心'
-            if name == '苏婉青':
-                return '【表里拉扯】台面仍挂得体礼数与浅笑周旋，指尖微颤、声息放缓却顺水留人，藏不住心防松动与暗中迎合'
-            if name == '徐念薇':
-                return '【表里拉扯】嘴硬嫌弃或拿兄妹规矩轻哼挡驾，耳根透热、眼神躲闪却不肯挪开半步，透出别扭依赖与隐秘心动'
-            return '【表里拉扯】台面矜持轻拒，肢体与呼吸却悄然发软未真抽离，显出口是心非的暗涌拉扯'
-        if quad == 'true_reject':
-            return '【真实防线·明确拒越】当前好感与情潮均未到位且羞耻防线严密，遇明显亲密或试探越界须按人设冷静抽身、明确推拒，禁演成欲拒还迎或顺水推舟'
-        if quad == 'yielding':
-            if public_crowded:
-                return '【暗许克制·顾忌旁人】内心对主角已高度接纳松动，但此刻多人同场须先维持体面与克制，仅可在暗处流露默许与偏爱信号'
-            if name == '沈知韫':
-                return '【防线松动·女王私密反差】私密独处下抵触消退，容你贴近甚至反客为主拿捏节奏，但语态仍带成熟冷幽默与上位者余威；切回公事或家族局势瞬间恢复铁腕清醒，绝不变成无助柔弱的依附者'
-            if name == '苏婉青':
-                return '【防线松动·清醒柔媚倒戈】娇柔迎合与黏缠中仍透着察言观色与清醒算计，顺势递话或借软语试探你的底牌与承诺，绝不丢掉双面情报员的机敏分寸'
-            if name == '徐念薇':
-                return '【防线松动·冷傲带刺偏心】内心接纳却绝不温顺讨好，嘴上仍清冷带刺、拒绝被施舍或代做决定，仅在细微停顿与私密失守处流露倔强依赖'
-            return '【防线松动·私密迎合】私密情感抵触消退，但仍须紧扣角色固有性格与独立判断，绝不千人一面'
-        return ''
 
     def _compile_heroine_line(name, *, remote=False):
         stats = panel_map.get(name, {})
@@ -1783,25 +1280,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         lv_m = re.search(r'Lv\.(\d+)', passive)
         lv_num = int(lv_m.group(1)) if lv_m else 0
 
-        core_parts = [_heroine_affection_desc(name, aff), _heroine_shame_desc(shame, name)]
-        dep_desc = _heroine_depravity_desc(dep, name)
-        if dep_desc:
-            core_parts.append(dep_desc)
+        core_parts = [f'当前体力{npc_st}，被动等级{lv_num}']
         mind_slot = mind_map.get(name) or {}
         aff_trend = int(mind_slot.get('aff_delta_last') or 0)
         resentment = int(mind_slot.get('resentment') or 0)
         shift_kind = str(mind_slot.get('last_shift_kind') or '').strip()
-        if shift_kind == 'coy_fluster':
-            core_parts.append('刚经历嘴硬心软的近距试探，余热与窘迫交织未散')
-        elif shift_kind == 'true_friction' or (not shift_kind and aff_trend < 0):
-            if aff_trend <= -3:
-                core_parts.append('刚因越界或摩擦心生芥蒂，态度明显收冷')
-            else:
-                core_parts.append('刚才略有不快，语气比平日收紧了些')
-        elif aff_trend >= 3:
-            core_parts.append('近来对你态度比先前明显松动热络了些')
-        elif aff_trend >= 1:
-            core_parts.append('近来对你态度比先前略微缓和了半分')
+        if shift_kind or aff_trend or resentment:
+            core_parts.append(f'近期关系变化{aff_trend:+d}，未消芥蒂{resentment}，记录类型{shift_kind or "未标注"}（仅供判断）')
 
         char_buffs = buff_map.get(name, [])
         adr_slot = (intl.get('adrenaline_window') or {}).get(name) if isinstance(intl.get('adrenaline_window'), dict) else {}
@@ -1848,58 +1333,22 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 withdrawal_active=(wd_turns_sc > 0),
                 hormone_phase=h_phase_sc,
             )
-            tension_dir = _heroine_tension_directive(
-                name, tension_prof, shift_kind,
-                blindspot_lv=int(stealth_flags_sc['blindspot_levels'].get(name, 0) or 0),
-            )
-            if tension_dir:
-                core_parts.append(tension_dir)
-            pb_cue = _heroine_power_balance_cue(name, tension_prof['effective_control'], privacy=priv_now)
-            if pb_cue:
-                core_parts.append(pb_cue)
             if adr_turns > 0:
-                src_lbl = save_store.ADRENALINE_SOURCE_LABELS.get(adr_src, '高压余波')
-                core_parts.append(f'【激发转移余波】刚经历{src_lbl}心跳与呼吸未平，此刻密闭独处或近距贴近极易将紧张错位放大为灼热悸动')
+                core_parts.append('先前压力仍有余波，来源为'+save_store.ADRENALINE_SOURCE_LABELS.get(adr_src,'高压事件'))
             if ac_sh_val >= 45:
-                core_parts.append('【瞬时羞耻潮】此刻处境戳中强烈羞窘反差，耳根颈侧烧透绷紧，越觉难堪身体反倒越发敏感发烫')
+                core_parts.append('当前羞窘感强')
             if ag_turns_sc > 0:
-                if ag_satiated_sc:
-                    core_parts.append('【绝顶余温·极敏期（饱足缓流）】刚被彻底满足、紧绷燥意已化作瘫软依恋的催产素余温，严禁再写欲求不满；温柔拥抚最易令其彻底卸防，若玩家主动继续触碰则仍可一触即溃滑入连潮')
-                else:
-                    core_parts.append('【绝顶余温·极敏期】催产素余韵未散：温柔拥抚最易令其彻底卸防依恋，若顺势继续触碰则会一触即溃滑入连潮')
+                core_parts.append('身体余韵仍在'+('，已有满足感' if ag_satiated_sc else ''))
             if tipsy_t_sc > 0:
-                core_parts.append('【微醺松防】酒意令目光微漾、理智阀门松动半拍，言语试探更易吐露真话与暗藏软意')
-            if 15 < npc_st < 35:
-                core_parts.append('【疲惫卸甲】精气耗损令克制防线发软，此刻细致照料或轻柔贴近格外容易撬开心防')
+                core_parts.append('有酒意，注意判断与行动能力')
             if wd_turns_sc > 0:
-                core_parts.append('【撤离空虚回涌】先前被你悬在半空后骤然撤离的空虚感此刻反噬上头，她更易克制不住主动靠近试探或松口求索')
+                core_parts.append('上次接触中断后仍有余感')
             if pm_turns > 0 and priv_now != 'locked_private':
-                core_parts.append('【事后体面面具】方才/昨夜亲密失守后重回体面场合，她刻意端得比平时更冷淡规矩、回避直视，越装若无其事越易被暗喻或轻触戳破心虚')
+                core_parts.append('顾及公开场合的分寸')
 
         flags = []
-        pas_desc = _heroine_passive_desc(lv_num, remote=remote, char_name=name, control=ctrl_val, dep=dep, privacy=priv_now)
-        if pas_desc:
-            flags.append(pas_desc)
-        if (not remote) and lv_num >= 1:
-            tr_raw = traces_map.get(name) if isinstance(traces_map.get(name), list) else []
-            eye_cues = []
-            if shift_kind == 'coy_fluster':
-                eye_cues.append('心绪失守余波(语调与逻辑刚乱半拍，追问最易露馅)')
-            if any(isinstance(t, dict) and str(t.get('kind') or '') in ('极敏余韵', '腿软潮红') for t in tr_raw):
-                eye_cues.append('余韵未平(身体仍留紧绷酥麻惯性，故作镇定一戳就破)')
-            if aff_trend >= 1 and resentment < 30 and not eye_cues:
-                eye_cues.append('戒备微松(呼吸刚放软半分，顺势递话最易接纳)')
-            if any(isinstance(t, dict) and t.get('kind') and not t.get('visible') for t in tr_raw):
-                eye_cues.append('身藏隐性留痕/余韵(面对目光下意识心虚躲闪)')
-            if not eye_cues:
-                if shame >= 90 and dep < 10 and lv_num < 4:
-                    eye_cues.append('防线表面完好(忌硬闯硬推，宜借言辞暧昧试探破冰)')
-                elif shame > 70:
-                    eye_cues.append('高羞耻破冰窗口(言辞试探可精准戳穿她嘴硬心虚的停顿)')
-                elif shame < 55 and aff > 70:
-                    eye_cues.append('矜持松动暗涌(身体与呼吸已比理智先一步诚实)')
-            if eye_cues:
-                flags.append('洞察之瞳实时捕捉：' + '；'.join(eye_cues[:2]))
+        if not remote and lv_num >= 1:
+            flags.append('洞察可用，仅依可见迹象判断，隐性留痕与私人想法不能当作目击证据')
 
         if char_buffs:
             b_parts = []
@@ -1927,23 +1376,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         )
 
         somatic_lead = []
-        if w_val >= 80:
-            somatic_lead.append('身下生理湿润：已泛滥湿透(淫水顺腿根滑落、彻底浸湿贴身衣物)')
-        elif w_val >= 50:
-            somatic_lead.append('身下生理湿润：明显湿润泛水(贴身布料洇湿黏腻、动静间带水声)')
-        elif w_val >= 20:
-            somatic_lead.append('身下生理湿润：贴身处已微微濡湿(指尖触及略感滑润)')
-        elif intl.get('scene_active'):
-            somatic_lead.append('身下尚干爽未濡湿(严禁提前描写流淫水或湿透)')
-        if (w_val >= 40 or desire >= 55) and shame >= 75:
-            somatic_lead.append(_heroine_somatic_escalation(name, 'shame_betrayal'))
         cues_for_h = [
             save_store.HEROINE_BODY_CUE_INDEX[cid]['name']
             for cid in ((intl.get('body_cues') or {}).get(name) or ())
             if cid in save_store.HEROINE_BODY_CUE_INDEX
         ]
         if cues_for_h and not remote:
-            somatic_lead.append('已铭刻身体记忆锚点：' + '、'.join(f'【{cn}】' for cn in cues_for_h) + '（日常或暧昧中若被拨动，会触发瞒不住的条件反射生理微破绽）')
+            somatic_lead.append('本人已有的身体记忆：' + '、'.join(cues_for_h))
 
         h_skills_sc = set(mech.get('host_skills') or [])
         for sk_it in ((state or {}).get('host_skills') or []):
@@ -1969,37 +1408,18 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             vig_targets_now = ((state or {}).get('vigilance') or {}).get('targets') or []
             high_vig_now = any(int(t.get('vigilance', 0) or 0) >= 35 for t in vig_targets_now if isinstance(t, dict))
             if stealth_priv in ('thin_wall', 'under_cover', 'semi_open', 'open_public') or high_vig_now:
-                flags.append('【暗线风声掩护护航】当前处于隔墙/高危或有耳目环境：若玩家借位暗触或遭遇敲门脚步，你须配合写出他以极自然动作与控声遮掩化险为夷的偷欢张力，不因轻微动静直接中断')
+                flags.append('具备掩护能力，隔墙、动静和知情范围依现场证据处理')
 
-        if desire >= 85:
-            somatic_lead.append(_heroine_somatic_escalation(name, 'desire_85'))
-        elif desire >= 70:
-            somatic_lead.append(_heroine_somatic_escalation(name, 'desire_70'))
-        elif desire >= 50:
-            somatic_lead.append(_heroine_somatic_escalation(name, 'desire_50'))
-        elif desire >= 30:
-            somatic_lead.append('情欲已起微澜(肢体与声息敏锐度抬升)')
-        elif desire >= 15:
-            flags.append('隐约泛起燥意(对靠近与触碰已生微妙感知)')
-
-        if orgasm >= 85:
-            somatic_lead.append(_heroine_somatic_escalation(name, 'orgasm_85', orgasm=orgasm))
-        elif orgasm >= 70:
-            somatic_lead.append(_heroine_somatic_escalation(name, 'orgasm_70', orgasm=orgasm))
-        elif orgasm >= 35:
-            somatic_lead.append(_heroine_somatic_escalation(name, 'orgasm_35', orgasm=orgasm))
-        elif orgasm >= 15:
-            somatic_lead.append(_heroine_somatic_escalation(name, 'orgasm_15', orgasm=orgasm))
         s_org = int(sess_orgasms.get(name, 0) or 0)
         if s_org >= 1:
             somatic_lead.append(f'本场已达高潮{s_org}次(余韵敏锐且耐受下降)')
 
         if npc_st <= 15:
-            flags.append('身心透支进入生理断电期(除非玩家输入含括号强行授权如（强行继续/不管断电），否则严禁深/重度推进，须转入照料、低声安抚或余韵收束)')
+            flags.append('体力耗尽，停下并照料，不能继续加深接触')
         elif npc_st < 40:
             flags.append('神态略显疲倦，支撑克制更耗心力')
         elif npc_st < 60 and lv_num >= 3:
-            flags.append('精力已有消耗，在高阶压迫下防线与端持更易松动')
+            flags.append('精力已有消耗')
 
         cap_val = int(dep_caps.get(name, 30) or 30)
         if dep >= cap_val - 3 and cap_val < 100 and dep > 0:
@@ -2043,7 +1463,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if 'open_crotch' in active_tr:
                 tr_cues.append('隐秘开档无阻隔')
             if 'collar_leash' in active_tr:
-                tr_cues.append('颈环标记顺从压迫')
+                tr_cues.append('颈环牵引范围受限')
             tr_suffix = f"（特性：{'/'.join(tr_cues)}）" if tr_cues else ''
             state_prefix = f"{save_store.ATTIRE_LABELS.get(att_state, att_state)}｜" if att_state != 'neat' else ''
             merged_line = (resolved_outfit or {}).get('summary_line') or ''
@@ -2068,36 +1488,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if tr_txt:
                 flags.append('身体留痕/余韵：' + tr_txt)
 
-        dev_entries = []
-        max_bd_lv = 0
-        for z in save_store.BODY_ZONES:
-            sc = int(h_bd.get(z, 0) or 0)
-            if sc < 8:
-                continue
-            star = '★' if z == sig_z else ''
-            z_lbl = save_store.BODY_ZONE_LABELS.get(z, z)
-            if sc >= 20:
-                lv = ic.body_dev_level(sc)
-                max_bd_lv = max(max_bd_lv, lv)
-                lv_lbl = ic.BODY_DEV_LEVEL_LABELS.get(lv, '')
-                cue = (_BODY_DEV_TIER_CUES.get(z) or {}).get(lv, '')
-                contrast = f'；{_HEROINE_SIGNATURE_CONTRAST[name]}' if (z == sig_z and name in _HEROINE_SIGNATURE_CONTRAST) else ''
-                dev_entries.append((sc, z == sig_z, f'{z_lbl}{star}[{lv_lbl}]({cue}{contrast})'))
-            else:
-                dev_entries.append((sc, z == sig_z, f'{z_lbl}{star}(已反复揉热渐生敏感记忆，再触反应更快更酥)'))
-        dev_entries.sort(key=lambda it: (it[0], 1 if it[1] else 0), reverse=True)
-        dev_items = [it[2] for it in dev_entries[:3]]
-        if dev_items:
-            sig_lbl = save_store.BODY_ZONE_LABELS.get(sig_z, '')
-            bd_line = f'身体敏感记忆(招牌={sig_lbl})：' + '；'.join(dev_items)
-            if max_bd_lv >= 2:
-                somatic_lead.insert(0, bd_line)
-            else:
-                somatic_lead.append(bd_line)
-        elif intl.get('scene_active') and sig_z:
-            sig_lbl = save_store.BODY_ZONE_LABELS.get(sig_z, '')
-            contrast = f'，{_HEROINE_SIGNATURE_CONTRAST[name]}' if name in _HEROINE_SIGNATURE_CONTRAST else ''
-            somatic_lead.append(f'招牌敏感带={sig_lbl}(针对触碰更易破防升温{contrast})')
+        if sig_z and not remote:
+            somatic_lead.append('个人敏感差异（仅相关接触时参考）：'+save_store.BODY_ZONE_LABELS.get(sig_z,sig_z))
 
         if name == '苏婉青':
             if not (su_unlocked or aff > 85) and aff >= 75:
@@ -2106,20 +1498,16 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 'INTEL-002' in (mech.get('secrets_unlocked') or ())
                 or 'INTEL-002' in (intel_state.get('consumed') or ())
             )
-            if su_exposed and aff >= 70 and shame <= 50:
-                flags.append('眼线身份已被宿主当面揭穿且彻底倒戈(心虚受制，不再主动替徐承邺盯梢，转入私下共谋/妥协线)')
-            elif su_exposed:
-                flags.append('眼线身份已被宿主当面揭穿(心虚受制、明面敷衍周旋，但尚未彻底倒戈，暗底仍可能顾忌大房留后手)')
+            if su_exposed:
+                flags.append('此前身份已经揭穿，后续立场依实际选择与既有承诺判断')
             elif not remote and location == '徐家主宅' and (aff < 70 or shame > 80):
-                flags.append('心底仍顾忌大房名分与婆婆礼数，在主宅言行愈发谨小慎微，遇试探必先以礼数微笑岔开')
+                flags.append('顾及大房身份及主宅礼数')
         phys = ((state or {}).get('physiology') or {}).get(name) or {}
         cp_cnt = int(phys.get('creampie_count', _int_stat(stats.get('内射', '0'), 0)) or 0)
-        if cp_cnt == 1:
-            flags.append('生涯首次内射印记已刻下(对亲密失控怀有深刻余悸与身体记忆)')
-        elif cp_cnt >= 2:
-            flags.append(f'已有多次亲密失守经历(身体对宿主气息形成隐秘惯性)')
+        if cp_cnt:
+            flags.append(f'既往内射记录{cp_cnt}次，注意身体连续性')
         if stats.get('怀孕') == 'True' or phys.get('pregnancy_stage') == 'confirmed':
-            flags.append('已确诊怀孕(孕期易倦、体态敏感与伦理身份反差并存)')
+            flags.append('已确诊怀孕，留意实际体力')
         elif phys.get('pregnancy_stage') == 'latent':
             flags.append('早孕潜伏微兆(尚在2日观察期未确诊，偶现嗜睡/晨起微恶心/小腹微胀，未正式验孕前禁直断已怀孕)')
         elif not remote:
@@ -2127,25 +1515,16 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if h_phase_sc == '温养休整期':
                 flags.append('自然体态线索：这日小腹微凉喜暖、精神略带温倦，格外受用热饮轻抚与温柔体贴（仅作轻淡底色，禁写医疗术语、不必每轮重复，非核心亲密照常自然过渡）')
             elif (h_phase_sc == '排卵高欲期' or c_phase == '危险期') and (intl.get('scene_active') or desire >= 25 or shame <= 85 or aff >= 65):
-                flags.append('自然体态线索：生理周期正值敏感高欲期，身子易热泛潮、呼吸比平时更轻软易动情')
+                flags.append('周期敏感期，仅供本人身体感受参考')
             elif h_phase_sc == '黄体敏倦期' and (intl.get('scene_active') or desire >= 30 or aff >= 60):
-                flags.append('自然体态线索：这日胸口微胀且情绪细腻敏软，更渴望被耐心贴身安抚')
+                flags.append('周期敏倦期，可能有轻微胀感')
         if int(phys.get('masturbation_trace', 0) or 0) > 0:
-            flags.append('自渎余韵(近期曾暗中自慰泄欲，面对宿主易心虚闪躲或腿根发软)')
+            flags.append('近期有自渎记录，遵守私人知情范围')
         if int(phys.get('unrelieved_streak', 0) or 0) >= 1 and (not ag_satiated_sc) and npc_st > 15:
             flags.append('高欲久未纾解，气息与心神暗藏燥意')
 
-        high_arousal = bool(intl.get('scene_active') or desire >= 50 or w_val >= 40 or orgasm >= 15)
         prefix = f'【远程监控对象态势】{name}' if remote else f'{name}当下心理与边界'
         core_txt = '；'.join(core_parts)
-        if high_arousal and somatic_lead:
-            lead_txt = '；'.join(somatic_lead)
-            tail_txt = f'（{"；".join(flags)}）' if flags else ''
-            return (
-                f'{prefix}：{telemetry_str}\n'
-                f'  【当下主导生理态势·须正面写透且严禁借长篇公事谈话冲淡】{lead_txt}。\n'
-                f'  【外层体面心理壳】{core_txt}{tail_txt}。'
-            )
         all_flags = somatic_lead + flags
         if all_flags:
             return f'{prefix}：{telemetry_str}；{core_txt}（{"；".join(all_flags)}）。'
@@ -2232,7 +1611,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             offroom = [c for c in cast if c not in p_actors]
             sp_parts.append(f'本房间在场={"、".join(p_actors)}（同栋楼门外/另室：{"、".join(offroom)}，须守信息差与隔墙听觉张力）')
         if intl.get('scene_active'):
-            sp_parts.append(f'亲密进行态(第{int(intl.get("session_beats", 0) or 0) + 1}拍，按慢燃节奏连贯推进)')
+            sp_parts.append(f'亲密进行态(第{int(intl.get("session_beats", 0) or 0) + 1}拍，仅表示此前状态，本轮以实际选择为准)')
         if noise > 0:
             noise_warn_thr = 50 if any(int(lv or 0) >= 2 for lv in ih_map.values()) else 60
             risk_tag = '【高危：随时可能被门外/同席察觉】' if noise >= noise_warn_thr else '须压低呼吸与动静'
@@ -2495,27 +1874,17 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                 dialogue_line_rule = '   [D:角色名] 纯开口台词（仅限在场cast，禁 [D:徐志北] 或场外对白；无引号与动作旁白；三女主声演见下方 Drama 3 语法）\n'
             protocol = (
                 '【前台演播协议 · 第一视角流式剧场（dual_stream_v2）】\n'
-                '你是深渊天平前台叙事演播者，专注现代口语交锋、直白肉感诱惑、身份反差与 Drama 3 声演；数值与结算由后台完成，正文禁混入 JSON、面板数值、事件标签或系统词。\n'
+                '你是深渊天平前台叙事演播者。数值与结算由后台完成，正文禁混入 JSON、面板数值、事件标签或系统词。\n'
                 '1. 创作与推进：\n'
-                '   - 一幕一位移（单行≤4000字）：以沉浸爽快感为准，告别文言散文腔与电报式碎短句，每幕须落地实质推进、信息松口、气氛升温或清晰诱惑信号。\n'
-                '   - 防OOC与防同质化内检（仅内部默检禁入正文）：落笔前核对遮住姓名能否凭语调与处事一眼分辨沈知韫（铁腕掌控不示弱）、苏婉青（清醒权衡柔媚借势）、徐念薇（清冷锋芒拒依附），绝不降智弱化女主；高好感/深陷仅软化私密防线，各人【不可让渡内核】与公事手腕绝不塌缩。\n'
+                '   - 单行≤4000字。把本次选择写到能看清结果的地方。\n'
                 + protagonist_rule +
-                '   - 外部变数（delta 含 surprise_directive 时生效）：化作客观动静自然织入；thread_spark 融意象；offstage_clock 且 owner_in_scene=false 不瞬移，只借物件或转述浮现；含 choice_hook_guide 时在临界半拍定格，段末 PROMPT 与 B/C 直接锚定该契机；避开 banned_channels，不提机制词。\n'
+                '   - 外部变数（delta 含 surprise_directive 时生效）：化作客观动静自然织入；thread_spark 融意象；offstage_clock 且 owner_in_scene=false 不瞬移，只借物件或转述浮现；choice_hook_guide 供抉择参考，保留玩家原事与收束空间；避开 banned_channels，不提机制词。\n'
                 '   - 微回响（delta 含 milestone_echo 时生效）：自然间隙用 1 句氛围或内心轻顿带过，禁提系统/任务/商城/积分词。\n'
                 '2. 逐行流式格式（直接以英文方括号标签起头，不用 JSON/代码块/列表符或中文前缀）：\n'
                 '   [N] 旁白叙述（单行≤4000字，零声学/XML标签）\n'
                 + action_line_rule
                 + dialogue_line_rule +
                 '   [T:角色名] 第一人称零滤镜瞬时心声（零标签/引号，旁人听不见，禁上帝视角点评）：在场女主日常≤3/亲密≤4条，主角独立 1～3 条\n'
-                '   格式示意（仅示语法，禁照抄）：\n'
-                '   [A:沈知韫] 她顺手把冷掉的杯子推开半寸，抬眼瞥了你一下，眼尾带着几分漫不经心的笑意。\n'
-                '   [D:沈知韫] [amused, warm] 这么晚还专门跑一趟，外头风那么大也不多穿件外套，先过来坐下喘口气吧。\n'
-                + (
-                    '   [D:徐志北] 我顺路过来看看你忙完没有，外头其实没那么冷，倒是你这儿空调开得太低了。\n'
-                    if style != 'silent'
-                    else '   [A:徐志北] 你顺手把带过来的保温袋搁在桌边，拉过椅子在她对面坐下。\n'
-                ) +
-                '   [T:徐志北] 嘴上嫌我多跑一趟，眼神倒是比刚进门那会儿软了不少。\n'
                 '   段末三轴抉择（正文末另起完整单行 ---DECISION---；三轴细则见下方命名锁，跨开放地点前往 delta.available_destinations 时紧跟字母标 A[MOVE:登记地点]:，携同在场角色同行则写 A[MOVE:登记地点|角色名]:）：\n'
                 '   ---DECISION---\n'
                 '   PROMPT: 点明本幕新变数、诱惑契机或两难（≤300字）\n'
@@ -2540,7 +1909,6 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                 '你是深渊天平正式互动生成者。系统提示词已由程序交付全局规则、当前在场人物设定与关系知情边界；'
                 '每轮user消息提供最新增量状态、记忆与玩家行动。无需重读已交付设定，仅确需极早旧史时按许可精确行号补查。\n'
                 '最终只输出单个合法裸JSON对象，键恰为当前delta.output_contract所列（messages/decision/operation/handoff/checks/resolution）。'
-                '【防OOC内检（仅内部思考禁入正文）】落笔前默检：遮住姓名能否一眼区分沈知韫（铁腕掌控不求助）、苏婉青（清醒权衡柔媚借势）、徐念薇（清冷带刺拒依附），绝不把沈知韫写成等儿子兜底的弱者；高好感/深陷仅软化私密防线，公事能力与人格棱角绝不塌缩。'
                 + single_player_rule +
                 'dialogue.text只写纯台词不混入第三人称动作旁白或外层引号；thought写角色未说出口第一人称零滤镜心声（零声学/XML标签及外层引号）。'
                 '无操作operation、无待处理handoff、无任务resolution.task、无睡眠起点resolution.sleep.start及无对象conditions.npc明确写空字符串""（decision.options内无转场时省略operation键，不写operation:""），不得省略顶层值。'
@@ -2635,6 +2003,7 @@ def build_zone1_scene(root, state, cast, references=(), memory_text='', extra_te
 
     if mode == 'single_prefix_v2':
         sys_rules = compile_knowledge_rules(root, state, memory_text, extra_text, mode='single', protocol_mode=mode)
+        sys_rules = [item for item in sys_rules if item['key'].startswith('sys.')]
         catalog = compile_event_catalog(root, live_mode=True)
         sections.append('【系统机制与事件标签白名单（仅用于resolution打标，严禁口算分或写进台词）】\n'
                         + '合法事件标签：' + json.dumps(catalog, ensure_ascii=False, separators=(',', ':')) + '\n\n'
@@ -2701,12 +2070,6 @@ _OMNISCIENT_THOUGHT_RE = re.compile(
     r'试探边界|借着[^，。！？\n]{0,8}试探|稳住局面|先拿话探|留了余地|心里早有数|多半是在掂量|摆明了是在'
 )
 _SUBTEXT_SURFACE_RE = re.compile(r'｛([^｜{}]+)｜[^｝{}]*｝')
-_RHYTHM_VARIATION_LENSES = (
-    ('allure', '本幕可从她某个不经意却极勾人的体态动作或衣料绷紧细节切入，先稳稳吊起视觉与感官张力，再自然带出对话。'),
-    ('banter', '本幕可直接由自然流畅的口语交锋起手，顺势来回接上两三句有血有肉的试探与调侃，动作与神态穿插在话头缝隙里。'),
-    ('proximity', '本幕可借递物件、俯身看东西或擦肩让路的自然由头拉近半步身距，让吐息、体香与身份反差把气氛烘热。'),
-    ('spark', '本幕可让在场女主主动抛出一个带点私心、试探或俏皮意味的小话头或小要求，给足情绪钩子与互动空间。'),
-)
 
 
 def _extract_recent_cliche_motifs(history):
@@ -2861,7 +2224,7 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
     if slop_hits >= 2:
         struct_cues.append('近两幕「不是…是…」或极短句连发偏多，本幕请改用自然长短错落直陈句。')
 
-    # Keep existing rhythm hints intact (at most 2-3), then append high-priority POV / beauty / agency guardrails.
+    # Keep existing rhythm hints intact (at most 2-3), then append high-priority POV / agency guardrails.
     max_struct = 2 if parts else 3
     parts.extend(struct_cues[:max_struct])
 
@@ -2886,43 +2249,6 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
     if protag_3p_hits >= 2 and protag_2p_hits < protag_3p_hits:
         parts.append('上幕将主角写成第三人称「他/徐志北」，本幕[N]与[A:徐志北]务必切回第二人称「你」随身主观视距（你的视线/你伸手/你掌心），彻底消除上帝视角摄像机感。')
 
-    # 7. Clinical/unflattering grit words & 3-turn heroine figure-gaze drought detector
-    heroines_in_cast = [c for c in (current_cast or ()) if c in PEOPLE]
-    if heroines_in_cast:
-        _clinical_ugly_re = re.compile(r'青筋|骨节分明|骨节显得|一屁股|凸出一个尖|凸出一块|浅筋一条条')
-        _figure_allure_re = re.compile(r'曲线|丰盈|饱满|圆润|弧度|深沟|乳沟|细腰|腰臀|臀线|大腿|小腿|玉足|雪白|冷白|白皙|黑丝|锁骨|酥胸|丰腴|曼妙|修长|纤细')
-        ugly_hits = []
-        for turn in last2:
-            for m in (turn.get('messages') or ()):
-                if isinstance(m, dict) and m.get('kind') in ('narration', 'action') and isinstance(m.get('text'), str):
-                    for hit in _clinical_ugly_re.findall(m['text']):
-                        if hit not in ugly_hits:
-                            ugly_hits.append(hit)
-        if ugly_hits:
-            parts.append(f'近幕出现枯涩出戏词[{"/".join(ugly_hits[:3])}]，本幕严禁把美人写老写瘪，请从你的眼下机位刻画丰盈曲线、雪白肤质、衣料绷紧弧度或黑丝美腿玉足的视觉吸引力。')
-        elif len(recent_turns) >= 3:
-            last3_blob = '\n'.join(
-                str(m.get('text') or '')
-                for turn in recent_turns[-3:]
-                for m in (turn.get('messages') or ())
-                if isinstance(m, dict) and m.get('kind') in ('narration', 'action')
-            )
-            if not _figure_allure_re.search(last3_blob):
-                parts.append('近几幕缺少从你眼下机位捕获的女主身材视觉吸引，本幕请借动作与光线自然写实 1～2 笔勾住你视线的曲线、肤质或腿腰胸细节。')
-        if not intimate_active and '徐念薇' in heroines_in_cast and len(recent_turns) >= 3:
-            _xnw_face_re = re.compile(r'眉|睫|眼尾|侧脸|唇|面容|脸颊|五官|眸')
-            _xnw_blob = '\n'.join(
-                str(m.get('text') or '')
-                for turn in recent_turns[-3:]
-                for m in (turn.get('messages') or ())
-                if isinstance(m, dict) and m.get('kind') in ('narration', 'action')
-            )
-            _xnw_referenced = bool(re.search(r'念薇|二姐', _xnw_blob)) or (
-                heroines_in_cast == ['徐念薇'] and '她' in _xnw_blob
-            )
-            if _xnw_referenced and not _xnw_face_re.search(_xnw_blob):
-                parts.append('近几幕没写到徐念薇的脸。若本幕有自然契机（光线、近距、她神色起伏、旁人反应），借一两笔让你被那张脸牵住视线；没有契机就不写，禁报幕式夸美。')
-
     # 8. Telegraphic choppy dialogue detector (sentence-level; daily scenes only, intimate gasps are intentionally short)
     if not intimate_active:
         d_lens = []
@@ -2939,7 +2265,7 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
             avg_d_len = sum(d_lens) / len(d_lens)
             short_d_ratio = sum(1 for n in d_lens if n <= 8) / len(d_lens)
             if avg_d_len <= 9.5 or short_d_ratio >= 0.50:
-                parts.append('近两幕对白偏碎偏短（电报体），本幕请放开写自然流利的现代口语复句（每句可自然带出语气词、试探、解释或小调侃），让来回接话有真实呼吸感。')
+                parts.append('近两幕短句较多，可按说话人的目的调整停顿与接话。')
 
     # 9. Protagonist under-presence / missing [A:徐志北] detector (gated on real turn length >= 600 chars)
     last2_total_chars = 0
@@ -2959,7 +2285,7 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
                     if m.get('kind') == 'action':
                         protag_a_count += 1
     if last2_total_chars >= 600 and (protag_a_count == 0 or (protag_explicit_chars / last2_total_chars) < 0.11):
-        parts.append('近两幕主角存在感偏弱或缺少[A:徐志北]，本幕请把你写活：落出具体连带动作[A:徐志北]、鲜明生理本能反应、2～4句自然口语接话与1～3条零滤镜[T:徐志北]心声。')
+        parts.append('近两幕主角参与较少。按当前主角档位呈现输入带来的动作和感受，遵守发言权限。')
 
     # 10. Omniscient / guidebook-commentary [T:] thought detector
     omni_t_hits = 0
@@ -2970,36 +2296,6 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
                     omni_t_hits += 1
     if omni_t_hits >= 1:
         parts.append('近幕[T:]心声偏像旁观者点评局势，本幕[T:]请写当下最直白、零滤镜的个人直觉、私心悸动或鲜活吐槽，像人脑子里刚闪过的真念头。')
-
-    # 11. Kinship address drought detector (all 4 core family relationships: mother/sister-in-law/elder-sister/elder-brother)
-    if len(last2) >= 2 and current_cast:
-        _kinship_specs = (
-            ('沈知韫', re.compile(r'妈|母亲|沈董|知韫|儿子'), '「妈」（公场「沈董」）'),
-            ('苏婉青', re.compile(r'嫂子|嫂嫂|小叔|婉青'), '「嫂子 / 小叔」'),
-            ('徐念薇', re.compile(r'二姐|姐姐|(?<!大)姐|念薇'), '「姐 / 二姐」'),
-            ('徐承邺', re.compile(r'大哥|承邺哥|(?<!大)哥|徐总'), '「大哥 / 哥」（公场「徐总」）'),
-        )
-        cast_set = set(current_cast)
-        missing_kin_cues = []
-        for rel_name, kin_rx, sample_hint in _kinship_specs:
-            if rel_name not in cast_set:
-                continue
-            rel_d_lines = []
-            for turn in last2:
-                for m in (turn.get('messages') or ()):
-                    if (
-                        isinstance(m, dict)
-                        and m.get('kind') == 'dialogue'
-                        and m.get('speaker') in ('徐志北', rel_name)
-                        and isinstance(m.get('text'), str)
-                    ):
-                        rel_d_lines.append(m['text'])
-            if len(rel_d_lines) >= 8 and not any(kin_rx.search(t) for t in rel_d_lines):
-                missing_kin_cues.append(f'{rel_name}({sample_hint})')
-        if missing_kin_cues:
-            parts.append(
-                f'近两幕与{"、".join(missing_kin_cues[:2])}对白全用裸「你」，本幕请在打招呼、话锋转折或暧昧反差处自然带出1～2声符合场合的亲属称呼或自称，放大身份张力（勿句句机械复读）。'
-            )
 
     # 12. Sensual visual motif / simile near-duplicate repetition detector across recent 3 turns
     if len(recent_turns) >= 2:
@@ -3027,7 +2323,7 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
                 repeated_motifs.append(label)
         if repeated_motifs:
             parts.append(
-                f'近几幕反复写了同套桥段或感官比喻[{" / ".join(repeated_motifs[:2])}]，本幕请切换全新部位或改写体温、触感、气味、衣料声响与神态反差，严禁复用同款意外或近似句式。'
+                f'近几幕反复写了同套桥段或感官比喻[{" / ".join(repeated_motifs[:2])}]，可省去重复描写，保留真实延续的动作和变化。'
             )
 
     # 13. Game-mechanics counter/turn jargon leak detector (e.g. "憋了整整十二轮" / "第几回合")
@@ -3086,11 +2382,7 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
             ):
                 repeated_bed_cliches.append(label)
         if len(repeated_bed_cliches) >= 2:
-            h_focus = [c for c in (current_cast or ()) if c in _HEROINE_INTIMATE_PROFILES]
-            h_hint = f'请切回{"/".join(h_focus[:2])}的专属躯体暗语与权力反差（详见本幕演出卡）' if h_focus else '请改写更具人物辨识度的躯体反应与权力拉锯'
-            parts.append(
-                f'近两幕床戏连续复读通用套词[{" / ".join(repeated_bed_cliches[:3])}]，易显寡淡趋同；本幕禁用上述套词，{h_hint}，用动静骤变打出全新爽点。'
-            )
+            parts.append('近两幕重复了' + '、'.join(repeated_bed_cliches) + '。根据眼前动作重新观察，允许一处感受自然延续。')
 
     return ' '.join(parts)
 
@@ -3102,89 +2394,6 @@ _MOTHER_OBSESSION_MOTIF_RE = re.compile(
     r'(?:只属于我|眼里只有我|独属于我|归我一人|分走她的目光|欠我的母爱|独占欲|占有欲)|'
     r'为你好.*?(?:面具|借口|冷漠|壳)'
 )
-
-_MOTHER_OBS_TRIGGERS = (
-    (
-        'divided_attention',
-        re.compile(r'承邺|大哥|公司|公事|并购|分部|账目|忙|早点睡|规矩|懂事|别闹|轮不到|外人|苏婉青|念薇'),
-        '【对母隐秘占有·可选微显】若眼下对话触及她分神他人/公事或摆出疏离长辈腔，可在[N]或[T:徐志北]轻笔掠过一瞬被分走目光的酸涩独占欲或嫌她推远自己的偏执刺痛（表面仍按玩家意图克制）；非必写，若当下氛围轻松或不贴合直接留白，切忌复读「十二年冷落/撕面具」套话。',
-    ),
-    (
-        'cold_shell_crack',
-        re.compile(r'疲惫|倦|叹|眉心|耳红|泛红|发颤|轻颤|屏息|失神|卸|滑落|鞋|脚踝|足背|慌|乱|咬唇|低喘|发软'),
-        '【对母隐秘占有·可选微显】若沈知韫此刻露出倦态卸防、耳红失神或被你逼乱呼吸，可在[N]或[T:徐志北]顺势透出一瞬隐秘的病态快感——爱看这位平日高不可攀的母亲只在自己面前卸下冷壳、露出软肋（半句点睛即可，绝不代打越界）；非必写，氛围不合可留白，禁复读旧怨套话。',
-    ),
-    (
-        'scarce_warmth',
-        re.compile(r'喝|汤|水|披肩|毛巾|冷|凉|坐|歇|吃|小心|别着凉|陪妈|手边|看你|关切|心软|轻声'),
-        '【对母隐秘占有·可选微显】若她此刻流露难得的关切、叮嘱或近身松动，可在[N]或[T:徐志北]自然交织一瞬童年匮乏的母爱贪恋与成年男人发烫的独占欲——既贪她这一声温柔，又嫌这份分寸远远不够（点到即止，不改玩家意图）；非必写，氛围不合可留白，禁复读套话。',
-    ),
-)
-
-
-def _pick_mother_obsession_cue(
-    history,
-    *,
-    current_cast=(),
-    player_text='',
-    scene_turns=0,
-    intimate_active=False,
-    high_arousal=False,
-):
-    """Emit an optional, non-mandatory, cooldown-gated micro-cue for protagonist's morbid maternal possessiveness.
-
-    Never forces every-turn output: requires Shen Zhiyun present, zero hits across the last 2 turns (2-turn cooldown),
-    and a genuine contextual trigger in the current input/recent mother beat or active sensual arousal.
-    """
-    if '沈知韫' not in set(current_cast or ()):
-        return ''
-    valid_hist = [t for t in (history or ()) if isinstance(t, dict)]
-    for turn in valid_hist[-2:]:
-        obs_blob = '\n'.join(
-            str(m.get('text') or '')
-            for m in (turn.get('messages') or ())
-            if isinstance(m, dict)
-            and (
-                m.get('kind') == 'narration'
-                or (m.get('kind') == 'thought' and m.get('speaker') == '徐志北')
-            )
-        )
-        if obs_blob and _MOTHER_OBSESSION_MOTIF_RE.search(obs_blob):
-            return ''
-
-    ctx_parts = [str(player_text or '')]
-    if valid_hist:
-        for m in (valid_hist[-1].get('messages') or ()):
-            if isinstance(m, dict) and m.get('speaker') == '沈知韫' and m.get('kind') in ('action', 'dialogue'):
-                ctx_parts.append(str(m.get('text') or ''))
-    ctx_blob = '\n'.join(ctx_parts)
-
-    matched = []
-    for tag, rx, cue_text in _MOTHER_OBS_TRIGGERS:
-        if (tag == 'cold_shell_crack' and (intimate_active or high_arousal)) or (ctx_blob and rx.search(ctx_blob)):
-            matched.append(cue_text)
-    if not matched:
-        return ''
-    idx = (len(valid_hist) + int(scene_turns or 0)) % len(matched)
-    return matched[idx]
-
-
-def _pick_rhythm_variation_cue(history, *, scene_turns=0, intimate_active=False, has_surprise=False, has_breakout=False):
-    """Deterministically rotate a lightweight positive opening/pacing lens when no surprise/breakout competes."""
-    if has_surprise or has_breakout or intimate_active or int(scene_turns or 0) < 1:
-        return ''
-    valid_hist = [t for t in (history or ()) if isinstance(t, dict)]
-    if not valid_hist:
-        return ''
-    prev_msgs = [m for m in (valid_hist[-1].get('messages') or ()) if isinstance(m, dict)]
-    prev_first_kind = prev_msgs[0].get('kind', '') if prev_msgs else ''
-    candidates = [
-        (tag, text) for tag, text in _RHYTHM_VARIATION_LENSES
-        if not (prev_first_kind == 'dialogue' and tag == 'banter')
-    ] or list(_RHYTHM_VARIATION_LENSES)
-    idx = (len(valid_hist) + int(scene_turns or 0)) % len(candidates)
-    return candidates[idx][1]
-
 
 ANCHOR_HISTORY_MODES = ('balanced', 'full')
 _ARCHIVE_RECALL_RE = re.compile(r'之前|上次|那天|记得|记不记得|昨天|昨晚|前阵子|早先|那件事|旧账|当初|最早|以前|查一下|回忆|前几天|说过|答应过|忘了')
@@ -3589,15 +2798,20 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     delta['selection'] = selected
     delta['player_input'] = text
     delta['operation_context'] = operation_context
+    delta['action_boundary'] = (
+        '玩家原话和所选行动限定本轮意图。操作按实际结果，导演事件和旁人选择各归其主。'
+        '答应与办妥分开。不能因回忆、道具或反应推定额外动机。明确暂停当场生效，不自动重启。'
+    )
+    if is_single:
+        delta['memory_boundary'] = '只记实际发生、知情渠道和约定状态。偏好注明情境，改口以较新事实为准。私人记忆与心声不得当作公共证据。'
 
-    # Instant pre-detection: if player_input subtly triggers an unlocked heroine body_cue (off cooldown),
-    # inject a high-priority transient director note into user_delta (zero static prefix cost).
+    # Mentioning an unlocked cue supplies context only, subject to cooldown.
     pre_cue_hits = ic.detect_body_cue_triggers(
         text, '', intl_now.get('body_cues'), cast, cooldown_map=intl_now.get('body_cue_cooldown'),
     )
     if pre_cue_hits:
         delta['body_cue_trigger'] = [
-            f"玩家本轮精准拨动了{h['heroine']}已铭刻的身体记忆锚点【{h['name']}】（触发词：{h['keyword']}），即便在日常谈事中也必须写出她无法克制的条件反射生理微破绽与零滤镜[T:{h['heroine']}]惊慌心声。"
+            f"{h['heroine']}的既有身体记忆【{h['name']}】与用词“{h['keyword']}”相关。仅供参考，提及不代表触碰、意图或反应。"
             for h in pre_cue_hits
         ]
 
@@ -3713,35 +2927,6 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 'rule': '以上人物仍不在场(完整人设与称谓锁已于本会话前文交付)，严禁写成[D:...]台词或当场动作。',
             }
 
-    # Mid-session char_stage transition patch in Zone 2 (supports both upgrades and shame rebounds cleanly)
-    if mode in ('dual_stream_v2', 'single_prefix_v2') and isinstance(zone1_flags, dict) and isinstance(zone1_flags.get('char_stage'), dict):
-        z1_stages = zone1_flags['char_stage']
-        emitted_stage_by_char = {}
-        for g in (injected_guides or ()):
-            if isinstance(g, str) and g.startswith('stage:'):
-                parts_g = g.split(':', 2)
-                if len(parts_g) == 3 and parts_g[1] and parts_g[2]:
-                    emitted_stage_by_char[parts_g[1]] = parts_g[2]
-        stage_patches = {}
-        for cname in cast:
-            cur_st = pflags_now_delta['char_stage'].get(cname)
-            frozen_st = z1_stages.get(cname)
-            prev_effective_st = emitted_stage_by_char.get(cname, frozen_st)
-            needs_stage_patch = bool(cur_st) and (
-                (prev_effective_st is not None and cur_st != prev_effective_st)
-                or (prev_effective_st is None and cur_st != 'stage1')
-            )
-            if needs_stage_patch:
-                spine_txt = _extract_character_stage_spine(root, cname, cur_st)
-                if spine_txt:
-                    stage_patches[cname] = f'[{cur_st}] {spine_txt}'
-                    newly_injected_guides.append(f'stage:{cname}:{cur_st}')
-        if stage_patches:
-            delta['persona_stage_updates'] = {
-                'characters': stage_patches,
-                'rule': '本会话内以下在场角色私密亲密维度心理防线阶段已更新，优先按此最新阶段演绎亲密失守（严禁覆盖其公事能力与不可让渡内核）。',
-            }
-
     # Mid-session unlocked_secrets patch in Zone 2 (safety net if a secret unlocks without session rotation)
     cur_unlocked_set = set(pflags_now_delta.get('unlocked_secrets') or ())
     if mode in ('dual_stream_v2', 'single_prefix_v2') and isinstance(zone1_flags, dict):
@@ -3802,173 +2987,19 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         delta['surprise_directive'] = sd
     if breakout_hint:
         delta['breakout_hint'] = breakout_hint
-    is_erotic_roll = isinstance(director_roll, dict) and (
-        director_roll.get('category') in ('erotic_accident', 'sensual_hook')
-        or director_roll.get('sub_mode') == 'heroine_spark'
-        or str(director_roll.get('event_id') or director_roll.get('beat_id') or '').startswith(
-            ('BEAT-T0-SENSUAL-', 'BEAT-T1-EROTIC-', 'BEAT-T2-EROTIC-', 'BEAT-T3-EROTIC-', 'BEAT-T4-EROTIC-')
-        )
-    )
-    need_intl_now = (
-        _needs_intimate_zone1(state, memory_text)
-        or _needs_intimate_turn(text, selected, operation_context=operation_context, state=state)
-        or is_erotic_roll
-    )
+    # A keyword or item can request reference material, never a scene transition.
+    need_intl_now = intimate_active_now or _needs_intimate_turn(
+        text, selected, operation_context=operation_context, state=state)
+    if intimate_active_now:
+        delta['contact_boundary'] = '维持就保持当前节奏。说停或出现不适时当场停止相应动作，给对方空间。重新开始须另有双方意愿。'
     if mode in ('dual_stream_v2', 'single_prefix_v2') and need_intl_now and not z1_intl and 'intimate' not in seen_guides_set:
         intimate_body = _load_intimate_body(root)
         if intimate_body:
             delta['intimate_craft_guide'] = intimate_body
             newly_injected_guides.append('intimate')
-    _high_arousal_now = False
     if cast:
         _heroines_here = [c for c in cast if c in PEOPLE]
-        _bd_all_now = intl_now.get('body_dev') if isinstance(intl_now.get('body_dev'), dict) else {}
-        _hit_zones_now = _detect_targeted_body_zones(turn_probe_text)
         if _heroines_here:
-            _gaze_facets_map = {
-                '沈知韫': (
-                    '超薄黑丝包裹的修长小腿、纤细脚踝与玉足鞋尖微动',
-                    '收腰衬衫领口绷紧的成熟饱满胸线、雪白锁骨与冷调幽兰香',
-                    '高腰包臀裙/缎裙绷出的丰腴腰臀弧度、交叠腿根与衣料光泽',
-                    '高挽盘发下的雪白后颈、耳垂潮红与掌权者威严松动瞬间',
-                ),
-                '苏婉青': (
-                    '深领蕾丝下丰盈饱满的36D胸线、雪白深沟与细肩带勒痕',
-                    '修身裙/吊带勾出的纤细软腰、丰盈圆润臀线与俯身弧度',
-                    '暖甜沐浴体香、温润雪颈、泛红耳根与局促抿唇眼神',
-                    '柔软裙摆下白皙匀称的小腿、凉拖脚踝与柔顺垂落发丝',
-                ),
-                '徐念薇': (
-                    '冷白修长玉手、清瘦精致腕骨与指尖微动/颜料痕迹',
-                    '高脚凳/裙摆下冷白修长美腿与收腰勾出的纤韧腰臀轮廓',
-                    '散落碎发的冷白后颈、清瘦锁骨与清冽皂香/松节油气味',
-                    '冷白瓜子脸上垂睫又抬眼的一瞬、眼尾微红与抿紧的唇线，清冷五官裂开一道缝（嘴硬紧绷时耳尖透红）',
-                ),
-            }
-            _gaze_seed = len(history or new_history_only or ()) + int(delta.get('scene_turns_in_place') or 0)
-            _focus_parts = []
-            for _h in _heroines_here:
-                if _h not in _gaze_facets_map:
-                    continue
-                _hbd = _bd_all_now.get(_h) if isinstance(_bd_all_now.get(_h), dict) else {}
-                _top_z, _top_sc = '', 0
-                for _z in save_store.BODY_ZONES:
-                    _zsc = int(_hbd.get(_z, 0) or 0)
-                    if _zsc > _top_sc:
-                        _top_z, _top_sc = _z, _zsc
-                _dev_facet = ''
-                if _hit_zones_now:
-                    for _hz in _hit_zones_now:
-                        if int(_hbd.get(_hz, 0) or 0) >= 20 or _hz == save_store.HEROINE_SIGNATURE_ZONES.get(_h):
-                            _dev_facet = _BODY_ZONE_GAZE_FACETS.get(_hz, '')
-                            break
-                if not _dev_facet and _top_z and (_top_sc >= 50 or (_top_sc >= 20 and _gaze_seed % 2 == 1)):
-                    _dev_facet = _BODY_ZONE_GAZE_FACETS.get(_top_z, '')
-                _chosen_facet = _dev_facet or _gaze_facets_map[_h][_gaze_seed % len(_gaze_facets_map[_h])]
-                _eq_h_gaze = [e for e in ic.get_heroine_equipped_wardrobe_items(state, _h) if e.get('state') != 'removed']
-                if _eq_h_gaze:
-                    _w_match = None
-                    if _hit_zones_now:
-                        _w_match = next(
-                            (e for e in _eq_h_gaze if ((e['item'].get('wardrobe') or {}).get('linked_zone') in _hit_zones_now)),
-                            None,
-                        )
-                    _w_pick = _w_match or _eq_h_gaze[_gaze_seed % len(_eq_h_gaze)]
-                    _wm_g = _w_pick['item'].get('wardrobe') or {}
-                    _w_tags = '、'.join((_wm_g.get('sensory_tags') or ())[:2])
-                    _chosen_facet = f"{_chosen_facet}＋此刻穿着「{_w_pick['item']['name']}」" + (f"（{_w_tags}）" if _w_tags else '')
-                _focus_parts.append(f'{_h}（本幕优先切入角度：{_chosen_facet}）')
-            _focus_str = '；'.join(_focus_parts)
-            delta['pov_gaze_anchor'] = (
-                '【第二人称「你」随身视距、轮换肉感显影与生理悸动】'
-                '1) [N]与[A:徐志北]全程用第二人称「你」贴紧眼下机位、掌心温度与身体距离，[T:徐志北]用「我」；'
-                f'2) 顺着俯视、平视或半蹲仰视的真实视线，把眼前美人的曼妙身段、衣料绷紧、肌肤光泽与禁欲身份反差写活写勾人（{_focus_str}；避免连续两幕重复同套比喻或只盯同一部位），同时自然写出你藏不住的生理悸动——目光黏在曲线上移不开、喉头发紧、小腹泛起躁意或近距贴触时下身不受控发烫发硬，与理智拉扯得越真越带感；'
-                '3) 保持美人细腻饱满的视觉质感，不用「青筋」「骨节分明」「踝骨凸出个尖」「一屁股坐下」等枯涩出戏词。'
-            )
-
-            # 1) Direct targeted body-sensitivity enactment trigger when player touches/targets developed or signature zones
-            _named_in_input = [h for h in _heroines_here if h in turn_probe_text]
-            _target_heroines = _named_in_input or _heroines_here
-            _trig_lines = []
-            _triggered_pairs = set()
-            if _hit_zones_now:
-                for _h in _target_heroines:
-                    _hbd = _bd_all_now.get(_h) if isinstance(_bd_all_now.get(_h), dict) else {}
-                    _sig_z = save_store.HEROINE_SIGNATURE_ZONES.get(_h)
-                    for _z in _hit_zones_now:
-                        _sc = int(_hbd.get(_z, 0) or 0)
-                        _lv = ic.body_dev_level(_sc)
-                        _is_sig = (_z == _sig_z)
-                        if _lv >= 1 or (_is_sig and (_sc >= 8 or intimate_active_now or need_intl_now)):
-                            _z_lbl = save_store.BODY_ZONE_LABELS.get(_z, _z)
-                            _star = '★招牌敏感带' if _is_sig else '已开发敏感带'
-                            _lv_lbl = ic.BODY_DEV_LEVEL_LABELS.get(_lv, '初生敏感')
-                            _cue = (_BODY_DEV_TIER_CUES.get(_z) or {}).get(_lv, '天生最怕此处被逗弄，骤然绷紧发烫、极易露怯失态')
-                            if _lv >= 3:
-                                _rule_s = '一触即溃级质变：哪怕隔衣轻碰或吐息贴近也会瞬间激起剧烈颤栗/腿软/濡湿与下意识贴蹭迎合，声线直接发颤破调，严禁写得冷静克制'
-                                _high_arousal_now = True
-                            elif _lv >= 2:
-                                _rule_s = '条件反射先于理智：嘴上还没来得及拦，身体已先一步发软/蜷缩/泛湿并漏出压不住的抽气或轻吟，明显比未开发部位更难把持'
-                                _high_arousal_now = True
-                            elif _lv >= 1:
-                                _rule_s = '敏感初开：比寻常部位快半拍发烫发酥、皮肤泛红、呼吸错拍，防线更易被撕开缺口'
-                                if _is_sig:
-                                    _high_arousal_now = True
-                            else:
-                                _rule_s = '招牌敏感初触：比其他部位更易骤然绷紧发红、呼吸骤乱'
-                            _contrast_s = f'（{_HEROINE_SIGNATURE_CONTRAST[_h]}）' if (_is_sig and _h in _HEROINE_SIGNATURE_CONTRAST) else ''
-                            _eq_zone_w = next(
-                                (
-                                    e for e in ic.get_heroine_equipped_wardrobe_items(state, _h)
-                                    if e.get('state') != 'removed' and ((e['item'].get('wardrobe') or {}).get('linked_zone') == _z)
-                                ),
-                                None,
-                            )
-                            _wd_syn = ''
-                            if _eq_zone_w:
-                                _ew_item = _eq_zone_w['item']
-                                _ew_tags = '·'.join(((_ew_item.get('wardrobe') or {}).get('sensory_tags') or ())[:2])
-                                _wd_syn = f"｜隔衣联动：正穿着「{_ew_item['name']}」" + (f"({_ew_tags})" if _ew_tags else '') + "，隔料触碰放大敏感记忆"
-                            _trig_lines.append(f'{_h}·{_z_lbl}[{_star}/{_lv_lbl}]：{_cue}；本轮必须兑现→{_rule_s}{_contrast_s}{_wd_syn}')
-                            _triggered_pairs.add((_h, _z))
-            if _trig_lines:
-                delta['body_sensitivity_trigger'] = (
-                    '【本轮精准命中已开发/招牌敏感带·强制生理兑现（严禁写数字）】'
-                    + '；'.join(_trig_lines[:3])
-                    + '。必须把该部位此刻的异常敏锐、失控反射与[T:]里对身体背叛的惊慌/贪恋写实写透。'
-                )
-
-            # 2) Daily/ambient body-memory undertow for Lv.2+ (score >= 50) zones not directly touched this turn
-            _undertow_lines = []
-            _option_hook_zones = []
-            for _h in _heroines_here:
-                _hbd = _bd_all_now.get(_h) if isinstance(_bd_all_now.get(_h), dict) else {}
-                _hi_zones = sorted(
-                    (
-                        (int(_hbd.get(_z, 0) or 0), _z)
-                        for _z in save_store.BODY_ZONES
-                        if int(_hbd.get(_z, 0) or 0) >= 50 and (_h, _z) not in _triggered_pairs
-                    ),
-                    reverse=True,
-                )
-                if not _hi_zones:
-                    continue
-                _top_sc, _top_z = _hi_zones[0]
-                _top_lv = ic.body_dev_level(_top_sc)
-                _z_lbl = save_store.BODY_ZONE_LABELS.get(_top_z, _top_z)
-                _tell = (_BODY_ZONE_DAILY_TELLS.get(_top_z) or {}).get(_top_lv, '')
-                if _tell:
-                    _undertow_lines.append(f'{_h}的{_z_lbl}已达「{ic.BODY_DEV_LEVEL_LABELS.get(_top_lv, "")}」：{_tell}')
-                    _option_hook_zones.append(f'{_h}的{_z_lbl}')
-            if _undertow_lines:
-                _opt_hint = f'；段末B/C选项可顺势留出借{"/".join(_option_hook_zones[:2])}弱点试探或借位轻触的切口' if _option_hook_zones else ''
-                delta['body_memory_undertow'] = (
-                    '【高开发部位·日常身体记忆暗涌（克制渗透、不破坏当前正事节奏）】'
-                    + '；'.join(_undertow_lines[:2])
-                    + f'。即便本轮在谈正事或未直接亲密，只要你靠近、目光扫过或衣料动作轻擦，须自然带出1处极克制却藏不住的条件反射微破绽{_opt_hint}。'
-                )
-
-            # 3) One-shot breakthrough echo when a body zone just leveled up on the previous turn
             _just_lv_raw = intl_now.get('just_leveled_body_dev') if isinstance(intl_now.get('just_leveled_body_dev'), list) else []
             _lv_echo_parts = []
             for _jl in _just_lv_raw:
@@ -3980,23 +3011,13 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 if _jh in _heroines_here and _jz in save_store.BODY_ZONES and _jnl >= 1:
                     _jlbl = str(_jl.get('label') or save_store.BODY_ZONE_LABELS.get(_jz, _jz))
                     _jtier = ic.BODY_DEV_LEVEL_LABELS.get(_jnl, '')
-                    _jcue = (_BODY_DEV_TIER_CUES.get(_jz) or {}).get(_jnl, '')
-                    _lv_echo_parts.append(f'{_jh}的{_jlbl}刚破阶步入「{_jtier}」（{_jcue}）')
+                    _lv_echo_parts.append(f'{_jh}的{_jlbl}敏感程度变为「{_jtier}」')
             if _lv_echo_parts:
-                delta['body_dev_breakthrough'] = (
-                    '【上幕敏感度破阶质变回响（本幕一次性高光，严禁泄数字/系统词）】'
-                    + '；'.join(_lv_echo_parts[:2])
-                    + '。本幕须用1～2处具象身体余韵或[T:]惊觉写出这道新门槛被推开后的前后反差（她自己都察觉这处再难回到从前的迟钝与克制）。'
-                )
+                delta['body_dev_breakthrough'] = '上次变化，只有实际涉及才参考。' + '；'.join(_lv_echo_parts)
 
             # 4) 8-Slot Wardrobe Dynamic Enactment Hooks (Zone 2 only; zero Zone 0/1 KV impact)
             _just_eq_raw = intl_now.get('just_equipped_wardrobe') if isinstance(intl_now.get('just_equipped_wardrobe'), list) else []
             _je_lines = []
-            _wd_spines = {
-                '沈知韫': '端庄克制外壳与羞耻潮红剧烈反差',
-                '苏婉青': '明艳含笑反撩下难掩纵容悸动',
-                '徐念薇': '清冷孤傲骤绷、耳尖透红咬唇强撑',
-            }
             for _je in _just_eq_raw:
                 if not isinstance(_je, dict):
                     continue
@@ -4008,22 +3029,21 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 _je_lines.append(
                     f"{_jh}刚刚换上{_js_lbl}「{_je.get('name', '')}」"
                     + (f"（{_jtags}）" if _jtags else '')
-                    + f"：须落笔初穿时的贴肤温差、松紧勒痕与{_wd_spines.get(_jh, '性格反差')}"
                 )
             if _je_lines:
                 delta['wardrobe_just_equipped'] = (
-                    '【初穿首幕高光（一次性消费，严禁写回旧默认衣着）】' + '；'.join(_je_lines[:2]) + '。'
+                    '【刚更换的衣物，沿用实际穿着】' + '；'.join(_je_lines) + '。'
                 )
 
             _concealed_lines = []
             _trait_rules_seen = []
             _trait_directives = {
-                'blindfold': '盲视法则：视觉被彻底剥夺，严禁写“她看见你/目光直视”，必须放大脚步声、呼吸温差与未知触碰的惊颤',
-                'hood_muffle': '头套闷哑法则：皮罩内热气回荡，她的[D:]台词必须带 [muffled, breathless] 闷哑破碎气音，严禁写成清晰敞亮发言',
-                'open_crotch': '开档法则：底裤裆部开隙虚掩，亲密探入无需褪去底裤即可直接触及湿热深处',
-                'collar_leash': '项圈牵引法则：贴颈微勒感持续存在，轻勾扣环或牵扯即可引发咽喉收紧与屈从微颤',
-                'high_heel': '高跟张力法则：保留细跟敲地脆响与足弓高拱曲线（即便褪去外衣仍留高跟则反差翻倍）',
-                'fragile': '易撕织物法则：极薄面料在粗重揉捏或拉扯下会发出紧绷微响乃至破口',
+                'blindfold': '眼罩遮挡视线，不能看见',
+                'hood_muffle': '发声受阻，留意实际可听程度',
+                'open_crotch': '衣物开口，保持穿着位置连续',
+                'collar_leash': '有牵引，留意活动范围',
+                'high_heel': '鞋跟较高，受力取决于姿态与地面',
+                'fragile': '织物易损，破损须有实际外力',
             }
             for _h in _heroines_here:
                 _eq_h_all = ic.get_heroine_equipped_wardrobe_items(state, _h)
@@ -4040,7 +3060,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 ]
                 if (not _has_custom_outer) and _hidden_sexy and not intimate_active_now:
                     _hn_names = '、'.join(e['item']['name'] for e in _hidden_sexy[:2])
-                    _concealed_lines.append(f"{_h}外穿端庄常服、衣下暗藏「{_hn_names}」")
+                    _concealed_lines.append(f"{_h}衣下有「{_hn_names}」")
                 for _e in _active_eq:
                     _em = _e['item'].get('wardrobe') or {}
                     for _tr in (_em.get('traits') or ()):
@@ -4050,9 +3070,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                                 _trait_rules_seen.append(_line)
             if _concealed_lines:
                 delta['wardrobe_concealed_tension'] = (
-                    '【外正内骚·日常衣下暗涌（不打断正事节奏）】'
-                    + '；'.join(_concealed_lines[:2])
-                    + '。外人完全看不出端倪，仅在迈步、落座、交叠双腿或被你意味深长瞥视时，自然渗出1处只有你们两人心照不宣的衣下勒感或羞耻微颤。'
+                    '隐蔽衣物，旁人不能凭空知晓。' + '；'.join(_concealed_lines)
                 )
             if _trait_rules_seen:
                 delta['wardrobe_special_traits'] = (
@@ -4080,35 +3098,6 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                     + '；'.join(_first_sight_bits[:2])
                     + '。仅作场景一致底色，可在视线交汇或动作间隙自然轻带1笔，严禁开场逐件列清单。'
                 )
-        _pm_sens = _parse_panel_map((state or {}).get('panels', []))
-        _wet_sens = intl_now.get('wetness') if isinstance(intl_now.get('wetness'), dict) else {}
-        for _cname in cast:
-            if _cname not in PEOPLE:
-                continue
-            _st_c = _pm_sens.get(_cname, {})
-            _dm = re.match(r'-?\d+', str(_st_c.get('欲望', '0')))
-            _om = re.match(r'-?\d+', str(_st_c.get('高潮', '0')))
-            if (
-                (int(_dm.group(0)) if _dm else 0) >= 50
-                or (int(_om.group(0)) if _om else 0) >= 15
-                or int(_wet_sens.get(_cname, 0) or 0) >= 40
-            ):
-                _high_arousal_now = True
-                break
-        if intimate_active_now or need_intl_now or _high_arousal_now:
-            delta['sensual_pacing_lock'] = (
-                '当前处于近距感官/亲密升温拍：'
-                '1) 严禁写成平淡按摩流水账！本幕须对照intimate_heroine_acting_card打出至少1处让读者气血喷张的角色专属面具撕裂/权力反转/感官暴击高光([A]/[N]/[T]占≥65%)；'
-                '2) 善用动静骤变（极慢悬停↔突袭狠顶/粗重揉捏）与qualitative_state中当下最高涨的欲望/湿润/高潮/部位开发刻度写出比上轮更深的失守递进(严禁泄数字)；'
-                '3) [D:]严格贴合该女主专属声口、收束为受身体刺激打断的短句、压喘或半句强撑，严禁转入冷静多句商战/公事/家宴闲聊，声演须切入专属失守标签而非[measured]/[dry]。'
-            )
-            if _heroines_here:
-                _acting_card = _build_intimate_heroine_acting_card(
-                    _heroines_here,
-                    pflags_now_delta.get('char_stage'),
-                )
-                if _acting_card:
-                    delta['intimate_heroine_acting_card'] = _acting_card
     rhythm_hist = history or new_history_only
     prose_hint = analyze_recent_prose_rhythm(
         rhythm_hist,
@@ -4117,31 +3106,6 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     )
     if prose_hint:
         delta['fresh_detail_hint'] = prose_hint
-    rhythm_cue = _pick_rhythm_variation_cue(
-        rhythm_hist,
-        scene_turns=scene_turns,
-        intimate_active=intimate_active_now,
-        has_surprise=bool(sd),
-        has_breakout=bool(breakout_hint),
-    )
-    if not rhythm_cue and (intimate_active_now or _high_arousal_now) and not sd and not breakout_hint and cast:
-        rhythm_cue = _pick_intimate_spark_cue(
-            rhythm_hist,
-            [c for c in cast if c in PEOPLE],
-            scene_turns=scene_turns,
-        )
-    if rhythm_cue:
-        delta['rhythm_cue'] = rhythm_cue
-    mother_obs_cue = _pick_mother_obsession_cue(
-        rhythm_hist,
-        current_cast=cast,
-        player_text=text,
-        scene_turns=scene_turns,
-        intimate_active=intimate_active_now,
-        high_arousal=_high_arousal_now,
-    )
-    if mother_obs_cue:
-        delta['mother_obsession_cue'] = mother_obs_cue
 
     held_view = []
     for i in (state.get('items') or []):
@@ -4483,6 +3447,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             delta['memory_store_context'] = {
                 'active_anchors': memory_view.get('active_anchors_index', []),
                 'pending_facts': memory_view.get('pending_facts', []),
+                'pending_known_by': memory_view.get('pending_known_by', []),
             }
             if memory_view.get('chronicle_archive_batch'):
                 delta['chronicle_archive_request'] = {
@@ -4500,42 +3465,9 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
 
     elif mode == 'dual_stream_v2':
         heroines_here = [c for c in cast if c in save_store.HEROINES]
-        lateral_hint = (
-            '同场多位人物之间须自然留出至少1拍彼此直接接话、眼神暗递、替对方圆场或轻声拆台，切忌排队只朝徐志北发言。'
-            if len(cast) >= 2 else ''
-        )
-        multi_hint = (
-            '当前同地有两位以上女主在场，可按当前关系与防线自然提供暗触试探、避开视线、醋意周旋或高堕落共谋的选项（严守宿主主权，绝不强推）。'
-            if len(heroines_here) >= 2 else ''
-        )
-        sel_text_now = selected.get('text', '') if isinstance(selected, dict) else ''
-        action_blob = f"{text or ''}\n{sel_text_now or ''}"
-        body_sensory_now = bool(_PLAYER_BODY_SENSORY_RE.search(action_blob))
-        action_embodiment_now = bool(body_sensory_now or _PLAYER_ACTION_EMBODIMENT_RE.search(action_blob))
-        intimate_voice_cue = (
-            '亲密[D:]须边喘边说、把轻哼/抽气揉进词句缝隙，跨句号与感叹号(。/！)续句开头同样须重挂气喘/呻吟持续标签，严禁前句呻吟后句平静或用[pause]断气；'
-            if intimate_active_now else ''
-        )
-        if cast:
-            if body_sensory_now or intimate_active_now:
-                acting_anchor = (
-                    '演法锚点：开场先将player_input自然演成[A:徐志北]/[N]具体动作与第一手触感'
-                    '（触及身体部位须直写部位实名、重量、软弹、温湿度与主角体感，性器官与性行为用直白粗俗口语词禁委婉），'
-                    + intimate_voice_cue
-                    + '再接入在场人物带着各自余绪与分寸的实时反应。'
-                )
-            elif action_embodiment_now:
-                acting_anchor = (
-                    '演法锚点：先将player_input自然演成[A:徐志北]/[N]具体动作与现场触感，全幕持续写出你的连带动作、生理悸动与零滤镜[T:徐志北]心声，'
-                    '再顺势接出在场人物带着鲜活情绪、身份反差与暧昧张力的实时回应。'
-                )
-            else:
-                acting_anchor = (
-                    '演法锚点：先将player_input自然落进画面与你的动作/口语交锋，全幕保持[A:徐志北]连带动作、自然生理悸动与1～3条零滤镜[T:徐志北]心声在场，'
-                    '同时让在场人物主动带出各自手头事、情绪余波、身份反差与明确互动钩子，绝不把主角写成后台指令工具人。'
-                )
-        else:
-            acting_anchor = ''
+        lateral_hint = '同桌各有手头的事，可彼此交流或继续忙。' if len(cast) > 1 else ''
+        multi_hint = ''
+        acting_anchor = '按原意落实玩家输入，人物依可知事实回应。'
         if intimate_active_now:
             tier_c = intl_now.get('active_costs') or sp.COSTS
             hp_now_d = intl_now.get('host_phys') if isinstance(intl_now.get('host_phys'), dict) else {}
@@ -4561,10 +3493,10 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 if (any_tidied_after_release or any_blackout_here or long_scene_exit) else ''
             )
             decision_clause = (
-                f'文末完整单行---DECISION---后接PROMPT:与亲密节奏三档A:/B:/C:（当前处于亲密进行态，严禁强切回无关日常客套）：'
-                f'A=缓拍温存/耳语挑逗/喘息照料或事后收束({tier_c["A"]}体力)；'
-                f'B=肢体加深/换姿换区/动用情趣道具({tier_c["B"]}体力)；'
-                f'C=强势压制/破防升级/高烈度冲刺({tier_c["C"]}体力)。{aftercare_exit_cue}{multi_hint}'
+                f'文末完整单行---DECISION---后接PROMPT:与三档A:/B:/C:，档位是代价和权限上限，暂停后只给符合边界的可行选择。'
+                f'A=维持、放缓、暂停或照料({tier_c["A"]}体力)；'
+                f'B=调整或中档互动({tier_c["B"]}体力)；'
+                f'C=主动选择，至多高烈度，不预设接受({tier_c["C"]}体力)。{aftercare_exit_cue}{multi_hint}'
             )
         else:
             decision_clause = f'文末完整单行---DECISION---后接PROMPT:与A:/B:/C:三项互异抉择。{multi_hint}'
@@ -4601,14 +3533,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 protag_cue = '允≤5句贴合原意的自然口语[D:徐志北](零标签)及全幕[A:徐志北]连带动作/生理悸动/1～2条[T:徐志北]；'
             else:
                 protag_cue = '不输出[D:徐志北]，全程以[A:徐志北]/[N]呈现连带动作、生理悸动与1～2条[T:徐志北]；'
-            if body_sensory_now or intimate_active_now:
-                embody_cue = (
-                    '开场先将player_input演成[A:徐志北]/[N]具身动作与部位实名触感（性描写用直白粗俗口语词禁委婉），'
-                    + intimate_voice_cue
-                    + '再接NPC实时反应；'
-                )
-            else:
-                embody_cue = '先将player_input自然演成[A:徐志北]/[N]动作与体感，再顺势接出流利口语交锋与女主实时反应；'
+            embody_cue = acting_anchor
             dyn_format = (embody_cue + protag_cue + voice_tier_cue + lateral_hint + decision_clause).strip()
             if dyn_format:
                 delta['output_format'] = dyn_format
@@ -4925,7 +3850,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '首次/首次核爆/同质化免疫/小憩限次/失眠防叠加/空耗惩罚/危险期由后端派生，只标基础事件。'
             '【三层判标】①纯礼仪照料(递水/挪椅/发夹勾挂无暧昧)→仅日常/好感，禁羞耻/刺激_物理/欲拒还迎；'
             '②香艳意外/走光/体香扑面/主动暧昧试探或商业探底→实标温和感官、心理破冰_暧昧试探或商业轨，禁避错空标；'
-            '③实质越界/亲密→标C烈度_*、刺激_物理、堕落与高潮。'
+            '③逐项依据实际行为与结果核对C烈度_*、刺激_物理、堕落与高潮，禁止联动推定。明确拒绝、叫停、沉默或单一生理信号不能证明同意或好感上升。履约须有完成证据。'
             '多档标签判准速查（严禁自造白名单外标签）：'
             '心理破冰_暧昧试探(羞耻>70主动撩拨或香艳失态引羞窘-1，纯礼仪禁)、'
             'C烈度_轻度(挑逗/近压/亲密A轻触)、C烈度_中度(亲吻/隔衣贴合/轻敏触)、C烈度_深度(褪衣/敏带/口交限C)、C烈度_重度(性交/强破限C)；'
@@ -4941,15 +3866,15 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             'breakout_triggered仅在触发破局时填精确键名("破局_日常冗余"/"破局_模式重复"/"破局_社交淤积"/"破局_张力淤积")否则[]；SYSTEM写""。\n'
             '5. clock：单调向前，首次第1天初始化；sleep.kind=overnight须连续>=6h跨夜至05:00~12:59且含正文evidence。\n'
             '6. memory：{"fact":"<=160字新因果或空串","anchor_ops":[],"chronicle_digest":""}。'
-            'fact记长期因果（禁换行、不复述pending_facts）；'
+            'fact记长期因果（禁换行、不复述pending_facts）；只写实际发生的事，分开答应、履约、改约和失约。单次偏好限当时，改口按新事实，勿把猜想或心声归为共同事实。'
             'anchor_ops（<=3条，仅跨幕持久约定/线索/秘密/质变，禁逐拍建milestone、常规imp<=3，无变化[]）：'
             '{"op":"add|supersede","kind":"promise|milestone|secret|clue|relationship","importance":1-5,"topic_key":"主题","keywords":["2~4词"],"replaces":["旧A"],"text":"<=100字","private_host":false,"known_by":["知情人"]} / '
             '{"op":"update","id":"A-号","text":"<=100字"} / {"op":"share","ids":["A-号"],"add_known_by":["知情人"]} / {"op":"resolve","id":"A-号","note":"<=40字"}（仅暗谋private_host:true；共历留当事人或省略自动继承）；'
             'chronicle_digest仅含chronicle_archive_request填{"public":"<=260字","views":{"角色":"<=140字"}}，禁泄密或K01。\n'
             '7. operation：requested非空未拒原样返回（拒写""在handoff说明）；空但含free_text_item_hint且正文确动用按hint补发；均无写""（正文误写动用禁补发，记quality_flags:"premature_item_use:<名>"）。同(group,target)禁重复标签。\n'
-            '8. checks：禁增basis等未知键，仅intent/knowledge/action/pace四条单行依据，禁“已读取/通过/同上”。\n'
+            '8. checks：禁增basis等未知键，仅intent/knowledge/action/pace四条单行依据，禁“已读取/通过/同上”。intent仅据player_input与selection。action分清请求、实际结果、人物自主行为和外部事件；导演事件与推断不归玩家。\n'
             '9. quality_flags：无问题[]；违括号显形/未授权反派滤镜/擅自代做重大决定或物理升级/选项同质化(对照prev_turn_brief.prev_options记"option_stagnation")简列（按context.protagonist_style核对：natural允2～4来回口语与1～3条[T:徐志北]，faithful≤5句，silent禁[D:徐志北]；连带动作/生理反应及对母占有念头不算代打或反派滤镜）；'
-            '明显OOC对照persona_anchors记"persona_ooc:<角色>:<≤24字>"（严重崩坏、辈分倒置、或公事/日常中强人设降智成无能依附者/高好感女主台词彻底失去个人棱角趋同时必记；自然口语/反撩/[T:]心声及stage2/3纯粹私密亲密失守属正常勿误报）；'
+            '对照persona_anchors，仅对有依据的身份、辈分、认知或决定权矛盾报告"persona_ooc:<角色>:<≤24字>"。温和、主动、求助、拒绝、改口本身不是失真；'
             '暗线穿帮对照unlocked_secrets（INTEL-001=深圳走账/沈,INTEL-002=眼线/苏,INTEL-003=并购漏洞/承邺,SECRET-XNW-PAINTING=蒙布旧画/念薇）记"secret_premature_leak:<角色>:<≤24字>"（知情者自身[T:]不算穿帮）。\n'
             '10. 任务续接与道具增量：仅context.cost_preview.kind=="action"且(context.tasks.current空或status=="已完成")时，'
             '据task_whitelist_current续接1新任务入resolution.task：'
@@ -5013,6 +3938,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         mem_store_ctx = {
             'active_anchors': _format_anchors_compact_lossless(memory_view.get('active_anchors_index', [])),
             'pending_facts': memory_view.get('pending_facts', []),
+            'pending_known_by': memory_view.get('pending_known_by', []),
         }
         archive_batch = memory_view.get('chronicle_archive_batch') or []
     else:
@@ -5041,12 +3967,6 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     deployed_items = (state or {}).get('deployed_items', [])
     guard_reg = load_secret_guard_registry(root)
     vb_map = guard_reg.get('voice_budgets') if isinstance(guard_reg, dict) else {}
-    pflags_s2 = compute_zone1_persona_flags(state, memory_text)
-    stage_labels_s2 = {
-        'stage1': 'stage1初防(严守日常克制)',
-        'stage2': 'stage2拉扯(允许半推半就与试探增多)',
-        'stage3': 'stage3深陷(亲密态允许情感外露与主动互动，勿按初防误报OOC)',
-    }
     role_identity_s2 = {
         '沈知韫': '40岁生母/代掌董事长·常住主宅',
         '苏婉青': '24岁大嫂/少奶奶·独居顶层公寓',
@@ -5056,10 +3976,8 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     persona_anchors = {}
     for cname in cast_s2:
         if isinstance(vb_map, dict) and isinstance(vb_map.get(cname), dict):
-            st_key = (pflags_s2.get('char_stage') or {}).get(cname, '')
-            st_note = f'｜当前阶段:{stage_labels_s2.get(st_key, st_key)}' if st_key else ''
             id_note = f"{role_identity_s2[cname]}｜" if cname in role_identity_s2 else ''
-            persona_anchors[cname] = f"{id_note}{vb_map[cname].get('style', '')}｜{vb_map[cname].get('daily_hint', '')}{st_note}"
+            persona_anchors[cname] = f"{id_note}{vb_map[cname].get('style', '')}｜{vb_map[cname].get('daily_hint', '')}"
     unlocked_s2 = sorted({
         str(x).strip()
         for x in (((state or {}).get('mechanics') or {}).get('secrets_unlocked') or ())
@@ -5545,13 +4463,12 @@ def _ensure_intimate_sentence_retag(text, speaker):
     lead = (tm.group(1) or '').strip()
     if not _INTIMATE_VOICE_LEAD_RE.search(lead):
         return text
-    if re.search(r'loudly|crying|sob|哭', lead, re.I):
-        cont_tag = '[panting heavily, breathless]'
-    elif re.search(r'exhausted|whisper|weak|faint', lead, re.I):
-        cont_tag = '[panting softly, shaky breath]'
-    else:
-        prof_sp = _HEROINE_INTIMATE_PROFILES.get(speaker)
-        cont_tag = prof_sp['retag'] if prof_sp else '[panting softly, breathless]'
+    # Do not reinterpret a sob, fatigue or a pause as a request to add panting.
+    if not re.search(r'moan|pant|breathless|喘息|娇喘|压喘|气喘', lead, re.I):
+        return text
+    if re.search(r'停一下|先停|停下|暂停|别继续|别碰|不要了|不想继续|到这里|够了|想休息', text):
+        return text
+    cont_tag = _HEROINE_RETAG.get(speaker, '[panting softly, breathless]')
 
     out = []
     pos = 0
@@ -6139,7 +5056,7 @@ def guardrail_check(root, location, cast, messages, memory_text='', *,
                     sig_hint = str(meta.get('correction_hint') or f'{spk}此刻须严守未解锁暗线，以无害日常自然岔开话题。')
                 else:
                     sig_summary = f'「{spk}」在相关暗线未揭穿前过早道破了涉及「{owner}」的未解锁隐情（命中“{hit_str}”），违背此刻不动声色/沉默旁观的处境。'
-                    sig_hint = f'{spk}此刻绝不主动挑明或提及涉及「{owner}」的未解锁暗线（“{hit_str}”），保持既有分寸与留白，以无害日常自然岔开话题。'
+                    sig_hint = f'{spk}此刻绝不主动挑明或提及涉及「{owner}」的未解锁暗线（“{hit_str}”），只使用本人可知且可以公开的事实。'
                 review_signals.append({
                     'code': sid,
                     'kind': 'secret_leak',
@@ -6229,6 +5146,8 @@ def extract_settlement_review_signals(root, quality_flags, *, secrets_unlocked=(
         tag = m.group(1).lower()
         char = m.group(2).strip()
         reason = m.group(3).strip().rstrip('。；;')[:40]
+        if (tag == 'persona_ooc' and char in PEOPLE and re.fullmatch(r'(?:过于|太|态度|语气|显得|表现得)?(?:温柔|温和|主动|热情|友好|会开玩笑|不够冷淡|不够冷艳|没有冷嘲|不够带刺|主动求助|愿意认错|主动道歉|不够强势|没有试探)', reason)):
+            continue
         if tag == 'secret_premature_leak':
             is_k01_reason = bool(reason and ('K01' in reason.upper() or '遗嘱' in reason or '继承' in reason or '瑞士' in reason))
             rel_metas = [
@@ -6286,9 +5205,9 @@ def extract_settlement_review_signals(root, quality_flags, *, secrets_unlocked=(
                 if reason else f'「{char}」在本幕中的言行略有出戏，与一贯人设分寸不合。'
             )
             if style_txt:
-                hint = f'{char}须回归「{style_txt}」底色：{daily_txt}'
+                hint = f'{char}核对已知事实、身份与行为依据。{daily_txt}'
                 if reason:
-                    hint += f'（避免：{reason}）'
+                    hint += '请对照本幕实际发生的事，勿预设固定语气。'
             else:
                 hint = f'{char}言行须收敛回归人物原设定分寸（避免：{reason or "人设失真"}）。'
             out.append({

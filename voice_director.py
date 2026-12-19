@@ -20,9 +20,9 @@ VALID_XML_TAG_NAMES = frozenset({
 })
 
 HEROINE_VOICE_SPINES = {
-    '沈知韫': '40岁高冷掌权生母：声线低稳有压迫感，克制冷嘲或微倦带钩；失守时也先咬牙强压发哑，忌甜腻撒娇腔。',
-    '苏婉青': '24岁风情端庄大嫂：日常温软灵动带一点小打趣与气音；紧张心虚时语速略慌发虚，亲密时水汽软媚讨饶。',
-    '徐念薇': '23岁清冷孤傲二姐：咬字清脆略带冷刺与别扭嘴硬，关心人时压低放软；失守时死咬牙关冷颤破音，忌娇媚叠词。',
+    '沈知韫': '成熟中低声区，字头清楚，重音落得稳。',
+    '徐念薇': '音色清亮，咬字利落，留意停顿的长短。',
+    '苏婉青': '音色温润，连读自然，尾音有弹性。',
 }
 
 _BRACKET_TAG_RE = re.compile(r'\[([^\]\r\n]{1,180})\]')
@@ -154,7 +154,7 @@ def build_zone2_voice_cue(
     if tier == 'drama' or model == 'drama-3':
         base = '【声演·Drama3】三女主善用具象短导演词与长句换挡，按需用<soft>/<whisper>/<emphasis>点缀2~10字；'
     elif prof['is_xml_native']:
-        base = '【声演·S3】三女主每句1~2处精炼短标签与必要词级XML，忌冗长堆砌；'
+        base = '【声演·S3】三女主按需使用精炼短标签与必要词级XML，忌冗长堆砌；'
     else:
         base = '【声演·S2.1】三女主优先精炼短英文情绪标，少用XML；'
     rep = extract_recent_repeated_tags(history, max_turns=3, min_repeats=2, limit=2)
@@ -230,13 +230,13 @@ def _tier_directive_card(tier: str, tts_model: str) -> str:
         return (
             '目标引擎：Fish Audio S3 Pro（高响应生产模型，原生支持配对 XML）。\n'
             '1. 导演词 `[...]` 优先使用精炼短英文（2～4 词，如 `[warm, playful]`、`[hushed, tense]`），准确、干脆、省 UTF-8 字节。\n'
-            '2. 每句 1～2 处主情绪/转折标签即可，仅在关键耳语/重音/轻落尾处使用 1 处配对 XML（`<whisper>`/`<soft>`/`<emphasis>`/`<slow>`/`<fast>`/`<forceful>`）。\n'
+            '2. 按需至多两处主情绪/转折标签即可，仅在关键耳语/重音/轻落尾处使用 1 处配对 XML（`<whisper>`/`<soft>`/`<emphasis>`/`<slow>`/`<fast>`/`<forceful>`）。\n'
             '3. 禁止长句堆砌多个冲突标签，确保低延迟自然流畅。'
         )
     return (
         '目标引擎：Fish Audio S2.1 Pro（兼容生产模型，不支持 XML 标签）。\n'
         '1. 严禁输出任何 `<...>` XML 标签！全部使用精炼短英文 `[...]` 控制词（如 `[whispering]`、`[soft gentle voice]`、`[voice trembling]`、`[break]`）。\n'
-        '2. 每句 1～2 处精准标签，忌中英文混杂长句。'
+        '2. 按需至多两处精准标签，忌中英文混杂长句。'
     )
 
 
@@ -338,15 +338,8 @@ def build_voice_director_prompt(
 
     spine_lines = [f'- {h}：{HEROINE_VOICE_SPINES[h]}' for h in present_heroines if h in HEROINE_VOICE_SPINES]
     intimate_note = ''
-    if intimate_level == -1:
-        intimate_note = '当前处于事后体力透支余韵态：声线虚软低哑耳语，切勿塞入剧烈喘息。'
-    elif intimate_level >= 2:
-        intimate_note = (
-            f'当前处于亲密肢体推进态（L{intimate_level}）：保持边喘边说气息连续，'
-            '句号后重挂呼吸底色，高压句严禁插 `[pause]` 断气，同时坚守各人声线脊梁不串味。'
-        )
-    elif intimate_level == 1:
-        intimate_note = '当前处于亲密初防贴近态（L1）：克制压喘、微颤发紧或耳语反差，勿过早失控娇喘。'
+    if intimate_level:
+        intimate_note = '以原句意图和实际体力安排呼吸。停下或疲惫时尊重原意，不擅加情绪和声音。'
 
     repeat_note = ''
     if recent_tags:
