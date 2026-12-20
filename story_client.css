@@ -6469,4 +6469,29 @@
     .vitals-card .gauge-ring-wrap { justify-self: center; }
     .hub-pane .stat-guide-row { flex-wrap: wrap; }
   }
+
+  /* Wardrobe first-screen & Shop contextual bridge */
+  .wardrobe-first-screen, .shop-context-card {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 10px 12px; border-radius: 12px;
+    background: var(--surface-2); border: 1px solid var(--line);
+    color: var(--ink); min-width: 0; overflow-wrap: anywhere;
+  }
+  .wardrobe-visible-line { font-size: .875rem; line-height: 1.55; color: var(--ink); }
+  .wardrobe-cue-quote { font-size: .825rem; line-height: 1.5; color: var(--gold-bright, var(--gold)); }
+  .wardrobe-pending-bar, .shop-context-owned, .shop-revise-row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0;
+  }
+  .shop-context-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
+  }
+  .shop-context-btns { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .shop-forge-budget { width: 5.5rem; font-variant-numeric: tabular-nums; }
+  .shop-revise-row input { flex: 1 1 11rem; min-width: 0; }
+  @media (max-width: 720px), (pointer: coarse) {
+    .wardrobe-first-screen button, .shop-context-card button, .shop-revise-row button {
+      min-height: 40px; touch-action: manipulation;
+    }
+    .shop-forge-budget { width: 100%; max-width: 7.5rem; min-height: 40px; }
+  }
 }

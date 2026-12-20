@@ -287,8 +287,30 @@ def find_wardrobe_owned_item(state, heroine, item_id):
     return None
 
 
-def add_owned_wardrobe_item(state, heroine, item, *, current_round=0):
-    """Register a wearable item into save_state.intimate.wardrobe[heroine].owned (idempotent)."""
+WARDROBE_CAPACITY_LIMIT = 48
+
+
+def check_wardrobe_capacity(state, heroine, *, adding=1):
+    """Check whether heroine's wardrobe can accept `adding` new item(s) without exceeding 48 items."""
+    if not isinstance(state, dict) or heroine not in save_store.HEROINES:
+        return {'ok': True, 'count': 0, 'limit': WARDROBE_CAPACITY_LIMIT, 'remaining': WARDROBE_CAPACITY_LIMIT}
+    box = _get_heroine_wardrobe_box(state, heroine)
+    count = len(box.get('owned') or [])
+    rem = max(0, WARDROBE_CAPACITY_LIMIT - count)
+    return {
+        'ok': (count + max(0, int(adding))) <= WARDROBE_CAPACITY_LIMIT,
+        'count': count,
+        'limit': WARDROBE_CAPACITY_LIMIT,
+        'remaining': rem,
+    }
+
+
+def add_owned_wardrobe_item(state, heroine, item, *, current_round=0, enforce_capacity=False):
+    """Register a wearable item into save_state.intimate.wardrobe[heroine].owned.
+
+    Identifies duplicates by instance/source_item_id first; distinct source_item_ids with the same name
+    are preserved as separate instances across save/reload. Never silently deletes older items past 48.
+    """
     if heroine not in save_store.HEROINES or not isinstance(item, dict):
         return None
     meta = save_store.infer_wardrobe_meta(item)
@@ -301,10 +323,16 @@ def add_owned_wardrobe_item(state, heroine, item, *, current_round=0):
     if not name:
         return None
     for existing in owned:
-        if (src_id and existing.get('source_item_id') == src_id) or (not src_id and existing.get('name') == name):
+        if src_id and existing.get('source_item_id') == src_id:
             if not existing.get('wardrobe'):
                 existing['wardrobe'] = meta
             return existing
+        if (not src_id) and (not existing.get('source_item_id')) and existing.get('name') == name:
+            if not existing.get('wardrobe'):
+                existing['wardrobe'] = meta
+            return existing
+    if enforce_capacity and len(owned) >= WARDROBE_CAPACITY_LIMIT:
+        raise ValueError(f'{heroine}的私人衣橱已满（{len(owned)}/{WARDROBE_CAPACITY_LIMIT} 件），请先整理衣橱再收新衣')
     used_ids = {x.get('id') for x in owned}
     seq = len(owned) + 1
     wid = f'WD-{src_id}' if src_id else f'WD-{seq:03d}'
@@ -314,6 +342,7 @@ def add_owned_wardrobe_item(state, heroine, item, *, current_round=0):
     entry = save_store.normalize_wardrobe_owned_item({
         'id': wid,
         'source_item_id': src_id,
+        'catalog_id': item.get('catalog_id',''),
         'name': name,
         'desc': str(item.get('desc') or '').strip(),
         'system_effect': str(item.get('system_effect') or '').strip(),
@@ -325,12 +354,313 @@ def add_owned_wardrobe_item(state, heroine, item, *, current_round=0):
     }, fallback_id=wid)
     if entry:
         owned.append(entry)
-        box['owned'] = owned[-48:]
     return entry
 
 
-def evaluate_wardrobe_wear_gate(state, heroine, item_or_meta, *, privacy='open_public', in_story=True):
-    """Evaluate direct-equip eligibility and in-story reaction stance (boldness 1..4 x privacy x defense)."""
+def clear_stale_wardrobe_notices(state, heroine, *, item_ids=None, slots=None):
+    """Synchronously prune stale just_equipped_wardrobe / auto_gifted / pending_wear hints."""
+    if not isinstance(state, dict) or heroine not in save_store.HEROINES:
+        return
+    intl = state.setdefault('intimate', save_store.default_intimate())
+    box = _get_heroine_wardrobe_box(state, heroine)
+    eq_map = box.get('equipped') or {}
+    st_map = box.get('slot_state') or {}
+    active_ids = {
+        str(eq_map.get(s) or '').strip()
+        for s in save_store.WARDROBE_SLOTS
+        if str(eq_map.get(s) or '').strip() and str(st_map.get(s) or 'intact') != 'removed'
+    }
+    owned_ids = {
+        str(x.get('id') or '').strip()
+        for x in (box.get('owned') or [])
+        if isinstance(x, dict) and x.get('id')
+    }
+    drop_ids = {str(x).strip() for x in (item_ids or ()) if str(x).strip()}
+    drop_slots = {str(s).strip().lower() for s in (slots or ()) if str(s).strip()}
+
+    je = intl.get('just_equipped_wardrobe')
+    if isinstance(je, list):
+        kept_je = []
+        for entry in je:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get('heroine') != heroine:
+                kept_je.append(entry)
+                continue
+            eid = str(entry.get('item_id') or '').strip()
+            eslot = str(entry.get('slot') or '').strip().lower()
+            if eid and eid in drop_ids:
+                continue
+            if eslot and eslot in drop_slots and (not eid or eid not in active_ids):
+                continue
+            if eid and eid not in active_ids:
+                continue
+            kept_je.append(entry)
+        intl['just_equipped_wardrobe'] = kept_je
+
+    daily_map = intl.get('daily_outfit')
+    if isinstance(daily_map, dict) and isinstance(daily_map.get(heroine), dict):
+        d_entry = daily_map[heroine]
+        ag_id = str(d_entry.get('auto_gifted_id') or '').strip()
+        ag_name = str(d_entry.get('auto_gifted_name') or '').strip()
+        if ag_id and (ag_id in drop_ids or ag_id not in active_ids):
+            d_entry['auto_gifted_id'] = ''
+            d_entry['auto_gifted_name'] = ''
+            d_entry['auto_gifted_announced'] = False
+        elif (not ag_id) and ag_name:
+            # Legacy entry without id: verify name is still actively equipped
+            still_on = any(
+                (find_wardrobe_owned_item(state, heroine, wid) or {}).get('name') == ag_name
+                for wid in active_ids
+            )
+            if not still_on:
+                d_entry['auto_gifted_name'] = ''
+                d_entry['auto_gifted_announced'] = False
+        pw = d_entry.get('pending_wear')
+        if isinstance(pw, dict):
+            pw_id = str(pw.get('item_id') or '').strip()
+            if (not pw_id) or (pw_id not in owned_ids) or (pw_id in drop_ids and pw_id not in owned_ids):
+                d_entry['pending_wear'] = None
+
+
+def check_wardrobe_equip_conflicts(state, heroine, item_or_id):
+    """Preview multi-slot replacements and pinned conflicts without mutating state."""
+    if not isinstance(state, dict) or heroine not in save_store.HEROINES:
+        return {'slot': '', 'occupies': [], 'replaced_ids': [], 'replaced_names': [], 'pinned_conflicts': []}
+    item = item_or_id if isinstance(item_or_id, dict) else find_wardrobe_owned_item(state, heroine, item_or_id)
+    if not item:
+        return {'slot': '', 'occupies': [], 'replaced_ids': [], 'replaced_names': [], 'pinned_conflicts': []}
+    meta = item.get('wardrobe') if isinstance(item.get('wardrobe'), dict) else (save_store.infer_wardrobe_meta(item) or {})
+    slot = str(meta.get('slot') or '').strip().lower()
+    occupies = [s for s in (meta.get('occupies') or ([slot] if slot else [])) if s in save_store.WARDROBE_SLOTS]
+    if slot and slot not in occupies:
+        occupies.insert(0, slot)
+    box = _get_heroine_wardrobe_box(state, heroine)
+    equipped = box.get('equipped') or {}
+    wid = str(item.get('id') or '').strip()
+    replaced_ids = []
+    replaced_names = []
+    pinned_conflicts = []
+    for occ_s in occupies:
+        prev_id = str(equipped.get(occ_s) or '').strip()
+        if not prev_id or prev_id == wid or prev_id in replaced_ids:
+            continue
+        replaced_ids.append(prev_id)
+        prev_obj = find_wardrobe_owned_item(state, heroine, prev_id)
+        pname = str((prev_obj or {}).get('name') or prev_id)
+        replaced_names.append(pname)
+        if prev_obj and bool(prev_obj.get('pinned')):
+            pinned_conflicts.append({
+                'item_id': prev_id,
+                'name': pname,
+                'slot': str(((prev_obj.get('wardrobe') or {}).get('slot')) or occ_s),
+            })
+    return {
+        'slot': slot,
+        'occupies': occupies,
+        'replaced_ids': replaced_ids,
+        'replaced_names': replaced_names,
+        'pinned_conflicts': pinned_conflicts,
+    }
+
+
+def evaluate_heroine_wear_scene(
+    state,
+    heroine,
+    *,
+    root=None,
+    privacy=None,
+    active_cast=None,
+    room_actors=None,
+):
+    """Per-heroine location, room presence, privacy, and changing-gap evaluation.
+
+    Never assumes home location implies locked_private; keeps privacy bound to the target heroine.
+    """
+    presence = (state or {}).get('presence') if isinstance(state, dict) else {}
+    intl = (state or {}).get('intimate') if isinstance(state, dict) else {}
+    if not isinstance(presence, dict):
+        presence = {}
+    if not isinstance(intl, dict):
+        intl = {}
+    pool = save_store.load_daily_outfit_pool(root)
+    hp = ((pool.get('heroines') or {}).get(heroine) or {}) if isinstance(pool, dict) else {}
+    home_locs = list(hp.get('home_locations') or [])
+
+    h_loc = str((presence.get(heroine) or {}).get('location') or '').strip()
+    p_loc = str((presence.get('徐志北') or {}).get('location') or '').strip()
+    same_location = bool(h_loc and p_loc and h_loc == p_loc)
+    is_home_loc = bool(h_loc and h_loc in home_locs)
+
+    room_confirmed = bool(intl.get('room_confirmed'))
+    present_raw = intl.get('present_actors') if isinstance(intl.get('present_actors'), list) else None
+    raw_priv = str(privacy if privacy is not None else (intl.get('privacy') or 'open_public')).strip() or 'open_public'
+
+    if not same_location:
+        in_player_room = False
+        others_in_room = []
+        others_at_h_loc = [
+            p for p, info in presence.items()
+            if p not in ('徐志北', heroine) and isinstance(info, dict) and str(info.get('location') or '').strip() == h_loc
+        ] if h_loc else []
+        effective_privacy = 'open_public'
+        is_private_with_player = False
+        offscreen_home_alone = bool(is_home_loc and not others_at_h_loc)
+    else:
+        # A confirmed empty room overrides the broad location cast.
+        actors = list(room_actors if room_actors is not None else (active_cast or []))
+        if room_confirmed or present_raw:
+            actors = list(present_raw or [])
+        elif room_actors is None and active_cast is None:
+            actors = [p for p, info in presence.items() if isinstance(info, dict) and info.get('location') == h_loc]
+        in_player_room = heroine in actors
+        others_in_room = [a for a in actors if a not in ('徐志北', heroine)]
+        others_at_h_loc = [
+            p for p, info in presence.items()
+            if p not in ('徐志北', heroine) and isinstance(info, dict) and str(info.get('location') or '').strip() == h_loc
+        ] if h_loc else []
+        priv_private_flag = raw_priv in ('locked_private', 'private_locked', 'private_unlocked')
+        if not in_player_room:
+            effective_privacy = 'open_public'
+            is_private_with_player = False
+            offscreen_home_alone = bool(is_home_loc and not others_at_h_loc)
+        else:
+            # If other actors are confirmed in the same room, cannot be truly private
+            if others_in_room or not room_confirmed:
+                effective_privacy = 'open_public' if priv_private_flag else raw_priv
+                is_private_with_player = False
+            else:
+                effective_privacy = raw_priv
+                is_private_with_player = priv_private_flag
+            offscreen_home_alone = False
+
+    return {
+        'heroine': heroine,
+        'heroine_location': h_loc,
+        'player_location': p_loc,
+        'same_location': same_location,
+        'in_player_room': in_player_room,
+        'room_confirmed': room_confirmed,
+        'others_in_room': others_in_room,
+        'is_home_loc': is_home_loc,
+        'raw_privacy': raw_priv,
+        'effective_privacy': effective_privacy,
+        'is_private_with_player': is_private_with_player,
+        'offscreen_home_alone': offscreen_home_alone,
+    }
+
+
+def has_explicit_rewear_arrangement(state, heroine, item_or_id, *, scene_ctx=None):
+    """Return True ONLY when this specific item instance has an active, unrevoked, context-matching explicit rewear arrangement."""
+    if not isinstance(state, dict) or heroine not in save_store.HEROINES:
+        return False
+    item = item_or_id if isinstance(item_or_id, dict) else find_wardrobe_owned_item(state, heroine, item_or_id)
+    if not isinstance(item, dict):
+        return False
+    fu = item.get('followup') if isinstance(item.get('followup'), dict) else {}
+    arr = fu.get('arrangement') if isinstance(fu.get('arrangement'), dict) else None
+    if not arr or not bool(arr.get('explicit_rewear')) or bool(arr.get('interrupted')):
+        return False
+    ctx_req = str(arr.get('context') or 'private').strip()
+    if not _shared_clothing_quote(arr, heroine):
+        return False
+    if scene_ctx is None:
+        scene_ctx = evaluate_heroine_wear_scene(state, heroine)
+    if not scene_ctx.get('in_player_room') or not scene_ctx.get('room_confirmed'):
+        return False
+    if ctx_req in ('private', 'after_guests'):
+        return bool(scene_ctx.get('is_private_with_player'))
+    if ctx_req == 'home':
+        return bool(scene_ctx.get('is_home_loc'))
+    if ctx_req == 'studio':
+        h_loc = str(scene_ctx.get('heroine_location') or '')
+        sub = str(((state.get('intimate') or {}).get('sub_location')) or '')
+        return h_loc == '工作室' or '画室' in sub
+    return ctx_req == 'next_change' and bool(scene_ctx.get('is_private_with_player'))
+
+
+def _shared_clothing_quote(note, heroine):
+    return bool(note and note.get('quote') and {heroine, '徐志北'} <= set(note.get('known_by') or ()))
+
+
+def evaluate_wardrobe_direct_equip_context(
+    state,
+    heroine,
+    item_or_meta,
+    *,
+    root=None,
+    privacy=None,
+    active_cast=None,
+    room_actors=None,
+    explicit_arrangement=None,
+    allow_replace_pinned=False,
+):
+    """Unified scene + item gate + conflict evaluator for snapshot UI and wardrobe_equip_direct."""
+    scene_ctx = evaluate_heroine_wear_scene(
+        state, heroine, root=root, privacy=privacy, active_cast=active_cast, room_actors=room_actors,
+    )
+    if explicit_arrangement is None:
+        explicit_arrangement = has_explicit_rewear_arrangement(state, heroine, item_or_meta, scene_ctx=scene_ctx)
+    gate = evaluate_wardrobe_wear_gate(
+        state, heroine, item_or_meta,
+        privacy=scene_ctx['effective_privacy'],
+        in_story=False,
+        explicit_arrangement=bool(explicit_arrangement),
+    )
+    meta = (
+        item_or_meta.get('wardrobe')
+        if isinstance(item_or_meta, dict) and isinstance(item_or_meta.get('wardrobe'), dict)
+        else (save_store.normalize_wardrobe_meta(item_or_meta) or save_store.infer_wardrobe_meta(item_or_meta) or {})
+    )
+    slot = str(meta.get('slot') or '').strip().lower()
+    occupies = list(meta.get('occupies') or ([slot] if slot else []))
+    boldness = int(gate.get('boldness') or 2)
+    is_full_outfit = (slot == 'outer') or (len(occupies) > 1)
+    conflicts = check_wardrobe_equip_conflicts(state, heroine, item_or_meta)
+
+    direct_allowed = bool(gate['direct_allowed'])
+    direct_reason = str(gate.get('direct_reason') or '')
+    can_schedule_pending = False
+
+    if not scene_ctx['in_player_room']:
+        direct_allowed = False
+        direct_reason = f'{heroine}当前不在你身边，暂无法直接换穿'
+        can_schedule_pending = True
+    elif (is_full_outfit or boldness >= 2) and not scene_ctx['is_private_with_player']:
+        direct_allowed = False
+        direct_reason = '当前缺少已确认的私下更衣空当，可留到下次更衣或在剧情中另寻空间'
+        can_schedule_pending = True
+    elif (not direct_allowed) and (not scene_ctx['is_private_with_player']):
+        can_schedule_pending = True
+
+    if direct_allowed and conflicts['pinned_conflicts'] and not allow_replace_pinned:
+        conflict_names = '、'.join(c['name'] for c in conflicts['pinned_conflicts'])
+        direct_reason = f"该换穿将替换已固定的「{conflict_names}」，请先确认覆盖或解除固定"
+
+    return {
+        **gate,
+        'direct_allowed': direct_allowed,
+        'direct_reason': direct_reason,
+        'scene': scene_ctx,
+        'conflicts': conflicts,
+        'needs_pin_confirm': bool(conflicts['pinned_conflicts']),
+        'can_schedule_pending': can_schedule_pending or (not direct_allowed),
+    }
+
+
+def evaluate_wardrobe_wear_gate(
+    state,
+    heroine,
+    item_or_meta,
+    *,
+    privacy='open_public',
+    in_story=True,
+    explicit_arrangement=False,
+):
+    """Evaluate direct-equip eligibility and in-story reaction stance (boldness 1..4 x privacy x defense).
+
+    Passive Lv.4 alone NEVER bypasses first-wear (`worn_count == 0`) for boldness >= 2 items.
+    """
     if isinstance(item_or_meta, dict) and isinstance(item_or_meta.get('wardrobe'), dict):
         meta = item_or_meta['wardrobe']
         worn_count = int(item_or_meta.get('worn_count') or 0)
@@ -359,14 +689,15 @@ def evaluate_wardrobe_wear_gate(state, heroine, item_or_meta, *, privacy='open_p
     if boldness <= 1:
         direct_allowed = True
         direct_reason = '日常衣饰可直接换穿'
-    elif worn_count >= 1 and (is_private or (is_public_safe and boldness <= 3)):
+    elif worn_count < 1:
+        direct_reason = '初次试穿需在剧情中亲手递交并试探她的反应'
+    elif not explicit_arrangement:
+        direct_reason = '尚未约好这次复穿，可带入下一幕询问她'
+    elif is_private:
         direct_allowed = True
-        direct_reason = '此前已为你穿过，当前环境可直接换穿'
+        direct_reason = '已有明确复穿安排，当前场合可直接换穿'
     else:
-        if worn_count == 0:
-            direct_reason = '初次试穿需在剧情中亲手递交并试探她的反应'
-        else:
-            direct_reason = '当前场合不够私密，需在剧情中开口试探或回私密房间换穿'
+        direct_reason = '当前场合不够私密，可在剧情中询问'
 
     # 2. In-story stance for main LLM enactment
     if boldness <= 1:
@@ -438,6 +769,8 @@ def equip_wardrobe_item(state, heroine, item_id, *, record_just_equipped=True, c
 
     equipped = box['equipped']
     slot_state = box['slot_state']
+    if all(equipped.get(sl) == item_id and slot_state.get(sl) != 'removed' for sl in occupies):
+        return {'item':item, 'slot':slot, 'occupies':occupies, 'replaced':[], 'replaced_ids':[]}
     replaced_ids = []
     for occ_s in occupies:
         prev_id = str(equipped.get(occ_s) or '').strip()
@@ -461,14 +794,26 @@ def equip_wardrobe_item(state, heroine, item_id, *, record_just_equipped=True, c
         equipped[occ_s] = item['id']
         slot_state[occ_s] = 'intact'
     save_store.sync_attire_and_wardrobe(state, heroine, direction='from_wardrobe')
+    clear_stale_wardrobe_notices(state, heroine, item_ids=replaced_ids, slots=occupies)
+    # If pending_wear pointed to this exact item, clear it since it is now worn
+    daily_h = ((state.get('intimate') or {}).get('daily_outfit') or {}).get(heroine)
+    if isinstance(daily_h, dict) and isinstance(daily_h.get('pending_wear'), dict):
+        if str(daily_h['pending_wear'].get('item_id') or '') == item['id']:
+            daily_h['pending_wear'] = None
 
+    followup = item.get('followup') or {}
+    if followup.get('arrangement'):
+        followup['arrangement']['interrupted'] = True
     item['worn_count'] = int(item.get('worn_count') or 0) + 1
     if current_round:
         item['last_worn_round'] = int(current_round)
     if record_just_equipped:
         intl = state.setdefault('intimate', save_store.default_intimate())
         je = intl.setdefault('just_equipped_wardrobe', [])
-        je[:] = [x for x in je if not (isinstance(x, dict) and x.get('heroine') == heroine and x.get('item_id') == item['id'])]
+        je[:] = [
+            x for x in je
+            if not (isinstance(x, dict) and x.get('heroine') == heroine and (x.get('item_id') == item['id'] or x.get('item_id') in replaced_ids))
+        ]
         je.append({
             'heroine': heroine,
             'item_id': item['id'],
@@ -484,6 +829,7 @@ def equip_wardrobe_item(state, heroine, item_id, *, record_just_equipped=True, c
         'slot': slot,
         'occupies': occupies,
         'replaced': replaced_names,
+        'replaced_ids': replaced_ids,
     }
 
 
@@ -508,7 +854,33 @@ def unequip_wardrobe_slot(state, heroine, slot):
             slot_state[s] = 'intact'
             cleared.append(s)
     save_store.sync_attire_and_wardrobe(state, heroine, direction='from_wardrobe')
+    clear_stale_wardrobe_notices(state, heroine, item_ids=[item_id], slots=cleared)
     return {'item': item, 'item_id': item_id, 'cleared_slots': cleared}
+
+
+def unequip_wardrobe_item_by_id(state, heroine, item_id):
+    """Unequip a specific wardrobe item instance by ID without disturbing any other item occupying its slot."""
+    if heroine not in save_store.HEROINES:
+        raise ValueError(f'未知女主：{heroine}')
+    wid = str(item_id or '').strip()
+    if not wid:
+        return None
+    box = _get_heroine_wardrobe_box(state, heroine)
+    equipped = box['equipped']
+    slot_state = box['slot_state']
+    cleared = []
+    for s in save_store.WARDROBE_SLOTS:
+        if equipped.get(s) == wid:
+            equipped[s] = ''
+            slot_state[s] = 'intact'
+            cleared.append(s)
+    if not cleared:
+        clear_stale_wardrobe_notices(state, heroine, item_ids=[wid])
+        return None
+    item = find_wardrobe_owned_item(state, heroine, wid)
+    save_store.sync_attire_and_wardrobe(state, heroine, direction='from_wardrobe')
+    clear_stale_wardrobe_notices(state, heroine, item_ids=[wid], slots=cleared)
+    return {'item': item, 'item_id': wid, 'cleared_slots': cleared}
 
 
 def toggle_wardrobe_item_pin(state, heroine, item_id):
@@ -555,13 +927,9 @@ def remove_owned_wardrobe_item(state, heroine, item_id, *, mark_retired=True):
     att_h = (intl.get('attire') or {}).get(heroine)
     if isinstance(att_h, dict) and isinstance(att_h.get('gifted_items'), list) and name:
         att_h['gifted_items'] = [g for g in att_h['gifted_items'] if g != name]
-    # Remove any pending just_equipped notice for this item
-    je = intl.get('just_equipped_wardrobe')
-    if isinstance(je, list):
-        intl['just_equipped_wardrobe'] = [
-            x for x in je if not (isinstance(x, dict) and x.get('heroine') == heroine and x.get('item_id') == wid)
-        ]
+    # Remove any pending just_equipped / auto_gifted / pending_wear notices for this item
     save_store.sync_attire_and_wardrobe(state, heroine, direction='from_wardrobe')
+    clear_stale_wardrobe_notices(state, heroine, item_ids=[wid])
     return item
 
 
@@ -575,27 +943,452 @@ _SLOT_PROSE_KEYWORDS = {
     'legs': re.compile(r'丝袜|黑丝|白丝|连裤袜|长筒袜|渔网袜|过膝袜|袜子'),
     'panties': re.compile(r'内裤|底裤|丁字裤|三角裤'),
     'bra': re.compile(r'文胸|胸罩|内衣|抹胸'),
-    'neck': re.compile(r'颈链|项圈|颈环|项链|丝巾|围巾|吊坠'),
-    'waist_hand': re.compile(r'腕链|手链|手镯|手套|束腰|腰封|手铐|臂环'),
+    'neck': re.compile(r'颈链|项圈|颈环|项链|丝巾|围巾|吊坠|颈带'),
+    'waist_hand': re.compile(r'腕链|手链|手镯|长手套|短手套|手套|束腰|腰封|手铐|臂环'),
     'head_face': re.compile(r'眼罩|头套|面罩|发簪|发饰|耳环|耳坠'),
     'feet': re.compile(r'高跟|凉鞋|拖鞋|脚链|短靴|长靴|单鞋'),
-    'outer': re.compile(r'睡裙|睡衣|长裙|短裙|外套|旗袍|连衣裙|西装|衬衫|包臀裙'),
+    'outer': re.compile(r'睡裙|睡衣|长裙|短裙|外套|旗袍|连衣裙|西装|衬衫|包臀裙|兔女郎|套装'),
 }
 _KEEP_SLOT_RE = {
     'feet': re.compile(r'(?:穿回|留着|留下|没脱|不脱|踩着).{0,6}(?:高跟|细高跟|鞋)'),
 }
 
+_GARMENT_SHORT_NOUN_TERMS = (
+    '长手套', '短手套', '手套', '睡裙', '睡衣', '丝袜', '黑丝', '白丝', '连裤袜', '长筒袜', '渔网袜', '过膝袜',
+    '兔女郎', '情趣套装', '旗袍', '连衣裙', '外套', '西装', '衬衫', '长裙', '短裙', '睡袍', '披袍',
+    '颈环', '项圈', '颈链', '颈带', '项链', '吊坠', '丝巾',
+    '眼罩', '头套', '面罩', '发簪', '耳环', '耳坠',
+    '底裤', '内裤', '丁字裤', '文胸', '胸罩', '内衣', '抹胸',
+    '腕链', '手链', '手镯', '腰封', '束腰', '袖扣',
+    '高跟鞋', '高跟', '单鞋', '短靴', '脚链', '手帕', '画册', '茶包', '戒指', '秘戒',
+)
+_OTHER_GARMENT_NOUN_RE = re.compile(
+    r'外套|大衣|西装|风衣|披肩|披袍|睡袍|开衫|衬衫|裙子|长裙|短裙|裤子|袜子|丝袜|睡裙|手套|眼罩|头套|颈环|项圈|高跟鞋|鞋|内衣|内裤|杯|水|茶|文件|电话|话筒|报价|画稿|纸巾'
+)
+_ANAPHORA_ITEM_RE = re.compile(r'(?:这|那)(?:件|条|副|双|只|个|款)|它|这东西|那东西')
+_DIFF_ITEM_REF_RE = re.compile(r'另一(?:件|条|副|双|只|套|个)|别的|其他(?:那|一)|原本那|原来那|旧的那|自己原本')
+_NON_FACTUAL_CLAUSE_RE = re.compile(
+    r'(?:想|正想|要不要|计划|考虑|试图|将会|即将|能不能|愿意|想让她|想帮她).{0,6}(?:穿上|换上|戴上|脱下|取下|摘下|收下|接过)|'
+    r'昨天|上次|曾经|以前|如果|假如|要是|准备|打算|想要|将要|正要|明天|明晚|改天|下次|回头|等会儿|待会儿|晚点|一会儿|'
+    r'回忆|想起|说过|提起|听说|传闻|以为|想象|仿佛|似乎|差点|险些|本想|希望|要她|让她|会收下|将收下|帮我换|给我换|我想|请你|能否|可以吗|[?？]'
+)
+_GIFT_TEMP_HOLD_RE = re.compile(r'替(?:我|你|他|她)拿|帮(?:我|你|他|她)拿|代拿|先拿着|帮忙拿一下|暂拿')
+_GIFT_RETURN_RE = re.compile(r'退还|退回|还给|推了?回|推还|塞回|原封不动.{0,4}推')
+_GIFT_PENDING_RE = re.compile(r'暂存|暂留|暂放|暂时|代管|代收|保管|先放|先搁|先存|留在手边|暂且|回头再说|先留在这|先搁这')
+_GIFT_REJECT_RE = re.compile(r'拒收|拒绝.{0,6}(?:礼|收|接|拿|换|穿)|不(?:愿|能|肯|想|会|要)?收|不(?:愿|肯|想)?接|没(?:有)?(?:接|收)|未(?:接|收)|拿回去|收回去|别拿|不要这|谢绝')
+_GIFT_ACCEPT_RE = re.compile(r'收下|收了|接过|接下|接住|揣进|放进(?:包|抽屉|衣柜)|收入(?:包|怀中)|收进')
+_GIFT_WEAR_VERB_RE = re.compile(r'穿上|换上|戴上|套上|穿好|系上|佩戴上|穿了上去|换了上去|戴了上去')
+_GIFT_NEG_WEAR_RE = re.compile(r'(?:不|没|没能|没有|未|拒绝|别|不要|不用|不肯|不愿|不想|懒得|等会儿再|回头再|明天再).{0,4}(?:穿|戴|换|套|系)')
+_GIFT_REMOVE_VERB_RE = re.compile(r'脱下|脱掉|褪下|褪去|摘下|取下|扯下|撕下|脱了|摘了')
+_GIFT_NEG_REMOVE_RE = re.compile(r'(?:不|没|没有|没能|未|拒绝|别|不要|不用|不肯|不愿|不许).{0,4}(?:脱|摘|取|扯|拿走|收走|交出)')
+_GIFT_HOLD_REFUSE_RE = re.compile(r'按住(?:盒子|礼盒|袋子|包装|它|衣|裙|袜|手套)|护住|攥紧|压住(?:盒子|礼盒)|先放这儿?|留在这儿?|别拿走|不给(?:你)?拿|没让(?:他|你|徐志北)拿')
 
-def sync_wardrobe_removal_from_prose(state, *, player_input='', active_cast=None, keepsake_adds=None, clock_str='', location=''):
-    """Deterministically sync wardrobe unequip/retire when player removes or collects worn items in story prose."""
+_LEASH_ATTACH_RE = re.compile(
+    r'(?:扣上|系上|接上|挂上|牵起|拉着|握着|攥着|拽着|牵着).{0,8}(?:牵引带|牵引绳|牵引链|牵引|皮链|细链|链条|项圈链|颈环链)|'
+    r'(?:牵引带|牵引绳|牵引链).{0,8}(?:扣在|挂在|系在|接在|连在|拽紧|拉紧|绷紧)'
+)
+_LEASH_DETACH_RE = re.compile(
+    r'(?:解开|松开|卸下|摘下|取下|放开|收起).{0,8}(?:牵引带|牵引绳|牵引链|牵引|皮链|细链|链条|锁扣)|'
+    r'(?:牵引带|牵引绳|牵引链).{0,8}(?:解开|卸下|取下|松开|垂落一旁|收起)'
+)
+
+
+def detect_collar_leash_tether(heroine, *, text='', history=None):
+    """Return True ONLY when current turn text or immediately preceding same-scene beat shows active tether attachment.
+
+    Detaching terminates immediately. Never creates permanent tether state across scenes.
+    """
+    chunks = []
+    if isinstance(history, list) and history:
+        last_item = history[-1]
+        if isinstance(last_item, dict):
+            chunks.append(str(last_item.get('text') or ''))
+        elif isinstance(last_item, str):
+            chunks.append(last_item)
+    if text:
+        chunks.append(str(text))
+    combined = '\n'.join(c for c in chunks if c)
+    if not combined:
+        return False
+    # Evaluate ordered attach/detach matches; latest match wins
+    tethered = False
+    for clause in re.split(r'[，,。；;！!\n]', combined):
+        cl = clause.strip()
+        if not cl:
+            continue
+        if any(other in cl or other[1:] in cl for other in save_store.HEROINES if other != heroine):
+            continue
+        if _NON_FACTUAL_CLAUSE_RE.search(cl) or re.search(r'(?:想|未|不|没|别|试图|能否).{0,5}(?:扣|系|接|挂|拉|牵|解开)', cl):
+            continue
+        if _LEASH_DETACH_RE.search(cl):
+            tethered = False
+        elif _LEASH_ATTACH_RE.search(cl):
+            if not re.search(r'(?:没|未|不|别|不要)(?:扣|系|接|挂|拉|牵)', cl):
+                tethered = True
+    return tethered
+
+
+def _candidate_short_nouns(name):
+    base = save_store.strip_wardrobe_channel_tag(name)
+    found = []
+    for term in _GARMENT_SHORT_NOUN_TERMS:
+        if term in base and term not in found:
+            found.append(term)
+    return found
+
+
+def parse_garment_prose_events(
+    messages,
+    *,
+    target_heroine='',
+    candidates=None,
+    present=None,
+    require_name=False,
+    player_input='',
+):
+    """Shared ordered clause-level prose event parser for gifting, trying on, wearing, and removal.
+
+    candidates: list of dicts `{id, name, slot?, source_item_id?, recipient?}`
+    Returns dict keyed by candidate id (and ordered `events` list), preserving `message_index` and raw quote.
+    Never assigns the same clause evidence to two different candidates.
+    """
+    cand_list = []
+    for idx_c, c in enumerate(candidates or ()):
+        if not isinstance(c, dict):
+            continue
+        cid = str(c.get('id') or f'C-{idx_c}').strip()
+        cname = str(c.get('name') or '').strip()
+        base_name = save_store.strip_wardrobe_channel_tag(cname)
+        cand_list.append({
+            'id': cid,
+            'source_item_id': str(c.get('source_item_id') or '').strip(),
+            'name': cname,
+            'base_name': base_name,
+            'slot': str(c.get('slot') or '').strip().lower(),
+            'recipient': str(c.get('recipient') or target_heroine or '').strip(),
+            'short_nouns': _candidate_short_nouns(cname),
+        })
+
+    # Precompute which short nouns uniquely identify a candidate for the same recipient
+    noun_owners = {}
+    for c in cand_list:
+        for n in c['short_nouns']:
+            noun_owners.setdefault((c['recipient'], n), []).append(c['id'])
+
+    states = {
+        c['id']: {
+            'id': c['id'],
+            'name': c['name'],
+            'recipient': c['recipient'],
+            'evidence': [],
+            'accepted': False,
+            'returned': False,
+            'rejected': False,
+            'pending': False,
+            'worn_in_scene': False,
+            'final_worn': False,
+            'wear_declined': False,
+            'removed_in_scene': False,
+            'collected_in_scene': False,
+            'remove_refused': False,
+        }
+        for c in cand_list
+    }
+    claimed_clauses = {}  # (msg_idx, clause_idx, event_kind) -> cid
+    all_events = []
+
+    def _match_candidate(clause, who, last_bound_id, *, allow_anaphora=True, event_kind=''):
+        """Resolve which candidate this clause refers to, respecting priority and ambiguity guards."""
+        if not cand_list:
+            return None
+        pool = [c for c in cand_list if (not who or not c['recipient'] or c['recipient'] == who)]
+        if not pool:
+            return None
+        if _DIFF_ITEM_REF_RE.search(clause):
+            return None
+        # Priority 1: explicit item_id / source_item_id
+        id_hits = [c for c in pool if any(ref and re.search(r'(?<![A-Za-z0-9_-])' + re.escape(ref) + r'(?![A-Za-z0-9_-])', clause)
+                                          for ref in (c['id'], c['source_item_id']))]
+        if id_hits:
+            return id_hits[0] if len(id_hits) == 1 else None
+        # Priority 2: exact full name or stripped base name
+        exact_hits = [
+            c for c in pool
+            if (c['name'] and c['name'] in clause) or (len(c['base_name']) >= 2 and c['base_name'] in clause)
+        ]
+        if len(exact_hits) == 1:
+            return exact_hits[0]
+        if len(exact_hits) > 1:
+            # Prefer longest name match
+            exact_hits.sort(key=lambda x: len(x['base_name']), reverse=True)
+            if len(exact_hits[0]['base_name']) > len(exact_hits[1]['base_name']):
+                return exact_hits[0]
+            return None
+        # Priority 3: unique short noun (longest match first)
+        noun_hits = []
+        for c in pool:
+            for n in sorted(c['short_nouns'], key=len, reverse=True):
+                if n in clause:
+                    owners = noun_owners.get((c['recipient'], n), [])
+                    if len(owners) == 1:
+                        noun_hits.append((len(n), c))
+                    else:
+                        # Ambiguous short noun across multiple candidates for same heroine!
+                        return None
+                    break
+        if noun_hits:
+            noun_hits.sort(key=lambda x: x[0], reverse=True)
+            if len(noun_hits) == 1 or noun_hits[0][0] > noun_hits[1][0]:
+                return noun_hits[0][1]
+            return None
+        # If the clause explicitly names a DIFFERENT garment/object (e.g., "脱下外套"), DO NOT fall back to anaphora!
+        if _OTHER_GARMENT_NOUN_RE.search(clause):
+            return None
+        # Priority 4: anaphora / bare verb when unambiguous
+        if not allow_anaphora:
+            return None
+        if last_bound_id:
+            lb = next((c for c in pool if c['id'] == last_bound_id), None)
+            if lb and (_ANAPHORA_ITEM_RE.search(clause) or re.search(r'(?:穿上|换上|戴上|套上|穿好|脱下|脱掉|摘下|取下|收下|接过)了?[。！!]*$', clause)):
+                return lb
+        if require_name or len(pool) > 1:
+            return None
+        single = pool[0]
+        if _ANAPHORA_ITEM_RE.search(clause):
+            return single
+        if event_kind == 'wear' and re.search(r'(?:穿上|换上|戴上|套上|穿好|系上|佩戴上)了?[。！!]*$', clause):
+            return single
+        if event_kind == 'accept' and re.search(r'礼物|礼盒|袋子|盒子|礼品|包装|包裹|(?:收下|接过|接下)了?[。！!]*$|(?:收下|接过)它|接过来', clause):
+            return single
+        if event_kind in ('reject', 'return', 'pending', 'remove_refused', 'wear_declined'):
+            return single
+        return None
+
+    for msg_idx, m in enumerate(messages or ()):
+        if not isinstance(m, dict):
+            continue
+        kind = m.get('kind')
+        if kind not in ('action', 'narration', 'dialogue'):
+            continue
+        speaker = str(m.get('speaker') or '').strip()
+        raw_full = re.sub(r'｛([^｜｝]*)｜[^｝]*｝', r'\1', str(m.get('text') or ''))
+        # Keep dialogue text for dialogue messages; for action/narration, also extract embedded quotes for refusal/pending check
+        embedded_quotes = re.findall(r'“([^”]*)”|「([^」]*)」', raw_full) if kind != 'dialogue' else []
+        embedded_quote_texts = [q1 or q2 for q1, q2 in embedded_quotes if (q1 or q2)]
+        body_text = raw_full if kind == 'dialogue' else re.sub(r'“[^”]*”|「[^」]*」|\[[^\]]*\]', '', raw_full)
+
+        subject = speaker
+        last_bound_id = ''
+        clauses = [p.strip() for p in re.split(r'[，,。；;！!\n]', body_text) if p.strip()]
+        for c_idx, part in enumerate(clauses):
+            names = [h for h in (*save_store.HEROINES, '徐志北', '徐承邺') if h in part or h[1:] in part]
+            if kind != 'dialogue' and names:
+                first_actor = min(names, key=lambda h: part.index(h[1:]))
+                if not subject or not re.search(r'^(?:她|自己|从|把|向|替|给|将|接过|递给|推回|退还|还给|又|再|便|却|就|随即|转身)', part):
+                    subject = first_actor
+            if not subject and present is not None and len(present) == 1 and (part.startswith('她') or not names):
+                subject = present[0]
+            if target_heroine and subject != target_heroine:
+                # Player-initiated physical removal/collection in narration/action still counts ONLY if target is present and not refused
+                if not (kind != 'dialogue' and subject == '徐志北' and target_heroine in (present or (target_heroine,))):
+                    continue
+            if present is not None and target_heroine and target_heroine not in present:
+                continue
+
+            actor_who = target_heroine or subject
+            is_non_factual = bool(_NON_FACTUAL_CLAUSE_RE.search(part))
+
+            # Refusal / hold-back / pending / return checks (allowed in dialogue AND narration/action)
+            if _GIFT_HOLD_REFUSE_RE.search(part) or _GIFT_NEG_REMOVE_RE.search(part):
+                cand = _match_candidate(part, actor_who, last_bound_id, event_kind='remove_refused')
+                if cand:
+                    st_c = states[cand['id']]
+                    st_c['remove_refused'] = True
+                    st_c['evidence'].append({'message_index': msg_idx, 'clause_index': c_idx, 'quote': part[:160], 'event': 'remove_refused'})
+                    all_events.append({'message_index': msg_idx, 'clause_index': c_idx, 'item_id': cand['id'], 'event': 'remove_refused', 'quote': part[:160]})
+                    last_bound_id = cand['id']
+                continue
+
+            if _GIFT_TEMP_HOLD_RE.search(part):
+                # Only treat as unaccepted temp-hold if she has NOT already accepted/worn the gift and is not asking protagonist to hold a piece for her
+                if not re.search(r'(?:递给你|交给你|替(?:她|我)拿|帮(?:她|我)拿)', part):
+                    cand = _match_candidate(part, actor_who, last_bound_id, event_kind='pending')
+                    if cand and not (states[cand['id']]['accepted'] or states[cand['id']]['worn_in_scene']):
+                        st_c = states[cand['id']]
+                        st_c['pending'] = True
+                        st_c['evidence'].append({'message_index': msg_idx, 'clause_index': c_idx, 'quote': part[:160], 'event': 'pending'})
+                        all_events.append({'message_index': msg_idx, 'clause_index': c_idx, 'item_id': cand['id'], 'event': 'pending', 'quote': part[:160]})
+                        last_bound_id = cand['id']
+                continue
+
+            if _GIFT_NEG_WEAR_RE.search(part):
+                cand = _match_candidate(part, actor_who, last_bound_id, event_kind='wear_declined')
+                if cand:
+                    st_c = states[cand['id']]
+                    st_c['wear_declined'] = True
+                    st_c['evidence'].append({'message_index': msg_idx, 'clause_index': c_idx, 'quote': part[:160], 'event': 'wear_declined'})
+                    all_events.append({'message_index': msg_idx, 'clause_index': c_idx, 'item_id': cand['id'], 'event': 'wear_declined', 'quote': part[:160]})
+                    last_bound_id = cand['id']
+                continue
+
+            if _GIFT_REJECT_RE.search(part):
+                if not is_non_factual:
+                    cand = _match_candidate(part, actor_who, last_bound_id, event_kind='reject')
+                    if cand:
+                        st_c = states[cand['id']]
+                        st_c['rejected'] = True
+                        st_c['evidence'].append({'message_index': msg_idx, 'clause_index': c_idx, 'quote': part[:160], 'event': 'rejected'})
+                        all_events.append({'message_index': msg_idx, 'clause_index': c_idx, 'item_id': cand['id'], 'event': 'rejected', 'quote': part[:160]})
+                        last_bound_id = cand['id']
+                continue
+
+            if _GIFT_RETURN_RE.search(part) and not re.search(r'没(?:有)?退|不退|没(?:有)?推', part):
+                if not is_non_factual:
+                    cand = _match_candidate(part, actor_who, last_bound_id, event_kind='return')
+                    if cand:
+                        st_c = states[cand['id']]
+                        st_c['returned'] = True
+                        st_c['evidence'].append({'message_index': msg_idx, 'clause_index': c_idx, 'quote': part[:160], 'event': 'returned'})
+                        all_events.append({'message_index': msg_idx, 'clause_index': c_idx, 'item_id': cand['id'], 'event': 'returned', 'quote': part[:160]})
+                        last_bound_id = cand['id']
+                continue
+
+            if _GIFT_PENDING_RE.search(part):
+                if not re.search(r'昨天|上次|曾经|如果|假如|[?？]', part):
+                    cand = _match_candidate(part, actor_who, last_bound_id, event_kind='pending')
+                    if cand:
+                        st_c = states[cand['id']]
+                        st_c['pending'] = True
+                        st_c['evidence'].append({'message_index': msg_idx, 'clause_index': c_idx, 'quote': part[:160], 'event': 'pending'})
+                        all_events.append({'message_index': msg_idx, 'clause_index': c_idx, 'item_id': cand['id'], 'event': 'pending', 'quote': part[:160]})
+                        last_bound_id = cand['id']
+                continue
+
+            # Dialogue cannot complete physical wear/accept/remove actions
+            if kind == 'dialogue' or is_non_factual:
+                continue
+            if re.search(r'看见|听见|目睹|谈及|说起|提到|答应|告诉|提醒|声称|(?:看着|望着|看向|盯着|注视|催促|劝|要求|请|让)(?:她|他|.{0,4}(?:知韫|婉青|念薇|志北|承邺))', part):
+                continue
+
+            # Physical wear action (subject must be the heroine herself, or she puts it on)
+            if _GIFT_WEAR_VERB_RE.search(part) and (not target_heroine or subject == target_heroine):
+                cand = _match_candidate(part, actor_who, last_bound_id, event_kind='wear')
+                ckey = (msg_idx, c_idx, 'wear')
+                if cand and ckey not in claimed_clauses:
+                    claimed_clauses[ckey] = cand['id']
+                    st_c = states[cand['id']]
+                    st_c['accepted'] = True
+                    st_c['worn_in_scene'] = True
+                    st_c['final_worn'] = True
+                    st_c['evidence'].append({'message_index': msg_idx, 'clause_index': c_idx, 'quote': part[:160], 'event': 'worn'})
+                    all_events.append({'message_index': msg_idx, 'clause_index': c_idx, 'item_id': cand['id'], 'event': 'worn', 'quote': part[:160]})
+                    last_bound_id = cand['id']
+                continue
+
+            # Physical removal / collect action
+            if _GIFT_REMOVE_VERB_RE.search(part) or _PROSE_UNEQUIP_VERB_RE.search(part):
+                cand = _match_candidate(part, actor_who, last_bound_id, allow_anaphora=bool(last_bound_id or _ANAPHORA_ITEM_RE.search(part)), event_kind='remove')
+                ckey = (msg_idx, c_idx, 'remove')
+                if cand and ckey not in claimed_clauses:
+                    keep_rx = _KEEP_SLOT_RE.get(cand['slot'])
+                    if not (keep_rx and keep_rx.search(part)):
+                        claimed_clauses[ckey] = cand['id']
+                        st_c = states[cand['id']]
+                        st_c['final_worn'] = False
+                        st_c['removed_in_scene'] = True
+                        if _PROSE_COLLECT_RE.search(part):
+                            st_c['collected_in_scene'] = True
+                        ev_name = 'collected' if st_c['collected_in_scene'] else 'removed'
+                        st_c['evidence'].append({'message_index': msg_idx, 'clause_index': c_idx, 'quote': part[:160], 'event': ev_name})
+                        all_events.append({'message_index': msg_idx, 'clause_index': c_idx, 'item_id': cand['id'], 'event': ev_name, 'quote': part[:160]})
+                        last_bound_id = cand['id']
+                continue
+
+            # Physical accept action
+            if _GIFT_ACCEPT_RE.search(part) and (not target_heroine or subject == target_heroine):
+                cand = _match_candidate(part, actor_who, last_bound_id, event_kind='accept')
+                ckey = (msg_idx, c_idx, 'accept')
+                if cand and ckey not in claimed_clauses:
+                    claimed_clauses[ckey] = cand['id']
+                    st_c = states[cand['id']]
+                    st_c['accepted'] = True
+                    st_c['evidence'].append({'message_index': msg_idx, 'clause_index': c_idx, 'quote': part[:160], 'event': 'accepted'})
+                    all_events.append({'message_index': msg_idx, 'clause_index': c_idx, 'item_id': cand['id'], 'event': 'accepted', 'quote': part[:160]})
+                    last_bound_id = cand['id']
+                continue
+
+        # Also inspect embedded quotes inside narration/action for explicit hold/refusal (e.g. 她按住盒子说“先放这儿”)
+        if embedded_quote_texts and (not target_heroine or subject == target_heroine or speaker == target_heroine):
+            actor_q = target_heroine or subject or speaker
+            for qtxt in embedded_quote_texts:
+                if _GIFT_HOLD_REFUSE_RE.search(qtxt) or _GIFT_NEG_REMOVE_RE.search(qtxt):
+                    cand = _match_candidate(qtxt, actor_q, last_bound_id, event_kind='remove_refused')
+                    if cand:
+                        states[cand['id']]['remove_refused'] = True
+                        states[cand['id']]['evidence'].append({'message_index': msg_idx, 'clause_index': -1, 'quote': qtxt[:160], 'event': 'remove_refused'})
+                elif _GIFT_PENDING_RE.search(qtxt) or _GIFT_TEMP_HOLD_RE.search(qtxt):
+                    cand = _match_candidate(qtxt, actor_q, last_bound_id, event_kind='pending')
+                    if cand:
+                        states[cand['id']]['pending'] = True
+                        states[cand['id']]['evidence'].append({'message_index': msg_idx, 'clause_index': -1, 'quote': qtxt[:160], 'event': 'pending'})
+                elif _GIFT_REJECT_RE.search(qtxt):
+                    cand = _match_candidate(qtxt, actor_q, last_bound_id, event_kind='reject')
+                    if cand:
+                        states[cand['id']]['rejected'] = True
+                        states[cand['id']]['evidence'].append({'message_index': msg_idx, 'clause_index': -1, 'quote': qtxt[:160], 'event': 'rejected'})
+
+    return {'items': states, 'events': all_events}
+
+
+def sync_wardrobe_removal_from_prose(
+    state,
+    *,
+    player_input='',
+    messages=None,
+    active_cast=None,
+    present_actors=None,
+    keepsake_adds=None,
+    clock_str='',
+    location='',
+):
+    """Deterministically sync wardrobe unequip/retire using actual prose outcomes (never player request alone when messages exist)."""
     if not isinstance(state, dict):
         return []
-    text = str(player_input or '').strip()
-    heroines = [h for h in (active_cast or ()) if h in save_store.HEROINES]
+    cast_scope = present_actors if present_actors is not None else active_cast
+    heroines = [h for h in (cast_scope or ()) if h in save_store.HEROINES]
     if not heroines:
         return []
     notes = []
-    # 1. If Stage 2 added a keepsake matching a heroine's worn/owned wardrobe item, retire it cleanly from her wardrobe
+
+    # Build candidates from currently equipped wardrobe items for heroines in room
+    all_cands = []
+    eq_by_id = {}
+    for h in heroines:
+        for e in get_heroine_equipped_wardrobe_items(state, h):
+            wi = e['item']
+            if wi['id'] in eq_by_id:
+                continue
+            eq_by_id[wi['id']] = (h, e['slot'], wi)
+            all_cands.append({
+                'id': wi['id'],
+                'source_item_id': str(wi.get('source_item_id') or ''),
+                'name': wi['name'],
+                'slot': e['slot'],
+                'recipient': h,
+            })
+
+    # Parse actual prose events if messages are provided
+    prose_parsed = None
+    if messages is not None:
+        prose_parsed = parse_garment_prose_events(
+            messages,
+            candidates=all_cands,
+            present=heroines,
+            require_name=False,
+            player_input=player_input,
+        )
+
+    # 1. If Stage 2 added a keepsake matching a heroine's worn wardrobe item, verify unambiguously before retiring
     ks_kind_to_slots = {
         'stockings': ('legs',),
         'panties': ('panties',),
@@ -610,45 +1403,98 @@ def sync_wardrobe_removal_from_prose(state, *, player_input='', active_cast=None
         if owner not in heroines:
             continue
         kname = str(ks.get('name') or '').strip()
+        kbase = save_store.strip_wardrobe_channel_tag(kname)
         kkind = str(ks.get('kind') or '').strip().lower()
         eq_items = get_heroine_equipped_wardrobe_items(state, owner)
-        matched = None
+        # Deduplicate multi-slot items
+        dedup_eq = []
+        seen_eq_ids = set()
         for e in eq_items:
+            wid = e['item']['id']
+            if wid not in seen_eq_ids:
+                seen_eq_ids.add(wid)
+                dedup_eq.append(e)
+        # Priority 1: exact / base name match
+        name_matches = []
+        for e in dedup_eq:
             wi = e['item']
-            if (kname and (kname in wi['name'] or wi['name'] in kname)) or e['slot'] in ks_kind_to_slots.get(kkind, ()):
-                matched = wi
-                break
+            wbase = save_store.strip_wardrobe_channel_tag(wi['name'])
+            if kname and (kname in wi['name'] or wi['name'] in kname or (kbase and (kbase in wbase or wbase in kbase))):
+                name_matches.append(wi)
+        matched = None
+        if len(name_matches) == 1:
+            matched = name_matches[0]
+        elif not name_matches:
+            # Priority 2: slot match ONLY when unambiguous (strictly 1 equipped item in those slots)
+            allowed_slots = ks_kind_to_slots.get(kkind, ())
+            slot_matches = [e['item'] for e in dedup_eq if e['slot'] in allowed_slots]
+            if len(slot_matches) == 1:
+                matched = slot_matches[0]
         if matched:
+            # Respect explicit prose refusal if messages are present
+            if prose_parsed is not None:
+                st_m = (prose_parsed.get('items') or {}).get(matched['id']) or {}
+                if st_m.get('remove_refused') or st_m.get('rejected') or st_m.get('pending'):
+                    continue
             remove_owned_wardrobe_item(state, owner, matched['id'], mark_retired=True)
             notes.append({'kind': 'wardrobe', 'level': 'info', 'text': f"🎀 已从{owner}衣橱移出并收入珍藏：「{matched['name']}」"})
 
-    # 2. Explicit player removal/collect verbs in player_input
+    # 2. When actual turn messages exist, ONLY sync removal/collection proven by prose messages (never player request alone!)
+    if prose_parsed is not None:
+        for wid, st_w in (prose_parsed.get('items') or {}).items():
+            if wid not in eq_by_id:
+                continue
+            h, sl, wi = eq_by_id[wid]
+            # Still exists in wardrobe?
+            if not find_wardrobe_owned_item(state, h, wid):
+                continue
+            if st_w.get('remove_refused') or st_w.get('pending'):
+                continue
+            if not st_w.get('removed_in_scene'):
+                continue
+            if st_w.get('final_worn'):
+                continue
+            if st_w.get('collected_in_scene'):
+                remove_owned_wardrobe_item(state, h, wid, mark_retired=True)
+                notes.append({'kind': 'wardrobe', 'level': 'info', 'text': f"👗 已从{h}身上褪下并移出衣橱：「{wi['name']}」"})
+            else:
+                unequip_wardrobe_item_by_id(state, h, wid)
+                notes.append({'kind': 'wardrobe', 'level': 'info', 'text': f"👗 {h}已褪下「{wi['name']}」（收回衣橱）"})
+        return notes
+
+    # 3. Legacy direct call without messages (e.g. isolated unit test passing narration in player_input)
+    text = str(player_input or '').strip()
     if not text or not _PROSE_UNEQUIP_VERB_RE.search(text):
+        return notes
+    if _NON_FACTUAL_CLAUSE_RE.search(text) or _GIFT_HOLD_REFUSE_RE.search(text) or _GIFT_NEG_REMOVE_RE.search(text):
         return notes
     wants_collect = bool(_PROSE_COLLECT_RE.search(text))
     for h in heroines:
         if len(heroines) > 1 and h not in text:
             continue
         eq_items = get_heroine_equipped_wardrobe_items(state, h)
+        seen_ids = set()
         for e in eq_items:
             wi = e['item']
+            if wi['id'] in seen_ids:
+                continue
+            seen_ids.add(wi['id'])
             sl = e['slot']
             keep_rx = _KEEP_SLOT_RE.get(sl)
             if keep_rx and keep_rx.search(text):
                 continue
             slot_rx = _SLOT_PROSE_KEYWORDS.get(sl)
-            hit_name = bool(wi['name'] and wi['name'] in text)
+            hit_name = bool(wi['name'] and (wi['name'] in text or save_store.strip_wardrobe_channel_tag(wi['name']) in text))
             hit_slot = bool(slot_rx and slot_rx.search(text))
             if not (hit_name or hit_slot):
                 continue
-            # Check local negation right before keyword
             if re.search(r'(?:别|不要|不用|没|不许)(?:脱|摘|取|扯|收)', text):
                 continue
             if wants_collect:
                 remove_owned_wardrobe_item(state, h, wi['id'], mark_retired=True)
                 notes.append({'kind': 'wardrobe', 'level': 'info', 'text': f"👗 已从{h}身上褪下并移出衣橱：「{wi['name']}」"})
             else:
-                unequip_wardrobe_slot(state, h, sl)
+                unequip_wardrobe_item_by_id(state, h, wi['id'])
                 notes.append({'kind': 'wardrobe', 'level': 'info', 'text': f"👗 {h}已褪下「{wi['name']}」（收回衣橱）"})
     return notes
 
@@ -678,10 +1524,16 @@ def roll_daily_outfits_and_gifted_wear(
     rotation_enabled=True,
     auto_gift_wear_enabled=True,
     force=False,
+    change_opportunity=True,
+    active_cast=None,
+    room_actors=None,
 ):
     """Deterministic daily outfit rotation + tasteful heroine auto-wear of gifted wardrobe items.
 
-    Runs only when day advances (or uninitialized / force=True). Zero LLM cost; respects `pinned` items.
+    - `rotation_enabled` and `auto_gift_wear_enabled` operate independently.
+    - Separates candidate selection from applying on an actual changing opportunity (`change_opportunity`).
+    - Cleaning yesterday's auto-gifted item verifies actual equipped ID & pinned flag (never unequips a newer item B).
+    - Never completes background first-wear (`worn_count == 0`) for boldness >= 2 items, and never assumes home == locked_private.
     """
     if not isinstance(state, dict):
         return {}
@@ -693,7 +1545,6 @@ def roll_daily_outfits_and_gifted_wear(
     intl = state.setdefault('intimate', save_store.default_intimate())
     daily_map = intl.setdefault('daily_outfit', save_store.default_daily_outfit())
     panels = state.get('panels') if isinstance(state.get('panels'), dict) else {}
-    presence = state.get('presence') if isinstance(state.get('presence'), dict) else {}
     changed = {}
 
     for hname in save_store.HEROINES:
@@ -705,51 +1556,98 @@ def roll_daily_outfits_and_gifted_wear(
             entry = save_store.default_daily_outfit()[hname]
             daily_map[hname] = entry
 
+        if isinstance(change_opportunity, dict):
+            can_change = bool(change_opportunity.get(hname, True))
+        else:
+            can_change = bool(change_opportunity)
+
+        prev_day = int(entry.get('day') or 0)
+        applied_day = int(entry.get('applied_day') or prev_day)
+        day_advanced = bool(prev_day > 0 and prev_day != day_num)
+        needs_apply = bool(force or applied_day != day_num or not (entry.get('outer_id') and entry.get('home_id')))
+
+        # 1) Candidate selection & base daily outfit rotation (independent of auto_gift_wear_enabled)
         if not rotation_enabled:
             o0 = outer_list[0]['id'] if outer_list else ''
             h0 = home_list[0]['id'] if home_list else ''
-            if entry.get('outer_id') != o0 or entry.get('home_id') != h0:
+            if can_change and (entry.get('outer_id') != o0 or entry.get('home_id') != h0):
                 entry['outer_id'] = o0
                 entry['home_id'] = h0
                 entry['announced_key'] = ''
-            entry['day'] = day_num
+            entry['candidate_day'] = 0
+            entry['candidate_outer_id'] = ''
+            entry['candidate_home_id'] = ''
+        elif needs_apply:
+            # Compute deterministic candidates for `day_num` if not yet computed for this day
+            if force or int(entry.get('candidate_day') or 0) != day_num or not (entry.get('candidate_outer_id') and entry.get('candidate_home_id')):
+                rec_out = list(entry.get('recent_outer') or [])
+                rec_home = list(entry.get('recent_home') or [])
+                picked_out = _pick_daily_set(outer_list, rec_out, f'daily-out:{day_num}:{hname}')
+                picked_home = _pick_daily_set(home_list, rec_home, f'daily-home:{day_num}:{hname}')
+                entry['candidate_day'] = day_num
+                entry['candidate_outer_id'] = picked_out['id'] if picked_out else ''
+                entry['candidate_home_id'] = picked_home['id'] if picked_home else ''
+
+            # Only actually switch outfit when this heroine has a valid changing opportunity (or initializing from day 0)
+            if can_change or prev_day == 0:
+                cand_out = str(entry.get('candidate_outer_id') or '').strip()
+                cand_home = str(entry.get('candidate_home_id') or '').strip()
+                if cand_out:
+                    entry['outer_id'] = cand_out
+                    rec_out = [x for x in (entry.get('recent_outer') or []) if x != cand_out] + [cand_out]
+                    entry['recent_outer'] = rec_out[-3:]
+                if cand_home:
+                    entry['home_id'] = cand_home
+                    rec_home = [x for x in (entry.get('recent_home') or []) if x != cand_home] + [cand_home]
+                    entry['recent_home'] = rec_home[-3:]
+                entry['candidate_day'] = 0
+                entry['candidate_outer_id'] = ''
+                entry['candidate_home_id'] = ''
+                entry['announced_key'] = ''
+
+        # If heroine has NO changing opportunity right now (e.g., continuous midnight scene),
+        # keep applied_day & day at previous day so she WILL still change at the next valid opportunity!
+        if (not can_change) and prev_day > 0 and prev_day != day_num:
+            changed[hname] = {
+                'outer_id': entry.get('outer_id', ''),
+                'home_id': entry.get('home_id', ''),
+                'auto_gifted_name': entry.get('auto_gifted_name', ''),
+                'deferred': True,
+            }
             continue
 
-        if (not force) and int(entry.get('day') or 0) == day_num and entry.get('outer_id') and entry.get('home_id'):
+        # Already settled for this day (and not forced)
+        if (not force) and applied_day == day_num and prev_day == day_num and entry.get('outer_id') and entry.get('home_id'):
+            changed[hname] = {
+                'outer_id': entry.get('outer_id', ''),
+                'home_id': entry.get('home_id', ''),
+                'auto_gifted_name': entry.get('auto_gifted_name', ''),
+                'deferred': False,
+            }
             continue
 
-        rec_out = list(entry.get('recent_outer') or [])
-        rec_home = list(entry.get('recent_home') or [])
-        picked_out = _pick_daily_set(outer_list, rec_out, f'daily-out:{day_num}:{hname}')
-        picked_home = _pick_daily_set(home_list, rec_home, f'daily-home:{day_num}:{hname}')
-        if picked_out:
-            entry['outer_id'] = picked_out['id']
-            rec_out = [x for x in rec_out if x != picked_out['id']] + [picked_out['id']]
-            entry['recent_outer'] = rec_out[-3:]
-        if picked_home:
-            entry['home_id'] = picked_home['id']
-            rec_home = [x for x in rec_home if x != picked_home['id']] + [picked_home['id']]
-            entry['recent_home'] = rec_home[-3:]
-        prev_day = int(entry.get('day') or 0)
         entry['day'] = day_num
-        entry['announced_key'] = ''
+        entry['applied_day'] = day_num
 
-        # Auto-wear gifted wardrobe item on day advance (never on uninitialized day 0 -> 1 unless explicitly owned & advancing)
+        # 2) Clean yesterday's auto-gifted item safely (independent of rotation_enabled!)
         prev_auto_id = str(entry.get('auto_gifted_id') or '').strip()
-        if prev_auto_id and prev_day > 0 and prev_day != day_num:
+        if prev_auto_id and (day_advanced or applied_day != day_num):
+            w_box_prev = _get_heroine_wardrobe_box(state, hname)
+            eq_prev = w_box_prev.get('equipped') or {}
+            prev_still_equipped = any(eq_prev.get(s) == prev_auto_id for s in save_store.WARDROBE_SLOTS)
             prev_item = find_wardrobe_owned_item(state, hname, prev_auto_id)
-            if prev_item and not prev_item.get('pinned'):
-                p_slot = str((prev_item.get('wardrobe') or {}).get('slot') or '')
-                if p_slot:
-                    try:
-                        unequip_wardrobe_slot(state, hname, p_slot)
-                    except Exception:
-                        pass
+            if prev_still_equipped and prev_item and not bool(prev_item.get('pinned')):
+                # Unequip ONLY this exact item instance (never disturbing another item B in the same slot!)
+                unequip_wardrobe_item_by_id(state, hname, prev_auto_id)
+            # Always clear ephemeral auto_gifted markers (if A was replaced by B or pinned by player, B/A stays intact!)
             entry['auto_gifted_id'] = ''
             entry['auto_gifted_name'] = ''
             entry['auto_gifted_announced'] = False
+        elif prev_auto_id:
+            clear_stale_wardrobe_notices(state, hname)
 
-        if auto_gift_wear_enabled and prev_day > 0 and prev_day != day_num:
+        # 3) Independent proactive gifted wear on day advance with valid changing opportunity
+        if auto_gift_wear_enabled and prev_day > 0 and (day_advanced or applied_day != day_num):
             w_box = _get_heroine_wardrobe_box(state, hname)
             owned = w_box.get('owned') or []
             equipped = w_box.get('equipped') or {}
@@ -759,12 +1657,19 @@ def roll_daily_outfits_and_gifted_wear(
                 if eq_id and bool((owned_by_id.get(eq_id) or {}).get('pinned'))
             }
             aff = int((panels.get(hname) or {}).get('好感', 0) or 0)
-            loc_h = str((presence.get(hname) or {}).get('location') or '')
-            home_locs = list(hp.get('home_locations') or [])
-            is_home_loc = loc_h in home_locs
+            scene_ctx = evaluate_heroine_wear_scene(
+                state, hname, root=root, active_cast=active_cast, room_actors=room_actors,
+            )
+            # Determine actual privacy for this heroine (NEVER assume home_loc == locked_private!)
+            if scene_ctx['in_player_room']:
+                h_priv = scene_ctx['effective_privacy']
+                can_wear_private = scene_ctx['is_private_with_player']
+            else:
+                h_priv = 'open_public'
+                can_wear_private = False
 
             eligible_daily = []
-            eligible_home = []
+            eligible_sensitive = []
             for wi in owned:
                 if not isinstance(wi, dict) or not wi.get('id'):
                     continue
@@ -775,21 +1680,51 @@ def roll_daily_outfits_and_gifted_wear(
                 if any(equipped.get(s) == wi['id'] for s in occ if s):
                     continue
                 bold = int(wm.get('boldness') or 2)
-                if bold <= 1 and wm.get('public_ok', True) and aff >= 50:
+                layer = str(wm.get('layer') or 'outer')
+                concealable = bool(wm.get('concealable', layer == 'under'))
+                public_ok = bool(wm.get('public_ok', bold <= 1 or (layer == 'under' and concealable)))
+                worn_cnt = int(wi.get('worn_count') or 0)
+
+                pw = entry.get('pending_wear') or {}
+                if pw.get('item_id') == wi['id'] and not has_explicit_rewear_arrangement(state, hname, wi, scene_ctx=scene_ctx):
+                    continue
+                if bold <= 1 and public_ok and aff >= 50:
                     eligible_daily.append(wi)
-                elif bold >= 2 and is_home_loc:
-                    gate = evaluate_wardrobe_wear_gate(state, hname, wi, privacy='locked_private', in_story=True)
+                elif bold >= 2:
+                    # Rule: background calendar NEVER completes first-wear of boldness >= 2 items!
+                    if worn_cnt < 1 or not can_wear_private or not has_explicit_rewear_arrangement(state, hname, wi, scene_ctx=scene_ctx):
+                        continue
+                    # Sensitive outer / non-public items require actual privacy (never open_public banquet!)
+                    if (not public_ok) and (not can_wear_private):
+                        continue
+                    # Concealable under-layer in public still needs a changing opportunity & not mid-public-room
+                    if scene_ctx['in_player_room'] and not can_wear_private:
+                        continue
+                    gate = evaluate_wardrobe_wear_gate(state, hname, wi, privacy=h_priv, in_story=True)
                     if gate.get('story_stance') in ('willing', 'flustered_comply'):
-                        eligible_home.append(wi)
+                        eligible_sensitive.append(wi)
+
+            # Separate "whether to pick a gift today" from "which eligible gift to pick"
+            all_eligible = []
+            if eligible_sensitive:
+                all_eligible.extend(eligible_sensitive)
+            if eligible_daily:
+                all_eligible.extend(eligible_daily)
 
             chosen_gift = None
-            roll_v = _det_roll_float(f'auto-gift:{day_num}:{hname}')
-            if eligible_home and roll_v < 0.40:
-                idx_g = int(_det_roll_float(f'auto-gift-pick-h:{day_num}:{hname}') * len(eligible_home)) % len(eligible_home)
-                chosen_gift = eligible_home[idx_g]
-            elif eligible_daily and roll_v < 0.35:
-                idx_g = int(_det_roll_float(f'auto-gift-pick-d:{day_num}:{hname}') * len(eligible_daily)) % len(eligible_daily)
-                chosen_gift = eligible_daily[idx_g]
+            if all_eligible:
+                threshold = 0.40 if eligible_sensitive else 0.35
+                roll_v = _det_roll_float(f'auto-gift:{day_num}:{hname}')
+                if roll_v < threshold:
+                    # Prioritize pending_wear candidate if eligible, else deterministic pick across combined eligible list
+                    pw = entry.get('pending_wear') if isinstance(entry.get('pending_wear'), dict) else None
+                    pw_id = str((pw or {}).get('item_id') or '').strip()
+                    pw_match = next((x for x in all_eligible if x.get('id') == pw_id), None) if pw_id else None
+                    if pw_match is not None:
+                        chosen_gift = pw_match
+                    else:
+                        idx_g = int(_det_roll_float(f'auto-gift-pick:{day_num}:{hname}') * len(all_eligible)) % len(all_eligible)
+                        chosen_gift = all_eligible[idx_g]
 
             if chosen_gift is not None:
                 try:
@@ -808,8 +1743,782 @@ def roll_daily_outfits_and_gifted_wear(
             'outer_id': entry.get('outer_id', ''),
             'home_id': entry.get('home_id', ''),
             'auto_gifted_name': entry.get('auto_gifted_name', ''),
+            'deferred': False,
         }
     return changed
+
+
+def _extract_quoted_clauses(msg):
+    kind = msg.get('kind')
+    raw = re.sub(r'｛([^｜｝]*)｜[^｝]*｝', r'\1', str(msg.get('text') or '')).strip()
+    if not raw:
+        return []
+    if kind == 'dialogue':
+        return [raw]
+    qs = []
+    for q1, q2 in re.findall(r'“([^”]*)”|「([^」]*)」', raw):
+        q = (q1 or q2).strip()
+        if q:
+            qs.append(q)
+    return qs
+
+
+_WF_PREF_RE = re.compile(
+    r'(?:腕口|袖口|手套|长手套|肩带|细带|裙摆|裙长|衣长|领口|腰身|尺寸|这截|长的那截|这副|这条|这件).{0,10}(?:太长|有点长|长了|碍事|太紧|偏紧|偏长|太短|有点滑|滑下来|不方便|不好握笔|改短|短到腕骨|短一截)|'
+    r'(?:保留.{0,8}改短|短到腕骨|腕口太长|肩带有点长|长的那截碍事|替我往上调一格)'
+)
+_WF_PREF_REVOKE_RE = re.compile(
+    r'(?:不用改了|不用另做|不用折腾|算了.{0,8}(?:原|这样|不改|不用)|原来的(?:挺好|就行|刚刚好)|不用做短款|以后别提改|改主意了)'
+)
+_WF_SELF_ADJUST_RE = re.compile(
+    r'(?:卷短|卷起|折短|折起|挽起|挽短).{0,8}(?:手套|腕口|袖口|一截)|(?:手套|腕口|袖口).{0,8}(?:卷短|卷起|折短|挽起)'
+)
+_WF_TEMP_HOLD_GIVE_RE = re.compile(
+    r'(?:把(?:右手|左手|一只|那只|单只).{0,8}递给(?:你|徐志北)|递给(?:你|徐志北).{0,8}(?:一只|右手|左手|手套)|替(?:我|她)拿一下|先帮(?:我|她)拿着)'
+)
+_WF_TEMP_HOLD_RETURN_RE = re.compile(
+    r'(?:还给(?:了)?她|递还给(?:了)?|接回(?:了)?(?:手套|右手|左手|那只)|戴回(?:了)?(?:手套|右手|左手|那只)|收回(?:了)?那只)'
+)
+_WF_ARR_DEFER_RE = re.compile(
+    r'(?:等人(?:都)?走了.{0,6}(?:叫你|找你|再换|再穿)|(?:散会后|等只剩我们).{0,8}(?:叫你|找你|再换|再穿|给你看)|下次(?:在画室|到画室|独处|见面).{0,8}(?:再戴|再穿|再换|给你看)|今晚.{0,6}(?:再换|再穿|叫你))'
+)
+_WF_ARR_EXPLICIT_RE = re.compile(
+    r'(?:下次(?:在画室|到画室|独处).{0,8}(?:我(?:就)?戴|我(?:就)?穿|直接穿|再戴这|再穿这)|等人(?:都)?走了.{0,8}(?:我换上|我穿给你看|我直接换))'
+)
+_WF_ARR_REVOKE_RE = re.compile(
+    r'(?:不(?:想|愿|再)?(?:穿|换|戴)(?:这|那|了)|今晚不换了|不换了|算了.{0,6}(?:改天|下次不|别穿|不戴)|以后(?:别|不)提.{0,6}(?:穿|戴|换)|取消.{0,4}(?:约定|安排))'
+)
+_WF_REVEAL_CONFIRM_RE = re.compile(
+    r'(?:就是你送(?:我)?的|穿(?:了|着|的(?:是)?)你送(?:我)?的|是你送(?:我)?的那双|我穿的那双是你送的)'
+)
+
+
+def _confirmed_wear_disclosure(quote):
+    # A question followed by an answer is common. Only the affirmative sentence counts.
+    for sentence in re.findall(r'[^。！？!?；;\n]+[。！？!?；;]?', quote):
+        if (_WF_REVEAL_CONFIRM_RE.search(sentence) and not _NON_FACTUAL_CLAUSE_RE.search(sentence)
+                and not re.search(r'不|没|未|别|猜|难道|哪有|并非|假装|也许|可能|吗|么|若是', sentence)):
+            return True
+    return False
+
+
+_WF_REVEAL_DECLINE_RE = re.compile(
+    r'(?:别在桌子底下找答案|你有别的意见就记在末页|现在谈正事|别问了|不谈这个|穿哪双我自己挑|少打听)'
+)
+_WF_TOUCH_CONTACT_RE = re.compile(
+    r'(?:指尖.{0,10}(?:脚踝|小腿|丝袜|丝料|手腕|指节|肩带)|碰到.{0,8}(?:脚踝|小腿|裤脚|丝袜|丝料)|轻抚.{0,6}(?:脚踝|丝袜|丝料)|隔着.{0,6}(?:丝料|薄纱|真丝|黑丝))'
+)
+_WF_ROBE_COVER_RE = re.compile(r'睡袍.{0,8}(?:系着|披着|裹着|拢回|合拢)|披着.{0,4}睡袍|把.{0,4}袍领.{0,6}(?:拨开|拢回|系紧)')
+_WF_STRAP_OPEN_RE = re.compile(r'肩带有点长|细带滑下来|替我往上调一格|帮我调.{0,4}肩带')
+_WF_INTERRUPT_RE = re.compile(r'敲门|门外.{0,6}(?:脚步|声音|人|响)|有人来|推门|打断|拢回袍领|系回袍领|退开')
+
+
+def _match_owned_item_for_followup(owned_list, text_blob, *, prefer_equipped_ids=None, op_item_id=''):
+    if not owned_list:
+        return None
+    if op_item_id:
+        hit = next((x for x in owned_list if x.get('id') == op_item_id or x.get('source_item_id') == op_item_id), None)
+        if hit:
+            return hit
+    eq_set = set(prefer_equipped_ids or ())
+    scored = []
+    for wi in owned_list:
+        if not isinstance(wi, dict) or not wi.get('id'):
+            continue
+        name = str(wi.get('name') or '')
+        base = save_store.strip_wardrobe_channel_tag(name)
+        score = 0
+        if name and name in text_blob:
+            score = 100
+        elif base and len(base) >= 2 and base in text_blob:
+            score = 90
+        else:
+            for noun in _candidate_short_nouns(name):
+                if noun in text_blob:
+                    score = max(score, 50 + len(noun))
+            sl = str(((wi.get('wardrobe') or {}).get('slot')) or '')
+            if score == 0:
+                if sl == 'waist_hand' and re.search(r'腕口|手套|长手套|短手套|指节|右手|左手', text_blob):
+                    score = 40
+                elif sl == 'legs' and re.search(r'丝袜|黑丝|脚踝|裙摆|这双|那双|丝料', text_blob):
+                    score = 40
+                elif sl == 'outer' and re.search(r'睡裙|肩带|细带|真丝|这条|那条', text_blob):
+                    score = 40
+        if score > 0:
+            if wi['id'] in eq_set and re.search(r'身上|正穿|正戴|穿着的|戴着的', text_blob):
+                score += 5
+            scored.append((score, wi))
+    if not scored:
+        return None
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    # Require unambiguous winner when top two have identical score on different items
+    if len(scored) >= 2 and scored[0][0] == scored[1][0]:
+        return None
+    return scored[0][1]
+
+
+def settle_wardrobe_followups(
+    state,
+    mem_store,
+    *,
+    messages=None,
+    player_input='',
+    present_actors=None,
+    location='',
+    clock=None,
+    current_round=1,
+    moved=False,
+    interrupted=False,
+    gifts=None,
+    op=None,
+):
+    """Settle grounded per-instance wardrobe follow-ups (preference, arrangement, reveal, temp_hold, overlay).
+
+    - Uses existing `record_memory_turn` with `topic_key` & `known_by` (never pollutes RELATION_TOPICS).
+    - Never creates shared memory from purchase alone, `preferred_by`, player guess, or passive Lv.
+    - Immediately invalidates revoked/interrupted cues and clears ephemeral overlays on departure/interruption.
+    """
+    if not isinstance(state, dict):
+        return mem_store
+    present = [h for h in (present_actors or ()) if h in save_store.HEROINES]
+    clk = clock if isinstance(clock, dict) else ((state.get('lifecycle') or {}).get('clock') or {})
+    day_num = max(1, int(clk.get('day') or 1))
+    time_str = str(clk.get('time') or '')
+    msgs = list(messages or ())
+    full_prose = '\n'.join(str(m.get('text') or '') for m in msgs if isinstance(m, dict))
+    scene_interrupted = bool(interrupted or _WF_INTERRUPT_RE.search(full_prose))
+    anchor_ops_batch = []
+    known_by_batch = ['徐志北'] + list(present)
+
+    # Clear ephemeral scene_overlay / touch_occurred on departure or interruption across all heroines
+    for h in save_store.HEROINES:
+        box = _get_heroine_wardrobe_box(state, h)
+        eq_ids = {
+            str(box['equipped'].get(s) or '').strip()
+            for s in save_store.WARDROBE_SLOTS
+            if str(box['equipped'].get(s) or '').strip() and str(box['slot_state'].get(s) or 'intact') != 'removed'
+        }
+        in_scene_now = h in present
+        for wi in (box.get('owned') or ()):
+            if not isinstance(wi, dict):
+                continue
+            fu = wi.get('followup')
+            if not isinstance(fu, dict):
+                continue
+            if moved or scene_interrupted or (not in_scene_now) or (wi['id'] not in eq_ids):
+                if 'scene_overlay' in fu:
+                    fu.pop('scene_overlay', None)
+                if isinstance(fu.get('reveal'), dict) and fu['reveal'].get('touch_occurred'):
+                    fu['reveal']['touch_occurred'] = False
+            if (scene_interrupted and in_scene_now) or moved or not in_scene_now:
+                if isinstance(fu.get('scene_overlay'), dict):
+                    fu['scene_overlay']['strap_adjust_open'] = False
+                if isinstance(fu.get('arrangement'), dict) and ((scene_interrupted and in_scene_now) or fu['arrangement'].get('context') == 'after_guests'):
+                    fu['arrangement']['interrupted'] = True
+            if not fu:
+                wi.pop('followup', None)
+
+    if not present or not msgs:
+        return mem_store
+
+    # Mark protagonist_knows_worn when protagonist witnessed wear during this turn's gift / equip_wardrobe
+    op_dict = op if isinstance(op, dict) else {}
+    op_item_id = str(op_dict.get('item_id') or '').strip()
+    for g in (gifts or ()):
+        if not isinstance(g, dict):
+            continue
+        rec = str(g.get('recipient') or '').strip()
+        if rec in present and g.get('transferred') and (g.get('final_worn') or g.get('worn_in_scene')):
+            box_g = _get_heroine_wardrobe_box(state, rec)
+            matches = [x for x in box_g['owned'] if x.get('id') == g.get('wardrobe_item_id') or (not g.get('wardrobe_item_id') and x.get('source_item_id') == g.get('item_id'))]
+            if not matches:
+                matches = [x for x in box_g['owned'] if x.get('name') == g.get('item_name')]
+            hit_g = matches[0] if len(matches) == 1 else None
+            if hit_g is not None:
+                fu = hit_g.setdefault('followup', {})
+                rev = fu.setdefault('reveal', {
+                    'protagonist_knows_worn': False, 'source_revealed': False,
+                    'touch_occurred': False, 'declined_discuss': False, 'day': day_num, 'round': current_round,
+                })
+                rev['protagonist_knows_worn'] = True
+                rev['source_revealed'] = True
+                rev['day'] = day_num
+                rev['round'] = current_round
+
+    if op_dict.get('code') == 'equip_wardrobe':
+        rec_e = str(op_dict.get('recipient') or '').strip()
+        if rec_e in present:
+            hit_e = find_wardrobe_owned_item(state, rec_e, op_item_id)
+            if hit_e:
+                box_e = _get_heroine_wardrobe_box(state, rec_e)
+                if hit_e['id'] in set(box_e['equipped'].values()):
+                    fu = hit_e.setdefault('followup', {})
+                    rev = fu.setdefault('reveal', {
+                        'protagonist_knows_worn': False, 'source_revealed': False,
+                        'touch_occurred': False, 'declined_discuss': False, 'day': day_num, 'round': current_round,
+                    })
+                    rev['protagonist_knows_worn'] = True
+                    rev['source_revealed'] = True
+                    rev['day'] = day_num
+                    rev['round'] = current_round
+
+    # Process each present heroine's owned garments against ordered messages
+    for h in present:
+        box = _get_heroine_wardrobe_box(state, h)
+        owned = box.get('owned') or []
+        if not owned:
+            continue
+        eq_ids = {
+            str(box['equipped'].get(s) or '').strip()
+            for s in save_store.WARDROBE_SLOTS
+            if str(box['equipped'].get(s) or '').strip() and str(box['slot_state'].get(s) or 'intact') != 'removed'
+        }
+        daily_h = ((state.get('intimate') or {}).get('daily_outfit') or {}).get(h)
+
+        # Combine heroine's spoken quotes & narration/action lines
+        heroine_quotes = []
+        action_lines = []
+        for m in msgs:
+            if not isinstance(m, dict):
+                continue
+            mk = m.get('kind')
+            spkr = str(m.get('speaker') or '').strip()
+            txt = re.sub(r'｛([^｜｝]*)｜[^｝]*｝', r'\1', str(m.get('text') or '')).strip()
+            if not txt:
+                continue
+            if mk == 'dialogue' and spkr == h:
+                heroine_quotes.append(txt)
+            elif mk in ('action', 'narration'):
+                named = [a for a in (*save_store.HEROINES, '徐志北', '徐承邺') if a in txt or a[1:] in txt]
+                if spkr and spkr not in (h, '徐志北'):
+                    continue
+                if not spkr and ((named and h not in named and named != ['徐志北']) or (not named and len(present) > 1)):
+                    continue
+                if not _NON_FACTUAL_CLAUSE_RE.search(re.sub(r'“[^”]*”|「[^」]*」', '', txt)):
+                    action_lines.append((spkr, txt))
+                if spkr == h or (not spkr and (named == [h] or (not named and len(present) == 1))):
+                    heroine_quotes.extend(_extract_quoted_clauses(m))
+
+        combined_quotes = ' '.join(heroine_quotes)
+        combined_actions = ' '.join(t for _, t in action_lines)
+        combined_all = f"{combined_quotes} {combined_actions}".strip()
+        if not combined_all:
+            continue
+
+        given = [x['wardrobe_item_id'] for x in (gifts or ()) if x.get('recipient') == h and x.get('transferred') and x.get('wardrobe_item_id')]
+        active_item = given[0] if len(given) == 1 else (op_item_id if op_dict.get('recipient') == h else '')
+        target_item = _match_owned_item_for_followup(
+            owned, combined_all, prefer_equipped_ids=eq_ids, op_item_id=active_item,
+        )
+        # Fallback 1: natural Chinese dialogue often omits garment noun that was named in player_input
+        if target_item is None and player_input:
+            target_item = _match_owned_item_for_followup(
+                owned, f"{combined_all} {player_input}", prefer_equipped_ids=eq_ids, op_item_id=active_item,
+            )
+        # Fallback 2: if heroine has a single temp_hold or active preference/arrangement, match return/revoke against it
+        if target_item is None:
+            with_fu = [x for x in owned if isinstance(x.get('followup'), dict) and x['followup']]
+            if len(with_fu) == 1 and (_WF_ARR_REVOKE_RE.search(combined_quotes)
+                    or _WF_PREF_REVOKE_RE.search(combined_quotes)
+                    or _WF_TEMP_HOLD_RETURN_RE.search(combined_actions)
+                    or _WF_REVEAL_DECLINE_RE.search(combined_quotes)):
+                target_item = with_fu[0]
+        if target_item is None:
+            continue
+
+        wid = target_item['id']
+        clean_nm = save_store.strip_wardrobe_channel_tag(target_item['name'])
+        fu = target_item.setdefault('followup', {})
+
+        # A) Temporary hold give / return (e.g. Xu Nianwei handing right-hand glove to hold)
+        if _WF_TEMP_HOLD_RETURN_RE.search(combined_actions) and 'temp_hold' in fu:
+            fu.pop('temp_hold', None)
+        elif _WF_TEMP_HOLD_GIVE_RE.search(combined_all):
+            part_m = re.search(r'(?:右手|左手|一只|那只)(?:手套)?', combined_all)
+            part_label = (part_m.group(0) if part_m else f'一只{clean_nm}')
+            if '手套' not in part_label and '手套' in clean_nm:
+                part_label = part_label + '手套'
+            fu['temp_hold'] = {
+                'holder': '徐志北',
+                'part': part_label[:24],
+                'location': str(location or '')[:24],
+                'day': day_num,
+                'round': current_round,
+            }
+
+        # B) Spoken preference & revoke / self-adjust
+        for q in heroine_quotes:
+            if _WF_PREF_REVOKE_RE.search(q):
+                old_pref = fu.pop('preference', None)
+                if isinstance(old_pref, dict) and old_pref.get('anchor_id'):
+                    anchor_ops_batch.append({
+                        'op': 'resolve',
+                        'id': old_pref['anchor_id'],
+                        'note': f'{h}改口撤销此前关于{clean_nm}的改款偏好',
+                    })
+                elif old_pref:
+                    anchor_ops_batch.append({
+                        'op': 'add',
+                        'kind': 'milestone',
+                        'topic_key': f'wardrobe.{h}.{wid}.pref',
+                        'text': f'{h}改口称{clean_nm}不必改动',
+                        'known_by': ['徐志北', h],
+                        'entities': ['徐志北', h],
+                        'importance': 2,
+                    })
+            elif _WF_PREF_RE.search(q):
+                tkey = f'wardrobe.{h}.{wid}.pref'
+                pkind = 'shorten' if re.search(r'太长|有点长|长了|改短|短到腕骨|短一截', q) else 'adjust'
+                fu['preference'] = {
+                    'quote': q[:80],
+                    'kind': pkind,
+                    'known_by': ['徐志北', h],
+                    'day': day_num,
+                    'round': current_round,
+                    'location': str(location or '')[:24],
+                    'anchor_id': '',
+                    'resolved': False,
+                    'self_adjusted': False,
+                }
+                anchor_ops_batch.append({
+                    'op': 'add',
+                    'kind': 'milestone',
+                    'topic_key': tkey,
+                    'text': f'{h}当面对徐志北提到「{clean_nm}」：{q[:60]}',
+                    'known_by': ['徐志北', h],
+                    'entities': ['徐志北', h],
+                    'keywords': [clean_nm[:8], '改款', '衣饰'],
+                    'importance': 3,
+                })
+
+        if _WF_SELF_ADJUST_RE.search(combined_actions):
+            if isinstance(fu.get('preference'), dict):
+                fu['preference']['resolved'] = True
+                fu['preference']['self_adjusted'] = True
+
+        # C) Deferred invitation / explicit rewear arrangement & revoke
+        for q in heroine_quotes:
+            if _WF_ARR_REVOKE_RE.search(q):
+                old_arr = fu.pop('arrangement', None)
+                if isinstance(old_arr, dict) and old_arr.get('anchor_id'):
+                    anchor_ops_batch.append({
+                        'op': 'resolve',
+                        'id': old_arr['anchor_id'],
+                        'note': f'{h}改口取消关于{clean_nm}的复穿约定',
+                    })
+                if isinstance(daily_h, dict) and isinstance(daily_h.get('pending_wear'), dict):
+                    if daily_h['pending_wear'].get('item_id') == wid:
+                        daily_h['pending_wear'] = None
+            elif _WF_ARR_DEFER_RE.search(q) or _WF_ARR_EXPLICIT_RE.search(q):
+                tkey_a = f'wardrobe.{h}.{wid}.arr'
+                if '画室' in q:
+                    ctx_a = 'studio'
+                elif '等人' in q or '散会' in q or '只剩我们' in q:
+                    ctx_a = 'after_guests'
+                elif '独处' in q:
+                    ctx_a = 'private'
+                else:
+                    ctx_a = 'next_change'
+                is_explicit = bool(_WF_ARR_EXPLICIT_RE.search(q)) and not re.search(r'不|别|没|[?？]', q) and not scene_interrupted
+                fu['arrangement'] = {
+                    'quote': q[:80],
+                    'context': ctx_a,
+                    'explicit_rewear': is_explicit,
+                    'known_by': ['徐志北', h],
+                    'day': day_num,
+                    'round': current_round,
+                    'location': str(location or '')[:24],
+                    'anchor_id': '',
+                    'interrupted': False,
+                }
+                anchor_ops_batch.append({
+                    'op': 'add',
+                    'kind': 'promise',
+                    'topic_key': tkey_a,
+                    'text': f'{h}关于「{clean_nm}」的约定：{q[:60]}',
+                    'known_by': ['徐志北', h],
+                    'entities': ['徐志北', h],
+                    'keywords': [clean_nm[:8], '约定'],
+                    'importance': 3,
+                })
+
+        # D) Reveal / decline discuss / real physical touch (for concealable / hidden-effect garments like SHOP-011)
+        rev = fu.get('reveal') if isinstance(fu.get('reveal'), dict) else None
+        for q in heroine_quotes:
+            if _confirmed_wear_disclosure(q) and wid in eq_ids:
+                rev = fu.setdefault('reveal', {
+                    'protagonist_knows_worn': False, 'source_revealed': False,
+                    'touch_occurred': False, 'declined_discuss': False, 'day': day_num, 'round': current_round,
+                })
+                rev['protagonist_knows_worn'] = True
+                rev['source_revealed'] = True
+                rev['declined_discuss'] = False
+                rev['day'] = day_num
+                rev['round'] = current_round
+                anchor_ops_batch.append({
+                    'op': 'add',
+                    'kind': 'milestone',
+                    'topic_key': f'wardrobe.{h}.{wid}.rev',
+                    'text': f'{h}向徐志北确认自己正穿着他送的「{clean_nm}」',
+                    'known_by': ['徐志北', h],
+                    'entities': ['徐志北', h],
+                    'keywords': [clean_nm[:8], '揭晓'],
+                    'importance': 3,
+                })
+            elif _WF_REVEAL_DECLINE_RE.search(q):
+                rev = fu.setdefault('reveal', {
+                    'protagonist_knows_worn': False, 'source_revealed': False,
+                    'touch_occurred': False, 'declined_discuss': False, 'day': day_num, 'round': current_round,
+                })
+                rev['declined_discuss'] = True
+                rev['day'] = day_num
+                rev['round'] = current_round
+
+        contact = any(_WF_TOUCH_CONTACT_RE.search(line) and re.search(r'碰到|触到|触及|轻抚|贴住|摩挲|按在|停在|划过|摸到|握住', line)
+                      and not re.search(r'(?:没有|没|未|不曾|差点|险些|想|试图|打算|准备|还没).{0,6}(?:碰|触|抚|贴|按|停|划|摸|握)', line)
+                      for line in combined_actions.split(' '))
+        if wid in eq_ids and contact and not scene_interrupted:
+            rev = fu.setdefault('reveal', {
+                'protagonist_knows_worn': False, 'source_revealed': False,
+                'touch_occurred': False, 'declined_discuss': False, 'day': day_num, 'round': current_round,
+            })
+            rev['touch_occurred'] = True
+            rev['day'] = day_num
+            rev['round'] = current_round
+
+        # E) Temporary robe cover & strap adjustment (Su Wanqing nightgown + bathrobe without extra permanent outer slot)
+        has_robe = bool(_WF_ROBE_COVER_RE.search(combined_actions))
+        has_strap = any(_WF_STRAP_OPEN_RE.search(q) and re.search(r'帮我|替我|请你|你来', q) and not re.search(r'不要|不用|别|不必', q) for q in heroine_quotes)
+        if (has_robe or has_strap) and wid in eq_ids and not scene_interrupted:
+            ov = fu.setdefault('scene_overlay', {
+                'robe_cover': False, 'strap_adjust_open': False,
+                'location': str(location or '')[:24], 'day': day_num, 'round': current_round,
+            })
+            if has_robe:
+                ov['robe_cover'] = True
+            if has_strap:
+                ov['strap_adjust_open'] = True
+            ov['location'] = str(location or '')[:24]
+            ov['day'] = day_num
+            ov['round'] = current_round
+        elif scene_interrupted and isinstance(fu.get('scene_overlay'), dict):
+            fu['scene_overlay']['strap_adjust_open'] = False
+
+        # Cancel pending_wear if heroine explicitly refused wearing it in this turn
+        if isinstance(daily_h, dict) and isinstance(daily_h.get('pending_wear'), dict):
+            if daily_h['pending_wear'].get('item_id') == wid:
+                if any(_GIFT_NEG_WEAR_RE.search(q) or _GIFT_REJECT_RE.search(q) for q in heroine_quotes):
+                    daily_h['pending_wear'] = None
+
+        if not fu:
+            target_item.pop('followup', None)
+
+    # Record structured anchors into memory_store (reusing existing record_memory_turn & known_by!)
+    if anchor_ops_batch and isinstance(mem_store, dict):
+        mem_store = save_store.record_memory_turn(
+            mem_store,
+            fact='',
+            anchor_ops=anchor_ops_batch,
+            day=day_num,
+            time_str=time_str,
+            location=location,
+            sub_location=str(((state.get('intimate') or {}).get('sub_location')) or ''),
+            known_by=known_by_batch,
+            entities=known_by_batch,
+        )
+        # Backfill newly assigned anchor IDs onto items for exact resolve/supersede later
+        anchors_by_tkey = {
+            str(a.get('topic_key') or ''): str(a.get('id') or '')
+            for a in (mem_store.get('anchors') or ())
+            if isinstance(a, dict) and a.get('topic_key') and a.get('id')
+        }
+        for h in present:
+            box = _get_heroine_wardrobe_box(state, h)
+            for wi in (box.get('owned') or ()):
+                fu = wi.get('followup')
+                if not isinstance(fu, dict):
+                    continue
+                wid = wi.get('id') or ''
+                if isinstance(fu.get('preference'), dict):
+                    aid = anchors_by_tkey.get(f'wardrobe.{h}.{wid}.pref')
+                    if aid:
+                        fu['preference']['anchor_id'] = aid
+                if isinstance(fu.get('arrangement'), dict):
+                    aid = anchors_by_tkey.get(f'wardrobe.{h}.{wid}.arr')
+                    if aid:
+                        fu['arrangement']['anchor_id'] = aid
+    return mem_store
+
+
+def build_heroine_wardrobe_cue(state, heroine, *, root=None, active_cast=None, room_actors=None):
+    """Build at most 1 grounded, missable action cue for heroine's wardrobe panel (never uses `pinned` or `preferred_by`)."""
+    if not isinstance(state, dict) or heroine not in save_store.HEROINES:
+        return None
+    scene_ctx = evaluate_heroine_wear_scene(
+        state, heroine, root=root, active_cast=active_cast, room_actors=room_actors,
+    )
+    if not scene_ctx['in_player_room']:
+        return None
+    box = _get_heroine_wardrobe_box(state, heroine)
+    owned = box.get('owned') or []
+    eq_ids = {
+        str(box['equipped'].get(s) or '').strip()
+        for s in save_store.WARDROBE_SLOTS
+        if str(box['equipped'].get(s) or '').strip() and str(box['slot_state'].get(s) or 'intact') != 'removed'
+    }
+    # Priority 1: Active temporary hold (e.g. holding one glove)
+    for wi in owned:
+        fu = wi.get('followup') if isinstance(wi.get('followup'), dict) else {}
+        th = fu.get('temp_hold') if isinstance(fu.get('temp_hold'), dict) else None
+        if th and th.get('part'):
+            part = th['part']
+            pref = fu.get('preference') if isinstance(fu.get('preference'), dict) else None
+            wm = wi.get('wardrobe') or {}
+            return {
+                'kind': 'temp_hold',
+                'item_id': wi['id'],
+                'item_name': wi['name'],
+                'slot': str(wm.get('slot') or ''),
+                'quote': str((pref or {}).get('quote') or ''),
+                'primary_action': {
+                    'label': f'把{part}还给她',
+                    'snippet': f'（把替{heroine}拿着的{part}递还给她，问她要不要帮忙戴好）',
+                },
+                'secondary_action': (
+                    {
+                        'kind': 'alter_in_shop',
+                        'label': '照她的意思改短' if (pref or {}).get('kind') == 'shorten' else '照这件改',
+                        'heroine': heroine,
+                        'slot': str(wm.get('slot') or ''),
+                        'source_item_id': wi['id'],
+                        'reason_quote': str(pref.get('quote') or ''),
+                    }
+                    if _shared_clothing_quote(pref, heroine) and not pref.get('resolved') else None
+                ),
+            }
+    # Priority 2: Ephemeral in-scene strap adjustment (cleared immediately on knock/interruption/departure)
+    for wi in owned:
+        if wi['id'] not in eq_ids:
+            continue
+        fu = wi.get('followup') if isinstance(wi.get('followup'), dict) else {}
+        ov = fu.get('scene_overlay') if isinstance(fu.get('scene_overlay'), dict) else None
+        if ov and ov.get('strap_adjust_open'):
+            return {
+                'kind': 'adjust_strap',
+                'item_id': wi['id'],
+                'item_name': wi['name'],
+                'slot': str(((wi.get('wardrobe') or {}).get('slot')) or ''),
+                'quote': '她让你替她把肩带往上调一格。',
+                'primary_action': {
+                    'label': '替她把肩带往上调一格',
+                    'snippet': f'（替{heroine}把滑落的细肩带往上调一格，保持披袍遮挡，等她自己决定下一步）',
+                },
+                'secondary_action': None,
+            }
+    # Priority 3: Spoken fit/modification preference (offers both zero-cost adjustment & workshop alter)
+    for wi in owned:
+        fu = wi.get('followup') if isinstance(wi.get('followup'), dict) else {}
+        pref = fu.get('preference') if isinstance(fu.get('preference'), dict) else None
+        if _shared_clothing_quote(pref, heroine) and not pref.get('resolved'):
+            wm = wi.get('wardrobe') or {}
+            clean_nm = save_store.strip_wardrobe_channel_tag(wi['name'])
+            short_n = (_candidate_short_nouns(clean_nm) or [clean_nm])[0]
+            return {
+                'kind': 'preference',
+                'item_id': wi['id'],
+                'item_name': wi['name'],
+                'slot': str(wm.get('slot') or ''),
+                'quote': pref['quote'],
+                'primary_action': {
+                    'label': f'帮她卷短原{short_n}' if pref.get('kind') == 'shorten' else f'帮她调整{short_n}',
+                    'snippet': f'（顺着她之前说过的「{pref["quote"]}」，问{heroine}要不要帮忙把原来的{short_n}卷短试试）',
+                },
+                'secondary_action': {
+                    'kind': 'alter_in_shop',
+                    'label': '照她的意思改短' if pref.get('kind') == 'shorten' else '照这件改',
+                    'heroine': heroine,
+                    'slot': str(wm.get('slot') or ''),
+                    'source_item_id': wi['id'],
+                    'reason_quote': pref['quote'],
+                },
+            }
+    # Priority 4: Grounded deferred invitation matching current scene (e.g. guests left -> private alone)
+    for wi in owned:
+        fu = wi.get('followup') if isinstance(wi.get('followup'), dict) else {}
+        arr = fu.get('arrangement') if isinstance(fu.get('arrangement'), dict) else None
+        if _shared_clothing_quote(arr, heroine) and not arr.get('interrupted'):
+            ctx_req = str(arr.get('context') or 'private')
+            matches_now = (
+                (ctx_req in ('private', 'after_guests') and scene_ctx['is_private_with_player'])
+                or (ctx_req == 'studio' and (scene_ctx['heroine_location'] == '工作室' or '画室' in str((state.get('intimate') or {}).get('sub_location') or '')))
+                or (ctx_req == 'home' and scene_ctx['is_home_loc'])
+            )
+            if matches_now and wi['id'] not in eq_ids:
+                clean_nm = save_store.strip_wardrobe_channel_tag(wi['name'])
+                return {
+                    'kind': 'arrangement',
+                    'item_id': wi['id'],
+                    'item_name': wi['name'],
+                    'slot': str(((wi.get('wardrobe') or {}).get('slot')) or ''),
+                    'quote': arr['quote'],
+                    'primary_action': {
+                        'label': f'提起之前的约定（{clean_nm[:8]}）',
+                        'snippet': f'（顺着她先前说过的「{arr["quote"]}」，轻声问{heroine}现在方不方便试试那件{clean_nm}，一切由她决定）',
+                    },
+                    'secondary_action': None,
+                }
+    candidate = (((state.get('intimate') or {}).get('daily_outfit') or {}).get(heroine) or {}).get('pending_wear') or {}
+    if candidate and scene_ctx['is_private_with_player']:
+        wi = next((w for w in owned if w['id'] == candidate.get('item_id') and w['id'] not in eq_ids), None)
+        context = candidate.get('context', 'next_change')
+        if wi and (context in ('next_change','private') or (context == 'home' and scene_ctx['is_home_loc'])
+                   or (context == 'outing' and not scene_ctx['is_home_loc'])
+                   or (context == 'studio' and scene_ctx['heroine_location'] == '工作室')):
+            name = save_store.strip_wardrobe_channel_tag(wi['name'])
+            return {'kind':'pending_wear', 'item_id':wi['id'], 'item_name':name, 'quote':'',
+                    'primary_action':{'label':'问她现在想不想试穿', 'snippet':f'（问{heroine}现在想不想试试「{name}」，等她回答）'},
+                    'secondary_action':None}
+    # Priority 5: Private after-meeting follow-up for concealed worn gift (only when unrevealed & not declined)
+    if scene_ctx['is_private_with_player']:
+        for wi in owned:
+            if wi['id'] not in eq_ids:
+                continue
+            wm = wi.get('wardrobe') or {}
+            fu = wi.get('followup') if isinstance(wi.get('followup'), dict) else {}
+            rev = fu.get('reveal') if isinstance(fu.get('reveal'), dict) else {}
+            is_concealed = (str(wm.get('layer') or '') == 'under' or bool(wm.get('concealable'))) and int(wm.get('boldness') or 1) >= 2
+            if is_concealed and rev.get('source_revealed') and not rev.get('protagonist_knows_worn') and not rev.get('declined_discuss'):
+                return {
+                    'kind': 'private_ask',
+                    'item_id': wi['id'],
+                    'item_name': wi['name'],
+                    'slot': str(wm.get('slot') or ''),
+                    'quote': '',
+                    'primary_action': {
+                        'label': '散场后轻声问她',
+                        'snippet': f'（屋里只剩两人后，轻声问{heroine}现在能不能问刚才那件礼物，由她决定是否回答）',
+                    },
+                    'secondary_action': None,
+                }
+    return None
+
+
+def build_zone2_wardrobe_followup(state, heroines, *, text='', operation_context=None, root=None):
+    """Build compact, spoiler-free Zone 2 garment follow-up context for BOTH dual_stream_v2 and single_prefix_v2.
+
+    Returns '' (0 chars!) on unrelated turns. Target <= 120 Chinese chars on single-heroine relevant turns.
+    """
+    if not isinstance(state, dict) or not heroines:
+        return ''
+    txt = str(text or '').strip()
+    op_ctx = operation_context if isinstance(operation_context, dict) else {}
+    op_kind = str(op_ctx.get('kind') or '')
+    op_item = op_ctx.get('item') if isinstance(op_ctx.get('item'), dict) else {}
+    op_rec = str(op_ctx.get('recipient') or '')
+
+    lines = []
+    for h in heroines:
+        if h not in save_store.HEROINES or not evaluate_heroine_wear_scene(state, h, root=root)['in_player_room']:
+            continue
+        box = _get_heroine_wardrobe_box(state, h)
+        owned = box.get('owned') or []
+        if not owned:
+            continue
+        eq_ids = {
+            str(box['equipped'].get(s) or '').strip()
+            for s in save_store.WARDROBE_SLOTS
+            if str(box['equipped'].get(s) or '').strip() and str(box['slot_state'].get(s) or 'intact') != 'removed'
+        }
+        # Special case: protagonist is presenting a newly purchased/altered garment while an original of same slot is in closet
+        if op_kind == 'transfer_item' and op_rec == h and op_item.get('name'):
+            new_name = save_store.strip_wardrobe_channel_tag(op_item.get('name', ''))
+            new_meta = save_store.infer_wardrobe_meta(op_item) or {}
+            new_slot = str(new_meta.get('slot') or '')
+            kinds = set(_candidate_short_nouns(new_name))
+            previous = [x for x in owned if new_slot and (x.get('wardrobe') or {}).get('slot') == new_slot
+                        and x['name'] != op_item.get('name') and kinds.intersection(_candidate_short_nouns(x['name']))]
+            orig_same = previous[0] if len(previous) == 1 else None
+            if orig_same is not None:
+                orig_fu = orig_same.get('followup') if isinstance(orig_same.get('followup'), dict) else {}
+                orig_pref = orig_fu.get('preference') if isinstance(orig_fu.get('preference'), dict) else None
+                quote_bit = f"她此前说过「{orig_pref['quote'][:24]}」。" if _shared_clothing_quote(orig_pref, h) and not orig_pref.get('resolved') else ''
+                lines.append(f"{h}｜你拿出的是另购的「{new_name[:36]}」，她尚未收下。原件仍在衣橱。{quote_bit}可写她自行对比两件。")
+                continue
+
+        # Check each owned item for turn relevance
+        for wi in owned:
+            fu = wi.get('followup') if isinstance(wi.get('followup'), dict) else {}
+            if not fu:
+                continue
+            wm = wi.get('wardrobe') or {}
+            clean_nm = save_store.strip_wardrobe_channel_tag(wi['name'])
+            nouns = _candidate_short_nouns(clean_nm)
+            is_equipped = wi['id'] in eq_ids
+            # Only append a follow-up on an item-related turn.
+            text_mentions = bool(
+                txt and (
+                    clean_nm in txt
+                    or any(n in txt for n in nouns)
+                    or (str(wm.get('slot') or '') == 'waist_hand' and re.search(r'手套|腕口|卷短|改短|(?:右手|左手)那只', txt))
+                    or (str(wm.get('slot') or '') == 'legs' and re.search(r'丝袜|黑丝|脚踝|那双|送你的|送的', txt))
+                    or (str(wm.get('slot') or '') == 'outer' and re.search(r'睡裙|肩带|睡袍|那条', txt))
+                )
+            )
+            op_targets = (op_kind == 'equip_wardrobe' and op_rec == h and str(op_item.get('id') or '') == wi['id'])
+            has_live_hold = bool(isinstance(fu.get('temp_hold'), dict) and fu['temp_hold'].get('part'))
+            if not (text_mentions or op_targets):
+                continue
+
+            bits = []
+            # 1) Temp hold
+            if has_live_hold:
+                bits.append(f"{fu['temp_hold']['part']}暂由徐志北代拿，整副所有权仍在{h}衣橱")
+            # 2) Active preference (never emitted after revoke!)
+            pref = fu.get('preference') if isinstance(fu.get('preference'), dict) else None
+            if _shared_clothing_quote(pref, h):
+                if pref.get('self_adjusted'):
+                    bits.append(f"她已自行将原「{clean_nm}」调整穿戴，并未另购新款")
+                elif not pref.get('resolved'):
+                    bits.append(f"{h}当面对你说过「{pref['quote'][:28]}」，原件仍在衣橱")
+            # 3) Active arrangement
+            arr = fu.get('arrangement') if isinstance(fu.get('arrangement'), dict) else None
+            if _shared_clothing_quote(arr, h) and not arr.get('interrupted'):
+                bits.append(f"先前约定「{arr['quote'][:28]}」")
+            # 4) Reveal & touch epistemic guard (no spoilers!)
+            rev = fu.get('reveal') if isinstance(fu.get('reveal'), dict) else None
+            is_concealed = (str(wm.get('layer') or '') == 'under' or bool(wm.get('concealable'))) and int(wm.get('boldness') or 1) >= 2
+            if is_equipped and is_concealed:
+                if rev and rev.get('declined_discuss'):
+                    bits.append('她此前已避谈此物，不再追问')
+                elif rev and rev.get('protagonist_knows_worn'):
+                    if rev.get('touch_occurred'):
+                        bits.append('双方知情且已发生触碰，织物回温仅当事人可感，旁人不可见')
+                    else:
+                        bits.append('她已确认穿着，未发生触碰不写回温体验')
+                else:
+                    bits.append('她确实穿着此物，但徐志北尚未确认来源，由她决定是否揭晓，未触碰不写回温')
+            # 5) Temporary robe occlusion
+            ov = fu.get('scene_overlay') if isinstance(fu.get('scene_overlay'), dict) else None
+            if is_equipped and ov:
+                if ov.get('robe_cover'):
+                    bits.append('外披睡袍仍遮挡，未发生脱衣')
+                if ov.get('strap_adjust_open'):
+                    bits.append('她正请徐志北调肩带，若被打断则立刻中止')
+
+            if bits:
+                # Keep the visibility constraint even when several earlier notes compete for space.
+                bits.sort(key=lambda bit: 0 if any(word in bit for word in ('揭晓','触碰','避谈','遮挡','打断')) else 1)
+                line = f'{h}｜'
+                for bit in bits:
+                    if '「' in bit and '「' in line:
+                        continue
+                    if len(line) + len(bit) + 1 <= 120:
+                        line += bit + '。'
+                if line.endswith('。'):
+                    lines.append(line)
+                break  # At most 1 garment follow-up block per heroine per turn to respect budget!
+
+    return '\n'.join(lines)
 
 
 def cycle_heroine_daily_outfit(state, heroine, *, root=None, location='', clock=None):
@@ -7131,6 +8840,25 @@ def apply_interaction_operation(operation, *, clock_str=''):
         cur_qty = max(1, int(item.get('quantity', 1)))
         req_qty = operation.get('quantity')
         give_qty = cur_qty if (req_qty is None or int(req_qty) >= cur_qty) else max(1, int(req_qty))
+        # Pre-check wardrobe 48-item capacity before transferring wearable gift out of protagonist's bag!
+        rec_name_pre = operation['recipient']
+        is_wearable_gift = bool(rec_name_pre in save_store.HEROINES and save_store.infer_wardrobe_meta(item))
+        if is_wearable_gift:
+            box_chk = _get_heroine_wardrobe_box(state, rec_name_pre)
+            if len(box_chk.get('owned') or []) + give_qty > WARDROBE_CAPACITY_LIMIT:
+                return {
+                    'code': code,
+                    'item_id': operation['item_id'],
+                    'item_name': item['name'],
+                    'quantity': give_qty,
+                    'recipient': rec_name_pre,
+                    'wardrobe_added': False,
+                    'wardrobe_full': True,
+                    'wardrobe_full_reason': f"{rec_name_pre}的私人衣橱已满（{len(box_chk.get('owned') or [])}/{WARDROBE_CAPACITY_LIMIT} 件），请先整理衣橱后再赠新衣，原件已保留在行囊",
+                    'wardrobe_equipped': False,
+                    'wardrobe_slot': '',
+                    'wardrobe_wear_deferred': '',
+                }
         place = state['presence']['徐志北']['location']
         if give_qty < cur_qty:
             item['quantity'] = cur_qty - give_qty
@@ -7147,6 +8875,8 @@ def apply_interaction_operation(operation, *, clock_str=''):
         delivered['remaining'] = '无'
         note_str = f"{stamp}已交付给{operation['recipient']}（×{give_qty}）" if req_qty is not None else f"{stamp}已整组交付给{operation['recipient']}"
         delivered['usage_record'] = _merge_usage(delivered.get('usage_record'), note_str)
+        if is_wearable_gift:
+            delivered['quantity'] = 1
         norm_deliv = save_store.normalize_item_dict(delivered)
         state['items']['delivered'].insert(0, norm_deliv)
         # 赠予可穿戴衣物同步登记至该女主 8 槽私人衣橱（并向下兼容保留 attire.gifted_items）
@@ -7163,6 +8893,11 @@ def apply_interaction_operation(operation, *, clock_str=''):
                 current_round=int(state.get('current_round') or 0),
             )
             if wd_added:
+                # Each copy has its own identity and history. Only one can be tried on now.
+                for _ in range(give_qty - 1):
+                    extra = dict(norm_deliv, id=_alloc_state_item_id(state['items']))
+                    state['items']['delivered'].insert(0, extra)
+                    add_owned_wardrobe_item(state, rec_name, extra, current_round=int(state.get('current_round') or 0))
                 intl_blk = state.setdefault('intimate', save_store.default_intimate())
                 att_map = intl_blk.setdefault('attire', {}).setdefault(rec_name, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
                 glist = att_map.setdefault('gifted_items', [])
@@ -7171,7 +8906,7 @@ def apply_interaction_operation(operation, *, clock_str=''):
             if wd_added and bool(operation.get('wear_after')):
                 cur_priv = str(((state.get('intimate') or {}).get('privacy')) or 'open_public')
                 gate_w = evaluate_wardrobe_wear_gate(state, rec_name, wd_added, privacy=cur_priv, in_story=True)
-                if gate_w.get('story_stance') in ('willing', 'flustered_comply'):
+                if operation.get('confirmed_worn') or gate_w.get('story_stance') in ('willing', 'flustered_comply'):
                     eq_r = equip_wardrobe_item(
                         state,
                         rec_name,
@@ -7183,6 +8918,12 @@ def apply_interaction_operation(operation, *, clock_str=''):
                     wd_slot = eq_r.get('slot') or ''
                 else:
                     wd_wear_deferred = str(gate_w.get('story_reason') or '当前场合或防线暂不宜当场换穿，已收进她的私人衣橱')
+            elif wd_added and bool(operation.get('tried_on')):
+                # Worn and taken off within the same scene: count 1 wear, keep in closet (not equipped), aura suspended
+                wd_added['worn_count'] = int(wd_added.get('worn_count') or 0) + 1
+                cur_r_tr = int(state.get('current_round') or 0)
+                if cur_r_tr:
+                    wd_added['last_worn_round'] = cur_r_tr
         save_store.save_bundle(BASE_DIR, state, layers)
         return {
             'code': code,

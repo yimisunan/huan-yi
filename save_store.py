@@ -673,6 +673,73 @@ def infer_wardrobe_meta(item_or_name, desc=''):
     })
 
 
+def normalize_wardrobe_followup(raw):
+    """Normalize optional per-instance garment follow-up state (backward-compatible; returns None when empty)."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    pref = raw.get('preference')
+    if isinstance(pref, dict) and str(pref.get('quote') or '').strip():
+        out['preference'] = {
+            'quote': str(pref.get('quote') or '').strip()[:80],
+            'kind': str(pref.get('kind') or 'adjust').strip()[:20],
+            'known_by': [str(x).strip() for x in (pref.get('known_by') or []) if str(x).strip()][:8],
+            'day': max(0, _parse_int(pref.get('day'), 0)),
+            'round': max(0, _parse_int(pref.get('round'), 0)),
+            'location': str(pref.get('location') or '').strip()[:24],
+            'anchor_id': str(pref.get('anchor_id') or '').strip()[:32],
+            'resolved': bool(pref.get('resolved')),
+            'self_adjusted': bool(pref.get('self_adjusted')),
+        }
+    arr = raw.get('arrangement')
+    if isinstance(arr, dict) and str(arr.get('quote') or '').strip():
+        out['arrangement'] = {
+            'quote': str(arr.get('quote') or '').strip()[:80],
+            'context': str(arr.get('context') or 'private').strip()[:20],
+            'explicit_rewear': bool(arr.get('explicit_rewear')),
+            'known_by': [str(x).strip() for x in (arr.get('known_by') or []) if str(x).strip()][:8],
+            'day': max(0, _parse_int(arr.get('day'), 0)),
+            'round': max(0, _parse_int(arr.get('round'), 0)),
+            'location': str(arr.get('location') or '').strip()[:24],
+            'anchor_id': str(arr.get('anchor_id') or '').strip()[:32],
+            'interrupted': bool(arr.get('interrupted')),
+        }
+    rev = raw.get('reveal')
+    if isinstance(rev, dict):
+        pk = bool(rev.get('protagonist_knows_worn'))
+        sr = bool(rev.get('source_revealed'))
+        tc = bool(rev.get('touch_occurred'))
+        dd = bool(rev.get('declined_discuss'))
+        if pk or sr or tc or dd:
+            out['reveal'] = {
+                'protagonist_knows_worn': pk,
+                'source_revealed': sr,
+                'touch_occurred': tc,
+                'declined_discuss': dd,
+                'day': max(0, _parse_int(rev.get('day'), 0)),
+                'round': max(0, _parse_int(rev.get('round'), 0)),
+            }
+    th = raw.get('temp_hold')
+    if isinstance(th, dict) and str(th.get('part') or '').strip():
+        out['temp_hold'] = {
+            'holder': str(th.get('holder') or '徐志北').strip()[:16],
+            'part': str(th.get('part') or '').strip()[:24],
+            'location': str(th.get('location') or '').strip()[:24],
+            'day': max(0, _parse_int(th.get('day'), 0)),
+            'round': max(0, _parse_int(th.get('round'), 0)),
+        }
+    ov = raw.get('scene_overlay')
+    if isinstance(ov, dict) and (ov.get('robe_cover') or ov.get('strap_adjust_open')):
+        out['scene_overlay'] = {
+            'robe_cover': bool(ov.get('robe_cover')),
+            'strap_adjust_open': bool(ov.get('strap_adjust_open')),
+            'location': str(ov.get('location') or '').strip()[:24],
+            'day': max(0, _parse_int(ov.get('day'), 0)),
+            'round': max(0, _parse_int(ov.get('round'), 0)),
+        }
+    return out or None
+
+
 def normalize_wardrobe_owned_item(raw, fallback_id='WD-001'):
     if not isinstance(raw, dict):
         return None
@@ -687,9 +754,10 @@ def normalize_wardrobe_owned_item(raw, fallback_id='WD-001'):
     grade = str(raw.get('grade') or '').strip().upper()
     if grade not in ('T1', 'T2', 'T3', 'T4'):
         grade = ''
-    return {
+    res = {
         'id': wid,
         'source_item_id': src_id,
+        'catalog_id': str(raw.get('catalog_id') or '')[:32],
         'name': name,
         'desc': re.sub(r'[\r\n]+', ' ', str(raw.get('desc') or '')).strip()[:120],
         'system_effect': str(raw.get('system_effect') or '').strip()[:80],
@@ -700,6 +768,10 @@ def normalize_wardrobe_owned_item(raw, fallback_id='WD-001'):
         'last_worn_round': max(0, _parse_int(raw.get('last_worn_round'), 0)),
         'pinned': bool(raw.get('pinned')),
     }
+    fu = normalize_wardrobe_followup(raw.get('followup'))
+    if fu:
+        res['followup'] = fu
+    return res
 
 
 _DAILY_OUTFIT_POOL_CACHE = {'path': '', 'mtime': -1.0, 'data': None}
@@ -717,6 +789,11 @@ def default_daily_outfit():
             'auto_gifted_id': '',
             'auto_gifted_name': '',
             'auto_gifted_announced': False,
+            'applied_day': 0,
+            'candidate_day': 0,
+            'candidate_outer_id': '',
+            'candidate_home_id': '',
+            'pending_wear': None,
         }
         for name in HEROINES
     }
@@ -885,19 +962,36 @@ def reconcile_attire_outfit_context(state, *, root=None, clock=None):
     return reset
 
 
+_WARDROBE_CHANNEL_TAG_RE = re.compile(r'[（(]\s*(?:深渊织物|隔空遥控触感|深渊秘库|私人买手|系统定制|系统)\s*[)）]')
+_WEARER_ONLY_SENSORY_RE = re.compile(r'回温|记忆|共鸣|酥麻|暗涌|放感|剥离|微热|微颤|催情|敏感|失重|温差|勒痕|灼热|温热|微凉|闷热|轻勒|闷哑|回荡')
+
+
+def strip_wardrobe_channel_tag(name):
+    return _WARDROBE_CHANNEL_TAG_RE.sub('', str(name or '')).strip() or str(name or '').strip()
+
+
+def split_wardrobe_sensory_tags(tags):
+    visible, wearer_only = [], []
+    for raw_tag in (tags or ()):
+        t = str(raw_tag or '').strip()
+        if not t:
+            continue
+        if _WEARER_ONLY_SENSORY_RE.search(t):
+            wearer_only.append(t)
+            visual = re.match(r'^(?:\d+D)?(?:哑光|暗纹|蕾丝|薄纱|软皮)+', t)
+            if visual:
+                visible.append(visual.group())
+        else:
+            visible.append(t)
+    return visible, wearer_only
+
+
 def resolve_heroine_active_outfit(state, heroine, *, root=None, location='', clock=None, daily_rotation_enabled=True):
     """Slot-level merge of today's base daily outfit and 8-slot equipped custom wardrobe items.
 
-    Returns dict:
-        context_kind: 'home' | 'outer'
-        base_set: dict (id, name, outer, legs, feet, mood_hint)
-        merged_outer_parts: list[str]
-        merged_under_parts: list[str]
-        merged_acc_parts: list[str]
-        summary_line: str (compact single-line factual anchor for Zone 2)
-        has_custom_equipped: bool
-        custom_slots: set[str]
-        announced_key: str
+    Read-only: never mutates state, increments worn_count, or consumes first-sight keys.
+    Projects management details, observable exterior, wearer-only sensation, and concealed items
+    from the same resolved equipment map.
     """
     if heroine not in HEROINES:
         return None
@@ -936,6 +1030,13 @@ def resolve_heroine_active_outfit(state, heroine, *, root=None, location='', clo
     custom_feet = []
     custom_under = []
     custom_acc = []
+    obs_outer = []
+    obs_legs = []
+    obs_feet = []
+    obs_acc = []
+    admin_items = []
+    wearer_sensory = []
+    concealed_items = []
 
     for sl in WARDROBE_SLOTS:
         wid = str(eq_map.get(sl) or '').strip()
@@ -953,48 +1054,129 @@ def resolve_heroine_active_outfit(state, heroine, *, root=None, location='', clo
             continue
         seen_ids.add(wid)
         st_tag = '' if sl_st == 'intact' else f"[{WARDROBE_SLOT_STATE_LABELS.get(sl_st, sl_st)}]"
-        s_tags = '·'.join((wm.get('sensory_tags') or ())[:2])
+        vis_tags, priv_tags = split_wardrobe_sensory_tags(wm.get('sensory_tags') or ())
+        s_tags = '·'.join(vis_tags[:2])
         tag_str = f'({s_tags})' if s_tags else ''
         primary_sl = str(wm.get('slot') or sl)
         sl_lbl = WARDROBE_SLOT_LABELS.get(primary_sl, primary_sl)
+        clean_name = strip_wardrobe_channel_tag(it['name'])
         chunk = f"{sl_lbl}·{it['name']}{st_tag}{tag_str}"
+        obs_chunk = f"{sl_lbl}·{clean_name}{st_tag}{tag_str}"
         ly = str(wm.get('layer') or 'outer')
+        has_hidden_eff = bool(str(it.get('system_effect') or '').strip()) or bool(priv_tags)
+        admin_items.append({
+            'id': wid,
+            'source_item_id': str(it.get('source_item_id') or ''),
+            'name': it['name'],
+            'observable_name': clean_name,
+            'slot': primary_sl,
+            'slot_label': sl_lbl,
+            'occupies': occ,
+            'layer': ly,
+            'state': sl_st,
+            'boldness': int(wm.get('boldness') or 2),
+            'concealable': bool(wm.get('concealable', ly == 'under')),
+            'public_ok': bool(wm.get('public_ok', False)),
+            'traits': list(wm.get('traits') or ()),
+            'visible_tags': vis_tags,
+            'wearer_sensory_tags': priv_tags,
+            'has_hidden_effect': has_hidden_eff,
+            'worn_count': int(it.get('worn_count') or 0),
+            'pinned': bool(it.get('pinned')),
+        })
+        if priv_tags:
+            wearer_sensory.append({
+                'item_id': wid,
+                'name': clean_name,
+                'slot': primary_sl,
+                'tags': priv_tags[:2],
+            })
+        if ly == 'under' or bool(wm.get('concealable', False)):
+            concealed_items.append({
+                'item_id': wid,
+                'name': it['name'],
+                'observable_name': clean_name,
+                'slot': primary_sl,
+                'boldness': int(wm.get('boldness') or 2),
+                'has_hidden_effect': has_hidden_eff,
+            })
         if primary_sl == 'outer' or (ly == 'outer' and primary_sl not in ('legs', 'feet', 'neck', 'head_face', 'waist_hand')):
             custom_outer.append(chunk)
+            obs_outer.append(obs_chunk)
         elif primary_sl == 'legs':
             custom_legs.append(chunk)
+            # Concealable legs with hidden effects look like ordinary stockings from outside unless revealed
+            if has_hidden_eff and bool(wm.get('concealable', True)) and re.search(r'记忆|回温|共感|深渊', it['name']):
+                obs_legs.append(f"{sl_lbl}·{vis_tags[0] if vis_tags else '腿袜'}{st_tag}")
+            else:
+                obs_legs.append(obs_chunk)
         elif primary_sl == 'feet':
             custom_feet.append(chunk)
+            obs_feet.append(obs_chunk)
         elif ly == 'under':
             custom_under.append(chunk)
         else:
             custom_acc.append(chunk)
+            obs_acc.append(obs_chunk)
 
     # Slot-level merge: custom equipped slots cleanly replace corresponding base slots
     visible_parts = []
+    observable_parts = []
     if custom_outer:
         visible_parts.extend(custom_outer)
+        observable_parts.extend(obs_outer)
     elif base_set.get('outer'):
         visible_parts.append(str(base_set['outer']))
+        observable_parts.append(str(base_set['outer']))
 
     if custom_legs:
         visible_parts.extend(custom_legs)
+        observable_parts.extend(obs_legs)
     elif base_set.get('legs'):
         visible_parts.append(str(base_set['legs']))
+        observable_parts.append(str(base_set['legs']))
 
     if custom_feet:
         visible_parts.extend(custom_feet)
+        observable_parts.extend(obs_feet)
     elif base_set.get('feet'):
         visible_parts.append(str(base_set['feet']))
+        observable_parts.append(str(base_set['feet']))
 
     if custom_acc:
         visible_parts.extend(custom_acc)
+        observable_parts.extend(obs_acc)
 
     groups = []
     if visible_parts:
         groups.append('、'.join(visible_parts))
     if custom_under:
         groups.append('衣下暗藏(外人不可见)[' + '、'.join(custom_under) + ']')
+
+    # Verify auto_gifted notice still points to an actually equipped item (read-only check)
+    # Also suppress spoiler first-sight hint for concealable / hidden-effect garments protagonist has not learned about
+    ag_id = str(d_entry.get('auto_gifted_id') or '').strip()
+    ag_name = str(d_entry.get('auto_gifted_name') or '').strip()
+    ag_item = owned_by_id.get(ag_id) if ag_id else None
+    if ag_id:
+        if ag_id not in seen_ids:
+            ag_name = ''
+    elif ag_name:
+        ag_item = next((owned_by_id.get(wid) for wid in seen_ids if (owned_by_id.get(wid) or {}).get('name') == ag_name), None)
+        if not ag_item:
+            ag_name = ''
+    if ag_name and isinstance(ag_item, dict):
+        ag_wm = ag_item.get('wardrobe') if isinstance(ag_item.get('wardrobe'), dict) else {}
+        ag_fu = ag_item.get('followup') if isinstance(ag_item.get('followup'), dict) else {}
+        ag_rev = ag_fu.get('reveal') if isinstance(ag_fu.get('reveal'), dict) else {}
+        is_concealed_secret = (
+            (str(ag_wm.get('layer') or '') == 'under' or bool(ag_wm.get('concealable', False)))
+            and int(ag_wm.get('boldness') or 1) >= 2
+        )
+        if is_concealed_secret and not bool(ag_rev.get('protagonist_knows_worn')):
+            ag_name = ''
+    if d_entry.get('auto_gifted_announced'):
+        ag_name = ''
 
     day_num = max(1, _parse_int((clock or {}).get('day') if isinstance(clock, dict) else 1, 1))
     announced_key = f"d{day_num}:{ctx_kind}:{base_set.get('id') or 'default'}"
@@ -1004,12 +1186,18 @@ def resolve_heroine_active_outfit(state, heroine, *, root=None, location='', clo
         'merged_outer_parts': visible_parts,
         'merged_under_parts': custom_under,
         'merged_acc_parts': custom_acc,
+        'observable_parts': observable_parts,
+        'observable_summary': '、'.join(observable_parts),
+        'wearer_sensory': wearer_sensory,
+        'concealed_items': concealed_items,
+        'admin_items': admin_items,
+        'equipped_ids': set(seen_ids),
         'summary_line': '；'.join(groups),
         'has_custom_equipped': bool(seen_ids),
         'custom_slots': custom_slots,
         'announced_key': announced_key,
         'is_first_sight': str(d_entry.get('announced_key') or '') != announced_key,
-        'auto_gifted_name': str(d_entry.get('auto_gifted_name') or '') if not d_entry.get('auto_gifted_announced') else '',
+        'auto_gifted_name': ag_name,
     }
 
 
@@ -3271,18 +3459,29 @@ def normalize_state(raw):
         rw = raw_wd.get(name) if isinstance(raw_wd.get(name), dict) else {}
         clean_owned = []
         seen_wids = set()
-        seen_names = set()
+        seen_src_ids = set()
+        seen_legacy_names = set()
         raw_owned = rw.get('owned') if isinstance(rw.get('owned'), list) else []
         for idx_w, raw_entry in enumerate(raw_owned):
             norm_w = normalize_wardrobe_owned_item(raw_entry, fallback_id=f'WD-{idx_w + 1:03d}')
             if not norm_w:
                 continue
-            if norm_w['id'] in seen_wids or norm_w['name'] in seen_names:
+            wid_k = norm_w['id']
+            src_k = str(norm_w.get('source_item_id') or '').strip()
+            if wid_k in seen_wids:
                 continue
-            seen_wids.add(norm_w['id'])
-            seen_names.add(norm_w['name'])
+            if src_k:
+                if src_k in seen_src_ids:
+                    continue
+                seen_src_ids.add(src_k)
+            elif not raw_entry.get('id'):
+                # Only records without either identity need legacy name matching.
+                if norm_w['name'] in seen_legacy_names:
+                    continue
+                seen_legacy_names.add(norm_w['name'])
+            seen_wids.add(wid_k)
             clean_owned.append(norm_w)
-        clean_owned = clean_owned[-48:]
+        # Do NOT silently truncate existing saves over 48 items; capacity is enforced before adding new items
         valid_ids = {x['id'] for x in clean_owned}
         raw_eq = rw.get('equipped') if isinstance(rw.get('equipped'), dict) else {}
         clean_eq = {}
@@ -3314,11 +3513,17 @@ def normalize_state(raw):
             h_je = str(je.get('heroine') or '').strip()
             s_je = str(je.get('slot') or '').strip().lower()
             nm_je = str(je.get('name') or '').strip()[:32]
+            id_je = str(je.get('item_id') or '').strip()[:32]
             if h_je not in HEROINES or s_je not in WARDROBE_SLOTS or not nm_je:
+                continue
+            # Drop stale just-equipped notices for items no longer equipped on that heroine
+            eq_h_je = (wd_map.get(h_je) or {}).get('equipped') or {}
+            st_h_je = (wd_map.get(h_je) or {}).get('slot_state') or {}
+            if id_je and not any(eq_h_je.get(sl) == id_je and st_h_je.get(sl) != 'removed' for sl in WARDROBE_SLOTS):
                 continue
             clean_je.append({
                 'heroine': h_je,
-                'item_id': str(je.get('item_id') or '').strip()[:32],
+                'item_id': id_je,
                 'name': nm_je,
                 'slot': s_je,
                 'boldness': max(1, min(4, _parse_int(je.get('boldness'), 2))),
@@ -3330,16 +3535,48 @@ def normalize_state(raw):
     daily_clean = default_daily_outfit()
     for name in HEROINES:
         rd = raw_daily.get(name) if isinstance(raw_daily.get(name), dict) else {}
+        eq_h_d = (wd_map.get(name) or {}).get('equipped') or {}
+        owned_h_ids = {str(x.get('id') or '') for x in ((wd_map.get(name) or {}).get('owned') or []) if isinstance(x, dict)}
+        ag_id_n = str(rd.get('auto_gifted_id') or '').strip()[:32]
+        ag_name_n = str(rd.get('auto_gifted_name') or '').strip()[:32]
+        ag_ann_n = bool(rd.get('auto_gifted_announced'))
+        if ag_id_n and ag_id_n not in set(eq_h_d.values()):
+            ag_id_n = ''
+            ag_name_n = ''
+            ag_ann_n = False
+        raw_pw = rd.get('pending_wear')
+        clean_pw = None
+        if isinstance(raw_pw, dict):
+            pw_id = str(raw_pw.get('item_id') or '').strip()[:32]
+            if pw_id and pw_id in owned_h_ids:
+                pw_ctx = str(raw_pw.get('context') or 'next_change').strip()[:24]
+                if pw_ctx not in ('next_change', 'home', 'private', 'studio', 'outing'):
+                    pw_ctx = 'next_change'
+                clean_pw = {
+                    'item_id': pw_id,
+                    'item_name': str(raw_pw.get('item_name') or '').strip()[:32],
+                    'context': pw_ctx,
+                    'proposed_day': max(0, _parse_int(raw_pw.get('proposed_day'), 0)),
+                    'proposed_round': max(0, _parse_int(raw_pw.get('proposed_round'), 0)),
+                    'source': str(raw_pw.get('source') or 'panel').strip()[:24],
+                    'note': str(raw_pw.get('note') or '').strip()[:64],
+                }
+        day_val = max(0, _parse_int(rd.get('day'), 0))
         daily_clean[name] = {
-            'day': max(0, _parse_int(rd.get('day'), 0)),
+            'day': day_val,
             'outer_id': str(rd.get('outer_id') or '').strip()[:32],
             'home_id': str(rd.get('home_id') or '').strip()[:32],
             'recent_outer': [str(x).strip()[:32] for x in (rd.get('recent_outer') or []) if str(x).strip()][-3:],
             'recent_home': [str(x).strip()[:32] for x in (rd.get('recent_home') or []) if str(x).strip()][-3:],
             'announced_key': str(rd.get('announced_key') or '').strip()[:64],
-            'auto_gifted_id': str(rd.get('auto_gifted_id') or '').strip()[:32],
-            'auto_gifted_name': str(rd.get('auto_gifted_name') or '').strip()[:32],
-            'auto_gifted_announced': bool(rd.get('auto_gifted_announced')),
+            'auto_gifted_id': ag_id_n,
+            'auto_gifted_name': ag_name_n,
+            'auto_gifted_announced': ag_ann_n,
+            'applied_day': max(0, _parse_int(rd.get('applied_day'), day_val)),
+            'candidate_day': max(0, _parse_int(rd.get('candidate_day'), 0)),
+            'candidate_outer_id': str(rd.get('candidate_outer_id') or '').strip()[:32],
+            'candidate_home_id': str(rd.get('candidate_home_id') or '').strip()[:32],
+            'pending_wear': clean_pw,
         }
     intl['daily_outfit'] = daily_clean
     raw_adr = raw_int.get('adrenaline_window') if isinstance(raw_int.get('adrenaline_window'), dict) else {}
@@ -3467,8 +3704,6 @@ def normalize_state(raw):
             return
         w_box = base['intimate']['wardrobe'][heroine_name]
         owned_list = w_box['owned']
-        if len(owned_list) >= 48:
-            return
         name_val = str((item_dict or {}).get('name') or fallback_name or '').strip()[:32]
         if not name_val:
             return
@@ -3477,7 +3712,14 @@ def normalize_state(raw):
         if (src_id and src_id in retired_set) or (not src_id and name_val in retired_set) or (f'name:{name_val}' in retired_set and not src_id):
             return
         for existing in owned_list:
-            if (src_id and existing.get('source_item_id') == src_id) or existing.get('name') == name_val:
+            if src_id and existing.get('source_item_id') == src_id:
+                if not existing.get('catalog_id') and item_dict.get('catalog_id'):
+                    existing['catalog_id'] = item_dict['catalog_id']
+                return
+            if existing.get('name') == name_val and (not src_id or not existing.get('source_item_id')):
+                if src_id:
+                    existing['source_item_id'] = src_id
+                    existing['catalog_id'] = item_dict.get('catalog_id', '')
                 return
         meta = infer_wardrobe_meta(item_dict if isinstance(item_dict, dict) else name_val)
         if not meta:
@@ -3491,6 +3733,7 @@ def normalize_state(raw):
         owned_list.append(normalize_wardrobe_owned_item({
             'id': wid,
             'source_item_id': src_id,
+            'catalog_id': (item_dict or {}).get('catalog_id', ''),
             'name': name_val,
             'desc': str((item_dict or {}).get('desc') or '').strip(),
             'system_effect': str((item_dict or {}).get('system_effect') or '').strip(),
@@ -3531,8 +3774,14 @@ def normalize_state(raw):
                 seen_dyn.add(did)
                 max_dyn_seq = max(max_dyn_seq, int(dm.group(1)))
                 dyn_clean.append(norm_dyn)
-        base['shop']['dynamic_catalog'] = dyn_clean[-30:]
+        # Preserve legacy overflow until the player confirms the exact replacements.
+        base['shop']['dynamic_catalog'] = dyn_clean
         base['shop']['next_dyn_seq'] = max(_parse_int(rs.get('next_dyn_seq'), 1), max_dyn_seq + 1)
+        raw_pend_shop = rs.get('pending_restock_proposals')
+        if isinstance(raw_pend_shop, list) and raw_pend_shop:
+            base['shop']['pending_restock_proposals'] = [
+                copy.deepcopy(p) for p in raw_pend_shop if isinstance(p, dict) and p.get('name')
+            ]
     if isinstance(raw.get('intel'), dict):
         ri = raw['intel']
         base['intel']['held'] = list(dict.fromkeys(str(x) for x in (ri.get('held') or []) if str(x)))

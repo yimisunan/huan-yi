@@ -222,73 +222,72 @@ _GIFT_WORN = re.compile(r'穿上|换上|戴上|套上|穿好|系上|佩戴上')
 _GIFT_NO_WEAR = re.compile(r'(?:不|没|没能|没有|未|拒绝|别|等会儿再|回头再|明天再).{0,3}(?:穿|戴|换|套)|脱下|摘下')
 
 
-def _gift_outcome(op, scene_state, events, messages, *, item_name='', require_name=False, present=None):
+def _gift_outcome(op, scene_state, events, messages, *, item_name='', require_name=False, present=None, candidates=None):
+    import injection_core as ic_mod
     who = op.get('recipient')
-    hits = []
-    worn = False
-    declined_wear = False
+    cid = str(op.get('item_id') or 'TARGET-0').strip()
     tags = set(((events or {}).get('affection_events') or {}).get(who) or ())
-    blocked = bool((scene_state or {}).get('gift_rejected') or tags & {'阻止侵犯_成功','暴力下流_雪崩'})
-    for index, m in enumerate(messages or ()):
-        kind = m.get('kind')
-        if kind not in ('action','narration','dialogue'):
-            continue
-        subject = m.get('speaker')
-        raw = re.sub(r'｛([^｜｝]*)｜[^｝]*｝',r'\1',str(m.get('text') or ''))
-        for part in re.split(r'[，,。；;！!\n]',re.sub(r'“[^”]*”|「[^」]*」|\[[^\]]*\]', '', raw)):
-            if not part:
-                continue
-            names = [h for h in (*save_store.HEROINES,'徐志北','徐承邺') if h in part or h[1:] in part]
-            if kind != 'dialogue' and names:
-                first = min(names,key=lambda h:part.index(h[1:]))
-                if not subject or not re.search(r'^(?:她|自己|从|把|向|替|给|将|接过|递给|推回|退还|还给)',part):
-                    subject = first
-            if not subject and present is not None and len(present)==1 and part.startswith('她'):
-                subject = present[0]
-            if subject != who or (present is not None and who not in present):
-                continue
-            if re.search(r'昨天|上次|曾经|如果|假如|准备|打算|想要|将要|正要|回忆|说过|提起|[?？]',part):
-                continue
-            named = (item_name and item_name in part) or (op.get('item_id') and op['item_id'] in part)
-            if require_name and not named and not (hits and hits[-1]['message_index']==index and not names):
-                continue
-            if not named and re.search(r'接过|收下|穿上|戴上|换上',part) and re.search(r'杯|水|茶|文件|电话|话筒|报价|画稿|纸巾|外套|别的|另一',part):
-                continue
-            if _GIFT_NO_WEAR.search(part):
-                declined_wear = True
-            if re.search(r'看见|听见|目睹|以为|想象|谈及|说起|提到|答应|告诉|提醒|声称|希望|要她|会收下|将收下|本想|差点|险些',part):
-                continue
-            if _GIFT_NO.search(part):
-                status = 'rejected'
-            elif _GIFT_RETURN.search(part) and not re.search(r'没(?:有)?退|不退|没(?:有)?推',part):
-                status = 'returned'
-            elif _GIFT_PENDING.search(part):
-                status = 'pending'
-            elif kind == 'dialogue':
-                continue
-            elif _GIFT_WORN.search(part) and not declined_wear and (named or hits or re.search('这件|这条|它|穿上了?$|换上了?$|戴上了?$',part)):
-                worn = True
-                status = 'worn'
-            elif _GIFT_YES.search(part) and (named or re.search(r'礼物|礼盒|袋子|盒子|礼品|包装|包裹|收下了?[。！!]*$|接过了?[。！!]*$|收下它|接过它|接过来',part)):
-                status = 'accepted'
-            else:
-                continue
-            hits.append(dict(message_index=index, evidence=part[:160], result=status))
-    results = {row['result'] for row in hits}
-    if 'returned' in results:
+    blocked = bool((scene_state or {}).get('gift_rejected') or tags & {'阻止侵犯_成功', '暴力下流_雪崩'})
+    if candidates is None:
+        cand_list = [{
+            'id': cid,
+            'name': str(item_name or op.get('item_id') or '').strip(),
+            'recipient': who,
+        }]
+    else:
+        cand_list = list(candidates)
+    parsed = ic_mod.parse_garment_prose_events(
+        messages,
+        target_heroine=who,
+        candidates=cand_list,
+        present=present,
+        require_name=require_name,
+    )
+    st_c = (parsed.get('items') or {}).get(cid) or {}
+    hits = [
+        {
+            'message_index': ev.get('message_index', 0),
+            'evidence': ev.get('quote', ''),
+            'quote': ev.get('quote', ''),
+            'result': ev.get('event', ''),
+        }
+        for ev in (st_c.get('evidence') or ())
+    ]
+    accepted = bool(st_c.get('accepted'))
+    worn_in_scene = bool(st_c.get('worn_in_scene'))
+    final_worn = bool(st_c.get('final_worn'))
+    removed_in_scene = bool(st_c.get('removed_in_scene'))
+    returned = bool(st_c.get('returned'))
+    rejected = bool(st_c.get('rejected'))
+    pending = bool(st_c.get('pending'))
+
+    if returned:
         status = 'returned'
-    elif blocked or 'rejected' in results:
-        status = 'conflict' if results & {'accepted','worn'} else 'rejected'
-    elif 'pending' in results:
+    elif blocked or rejected:
+        status = 'conflict' if (accepted or worn_in_scene) else 'rejected'
+    elif pending:
         status = 'pending'
-    elif worn and not declined_wear:
+    elif worn_in_scene and final_worn:
         status = 'worn'
-    elif 'accepted' in results:
+    elif worn_in_scene and not final_worn:
+        # Wore it in scene, then took it off before scene end: accepted into wardrobe, worn once, not currently worn
+        status = 'accepted'
+    elif accepted:
         status = 'accepted'
     else:
         status = 'unconfirmed'
-    return dict(item_id=op.get('item_id'),item_name=item_name or op.get('item_id'),recipient=who,
-                result=status, evidence=hits, transferred=status in ('accepted','worn'), equipped=False)
+    return dict(
+        item_id=op.get('item_id'),
+        item_name=item_name or op.get('item_id'),
+        recipient=who,
+        result=status,
+        evidence=hits,
+        transferred=status in ('accepted', 'worn'),
+        equipped=False,
+        worn_in_scene=worn_in_scene and status in ('accepted', 'worn'),
+        final_worn=final_worn and status == 'worn',
+        removed_in_scene=removed_in_scene,
+    )
 
 
 def _is_transfer_gift_rejected(op, scene_state, events, messages, *, coy_chars=None, engine=None, target_passive=0):
@@ -1495,10 +1494,16 @@ def _append_dynamic_catalog_with_eviction(shop_box, new_items, *, next_seq=None)
     return [str(it.get('name') or it.get('id') or '') for it in evicted_items if isinstance(it, dict)]
 
 
-def apply_scene_shop_adds(st, root, shop_adds, *, query=''):
-    """Validate and append in-story custom shop items (from scene_state.shop_adds) into st['shop']['dynamic_catalog']."""
+def apply_scene_shop_adds(st, root, shop_adds, *, query='', confirm_evict=False):
+    """Validate and append in-story custom shop items (from scene_state.shop_adds) into st['shop']['dynamic_catalog'].
+
+    When the dynamic shelf is already at SHOP_DYNAMIC_LIMIT (30) and `confirm_evict=False` (default in-story
+    auto-restock with no confirmation UI), excess proposals are staged into `shop.pending_restock_proposals`
+    instead of silently evicting existing shelf items. Pass `confirm_evict=True` after explicit confirmation
+    to evict oldest entries in order.
+    """
     if not isinstance(shop_adds, list) or not shop_adds:
-        return {'added': [], 'rejected': []}
+        return {'added': [], 'rejected': [], 'pending_proposals': []}
     catalog = load_shop_catalog(root, optional=True)
     shop_obj = st.setdefault('shop', {'redeemed': {}, 'recent': [], 'echoes': [], 'dynamic_catalog': [], 'next_dyn_seq': 1})
     existing_dyn = list(shop_obj.get('dynamic_catalog') or [])
@@ -1514,14 +1519,48 @@ def apply_scene_shop_adds(st, root, shop_adds, *, query=''):
             query=query,
         )
     except rr.RoundError as exc:
-        return {'added': [], 'rejected': [str(exc)]}
-    evicted_names = _append_dynamic_catalog_with_eviction(
-        shop_obj, validated['items'], next_seq=validated['next_dyn_seq'],
-    )
+        return {'added': [], 'rejected': [str(exc)], 'pending_proposals': []}
+    if confirm_evict:
+        evicted_names = _append_dynamic_catalog_with_eviction(
+            shop_obj, validated['items'], next_seq=validated['next_dyn_seq'],
+        )
+        return {
+            'added': validated['items'],
+            'rejected': validated['rejected_reasons'],
+            'evicted': evicted_names,
+            'pending_proposals': [],
+        }
+    free_slots = max(0, SHOP_DYNAMIC_LIMIT - len(existing_dyn))
+    to_add = validated['items'][:free_slots]
+    overflow = validated['items'][free_slots:]
+    evicted_names = []
+    if to_add:
+        evicted_names = _append_dynamic_catalog_with_eviction(
+            shop_obj, to_add, next_seq=next_seq + len(to_add),
+        )
+    if overflow:
+        pend = list(shop_obj.get('pending_restock_proposals') or [])
+        room = max(0, 12 - len(pend))
+        excess = overflow[room:]
+        if excess:
+            validated['rejected_reasons'].append('待上架提案已满，请先处理旧提案。本次未保存：' + '、'.join(x['name'] for x in excess))
+        overflow = overflow[:room]
+        for ov in overflow:
+            ov_copy = copy.deepcopy(ov)
+            ov_copy['pending_reason'] = f'动态货架已满 {SHOP_DYNAMIC_LIMIT} 件，已转为待确认提案（不自动淘汰旧商品）'
+            pend.append(ov_copy)
+        shop_obj['pending_restock_proposals'] = pend
+    rejected_list = list(validated['rejected_reasons'])
+    if overflow:
+        ov_names = '、'.join(str(x.get('name') or '') for x in overflow if isinstance(x, dict))
+        rejected_list.append(
+            f'动态货架已达 {SHOP_DYNAMIC_LIMIT} 件上限，以下提案已保留为待确认预览（未自动淘汰既有商品）：{ov_names}'
+        )
     return {
-        'added': validated['items'],
-        'rejected': validated['rejected_reasons'],
+        'added': to_add,
+        'rejected': rejected_list,
         'evicted': evicted_names,
+        'pending_proposals': overflow,
     }
 
 
@@ -1632,12 +1671,11 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         if usage_mode != 'deployable_device' and eff.startswith('deploy_device:'):
             usage_mode = 'deployable_device'
             category = 'covert'
-        wd_meta = save_store.normalize_wardrobe_meta(entry.get('wardrobe'))
-        wd_min_grade = _wardrobe_min_grade(wd_meta) if wd_meta else 'T1'
+        wd_meta, wd_min_grade, eff = _normalize_wardrobe_shop_item_common(
+            entry, name=name, desc=desc, raw_eff=eff, require_wardrobe=False,
+        )
         if wd_meta:
             usage_mode = 'gift'
-            if eff and not eff.startswith('aura:'):
-                eff = ''
         min_grade = 'T1'
         if SHOP_GRADE_T4_RE.search(pos_combined) or eff == 'deploy_device:camera_pro' or raw_price >= 110 or wd_min_grade == 'T4':
             min_grade = 'T4'
@@ -5188,11 +5226,25 @@ def resolution(root,files,body):
             if use:
                 uses.append(use)
     gift_outcomes = []
+    batch_transfer_cands = [
+        {
+            'id': str(op.get('item_id') or '').strip(),
+            'name': inventory.get(op['item_id'], {}).get('name', ''),
+            'recipient': op.get('recipient'),
+        }
+        for op in transfers
+    ]
     for op in transfers:
         name = inventory.get(op['item_id'],{}).get('name','')
-        repeated = sum(x['recipient']==op['recipient'] for x in transfers)>1
-        gift_outcomes.append(_gift_outcome(op,scene_state,{},body['messages'],item_name=name,
-                                          require_name=repeated,present=present))
+        same_rec_cands = [c for c in batch_transfer_cands if c['recipient'] == op['recipient']]
+        repeated = len(same_rec_cands) > 1
+        gift_outcomes.append(_gift_outcome(
+            op, scene_state, {}, body['messages'],
+            item_name=name,
+            require_name=repeated,
+            present=present,
+            candidates=same_rec_cands if repeated else None,
+        ))
     if scene_state:
         if scene_state.get('keepsake_adds'):
             scene_state['keepsake_adds'] = _verified_keepsakes(scene_state['keepsake_adds'], body['messages'], present)
@@ -6221,9 +6273,19 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     if gift_rejected_info is None and outcome['result'] in ('rejected','returned','conflict'):
                         gift_rejected_info=outcome
                     continue
-                accepted_op = dict(sub_op, wear_after=bool(sub_op.get('wear_after') and outcome['result']=='worn'))
+                accepted_op = dict(
+                    sub_op,
+                    wear_after=bool(outcome.get('final_worn')),
+                    confirmed_worn=bool(outcome.get('final_worn')),
+                    tried_on=bool(outcome.get('worn_in_scene') and not outcome.get('final_worn')),
+                )
                 tr_op_res = rr._engine_call(engine.apply_interaction_operation,accepted_op,clock_str=op_clock)
-                outcome.update(equipped=bool(tr_op_res.get('wardrobe_equipped')),quantity=tr_op_res.get('quantity'))
+                if isinstance(tr_op_res, dict) and tr_op_res.get('wardrobe_full'):
+                    outcome.update(result='wardrobe_full', transferred=False, equipped=False)
+                    ev_mech_notes.append(str(tr_op_res.get('wardrobe_full_reason') or f'{rec_name_op}的私人衣橱已满，原件已保留在行囊'))
+                    continue
+                outcome.update(equipped=bool(tr_op_res.get('wardrobe_equipped')),quantity=tr_op_res.get('quantity'),
+                               wardrobe_item_id=tr_op_res.get('wardrobe_item_id', ''))
                 if isinstance(tr_op_res, dict) and tr_op_res.get('wardrobe_equipped'):
                     transfer_wear_equipped.append({
                         'recipient': rec_name_op,
@@ -6766,10 +6828,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             ss_w=scene_state if isinstance(scene_state,dict) else {}
             wear_result = _gift_outcome(op_now_all,ss_w,events,body['messages'],
                                         item_name=w_item_obj['name'],present=present_actors)
-            rejected_w=wear_result['result']!='worn'
-            if rejected_w:
-                wardrobe_rejected_info={'recipient':rec_w,'item_id':wid_w,'item_name':w_item_obj['name']}
-            else:
+            if wear_result.get('final_worn'):
                 eq_res=engine.equip_wardrobe_item(
                     st_final, rec_w, wid_w,
                     record_just_equipped=True,
@@ -6782,6 +6841,13 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     'slot':eq_res['slot'],
                     'replaced':eq_res['replaced'],
                 }
+            elif wear_result.get('worn_in_scene') and not wear_result.get('final_worn'):
+                # Wore it in scene, then took it off before scene end: count 1 wear, not equipped at end, aura suspended
+                w_item_obj['worn_count']=int(w_item_obj.get('worn_count') or 0)+1
+                w_item_obj['last_worn_round']=int(runtime.get('memory_round') or 1)
+                engine.unequip_wardrobe_item_by_id(st_final, rec_w, wid_w)
+            else:
+                wardrobe_rejected_info={'recipient':rec_w,'item_id':wid_w,'item_name':w_item_obj['name']}
     shop_added=[]
     shop_rejected=[]
     if kind=='action':
@@ -6978,10 +7044,26 @@ def apply_staged(store,engine,stage,body,files,parsed):
         wardrobe_prose_notes = engine.sync_wardrobe_removal_from_prose(
             st_final,
             player_input=str(body.get('input') or body.get('action') or ''),
+            messages=body.get('messages'),
             active_cast=active_cast,
+            present_actors=present_actors,
             keepsake_adds=(scene_state.get('keepsake_adds') if isinstance(scene_state, dict) else None),
             clock_str=_clock_label(runtime),
             location=str(((st_final.get('presence') or {}).get('徐志北') or {}).get('location') or ''),
+        )
+        ms_final = engine.settle_wardrobe_followups(
+            st_final,
+            ms_final,
+            messages=body.get('messages'),
+            player_input=str(body.get('input') or body.get('action') or ''),
+            present_actors=present_actors,
+            location=player_loc_now,
+            clock=parsed.get('clock') or runtime.get('clock'),
+            current_round=int(runtime.get('memory_round') or 1),
+            moved=moved_now,
+            interrupted=bool(parsed.get('interruption')),
+            gifts=gifts,
+            op=op_now_all,
         )
         # Anti-checklist outfit announcement tracking + daily outfit rotation & proactive gifted wear on day advance
         try:
@@ -7005,15 +7087,27 @@ def apply_staged(store,engine,stage,body,files,parsed):
             if _res_ann:
                 _de_ann = _daily_fin.setdefault(_h_ann, save_store.default_daily_outfit()[_h_ann])
                 _de_ann['announced_key'] = _res_ann['announced_key']
-                if _de_ann.get('auto_gifted_name'):
+                if _res_ann.get('auto_gifted_name'):
                     _de_ann['auto_gifted_announced'] = True
         save_store.reconcile_attire_outfit_context(st_final, root=store.root, clock=_clk_fin)
+        _is_overnight = (parsed['sleep']['kind'] == 'overnight')
+        _prose_change_ev = bool(re.search(r'换了身|换好衣服|洗完澡|沐浴后|晨起更衣|回房换|进更衣室', prose_joined or ''))
+        _change_opp_map = {}
+        for _h_co in save_store.HEROINES:
+            if _is_overnight or moved_now or (_h_co not in present_actors) or _prose_change_ev:
+                _change_opp_map[_h_co] = True
+            else:
+                # Continuous same-room scene crossing midnight without sleep/leaving: no instant outfit swap
+                _change_opp_map[_h_co] = False
         engine.roll_daily_outfits_and_gifted_wear(
             st_final,
             root=store.root,
             day=_day_fin,
             rotation_enabled=_rot_on,
             auto_gift_wear_enabled=_auto_gw_on,
+            change_opportunity=_change_opp_map,
+            active_cast=active_cast,
+            room_actors=present_actors,
         )
     ev_mech_notes.extend(settle_growth(st_final,st_pre_snap,intimate_meta,facts,body,parsed,moved_now,gifts))
     save_store.save_bundle(stage,st_final,ms_final)
@@ -7080,7 +7174,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
         state_notes.append(wpn)
     for bonus in gift_bonuses:
         limit='（受上限限制）' if bonus['aff_delta']<bonus['nominal_aff'] else ''
-        detail=(f"{bonus['recipient']} 收下「{bonus['item_name']}」好感{bonus['aff_delta']:+d}{limit}"
+        detail=(f"投其所好 · {bonus['recipient']} 收下「{bonus['item_name']}」好感{bonus['aff_delta']:+d}{limit}"
                 f"，本拍余额{bonus['aff_balance']}" + ('，芥蒂有所缓和' if bonus['resentment_delta'] else ''))
         state_notes.append(dict(kind='gift_bonus',level='info',text=detail))
         engine._append_calc_note(ev_calc_notes,'gift_bonus',bonus['recipient'],detail)
@@ -7365,14 +7459,14 @@ def _guard_deterministic_tx(service,body,required_keys,op_label,optional_keys=()
     if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}',key):
         raise rr.RoundError('请求编号无效')
     payload_hash=rr._digest(rr._json({k:v for k,v in body.items() if k!='request_id'}))
+    if body['save_epoch']!=service._save_epoch():
+        raise rr.ConflictError('存档已切换，请刷新后再试')
     ledger=service.store._ledger()
     previous=ledger['receipts'].get(key)
     if previous is not None:
         if previous['payload_hash']!=payload_hash:
             raise rr.ConflictError('request_id已用于不同内容，请勿复用')
         return {'replayed':True,'receipt':dict(previous['receipt'],replayed=True)}
-    if body['save_epoch']!=service._save_epoch():
-        raise rr.ConflictError('存档已切换，请刷新后再试')
     tasks=service._read();service._expire(tasks)
     if any(j['status'] in ACTIVE_JOB_STATUSES for j in tasks['jobs'].values()):
         raise rr.ConflictError('当前有剧情行动正在处理，请待本段结算完成后再操作')
@@ -7413,14 +7507,174 @@ def _publish_deterministic_stage(service,guard,stage,extra_receipt):
     current_disk=service.store._files()
     if any(current_disk[name]!=files[name] for name in rr.FILES):
         raise rr.ConflictError('提交期间存档被其他工具改动，未写入')
+    if receipt.get('kind') in ('shop_redeem', 'shop_custom_buy'):
+        after[rr.SHOP_UNDO] = _shop_undo_bytes(service, files, receipt)
+    elif receipt.get('kind') == 'shop_purchase_undo':
+        after[rr.SHOP_UNDO] = None
     service.store._commit_files(after)
     return receipt
+
+
+SHOP_UNDO_REL = rr.SHOP_UNDO
+
+
+def _shop_undo_bytes(service, pre_files, receipt):
+    """The before-image and purchase are published by the same RoundStore journal."""
+    kind, shop_id = receipt['kind'], receipt['shop_id']
+    item_name, price_paid = receipt['item_name'], receipt['price']
+    evicted = receipt.get('evicted')
+    import base64
+    from datetime import datetime, timezone
+    pre_b64 = {}
+    for name in rr.FILES:
+        if name == rr.META:
+            continue
+        raw = pre_files.get(name)
+        pre_b64[name] = None if raw is None else base64.b64encode(raw).decode('ascii')
+    rec = {
+        'version': 1,
+        'purchase_request_id': str(receipt.get('request_id') or ''),
+        'save_epoch': str(service._save_epoch() or ''),
+        'kind': str(kind or 'shop_redeem'),
+        'shop_id': str(shop_id or ''),
+        'item_name': str(item_name or ''),
+        'price_paid': int(price_paid or 0),
+        'evicted': list(evicted or ()),
+        'pre_revision': rr._revision(pre_files),
+        'post_revision': str(receipt.get('revision') or ''),
+        'post_sequence': int(receipt.get('state_version') or 0),
+        'pre_files_b64': pre_b64,
+        'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+    }
+    return rr._json(rec)
+
+
+def clear_shop_undo_record(service):
+    path = service.store._path(SHOP_UNDO_REL)
+    try:
+        if path.exists():
+            path.unlink()
+    except OSError:
+        pass
+
+
+def _decode_shop_before_image(rec):
+    import base64
+    pre_b64 = rec.get('pre_files_b64')
+    try:
+        if not isinstance(pre_b64, dict) or set(pre_b64) != set(rr.FILES):
+            raise ValueError('incomplete')
+        previous = {k: None if v is None else base64.b64decode(v, validate=True) for k, v in pre_b64.items()}
+        if rr._revision(previous) != rec.get('pre_revision'):
+            raise ValueError('revision')
+    except (ValueError, TypeError) as exc:
+        raise rr.RoundError('购买前快照损坏，无法安全撤销') from exc
+    return previous
+
+
+def get_shop_undo_status(service, *, files=None, ledger=None):
+    """Return read-only availability of the single latest unused shop purchase undo."""
+    path = service.store._path(SHOP_UNDO_REL)
+    if not path.is_file():
+        return {'available': False, 'reason': ''}
+    try:
+        rec = json.loads(path.read_bytes())
+    except Exception:
+        return {'available': False, 'reason': '最近购买撤销快照损坏，已禁用'}
+    if (not isinstance(rec, dict) or not rec.get('post_revision') or rec.get('version') != 1
+            or type(rec.get('price_paid')) is not int or type(rec.get('post_sequence')) is not int
+            or not isinstance(rec.get('evicted'), list)):
+        return {'available': False, 'reason': ''}
+    cur_epoch = str(service._save_epoch() or '')
+    if str(rec.get('save_epoch') or '') != cur_epoch:
+        return {
+            'available': False,
+            'reason': '存档已切换或已撤回，旧购买撤销凭据已失效',
+            'item_name': str(rec.get('item_name') or ''),
+            'price_paid': int(rec.get('price_paid') or 0),
+        }
+    cur_files = files if files is not None else service.store._files()
+    cur_rev = rr._revision(cur_files)
+    cur_ledger = ledger if ledger is not None else service.store._ledger()
+    cur_seq = int(cur_ledger.get('sequence') or 0)
+    if cur_rev != str(rec.get('post_revision') or '') or cur_seq != int(rec.get('post_sequence') or 0):
+        return {
+            'available': False,
+            'reason': '该笔购买之后已有新的剧情、转赠或存档改动，请先撤回相关剧情后再试',
+            'item_name': str(rec.get('item_name') or ''),
+            'price_paid': int(rec.get('price_paid') or 0),
+            'purchase_request_id': str(rec.get('purchase_request_id') or ''),
+        }
+    key = rec.get('purchase_request_id')
+    entry = cur_ledger.get('receipts', {}).get(key) if isinstance(key, str) else None
+    paid = (entry or {}).get('receipt') or {}
+    if (paid.get('kind') not in ('shop_redeem', 'shop_custom_buy')
+            or any(paid.get(k) != rec.get(k) for k in ('kind', 'shop_id', 'item_name'))
+            or paid.get('price') != rec['price_paid'] or paid.get('revision') != cur_rev
+            or paid.get('state_version') != cur_seq or (paid.get('evicted') or []) != rec['evicted']):
+        return {'available': False, 'reason': '购买记录与撤销凭据不一致，已禁用'}
+    try:
+        _decode_shop_before_image(rec)
+    except rr.RoundError as exc:
+        return {'available': False, 'reason': str(exc)}
+    return {
+        'available': True,
+        'reason': '',
+        'kind': str(rec.get('kind') or 'shop_redeem'),
+        'shop_id': str(rec.get('shop_id') or ''),
+        'item_name': str(rec.get('item_name') or ''),
+        'price_paid': int(rec.get('price_paid') or 0),
+        'evicted': list(rec.get('evicted') or ()),
+        'purchase_request_id': str(rec.get('purchase_request_id') or ''),
+        'created_at': str(rec.get('created_at') or ''),
+    }
+
+
+def undo_last_shop_purchase(service, body):
+    """Atomically revert the single latest unused shop purchase (regular redeem or workshop direct buy) via RoundStore.
+
+    - Isolated from the story undo stack (never consumes a story undo slot or rolls back unrelated story turns).
+    - Restores exact pre-purchase files (points, limits, item counts, pre-merge stack, evicted shelf entries).
+    """
+    with service.store._locked():
+        guard = _guard_deterministic_tx(
+            service, body,
+            {'request_id', 'base_revision', 'save_epoch'},
+            '撤销最近购买', optional_keys=('purchase_request_id',),
+        )
+        if guard['replayed']:
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        status = get_shop_undo_status(service, files=guard['files'], ledger=guard['ledger'])
+        if not status.get('available'):
+            raise rr.RoundError(status.get('reason') or '当前没有可撤销的最近购买')
+        if body.get('purchase_request_id', status['purchase_request_id']) != status['purchase_request_id']:
+            raise rr.ConflictError('最近购买已变更，请刷新后核对撤销对象')
+        path = service.store._path(SHOP_UNDO_REL)
+        rec = json.loads(path.read_bytes())
+        previous = _decode_shop_before_image(rec)
+        stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
+        try:
+            for name, raw in previous.items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            receipt = _publish_deterministic_stage(service, guard, stage, {
+                'kind': 'shop_purchase_undo',
+                'undone_request_id': str(rec.get('purchase_request_id') or ''),
+                'undone_kind': str(rec.get('kind') or 'shop_redeem'),
+                'shop_id': str(rec.get('shop_id') or ''),
+                'item_name': str(rec.get('item_name') or ''),
+                'refunded_points': int(rec.get('price_paid') or 0),
+                'restored_evicted': list(rec.get('evicted') or ()),
+            })
+            return {'status': 'committed', 'receipt': receipt, 'replayed': False}
+        finally:
+            shutil.rmtree(stage)
 
 
 def redeem_shop_item(service,body):
     """Deterministic zero-stamina, zero-LLM shop redemption via single RoundStore WAL transaction."""
     with service.store._locked():
-        guard=_guard_deterministic_tx(service,body,{'request_id','base_revision','save_epoch','item_id'},'商城兑换')
+        guard=_guard_deterministic_tx(service,body,{'request_id','base_revision','save_epoch','item_id'},'商城兑换',optional_keys=('expected_price',))
         if guard['replayed']:
             return {'status':'committed','receipt':guard['receipt'],'replayed':True}
         item_id=body['item_id']
@@ -7465,6 +7719,12 @@ def redeem_shop_item(service,body):
             eff_price,total_disc,biz_disc=effective_shop_price(
                 base_price,prod_shelf,charm_disc=charm_disc,host_biz=um['host_biz'],
             )
+            if body.get('expected_price') is not None:
+                exp_p_r = body['expected_price']
+                if type(exp_p_r) is not int or exp_p_r < 0:
+                    raise rr.RoundError('请重新确认实付积分')
+                if exp_p_r != eff_price:
+                    raise rr.ConflictError(f"商品实付价格已变动（原 {exp_p_r} → 现 {eff_price} 积分），请刷新确认后再买")
             if points<eff_price:
                 raise rr.RoundError(f"当前积分不足（需要 {eff_price}，现有 {points}）")
             points_after=points-eff_price
@@ -8971,6 +9231,24 @@ def _default_unlock_req_for_grade(grade, category, usage_mode):
     return None
 
 
+def _normalize_wardrobe_shop_item_common(entry, *, name, desc, raw_eff, require_wardrobe=False):
+    """Shared wearable garment validation across in-story 【商城定制】 and zero-turn Workshop."""
+    wd_meta = save_store.normalize_wardrobe_meta(entry.get('wardrobe'))
+    if require_wardrobe and not wd_meta:
+        wd_meta = save_store.infer_wardrobe_meta({'name': name, 'desc': desc})
+    if require_wardrobe and not wd_meta:
+        raise rr.RoundError(f'定制衣饰「{name}」缺少合法的 8 槽 wardrobe 穿戴元数据')
+    if wd_meta:
+        if raw_eff and not raw_eff.startswith('aura:'):
+            if require_wardrobe:
+                raise rr.RoundError(f'定制衣饰「{name}」仅允许留空或使用 aura: 穿戴光环，不可附带 buff/装置/宿主法则')
+            raw_eff = ''
+        wd_min_grade = _wardrobe_min_grade(wd_meta)
+    else:
+        wd_min_grade = 'T1'
+    return wd_meta, wd_min_grade, raw_eff
+
+
 def _validate_custom_shop_forge_output(
     raw_text,
     *,
@@ -8981,11 +9259,21 @@ def _validate_custom_shop_forge_output(
     um,
     charm_disc,
     item_kind='auto',
+    target_slot='',
+    max_budget=None,
+    locked_constraints=None,
+    max_items=2,
 ):
     """Validate and enrich zero-turn Shop Custom Forge AI output (existing recommendations + 1..2 bespoke drafts)."""
     obj = _extract_fusion_json(raw_text)
     scene_diagnosis = _clean_single_line(obj.get('scene_diagnosis') or '').replace('|', '').strip()[:90]
     max_rank = SHOP_GRADE_ORDER.get(max_grade, 1)
+    locks = locked_constraints if isinstance(locked_constraints, dict) else {}
+    lock_no_magic = bool(locks.get('no_magic') or locks.get('ordinary_only'))
+    lock_slot = str(target_slot or locks.get('slot') or '').strip().lower()
+    budget_cap = int(max_budget) if (max_budget is not None and int(max_budget) > 0) else (
+        int(locks['max_budget']) if (locks.get('max_budget') and int(locks['max_budget']) > 0) else None
+    )
 
     raw_recs = obj.get('existing_recommendations')
     recs_out = []
@@ -8998,6 +9286,11 @@ def _validate_custom_shop_forge_output(
             if not iid or iid in seen_rec_ids or iid not in all_catalog_by_id:
                 continue
             cat_it = all_catalog_by_id[iid]
+            # Strict wearable slot filter: do not recommend non-matching non-wearable items when target_slot is locked
+            if lock_slot:
+                cm = cat_it.get('wardrobe') if isinstance(cat_it.get('wardrobe'), dict) else None
+                if not cm or (cm.get('slot') != lock_slot and lock_slot not in (cm.get('occupies') or ())):
+                    continue
             reason = _clean_single_line(r.get('reason') or '').replace('|', '').strip()[:70]
             if len(reason) < 4:
                 continue
@@ -9021,8 +9314,8 @@ def _validate_custom_shop_forge_output(
     draft_items = []
     seen_names = {str(n).strip().casefold() for n in (existing_names_set or ()) if str(n).strip()}
     preset = SHOP_FORGE_PRESETS.get(str(item_kind or 'auto').strip().lower(), SHOP_FORGE_PRESETS['auto'])
-    is_wardrobe_mode = bool(preset.get('require_wardrobe'))
-    for entry in raw_items[:2]:
+    is_wardrobe_mode = bool(preset.get('require_wardrobe') or lock_slot)
+    for entry in raw_items[:max(1, int(max_items or 2))]:
         if not isinstance(entry, dict):
             continue
         name = _clean_single_line(entry.get('name') or '').replace('|', '').strip()[:20]
@@ -9040,19 +9333,23 @@ def _validate_custom_shop_forge_output(
         if raw_eff.startswith('host_stamina:'):
             raise rr.RoundError(f'定制方案「{name}」禁止生成宿主体力恢复效果（host_stamina）')
 
-        wd_meta = save_store.normalize_wardrobe_meta(entry.get('wardrobe'))
-        if is_wardrobe_mode and not wd_meta:
-            wd_meta = save_store.infer_wardrobe_meta({'name': name, 'desc': desc})
-        if is_wardrobe_mode and not wd_meta:
-            raise rr.RoundError(f'定制衣饰「{name}」缺少合法的 8 槽 wardrobe 穿戴元数据')
+        if lock_no_magic and raw_eff:
+            raise rr.RoundError(f'锁定条件冲突：已锁定「不加魔法/普通衣饰」，但方案「{name}」附带了超凡效果（{raw_eff}），请去掉超凡效果后重试')
+
+        wd_meta, wd_min_grade, raw_eff = _normalize_wardrobe_shop_item_common(
+            entry, name=name, desc=desc, raw_eff=raw_eff, require_wardrobe=is_wardrobe_mode,
+        )
+        if lock_slot and not wd_meta:
+            raise rr.RoundError('锁定了穿戴部位，方案必须可以穿戴')
+        if lock_slot and wd_meta:
+            if wd_meta.get('slot') != lock_slot and lock_slot not in (wd_meta.get('occupies') or ()):
+                sl_lbl = save_store.WARDROBE_SLOT_LABELS.get(lock_slot, lock_slot)
+                raise rr.RoundError(f'锁定部位冲突：方案「{name}」占槽为 {wd_meta.get("slot")}，与锁定部位「{sl_lbl}」不符')
         is_host_law = save_store.is_host_law_effect(raw_eff)
-        if preset.get('only_aura_effect') and raw_eff and not raw_eff.startswith('aura:'):
-            raise rr.RoundError(f'定制衣饰「{name}」仅允许留空或使用 aura: 穿戴光环，不可附带 buff/装置/宿主法则')
 
         # Enforce real strength/boldness/device grade floor (prevent smuggling T3/T4 power at T1 prices!)
         raw_mode_in = str(entry.get('usage_mode') or '').strip()
         pos_combined = _strip_negated_clauses(f'{name} {desc} {raw_eff}')
-        wd_min_grade = _wardrobe_min_grade(wd_meta) if wd_meta else 'T1'
         min_grade = 'T1'
         if SHOP_GRADE_T4_RE.search(pos_combined) or raw_eff == 'deploy_device:camera_pro' or wd_min_grade == 'T4':
             min_grade = 'T4'
@@ -9159,7 +9456,9 @@ def _validate_custom_shop_forge_output(
         if usage_mode == 'consumable_target' and not eff:
             eff = _synthesize_fallback_consumable_buff(grade, cat)
         raw_shelf = str(entry.get('shelf') or '').strip().lower()
-        if preferred_shelf in ('abyss', 'concierge'):
+        if lock_no_magic and not eff:
+            shelf = 'concierge'
+        elif preferred_shelf in ('abyss', 'concierge'):
             shelf = preferred_shelf
         elif raw_shelf in ('abyss', 'concierge'):
             shelf = raw_shelf
@@ -9201,6 +9500,11 @@ def _validate_custom_shop_forge_output(
         eff_price, _tot_disc, biz_disc = effective_shop_price(
             base_price, shelf, charm_disc=charm_disc, host_biz=um['host_biz'],
         )
+        if budget_cap is not None and eff_price > budget_cap:
+            raise rr.RoundError(
+                f'预算冲突：方案「{name}」定位为 {grade}，实付 {eff_price} 积分，超出预算上限 {budget_cap} 积分'
+                f'（需降低品级/去除超凡效果，或提高预算）'
+            )
         seen_names.add(name.casefold())
         draft_items.append({
             'name': name,
@@ -9242,7 +9546,7 @@ def _validate_custom_shop_forge_output(
 
 
 def preview_custom_shop_draft(service, body):
-    """Zero-turn, zero-stamina, lock-free AI custom shop forging with optional live scene context (Plan B)."""
+    """Zero-turn, zero-stamina, lock-free AI custom shop forging with slot/source/budget/locks & single-item revision."""
     raw_query = _clean_single_line(body.get('query') or '').replace('|', '').strip()
     if len(raw_query) < 2 or len(raw_query) > 260:
         raise rr.RoundError('请先输入 2～260 字的定制诉求或眼前想要解决的难题')
@@ -9255,20 +9559,146 @@ def preview_custom_shop_draft(service, body):
         item_kind = 'auto'
     target_heroine = str(body.get('target_heroine') or '').strip()
     if target_heroine and target_heroine not in save_store.HEROINES:
-        target_heroine = ''
+        raise rr.RoundError(f'不支持的定制对象：{target_heroine}')
+    target_slot = str(body.get('target_slot') or '').strip().lower()
+    if target_slot and target_slot not in save_store.WARDROBE_SLOTS:
+        raise rr.RoundError(f'不支持的衣饰部位：{target_slot}')
+    if target_slot and item_kind == 'auto':
+        item_kind = 'wardrobe'
+    source_item_id = str(body.get('source_item_id') or '').strip()
+    max_budget_raw = body.get('max_budget')
+    max_budget = None
+    if max_budget_raw is not None and str(max_budget_raw).strip() != '':
+        try:
+            max_budget = int(max_budget_raw)
+        except (TypeError, ValueError):
+            raise rr.RoundError('实付预算上限须为正整数') from None
+        if max_budget < 1 or max_budget > 9999:
+            raise rr.RoundError('实付预算上限须在 1～9999 之间')
+    locked_raw = body.get('locked_constraints')
+    locked_constraints = dict(locked_raw) if isinstance(locked_raw, dict) else {}
+    if 'max_budget' in locked_constraints:
+        limit = locked_constraints['max_budget']
+        if type(limit) is not int or not 1 <= limit <= 9999 or max_budget not in (None, limit):
+            raise rr.RoundError('锁定预算无效或与实付预算冲突')
+        max_budget = limit
+    if locked_constraints.get('slot'):
+        slot = locked_constraints['slot']
+        if slot not in save_store.WARDROBE_SLOTS or (target_slot and target_slot != slot):
+            raise rr.RoundError('锁定部位无效或不一致')
+        target_slot = slot
+    if target_slot:
+        locked_constraints['slot'] = target_slot
+    if max_budget is not None:
+        locked_constraints['max_budget'] = max_budget
+    if re.search(r'不加魔法|别加魔法|不要魔法|无超凡|只要普通', raw_query):
+        locked_constraints['no_magic'] = True
+    if source_item_id:
+        locked_constraints.setdefault('keep_original', True)
+
+    revise_draft_id = str(body.get('revise_draft_id') or '').strip()
+    revise_index_raw = body.get('revise_index')
+    is_single_revise = bool(revise_draft_id)
+    revise_index = -1
+    if is_single_revise:
+        try:
+            revise_index = int(revise_index_raw)
+        except (TypeError, ValueError):
+            raise rr.RoundError('单处改稿缺少有效的方案序号（revise_index）') from None
+
     req_target = str(body.get('model_target') or '').strip().lower()
     if req_target and req_target not in ('secondary', 'primary'):
         raise rr.RoundError('模型目标仅支持 secondary（副模型）或 primary（主模型）')
 
     # Phase 1: Quick locked read-only snapshot
+    prev_draft_entry = None
+    source_item_obj = None
+    owned_alternatives = []
+    shelf_eviction_preview = []
     with service.store._locked():
         save_epoch = service._save_epoch()
         req_epoch = str(body.get('save_epoch') or '').strip()
         if req_epoch and req_epoch != save_epoch:
             raise rr.ConflictError('存档已切换，请刷新后再试')
+        if is_single_revise:
+            prev_draft_entry = service.get_shop_draft_entry(revise_draft_id, save_epoch)
+            prev_items = prev_draft_entry.get('items') or []
+            if not (0 <= revise_index < len(prev_items)):
+                raise rr.RoundError('单处改稿序号越界，请重新拟定')
+            if revise_index in (prev_draft_entry.get('bought_indices') or set()):
+                raise rr.RoundError('该方案此前已直购入囊，不可借改稿重新获得直购资格')
+            # Changing locked conditions requires a new quote, preserving the sibling offer.
+            pmeta = prev_draft_entry.get('meta') or {}
+            for field, value in (('target_heroine', target_heroine), ('target_slot', target_slot),
+                                 ('source_item_id', source_item_id), ('max_budget', max_budget)):
+                if value and pmeta.get(field) and value != pmeta[field]:
+                    raise rr.ConflictError('局部改稿不能更换原件、人物、部位或预算，请重新拟定')
+            if pmeta.get('include_scene_context') is False and 'include_scene_context' not in body:
+                include_scene = False
+            if not target_heroine and pmeta.get('target_heroine'):
+                target_heroine = str(pmeta['target_heroine'])
+            if not target_slot and pmeta.get('target_slot'):
+                target_slot = str(pmeta['target_slot'])
+            if not source_item_id and pmeta.get('source_item_id'):
+                source_item_id = str(pmeta['source_item_id'])
+            if max_budget is None and pmeta.get('max_budget'):
+                max_budget = int(pmeta['max_budget'])
+            if isinstance(pmeta.get('locked_constraints'), dict):
+                merged_locks = dict(pmeta['locked_constraints'])
+                if any(k in merged_locks and merged_locks[k] != v for k,v in locked_constraints.items()):
+                    raise rr.ConflictError('局部改稿不能更改已锁定条件，请重新拟定')
+                merged_locks.update(locked_constraints)
+                locked_constraints = merged_locks
+
         files = service.store._files()
         st_obj, _, _ = save_store.load_bundle(service.root, files)
         engine = rr._engine(service.root, service.root)
+
+        # Re-read source_item_id authoritatively from current save!
+        if source_item_id:
+            if not target_heroine:
+                raise rr.RoundError('指定改款原件（source_item_id）时必须同时指定目标人物（target_heroine）')
+            source_item_obj = engine.find_wardrobe_owned_item(st_obj, target_heroine, source_item_id)
+            if not source_item_obj:
+                raise rr.RoundError(f'{target_heroine} 的当前衣橱中未找到原件（{source_item_id}），可能已移出或切换了存档')
+            src_wm = source_item_obj.get('wardrobe') if isinstance(source_item_obj.get('wardrobe'), dict) else {}
+            src_slot = str(src_wm.get('slot') or '').strip().lower()
+            if target_slot and src_slot and target_slot != src_slot:
+                raise rr.RoundError(f'原件「{source_item_obj["name"]}」属于 {src_slot} 部位，与指定的 {target_slot} 不符')
+            if not target_slot and src_slot:
+                target_slot = src_slot
+                locked_constraints['slot'] = src_slot
+            item_kind = 'wardrobe'
+
+        # Collect zero-cost owned alternatives (her closet + protagonist's bag matching target_slot)
+        if target_heroine and target_slot:
+            hbox_alt = engine._get_heroine_wardrobe_box(st_obj, target_heroine)
+            for wi in (hbox_alt.get('owned') or []):
+                wm_a = wi.get('wardrobe') if isinstance(wi.get('wardrobe'), dict) else {}
+                if wm_a.get('slot') == target_slot or target_slot in (wm_a.get('occupies') or ()):
+                    clean_nm_a = save_store.strip_wardrobe_channel_tag(wi.get('name', ''))
+                    owned_alternatives.append({
+                        'location': 'wardrobe',
+                        'heroine': target_heroine,
+                        'item_id': wi['id'],
+                        'name': wi['name'],
+                        'cost': 0,
+                        'zero_cost_tip': f'无需消费，可先在剧情里帮{target_heroine}调整原件「{clean_nm_a}」（如卷短或换穿法），原件保留',
+                    })
+            for bag_it in ((st_obj.get('items') or {}).get('active') or []):
+                if not isinstance(bag_it, dict) or not bag_it.get('id'):
+                    continue
+                bm_a = save_store.infer_wardrobe_meta(bag_it)
+                if bm_a and (bm_a.get('slot') == target_slot or target_slot in (bm_a.get('occupies') or ())):
+                    owned_alternatives.append({
+                        'location': 'bag',
+                        'heroine': target_heroine,
+                        'item_id': bag_it['id'],
+                        'name': bag_it['name'],
+                        'cost': 0,
+                        'zero_cost_tip': f'行囊中已有「{bag_it["name"]}」，可直接前往行囊赠予{target_heroine}',
+                    })
+
         memory_text = (files.get(rr.FILES[0]) or b'').decode('utf-8', errors='replace')
         um = read_shop_unlock_metrics_full(engine, memory_text)
         host_charm = int(((st_obj.get('panels') or {}).get('系统宿主') or {}).get('魅力', um['host_charm']) or um['host_charm'])
@@ -9277,15 +9707,19 @@ def preview_custom_shop_draft(service, body):
 
         static_cat = load_shop_catalog(service.root)
         dyn_items = list((st_obj.get('shop') or {}).get('dynamic_catalog') or [])
+        if len(dyn_items) >= SHOP_DYNAMIC_LIMIT:
+            evict_cnt = len(dyn_items) - SHOP_DYNAMIC_LIMIT + 1
+            shelf_eviction_preview = [str(x.get('name') or x.get('id') or '') for x in dyn_items[:evict_cnt] if isinstance(x, dict)]
         redeemed = dict((st_obj.get('shop') or {}).get('redeemed') or {})
         all_catalog_by_id = {}
         existing_names = set()
-        catalog_brief = []
+        catalog_scored = []
         for it in (list(static_cat['items']) + dyn_items):
             if not isinstance(it, dict) or not it.get('id'):
                 continue
             iid = it['id']
-            existing_names.add(str(it.get('name') or ''))
+            iname = str(it.get('name') or '')
+            existing_names.add(iname)
             bought = int(redeemed.get(iid, 0) or 0)
             cap = it.get('max_per_save')
             sold_out = (cap is not None and bought >= int(cap))
@@ -9307,40 +9741,116 @@ def preview_custom_shop_draft(service, body):
                 'sold_out': sold_out,
             }
             if not sold_out:
-                catalog_brief.append({
-                    'id': iid,
-                    'name': it.get('name', ''),
-                    'shelf': it.get('shelf', 'abyss'),
-                    'grade': it.get('grade', 'T1'),
-                    'price': ep,
-                    'unlocked': unlocked_it,
-                    'is_wardrobe': bool(it.get('wardrobe')),
-                    'summary': str(it.get('desc') or '')[:42],
-                })
+                wm_it = it.get('wardrobe') if isinstance(it.get('wardrobe'), dict) else None
+                explicitly_named = bool((iid in raw_query) or (len(iname) >= 2 and iname in raw_query))
+                score = 0
+                if explicitly_named:
+                    score += 1000
+                if target_slot:
+                    if wm_it and (wm_it.get('slot') == target_slot or target_slot in (wm_it.get('occupies') or ())):
+                        score += 100
+                    elif item_kind == 'wardrobe':
+                        score -= 50
+                elif item_kind == 'wardrobe' and wm_it:
+                    score += 60
+                if target_heroine and target_heroine in (it.get('preferred_by') or ()):
+                    score += 25
+                if max_budget is not None and ep <= max_budget:
+                    score += 20
+                if preferred_shelf != 'auto' and it.get('shelf') == preferred_shelf:
+                    score += 15
+                if unlocked_it:
+                    score += 10
+                catalog_scored.append((
+                    score,
+                    explicitly_named,
+                    {
+                        'id': iid,
+                        'name': iname,
+                        'shelf': it.get('shelf', 'abyss'),
+                        'grade': it.get('grade', 'T1'),
+                        'price': ep,
+                        'unlocked': unlocked_it,
+                        **({'slot': wm_it.get('slot')} if wm_it else {}),
+                        'summary': str(it.get('desc') or '')[:42],
+                    },
+                ))
+        # Privacy boundary: when include_scene=False, DO NOT collect scene context, quotes, or memories!
         scene_ctx = _collect_scene_context_for_shop_forge(service, st_obj, files) if include_scene else None
 
-    # Prioritize matching items in catalog_brief without blindly dropping wardrobe/dynamic items
-    if item_kind == 'wardrobe':
-        ordered_brief = [c for c in catalog_brief if c.get('is_wardrobe')] + [c for c in catalog_brief if not c.get('is_wardrobe')]
-    else:
-        ordered_brief = catalog_brief
-    trimmed_brief = [{k: v for k, v in c.items() if k != 'is_wardrobe'} for c in ordered_brief[:65]]
+    # Local ranking: send top 4..8 relevant candidates for targeted queries (slot/source/budget),
+    # or include all explicit wardrobe items when open-ended wardrobe browsing; full catalog stays checked server-side
+    catalog_scored.sort(key=lambda t: t[0], reverse=True)
+    is_targeted_query = bool(target_slot or source_item_id or max_budget is not None or is_single_revise)
+    brief_limit = 8 if is_targeted_query else 16
+    explicit_rows = [row for _, is_ex, row in catalog_scored if is_ex]
+    other_rows = [row for sc_v, is_ex, row in catalog_scored if (not is_ex) and (not target_slot or sc_v > 0)]
+    if not other_rows and not target_slot:
+        other_rows = [row for _, is_ex, row in catalog_scored if not is_ex]
+    trimmed_brief = []
+    seen_brief_ids = set()
+    for row in explicit_rows + other_rows:
+        if row['id'] in seen_brief_ids:
+            continue
+        seen_brief_ids.add(row['id'])
+        trimmed_brief.append(row)
+        if len(trimmed_brief) >= brief_limit and len(seen_brief_ids) >= len(explicit_rows):
+            break
 
     # Phase 2: Unlocked seamless AI forge (1 auto-retry on validation error; zero save mutations)
     payload = {
         'player_query': raw_query,
         'item_kind': item_kind,
         **({'target_heroine': target_heroine} if target_heroine else {}),
+        **({'target_slot': target_slot} if target_slot else {}),
         'preferred_shelf': preferred_shelf,
         'constraints': {
             'max_grade': unlocked_grade,
             'max_buff_turns': _FUSION_GRADE_MAX_TURNS[unlocked_grade],
             'max_buff_level': f'L{_FUSION_GRADE_MAX_LEVEL[unlocked_grade]}',
             'max_aura_level': f'L{_FUSION_GRADE_MAX_AURA[unlocked_grade]}',
+            **({'max_effective_budget': max_budget} if max_budget is not None else {}),
+            **({'locked_constraints': locked_constraints} if locked_constraints else {}),
             'existing_names_forbidden_to_duplicate': sorted(existing_names),
         },
         'existing_catalog': trimmed_brief,
     }
+    if source_item_obj is not None:
+        src_wm_p = source_item_obj.get('wardrobe') or {}
+        pref = (source_item_obj.get('followup') or {}).get('preference') or {}
+        if include_scene and not pref.get('resolved') and pref.get('quote') and {target_heroine, '徐志北'} <= set(pref.get('known_by') or []):
+            payload['shared_preference'] = pref['quote'][:80]
+        payload['source_item'] = {
+            'id': source_item_obj['id'],
+            'name': save_store.strip_wardrobe_channel_tag(source_item_obj['name']),
+            'desc': source_item_obj.get('desc', '')[:120],
+            'slot': src_wm_p.get('slot', ''),
+            'layer': src_wm_p.get('layer', ''),
+            'boldness': src_wm_p.get('boldness', 1),
+            'keep_original': True,
+        }
+    if is_single_revise and prev_draft_entry is not None:
+        base_rev_item = prev_draft_entry['items'][revise_index]
+        # Allow keeping the same name when revising only this single slot? Better: exclude other sibling draft names!
+        other_draft_names = {
+            str(it.get('name') or '')
+            for idx_o, it in enumerate(prev_draft_entry['items'])
+            if idx_o != revise_index
+        }
+        payload['revision_mode'] = {
+            'revise_index': revise_index,
+            'original_draft_item': {
+                'name': base_rev_item.get('name', ''),
+                'grade': base_rev_item.get('grade', 'T1'),
+                'price': base_rev_item.get('base_price', base_rev_item.get('price', 14)),
+                'desc': base_rev_item.get('desc', ''),
+                'system_effect': base_rev_item.get('system_effect', ''),
+                **({'wardrobe': base_rev_item['wardrobe']} if isinstance(base_rev_item.get('wardrobe'), dict) else {}),
+            },
+            'instruction': '仅针对这一款进行局部修改，严格保留未要求改动的设计与锁定条件，只输出 1 条 custom_items',
+        }
+        existing_names = existing_names | other_draft_names
+        payload['constraints']['existing_names_forbidden_to_duplicate'] = sorted(existing_names)
     if scene_ctx is not None:
         payload['scene_context'] = scene_ctx
 
@@ -9374,6 +9884,10 @@ def preview_custom_shop_draft(service, body):
                 um=um,
                 charm_disc=charm_disc,
                 item_kind=item_kind,
+                target_slot=target_slot,
+                max_budget=max_budget,
+                locked_constraints=locked_constraints,
+                max_items=1 if is_single_revise else 2,
             )
             break
         except rr.RoundError as exc:
@@ -9382,7 +9896,48 @@ def preview_custom_shop_draft(service, body):
                 raise rr.RoundError(f'{op_label}推演未通过规则校验：{last_err}') from exc
 
     assert validated is not None
-    draft_id = service.save_shop_draft(save_epoch, validated['items'], query=raw_query)
+    revision_diff = None
+    final_items = validated['items']
+    inherited_bought = set()
+    if is_single_revise and prev_draft_entry is not None:
+        old_item = prev_draft_entry['items'][revise_index]
+        new_item = validated['items'][0]
+        final_items = copy.deepcopy(prev_draft_entry['items'])
+        final_items[revise_index] = new_item
+        inherited_bought = set(prev_draft_entry.get('bought_indices') or set())
+        price_delta = int(new_item.get('effective_price', 0)) - int(old_item.get('effective_price', 0))
+        revision_diff = {
+            'revised_index': revise_index,
+            'old_name': old_item.get('name', ''),
+            'new_name': new_item.get('name', ''),
+            'old_price': int(old_item.get('effective_price', 0)),
+            'new_price': int(new_item.get('effective_price', 0)),
+            'price_delta': price_delta,
+            'old_desc': old_item.get('desc', ''),
+            'new_desc': new_item.get('desc', ''),
+        }
+
+    draft_meta = {
+        'include_scene_context': include_scene,
+        'target_heroine': target_heroine,
+        'target_slot': target_slot,
+        'source_item_id': source_item_id,
+        'max_budget': max_budget,
+        'locked_constraints': locked_constraints,
+    }
+    with service.store._locked():
+        if save_epoch != service._save_epoch() or rr._revision(files) != rr._revision(service.store._files()):
+            raise rr.ConflictError('推演期间存档已变化，请重新拟定')
+        if is_single_revise:
+            parent = service.get_shop_draft_entry(revise_draft_id, save_epoch)
+            if revise_index in parent['bought_indices']:
+                raise rr.ConflictError('原方案已购买，请重新拟定')
+            inherited_bought.update(parent['bought_indices'])
+        draft_id = service.save_shop_draft(
+            save_epoch, final_items, query=raw_query, meta=draft_meta, bought_indices=inherited_bought,
+        )
+        if is_single_revise:
+            service.link_shop_draft_siblings(revise_draft_id, draft_id, revise_index)
     return {
         'status': 'ok',
         'draft_id': draft_id,
@@ -9390,10 +9945,18 @@ def preview_custom_shop_draft(service, body):
         'query': raw_query,
         'item_kind': item_kind,
         'target_heroine': target_heroine,
+        'target_slot': target_slot,
+        'source_item_id': source_item_id,
+        'max_budget': max_budget,
+        'locked_constraints': locked_constraints,
         'include_scene_context': include_scene,
         'scene_diagnosis': validated['scene_diagnosis'],
+        'owned_alternatives': owned_alternatives,
         'existing_recommendations': validated['existing_recommendations'],
-        'items': validated['items'],
+        'items': final_items,
+        'revision_diff': revision_diff,
+        'shelf_eviction_preview': shelf_eviction_preview,
+        'shelf_eviction_ids': [x['id'] for x in dyn_items[:len(shelf_eviction_preview)]],
         'points': int(((st_obj.get('panels') or {}).get('系统宿主') or {}).get('积分', 0) or 0),
         'unlocked_grade': unlocked_grade,
         'model_target': str(llm_meta.get('target') or req_target or 'secondary'),
@@ -9401,6 +9964,54 @@ def preview_custom_shop_draft(service, body):
         'protocol': str(llm_meta.get('protocol') or ''),
         'duration_ms': int(llm_meta.get('duration_ms') or 0),
     }
+
+
+def _check_shop_eviction(items, body, *, adding=True):
+    count = max(0, len(items) + 1 - SHOP_DYNAMIC_LIMIT) if adding else 0
+    expected = [it['id'] for it in items[:count]]
+    if body.get('confirmed_eviction_ids', []) != expected:
+        raise rr.ConflictError('待移出商品与确认内容不一致，请刷新货架后重新确认')
+
+
+def decide_shop_proposal(service, body):
+    with service.store._locked():
+        guard = _guard_deterministic_tx(service, body,
+            {'request_id','base_revision','save_epoch','index','name','decision'},
+            '处理待上架提案', optional_keys=('confirmed_eviction_ids',))
+        if guard['replayed']:
+            return {'status':'committed', 'receipt':guard['receipt'], 'replayed':True}
+        st, layers, _ = save_store.load_bundle(service.root, guard['files'])
+        box = st['shop']
+        pending = box.get('pending_restock_proposals') or []
+        idx = body['index']
+        if type(idx) is not int or not 0 <= idx < len(pending) or pending[idx]['name'] != body['name']:
+            raise rr.ConflictError('提案已变化，请刷新')
+        proposal = pending.pop(idx)
+        details = {'kind':'shop_proposal', 'item_name':proposal['name'], 'decision':body['decision']}
+        if body['decision'] == 'list':
+            dyn = box['dynamic_catalog']
+            _check_shop_eviction(dyn, body)
+            if any(row['name'].strip().casefold() == proposal['name'].strip().casefold()
+                   for row in [*dyn, *load_shop_catalog(service.root)['items']]):
+                raise rr.ConflictError('已有同名商品，请核对后放弃重复提案')
+            seq = _alloc_next_dyn_seq(box)
+            proposal.pop('pending_reason', None)
+            proposal['id'] = f'DYN-{seq:03d}'
+            product = save_store.normalize_dynamic_shop_item(proposal)
+            if not product:
+                raise rr.RoundError('提案已失效')
+            details['shop_id'] = product['id']
+            details['evicted'] = _append_dynamic_catalog_with_eviction(box, [product], next_seq=seq+1)
+        elif body['decision'] != 'dismiss':
+            raise rr.RoundError('请选择上架或放弃')
+        with tempfile.TemporaryDirectory(prefix='work-', dir=service.store.runtime) as tmp:
+            stage = Path(tmp)
+            for name, raw in guard['files'].items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            save_store.save_bundle(stage, st, layers)
+            receipt = _publish_deterministic_stage(service, guard, stage, details)
+        return {'status':'committed', 'receipt':receipt, 'replayed':False}
 
 
 def commit_custom_shop_draft(service, body):
@@ -9421,12 +10032,14 @@ def commit_custom_shop_draft(service, body):
             service, body,
             {'request_id', 'base_revision', 'save_epoch', 'draft_id', 'draft_index', 'mode'},
             '确认定制商品',
+            optional_keys=('expected_price', 'confirmed_eviction_ids'),
         )
         if guard['replayed']:
             return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
         draft_item = service.get_shop_draft_item(draft_id, service._save_epoch(), draft_index)
         if mode == 'buy' and draft_item.get('_already_bought'):
             raise rr.RoundError(f"定制草案「{draft_item.get('name', '')}」已通过工坊直购入囊，如需继续购买请前往商城货架兑换")
+        meta = service.get_shop_draft_entry(draft_id, service._save_epoch())['meta']
         draft_query = str(draft_item.get('_draft_query') or draft_item.get('query') or '').strip()
         files = guard['files']
         stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
@@ -9448,6 +10061,11 @@ def commit_custom_shop_draft(service, body):
                 raise rr.RoundError(f"「{draft_item['name']}」已在商城固定目录中，请直接兑换")
 
             evicted_names = []
+            if meta.get('source_item_id'):
+                source = engine.find_wardrobe_owned_item(st_obj, meta['target_heroine'], meta['source_item_id'])
+                if not source or (source.get('wardrobe') or {}).get('slot') != meta.get('target_slot'):
+                    raise rr.ConflictError('改款原件已变更，请返回衣橱重新拟定')
+            _check_shop_eviction(dyn_list, body, adding=existing_dyn is None)
             if existing_dyn is None:
                 seq_num = _alloc_next_dyn_seq(shop_box)
                 dyn_id = f'DYN-{seq_num:03d}'
@@ -9482,6 +10100,8 @@ def commit_custom_shop_draft(service, body):
                 )
             else:
                 product = save_store.normalize_dynamic_shop_item(existing_dyn) or existing_dyn
+                if any(product.get(k) != draft_item.get(k) for k in ('desc', 'system_effect', 'grade', 'usage_mode', 'wardrobe')) or product['price'] != draft_item['base_price']:
+                    raise rr.ConflictError('货架已有不同的同名商品，请重新拟定')
                 dyn_id = product['id']
 
             runtime = state(service.root, files) if enabled(service.root) else {'memory_round': 1, 'clock': None}
@@ -9536,6 +10156,17 @@ def commit_custom_shop_draft(service, body):
             eff_price, _, biz_disc = effective_shop_price(
                 int(product['price']), product.get('shelf', 'abyss'), charm_disc=charm_disc, host_biz=um['host_biz'],
             )
+            cap_price = meta.get('max_budget') or (meta.get('locked_constraints') or {}).get('max_budget')
+            if cap_price and eff_price > int(cap_price):
+                raise rr.ConflictError('当前实付已超出预算，请重新拟定')
+            if draft_item.get('effective_price') is not None and eff_price != draft_item['effective_price']:
+                raise rr.ConflictError('定制报价已变动，请重新拟定')
+            if body.get('expected_price') is not None:
+                exp_p = body['expected_price']
+                if type(exp_p) is not int or exp_p < 0:
+                    raise rr.RoundError('请重新确认实付积分')
+                if exp_p != eff_price:
+                    raise rr.ConflictError(f"商品实付价格已变动（原 {exp_p} → 现 {eff_price} 积分），请刷新确认后再买")
             if points < eff_price:
                 raise rr.RoundError(f"当前积分不足（需要 {eff_price}，现有 {points}）")
 
@@ -9554,6 +10185,7 @@ def commit_custom_shop_draft(service, body):
             disc_note = f"（{' · '.join(disc_parts)}）" if disc_parts else ''
             entry = {
                 'name': product['name'],
+                'catalog_id': product['id'],
                 'type': product['type'],
                 'category': product.get('category', 'sensual'),
                 'grade': product.get('grade', 'T1'),
@@ -9625,9 +10257,10 @@ def commit_custom_shop_draft(service, body):
 
 
 def wardrobe_equip_direct(service, body):
-    """Zero-stamina 2PC WAL direct equip for eligible wardrobe items (boldness<=1 / worn_count>=1 in safe privacy / Lv.4)."""
+    """Zero-stamina 2PC WAL direct equip for eligible wardrobe items using unified scene + gate + conflict checks."""
     heroine = str(body.get('heroine') or '').strip()
     item_id = str(body.get('item_id') or '').strip()
+    confirm_replace_pinned = body.get('confirm_replace_pinned') is True
     if heroine not in save_store.HEROINES:
         raise rr.RoundError('请选择有效的女主衣橱对象')
     if not item_id:
@@ -9637,6 +10270,7 @@ def wardrobe_equip_direct(service, body):
             service, body,
             {'request_id', 'base_revision', 'save_epoch', 'heroine', 'item_id'},
             '立即换穿衣饰',
+            optional_keys=('confirm_replace_pinned',),
         )
         if guard['replayed']:
             return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
@@ -9651,10 +10285,16 @@ def wardrobe_equip_direct(service, body):
             w_item = engine.find_wardrobe_owned_item(st_obj, heroine, item_id)
             if not w_item:
                 raise rr.RoundError(f'{heroine} 的私人衣橱中未找到该件衣物')
-            priv_now = str(((st_obj.get('intimate') or {}).get('privacy')) or 'open_public')
-            gate = engine.evaluate_wardrobe_wear_gate(st_obj, heroine, w_item, privacy=priv_now, in_story=False)
-            if not gate['direct_allowed']:
-                raise rr.RoundError(f"当前暂不支持直接换穿：{gate['direct_reason']}（请改用「带入下幕请她换上」）")
+            ctx = engine.evaluate_wardrobe_direct_equip_context(
+                st_obj, heroine, w_item,
+                root=service.root,
+                allow_replace_pinned=confirm_replace_pinned,
+            )
+            if not ctx['direct_allowed']:
+                raise rr.RoundError(f"当前暂不支持直接换穿：{ctx['direct_reason']}（请改用「带入下幕请她换上」或「留到下次更衣」）")
+            if ctx['needs_pin_confirm'] and not confirm_replace_pinned:
+                c_names = '、'.join(c['name'] for c in ctx['conflicts']['pinned_conflicts'])
+                raise rr.RoundError(f"换穿将替换已固定的「{c_names}」，请确认覆盖或先解除固定")
             runtime = state(service.root, files) if enabled(service.root) else {'memory_round': 1}
             res = engine.equip_wardrobe_item(
                 st_obj, heroine, w_item['id'],
@@ -9671,6 +10311,75 @@ def wardrobe_equip_direct(service, body):
                 'slot_label': save_store.WARDROBE_SLOT_LABELS.get(res['slot'], res['slot']),
                 'occupies': res['occupies'],
                 'replaced': res['replaced'],
+            })
+            return {'status': 'committed', 'receipt': receipt, 'replayed': False}
+        finally:
+            shutil.rmtree(stage)
+
+
+def wardrobe_set_pending_wear(service, body):
+    """Zero-stamina 2PC WAL endpoint to stage or clear a heroine's single `pending_wear` candidate for next change."""
+    heroine = str(body.get('heroine') or '').strip()
+    item_id = str(body.get('item_id') or '').strip()
+    context = str(body.get('context') or 'next_change').strip()[:24]
+    note = str(body.get('note') or '').strip()[:64]
+    if heroine not in save_store.HEROINES:
+        raise rr.RoundError('请选择有效的女主衣橱对象')
+    if context not in ('next_change', 'home', 'private', 'studio', 'outing'):
+        context = 'next_change'
+    with service.store._locked():
+        guard = _guard_deterministic_tx(
+            service, body,
+            {'request_id', 'base_revision', 'save_epoch', 'heroine', 'item_id'},
+            '留到下次更衣',
+            optional_keys=('context', 'note'),
+        )
+        if guard['replayed']:
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        files = guard['files']
+        stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
+        try:
+            for name, raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            engine = rr._engine(service.root, stage)
+            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            intl = st_obj.setdefault('intimate', save_store.default_intimate())
+            daily_map = intl.setdefault('daily_outfit', save_store.default_daily_outfit())
+            d_entry = daily_map.setdefault(heroine, save_store.default_daily_outfit()[heroine])
+            if not item_id:
+                d_entry['pending_wear'] = None
+                save_store.save_bundle(stage, st_obj, layers)
+                receipt = _publish_deterministic_stage(service, guard, stage, {
+                    'kind': 'wardrobe_pending_wear',
+                    'heroine': heroine,
+                    'item_id': '',
+                    'item_name': '',
+                    'cleared': True,
+                })
+                return {'status': 'committed', 'receipt': receipt, 'replayed': False}
+            w_item = engine.find_wardrobe_owned_item(st_obj, heroine, item_id)
+            if not w_item:
+                raise rr.RoundError(f'{heroine} 的私人衣橱中未找到该件衣物')
+            clk = ((st_obj.get('lifecycle') or {}).get('clock') or {})
+            runtime = state(service.root, files) if enabled(service.root) else {'memory_round': 1}
+            d_entry['pending_wear'] = {
+                'item_id': w_item['id'],
+                'item_name': w_item['name'],
+                'context': context,
+                'proposed_day': max(1, int(clk.get('day') or 1)),
+                'proposed_round': max(1, int(runtime.get('memory_round') or 1)),
+                'source': 'panel',
+                'note': note or '下次合适更衣机会时的候选（是否换穿由她决定）',
+            }
+            save_store.save_bundle(stage, st_obj, layers)
+            receipt = _publish_deterministic_stage(service, guard, stage, {
+                'kind': 'wardrobe_pending_wear',
+                'heroine': heroine,
+                'item_id': w_item['id'],
+                'item_name': w_item['name'],
+                'context': context,
+                'cleared': False,
             })
             return {'status': 'committed', 'receipt': receipt, 'replayed': False}
         finally:

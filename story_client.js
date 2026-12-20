@@ -688,19 +688,38 @@
   const bagExpandedIds = new Set();
   let justAcquiredItemId = '';
   let justAcquiredTimer = 0;
-  let shopForgeState = {
+  let shopEntryContext = null;
+  const freshForge = () => ({
     open: false,
     query: '',
     itemKind: 'auto',
     targetHeroine: '',
+    targetSlot: '',
+    sourceItemId: '',
+    sourceItemName: '',
+    maxBudget: '',
+    noMagic: false,
+    keepOriginal: true,
     includeScene: true,
     shelf: 'auto',
     target: '',
     busy: false,
     error: '',
     draft: null,
-    committingIdx: -1
-  };
+    committingIdx: -1,
+    reviseIdx: -1,
+    reviseQuery: ''
+  });
+  let shopForgeState = freshForge();
+  let forgeSequence = 0, shopSequence = 0;
+  function leaveWardrobeShop() {
+    if (!shopEntryContext) return;
+    const prior = shopEntryContext.filters;
+    if (prior) [activeShopShelf, activeShopCat, activeShopFilter] = prior;
+    ++forgeSequence;
+    shopEntryContext = null;
+    shopForgeState = freshForge();
+  }
   let wardrobeBusy = false;
   const wardrobeSelectedSlot = {};
   const rosterFoldOpenState = {};
@@ -742,8 +761,20 @@
     return out;
   }
 
-  async function directEquipWardrobe(heroine, itemId) {
+  async function directEquipWardrobe(heroine, itemId, itemObj = null) {
     if (wardrobeBusy || shopBusy || !canTransactDeterministic()) return;
+    const repNames = Array.isArray(itemObj?.replaced_preview) ? itemObj.replaced_preview : [];
+    const pinConfs = Array.isArray(itemObj?.pinned_conflicts) ? itemObj.pinned_conflicts : [];
+    let confirmPinned = false;
+    if (pinConfs.length || repNames.length) {
+      const msgParts = [];
+      if (repNames.length) msgParts.push('将替换当前穿着：' + repNames.join('、'));
+      if (pinConfs.length) msgParts.push('包含已固定衣饰：' + pinConfs.map(c => c.name).join('、') + '（确认将覆盖固定件）');
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        if (!window.confirm(msgParts.join('\n') + '\n确认继续换穿吗？')) return;
+      }
+      confirmPinned = pinConfs.length > 0;
+    }
     haptic(12);
     uiCue('tap');
     wardrobeBusy = true;
@@ -754,7 +785,8 @@
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         heroine,
-        item_id: itemId
+        item_id: itemId,
+        ...(confirmPinned ? { confirm_replace_pinned: true } : {})
       });
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
@@ -769,6 +801,111 @@
       wardrobeBusy = false;
       renderWorld(true);
     }
+  }
+
+  async function setWardrobePendingWear(heroine, itemId = '', context = 'next_change') {
+    if (wardrobeBusy || shopBusy || !canTransactDeterministic()) return;
+    haptic(10);
+    uiCue('tap');
+    wardrobeBusy = true;
+    renderWorld(true);
+    try {
+      const res = await api('wardrobe/pending-wear', {
+        request_id: makeReqId('wd_pw'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch,
+        heroine,
+        item_id: itemId || '',
+        context
+      });
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      const rcpt = res?.receipt || {};
+      toast(rcpt.cleared ? `已取消${heroine}的下次更衣候选` : `已将「${rcpt.item_name || '衣饰'}」留作${heroine}下次更衣候选`);
+    } catch (e) {
+      uiCue('warn', { force: true });
+      toast(e?.message || '未能更新更衣候选');
+    } finally {
+      wardrobeBusy = false;
+      renderWorld(true);
+    }
+  }
+
+  function openShopFromWardrobe({ heroine, slot = '', sourceItem = null, reasonQuote = '', openForge = false } = {}) {
+    haptic(8);
+    const curInputVal = $('input')?.value || '';
+    const savedAtt = pendingItemAttachment ? JSON.parse(JSON.stringify(pendingItemAttachment)) : null;
+    leaveWardrobeShop();
+    ++forgeSequence;
+    const preference = sourceItem?.followup?.preference;
+    if (!preference?.known_by?.includes('徐志北') || !preference.known_by.includes(heroine) || preference.resolved) reasonQuote = '';
+    shopEntryContext = {
+      filters: [activeShopShelf, activeShopCat, activeShopFilter],
+      heroine: heroine || '',
+      slot: slot || '',
+      sourceItemId: sourceItem?.id || '',
+      sourceItemName: sourceItem?.name || '',
+      reasonQuote: reasonQuote || '',
+      strictWearable: Boolean(slot),
+      relaxToGift: false,
+      returnTab: 'roster',
+      returnHeroine: heroine || selectedChar || '沈知韫',
+      returnSlot: slot || '',
+      returnScrollTop: $('worldContent')?.scrollTop || 0,
+      savedComposerText: curInputVal,
+      savedAttachment: savedAtt,
+      epoch: cache.epoch
+    };
+    activeShopCat = activeShopFilter = 'all';
+    const defaultQuery = sourceItem ? ('基于「' + sourceItem.name + '」局部改款，原件保留') : '';
+    shopForgeState = {
+      ...freshForge(), includeScene: shopForgeState.includeScene,
+      open: Boolean(openForge || sourceItem),
+      itemKind: 'wardrobe',
+      targetHeroine: heroine || '',
+      targetSlot: slot || '',
+      sourceItemId: sourceItem?.id || '',
+      sourceItemName: sourceItem?.name || '',
+      keepOriginal: true,
+      query: defaultQuery,
+      draft: null,
+      error: '',
+      committingIdx: -1,
+      reviseIdx: -1,
+      reviseQuery: ''
+    };
+    openHub('shop', '', { preserveShopContext: true });
+  }
+
+  function returnFromShopContext() {
+    const ctx = shopEntryContext;
+    if (!ctx || ctx.epoch !== cache.epoch) {
+      shopEntryContext = null;
+      openHub('roster');
+      return;
+    }
+    const targetChar = ctx.returnHeroine || selectedChar;
+    const targetSlot = ctx.returnSlot || '';
+    const scrollPos = Number(ctx.returnScrollTop || 0);
+    const currentText = $('input')?.value || '';
+    const changed = (currentText.trim() && currentText !== ctx.savedComposerText) ||
+      (pendingItemAttachment && JSON.stringify(pendingItemAttachment) !== JSON.stringify(ctx.savedAttachment));
+    if ((ctx.savedComposerText || ctx.savedAttachment) && (!changed ||
+        window.confirm('当前草稿或动作已更改。确定恢复进商城前的输入与动作，取消保留当前内容。'))) {
+      syncDraftInputs(ctx.savedComposerText);
+      pendingItemAttachment = ctx.savedAttachment;
+      renderSheetAttachBar();
+      save();
+    }
+    if (targetChar && targetSlot) {
+      wardrobeSelectedSlot[targetChar] = targetSlot;
+      rosterFoldOpenState[targetChar + ':wardrobe'] = true;
+    }
+    leaveWardrobeShop();
+    openHub(ctx.returnTab || 'roster', targetChar);
+    requestAnimationFrame(() => {
+      if ($('worldContent')) $('worldContent').scrollTop = scrollPos;
+    });
   }
 
   async function directUnequipWardrobe(heroine, slot) {
@@ -2255,6 +2392,8 @@
   }
 
   function attachOperationToComposer({ operation, label, defaultAction, append = false }) {
+    const prevInput = String($('input')?.value || '');
+    const prevAttach = pendingItemAttachment;
     const isBatchable = operation && (operation.code === 'transfer_item' || operation.code === 'use_item');
     const existingList = (
       pendingItemAttachment && Array.isArray(pendingItemAttachment.items)
@@ -2281,7 +2420,12 @@
         }
         usedById.set(op.item_id, sum);
       }
-      pendingItemAttachment = rebuildBatchAttachment(candidate);
+      if (prevAttach && !existingList.length && !window.confirm('替换当前挂载？取消可保留原输入与动作。')) return;
+      const nextAttachment = rebuildBatchAttachment(candidate);
+      const combinedDraft = nextAttachment.defaultAction || '';
+      if (!append && combinedDraft && prevInput.trim() && prevInput.trim() !== combinedDraft.trim() &&
+          !window.confirm('用组合动作替换未发送的草稿？取消会保留原输入和原挂载。')) return;
+      pendingItemAttachment = nextAttachment;
       bagPickerState = null;
       if (append) {
         renderSheetAttachBar();
@@ -2290,12 +2434,15 @@
         toast('已加入本轮道具组合（当前 ' + candidate.length + '/4 项），可继续添加或一键去发送');
         return;
       }
-      const combinedDraft = pendingItemAttachment.defaultAction || '';
       if (combinedDraft) {
         syncDraftInputs(combinedDraft);
         save();
       }
     } else {
+      if (prevAttach && JSON.stringify(prevAttach.operation) !== JSON.stringify(operation) && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        const okSwap = window.confirm('当前已挂载「' + prevAttach.label + '」。是否替换为「' + label + '」？（点取消将保持原挂载与原输入不变）');
+        if (!okSwap) return;
+      }
       pendingItemAttachment = {
         operation,
         label,
@@ -2303,7 +2450,7 @@
         items: isBatchable ? [{ operation, label, defaultAction: defaultAction || '' }] : null
       };
       bagPickerState = null;
-      if (!($('input')?.value || '').trim() && defaultAction) {
+      if (!prevInput.trim() && defaultAction) {
         syncDraftInputs(defaultAction);
         save();
       }
@@ -2344,16 +2491,20 @@
   }
 
   async function loadShop(force = false, { silentStart = false } = {}) {
-    if (shopLoading) return;
+    if (shopLoading && !force) return;
     if (!force && shopCatalog && shopCatalog.revision === snapshot?.revision && shopCatalog.save_epoch === cache.epoch) return;
+    const seq = ++shopSequence, epoch = cache.epoch;
     shopLoading = true;
     shopError = '';
     if (!silentStart && $('worldDialog')?.open && activeHubTab === 'shop') renderWorld(true);
     try {
-      shopCatalog = await api('shop');
+      const data = await api('shop');
+      if (seq === shopSequence && epoch === cache.epoch && data.save_epoch === epoch) shopCatalog = data;
     } catch (e) {
+      if (seq !== shopSequence) return;
       shopError = e.message || '商城目录加载失败';
     } finally {
+      if (seq !== shopSequence) return;
       shopLoading = false;
       if ($('worldDialog')?.open && activeHubTab === 'shop') renderWorld(true);
     }
@@ -2412,7 +2563,7 @@
       item_combine: '融合炼成新道具',
       shop_custom_buy: '定制奇物已入囊',
       shop_custom_list: '定制方案已上架',
-      shop_redeem: '道具已购入入囊'
+      shop_redeem: '道具已入囊'
     };
     if ($('itemAcquiredEyebrow')) $('itemAcquiredEyebrow').textContent = eyebrowMap[kind] || '深渊天平 · 收获回执';
     if ($('itemAcquiredHeading')) $('itemAcquiredHeading').textContent = titleMap[kind] || '道具已入囊';
@@ -2533,13 +2684,19 @@
     openSheetDialog(dlg);
   }
 
-  async function previewCustomShopDraft() {
+  async function previewCustomShopDraft({ reviseIndex = -1, reviseQuery = '' } = {}) {
     if (shopForgeState.busy || shopBusy) return;
-    const q = String(shopForgeState.query || '').trim();
+    const isRevise = Number.isInteger(reviseIndex) && reviseIndex >= 0 && Boolean(shopForgeState.draft?.draft_id);
+    const q = String(isRevise ? reviseQuery : (shopForgeState.query || '')).trim();
     if (q.length < 2) {
-      toast('请先输入想要定制的效果或眼前遇到的难题');
+      toast(isRevise ? '请输入要局部修改的具体内容（至少2字）' : '请先输入想要定制的效果或眼前遇到的难题');
       return;
     }
+    if (shopForgeState.maxBudget !== '' && (!Number.isInteger(Number(shopForgeState.maxBudget)) || Number(shopForgeState.maxBudget) < 1 || Number(shopForgeState.maxBudget) > 9999)) {
+      toast('请填写 1 至 9999 的整数预算，或留空'); return;
+    }
+    const seq = ++forgeSequence;
+    const reqEpoch = cache.epoch;
     haptic(14);
     uiCue('tap');
     shopForgeState = { ...shopForgeState, open: true, busy: true, error: '', committingIdx: -1 };
@@ -2547,19 +2704,36 @@
     try {
       const effTarget = shopForgeState.target === 'primary' ? 'primary'
         : (shopForgeState.target === 'secondary' ? 'secondary' : (agyConfigCache?.fusion?.target === 'primary' ? 'primary' : 'secondary'));
-      const res = await api('shop/custom-draft', {
+      const lockedConstraints = {};
+      if (shopForgeState.targetSlot) lockedConstraints.slot = shopForgeState.targetSlot;
+      if (shopForgeState.noMagic) lockedConstraints.no_magic = true;
+      if (shopForgeState.sourceItemId && shopForgeState.keepOriginal !== false) lockedConstraints.keep_original = true;
+      const mbNum = Number(shopForgeState.maxBudget);
+      const hasBudget = Number.isFinite(mbNum) && mbNum > 0;
+      if (hasBudget) lockedConstraints.max_budget = Math.floor(mbNum);
+
+      const reqBody = {
         query: q,
         item_kind: shopForgeState.itemKind || 'auto',
-        target_heroine: shopForgeState.itemKind === 'wardrobe' ? (shopForgeState.targetHeroine || '') : '',
+        target_heroine: (shopForgeState.itemKind === 'wardrobe' || shopForgeState.targetSlot) ? (shopForgeState.targetHeroine || '') : '',
         include_scene_context: shopForgeState.includeScene !== false,
         preferred_shelf: shopForgeState.shelf || 'auto',
         model_target: effTarget,
-        save_epoch: cache.epoch
-      }, 'POST', 195000);
-      shopForgeState = { ...shopForgeState, busy: false, error: '', draft: res };
+        save_epoch: reqEpoch,
+        ...(shopForgeState.targetSlot ? { target_slot: shopForgeState.targetSlot } : {}),
+        ...(shopForgeState.sourceItemId ? { source_item_id: shopForgeState.sourceItemId } : {}),
+        ...(hasBudget ? { max_budget: Math.floor(mbNum) } : {}),
+        ...(Object.keys(lockedConstraints).length ? { locked_constraints: lockedConstraints } : {}),
+        ...(isRevise ? { revise_draft_id: shopForgeState.draft.draft_id, revise_index: reviseIndex } : {})
+      };
+      const res = await api('shop/custom-draft', reqBody, 'POST', 195000);
+      // Discard late response if save_epoch changed while request was in flight
+      if (reqEpoch !== cache.epoch || seq !== forgeSequence) return;
+      shopForgeState = { ...shopForgeState, busy: false, error: '', draft: res, reviseIdx: -1, reviseQuery: '' };
       uiCue('reward', { force: true });
-      toast('✦ 定制方案已推演完成（0回合 · 免费试炼），请预览后选择买下或上架');
+      toast(isRevise ? '✦ 已仅更新该款方案，另一款保持不变' : '✦ 定制方案已拟就（0回合 · 0积分），请预览后选择买下或上架');
     } catch (e) {
+      if (reqEpoch !== cache.epoch || seq !== forgeSequence) return;
       uiCue('warn', { force: true });
       const msg = e?.message || '定制推演失败（未消耗积分与回合）';
       shopForgeState = { ...shopForgeState, busy: false, error: msg };
@@ -2569,28 +2743,77 @@
     }
   }
 
+  async function shopTransaction(path, payload) {
+    const current = () => cache.epoch === payload.save_epoch;
+    try {
+      const result = await api(path, payload);
+      return current() ? result : null;
+    } catch (err) {
+      if (!current()) return null;
+      if (err.status && err.status < 500) throw err;
+      // A timeout may follow a successful commit. Query before retrying the identical request.
+      const found = await api('shop/receipt', payload);
+      if (!current()) return null;
+      if (found.status === 'committed') return found;
+      const result = await api(path, payload);
+      return current() ? result : null;
+    }
+  }
+
+  async function decideProposal(index, decision) {
+    const item = shopCatalog?.pending_proposals?.[index];
+    if (!item || !canTransactDeterministic()) return;
+    const leaving = decision === 'list' ? (shopCatalog.next_eviction || []) : [];
+    const action = decision === 'list' ? '仅上架' : '放弃提案';
+    if (!window.confirm(action + '「' + item.name + '」' + (leaving.length ? '，将移出「' + leaving.map(x => x.name).join('、') + '」' : '') + '？')) return;
+    shopBusy = true;
+    renderWorld(true);
+    try {
+      const res = await shopTransaction('shop/proposal', {
+        request_id: makeReqId('proposal'), base_revision: shopCatalog.revision, save_epoch: shopCatalog.save_epoch,
+        index, name: item.name, decision, confirmed_eviction_ids: leaving.map(x => x.id)
+      });
+      if (!res) return;
+      if (res.snapshot) absorb(res.snapshot); else await restore();
+      toast(decision === 'list' ? '已上架，未扣积分' : '已放弃提案');
+    } catch (e) { toast(e.message); await restore(); }
+    finally { shopBusy = false; await loadShop(true); renderWorld(true); }
+  }
+
   async function commitCustomShopDraft(draftIndex, mode = 'buy') {
     const draft = shopForgeState.draft;
     if (!draft || !draft.draft_id || shopBusy || shopForgeState.busy || !canTransactDeterministic()) return;
+    const targetDraftItem = draft.items?.[draftIndex];
+    if (!targetDraftItem || draft.save_epoch !== cache.epoch) return;
+    if (!shopCatalog || shopCatalog.revision !== snapshot.revision) {
+      await loadShop(true); toast('货架已刷新，请重新核对后确认'); return;
+    }
+    const listed = shopCatalog.items.some(x => x.name === targetDraftItem.name);
+    const leaving = listed ? [] : (shopCatalog.next_eviction || []);
+    if (leaving.length && !window.confirm('继续将移出「' + leaving.map(x => x.name).join('、') + '」，已购物品不受影响。确认继续？')) return;
     haptic(14);
     uiCue('tap');
     shopBusy = true;
     shopForgeState = { ...shopForgeState, committingIdx: draftIndex };
     renderWorld(true);
     try {
-      const res = await api('shop/custom-commit', {
+      const res = await shopTransaction('shop/custom-commit', {
         request_id: makeReqId('custom'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         draft_id: draft.draft_id,
         draft_index: draftIndex,
-        mode
+        confirmed_eviction_ids: leaving.map(x => x.id),
+        mode,
+        ...(mode === 'buy' && targetDraftItem?.effective_price != null ? { expected_price: Number(targetDraftItem.effective_price) } : {})
       });
+      if (!res) return;
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       await loadShop(true);
       uiCue('reward', { force: true });
       const rcpt = res?.receipt || {};
+      if (draft.save_epoch !== cache.epoch || shopForgeState.draft !== draft) return;
       if (mode === 'buy') {
         shopForgeState = { ...shopForgeState, committingIdx: -1, draft: null, query: '' };
         renderWorld(true);
@@ -2602,8 +2825,45 @@
       }
     } catch (e) {
       uiCue('warn', { force: true });
-      shopForgeState = { ...shopForgeState, committingIdx: -1 };
+      shopForgeState = { ...shopForgeState, committingIdx: -1, ...(/已过期|已失效|报价已变动/.test(e?.message) ? { draft: null } : {}) };
       toast(e?.message || '定制确认未完成，已刷新状态');
+      await restore();
+      await loadShop(true);
+    } finally {
+      shopBusy = false;
+      renderWorld(true);
+    }
+  }
+
+  async function undoLastShopPurchase() {
+    if (shopBusy || !canTransactDeterministic()) return;
+    const su = shopCatalog?.shop_undo;
+    if (!su || !su.available) {
+      toast(su?.reason || '当前没有可撤销的最近购买');
+      return;
+    }
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (!window.confirm('确认撤销最近一笔购买「' + (su.item_name || '') + '」（退回 ' + (su.price_paid || 0) + ' 积分，不占用剧情撤回名额）吗？')) return;
+    }
+    haptic(12);
+    shopBusy = true;
+    renderWorld(true);
+    try {
+      const res = await shopTransaction('shop/undo-purchase', {
+        request_id: makeReqId('shopundo'),
+        base_revision: shopCatalog.revision,
+        purchase_request_id: su.purchase_request_id,
+        save_epoch: cache.epoch
+      });
+      if (!res) return;
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      await loadShop(true);
+      const rcpt = res?.receipt || {};
+      toast('已撤销购买「' + (rcpt.item_name || su.item_name || '') + '」，积分与货架已精确恢复');
+    } catch (e) {
+      uiCue('warn', { force: true });
+      toast(e?.message || '未能撤销最近购买，已刷新状态');
       await restore();
       await loadShop(true);
     } finally {
@@ -2619,12 +2879,15 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await api('shop/redeem', {
+      const effP = item.effective_price ?? item.price;
+      const res = await shopTransaction('shop/redeem', {
         request_id: makeReqId('shop'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
-        item_id: item.id
+        item_id: item.id,
+        ...(effP != null ? { expected_price: Number(effP) } : {})
       });
+      if (!res) return;
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       uiCue('reward', { force: true });
@@ -12988,6 +13251,67 @@
 
       const wdBody = node('div', 'hub-fold-body wardrobe-body');
       const dailySum = w.intimate?.daily_outfit_summary?.[name] || null;
+      if (dailySum) {
+        const obsLine = dailySum.observable_summary ?? dailySum.summary_line ?? '';
+        const actionCue = dailySum.action_cue || null;
+        if (obsLine || actionCue || dailySum.pending_wear || ownedList.length >= 48) {
+          const heroSumCard = node('div', 'wardrobe-first-screen');
+          if (obsLine) {
+            heroSumCard.append(node('div', 'wardrobe-visible-line', '此刻可见：' + obsLine));
+          }
+          if (ownedList.length >= 48) {
+            heroSumCard.append(node('div', 'status-warn', '衣橱已满 ' + ownedList.length + '/48 件，请先整理再赠新衣。'));
+          }
+          if (dailySum.pending_wear && dailySum.pending_wear.item_name) {
+            const pwBar = node('div', 'wardrobe-pending-bar');
+            pwBar.append(node('span', 'item-tag is-effect', '已留到下次更衣：' + dailySum.pending_wear.item_name));
+            const pwClr = node('button', 'btn-outline is-tiny', '取消');
+            pwClr.type = 'button';
+            pwClr.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
+            pwClr.onclick = () => void setWardrobePendingWear(name, '');
+            pwBar.append(pwClr);
+            heroSumCard.append(pwBar);
+          }
+          if (actionCue) {
+            if (actionCue.quote) {
+              heroSumCard.append(node('div', 'wardrobe-cue-quote', '她曾说过：「' + actionCue.quote + '」'));
+            }
+            const cueActs = node('div', 'wardrobe-item-actions');
+            if (actionCue.primary_action && actionCue.primary_action.label) {
+              const pBtn = node('button', 'btn-gold', actionCue.primary_action.label);
+              pBtn.type = 'button';
+              pBtn.onclick = () => {
+                haptic(8);
+                const curV = ($('input')?.value || '').trim();
+                const sn = actionCue.primary_action.snippet || '';
+                if (sn) {
+                  syncDraftInputs(curV ? (curV + ' ' + sn) : sn);
+                  save();
+                }
+                if ($('worldDialog')?.open) $('worldDialog').close();
+                openComposerSheet({ focus: true });
+              };
+              cueActs.append(pBtn);
+            }
+            if (actionCue.secondary_action && actionCue.secondary_action.kind === 'alter_in_shop') {
+              const sAct = actionCue.secondary_action;
+              const srcIt = ownedById.get(sAct.source_item_id) || null;
+              const sBtn = node('button', 'btn-outline', sAct.label || '照这件改');
+              sBtn.type = 'button';
+              sBtn.onclick = () => openShopFromWardrobe({
+                heroine: name,
+                slot: sAct.slot || srcIt?.wardrobe?.slot || '',
+                sourceItem: srcIt,
+                reasonQuote: sAct.reason_quote || '',
+                openForge: true
+              });
+              cueActs.append(sBtn);
+            }
+            if (cueActs.childNodes.length) heroSumCard.append(cueActs);
+          }
+          wdBody.append(heroSumCard);
+        }
+      }
       if (dailySum && dailySum.base_name) {
         const dailyBar = node('div', 'wardrobe-daily-bar');
         const dLeft = node('div', 'wardrobe-daily-info');
@@ -13089,9 +13413,20 @@
           const curActs = node('div', 'wardrobe-item-actions');
           const pinBtn = node('button', 'btn-outline', eqItemCur.pinned ? '已固定 · 取消' : '固定穿戴');
           pinBtn.type = 'button';
+          pinBtn.title = '日常轮换会保留这件';
           pinBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
           pinBtn.onclick = () => void toggleWardrobePin(name, eqItemCur.id);
           curActs.append(pinBtn);
+          const alterCurBtn = node('button', 'btn-outline', '✦ 照这件改');
+          alterCurBtn.type = 'button';
+          alterCurBtn.onclick = () => openShopFromWardrobe({
+            heroine: name,
+            slot: curSlot,
+            sourceItem: eqItemCur,
+            reasonQuote: eqItemCur.followup?.preference?.quote || '',
+            openForge: true
+          });
+          curActs.append(alterCurBtn);
           const unBtn = node('button', 'btn-outline', wardrobeBusy ? '处理中…' : '脱下（留衣橱）');
           unBtn.type = 'button';
           unBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
@@ -13144,9 +13479,25 @@
                 const dirBtn = node('button', 'btn-jade', wardrobeBusy ? '换穿中…' : '立即换穿 · 0 体力');
                 dirBtn.type = 'button';
                 dirBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
-                dirBtn.onclick = () => void directEquipWardrobe(name, wi.id);
+                dirBtn.onclick = () => void directEquipWardrobe(name, wi.id, wi);
                 rActs.append(dirBtn);
+              } else if (wi.can_schedule_pending) {
+                const pwBtn = node('button', 'btn-outline', '留到下次更衣');
+                pwBtn.type = 'button';
+                pwBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
+                pwBtn.onclick = () => void setWardrobePendingWear(name, wi.id, 'next_change');
+                rActs.append(pwBtn);
               }
+              const altOwnedBtn = node('button', 'btn-outline', '照这件改');
+              altOwnedBtn.type = 'button';
+              altOwnedBtn.onclick = () => openShopFromWardrobe({
+                heroine: name,
+                slot: curSlot,
+                sourceItem: wi,
+                reasonQuote: wi.followup?.preference?.quote || '',
+                openForge: true
+              });
+              rActs.append(altOwnedBtn);
             }
             if (Number(wi.worn_count || 0) >= 1 && !isWearing) {
               const ks2 = node('button', 'btn-outline', '🎀 取走收入珍藏盒');
@@ -13162,22 +13513,15 @@
         } else {
           const emptyBox = node('div', 'wardrobe-empty-slot');
           emptyBox.append(node('span', 'muted', name + ' 的这个穿戴位还没有定制衣饰。买下衣饰并赠予她后会自动收入此匣。'));
-          const goForge = node('button', 'text-link-btn', '✦ 去商城为' + name + '定制衣饰 →');
+          const emptyActs = node('div', 'wardrobe-item-actions');
+          const findBtn = node('button', 'btn-gold', '找一件');
+          findBtn.type = 'button';
+          findBtn.onclick = () => openShopFromWardrobe({ heroine: name, slot: curSlot, openForge: false });
+          const goForge = node('button', 'btn-outline', '✦ 去定制');
           goForge.type = 'button';
-          goForge.onclick = () => {
-            haptic(8);
-            shopForgeState = {
-              ...shopForgeState,
-              open: true,
-              itemKind: 'wardrobe',
-              targetHeroine: name,
-              draft: null,
-              error: '',
-              committingIdx: -1
-            };
-            openHub('shop');
-          };
-          emptyBox.append(goForge);
+          goForge.onclick = () => openShopFromWardrobe({ heroine: name, slot: curSlot, openForge: true });
+          emptyActs.append(findBtn, goForge);
+          emptyBox.append(emptyActs);
           drawer.append(emptyBox);
         }
         wdBody.append(drawer);
@@ -14606,18 +14950,117 @@
       node('div', 'shop-balance-num', String(points)),
       node('div', 'shop-balance-sub', '商业嗅觉 ' + hostBiz + ' · 最高堕落 ' + maxDep + ' · 魅力 ' + hostCharm + discLabel + bizDiscLabel + ' · 0 体力即时入囊')
     );
+    const balActs = node('div', 'shop-context-btns');
+    const shopUndoInfo = shopCatalog?.shop_undo;
+    if (shopUndoInfo?.available) {
+      const undoBuyBtn = node('button', 'btn-outline', '撤销购买·' + (shopUndoInfo.item_name || '').slice(0, 8));
+      undoBuyBtn.type = 'button';
+      undoBuyBtn.disabled = shopBusy || !canTransactDeterministic();
+      undoBuyBtn.onclick = () => void undoLastShopPurchase();
+      balActs.append(undoBuyBtn);
+    }
     const bagBtn = node('button', 'btn-outline', '查看行囊');
     bagBtn.type = 'button';
     bagBtn.onclick = () => openHub('bag');
-    balCard.append(balMain, bagBtn);
+    balActs.append(bagBtn);
+    balCard.append(balMain, balActs);
+    if (!shopUndoInfo?.available && shopUndoInfo?.reason) balCard.append(node('p','muted',shopUndoInfo.reason));
     pane.append(balCard);
+    if (shopCatalog?.pending_proposals?.length) {
+      const proposals = node('details', 'shop-context-card');
+      proposals.append(node('summary', '', `待上架提案（${shopCatalog.pending_proposals.length}）`));
+      shopCatalog.pending_proposals.forEach((it, i) => {
+        const row = node('div', 'shop-context-owned');
+        row.append(node('strong', '', `${it.name} · 基础价 ${it.price} 积分`), node('p', 'muted', it.desc));
+        for (const [decision, label] of [['list', '确认上架'], ['dismiss', '放弃提案']]) {
+          const btn = node('button', 'btn-outline', label);
+          btn.type = 'button'; btn.disabled = !canTransactDeterministic();
+          btn.onclick = () => void decideProposal(i, decision);
+          row.append(btn);
+        }
+        proposals.append(row);
+      });
+      pane.append(proposals);
+    }
+
+    // 1.5 Contextual Wardrobe-to-Shop Bar (已有 -> 现货 -> 定制)
+    if (shopEntryContext && shopEntryContext.epoch === cache.epoch) {
+      const ctxS = shopEntryContext;
+      const slotLblCtx = WARDROBE_SLOT_LABELS[ctxS.slot] || ctxS.slot || '全部位';
+      const ctxCard = node('section', 'shop-context-card');
+      const ctxTop = node('div', 'shop-context-head');
+      ctxTop.append(
+        node('strong', '', '为 ' + (ctxS.heroine || '女主') + ' 挑选 · ' + slotLblCtx + (ctxS.sourceItemName ? (' · 基于「' + ctxS.sourceItemName + '」') : '')),
+        (() => {
+          const btns = node('div', 'shop-context-btns');
+          const backBtn = node('button', 'btn-outline is-tiny', '← 回' + (ctxS.heroine || '') + '衣柜');
+          backBtn.type = 'button';
+          backBtn.onclick = () => returnFromShopContext();
+          const clrBtn = node('button', 'btn-outline is-tiny', '清除');
+          clrBtn.type = 'button';
+          clrBtn.onclick = () => {
+            leaveWardrobeShop();
+            renderWorld(true);
+          };
+          btns.append(backBtn, clrBtn);
+          return btns;
+        })()
+      );
+      ctxCard.append(ctxTop);
+      if (ctxS.reasonQuote) {
+        ctxCard.append(node('div', 'muted', '她此前提到：「' + ctxS.reasonQuote + '」（另做新件，原件保留）'));
+      }
+      // Step 1: Already owned (her closet + bag)
+      const hOwnedMatch = (w.intimate?.wardrobe?.[ctxS.heroine]?.owned || []).filter(it => {
+        if (!ctxS.slot) return true;
+        const occ = Array.isArray(it?.wardrobe?.occupies) ? it.wardrobe.occupies : [it?.wardrobe?.slot];
+        return it?.wardrobe?.slot === ctxS.slot || occ.includes(ctxS.slot);
+      });
+      const bagMatch = (w.items || []).filter(it => {
+        if (!it || !it.giftable) return false;
+        if (!ctxS.slot) return Boolean(it.wardrobe);
+        const occ = Array.isArray(it?.wardrobe?.occupies) ? it.wardrobe.occupies : [it?.wardrobe?.slot];
+        return it?.wardrobe?.slot === ctxS.slot || occ.includes(ctxS.slot);
+      });
+      if (hOwnedMatch.length || bagMatch.length) {
+        const ownRow = node('div', 'shop-context-owned');
+        ownRow.append(node('span', 'item-tag is-effect', '手边已有'));
+        for (const ow of hOwnedMatch.slice(0, 3)) {
+          const ob = node('button', 'btn-outline is-tiny', '衣橱·' + ow.name + '（0积分处理）');
+          ob.type = 'button';
+          ob.onclick = () => returnFromShopContext();
+          ownRow.append(ob);
+        }
+        for (const bg of bagMatch.slice(0, 2)) {
+          const bb = node('button', 'btn-outline is-tiny', '行囊·' + bg.name + '（去赠予）');
+          bb.type = 'button';
+          bb.onclick = () => openHub('bag');
+          ownRow.append(bb);
+        }
+        ctxCard.append(ownRow);
+      }
+      // Step 2: Strict shelf filter toggle ("另选礼物" opt-in)
+      if (ctxS.strictWearable) {
+        const filterRow = node('div', 'shop-context-owned');
+        filterRow.append(node('span', 'muted', ctxS.relaxToGift ? '已放宽筛选（含另选礼物）' : ('仅显示可穿戴于「' + slotLblCtx + '」的现货')));
+        const relBtn = node('button', 'btn-outline is-tiny', ctxS.relaxToGift ? '切回仅看该部位' : '另选礼物');
+        relBtn.type = 'button';
+        relBtn.onclick = () => {
+          shopEntryContext = { ...shopEntryContext, relaxToGift: !shopEntryContext.relaxToGift };
+          renderWorld(true);
+        };
+        filterRow.append(relBtn);
+        ctxCard.append(filterRow);
+      }
+      pane.append(ctxCard);
+    }
 
     // 2. Zero-Turn Scene-Aware Custom Shop Forge (Scheme B: Preview Draft -> Direct Buy / List / Retry)
     const iqCard = node('details', 'hub-fold shop-inquiry-card');
     if (shopForgeState.open || shopForgeState.busy || shopForgeState.draft || shopForgeState.error) {
       iqCard.open = true;
     }
-    iqCard.ontoggle = () => { shopForgeState.open = iqCard.open; };
+    iqCard.ontoggle = () => { if (iqCard.isConnected) shopForgeState.open = iqCard.open; };
     const iqHead = node('summary', 'hub-fold-summary');
     const dynCount = shopCatalog?.dynamic_count ?? (shopCatalog?.items || []).filter(it => it.source === 'ai_restock').length;
     const dynLimit = shopCatalog?.dynamic_limit ?? 30;
@@ -14625,7 +15068,7 @@
     const iqTitleWrap = node('div', 'hub-fold-title');
     iqTitleWrap.append(
       node('strong', '', '✦ 深渊定制工坊 · 零回合炼制'),
-      node('span', 'muted', '已解锁 ' + unlockedGradeLabel + ' · 0回合/0体力免费试炼，满意再买或上架')
+      node('span', 'muted', '已解锁 ' + unlockedGradeLabel + ' · 试拟不扣游戏积分、回合或体力，模型服务可能计费')
     );
     const iqRight = node('span', 'fold-right');
     iqRight.append(node('span', 'item-tag is-effect', '定制 ' + dynCount + '/' + dynLimit), node('span', 'fold-caret', '▾'));
@@ -14641,7 +15084,7 @@
       mb.disabled = shopForgeState.busy;
       mb.onclick = () => {
         haptic(8);
-        shopForgeState = { ...shopForgeState, itemKind: mk, draft: null, error: '' };
+        if (mk !== shopForgeState.itemKind) shopForgeState = { ...freshForge(), open: true, itemKind: mk, includeScene: shopForgeState.includeScene };
         renderWorld(true);
       };
       modeRow.append(mb);
@@ -14656,10 +15099,34 @@
         if ((shopForgeState.targetHeroine || '') === v) o.selected = true;
         heroSel.append(o);
       });
-      heroSel.onchange = () => { shopForgeState.targetHeroine = heroSel.value; };
+      heroSel.onchange = () => { shopForgeState = { ...shopForgeState, targetHeroine: heroSel.value, sourceItemId: '', sourceItemName: '', draft: null, query: shopForgeState.sourceItemId ? '' : shopForgeState.query }; renderWorld(true); };
       modeRow.append(heroSel);
+
+      const slotSel = document.createElement('select');
+      slotSel.className = 'shop-forge-select';
+      slotSel.disabled = shopForgeState.busy;
+      [['', '部位：不限'], ...WARDROBE_SLOT_ORDER.map(s => [s, '部位：' + (WARDROBE_SLOT_LABELS[s] || s)])].forEach(([v, t]) => {
+        const o = document.createElement('option');
+        o.value = v; o.textContent = t;
+        if ((shopForgeState.targetSlot || '') === v) o.selected = true;
+        slotSel.append(o);
+      });
+      slotSel.onchange = () => { shopForgeState = { ...shopForgeState, targetSlot: slotSel.value, sourceItemId: '', sourceItemName: '', draft: null, query: shopForgeState.sourceItemId ? '' : shopForgeState.query }; renderWorld(true); };
+      modeRow.append(slotSel);
     }
     iqBody.append(modeRow);
+    if (shopForgeState.sourceItemName) {
+      const srcTagBar = node('div', 'shop-context-owned');
+      srcTagBar.append(node('span', 'item-tag is-effect', '改款原件：' + shopForgeState.sourceItemName + '（另做新件 · 原件保留）'));
+      const clrSrc = node('button', 'btn-outline is-tiny', '解除原件');
+      clrSrc.type = 'button';
+      clrSrc.onclick = () => {
+        shopForgeState = { ...shopForgeState, sourceItemId: '', sourceItemName: '', draft: null, query: '' };
+        renderWorld(true);
+      };
+      srcTagBar.append(clrSrc);
+      iqBody.append(srcTagBar);
+    }
 
     const ideaRow = node('div', 'shop-custom-ideas');
     const ideas = isWardrobeForge ? [
@@ -14703,7 +15170,7 @@
     sceneChk.type = 'checkbox';
     sceneChk.checked = shopForgeState.includeScene !== false;
     sceneChk.disabled = shopForgeState.busy;
-    sceneChk.onchange = () => { shopForgeState.includeScene = sceneChk.checked; };
+    sceneChk.onchange = () => { shopForgeState.includeScene = sceneChk.checked; shopForgeState.draft = null; renderWorld(true); };
     sceneLabel.append(sceneChk, node('span', '', '结合当前剧情局势'));
 
     const shelfSel = document.createElement('select');
@@ -14728,10 +15195,32 @@
       modelSel.append(o);
     });
     modelSel.onchange = () => { shopForgeState.target = modelSel.value; };
-    ctrlRow.append(sceneLabel, shelfSel, modelSel);
+    const budgetInput = document.createElement('input');
+    budgetInput.type = 'number';
+    budgetInput.min = '1';
+    budgetInput.max = '9999';
+    budgetInput.className = 'shop-forge-select shop-forge-budget';
+    budgetInput.placeholder = '实付上限';
+    budgetInput.value = shopForgeState.maxBudget || '';
+    budgetInput.disabled = shopForgeState.busy;
+    budgetInput.oninput = () => {
+      shopForgeState.maxBudget = budgetInput.value;
+      shopForgeState.draft = null;
+      iqBody.querySelector('.shop-forge-drafts')?.remove();
+    };
+
+    const noMagicLabel = node('label', 'shop-forge-check');
+    const noMagicChk = document.createElement('input');
+    noMagicChk.type = 'checkbox';
+    noMagicChk.checked = Boolean(shopForgeState.noMagic);
+    noMagicChk.disabled = shopForgeState.busy;
+    noMagicChk.onchange = () => { shopForgeState.noMagic = noMagicChk.checked; shopForgeState.draft = null; renderWorld(true); };
+    noMagicLabel.append(noMagicChk, node('span', '', '不加魔法'));
+
+    ctrlRow.append(sceneLabel, noMagicLabel, budgetInput, shelfSel, modelSel);
 
     const actRow = node('div', 'shop-inquiry-form');
-    const forgeBtn = node('button', 'btn-gold', shopForgeState.busy ? '⏳ 正在结合局势拟定方案…' : '✦ 拟定定制方案（免费）');
+    const forgeBtn = node('button', 'btn-gold', shopForgeState.busy ? '⏳ 正在结合局势拟定方案…' : '✦ 拟定方案（0 积分）');
     forgeBtn.type = 'button';
     forgeBtn.disabled = shopForgeState.busy || shopBusy;
     forgeBtn.onclick = () => void previewCustomShopDraft();
@@ -14764,6 +15253,24 @@
         + (draft.duration_ms ? (' · ' + (draft.duration_ms / 1000).toFixed(1) + 's') : '');
       draftWrap.append(node('div', 'shop-forge-meta muted', '方案已拟就（' + metaLine + '）· 以下草案尚未入架，满意再确认：'));
 
+      if (Array.isArray(draft.owned_alternatives) && draft.owned_alternatives.length) {
+        const ownSec = node('div', 'shop-forge-rec-sec');
+        ownSec.append(node('div', 'shop-forge-sec-title', '👜 手边已有 · 零消费方案'));
+        for (const oa of draft.owned_alternatives) {
+          const oaCard = node('div', 'shop-forge-rec-card');
+          oaCard.append(node('strong', '', oa.name + '（0 积分）'), node('p', 'muted', oa.zero_cost_tip || ''));
+          ownSec.append(oaCard);
+        }
+        draftWrap.append(ownSec);
+      }
+      if (draft.revision_diff) {
+        const rd = draft.revision_diff;
+        const deltaStr = rd.price_delta === 0 ? '价差 0' : (rd.price_delta > 0 ? ('+' + rd.price_delta) : String(rd.price_delta)) + ' 积分';
+        draftWrap.append(node('div', 'shop-forge-diagnosis', '✂️ 单处改稿已生效：「' + rd.old_name + '」→「' + rd.new_name + '」（' + deltaStr + '，其余方案不变）'));
+      }
+      if (shopCatalog?.next_eviction?.length && draft.items.some(it => !shopCatalog.items.some(x => x.name === it.name))) {
+        draftWrap.append(node('p', 'status-warn', '动态货架已满 30 件，上架或直购时将按顺序移出最早条目：' + shopCatalog.next_eviction.map(x => x.name).join('、') + '（已购物品不受影响）'));
+      }
       if (Array.isArray(draft.existing_recommendations) && draft.existing_recommendations.length) {
         const recSec = node('div', 'shop-forge-rec-sec');
         recSec.append(node('div', 'shop-forge-sec-title', '🎯 商城现成对症推荐'));
@@ -14846,8 +15353,34 @@
         listBtn.type = 'button';
         listBtn.disabled = Boolean(listedMatch) || shopBusy || shopForgeState.busy || !canTransactDeterministic();
         listBtn.onclick = () => void commitCustomShopDraft(idx, 'list');
-        dActs.append(buyBtn, listBtn);
+        const revBtn = node('button', 'btn-outline', shopForgeState.reviseIdx === idx ? '收起改稿' : '只改这款');
+        revBtn.type = 'button';
+        revBtn.disabled = shopBusy || shopForgeState.busy;
+        revBtn.onclick = () => {
+          shopForgeState = {
+            ...shopForgeState,
+            reviseIdx: shopForgeState.reviseIdx === idx ? -1 : idx,
+            reviseQuery: ''
+          };
+          renderWorld(true);
+        };
+        dActs.append(buyBtn, listBtn, revBtn);
         dCard.append(dActs);
+        if (shopForgeState.reviseIdx === idx) {
+          const revRow = node('div', 'shop-revise-row');
+          const revIn = document.createElement('input');
+          revIn.type = 'text';
+          revIn.className = 'shop-forge-select';
+          revIn.placeholder = '例如：只把扣子移到手背，其余不动…';
+          revIn.value = shopForgeState.reviseQuery || '';
+          revIn.oninput = () => { shopForgeState.reviseQuery = revIn.value; };
+          const revGo = node('button', 'btn-gold is-tiny', '仅改这款');
+          revGo.type = 'button';
+          revGo.disabled = shopForgeState.busy;
+          revGo.onclick = () => void previewCustomShopDraft({ reviseIndex: idx, reviseQuery: shopForgeState.reviseQuery });
+          revRow.append(revIn, revGo);
+          dCard.append(revRow);
+        }
         custSec.append(dCard);
       });
       draftWrap.append(custSec);
@@ -14926,6 +15459,13 @@
         : (['sensual', 'covert', 'daily'].includes(it.category) ? it.category : 'daily');
 
       const matchesShopFilter = it => {
+        if (shopEntryContext && shopEntryContext.epoch === cache.epoch && shopEntryContext.strictWearable && !shopEntryContext.relaxToGift) {
+          const wm = it?.wardrobe;
+          if (!wm || !wm.slot || it.giftable === false || it.usage_mode === 'reusable_tool') return false;
+          const occ = Array.isArray(wm.occupies) ? wm.occupies : [wm.slot];
+          if (shopEntryContext.slot && wm.slot !== shopEntryContext.slot && !occ.includes(shopEntryContext.slot)) return false;
+        }
+        if (shopEntryContext?.relaxToGift && it.giftable === false) return false;
         if (activeShopFilter === 'all') return true;
         if (activeShopFilter === 'buyable') {
           const bought = redeemedMap[it.id] ?? it.redeemed_count ?? 0;
@@ -15053,10 +15593,18 @@
             tags.append(node('span', 'item-tag is-effect', '💝 偏好：' + item.preferred_by.join(' / ')));
           }
           if (item.wardrobe && item.wardrobe.slot) {
-            const wSlCat = WARDROBE_SLOT_LABELS[item.wardrobe.slot] || item.wardrobe.slot;
+            const wSlCat = (item.wardrobe.occupies?.length ? item.wardrobe.occupies : [item.wardrobe.slot]).map(s => WARDROBE_SLOT_LABELS[s] || s).join('、');
             const wBdCat = WARDROBE_BOLDNESS_LABELS[item.wardrobe.boldness || 2] || '贴身';
-            tags.append(node('span', 'item-tag is-effect', '👗 ' + wSlCat + ' · ' + wBdCat));
+            tags.append(node('span', 'item-tag is-effect', '👗 可赠入衣橱 · ' + wSlCat + ' · ' + wBdCat));
+          } else if (item.usage_mode === 'reusable_tool' || item.giftable === false) {
+            tags.append(node('span', 'item-tag', '随身使用'));
+          } else if (shopEntryContext && shopEntryContext.relaxToGift && shopEntryContext.strictWearable) {
+            tags.append(node('span', 'item-tag', '另选礼物'));
           }
+          const inBagNow = (w.items || []).some(bi => bi && (bi.catalog_id ? bi.catalog_id === item.id : bi.name === item.name));
+          const inClosetOwner = PEOPLE.find(hn => (w.intimate?.wardrobe?.[hn]?.owned || []).some(wi => wi && (wi.catalog_id ? wi.catalog_id === item.id : wi.name === item.name)));
+          if (inBagNow) tags.append(node('span', 'item-tag is-effect', '已在行囊'));
+          if (inClosetOwner) tags.append(node('span', 'item-tag is-effect', inClosetOwner + '已收下'));
           if (item.giftable && item.usage_mode !== 'gift') tags.append(node('span', 'item-tag', '可赠予'));
           if (cap !== null && cap !== undefined) {
             tags.append(node('span', 'item-tag' + (soldOut ? ' is-soldout' : ''), soldOut ? ('已售罄 ' + bought + '/' + cap) : ('限兑 ' + bought + '/' + cap)));
@@ -15067,6 +15615,11 @@
           card.append(tags);
 
           if (item.desc) card.append(node('p', 'item-desc', item.desc));
+          if (item.wardrobe && String(item.system_effect || '').startsWith('aura:')) {
+            card.append(node('p', 'muted', '穿戴时生效，脱下后暂停。购买只放入行囊。'));
+          } else if (item.giftable && !item.wardrobe && !item.tactical_tip && item.usage_mode === 'gift') {
+            card.append(node('p', 'muted', /画册|图册/.test(item.name) ? '可以翻开画册，请她挑一页一起看。' : '可以先拿给她看看，听听她想怎么用。'));
+          }
           if (item.tactical_tip) card.append(node('p', 'shop-forge-tip', '💡 破局用法：' + item.tactical_tip));
 
           const footer = node('div', 'shop-item-footer');
@@ -15079,6 +15632,17 @@
           buyBtn.disabled = !canBuy;
           buyBtn.onclick = () => void redeemShopItem(item);
           footer.append(buyBtn);
+          if (inBagNow) {
+            const toBagBtn = node('button', 'btn-outline is-tiny', '去行囊');
+            toBagBtn.type = 'button';
+            toBagBtn.onclick = () => openHub('bag');
+            footer.append(toBagBtn);
+          } else if (inClosetOwner) {
+            const toWdBtn = node('button', 'btn-outline is-tiny', '回' + inClosetOwner + '衣柜');
+            toWdBtn.type = 'button';
+            toWdBtn.onclick = () => openHub('roster', inClosetOwner);
+            footer.append(toWdBtn);
+          }
 
           if (item.source === 'ai_restock') {
             const delBtn = node('button', 'btn-outline is-tiny', '下架');
@@ -16267,7 +16831,7 @@
     box.scrollTop = prevTab === activeHubTab ? prevScroll : 0;
   }
 
-  function openHub(tab = 'host', charName = '') {
+  function openHub(tab = 'host', charName = '', opts = {}) {
     const dlg = $('worldDialog');
     cancelSheetClosing(dlg);
     const wasOpen = Boolean(dlg?.open);
@@ -16275,6 +16839,7 @@
     const prevChar = selectedChar;
     haptic(8);
     uiCue(wasOpen ? 'tab' : 'sheet_open');
+    if (!opts?.preserveShopContext) leaveWardrobeShop();
     activeHubTab = tab;
     if (charName) selectedChar = charName;
     worldSignature = '';
@@ -17566,6 +18131,13 @@
       lastEffectSegmentId = '';
       shopCatalog = null;
       shopError = '';
+      shopEntryContext = null;
+      shopForgeState = freshForge();
+      ++shopSequence;
+      ++forgeSequence;
+      shopLoading = false;
+      activeShopShelf = 'abyss';
+      activeShopCat = activeShopFilter = 'all';
       galgameAttachedThoughts = [];
       seenGalBuffIds.clear();
       galBuffRailExpanded = false;
@@ -17692,7 +18264,8 @@
     }
     if (cache.epoch && fresh.save_epoch && cache.epoch !== fresh.save_epoch) {
       shopCatalog = null;
-      shopForgeState = { ...shopForgeState, draft: null, error: '', committingIdx: -1, busy: false };
+      shopEntryContext = null;
+      shopForgeState = freshForge();
     }
     cache.epoch = fresh.save_epoch;
     snapshot = fresh;
@@ -18362,6 +18935,7 @@
       haptic(8);
       uiCue('tab');
       const prevTab = activeHubTab;
+      if (btn.dataset.tab !== activeHubTab) leaveWardrobeShop();
       activeHubTab = btn.dataset.tab;
       if (activeHubTab === 'shop') void loadShop(false, { silentStart: true });
       renderWorld(true);
@@ -18393,7 +18967,9 @@
     if (targetEl) {
       const loc = latest.location ? (' · ' + latest.location) : '';
       const rnd = latest.round ? ('第 ' + latest.round + ' 回合') : '上一幕前';
-      targetEl.textContent = '将回溯至「' + rnd + loc + '」（当前共留存 ' + cnt + ' 步连续撤回节点）。';
+      const zOps = Array.isArray(info.affected_zero_turn_ops) ? info.affected_zero_turn_ops : [];
+      const zNote = zOps.length ? (' 注意：同时会回退上一幕之后的零回合操作（' + zOps.join('、') + '）。') : '';
+      targetEl.textContent = '将回溯至「' + rnd + loc + '」（当前共留存 ' + cnt + ' 步连续撤回节点）。' + zNote;
     }
     const quoteEl = $('undoConfirmInputQuote');
     if (quoteEl) {

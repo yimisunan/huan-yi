@@ -896,7 +896,7 @@ def view(store, files=None):
         usage_mode = rec.get('usage_mode') or save_store.infer_usage_mode(
             fields.get('系统效果', ''), bool(giftable), fields.get('使用模式', '')
         )
-        items.append({'id': iid, 'name': m.group('name').strip(),
+        items.append({'id': iid, 'name': m.group('name').strip(), 'catalog_id':rec.get('catalog_id', ''),
                       'quantity': engine._int_of(fields['数量'], 1),
                       'remaining_turns': t_info['turns'] if t_info else None,
                       'giftable': bool(giftable),
@@ -1055,27 +1055,38 @@ def view(store, files=None):
             if not isinstance(w_item, dict):
                 continue
             w_meta = w_item.get('wardrobe') if isinstance(w_item.get('wardrobe'), dict) else {}
-            gate = engine.evaluate_wardrobe_wear_gate(
-                bundle_state, hname, w_item, privacy=priv_wd, in_story=False,
+            ctx = engine.evaluate_wardrobe_direct_equip_context(
+                bundle_state, hname, w_item,
+                root=store.root, privacy=priv_wd, active_cast=cast,
             )
-            w_item['can_direct_equip'] = bool(gate['direct_allowed'])
-            w_item['gate_hint'] = str(gate.get('direct_reason') or '')
-            w_item['story_stance'] = str(gate.get('story_stance') or 'flustered_comply')
+            w_item['can_direct_equip'] = bool(ctx['direct_allowed'])
+            w_item['gate_hint'] = str(ctx.get('direct_reason') or '')
+            w_item['story_stance'] = str(ctx.get('story_stance') or 'flustered_comply')
             w_item['boldness_label'] = save_store.WARDROBE_BOLDNESS_LABELS.get(int(w_meta.get('boldness') or 2), '暧昧贴身')
             w_item['slot_label'] = save_store.WARDROBE_SLOT_LABELS.get(str(w_meta.get('slot') or ''), '')
+            w_item['replaced_preview'] = list((ctx.get('conflicts') or {}).get('replaced_names') or [])
+            w_item['pinned_conflicts'] = list((ctx.get('conflicts') or {}).get('pinned_conflicts') or [])
+            w_item['can_schedule_pending'] = bool(ctx.get('can_schedule_pending'))
         h_loc_v = str((presence.get(hname) or {}).get('location') or '')
         resolved_o = save_store.resolve_heroine_active_outfit(
             bundle_state, hname, root=store.root, location=h_loc_v, clock=clock_view,
             daily_rotation_enabled=daily_rot_on,
         )
         if resolved_o:
+            d_entry_v = ((intl_snap.get('daily_outfit') or {}).get(hname) or {})
+            action_cue_v = engine.build_heroine_wardrobe_cue(
+                bundle_state, hname, root=store.root, active_cast=cast,
+            )
             daily_outfit_summary[hname] = {
                 'context_kind': resolved_o['context_kind'],
                 'base_id': resolved_o['base_set'].get('id', ''),
                 'base_name': resolved_o['base_set'].get('name', '默认常服'),
                 'summary_line': resolved_o['summary_line'],
+                'observable_summary': resolved_o.get('observable_summary', ''),
                 'rotation_enabled': daily_rot_on,
                 'auto_gifted_name': resolved_o.get('auto_gifted_name', ''),
+                'pending_wear': copy.deepcopy(d_entry_v.get('pending_wear')) if isinstance(d_entry_v.get('pending_wear'), dict) else None,
+                'action_cue': action_cue_v,
             }
     intl_snap['daily_outfit_summary'] = daily_outfit_summary
     social_insight_hints = {}
@@ -1541,6 +1552,10 @@ def operation(root, files, proposed, text='', explicit=False):
             rr._integer(proposed['quantity'], 'transfer_item.quantity', 1)
             if proposed['quantity'] > qty:
                 raise rr.RoundError('交付数量超过当前库存')
+        if who in save_store.HEROINES and save_store.infer_wardrobe_meta(rec):
+            cap_chk = engine.check_wardrobe_capacity(bundle_state, who, adding=proposed.get('quantity') or qty)
+            if not cap_chk['ok']:
+                raise rr.RoundError(f"{who}的私人衣橱已满或剩余空位不足（{cap_chk['count']}/{cap_chk['limit']} 件），请先整理衣橱或减少赠予数量")
         item_stub = rec if isinstance(rec, dict) else {'id': proposed['item_id'], 'name': item_name}
         if not explicit:
             if not _recipient_mentioned_in_text(text, who, cast_here):
@@ -1593,6 +1608,7 @@ def operation(root, files, proposed, text='', explicit=False):
             if isinstance(it, dict) and it.get('id')
         }
         used_qty_by_id = {}
+        wardrobe_reserve_by_heroine = {}
         validated_actions = []
         for sub in raw_actions:
             if not isinstance(sub, dict) or sub.get('code') not in ('transfer_item', 'use_item'):
@@ -1605,6 +1621,14 @@ def operation(root, files, proposed, text='', explicit=False):
             cur_stock = max(1, int(rec.get('quantity', 1) or 1))
             if v_sub['code'] == 'transfer_item':
                 sub_qty = int(v_sub.get('quantity') or cur_stock)
+                rec_h = v_sub.get('recipient')
+                if rec_h in save_store.HEROINES and save_store.infer_wardrobe_meta(rec):
+                    wardrobe_reserve_by_heroine[rec_h] = wardrobe_reserve_by_heroine.get(rec_h, 0) + sub_qty
+                    cap_b = engine.check_wardrobe_capacity(bundle_state, rec_h, adding=wardrobe_reserve_by_heroine[rec_h])
+                    if not cap_b['ok']:
+                        raise rr.RoundError(
+                            f"{rec_h}的私人衣橱剩余空位不足（现有 {cap_b['count']}/{cap_b['limit']} 件，本轮拟赠 {wardrobe_reserve_by_heroine[rec_h]} 件衣饰），请先整理衣橱或减少赠予数量"
+                        )
             else:
                 um = str(rec.get('usage_mode') or '')
                 is_cons = (um == 'consumable_target') or ('消耗品' in str(rec.get('type', '')) and um != 'reusable_tool')
@@ -2358,8 +2382,9 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
                     privacy=privacy, in_story=True,
                 )
                 st_tr = gate_tr.get('story_stance', 'flustered_comply')
-                tags_tr = '、'.join(w_meta_tr.get('sensory_tags') or ())
-                wear_guide = f'玩家请{recipient}试穿或戴上。材质{tags_tr or "见物品说明"}。'
+                vis_tr, _ = save_store.split_wardrobe_sensory_tags(w_meta_tr.get('sensory_tags') or ())
+                tags_tr = '、'.join(vis_tr)
+                wear_guide = f'玩家请{recipient}试穿或戴上。外观材质{tags_tr or "见物品说明"}（内在效果仅当事人真实穿用后可感，旁人不可见）。'
                 if st_tr not in ('willing', 'flustered_comply'):
                     wear_guide += f'当前不宜换穿（{gate_tr.get("story_reason", "")}），收礼与否另判。'
         return {
@@ -2431,15 +2456,17 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
         stance = gate['story_stance']
         slot_lbl = save_store.WARDROBE_SLOT_LABELS.get(str(w_meta.get('slot') or ''), '服饰')
         bold_lbl = save_store.WARDROBE_BOLDNESS_LABELS.get(int(w_meta.get('boldness') or 2), '贴身')
-        tags_str = '、'.join(w_meta.get('sensory_tags') or ())
+        vis_eq, _ = save_store.split_wardrobe_sensory_tags(w_meta.get('sensory_tags') or ())
+        tags_str = '、'.join(vis_eq)
         stance_guide = ('由她决定是否换穿，明确拒绝立刻生效。' if stance in ('willing','flustered_comply')
                         else '当前不宜换穿，可以搁置或另作安排。')
         wear_hint = str(w_meta.get('wear_prompt_hint') or w_item.get('desc') or '')[:80]
+        collar_note = '（单戴颈环不自动附带牵引限制，须实际接上牵引才有约束）' if 'collar_leash' in (w_meta.get('traits') or ()) else ''
         inst = (
-            f"玩家取出 {rec} 私人衣橱中的{slot_lbl}「{w_item['name']}」（尺度：{bold_lbl}"
-            + (f"；材质感官：{tags_str}" if tags_str else '')
+            f"玩家取出 {rec} 私人衣橱中的{slot_lbl}「{save_store.strip_wardrobe_channel_tag(w_item['name'])}」（尺度：{bold_lbl}"
+            + (f"；外观质感：{tags_str}" if tags_str else '')
             + (f"；穿着形态：{wear_hint}" if wear_hint else '')
-            + f"），请她此刻换上。当前防线判定：{gate['story_reason']}。{stance_guide}"
+            + f"），请她此刻换上。当前防线判定：{gate['story_reason']}。{stance_guide}{collar_note}"
         )
         return {
             'kind': 'equip_wardrobe',

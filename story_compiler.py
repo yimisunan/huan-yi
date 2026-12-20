@@ -1395,13 +1395,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         att = attire_map.get(name) if isinstance(attire_map.get(name), dict) else {}
         att_state = str(att.get('state') or 'neat')
         att_gifts = list(att.get('gifted_items') or [])
-        eq_wd_list = ic.get_heroine_equipped_wardrobe_items(state, name) if not remote else []
+        eq_wd_list = ic.get_heroine_equipped_wardrobe_items(state, name) if not remote and name in room_now else []
         resolved_outfit = (
             save_store.resolve_heroine_active_outfit(
                 state, name, root=root, location=location, clock=clock,
                 daily_rotation_enabled=daily_rotation_enabled,
             )
-            if (not remote and name in save_store.HEROINES) else None
+            if (not remote and name in room_now and name in save_store.HEROINES) else None
         )
         # Story-set outfit strings are context-bound: a work suit must not stay glued on at home in the evening.
         att_outfit = (
@@ -1415,7 +1415,12 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                     continue
                 wi = eq_e['item']
                 sl_lbl = save_store.WARDROBE_SLOT_LABELS.get(eq_e['slot'], eq_e['slot'])
-                kept_acc.append(f"{sl_lbl}·{wi['name']}")
+                meta = wi.get('wardrobe') or {}
+                visible = save_store.strip_wardrobe_channel_tag(wi['name'])
+                if meta.get('concealable') and not ((wi.get('followup') or {}).get('reveal') or {}).get('protagonist_knows_worn'):
+                    tags, _ = save_store.split_wardrobe_sensory_tags(meta.get('sensory_tags') or [])
+                    visible = tags[0] if tags else '仍穿戴'
+                kept_acc.append(f"{sl_lbl}·{visible}")
             kept_part = f"（仅留穿戴：{'、'.join(kept_acc)}）" if kept_acc else ''
             flags.append(f'【此刻真实穿着】：赤裸{kept_part}（严禁写回完整衣着）')
         elif eq_wd_list:
@@ -1426,12 +1431,18 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if 'open_crotch' in active_tr:
                 tr_cues.append('隐秘开档无阻隔')
             if 'collar_leash' in active_tr:
-                tr_cues.append('颈环牵引范围受限')
+                tr_cues.append('佩戴颈环(仅接上牵引时才受活动限制)')
             tr_suffix = f"（特性：{'/'.join(tr_cues)}）" if tr_cues else ''
             state_prefix = f"{save_store.ATTIRE_LABELS.get(att_state, att_state)}｜" if att_state != 'neat' else ''
-            merged_line = (resolved_outfit or {}).get('summary_line') or ''
+            merged_line = (resolved_outfit or {}).get('observable_summary') or ''
+            wearer_only = (resolved_outfit or {}).get('wearer_sensory') or []
+            wearer_note = ''
+            if wearer_only and relevant:
+                w_tags = '、'.join(t for w in wearer_only for t in (w.get('tags') or ())[:1])
+                if w_tags:
+                    wearer_note = f"；仅当事人本人真实穿着/触碰可感：{w_tags}（旁人仅见外观，不知来源与内在体验）"
             if merged_line:
-                flags.append('【此刻真实穿着（覆盖默认档案对应部位，严禁写回旧默认衣着）】：' + state_prefix + merged_line + tr_suffix)
+                flags.append('【此刻真实穿着（覆盖默认档案对应部位，严禁写回旧默认衣着）】：' + state_prefix + merged_line + tr_suffix + wearer_note)
         else:
             if att_state != 'neat' or att_outfit != 'default':
                 st_lbl = save_store.ATTIRE_LABELS.get(att_state, att_state)
@@ -2938,7 +2949,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             delta['intimate_craft_guide'] = intimate_body
             newly_injected_guides.append('intimate')
     if cast:
-        _heroines_here = [c for c in cast if c in PEOPLE]
+        _heroines_here = [c for c in save_store.room_actors(intl_now, cast) if c in PEOPLE]
         if _heroines_here:
             _just_lv_raw = intl_now.get('just_leveled_body_dev') if isinstance(intl_now.get('just_leveled_body_dev'), list) else []
             _lv_echo_parts = []
@@ -2958,16 +2969,36 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             # 4) 8-Slot Wardrobe Dynamic Enactment Hooks (Zone 2 only; zero Zone 0/1 KV impact)
             _just_eq_raw = intl_now.get('just_equipped_wardrobe') if isinstance(intl_now.get('just_equipped_wardrobe'), list) else []
             _je_lines = []
+            def _model_item_label(item):
+                meta = item.get('wardrobe') or {}
+                rev = (item.get('followup') or {}).get('reveal') or {}
+                if (meta.get('concealable') or meta.get('layer') == 'under') and not rev.get('protagonist_knows_worn'):
+                    return save_store.WARDROBE_SLOT_LABELS.get(meta.get('slot'), '衣饰')
+                return save_store.strip_wardrobe_channel_tag(item.get('name', ''))
+
             for _je in _just_eq_raw:
                 if not isinstance(_je, dict):
                     continue
                 _jh = str(_je.get('heroine') or '')
                 if _jh not in _heroines_here:
                     continue
+                # Verify item is still actively equipped on this heroine before emitting
+                _je_id = str(_je.get('item_id') or '').strip()
+                if _je_id:
+                    _cur_eq_ids = {
+                        e['item']['id'] for e in ic.get_heroine_equipped_wardrobe_items(state, _jh)
+                        if e.get('state') != 'removed'
+                    }
+                    if _je_id not in _cur_eq_ids:
+                        continue
+                _ji = ic.find_wardrobe_owned_item(state, _jh, _je_id)
+                if not _ji or _model_item_label(_ji) != save_store.strip_wardrobe_channel_tag(_ji['name']):
+                    continue
                 _js_lbl = save_store.WARDROBE_SLOT_LABELS.get(str(_je.get('slot') or ''), '衣饰')
-                _jtags = '、'.join((_je.get('sensory_tags') or ())[:3])
+                _vis_jtags, _ = save_store.split_wardrobe_sensory_tags(_je.get('sensory_tags') or ())
+                _jtags = '、'.join(_vis_jtags[:2])
                 _je_lines.append(
-                    f"{_jh}刚刚换上{_js_lbl}「{_je.get('name', '')}」"
+                    f"{_jh}刚刚换上{_js_lbl}「{save_store.strip_wardrobe_channel_tag(_je.get('name', ''))}」"
                     + (f"（{_jtags}）" if _jtags else '')
                 )
             if _je_lines:
@@ -2981,10 +3012,10 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 'blindfold': '眼罩遮挡视线，不能看见',
                 'hood_muffle': '发声受阻，留意实际可听程度',
                 'open_crotch': '衣物开口，保持穿着位置连续',
-                'collar_leash': '有牵引，留意活动范围',
                 'high_heel': '鞋跟较高，受力取决于姿态与地面',
                 'fragile': '织物易损，破损须有实际外力',
             }
+            _rhythm_hist_w = history or new_history_only
             for _h in _heroines_here:
                 _eq_h_all = ic.get_heroine_equipped_wardrobe_items(state, _h)
                 if not _eq_h_all:
@@ -2998,16 +3029,29 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                         and int((e['item'].get('wardrobe') or {}).get('boldness') or 1) >= 2
                     )
                 ]
-                if (not _has_custom_outer) and _hidden_sexy and not intimate_active_now:
-                    _hn_names = '、'.join(e['item']['name'] for e in _hidden_sexy[:2])
-                    _concealed_lines.append(f"{_h}衣下有「{_hn_names}」")
+                if (not _has_custom_outer) and _hidden_sexy and not intimate_active_now and (need_intl_now or re.search(r'穿|衣|袜|换|裙|脚踝|手套|颈环', text or '')):
+                    _hn_names = '、'.join(_model_item_label(e['item']) for e in _hidden_sexy[:2])
+                    _concealed_lines.append(f"{_h}衣下/腿袜内藏「{_hn_names}」（外人只见外观，不知来源与内在体验）")
+                _tethered_now = ic.detect_collar_leash_tether(_h, text=text, history=_rhythm_hist_w)
                 for _e in _active_eq:
                     _em = _e['item'].get('wardrobe') or {}
                     for _tr in (_em.get('traits') or ()):
-                        if _tr in _trait_directives:
-                            _line = f"{_h}·{_e['item']['name']}→{_trait_directives[_tr]}"
+                        if _tr == 'collar_leash':
+                            _c_dir = '已接上牵引，留意活动范围' if _tethered_now else '仅佩戴颈环，未接牵引，不限制活动范围'
+                            _line = f"{_h}·{_model_item_label(_e['item'])}→{_c_dir}"
                             if _line not in _trait_rules_seen:
                                 _trait_rules_seen.append(_line)
+                        elif _tr in _trait_directives:
+                            _line = f"{_h}·{_model_item_label(_e['item'])}→{_trait_directives[_tr]}"
+                            if _line not in _trait_rules_seen:
+                                _trait_rules_seen.append(_line)
+            if _concealed_lines and re.search(r'脚踝|小腿|腿袜|丝袜', text or '') and re.search(r'握住|摸|摩挲|触碰|碰到|轻抚', text or ''):
+                for actor in _heroines_here:
+                    if actor not in text and len(_heroines_here) > 1:
+                        continue
+                    if any(e['slot'] == 'legs' and e.get('state') != 'removed' for e in ic.get_heroine_equipped_wardrobe_items(state, actor)):
+                        delta['body_sensitivity_trigger'] = f'{actor}腿袜仍在。隔衣联动只在实际触碰后发生，按她的回应继续或停手。'
+                        break
             if _concealed_lines:
                 delta['wardrobe_concealed_tension'] = (
                     '隐蔽衣物，旁人不能凭空知晓。' + '；'.join(_concealed_lines)
@@ -3029,7 +3073,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 if not _res_fs:
                     continue
                 if _res_fs.get('auto_gifted_name'):
-                    _first_sight_bits.append(f"{_h}今日特意挑了你送的「{_res_fs['auto_gifted_name']}」穿戴在身")
+                    _first_sight_bits.append(f"{_h}今日特意挑了你送的「{save_store.strip_wardrobe_channel_tag(_res_fs['auto_gifted_name'])}」穿戴在身")
                 elif _daily_rot_sc and _res_fs.get('is_first_sight') and not (_res_fs.get('context_kind') == 'outer' and str(_res_fs['base_set'].get('id') or '').endswith('_01')):
                     _first_sight_bits.append(f"{_h}今日常服换为「{_res_fs['base_set'].get('name', '')}」")
             if _first_sight_bits:
@@ -3038,6 +3082,12 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                     + '；'.join(_first_sight_bits[:2])
                     + '。仅作场景一致底色，可在视线交汇或动作间隙自然轻带1笔，严禁开场逐件列清单。'
                 )
+            _wf_ctx = ic.build_zone2_wardrobe_followup(
+                state, _heroines_here,
+                text=text, operation_context=operation_context, root=root,
+            )
+            if _wf_ctx:
+                delta['wardrobe_followup'] = _wf_ctx
     rhythm_hist = history or new_history_only
     prose_hint = analyze_recent_prose_rhythm(
         rhythm_hist,

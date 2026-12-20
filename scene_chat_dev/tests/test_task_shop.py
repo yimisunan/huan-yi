@@ -1531,6 +1531,28 @@ class TaskAndShopTests(unittest.TestCase):
                 'next_dyn_seq': sp.SHOP_DYNAMIC_LIMIT + 1,
             }
         }
+        # 3a. In-story auto-restock at full 30-item shelf preserves existing items & stages pending proposal (no silent eviction)
+        res_pending = sp.apply_scene_shop_adds(
+            st,
+            self.root,
+            [
+                {
+                    'name': '新挤入小物',
+                    'grade': 'T1',
+                    'category': 'daily',
+                    'usage_mode': 'gift',
+                    'price': 18,
+                    'desc': '新定制的一枚素银书签，便于作为日常小礼。',
+                    'system_effect': '',
+                }
+            ],
+        )
+        self.assertEqual(len(st['shop']['dynamic_catalog']), sp.SHOP_DYNAMIC_LIMIT)
+        self.assertEqual(res_pending.get('evicted'), [])
+        self.assertEqual(len(res_pending.get('pending_proposals') or []), 1)
+        self.assertEqual(st['shop']['dynamic_catalog'][0]['name'], '旧动态品01')
+
+        # 3b. Explicit confirmation (confirm_evict=True) evicts oldest entry in order!
         res_evict = sp.apply_scene_shop_adds(
             st,
             self.root,
@@ -1545,6 +1567,7 @@ class TaskAndShopTests(unittest.TestCase):
                     'system_effect': '',
                 }
             ],
+            confirm_evict=True,
         )
         self.assertEqual(len(st['shop']['dynamic_catalog']), sp.SHOP_DYNAMIC_LIMIT)
         self.assertEqual(res_evict.get('evicted'), ['旧动态品01'])
