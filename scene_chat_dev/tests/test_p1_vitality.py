@@ -138,6 +138,12 @@ class P1VitalityTests(unittest.TestCase):
         self.assertNotIn('⚡', js)
         # Ensure zero faux italic in CSS
         self.assertEqual(len(re.findall(r'\bitalic\b', css)), 0)
+        # Guard against .deck-peek-btn::before escaping its containing block and hijacking decision deck clicks
+        self.assertRegex(
+            css,
+            r'\.deck-peek-btn\s*\{[^}]*position:\s*relative',
+            '.deck-peek-btn must declare position: relative so its ::before touch expansion stays scoped',
+        )
 
 
 if __name__ == '__main__':

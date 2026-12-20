@@ -1671,7 +1671,7 @@
   .decision-cue { flex: none; font: 400 10.5px/1 var(--font-sans); letter-spacing: 0.08em; color: var(--rose); opacity: 0.72; white-space: nowrap; }
   .decision-cue.is-accident { color: var(--crimson); opacity: 0.86; }
   .decision-header h2 { margin: 0; font: 500 14.5px/1.44 var(--font-serif); letter-spacing: 0.02em; color: var(--ink); text-wrap: balance; overflow-wrap: anywhere; }
-  .deck-peek-btn { display: inline-flex; align-items: center; gap: 3px; min-height: 28px; padding: 2px 9px; border-radius: var(--r-sm); background: transparent; border: 1px solid var(--line); color: var(--muted); font: 400 11px/1.2 var(--font-sans); flex: none; }
+  .deck-peek-btn { position: relative; display: inline-flex; align-items: center; gap: 3px; min-height: 28px; padding: 2px 9px; border-radius: var(--r-sm); background: transparent; border: 1px solid var(--line); color: var(--muted); font: 400 11px/1.2 var(--font-sans); flex: none; }
   .deck-peek-btn:active { color: var(--ink); border-color: var(--line-strong); }
 
   .choice-stack { display: grid; grid-template-columns: 1fr; gap: 7px; }
@@ -6527,7 +6527,7 @@
     .gal-tag-fade { flex: none; font: 500 9.5px/1 var(--font-sans); color: var(--gold); opacity: 0.92; }
     .gal-tag-summary.is-orb-only { padding: 4px 9px 4px 7px; opacity: 0.72; }
     .gal-tag-orb-lbl { font: 500 10.5px/1.2 var(--font-serif); letter-spacing: 0.45px; }
-    .hud-gaze-pill.is-avatar-orb, .close-btn { position: relative; }
+    .hud-gaze-pill.is-avatar-orb, .close-btn, .deck-peek-btn, .galgame-text-btn { position: relative; }
     .stamina-ring-btn::before, .hud-icon-btn::before, .hud-gaze-pill.is-avatar-orb::before { content: ""; position: absolute; inset: -6px; }
     .galgame-text-btn::before, .deck-peek-btn::before { content: ""; position: absolute; inset: -7px -4px; }
     html[data-stage-mode="galgame"] #messages > .msg.dialogue.is-gal-current > .message-heading::after {
