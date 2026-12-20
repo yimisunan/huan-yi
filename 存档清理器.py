@@ -50,9 +50,17 @@ UNDO_SNAPSHOT_FILES = (
 _STORY_BLOB_RE = re.compile(
     r'[0-9a-f]{64}\.(?:context\.json|result\.txt|read-audit\.json|assembled\.json|delivery\.json|stage1\.json)'
 )
-_STORY_TMP_RE = re.compile(r'\.round-tmp-[^\s/]+')
-_SS_TMP_RE = re.compile(r'\.ss-tmp-[^\s/]+')
+_STORY_TMP_RE = re.compile(r'(?:\.?[^\s/]+)?\.round-tmp-[^\s/]+')
+_SS_TMP_RE = re.compile(r'(?:\.?[^\s/]+)?\.ss-tmp-[^\s/]+')
 _SLOT_ID_RE = re.compile(r'[A-Za-z0-9_-]{4,80}')
+_TEMPLATE_PATHS = (
+    save_store.SAVE_STATE_PATH,
+    save_store.MEMORY_STORE_PATH,
+    save_store.RECENT_PLAYBACK_PATH,
+    save_store.RENDERED_MEMORY_PATH,
+    save_store.RENDERED_ITEMS_PATH,
+)
+_TEMPLATES_CACHE = None
 
 
 def _initial_data_dict():
@@ -79,8 +87,19 @@ def _initial_templates():
     return {k: v.decode('utf-8') for k, v in raw_map.items()}
 
 
-TEMPLATES = _initial_templates()
-INITIAL_GLOBAL_MEMORY = TEMPLATES[save_store.RENDERED_MEMORY_PATH]
+def _get_templates():
+    global _TEMPLATES_CACHE
+    if _TEMPLATES_CACHE is None:
+        _TEMPLATES_CACHE = _initial_templates()
+    return _TEMPLATES_CACHE
+
+
+def __getattr__(name):
+    if name == 'TEMPLATES':
+        return _get_templates()
+    if name == 'INITIAL_GLOBAL_MEMORY':
+        return _get_templates()[save_store.RENDERED_MEMORY_PATH]
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
 def project_root(root):
@@ -118,17 +137,23 @@ def inventory(root, relative):
         files.sort()
         for name in sorted(dirs + files):
             child = Path(parent) / name
-            safe(root, str(child.relative_to(root)))
+            safe(root, child.relative_to(root).as_posix())
             if not child.is_file() and not child.is_dir():
                 raise RuntimeError('目录含特殊文件：' + relative)
-            digest.update(str(child.relative_to(path)).encode('utf-8') + b'\0')
+            digest.update(child.relative_to(path).as_posix().encode('utf-8') + b'\0')
             digest.update(b'D' if child.is_dir() else b'F' + child.read_bytes())
     return {'kind': 'dir', 'sha256': digest.hexdigest()}
 
 
 def plan_reset(root):
     root = project_root(root)
-    paths = list(TEMPLATES) + ['data.json', '.round-runtime/state.json', '.round-runtime/journal.json', EPOCH]
+    paths = list(_TEMPLATE_PATHS) + [
+        'data.json',
+        '.round-runtime/state.json',
+        '.round-runtime/journal.json',
+        '.round-runtime/shop-undo.json',
+        EPOCH,
+    ]
     for retired in (LEGACY_RETIRED_ROSTER, LEGACY_MEMORY_LAYERS):
         if safe(root, retired).exists():
             paths.append(retired)
@@ -136,24 +161,24 @@ def plan_reset(root):
     if save_dir.is_dir():
         for child in sorted(save_dir.iterdir()):
             if _SS_TMP_RE.fullmatch(child.name):
-                paths.append(str(child.relative_to(root)))
+                paths.append(child.relative_to(root).as_posix())
     story = safe(root, '.round-runtime/story')
     if story.exists():
         for child in sorted(story.iterdir()):
             if (
-                child.name in ('tasks.json', 'shop_inquiries.json')
+                child.name in ('tasks.json', 'shop_inquiries.json', 'persona-correction.json')
                 or _STORY_BLOB_RE.fullmatch(child.name)
                 or _STORY_TMP_RE.fullmatch(child.name)
             ):
-                paths.append(str(child.relative_to(root)))
+                paths.append(child.relative_to(root).as_posix())
     runtime = safe(root, '.round-runtime')
     if runtime.exists():
         for child in sorted(runtime.glob('work-*')):
             if child.is_symlink() or child.is_dir():
-                paths.append(str(child.relative_to(root)))
+                paths.append(child.relative_to(root).as_posix())
     paths.extend(['txt文件/.story-reading', '.round-runtime/interaction', '.scene-chat'])
     return [{'path': path, 'before': inventory(root, path),
-             'action': '初始化' if path in TEMPLATES or path == 'data.json' else '新档标识' if path == EPOCH else '清理'} for path in paths]
+             'action': '初始化' if path in _TEMPLATE_PATHS or path == 'data.json' else '新档标识' if path == EPOCH else '清理'} for path in paths]
 
 
 def _effective_port(port=None):
@@ -176,8 +201,21 @@ def server_running(port=None):
         raise RuntimeError(f'无法确认本地服务已停止，请检查端口{target_port}') from exc
 
 
+def _ensure_round_journal_recovered(root):
+    journal_path = safe(root, '.round-runtime/journal.json')
+    if not journal_path.exists():
+        return
+    import round_runtime as rr
+    try:
+        rr.RoundStore(root)._recover()
+    except Exception as exc:
+        raise RuntimeError('检测到未恢复的回合事务日志(.round-runtime/journal.json)，自动恢复失败，已中止操作：' + str(exc)) from exc
+    if journal_path.exists():
+        raise RuntimeError('检测到未恢复的回合事务日志(.round-runtime/journal.json)，已中止操作以防覆盖半写存档')
+
+
 @contextmanager
-def reset_lock(root, *, port=None):
+def reset_lock(root, *, port=None, recover_round_journal=True):
     if server_running(port=port):
         raise RuntimeError('请先停止Pydroid3本地服务及Operit故事桥接，再运行清理器')
     import round_runtime as rr
@@ -187,6 +225,8 @@ def reset_lock(root, *, port=None):
         with rr.acquire_process_lock(root, timeout=0.0, conflict_message='回合正在提交，未清理任何存档'):
             if server_running(port=port):
                 raise RuntimeError('本地服务仍在运行，未清理任何存档')
+            if recover_round_journal:
+                _ensure_round_journal_recovered(root)
             yield
     except rr.ConflictError as exc:
         raise RuntimeError(str(exc)) from exc
@@ -427,7 +467,7 @@ def create_save_slot(root, label='', kind='manual'):
             inv = inventory(root, rel)
             dst = files_root / rel
             copy_saved(src, dst)
-            if inventory(root, str(dst.relative_to(root))) != inv:
+            if inventory(root, dst.relative_to(root).as_posix()) != inv:
                 raise RuntimeError('存档槽备份校验失败：' + rel)
             manifest[rel] = inv
         summary = current_save_summary(root)
@@ -561,11 +601,69 @@ def delete_save_slot(root, slot_id):
     return {'status': 'deleted', 'slot_id': slot_id}
 
 
+def _ensure_valid_data_json(root, st, rc):
+    data_path = safe(root, 'data.json')
+    data_obj = None
+    if data_path.is_file():
+        try:
+            parsed = json.loads(data_path.read_text(encoding='utf-8'))
+            if isinstance(parsed, dict) and isinstance(parsed.get('presence'), dict):
+                data_obj = parsed
+        except Exception:
+            data_obj = None
+    if data_obj is not None:
+        return data_obj
+    rt = (st.get('runtime') or {}) if isinstance(st, dict) else {}
+    presence = (st.get('presence') or {}) if isinstance(st, dict) else _initial_data_dict()['presence']
+    loc = (presence.get('徐志北') or {}).get('location') or '徐家主宅'
+    segs = (rc.get('segments') or []) if isinstance(rc, dict) else []
+    last_seg = segs[-1] if segs and isinstance(segs[-1], dict) else None
+    story_nodes = []
+    if last_seg and isinstance(last_seg.get('messages'), list):
+        for m in last_seg['messages']:
+            if not isinstance(m, dict):
+                continue
+            node = {'type': 'dialogue' if m.get('kind') == 'dialogue' else 'narration', 'text': str(m.get('text') or '')}
+            if m.get('kind') == 'dialogue' and m.get('speaker'):
+                node['speaker'] = str(m['speaker'])
+            story_nodes.append(node)
+    rebuilt = {
+        'round': int(rt.get('memory_round') or 0),
+        'sceneTitle': str(loc),
+        'storyNodes': story_nodes,
+        'presence': presence,
+        'state_version': int(rt.get('last_sequence') or 0),
+    }
+    if isinstance(rt.get('clock'), dict):
+        rebuilt['story_runtime'] = {
+            'version': 1,
+            'clock': rt.get('clock'),
+            'memory_round': int(rt.get('memory_round') or 0),
+            'last_closed': int(rt.get('last_closed') or 0),
+            'phase': str(rt.get('phase') or 'ready'),
+            'item_recovered': int(rt.get('item_recovered') or 0),
+            'action_index': int(rt.get('action_index') or 0),
+            'closed_by': str(rt.get('closed_by') or ''),
+        }
+    if isinstance(rt.get('prologue'), dict) and rt.get('prologue'):
+        rebuilt['prologue'] = rt['prologue']
+    if last_seg:
+        rebuilt['interaction'] = {
+            'count': int(last_seg.get('count') or len(segs)),
+            'actions': int(rt.get('action_index') or 0),
+            'last_sequence': int(last_seg.get('sequence') or rt.get('last_sequence') or 0),
+            'segment_id': str(last_seg.get('id') or rt.get('last_segment_id') or ''),
+        }
+    write_json(data_path, rebuilt)
+    return rebuilt
+
+
 def restore_save_slot(root, slot_id, *, auto_backup_current=True, request_id=None):
     """Atomically restore a slim save slot (or legacy backup) and rotate save_epoch."""
     root = project_root(root)
     if safe(root, TX).exists():
         raise RuntimeError('存在未完成清理，请先运行 --recover')
+    _ensure_round_journal_recovered(root)
     slot_kind, slot_dir = _resolve_slot_location(root, slot_id)
 
     restore_sources = {}
@@ -579,7 +677,7 @@ def restore_save_slot(root, slot_id, *, auto_backup_current=True, request_id=Non
             src = files_root / rel
             if not src.exists():
                 raise RuntimeError('存档槽缺失文件：' + rel)
-            rel_inside = str(src.relative_to(root))
+            rel_inside = src.relative_to(root).as_posix()
             if expected_inv is not None and inventory(root, rel_inside) != expected_inv:
                 raise RuntimeError('存档槽校验和失败：' + rel)
             restore_sources[rel] = src
@@ -595,7 +693,7 @@ def restore_save_slot(root, slot_id, *, auto_backup_current=True, request_id=Non
             saved = slot_dir / f'slot-{idx}'
             if not saved.exists():
                 raise RuntimeError('旧版备份缺少文件：' + rel)
-            if inventory(root, str(saved.relative_to(root))) != item['before']:
+            if inventory(root, saved.relative_to(root).as_posix()) != item['before']:
                 raise RuntimeError('旧版备份校验和失败：' + rel)
             restore_sources[rel] = saved
         if save_store.SAVE_STATE_PATH not in restore_sources and save_store.RENDERED_MEMORY_PATH not in restore_sources:
@@ -624,6 +722,7 @@ def restore_save_slot(root, slot_id, *, auto_backup_current=True, request_id=Non
         'phase': 'prepared',
         'keep_backup': False,
         'slim_slot_path': None,
+        'post_commit': {'clear_undo': True},
         'entries': entries,
     }
     try:
@@ -668,7 +767,8 @@ def restore_save_slot(root, slot_id, *, auto_backup_current=True, request_id=Non
 
         # 若存档槽仅含 JSON（或需同步单向渲染），确认 bundle 一致并补全缺失的 .txt / data.json
         st, ly, rc = save_store.load_bundle(root)
-        save_store.save_bundle(root, st, ly, rc)
+        data_obj = _ensure_valid_data_json(root, st, rc)
+        save_store.save_bundle(root, st, ly, rc, data_dict=data_obj)
 
         write_json(safe(root, EPOCH), {'version': 1, 'epoch': new_epoch, 'request_id': request_id or f'restore-{slot_id}'})
         record['phase'] = 'committed'
@@ -680,7 +780,6 @@ def restore_save_slot(root, slot_id, *, auto_backup_current=True, request_id=Non
             raise RuntimeError('回档中断，恢复副本已保留；停止服务后运行 --recover') from exc
         raise
     finish_record(root, record)
-    clear_undo_state(root)
     return {
         'status': 'restored',
         'slot_id': slot_id,
@@ -820,6 +919,15 @@ def list_undo_snapshots(root):
             continue
         item = {k: v for k, v in meta.items() if k != 'files_manifest'}
         item['id'] = item.get('id') or child.name
+        ss_file = child / 'files' / save_store.SAVE_STATE_PATH
+        ms_file = child / 'files' / save_store.MEMORY_STORE_PATH
+        ss_ver = _read_json_schema_version(ss_file) if ss_file.is_file() else 0
+        ms_ver = _read_json_schema_version(ms_file) if ms_file.is_file() else 0
+        item['schema_version'] = ss_ver
+        incompat = (ss_ver != save_store.SAVE_SCHEMA_VERSION) or (ms_ver != save_store.MEMORY_SCHEMA_VERSION)
+        item['incompatible'] = bool(incompat)
+        if incompat:
+            item['incompatible_reason'] = f'撤回快照为状态 v{ss_ver}、记忆 v{ms_ver}，需要{save_store.schema_label()}'
         out.append(item)
     return out
 
@@ -829,6 +937,7 @@ def restore_latest_undo(root, *, request_id=None):
     root = project_root(root)
     if safe(root, TX).exists():
         raise RuntimeError('存在未完成清理，请先运行 --recover')
+    _ensure_round_journal_recovered(root)
     stack_dir = safe(root, UNDO_STACK)
     if not stack_dir.is_dir():
         raise ValueError('当前没有可撤回的上一幕')
@@ -850,7 +959,7 @@ def restore_latest_undo(root, *, request_id=None):
         src = files_root / rel
         if not src.is_file():
             raise RuntimeError('撤回快照缺失文件：' + rel)
-        if expected_inv is not None and inventory(root, str(src.relative_to(root))) != expected_inv:
+        if expected_inv is not None and inventory(root, src.relative_to(root).as_posix()) != expected_inv:
             raise RuntimeError('撤回快照校验和失败：' + rel)
         restore_sources[rel] = src
     if save_store.SAVE_STATE_PATH not in restore_sources and save_store.RENDERED_MEMORY_PATH not in restore_sources:
@@ -873,6 +982,7 @@ def restore_latest_undo(root, *, request_id=None):
         'phase': 'prepared',
         'keep_backup': False,
         'slim_slot_path': None,
+        'post_commit': {'consume_undo_dir': snap_dir.name, 'clear_undo_pending': True},
         'entries': entries,
     }
     try:
@@ -925,7 +1035,8 @@ def restore_latest_undo(root, *, request_id=None):
 
         # 4. Verify & re-sync P3 bundle views
         st, ly, rc = save_store.load_bundle(root)
-        save_store.save_bundle(root, st, ly, rc)
+        data_obj = _ensure_valid_data_json(root, st, rc)
+        save_store.save_bundle(root, st, ly, rc, data_dict=data_obj)
 
         write_json(safe(root, EPOCH), {'version': 1, 'epoch': new_epoch, 'request_id': request_id or f'undo-{snap_dir.name}'})
         record['phase'] = 'committed'
@@ -937,10 +1048,6 @@ def restore_latest_undo(root, *, request_id=None):
             raise RuntimeError('撤回中断，恢复副本已保留；停止服务后运行 --recover') from exc
         raise
     finish_record(root, record)
-    shutil.rmtree(snap_dir, ignore_errors=True)
-    pend_dir = safe(root, UNDO_PENDING)
-    if pend_dir.exists():
-        shutil.rmtree(pend_dir, ignore_errors=True)
     remaining = list_undo_snapshots(root)
     return {
         'status': 'undone',
@@ -969,9 +1076,10 @@ def read_record(root):
     for index, item in enumerate(entries):
         rel = item['path']
         allowed = rel in (
-            *TEMPLATES, LEGACY_RETIRED_ROSTER, LEGACY_MEMORY_LAYERS, 'data.json',
-            '.round-runtime/state.json', '.round-runtime/journal.json', EPOCH,
+            *_TEMPLATE_PATHS, LEGACY_RETIRED_ROSTER, LEGACY_MEMORY_LAYERS, 'data.json',
+            '.round-runtime/state.json', '.round-runtime/journal.json', '.round-runtime/shop-undo.json', EPOCH,
             '.round-runtime/story/tasks.json', '.round-runtime/story/shop_inquiries.json',
+            '.round-runtime/story/persona-correction.json',
             'txt文件/.story-reading', '.round-runtime/interaction', '.round-runtime/interaction/playback.json', '.scene-chat',
         )
         allowed = allowed or bool(re.fullmatch(r'\.round-runtime/story/' + _STORY_BLOB_RE.pattern, rel))
@@ -988,7 +1096,28 @@ def read_record(root):
     return record
 
 
+def _apply_post_commit(root, record):
+    if record.get('phase') != 'committed':
+        return
+    post = record.get('post_commit')
+    if not isinstance(post, dict):
+        return
+    if post.get('clear_undo'):
+        clear_undo_state(root)
+        return
+    consume_name = post.get('consume_undo_dir')
+    if isinstance(consume_name, str) and _SLOT_ID_RE.fullmatch(consume_name):
+        snap_path = safe(root, UNDO_STACK + '/' + consume_name)
+        if snap_path.exists():
+            shutil.rmtree(snap_path, ignore_errors=True)
+    if post.get('clear_undo_pending'):
+        pend_dir = safe(root, UNDO_PENDING)
+        if pend_dir.exists():
+            shutil.rmtree(pend_dir, ignore_errors=True)
+
+
 def finish_record(root, record):
+    _apply_post_commit(root, record)
     backup = safe(root, BACKUPS + '/' + record['id'])
     safe(root, TX).unlink()
     sync_dir(root / '.round-runtime')
@@ -1031,7 +1160,7 @@ def restore_record(root, record):
 
 def recover(root=DEFAULT_ROOT, *, port=None):
     root = project_root(root)
-    with reset_lock(root, port=port):
+    with reset_lock(root, port=port, recover_round_journal=False):
         if not safe(root, TX).exists():
             return {'status': 'nothing_to_recover'}
         record = read_record(root)
@@ -1039,18 +1168,19 @@ def recover(root=DEFAULT_ROOT, *, port=None):
         return {'status': 'restored' if record['phase'] == 'prepared' else 'committed', 'backup': backup}
 
 
-def reset(root=DEFAULT_ROOT, keep_backup=True, *, scenario_id=None, no_prologue=False, port=None):
+def reset(root=DEFAULT_ROOT, keep_backup=True, *, scenario_id=None, no_prologue=False, port=None, force_no_backup=False):
     root = project_root(root)
     with reset_lock(root, port=port):
-        return _reset_files(root, keep_backup=keep_backup, scenario_id=scenario_id, no_prologue=no_prologue)
+        return _reset_files(root, keep_backup=keep_backup, scenario_id=scenario_id, no_prologue=no_prologue, force_no_backup=force_no_backup)
 
 
-def _reset_files(root, keep_backup=True, request_id=None, scenario_id=None, no_prologue=False):
+def _reset_files(root, keep_backup=True, request_id=None, scenario_id=None, no_prologue=False, reroll_only=False, force_no_backup=False):
     """Caller must hold the same RoundStore lock; CLI additionally requires stopped service."""
     if safe(root, TX).exists():
         raise RuntimeError('存在未完成清理，请先运行 --recover，再决定是否重置')
-    if not keep_backup and any(safe(root, key).exists() for key in
-                               (save_store.SAVE_STATE_PATH, save_store.MEMORY_STORE_PATH)):
+    _ensure_round_journal_recovered(root)
+    if (reroll_only or (not keep_backup and not force_no_backup)) and any(safe(root, key).exists() for key in
+                           (save_store.SAVE_STATE_PATH, save_store.MEMORY_STORE_PATH)):
         summary = current_save_summary(root)
         if summary['incompatible'] or summary['actions']:
             raise RuntimeError('当前档案需要先留档，禁止直接重摇')
@@ -1070,6 +1200,7 @@ def _reset_files(root, keep_backup=True, request_id=None, scenario_id=None, no_p
         'phase': 'prepared',
         'keep_backup': bool(keep_backup),
         'slim_slot_path': str(safe(root, SAVE_SLOTS + '/' + slim_slot['id'])) if slim_slot else None,
+        'post_commit': {'clear_undo': True},
         'entries': entries,
     }
     try:
@@ -1129,7 +1260,6 @@ def _reset_files(root, keep_backup=True, request_id=None, scenario_id=None, no_p
             raise RuntimeError('清理中断，恢复副本已保留；停止服务后运行 --recover') from exc
         raise
     retained = finish_record(root, record)
-    clear_undo_state(root)
     return {'status': 'reset', 'backup': retained, 'slot': slim_slot, 'entries': len(entries)}
 
 
@@ -1186,7 +1316,10 @@ def main(argv=None):
         if not args.yes and input('确认初始化新档？输入 y 继续，其余取消 > ').strip().lower() != 'y':
             print('已取消，未清理存档。')
             return 0
-        result = reset(root, args.backup, scenario_id=args.scenario, no_prologue=args.no_prologue, port=args.port)
+        result = reset(
+            root, args.backup, scenario_id=args.scenario, no_prologue=args.no_prologue,
+            port=args.port, force_no_backup=(not args.backup),
+        )
         print('✅ 新档初始化完成。重新启动本地服务和故事桥接，再刷新网页；无需手动删除data.json。')
         if result.get('slot'):
             print('旧档已存为精简存档槽：' + result['slot']['id'] + '（可用 --restore 回档）')

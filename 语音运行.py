@@ -1489,16 +1489,17 @@ def add_voice_repo():
     vid = _normalize_voice_repo_id(data.get('id'))
     if not vid:
         return jsonify({'status': 'error', 'error': '缺少音色 ID', 'msg': '缺少音色 ID'}), 400
-    items = _load_voice_repo()
-    if any(x['id'] == vid for x in items):
-        return jsonify({'status': 'error', 'error': '该音色已在语音库中', 'msg': '该音色已在语音库中', 'items': items, 'count': len(items)}), 409
-    items.append({
-        'id': vid,
-        'name': str(data.get('name') or '').strip(),
-        'note': str(data.get('note') or '').strip(),
-        'created_at': time.strftime('%Y-%m-%d %H:%M:%S')
-    })
-    _save_voice_repo(items)
+    with FILE_WRITE_LOCK:
+        items = _load_voice_repo()
+        if any(x['id'] == vid for x in items):
+            return jsonify({'status': 'error', 'error': '该音色已在语音库中', 'msg': '该音色已在语音库中', 'items': items, 'count': len(items)}), 409
+        items.append({
+            'id': vid,
+            'name': str(data.get('name') or '').strip(),
+            'note': str(data.get('note') or '').strip(),
+            'created_at': time.strftime('%Y-%m-%d %H:%M:%S')
+        })
+        _save_voice_repo(items)
     return jsonify({'status': 'success', 'msg': '已加入语音库', 'items': items, 'count': len(items)})
 
 
@@ -1508,15 +1509,16 @@ def update_voice_repo():
     vid = _normalize_voice_repo_id(data.get('id'))
     if not vid:
         return jsonify({'status': 'error', 'error': '缺少音色 ID', 'msg': '缺少音色 ID'}), 400
-    items = _load_voice_repo()
-    target = next((x for x in items if x['id'] == vid), None)
-    if target is None:
-        return jsonify({'status': 'error', 'error': '未找到该收藏音色', 'msg': '未找到该收藏音色', 'items': items, 'count': len(items)}), 404
-    if 'name' in data:
-        target['name'] = str(data.get('name') or '').strip()
-    if 'note' in data:
-        target['note'] = str(data.get('note') or '').strip()
-    _save_voice_repo(items)
+    with FILE_WRITE_LOCK:
+        items = _load_voice_repo()
+        target = next((x for x in items if x['id'] == vid), None)
+        if target is None:
+            return jsonify({'status': 'error', 'error': '未找到该收藏音色', 'msg': '未找到该收藏音色', 'items': items, 'count': len(items)}), 404
+        if 'name' in data:
+            target['name'] = str(data.get('name') or '').strip()
+        if 'note' in data:
+            target['note'] = str(data.get('note') or '').strip()
+        _save_voice_repo(items)
     return jsonify({'status': 'success', 'msg': '已更新收藏备注', 'items': items, 'count': len(items)})
 
 
@@ -1525,10 +1527,11 @@ def delete_voice_repo():
     vid = (request.args.get('id') or '').strip()
     if not vid:
         return jsonify({'status': 'error', 'error': '缺少音色 ID', 'msg': '缺少音色 ID'}), 400
-    items = _load_voice_repo()
-    before = len(items)
-    items = [x for x in items if x['id'] != vid]
-    _save_voice_repo(items)
+    with FILE_WRITE_LOCK:
+        items = _load_voice_repo()
+        before = len(items)
+        items = [x for x in items if x['id'] != vid]
+        _save_voice_repo(items)
     return jsonify({'status': 'success', 'msg': '已从语音库删除', 'removed': before - len(items), 'items': items, 'count': len(items)})
 
 
@@ -1975,7 +1978,12 @@ def _resolve_image_thumb(root, image_root, target, thumb_mode):
     cache_key = hashlib.sha1(f'{rel.as_posix()}:{src_mtime}:{thumb_mode}'.encode('utf-8')).hexdigest()[:20]
     cached = cache_dir / f'{cache_key}.{thumb_mode}.webp'
     if cached.is_file():
-        return cached
+        try:
+            if cached.stat().st_size > 0:
+                return cached
+        except OSError:
+            pass
+    tmp = None
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)
         max_w, quality = _THUMB_SPECS[thumb_mode]
@@ -1984,11 +1992,17 @@ def _resolve_image_thumb(root, image_root, target, thumb_mode):
             w, h = conv.size
             if w > max_w:
                 conv = conv.resize((max_w, max(1, int(round(h * (max_w / w))))), Image.Resampling.LANCZOS)
-            tmp = cached.with_suffix('.tmp.webp')
+            tmp = cached.with_name(f'{cached.name}.{uuid.uuid4().hex}.tmp.webp')
             conv.save(tmp, format='WEBP', quality=quality, method=4)
             os.replace(tmp, cached)
+            tmp = None
         return cached
     except Exception:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
         return pre if pre.is_file() else target
 
 
@@ -2057,6 +2071,8 @@ def fish_key_api():
     if request.method == 'DELETE':
         try:
             _clear_cached_fish_key()
+            with _S3_FALLBACK_LOCK:
+                _S3_FALLBACK_ACTIVE.clear()
             key, source = _resolve_fish_api_key()
             return jsonify({
                 'status': 'success',
@@ -2075,6 +2091,8 @@ def fish_key_api():
     verify = bool(payload.get('verify', False))
     try:
         saved = _save_cached_fish_key(raw_key)
+        with _S3_FALLBACK_LOCK:
+            _S3_FALLBACK_ACTIVE.clear()
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
     except OSError:
@@ -2656,8 +2674,10 @@ def _mark_s3_fallback(tts_model):
     return _S3_FALLBACK_MAP[m]
 
 
-def _fish_audio(payload, tts_model, on_chunk=None, api_key=None):
+def _fish_audio(payload, tts_model, on_chunk=None, api_key=None, intimate_level=0, fallback_info_out=None):
     eff_model = _resolve_effective_fish_model(tts_model)
+    if isinstance(fallback_info_out, dict):
+        fallback_info_out['effective_model'] = eff_model
     fmt = str((payload or {}).get('format') or 'mp3').lower()
     headers = _fish_headers(eff_model, fmt, api_key=api_key)
     if not headers:
@@ -2700,10 +2720,13 @@ def _fish_audio(payload, tts_model, on_chunk=None, api_key=None):
                     if isinstance(fb_payload.get('text'), str):
                         fb_txt = fb_payload['text']
                         if '<' in fb_txt or '[' in fb_txt:
-                            fb_txt = _degrade_drama3_for_s2(fb_txt)
+                            fb_txt = _degrade_drama3_for_s2(fb_txt, intimate_level=intimate_level)
                             fb_txt = _normalize_s2_chinese_aliases(fb_txt)
                         fb_payload['text'] = fb_txt
-                    return _fish_audio(fb_payload, fb_model, on_chunk=on_chunk, api_key=api_key)
+                    if isinstance(fallback_info_out, dict):
+                        fallback_info_out['effective_model'] = fb_model
+                        fallback_info_out['fallback_payload'] = fb_payload
+                    return _fish_audio(fb_payload, fb_model, on_chunk=on_chunk, api_key=api_key, intimate_level=intimate_level, fallback_info_out=fallback_info_out)
                 print(f"⚠️ Fish /v1/tts 请求失败 [{status}] model={eff_model}: {err_snippet}")
                 message = '语音服务暂时不可用，请稍后重试。'
                 if status in (401, 403):
@@ -2736,13 +2759,16 @@ def _fish_audio(payload, tts_model, on_chunk=None, api_key=None):
         raise TtsError('语音服务连接失败，请检查网络后重试。', 502) from exc
 
 
+_REAL_FISH_AUDIO = _fish_audio
+
+
 def _stream_cached_tts(key, factory, mimetype='audio/mpeg', extra_headers=None, *, force_refresh=False, is_paid=False):
     """复用现有缓存及请求去重；单客户端提前取消或卡顿不再毒化同 key 的并发等待者与缓存。"""
-    messages = queue.Queue(maxsize=8)
+    messages = queue.Queue(maxsize=128)
     stopped = threading.Event()
 
     def emit(kind, value):
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + 8.0
         while not stopped.is_set():
             try:
                 messages.put((kind, value), timeout=0.1)
@@ -2769,6 +2795,12 @@ def _stream_cached_tts(key, factory, mimetype='audio/mpeg', extra_headers=None, 
         except Exception as exc:
             if not stopped.is_set():
                 emit('error', exc)
+        finally:
+            if stopped.is_set():
+                try:
+                    messages.put_nowait(('done', None))
+                except queue.Full:
+                    pass
 
     threading.Thread(target=worker, daemon=True).start()
     try:
@@ -2786,11 +2818,17 @@ def _stream_cached_tts(key, factory, mimetype='audio/mpeg', extra_headers=None, 
     def body():
         try:
             yield first
+            wait_deadline = time.monotonic() + TTS_WAIT_SECONDS
             while True:
-                try:
-                    kind, value = messages.get(timeout=TTS_WAIT_SECONDS)
-                except queue.Empty:
+                if stopped.is_set() and messages.empty():
                     return
+                try:
+                    kind, value = messages.get(timeout=0.5)
+                    wait_deadline = time.monotonic() + TTS_WAIT_SECONDS
+                except queue.Empty:
+                    if stopped.is_set() or time.monotonic() >= wait_deadline:
+                        return
+                    continue
                 if kind == 'done':
                     return
                 if kind == 'error':
@@ -2952,8 +2990,27 @@ def _prepare_tts_job(data):
         audio_mime = fmt_meta['mime']
         audio_ext = fmt_meta['ext']
         key_data = ['fish', tts_model, payload]
-        producer = lambda: _fish_audio(payload, tts_model, api_key=api_key)
-        stream_factory = lambda emit: _fish_audio(payload, tts_model, on_chunk=emit, api_key=api_key)
+        fb_meta = {}
+        def _run_fish(emit_fn=None):
+            if _fish_audio is _REAL_FISH_AUDIO:
+                audio_bytes = _fish_audio(
+                    payload, tts_model, on_chunk=emit_fn, api_key=api_key,
+                    intimate_level=intimate_level, fallback_info_out=fb_meta,
+                )
+            else:
+                audio_bytes = _fish_audio(
+                    payload, tts_model, on_chunk=emit_fn, api_key=api_key,
+                )
+            eff_m = fb_meta.get('effective_model')
+            fb_p = fb_meta.get('fallback_payload')
+            if eff_m and eff_m != tts_model and isinstance(fb_p, dict):
+                fb_key = hashlib.sha256(
+                    json.dumps(['fish', eff_m, fb_p], ensure_ascii=False, sort_keys=True).encode('utf-8')
+                ).hexdigest()
+                _put_cached_tts(fb_key, audio_bytes)
+            return audio_bytes
+        producer = lambda: _run_fish(None)
+        stream_factory = lambda emit: _run_fish(emit)
     key = hashlib.sha256(json.dumps(key_data, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
     return {
         'key': key,

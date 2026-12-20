@@ -256,15 +256,22 @@ def compile_relationships(root, cast, references=()):
     ]
 
     known_by = {}
+    secret_entries = [
+        fact for fact in data['facts'].values()
+        if isinstance(fact.get('known_by'), list)
+    ]
     for person in participants:
         secrets = [
-            fact['text'] for fact in data['facts'].values()
-            if isinstance(fact['known_by'], list) and person in fact['known_by']
+            fact['text'] for fact in secret_entries
+            if person in fact['known_by']
         ]
         if secrets:
             known_by[person] = secrets
 
-    unknown_by_present = [p for p in participants if p not in known_by]
+    unknown_by_present = [
+        p for p in participants
+        if any(p not in fact['known_by'] for fact in secret_entries)
+    ] if secret_entries else []
 
     beliefs = {}
     for person in participants:
@@ -544,8 +551,10 @@ def _needs_intimate_zone1(state, memory_text=''):
 
 def contact_stopped(text):
     s = str(text or '')
+    if re.search(r'(?:松开|放开)(?:了)?(?:她)?(?:的)?(?:手腕|手臂|手|腰|肩膀)[^。！？\n]{0,8}(?:改|转而|顺势|改为|搂|揽|吻|抱|摸|按|贴|压)', s):
+        return False
     return bool(re.search(
-        r'叫停|说停|(?<!别)(?<!不要)(?<!别再)(?<!不)(?:停一下|停下来|停手)|松开|别碰|不要继续|有人进来|到此为止|(?:^|[，。！「“\s])(?<!别)(?<!不)停(?:$|[，。！」”\s])',
+        r'叫停|说停|(?<!别)(?<!不要)(?<!别再)(?<!不)(?:停一下|停下来|停手)|(?<!改)(?<!顺势)松开(?!(?:手腕|手臂|手)?(?:去|改|转而|顺势|搂|揽|吻|抱|摸))|别碰|不要继续|有人进来|到此为止|(?:^|[，。！「“\s])(?<!别)(?<!不)停(?:$|[，。！」”\s])',
         s,
     ))
 
@@ -558,9 +567,13 @@ def _needs_intimate_turn(text='', selected=None, operation_context=None, state=N
     if _needs_intimate_zone1(state):
         return True
     detail = (operation_context or {}).get('detail') if isinstance(operation_context,dict) else None
-    if isinstance(detail,dict) and detail.get('is_intimate_gift'):
+    if isinstance(detail,dict) and (detail.get('is_intimate_gift') or detail.get('kind') in ('keepsake_action', 'equip_wardrobe')):
         return True
-    return bool(re.search(r'亲吻|拥吻|轻吻|接吻|爱抚|亲密接触|吻她|舌吻|性爱|做爱|射精|自慰|调情|挑逗|抚摸|抱紧她',current))
+    return bool(re.search(
+        r'亲吻|拥吻|轻吻|接吻|爱抚|亲密接触|吻她|舌吻|性爱|做爱|射精|自慰|调情|挑逗|抚摸|抱紧她|'
+        r'贴近|搂腰|揽腰|摩挲|解开|褪下|脱下|揉捏|轻舔|吮吸|耳垂|锁骨|大腿|丝袜|内衣|内裤|胸口|臀|腰窝',
+        current,
+    ))
 
 
 def _load_intimate_body(root):
@@ -1652,9 +1665,17 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             sp_parts.append('仅箭头左侧人物知情，疑心不代表目击：' + '、'.join(ih_hot))
         notes.append('空间与私密态势：' + '；'.join(sp_parts) + '。')
 
-    # 私密贴身收藏态势（跳过已封存归箱项；优先在场角色藏品，同时若玩家明确提及场外藏品/衣物也一并带出，守知情隔离）
+    # 私密贴身收藏态势（跳过已封存归箱项；在场失主珍藏或玩家原文提及珍藏名/品类词均召回，守知情隔离）
     ks_list = [k for k in (intl.get('keepsakes') or []) if isinstance(k, dict) and k.get('name') and not k.get('sealed')]
-    if ks_list and (physical or re.search('收藏|藏品|信物',text or '')):
+    q_txt = str(text or '')
+    has_onstage_ks = any(k.get('owner') in room_now for k in ks_list)
+    has_ks_mention = bool(
+        q_txt and (
+            re.search(r'收藏|藏品|信物|珍藏|内裤|底裤|丝袜|黑丝|白丝|内衣|文胸|睡裙|睡衣|手帕|发圈|耳环|丝巾', q_txt)
+            or any(str(k.get('name') or '') in q_txt for k in ks_list if k.get('name'))
+        )
+    )
+    if ks_list and (physical or has_onstage_ks or has_ks_mention):
         onstage_ks = [k for k in ks_list if k.get('owner') in room_now]
         offstage_ks = [k for k in ks_list if k.get('owner') not in room_now]
         picked_ks = list(onstage_ks[:3]) if onstage_ks else list(ks_list[:3])
@@ -1945,12 +1966,12 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                 'dialogue.text只写纯台词不混入第三人称动作旁白或外层引号；thought写角色未说出口第一人称零滤镜心声（零声学/XML标签及外层引号）。'
                 '无操作operation、无待处理handoff、无任务resolution.task、无睡眠起点resolution.sleep.start及无对象conditions.npc明确写空字符串""（decision.options内无转场时省略operation键，不写operation:""），不得省略顶层值。'
                 '普通付费action必须交完整7字段conditions；固定A/B/C不得重新判档（日常态固定A/B禁C烈度_*；亲密进行态A允许C烈度_轻度、B允许C烈度_轻度/中度）；host_events对象固定为“系统宿主”；vigilance_events.target只能填被徐承邺监视的人（沈知韫/苏婉青/徐念薇/徐志北），严禁填徐承邺本人；「首次/同质化免疫_回合2/3/小憩限次/生理周期」由后端确定性派生拦截；不写文件、不执行命令。\n'
-                'memory 填 {"fact":"<=160字新因果事实或空串","anchor_ops":[],"chronicle_digest":""}：长期重要承诺/关系转折用 anchor_ops(add/update/resolve) 原子维护；仅当 delta 携带 chronicle_archive_request 时交 chronicle_digest。\n'
+                'memory 填 {"fact":"<=160字新因果事实或空串","anchor_ops":[],"chronicle_digest":""}：长期重要承诺/关系转折用 anchor_ops(add/supersede/update/share/resolve) 原子维护；仅当 delta 携带 chronicle_archive_request 时交 chronicle_digest。\n'
                 '进行中任务不驱动剧情；仅当delta携带milestone_echo时用1句低侵入氛围轻顿且不提系统词。'
                 '若cost_preview.kind=="action"且tasks.current为空或status=="已完成"，结合task_whitelist_current按task_schema六键续接新任务（value严格大于当前值）；进行中或SYSTEM时resolution.task写""。'
                 '仅当玩家在正文中明确亮牌动用 delta.held_intel 中某条情报时才填 resolution.intel_used；action回合可选填 resolution.director_echo 维护未完线头、暗钟与角色心绪印象(mind_updates)，不编造。'
                 '身体互动与偏好改口均按本幕可见实况逐人核实，署名、计划、否定、旧事、心声与普通照料不能证明触碰；玩家明确叫停或收束立即生效，已发生事实照实保留；主动破锁只报当前一阶并引用她清醒主动的实际行为；听闻不作目击，目击不作共谋；body_acts仅报实际亲密部位；道具收礼、穿用与消耗各自核实，未使用不提交操作。'
-                '可选填 resolution.scene_state（无变化省略或写""）：{"intimate_active":true/false,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["当前房内实际在场女主"],"attire_updates":{},"trace_adds":{},"inter_heroine_deltas":{},"body_acts":{},"host_release":true,"gift_rejected":false,"keepsake_adds":[],"keepsake_updates":[],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}（所有子键可选；shop_adds 仅当 delta.shop_custom_directive 生效时按定制诉求填写；unlock_secrets 仅当徐念薇在场且正文确已揭开蒙布旧画或点破画展赞助受阻时填写）。'
+                '可选填 resolution.scene_state（无变化省略或写""）：{"intimate_active":true/false,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["当前房内实际在场女主"],"npc_arrivals":[],"npc_moves":{},"attire_updates":{},"trace_adds":{},"trace_clears":{},"inter_heroine_deltas":{},"body_acts":{},"host_release":true,"gift_rejected":false,"keepsake_adds":[],"keepsake_updates":[],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}（所有子键可选；shop_adds 仅当 delta.shop_custom_directive 生效时按定制诉求填写；unlock_secrets 仅当徐念薇在场且正文确已揭开蒙布旧画或点破画展赞助受阻时填写）。'
             )
 
         parts = [protocol, codex, global_kb]
@@ -4141,20 +4162,39 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     if shop_custom_query:
         shop_cat = sp.load_shop_catalog(root, optional=True)
         existing_shop_names = [it['name'] for it in shop_cat.get('items', [])]
-        try:
-            st_shop, _, _ = save_store.load_bundle(root)
+        pm_shop = _parse_panel_map((state or {}).get('panels', []))
+        dyn_shop_snap = ((state or {}).get('shop') or {}).get('dynamic_catalog')
+        if isinstance(dyn_shop_snap, list):
             existing_shop_names.extend(
-                it.get('name', '') for it in ((st_shop.get('shop') or {}).get('dynamic_catalog') or [])
-                if isinstance(it, dict) and it.get('name')
+                it.get('name', '') for it in dyn_shop_snap if isinstance(it, dict) and it.get('name')
             )
-            panels_shop = st_shop.get('panels') or {}
-            hp_shop = panels_shop.get('系统宿主') or {}
-            host_pts_shop = int(hp_shop.get('积分', 0) or 0)
-            host_biz_shop = int(hp_shop.get('商业嗅觉', 0) or 0)
-            host_charm_shop = int(hp_shop.get('魅力', 70) or 70)
-            max_dep_shop = max((int((panels_shop.get(h) or {}).get('堕落', 0) or 0) for h in save_store.HEROINES), default=0)
-        except Exception:
-            host_pts_shop, host_biz_shop, host_charm_shop, max_dep_shop = 0, 0, 70, 0
+        if pm_shop.get('系统宿主'):
+            hp_shop = pm_shop['系统宿主']
+            host_pts_shop = int(re.match(r'-?\d+', str(hp_shop.get('积分', '0'))).group(0)) if re.match(r'-?\d+', str(hp_shop.get('积分', '0'))) else 0
+            host_biz_shop = int(re.match(r'-?\d+', str(hp_shop.get('商业嗅觉', '0'))).group(0)) if re.match(r'-?\d+', str(hp_shop.get('商业嗅觉', '0'))) else 0
+            host_charm_shop = int(re.match(r'-?\d+', str(hp_shop.get('魅力', '70'))).group(0)) if re.match(r'-?\d+', str(hp_shop.get('魅力', '70'))) else 70
+            max_dep_shop = max(
+                (int(re.match(r'-?\d+', str((pm_shop.get(h) or {}).get('堕落', '0'))).group(0))
+                 if re.match(r'-?\d+', str((pm_shop.get(h) or {}).get('堕落', '0'))) else 0
+                 for h in save_store.HEROINES),
+                default=0,
+            )
+        else:
+            try:
+                st_shop, _, _ = save_store.load_bundle(root)
+                if not isinstance(dyn_shop_snap, list):
+                    existing_shop_names.extend(
+                        it.get('name', '') for it in ((st_shop.get('shop') or {}).get('dynamic_catalog') or [])
+                        if isinstance(it, dict) and it.get('name')
+                    )
+                panels_shop = st_shop.get('panels') or {}
+                hp_shop = panels_shop.get('系统宿主') or {}
+                host_pts_shop = int(hp_shop.get('积分', 0) or 0)
+                host_biz_shop = int(hp_shop.get('商业嗅觉', 0) or 0)
+                host_charm_shop = int(hp_shop.get('魅力', 70) or 70)
+                max_dep_shop = max((int((panels_shop.get(h) or {}).get('堕落', 0) or 0) for h in save_store.HEROINES), default=0)
+            except Exception:
+                host_pts_shop, host_biz_shop, host_charm_shop, max_dep_shop = 0, 0, 70, 0
         cur_grade = sp.host_unlocked_shop_grade(host_biz_shop, max_dep_shop, host_charm_shop)
         delta['shop_custom_directive'] = {
             'query': shop_custom_query,
@@ -4833,20 +4873,39 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         shop_cat_s2 = sp.load_shop_catalog(root, optional=True)
         existing_s2_names = [it['name'] for it in shop_cat_s2.get('items', [])]
         cur_grade_s2 = 'T1'
-        try:
-            st_s2, _, _ = save_store.load_bundle(root)
+        pm_s2 = _parse_panel_map((state or {}).get('panels', []))
+        dyn_s2_snap = ((state or {}).get('shop') or {}).get('dynamic_catalog')
+        if isinstance(dyn_s2_snap, list):
             existing_s2_names.extend(
-                it.get('name', '') for it in ((st_s2.get('shop') or {}).get('dynamic_catalog') or [])
-                if isinstance(it, dict) and it.get('name')
+                it.get('name', '') for it in dyn_s2_snap if isinstance(it, dict) and it.get('name')
             )
-            panels_s2 = st_s2.get('panels') or {}
-            host_s2 = panels_s2.get('系统宿主') or {}
-            biz_s2 = int(host_s2.get('商业嗅觉', 0) or 0)
-            charm_s2 = int(host_s2.get('魅力', 70) or 70)
-            dep_s2 = max((int((panels_s2.get(h) or {}).get('堕落', 0) or 0) for h in save_store.HEROINES), default=0)
-            cur_grade_s2 = sp.host_unlocked_shop_grade(biz_s2, dep_s2, charm_s2)
-        except Exception:
-            pass
+        if pm_s2.get('系统宿主'):
+            host_s2 = pm_s2['系统宿主']
+            biz_s2 = int(re.match(r'-?\d+', str(host_s2.get('商业嗅觉', '0'))).group(0)) if re.match(r'-?\d+', str(host_s2.get('商业嗅觉', '0'))) else 0
+            charm_s2 = int(re.match(r'-?\d+', str(host_s2.get('魅力', '70'))).group(0)) if re.match(r'-?\d+', str(host_s2.get('魅力', '70'))) else 70
+            max_dep_s2 = max(
+                (int(re.match(r'-?\d+', str((pm_s2.get(h) or {}).get('堕落', '0'))).group(0))
+                 if re.match(r'-?\d+', str((pm_s2.get(h) or {}).get('堕落', '0'))) else 0
+                 for h in save_store.HEROINES),
+                default=0,
+            )
+            cur_grade_s2 = sp.host_unlocked_shop_grade(biz_s2, max_dep_s2, charm_s2)
+        else:
+            try:
+                st_s2, _, _ = save_store.load_bundle(root)
+                if not isinstance(dyn_s2_snap, list):
+                    existing_s2_names.extend(
+                        it.get('name', '') for it in ((st_s2.get('shop') or {}).get('dynamic_catalog') or [])
+                        if isinstance(it, dict) and it.get('name')
+                    )
+                panels_s2 = st_s2.get('panels') or {}
+                host_s2 = panels_s2.get('系统宿主') or {}
+                biz_s2 = int(host_s2.get('商业嗅觉', 0) or 0)
+                charm_s2 = int(host_s2.get('魅力', 70) or 70)
+                max_dep_s2 = max((int((panels_s2.get(h) or {}).get('堕落', 0) or 0) for h in save_store.HEROINES), default=0)
+                cur_grade_s2 = sp.host_unlocked_shop_grade(biz_s2, max_dep_s2, charm_s2)
+            except Exception:
+                pass
         user_context['shop_custom_requested'] = True
         user_context['shop_custom_query'] = shop_custom_query
         user_context['shop_unlocked_grade'] = cur_grade_s2

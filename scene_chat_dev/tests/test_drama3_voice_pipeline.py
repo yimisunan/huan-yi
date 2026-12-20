@@ -286,10 +286,10 @@ class TestDrama3VoicePipeline(unittest.TestCase):
 
     def test_story_service_prewarm_prosody_and_adjacent_action_hint(self):
         svc = ss.StoryService.__new__(ss.StoryService)
-        # 1. Peak desire/orgasm/tag boosts expressive_boost to 0.08 WITHOUT crushing speed
+        # 1. Explicit peak tag boosts expressive_boost to 0.08 WITHOUT crushing speed; plain text stays calm (no room-level desire override)
         self.assertEqual(
             svc._compute_prewarm_prosody('别再逼我了。', '苏婉青', {'panels': {'苏婉青': {'欲望': 90, '体力': 60}}}),
-            {'expressive_boost': 0.08},
+            {},
         )
         self.assertEqual(
             svc._compute_prewarm_prosody('[shaky breath] 停下来……', '徐念薇', {'panels': {'徐念薇': {'体力': 80}}}),
@@ -424,35 +424,35 @@ class TestDrama3VoicePipeline(unittest.TestCase):
         )
         self.assertIn('sobbing, panting', voice_mod._normalize_s2_chinese_aliases('[哭喘着求饶] 别这样……'))
 
-        # 10. Four-tier intimate_level parity in story_service._compute_prewarm_prosody
+        # 10. Line-scoped prosody parity in story_service._compute_prewarm_prosody (only explicit tags & low stamina drive prosody)
         svc = ss.StoryService.__new__(ss.StoryService)
         self.assertEqual(
             svc._compute_prewarm_prosody('别碰我。', '沈知韫', {
                 'panels': {'沈知韫': {'欲望': 20, '高潮': 10, '体力': 80}},
                 'intimate': {'scene_active': True, 'session_beats': 0},
             }),
-            {'expressive_boost': 0.05, 'intimate_level': 1},
+            {},
         )
         self.assertEqual(
-            svc._compute_prewarm_prosody('别这样……', '沈知韫', {
+            svc._compute_prewarm_prosody('[breathless] 别这样……', '沈知韫', {
                 'panels': {'沈知韫': {'欲望': 50, '高潮': 20, '体力': 70}},
                 'intimate': {'scene_active': True, 'session_beats': 2},
             }),
-            {'speed_scale': 0.97, 'expressive_boost': 0.08, 'intimate_level': 2},
+            {'expressive_boost': 0.08},
         )
         self.assertEqual(
             svc._compute_prewarm_prosody('[moaning] 啊……', '苏婉青', {
                 'panels': {'苏婉青': {'欲望': 60, '高潮': 40, '体力': 60}},
                 'intimate': {'scene_active': True, 'session_beats': 2},
             }),
-            {'speed_scale': 0.96, 'expressive_boost': 0.10, 'intimate_level': 3},
+            {'expressive_boost': 0.08},
         )
         self.assertEqual(
             svc._compute_prewarm_prosody('好累……', '苏婉青', {
                 'panels': {'苏婉青': {'欲望': 80, '高潮': 50, '体力': 14}},
                 'intimate': {'scene_active': True, 'session_beats': 4},
             }),
-            {'speed_scale': 0.94, 'expressive_boost': 0.08, 'intimate_level': -1},
+            {'speed_scale': 0.95, 'expressive_boost': 0.08},
         )
 
     def test_paid_free_disk_and_mem_cache_isolation_and_legacy_fallback(self):
@@ -571,13 +571,13 @@ class TestDrama3VoicePipeline(unittest.TestCase):
             }),
             {'expressive_boost': 0.04},
         )
-        # Heroine IN intimate.present_actors still gets normal intimate prosody
+        # Heroine with explicit peak tag still gets line-scoped prosody boost
         self.assertEqual(
-            svc._compute_prewarm_prosody('别这样……', '沈知韫', {
+            svc._compute_prewarm_prosody('[breathless] 别这样……', '沈知韫', {
                 'panels': {'沈知韫': {'欲望': 50, '高潮': 20, '体力': 70}},
                 'intimate': {'scene_active': True, 'session_beats': 2, 'present_actors': ['沈知韫']},
             }),
-            {'speed_scale': 0.97, 'expressive_boost': 0.08, 'intimate_level': 2},
+            {'expressive_boost': 0.08},
         )
 
         # 2. Cross-stage settling -> committed must NOT re-prewarm same line even if panels/intimate changed

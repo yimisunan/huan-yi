@@ -890,8 +890,8 @@
     const targetSlot = ctx.returnSlot || '';
     const scrollPos = Number(ctx.returnScrollTop || 0);
     const currentText = $('input')?.value || '';
-    const changed = (currentText.trim() && currentText !== ctx.savedComposerText) ||
-      (pendingItemAttachment && JSON.stringify(pendingItemAttachment) !== JSON.stringify(ctx.savedAttachment));
+    const changed = (currentText !== (ctx.savedComposerText || '')) ||
+      (JSON.stringify(pendingItemAttachment || null) !== JSON.stringify(ctx.savedAttachment || null));
     if ((ctx.savedComposerText || ctx.savedAttachment) && (!changed ||
         window.confirm('当前草稿或动作已更改。确定恢复进商城前的输入与动作，取消保留当前内容。'))) {
       syncDraftInputs(ctx.savedComposerText);
@@ -1649,7 +1649,18 @@
     const item = node('div', 'toast-item');
     item.append(icon('sparkle', 'chip-svg'), node('span', '', message));
     host.append(item);
-    setTimeout(() => item.remove(), 2200);
+    if (typeof host.showPopover === 'function') {
+      try {
+        if (host.matches?.(':popover-open')) host.hidePopover();
+        host.showPopover();
+      } catch (_) {}
+    }
+    setTimeout(() => {
+      item.remove();
+      if (!host.children.length && typeof host.hidePopover === 'function') {
+        try { if (host.matches?.(':popover-open')) host.hidePopover(); } catch (_) {}
+      }
+    }, 2200);
   }
 
   function node(tag, cls, text) {
@@ -2060,13 +2071,7 @@
       if (effPolished) extra.skip_auto_cue = true;
       const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
       const payload = VoiceClient.buildPayload(effScript || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
-      let timeoutHandle = null;
-      const blob = await Promise.race([
-        VoiceClient.requestAudio(payload, { channel: 'live', maxBytes: 16 * 1024 * 1024 }).catch(() => null),
-        new Promise(resolve => { timeoutHandle = setTimeout(() => resolve(null), timeoutMs); })
-      ]).finally(() => {
-        if (timeoutHandle !== null) clearTimeout(timeoutHandle);
-      });
+      const blob = await VoiceClient.requestAudio(payload, { channel: 'curtain', timeoutMs, maxBytes: 16 * 1024 * 1024 }).catch(() => null);
       if (blob && cache.voice && !document.hidden) {
         const blobUrl = urls.add(blob);
         audioCache.set(cacheKey, blobUrl);
@@ -2256,7 +2261,7 @@
       }
     }
   }
-  const baseBlocked = () => posting || polling || progressing || catchingUp || !online || !storageOK || ![2, 3].includes(snapshot?.interaction_protocol) || !!cache.pending || !!inkCommit || active();
+  const baseBlocked = () => posting || polling || progressing || catchingUp || fusionBusy || shopBusy || wardrobeBusy || !online || !storageOK || ![2, 3].includes(snapshot?.interaction_protocol) || !!cache.pending || !!inkCommit || active();
   const canDecide = () => !!snapshot?.playback?.segment_id && snapshot.playback.completed;
   const blocked = () => baseBlocked() || !canDecide();
   const current = () => history.find(t => t.id === snapshot?.playback?.segment_id);
@@ -3603,7 +3608,7 @@
       const st = panels[name]?.stats || {};
       const cues = deriveHeroineMindCues(w, name);
       const hasFluidLock = characterBuffList(w, name).some(b => isFluidLock(b));
-      if ((st['欲望']?.num ?? 0) >= 65 || cues.afterglow || cues.coyFluster) {
+      if ((st['欲望']?.num ?? 0) >= 65 || cues.afterglow || cues.coyFluster || hasFluidLock) {
         return 'intimate';
       }
     }
@@ -4707,9 +4712,6 @@
       finishGalTypewriter();
       galgameAttachedThoughts = [];
       seenGalBuffIds.clear();
-      revealedSubtextKeys.clear();
-      resetIntimateConsoleState(false);
-      resetDailyTacticState('');
       galBuffRailExpanded = false;
       closeGalBuffPopover();
       renderGalgameThoughtRail([]);
@@ -6384,7 +6386,8 @@
     const isEdged = heldTargets.includes(who) || Number(st.orgasm || 0) >= 95;
     const hostVigor = Number(w?.intimate?.host_phys?.vigor ?? 100);
     const reserveCost = customReserveCost(w);
-    const guardOn = staminaGuard(w);
+    const guardInfo = staminaGuard(w);
+    const guardOn = Boolean(guardInfo.active && reserveCost === 0);
     const canSubmit = !ordinaryBlocked() && afford(reserveCost);
     const cues = heroineUnlockedBodyCues(w, who).filter(c => !c.cooldown);
     const zoneCues = cues.filter(c => !Array.isArray(c.zones) || !c.zones.length || c.zones.includes(intimateConsoleState.zone));
@@ -6452,7 +6455,7 @@
       node('span', 'ic-vital-pill ' + (isEdged ? 'is-edge' : 'is-orgasm'), isEdged ? '99% · 临界悬停' : `高潮 ${st.orgasm}%`),
       node('span', 'ic-vital-pill' + (st.stamina <= 15 ? ' is-warn' : ''), st.stamina <= 15 ? '她已断电' : `她体 ${st.stamina}`),
       node('span', 'ic-vital-pill', `耐力 ${hostVigor}`),
-      node('span', 'ic-vital-pill is-cost', guardOn ? '护航 0 体力' : `预扣 ${reserveCost} 退差`)
+      node('span', 'ic-vital-pill is-cost', guardOn ? '护航 0 体力' : (guardInfo.active ? `预扣 ${reserveCost}（护底 ${guardInfo.floor}）` : `预扣 ${reserveCost} 退差`))
     );
     deck.append(vitals);
 
@@ -6574,7 +6577,7 @@
       }
       const composed = composePayload();
       cache.draft = composed;
-      syncAllComposerInputs(composed);
+      syncDraftInputs(composed);
       save();
       customComposerExpanded = true;
       intimateConsoleState.whisper = '';
@@ -6590,7 +6593,10 @@
     commitBtn.type = 'button';
     commitBtn.disabled = !canSubmit;
     commitBtn.onclick = () => {
-      if (!canSubmit) return;
+      if (!canSubmit) {
+        if (!afford(reserveCost)) toast('体力不足，需先补给或切换轻拍');
+        return;
+      }
       const composed = composePayload();
       hapticCue(tacticObj.haptic);
       uiCue('choice_commit', { force: true });
@@ -7174,7 +7180,7 @@
 
   function renderMoveSuggestionBars() {
     const w = snapshot?.world;
-    const draft = ($('sheetInput')?.value ?? $('input')?.value ?? cache.draft ?? '');
+    const draft = composerSheetOpen ? ($('sheetInput')?.value || '') : ($('input')?.value || cache.draft || '');
     if (!String(draft || '').trim()) dismissedMoveSuggestDest = '';
     const sug = detectDraftMoveSuggestion(draft, w);
     const dest = sug?.dest || '';
@@ -7981,11 +7987,15 @@
     const catalog = w?.intel?.catalog || [];
     const sensual = heldSensualItems(w);
     const keepsakes = Array.isArray(w?.intimate?.keepsakes) ? w.intimate.keepsakes.filter(k => k && !k.sealed) : [];
-    const castHere = (w?.cast || []).filter(name => w.intimate?.present_actors?.includes(name) && w.relation_options?.[name]?.available !== false);
+    const roomExplicit = Boolean(w?.intimate?.room_confirmed || (Array.isArray(w?.intimate?.present_actors) && w.intimate.present_actors.length));
+    const castPool = roomExplicit ? (w?.intimate?.present_actors || []) : (w?.cast || []);
+    const castHere = (w?.cast || []).filter(name => castPool.includes(name) && w.relation_options?.[name]?.available !== false);
     const skillChips = collectSkillActionChips(w, castHere);
-    populateQuickChipsInto($('bracketChips'), heldIds, catalog, sensual, false, keepsakes, castHere, skillChips);
+    const curLoc = w?.location || '';
+    const otherPlacesCount = (w?.policy?.locations || []).filter(p => p && p !== curLoc).length;
+    populateQuickChipsInto($('bracketChips'), heldIds, catalog, sensual, false, keepsakes, castHere, skillChips, curLoc, otherPlacesCount);
     if (forceSheet || composerSheetOpen || $('sheetQuickChips')) {
-      populateQuickChipsInto($('sheetQuickChips'), heldIds, catalog, sensual, true, keepsakes, castHere, skillChips);
+      populateQuickChipsInto($('sheetQuickChips'), heldIds, catalog, sensual, true, keepsakes, castHere, skillChips, curLoc, otherPlacesCount);
     }
   }
 
@@ -8672,7 +8682,14 @@
       }
     }
     const lockInteractiveDeck = base || Boolean(inkCommit);
-    $('intimateConsoleDeck')?.querySelectorAll('button').forEach(btn => { btn.disabled = lockInteractiveDeck; });
+    const icReserveCost = customReserveCost();
+    $('intimateConsoleDeck')?.querySelectorAll('button').forEach(btn => {
+      if (btn.classList.contains('ic-commit-btn')) {
+        btn.disabled = lockInteractiveDeck || ordinaryBlocked() || !afford(icReserveCost);
+      } else {
+        btn.disabled = lockInteractiveDeck;
+      }
+    });
     $('dailyTacticStrip')?.querySelectorAll('button').forEach(btn => { btn.disabled = lockInteractiveDeck; });
     if (lastUiMode !== mode) {
       const wasInitial = lastUiMode === '';
@@ -8832,8 +8849,7 @@
     $('replayVoice').textContent = needsAudioUnlock ? '启用语音' : '重听';
     $('audioStatus').textContent = audioStatus;
 
-    $('begin').hidden = hasSegment || previewOn;
-    $('begin').hidden = !$('archiveRecovery').hidden;
+    $('begin').hidden = hasSegment || previewOn || !$('archiveRecovery').hidden;
     $('begin').disabled = base;
     if (!hasSegment) $('begin').textContent = rest ? '开始休息 · 免费' : '踏入此刻 · 继续剧情';
 
@@ -9532,6 +9548,7 @@
     stopAmbientStinger();
     if (ambientFadeRaf) { cancelAnimationFrame(ambientFadeRaf); ambientFadeRaf = 0; }
     if (ambientDuckTimer) { clearTimeout(ambientDuckTimer); ambientDuckTimer = null; }
+    ambientDucked = false;
     if (!ambientPlayers) return;
     for (const p of ambientPlayers) {
       try { p.pause(); } catch (_) {}
@@ -9578,6 +9595,12 @@
 
   function duckAmbient(speakingNow) {
     if (ambientDuckTimer) { clearTimeout(ambientDuckTimer); ambientDuckTimer = null; }
+    if (!speakingNow && !isSpeaking && !isGreetingSpeaking) {
+      if (!prefs.ambientAudio || !ambientPlayers || document.hidden || !gesture) {
+        ambientDucked = false;
+        return;
+      }
+    }
     if (!prefs.ambientAudio || !ambientPlayers || document.hidden || !gesture) return;
     const cur = ambientPlayers[ambientActiveIdx];
     if (!cur || cur.paused) return;
@@ -10092,9 +10115,11 @@
       activeStream = null;
     }
     VoiceClient.cancel('live');
+    VoiceClient.cancel('curtain');
     cancelPrefetch();
     $('audio').pause();
     $('audio').onended = null;
+    $('audio').onerror = null;
     audioStatus = '';
     updateSpeakingUI();
     syncThoughtPopoverAudioUI();
@@ -10462,29 +10487,30 @@
     audioStatus = isRetake ? '重演语音中…' : (m.kind === 'thought' ? '心声合成中…' : '合成语音中…');
     controls();
     const bindEnded = () => {
-      $('audio').onended = () => {
-        if (serial === audioSerial) {
-          isSpeaking = false;
-          speakingMessageId = '';
-          audioStatus = '已播完';
-          if (activeStream) {
-            activeStream.dispose();
-            activeStream = null;
-          }
-          updateSpeakingUI();
-          if (fromThoughtPop) {
-            const pop = $('thoughtPopover');
-            if (pop && !pop.hidden && thoughtPopoverQueueIdx + 1 < thoughtPopoverQueue.length) {
-              playThoughtPopoverQueue(thoughtPopoverQueueIdx + 1, { forceUnmute: false });
-              return;
-            }
-            thoughtPopoverPlaying = false;
-            syncThoughtPopoverAudioUI();
-          }
-          suspendInnerVoiceAudioFx(1500);
-          controls();
+      const cleanupAudioState = (statusText, isErr = false) => {
+        if (serial !== audioSerial) return;
+        isSpeaking = false;
+        speakingMessageId = '';
+        audioStatus = statusText;
+        if (activeStream) {
+          activeStream.dispose();
+          activeStream = null;
         }
+        updateSpeakingUI();
+        if (fromThoughtPop) {
+          const pop = $('thoughtPopover');
+          if (!isErr && pop && !pop.hidden && thoughtPopoverQueueIdx + 1 < thoughtPopoverQueue.length) {
+            playThoughtPopoverQueue(thoughtPopoverQueueIdx + 1, { forceUnmute: false });
+            return;
+          }
+          thoughtPopoverPlaying = false;
+          syncThoughtPopoverAudioUI();
+        }
+        suspendInnerVoiceAudioFx(1500);
+        controls();
       };
+      $('audio').onended = () => cleanupAudioState('已播完', false);
+      $('audio').onerror = () => cleanupAudioState('语音播放中断', true);
     };
     try {
       const config = await loadVoiceConfig();
@@ -10622,12 +10648,21 @@
         }
       }
     } catch (e) {
-      isSpeaking = false;
-      speakingMessageId = '';
-      updateSpeakingUI();
-      if (e?.name === 'NotAllowedError') gesture = false;
-      if (serial === audioSerial && e?.name !== 'AbortError') {
-        audioStatus = e?.name === 'NotAllowedError' ? '点“启用语音”继续听读' : (e?.status === 503 ? '请在系统设置配置 Fish 密钥' : '语音暂不可用');
+      if (serial === audioSerial) {
+        isSpeaking = false;
+        speakingMessageId = '';
+        thoughtPopoverPlaying = false;
+        if (activeStream) {
+          activeStream.dispose();
+          activeStream = null;
+        }
+        updateSpeakingUI();
+        syncThoughtPopoverAudioUI();
+        suspendInnerVoiceAudioFx(1500);
+        if (e?.name === 'NotAllowedError') gesture = false;
+        if (e?.name !== 'AbortError') {
+          audioStatus = e?.name === 'NotAllowedError' ? '点“启用语音”继续听读' : (e?.status === 503 ? '请在系统设置配置 Fish 密钥' : '语音暂不可用');
+        }
       }
     }
     controls();
@@ -11126,7 +11161,8 @@
         { allowNpcThought: isThought && !isPlayer && !isInsightLocked }
       ));
     const isD3Msg = kind === 'dialogue' && !opts.inHistory && isDrama3Speaker(speaker);
-    const voiceRenderTag = ':vr:' + (canVoiceMsg ? '1' : '0') + (isD3Msg ? 'd' : '') + (opts.isPreview ? 'p' : '');
+    const vdTag = (opts.voiceDirectorPolished ? 'vd1:' : '') + (opts.voiceScript ? String(opts.voiceScript).length : 0);
+    const voiceRenderTag = ':vr:' + (canVoiceMsg ? '1' : '0') + (isD3Msg ? 'd' : '') + (opts.isPreview ? 'p' : '') + ':' + vdTag;
     el.dataset.messageId = id;
     if (isThought && !isPlayer) {
       el._thoughtMeta = { id, speaker: speaker || '', text: String(text || '') };
@@ -11348,16 +11384,18 @@
                   const res = await api('voice-director/retake', {
                     segment_id: opts.segmentId,
                     message_index: opts.msgIndex,
-                    tier: activeVoiceTier || 'free'
-                  });
+                    tier: activeVoiceTier || 'free',
+                    save_epoch: cache.epoch
+                  }, 'POST', 65000);
                   if (res && res.ok && res.voice_script) {
                     const effT = res.tier || activeVoiceTier || 'free';
                     voiceMsg.voice_script = res.voice_script;
                     voiceMsg.voice_scripts = { ...(voiceMsg.voice_scripts || {}), [effT]: res.voice_script };
                     voiceMsg.voice_director_polished = true;
-                    // 同步回写 snapshot.history，确保刷新 DOM 与后续重听保留精修剧本及 ✦ 导演徽章
-                    if (Array.isArray(snapshot?.history)) {
-                      const targetSeg = snapshot.history.find(seg => seg && seg.id === opts.segmentId);
+                    // 同步回写顶层 history 与 snapshot.history，确保刷新 DOM 与后续重听保留精修剧本及 ✦ 导演徽章
+                    for (const listRef of [history, snapshot?.history]) {
+                      if (!Array.isArray(listRef)) continue;
+                      const targetSeg = listRef.find(seg => seg && seg.id === opts.segmentId);
                       const targetMsg = targetSeg?.messages?.[opts.msgIndex];
                       if (targetMsg) {
                         targetMsg.voice_script = res.voice_script;
@@ -13142,7 +13180,7 @@
         const line = node('div','intel-desc');
         line.append(node('strong','',sk.name + (sk.active ? (sk.snippet ? ' · 待触发' : ' · 本场已用') : '')));
         const button = (label, mode, disabled) => {
-          const b = node('button','btn',label);
+          const b = node('button', mode === 'buy' ? 'btn-jade compact-btn' : 'btn-outline compact-btn', label);
           b.disabled = disabled || !canTransactDeterministic();
           b.onclick = async () => {
             if (!canTransactDeterministic()) return;
@@ -15660,9 +15698,17 @@
         goBtn.onclick = () => {
           haptic(10);
           const defAct = pendingItemAttachment?.defaultAction || '';
-          if (defAct && (!($('input')?.value || '').trim() || batchItems.length > 1)) {
-            syncDraftInputs(defAct);
-            save();
+          const curDraft = ($('input')?.value || '').trim();
+          if (defAct) {
+            if (!curDraft) {
+              syncDraftInputs(defAct);
+              save();
+            } else if (curDraft !== defAct.trim()) {
+              if (typeof window === 'undefined' || typeof window.confirm !== 'function' || window.confirm('输入框已有未发送草稿，是否替换为已挂载道具的推荐行动文案？\n点「取消」保留原草稿并仅保留道具挂载。')) {
+                syncDraftInputs(defAct);
+                save();
+              }
+            }
           }
           renderSheetAttachBar();
           if ($('worldDialog')?.open) $('worldDialog').close();
@@ -16159,8 +16205,8 @@
     );
 
     if (shopForgeState.busy) {
-      const waitBox = node('div', 'fusion-wait-banner');
-      waitBox.append(node('span', 'fusion-spinner', ''), node('span', '', '秘库正在结合眼下局势为你拟定定制方案，请稍候……'));
+      const waitBox = node('div', 'bag-fusion-waiting');
+      waitBox.append(node('span', 'bag-fusion-spinner', ''), node('span', '', '秘库正在结合眼下局势为你拟定定制方案，请稍候……'));
       iqBody.append(waitBox);
     }
     if (shopForgeState.error) {
@@ -16918,12 +16964,14 @@
           [[true, '开启'], [false, '关闭']],
           activeCfg.enabled,
           v => {
+            const curDraft = customRuleDrafts[activeKey];
+            const isCurDirty = Boolean(curDraft && curDraft.dirty);
             const payload = { [activeCfg.enKey]: !!v };
-            if (existingDraft && existingDraft.dirty) payload[activeCfg.txtKey] = existingDraft.text;
+            if (isCurDirty) payload[activeCfg.txtKey] = curDraft.text;
             void saveRulePatch(
               payload,
               (activeKey === 'primary' ? '主模型' : '副模型') + '自定义 Rule 已' + (v ? '开启（下幕生效）' : '关闭（下幕生效）'),
-              !!(existingDraft && existingDraft.dirty)
+              isCurDirty
             );
           }
         ),
@@ -16948,12 +16996,14 @@
             [[true, '开启'], [false, '关闭']],
             !!bp.settlement_custom_rules_aux_enabled,
             v => {
+              const curDraft = customRuleDrafts[activeKey];
+              const isCurDirty = Boolean(curDraft && curDraft.dirty);
               const payload = { settlement_custom_rules_aux_enabled: !!v };
-              if (existingDraft && existingDraft.dirty) payload[activeCfg.txtKey] = existingDraft.text;
+              if (isCurDirty) payload[activeCfg.txtKey] = curDraft.text;
               void saveRulePatch(
                 payload,
                 v ? '已开启：副模型自定义 Rule 同步作用于道具推演与语音导演' : '已关闭：道具推演与语音导演恢复仅用内置专用提示词',
-                !!(existingDraft && existingDraft.dirty)
+                isCurDirty
               );
             }
           )
@@ -16984,8 +17034,8 @@
       const clearBtn = node('button', 'btn-outline compact-btn', '清空');
       clearBtn.type = 'button';
       clearBtn.onclick = () => {
+        if (backendPrefBusy) return;
         haptic(8);
-        ta.value = '';
         void saveRulePatch(
           { [activeCfg.txtKey]: '' },
           (activeKey === 'primary' ? '主模型' : '副模型') + '自定义 Rule 已清空',
@@ -17697,12 +17747,12 @@
       shopRev: shopCatalog?.revision || '',
       shopCount: shopCatalog?.items?.length || 0,
       voiceSig: voiceConfigCache ? voiceRoutingSig(voiceConfigCache) : activeVoiceTier,
-      bridge: snapshot?.bridge_connected,
-      model: snapshot?.bridge_model?.model_id,
-      workerRunner: snapshot?.preferences?.worker_runner || snapshot?.bridge?.worker_runner || 'auto',
-      activeRunner: snapshot?.bridge?.active_runner || '',
-      runners: snapshot?.bridge?.runners || null,
-      quota: snapshot?.bridge?.quota || null,
+      bridge: (activeHubTab === 'system' && activeSystemSubTab === 'bridge') ? snapshot?.bridge_connected : null,
+      model: (activeHubTab === 'system' && activeSystemSubTab === 'bridge') ? snapshot?.bridge_model?.model_id : null,
+      workerRunner: (activeHubTab === 'system' && activeSystemSubTab === 'bridge') ? (snapshot?.preferences?.worker_runner || snapshot?.bridge?.worker_runner || 'auto') : null,
+      activeRunner: (activeHubTab === 'system' && activeSystemSubTab === 'bridge') ? (snapshot?.bridge?.active_runner || '') : null,
+      runners: (activeHubTab === 'system' && activeSystemSubTab === 'bridge') ? (snapshot?.bridge?.runners || null) : null,
+      quota: (activeHubTab === 'system' && activeSystemSubTab === 'bridge') ? (snapshot?.bridge?.quota || null) : null,
       w: w ? {
         loc: w.location,
         weekday: w.weekday,
@@ -17733,12 +17783,17 @@
   function renderWorld(force = false) {
     const dlg = $('worldDialog');
     if (!force && !dlg.open) return;
+    const box = $('worldContent');
+    if (!force && box) {
+      const ae = document.activeElement;
+      if (ae && box.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) {
+        return;
+      }
+    }
     const w = snapshot?.world;
     const sig = worldSigFor(w);
     if (!force && sig === worldSignature) return;
     worldSignature = sig;
-
-    const box = $('worldContent');
     const prevTab = box.dataset.renderedTab || '';
     const prevScroll = prevTab === activeHubTab ? box.scrollTop : 0;
     box.dataset.renderedTab = activeHubTab;
@@ -19028,10 +19083,21 @@
     } finally {
       catchingUp = false;
       controls();
+      if (restoreQueued) {
+        restoreQueued = false;
+        scheduleRestore(30);
+      }
     }
   }
 
   function absorb(fresh) {
+    if (
+      fresh && snapshot && snapshot.save_epoch && fresh.save_epoch === snapshot.save_epoch
+      && Number.isFinite(Number(fresh.state_version)) && Number.isFinite(Number(snapshot.state_version))
+      && Number(fresh.state_version) < Number(snapshot.state_version)
+    ) {
+      return;
+    }
     initialSyncDone = true;
     if (!voicePrefBootSynced && typeof fresh?.preferences?.voice_playback_enabled === 'boolean') {
       voicePrefBootSynced = true;
@@ -19069,7 +19135,20 @@
     const epochChanged = Boolean(prevEpoch && prevEpoch !== fresh.save_epoch);
     if (epochChanged) {
       cache = { epoch: fresh.save_epoch, draft: '', pending: null, voice: cache.voice };
+      clearInkCommit();
+      disarmChoice();
+      clearCustomOptionBase({ clearStash: true });
+      pendingItemAttachment = null;
+      selectedMoveCompanions = [];
+      bagPickerState = null;
+      keepsakeConfirmDiscardId = '';
+      movePickerOpenInline = false;
+      movePickerOpenSheet = false;
+      dismissedMoveSuggestDest = '';
+      ambientEvtPrev = null;
       syncDraftInputs('');
+      renderSheetAttachBar();
+      renderOptionEditBars(true);
       history = [];
       signature = '';
       worldSignature = '';
@@ -19296,7 +19375,7 @@
   }
 
   function scheduleRestore(delayMs = 40) {
-    if (posting || polling || progressing) {
+    if (posting || polling || progressing || catchingUp) {
       restoreQueued = true;
       return;
     }
@@ -19308,7 +19387,7 @@
   }
 
   async function restore({ preserveError = false } = {}) {
-    if (posting || polling || progressing) {
+    if (posting || polling || progressing || catchingUp) {
       restoreQueued = true;
       return;
     }
@@ -19993,7 +20072,9 @@
       }
       if (undoneOk) {
         if (restoredInput && $('input')) {
-          $('input').value = restoredInput;
+          syncDraftInputs(restoredInput);
+          save();
+          syncInputHeight($('input'));
           deckCollapsed = false;
           customComposerExpanded = true;
           controls();
@@ -20591,7 +20672,12 @@
     if ($('give').disabled) return;
     haptic(14);
     const id = $('item').value, who = $('recipient').value;
-    const item = snapshot.world.items.find(i => i.id === id);
+    const item = (snapshot?.world?.items || []).find(i => i && i.id === id);
+    if (!item) {
+      toast('该物品状态已变更，请重新选择');
+      controls();
+      return;
+    }
     $('actionDialog').close();
     await enqueue('把' + item.name + '整组交给' + who, { code: 'transfer_item', item_id: id, recipient: who });
   };

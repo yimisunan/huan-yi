@@ -312,7 +312,7 @@ class VoiceServiceChecks(unittest.TestCase):
         # 3. VOICE_TIERS['drama'] routes all 3 heroines to drama-3 while keeping narrator free,
         #    and DRAMA3_ROLE_PROFILES / S2_ROLE_PROFILES differentiate all 3 heroines.
         self.assertEqual(module.VOICE_TIERS['drama']['heroine_model'], 'drama-3')
-        self.assertEqual(module.VOICE_TIERS['drama']['narrator_model'], 's2.1-pro-free')
+        self.assertEqual(module.VOICE_TIERS['drama']['narrator_model'], 's3-pro-free')
         self.assertEqual(set(module.VOICED_HEROINES), {'沈知韫', '苏婉青', '徐念薇'})
         self.assertEqual(module.DRAMA3_ROLE_PROFILES['苏婉青']['temperature'], 0.98)
         self.assertEqual(module.DRAMA3_ROLE_PROFILES['徐念薇']['speed'], 1.02)
@@ -517,7 +517,7 @@ class VoiceServiceChecks(unittest.TestCase):
             self.assertEqual(tcfg[h]['temperature'], module.DRAMA3_ROLE_PROFILES[h]['temperature'])
             self.assertEqual(tcfg[h]['quality_guard'], False)
         for r in ('旁白', '动作', '徐志北'):
-            self.assertEqual(tcfg[r]['tts_model'], 's2.1-pro-free')
+            self.assertEqual(tcfg[r]['tts_model'], 's3-pro-free')
 
         # 3. 动作 with empty voice inherits 旁白 Fish voice ID while keeping 动作 speed (1.03) and volume (-1.5)
         cfg = module._load_config()
@@ -531,7 +531,7 @@ class VoiceServiceChecks(unittest.TestCase):
         with patch.object(module, '_fish_audio', side_effect=fake_fish):
             r_act = self.client.post('/api/tts', json={'text': '她把茶杯放回桌面。', 'speaker': '动作'})
             self.assertEqual(r_act.status_code, 200)
-            self.assertEqual(captured[-1][0], 's2.1-pro-free')
+            self.assertEqual(captured[-1][0], 's3-pro-free')
             self.assertEqual(captured[-1][1]['reference_id'], 'narrator-id-123')
             self.assertEqual(captured[-1][1]['prosody']['speed'], 1.03)
             self.assertEqual(captured[-1][1]['prosody']['volume'], -1.5)

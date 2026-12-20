@@ -1002,7 +1002,11 @@ def resolve_heroine_active_outfit(state, heroine, *, root=None, location='', clo
         pres = ((state or {}).get('presence') or {}).get(heroine) or {}
         location = str(pres.get('location') or '')
     if clock is None:
-        clock = ((state or {}).get('lifecycle') or {}).get('clock') or {}
+        clock = (
+            ((state or {}).get('runtime') or {}).get('clock')
+            or ((state or {}).get('lifecycle') or {}).get('clock')
+            or {}
+        )
     ctx_kind = determine_outfit_context_kind(heroine, location, clock=clock, pool=pool)
     candidates = list(h_pool.get(ctx_kind) or [])
     daily_map = intl.get('daily_outfit') if isinstance(intl.get('daily_outfit'), dict) else {}
@@ -1505,15 +1509,23 @@ def _normalize_progress(mech, raw):
 
 def sync_body_preferences(intl, memory):
     active = {a['id']:a for a in memory['anchors']}
+    resolved_ids = {a['id']:a for a in (memory.get('resolved_anchors') or ()) if isinstance(a, dict) and a.get('id')}
     for h, zones in intl['body_feedback'].items():
         for z, slot in zones.items():
-            if not slot.get('anchor_id'):
+            aid = slot.get('anchor_id')
+            if not aid:
                 continue
-            a = active.get(slot['anchor_id'])
-            if not (a and a['topic_key']==f'body.{h}.{z}' and a['text']==f"{h}曾说「{slot['preference']}」" and {h,'徐志北'} <= set(a['known_by'])):
-                slot.pop('anchor_id',None)
-                slot.pop('preference',None)
-                slot['withdrawn'] = True
+            a = active.get(aid)
+            if a and a['topic_key']==f'body.{h}.{z}' and a['text']==f"{h}曾说「{slot['preference']}」" and {h,'徐志北'} <= set(a['known_by']):
+                continue
+            res_a = resolved_ids.get(aid)
+            if res_a and res_a.get('status') == 'superseded':
+                # 自然演进/归并并非玩家或角色撤回，保留偏好但解除旧锚点绑定
+                slot.pop('anchor_id', None)
+                continue
+            slot.pop('anchor_id',None)
+            slot.pop('preference',None)
+            slot['withdrawn'] = True
 
 
 def _normalize_body_feedback(raw):
@@ -1703,7 +1715,8 @@ def buff_effect_id(raw, scope='actor'):
 
 
 def buff_source_key(row):
-    return (row.get('effect_id'), row.get('source_item_id') or row.get('id'), row.get('tier'),
+    ident = row.get('source_item_id') or row.get('name') or row.get('id')
+    return (row.get('effect_id'), ident, row.get('tier'),
             row.get('location',''), row.get('sub_location',''))
 
 
@@ -2128,9 +2141,19 @@ def normalize_memory_store(raw):
     out = default_memory_store('', prologue_active=False)
     out['prologue_active'] = bool(raw.get('prologue_active', False))
 
+    # Two-pass ID assignment for anchors/episodes/chronicle: never clobber existing valid IDs,
+    # and never silently truncate oversized legacy saves on load (eviction only happens on append).
+    reserved_a = set()
     max_a = 0
+    for bucket in ('anchors', 'resolved_anchors'):
+        for item in (raw.get(bucket) or []):
+            if isinstance(item, dict):
+                m = re.fullmatch(r'A-(\d+)', str(item.get('id') or '').strip())
+                if m:
+                    reserved_a.add(m.group(0))
+                    max_a = max(max_a, int(m.group(1)))
     seen_a = set()
-    for bucket, dst_key, cap in (('anchors', 'anchors', MAX_ACTIVE_ANCHORS), ('resolved_anchors', 'resolved_anchors', MAX_RESOLVED_ANCHORS)):
+    for bucket, dst_key in (('anchors', 'anchors'), ('resolved_anchors', 'resolved_anchors')):
         cleaned = []
         for item in (raw.get(bucket) or []):
             if not isinstance(item, dict):
@@ -2142,9 +2165,9 @@ def normalize_memory_store(raw):
             m = re.fullmatch(r'A-(\d+)', aid)
             if not m or aid in seen_a:
                 max_a += 1
+                while f'A-{max_a:03d}' in reserved_a or f'A-{max_a:03d}' in seen_a:
+                    max_a += 1
                 aid = f'A-{max_a:03d}'
-            else:
-                max_a = max(max_a, int(m.group(1)))
             seen_a.add(aid)
             kind = str(item.get('kind') or 'milestone').strip()
             if kind not in ANCHOR_KINDS:
@@ -2174,10 +2197,17 @@ def normalize_memory_store(raw):
             if item.get('note'):
                 rec['note'] = _clean_mem_line(item.get('note'), 60)
             cleaned.append(rec)
-        out[dst_key] = cleaned[-cap:]
+        out[dst_key] = cleaned
     out['next_anchor_seq'] = max(_parse_int(raw.get('next_anchor_seq'), 1), max_a + 1)
 
+    reserved_ep = set()
     max_ep = 0
+    for item in (raw.get('episodes') or []):
+        if isinstance(item, dict):
+            m = re.fullmatch(r'EP-(\d+)', str(item.get('id') or '').strip())
+            if m:
+                reserved_ep.add(m.group(0))
+                max_ep = max(max_ep, int(m.group(1)))
     seen_ep = set()
     clean_eps = []
     for item in (raw.get('episodes') or []):
@@ -2190,9 +2220,9 @@ def normalize_memory_store(raw):
         m = re.fullmatch(r'EP-(\d+)', eid)
         if not m or eid in seen_ep:
             max_ep += 1
+            while f'EP-{max_ep:03d}' in reserved_ep or f'EP-{max_ep:03d}' in seen_ep:
+                max_ep += 1
             eid = f'EP-{max_ep:03d}'
-        else:
-            max_ep = max(max_ep, int(m.group(1)))
         seen_ep.add(eid)
         kb = _clean_known_by(item.get('known_by'), default_actors=['徐志北'])
         raw_tags = item.get('tags') if isinstance(item.get('tags'), list) else []
@@ -2209,10 +2239,17 @@ def normalize_memory_store(raw):
             'summary': summary,
             'is_prologue': bool(item.get('is_prologue', False)),
         })
-    out['episodes'] = clean_eps[-HARD_MAX_EPISODES:]
+    out['episodes'] = clean_eps
     out['next_episode_seq'] = max(_parse_int(raw.get('next_episode_seq'), 1), max_ep + 1)
 
+    reserved_ch = set()
     max_ch = 0
+    for item in (raw.get('chronicle') or []):
+        if isinstance(item, dict):
+            m = re.fullmatch(r'CH-(\d+)', str(item.get('id') or '').strip())
+            if m:
+                reserved_ch.add(m.group(0))
+                max_ch = max(max_ch, int(m.group(1)))
     seen_ch = set()
     clean_ch = []
     for item in (raw.get('chronicle') or []):
@@ -2232,9 +2269,9 @@ def normalize_memory_store(raw):
         m = re.fullmatch(r'CH-(\d+)', cid)
         if not m or cid in seen_ch:
             max_ch += 1
+            while f'CH-{max_ch:02d}' in reserved_ch or f'CH-{max_ch:02d}' in seen_ch:
+                max_ch += 1
             cid = f'CH-{max_ch:02d}'
-        else:
-            max_ch = max(max_ch, int(m.group(1)))
         seen_ch.add(cid)
         dr = item.get('day_range')
         if isinstance(dr, list) and len(dr) == 2:
@@ -2252,7 +2289,7 @@ def normalize_memory_store(raw):
             'public': pub,
             'views': views,
         })
-    out['chronicle'] = clean_ch[-MAX_CHRONICLE_CHAPTERS:]
+    out['chronicle'] = clean_ch
     out['next_chronicle_seq'] = max(_parse_int(raw.get('next_chronicle_seq'), 1), max_ch + 1)
 
     pb = raw.get('pending_buffer') if isinstance(raw.get('pending_buffer'), dict) else {}
@@ -2339,7 +2376,7 @@ def _append_chronicle_chapter(ms, batch, *, public_text='', views=None, secrets_
             wtxt = _clean_mem_line(wv, 140)
             if wname not in _VALID_MEMORY_ACTORS or not wtxt:
                 continue
-            if 'K01' not in set(secrets_unlocked or ()) and wname != '沈知韫' and _K01_SECRET_RE.search(wtxt):
+            if 'K01' not in set(secrets_unlocked or ()) and wname not in ('徐志北', '沈知韫') and _K01_SECRET_RE.search(wtxt):
                 continue
             clean_views[wname] = wtxt
     if not pub and not clean_views:
@@ -2520,7 +2557,7 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
 
     # 2. Append new turn fact into pending_buffer (deduped)
     if clean_fact:
-        fact_kb = _guard_k01_known_by(clean_fact, cur_kb, secrets_unlocked)
+        fact_kb = _guard_k01_known_by(clean_fact, unblinded_kb, secrets_unlocked)
         if pb.get('facts') and set(pb.get('known_by') or ()) != set(fact_kb):
             _seal_pending_buffer(ms, secrets_unlocked=secrets_unlocked)
             pb = ms['pending_buffer']
@@ -2563,7 +2600,7 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
                 akb = ['徐志北']
             elif kind == 'secret':
                 if isinstance(op.get('known_by'), list) and op['known_by']:
-                    allowed_kb = set(cur_kb)
+                    allowed_kb = set(unblinded_kb)
                     scoped = [w for w in op['known_by'] if w in allowed_kb]
                     akb = _clean_known_by(scoped or ['徐志北'])
                 else:
@@ -2571,7 +2608,7 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
             else:
                 # Non-secret anchor: default to all unblinded on-stage witnesses unless explicitly covert
                 if isinstance(op.get('known_by'), list) and op['known_by']:
-                    allowed_kb = set(cur_kb)
+                    allowed_kb = set(unblinded_kb)
                     scoped = [w for w in op['known_by'] if w in allowed_kb]
                     akb = _clean_known_by(scoped or ['徐志北'])
                 else:
@@ -2664,7 +2701,7 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
                         atxt, _clean_anchor_keywords(op.get('keywords'))
                     )
                     if isinstance(op.get('add_known_by'), list):
-                        add_kb = [w for w in op['add_known_by'] if w in set(cur_kb)]
+                        add_kb = [w for w in op['add_known_by'] if w in set(unblinded_kb)]
                         target['known_by'] = _clean_known_by(list(target['known_by']) + add_kb)
                     target['known_by'] = _guard_k01_known_by(target['text'], target['known_by'], secrets_unlocked)
                     target['entities'] = _extract_entities_from_text(target['text'], target['entities'])
@@ -2676,7 +2713,7 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
                 for rid in op['ids']:
                     if isinstance(rid, str) and re.fullmatch(r'A-\d+', rid.strip()):
                         target_ids.add(rid.strip())
-            add_kb = [w for w in (op.get('add_known_by') or ()) if isinstance(w, str) and w.strip() in set(cur_kb)]
+            add_kb = [w for w in (op.get('add_known_by') or ()) if isinstance(w, str) and w.strip() in set(unblinded_kb)]
             if target_ids and add_kb:
                 for a in ms['anchors']:
                     if a['id'] in target_ids:
@@ -2720,7 +2757,7 @@ def record_memory_turn(mem_store, *, fact='', anchor_ops=None, chronicle_digest=
     return ms
 
 
-def select_stage2_anchors(mem_store, *, cast=(), query='', text='', max_count=18):
+def select_stage2_anchors(mem_store, *, cast=(), query='', text='', max_count=18, body_context=True):
     """Project active anchors down to a high-signal subset (default <=18) for Stage 2 settlement.
 
     Prioritizes: (1) query/prose keyword hits, (2) on-stage cast relevance, (3) 5 newest anchors,
@@ -2738,7 +2775,7 @@ def select_stage2_anchors(mem_store, *, cast=(), query='', text='', max_count=18
 
     scored = []
     for idx, a in enumerate(anchors):
-        if a['topic_key'].startswith('body.') and (not cast_set or not cast_set.issubset(a['known_by'])):
+        if a['topic_key'].startswith('body.') and (not body_context or len(cast_set) != 1 or not cast_set.issubset(a['known_by'])):
             continue
         kws = a.get('keywords') or []
         kw_hits = sum(1 for kw in kws if kw and kw in probe_raw)
@@ -2915,7 +2952,10 @@ def retrieve_memory_view(mem_store, *, query='', cast=(), present_actors=None,
                 'text': f"[{ch['id']}·D{dr[0]}-{dr[1]}编年] {ch['public']}",
             })
         for wname, wtxt in (ch.get('views') or {}).items():
-            if model_scope and room_set != {wname}:
+            if model_scope and wname != '徐志北' and room_set != {wname}:
+                continue
+            if model_scope and wname == '徐志北' and room_set:
+                # 主角私密编年史线仅在独处或非多女主隔离场景下召回，避免借前台污染在场角色
                 continue
             sc, lx, kwh = _score_detail(wtxt, [wname, '徐志北'], [], '', dr[1], importance=3, is_anchor=False)
             chronicle_view_cands.append({
@@ -3082,6 +3122,7 @@ def retrieve_memory_view(mem_store, *, query='', cast=(), present_actors=None,
 
     anchors_for_stage2 = select_stage2_anchors(
         ms, cast=room_actors or cast_list, query=query_raw, max_count=stage2_anchor_limit,
+        body_context=bool(body_context),
     )
     return {
         'shared_scene_memory': shared,
@@ -3466,7 +3507,7 @@ def normalize_state(raw):
             if m_ks:
                 max_ks_seq = max(max_ks_seq, int(m_ks.group(1)))
             clean_ks.append(norm_k)
-    intl['keepsakes'] = clean_ks[-24:]
+    intl['keepsakes'] = clean_ks[:24]
     intl['next_keepsake_seq'] = max(_parse_int(raw_int.get('next_keepsake_seq'), 1), max_ks_seq + 1)
     # 8-Slot Heroine Wardrobe (SSOT)
     raw_wd = raw_int.get('wardrobe') if isinstance(raw_int.get('wardrobe'), dict) else {}
@@ -3474,12 +3515,26 @@ def normalize_state(raw):
     for name in HEROINES:
         rw = raw_wd.get(name) if isinstance(raw_wd.get(name), dict) else {}
         clean_owned = []
+        raw_owned = rw.get('owned') if isinstance(rw.get('owned'), list) else []
+        reserved_wids = {
+            str(e.get('id') or '').strip()
+            for e in raw_owned if isinstance(e, dict) and str(e.get('id') or '').strip()
+        }
         seen_wids = set()
         seen_src_ids = set()
         seen_legacy_names = set()
-        raw_owned = rw.get('owned') if isinstance(rw.get('owned'), list) else []
-        for idx_w, raw_entry in enumerate(raw_owned):
-            norm_w = normalize_wardrobe_owned_item(raw_entry, fallback_id=f'WD-{idx_w + 1:03d}')
+        next_fb_seq = 1
+        for raw_entry in raw_owned:
+            if not isinstance(raw_entry, dict):
+                continue
+            if not str(raw_entry.get('id') or '').strip():
+                while f'WD-{next_fb_seq:03d}' in reserved_wids or f'WD-{next_fb_seq:03d}' in seen_wids:
+                    next_fb_seq += 1
+                fb_id = f'WD-{next_fb_seq:03d}'
+                next_fb_seq += 1
+            else:
+                fb_id = str(raw_entry.get('id') or '').strip()
+            norm_w = normalize_wardrobe_owned_item(raw_entry, fallback_id=fb_id)
             if not norm_w:
                 continue
             wid_k = norm_w['id']
@@ -3512,7 +3567,7 @@ def normalize_state(raw):
             if not clean_eq[slot]:
                 clean_st[slot] = 'intact'
         raw_ret = rw.get('retired') if isinstance(rw.get('retired'), list) else []
-        clean_ret = list(dict.fromkeys(str(x).strip()[:40] for x in raw_ret if isinstance(x, str) and str(x).strip()))[-96:]
+        clean_ret = list(dict.fromkeys(str(x).strip()[:40] for x in raw_ret if isinstance(x, str) and str(x).strip()))
         wd_map[name] = {
             'owned': clean_owned,
             'equipped': clean_eq,
@@ -3684,7 +3739,20 @@ def normalize_state(raw):
     # Tasks
     raw_tasks = raw.get('tasks') if isinstance(raw.get('tasks'), dict) else {}
     if isinstance(raw_tasks.get('current'), dict):
-        base['tasks']['current'] = copy.deepcopy(raw_tasks['current'])
+        rt = raw_tasks['current']
+        tid = str(rt.get('id') or '').strip()
+        if tid:
+            clean_task = copy.deepcopy(rt)
+            clean_task['id'] = tid
+            clean_task['title'] = str(rt.get('title') or tid).strip()
+            clean_task['target'] = str(rt.get('target') or '').strip()
+            clean_task['attr'] = str(rt.get('attr') or '').strip()
+            clean_task['value'] = rt.get('value', 0)
+            clean_task['tier'] = str(rt.get('tier') or '').strip()
+            clean_task['item_desc'] = str(rt.get('item_desc') or '').strip()
+            clean_task['status'] = str(rt.get('status') or '进行中').strip()
+            clean_task['issue_round'] = max(1, _parse_int(rt.get('issue_round'), 1))
+            base['tasks']['current'] = clean_task
     if isinstance(raw_tasks.get('history'), list):
         base['tasks']['history'] = [str(x).strip() for x in raw_tasks['history'] if str(x).strip()][:3]
     pending = []
@@ -3709,9 +3777,9 @@ def normalize_state(raw):
                     max_seq = max(max_seq, int(m.group(1)))
                 clean_arr.append(item)
             if bucket == 'delivered':
-                clean_arr = clean_arr[-MAX_DELIVERED_ITEMS:]
+                clean_arr = clean_arr[:MAX_DELIVERED_ITEMS]
             elif bucket == 'history':
-                clean_arr = clean_arr[-MAX_HISTORY_ITEMS:]
+                clean_arr = clean_arr[:MAX_HISTORY_ITEMS]
             base['items'][bucket] = clean_arr
     base['items']['next_seq'] = max(_parse_int(raw_items.get('next_seq'), 1), max_seq + 1)
     # Idempotent legacy migration: backfill delivered wearable items & attire.gifted_items into wardrobe[h].owned
@@ -3760,20 +3828,38 @@ def normalize_state(raw):
             'last_worn_round': 0,
         }, fallback_id=wid))
 
+    delivered_non_wearable_names = set()
     for d_item in base['items'].get('delivered') or []:
         tgt = str(d_item.get('target') or '').strip()
         if tgt in HEROINES:
+            if d_item.get('catalog_id') and not normalize_wardrobe_meta(d_item.get('wardrobe')):
+                dnm = str(d_item.get('name') or '').strip()[:32]
+                if dnm:
+                    delivered_non_wearable_names.add((tgt, dnm))
+                continue
             _ensure_migrated_wardrobe_item(tgt, item_dict=d_item)
     for h_name in HEROINES:
         att_h = base['intimate']['attire'].get(h_name) or {}
         for g_name in att_h.get('gifted_items') or []:
+            gnm = str(g_name or '').strip()[:32]
+            if (h_name, gnm) in delivered_non_wearable_names:
+                continue
             _ensure_migrated_wardrobe_item(h_name, fallback_name=g_name)
     # Shop / Intel / Director / Lifecycle / Runtime
     if isinstance(raw.get('shop'), dict):
         rs = raw['shop']
         base['shop']['redeemed'] = {str(k): _parse_int(v, 0) for k, v in (rs.get('redeemed') or {}).items() if _parse_int(v, 0) > 0}
         base['shop']['recent'] = [str(x).strip() for x in (rs.get('recent') or []) if str(x).strip()][:8]
-        base['shop']['echoes'] = [copy.deepcopy(e) for e in (rs.get('echoes') or []) if isinstance(e, dict) and e.get('id')][-4:]
+        clean_echoes = []
+        for e in (rs.get('echoes') or []):
+            if not isinstance(e, dict) or not e.get('id'):
+                continue
+            ec = copy.deepcopy(e)
+            ec['kind'] = str(e.get('kind') or 'shop').strip()
+            ec['ref'] = str(e.get('ref') or e.get('id') or '').strip()
+            ec['summary'] = str(e.get('summary') or '').strip()
+            clean_echoes.append(ec)
+        base['shop']['echoes'] = clean_echoes[-4:]
         dyn_raw = rs.get('dynamic_catalog')
         dyn_clean = []
         max_dyn_seq = 0
@@ -4281,8 +4367,8 @@ def render_memory_txt(state, mem_layers):
     cur = tasks.get('current')
     if cur:
         tline = (
-            f"当前任务：{cur['id']} | {cur['title']} | {cur['target']}·{cur['attr']}·{cur['value']} "
-            f"| {cur['tier']} | {cur['item_desc']} | {cur['status']} |发布回合{cur['issue_round']}"
+            f"当前任务：{cur.get('id', '')} | {cur.get('title', '')} | {cur.get('target', '')}·{cur.get('attr', '')}·{cur.get('value', '')} "
+            f"| {cur.get('tier', '')} | {cur.get('item_desc', '')} | {cur.get('status', '进行中')} |发布回合{cur.get('issue_round', 1)}"
         )
         if cur.get('complete_round'):
             tline += f" |完成回合{cur['complete_round']}"
@@ -4335,7 +4421,7 @@ def render_memory_txt(state, mem_layers):
     if shop.get('echoes'):
         lines.append('待播回响：')
         for e in shop['echoes']:
-            lines.append(f" {e['kind']} | {e['ref']} | {e['summary']}")
+            lines.append(f" {e.get('kind', 'shop')} | {e.get('ref', e.get('id', ''))} | {e.get('summary', '')}")
     else:
         lines.append('待播回响：（无）')
     lines.append('')
@@ -4411,6 +4497,19 @@ def render_memory_txt(state, mem_layers):
                 bits.append(f"衣着={att.get('outfit', 'default')}({ATTIRE_LABELS.get(att.get('state', 'neat'), '整洁')})")
             if att.get('gifted_items'):
                 bits.append('已获赠=' + '、'.join(att['gifted_items']))
+            wd_h = ((intl.get('wardrobe') or {}).get(h) or {})
+            wd_eq = wd_h.get('equipped') or {}
+            wd_by_id = {x.get('id'): x for x in (wd_h.get('owned') or ()) if isinstance(x, dict) and x.get('id')}
+            wd_st = wd_h.get('slot_state') or {}
+            eq_bits = []
+            for sl in WARDROBE_SLOTS:
+                wid_s = wd_eq.get(sl)
+                if wid_s and wid_s in wd_by_id:
+                    sl_lbl = WARDROBE_SLOT_LABELS.get(sl, sl)
+                    st_s = wd_st.get(sl, 'intact')
+                    eq_bits.append(f"{sl_lbl}:{wd_by_id[wid_s].get('name', wid_s)}" + (f"({st_s})" if st_s != 'intact' else ''))
+            if eq_bits:
+                bits.append('8槽穿搭=' + '/'.join(eq_bits))
             if trs:
                 bits.append('痕迹=' + '、'.join(f"{t['kind']}({t['turns']}轮)" for t in trs))
             if dev_bits:
@@ -4430,7 +4529,7 @@ def render_memory_txt(state, mem_layers):
         if ks_list:
             ks_rows = [
                 f"{k['id']}·{format_keepsake_display_name(k.get('owner', ''), k.get('name', ''))}({KEEPSAKE_METHOD_LABELS.get(k.get('method', ''), '留存')}/{KEEPSAKE_CONDITION_LABELS.get(k.get('condition', ''), '余香')}/{'失主已知' if k.get('owner_aware') else '失主未觉'}{'/已封存' if k.get('sealed') else ''})"
-                for k in ks_list[-24:]
+                for k in ks_list[:24]
             ]
             lines.append('  私密贴身珍藏：' + '；'.join(ks_rows))
         lines.append('')
@@ -4650,7 +4749,7 @@ def append_recent_segment(recent, segment_row, playback_state=None):
     # Keep full segment payload needed for history, known_by, decision, playback & settlement recovery; strip heavy/unused blobs.
     compact = {k: copy.deepcopy(v) for k, v in segment_row.items() if k not in ('audit', 'before_world', 'resolution')}
     segs.append(compact)
-    segs.sort(key=lambda s: int(s.get('sequence', 0)))
+    segs.sort(key=lambda s: _parse_int(s.get('sequence'), 0))
     out['segments'] = segs[-MAX_RECENT_SEGMENTS:]
     if playback_state is not None:
         out['playback'] = copy.deepcopy(playback_state)

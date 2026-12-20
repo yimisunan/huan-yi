@@ -192,11 +192,11 @@ class HeroineArrivalTests(unittest.TestCase):
             rr._validate_scene_state({'npc_arrivals': ['徐念薇']}, active_cast=['沈知韫'])
 
     def test_09_arrivals_state_roundtrip_and_legacy_save(self):
-        legacy = save_store.normalize_state({'version': 3})
+        legacy = save_store.normalize_state({'version': save_store.SAVE_SCHEMA_VERSION})
         self.assertEqual(legacy['arrivals'], {'pending': [], 'landed': []})
 
         raw = {
-            'version': 3,
+            'version': save_store.SAVE_SCHEMA_VERSION,
             'arrivals': {
                 'pending': [
                     {'who': '徐念薇', 'dest': '徐家主宅', 'eta': {'day': 2, 'time': '18:55'},

@@ -1204,6 +1204,13 @@ def normalize_settlement_json(raw_text: str) -> dict:
     raise ValueError(f'副模型未返回合法 JSON 对象（{diag}）')
 
 
+_URL_SECRET_RE = re.compile(r'([?&](?:key|api_key|apikey|token|access_token)=)[^&\s\'"\]]+', re.I)
+
+
+def _redact_url_secrets(text: str) -> str:
+    return _URL_SECRET_RE.sub(r'\1***', str(text or ''))
+
+
 def _http_json(
     url: str,
     *,
@@ -1222,6 +1229,7 @@ def _http_json(
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+    safe_url = _redact_url_secrets(url)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode('utf-8', errors='replace')
@@ -1239,9 +1247,9 @@ def _http_json(
                 detail = str(parsed['error'])
         except Exception:
             pass
-        raise RuntimeError(f'HTTP {exc.code} {url}: {detail}') from exc
+        raise RuntimeError(f'HTTP {exc.code} {safe_url}: {_redact_url_secrets(detail)}') from exc
     except urllib.error.URLError as exc:
-        raise RuntimeError(f'网络连接失败 {url}: {exc.reason}') from exc
+        raise RuntimeError(f'网络连接失败 {safe_url}: {_redact_url_secrets(str(exc.reason))}') from exc
 
 
 _REASONING_MODEL_HINT_RE = re.compile(
@@ -1451,8 +1459,6 @@ def call_settlement_api(
         else:
             root_url = base_url if '/v1' in base_url else f'{base_url}/v1beta'
             endpoint = f'{root_url}/models/{urllib.parse.quote(model_id, safe="")}:generateContent'
-        sep = '&' if '?' in endpoint else '?'
-        endpoint_with_key = f'{endpoint}{sep}key={urllib.parse.quote(api_key, safe="")}'
         gen_cfg: dict = {
             'temperature': temperature,
             'maxOutputTokens': max_tokens,
@@ -1467,7 +1473,8 @@ def call_settlement_api(
         }
         if extra_body:
             payload = _deep_merge(payload, extra_body)
-        res = _http_json(endpoint_with_key, method='POST', body=payload, headers=extra_headers, timeout=timeout)
+        headers = {'x-goog-api-key': api_key, **extra_headers}
+        res = _http_json(endpoint, method='POST', body=payload, headers=headers, timeout=timeout)
         cands = res.get('candidates') or []
         if not cands:
             raise RuntimeError(f'副模型 Gemini 响应缺少 candidates: {str(res)[:240]}')
@@ -1951,7 +1958,7 @@ class AgyStoryWorker:
         if self.stage2_session is not None:
             self.stage2_session.close()
             self.stage2_session = None
-        self.stage2_meta = {'model_id': '', 'sys_sha': '', 'turns': 0}
+        self.stage2_meta = {'model_id': '', 'sys_sha': '', 'save_epoch': '', 'turns': 0}
         if reason:
             _log(f'已重置 Stage 2 agy 会话：{reason}')
 
@@ -1961,16 +1968,19 @@ class AgyStoryWorker:
         system_prompt: str,
         user_content: str,
         *,
+        save_epoch: str = '',
         timeout: float = 120.0,
         cancel_event: threading.Event | None = None,
     ) -> str:
         sys_sha = hashlib.sha256(system_prompt.encode('utf-8')).hexdigest()
         max_turns = max(2, min(20, int((self.cfg.get('settlement') or {}).get('agy_max_turns') or 8)))
+        epoch_str = str(save_epoch or '')
         need_fresh = (
             self.stage2_session is None
             or not self.stage2_session.is_alive()
             or self.stage2_meta.get('model_id') != model_id
             or self.stage2_meta.get('sys_sha') != sys_sha
+            or (epoch_str and self.stage2_meta.get('save_epoch') != epoch_str)
             or int(self.stage2_meta.get('turns') or 0) >= max_turns
         )
         overflow = ''
@@ -1994,7 +2004,7 @@ class AgyStoryWorker:
                 label='Stage 2',
             )
             self.stage2_session.start()
-            self.stage2_meta = {'model_id': model_id, 'sys_sha': sys_sha, 'turns': 0}
+            self.stage2_meta = {'model_id': model_id, 'sys_sha': sys_sha, 'save_epoch': epoch_str, 'turns': 0}
 
         assert self.stage2_session is not None
         prompt = f'{overflow}\n\n{user_content}' if overflow else user_content
@@ -2054,6 +2064,7 @@ class AgyStoryWorker:
         if clear_seq:
             self.live_meta['last_committed_seq'] = 0
         self.live_meta['dirty'] = True
+        self._close_stage2_session(f'随 Stage 1 会话重置（{reason}）')
         _log(f'已重置 Stage 1 会话：{reason}')
 
     def _get_quota_snapshot(self) -> dict:
@@ -2297,8 +2308,9 @@ class AgyStoryWorker:
                 body['ack_error'] = ack_error
             res = self._worker_http('/api/story/worker/control', method='POST', body=body, timeout=10)
             ep = str(res.get('service_epoch') or '')
-            if allow_commands and ep and self.service_epoch and ep != self.service_epoch:
-                if self.cfg['session'].get('policy') == 'service_restart':
+            if ep and self.service_epoch and ep != self.service_epoch:
+                self.worker_seq = 0
+                if allow_commands and self.cfg['session'].get('policy') == 'service_restart':
                     self._reset_session('故事服务重启')
             if ep:
                 self.service_epoch = ep
@@ -2770,6 +2782,9 @@ class AgyStoryWorker:
                             push_preview(cur_stg, vd_state['patched_msgs'], voice_director_pending=False)
                     else:
                         _log(f'Stage 1.5 语音导演回退原句 ({vd_state["status"]}): {res_vd.get("reason") or ""}')
+                        if not cancel_event.is_set():
+                            cur_stg = str(vd_state.get('current_stage') or 'settling')
+                            push_preview(cur_stg, final_msgs, voice_director_pending=False)
                     vd_state['done'] = True
 
                 vd_thread = threading.Thread(target=_run_vd_worker, daemon=True)
@@ -2857,6 +2872,7 @@ class AgyStoryWorker:
                             eff_settle_model,
                             settle_system,
                             settle_user_str,
+                            save_epoch=str(task.get('save_epoch') or self.live_meta.get('save_epoch') or ''),
                             timeout=float(settle_cfg.get('timeout_seconds') or 120),
                             cancel_event=cancel_event,
                         )
@@ -3138,6 +3154,10 @@ class AgyStoryWorker:
         while not self.stop_event.is_set():
             try:
                 self.report_control()
+                if self.last_error:
+                    # 轮询已恢复正常通信，清除瞬态错误，避免永久误判桥接未连接
+                    self.last_error = ''
+                    self.report_control(allow_commands=False)
                 if not self.paused:
                     # 1. Prioritize lightweight auxiliary tasks (e.g., seamless AI item fusion)
                     try:

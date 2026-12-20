@@ -146,7 +146,10 @@
     }
     function cancel(channel) {
         const job = channels.get(channel);
-        if (job) job.controller.abort();
+        if (job) {
+            if (typeof job.dispose === 'function') job.dispose();
+            else job.controller.abort();
+        }
     }
     async function requestAudio(payload, { channel = 'audio', timeoutMs = TTS_TIMEOUT_MS, maxBytes = Infinity } = {}) {
         cancel(channel);
@@ -207,6 +210,7 @@
             URL.revokeObjectURL(url);
             if (channels.get(channel) === job) channels.delete(channel);
         };
+        job.dispose = dispose;
         const opened = new Promise((resolve, reject) => {
             media.addEventListener('sourceopen', resolve, { once: true });
             controller.signal.addEventListener('abort', () => reject(new DOMException('已取消', 'AbortError')), { once: true });
@@ -267,6 +271,13 @@
                 throw error;
             } finally {
                 clearTimeout(timer);
+                if (disposed || controller.signal.aborted || first) {
+                    if (reader) reader.cancel().catch(() => {});
+                    if (!disposed) {
+                        disposed = true;
+                        URL.revokeObjectURL(url);
+                    }
+                }
                 if (channels.get(channel) === job) channels.delete(channel);
             }
         })();

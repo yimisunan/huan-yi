@@ -62,8 +62,8 @@ class EndToEndV3PipelineTests(unittest.TestCase):
             self.assertEqual(pro_res['scenario_id'], 'zhiyun_boardroom_summon')
 
             st, ms, _ = save_store.load_bundle(root)
-            self.assertEqual(st['version'], 3)
-            self.assertEqual(ms['version'], 3)
+            self.assertEqual(st['version'], save_store.SAVE_SCHEMA_VERSION)
+            self.assertEqual(ms['version'], save_store.MEMORY_SCHEMA_VERSION)
             self.assertEqual(st['presence']['徐志北']['location'], '公司')
 
             # 2. Equip host permanent law + deployed study aroma + delivered wearable aura + scoped buffs
@@ -120,8 +120,8 @@ class EndToEndV3PipelineTests(unittest.TestCase):
                 }],
                 day=1, time_str='20:10', location='公司', known_by=['徐志北', '沈知韫'],
             )
-            # Non-secret on-stage anchor auto-included Shen Zhiyun in known_by
-            self.assertIn('沈知韫', ms['anchors'][0]['known_by'])
+            # Explicit known_by=['徐志北'] is strictly honored (never silently leaked to onstage heroine)
+            self.assertEqual(ms['anchors'][0]['known_by'], ['徐志北'])
 
             save_store.save_bundle(root, st, ms)
 

@@ -52,7 +52,8 @@ USER_AGENT = 'huan-yi-android-sync/2.0'
 # 本地专属目录：绝不覆盖、绝不删除、不纳入同步管理（根目录 .git/ 另有独立硬保护防火墙）。
 LOCAL_ONLY_TOP_DIRS = frozenset({
     '.git', '.operit', '.backup', '.into-backup', '.round-runtime',
-    '.scene-chat', '.sync-backup', '语音仓库', '日志', 'vosi',
+    '.scene-chat', '.sync-backup', '.mcp-trash', '.ruff_cache',
+    '语音仓库', '日志', 'vosi', 'ai撰写', 'operit', 'operit世界书导出',
     'node_modules', '.venv', 'venv', '.cache', '.pytest_cache', '.mypy_cache',
     'build', 'dist',
 })
@@ -60,13 +61,16 @@ LOCAL_ONLY_NESTED_DIRS = frozenset({
     'scene_chat_dev/tmp',
     'txt文件/.story-reading',
     'txt文件/audio',
+    '开发者功能/归档',
 })
 LOCAL_ONLY_FILES = frozenset({
-    SYNC_STATE_FILE,
-    TOKEN_FILE,
+    SYNC_STATE_FILE.lower(),
+    TOKEN_FILE.lower(),
     '.fish_api_key',
     '.cache/fish_api_key.json',
     'agy_worker_config.json',
+    'bug_audit_report.md',
+    'bug修复记录.md',
     '.env',
     '.env.local',
 })
@@ -79,8 +83,8 @@ LOCAL_ONLY_MARKERS = ('.bak-', '.into-backup-', '.round-tmp-', '.sync-tmp-', '.s
 # 初始模板保护：
 # - SEED_ONLY_FILES：单文件本地缺失时从 GitHub 补齐，本地存在即绝对保护（不覆盖、不删除）；
 # - SEED_ONLY_DIRS：整目录原子判定——仅当本地目录不存在或为空（全新安装）时整套补齐初始模板；
-#   只要本地已有任意真实存档文件，远端该目录下所有文件（含 P2 新增空档 JSON 模板）一律跳过，
-#   防止往玩家既有旧存档里误塞空模板，格式演进完全交由 save_store 自动无损迁移。
+#   只要本地已有任意真实存档文件，远端该目录下所有文件（含新版本空档 JSON 模板）一律跳过，
+#   防止往玩家既有旧存档里误塞空模板，格式演进完全交由 save_store 管理。
 SEED_ONLY_FILES = frozenset({'data.json', 'voice_config.json'})
 SEED_ONLY_DIRS = ('存档/',)
 
@@ -102,26 +106,28 @@ def _is_within(child: Path, parent: Path) -> bool:
 
 
 def is_local_only(rel_posix: str) -> bool:
-    """Return True if path belongs strictly to local VCS (.git)/runtime/secrets/backups."""
+    """Return True if path belongs strictly to local VCS (.git)/runtime/secrets/backups (case-insensitive)."""
     rel = rel_posix.replace('\\', '/').strip('/')
     if not rel:
         return True
     if is_git_metadata_path(rel):
         return True
-    parts = rel.split('/')
-    if parts[0] in LOCAL_ONLY_TOP_DIRS or '__pycache__' in parts:
+    rel_l = rel.lower()
+    parts_l = rel_l.split('/')
+    if parts_l[0] in LOCAL_ONLY_TOP_DIRS or '__pycache__' in parts_l:
         return True
     for nested in LOCAL_ONLY_NESTED_DIRS:
-        if rel == nested or rel.startswith(nested + '/'):
+        nested_l = nested.lower()
+        if rel_l == nested_l or rel_l.startswith(nested_l + '/'):
             return True
-    name = parts[-1]
-    if rel in LOCAL_ONLY_FILES or name in LOCAL_ONLY_FILES:
+    name_l = parts_l[-1]
+    if rel_l in LOCAL_ONLY_FILES or name_l in LOCAL_ONLY_FILES:
         return True
-    if name.startswith('.env.') and name != '.env.example':
+    if name_l.startswith('.env.') and name_l != '.env.example':
         return True
-    if name.startswith('.trashed-'):
+    if name_l.startswith('.trashed-'):
         return True
-    if name.endswith(LOCAL_ONLY_SUFFIXES) or any(m in name for m in LOCAL_ONLY_MARKERS):
+    if name_l.endswith(LOCAL_ONLY_SUFFIXES) or any(m in name_l for m in LOCAL_ONLY_MARKERS):
         return True
     return False
 
@@ -150,9 +156,9 @@ def _assert_not_protected_target(root: Path, rel_posix: str) -> None:
 
 def _seed_dir_prefix(rel_posix: str) -> str:
     """Return matching SEED_ONLY_DIRS prefix (e.g. '存档/') if rel_posix lies inside one."""
-    rel = rel_posix.replace('\\', '/').strip('/')
+    rel_l = rel_posix.replace('\\', '/').strip('/').lower()
     for prefix in SEED_ONLY_DIRS:
-        if rel.startswith(prefix):
+        if rel_l.startswith(prefix.lower()):
             return prefix
     return ''
 
@@ -178,16 +184,16 @@ def _seed_dir_has_existing_data(root: Path, prefix: str) -> bool:
 
 
 def is_seed_only(rel_posix: str) -> bool:
-    """Return True if file is a player save/config template protected once present locally."""
-    rel = rel_posix.replace('\\', '/').strip('/')
-    if rel in SEED_ONLY_FILES:
+    """Return True if file is a player save/config template protected once present locally (case-insensitive)."""
+    rel_l = rel_posix.replace('\\', '/').strip('/').lower()
+    if rel_l in SEED_ONLY_FILES:
         return True
-    return bool(_seed_dir_prefix(rel))
+    return bool(_seed_dir_prefix(rel_posix))
 
 
 def is_nomedia_marker(rel_posix: str) -> bool:
     """Return True if path is an Android .nomedia gallery-shield marker (presence-only)."""
-    return Path(rel_posix.replace('\\', '/')).name == '.nomedia'
+    return Path(rel_posix.replace('\\', '/')).name.lower() == '.nomedia'
 
 
 def git_blob_sha1_bytes(data: bytes) -> str:
@@ -262,9 +268,19 @@ def atomic_copy_file(src: Path, dest: Path) -> None:
         raise
 
 
-def is_local_service_running(port: int = SERVICE_PORT) -> bool:
+def _effective_service_port(port: int | None = None) -> int:
+    if port is not None:
+        return int(port)
+    env_p = os.environ.get('STORY_PORT', '').strip()
+    if env_p.isdigit():
+        return int(env_p)
+    return SERVICE_PORT
+
+
+def is_local_service_running(port: int | None = None) -> bool:
+    target_port = _effective_service_port(port)
     try:
-        with socket.create_connection(('127.0.0.1', port), timeout=0.4):
+        with socket.create_connection(('127.0.0.1', target_port), timeout=0.4):
             return True
     except OSError:
         return False
@@ -499,12 +515,17 @@ def scan_files(base_dir: Path) -> dict[str, Path]:
         rel_dir_posix = '' if rel_dir == Path('.') else rel_dir.as_posix()
         pruned = []
         for d in dirnames:
+            d_l = d.lower()
             child_rel = f'{rel_dir_posix}/{d}' if rel_dir_posix else d
-            if d.lower() == '.git':
+            child_rel_l = child_rel.lower()
+            if d_l == '.git':
                 continue
-            if d in LOCAL_ONLY_TOP_DIRS and not rel_dir_posix:
+            if d_l in LOCAL_ONLY_TOP_DIRS and not rel_dir_posix:
                 continue
-            if d == '__pycache__' or child_rel in LOCAL_ONLY_NESTED_DIRS:
+            if d_l == '__pycache__' or any(
+                child_rel_l == n.lower() or child_rel_l.startswith(n.lower() + '/')
+                for n in LOCAL_ONLY_NESTED_DIRS
+            ):
                 continue
             pruned.append(d)
         dirnames[:] = pruned
@@ -649,6 +670,41 @@ def _prune_old_backups(root: Path, keep: int = MAX_BACKUPS) -> None:
         shutil.rmtree(stale, ignore_errors=True)
 
 
+def _detect_legacy_save_status(root: Path) -> tuple[bool, str]:
+    """Check whether local 存档/ holds an outdated save compared to current save_store schema."""
+    expected_state_ver = 4
+    expected_mem_ver = 3
+    schema_label = f'Schema v{expected_state_ver}（状态 v{expected_state_ver} / 记忆 v{expected_mem_ver}）'
+    try:
+        import sys as _sys
+        if str(root) not in _sys.path:
+            _sys.path.insert(0, str(root))
+        import save_store as _ss
+        expected_state_ver = int(getattr(_ss, 'SAVE_SCHEMA_VERSION', expected_state_ver))
+        expected_mem_ver = int(getattr(_ss, 'MEMORY_SCHEMA_VERSION', expected_mem_ver))
+        if hasattr(_ss, 'schema_label'):
+            schema_label = str(_ss.schema_label())
+    except Exception:
+        pass
+    mem_txt = root / '存档/全局记忆库.txt'
+    ss_path = root / '存档/save_state.json'
+    ms_path = root / '存档/memory_store.json'
+    if mem_txt.is_file() and not ss_path.is_file():
+        return True, schema_label
+    if ss_path.is_file():
+        try:
+            ss_ver = json.loads(ss_path.read_text(encoding='utf-8')).get('version')
+        except Exception:
+            ss_ver = None
+        try:
+            ms_ver = json.loads(ms_path.read_text(encoding='utf-8')).get('version') if ms_path.is_file() else None
+        except Exception:
+            ms_ver = None
+        if ss_ver != expected_state_ver or (ms_path.is_file() and ms_ver != expected_mem_ver):
+            return True, schema_label
+    return False, schema_label
+
+
 def apply_sync_plan(
     root: Path,
     plan: dict,
@@ -683,7 +739,8 @@ def apply_sync_plan(
     if has_changes:
         backup_files_dir.mkdir(parents=True, exist_ok=True)
         prev_state_file = root / SYNC_STATE_FILE
-        if prev_state_file.is_file():
+        had_prev_state = prev_state_file.is_file()
+        if had_prev_state:
             shutil.copy2(prev_state_file, backup_dir / 'prev_sync_state.json')
         for rel in to_update + to_delete:
             src = root / rel
@@ -696,6 +753,7 @@ def apply_sync_plan(
             'repo': repo,
             'branch': branch,
             'source_ref': source_ref,
+            'had_prev_state': had_prev_state,
             'added': to_add,
             'updated': to_update,
             'deleted': to_delete,
@@ -710,47 +768,55 @@ def apply_sync_plan(
         write_targets.remove('一键同步GitHub.py')
         write_targets.insert(0, '一键同步GitHub.py')
 
-    for rel in write_targets:
-        dest_path = root / rel
-        if is_nomedia_marker(rel):
-            if not dest_path.is_file():
-                atomic_copy_file(file_sources[rel], dest_path)
-            if not dest_path.is_file():
-                raise RuntimeError(f'落盘校验失败：{rel}（防图库标记未成功创建）')
-            continue
-        atomic_copy_file(file_sources[rel], dest_path)
-        expected_sha = remote_hashes.get(rel)
-        if expected_sha:
-            written_sha = git_blob_sha1_file(dest_path)
-            if written_sha != expected_sha:
-                raise RuntimeError(
-                    f'落盘校验失败：{rel}（期望 {expected_sha[:10]}，磁盘实际 {written_sha[:10]}）'
-                )
+    try:
+        for rel in write_targets:
+            dest_path = root / rel
+            if is_nomedia_marker(rel):
+                if not dest_path.is_file():
+                    atomic_copy_file(file_sources[rel], dest_path)
+                if not dest_path.is_file():
+                    raise RuntimeError(f'落盘校验失败：{rel}（防图库标记未成功创建）')
+                continue
+            atomic_copy_file(file_sources[rel], dest_path)
+            expected_sha = remote_hashes.get(rel)
+            if expected_sha:
+                written_sha = git_blob_sha1_file(dest_path)
+                if written_sha != expected_sha:
+                    raise RuntimeError(
+                        f'落盘校验失败：{rel}（期望 {expected_sha[:10]}，磁盘实际 {written_sha[:10]}）'
+                    )
 
-    for rel in to_delete:
-        target = root / rel
-        if target.is_file():
-            target.unlink()
-    if to_delete:
-        _cleanup_empty_parents(root, to_delete)
+        for rel in to_delete:
+            target = root / rel
+            if target.is_file():
+                target.unlink()
+        if to_delete:
+            _cleanup_empty_parents(root, to_delete)
 
-    managed = {
-        rel: digest
-        for rel, digest in remote_hashes.items()
-        if not is_seed_only(rel)
-    }
-    state_payload = {
-        'version': 2,
-        'repo': repo,
-        'branch': branch,
-        'source_ref': source_ref,
-        'synced_at': time.strftime('%Y-%m-%d %H:%M:%S'),
-        'managed_files': managed,
-    }
-    atomic_write_bytes(
-        root / SYNC_STATE_FILE,
-        json.dumps(state_payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8'),
-    )
+        managed = {
+            rel: digest
+            for rel, digest in remote_hashes.items()
+            if not is_seed_only(rel)
+        }
+        state_payload = {
+            'version': 2,
+            'repo': repo,
+            'branch': branch,
+            'source_ref': source_ref,
+            'synced_at': time.strftime('%Y-%m-%d %H:%M:%S'),
+            'managed_files': managed,
+        }
+        atomic_write_bytes(
+            root / SYNC_STATE_FILE,
+            json.dumps(state_payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8'),
+        )
+    except BaseException as exc:
+        if has_changes:
+            try:
+                rollback_latest(root)
+            except Exception as rb_exc:
+                raise RuntimeError(f'同步中断（{exc}），且自动回滚失败（{rb_exc}），请检查 {backup_dir}') from exc
+        raise
 
     if has_changes:
         _prune_old_backups(root)
@@ -786,10 +852,7 @@ def apply_sync_plan(
 
     added_nomedia = [rel for rel in to_add if Path(rel).name == '.nomedia']
     self_updated = '一键同步GitHub.py' in (to_add + to_update)
-    legacy_save_pending_migration = (
-        (root / '存档/全局记忆库.txt').is_file()
-        and not (root / '存档/save_state.json').is_file()
-    )
+    legacy_save_pending_migration, current_schema_label = _detect_legacy_save_status(root)
 
     return {
         'added': len(to_add),
@@ -804,6 +867,7 @@ def apply_sync_plan(
         'added_nomedia': added_nomedia,
         'self_updated': self_updated,
         'legacy_save_pending_migration': legacy_save_pending_migration,
+        'current_schema_label': current_schema_label,
     }
 
 
@@ -848,6 +912,10 @@ def rollback_latest(root: Path) -> dict:
     prev_state = latest / 'prev_sync_state.json'
     if prev_state.is_file():
         atomic_copy_file(prev_state, root / SYNC_STATE_FILE)
+    elif manifest.get('had_prev_state') is False or not prev_state.exists():
+        sync_state_path = root / SYNC_STATE_FILE
+        if sync_state_path.is_file():
+            sync_state_path.unlink()
 
     shutil.rmtree(latest, ignore_errors=True)
     return {'backup_name': latest.name, 'restored': restored, 'removed_added': removed_added}
@@ -934,7 +1002,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--yes', '-y', action='store_true', help='跳过交互确认直接执行')
     parser.add_argument('--prune', action='store_true', help='同时清理本地多余旧文件（全部先备份到 .sync-backup/）')
     parser.add_argument('--rollback', action='store_true', help='回滚到最近一次同步前的备份')
-    parser.add_argument('--force-while-running', action='store_true', help='忽略本地 5000 端口服务运行检测')
+    parser.add_argument('--port', type=int, default=None, help='本地服务检测端口（默认读取 STORY_PORT 或 5000）')
+    parser.add_argument('--force-while-running', action='store_true', help='忽略本地服务运行检测')
     args = parser.parse_args(argv)
 
     root = Path(__file__).resolve().parent
@@ -946,8 +1015,9 @@ def main(argv: list[str] | None = None) -> int:
         print('错误：当前脚本不在深渊天平项目根目录，已停止。')
         return 1
 
-    if not args.dry_run and not args.force_while_running and is_local_service_running():
-        print('\n⚠️  检测到本地故事服务（127.0.0.1:5000）正在运行！')
+    target_port = _effective_service_port(args.port)
+    if not args.dry_run and not args.force_while_running and is_local_service_running(target_port):
+        print(f'\n⚠️  检测到本地故事服务（127.0.0.1:{target_port}）正在运行！')
         print('请先在 Pydroid 3 停止「语音运行.py」，再重新运行本同步脚本，防止文件冲突。')
         return 2
 
@@ -956,9 +1026,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f'\n⚠️  {pending_journal[1]}')
         return 2
 
+    from contextlib import nullcontext
+    def _acquire_sync_lock():
+        try:
+            import sys as _sys
+            if str(root) not in _sys.path:
+                _sys.path.insert(0, str(root))
+            import round_runtime as _rr
+            return _rr.acquire_process_lock(root, timeout=0.0, conflict_message='检测到后台回合正在提交，已中止同步以防并发写冲突')
+        except ImportError:
+            return nullcontext()
+
     if args.rollback:
         try:
-            res = rollback_latest(root)
+            with _acquire_sync_lock():
+                if not args.force_while_running and is_local_service_running(target_port):
+                    raise RuntimeError(f'本地故事服务（127.0.0.1:{target_port}）仍在运行，已中止回滚')
+                res = rollback_latest(root)
             print(f'回滚完成（备份 {res["backup_name"]}）：恢复 {res["restored"]} 个文件，移除 {res["removed_added"]} 个新增文件。')
             return 0
         except Exception as exc:
@@ -1025,7 +1109,8 @@ def main(argv: list[str] | None = None) -> int:
         has_extra = bool(plan['extra_untracked'])
 
         if not has_core_changes and not has_extra:
-            apply_sync_plan(root, plan, prune_extra=False, repo=args.repo, branch=args.branch, source_ref=source_ref)
+            with _acquire_sync_lock():
+                apply_sync_plan(root, plan, prune_extra=False, repo=args.repo, branch=args.branch, source_ref=source_ref)
             print('\n✅ 本地文件已与 GitHub 完全一致，无需更新！')
             return 0
 
@@ -1033,17 +1118,17 @@ def main(argv: list[str] | None = None) -> int:
         if not args.yes:
             if has_extra:
                 print('\n请选择同步方式（.git/、存档、data.json、音色与 .round-runtime 均已硬保护，绝不改动）：')
-                print('  [1] 完全对齐 GitHub（推荐）：执行新增/修改，并把本地多余旧文件移入 .sync-backup/ 清理')
-                print('  [2] 仅同步新增与修改（保留本地多余旧文件）')
+                print('  [1] 仅同步新增与修改（默认推荐，保留本地多余未追踪文件）')
+                print('  [2] 完全对齐 GitHub：执行新增/修改，并把本地多余旧文件移入 .sync-backup/ 清理')
                 print('  [0] 取消退出')
                 choice = input('请输入选项 [1/2/0]（默认 1）：').strip() or '1'
                 if choice == '0':
                     print('已取消同步，未改动任何文件。')
                     return 0
                 if choice == '1':
-                    prune_extra = True
-                elif choice == '2':
                     prune_extra = False
+                elif choice == '2':
+                    prune_extra = True
                 else:
                     print('输入无效，已取消同步。')
                     return 0
@@ -1067,11 +1152,19 @@ def main(argv: list[str] | None = None) -> int:
                 print('提示：可改用代理 / --mirror <镜像前缀> 或加 --full-zip 重试。')
                 return 1
 
-        summary = apply_sync_plan(
-            root, plan, prune_extra=prune_extra,
-            repo=args.repo, branch=args.branch, source_ref=source_ref,
-            staged_files=staged_files,
-        )
+        try:
+            with _acquire_sync_lock():
+                if not args.force_while_running and is_local_service_running(target_port):
+                    print(f'\n⚠️  检测到本地故事服务（127.0.0.1:{target_port}）已启动，已中止同步以防冲突。')
+                    return 2
+                summary = apply_sync_plan(
+                    root, plan, prune_extra=prune_extra,
+                    repo=args.repo, branch=args.branch, source_ref=source_ref,
+                    staged_files=staged_files,
+                )
+        except Exception as exc:
+            print(f'\n同步失败：{exc}')
+            return 1
 
     print('\n================ 同步完成 ================')
     print(f'  新增：{summary["added"]}  更新：{summary["updated"]}  清理：{summary["deleted"]}  已保护跳过：{summary["protected"]}')
@@ -1103,8 +1196,9 @@ def main(argv: list[str] | None = None) -> int:
     if summary.get('self_updated'):
         print('\n🔄 「一键同步GitHub.py」脚本自身已更新，下次运行将自动使用新逻辑。')
     if summary.get('legacy_save_pending_migration'):
-        print('\n💾 已完整保护本地旧版存档（未写入仓库里的空档 Schema v3 JSON 模板）：')
-        print('   注意：当前引擎已升级至 Schema v3（不兼容旧版纯文本/P2 存档），如需继续游玩请在首页「档案中心 → 新游戏」开启新档，旧档文件已保留供手工备份。')
+        schema_lbl = summary.get('current_schema_label') or '当前最新存档结构'
+        print(f'\n💾 已完整保护本地旧版存档（未写入仓库里的空档 {schema_lbl} JSON 模板）：')
+        print(f'   注意：当前引擎已升级至 {schema_lbl}（不兼容旧版存档），如需继续游玩请在首页「档案中心 → 新游戏」开启新档，旧档文件已保留供手工备份。')
     print('\n📌 下一步：在 Pydroid 3 重新运行「语音运行.py」，并刷新浏览器页面即可生效。')
     return 0
 

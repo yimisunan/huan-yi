@@ -2559,7 +2559,10 @@
 
     function captureEditorDraft() {
         document.querySelectorAll('#editor-container input[type="text"], #editor-container textarea').forEach(el => {
-            if (el.id) editorDrafts.set(el.id, el.value);
+            if (!el.id) return;
+            if (/^(?:test-text-|fish-search-|design-|repo-|ab-)/.test(el.id)) {
+                editorDrafts.set(el.id, el.value);
+            }
         });
     }
 
@@ -3254,7 +3257,7 @@
         if (!configData['动作']) return;
         const keptIds = Array.isArray(configData['动作'].voice_ids) ? configData['动作'].voice_ids.slice() : [];
         configData['动作'] = Object.assign(
-            { voice: '', voice_ids: keptIds, emotion: '', tts_model: 's2.1-pro-free' },
+            { voice: '', voice_ids: keptIds, emotion: '', tts_model: fishPresets.action_crisp?.tts_model || 's3-pro-free' },
             normalizeFishCfg(fishPresets.action_crisp)
         );
         renderEditor();
@@ -3264,7 +3267,7 @@
         if (!configData['徐志北·心声']) return;
         const keptIds = Array.isArray(configData['徐志北·心声'].voice_ids) ? configData['徐志北·心声'].voice_ids.slice() : [];
         configData['徐志北·心声'] = Object.assign(
-            { voice: '', voice_ids: keptIds, emotion: '', tts_model: 's2.1-pro-free' },
+            { voice: '', voice_ids: keptIds, emotion: '', tts_model: fishPresets.zhibei_thought?.tts_model || 's3-pro-free' },
             normalizeFishCfg(fishPresets.zhibei_thought)
         );
         renderEditor();
@@ -3281,7 +3284,7 @@
             ? (keptIds.length ? `fish:${keptIds[0]}` : '')
             : (keptIds.length ? `fish:${keptIds[0]}` : 'fish:');
         configData[target] = Object.assign(
-            { voice: restoredVoice, voice_ids: keptIds, emotion: '', tts_model: 's2.1-pro-free' },
+            { voice: restoredVoice, voice_ids: keptIds, emotion: '', tts_model: preset?.tts_model || 's3-pro-free' },
             normalizeFishCfg(preset)
         );
         renderEditor();
@@ -3307,7 +3310,7 @@
     function sanitizeConfigForSave(src) {
         const out = JSON.parse(JSON.stringify(src || {}));
         out.__settings__ = out.__settings__ || {};
-        out.__settings__.fish_tts_model = out.__settings__.fish_tts_model || window.fishTtsModel || "s2.1-pro-free";
+        out.__settings__.fish_tts_model = out.__settings__.fish_tts_model || window.fishTtsModel || "s3-pro-free";
         out.__settings__.protagonist_voice_enabled = out.__settings__.protagonist_voice_enabled === true;
         if (!['follow_narrator', 'separate', 'muted'].includes(out.__settings__.action_voice_mode)) {
             out.__settings__.action_voice_mode = 'follow_narrator';
@@ -3336,7 +3339,7 @@
                     cfg.voice = rawV.startsWith('fish:') ? rawV : `fish:${voiceList[0] ? voiceList[0].id : ''}`;
                 }
                 cfg.voice_ids = normalizeFishVoiceIds(Array.isArray(cfg.voice_ids) ? cfg.voice_ids : cfg.voice);
-                cfg.tts_model = cfg.tts_model || (FREE_DEFAULT_ROLES.has(name) ? 's2.1-pro-free' : (out.__settings__.fish_tts_model || 's2.1-pro-free'));
+                cfg.tts_model = cfg.tts_model || (FREE_DEFAULT_ROLES.has(name) ? 's3-pro-free' : (out.__settings__.fish_tts_model || 's3-pro-free'));
                 Object.assign(cfg, normalizeFishCfg(cfg));
                 cfg.use_custom_settings = false;
                 delete cfg.stability;
@@ -3374,12 +3377,12 @@
     function updateFishTtsModel(char, modelId) {
         configData.__settings__ = configData.__settings__ || {};
         if (char && configData[char]) {
-            configData[char].tts_model = modelId || (FREE_DEFAULT_ROLES.has(char) ? 's2.1-pro-free' : (window.fishTtsModel || 's2.1-pro-free'));
+            configData[char].tts_model = modelId || (FREE_DEFAULT_ROLES.has(char) ? 's3-pro-free' : (window.fishTtsModel || 's3-pro-free'));
             configData[char].emotion = "";
             updateSaveState();
             return;
         }
-        configData.__settings__.fish_tts_model = modelId || "s2.1-pro-free";
+        configData.__settings__.fish_tts_model = modelId || "s3-pro-free";
         window.fishTtsModel = configData.__settings__.fish_tts_model;
         updateSaveState();
     }
@@ -3885,6 +3888,11 @@
             activePreviewCharacter = char;
             activePreviewExt = payload.format || 'mp3';
             audio.src = activeTestObjectUrl;
+            const dlLink = document.getElementById('download-link-' + char);
+            if (dlLink) {
+                dlLink.href = activeTestObjectUrl;
+                dlLink.download = `${char}_AB_${isLegacy ? 'A' : 'B'}.${activePreviewExt}`;
+            }
             setTesterStatus(`${char} · ${isLegacy ? 'A 组（旧平调）' : 'B 组（Drama 3 满血）'}已就绪（${Math.ceil(blob.size / 1024)} KB）`);
             try { await audio.play(); }
             catch (_) { setTesterStatus('A/B 对比音频已生成，点底部播放器收听。'); }
@@ -3963,6 +3971,13 @@
                 temperature: st.temperature
             });
             const list = Array.isArray(res.candidates) ? res.candidates : [];
+            if (Array.isArray(st.candidates)) {
+                for (const oldC of st.candidates) {
+                    if (oldC?.url && typeof designAudioStore.remove === 'function') {
+                        try { designAudioStore.remove(oldC.url); } catch (_) {}
+                    }
+                }
+            }
             st.candidates = list.map((c, i) => {
                 const blob = base64ToWavBlob(c.audio_base64);
                 const url = designAudioStore.add(blob);
@@ -3990,8 +4005,10 @@
         const jsChar = escapeJsStr(character);
         const st = getDesignStateFor(character);
         const hasPreset = Boolean(VOICE_DESIGN_TEMPLATES[character]);
-        const candHtml = st.candidates.length
-            ? `<div class="design-cand-list">${st.candidates.map((c, idx) => `
+        const validCands = (st.candidates || []).filter(c => c && c.url && (!designAudioStore.has || designAudioStore.has(c.url)));
+        st.candidates = validCands;
+        const candHtml = validCands.length
+            ? `<div class="design-cand-list">${validCands.map((c, idx) => `
                 <article class="design-cand-card">
                     <div class="design-cand-head">
                         <strong>候选母带 #${idx + 1}</strong>

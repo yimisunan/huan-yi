@@ -916,13 +916,18 @@ def randomize_start(seed: int | None = None, *, scenario_id: str | None = None, 
     store = rr.RoundStore(BASE_DIR)
     try:
         with store._locked():
+            if cleaner.server_running(port=port):
+                print('❌ 本地服务正在运行，请先停止服务或在网页端「档案室」中操作。')
+                return 1
+            if (BASE_DIR / cleaner.TX).exists():
+                raise RuntimeError('检测到未完成的新档清理事务（.round-runtime/reset-journal.json），请先运行 `python3 存档清理器.py --recover`')
             if reroll:
                 files = store._files()
                 data = json.loads(files.get('data.json') or b'{}')
                 actions = int((data.get('interaction') or {}).get('actions') or 0)
                 if actions > 0:
                     raise rr.ConflictError(f'当前存档已有 {actions} 次正式行动，禁止直接重摇；请使用 存档清理器.py 重开')
-                cleaner._reset_files(BASE_DIR, keep_backup=False, request_id=request_id, scenario_id=scenario_id)
+                cleaner._reset_files(BASE_DIR, keep_backup=False, request_id=request_id, scenario_id=scenario_id, reroll_only=True)
                 new_data = json.loads(store._files().get('data.json') or b'{}')
                 sid = (new_data.get('prologue') or {}).get('scenario_id')
                 print('✅ 已免费重摇序幕：', sid)

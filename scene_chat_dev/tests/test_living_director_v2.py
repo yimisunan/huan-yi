@@ -608,11 +608,14 @@ class LivingDirectorV2Tests(unittest.TestCase):
             r'\g<1>85\g<2>22\g<3>80\g<4>50',
             mem,
         )
-        high_tension_mem = high_tension_mem.replace(
-            '【回合计数器】\n',
-            '【回合计数器】\n空耗_连续未纾解_沈知韫: 1\n',
-            1,
-        )
+        if '空耗_连续未纾解_沈知韫:' in high_tension_mem:
+            high_tension_mem = sp.re.sub(r'空耗_连续未纾解_沈知韫:\s*\d+', '空耗_连续未纾解_沈知韫: 1', high_tension_mem)
+        else:
+            high_tension_mem = high_tension_mem.replace(
+                '【回合计数器】\n',
+                '【回合计数器】\n空耗_连续未纾解_沈知韫: 1\n',
+                1,
+            )
         seen_t4 = False
         roll_erotic = None
         for i in range(40):

@@ -77,16 +77,16 @@ def run(root):
                     request=out['input_text']+encode(out['settlement_spec'])+out['zone1_scene']+out['zone0_global']
                     for token in ('后台体感刻度','既往内射记录','高接受度','部位开发[','右腕酸','失效钩子'):
                         assert token not in request,token
-                assert all(t in daily['input_text'] for t in ('画室','四十厘米','周五交稿','周四核对','只可低负荷'))
+                assert all(t in daily['input_text'] for t in ('画室','四十厘米','周五交稿','周四核对','低负荷照料'))
                 if daily['settlement_spec']:
                     back=daily['settlement_spec']['user_context']
                     assert 'panels' not in back and 'cast_mind' not in back and back['player_input']=='问装裱尺寸'
                 intl['tipsy_turns'][X]=1
                 temporary=send('问装裱尺寸',reuse)
-                assert '有酒意' in temporary['input_text']
+                assert '酒意' in temporary['input_text']
                 intl['tipsy_turns'][X]=0
                 expired=send('问装裱尺寸',temporary)
-                assert expired['include_full_anchor'] and '有酒意' not in expired['input_text']
+                assert expired['include_full_anchor'] and '酒意' not in expired['input_text']
                 assert 'qualitative_state' in json.loads(expired['input_text'])
                 intl.update(scene_active=True,session_beats=1,session_participants=[X])
                 hist=[dict(input='扶一下',messages=[dict(kind='action',speaker=X,text='移开了手'),dict(kind='thought',speaker=X,text='未说出口的动机')],decision=dict(options=[dict(text='未选草稿')]))]
@@ -94,7 +94,7 @@ def run(root):
                 assert close['include_full_anchor'] and all(t in close['input_text'] for t in ('移开了手','右腕酸','换个支点')),close['input_text']
                 assert not any(t in encode(close) for t in ('未选草稿','未说出口的动机','失效钩子'))
                 stop=send('停一下',close)
-                assert stop['include_full_anchor'] and '立即停止' in stop['input_text'] and not stop['voice_context']['intimate_active']
+                assert stop['include_full_anchor'] and '即刻停手' in stop['input_text'] and not stop['voice_context']['intimate_active']
                 intl['present_actors']=[X,S]
                 joined=send('问装裱尺寸',close)
                 assert joined['include_full_anchor'] and not joined['voice_context']['intimate_active']

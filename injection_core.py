@@ -207,6 +207,16 @@ def spot_matches_sub_location(spot, sub_location):
     return True
 
 
+def _strip_loc_prefix(loc, sub):
+    s = str(sub or '').strip()
+    l = str(loc or '').strip()
+    if l and s.startswith(l):
+        rest = s[len(l):].lstrip('·•・ -:/：')
+        if rest:
+            return rest
+    return s
+
+
 def zone_matches_scene(zone_buff, location='', sub_location=''):
     """Check whether a zone buff applies to the current (location, sub_location)."""
     if not isinstance(zone_buff, dict):
@@ -215,7 +225,13 @@ def zone_matches_scene(zone_buff, location='', sub_location=''):
     cur_loc = str(location or '').strip()
     if not z_loc or z_loc != cur_loc:
         return False
-    return str(zone_buff.get('sub_location') or '').strip() == str(sub_location or '').strip()
+    z_sub = _strip_loc_prefix(z_loc, zone_buff.get('sub_location') or zone_buff.get('spot') or '')
+    cur_sub = _strip_loc_prefix(cur_loc, sub_location)
+    if not z_sub:
+        return True
+    if z_sub == cur_sub:
+        return True
+    return spot_matches_sub_location(z_sub, cur_sub)
 
 
 def wearable_aura_slot(item):
@@ -769,7 +785,7 @@ def equip_wardrobe_item(state, heroine, item_id, *, record_just_equipped=True, c
 
     equipped = box['equipped']
     slot_state = box['slot_state']
-    if all(equipped.get(sl) == item_id and slot_state.get(sl) != 'removed' for sl in occupies):
+    if all(equipped.get(sl) == item['id'] and slot_state.get(sl) != 'removed' for sl in occupies):
         return {'item':item, 'slot':slot, 'occupies':occupies, 'replaced':[], 'replaced_ids':[]}
     replaced_ids = []
     for occ_s in occupies:
@@ -1186,6 +1202,11 @@ def parse_garment_prose_events(
                 first_actor = min(names, key=lambda h: part.index(h[1:]))
                 if not subject or not re.search(r'^(?:她|自己|从|把|向|替|给|将|接过|递给|推回|退还|还给|又|再|便|却|就|随即|转身)', part):
                     subject = first_actor
+            if kind != 'dialogue' and part.startswith('她'):
+                if target_heroine:
+                    subject = target_heroine
+                elif present is not None and len(present) == 1:
+                    subject = present[0]
             if not subject and present is not None and len(present) == 1 and (part.startswith('她') or not names):
                 subject = present[0]
             if target_heroine and subject != target_heroine:
@@ -1196,6 +1217,12 @@ def parse_garment_prose_events(
                 continue
 
             actor_who = target_heroine or subject
+            if not target_heroine and subject == '徐志北':
+                named_h = [h for h in save_store.HEROINES if h in part or h[1:] in part]
+                if len(named_h) == 1:
+                    actor_who = named_h[0]
+                elif present is not None and len(present) == 1:
+                    actor_who = present[0]
             is_non_factual = bool(_NON_FACTUAL_CLAUSE_RE.search(part))
 
             # Refusal / hold-back / pending / return checks (allowed in dialogue AND narration/action)
@@ -2633,12 +2660,12 @@ def collect_passive_aura_detail(state, *, active_cast=None, location=None, sub_l
             if (
                 isinstance(d, dict)
                 and save_store.device_channel(d) == 'status'
-                and zone_matches_scene(d, player_loc, cur_sub_loc)
+                and str(d.get('location') or '').strip() == player_loc
                 and candidates
             ):
-                spot = str(d.get('spot') or '').strip()
+                spot = str(d.get('spot') or d.get('sub_location') or '').strip()
                 dname = str(d.get('name') or '扩香装置').strip()
-                if not spot_matches_sub_location(spot, cur_sub_loc):
+                if not spot_matches_sub_location(_strip_loc_prefix(player_loc, spot), _strip_loc_prefix(player_loc, cur_sub_loc)):
                     suspended_items.append({
                         'kind': 'deployed_aroma',
                         'item_id': str(d.get('id') or ''),
@@ -3337,7 +3364,8 @@ _BODY_ACT_PATTERNS = {
     'foot': re.compile(r'足交|黑丝[^\n。！？]{0,8}(?:踩|蹭|勾|抚|脱)|(?:玉足|足弓|足心|脚背|脚踝|脚趾)[^\n。！？]{0,10}(?:吻|舔|吮|揉|握|踩|蹭)'),
     'core': re.compile(
         r'内射|外射|素股|抽插|顶弄|指尖探入|深处撞击|整根(?:没入|进出|顶|插|操)|'
-        r'(?:插入|进入|插进|顶进|捅进|操进|肏进|干进|抠进)[^\n。！？]{0,8}(?:体内|深处|花|湿热|小穴|穴口|骚逼|嫩逼|逼)|'
+        r'(?:插入|插进|顶进|捅进|操进|肏进|干进|抠进)[^\n。！？]{0,8}(?:体内|深处|花穴|花径|花心|花瓣|湿热|小穴|穴口|骚逼|嫩逼|逼)|'
+        r'进入(?![^\n。！？]{0,8}(?:花园|花房|花店|花坛|走廊|通道|大厅|客厅|房间|画室|卧室|书房|公司|院子|电梯|会议室|办公室|商场|楼))[^\n。！？]{0,8}(?:体内|花穴|花径|花心|湿热|小穴|穴口|骚逼|嫩逼|逼|(?:她|身体|腿间|私处)[^\n。！？]{0,4}深处)|'
         r'(?:操|肏|干|插|捅|顶|抠|撞)[^\n。！？]{0,8}(?:小穴|骚逼|嫩逼|穴口|穴肉|阴蒂|逼)|'
         r'(?:鸡巴|肉棒|龟头)[^\n。！？]{0,10}(?:顶进|插进|操进|捅进|没入|抵住|进出|抽插|埋进|撞|操|肏|磨蹭)'
     ),
@@ -3350,7 +3378,8 @@ _MALE_DIRECT_STIM_SERVICE_RE = re.compile(
 )
 _MALE_DIRECT_STIM_CORE_RE = re.compile(
     r'内射|外射|射进.{0,8}(?:体内|深处|里面)|射在.{0,5}体内|素股|抽插|顶弄|深处撞击|整根(?:没入|进出|顶|插|操)|'
-    r'(?:插入|进入|插进|顶进|捅进|操进|肏进|干进)[^\n。！？]{0,8}(?:体内|深处|花|湿热|小穴|穴口|骚逼|嫩逼|逼)|'
+    r'(?:插入|插进|顶进|捅进|操进|肏进|干进)[^\n。！？]{0,8}(?:体内|深处|花穴|花径|花心|花瓣|湿热|小穴|穴口|骚逼|嫩逼|逼)|'
+    r'进入(?![^\n。！？]{0,8}(?:花园|花房|花店|花坛|走廊|通道|大厅|客厅|房间|画室|卧室|书房|公司|院子|电梯|会议室|办公室|商场|楼))[^\n。！？]{0,8}(?:体内|花穴|花径|花心|湿热|小穴|穴口|骚逼|嫩逼|逼|(?:她|身体|腿间|私处)[^\n。！？]{0,4}深处)|'
     r'(?:鸡巴|肉棒|龟头|阳具|肉柱)[^\n。！？]{0,10}(?:顶进|插进|操进|捅进|没入|抵住|进出|抽插|埋进|撞|操|肏)'
 )
 
@@ -3426,7 +3455,8 @@ def _contact_details(text, speaker, cast):
         subject = _ACTOR_NAMES[passive[1]]
     if re.search(r'亲手|亲自|亲眼|亲口|亲耳|亲身|按照|按时|握手|吻痕|触感|触觉|接触面|触发|摸索',text[start:]) and verb and verb[0] in ('亲','按','吻','触','摸'):
         return
-    if re.search(r'(?:不|没|未|别|禁止|拒绝|避免|放弃|试着|想象|想要|想|要|将|等会儿|待会儿|明天|曾|上一回|本想|原本|能否|是否|要不要|打算|回想|想起|打消).{0,6}$',text[:start].replace('不轻不重','')):
+    pre_ctx = re.sub(r'不轻不重|忍不住|不自觉|不顾一切|不顾|不由自主|不断|毫不犹豫|毫不|不由得|不禁|没入', '', text[:start])
+    if re.search(r'(?:不|没|未|别|禁止|拒绝|避免|放弃|试着|想象|想要|想|要|将要|即将|等会儿|待会儿|明天|曾|上一回|本想|原本|能否|是否|要不要|打算|回想|想起|打消).{0,6}$', pre_ctx):
         return
     if re.search(r'没有|并未|未曾|没能|不曾|还没|如果|假如|曾经|说过|提起|讲述|转述|想到|梦见|谈到|想要|打算|差点|险些|看上去像|计划|说要|声称|记起',text):
         return
@@ -3531,8 +3561,16 @@ def action_facts(messages, active_cast, *, player_input=''):
         speaker = msg.get('speaker') if kind != 'narration' else ''
         text = str(msg.get('text') or '')
         clean = re.sub(r'｛([^｜｝]*)｜[^｝]*｝',lambda m: m[1].ljust(len(m[0])),text)
-        clean = re.sub(r'“(停一下|停下|停手|住手|别碰我|不要了)[！!。]?”',lambda m:m[1].ljust(len(m[0])),clean)
-        clean = re.sub(r'“[^”]*”|「[^」]*」|《[^》]*》|"[^"]*"|\[[^\]]*\]|<[^>]*>',lambda m:' '*len(m[0]),clean)
+        if kind == 'dialogue':
+            clean = re.sub(r'[“”「」"]', ' ', clean)
+        else:
+            def _preserve_quoted_boundary(m):
+                inner = m.group(1) or m.group(2) or m.group(3) or ''
+                if re.search(r'停一下|停下来|停下|停手|住手|别碰我?|别再?[碰摸吻按]|不要了|不要碰|放开我|到此为止|喊停|叫停', inner):
+                    return (' ' + inner).ljust(len(m.group(0)))[:len(m.group(0))]
+                return ' ' * len(m.group(0))
+            clean = re.sub(r'“([^”]*)”|「([^」]*)」|"([^"]*)"', _preserve_quoted_boundary, clean)
+            clean = re.sub(r'《[^》]*》|\[[^\]]*\]|<[^>]*>',lambda m:' '*len(m[0]),clean)
         hypothetical = False
         prior_actor = ''
         prior_owner = ''
@@ -3576,7 +3614,8 @@ def action_facts(messages, active_cast, *, player_input=''):
             everyday = re.search(r'推开(?:了)?(?:那扇|一扇|房|车|玻璃|木|窗|大)?(?:门|窗)|避开(?:了)?(?:视线|目光|人群)|撤回(?:了)?(?:消息|报价)|(?:收回手|松开手)(?:去|拿|把|关|开|端|翻)|停下(?:了)?(?:脚步|车|工作|手里的活)', clause)
             # Separating a hand from a load says nothing about willingness to touch.
             stop_text = re.sub(r'(?:抽回|收回)(?:了)?(?:原本)?(?:承重|托着画框|撑着支架|扶着画框)的(?:那只)?手|(?:把|将)(?:原本)?(?:承重|托着画框|撑着支架|扶着画框)的(?:那只)?手(?:抽回|收回)', '', clause)
-            if _STOP.search(stop_text) and (not everyday or re.search('别碰|住手|停手|放开我|喊停|叫停',clause)) and not re.search(r'没(?:有)?停|别停|不要停|说过|差点|险些|想起|假设|回忆|曾经|转述|听说|提到',clause):
+            stop_neg = bool(re.search(r'没(?:有)?(?:停|推开|躲开|避开|抽回|收回|挣开|挣脱|松开|甩开|反抗|拒绝)|未(?:推开|躲开|避开|抽回|收回|挣开|拒绝)|并未(?:推开|躲开|避开|抽回|拒绝)|不曾(?:推开|躲开|避开|拒绝)|别停|不要停|说过|差点|险些|想起|假设|回忆|曾经|转述|听说|提到', clause))
+            if _STOP.search(stop_text) and (not everyday or re.search('别碰|住手|停手|放开我|喊停|叫停',clause)) and not stop_neg:
                 targets = [subject] if subject in cast else cast
                 for who in targets:
                     stopped.add(who)
@@ -3584,11 +3623,18 @@ def action_facts(messages, active_cast, *, player_input=''):
                     boundary = bool(re.search(r'停一下$|停下来?$|停手|住手|到此为止$|不要了$|叫停|喊停|说停|别继续$|别再?[碰摸吻按]|放开我|^停[吧啊呀了]*$',clause))
                     record('stop',who,subject,'stopped',boundary=boundary)
                 continue
-            if subject in cast and _CARE_NO.search(clause) and (subject in pending or _CARE_OBJECT.search(clause)):
+            care_no_neg = bool(re.search(r'(?:没|没有|未|并未|不曾|并不)(?:拒绝|婉拒|推辞|推开|躲开)|没说不要|不是不要', clause))
+            if subject in cast and _CARE_NO.search(clause) and not care_no_neg and not _NOT_FACT.search(clause) and (subject in pending or _CARE_OBJECT.search(clause)):
                 pending.pop(subject,None)
                 record('care',subject,subject,'refused')
                 continue
-            if kind == 'dialogue' or _NOT_FACT.search(clause):
+            if kind == 'dialogue':
+                if (subject in pending and not _NOT_FACT.search(clause) and _CARE_ACCEPT.search(clause)
+                        and index - pending[subject]['message_index'] <= 2):
+                    offer = pending.pop(subject)
+                    record('care', subject, _HOST, 'accepted', offer_order=offer['order'])
+                continue
+            if _NOT_FACT.search(clause):
                 continue
             if _CARE_OBJECT.search(clause) and _CARE_OFFER.search(clause) and subject == _HOST:
                 recipients = {h for _,h in refs if h in cast}
@@ -3603,6 +3649,8 @@ def action_facts(messages, active_cast, *, player_input=''):
             named = {h for _,h in refs if h in cast}
             if not named and acting in cast:
                 named.add(acting)
+            if not named and len(cast) == 1 and subject != _HOST and ('她' in clean or cast[0] in clean):
+                named.add(cast[0])
             if len(named)==1 and not re.search(r'说|问|想|提到|看见|听到|准备|担心|提醒|建议|看着|转述|是否|计划|没|未|别|不愿|拒绝',clause):
                 owner = next(iter(named))
                 if (not re.search('擦干|吹干|遮住|盖住|挡住|遮好|藏起|换下|换掉|晾干|水痕.{0,3}干了',clause)
@@ -3628,6 +3676,8 @@ def action_facts(messages, active_cast, *, player_input=''):
                     if label=='drink' and (_TIPSY_NEG_RE.search(clause) or not re.search('喝|饮|抿|酌|灌|浅尝|品尝',clause)):
                         continue
                     if label in ('drink','sober') and subject!=owner:
+                        continue
+                    if label == 'tidy' and subject == _HOST and not re.search(r'(?:替|帮|为)(?:她|' + re.escape(owner) + r'|' + re.escape(owner[1:]) + r')', clause):
                         continue
                     record(label,owner,subject,'confirmed')
                 if any(rx.search(clause) for rx in _WARDROBE_STRIP_ACCESSORY_RES.values()):
@@ -4864,16 +4914,16 @@ def process_desire_stamina_system(
             new_des = _event_param('DS_06', 'new_des_01')
             print(f" [欲望引擎] {char_name} 触发【临界突破】，欲望强行贯穿阈值直达 100！")
             _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 触发临界突破：欲望贯穿80上限直达 100', 'positive')
-        elif new_des > 80 and cur_des <= 80:
+        elif new_des > 80 and cur_des < 100:
             smooth_plateau_ok = (cur_wet_ds >= 75) or (sig_hit and char_buff_lv >= 2) or (cur_acute >= 55)
             if smooth_plateau_ok:
-                new_des = min(90, new_des)
+                new_des = min(90, max(cur_des, new_des)) if cur_des > 80 else min(90, new_des)
                 print(f" [欲望引擎] 🌊 {char_name} 生理唤起/反差充盈，平滑穿透 80 平台期至 {new_des}。")
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 生理/感官充盈平滑冲破80平台期至 {new_des}', 'positive')
             else:
-                new_des = 80
-                print(f" [欲望引擎] {char_name} 欲望被拦截在 80（物理刺激上限，需特定临界突破）。")
-                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 常规刺激欲望封顶 80（需临界突破贯穿至100）', 'info')
+                new_des = min(90, max(cur_des, 80)) if cur_des > 80 else 80
+                print(f" [欲望引擎] {char_name} 欲望被拦截在 {new_des}（物理刺激上限，需特定临界突破）。")
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 常规刺激欲望封顶 {new_des}（需临界突破贯穿至100）', 'info')
                 
         # 5.2 亲密互动高潮安全兜底（已收窄：仅重度/内射与深度亲密且副模型漏打任何高潮标签时触发，普通物理触碰/轻中度不再盲加高潮）
         is_heavy_c = bool((t_sh04 in char_shame_tags) or (t_sh06 in char_shame_tags) or (t_sh07 in char_shame_tags) or (creampie_chars and char_name in creampie_chars))
@@ -7416,6 +7466,22 @@ def update_global_memory(current_round, memory_deltas, panel_changes):
     if os.path.exists(os.path.join(BASE_DIR, save_store.MEMORY_LAYERS_PATH)):
         try:
             st_obj, ly_obj, _ = save_store.load_bundle(BASE_DIR)
+            if panel_changes and isinstance(st_obj.get('panels'), dict):
+                for p_char, p_map in panel_changes.items():
+                    if not isinstance(p_map, dict):
+                        continue
+                    slot_p = st_obj['panels'].setdefault(p_char, {})
+                    for p_k, p_v in p_map.items():
+                        if p_k == '怀孕':
+                            slot_p[p_k] = (p_v is True) or (str(p_v).strip().lower() == 'true')
+                        elif p_k == '被动技能':
+                            slot_p[p_k] = str(p_v)
+                        else:
+                            m_num = re.match(r'-?\d+', str(p_v).strip())
+                            if m_num:
+                                slot_p[p_k] = int(m_num.group(0))
+                            else:
+                                slot_p[p_k] = p_v
             ly_obj = save_store.set_layer_strings(
                 ly_obj,
                 {"L1": l1_items, "L2": l2_items, "L3": l3_items, "L4": l4_items},
@@ -9164,18 +9230,19 @@ def apply_interaction_operation(operation, *, clock_str=''):
 
 
 _WASH_OFF_TRACE_KINDS = frozenset({'潮红', '腿软潮红', '汗息', '衣领凌乱', '衣衫凌乱', '衣着凌乱', '发丝凌乱', '头发凌乱', '妆容微乱', '裙摆凌乱', '极敏余韵', '体液残留', '水痕', '湿润水痕', '香气混杂'})
-_LOCAL_WIPE_TRACE_KINDS = frozenset({'汗息', '水痕', 'fluid', 'sweat'})
+_LOCAL_WIPE_TRACE_KINDS = frozenset({'汗息', '水痕', '湿润水痕', 'fluid', 'sweat'})
 _TIDY_TRACE_KINDS = frozenset({'衣领凌乱', '衣衫凌乱', '衣着凌乱', '发丝凌乱', '头发凌乱', '妆容微乱', '裙摆凌乱'})
 _ATTIRE_TIDY_RE = re.compile(
     r'整理[^\n。！？]{0,8}(?:衣|领|裙|衫|服|袖|肩带|着装|衣襟|衣摆|发丝|头发)|'
     r'(?:拉平|拉好|拉齐|拉正|拉上|拉拢|抚平|理平|理好|理顺|拢好|遮好)[^\n。！？]{0,8}(?:衣|领|裙|衫|服|袖|肩带|衣襟|睡裙|浴袍|开衫|发丝|头发)|'
+    r'(?:把|将)[^\n。！？]{0,8}(?:衣|领|裙|衫|服|袖|肩带|衣襟|衣摆|发丝|头发|扣|纽扣|拉链)[^\n。！？]{0,6}(?:拉平|拉好|拉齐|拉正|拉上|抚平|理平|理好|理顺|拢好|整理|扣好|扣上|系好|穿好)|'
     r'(?:扣好|扣上|扣齐|系好|系上|拉上拉链)[^\n。！？]{0,8}(?:扣|纽扣|衬衫|腰带|衣带|丝带|衣领|裙)|'
     r'换(?:上|了|好|身|件|回)[^\n。！？]{0,10}(?:衣|裙|睡衣|睡裙|家居服|礼服|衬衫|干净|套)|'
     r'穿(?:好|回|上|齐|妥)[^\n。！？]{0,8}(?:衣|裙|裤|衫|服|内衣|睡衣|睡裙|外衣|外套)|'
     r'穿戴整齐|整理妥当|收拾妥当|衣冠整洁|把衣服穿好|把衣领理平|帮她(?:整理|换衣|穿好|扣好|拉好)'
 )
 _WASH_CLEAN_RE = re.compile(
-    r'洗澡|冲澡|沐浴|淋浴|冲洗|冲了个澡|洗了个澡|洗完澡|冲完澡|洗漱|擦净|擦干|擦拭干净|湿巾|热毛巾|纸巾|手帕|'
+    r'洗澡|冲澡|沐浴|淋浴|冲洗|冲了个澡|洗了个澡|洗完澡|冲完澡|洗漱|擦净|擦干|擦拭干净|擦了擦|轻擦|拭去|拭净|擦掉|湿巾|热毛巾|纸巾|手帕|'
     r'擦去[^\n。！？]{0,6}(?:汗|湿|水|痕|液)|洗去[^\n。！？]{0,6}(?:汗|湿|味|黏)'
 )
 _WASH_OBJECT_NOUN_RE = re.compile(
@@ -9275,9 +9342,10 @@ def vigor_loads(state, costs, active_cast):
 
 def release_fact(row):
     text = row['evidence']
+    clean_t = re.sub(r'忍不住|不自觉|不顾一切|不顾|不由自主|不断|毫不|不由得|不禁|没入', '', text)
     return bool(row['kind']=='touch' and row['result']=='confirmed' and row.get('eligible',True)
                 and row.get('stim') in ('core','service') and not _NOT_FACT.search(text)
-                and not re.search(r'忍住|没|未|不|将|差点|险些|快要|准备|之前|即将|想要|差一|避免',text)
+                and not re.search(r'忍住(?:没|不|了)?|没(?:有)?(?:射|释放|内射|外射)|未(?:射|释放|内射|外射)|不(?:射|释放|内射|外射)|将要|差点|险些|快要|准备|之前|即将|想要|差一|避免', clean_t)
                 and re.search(r'内射|外射|射出|射进|射在|释放了',text))
 
 
@@ -9303,11 +9371,24 @@ def break_pace(state):
 
 def pace_interruption(intl, room, prose, moved=False, sub_location=''):
     old = set(intl.get('present_actors') or ())
+    participants_known = old | set(intl.get('session_participants') or ()) | set(room or ())
     known = bool(old or intl.get('room_confirmed'))
     changes = known and set(room) != old
     shift = bool(sub_location and intl.get('sub_location') and sub_location != intl['sub_location'])
-    lines = [t for t in re.split(r'[，,。；;！!\n]',prose or '') if not _NOT_FACT.search(t) and not re.search(r'“|「|[没未不]有?人|无人|没响|未响',t)]
-    entry = bool((known and (old or intl.get('scene_active')) and set(room)-old) or any(re.search(r'(?:有人|旁人|秘书|助理|徐承邺|沈知韫|苏婉青|徐念薇)(?:突然|推门|径直)?(?:进来|走进房|进了屋|闯入|闯进|进门)',t) for t in lines))
+    lines = [
+        t for t in re.split(r'[，,。；;！!\n]', prose or '')
+        if not _NOT_FACT.search(t)
+        and not re.search(r'“|「|[没未不]有?人|无人|没响|未响|没(?:有)?(?:走进|进门|进来|闯入|离开|走出|打断)|未(?:走进|进门|进来|离开|打断)', t)
+    ]
+    def _is_outsider_entry(t):
+        m = re.search(r'(有人|旁人|秘书|助理|徐承邺|沈知韫|苏婉青|徐念薇)(?:突然|推门|径直)?(?:进来|走进房|进了屋|闯入|闯进|进门)', t)
+        if not m:
+            return False
+        who = m.group(1)
+        if who in save_store.HEROINES and who in participants_known:
+            return False
+        return True
+    entry = bool((known and (old or intl.get('scene_active')) and set(room)-old) or any(_is_outsider_entry(t) for t in lines))
     call = any(re.search(r'(?:电话|手机|门铃)(?:突然|忽然|又)?响|来电打断|接起电话|接了个电话|敲门声响',t) for t in lines)
     leave = any(re.search(r'(?:徐志北|我|你|她|徐念薇|沈知韫|苏婉青)(?:转身|起身|随后)?(?:走出(?:了)?(?:房间|门|画室|工作室)|离开(?:了)?(?:房间|画室|工作室)|离场)',t) for t in lines)
     return 'entry' if entry and not moved else 'leave' if moved or changes or shift or leave else 'call' if call else ''
@@ -9316,12 +9397,13 @@ def pace_interruption(intl, room, prose, moved=False, sub_location=''):
 def interrupt_facts(intl, room, messages, facts, moved=False, sub_location=''):
     boundary = None
     interruption = ''
+    base_intl_ctx = {'present_actors': list(intl.get('present_actors') or ()), 'session_participants': list(intl.get('session_participants') or ())}
     for idx,msg in enumerate(messages):
         if msg.get('kind') not in ('narration','action'):
             continue
         text = re.sub(r'“[^”]*”|「[^」]*」|"[^"]*"|\[[^\]]*\]|<[^>]*>',lambda m:' '*len(m[0]),msg['text'])
         for clause in re.finditer(r'[^，,。；;！!\n]+',text):
-            cause = pace_interruption({},(),clause[0])
+            cause = pace_interruption(base_intl_ctx, room, clause[0])
             if cause:
                 boundary = boundary or (idx,clause.start())
                 if cause=='entry' or (cause=='leave' and interruption!='entry') or not interruption:
@@ -9458,7 +9540,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         intl['present_actors'] = []
         intl['room_confirmed'] = False
         keep_override = bool(_KEEP_WARDROBE_OVERRIDE_RE.search(str(player_input or '')))
-        for hname in save_store.HEROINES:
+        moved_scope_h = (set(active_cast or ()) | prev_present_set) & set(save_store.HEROINES)
+        accompanying_h = set(active_cast or ()) & set(save_store.HEROINES)
+        for hname in sorted(moved_scope_h):
             att = intl.setdefault('attire', {}).setdefault(hname, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
             if att.get('state') in ('disheveled', 'half_undressed', 'nude'):
                 att['state'] = 'neat'
@@ -9466,7 +9550,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             for s in save_store.WARDROBE_SLOTS:
                 if wbox['slot_state'].get(s) != 'torn':
                     wbox['slot_state'][s] = 'intact'
-            if not keep_override:
+            if not keep_override and hname in accompanying_h:
                 # 跨地换场防穿帮护栏：非私密外出时自动收起高尺度外显情趣装，保留贴身可遮掩内层
                 for eq_entry in list(get_heroine_equipped_wardrobe_items(state, hname)):
                     w_item = eq_entry['item']
@@ -9619,9 +9703,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         for hname in sorted(washed | tidied):
             att = intl.setdefault('attire', {}).setdefault(hname, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
             old_st = str(att.get('state') or 'neat')
-            if hname in washed and hname not in explicit_non_neat_heroines and not fresh_undress:
+            if hname in washed and not fresh_undress:
                 washed_heroines.add(hname)
-                if old_st in ('wet', 'disheveled', 'half_undressed', 'nude'):
+                if hname not in explicit_non_neat_heroines and old_st in ('wet', 'disheveled', 'half_undressed', 'nude'):
                     att['state'] = 'neat'
                     neat_restored_heroines.add(hname)
                     _append_calc_note(
@@ -10003,7 +10087,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 if fact['kind']=='wet_cloth':
                     _upsert_trace(hname,'湿润水痕','衣料留有水痕',3,visible=fact['visible'])
                     traces = intl['traces'][hname]
-                    att_slot['state']='wet'
+                    if fact['visible']:
+                        att_slot['state']='wet'
                 elif fact['kind']=='dry_cloth':
                     traces[:] = [t for t in traces if t['kind']!='湿润水痕']
                 elif fact['kind']=='cover_cloth':
@@ -10013,7 +10098,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 elif any(t['kind']=='湿润水痕' and t['visible'] for t in traces):
                     # Seeing fabric establishes no knowledge of the cause or any private encounter.
                     cloth_seen.extend(dict(observer=o,heroine=hname) for o in fact['observers'] if o in in_room_set and o!=hname)
-        if att_slot['state']=='wet' and not any(t['kind']=='湿润水痕' for t in traces):
+        if att_slot['state']=='wet' and not any(t['kind']=='湿润水痕' and t.get('visible', True) for t in traces):
             att_slot['state']='neat'
         wet_map[hname] = cur_w
         if hname in participants_now and 'core' in (acts_by_h.get(hname) or ()) and cur_w > onstage_max_wet:

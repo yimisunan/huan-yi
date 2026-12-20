@@ -1068,69 +1068,121 @@ def _process_lock_candidates(root):
     root_path = Path(root).resolve()
     local_lock = root_path / '.round-runtime' / 'lock'
     digest = hashlib.sha256(str(root_path).encode('utf-8')).hexdigest()[:16]
-    tmp_lock = Path(tempfile.gettempdir()) / 'huan-yi-locks' / f'{digest}.lock'
+    shared_tmp_dirs = []
+    for env_key in ('ABYSS_LOCK_DIR',):
+        val = os.environ.get(env_key, '').strip()
+        if val:
+            shared_tmp_dirs.append(Path(val))
+    termux_tmp = Path('/data/data/com.termux/files/usr/tmp')
+    if termux_tmp.is_dir():
+        shared_tmp_dirs.append(termux_tmp)
+    shared_tmp_dirs.append(Path(tempfile.gettempdir()))
+    candidates = []
+    seen = set()
+    def _add(p):
+        key = str(p)
+        if key not in seen:
+            seen.add(key)
+            candidates.append(p)
     if _is_android_fuse_path(root_path):
-        return (tmp_lock, local_lock)
-    return (local_lock, tmp_lock)
+        for d in shared_tmp_dirs:
+            _add(d / 'huan-yi-locks' / f'{digest}.lock')
+        _add(local_lock)
+    else:
+        _add(local_lock)
+        for d in shared_tmp_dirs:
+            _add(d / 'huan-yi-locks' / f'{digest}.lock')
+    return tuple(candidates)
 
 
 @contextmanager
 def acquire_process_lock(root, *, timeout=10.0, conflict_message='已有其他进程正在提交'):
-    import fcntl
+    try:
+        import fcntl
+    except ImportError:
+        fcntl = None
+    msvcrt = None
+    if fcntl is None:
+        try:
+            import msvcrt as _msvcrt
+            msvcrt = _msvcrt
+        except ImportError:
+            msvcrt = None
     handle = None
     locked = False
     last_exc = None
+    deadline = time.monotonic() + max(0.0, float(timeout))
     for candidate in _process_lock_candidates(root):
+        cand_handle = None
         try:
             candidate.parent.mkdir(parents=True, exist_ok=True)
-            handle = candidate.open('a+b')
+            cand_handle = candidate.open('a+b')
             try:
-                handle.seek(0, os.SEEK_END)
-                if handle.tell() == 0:
-                    handle.write(b'1\n')
-                    handle.flush()
+                cand_handle.seek(0, os.SEEK_END)
+                if cand_handle.tell() == 0:
+                    cand_handle.write(b'1\n')
+                    cand_handle.flush()
             except OSError:
                 pass
-            break
+            if fcntl is None and msvcrt is None:
+                handle = cand_handle
+                break
+            while True:
+                try:
+                    if fcntl is not None:
+                        fcntl.lockf(cand_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    else:
+                        cand_handle.seek(0)
+                        msvcrt.locking(cand_handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    handle = cand_handle
+                    locked = True
+                    break
+                except (BlockingIOError, OSError) as lock_exc:
+                    is_busy = isinstance(lock_exc, BlockingIOError) or getattr(lock_exc, 'errno', None) in (
+                        errno.EACCES, errno.EAGAIN, errno.EDEADLK,
+                    )
+                    if not is_busy:
+                        raise
+                    if time.monotonic() >= deadline:
+                        try:
+                            cand_handle.close()
+                        except OSError:
+                            pass
+                        raise ConflictError(conflict_message)
+                    time.sleep(0.05)
+            if locked:
+                break
+        except ConflictError:
+            raise
         except OSError as exc:
             last_exc = exc
-            if handle is not None:
+            if cand_handle is not None:
                 try:
-                    handle.close()
+                    cand_handle.close()
                 except OSError:
                     pass
-                handle = None
-    if handle is None:
-        if last_exc is not None and getattr(last_exc, 'errno', None) not in _LOCK_FALLBACK_ERRNOS:
-            raise last_exc
-        yield
-        return
+            if getattr(exc, 'errno', None) in (_LOCK_FALLBACK_ERRNOS | _LOCKF_DEGRADE_ERRNOS):
+                continue
+            raise
+    if not locked and last_exc is not None and getattr(last_exc, 'errno', None) not in (_LOCK_FALLBACK_ERRNOS | _LOCKF_DEGRADE_ERRNOS):
+        raise last_exc
     try:
-        deadline = time.monotonic() + max(0.0, float(timeout))
-        while True:
-            try:
-                fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                locked = True
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise ConflictError(conflict_message)
-                time.sleep(0.05)
-            except OSError as exc:
-                if exc.errno in _LOCKF_DEGRADE_ERRNOS:
-                    break
-                raise
         yield
     finally:
-        if locked:
+        if locked and handle is not None:
             try:
-                fcntl.lockf(handle, fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.lockf(handle, fcntl.LOCK_UN)
+                elif msvcrt is not None:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
             except OSError:
                 pass
-        try:
-            handle.close()
-        except OSError:
-            pass
+        if handle is not None:
+            try:
+                handle.close()
+            except OSError:
+                pass
 
 
 class RoundStore:
@@ -1243,6 +1295,18 @@ class RoundStore:
             else:
                 _atomic(path, values[name])
 
+    @staticmethod
+    def _validate_journal_keys(keys):
+        key_set = set(keys)
+        if not key_set:
+            raise ValueError('journal file set')
+        for name in key_set:
+            if name not in set(FILES) | {META, SHOP_UNDO} and not re.fullmatch(
+                r'(?:日志/Round_\d+_[0-9a-f]{16}\.txt|\.round-runtime/interaction/(?:\d{12}|playback)\.json|\.round-runtime/story/tasks\.json|存档/(?:近期演播|memory_store|四层记忆)\.json)',
+                name,
+            ):
+                raise ValueError('journal path: ' + str(name))
+
     def _recover(self):
         journal = self._path('.round-runtime/journal.json')
         if journal.exists():
@@ -1251,13 +1315,11 @@ class RoundStore:
                 if record['version'] != 1 or record['phase'] not in {'prepared', 'committed'}:
                     raise ValueError('journal phase')
                 before, after = record['before'], record['after']
-                playback_set = {'.round-runtime/interaction/playback.json', RECENT_PLAYBACK}
-                if set(before) != set(after) or not ((set(FILES) | {META}) <= set(before) or set(before) == playback_set):
+                if set(before) != set(after):
                     raise ValueError('journal file set')
+                self._validate_journal_keys(before.keys())
                 values = {}
                 for name in before:
-                    if name not in set(FILES) | {META, SHOP_UNDO} and not re.fullmatch(r'(?:日志/Round_\d+_[0-9a-f]{16}\.txt|\.round-runtime/interaction/(?:\d{12}|playback)\.json|\.round-runtime/story/tasks\.json|存档/(?:近期演播|memory_store|四层记忆)\.json)', name):
-                        raise ValueError('journal path')
                     for version in (before, after):
                         if version[name] is not None:
                             base64.b64decode(version[name], validate=True)
@@ -1268,7 +1330,7 @@ class RoundStore:
                 _fsync_dir(journal.parent)
             except Exception as exc:
                 raise RecoveryError('未完成事务尚未恢复，记录已保留；请修复存储/权限后运行recover') from exc
-        for relative in (*FILES, RECENT_PLAYBACK, META, SHOP_UNDO, '.round-runtime/journal.json'):
+        for relative in (*FILES, RECENT_PLAYBACK, META, SHOP_UNDO, '.round-runtime/story/tasks.json', '.round-runtime/journal.json'):
             target = self._path(relative)
             for leftover in target.parent.glob('.' + target.name + '.round-tmp-*'):
                 if leftover.is_file() and not leftover.is_symlink():
@@ -1340,19 +1402,27 @@ class RoundStore:
             st_obj['counters'] = copy.deepcopy(counters)
             st_obj['lifecycle'] = copy.deepcopy(lifecycle)
             st_obj['runtime']['last_sequence'] = max(int(st_obj['runtime'].get('last_sequence') or 0), sequence)
-            ly_obj['prologue_active'] = False
+            if ly_obj.get('prologue_active'):
+                ly_obj['prologue_active'] = False
+                ly_obj['episodes'] = [ep for ep in (ly_obj.get('episodes') or []) if not ep.get('is_prologue')]
             cur_rnd = max(1, int(body.get('current_round') or 1))
             st_obj['runtime']['last_closed'] = max(int(st_obj['runtime'].get('last_closed') or 0), cur_rnd)
             mem_deltas = body.get('memory_deltas') or {}
             l1_delta = str(mem_deltas.get('l1_new_round') or mem_deltas.get('L1') or '').strip()
             if l1_delta:
-                ly_obj = save_store.record_memory_turn(
-                    ly_obj,
-                    fact=l1_delta,
-                    day=cur_rnd,
-                    location=str((st_obj.get('presence') or {}).get('徐志北', {}).get('location') or ''),
-                    day_crossed=True,
+                norm_l1 = re.sub(r'\s+', '', save_store.strip_prologue_marker(l1_delta))
+                already_recorded = any(
+                    norm_l1 and norm_l1 in re.sub(r'\s+', '', str(ep.get('summary') or ''))
+                    for ep in (ly_obj.get('episodes') or [])[-3:]
                 )
+                if not already_recorded:
+                    ly_obj = save_store.record_memory_turn(
+                        ly_obj,
+                        fact=l1_delta,
+                        day=cur_rnd,
+                        location=str((st_obj.get('presence') or {}).get('徐志北', {}).get('location') or ''),
+                        day_crossed=True,
+                    )
             after.update(save_store.render_bundle_bytes(st_obj, ly_obj, data_dict=data))
             _, _, end_round = _memory_state(engine, after)
             if end_round != body['current_round']:
@@ -1367,6 +1437,10 @@ class RoundStore:
             shutil.rmtree(stage)
 
     def _commit_files(self, after):
+        try:
+            self._validate_journal_keys(after.keys())
+        except ValueError as exc:
+            raise RoundError('事务文件集不符合 WAL 契约，已拒绝落盘: ' + str(exc)) from exc
         before = {name: self._path(name).read_bytes() if self._path(name).is_file() else None for name in after}
         encode = lambda values: {name: None if raw is None else base64.b64encode(raw).decode('ascii') for name, raw in values.items()}
         record = {'version': 1, 'phase': 'prepared', 'before': encode(before), 'after': encode(after)}
@@ -1395,8 +1469,23 @@ class RoundStore:
                 parsed = json.loads(rp_path.read_bytes())
                 if isinstance(parsed, dict):
                     recent = parsed
+                else:
+                    raise ValueError('recent playback root must be dict')
             except ValueError:
-                pass
+                rebuilt_segs = []
+                inter_dir = self._path('.round-runtime/interaction')
+                if inter_dir.is_dir():
+                    for seg_file in sorted(inter_dir.glob('[0-9]' * 12 + '.json'))[-save_store.MAX_RECENT_SEGMENTS:]:
+                        try:
+                            seg_obj = json.loads(seg_file.read_bytes())
+                            if isinstance(seg_obj, dict) and seg_obj.get('id'):
+                                rebuilt_segs.append({k: v for k, v in seg_obj.items() if k not in ('audit', 'before_world', 'resolution')})
+                        except Exception:
+                            continue
+                if rebuilt_segs:
+                    recent['segments'] = rebuilt_segs[-save_store.MAX_RECENT_SEGMENTS:]
+                else:
+                    raise RoundError('存档/近期演播.json 已损坏且无法从交互归档重建，已中止覆写以防丢失历史演播')
         after = {
             '.round-runtime/interaction/playback.json': _json(value),
             RECENT_PLAYBACK: _json(save_store.update_recent_playback(recent, value)),

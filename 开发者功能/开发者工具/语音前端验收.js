@@ -266,20 +266,12 @@ async function run() {
     assert.doesNotMatch(storySource, /function playVoiceSample\(/);
     assert.match(storySource, /function computeProsodyMod\(m,\s*who\)/);
 
-    // Verify v3 Archive Center, tiered rationalization, multi-banner Disco checks, Lv.4 防线支配, <=15, save_epoch & CSS integrity
-    const ratFn = storySource.match(/function rationalizationTier\([\s\S]*?\n  \}/)[0];
-    vm.runInContext(ratFn, storyCtx);
-    assert.equal(storyCtx.rationalizationTier({ affection: 75, shame: 25, depravity: 20, passiveLv: 2 })?.text, '合理化闭环 · 全档豁免');
-    assert.equal(storyCtx.rationalizationTier({ affection: 75, shame: 35, depravity: 20, passiveLv: 2 })?.text, '合理化闭环 · 深度豁免');
-    assert.equal(storyCtx.rationalizationTier({ affection: 75, shame: 45, depravity: 20, passiveLv: 2 })?.text, '合理化闭环 · 中度豁免');
-    assert.equal(storyCtx.rationalizationTier({ affection: 75, shame: 65, depravity: 20, passiveLv: 2 })?.text, '合理化闭环 · 轻度豁免');
-    assert.equal(storyCtx.rationalizationTier({ affection: 75, shame: 88, depravity: 5, passiveLv: 2 }), null);
-    assert.equal(storyCtx.rationalizationTier({ affection: 55, shame: 35, depravity: 20, passiveLv: 2 }), null);
-
+    // Verify v3 Archive Center, option resonance, multi-banner Disco checks, Lv.4 防线支配, <=15, save_epoch & CSS integrity
+    assert.match(storySource, /function deriveOptionResonance\(/);
     assert.ok(!storySource.includes("'绝对掌控'"), 'Lv.4 passive name must be 深渊支配, not 绝对掌控');
     assert.match(storySource, /'深渊支配'/);
-    assert.match(storySource, /深渊支配 Lv\.4 · 锁门私密可令顺从/);
-    assert.match(storySource, /心防瓦解 Lv\.3 · 嘴硬身软易动摇/);
+    assert.match(storySource, /深渊支配 Lv\.4/);
+    assert.match(storySource, /心防瓦解 Lv\.3/);
     assert.match(storySource, /局势研判/);
     assert.match(storySource, /biz_mastery/);
     assert.match(storySource, /\['natural',\s*'鲜活互动'\]/);

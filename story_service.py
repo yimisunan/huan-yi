@@ -26,6 +26,13 @@ LEASE_SECONDS = 120
 ACTIVE = {'preparing', 'queued', 'generating', 'validating', 'awaiting_review', 'refund_pending'}
 
 
+_SECRET_URL_PARAM_RE = re.compile(r'([?&](?:key|api_key|apikey|token|access_token)=)[^&\s\'"\]]+', re.I)
+
+
+def _redact_secret_text(text):
+    return _SECRET_URL_PARAM_RE.sub(r'\1***', str(text or ''))
+
+
 class _EventHub:
     """In-memory pub/sub for instant worker Long-Polling and browser SSE notifications."""
 
@@ -50,6 +57,8 @@ class _EventHub:
     def wait_worker(self, since_seq, timeout=25.0):
         deadline = time.monotonic() + max(0.2, min(float(timeout), 25.0))
         with self._cond:
+            if since_seq > self.worker_seq:
+                return self.worker_seq
             while self.worker_seq <= since_seq:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -389,17 +398,28 @@ class StoryService:
 
     def _expire(self, state):
         changed = False
+        now = time.time()
         for job in state['jobs'].values():
             if job.get('status') == 'awaiting_review':
                 # awaiting_review waits indefinitely for player decision (lease already released).
                 continue
-            if job.get('reservation') and job['status']=='generating' and job.get('lease_until',0)<time.time():
+            if job.get('reservation') and job['status']=='generating' and job.get('lease_until',0)<now:
                 sp.refund(self,state,job,'interrupted','生成超时，预扣已全额返还，可原编号重试。')
                 changed = True
                 continue
-            if job['status'] == 'generating' and job.get('lease_until', 0) < time.time():
+            if job['status'] == 'generating' and job.get('lease_until', 0) < now:
                 job.update(status='interrupted', error='生成连接已中断。原行动已保留，可重试。', lease=None)
                 changed = True
+                continue
+            # 兜底回收因进程崩溃/未捕获异常滞留超时的 validating 任务，防止预扣永久锁死存档
+            if job['status'] == 'validating':
+                val_since = float(job.get('validating_since') or job.get('updated_at') or 0)
+                if val_since > 0 and (now - val_since) > max(180.0, float(LEASE_SECONDS) * 1.5):
+                    if job.get('reservation'):
+                        sp.refund(self, state, job, 'failed', '结算校验意外中断超时，预扣已自动退还，请重试。')
+                    else:
+                        job.update(status='failed', error='结算校验意外中断超时，请重试。', lease=None)
+                    changed = True
         if changed:
             self._write(state)
 
@@ -834,6 +854,7 @@ class StoryService:
     def retake_voice_director_line(self, body):
         """On-demand single-line Voice Director polish for a specific tier (works on preview or persisted history)."""
         import agy_story_worker as agy_w
+        self.start()
         if not isinstance(body, dict):
             raise rr.RoundError('单句精修请求体无效')
         msg_idx = body.get('message_index')
@@ -841,6 +862,11 @@ class StoryService:
             raise rr.RoundError('message_index 须为非负整数')
         seg_id = str(body.get('segment_id') or '').strip()
         req_id = str(body.get('request_id') or '').strip()
+        req_epoch = str(body.get('save_epoch') or '').strip()
+        with self.store._locked():
+            cur_epoch_before = self._save_epoch()
+            if req_epoch and req_epoch != cur_epoch_before:
+                raise rr.ConflictError('存档已切换，请刷新后再执行导演精修')
         voice_prof = vd.read_active_voice_profile(self.root)
         tier = vd.normalize_tier(body.get('tier') or voice_prof['tier'], default=voice_prof['tier'])
         tts_model = str(body.get('tts_model') or '').strip()
@@ -893,8 +919,18 @@ class StoryService:
         if target_msg.get('kind') != 'dialogue' or target_msg.get('speaker') not in vd.VOICED_HEROINES:
             raise rr.RoundError('仅支持对三大女主对白执行导演精修')
 
-        intimate_level = int(body.get('intimate_level') or 0)
+        raw_il = body.get('intimate_level', 0)
+        try:
+            intimate_level = max(0, min(4, int(raw_il or 0)))
+        except (TypeError, ValueError):
+            raise rr.RoundError('intimate_level 须为 0～4 的整数')
         story_prefs = ir.load_story_prefs(self.root)
+        eff_agy_bin = None
+        if channel.get('kind') == 'antigravity':
+            try:
+                eff_agy_bin = agy_w.resolve_agy_bin(str((cfg.get('primary') or {}).get('agy_bin') or 'agy'))
+            except Exception as exc:
+                raise rr.RoundError(f'语音导演通道需要本地 agy 可执行文件：{exc}') from exc
         res = agy_w.run_voice_director_pass(
             cfg,
             target_msgs,
@@ -902,7 +938,7 @@ class StoryService:
             tts_model=tts_model,
             intimate_level=intimate_level,
             target_indices=[msg_idx],
-            agy_bin=agy_w.resolve_agy_bin(str((cfg.get('primary') or {}).get('agy_bin') or 'agy')),
+            agy_bin=eff_agy_bin,
             force=True,
             custom_rules=story_prefs,
         )
@@ -923,6 +959,8 @@ class StoryService:
                     pm['voice_director_polished'] = True
         elif source_kind == 'segment' and seg_id:
             with self.store._locked():
+                if self._save_epoch() != cur_epoch_before:
+                    raise rr.ConflictError('导演精修期间存档已切换或撤回，已放弃回写以防污染新档')
                 if disk_record_path is not None and disk_record_path.is_file():
                     try:
                         drow = rr.load_request(disk_record_path.read_text(encoding='utf-8'))
@@ -1019,31 +1057,26 @@ class StoryService:
                 'latency_ms': ms,
                 'protocol': proto,
                 'model_id': target_model,
-                'error': str(exc)[:420],
+                'error': _redact_secret_text(exc)[:420],
             }
 
     def _is_agy_worker_online(self):
         """Return True if an Antigravity worker recently polled and is ready (not paused)."""
         now = time.time()
-        last_wait = getattr(self, '_last_worker_wait_at', 0.0) or 0.0
         with self.store._locked():
             state = self._read()
-            mon = state.get('bridge_monitor') if isinstance(state.get('bridge_monitor'), dict) else {}
-            seen = max(
-                float(state.get('bridge_seen') or 0.0),
-                float(mon.get('received_at') or 0.0),
-                float(last_wait),
-            )
-            pv = str(mon.get('plugin_version') or '')
-            running = mon.get('running')
-            phase = str(mon.get('phase') or '')
-        if now - seen > 45.0:
-            return False
-        if pv and not pv.endswith('-agy'):
-            return False
-        if running is False or phase == 'paused':
-            return False
-        return True
+            runners = self._get_runners_map(state)
+            agy_bucket = runners.get('agy')
+        if agy_bucket is not None:
+            present, _ = self._runner_presence(agy_bucket, now, 'agy')
+            if not present:
+                return False
+            mon = agy_bucket.get('monitor') if isinstance(agy_bucket.get('monitor'), dict) else {}
+            if mon.get('running') is False or str(mon.get('phase') or '') == 'paused':
+                return False
+            return True
+        last_wait = float(getattr(self, '_runner_wait_at', {}).get('agy', 0.0) or getattr(self, '_last_worker_wait_at', 0.0) or 0.0)
+        return (now - last_wait) <= 45.0 if last_wait > 0 else False
 
     def claim_aux_task(self, body=None):
         """Claim the oldest queued lightweight auxiliary LLM task (e.g., item fusion) for Antigravity worker."""
@@ -1787,19 +1820,33 @@ class StoryService:
                 return {'task': self._public(state['jobs'][request_id])}
             return self._status(state)
 
-    def _load_cleaner_module(self):
+    def _load_cached_script_module(self, cache_key, module_name, rel_filename):
+        script_path = self.root / rel_filename
+        try:
+            st = script_path.stat()
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = None
+        cache = getattr(self, '_script_module_cache', None)
+        if cache is None:
+            cache = {}
+            self._script_module_cache = cache
+        cached = cache.get(cache_key)
+        if cached is not None and cached[0] == sig and sig is not None:
+            return cached[1]
         import importlib.util
-        spec = importlib.util.spec_from_file_location('_game_cleaner', self.root / '存档清理器.py')
-        cleaner = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cleaner)
-        return cleaner
+        spec = importlib.util.spec_from_file_location(module_name, script_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        if sig is not None:
+            cache[cache_key] = (sig, mod)
+        return mod
+
+    def _load_cleaner_module(self):
+        return self._load_cached_script_module('cleaner', '_game_cleaner', '存档清理器.py')
 
     def _load_opening_module(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location('_registered_opening', self.root / '存档开局随机盲盒.py')
-        opening = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(opening)
-        return opening
+        return self._load_cached_script_module('opening', '_registered_opening', '存档开局随机盲盒.py')
 
     def _assert_idle_for_save_mutation(self, state, experimental, action_label):
         if experimental is not None:
@@ -1874,6 +1921,7 @@ class StoryService:
                         keep_backup=keep_backup,
                         request_id=body['request_id'],
                         scenario_id=chosen_sid,
+                        reroll_only=reroll_only,
                     )
                 except ValueError as exc:
                     raise rr.RoundError(str(exc)) from exc
@@ -2408,7 +2456,7 @@ class StoryService:
         self.hub.publish('shop_updated', {'shop_id': result['receipt'].get('shop_id', '')})
         return {**result, 'snapshot': self.interaction_snapshot()}
 
-    def delete_dynamic_shop_item(self, item_id, body=None):
+    def delete_dynamic_shop_item(self, item_id, body=None, *, require_epoch=False):
         self.start()
         save_epoch = (body or {}).get('save_epoch') if isinstance(body, dict) else None
         base_revision = (body or {}).get('base_revision') if isinstance(body, dict) else None
@@ -2419,6 +2467,7 @@ class StoryService:
             save_epoch=save_epoch,
             base_revision=base_revision,
             request_id=request_id,
+            require_epoch=require_epoch,
         )
         self.hub.publish('shop_updated', {'removed_id': item_id})
         return {**res, 'snapshot': self.interaction_snapshot()}
@@ -3010,6 +3059,22 @@ class StoryService:
             mon = state.get('bridge_monitor')
             if isinstance(mon, dict):
                 mon['received_at'] = now
+            runner_kind = self._identify_runner(
+                runtime=mon if isinstance(mon, dict) else None,
+                model=job.get('generation_model') or state.get('bridge_model'),
+            )
+            if not hasattr(self, '_runner_wait_at') or not isinstance(self._runner_wait_at, dict):
+                self._runner_wait_at = {}
+            self._runner_wait_at[runner_kind] = now
+            runners = state.setdefault('bridge_runners', {})
+            if isinstance(runners, dict):
+                bucket = runners.get(runner_kind)
+                if not isinstance(bucket, dict):
+                    bucket = {}
+                    runners[runner_kind] = bucket
+                bucket['seen'] = now
+                if isinstance(bucket.get('monitor'), dict):
+                    bucket['monitor']['received_at'] = now
             self._write(state)
             return {'status': job['status']}
 
@@ -3162,7 +3227,7 @@ class StoryService:
                 if awaiting_review_pub is None and auto_regen_hint is None:
                     rr._atomic(self._blob(key, '.read-audit.json'), rr._json(audit))
                     rr._atomic(self._blob(key, '.result.txt'), text.encode('utf-8'))
-                    job.update(status='validating', error='')
+                    job.update(status='validating', validating_since=time.time(), error='')
                     job.pop('review', None)
                     self._write(state)
         if awaiting_review_pub is not None:
@@ -3186,6 +3251,9 @@ class StoryService:
             job = state['jobs'].get(key)
             if job is None:
                 abort(404)
+            cur_status = job.get('status')
+            if cur_status not in ('generating', 'awaiting_review'):
+                raise rr.ConflictError(f'任务当前状态为 {cur_status}，无法重新入队重推，请刷新界面')
             ir.clear_stage1_checkpoint(self, key)
             job['has_stage1_checkpoint'] = False
             job['resume_stage2'] = False
@@ -3201,7 +3269,17 @@ class StoryService:
             self._write(state)
         self._clear_preview(key)
         if has_res:
-            res = sp.retry(self, key, {'resume_stage2': False})
+            try:
+                res = sp.retry(self, key, {'resume_stage2': False})
+            except Exception as exc:
+                # 防止 sp.retry 失败时任务停留在无 review 数据的 awaiting_review 死锁态
+                with self.store._locked():
+                    st_fb = self._read()
+                    jb_fb = st_fb['jobs'].get(key)
+                    if isinstance(jb_fb, dict) and jb_fb.get('status') == 'awaiting_review' and not jb_fb.get('review'):
+                        sp.refund(self, st_fb, jb_fb, 'failed', '偏离重推失败：' + _redact_secret_text(exc))
+                        self._write(st_fb)
+                raise
             task = (res or {}).get('task') or {}
             self.hub.publish(
                 'task_state',
@@ -3236,7 +3314,7 @@ class StoryService:
             hint = str((job.get('review') or {}).get('correction_hint') or '').strip()
             cur_epoch = str(job.get('save_epoch') or self._save_epoch())
             if decision_val in ('accept', 'accept_with_correction'):
-                job.update(status='validating', error='')
+                job.update(status='validating', validating_since=time.time(), error='')
                 job.pop('review', None)
                 job.pop('drift_retry_guidance', None)
                 self._write(state)
@@ -3442,7 +3520,7 @@ class StoryService:
                 'request_id': str(key or ''),
                 'stage': str(stage or ''),
                 'status': str(status or ''),
-                'error': str(error or '')[:800],
+                'error': _redact_secret_text(error)[:800],
                 'location': diag_loc,
                 'cast': diag_cast,
                 'player_input': player_input,
@@ -3450,7 +3528,7 @@ class StoryService:
                 'has_stage1_checkpoint': bool((job or {}).get('has_stage1_checkpoint')),
                 'settlement_snapshot': settle_summary,
                 'foreground_excerpt': fg_excerpt,
-                'traceback': str(traceback_text or '')[:1600],
+                'traceback': _redact_secret_text(traceback_text)[:1600],
             }
             settle_str = json.dumps(settle_summary, ensure_ascii=False)[:2400] if settle_summary is not None else '（无）'
             lines = [
@@ -3808,7 +3886,7 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
             payload = {}
         if 'save_epoch' not in payload and request.args.get('save_epoch'):
             payload['save_epoch'] = request.args.get('save_epoch')
-        return jsonify(service.delete_dynamic_shop_item(item_id, payload))
+        return jsonify(service.delete_dynamic_shop_item(item_id, payload, require_epoch=True))
 
     @app.post('/api/story/task/claim')
     def task_claim():

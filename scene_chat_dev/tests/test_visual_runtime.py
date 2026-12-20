@@ -249,10 +249,10 @@ class VisualRuntimeTests(unittest.TestCase):
             self.assertIn('physiology', world)
             self.assertIn('沈知韫', world['physiology'])
             # Simulate active dict buffs (the exact Python shape that broke Array.some) + physiology state
-            world['buffs']['沈知韫'] = [{'name': '体液锁定', 'turns': 18, 'effect': '测试效果'}]
+            world['buffs']['沈知韫'] = [{'name': '持续_体液锁定', 'effect_id': 'fluid_lock', 'domain': 'physiology', 'turns': 18, 'effect': '测试效果'}]
             world['physiology']['沈知韫'].update({
                 'cycle_phase': '危险期',
-                'pregnancy_stage': 'latent',
+                'pregnancy_stage': 'observed',
                 'latent_days_left': 2,
                 'creampie_count': 1,
                 'unrelieved_streak': 1,
@@ -261,6 +261,10 @@ class VisualRuntimeTests(unittest.TestCase):
                 'fluid_lock_floor': 85,
             })
             world['cast'] = ['沈知韫']
+            world['panels'] = [
+                p.replace('欲望 0', '欲望 85') if isinstance(p, str) and p.startswith('[沈知韫]') else p
+                for p in (world.get('panels') or [])
+            ]
 
             live_payload = {
                 'revision': 'rev-1',
@@ -352,6 +356,8 @@ class Elem {
   setAttribute(k, v) { this.attributes[k] = String(v); if (k === 'class') this.className = v; }
   getAttribute(k) { return this.attributes[k] ?? null; }
   removeAttribute(k) { delete this.attributes[k]; }
+  get firstElementChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children[this.children.length - 1] || null; }
   pause() {}
   play() { return Promise.resolve(); }
   load() {}
@@ -362,6 +368,14 @@ class Elem {
   }
   insertBefore(n, ref) {
     if (n && typeof n === 'object') { n.parentElement = this; this.children.unshift(n); }
+  }
+  after(...nodes) {
+    if (!this.parentElement) return;
+    const idx = this.parentElement.children.indexOf(this);
+    const objs = nodes.filter(n => n && typeof n === 'object');
+    for (const n of objs) n.parentElement = this.parentElement;
+    if (idx >= 0) this.parentElement.children.splice(idx + 1, 0, ...objs);
+    else this.parentElement.children.push(...objs);
   }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   remove() {}
@@ -470,7 +484,8 @@ setTimeout(() => {
   gazePill.onclick();
   const chips = byId.get('bracketChips').querySelectorAll('button');
   if (chips.length < 2) { console.error('MISSING_BRACKET_CHIPS'); process.exit(9); }
-  chips[0].onclick();
+  const actionChip = chips.find(c => (c.textContent || '').includes('动作') || (c.textContent || '').includes('（）')) || chips[0];
+  actionChip.onclick();
   if (!byId.get('input').value.includes('（）')) { console.error('BRACKET_CHIP_FAILED'); process.exit(10); }
   if (docEl.dataset.mood !== 'intimate') { console.error('EXPECTED_INTIMATE_MOOD_FROM_DICT_BUFF, got', docEl.dataset.mood); process.exit(11); }
   const dossierBtn = noAvatars[0].querySelector('.msg-micro-btn');
@@ -515,7 +530,8 @@ setTimeout(() => {
   if (byId.get('composerSheet').hidden) { console.error('COMPOSER_SHEET_DID_NOT_OPEN'); process.exit(25); }
   const sheetChips = byId.get('sheetQuickChips').querySelectorAll('button');
   if (sheetChips.length < 2) { console.error('MISSING_SHEET_QUICK_CHIPS'); process.exit(26); }
-  sheetChips[1].onclick();
+  const thoughtChip = sheetChips.find(c => (c.textContent || '').includes('内心') || (c.textContent || '').includes('想法')) || sheetChips[1];
+  thoughtChip.onclick();
   if (!byId.get('sheetInput').value.includes('心底暗忖：')) { console.error('SHEET_THOUGHT_CHIP_FAILED'); process.exit(27); }
   byId.get('sheetCloseBtn').onclick();
   if (!byId.get('composerSheet').hidden) { console.error('COMPOSER_SHEET_DID_NOT_CLOSE'); process.exit(28); }
@@ -727,6 +743,14 @@ class Elem {
     const idx = ref ? this.children.indexOf(ref) : -1;
     if (idx >= 0) this.children.splice(idx, 0, n);
     else this.children.push(n);
+  }
+  after(...nodes) {
+    if (!this.parentElement) return;
+    const idx = this.parentElement.children.indexOf(this);
+    const objs = nodes.filter(n => n && typeof n === 'object');
+    for (const n of objs) n.parentElement = this.parentElement;
+    if (idx >= 0) this.parentElement.children.splice(idx + 1, 0, ...objs);
+    else this.parentElement.children.push(...objs);
   }
   removeChild(n) { const i = this.children.indexOf(n); if (i >= 0) this.children.splice(i, 1); }
   replaceChildren(...ns) { this.children = []; this.append(...ns); }

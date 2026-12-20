@@ -129,7 +129,11 @@ class ProgressionChecks(_ProgressionBase):
  def test_http_cancel_boundary_and_system_effect_stays_in_catalog(self):
   self.begin();request=self.request('A');self.service.create(request);app=Flask('accounting-http');service=register_story_routes(app,self.root);client=app.test_client();url='/api/story/tasks/'+request['request_id']+'/cancel';self.assertEqual(client.post(url,json={}).status_code,403);self.assertEqual(client.post(url,json={},headers={'X-Story-Client':'1'}).status_code,200);self.assertEqual(self.energy(),100)
  def test_short_or_interrupted_rest_never_refills(self):
-  self.begin();self.edit_energy(3);self.accept(time='22:20');self.play();text='短暂睡了一会儿，他被声响惊醒。';self.accept(option='REST',category='SYSTEM',time='23:30',text=text,sleep={'kind':'interrupted','start':{'day':1,'time':'22:20'},'evidence':text});self.assertEqual(self.energy(),1);self.play();self.assertEqual(sp.state(self.root,self.store._files())['phase'],'resting')
+  self.begin();self.edit_energy(3);self.accept(time='22:20');self.play();text='短暂睡了一会儿，他被声响惊醒。'
+  # Same-hour interrupted rest without vitality_pacing never recovers or exits resting
+  self.accept(option='REST',category='SYSTEM',time='22:50',text=text,sleep={'kind':'interrupted','start':{'day':1,'time':'22:20'},'evidence':text});self.assertEqual(self.energy(),1);self.play();self.assertEqual(sp.state(self.root,self.store._files())['phase'],'resting')
+  # Crossing a whole hour during interrupted rest grants only +4 hourly recovery (never full overnight refill)
+  self.accept(option='REST',category='SYSTEM',time='23:30',text=text,sleep={'kind':'interrupted','start':{'day':1,'time':'22:50'},'evidence':text});self.assertEqual(self.energy(),5);self.play();self.assertEqual(sp.state(self.root,self.store._files())['phase'],'ready')
 
  def test_early_morning_sleep_and_task_rewards_remain_once(self):
   self.begin(time='01:00');self.edit_energy(3);self.accept(time='01:05');self.play()

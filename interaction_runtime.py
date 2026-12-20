@@ -150,7 +150,7 @@ def _collect_character_sources(root, cast, references=()):
     selected.extend(row for row in rows[1:] if
         (row.get('key', '').startswith('lore.知情.') and row.get('perspective') in participants) or
         (row.get('key', '').startswith('lore.称谓.') and row.get('speaker') in participants and
-         (row.get('listener') in related or row.get('listener') in ('未明确', '在场众人'))))
+         (row.get('listener') is None or row.get('listener') in related or row.get('listener') in ('未明确', '在场众人'))))
     return result, bodies, selected
 
 
@@ -959,10 +959,20 @@ def build_schedule_radar(bundle_state, presence, clock, weekday, player_location
             None,
         )
         story_eta_min = None
-        if story_arr and isinstance(story_arr.get('eta'), int):
-            diff_m = int(story_arr['eta']) - base_min
-            if 0 <= diff_m <= 120:
-                story_eta_min = diff_m
+        if story_arr and story_arr.get('eta') is not None:
+            raw_eta = story_arr.get('eta')
+            eta_abs = None
+            if isinstance(raw_eta, dict):
+                try:
+                    eta_abs = sp.minute(raw_eta)
+                except Exception:
+                    eta_abs = None
+            elif isinstance(raw_eta, int):
+                eta_abs = int(raw_eta)
+            if eta_abs is not None:
+                diff_m = eta_abs - base_min
+                if 0 <= diff_m <= 120:
+                    story_eta_min = diff_m
 
         heroines_out.append({
             'name': hname,
@@ -1189,7 +1199,12 @@ def view(store, files=None):
     wd_snap = intl_snap.setdefault('wardrobe', save_store.default_wardrobe())
     story_prefs_view = load_story_prefs(store.root)
     daily_rot_on = bool(story_prefs_view.get('daily_outfit_rotation_enabled', True))
-    clock_view = ((bundle_state.get('lifecycle') or {}).get('clock') or {})
+    clock_view = (
+        (runtime or {}).get('clock')
+        or (bundle_state.get('runtime') or {}).get('clock')
+        or (bundle_state.get('lifecycle') or {}).get('clock')
+        or {}
+    )
     daily_outfit_summary = {}
     for hname in save_store.HEROINES:
         hbox = wd_snap.setdefault(hname, save_store.default_wardrobe_heroine())
@@ -1861,6 +1876,11 @@ def operation(root, files, proposed, text='', explicit=False):
             home_ok = (owner in ('沈知韫', '徐念薇') and player_place == '徐家主宅') or (owner == '苏婉青' and player_place == '市中心顶层公寓')
             if not (owner in cast_here or player_place == ks.get('location') or player_place == owner_loc or home_ok):
                 raise rr.RoundError(f"悄悄放回须在 {owner} 居所或原藏匿处（{ks.get('location') or '失主住处'}）")
+        if not explicit:
+            kname_op = str(ks.get('name') or '').strip()
+            has_ks_cue = bool((ks_id and ks_id in (text or '')) or (kname_op and kname_op in (text or '')))
+            if not has_ks_cue:
+                raise rr.RoundError('私密珍藏互动缺少玩家原文依据')
         return {'code': 'keepsake_action', 'keepsake_id': ks_id, 'action_type': act_type}
     if code == 'equip_wardrobe':
         rr._keys(proposed, {'code', 'recipient', 'item_id'}, 'equip_wardrobe', {'code', 'recipient', 'item_id'})
@@ -1875,6 +1895,12 @@ def operation(root, files, proposed, text='', explicit=False):
         w_item = ic_mod.find_wardrobe_owned_item(bundle_state, rec, wid)
         if not w_item:
             raise rr.RoundError(f'{rec} 的私人衣橱中未找到该件衣物')
+        if not explicit:
+            w_owned = (((bundle_state.get('intimate') or {}).get('wardrobe') or {}).get(rec) or {}).get('owned') or []
+            wname_op = str(w_item.get('name') or '').strip()
+            has_w_cue = bool((wid and wid in (text or '')) or (wname_op and wname_op in (text or '')) or match_item_in_text(text, w_item, w_owned))
+            if not has_w_cue:
+                raise rr.RoundError('递衣换装缺少玩家原文依据')
         return {'code': 'equip_wardrobe', 'recipient': rec, 'item_id': w_item['id']}
     raise rr.RoundError('未登记的正式行动；请先明确可执行范围')
 
@@ -2065,7 +2091,9 @@ def settle(store, body, files, sequence, request_id):
             }
             after[save_store.SAVE_STATE_PATH] = save_store._json_bytes(st_bundle)
             after[save_store.MEMORY_STORE_PATH] = save_store._json_bytes(save_store.normalize_memory_store(layers_bundle))
-        listeners = ['徐志北', *scene_cast(before_presence, before_mem, before_presence['徐志北']['location'])]
+        before_cast_sc = scene_cast(before_presence, before_mem, before_presence['徐志北']['location'])
+        before_intl_sc = (before_world.get('intimate') if isinstance(before_world, dict) else None) or {}
+        listeners = ['徐志北', *save_store.room_actors(before_intl_sc, before_cast_sc)]
         reply_listeners = ['徐志北', *scene_cast(presence, after_mem, presence['徐志北']['location'])]
         if charged and cost['kind']=='item':
             listeners = reply_listeners = ['徐志北']
@@ -2343,9 +2371,16 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
         import injection_core as ic
         intl = bundle_state.get('intimate') or {}
         sub = intl.get('sub_location','')
-        known = (state.get('location') == dev_loc and intl.get('room_confirmed')
-                 and ic.zone_matches_scene(dev,dev_loc,sub) and ic.spot_matches_sub_location(dev.get('spot'),sub))
-        remote_cast = save_store.room_actors(intl,state.get('cast',[])) if known else []
+        pres_map = bundle_state.get('presence') or {}
+        if state.get('location') == dev_loc:
+            known = bool(intl.get('room_confirmed') and ic.zone_matches_scene(dev, dev_loc, sub) and ic.spot_matches_sub_location(dev.get('spot'), sub))
+            remote_cast = save_store.room_actors(intl, state.get('cast', [])) if known else []
+        else:
+            # 跨地点远程查看已部署音视频装置：按设备所在地的真实人物分布解析可观测名单
+            remote_cast = [
+                h for h in save_store.HEROINES
+                if str((pres_map.get(h) or {}).get('location') or '') == dev_loc
+            ]
         eff = dev['system_effect']
         if 'aroma' in eff:
             instr = (
@@ -2687,7 +2722,11 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
         }
     eff_intl = effective.get('intimate') or {}
     history_audience = save_store.room_actors(eff_intl, effective['cast'])
-    remote_vitals_targets = []  # Device feeds never grant access to private panels.
+    remote_vitals_targets = (
+        [r for r in (op_detail.get('remote_cast') or []) if r in save_store.HEROINES and r not in effective['cast']]
+        if (op_detail and op_detail.get('kind') == 'inspect_deployed' and op_detail.get('channel') in ('video', 'audio'))
+        else []
+    )
     effective['remote_vitals_targets'] = remote_vitals_targets
     limits=sp.memory_policy(story.root)
     visible_rows = []
@@ -3152,9 +3191,22 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         effective_state['contact_stopped'] = True
         eff_intl_v2.update(scene_active=False,session_beats=0,agreed_methods={})
     pflags_now = sc.compute_zone1_persona_flags(effective_state, memory_text)
-    zone1_flags = dict(pflags_now, vig=sc._needs_vigilance_rules(effective_state,memory_text),
-                       intl=sc._needs_intimate_zone1(effective_state,memory_text))
+    fresh_z1_flags = dict(pflags_now, vig=sc._needs_vigilance_rules(effective_state,memory_text),
+                          intl=sc._needs_intimate_zone1(effective_state,memory_text))
+    synced_flags_opt = opts.get('synced_zone1_flags') if isinstance(opts.get('synced_zone1_flags'), dict) else None
     scope = _delivery_scope(effective_state,layers_bundle,text_input)
+    prev_hashes_opt = opts.get('prev_state_hashes') if isinstance(opts.get('prev_state_hashes'), dict) else None
+    can_reuse_z1_flags = (
+        not is_fresh
+        and last_seen_seq > 0
+        and bool(synced_z1)
+        and synced_flags_opt is not None
+        and (prev_hashes_opt is None or prev_hashes_opt.get('scope') == scope)
+        and set(synced_flags_opt.get('stages', {}).keys()) == set(pflags_now.get('stages', {}).keys())
+        and bool(synced_flags_opt.get('vig')) == bool(fresh_z1_flags['vig'])
+        and bool(synced_flags_opt.get('intl')) == bool(fresh_z1_flags['intl'])
+    )
+    zone1_flags = dict(synced_flags_opt) if can_reuse_z1_flags else fresh_z1_flags
     anchor_history_mode = story_prefs.get('anchor_history_mode', 'balanced')
 
     zone0_global = sc.build_zone0_global(
@@ -3173,20 +3225,21 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
 
     include_full_anchor = (
         is_fresh or last_seen_seq <= 0 or not synced_z0 or not synced_z1
-        or not isinstance(opts.get('prev_state_hashes'),dict) or opts['prev_state_hashes'].get('scope') != scope
+        or (prev_hashes_opt is not None and prev_hashes_opt.get('scope') not in (None, scope))
         or (bool(synced_z0) and synced_z0 != zone0_sha)
         or (bool(synced_z1) and synced_z1 != zone1_sha)
     )
     injected_refs = [x for x in (opts.get('injected_refs') or ()) if isinstance(x, str) and x] if not include_full_anchor else []
     injected_guides = [x for x in (opts.get('injected_guides') or ()) if isinstance(x, str) and x] if not include_full_anchor else []
     injected_memory_fps = [x for x in (opts.get('injected_memory_fps') or ()) if isinstance(x, str) and x] if not include_full_anchor else []
-    prev_state_hashes = opts.get('prev_state_hashes') if (not include_full_anchor and isinstance(opts.get('prev_state_hashes'), dict)) else None
+    prev_state_hashes = prev_hashes_opt if (not include_full_anchor and prev_hashes_opt is not None) else None
 
     raw_history_for_analysis = [
         {k: v for k, v in turn.items() if k not in ('decision', 'handoff')}
         for turn in packet_data.get('accepted_history', []) if isinstance(turn, dict)
     ]
-    history = sc.sanitize_history_for_context(raw_history_for_analysis, keep_thought_turns=0)
+    keep_t_v2 = 3 if bool(eff_intl_v2.get('scene_active')) else 2
+    history = sc.sanitize_history_for_context(raw_history_for_analysis, keep_thought_turns=keep_t_v2)
     recent_seqs = context.get('recent_sequences', [])
     new_history_only = [
         item for item, seq in zip(history, recent_seqs) if seq > last_seen_seq
@@ -3203,11 +3256,15 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
     room_actors_v2 = save_store.room_actors(eff_intl_v2, cast)
     sel_query_txt = str((packet_data.get('selection') or {}).get('text') or '').strip() if isinstance(packet_data.get('selection'), dict) else ''
     mem_query_v2 = (f'{text_input} {sel_query_txt}').strip()
+    body_context_v2 = (
+        not stopped
+        and eff_intl_v2.get('privacy') == 'locked_private'
+        and (zone1_flags['intl'] or bool(re.search('手腕|腕部|支点|掌心', mem_query_v2)))
+    )
     mem_view = save_store.retrieve_memory_view(
         layers_bundle,
         query=mem_query_v2, model_scope=True,
-        body_context=not stopped and eff_intl_v2.get('privacy')=='locked_private' and
-            (zone1_flags['intl'] or bool(re.search('手腕|腕部|支点|掌心',mem_query_v2))),
+        body_context=body_context_v2,
         cast=cast,
         present_actors=room_actors_v2,
         location=effective_state['location'],
@@ -3271,7 +3328,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         protagonist_style=protagonist_style,
         memory_view=mem_view,
         continuity_hook='',
-        recent_room_continuity=None,
+        recent_room_continuity=context.get('recent_room_continuity'),
         references=references,
         injected_refs=injected_refs,
         zone1_flags=zone1_flags,
@@ -3290,6 +3347,22 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
 
     settlement_spec = None
     if protocol_mode == 'dual_stream_v2':
+        # Stage 2 后台结算使用未裁剪的完整记忆视图（model_scope=False），保障锚点 share/私密维护与编年史归档
+        mem_view_stage2 = save_store.retrieve_memory_view(
+            layers_bundle,
+            query=mem_query_v2,
+            model_scope=False,
+            body_context=body_context_v2,
+            cast=cast,
+            present_actors=room_actors_v2,
+            location=effective_state['location'],
+            max_chars=3600,
+            incremental=False,
+        )
+        # Keep Stage 2 pending_facts room-scoped to avoid leaking private room facts when another actor joins,
+        # while preserving active_anchors_index (share/resolve) and chronicle_archive_batch (anti-deadlock).
+        mem_view_stage2['pending_facts'] = list(mem_view.get('pending_facts') or [])
+        mem_view_stage2['pending_known_by'] = list(mem_view.get('pending_known_by') or [])
         settlement_spec = sc.build_settlement_spec(
             story.root, effective_state, projection, text_input, packet_data.get('selection'),
             context.get('command'), (packet_data.get('operation') or {}).get('input_evidence'),
@@ -3298,7 +3371,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             envelope.get('operation_context'), required_sources=(),
             intel_catalog=intel_catalog, director_roll=context.get('director_roll'),
             settlement_custom_rules=story_prefs,
-            memory_view=mem_view,
+            memory_view=mem_view_stage2,
             history=history,
             protagonist_style=protagonist_style,
         )
@@ -4341,8 +4414,16 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
 
 def normalize_dual_stage(story, context, result, *, raw_input=''):
     """Merge dual-stage foreground script + background SUMMARY settlement into canonical result."""
-    if not isinstance(result, dict) or result.get('dual_stage_version') != 1:
+    if not isinstance(result, dict):
         return result, {}
+    if result.get('dual_stage_version') != 1:
+        # single_prefix_v2 协议同样按契约允许 "" 表示空可选项；执行核心空串归一化以对齐校验层
+        single = copy.deepcopy(result)
+        files_s = story.store._files()
+        s_notes = _sanitize_settlement_mechanical_noise(
+            single, context, files_s, story.root, raw_input=raw_input
+        )
+        return single, ({'single_stage_sanitized': s_notes} if s_notes else {})
     rr._keys(
         result,
         {'dual_stage_version', 'foreground_text', 'settlement', 'voice_scripts'},

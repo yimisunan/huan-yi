@@ -24,8 +24,8 @@ class SaveV3SchemaTests(unittest.TestCase):
         st = save_store.default_state()
         ms = save_store.default_memory_store('测试序幕', prologue_active=True)
 
-        self.assertEqual(st['version'], 3)
-        self.assertEqual(ms['version'], 3)
+        self.assertEqual(st['version'], save_store.SAVE_SCHEMA_VERSION)
+        self.assertEqual(ms['version'], save_store.MEMORY_SCHEMA_VERSION)
         self.assertEqual(set(st['buffs'].keys()), {'host', 'actors', 'zones'})
         self.assertEqual(set(st['buffs']['actors'].keys()), set(save_store.HEROINES))
         self.assertEqual(st['just_expired_buffs'], [])
@@ -63,7 +63,7 @@ class SaveV3SchemaTests(unittest.TestCase):
             ],
             'actors': {
                 '沈知韫': [
-                    {'name': '持续_体液锁定', 'turns': 24, 'effect': '欲望锁底>=85'},
+                    {'name': '持续_体液锁定', 'domain': 'physiology', 'turns': 24, 'effect': '欲望锁底>=85'},
                     {'name': '冷萃急护镇痛', 'domain': 'medical', 'tier': 'L2', 'turns': 3, 'effect': '降温退红'},
                 ],
                 '苏婉青': [],
@@ -157,8 +157,8 @@ class SaveV3SchemaTests(unittest.TestCase):
         tpls = cleaner._initial_templates()
         ss_tpl = json.loads(tpls[save_store.SAVE_STATE_PATH])
         ms_tpl = json.loads(tpls[save_store.MEMORY_STORE_PATH])
-        self.assertEqual(ss_tpl['version'], 3)
-        self.assertEqual(ms_tpl['version'], 3)
+        self.assertEqual(ss_tpl['version'], save_store.SAVE_SCHEMA_VERSION)
+        self.assertEqual(ms_tpl['version'], save_store.MEMORY_SCHEMA_VERSION)
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -170,9 +170,9 @@ class SaveV3SchemaTests(unittest.TestCase):
             ms_v3 = save_store.default_memory_store('', prologue_active=False)
             save_store.save_bundle(root, st_v3, ms_v3)
             (root / 'data.json').write_text(json.dumps(cleaner._initial_data_dict(), ensure_ascii=False), encoding='utf-8')
-            slot_v3 = cleaner.create_save_slot(root, label='v3测试槽', kind='manual')
+            slot_v3 = cleaner.create_save_slot(root, label='v4测试槽', kind='manual')
             self.assertFalse(slot_v3['incompatible'])
-            self.assertEqual(slot_v3['schema_version'], 3)
+            self.assertEqual(slot_v3['schema_version'], save_store.SAVE_SCHEMA_VERSION)
 
             # Create a legacy v2 slot manually and verify list/restore guards
             (root / save_store.SAVE_STATE_PATH).write_text(json.dumps({'version': 2, 'panels': {}}), encoding='utf-8')
@@ -268,7 +268,7 @@ class SaveV3SchemaTests(unittest.TestCase):
                 payload = resp.get_json()
                 self.assertEqual(payload.get('code'), 'incompatible_save')
                 self.assertEqual(payload.get('action'), 'new_game')
-                self.assertIn('Schema v3', payload.get('error', ''))
+                self.assertIn(save_store.schema_label(), payload.get('error', ''))
 
 
 if __name__ == '__main__':

@@ -671,7 +671,7 @@ _DRAMA3_EVIDENCE_RE = re.compile(
 )
 _PHONEME_EVIDENCE_RE = re.compile(r"<\|phoneme_start\|>[^<\r\n]{1,40}<\|phoneme_end\|>|<\|[^|\r\n]{1,40}\|>")
 _SUBTEXT_RUBY_RE = re.compile(r"[｛{]([^｜|}\r\n]+)[｜|]([^｝}\r\n]+)[｝}]")
-ACTIVE_JOB_STATUSES = {'preparing', 'queued', 'generating', 'validating', 'refund_pending'}
+ACTIVE_JOB_STATUSES = {'preparing', 'queued', 'generating', 'validating', 'awaiting_review', 'refund_pending'}
 
 
 MEMORY_DEFAULTS = {'fact_chars': 160, 'round_chars': 600, 'context_chars': 6000,
@@ -1682,6 +1682,7 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         elif (
             usage_mode == 'deployable_device'
             or eff.startswith('deploy_device:')
+            or (eff.startswith('aura:') and blevel_now == 'L2')
             or bturns_now >= 4
             or blevel_now == 'L3'
             or wd_min_grade == 'T3'
@@ -1731,6 +1732,13 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
                     bturns = min(4, max(1, bturns))
                     blevel = 'L3'
                 eff = f'buff:{bname}:{bturns}:{blevel}:{bdomain}:{bscope}:{bdesc}'
+        elif eff.startswith('aura:'):
+            parsed_a2 = _parse_aura_effect(eff)
+            if parsed_a2:
+                aname2, alevel2, adesc2 = parsed_a2
+                max_aura = 'L2' if grade in ('T3', 'T4') else 'L1'
+                eff_alevel = 'L2' if (alevel2 == 'L2' and max_aura == 'L2') else 'L1'
+                eff = f'aura:{aname2[:12]}:{eff_alevel}:{adesc2[:55]}'
         elif usage_mode == 'consumable_target' and not eff:
             # Consumable target items must not be zero-effect shells: synthesize a compliant grade-capped buff.
             eff = _synthesize_fallback_consumable_buff(grade, category)
@@ -1775,12 +1783,22 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
                 min_charm = 0
                 mode_req = 'all'
             elif is_daily:
+                if min_biz > 0:
+                    min_biz = max(min_biz, 12)
+                if min_charm > 0:
+                    min_charm = max(min_charm, 75)
                 if min_biz < 12 and min_charm < 75:
                     min_biz = max(min_biz, 12)
                     min_charm = max(min_charm, 75)
                     min_dep = 0
                     mode_req = 'any'
             else:
+                if min_biz > 0:
+                    min_biz = max(min_biz, 12)
+                if min_dep > 0:
+                    min_dep = max(min_dep, 8)
+                if min_charm > 0:
+                    min_charm = max(min_charm, 75)
                 if min_biz < 12 and min_dep < 8 and min_charm < 75:
                     min_biz = max(min_biz, 12)
                     min_dep = max(min_dep, 8)
@@ -3021,7 +3039,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 if cst['aff'] < min_aff or cst['sha'] > max_sha or cst['des'] < min_des or cst['dep'] < min_dep:
                     gate_ok = False
                     break
-                if req_unrel and (cst['unrelieved'] < 1 or cname not in eff_present):
+                if req_unrel and (cst['unrelieved'] < 1 or (not is_door_catch and cname not in eff_present)):
                     gate_ok = False
                     break
             if not gate_ok:
@@ -3383,9 +3401,18 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             move_obj = _weighted_choice([(mv, 1.0) for mv in (soft_moves or hard_moves)], gen)
             final_tier = 'tier1'
 
-        allowed_textures = [tx for tx in textures if isinstance(tx, dict) and tx.get('channel') not in recent_channel_set]
+        allowed_textures = [
+            tx for tx in textures
+            if isinstance(tx, dict)
+            and tx.get('channel') not in recent_channel_set
+            and (deployed_items or '隐蔽装置' not in str(tx.get('label') or ''))
+        ]
         if not allowed_textures:
-            allowed_textures = [tx for tx in textures if isinstance(tx, dict)]
+            allowed_textures = [
+                tx for tx in textures
+                if isinstance(tx, dict)
+                and (deployed_items or '隐蔽装置' not in str(tx.get('label') or ''))
+            ] or [tx for tx in textures if isinstance(tx, dict)]
         chosen_action = _weighted_choice([(act, 1.0) for act in actions], gen)
         chosen_tex = _weighted_choice([(tx, 1.0) for tx in allowed_textures], gen)
         tex_label = str(chosen_tex.get('label') or '')
@@ -3394,6 +3421,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         out_spark = {
             'triggered': True,
             'mode': 'thread_spark',
+            'pacing_mode': pacing['mode'],
             'probability': round(prob, 4),
             'scene_turns_in_place': scene_turns,
             'tier': final_tier,
@@ -4139,9 +4167,10 @@ def check_proposal(root, files, text):
     room = save_store.room_actors(st['intimate'], [h for h in save_store.HEROINES if st['presence'][h]['location']==here])
     named = [h for h in save_store.HEROINES if h in text]
     cast = [h for h in room if not named or h in named]
-    if re.match(r'^（向(?:沈知韫|苏婉青|徐念薇)(?:解释刚才关于|提议私下由|询问能否接回来电前|提议按彼此的示意同步)',text):
+    m_prop = re.match(r'^（向(沈知韫|苏婉青|徐念薇)(?:解释刚才关于|提议私下由|询问能否接回来电前|提议按彼此的示意同步)', text)
+    if m_prop:
         import interaction_runtime as ir
-        who = named[0]
+        who = m_prop.group(1)
         plan = ir.view(rr.RoundStore(root),files)['relation_options'][who]
         if not any(o['snippet']==text for o in plan['options']):
             raise rr.RoundError('该提议当前不可用，'+plan['hint'])
@@ -5165,8 +5194,28 @@ def resolution(root,files,body):
     if ((place=='徐家主宅' and re.search(r'^徐承邺位置：\s*(?:徐家主宅|徐家住宅)\b',memory_raw,re.M))
             or (place=='市中心顶层公寓' and re.search(r'^徐承邺位置：\s*市中心顶层公寓\b',memory_raw,re.M))):
         active_cast.add('徐承邺')
-    # Checking a device does not authorize any offstage body or relationship events.
     op_body = body.get('operation')
+    remote_inspect_cast = set()
+    if isinstance(op_body, dict) and op_body.get('code') == 'inspect_deployed':
+        dep_list_res = (bundle_st.get('items') or {}).get('deployed') or []
+        dev_res = next((d for d in dep_list_res if isinstance(d, dict) and d.get('id') == op_body.get('item_id')), None)
+        is_remote_av = bool(
+            dev_res and (
+                save_store.device_channel(dev_res) in ('video', 'audio')
+                or (
+                    not dev_res.get('system_effect')
+                    and dev_res.get('status') == '已部署'
+                    and dev_res.get('category') == 'covert'
+                    and re.search(r'摄像|镜头|监听|拾音|录音|偷拍', str(dev_res.get('name') or ''))
+                )
+            )
+        )
+        if is_remote_av:
+            dev_loc_res = str(dev_res.get('location') or '')
+            if dev_loc_res:
+                for h_rem in save_store.HEROINES:
+                    if str((presence.get(h_rem) or {}).get('location') or '') == dev_loc_res:
+                        remote_inspect_cast.add(h_rem)
     grouped={key:[] if key=='host_events' else {} for key in engine._load_event_registry()['groups']}
     if not isinstance(value['events'],list) or len(value['events'])>40:
         raise rr.RoundError('事件须为最多40组的数组')
@@ -5276,9 +5325,18 @@ def resolution(root,files,body):
                 )
         elif group=='depravity_events' and target=='徐承邺':
             raise rr.RoundError('徐承邺为男性对手，无堕落面板；死亡查岗_沉沦期的 target 须填在场女主姓名（沈知韫/苏婉青/徐念薇），若本幕无女主沉沦请删除该条事件')
-        elif target!='系统宿主' and target not in active_cast:
-            valid_cast = '、'.join(sorted(active_cast)) or '无'
+        elif target!='系统宿主' and target not in active_cast and target not in remote_inspect_cast:
+            valid_cast = '、'.join(sorted(set(active_cast) | set(remote_inspect_cast))) or '无'
             raise rr.RoundError(f'事件对象不在本段实际场内：{target}（当前合法在场角色：{valid_cast}；请核对target或删除场外人物事件）')
+        if target in remote_inspect_cast and target not in present and group in ('affection_events', 'depravity_events', 'shame_events', 'ds_events'):
+            remote_allowed = {
+                engine._event_tag('DS_18'),
+                engine._event_tag('DEPRAVITY_10'),
+                engine._event_tag('SHAME_20'),
+            }
+            bad_remote_tags = [t for t in tags if t not in remote_allowed]
+            if bad_remote_tags:
+                raise rr.RoundError(f'远程监控仅允许结算自渎/暗涌类标签，严禁对不在场角色 {target} 结算直接接触事件：{bad_remote_tags}')
         rr._text(event['evidence'],'event.evidence',1200)
         require_visible = (
             group == 'vigilance_events'
@@ -5297,7 +5355,7 @@ def resolution(root,files,body):
             if any(r['kind']=='care' and r['heroine']==target for r in facts) or not re.search('安抚|安慰|宽慰|开解',event['evidence']):
                 admitted = [t for t in admitted if t!=engine._event_tag('AFFECTION_03')]
         if (group in ('affection_events','depravity_events','shame_events','ds_events') and target in save_store.HEROINES
-                and target not in present):
+                and target not in present and target not in remote_inspect_cast):
             admitted = []
         disputed = [g for g in gift_outcomes if not g['transferred'] and target in (g['recipient'],'系统宿主')]
         if any(g['item_name'] in event['evidence'] or re.search(r'礼物|礼盒|收下|接过|退回|拒收|赠送|送给',event['evidence']) for g in disputed):
@@ -5398,7 +5456,11 @@ def resolution(root,files,body):
             raise rr.RoundError('宿主当前未持有该商业情报：'+str(iid))
         if itarget not in item_cfg['effects']:
             raise rr.RoundError(f'情报 {iid} 不支持作用于目标 {itarget}')
-        if itarget not in present:
+        remote_xu_ok = (
+            itarget == '徐承邺'
+            and bool(re.search(r'电话|致电|通话|语音|邮件|发去|发给|传话|转告|消息|短信|微信|放风|递话|联系|约谈|截胡|亮牌', intel_used_raw['evidence']))
+        )
+        if itarget not in present and not remote_xu_ok:
             raise rr.RoundError('情报作用对象不在本段实际场内：'+str(itarget))
         if iid=='INTEL-002' and not _su_exposure(body['messages'],intel_used_raw['evidence']):
             raise rr.RoundError('揭穿眼线身份须引用徐志北向苏婉青当面亮明此事的可见原句')
@@ -5409,7 +5471,7 @@ def resolution(root,files,body):
     effective_items,_=_filter_operation_duplicate_items(
         value['items'], body.get('operation'), items_raw=items_raw, engine=engine
     )
-    if kind in ('item','pause') and (clock!=runtime['clock'] or sleep['kind']!='none'):
+    if kind in ('item','pause') and ((runtime['clock'] is not None and clock!=runtime['clock']) or sleep['kind']!='none'):
         raise rr.RoundError('恢复与暂停不推进游戏时间或睡眠')
     if kind=='pause' and not is_pause(body['input'],op_body):
         raise rr.RoundError('暂停不能附带其他操作')
@@ -5462,8 +5524,7 @@ def resolution(root,files,body):
                 su_85_unlocked = True
             else:
                 try:
-                    st_t, _, _ = save_store.load_bundle(root)
-                    su_85_unlocked = bool((st_t.get('mechanics') or {}).get('su_affection_85_unlocked', False))
+                    su_85_unlocked = bool((bundle_st.get('mechanics') or {}).get('su_affection_85_unlocked', False))
                 except Exception:
                     su_85_unlocked = False
         ok_t,err_t=engine._validate_task(task,task_baseline_mem,su_85_unlocked=su_85_unlocked)
@@ -5549,7 +5610,7 @@ def resolution(root,files,body):
             'events':grouped,'clock':clock,'elapsed':0 if start is None else end-start,'sleep':sleep,
             'intel_used':intel_used,'director_echo':director_echo,'active_cast':sorted(active_cast),
             'insomnia_targets':sorted(insomnia_targets),'climax_held_targets':sorted(climax_held_targets),'scene_state':scene_state,
-            'intimate_mode':intimate_mode,'remote_cast':[],
+            'intimate_mode':intimate_mode,'remote_cast':sorted(remote_inspect_cast),
             'stamina_guard':guard,'memory_payload':parsed_memory_payload,'soft_adjustments':soft_adjustments,
             'effective_items':effective_items,'facts':facts,'present':present,'initiated':initiated,'interruption':interruption}
 
@@ -7144,8 +7205,16 @@ def apply_staged(store,engine,stage,body,files,parsed):
             reason='已拒绝' if use['result']=='refused' else '未确认对象和实际使用'
             state_notes.append(dict(kind='use_item',level='info',text=f"{use['item_name']} · {reason}，未消耗"))
     for gift in gifts:
-        label={'unconfirmed':'交接未确认','pending':'暂存，未转交','rejected':'拒收','returned':'退回',
-               'conflict':'证据冲突，暂停交付','accepted':'收下','worn':'收下'}[gift['result']]
+        label={
+            'unconfirmed':'交接未确认',
+            'pending':'暂存，未转交',
+            'rejected':'拒收',
+            'returned':'退回',
+            'conflict':'证据冲突，暂停交付',
+            'wardrobe_full':'对方衣橱已满，未转交',
+            'accepted':'收下',
+            'worn':'收下',
+        }.get(gift.get('result'), '未转交')
         if not gift['transferred']:
             label+='，仍在行囊中'
         elif gift['equipped']:
@@ -7400,7 +7469,8 @@ def retry(service,key,body):
         if job['status'] in ('queued','generating','validating','committed','preparing'):return {'task':service._public(job)}
         if job.get('reservation',{}).get('status')=='held':refund(service,tasks,job,'failed','重试前返还原预扣')
         request={k:job.get(k) for k in ('request_id','base_revision','action','entry_mode','operation','save_epoch','selection','model_key')}
-        request['model_key']=service._model_key(body)
+        if 'model_key' in body and body.get('model_key') not in (None, ''):
+            request['model_key']=service._model_key(body)
         wants_resume = bool(body.get('resume_stage2'))
     return create(service,request,retry_key=key,resume_stage2=wants_resume)
 
@@ -7425,6 +7495,16 @@ def finish(service,key):
         with service.store._locked():
             tasks=service._read();current=tasks['jobs'][key]
             if current['status']=='validating':refund(service,tasks,current,'conflict' if isinstance(error,rr.ConflictError) else 'failed','结算未通过：'+str(error))
+            return {'task':service._public(current)}
+    except Exception as error:
+        import traceback
+        tb = traceback.format_exc()
+        with service.store._locked():
+            tasks=service._read();current=tasks['jobs'][key]
+            if current['status']=='validating':
+                refund(service,tasks,current,'failed',f'结算内部异常（{type(error).__name__}）：{error}')
+            if hasattr(service, 'record_diagnostic'):
+                service.record_diagnostic(key, stage='finish', status='failed', error=f'{type(error).__name__}: {error}', job=current, traceback_text=tb)
             return {'task':service._public(current)}
 
 
@@ -7821,11 +7901,13 @@ def redeem_shop_item(service,body):
             shutil.rmtree(stage)
 
 
-def delete_dynamic_shop_item(service, item_id, *, save_epoch=None, base_revision=None, request_id=None):
+def delete_dynamic_shop_item(service, item_id, *, save_epoch=None, base_revision=None, request_id=None, require_epoch=False):
     """Atomically remove an AI-restocked DYN-* item from save_state.json via RoundStore WAL."""
     if not isinstance(item_id, str) or not re.fullmatch(r'DYN-\d+', item_id):
         raise rr.RoundError('仅支持移除动态进货商品（DYN-编号）')
     with service.store._locked():
+        if require_epoch and not str(save_epoch or '').strip():
+            raise rr.ConflictError('缺少存档代次标识（save_epoch），请刷新后再下架')
         if save_epoch and save_epoch != service._save_epoch():
             raise rr.ConflictError('存档已切换，请刷新后再试')
         tasks = service._read()
@@ -7833,6 +7915,12 @@ def delete_dynamic_shop_item(service, item_id, *, save_epoch=None, base_revision
         if any(j['status'] in ACTIVE_JOB_STATUSES for j in tasks['jobs'].values()):
             raise rr.ConflictError('当前有剧情行动正在处理，请待本段结算完成后再操作')
         files = service.store._files()
+        import interaction_runtime as ir
+        cur_seg = ir.segment(service.root, files)
+        if cur_seg is not None:
+            pb_cur = ir.playback(service.root, cur_seg)
+            if not pb_cur.get('completed'):
+                raise rr.ConflictError('请先看完当前这段演播，再进行商城下架操作')
         cur_rev = rr._revision(files)
         ledger = service.store._ledger()
         req_key = str(request_id or '').strip()
@@ -7864,12 +7952,22 @@ def delete_dynamic_shop_item(service, item_id, *, save_epoch=None, base_revision
         after.update(save_store.render_bundle_bytes(st, ly, data_dict=data))
         revision = rr._revision(after)
         ledger['sequence'] = sequence
-        res_out = {'removed_id': item_id, 'remaining_count': len(kept), 'revision': revision, 'state_version': sequence}
+        res_out = {
+            'kind': 'shop_dynamic_delete',
+            'removed_id': item_id,
+            'remaining_count': len(kept),
+            'revision': revision,
+            'state_version': sequence,
+        }
         if req_key:
-            ledger.setdefault('receipts', {})[req_key] = {
+            receipts_map = ledger.setdefault('receipts', {})
+            receipts_map[req_key] = {
                 'payload_hash': rr._digest(rr._json({'op': 'delete_dynamic_shop', 'item_id': item_id})),
                 'receipt': {**res_out, 'request_id': req_key, 'status': 'committed', 'replayed': False},
             }
+            if len(receipts_map) > 120:
+                for old_k in list(receipts_map.keys())[:-120]:
+                    receipts_map.pop(old_k, None)
         after[rr.META] = rr._json(ledger)
         service.store._commit_files(after)
         return res_out
@@ -10369,7 +10467,11 @@ def wardrobe_set_pending_wear(service, body):
             w_item = engine.find_wardrobe_owned_item(st_obj, heroine, item_id)
             if not w_item:
                 raise rr.RoundError(f'{heroine} 的私人衣橱中未找到该件衣物')
-            clk = ((st_obj.get('lifecycle') or {}).get('clock') or {})
+            clk = (
+                (st_obj.get('runtime') or {}).get('clock')
+                or (st_obj.get('lifecycle') or {}).get('clock')
+                or {}
+            )
             runtime = state(service.root, files) if enabled(service.root) else {'memory_round': 1}
             d_entry['pending_wear'] = {
                 'item_id': w_item['id'],
