@@ -6737,6 +6737,10 @@ def apply_staged(store,engine,stage,body,files,parsed):
         st_final['arrivals']=arrivals_prev
     st_final['runtime'].update({k:v for k,v in runtime.items() if k!='version'})
     intimate_meta={'stealth_alert':False,'high_risk_devices':[]}
+    if kind=='item':
+        prev_washed_keep = list(((data_before.get('last_settlement') or {}).get('intimate_meta') or {}).get('washed_heroines') or ())
+        if prev_washed_keep:
+            intimate_meta['washed_heroines'] = prev_washed_keep
     if kind=='pause':
         intimate_meta['pace']='ended'
         engine.break_pace(st_final)
@@ -6784,6 +6788,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             director_category=dir_roll_cat,
             beat_buffs=beat_buffs, prior_panels=st_pre_snap['panels'], elapsed_minutes=parsed['elapsed'],
             prev_present_actors=prev_present_for_wd, beat_levels=beat_levels, interruption=parsed['interruption'],
+            prev_washed=((data_before.get('last_settlement') or {}).get('intimate_meta') or {}).get('washed_heroines') or (),
             calc_notes_out=ev_calc_notes,
         )
         washed_now = intimate_meta.get('washed_heroines') if isinstance(intimate_meta, dict) else None

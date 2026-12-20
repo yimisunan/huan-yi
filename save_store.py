@@ -1012,6 +1012,8 @@ def resolve_heroine_active_outfit(state, heroine, *, root=None, location='', clo
     if base_set is None and candidates:
         base_set = candidates[0]
     base_set = dict(base_set or {'id': '', 'name': '默认常服', 'outer': '', 'legs': '', 'feet': '', 'mood_hint': ''})
+    if heroine == '徐念薇' and str(location or '').strip() != '工作室' and base_set.get('outer'):
+        base_set['outer'] = re.sub(r'[（(]作画时[^）)]*[）)]', '', str(base_set['outer'])).strip()
 
     # Inspect equipped custom wardrobe items
     wd_box = (intl.get('wardrobe') or {}).get(heroine) if isinstance(intl.get('wardrobe'), dict) else {}
@@ -1119,12 +1121,19 @@ def resolve_heroine_active_outfit(state, heroine, *, root=None, location='', clo
             custom_acc.append(chunk)
             obs_acc.append(obs_chunk)
 
-    # Slot-level merge: custom equipped slots cleanly replace corresponding base slots
+    # Slot-level merge: custom equipped slots cleanly replace corresponding base slots.
+    # If an active non-default attire.outfit (e.g. opening home outfit) is in effect and no custom outer
+    # replaces it, preserve it instead of falling back to base_set outer/legs/feet.
+    eff_att_outfit = effective_attire_outfit((intl.get('attire') or {}).get(heroine), ctx_kind, location, clock)
+    use_attire_override = bool(eff_att_outfit and eff_att_outfit != 'default' and not custom_outer)
     visible_parts = []
     observable_parts = []
     if custom_outer:
         visible_parts.extend(custom_outer)
         observable_parts.extend(obs_outer)
+    elif use_attire_override:
+        visible_parts.append(eff_att_outfit)
+        observable_parts.append(eff_att_outfit)
     elif base_set.get('outer'):
         visible_parts.append(str(base_set['outer']))
         observable_parts.append(str(base_set['outer']))
@@ -1132,14 +1141,14 @@ def resolve_heroine_active_outfit(state, heroine, *, root=None, location='', clo
     if custom_legs:
         visible_parts.extend(custom_legs)
         observable_parts.extend(obs_legs)
-    elif base_set.get('legs'):
+    elif not use_attire_override and base_set.get('legs'):
         visible_parts.append(str(base_set['legs']))
         observable_parts.append(str(base_set['legs']))
 
     if custom_feet:
         visible_parts.extend(custom_feet)
         observable_parts.extend(obs_feet)
-    elif base_set.get('feet'):
+    elif not use_attire_override and base_set.get('feet'):
         visible_parts.append(str(base_set['feet']))
         observable_parts.append(str(base_set['feet']))
 
