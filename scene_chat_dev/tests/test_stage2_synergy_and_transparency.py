@@ -130,7 +130,7 @@ class Stage2SynergyAndTransparencyTests(unittest.TestCase):
             'input': '递茶时指尖微顿调侃一句',
             'operation': None,
             'messages': [
-                {'kind': 'action', 'speaker': '沈知韫', 'text': '她踩滑失衡露出香肩，耳根泛红微微一颤。'},
+                {'kind': 'action', 'speaker': '沈知韫', 'text': '徐志北轻吻沈知韫的唇角，耳根泛红微微一颤。'},
             ],
             'audit': {'reservation': {'status': 'held', 'quote': {'kind': 'action', 'before': 100, 'total': 2}}},
             'resolution': {
@@ -138,7 +138,7 @@ class Stage2SynergyAndTransparencyTests(unittest.TestCase):
                 'basis': '日常A档选项但出现香艳失态',
                 'clock': {'day': 1, 'time': '16:40', 'basis': '对话推进5分钟'},
                 'events': [
-                    {'group': 'shame_events', 'target': '沈知韫', 'tags': ['C烈度_轻度'], 'evidence': '她踩滑失衡露出香肩，耳根泛红微微一颤。'},
+                    {'group': 'shame_events', 'target': '沈知韫', 'tags': ['C烈度_轻度'], 'evidence': '徐志北轻吻沈知韫的唇角，耳根泛红微微一颤。'},
                 ],
                 'memory': {'fact': '阳台上沈知韫踩滑失态。', 'anchor_ops': [], 'chronicle_digest': ''},
                 'conditions': {
@@ -151,8 +151,8 @@ class Stage2SynergyAndTransparencyTests(unittest.TestCase):
             },
         }
         parsed_daily = sp.resolution(self.root, files, body_daily)
-        self.assertEqual(parsed_daily['events']['shame_events']['沈知韫'], ['心理破冰_暧昧试探'])
-        self.assertTrue(any('温和降级' in a['text'] for a in parsed_daily['soft_adjustments']))
+        self.assertNotIn('沈知韫', parsed_daily['events']['shame_events'])
+        self.assertTrue(any('已调整「C烈度_轻度」' in a['text'] for a in parsed_daily['soft_adjustments']))
 
         # 2. Intimate fixed A allows C烈度_轻度 directly, and softly downgrades C烈度_中度 -> C烈度_轻度
         st['intimate']['scene_active'] = True
@@ -160,11 +160,11 @@ class Stage2SynergyAndTransparencyTests(unittest.TestCase):
         files_int = _files_snapshot(self.root)
         body_int = json.loads(json.dumps(body_daily))
         body_int['resolution']['events'] = [
-            {'group': 'shame_events', 'target': '沈知韫', 'tags': ['C烈度_中度'], 'evidence': '她踩滑失衡露出香肩，耳根泛红微微一颤。'},
+            {'group': 'shame_events', 'target': '沈知韫', 'tags': ['C烈度_中度'], 'evidence': '徐志北轻吻沈知韫的唇角，耳根泛红微微一颤。'},
         ]
         parsed_int = sp.resolution(self.root, files_int, body_int)
         self.assertEqual(parsed_int['events']['shame_events']['沈知韫'], ['C烈度_轻度'])
-        self.assertTrue(any('亲密固定A档' in a['text'] for a in parsed_int['soft_adjustments']))
+        self.assertTrue(any('已调整「C烈度_中度」' in a['text'] for a in parsed_int['soft_adjustments']))
 
     def test_03_narrowed_orgasm_fallback_and_scoped_body_acts(self):
         # Single DS_04 / mid C without explicit orgasm tag NO LONGER blindly adds orgasm
@@ -207,9 +207,10 @@ class Stage2SynergyAndTransparencyTests(unittest.TestCase):
         )
         self.assertEqual(inferred_daily, {})
 
-        # Explicit Stage 2 body_acts is always respected
+        # Explicit Stage 2 body_acts is respected when prose names the heroine in a confirmed touch
+        prose_foot_named = '沈知韫黑丝勾住鞋尖轻蹭你脚踝，白嫩的足弓晃人眼。'
         inferred_explicit = ic.infer_body_acts_from_prose(
-            prose_foot,
+            prose_foot_named,
             {'shame_events': {}, 'ds_events': {}},
             explicit_acts={'沈知韫': ['foot']},
             intimate_active=False,
@@ -262,7 +263,7 @@ class Stage2SynergyAndTransparencyTests(unittest.TestCase):
         )
         st1, _, _ = save_store.load_bundle(self.root)
         self.assertEqual(st1['panels']['沈知韫']['好感'], 82)
-        self.assertTrue(any('深局棋手' in n['text'] for n in ev_meta1['calc_notes']), ev_meta1['calc_notes'])
+        self.assertTrue(any('日常温馨' in n['text'] for n in ev_meta1['calc_notes']), ev_meta1['calc_notes'])
 
         # 2. Affection + charm 95 + coy gate rejection + biz overflow all emit structured calc_notes without leaking raw resentment number
         st1['npc_mind']['沈知韫']['resentment'] = 35
@@ -278,11 +279,12 @@ class Stage2SynergyAndTransparencyTests(unittest.TestCase):
             active_cast=['沈知韫'],
             action_category='C',
             effective_progress=True,
+            initiated=['沈知韫'],
         )
         texts = [n['text'] for n in ev_meta2['calc_notes']]
         self.assertTrue(any('欲拒还迎未生效' in t and '心防芥蒂较深' in t for t in texts), texts)
         self.assertFalse(any('35≥30' in t or '裂痕(' in t for t in texts), texts)
-        self.assertTrue(any('魅力95破冰加成' in t for t in texts), texts)
+        self.assertTrue(any('深局棋手' in t for t in texts), texts)
         self.assertTrue(any('商业嗅觉满100溢出折算' in t for t in texts), texts)
 
     def test_06_frontend_client_contains_transparent_receipt_sections(self):
@@ -290,7 +292,7 @@ class Stage2SynergyAndTransparencyTests(unittest.TestCase):
         css_txt = (ROOT / 'story_client.css').read_text(encoding='utf-8')
         self.assertIn('settlement-events-block', js_txt)
         self.assertIn('settlement-calc-block', js_txt)
-        self.assertIn('深层影响', js_txt)
+        self.assertIn('来源与计算', js_txt)
         self.assertIn('本幕触发', js_txt)
         self.assertIn('.settlement-calc-block', css_txt)
         self.assertIn('.settlement-details p.is-positive', css_txt)

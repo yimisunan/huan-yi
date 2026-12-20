@@ -26,11 +26,11 @@ class PhysiologyP1BBuffsAndNaturalStatesTests(unittest.TestCase):
         return td, root, st, layers, mem
 
     def test_01_medical_mental_proxy_domain_buff_mechanical_hooks(self):
-        """All 3 previously text-only domains (medical/mental/proxy) now drive real backend mechanics."""
+        """All 3 previously text-only domains (medical/mental/proxy) drive current backend mechanics."""
         td, root, st, ly, mem = self._make_stage()
         old_base, old_mem = ic.BASE_DIR, ic.MEMORY_FILE
         try:
-            # 1. Medical buff: +3 stamina per non-drain turn + 1.5x resentment healing
+            # 1. Medical buff: +3 stamina per non-drain turn
             st['panels']['沈知韫'].update({'体力': 20})
             ic.upsert_state_buff(
                 st, 'actor', '沈知韫',
@@ -51,8 +51,8 @@ class PhysiologyP1BBuffsAndNaturalStatesTests(unittest.TestCase):
                 st_med, active_cast=['沈知韫'], action_category='A',
                 events={'affection_events': {'沈知韫': ['基础安抚']}}, engine=ic,
             )
-            # Base heal 12 * 1.5 (medical) = 18 -> 30 - 18 = 12
-            self.assertEqual(st_med['npc_mind']['沈知韫']['resentment'], 12)
+            # Current contract: medical hook is stamina-only; resentment base heal remains 12 -> 30 - 12 = 18
+            self.assertEqual(st_med['npc_mind']['沈知韫']['resentment'], 18)
 
             # 2. Mental buff: reduces host intimate vigor drain by 1 & non-witness vigilance gain by 15%
             st_m = save_store.default_state()
@@ -62,7 +62,11 @@ class PhysiologyP1BBuffsAndNaturalStatesTests(unittest.TestCase):
                 st_m, 'host', '系统宿主',
                 {'name': '思绪清明', 'domain': 'mental', 'tier': 'L1', 'turns': 2, 'decay_mode': 'global_turn', 'effect': '冷静专注'},
             )
-            ic.advance_intimate_state(st_m, {}, active_cast=['沈知韫'], category='C', vigor_costs={'A': 2, 'B': 4, 'C': 7, 'release': 12})
+            ic.advance_intimate_state(
+                st_m, {'ds_events': {'沈知韫': ['刺激_物理']}}, active_cast=['沈知韫'], category='C',
+                vigor_costs={'A': 2, 'B': 4, 'C': 7, 'release': 12},
+                prose_text='你轻轻抚摸沈知韫的腰侧。',
+            )
             self.assertEqual(st_m['intimate']['host_phys']['vigor'], 74)  # 7 - 1 = 6
 
             vig_plain = {'位置': '徐家主宅', '目标': {k: {'警惕': 0, '发现': 0, '发现几率': 0, '动因': ''} for k in save_store.VIGILANCE_TARGETS}}
@@ -85,12 +89,13 @@ class PhysiologyP1BBuffsAndNaturalStatesTests(unittest.TestCase):
                 st_ctrl, 'host', '系统宿主',
                 {'name': '因果代行', 'domain': 'proxy', 'tier': 'L2', 'turns': 2, 'decay_mode': 'global_turn', 'effect': '商战压制'},
             )
+            self.assertTrue(ic.collect_domain_buff_bonuses(st_ctrl, active_cast=['沈知韫'])['proxy_host'])
             ic.advance_intimate_state(
                 st_ctrl, {'host_events': ['商业_权力博弈']},
                 scene_state={'privacy': 'locked_private'}, active_cast=['沈知韫'], category='A',
             )
-            # Base HOST_10 = +8; proxy x1.25 -> +10 -> -20 + 10 = -10
-            self.assertEqual(st_ctrl['intimate']['control']['沈知韫'], -10)
+            # Current contract: proxy hook boosts host business track only; intimacy control stays base HOST_10 = +8 -> -12
+            self.assertEqual(st_ctrl['intimate']['control']['沈知韫'], -12)
         finally:
             ic.BASE_DIR, ic.MEMORY_FILE = old_base, old_mem
             td.cleanup()
@@ -114,12 +119,12 @@ class PhysiologyP1BBuffsAndNaturalStatesTests(unittest.TestCase):
         self.assertEqual([e['name'] for e in exp], ['沉烟惑心'])
 
     def test_03_tipsy_and_fatigue_softening_natural_states(self):
-        """Tipsy lowers SIS -12 & aff_floor -5 (clears on sober tea); Fatigue (<35 sta) lowers SIS -10, boosts care aff +1 & resentment heal x1.5."""
+        """Tipsy mounts via drink prose and clears via sober tea; current contract exposes tipsy/low_energy flags without numeric SIS/affection modifiers."""
         td, root, st, ly, mem = self._make_stage()
         try:
-            # 1. Tipsy trigger via drinking prose & clear via sober tea
+            # 1. Tipsy trigger via subject-attributed drinking prose & clear via sober tea
             meta_dr = ic.advance_intimate_state(
-                st, {}, active_cast=['苏婉青'], prose_text='两人举杯小酌了半杯冰酒，苏婉青脸颊微醺泛红', category='A',
+                st, {}, active_cast=['苏婉青'], prose_text='苏婉青举杯小酌了半杯冰酒，脸颊微醺泛红', category='A',
             )
             self.assertEqual(st['intimate']['tipsy_turns']['苏婉青'], 2)
             self.assertIn('苏婉青', meta_dr['tipsy_mounted'])
@@ -127,23 +132,26 @@ class PhysiologyP1BBuffsAndNaturalStatesTests(unittest.TestCase):
             tp_plain = ic.compute_tension_profile('苏婉青', cur_aff=50, cur_shame=75, cur_des=30, cur_sta=80)
             tp_tipsy = ic.compute_tension_profile('苏婉青', cur_aff=50, cur_shame=75, cur_des=30, cur_sta=80, tipsy_active=True)
             tp_tired = ic.compute_tension_profile('苏婉青', cur_aff=50, cur_shame=75, cur_des=30, cur_sta=25)
-            self.assertEqual(tp_plain['inhibition'] - tp_tipsy['inhibition'], 12)
-            self.assertEqual(tp_plain['aff_floor'] - tp_tipsy['aff_floor'], 5)
-            self.assertEqual(tp_plain['inhibition'] - tp_tired['inhibition'], 10)
+            self.assertTrue(tp_tipsy['tipsy_active'])
+            self.assertFalse(tp_plain['tipsy_active'])
+            self.assertEqual(tp_plain['inhibition'], tp_tipsy['inhibition'])
+            self.assertEqual(tp_plain['aff_floor'], tp_tipsy['aff_floor'])
+            self.assertTrue(tp_tired['low_energy'])
+            self.assertEqual(tp_plain['inhibition'], tp_tired['inhibition'])
 
             ic.advance_intimate_state(
-                st, {}, active_cast=['苏婉青'], prose_text='递给她一杯浓茶醒酒，酒意很快散去', category='A',
+                st, {}, active_cast=['苏婉青'], prose_text='苏婉青喝下浓茶醒酒，酒意很快散去', category='A',
             )
             self.assertEqual(st['intimate']['tipsy_turns']['苏婉青'], 0)
 
-            # 2. Fatigue (<35 sta) grants +1 warm-care affection & 1.5x resentment healing (without extra shame drop!)
+            # 2. Fatigue (<35 sta) is surfaced as low_energy only; no extra affection bonus or resentment heal multiplier
             st['panels']['苏婉青'].update({'好感': 60, '羞耻': 80, '体力': 28})
             save_store.save_bundle(root, st, ly)
             aff_tired = ic.process_affection_system({'苏婉青': ['基础安抚']}, {}, str(mem))['苏婉青']
             st['panels']['苏婉青']['体力'] = 80
             save_store.save_bundle(root, st, ly)
             aff_fresh = ic.process_affection_system({'苏婉青': ['基础安抚']}, {}, str(mem))['苏婉青']
-            self.assertEqual(aff_tired, aff_fresh + 1)
+            self.assertEqual(aff_tired, aff_fresh)
 
             st['npc_mind']['苏婉青']['resentment'] = 30
             sp.advance_npc_mind(
@@ -151,43 +159,44 @@ class PhysiologyP1BBuffsAndNaturalStatesTests(unittest.TestCase):
                 events={'affection_events': {'苏婉青': ['基础安抚']}},
                 pre_values={('苏婉青', '体力'): 28}, engine=ic,
             )
-            self.assertEqual(st['npc_mind']['苏婉青']['resentment'], 12)  # 30 - 12*1.5 = 12
+            self.assertEqual(st['npc_mind']['苏婉青']['resentment'], 18)  # 30 - base heal 12 = 18
         finally:
             td.cleanup()
 
     def test_04_withdrawal_emptiness_arms_on_leave_and_fires_on_reunion(self):
-        """Leaving behind a high-desire heroine arms withdrawal_tracker; reuniting fires turns=2, desire +10, SIS -8 & Zone 2 cue."""
+        """Current contract: a short call interruption in an active private scene sets source='call' turns=1 and raises withdrawal_triggered; flags do not alter SIS numerically."""
         st = save_store.default_state()
-        st['panels']['徐念薇'].update({'欲望': 68, '羞耻': 60, '好感': 75})
+        st['panels']['徐念薇'].update({'欲望': 68, '羞耻': 60, '好感': 75, '高潮': 40, '体力': 70})
         st['intimate']['present_actors'] = ['徐念薇']
-        # Player leaves to another location while Xu Nianwei is left behind at high desire
-        ic.advance_intimate_state(
-            st, {}, active_cast=[], location_changed=True, location='公司', category='A',
-        )
-        self.assertTrue(st['intimate']['withdrawal_tracker']['徐念薇']['armed'])
-        self.assertEqual(st['intimate']['withdrawal_tracker']['徐念薇']['turns'], 0)
-
-        # Normalize roundtrip preserves armed state
-        st_norm = save_store.normalize_state(st)
-        self.assertTrue(st_norm['intimate']['withdrawal_tracker']['徐念薇']['armed'])
-
-        # Reunion triggers withdrawal backlash (+10 desire, turns=2)
-        st_before = copy.deepcopy(st_norm)
+        st['intimate']['session_participants'] = ['徐念薇']
+        st['intimate']['scene_active'] = True
+        st['intimate']['privacy'] = 'locked_private'
         meta_re = ic.advance_intimate_state(
-            st_norm, {}, active_cast=['徐念薇'], location_changed=True, location='工作室', category='A',
+            st, {}, active_cast=['徐念薇'], interruption='call', elapsed_minutes=5,
+            category='A', prose_text='电话铃声突然响起，打断了两人。',
         )
+        self.assertFalse(st['intimate']['withdrawal_tracker']['徐念薇']['armed'])
+        self.assertEqual(st['intimate']['withdrawal_tracker']['徐念薇']['turns'], 1)
+        self.assertEqual(st['intimate']['withdrawal_tracker']['徐念薇']['source'], 'call')
         self.assertIn('徐念薇', meta_re['withdrawal_triggered'])
-        self.assertEqual(st_norm['intimate']['withdrawal_tracker']['徐念薇']['turns'], 2)
-        self.assertFalse(st_norm['intimate']['withdrawal_tracker']['徐念薇']['armed'])
-        self.assertEqual(st_norm['panels']['徐念薇']['欲望'], 82)  # 68 + round(10 * 1.35 徐念薇 withdrawal_mult)
+
+        # Normalize roundtrip preserves call-source turns=1 while name remains present and scene inactive
+        st_norm = save_store.normalize_state(st)
+        self.assertEqual(st_norm['intimate']['withdrawal_tracker']['徐念薇']['turns'], 1)
+        self.assertEqual(st_norm['intimate']['withdrawal_tracker']['徐念薇']['source'], 'call')
+
+        st_before = copy.deepcopy(st_norm)
+        st_before['intimate']['withdrawal_tracker']['徐念薇']['turns'] = 0
         _, notes = sp.collect_state_deltas(st_before, st_norm, intimate_meta=meta_re)
         self.assertTrue(any(n.get('kind') == 'withdrawal' for n in notes))
 
-        # Dual-control & dynamic Zone 2 brief reflect natural physiological states only when active
+        # Current contract: withdrawal_active is a metadata flag; no numeric SIS/approach penalty is applied
         tp_wd = ic.compute_tension_profile('徐念薇', cur_aff=75, cur_shame=60, cur_des=78, withdrawal_active=True)
         tp_no = ic.compute_tension_profile('徐念薇', cur_aff=75, cur_shame=60, cur_des=78, withdrawal_active=False)
-        self.assertEqual(tp_no['inhibition'] - tp_wd['inhibition'], 8)
-        self.assertEqual(tp_wd['approach'] - tp_no['approach'], 6)
+        self.assertTrue(tp_wd['withdrawal_active'])
+        self.assertFalse(tp_no['withdrawal_active'])
+        self.assertEqual(tp_wd['inhibition'], tp_no['inhibition'])
+        self.assertEqual(tp_wd['approach'], tp_no['approach'])
 
         st_norm['intimate']['tipsy_turns']['徐念薇'] = 2
         view = {
@@ -204,9 +213,9 @@ class PhysiologyP1BBuffsAndNaturalStatesTests(unittest.TestCase):
             'presence': st_norm['presence'],
         }
         brief = sc.compile_state_qualitative_brief(view)
-        self.assertIn('微醺松防', brief)
-        self.assertIn('疲惫卸甲', brief)
-        self.assertIn('撤离空虚回涌', brief)
+        self.assertIn('微醺带酒意', brief)
+        self.assertIn('方才情动骤然被打断', brief)
+        self.assertIn('体力不足', brief)
 
 
 if __name__ == '__main__':

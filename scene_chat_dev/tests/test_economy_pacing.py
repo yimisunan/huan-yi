@@ -50,15 +50,15 @@ class EconomyPacingTests(unittest.TestCase):
         self.assertEqual(res['经验值'], 2)
 
     def test_02_three_track_synergy_dedup_and_guard_independent(self):
-        # 1. Primary 100% + Secondary 50% + biz>=80 (+15%) + independent biz
+        # 1. Primary 100% + Secondary 50% + biz>=80 (+15% applied to track3) + independent biz
         self._init_save({'积分': 0, '经验值': 0, '商业嗅觉': 80})
         res = ic.process_host_system(
             [ic._event_tag('HOST_03'), ic._event_tag('HOST_09')],
             {}, ic.MEMORY_FILE,
         )
-        # track1=(32,22), track3=(6,5,4) -> synergy=(32+3=35, 22+2=24) -> *1.15 => (40, 28)
-        self.assertEqual(res['积分'], 40)
-        self.assertEqual(res['经验值'], 28)
+        # track1=(32,22); track3=(6,5,4) -> strategist +15% => (7,6,4) -> secondary x50% => (4,3); total=(36,25)
+        self.assertEqual(res['积分'], 36)
+        self.assertEqual(res['经验值'], 25)
         self.assertEqual(res['商业嗅觉'], 84)
 
         # 2. Same-turn duplicate econ tags deduplicated
@@ -138,6 +138,7 @@ class EconomyPacingTests(unittest.TestCase):
                 'vigilance_events': {},
             },
             None, 1, active_cast=['沈知韫'], action_category='B', effective_progress=True,
+            initiated=['沈知韫'],
         )
         self.assertIn('沈知韫', ev_meta['coy_chars'])
         self.assertIn(ic._event_tag('HOST_01'), ev_meta['normalized_events']['host_events'])
@@ -149,11 +150,13 @@ class EconomyPacingTests(unittest.TestCase):
         st, _ = self._init_save({'积分': 0, '经验值': 0, '魅力': 72})
         st_before = copy.deepcopy(st)
         # 1. body_dev crossing Lv.1 (threshold=20; foot signature: 17 -> 17+5=22 >= 20) pays +6/+5 without triggering Charm dev_milestones
+        st['intimate']['scene_active'] = True
         st['intimate']['body_dev']['沈知韫']['foot'] = 17
         m1 = ic.advance_intimate_state(
             st, events={'shame_events': {'沈知韫': [ic._event_tag('SHAME_02')]}, 'ds_events': {}, 'host_events': []},
             scene_state={'intimate_active': True, 'body_acts': {'沈知韫': ['foot']}},
             category='B', active_cast=['沈知韫'],
+            prose_text='徐志北的手指按在沈知韫的脚踝上轻轻摩挲。',
         )
         self.assertEqual(m1['dev_milestones'], [])
         self.assertEqual(m1['economy_bonus'], {'pts': 6, 'exp': 5})
@@ -175,6 +178,7 @@ class EconomyPacingTests(unittest.TestCase):
                 ],
             },
             category='C', active_cast=['沈知韫'],
+            prose_text='徐志北的手指按在沈知韫的脚踝上轻轻摩挲。沈知韫用足尖侍奉着徐志北，徐志北尽数射进她体内。',
         )
         # Lv.2 (10, 8) + synced_climax (10, 8) + 1 new keepsake (6, 4) = (26, 20)
         self.assertTrue(m2['synced_climax'])
@@ -194,6 +198,7 @@ class EconomyPacingTests(unittest.TestCase):
                 ],
             },
             category='C', active_cast=['沈知韫'],
+            prose_text='徐志北尽数射进沈知韫体内。',
         )
         self.assertTrue(m3['synced_climax'])
         self.assertEqual(m3['economy_bonus'], {'pts': 0, 'exp': 0})

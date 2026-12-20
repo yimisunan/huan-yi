@@ -24,17 +24,28 @@ class Phase6BodyCuesTests(unittest.TestCase):
 
         bd = save_store.default_body_dev()
         bd['沈知韫']['foot'] = 49
-        self.assertEqual(ic.derive_heroine_body_cues(bd)['沈知韫'], [])
+        sources = {
+            '沈知韫': {'shen_foot_echo': {'round': 1, 'message_index': 0, 'initiator': '徐志北'}},
+            '苏婉青': {'su_collarbone_breath': {'round': 1, 'message_index': 0, 'initiator': '徐志北'}},
+            '徐念薇': {
+                'xu_wrist_interlace': {'round': 1, 'message_index': 0, 'initiator': '徐志北'},
+                'xu_nape_press': {'round': 1, 'message_index': 0, 'initiator': '徐志北'},
+            },
+        }
+        self.assertEqual(ic.derive_heroine_body_cues(bd, sources=sources)['沈知韫'], [])
 
         bd['沈知韫']['foot'] = 50
         bd['苏婉青']['chest'] = 55
         bd['徐念薇']['hand'] = 60
         bd['徐念薇']['core'] = 52
-        derived = ic.derive_heroine_body_cues(bd)
+        # Sources are mandatory: body_dev alone cannot unlock a cue
+        self.assertEqual(ic.derive_heroine_body_cues(bd)['沈知韫'], [])
+        derived = ic.derive_heroine_body_cues(bd, sources=sources)
         self.assertEqual(derived['沈知韫'], ['shen_foot_echo'])
         self.assertEqual(derived['苏婉青'], ['su_collarbone_breath'])
         self.assertEqual(derived['徐念薇'], ['xu_wrist_interlace', 'xu_nape_press'])
 
+        st['intimate']['cue_sources'] = sources
         st['intimate']['body_cues'] = {'沈知韫': ['shen_foot_echo', 'invalid_id'], '苏婉青': [], '徐念薇': []}
         st['intimate']['body_cue_cooldown'] = {'沈知韫': 1, '苏婉青': 5, '徐念薇': -1}
         norm = save_store.normalize_state(st)
@@ -50,56 +61,85 @@ class Phase6BodyCuesTests(unittest.TestCase):
         st['intimate']['control']['沈知韫'] = -20
         st_before = copy.deepcopy(st)
 
-        # Turn 1: Daily A-tier conversation mentioning "黑丝脚踝" -> unlocks + triggers conditioned echo
+        # Turn 1: Real touching interaction unlocks the memory anchor (echo waits for next turn)
         notes_t1 = []
+        p1 = '（我在桌下用鞋尖轻轻蹭过沈知韫的黑丝脚踝，口中仍谈着报表）'
         meta1 = ic.advance_intimate_state(
             st,
             {'shame_events': {}, 'ds_events': {}, 'host_events': []},
             scene_state={'privacy': 'semi_open'},
             active_cast=['沈知韫'],
             category='A',
-            player_input='（桌下鞋尖轻轻蹭过沈知韫的黑丝脚踝，口中仍谈着报表）',
+            player_input=p1,
+            prose_text=p1,
             calc_notes_out=notes_t1,
         )
         self.assertEqual(st['intimate']['body_cues']['沈知韫'], ['shen_foot_echo'])
+        self.assertIn('shen_foot_echo', st['intimate']['cue_sources']['沈知韫'])
         self.assertEqual(len(meta1['body_cues_unlocked']), 1)
-        self.assertEqual(len(meta1['cue_triggered']), 1)
-        self.assertEqual(meta1['cue_triggered'][0]['id'], 'shen_foot_echo')
-        self.assertEqual(st['panels']['沈知韫']['欲望'], 25)      # +5
-        self.assertEqual(st['intimate']['wetness']['沈知韫'], 6)  # +6
-        self.assertEqual(st['intimate']['control']['沈知韫'], -17) # +3
-        self.assertEqual(st['intimate']['body_cue_cooldown']['沈知韫'], 1)
+        self.assertEqual(meta1['cue_triggered'], [])
+        self.assertEqual(st['panels']['沈知韫']['欲望'], 20)
+        self.assertEqual(st['intimate']['wetness']['沈知韫'], 0)
+        self.assertEqual(st['intimate']['control']['沈知韫'], -20)
+        self.assertEqual(st['intimate']['body_cue_cooldown']['沈知韫'], 0)
 
         _, receipt_notes = sp.collect_state_deltas(st_before, st, intimate_meta=meta1)
         kinds = {n.get('kind') for n in receipt_notes}
         self.assertIn('body_cue_unlock', kinds)
-        self.assertIn('body_cue', kinds)
+        self.assertNotIn('body_cue', kinds)
 
-        # Turn 2: Immediate repeat blocked by 1-turn cooldown; cooldown clears to 0
-        des_before_t2 = st['panels']['沈知韫']['欲望']
+        # Turn 2: Conditioned echo fires: 欲望 +5, 湿润 +6, power control untouched, 1-turn cooldown
+        st_before_t2 = copy.deepcopy(st)
+        p2 = '（我在桌下用鞋尖再次碰了碰沈知韫的黑丝脚踝）'
         meta2 = ic.advance_intimate_state(
             st,
             {'shame_events': {}, 'ds_events': {}, 'host_events': []},
             scene_state={'privacy': 'semi_open'},
             active_cast=['沈知韫'],
             category='A',
-            player_input='（鞋尖再次碰了碰黑丝脚踝）',
+            player_input=p2,
+            prose_text=p2,
         )
-        self.assertEqual(meta2['cue_triggered'], [])
-        self.assertEqual(st['panels']['沈知韫']['欲望'], des_before_t2)
-        self.assertEqual(st['intimate']['body_cue_cooldown']['沈知韫'], 0)
+        self.assertEqual(len(meta2['cue_triggered']), 1)
+        self.assertEqual(meta2['cue_triggered'][0]['id'], 'shen_foot_echo')
+        self.assertEqual(st['panels']['沈知韫']['欲望'], 25)
+        self.assertEqual(st['intimate']['wetness']['沈知韫'], 6)
+        self.assertEqual(st['intimate']['control']['沈知韫'], -20)
+        self.assertEqual(st['intimate']['body_cue_cooldown']['沈知韫'], 1)
 
-        # Turn 3: Ready to fire again
+        _, receipt_notes2 = sp.collect_state_deltas(st_before_t2, st, intimate_meta=meta2)
+        kinds2 = {n.get('kind') for n in receipt_notes2}
+        self.assertIn('body_cue', kinds2)
+
+        # Turn 3: Immediate repeat blocked by 1-turn cooldown; cooldown clears to 0
+        des_before_t3 = st['panels']['沈知韫']['欲望']
+        p3 = '（我在桌下用鞋尖再次碰了碰沈知韫的黑丝脚踝）'
         meta3 = ic.advance_intimate_state(
             st,
             {'shame_events': {}, 'ds_events': {}, 'host_events': []},
             scene_state={'privacy': 'semi_open'},
             active_cast=['沈知韫'],
             category='A',
-            player_input='（指尖轻叩高跟鞋尖旁的脚踝）',
+            player_input=p3,
+            prose_text=p3,
         )
-        self.assertEqual(len(meta3['cue_triggered']), 1)
-        self.assertEqual(st['panels']['沈知韫']['欲望'], des_before_t2 + 5)
+        self.assertEqual(meta3['cue_triggered'], [])
+        self.assertEqual(st['panels']['沈知韫']['欲望'], des_before_t3)
+        self.assertEqual(st['intimate']['body_cue_cooldown']['沈知韫'], 0)
+
+        # Turn 4: Ready to fire again
+        p4 = '（我在桌下用鞋尖再次碰了碰沈知韫的黑丝脚踝）'
+        meta4 = ic.advance_intimate_state(
+            st,
+            {'shame_events': {}, 'ds_events': {}, 'host_events': []},
+            scene_state={'privacy': 'semi_open'},
+            active_cast=['沈知韫'],
+            category='A',
+            player_input=p4,
+            prose_text=p4,
+        )
+        self.assertEqual(len(meta4['cue_triggered']), 1)
+        self.assertEqual(st['panels']['沈知韫']['欲望'], des_before_t3 + 5)
 
     def test_03_compiler_brief_user_delta_and_view_meta(self):
         view_c = {
@@ -110,11 +150,15 @@ class Phase6BodyCuesTests(unittest.TestCase):
             'cast': ['沈知韫'],
             'location': '书房',
             'intimate': {
-                'privacy': 'semi_open',
+                'privacy': 'locked_private',
                 'control': {'沈知韫': -20, '徐念薇': -35, '苏婉青': -15},
                 'wetness': {'沈知韫': 0},
                 'body_dev': {'沈知韫': {'foot': 55}},
                 'body_cues': {'沈知韫': ['shen_foot_echo'], '苏婉青': [], '徐念薇': []},
+                'cue_sources': {
+                    '沈知韫': {'shen_foot_echo': {'round': 1, 'message_index': 0, 'initiator': '徐志北'}},
+                    '苏婉青': {}, '徐念薇': {},
+                },
                 'body_cue_cooldown': {'沈知韫': 0, '苏婉青': 0, '徐念薇': 0},
                 'attire': {'沈知韫': {'state': 'neat'}},
                 'traces': {'沈知韫': []},
@@ -124,25 +168,39 @@ class Phase6BodyCuesTests(unittest.TestCase):
             'presence': {'沈知韫': {'location': '书房', 'building': '徐家主宅'}},
             'vigilance': {'position': '外地', 'targets': []},
         }
-        brief = sc.compile_state_qualitative_brief(view_c)
+        brief = sc.compile_state_qualitative_brief(view_c, text='（桌下鞋尖轻蹭她的丝袜脚踝）')
         self.assertNotIn('显露癖好', brief)
         self.assertIn('足尖轻叩·黑丝回响', brief)
+        # Only surfaced during a physical turn in locked private
+        self.assertNotIn('足尖轻叩·黑丝回响', sc.compile_state_qualitative_brief(view_c))
 
-        # build_user_delta injects transient body_cue_trigger when off cooldown
+        # build_user_delta embeds the existing memory in qualitative_state, not a transient trigger
         ud_hit = sc.build_user_delta(
             ROOT, view_c, {'text': ''}, [], [],
-            '（谈完合同后，桌下鞋尖似无意地轻蹭她的黑丝脚踝）',
-            {'id': 'A', 'title': '日常'}, None, {}, {'before': 95}, {'clock': '第1天 15:00'}, '',
+            '（谈完合同后，桌下鞋尖似无意地轻蹭她的丝袜脚踝）',
+            {'id': 'A', 'title': '日常'}, None, {}, {'before': 95},
+            {'clock': {'day': 1, 'time': '15:00'}}, '',
         )
-        self.assertIn('body_cue_trigger', ud_hit)
+        self.assertNotIn('body_cue_trigger', ud_hit)
         self.assertIn('足尖轻叩·黑丝回响', ud_hit)
 
-        # Cooling down suppresses transient trigger
+        # Cooldown gates live echo detection; brief still lists unlocked memory
         view_c['intimate']['body_cue_cooldown']['沈知韫'] = 1
+        cues = {'沈知韫': ['shen_foot_echo']}
+        touch_prose = '（我在桌下用鞋尖轻轻蹭过沈知韫的丝袜脚踝）'
+        self.assertEqual(
+            ic.detect_body_cue_triggers(touch_prose, touch_prose, cues, ['沈知韫'], cooldown_map={'沈知韫': 1}),
+            [],
+        )
+        self.assertEqual(
+            len(ic.detect_body_cue_triggers(touch_prose, touch_prose, cues, ['沈知韫'], cooldown_map={'沈知韫': 0})),
+            1,
+        )
         ud_cd = sc.build_user_delta(
             ROOT, view_c, {'text': ''}, [], [],
-            '（再次碰了碰黑丝脚踝）',
-            {'id': 'A', 'title': '日常'}, None, {}, {'before': 95}, {'clock': '第1天 15:10'}, '',
+            '（再次碰了碰丝袜脚踝）',
+            {'id': 'A', 'title': '日常'}, None, {}, {'before': 95},
+            {'clock': {'day': 1, 'time': '15:10'}}, '',
         )
         self.assertNotIn('body_cue_trigger', ud_cd)
 

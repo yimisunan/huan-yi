@@ -68,6 +68,8 @@ def _sample_view_state():
             'status': '已交付',
         }
     ]
+    owned_waist = ic.add_owned_wardrobe_item(st, '苏婉青', st['items']['delivered'][0])
+    ic.equip_wardrobe_item(st, '苏婉青', owned_waist['id'])
     ic.upsert_state_buff(
         st, 'host', '系统宿主',
         {'name': '因果代行', 'domain': 'proxy', 'tier': 'L3', 'turns': 3, 'effect': '异貌人类替身现世履职'},

@@ -95,6 +95,7 @@ class HostStaminaLawsTests(unittest.TestCase):
             active_cast=['沈知韫'],
             category='C',
             vigor_costs={'A': 2, 'B': 4, 'C': 7, 'release': 12},
+            prose_text='徐志北抚摸沈知韫的胸口。',
         )
         self.assertEqual(st['intimate']['host_phys']['vigor'], 76)
 

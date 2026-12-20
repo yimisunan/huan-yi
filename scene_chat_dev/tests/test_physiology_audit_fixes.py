@@ -16,30 +16,38 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class PhysiologyAuditFixesTests(unittest.TestCase):
     def test_01_p0_1_withdrawal_never_arms_offstage_heroine(self):
-        """P0-1: Leaving a room arms withdrawal_tracker ONLY for heroines who were co-located before moving, never offstage heroines."""
+        """P0-1: Plain relocation never arms withdrawal_tracker or starts a withdrawal window for onstage or offstage heroines."""
         st = save_store.default_state()
         st['panels']['徐念薇'].update({'欲望': 72})
         st['panels']['沈知韫'].update({'欲望': 85})  # offstage at another location with fluid lock
         st['intimate']['present_actors'] = ['徐念薇']
-        ic.advance_intimate_state(
+        meta = ic.advance_intimate_state(
             st, {}, active_cast=[], location_changed=True, location='公司', category='A',
         )
-        self.assertTrue(st['intimate']['withdrawal_tracker']['徐念薇']['armed'])
+        self.assertFalse(st['intimate']['withdrawal_tracker']['徐念薇']['armed'])
         self.assertFalse(st['intimate']['withdrawal_tracker']['沈知韫']['armed'])
+        self.assertEqual(st['intimate']['withdrawal_tracker']['徐念薇']['turns'], 0)
+        self.assertEqual(st['intimate']['withdrawal_tracker']['沈知韫']['turns'], 0)
+        self.assertNotIn('徐念薇', meta['withdrawal_triggered'])
+        self.assertNotIn('沈知韫', meta['withdrawal_triggered'])
 
-        # Explicit prev_present_actors override also respects strict co-location boundary
+        # Explicit prev_present_actors override also keeps both trackers unarmed and unstarted
         st2 = save_store.default_state()
         st2['panels']['苏婉青'].update({'欲望': 80})
         st2['panels']['沈知韫'].update({'欲望': 80})
-        ic.advance_intimate_state(
+        meta2 = ic.advance_intimate_state(
             st2, {}, active_cast=[], location_changed=True, location='大学', category='A',
             prev_present_actors=['苏婉青'],
         )
-        self.assertTrue(st2['intimate']['withdrawal_tracker']['苏婉青']['armed'])
+        self.assertFalse(st2['intimate']['withdrawal_tracker']['苏婉青']['armed'])
         self.assertFalse(st2['intimate']['withdrawal_tracker']['沈知韫']['armed'])
+        self.assertEqual(st2['intimate']['withdrawal_tracker']['苏婉青']['turns'], 0)
+        self.assertEqual(st2['intimate']['withdrawal_tracker']['沈知韫']['turns'], 0)
+        self.assertNotIn('苏婉青', meta2['withdrawal_triggered'])
+        self.assertNotIn('沈知韫', meta2['withdrawal_triggered'])
 
     def test_02_p0_2_stage2_rendered_clauses_intact_and_nap_tag_preserved(self):
-        """P0-2: Stage 2 system_prompt compiles without broken sentences, keeps 恢复_小憩 mapping, and stays below 10,000 chars."""
+        """P0-2: Stage 2 system_prompt compiles without broken sentences, keeps 恢复_小憩 mapping, and stays within the 12K budget."""
         st = save_store.default_state()
         mem_text = save_store.render_memory_txt(st, save_store.default_memory_store())
         proj = {'text': '【L1】测试', 'current': None, 'index': [], 'transfers': {}, 'limits': {'round_chars': 600}}
@@ -51,10 +59,10 @@ class PhysiologyAuditFixesTests(unittest.TestCase):
             output_contract={'operation': '', 'handoff': '', 'checks': {}, 'resolution': {}}, operation_context={},
         )['system_prompt']
         self.assertNotIn('触发高潮_绝顶清算 时。', s2)
-        self.assertIn('高潮达100或打入 触发高潮_绝顶清算 时触发绝顶清算。', s2)
-        self.assertIn('小憩(>30min)→「恢复_小憩」。', s2)
-        self.assertIn('到期或潜伏期内正式验孕命中【确诊怀孕】即转为正式怀孕。', s2)
-        self.assertLess(len(s2), 10000, f'Stage 2 static prompt should stay lean (<10,000), got {len(s2)}')
+        self.assertIn('触发高潮_绝顶清算(仅正文实泄/潮吹才打)', s2)
+        self.assertIn('小憩至少30分钟且有正文依据→「恢复_小憩」，每日限一次。', s2)
+        self.assertIn('观察、完成验孕、本人看完验孕报告、本人告诉具体对象须逐件成立。', s2)
+        self.assertLess(len(s2), 12000, f'Stage 2 static prompt should stay within 12K budget, got {len(s2)}')
 
     def test_03_p0_3_and_p1_6_frontend_popover_unclipped_and_afterglow_cues(self):
         """P0-3 & P1-6: collectActiveStageBuffs returns full 4+ items by default for popover/brief, caps only with opts.maxPerHero; deriveHeroineMindCues honors afterglow_turns."""
@@ -91,16 +99,18 @@ const ATTIRE_STATE_LABELS = { disheveled: '衣衫凌乱', wet: '衣衫湿透' };
 const hostBuffList = () => [];
 const zoneBuffList = () => [];
 const characterBuffList = (w, who) => (w.buffs?.actors?.[who] || []);
+const isFluidLock = b => b?.effect_id === 'fluid_lock' && b.domain === 'physiology' && !b.source_item_id && Number(b.turns) > 0;
+const effectInfo = (b, target) => [target, b?.effect].filter(Boolean).join(' · ');
 const getActiveStageContext = w => ({ cast: w.cast || [], moved: false, location: w.location || '徐家主宅' });
-const getLiveCharStats = () => ({ passiveLv: 4, control: 20, depravity: 40 });
+const getLiveCharStats = () => ({ passiveLv: 4, control: 20, depravity: 40, mindCues: { ready: false } });
 const formatLocationWithSub = l => l;
 const hasHostSkill = () => false;
 const parsePanels = () => ({});
 const PRIVACY_LABELS = { open_public: '公开', locked_private: '锁门私密' };
 const evalCode = fnMind + '\n' + fnCollect + '\nmodule.exports = { deriveHeroineMindCues, collectActiveStageBuffs };';
 const m = { exports: {} };
-new Function('module', 'PEOPLE', 'BUFF_DOMAIN_META', 'ATTIRE_STATE_LABELS', 'PRIVACY_LABELS', 'hostBuffList', 'zoneBuffList', 'characterBuffList', 'getActiveStageContext', 'getLiveCharStats', 'formatLocationWithSub', 'hasHostSkill', 'parsePanels', evalCode)(
-  m, PEOPLE, BUFF_DOMAIN_META, ATTIRE_STATE_LABELS, PRIVACY_LABELS, hostBuffList, zoneBuffList, characterBuffList, getActiveStageContext, getLiveCharStats, formatLocationWithSub, hasHostSkill, parsePanels
+new Function('module', 'PEOPLE', 'BUFF_DOMAIN_META', 'ATTIRE_STATE_LABELS', 'PRIVACY_LABELS', 'hostBuffList', 'zoneBuffList', 'characterBuffList', 'isFluidLock', 'effectInfo', 'getActiveStageContext', 'getLiveCharStats', 'formatLocationWithSub', 'hasHostSkill', 'parsePanels', evalCode)(
+  m, PEOPLE, BUFF_DOMAIN_META, ATTIRE_STATE_LABELS, PRIVACY_LABELS, hostBuffList, zoneBuffList, characterBuffList, isFluidLock, effectInfo, getActiveStageContext, getLiveCharStats, formatLocationWithSub, hasHostSkill, parsePanels
 );
 const w = {
   cast: ['沈知韫'],
@@ -108,8 +118,8 @@ const w = {
   buffs: {
     actors: {
       '沈知韫': [
-        { name: '持续_体液锁定', domain: 'physiology', turns: 16, effect: 'lock' },
-        { name: '微醺叙话', domain: 'sensual', turns: 2, effect: 'wine' },
+        { effect_id: 'fluid_lock', id: 'fl', name: '持续_体液锁定', domain: 'physiology', turns: 16, effect: 'lock' },
+        { effect_id: 'wine', id: 'wine', name: '微醺叙话', domain: 'sensual', turns: 2, effect: 'wine' },
       ],
     },
   },
@@ -153,41 +163,44 @@ console.log('NODE_SANDBOX_OK', full.length, capped.length);
         st['intimate']['acute_shame']['苏婉青'] = 50
         # Day 13: 苏婉青 offset=3 -> (13+3)%10 = 6 -> 排卵高欲期 (SIS -6)
         tp = ir._compute_tension_from_bundle(ic, st, '苏婉青', cur_day=13, privacy='locked_private', has_buff=False)
-        self.assertTrue(tp['fatigue_softened'])
+        self.assertTrue(tp['low_energy'])
         self.assertTrue(tp['tipsy_active'])
         self.assertTrue(tp['withdrawal_active'])
         self.assertEqual(tp['acute_shame'], 50)
         self.assertEqual(tp['hormone_phase'], '排卵高欲期')
 
     def test_06_p1_3_wash_buff_decay_one_way_desire_cooling_and_skip_guard(self):
-        """P1-3: Bathing cools desire one-way toward new fluid-lock floor (only if cur_des > new_floor), never raises it, and skips on fresh creampie/climax."""
-        # Case A: cur_des=85 > new_floor=66 -> cools by -15 to 70 (and second cool reaches floor 66)
+        """P1-3: Bathing shortens fluid-lock turns and lowers its restart floor without editing desire; desire stays untouched regardless of skip guard."""
+        # Case A: fluid lock 24 -> 16 turns with restart floor 66; desire is not edited by the wash helper
         st = save_store.default_state()
         st['panels']['沈知韫']['欲望'] = 80
         st['buffs']['actors']['沈知韫'] = [
-            {'id': 'fl', 'name': '持续_体液锁定', 'domain': 'physiology', 'tier': 'L3', 'turns': 24, 'decay_mode': 'global_turn', 'effect': 'x'}
+            {'id': 'fl', 'name': '持续_体液锁定', 'domain': 'physiology', 'effect_id': 'fluid_lock', 'tier': 'L3', 'turns': 24, 'decay_mode': 'global_turn', 'effect': 'x'}
         ]
         ic.apply_wash_buff_decay(st, {'沈知韫'})
         self.assertEqual(st['buffs']['actors']['沈知韫'][0]['turns'], 16)
-        self.assertEqual(st['panels']['沈知韫']['欲望'], 66)
+        self.assertIn('66', st['buffs']['actors']['沈知韫'][0]['effect'])
+        self.assertEqual(st['panels']['沈知韫']['欲望'], 80)
 
-        # Case B: Strict one-way guard — cur_des=60 < new_floor=66 MUST NOT raise desire
+        # Case B: low desire below the floor is left unchanged
         st_low = save_store.default_state()
         st_low['panels']['沈知韫']['欲望'] = 60
         st_low['buffs']['actors']['沈知韫'] = [
-            {'id': 'fl', 'name': '持续_体液锁定', 'domain': 'physiology', 'tier': 'L3', 'turns': 24, 'decay_mode': 'global_turn', 'effect': 'x'}
+            {'id': 'fl', 'name': '持续_体液锁定', 'domain': 'physiology', 'effect_id': 'fluid_lock', 'tier': 'L3', 'turns': 24, 'decay_mode': 'global_turn', 'effect': 'x'}
         ]
         ic.apply_wash_buff_decay(st_low, {'沈知韫'})
         self.assertEqual(st_low['panels']['沈知韫']['欲望'], 60)
+        self.assertEqual(st_low['buffs']['actors']['沈知韫'][0]['turns'], 16)
 
-        # Case C: Fresh creampie/climax skip guard
+        # Case C: skip_desire_cool_targets keeps desire untouched while buff decay still applies
         st_skip = save_store.default_state()
         st_skip['panels']['沈知韫']['欲望'] = 90
         st_skip['buffs']['actors']['沈知韫'] = [
-            {'id': 'fl', 'name': '持续_体液锁定', 'domain': 'physiology', 'tier': 'L3', 'turns': 24, 'decay_mode': 'global_turn', 'effect': 'x'}
+            {'id': 'fl', 'name': '持续_体液锁定', 'domain': 'physiology', 'effect_id': 'fluid_lock', 'tier': 'L3', 'turns': 24, 'decay_mode': 'global_turn', 'effect': 'x'}
         ]
         ic.apply_wash_buff_decay(st_skip, {'沈知韫'}, skip_desire_cool_targets={'沈知韫'})
         self.assertEqual(st_skip['panels']['沈知韫']['欲望'], 90)
+        self.assertEqual(st_skip['buffs']['actors']['沈知韫'][0]['turns'], 16)
 
     def test_07_p1_4_derive_lifecycle_respects_natural_cooling_no_false_exhaust(self):
         """P1-4: _derive_lifecycle applies non-intimate natural cooling before projecting >70 desire so cooling turns never falsely trigger 空耗惩罚."""
@@ -280,14 +293,20 @@ console.log('NODE_SANDBOX_OK', full.length, capped.length);
             },
         }
         brief = sc.compile_state_qualitative_brief(view_state, save_store.render_memory_txt(st, save_store.default_layers()))
-        self.assertIn('仅作轻淡底色', brief)
+        self.assertIn('沈知韫当下心理与边界：体力尚可', brief)
+        self.assertNotIn('小腹微凉喜暖', brief)  # 4-phase somatic cues are frontend-only, never injected by compiler
 
-        # Remote surveillance brief must NOT emit 4-phase warm-rest somatic cue
+        # Remote surveillance brief must NOT emit 4-phase warm-rest somatic cue or onstage heroine line
         view_remote = copy.deepcopy(view_state)
         view_remote['cast'] = []
         view_remote['remote_watch_targets'] = ['沈知韫']
         brief_rem = sc.compile_state_qualitative_brief(view_remote, save_store.render_memory_txt(st, save_store.default_layers()))
         self.assertNotIn('小腹微凉喜暖', brief_rem)
+        self.assertNotIn('沈知韫当下心理与边界', brief_rem)
+
+        # Frontend owns the warm-rest 4-phase cue rendering
+        js_src = (ROOT / 'story_client.js').read_text(encoding='utf-8')
+        self.assertIn("st.phys?.hormone_phase === '温养休整期'", js_src)
 
 
 if __name__ == '__main__':

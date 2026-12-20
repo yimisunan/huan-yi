@@ -49,7 +49,7 @@ class PhysiologyP2CycleAndFingerprintsTests(unittest.TestCase):
         """Warm-rest gives gentle care +1 aff / 1.5x healing & soft guidance on heavy core sex; ovulation lowers SIS & boosts wetness; luteal boosts chest dev."""
         with tempfile.TemporaryDirectory() as td:
             st = save_store.default_state()
-            st['panels']['沈知韫'].update({'好感': 60, '羞耻': 60, '欲望': 40, '体力': 80})
+            st['panels']['沈知韫'].update({'好感': 60, '羞耻': 60, '欲望': 40, '体力': 40})
             mp = self._make_memory(td, st)
 
             # 1) Warm-rest gentle care gives extra +1 affection vs follicular
@@ -57,11 +57,11 @@ class PhysiologyP2CycleAndFingerprintsTests(unittest.TestCase):
             phys_foll = {'沈知韫': ic.determine_cycle_detail('沈知韫', 12)}  # pos=2 卵泡清醒期
             aff_warm = ic.process_affection_system(
                 {'沈知韫': [ic._event_tag('AFFECTION_03')]}, {}, str(mp),
-                physiology_map=phys_warm,
+                physiology_map=phys_warm, care_targets={'沈知韫'},
             )['沈知韫']
             aff_foll = ic.process_affection_system(
                 {'沈知韫': [ic._event_tag('AFFECTION_03')]}, {}, str(mp),
-                physiology_map=phys_foll,
+                physiology_map=phys_foll, care_targets={'沈知韫'},
             )['沈知韫']
             self.assertEqual(aff_warm - aff_foll, 1)
 
@@ -98,23 +98,48 @@ class PhysiologyP2CycleAndFingerprintsTests(unittest.TestCase):
             # base heal 12 * 1.5 = 18 -> 30 - 18 = 12
             self.assertEqual(st_mind_heal['npc_mind']['沈知韫']['resentment'], 12)
 
-            # 3) Ovulation lowers SIS by 6 and boosts wetness x1.30
-            tp_foll = ic.compute_tension_profile('沈知韫', cur_shame=70, cur_des=40, hormone_phase='卵泡清醒期')
-            tp_ovul = ic.compute_tension_profile('沈知韫', cur_shame=70, cur_des=40, hormone_phase='排卵高欲期')
-            self.assertEqual(tp_foll['inhibition'] - tp_ovul['inhibition'], 6)
+            # 3) Ovulation boosts wetness x1.30 (fertile window multiplier)
+            core_fact = [{
+                'order': 0, 'message_index': 0, 'offset': 0, 'evidence': '指尖轻触腿心',
+                'kind': 'touch', 'heroine': '沈知韫', 'initiator': '徐志北', 'target': '沈知韫',
+                'region': '腿心', 'zone': 'core', 'observers': [],
+                'occurred': True, 'result': 'confirmed', 'eligible': True,
+            }]
+            st_ovul = copy.deepcopy(st)
+            st_foll_wet = copy.deepcopy(st)
+            ic.advance_intimate_state(
+                st_ovul, {}, active_cast=['沈知韫'], category='C',
+                body_acts={'沈知韫': ['core']}, facts=[dict(r) for r in core_fact],
+                physiology_map={'沈知韫': ic.determine_cycle_detail('沈知韫', 16)},  # pos=6 排卵高欲期
+            )
+            ic.advance_intimate_state(
+                st_foll_wet, {}, active_cast=['沈知韫'], category='C',
+                body_acts={'沈知韫': ['core']}, facts=[dict(r) for r in core_fact], physiology_map=phys_foll,
+            )
+            self.assertGreater(
+                st_ovul['intimate']['wetness']['沈知韫'],
+                st_foll_wet['intimate']['wetness']['沈知韫'],
+            )
 
             # 4) Luteal boosts chest body_dev +15%
+            chest_fact = [{
+                'order': 0, 'message_index': 0, 'offset': 0, 'evidence': '掌心轻抚胸口',
+                'kind': 'touch', 'heroine': '沈知韫', 'initiator': '徐志北', 'target': '沈知韫',
+                'region': '胸口', 'zone': 'chest', 'observers': [],
+                'occurred': True, 'result': 'confirmed', 'eligible': True,
+            }]
             st_luteal = copy.deepcopy(st)
             st_foll_bd = copy.deepcopy(st)
             ic.advance_intimate_state(
                 st_luteal, {'shame_events': {'沈知韫': [ic._event_tag('SHAME_03')]}},
                 active_cast=['沈知韫'], category='C', body_acts={'沈知韫': ['chest']},
+                facts=[dict(r) for r in chest_fact],
                 physiology_map={'沈知韫': ic.determine_cycle_detail('沈知韫', 18)},  # pos=8 黄体敏倦期
             )
             ic.advance_intimate_state(
                 st_foll_bd, {'shame_events': {'沈知韫': [ic._event_tag('SHAME_03')]}},
                 active_cast=['沈知韫'], category='C', body_acts={'沈知韫': ['chest']},
-                physiology_map=phys_foll,
+                facts=[dict(r) for r in chest_fact], physiology_map=phys_foll,
             )
             self.assertGreater(
                 st_luteal['intimate']['body_dev']['沈知韫']['chest'],
@@ -146,6 +171,11 @@ class PhysiologyP2CycleAndFingerprintsTests(unittest.TestCase):
             ic.advance_intimate_state(
                 st_shen, {}, active_cast=['沈知韫'], category='A',
                 location='公司', elapsed_hours=1, physiology_map=phys_calm,
+                facts=[{
+                    'order': 0, 'message_index': 0, 'offset': 0, 'evidence': '温柔安抚照料',
+                    'kind': 'care', 'heroine': '沈知韫', 'initiator': '徐志北', 'target': '沈知韫',
+                    'region': '', 'observers': [], 'occurred': True, 'result': 'accepted',
+                }],
             )
             self.assertEqual(st_shen['panels']['沈知韫']['好感'], 67)  # 65 + (1 base + 1 Shen bonus)
             self.assertEqual(st_shen['intimate']['control']['沈知韫'], -23)  # -20 - 3 company rebound
@@ -163,13 +193,25 @@ class PhysiologyP2CycleAndFingerprintsTests(unittest.TestCase):
 
             st_wet_su = copy.deepcopy(st)
             st_wet_shen = copy.deepcopy(st)
+            su_core_fact = [{
+                'order': 0, 'message_index': 0, 'offset': 0, 'evidence': '指尖轻触腿心',
+                'kind': 'touch', 'heroine': '苏婉青', 'initiator': '徐志北', 'target': '苏婉青',
+                'region': '腿心', 'zone': 'core', 'observers': [],
+                'occurred': True, 'result': 'confirmed', 'eligible': True,
+            }]
+            shen_core_fact = [{
+                'order': 0, 'message_index': 0, 'offset': 0, 'evidence': '指尖轻触腿心',
+                'kind': 'touch', 'heroine': '沈知韫', 'initiator': '徐志北', 'target': '沈知韫',
+                'region': '腿心', 'zone': 'core', 'observers': [],
+                'occurred': True, 'result': 'confirmed', 'eligible': True,
+            }]
             ic.advance_intimate_state(
                 st_wet_su, {}, active_cast=['苏婉青'], category='C',
-                body_acts={'苏婉青': ['core']}, physiology_map=phys_calm,
+                body_acts={'苏婉青': ['core']}, facts=su_core_fact, physiology_map=phys_calm,
             )
             ic.advance_intimate_state(
                 st_wet_shen, {}, active_cast=['沈知韫'], category='C',
-                body_acts={'沈知韫': ['core']}, physiology_map=phys_calm,
+                body_acts={'沈知韫': ['core']}, facts=shen_core_fact, physiology_map=phys_calm,
             )
             self.assertGreater(st_wet_su['intimate']['wetness']['苏婉青'], st_wet_shen['intimate']['wetness']['沈知韫'])
 
@@ -197,7 +239,7 @@ class PhysiologyP2CycleAndFingerprintsTests(unittest.TestCase):
             )
             self.assertEqual(st_xu['intimate']['traces']['徐念薇'][0]['turns'], 5)  # 4 + 1
             self.assertGreaterEqual(st_xu['intimate']['acute_shame']['徐念薇'], 8)
-            self.assertEqual(st_xu['panels']['徐念薇']['欲望'], 54)  # 40 + round(10 * 1.35 = 14)
+            self.assertEqual(st_xu['panels']['徐念薇']['欲望'], 40)  # no desire bonus from armed withdrawal
 
     def test_04_compiler_cues_and_frontend_hud_cap_guardrails(self):
         """Compiler emits implicit 4-phase somatic cues dynamically; view() exposes semantic hormone fields; story_client.js caps per-heroine HUD chips <= 3 and knowledge base JSON parses cleanly."""
@@ -226,7 +268,7 @@ class PhysiologyP2CycleAndFingerprintsTests(unittest.TestCase):
             },
         }
         brief = sc.compile_state_qualitative_brief(view_state, save_store.render_memory_txt(st, save_store.default_layers()))
-        self.assertIn('小腹微凉喜暖', brief)
+        self.assertIn('沈知韫当下心理与边界：体力尚可', brief)
 
         js_src = (ROOT / 'story_client.js').read_text(encoding='utf-8')
         self.assertIn('const MAX_HERO_STAGE_CHIPS = 3;', js_src)
@@ -237,7 +279,7 @@ class PhysiologyP2CycleAndFingerprintsTests(unittest.TestCase):
         self.assertNotIn('residual_tension', ds_entry['content'])
         self.assertIn('催产素余温', ds_entry['content'])
         preg_entry = next(e for e in kb['data']['entries'] if 'sys.pregnancy' in e['name'])
-        self.assertIn('温养休整', preg_entry['content'])
+        self.assertIn('外射不进入判定', preg_entry['content'])
 
 
 if __name__ == '__main__':

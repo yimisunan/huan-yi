@@ -72,6 +72,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             scene_state={'body_acts': {'沈知韫': ['foot']}},
             active_cast=['沈知韫'],
             category='C',
+            prose_text='沈知韫用黑丝玉足蹭着他的膝盖。',
         )
         hp = st['intimate']['host_phys']
         self.assertEqual(hp['desire'], 100)
@@ -97,6 +98,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             scene_state={'host_release': True, 'intimate_active': True},
             active_cast=['沈知韫'],
             category='C',
+            prose_text='徐志北内射沈知韫。',
         )
         self.assertTrue(meta2['synced_climax'])
         self.assertEqual(meta2['charm_milestone_gain'], 1)
@@ -187,7 +189,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
 
         # Prose fallback infers foot & chest when explicit body_acts omitted
         inferred = ic.infer_body_acts_from_prose(
-            '她穿着黑丝的玉足轻轻踩在他掌心，脚踝微微绷直。',
+            '沈知韫用黑丝玉足蹭着他的膝盖。',
             {'shame_events': {'沈知韫': ['C烈度_深度']}},
         )
         self.assertEqual(inferred, {'沈知韫': ['foot']})
@@ -199,6 +201,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             scene_state={'body_acts': {'沈知韫': ['foot', 'hand']}},
             active_cast=['沈知韫'],
             category='C',
+            prose_text='沈知韫用黑丝玉足轻轻蹭着他的掌心，脚踝微微绷直。',
         )
         self.assertEqual(st['intimate']['body_dev']['沈知韫']['foot'], 11)
         self.assertEqual(st['intimate']['body_dev']['沈知韫']['hand'], 8)
@@ -212,6 +215,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             scene_state={'body_acts': {'沈知韫': ['foot']}},
             active_cast=['沈知韫'],
             category='C',
+            prose_text='沈知韫用黑丝玉足蹭着他的膝盖。',
         )
         self.assertEqual(st['intimate']['body_dev']['沈知韫']['foot'], 55)
         self.assertEqual(len(meta_lv2['dev_milestones']), 1)
@@ -234,7 +238,13 @@ class AdultSystemsV4Tests(unittest.TestCase):
         self.assertEqual(ic.charm_tier_info(70)['shop_discount'], 1.0)
         self.assertEqual(ic.charm_tier_info(75)['shop_discount'], 0.90)
         self.assertEqual(ic.charm_tier_info(85)['shop_discount'], 0.85)
-        self.assertEqual(ic.charm_tier_info(95)['aff_bonus'], 2)
+        self.assertEqual(ic.charm_tier_info(95)['shop_discount'], 0.85)
+        self.assertEqual(ic.charm_tier_info(95)['name'], '深渊魅影')
+        self.assertFalse(ic.charm_tier_info(95)['can_save'])
+        self.assertTrue(ic.charm_tier_info(100)['can_save'])
+        # Current balance: charm tier does not inject flat affection/shame/orgasm bonuses
+        self.assertEqual(ic.charm_tier_info(95)['aff_bonus'], 0)
+        self.assertEqual(ic.charm_tier_info(95)['shame_extra_drop'], 0)
 
         st, ly, rc = self._load()
         st['panels']['沈知韫']['好感'] = 40
@@ -243,25 +253,25 @@ class AdultSystemsV4Tests(unittest.TestCase):
         st['panels']['沈知韫']['高潮'] = 0
         self._save(st, ly, rc)
 
-        # Affection gain scales with Charm 70 -> 75 -> 95
+        # Affection gain stays uniform across Charm tiers (no flat aff_bonus)
         pos_aff_tag = ic._event_tag('AFFECTION_03')
         aff70 = ic.process_affection_system({'沈知韫': [pos_aff_tag]}, {}, ic.MEMORY_FILE, host_charm=70)['沈知韫']
         aff75 = ic.process_affection_system({'沈知韫': [pos_aff_tag]}, {}, ic.MEMORY_FILE, host_charm=75)['沈知韫']
         aff95 = ic.process_affection_system({'沈知韫': [pos_aff_tag]}, {}, ic.MEMORY_FILE, host_charm=95)['沈知韫']
-        self.assertEqual(aff75 - aff70, 1)
-        self.assertEqual(aff95 - aff70, 2)
+        self.assertEqual(aff75, aff70)
+        self.assertEqual(aff95, aff70)
 
-        # Violation drop mitigated at Charm 75/95
+        # Violation drop is not mitigated by Charm tier
         drop70 = ic.process_affection_system({}, {'沈知韫': ['C烈度_中度']}, ic.MEMORY_FILE, host_charm=70)['沈知韫']
         drop95 = ic.process_affection_system({}, {'沈知韫': ['C烈度_中度']}, ic.MEMORY_FILE, host_charm=95)['沈知韫']
-        self.assertGreater(drop95, drop70)
+        self.assertEqual(drop95, drop70)
 
-        # Shame extra drop at Charm 85 (-1) / 95 (-2)
+        # Shame drop stays uniform across Charm tiers (no extra drop)
         sh70 = ic.process_shame_system({'沈知韫': ['C烈度_中度']}, ic.MEMORY_FILE, host_charm=70)['沈知韫']
         sh85 = ic.process_shame_system({'沈知韫': ['C烈度_中度']}, ic.MEMORY_FILE, host_charm=85)['沈知韫']
         sh95 = ic.process_shame_system({'沈知韫': ['C烈度_中度']}, ic.MEMORY_FILE, host_charm=95)['沈知韫']
-        self.assertEqual(sh70 - sh85, 1)
-        self.assertEqual(sh70 - sh95, 2)
+        self.assertEqual(sh85, sh70)
+        self.assertEqual(sh95, sh70)
 
         # Shop discount at Charm 85 (85%) in shop_view() AND redeem_shop_item()
         st['panels']['系统宿主']['积分'] = 200
@@ -284,7 +294,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
         self.assertEqual(res_buy['receipt']['price'], first_item['effective_price'])
         self.assertEqual(res_buy['receipt']['points_after'], 200 - first_item['effective_price'])
 
-        # Passive skill upgrade awards +1 Charm
+        # Passive skill upgrade consumes EXP and advances the target without injecting Charm
         rev2 = rr._revision(_files_snapshot(self.root))
         res_pas = sp.upgrade_passive_skill(svc, {
             'request_id': 'pas-charm-up-1',
@@ -292,9 +302,10 @@ class AdultSystemsV4Tests(unittest.TestCase):
             'save_epoch': svc._save_epoch(),
             'target': '沈知韫',
         })
-        self.assertEqual(res_pas['receipt']['charm_gain'], 1)
+        self.assertEqual(res_pas['receipt']['charm_gain'], 0)
+        self.assertEqual(res_pas['receipt']['exp_after'], 80)
         st_post, _, _ = self._load()
-        self.assertEqual(st_post['panels']['系统宿主']['魅力'], 86)
+        self.assertEqual(st_post['panels']['系统宿主']['魅力'], 85)
 
     def test_05_keepsakes_full_lifecycle_scene_state_actions_fetishes_and_view_compiler(self):
         st, ly, rc = self._load()
@@ -404,6 +415,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             scene_state={'intimate_active': True, **ss_alias},
             active_cast=['沈知韫'],
             category='C',
+            prose_text='徐志北外射在沈知韫身上。',
         )
         self.assertTrue(m1['synced_climax'])
         self.assertEqual(m1['charm_milestone_gain'], 1)
@@ -417,6 +429,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             scene_state={'intimate_active': True},
             active_cast=['沈知韫'],
             category='C',
+            prose_text='徐志北外射在沈知韫身上。',
         )
         self.assertTrue(m2['synced_climax'])
         self.assertEqual(m2['charm_milestone_gain'], 0)
@@ -555,6 +568,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             category='C',
             body_acts={'沈知韫': ['core']},
             physiology_map={'沈知韫': {'phase': '排卵危险期'}},
+            prose_text='徐志北深深插入沈知韫体内，沈知韫的裙摆被浸湿了一大片。',
         )
         # Wetness crosses >=70 -> attire automatically becomes wet & trace added
         self.assertGreaterEqual(st['intimate']['wetness']['沈知韫'], 75)
@@ -570,7 +584,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
         v = ir.view(store, _files_snapshot(self.root))
         brief = sc.compile_state_qualitative_brief(v, mem_txt)
         self.assertIn('射精临界已满', brief)
-        self.assertIn('高羞耻生理背叛反差', brief)
+        self.assertIn('身体背叛的羞耻反差越刺眼', brief)
 
         # 4. Explicit host_release resets climax->0, increments release_count, sets refractory>=1
         ic.advance_intimate_state(
@@ -579,6 +593,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             scene_state={'host_release': True},
             active_cast=['沈知韫'],
             category='C',
+            prose_text='徐志北内射沈知韫。',
         )
         self.assertEqual(st['intimate']['host_phys']['climax'], 0)
         self.assertEqual(st['intimate']['host_phys']['release_count'], 1)
@@ -619,12 +634,12 @@ class AdultSystemsV4Tests(unittest.TestCase):
             )
             self.assertEqual(r.status_code, 200, r.get_json())
             j = r.get_json()
-            self.assertEqual(j['receipt'].get('charm_gain'), 1)
+            self.assertEqual(j['receipt'].get('charm_gain'), 0)
             rev = j['snapshot']['revision']
 
-        # Unlocking 4 global skills grants +4 charm (70 -> 74)
+        # Unlocking global host skills consumes EXP without injecting Charm
         st_ch, _, _ = self._load()
-        self.assertEqual(st_ch['panels']['系统宿主']['魅力'], 74)
+        self.assertEqual(st_ch['panels']['系统宿主']['魅力'], 70)
 
         # Legacy save migration: biz_radar + biz_leverage_plus normalize & deduplicate into biz_mastery
         self.assertEqual(
@@ -672,7 +687,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
         v_now = ir.view(rr.RoundStore(self.root), _files_snapshot(self.root))
         v_now['npc_mind'] = {'沈知韫': {'resentment': 32}}
         brief = sc.compile_state_qualitative_brief(v_now, mem_txt)
-        self.assertIn('局势斡旋研判', brief)
+        self.assertIn('局势斡旋', brief)
 
         # vitality_pacing does NOT buff heroine DS_12 nap (+15 only), and waives host repeat-release +3 penalty / reduces cost -2 / caps refractory at 1
         st_vp = save_store.default_state()
@@ -686,7 +701,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             {'shame_events': {'沈知韫': [ic._event_tag('SHAME_05')]}, 'ds_events': {}},
             active_cast=['沈知韫'],
             category='C',
-            prose_text='',
+            prose_text='徐志北轻吻沈知韫的锁骨。徐志北内射沈知韫。',
         )
         # C tier vigor drain 7 + release cost (base 12 - 2 = 10, no +3 penalty) -> 80 - 17 = 63; refractory capped at 1
         self.assertEqual(st_vp['intimate']['host_phys']['vigor'], 63)
@@ -749,7 +764,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
                 {'shame_events': {}, 'ds_events': {'沈知韫': ds_tags} if ds_tags else {}},
                 active_cast=['沈知韫'],
                 physiology_map=ic.physiology_cycle_info(day),
-                prose_text='',
+                prose_text='徐志北轻吻沈知韫的锁骨。' if scene_active else '',
             )
             return st['intimate']['wetness']['沈知韫']
 
@@ -792,11 +807,12 @@ class AdultSystemsV4Tests(unittest.TestCase):
             active_cast=['沈知韫'],
             location_changed=False,
             physiology_map=ic.physiology_cycle_info(normal_day),
-            prose_text='',
+            prose_text='徐志北轻吻沈知韫的锁骨。徐志北内射沈知韫。',
+            category='C',
         )
         self.assertEqual(st_rel['intimate']['host_phys']['session_releases'], 1)
         self.assertEqual(st_rel['intimate']['host_phys']['refractory'], 1)
-        self.assertEqual(st_rel['intimate']['host_phys']['vigor'], 66)  # 80 - 2(A) - 12(base release, not +3)
+        self.assertEqual(st_rel['intimate']['host_phys']['vigor'], 61)  # 80 - 7(C) - 12(base release, not +3)
 
         # R9a: inter_heroine >= 2 grants extra -1 shame on active C
         mem_s = self.root / '存档' / '全局记忆库.txt'
@@ -832,7 +848,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             active_cast=['沈知韫'],
             building_cast=['沈知韫', '徐念薇'],
             physiology_map=ic.physiology_cycle_info(normal_day),
-            prose_text='',
+            prose_text='徐志北轻吻沈知韫的锁骨。',
         )
         self.assertGreaterEqual(st_noise['intimate']['noise_risk'], 50)
         self.assertLess(st_noise['intimate']['noise_risk'], 60)
@@ -887,6 +903,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             {'shame_events': {'沈知韫': ['C烈度_中度']}, 'ds_events': {}, 'host_events': []},
             active_cast=['沈知韫'],
             category='B',
+            prose_text='徐志北低头轻吻沈知韫的锁骨。',
         )
         self.assertGreaterEqual(st3_warm['intimate']['host_phys']['climax'], 1)
         self.assertLessEqual(st3_warm['intimate']['host_phys']['climax'], 3)
@@ -900,7 +917,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             {'shame_events': {'沈知韫': ['C烈度_深度']}, 'ds_events': {}, 'host_events': []},
             active_cast=['沈知韫'],
             category='C',
-            prose_text='他低头轻吻她的锁骨，掌心缓缓揉捏着双乳，又抚过她黑丝脚踝。',
+            prose_text='徐志北低头轻吻沈知韫的锁骨，掌心缓缓揉捏着她的双乳，又抚过她黑丝脚踝。',
         )
         # Heroine body_dev STILL grows on chest/foot, while protagonist climax stays <= 3 (no premature climax!)
         self.assertGreater(st4_oneway['intimate']['body_dev']['沈知韫']['chest'], 0)
@@ -914,7 +931,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             {'shame_events': {'沈知韫': ['C烈度_深度']}, 'ds_events': {}, 'host_events': []},
             active_cast=['沈知韫'],
             category='C',
-            prose_text='她红着眼眶俯下身，纤手握住滚烫的肉棒缓缓套弄，湿软唇瓣含住龟头轻轻吮吸。',
+            prose_text='沈知韫红着眼眶俯下身，纤手握住徐志北滚烫的肉棒缓缓套弄，湿软唇瓣含住龟头轻轻吮吸。',
         )
         self.assertGreaterEqual(st4_service['intimate']['host_phys']['climax'], 10)
         self.assertLessEqual(st4_service['intimate']['host_phys']['climax'], 16)
@@ -928,6 +945,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             active_cast=['沈知韫'],
             category='C',
             body_acts={'沈知韫': ['core']},
+            prose_text='徐志北深深插入沈知韫体内。',
         )
         self.assertGreaterEqual(st4_heavy['intimate']['host_phys']['climax'], 15)
         self.assertLessEqual(st4_heavy['intimate']['host_phys']['climax'], 24)
@@ -1031,7 +1049,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
                 {'shame_events': {'沈知韫': ['C烈度_深度']}, 'ds_events': {}, 'host_events': []},
                 active_cast=['沈知韫'],
                 category='C',
-                prose_text='他埋首吻遍她锁骨与双乳，指尖沿着黑丝脚踝一路轻揉。',
+                prose_text='徐志北埋首轻吻沈知韫的锁骨，掌心缓缓揉捏她的双乳，指尖沿着她的黑丝脚踝一路轻揉。',
             )
         self.assertLessEqual(st_fondle['intimate']['host_phys']['climax'], 40)
 
@@ -1043,7 +1061,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
             {'shame_events': {}, 'ds_events': {}, 'host_events': []},
             active_cast=['沈知韫'],
             category='A',
-            prose_text='他停下动作轻抚她鬓角，放缓呼吸平复躁动。',
+            prose_text='徐志北放缓呼吸，轻吻沈知韫的锁骨以平复躁动。',
         )
         self.assertEqual(st_fondle['intimate']['host_phys']['climax'], max(0, max(before_pause, 30) - 12))
 
@@ -1059,7 +1077,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
                 {'shame_events': {'沈知韫': ['C烈度_深度']}, 'ds_events': {}, 'host_events': []},
                 active_cast=['沈知韫'],
                 category='C',
-                prose_text='她跪坐身前，用口交深喉与纤手套弄他的肉棒。',
+                prose_text='沈知韫跪坐身前，用口交深喉与纤手套弄徐志北的肉棒。',
             )
         self.assertGreaterEqual(svc_turns, 7)
         self.assertLessEqual(svc_turns, 10)
@@ -1078,7 +1096,7 @@ class AdultSystemsV4Tests(unittest.TestCase):
                 active_cast=['沈知韫'],
                 category='C',
                 body_acts={'沈知韫': ['core']},
-                prose_text='他整根没入湿热深处持续抽插顶弄。',
+                prose_text='徐志北整根没入沈知韫的湿热深处持续抽插顶弄。',
             )
         self.assertGreaterEqual(sex_turns, 5)
         self.assertLessEqual(sex_turns, 7)

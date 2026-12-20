@@ -59,10 +59,10 @@ class PhysiologyP1ALoopsTests(unittest.TestCase):
             self.assertEqual(norm['intimate']['acute_shame']['沈知韫'], st['intimate']['acute_shame']['沈知韫'])
             self.assertEqual(norm['intimate']['afterglow_window']['沈知韫']['turns'], 1)
 
-            # Dual-control profile: Zillmann transfer increases approach when acute_shame>=40 & des>=35
+            # Dual-control profile: acute_shame>=30 & shame>=65 feeds SIS inhibition only; approach stays unchanged
             tp_base = ic.compute_tension_profile('沈知韫', cur_aff=70, cur_shame=75, cur_des=50, cur_dep=10, acute_shame=0)
             tp_ac = ic.compute_tension_profile('沈知韫', cur_aff=70, cur_shame=75, cur_des=50, cur_dep=10, acute_shame=64)
-            self.assertGreater(tp_ac['approach'], tp_base['approach'])
+            self.assertEqual(tp_ac['approach'], tp_base['approach'])
             self.assertGreater(tp_ac['inhibition'], tp_base['inhibition'])
 
             # DS engine: acute_shame>=40 amplifies desire & orgasm mult
@@ -101,6 +101,7 @@ class PhysiologyP1ALoopsTests(unittest.TestCase):
             meta_ac = ic.advance_intimate_state(
                 st, {'shame_events': {}, 'ds_events': {}, 'affection_events': {}, 'host_events': []},
                 scene_state={'privacy': 'locked_private'}, active_cast=['苏婉青'], category='A',
+                prose_text='徐志北递上温水给她，苏婉青接过喝下。',
             )
             self.assertTrue(meta_ac['aftercare_triggered'])
             self.assertEqual(st['panels']['苏婉青']['好感'], 71)
@@ -134,7 +135,7 @@ class PhysiologyP1ALoopsTests(unittest.TestCase):
             td.cleanup()
 
     def test_03_fluid_lock_climax_relief_grace_one_turn_breath(self):
-        """Even under 24-turn 持续_体液锁定 (floor 78), climax turn and active satiety grace hold desire at 52; after grace expires, floor pulls back to 78."""
+        """Under 24-turn 持续_体液锁定, climax resets desire to 35; passive satiety-grace and post-grace turns cool naturally (52->42) since floor only lifts active restart input."""
         td, root, st, ly, mem = self._make_stage()
         try:
             st['panels']['沈知韫'].update({'欲望': 95, '高潮': 95, '体力': 80})
@@ -148,9 +149,9 @@ class PhysiologyP1ALoopsTests(unittest.TestCase):
                 actor_buffs_map=st['buffs']['actors'],
             )['沈知韫']
             self.assertEqual(climax_res['高潮'], 0)
-            self.assertEqual(climax_res['欲望'], 52)
+            self.assertEqual(climax_res['欲望'], 35)
 
-            # While satiety grace is active and no active re-arousal occurs, desire stays gently at 52
+            # While satiety grace is active and no active re-arousal occurs, passive natural cooling still applies
             st['panels']['沈知韫']['欲望'] = 52
             save_store.save_bundle(root, st, ly)
             grace_res = ic.process_desire_stamina_system(
@@ -161,9 +162,9 @@ class PhysiologyP1ALoopsTests(unittest.TestCase):
                 allow_natural_cooling=True,
                 elapsed_hours=1,
             )['沈知韫']
-            self.assertEqual(grace_res['欲望'], 52)
+            self.assertEqual(grace_res['欲望'], 42)
 
-            # Once satiety grace expires, fluid lock pulls desire back up to calibrated tier-1 floor (78)
+            # Once satiety grace expires, a passive beat still cools naturally instead of lifting to the 78 restart floor
             next_res = ic.process_desire_stamina_system(
                 {'沈知韫': []}, str(mem),
                 active_cast=['沈知韫'],
@@ -171,7 +172,7 @@ class PhysiologyP1ALoopsTests(unittest.TestCase):
                 allow_natural_cooling=True,
                 elapsed_hours=1,
             )['沈知韫']
-            self.assertEqual(next_res['欲望'], 78)
+            self.assertEqual(next_res['欲望'], 42)
         finally:
             td.cleanup()
 
@@ -207,10 +208,12 @@ class PhysiologyP1ALoopsTests(unittest.TestCase):
             crowded = ic.process_desire_stamina_system(
                 {}, str(mem), active_cast=['沈知韫', '苏婉青'], privacy='open_public',
                 intimate_active=False, allow_natural_cooling=True, action_category='B',
+                shame_events={'沈知韫': ['C烈度_轻度']},
             )
             solo = ic.process_desire_stamina_system(
                 {}, str(mem), active_cast=['沈知韫'], privacy='open_public',
                 intimate_active=False, allow_natural_cooling=True, action_category='B',
+                shame_events={'沈知韫': ['C烈度_轻度']},
             )
             self.assertEqual(crowded['沈知韫']['欲望'], 20)
             self.assertEqual(solo['沈知韫']['欲望'], 23)
@@ -234,15 +237,15 @@ class PhysiologyP1ALoopsTests(unittest.TestCase):
             'presence': st['presence'],
         }
         brief_calm = sc.compile_state_qualitative_brief(base_view)
-        self.assertNotIn('瞬时羞耻潮', brief_calm)
-        self.assertNotIn('绝顶余温·极敏期', brief_calm)
+        self.assertNotIn('此刻羞耻与自厌感强烈翻涌', brief_calm)
+        self.assertNotIn('方才越界余温未散', brief_calm)
 
         active_view = copy.deepcopy(base_view)
         active_view['intimate']['acute_shame']['沈知韫'] = 60
         active_view['intimate']['afterglow_window']['沈知韫'] = {'turns': 2, 'orgasm_count': 1, 'fluid_relief_grace': True}
         brief_hot = sc.compile_state_qualitative_brief(active_view)
-        self.assertIn('瞬时羞耻潮', brief_hot)
-        self.assertIn('绝顶余温·极敏期', brief_hot)
+        self.assertIn('此刻羞耻与自厌感强烈翻涌', brief_hot)
+        self.assertIn('方才越界余温未散、呼吸尚轻，身体仍留着失控潮热与伦理回神余悸（刚经历绝顶释放，余韵酥软）', brief_hot)
 
 
 if __name__ == '__main__':

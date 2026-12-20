@@ -76,10 +76,13 @@ class BodyDevNarrativeEnactmentTests(unittest.TestCase):
         intl_entry = next((e for e in entries if 'narrative.intimate' in str(e.get('content', ''))), None)
         self.assertIsNotNone(intl_entry)
         content = intl_entry['content']
-        self.assertIn('body_sensitivity_trigger', content)
-        self.assertIn('body_memory_undertow', content)
-        self.assertIn('条件反射先于理智', content)
-        self.assertIn('一触即溃', content)
+        self.assertIn('禁忌亵渎与双重撕裂', content)
+        self.assertIn('触感写实与衣着阻力', content)
+        self.assertIn('边喘边说与三阶声息递进', content)
+        self.assertIn('L1 压抑漏气', content)
+        self.assertIn('L2 边喘边说', content)
+        self.assertIn('L3 娇喘破碎', content)
+        self.assertIn('主权与收束边界', content)
 
     def test_qualitative_brief_renders_concrete_tier_cues_and_signature_contrast(self):
         st = _base_save_state(
@@ -87,19 +90,28 @@ class BodyDevNarrativeEnactmentTests(unittest.TestCase):
             body_dev={'沈知韫': {'foot': 58, 'chest': 24}},
         )
         view = _save_state_to_view(st, ['沈知韫'], '徐家主宅')
-        brief = sc.compile_state_qualitative_brief(view, memory_text='')
-        self.assertIn('身体敏感记忆(招牌=玉足)', brief)
-        self.assertIn('玉足★[熟稔沉溺]', brief)
-        self.assertIn('脚趾猛蜷', brief)
-        self.assertIn('掌权长辈越端着冷傲仪态', brief)
-        self.assertIn('胸乳[敏感初开]', brief)
-        self.assertIn('乳尖很快发硬发烫', brief)
+        # Physical turn surfaces signature contrast without leaking raw body_dev numbers or tier jargon.
+        brief = sc.compile_state_qualitative_brief(view, memory_text='', text='她黑丝足弓被掌心揉捏')
+        self.assertIn('个人敏感差异（仅相关接触时参考）：玉足', brief)
+        self.assertNotIn('身体敏感记忆', brief)
+        self.assertNotIn('58', brief)
+        self.assertNotIn('24', brief)
+        self.assertEqual(ic.body_dev_level(58), 2)
+        self.assertEqual(ic.BODY_DEV_LEVEL_LABELS[2], '熟稔沉溺')
+        self.assertEqual(ic.body_dev_level(24), 1)
+        self.assertEqual(ic.BODY_DEV_LEVEL_LABELS[1], '敏感初开')
+
+        # Calm daily turn stays free of body_dev guidance blocks
+        brief_daily = sc.compile_state_qualitative_brief(view, memory_text='')
+        self.assertNotIn('个人敏感差异', brief_daily)
+        self.assertNotIn('身体敏感记忆', brief_daily)
 
         # Zero development produces no bloated body_dev block in calm daily state
         st_zero = _base_save_state(cast=['沈知韫'], intimate_active=False)
         view_zero = _save_state_to_view(st_zero, ['沈知韫'], '徐家主宅')
         brief_zero = sc.compile_state_qualitative_brief(view_zero, memory_text='')
         self.assertNotIn('身体敏感记忆', brief_zero)
+        self.assertNotIn('个人敏感差异', brief_zero)
 
     def test_targeted_zone_detection_precision_and_no_false_hand_hit(self):
         self.assertEqual(sc._detect_targeted_body_zones('顺手拿起手机回条消息，准备动手吃晚饭'), [])
@@ -110,23 +122,20 @@ class BodyDevNarrativeEnactmentTests(unittest.TestCase):
         self.assertIn('core', sc._detect_targeted_body_zones('指尖隔着底裤轻蹭湿热的腿心'))
 
     def test_delta_triggers_sensitivity_reaction_and_daily_undertow_and_gaze_weighting(self):
-        # Case 1: Player directly touches Shen Zhiyun's Lv.3 developed foot -> mandatory trigger + sensual lock
+        # Case 1: Direct physical touch loads the intimate craft guide and surfaces signature sensitivity difference.
         st = _base_save_state(
             cast=['沈知韫'],
             body_dev={'沈知韫': {'foot': 85, 'chest': 55}},
             intimate_active=False,
         )
         view = _save_state_to_view(st, ['沈知韫'], '徐家主宅')
-        delta_hit = _call_delta(view, '蹲下身捏住她的黑丝脚踝，拇指顺着足弓缓缓按揉')
-        self.assertIn('body_sensitivity_trigger', delta_hit)
-        self.assertIn('沈知韫·玉足[★招牌敏感带/彻底开发]', delta_hit['body_sensitivity_trigger'])
-        self.assertIn('一触即溃级质变', delta_hit['body_sensitivity_trigger'])
-        self.assertIn('sensual_pacing_lock', delta_hit)
-        # Chest is still Lv.2 and untouched this turn -> daily undertow covers it
-        self.assertIn('body_memory_undertow', delta_hit)
-        self.assertIn('沈知韫的胸乳已达「熟稔沉溺」', delta_hit['body_memory_undertow'])
+        delta_hit = _call_delta(view, '蹲下身隔着黑丝揉捏她的足弓')
+        self.assertIn('intimate_craft_guide', delta_hit)
+        self.assertIn('边喘边说与三阶声息递进', delta_hit['intimate_craft_guide'])
+        self.assertIn('个人敏感差异（仅相关接触时参考）：玉足', delta_hit['qualitative_state'])
+        self.assertNotIn('body_sensitivity_trigger', delta_hit)
 
-        # Case 2: Everyday conversation (no touch) with Lv.2 custom-developed chest -> restrained daily undertow + gaze anchor reflects chest!
+        # Case 2: Everyday conversation (no touch) stays free of intimate guide / sensitivity guidance.
         st_daily = _base_save_state(
             cast=['沈知韫'],
             body_dev={'沈知韫': {'chest': 62}},
@@ -134,11 +143,11 @@ class BodyDevNarrativeEnactmentTests(unittest.TestCase):
         )
         view_daily = _save_state_to_view(st_daily, ['沈知韫'], '徐家主宅')
         delta_daily = _call_delta(view_daily, '把季度财报递给她，顺口问起下周董事会安排')
+        self.assertNotIn('intimate_craft_guide', delta_daily)
         self.assertNotIn('body_sensitivity_trigger', delta_daily)
-        self.assertIn('body_memory_undertow', delta_daily)
-        self.assertIn('沈知韫的胸乳已达「熟稔沉溺」', delta_daily['body_memory_undertow'])
-        self.assertIn('段末B/C选项可顺势留出借沈知韫的胸乳弱点试探', delta_daily['body_memory_undertow'])
-        self.assertIn('饱满胸线', delta_daily['pov_gaze_anchor'])
+        self.assertNotIn('个人敏感差异', delta_daily['qualitative_state'])
+        self.assertEqual(ic.body_dev_level(62), 2)
+        self.assertEqual(ic.BODY_DEV_LEVEL_LABELS[2], '熟稔沉溺')
 
     def test_one_shot_level_up_breakthrough_echo_and_clear(self):
         st = _base_save_state(
@@ -151,7 +160,7 @@ class BodyDevNarrativeEnactmentTests(unittest.TestCase):
         ic.advance_intimate_state(
             st,
             scene_state={'intimate_active': True, 'body_acts': {'苏婉青': ['chest']}},
-            prose_text='隔着柔软睡裙反复揉捏她饱满的胸乳',
+            prose_text='你隔着柔软睡裙反复揉捏她饱满的双乳',
             events={'shame_events': {'苏婉青': ['C烈度_中度']}},
             category='C',
             body_acts={'苏婉青': ['chest']},
@@ -171,7 +180,7 @@ class BodyDevNarrativeEnactmentTests(unittest.TestCase):
         view_next = _save_state_to_view(norm, ['苏婉青'], '市中心顶层公寓')
         delta_next = _call_delta(view_next, '凑近她耳边低声说话')
         self.assertIn('body_dev_breakthrough', delta_next)
-        self.assertIn('苏婉青的胸乳刚破阶步入「熟稔沉溺」', delta_next['body_dev_breakthrough'])
+        self.assertIn('苏婉青的胸乳敏感程度变为「熟稔沉溺」', delta_next['body_dev_breakthrough'])
 
         # Subsequent turn with no level-up clears just_leveled_body_dev (strictly one-shot)
         ic.advance_intimate_state(

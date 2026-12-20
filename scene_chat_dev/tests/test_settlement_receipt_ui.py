@@ -93,12 +93,13 @@ class SettlementReceiptUiTests(unittest.TestCase):
 
         kinds = {n['kind'] for n in notes}
         for expected_kind in (
-            'vigilance_pos', 'buff', 'pregnancy_latent', 'masturbation_trace',
+            'vigilance_pos', 'buff', 'masturbation_trace',
             'dev_milestone', 'synced_climax', 'keepsake', 'charm_penalty',
             'stealth_alert', 'device_risk', 'attire', 'trace', 'inter_heroine',
             'unrelieved',
         ):
             self.assertIn(expected_kind, kinds, f'Missing state_note kind: {expected_kind}')
+        self.assertNotIn('pregnancy_latent', kinds)
         self.assertNotIn('micro_state', kinds)
 
         # Dark-box isolation checks
@@ -181,8 +182,9 @@ class SettlementReceiptUiTests(unittest.TestCase):
 
         fg1 = (
             '[N] 药膏的微热顺着她指尖蔓延。\n'
-            '[A:徐志北] 你顺势扶住她微凉的肩背，掌心贴着她轻颤的腰侧慢慢摩挲。\n'
-            '[A:苏婉青] 苏婉青耳尖泛红，呼吸发软却没有真的推开，任由你的掌心停在腰间。\n'
+            '[A:徐志北] 你顺势扶住苏婉青微凉的肩背，掌心慢慢摩挲着她胸口。\n'
+            '[A:苏婉青] 苏婉青耳尖泛红，苏婉青主动握住你的手指，呼吸发软却没有躲开。\n'
+            '[A:徐志北] 我悄悄收起苏婉青遗落的真丝发带。\n'
             '[D:苏婉青] 别闹了……衣襟都要弄乱了。\n'
             '---DECISION---\n'
             'PROMPT: 她气息已乱，你打算怎么继续？\n'
@@ -200,9 +202,9 @@ class SettlementReceiptUiTests(unittest.TestCase):
         )
         s1['resolution']['basis'] = '客卧独处轻度暧昧接触并引发欲拒还迎与情绪升温。'
         s1['resolution']['events'] = [
-            {'group': 'shame_events', 'target': '苏婉青', 'tags': [ic._event_tag('SHAME_01')], 'evidence': '掌心贴着她轻颤的腰侧慢慢摩挲'},
-            {'group': 'affection_events', 'target': '苏婉青', 'tags': [ic._event_tag('AFFECTION_12')], 'evidence': '呼吸发软却没有真的推开'},
-            {'group': 'ds_events', 'target': '苏婉青', 'tags': [ic._event_tag('DS_04')], 'evidence': '药膏的微热顺着她指尖蔓延'},
+            {'group': 'shame_events', 'target': '苏婉青', 'tags': [ic._event_tag('SHAME_01')], 'evidence': '掌心慢慢摩挲着她胸口'},
+            {'group': 'affection_events', 'target': '苏婉青', 'tags': [ic._event_tag('AFFECTION_12')], 'evidence': '苏婉青主动握住你的手指'},
+            {'group': 'ds_events', 'target': '苏婉青', 'tags': [ic._event_tag('DS_04')], 'evidence': '掌心慢慢摩挲着她胸口'},
         ]
         s1['resolution']['scene_state'] = {
             'privacy': 'locked_private',
@@ -335,7 +337,6 @@ const richSettlement = {
   ],
   state_notes: [
     { kind: 'buff', level: 'info', text: '苏婉青 生效状态：[持续_体液锁定]（剩 24 回合）' },
-    { kind: 'pregnancy_latent', level: 'milestone', target: '沈知韫', text: '沈知韫 受孕暗骰命中：进入早孕着床潜伏期（预计第 4 天显影）' },
     { kind: 'vigilance_pos', level: 'warn', text: '徐承邺行踪变化：外地 → 市中心顶层公寓' },
   ],
   intimate_meta: {
@@ -370,7 +371,7 @@ assert.ok(!bodyPillTexts.some(t => t.includes('怀孕 +1')), 'Must not show 怀�
 assert.ok(bodyPillTexts.some(t => t.includes('同频绝顶')), 'Missing synced_climax pill');
 assert.ok(bodyPillTexts.some(t => t.includes('新增珍藏 +1')), 'Missing keepsakes pill');
 assert.ok(bodyPillTexts.some(t => t.includes('苏婉青 胸乳 Lv.2')), 'Missing dev_milestone pill');
-assert.ok(bodyPillTexts.some(t => t.includes('沈知韫 早孕潜伏')), 'Missing latent pregnancy pill');
+assert.ok(!bodyPillTexts.some(t => t.includes('早孕潜伏') || t.includes('受孕暗骰')), 'Latent pregnancy must not render a visible pill');
 assert.ok(bodyPillTexts.some(t => t.includes('隔墙声响预警')), 'Missing stealth_alert pill');
 assert.ok(bodyPillTexts.some(t => t.includes('待领委托奖励 ×2')), 'Missing multi pending rewards count');
 

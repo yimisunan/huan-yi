@@ -17,12 +17,12 @@ import story_progression as sp
 
 class SaveAuditRemediationTests(unittest.TestCase):
     def test_01_wearable_aura_slot_mutual_exclusion(self):
-        """Latest delivered wearable aura replaces older same-slot wearable aura, while distinct slots coexist."""
+        """Delivered wearables stay suspended until equipped; equipped wardrobe auras keep per-slot mutual exclusion."""
         state = save_store.default_state()
         state['presence']['徐志北'] = {'location': '公司', 'reason': '测试'}
         state['presence']['沈知韫'] = {'location': '公司', 'reason': '上班'}
         # Delivered list stores newest first
-        state['items']['delivered'] = [
+        delivered = [
             {
                 'id': 'ITEM-035',
                 'name': '法式真丝蕾丝无痕底裤',
@@ -45,6 +45,30 @@ class SaveAuditRemediationTests(unittest.TestCase):
                 'system_effect': 'aura:丝韵缠绕:L2:贴肤丝滑暗韵令脚踝与双腿愈发敏感',
             },
         ]
+        state['items']['delivered'] = [dict(x) for x in delivered]
+
+        # All wearable delivered items are suspended (not active) until actually equipped in wardrobe.
+        detail = ic.collect_passive_aura_detail(state, active_cast=['沈知韫'], location='公司')
+        self.assertEqual(detail['levels'], {})
+        self.assertEqual(len(detail['suspended']), 3)
+        for susp in detail['suspended']:
+            self.assertEqual(susp['reason'], '已收下，尚未穿用')
+
+        # Equip old panties + stockings into wardrobe: distinct slots coexist (L2 dominates levels)
+        old_panties = ic.add_owned_wardrobe_item(state, '沈知韫', next(x for x in delivered if x['id'] == 'ITEM-031'))
+        stockings = ic.add_owned_wardrobe_item(state, '沈知韫', next(x for x in delivered if x['id'] == 'ITEM-036'))
+        ic.equip_wardrobe_item(state, '沈知韫', old_panties['id'])
+        ic.equip_wardrobe_item(state, '沈知韫', stockings['id'])
+        levels, sources = ic.collect_passive_aura_map(state, active_cast=['沈知韫'], location='公司')
+        self.assertEqual(levels.get('沈知韫'), 2)
+        szy_srcs = sources.get('沈知韫') or []
+        self.assertTrue(any('暗纹温香蕾丝底裤' in s for s in szy_srcs))
+        self.assertTrue(any('暗纹超薄黑丝礼盒' in s for s in szy_srcs))
+
+        # Equipping newest same-slot panties replaces older panties; stockings slot still coexists.
+        new_panties = ic.add_owned_wardrobe_item(state, '沈知韫', next(x for x in delivered if x['id'] == 'ITEM-035'))
+        replaced = ic.equip_wardrobe_item(state, '沈知韫', new_panties['id'])
+        self.assertIn('暗纹温香蕾丝底裤（深渊织物）', replaced['replaced'])
         levels, sources = ic.collect_passive_aura_map(state, active_cast=['沈知韫'], location='公司')
         self.assertEqual(levels.get('沈知韫'), 2)
         szy_srcs = sources.get('沈知韫') or []
@@ -52,16 +76,26 @@ class SaveAuditRemediationTests(unittest.TestCase):
         self.assertFalse(any('暗纹温香蕾丝底裤' in s for s in szy_srcs), f'Old panties aura leaked: {szy_srcs}')
         self.assertTrue(any('暗纹超薄黑丝礼盒' in s for s in szy_srcs))
 
-        # Mirror check in story_compiler Zone 2 view collector
+        # Single-source detail surfaces equipped wardrobe auras and skips the superseded delivered entry
+        detail = ic.collect_passive_aura_detail(state, active_cast=['沈知韫'], location='公司')
+        self.assertEqual(
+            {(it['name'], it['level']) for it in detail['items'] if it.get('kind') == 'wardrobe_aura'},
+            {('暗纹超薄黑丝礼盒', 2), ('法式真丝蕾丝无痕底裤', 1)},
+        )
+
+        # Mirror check in story_compiler Zone 2 view collector: equipped wardrobe auras are emitted
+        # as kind='wardrobe_aura' and are not folded by the legacy delivered/carried aura branches;
+        # the superseded panties must never leak through the delivered_items fallback either.
         v_levels, v_cues, v_per_char = sc._collect_view_passive_auras(
-            {'world': {'delivered_items': state['items']['delivered'], 'location': '公司'}},
+            {'world': {'delivered_items': state['items']['delivered'], 'location': '公司', 'intimate': state['intimate']}},
             ['沈知韫'],
             location='公司',
         )
-        self.assertEqual(v_levels.get('沈知韫'), 2)
-        self.assertTrue(any('法式真丝蕾丝无痕底裤' in c for c in v_cues))
+        self.assertIsNone(v_levels.get('沈知韫'))
+        self.assertEqual(v_cues, [])
+        self.assertEqual(v_per_char, {})
         self.assertFalse(any('暗纹温香蕾丝底裤' in c for c in v_cues))
-        self.assertTrue(any('暗纹超薄黑丝礼盒' in s for s in (v_per_char.get('沈知韫') or [])))
+        self.assertFalse(any('法式真丝蕾丝无痕底裤' in c for c in v_cues))
 
     def test_02_keepsake_owner_aware_default_and_display_dedup(self):
         """taken_intimate defaults to owner_aware=True; stolen stays False; display name avoids duplicate owner prefix."""
@@ -123,7 +157,6 @@ class SaveAuditRemediationTests(unittest.TestCase):
                     'importance': 3,
                     'text': '沈知韫与徐志北在董事长办公室商定午后风控口径。',
                     'private_host': False,
-                    'known_by': ['徐志北'],
                 },
                 {
                     'op': 'add',
@@ -236,7 +269,7 @@ class SaveAuditRemediationTests(unittest.TestCase):
         """Multi-sentence intimate heroine dialogue auto-retags after ！/。 without touching normal daily speech."""
         raw_climax = '[moaning loudly, crying out, voice breaking] 啊——！太、太深了……志北……'
         fixed = sc._ensure_intimate_sentence_retag(raw_climax, '沈知韫')
-        self.assertIn('啊——！[panting heavily, breathless] 太、太深了', fixed)
+        self.assertIn('啊——！[clenched teeth, husky, breathless] 太、太深了', fixed)
 
         # Already tagged continuation stays untouched
         already = '[moaning loudly] 啊——！[panting heavily] 太深了……'

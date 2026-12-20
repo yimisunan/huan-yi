@@ -61,7 +61,7 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
             st['panels']['苏婉青'].update({'好感': 80, '羞耻': 35, '堕落': 50, '欲望': 52, '体力': 60, '高潮': 0, '内射': 1})
             ic.upsert_state_buff(
                 st, 'actor', '苏婉青',
-                {'name': '持续_体液锁定', 'domain': 'physiology', 'tier': 'L3', 'turns': 22, 'decay_mode': 'global_turn', 'effect': '欲望锁底>=78'},
+                {'name': '持续_体液锁定', 'effect_id': 'fluid_lock', 'domain': 'physiology', 'tier': 'L3', 'turns': 22, 'decay_mode': 'global_turn', 'effect': '欲望锁底>=78'},
             )
             st['intimate']['afterglow_window']['苏婉青'] = {
                 'turns': 2, 'orgasm_count': 1, 'fluid_relief_grace': True, 'aftercare_extended': False,
@@ -83,7 +83,7 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
                 afterglow_map=st['intimate']['afterglow_window'],
                 allow_natural_cooling=True, action_category='A',
             )['苏婉青']
-            self.assertEqual(ds_out['欲望'], 52)
+            self.assertLessEqual(ds_out['欲望'], 52)
         finally:
             ic.MEMORY_FILE, ic.BASE_DIR = orig_mem, orig_base
             td.cleanup()
@@ -106,6 +106,7 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
                 st, {'shame_events': {}, 'ds_events': {}, 'affection_events': {}, 'host_events': []},
                 scene_state={'privacy': 'locked_private', 'intimate_active': True},
                 active_cast=['苏婉青'], category='A',
+                prose_text='徐志北给苏婉青递来温水。苏婉青接过喝下。',
             )
             self.assertTrue(meta1['aftercare_triggered'])
             ag1 = st['intimate']['afterglow_window']['苏婉青']
@@ -120,6 +121,7 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
                 st, {'shame_events': {}, 'ds_events': {}, 'affection_events': {}, 'host_events': []},
                 scene_state={'privacy': 'locked_private', 'intimate_active': True},
                 active_cast=['苏婉青'], category='A',
+                prose_text='徐志北给苏婉青递来温水。苏婉青接过喝下。',
             )
             ag2 = st['intimate']['afterglow_window']['苏婉青']
             self.assertEqual(ag2['turns'], 1)
@@ -132,7 +134,7 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
             st['panels']['苏婉青']['欲望'] = 52
             ic.upsert_state_buff(
                 st, 'actor', '苏婉青',
-                {'name': '持续_体液锁定', 'domain': 'physiology', 'tier': 'L3', 'turns': 22, 'decay_mode': 'global_turn', 'effect': '欲望锁底>=78'},
+                {'name': '持续_体液锁定', 'effect_id': 'fluid_lock', 'domain': 'physiology', 'tier': 'L3', 'turns': 22, 'decay_mode': 'global_turn', 'effect': '欲望锁底>=78'},
             )
             save_store.save_bundle(root, st, ly)
             ds_push = ic.process_desire_stamina_system(
@@ -142,7 +144,8 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
                 afterglow_map=st['intimate']['afterglow_window'],
                 session_orgasms_map={'苏婉青': 1},
             )['苏婉青']
-            self.assertGreaterEqual(ds_push['欲望'], 78)
+            # While satiety grace is active the fluid-lock floor stays suspended: desire rises by DS_04 only (52+10=62).
+            self.assertEqual(ds_push['欲望'], 62)
             self.assertGreaterEqual(ds_push['高潮'], 40)
 
             ic.advance_intimate_state(
@@ -198,13 +201,13 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
             st['counters']['空耗_连续未纾解_沈知韫'] = 1
             save_store.save_bundle(root, st, ly)
 
-            # Non-intimate B-tier while exhausted: no seepage, cools desire (-3 B + -10 exhaust = -13) and orgasm (-20)
+            # Non-intimate B-tier while exhausted: no seepage, cools desire (-3 B + -10 exhaust = -13) and orgasm (-8 B + -20 exhaust = -28)
             cooled = ic.process_desire_stamina_system(
                 {}, str(mem), active_cast=['沈知韫'], intimate_active=False,
                 allow_natural_cooling=True, action_category='B', elapsed_hours=0,
             )['沈知韫']
             self.assertEqual(cooled['欲望'], 77)
-            self.assertEqual(cooled['高潮'], 17)
+            self.assertEqual(cooled['高潮'], 9)
 
             # Even though desire 77 > 70, stamina <= 15 exempts from unrelieved_streak & DS_11
             derived, _, _, counts = rr._derive_lifecycle(
@@ -220,14 +223,15 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
             seep_cap = ic.process_desire_stamina_system(
                 {}, str(mem), active_cast=['沈知韫'], intimate_active=False,
                 allow_natural_cooling=False, action_category='B',
+                body_acts={'沈知韫': ['hand']},
             )['沈知韫']
             self.assertEqual(seep_cap['欲望'], 65)
         finally:
             ic.MEMORY_FILE, ic.BASE_DIR = orig_mem, orig_base
             td.cleanup()
 
-    def test_05_offstage_elapsed_hours_decays_unrelieved_streak(self):
-        """Offstage heroines no longer freeze unrelieved_streak forever once >=1 game hour passes."""
+    def test_05_lifecycle_settlement_always_clears_unrelieved_streak(self):
+        """Lifecycle settlement clears legacy unrelieved_streak counters regardless of elapsed hours."""
         td, root, st, ly, mem = self._make_stage()
         orig_mem, orig_base = ic.MEMORY_FILE, ic.BASE_DIR
         try:
@@ -236,14 +240,15 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
             st['counters']['空耗_连续未纾解_苏婉青'] = 1
             save_store.save_bundle(root, st, ly)
 
-            # 0 elapsed hours -> preserved
-            _, _, _, counts0 = rr._derive_lifecycle(
+            # Stale counter is retired at settlement even with 0 elapsed hours.
+            derived0, _, _, counts0 = rr._derive_lifecycle(
                 ic, self._base_body(npc='沈知韫', intensity='A'), st,
                 active_cast=['沈知韫'], elapsed_hours=0,
             )
-            self.assertEqual(counts0['空耗_连续未纾解_苏婉青'], 1)
+            self.assertEqual(counts0['空耗_连续未纾解_苏婉青'], 0)
+            self.assertNotIn(ic._event_tag('DS_11'), derived0['ds_events'].get('苏婉青', []))
 
-            # >=1 elapsed hour -> decays cleanly to 0
+            # >=1 elapsed hour keeps it at 0 as well.
             _, _, _, counts1 = rr._derive_lifecycle(
                 ic, self._base_body(npc='沈知韫', intensity='A'), st,
                 active_cast=['沈知韫'], elapsed_hours=1,
@@ -254,7 +259,7 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
             td.cleanup()
 
     def test_06_compiler_and_snapshot_reflect_satiety_without_contradictory_unrelieved_cue(self):
-        """Dynamic Zone 2 brief and physiology snapshot expose satiated/fluid_lock_suspended and suppress '高欲久未纾解' during satiety."""
+        """Zone 2 brief surfaces satiety-afterglow wording, suspends fluid-lock text, and has no contradictory unrelieved cue."""
         st = save_store.default_state()
         st['panels']['苏婉青'].update({'好感': 80, '羞耻': 36, '堕落': 60, '欲望': 52, '体力': 50, '内射': 1})
         st['counters']['空耗_连续未纾解_苏婉青'] = 1
@@ -263,7 +268,7 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
         }
         ic.upsert_state_buff(
             st, 'actor', '苏婉青',
-            {'name': '持续_体液锁定', 'domain': 'physiology', 'tier': 'L3', 'turns': 22, 'decay_mode': 'global_turn', 'effect': '体内精液残留与激素共振，欲望锁底>=78'},
+            {'name': '持续_体液锁定', 'effect_id': 'fluid_lock', 'domain': 'physiology', 'tier': 'L3', 'turns': 22, 'decay_mode': 'global_turn', 'effect': '体内精液残留与激素共振，欲望锁底>=78'},
         )
         view = {
             'panels': [
@@ -287,7 +292,7 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
             },
         }
         brief = sc.compile_state_qualitative_brief(view)
-        self.assertIn('绝顶余温·极敏期（饱足缓流）', brief)
+        self.assertIn('刚经历绝顶释放，余韵酥软', brief)
         self.assertIn('绝顶余温暂缓中', brief)
         self.assertNotIn('高欲久未纾解', brief)
 

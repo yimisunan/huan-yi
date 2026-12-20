@@ -65,12 +65,14 @@ class BlindspotRemediationTests(unittest.TestCase):
         prose_part = parts[1] if len(parts) > 1 else ''
         combined_non_whitelist = header_part + '\n' + prose_part
         for kw in (
-            '临界突破_魅力压迫', '临界突破_心理羞辱', '场景切换_欲望回落', '外射_体表面部',
+            '临界突破_魅力压迫', '临界突破_心理羞辱', '外射_体表面部',
             '无意识被侵_苏醒发现', '耻感反弹_苏醒',
             '破局_日常冗余', '破局_模式重复', '破局_社交淤积', '破局_张力淤积',
             'K01', '亡夫遗嘱唯一合法继承人', 'INTEL-001', 'INTEL-002', 'INTEL-003', 'SECRET-XNW-PAINTING',
         ):
             self.assertIn(kw, combined_non_whitelist, f'Missing restored Stage 2 guidance: {kw}')
+        # Scene-switch decay remains a registered whitelist event tag (prose guidance was de-duplicated).
+        self.assertIn('场景切换_欲望回落', s2_sys)
 
     def test_p0_2_studio_painting_unlock_hint_and_guardrail_harmony(self):
         state = _make_state(location='工作室', cast=['徐念薇'])
@@ -108,7 +110,7 @@ class BlindspotRemediationTests(unittest.TestCase):
         self.assertFalse(gr.get('review_signals'))
 
     def test_p0_3_su_wanqing_defection_parity(self):
-        # Exposed INTEL-002 but aff=55, shame=70 -> backend _is_su_defected is False -> must NOT claim ceased spying
+        # Exposed INTEL-002 without an explicit protect decision -> not defected; must not claim cover.
         st_partial = _make_state(
             cast=['苏婉青'],
             panels=[
@@ -117,11 +119,12 @@ class BlindspotRemediationTests(unittest.TestCase):
             ],
             mechanics={'secrets_unlocked': ['INTEL-002']},
         )
+        self.assertFalse(ss.su_cover_confirmed(st_partial.get('intel')))
         brief_partial = sc.compile_state_qualitative_brief(st_partial, '')
-        self.assertIn('尚未彻底倒戈', brief_partial)
-        self.assertNotIn('不再主动替徐承邺盯梢', brief_partial)
+        self.assertIn('尚无有效掩护承诺', brief_partial)
+        self.assertNotIn('已明确决定替志北掩护', brief_partial)
 
-        # Exposed INTEL-002 AND aff=75, shame=45 -> backend _is_su_defected is True
+        # Exposed INTEL-002 and explicit protect confirmation -> backend defected, brief must match.
         st_full = _make_state(
             cast=['苏婉青'],
             panels=[
@@ -129,9 +132,12 @@ class BlindspotRemediationTests(unittest.TestCase):
                 '[苏婉青] 好感 75 | 堕落 30 | 欲望 45 | 羞耻 45 | 体力 90 | 高潮 0% | 内射 0次 | 怀孕 False | 被动 Lv.2',
             ],
             mechanics={'secrets_unlocked': ['INTEL-002']},
+            intel={'held': [], 'consumed': ['INTEL-002'], 'su_defection_confirmed': True},
         )
+        self.assertTrue(ss.su_cover_confirmed(st_full.get('intel')))
         brief_full = sc.compile_state_qualitative_brief(st_full, '')
-        self.assertIn('不再主动替徐承邺盯梢', brief_full)
+        self.assertIn('已明确决定替志北掩护', brief_full)
+        self.assertNotIn('尚无有效掩护承诺', brief_full)
 
     def test_p0_4_unified_person_aliases_and_npc_surface_scan(self):
         refs = ir.extract_references(ROOT, '趁我妈和嫂子不在，顺便提防我哥那边来电', [])
@@ -163,7 +169,7 @@ class BlindspotRemediationTests(unittest.TestCase):
                 **ss.default_intimate(),
                 'scene_active': True,
                 'privacy': 'thin_wall',
-                'present_actors': ['苏婉青'],
+                'present_actors': ['苏婉青', '沈知韫'],
                 'inter_heroine': {'沈知韫->苏婉青': 2},
             },
             npc_mind={
@@ -181,12 +187,15 @@ class BlindspotRemediationTests(unittest.TestCase):
             {}, {'requested': None}, director_roll=droll, history=hist,
         )
         uctx = spec['user_context']
-        self.assertIn('stage3', uctx['persona_anchors']['苏婉青'])
-        self.assertIn('stage1', uctx['persona_anchors']['沈知韫'])
-        self.assertEqual(uctx['cast_mind']['苏婉青']['resentment'], 15)
-        self.assertEqual(uctx['cast_mind']['苏婉青']['last_shift_kind'], 'coy_fluster')
+        # Persona anchors keep identity/voice boundaries only; no stage-acting directives.
+        self.assertIn('24岁大嫂/少奶奶·独居顶层公寓', uctx['persona_anchors']['苏婉青'])
+        self.assertIn('40岁生母/代掌董事长·常住主宅', uctx['persona_anchors']['沈知韫'])
+        self.assertNotIn('stage', uctx['persona_anchors']['苏婉青'])
+        self.assertNotIn('stage', uctx['persona_anchors']['沈知韫'])
         self.assertEqual(uctx['vigilance_brief']['xu_position'], '徐家主宅')
-        self.assertEqual(uctx['pregnancy_latent'], ['苏婉青'])
+        self.assertTrue(any('苏婉青:30' in x for x in (uctx['vigilance_brief'].get('hot') or [])))
+        # Latent pregnancy is backend privacy: it must not be surfaced in compact Stage 2 context.
+        self.assertNotIn('pregnancy_latent', uctx)
         self.assertEqual(uctx['intimate']['inter_heroine'], {'沈知韫->苏婉青': 2})
         self.assertEqual(len(uctx['intimate']['inter_heroine_pairs']), 6)
         self.assertIn('prev_turn_brief', uctx)
@@ -262,12 +271,14 @@ class BlindspotRemediationTests(unittest.TestCase):
             '', include_full_anchor=False, mode='dual_stream_v2',
             zone1_flags=z1_flags1, injected_guides=[], session_delta_out=sdelta,
         ))
-        self.assertIn('persona_stage_updates', delta_t2)
-        self.assertIn('徐念薇', delta_t2['persona_stage_updates']['characters'])
-        self.assertIn('[stage3]', delta_t2['persona_stage_updates']['characters']['徐念薇'])
-        self.assertIn('stage:徐念薇:stage3', sdelta['newly_injected_guides'])
+        # Current design freezes Zone 1 persona buckets per session; no mid-session stage patch is emitted.
+        pflags_t2 = sc.compute_zone1_persona_flags(state_t2, '')
+        self.assertEqual(pflags_t2['char_stage']['徐念薇'], 'stage3')
+        self.assertNotIn('persona_stage_updates', delta_t2)
+        self.assertNotIn('带刺偏执', json.dumps(delta_t2, ensure_ascii=False))
+        self.assertFalse(any(str(g).startswith('stage:') for g in sdelta['newly_injected_guides']))
 
-        # Turn 3 with guide already injected does NOT repeat patch
+        # Turn 3 with same frozen flags remains patch-free.
         delta_t3 = json.loads(sc.build_user_delta(
             ROOT, state_t2, {'text': '', 'index': []}, [], [], '继续聊', None, None, None,
             {'kind': 'action', 'cost': 1}, {'memory_round': 3, 'last_closed': 2, 'phase': 'ready'},
@@ -287,24 +298,53 @@ class BlindspotRemediationTests(unittest.TestCase):
         self.assertIn('带刺偏执', off_body)
 
     def test_p1_4_intimate_vigilance_and_gate5_parity(self):
-        for kw in ('搂腰', '抱住', '依偎', '腰侧', '胸口', '体温', '掌心', '反锁房门', '拉进怀里', '裙摆', '喘息'):
-            self.assertIsNotNone(sc._INTIMATE_TURN_RE.search(kw), f'_INTIMATE_TURN_RE missed: {kw}')
+        import injection_core as ic
+        import tempfile
+
+        for kw in ('搂腰', '胸口', '解开', '褪下', '耳垂', '锁骨', '大腿', '丝袜', '贴近', '接吻'):
+            self.assertTrue(sc._needs_intimate_turn(kw), f'_needs_intimate_turn missed: {kw}')
+        for nkw in ('递茶', '继续聊天', '停一下'):
+            self.assertFalse(sc._needs_intimate_turn(nkw), f'_needs_intimate_turn false positive: {nkw}')
         for vkw in ('我哥来电', '管家经过', '别穿帮', '门外脚步声'):
             self.assertTrue(sc._mentions_vigilance(vkw), f'_mentions_vigilance missed: {vkw}')
+        self.assertFalse(sc._mentions_vigilance('随便说点什么'))
 
-        # Gate 5 crowded public room suppresses coy-yield acting cue
-        crowded_st = _make_state(
-            cast=['苏婉青', '沈知韫'],
-            panels=[
-                '[系统宿主] 积分 180 | 经验值 60 | 体力 85 | 魅力 75 | 商业嗅觉 35',
-                '[沈知韫] 好感 60 | 堕落 5 | 欲望 10 | 羞耻 90 | 体力 90 | 高潮 0% | 内射 0次 | 怀孕 False | 被动 Lv.0',
-                '[苏婉青] 好感 78 | 堕落 10 | 欲望 50 | 羞耻 70 | 体力 90 | 高潮 0% | 内射 0次 | 怀孕 False | 被动 Lv.1',
-            ],
-            intimate={**ss.default_intimate(), 'privacy': 'open_public'},
-        )
-        brief_crowd = sc.compile_state_qualitative_brief(crowded_st, '')
-        self.assertIn('公开顾忌', brief_crowd)
-        self.assertNotIn('顺水留人', brief_crowd)
+        # Gate 5: crowded public room blocks coy-yield qualification unless a cognitive blindspot covers it.
+        crowded_st = ss.default_state()
+        crowded_st['panels']['沈知韫']['好感'] = 80
+        crowded_st['panels']['沈知韫']['羞耻'] = 72
+        crowded_st['panels']['沈知韫']['欲望'] = 40
+        crowded_st['panels']['沈知韫']['体力'] = 90
+        with tempfile.TemporaryDirectory() as td:
+            mem = Path(td) / 'mem.txt'
+            base_mem = ss.render_memory_txt(crowded_st, ss.default_layers())
+            mem.write_text(base_mem, encoding='utf-8')
+            blocked = set()
+            ic.process_affection_system(
+                {'沈知韫': ['欲拒还迎_嘴硬心软']},
+                {'沈知韫': ['C烈度_中度']},
+                str(mem),
+                privacy='open_public',
+                active_cast=['沈知韫', '徐念薇'],
+                coy_out=blocked,
+                stealth_blindspot_map={},
+                initiated=('沈知韫',),
+            )
+            self.assertNotIn('沈知韫', blocked)
+
+            mem.write_text(base_mem, encoding='utf-8')
+            allowed = set()
+            ic.process_affection_system(
+                {'沈知韫': ['欲拒还迎_嘴硬心软']},
+                {'沈知韫': ['C烈度_中度']},
+                str(mem),
+                privacy='open_public',
+                active_cast=['沈知韫', '徐念薇'],
+                coy_out=allowed,
+                stealth_blindspot_map={'沈知韫': 2},
+                initiated=('沈知韫',),
+            )
+            self.assertIn('沈知韫', allowed)
 
     def test_p2_1_memory_callback_penetration_and_anchor_scope(self):
         ms = ss.default_memory_store()
@@ -373,14 +413,21 @@ class BlindspotRemediationTests(unittest.TestCase):
                 '[徐念薇] 好感 30 | 堕落 0 | 欲望 0 | 羞耻 74 | 体力 90 | 高潮 0% | 内射 0次 | 怀孕 False | 被动 Lv.0',
             ],
             intimate={**ss.default_intimate(), 'scene_active': True, 'host_phys': {'desire': 35, 'vigor': 18, 'edging_streak': 0, 'fetishes': []}},
-            physiology={'徐念薇': {'pregnancy_stage': 'latent'}},
+            physiology={'徐念薇': {'pregnancy_stage': 'none'}},
+            mechanics={'pregnancy_latent_until': {'徐念薇': 3}},
         )
         pflags = sc.compute_zone1_persona_flags(st_low, '')
         self.assertEqual(pflags['char_stage']['徐念薇'], 'stage1')
 
         brief = sc.compile_state_qualitative_brief(st_low, '')
         self.assertIn('逼近断崖', brief)
-        self.assertIn('2日观察期', brief)
+        # Latent backend countdown must not leak into narrative cues.
+        self.assertNotIn('只知道周期有变化', brief)
+
+        st_observed = copy.deepcopy(st_low)
+        st_observed['physiology'] = {'徐念薇': {'pregnancy_stage': 'observed'}}
+        brief_observed = sc.compile_state_qualitative_brief(st_observed, '')
+        self.assertIn('只知道周期有变化，尚未确认原因，不推断结果', brief_observed)
 
     def test_r3_xu_chengye_list_vigilance_and_hidden_trace_filter(self):
         import injection_core as ic

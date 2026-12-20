@@ -161,17 +161,18 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertEqual(parsed['anchor'], 'incremental_delta')
         self.assertNotIn('accepted_history', parsed)
         self.assertNotIn('sensory_lens', parsed)
-        # Expanded intimate turn regex covers warm/sensual/fetish/item phrases
+        # Intimate turn regex covers current sensual/contact triggers
         for sample in (
-            '蹲下替她按揉酸胀的脚踝',
+            '轻吻她的耳垂',
             '轻轻摩挲她修长偏凉的手指',
             '贴近嗅着她发间的沐浴露体香',
-            '趁她转身往杯里滴入催情桃露',
-            '掌心抹上热感精油轻抚她肩背',
-            '替她把滑落的吊带肩带扶回肩头',
-            '在主卧镜柜下沿暗中安装针孔摄像头',
+            '替她解开衬衫领口',
+            '掌心贴着她大腿内侧',
+            '指尖掠过她丝袜边缘',
+            '搂腰把她带进怀里',
         ):
             self.assertTrue(sc._needs_intimate_turn(sample), f'Expected intimate match for: {sample}')
+        self.assertFalse(sc._needs_intimate_turn('坐下来喝茶'))
 
     def test_parse_stream_story_complete_and_partial(self):
         script = (
@@ -454,7 +455,7 @@ class StoryCompilerTests(unittest.TestCase):
     def test_zone0_slimming_and_drama3_syntax_unified(self):
         z0 = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='faithful')
         self.assertLess(len(z0), 11500, f'Zone 0 should stay lean (<11500 chars), got {len(z0)}')
-        for required in ('一幕一位移', '[MOVE:', 'surprise_directive', '4000字', '<whisper>', '<slow>', 'Drama 3'):
+        for required in ('跨登记地点', '[MOVE:', 'surprise_directive', '4000字', '<whisper>', '<slow>', 'Drama 3'):
             self.assertIn(required, z0)
         self.assertNotIn('合法Fish英文方括号声学标签', z0)
         self.assertNotIn('每幕五条硬基线', z0)
@@ -520,12 +521,16 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertIn('char.徐志北', z0_f)
         self.assertNotIn('※索引key※', z0_f)
         self.assertNotIn('系统推演：当前可选行动', z0_f)
-        self.assertIn('[D:徐志北] 我顺路过来看看你忙完没有', z0_n)
-        self.assertIn('[D:徐志北] 我顺路过来看看你忙完没有', z0_f)
-        self.assertNotIn('[D:徐志北] 我顺路过来看看你忙完没有', z0_s)
+        self.assertIn('主角档位（自然流畅）', z0_n)
+        self.assertIn('自然连贯 [D:徐志北]', z0_n)
+        self.assertIn('主角档位（克制忠实）', z0_f)
+        self.assertIn('≤5句忠实 [D:徐志北]', z0_f)
+        self.assertIn('主角档位（仅动作感官）', z0_s)
+        self.assertIn('禁输出 [D:徐志北]', z0_s)
+        self.assertNotIn('自然连贯 [D:徐志北]', z0_s)
         self.assertNotIn('[D:晚辈] 行，我知道了', z0_s)
-        self.assertIn('正面节奏示范', z0_f)
-        self.assertIn('正面质感示范', z0_f)
+        self.assertIn('自然活人口语', z0_f)
+        self.assertIn('直白形体与动态着装反差', z0_f)
 
         state3 = dict(self.state, cast=['沈知韫', '苏婉青', '徐念薇'])
         z1_n = sc.build_zone1_scene(ROOT, state3, state3['cast'], [], self.memory_text, mode='dual_stream_v2', protagonist_style='natural')
@@ -571,9 +576,9 @@ class StoryCompilerTests(unittest.TestCase):
             ],
             items=[{'id': 'ITEM-001', 'name': '温热精油', 'quantity': 1, 'fields': {'描述': '精油'}}],
         )
-        brief = sc.compile_state_qualitative_brief(rich_state, self.memory_text)
+        brief = sc.compile_state_qualitative_brief(rich_state, self.memory_text, text='抚摸她的腰')
         self.assertIn('近轮连续高压接触(2轮', brief)
-        self.assertIn('眼线身份已被宿主当面揭穿', brief)
+        self.assertIn('此前身份已经揭穿，尚无有效掩护承诺', brief)
         self.assertNotIn('主宅探访见闻事后会向丈夫徐承邺汇报', brief)
 
         proj = {
@@ -830,7 +835,7 @@ class StoryCompilerTests(unittest.TestCase):
                 elapsed_hours=0, roll_home=False, active_cast=['苏婉青'],
                 event_evidences={'苏婉青': '公寓门禁记录显示访客深夜离开。'},
                 traces={'苏婉青': [{'kind': 'mark', 'desc': '颈侧红痕', 'turns': 3}]},
-                intel_state={'consumed': ['INTEL-002']},
+                intel_state={'consumed': ['INTEL-002'], 'su_defection_confirmed': True},
                 su_stats={'好感': 75, '羞耻': 45},
                 enforce_channel_gate=True,
             )
@@ -928,7 +933,7 @@ class StoryCompilerTests(unittest.TestCase):
                 {'沈知韫': ['眼线汇报']},
                 active_cast=['沈知韫', '苏婉青'],
                 event_evidences={'沈知韫': '苏婉青悄悄留意到两人的异样动静。'},
-                intel_state={'consumed': ['INTEL-002']},
+                intel_state={'consumed': ['INTEL-002'], 'su_defection_confirmed': True},
                 su_stats={'好感': 75, '羞耻': 45},
                 enforce_channel_gate=True,
                 log_blocked=False,
@@ -975,9 +980,9 @@ class StoryCompilerTests(unittest.TestCase):
 
         # 3. Charm <68 penalty tier + fluid lock creampie >=3 floor (58 vs 54)
         low_c = ic.charm_tier_info(64)
-        self.assertEqual(low_c['name'], '气场受挫')
-        self.assertEqual(low_c['release_vigor_cost'], 14)
-        self.assertEqual(low_c['bt_floor'], 75)
+        self.assertEqual(low_c['name'], '朴素直接')
+        self.assertEqual(low_c['release_vigor_cost'], 12)
+        self.assertEqual(low_c['bt_floor'], 70)
         self.assertEqual(ic.charm_tier_info(70)['name'], '清俊克制')
         self.assertEqual(ic.fluid_lock_floor_for_turns(5, creampie_count=0), 54)
         self.assertEqual(ic.fluid_lock_floor_for_turns(5, creampie_count=3), 58)
@@ -1008,19 +1013,19 @@ class StoryCompilerTests(unittest.TestCase):
 
             # High aff keeps >60 tier (-6 for SHAME_04); stacked mitigations capped at 75% (min -2 on -6)
             aff_lv3 = ic.process_affection_system({}, {'沈知韫': ['C烈度_重度']}, str(mp))['沈知韫']
-            self.assertEqual(aff_lv3, 77)  # raw -6 (>60 tier), Lv.2+ *0.5 -> -3
+            self.assertEqual(aff_lv3, 74)  # raw -6 (>60 tier), passive Lv.3 does not mitigate heavy SHAME_04
             aff_stacked = ic.process_affection_system(
                 {}, {'沈知韫': ['C烈度_重度']}, str(mp),
                 business_leverage=True, host_charm=95,
             )['沈知韫']
-            self.assertEqual(aff_stacked, 78)  # 75% cap on -6 -> -2 (never 0 on heavy C)
+            self.assertEqual(aff_stacked, 77)  # business leverage halves -6 -> -3 (above 75% cap floor -2)
             st['panels']['沈知韫']['被动'] = 4
             mp.write_text(save_store.render_memory_txt(st, save_store.default_layers()), encoding='utf-8')
             aff_lv4 = ic.process_affection_system(
                 {}, {'沈知韫': ['C烈度_重度']}, str(mp),
                 control_map={'沈知韫': 20},
             )['沈知韫']
-            self.assertEqual(aff_lv4, 77)  # raw -6 * 0.5 -> -3
+            self.assertEqual(aff_lv4, 74)  # control alone does not soften heavy SHAME_04 drop
 
             # 6. Same-turn shame_cap clamp after depravity rise + clean A-tier gentle recovery (+5 cap 30) + nap +15
             prev_paths = (ic.BASE_DIR, ic.DATA_DIR, ic.MEMORY_FILE, ic.ITEM_FILE, ic.DATA_JSON_FILE)
@@ -1037,14 +1042,15 @@ class StoryCompilerTests(unittest.TestCase):
                     None, 1, action_category='C', active_cast=['沈知韫'],
                 )
                 st_c_after, _, _ = save_store.load_bundle(td)
-                # depravity becomes 15 -> shame_cap = 100 - int(15*0.6) = 91 -> clamped <= 91
-                self.assertLessEqual(st_c_after['panels']['沈知韫']['羞耻'], 91)
+                # C轻 interaction reduces shame 98 -> 96 (depravity remains 0, cap 100) and stamina 20 -> 18
+                self.assertEqual(st_c_after['panels']['沈知韫']['羞耻'], 96)
+                self.assertEqual(st_c_after['panels']['沈知韫']['体力'], 18)
 
                 st['panels']['沈知韫'].update({'体力': 20, '欲望': 10})
                 save_store.save_bundle(td, st, save_store.default_layers())
                 ic.apply_story_events({}, None, 2, action_category='A', active_cast=['沈知韫'])
                 st_a_after, _, _ = save_store.load_bundle(td)
-                self.assertEqual(st_a_after['panels']['沈知韫']['体力'], 25)
+                self.assertEqual(st_a_after['panels']['沈知韫']['体力'], 20)
             finally:
                 ic.BASE_DIR, ic.DATA_DIR, ic.MEMORY_FILE, ic.ITEM_FILE, ic.DATA_JSON_FILE = prev_paths
 
@@ -1057,9 +1063,9 @@ class StoryCompilerTests(unittest.TestCase):
             st['panels']['系统宿主'].update({'积分': 0, '经验值': 0, '商业嗅觉': 80})
             mp.write_text(save_store.render_memory_txt(st, save_store.default_layers()), encoding='utf-8')
             host_res = ic.process_host_system(['侵蚀_防线坍塌', '商业_信息获取'], {}, str(mp))
-            # track1=(32,22) + 50% track3=(3,2) => (35,24); +15% => (40,28)
-            self.assertEqual(host_res['积分'], 35 + round(35 * 0.15))
-            self.assertEqual(host_res['经验值'], 24 + round(24 * 0.15))
+            # 深局棋手(嗅觉80+)主轨36积分/25经验 + 商业嗅觉独立+4
+            self.assertEqual(host_res['积分'], 36)
+            self.assertEqual(host_res['经验值'], 25)
             self.assertEqual(host_res['商业嗅觉'], 84)  # +4 independent
 
             st_v = save_store.default_state()
@@ -1078,7 +1084,17 @@ class StoryCompilerTests(unittest.TestCase):
         st_i = save_store.default_state()
         st_i['panels']['系统宿主']['魅力'] = 72
         st_i['intimate']['body_dev']['沈知韫']['foot'] = 44
+        st_i['intimate']['scene_active'] = True
         st_i['intimate']['host_phys'] = {'desire': 90, 'climax': 85, 'vigor': 50, 'release_count': 0, 'edging_streak': 2, 'fetishes': []}
+        body_facts = [
+            {
+                'order': i, 'message_index': 0, 'offset': 0, 'evidence': zone,
+                'kind': 'touch', 'heroine': '沈知韫', 'initiator': '徐志北', 'target': '沈知韫',
+                'region': zone, 'observers': [], 'occurred': True, 'result': 'confirmed',
+                'zone': zone, 'eligible': True,
+            }
+            for i, zone in enumerate(['oral', 'chest', 'foot', 'hand'])
+        ]
         meta = ic.advance_intimate_state(
             st_i,
             {'shame_events': {'沈知韫': ['C烈度_深度']}},
@@ -1086,6 +1102,7 @@ class StoryCompilerTests(unittest.TestCase):
             active_cast=['沈知韫'],
             category='C',
             charm_gained_this_turn=True,
+            facts=body_facts,
         )
         # Only 2 zones developed (signature 'foot' prioritized + 1 other)
         developed = [z for z, v in st_i['intimate']['body_dev']['沈知韫'].items() if (v > 0 and z != 'foot') or (z == 'foot' and v > 44)]
@@ -1111,6 +1128,7 @@ class StoryCompilerTests(unittest.TestCase):
         st_b['panels']['系统宿主']['商业嗅觉'] = 85
         st_b['panels']['沈知韫']['怀孕'] = True
         st_b['intel']['leverage_charges'] = 2
+        st_b['intimate']['scene_active'] = True
         st_b['intimate']['host_phys'].update({'desire': 90, 'climax': 85, 'edging_streak': 3, 'vigor': 12})
         mem_b = save_store.render_memory_txt(st_b, save_store.default_layers())
         brief_b = sc.compile_state_qualitative_brief(
@@ -1120,6 +1138,7 @@ class StoryCompilerTests(unittest.TestCase):
                 'panels': [ln for ln in mem_b.splitlines() if ln.startswith('[') and ']' in ln],
                 'presence': {},
                 'intimate': st_b['intimate'],
+                'physiology': {'沈知韫': {'pregnancy_stage': 'observed'}},
             },
             mem_b,
         )
@@ -1127,7 +1146,7 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertIn('极限控场', brief_b)
         self.assertIn('动作略沉', brief_b)
         self.assertIn('商业牵制底气（余2次', brief_b)
-        self.assertIn('孕期易倦', brief_b)
+        self.assertIn('只知道周期有变化', brief_b)
 
         # 10. Event registry table sync in 一键注入指南.txt & frontend parity checks
         reg = rr._event_registry(ROOT, ic)
@@ -1159,9 +1178,9 @@ class StoryCompilerTests(unittest.TestCase):
             'npc_mind': st['npc_mind'],
         }
         brief = sc.compile_state_qualitative_brief(state3, mem_txt)
-        self.assertIn('天然偏护信任', brief)
-        self.assertIn('明显松动热络', brief)
-        self.assertIn('态度明显收冷', brief)
+        self.assertIn('近期关系变化+4', brief)
+        self.assertIn('近期关系变化-3', brief)
+        self.assertIn('记录类型未标注（仅供判断）', brief)
         self.assertNotIn('好感82/羞耻100/堕落0', brief)
         self.assertNotIn('凡人体质', brief)
         self.assertNotIn('好感天花板85未解锁', brief)
@@ -1206,12 +1225,12 @@ class StoryCompilerTests(unittest.TestCase):
         # 3 & 4. Pillar 3 & 4: Zone 0 anti-puppetry, Zone 2 cast_mind (cast-only), scene_entry_residue (turn 1 only), lateral hint
         z0 = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='faithful')
         self.assertLess(len(z0), 9600)
-        for token in ('活人演法与自然交锋', '斜向回应', '合理误判', '彼此直接搭话'):
+        for token in ('活人本位与实感推进', '人物各有正在处理的事务', '紧扣眼前证据与在场关系决定她如何接话', '也会判断失误'):
             self.assertIn(token, z0)
 
         z1 = sc.build_zone1_scene(ROOT, state3, state3['cast'], [], mem_txt, mode='dual_stream_v2')
         self.assertLess(len(z1), 8500)
-        self.assertIn('活人骨相·主动/盲区/横向反应', z1)
+        self.assertIn('【关系敏感度与伦理盲区】', z1)
 
         proj = {'text': '【L1】周日午宴', 'current': None, 'index': [], 'transfers': {}, 'limits': {'round_chars': 600}}
         d1 = json.loads(sc.build_user_delta(
@@ -1226,8 +1245,8 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertNotIn('徐承邺', d1['cast_mind']['people'])
         self.assertIn('scene_entry_residue', d1)
         self.assertIn('沈知韫', d1['scene_entry_residue']['moments'])
-        self.assertIn('彼此直接接话', d1['output_format'])
-        self.assertIn('演法锚点', d1['output_format'])
+        self.assertIn('自然交锋', d1['output_format'])
+        self.assertIn('各自知情范围与性格防线', d1['output_format'])
 
         # Turn 2 in same place omits scene_entry_residue
         d2 = json.loads(sc.build_user_delta(
@@ -1250,7 +1269,7 @@ class StoryCompilerTests(unittest.TestCase):
         )
         self.assertLess(len(settle['system_prompt']), 12500)
         self.assertIn('mind_updates', settle['system_prompt'])
-        self.assertIn('cast_mind', settle['user_context'])
+        self.assertIn('director_context', settle['user_context'])
 
         # 6. Post-audit hardening assertions (P1-1 / P1-2 / P1-3 / P2-1 / P2-2)
         # P1-1: prologue_active suppresses scene_entry_residue on Turn 1 unless move_player
@@ -1418,7 +1437,7 @@ class StoryCompilerTests(unittest.TestCase):
         required_12_triggers = (
             '羞耻>70', '主动破锁_30阶梯', '苏婉青_真相揭露', '触发高潮_绝顶清算',
             '自慰_暗中纾解', '解离保护', '外地', '内射',
-            'effective_progress', '优雅掌控_魅力精进', '确诊怀孕', '体力 ≤ 15',
+            'effective_progress', '优雅掌控_魅力精进', '完成验孕', '≤15禁高负荷',
         )
         for marker in required_12_triggers:
             self.assertIn(marker, s2_sys, f'Stage 2 system_prompt lost critical AI tagging trigger: {marker}')
@@ -1689,11 +1708,22 @@ class StoryCompilerTests(unittest.TestCase):
         ]
         self.assertEqual(sc.analyze_recent_prose_rhythm(clean_history, current_cast=['沈知韫'], intimate_active=False), '')
 
-        # 4. Deterministic rhythm variation roulette fires on daily continuation turns, suppressed on surprise/intimate
-        cue1 = sc._pick_rhythm_variation_cue(clean_history, scene_turns=2, intimate_active=False, has_surprise=False, has_breakout=False)
-        self.assertTrue(bool(cue1))
-        self.assertEqual(sc._pick_rhythm_variation_cue(clean_history, scene_turns=2, intimate_active=True), '')
-        self.assertEqual(sc._pick_rhythm_variation_cue(clean_history, scene_turns=2, has_surprise=True), '')
+        # 4. Daily broadcaster-pause cue fires normally but is suppressed in intimate scenes, while clean prose stays silent
+        pause_slop = [
+            {'id': 'g1', 'messages': [
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[pause] 先这样。[pause] 明天再说。[pause] 别催。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[pause] 账我看过了。[pause] 回头谈。[pause] 先回吧。'},
+            ]},
+            {'id': 'g2', 'messages': [
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[pause] 不是这句。[pause] 你记错了。[pause] 再说。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[pause] 先放着。[pause] 明天核。[pause] 出去。'},
+            ]},
+        ]
+        daily_cue = sc.analyze_recent_prose_rhythm(pause_slop, current_cast=['沈知韫'], intimate_active=False)
+        self.assertIn('[pause]', daily_cue)
+        intimate_cue = sc.analyze_recent_prose_rhythm(pause_slop, current_cast=['沈知韫'], intimate_active=True)
+        self.assertNotIn('[pause]', intimate_cue)
+        self.assertEqual(sc.analyze_recent_prose_rhythm(clean_history, current_cast=['沈知韫'], intimate_active=True), '')
 
         # 5. Markdown **bold** sanitizer: heroine short bold -> <emphasis>, narration/action/protagonist -> stripped plain
         raw_md = (
@@ -1720,7 +1750,7 @@ class StoryCompilerTests(unittest.TestCase):
         z0_silent = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='silent')
         self.assertNotIn('南城那块地', z0_faithful)
         self.assertNotIn('账得算清', z0_faithful)
-        self.assertIn('告别文言散文腔与电报式碎短句', z0_faithful)
+        self.assertIn('拒绝电报式碎短句', z0_faithful)
         self.assertNotIn('[D:徐志北] 我顺路过来看看你忙完没有', z0_silent)
 
     def test_phase3_radars_and_intimate_threshold(self):
@@ -1746,14 +1776,14 @@ class StoryCompilerTests(unittest.TestCase):
             ]},
         ]
         hint_daily = sc.analyze_recent_prose_rhythm(save_like_hist, current_cast=['沈知韫'], intimate_active=False)
-        self.assertIn('电报体', hint_daily)
-        self.assertIn('缺少[A:徐志北]', hint_daily)
+        self.assertIn('近两幕短句较多', hint_daily)
+        self.assertIn('近两幕主角参与较少', hint_daily)
         self.assertIn('旁观者点评局势', hint_daily)
 
         # Intimate active suppresses telegraphic dialogue cue (breathy short gasps are intentional)
         hint_intl = sc.analyze_recent_prose_rhythm(save_like_hist, current_cast=['沈知韫'], intimate_active=True)
-        self.assertNotIn('电报体', hint_intl)
-        self.assertIn('缺少[A:徐志北]', hint_intl)
+        self.assertNotIn('近两幕短句较多', hint_intl)
+        self.assertIn('近两幕主角参与较少', hint_intl)
         self.assertIn('旁观者点评局势', hint_intl)
 
         # 2. Dynamic prop echo threshold raised to >= 4: 3 mentions across 2 turns should NOT be flagged
@@ -1764,52 +1794,54 @@ class StoryCompilerTests(unittest.TestCase):
         hot_props, _ = sc._extract_dynamic_prop_echoes(mild_prop_hist)
         self.assertNotIn('文件', hot_props)
 
-        # 3. _needs_intimate_zone1 relaxed threshold: des>=35 / dep>=10 / shame<=85 loads intimate craft
-        warm_state = {
+        # 3. _needs_intimate_zone1 strictly gates on active intimate scene (and not contact_stopped)
+        active_state = {
+            'cast': ['沈知韫'],
+            'panels': ['[沈知韫] 好感 86 | 羞耻 96 | 欲望 36 | 堕落 0 | 高潮 0 | 体力 95 | 被动 Lv.1'],
+            'intimate': {'scene_active': True},
+        }
+        stopped_state = {
+            'cast': ['沈知韫'],
+            'panels': ['[沈知韫] 好感 86 | 羞耻 96 | 欲望 36 | 堕落 0 | 高潮 0 | 体力 95 | 被动 Lv.1'],
+            'intimate': {'scene_active': True},
+            'contact_stopped': True,
+        }
+        calm_state = {
             'cast': ['沈知韫'],
             'panels': ['[沈知韫] 好感 86 | 羞耻 96 | 欲望 36 | 堕落 0 | 高潮 0 | 体力 95 | 被动 Lv.1'],
             'intimate': {'scene_active': False},
         }
-        calm_state = {
-            'cast': ['沈知韫'],
-            'panels': ['[沈知韫] 好感 86 | 羞耻 96 | 欲望 10 | 堕落 0 | 高潮 0 | 体力 95 | 被动 Lv.1'],
-            'intimate': {'scene_active': False},
-        }
-        self.assertTrue(sc._needs_intimate_zone1(warm_state, ''))
+        self.assertTrue(sc._needs_intimate_zone1(active_state, ''))
+        self.assertFalse(sc._needs_intimate_zone1(stopped_state, ''))
         self.assertFalse(sc._needs_intimate_zone1(calm_state, ''))
 
     def test_kinship_drought_sensual_rotation_mixed_action_split_and_mid_move(self):
-        # 1. Kinship address drought radar across all 4 core family lines (mother / sister-in-law / elder-sister / elder-brother)
-        bare_you_hist = [
-            {'id': 'k1', 'messages': [
-                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '你这咖啡都凉透了，别老拿凉咖啡顶着晚饭。'},
-                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[dry] 你倒是查得清楚，连我抽屉里放什么都知道。'},
-                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '上回你喝两口就说太咸，这回我先尝过了。'},
-                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[warm] 行了，坐下吧，站着我仰头说话累。'},
-            ]},
-            {'id': 'k2', 'messages': [
-                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '你这只鞋挂了一晚上，我看着难受。'},
-                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[wary] 干什么，就喝个汤还得起身巡场子。'},
-                {'kind': 'dialogue', 'speaker': '徐志北', 'text': '那你刚才干嘛往回缩，明天我还接着送。'},
-                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '[teasing] 明天还送？你确定你坚持得了。'},
-            ]},
-        ]
-        kin_hint = sc.analyze_recent_prose_rhythm(bare_you_hist, current_cast=['沈知韫'], intimate_active=False)
-        self.assertIn('全用裸「你」', kin_hint)
-        self.assertIn('沈知韫', kin_hint)
+        # 1. Kinship seniority guard catches mislabeling 二姐徐念薇 as 妹妹, while accepting 二姐 and ignoring out-of-cast/徐承邺
+        kin_bad_narr = sc._detect_xnw_kinship_inversion(
+            {'徐念薇'}, [{'kind': 'narration', 'speaker': '', 'text': '他伸手摸了摸妹妹的头发。'}]
+        )
+        self.assertEqual(kin_bad_narr['term'], '妹妹')
+        self.assertEqual(kin_bad_narr['source'], 'narration')
 
-        # Adding natural kinship address suppresses the drought cue immediately
-        natural_kin_hist = json.loads(json.dumps(bare_you_hist, ensure_ascii=False))
-        natural_kin_hist[0]['messages'][0]['text'] = '妈，你这咖啡都凉透了，别老拿凉咖啡顶着晚饭。'
-        self.assertNotIn('全用裸「你」', sc.analyze_recent_prose_rhythm(natural_kin_hist, current_cast=['沈知韫'], intimate_active=False))
+        kin_bad_dialog = sc._detect_xnw_kinship_inversion(
+            {'徐念薇'}, [{'kind': 'dialogue', 'speaker': '沈知韫', 'text': '妹妹，画展准备得怎么样了？'}]
+        )
+        self.assertEqual(kin_bad_dialog['term'], '妹妹')
 
-        # Verify sister-in-law & elder-sister drought cues work symmetrically
-        su_hist = json.loads(json.dumps(bare_you_hist, ensure_ascii=False))
-        for t in su_hist:
-            for m in t['messages']:
-                if m['speaker'] == '沈知韫':
-                    m['speaker'] = '苏婉青'
-        self.assertIn('苏婉青', sc.analyze_recent_prose_rhythm(su_hist, current_cast=['苏婉青'], intimate_active=False))
+        self.assertIsNone(sc._detect_xnw_kinship_inversion(
+            {'徐念薇'}, [{'kind': 'dialogue', 'speaker': '沈知韫', 'text': '二姐，画展准备得怎么样了？'}]
+        ))
+        self.assertIsNone(sc._detect_xnw_kinship_inversion(
+            {'沈知韫'}, [{'kind': 'narration', 'speaker': '', 'text': '他伸手摸了摸妹妹的头发。'}]
+        ))
+        self.assertIsNone(sc._detect_xnw_kinship_inversion(
+            {'徐念薇'}, [{'kind': 'dialogue', 'speaker': '徐承邺', 'text': '妹妹，外面风大。'}]
+        ))
+        guard_res = sc.guardrail_check(
+            ROOT, '徐家主宅', ['沈知韫', '徐念薇'],
+            [{'kind': 'dialogue', 'speaker': '沈知韫', 'text': '妹妹，画展准备得怎么样了？'}],
+        )
+        self.assertTrue(any(sig.get('code') == 'GUARD_XNW_KINSHIP' for sig in (guard_res.get('review_signals') or ())), guard_res)
 
         # 2. Sensual motif near-duplicate repetition radar catches real save Seg 1/2/4 black-silk/heel repeats
         repeat_sensual_hist = [
@@ -1824,19 +1856,32 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertIn('黑丝透肤/粉白光', rep_hint)
         self.assertIn('高跟鞋半脱/悬晃', rep_hint)
 
-        # 3. 4-facet deterministic rotation in pov_gaze_anchor yields 4 distinct focal cues across consecutive turns
+        # 3. Deterministic taboo-friction anchor prioritizes the mentioned present heroine and its ordering is stable
         proj = {'text': '', 'current': None, 'index': [], 'transfers': {}, 'limits': {}}
-        st_shen = dict(self.state, location='公司', cast=['沈知韫'])
-        gaze_anchors = set()
-        for n_hist in range(4):
-            fake_hist = [{'id': f'h{i}', 'messages': []} for i in range(n_hist)]
+        st_three = {
+            **self.state,
+            'location': '徐家主宅',
+            'cast': ['沈知韫', '苏婉青', '徐念薇'],
+            'panels': [
+                '[系统宿主] 体力 100 | 积分 50 | 经验值 0 | 魅力 50 | 商业嗅觉 50',
+                '[沈知韫] 好感 50 | 羞耻 80 | 体力 100 | 欲望 60 | 堕落 10 | 怀孕 False',
+                '[苏婉青] 好感 50 | 羞耻 80 | 体力 100 | 欲望 60 | 堕落 10 | 怀孕 False',
+                '[徐念薇] 好感 50 | 羞耻 80 | 体力 100 | 欲望 60 | 堕落 10 | 怀孕 False',
+            ],
+            'intimate': {'scene_active': False, 'privacy': 'locked_private', 'present_actors': ['沈知韫', '苏婉青', '徐念薇']},
+        }
+        anchors = []
+        for probe in ('妈，先冷静。', '嫂子，别怕。', '二姐，慢一点。'):
             d_obj = json.loads(sc.build_user_delta(
-                ROOT, st_shen, proj, fake_hist, [], '聊聊近况', None,
+                ROOT, st_three, proj, [], [], probe, None,
                 None, None, None, {'clock': {'day': 1, 'time': '20:00'}, 'memory_round': 1, 'phase': 'ready'},
                 self.memory_text, include_full_anchor=False, mode='dual_stream_v2', protagonist_style='natural',
             ))
-            gaze_anchors.add(d_obj.get('pov_gaze_anchor', ''))
-        self.assertEqual(len(gaze_anchors), 4)
+            anchors.append(str(d_obj.get('taboo_friction_anchor') or ''))
+        self.assertEqual(len(set(anchors)), 3)
+        self.assertIn('母子血缘与守寡体面', anchors[0])
+        self.assertIn('大嫂名分', anchors[1])
+        self.assertIn('姐弟名分', anchors[2])
 
         # 4. Deterministic [A:non-protagonist] mixed protagonist action auto-split (Python + JS parity)
         raw_mixed = (
@@ -1885,29 +1930,30 @@ class StoryCompilerTests(unittest.TestCase):
         self.assertEqual(js_msgs[2]['speaker'], '沈知韫')
 
     def test_mother_obsession_optional_cue_and_anti_checklist_cooldown(self):
-        # 1. Silent when Shen Zhiyun is not present
+        # 1. Silent when no heroine is present
         self.assertEqual(
-            sc._pick_mother_obsession_cue([], current_cast=['苏婉青'], player_text='问起大哥和公司近况'),
+            sc._build_protagonist_wound_trigger([], '问起大哥和公司近况', []),
             '',
         )
         # 2. Silent on plain neutral chat with no contextual trigger
         self.assertEqual(
-            sc._pick_mother_obsession_cue([], current_cast=['沈知韫'], player_text='拉开窗帘看外头雨势'),
+            sc._build_protagonist_wound_trigger(['沈知韫'], '拉开窗帘看外头雨势', []),
             '',
         )
-        # 3. Fires optional non-mandatory cue when contextual trigger hits & not on cooldown
-        cue_div = sc._pick_mother_obsession_cue(
-            [], current_cast=['沈知韫'], player_text='顺口问起大哥在外的并购动向',
+        # 3. Fires optional non-mandatory wound cue when contextual trigger hits & not on cooldown
+        cue_div = sc._build_protagonist_wound_trigger(
+            ['沈知韫'], '顺口问起大哥在外的并购动向', [],
         )
-        self.assertIn('对母隐秘占有·可选微显', cue_div)
-        self.assertIn('非必写', cue_div)
-        cue_crack = sc._pick_mother_obsession_cue(
-            [{'messages': [{'kind': 'action', 'speaker': '沈知韫', 'text': '她疲惫地按了按眉心，耳根泛红。'}]}],
-            current_cast=['沈知韫'],
-            player_text='走近半步看着她',
+        self.assertIn('【主角心底暗涌刺点】', cue_div)
+        self.assertIn('十二年', cue_div)
+        self.assertIn('行动立场全归玩家', cue_div)
+        cue_crack = sc._build_protagonist_wound_trigger(
+            ['沈知韫'],
+            '走近半步看着她',
+            [{'messages': [{'kind': 'narration', 'speaker': '', 'text': '她把董事会文件推到一边，语气淡得像在划清界限。'}]}],
         )
-        self.assertIn('对母隐秘占有·可选微显', cue_crack)
-        self.assertIn('软肋', cue_crack)
+        self.assertIn('【主角心底暗涌刺点】', cue_crack)
+        self.assertIn('隐秘执念', cue_crack)
 
         # 4. 2-turn cooldown suppresses cue if either of the last 2 turns already surfaced obsession
         hist_one_hit = [
@@ -1915,8 +1961,8 @@ class StoryCompilerTests(unittest.TestCase):
             {'messages': [{'kind': 'narration', 'speaker': '', 'text': '书房灯光安静地洒在桌面。'}]},
         ]
         self.assertEqual(
-            sc._pick_mother_obsession_cue(
-                hist_one_hit, current_cast=['沈知韫'], player_text='问起大哥与公司账目',
+            sc._build_protagonist_wound_trigger(
+                ['沈知韫'], '问起大哥与公司账目', hist_one_hit,
             ),
             '',
         )
@@ -1989,9 +2035,10 @@ class StoryCompilerTests(unittest.TestCase):
         )
         self.assertFalse(any(sig.get('code') == 'S01_SU_SPY' for sig in (res_exempt.get('review_signals') or ())), res_exempt)
 
-        # 3. S02_SHEN_LEDGER solo scene surface_cover preserves 反利用 without raw taboo keyword 眼线
+        # 3. S02_SHEN_LEDGER solo scene replaces locked branch with surface_cover without raw taboo keyword 眼线
         z1_shen = sc.build_zone1_scene(ROOT, self.state, ['沈知韫'], memory_text=self.memory_text)
-        self.assertIn('反利用', z1_shen)
+        self.assertIn('具体分部走账疑点暂不公开', z1_shen)
+        self.assertNotIn('心知肚明苏婉青是眼线', z1_shen)
         self.assertNotIn('眼线', z1_shen)
 
         # 4. Offstage [T:场外角色] is rejected directly by guardrail_check
@@ -2004,8 +2051,8 @@ class StoryCompilerTests(unittest.TestCase):
     def test_ooc_anti_homogenization_guardrails(self):
         # 1. Zone 0 contains silent thinking anti-OOC verification gate
         z0 = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='natural')
-        self.assertIn('防OOC与防同质化内检', z0)
-        self.assertIn('不可让渡内核', z0)
+        self.assertIn('【输出前自检】', z0)
+        self.assertIn('未代做重大决定', z0)
 
         # 2. Biz 80/100 privileges fix 养子 typo and avoid submissive collapse while preserving compatibility prefixes
         st_high = {
@@ -2021,21 +2068,24 @@ class StoryCompilerTests(unittest.TestCase):
             'intimate': {'privacy': 'locked_private', 'scene_active': False},
         }
         brief = sc.compile_state_qualitative_brief(st_high, self.memory_text)
-        self.assertIn('80阶资本上位者气场', brief)
-        self.assertIn('100阶继承者令箭', brief)
-        self.assertIn('深渊支配Lv.4', brief)
+        self.assertIn('【80阶商业谈判】', brief)
+        self.assertIn('【100阶继承者令箭】', brief)
+        self.assertIn('继承者视野', brief)
+        self.assertIn('深局棋手', brief)
         self.assertNotIn('被养子拿捏', brief)
         self.assertNotIn('全心托底愿顺从掌局', brief)
         self.assertNotIn('彻底倒戈依附', brief)
         # Differentiated yielding directives for all three heroines
-        self.assertIn('女王私密反差', brief)
-        self.assertIn('清醒柔媚倒戈', brief)
-        self.assertIn('冷傲带刺偏心', brief)
+        self.assertIn('病态母性独占', brief)
+        self.assertIn('偷情共犯', brief)
+        self.assertIn('清醒共毁的偏执共犯', brief)
 
-        # 3. Stage3 spine slicing preserves invariant core and marks private-only domain
+        # 3. Stage3 spine slicing preserves all three tiers and masks the locked secret branch
         z1_s3 = sc.build_zone1_scene(ROOT, st_high, ['沈知韫'], [], self.memory_text, mode='dual_stream_v2')
-        self.assertIn('不可让渡内核与认知指纹', z1_s3)
-        self.assertIn('【仅私密亲密边界】', z1_s3)
+        for trait in ('[高墙]', '[撕扯]', '[深渊共犯]'):
+            self.assertIn(trait, z1_s3)
+        self.assertIn('具体分部走账疑点暂不公开', z1_s3)
+        self.assertNotIn('心知肚明苏婉青是眼线', z1_s3)
 
         # 4. World beats catalog contains agency beats and 3 phases for CLK_SZY
         import story_progression as sp
@@ -2132,7 +2182,7 @@ class StoryCompilerTests(unittest.TestCase):
 
     def test_intimate_heroine_differentiation_cards_and_calm_isolation(self):
         projection = {'text': '【L1】测试', 'current': None, 'index': [], 'transfers': {}, 'limits': {'round_chars': 600}}
-        # 1. Calm daily turn must NOT inject intimate_heroine_acting_card
+        # 1. Calm daily turn must NOT inject intimate transient fields
         calm_st = {
             **self.state,
             'cast': ['沈知韫'],
@@ -2143,16 +2193,18 @@ class StoryCompilerTests(unittest.TestCase):
             None, None, None, {'clock': {'day': 1, 'time': '09:30'}, 'memory_round': 1, 'phase': 'ready'},
             self.memory_text, include_full_anchor=False, mode='dual_stream_v2',
         ))
+        self.assertNotIn('intimate_mode', calm_delta)
+        self.assertNotIn('taboo_friction_anchor', calm_delta)
         self.assertNotIn('intimate_heroine_acting_card', calm_delta)
 
-        # 2. Each heroine gets a distinct stage-aware acting card + negative constraints + few-shot sample
+        # 2. Each heroine gets a distinct taboo-friction anchor without bleeding other heroines' framing
         expected_markers = {
-            '沈知韫': ('神坛跌落', '上位反噬', '严禁写成哭哭啼啼求饶'),
-            '苏婉青': ('外媚内怯', '偷情背德', '严禁写成高冷冷斥'),
-            '徐念薇': ('亵渎神明', '冰山自虐崩裂', '严禁写成娇滴滴撒娇献媚'),
+            '沈知韫': '母子血缘与守寡体面',
+            '苏婉青': '大嫂名分',
+            '徐念薇': '姐弟名分',
         }
         cards_by_h = {}
-        for h, markers in expected_markers.items():
+        for h, marker in expected_markers.items():
             st_h = {
                 **self.state,
                 'cast': [h],
@@ -2167,32 +2219,38 @@ class StoryCompilerTests(unittest.TestCase):
                 None, None, None, {'clock': {'day': 1, 'time': '22:10'}, 'memory_round': 2, 'phase': 'ready'},
                 self.memory_text, include_full_anchor=False, mode='dual_stream_v2',
             ))
-            card = str(d_h.get('intimate_heroine_acting_card') or '')
-            self.assertTrue(card, f'Expected intimate_heroine_acting_card for {h}')
-            self.assertIn(f'《{h}·', card)
-            self.assertIn('当前阶段=stage2', card)
-            for mk in markers:
-                self.assertIn(mk, card)
-            # Must not bleed other heroines' cards into single-heroine scene
-            for other in expected_markers:
+            self.assertTrue(d_h.get('intimate_mode'))
+            card = str(d_h.get('taboo_friction_anchor') or '')
+            self.assertTrue(card, f'Expected taboo_friction_anchor for {h}')
+            self.assertIn('【禁忌摩擦锚】', card)
+            self.assertIn(marker, card)
+            # Must not bleed other heroines' friction framing into single-heroine scene
+            for other, other_marker in expected_markers.items():
                 if other != h:
-                    self.assertNotIn(f'《{other}·', card)
-            # Dynamic intimate spark cue fires in Zone 2 even though daily _pick_rhythm_variation_cue returns ''
-            self.assertIn(f'【{h}高光切口', str(d_h.get('rhythm_cue') or ''))
+                    self.assertNotIn(other_marker, card)
             cards_by_h[h] = card
         self.assertEqual(len(set(cards_by_h.values())), 3)
 
-        # 3. Stage progression switches few-shot sample cleanly (stage1 vs stage3)
-        c_s1 = sc._build_intimate_heroine_acting_card(['沈知韫'], {'沈知韫': 'stage1'})
-        c_s3 = sc._build_intimate_heroine_acting_card(['沈知韫'], {'沈知韫': 'stage3'})
-        self.assertIn('当前阶段=stage1', c_s1)
-        self.assertIn('当前阶段=stage3', c_s3)
-        self.assertNotEqual(c_s1, c_s3)
-
-        # 4. Two heroines in same intimate scene inject explicit pairwise contrast rule
-        pair_card = sc._build_intimate_heroine_acting_card(['沈知韫', '徐念薇'], {'沈知韫': 'stage2', '徐念薇': 'stage2'})
-        self.assertIn('【同场双女主反差铁律】', pair_card)
-        self.assertIn('两代冷艳美人本质截然不同', pair_card)
+        # 3. Two heroines in same intimate scene carry both distinct anchors and exclude absent heroines
+        pair_state = {
+            **self.state,
+            'cast': ['沈知韫', '徐念薇'],
+            'panels': [
+                '[系统宿主] 体力 100 | 积分 50 | 经验值 0 | 魅力 50 | 商业嗅觉 50',
+                '[沈知韫] 好感 80 | 羞耻 55 | 体力 90 | 欲望 65 | 堕落 20 | 怀孕 False',
+                '[徐念薇] 好感 80 | 羞耻 55 | 体力 90 | 欲望 65 | 堕落 20 | 怀孕 False',
+            ],
+            'intimate': {'scene_active': True, 'privacy': 'locked_private', 'present_actors': ['沈知韫', '徐念薇']},
+        }
+        pair_delta = json.loads(sc.build_user_delta(
+            ROOT, pair_state, projection, [], [], '把她按在桌沿贴近深吻', None,
+            None, None, None, {'clock': {'day': 1, 'time': '22:10'}, 'memory_round': 2, 'phase': 'ready'},
+            self.memory_text, include_full_anchor=False, mode='dual_stream_v2',
+        ))
+        pair_card = str(pair_delta.get('taboo_friction_anchor') or '')
+        self.assertIn('母子血缘与守寡体面', pair_card)
+        self.assertIn('姐弟名分', pair_card)
+        self.assertNotIn('大嫂名分', pair_card)
 
     def test_intimate_somatic_retag_spark_and_cliche_radar(self):
         # 1. Identical high-arousal / high-shame / high-orgasm stats yield distinct heroine somatic briefs
@@ -2208,24 +2266,46 @@ class StoryCompilerTests(unittest.TestCase):
                 'intimate': {'scene_active': True, 'privacy': 'locked_private', 'present_actors': [h], 'wetness': {h: 55}},
             }
             briefs[h] = sc.compile_state_qualitative_brief(st_h, memory_text='')
-        self.assertIn('掌舵人失控', briefs['沈知韫'])
-        self.assertIn('大嫂风情烧穿', briefs['苏婉青'])
-        self.assertIn('冰山孤傲撕裂', briefs['徐念薇'])
+        self.assertIn('情潮已起、躯体开始不自觉发烫发软', briefs['沈知韫'])
+        self.assertIn('个人敏感差异（仅相关接触时参考）：玉足', briefs['沈知韫'])
+        self.assertIn('个人敏感差异（仅相关接触时参考）：胸乳', briefs['苏婉青'])
+        self.assertIn('个人敏感差异（仅相关接触时参考）：纤手', briefs['徐念薇'])
         self.assertNotEqual(briefs['沈知韫'], briefs['苏婉青'])
         self.assertNotEqual(briefs['苏婉青'], briefs['徐念薇'])
 
-        # 2. Per-heroine continuation retag differentiates voice timber while preserving climax/exhausted overrides
-        base_line = '[panting, breathy] 别碰那里！手拿开一点。'
+        # 2. Per-heroine continuation retag differentiates voice timber while preserving stop/refusal overrides
+        base_line = '[panting, breathy] 嗯……轻一点。别停。'
         self.assertIn('[clenched teeth, husky, breathless]', sc._ensure_intimate_sentence_retag(base_line, '沈知韫'))
         self.assertIn('[moaning softly, breathy, whimpering]', sc._ensure_intimate_sentence_retag(base_line, '苏婉青'))
         self.assertIn('[tight, breathless, shaky breath]', sc._ensure_intimate_sentence_retag(base_line, '徐念薇'))
+        stop_line = '[panting, breathy] 别碰那里！手拿开一点。'
+        for h in ('沈知韫', '苏婉青', '徐念薇'):
+            self.assertEqual(sc._ensure_intimate_sentence_retag(stop_line, h), stop_line)
 
-        # 3. Intimate spark roulette rotates across turns without repeating identical lens immediately
-        s0 = sc._pick_intimate_spark_cue([], ['苏婉青'], scene_turns=0)
-        s1 = sc._pick_intimate_spark_cue([{'id': 't1'}], ['苏婉青'], scene_turns=1)
-        self.assertTrue(s0.startswith('【苏婉青高光切口'))
-        self.assertTrue(s1.startswith('【苏婉青高光切口'))
-        self.assertNotEqual(s0, s1)
+        # 3. Intimate scene delta provides per-heroine taboo-friction framing and stable active state
+        projection = {'text': '【L1】测试', 'current': None, 'index': [], 'transfers': {}, 'limits': {'round_chars': 600}}
+        anchors = {}
+        for h in ('沈知韫', '苏婉青', '徐念薇'):
+            st_i = {
+                **self.state,
+                'cast': [h],
+                'panels': [
+                    '[系统宿主] 体力 100 | 积分 50 | 经验值 0 | 魅力 50 | 商业嗅觉 50',
+                    f'[{h}] 好感 70 | 羞耻 82 | 体力 85 | 欲望 75 | 高潮 75 | 堕落 15 | 怀孕 False',
+                ],
+                'intimate': {'scene_active': True, 'privacy': 'locked_private', 'present_actors': [h]},
+            }
+            d_i = json.loads(sc.build_user_delta(
+                ROOT, st_i, projection, [], [], '贴近她耳边', None,
+                None, None, None, {'clock': {'day': 1, 'time': '23:00'}, 'memory_round': 2, 'phase': 'ready'},
+                self.memory_text, include_full_anchor=False, mode='dual_stream_v2',
+            ))
+            self.assertTrue(d_i.get('intimate_mode'))
+            anchors[h] = str(d_i.get('taboo_friction_anchor') or '')
+        self.assertEqual(len(set(anchors.values())), 3)
+        self.assertIn('母子血缘与守寡体面', anchors['沈知韫'])
+        self.assertIn('大嫂名分', anchors['苏婉青'])
+        self.assertIn('姐弟名分', anchors['徐念薇'])
 
         # 4. Intimate generic-cliché radar fires when 2 consecutive intimate turns repeat bland tropes
         bland_bed_hist = [
@@ -2237,8 +2317,9 @@ class StoryCompilerTests(unittest.TestCase):
             ]},
         ]
         radar_hint = sc.analyze_recent_prose_rhythm(bland_bed_hist, current_cast=['徐念薇'], intimate_active=True)
-        self.assertIn('近两幕床戏连续复读通用套词', radar_hint)
-        self.assertIn('徐念薇', radar_hint)
+        self.assertIn('近两幕重复了', radar_hint)
+        self.assertIn('腿根发软/发颤', radar_hint)
+        self.assertIn('咬紧下唇', radar_hint)
 
     def test_option_move_companions_parsing_and_entry_residue_exclusion(self):
         # 1. [MOVE:地点|同行人] parses companions strictly filtered by allowed_speakers (no offstage bleed)

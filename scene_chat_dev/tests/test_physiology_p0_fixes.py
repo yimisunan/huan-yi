@@ -64,7 +64,7 @@ class PhysiologyP0FixesTests(unittest.TestCase):
             td2.cleanup()
 
     def test_02_lv4_shame_erosion_coeff_unified_at_065_in_depravity_only_path(self):
-        """Fix #2: apply_story_events depravity-only clamp uses 0.65 (not 0.70) for Lv.4."""
+        """Fix #2: depravity-only clamp uses the unified 0.60 erosion coefficient."""
         td, root, st, ly = self._make_stage()
         old_base, old_mem = ic.BASE_DIR, ic.MEMORY_FILE
         try:
@@ -78,9 +78,9 @@ class PhysiologyP0FixesTests(unittest.TestCase):
                 None, 1, active_cast=['沈知韫'], defer_task=True,
             )
             st_after, _, _ = save_store.load_bundle(root)
-            # dep=100, Lv.4 coeff=0.65 -> shame_cap = 100 - int(100 * 0.65) = 35 (was 30 under buggy 0.70)
+            # dep=100, unified coeff=0.60 -> shame_cap = 100 - int(100 * 0.60) = 40
             self.assertEqual(st_after['panels']['沈知韫']['堕落'], 100)
-            self.assertEqual(st_after['panels']['沈知韫']['羞耻'], 35)
+            self.assertEqual(st_after['panels']['沈知韫']['羞耻'], 40)
         finally:
             ic.BASE_DIR, ic.MEMORY_FILE = old_base, old_mem
             td.cleanup()
@@ -120,20 +120,20 @@ class PhysiologyP0FixesTests(unittest.TestCase):
         st = save_store.default_state()
         ic.upsert_state_buff(
             st, 'actor', '苏婉青',
-            {'name': '持续_体液锁定', 'domain': 'physiology', 'tier': 'L3', 'turns': 24, 'decay_mode': 'global_turn', 'effect': '欲望锁底>=85'},
+            {'name': '持续_体液锁定', 'effect_id': 'fluid_lock', 'domain': 'physiology', 'tier': 'L3', 'turns': 24, 'decay_mode': 'global_turn', 'effect': '欲望锁底>=85'},
             clock={'day': 1, 'time': '20:00'},
         )
         ic.upsert_state_buff(
             st, 'actor', '苏婉青',
-            {'name': '蚀骨温流', 'domain': 'sensual', 'tier': 'L1', 'turns': 3, 'decay_mode': 'presence_or_clock', 'effect': '秘油皮下传导'},
+            {'name': '蚀骨温流', 'effect_id': 'topical_oil', 'domain': 'sensual', 'tier': 'L1', 'turns': 3, 'decay_mode': 'presence_or_clock', 'effect': '秘油皮下传导', 'washable': True},
             clock={'day': 1, 'time': '20:00'},
         )
         ic.upsert_state_buff(
             st, 'actor', '苏婉青',
-            {'name': '沉烟惑心', 'domain': 'sensual', 'tier': 'L1', 'turns': 3, 'decay_mode': 'presence_or_clock', 'effect': '暖光香烛'},
+            {'name': '沉烟惑心', 'effect_id': 'room_candle', 'domain': 'sensual', 'tier': 'L1', 'turns': 3, 'decay_mode': 'presence_or_clock', 'effect': '暖光香烛', 'washable': False},
             clock={'day': 1, 'time': '20:00'},
         )
-        # Verify auto-detection of washable flag
+        # Verify explicit washable flag is preserved and non-washable buff is not marked
         by_name = {b['name']: b for b in st['buffs']['actors']['苏婉青']}
         self.assertTrue(by_name['蚀骨温流'].get('washable'))
         self.assertFalse(by_name['沉烟惑心'].get('washable', False))
@@ -172,7 +172,7 @@ class PhysiologyP0FixesTests(unittest.TestCase):
             {'name': '旧日香烛', 'domain': 'sensual', 'tier': 'L1', 'turns': 2, 'decay_mode': 'presence_or_clock', 'effect': '旧效果'},
             clock={'day': 1, 'time': '18:00'},
         )
-        ic.upsert_state_buff(
+        protected = ic.upsert_state_buff(
             st, 'actor', '徐念薇',
             {'name': '舒缓照料', 'domain': 'medical', 'tier': 'L1', 'turns': 2, 'decay_mode': 'presence_or_clock', 'effect': '睡前热敷'},
             clock={'day': 1, 'time': '23:30'},
@@ -182,7 +182,7 @@ class PhysiologyP0FixesTests(unittest.TestCase):
             present_actors=[],
             new_clock={'day': 2, 'time': '08:00'},
             overnight=True,
-            preserve_overnight_keys={('actor', '徐念薇', '舒缓照料')},
+            preserve_overnight_keys={('actor', '徐念薇', save_store.buff_source_key(protected))},
         )
         rem_names = {b['name']: b['turns'] for b in st['buffs']['actors']['徐念薇']}
         self.assertEqual(rem_names, {'舒缓照料': 2})

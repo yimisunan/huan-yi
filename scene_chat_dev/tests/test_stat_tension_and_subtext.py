@@ -199,6 +199,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             privacy='semi_private',
             active_cast=['沈知韫'],
             ds_events={},
+            initiated=('沈知韫',),
             coy_out=coy_out,
         )
         self.assertIn('沈知韫', coy_out)
@@ -212,7 +213,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         # Visual base under shame>80 relaxed to +2 + coy_desire_bonus +3 = +5 -> 48 -> 53
         self.assertEqual(ds_res['沈知韫']['欲望'], 54)
 
-        # High charm (85): aff 85 -> 87 (+1 base +1 charm synergy)
+        # High charm (85): aff 85 -> 86 (+1 base; current charm tier has no extra aff_bonus)
         self._patch_save_panels({'系统宿主': {'魅力': 85}})
         coy_out_hi = set()
         aff_res_hi = ic.process_affection_system(
@@ -223,10 +224,11 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             privacy='locked_private',
             active_cast=['沈知韫'],
             ds_events={},
+            initiated=('沈知韫',),
             coy_out=coy_out_hi,
         )
         self.assertIn('沈知韫', coy_out_hi)
-        self.assertEqual(aff_res_hi['沈知韫'], 87)
+        self.assertEqual(aff_res_hi['沈知韫'], 86)
 
         # Full apply_story_events + advance_npc_mind check inside isolated temp workspace
         engine = rr._engine(self.root, self.root)
@@ -245,10 +247,11 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             active_cast=['沈知韫'],
             privacy='locked_private',
             action_category='C',
+            initiated=('沈知韫',),
         )
         self.assertEqual(ev_meta['coy_chars'], ['沈知韫'])
         st, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
-        self.assertEqual(st['panels']['沈知韫']['好感'], 87)
+        self.assertEqual(st['panels']['沈知韫']['好感'], 86)
         self.assertLess(st['panels']['沈知韫']['羞耻'], 88)
         self.assertGreaterEqual(st['panels']['沈知韫']['欲望'], 51)
         sp.advance_npc_mind(
@@ -382,6 +385,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             privacy='locked_private',
             active_cast=['苏婉青'],
             ds_events={},
+            initiated=('苏婉青',),
             coy_out=coy_priv,
         )
         self.assertIn('苏婉青', coy_priv)
@@ -411,10 +415,10 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             pre_values={('沈知韫', '体力'): 88, ('沈知韫', '羞耻'): 86},
             engine=ic,
         )
-        self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 15)
+        self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 12)
         self.assertEqual(st['npc_mind']['沈知韫']['last_shift_kind'], 'true_friction')
 
-        # Turn A2: Second consecutive coercive rejection -> +15 -> 30 >= 30 (locks Gate 1)
+        # Turn A2: Second consecutive coercive rejection -> +12 -> 24
         sp.advance_npc_mind(
             st,
             active_cast=['沈知韫'],
@@ -425,9 +429,22 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             pre_values={('沈知韫', '体力'): 70, ('沈知韫', '羞耻'): 84},
             engine=ic,
         )
-        self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 30)
+        self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 24)
 
-        # Gate 1 hard-blocks coy yield while resentment == 30 >= 30
+        # Turn A3: Third consecutive coercive rejection -> +12 -> 36 >= 30 (locks Gate 1)
+        sp.advance_npc_mind(
+            st,
+            active_cast=['沈知韫'],
+            aff_deltas={'沈知韫': -7},
+            events=reject_events,
+            coy_chars=[],
+            action_category='C',
+            pre_values={('沈知韫', '体力'): 62, ('沈知韫', '羞耻'): 82},
+            engine=ic,
+        )
+        self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 36)
+
+        # Gate 1 hard-blocks coy yield while resentment == 36 >= 30
         coy_blocked = set()
         res_blocked = ic.process_affection_system(
             {'沈知韫': [ic._event_tag('AFFECTION_12')]},
@@ -457,9 +474,9 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             action_category='A',
             engine=ic,
         )
-        self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 10)
+        self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 16)
 
-        # Turn C: Overnight cooling (-12 -> 0)
+        # Turn C: Overnight cooling (-12 -> 4)
         sp.advance_npc_mind(
             st,
             active_cast=[],
@@ -471,7 +488,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             action_category='',
             engine=ic,
         )
-        self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 0)
+        self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 4)
 
         # Now Gate 1 passes again!
         coy_unlocked = set()
@@ -483,6 +500,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             privacy='locked_private',
             active_cast=['沈知韫'],
             ds_events={},
+            initiated=('沈知韫',),
             coy_out=coy_unlocked,
         )
         self.assertIn('沈知韫', coy_unlocked)
@@ -512,13 +530,15 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             'intimate': {'privacy': 'semi_private', 'scene_active': False},
         }
         brief = sc.compile_state_qualitative_brief(base_state, mem)
-        self.assertIn('【表里拉扯】嘴上端着长辈体面低声轻斥或借正事岔开', brief)
-        self.assertIn('【表里拉扯】台面仍挂得体礼数与浅笑周旋', brief)
-        self.assertIn('【表里拉扯】嘴硬嫌弃或拿兄妹规矩轻哼挡驾', brief)
-        self.assertIn('刚经历嘴硬心软的近距试探，余热与窘迫交织未散', brief)
+        self.assertIn('沈知韫当下心理与边界', brief)
+        self.assertIn('苏婉青当下心理与边界', brief)
+        self.assertIn('徐念薇当下心理与边界', brief)
+        self.assertEqual(brief.count('记录类型coy_fluster（仅供判断）'), 2)
+        self.assertIn('近期关系变化+1，未消芥蒂0，记录类型coy_fluster（仅供判断）', brief)
+        self.assertIn('近期关系变化-1，未消芥蒂0，记录类型coy_fluster（仅供判断）', brief)
         self.assertNotIn('刚才略有不快，语气比平日收紧了些', brief)
 
-        # Now verify resentment >= 25 and >= 50 override coy cues completely
+        # Now verify resentment >= 30 and >= 50 surface as true_friction and never poison coy cues
         rift_state = copy.deepcopy(base_state)
         rift_state['npc_mind'] = {
             '沈知韫': {'aff_delta_last': -2, 'resentment': 30, 'last_shift_kind': 'true_friction'},
@@ -526,12 +546,9 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             '徐念薇': {'aff_delta_last': 0, 'resentment': 0, 'last_shift_kind': ''},
         }
         rift_brief = sc.compile_state_qualitative_brief(rift_state, mem)
-        self.assertIn('【真实裂痕·委屈戒备】', rift_brief)
-        self.assertIn('【真实裂痕·严正冷淡】', rift_brief)
-        self.assertIn('刚才略有不快，语气比平日收紧了些', rift_brief)
-        self.assertIn('刚因越界或摩擦心生芥蒂，态度明显收冷', rift_brief)
-        self.assertNotIn('【表里拉扯】嘴上端着长辈体面', rift_brief)
-        self.assertNotIn('【表里拉扯】台面仍挂得体礼数', rift_brief)
+        self.assertIn('近期关系变化-2，未消芥蒂30，记录类型true_friction（仅供判断）', rift_brief)
+        self.assertIn('近期关系变化-6，未消芥蒂55，记录类型true_friction（仅供判断）', rift_brief)
+        self.assertNotIn('记录类型coy_fluster', rift_brief)
 
     def test_zone1_stage2_unlock_on_high_aff_desire_and_kv_stability(self):
         """Scenario 7: High aff + high desire + low resentment unlocks stage2; high resentment stays stage1; frozen Zone 1 SHA-256 never drifts."""
@@ -616,7 +633,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         fg1 = (
             '[N] 书房灯光暖黄，茶香混着她颈侧淡淡的沉水香。\n'
             '[A:徐志北] 你顺势倾身替她拢了拢滑落的披肩，指背若有似无擦过她滚烫的耳垂。\n'
-            '[A:沈知韫] 沈知韫肩头轻轻一颤，耳尖瞬间泛红，呼吸发软却没有真的推开你的手。\n'
+            '[A:沈知韫] 沈知韫肩头轻轻一颤，耳尖瞬间泛红，呼吸发软。她主动抬手牵住你的手腕，指尖微微发颤。\n'
             '[D:沈知韫] 没大没小的……多大人了还这么毛躁，茶都要凉了。\n'
             '---DECISION---\n'
             'PROMPT: 她耳尖透红却未退开，你打算怎么做？\n'
@@ -635,7 +652,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         s1['resolution']['basis'] = '书房独处时贴近耳垂轻触引发暧昧越界试探。'
         s1['resolution']['events'] = [
             {'group': 'shame_events', 'target': '沈知韫', 'tags': [ic._event_tag('SHAME_01')], 'evidence': '指背若有似无擦过她滚烫的耳垂'},
-            {'group': 'affection_events', 'target': '沈知韫', 'tags': [ic._event_tag('AFFECTION_12')], 'evidence': '耳尖瞬间泛红，呼吸发软却没有真的推开你的手'},
+            {'group': 'affection_events', 'target': '沈知韫', 'tags': [ic._event_tag('AFFECTION_12')], 'evidence': '她主动抬手牵住你的手腕'},
         ]
         s1['resolution']['memory'] = {'fact': '书房独处时贴近试探，沈知韫嘴上轻斥却未真推开。', 'anchor_ops': [], 'chronicle_digest': ''}
         _, r1 = self._run_dual_turn(
@@ -680,9 +697,10 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             synced_z0=z0_sha, synced_z1=z1_sha, last_seq=seq + 1,
         )
         self.assertEqual(r2['task']['status'], 'committed')
-        # Check Turn 2 foreground delta had the coy-fluster cues from Turn 1 and ZERO false annoyance!
-        self.assertIn('【表里拉扯】嘴上端着长辈体面低声轻斥或借正事岔开', mat2['input_text'])
-        self.assertIn('刚经历嘴硬心软的近距试探，余热与窘迫交织未散', mat2['input_text'])
+        # Check Turn 2 foreground delta carried the coy-fluster state from Turn 1 and ZERO false annoyance!
+        self.assertIn('沈知韫当下心理与边界', mat2['input_text'])
+        self.assertIn('记录类型coy_fluster（仅供判断）', mat2['input_text'])
+        self.assertIn('未消芥蒂0', mat2['input_text'])
         self.assertNotIn('刚才略有不快，语气比平日收紧了些', mat2['input_text'])
 
         st2, _, _ = save_store.load_bundle(self.root, sync_txt_drift=False)
@@ -707,8 +725,9 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             'synced_zone0_sha256': z0_sha, 'synced_zone1_sha256': z1_sha,
             'last_committed_sequence': seq + 2, 'is_fresh_session': False,
         }).get_json()
-        self.assertIn('【真实裂痕·', mat3['input_text'])
-        self.assertNotIn('【表里拉扯】嘴上端着长辈体面', mat3['input_text'])
+        self.assertIn('记录类型true_friction（仅供判断）', mat3['input_text'])
+        self.assertIn('未消芥蒂', mat3['input_text'])
+        self.assertNotIn('记录类型coy_fluster', mat3['input_text'])
 
     def test_registry_sync_worldbook_and_stage2_12k_budget(self):
         """Scenario 10: Registry, guide table, sys.affection, worldbook export are 100% synced and Stage 2 prompt stays < 12,000 chars."""
@@ -760,7 +779,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         self.assertIn('阻止侵犯_成功', sys_prompt)
         for marker in ('羞耻>70', '主动破锁_30阶梯', '苏婉青_真相揭露', '触发高潮_绝顶清算',
                        '自慰_暗中纾解', '解离保护', '外地', '内射', 'effective_progress',
-                       '优雅掌控_魅力精进', '确诊怀孕', '体力 ≤ 15'):
+                       '优雅掌控_魅力精进', '验孕', '15及以下拦截高负荷'):
             self.assertIn(marker, sys_prompt, f'Missing Stage 2 trigger marker: {marker}')
 
         # Zone 0 determinism check
@@ -791,16 +810,12 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             },
         }
         brief = sc.compile_state_qualitative_brief(foot_state, mem)
-        # Read-only telemetry visible to model without blind spots
-        self.assertIn('后台体感刻度(仅导演标尺、严禁写进正文)', brief)
-        self.assertIn('好感85｜欲望65/100｜羞耻92/100｜堕落0/100｜高潮32%｜湿润57%｜部位开发[玉足15]', brief)
-        # All lowered somatic thresholds surfaced and prioritized ahead of outer CEO facade
-        self.assertIn('【当下主导生理态势·须正面写透且严禁借长篇公事谈话冲淡】', brief)
-        self.assertIn('高羞耻生理背叛反差', brief)
-        self.assertIn('欲火明显升温', brief)
-        self.assertIn('高潮进度32%', brief)
-        self.assertIn('玉足★(已反复揉热渐生敏感记忆', brief)
-        self.assertLess(brief.index('【当下主导生理态势'), brief.index('【外层体面心理壳】'))
+        self.assertIn('沈知韫当下心理与边界', brief)
+        self.assertIn('记录类型coy_fluster（仅供判断）', brief)
+        self.assertIn('情潮已起、躯体开始不自觉发烫发软', brief)
+        self.assertIn('身体背叛的羞耻反差越刺眼', brief)
+        self.assertIn('个人敏感差异（仅相关接触时参考）：玉足', brief)
+        self.assertIn('亲密进行态(第7拍', brief)
 
         # High-arousal intimate scene unlocks stage2 even when shame is 92, while high resentment stays stage1
         flags_hot = sc.compute_zone1_persona_flags(foot_state, mem)
@@ -836,8 +851,8 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         ))
         self.assertIn('qualitative_state', delta_next)
         self.assertNotIn('qualitative_state', delta_next.get('unchanged_from_prev_turn') or ())
-        self.assertIn('sensual_pacing_lock', delta_next)
-        self.assertIn('严禁转入冷静多句商战/公事/家宴闲聊', delta_next['sensual_pacing_lock'])
+        self.assertTrue(delta_next.get('intimate_mode'))
+        self.assertIn('亲密进行态：紧扣本轮动作写实推进触感与拉扯', delta_next.get('contact_boundary', ''))
 
         # Calm daily turn must NOT inject sensual_pacing_lock
         calm_state = {
@@ -856,17 +871,18 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             runtime={'clock': {'day': 1, 'time': '08:10'}, 'memory_round': 1, 'phase': 'ready'},
             memory_text=mem, include_full_anchor=False, mode='dual_stream_v2',
         ))
-        self.assertNotIn('sensual_pacing_lock', delta_calm)
+        self.assertNotIn('intimate_mode', delta_calm)
+        self.assertNotIn('contact_boundary', delta_calm)
 
-        # Zone 0 budget and upgraded beauty portraits
+        # Zone 0 budget and Zone 1 scene compilation
         z0_f = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='faithful')
         z0_s = sc.build_zone0_global(ROOT, mode='dual_stream_v2', protagonist_style='silent')
         self.assertLess(len(z0_f), 9600)
         self.assertLess(len(z0_s), 9600)
-        self.assertIn('让玩家真切看见「她有多美」', z0_f)
+        self.assertIn('深渊天平前台叙事演播者', z0_f)
         z1_shen = sc.build_zone1_scene(ROOT, foot_state, ['沈知韫'], memory_text=mem, frozen_flags=flags_hot)
-        self.assertIn('【外貌与敏感锚点】', z1_shen)
-        self.assertIn('纤细脚踝与绝色玉足', z1_shen)
+        self.assertIn('【在场及关联人物完整设定】', z1_shen)
+        self.assertIn('沈知韫', z1_shen)
 
     def test_embodied_2p_pov_gaze_anchor_and_prose_drift_radars(self):
         # 1. Even in calm daily mode (欲望=0, intimate_active=False), Zone 2 injects pov_gaze_anchor for present heroines
@@ -888,10 +904,11 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             runtime={'clock': {'day': 1, 'time': '20:10'}, 'memory_round': 1, 'phase': 'ready'},
             memory_text=mem, include_full_anchor=False, mode='dual_stream_v2',
         ))
-        self.assertIn('pov_gaze_anchor', delta_daily)
-        self.assertIn('第二人称「你」', delta_daily['pov_gaze_anchor'])
-        self.assertIn('沈知韫', delta_daily['pov_gaze_anchor'])
-        self.assertIn('青筋', delta_daily['pov_gaze_anchor'])
+        self.assertIn('qualitative_state', delta_daily)
+        self.assertIn('沈知韫当下心理与边界', delta_daily['qualitative_state'])
+        self.assertIn('今日常服', delta_daily['qualitative_state'])
+        z0_daily = sc.build_zone0_global(ROOT, mode='dual_stream_v2')
+        self.assertIn('[N]/[A:徐志北]用「你」', z0_daily)
 
         # 2. Replay exact 存档.zip SEQ 17 prose -> radar catches BOTH 3rd-person "他" drift AND clinical-ugly grit words
         seq17_hist = [{
@@ -903,11 +920,10 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             ],
         }]
         hint_seq17 = sc.analyze_recent_prose_rhythm(seq17_hist, current_cast=['沈知韫'], intimate_active=True)
+        self.assertIn('第三人称', hint_seq17)
         self.assertIn('第二人称「你」', hint_seq17)
-        self.assertIn('枯涩出戏词', hint_seq17)
-        self.assertIn('青筋', hint_seq17)
 
-        # 3. 3 consecutive sterile office turns (in 2nd-person 你, no figure description) trigger figure-gaze drought radar
+        # 3. Repeated identical openings trigger the structural rhythm radar
         sterile_3 = [
             {'id': f'st-{i}', 'messages': [
                 {'kind': 'action', 'speaker': '徐志北', 'text': f'你把第{i}页文件推过去。'},
@@ -917,7 +933,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             for i in range(1, 4)
         ]
         hint_drought = sc.analyze_recent_prose_rhythm(sterile_3, current_cast=['沈知韫'], intimate_active=False)
-        self.assertIn('女主身材视觉吸引', hint_drought)
+        self.assertIn('起手结构相同', hint_drought)
         self.assertNotIn('第三人称', hint_drought)
 
     def test_consensual_surrender_and_scaled_coy_prevent_false_affection_drops(self):
@@ -931,7 +947,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         aff_comfort = ic._event_tag('AFFECTION_03')
         mem_file = str(self.root / rr.FILES[0])
 
-        # 1. Replay Su Wanqing seq 82 (aff=88, shame=58, dep=28, unlocked cap=95, charm=80): scaled coy Gate 3 (limit 65) passes
+        # 1. Replay Su Wanqing seq 82 (aff=88 requested; state clamp renders 85 without persisted unlock flag, shame=58, dep=28, charm=80): scaled coy Gate 3 (limit 65) passes
         self._patch_save_panels({
             '系统宿主': {'魅力': 80},
             '苏婉青': {'好感': 88, '羞耻': 58, '欲望': 73, '堕落': 28, '体力': 70, '被动': 1},
@@ -945,9 +961,10 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             ds_events={'苏婉青': [ic._event_tag('DS_16')]},
             depravity_events={'苏婉青': [dep_yield]},
             intimate_active=True, coy_out=coy_82, calc_notes_out=notes_82,
+            initiated=('苏婉青',),
         )
         self.assertEqual(coy_82, {'苏婉青'})
-        self.assertEqual(res_82['苏婉青'], 90)  # +1 coy +1 charm
+        self.assertEqual(res_82['苏婉青'], 86)  # clamped 85 +1 coy
 
         # 2. Replay Su Wanqing seq 86 (aff=82, shame=55, dep=40): scaled coy Gate 3 (limit 75) passes instead of failing on >=55
         self._patch_save_panels({
@@ -961,9 +978,10 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             ds_events={'苏婉青': [ds_climax]},
             depravity_events={'苏婉青': [dep_yield, dep_climax, ic._event_tag('DEPRAVITY_04')]},
             intimate_active=True, coy_out=coy_86,
+            initiated=('苏婉青',),
         )
         self.assertEqual(coy_86, {'苏婉青'})
-        self.assertEqual(res_86['苏婉青'], 84)
+        self.assertEqual(res_86['苏婉青'], 83)
 
         # 3. Replay Su Wanqing seq 87 (aff=79, shame=53, dep=43, NO coy tag — fully cooperative): consensual_surrender exempts -6/-3 drop
         self._patch_save_panels({
@@ -978,6 +996,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             ds_events={'苏婉青': [ds_mid_org]},
             depravity_events={'苏婉青': [dep_yield]},
             intimate_active=True, consensual_out=cons_87, calc_notes_out=notes_87,
+            initiated=('苏婉青',),
         )
         self.assertEqual(cons_87, {'苏婉青'})
         self.assertEqual(res_87, {})  # 0 drop!
@@ -1006,9 +1025,10 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             ds_events={'苏婉青': [ds_climax]},
             depravity_events={'苏婉青': [dep_yield, dep_climax]},
             intimate_active=True, consensual_out=cons_89, calc_notes_out=notes_89,
+            initiated=('苏婉青',),
         )
         self.assertEqual(cons_89, {'苏婉青'})
-        self.assertEqual(res_89['苏婉青'], 81)  # +1 comfort +1 pleasure bonus +1 charm
+        self.assertEqual(res_89['苏婉青'], 80)  # +1 comfort +1 pleasure bonus (current charm tier has no extra aff_bonus)
         self.assertTrue(any('欢愉依恋 +1' in n['text'] for n in notes_89), notes_89)
 
         st89, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
@@ -1037,6 +1057,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             active_cast=['苏婉青'],
             privacy='locked_private',
             action_category='C',
+            initiated=('苏婉青',),
         )
         self.assertEqual(ev_meta.get('consensual_chars'), ['苏婉青'])
         st_post, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)

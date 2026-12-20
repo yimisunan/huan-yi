@@ -72,21 +72,25 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
         for forbidden in ('眼线', '盯梢', '被揭穿', '尤物', '高堕落深水区', '打听妈见了谁'):
             self.assertNotIn(forbidden, z1_su_persona_only, f'Locked Su Wanqing Zone 1 persona must not contain {forbidden!r}')
         self.assertIn('【台面与回避边界】', z1_su_locked)
-        self.assertIn('【仅私密亲密边界】', z1_su_locked)
-        self.assertIn('【表达节奏与行为边界】', z1_su_locked)
-        self.assertNotIn('看清退路并觉醒讨好型浪荡', z1_su_locked, 'Stage 1 must not include Stage 3 deep-fall spine')
+        self.assertIn('未揭穿前不主动向志北交底', z1_su_locked)
+        self.assertIn('[高墙]', z1_su_locked)
+        self.assertNotIn('[撕扯]', z1_su_locked, 'Stage 1 must slice out the Stage 2 spine branch')
+        self.assertNotIn('[深渊共犯]', z1_su_locked, 'Stage 1 must not include Stage 3 deep-fall spine')
+        self.assertNotIn('破界后绝非无脑发情木偶', z1_su_locked)
 
         # Unlock INTEL-002 -> seamlessly switches to unlocked branch
         state_su_unlocked = dict(state_su, mechanics={'secrets_unlocked': ['INTEL-002']})
         z1_su_unlocked = sc.build_zone1_scene(self.tmp, state_su_unlocked, ['苏婉青'], [], '', mode='dual_stream_v2')
         self.assertIn('【已解锁暗线态势】', z1_su_unlocked)
-        self.assertIn('眼线身份已被宿主当面揭穿', z1_su_unlocked)
+        self.assertIn('志北当面揭穿了她的眼线身份', z1_su_unlocked)
 
-        # Stage 3 spine slicing
+        # Stage 3 spine slicing keeps the deep-fall branch while stage 1 omits it
         state_su_s3 = dict(state_su, panels=['[苏婉青] 好感 88 | 羞耻 30 | 堕落 45 | 欲望 60 | 体力 80'])
         z1_su_s3 = sc.build_zone1_scene(self.tmp, state_su_s3, ['苏婉青'], [], '', mode='dual_stream_v2')
-        self.assertIn('看清退路并觉醒讨好型浪荡', z1_su_s3)
-        self.assertNotIn('表面维持大嫂端庄礼数却藏不住娇软', z1_su_s3)
+        self.assertIn('[撕扯]', z1_su_s3)
+        self.assertIn('[深渊共犯]', z1_su_s3)
+        self.assertIn('破界后绝非无脑发情木偶', z1_su_s3)
+        self.assertIn('【台面与回避边界】', z1_su_s3)
 
         # Shen Zhiyun locked Zone 1 check
         state_shen = {
@@ -357,7 +361,7 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
         self.assertEqual(svc.store._ledger()['sequence'], before_seq + 1)
         corr = ir.load_persona_correction(self.tmp, save_epoch=snap['save_epoch'])
         self.assertIsNotNone(corr)
-        self.assertIn('苏婉青', corr['hint'])
+        self.assertEqual(corr['hint'], '未揭穿前守住委托内容，不主动索要情报。')
 
         # Next turn Zone 2 receives persona_drift_correction, and committing clears it (one-shot)
         complete_current_playback(svc)
@@ -369,7 +373,7 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
         res2, mat2 = self._run_turn_submit(svc, model_obj, 'req-rev-ask-2', clean_fg, clock_time='21:50')
         delta2 = json.loads(mat2['input_text'])
         self.assertIn('persona_drift_correction', delta2)
-        self.assertIn('苏婉青', delta2['persona_drift_correction'])
+        self.assertEqual(delta2['persona_drift_correction'], '未揭穿前守住委托内容，不主动索要情报。')
         self.assertEqual(res2['task']['status'], 'committed')
         self.assertIsNone(ir.load_persona_correction(self.tmp), 'One-shot correction MUST be cleared after next commit')
 
@@ -472,8 +476,9 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
             'triggered': True, 'mode': 'preset_beat', 'tier': 'tier1',
             'category': 'subtext_leak', 'objective_event': '手机屏幕闪了一下。',
         })
-        self.assertIn('无害日常敷衍遮掩', sd['rule'])
-        self.assertIn('严禁借此主动坦白或交底', sd['rule'])
+        self.assertIn('只呈现可见的物件或动静', sd['rule'])
+        self.assertIn('未解锁的隐情不借此公开', sd['rule'])
+        self.assertIn('严守K01知情边界', sd['rule'])
 
         # Scene residue table strictly obeys no-smoking lore rule
         for key, desc in sp._SCENE_RESIDUE_TABLE.items():

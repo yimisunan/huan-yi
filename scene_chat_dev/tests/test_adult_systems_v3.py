@@ -127,7 +127,10 @@ class AdultSystemsV3Tests(unittest.TestCase):
         st['panels']['沈知韫']['欲望'] = 10
         self._save(st, ly, rc)
 
-        ic.apply_story_events({}, None, 2, active_cast=['沈知韫'])
+        # Seepage requires an active source/context (body contact without ds_events counts).
+        ic.apply_story_events(
+            {}, None, 2, active_cast=['沈知韫'], body_acts={'沈知韫': ['hand']},
+        )
         st2, _, _ = self._load()
         self.assertGreaterEqual(st2['panels']['沈知韫']['欲望'], 13)
 
@@ -137,22 +140,30 @@ class AdultSystemsV3Tests(unittest.TestCase):
         st['panels']['苏婉青']['欲望'] = 85
         st['panels']['苏婉青']['体力'] = 80
         st['buffs']['苏婉青'] = [
-            {'name': '体液锁定', 'turns': 24, 'desc': '体内体液残留，欲望锁定在60~85'},
+            {
+                'name': '持续_体液锁定',
+                'effect_id': 'fluid_lock',
+                'domain': 'physiology',
+                'tier': 'L3',
+                'turns': 24,
+                'desc': '体内体液残留，欲望锁定在60~85',
+            },
         ]
         self._save(st, ly, rc)
 
-        # Breakthrough DS_06 penetrates fluid lock directly to 100
+        # Breakthrough DS_06 penetrates fluid lock directly to 100 (needs a stimulus source)
         res = ic.process_desire_stamina_system(
             {'苏婉青': [ic._event_tag('DS_06')]},
             ic.MEMORY_FILE,
             active_cast=['苏婉青'],
             host_charm=78,
+            body_acts={'苏婉青': ['hand']},
         )
         self.assertEqual(res['苏婉青']['欲望'], 100)
 
-        # Host charm >= 75 relaxes DS_06 threshold from 70 down to 60 and adds +2 synergy
+        # DS_06 uses a uniform 70 threshold regardless of charm tier
         st, ly, rc = self._load()
-        st['panels']['苏婉青']['欲望'] = 62
+        st['panels']['苏婉青']['欲望'] = 70
         st['buffs']['苏婉青'] = []
         self._save(st, ly, rc)
         res2 = ic.process_desire_stamina_system(
@@ -160,6 +171,7 @@ class AdultSystemsV3Tests(unittest.TestCase):
             ic.MEMORY_FILE,
             active_cast=['苏婉青'],
             host_charm=80,
+            body_acts={'苏婉青': ['hand']},
         )
         self.assertEqual(res2['苏婉青']['欲望'], 100)
 
@@ -202,14 +214,20 @@ class AdultSystemsV3Tests(unittest.TestCase):
         files = _files_snapshot(self.root)
 
         events = {'shame_events': {'沈知韫': ['C烈度_深度']}}
-        body_blocked = _make_res_body('C', 'C', '继续吻她并加深接触', events)
+        body_blocked = _make_res_body('C', 'C', '徐志北整根没入沈知韫深处，动作不断加重', events)
         with self.assertRaises(rr.RoundError) as ctx:
             sp.resolution(self.root, files, body_blocked)
-        self.assertIn('生理断电', str(ctx.exception))
+        self.assertIn('体力15', str(ctx.exception))
 
-        # Explicit player bracket authorization overrides the guard cleanly
-        body_auth = _make_res_body('C', 'C', '（强行继续，不顾她脱力）把她按回枕上', events)
-        ok_res = sp.resolution(self.root, files, body_auth)
+        # Brackets or added tags cannot raise the tolerable load; heavy action stays blocked
+        body_auth = _make_res_body('C', 'C', '（强行继续，不顾她脱力）徐志北整根没入沈知韫深处不放', events)
+        with self.assertRaises(rr.RoundError) as ctx2:
+            sp.resolution(self.root, files, body_auth)
+        self.assertIn('括号或补标签不能提高可承受负荷', str(ctx2.exception))
+
+        # A genuinely light action at stamina 15 is still accepted
+        body_light = _make_res_body('A', 'A', '轻轻握住她的手', {})
+        ok_res = sp.resolution(self.root, files, body_light)
         self.assertIn('沈知韫', ok_res['active_cast'])
 
     def test_05_dynamic_sensual_buff_and_reusable_shop013_blindfold(self):
@@ -250,7 +268,7 @@ class AdultSystemsV3Tests(unittest.TestCase):
         self.assertGreater(aff_with_buff, aff_without_buff)
 
     def test_06_passive_lv4_erosion_intact_exemption_and_homogenization(self):
-        # Compare Lv.0 (intact_defense active) vs Lv.4 (exempt when control>=15 + 0.65 erosion + 0.80 Turn-2)
+        # Refactored passives: Lv.4 has no separate affection exemption; same penalty as Lv.0
         st, ly, rc = self._load()
         st['panels']['系统宿主']['魅力'] = 70
         st['panels']['沈知韫']['被动'] = 0
@@ -266,9 +284,11 @@ class AdultSystemsV3Tests(unittest.TestCase):
             {}, {'沈知韫': ['C烈度_中度']}, ic.MEMORY_FILE,
             control_map={'沈知韫': 20},
         )['沈知韫']
-        self.assertGreater(aff_lv4, aff_lv0)
+        self.assertEqual(aff_lv4, aff_lv0)
+        self.assertEqual(aff_lv4, 76)
 
-        # Lv.4 applies 0.65 shame cap erosion without unconditional -2 stack (at dep=20: cap=87 vs Lv.0 cap=88)
+        # Shame cap uses a unified 0.60 erosion coefficient regardless of passive level
+        # (dep=20 -> cap=88 for both Lv.0 and Lv.4; no unconditional Lv.4 -2 stack)
         st['panels']['沈知韫']['堕落'] = 20
         st['panels']['沈知韫']['羞耻'] = 90
         st['panels']['沈知韫']['被动'] = 0
@@ -277,10 +297,10 @@ class AdultSystemsV3Tests(unittest.TestCase):
         st['panels']['沈知韫']['被动'] = 4
         self._save(st, ly, rc)
         shame_lv4 = ic.process_shame_system({'沈知韫': ['C烈度_轻度']}, ic.MEMORY_FILE)['沈知韫']
-        self.assertLess(shame_lv4, shame_lv0)
-        self.assertLessEqual(shame_lv4, 87)  # 0.65 * 20 = 13 -> cap 87
+        self.assertEqual(shame_lv4, shame_lv0)
+        self.assertLessEqual(shame_lv4, 88)  # 0.60 * 20 = 12 -> cap 88
 
-        # Lv.4 Turn-2 homogenization preserves 0.80 vs Lv.2 0.70 (with SHAME_17 base -6 -> -5 vs -4)
+        # Turn-2 homogenization multiplier no longer varies by passive level (Lv.2 == Lv.4)
         st['panels']['沈知韫']['羞耻'] = 80
         st['panels']['沈知韫']['堕落'] = 0
         st['panels']['沈知韫']['被动'] = 2
@@ -289,7 +309,8 @@ class AdultSystemsV3Tests(unittest.TestCase):
         st['panels']['沈知韫']['被动'] = 4
         self._save(st, ly, rc)
         imm_lv4 = ic.process_shame_system({'沈知韫': ['C烈度_重度', ic._event_tag('SHAME_17'), ic._event_tag('SHAME_15')]}, ic.MEMORY_FILE)['沈知韫']
-        self.assertLess(imm_lv4, imm_lv2)
+        self.assertEqual(imm_lv4, imm_lv2)
+        self.assertEqual(imm_lv4, 76)
 
         # HOST_16 charm progression works and caps at 100
         host_res = ic.process_host_system([ic._event_tag('HOST_16')], {}, ic.MEMORY_FILE)
@@ -347,6 +368,7 @@ class AdultSystemsV3Tests(unittest.TestCase):
             'quantity': 1,
             'usage_mode': 'deployable_device',
             'category': 'covert',
+            'system_effect': 'deploy_device:camera',
             'status': '已部署',
             'location': '市中心顶层公寓',
             'spot': '梳妆台背',
@@ -419,6 +441,21 @@ class AdultSystemsV3Tests(unittest.TestCase):
         )
         self.assertGreaterEqual(st['intimate']['noise_risk'], 60)
         self.assertTrue(out['stealth_alert'])
+        # Noise/counter alone never fabricates knowledge; inter_heroine stays 0 until a confirmed heard fact
+        self.assertEqual(st['intimate']['inter_heroine']['徐念薇->沈知韫'], 0)
+
+        heard_facts = [{
+            'kind': 'heard', 'heroine': '沈知韫', 'result': 'confirmed', 'occurred': True,
+            'initiator': '', 'target': '沈知韫', 'region': '', 'observers': ['徐念薇'],
+            'evidence': '隔墙听到声响', 'order': 0, 'message_index': 0, 'offset': 0,
+        }]
+        ic.advance_intimate_state(
+            st,
+            {'shame_events': {'沈知韫': ['C烈度_深度']}, 'ds_events': {}},
+            active_cast=['沈知韫'],
+            building_cast=['沈知韫', '徐念薇'],
+            facts=heard_facts,
+        )
         self.assertEqual(st['intimate']['inter_heroine']['徐念薇->沈知韫'], 1)
 
     def test_10_attire_traces_persistence_intimate_occasion_and_door_catch_guard(self):

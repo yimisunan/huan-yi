@@ -53,10 +53,11 @@ class Phase4TensionWindowsTests(unittest.TestCase):
             ds_adr = ic.process_desire_stamina_system({'沈知韫': ['刺激_物理']}, str(mem), intimate_active=True, adrenaline_chars={'沈知韫'})
             self.assertEqual(ds_adr['沈知韫']['欲望'], ds_plain['沈知韫']['欲望'] + 2)
 
-            # 3. Gentle warm bonding during active adrenaline window grants +1 affection & -3 resentment
+            # 3. Warm daily affection is judged by the submodel (no silent backend +1);
+            #    active adrenaline window only decays and does not mutate resentment.
             aff_plain = ic.process_affection_system({'沈知韫': ['基础安抚']}, {}, str(mem), adrenaline_chars=set())
             aff_adr = ic.process_affection_system({'沈知韫': ['基础安抚']}, {}, str(mem), adrenaline_chars={'沈知韫'})
-            self.assertEqual(aff_adr['沈知韫'], aff_plain['沈知韫'] + 1)
+            self.assertEqual(aff_adr['沈知韫'], aff_plain['沈知韫'])
 
             st['npc_mind']['沈知韫']['resentment'] = 10
             ic.advance_intimate_state(
@@ -67,7 +68,7 @@ class Phase4TensionWindowsTests(unittest.TestCase):
                 location='徐家主宅',
                 category='A',
             )
-            self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 7)
+            self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 10)
             self.assertEqual(st['intimate']['adrenaline_window']['沈知韫']['turns'], 1)
 
             # 4. Erotic accident director category also mounts adrenaline window
@@ -109,6 +110,7 @@ class Phase4TensionWindowsTests(unittest.TestCase):
         st_before = copy.deepcopy(st)
         st['intimate']['scene_active'] = True
         st['intimate']['privacy'] = 'locked_private'
+        st['intimate']['present_actors'] = ['沈知韫']
         meta = ic.advance_intimate_state(
             st,
             events={'shame_events': {}, 'ds_events': {}, 'host_events': []},
@@ -142,8 +144,8 @@ class Phase4TensionWindowsTests(unittest.TestCase):
             'presence': st['presence'],
         }
         brief = sc.compile_state_qualitative_brief(view)
-        self.assertIn('激发转移余波', brief)
-        self.assertIn('事后体面面具', brief)
+        self.assertIn('先前压力仍有余波', brief)
+        self.assertIn('身处公开视线内', brief)
 
         # Re-entering locked_private immediately drops public_mask
         ic.advance_intimate_state(

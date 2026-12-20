@@ -580,11 +580,14 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertIn('milestone_echo', delta)
         self.assertTrue(any(e['kind'] == 'shop_redeemed' for e in delta['milestone_echo']['events']))
 
-        # Stage 2 settlement_spec has real panels and Rule 10; omits task_whitelist_current while TASK-001 is in-progress
+        # Stage 2 settlement_spec carries live scene context and Rule 10; raw panels stay out of user_context
+        # and task_whitelist_current is omitted while TASK-001 is in-progress
         sspec = mat['settlement_spec']
         self.assertIsNotNone(sspec)
-        self.assertIn('panels', sspec['user_context'])
-        self.assertTrue(any('[系统宿主]' in line for line in sspec['user_context']['panels']))
+        self.assertEqual(sspec['user_context'].get('location'), '公司')
+        self.assertIn('沈知韫', sspec['user_context'].get('cast') or [])
+        self.assertTrue(sspec['user_context'].get('presence'))
+        self.assertNotIn('panels', sspec['user_context'])
         self.assertNotIn('task_whitelist_current', sspec['user_context'])
         self.assertIn('10. 任务续接与道具增量：', sspec['system_prompt'])
 
@@ -1031,13 +1034,11 @@ class TaskAndShopTests(unittest.TestCase):
         self._set_host_attr('积分', 150)
         self._set_host_attr('商业嗅觉', 30)
         engine = rr._engine(self.root, self.root)
-        mem_path = self.root / rr.FILES[0]
-        mem_path.write_text(
-            engine._simulate_panel(mem_path.read_text(encoding='utf-8'), {'沈知韫': {'好感': 50, '羞耻': 50}}),
-            encoding='utf-8',
-        )
+        st_panel, ly_panel, _ = save_store.load_bundle(self.root)
+        st_panel['panels']['沈知韫'].update({'好感': 50, '羞耻': 50})
+        save_store.save_bundle(self.root, st_panel, ly_panel)
 
-        # Redeem SHOP-009 (热感足部按摩精油, pack_qty=3, buff:温热精油:3) and SHOP-013 (reusable_tool)
+        # Redeem SHOP-009 (蚀骨温感秘油, pack_qty=3, buff:蚀骨温流:2:L1) and SHOP-013 (reusable_tool)
         snap = self.service.interaction_snapshot()
         r_oil = self.service.redeem_shop({
             'request_id': 'buy-oil-1',
@@ -1055,12 +1056,12 @@ class TaskAndShopTests(unittest.TestCase):
         })
         tool_id = r_tool['receipt']['item_id']
 
-        # Turn 1: use_item on oil + SHAME_02 (violation_drop_08=-4 at aff=50, halved to -2 by 温热精油 buff active in same turn!)
-        req1 = self._make_req('CUSTOM', text='拿出热感足部按摩精油，帮沈知韫舒缓脚踝。')
+        # Turn 1: use_item on oil + SHAME_02 (violation_drop_08=3 at aff=50, halved to -1 by 蚀骨温流 buff active in same turn!)
+        req1 = self._make_req('CUSTOM', text='为沈知韫涂上蚀骨温感秘油，轻柔舒缓她的脚踝。')
         req1['operation'] = {'code': 'use_item', 'item_id': oil_id, 'target': '沈知韫'}
         self.service.create(req1)
         task1 = self.service.claim()['task']
-        ev_text = '温热精油在沈知韫脚踝散开，她耳尖微红地轻颤了一下。'
+        ev_text = '徐志北为沈知韫涂上蚀骨温感秘油，俯身吻住沈知韫的唇角并轻揉沈知韫的胸口，她耳尖微红地轻颤了一下。'
         res1 = self.service.result(task1['request_id'], self._make_response(
             task1,
             category='C',
@@ -1079,10 +1080,10 @@ class TaskAndShopTests(unittest.TestCase):
         mem_after = (self.root / rr.FILES[0]).read_text(encoding='utf-8')
         self.assertIn('[蚀骨温流] [官能/L1] 剩余时效: 2回合', mem_after)
         aff_after = engine._read_attr_value(mem_after, '沈知韫', '好感')
-        self.assertEqual(aff_after, 81)  # 82 - 1 (halved from -3!)
+        self.assertEqual(aff_after, 49)  # 50 - 1 (halved from -3!)
 
         # Turn 2: use_item on reusable_tool (SHOP-013) -> quantity remains 1
-        req2 = self._make_req('CUSTOM', text='取出真丝蒙眼带与玉石滚轮，轻轻试探她的反应。')
+        req2 = self._make_req('CUSTOM', text='为沈知韫戴上剥离感官眼罩与寒渊玉轮，轻轻试探她的反应。')
         req2['operation'] = {'code': 'use_item', 'item_id': tool_id, 'target': '沈知韫'}
         self.service.create(req2)
         task2 = self.service.claim()['task']
@@ -1090,7 +1091,7 @@ class TaskAndShopTests(unittest.TestCase):
             task2,
             category='B',
             time='09:50',
-            text='丝滑冰凉的滚轮掠过她的耳际，她屏住呼吸。',
+            text='你为沈知韫戴上剥离感官眼罩与寒渊玉轮，丝滑冰凉的滚轮掠过她的耳际，她屏住呼吸。',
             operation={'code': 'use_item', 'item_id': tool_id, 'target': '沈知韫'},
         ))
         self.assertEqual(res2['task']['status'], 'committed', res2)
@@ -1654,18 +1655,30 @@ class TaskAndShopTests(unittest.TestCase):
         t_s3 = engine._event_tag('SHAME_03')
         t_s4 = engine._event_tag('SHAME_04')
 
-        # 2. DS engine: L2 adds +2 desire even without active stimulation; L3 adds +8 desire & lowers breakthrough floor by 10
+        # 2. DS engine: L2/L3 add +2 desire only when there is an active stimulus source;
+        # with no source all tiers leave desire unchanged
         _with_buff(('微醺催情', '[L1] 轻氛'))
         ds_l1 = engine.process_desire_stamina_system({'沈知韫': []}, str(mem_path), active_cast=['沈知韫'])
         self.assertEqual((ds_l1.get('沈知韫') or {}).get('欲望', 40), 40)
 
         _with_buff(('丝绒支配', '[L2] 中度催化'))
         ds_l2 = engine.process_desire_stamina_system({'沈知韫': []}, str(mem_path), active_cast=['沈知韫'])
-        self.assertEqual((ds_l2.get('沈知韫') or {}).get('欲望', 40), 42)
+        self.assertEqual((ds_l2.get('沈知韫') or {}).get('欲望', 40), 40)
 
         _with_buff(('夜阑沉沦', '[L3] 强效催化'))
         ds_l3 = engine.process_desire_stamina_system({'沈知韫': []}, str(mem_path), active_cast=['沈知韫'])
-        self.assertEqual((ds_l3.get('沈知韫') or {}).get('欲望', 40), 48)
+        self.assertEqual((ds_l3.get('沈知韫') or {}).get('欲望', 40), 40)
+
+        # With an active stimulus source (DS_04), L2 and L3 each gain +2 over L1.
+        t_ds04 = engine._event_tag('DS_04')
+        _with_buff(('微醺催情', '[L1] 轻氛'))
+        ds_src_l1 = engine.process_desire_stamina_system({'沈知韫': [t_ds04]}, str(mem_path), active_cast=['沈知韫'])
+        _with_buff(('丝绒支配', '[L2] 中度催化'))
+        ds_src_l2 = engine.process_desire_stamina_system({'沈知韫': [t_ds04]}, str(mem_path), active_cast=['沈知韫'])
+        _with_buff(('夜阑沉沦', '[L3] 强效催化'))
+        ds_src_l3 = engine.process_desire_stamina_system({'沈知韫': [t_ds04]}, str(mem_path), active_cast=['沈知韫'])
+        self.assertEqual(ds_src_l2['沈知韫']['欲望'], ds_src_l1['沈知韫']['欲望'] + 2)
+        self.assertEqual(ds_src_l3['沈知韫']['欲望'], ds_src_l1['沈知韫']['欲望'] + 2)
 
         # 3. Shame engine: L3 gives extra -1 shame on active C (SHAME_01), whereas L2 does not
         _with_buff(('丝绒支配', '[L2] 中度催化'))
@@ -1687,7 +1700,7 @@ class TaskAndShopTests(unittest.TestCase):
         aff_l3_s4 = engine.process_affection_system({}, {'沈知韫': [t_s4]}, str(mem_path), privacy='private_solo', active_cast=['沈知韫'])
         self.assertEqual(aff_l3_s4['沈知韫'], aff_l2_s4['沈知韫'])
 
-        # 5. Intimate wetness scaling: L1(+5) < L2(+8) < L3(+12), and room aroma grants L1(+5)
+        # 5. Intimate wetness scaling on active core stimulus: L1(+4), L2/L3(+8 tier cap), room aroma grants L1(+4)
         import save_store
         wet_results = {}
         for label, buffs, deployed_items in [
@@ -1712,12 +1725,14 @@ class TaskAndShopTests(unittest.TestCase):
                 building_cast=['沈知韫'],
                 category='C',
                 location='徐家主宅',
+                body_acts={'沈知韫': ['core']},
+                prose_text='徐志北整根没入沈知韫深处，动作缓缓加深。',
             )
             wet_results[label] = st_w['intimate']['wetness']['沈知韫']
-        self.assertEqual(wet_results['L1'] - wet_results['none'], 5)
-        self.assertEqual(wet_results['aroma'] - wet_results['none'], 5)
+        self.assertEqual(wet_results['L1'] - wet_results['none'], 4)
+        self.assertEqual(wet_results['aroma'] - wet_results['none'], 4)
         self.assertEqual(wet_results['L2'] - wet_results['none'], 8)
-        self.assertEqual(wet_results['L3'] - wet_results['none'], 12)
+        self.assertEqual(wet_results['L3'] - wet_results['none'], 8)
 
     # 14. P0: Aroma room aura (co-located only) & camera_pro reduced deploy/inspect risk
     def test_p0_aroma_room_aura_and_camera_pro_low_risk(self):
@@ -2034,11 +2049,11 @@ class TaskAndShopTests(unittest.TestCase):
             task1,
             category='A',
             time='09:10',
-            text='你暗中捏碎最后一枚暗潮无痕晶囊，将青瓷圆盒留在沈知韫手边，她半推半就地默许收下。',
+            text='你暗中捻碎最后一枚暗潮无痕晶囊，将青瓷圆盒留在沈知韫手边，她半推半就地默许收下。',
             operation=batch_op,
             items=[
                 {'entry': {'id': 'ITEM-901', 'name': '绯兰沁玉舒缓膏', 'action': 'consume', 'quantity': 1}, 'evidence': '将青瓷圆盒留在沈知韫手边'},
-                {'entry': {'id': 'ITEM-902', 'name': '暗潮无痕晶囊', 'action': 'consume', 'quantity': 1}, 'evidence': '你暗中捏碎最后一枚暗潮无痕晶囊'},
+                {'entry': {'id': 'ITEM-902', 'name': '暗潮无痕晶囊', 'action': 'consume', 'quantity': 1}, 'evidence': '你暗中捻碎最后一枚暗潮无痕晶囊'},
             ],
         )
         res1 = self.service.result(task1['request_id'], resp1)
@@ -2060,10 +2075,10 @@ class TaskAndShopTests(unittest.TestCase):
             task2,
             category='A',
             time='09:20',
-            text='你随手捻起一份双份余香散洒入香炉，淡香随即在室内化开。',
+            text='你捻碎一份双份余香散洒入香炉，淡香随即在室内化开。',
             operation=use_op,
             items=[
-                {'entry': {'id': 'ITEM-903', 'name': '双份余香散', 'action': 'consume', 'quantity': 1}, 'evidence': '你随手捻起一份双份余香散洒入香炉'},
+                {'entry': {'id': 'ITEM-903', 'name': '双份余香散', 'action': 'consume', 'quantity': 1}, 'evidence': '你捻碎一份双份余香散洒入香炉'},
             ],
         )
         res2 = self.service.result(task2['request_id'], resp2)

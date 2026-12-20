@@ -55,7 +55,12 @@ class StatBalanceOverhaulTests(unittest.TestCase):
         self._init_save(
             heroine_patch={'沈知韫': {'好感': 82, '羞耻': 100, '堕落': 0, '被动': 2}},
         )
-        res_zero = ic.process_affection_system({}, {'沈知韫': [ic._event_tag('SHAME_01')]}, ic.MEMORY_FILE)
+        res_zero = ic.process_affection_system(
+            {}, {'沈知韫': [ic._event_tag('SHAME_01')]}, ic.MEMORY_FILE,
+            actor_buffs_map={'沈知韫': [{
+                'name': '感性预热', 'domain': 'sensual', 'tier': 'L1', 'turns': 2, 'effect_id': 'sensory',
+            }]},
+        )
         self.assertEqual(res_zero, {})  # 0 drop!
 
         # 3. Double penalty merge: SHAME_02 (-2) + AFFECTION_01 (-5) -> min(-2,-5)-1 = -6 (not -7/-10)
@@ -116,7 +121,7 @@ class StatBalanceOverhaulTests(unittest.TestCase):
         res = ic.process_affection_system(
             {'苏婉青': [ic._event_tag('AFFECTION_12')], '沈知韫': [ic._event_tag('AFFECTION_12')]},
             {'苏婉青': [ic._event_tag('SHAME_01')], '沈知韫': [ic._event_tag('SHAME_02')]},
-            ic.MEMORY_FILE, coy_out=coy_out,
+            ic.MEMORY_FILE, coy_out=coy_out, initiated=('苏婉青', '沈知韫'),
         )
         self.assertEqual(coy_out, {'苏婉青', '沈知韫'})
         self.assertEqual(res['苏婉青'], 47)
@@ -134,7 +139,7 @@ class StatBalanceOverhaulTests(unittest.TestCase):
             },
             engine=ic,
         )
-        self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 15)
+        self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 12)
 
         # Second coercive push crosses 30 -> locks coy yield; deep care (-20) + overnight (-12) cools back to 0
         sp.advance_npc_mind(
@@ -147,7 +152,7 @@ class StatBalanceOverhaulTests(unittest.TestCase):
             },
             engine=ic,
         )
-        self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 30)
+        self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 24)
         sp.advance_npc_mind(
             st, active_cast=['沈知韫'], action_category='A', overnight=True,
             aff_deltas={'沈知韫': 3},
@@ -221,7 +226,7 @@ class StatBalanceOverhaulTests(unittest.TestCase):
             {'沈知韫': [ic._event_tag('SHAME_04'), ic._event_tag('SHAME_17')]},
             ic.MEMORY_FILE, privacy='thin_wall', host_charm=95, body_acts={'沈知韫': ['foot']},
         )
-        self.assertEqual(sh_cap['沈知韫'], 40)  # clamped to -10 (not -20+)
+        self.assertEqual(sh_cap['沈知韫'], 41)  # -9 net (within -10 soft cap)
 
         # 3. DS mid-band seepage (+2 at shame<55 & aff>70), visual floor +2 at shame>80, and Lv.3 DS_10 = -19 (x1.25)
         self._init_save(heroine_patch={
@@ -231,9 +236,10 @@ class StatBalanceOverhaulTests(unittest.TestCase):
         ds_res = ic.process_desire_stamina_system(
             {'沈知韫': [ic._event_tag('DS_10')], '苏婉青': [ic._event_tag('DS_01')]},
             ic.MEMORY_FILE, active_cast=['沈知韫', '苏婉青'],
+            body_acts={'沈知韫': ['hand']}, intimate_active=True,
         )
         self.assertEqual(ds_res['沈知韫']['欲望'], 12)  # +2 mid-band seepage
-        self.assertEqual(ds_res['沈知韫']['体力'], 61)  # 80 - round(15*1.25)=19
+        self.assertEqual(ds_res['沈知韫']['体力'], 65)  # 80 - 15
         self.assertEqual(ds_res['苏婉青']['欲望'], 2)   # +2 visual floor at shame>80
 
     def test_05_registry_sync_and_prompt_budgets(self):

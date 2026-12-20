@@ -93,6 +93,9 @@ class EndToEndV3PipelineTests(unittest.TestCase):
                     'system_effect': 'aura:贴身暖韵:L1:贴肤穿着时泛起温热暗流', 'giftable': True,
                 }),
             ]
+            owned_panties = ic.add_owned_wardrobe_item(st, '沈知韫', st['items']['delivered'][0])
+            self.assertIsNotNone(owned_panties)
+            ic.equip_wardrobe_item(st, '沈知韫', owned_panties['id'])
             ic.upsert_state_buff(
                 st, 'host', '系统宿主',
                 {'name': '因果代行', 'domain': 'proxy', 'tier': 'L3', 'turns': 2, 'effect': '替身现世履职'},
@@ -131,7 +134,7 @@ class EndToEndV3PipelineTests(unittest.TestCase):
             self.assertEqual([b['name'] for b in v_office['host_buffs']], ['因果代行'])
             self.assertEqual([b['name'] for b in v_office['zone_buffs']], ['玄铁静界'])
             self.assertEqual([b['name'] for b in v_office['buffs']['沈知韫']], ['冷萃急护镇痛'])
-            self.assertEqual([a['item_id'] for a in v_office['effective_auras']], ['ITEM-003'])
+            self.assertEqual([a['item_id'] for a in v_office['effective_auras']], [owned_panties['id']])
             # Medical buff must NOT count as sensual!
             self.assertEqual(ic._sensual_buff_level(v_office['buffs']['沈知韫']), 0)
 
@@ -151,6 +154,7 @@ class EndToEndV3PipelineTests(unittest.TestCase):
             st['presence']['沈知韫']['location'] = '徐家主宅'
             st['intimate']['sub_location'] = '徐家主宅·一楼餐厅'
             st['intimate']['attire']['沈知韫']['state'] = 'nude'
+            save_store.sync_attire_and_wardrobe(st, '沈知韫', direction='from_attire')
             save_store.save_bundle(root, st, ms)
 
             v_dining = ir.view(store)
@@ -158,7 +162,7 @@ class EndToEndV3PipelineTests(unittest.TestCase):
             self.assertEqual(v_dining['effective_auras'], [])
             susp_ids = {s['item_id'] for s in v_dining['suspended_auras']}
             self.assertIn('ITEM-002', susp_ids)
-            self.assertIn('ITEM-003', susp_ids)
+            self.assertIn(owned_panties['id'], susp_ids)
             self.assertEqual([e['name'] for e in v_dining['just_expired_buffs']], ['玄铁静界'])
 
             brief_dining = sc.compile_state_qualitative_brief(v_dining, (root / save_store.RENDERED_MEMORY_PATH).read_text(encoding='utf-8'))

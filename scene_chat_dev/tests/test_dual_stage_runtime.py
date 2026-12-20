@@ -854,8 +854,11 @@ class DualStageRuntimeTests(unittest.TestCase):
             {'messages': [{'kind': 'thought', 'speaker': '徐志北', 'text': '上一幕的心声'}]},
         ]
         sanitized = sc.sanitize_history_for_context(hist, keep_thought_turns=2)
+        # Older-than-window heroine thought is stripped, dialogue retained.
         self.assertEqual([m['kind'] for m in sanitized[0]['messages']], ['dialogue'])
-        self.assertTrue(sanitized[1]['messages'][0]['text'].startswith('[仅沈知韫本人内心·在场他人绝对不可听见] '))
+        # Heroine [T:] thoughts are non-visible to the player and are stripped even within the recent window.
+        self.assertEqual(sanitized[1]['messages'], [])
+        # Player [T:徐志北] thoughts are player-visible and kept with the privacy prefix.
         self.assertTrue(sanitized[2]['messages'][0]['text'].startswith('[仅徐志北本人内心·在场他人绝对不可听见] '))
 
         # TTS prewarm must completely skip thought nodes
@@ -936,10 +939,11 @@ class DualStageRuntimeTests(unittest.TestCase):
         )
         self.assertTrue(ok_holder['ok'])
 
-        # R5d & R7: build_user_delta keeps 3 thought turns in intimate mode, 2 in daily mode, and safely handles string tail
+        # R5d & R7: build_user_delta keeps 3 player-visible thought turns in intimate mode, 2 in daily mode,
+        # strips heroine thoughts, and safely handles string tail.
         view = ir.view(self.service.store)
         hist4 = [
-            {'messages': [{'kind': 'thought', 'speaker': '沈知韫', 'text': f'心声{i}'}, {'kind': 'dialogue', 'speaker': '沈知韫', 'text': f'台词{i}'}]}
+            {'messages': [{'kind': 'thought', 'speaker': '徐志北', 'text': f'志北心声{i}'}, {'kind': 'dialogue', 'speaker': '沈知韫', 'text': f'台词{i}'}]}
             for i in range(4)
         ]
         view_daily = {**view, 'intimate': {**(view.get('intimate') or {}), 'scene_active': False}}
@@ -962,12 +966,20 @@ class DualStageRuntimeTests(unittest.TestCase):
         int_thoughts = [m for t in h_int for m in t['messages'] if m['kind'] == 'thought']
         self.assertEqual(len(daily_thoughts), 2)
         self.assertEqual(len(int_thoughts), 3)
+        # Heroine thoughts never survive into accepted_history regardless of window.
+        hist_heroine = [{'messages': [
+            {'kind': 'thought', 'speaker': '沈知韫', 'text': '她不可见的心声'},
+            {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '她可见的台词'},
+        ]}]
+        san_h = sc.sanitize_history_for_context(hist_heroine, keep_thought_turns=3)
+        self.assertEqual([m['kind'] for m in san_h[0]['messages']], ['dialogue'])
         self.assertEqual(d_daily['recent_room_continuity']['tail'], ['上次表面'])
 
         # R7: narrative.intimate carries erotic first-person inner monologue guide & review payload formats [心声·...]
         kb = json.loads((self.root / 'txt文件' / '知识库' / '叙事判断.json').read_text(encoding='utf-8'))
         int_entry = next(e for e in kb['data']['entries'] if 'narrative.intimate' in e['name'])
-        self.assertIn('女主第一人称情色内心戏', int_entry['content'])
+        self.assertIn('禁忌亵渎与双重撕裂', int_entry['content'])
+        self.assertIn('边喘边说', int_entry['content'])
         rev = sc.build_review_payload(
             [{'kind': 'persona_ooc', 'character': '沈知韫', 'summary': 's', 'correction_hint': 'h'}],
             [{'kind': 'thought', 'speaker': '沈知韫', 'text': '我的呼吸怎么乱成这样'}],

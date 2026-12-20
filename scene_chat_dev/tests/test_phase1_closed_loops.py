@@ -90,6 +90,7 @@ class Phase1ClosedLoopsTests(unittest.TestCase):
                 active_cast=['沈知韫', '徐念薇'],
                 coy_out=coy_blocked,
                 stealth_blindspot_map={},
+                initiated=('沈知韫',),
             )
             self.assertNotIn('沈知韫', coy_blocked)
 
@@ -105,6 +106,7 @@ class Phase1ClosedLoopsTests(unittest.TestCase):
                 coy_out=coy_ok,
                 stealth_blindspot_map={'沈知韫': 2},
                 calc_notes_out=notes,
+                initiated=('沈知韫',),
             )
             self.assertIn('沈知韫', coy_ok)
             self.assertTrue(any(n['scope'] == 'stealth' for n in notes))
@@ -165,6 +167,12 @@ class Phase1ClosedLoopsTests(unittest.TestCase):
             self.assertIn('collar_leash', traits)
 
             # Verify high_heel actually boosts foot body_dev growth in advance_intimate_state
+            foot_facts = [{
+                'order': 0, 'message_index': 0, 'offset': 0, 'evidence': '触碰足部',
+                'kind': 'touch', 'heroine': '沈知韫', 'initiator': '徐志北', 'target': '沈知韫',
+                'region': '足弓', 'zone': 'foot', 'observers': [],
+                'occurred': True, 'result': 'confirmed', 'eligible': True,
+            }]
             st_plain = save_store.default_state()
             ic.advance_intimate_state(
                 st_plain,
@@ -174,6 +182,7 @@ class Phase1ClosedLoopsTests(unittest.TestCase):
                 location='徐家主宅',
                 category='C',
                 body_acts={'沈知韫': ['foot']},
+                facts=[dict(r) for r in foot_facts],
             )
             ic.advance_intimate_state(
                 st,
@@ -183,6 +192,7 @@ class Phase1ClosedLoopsTests(unittest.TestCase):
                 location='徐家主宅',
                 category='C',
                 body_acts={'沈知韫': ['foot']},
+                facts=[dict(r) for r in foot_facts],
             )
             self.assertGreater(st['intimate']['body_dev']['沈知韫']['foot'], st_plain['intimate']['body_dev']['沈知韫']['foot'])
 
@@ -207,8 +217,8 @@ class Phase1ClosedLoopsTests(unittest.TestCase):
                 'presence': st['presence'],
             }
             brief = sc.compile_state_qualitative_brief(view)
-            self.assertIn('盲区掩护·同席暗涌', brief)
-            self.assertIn('颈环标记顺从压迫', brief)
+            self.assertIn('认知盲区[潜行]', brief)
+            self.assertIn('佩戴颈环', brief)
         finally:
             td.cleanup()
 
@@ -221,7 +231,7 @@ class Phase1ClosedLoopsTests(unittest.TestCase):
                 {'text': '他替自己端来温热红茶', 'ttl': 4},
                 {'text': '他粗暴强行越界令人惊怒抗拒', 'ttl': 5},
             ]
-            # Simulate the exact hook used by story_progression when SHOP-027 is used
+            # Simulate the exact catalog parse used when SHOP-027 is used
             cat = json.loads((ROOT / 'txt文件' / '系统商城目录.json').read_text(encoding='utf-8'))
             item = next(it for it in cat['items'] if it['id'] == 'SHOP-027')
             pb = sp.parse_buff_effect_v3(
@@ -232,15 +242,35 @@ class Phase1ClosedLoopsTests(unittest.TestCase):
                 target_hint='沈知韫',
             )
             self.assertIsNotNone(pb)
-            self.assertEqual(pb['name'], '印象改写')
+            self.assertEqual(pb['name'], '重新表达')
+            self.assertEqual(pb['turns'], 3)
+            self.assertEqual(pb['tier'], 'L3')
+            self.assertEqual(pb['domain'], 'mental')
+            self.assertEqual(pb['scope'], 'actor')
+            self.assertEqual(pb['effect_id'], 'rephrase')
+
+            # Without an unspent rephrase buff there is no rephrasing opportunity and history stays untouched
             notes = []
-            res = sp._apply_live_impression_rewrite_if_needed(st, '沈知韫', f"{pb['name']} {pb['desc']} {item['name']}", calc_notes_out=notes)
-            self.assertIsNotNone(res)
-            self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 13)
-            self.assertEqual(st['npc_mind']['沈知韫']['last_shift_kind'], '')
-            self.assertEqual(len(st['npc_mind']['沈知韫']['impressions']), 1)
-            self.assertIn('温热红茶', st['npc_mind']['沈知韫']['impressions'][0]['text'])
-            self.assertTrue(any('覆水沙漏' in n['text'] for n in notes))
+            self.assertIsNone(sp.apply_impression_rewrite(st, '沈知韫', calc_notes_out=notes))
+            self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 48)
+            self.assertEqual(st['npc_mind']['沈知韫']['last_shift_kind'], 'true_friction')
+            self.assertEqual(len(st['npc_mind']['沈知韫']['impressions']), 2)
+
+            # With an unspent rephrase buff (as granted by applying SHOP-027) the hook returns the invitation
+            # without editing memory/resment/impressions itself.
+            ic.upsert_state_buff(
+                st, 'actor', '沈知韫',
+                {'name': pb['name'], 'domain': pb['domain'], 'tier': pb['tier'], 'turns': pb['turns'], 'effect': pb['desc']},
+            )
+            res = sp.apply_impression_rewrite(st, '沈知韫', calc_notes_out=notes)
+            self.assertEqual(res, {'opportunity': 'rephrase', 'target': '沈知韫'})
+            self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 48)
+            self.assertEqual(len(st['npc_mind']['沈知韫']['impressions']), 2)
+
+            # A spent invitation no longer grants rephrasing.
+            st['buffs']['actors']['沈知韫'][-1]['spent'] = True
+            self.assertIsNone(sp.apply_impression_rewrite(st, '沈知韫'))
+            self.assertEqual(st['npc_mind']['沈知韫']['resentment'], 48)
         finally:
             td.cleanup()
 

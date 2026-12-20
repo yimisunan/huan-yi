@@ -42,7 +42,7 @@ class Phase5PowerBalanceAndPassivesTests(unittest.TestCase):
         st['panels']['沈知韫'].update({'被动': 0, '好感': 80, '羞耻': 60, '欲望': 40})
         st['intimate']['control']['沈知韫'] = -20
 
-        # Positive push without Lv.3: HOST_09 (+4) + AFFECTION_12 (+3) + signature foot (+4) = +11
+        # Positive push: HOST_09 (+4) only; body acts and AFFECTION_12 no longer shift control
         notes = []
         ic.advance_intimate_state(
             st,
@@ -56,10 +56,10 @@ class Phase5PowerBalanceAndPassivesTests(unittest.TestCase):
             body_acts={'沈知韫': ['foot']},
             calc_notes_out=notes,
         )
-        self.assertEqual(st['intimate']['control']['沈知韫'], -9)
+        self.assertEqual(st['intimate']['control']['沈知韫'], -16)
         self.assertTrue(any('权力天平' in str(n) for n in notes))
 
-        # Positive push WITH Lv.3: raw +11 boosted x1.35 -> +15 (clamped at +15 max per turn)
+        # Passive Lv.3 no longer multiplies control push; same +4 delta applies
         st_lv3 = save_store.default_state()
         st_lv3['panels']['沈知韫'].update({'被动': 3, '好感': 80, '羞耻': 60, '欲望': 40})
         st_lv3['intimate']['control']['沈知韫'] = -20
@@ -74,7 +74,7 @@ class Phase5PowerBalanceAndPassivesTests(unittest.TestCase):
             category='B',
             body_acts={'沈知韫': ['foot']},
         )
-        self.assertEqual(st_lv3['intimate']['control']['沈知韫'], -5)  # +15 max clamp
+        self.assertEqual(st_lv3['intimate']['control']['沈知韫'], -16)
 
         # Negative pull: AFFECTION_02 (-12) + collapse (-6) -> clamped -15
         st_neg = save_store.default_state()
@@ -140,17 +140,26 @@ class Phase5PowerBalanceAndPassivesTests(unittest.TestCase):
             sh_lv0 = ic.process_shame_system({'沈知韫': ['C烈度_轻度']}, str(mp))['沈知韫']
             self.assertEqual(sh_lv4, sh_lv0)
 
-            # Lv.4 uses 0.65 erosion coefficient (dep=40 -> cap=74 vs Lv.0 cap=76)
-            st['panels']['沈知韫'].update({'羞耻': 80, '堕落': 40, '被动': 4})
+            # Shame cap uses one 0.6 erosion coefficient regardless of passive level
+            # (dep=30 -> cap=82; shame 90 - 2 = 88 is clamped to 82)
+            st['panels']['沈知韫'].update({'羞耻': 90, '堕落': 30, '被动': 4})
             mp.write_text(save_store.render_memory_txt(st, save_store.default_layers()), encoding='utf-8')
             sh_cap_lv4 = ic.process_shame_system({'沈知韫': ['C烈度_轻度']}, str(mp))['沈知韫']
-            self.assertEqual(sh_cap_lv4, 74)
+            self.assertEqual(sh_cap_lv4, 82)
+            st['panels']['沈知韫']['被动'] = 0
+            mp.write_text(save_store.render_memory_txt(st, save_store.default_layers()), encoding='utf-8')
+            sh_cap_lv0 = ic.process_shame_system({'沈知韫': ['C烈度_轻度']}, str(mp))['沈知韫']
+            self.assertEqual(sh_cap_lv4, sh_cap_lv0)
 
-            # Lv.3 DS_10 resist stamina multiplier is 1.25 (round(15*1.25)=19 -> 90-19=71)
+            # DS_10 no longer applies a passive Lv.3 stamina multiplier (base 15 -> 90-15=75)
             st['panels']['沈知韫'].update({'体力': 90, '被动': 3, '堕落': 0})
             mp.write_text(save_store.render_memory_txt(st, save_store.default_layers()), encoding='utf-8')
             ds_lv3 = ic.process_desire_stamina_system({'沈知韫': [ic._event_tag('DS_10')]}, str(mp))['沈知韫']
-            self.assertEqual(ds_lv3['体力'], 71)
+            self.assertEqual(ds_lv3['体力'], 75)
+            st['panels']['沈知韫']['被动'] = 0
+            mp.write_text(save_store.render_memory_txt(st, save_store.default_layers()), encoding='utf-8')
+            ds_lv0 = ic.process_desire_stamina_system({'沈知韫': [ic._event_tag('DS_10')]}, str(mp))['沈知韫']
+            self.assertEqual(ds_lv3['体力'], ds_lv0['体力'])
 
     def test_05_compiler_power_balance_cues_and_receipt_delta(self):
         st_before = save_store.default_state()
@@ -187,13 +196,13 @@ class Phase5PowerBalanceAndPassivesTests(unittest.TestCase):
             'vigilance': {'position': '外地', 'targets': []},
         }
         brief_blocked = sc.compile_state_qualitative_brief(view_c)
-        self.assertIn('尚未在独处私密场彻底压过她的主导权', brief_blocked)
-        self.assertIn('【权力天平·危险拉锯】', brief_blocked)
+        self.assertNotIn('私下已具备深层主导契机', brief_blocked)
+        self.assertIn('隐私=反锁私密', brief_blocked)
 
         view_c['intimate']['control']['沈知韫'] = 25
         brief_ready = sc.compile_state_qualitative_brief(view_c)
-        self.assertIn('私密主导权已就绪', brief_ready)
-        self.assertIn('【权力天平·私密你反客为主】', brief_ready)
+        self.assertIn('私下已具备深层主导契机', brief_ready)
+        self.assertIn('隐私=反锁私密', brief_ready)
 
 
 if __name__ == '__main__':

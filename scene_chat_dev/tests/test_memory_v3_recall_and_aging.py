@@ -92,7 +92,8 @@ class MemoryV3RecallAndAgingTests(unittest.TestCase):
     def test_anchor_supersede_anti_bloat_and_known_by_completion_and_share(self):
         ms = save_store.default_memory_store('', prologue_active=False)
 
-        # 1. Non-secret on-stage anchor with omitted heroine in Stage 2 known_by -> auto-completed!
+        # 1. Explicit anchor known_by=['徐志北'] is strictly honored (no silent leak to onstage heroine);
+        #    omitted known_by defaults to all unblinded on-stage witnesses.
         ms = save_store.record_memory_turn(
             ms,
             fact='九点闭门风控会签批锁死华东口子。',
@@ -103,8 +104,19 @@ class MemoryV3RecallAndAgingTests(unittest.TestCase):
             }],
             day=2, time_str='09:10', location='公司', known_by=['徐志北', '沈知韫'],
         )
-        self.assertIn('沈知韫', ms['anchors'][0]['known_by'])
+        self.assertEqual(ms['anchors'][0]['known_by'], ['徐志北'])
         self.assertTrue(len(ms['anchors'][0]['keywords']) >= 2)
+
+        ms = save_store.record_memory_turn(
+            ms,
+            fact='九点闭门风控会后续口径由两人共同确认。',
+            anchor_ops=[{
+                'op': 'add', 'kind': 'clue', 'importance': 3,
+                'text': '两人在会议室共同确认了华东过桥口子的后续风控口径与汇报节奏',
+            }],
+            day=2, time_str='09:15', location='公司', known_by=['徐志北', '沈知韫'],
+        )
+        self.assertIn('沈知韫', ms['anchors'][-1]['known_by'])
 
         # 2. Blinded heroine (blindfold buff active) -> NOT added to known_by!
         ms = save_store.record_memory_turn(

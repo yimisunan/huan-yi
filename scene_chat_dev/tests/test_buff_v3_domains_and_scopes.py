@@ -28,10 +28,12 @@ class BuffV3DomainsAndScopesTests(unittest.TestCase):
             ('归声覆目', 'L3', 'covert', '归声覆目真丝眼罩', '视觉全屏蔽，你发出的声音在她听感中被替换为丈夫的音色语调', 'stealth'),
         ]
         for bname, tier, cat, item_name, desc, expected_domain in non_sensual_cases:
-            raw_eff = f'buff:{bname}:3:{tier}:{desc}'
+            # Explicit 7-part v3 format declares domain/scope directly
+            raw_eff = f'buff:{bname}:3:{tier}:{expected_domain}:actor:{desc}'
             parsed = sp.parse_buff_effect_v3(raw_eff, item_category=cat, item_blob=f'{item_name} {desc}')
             self.assertIsNotNone(parsed, f'Failed to parse {raw_eff}')
             self.assertEqual(parsed['domain'], expected_domain, f'Wrong domain for {bname}: {parsed}')
+            self.assertEqual(parsed['scope'], 'actor', f'Wrong scope for {bname}: {parsed}')
             buff_obj = save_store.normalize_buff_entry(
                 {'name': parsed['name'], 'domain': parsed['domain'], 'tier': parsed['tier'], 'turns': parsed['turns'], 'effect': parsed['desc']},
                 scope='actor',
@@ -41,6 +43,32 @@ class BuffV3DomainsAndScopesTests(unittest.TestCase):
                 0,
                 f'Non-sensual buff {bname} ({expected_domain}) leaked into _sensual_buff_level!',
             )
+
+        # Legacy 5-part short strings never prose-guess permissions: non-sensual category defaults to mental/actor
+        legacy_non_sensual = sp.parse_buff_effect_v3(
+            'buff:冷萃急护镇痛:3:L2:即刻降温退红并舒缓烫伤处灼热刺痛',
+            item_category='daily',
+            item_blob='瑞士冷萃芦荟积雪草急护凝胶 退红止痛',
+        )
+        self.assertIsNotNone(legacy_non_sensual)
+        self.assertEqual(legacy_non_sensual['domain'], 'mental')
+        self.assertEqual(legacy_non_sensual['scope'], 'actor')
+        legacy_obj = save_store.normalize_buff_entry(
+            {'name': legacy_non_sensual['name'], 'domain': legacy_non_sensual['domain'], 'tier': legacy_non_sensual['tier'],
+             'turns': legacy_non_sensual['turns'], 'effect': legacy_non_sensual['desc']},
+            scope='actor',
+        )
+        self.assertEqual(ic._sensual_buff_level([legacy_obj]), 0)
+
+        # Legacy 5-part short strings with sensual category default to sensual/actor
+        legacy_sensual = sp.parse_buff_effect_v3(
+            'buff:息间情潮:3:L1:无色气雾入息即刻引燃燥热与情欲冲动',
+            item_category='sensual',
+            item_blob='香氛 情潮',
+        )
+        self.assertIsNotNone(legacy_sensual)
+        self.assertEqual(legacy_sensual['domain'], 'sensual')
+        self.assertEqual(legacy_sensual['scope'], 'actor')
 
         # Sensual buffs MUST still return their true tier (1 / 2 / 3)
         for tier, expected_lv in (('L1', 1), ('L2', 2), ('L3', 3)):
@@ -145,7 +173,7 @@ class BuffV3DomainsAndScopesTests(unittest.TestCase):
         # Overnight: fluid lock decrements by 6, normal temp buff clears
         ic.upsert_state_buff(
             st, 'actor', '沈知韫',
-            {'name': '持续_体液锁定', 'domain': 'physiology', 'tier': 'L3', 'turns': 24, 'decay_mode': 'global_turn', 'effect': '欲望锁底>=85'},
+            {'name': '持续_体液锁定', 'domain': 'physiology', 'tier': 'L3', 'turns': 24, 'decay_mode': 'global_turn', 'effect_id': 'fluid_lock', 'effect': '欲望锁底>=85'},
             clock={'day': 2, 'time': '21:00'},
         )
         exp_ov = ic.tick_state_buffs(st, present_actors=[], new_clock={'day': 3, 'time': '07:30'}, overnight=True)
@@ -185,6 +213,12 @@ class BuffV3DomainsAndScopesTests(unittest.TestCase):
             },
         ]
 
+        # Equip the latest panties (ITEM-035) in 沈知韫's wardrobe; ITEM-031 stays delivered/unworn (suspended)
+        owned_panties = ic.add_owned_wardrobe_item(st, '沈知韫', st['items']['delivered'][0])
+        self.assertIsNotNone(owned_panties)
+        ic.equip_wardrobe_item(st, '沈知韫', owned_panties['id'])
+        equipped_id = owned_panties['id']
+
         # 1. In dining room (餐厅) -> study aroma MUST NOT leak through walls!
         st['intimate']['sub_location'] = '徐家主宅·一楼餐厅'
         st['intimate']['attire']['沈知韫']['state'] = 'neat'
@@ -193,9 +227,11 @@ class BuffV3DomainsAndScopesTests(unittest.TestCase):
         )
         self.assertNotIn('徐念薇', det_dining['levels'])
         self.assertEqual(det_dining['levels'].get('沈知韫'), 1)
-        # Only latest panties (ITEM-035) active; aroma suspended
-        self.assertEqual([x['item_id'] for x in det_dining['items']], ['ITEM-035'])
+        # Only equipped panties aura active; unequipped ITEM-031 and out-of-room aroma suspended
+        self.assertEqual([x['item_id'] for x in det_dining['items']], [equipped_id])
         self.assertTrue(any(s['item_id'] == 'ITEM-040' for s in det_dining['suspended']))
+        unworn = next(s for s in det_dining['suspended'] if s['item_id'] == 'ITEM-031')
+        self.assertIn('尚未穿用', unworn['reason'])
 
         # 2. In study (二楼私人书房) -> study aroma activates!
         det_study = ic.collect_passive_aura_detail(
@@ -204,13 +240,14 @@ class BuffV3DomainsAndScopesTests(unittest.TestCase):
         self.assertEqual(det_study['levels'].get('徐念薇'), 1)
         self.assertTrue(any(x['item_id'] == 'ITEM-040' for x in det_study['items']))
 
-        # 3. When Shen Zhiyun attire is 'nude' -> wearable panties aura suspends!
+        # 3. When Shen Zhiyun attire is 'nude' -> equipped panties wardrobe aura suspends!
         st['intimate']['attire']['沈知韫']['state'] = 'nude'
+        save_store.sync_attire_and_wardrobe(st, '沈知韫', direction='from_attire')
         det_nude = ic.collect_passive_aura_detail(
             st, active_cast=['沈知韫'], location='徐家主宅', sub_location='主卧大床',
         )
         self.assertEqual(det_nude['levels'].get('沈知韫', 0), 0)
-        self.assertTrue(any(s['item_id'] == 'ITEM-035' for s in det_nude['suspended']))
+        self.assertTrue(any(s['item_id'] == equipped_id for s in det_nude['suspended']))
 
     def test_view_exposes_unified_v3_buffs_and_auras_from_json(self):
         with tempfile.TemporaryDirectory(dir='/data/data/com.termux/files/usr/tmp' if Path('/data/data/com.termux/files/usr/tmp').is_dir() else None) as td:
@@ -244,6 +281,9 @@ class BuffV3DomainsAndScopesTests(unittest.TestCase):
             st['items']['delivered'] = [
                 {'id': 'ITEM-050', 'name': '渊织·暖脉承息腰封', 'target': '苏婉青', 'system_effect': 'aura:暖脉:L2:腰腹恒温如暖玉', 'status': '已交付'}
             ]
+            owned_waist = ic.add_owned_wardrobe_item(st, '苏婉青', st['items']['delivered'][0])
+            self.assertIsNotNone(owned_waist)
+            ic.equip_wardrobe_item(st, '苏婉青', owned_waist['id'])
             ms = save_store.default_memory_store('测试序幕', prologue_active=False)
             data_dict = {'round': 3, 'sceneTitle': '市中心顶层公寓', 'storyNodes': [], 'state_version': 10}
             save_store.save_bundle(root, st, ms, data_dict=data_dict)
@@ -256,7 +296,7 @@ class BuffV3DomainsAndScopesTests(unittest.TestCase):
             self.assertEqual([b['name'] for b in v['buffs']['苏婉青']], ['归声覆目'])
             self.assertEqual([b['name'] for b in v['just_expired_buffs']], ['无形承欢'])
             self.assertTrue(v['micro_states']['苏婉青']['momentary_ease'])
-            self.assertEqual([a['item_id'] for a in v['effective_auras']], ['ITEM-050'])
+            self.assertEqual([a['item_id'] for a in v['effective_auras']], [owned_waist['id']])
 
     def test_custom_forge_and_fusion_emit_7part_v3_buff_format(self):
         raw_forge = json.dumps({
