@@ -521,6 +521,10 @@
                 <span id="decisionCue" class="decision-cue" hidden aria-hidden="true"></span>
               </div>
               <div class="decision-meta-actions">
+                <div id="intimateModeSwitch" class="intimate-mode-switch" role="tablist" aria-label="亲密抉择模式" hidden>
+                  <button type="button" class="intimate-mode-btn" data-ic-mode="console" role="tab" aria-selected="true">感官控场</button>
+                  <button type="button" class="intimate-mode-btn" data-ic-mode="cards" role="tab" aria-selected="false">文笺抉择</button>
+                </div>
                 <button id="undoTurnBtn" type="button" class="deck-peek-btn" hidden aria-label="撤回上一幕" title="撤回上一幕并切换干净窗口">
                   <svg viewBox="0 0 24 24" class="chip-svg" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
                   <span>撤回</span>
@@ -534,6 +538,8 @@
             <h2 id="decisionPrompt"></h2>
           </div>
           <div id="choices" class="choice-stack"></div>
+          <div id="intimateConsoleDeck" class="intimate-console-deck" hidden aria-label="亲密感官指令操控台"></div>
+          <div id="dailyTacticStrip" class="daily-tactic-strip" hidden aria-label="日常落子姿态与筹码微调"></div>
         </section>
 
         <!-- Slim Custom Input & Quick Action Form -->

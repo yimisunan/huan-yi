@@ -873,6 +873,148 @@ def _display_cost(cost, tier, parsed):
                 entry=bool(guard.get('entry_turn')), protected=max(0, price-parsed['net']))
 
 
+def build_schedule_radar(bundle_state, presence, clock, weekday, player_location):
+    """Read-only deterministic schedule radar derived directly from sp.schedule_target (SSOT).
+
+    Never mutates state and never exposes hidden resentment, discovery odds, or locked secrets.
+    """
+    if not weekday or weekday not in sp.WEEKDAYS or not isinstance(clock, dict):
+        return None
+    try:
+        base_min = sp.minute(clock)
+    except Exception:
+        return None
+    hhmm_now = base_min % 1440
+    base_wd_idx = sp.WEEKDAYS.index(weekday)
+    panels_dict = bundle_state.get('panels') or {}
+    mech = bundle_state.get('mechanics') or {}
+    has_social_insight = 'social_insight' in (mech.get('host_skills') or [])
+    pending_arrivals = [
+        e for e in ((bundle_state.get('arrivals') or {}).get('pending') or [])
+        if isinstance(e, dict)
+    ]
+
+    offsets = [0, 60, 120, 180]
+    slot_labels = []
+    for off in offsets:
+        tot = hhmm_now + off
+        t_str = f'{(tot // 60) % 24:02d}:{tot % 60:02d}'
+        slot_labels.append('当下 ' + t_str if off == 0 else f'+{off // 60}h {t_str}')
+
+    heroines_out = []
+    slot_occupants = [{} for _ in offsets]
+    clarity_by_heroine = {}
+
+    for hname in save_store.HEROINES:
+        hp = panels_dict.get(hname) or {}
+        passive_lv = int(hp.get('被动', 0) or 0)
+        clear = bool(passive_lv >= 1 or has_social_insight)
+        clarity_by_heroine[hname] = clear
+        cur_info = presence.get(hname) if isinstance(presence.get(hname), dict) else {}
+        cur_loc = str(cur_info.get('location') or '')
+        sim_loc = cur_loc
+        sim_info = {'location': cur_loc, 'reason': str(cur_info.get('reason') or '') if clear else ''}
+        slots = []
+        for idx, off in enumerate(offsets):
+            if off == 0:
+                loc_val = cur_loc
+            else:
+                tot = hhmm_now + off
+                day_off = tot // 1440
+                wd_slot = sp.WEEKDAYS[(base_wd_idx + day_off) % 7]
+                tgt = sp.schedule_target(
+                    hname, wd_slot, tot % 1440, sim_info,
+                    overnight=False, day_crossed=bool(day_off),
+                )
+                loc_val = tgt[0] if tgt else sim_loc
+                sim_loc = loc_val
+                sim_info = {'location': loc_val, 'reason': tgt[1] if (tgt and clear) else ''}
+            slots.append({'offset_min': off, 'location': loc_val})
+            if loc_val:
+                slot_occupants[idx].setdefault(loc_val, []).append(hname)
+
+        # Find next routine transition within 240 min
+        next_shift = None
+        probe_info = {'location': cur_loc, 'reason': str(cur_info.get('reason') or '') if clear else ''}
+        for delta in range(15, 241, 15):
+            tot = hhmm_now + delta
+            day_off = tot // 1440
+            wd_p = sp.WEEKDAYS[(base_wd_idx + day_off) % 7]
+            tgt = sp.schedule_target(
+                hname, wd_p, tot % 1440, probe_info,
+                overnight=False, day_crossed=bool(day_off),
+            )
+            if tgt and tgt[0] and tgt[0] != cur_loc:
+                next_shift = {
+                    'in_min': delta if clear else None,
+                    'time': f'{(tot // 60) % 24:02d}:{tot % 60:02d}' if clear else '',
+                    'destination': tgt[0],
+                    'reason': tgt[1] if clear else '常规时段转场',
+                }
+                break
+
+        arr_min = sp.next_arrival_minutes(hname, weekday, hhmm_now, probe_info, player_location, limit=90)
+        story_arr = next(
+            (e for e in pending_arrivals if e.get('who') == hname and e.get('dest') == player_location and cur_loc != player_location),
+            None,
+        )
+        story_eta_min = None
+        if story_arr and isinstance(story_arr.get('eta'), int):
+            diff_m = int(story_arr['eta']) - base_min
+            if 0 <= diff_m <= 120:
+                story_eta_min = diff_m
+
+        heroines_out.append({
+            'name': hname,
+            'clarity': 'clear' if clear else 'fog',
+            'current_location': cur_loc,
+            'co_present': bool(cur_loc and cur_loc == player_location),
+            'slots': slots,
+            'next_shift': next_shift,
+            'arriving_here_min': story_eta_min if story_eta_min is not None else (arr_min if clear else None),
+            'arriving_soon': bool(story_eta_min is not None or (arr_min is not None and arr_min <= 60)),
+            'story_arrival': bool(story_eta_min is not None),
+        })
+
+    xcy_loc = str(((presence.get('徐承邺') or {}) if isinstance(presence.get('徐承邺'), dict) else {}).get('location') or '')
+    opportunity_windows = []
+    seen_win = set()
+    for idx, occ_map in enumerate(slot_occupants):
+        for loc_name, who_list in occ_map.items():
+            if len(who_list) != 1:
+                continue
+            if idx == 0 and xcy_loc and loc_name == xcy_loc:
+                continue
+            solo_who = who_list[0]
+            if idx > 0 and not clarity_by_heroine.get(solo_who):
+                continue
+            win_key = (loc_name, solo_who)
+            if win_key in seen_win:
+                continue
+            seen_win.add(win_key)
+            opportunity_windows.append({
+                'slot_index': idx,
+                'time_label': slot_labels[idx],
+                'location': loc_name,
+                'heroine': solo_who,
+                'is_now': idx == 0,
+                'is_here': loc_name == player_location,
+            })
+            if len(opportunity_windows) >= 3:
+                break
+        if len(opportunity_windows) >= 3:
+            break
+
+    return {
+        'weekday': weekday,
+        'current_time': f'{hhmm_now // 60:02d}:{hhmm_now % 60:02d}',
+        'slot_labels': slot_labels,
+        'has_social_insight': has_social_insight,
+        'heroines': heroines_out,
+        'opportunity_windows': opportunity_windows,
+    }
+
+
 def view(store, files=None):
     files = files or store._files()
     engine = rr._engine(store.root, store.root)
@@ -1115,8 +1257,14 @@ def view(store, files=None):
             social_insight_hints[hn] = {'tone': 'caution' if plan['strained'] else 'open', 'label': plan['hint']}
     intl_snap.pop('body_feedback',None)
     rt_prologue = (bundle_state.get('runtime') or {}).get('prologue')
+    schedule_radar = build_schedule_radar(
+        bundle_state, presence,
+        (runtime or {}).get('clock') or (bundle_state.get('runtime') or {}).get('clock'),
+        weekday, location,
+    )
     return {'progression': progression, 'weekday': weekday, 'location': location, 'cast': cast,
             'presence': presence, 'panels': panels, 'items': items,
+            'schedule_radar': schedule_radar,
             **({'prologue': copy.deepcopy(rt_prologue)} if isinstance(rt_prologue, dict) else {}),
             'deployed_items': deployed_items,
             'delivered_items': delivered_items,

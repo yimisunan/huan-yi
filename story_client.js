@@ -191,7 +191,9 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   let cache = { epoch: '', draft: '', pending: null, voice: true };
-  let prefs = { theme: 'noir', stageMode: 'galgame', font: 'normal', textReveal: 'soft', galTelemetry: 'compact', stageMotion: 'on', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', insightThoughts: true, confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, charGreetings: true, charGreetingVolume: 0.9, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
+  let prefs = { theme: 'noir', stageMode: 'galgame', font: 'normal', textReveal: 'soft', galTelemetry: 'compact', stageMotion: 'on', haptics: true, backdrop: true, cinemaPlates: true, readingDof: true, displayMode: 'staged', insightThoughts: true, subtextMode: 'veil', spatialAudio: true, confirmMode: 'inline', ambientAudio: true, ambientVolume: 0.32, charGreetings: true, charGreetingVolume: 0.9, uiSfx: true, uiSfxVolume: 0.55, uiSfxStyle: 'gilded' };
+  const revealedSubtextKeys = new Set();
+  let whisperPanSign = 1;
   let galgameAttachedThoughts = [];
   let lastViewportMobile = null;
   let activeGalBuffId = '';
@@ -1130,10 +1132,12 @@
       prefs.charGreetingVolume = Math.max(0.2, Math.min(1, Number(p.charGreetingVolume)));
     }
     if (typeof p.uiSfx === 'boolean') prefs.uiSfx = p.uiSfx;
-    if (Number.isFinite(Number(p.uiSfxVolume))) {
+    if (typeof p.uiSfxVolume !== 'undefined' && Number.isFinite(Number(p.uiSfxVolume))) {
       prefs.uiSfxVolume = Math.max(0.1, Math.min(1, Number(p.uiSfxVolume)));
     }
     if (p.uiSfxStyle === 'gilded' || p.uiSfxStyle === 'paper') prefs.uiSfxStyle = p.uiSfxStyle;
+    if (p.subtextMode === 'veil' || p.subtextMode === 'direct') prefs.subtextMode = p.subtextMode;
+    if (typeof p.spatialAudio === 'boolean') prefs.spatialAudio = p.spatialAudio;
   } catch (_) {}
 
   function reducedMotion() {
@@ -1168,6 +1172,27 @@
   function haptic(ms = 10) {
     if (!prefs.haptics || reducedMotion()) return;
     try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {}
+  }
+
+  const HAPTIC_PATTERNS = {
+    heartbeat: [22, 95, 18],
+    tease: [14, 48, 12],
+    edge: [18, 55, 18, 42, 22, 32],
+    climax: [55, 38, 110, 55, 36],
+    meltdown: [42, 70, 42, 90, 28],
+    alert: [38, 110, 38],
+  };
+  let lastHapticCueAt = 0;
+  let lastHapticCueKind = '';
+  function hapticCue(kind = 'heartbeat') {
+    if (!prefs.haptics || reducedMotion()) return;
+    const pat = HAPTIC_PATTERNS[kind];
+    if (!pat) return;
+    const nowMs = Date.now();
+    if (kind === lastHapticCueKind && nowMs - lastHapticCueAt < 120) return;
+    lastHapticCueAt = nowMs;
+    lastHapticCueKind = kind;
+    try { if (navigator.vibrate) navigator.vibrate(pat); } catch (_) {}
   }
 
   /* ========================================================================
@@ -1432,6 +1457,26 @@
               dur: 0.065,
               gain: 0.075,
               attack: 0.004
+            });
+            break;
+
+          case 'veil_peel':
+            // Soft silk-brush veil peel + subtle warm shimmer
+            brush(c, master, {
+              dur: 0.088,
+              gain: isPaper ? 0.12 : 0.095,
+              f0: 960 * jitter,
+              f1: 2150 * jitter,
+              q: 1.9
+            });
+            tone(c, master, {
+              type: 'sine',
+              f0: 523.25 * jitter,
+              f1: 659.25 * jitter,
+              start: 0.018,
+              dur: 0.11,
+              gain: isPaper ? 0.045 : 0.06,
+              attack: 0.012
             });
             break;
 
@@ -4648,6 +4693,9 @@
       finishGalTypewriter();
       galgameAttachedThoughts = [];
       seenGalBuffIds.clear();
+      revealedSubtextKeys.clear();
+      resetIntimateConsoleState(false);
+      resetDailyTacticState('');
       galBuffRailExpanded = false;
       closeGalBuffPopover();
       renderGalgameThoughtRail([]);
@@ -4659,6 +4707,9 @@
       finishGalTypewriter();
       galgameAttachedThoughts = [];
       seenGalBuffIds.clear();
+      revealedSubtextKeys.clear();
+      resetIntimateConsoleState(false);
+      resetDailyTacticState('');
       galBuffRailExpanded = false;
       closeGalBuffPopover();
       renderGalgameThoughtRail([]);
@@ -4674,6 +4725,9 @@
       finishGalTypewriter();
       galgameAttachedThoughts = [];
       seenGalBuffIds.clear();
+      revealedSubtextKeys.clear();
+      resetIntimateConsoleState(false);
+      resetDailyTacticState('');
       galBuffRailExpanded = false;
       closeGalBuffPopover();
       renderGalgameThoughtRail([]);
@@ -6146,6 +6200,649 @@
   let movePickerOpenSheet = false;
   let dismissedMoveSuggestDest = '';
   let selectedMoveCompanions = [];
+
+  const INTIMATE_CONSOLE_TACTICS = [
+    { id: 'soothe', label: '温存缓气', tag: '轻柔', tilt: -5, haptic: 'tease', desc: '放慢呼吸温存安抚，护住体力与余温', prose: '放缓力道轻柔摩挲安抚，顺着她的呼吸节奏给她片刻喘息与温存' },
+    { id: 'tease', label: '轻挑慢磨', tag: '升温', tilt: 0, haptic: 'tease', desc: '贴合敏感带细碎挑逗，积蓄湿润与欲念', prose: '指腹若有似无地绕着敏感边缘细碎打转，不急着深入，只一点点撩起她的湿热与轻颤' },
+    { id: 'whisper_press', label: '贴耳攻心', tag: '破防', tilt: 4, haptic: 'heartbeat', desc: '俯身低语戳破嘴硬，撬动羞耻防线', prose: '俯身贴近耳畔压低嗓音，用温热吐息与笃定低语一点点戳破她的强装镇定' },
+    { id: 'edge_hold', label: '悬停折磨', tag: '控欲', tilt: 6, haptic: 'edge', desc: '逼近临界边缘刻意放缓，叠加连潮张力', prose: '故意将刺激精准推到临界边缘却骤然放慢半拍，吊着她的呼吸不肯轻易给个痛快' },
+    { id: 'dominate', label: '强势压迫', tag: '主导', tilt: 9, haptic: 'climax', desc: '收紧掌控深度推进，撬动天平冲刺绝顶', prose: '稳稳扣住她的节奏毫不退让地加深力道与频率，强势主导这一拍的起伏直到她再难自持' },
+  ];
+
+  let intimateConsoleState = {
+    mode: 'console',
+    wasIntimate: false,
+    target: '',
+    zone: '',
+    cueId: '',
+    outfitHookId: '',
+    tactic: 'tease',
+    whisper: '',
+  };
+
+  function resetIntimateConsoleState(keepMode = false) {
+    intimateConsoleState = {
+      mode: keepMode ? intimateConsoleState.mode : 'console',
+      wasIntimate: false,
+      target: '',
+      zone: '',
+      cueId: '',
+      outfitHookId: '',
+      tactic: 'tease',
+      whisper: '',
+    };
+  }
+
+  function collectIntimateOutfitHooks(w, who) {
+    const equipped = collectHeroineEquippedWardrobe(w, who);
+    const out = [];
+    const seen = new Set();
+    for (const entry of equipped) {
+      if (!entry || !entry.item || entry.state === 'removed') continue;
+      const item = entry.item;
+      const name = String(item.name || '').trim();
+      if (!name) continue;
+      const traits = Array.isArray(item.wardrobe?.traits) ? item.wardrobe.traits : [];
+      const slot = String(entry.slot || '');
+      let id = item.id + ':' + slot;
+      let label = '';
+      let prose = '';
+      if (traits.includes('collar_leash') || slot === 'neck') {
+        label = '轻牵 · ' + name;
+        prose = `顺势轻牵颈间那枚「${name}」将她微微拉近`;
+      } else if (traits.includes('blindfold')) {
+        label = '盲视 · ' + name;
+        prose = `指尖轻按覆在她眼前的「${name}」收紧她的感官聚焦`;
+      } else if (traits.includes('open_crotch')) {
+        label = '探触 · ' + name;
+        prose = `顺着「${name}」预留的贴身缝隙直接探指轻触`;
+      } else if (slot === 'legs' || slot === 'feet' || traits.includes('garter') || traits.includes('high_heel')) {
+        label = '隔衣摩挲 · ' + name;
+        prose = `掌心隔着「${name}」细腻的织物纹理缓缓游走摩挲`;
+      } else if (slot === 'panties' || slot === 'bra' || slot === 'outer' || slot === 'waist_hand') {
+        label = '轻拨边缘 · ' + name;
+        prose = `指尖勾住「${name}」的贴身边缘轻轻拨弄试探`;
+      } else {
+        continue;
+      }
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, label, prose });
+      if (out.length >= 3) break;
+    }
+    return out;
+  }
+
+  function buildIntimateConsoleAction({ target, zoneLabel, cue, outfitHook, tacticObj, whisper }) {
+    const parts = [`将手与注意力落在${target}的「${zoneLabel}」`];
+    if (outfitHook?.prose) parts.push(outfitHook.prose);
+    if (cue?.name) parts.push(`顺势唤起她铭刻过的「${cue.name}」记忆反应`);
+    parts.push(`以「${tacticObj.label}」的节奏${tacticObj.prose}`);
+    const body = '（' + parts.join('，') + '）';
+    const wTxt = String(whisper || '').trim();
+    if (!wTxt) return body;
+    const cleanW = wTxt.replace(/^["“「]+|["”」]+$/g, '').trim();
+    return cleanW ? (body + '“' + cleanW + '”') : body;
+  }
+
+  function previewIntimateTacticWeight(tacticId, w = snapshot?.world) {
+    const tac = INTIMATE_CONSOLE_TACTICS.find(x => x.id === tacticId) || INTIMATE_CONSOLE_TACTICS[1];
+    const beam = $('hudScalesBeam');
+    const hold = $('hudStaminaHold');
+    const fill = $('hudStaminaFill');
+    const valEl = $('hudStaminaVal');
+    const pg = progression();
+    if (beam) {
+      beam.classList.add('is-weighted');
+      beam.style.transform = 'rotate(' + (tac?.tilt || 0) + 'deg)';
+    }
+    if (pg && fill && hold && valEl) {
+      const st = Math.max(0, Math.min(100, pg.stamina));
+      const cost = customReserveCost(w);
+      const after = Math.max(0, st - cost);
+      hold.setAttribute('stroke-dashoffset', String(HUD_RING_C * (1 - st / 100)));
+      fill.setAttribute('stroke-dashoffset', String(HUD_RING_C * (1 - after / 100)));
+      valEl.textContent = String(after);
+    }
+  }
+
+  function renderIntimateConsole(w, canShow) {
+    const sw = $('intimateModeSwitch');
+    const deck = $('intimateConsoleDeck');
+    const choicesEl = $('choices');
+    if (!sw || !deck || !choicesEl) return;
+
+    const intimateOn = Boolean(canShow && isIntimateActive(w));
+    const roomActors = Array.isArray(w?.intimate?.present_actors) && w.intimate.present_actors.length
+      ? w.intimate.present_actors
+      : (w?.cast || []);
+    const heroinesHere = (w?.cast || []).filter(n => PEOPLE.includes(n) && roomActors.includes(n));
+    const eligible = intimateOn && heroinesHere.length > 0;
+
+    if (!eligible) {
+      if (intimateConsoleState.wasIntimate) resetIntimateConsoleState(false);
+      sw.hidden = true;
+      deck.hidden = true;
+      choicesEl.hidden = false;
+      return;
+    }
+
+    if (!intimateConsoleState.wasIntimate) {
+      intimateConsoleState.wasIntimate = true;
+      intimateConsoleState.mode = 'console';
+      intimateConsoleState.cueId = '';
+      intimateConsoleState.outfitHookId = '';
+      intimateConsoleState.whisper = '';
+    }
+    if (!heroinesHere.includes(intimateConsoleState.target)) {
+      intimateConsoleState.target = heroinesHere[0];
+      intimateConsoleState.zone = '';
+      intimateConsoleState.cueId = '';
+      intimateConsoleState.outfitHookId = '';
+    }
+
+    sw.hidden = false;
+    sw.querySelectorAll('.intimate-mode-btn').forEach(btn => {
+      const m = btn.dataset.icMode === 'cards' ? 'cards' : 'console';
+      const activeBtn = intimateConsoleState.mode === m;
+      btn.setAttribute('aria-selected', String(activeBtn));
+      btn.classList.toggle('is-active', activeBtn);
+      btn.onclick = () => {
+        if (intimateConsoleState.mode === m) return;
+        haptic(8);
+        uiCue('tab');
+        disarmChoice();
+        intimateConsoleState.mode = m;
+        if (m === 'console') previewIntimateTacticWeight(intimateConsoleState.tactic, w);
+        else previewChoiceWeight(null);
+        renderIntimateConsole(snapshot?.world, canShow);
+        sizing();
+      };
+    });
+
+    const showConsole = intimateConsoleState.mode === 'console';
+    choicesEl.hidden = showConsole;
+    deck.hidden = !showConsole;
+    if (!showConsole) return;
+
+    const who = intimateConsoleState.target;
+    const st = getLiveCharStats(who) || { desire: 0, orgasm: 0, stamina: 100, shame: 100 };
+    const zones = Array.isArray(w?.body_zone_meta?.zones) && w.body_zone_meta.zones.length
+      ? w.body_zone_meta.zones
+      : ['mouth', 'chest', 'waist', 'legs', 'core'];
+    const zoneLabels = w?.body_zone_meta?.labels || {
+      mouth: '唇舌与颈侧', chest: '胸口与敏感尖', waist: '腰腹与脊线', legs: '腿根与足踝', core: '私密核心'
+    };
+    const sigZones = new Set(w?.body_zone_meta?.signatures?.[who] || []);
+    const devMap = w?.intimate?.body_dev?.[who] || {};
+    if (!zones.includes(intimateConsoleState.zone)) {
+      const firstSig = zones.find(z => sigZones.has(z));
+      intimateConsoleState.zone = firstSig || zones[0];
+    }
+
+    const heldTargets = Array.isArray(w?.intimate?.climax_held_targets) ? w.intimate.climax_held_targets : [];
+    const isEdged = heldTargets.includes(who) || Number(st.orgasm || 0) >= 95;
+    const hostVigor = Number(w?.intimate?.host_phys?.vigor ?? 100);
+    const reserveCost = customReserveCost(w);
+    const guardOn = staminaGuard(w);
+    const canSubmit = !ordinaryBlocked() && afford(reserveCost);
+    const cues = heroineUnlockedBodyCues(w, who).filter(c => !c.cooldown);
+    const zoneCues = cues.filter(c => !Array.isArray(c.zones) || !c.zones.length || c.zones.includes(intimateConsoleState.zone));
+    const activeCue = zoneCues.find(c => c.id === intimateConsoleState.cueId) || null;
+    if (intimateConsoleState.cueId && !activeCue) intimateConsoleState.cueId = '';
+
+    const outfitHooks = collectIntimateOutfitHooks(w, who);
+    const activeHook = outfitHooks.find(h => h.id === intimateConsoleState.outfitHookId) || null;
+    if (intimateConsoleState.outfitHookId && !activeHook) intimateConsoleState.outfitHookId = '';
+
+    const tacticObj = INTIMATE_CONSOLE_TACTICS.find(t => t.id === intimateConsoleState.tactic) || INTIMATE_CONSOLE_TACTICS[1];
+    const hasHoldSpec = (w?.growth?.choices || []).some(c => c && c.id === 'hold');
+
+    const consoleSig = JSON.stringify([
+      heroinesHere,
+      who,
+      st.desire,
+      st.orgasm,
+      st.stamina,
+      isEdged,
+      hostVigor,
+      reserveCost,
+      guardOn,
+      canSubmit,
+      intimateConsoleState.zone,
+      intimateConsoleState.cueId,
+      intimateConsoleState.outfitHookId,
+      intimateConsoleState.tactic,
+      hasHoldSpec,
+      zones.map(z => Number(devMap[z] || 0)),
+      zoneCues.map(c => c.id),
+      outfitHooks.map(h => h.id),
+    ]);
+    if (deck.dataset.sig === consoleSig && deck.childElementCount > 0) {
+      return;
+    }
+    deck.dataset.sig = consoleSig;
+    deck.replaceChildren();
+
+    // Target switcher (when multiple heroines share the intimate scene)
+    if (heroinesHere.length > 1) {
+      const tRow = node('div', 'ic-target-row');
+      for (const hName of heroinesHere) {
+        const tb = node('button', 'ic-target-pill' + (hName === who ? ' is-selected' : ''), hName);
+        tb.type = 'button';
+        tb.setAttribute('aria-pressed', String(hName === who));
+        tb.onclick = () => {
+          hapticCue('tease');
+          uiCue('tap');
+          intimateConsoleState.target = hName;
+          intimateConsoleState.zone = '';
+          intimateConsoleState.cueId = '';
+          intimateConsoleState.outfitHookId = '';
+          renderIntimateConsole(snapshot?.world, canShow);
+        };
+        tRow.append(tb);
+      }
+      deck.append(tRow);
+    }
+
+    // Live Physiological Telemetry Strip
+    const vitals = node('div', 'ic-vitals-bar');
+    vitals.append(
+      node('span', 'ic-vital-pill is-desire', `${who} · 欲 ${st.desire}`),
+      node('span', 'ic-vital-pill ' + (isEdged ? 'is-edge' : 'is-orgasm'), isEdged ? '99% · 临界悬停' : `高潮 ${st.orgasm}%`),
+      node('span', 'ic-vital-pill' + (st.stamina <= 15 ? ' is-warn' : ''), st.stamina <= 15 ? '她已断电' : `她体 ${st.stamina}`),
+      node('span', 'ic-vital-pill', `耐力 ${hostVigor}`),
+      node('span', 'ic-vital-pill is-cost', guardOn ? '护航 0 体力' : `预扣 ${reserveCost} 退差`)
+    );
+    deck.append(vitals);
+
+    // Step 1: Zone Selector
+    const zSec = node('div', 'ic-section');
+    zSec.append(node('div', 'ic-section-title', '一 · 锁定部位与触点'));
+    const zGrid = node('div', 'ic-zone-grid');
+    for (const z of zones) {
+      const val = Number(devMap[z] || 0);
+      const isSig = sigZones.has(z);
+      const selected = intimateConsoleState.zone === z;
+      const zb = node('button', 'ic-zone-btn' + (selected ? ' is-selected' : '') + (isSig ? ' is-sig' : ''));
+      zb.type = 'button';
+      zb.setAttribute('aria-pressed', String(selected));
+      const topLine = node('span', 'ic-zone-name', (isSig ? '✦ ' : '') + (zoneLabels[z] || z));
+      const subLine = node('small', 'ic-zone-dev', `开发 ${val}`);
+      zb.append(topLine, subLine);
+      zb.onclick = () => {
+        hapticCue('tease');
+        uiCue('choice_arm');
+        intimateConsoleState.zone = z;
+        intimateConsoleState.cueId = '';
+        renderIntimateConsole(snapshot?.world, canShow);
+      };
+      zGrid.append(zb);
+    }
+    zSec.append(zGrid);
+
+    if (zoneCues.length || outfitHooks.length) {
+      const subRow = node('div', 'ic-sub-hooks');
+      for (const c of zoneCues.slice(0, 2)) {
+        const picked = intimateConsoleState.cueId === c.id;
+        const cb = node('button', 'ic-hook-chip is-cue' + (picked ? ' is-selected' : ''), (picked ? '✓ ' : '✦ 锚点 · ') + c.name);
+        cb.type = 'button';
+        cb.title = c.cue_hint || '';
+        cb.setAttribute('aria-pressed', String(picked));
+        cb.onclick = () => {
+          hapticCue('heartbeat');
+          uiCue('tap');
+          intimateConsoleState.cueId = picked ? '' : c.id;
+          renderIntimateConsole(snapshot?.world, canShow);
+        };
+        subRow.append(cb);
+      }
+      for (const hk of outfitHooks) {
+        const picked = intimateConsoleState.outfitHookId === hk.id;
+        const hb = node('button', 'ic-hook-chip is-outfit' + (picked ? ' is-selected' : ''), (picked ? '✓ ' : '◈ ') + hk.label);
+        hb.type = 'button';
+        hb.setAttribute('aria-pressed', String(picked));
+        hb.onclick = () => {
+          hapticCue('tease');
+          uiCue('tap');
+          intimateConsoleState.outfitHookId = picked ? '' : hk.id;
+          renderIntimateConsole(snapshot?.world, canShow);
+        };
+        subRow.append(hb);
+      }
+      zSec.append(subRow);
+    }
+    deck.append(zSec);
+
+    // Step 2: Rhythm / Tactic Selector
+    const tSec = node('div', 'ic-section');
+    tSec.append(node('div', 'ic-section-title', '二 · 控场节奏'));
+    const tGrid = node('div', 'ic-tactic-grid');
+    for (const tac of INTIMATE_CONSOLE_TACTICS) {
+      const selected = intimateConsoleState.tactic === tac.id;
+      const bonus = tac.id === 'edge_hold' && (isEdged || hasHoldSpec);
+      const tb = node('button', 'ic-tactic-btn' + (selected ? ' is-selected' : '') + (bonus ? ' is-highlight' : ''));
+      tb.type = 'button';
+      tb.dataset.tactic = tac.id;
+      tb.setAttribute('aria-pressed', String(selected));
+      tb.title = tac.desc;
+      tb.append(
+        node('span', 'ic-tactic-name', tac.label),
+        node('small', 'ic-tactic-tag', bonus ? '临界契合' : tac.tag)
+      );
+      tb.onclick = () => {
+        hapticCue(tac.haptic);
+        uiCue('choice_arm');
+        intimateConsoleState.tactic = tac.id;
+        previewIntimateTacticWeight(tac.id, w);
+        renderIntimateConsole(snapshot?.world, canShow);
+      };
+      tGrid.append(tb);
+    }
+    tSec.append(tGrid, node('p', 'ic-tactic-desc', tacticObj.desc));
+    deck.append(tSec);
+
+    // Step 3: Optional Whisper + Action Buttons
+    const actRow = node('div', 'ic-action-row');
+    const wInput = node('input', 'ic-whisper-input');
+    wInput.type = 'text';
+    wInput.maxLength = 120;
+    wInput.placeholder = '可选：附一句贴耳低语或称呼…';
+    wInput.value = intimateConsoleState.whisper || '';
+    wInput.oninput = () => { intimateConsoleState.whisper = wInput.value; };
+
+    const btnWrap = node('div', 'ic-action-btns');
+    const composePayload = () => buildIntimateConsoleAction({
+      target: who,
+      zoneLabel: zoneLabels[intimateConsoleState.zone] || intimateConsoleState.zone,
+      cue: activeCue,
+      outfitHook: activeHook,
+      tacticObj,
+      whisper: intimateConsoleState.whisper,
+    });
+
+    const editBtn = node('button', 'btn-outline ic-edit-btn', '带入编辑');
+    editBtn.type = 'button';
+    editBtn.disabled = ordinaryBlocked();
+    editBtn.onclick = () => {
+      if (ordinaryBlocked()) return;
+      haptic(8);
+      uiCue('tap');
+      const curRaw = ($('input')?.value || '').trim();
+      if (curRaw && !stashedDraftBeforeOptionLoad) {
+        stashedDraftBeforeOptionLoad = { text: curRaw, attached: pendingItemAttachment ? { ...pendingItemAttachment } : null };
+      }
+      const composed = composePayload();
+      cache.draft = composed;
+      syncAllComposerInputs(composed);
+      save();
+      customComposerExpanded = true;
+      intimateConsoleState.whisper = '';
+      if (isMobileViewport()) openComposerSheet({ focus: true });
+      else {
+        controls();
+        $('input')?.focus();
+      }
+      toast(curRaw ? '已带入自由编辑（原草稿已暂存）' : '已带入自由编辑，可继续精修');
+    };
+
+    const commitBtn = node('button', 'cta-gold ic-commit-btn', guardOn ? '落定本拍 · 护航免费' : `落定本拍 · 预扣 ${reserveCost}`);
+    commitBtn.type = 'button';
+    commitBtn.disabled = !canSubmit;
+    commitBtn.onclick = () => {
+      if (!canSubmit) return;
+      const composed = composePayload();
+      hapticCue(tacticObj.haptic);
+      uiCue('choice_commit', { force: true });
+      intimateConsoleState.whisper = '';
+      previewChoiceWeight(null);
+      stageInkCommit({
+        text: composed,
+        rawDraft: composed,
+        op: null,
+        optionId: 'CUSTOM',
+        source: 'intimate_console',
+        attached: null,
+        optionBase: null,
+        cost: reserveCost,
+      });
+    };
+
+    btnWrap.append(editBtn, commitBtn);
+    actRow.append(wInput, btnWrap);
+    deck.append(actRow);
+  }
+
+  const DAILY_STANCE_OPTS = [
+    { id: 'restrained', label: '克制试探', tilt: -4, note: '为所选选项附加收敛试探语气，降低越界摩擦', clause: '（刻意收着分寸与语气，保持礼貌距离温和试探对方反应）' },
+    { id: 'balanced', label: '中正', tilt: 0, note: '按选项原意与原档体力直接落子；切「克制/越界」可微调下一拍选项语气', clause: '' },
+    { id: 'bold', label: '露骨越界', tilt: 5, note: '为所选选项附加压近越界张力，破冰收益更高（高防线对象易戒备）', clause: '（故意压近半步放缓语调，目光与语气都带着毫不掩饰的越界试探与压迫感）' },
+  ];
+
+  let dailyTacticState = { segmentId: '', stance: 'balanced', stakeKey: '' };
+
+  function resetDailyTacticState(segId = '') {
+    dailyTacticState = { segmentId: segId || '', stance: 'balanced', stakeKey: '' };
+  }
+
+  function syncDecisionCardsForDailyTactic(w = snapshot?.world) {
+    const choicesEl = $('choices');
+    if (!choicesEl) return;
+    const active = isDailyTacticActive(w);
+    const reserveCost = customReserveCost(w);
+    choicesEl.classList.toggle('has-daily-tactic', active);
+    choicesEl.querySelectorAll('.story-option').forEach(card => {
+      const isPause = card.dataset.pause === '1';
+      const isMove = Boolean(card.querySelector('.option-move-badge'));
+      const costSpan = card.querySelector('.option-cost > span');
+      const optId = card.dataset.option || '';
+      if (!costSpan || isPause || isMove || !optId) return;
+      if (active) {
+        costSpan.textContent = `附态预扣 ${reserveCost}`;
+      } else {
+        const origCost = optionCost(optId, w);
+        costSpan.textContent = `预扣 ${origCost}`;
+      }
+    });
+  }
+
+  function collectDailyStakes(w, heroinesHere = []) {
+    if (!w || !heroinesHere.length) return [];
+    const out = [];
+    const heldIds = Array.isArray(w.intel?.held) ? w.intel.held : [];
+    const catalog = Array.isArray(w.intel?.catalog) ? w.intel.catalog : [];
+    for (const iid of heldIds) {
+      const item = catalog.find(x => x && x.id === iid);
+      const label = item?.name || iid;
+      for (const target of heroinesHere) {
+        if (!item?.effects?.[target]) continue;
+        out.push({
+          key: `intel:${iid}:${target}`,
+          kind: 'intel',
+          target,
+          label: `亮牌 · ${label}`,
+          clause: `（顺势点出暗中掌握的「${label}」细节向${target}试探施压，观察她的神色变化）`,
+          op: null,
+        });
+      }
+    }
+    const keepsakes = Array.isArray(w.intimate?.keepsakes) ? w.intimate.keepsakes.filter(k => k && !k.sealed && k.id && k.name) : [];
+    for (const ks of keepsakes) {
+      if (!heroinesHere.includes(ks.owner)) continue;
+      out.push({
+        key: `ks:${ks.id}`,
+        kind: 'keepsake',
+        target: ks.owner,
+        label: `出示珍藏 · ${ks.name}`,
+        clause: `（指尖微动，有意无意地亮出暗中收存的那件「${ks.name}」在${ks.owner}视线边缘一掠）`,
+        op: { code: 'keepsake_action', keepsake_id: ks.id, action_type: 'confront' },
+      });
+      if (out.length >= 4) break;
+    }
+    for (const who of heroinesHere) {
+      if (Number(w.physiology?.[who]?.masturbation_trace || 0) > 0) {
+        out.push({
+          key: `trace:${who}`,
+          kind: 'trace',
+          target: who,
+          label: `暗指余韵 · ${who}`,
+          clause: `（话锋若有似无地擦过刚才撞见的私密失态，观察${who}藏不住的慌乱）`,
+          op: null,
+        });
+      }
+    }
+    return out.slice(0, 4);
+  }
+
+  function isDailyTacticActive(w = snapshot?.world) {
+    if (!w || isIntimateActive(w)) return false;
+    return dailyTacticState.stance !== 'balanced' || Boolean(dailyTacticState.stakeKey);
+  }
+
+  function renderDailyTacticStrip(w, canShow, segId = '') {
+    const strip = $('dailyTacticStrip');
+    if (!strip) return;
+    if (segId && dailyTacticState.segmentId && dailyTacticState.segmentId !== segId) {
+      resetDailyTacticState(segId);
+    } else if (segId && !dailyTacticState.segmentId) {
+      dailyTacticState.segmentId = segId;
+    }
+
+    const roomActors = Array.isArray(w?.intimate?.present_actors) && w.intimate.present_actors.length
+      ? w.intimate.present_actors
+      : (w?.cast || []);
+    const heroinesHere = (w?.cast || []).filter(n => PEOPLE.includes(n) && roomActors.includes(n));
+    const show = Boolean(canShow && w && !isIntimateActive(w) && heroinesHere.length > 0);
+    if (!show) {
+      strip.hidden = true;
+      return;
+    }
+
+    const stakes = collectDailyStakes(w, heroinesHere);
+    if (dailyTacticState.stakeKey && !stakes.some(s => s.key === dailyTacticState.stakeKey)) {
+      dailyTacticState.stakeKey = '';
+    }
+    const activeStance = DAILY_STANCE_OPTS.find(x => x.id === dailyTacticState.stance) || DAILY_STANCE_OPTS[1];
+    const activeStake = stakes.find(s => s.key === dailyTacticState.stakeKey) || null;
+    const tacticOn = activeStance.id !== 'balanced' || Boolean(activeStake);
+    const reserveCost = customReserveCost(w);
+
+    strip.hidden = false;
+    strip.replaceChildren();
+
+    const row = node('div', 'daily-tactic-row');
+    row.append(node('span', 'daily-tactic-label', '落子姿态'));
+    const stanceWrap = node('div', 'daily-tactic-pills');
+    for (const sOpt of DAILY_STANCE_OPTS) {
+      const picked = dailyTacticState.stance === sOpt.id;
+      const btn = node('button', 'tactic-pill' + (picked ? ' is-selected' : '') + (sOpt.id === 'bold' ? ' is-bold' : ''), sOpt.label);
+      btn.type = 'button';
+      btn.dataset.sfxHandled = '1';
+      btn.setAttribute('aria-pressed', String(picked));
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        if (baseBlocked() || inkCommit) return;
+        haptic(sOpt.id === 'bold' ? 12 : 7);
+        uiCue('tap');
+        dailyTacticState.stance = sOpt.id;
+        if (sOpt.tilt) {
+          const beam = $('hudScalesBeam');
+          if (beam) {
+            beam.classList.add('is-weighted');
+            beam.style.transform = `rotate(${sOpt.tilt}deg)`;
+          }
+        } else {
+          previewChoiceWeight(null);
+        }
+        renderDailyTacticStrip(snapshot?.world, canShow, segId);
+        syncDecisionCardsForDailyTactic(snapshot?.world);
+        if (sOpt.id !== 'balanced') {
+          toast(`已切「${sOpt.label}」· 点选上方选项将附带此语气（按自定义预扣退差）`);
+          try { strip.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) {}
+        } else {
+          toast('已恢复「中正」· 按选项原意与原档体力落子');
+        }
+      };
+      stanceWrap.append(btn);
+    }
+    row.append(stanceWrap);
+
+    if (stakes.length) {
+      const stakeWrap = node('div', 'daily-tactic-stakes');
+      for (const sk of stakes) {
+        const picked = dailyTacticState.stakeKey === sk.key;
+        const sb = node('button', 'tactic-stake-pill' + (picked ? ' is-selected' : ''), (picked ? '✓ ' : '◆ ') + sk.label);
+        sb.type = 'button';
+        sb.dataset.sfxHandled = '1';
+        sb.setAttribute('aria-pressed', String(picked));
+        sb.onclick = ev => {
+          ev.stopPropagation();
+          if (baseBlocked() || inkCommit) return;
+          hapticCue('heartbeat');
+          uiCue('choice_arm');
+          dailyTacticState.stakeKey = picked ? '' : sk.key;
+          renderDailyTacticStrip(snapshot?.world, canShow, segId);
+          syncDecisionCardsForDailyTactic(snapshot?.world);
+          if (!picked) {
+            toast(`已押筹码「${sk.label}」· 点选上方选项一并亮出`);
+            try { strip.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) {}
+          }
+        };
+        stakeWrap.append(sb);
+      }
+      row.append(stakeWrap);
+    }
+    strip.append(row);
+
+    const notes = [];
+    if (activeStance.note) notes.push(activeStance.note);
+    if (activeStake) notes.push(`已压筹码「${activeStake.label}」`);
+    if (tacticOn) notes.push(`点选选项按自定义提交（预扣 ${reserveCost} 体力，按实档退差）`);
+    strip.append(node('p', 'tactic-hint-line' + (tacticOn ? ' is-active' : ''), notes.join(' · ')));
+    syncDecisionCardsForDailyTactic(w);
+  }
+
+  function submitDecisionOption(opt) {
+    const w = snapshot?.world;
+    const isPause = !opt.operation && PURE_PAUSE_RE.test(opt.text);
+    const isMove = opt.operation?.code === 'move_player';
+    if (!isDailyTacticActive(w) || isPause || isMove) {
+      void enqueue(opt.text, opt.operation || null, opt.id);
+      return;
+    }
+    const cost = customReserveCost(w);
+    if (!afford(cost)) {
+      uiCue('warn');
+      toast(`启用姿态/筹码微调需预扣 ${cost} 体力（当前体力不足），可切回「中正」直接落子`);
+      return;
+    }
+    const roomActors = Array.isArray(w?.intimate?.present_actors) && w.intimate.present_actors.length
+      ? w.intimate.present_actors
+      : (w?.cast || []);
+    const heroinesHere = (w?.cast || []).filter(n => PEOPLE.includes(n) && roomActors.includes(n));
+    const stakes = collectDailyStakes(w, heroinesHere);
+    const activeStance = DAILY_STANCE_OPTS.find(x => x.id === dailyTacticState.stance) || DAILY_STANCE_OPTS[1];
+    const activeStake = stakes.find(s => s.key === dailyTacticState.stakeKey) || null;
+    const extraParts = [];
+    if (activeStance.clause) extraParts.push(activeStance.clause);
+    if (activeStake?.clause) extraParts.push(activeStake.clause);
+    const finalText = cleanOptionDisplayText(opt.text) + (extraParts.length ? (' ' + extraParts.join('')) : '');
+    const op = activeStake?.op ? cloneSimpleObj(activeStake.op) : (opt.operation || null);
+    const savedTacticSnapshot = { ...dailyTacticState };
+    resetDailyTacticState(current()?.id || '');
+    syncDecisionCardsForDailyTactic(w);
+    stageInkCommit({
+      text: finalText,
+      rawDraft: finalText,
+      op,
+      optionId: 'CUSTOM',
+      source: 'daily_tactic',
+      attached: null,
+      optionBase: null,
+      cost,
+      savedTactic: savedTacticSnapshot,
+    });
+  }
 
   const MOVE_COMPANION_ALIASES = {
     '沈知韫': ['沈知韫', '知韫', '沈董', '董事长', '妈', '妈妈', '母亲'],
@@ -7974,6 +8671,9 @@
         $('deckCollapsedLabel').textContent = '展开抉择 · ' + (optCount || 3) + ' 项可选 / 自由行动';
       }
     }
+    const lockInteractiveDeck = base || Boolean(inkCommit);
+    $('intimateConsoleDeck')?.querySelectorAll('button').forEach(btn => { btn.disabled = lockInteractiveDeck; });
+    $('dailyTacticStrip')?.querySelectorAll('button').forEach(btn => { btn.disabled = lockInteractiveDeck; });
     if (lastUiMode !== mode) {
       const wasInitial = lastUiMode === '';
       const enteredDecision = mode === 'decision' && (lastUiMode === 'playback' || wasInitial);
@@ -9291,50 +9991,95 @@
       const wetGain = ctx.createGain();
       wetGain.gain.value = 0.0;
 
+      const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+      if (panner) panner.pan.value = 0;
+
       source.connect(hp);
       hp.connect(lp);
-      lp.connect(dryGain);
+      if (panner) {
+        lp.connect(panner);
+        panner.connect(dryGain);
+      } else {
+        lp.connect(dryGain);
+      }
       dryGain.connect(ctx.destination);
       convolver.connect(wetGain);
       wetGain.connect(ctx.destination);
 
-      innerVoiceFx = { ctx, hp, lp, dryGain, wetGain, convolver, convolverConnected: false, enabled: false };
+      innerVoiceFx = { ctx, hp, lp, panner, dryGain, wetGain, convolver, convolverConnected: false, enabled: false, profile: 'normal' };
       return innerVoiceFx;
     } catch (_) {
       return null;
     }
   }
 
-  function setAudioInnerVoiceMode(enabled) {
-    const want = Boolean(enabled);
-    if (!want && !innerVoiceFx) return;
+  function setAudioSpatialProfile(profile = 'normal', opts = {}) {
+    const mode = String(profile || 'normal');
+    if (mode === 'normal' && !innerVoiceFx) return;
     const fx = ensureInnerVoiceAudioFx();
     if (!fx) return;
     clearInnerVoiceSuspendTimer();
     try {
       if (fx.ctx.state === 'suspended') void fx.ctx.resume().catch(() => {});
       const now = fx.ctx.currentTime;
-      if (want) {
-        if (!fx.convolverConnected) {
-          fx.lp.connect(fx.convolver);
-          fx.convolverConnected = true;
-        }
+      const panVal = Math.max(-0.5, Math.min(0.5, Number(opts?.pan) || 0));
+      const useConvolver = mode === 'inner' || mode === 'muffled' || mode === 'whisper';
+      if (useConvolver && !fx.convolverConnected) {
+        fx.lp.connect(fx.convolver);
+        fx.convolverConnected = true;
+      } else if (!useConvolver && fx.convolverConnected) {
+        try { fx.lp.disconnect(fx.convolver); } catch (_) {}
+        fx.convolverConnected = false;
+      }
+      if (mode === 'inner') {
         fx.hp.frequency.setTargetAtTime(185, now, 0.02);
         fx.lp.frequency.setTargetAtTime(4400, now, 0.02);
         fx.dryGain.gain.setTargetAtTime(0.84, now, 0.02);
         fx.wetGain.gain.setTargetAtTime(0.26, now, 0.02);
+        if (fx.panner) fx.panner.pan.setTargetAtTime(0, now, 0.02);
+      } else if (mode === 'whisper') {
+        fx.hp.frequency.setTargetAtTime(80, now, 0.02);
+        fx.lp.frequency.setTargetAtTime(11500, now, 0.02);
+        fx.dryGain.gain.setTargetAtTime(1.03, now, 0.02);
+        fx.wetGain.gain.setTargetAtTime(0.05, now, 0.02);
+        if (fx.panner) fx.panner.pan.setTargetAtTime(panVal, now, 0.03);
+      } else if (mode === 'muffled') {
+        fx.hp.frequency.setTargetAtTime(240, now, 0.02);
+        fx.lp.frequency.setTargetAtTime(1850, now, 0.02);
+        fx.dryGain.gain.setTargetAtTime(0.82, now, 0.02);
+        fx.wetGain.gain.setTargetAtTime(0.14, now, 0.02);
+        if (fx.panner) fx.panner.pan.setTargetAtTime(panVal || 0.14, now, 0.03);
       } else {
-        if (fx.convolverConnected) {
-          try { fx.lp.disconnect(fx.convolver); } catch (_) {}
-          fx.convolverConnected = false;
-        }
         fx.hp.frequency.setTargetAtTime(20, now, 0.02);
         fx.lp.frequency.setTargetAtTime(20000, now, 0.02);
         fx.dryGain.gain.setTargetAtTime(1.0, now, 0.02);
         fx.wetGain.gain.setTargetAtTime(0.0, now, 0.02);
+        if (fx.panner) fx.panner.pan.setTargetAtTime(0, now, 0.02);
       }
-      fx.enabled = want;
+      fx.enabled = mode !== 'normal';
+      fx.profile = mode;
     } catch (_) {}
+  }
+
+  function setAudioInnerVoiceMode(enabled) {
+    setAudioSpatialProfile(enabled ? 'inner' : 'normal');
+  }
+
+  function resolveVoiceSpatialProfile(m, cfg, w = snapshot?.world) {
+    if (cfg?._innerVoiceFx || m?.kind === 'thought') return { profile: 'inner', pan: 0 };
+    if (prefs.spatialAudio === false || !m) return { profile: 'normal', pan: 0 };
+    const raw = String(m.voice_script || m.text || '');
+    const priv = String(w?.intimate?.privacy || '');
+    const hasWhisperTag = /\[(?:[^\]\r\n]{0,48})(?:whisper|soft|murmur|hushed|ear|气声|耳语|低语|贴耳)(?:[^\]\r\n]{0,48})\]/i.test(raw)
+      || /<whisper>/i.test(raw);
+    if (hasWhisperTag && m.kind === 'dialogue') {
+      whisperPanSign = -whisperPanSign;
+      return { profile: 'whisper', pan: whisperPanSign * 0.32 };
+    }
+    if (priv === 'thin_wall' && /(?:门外|隔着门|墙外|走廊|隔壁|外头)/.test(raw)) {
+      return { profile: 'muffled', pan: 0.15 };
+    }
+    return { profile: 'normal', pan: 0 };
   }
 
   function stopVoice() {
@@ -9761,7 +10506,8 @@
         controls();
         return;
       }
-      setAudioInnerVoiceMode(Boolean(cfg._innerVoiceFx));
+      const spProf = resolveVoiceSpatialProfile(m, cfg, snapshot?.world);
+      setAudioSpatialProfile(spProf.profile, { pan: spProf.pan });
       const modelKey = resolveVoiceModelKey(who, cfg, config.__settings__ || {});
       const isD3 = modelKey === 'drama-3';
       const isThoughtLine = m.kind === 'thought';
@@ -10097,7 +10843,7 @@
     return parts.length > 0 && parts.every(p => ZH_VOICE_TAG_TOKEN_RE.test(p));
   }
 
-  function appendNpcRichText(container, rawText, speaker, kind, charStats, loreSeen) {
+  function appendNpcRichText(container, rawText, speaker, kind, charStats, loreSeen, richOpts = {}) {
     const raw = String(rawText || '');
     const tagMatches = [...raw.matchAll(/\[([^\]\r\n]+)\]/g)];
     const moods = [];
@@ -10133,27 +10879,105 @@
     const bodySpan = node('span', 'npc-prose-body' + (primaryCls ? (' ' + primaryCls) : ''));
     const anchorState = { count: 0 };
     const subtextParts = cleaned.split(/([｛{][^｜|}\r\n]+[｜|][^｝}\r\n]+[｝}])/g);
+    const allowVeil = prefs.subtextMode !== 'direct' && !richOpts.inHistory && richOpts.isLastTurn !== false;
 
     for (const chunk of subtextParts) {
       if (!chunk) continue;
       const subMatch = /^[｛{]([^｜|}\r\n]+)[｜|]([^｝}\r\n]+)[｝}]$/.exec(chunk);
       if (subMatch) {
-        const ruby = node('ruby', 'subtext-ruby is-decoded');
-        ruby.tabIndex = 0;
-        ruby.setAttribute('role', 'button');
-        ruby.setAttribute('aria-label', '点击透视或收起潜台词');
-        ruby.title = '点击透视 / 收起潜台词';
         const surfaceTxt = subMatch[1].trim();
         const innerTxt = subMatch[2].trim();
+        const subKey = `${speaker || ''}|${surfaceTxt}|${innerTxt}`;
+        const startVeiled = allowVeil && !revealedSubtextKeys.has(subKey);
+        const ruby = node('ruby', 'subtext-ruby ' + (startVeiled ? 'is-veiled' : 'is-decoded'));
+        ruby.tabIndex = 0;
+        ruby.setAttribute('role', 'button');
+        ruby.setAttribute('aria-expanded', String(!startVeiled));
+        ruby.setAttribute('aria-label', startVeiled ? '轻划或点按剥开潜台词薄雾' : '点击透视或收起潜台词');
+        ruby.title = startVeiled ? '轻划 / 按住 / 点按剥开潜台词' : '点击透视 / 收起潜台词';
         ruby.append(
           node('span', 'subtext-surface', surfaceTxt),
           node('rt', 'subtext-rt', innerTxt)
         );
+        const revealVeil = () => {
+          if (!ruby.classList.contains('is-veiled')) return false;
+          ruby.classList.remove('is-veiled');
+          ruby.classList.add('is-decoded', 'is-peel-flash');
+          ruby.setAttribute('aria-expanded', 'true');
+          revealedSubtextKeys.add(subKey);
+          if (revealedSubtextKeys.size > 200) {
+            const oldest = revealedSubtextKeys.values().next().value;
+            if (oldest !== undefined) revealedSubtextKeys.delete(oldest);
+          }
+          hapticCue('heartbeat');
+          uiCue('veil_peel', { force: true });
+          setTimeout(() => ruby.classList.remove('is-peel-flash'), 420);
+          return true;
+        };
+        let dragStartX = null;
+        let dragStartY = null;
+        let holdTimer = null;
+        let consumedGesture = false;
+        const clearHold = () => {
+          if (holdTimer !== null) {
+            clearTimeout(holdTimer);
+            holdTimer = null;
+          }
+        };
+        ruby.addEventListener('pointerdown', ev => {
+          ev.stopPropagation();
+          consumedGesture = false;
+          dragStartX = typeof ev.clientX === 'number' ? ev.clientX : null;
+          dragStartY = typeof ev.clientY === 'number' ? ev.clientY : null;
+          clearHold();
+          if (ruby.classList.contains('is-veiled')) {
+            holdTimer = setTimeout(() => {
+              holdTimer = null;
+              if (revealVeil()) consumedGesture = true;
+            }, 240);
+          }
+        });
+        ruby.addEventListener('pointermove', ev => {
+          if (dragStartX === null || !ruby.classList.contains('is-veiled')) return;
+          const dx = Math.abs((ev.clientX || 0) - dragStartX);
+          const dy = Math.abs((ev.clientY || 0) - (dragStartY ?? ev.clientY ?? 0));
+          if (dy > 10 && dy >= dx) {
+            clearHold();
+            return;
+          }
+          if (dx >= 18 && dx > dy * 1.3) {
+            clearHold();
+            if (revealVeil()) consumedGesture = true;
+            dragStartX = null;
+            dragStartY = null;
+          }
+        });
+        ruby.addEventListener('pointerup', ev => {
+          ev.stopPropagation();
+          clearHold();
+          dragStartX = null;
+          dragStartY = null;
+        });
+        ruby.addEventListener('pointercancel', () => {
+          clearHold();
+          dragStartX = null;
+          dragStartY = null;
+        });
         const toggleSub = ev => {
           ev.stopPropagation();
+          if (consumedGesture) {
+            consumedGesture = false;
+            return;
+          }
+          if (ruby.classList.contains('is-veiled')) {
+            revealVeil();
+            return;
+          }
           haptic(6);
           uiCue('tap');
-          ruby.classList.toggle('is-decoded');
+          const nextDecoded = !ruby.classList.contains('is-decoded');
+          ruby.classList.toggle('is-decoded', nextDecoded);
+          ruby.setAttribute('aria-expanded', String(nextDecoded));
         };
         ruby.onclick = toggleSub;
         ruby.onkeydown = ev => {
@@ -10598,7 +11422,10 @@
       );
       textEl.append(traceSpan);
     } else {
-      appendNpcRichText(textEl, text, speaker, kind, cStats, opts.loreSeen);
+      appendNpcRichText(textEl, text, speaker, kind, cStats, opts.loreSeen, {
+        inHistory: Boolean(opts.inHistory),
+        isLastTurn: opts.isLastTurn !== false
+      });
     }
     el.append(textEl);
     return el;
@@ -13711,6 +14538,103 @@
     travelBar.append(info, goBtn);
     pane.append(travelBar);
 
+    // P1-3: Visual Schedule Radar (SSOT from backend interaction_runtime.build_schedule_radar)
+    const radar = w.schedule_radar;
+    if (radar && Array.isArray(radar.heroines) && radar.heroines.length) {
+      const radarCard = node('section', 'schedule-radar-card');
+      const rHead = node('div', 'radar-head');
+      const rTitleWrap = node('div', 'radar-title-wrap');
+      rTitleWrap.append(
+        node('strong', '', '今日行踪沙盘'),
+        node('span', 'radar-clock', `${radar.weekday || ''} ${radar.current_time || ''}`)
+      );
+      const anyClear = radar.heroines.some(h => h.clarity === 'clear');
+      rHead.append(
+        rTitleWrap,
+        node('span', 'radar-clarity-pill' + (anyClear ? ' is-clear' : ''), anyClear ? '洞察消雾中' : '公开常驻规律')
+      );
+      radarCard.append(rHead);
+
+      if (Array.isArray(radar.opportunity_windows) && radar.opportunity_windows.length) {
+        const winRow = node('div', 'radar-window-row');
+        for (const win of radar.opportunity_windows) {
+          const wBtn = node(
+            'button',
+            'radar-win-pill' + (win.location === selectedMapPlace ? ' is-selected' : ''),
+            `✦ 独处窗 · ${win.time_label} · ${placeShortLabel(win.location)}（${win.heroine}）`
+          );
+          wBtn.type = 'button';
+          wBtn.onclick = () => {
+            haptic(8);
+            uiCue('tap');
+            selectedMapPlace = win.location;
+            renderWorld(true);
+          };
+          winRow.append(wBtn);
+        }
+        radarCard.append(winRow);
+      }
+
+      const grid = node('div', 'radar-grid');
+      const hdr = node('div', 'radar-row is-header');
+      hdr.append(node('span', 'radar-name-col', '人物'));
+      for (const lbl of (radar.slot_labels || [])) {
+        hdr.append(node('span', 'radar-slot-hdr', lbl));
+      }
+      grid.append(hdr);
+
+      for (const h of radar.heroines) {
+        const row = node('div', 'radar-row');
+        const nameCell = node('div', 'radar-name-col');
+        nameCell.append(node('strong', '', h.name));
+        let subNote = '';
+        if (h.story_arrival && typeof h.arriving_here_min === 'number') {
+          subNote = `约定 ${h.arriving_here_min}m 后抵达`;
+        } else if (typeof h.arriving_here_min === 'number') {
+          subNote = `约 ${h.arriving_here_min}m 后到此处`;
+        } else if (h.arriving_soon) {
+          subNote = '稍后可能抵达';
+        } else if (h.next_shift?.destination) {
+          const shiftTxt = h.next_shift.time
+            ? `${h.next_shift.time} → ${placeShortLabel(h.next_shift.destination)}`
+            : `常规赴${placeShortLabel(h.next_shift.destination)}`;
+          subNote = h.co_present ? (`同场中 · 常规 ${shiftTxt}`) : shiftTxt;
+        }
+        if (subNote) nameCell.append(node('small', 'radar-sub-note', subNote));
+        row.append(nameCell);
+
+        for (let idx = 0; idx < (h.slots || []).length; idx++) {
+          const sl = h.slots[idx];
+          const loc = sl.location || '';
+          const isCurLoc = loc === currentLoc;
+          const isPicked = loc === selectedMapPlace;
+          const cell = node(
+            'button',
+            'radar-slot'
+              + (idx === 0 ? ' is-now' : '')
+              + (isCurLoc ? ' is-here' : '')
+              + (isPicked ? ' is-selected' : '')
+              + (h.clarity === 'fog' && idx > 0 ? ' is-fog' : ''),
+            loc ? placeShortLabel(loc) : '—'
+          );
+          cell.type = 'button';
+          cell.disabled = !loc;
+          cell.title = loc ? `${h.name} · ${radar.slot_labels?.[idx] || ''} · ${loc}` : '行程未明';
+          cell.onclick = () => {
+            if (!loc) return;
+            haptic(8);
+            uiCue('tap');
+            selectedMapPlace = loc;
+            renderWorld(true);
+          };
+          row.append(cell);
+        }
+        grid.append(row);
+      }
+      radarCard.append(grid);
+      pane.append(radarCard);
+    }
+
     // Detailed Location Cards
     const list = node('section', 'location-list');
     for (const loc of locations) {
@@ -15890,6 +16814,7 @@
             backendPrefBusy = false;
           }
         }),
+        mkSwitchRow('潜台词展现', '「指尖剥雾」需轻划、按住或点按揭开弦外之音；历史记录恒为明文', [['veil', '指尖剥雾'], ['direct', '直接明文']], prefs.subtextMode || 'veil', v => { prefs.subtextMode = v; savePrefs(); segmentDomCache.clear(); signature = ''; render(); }),
         mkSwitchRow('落子防误触', '原位二次轻确认与短时收墨撤回，不弹遮挡窗口', [['inline', '原位确认'], ['critical', '仅关键抉择'], ['off', '直接落子']], prefs.confirmMode, v => { prefs.confirmMode = v; savePrefs(); disarmChoice(); })
       );
       pane.append(uiGroup);
@@ -16425,6 +17350,19 @@
             prefs.uiSfxStyle = v;
             savePrefs();
             if (prefs.uiSfx) uiCue('choice_commit', { force: true });
+          }
+        )
+      );
+      sfxGroup.append(
+        mkSwitchRow(
+          '立体贴耳声场',
+          '戴耳机时为低语对白施加轻柔左右贴耳声场，为隔墙动静施加空间距离滤波',
+          [[true, '开启'], [false, '关闭']],
+          prefs.spatialAudio !== false,
+          v => {
+            prefs.spatialAudio = v;
+            savePrefs();
+            if (!v) setAudioSpatialProfile('normal');
           }
         )
       );
@@ -17800,6 +18738,9 @@
       renderOptionEditBars(true);
     }
 
+    renderIntimateConsole(w, Boolean(p?.completed && !resting() && decision));
+    renderDailyTacticStrip(w, Boolean(p?.completed && !resting() && decision), turn?.id || '');
+
     if (w) {
       if (pendingItemAttachment?.operation?.code === 'move_player'
         && pendingItemAttachment.operation.destination === w.location) {
@@ -17908,6 +18849,10 @@
     if (!turn || !turn.id || turn.id === lastEffectSegmentId) return;
     lastEffectSegmentId = turn.id;
     const changes = turn.settlement?.changes || [];
+    const heldTargets = turn.settlement?.intimate_meta?.climax_held_targets;
+    if (Array.isArray(heldTargets) && heldTargets.length > 0) {
+      hapticCue('edge');
+    }
     if (!changes.length) return;
 
     for (const who of PEOPLE) {
@@ -17921,25 +18866,33 @@
       const pregDelta = charChanges.find(c => c.attribute === '怀孕');
 
       if (pregDelta && pregDelta.after === true) {
+        hapticCue('climax');
         triggerStageEffect('climax', `🌺 ${who} · 已得知确认结果`);
         return;
       }
       if (creampieDelta && creampieDelta.delta > 0) {
+        hapticCue('climax');
         triggerStageEffect('climax', `💦 ${who} · 滚烫内射注入 · 体液锁定激活`);
         return;
       }
       if (orgDelta && (orgDelta.after === 0 && orgDelta.before >= 40)) {
+        hapticCue('climax');
         triggerStageEffect('climax', `💥 ${who} · 绝顶清算 · 余韵震颤`);
         return;
       }
       if (depDelta && depDelta.delta > 0) {
+        hapticCue('heartbeat');
         triggerStageEffect('unlock', `🔓 ${who} · 堕落蚀刻 +${depDelta.delta}（当前 ${depDelta.after}）`);
         return;
       }
       if ((shameDelta && shameDelta.delta <= -5) || (staDelta && staDelta.after <= 15)) {
+        hapticCue('meltdown');
         triggerStageEffect('meltdown', `${who} · ${staDelta && staDelta.after <= 15 ? '生理性断电' : '羞耻防线失守'}`);
         return;
       }
+    }
+    if (changes.some(c => c.attribute === '警惕' && c.delta >= 8)) {
+      hapticCue('alert');
     }
   }
 
@@ -18140,6 +19093,9 @@
       activeShopCat = activeShopFilter = 'all';
       galgameAttachedThoughts = [];
       seenGalBuffIds.clear();
+      revealedSubtextKeys.clear();
+      resetIntimateConsoleState(false);
+      resetDailyTacticState('');
       galBuffRailExpanded = false;
       closeGalBuffPopover();
       stopVoice();
@@ -18690,7 +19646,7 @@
         disarmChoice();
         uiCue('choice_commit', { force: true });
         fireCommitImpact();
-        void enqueue(opt.text, opt.operation || null, opt.id);
+        submitDecisionOption(opt);
       }, CHOICE_HOLD_MS);
     });
 
@@ -18721,14 +19677,14 @@
         disarmChoice();
         uiCue('choice_commit', { force: true });
         fireCommitImpact(e);
-        void enqueue(opt.text, opt.operation || null, opt.id);
+        submitDecisionOption(opt);
         return;
       }
       if (armedChoice && armedChoice.optId === opt.id && armedChoice.btn === b) {
         disarmChoice();
         uiCue('choice_commit', { force: true });
         fireCommitImpact(e);
-        void enqueue(opt.text, opt.operation || null, opt.id);
+        submitDecisionOption(opt);
         return;
       }
       haptic(10);
@@ -18750,6 +19706,19 @@
     if (!inkCommit) return;
     const saved = inkCommit;
     clearInkCommit();
+    if (saved.source === 'daily_tactic' || saved.source === 'intimate_console') {
+      if (saved.savedTactic) {
+        dailyTacticState = { ...saved.savedTactic };
+      }
+      renderDailyTacticStrip(snapshot?.world, canDecide() && !resting(), current()?.id || '');
+      syncDecisionCardsForDailyTactic(snapshot?.world);
+      controls();
+      sizing();
+      haptic(10);
+      uiCue('undo', { force: true });
+      toast('已收回，可继续调整姿态或重选');
+      return;
+    }
     pendingItemAttachment = saved.attached || null;
     customOptionBase = saved.optionBase ? cloneSimpleObj(saved.optionBase) : null;
     renderSheetAttachBar();
@@ -18781,7 +19750,7 @@
     void enqueue(ready.text, ready.op || null, ready.optionId || 'CUSTOM');
   }
 
-  function stageInkCommit({ text, rawDraft, op = null, optionId = 'CUSTOM', source = 'inline', attached = null, optionBase = null, cost = customReserveCost() }) {
+  function stageInkCommit({ text, rawDraft, op = null, optionId = 'CUSTOM', source = 'inline', attached = null, optionBase = null, cost = customReserveCost(), savedTactic = null }) {
     clearInkCommit();
     disarmChoice();
     uiCue('tap');
@@ -18824,9 +19793,10 @@
     dock.hidden = false;
 
     const timer = setTimeout(() => flushInkCommitNow(), INK_DRY_MS);
-    inkCommit = { text, rawDraft, op, optionId, source, attached, optionBase, cost, timer };
+    inkCommit = { text, rawDraft, op, optionId, source, attached, optionBase, cost, savedTactic, timer };
     controls();
     latest();
+    try { dock.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) {}
   }
 
   document.addEventListener('pointerdown', e => {
