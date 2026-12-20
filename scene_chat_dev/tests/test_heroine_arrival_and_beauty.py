@@ -279,7 +279,7 @@ class HeroineArrivalTests(unittest.TestCase):
         self.assertEqual(arrivals['landed'], [])
 
     # ---------- compiler-side prompts ----------
-    def _delta(self, *, cast, location, weekday='周三', clock_time='09:10', arrivals=None, action_index=0, history=(), text='站在原地等一会儿'):
+    def _delta(self, *, cast, location, weekday='周三', clock_time='09:10', arrivals=None, action_index=0, history=(), text='站在原地等一会儿', intimate=None, include_full_anchor=False):
         mem = save_store.render_memory_txt(save_store.default_state(), save_store.default_layers())
         st = {
             'location': location, 'cast': list(cast), 'presence': {}, 'panels': [], 'items': [],
@@ -287,13 +287,15 @@ class HeroineArrivalTests(unittest.TestCase):
         }
         if arrivals is not None:
             st['arrivals'] = arrivals
+        if intimate is not None:
+            st['intimate'] = intimate
         proj = {'text': '【L1】x', 'current': None, 'index': [], 'transfers': {}, 'limits': {'round_chars': 600}}
         raw = sc.build_user_delta(
             REPO, st, proj, history=list(history), new_history_only=[], text=text,
             selected={'segment_id': 's1', 'option_id': 'A'}, resolved_op=None, intent_evidence=None,
             preview_cost={'before': 100, 'reserved': 5},
             runtime={'clock': _clock(clock_time), 'memory_round': 1, 'phase': 'ready', 'action_index': action_index},
-            memory_text=mem, include_full_anchor=False, mode='dual_stream_v2', weekday=weekday,
+            memory_text=mem, include_full_anchor=include_full_anchor, mode='dual_stream_v2', weekday=weekday,
         )
         return json.loads(raw)
 
@@ -400,40 +402,67 @@ class HeroineArrivalTests(unittest.TestCase):
         return [{'messages': [{'kind': 'narration', 'text': t}]} for t in texts]
 
     def test_16_xu_nianwei_face_drought_triggers_only_when_absent_from_recent_prose(self):
-        hint = sc.analyze_recent_prose_rhythm(
+        # Back-turned / non-reaction prose does NOT trigger forced face-drought nagging
+        back_turned = sc.analyze_recent_prose_rhythm(
             self._hist(['徐念薇站在画架前，背对着没回头。'] * 3),
             current_cast=['徐念薇'], intimate_active=False,
         )
-        self.assertIn('近几幕没写到徐念薇的脸', hint)
-        self.assertIn('禁报幕式夸美', hint)
+        self.assertNotIn('近几幕没写到徐念薇的脸', back_turned)
+        self.assertNotIn('若眼前有具体诱因', back_turned)
 
-        # a face word resets the drought
-        quiet = sc.analyze_recent_prose_rhythm(
-            self._hist(['徐念薇垂睫看着他，唇线紧抿。'] * 3),
-            current_cast=['徐念薇'], intimate_active=False,
+        # Positive case 1: 2 turns of attributed protagonist attraction reaction without object sensory details -> gentle cue
+        empty_react = sc.analyze_recent_prose_rhythm(
+            self._hist([
+                '徐念薇站在一旁，你心跳加速，雪白的纸压在桌边。',
+                '她又朝你这边走近半步，你喉结一滚、心头一热。',
+            ]),
+            current_cast=['徐念薇'], intimate_active=False, visible_heroines=['徐念薇'],
         )
-        self.assertNotIn('近几幕没写到徐念薇的脸', quiet)
+        self.assertIn('若眼前有具体诱因', empty_react)
 
-        # other casts are unaffected
+        # Positive case 2: confirmed face-to-face fresh visual opportunity without face/body -> visual_focus_cue
+        d_vis = self._delta(
+            cast=['徐念薇'], location='工作室', weekday='周三', clock_time='18:00',
+            text='我把刚买的冰苏打水递给徐念薇',
+            intimate={**save_store.default_intimate(), 'present_actors': ['徐念薇'], 'room_confirmed': True},
+            include_full_anchor=True,
+            history=[{'sequence': 1, 'messages': [{'kind': 'narration', 'speaker': '', 'text': '沈知韫合上文件。'}]}],
+        )
+        self.assertIn('借徐念薇眼下的动作带出可见的脸部特征', d_vis.get('visual_focus_cue', ''))
+
+        # A face/sensory word attributed to Xu Nianwei resets the empty-reaction nudge
+        quiet = sc.analyze_recent_prose_rhythm(
+            self._hist([
+                '徐念薇垂睫看着你，唇线紧抿，你心跳加速。',
+                '她眼尾微垂、瓜子脸微侧，你喉结一滚。',
+            ]),
+            current_cast=['徐念薇'], intimate_active=False, visible_heroines=['徐念薇'],
+        )
+        self.assertNotIn('若眼前有具体诱因', quiet)
+
+        # Other casts / uninvolved heroines are unaffected
         other = sc.analyze_recent_prose_rhythm(
             self._hist(['沈知韫站在窗边没回头。'] * 3),
             current_cast=['沈知韫'], intimate_active=False,
         )
-        self.assertNotIn('近几幕没写到徐念薇的脸', other)
+        self.assertNotIn('若眼前有具体诱因', other)
 
-        # intimate scenes skip the drought nudge
+        # Intimate scenes skip the daily empty-reaction nudge
         intimate = sc.analyze_recent_prose_rhythm(
-            self._hist(['徐念薇站在画架前，背对着没回头。'] * 3),
-            current_cast=['徐念薇'], intimate_active=True,
+            self._hist([
+                '徐念薇站在一旁，你心跳加速。',
+                '你喉结一滚、心头一热。',
+            ]),
+            current_cast=['徐念薇'], intimate_active=True, visible_heroines=['徐念薇'],
         )
-        self.assertNotIn('近几幕没写到徐念薇的脸', intimate)
+        self.assertNotIn('若眼前有具体诱因', intimate)
 
-        # too few turns -> silent
+        # Too few turns (1 turn) -> silent
         short = sc.analyze_recent_prose_rhythm(
-            self._hist(['徐念薇站在画架前，背对着没回头。'] * 2),
-            current_cast=['徐念薇'], intimate_active=False,
+            self._hist(['徐念薇站在一旁，你心跳加速。']),
+            current_cast=['徐念薇'], intimate_active=False, visible_heroines=['徐念薇'],
         )
-        self.assertNotIn('近几幕没写到徐念薇的脸', short)
+        self.assertNotIn('若眼前有具体诱因', short)
 
     def test_17_logline_alone_is_not_enough(self):
         hint = sc.analyze_recent_prose_rhythm(

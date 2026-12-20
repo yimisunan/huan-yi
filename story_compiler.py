@@ -2092,7 +2092,369 @@ def _extract_dynamic_prop_echoes(recent_turns):
     return hot_props[:3], echo_clauses[:1]
 
 
-def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=False):
+_HEROINE_VISUAL_ALIASES = (
+    ('沈知韫', ('沈知韫', '知韫', '沈董', '董事长', '母亲')),
+    ('苏婉青', ('苏婉青', '婉青', '大嫂', '嫂子', '少奶奶')),
+    ('徐念薇', ('徐念薇', '念薇', '二姐', '姐姐')),
+)
+_HEROINE_ALIAS_TOKEN_RE = re.compile(
+    '沈知韫|苏婉青|徐念薇|董事长|少奶奶|沈董|大嫂|嫂子|二姐|姐姐|母亲|知韫|婉青|念薇'
+)
+_HEROINE_ALIAS_TO_NAME = {
+    tok: h for h, toks in _HEROINE_VISUAL_ALIASES for tok in toks
+}
+_GAZE_TRANSFER_RE = re.compile(r'看着|望着|盯着|扫过|瞥向|瞥过|看向|目光落(?:在|到)|打量(?:着)?|望向')
+_HEARSAY_OR_RUMOR_RE = re.compile(r'听说|据称|听人说|别人说|议论|公认.{0,4}校花|大家.{0,4}校花|传说|照片里|照片上|画上|画里')
+_THIRD_PARTY_SUBJECT_RE = re.compile(
+    r'保姆|大妈|姑妈|姨妈|阿姨|管家|司机|秘书|助理|保安|服务员|侍者|医生|护士|老师|教授|同学|路人|老板|客户|徐承邺|大哥|养兄'
+)
+_OBJECT_COLOR_STRIP_RE = re.compile(
+    r'(?:雪白|冷白)(?:的)?(?:纸|信封|墙壁|墙面|桌面|桌子|杯子|瓷杯|灯光|光|窗|窗帘|餐巾|信纸)|'
+    r'腰(?:边|间)(?:的)?(?:钥匙|挂件|牌子|手机)'
+)
+_FACE_VISUAL_RE = re.compile(
+    r'丹凤眼|桃花眼|卧蚕|瓜子脸|鹅蛋脸|眼角(?:的)?(?:细纹|纹路)|微垂(?:的)?眼尾|眼尾(?:微垂|一弯|微挑|上挑|泛红|带红)|'
+    r'浓睫|黑眸|眉梢|眉眼|下颌线|颌线|鼻梁|唇线|半马尾|低马尾|乌发(?:松挽|盘起)|微卷(?:的)?(?:长发|发尾|头发)'
+)
+_BODY_VISUAL_RE = re.compile(
+    r'胸(?:部|口|前|线|廓|乳|围)|乳沟|深沟|腰(?:线|肢|身|腹|窝|臀|胯)|细腰|软腰|'
+    r'臀(?:线|部|胯)|长腿|修长(?:的)?(?:双腿|小腿)|小腿(?:线条|笔直|匀称)|肩颈|肩背|锁骨|天鹅颈|'
+    r'脚踝|足背|足弓|腕骨|纤细(?:的)?(?:手腕|指节|脚踝|腰)|高挑清瘦|丰盈|丰腴|'
+    r'圆润(?:的)?(?:肩|腰|臀|腿)|身材|身段|轮廓(?:贴|勾|绷|起伏)|衣料(?:绷|贴|垂|收紧|拉直|拉平)|'
+    r'抽褶(?:绷|撑|起伏|聚起)|纽扣(?:微紧|撑|绷)|裙(?:摆|料)(?:贴|滑|收|掠过|拉直)|肩带(?:浅痕|滑落|勒)'
+)
+_SENSORY_CUE_RE = re.compile(
+    r'丹凤眼|桃花眼|卧蚕|瓜子脸|鹅蛋脸|眼角|眼尾|浓睫|黑眸|眉梢|眉眼|下颌|唇线|唇角|嘴角|'
+    r'胸(?:部|口|前|线|廓|乳)|乳沟|深沟|腰(?:线|肢|身|腹|窝|臀|胯)|细腰|软腰|臀(?:线|部|胯)|长腿|小腿|肩颈|肩背|锁骨|'
+    r'脚踝|足背|足弓|腕骨|高挑|清瘦|丰盈|丰腴|圆润|身材|身段|轮廓|衣料|抽褶|纽扣|裙摆|裙料|肩带|'
+    r'嗓音|声线|尾音|语气|语速|轻笑|低笑|抬眼|垂睫|皱眉|挑眉|指尖|指节|掌心|薄茧|发梢|气息|'
+    r'茶香|幽兰|纸墨|松节油|皂香|沐浴露(?:余香|味)|酒意'
+)
+_PROTAG_REACTION_ATTR_RE = re.compile(
+    r'(?:你|我)[^，。！？\n]{0,10}(?<!没)(?<!未)(?<!不)(?:心跳(?:发重|加速|漏了一拍|一紧|猛地|快了)|呼吸(?:发烫|一滞|发沉)|'
+    r'小腹(?:燥热|发紧)|喉结.{0,2}(?:滚|动)|移不开眼|心头一热|血气上涌)|'
+    r'(?<!没)(?<!未)(?<!不)(?:心跳(?:发重|加速|漏了一拍|一紧|猛地|快了)|呼吸(?:发烫|一滞|发沉)|小腹(?:燥热|发紧)|喉结.{0,2}(?:滚|动))'
+)
+_HEROINE_REACT_SUBJECT_RE = re.compile(
+    r'(?:她|沈知韫|苏婉青|徐念薇|知韫|婉青|念薇|沈董|董事长|母亲|大嫂|嫂子|少奶奶|二姐|姐姐)'
+    r'[^，。！？\n]{0,10}(?:心跳|呼吸|小腹|血气|心头)'
+)
+_NON_ATTRACTION_REACTION_RE = re.compile(
+    r'跑步|奔跑|爬楼|楼梯|喘不过气|发烧|生病|惊吓|吓了一跳|害怕|恐惧|噩梦|着火|失火|急救|救护车|'
+    r'她的心跳|她心跳|她的呼吸|她呼吸|胸口发闷|心悸|低血糖|担心|焦虑|焦急|慌乱|查账|出事|危机|冷汗|头晕|恶心|疼得|痛得'
+)
+_VISUAL_URGENT_OR_REMOTE_RE = re.compile(
+    r'着火|着了火|失火|救护车|急诊|急救|快跑|逃离|冲出去|紧急|'
+    r'打电话|通电话|对着电话|接(?:起)?电话|电话里|电话中|电话线|语音通话|听筒|话筒|免提|微信语音|电话那头|'
+    r'隔着门|门外|锁着门|反锁着|敲门|在书房接|在另室|走廊另一头|走廊尽头|隔着墙|隔墙|另一间房|隔壁房间|楼下传来|楼上传来'
+)
+_LAST_TURN_REMOTE_RE = re.compile(
+    r'打电话|通电话|对着电话|接(?:起)?电话|电话里|电话中|电话线|语音通话|听筒|话筒|免提|微信语音|电话那头|'
+    r'隔着门|锁着门|反锁着|走廊另一头|走廊尽头|隔着墙|隔墙|另一间房|隔壁房间'
+)
+_LAST_TURN_FACE_BREAK_RE = re.compile(r'挂断|开门|推门|走进|迎面|面对面|走过来|来到你面前')
+_VISUAL_REFUSAL_OR_DISCOMFORT_RE = re.compile(
+    r'别靠近|别过来|退开|离我远点|不想见你|先出去|出去吧|今天不想|别碰我|停一下|停手|住手|到此为止|'
+    r'我累了|不太舒服|头疼|胃疼|难受|别靠太近|不用了，你走吧|不想让人看'
+)
+_BACK_OR_OCCLUDED_RE = re.compile(r'背对着|背过身|背影|没回头|遮挡|帘后|隔着玻璃|隔着磨砂|门缝|门外')
+_FACE_TO_FACE_TURN_RE = re.compile(
+    r'(?<!没)(?<!未)(?<!不)(?:转过身|转回身|回过头|回头|抬眸|抬眼)|迎面|面对面|正面对|朝你望|看着你|看向你'
+)
+
+
+def _dedupe_turns_for_visual(history):
+    """Deduplicate committed turns by sequence / segment_id / content digest while preserving order."""
+    seen = set()
+    out = []
+    for turn in (history or ()):
+        if not isinstance(turn, dict):
+            continue
+        seq = turn.get('sequence')
+        seg = turn.get('segment_id')
+        msgs = turn.get('messages') or ()
+        if seq is not None:
+            key = ('seq', seq)
+        elif seg:
+            key = ('seg', str(seg))
+        else:
+            sig = tuple((m.get('kind', ''), m.get('speaker', ''), str(m.get('text') or '')[:80]) for m in msgs if isinstance(m, dict))
+            key = ('sig', sig)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(turn)
+    return out
+
+
+def _clause_visual_spans_for_heroine(clause, heroine, *, action_speaker='', single_turn_heroine=''):
+    """Extract sub-spans of `clause` whose visual/sensory description is attributable to `heroine`."""
+    if not clause or _HEARSAY_OR_RUMOR_RE.search(clause):
+        return []
+    cleaned = _OBJECT_COLOR_STRIP_RE.sub('', clause)
+    mentions = [
+        (m.start(), m.end(), _HEROINE_ALIAS_TO_NAME[m.group(0)])
+        for m in _HEROINE_ALIAS_TOKEN_RE.finditer(cleaned)
+        if m.group(0) in _HEROINE_ALIAS_TO_NAME
+    ]
+    if not mentions:
+        if _THIRD_PARTY_SUBJECT_RE.search(cleaned):
+            return []
+        if action_speaker == heroine:
+            return [cleaned]
+        if single_turn_heroine == heroine and ('她' in cleaned or not re.search(r'你|我|他', cleaned)):
+            return [cleaned]
+        return []
+
+    # Check gaze transfer: "A看着B的眼尾" / "A看着微垂眼尾的B" / "A看着她微垂的眼尾" -> post-gaze never belongs to A.
+    gm = _GAZE_TRANSFER_RE.search(cleaned)
+    if gm:
+        before_m = [m for m in mentions if m[1] <= gm.start()]
+        after_m = [m for m in mentions if m[0] >= gm.end()]
+        if before_m and after_m:
+            spans = []
+            # Pre-gaze belongs to last subject before gaze; post-gaze belongs to object(s) after gaze
+            if before_m[-1][2] == heroine:
+                spans.append(cleaned[:gm.start()])
+            post = cleaned[gm.end():]
+            post_mentions = [(s - gm.end(), e - gm.end(), h) for s, e, h in after_m]
+            for idx, (s, _e, h) in enumerate(post_mentions):
+                nxt = post_mentions[idx + 1][0] if idx + 1 < len(post_mentions) else len(post)
+                if h == heroine:
+                    seg_start = 0 if idx == 0 else s
+                    spans.append(post[seg_start:nxt])
+            return spans
+        if before_m and not after_m and '她' in cleaned[gm.end():]:
+            if before_m[-1][2] == heroine:
+                return [cleaned[:gm.start()]]
+            if single_turn_heroine == heroine:
+                return [cleaned[gm.end():]]
+            return []
+
+    # Segment clause by heroine mention positions so multi-heroine clauses don't bleed across people
+    spans = []
+    for idx, (s, _e, h) in enumerate(mentions):
+        nxt = mentions[idx + 1][0] if idx + 1 < len(mentions) else len(cleaned)
+        if h == heroine:
+            # Include short attributive modifier immediately before name (e.g. "穿浅蓝居家裙的二姐")
+            prev_end = mentions[idx - 1][1] if idx > 0 else 0
+            seg_start = prev_end if (s - prev_end) <= 18 else s
+            spans.append(cleaned[seg_start:nxt])
+    return spans
+
+
+def _heroine_visual_coverage(history, heroine, *, current_cast=()):
+    """Check whether `heroine` has attributable face, body, or broader sensory details in recent visible prose."""
+    has_face = False
+    has_body = False
+    has_sensory = False
+    turns = _dedupe_turns_for_visual(history)
+    cast_heroines = [h for h in (current_cast or ()) if h in save_store.HEROINES]
+    for turn in turns:
+        msgs = [m for m in (turn.get('messages') or ()) if isinstance(m, dict) and isinstance(m.get('text'), str)]
+        # Identify heroines mentioned in this turn to decide whether bare "她" is unambiguous
+        turn_h_set = set()
+        for m in msgs:
+            if m.get('speaker') in save_store.HEROINES:
+                turn_h_set.add(m['speaker'])
+            if m.get('kind') in ('narration', 'action'):
+                for tok_m in _HEROINE_ALIAS_TOKEN_RE.finditer(m['text']):
+                    h_tok = _HEROINE_ALIAS_TO_NAME.get(tok_m.group(0))
+                    if h_tok:
+                        turn_h_set.add(h_tok)
+        single_h = next(iter(turn_h_set)) if len(turn_h_set) == 1 else (cast_heroines[0] if (not turn_h_set and len(cast_heroines) == 1) else '')
+        for m in msgs:
+            kind = m.get('kind')
+            if kind not in ('narration', 'action'):
+                continue
+            spk = str(m.get('speaker') or '') if kind == 'action' else ''
+            raw_txt = _SUBTEXT_SURFACE_RE.sub(r'\1', m['text'])
+            # Strip quoted dialogue inside narration/action so third-party speech isn't treated as visual narration
+            raw_txt = re.sub(r'“[^”]*”|「[^」]*」|"[^"]*"', ' ', raw_txt)
+            for clause in _CLAUSE_SPLIT_RE.split(raw_txt):
+                c = clause.strip()
+                if not c:
+                    continue
+                for span in _clause_visual_spans_for_heroine(c, heroine, action_speaker=spk, single_turn_heroine=single_h):
+                    if not has_face and _FACE_VISUAL_RE.search(span):
+                        has_face = True
+                    if not has_body and _BODY_VISUAL_RE.search(span):
+                        has_body = True
+                    if not has_sensory and _SENSORY_CUE_RE.search(span):
+                        has_sensory = True
+                    if has_face and has_body and has_sensory:
+                        return {'has_face': True, 'has_body': True, 'has_sensory': True}
+    return {'has_face': has_face, 'has_body': has_body, 'has_sensory': has_sensory}
+
+
+def _last_turn_is_remote_phone(turn):
+    """Return True if the immediately preceding turn is purely remote/phone/through-door without face-to-face break."""
+    if not isinstance(turn, dict):
+        return False
+    na_blob = '\n'.join(
+        str(m.get('text') or '')
+        for m in (turn.get('messages') or ())
+        if isinstance(m, dict) and m.get('kind') in ('narration', 'action')
+    )
+    if not na_blob:
+        return False
+    return bool(_LAST_TURN_REMOTE_RE.search(na_blob) and not _LAST_TURN_FACE_BREAK_RE.search(na_blob))
+
+
+def _turn_shows_back_or_refusal(turn, heroine, *, multi_heroine=False):
+    """Return True if the immediately preceding turn shows heroine refusing, uncomfortable, or turned away/occluded."""
+    if not isinstance(turn, dict):
+        return False
+    msgs = [m for m in (turn.get('messages') or ()) if isinstance(m, dict) and isinstance(m.get('text'), str)]
+    h_aliases = dict(_HEROINE_VISUAL_ALIASES).get(heroine, (heroine,))
+    other_aliases = [
+        tok for other_h, toks in _HEROINE_VISUAL_ALIASES if other_h != heroine for tok in toks
+    ]
+    back_hit = False
+    face_hit = False
+    for m in msgs:
+        txt = m['text']
+        spk = str(m.get('speaker') or '')
+        if m.get('kind') in ('dialogue', 'action') and spk == heroine:
+            if _VISUAL_REFUSAL_OR_DISCOMFORT_RE.search(txt):
+                return True
+        if m.get('kind') not in ('narration', 'action'):
+            continue
+        for clause in _CLAUSE_SPLIT_RE.split(txt):
+            c = clause.strip()
+            if not c:
+                continue
+            mentions_h = (spk == heroine) or any(tok in c for tok in h_aliases)
+            mentions_other = any(tok in c for tok in other_aliases)
+            if not mentions_h:
+                if multi_heroine or mentions_other:
+                    continue
+                if spk and spk != heroine:
+                    continue
+            if _VISUAL_REFUSAL_OR_DISCOMFORT_RE.search(c) and mentions_h:
+                return True
+            if _BACK_OR_OCCLUDED_RE.search(c):
+                back_hit = True
+            if _FACE_TO_FACE_TURN_RE.search(c):
+                face_hit = True
+    return bool(back_hit and not face_hit)
+
+
+def _confirmed_visible_heroines(state, cast, text, selected, history, *, operation_context=None, resolved_op=None, landed_arrivals=()):
+    """Strict read-only check for foreground heroines confirmed in the same room and face-to-face visible."""
+    intl = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
+    if bool(intl.get('scene_active')):
+        return []
+    if bool((state or {}).get('contact_stopped')) or contact_stopped(text):
+        return []
+    if (state or {}).get('remote_vitals_targets'):
+        return []
+    op_code = ''
+    if isinstance(resolved_op, dict):
+        op_code = str(resolved_op.get('code') or '')
+    elif isinstance(operation_context, dict) and isinstance(operation_context.get('detail'), dict):
+        op_code = str(operation_context['detail'].get('kind') or '')
+    if op_code == 'inspect_deployed':
+        return []
+    sel_txt = str((selected or {}).get('text') or '') if isinstance(selected, dict) else ''
+    in_blob = f'{text or ""} {sel_txt}'.strip()
+    if _VISUAL_URGENT_OR_REMOTE_RE.search(in_blob) or _VISUAL_REFUSAL_OR_DISCOMFORT_RE.search(in_blob):
+        return []
+    room_confirmed = bool(intl.get('room_confirmed'))
+    if op_code == 'move_player' and not room_confirmed:
+        return []
+
+    cast_set = {h for h in (cast or ()) if h in save_store.HEROINES}
+    present_raw = [h for h in (intl.get('present_actors') or ()) if h in save_store.HEROINES and h in cast_set]
+    landed_set = {h for h in (landed_arrivals or ()) if h in cast_set}
+    if room_confirmed:
+        candidates = present_raw
+    else:
+        # Never fall back to full cast when present_actors is empty & unconfirmed
+        if not present_raw:
+            candidates = [h for h in cast if h in landed_set]
+        else:
+            prologue_on = bool((state or {}).get('prologue_active'))
+            candidates = [h for h in present_raw if h in landed_set or prologue_on]
+    if not candidates:
+        return []
+
+    turns = _dedupe_turns_for_visual(history)
+    last_turn = turns[-1] if turns else None
+    if last_turn and not landed_set and _last_turn_is_remote_phone(last_turn):
+        return []
+    multi_h = len(candidates) > 1
+    visible = []
+    for h in candidates:
+        if h not in landed_set and last_turn and _turn_shows_back_or_refusal(last_turn, h, multi_heroine=multi_h):
+            continue
+        visible.append(h)
+    return visible
+
+
+def _build_visual_focus_cue(
+    state, cast, text, selected, history, *,
+    visible_heroines, landed_arrivals=(), include_full_anchor=True,
+    scene_turns=1, blocked_heroines=(),
+):
+    """Emit at most one concise visual focus cue (<=42 chars for 3-char name) when a confirmed face-to-face
+    heroine lacks recent attributable face/body description and this turn offers a fresh visual opportunity."""
+    if not visible_heroines:
+        return '', ''
+    blocked = set(blocked_heroines or ())
+    landed_set = set(landed_arrivals or ())
+    turns = _dedupe_turns_for_visual(history)
+    intl = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
+    room_confirmed = bool(intl.get('room_confirmed'))
+
+    eligible = []
+    for h in visible_heroines:
+        if h in blocked:
+            continue
+        cov = _heroine_visual_coverage(turns, h, current_cast=cast)
+        if cov['has_face'] and cov['has_body']:
+            continue
+        # Fresh visual opportunity:
+        # 1) Heroine just arrived on this turn (`landed_arrivals`), OR
+        # 2) Confirmed room meet on turn 1, OR turn 2 right after `move_player` (incremental delivery where
+        #    turn 1 was unconfirmed / bare arrival without sensory prose yet).
+        just_arrived = h in landed_set
+        fresh_room_meet = bool(
+            room_confirmed and (
+                scene_turns == 1
+                or (scene_turns == 2 and (include_full_anchor or not cov['has_sensory']))
+            )
+        )
+        if not (just_arrived or fresh_room_meet):
+            continue
+        eligible.append(h)
+    if not eligible:
+        return '', ''
+
+    sel_txt = str((selected or {}).get('text') or '') if isinstance(selected, dict) else ''
+    in_blob = f'{text or ""} {sel_txt}'
+    named_in_input = [
+        h for h in eligible
+        if any(tok in in_blob for tok in dict(_HEROINE_VISUAL_ALIASES).get(h, (h,)))
+    ]
+    focus_h = ''
+    if len(named_in_input) == 1:
+        focus_h = named_in_input[0]
+    elif landed_set:
+        landed_elig = [h for h in eligible if h in landed_set]
+        if len(landed_elig) == 1:
+            focus_h = landed_elig[0]
+    elif len(visible_heroines) == 1 and len(eligible) == 1:
+        focus_h = eligible[0]
+    if not focus_h:
+        return '', ''
+    return focus_h, f'借{focus_h}眼下的动作带出可见的脸部特征、身形与衣料变化。写清过的只带新变化，别列清单。'
+
+
+def analyze_recent_prose_rhythm(
+    history, *, current_cast=(), intimate_active=False,
+    visible_heroines=None, contact_stopped=False, has_specific_visual_cue=False,
+):
     """Zero-latency Python stylometry radar across recent committed turns (placed in Zone 2 delta)."""
     if not isinstance(history, (list, tuple)) or not history:
         return ''
@@ -2279,8 +2641,63 @@ def analyze_recent_prose_rhythm(history, *, current_cast=(), intimate_active=Fal
                 repeated_motifs.append(label)
         if repeated_motifs:
             parts.append(
-                f'近几幕反复写了同套桥段或感官比喻[{" / ".join(repeated_motifs[:2])}]，可省去重复描写，保留真实延续的动作和变化。'
+                f'近几幕反复写了[{" / ".join(repeated_motifs[:2])}]，换个还没写过的手势、语气或眼神，没变化就接着办事。'
             )
+        elif (
+            not intimate_active
+            and not contact_stopped
+            and not has_specific_visual_cue
+            and len(last2) == 2
+        ):
+            focus_pool = [
+                h for h in (visible_heroines if visible_heroines is not None else current_cast)
+                if h in save_store.HEROINES
+            ]
+            if focus_pool:
+                loc0 = str((last2[0].get('location') or '')).strip()
+                loc1 = str((last2[1].get('location') or '')).strip()
+                same_loc_last2 = not (loc0 and loc1 and loc0 != loc1)
+                both_protag_react = same_loc_last2
+                if both_protag_react:
+                    for turn in last2:
+                        t_na = '\n'.join(
+                            str(m.get('text') or '')
+                            for m in (turn.get('messages') or ())
+                            if isinstance(m, dict) and m.get('kind') in ('narration', 'action')
+                        )
+                        if not t_na or _NON_ATTRACTION_REACTION_RE.search(t_na):
+                            both_protag_react = False
+                            break
+                        protag_clause_hit = False
+                        for _rc in _CLAUSE_SPLIT_RE.split(t_na):
+                            _rcs = _rc.strip()
+                            if not _rcs or _NON_ATTRACTION_REACTION_RE.search(_rcs) or _HEROINE_REACT_SUBJECT_RE.search(_rcs):
+                                continue
+                            if _PROTAG_REACTION_ATTR_RE.search(_rcs):
+                                protag_clause_hit = True
+                                break
+                        if not protag_clause_hit:
+                            both_protag_react = False
+                            break
+                if both_protag_react:
+                    # If any visible heroine in the room already has attributable sensory prose in last2, don't nudge
+                    if not any(_heroine_visual_coverage(last2, fh, current_cast=focus_pool)['has_sensory'] for fh in focus_pool):
+                        alias_map = dict(_HEROINE_VISUAL_ALIASES)
+                        single_focus = len(focus_pool) == 1
+                        for fh in focus_pool:
+                            fh_toks = alias_map.get(fh, (fh,))
+                            other_toks = [t for oh, ts in _HEROINE_VISUAL_ALIASES if oh != fh for t in ts]
+                            def _turn_refs_fh(t):
+                                msgs_t = [m for m in (t.get('messages') or ()) if isinstance(m, dict)]
+                                if any(str(m.get('speaker') or '') == fh for m in msgs_t):
+                                    return True
+                                blob_t = '\n'.join(str(m.get('text') or '') for m in msgs_t)
+                                if any(tok in blob_t for tok in fh_toks):
+                                    return True
+                                return bool(single_focus and '她' in blob_t and not any(ot in blob_t for ot in other_toks))
+                            if all(_turn_refs_fh(t) for t in last2):
+                                parts.append('若眼前有具体诱因，写出她此刻的神态、身形衣料或语气变化。')
+                                break
 
     # 13. Game-mechanics counter/turn jargon leak detector (e.g. "憋了整整十二轮" / "第几回合")
     _meta_turn_re = re.compile(r'(?:整整|连续|憋了|忍了|已经|足足|第)\s*[一二三四五六七八九十两几\d]+\s*(?:轮|回合)|[一二三四五六七八九十\d]+轮(?:硬生生|下来|以来)')
@@ -2760,6 +3177,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     )
     if is_single:
         delta['memory_boundary'] = '只记实际发生、知情渠道和约定状态。偏好注明情境，改口以较新事实为准。私人记忆与心声不得当作公共证据。'
+        delta['sensory_settlement_guard'] = '仅凭外形、环境气味、衣料变化或单方反应，不推定触碰、洗浴、同意或数值事件。实际刺激按各标签条件、对象与知情证据判断。'
 
     # Mentioning an unlocked cue supplies context only, subject to cooldown.
     raw_mind = (state or {}).get('npc_mind') if isinstance((state or {}).get('npc_mind'), dict) else {}
@@ -3061,10 +3479,49 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                     '【当前衣饰物理与声演硬约束（必须严格兑现）】' + '；'.join(_trait_rules_seen[:4]) + '。'
                 )
             # Anti-checklist first-sight daily outfit / proactive gifted wear hint (emitted once per scene/day, silent afterwards)
+            _rhythm_hist_fs = history or new_history_only
+            _visible_for_cue = _confirmed_visible_heroines(
+                state, cast, text, selected, _rhythm_hist_fs,
+                operation_context=operation_context, resolved_op=resolved_op,
+                landed_arrivals=[e['who'] for e in _arr_now],
+            )
             _first_sight_bits = []
+            _first_sight_heroines = set()
+            _je_emitted_heroines = {
+                str(x.get('heroine') or '')
+                for x in _just_eq_raw
+                if isinstance(x, dict) and str(x.get('heroine') or '') in ''.join(_je_lines)
+            }
             _je_heroines = {str(x.get('heroine') or '') for x in _just_eq_raw if isinstance(x, dict)}
-            for _h in _heroines_here:
-                if _h in _je_heroines:
+            _attire_map_fs = (intl_now.get('attire') or {}) if isinstance(intl_now, dict) else {}
+            _daily_map_fs = (intl_now.get('daily_outfit') or {}) if isinstance(intl_now, dict) else {}
+            _remote_fs_set = set((state or {}).get('remote_vitals_targets') or ())
+            _stopped_fs = bool((state or {}).get('contact_stopped')) or contact_stopped(text)
+            _op_code_fs = ''
+            if isinstance(resolved_op, dict):
+                _op_code_fs = str(resolved_op.get('code') or '')
+            elif isinstance(operation_context, dict) and isinstance(operation_context.get('detail'), dict):
+                _op_code_fs = str(operation_context['detail'].get('kind') or '')
+            _sel_txt_fs = str((selected or {}).get('text') or '') if isinstance(selected, dict) else ''
+            _in_blob_fs = f'{text or ""} {_sel_txt_fs}'.strip()
+            _turns_fs = _dedupe_turns_for_visual(_rhythm_hist_fs)
+            _last_turn_fs = _turns_fs[-1] if _turns_fs else None
+            _fs_globally_blocked = (
+                _stopped_fs
+                or intimate_active_now
+                or _op_code_fs == 'inspect_deployed'
+                or (_op_code_fs == 'move_player' and not bool(intl_now.get('room_confirmed')))
+                or bool(_VISUAL_URGENT_OR_REMOTE_RE.search(_in_blob_fs))
+                or bool(_VISUAL_REFUSAL_OR_DISCOMFORT_RE.search(_in_blob_fs))
+                or (_last_turn_fs is not None and not _arr_now and _last_turn_is_remote_phone(_last_turn_fs))
+            )
+            _strict_vis_fs = bool(intl_now.get('room_confirmed')) or (bool(_turns_fs) and not list(intl_now.get('present_actors') or ()))
+            for _h in ([] if _fs_globally_blocked else _heroines_here):
+                if _h in _je_heroines or _h in _remote_fs_set:
+                    continue
+                if _strict_vis_fs and _h not in _visible_for_cue:
+                    continue
+                if not _strict_vis_fs and _last_turn_fs and _turn_shows_back_or_refusal(_last_turn_fs, _h, multi_heroine=len(_heroines_here) > 1):
                     continue
                 _res_fs = save_store.resolve_heroine_active_outfit(
                     state, _h, root=root, location=location, clock=clock,
@@ -3072,15 +3529,23 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 )
                 if not _res_fs:
                     continue
+                _att_h_fs = _attire_map_fs.get(_h) if isinstance(_attire_map_fs.get(_h), dict) else {}
+                _eff_att_fs = save_store.effective_attire_outfit(_att_h_fs, _res_fs['context_kind'], location, clock)
+                if _eff_att_fs != 'default':
+                    continue
                 if _res_fs.get('auto_gifted_name'):
-                    _first_sight_bits.append(f"{_h}今日特意挑了你送的「{save_store.strip_wardrobe_channel_tag(_res_fs['auto_gifted_name'])}」穿戴在身")
+                    _first_sight_bits.append(f"{_h}今日穿着你送的「{save_store.strip_wardrobe_channel_tag(_res_fs['auto_gifted_name'])}」")
+                    _first_sight_heroines.add(_h)
                 elif _daily_rot_sc and _res_fs.get('is_first_sight') and not (_res_fs.get('context_kind') == 'outer' and str(_res_fs['base_set'].get('id') or '').endswith('_01')):
-                    _first_sight_bits.append(f"{_h}今日常服换为「{_res_fs['base_set'].get('name', '')}」")
+                    _prior_ann = str(((_daily_map_fs.get(_h) or {}) if isinstance(_daily_map_fs.get(_h), dict) else {}).get('announced_key') or '').strip()
+                    _verb_fs = '今日常服换为' if _prior_ann else '当前穿着'
+                    _first_sight_bits.append(f"{_h}{_verb_fs}「{_res_fs['base_set'].get('name', '')}」")
+                    _first_sight_heroines.add(_h)
             if _first_sight_bits:
                 delta['daily_outfit_first_sight'] = (
-                    '【本幕衣着初见轻注（仅一次性，禁报菜名打卡）】'
+                    '【衣着初见】'
                     + '；'.join(_first_sight_bits[:2])
-                    + '。仅作场景一致底色，可在视线交汇或动作间隙自然轻带1笔，严禁开场逐件列清单。'
+                    + '。顺着动作轻带一笔衣料或轮廓，严禁开场逐件列清单。'
                 )
             _wf_ctx = ic.build_zone2_wardrobe_followup(
                 state, _heroines_here,
@@ -3089,10 +3554,45 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             if _wf_ctx:
                 delta['wardrobe_followup'] = _wf_ctx
     rhythm_hist = history or new_history_only
+    _visible_for_cue = _confirmed_visible_heroines(
+        state, cast, text, selected, rhythm_hist,
+        operation_context=operation_context, resolved_op=resolved_op,
+        landed_arrivals=[e['who'] for e in _arr_now],
+    )
+    _blocked_for_visual = set()
+    if delta.get('wardrobe_just_equipped'):
+        for _h_je in _visible_for_cue:
+            if _h_je in str(delta['wardrobe_just_equipped']):
+                _blocked_for_visual.add(_h_je)
+    if delta.get('wardrobe_followup'):
+        for _h_wf in _visible_for_cue:
+            if _h_wf in str(delta['wardrobe_followup']):
+                _blocked_for_visual.add(_h_wf)
+    _fs_txt = str(delta.get('daily_outfit_first_sight') or '')
+    if _fs_txt:
+        for _h_fs in _visible_for_cue:
+            # Yield only to factual outfit change or gifted wear, not generic first-time current-outfit notice
+            if f'{_h_fs}今日常服换为' in _fs_txt or f'{_h_fs}今日穿着你送的' in _fs_txt:
+                _blocked_for_visual.add(_h_fs)
+    _vf_heroine, _vf_cue = _build_visual_focus_cue(
+        state, cast, text, selected, rhythm_hist,
+        visible_heroines=_visible_for_cue,
+        landed_arrivals=[e['who'] for e in _arr_now],
+        include_full_anchor=include_full_anchor,
+        scene_turns=scene_turns,
+        blocked_heroines=_blocked_for_visual,
+    )
+    if _vf_cue:
+        delta['visual_focus_cue'] = _vf_cue
+        if _fs_txt and f'{_vf_heroine}当前穿着' in _fs_txt and '；' not in _fs_txt:
+            delta.pop('daily_outfit_first_sight', None)
     prose_hint = analyze_recent_prose_rhythm(
         rhythm_hist,
         current_cast=cast,
         intimate_active=intimate_active_now,
+        visible_heroines=_visible_for_cue,
+        contact_stopped=bool((state or {}).get('contact_stopped')) or contact_stopped(text),
+        has_specific_visual_cue=bool(_vf_cue or delta.get('wardrobe_followup')),
     )
     if prose_hint:
         delta['fresh_detail_hint'] = prose_hint
@@ -3510,7 +4010,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 )
             else:
                 delta['output_format'] = (
-                    '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头（不输出[D:徐志北]，全程以[A:徐志北]/[N]呈现主角连带动作、触感、生理悸动与追问，[T:徐志北]享有1～2条零滤镜心声；[D:名]只写纯台词无动作旁白或外层引号，用自然流利现代口语对话）。'
+                    '逐行以[N]/[A:名]/[D:在场角色名]/[T:名]起头（不输出[D:徐志北]，全程以[A:徐志北]/[N]呈现眼前人物的神态身形衣料及主角连带动作、触感、生理悸动与追问，[T:徐志北]享有1～2条零滤镜心声；[D:名]只写纯台词无动作旁白或外层引号，用自然流利现代口语对话）。'
                     + voice_tier_cue + lateral_hint + acting_anchor + decision_clause
                 )
         else:
@@ -3521,7 +4021,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 protag_cue = '允≤5句贴合原意的自然口语[D:徐志北](零标签)及全幕[A:徐志北]连带动作/生理悸动/1～2条[T:徐志北]；'
             else:
                 protag_cue = '不输出[D:徐志北]，全程以[A:徐志北]/[N]呈现连带动作、生理悸动与1～2条[T:徐志北]；'
-            embody_cue = acting_anchor
+            embody_cue = acting_anchor + '让人看清引起反应的神态、身形衣料或听清语气。'
             dyn_format = (embody_cue + protag_cue + voice_tier_cue + lateral_hint + decision_clause).strip()
             if dyn_format:
                 delta['output_format'] = dyn_format
@@ -4018,6 +4518,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         **({'active_buffs': active_buffs_s2} if active_buffs_s2 else {}),
         **({'breakout_status': breakout_status_s2} if breakout_status_s2 else {}),
         'evidence_rule': '仅据本幕实际操作、动作和原话逐项列明对象与来源。旧记录、推断、心声和未选项不能证明本幕发生。',
+        **({'sensory_settlement_guard': '仅凭外形、环境气味、衣料变化或单方反应，不推定触碰、洗浴、同意或数值事件。实际刺激按各标签条件、对象与知情证据判断。'} if (preview_cost or {}).get('kind') == 'action' else {}),
         **({'task_whitelist_current': _extract_task_whitelist_values(panels), 'task_caps': task_caps_s2, 'task_pacing_hint': '好感目标步进≥5（85+≥4）且优先轮换未饱和女主'} if can_issue_task else {}),
         **({'held_intel': held_intel} if held_intel else {}),
         'director_context': dir_ctx_dynamic,

@@ -3608,7 +3608,14 @@ def action_facts(messages, active_cast, *, player_input=''):
                     record('cover_cloth',owner,subject,'confirmed')
                 if re.search(r'换掉|换下|换了件|换上干|擦干|吹干|晾干|水痕.{0,3}干了',clause) and re.search(r'衣|裙|裤|衫|水痕|湿痕|袖',clause):
                     record('dry_cloth',owner,subject,'confirmed')
-                for label,pat in (('wash',_WASH_CLEAN_RE),('tidy',_ATTIRE_TIDY_RE),
+                clean_kind = _classify_clean_clause(clause, clean, subject, owner)
+                if clean_kind == 'wash':
+                    record('wash', owner, subject, 'confirmed', wash_exit=False)
+                elif clean_kind == 'wash_exit':
+                    record('wash', owner, subject, 'confirmed', wash_exit=True)
+                elif clean_kind == 'local_wipe':
+                    record('local_wipe', owner, subject, 'confirmed')
+                for label,pat in (('tidy',_ATTIRE_TIDY_RE),
                                   ('sober',_SOBER_UP_RE),('drink',_TIPSY_TRIGGER_RE),('tear',_WARDROBE_TEAR_RE)):
                     if not pat.search(clause):
                         continue
@@ -9149,6 +9156,7 @@ def apply_interaction_operation(operation, *, clock_str=''):
 
 
 _WASH_OFF_TRACE_KINDS = frozenset({'潮红', '腿软潮红', '汗息', '衣领凌乱', '衣衫凌乱', '衣着凌乱', '发丝凌乱', '头发凌乱', '妆容微乱', '裙摆凌乱', '极敏余韵', '体液残留', '水痕', '湿润水痕', '香气混杂'})
+_LOCAL_WIPE_TRACE_KINDS = frozenset({'汗息', '水痕', 'fluid', 'sweat'})
 _TIDY_TRACE_KINDS = frozenset({'衣领凌乱', '衣衫凌乱', '衣着凌乱', '发丝凌乱', '头发凌乱', '妆容微乱', '裙摆凌乱'})
 _ATTIRE_TIDY_RE = re.compile(
     r'整理[^\n。！？]{0,8}(?:衣|领|裙|衫|服|袖|肩带|着装|衣襟|衣摆|发丝|头发)|'
@@ -9159,8 +9167,69 @@ _ATTIRE_TIDY_RE = re.compile(
     r'穿戴整齐|整理妥当|收拾妥当|衣冠整洁|把衣服穿好|把衣领理平|帮她(?:整理|换衣|穿好|扣好|拉好)'
 )
 _WASH_CLEAN_RE = re.compile(
-    r'洗澡|沐浴|淋浴|冲洗|冲了个澡|洗了个澡|洗漱|擦净|擦干|擦拭干净|湿巾擦|热毛巾擦|擦去[^\n。！？]{0,6}(?:汗|湿|水|痕|液)|洗去[^\n。！？]{0,6}(?:汗|湿|味|黏)'
+    r'洗澡|冲澡|沐浴|淋浴|冲洗|冲了个澡|洗了个澡|洗完澡|冲完澡|洗漱|擦净|擦干|擦拭干净|湿巾|热毛巾|纸巾|手帕|'
+    r'擦去[^\n。！？]{0,6}(?:汗|湿|水|痕|液)|洗去[^\n。！？]{0,6}(?:汗|湿|味|黏)'
 )
+_WASH_OBJECT_NOUN_RE = re.compile(
+    r'桌子|桌面|桌上|杯子|水杯|茶杯|酒杯|碗|盘|碟|茶具|茶几|台面|流理台|地板|玻璃|镜子|镜面|窗户|画框|画布|画笔|沙发|'
+    r'手机|屏幕|眼镜|钥匙|钢笔|衣袖|袖口|裙摆|裙子|裤脚|裤腿|外套|衬衫|衬衣'
+)
+_WASH_FUTURE_OR_PAST_RE = re.compile(
+    r'等会儿|一会儿|待会儿|稍后|打算|准备|要去|想去|再去|先去|刚才|上午|早上|昨晚|昨夜|前天|那天|之前|早先|从前|当时'
+)
+_WASH_PRODUCT_OR_SCENT_ONLY_RE = re.compile(
+    r'(?:拿着|拎着|递来|放着|摆着|买来|拆开)[^\n，。！？]{0,8}(?:沐浴露|沐浴乳|洗发水)|'
+    r'一瓶(?:沐浴露|沐浴乳|洗发水)|'
+    r'(?:带着|沾着|飘着|透着|散着|留着)[^\n，。！？]{0,14}(?:沐浴露|沐浴乳|洗发水|余香|水汽|皂香|奶香)'
+)
+_WASH_ACTIVE_FULL_RE = re.compile(
+    r'(?:洗|冲)(?:了|过)(?:个|一(?:个|次)?)?[^\n，。！？]{0,6}澡|'
+    r'(?:正在|已经|彻底)?(?:淋浴|冲洗(?:全身|身体|身子|干净))|'
+    r'(?<!一瓶)(?<!瓶)(?<!用)(?<!带)沐浴(?!露|乳|液|球|巾|盐|完|香|后(?:的)?[^\n，。！？]{0,8}(?:香|味|气味|余香|水汽|光泽))|'
+    r'洗漱(?:完|完毕|好|了)'
+)
+_WASH_EXIT_RE = re.compile(r'(?:刚)?(?:洗完|冲完|沐浴完)(?:了)?(?:个)?澡?')
+_WASH_POST_MOD_RE = re.compile(r'^的[^\n，。！？]{0,12}(?:香|味|气味|余香|水汽|沐浴露|沐浴乳|光泽|暖|发|湿气|微潮)')
+_WASH_GO_BATH_RE = re.compile(r'(?:走进|进了|在)浴室(?:里)?(?:彻底)?(?:洗澡|冲澡|淋浴)')
+_WASH_MSG_COMPLETED_RE = re.compile(r'出来|走出|擦干|换好|裹着浴巾|披着浴袍|洗完|冲完')
+_WASH_WIPE_VERB_RE = re.compile(r'擦净|擦干|擦拭干净|擦去|洗去|擦了擦|轻擦|拭去|拭净|擦掉')
+_WASH_WIPE_BODY_TARGET_RE = re.compile(r'水痕|湿痕|汗|液|渍|腿|脚|踝|颈|脖|锁骨|胸|腰|腹|背|肩|臀|耳|颊|脸|唇|腕|身')
+_WASH_WIPE_HOST_TARGET_RE = re.compile(
+    r'(?:擦净|擦干|擦拭干净|擦去|洗去|擦了擦|轻擦|拭去|拭净|擦掉)(?:了)?(?:徐志北|你|我)|'
+    r'(?:徐志北|你|我)(?:的)?(?:汗|水痕|湿痕|液|渍|额|脸|颈|脖|唇|身|腿|胸|肩|背)'
+)
+
+
+def _classify_clean_clause(clause, full_msg_clean, subject, owner):
+    """Distinguish full-body bathing ('wash' / 'wash_exit') from local body wiping ('local_wipe'),
+    excluding scent modifiers, bath products, object wiping, future/past intent, host targets, and non-subject bystanders."""
+    if not clause or not _WASH_CLEAN_RE.search(clause):
+        return ''
+    if subject and subject != owner:
+        if subject != _HOST:
+            return ''
+    if _WASH_FUTURE_OR_PAST_RE.search(clause) or _WASH_PRODUCT_OR_SCENT_ONLY_RE.search(clause):
+        return ''
+    if subject == owner:
+        m_exit = _WASH_EXIT_RE.search(clause)
+        if m_exit:
+            if not _WASH_POST_MOD_RE.match(clause[m_exit.end():]):
+                return 'wash_exit'
+            return ''
+        if _WASH_ACTIVE_FULL_RE.search(clause):
+            return 'wash'
+        if _WASH_GO_BATH_RE.search(clause) and _WASH_MSG_COMPLETED_RE.search(full_msg_clean or ''):
+            return 'wash'
+    if (
+        _WASH_WIPE_VERB_RE.search(clause)
+        and _WASH_WIPE_BODY_TARGET_RE.search(clause)
+        and not _WASH_OBJECT_NOUN_RE.search(clause)
+        and not _WASH_WIPE_HOST_TARGET_RE.search(clause)
+    ):
+        if subject == _HOST and re.search(r'自己(?:的)?(?:汗|水痕|湿痕|液|渍|痕迹|腿|脚|颈|锁骨|身|脸|手|腕|唇)', clause):
+            return ''
+        return 'local_wipe'
+    return ''
 _NEW_UNDRESS_RE = re.compile(r'脱衣|脱掉|褪下|褪去|扒开|扯开|扯破|撕破|撕裂|剥光')
 _TIPSY_TRIGGER_RE = re.compile(
     r'微醺|小酌|酒意|醉意|举杯|碰杯|饮酒|'
@@ -9274,7 +9343,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                            charm_gained_this_turn=False,
                            physiology_map=None, director_category='',
                            prev_present_actors=None, calc_notes_out=None, facts=None, beat_levels=None, interruption=None,
-                           beat_buffs=None, prior_panels=None, elapsed_minutes=0):
+                           beat_buffs=None, prior_panels=None, elapsed_minutes=0, prev_washed=None):
     """Deterministically advance save_state['intimate'] (privacy/stealth/attire/traces/inter_heroine/host_phys/body_dev/keepsakes/session beats & device risk)."""
     intl = state.setdefault('intimate', save_store.default_intimate())
     intl.setdefault('wardrobe', save_store.default_wardrobe())
@@ -9528,10 +9597,17 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     def participants(kind):
         return {r['heroine'] for r in facts if r['kind']==kind and r['result']=='confirmed'}
 
-    washed = participants('wash')
+    prev_washed_set = {str(h) for h in (prev_washed or ()) if h in save_store.HEROINES}
+    washed = set()
+    for hname in participants('wash'):
+        h_rows = [r for r in facts if r['kind'] == 'wash' and r['result'] == 'confirmed' and r['heroine'] == hname]
+        if hname in prev_washed_set and h_rows and all(bool(r.get('wash_exit')) for r in h_rows):
+            continue
+        washed.add(hname)
+    local_wiped = participants('local_wipe') - washed
     tidied = participants('tidy')
     fresh_undress = bool((has_deep_intimate or has_heavy_sex) and prose_text and _NEW_UNDRESS_RE.search(prose_text))
-    if (tidied or washed or neat_restored_heroines) and sleep_kind != 'overnight':
+    if (tidied or washed or neat_restored_heroines or local_wiped) and sleep_kind != 'overnight':
         for hname in sorted(washed | tidied):
             att = intl.setdefault('attire', {}).setdefault(hname, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
             old_st = str(att.get('state') or 'neat')
@@ -9556,6 +9632,19 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     )
                 else:
                     neat_restored_heroines.add(hname)
+        for hname in sorted(local_wiped):
+            arr = (intl.get('traces') or {}).get(hname) or []
+            if not arr:
+                continue
+            drop_local = _LOCAL_WIPE_TRACE_KINDS
+            removed_l = [str(t.get('kind') or '') for t in arr if str((t or {}).get('kind') or '') in drop_local]
+            if removed_l:
+                intl['traces'][hname] = [t for t in arr if str((t or {}).get('kind') or '') not in drop_local]
+                _append_calc_note(
+                    calc_notes_out, 'attire', hname,
+                    f"{hname} 局部擦拭清理痕迹：{'、'.join(dict.fromkeys(removed_l))}",
+                    'info',
+                )
         for hname in (neat_restored_heroines | washed_heroines):
             arr = (intl.get('traces') or {}).get(hname) or []
             if not arr:

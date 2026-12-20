@@ -239,6 +239,9 @@ SCENARIOS = [
         "sub_location": "主宅餐厅",
         "privacy": "open_public",
         "present_actors": ["沈知韫", "徐念薇", "苏婉青"],
+        "opening_outfits": {
+            "沈知韫": {"outfit": "淡紫缎面居家服与露趾拖鞋", "nature": "home"},
+        },
         "presence": {
             "沈知韫": ("徐家主宅", "常住"),
             "徐念薇": ("徐家主宅", "周末在家"),
@@ -260,6 +263,9 @@ SCENARIOS = [
         "sub_location": "主宅一楼茶室",
         "privacy": "open_public",
         "present_actors": ["沈知韫", "苏婉青"],
+        "opening_outfits": {
+            "沈知韫": {"outfit": "淡紫细肩带缎面居家服、薄纱开衫与露趾拖鞋", "nature": "home"},
+        },
         "presence": {
             "沈知韫": ("徐家主宅", "下班回宅常住"),
             "徐念薇": ("工作室", "工作日傍晚在画室"),
@@ -280,6 +286,9 @@ SCENARIOS = [
         "sub_location": "主宅二楼长廊转角",
         "privacy": "thin_wall",
         "present_actors": ["徐念薇", "苏婉青"],
+        "opening_outfits": {
+            "徐念薇": {"outfit": "浅蓝方领抽绳居家裙", "nature": "home"},
+        },
         "presence": {
             "沈知韫": ("徐家主宅", "在书房接越洋电话"),
             "徐念薇": ("徐家主宅", "周末在家"),
@@ -382,7 +391,7 @@ OPENING_LINES = {
     ),
     'wanqing_pantry_caught': (
         '苏婉青',
-        '她飞快理平肩头滑落的白镂空开衫，遮住托盘餐巾下那截露角的手机，端起刚切好的冰梨碟朝你迎近半步，胸前 36D 的饱满弧度随呼吸微微起伏，笑得温柔却藏着试探。',
+        '她飞快理平肩头滑落的白镂空开衫，遮住托盘餐巾下那截露角的手机，端起刚切好的冰梨碟朝你迎近半步，胸前绷紧的抽褶随呼吸微微起伏，桃花眼弯起来，笑里还留着一点试探。',
         '[flustered, soft] 呀……志北，你怎么走路一点声儿都没有，吓嫂子一跳。[warm, playful] 妈刚回楼上书房歇着，我顺手切了点雪梨正要端上去呢，你……刚才在门外站了多久呀？',
     ),
     'wanqing_receipt_gambit': (
@@ -603,9 +612,21 @@ def _validate_scenario(sc: dict) -> None:
     ):
         raise ValueError(f"剧本 {sc['id']} 苏婉青在主宅但事由不像看望窗: {reason}")
     player_loc = p["徐志北"][0]
-    for actor in sc.get("present_actors") or []:
+    present = list(sc.get("present_actors") or [])
+    for actor in present:
         if actor not in p or p[actor][0] != player_loc:
             raise ValueError(f"剧本 {sc['id']} present_actors({actor}) 与主角地点({player_loc})不符")
+    opening_outfits = sc.get("opening_outfits")
+    if opening_outfits is not None:
+        if not isinstance(opening_outfits, dict):
+            raise ValueError(f"剧本 {sc['id']} opening_outfits 须为字典")
+        for h_name, spec in opening_outfits.items():
+            if h_name not in ("沈知韫", "徐念薇", "苏婉青") or h_name not in present or not isinstance(spec, dict):
+                raise ValueError(f"剧本 {sc['id']} opening_outfits 对象无效: {h_name}")
+            o_text = str(spec.get("outfit") or "").strip()
+            o_nature = str(spec.get("nature") or "").strip()
+            if not 0 < len(o_text) <= 64 or o_nature not in ("home", "outer"):
+                raise ValueError(f"剧本 {sc['id']} opening_outfits 配置无效: {h_name}")
 
 
 def list_scenarios() -> list[dict]:
@@ -716,6 +737,32 @@ def initialize_prologue(root, request_id, scenario_id=None):
     intl['noise_risk'] = 0
 
     presence = copy.deepcopy(st['presence'])
+    opening_outfits = chosen.get('opening_outfits') or {}
+    if isinstance(opening_outfits, dict) and opening_outfits:
+        now_min = save_store._clock_abs_minutes(chosen['clock'])
+        attire_map = intl.setdefault('attire', save_store.default_intimate()['attire'])
+        present_set = set(chosen.get('present_actors') or ())
+        for h_name, spec in opening_outfits.items():
+            if h_name not in save_store.HEROINES or h_name not in present_set or h_name not in presence or not isinstance(spec, dict):
+                raise rr.RoundError('序幕穿搭对象无效')
+            o_text = str(spec.get('outfit') or '').strip()
+            o_loc = str((presence.get(h_name) or {}).get('location') or '').strip()
+            o_nature = str(spec.get('nature') or '').strip()
+            if now_min is None or not 0 < len(o_text) <= 64 or not 0 < len(o_loc) <= 24:
+                raise rr.RoundError('序幕穿搭、时钟或地点无效')
+            if o_nature not in ('home', 'outer'):
+                raise rr.RoundError('序幕穿搭类型无效')
+            att_slot = attire_map.setdefault(h_name, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
+            att_slot.update(
+                outfit=o_text,
+                outfit_ctx={
+                    'text': o_text,
+                    'nature': o_nature,
+                    'day': now_min // 1440 + 1,
+                    'min': now_min,
+                    'loc': o_loc,
+                },
+            )
     building_cast = [
         name for name in ('沈知韫', '苏婉青', '徐念薇')
         if presence.get(name, {}).get('location') == presence['徐志北']['location']
