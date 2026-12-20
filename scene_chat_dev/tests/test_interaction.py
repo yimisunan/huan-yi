@@ -28,8 +28,8 @@ def fixture(folder, *, progression=False):
     folder = Path(folder)
     names = ['save_store.py', 'injection_core.py', 'round_runtime.py', 'interaction_runtime.py', 'story_progression.py', 'relationship_query.py',
              'txt文件/事件注册表.json', 'txt文件/互动运行配置.json', 'txt文件/系统商城目录.json', 'txt文件/场景交流规范.md',
-             'txt文件/提示词.md', 'txt文件/全局执行法典.md', 'txt文件/一键注入指南.txt',
-             'txt文件/故事检索索引.md', 'txt文件/关系称谓库.json', 'txt文件/关系称谓查询.jsonl',
+             'txt文件/全局执行法典.md', 'txt文件/一键注入指南.txt',
+             'txt文件/关系称谓库.json', 'txt文件/关系称谓查询.jsonl',
              '存档清理器.py', '存档开局随机盲盒.py', *['txt文件/知识库/' + n + '.json' for n in ('角色类','世界观类','叙事判断','系统标签类')]]
     for name in names:
         if not (ROOT/name).is_file():

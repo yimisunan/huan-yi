@@ -97,7 +97,7 @@ class VoiceServiceChecks(unittest.TestCase):
     def test_public_files_allowlist(self):
         for path in ['/', '/admin', '/voice_client.js', '/data.json', '/存档/全局记忆库.txt', '/txt文件/image/徐志北/into.png']:
             self.assertEqual(self.client.get(path).status_code, 200, path)
-        for path in ['/语音运行.py', '/voice_config.json', '/AGENTS.md', '/injection_core.py', '/txt文件/提示词.md', '/开发者功能/开发者工具/语音服务验收.py', '/.backup/data.json', '/../语音运行.py']:
+        for path in ['/语音运行.py', '/voice_config.json', '/AGENTS.md', '/injection_core.py', '/txt文件/场景交流规范.md', '/开发者功能/开发者工具/语音服务验收.py', '/.backup/data.json', '/../语音运行.py']:
             self.assertEqual(self.client.get(path).status_code, 404, path)
 
     def test_http_cache_reuses_only_matching_parameters(self):
