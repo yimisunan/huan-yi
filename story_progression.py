@@ -4720,7 +4720,10 @@ def _passive_facts(engine, state, body, room, facts, grouped, privacy, interrupt
                 add('clarified',i,text,topic=topic,event_id=chosen['event_id'])
             if option in ('lv4','lv4_follow'):
                 lead = '你' if option=='lv4' else '我'
-                if re.fullmatch(r'(?:好|我同意|可以)[，,](?:这次)?(?:由)?'+lead+r'(?:来)?带(?:节奏)?[，,]举手就停',text):
+                if (
+                    re.fullmatch(r'(?:好|我同意|可以)[，,](?:这次)?(?:由)?'+lead+r'(?:来)?带(?:节奏)?[，,]举手就停', text)
+                    or re.fullmatch(r'(?:好|可以|行|随你|听你的|我愿意)[，,。]?(?:这次|今天|这一拍)?(?:就)?(?:由)?'+lead+r'(?:来)?(?:带(?:着|节奏)?|主导|安排)(?:吧|好了|就是了)?(?:[，,][^。！？?]{1,16})?', text)
+                ):
                     add('arranged',i,text,lead='host' if lead=='你' else 'partner')
             if option=='lv4_resume' and re.fullmatch(r'(?:好|可以|我愿意)[，,](?:就)?按(?:来电前|刚才|约好)的(?:配合|节奏|安排)继续',text):
                 add('resume_agreed',i,text,event_id=chosen['event_id'])

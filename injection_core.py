@@ -702,14 +702,14 @@ def evaluate_wardrobe_wear_gate(
     # 2. In-story stance for main LLM enactment
     if boldness <= 1:
         stance = 'willing'
-        stance_reason = '日常衣饰，收下和换穿分别看本人回应'
+        stance_reason = '日常衣饰，收下与试穿视现场气氛与本人反应而定'
     elif boldness == 2:
         if dep >= 25 or (aff >= 78 and worn_count >= 1):
             stance = 'willing' if (worn_count >= 1 or dep >= 30) else 'flustered_comply'
-            stance_reason = '可以问她是否愿意换穿'
+            stance_reason = '防线已有所松动，私下试探下大概率耳热半推半就'
         elif aff >= 55 or dep >= 8:
             stance = 'flustered_comply' if (priv != 'open_public' or is_public_safe) else 'reluctant_negotiate'
-            stance_reason = '给她时间选择，可能想换个场合'
+            stance_reason = '面皮尚薄、顾忌场合，需借私密氛围顺势施压或诱劝'
         else:
             stance = 'reluctant_negotiate'
             stance_reason = '觉得过于贴身越界，需先拉近距离或私下相劝'
@@ -719,10 +719,10 @@ def evaluate_wardrobe_wear_gate(
             stance_reason = '公开场合绝不肯当众穿露骨外装，需带至私密处再提'
         elif dep >= 35 or (aff >= 80 and dep >= 20):
             stance = 'willing' if (worn_count >= 1) else 'flustered_comply'
-            stance_reason = '私下询问是否合适，等她自己决定'
+            stance_reason = '私密独处下理智挣扎与羞耻拉扯并存，易在步步紧逼中松口'
         elif dep >= 15 or aff >= 65:
             stance = 'reluctant_negotiate'
-            stance_reason = '有顾虑，尊重拒绝或另选衣物'
+            stance_reason = '防线仍在拉扯，面对直白要求会羞恼推拒或拖延'
         else:
             stance = 'refuse'
             stance_reason = '防线尚高，会羞恼回绝这般露骨的要求'
@@ -732,10 +732,10 @@ def evaluate_wardrobe_wear_gate(
             stance_reason = '公开场所绝对拒绝穿戴支配拘束具装'
         elif dep >= 55:
             stance = 'willing' if worn_count >= 1 else 'flustered_comply'
-            stance_reason = '需要本人明确同意，随时可取下'
+            stance_reason = '防线已深陷动摇，私密施压与禁忌张力下会羞耻失守穿戴'
         elif dep >= 35:
             stance = 'reluctant_negotiate'
-            stance_reason = '有顾虑，暂缓佩戴'
+            stance_reason = '羞耻防线仍在死守，暂难接受此等尺度'
         else:
             stance = 'refuse'
             stance_reason = '尺度过大，拒绝佩戴'
@@ -2546,6 +2546,12 @@ def cycle_heroine_daily_outfit(state, heroine, *, root=None, location='', clock=
     entry[rec_key] = ([x for x in (entry.get(rec_key) or []) if x != nxt['id']] + [nxt['id']])[-3:]
     entry['day'] = max(1, int((clock.get('day') if isinstance(clock, dict) else 1) or 1))
     entry['announced_key'] = ''
+    # Clear temporary opening/story attire override so cycling daily outfit takes effect immediately
+    attire_map = intl.setdefault('attire', save_store.default_intimate()['attire'])
+    att_slot = attire_map.get(heroine)
+    if isinstance(att_slot, dict):
+        att_slot['outfit'] = 'default'
+        att_slot.pop('outfit_ctx', None)
     return {
         'heroine': heroine,
         'context_kind': ctx_kind,
@@ -5159,39 +5165,39 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
         hint = '情绪尚未平复，给她留点时间'
         offer('pause', '放慢一点', '提议缓一缓，让她决定什么时候再说')
     else:
-        hint = '私下也可以由她先开口' if shame >= 65 else '私下可直接商量需要或纠正做法'
+        hint = '私下只余两人，可看她如何先开口试探' if shame >= 65 else '私下气氛已松，可顺势拿捏分寸或步步试探'
         if pending or conflict:
-            hint = '有未了事项，她可以拒绝重谈该事，其他往来照常'
+            hint = '有未了心结，提及旧事她仍可能回避或拒谈'
             for topic in pending or ['之前的事']:
                 if topic == '玩家暂停':
-                    hint = '你已暂停接触，可以继续聊天，想恢复时由你重新提出'
+                    hint = '此前你已收手暂停接触，日常照常相处，再启需由你发难'
                     if '接触' not in pending:
                         offer('resume', '重新商量牵手', '提议重新牵手')
                     continue
                 if topic == '接触':
-                    hint = '接触已暂停，等她主动重提，其他往来照常'
+                    hint = '先前接触已暂歇，当前保持克制分寸，日常往来照常'
                     continue
-                offer('repair_' + topic, '商量' + topic, f'询问是否愿意谈谈{topic}，不追问')
+                offer('repair_' + topic, '商量' + topic, f'顺势重提{topic}的旧账，探探她的口风')
         if affection >= 60:
-            offer('time', '多留片刻', '询问能否再留几分钟')
+            offer('time', '多留片刻', '压低声音留她多待几分钟')
         if affection >= 80 and recent:
-            offer('discuss', '商量下一步', f'提起共同处理过的{recent}，问她还有哪一步没拿定主意')
-            hint += '，她也可以主动约谈有过往来的事情'
+            offer('discuss', '商量下一步', f'提起共同处理过的{recent}，试探她还有哪一步没松口')
+            hint += '，她也可能借旧事主动约谈'
         if affection >= aff_cap and recent:
-            offer('recall', '回看' + recent, f'询问上回{recent}的后续，听她怎么想')
+            offer('recall', '回看' + recent, f'重提上回{recent}的后续，看她眼底动静')
         if not conflict:
             if control >= 16:
-                offer('lead', '我来安排', '提出由我安排节奏，听她的意见')
+                offer('lead', '我来安排', '直接提出由我掌控这一拍的节奏，看她如何接招')
             offer('follow', '交还节奏' if control >= 16 else '请她带领' if control <= -16 else '一起商量',
-                  '提议这次由她带着我来' if abs(control) >= 16 else '提议一起决定先后顺序')
+                  '故意放软姿态把这一拍的主导权交回她手里' if abs(control) >= 16 else '试探着一起定下这一拍的先后分寸')
             if dep_cap >= 60:
-                offer('revisit', '谈谈界限', '询问有没有以前避开、现在愿意谈的尝试')
+                offer('revisit', '谈谈界限', '压低嗓音试探她先前死守的那条界限如今是否松动')
             if dep_cap >= 90 and '接触' in shared:
-                offer('vary', '换个节奏', '询问上次的配合有没有想换的节奏')
+                offer('vary', '换个节奏', '贴近低问上回的亲密节奏要不要换一种更深的玩法')
             if dep_cap == 100:
-                offer('plan', '共同安排', '提议一起安排一段私密时间，各自说说想试的方式')
+                offer('plan', '共同安排', '提议趁独处把门反锁，彻底按彼此心底最隐秘的念头来')
             if depravity == 100 and dep_cap == 100:
-                offer('custom', '拟常用方案', {'沈知韫':'提议由她定时间，我来照应停顿，两人商量一个暂停手势', '徐念薇':'提议用手势示意轻重，一起试定合适的节奏', '苏婉青':'提议由我安排休息和照料，她随时可以叫停或调整'}[name])
+                offer('custom', '拟常用方案', {'沈知韫':'由她定下私密碰面的时辰，关上门后便只听彼此呼吸与掌控', '徐念薇':'由她偏过视线用指尖轻扣定下轻重，清醒看着彼此沉沦', '苏婉青':'关上门隔绝外界来电与婚约，私下只顺着她的呼吸与颤栗来'}[name])
     slot = (mechanics.get('passive_events') or {}).get(name, {})
     issue = slot.get('misunderstanding')
     plan = slot.get('arrangement')
@@ -5269,17 +5275,17 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
     if passive >= 4:
         if clear and host.get('vigor',100) > 0 and (profile['control'] >= 16 or depravity >= 30):
             result['ready'] = True
-            offer('lv4', '私下安排 · 我带', '提议私下由我带节奏，举手就停，问她是否愿意')
-            offer('lv4_follow', '私下安排 · 她带', '提议私下由她带节奏，举手就停，问她是否愿意')
+            offer('lv4', '私下安排 · 我带', '压低声音提议这一拍由我来带节奏，看她敢不敢应下')
+            offer('lv4_follow', '私下安排 · 她带', '挑眉退后半步，提议这一拍由她来带节奏主导')
             if plan and plan['practiced'] and (intimate.get('withdrawal_tracker',{}).get(name) or {}).get('source') == 'call':
                 lead = '我' if plan['lead']=='host' else '她'
-                offer('lv4_resume','接回来电前的配合',f'询问能否接回来电前的配合，仍由{lead}带节奏，举手就停')
+                offer('lv4_resume','接回来电前的配合',f'贴近低声重提刚才被电话打断的私密节奏，仍由{lead}带着继续')
                 picks[-1]['event_id'] = f"{name}/{plan['round']}/{plan['message_index']}"
             elif not plan:
                 hint += '，接回需约好并实际配合后遇到来电'
             if (intimate.get('scene_active') and name in intimate.get('session_participants',[])
                     and not host.get('refractory') and 55 <= host.get('climax',0) < 80):
-                offer('lv4_sync','提议同步','提议按彼此的示意同步节奏，等她答复')
+                offer('lv4_sync','提议同步','在急促喘息间扣住她，压低声音要她跟着一起同步节奏')
         elif host_energy <= 0 or host.get('vigor',100) <= 0:
             hint += '，你需要休息'
         elif clear:
@@ -5288,10 +5294,10 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
         if (intimate.get('withdrawal_tracker',{}).get(name) or {}).get('turns'):
             offer('check_again','问她还想继续吗','询问刚才的事还想不想继续，等她回答')
         elif intimate.get('scene_active') and name in intimate.get('session_participants',[]):
-            offer('maintain','维持并微调','提议维持此刻，只按她的示意微调')
-            offer('shift','换个支点','提议换个更省力的姿势，让她决定方向')
+            offer('maintain','维持并微调','稳住当下贴合的节奏，顺着她的呼吸细微试探')
+            offer('shift','换个支点','换个更贴近省力的姿势，试探她防线的松动')
             if abs(control)<16:
-                offer('invite_lead','让她带','问她愿不愿意带着我来，等她示意再动')
+                offer('invite_lead','让她带','退后半寸看着她，低声试探她愿不愿意反过来主导')
             picks.append(dict(id='finish',label='主动收尾 · 免费',snippet='（到此为止）'))
         if name=='徐念薇' and location=='工作室' and not intimate.get('scene_active'):
             if '画稿' in shared and '画稿' not in pending:
@@ -5300,8 +5306,10 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
                 offer('rest_art','放下画框休息','提议一起放下画框，各自坐下休息')
             else:
                 offer('hang','一起看试挂位置','询问是否一起核对画稿和试挂位置，先听她对画面的判断')
-    if (intimate.get('afterglow_window',{}).get(name) or {}).get('turns') and not crowd and not conflict:
-        offer('blanket','递毯子','递一条毯子，等她自己决定要不要接')
+    _ag_map_ro = intimate.get('afterglow_window') if isinstance(intimate.get('afterglow_window'), dict) else {}
+    _ag_slot_ro = _ag_map_ro.get(name)
+    if isinstance(_ag_slot_ro, dict) and _ag_slot_ro.get('turns') and not crowd and not conflict:
+        offer('blanket','递毯子','取过手边薄毯轻披到她肩头，看她余韵未散的反应')
     if pending and not private and '空间' not in pending:
         hint += '，未了事项留待私下'
     if location == '公司' and name == '沈知韫':

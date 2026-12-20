@@ -3182,10 +3182,11 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
     injected_memory_fps = [x for x in (opts.get('injected_memory_fps') or ()) if isinstance(x, str) and x] if not include_full_anchor else []
     prev_state_hashes = opts.get('prev_state_hashes') if (not include_full_anchor and isinstance(opts.get('prev_state_hashes'), dict)) else None
 
-    history = sc.sanitize_history_for_context([
-        {k:v for k,v in turn.items() if k not in ('decision','handoff')}
-        for turn in packet_data.get('accepted_history', []) if isinstance(turn,dict)
-    ],keep_thought_turns=0)
+    raw_history_for_analysis = [
+        {k: v for k, v in turn.items() if k not in ('decision', 'handoff')}
+        for turn in packet_data.get('accepted_history', []) if isinstance(turn, dict)
+    ]
+    history = sc.sanitize_history_for_context(raw_history_for_analysis, keep_thought_turns=0)
     recent_seqs = context.get('recent_sequences', [])
     new_history_only = [
         item for item, seq in zip(history, recent_seqs) if seq > last_seen_seq
@@ -3278,6 +3279,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         session_delta_out=session_delta,
         prev_state_hashes=prev_state_hashes if not include_full_anchor else None,
         anchor_history_mode=anchor_history_mode,
+        analysis_history=raw_history_for_analysis,
         persona_correction=persona_correction,
         voice_director_active=voice_director_active,
         custom_rules=story_prefs,

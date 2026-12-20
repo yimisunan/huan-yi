@@ -1132,8 +1132,15 @@ def resolve_heroine_active_outfit(state, heroine, *, root=None, location='', clo
         visible_parts.extend(custom_outer)
         observable_parts.extend(obs_outer)
     elif use_attire_override:
-        visible_parts.append(eff_att_outfit)
-        observable_parts.append(eff_att_outfit)
+        eff_att_display = eff_att_outfit
+        if custom_feet:
+            eff_att_display = re.sub(
+                r'(?:与|配|及|和)[^，、；。]{0,12}(?:拖鞋|高跟鞋?|凉拖|皮鞋|单鞋|凉鞋)$',
+                '',
+                eff_att_display,
+            ).strip(' 、，与和') or eff_att_display
+        visible_parts.append(eff_att_display)
+        observable_parts.append(eff_att_display)
     elif base_set.get('outer'):
         visible_parts.append(str(base_set['outer']))
         observable_parts.append(str(base_set['outer']))

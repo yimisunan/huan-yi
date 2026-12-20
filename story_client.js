@@ -104,7 +104,7 @@
     '徐念薇': { kind: 'char', charName: '徐念薇', title: '徐念薇', badge: '二姐(养姐) · 23岁', summary: CHAR_META['徐念薇'].dossierLine, secretKey: 'SECRET-XNW-PAINTING', secretReveal: CHAR_META['徐念薇'].secretReveal },
     '徐承邺': { kind: 'char', charName: '徐承邺', title: '徐承邺', badge: '大哥(养兄) · 25岁', summary: CHAR_META['徐承邺'].dossierLine, secretKey: 'INTEL-003', secretReveal: CHAR_META['徐承邺'].secretReveal },
     '瑞士遗嘱': { kind: 'lore', title: '瑞士不可撤销遗嘱', badge: '核心局势 · 仅你与生母知情', summary: '亡父生前立于瑞士的不可撤销遗嘱：你满 21 岁通过家族话事人资质审核后，将唯一合法继承徐氏集团控制权。如今距审核仅剩最后一年，外人（包括徐承邺）一无所知。' },
-    '徐家主宅': { kind: 'place', title: '徐家主宅', badge: '常住据点', summary: '徐家老宅别墅，你与亲生母亲沈知韫常住于此；二姐徐念薇周末归宅，大嫂苏婉青按周五请安窗与周日家宴窗往返。' },
+    '徐家主宅': { kind: 'place', title: '徐家主宅', badge: '常住据点', summary: '徐家老宅别墅，你与亲生母亲沈知韫常住于此；二姐徐念薇周末归宅，大嫂苏婉青按周二、周五请安窗与周日家宴窗往返。' },
     '顶层公寓': { kind: 'place', title: '市中心顶层公寓', badge: '苏婉青独居', summary: '徐承邺与苏婉青的婚房。徐承邺常年在外扩张极少归家，大嫂苏婉青平日独自留守于此，空间私密冷清。' },
     '校外画室': { kind: 'place', title: '校外私人画室（工作室）', badge: '徐念薇据点', summary: '二姐徐念薇在老街校外租下的独立画室，弥漫松节油与纸墨清香，是她工作日傍晚独处作画的私密领地。' },
     '深圳分部': { kind: 'lore', title: '深圳对账与分部事务', badge: '集团暗流', summary: '沈知韫近来深夜频频复核的集团红签要务，牵涉徐氏华南资金线与外部资本围剿的暗中角力。', secretKey: 'INTEL-001', secretReveal: '深圳分部账目存在沈知韫暗中留出的独立资金调度，可作为撬动信任或商战博弈的突破口。' }
