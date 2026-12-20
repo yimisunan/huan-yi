@@ -1,4 +1,8 @@
 {
+  "arrivals": {
+    "landed": [],
+    "pending": []
+  },
   "buffs": {
     "actors": {
       "徐念薇": [],
@@ -31,7 +35,8 @@
     "offstage_clocks": {},
     "pending_seeds": [],
     "recent_channels": [],
-    "scene_location": "公司",
+    "recent_motifs": [],
+    "scene_location": "徐家主宅",
     "scene_turns": 0,
     "sensual_drought": 0,
     "turns_since_beat": 99
@@ -43,9 +48,49 @@
     "leverage_charges": 0,
     "leverage_refill_day": 0,
     "pr_suppress_day": 0,
-    "su_ab_contacts": 0
+    "su_ab_contacts": 0,
+    "su_defection_confirmed": false
   },
   "intimate": {
+    "acute_shame": {
+      "徐念薇": 0,
+      "沈知韫": 0,
+      "苏婉青": 0
+    },
+    "adrenaline_window": {
+      "徐念薇": {
+        "source": "",
+        "turns": 0
+      },
+      "沈知韫": {
+        "source": "",
+        "turns": 0
+      },
+      "苏婉青": {
+        "source": "",
+        "turns": 0
+      }
+    },
+    "afterglow_window": {
+      "徐念薇": {
+        "aftercare_extended": false,
+        "fluid_relief_grace": false,
+        "orgasm_count": 0,
+        "turns": 0
+      },
+      "沈知韫": {
+        "aftercare_extended": false,
+        "fluid_relief_grace": false,
+        "orgasm_count": 0,
+        "turns": 0
+      },
+      "苏婉青": {
+        "aftercare_extended": false,
+        "fluid_relief_grace": false,
+        "orgasm_count": 0,
+        "turns": 0
+      }
+    },
     "attire": {
       "徐念薇": {
         "gifted_items": [],
@@ -62,6 +107,16 @@
         "outfit": "default",
         "state": "neat"
       }
+    },
+    "body_cue_cooldown": {
+      "徐念薇": 0,
+      "沈知韫": 0,
+      "苏婉青": 0
+    },
+    "body_cues": {
+      "徐念薇": [],
+      "沈知韫": [],
+      "苏婉青": []
     },
     "body_dev": {
       "徐念薇": {
@@ -86,11 +141,75 @@
         "oral": 0
       }
     },
+    "body_feedback": {
+      "徐念薇": {},
+      "沈知韫": {},
+      "苏婉青": {}
+    },
+    "control": {
+      "徐念薇": -35,
+      "沈知韫": -60,
+      "苏婉青": -15
+    },
+    "cue_sources": {
+      "徐念薇": {},
+      "沈知韫": {},
+      "苏婉青": {}
+    },
+    "daily_outfit": {
+      "徐念薇": {
+        "announced_key": "",
+        "applied_day": 0,
+        "auto_gifted_announced": false,
+        "auto_gifted_id": "",
+        "auto_gifted_name": "",
+        "candidate_day": 0,
+        "candidate_home_id": "",
+        "candidate_outer_id": "",
+        "day": 0,
+        "home_id": "",
+        "outer_id": "",
+        "pending_wear": null,
+        "recent_home": [],
+        "recent_outer": []
+      },
+      "沈知韫": {
+        "announced_key": "",
+        "applied_day": 0,
+        "auto_gifted_announced": false,
+        "auto_gifted_id": "",
+        "auto_gifted_name": "",
+        "candidate_day": 0,
+        "candidate_home_id": "",
+        "candidate_outer_id": "",
+        "day": 0,
+        "home_id": "",
+        "outer_id": "",
+        "pending_wear": null,
+        "recent_home": [],
+        "recent_outer": []
+      },
+      "苏婉青": {
+        "announced_key": "",
+        "applied_day": 0,
+        "auto_gifted_announced": false,
+        "auto_gifted_id": "",
+        "auto_gifted_name": "",
+        "candidate_day": 0,
+        "candidate_home_id": "",
+        "candidate_outer_id": "",
+        "day": 0,
+        "home_id": "",
+        "outer_id": "",
+        "pending_wear": null,
+        "recent_home": [],
+        "recent_outer": []
+      }
+    },
     "host_phys": {
       "climax": 0,
       "desire": 0,
       "edging_streak": 0,
-      "fetishes": [],
       "refractory": 0,
       "release_count": 0,
       "session_releases": 0,
@@ -104,13 +223,31 @@
       "苏婉青->徐念薇": 0,
       "苏婉青->沈知韫": 0
     },
+    "just_equipped_wardrobe": [],
+    "just_leveled_body_dev": [],
     "keepsakes": [],
     "next_keepsake_seq": 1,
     "noise_risk": 0,
     "present_actors": [
       "沈知韫"
     ],
-    "privacy": "locked_private",
+    "privacy": "semi_open",
+    "public_mask": {
+      "徐念薇": {
+        "reason": "",
+        "turns": 0
+      },
+      "沈知韫": {
+        "reason": "",
+        "turns": 0
+      },
+      "苏婉青": {
+        "reason": "",
+        "turns": 0
+      }
+    },
+    "retention_used": [],
+    "room_confirmed": false,
     "scene_active": false,
     "session_beats": 0,
     "session_charm_gained": false,
@@ -120,16 +257,115 @@
       "沈知韫": 0,
       "苏婉青": 0
     },
-    "sub_location": "顶层董事长办公室",
+    "session_participants": [],
+    "sub_location": "主宅二楼小客厅",
+    "tipsy_turns": {
+      "徐念薇": 0,
+      "沈知韫": 0,
+      "苏婉青": 0
+    },
+    "total_orgasms": {
+      "徐念薇": 0,
+      "沈知韫": 0,
+      "苏婉青": 0
+    },
     "traces": {
       "徐念薇": [],
       "沈知韫": [],
       "苏婉青": []
     },
+    "wardrobe": {
+      "徐念薇": {
+        "equipped": {
+          "bra": "",
+          "feet": "",
+          "head_face": "",
+          "legs": "",
+          "neck": "",
+          "outer": "",
+          "panties": "",
+          "waist_hand": ""
+        },
+        "owned": [],
+        "retired": [],
+        "slot_state": {
+          "bra": "intact",
+          "feet": "intact",
+          "head_face": "intact",
+          "legs": "intact",
+          "neck": "intact",
+          "outer": "intact",
+          "panties": "intact",
+          "waist_hand": "intact"
+        }
+      },
+      "沈知韫": {
+        "equipped": {
+          "bra": "",
+          "feet": "",
+          "head_face": "",
+          "legs": "",
+          "neck": "",
+          "outer": "",
+          "panties": "",
+          "waist_hand": ""
+        },
+        "owned": [],
+        "retired": [],
+        "slot_state": {
+          "bra": "intact",
+          "feet": "intact",
+          "head_face": "intact",
+          "legs": "intact",
+          "neck": "intact",
+          "outer": "intact",
+          "panties": "intact",
+          "waist_hand": "intact"
+        }
+      },
+      "苏婉青": {
+        "equipped": {
+          "bra": "",
+          "feet": "",
+          "head_face": "",
+          "legs": "",
+          "neck": "",
+          "outer": "",
+          "panties": "",
+          "waist_hand": ""
+        },
+        "owned": [],
+        "retired": [],
+        "slot_state": {
+          "bra": "intact",
+          "feet": "intact",
+          "head_face": "intact",
+          "legs": "intact",
+          "neck": "intact",
+          "outer": "intact",
+          "panties": "intact",
+          "waist_hand": "intact"
+        }
+      }
+    },
     "wetness": {
       "徐念薇": 0,
       "沈知韫": 0,
       "苏婉青": 0
+    },
+    "withdrawal_tracker": {
+      "徐念薇": {
+        "armed": false,
+        "turns": 0
+      },
+      "沈知韫": {
+        "armed": false,
+        "turns": 0
+      },
+      "苏婉青": {
+        "armed": false,
+        "turns": 0
+      }
     }
   },
   "items": {
@@ -148,6 +384,7 @@
     "version": 2
   },
   "mechanics": {
+    "achievements": [],
     "c_streak": {
       "徐念薇": {
         "count": 0,
@@ -173,6 +410,12 @@
       "沈知韫": [],
       "苏婉青": []
     },
+    "host_opportunities": {
+      "intel": {},
+      "徐念薇": {},
+      "沈知韫": {},
+      "苏婉青": {}
+    },
     "host_skills": [],
     "insomnia_applied": {
       "徐念薇": false,
@@ -189,13 +432,33 @@
       "沈知韫": 0,
       "苏婉青": 0
     },
+    "passive_events": {
+      "徐念薇": {},
+      "沈知韫": {},
+      "苏婉青": {}
+    },
+    "physiology_history": {
+      "徐念薇": [],
+      "沈知韫": [],
+      "苏婉青": []
+    },
+    "physiology_seed": "cdf99682d2024118b94fd78c185eef58",
     "pregnancy_latent_until": {
       "徐念薇": 0,
       "沈知韫": 0,
       "苏婉青": 0
     },
     "secrets_unlocked": [],
-    "su_affection_85_unlocked": false
+    "specializations": {
+      "equipped": "",
+      "owned": []
+    },
+    "su_affection_85_unlocked": false,
+    "visits": {
+      "徐念薇": {},
+      "沈知韫": {},
+      "苏婉青": {}
+    }
   },
   "micro_states": {
     "徐念薇": {
@@ -222,6 +485,7 @@
       "mood": "",
       "mood_ttl": 0,
       "preoccupation": "在画室独自赶画避开徐家争斗，暗中却愈发觉得志北这些年的怯懦并不像表面那样简单",
+      "relations": {},
       "resentment": 0
     },
     "徐承邺": {
@@ -231,6 +495,7 @@
       "mood": "",
       "mood_ttl": 0,
       "preoccupation": "在外高调资本围剿徐氏核心产业，急于用真战绩向沈知韫证明自己理应堂堂正正接权",
+      "relations": {},
       "resentment": 0
     },
     "沈知韫": {
@@ -240,6 +505,7 @@
       "mood": "",
       "mood_ttl": 0,
       "preoccupation": "距志北21岁终审只剩一年，一边稳住养子在外的资本围剿，一边在严苛保护壳下暗自掂量亲生子的定力",
+      "relations": {},
       "resentment": 0
     },
     "苏婉青": {
@@ -249,6 +515,7 @@
       "mood": "",
       "mood_ttl": 0,
       "preoccupation": "盘算回主宅周旋稳住婆婆的礼数与丈夫的远程要求，独守空房的倦意里已隐隐看清局势",
+      "relations": {},
       "resentment": 0
     }
   },
@@ -296,16 +563,16 @@
   },
   "presence": {
     "徐志北": {
-      "location": "公司",
-      "reason": "晚间送夜宵探班"
+      "location": "徐家主宅",
+      "reason": "常住"
     },
     "徐念薇": {
-      "location": "工作室",
-      "reason": "工作日傍晚在画室"
+      "location": "徐家主宅",
+      "reason": "晚间在卧室休息"
     },
     "沈知韫": {
-      "location": "公司",
-      "reason": "周三晚间加班复核并购案"
+      "location": "徐家主宅",
+      "reason": "常住"
     },
     "苏婉青": {
       "location": "市中心顶层公寓",
@@ -313,33 +580,33 @@
     }
   },
   "rendered_sha256": {
-    "data_runtime": "fed80949deec5315049b753e6ff5fb326944f3cd2e5b63b9d5baf4444683c1a0",
+    "data_runtime": "7a4523551857e6d18eafb60bc4a83ff96c656084dce1cd0ffdcdd3449759ddb3",
     "items_txt": "53acf6c14bff73f357e2b5c7098f61fb396ca8ada4f1b9792953272d8a413cd6",
-    "memory_txt": "d69924bd18bab9304677e694b3652bbe748e7cd49c314a4cf952b2b088e12aad"
+    "memory_txt": "78ffe5e07b946a608c18ab7a21be1da713ff99faa88e27e27475e6aca7fa6019"
   },
   "runtime": {
     "action_index": 0,
     "clock": {
       "day": 1,
-      "time": "19:30"
+      "time": "22:40"
     },
     "closed_by": "",
     "item_recovered": 0,
     "last_closed": 0,
-    "last_segment_id": "prologue-a6904ef4248e81e6789167f08d179695",
+    "last_segment_id": "prologue-16abb4db784da0f89ff43e9d0db1923a",
     "last_sequence": 1,
     "memory_round": 1,
     "phase": "ready",
     "prologue": {
       "heroine": "沈知韫",
-      "privacy": "locked_private",
-      "request_id": "reset-20261212_212607_22aba3285b90404294f78ea2a0a0ad27",
-      "scenario_id": "zhiyun_late_office",
-      "sub_location": "顶层董事长办公室",
-      "title": "周三晚间 · 顶层办公室 · 母亲",
-      "weekday": "周三"
+      "privacy": "semi_open",
+      "request_id": "reset-20261221_015820_592880203c0e41ea81573bce05cecd35",
+      "scenario_id": "zhiyun_rain_aftermath",
+      "sub_location": "主宅二楼小客厅",
+      "title": "周五雨夜 · 主宅归宅 · 母亲",
+      "weekday": "周五"
     },
-    "weekday": "周三"
+    "weekday": "周五"
   },
   "shop": {
     "dynamic_catalog": [],
@@ -350,21 +617,21 @@
   },
   "tasks": {
     "current": {
-      "attr": "商业嗅觉",
+      "attr": "好感",
       "complete_round": null,
       "id": "TASK-001",
       "issue_round": 1,
-      "item_desc": "磨砂金属名片夹",
+      "item_desc": "苏绣真丝手帕",
       "status": "进行中",
-      "target": "系统宿主",
+      "target": "沈知韫",
       "tier": "small",
-      "title": "顶层夜灯",
-      "value": 6
+      "title": "雨夜微澜",
+      "value": 85
     },
     "history": [],
     "pending_items": []
   },
-  "version": 3,
+  "version": 4,
   "vigilance": {
     "位置": "外地",
     "目标": {
