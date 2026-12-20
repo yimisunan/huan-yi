@@ -1159,7 +1159,7 @@ class StoryService:
             with self._aux_lock:
                 self._aux_jobs.pop(aux_id, None)
 
-    def save_shop_draft(self, save_epoch, items, *, query=''):
+    def save_shop_draft(self, save_epoch, items, *, query='', meta=None, bought_indices=None):
         """Store server-validated custom shop draft items in a short-lived tamper-proof memory cache."""
         now = time.monotonic()
         draft_id = 'draft-' + secrets.token_hex(8)
@@ -1176,10 +1176,23 @@ class StoryService:
                 'save_epoch': str(save_epoch or ''),
                 'query': str(query or ''),
                 'items': copy.deepcopy(list(items or [])),
-                'bought_indices': set(),
+                'bought_indices': set(int(i) for i in (bought_indices or ())),
+                'offer_ids': [f'{draft_id}.{i}' for i in range(len(items))],
+                'meta': copy.deepcopy(meta) if isinstance(meta, dict) else {},
                 'created_at': now,
             }
         return draft_id
+
+    def get_shop_draft_entry(self, draft_id, save_epoch):
+        now = time.monotonic()
+        with self._shop_drafts_lock:
+            entry = self._shop_drafts.get(str(draft_id or '').strip())
+            if not entry or now - float(entry.get('created_at', 0)) > 1800.0:
+                self._shop_drafts.pop(str(draft_id or '').strip(), None)
+                raise rr.RoundError('该定制草案已过期或不存在，已保留你的手填要求，请重新点击「拟定方案」')
+            if entry.get('save_epoch') and str(save_epoch or '') and entry['save_epoch'] != str(save_epoch):
+                raise rr.ConflictError('存档已切换，旧定制草案已失效，请重新推演')
+            return copy.deepcopy(entry)
 
     def get_shop_draft_item(self, draft_id, save_epoch, index):
         now = time.monotonic()
@@ -1199,12 +1212,26 @@ class StoryService:
             out['_already_bought'] = idx in (entry.get('bought_indices') or set())
             return out
 
+    def link_shop_draft_siblings(self, parent_id, child_id, revised):
+        # Unchanged offers share a purchase across open versions of the same draft.
+        with self._shop_drafts_lock:
+            parent = self._shop_drafts.get(parent_id)
+            child = self._shop_drafts[child_id]
+            if not parent:
+                raise rr.ConflictError('原草案过期，请重新拟定')
+            for idx, offer in enumerate(parent['offer_ids']):
+                if idx != revised:
+                    child['offer_ids'][idx] = offer
+
     def mark_shop_draft_item_bought(self, draft_id, index):
         """Mark a draft item index as bought via direct forge commit to block duplicate buy replays."""
         with self._shop_drafts_lock:
             entry = self._shop_drafts.get(str(draft_id or '').strip())
             if entry is not None:
-                entry.setdefault('bought_indices', set()).add(int(index))
+                offer = entry['offer_ids'][int(index)]
+                for draft in self._shop_drafts.values():
+                    if offer in draft['offer_ids']:
+                        draft['bought_indices'].add(draft['offer_ids'].index(offer))
 
     def call_fusion_llm(self, system_prompt, user_content, *, target=None, attempt=1, timeout=None, kind='item_fusion', op_label='融合'):
         """Invoke configured secondary or primary model seamlessly for isolated aux tasks (fusion / custom shop forge)."""
@@ -1855,6 +1882,7 @@ class StoryService:
                 data = json.loads(self.store._files()['data.json'] or b'{}')
                 self._clear_preview()
                 ir.clear_persona_correction(self.root)
+                sp.clear_shop_undo_record(self)
                 result = {
                     'status': 'reset',
                     'save_epoch': self._save_epoch(),
@@ -1969,6 +1997,7 @@ class StoryService:
                     raise rr.ConflictError(str(exc)) from exc
                 self._clear_preview()
                 ir.clear_persona_correction(self.root)
+                sp.clear_shop_undo_record(self)
                 result = {
                     **res,
                     'replayed': False,
@@ -2044,10 +2073,29 @@ class StoryService:
         except Exception:
             items = []
         latest = items[0] if items else None
+        affected_zero_turn_ops = []
+        if latest:
+            rows = self.store._ledger()['receipts']
+            boundary = next((v['receipt']['state_version'] for k,v in rows.items()
+                             if self._undo_key_hash(k) == latest.get('key_hash')), None)
+            if boundary is None:
+                affected_zero_turn_ops.append('本幕之后的购物及上架记录也将回退，明细可能不完整')
+            else:
+                operations = sorted((v['receipt'] for v in rows.values() if v['receipt']['state_version'] > boundary),
+                                    key=lambda r:r['state_version'])
+                undone = {r.get('undone_request_id') for r in operations if r.get('kind') == 'shop_purchase_undo'}
+                for r in operations:
+                    if r.get('request_id') in undone:
+                        continue
+                    if r.get('kind') in ('shop_redeem','shop_custom_buy'):
+                        affected_zero_turn_ops.append(f"商城购买「{r['item_name']}」（-{r['price']}积分）")
+                    elif r.get('kind') in ('shop_custom_list','shop_proposal','shop_dynamic_delete'):
+                        affected_zero_turn_ops.append(f"货架变更「{r.get('item_name','定制商品')}」")
         return {
             'available': bool(latest),
             'count': len(items),
             'max_steps': 5,
+            'affected_zero_turn_ops': affected_zero_turn_ops,
             'latest': {
                 'id': latest.get('id', ''),
                 'round': int(latest.get('round') or 0),
@@ -2110,6 +2158,7 @@ class StoryService:
                     self._write(fresh_state)
                 self._clear_preview()
                 ir.clear_persona_correction(self.root)
+                sp.clear_shop_undo_record(self)
                 result = {
                     **res,
                     'replayed': False,
@@ -2330,6 +2379,9 @@ class StoryService:
                 'recent': shop_state['recent'],
                 'can_transact': can_transact,
                 'busy': busy,
+                'pending_proposals': (st.get('shop') or {}).get('pending_restock_proposals') or [],
+                'next_eviction': [{'id': it['id'], 'name': it['name']} for it in dyn_items[:max(0,len(dyn_items)+1-sp.SHOP_DYNAMIC_LIMIT)]],
+                'shop_undo': sp.get_shop_undo_status(self, files=files),
                 'revision': rr._revision(files),
                 'save_epoch': cur_epoch,
             }
@@ -2337,6 +2389,12 @@ class StoryService:
     def redeem_shop(self, body):
         result = sp.redeem_shop_item(self, body)
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'shop_redeem'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
+    def undo_shop_purchase(self, body):
+        result = sp.undo_last_shop_purchase(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'shop_purchase_undo'})
+        self.hub.publish('shop_updated', {'shop_id': result['receipt'].get('shop_id', '')})
         return {**result, 'snapshot': self.interaction_snapshot()}
 
     def preview_shop_custom(self, body):
@@ -2403,6 +2461,11 @@ class StoryService:
     def wardrobe_pin(self, body):
         result = sp.toggle_wardrobe_pin(self, body)
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'wardrobe_pin'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
+    def wardrobe_pending_wear(self, body):
+        result = sp.wardrobe_set_pending_wear(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'wardrobe_pending_wear'})
         return {**result, 'snapshot': self.interaction_snapshot()}
 
     def discard_item(self, body):
@@ -3703,6 +3766,33 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     def shop_redeem():
         return jsonify(service.redeem_shop(body()))
 
+    @app.post('/api/story/shop/proposal')
+    def shop_proposal():
+        result = sp.decide_shop_proposal(service, body())
+        service.hub.publish('committed', {'request_id':result['receipt']['request_id'], 'kind':'shop_proposal'})
+        return jsonify({**result, 'snapshot':service.interaction_snapshot()})
+
+    @app.post('/api/story/shop/receipt')
+    def shop_receipt():
+        payload = body()
+        with service.store._locked():
+            if payload.get('save_epoch') != service._save_epoch():
+                raise rr.ConflictError('存档已切换')
+            key = str(payload.get('request_id') or '')
+            row = service.store._ledger()['receipts'].get(key)
+            if not row:
+                return jsonify({'status':'unknown'})
+            if row['payload_hash'] != rr._digest(rr._json({k:v for k,v in payload.items() if k != 'request_id'})):
+                raise rr.ConflictError('交易内容不一致')
+            receipt = row['receipt']
+            if not str(receipt.get('kind') or '').startswith('shop_'):
+                raise rr.RoundError('非购物回执')
+            return jsonify({'status':'committed', 'receipt':receipt, 'replayed':True})
+
+    @app.post('/api/story/shop/undo-purchase')
+    def shop_undo_purchase():
+        return jsonify(service.undo_shop_purchase(body()))
+
     @app.post('/api/story/shop/custom-draft')
     def shop_custom_draft():
         return jsonify(service.preview_shop_custom(body()))
@@ -3759,6 +3849,10 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/wardrobe/pin')
     def wardrobe_pin():
         return jsonify(service.wardrobe_pin(body()))
+
+    @app.post('/api/story/wardrobe/pending-wear')
+    def wardrobe_pending_wear():
+        return jsonify(service.wardrobe_pending_wear(body()))
 
     @app.post('/api/story/passive/upgrade')
     def passive_upgrade():

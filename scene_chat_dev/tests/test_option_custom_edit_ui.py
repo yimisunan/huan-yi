@@ -47,7 +47,8 @@ def test_option_custom_edit_js_syntax_and_submission_resolution():
     snippet = src[start:end]
 
     harness = f"""
-const PURE_RECOVERY_RE = /^使用道具[:：]/;
+{next(line for line in src.splitlines() if 'const PURE_PAUSE_RE =' in line)}
+{next(line for line in src.splitlines() if 'const PURE_RECOVERY_RE =' in line)}
 const COSTS = {{ A: 2, B: 5, C: 8 }};
 let curSegId = 'seg-1';
 let customOptionBase = null;
@@ -147,7 +148,30 @@ console.log(JSON.stringify(results));
     assert data['staleSeg']['optionId'] == 'CUSTOM'
 
 
+def test_wardrobe_return_and_batch_cancel():
+    harness = r"""
+const assert = require('node:assert/strict');
+const src = require('node:fs').readFileSync(0, 'utf8');
+function part(start,end) {const i=src.indexOf('  function '+start+'(');const j=src.indexOf(end,i+1);assert(i>0&&j>i);return src.slice(i,j);}
+let cache={epoch:'one'}, shopEntryContext, pendingItemAttachment, selectedChar='沈知韫', wardrobeSelectedSlot={}, rosterFoldOpenState={}, lastHub, confirmResult, bagPickerState=null, snapshot={world:{items:[{id:'a',quantity:1},{id:'b',quantity:1}]}};
+const input={value:''}, worldContent={scrollTop:0}, $=id=>({input,worldContent})[id];
+const requestAnimationFrame=f=>f(), renderSheetAttachBar=()=>{}, save=()=>{}, syncDraftInputs=v=>input.value=v, openHub=(...args)=>lastHub=args, leaveWardrobeShop=()=>shopEntryContext=null, window={confirm:()=>confirmResult}, openComposerSheet=()=>{}, renderWorld=()=>{}, controls=()=>{}, toast=()=>{};
+const [go,attach]=eval(`(function(){${part('returnFromShopContext','  async function directUnequipWardrobe')}${part('buildCombinedDefaultAction','  async function handleShopUpdatedEvent')} return [returnFromShopContext,attachOperationToComposer];})()`);
+const ctx={epoch:'one',returnHeroine:'徐念薇',returnSlot:'waist_hand',returnScrollTop:123,savedComposerText:'画稿先放这儿',savedAttachment:{label:'原动作',operation:{code:'equip_wardrobe'}}};
+for(const replace of [false,true]){
+  input.value='新内容';pendingItemAttachment={label:'新动作'};shopEntryContext=ctx;confirmResult=replace;go();
+  assert.equal(input.value,replace?ctx.savedComposerText:'新内容');assert.equal(pendingItemAttachment.label,replace?'原动作':'新动作');assert.deepEqual(lastHub,['roster','徐念薇']);assert.equal(worldContent.scrollTop,123);assert.equal(rosterFoldOpenState['徐念薇:wardrobe'],true);
+}
+shopEntryContext={...ctx,epoch:'old'};input.value='新档';pendingItemAttachment=null;go();assert.equal(input.value,'新档');assert.equal(pendingItemAttachment,null);
+const op=id=>({operation:{code:'transfer_item',item_id:id},label:id,defaultAction:id});
+pendingItemAttachment={...op('a'),items:[op('a')]};const original=pendingItemAttachment;confirmResult=false;attach(op('b'));assert.equal(pendingItemAttachment,original);assert.equal(input.value,'新档');confirmResult=true;attach(op('b'));assert.equal(pendingItemAttachment.items.length,2);assert.equal(pendingItemAttachment.operation.code,'batch_item_actions');
+"""
+    subprocess.run(['node', '-e', harness], input=(ROOT / 'story_client.js').read_text(encoding='utf-8'),
+                   text=True, check=True)
+
+
 if __name__ == '__main__':
     test_option_custom_edit_markup_and_styles()
     test_option_custom_edit_js_syntax_and_submission_resolution()
+    test_wardrobe_return_and_batch_cancel()
     print('test_option_custom_edit_ui: OK')

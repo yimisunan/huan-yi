@@ -38,7 +38,7 @@
 
 **新档维护入口**　遇到版本不匹配，按 [07 存档格式](07_数据模型_SSOT与文件格式规范.md) 核对两个版本号。档案室会保留不兼容的文件，备份不保证能在当前引擎中恢复。验证使用 [08 的隔离新档命令](08_开发维护_测试排障与二次开发指南.md)，避免用现用进度测试重开或撤销。
 
-排查一次提议为何消失，可按「实际动作与回应 → 记录的来源和有效期 → 同室成员与知情范围 → 当前可选动作 → 可编辑草稿」追踪。详见[本次修订与实测范围](../修订日志/2026.12-19-新档机制、人物回访与行动账单.md)。
+排查一次提议为何消失，可按「实际动作与回应 → 记录的来源和有效期 → 同室成员与知情范围 → 当前可选动作 → 可编辑草稿」追踪。详见[2026-12-19 修订记录](../修订日志/2026.12-19-新档机制、人物回访与行动账单.md)；衣橱首屏、穿戴门禁、工坊单款改稿、满架确认与单笔购物撤销见[2026-12-20 修订记录](../修订日志/2026.12-20-衣柜与商城交互、工坊改稿及交易撤销加固.md)。
 
 - **刚接手项目、快速建立全景认知**：`Operit2暂停维护声明` → `01` → `07` → `08`
 - **排查「提交后卡住 / 校验失败 / 体力退款 / 断网恢复」**：`02` → `04` → `agy_story_worker.py`
@@ -65,7 +65,7 @@
 huan-yi/                                    # 项目根目录（Android: /storage/emulated/0/互动对话项目/Gemini网页版）
 ├── 语音运行.py                              # 唯一服务端启动入口：Flask 托管 + ?thumb=avatar|plate 缩略图 + Fish/Edge TTS（Drama 3 分角色参数解禁/潜台词自动导演/context_hint/retake 重录/S2 反义词安全降级/POST /api/voice_design 代理）+ CSRF + 静态白名单
 ├── save_store.py                           # 状态 v4、三轨记忆 v3、近期 16 幕，校验版本并单向渲染文本
-├── story_service.py                        # 正式互动 HTTP/SSE/Long-Polling 服务（37 路由：含 POST /api/story/undo 5 步无污染撤回、GET /api/story/diagnostics 诊断导出、awaiting_review 偏离裁决 /review-decision、DEFAULT_LIVE_LIMIT=10、compact 演播进度、prefs_epoch 心跳与桥接旧窗清理控制）
+├── story_service.py                        # 正式互动 HTTP/SSE/Long-Polling 服务（含 5 步无污染撤回、单笔购物独立撤销与回执核查、待上架提案、衣橱 pending-wear、诊断导出、awaiting_review 偏离裁决、DEFAULT_LIVE_LIMIT=10、compact 演播进度与桥接控制）
 ├── story_compiler.py                       # 只读确定性精编器：Zone 0 冻结规则 + 零漂移脱敏切片 Zone 1 + Zone 2 统一自然语言化道具/按需召回/指纹去重/潜台词清洗/一次性软纠偏 + Stage 2 独立缓存 stage2_system、自由文本道具提示与两级 guardrail_check
 ├── interaction_runtime.py                  # 正式连续互动协议：O(limit) 倒序分页、房间级 present_actors 历史可见性、v2 桥接跳过 170 KB live.txt 懒生成与自动 GC（保近 3 任务）、一次性 persona-correction.json 与 8 类登记操作（含 室内氛围 / use_recovery_item / 自由文本实证守卫）
 ├── story_progression.py                    # 报价、结算、暂停、补给、回访、专精及商品交易

@@ -24,6 +24,7 @@ FILES = (
     'data.json',
 )
 META = '.round-runtime/state.json'
+SHOP_UNDO = '.round-runtime/shop-undo.json'
 MAX_LEDGER_RECEIPTS = 120
 RECENT_PLAYBACK = save_store.RECENT_PLAYBACK_PATH
 PROLOGUE = '【系统隐藏标记：以上为新游戏序幕锚点，剧情从此刻正式开始计算】'
@@ -1255,7 +1256,7 @@ class RoundStore:
                     raise ValueError('journal file set')
                 values = {}
                 for name in before:
-                    if name not in set(FILES) | {META} and not re.fullmatch(r'(?:日志/Round_\d+_[0-9a-f]{16}\.txt|\.round-runtime/interaction/(?:\d{12}|playback)\.json|\.round-runtime/story/tasks\.json|存档/(?:近期演播|memory_store|四层记忆)\.json)', name):
+                    if name not in set(FILES) | {META, SHOP_UNDO} and not re.fullmatch(r'(?:日志/Round_\d+_[0-9a-f]{16}\.txt|\.round-runtime/interaction/(?:\d{12}|playback)\.json|\.round-runtime/story/tasks\.json|存档/(?:近期演播|memory_store|四层记忆)\.json)', name):
                         raise ValueError('journal path')
                     for version in (before, after):
                         if version[name] is not None:
@@ -1267,7 +1268,7 @@ class RoundStore:
                 _fsync_dir(journal.parent)
             except Exception as exc:
                 raise RecoveryError('未完成事务尚未恢复，记录已保留；请修复存储/权限后运行recover') from exc
-        for relative in (*FILES, RECENT_PLAYBACK, META, '.round-runtime/journal.json'):
+        for relative in (*FILES, RECENT_PLAYBACK, META, SHOP_UNDO, '.round-runtime/journal.json'):
             target = self._path(relative)
             for leftover in target.parent.glob('.' + target.name + '.round-tmp-*'):
                 if leftover.is_file() and not leftover.is_symlink():

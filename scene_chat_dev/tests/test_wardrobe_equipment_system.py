@@ -171,21 +171,45 @@ class WardrobeEquipmentSystemTests(unittest.TestCase):
         self.assertFalse(g3_pub['direct_allowed'])
         self.assertEqual(g3_pub['story_stance'], 'refuse')
 
-        # Boldness 3 after worn_count >= 1 in private_locked -> direct allowed!
+        # History alone does not grant permission for another private fitting.
         bunny['worn_count'] = 1
         g3_priv = ic.evaluate_wardrobe_wear_gate(st, '沈知韫', bunny, privacy='private_locked')
-        self.assertTrue(g3_priv['direct_allowed'])
+        self.assertFalse(g3_priv['direct_allowed'])
+        self.assertTrue(ic.evaluate_wardrobe_wear_gate(st, '沈知韫', bunny, privacy='private_locked', explicit_arrangement=True)['direct_allowed'])
 
         # Boldness 4 with low passive -> direct blocked & refuse
         g4_low = ic.evaluate_wardrobe_wear_gate(st, '沈知韫', hood, privacy='private_locked')
         self.assertFalse(g4_low['direct_allowed'])
         self.assertEqual(g4_low['story_stance'], 'refuse')
 
-        # Passive Lv.4 深渊支配 -> unlocks direct equip even for boldness 4
+        # Passive Lv.4 深渊支配 alone MUST NOT bypass first-wear (worn_count==0) for boldness 4!
         st['panels']['沈知韫']['被动'] = 'Lv.4'
-        g4_lv4 = ic.evaluate_wardrobe_wear_gate(st, '沈知韫', hood, privacy='private_locked')
-        self.assertTrue(g4_lv4['direct_allowed'])
-        self.assertEqual(g4_lv4['story_stance'], 'flustered_comply')
+        g4_lv4_first = ic.evaluate_wardrobe_wear_gate(st, '沈知韫', hood, privacy='private_locked')
+        self.assertFalse(g4_lv4_first['direct_allowed'])
+        self.assertEqual(g4_lv4_first['story_stance'], 'refuse')
+
+        # With high depravity (>=55) + first wear still requires story enactment (not direct equip), story_stance flustered_comply
+        st['panels']['沈知韫']['堕落'] = 60
+        g4_dep_first = ic.evaluate_wardrobe_wear_gate(st, '沈知韫', hood, privacy='private_locked')
+        self.assertFalse(g4_dep_first['direct_allowed'])
+        self.assertEqual(g4_dep_first['story_stance'], 'flustered_comply')
+
+        # Prior wear changes stance, but a shortcut requires an explicit private arrangement.
+        hood['worn_count'] = 1
+        g4_worn_priv = ic.evaluate_wardrobe_wear_gate(st, '沈知韫', hood, privacy='private_locked')
+        self.assertFalse(g4_worn_priv['direct_allowed'])
+        self.assertTrue(ic.evaluate_wardrobe_wear_gate(st, '沈知韫', hood, privacy='private_locked', explicit_arrangement=True)['direct_allowed'])
+        self.assertEqual(g4_worn_priv['story_stance'], 'willing')
+        g4_worn_pub = ic.evaluate_wardrobe_wear_gate(st, '沈知韫', hood, privacy='open_public')
+        self.assertFalse(g4_worn_pub['direct_allowed'])
+        self.assertEqual(g4_worn_pub['story_stance'], 'refuse')
+
+        # A rewear arrangement cannot substitute for a first try-on.
+        hood['worn_count'] = 0
+        g4_arr_priv = ic.evaluate_wardrobe_wear_gate(st, '沈知韫', hood, privacy='private_locked', explicit_arrangement=True)
+        self.assertFalse(g4_arr_priv['direct_allowed'])
+        g4_arr_pub = ic.evaluate_wardrobe_wear_gate(st, '沈知韫', hood, privacy='open_public', explicit_arrangement=True)
+        self.assertFalse(g4_arr_pub['direct_allowed'])
 
     def test_05_aura_single_slot_suspension_keeps_stockings_active_when_nude(self):
         st = _make_base_state()
@@ -357,6 +381,26 @@ class WardrobeEquipmentSystemTests(unittest.TestCase):
             svc.start()
             epoch = svc._save_epoch()
             rev0 = rr._revision(svc.store._files())
+            # First-wear boldness=3 panties MUST be rejected by direct equip even with Lv.4
+            with self.assertRaises(rr.RoundError):
+                svc.wardrobe_equip({
+                    'request_id': 'req-wd-0-blocked',
+                    'base_revision': rev0,
+                    'save_epoch': epoch,
+                    'heroine': '沈知韫',
+                    'item_id': panties['id'],
+                })
+            # Genuine prior wear, a verified private room and an explicit arrangement.
+            st_pre_eq, ly_pre_eq, _ = save_store.load_bundle(troot)
+            for wi in st_pre_eq['intimate']['wardrobe']['沈知韫']['owned']:
+                if wi['id'] == panties['id']:
+                    wi['worn_count'] = 1
+                    wi['followup'] = {'arrangement':{'quote':'下次独处我再穿这件', 'context':'private',
+                        'known_by':['徐志北','沈知韫'], 'explicit_rewear':True}}
+            st_pre_eq['intimate'].update(privacy='locked_private',room_confirmed=True,present_actors=['沈知韫'])
+            save_store.save_bundle(troot, st_pre_eq, ly_pre_eq)
+            epoch = svc._save_epoch()
+            rev0 = rr._revision(svc.store._files())
             r1 = svc.wardrobe_equip({
                 'request_id': 'req-wd-1',
                 'base_revision': rev0,
@@ -478,9 +522,11 @@ class WardrobeEquipmentSystemTests(unittest.TestCase):
         self.assertIn('wardrobe_just_equipped', delta)
         self.assertIn('wardrobe_concealed_tension', delta)
         self.assertIn('wardrobe_special_traits', delta)
-        self.assertIn('[muffled, breathless]', delta['wardrobe_special_traits'])
-        self.assertIn('严禁写“她看见你/目光直视”', delta['wardrobe_special_traits'])
-        self.assertIn('开档法则', delta['wardrobe_special_traits'])
+        self.assertIn('发声受阻', delta['wardrobe_special_traits'])
+        self.assertIn('眼罩遮挡视线，不能看见', delta['wardrobe_special_traits'])
+        self.assertIn('衣物开口，保持穿着位置连续', delta['wardrobe_special_traits'])
+        self.assertIn('未接牵引，不限制活动范围', delta['wardrobe_special_traits'])
+        self.assertNotIn(panties['name'], delta['wardrobe_concealed_tension'])
         self.assertIn('隔衣联动', delta.get('body_sensitivity_trigger', ''))
 
     def test_10_equip_wardrobe_operation_context_and_validation(self):

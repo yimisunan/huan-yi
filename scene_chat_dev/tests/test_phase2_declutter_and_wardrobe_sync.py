@@ -67,10 +67,14 @@ class Phase2DeclutterAndWardrobeSyncTests(unittest.TestCase):
         }
         brief = sc.compile_state_qualitative_brief(view)
         # Unified nude line keeps stockings and does not emit duplicate outer robe line
-        self.assertIn('【此刻真实穿着】：赤裸（仅留穿戴：腿袜·触感记忆丝袜（深渊织物））', brief)
+        self.assertIn('【此刻真实穿着】：赤裸（仅留穿戴：腿袜·8D哑光）', brief)
+        self.assertNotIn('深渊织物', brief)
+        self.assertNotIn('微凉', brief)
+        self.assertNotIn(robe['name'], brief)
         self.assertNotIn('外显[', brief)
         # Lv.1 insight reads npc_mind + traces, ignores retired momentary_ease micro_state
-        self.assertIn('心绪失守余波', brief)
+        self.assertIn('coy_fluster', brief)
+        self.assertNotIn('coy_fluster', sc.compile_state_qualitative_brief({**view, 'npc_mind':{}}))
         self.assertIn('余韵未平', brief)
         self.assertNotIn('刚经历短暂缓和，神色戒备略松但底线仍在', brief)
 

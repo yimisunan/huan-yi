@@ -61,7 +61,9 @@ class CustomShopAuditFixesTests(unittest.TestCase):
         self.assertIsNotNone(bunny)
         bunny['worn_count'] = 1
         gate = ic.evaluate_wardrobe_wear_gate(st, '沈知韫', bunny, privacy='locked_private', in_story=False)
-        self.assertTrue(gate['direct_allowed'], f'locked_private must allow direct equip after worn_count>=1: {gate}')
+        self.assertFalse(gate['direct_allowed'])
+        gate = ic.evaluate_wardrobe_wear_gate(st, '沈知韫', bunny, privacy='locked_private', in_story=False, explicit_arrangement=True)
+        self.assertTrue(gate['direct_allowed'], gate)
 
     def test_02_forge_anti_cheat_grade_floor_t4_daily_and_fallback_buff(self):
         um_t1 = {'host_biz': 0, 'heroine_affs': {'沈知韫': 40}, 'max_depravity': 0, 'host_charm': 70}
@@ -217,12 +219,14 @@ class CustomShopAuditFixesTests(unittest.TestCase):
                 'source': 'ai_restock',
                 'tactical_tip': '买下后随身携带即可永久扩容体力上限。',
             }
+            draft_item['effective_price'] = sp.effective_shop_price(36, 'abyss',
+                charm_disc=ic.charm_tier_info(85)['shop_discount'], host_biz=60)[0]
             draft_id = svc.save_shop_draft(epoch, [draft_item], query='增强宿主体力上限')
             rev1 = rr._revision(svc.store._files())
 
             # 1. mode='list' auto-evicts DYN-001 instead of raising error, and allocates DYN-031
             res_list = svc.commit_shop_custom({
-                'request_id': 'req-list-1',
+                'request_id': 'req-list-1', 'confirmed_eviction_ids': ['DYN-001'],
                 'base_revision': rev1,
                 'save_epoch': epoch,
                 'draft_id': draft_id,
