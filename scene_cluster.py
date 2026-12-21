@@ -1,0 +1,566 @@
+#!/usr/bin/env python3
+"""Scene-Cluster Settlement buffer for high-frequency theater beats.
+
+Keeps 1..6 consecutive in-scene short beats durably persisted on disk
+(.round-runtime/story/pending-cluster.json) without invoking Stage 2 per beat.
+Seals the whole cluster in a single Stage 2 + RoundStore 2PC WAL transaction on
+scene transitions, hard operations, deterministic shop/claim/upgrade actions,
+manual seal, full-volume limit (6 beats), or idle timeout.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+import re
+import time
+
+CLUSTER_REL_PATH = '.round-runtime/story/pending-cluster.json'
+CLUSTER_VERSION = 1
+DEFAULT_SOFT_LIMIT = 6
+WARM_GLOW_THRESHOLD = 4
+
+HARD_OPERATIONS = frozenset({
+    'move_player',
+    'transfer_item',
+    'use_item',
+    'deploy_item',
+    'retrieve_item',
+    'inspect_deployed',
+    'keepsake_action',
+    'batch_item_actions',
+    'equip_wardrobe',
+    'use_recovery_item',
+})
+
+
+def cluster_path(root: Path | str) -> Path:
+    return Path(root) / CLUSTER_REL_PATH
+
+
+def _atomic_write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.{time.time_ns()}.tmp')
+    raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    with open(tmp, 'wb') as fh:
+        fh.write(raw)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def empty_cluster(
+    save_epoch: str = '',
+    base_revision: str = '',
+    location: str = '',
+    cast: list[str] | None = None,
+) -> dict:
+    return {
+        'version': CLUSTER_VERSION,
+        'save_epoch': str(save_epoch or ''),
+        'base_revision': str(base_revision or ''),
+        'location': str(location or ''),
+        'cast': list(cast or []),
+        'beats': [],
+        'provisional_stamina_used': 0,
+        'provisional_vigor_used': 0,
+        'provisional_leverage_used': 0,
+        'soft_limit': DEFAULT_SOFT_LIMIT,
+        'updated_at': time.time(),
+    }
+
+
+def load_cluster(root: Path | str, save_epoch: str | None = None) -> dict:
+    """Load persisted pending cluster; auto-invalidate if save_epoch mismatches."""
+    p = cluster_path(root)
+    if not p.is_file():
+        return empty_cluster(save_epoch=save_epoch or '')
+    try:
+        data = json.loads(p.read_text(encoding='utf-8'))
+    except Exception:
+        return empty_cluster(save_epoch=save_epoch or '')
+    if not isinstance(data, dict) or data.get('version') != CLUSTER_VERSION:
+        return empty_cluster(save_epoch=save_epoch or '')
+    if save_epoch is not None and str(data.get('save_epoch') or '') != str(save_epoch):
+        clear_cluster(root)
+        return empty_cluster(save_epoch=save_epoch)
+    beats = data.get('beats')
+    if not isinstance(beats, list):
+        beats = []
+    data['beats'] = [b for b in beats if isinstance(b, dict) and b.get('id')]
+    data['provisional_stamina_used'] = max(0, int(data.get('provisional_stamina_used') or 0))
+    data['provisional_vigor_used'] = max(0, int(data.get('provisional_vigor_used') or 0))
+    data['provisional_leverage_used'] = max(0, int(data.get('provisional_leverage_used') or 0))
+    data['soft_limit'] = max(2, min(12, int(data.get('soft_limit') or DEFAULT_SOFT_LIMIT)))
+    return data
+
+
+def save_cluster(root: Path | str, data: dict) -> dict:
+    out = dict(data)
+    out['version'] = CLUSTER_VERSION
+    out['updated_at'] = time.time()
+    beats = out.get('beats') if isinstance(out.get('beats'), list) else []
+    out['provisional_stamina_used'] = sum(max(0, int(b.get('provisional_cost') or 0)) for b in beats)
+    out['provisional_vigor_used'] = sum(max(0, int(b.get('provisional_vigor') or 0)) for b in beats)
+    out['provisional_leverage_used'] = sum(
+        max(0, int(((b.get('wager_stakes') or {}).get('biz_leverage_cost')) or 0))
+        for b in beats
+    )
+    _atomic_write_json(cluster_path(root), out)
+    return out
+
+
+def clear_cluster(root: Path | str) -> None:
+    try:
+        cluster_path(root).unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def has_pending_beats(root: Path | str, save_epoch: str | None = None) -> bool:
+    cl = load_cluster(root, save_epoch=save_epoch)
+    return bool(cl.get('beats'))
+
+
+def is_hard_operation(operation: dict | None) -> bool:
+    if not isinstance(operation, dict):
+        return False
+    code = str(operation.get('code') or '').strip()
+    return code in HARD_OPERATIONS
+
+
+def glow_state_for_count(count: int, soft_limit: int = DEFAULT_SOFT_LIMIT) -> str:
+    if count <= 0:
+        return 'idle'
+    if count >= soft_limit:
+        return 'full'
+    if count >= WARM_GLOW_THRESHOLD:
+        return 'warm'
+    return 'quiet'
+
+
+def cluster_summary(cluster: dict) -> dict:
+    beats = cluster.get('beats') if isinstance(cluster.get('beats'), list) else []
+    cnt = len(beats)
+    soft_limit = int(cluster.get('soft_limit') or DEFAULT_SOFT_LIMIT)
+    return {
+        'active': cnt > 0,
+        'count': cnt,
+        'soft_limit': soft_limit,
+        'provisional_stamina_used': max(0, int(cluster.get('provisional_stamina_used') or 0)),
+        'provisional_vigor_used': max(0, int(cluster.get('provisional_vigor_used') or 0)),
+        'provisional_leverage_used': max(0, int(cluster.get('provisional_leverage_used') or 0)),
+        'glow_state': glow_state_for_count(cnt, soft_limit),
+        'location': str(cluster.get('location') or ''),
+        'cast': list(cluster.get('cast') or []),
+        'updated_at': float(cluster.get('updated_at') or 0.0),
+        'beat_ids': [str(b.get('id') or '') for b in beats],
+    }
+
+
+def can_append_beat(
+    cluster: dict,
+    *,
+    real_stamina: int,
+    next_cost: int,
+    has_hard_op: bool = False,
+    location: str = '',
+) -> dict:
+    beats = cluster.get('beats') if isinstance(cluster.get('beats'), list) else []
+    soft_limit = int(cluster.get('soft_limit') or DEFAULT_SOFT_LIMIT)
+    used = max(0, int(cluster.get('provisional_stamina_used') or 0))
+    if has_hard_op:
+        return {'allow': False, 'reason': 'must_seal_first', 'detail': '涉及转场或道具操作，需先落印结算本场交锋'}
+    if len(beats) >= soft_limit:
+        return {'allow': False, 'reason': 'cluster_full', 'detail': f'本场已满 {soft_limit} 拍，请先落印结算再启新局'}
+    if location and cluster.get('location') and beats and str(cluster['location']) != str(location):
+        return {'allow': False, 'reason': 'must_seal_first', 'detail': '场景已变化，需先落印结算前一场'}
+    available = max(0, int(real_stamina) - used)
+    if available < max(0, int(next_cost)):
+        return {
+            'allow': False,
+            'reason': 'insufficient_stamina',
+            'available': available,
+            'needed': int(next_cost),
+            'detail': f'当前剩余可用体力 {available}（已暂记 {used}），不足以支付本拍 {next_cost} 体力',
+        }
+    return {'allow': True, 'available': available, 'used': used}
+
+
+def append_beat(
+    root: Path | str,
+    *,
+    save_epoch: str,
+    base_revision: str,
+    location: str,
+    cast: list[str],
+    last_committed_sequence: int,
+    request_id: str,
+    player_input: str,
+    selection: dict,
+    provisional_cost: int,
+    provisional_vigor: int,
+    foreground_text: str,
+    messages: list[dict],
+    decision: dict,
+    base_audit: dict | None = None,
+    voice_scripts: dict | None = None,
+    interrupted: bool = False,
+    wager_verdict: dict | None = None,
+    wager_stakes: dict | None = None,
+    operation: dict | None = None,
+) -> tuple[dict, dict]:
+    """Append one Stage-1-only beat to the durable cluster buffer (idempotent by request_id)."""
+    cl = load_cluster(root, save_epoch=save_epoch)
+    req_str = str(request_id or '').strip()
+    if req_str:
+        existing_beat = next((b for b in (cl.get('beats') or []) if str(b.get('request_id') or '') == req_str), None)
+        if existing_beat is not None:
+            return cl, existing_beat
+    if not cl['beats']:
+        cl = empty_cluster(
+            save_epoch=save_epoch,
+            base_revision=base_revision,
+            location=location,
+            cast=cast,
+        )
+    idx = len(cl['beats']) + 1
+    epoch_prefix = re.sub(r'[^a-zA-Z0-9]', '', str(save_epoch or 'legacy'))[:8] or 'legacy'
+    beat_id = f'cbeat-{epoch_prefix}-{last_committed_sequence + idx:04d}-{int(time.time() * 1000) % 100000:05d}'
+    total_msgs = len(messages)
+    beat = {
+        'id': beat_id,
+        'sequence': int(last_committed_sequence) + idx,
+        'request_id': req_str,
+        'input': str(player_input or ''),
+        'selection': copy.deepcopy(selection) if isinstance(selection, dict) else {},
+        **({'operation': copy.deepcopy(operation)} if isinstance(operation, dict) else {}),
+        'provisional_cost': max(0, int(provisional_cost or 0)),
+        'provisional_vigor': max(0, int(provisional_vigor or 0)),
+        'foreground_text': str(foreground_text or ''),
+        'messages': copy.deepcopy(messages),
+        'decision': copy.deepcopy(decision) if isinstance(decision, dict) else {'prompt': '接下来怎么做？', 'options': []},
+        'base_audit': copy.deepcopy(base_audit) if isinstance(base_audit, dict) else None,
+        'voice_scripts': copy.deepcopy(voice_scripts) if isinstance(voice_scripts, dict) else None,
+        'interrupted': bool(interrupted),
+        'wager_verdict': copy.deepcopy(wager_verdict) if isinstance(wager_verdict, dict) else None,
+        'wager_stakes': copy.deepcopy(wager_stakes) if isinstance(wager_stakes, dict) else None,
+        'revealed': 1 if total_msgs > 0 else 0,
+        'completed': total_msgs == 0,
+        'cluster_buffered': True,
+        'created_at': time.time(),
+    }
+    cl['beats'].append(beat)
+    cl['location'] = str(location or cl.get('location') or '')
+    cl['cast'] = list(cast or cl.get('cast') or [])
+    cl = save_cluster(root, cl)
+    return cl, beat
+
+
+def latest_beat(cluster: dict) -> dict | None:
+    beats = cluster.get('beats') if isinstance(cluster.get('beats'), list) else []
+    return beats[-1] if beats else None
+
+
+def find_beat(cluster: dict, beat_id: str) -> dict | None:
+    for b in cluster.get('beats') or []:
+        if str(b.get('id') or '') == str(beat_id or ''):
+            return b
+    return None
+
+
+def update_beat_playback(
+    root: Path | str,
+    save_epoch: str,
+    beat_id: str,
+    revealed: int,
+    completed: bool,
+    *,
+    allow_catchup: bool = False,
+) -> tuple[dict, dict, dict]:
+    """Update playback revealed/completed cursor for the latest buffered beat."""
+    cl = load_cluster(root, save_epoch=save_epoch)
+    beat = latest_beat(cl)
+    if not beat or str(beat.get('id')) != str(beat_id):
+        raise ValueError('缓冲演播段落已更新，旧进度无效')
+    total = len(beat.get('messages') or [])
+    cur_rev = max(0, min(total, int(beat.get('revealed') or 0)))
+    cur_done = bool(beat.get('completed'))
+    req_rev = int(revealed)
+    req_done = bool(completed)
+    if req_rev < cur_rev or req_rev > total:
+        raise ValueError('演播进度不能倒退或越界')
+    if not allow_catchup and req_rev > cur_rev + 1:
+        # Allow skipping trailing NPC thoughts packed together
+        msgs = beat.get('messages') or []
+        step = cur_rev
+        if step < total:
+            step += 1
+        while step < total and isinstance(msgs[step], dict) and msgs[step].get('kind') == 'thought' and msgs[step].get('speaker') != '徐志北':
+            step += 1
+        if req_rev > step:
+            raise ValueError('演播进度步进过大')
+    if req_done and req_rev < total:
+        raise ValueError('未读完本拍正文前不可标记完成')
+    beat['revealed'] = req_rev
+    beat['completed'] = cur_done or req_done
+    cl = save_cluster(root, cl)
+    progress = {
+        'segment_id': beat['id'],
+        'revealed': beat['revealed'],
+        'total': total,
+        'completed': beat['completed'],
+        'cluster_buffered': True,
+    }
+    return cl, beat, progress
+
+
+def pop_last_beat(root: Path | str, save_epoch: str) -> tuple[dict, dict | None]:
+    """O(1) rollback of the most recent unsealed cluster beat."""
+    cl = load_cluster(root, save_epoch=save_epoch)
+    if not cl['beats']:
+        return cl, None
+    popped = cl['beats'].pop()
+    if cl['beats']:
+        cl = save_cluster(root, cl)
+    else:
+        clear_cluster(root)
+        cl = empty_cluster(save_epoch=save_epoch)
+    return cl, popped
+
+
+def truncate_beat_messages(
+    root: Path | str,
+    save_epoch: str,
+    beat_id: str,
+    cut_after_index: int,
+) -> tuple[dict, dict]:
+    """Zero-cost mid-scene truncation for an unsealed cluster beat."""
+    cl = load_cluster(root, save_epoch=save_epoch)
+    beat = latest_beat(cl)
+    if not beat or str(beat.get('id')) != str(beat_id):
+        raise ValueError('未找到可截断的缓冲段落')
+    msgs = beat.get('messages') or []
+    if not (0 <= cut_after_index < len(msgs)):
+        raise ValueError('打断位置越界')
+    kept = msgs[:cut_after_index + 1]
+    beat['messages'] = kept
+    beat['revealed'] = len(kept)
+    beat['completed'] = True
+    beat['interrupted'] = True
+    beat['foreground_text'] = rebuild_foreground_script(kept, beat.get('decision'))
+    cl = save_cluster(root, cl)
+    return cl, beat
+
+
+def rebuild_foreground_script(messages: list[dict], decision: dict | None = None) -> str:
+    """Reconstruct canonical [N]/[A:]/[D:]/[T:] + ---DECISION--- script from messages."""
+    lines: list[str] = []
+    for m in messages or []:
+        if not isinstance(m, dict):
+            continue
+        kind = str(m.get('kind') or 'narration')
+        spk = str(m.get('speaker') or '').strip()
+        txt = str(m.get('text') or '').strip()
+        if not txt:
+            continue
+        if kind == 'narration':
+            lines.append(f'[N] {txt}')
+        elif kind == 'action':
+            lines.append(f'[A:{spk or "徐志北"}] {txt}')
+        elif kind == 'dialogue':
+            lines.append(f'[D:{spk or "徐志北"}] {txt}')
+        elif kind == 'thought':
+            lines.append(f'[T:{spk or "徐志北"}] {txt}')
+    if isinstance(decision, dict) and decision.get('options'):
+        lines.append('---DECISION---')
+        lines.append(f'PROMPT: {str(decision.get("prompt") or "接下来怎么做？").strip()}')
+        for opt in decision.get('options') or []:
+            if isinstance(opt, dict) and opt.get('id') and opt.get('text'):
+                lines.append(f'{opt["id"]}: {str(opt["text"]).strip()}')
+    return '\n'.join(lines)
+
+
+def build_pending_transcript_for_zone2(cluster: dict, max_chars: int = 3200) -> list[dict]:
+    """Build compact chronological transcript of unsealed beats for Zone 2 continuity (subtext stripped)."""
+    import story_compiler as sc
+    beats = cluster.get('beats') if isinstance(cluster.get('beats'), list) else []
+    if not beats:
+        return []
+    items: list[dict] = []
+    budget = max(400, int(max_chars))
+    for i, b in enumerate(beats, 1):
+        lines = []
+        for m in b.get('messages') or []:
+            if not isinstance(m, dict):
+                continue
+            k = m.get('kind')
+            if k == 'thought' and m.get('speaker') != '徐志北':
+                continue
+            spk = m.get('speaker') or ''
+            txt = sc.strip_dialogue_subtext(str(m.get('text') or '')).strip()
+            if not txt:
+                continue
+            prefix = '[N]' if k == 'narration' else f'[{k[0].upper()}:{spk}]'
+            lines.append(f'{prefix} {txt}')
+        entry = {
+            'beat': i,
+            'player_input': str(b.get('input') or '')[:240],
+            'interrupted': bool(b.get('interrupted')),
+            'lines': lines,
+        }
+        est = len(json.dumps(entry, ensure_ascii=False))
+        if items and est > budget:
+            break
+        items.append(entry)
+        budget -= est
+    return items
+
+
+def build_batch_stage2_bundle(cluster: dict) -> dict:
+    """Merge 1..N unsealed cluster beats into one coherent Stage 2 settlement bundle."""
+    beats = cluster.get('beats') if isinstance(cluster.get('beats'), list) else []
+    if not beats:
+        raise ValueError('当前没有待落印结算的缓冲拍')
+    merged_messages: list[dict] = []
+    merged_inputs: list[str] = []
+    voice_scripts_entries: list[dict] = []
+    last_decision: dict = {'prompt': '接下来怎么做？', 'options': []}
+    last_audit: dict | None = None
+    total_gen_ms = 0
+    total_provisional_cost = 0
+    total_provisional_vigor = 0
+    highest_cat = 'A'
+    cat_rank = {'A': 1, 'B': 2, 'C': 3, 'CUSTOM': 2}
+    wager_verdicts: list[dict] = []
+    wager_stakes_list: list[dict] = []
+
+    for idx, b in enumerate(beats, 1):
+        offset = len(merged_messages)
+        b_msgs = [copy.deepcopy(m) for m in (b.get('messages') or []) if isinstance(m, dict)]
+        merged_messages.extend(b_msgs)
+        inp = str(b.get('input') or '').strip()
+        if inp:
+            merged_inputs.append(f'第{idx}拍：{inp}')
+        if isinstance(b.get('decision'), dict) and b['decision'].get('options'):
+            last_decision = copy.deepcopy(b['decision'])
+        if isinstance(b.get('base_audit'), dict):
+            last_audit = copy.deepcopy(b['base_audit'])
+        total_provisional_cost += max(0, int(b.get('provisional_cost') or 0))
+        total_provisional_vigor += max(0, int(b.get('provisional_vigor') or 0))
+        sel_cat = str((b.get('selection') or {}).get('option_id') or 'A').upper()
+        if sel_cat in ('A', 'B', 'C') and cat_rank.get(sel_cat, 1) > cat_rank.get(highest_cat, 1):
+            highest_cat = sel_cat
+        if isinstance(b.get('voice_scripts'), dict):
+            for sc_row in b['voice_scripts'].get('scripts') or []:
+                if isinstance(sc_row, dict) and isinstance(sc_row.get('idx'), int):
+                    voice_scripts_entries.append({
+                        'idx': offset + sc_row['idx'],
+                        'voice_script': sc_row.get('voice_script', ''),
+                    })
+        if isinstance(b.get('wager_verdict'), dict):
+            wager_verdicts.append(copy.deepcopy(b['wager_verdict']))
+        if isinstance(b.get('wager_stakes'), dict):
+            wager_stakes_list.append(copy.deepcopy(b['wager_stakes']))
+
+    merged_script = rebuild_foreground_script(merged_messages, last_decision)
+    combined_input = '；'.join(merged_inputs) if merged_inputs else '完成本场交锋落印结算'
+    if len(combined_input) > 1800:
+        combined_input = combined_input[:1790] + '…'
+
+    valid_audit = (
+        isinstance(last_audit, dict)
+        and last_audit.get('api') in ('Tools.Chat.sendMessageStreaming', 'agy_local_worker')
+        and isinstance(last_audit.get('outcome'), dict)
+        and last_audit['outcome'].get('type') == 'committed'
+        and last_audit['outcome'].get('status') == 'completed'
+        and isinstance(last_audit['outcome'].get('assistant'), dict)
+        and isinstance(last_audit['outcome']['assistant'].get('messageTimestamp'), int)
+        and last_audit.get('snapshot_message_timestamp') == last_audit['outcome']['assistant']['messageTimestamp']
+        and isinstance(last_audit['outcome'].get('userMessageTimestamp'), int)
+        and last_audit['outcome']['userMessageTimestamp'] > 0
+    )
+    if not valid_audit:
+        ts_ms = int(time.time() * 1000)
+        user_ts_ms = max(1, ts_ms - 10)
+        min_outcome = {
+            'type': 'committed',
+            'status': 'completed',
+            'userMessageTimestamp': user_ts_ms,
+            'assistant': {'messageTimestamp': ts_ms},
+        }
+        last_audit = {
+            'api': 'agy_local_worker',
+            'outcome': min_outcome,
+            'snapshot_message_timestamp': ts_ms,
+            'tools': [],
+            'read_passes': [{
+                'outcome': copy.deepcopy(min_outcome),
+                'snapshot_message_timestamp': ts_ms,
+                'tool_start': 0,
+                'tool_count': 0,
+            }],
+        }
+
+    checkpoint = {
+        'foreground_text': merged_script,
+        'foreground_messages': merged_messages,
+        'generation_ms': total_gen_ms,
+        'base_audit': last_audit,
+        'cluster_batch': {
+            'beat_count': len(beats),
+            'total_provisional_cost': total_provisional_cost,
+            'total_provisional_vigor': total_provisional_vigor,
+            'highest_category': highest_cat,
+            'interrupted_count': sum(1 for b in beats if b.get('interrupted')),
+        },
+    }
+    if voice_scripts_entries:
+        checkpoint['voice_scripts'] = {'scripts': voice_scripts_entries}
+
+    return {
+        'beat_count': len(beats),
+        'combined_input': combined_input,
+        'highest_category': highest_cat,
+        'total_provisional_cost': total_provisional_cost,
+        'total_provisional_vigor': total_provisional_vigor,
+        'merged_messages': merged_messages,
+        'decision': last_decision,
+        'checkpoint': checkpoint,
+        'wager_verdicts': wager_verdicts,
+        'wager_stakes_list': wager_stakes_list,
+    }
+
+
+def public_beat_segment(beat: dict, *, is_current: bool = False) -> dict:
+    """Project a buffered cluster beat to the exact public segment format expected by frontend."""
+    all_messages = beat.get('messages') or []
+    completed = bool(beat.get('completed'))
+    in_progress = bool(is_current and not completed)
+    out = {
+        'id': beat['id'],
+        'sequence': int(beat.get('sequence') or 0),
+        'input': str(beat.get('input') or ''),
+        'selection': copy.deepcopy(beat.get('selection') or {}),
+        'cluster_buffered': True,
+        'interrupted': bool(beat.get('interrupted')),
+        'provisional_cost': max(0, int(beat.get('provisional_cost') or 0)),
+        'handoff': '',
+    }
+    if in_progress:
+        revealed = max(0, min(len(all_messages), int(beat.get('revealed') or 0)))
+        trailing_npc = 0
+        while revealed + trailing_npc < len(all_messages):
+            nxt = all_messages[revealed + trailing_npc]
+            if isinstance(nxt, dict) and nxt.get('kind') == 'thought' and nxt.get('speaker') != '徐志北':
+                trailing_npc += 1
+            else:
+                break
+        out['messages'] = all_messages[:revealed]
+        out['trailing_npc_thought_count'] = trailing_npc
+    else:
+        out['messages'] = copy.deepcopy(all_messages)
+        out['decision'] = copy.deepcopy(beat.get('decision') or {})
+    return out

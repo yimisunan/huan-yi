@@ -1758,6 +1758,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
 PROTAGONIST_STYLES = ('natural', 'faithful', 'silent')
 PLAYER_DIALOGUE_LIMITS = {'natural': 10, 'faithful': 5, 'silent': 0}
 MAX_PLAYER_DIALOGUE_PER_TURN = PLAYER_DIALOGUE_LIMITS['natural']
+BEAT_DENSITY_MODES = ('theater', 'novel')
+SETTLEMENT_CADENCE_MODES = ('cluster', 'per_turn')
 
 
 CUSTOM_RULES_POSITIONS = ('append', 'prepend', 'user_tail')
@@ -1767,6 +1769,16 @@ DRIFT_REVIEW_MODES = ('ask', 'auto_regen', 'soft_only')
 def normalize_protagonist_style(value):
     val = str(value or '').strip().lower()
     return val if val in PROTAGONIST_STYLES else 'natural'
+
+
+def normalize_beat_density(value):
+    val = str(value or '').strip().lower()
+    return val if val in BEAT_DENSITY_MODES else 'theater'
+
+
+def normalize_settlement_cadence(value):
+    val = str(value or '').strip().lower()
+    return val if val in SETTLEMENT_CADENCE_MODES else 'cluster'
 
 
 def max_player_dialogue_for_style(style):
@@ -3316,7 +3328,10 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                      injected_guides=(), session_delta_out=None,
                      prev_state_hashes=None, anchor_history_mode='balanced',
                      persona_correction='', voice_director_active=False,
-                     custom_rules=None, analysis_history=None):
+                     custom_rules=None, analysis_history=None,
+                     beat_density=None, pending_cluster_transcript=None,
+                     interrupt_context=None, micro_beat_bridge=None,
+                     phone_bridge=None, pre_turn_verdict=None):
     """Build compact per-turn user message (tiny diff-only delta on turns 2..N, bounded anchor on turn 1)."""
     style = normalize_protagonist_style(protagonist_style)
     intl_now = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
@@ -4352,6 +4367,29 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             dyn_format = (embody_cue + protag_cue + voice_tier_cue + lateral_hint + decision_clause).strip()
             if dyn_format:
                 delta['output_format'] = dyn_format
+
+    if mode == 'dual_stream_v2':
+        bd = normalize_beat_density(beat_density) if beat_density is not None else None
+        if bd == 'theater':
+            delta['beat_directive'] = {
+                'mode': 'theater_fast_beat',
+                'target_nodes': '8-12' if intimate_active_now else '4-8',
+                'target_chars': '450-800' if intimate_active_now else '250-450',
+                'rule': (
+                    '剧场高频短拍：禁止替主角连续代跑多轮问答；围绕本拍核心刺激、回应或破绽精准推进，'
+                    '在产生第一个值得玩家接招的分歧或情绪微变处立刻停顿交还控制权。'
+                ),
+            }
+        if isinstance(pending_cluster_transcript, list) and pending_cluster_transcript:
+            delta['pending_cluster_transcript'] = pending_cluster_transcript
+        if isinstance(interrupt_context, dict) and interrupt_context:
+            delta['interrupt_context'] = interrupt_context
+        if isinstance(micro_beat_bridge, list) and micro_beat_bridge:
+            delta['micro_beat_bridge'] = micro_beat_bridge
+        if isinstance(phone_bridge, list) and phone_bridge:
+            delta['phone_bridge'] = phone_bridge
+        if isinstance(pre_turn_verdict, dict) and pre_turn_verdict.get('outcome'):
+            delta['pre_turn_verdict'] = pre_turn_verdict
 
     raw_delta = json.dumps(delta, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
     return _apply_custom_rules_user_tail(
@@ -5912,6 +5950,42 @@ def guardrail_check(root, location, cast, messages, memory_text='', *,
     if review_signals:
         res['review_signals'] = review_signals
     return res
+
+
+def guardrail_check_prefix(root, location, cast, messages, *,
+                           secrets_unlocked=(), allow_player_dialogue=False,
+                           max_player_dialogue=MAX_PLAYER_DIALOGUE_PER_TURN,
+                           player_input='', held_intel=()):
+    """Sub-millisecond streaming prefix sentinel for early curtain lift and System 1 replies."""
+    if not messages:
+        return {'ok': False, 'error': '前缀消息为空', 'leak_hits': []}
+    try:
+        res = guardrail_check(
+            root,
+            location,
+            cast,
+            messages,
+            '',
+            secrets_unlocked=secrets_unlocked,
+            allow_player_dialogue=allow_player_dialogue,
+            max_player_dialogue=max_player_dialogue,
+            panels=None,
+            intimate_active=False,
+            decision=None,
+            player_input=player_input,
+            held_intel=held_intel,
+        )
+    except rr.RoundError as exc:
+        return {'ok': False, 'error': str(exc), 'leak_hits': [{'kind': 'tier1', 'detail': str(exc)}]}
+    signals = res.get('review_signals') or []
+    leaks = [s for s in signals if s.get('kind') in ('secret_leak', 'persona_ooc')]
+    if leaks:
+        return {
+            'ok': False,
+            'error': str(leaks[0].get('summary') or leaks[0].get('title') or '前缀命中暗线或人设守卫'),
+            'leak_hits': leaks,
+        }
+    return {'ok': True, 'error': '', 'leak_hits': []}
 
 
 _QUALITY_FLAG_DRIFT_RE = re.compile(

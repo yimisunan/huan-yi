@@ -32,6 +32,16 @@
     "target": "secondary",
     "timeout_seconds": 90
   },
+  "micro_beat": {
+    "provider": "follow_settlement",
+    "protocol": "openai",
+    "base_url": "",
+    "api_key": "",
+    "model_id": "",
+    "max_tokens": 360,
+    "temperature": 0.65,
+    "timeout_seconds": 18
+  },
   "voice_director": {
     "mode": "off",
     "provider": "follow_settlement",

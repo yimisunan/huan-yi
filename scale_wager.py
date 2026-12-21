@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""Deterministic Roll-Before-Narrate Scale Wager engine (M4).
+
+Only activates on 4 high-tension conflict categories:
+1. bold_push      - C-tier / explicit transgression / high-pressure push
+2. defense_breach - Pushing against intact psychological defense (passive < 4) or high shame (>= 65)
+3. vigilance_evade - Evading surveillance under high vigilance (>= 55) or thin-wall risk
+4. high_stakes_play - Playing business intel, keepsake confrontation, or 99% climax edge
+
+Produces server-validated, single-use, tamper-proof wager tickets that resolve BEFORE
+Stage 1 narration and inject a deterministic Fail-Forward verdict into Zone 2.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import time
+
+import save_store
+
+WAGER_TICKETS_REL = '.round-runtime/story/wager-tickets.json'
+TICKET_TTL_SECONDS = 300.0
+MAX_TICKETS = 24
+
+_BOLD_PUSH_RE = re.compile(
+    r'(?:强势|压迫|逼近|逼问|按住|掐住|强吻|推倒|越界|撕开|逼她|逼迫|试探底线|露骨)',
+    re.I,
+)
+_VIGILANCE_EVADE_RE = re.compile(
+    r'(?:敷衍|瞒过去|打掩护|编借口|扯谎|撒谎|藏起来|压低声音|隔墙|别出声|查岗|糊弄)',
+    re.I,
+)
+_INTEL_PLAY_RE = re.compile(r'(?:亮牌|摊牌|拿出证据|抛出情报|商业筹码|INTEL-\d+)', re.I)
+
+OUTCOME_META = {
+    'crit_success': {
+        'label': '天平倾覆 · 大胜破防',
+        'tone': 'jade',
+        'directive': '【前置天平裁决：大胜破防】本次高风险博弈已确定性大胜。对手防线或局势出现明显松动、惊愕失守或破绽大开，须在正文中写出清晰可感的突破成果与对方难以掩饰的动摇。',
+    },
+    'success': {
+        'label': '天平落定 · 稳妥达成',
+        'tone': 'gold',
+        'directive': '【前置天平裁决：稳妥达成】本次高风险博弈已确定性达成预期效果。按玩家行动方向顺畅推进，对方承接压力并产生对应位移。',
+    },
+    'partial_cost': {
+        'label': '天平微震 · 险胜留痕',
+        'tone': 'amber',
+        'directive': '【前置天平裁决：险胜留痕】本次博弈险胜达成核心目的，但必须留下具体可见的代价或隐患（如对方短暂戒备升温、衣角/言辞破绽、或旁人起疑的细小痕迹），体现高压博弈真实重量。',
+    },
+    'rebound': {
+        'label': '天平反噬 · 破局周旋',
+        'tone': 'crimson',
+        'directive': '【前置天平裁决：反噬生变（Fail-Forward）】本次强推被对方识破意图、格挡或借势反客为主。严禁枯燥冷场或直接结束场景，须立刻转为充满张力的临场反制、反问施压或危机周旋，让玩家下一拍见招拆招。',
+    },
+}
+
+
+def _atomic_write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.{time.time_ns()}.tmp')
+    raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    with open(tmp, 'wb') as fh:
+        fh.write(raw)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _load_tickets(root: Path | str) -> dict:
+    p = Path(root) / WAGER_TICKETS_REL
+    if not p.is_file():
+        return {'version': 1, 'tickets': {}}
+    try:
+        data = json.loads(p.read_text(encoding='utf-8'))
+        if isinstance(data, dict) and isinstance(data.get('tickets'), dict):
+            return data
+    except Exception:
+        pass
+    return {'version': 1, 'tickets': {}}
+
+
+def _save_tickets(root: Path | str, data: dict) -> None:
+    now = time.time()
+    tickets = data.get('tickets') or {}
+    pruned = {
+        k: v for k, v in tickets.items()
+        if isinstance(v, dict) and now - float(v.get('created_at') or 0) <= TICKET_TTL_SECONDS
+    }
+    if len(pruned) > MAX_TICKETS:
+        oldest = sorted(pruned.items(), key=lambda kv: float(kv[1].get('created_at') or 0))
+        for k, _ in oldest[:len(pruned) - MAX_TICKETS]:
+            pruned.pop(k, None)
+    _atomic_write_json(Path(root) / WAGER_TICKETS_REL, {'version': 1, 'tickets': pruned})
+
+
+def clear_tickets(root: Path | str) -> None:
+    try:
+        (Path(root) / WAGER_TICKETS_REL).unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _int_stat(panel: dict | None, key: str, default: int = 0) -> int:
+    if not isinstance(panel, dict):
+        return default
+    raw = panel.get(key, default)
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        m = re.match(r'-?\d+', str(raw))
+        return int(m.group(0)) if m else default
+
+
+def _present_heroines(state: dict) -> list[str]:
+    pres = state.get('presence') if isinstance(state.get('presence'), dict) else {}
+    p_loc = str((pres.get('徐志北') or {}).get('location') or '')
+    intl = state.get('intimate') if isinstance(state.get('intimate'), dict) else {}
+    cast = [
+        name for name in save_store.HEROINES
+        if str((pres.get(name) or {}).get('location') or '') == p_loc
+    ]
+    return [c for c in save_store.room_actors(intl, cast) if c in save_store.HEROINES]
+
+
+def detect_wager_triggers(
+    state: dict,
+    *,
+    action: str = '',
+    selection: dict | None = None,
+    operation: dict | None = None,
+    daily_tactic: str = '',
+) -> dict:
+    """Determine if this action hits one of the 4 high-tension wager categories."""
+    sel = selection if isinstance(selection, dict) else {}
+    op = operation if isinstance(operation, dict) else {}
+    opt_id = str(sel.get('option_id') or '').upper()
+    text = str(action or '').strip()
+    tactic = str(daily_tactic or '').strip().lower()
+
+    if opt_id == 'BEGIN' or str(op.get('code') or '') == 'use_recovery_item':
+        return {'triggered': False, 'reasons': [], 'primary': '', 'target': ''}
+
+    heroines = _present_heroines(state)
+    panels = state.get('panels') if isinstance(state.get('panels'), dict) else {}
+    intl = state.get('intimate') if isinstance(state.get('intimate'), dict) else {}
+    vig_targets = ((state.get('vigilance') or {}).get('目标') or {})
+    intel = state.get('intel') if isinstance(state.get('intel'), dict) else {}
+    climax_held = set(intl.get('climax_held_targets') or [])
+
+    target = ''
+    for h in heroines:
+        if h in text:
+            target = h
+            break
+    if not target and heroines:
+        target = heroines[0]
+
+    reasons: list[dict] = []
+
+    # 1. high_stakes_play: intel play, keepsake confront, or 99% climax edge
+    if (
+        str(op.get('code') or '') == 'keepsake_action' and str(op.get('action_type') or '') == 'confront'
+    ) or (
+        bool(intel.get('held')) and bool(_INTEL_PLAY_RE.search(text))
+    ) or (
+        bool(intl.get('scene_active')) and bool(climax_held & set(heroines))
+    ):
+        reasons.append({'kind': 'high_stakes_play', 'label': '关键亮牌 / 临界压线'})
+
+    # 2. vigilance_evade: high vigilance >= 55 or thin_wall under active push
+    max_vig = 0
+    for who in (*heroines, '徐志北'):
+        max_vig = max(max_vig, _int_stat(vig_targets.get(who), '警惕', 0))
+    privacy = str(intl.get('privacy') or '')
+    if (max_vig >= 55 and (opt_id == 'C' or _VIGILANCE_EVADE_RE.search(text) or _BOLD_PUSH_RE.search(text))) or (
+        privacy == 'thin_wall' and (opt_id == 'C' or tactic == 'bold')
+    ):
+        reasons.append({'kind': 'vigilance_evade', 'label': '高警戒 / 隔墙周旋'})
+
+    # 3. bold_push: daily C tier / explicit bold tactic / strong transgression text
+    if (opt_id == 'C' and not intl.get('scene_active')) or tactic == 'bold' or (
+        opt_id == 'CUSTOM' and bool(_BOLD_PUSH_RE.search(text))
+    ):
+        reasons.append({'kind': 'bold_push', 'label': '强势越界试探'})
+
+    # 4. defense_breach: pushing against intact defense (passive < 4 & shame >= 65)
+    if target and reasons:
+        tp = panels.get(target) or {}
+        if _int_stat(tp, '被动', 0) < 4 and _int_stat(tp, '羞耻', 0) >= 65:
+            reasons.append({'kind': 'defense_breach', 'label': f'{target}防线完好 · 高羞耻破冰'})
+
+    if not reasons:
+        return {'triggered': False, 'reasons': [], 'primary': '', 'target': target}
+
+    return {
+        'triggered': True,
+        'reasons': reasons,
+        'primary': reasons[0]['kind'],
+        'primary_label': reasons[0]['label'],
+        'target': target,
+    }
+
+
+def build_wager_preview(
+    state: dict,
+    *,
+    action: str = '',
+    selection: dict | None = None,
+    operation: dict | None = None,
+    daily_tactic: str = '',
+    selected_stakes: list[str] | None = None,
+    provisional_vigor_used: int | None = None,
+    provisional_leverage_used: int | None = None,
+    root: Path | str | None = None,
+    save_epoch: str | None = None,
+) -> dict:
+    """Compute base + staked probabilities and legal available stake chips from save_state."""
+    trig = detect_wager_triggers(
+        state,
+        action=action,
+        selection=selection,
+        operation=operation,
+        daily_tactic=daily_tactic,
+    )
+    if not trig['triggered']:
+        return {'triggered': False, 'reasons': []}
+
+    if (provisional_vigor_used is None or provisional_leverage_used is None) and root is not None:
+        try:
+            import scene_cluster as scluster
+            cl = scluster.load_cluster(root, save_epoch=save_epoch)
+            if provisional_vigor_used is None:
+                provisional_vigor_used = int(cl.get('provisional_vigor_used') or 0)
+            if provisional_leverage_used is None:
+                provisional_leverage_used = int(cl.get('provisional_leverage_used') or 0)
+        except Exception:
+            pass
+    prov_vig = max(0, int(provisional_vigor_used or 0))
+    prov_lev = max(0, int(provisional_leverage_used or 0))
+
+    panels = state.get('panels') if isinstance(state.get('panels'), dict) else {}
+    host = panels.get('系统宿主') or {}
+    target = trig.get('target') or ''
+    tp = panels.get(target) or {} if target else {}
+    intl = state.get('intimate') if isinstance(state.get('intimate'), dict) else {}
+    intel = state.get('intel') if isinstance(state.get('intel'), dict) else {}
+    vig_targets = ((state.get('vigilance') or {}).get('目标') or {})
+
+    charm = _int_stat(host, '魅力', 70)
+    biz = _int_stat(host, '商业嗅觉', 0)
+    vigor = max(0, _int_stat(intl.get('host_phys'), 'vigor', 100) - prov_vig)
+    affection = _int_stat(tp, '好感', 50)
+    shame = _int_stat(tp, '羞耻', 70)
+    depravity = _int_stat(tp, '堕落', 0)
+    passive_lv = _int_stat(tp, '被动', 0)
+    max_vig = max([_int_stat(vig_targets.get(w), '警惕', 0) for w in (target, '徐志北') if w] or [0])
+
+    # Determine base success score (0..100) cleanly from real stats
+    score = 52
+    score += max(-10, min(14, (charm - 70) // 2))
+    if target:
+        score += max(-12, min(14, (affection - 55) // 3))
+        score += min(12, depravity // 4)
+        if passive_lv < 4 and shame >= 65:
+            score -= min(18, (shame - 55) // 2)
+        if passive_lv >= 3:
+            score += 8
+    if trig['primary'] == 'vigilance_evade':
+        score -= max(0, (max_vig - 40) // 3)
+        score += min(10, biz // 10)
+    if trig['primary'] == 'high_stakes_play':
+        score += min(10, biz // 8)
+
+    # Legal stakes strictly verified against real state minus provisional cluster exposure
+    eff_leverage = max(0, _int_stat(intel, 'leverage_charges', 0) - prov_lev)
+    available_stakes = []
+    if eff_leverage > 0:
+        available_stakes.append({
+            'id': 'biz_leverage',
+            'label': '押注商业杠杆（消耗 1 次）',
+            'bonus': 16,
+            'cost_note': f'当前剩余 {eff_leverage} 次',
+        })
+    if vigor >= 25:
+        available_stakes.append({
+            'id': 'vigor_push',
+            'label': '透支精力稳场（-8 耐力）',
+            'bonus': 10,
+            'cost_note': f'当前耐力 {vigor}',
+        })
+    keepsakes = intl.get('keepsakes') if isinstance(intl.get('keepsakes'), list) else []
+    target_ks = [k for k in keepsakes if isinstance(k, dict) and not k.get('sealed') and (not target or k.get('owner') == target)]
+    if target_ks:
+        ks_name = str(target_ks[0].get('name') or '贴身珍藏')[:14]
+        available_stakes.append({
+            'id': 'keepsake_chip',
+            'label': f'暗持「{ks_name}」施压',
+            'bonus': 12,
+            'cost_note': '不消耗物件 · 提升破防率',
+        })
+    if target and passive_lv >= 1:
+        available_stakes.append({
+            'id': 'insight_read',
+            'label': f'洞察之瞳 Lv.{passive_lv} 预判',
+            'bonus': 8,
+            'cost_note': '免费被动加成',
+            'auto_free': True,
+        })
+
+    valid_ids = {s['id'] for s in available_stakes}
+    chosen = []
+    for sid in (selected_stakes or []):
+        if sid in valid_ids and sid not in chosen:
+            chosen.append(sid)
+    for s in available_stakes:
+        if s.get('auto_free') and s['id'] not in chosen:
+            chosen.append(s['id'])
+
+    bonus_total = sum(s['bonus'] for s in available_stakes if s['id'] in chosen)
+    eff_score = max(15, min(94, score + bonus_total))
+
+    crit_pct = max(5, min(32, (eff_score - 35) // 2))
+    success_pct = max(18, min(58, eff_score - crit_pct))
+    rebound_pct = max(6, min(42, (100 - eff_score) * 55 // 100))
+    partial_pct = max(8, 100 - crit_pct - success_pct - rebound_pct)
+    # Normalize sum to exactly 100
+    drift = 100 - (crit_pct + success_pct + partial_pct + rebound_pct)
+    success_pct = max(5, success_pct + drift)
+
+    tilt_deg = round((eff_score - 50) * 0.24, 1)  # -8.4 .. +10.6 deg
+
+    return {
+        'triggered': True,
+        'primary': trig['primary'],
+        'primary_label': trig['primary_label'],
+        'reasons': trig['reasons'],
+        'target': target,
+        'effective_score': eff_score,
+        'tilt_deg': tilt_deg,
+        'odds': {
+            'crit_success': crit_pct,
+            'success': success_pct,
+            'partial_cost': partial_pct,
+            'rebound': rebound_pct,
+            'win_total': crit_pct + success_pct,
+        },
+        'available_stakes': available_stakes,
+        'selected_stakes': chosen,
+    }
+
+
+def roll_wager_ticket(
+    root: Path | str,
+    state: dict,
+    *,
+    save_epoch: str,
+    base_revision: str,
+    action_sig: str,
+    action: str = '',
+    selection: dict | None = None,
+    operation: dict | None = None,
+    daily_tactic: str = '',
+    selected_stakes: list[str] | None = None,
+    provisional_vigor_used: int | None = None,
+    provisional_leverage_used: int | None = None,
+) -> dict:
+    """Server-authoritative roll producing a single-use, tamper-proof wager ticket."""
+    preview = build_wager_preview(
+        state,
+        action=action,
+        selection=selection,
+        operation=operation,
+        daily_tactic=daily_tactic,
+        selected_stakes=selected_stakes,
+        provisional_vigor_used=provisional_vigor_used,
+        provisional_leverage_used=provisional_leverage_used,
+        root=root,
+        save_epoch=save_epoch,
+    )
+    if not preview.get('triggered'):
+        raise ValueError('当前行动未命中高张力天平称重条件')
+    valid_ids = {s['id'] for s in preview['available_stakes']}
+    for sid in (selected_stakes or []):
+        if sid not in valid_ids:
+            raise ValueError(f'押注筹码无效或未持有：{sid}')
+
+    odds = preview['odds']
+    roll_val = secrets.randbelow(100) + 1  # 1..100
+    if roll_val <= odds['crit_success']:
+        outcome = 'crit_success'
+    elif roll_val <= odds['crit_success'] + odds['success']:
+        outcome = 'success'
+    elif roll_val <= odds['crit_success'] + odds['success'] + odds['partial_cost']:
+        outcome = 'partial_cost'
+    else:
+        outcome = 'rebound'
+
+    meta = OUTCOME_META[outcome]
+    wager_id = 'wgr-' + secrets.token_hex(8)
+    stakes_committed = {
+        'ids': list(preview['selected_stakes']),
+        'biz_leverage_cost': 1 if 'biz_leverage' in preview['selected_stakes'] else 0,
+        'vigor_cost': 8 if 'vigor_push' in preview['selected_stakes'] else 0,
+    }
+    ticket = {
+        'wager_id': wager_id,
+        'save_epoch': str(save_epoch),
+        'base_revision': str(base_revision),
+        'action_sig': str(action_sig),
+        'primary': preview['primary'],
+        'primary_label': preview['primary_label'],
+        'target': preview['target'],
+        'odds': odds,
+        'roll_val': roll_val,
+        'outcome': outcome,
+        'outcome_label': meta['label'],
+        'tone': meta['tone'],
+        'narrative_directive': meta['directive'],
+        'stakes_committed': stakes_committed,
+        'consumed': False,
+        'created_at': time.time(),
+    }
+    store = _load_tickets(root)
+    store['tickets'][wager_id] = ticket
+    _save_tickets(root, store)
+    return copy.deepcopy(ticket)
+
+
+def _validate_ticket_entry(
+    store: dict,
+    wager_id: str,
+    *,
+    save_epoch: str,
+    base_revision: str,
+    action_sig: str,
+) -> tuple[str, dict]:
+    wid = str(wager_id or '').strip()
+    if not wid:
+        raise ValueError('缺少天平检定票据编号')
+    ticket = store['tickets'].get(wid)
+    if not isinstance(ticket, dict):
+        raise ValueError('天平检定票据不存在或已过期，请重新称重')
+    if time.time() - float(ticket.get('created_at') or 0) > TICKET_TTL_SECONDS:
+        store['tickets'].pop(wid, None)
+        raise ValueError('天平检定票据已过期，请重新称重')
+    if ticket.get('consumed'):
+        raise ValueError('该天平检定票据已使用，禁止重复提交')
+    if str(ticket.get('save_epoch')) != str(save_epoch) or str(ticket.get('base_revision')) != str(base_revision):
+        raise ValueError('存档状态已变化，旧天平检定票据失效')
+    if str(ticket.get('action_sig')) != str(action_sig):
+        raise ValueError('行动内容与称重票据不匹配，禁止篡改押注结果')
+    return wid, ticket
+
+
+def validate_wager_ticket(
+    root: Path | str,
+    wager_id: str,
+    *,
+    save_epoch: str,
+    base_revision: str,
+    action_sig: str,
+) -> dict:
+    """Read-only validation of a wager ticket before stamina reservation."""
+    store = _load_tickets(root)
+    try:
+        _wid, ticket = _validate_ticket_entry(
+            store,
+            wager_id,
+            save_epoch=save_epoch,
+            base_revision=base_revision,
+            action_sig=action_sig,
+        )
+    except ValueError as exc:
+        _save_tickets(root, store)
+        raise exc
+    return copy.deepcopy(ticket)
+
+
+def consume_wager_ticket(
+    root: Path | str,
+    wager_id: str,
+    *,
+    save_epoch: str,
+    base_revision: str,
+    action_sig: str,
+) -> dict:
+    """Validate and atomically consume a single-use wager ticket."""
+    store = _load_tickets(root)
+    try:
+        _wid, ticket = _validate_ticket_entry(
+            store,
+            wager_id,
+            save_epoch=save_epoch,
+            base_revision=base_revision,
+            action_sig=action_sig,
+        )
+    except ValueError as exc:
+        _save_tickets(root, store)
+        raise exc
+    ticket['consumed'] = True
+    _save_tickets(root, store)
+    return copy.deepcopy(ticket)
+
+
+def apply_wager_stakes_to_state(state: dict, stakes_committed: dict | None) -> dict:
+    """Deduct committed stakes (biz_leverage / vigor) deterministically from save_state."""
+    applied = {'biz_leverage_deducted': 0, 'vigor_deducted': 0}
+    if not isinstance(stakes_committed, dict):
+        return applied
+    lev_cost = max(0, int(stakes_committed.get('biz_leverage_cost') or 0))
+    if lev_cost > 0:
+        intel = state.setdefault('intel', {})
+        cur = max(0, int(intel.get('leverage_charges') or 0))
+        if cur >= lev_cost:
+            intel['leverage_charges'] = cur - lev_cost
+            applied['biz_leverage_deducted'] = lev_cost
+    vig_cost = max(0, int(stakes_committed.get('vigor_cost') or 0))
+    if vig_cost > 0:
+        intl = state.setdefault('intimate', {})
+        hp = intl.setdefault('host_phys', {})
+        cur_v = max(0, int(hp.get('vigor') if hp.get('vigor') is not None else 100))
+        deduct = min(cur_v, vig_cost)
+        hp['vigor'] = cur_v - deduct
+        applied['vigor_deducted'] = deduct
+    return applied
+
+
+def refund_wager_stakes_to_state(state: dict, applied: dict | None) -> None:
+    """Refund previously deducted stakes on task cancel/failure."""
+    if not isinstance(applied, dict):
+        return
+    lev = max(0, int(applied.get('biz_leverage_deducted') or 0))
+    if lev > 0:
+        intel = state.setdefault('intel', {})
+        intel['leverage_charges'] = max(0, int(intel.get('leverage_charges') or 0)) + lev
+    vig = max(0, int(applied.get('vigor_deducted') or 0))
+    if vig > 0:
+        intl = state.setdefault('intimate', {})
+        hp = intl.setdefault('host_phys', {})
+        cur_v = max(0, int(hp.get('vigor') if hp.get('vigor') is not None else 100))
+        hp['vigor'] = min(100, cur_v + vig)

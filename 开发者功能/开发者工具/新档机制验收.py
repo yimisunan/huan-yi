@@ -11,6 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = ('save_store', 'story_progression', 'story_service', 'injection_core', 'round_runtime',
            'interaction_runtime', 'story_compiler', 'voice_director', 'relationship_query',
+           'scene_cluster', 'micro_interaction', 'scale_wager',
            '存档清理器', '存档开局随机盲盒')
 STATIC = ('互动运行配置.json', '事件注册表.json', '系统商城目录.json', '商业情报目录.json',
           '世界变故库.json', '隐秘守卫注册表.json', '关系称谓库.json', '关系称谓查询.jsonl',

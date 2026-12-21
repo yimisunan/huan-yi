@@ -255,6 +255,14 @@
   let activeStream = null, speakingMessageId = '', lastVectorLocation = '';
   let streamPreview = null, earlyStreamPreview = null, handoffPreview = null, sse = null, sseOpen = false, sseRetryTimer = null;
   let stagedRevealReqId = '', stagedPrewarmingReqId = '', stagedPrewarmToken = 0;
+  let pendingDeferredAudioKey = '', clusterIdleTimer = null, clusterSealBusy = false;
+  let clusterSealPromise = null, enqueueBusy = false;
+  let sealTaskNotify = null;
+  let interruptSheetOpen = false, interruptBusy = false;
+  let activeLiveCut = null;
+  let microBeatBarOpen = false, microBeatBusy = false;
+  let phoneActiveTab = 'messages', phoneCacheData = null, phoneBusy = false;
+  let wagerCtx = null, wagerBusy = false, wagerRollTimer = null, wagerRollToken = 0;
   let retainedPreview = null, resumeRetainedContext = null, waitingAtPreviewEnd = false;
   let inlineSettleOpen = false, reviewOverlayRequested = false, inlineSettleDiagLoadedReqId = '';
   let bgSettleToastText = '', bgSettleToastTimer = null;
@@ -665,7 +673,8 @@
     const g = staminaGuard(w);
     if (!g.active) return cost;
     const pg = w?.progression;
-    const cur = Number.isFinite(Number(pg?.stamina)) ? Number(pg.stamina) : 100;
+    if (!pg) return cost;
+    const cur = effectiveStamina(w);
     if (cur <= g.floor) return 0;
     return Math.min(cost, Math.max(0, cur - g.floor));
   }
@@ -782,14 +791,14 @@
     wardrobeBusy = true;
     renderWorld(true);
     try {
-      const res = await api('wardrobe/equip', {
+      const res = await runWithClusterSealRetry(() => api('wardrobe/equip', {
         request_id: makeReqId('wd_eq'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         heroine,
         item_id: itemId,
         ...(confirmPinned ? { confirm_replace_pinned: true } : {})
-      });
+      }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       uiCue('reward', { force: true });
@@ -798,7 +807,7 @@
       toast(`👗 ${heroine}已换上「${rcpt.item_name || '衣饰'}」${rep}`);
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e?.message || '换穿未能生效');
+      if (!e?.__sealHandled) toast(e?.message || '换穿未能生效');
     } finally {
       wardrobeBusy = false;
       renderWorld(true);
@@ -812,21 +821,21 @@
     wardrobeBusy = true;
     renderWorld(true);
     try {
-      const res = await api('wardrobe/pending-wear', {
+      const res = await runWithClusterSealRetry(() => api('wardrobe/pending-wear', {
         request_id: makeReqId('wd_pw'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         heroine,
         item_id: itemId || '',
         context
-      });
+      }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       const rcpt = res?.receipt || {};
       toast(rcpt.cleared ? `已取消${heroine}的下次更衣候选` : `已将「${rcpt.item_name || '衣饰'}」留作${heroine}下次更衣候选`);
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e?.message || '未能更新更衣候选');
+      if (!e?.__sealHandled) toast(e?.message || '未能更新更衣候选');
     } finally {
       wardrobeBusy = false;
       renderWorld(true);
@@ -917,20 +926,20 @@
     wardrobeBusy = true;
     renderWorld(true);
     try {
-      const res = await api('wardrobe/unequip', {
+      const res = await runWithClusterSealRetry(() => api('wardrobe/unequip', {
         request_id: makeReqId('wd_un'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         heroine,
         slot
-      });
+      }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       const rcpt = res?.receipt || {};
       toast(`已将「${rcpt.item_name || '衣饰'}」收回${heroine}的衣橱`);
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e?.message || '未能收回衣橱');
+      if (!e?.__sealHandled) toast(e?.message || '未能收回衣橱');
     } finally {
       wardrobeBusy = false;
       renderWorld(true);
@@ -944,13 +953,13 @@
     wardrobeBusy = true;
     renderWorld(true);
     try {
-      const res = await api('wardrobe/to-keepsake', {
+      const res = await runWithClusterSealRetry(() => api('wardrobe/to-keepsake', {
         request_id: makeReqId('wd_ks'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         heroine,
         item_id: itemId
-      });
+      }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       uiCue('reward', { force: true });
@@ -958,7 +967,7 @@
       toast(`🎀 已将「${rcpt.item_name || '贴身衣物'}」收入私密珍藏盒（${rcpt.condition_label || '尚带余温'}）`);
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e?.message || '暂无法收入私密珍藏盒');
+      if (!e?.__sealHandled) toast(e?.message || '暂无法收入私密珍藏盒');
     } finally {
       wardrobeBusy = false;
       renderWorld(true);
@@ -1002,19 +1011,19 @@
     wardrobeBusy = true;
     renderWorld(true);
     try {
-      const res = await api('wardrobe/cycle-daily', {
+      const res = await runWithClusterSealRetry(() => api('wardrobe/cycle-daily', {
         request_id: makeReqId('wd_day'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         heroine
-      });
+      }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       const rcpt = res?.receipt || {};
       toast(`👗 ${heroine}今日常服已切换为「${rcpt.outfit_name || '新常服'}」`);
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e?.message || '切换今日常服失败');
+      if (!e?.__sealHandled) toast(e?.message || '切换今日常服失败');
     } finally {
       wardrobeBusy = false;
       renderWorld(true);
@@ -1028,20 +1037,20 @@
     wardrobeBusy = true;
     renderWorld(true);
     try {
-      const res = await api('wardrobe/pin', {
+      const res = await runWithClusterSealRetry(() => api('wardrobe/pin', {
         request_id: makeReqId('wd_pin'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         heroine,
         item_id: itemId
-      });
+      }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       const rcpt = res?.receipt || {};
       toast(rcpt.pinned ? `已固定「${rcpt.item_name || '该衣饰'}」，跨日不自动换走` : `已取消固定「${rcpt.item_name || '该衣饰'}」`);
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e?.message || '固定穿戴切换失败');
+      if (!e?.__sealHandled) toast(e?.message || '固定穿戴切换失败');
     } finally {
       wardrobeBusy = false;
       renderWorld(true);
@@ -2081,17 +2090,33 @@
     } catch (_) {}
     return false;
   }
+  function isPaidHeroineVoiceTier() {
+    const tier = String(activeVoiceTier || 'free').trim().toLowerCase();
+    return tier === 'pro' || tier === 'drama';
+  }
   function armStagedReveal(pv) {
     if (!isStagedMode() || !pv || !pv.request_id) return;
-    if (!['settling', 'settling_retry'].includes(pv.stage)) return;
+    const isEarly = pv.stage === 'streaming' && pv.early_ready === true;
+    const isSettlingReady = ['settling', 'settling_retry'].includes(pv.stage) && pv.stage1_ready !== false;
+    if (!isEarly && !isSettlingReady) return;
     if (!Array.isArray(pv.messages) || !pv.messages.length) return;
-    if (pv.stage1_ready === false) return;
     if (stagedRevealReqId === pv.request_id) {
       if (isGalgameMobileActive() && streamPreview && streamPreview.request_id === pv.request_id) {
         const packed = packGalgameRevealed(streamPreview.messages, Math.max(1, streamPreview.revealed || 1));
         if (packed !== streamPreview.revealed) {
           streamPreview.revealed = packed;
           render();
+        }
+      }
+      if (isSettlingReady && pendingDeferredAudioKey && !pv.voice_director_pending && streamPreview && streamPreview.request_id === pv.request_id) {
+        const curFocus = resolveFocalAudioIndex(streamPreview.messages, streamPreview.revealed);
+        const curKey = 'preview:' + pv.request_id + ':' + curFocus;
+        if (curKey === pendingDeferredAudioKey && curFocus >= 0 && speakingMessageId !== curKey) {
+          const curMsg = streamPreview.messages[curFocus];
+          pendingDeferredAudioKey = '';
+          if (curMsg && !isHiddenNpcThoughtMsg(curMsg)) {
+            void speak(withContextHint(curMsg, streamPreview.messages, curFocus), curKey);
+          }
         }
       }
       controls();
@@ -2128,7 +2153,10 @@
         ? packGalgameRevealed(pv.messages, preBaseRev)
         : preBaseRev;
       const preTargetIdx = resolveFocalAudioIndex(pv.messages, prePackedRev);
-      await prewarmFirstLineForCurtain(pv.messages, pv.request_id, preTargetIdx >= 0 ? preTargetIdx : firstIdx, 2600);
+      const deferPaidEarly = Boolean(isEarly && (isPaidHeroineVoiceTier() || pv.voice_director_pending));
+      if (!deferPaidEarly) {
+        await prewarmFirstLineForCurtain(pv.messages, pv.request_id, preTargetIdx >= 0 ? preTargetIdx : firstIdx, isEarly ? 1400 : 2600);
+      }
       if (token !== stagedPrewarmToken || !isStagedMode()) return;
       if (!streamPreview || streamPreview.request_id !== pv.request_id || !active()) {
         if (stagedPrewarmingReqId === pv.request_id) stagedPrewarmingReqId = '';
@@ -2149,11 +2177,14 @@
       const firstMsg = focusIdx >= 0 ? streamPreview.messages[focusIdx] : null;
       if (firstMsg && !isHiddenNpcThoughtMsg(firstMsg)) {
         const firstId = 'preview:' + pv.request_id + ':' + focusIdx;
-        if (speakingMessageId !== firstId) {
+        if (deferPaidEarly) {
+          pendingDeferredAudioKey = firstId;
+        } else if (speakingMessageId !== firstId) {
+          pendingDeferredAudioKey = '';
           void speak(withContextHint(firstMsg, streamPreview.messages, focusIdx), firstId);
         }
       }
-      if (streamPreview.messages.length > streamPreview.revealed) {
+      if (!deferPaidEarly && streamPreview.messages.length > streamPreview.revealed) {
         schedulePrefetchWindow(streamPreview.messages, 'preview:' + pv.request_id, streamPreview.revealed);
       }
     })();
@@ -2261,12 +2292,19 @@
       }
     }
   }
-  const baseBlocked = () => posting || polling || progressing || catchingUp || fusionBusy || shopBusy || wardrobeBusy || !online || !storageOK || ![2, 3].includes(snapshot?.interaction_protocol) || !!cache.pending || !!inkCommit || active();
+  const baseBlocked = () => posting || polling || progressing || catchingUp || fusionBusy || shopBusy || wardrobeBusy || enqueueBusy || !online || !storageOK || ![2, 3].includes(snapshot?.interaction_protocol) || !!cache.pending || !!inkCommit || active();
   const canDecide = () => !!snapshot?.playback?.segment_id && snapshot.playback.completed;
   const blocked = () => baseBlocked() || !canDecide();
   const current = () => history.find(t => t.id === snapshot?.playback?.segment_id);
   const progression = () => snapshot?.world?.progression;
-  const resting = () => !!progression() && (progression().runtime.phase === 'resting' || (snapshot?.task?.reservation?.status !== 'held' && progression().stamina < (progression().minimum ?? COSTS.A)));
+  const provisionalStaminaUsed = () => Math.max(0, Number(snapshot?.cluster?.provisional_stamina_used || 0));
+  const effectiveStamina = (w = snapshot?.world) => {
+    const pg = w?.progression;
+    const raw = Number(pg?.stamina);
+    const base = Number.isFinite(raw) ? raw : 100;
+    return Math.max(0, base - provisionalStaminaUsed());
+  };
+  const resting = () => !!progression() && (progression().runtime.phase === 'resting' || (snapshot?.task?.reservation?.status !== 'held' && effectiveStamina() < (progression().minimum ?? COSTS.A)));
   const PURE_RECOVERY_RE = /^\s*使用恢复道具\s*[：:]?\s*ITEM-\d+(?:\s*[×xX*]\s*[1-9]\d*)?\s*[。！!]?\s*$/;
   const PURE_PAUSE_RE = /^\s*[（(]?\s*(?:我|请)?(?:先)?(?:停一下|停下来|停下|停手|停|住手|别继续|不要了|放开我|到此为止|暂停|结束|停止)(?:接触|亲吻|拥抱|动作|互动)?[吧。！!…\s]*[）)]?[。！!\s]*$/;
   function recoveryPreview(effect, pg, quantity = 1) {
@@ -2280,8 +2318,9 @@
   }
   function energyHint(w) {
     const pg = w.progression, g = staminaGuard(w);
-    if (pg.runtime?.phase === 'resting' || pg.stamina < (pg.minimum ?? COSTS.A)) {
-      return `体力 ${pg.stamina}/${pg.stamina_max || 100} · 补给余额 ${pg.item_budget} · 可暂停、休息或恢复`;
+    const effSt = effectiveStamina(w);
+    if (pg.runtime?.phase === 'resting' || effSt < (pg.minimum ?? COSTS.A)) {
+      return `体力 ${effSt}/${pg.stamina_max || 100} · 补给余额 ${pg.item_budget} · 可暂停、休息或恢复`;
     }
     const tiers = ['A','B','C'];
     const fees = tiers.map(k => `${k} ${optionCost(k,w)}`).join(' · ');
@@ -2322,11 +2361,32 @@
     }
     for (const b of row.querySelectorAll('button')) b.disabled = blocked();
   }
-  const afford = n => !progression() || progression().stamina >= n;
+  const afford = n => !progression() || effectiveStamina() >= n;
   const ordinaryBlocked = () => blocked() || resting();
   const canTransactDeterministic = () => online && !posting && !progressing && !catchingUp
-    && !active() && !shopBusy && !cache.pending && !inkCommit && !!snapshot?.revision
+    && !active() && !shopBusy && !clusterSealBusy && !enqueueBusy && !cache.pending && !inkCommit && !!snapshot?.revision
     && (!snapshot?.playback?.segment_id || snapshot.playback.completed);
+
+  function isClusterSealRequiredError(err) {
+    const msg = String(err?.message || err || '');
+    return err?.status === 409 && (msg.includes('cluster_seal_required') || msg.includes('未落印'));
+  }
+
+  async function runWithClusterSealRetry(fn, { reason = 'auto_before_op' } = {}) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!isClusterSealRequiredError(err)) throw err;
+      toast('本场尚有未落印交锋，正在自动汇总落印…');
+      const sealed = await ensureClusterSealedBeforeOp(reason, { quiet: true, force: true });
+      if (!sealed) {
+        const abortErr = new Error(err?.message || '自动落印未完成');
+        abortErr.__sealHandled = true;
+        throw abortErr;
+      }
+      return await fn();
+    }
+  }
 
   function transactBlockReason() {
     if (!online) return '未连接本地服务';
@@ -2522,17 +2582,17 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await api('shop/dynamic/' + encodeURIComponent(item.id), {
+      const res = await runWithClusterSealRetry(() => api('shop/dynamic/' + encodeURIComponent(item.id), {
         save_epoch: cache.epoch,
         base_revision: snapshot?.revision || '',
         request_id: makeReqId('shopdel')
-      }, 'DELETE');
+      }, 'DELETE'));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       toast('已下架动态商品「' + item.name + '」');
       await loadShop(true);
     } catch (e) {
-      toast(e.message || '下架失败，已刷新商城');
+      if (!e?.__sealHandled) toast(e.message || '下架失败，已刷新商城');
       await loadShop(true);
     } finally {
       shopBusy = false;
@@ -2819,14 +2879,18 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await shopTransaction('shop/proposal', {
-        request_id: makeReqId('proposal'), base_revision: shopCatalog.revision, save_epoch: shopCatalog.save_epoch,
-        index, name: item.name, decision, confirmed_eviction_ids: leaving.map(x => x.id)
+      const res = await runWithClusterSealRetry(async () => {
+        if (!shopCatalog || shopCatalog.revision !== snapshot.revision) await loadShop(true);
+        const curEvict = decision === 'list' ? (shopCatalog?.next_eviction || leaving) : [];
+        return shopTransaction('shop/proposal', {
+          request_id: makeReqId('proposal'), base_revision: shopCatalog.revision, save_epoch: shopCatalog.save_epoch,
+          index, name: item.name, decision, confirmed_eviction_ids: curEvict.map(x => x.id)
+        });
       });
       if (!res) return;
       if (res.snapshot) absorb(res.snapshot); else await restore();
       toast(decision === 'list' ? '已上架，未扣积分' : '已放弃提案');
-    } catch (e) { toast(e.message); await restore(); }
+    } catch (e) { if (!e?.__sealHandled) toast(e.message); await restore(); }
     finally { shopBusy = false; await loadShop(true); renderWorld(true); }
   }
 
@@ -2847,15 +2911,19 @@
     shopForgeState = { ...shopForgeState, committingIdx: draftIndex };
     renderWorld(true);
     try {
-      const res = await shopTransaction('shop/custom-commit', {
-        request_id: makeReqId('custom'),
-        base_revision: snapshot.revision,
-        save_epoch: cache.epoch,
-        draft_id: draft.draft_id,
-        draft_index: draftIndex,
-        confirmed_eviction_ids: leaving.map(x => x.id),
-        mode,
-        ...(mode === 'buy' && targetDraftItem?.effective_price != null ? { expected_price: Number(targetDraftItem.effective_price) } : {})
+      const res = await runWithClusterSealRetry(async () => {
+        if (!shopCatalog || shopCatalog.revision !== snapshot.revision) await loadShop(true);
+        const curLeaving = listed ? [] : (shopCatalog?.next_eviction || leaving);
+        return shopTransaction('shop/custom-commit', {
+          request_id: makeReqId('custom'),
+          base_revision: snapshot.revision,
+          save_epoch: cache.epoch,
+          draft_id: draft.draft_id,
+          draft_index: draftIndex,
+          confirmed_eviction_ids: curLeaving.map(x => x.id),
+          mode,
+          ...(mode === 'buy' && targetDraftItem?.effective_price != null ? { expected_price: Number(targetDraftItem.effective_price) } : {})
+        });
       });
       if (!res) return;
       if (res?.snapshot) absorb(res.snapshot);
@@ -2876,7 +2944,7 @@
     } catch (e) {
       uiCue('warn', { force: true });
       shopForgeState = { ...shopForgeState, committingIdx: -1, ...(/已过期|已失效|报价已变动/.test(e?.message) ? { draft: null } : {}) };
-      toast(e?.message || '定制确认未完成，已刷新状态');
+      if (!e?.__sealHandled) toast(e?.message || '定制确认未完成，已刷新状态');
       await restore();
       await loadShop(true);
     } finally {
@@ -2899,11 +2967,14 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await shopTransaction('shop/undo-purchase', {
-        request_id: makeReqId('shopundo'),
-        base_revision: shopCatalog.revision,
-        purchase_request_id: su.purchase_request_id,
-        save_epoch: cache.epoch
+      const res = await runWithClusterSealRetry(async () => {
+        if (!shopCatalog || shopCatalog.revision !== snapshot.revision) await loadShop(true);
+        return shopTransaction('shop/undo-purchase', {
+          request_id: makeReqId('shopundo'),
+          base_revision: shopCatalog.revision,
+          purchase_request_id: su.purchase_request_id,
+          save_epoch: cache.epoch
+        });
       });
       if (!res) return;
       if (res?.snapshot) absorb(res.snapshot);
@@ -2913,7 +2984,7 @@
       toast('已撤销购买「' + (rcpt.item_name || su.item_name || '') + '」，积分与货架已精确恢复');
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e?.message || '未能撤销最近购买，已刷新状态');
+      if (!e?.__sealHandled) toast(e?.message || '未能撤销最近购买，已刷新状态');
       await restore();
       await loadShop(true);
     } finally {
@@ -2930,13 +3001,13 @@
     renderWorld(true);
     try {
       const effP = item.effective_price ?? item.price;
-      const res = await shopTransaction('shop/redeem', {
+      const res = await runWithClusterSealRetry(() => shopTransaction('shop/redeem', {
         request_id: makeReqId('shop'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         item_id: item.id,
         ...(effP != null ? { expected_price: Number(effP) } : {})
-      });
+      }));
       if (!res) return;
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
@@ -2954,7 +3025,7 @@
       });
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e.message || '兑换未完成，已刷新状态');
+      if (!e?.__sealHandled) toast(e.message || '兑换未完成，已刷新状态');
       await restore();
       await loadShop(true);
     } finally {
@@ -2970,18 +3041,18 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await api('task/claim', {
+      const res = await runWithClusterSealRetry(() => api('task/claim', {
         request_id: makeReqId('claim'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch
-      });
+      }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       uiCue('reward', { force: true });
       toast('已领取委托奖励「' + (res?.receipt?.item_name || '纪念小物') + '」入囊');
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e.message || '领取未完成，已刷新状态');
+      if (!e?.__sealHandled) toast(e.message || '领取未完成，已刷新状态');
       await restore();
     } finally {
       shopBusy = false;
@@ -3002,19 +3073,21 @@
     }
     renderWorld(true);
     try {
-      const payload = {
-        request_id: makeReqId('fuse'),
-        base_revision: snapshot.revision,
-        save_epoch: cache.epoch,
-        base_item_id,
-        material_item_id,
-        fusion_model_target: effTarget
-      };
       const cleanName = String(custom_name || '').trim();
-      if (cleanName) payload.custom_name = cleanName;
       const cleanHint = String(fusion_hint || '').trim();
-      if (cleanHint) payload.fusion_hint = cleanHint;
-      const res = await api('item/combine', payload, 'POST', 120000);
+      const res = await runWithClusterSealRetry(() => {
+        const payload = {
+          request_id: makeReqId('fuse'),
+          base_revision: snapshot.revision,
+          save_epoch: cache.epoch,
+          base_item_id,
+          material_item_id,
+          fusion_model_target: effTarget
+        };
+        if (cleanName) payload.custom_name = cleanName;
+        if (cleanHint) payload.fusion_hint = cleanHint;
+        return api('item/combine', payload, 'POST', 120000);
+      });
       bagPickerState = null;
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
@@ -3027,7 +3100,7 @@
       if (bagPickerState && bagPickerState.mode === 'combine') {
         bagPickerState = { ...bagPickerState, fusionError: msg };
       }
-      toast(msg);
+      if (!e?.__sealHandled) toast(msg);
       await restore();
     } finally {
       fusionBusy = false;
@@ -3044,13 +3117,13 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await api('item/rename', {
+      const res = await runWithClusterSealRetry(() => api('item/rename', {
         request_id: makeReqId('rname'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         item_id,
         new_name: cleanName
-      });
+      }));
       bagPickerState = null;
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
@@ -3058,7 +3131,7 @@
       toast('已重命名为「' + (res?.receipt?.new_name || cleanName) + '」');
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e.message || '重命名未完成');
+      if (!e?.__sealHandled) toast(e.message || '重命名未完成');
       await restore();
     } finally {
       shopBusy = false;
@@ -3073,14 +3146,16 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const payload = {
-        request_id: makeReqId('disc'),
-        base_revision: snapshot.revision,
-        save_epoch: cache.epoch,
-        item_id
-      };
-      if (quantity !== undefined && quantity !== null) payload.quantity = Number(quantity);
-      const res = await api('item/discard', payload);
+      const res = await runWithClusterSealRetry(() => {
+        const payload = {
+          request_id: makeReqId('disc'),
+          base_revision: snapshot.revision,
+          save_epoch: cache.epoch,
+          item_id
+        };
+        if (quantity !== undefined && quantity !== null) payload.quantity = Number(quantity);
+        return api('item/discard', payload);
+      });
       bagPickerState = null;
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
@@ -3090,7 +3165,7 @@
       toast('已清理「' + (rcpt.item_name || '道具') + '」' + qtyTxt);
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e.message || '清理道具未完成');
+      if (!e?.__sealHandled) toast(e.message || '清理道具未完成');
       await restore();
     } finally {
       shopBusy = false;
@@ -3105,13 +3180,13 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await api('keepsake/manage', {
+      const res = await runWithClusterSealRetry(() => api('keepsake/manage', {
         request_id: makeReqId('ksm'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         keepsake_id,
         action
-      });
+      }));
       keepsakeConfirmDiscardId = '';
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
@@ -3123,7 +3198,7 @@
       else toast('已从密盒取出「' + nm + '」');
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e.message || '珍藏操作未完成');
+      if (!e?.__sealHandled) toast(e.message || '珍藏操作未完成');
       await restore();
     } finally {
       shopBusy = false;
@@ -3143,12 +3218,12 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await api('skill/unlock', {
+      const res = await runWithClusterSealRetry(() => api('skill/unlock', {
         request_id: makeReqId('hskill'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         skill_id: skill.id
-      });
+      }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       uiCue('reward', { force: true });
@@ -3156,7 +3231,7 @@
       toast('已解锁全局专长「' + skill.name + '」（-' + skill.cost + ' EXP' + charmMsg + '）');
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e.message || '解锁未完成，已刷新状态');
+      if (!e?.__sealHandled) toast(e.message || '解锁未完成，已刷新状态');
       await restore();
     } finally {
       shopBusy = false;
@@ -3171,12 +3246,12 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await api('passive/upgrade', {
+      const res = await runWithClusterSealRetry(() => api('passive/upgrade', {
         request_id: makeReqId('passive'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         target
-      });
+      }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       const rc = res?.receipt || {};
@@ -3185,7 +3260,7 @@
       toast('已对 ' + target + ' 解锁 ' + (rc.level_after || '') + '「' + (rc.skill_name || '定向被动') + '」（-' + (rc.cost_exp ?? '') + ' 经验' + charmTxt + '）');
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e.message || '被动解锁未完成，已刷新状态');
+      if (!e?.__sealHandled) toast(e.message || '被动解锁未完成，已刷新状态');
       await restore();
     } finally {
       shopBusy = false;
@@ -3199,17 +3274,17 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await api('intel/acquire', {
+      const res = await runWithClusterSealRetry(() => api('intel/acquire', {
         request_id: makeReqId('intel'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         intel_id: intelId
-      });
+      }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       toast('已整理掌握商业情报「' + (res?.receipt?.intel_name || intelId) + '」');
     } catch (e) {
-      toast(e.message || '情报入库未完成，已刷新状态');
+      if (!e?.__sealHandled) toast(e.message || '情报入库未完成，已刷新状态');
       await restore();
     } finally {
       shopBusy = false;
@@ -3223,13 +3298,13 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await api('intel/leverage', {
+      const res = await runWithClusterSealRetry(() => api('intel/leverage', {
         request_id: makeReqId('lev'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch,
         action,
         intel_id: intelId || ''
-      });
+      }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       if (action === 'arm') {
@@ -3239,7 +3314,7 @@
         toast('已取消商业杠杆预备');
       }
     } catch (e) {
-      toast(e.message || '商业杠杆切换未完成，已刷新状态');
+      if (!e?.__sealHandled) toast(e.message || '商业杠杆切换未完成，已刷新状态');
       await restore();
     } finally {
       shopBusy = false;
@@ -3254,11 +3329,11 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await api('intel/pr-suppress', {
+      const res = await runWithClusterSealRetry(() => api('intel/pr-suppress', {
         request_id: makeReqId('pr'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch
-      });
+      }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       uiCue('reward', { force: true });
@@ -3266,7 +3341,7 @@
       toast('🛡️ 资本公关生效，警惕最多降低 ' + (rcpt.drop_amount || 10) + '，保留目击记录');
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e.message || '资本公关未完成，已刷新状态');
+      if (!e?.__sealHandled) toast(e.message || '资本公关未完成，已刷新状态');
       await restore();
     } finally {
       shopBusy = false;
@@ -3281,11 +3356,11 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await api('intel/leverage-refill', {
+      const res = await runWithClusterSealRetry(() => api('intel/leverage-refill', {
         request_id: makeReqId('levrefill'),
         base_revision: snapshot.revision,
         save_epoch: cache.epoch
-      });
+      }));
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       uiCue('reward', { force: true });
@@ -3293,7 +3368,7 @@
       toast('⚖️ 再生商战暗牌就绪：已直接展开 ' + ch + ' 次商业杠杆越界护盾');
     } catch (e) {
       uiCue('warn', { force: true });
-      toast(e.message || '再生暗牌充能未完成，已刷新状态');
+      if (!e?.__sealHandled) toast(e.message || '再生暗牌充能未完成，已刷新状态');
       await restore();
     } finally {
       shopBusy = false;
@@ -8130,10 +8205,16 @@
 
     if (pg) {
       const stMax = Math.max(100, Number(pg.stamina_max || 100));
-      const st = Math.max(0, Math.min(stMax, pg.stamina));
+      const rawSt = Math.max(0, Math.min(stMax, Number(pg.stamina || 0)));
+      const provUsed = provisionalStaminaUsed();
+      const st = Math.max(0, Math.min(stMax, rawSt - provUsed));
       animateNumberText(valEl, st);
-      const heldBefore = res?.status === 'held' ? Math.max(st, Math.min(stMax, res.quote.before)) : st;
-      tagEl.textContent = res?.status === 'held' ? ('-' + res.quote.total + ' 暂扣') : (stMax > 100 ? ('/' + stMax) : '体力');
+      const heldBefore = res?.status === 'held'
+        ? Math.max(st, Math.min(stMax, res.quote.before))
+        : (provUsed > 0 ? rawSt : st);
+      tagEl.textContent = res?.status === 'held'
+        ? ('-' + res.quote.total + ' 暂扣')
+        : (provUsed > 0 ? ('-' + provUsed + ' 本场暂记') : (stMax > 100 ? ('/' + stMax) : '体力'));
       fill.setAttribute('stroke-dashoffset', String(HUD_RING_C * (1 - st / stMax)));
       hold.setAttribute('stroke-dashoffset', String(HUD_RING_C * (1 - heldBefore / stMax)));
       pill.classList.toggle('is-low', st < 20);
@@ -8742,6 +8823,7 @@
         + (pg.runtime.clock ? ' · 第' + pg.runtime.clock.day + '天 ' + pg.runtime.clock.time : '')
       : '';
     $('resourceStatus').hidden = !pg;
+    syncInteractiveUpgradesUI(mode, ready, previewOn, base);
 
     const hasUsableRecovery = $('recoveryItem').options.length > 1;
     const hideMobileRecovery = isMobileViewport() && !rest && pg && pg.stamina > 30;
@@ -8801,8 +8883,10 @@
       const isRetainedResuming = readerPv === retainedPreview && isAct;
       $('playbackBar').hidden = false;
       $('advance').hidden = false;
-      $('advance').disabled = false;
-      if (pvRev < pvTotal) {
+      $('advance').disabled = Boolean(readerPv.liveCut);
+      if (readerPv.liveCut) {
+        advLabel.textContent = '打断已生效 · 正在切换至新回应…';
+      } else if (pvRev < pvTotal) {
         advLabel.textContent = '继续';
       } else if (isRetainedErr) {
         advLabel.textContent = '本幕记录受阻 · 点此续接';
@@ -13186,9 +13270,9 @@
             if (!canTransactDeterministic()) return;
             shopBusy = true;
             try {
-              await api('skill/specialize',{request_id:makeReqId('spec'),base_revision:snapshot.revision,save_epoch:cache.epoch,spec_id:sk.id,mode});
+              await runWithClusterSealRetry(() => api('skill/specialize',{request_id:makeReqId('spec'),base_revision:snapshot.revision,save_epoch:cache.epoch,spec_id:sk.id,mode}));
               toast(sk.name + (mode==='buy' ? '已掌握' : '已准备'));
-            } catch (e) { toast(e.message); }
+            } catch (e) { if (!e?.__sealHandled) toast(e.message); }
             finally { shopBusy=false; await restore(); renderWorld(true); }
           };
           line.append(b);
@@ -16710,6 +16794,10 @@
       : 'ask';
     const curDailyOutfitRot = snapshot?.preferences?.daily_outfit_rotation_enabled !== false;
     const curAutoWearGifted = snapshot?.preferences?.heroine_auto_wear_gifted_enabled !== false;
+    const curBeatDensity = snapshot?.preferences?.beat_density === 'novel' ? 'novel' : 'theater';
+    const curSettleCadence = snapshot?.preferences?.settlement_cadence === 'per_turn' ? 'per_turn' : 'cluster';
+    const curIdleSeal = snapshot?.preferences?.cluster_idle_seal !== false;
+    const curScaleWager = snapshot?.preferences?.scale_wager_enabled !== false;
 
     // Sub-tab 1: Display, Narrative & Haptics
     if (subKey === 'display') {
@@ -16767,6 +16855,62 @@
             toast(prefs.insightThoughts ? '洞察之瞳 · 心声显影已开启' : '洞察之瞳 · 心声显影已关闭');
           } else {
             toast(prefs.insightThoughts ? '已设为开启（角色解锁洞察之瞳后生效）' : '已设为隐藏（角色解锁洞察之瞳后生效）');
+          }
+        }),
+        mkSwitchRow('演播节拍', '剧场快拍将日常交锋收紧为 4-8 句高张力短拍，频繁把话筒交还给你；文学深读保留自由长幕', [['theater', '剧场快拍'], ['novel', '文学深读']], curBeatDensity, async v => {
+          if (backendPrefBusy) return;
+          backendPrefBusy = true;
+          try {
+            const res = await api('preferences', { beat_density: v });
+            if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
+            toast(v === 'theater' ? '演播节拍已设为「剧场快拍」（下拍生效）' : '演播节拍已设为「文学深读」（下拍生效）');
+            renderWorld(true);
+          } catch (err) {
+            toast('保存偏好失败：' + (err?.message || err));
+          } finally {
+            backendPrefBusy = false;
+          }
+        }),
+        mkSwitchRow('结算节奏', '场次收束允许同场 1-6 拍丝滑连打、免每拍等待副模型，在切场/购物/落印时批量精算；每拍即结维持逐轮即时结算', [['cluster', '场次收束'], ['per_turn', '每拍即结']], curSettleCadence, async v => {
+          if (backendPrefBusy) return;
+          backendPrefBusy = true;
+          try {
+            const res = await api('preferences', { settlement_cadence: v });
+            if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
+            toast(v === 'cluster' ? '已启用「场次自然收束结算」' : '已切回「每拍即时结算」');
+            renderWorld(true);
+          } catch (err) {
+            toast('保存偏好失败：' + (err?.message || err));
+          } finally {
+            backendPrefBusy = false;
+          }
+        }),
+        mkSwitchRow('挂机静默落印', '场次收束模式下，停留无操作 45 秒且待结满 2 拍时在后台自动静默归档', [[true, '开启'], [false, '仅手动/切场']], curIdleSeal, async v => {
+          if (backendPrefBusy) return;
+          backendPrefBusy = true;
+          try {
+            const res = await api('preferences', { cluster_idle_seal: v });
+            if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
+            toast(v ? '已开启挂机静默落印兜底' : '已关闭挂机静默落印');
+            renderWorld(true);
+          } catch (err) {
+            toast('保存偏好失败：' + (err?.message || err));
+          } finally {
+            backendPrefBusy = false;
+          }
+        }),
+        mkSwitchRow('天平前置押注', '在 C 档越界、破防、高警惕周旋或亮牌临界 4 类高张力冲突前，唤起天平筹码称重落锤', [[true, '开启'], [false, '关闭']], curScaleWager, async v => {
+          if (backendPrefBusy) return;
+          backendPrefBusy = true;
+          try {
+            const res = await api('preferences', { scale_wager_enabled: v });
+            if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
+            toast(v ? '已开启天平前置押注检定' : '已关闭天平前置押注检定');
+            renderWorld(true);
+          } catch (err) {
+            toast('保存偏好失败：' + (err?.message || err));
+          } finally {
+            backendPrefBusy = false;
           }
         }),
         mkSwitchRow('主角表现', '鲜活互动保留连贯交锋与真实生理/内心反应；克制简练收紧对白；静默视角仅写动作与感官', [['natural', '鲜活互动'], ['faithful', '克制简练'], ['silent', '静默视角']], curProtagStyle, async v => {
@@ -18582,7 +18726,7 @@
       const pvTagKey = readerPvForSig === retainedPreview
         ? ('ret:' + (readerPvForSig.status || 'err') + ':' + (active() ? 'act' : 'idle'))
         : (readerPvForSig.stage === 'settling_retry' ? 'retry' : 'settle');
-      pvSig = '|pv:' + readerPvForSig.request_id + ':' + pvTagKey + ':' + pvVisCount
+      pvSig = '|pv:' + readerPvForSig.request_id + ':' + pvTagKey + ':' + pvVisCount + (readerPvForSig.liveCut ? ':cut:' + readerPvForSig.messages.length : '')
         + ':' + (pvLast ? (pvLast.kind + ':' + (pvLast.speaker || '') + ':' + String(pvLast.text || '').length) : '');
     }
     const hpSig = handoffPreview
@@ -18983,7 +19127,11 @@
       }
       if (snapshot?.task?.request_id && pv.request_id !== snapshot.task.request_id) return;
     }
-    const msgs = Array.isArray(pv.messages) ? pv.messages : [];
+    let msgs = Array.isArray(pv.messages) ? pv.messages : [];
+    const isCutPv = Boolean(activeLiveCut && pv.request_id === activeLiveCut.requestId);
+    if (isCutPv) {
+      msgs = msgs.slice(0, Math.max(1, activeLiveCut.keptCount));
+    }
     const rev = Number(pv.revision) || 0;
     const prev = streamPreview && streamPreview.request_id === pv.request_id ? streamPreview : null;
     if (prev && rev < prev.revision) return;
@@ -18994,6 +19142,9 @@
       : (msgs.length > 0 ? (firstIdx + 1) : 0);
     if (isGalgameMobileActive() && revealed > 0 && msgs.length > 0) {
       revealed = packGalgameRevealed(msgs, revealed);
+    }
+    if (isCutPv) {
+      revealed = Math.min(msgs.length, activeLiveCut.keptCount);
     }
     const prevVdPolishedCount = prev
       ? prev.messages.filter(m => m && m.voice_director_polished).length
@@ -19006,8 +19157,11 @@
       messages: msgs,
       revision: rev,
       revealed: Math.min(msgs.length, revealed),
+      liveCut: isCutPv || Boolean(prev?.liveCut),
       stage1_ready: pv.stage1_ready !== false,
       stage1_guard_error: typeof pv.stage1_guard_error === 'string' ? pv.stage1_guard_error : '',
+      early_ready: pv.early_ready === true,
+      early_guard_error: typeof pv.early_guard_error === 'string' ? pv.early_guard_error : '',
       voice_director_pending: Boolean(pv.voice_director_pending),
       action: snapshot?.task?.action || prev?.action || '',
       selection: snapshot?.task?.selection || prev?.selection || null,
@@ -19015,9 +19169,13 @@
     };
     if (!fromSnapshot) {
       const previewRevealedChanged = stagedRevealReqId === pv.request_id && streamPreview.revealed !== prevRevealed;
+      const canLiftNow = (
+        (streamPreview.stage === 'streaming' && streamPreview.early_ready && msgs.length >= 2)
+        || (['settling', 'settling_retry'].includes(streamPreview.stage) && msgs.length > 0 && streamPreview.stage1_ready !== false)
+      );
       if (isFullCurtainMode()) {
         controls();
-      } else if (['settling', 'settling_retry'].includes(streamPreview.stage) && msgs.length > 0 && streamPreview.stage1_ready !== false) {
+      } else if (canLiftNow) {
         if (previewRevealedChanged) render();
         armStagedReveal(streamPreview);
         if (voiceScriptHotPatched && stagedRevealReqId === pv.request_id && streamPreview.messages.length > streamPreview.revealed) {
@@ -19112,6 +19270,7 @@
         history: Array.isArray(fresh.history) ? fresh.history : [],
         world: (fresh.world !== undefined && fresh.world !== null) ? fresh.world : snapshot.world,
         settlement: fresh.settlement !== undefined ? fresh.settlement : snapshot.settlement,
+        cluster: fresh.cluster !== undefined ? fresh.cluster : snapshot.cluster,
         revision: fresh.revision ?? snapshot.revision,
         state_version: fresh.state_version ?? snapshot.state_version,
         save_epoch: fresh.save_epoch,
@@ -19158,6 +19317,8 @@
       streamPreview = null;
       earlyStreamPreview = null;
       handoffPreview = null;
+      activeLiveCut = null;
+      cancelWagerFlow({ closeDialog: true });
       clearStagedState({ keepToast: false });
       curtainTrackedReqId = '';
       lastEffectSegmentId = '';
@@ -19215,6 +19376,13 @@
       earlyStreamPreview = null;
       const committedNewSeg = Boolean(fresh.playback?.segment_id && fresh.playback.segment_id !== prevSegmentId);
       if (committedNewSeg) {
+        if (activeLiveCut && fresh.task?.request_id !== activeLiveCut.requestId) {
+          activeLiveCut = null;
+        }
+        const freshSegIsBuffered = Boolean(
+          fresh.playback?.cluster_buffered
+          || (fresh.history || []).some(t => t?.id === fresh.playback?.segment_id && t?.cluster_buffered)
+        );
         if (isStagedMode() && prevReader) {
           const segId = fresh.playback.segment_id;
           if (migratePreviewAudioKeys(prevReader.request_id, segId + ':')) seamlessVoiceHandoff = true;
@@ -19243,7 +19411,7 @@
               };
             }
           }
-          shouldShowSettleDoneToast = !prevWaitingEnd;
+          shouldShowSettleDoneToast = !prevWaitingEnd && !freshSegIsBuffered;
         }
         streamPreview = null;
         clearStagedState({ keepToast: true });
@@ -19259,12 +19427,17 @@
             migratePreviewAudioKeys(retainedSource.request_id, 'preview:' + reqId + ':');
           }
           const wasSameRetained = Boolean(prevRetained && prevRetained.request_id === reqId && prevRetained.status === freshStatus);
+          const cutCap = (activeLiveCut && activeLiveCut.requestId === (reqId || retainedSource.request_id))
+            ? Math.max(1, activeLiveCut.keptCount)
+            : retainedSource.messages.length;
+          const keptMsgs = retainedSource.messages.slice(0, cutCap);
           retainedPreview = {
             request_id: reqId || retainedSource.request_id,
             status: freshStatus,
             stage: prevPreview?.stage || retainedSource.stage || 'settling',
-            messages: retainedSource.messages.slice(),
-            revealed: Math.min(retainedSource.messages.length, Math.max(1, retainedSource.revealed || 1)),
+            messages: keptMsgs,
+            revealed: Math.min(keptMsgs.length, Math.max(1, retainedSource.revealed || 1)),
+            liveCut: Boolean(retainedSource.liveCut || (activeLiveCut && activeLiveCut.requestId === (reqId || retainedSource.request_id))),
             action: fresh.task?.action || retainedSource.action || '',
             selection: fresh.task?.selection || retainedSource.selection || null,
             operation: fresh.task?.operation || retainedSource.operation || null,
@@ -19310,7 +19483,24 @@
       signature = '';
       $('stream').scrollTop = 0;
     } else {
-      const map = new Map(history.map(t => [t.id, t]));
+      const rawClusterBeats = Array.isArray(fresh.cluster?.beat_ids)
+        ? fresh.cluster.beat_ids
+        : (Array.isArray(fresh.cluster?.beats) ? fresh.cluster.beats : []);
+      const liveClusterBeatIds = new Set(
+        rawClusterBeats
+          .map(b => (typeof b === 'string' ? b : String(b?.id || '')))
+          .filter(Boolean)
+      );
+      const map = new Map(
+        history
+          .filter(t => {
+            if (!t) return false;
+            const isClusterBeat = Boolean(t.cluster_buffered || String(t.id || '').startsWith('cbeat-'));
+            if (!isClusterBeat) return true;
+            return liveClusterBeatIds.has(String(t.id || ''));
+          })
+          .map(t => [t.id, t])
+      );
       (fresh.history || []).forEach(t => map.set(t.id, t));
       history = [...map.values()].sort((a, b) => a.sequence - b.sequence);
       // Sliding-window cap prevents unbounded DOM/RAM growth during long play sessions
@@ -19372,6 +19562,7 @@
         { autoComplete: catchUpAutoComplete }
       );
     }
+    if (sealTaskNotify) sealTaskNotify();
   }
 
   function scheduleRestore(delayMs = 40) {
@@ -19471,6 +19662,10 @@
     const isHiddenNpcThought = isHiddenNpcThoughtMsg;
     const readerPv = activeReaderPreview();
     if (readerPv) {
+      if (readerPv.liveCut) {
+        toast('打断已生效，正在切换至新回应…');
+        return;
+      }
       if (Date.now() - lastTap < 250) return;
       if (readerPv.revealed < readerPv.messages.length) {
         lastTap = Date.now();
@@ -19826,7 +20021,9 @@
     controls();
     haptic(16);
     uiCue('choice_commit', { force: true });
-    void enqueue(ready.text, ready.op || null, ready.optionId || 'CUSTOM');
+    void enqueue(ready.text, ready.op || null, ready.optionId || 'CUSTOM', {
+      dailyTactic: ready.savedTactic?.stance || ''
+    });
   }
 
   function stageInkCommit({ text, rawDraft, op = null, optionId = 'CUSTOM', source = 'inline', attached = null, optionBase = null, cost = customReserveCost(), savedTactic = null }) {
@@ -19888,55 +20085,79 @@
     }
   });
 
-  async function enqueue(text, op = null, optionId = 'CUSTOM') {
-    if (baseBlocked() || !text.trim() || (optionId !== 'BEGIN' && !canDecide())) return;
-    const local = (!op && PURE_PAUSE_RE.test(text)) || (optionId === 'CUSTOM' && (!op || op.code === 'use_recovery_item') && PURE_RECOVERY_RE.test(text));
-    if (!local && optionId !== 'REST' && optionId !== 'BEGIN') {
-      const neededCost = optionId === 'CUSTOM'
-        ? (PURE_RECOVERY_RE.test(text) ? 0 : customReserveCost())
-        : optionCost(optionId);
-      if (resting() || !afford(neededCost)) {
-        if (optionId === 'CUSTOM' && !op && !cache.draft) {
-          cache.draft = text;
-          syncDraftInputs(text);
-          save();
+  async function enqueue(text, op = null, optionId = 'CUSTOM', extraOpts = null) {
+    if (enqueueBusy || baseBlocked() || !text.trim() || (optionId !== 'BEGIN' && !canDecide())) return;
+    enqueueBusy = true;
+    controls();
+    try {
+      const capturedDailyTactic = String(extraOpts?.dailyTactic ?? dailyTacticState?.stance ?? '');
+      const local = (!op && PURE_PAUSE_RE.test(text)) || (optionId === 'CUSTOM' && (!op || op.code === 'use_recovery_item') && PURE_RECOVERY_RE.test(text));
+      const cl = snapshot?.cluster;
+      const nonClusterCadence = Boolean(
+        snapshot?.preferences?.settlement_cadence
+        && snapshot.preferences.settlement_cadence !== 'cluster'
+      );
+      if (cl?.active && (Number(cl.count || 0) >= 6 || cl.glow_state === 'full' || (op && op.code) || local || optionId === 'REST' || (nonClusterCadence && Number(cl.count || 0) > 0))) {
+        toast('本场尚有 ' + cl.count + ' 拍未落印，正在自动汇总落印…');
+        const sealed = await ensureClusterSealedBeforeOp('auto_before_op', { quiet: true });
+        if (!sealed) return;
+      }
+      if (!local && optionId !== 'REST' && optionId !== 'BEGIN' && !extraOpts?.bypassWager && snapshot?.preferences?.scale_wager_enabled !== false) {
+        const openedWager = await maybeOpenScaleWager({ text, op, optionId, dailyTactic: capturedDailyTactic });
+        if (openedWager) return;
+      }
+      if (!local && optionId !== 'REST' && optionId !== 'BEGIN') {
+        const neededCost = optionId === 'CUSTOM'
+          ? (PURE_RECOVERY_RE.test(text) ? 0 : customReserveCost())
+          : optionCost(optionId);
+        const provUsed = provisionalStaminaUsed();
+        if (resting() || !afford(neededCost)) {
+          if (optionId === 'CUSTOM' && !op && !cache.draft) {
+            cache.draft = text;
+            syncDraftInputs(text);
+            save();
+          }
+          controls();
+          toast(resting() ? '当前可免费暂停、休息或使用恢复道具' : ('当前可用体力不足以暂扣 ' + neededCost + ' 体力（本场已暂记 ' + provUsed + '）'));
+          return;
         }
+      }
+      const selected = { segment_id: optionId === 'BEGIN' ? '' : (snapshot?.playback?.segment_id || ''), option_id: optionId };
+      unlock();
+      cache.pending = {
+        request_id: 'live-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch,
+        entry_mode: 'live_interaction',
+        action: text,
+        selection: selected,
+        ...(op ? { operation: op } : {}),
+        ...(extraOpts?.wagerId ? { wager_id: extraOpts.wagerId } : {})
+      };
+      const keepDraft = local && Boolean(cache.draft) && cache.draft.trim() !== text.trim();
+      if (optionId === 'CUSTOM' && !op && !keepDraft) cache.draft = '';
+      missing = false;
+      mismatch = false;
+      if (!save()) {
+        cache.pending = null;
+        if (!keepDraft) cache.draft = text;
         controls();
-        toast(resting() ? '当前可免费暂停、休息或使用恢复道具' : ('当前体力不足以暂扣 ' + neededCost + ' 体力'));
         return;
       }
-    }
-    const selected = { segment_id: optionId === 'BEGIN' ? '' : snapshot.playback.segment_id, option_id: optionId };
-    unlock();
-    cache.pending = {
-      request_id: 'live-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)),
-      base_revision: snapshot.revision,
-      save_epoch: cache.epoch,
-      entry_mode: 'live_interaction',
-      action: text,
-      selection: selected,
-      ...(op ? { operation: op } : {})
-    };
-    const keepDraft = local && Boolean(cache.draft) && cache.draft.trim() !== text.trim();
-    if (optionId === 'CUSTOM' && !op && !keepDraft) cache.draft = '';
-    missing = false;
-    mismatch = false;
-    if (!save()) {
-      cache.pending = null;
-      if (!keepDraft) cache.draft = text;
+      if (optionId === 'CUSTOM') {
+        clearCustomOptionBase();
+        syncDraftInputs(keepDraft ? cache.draft : '');
+        if ($('input')) $('input').style.height = 'auto';
+        if ($('sheetInput')) $('sheetInput').style.height = 'auto';
+        if (composerSheetOpen) closeComposerSheet();
+      } else if (customOptionBase) {
+        clearCustomOptionBase();
+      }
+      await dispatch();
+    } finally {
+      enqueueBusy = false;
       controls();
-      return;
     }
-    if (optionId === 'CUSTOM') {
-      clearCustomOptionBase();
-      syncDraftInputs(keepDraft ? cache.draft : '');
-      if ($('input')) $('input').style.height = 'auto';
-      if ($('sheetInput')) $('sheetInput').style.height = 'auto';
-      if (composerSheetOpen) closeComposerSheet();
-    } else if (customOptionBase) {
-      clearCustomOptionBase();
-    }
-    await dispatch();
   }
 
   function syncVoicePlaybackPref(enabled) {
@@ -20046,7 +20267,8 @@
       posting = true;
       if ($('undoConfirmError')) $('undoConfirmError').textContent = '';
       controls();
-      intentionalEpochSwitch = true;
+      const isClusterPop = snapshot?.undo?.mode === 'cluster_pop';
+      intentionalEpochSwitch = !isClusterPop;
       let restoredInput = '';
       let undoneOk = false;
       try {
@@ -20056,10 +20278,11 @@
           confirm: 'undo_last_turn',
           request_id: reqId
         });
+        if (res?.mode === 'cluster_pop') intentionalEpochSwitch = false;
         restoredInput = String(res?.restored_input || '').trim();
         undoneOk = true;
-        if ($('undoConfirmDialog')?.open) $('undoConfirmDialog').close();
-        if ($('newGameDialog')?.open) $('newGameDialog').close();
+        if ($('undoConfirmDialog')?.open) closeSheetDialog($('undoConfirmDialog'));
+        if ($('newGameDialog')?.open) closeSheetDialog($('newGameDialog'));
       } catch (e) {
         intentionalEpochSwitch = false;
         uiCue('warn', { force: true });
@@ -21080,7 +21303,7 @@
       $('newGameStatus').textContent = '';
       controls();
       try {
-        const res = await api('saves/snapshot', { save_epoch: cache.epoch, label });
+        const res = await runWithClusterSealRetry(() => api('saves/snapshot', { save_epoch: cache.epoch, label }));
         if (inp) inp.value = '';
         if (archiveSaves && Array.isArray(res?.slots)) archiveSaves.slots = res.slots;
         else await refreshArchiveData();
@@ -21668,11 +21891,12 @@
           applyStreamPreview(pv, false);
         } catch (_) {}
       });
-      es.addEventListener('committed', event => { trackSseEventSeq(event); scheduleRestore(20); });
-      es.addEventListener('task_state', event => { trackSseEventSeq(event); scheduleRestore(40); });
+      es.addEventListener('committed', event => { trackSseEventSeq(event); if (sealTaskNotify) sealTaskNotify(); scheduleRestore(20); });
+      es.addEventListener('cluster_updated', event => { trackSseEventSeq(event); scheduleRestore(20); });
+      es.addEventListener('task_state', event => { trackSseEventSeq(event); if (sealTaskNotify) sealTaskNotify(); scheduleRestore(40); });
       es.addEventListener('bridge_state', event => { trackSseEventSeq(event); scheduleRestore(80); });
       es.addEventListener('preferences_updated', event => { trackSseEventSeq(event); scheduleRestore(60); });
-      es.addEventListener('save_reset', event => { trackSseEventSeq(event); scheduleRestore(20); });
+      es.addEventListener('save_reset', event => { trackSseEventSeq(event); if (sealTaskNotify) sealTaskNotify(); scheduleRestore(20); });
       es.addEventListener('shop_updated', event => { trackSseEventSeq(event); void handleShopUpdatedEvent(event); });
       es.onerror = () => {
         if (sse !== es) return;
@@ -21755,6 +21979,9 @@
 
   function closeSheetDialog(dlg) {
     if (!dlg || !dlg.open) return;
+    if (dlg.id === 'wagerDialog' && (wagerCtx || wagerBusy || wagerRollTimer !== null)) {
+      cancelWagerFlow({ closeDialog: false });
+    }
     cancelSheetClosing(dlg);
     if (!dlg.classList?.contains('sheet-dialog') || reducedMotion() || typeof requestAnimationFrame !== 'function') {
       dlg.close();
@@ -21839,6 +22066,9 @@
       if (shouldDismiss) {
         haptic(6);
         uiCue('sheet_close');
+        if (dlg.id === 'wagerDialog' && (wagerCtx || wagerBusy || wagerRollTimer !== null)) {
+          cancelWagerFlow({ closeDialog: false });
+        }
         cancelSheetClosing(dlg);
         dlg.dataset.closing = '1';
         if (dlg.id === 'worldDialog') syncDockHubActive();
@@ -22231,6 +22461,776 @@
       else if ($('prologueFolio') && !$('prologueFolio').hidden) closePrologueFolio({ revealFirst: false });
     }
   });
+
+  // ==================== M1–M4 Interactive Upgrades Controller ====================
+  const TERMINAL_SEAL_STATUSES = new Set(['committed', 'failed', 'interrupted', 'conflict', 'cancelled', 'awaiting_review']);
+
+  function isClusterIdleBlocked() {
+    return Boolean(
+      document.hidden
+      || active()
+      || clusterSealBusy
+      || enqueueBusy
+      || wagerBusy
+      || $('wagerDialog')?.open
+      || $('phoneDialog')?.open
+    );
+  }
+
+  function scheduleClusterIdleSeal() {
+    if (clusterIdleTimer) { clearTimeout(clusterIdleTimer); clusterIdleTimer = null; }
+    const cl = snapshot?.cluster;
+    if (!cl?.active || Number(cl.count || 0) < 2) return;
+    if (snapshot?.preferences?.cluster_idle_seal === false) return;
+    if (isClusterIdleBlocked()) return;
+    clusterIdleTimer = setTimeout(() => {
+      clusterIdleTimer = null;
+      if (isClusterIdleBlocked()) {
+        scheduleClusterIdleSeal();
+        return;
+      }
+      if ((snapshot?.cluster?.count || 0) >= 2) {
+        void sealCluster('idle', { quiet: true });
+      }
+    }, 45000);
+  }
+
+  async function refreshSnapshotAfterSeal(startEpoch) {
+    for (let i = 0; i < 15; i += 1) {
+      if (cache.epoch !== startEpoch) return false;
+      if (!polling && !posting && !progressing && !catchingUp) {
+        await restore({ preserveError: true });
+        if (cache.epoch !== startEpoch) return false;
+        if (!snapshot?.cluster?.active) return true;
+      }
+      await new Promise(r => setTimeout(r, 80));
+    }
+    try {
+      const fresh = await api('live');
+      if (fresh?.save_epoch !== startEpoch) return false;
+      absorb(fresh);
+      return !fresh?.cluster?.active;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function waitForSealTaskTerminal(sealReqId, startEpoch, timeoutMs = 120000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (cache.epoch !== startEpoch) {
+        return { ok: false, reason: '存档已切换，落印已中止' };
+      }
+      let task = null;
+      let missing404 = false;
+      try {
+        task = (await api('tasks/' + encodeURIComponent(sealReqId)))?.task || null;
+      } catch (err) {
+        if (err?.status === 404) missing404 = true;
+      }
+      if (task && TERMINAL_SEAL_STATUSES.has(task.status)) {
+        if (task.status === 'committed') {
+          const refreshed = await refreshSnapshotAfterSeal(startEpoch);
+          return refreshed ? { ok: true } : { ok: false, reason: '落印已提交，但现场状态同步未完成' };
+        }
+        await restore({ preserveError: true });
+        return { ok: false, reason: task.error || ('落印未完成（' + task.status + '）') };
+      }
+      if (missing404) {
+        const refreshed = await refreshSnapshotAfterSeal(startEpoch);
+        if (refreshed) return { ok: true };
+        return { ok: false, reason: '未找到落印任务状态' };
+      }
+      await new Promise(resolve => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (sealTaskNotify === finish) sealTaskNotify = null;
+          clearTimeout(t);
+          resolve();
+        };
+        const t = setTimeout(finish, 500);
+        sealTaskNotify = finish;
+      });
+    }
+    return { ok: false, reason: '落印结算等待超时，请稍后刷新核对' };
+  }
+
+  async function ensureClusterSealedBeforeOp(reason = 'auto_before_op', { quiet = true, force = false } = {}) {
+    if (clusterSealPromise) return clusterSealPromise;
+    const cl = snapshot?.cluster;
+    if (!force && (!cl?.active || Number(cl.count || 0) <= 0)) return true;
+    clusterSealPromise = (async () => {
+      clusterSealBusy = true;
+      if ($('clusterSealBtn')) $('clusterSealBtn').disabled = true;
+      if ($('clusterFullSealBtn')) $('clusterFullSealBtn').disabled = true;
+      const startEpoch = cache.epoch;
+      let toastedFailure = false;
+      try {
+        const res = await api('cluster/seal', { save_epoch: startEpoch, reason });
+        if (res?.status === 'empty') {
+          await refreshSnapshotAfterSeal(startEpoch);
+          return true;
+        }
+        const sealReqId = String(res?.request_id || res?.task?.request_id || '').trim();
+        if (res?.status === 'sealing' && !quiet) {
+          toast('天平落印中：正在批量精算本场 ' + (res.beat_count || '') + ' 拍交锋…');
+        }
+        if (!sealReqId) {
+          await refreshSnapshotAfterSeal(startEpoch);
+          return !snapshot?.cluster?.active;
+        }
+        const initialStatus = String(res?.task?.status || '');
+        if (TERMINAL_SEAL_STATUSES.has(initialStatus)) {
+          if (initialStatus === 'committed') {
+            return await refreshSnapshotAfterSeal(startEpoch);
+          }
+          await restore({ preserveError: true });
+          toast('落印结算未完成：' + (res?.task?.error || initialStatus));
+          toastedFailure = true;
+          return false;
+        }
+        const outcome = await waitForSealTaskTerminal(sealReqId, startEpoch);
+        if (!outcome.ok) {
+          toast('落印结算失败：' + (outcome.reason || '请稍后重试'));
+          toastedFailure = true;
+          return false;
+        }
+        return true;
+      } catch (err) {
+        if (!toastedFailure) toast('落印结算失败：' + (err?.message || err));
+        return false;
+      } finally {
+        clusterSealBusy = false;
+        clusterSealPromise = null;
+        if ($('clusterSealBtn')) $('clusterSealBtn').disabled = false;
+        if ($('clusterFullSealBtn')) $('clusterFullSealBtn').disabled = false;
+        controls();
+      }
+    })();
+    return clusterSealPromise;
+  }
+
+  async function sealCluster(reason = 'manual', { quiet = false } = {}) {
+    if (!snapshot?.cluster?.active) return false;
+    if (!clusterSealBusy && !clusterSealPromise && !quiet) {
+      haptic(10);
+      uiCue('choice_commit');
+    }
+    return ensureClusterSealedBeforeOp(reason, { quiet });
+  }
+
+  function syncInteractiveUpgradesUI(mode, ready, previewOn, base) {
+    // 1. M1 Cluster Seal Pill & Full Banner
+    const cl = snapshot?.cluster;
+    const sealBtn = $('clusterSealBtn');
+    if (sealBtn) {
+      const showSeal = Boolean(cl?.active && Number(cl.count || 0) > 0);
+      sealBtn.hidden = !showSeal;
+      if (showSeal) {
+        sealBtn.classList.toggle('is-warm', cl.glow_state === 'warm');
+        sealBtn.classList.toggle('is-full', cl.glow_state === 'full');
+        if ($('clusterSealText')) {
+          $('clusterSealText').textContent = '落印 · ' + cl.count + '拍';
+        }
+        sealBtn.disabled = clusterSealBusy || active();
+      }
+    }
+    const fullBanner = $('clusterFullBanner');
+    if (fullBanner) {
+      const showFull = Boolean(ready && !previewOn && cl?.active && cl.glow_state === 'full');
+      fullBanner.hidden = !showFull;
+      if (showFull && $('clusterFullText')) {
+        $('clusterFullText').textContent = '本场已连演 ' + cl.count + ' 拍（暂记 ' + (cl.provisional_stamina_used || 0) + ' 体力），落印归档即可结算属性与委托收获';
+      }
+    }
+    if (mode === 'decision') scheduleClusterIdleSeal();
+    else if (clusterIdleTimer) { clearTimeout(clusterIdleTimer); clusterIdleTimer = null; }
+
+    // 2. M1 Early-reveal streaming tail hint
+    if (previewOn && streamPreview && streamPreview.stage === 'streaming' && streamPreview.revealed >= streamPreview.messages.length) {
+      if ($('advanceLabel')) $('advanceLabel').textContent = '候拍中…';
+    }
+
+    // 3. M2 Mid-Scene Interrupt Button & Quick Sheet
+    const intBtn = $('playbackInterruptBtn');
+    const intSheet = $('interruptQuickSheet');
+    let canInterrupt = false;
+    if (mode === 'playback' && !base) {
+      if (previewOn && streamPreview && !streamPreview.liveCut && streamPreview.revealed >= 1 && streamPreview.messages.length >= 1) {
+        const pvOpt = String(streamPreview.selection?.option_id || snapshot?.task?.selection?.option_id || '');
+        if (pvOpt !== 'BEGIN') canInterrupt = true;
+      } else if (!previewOn && snapshot?.playback?.segment_id && !snapshot.playback.completed) {
+        const rev = Number(snapshot.playback.revealed || 0);
+        const tot = Number(snapshot.playback.total || 0);
+        const curTurn = current();
+        const isPrologueSeg = Boolean(curTurn?.selection?.option_id === 'BEGIN');
+        const hasClusterOrUndo = Boolean(
+          snapshot?.playback?.cluster_buffered
+          || (snapshot?.cluster?.active && Number(snapshot?.cluster?.count || 0) > 0)
+          || snapshot?.undo?.available
+        );
+        if (rev >= 1 && rev < tot && !(isPrologueSeg && !hasClusterOrUndo)) canInterrupt = true;
+      }
+    }
+    if (intBtn) {
+      intBtn.hidden = !canInterrupt;
+      intBtn.disabled = interruptBusy;
+    }
+    if (!canInterrupt && interruptSheetOpen) {
+      interruptSheetOpen = false;
+    }
+    if (intSheet) intSheet.hidden = !interruptSheetOpen;
+
+    // 4. M3 Phone Badge Dot
+    const pb = snapshot?.phone_badge;
+    if ($('hudPhoneDot')) {
+      $('hudPhoneDot').hidden = !(pb && Number(pb.unread || 0) > 0);
+    }
+
+    // 5. M3 System 1 Micro-Beat Toggle & Panel
+    const mb = snapshot?.micro_beats;
+    const mbToggle = $('microBeatToggleBtn');
+    const mbPanel = $('microBeatPanel');
+    const mbItems = Array.isArray(mb?.items) ? mb.items : [];
+    const mbLimit = Number(mb?.limit || 3);
+    const mbRemain = Math.max(0, mbLimit - mbItems.length);
+    const fastAvail = Boolean(mb?.fast_lane_available);
+    if (mbToggle) {
+      mbToggle.hidden = !(ready && !previewOn && fastAvail);
+      if ($('microBeatToggleLabel')) {
+        $('microBeatToggleLabel').textContent = '轻探 ' + mbRemain + '/' + mbLimit;
+      }
+    }
+    if (mbPanel) {
+      const showMb = Boolean(ready && !previewOn && (mbItems.length > 0 || (microBeatBarOpen && fastAvail)));
+      mbPanel.hidden = !showMb;
+      if ($('microBeatBar')) $('microBeatBar').hidden = !(microBeatBarOpen && fastAvail && mbRemain > 0);
+      if ($('microBeatLog')) {
+        const sig = mbItems.map(x => x.id).join(',');
+        if ($('microBeatLog').dataset.sig !== sig) {
+          $('microBeatLog').dataset.sig = sig;
+          $('microBeatLog').textContent = '';
+          for (const item of mbItems) {
+            const box = node('div', 'micro-beat-item');
+            box.append(node('div', 'micro-beat-probe', '轻探：' + (item.input || '')));
+            for (const m of (item.messages || [])) {
+              const row = node('div', '');
+              if (m.speaker) row.append(node('strong', '', m.speaker));
+              row.append(document.createTextNode(m.text || ''));
+              box.append(row);
+            }
+            $('microBeatLog').append(box);
+          }
+        }
+      }
+    }
+  }
+
+  async function submitMidSceneInterrupt(rawText) {
+    const text = String(rawText || '').trim();
+    if (!text || interruptBusy) return;
+    const previewOn = hasPreviewNodes();
+    let targetKind = 'committed';
+    let targetId = '';
+    let cutIdx = 0;
+    if (previewOn && streamPreview) {
+      targetKind = 'preview';
+      targetId = streamPreview.request_id;
+      cutIdx = Math.max(0, (streamPreview.revealed || 1) - 1);
+    } else if (snapshot?.playback?.segment_id) {
+      targetKind = snapshot.playback.cluster_buffered ? 'cluster_beat' : 'committed';
+      targetId = snapshot.playback.segment_id;
+      cutIdx = Math.max(0, (snapshot.playback.revealed || 1) - 1);
+    } else {
+      return;
+    }
+    const isCommittedRollback = (targetKind === 'committed');
+    interruptBusy = true;
+    if ($('interruptSendBtn')) $('interruptSendBtn').disabled = true;
+    if (isCommittedRollback) intentionalEpochSwitch = true;
+    try {
+      haptic(12);
+      uiCue('choice_commit');
+      stopVoice();
+      const reqId = 'int-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36));
+      await api('interrupt', {
+        request_id: reqId,
+        save_epoch: cache.epoch,
+        base_revision: snapshot.revision,
+        target_kind: targetKind,
+        target_id: targetId,
+        cut_after_index: cutIdx,
+        action: text,
+      });
+      if (targetKind === 'preview') {
+        const keptCount = cutIdx + 1;
+        activeLiveCut = { requestId: targetId, keptCount };
+        if (streamPreview && streamPreview.request_id === targetId) {
+          streamPreview.messages = streamPreview.messages.slice(0, keptCount);
+          streamPreview.revealed = Math.min(streamPreview.messages.length, keptCount);
+          streamPreview.liveCut = true;
+        }
+        if (retainedPreview && retainedPreview.request_id === targetId) {
+          retainedPreview.messages = retainedPreview.messages.slice(0, keptCount);
+          retainedPreview.revealed = Math.min(retainedPreview.messages.length, keptCount);
+          retainedPreview.liveCut = true;
+        }
+        if (earlyStreamPreview && earlyStreamPreview.request_id === targetId) {
+          earlyStreamPreview = null;
+        }
+        handoffPreview = null;
+        render();
+        controls();
+      }
+      interruptSheetOpen = false;
+      if ($('interruptInput')) $('interruptInput').value = '';
+      if ($('interruptQuickSheet')) $('interruptQuickSheet').hidden = true;
+      toast('已当场打断，未读后文已彻底作废');
+      await restore();
+    } catch (err) {
+      if (isCommittedRollback) intentionalEpochSwitch = false;
+      toast('打断失败：' + (err?.message || err));
+    } finally {
+      interruptBusy = false;
+      if ($('interruptSendBtn')) $('interruptSendBtn').disabled = false;
+    }
+  }
+
+  async function sendMicroBeat() {
+    const inp = $('microBeatInput');
+    const text = String(inp?.value || '').trim();
+    if (!text || microBeatBusy) return;
+    microBeatBusy = true;
+    if ($('microBeatSendBtn')) $('microBeatSendBtn').disabled = true;
+    try {
+      haptic(8);
+      const res = await api('micro-beat', { save_epoch: cache.epoch, text });
+      if (res?.escalate) {
+        toast(res.reason || '此操作需由主模型正式演绎，已带入输入框');
+        cache.draft = text;
+        syncDraftInputs(text);
+        syncInputHeight($('input'));
+        save();
+        if (inp) inp.value = '';
+        microBeatBarOpen = false;
+        if (res.ok || res.entry) {
+          await restore();
+        } else {
+          controls();
+        }
+        if (isMobileViewport() && !composerSheetOpen) {
+          openComposerSheet({ focus: true });
+        }
+        return;
+      }
+      if (inp) inp.value = '';
+      uiCue('advance');
+      await restore();
+    } catch (err) {
+      toast('快探失败：' + (err?.message || err));
+    } finally {
+      microBeatBusy = false;
+      if ($('microBeatSendBtn')) $('microBeatSendBtn').disabled = false;
+    }
+  }
+
+  async function openPhoneDialog() {
+    const dlg = $('phoneDialog');
+    if (!dlg) return;
+    haptic(8);
+    uiCue('sheet_open');
+    openSheetDialog(dlg);
+    if (clusterIdleTimer) { clearTimeout(clusterIdleTimer); clusterIdleTimer = null; }
+    if ($('phoneBody')) $('phoneBody').textContent = '正在连接加密信号…';
+    try {
+      phoneCacheData = await api('phone');
+      renderPhoneDialog();
+    } catch (err) {
+      if ($('phoneBody')) $('phoneBody').textContent = '无法读取随身手机：' + (err?.message || err);
+    }
+  }
+
+  function renderPhoneDialog() {
+    const d = phoneCacheData;
+    const body = $('phoneBody');
+    if (!d || !body) return;
+    if ($('phoneClockText')) {
+      const ck = d.clock || {};
+      $('phoneClockText').textContent = '第' + (ck.day || 1) + '天 ' + (ck.time || '12:00') + (d.weekday ? (' · ' + d.weekday) : '');
+    }
+    $('phoneTabBar')?.querySelectorAll('[data-phone-tab]').forEach(btn => {
+      const activeTab = btn.dataset.phoneTab === phoneActiveTab;
+      btn.classList.toggle('is-active', activeTab);
+      btn.setAttribute('aria-selected', String(activeTab));
+    });
+    body.textContent = '';
+
+    if (phoneActiveTab === 'messages') {
+      for (const th of (d.threads || [])) {
+        const card = node('div', 'phone-thread-card' + (th.unread > 0 ? ' has-unread' : ''));
+        const top = node('div', 'phone-thread-top');
+        top.append(
+          node('span', 'phone-contact-name', th.contact + (th.unread > 0 ? (' · 未读 ' + th.unread) : '')),
+          node('span', 'phone-contact-meta', th.co_present ? '同在现场' : (th.location || '行程中'))
+        );
+        card.append(top);
+        const list = node('div', 'phone-msg-list');
+        if (!th.messages?.length) {
+          list.append(node('div', 'phone-msg-row', '暂无加密消息记录'));
+        } else {
+          for (const m of th.messages) {
+            const cls = 'phone-msg-row' + (m.sender === '徐志北' ? ' is-me' : '') + (m.kind === 'call' ? ' is-call' : '');
+            const row = node('div', cls, (m.kind === 'call' ? '【来电】' : '') + (m.sender === '徐志北' ? '我：' : (m.sender + '：')) + (m.text || ''));
+            if (m.clock) row.append(node('span', 'phone-msg-clock', m.clock));
+            list.append(row);
+          }
+        }
+        card.append(list);
+
+        if (th.unread > 0) {
+          const dispRow = node('div', 'phone-actions-row');
+          for (const [dispKey, lbl] of [['ignore_read', '已读不回'], ['mute_flip', '静音反扣'], ['mark_read', '标为已读']]) {
+            const b = node('button', 'btn-outline compact-btn', lbl);
+            b.type = 'button';
+            b.onclick = async () => {
+              if (phoneBusy) return;
+              phoneBusy = true;
+              try {
+                const res = await api('phone/disposition', { save_epoch: cache.epoch, contact: th.contact, disposition: dispKey });
+                phoneCacheData = res.phone || phoneCacheData;
+                renderPhoneDialog();
+                void restore();
+                toast('已记录手机处置：' + lbl);
+              } catch (e) { toast(e?.message || String(e)); } finally { phoneBusy = false; }
+            };
+            dispRow.append(b);
+          }
+          card.append(dispRow);
+        }
+
+        if (th.can_message) {
+          const sendRow = node('div', 'interrupt-input-row');
+          const inp = node('input', 'interrupt-input');
+          inp.type = 'text';
+          inp.maxLength = 160;
+          inp.placeholder = d.fast_lane_available
+            ? ('给场外的' + th.contact + '发微信（剩 ' + Math.max(0, (d.max_send_per_gap || 2) - (d.sent_in_gap || 0)) + ' 条）…')
+            : '需配置独立高速副模型 HTTP API 以实时收信';
+          inp.disabled = !d.fast_lane_available;
+          const btn = node('button', 'btn-outline compact-btn', '发送');
+          btn.type = 'button';
+          btn.disabled = !d.fast_lane_available;
+          btn.onclick = async () => {
+            const txt = inp.value.trim();
+            if (!txt || phoneBusy) return;
+            phoneBusy = true;
+            btn.disabled = true;
+            try {
+              const res = await api('phone/message', { save_epoch: cache.epoch, contact: th.contact, text: txt });
+              phoneCacheData = res.phone || phoneCacheData;
+              renderPhoneDialog();
+              void restore();
+              toast(th.contact + '已回复');
+            } catch (e) { toast(e?.message || String(e)); } finally { phoneBusy = false; btn.disabled = false; }
+          };
+          sendRow.append(inp, btn);
+          card.append(sendRow);
+        }
+        body.append(card);
+      }
+    } else if (phoneActiveTab === 'cameras') {
+      const cams = (d.cameras || []).filter(cam => !cam.channel || cam.channel === 'video' || cam.channel === 'audio');
+      if (!cams.length) {
+        body.append(node('div', 'phone-cam-card', '尚未部署隐蔽监测装置。可在行囊中部署针孔摄像头或录音器后在此实时查看。'));
+      } else {
+        for (const cam of cams) {
+          const isVideo = cam.channel === 'video';
+          const card = node('div', 'phone-cam-card');
+          const top = node('div', 'phone-thread-top');
+          top.append(node('span', 'phone-contact-name', cam.name + ' · ' + cam.location), node('span', 'phone-contact-meta', cam.spot));
+          const vp = node('div', 'phone-cam-viewport');
+          vp.append(
+            node('span', 'phone-cam-live', isVideo ? '● LIVE' : '● 监听中'),
+            document.createTextNode(
+              (isVideo ? '当前探测：' : '当前拾音：')
+              + (cam.remote_cast?.length ? cam.remote_cast.join('、') : (isVideo ? '室内静默无人' : '室内静默无声'))
+            )
+          );
+          const actRow = node('div', 'phone-actions-row');
+          const btn = node('button', 'cta-gold compact-btn', isVideo ? '远程窥探此刻画面' : '远程窃听此刻动静');
+          btn.type = 'button';
+          btn.onclick = () => {
+            closeSheetDialog($('phoneDialog'));
+            const actionText = isVideo
+              ? ('打开手机暗镜，远程查看部署在' + cam.location + '的' + cam.name + '实时画面。')
+              : ('打开手机终端，远程监听部署在' + cam.location + '的' + cam.name + '实时动静。');
+            void enqueue(actionText, { code: 'inspect_deployed', item_id: cam.item_id }, 'CUSTOM');
+          };
+          actRow.append(btn);
+          card.append(top, vp, actRow);
+          body.append(card);
+        }
+      }
+    } else {
+      const radar = d.schedule_radar;
+      const rows = radar?.heroines || [];
+      if (!rows.length) {
+        body.append(node('div', 'phone-thread-card', '暂无行程情报。'));
+      } else {
+        for (const h of rows) {
+          const card = node('div', 'phone-thread-card');
+          const top = node('div', 'phone-thread-top');
+          top.append(
+            node('span', 'phone-contact-name', h.name),
+            node('span', 'phone-contact-meta', h.co_present ? '此刻同场' : ('现处：' + (h.current_location || '未知')))
+          );
+          const slots = (h.slots || []).map(s => (s.period || '') + ':' + (s.location || '—')).join('  |  ');
+          card.append(top, node('div', 'phone-msg-row', slots || '行程迷雾中'));
+          body.append(card);
+        }
+      }
+    }
+  }
+
+  function cancelWagerFlow({ closeDialog = true } = {}) {
+    wagerRollToken += 1;
+    if (wagerRollTimer !== null) {
+      clearTimeout(wagerRollTimer);
+      wagerRollTimer = null;
+    }
+    wagerCtx = null;
+    wagerBusy = false;
+    if ($('wagerRollBtn')) $('wagerRollBtn').disabled = false;
+    if ($('wagerSkipBtn')) $('wagerSkipBtn').disabled = false;
+    const dlg = $('wagerDialog');
+    if (closeDialog && dlg?.open) closeSheetDialog(dlg);
+    scheduleClusterIdleSeal();
+  }
+
+  async function maybeOpenScaleWager({ text, op, optionId, dailyTactic = '' }) {
+    if (wagerBusy) return false;
+    try {
+      const selected = { segment_id: snapshot.playback.segment_id, option_id: optionId };
+      const stance = String(dailyTactic || dailyTacticState?.stance || '');
+      const prev = await api('wager/preview', {
+        save_epoch: cache.epoch,
+        action: text,
+        selection: selected,
+        operation: op || null,
+        daily_tactic: stance,
+      });
+      if (!prev || !prev.triggered) return false;
+      wagerRollToken += 1;
+      if (wagerRollTimer !== null) {
+        clearTimeout(wagerRollTimer);
+        wagerRollTimer = null;
+      }
+      wagerCtx = { text, op, optionId, dailyTactic: stance, preview: prev, selectedStakes: [...(prev.selected_stakes || [])] };
+      renderWagerDialog();
+      const dlg = $('wagerDialog');
+      if (dlg) {
+        uiCue('sheet_open');
+        openSheetDialog(dlg);
+        if (clusterIdleTimer) { clearTimeout(clusterIdleTimer); clusterIdleTimer = null; }
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function renderWagerDialog() {
+    if (!wagerCtx?.preview) return;
+    const pv = wagerCtx.preview;
+    if ($('wagerTag')) $('wagerTag').textContent = pv.primary_label || '高张力博弈 · 天平称重';
+    if ($('wagerHeading')) $('wagerHeading').textContent = pv.target ? ('对峙「' + pv.target + '」 · 押注落锤') : '高张力博弈 · 押注落锤';
+    if ($('wagerBeam')) $('wagerBeam').style.transform = 'rotate(' + (pv.tilt_deg || 0) + 'deg)';
+    const od = pv.odds || {};
+    if ($('wagerScoreReadout')) $('wagerScoreReadout').textContent = '综合胜算 ' + (od.win_total || 50) + '%';
+    if ($('wagerOddsBar')) {
+      $('wagerOddsBar').textContent = '';
+      for (const [cls, val] of [['wager-seg-crit', od.crit_success], ['wager-seg-win', od.success], ['wager-seg-part', od.partial_cost], ['wager-seg-reb', od.rebound]]) {
+        const seg = node('div', cls);
+        seg.style.width = (val || 0) + '%';
+        $('wagerOddsBar').append(seg);
+      }
+    }
+    if ($('wagerOddsLegend')) {
+      $('wagerOddsLegend').textContent = '大胜 ' + (od.crit_success || 0) + '% · 达成 ' + (od.success || 0) + '% · 险胜 ' + (od.partial_cost || 0) + '% · 反噬 ' + (od.rebound || 0) + '%';
+    }
+    if ($('wagerVerdictBanner')) $('wagerVerdictBanner').hidden = true;
+    if ($('wagerRollBtn')) $('wagerRollBtn').disabled = false;
+    if ($('wagerSkipBtn')) $('wagerSkipBtn').disabled = false;
+    const list = $('wagerStakes');
+    if (list) {
+      list.textContent = '';
+      for (const st of (pv.available_stakes || [])) {
+        const isSel = wagerCtx.selectedStakes.includes(st.id);
+        const row = node('button', 'wager-stake-row' + (isSel ? ' is-selected' : ''));
+        row.type = 'button';
+        const main = node('div', 'wager-stake-main');
+        main.append(node('strong', '', st.label), node('span', '', st.cost_note || ''));
+        row.append(main, node('span', 'wager-stake-bonus', '+' + st.bonus + '%'));
+        if (!st.auto_free) {
+          row.onclick = async () => {
+            if (wagerBusy || !wagerCtx) return;
+            haptic(6);
+            if (wagerCtx.selectedStakes.includes(st.id)) {
+              wagerCtx.selectedStakes = wagerCtx.selectedStakes.filter(x => x !== st.id);
+            } else {
+              wagerCtx.selectedStakes = [...wagerCtx.selectedStakes, st.id];
+            }
+            try {
+              const selected = { segment_id: snapshot.playback.segment_id, option_id: wagerCtx.optionId };
+              const nextPrev = await api('wager/preview', {
+                save_epoch: cache.epoch,
+                action: wagerCtx.text,
+                selection: selected,
+                operation: wagerCtx.op || null,
+                daily_tactic: (wagerCtx.dailyTactic || dailyTacticState?.stance || ''),
+                selected_stakes: wagerCtx.selectedStakes,
+              });
+              if (nextPrev?.triggered && wagerCtx) {
+                wagerCtx.preview = nextPrev;
+                renderWagerDialog();
+              }
+            } catch (_) {}
+          };
+        }
+        list.append(row);
+      }
+    }
+  }
+
+  if ($('clusterSealBtn')) $('clusterSealBtn').onclick = () => void sealCluster('manual');
+  if ($('clusterFullSealBtn')) $('clusterFullSealBtn').onclick = () => void sealCluster('full');
+  if ($('playbackInterruptBtn')) {
+    $('playbackInterruptBtn').onclick = ev => {
+      ev.stopPropagation();
+      haptic(8);
+      interruptSheetOpen = !interruptSheetOpen;
+      if ($('interruptQuickSheet')) $('interruptQuickSheet').hidden = !interruptSheetOpen;
+      if (interruptSheetOpen) $('interruptInput')?.focus();
+    };
+  }
+  if ($('interruptCloseBtn')) {
+    $('interruptCloseBtn').onclick = () => {
+      interruptSheetOpen = false;
+      if ($('interruptQuickSheet')) $('interruptQuickSheet').hidden = true;
+    };
+  }
+  document.querySelectorAll('[data-interrupt-chip]').forEach(btn => {
+    btn.onclick = () => {
+      const v = btn.dataset.interruptChip || '';
+      if ($('interruptInput')) $('interruptInput').value = v;
+      void submitMidSceneInterrupt(v);
+    };
+  });
+  if ($('interruptSendBtn')) {
+    $('interruptSendBtn').onclick = () => void submitMidSceneInterrupt($('interruptInput')?.value || '');
+  }
+  if ($('microBeatToggleBtn')) {
+    $('microBeatToggleBtn').onclick = () => {
+      haptic(8);
+      microBeatBarOpen = !microBeatBarOpen;
+      controls();
+      if (microBeatBarOpen) $('microBeatInput')?.focus();
+    };
+  }
+  if ($('microBeatSendBtn')) $('microBeatSendBtn').onclick = () => void sendMicroBeat();
+  if ($('microBeatInput')) {
+    $('microBeatInput').addEventListener('keydown', ev => {
+      if (ev.key === 'Enter') { ev.preventDefault(); void sendMicroBeat(); }
+    });
+  }
+  if ($('hudPhoneBtn')) $('hudPhoneBtn').onclick = () => void openPhoneDialog();
+  if ($('phoneDialog')) {
+    $('phoneDialog').addEventListener('close', () => scheduleClusterIdleSeal());
+  }
+  $('phoneTabBar')?.querySelectorAll('[data-phone-tab]').forEach(btn => {
+    btn.onclick = () => {
+      haptic(6);
+      phoneActiveTab = btn.dataset.phoneTab || 'messages';
+      renderPhoneDialog();
+    };
+  });
+  if ($('wagerDialog')) {
+    $('wagerDialog').addEventListener('cancel', () => cancelWagerFlow({ closeDialog: false }));
+    $('wagerDialog').addEventListener('close', () => cancelWagerFlow({ closeDialog: false }));
+  }
+  if ($('wagerSkipBtn')) {
+    $('wagerSkipBtn').onclick = () => {
+      const ctx = wagerCtx;
+      cancelWagerFlow({ closeDialog: true });
+      if (ctx) {
+        void enqueue(ctx.text, ctx.op, ctx.optionId, {
+          bypassWager: true,
+          dailyTactic: ctx.dailyTactic || '',
+        });
+      }
+    };
+  }
+  if ($('wagerRollBtn')) {
+    $('wagerRollBtn').onclick = async () => {
+      if (!wagerCtx || wagerBusy) return;
+      const myToken = ++wagerRollToken;
+      const rollEpoch = cache.epoch;
+      wagerBusy = true;
+      $('wagerRollBtn').disabled = true;
+      if ($('wagerSkipBtn')) $('wagerSkipBtn').disabled = true;
+      try {
+        haptic(14);
+        uiCue('choice_commit');
+        const selected = { segment_id: snapshot.playback.segment_id, option_id: wagerCtx.optionId };
+        const res = await api('wager/roll', {
+          save_epoch: rollEpoch,
+          base_revision: snapshot.revision,
+          action: wagerCtx.text,
+          selection: selected,
+          operation: wagerCtx.op || null,
+          daily_tactic: (wagerCtx.dailyTactic || dailyTacticState?.stance || ''),
+          selected_stakes: wagerCtx.selectedStakes,
+        });
+        if (myToken !== wagerRollToken || rollEpoch !== cache.epoch || !wagerCtx || $('wagerDialog')?.dataset.closing === '1' || !$('wagerDialog')?.open) {
+          wagerBusy = false;
+          return;
+        }
+        const tk = res?.ticket;
+        const banner = $('wagerVerdictBanner');
+        if (banner && tk) {
+          banner.hidden = false;
+          banner.className = 'wager-verdict-banner' + (tk.tone === 'crimson' ? ' is-crimson' : tk.tone === 'jade' ? ' is-jade' : '');
+          banner.textContent = tk.outcome_label + '（落点 ' + tk.roll_val + '）';
+        }
+        wagerRollTimer = setTimeout(() => {
+          wagerRollTimer = null;
+          if (myToken !== wagerRollToken || rollEpoch !== cache.epoch || !wagerCtx || $('wagerDialog')?.dataset.closing === '1') {
+            wagerBusy = false;
+            return;
+          }
+          const ctx = wagerCtx;
+          wagerCtx = null;
+          wagerBusy = false;
+          closeSheetDialog($('wagerDialog'));
+          if (ctx && tk?.wager_id) {
+            void enqueue(ctx.text, ctx.op, ctx.optionId, {
+              bypassWager: true,
+              wagerId: tk.wager_id,
+              dailyTactic: ctx.dailyTactic || '',
+            });
+          }
+        }, 720);
+      } catch (err) {
+        if (myToken !== wagerRollToken) return;
+        wagerBusy = false;
+        $('wagerRollBtn').disabled = false;
+        if ($('wagerSkipBtn')) $('wagerSkipBtn').disabled = false;
+        toast('称重落锤失败：' + (err?.message || err));
+      }
+    };
+  }
 
   applyPrefs();
   viewport();

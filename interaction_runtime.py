@@ -269,14 +269,34 @@ def playback(root, row):
     return {**value, 'total': total, 'bootstrap': False}
 
 
-def selection(root, files, proposed, text, command=None, *, allow_handoff_drop=False):
+def selection(root, files, proposed, text, command=None, *, allow_handoff_drop=False, bypass_cluster=False, cluster_seal=False):
     row = segment(root, files)
     state = playback(root, row)
+    if not bypass_cluster and not cluster_seal:
+        try:
+            import scene_cluster as scluster
+            cl = scluster.load_cluster(root)
+            c_beat = scluster.latest_beat(cl)
+            if c_beat is not None:
+                row = c_beat
+                state = {
+                    'segment_id': c_beat['id'],
+                    'revealed': int(c_beat.get('revealed') or 0),
+                    'total': len(c_beat.get('messages') or []),
+                    'completed': bool(c_beat.get('completed')),
+                }
+        except Exception:
+            pass
     if proposed is None:
         if row is not None:
             raise rr.ConflictError('本段演播完成后须按当前抉择提交，旧输入不可绕过')
         return None  # Compatibility for pre-playback callers; the page uses BEGIN.
     rr._keys(proposed, {'segment_id', 'option_id'}, 'selection', {'segment_id', 'option_id'})
+    if cluster_seal:
+        expected_id = str(row['id']) if row is not None else ''
+        if proposed.get('segment_id') != expected_id or proposed.get('option_id') != 'CUSTOM':
+            raise rr.ConflictError('场次落印抉择与当前段落不符，请刷新重试')
+        return copy.deepcopy(proposed)
     if sp.enabled(root) and row is not None:
         if proposed['option_id']=='REST':
             if not state['completed'] or proposed['segment_id']!=row['id'] or text!='继续休息' or command:
@@ -331,6 +351,10 @@ def load_story_prefs(root):
         'daily_outfit_rotation_enabled': True,
         'heroine_auto_wear_gifted_enabled': True,
         'worker_runner': 'auto',
+        'beat_density': 'theater',
+        'settlement_cadence': 'cluster',
+        'cluster_idle_seal': True,
+        'scale_wager_enabled': True,
     }
     p = Path(root) / STORY_PREFS_PATH
     if not p.is_file():
@@ -355,6 +379,10 @@ def load_story_prefs(root):
             'daily_outfit_rotation_enabled': bool(raw.get('daily_outfit_rotation_enabled', True)),
             'heroine_auto_wear_gifted_enabled': bool(raw.get('heroine_auto_wear_gifted_enabled', True)),
             'worker_runner': normalize_worker_runner(raw.get('worker_runner', 'auto')),
+            'beat_density': sc.normalize_beat_density(raw.get('beat_density', 'theater')),
+            'settlement_cadence': sc.normalize_settlement_cadence(raw.get('settlement_cadence', 'cluster')),
+            'cluster_idle_seal': bool(raw.get('cluster_idle_seal', True)),
+            'scale_wager_enabled': bool(raw.get('scale_wager_enabled', True)),
         }
     except Exception:
         return dict(defaults)
@@ -370,6 +398,7 @@ def save_story_prefs(root, updates):
         'settlement_custom_rules_enabled', 'settlement_custom_rules_aux_enabled',
         'settlement_custom_rules_position', 'settlement_custom_rules_text',
         'daily_outfit_rotation_enabled', 'heroine_auto_wear_gifted_enabled', 'worker_runner',
+        'beat_density', 'settlement_cadence', 'cluster_idle_seal', 'scale_wager_enabled',
     }
     rr._keys(updates, allowed_keys, '偏好设置')
     cur = load_story_prefs(root)
@@ -378,6 +407,26 @@ def save_story_prefs(root, updates):
         if val not in sc.PROTAGONIST_STYLES:
             raise rr.RoundError('主角戏份风格须为 natural、faithful 或 silent')
         cur['protagonist_style'] = val
+    if 'beat_density' in updates:
+        val = updates['beat_density']
+        if val not in sc.BEAT_DENSITY_MODES:
+            raise rr.RoundError('演播节拍须为 theater 或 novel')
+        cur['beat_density'] = val
+    if 'settlement_cadence' in updates:
+        val = updates['settlement_cadence']
+        if val not in sc.SETTLEMENT_CADENCE_MODES:
+            raise rr.RoundError('结算节奏须为 cluster 或 per_turn')
+        cur['settlement_cadence'] = val
+    if 'cluster_idle_seal' in updates:
+        val = updates['cluster_idle_seal']
+        if type(val) is not bool:
+            raise rr.RoundError('挂机静默落印开关须为布尔值')
+        cur['cluster_idle_seal'] = val
+    if 'scale_wager_enabled' in updates:
+        val = updates['scale_wager_enabled']
+        if type(val) is not bool:
+            raise rr.RoundError('天平前置押注检定开关须为布尔值')
+        cur['scale_wager_enabled'] = val
     if 'director_pacing' in updates:
         val = updates['director_pacing']
         if val not in sp.DIRECTOR_PACING_MODES:
@@ -1930,9 +1979,11 @@ def validate(root, request, files):
         try: checked_files[rr.FILES[0]] = base64.b64decode(reservation['before_memory'], validate=True)
         except (ValueError, KeyError, TypeError) as exc: raise rr.RoundError('预扣原文缺失') from exc
     audit_obj = request.get('audit') if isinstance(request.get('audit'), dict) else {}
+    is_cluster_seal = bool(audit_obj.get('cluster_seal') or isinstance(audit_obj.get('cluster_batch'), dict))
+    beat_mult_val = max(1, int(audit_obj.get('cluster_beat_count') or ((audit_obj.get('cluster_batch') or {}).get('beat_count')) or 1)) if is_cluster_seal else 1
     req_op = audit_obj.get('requested_operation') if 'requested_operation' in audit_obj else request.get('operation')
     selection(root, checked_files, request.get('selection'), request['input'],
-              command=req_op, allow_handoff_drop=bool(request.get('handoff')))
+              command=req_op, allow_handoff_drop=bool(request.get('handoff')), cluster_seal=is_cluster_seal)
     if modern:
         decision(request['decision'], valid_locations=policy(root)['locations'])
     audit = request['audit']
@@ -1949,7 +2000,7 @@ def validate(root, request, files):
         raise rr.RoundError('剧情须为非空节点数组，传输最多1000节点；不作为正文篇幅预算')
     cur_protag_style = load_story_prefs(root)['protagonist_style']
     allow_player_dlg = modern and cur_protag_style != 'silent'
-    max_player_dlg = sc.max_player_dialogue_for_style(cur_protag_style)
+    max_player_dlg = sc.max_player_dialogue_for_style(cur_protag_style) * beat_mult_val
     player_dlg_count = 0
     for m in messages:
         rr._keys(
@@ -2116,7 +2167,14 @@ def settle(store, body, files, sequence, request_id):
             accepted.update(version=2, decision=body['decision'], selection=body['selection'], before_world=before_world)
             if charged:
                 accepted.update(settlement=settlement, resolution=body['resolution'])
-            pb_obj = {'version': 1, 'segment_id': request_id, 'revealed': 0, 'completed': False}
+            cs_pb = (body.get('audit') or {}).get('cluster_seal_playback') if isinstance(body.get('audit'), dict) else None
+            if isinstance(cs_pb, dict):
+                tot_msgs_pb = len(body.get('messages') or [])
+                rev_pb = max(0, min(tot_msgs_pb, int(cs_pb.get('revealed') or 0)))
+                done_pb = bool(cs_pb.get('completed')) and (rev_pb >= tot_msgs_pb)
+                pb_obj = {'version': 1, 'segment_id': request_id, 'revealed': rev_pb, 'completed': done_pb}
+            else:
+                pb_obj = {'version': 1, 'segment_id': request_id, 'revealed': 0, 'completed': False}
             after[PLAYBACK] = rr._json(pb_obj)
         after[ARCHIVE + '/' + f'{sequence:012d}.json'] = rr._json(accepted)
         # Dual-write rolling recent 12 segments + playback into self-contained 存档/近期演播.json.
@@ -3340,6 +3398,12 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         persona_correction=persona_correction,
         voice_director_active=voice_director_active,
         custom_rules=story_prefs,
+        beat_density=story_prefs.get('beat_density', 'theater'),
+        pending_cluster_transcript=context.get('pending_cluster_transcript'),
+        interrupt_context=(job.get('interrupt_context') if isinstance(job, dict) else None) or context.get('interrupt_context'),
+        micro_beat_bridge=context.get('micro_beat_bridge'),
+        phone_bridge=context.get('phone_bridge'),
+        pre_turn_verdict=(job.get('wager_verdict') if isinstance(job, dict) else None) or context.get('pre_turn_verdict'),
     )
     total_bytes = len(zone0_global.encode('utf-8')) + len(zone1_scene.encode('utf-8')) + len(user_delta.encode('utf-8'))
     if total_bytes > 2 * 1024 * 1024:
@@ -3375,6 +3439,11 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             history=history,
             protagonist_style=protagonist_style,
         )
+        if isinstance(settlement_spec, dict) and isinstance(settlement_spec.get('user_context'), dict):
+            if isinstance(job, dict) and job.get('interrupted_by_player'):
+                settlement_spec['user_context']['interrupted_by_player'] = True
+            if isinstance(job, dict) and isinstance(job.get('cluster_batch'), dict):
+                settlement_spec['user_context']['cluster_batch'] = dict(job['cluster_batch'])
 
     record = {
         'version': 2, 'kind': 'program_prefix_v2', 'protocol_mode': protocol_mode,
@@ -3432,11 +3501,16 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             'settlement_custom_rules_position': story_prefs.get('settlement_custom_rules_position', 'append'),
             'settlement_custom_rules_text': story_prefs.get('settlement_custom_rules_text', ''),
         }
+    is_cluster_seal_mat = bool((isinstance(job, dict) and job.get('cluster_seal')) or context.get('cluster_seal'))
+    beat_mult_mat = max(1, int((job or {}).get('cluster_beat_count') or context.get('cluster_beat_count') or 1)) if is_cluster_seal_mat else 1
     res_payload = {
         'delivery_version': 2,
         'protocol_mode': protocol_mode,
         'protagonist_style': protagonist_style,
-        'max_player_dialogue': sc.max_player_dialogue_for_style(protagonist_style),
+        'beat_density': story_prefs.get('beat_density', 'theater'),
+        'settlement_cadence': story_prefs.get('settlement_cadence', 'cluster'),
+        'skip_stage2': bool(isinstance(job, dict) and job.get('skip_stage2') and not job.get('resume_stage2')),
+        'max_player_dialogue': sc.max_player_dialogue_for_style(protagonist_style) * beat_mult_mat,
         'zone0_global': zone0_global,
         'zone0_sha256': zone0_sha,
         'zone1_scene': zone1_scene,
@@ -3898,7 +3972,19 @@ def save_stage1_checkpoint(story, key, job, context, checkpoint):
                 candidate_locs.insert(0, dest)
         protagonist_style = load_story_prefs(story.root)['protagonist_style']
         allow_player_dlg = (protagonist_style != 'silent')
-        max_player_dlg = sc.max_player_dialogue_for_style(protagonist_style)
+        is_cluster_cp = bool(
+            (isinstance(job, dict) and job.get('cluster_seal'))
+            or (isinstance(context, dict) and context.get('cluster_seal'))
+            or (isinstance(checkpoint, dict) and isinstance(checkpoint.get('cluster_batch'), dict))
+        )
+        cb_raw = (
+            ((checkpoint.get('cluster_batch') or {}).get('beat_count') if isinstance(checkpoint, dict) else None)
+            or (job or {}).get('cluster_beat_count')
+            or (context or {}).get('cluster_beat_count')
+            or 1
+        )
+        beat_mult_cp = max(1, int(cb_raw or 1)) if is_cluster_cp else 1
+        max_player_dlg = sc.max_player_dialogue_for_style(protagonist_style) * beat_mult_cp
         bundle_state, _, _ = save_store.load_bundle(story.root, files)
         held_intel_ids = list((sp.parse_intel_block(mem_text) or {}).get('held') or ())
         secrets_unlocked = list(dict.fromkeys([
@@ -4475,7 +4561,9 @@ def normalize_dual_stage(story, context, result, *, raw_input=''):
     allowed_cast = _effective_move_cast(presence, mem_text, op, origin_loc)
     protagonist_style = load_story_prefs(story.root)['protagonist_style']
     allow_player_dlg = (protagonist_style != 'silent')
-    max_player_dlg = sc.max_player_dialogue_for_style(protagonist_style)
+    is_cluster_nds = bool(isinstance(context, dict) and context.get('cluster_seal'))
+    beat_mult_nds = max(1, int((context or {}).get('cluster_beat_count') or 1)) if is_cluster_nds else 1
+    max_player_dlg = sc.max_player_dialogue_for_style(protagonist_style) * beat_mult_nds
     fg = sc.parse_stream_story(
         result['foreground_text'],
         allowed_speakers=allowed_cast,
@@ -4605,7 +4693,9 @@ def assemble(story, key, job, result, context, audit):
     held_intel_ids = tuple(str(x).strip() for x in ((bundle_state.get('intel') or {}).get('held') or ()) if str(x).strip())
     protagonist_style = load_story_prefs(story.root)['protagonist_style']
     allow_player_dlg = (protagonist_style != 'silent')
-    max_player_dlg = sc.max_player_dialogue_for_style(protagonist_style)
+    is_cluster_asm = bool((isinstance(job, dict) and job.get('cluster_seal')) or (isinstance(context, dict) and context.get('cluster_seal')))
+    beat_mult_asm = max(1, int((job or {}).get('cluster_beat_count') or (context or {}).get('cluster_beat_count') or 1)) if is_cluster_asm else 1
+    max_player_dlg = sc.max_player_dialogue_for_style(protagonist_style) * beat_mult_asm
     intimate_active = bool((bundle_state.get('intimate') or {}).get('scene_active'))
     guard = sc.guardrail_check(
         story.root, eff_loc, eff_cast, result['messages'],
@@ -4620,6 +4710,13 @@ def assemble(story, key, job, result, context, audit):
     )
     accepted_audit = {**audit, **extra_audit,
                       'checks': _accepted_checks(result['checks'], job.get('action'), job.get('selection'))}
+    if is_cluster_asm:
+        accepted_audit['cluster_seal'] = True
+        accepted_audit['cluster_beat_count'] = beat_mult_asm
+        if isinstance(job, dict) and isinstance(job.get('cluster_batch'), dict):
+            accepted_audit['cluster_batch'] = copy.deepcopy(job['cluster_batch'])
+        if isinstance(job, dict) and isinstance(job.get('cluster_seal_playback'), dict):
+            accepted_audit['cluster_seal_playback'] = copy.deepcopy(job['cluster_seal_playback'])
     # Model interpretation is diagnostic only. Never feed it into memory or player intent.
     if result['checks']['intent'] != accepted_audit['checks']['intent']:
         accepted_audit['model_intent_note'] = result['checks']['intent']

@@ -17,6 +17,9 @@ from werkzeug.exceptions import HTTPException
 import round_runtime as rr
 import save_store
 import interaction_runtime as ir
+import micro_interaction as mi
+import scale_wager as sw
+import scene_cluster as scluster
 import story_compiler as sc
 import story_progression as sp
 import voice_director as vd
@@ -456,6 +459,32 @@ class StoryService:
                 return
             with self.store._locked():
                 state = self._read()
+                try:
+                    cur_epoch = self._save_epoch()
+                    cl = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+                    cluster_req_ids = {
+                        str(b.get('request_id') or '')
+                        for b in (cl.get('beats') or [])
+                        if isinstance(b, dict) and b.get('request_id')
+                    }
+                except Exception:
+                    cluster_req_ids = set()
+                if cluster_req_ids:
+                    for job in list(state['jobs'].values()):
+                        if (
+                            str(job.get('request_id') or '') in cluster_req_ids
+                            and job.get('status') in ('preparing', 'queued', 'generating', 'interrupted')
+                        ):
+                            try:
+                                sp.release_cluster_beat_reservation(self, state, job)
+                            except Exception:
+                                res = job.get('reservation')
+                                if isinstance(res, dict):
+                                    res['status'] = 'buffered'
+                                    res.pop('before_memory', None)
+                                    res.pop('before_save_state', None)
+                                job.update(status='committed', error='', lease=None, cluster_buffered=True)
+                                self._write(state)
                 for job in state['jobs'].values():
                     if job.get('reservation') and job['status']=='preparing':
                         sp.refund(self,state,job,'interrupted','准备过程被中断，预扣已返还。')
@@ -1931,6 +1960,10 @@ class StoryService:
                 self._clear_preview()
                 ir.clear_persona_correction(self.root)
                 sp.clear_shop_undo_record(self)
+                scluster.clear_cluster(self.root)
+                mi.clear_micro_state(self.root)
+                mi.clear_phone_runtime(self.root)
+                sw.clear_tickets(self.root)
                 result = {
                     'status': 'reset',
                     'save_epoch': self._save_epoch(),
@@ -1985,6 +2018,8 @@ class StoryService:
             state = self._read()
             self._expire(state)
             self._assert_idle_for_save_mutation(state, getattr(self, 'experimental', None), '保存档槽')
+            if scluster.has_pending_beats(self.root, epoch):
+                raise rr.ConflictError('当前尚有未落印的本场交锋，请先落印结算后再创建档槽 [cluster_seal_required]')
             cleaner = self._load_cleaner_module()
             try:
                 slot = cleaner.create_save_slot(self.root, label=str(label or '').strip(), kind='manual')
@@ -2046,6 +2081,10 @@ class StoryService:
                 self._clear_preview()
                 ir.clear_persona_correction(self.root)
                 sp.clear_shop_undo_record(self)
+                scluster.clear_cluster(self.root)
+                mi.clear_micro_state(self.root)
+                mi.clear_phone_runtime(self.root)
+                sw.clear_tickets(self.root)
                 result = {
                     **res,
                     'replayed': False,
@@ -2120,6 +2159,31 @@ class StoryService:
             items = cleaner.list_undo_snapshots(self.root)
         except Exception:
             items = []
+        try:
+            cur_epoch = self._save_epoch()
+            cl = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+            c_beats = cl.get('beats') or []
+        except Exception:
+            c_beats = []
+            cl = {}
+        if c_beats:
+            last_b = c_beats[-1]
+            return {
+                'available': True,
+                'mode': 'cluster_pop',
+                'count': len(c_beats) + len(items),
+                'cluster_count': len(c_beats),
+                'max_steps': 5,
+                'refund_preview': max(0, int(last_b.get('provisional_cost') or 0)),
+                'affected_zero_turn_ops': [],
+                'latest': {
+                    'id': str(last_b.get('id') or ''),
+                    'round': int(last_b.get('sequence') or len(c_beats)),
+                    'location': str(cl.get('location') or ''),
+                    'player_input': str(last_b.get('input') or '')[:120],
+                    'created_at': str(last_b.get('created_at') or ''),
+                },
+            }
         latest = items[0] if items else None
         affected_zero_turn_ops = []
         if latest:
@@ -2141,6 +2205,7 @@ class StoryService:
                         affected_zero_turn_ops.append(f"货架变更「{r.get('item_name','定制商品')}」")
         return {
             'available': bool(latest),
+            'mode': 'undo_snapshot',
             'count': len(items),
             'max_steps': 5,
             'affected_zero_turn_ops': affected_zero_turn_ops,
@@ -2188,6 +2253,24 @@ class StoryService:
                 state = self._read()
                 self._expire(state)
                 self._assert_idle_for_save_mutation(state, experimental, '撤回上一幕')
+                # O(1) cluster beat pop when unsealed beats exist (zero save_epoch churn)
+                cur_cluster = scluster.load_cluster(self.root, save_epoch=epoch)
+                if cur_cluster.get('beats'):
+                    new_cl, popped = scluster.pop_last_beat(self.root, save_epoch=epoch)
+                    self._clear_preview()
+                    mi.clear_micro_state(self.root)
+                    res_pop = {
+                        'status': 'undone',
+                        'mode': 'cluster_pop',
+                        'save_epoch': epoch,
+                        'replayed': False,
+                        'restored_input': str((popped or {}).get('input') or ''),
+                        'cluster': scluster.cluster_summary(new_cl),
+                        'undo': self.undo_summary(),
+                        'summary': cleaner.current_save_summary(self.root),
+                    }
+                    self.hub.publish('cluster_updated', {'cluster': res_pop['cluster'], 'reason': 'undo_beat'})
+                    return res_pop
                 # Keep live bridge telemetry intact across tasks.json reset so UI does not blink offline.
                 keep_bridge = {
                     k: state[k]
@@ -2207,6 +2290,9 @@ class StoryService:
                 self._clear_preview()
                 ir.clear_persona_correction(self.root)
                 sp.clear_shop_undo_record(self)
+                scluster.clear_cluster(self.root)
+                mi.clear_micro_state(self.root)
+                sw.clear_tickets(self.root)
                 result = {
                     **res,
                     'replayed': False,
@@ -2264,12 +2350,27 @@ class StoryService:
             state = self._read()
             self._expire(state)
             files = self.store._files()
+            cur_epoch = self._save_epoch()
             current = ir.segment(self.root, files)
             progress = ir.playback(self.root, current)
             selected, has_older = ir.recent_rows_page(self.store, files, before=boundary, limit=page_limit)
             history = [self._public_segment(value, current, progress) for _p, value in selected]
-            world = current['before_world'] if (current and not progress['completed'] and current.get('before_world')) else ir.view(self.store, files)
-            settlement = current.get('settlement') if current and progress['completed'] else None
+            cluster = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+            cluster_beats = cluster.get('beats') or []
+            if cluster_beats and boundary is None:
+                c_last = cluster_beats[-1]
+                for idx_b, b in enumerate(cluster_beats):
+                    is_cur_b = (idx_b == len(cluster_beats) - 1)
+                    history.append(scluster.public_beat_segment(b, is_current=is_cur_b))
+                progress = {
+                    'segment_id': c_last['id'],
+                    'revealed': max(0, min(len(c_last.get('messages') or []), int(c_last.get('revealed') or 0))),
+                    'total': len(c_last.get('messages') or []),
+                    'completed': bool(c_last.get('completed')),
+                    'cluster_buffered': True,
+                }
+            world = current['before_world'] if (not cluster_beats and current and not progress['completed'] and current.get('before_world')) else ir.view(self.store, files)
+            settlement = current.get('settlement') if (not cluster_beats and current and progress['completed']) else None
             latest_job = state['jobs'].get(state['latest'])
             preview = None
             if latest_job and latest_job.get('status') in ('generating', 'validating'):
@@ -2277,8 +2378,21 @@ class StoryService:
                     raw_preview = self._stream_preview.get(latest_job['request_id'])
                     if raw_preview:
                         preview = dict(raw_preview)
+            bundle_state_live, _, _ = save_store.load_bundle(self.root, files)
+            anchor_id_live = str((cluster_beats[-1]['id'] if cluster_beats else (current['id'] if current else '')) or '')
+            cur_loc_live = str(((bundle_state_live.get('presence') or {}).get('徐志北') or {}).get('location') or '')
+            micro_st = mi.load_micro_state(self.root, save_epoch=cur_epoch, anchor_id=anchor_id_live or None, location=cur_loc_live or None)
+            fast_ok = self._fast_lane_available()
             return {'world': world, 'settlement':settlement, 'playback': progress, 'history': history,
                     'has_older': has_older, 'stream_preview': preview,
+                    'cluster': scluster.cluster_summary(cluster),
+                    'phone_badge': mi.phone_badge_summary(self.root, cur_epoch, bundle_state_live),
+                    'micro_beats': {
+                        'count': len(micro_st.get('items') or []),
+                        'limit': mi.MAX_MICRO_BEATS_PER_GAP,
+                        'items': list(micro_st.get('items') or []),
+                        'fast_lane_available': fast_ok,
+                    },
                     'undo': self.undo_summary(),
                     'preferences': ir.load_story_prefs(self.root),
                     'revision': rr._revision(files), 'state_version': self.store._ledger()['sequence'],
@@ -2324,9 +2438,40 @@ class StoryService:
         if 'compact' in body and type(body['compact']) is not bool:
             raise rr.RoundError('演播精简标记须为布尔值')
         with self.store._locked():
-            if body['save_epoch'] != self._save_epoch():
+            cur_epoch = self._save_epoch()
+            if body['save_epoch'] != cur_epoch:
                 raise rr.ConflictError('已切换新档，旧演播进度无效')
             files = self.store._files()
+            cur_cluster = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+            c_last = scluster.latest_beat(cur_cluster)
+            if c_last and str(c_last.get('id') or '') == str(body['segment_id']):
+                try:
+                    new_cl, upd_beat, progress = scluster.update_beat_playback(
+                        self.root,
+                        cur_epoch,
+                        body['segment_id'],
+                        body['revealed'],
+                        body['completed'],
+                        allow_catchup=catchup,
+                    )
+                except ValueError as exc:
+                    raise rr.ConflictError(str(exc)) from exc
+                if compact:
+                    state = self._read()
+                    self._expire(state)
+                    public_seg = scluster.public_beat_segment(upd_beat, is_current=True)
+                    return {
+                        'compact': True,
+                        'playback': progress,
+                        'history': [public_seg],
+                        'world': ir.view(self.store, files) if progress['completed'] else None,
+                        'settlement': None,
+                        'cluster': scluster.cluster_summary(new_cl),
+                        'revision': rr._revision(files),
+                        'state_version': self.store._ledger()['sequence'],
+                        **self._status(state),
+                    }
+                return self.interaction_snapshot()
             row = ir.segment(self.root, files)
             if not row or row['id'] != body['segment_id']:
                 raise rr.ConflictError('本段已更新，旧演播进度无效')
@@ -3003,6 +3148,21 @@ class StoryService:
             clean_msgs.append(item_clean)
         stage1_ready = False
         stage1_guard_error = ''
+        early_ready = False
+        early_guard_error = ''
+        if stage == 'streaming' and len(clean_msgs) >= 2:
+            pfx = ir.sc.guardrail_check_prefix(
+                self.root,
+                context.get('location', ''),
+                list(context.get('cast', [])),
+                clean_msgs,
+                secrets_unlocked=tuple(context.get('secrets_unlocked') or ()),
+                allow_player_dialogue=allow_player_dlg,
+                max_player_dialogue=max_player_dlg,
+                player_input=str(job.get('action') or ''),
+            )
+            early_ready = bool(pfx.get('ok'))
+            early_guard_error = str(pfx.get('error') or '')
         if stage in ('settling', 'settling_retry') and clean_msgs:
             try:
                 ir.sc.guardrail_check(
@@ -3020,12 +3180,16 @@ class StoryService:
             except rr.RoundError as exc:
                 stage1_ready = False
                 stage1_guard_error = str(exc)
+        interrupt_cut = job.get('interrupt_cut') if isinstance(job.get('interrupt_cut'), dict) else None
         preview = {'request_id': key, 'stage': stage, 'messages': clean_msgs,
                    'revision': revision, 'updated_at': time.time(),
                    'stage1_ready': stage1_ready,
+                   'early_ready': early_ready,
                    'voice_director_pending': voice_director_pending}
         if stage1_guard_error:
             preview['stage1_guard_error'] = stage1_guard_error
+        if early_guard_error:
+            preview['early_guard_error'] = early_guard_error
         with self._stream_lock:
             old = self._stream_preview.get(key)
             if old and revision < old.get('revision', 0):
@@ -3033,7 +3197,7 @@ class StoryService:
             self._stream_preview[key] = preview
         self.hub.publish('story_stream', preview)
         if clean_msgs and stage in ('streaming', 'settling'):
-            if stage == 'streaming' or stage1_ready:
+            if (stage == 'streaming' and (early_ready or len(clean_msgs) < 2)) or stage1_ready:
                 self._trigger_tts_prewarm(
                     clean_msgs[:5],
                     dedup_prefix=key,
@@ -3045,6 +3209,10 @@ class StoryService:
             'count': len(clean_msgs),
             'stage1_ready': stage1_ready,
             'stage1_guard_error': stage1_guard_error,
+            'early_ready': early_ready,
+            'early_guard_error': early_guard_error,
+            'interrupt_requested': bool(interrupt_cut),
+            'interrupt_cut_after': int(interrupt_cut['cut_after_index']) if interrupt_cut else None,
         }
 
     def heartbeat(self, key, lease):
@@ -3076,7 +3244,12 @@ class StoryService:
                 if isinstance(bucket.get('monitor'), dict):
                     bucket['monitor']['received_at'] = now
             self._write(state)
-            return {'status': job['status']}
+            ic = job.get('interrupt_cut') if isinstance(job.get('interrupt_cut'), dict) else None
+            return {
+                'status': job['status'],
+                'interrupt_requested': bool(ic),
+                'interrupt_cut_after': int(ic['cut_after_index']) if ic else None,
+            }
 
     def result(self, key, body):
         self.start()
@@ -3130,6 +3303,11 @@ class StoryService:
                 pub = {'task': self._public(job)}
                 self.hub.publish('task_state', {'request_id': key, 'status': job['status']})
                 return pub
+            if body.get('cluster_stage1_only') is True:
+                return self._commit_cluster_stage1_beat(key, body, timing_update)
+            ic_race = job.get('interrupt_cut') if isinstance(job.get('interrupt_cut'), dict) else None
+            if body.get('interrupt_handled') is True or (isinstance(ic_race, dict) and job['status'] == 'generating'):
+                return self._handle_result_interrupt_cut(key, state, job, body, timing_update, ic_race)
             text = body.get('text')
             if not isinstance(text, str) or len(text.encode('utf-8')) > 4 * 1024 * 1024:
                 raise rr.RoundError('模型结果须为4MiB内的JSON文本')
@@ -3353,13 +3531,32 @@ class StoryService:
                     if current.get('returned_at'):
                         current.setdefault('timing', {})['acceptance_ms'] = max(0, round((time.time() - current['returned_at']) * 1000))
                         current['committed_at'] = time.time()
+                    if current.get('cluster_seal'):
+                        scluster.clear_cluster(self.root)
+                    mi.clear_micro_state(self.root)
                     self._write(state)
                     self._promote_pending_undo(key)
                     self._gc_runtime_artifacts(state)
                     try:
-                        seg = ir.segment(self.root, self.store._files())
+                        cur_files_f = self.store._files()
+                        seg = ir.segment(self.root, cur_files_f)
                         if seg and seg.get('messages'):
                             committed_msgs = seg['messages'][:5]
+                        if seg:
+                            cur_ep_f = self._save_epoch()
+                            if not current.get('cluster_seal'):
+                                mi.consume_phone_bridge(self.root, cur_ep_f, new_anchor_id=str(seg.get('id') or ''))
+                            st_f, _, _ = save_store.load_bundle(self.root, cur_files_f)
+                            pb_seg_f = ir.playback(self.root, seg)
+                            if pb_seg_f.get('completed'):
+                                mi.sync_story_phone_events(self.root, cur_ep_f, [seg], st_f)
+                            elif int(pb_seg_f.get('revealed') or 0) > 0:
+                                partial_seg_f = {
+                                    **seg,
+                                    'messages': list(seg.get('messages') or [])[:int(pb_seg_f['revealed'])],
+                                    '_partial_sync': True,
+                                }
+                                mi.sync_story_phone_events(self.root, cur_ep_f, [partial_seg_f], st_f)
                     except Exception:
                         committed_msgs = []
                 elif current['status'] == 'failed':
@@ -3394,6 +3591,12 @@ class StoryService:
                 self._trigger_tts_prewarm(committed_msgs, dedup_prefix=key, stage='committed')
             self.hub.publish('committed' if current['status'] == 'committed' else 'task_state',
                              {'request_id': key, 'status': current['status']})
+            if current['status'] == 'committed' and isinstance(current.get('chained_interrupt_action'), dict):
+                chained = dict(current['chained_interrupt_action'])
+                try:
+                    self._dispatch_chained_interrupt(chained)
+                except Exception as exc:
+                    self.record_diagnostic(key, stage='chained_interrupt', status='failed', error=str(exc), job=current)
             return pub
         with self.store._locked():
             state = self._read()
@@ -3612,6 +3815,1190 @@ class StoryService:
             'entries': picked,
             'copy_text': copy_text,
         }
+
+    # ---------------- M1–M4: Cluster Seal, Mid-Scene Interrupt, System 1 Micro-Beat, Diegetic Phone, Scale Wager ----------------
+
+    def _fast_lane_available(self):
+        """Return True iff an independent fast secondary HTTP API is configured (never exposes secrets)."""
+        cfg_path = self.root / 'agy_worker_config.json'
+        if not cfg_path.is_file():
+            return False
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding='utf-8'))
+            if not isinstance(cfg, dict):
+                return False
+            mb = cfg.get('micro_beat') if isinstance(cfg.get('micro_beat'), dict) else {}
+            if mb.get('provider') == 'custom':
+                proto = str(mb.get('protocol') or 'openai').strip().lower()
+                if proto != 'antigravity' and str(mb.get('api_key') or '').strip() and str(mb.get('model_id') or '').strip():
+                    return True
+            scfg = cfg.get('settlement') if isinstance(cfg.get('settlement'), dict) else {}
+            s_proto = str(scfg.get('protocol') or 'openai').strip().lower()
+            return bool(s_proto != 'antigravity' and str(scfg.get('api_key') or '').strip() and str(scfg.get('model_id') or '').strip())
+        except Exception:
+            return False
+
+    def _handle_result_interrupt_cut(self, key, state, job, body, timing_update, ic):
+        """Handle mid-scene interrupt that arrived post-Stage1 or raced late Stage-2 completion."""
+        context = json.loads(self._blob(key, '.context.json').read_bytes())
+        protag_style = ir.load_story_prefs(self.root)['protagonist_style']
+        allow_player_dlg = (protag_style != 'silent')
+        is_cluster_ctx = bool(job.get('cluster_seal') or context.get('cluster_seal'))
+        beat_mult = max(1, int(job.get('cluster_beat_count') or context.get('cluster_beat_count') or 1)) if is_cluster_ctx else 1
+        max_player_dlg = sc.max_player_dialogue_for_style(protag_style) * beat_mult
+        try:
+            self._verify_audit(key, body.get('conversation_audit'))
+        except rr.RoundError as exc:
+            ir.clear_stage1_checkpoint(self, key)
+            job['has_stage1_checkpoint'] = False
+            job['resume_stage2'] = False
+            if job.get('reservation'):
+                sp.refund(self, state, job, 'failed', '读取校验未通过，预扣已返还：' + str(exc))
+            else:
+                job.update(status='failed', error='读取校验未通过：' + str(exc), lease=None)
+                self._write(state)
+            self._clear_preview(key)
+            self.hub.publish('task_state', {'request_id': key, 'status': job['status']})
+            return {'task': self._public(job)}
+
+        fg_msgs = []
+        fg_text = str(body.get('foreground_text') or '').strip()
+        if isinstance(body.get('foreground_messages'), list) and body['foreground_messages']:
+            fg_msgs = list(body['foreground_messages'])
+        elif isinstance(body.get('text'), str) and body['text'].strip():
+            try:
+                parsed_dual = rr.load_request(body['text'])
+                if isinstance(parsed_dual, dict):
+                    if isinstance(parsed_dual.get('foreground_text'), str) and parsed_dual['foreground_text'].strip():
+                        fg_text = parsed_dual['foreground_text'].strip()
+                    if isinstance(parsed_dual.get('messages'), list) and parsed_dual['messages']:
+                        fg_msgs = list(parsed_dual['messages'])
+            except Exception:
+                pass
+        if not fg_msgs and fg_text:
+            try:
+                fg_msgs = sc.parse_stream_story(
+                    fg_text,
+                    allowed_speakers=list(context.get('cast') or []),
+                    partial=False,
+                    allow_missing_decision=True,
+                    allow_player_dialogue=allow_player_dlg,
+                    max_player_dialogue=max_player_dlg,
+                )['messages']
+            except Exception:
+                fg_msgs = []
+        if isinstance(ic, dict) and isinstance(ic.get('cut_after_index'), int) and fg_msgs:
+            cut_idx = max(0, min(len(fg_msgs) - 1, int(ic['cut_after_index'])))
+            fg_msgs = fg_msgs[:cut_idx + 1]
+
+        if not fg_msgs:
+            ir.clear_stage1_checkpoint(self, key)
+            job['has_stage1_checkpoint'] = False
+            job['resume_stage2'] = False
+            if job.get('reservation'):
+                sp.refund(self, state, job, 'interrupted', '句中打断生效，未产生可留存正文，预扣已全额返还。')
+            else:
+                job.update(status='interrupted', error='句中打断生效，预扣已返还。', lease=None)
+                self._write(state)
+            self._discard_pending_undo(key)
+            self._clear_preview(key)
+            self.hub.publish('task_state', {'request_id': key, 'status': job['status']})
+            chained = ic.get('chained_request') if isinstance(ic, dict) else None
+            if isinstance(chained, dict):
+                try:
+                    self._dispatch_chained_interrupt(dict(chained))
+                except Exception as exc:
+                    self.record_diagnostic(key, stage='chained_interrupt', status='failed', error=str(exc), job=job)
+            return {'task': self._public(job)}
+
+        # If this was a cluster beat, commit straight to cluster buffer with truncated messages
+        if job.get('skip_stage2'):
+            patched_body = dict(body)
+            patched_body['foreground_messages'] = fg_msgs
+            patched_body['foreground_text'] = scluster.rebuild_foreground_script(fg_msgs, body.get('decision'))
+            patched_body['interrupted'] = True
+            return self._commit_cluster_stage1_beat(key, patched_body, timing_update)
+
+        # per_turn / non-cluster turn: refund original un-cut job & re-settle truncated Stage-2-only checkpoint
+        orig_input = str(job.get('action') or '继续当前剧情')
+        orig_sel = copy.deepcopy(job.get('selection'))
+        orig_op = copy.deepcopy(job.get('operation'))
+        orig_wager_verdict = copy.deepcopy(job.get('wager_verdict'))
+        orig_wager_stakes = copy.deepcopy(job.get('wager_stakes'))
+        orig_int_ctx = copy.deepcopy(job.get('interrupt_context'))
+        chained_req = copy.deepcopy(ic.get('chained_request')) if isinstance(ic, dict) and isinstance(ic.get('chained_request'), dict) else None
+
+        ir.clear_stage1_checkpoint(self, key)
+        job['has_stage1_checkpoint'] = False
+        job['resume_stage2'] = False
+        if job.get('reservation'):
+            sp.refund(self, state, job, 'interrupted', '句中打断：已丢弃未读后文与未提交完整结算，正在重算已读段落。')
+        else:
+            job.update(status='interrupted', error='句中打断：已丢弃未读后文。', lease=None)
+            self._write(state)
+        self._discard_pending_undo(key)
+        self._clear_preview(key)
+
+        cur_epoch = self._save_epoch()
+        cur_files = self.store._files()
+        cur_rev = rr._revision(cur_files)
+        trunc_req_id = 'cut-' + secrets.token_hex(8)
+        fallback_dec = {
+            'prompt': '你当场打断了对方，接下来怎么做？',
+            'options': [
+                {'id': 'A', 'text': '顺势稳住场面。'},
+                {'id': 'B', 'text': '继续追问细节。'},
+                {'id': 'C', 'text': '强势主导局势。'},
+            ],
+        }
+        trunc_script = scluster.rebuild_foreground_script(fg_msgs, fallback_dec)
+        ts_ms = int(time.time() * 1000)
+        user_ts_ms = max(1, ts_ms - 10)
+        outcome_cp = {
+            'type': 'committed',
+            'status': 'completed',
+            'userMessageTimestamp': user_ts_ms,
+            'assistant': {'messageTimestamp': ts_ms},
+        }
+        trunc_cp = {
+            'foreground_text': trunc_script,
+            'foreground_messages': fg_msgs,
+            'generation_ms': int((timing_update or {}).get('generation_ms') or 0),
+            'base_audit': {
+                'api': 'agy_local_worker',
+                'outcome': outcome_cp,
+                'snapshot_message_timestamp': ts_ms,
+                'tools': [],
+                'read_passes': [{
+                    'outcome': copy.deepcopy(outcome_cp),
+                    'snapshot_message_timestamp': ts_ms,
+                    'tool_start': 0,
+                    'tool_count': 0,
+                }],
+            },
+        }
+        cp_job = {'request_id': trunc_req_id, 'save_epoch': cur_epoch, 'base_revision': cur_rev}
+        cp_ctx = {'location': str(context.get('location') or ''), 'cast': list(context.get('cast') or []), 'command': orig_op}
+        saved_cp = ir.save_stage1_checkpoint(self, trunc_req_id, cp_job, cp_ctx, trunc_cp)
+        self.hub.publish('task_state', {'request_id': key, 'status': 'interrupted'})
+        if not saved_cp:
+            if chained_req:
+                try:
+                    self._dispatch_chained_interrupt(chained_req)
+                except Exception as exc:
+                    self.record_diagnostic(key, stage='chained_interrupt', status='failed', error=str(exc), job=job)
+            return {'task': self._public(job), 'interrupted_cut': True}
+
+        cur_seg = ir.segment(self.root, cur_files)
+        seg_id = str(cur_seg['id']) if cur_seg else ''
+        trunc_sel = orig_sel if isinstance(orig_sel, dict) else ({'segment_id': seg_id, 'option_id': 'CUSTOM'} if seg_id else {'segment_id': '', 'option_id': 'BEGIN'})
+        trunc_body = {
+            'request_id': trunc_req_id,
+            'base_revision': cur_rev,
+            'action': orig_input,
+            'entry_mode': ir.MODE,
+            'save_epoch': cur_epoch,
+            'selection': trunc_sel,
+        }
+        if orig_op is not None:
+            trunc_body['operation'] = orig_op
+        res_trunc = sp.create(
+            self,
+            trunc_body,
+            resume_stage2=True,
+            bypass_cluster=True,
+            cluster_seal_meta={
+                'interrupted_by_player': True,
+                'cluster_batch': {'interrupted_cut': len(fg_msgs)},
+                **({'wager_stakes': orig_wager_stakes} if isinstance(orig_wager_stakes, dict) and orig_wager_stakes else {}),
+                **({'wager_verdict': orig_wager_verdict} if isinstance(orig_wager_verdict, dict) and orig_wager_verdict else {}),
+            },
+            interrupt_context=orig_int_ctx,
+        )
+        if chained_req:
+            st2 = self._read()
+            jb2 = st2['jobs'].get(trunc_req_id)
+            if isinstance(jb2, dict):
+                jb2['chained_interrupt_action'] = chained_req
+                self._write(st2)
+        trunc_task = (res_trunc or {}).get('task') or {}
+        self.hub.publish('task_state', {'request_id': trunc_req_id, 'status': trunc_task.get('status')}, wake_worker=True)
+        return {'task': self._public(job), 're_settling_task': trunc_task, 'interrupted_cut': True}
+
+    def _commit_cluster_stage1_beat(self, key, body, timing_update):
+        """Commit a Stage-1-only fast theater beat into durable pending-cluster.json (skipping Stage 2)."""
+        fg_text = str(body.get('foreground_text') or '').strip()
+        raw_msgs = body.get('foreground_messages')
+        raw_dec = body.get('decision')
+        voice_scripts = body.get('voice_scripts') if isinstance(body.get('voice_scripts'), dict) else None
+        interrupted_flag = bool(body.get('interrupted'))
+        chained_req = None
+        with self.store._locked():
+            state = self._read()
+            job = self._leased(state, key, body.get('lease'))
+            if job['status'] == 'committed':
+                return {'task': self._public(job)}
+            if job['status'] != 'generating' or job.get('entry_mode') != ir.MODE:
+                raise rr.ConflictError('当前任务不支持场次缓冲直出')
+            context = json.loads(self._blob(key, '.context.json').read_bytes())
+            protag_style = ir.load_story_prefs(self.root)['protagonist_style']
+            allow_player_dlg = (protag_style != 'silent')
+            max_player_dlg = sc.max_player_dialogue_for_style(protag_style)
+            try:
+                audit = self._verify_audit(key, body.get('conversation_audit'))
+            except rr.RoundError as exc:
+                if job.get('reservation'):
+                    sp.refund(self, state, job, 'failed', '读取校验未通过，预扣已返还：' + str(exc))
+                else:
+                    job.update(status='failed', error='读取校验未通过：' + str(exc), lease=None)
+                    self._write(state)
+                self._clear_preview(key)
+                self.hub.publish('task_state', {'request_id': key, 'status': job['status']})
+                return {'task': self._public(job)}
+
+            ic = job.get('interrupt_cut') if isinstance(job.get('interrupt_cut'), dict) else None
+            if ic:
+                interrupted_flag = True
+                chained_req = ic.get('chained_request')
+
+            policy_cfg = ir.policy(self.root)
+            loc_aliases = ir.location_aliases(self.root)
+            cur_loc_ctx = str(context.get('location') or '')
+            parsed = None
+            if fg_text:
+                parsed = sc.parse_stream_story(
+                    fg_text,
+                    allowed_speakers=list(context.get('cast') or []),
+                    partial=False,
+                    valid_destinations=policy_cfg['locations'],
+                    location_aliases=loc_aliases,
+                    current_location=cur_loc_ctx,
+                    allow_missing_decision=True,
+                    allow_player_dialogue=allow_player_dlg,
+                    max_player_dialogue=max_player_dlg,
+                )
+            messages = list(raw_msgs) if isinstance(raw_msgs, list) and raw_msgs else list((parsed or {}).get('messages') or [])
+            if ic and isinstance(ic.get('cut_after_index'), int):
+                cut_idx = max(0, min(len(messages) - 1, int(ic['cut_after_index'])))
+                messages = messages[:cut_idx + 1]
+            if not messages:
+                if job.get('reservation'):
+                    sp.refund(self, state, job, 'failed', '前台未产出有效演播内容，预扣已返还。')
+                else:
+                    job.update(status='failed', error='前台未产出有效演播内容', lease=None)
+                    self._write(state)
+                self._clear_preview(key)
+                self.hub.publish('task_state', {'request_id': key, 'status': job['status']})
+                return {'task': self._public(job)}
+
+            parsed_dec = (parsed or {}).get('decision')
+            decision = parsed_dec if isinstance(parsed_dec, dict) and parsed_dec.get('options') else raw_dec
+            if not isinstance(decision, dict) or not decision.get('options'):
+                decision = {
+                    'prompt': '此刻你打算怎么应对？',
+                    'options': [
+                        {'id': 'A', 'text': '暂且稳住神色，顺着对方的话头往下接。'},
+                        {'id': 'B', 'text': '不急着表态，借机细看对方的神态破绽。'},
+                        {'id': 'C', 'text': '逼近半步，直接把试探挑明到台面上。'},
+                    ],
+                }
+
+            try:
+                guard_res = sc.guardrail_check(
+                    self.root,
+                    context.get('location', ''),
+                    list(context.get('cast') or []),
+                    messages,
+                    '',
+                    secrets_unlocked=tuple(context.get('secrets_unlocked') or ()),
+                    allow_player_dialogue=allow_player_dlg,
+                    max_player_dialogue=max_player_dlg,
+                    intimate_active=bool(context.get('intimate_active')),
+                    decision=None if interrupted_flag else decision,
+                    player_input=str(job.get('action') or ''),
+                )
+            except rr.RoundError as exc:
+                if job.get('reservation'):
+                    sp.refund(self, state, job, 'failed', '前台红线守卫未通过，预扣已返还：' + str(exc))
+                else:
+                    job.update(status='failed', error=str(exc), lease=None)
+                    self._write(state)
+                self._clear_preview(key)
+                self.hub.publish('task_state', {'request_id': key, 'status': job['status']})
+                return {'task': self._public(job)}
+
+            if timing_update:
+                job['timing'].update(timing_update)
+                job['committed_at'] = time.time()
+
+            files = self.store._files()
+            cur_epoch = self._save_epoch()
+            cur_seg = ir.segment(self.root, files)
+            last_seq = int((cur_seg or {}).get('sequence') or 0)
+            cost_prev = job.get('cost_preview') or {}
+            prov_cost = max(0, int(cost_prev.get('total') or 0))
+            wager_vig = max(0, int(((job.get('wager_stakes') or {}).get('vigor_cost')) or 0))
+            scene_vig = 0
+            try:
+                st_vig, _, _ = save_store.load_bundle(self.root, files)
+                if bool((st_vig.get('intimate') or {}).get('scene_active')) or bool(context.get('intimate_active')):
+                    res_cfg = sp.config(self.root).get('resource') or {}
+                    vc_map = res_cfg.get('vigor_costs') if isinstance(res_cfg.get('vigor_costs'), dict) else {'A': 2, 'B': 4, 'C': 7}
+                    cat_v = str((job.get('selection') or {}).get('option_id') or 'C').upper()
+                    if cat_v not in ('A', 'B', 'C'):
+                        cat_v = 'C'
+                    eng_v = rr._engine(self.root, self.root)
+                    in_room_v = set(context.get('cast') or ()) | {'徐志北'}
+                    scene_vig = max(0, int(eng_v.vigor_loads(st_vig, vc_map, in_room_v).get(cat_v) or 0))
+            except Exception:
+                scene_vig = 0
+            prov_vigor = wager_vig + scene_vig
+            norm_fg = scluster.rebuild_foreground_script(messages, decision)
+
+            new_cl, beat = scluster.append_beat(
+                self.root,
+                save_epoch=cur_epoch,
+                base_revision=job.get('base_revision', ''),
+                location=str(context.get('location') or ''),
+                cast=list(context.get('cast') or []),
+                last_committed_sequence=last_seq,
+                request_id=key,
+                player_input=str(job.get('action') or ''),
+                selection=job.get('selection') or {},
+                provisional_cost=prov_cost,
+                provisional_vigor=prov_vigor,
+                foreground_text=norm_fg,
+                messages=messages,
+                decision=decision,
+                base_audit=body.get('conversation_audit'),
+                voice_scripts=voice_scripts,
+                interrupted=interrupted_flag,
+                wager_verdict=job.get('wager_verdict'),
+                wager_stakes=job.get('wager_stakes'),
+                operation=job.get('operation'),
+            )
+            if interrupted_flag:
+                new_cl, beat, _ = scluster.update_beat_playback(
+                    self.root, cur_epoch, beat['id'], len(messages), True, allow_catchup=True,
+                )
+            sp.release_cluster_beat_reservation(self, state, job)
+            self._discard_pending_undo(key)
+            mi.clear_micro_state(self.root)
+            mi.consume_phone_bridge(self.root, cur_epoch, new_anchor_id=beat['id'])
+            summary = scluster.cluster_summary(new_cl)
+            pub = {'task': self._public(job), 'cluster': summary, 'beat': scluster.public_beat_segment(beat, is_current=True)}
+        self._clear_preview(key)
+        self.hub.publish('cluster_updated', {'cluster': summary, 'beat_id': beat['id'], 'request_id': key})
+        self.hub.publish('committed', {'request_id': key, 'status': 'committed', 'cluster_buffered': True, 'beat_id': beat['id']})
+        if isinstance(chained_req, dict):
+            try:
+                chained_req = dict(chained_req)
+                chained_req['selection'] = {'segment_id': beat['id'], 'option_id': 'CUSTOM'}
+                need_seal = (
+                    len(new_cl.get('beats') or []) >= int(new_cl.get('soft_limit') or scluster.DEFAULT_SOFT_LIMIT)
+                    or scluster.is_hard_operation(chained_req.get('operation'))
+                )
+                if need_seal:
+                    self._start_cluster_seal(cur_epoch, reason='interrupt_seal', chained_interrupt_action=chained_req)
+                else:
+                    self._dispatch_chained_interrupt(chained_req)
+            except Exception as exc:
+                self.record_diagnostic(key, stage='chained_interrupt', status='failed', error=str(exc), job=job)
+        return pub
+
+    def _start_cluster_seal(self, cur_epoch, *, reason='manual', request_id='', chained_interrupt_action=None):
+        """Internal helper to seal pending-cluster.json into Stage-2-only RoundStore 2PC WAL commit."""
+        with self.store._locked():
+            actual_epoch = self._save_epoch()
+            if cur_epoch != actual_epoch:
+                raise rr.ConflictError('存档已切换，无法落印旧场次')
+            state = self._read()
+            self._expire(state)
+            if any(j['status'] in ACTIVE for j in state['jobs'].values()):
+                raise rr.ConflictError('已有行动正在处理中，请稍候落印')
+            cl = scluster.load_cluster(self.root, save_epoch=actual_epoch)
+            if not cl.get('beats'):
+                return {'status': 'empty', 'cluster': scluster.cluster_summary(cl)}
+            bundle = scluster.build_batch_stage2_bundle(cl)
+            files = self.store._files()
+            rev = rr._revision(files)
+            cur_seg = ir.segment(self.root, files)
+            seg_id = str(cur_seg['id']) if cur_seg else ''
+            seal_req_id = str(request_id or '').strip() or ('seal-' + secrets.token_hex(8))
+            last_b = cl['beats'][-1]
+            last_b_msgs = last_b.get('messages') or []
+            last_b_offset = max(0, len(bundle['merged_messages']) - len(last_b_msgs))
+            last_b_rev = max(0, min(len(last_b_msgs), int(last_b.get('revealed') or 0)))
+            last_beat_pb = {
+                'offset': last_b_offset,
+                'revealed': last_b_offset + last_b_rev,
+                'completed': bool(last_b.get('completed')),
+            }
+            cp_job = {
+                'request_id': seal_req_id,
+                'save_epoch': actual_epoch,
+                'base_revision': rev,
+                'cluster_seal': True,
+                'cluster_beat_count': bundle['beat_count'],
+            }
+            cp_ctx = {
+                'location': cl.get('location') or '',
+                'cast': cl.get('cast') or [],
+                'cluster_seal': True,
+                'cluster_beat_count': bundle['beat_count'],
+            }
+            saved_cp = ir.save_stage1_checkpoint(self, seal_req_id, cp_job, cp_ctx, bundle['checkpoint'])
+            if not saved_cp:
+                raise rr.RoundError('场次落印断点校验未通过，无法发起结算')
+            agg_lev = sum(int((ws or {}).get('biz_leverage_cost') or 0) for ws in bundle.get('wager_stakes_list') or [])
+            agg_vig = sum(int((ws or {}).get('vigor_cost') or 0) for ws in bundle.get('wager_stakes_list') or [])
+            seal_meta = {
+                'reason': reason,
+                'cluster_seal': True,
+                'cluster_beat_count': bundle['beat_count'],
+                'provisional_stamina_used': bundle['total_provisional_cost'],
+                'provisional_vigor_used': bundle['total_provisional_vigor'],
+                'cluster_batch': bundle['checkpoint']['cluster_batch'],
+                'cluster_seal_playback': last_beat_pb,
+                'wager_stakes': {'biz_leverage_cost': agg_lev, 'vigor_cost': agg_vig} if (agg_lev or agg_vig) else None,
+            }
+            req_body = {
+                'request_id': seal_req_id,
+                'base_revision': rev,
+                'action': bundle['combined_input'],
+                'entry_mode': ir.MODE,
+                'save_epoch': actual_epoch,
+                'selection': {'segment_id': seg_id, 'option_id': 'CUSTOM'},
+            }
+        res = sp.create(
+            self,
+            req_body,
+            resume_stage2=True,
+            bypass_cluster=True,
+            cluster_seal_meta=seal_meta,
+        )
+        if isinstance(chained_interrupt_action, dict):
+            with self.store._locked():
+                st_c = self._read()
+                jb_c = st_c['jobs'].get(seal_req_id)
+                if isinstance(jb_c, dict):
+                    jb_c['chained_interrupt_action'] = copy.deepcopy(chained_interrupt_action)
+                    self._write(st_c)
+        task = (res or {}).get('task') or {}
+        self.hub.publish('task_state', {'request_id': seal_req_id, 'status': task.get('status'), 'cluster_seal': True}, wake_worker=True)
+        return {'status': 'sealing', 'request_id': seal_req_id, 'beat_count': bundle['beat_count'], 'task': task}
+
+    def seal_cluster(self, body):
+        """Seal all 1..N unsealed cluster beats into one atomic Stage 2 + RoundStore 2PC WAL commit."""
+        self.start()
+        body = body if isinstance(body, dict) else {}
+        rr._keys(body, {'save_epoch', 'reason', 'request_id'}, '场次落印结算', {'save_epoch'})
+        reason = str(body.get('reason') or 'manual').strip()
+        req_id = str(body.get('request_id') or '').strip()
+        return self._start_cluster_seal(body['save_epoch'], reason=reason, request_id=req_id)
+
+    def _dispatch_chained_interrupt(self, chained):
+        """Queue the player's follow-up interrupt action immediately after truncation completes."""
+        with self.store._locked():
+            files = self.store._files()
+            cur_epoch = self._save_epoch()
+            rev = rr._revision(files)
+            cl = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+            c_last = scluster.latest_beat(cl)
+            if c_last:
+                seg_id = c_last['id']
+            else:
+                seg = ir.segment(self.root, files)
+                seg_id = str(seg['id']) if seg else ''
+                if seg:
+                    tot_seg = len(seg.get('messages') or [])
+                    ir.update_playback(self.store, seg, tot_seg, False, allow_catchup=True)
+                    ir.update_playback(self.store, seg, tot_seg, True)
+            req = {
+                'request_id': str(chained.get('request_id') or ('int-' + secrets.token_hex(8))),
+                'base_revision': rev,
+                'action': str(chained.get('action') or '').strip(),
+                'entry_mode': ir.MODE,
+                'save_epoch': cur_epoch,
+                'selection': {'segment_id': seg_id, 'option_id': 'CUSTOM'},
+            }
+            if chained.get('operation'):
+                req['operation'] = chained['operation']
+        res = sp.create(self, req, interrupt_context=chained.get('interrupt_context'))
+        task = (res or {}).get('task') or {}
+        self.hub.publish('task_state', {'request_id': req['request_id'], 'status': task.get('status')}, wake_worker=(task.get('status') == 'queued'))
+        return res
+
+    def interrupt_turn(self, body):
+        """M2: Mid-scene seamless interrupt across preview (streaming), cluster_beat, or committed segments."""
+        self.start()
+        rr._keys(
+            body,
+            {'request_id', 'save_epoch', 'base_revision', 'target_kind', 'target_id', 'cut_after_index', 'action', 'operation'},
+            '句中打断',
+            {'request_id', 'save_epoch', 'target_kind', 'target_id', 'cut_after_index', 'action'},
+        )
+        t_kind = str(body.get('target_kind') or '').strip()
+        if t_kind not in ('preview', 'cluster_beat', 'committed'):
+            raise rr.RoundError('打断目标类型无效')
+        cut_idx = body.get('cut_after_index')
+        if type(cut_idx) is not int or cut_idx < 0:
+            raise rr.RoundError('打断句序号无效')
+        action_text = str(body.get('action') or '').strip()
+        rr._text(action_text, 'action', 2000)
+        follow_req_id = str(body['request_id']).strip()
+
+        # Path A1: Preview still generating/streaming -> tell worker to abort Stage 1 & cut at cut_idx
+        if t_kind == 'preview':
+            with self.store._locked():
+                cur_epoch = self._save_epoch()
+                if body['save_epoch'] != cur_epoch:
+                    raise rr.ConflictError('存档已切换，无法打断旧推演')
+                files = self.store._files()
+                cur_rev = rr._revision(files)
+                state = self._read()
+                job = state['jobs'].get(str(body['target_id']))
+                if not job or job.get('status') != 'generating':
+                    raise rr.ConflictError('当前流式推演已结束，请刷新后重试')
+                if body.get('base_revision') is not None and body.get('base_revision') not in (cur_rev, job.get('base_revision'), job.get('working_revision')):
+                    raise rr.ConflictError('存档状态已更新，请刷新后重试')
+                if job.get('interrupt_cut'):
+                    raise rr.ConflictError('当前推演已登记句中打断，请等待截断完成')
+                with self._stream_lock:
+                    pv = self._stream_preview.get(job['request_id'])
+                    pv_msgs = list((pv or {}).get('messages') or [])
+                if cut_idx >= len(pv_msgs):
+                    raise rr.RoundError('打断位置超出已显示句数')
+                last_msg = pv_msgs[cut_idx]
+                int_ctx = {
+                    'cut_at_index': cut_idx,
+                    'cut_speaker': str(last_msg.get('speaker') or '旁白'),
+                    'cut_line': str(last_msg.get('text') or '')[:160],
+                    'reason': '玩家在话音未落时当场打断，未读后文已完全作废',
+                }
+                job['interrupt_cut'] = {
+                    'cut_after_index': cut_idx,
+                    'chained_request': {
+                        'request_id': follow_req_id,
+                        'action': action_text,
+                        'operation': body.get('operation'),
+                        'interrupt_context': int_ctx,
+                    },
+                }
+                self._write(state)
+            self.hub.publish('task_interrupt', {'request_id': body['target_id'], 'cut_after_index': cut_idx}, wake_worker=True)
+            return {'status': 'interrupting', 'mode': 'live_cut', 'kept_count': cut_idx + 1}
+
+        # Path A2: Unsealed cluster beat -> validate follow-up BEFORE mutating pending-cluster.json!
+        if t_kind == 'cluster_beat':
+            follow_op = body.get('operation')
+            raw_cl_backup = None
+            need_auto_seal = False
+            with self.store._locked():
+                cur_epoch = self._save_epoch()
+                if body['save_epoch'] != cur_epoch:
+                    raise rr.ConflictError('存档已切换，无法打断旧拍')
+                files = self.store._files()
+                rev = rr._revision(files)
+                if not body.get('base_revision') or body.get('base_revision') != rev:
+                    raise rr.ConflictError('存档状态已更新，请刷新后重试')
+                state = self._read()
+                self._expire(state)
+                if any(j['status'] in ACTIVE for j in state['jobs'].values()):
+                    raise rr.ConflictError('已有行动正在处理中')
+                cl_now = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+                target_beat = scluster.latest_beat(cl_now)
+                if not target_beat or str(target_beat.get('id')) != str(body['target_id']):
+                    raise rr.ConflictError('未找到可截断的缓冲段落')
+                orig_msgs_cl = target_beat.get('messages') or []
+                if not (0 <= cut_idx < len(orig_msgs_cl)):
+                    raise rr.ConflictError('打断位置越界')
+                if follow_op is not None:
+                    ir.operation(self.root, files, follow_op, action_text, True)
+                follow_sel_chk = {'segment_id': target_beat['id'], 'option_id': 'CUSTOM'}
+                cost_chk = sp.quote(
+                    self.root, files, follow_sel_chk, action_text, follow_op,
+                    provisional_vigor_used=int(cl_now.get('provisional_vigor_used') or 0),
+                )
+                story_prefs_cl = ir.load_story_prefs(self.root)
+                is_hard_follow = scluster.is_hard_operation(follow_op)
+                at_soft_limit = len(cl_now.get('beats') or []) >= int(cl_now.get('soft_limit') or scluster.DEFAULT_SOFT_LIMIT)
+                if is_hard_follow or at_soft_limit or story_prefs_cl.get('settlement_cadence', 'cluster') != 'cluster':
+                    need_auto_seal = True
+                else:
+                    cur_st_cl, _, _ = save_store.load_bundle(self.root, files)
+                    cur_loc_cl = str(((cur_st_cl.get('presence') or {}).get('徐志北') or {}).get('location') or '')
+                    chk_cl = scluster.can_append_beat(
+                        cl_now,
+                        real_stamina=sp.stamina(self.root, files),
+                        next_cost=int(cost_chk.get('total') or 0),
+                        has_hard_op=False,
+                        location=cur_loc_cl,
+                    )
+                    if not chk_cl['allow']:
+                        if chk_cl['reason'] == 'insufficient_stamina':
+                            raise rr.RoundError(chk_cl['detail'])
+                        raise rr.ConflictError(chk_cl['detail'])
+                raw_cl_backup = copy.deepcopy(cl_now)
+                try:
+                    new_cl, cut_beat = scluster.truncate_beat_messages(self.root, cur_epoch, str(body['target_id']), cut_idx)
+                except ValueError as exc:
+                    raise rr.ConflictError(str(exc)) from exc
+                last_msg = (cut_beat.get('messages') or [{}])[-1]
+                int_ctx = {
+                    'cut_at_index': cut_idx,
+                    'cut_speaker': str(last_msg.get('speaker') or '旁白'),
+                    'cut_line': str(last_msg.get('text') or '')[:160],
+                    'reason': '玩家在话音未落时当场打断，未读后文已完全作废',
+                }
+                summary = scluster.cluster_summary(new_cl)
+            follow_body = {
+                'request_id': follow_req_id,
+                'base_revision': rev,
+                'action': action_text,
+                'entry_mode': ir.MODE,
+                'save_epoch': cur_epoch,
+                'selection': {'segment_id': cut_beat['id'], 'option_id': 'CUSTOM'},
+            }
+            if follow_op is not None:
+                follow_body['operation'] = follow_op
+            try:
+                if need_auto_seal:
+                    chained_payload = {
+                        'request_id': follow_req_id,
+                        'action': action_text,
+                        'operation': follow_op,
+                        'interrupt_context': int_ctx,
+                    }
+                    seal_res = self._start_cluster_seal(cur_epoch, reason='interrupt_seal', chained_interrupt_action=chained_payload)
+                    self.hub.publish('cluster_updated', {'cluster': summary, 'beat_id': cut_beat['id'], 'reason': 'interrupt_cut'})
+                    return {
+                        'status': 'interrupted',
+                        'mode': 'cluster_cut_seal',
+                        'kept_count': cut_idx + 1,
+                        'task': seal_res.get('task'),
+                        'cluster': summary,
+                    }
+                res = sp.create(self, follow_body, interrupt_context=int_ctx)
+            except Exception:
+                if raw_cl_backup is not None:
+                    scluster.save_cluster(self.root, raw_cl_backup)
+                raise
+            self.hub.publish('cluster_updated', {'cluster': summary, 'beat_id': cut_beat['id'], 'reason': 'interrupt_cut'})
+            task = (res or {}).get('task') or {}
+            self.hub.publish('task_state', {'request_id': follow_req_id, 'status': task.get('status')}, wake_worker=(task.get('status') == 'queued'))
+            return {'status': 'interrupted', 'mode': 'cluster_cut', 'kept_count': cut_idx + 1, 'task': task, 'cluster': summary}
+
+        # Path B: Already committed segment (not yet completed) -> validate BEFORE rollback + Stage-2-Only truncated commit + chain
+        experimental = getattr(self, 'experimental', None)
+        from contextlib import nullcontext
+        exp_ctx = experimental.lock if experimental is not None else nullcontext()
+        with exp_ctx:
+            with self.store._locked():
+                cur_epoch = self._save_epoch()
+                if body['save_epoch'] != cur_epoch:
+                    raise rr.ConflictError('存档已切换，请刷新后重试')
+                files = self.store._files()
+                cur_rev = rr._revision(files)
+                if not body.get('base_revision') or body.get('base_revision') != cur_rev:
+                    raise rr.ConflictError('存档状态已更新，请刷新后重试')
+                state = self._read()
+                self._expire(state)
+                self._assert_idle_for_save_mutation(state, experimental, '句中打断回滚')
+                cur_seg = ir.segment(self.root, files)
+                if not cur_seg or str(cur_seg.get('id')) != str(body['target_id']):
+                    raise rr.ConflictError('目标段落已变更，无法打断')
+                prog = ir.playback(self.root, cur_seg)
+                if prog['completed']:
+                    raise rr.ConflictError('本段已演播完毕，请直接落子回应')
+                orig_msgs = list(cur_seg.get('messages') or [])
+                if cut_idx >= len(orig_msgs) - 1:
+                    raise rr.RoundError('已读到末句，无需截断')
+                cleaner = self._load_cleaner_module()
+                undo_snaps = cleaner.list_undo_snapshots(self.root)
+                if not undo_snaps or str((cur_seg.get('selection') or {}).get('option_id') or '').upper() == 'BEGIN':
+                    raise rr.ConflictError('当前段落无前序撤回快照（开局序章无法句中回滚打断）')
+                if body.get('operation') is not None:
+                    ir.operation(self.root, files, body.get('operation'), action_text, True)
+                kept_msgs = orig_msgs[:cut_idx + 1]
+                last_msg = kept_msgs[-1]
+                orig_input = str(cur_seg.get('input') or '继续当前剧情')
+                orig_op = copy.deepcopy(cur_seg.get('operation'))
+                orig_opt_id = str((cur_seg.get('selection') or {}).get('option_id') or 'CUSTOM')
+                orig_dec = cur_seg.get('decision') or {
+                    'prompt': '你当场打断了对方，接下来怎么做？',
+                    'options': [
+                        {'id': 'A', 'text': '顺势稳住场面。'},
+                        {'id': 'B', 'text': '继续追问细节。'},
+                        {'id': 'C', 'text': '强势主导局势。'},
+                    ],
+                }
+                orig_audit = cur_seg.get('audit') if isinstance(cur_seg.get('audit'), dict) else {}
+                orig_cluster_seal = bool(orig_audit.get('cluster_seal') or isinstance(orig_audit.get('cluster_batch'), dict))
+                orig_beat_cnt = max(1, int(orig_audit.get('cluster_beat_count') or ((orig_audit.get('cluster_batch') or {}).get('beat_count')) or 1)) if orig_cluster_seal else 1
+                orig_job_b = state['jobs'].get(str(cur_seg.get('id') or '')) if isinstance(state.get('jobs'), dict) else None
+                orig_cost = cur_seg.get('cost') if isinstance(cur_seg.get('cost'), dict) else {}
+                orig_cb = orig_audit.get('cluster_batch') if isinstance(orig_audit.get('cluster_batch'), dict) else {}
+                orig_prov_stamina = int(orig_cost.get('provisional_stamina_used') or orig_cb.get('total_provisional_cost') or orig_cost.get('total') or 0)
+                orig_prov_vigor = int(orig_cost.get('provisional_vigor_used') or orig_cb.get('total_provisional_vigor') or 0)
+                orig_wager_stakes = copy.deepcopy(
+                    (orig_job_b.get('wager_stakes') if isinstance(orig_job_b, dict) else None)
+                    or orig_audit.get('wager_stakes')
+                    or cur_seg.get('wager_stakes')
+                )
+                orig_wager_verdict = copy.deepcopy(
+                    (orig_job_b.get('wager_verdict') if isinstance(orig_job_b, dict) else None)
+                    or orig_audit.get('wager_verdict')
+                    or cur_seg.get('wager_verdict')
+                )
+                keep_bridge = {
+                    k: state[k]
+                    for k in ('bridge_monitor', 'bridge_seen', 'bridge_model', 'bridge_control', 'bridge_runners')
+                    if k in state
+                }
+                try:
+                    undo_res = cleaner.restore_latest_undo(self.root)
+                except (ValueError, RuntimeError) as exc:
+                    raise rr.ConflictError('无法回滚已落盘原幕进行零污染截断：' + str(exc)) from exc
+                if keep_bridge:
+                    fresh_state = self._read()
+                    fresh_state.update(keep_bridge)
+                    self._write(fresh_state)
+                self._clear_preview()
+                ir.clear_persona_correction(self.root)
+                sp.clear_shop_undo_record(self)
+                scluster.clear_cluster(self.root)
+                new_epoch = self._save_epoch()
+                new_files = self.store._files()
+                new_rev = rr._revision(new_files)
+                prev_seg = ir.segment(self.root, new_files)
+                prev_seg_id = str(prev_seg['id']) if prev_seg else ''
+                trunc_req_id = 'cut-' + secrets.token_hex(8)
+                trunc_script = scluster.rebuild_foreground_script(kept_msgs, orig_dec)
+                ts_ms = int(time.time() * 1000)
+                user_ts_ms = max(1, ts_ms - 10)
+                outcome_cp = {
+                    'type': 'committed',
+                    'status': 'completed',
+                    'userMessageTimestamp': user_ts_ms,
+                    'assistant': {'messageTimestamp': ts_ms},
+                }
+                trunc_cp = {
+                    'foreground_text': trunc_script,
+                    'foreground_messages': kept_msgs,
+                    'generation_ms': 0,
+                    'base_audit': {
+                        'api': 'agy_local_worker',
+                        'outcome': outcome_cp,
+                        'snapshot_message_timestamp': ts_ms,
+                        'tools': [],
+                        'read_passes': [{
+                            'outcome': copy.deepcopy(outcome_cp),
+                            'snapshot_message_timestamp': ts_ms,
+                            'tool_start': 0,
+                            'tool_count': 0,
+                        }],
+                    },
+                }
+                if orig_cluster_seal:
+                    trunc_cp['cluster_batch'] = {'beat_count': orig_beat_cnt, 'interrupted_cut': cut_idx + 1}
+                cp_job = {
+                    'request_id': trunc_req_id,
+                    'save_epoch': new_epoch,
+                    'base_revision': new_rev,
+                    **({'cluster_seal': True, 'cluster_beat_count': orig_beat_cnt} if orig_cluster_seal else {}),
+                }
+                cp_ctx = {
+                    'location': '',
+                    'cast': [],
+                    'command': orig_op,
+                    **({'cluster_seal': True, 'cluster_beat_count': orig_beat_cnt} if orig_cluster_seal else {}),
+                }
+                saved_cp = ir.save_stage1_checkpoint(self, trunc_req_id, cp_job, cp_ctx, trunc_cp)
+                if not saved_cp:
+                    raise rr.RoundError('回滚截断断点保存失败，请重试')
+                int_ctx = {
+                    'cut_at_index': cut_idx,
+                    'cut_speaker': str(last_msg.get('speaker') or '旁白'),
+                    'cut_line': str(last_msg.get('text') or '')[:160],
+                    'reason': '玩家在话音未落时当场打断，未读后文已彻底回滚作废',
+                }
+                trunc_body = {
+                    'request_id': trunc_req_id,
+                    'base_revision': new_rev,
+                    'action': orig_input,
+                    'entry_mode': ir.MODE,
+                    'save_epoch': new_epoch,
+                    'selection': {'segment_id': prev_seg_id, 'option_id': orig_opt_id} if prev_seg_id else {'segment_id': '', 'option_id': 'BEGIN'},
+                }
+                if orig_op is not None:
+                    trunc_body['operation'] = orig_op
+        trunc_seal_meta = {
+            'interrupted_by_player': True,
+            'cluster_batch': {'interrupted_cut': cut_idx + 1, **({'beat_count': orig_beat_cnt} if orig_cluster_seal else {})},
+            **({
+                'cluster_seal': True,
+                'cluster_beat_count': orig_beat_cnt,
+                'provisional_stamina_used': orig_prov_stamina,
+                'provisional_vigor_used': orig_prov_vigor,
+            } if orig_cluster_seal else {}),
+            **({'wager_stakes': orig_wager_stakes} if isinstance(orig_wager_stakes, dict) and orig_wager_stakes else {}),
+            **({'wager_verdict': orig_wager_verdict} if isinstance(orig_wager_verdict, dict) and orig_wager_verdict else {}),
+        }
+        res = sp.create(
+            self,
+            trunc_body,
+            resume_stage2=True,
+            bypass_cluster=True,
+            cluster_seal_meta=trunc_seal_meta,
+        )
+        with self.store._locked():
+            st2 = self._read()
+            jb2 = st2['jobs'].get(trunc_req_id)
+            if isinstance(jb2, dict):
+                jb2['chained_interrupt_action'] = {
+                    'request_id': follow_req_id,
+                    'action': action_text,
+                    'operation': body.get('operation'),
+                    'interrupt_context': int_ctx,
+                }
+                self._write(st2)
+        self.hub.publish('save_reset', {'save_epoch': new_epoch, 'reason': 'interrupt_rollback'})
+        self.hub.publish('task_state', {'request_id': trunc_req_id, 'status': (res.get('task') or {}).get('status')}, wake_worker=True)
+        return {'status': 're_settling_cut', 'mode': 'committed_rollback_cut', 'save_epoch': new_epoch, 'kept_count': cut_idx + 1, 'task': res.get('task')}
+
+    def micro_beat(self, body):
+        """M3: System 1 zero-stamina 1-2s fast micro-probe (max 3 per turn gap, strictly read-only)."""
+        self.start()
+        rr._keys(body, {'save_epoch', 'text'}, '轻探快聊', {'save_epoch', 'text'})
+        text = str(body.get('text') or '').strip()
+        rr._text(text, 'text', 240)
+        esc = mi.detect_escalation_intent(text)
+        if esc.get('escalate'):
+            return {'escalate': True, 'consumed': False, 'reason': esc['reason'], 'matched': esc.get('matched', '')}
+        with self.store._locked():
+            cur_epoch = self._save_epoch()
+            if body['save_epoch'] != cur_epoch:
+                raise rr.ConflictError('存档已切换，请刷新页面')
+            state_jobs = self._read()
+            self._expire(state_jobs)
+            if any(j['status'] in ACTIVE for j in state_jobs['jobs'].values()):
+                raise rr.ConflictError('当前有主线行动处理中，请稍候轻探')
+            files = self.store._files()
+            bundle_state, _, _ = save_store.load_bundle(self.root, files)
+            cl = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+            c_last = scluster.latest_beat(cl)
+            cur_seg = ir.segment(self.root, files)
+            anchor_id = str((c_last['id'] if c_last else (cur_seg['id'] if cur_seg else '')) or '')
+            pres = bundle_state.get('presence') or {}
+            loc = str((pres.get('徐志北') or {}).get('location') or '')
+            cast_all = [h for h in save_store.HEROINES if str((pres.get(h) or {}).get('location') or '') == loc]
+            if str((bundle_state.get('vigilance') or {}).get('位置') or '') == loc:
+                cast_all.append('徐承邺')
+            cast = save_store.room_actors(bundle_state.get('intimate') or {}, cast_all)
+            micro_st = mi.load_micro_state(self.root, save_epoch=cur_epoch, anchor_id=anchor_id or None, location=loc or None)
+            if len(micro_st.get('items') or []) >= mi.MAX_MICRO_BEATS_PER_GAP:
+                return {
+                    'escalate': True,
+                    'consumed': False,
+                    'reason': f'本轮幕间轻探已满 {mi.MAX_MICRO_BEATS_PER_GAP} 拍，请转为正式行动由主模型推进并结算。',
+                }
+            recent_src = (c_last or cur_seg or {}).get('messages') or []
+            if c_last:
+                revealed_n = len(recent_src) if c_last.get('completed') else max(0, int(c_last.get('revealed') or 0))
+            elif cur_seg:
+                prog_mb = ir.playback(self.root, cur_seg)
+                revealed_n = len(recent_src) if prog_mb.get('completed') else max(0, int(prog_mb.get('revealed') or 0))
+            else:
+                revealed_n = 0
+            visible_src = recent_src[:revealed_n]
+            recent_lines = [
+                f"{m.get('speaker') or '旁白'}：{ir.sc.strip_dialogue_subtext(str(m.get('text') or '')).strip()}"
+                for m in visible_src[-3:]
+                if isinstance(m, dict) and m.get('kind') != 'thought'
+            ]
+            intimate_active = bool((bundle_state.get('intimate') or {}).get('scene_active'))
+            panels_mb = bundle_state.get('panels') if isinstance(bundle_state.get('panels'), dict) else {}
+            defense_hints = {}
+            for cname in cast:
+                if cname in save_store.HEROINES:
+                    tp = panels_mb.get(cname) if isinstance(panels_mb.get(cname), dict) else {}
+                    shame_v = int(tp.get('羞耻', 70) or 0)
+                    passive_v = int(tp.get('被动', 0) or 0)
+                    defense_hints[cname] = (
+                        '未破防（防线完好，守礼法分寸，禁越界暧昧或主动交底）'
+                        if (passive_v < 4 or shame_v >= 65)
+                        else '防线已松动（仍须严守人设称谓与未解锁暗线）'
+                    )
+                elif cname == '徐承邺':
+                    defense_hints[cname] = '防线完好（豪门长兄审视分寸）'
+            secrets_unlocked = tuple((bundle_state.get('mechanics') or {}).get('secrets_unlocked') or ())
+            sys_prompt, user_content = mi.build_micro_beat_prompt(
+                self.root, bundle_state,
+                location=loc, cast=cast, recent_lines=recent_lines,
+                player_text=text, prior_micro_items=micro_st.get('items') or [],
+                defense_hints=defense_hints,
+                intimate_active=intimate_active,
+            )
+        aux_res = self._dispatch_aux_to_worker(
+            'micro_beat',
+            'secondary',
+            sys_prompt,
+            user_content,
+            timeout=20.0,
+            op_label='快拍轻探',
+            no_loss_note='（未消耗体力）',
+        )
+        if not aux_res.get('claimed'):
+            raise rr.ConflictError('高速快通道 Worker 离线，请直接通过正式行动推进')
+        if aux_res.get('error'):
+            if 'fast_api_unconfigured' in str(aux_res['error']):
+                return {'escalate': True, 'consumed': False, 'fast_lane_available': False, 'reason': '未配置独立高速副模型 HTTP API，已自动切换为正式主模型推进。'}
+            raise rr.RoundError(str(aux_res['error']))
+        try:
+            parsed = mi.parse_and_guard_micro_reply(
+                self.root, loc, cast, aux_res.get('text') or '', secrets_unlocked=secrets_unlocked,
+            )
+        except ValueError as exc:
+            raise rr.RoundError('快拍轻探未通过校验：' + str(exc)) from exc
+        with self.store._locked():
+            if self._save_epoch() != cur_epoch:
+                raise rr.ConflictError('轻探期间存档已切换')
+            micro_st = mi.load_micro_state(self.root, save_epoch=cur_epoch, anchor_id=anchor_id or None, location=loc or None)
+            micro_st['save_epoch'] = cur_epoch
+            micro_st['anchor_id'] = anchor_id
+            micro_st['location'] = loc
+            entry = {
+                'id': 'mb-' + secrets.token_hex(4),
+                'input': text,
+                'messages': parsed['messages'],
+                'hint_escalate': parsed['hint_escalate'],
+                'duration_ms': int(aux_res.get('duration_ms') or 0),
+                'ts': time.time(),
+            }
+            micro_st['items'].append(entry)
+            micro_st = mi.save_micro_state(self.root, micro_st)
+        return {
+            'ok': True,
+            'escalate': bool(parsed['hint_escalate']),
+            'consumed': True,
+            'entry': entry,
+            'count': len(micro_st['items']),
+            'limit': mi.MAX_MICRO_BEATS_PER_GAP,
+            'items': micro_st['items'],
+        }
+
+    def phone_view(self):
+        """M3: Read-only 3-in-1 Diegetic Phone view (Threads + Dark Mirror Cameras + Schedule Radar)."""
+        self.start()
+        with self.store._locked():
+            files = self.store._files()
+            cur_epoch = self._save_epoch()
+            bundle_state, _, _ = save_store.load_bundle(self.root, files)
+            cur_seg = ir.segment(self.root, files)
+            if cur_seg:
+                pb_pv = ir.playback(self.root, cur_seg)
+                if pb_pv.get('completed'):
+                    mi.sync_story_phone_events(self.root, cur_epoch, [cur_seg], bundle_state)
+                elif int(pb_pv.get('revealed') or 0) > 0:
+                    partial_seg_pv = {
+                        **cur_seg,
+                        'messages': list(cur_seg.get('messages') or [])[:int(pb_pv['revealed'])],
+                        '_partial_sync': True,
+                    }
+                    mi.sync_story_phone_events(self.root, cur_epoch, [partial_seg_pv], bundle_state)
+            pres = bundle_state.get('presence') or {}
+            p_loc = str((pres.get('徐志北') or {}).get('location') or '')
+            rt_clock = (bundle_state.get('runtime') or {}).get('clock') or {'day': 1, 'time': '12:00'}
+            weekday = str((bundle_state.get('runtime') or {}).get('weekday') or '')
+            radar = ir.build_schedule_radar(bundle_state, pres, rt_clock, weekday, p_loc)
+            return mi.build_phone_view(
+                self.root,
+                cur_epoch,
+                bundle_state,
+                schedule_radar=radar,
+                presence=pres,
+                player_location=p_loc,
+                fast_lane_available=self._fast_lane_available(),
+            )
+
+    def phone_message(self, body):
+        """M3: Send a WeChat message to an offstage heroine via fast model (max 2 per gap)."""
+        self.start()
+        rr._keys(body, {'save_epoch', 'contact', 'text'}, '手机发信', {'save_epoch', 'contact', 'text'})
+        contact = str(body.get('contact') or '').strip()
+        text = str(body.get('text') or '').strip()
+        rr._text(text, 'text', 160)
+        if contact not in save_store.HEROINES:
+            raise rr.RoundError('当前仅支持给场外女主主动发微信')
+        esc_phone = mi.detect_phone_escalation_intent(text)
+        if esc_phone.get('escalate'):
+            raise rr.RoundError(esc_phone['reason'])
+        slot_reserved = False
+        cur_epoch = ''
+        anchor_id = ''
+        with self.store._locked():
+            cur_epoch = self._save_epoch()
+            if body['save_epoch'] != cur_epoch:
+                raise rr.ConflictError('存档已切换，请刷新手机界面')
+            state_jobs = self._read()
+            self._expire(state_jobs)
+            if any(j['status'] in ACTIVE for j in state_jobs['jobs'].values()):
+                raise rr.ConflictError('当前有主线行动处理中，请稍候发信')
+            files = self.store._files()
+            bundle_state, _, _ = save_store.load_bundle(self.root, files)
+            pres = bundle_state.get('presence') or {}
+            p_loc = str((pres.get('徐志北') or {}).get('location') or '')
+            c_loc = str((pres.get(contact) or {}).get('location') or '')
+            if c_loc == p_loc:
+                raise rr.RoundError(f'{contact}此刻就在你身边，请当面交流')
+            cl = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+            c_last = scluster.latest_beat(cl)
+            cur_seg = ir.segment(self.root, files)
+            anchor_id = str((c_last['id'] if c_last else (cur_seg['id'] if cur_seg else '')) or '')
+            try:
+                prt = mi.reserve_phone_send_slot(self.root, cur_epoch, anchor_id=anchor_id)
+                slot_reserved = True
+            except ValueError as exc:
+                raise rr.RoundError(str(exc)) from exc
+            clock = (bundle_state.get('runtime') or {}).get('clock') or {'day': 1, 'time': '12:00'}
+            clock_label = f"第{clock.get('day', 1)}天 {clock.get('time', '12:00')}"
+            recent_thread = list((prt.get('threads') or {}).get(contact) or [])
+            secrets_unlocked = tuple((bundle_state.get('mechanics') or {}).get('secrets_unlocked') or ())
+            tp_phone = ((bundle_state.get('panels') or {}).get(contact) or {}) if isinstance(bundle_state.get('panels'), dict) else {}
+            defense_intact = bool(int(tp_phone.get('被动', 0) or 0) < 4 or int(tp_phone.get('羞耻', 70) or 0) >= 65)
+            sys_prompt, user_content = mi.build_phone_reply_prompt(
+                contact, c_loc, clock, text, recent_thread, defense_intact=defense_intact,
+            )
+        try:
+            aux_res = self._dispatch_aux_to_worker(
+                'phone_reply',
+                'secondary',
+                sys_prompt,
+                user_content,
+                timeout=20.0,
+                op_label='微信回信',
+                no_loss_note='（未消耗体力）',
+            )
+            if not aux_res.get('claimed'):
+                raise rr.ConflictError('高速快通道 Worker 离线，暂无法实时收到微信回复')
+            if aux_res.get('error'):
+                if 'fast_api_unconfigured' in str(aux_res['error']):
+                    raise rr.RoundError('请先在连接面板配置独立高速副模型 HTTP API 以启用实时微信回复')
+                raise rr.RoundError(str(aux_res['error']))
+            try:
+                parsed = mi.parse_phone_reply(self.root, contact, c_loc, aux_res.get('text') or '', secrets_unlocked=secrets_unlocked)
+            except ValueError as exc:
+                raise rr.RoundError(str(exc)) from exc
+            with self.store._locked():
+                if self._save_epoch() != cur_epoch:
+                    raise rr.ConflictError('发信期间存档已切换')
+                mi.record_phone_exchange(
+                    self.root, cur_epoch,
+                    contact=contact, player_text=text, reply_text=parsed['reply'],
+                    clock_label=clock_label, anchor_id=anchor_id,
+                )
+                slot_reserved = False
+            return {'ok': True, 'reply': parsed['reply'], 'mood': parsed['mood'], 'phone': self.phone_view()}
+        finally:
+            if slot_reserved and cur_epoch:
+                try:
+                    with self.store._locked():
+                        if self._save_epoch() == cur_epoch:
+                            mi.release_phone_send_slot(self.root, cur_epoch, anchor_id=anchor_id)
+                except Exception:
+                    pass
+
+    def phone_disposition(self, body):
+        """M3: Mark thread read, read-ignore, or mute-flip incoming call and bridge to Zone 2."""
+        self.start()
+        rr._keys(body, {'save_epoch', 'contact', 'disposition'}, '手机处置', {'save_epoch', 'contact', 'disposition'})
+        with self.store._locked():
+            cur_epoch = self._save_epoch()
+            if body['save_epoch'] != cur_epoch:
+                raise rr.ConflictError('存档已切换，请刷新')
+            try:
+                mi.record_phone_disposition(
+                    self.root, cur_epoch,
+                    contact=str(body['contact']),
+                    disposition=str(body['disposition']),
+                )
+            except ValueError as exc:
+                raise rr.RoundError(str(exc)) from exc
+        return {'ok': True, 'phone': self.phone_view()}
+
+    def wager_preview(self, body):
+        """M4: Evaluate if action hits the 4 high-tension Scale Wager triggers and return odds + legal stakes."""
+        self.start()
+        rr._keys(
+            body,
+            {'save_epoch', 'action', 'selection', 'operation', 'daily_tactic', 'selected_stakes'},
+            '天平称重预览',
+            {'save_epoch', 'action'},
+        )
+        with self.store._locked():
+            cur_epoch = self._save_epoch()
+            if body['save_epoch'] != cur_epoch:
+                raise rr.ConflictError('存档已切换，请刷新')
+            prefs = ir.load_story_prefs(self.root)
+            if not prefs.get('scale_wager_enabled', True):
+                return {'triggered': False, 'disabled': True}
+            files = self.store._files()
+            bundle_state, _, _ = save_store.load_bundle(self.root, files)
+            cl = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+            return sw.build_wager_preview(
+                bundle_state,
+                action=str(body.get('action') or ''),
+                selection=body.get('selection'),
+                operation=body.get('operation'),
+                daily_tactic=str(body.get('daily_tactic') or ''),
+                selected_stakes=body.get('selected_stakes') if isinstance(body.get('selected_stakes'), list) else None,
+                provisional_vigor_used=int(cl.get('provisional_vigor_used') or 0),
+                provisional_leverage_used=int(cl.get('provisional_leverage_used') or 0),
+            )
+
+    def wager_roll(self, body):
+        """M4: Execute server-authoritative Roll-Before-Narrate and issue a single-use wager ticket."""
+        self.start()
+        rr._keys(
+            body,
+            {'save_epoch', 'base_revision', 'action', 'selection', 'operation', 'daily_tactic', 'selected_stakes'},
+            '天平称重落锤',
+            {'save_epoch', 'base_revision', 'action', 'selection'},
+        )
+        with self.store._locked():
+            cur_epoch = self._save_epoch()
+            if body['save_epoch'] != cur_epoch:
+                raise rr.ConflictError('存档已切换，请刷新')
+            files = self.store._files()
+            rev = rr._revision(files)
+            if body['base_revision'] != rev:
+                raise rr.ConflictError('局面已变动，请重新评估天平')
+            bundle_state, _, _ = save_store.load_bundle(self.root, files)
+            cl = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+            act_sig = rr._digest(rr._json({
+                'action': str(body.get('action') or ''),
+                'selection': body.get('selection'),
+                'operation': body.get('operation'),
+            }))[:24]
+            try:
+                ticket = sw.roll_wager_ticket(
+                    self.root,
+                    bundle_state,
+                    save_epoch=cur_epoch,
+                    base_revision=rev,
+                    action_sig=act_sig,
+                    action=str(body.get('action') or ''),
+                    selection=body.get('selection'),
+                    operation=body.get('operation'),
+                    daily_tactic=str(body.get('daily_tactic') or ''),
+                    selected_stakes=body.get('selected_stakes') if isinstance(body.get('selected_stakes'), list) else None,
+                    provisional_vigor_used=int(cl.get('provisional_vigor_used') or 0),
+                    provisional_leverage_used=int(cl.get('provisional_leverage_used') or 0),
+                )
+            except ValueError as exc:
+                raise rr.RoundError(str(exc)) from exc
+            return {'ok': True, 'ticket': ticket}
 
 
 _ERROR_LOG_LOCK = threading.Lock()
@@ -4036,6 +5423,38 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/worker/<key>/heartbeat')
     def heartbeat(key):
         return jsonify(service.heartbeat(key, body().get('lease')))
+
+    @app.post('/api/story/cluster/seal')
+    def story_cluster_seal():
+        return jsonify(service.seal_cluster(body()))
+
+    @app.post('/api/story/interrupt')
+    def story_interrupt():
+        return jsonify(service.interrupt_turn(body()))
+
+    @app.post('/api/story/micro-beat')
+    def story_micro_beat():
+        return jsonify(service.micro_beat(body()))
+
+    @app.get('/api/story/phone')
+    def story_phone_get():
+        return jsonify(service.phone_view())
+
+    @app.post('/api/story/phone/message')
+    def story_phone_message():
+        return jsonify(service.phone_message(body()))
+
+    @app.post('/api/story/phone/disposition')
+    def story_phone_disposition():
+        return jsonify(service.phone_disposition(body()))
+
+    @app.post('/api/story/wager/preview')
+    def story_wager_preview():
+        return jsonify(service.wager_preview(body()))
+
+    @app.post('/api/story/wager/roll')
+    def story_wager_roll():
+        return jsonify(service.wager_roll(body()))
 
     @app.post('/api/story/worker/<key>/result')
     def result(key):

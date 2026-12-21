@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import scene_cluster as scluster  # noqa: E402
 import story_compiler as sc  # noqa: E402
 import voice_director as vd  # noqa: E402
 
@@ -179,6 +180,16 @@ def default_config() -> dict:
         'fusion': {
             'target': 'secondary',
             'timeout_seconds': 90,
+        },
+        'micro_beat': {
+            'provider': 'follow_settlement',
+            'protocol': 'openai',
+            'base_url': '',
+            'api_key': '',
+            'model_id': '',
+            'max_tokens': 360,
+            'temperature': 0.65,
+            'timeout_seconds': 18,
         },
         'voice_director': {
             'mode': 'off',
@@ -2393,9 +2404,10 @@ class AgyStoryWorker:
         started_at_ms = int(time.time() * 1000)
         is_fresh = self._ensure_session_for_task(task)
 
-        # Heartbeat daemon keeps lease alive and detects server-side cancellation immediately
+        # Heartbeat daemon keeps lease alive and detects server-side cancellation/interrupt immediately
         hb_stop = threading.Event()
         cancel_event = threading.Event()
+        interrupt_state: dict = {'requested': False, 'cut_after': None, 'last_parsed': []}
 
         def _hb_loop():
             while not hb_stop.wait(10.0):
@@ -2406,6 +2418,12 @@ class AgyStoryWorker:
                         body={'lease': lease},
                         timeout=10,
                     )
+                    if isinstance(hb_res, dict) and hb_res.get('interrupt_requested'):
+                        interrupt_state['requested'] = True
+                        interrupt_state['cut_after'] = hb_res.get('interrupt_cut_after')
+                        _log(f'任务 {key[:10]} 收到句中打断指令 (cut_after={interrupt_state["cut_after"]})，立即中止剩余 Stage 1 生成')
+                        cancel_event.set()
+                        return
                     if isinstance(hb_res, dict) and hb_res.get('status') not in (None, 'generating', 'validating'):
                         _log(f'任务 {key[:10]} 状态变为 {hb_res.get("status")}，立即中止当前生成')
                         cancel_event.set()
@@ -2519,12 +2537,17 @@ class AgyStoryWorker:
                     if voice_director_pending:
                         s_body['voice_director_pending'] = True
                     try:
-                        self._worker_http(
+                        s_res = self._worker_http(
                             f'/api/story/worker/{urllib.parse.quote(key, safe="")}/stream',
                             method='POST',
                             body=s_body,
                             timeout=10,
                         )
+                        if isinstance(s_res, dict) and s_res.get('interrupt_requested'):
+                            interrupt_state['requested'] = True
+                            interrupt_state['cut_after'] = s_res.get('interrupt_cut_after')
+                            _log(f'流式推送收到句中打断指令 (cut_after={interrupt_state["cut_after"]})，立即中止剩余生成')
+                            cancel_event.set()
                     except Exception as exc:
                         if 'HTTP 409' in str(exc) or '已失效' in str(exc):
                             if not cancel_event.is_set():
@@ -2637,32 +2660,55 @@ class AgyStoryWorker:
                     if len(parsed) > last_pushed_count or (parsed and now - last_push_at >= 0.18):
                         last_pushed_count = len(parsed)
                         last_push_at = now
+                        interrupt_state['last_parsed'] = list(parsed)
                         push_preview('streaming', parsed)
 
                 push_preview('thinking', [])
-                turn_res = self.session.send_turn(
-                    turn_prompt,
-                    timeout=float(self.cfg['primary'].get('turn_timeout_seconds') or 300),
-                    cancel_event=cancel_event,
-                    on_thinking=_on_thinking,
-                    on_delta=_on_delta,
-                )
-                fg_text = turn_res['text']
-                gen_ms = int(turn_res['duration_ms'])
-                gen_passes = 1
-                usage = turn_res.get('usage') or {}
-                _log(
-                    f'Stage 1 完成 ({gen_ms}ms, in={usage.get("input_tokens", 0)}, '
-                    f'cache={usage.get("cache_read_tokens", 0)}, out={usage.get("output_tokens", 0)})'
-                )
-                final_msgs = sc.parse_stream_story(
-                    fg_text,
-                    allowed_speakers=allowed_speakers,
-                    partial=False,
-                    allow_missing_decision=True,
-                    allow_player_dialogue=allow_player_dlg,
-                    max_player_dialogue=max_player_dlg,
-                )['messages']
+                stage1_interrupted = False
+                try:
+                    turn_res = self.session.send_turn(
+                        turn_prompt,
+                        timeout=float(self.cfg['primary'].get('turn_timeout_seconds') or 300),
+                        cancel_event=cancel_event,
+                        on_thinking=_on_thinking,
+                        on_delta=_on_delta,
+                    )
+                    fg_text = turn_res['text']
+                    gen_ms = int(turn_res['duration_ms'])
+                    gen_passes = 1
+                    usage = turn_res.get('usage') or {}
+                    _log(
+                        f'Stage 1 完成 ({gen_ms}ms, in={usage.get("input_tokens", 0)}, '
+                        f'cache={usage.get("cache_read_tokens", 0)}, out={usage.get("output_tokens", 0)})'
+                    )
+                    final_msgs = sc.parse_stream_story(
+                        fg_text,
+                        allowed_speakers=allowed_speakers,
+                        partial=False,
+                        allow_missing_decision=True,
+                        allow_player_dialogue=allow_player_dlg,
+                        max_player_dialogue=max_player_dlg,
+                    )['messages']
+                except Exception as st1_exc:
+                    if interrupt_state.get('requested') and interrupt_state.get('last_parsed'):
+                        stage1_interrupted = True
+                        cut_n = interrupt_state.get('cut_after')
+                        raw_lp = list(interrupt_state['last_parsed'])
+                        if isinstance(cut_n, int) and 0 <= cut_n < len(raw_lp):
+                            final_msgs = raw_lp[:cut_n + 1]
+                        else:
+                            final_msgs = raw_lp
+                        now_ms = int(time.time() * 1000)
+                        turn_res = {'user_ts': started_at_ms, 'assistant_ts': now_ms, 'duration_ms': max(1, now_ms - started_at_ms)}
+                        gen_ms = int(turn_res['duration_ms'])
+                        gen_passes = 1
+                        fg_text = '\n'.join(
+                            ('[N] ' if m.get('kind') == 'narration' else f'[{str(m.get("kind","a"))[0].upper()}:{m.get("speaker","")}] ') + str(m.get('text') or '')
+                            for m in final_msgs
+                        )
+                        _log(f'Stage 1 句中打断截断完成 (kept={len(final_msgs)} 句，已省去后续生成)')
+                    else:
+                        raise st1_exc
 
                 delivered = dict(material['delivery'])
                 delivered['user_message_timestamp'] = int(turn_res['user_ts'])
@@ -2700,6 +2746,75 @@ class AgyStoryWorker:
                 'generation_ms': gen_ms,
                 'base_audit': base_audit,
             }
+
+            if interrupt_state.get('requested') and final_msgs:
+                cut_n_post = interrupt_state.get('cut_after')
+                if isinstance(cut_n_post, int) and 0 <= cut_n_post < len(final_msgs):
+                    final_msgs = list(final_msgs[:cut_n_post + 1])
+                    fg_text = scluster.rebuild_foreground_script(final_msgs, None)
+                    stage1_checkpoint = {
+                        'foreground_text': fg_text,
+                        'foreground_messages': final_msgs,
+                        'generation_ms': gen_ms,
+                        'base_audit': base_audit,
+                    }
+
+            # ---- M1/M2 Fast Cluster Path: skip Stage 2 ONLY when skip_stage2 is authorized (cluster mode) ----
+            if (not resumed_stage2) and bool(material.get('skip_stage2')):
+                parsed_full = sc.parse_stream_story(
+                    fg_text,
+                    allowed_speakers=allowed_speakers,
+                    partial=False,
+                    allow_missing_decision=True,
+                    allow_player_dialogue=allow_player_dlg,
+                    max_player_dialogue=max_player_dlg,
+                )
+                cl_body: dict = {
+                    'lease': lease,
+                    'cluster_stage1_only': True,
+                    'foreground_text': fg_text,
+                    'foreground_messages': final_msgs,
+                    'decision': parsed_full.get('decision'),
+                    'interrupted': bool(interrupt_state.get('requested')),
+                    'conversation_audit': {
+                        **base_audit,
+                        'completed_at': int(time.time() * 1000),
+                    },
+                    'timing': {
+                        'generation_ms': gen_ms,
+                        'settlement_ms': 0,
+                        'preflight_ms': 0,
+                        'generation_passes': gen_passes,
+                        'settlement_passes': 1,
+                    },
+                }
+                cl_res = self._worker_http(
+                    f'/api/story/worker/{urllib.parse.quote(key, safe="")}/result',
+                    method='POST',
+                    body=cl_body,
+                    timeout=30,
+                )
+                _log(f'场次连拍快出完成 (跳过 Stage 2, msgs={len(final_msgs)}, interrupted={bool(interrupt_state.get("requested"))})')
+                if isinstance(material.get('session_meta'), dict):
+                    sm = material['session_meta']
+                    self.live_meta['zone1_flags'] = sm.get('zone1_flags')
+                    self.live_meta['injected_refs'] = sm.get('injected_refs') or []
+                    self.live_meta['injected_guides'] = sm.get('injected_guides') or []
+                    self.live_meta['memory_fps'] = sm.get('memory_fps') or []
+                    self.live_meta['state_hashes'] = sm.get('state_hashes')
+                self.live_meta['turn_count'] = int(self.live_meta.get('turn_count') or 0) + 1
+                seq_cl = (cl_res.get('beat') or {}).get('sequence') if isinstance(cl_res, dict) else None
+                if isinstance(seq_cl, int):
+                    self.live_meta['last_committed_seq'] = seq_cl
+                tail_hook_cl = build_tail_hook(final_msgs)
+                if tail_hook_cl:
+                    self.live_meta['last_tail_hook'] = tail_hook_cl
+                self.live_meta['dirty'] = False
+                self.last_error = ''
+                return cl_res
+
+            if (not resumed_stage2) and bool(interrupt_state.get('requested')):
+                raise RuntimeError('__TASK_CANCELLED__')
 
             # ---- Stage 1.5: Parallel Zero-Block Voice Director ----
             v_ctx = material.get('voice_context') if isinstance(material.get('voice_context'), dict) else {}
@@ -3013,6 +3128,50 @@ class AgyStoryWorker:
             self.live_meta['dirty'] = True
             if err_msg == '__TASK_CANCELLED__' or cancel_event.is_set():
                 task_cancelled = True
+                if interrupt_state.get('requested') and stage1_checkpoint is not None:
+                    kept_msgs = list(stage1_checkpoint.get('foreground_messages') or [])
+                    cut_n_err = interrupt_state.get('cut_after')
+                    if isinstance(cut_n_err, int) and 0 <= cut_n_err < len(kept_msgs):
+                        kept_msgs = kept_msgs[:cut_n_err + 1]
+                    cut_fg = (
+                        scluster.rebuild_foreground_script(kept_msgs, None)
+                        if kept_msgs else str(stage1_checkpoint.get('foreground_text') or '')
+                    )
+                    int_body: dict = {
+                        'lease': lease,
+                        'interrupt_handled': True,
+                        'stage1_only': True,
+                        'status': 'interrupted',
+                        'foreground_text': cut_fg,
+                        'foreground_messages': kept_msgs,
+                        'stage1_checkpoint': {
+                            **stage1_checkpoint,
+                            'foreground_text': cut_fg,
+                            'foreground_messages': kept_msgs,
+                        },
+                        'conversation_audit': {
+                            **stage1_checkpoint['base_audit'],
+                            'completed_at': int(time.time() * 1000),
+                        },
+                        'timing': {
+                            'generation_ms': int(stage1_checkpoint.get('generation_ms') or 0),
+                            'settlement_ms': 0,
+                            'preflight_ms': 0,
+                            'generation_passes': 1,
+                            'settlement_passes': 1,
+                        },
+                    }
+                    try:
+                        self._worker_http(
+                            f'/api/story/worker/{urllib.parse.quote(key, safe="")}/result',
+                            method='POST',
+                            body=int_body,
+                            timeout=30,
+                        )
+                        _log(f'任务 {key[:10]} 句中打断后置 Stage 1 截断已上报服务端 (kept={len(kept_msgs)})')
+                    except Exception as rep_exc:
+                        _log(f'上报句中打断截断结果失败: {rep_exc}')
+                    return
                 _log(f'任务 {key[:10]} 已随取消请求中止并释放待命')
                 return
             low_err = err_msg.lower()
@@ -3058,7 +3217,30 @@ class AgyStoryWorker:
         kind = str(aux_task.get('kind') or 'item_fusion')
         t0 = time.monotonic()
         try:
-            if target == 'primary':
+            if kind in ('micro_beat', 'phone_reply'):
+                mb_cfg = dict(self.cfg.get('micro_beat') or {})
+                scfg = dict(self.cfg.get('settlement') or {})
+                if mb_cfg.get('provider') == 'custom':
+                    eff_cfg = dict(scfg)
+                    eff_cfg.update({k: v for k, v in mb_cfg.items() if v not in (None, '')})
+                else:
+                    eff_cfg = dict(scfg)
+                proto = str(eff_cfg.get('protocol') or 'openai').strip().lower()
+                model_id = str(eff_cfg.get('model_id') or '').strip()
+                if proto == 'antigravity' or not str(eff_cfg.get('api_key') or '').strip() or not model_id:
+                    raise RuntimeError('fast_api_unconfigured')
+                eff_cfg['temperature'] = float(mb_cfg.get('temperature') or 0.65)
+                eff_cfg['timeout_seconds'] = min(20, int(mb_cfg.get('timeout_seconds') or 18))
+                mb_max_tok = max(180, min(600, int(mb_cfg.get('max_tokens') or 360)))
+                _log(f'System 1 快通道[{kind}] -> {proto}/{model_id} (thinking=False, max_tokens={mb_max_tok})')
+                text = call_settlement_api(
+                    eff_cfg,
+                    sys_prompt,
+                    user_content,
+                    enable_thinking=False,
+                    max_tokens_override=mb_max_tok,
+                )
+            elif target == 'primary':
                 model_id = str((self.cfg.get('primary') or {}).get('model_id') or 'gemini-4-neon-high').strip()
                 proto = 'antigravity'
                 _log(f'旁路任务[{kind}] 使用主模型 antigravity/{model_id} (attempt={attempt})')

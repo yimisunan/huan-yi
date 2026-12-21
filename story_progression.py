@@ -4260,7 +4260,7 @@ def active_costs(root, files=None):
     return cost_profile(root,files)['costs']
 
 
-def stamina_guard_info(root, files=None):
+def stamina_guard_info(root, files=None, *, provisional_vigor_used=0):
     """Return intimate stamina floor guard state: during active sex with vigor >= 15, daily stamina never drops below floor (10)."""
     cfg = config(root)
     res = cfg.get('resource') or {}
@@ -4272,7 +4272,8 @@ def stamina_guard_info(root, files=None):
         st_obj, _, _ = save_store.load_bundle(Path(root), files)
         intl = st_obj.get('intimate') or {}
         hp = intl.get('host_phys') or {}
-        vigor = max(0, min(100, int(hp.get('vigor', 100) if hp.get('vigor') is not None else 100)))
+        raw_vigor = max(0, min(100, int(hp.get('vigor', 100) if hp.get('vigor') is not None else 100)))
+        vigor = max(0, raw_vigor - max(0, int(provisional_vigor_used or 0)))
         active = bool(intl.get('scene_active') and vigor >= min_vigor)
         return {'active': active, 'floor': floor, 'vigor': vigor, 'min_vigor': min_vigor}
     except Exception:
@@ -4290,13 +4291,34 @@ def apply_stamina_floor(current_stamina, raw_cost, guard):
     return min(cost, max(0, current_stamina - floor))
 
 
-def quote(root, files, selected, text, command=None):
+def quote(root, files, selected, text, command=None, *, cluster_seal_meta=None, provisional_vigor_used=None):
     config(root)
     if selected is None:
         raise rr.ConflictError('收费入口须绑定当前抉择，旧格式不可绕过')
     option=selected['option_id']
     runtime=state(root,files)
     current=stamina(root,files)
+    profile = cost_profile(root,files)
+    tier_costs = profile['costs']
+    is_cluster_seal = bool(isinstance(cluster_seal_meta, dict) and cluster_seal_meta.get('cluster_seal'))
+    if is_cluster_seal:
+        prov_total = max(0, int(cluster_seal_meta.get('provisional_stamina_used') or 0))
+        prov_vigor = max(0, int(cluster_seal_meta.get('provisional_vigor_used') or 0))
+        beat_count = max(1, int(cluster_seal_meta.get('cluster_beat_count') or 1))
+        guard = stamina_guard_info(root, files, provisional_vigor_used=prov_vigor)
+        amount = apply_stamina_floor(current, prov_total, guard) if guard['active'] else prov_total
+        if current < amount:
+            raise rr.RoundError('体力不足以结算本场交锋，请先恢复或调整状态')
+        return {
+            'status': 'active', 'scheme': 'fixed_tiers', 'kind': 'action', 'attribute': '体力',
+            'total': amount, 'before': current, 'after': current - amount, 'policy_version': 2,
+            'option_id': option, 'intimate_discount': profile['continuation'],
+            'endure_level': profile['endure_level'], 'before_law': profile['before_law'],
+            'tier_costs': tier_costs, 'stamina_guard': guard['active'],
+            'stamina_floor': guard['floor'], 'vigor_before': guard['vigor'],
+            'cluster_seal': True, 'cluster_beat_count': beat_count,
+            'provisional_stamina_used': prov_total, 'provisional_vigor_used': prov_vigor,
+        }
     match=PURE_ITEM.fullmatch(text) if option=='CUSTOM' else None
     item=command if command and command.get('code')=='use_recovery_item' else None
     if item:
@@ -4312,7 +4334,6 @@ def quote(root, files, selected, text, command=None):
             raise rr.RoundError('恢复份数与指令不一致')
         qty_m = int(match[2]) if match[2] else (int(item.get('quantity') or 1) if isinstance(item, dict) else 1)
         item={'code':'use_recovery_item','item_id':match[1],'quantity':qty_m}
-    profile = cost_profile(root,files)
     tired = runtime['phase']=='resting' or current < profile['minimum']
     if option=='REST' or (option=='BEGIN' and tired):
         if command or (option=='REST' and text!='继续休息'):
@@ -4329,8 +4350,13 @@ def quote(root, files, selected, text, command=None):
     else:
         kind='action'
         check_proposal(root,files,text)
-    tier_costs = profile['costs']
-    guard = stamina_guard_info(root, files)
+    if provisional_vigor_used is None:
+        try:
+            import scene_cluster as scluster
+            provisional_vigor_used = int(scluster.load_cluster(root).get('provisional_vigor_used') or 0)
+        except Exception:
+            provisional_vigor_used = 0
+    guard = stamina_guard_info(root, files, provisional_vigor_used=provisional_vigor_used)
     raw_amount = tier_costs.get(option, tier_costs['C']) if kind=='action' else 0
     amount = apply_stamina_floor(current, raw_amount, guard) if kind=='action' else 0
     if current < amount:
@@ -4410,6 +4436,15 @@ def commit_tasks(store, files, tasks):
 
 def reserve(service, tasks, job, files, cost):
     held=change_stamina(service.root,files,cost['after'])
+    w_stakes = job.get('wager_stakes')
+    if isinstance(w_stakes, dict) and (int(w_stakes.get('biz_leverage_cost') or 0) > 0 or int(w_stakes.get('vigor_cost') or 0) > 0):
+        try:
+            import scale_wager as sw
+            st_obj = json.loads(held[save_store.SAVE_STATE_PATH].decode('utf-8'))
+            sw.apply_wager_stakes_to_state(st_obj, w_stakes)
+            held[save_store.SAVE_STATE_PATH] = save_store._json_bytes(st_obj)
+        except Exception:
+            pass
     job['reservation']={
         'status':'held','quote':cost,
         'before_memory':base64.b64encode(files[rr.FILES[0]]).decode(),
@@ -4421,6 +4456,28 @@ def reserve(service, tasks, job, files, cost):
     tasks['jobs'][job['request_id']]=job;tasks['latest']=job['request_id']
     commit_tasks(service.store,held,tasks)
     return held
+
+
+def release_cluster_beat_reservation(service, tasks, job):
+    """Release per-beat escrow back to save_state when a beat is durably buffered in pending-cluster.json."""
+    reservation = job.get('reservation')
+    if reservation and reservation.get('status') == 'held':
+        files = service.store._files()
+        if rr._revision(files) != reservation['held_revision']:
+            raise rr.ConflictError('暂扣后存档已被外部修改，无法入队场次缓冲')
+        files[rr.FILES[0]] = base64.b64decode(reservation['before_memory'], validate=True)
+        if reservation.get('before_save_state') is not None:
+            files[save_store.SAVE_STATE_PATH] = base64.b64decode(reservation['before_save_state'], validate=True)
+        if rr._revision(files) != reservation['original_revision']:
+            raise rr.RecoveryError('释放缓冲暂扣时指纹校验失败')
+        reservation['status'] = 'buffered'
+        reservation.pop('before_memory', None)
+        reservation.pop('before_save_state', None)
+        job.update(status='committed', error='', lease=None, cluster_buffered=True)
+        commit_tasks(service.store, files, tasks)
+    else:
+        job.update(status='committed', error='', lease=None, cluster_buffered=True)
+        commit_tasks(service.store, service.store._files(), tasks)
 
 
 def refund(service,tasks,job,status,error):
@@ -5588,7 +5645,10 @@ def resolution(root,files,body):
         secrets_unlocked=secrets_pre,
     )
     tier_costs=active_costs(root,files)
-    guard=stamina_guard_info(root,files)
+    prov_vig_cost=max(0,int(cost.get('provisional_vigor_used') or 0))
+    wager_vig_deducted=max(0,int(cost.get('wager_vigor_cost') or 0))
+    un_deducted_prov_vigor=max(0,prov_vig_cost-wager_vig_deducted)
+    guard=stamina_guard_info(root,files,provisional_vigor_used=un_deducted_prov_vigor)
     # 进亲密首拍防断电保底：若本轮已切入 intimate_active 且亲密耐力 >= 阈值，当轮扣费同样享有防断电保底，避免刚入亲密即体力归零卡休整
     if (
         not guard.get('active')
@@ -5597,7 +5657,20 @@ def resolution(root,files,body):
         and int(guard.get('vigor', 0) or 0) >= int(guard.get('min_vigor', 15) or 15)
     ):
         guard = {**guard, 'active': True, 'entry_turn': True}
-    final_cost=apply_stamina_floor(cost['before'],tier_costs[value['category']],guard) if kind=='action' else 0
+    if cost.get('cluster_seal'):
+        beat_count = max(1, int(cost.get('cluster_beat_count') or 1))
+        prov_total = max(0, int(cost.get('provisional_stamina_used') or cost.get('total') or 0))
+        single_cat_cost = tier_costs.get(value['category'], prov_total)
+        if beat_count == 1:
+            raw_final = single_cat_cost
+        elif single_cat_cost * beat_count < prov_total:
+            raw_final = max(0, single_cat_cost * beat_count)
+        else:
+            raw_final = max(prov_total, single_cat_cost)
+        guarded_final = apply_stamina_floor(cost['before'], raw_final, guard) if kind == 'action' else 0
+        final_cost = min(cost['total'], max(0, guarded_final))
+    else:
+        final_cost=apply_stamina_floor(cost['before'],tier_costs[value['category']],guard) if kind=='action' else 0
     if final_cost>cost['total']:
         raise rr.ConflictError('实际费用超过预扣，终止本次结算')
     conditions = copy.deepcopy(value['conditions'])
@@ -7354,15 +7427,25 @@ def _is_v2_bridge_active(tasks):
     return (time.time() - float(rec_at)) < 600
 
 
-def create(service,body,retry_key=None,resume_stage2=False):
+def create(service,body,retry_key=None,resume_stage2=False,*,bypass_cluster=False,cluster_seal_meta=None,interrupt_context=None):
     service.start()
-    rr._keys(body,{'request_id','base_revision','action','model_key','entry_mode','operation','save_epoch','selection'},'提交',{'request_id','base_revision','action','entry_mode','save_epoch','selection'})
+    rr._keys(body,{'request_id','base_revision','action','model_key','entry_mode','operation','save_epoch','selection','wager_id'},'提交',{'request_id','base_revision','action','entry_mode','save_epoch','selection'})
     key=body['request_id'];action=body['action'];revision=body['base_revision']
     if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}',key):raise rr.RoundError('请求编号无效')
     rr._text(action,'action',2000)
     model_key=service._model_key(body);selected=body['selection'];command=body.get('operation')
+    wager_id = str(body.get('wager_id') or '').strip() if body.get('wager_id') else ''
     import interaction_runtime as ir
+    import scene_cluster as scluster
+    import micro_interaction as mi
+    import scale_wager as sw
     lazy_live_txt = False
+    pending_cluster_transcript = None
+    micro_beat_bridge = None
+    phone_bridge = None
+    wager_verdict = None
+    wager_stakes = None
+    skip_stage2_flag = False
     with service.store._locked():
         tasks=service._read();service._expire(tasks)
         lazy_live_txt = bool(getattr(service, '_v2_lazy_packet', False) or _is_v2_bridge_active(tasks))
@@ -7374,17 +7457,100 @@ def create(service,body,retry_key=None,resume_stage2=False):
         if any(j['status'] in {'preparing','queued','generating','validating','awaiting_review','refund_pending'} for j in tasks['jobs'].values()):raise rr.ConflictError('已有行动正在处理或等待退款恢复')
         files=service.store._files()
         if service._save_epoch()!=body['save_epoch'] or rr._revision(files)!=revision:raise rr.ConflictError('存档或选择已更新，请恢复当前段落')
-        ir.selection(service.root,files,selected,action,command)
-        cost=quote(service.root,files,selected,action,command)
+        cur_cluster = scluster.load_cluster(service.root, save_epoch=body['save_epoch'])
+        has_cluster = bool(cur_cluster.get('beats'))
+        is_cluster_seal = bool(isinstance(cluster_seal_meta, dict) and cluster_seal_meta.get('cluster_seal'))
+        if not bypass_cluster and has_cluster and scluster.is_hard_operation(command):
+            raise rr.ConflictError('涉及转场或道具操作，请先落印结算本场交锋 [cluster_seal_required]')
+        if not bypass_cluster and has_cluster and str((selected or {}).get('option_id') or '').upper() == 'REST':
+            raise rr.ConflictError('当前有未落印交锋，请先落印结算后再休息 [cluster_seal_required]')
+        ir.selection(service.root,files,selected,action,command,bypass_cluster=bypass_cluster,cluster_seal=is_cluster_seal)
+        cost=quote(
+            service.root,files,selected,action,command,
+            cluster_seal_meta=cluster_seal_meta,
+            provisional_vigor_used=int(cur_cluster.get('provisional_vigor_used') or 0),
+        )
         local = cost['kind'] in ('item','pause')
+        if not bypass_cluster and has_cluster and (local or cost['kind'] == 'rest'):
+            raise rr.ConflictError('当前有未落印交锋，请先落印结算后再执行补给、休息或暂停 [cluster_seal_required]')
         if cost['kind']=='item':
             command={'code':'use_recovery_item','item_id':cost['item']['item_id']}
             if int(cost['item'].get('quantity') or 1) > 1:
                 command['quantity']=int(cost['item']['quantity'])
         if command:ir.operation(service.root,files,command,action,True)
-        use_stage2_resume = bool(retry_key is not None and resume_stage2 and not local)
+        story_prefs = ir.load_story_prefs(service.root)
+        opt_id_upper = str((selected or {}).get('option_id') or '').upper()
+        cur_state_obj, _, _ = save_store.load_bundle(service.root, files)
+        cur_loc = str(((cur_state_obj.get('presence') or {}).get('徐志北') or {}).get('location') or '')
+        if (
+            not bypass_cluster
+            and not local
+            and not resume_stage2
+            and not command
+            and cost['kind'] == 'action'
+            and opt_id_upper != 'BEGIN'
+            and story_prefs.get('settlement_cadence', 'cluster') == 'cluster'
+        ):
+            chk = scluster.can_append_beat(
+                cur_cluster,
+                real_stamina=stamina(service.root, files),
+                next_cost=int(cost.get('total') or 0),
+                has_hard_op=bool(command),
+                location=cur_loc,
+            )
+            if not chk['allow']:
+                if chk['reason'] == 'insufficient_stamina':
+                    raise rr.RoundError(chk['detail'])
+                raise rr.ConflictError(chk['detail'] + ' [cluster_seal_required]')
+            skip_stage2_flag = True
+        if has_cluster and not bypass_cluster and not local and not skip_stage2_flag:
+            raise rr.ConflictError('当前有未落印交锋，请先落印结算后再切换单回合推演 [cluster_seal_required]')
+        if has_cluster and not bypass_cluster:
+            pending_cluster_transcript = scluster.build_pending_transcript_for_zone2(cur_cluster)
+        if not local and not bypass_cluster:
+            micro_beat_bridge = mi.build_micro_bridge_for_zone2(service.root, body['save_epoch'], location=cur_loc) or None
+            phone_bridge = mi.peek_phone_bridge(service.root, body['save_epoch']) or None
+        act_sig = ''
+        if wager_id and not local:
+            act_sig = rr._digest(rr._json({'action': action, 'selection': selected, 'operation': command}))[:24]
+            try:
+                ticket = sw.validate_wager_ticket(
+                    service.root,
+                    wager_id,
+                    save_epoch=body['save_epoch'],
+                    base_revision=revision,
+                    action_sig=act_sig,
+                )
+            except ValueError as exc:
+                raise rr.RoundError(str(exc)) from exc
+            wager_verdict = {
+                'wager_id': ticket['wager_id'],
+                'primary': ticket['primary'],
+                'primary_label': ticket['primary_label'],
+                'outcome': ticket['outcome'],
+                'outcome_label': ticket['outcome_label'],
+                'roll_val': ticket['roll_val'],
+                'directive': ticket['narrative_directive'],
+            }
+            wager_stakes = copy.deepcopy(ticket.get('stakes_committed') or {})
+        elif isinstance(cluster_seal_meta, dict):
+            if cluster_seal_meta.get('wager_stakes'):
+                wager_stakes = copy.deepcopy(cluster_seal_meta['wager_stakes'])
+            if cluster_seal_meta.get('wager_verdict'):
+                wager_verdict = copy.deepcopy(cluster_seal_meta['wager_verdict'])
+        if retry_key is not None and isinstance(existing, dict):
+            if not wager_verdict and isinstance(existing.get('wager_verdict'), dict):
+                wager_verdict = copy.deepcopy(existing['wager_verdict'])
+            if not wager_stakes and isinstance(existing.get('wager_stakes'), dict):
+                wager_stakes = copy.deepcopy(existing['wager_stakes'])
+            if not interrupt_context and isinstance(existing.get('interrupt_context'), dict):
+                interrupt_context = copy.deepcopy(existing['interrupt_context'])
+        if isinstance(cost, dict) and cost.get('cluster_seal'):
+            cost['wager_vigor_cost'] = max(0, int(((wager_stakes or {}).get('vigor_cost')) or 0))
+        use_stage2_resume = bool((retry_key is not None or bypass_cluster) and resume_stage2 and not local)
         if use_stage2_resume:
-            if ir.load_stage1_checkpoint(service, key, existing) is None:
+            cp_lookup = existing or {'request_id': key, 'save_epoch': body['save_epoch'], 'base_revision': revision}
+            if ir.load_stage1_checkpoint(service, key, cp_lookup) is None:
                 raise rr.RoundError('未找到可复用的前台剧情断点，请使用完整重推')
         else:
             ir.clear_stage1_checkpoint(service, key)
@@ -7393,7 +7559,24 @@ def create(service,body,retry_key=None,resume_stage2=False):
              'model_key':model_key,'operation':body.get('operation'),'save_epoch':body['save_epoch'],'selection':selected,
              'current_round':state(service.root,files)['memory_round'],'status':'preparing','attempt':(existing or {}).get('attempt',0),
              'created_at':__import__('time').time(),'error':'','lease':None,'cost_preview':cost,
-             'resume_stage2':use_stage2_resume,'has_stage1_checkpoint':use_stage2_resume}
+             'resume_stage2':use_stage2_resume,'has_stage1_checkpoint':use_stage2_resume,
+             'skip_stage2':skip_stage2_flag}
+        if wager_verdict:
+            job['wager_verdict'] = wager_verdict
+        if wager_stakes:
+            job['wager_stakes'] = wager_stakes
+        if interrupt_context:
+            job['interrupt_context'] = copy.deepcopy(interrupt_context)
+        if isinstance(cluster_seal_meta, dict):
+            if cluster_seal_meta.get('cluster_seal'):
+                job['cluster_seal'] = True
+                job['cluster_beat_count'] = max(1, int(cluster_seal_meta.get('cluster_beat_count') or 1))
+            if isinstance(cluster_seal_meta.get('cluster_batch'), dict):
+                job['cluster_batch'] = copy.deepcopy(cluster_seal_meta['cluster_batch'])
+            if isinstance(cluster_seal_meta.get('cluster_seal_playback'), dict):
+                job['cluster_seal_playback'] = copy.deepcopy(cluster_seal_meta['cluster_seal_playback'])
+            if cluster_seal_meta.get('interrupted_by_player'):
+                job['interrupted_by_player'] = True
         job.pop('refund',None);job.pop('receipt',None);job.pop('generation_model',None);job.pop('review',None)
         service._blob(key,'.assembled.json').unlink(missing_ok=True)
         if retry_key is None and str((selected or {}).get('option_id') or '') != 'BEGIN':
@@ -7406,6 +7589,18 @@ def create(service,body,retry_key=None,resume_stage2=False):
                     current_round=job['current_round'],
                 )
         reserve(service,tasks,job,files,cost)
+        if wager_id and not local:
+            try:
+                sw.consume_wager_ticket(
+                    service.root,
+                    wager_id,
+                    save_epoch=body['save_epoch'],
+                    base_revision=revision,
+                    action_sig=act_sig,
+                )
+            except ValueError as exc:
+                refund(service, tasks, job, 'failed', '天平检定票据核销失败：' + str(exc))
+                raise rr.RoundError(str(exc)) from exc
     try:
         prepared={'base_revision':job['working_revision'],'current_round':job['current_round'],
                   'snapshot':{n:data.decode() if data is not None else None for n,data in held_files(service,job).items()}}
@@ -7413,6 +7608,19 @@ def create(service,body,retry_key=None,resume_stage2=False):
             context={'protocol':3,'interaction_protocol':3,'entry_mode':ir.MODE,'audit':{n:rr._digest(service.store._path(n).read_bytes()) for n in ('story_progression.py','injection_core.py','txt文件/互动运行配置.json','txt文件/事件注册表.json')},'system_item':True,'command':command,'selection':selected}
         else:
             context=ir.packet(service,prepared,key,action,command,previous_error=previous_error,selected=selected,reservation=job['reservation'],lazy_live_txt=lazy_live_txt)
+            if pending_cluster_transcript:
+                context['pending_cluster_transcript'] = pending_cluster_transcript
+            if micro_beat_bridge:
+                context['micro_beat_bridge'] = micro_beat_bridge
+            if phone_bridge:
+                context['phone_bridge'] = phone_bridge
+            if interrupt_context:
+                context['interrupt_context'] = copy.deepcopy(interrupt_context)
+            if wager_verdict:
+                context['pre_turn_verdict'] = copy.deepcopy(wager_verdict)
+            if job.get('cluster_seal'):
+                context['cluster_seal'] = True
+                context['cluster_beat_count'] = max(1, int(job.get('cluster_beat_count') or 1))
         with service.store._locked():
             tasks=service._read();current=tasks['jobs'][key]
             if current['status']!='preparing' or current['reservation']!=job['reservation']:raise rr.ConflictError('任务已取消')
@@ -7472,7 +7680,26 @@ def retry(service,key,body):
         if 'model_key' in body and body.get('model_key') not in (None, ''):
             request['model_key']=service._model_key(body)
         wants_resume = bool(body.get('resume_stage2'))
-    return create(service,request,retry_key=key,resume_stage2=wants_resume)
+        preserved_interrupt_ctx = copy.deepcopy(job.get('interrupt_context')) if isinstance(job.get('interrupt_context'), dict) else None
+        preserved_cluster_meta = None
+        if job.get('cluster_seal') or job.get('interrupted_by_player') or isinstance(job.get('cluster_batch'), dict):
+            cp_q = (job.get('cost_preview') or {})
+            preserved_cluster_meta = {
+                'cluster_seal': bool(job.get('cluster_seal')),
+                'cluster_beat_count': max(1, int(job.get('cluster_beat_count') or cp_q.get('cluster_beat_count') or 1)),
+                'provisional_stamina_used': max(0, int(cp_q.get('provisional_stamina_used') or cp_q.get('total') or 0)),
+                'provisional_vigor_used': max(0, int(cp_q.get('provisional_vigor_used') or 0)),
+                'cluster_batch': copy.deepcopy(job.get('cluster_batch') or {}),
+                'cluster_seal_playback': copy.deepcopy(job.get('cluster_seal_playback')) if isinstance(job.get('cluster_seal_playback'), dict) else None,
+                'wager_stakes': copy.deepcopy(job.get('wager_stakes')) if isinstance(job.get('wager_stakes'), dict) else None,
+                'interrupted_by_player': bool(job.get('interrupted_by_player')),
+            }
+    return create(
+        service, request, retry_key=key, resume_stage2=wants_resume,
+        bypass_cluster=bool(preserved_cluster_meta),
+        cluster_seal_meta=preserved_cluster_meta,
+        interrupt_context=preserved_interrupt_ctx,
+    )
 
 
 def finish(service,key):
@@ -7549,6 +7776,14 @@ def _guard_deterministic_tx(service,body,required_keys,op_label,optional_keys=()
     payload_hash=rr._digest(rr._json({k:v for k,v in body.items() if k!='request_id'}))
     if body['save_epoch']!=service._save_epoch():
         raise rr.ConflictError('存档已切换，请刷新后再试')
+    try:
+        import scene_cluster as scluster
+        if scluster.has_pending_beats(service.root, service._save_epoch()):
+            raise rr.ConflictError('当前尚有未落印的本场交锋，请先落印结算后再执行此操作 [cluster_seal_required]')
+    except rr.ConflictError:
+        raise
+    except Exception:
+        pass
     ledger=service.store._ledger()
     previous=ledger['receipts'].get(key)
     if previous is not None:

@@ -1,0 +1,766 @@
+#!/usr/bin/env python3
+"""System 1 fast micro-interaction & Diegetic Phone backend module.
+
+Handles:
+1. Zero-stamina fast micro-beats (max 3 per turn gap) via secondary fast HTTP API,
+   strictly read-only (no stat/secret mutation), with escalation detection and
+   Zone 2 bridge synthesis.
+2. Three-in-one Diegetic Phone view & actions:
+   - Messages / Incoming Calls (story phone_msg sync + offstage heroine WeChat via
+     fast model + read-ignore / mute-flip dispositions)
+   - Dark Mirror Surveillance (deployed cameras/recorders + live remote_cast)
+   - Schedule Memo (SSOT reuse of interaction_runtime.build_schedule_radar)
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+import re
+import time
+
+import save_store
+import story_compiler as sc
+
+MICRO_BEATS_REL = '.round-runtime/story/micro-beats.json'
+PHONE_STATE_REL = '.round-runtime/story/phone-runtime.json'
+MAX_MICRO_BEATS_PER_GAP = 3
+MAX_PHONE_MESSAGES_PER_GAP = 2
+MAX_PHONE_THREAD_MESSAGES = 40
+
+HEROINE_VOICE_ANCHORS = {
+    '沈知韫': '40岁徐家董事长兼徐志北生母（常住徐家主宅）；清贵克制、端庄威严却暗藏偏宠；严禁自降辈分，严守K01亡夫遗嘱绝密',
+    '苏婉青': '24岁徐家大嫂（徐承邺妻子，常住市中心顶层公寓非主宅）；温婉娴静、含蓄试探、恪守叔嫂礼法分寸；未揭穿前绝不主动交底眼线委派',
+    '徐念薇': '23岁二姐/养姐（长徐志北三岁，绝非妹妹；校外画室/美院）；明艳清冷带点娇傲、嘴硬心软；严禁自称妹妹/小妹或喊志北哥哥，未揭穿前绝不主动吐露画作赞助暗箱',
+    '徐承邺': '25岁徐家养兄/大哥；沉稳克制、公事公办中带审视压迫感',
+}
+
+# Patterns indicating a substantive gameplay/escalation action that MUST go to the main model
+_ESCALATION_RE = re.compile(
+    r'(?:前往|去往|出门|离开|回(?:主宅|公寓|家|画室|公司|学校)|转场'
+    r'|脱(?:掉|下|去|了)|解开(?:扣子|衣|内衣|裙)|亲吻|强吻|吻住|压倒|按在(?:床上|墙上|沙发)'
+    r'|揉捏|抚摸(?:胸|臀|大腿|私处|下面)|进入|插入|内射|高潮|口交|指交'
+    r'|交付|送给|递给(?:她|他)|使用道具|安装(?:摄像头|录音)|部署|拆除|回收'
+    r'|亮牌|摊牌|揭穿|遗嘱|继承人|换穿|换上(?:那件|这件)|穿给我看'
+    r'|【商城定制】|使用恢复道具)',
+    re.I,
+)
+
+_PHONE_ESCALATION_RE = re.compile(
+    r'(?:脱掉|解开|亲吻|强吻|压倒|揉捏|抚摸|进入|插入|内射|高潮|口交|指交|穿给我看'
+    r'|使用道具|安装摄像头|部署|拆除|回收'
+    r'|遗嘱|继承人|亮牌|摊牌|揭穿)',
+    re.I,
+)
+
+_SU_FIRST_PERSON_MANOR_RE = re.compile(
+    r'(?:常住(?:在)?(?:徐家)?主宅|(?:一直|就)?住(?:在|进)(?:徐家)?主宅'
+    r'|(?:我在|自己在|婉青在|苏婉青在|回(?:到)?(?:我在|自己在)?)(?:徐家)?主宅[^。\n]{0,10}(?:卧室|房间)'
+    r'|回(?:到)?自己在(?:徐家)?主宅(?:的)?(?:卧室|房间))'
+)
+_SU_AT_MANOR_OWN_ROOM_RE = re.compile(r'回(?:到)?自己(?:的)?(?:卧室|房间)')
+_XNW_REVERSE_BROTHER_RE = re.compile(
+    r'哥哥|志北哥|(?<!二)(?:^|[，。！？、\s])哥(?=[，。！？、\s]|$)'
+)
+_XNW_SELF_SISTER_RE = re.compile(r'妹妹|小妹|养妹')
+
+
+def _check_persona_residence_kinship(
+    root: Path | str,
+    location: str,
+    cast: list[str],
+    messages: list[dict],
+) -> str | None:
+    """Reject Su Wanqing main-manor residence conflict and Xu Nianwei reverse kinship inversion."""
+    cast_set = set(cast or [])
+    for m in messages:
+        spk = str(m.get('speaker') or '').strip()
+        txt = sc.strip_dialogue_subtext(str(m.get('text') or '')).strip()
+        if not txt:
+            continue
+        if location == '徐家主宅' and (
+            sc._SU_RESIDENCE_CONFLICT_RE.search(txt)
+            or sc._SU_RESIDENCE_CONFLICT_RE.search(f'{spk}：{txt}')
+        ):
+            return '驻地红线拦截：苏婉青常住市中心顶层公寓而非徐家主宅'
+        if (spk == '苏婉青' or '苏婉青' in txt) and (
+            _SU_FIRST_PERSON_MANOR_RE.search(txt)
+            or (location == '徐家主宅' and _SU_AT_MANOR_OWN_ROOM_RE.search(txt))
+        ):
+            return '驻地红线拦截：苏婉青常住市中心顶层公寓而非徐家主宅'
+        if '徐念薇' in cast_set or spk == '徐念薇':
+            cleaned_txt = sc._XNW_CHENGYE_QUALIFIER_RE.sub('', txt)
+            if spk == '徐念薇' or '徐念薇' in cleaned_txt or '徐承邺' not in cast_set:
+                if _XNW_REVERSE_BROTHER_RE.search(cleaned_txt):
+                    return '辈分红线拦截：徐念薇为二姐/养姐，严禁喊徐志北哥哥或志北哥'
+                if _XNW_SELF_SISTER_RE.search(cleaned_txt):
+                    return '辈分红线拦截：徐念薇为二姐/养姐，严禁写成妹妹/小妹/养妹'
+    if location == '徐家主宅':
+        try:
+            g_res = sc.guardrail_check(root, location, list(cast or []), messages, '')
+            for w in (g_res.get('warnings') or ()):
+                if '驻地红线' in str(w):
+                    return str(w)
+        except Exception:
+            pass
+    return None
+
+
+def _atomic_write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.{time.time_ns()}.tmp')
+    raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    with open(tmp, 'wb') as fh:
+        fh.write(raw)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _read_json(path: Path) -> dict | None:
+    if not path.is_file():
+        return None
+    try:
+        val = json.loads(path.read_text(encoding='utf-8'))
+        return val if isinstance(val, dict) else None
+    except Exception:
+        return None
+
+
+def detect_escalation_intent(text: str) -> dict:
+    """Detect if player micro-beat text attempts an escalation/operation requiring the main model."""
+    clean = str(text or '').strip()
+    if not clean:
+        return {'escalate': False, 'reason': ''}
+    hit = _ESCALATION_RE.search(clean)
+    if hit:
+        return {
+            'escalate': True,
+            'matched': hit.group(0),
+            'reason': f'检测到实质推进/越界或道具转场意图（「{hit.group(0)}」），请转为正式行动由主模型完整演绎。',
+        }
+    return {'escalate': False, 'reason': ''}
+
+
+def detect_phone_escalation_intent(text: str) -> dict:
+    """Reject explicit sexual, item/surveillance, or will/showdown commands on WeChat fast lane."""
+    clean = str(text or '').strip()
+    if not clean:
+        return {'escalate': False, 'reason': ''}
+    hit = _PHONE_ESCALATION_RE.search(clean)
+    if hit:
+        return {
+            'escalate': True,
+            'matched': hit.group(0),
+            'reason': f'微信快通道不支持越界指令、道具部署或摊牌对峙（「{hit.group(0)}」），请当面通过主模型正式行动推进。',
+        }
+    return {'escalate': False, 'reason': ''}
+
+
+# ---------------- System 1 Micro-Beat Runtime State ----------------
+
+def _empty_micro_state(save_epoch: str = '', anchor_id: str = '', location: str = '') -> dict:
+    return {
+        'version': 1,
+        'save_epoch': str(save_epoch or ''),
+        'anchor_id': str(anchor_id or ''),
+        'location': str(location or ''),
+        'items': [],
+        'updated_at': time.time(),
+    }
+
+
+def load_micro_state(
+    root: Path | str,
+    save_epoch: str | None = None,
+    *,
+    anchor_id: str | None = None,
+    location: str | None = None,
+) -> dict:
+    p = Path(root) / MICRO_BEATS_REL
+    raw = _read_json(p)
+    if not raw or raw.get('version') != 1:
+        return _empty_micro_state(save_epoch or '', anchor_id or '', location or '')
+    if save_epoch is not None and str(raw.get('save_epoch') or '') != str(save_epoch):
+        clear_micro_state(root)
+        return _empty_micro_state(save_epoch, anchor_id or '', location or '')
+    if anchor_id is not None and raw.get('anchor_id') and str(raw.get('anchor_id')) != str(anchor_id):
+        clear_micro_state(root)
+        return _empty_micro_state(save_epoch or '', anchor_id, location or '')
+    if location is not None and raw.get('location') and str(raw.get('location')) != str(location):
+        clear_micro_state(root)
+        return _empty_micro_state(save_epoch or '', anchor_id or '', location)
+    items = raw.get('items') if isinstance(raw.get('items'), list) else []
+    raw['items'] = [x for x in items if isinstance(x, dict)]
+    return raw
+
+
+def save_micro_state(root: Path | str, state: dict) -> dict:
+    out = dict(state)
+    out['version'] = 1
+    out['updated_at'] = time.time()
+    _atomic_write_json(Path(root) / MICRO_BEATS_REL, out)
+    return out
+
+
+def clear_micro_state(root: Path | str) -> None:
+    try:
+        (Path(root) / MICRO_BEATS_REL).unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def build_micro_beat_prompt(
+    root: Path | str,
+    state: dict,
+    *,
+    location: str,
+    cast: list[str],
+    recent_lines: list[str],
+    player_text: str,
+    prior_micro_items: list[dict],
+    defense_hints: dict | None = None,
+    intimate_active: bool = False,
+) -> tuple[str, str]:
+    """Construct ultra-lightweight, zero-secret System 1 prompt for 1-2s fast reaction."""
+    cast_lines = []
+    for name in cast:
+        anchor = HEROINE_VOICE_ANCHORS.get(name, '克制自然、贴合豪门语境')
+        cast_lines.append(f'- {name}：{anchor}')
+    sys_prompt = (
+        '你是《深渊天平》现场快拍轻量应答器（System 1）。\n'
+        '硬性红线：\n'
+        '1. 仅输出一个合法裸 JSON 对象：{"messages":[{"kind":"action|dialogue|narration","speaker":"姓名或空串","text":"简短内容"}],"hint_escalate":false}\n'
+        '2. 最多输出 1～2 条短句（总计 ≤ 90 字），绝不替玩家做决定、绝不推进场景转场、绝不发生亲密越界升级。\n'
+        '3. speaker 只能是在场人物或空串（narration），严禁代写徐志北台词，[dialogue] 只写纯口语不加外层引号或动作旁白。\n'
+        '4. 严守称谓辈分铁律（徐念薇为二姐/养姐非妹妹，禁喊志北哥哥或自称妹妹/小妹）、各自驻地锁（苏婉青常住市中心顶层公寓非主宅）、'
+        '未破防前严禁越界暧昧或打破防线、严守 K01 遗嘱与 S01~S04 未解锁暗线。\n'
+        '5. 若玩家请求实质越界/交易/移动，将 hint_escalate 设为 true 并给出 1 句自然停顿提示。'
+    )
+    user_obj = {
+        'location': location,
+        'present_cast': cast_lines or ['当前独处'],
+        'defense_and_boundary': {
+            'scene_mode': '亲密中' if intimate_active else '未破防',
+            'cast_defense': dict(defense_hints) if isinstance(defense_hints, dict) else {},
+        },
+        'recent_context': recent_lines[-3:],
+        'prior_micro_exchanges': [
+            {'player': x.get('input', ''), 'reply': [m.get('text', '') for m in (x.get('messages') or [])]}
+            for x in (prior_micro_items or [])[-2:]
+        ],
+        'player_quick_probe': str(player_text or '').strip()[:240],
+    }
+    return sys_prompt, json.dumps(user_obj, ensure_ascii=False)
+
+
+def parse_and_guard_micro_reply(
+    root: Path | str,
+    location: str,
+    cast: list[str],
+    raw_text: str,
+    *,
+    secrets_unlocked: tuple[str, ...] = (),
+) -> dict:
+    """Parse fast-model JSON reply and enforce speaker, kinship, residence, and secret guardrails."""
+    text = str(raw_text or '').strip()
+    if text.startswith('```'):
+        text = re.sub(r'^```(?:json)?\s*', '', text)
+        text = re.sub(r'\s*```$', '', text).strip()
+    obj = None
+    try:
+        obj = json.loads(text)
+    except Exception:
+        m = re.search(r'\{[\s\S]*\}', text)
+        if m:
+            try:
+                obj = json.loads(m.group(0))
+            except Exception:
+                obj = None
+    if not isinstance(obj, dict):
+        raise ValueError('快通道返回格式无法解析')
+    raw_msgs = obj.get('messages')
+    if not isinstance(raw_msgs, list) or not raw_msgs:
+        raise ValueError('快通道未返回有效短句')
+    cast_set = set(cast or [])
+    cleaned: list[dict] = []
+    for row in raw_msgs[:2]:
+        if not isinstance(row, dict):
+            continue
+        kind = str(row.get('kind') or 'narration').strip()
+        if kind not in ('dialogue', 'action', 'narration'):
+            kind = 'narration'
+        spk = str(row.get('speaker') or '').strip()
+        body = str(row.get('text') or '').strip()
+        body = body.strip('「」“”"')
+        if not body:
+            continue
+        if len(body) > 160:
+            body = body[:158] + '…'
+        if kind == 'narration':
+            spk = ''
+        elif kind == 'dialogue':
+            if spk not in cast_set:
+                if len(cast_set) == 1:
+                    spk = next(iter(cast_set))
+                else:
+                    kind = 'narration'
+                    spk = ''
+        elif kind == 'action' and spk not in (cast_set | {'徐志北'}):
+            spk = '徐志北' if not cast_set else next(iter(cast_set))
+        cleaned.append({'kind': kind, 'speaker': spk, 'text': body})
+    if not cleaned:
+        raise ValueError('快通道返回内容为空')
+    guard = sc.guardrail_check_prefix(
+        root,
+        location,
+        list(cast or []),
+        cleaned,
+        secrets_unlocked=tuple(secrets_unlocked or ()),
+        allow_player_dialogue=False,
+        player_input='',
+    )
+    if not guard.get('ok'):
+        raise ValueError(guard.get('error') or '快通道输出触发红线守卫')
+    prk_err = _check_persona_residence_kinship(root, location, list(cast or []), cleaned)
+    if prk_err:
+        raise ValueError(prk_err)
+    return {
+        'messages': cleaned,
+        'hint_escalate': bool(obj.get('hint_escalate', False)),
+    }
+
+
+def build_micro_bridge_for_zone2(root: Path | str, save_epoch: str, location: str = '') -> list[dict]:
+    """Compress buffered micro-beats into a compact Zone 2 bridge for the next main turn."""
+    st = load_micro_state(root, save_epoch=save_epoch, location=location or None)
+    items = st.get('items') or []
+    if not items:
+        return []
+    out = []
+    for row in items[-MAX_MICRO_BEATS_PER_GAP:]:
+        replies = []
+        for m in row.get('messages') or []:
+            spk = m.get('speaker') or '旁白'
+            replies.append(f'{spk}：{m.get("text", "")}')
+        out.append({
+            'player_probe': str(row.get('input') or '')[:160],
+            'quick_reaction': ' / '.join(replies)[:220],
+        })
+    return out
+
+
+# ---------------- Diegetic Phone Runtime Engine ----------------
+
+def _empty_phone_runtime(save_epoch: str = '') -> dict:
+    return {
+        'version': 1,
+        'save_epoch': str(save_epoch or ''),
+        'threads': {},          # contact_name -> list of msg dicts
+        'pending_bridge': [],   # list of short summaries waiting for next main turn Zone 2
+        'sent_in_gap': 0,
+        'pending_sends': 0,
+        'gap_anchor_id': '',
+        'synced_seg_ids': [],
+        'updated_at': time.time(),
+    }
+
+
+def load_phone_runtime(root: Path | str, save_epoch: str | None = None) -> dict:
+    p = Path(root) / PHONE_STATE_REL
+    raw = _read_json(p)
+    if not raw or raw.get('version') != 1:
+        return _empty_phone_runtime(save_epoch or '')
+    if save_epoch is not None and str(raw.get('save_epoch') or '') != str(save_epoch):
+        clear_phone_runtime(root)
+        return _empty_phone_runtime(save_epoch)
+    raw.setdefault('threads', {})
+    raw.setdefault('pending_bridge', [])
+    raw.setdefault('sent_in_gap', 0)
+    raw.setdefault('pending_sends', 0)
+    raw.setdefault('gap_anchor_id', '')
+    raw.setdefault('synced_seg_ids', [])
+    return raw
+
+
+def save_phone_runtime(root: Path | str, data: dict) -> dict:
+    out = dict(data)
+    out['version'] = 1
+    out['updated_at'] = time.time()
+    _atomic_write_json(Path(root) / PHONE_STATE_REL, out)
+    return out
+
+
+def clear_phone_runtime(root: Path | str) -> None:
+    try:
+        (Path(root) / PHONE_STATE_REL).unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def consume_phone_bridge(root: Path | str, save_epoch: str, *, new_anchor_id: str = '') -> list[str]:
+    """Read pending phone action summaries for Zone 2; reset gap send quota on commit."""
+    rt = load_phone_runtime(root, save_epoch=save_epoch)
+    bridge = [str(x) for x in (rt.get('pending_bridge') or []) if str(x).strip()]
+    if new_anchor_id:
+        rt['pending_bridge'] = []
+        rt['sent_in_gap'] = 0
+        rt['pending_sends'] = 0
+        rt['gap_anchor_id'] = str(new_anchor_id)
+        save_phone_runtime(root, rt)
+    return bridge[-6:]
+
+
+def peek_phone_bridge(root: Path | str, save_epoch: str) -> list[str]:
+    rt = load_phone_runtime(root, save_epoch=save_epoch)
+    return [str(x) for x in (rt.get('pending_bridge') or []) if str(x).strip()][-6:]
+
+
+def sync_story_phone_events(
+    root: Path | str,
+    save_epoch: str,
+    recent_segments: list[dict],
+    state: dict,
+) -> dict:
+    """Ingest recent phone_msg / vigilance call cues into phone threads idempotently."""
+    rt = load_phone_runtime(root, save_epoch=save_epoch)
+    synced = set(str(x) for x in (rt.get('synced_seg_ids') or []))
+    changed = False
+    clock = ((state.get('runtime') or {}).get('clock') or {})
+    clock_label = f"第{clock.get('day', 1)}天 {clock.get('time', '12:00')}"
+    call_re = re.compile(r'(?:手机(?:震动|响|亮|屏幕)|来电|微信|发来(?:一条)?消息|短信|查岗)')
+
+    for seg in (recent_segments or [])[-4:]:
+        if not isinstance(seg, dict):
+            continue
+        seg_id = str(seg.get('id') or '')
+        if not seg_id or seg_id in synced:
+            continue
+        is_partial = bool(seg.get('_partial_sync'))
+        audit = seg.get('audit') if isinstance(seg.get('audit'), dict) else {}
+        droll = audit.get('director_roll') if isinstance(audit.get('director_roll'), dict) else {}
+        is_phone_channel = (droll.get('channel') == 'phone_msg') and not is_partial
+        msgs = seg.get('messages') or []
+        matched_line = ''
+        detected_contact = ''
+        for m in msgs:
+            if not isinstance(m, dict):
+                continue
+            txt = sc.strip_dialogue_subtext(str(m.get('text') or '')).strip()
+            if is_phone_channel or call_re.search(txt):
+                matched_line = txt
+                for who in ('徐承邺', '沈知韫', '苏婉青', '徐念薇'):
+                    if who in txt or any(alias in txt for alias in save_store.PERSON_REFERENCE_ALIASES.get(who, ())[:4]):
+                        detected_contact = who
+                        break
+                if matched_line:
+                    break
+        if matched_line and (is_phone_channel or detected_contact):
+            contact = detected_contact or '徐承邺'
+            thread = rt['threads'].setdefault(contact, [])
+            msg_id = f'story-{seg_id}'
+            if not any(x.get('id') == msg_id for x in thread):
+                is_call = ('来电' in matched_line or '电话' in matched_line or '查岗' in matched_line)
+                thread.append({
+                    'id': msg_id,
+                    'sender': contact,
+                    'kind': 'call' if is_call else 'text',
+                    'text': matched_line[:160],
+                    'clock': clock_label,
+                    'unread': True,
+                    'disposition': 'pending',
+                    'ts': time.time(),
+                })
+                del thread[:-MAX_PHONE_THREAD_MESSAGES]
+                changed = True
+        if not is_partial:
+            synced.add(seg_id)
+            changed = True
+    if changed:
+        rt['synced_seg_ids'] = list(synced)[-32:]
+        save_phone_runtime(root, rt)
+    return rt
+
+
+def phone_badge_summary(root: Path | str, save_epoch: str, state: dict) -> dict:
+    rt = load_phone_runtime(root, save_epoch=save_epoch)
+    unread = 0
+    has_incoming_call = False
+    for msgs in (rt.get('threads') or {}).values():
+        for m in msgs or []:
+            if isinstance(m, dict) and m.get('unread'):
+                unread += 1
+                if m.get('kind') == 'call' and m.get('disposition') == 'pending':
+                    has_incoming_call = True
+    deployed = ((state.get('items') or {}).get('deployed') or [])
+    camera_count = sum(
+        1 for item in deployed
+        if isinstance(item, dict) and save_store.device_channel(item) in ('video', 'audio')
+    )
+    return {
+        'unread': unread,
+        'has_incoming_call': has_incoming_call,
+        'camera_count': camera_count,
+        'pending_bridge_count': len(rt.get('pending_bridge') or []),
+    }
+
+
+def build_phone_view(
+    root: Path | str,
+    save_epoch: str,
+    state: dict,
+    *,
+    schedule_radar: dict,
+    presence: dict,
+    player_location: str,
+    fast_lane_available: bool = False,
+) -> dict:
+    """Build 3-in-1 Diegetic Phone payload (Threads + Dark Mirror Cameras + Schedule Memo)."""
+    rt = load_phone_runtime(root, save_epoch=save_epoch)
+    clock = ((state.get('runtime') or {}).get('clock') or {'day': 1, 'time': '12:00'})
+    weekday = str((state.get('runtime') or {}).get('weekday') or '')
+    contacts_order = ('沈知韫', '苏婉青', '徐念薇', '徐承邺')
+    threads_out = []
+    for who in contacts_order:
+        loc = ''
+        if who == '徐承邺':
+            loc = str((state.get('vigilance') or {}).get('位置') or '外地')
+        else:
+            p_row = presence.get(who) if isinstance(presence, dict) else {}
+            loc = str((p_row or {}).get('location') or '')
+        co_present = bool(loc and loc == player_location)
+        msgs = list((rt.get('threads') or {}).get(who) or [])
+        unread = sum(1 for m in msgs if isinstance(m, dict) and m.get('unread'))
+        threads_out.append({
+            'contact': who,
+            'location': loc,
+            'co_present': co_present,
+            'can_message': bool(who in save_store.HEROINES and not co_present),
+            'unread': unread,
+            'messages': msgs[-20:],
+        })
+
+    # Tab 2: Dark Mirror Surveillance (only video/audio channels; exclude aroma/status diffusers)
+    cameras_out = []
+    deployed = ((state.get('items') or {}).get('deployed') or [])
+    for item in deployed:
+        if not isinstance(item, dict):
+            continue
+        ch = save_store.device_channel(item)
+        if ch not in ('video', 'audio'):
+            continue
+        d_loc = str(item.get('location') or '')
+        remote_here = [
+            name for name in save_store.HEROINES
+            if str((presence.get(name) or {}).get('location') or '') == d_loc
+        ]
+        vig_loc = str((state.get('vigilance') or {}).get('位置') or '')
+        if vig_loc == d_loc:
+            remote_here.append('徐承邺')
+        cameras_out.append({
+            'item_id': str(item.get('id') or item.get('item_id') or ''),
+            'name': str(item.get('name') or '隐蔽装置'),
+            'channel': ch,
+            'location': d_loc,
+            'spot': str(item.get('spot') or '隐蔽角落'),
+            'hidden': bool(item.get('hidden', True)),
+            'installed_at': str(item.get('installed_at') or ''),
+            'remote_cast': remote_here,
+            'signal_live': True,
+        })
+
+    sent_in_gap = int(rt.get('sent_in_gap') or 0)
+    return {
+        'clock': clock,
+        'weekday': weekday,
+        'player_location': player_location,
+        'fast_lane_available': bool(fast_lane_available),
+        'sent_in_gap': sent_in_gap,
+        'max_send_per_gap': MAX_PHONE_MESSAGES_PER_GAP,
+        'threads': threads_out,
+        'cameras': cameras_out,
+        'schedule_radar': schedule_radar,
+        'badge': phone_badge_summary(root, save_epoch, state),
+    }
+
+
+def build_phone_reply_prompt(
+    contact: str,
+    contact_location: str,
+    clock: dict,
+    player_message: str,
+    recent_thread: list[dict],
+    *,
+    defense_intact: bool = True,
+) -> tuple[str, str]:
+    anchor = HEROINE_VOICE_ANCHORS.get(contact, '得体克制')
+    sys_prompt = (
+        f'你是《深渊天平》里的 {contact}，正在用手机微信回复徐志北。\n'
+        f'人设语气：{anchor}。\n'
+        '硬性规则：\n'
+        '1. 仅输出裸 JSON：{"reply":"1~2句自然微信文字（≤65字）","mood":"calm|warm|guarded|flustered"}\n'
+        '2. 符合你当下所在地点与时间，绝不编造新约定/转场。\n'
+        '3. 严守称谓辈分与驻地铁律（徐念薇为二姐/养姐非妹妹，禁喊志北哥哥或自称妹妹/小妹；苏婉青常住市中心顶层公寓非主宅）；'
+        '未破防前保持礼法分寸，绝不越界破防或泄露 K01 遗嘱与 S01~S04 未解锁暗线。'
+    )
+    user_obj = {
+        'contact': contact,
+        'defense_intact': bool(defense_intact),
+        'your_current_location': contact_location or '外出途中',
+        'clock': f"第{clock.get('day', 1)}天 {clock.get('time', '12:00')}",
+        'recent_messages': [
+            {'from': m.get('sender'), 'text': m.get('text')}
+            for m in (recent_thread or [])[-4:]
+        ],
+        'xu_zhibei_sent': str(player_message or '').strip()[:160],
+    }
+    return sys_prompt, json.dumps(user_obj, ensure_ascii=False)
+
+
+def parse_phone_reply(root: Path | str, contact: str, location: str, raw_text: str, secrets_unlocked=()) -> dict:
+    text = str(raw_text or '').strip()
+    if text.startswith('```'):
+        text = re.sub(r'^```(?:json)?\s*', '', text)
+        text = re.sub(r'\s*```$', '', text).strip()
+    obj = None
+    try:
+        obj = json.loads(text)
+    except Exception:
+        m = re.search(r'\{[\s\S]*\}', text)
+        if m:
+            try:
+                obj = json.loads(m.group(0))
+            except Exception:
+                obj = None
+    if not isinstance(obj, dict) or not str(obj.get('reply') or '').strip():
+        raise ValueError('手机回信格式无效')
+    reply = sc.strip_dialogue_subtext(str(obj['reply'])).strip().strip('「」“”"')[:100]
+    mood = str(obj.get('mood') or 'calm').strip()
+    if mood not in ('calm', 'warm', 'guarded', 'flustered'):
+        mood = 'calm'
+    msg_list = [{'kind': 'dialogue', 'speaker': contact, 'text': reply}]
+    guard = sc.guardrail_check_prefix(
+        root,
+        location,
+        [contact],
+        msg_list,
+        secrets_unlocked=tuple(secrets_unlocked or ()),
+        allow_player_dialogue=False,
+        player_input='',
+    )
+    if not guard.get('ok'):
+        raise ValueError(guard.get('error') or '手机回信触发暗线守卫')
+    prk_err = _check_persona_residence_kinship(root, location, [contact], msg_list)
+    if prk_err:
+        raise ValueError(prk_err)
+    return {'reply': reply, 'mood': mood}
+
+
+def reserve_phone_send_slot(
+    root: Path | str,
+    save_epoch: str,
+    *,
+    anchor_id: str = '',
+) -> dict:
+    """Atomically reserve one per-gap phone message slot (must be called under store._locked())."""
+    rt = load_phone_runtime(root, save_epoch=save_epoch)
+    if anchor_id and rt.get('gap_anchor_id') != anchor_id:
+        rt['gap_anchor_id'] = anchor_id
+        rt['sent_in_gap'] = 0
+        rt['pending_sends'] = 0
+    used = max(0, int(rt.get('sent_in_gap') or 0))
+    pending = max(0, int(rt.get('pending_sends') or 0))
+    if used + pending >= MAX_PHONE_MESSAGES_PER_GAP:
+        raise ValueError(f'本幕间已发送 {MAX_PHONE_MESSAGES_PER_GAP} 条微信，请先推进剧情后再联络')
+    rt['pending_sends'] = pending + 1
+    return save_phone_runtime(root, rt)
+
+
+def release_phone_send_slot(
+    root: Path | str,
+    save_epoch: str,
+    *,
+    anchor_id: str = '',
+) -> dict:
+    """Release an unused pending phone send slot on worker/validation error."""
+    rt = load_phone_runtime(root, save_epoch=save_epoch)
+    if anchor_id and rt.get('gap_anchor_id') and rt.get('gap_anchor_id') != anchor_id:
+        return rt
+    rt['pending_sends'] = max(0, int(rt.get('pending_sends') or 0) - 1)
+    return save_phone_runtime(root, rt)
+
+
+def record_phone_exchange(
+    root: Path | str,
+    save_epoch: str,
+    *,
+    contact: str,
+    player_text: str,
+    reply_text: str,
+    clock_label: str,
+    anchor_id: str = '',
+) -> dict:
+    rt = load_phone_runtime(root, save_epoch=save_epoch)
+    if anchor_id and rt.get('gap_anchor_id') != anchor_id:
+        rt['gap_anchor_id'] = anchor_id
+        rt['sent_in_gap'] = 0
+        rt['pending_sends'] = 0
+    thread = rt['threads'].setdefault(contact, [])
+    for m in thread:
+        if isinstance(m, dict):
+            m['unread'] = False
+    now = time.time()
+    thread.append({
+        'id': f'me-{int(now * 1000)}',
+        'sender': '徐志北',
+        'kind': 'text',
+        'text': player_text[:160],
+        'clock': clock_label,
+        'unread': False,
+        'disposition': 'sent',
+        'ts': now,
+    })
+    thread.append({
+        'id': f're-{int(now * 1000) + 1}',
+        'sender': contact,
+        'kind': 'text',
+        'text': reply_text[:120],
+        'clock': clock_label,
+        'unread': False,
+        'disposition': 'received',
+        'ts': now + 0.01,
+    })
+    del thread[:-MAX_PHONE_THREAD_MESSAGES]
+    rt['pending_sends'] = max(0, int(rt.get('pending_sends') or 0) - 1)
+    rt['sent_in_gap'] = int(rt.get('sent_in_gap') or 0) + 1
+    rt['pending_bridge'].append(f'【手机微信】徐志北给{contact}发消息「{player_text[:48]}」，{contact}回复「{reply_text[:60]}」。')
+    del rt['pending_bridge'][:-8]
+    return save_phone_runtime(root, rt)
+
+
+def record_phone_disposition(
+    root: Path | str,
+    save_epoch: str,
+    *,
+    contact: str,
+    disposition: str,
+) -> dict:
+    """Record mark_read / ignore_read / mute_flip on a contact thread and bridge to next turn."""
+    if disposition not in ('mark_read', 'ignore_read', 'mute_flip'):
+        raise ValueError('无效的手机处理方式')
+    rt = load_phone_runtime(root, save_epoch=save_epoch)
+    thread = rt['threads'].get(contact) or []
+    had_unread = False
+    for m in thread:
+        if isinstance(m, dict) and m.get('unread'):
+            had_unread = True
+            m['unread'] = False
+            m['disposition'] = disposition
+    if had_unread and disposition == 'ignore_read':
+        rt['pending_bridge'].append(f'【手机处置】徐志北查看了{contact}发来的消息，选择已读不回。')
+    elif had_unread and disposition == 'mute_flip':
+        rt['pending_bridge'].append(f'【手机处置】{contact}来电/发信时，徐志北直接静音并反扣手机暂不接听。')
+    del rt['pending_bridge'][:-8]
+    return save_phone_runtime(root, rt)
