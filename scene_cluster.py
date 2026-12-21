@@ -21,6 +21,7 @@ CLUSTER_REL_PATH = '.round-runtime/story/pending-cluster.json'
 CLUSTER_VERSION = 1
 DEFAULT_SOFT_LIMIT = 6
 WARM_GLOW_THRESHOLD = 4
+SHADOW_MINUTES_PER_BEAT = 3
 
 HARD_OPERATIONS = frozenset({
     'move_player',
@@ -141,11 +142,42 @@ def glow_state_for_count(count: int, soft_limit: int = DEFAULT_SOFT_LIMIT) -> st
     return 'quiet'
 
 
-def cluster_summary(cluster: dict) -> dict:
+_WEEKDAYS = ('周一', '周二', '周三', '周四', '周五', '周六', '周日')
+
+
+def compute_shadow_clock(base_clock: dict | None, beat_count: int, weekday: str = '') -> dict | None:
+    """Compute a non-authoritative optimistic clock offset during unsealed cluster beats."""
+    if not isinstance(base_clock, dict) or beat_count <= 0:
+        return None
+    try:
+        base_day = max(1, int(base_clock.get('day') or 1))
+        hh_s, mm_s = str(base_clock.get('time') or '12:00').split(':', 1)
+        tot = int(hh_s) * 60 + int(mm_s) + max(0, int(beat_count)) * SHADOW_MINUTES_PER_BEAT
+        day_delta = tot // (24 * 60)
+        day = base_day + day_delta
+        tot %= (24 * 60)
+        out = {
+            'day': day,
+            'time': f'{tot // 60:02d}:{tot % 60:02d}',
+            'estimated': True,
+            'offset_minutes': max(0, int(beat_count)) * SHADOW_MINUTES_PER_BEAT,
+        }
+        wd = str(weekday or '').strip()
+        if wd in _WEEKDAYS:
+            out['weekday'] = _WEEKDAYS[(_WEEKDAYS.index(wd) + day_delta) % 7]
+        elif wd:
+            out['weekday'] = wd
+        return out
+    except Exception:
+        return None
+
+
+def cluster_summary(cluster: dict, *, base_clock: dict | None = None, weekday: str = '') -> dict:
     beats = cluster.get('beats') if isinstance(cluster.get('beats'), list) else []
     cnt = len(beats)
     soft_limit = int(cluster.get('soft_limit') or DEFAULT_SOFT_LIMIT)
-    return {
+    shadow_ck = compute_shadow_clock(base_clock, cnt, weekday=weekday) if (cnt > 0 and base_clock) else None
+    out = {
         'active': cnt > 0,
         'count': cnt,
         'soft_limit': soft_limit,
@@ -157,7 +189,11 @@ def cluster_summary(cluster: dict) -> dict:
         'cast': list(cluster.get('cast') or []),
         'updated_at': float(cluster.get('updated_at') or 0.0),
         'beat_ids': [str(b.get('id') or '') for b in beats],
+        'shadow_minutes': cnt * SHADOW_MINUTES_PER_BEAT,
     }
+    if shadow_ck:
+        out['shadow_clock'] = shadow_ck
+    return out
 
 
 def can_append_beat(
@@ -383,14 +419,17 @@ def rebuild_foreground_script(messages: list[dict], decision: dict | None = None
     return '\n'.join(lines)
 
 
-def build_pending_transcript_for_zone2(cluster: dict, max_chars: int = 3200) -> list[dict]:
-    """Build compact chronological transcript of unsealed beats for Zone 2 continuity (subtext stripped)."""
+def build_pending_transcript_for_zone2(cluster: dict, max_chars: int = 4800) -> list[dict]:
+    """Build chronological transcript of unsealed beats with newest-first budget preservation.
+
+    Always preserves the most recent beats verbatim so a fresh session never suffers amnesia
+    about what just happened; older beats that exceed budget are compressed into 1-line summaries.
+    """
     import story_compiler as sc
     beats = cluster.get('beats') if isinstance(cluster.get('beats'), list) else []
     if not beats:
         return []
-    items: list[dict] = []
-    budget = max(400, int(max_chars))
+    full_entries: list[dict] = []
     for i, b in enumerate(beats, 1):
         lines = []
         for m in b.get('messages') or []:
@@ -405,18 +444,41 @@ def build_pending_transcript_for_zone2(cluster: dict, max_chars: int = 3200) -> 
                 continue
             prefix = '[N]' if k == 'narration' else f'[{k[0].upper()}:{spk}]'
             lines.append(f'{prefix} {txt}')
-        entry = {
+        full_entries.append({
             'beat': i,
             'player_input': str(b.get('input') or '')[:240],
             'interrupted': bool(b.get('interrupted')),
             'lines': lines,
-        }
+        })
+
+    budget = max(600, int(max_chars))
+    kept_rev: list[dict] = []
+    for rev_idx, entry in enumerate(reversed(full_entries)):
         est = len(json.dumps(entry, ensure_ascii=False))
-        if items and est > budget:
-            break
-        items.append(entry)
-        budget -= est
-    return items
+        if rev_idx == 0 or est <= budget:
+            kept_rev.append(entry)
+            budget = max(0, budget - est)
+        else:
+            lines = entry.get('lines') or []
+            if lines:
+                head = lines[0][:90]
+                tail = lines[-1][:90] if len(lines) > 1 else ''
+                summary = f'{head} … {tail}' if tail else head
+            else:
+                summary = ''
+            compact = {
+                'beat': entry['beat'],
+                'player_input': entry['player_input'][:120],
+                'interrupted': entry['interrupted'],
+                'summary': summary,
+                'compacted': True,
+            }
+            c_est = len(json.dumps(compact, ensure_ascii=False))
+            if c_est <= budget:
+                kept_rev.append(compact)
+                budget -= c_est
+    kept_rev.reverse()
+    return kept_rev
 
 
 def build_batch_stage2_bundle(cluster: dict) -> dict:
@@ -515,6 +577,12 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
             'total_provisional_vigor': total_provisional_vigor,
             'highest_category': highest_cat,
             'interrupted_count': sum(1 for b in beats if b.get('interrupted')),
+            'estimated_minutes': len(beats) * SHADOW_MINUTES_PER_BEAT,
+            'beat_summaries': [s[:90] for s in merged_inputs[:8]],
+            'settlement_note': (
+                f'本批合并结算 {len(beats)} 拍同场连续交锋（估算耗时约 {len(beats) * SHADOW_MINUTES_PER_BEAT} 分钟），'
+                f'请按全部 {len(beats)} 拍综合汇总完整事件、真实时间跨度与记忆。'
+            ),
         },
     }
     if voice_scripts_entries:

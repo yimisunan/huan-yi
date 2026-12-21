@@ -2329,6 +2329,8 @@ class StoryService:
                 cur_cluster = scluster.load_cluster(self.root, save_epoch=epoch)
                 if cur_cluster.get('beats'):
                     new_cl, popped = scluster.pop_last_beat(self.root, save_epoch=epoch)
+                    state['primary_session_nonce'] = secrets.token_hex(6)
+                    self._write(state)
                     self._clear_preview()
                     mi.clear_micro_state(self.root)
                     res_pop = {
@@ -2451,13 +2453,16 @@ class StoryService:
                     if raw_preview:
                         preview = dict(raw_preview)
             bundle_state_live, _, _ = save_store.load_bundle(self.root, files)
+            rt_live = (bundle_state_live.get('runtime') or {}) if isinstance(bundle_state_live, dict) else {}
+            base_clock_live = rt_live.get('clock')
+            weekday_live = str(rt_live.get('weekday') or '')
             anchor_id_live = str((cluster_beats[-1]['id'] if cluster_beats else (current['id'] if current else '')) or '')
             cur_loc_live = str(((bundle_state_live.get('presence') or {}).get('徐志北') or {}).get('location') or '')
             micro_st = mi.load_micro_state(self.root, save_epoch=cur_epoch, anchor_id=anchor_id_live or None, location=cur_loc_live or None)
             fast_ok = self._fast_lane_available()
             return {'world': world, 'settlement':settlement, 'playback': progress, 'history': history,
                     'has_older': has_older, 'stream_preview': preview,
-                    'cluster': scluster.cluster_summary(cluster),
+                    'cluster': scluster.cluster_summary(cluster, base_clock=base_clock_live, weekday=weekday_live),
                     'phone_badge': mi.phone_badge_summary(self.root, cur_epoch, bundle_state_live),
                     'micro_beats': {
                         'count': len(micro_st.get('items') or []),
@@ -3090,6 +3095,7 @@ class StoryService:
                        lease_until=time.time() + LEASE_SECONDS, attempt=job['attempt'] + 1)
             self._write(state)
             self._clear_preview(job['request_id'])
+            cur_epoch_claim = self._save_epoch()
             claimed = {'task': {'request_id': job['request_id'], 'lease': job['lease'],
                              'turns': context['turns'], 'model_key': model['key'] if model else None,
                               'previous_validation_error':context.get('previous_validation_error',''),
@@ -3098,7 +3104,10 @@ class StoryService:
                               'material_delivery_v2': 1 if job.get('entry_mode') == ir.MODE else 0,
                               'dual_stage_protocol': 1 if job.get('entry_mode') == ir.MODE else 0,
                               'resume_stage2': bool(job.get('resume_stage2')),
-                              'entry_mode': job.get('entry_mode'), 'save_epoch': self._save_epoch(),
+                              'cluster_seal': bool(job.get('cluster_seal')),
+                              'cluster_pending': bool(scluster.has_pending_beats(self.root, cur_epoch_claim)),
+                              'session_nonce': str(state.get('primary_session_nonce') or ''),
+                              'entry_mode': job.get('entry_mode'), 'save_epoch': cur_epoch_claim,
                               'prefs_epoch': self._prefs_epoch(),
                               'interaction_scope': context.get('interaction_scope'),
                               'packet_bytes': self.store._path(context['packet']['path']).stat().st_size if context.get('packet') and self.store._path(context['packet']['path']).is_file() else 0,
@@ -3165,6 +3174,7 @@ class StoryService:
             job = self._leased(state, key, body['lease'])
             if job['status'] != 'generating' or job.get('entry_mode') != ir.MODE:
                 raise rr.ConflictError('仅生成中的正式任务可推送流式预览')
+            is_silent_seal = bool(job.get('cluster_seal') or job.get('interrupted_by_player'))
             context = json.loads(self._blob(key, '.context.json').read_bytes())
             allowed_cast = set(context.get('cast', []))
             protag_style = ir.load_story_prefs(self.root)['protagonist_style']
@@ -3180,6 +3190,37 @@ class StoryService:
                         self._write(state)
                 except Exception:
                     pass
+        if is_silent_seal:
+            # Cluster-seal / interrupt-cut Stage-2 jobs cover already-played beats:
+            # suppress foreground preview messages and TTS prewarm so UI stays anchored at the finished beat.
+            preview = {
+                'request_id': key,
+                'stage': stage,
+                'messages': [],
+                'revision': revision,
+                'updated_at': time.time(),
+                'stage1_ready': False,
+                'early_ready': False,
+                'voice_director_pending': False,
+                'cluster_seal': True,
+            }
+            with self._stream_lock:
+                old = self._stream_preview.get(key)
+                if old and revision < old.get('revision', 0):
+                    return {'ok': True, 'ignored': True}
+                self._stream_preview[key] = preview
+            self.hub.publish('story_stream', preview)
+            return {
+                'ok': True,
+                'count': 0,
+                'stage1_ready': False,
+                'stage1_guard_error': '',
+                'early_ready': False,
+                'early_guard_error': '',
+                'cluster_seal': True,
+                'interrupt_requested': False,
+                'interrupt_cut_after': None,
+            }
         clean_msgs = []
         player_dlg_seen = 0
         for m in raw_msgs:
@@ -4280,7 +4321,20 @@ class StoryService:
                 raise rr.ConflictError('存档已切换，无法落印旧场次')
             state = self._read()
             self._expire(state)
-            if any(j['status'] in ACTIVE for j in state['jobs'].values()):
+            active_jobs = [j for j in state['jobs'].values() if j['status'] in ACTIVE]
+            if active_jobs:
+                active_seal = next(
+                    (j for j in active_jobs if j.get('cluster_seal') and j.get('save_epoch') == actual_epoch),
+                    None,
+                )
+                if active_seal and not chained_interrupt_action:
+                    return {
+                        'status': 'sealing',
+                        'request_id': active_seal['request_id'],
+                        'beat_count': int(active_seal.get('cluster_beat_count') or 1),
+                        'task': self._public(active_seal),
+                        'reused': True,
+                    }
                 raise rr.ConflictError('已有行动正在处理中，请稍候落印')
             cl = scluster.load_cluster(self.root, save_epoch=actual_epoch)
             if not cl.get('beats'):
@@ -4336,13 +4390,33 @@ class StoryService:
                 'save_epoch': actual_epoch,
                 'selection': {'segment_id': seg_id, 'option_id': 'CUSTOM'},
             }
-        res = sp.create(
-            self,
-            req_body,
-            resume_stage2=True,
-            bypass_cluster=True,
-            cluster_seal_meta=seal_meta,
-        )
+        try:
+            res = sp.create(
+                self,
+                req_body,
+                resume_stage2=True,
+                bypass_cluster=True,
+                cluster_seal_meta=seal_meta,
+            )
+        except rr.ConflictError:
+            if not chained_interrupt_action:
+                with self.store._locked():
+                    st_race = self._read()
+                    self._expire(st_race)
+                    race_seal = next(
+                        (j for j in st_race['jobs'].values()
+                         if j['status'] in ACTIVE and j.get('cluster_seal') and j.get('save_epoch') == actual_epoch),
+                        None,
+                    )
+                    if race_seal:
+                        return {
+                            'status': 'sealing',
+                            'request_id': race_seal['request_id'],
+                            'beat_count': int(race_seal.get('cluster_beat_count') or 1),
+                            'task': self._public(race_seal),
+                            'reused': True,
+                        }
+            raise
         if isinstance(chained_interrupt_action, dict):
             with self.store._locked():
                 st_c = self._read()
@@ -4510,6 +4584,8 @@ class StoryService:
                     new_cl, cut_beat = scluster.truncate_beat_messages(self.root, cur_epoch, str(body['target_id']), cut_idx)
                 except ValueError as exc:
                     raise rr.ConflictError(str(exc)) from exc
+                state['primary_session_nonce'] = secrets.token_hex(6)
+                self._write(state)
                 last_msg = (cut_beat.get('messages') or [{}])[-1]
                 int_ctx = {
                     'cut_at_index': cut_idx,
@@ -4885,7 +4961,18 @@ class StoryService:
             p_loc = str((pres.get('徐志北') or {}).get('location') or '')
             rt_clock = (bundle_state.get('runtime') or {}).get('clock') or {'day': 1, 'time': '12:00'}
             weekday = str((bundle_state.get('runtime') or {}).get('weekday') or '')
+            # Keep schedule_radar strictly anchored to authoritative clock/weekday (no speculative flicker),
+            # while displaying optimistic shadow clock/weekday in the phone header when beats are pending.
             radar = ir.build_schedule_radar(bundle_state, pres, rt_clock, weekday, p_loc)
+            cl_pv = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+            shadow_pv = scluster.compute_shadow_clock(rt_clock, len(cl_pv.get('beats') or []), weekday=weekday)
+            if shadow_pv:
+                bundle_state = dict(bundle_state)
+                bundle_state['runtime'] = {
+                    **(bundle_state.get('runtime') or {}),
+                    'clock': shadow_pv,
+                    'weekday': shadow_pv.get('weekday') or weekday,
+                }
             fast_ch = self._fast_lane_channel()
             return mi.build_phone_view(
                 self.root,

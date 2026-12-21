@@ -2294,7 +2294,8 @@
       }
     }
   }
-  const baseBlocked = () => posting || polling || progressing || catchingUp || fusionBusy || shopBusy || wardrobeBusy || enqueueBusy || !online || !storageOK || ![2, 3].includes(snapshot?.interaction_protocol) || !!cache.pending || !!inkCommit || active();
+  const isSilentBgSealActive = () => Boolean(active() && snapshot?.task?.cluster_seal && !snapshot?.task?.interrupted_by_player);
+  const baseBlocked = () => posting || polling || progressing || catchingUp || fusionBusy || shopBusy || wardrobeBusy || enqueueBusy || !online || !storageOK || ![2, 3].includes(snapshot?.interaction_protocol) || !!cache.pending || !!inkCommit || (active() && !isSilentBgSealActive());
   const canDecide = () => !!snapshot?.playback?.segment_id && snapshot.playback.completed;
   const blocked = () => baseBlocked() || !canDecide();
   const current = () => history.find(t => t.id === snapshot?.playback?.segment_id);
@@ -2366,7 +2367,7 @@
   const afford = n => !progression() || effectiveStamina() >= n;
   const ordinaryBlocked = () => blocked() || resting();
   const canTransactDeterministic = () => online && !posting && !progressing && !catchingUp
-    && !active() && !shopBusy && !clusterSealBusy && !enqueueBusy && !cache.pending && !inkCommit && !!snapshot?.revision
+    && !(active() && !isSilentBgSealActive()) && !shopBusy && !enqueueBusy && !cache.pending && !inkCommit && !!snapshot?.revision
     && (!snapshot?.playback?.segment_id || snapshot.playback.completed);
 
   function isClusterSealRequiredError(err) {
@@ -2375,6 +2376,22 @@
   }
 
   async function runWithClusterSealRetry(fn, { reason = 'auto_before_op' } = {}) {
+    const bgSealingNow = Boolean(
+      clusterSealBusy
+      || (active() && snapshot?.task?.cluster_seal && !snapshot?.task?.interrupted_by_player)
+    );
+    if (bgSealingNow || snapshot?.cluster?.active) {
+      const cnt = Number(snapshot?.cluster?.count || 0);
+      toast(bgSealingNow
+        ? '正在等待本场归档收尾，随后自动执行…'
+        : ('正在先归档本场 ' + (cnt ? (cnt + ' 拍') : '交锋') + '，随后自动执行…'));
+      const sealed = await ensureClusterSealedBeforeOp(reason, { quiet: true, force: true });
+      if (!sealed) {
+        const abortErr = new Error('自动落印未完成');
+        abortErr.__sealHandled = true;
+        throw abortErr;
+      }
+    }
     try {
       return await fn();
     } catch (err) {
@@ -2394,7 +2411,7 @@
     if (!online) return '未连接本地服务';
     if (shopBusy) return '正在处理…';
     if (inkCommit) return '正在提交行动…';
-    if (posting || progressing || catchingUp || active() || cache.pending) return '当前有行动处理中';
+    if (posting || progressing || catchingUp || (active() && !isSilentBgSealActive()) || cache.pending) return '当前有行动处理中';
     if (!snapshot?.revision) return '正在同步存档状态…';
     if (snapshot?.playback?.segment_id && !snapshot.playback.completed) return '请先演播完本段';
     return '';
@@ -8225,8 +8242,13 @@
       pill.classList.toggle('is-mid', st >= 20 && st < 50);
 
       if (pg.runtime?.clock) {
-        const { time } = pg.runtime.clock;
-        clockText.textContent = formatGameClock(pg.runtime.clock, snapshot?.world?.weekday || '');
+        const shadowCk = (snapshot?.cluster?.active && snapshot?.cluster?.shadow_clock?.time)
+          ? snapshot.cluster.shadow_clock
+          : null;
+        const displayCk = shadowCk || pg.runtime.clock;
+        const displayWd = shadowCk?.weekday || snapshot?.world?.weekday || '';
+        const { time } = displayCk;
+        clockText.textContent = formatGameClock(displayCk, displayWd);
         const tod = timeOfDay(time);
         document.documentElement.dataset.timeOfDay = tod.phase;
         if (clockOrb.dataset.icon !== tod.icon) {
@@ -8443,8 +8465,9 @@
     const isSubmitting = !!cache.pending && (posting || (polling && !isAct));
 
     const isReviewTask = !isSubmitting && !!task && task.status === 'awaiting_review';
+    const isQuietBgSeal = !isSubmitting && isSilentBgSealActive();
     const showReview = isReviewTask && (fullCurtain || !hasRetainedPreview() || reviewOverlayRequested);
-    const showActive = !showReview && (isAct || isSubmitting) && (fullCurtain || (stagedMode && !readerOnScreen));
+    const showActive = !showReview && !isQuietBgSeal && (isAct || isSubmitting) && (fullCurtain || (stagedMode && !readerOnScreen));
     const showError = !showReview && !isAct && !isSubmitting && task
       && ['failed', 'interrupted'].includes(task.status)
       && !!curtainTrackedReqId && task.request_id === curtainTrackedReqId
@@ -8616,8 +8639,9 @@
     const pvStage = hasPreview() ? streamPreview.stage : '';
     const pvCount = hasPreview() && Array.isArray(streamPreview.messages) ? streamPreview.messages.length : 0;
     const queueIssue = isSubmitting ? '' : queuedBridgeIssue(snapshot);
+    const isSilentSeal = isSilentSealTask(activeTask);
     const isStage2Resume = Boolean(activeTask && activeTask.resume_stage2);
-    const isPrewarmingFirstLine = stagedMode && Boolean(reqId) && stagedPrewarmingReqId === reqId;
+    const isPrewarmingFirstLine = !isSilentSeal && stagedMode && Boolean(reqId) && stagedPrewarmingReqId === reqId;
 
     // Monotonic stage progression per request_id (prevents title/step regressions on SSE/poll gaps)
     let nextStage = 1;
@@ -8627,7 +8651,14 @@
     let sub = '正在铺陈这一幕的光影与对白，片刻即启。';
     let progText = '';
 
-    if (isPrewarmingFirstLine) {
+    if (isSilentSeal) {
+      nextStage = 4; stepIdx = 3;
+      eyebrow = '落印归档 · 副模型结算';
+      title = queueIssue ? '等待连接响应……' : '正在结算本场因果与收获……';
+      sub = queueIssue || '已演播剧情完整保留，正在将本场连拍写入属性、记忆与存档，片刻即好。';
+      const bCnt = Number(activeTask?.cluster_beat_count || snapshot?.cluster?.count || 0);
+      progText = bCnt > 0 ? ('本场 ' + bCnt + ' 拍 · 结算写入中') : '因果归档中';
+    } else if (isPrewarmingFirstLine) {
       nextStage = 5; stepIdx = 3;
       eyebrow = '声韵初起 · 即刻揭幕';
       title = '这一幕已成 · 正在备好声韵……';
@@ -8965,14 +8996,14 @@
     $('retry').textContent = task?.has_stage1_checkpoint ? '续接记录（保留本幕）' : '重试';
     $('older').disabled = posting || polling || progressing;
     if ($('confirmNewGame')) $('confirmNewGame').disabled = archiveBlocked() || archiveBusy;
-    if ($('rerollPrologueBtn')) $('rerollPrologueBtn').disabled = base || archiveBusy;
+    if ($('rerollPrologueBtn')) $('rerollPrologueBtn').disabled = base || archiveBusy || isSilentBgSealActive() || clusterSealBusy;
     if ($('saveSlotCreateBtn')) $('saveSlotCreateBtn').disabled = base || archiveBusy;
     const undoInfo = snapshot?.undo;
     const undoBtn = $('undoTurnBtn');
     if (undoBtn) {
       const canShowUndo = Boolean(undoInfo && undoInfo.available && hasSegment && ready);
       undoBtn.hidden = !canShowUndo;
-      undoBtn.disabled = base || archiveBusy || !canShowUndo;
+      undoBtn.disabled = base || archiveBusy || !canShowUndo || isSilentBgSealActive() || clusterSealBusy;
       if (canShowUndo) {
         const cnt = Number(undoInfo.count || 1);
         undoBtn.title = '撤回上一幕并切换干净窗口（还可连续撤回 ' + cnt + ' 步）';
@@ -9116,12 +9147,13 @@
     }
     if ($('storySessionHelp')) {
       $('storySessionHelp').textContent = isAgy
-        ? '重试沿用当前常驻 agy 会话；换场、撤回、修改 HTML 自定义规则或增删 .agent/rules/ 文件时会自动切换干净新会话并回收旧进程。'
+        ? '重试沿用当前常驻 agy 会话；连拍期间满轮将延后至落印安全边界再切干净新窗（建议设为 8 轮及以上，避免半场断联）；换场、撤回、改规则自动切新窗。'
         : '重试沿用当前会话；换场、撤回或满轮时新会话携带正式记忆，废弃旧窗可自动清理，绝不动个人聊天。';
     }
     const turnNote = typeof session?.turn_count === 'number'
       ? ' · 本会话 ' + session.turn_count + '/' + curMaxTurns + ' 轮'
       : '';
+    const rolloverNote = session?.pending_rollover ? ' · 待本场落印后切新窗' : '';
     const lc = bridge?.last_cleanup;
     const cleanupNote = (!isAgy && lc && typeof lc === 'object' && lc.at)
       ? (lc.error ? (' · 上次清理失败：' + lc.error) : (' · 上次清理 ' + (lc.deleted || 0) + ' 个旧窗'))
@@ -9134,6 +9166,7 @@
       : !session ? (isAgy ? '引擎未在线（离线修改会话策略与轮数仍会保存至本地配置，启动后生效）。' : '会话控制需要新版桥接与 Python 服务。')
       : (session.chat_id ? '当前会话 ' + session.chat_id.slice(0, 14) : '下次行动建立新会话')
         + turnNote
+        + rolloverNote
         + (session.reset_reason ? ' · ' + session.reset_reason : '')
         + cleanupNote
         + upgradeNote;
@@ -16976,7 +17009,7 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('挂机静默落印', '场次收束模式下，停留无操作 45 秒且待结满 2 拍时在后台自动静默归档', [[true, '开启'], [false, '仅手动/切场']], curIdleSeal, async v => {
+        mkSwitchRow('挂机静默落印', '场次收束模式下，停留无操作 60 秒且未在翻抽屉/打字时在后台静默归档（不拉幕、不打断浏览）', [[true, '开启'], [false, '仅手动/切场']], curIdleSeal, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
@@ -19332,6 +19365,10 @@
       && task.save_epoch === p.save_epoch;
   }
 
+  function isSilentSealTask(task = snapshot?.task) {
+    return Boolean(task && (task.cluster_seal || task.interrupted_by_player));
+  }
+
   function applyStreamPreview(pv, fromSnapshot = false) {
     if (!pv || typeof pv !== 'object' || !pv.request_id) return;
     if (!fromSnapshot) {
@@ -19342,6 +19379,12 @@
       }
       if (snapshot?.task?.request_id && pv.request_id !== snapshot.task.request_id) return;
     }
+    if (pv.cluster_seal || (snapshot?.task?.request_id === pv.request_id && isSilentSealTask(snapshot.task))) {
+      // Never roll back the finished stage to Beat 1 Line 1 during silent cluster-seal / cut settlement.
+      if (streamPreview && streamPreview.request_id === pv.request_id) streamPreview = null;
+      if (!fromSnapshot) controls();
+      return;
+    }
     let msgs = Array.isArray(pv.messages) ? pv.messages : [];
     const isCutPv = Boolean(activeLiveCut && pv.request_id === activeLiveCut.requestId);
     if (isCutPv) {
@@ -19351,10 +19394,16 @@
     const prev = streamPreview && streamPreview.request_id === pv.request_id ? streamPreview : null;
     if (prev && rev < prev.revision) return;
     const prevRevealed = prev ? prev.revealed : 0;
+    const carryRevealed = (!prev && snapshot?.task?.resume_stage2)
+      ? Math.max(
+          Number(resumeCarryPreview?.revealed || 0),
+          Number(retainedPreview?.request_id === pv.request_id ? retainedPreview.revealed : 0)
+        )
+      : 0;
     const firstIdx = firstVisibleMessageIndex(msgs);
     let revealed = prev
       ? Math.max(prevRevealed, msgs.length > 0 && prevRevealed === 0 ? (firstIdx + 1) : 0)
-      : (msgs.length > 0 ? (firstIdx + 1) : 0);
+      : (msgs.length > 0 ? Math.max(firstIdx + 1, carryRevealed) : 0);
     if (isGalgameMobileActive() && revealed > 0 && msgs.length > 0) {
       revealed = packGalgameRevealed(msgs, revealed);
     }
@@ -19580,12 +19629,14 @@
       if (earlyStreamPreview && earlyStreamPreview.request_id === fresh.task?.request_id) {
         earlyStreamPreview = null;
       }
-      if (candidatePv) {
+      if (candidatePv && !candidatePv.cluster_seal && !isSilentSealTask(fresh.task)) {
         applyStreamPreview(candidatePv, true);
         if (isStagedMode() && streamPreview && ['settling', 'settling_retry'].includes(streamPreview.stage)
             && streamPreview.messages.length > 0 && streamPreview.stage1_ready !== false) {
           shouldArmStagedReveal = true;
         }
+      } else if (isSilentSealTask(fresh.task)) {
+        streamPreview = null;
       }
     } else {
       earlyStreamPreview = null;
@@ -20306,6 +20357,11 @@
     controls();
     try {
       const capturedDailyTactic = String(extraOpts?.dailyTactic ?? dailyTacticState?.stance ?? '');
+      if (isSilentBgSealActive() || clusterSealBusy) {
+        toast('正在等待本场归档收尾，完成后即刻发出…');
+        const sealed = await ensureClusterSealedBeforeOp('auto_before_op', { quiet: true, force: true });
+        if (!sealed) return;
+      }
       const local = (!op && PURE_PAUSE_RE.test(text)) || (optionId === 'CUSTOM' && (!op || op.code === 'use_recovery_item') && PURE_RECOVERY_RE.test(text));
       const cl = snapshot?.cluster;
       const nonClusterCadence = Boolean(
@@ -21187,6 +21243,7 @@
   // An incompatible live save has no playable snapshot. Only the archive may recover it.
   function archiveBlocked() {
     if (!archivePrologues || archivePrologues.save_epoch !== archiveSaves?.save_epoch) return true;
+    if (isSilentBgSealActive() || clusterSealBusy) return true;
     if (!archivePrologues.incompatible) return baseBlocked();
     return posting || polling || progressing || catchingUp || !storageOK || !!inkCommit || !!cache.pending || active();
   }
@@ -22792,14 +22849,25 @@
   const TERMINAL_SEAL_STATUSES = new Set(['committed', 'failed', 'interrupted', 'conflict', 'cancelled', 'awaiting_review']);
 
   function isClusterIdleBlocked() {
+    const ae = document.activeElement;
+    const isEditingField = Boolean(
+      ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)
+    );
     return Boolean(
       document.hidden
       || active()
       || clusterSealBusy
       || enqueueBusy
       || wagerBusy
+      || composerSheetOpen
+      || isEditingField
+      || Boolean(cache.draft && String(cache.draft).trim())
+      || Boolean(document.querySelector('dialog[open]'))
       || $('wagerDialog')?.open
       || $('phoneDialog')?.open
+      || $('worldDialog')?.open
+      || $('newGameDialog')?.open
+      || $('connectionDialog')?.open
     );
   }
 
@@ -22818,7 +22886,7 @@
       if ((snapshot?.cluster?.count || 0) >= 2) {
         void sealCluster('idle', { quiet: true });
       }
-    }, 45000);
+    }, 60000);
   }
 
   async function refreshSnapshotAfterSeal(startEpoch) {
@@ -22900,8 +22968,9 @@
           return true;
         }
         const sealReqId = String(res?.request_id || res?.task?.request_id || '').trim();
+        const sealBeatCnt = Number(res?.beat_count || snapshot?.cluster?.count || 0);
         if (res?.status === 'sealing' && !quiet) {
-          toast('天平落印中：正在批量精算本场 ' + (res.beat_count || '') + ' 拍交锋…');
+          toast('后台静默归档中（' + (sealBeatCnt ? (sealBeatCnt + ' 拍') : '本场') + '），可继续翻看界面或构思草稿…');
         }
         if (!sealReqId) {
           await refreshSnapshotAfterSeal(startEpoch);
@@ -22910,7 +22979,11 @@
         const initialStatus = String(res?.task?.status || '');
         if (TERMINAL_SEAL_STATUSES.has(initialStatus)) {
           if (initialStatus === 'committed') {
-            return await refreshSnapshotAfterSeal(startEpoch);
+            const okRef = await refreshSnapshotAfterSeal(startEpoch);
+            if (okRef && reason !== 'auto_before_op') {
+              toast('已归档本场' + (sealBeatCnt ? (' ' + sealBeatCnt + ' 拍') : '') + ' · 属性与记忆已更新');
+            }
+            return okRef;
           }
           await restore({ preserveError: true });
           toast('落印结算未完成：' + (res?.task?.error || initialStatus));
@@ -22922,6 +22995,9 @@
           toast('落印结算失败：' + (outcome.reason || '请稍后重试'));
           toastedFailure = true;
           return false;
+        }
+        if (reason !== 'auto_before_op') {
+          toast('已归档本场' + (sealBeatCnt ? (' ' + sealBeatCnt + ' 拍') : '') + ' · 属性与记忆已更新');
         }
         return true;
       } catch (err) {
@@ -22950,28 +23026,30 @@
   function syncInteractiveUpgradesUI(mode, ready, previewOn, base) {
     // 1. M1 Cluster Seal Pill & Full Banner
     const cl = snapshot?.cluster;
+    const sealingNow = Boolean(clusterSealBusy || isSilentBgSealActive());
     const sealBtn = $('clusterSealBtn');
     if (sealBtn) {
-      const showSeal = Boolean(cl?.active && Number(cl.count || 0) > 0);
+      const showSeal = Boolean(sealingNow || (cl?.active && Number(cl.count || 0) > 0));
       sealBtn.hidden = !showSeal;
       if (showSeal) {
-        sealBtn.classList.toggle('is-warm', cl.glow_state === 'warm');
-        sealBtn.classList.toggle('is-full', cl.glow_state === 'full');
+        sealBtn.classList.toggle('is-sealing', sealingNow);
+        sealBtn.classList.toggle('is-warm', !sealingNow && cl?.glow_state === 'warm');
+        sealBtn.classList.toggle('is-full', !sealingNow && cl?.glow_state === 'full');
         if ($('clusterSealText')) {
-          $('clusterSealText').textContent = '落印 · ' + cl.count + '拍';
+          $('clusterSealText').textContent = sealingNow ? '归档中…' : ('落印 · ' + (cl?.count || 0) + '拍');
         }
-        sealBtn.disabled = clusterSealBusy || active();
+        sealBtn.disabled = sealingNow || active();
       }
     }
     const fullBanner = $('clusterFullBanner');
     if (fullBanner) {
-      const showFull = Boolean(ready && !previewOn && cl?.active && cl.glow_state === 'full');
+      const showFull = Boolean(ready && !previewOn && !sealingNow && cl?.active && cl.glow_state === 'full');
       fullBanner.hidden = !showFull;
       if (showFull && $('clusterFullText')) {
         $('clusterFullText').textContent = '本场已连演 ' + cl.count + ' 拍（暂记 ' + (cl.provisional_stamina_used || 0) + ' 体力），落印归档即可结算属性与委托收获';
       }
     }
-    if (mode === 'decision') scheduleClusterIdleSeal();
+    if (mode === 'decision' && !sealingNow) scheduleClusterIdleSeal();
     else if (clusterIdleTimer) { clearTimeout(clusterIdleTimer); clusterIdleTimer = null; }
 
     // 2. M1 Early-reveal streaming tail hint
@@ -23149,6 +23227,11 @@
       toast('轻探内容请控制在 240 字内，长文请切至「正式行动」分支');
       return;
     }
+    if (isSilentBgSealActive() || clusterSealBusy) {
+      toast('正在等待本场归档收尾，完成后即刻发出轻探…');
+      const sealed = await ensureClusterSealedBeforeOp('auto_before_op', { quiet: true, force: true });
+      if (!sealed) return;
+    }
     microBeatBusy = true;
     controls();
     try {
@@ -23303,6 +23386,11 @@
             phoneBusy = true;
             btn.disabled = true;
             try {
+              if (isSilentBgSealActive() || clusterSealBusy) {
+                toast('正在等待本场归档收尾，随后自动发送微信…');
+                const sealed = await ensureClusterSealedBeforeOp('auto_before_op', { quiet: true, force: true });
+                if (!sealed) return;
+              }
               const res = await api('phone/message', { save_epoch: cache.epoch, contact: th.contact, text: txt });
               phoneCacheData = res.phone || phoneCacheData;
               renderPhoneDialog();

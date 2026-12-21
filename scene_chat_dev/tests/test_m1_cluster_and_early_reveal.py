@@ -634,7 +634,8 @@ class M1ClusterAndEarlyRevealTests(unittest.TestCase):
             'prefs_epoch': '',
         })
         self.assertEqual(worker.live_meta['turn_count'], 3)
-        self.assertEqual(worker.live_meta['last_committed_seq'], 7)
+        # Settlement v2: unsealed cluster beat sequence must NOT prematurely overwrite last_committed_seq
+        self.assertNotEqual(worker.live_meta.get('last_committed_seq'), 7)
         self.assertTrue(worker.live_meta.get('last_tail_hook'))
         result_posts = [b for p, b in posted if p.endswith('/result')]
         self.assertEqual(len(result_posts), 1)
@@ -930,6 +931,7 @@ const sandbox = {{
   closeGalBuffPopover: () => {{}},
   stopVoice: () => {{}},
   clearAudioCache: () => {{}},
+  isSilentSealTask: t => Boolean(t && (t.cluster_seal || t.interrupted_by_player)),
   applyStreamPreview: () => {{}},
   migratePreviewAudioKeys: () => false,
   resolveFocalAudioIndex: () => -1,
@@ -1014,6 +1016,246 @@ assert.strictEqual(JSON.stringify(cbeatIdsAfter), JSON.stringify(fullSnap.cluste
         self.assertNotIn('内心盘算着怎么向主宅交差', joined)
         self.assertNotIn('绝不能被他察觉那份绝密委托', joined)
         self.assertNotIn('暗线绝密', joined)
+
+    def test_cluster_seal_suppresses_preview_messages_and_prevents_playback_rollback(self):
+        # 1) Create and complete a cluster beat so playback is at the decision screen
+        cur_epoch = self.svc._save_epoch()
+        rev = rr._revision(self.svc.store._files())
+        seg = ir.segment(self.ws, self.svc.store._files())
+        self.svc.create({
+            'request_id': 'seal-noreplay-b1',
+            'base_revision': rev,
+            'action': '我轻轻推开门走进客厅',
+            'entry_mode': ir.MODE,
+            'save_epoch': cur_epoch,
+            'selection': {'segment_id': seg['id'], 'option_id': 'CUSTOM'},
+        })
+        c1 = self.svc.claim({})
+        l1 = c1['task']['lease']
+        m1 = self.svc.material('seal-noreplay-b1', {
+            'lease': l1, 'chat_id': 'c-nr1', 'participant_id': 'agy_stage1',
+            'delivery_version': 2, 'protocol_mode': 'dual_stream_v2', 'is_fresh_session': True,
+        })
+        d1 = dict(m1['delivery'])
+        d1['user_message_timestamp'] = 1000
+        o1 = {'type': 'committed', 'status': 'completed', 'userMessageTimestamp': 1000, 'assistant': {'messageTimestamp': 2000}}
+        spk = (m1.get('allowed_speakers') or [None])[0]
+        line2 = f'[D:{spk}] 这么晚还没睡？' if spk else '[N] 窗外雨声渐渐低了下来。'
+        b1_res = self.svc.result('seal-noreplay-b1', {
+            'lease': l1,
+            'cluster_stage1_only': True,
+            'foreground_text': f'[N] 客厅暖灯微亮。\n{line2}\n---DECISION---\nPROMPT: 怎么回？\nA: 喝杯水\nB: 聊两句\nC: 凑近问她',
+            'conversation_audit': {
+                'api': 'agy_local_worker', 'chat_id': 'c-nr1', 'participant_id': 'agy_stage1',
+                'outcome': o1, 'snapshot_message_timestamp': 2000, 'tools': [],
+                'read_passes': [{'outcome': o1, 'snapshot_message_timestamp': 2000, 'tool_start': 0, 'tool_count': 0}],
+                'delivery': d1,
+            },
+            'timing': {'generation_ms': 10, 'settlement_ms': 0, 'preflight_ms': 0, 'generation_passes': 1, 'settlement_passes': 1},
+        })
+        scluster.update_beat_playback(self.ws, cur_epoch, b1_res['beat']['id'], 2, True, allow_catchup=True)
+
+        # 2) Trigger cluster seal and simulate worker pushing old already-played messages in settling preview
+        seal_res = self.svc.seal_cluster({'save_epoch': cur_epoch, 'reason': 'manual'})
+        seal_id = seal_res['request_id']
+        c2 = self.svc.claim({})
+        l2 = c2['task']['lease']
+        chunk_res = self.svc.stream_chunk(seal_id, {
+            'lease': l2,
+            'stage': 'settling',
+            'revision': 1,
+            'messages': [
+                {'kind': 'narration', 'speaker': '', 'text': '客厅暖灯微亮。'},
+                {'kind': 'dialogue' if spk else 'narration', 'speaker': spk or '', 'text': '这么晚还没睡？'},
+            ],
+        })
+        self.assertTrue(chunk_res['ok'])
+        self.assertEqual(chunk_res['count'], 0)
+        self.assertFalse(chunk_res['stage1_ready'])
+        self.assertTrue(chunk_res.get('cluster_seal'))
+
+        # interaction_snapshot() must NOT expose replayable messages during silent seal, and playback stays completed=True
+        live_mid = self.svc.interaction_snapshot()
+        self.assertTrue(live_mid['task'].get('cluster_seal'))
+        self.assertTrue(live_mid['playback']['completed'])
+        spv = live_mid.get('stream_preview') or {}
+        self.assertEqual(spv.get('messages'), [])
+        self.assertFalse(spv.get('stage1_ready'))
+        self.assertTrue(spv.get('cluster_seal'))
+
+    def test_settlement_v2_rollover_undo_continuity_dedup_and_buffs(self):
+        import agy_story_worker as agy_w
+        import injection_core as ic
+
+        # 1) Newest-first pending transcript preserves latest beats verbatim under tight budget
+        cl_big = {
+            'beats': [
+                {
+                    'input': f'第{i}拍试探',
+                    'interrupted': False,
+                    'messages': [
+                        {'kind': 'narration', 'speaker': '', 'text': f'第{i}拍长段描写：' + ('雨声敲窗，灯光微晃。' * 18)},
+                        {'kind': 'dialogue', 'speaker': '沈知韫', 'text': f'第{i}拍关键台词：这是最新的第{i}拍内容。'},
+                    ],
+                }
+                for i in range(1, 6)
+            ],
+        }
+        tr = scluster.build_pending_transcript_for_zone2(cl_big, max_chars=900)
+        self.assertTrue(tr)
+        self.assertEqual(tr[-1]['beat'], 5)
+        self.assertFalse(tr[-1].get('compacted'))
+        self.assertIn('第5拍关键台词', '\n'.join(tr[-1].get('lines') or []))
+        # Chronological ordering preserved
+        beats_nums = [x['beat'] for x in tr]
+        self.assertEqual(beats_nums, sorted(beats_nums))
+
+        # 2) Shadow clock rolls across midnight cleanly (including weekday rollover)
+        sh_ck = scluster.compute_shadow_clock({'day': 1, 'time': '23:55'}, 3, weekday='周五')
+        self.assertEqual(sh_ck['day'], 2)
+        self.assertEqual(sh_ck['time'], '00:04')
+        self.assertEqual(sh_ck['weekday'], '周六')
+        self.assertTrue(sh_ck['estimated'])
+        self.assertEqual(sh_ck['offset_minutes'], 9)
+
+        # 3) Multi-beat buff decay scales cleanly (2-3->-2, 4-6->-3, 1->-1)
+        st_b = {'buffs': save_store.default_buffs_state()}
+        ic.upsert_state_buff(st_b, 'host', '系统宿主', {
+            'name': '专注', 'effect_id': 'host_focus', 'domain': 'mental', 'tier': 'L1', 'turns': 7, 'effect': 'test',
+        })
+        ic.tick_state_buffs(st_b, beat_steps=2)
+        self.assertEqual(st_b['buffs']['host'][0]['turns'], 5)
+        ic.tick_state_buffs(st_b, beat_steps=4)
+        self.assertEqual(st_b['buffs']['host'][0]['turns'], 2)
+        ic.tick_state_buffs(st_b, beat_steps=1)
+        self.assertEqual(st_b['buffs']['host'][0]['turns'], 1)
+
+        # 4) Worker seal-aligned rollover deferral & undo session_nonce reset
+        class _DummySession:
+            def __init__(self):
+                self.alive = True
+                self.closed = 0
+                self.conversation_id = 'conv-v2'
+            def is_alive(self):
+                return self.alive
+            def close(self):
+                self.alive = False
+                self.closed += 1
+
+        worker = agy_w.AgyStoryWorker.__new__(agy_w.AgyStoryWorker)
+        worker.cfg = agy_w.default_config()
+        worker.cfg['session']['max_turns'] = 8
+        worker.session = _DummySession()
+        worker.live_meta = {
+            'dirty': False,
+            'turn_count': 8,
+            'save_epoch': 'ep1',
+            'interaction_scope': 'loc1',
+            'session_nonce': 'n1',
+            'last_tail_hook': '旧尾句',
+            'last_committed_seq': 5,
+            'generation': 1,
+            'reset_reason': '',
+        }
+        pr_digest = agy_w.compute_project_rules_digest()
+        worker.live_meta['identity'] = json.dumps([
+            'ep1', 'loc1', 'p1',
+            str(worker.cfg['primary']['model_id']),
+            bool(worker.cfg['primary']['include_project_rules']),
+            pr_digest,
+        ], ensure_ascii=False)
+        worker._reset_session = lambda reason='', keep_tail_hook=True, clear_seq=False: (
+            worker.session.close() if worker.session else None,
+            worker.live_meta.update(
+                dirty=True, turn_count=0, reset_reason=reason,
+                last_tail_hook=(worker.live_meta.get('last_tail_hook', '') if keep_tail_hook else ''),
+            ),
+        )
+        # 4a) At max_turns=8 WITH cluster_pending=True -> defer rollover, keep live session!
+        t_pend = {'save_epoch': 'ep1', 'interaction_scope': 'loc1', 'prefs_epoch': 'p1', 'session_nonce': 'n1', 'cluster_pending': True}
+        self.assertFalse(worker._ensure_session_for_task(t_pend))
+        self.assertTrue(worker.session.is_alive())
+        self.assertTrue(worker.live_meta.get('pending_rollover'))
+
+        # 4b) Undo bumps session_nonce -> immediate clean reset with keep_tail_hook=False!
+        t_undo = {'save_epoch': 'ep1', 'interaction_scope': 'loc1', 'prefs_epoch': 'p1', 'session_nonce': 'n2', 'cluster_pending': True}
+        self.assertTrue(worker._ensure_session_for_task(t_undo))
+        self.assertFalse(worker.session.is_alive())
+        self.assertEqual(worker.live_meta.get('last_tail_hook'), '')
+
+        # 5) Live StoryService: continuity_hook injection, undo nonce bump, and in-flight seal dedup
+        cur_epoch = self.svc._save_epoch()
+        rev = rr._revision(self.svc.store._files())
+        seg = ir.segment(self.ws, self.svc.store._files())
+        self.svc.create({
+            'request_id': 'v2-cont-b1',
+            'base_revision': rev,
+            'action': '我端起温茶看向窗外',
+            'entry_mode': ir.MODE,
+            'save_epoch': cur_epoch,
+            'selection': {'segment_id': seg['id'], 'option_id': 'CUSTOM'},
+        })
+        c1 = self.svc.claim({})
+        self.assertIn('session_nonce', c1['task'])
+        self.assertIn('cluster_pending', c1['task'])
+        m1 = self.svc.material('v2-cont-b1', {
+            'lease': c1['task']['lease'], 'chat_id': 'c-v2', 'participant_id': 'agy_stage1',
+            'delivery_version': 2, 'protocol_mode': 'dual_stream_v2', 'is_fresh_session': True,
+            'continuity_hook': '上一幕尾句：窗外细雨未停。',
+        })
+        self.assertEqual(json.loads(m1['input_text']).get('continuity_hook'), '上一幕尾句：窗外细雨未停。')
+        d1 = dict(m1['delivery'])
+        d1['user_message_timestamp'] = 1000
+        o1 = {'type': 'committed', 'status': 'completed', 'userMessageTimestamp': 1000, 'assistant': {'messageTimestamp': 2000}}
+        b1_res = self.svc.result('v2-cont-b1', {
+            'lease': c1['task']['lease'],
+            'cluster_stage1_only': True,
+            'foreground_text': '[N] 窗外细雨敲着屋檐。\n---DECISION---\nPROMPT: 接下来？\nA: 喝茶\nB: 闲聊\nC: 试探',
+            'conversation_audit': {
+                'api': 'agy_local_worker', 'chat_id': 'c-v2', 'participant_id': 'agy_stage1',
+                'outcome': o1, 'snapshot_message_timestamp': 2000, 'tools': [],
+                'read_passes': [{'outcome': o1, 'snapshot_message_timestamp': 2000, 'tool_start': 0, 'tool_count': 0}],
+                'delivery': d1,
+            },
+            'timing': {'generation_ms': 10, 'settlement_ms': 0, 'preflight_ms': 0, 'generation_passes': 1, 'settlement_passes': 1},
+        })
+        scluster.update_beat_playback(self.ws, cur_epoch, b1_res['beat']['id'], 1, True, allow_catchup=True)
+
+        # Shadow clock exposed in interaction_snapshot
+        snap_v2 = self.svc.interaction_snapshot()
+        self.assertEqual(snap_v2['cluster']['shadow_minutes'], 3)
+        self.assertIn('shadow_clock', snap_v2['cluster'])
+
+        # In-flight cluster_seal deduplicates cleanly without 409
+        seal_a = self.svc.seal_cluster({'save_epoch': cur_epoch, 'reason': 'manual'})
+        seal_b = self.svc.seal_cluster({'save_epoch': cur_epoch, 'reason': 'auto_before_op'})
+        self.assertEqual(seal_a['request_id'], seal_b['request_id'])
+        self.assertTrue(seal_b.get('reused'))
+        import story_progression as sp
+        sp.cancel(self.svc, seal_a['request_id'])
+
+        # O(1) cluster pop undo bumps primary_session_nonce
+        before_nonce = self.svc._read().get('primary_session_nonce', '')
+        u_res = self.svc.undo_last_turn({'save_epoch': cur_epoch, 'request_id': 'undo-v2-1', 'confirm': 'undo_last_turn'})
+        self.assertEqual(u_res['mode'], 'cluster_pop')
+        after_nonce = self.svc._read().get('primary_session_nonce', '')
+        self.assertTrue(after_nonce and after_nonce != before_nonce)
+
+        # 6) Frontend silent-seal & 60s idle-guard contracts
+        js = (REPO / 'story_client.js').read_text(encoding='utf-8')
+        css = (REPO / 'story_client.css').read_text(encoding='utf-8')
+        for marker in (
+            'isSilentBgSealActive',
+            'const isQuietBgSeal = !isSubmitting && isSilentBgSealActive();',
+            "sealBtn.classList.toggle('is-sealing', sealingNow);",
+            "$('worldDialog')?.open",
+            "$('newGameDialog')?.open",
+            "$('connectionDialog')?.open",
+            'composerSheetOpen',
+            '60000',
+        ):
+            self.assertIn(marker, js, f'Missing Settlement v2 JS contract: {marker}')
+        self.assertIn('.hud-cluster-pill.is-sealing', css)
 
 
 if __name__ == '__main__':

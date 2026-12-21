@@ -458,6 +458,8 @@
   .hud-cluster-pill.is-warm .hud-cluster-dot { opacity: 1; animation: hud-pulse-dot 1.9s ease-in-out infinite; }
   .hud-cluster-pill.is-full { border-color: color-mix(in srgb, var(--rose) 75%, transparent); color: var(--gold-bright); background: color-mix(in srgb, var(--rose) 18%, var(--surface)); }
   .hud-cluster-pill.is-full .hud-cluster-dot { background: var(--rose); opacity: 1; animation: hud-pulse-dot 1.1s ease-in-out infinite; }
+  .hud-cluster-pill.is-sealing { border-color: color-mix(in srgb, var(--jade) 65%, var(--line)); color: var(--jade); background: color-mix(in srgb, var(--jade) 10%, var(--surface)); }
+  .hud-cluster-pill.is-sealing .hud-cluster-dot { background: var(--jade); opacity: 1; animation: hud-pulse-dot 1.2s ease-in-out infinite; }
   @keyframes hud-pulse-dot { 0%, 100% { transform: scale(1); opacity: 0.95; } 50% { transform: scale(1.35); opacity: 0.45; } }
 }
 
@@ -7016,7 +7018,8 @@
   html[data-stage-motion="off"] .orbit-ring-rev,
   html[data-stage-motion="off"] .hud-cluster-dot,
   html[data-stage-motion="off"] .hud-cluster-pill.is-warm .hud-cluster-dot,
-  html[data-stage-motion="off"] .hud-cluster-pill.is-full .hud-cluster-dot { animation: none !important; }
+  html[data-stage-motion="off"] .hud-cluster-pill.is-full .hud-cluster-dot,
+  html[data-stage-motion="off"] .hud-cluster-pill.is-sealing .hud-cluster-dot { animation: none !important; }
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {

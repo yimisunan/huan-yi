@@ -3137,6 +3137,7 @@ def tick_state_buffs(
     washed_heroines=None,
     preserve_overnight_keys=None,
     calc_notes_out=None,
+    beat_steps=1,
 ):
     """Pure-JSON Schema v3 buff lifecycle tick:
     - host & zone buffs decrement by 1 per action (cleared overnight unless preserved);
@@ -3154,6 +3155,9 @@ def tick_state_buffs(
     preserve_set = set(preserve_overnight_keys or ())
     panels = state.get('panels') if isinstance(state.get('panels'), dict) else {}
     cur_min = _clock_to_total_minutes(new_clock)
+    # For multi-beat scene-cluster seals, gently scale turn decay (1->1, 2-3->2, 4-6->3) without erasing short buffs prematurely.
+    raw_steps = max(1, int(beat_steps or 1))
+    turn_dec = 1 if raw_steps <= 1 else (2 if raw_steps <= 3 else 3)
 
     def _record_expired(scope, target, b):
         rec = {
@@ -3184,7 +3188,7 @@ def tick_state_buffs(
         if overnight and b.get('decay_mode') == 'overnight_decay':
             rem = max(0, int(b.get('turns') or 0) - 2)
         else:
-            rem = 0 if overnight else (int(b.get('turns') or 0) - 1)
+            rem = 0 if overnight else (int(b.get('turns') or 0) - turn_dec)
         if rem <= 0:
             _record_expired('host', '系统宿主', b)
         else:
@@ -3206,7 +3210,7 @@ def tick_state_buffs(
         if overnight and b.get('decay_mode') == 'overnight_decay':
             rem = max(0, int(b.get('turns') or 0) - 2)
         else:
-            rem = 0 if overnight else (int(b.get('turns') or 0) - 1)
+            rem = 0 if overnight else (int(b.get('turns') or 0) - turn_dec)
         if rem <= 0:
             loc_lbl = b.get('location') or '当前场所'
             if b.get('sub_location'):
@@ -3228,7 +3232,7 @@ def tick_state_buffs(
             old_turns = int(b.get('turns') or 0)
             is_fluid_lock = save_store.is_fluid_lock(b)
             if is_fluid_lock:
-                dec = 6 if overnight else 1
+                dec = 6 if overnight else turn_dec
                 rem = max(0, old_turns - dec)
                 if rem <= 0:
                     _record_expired('actor', hname, b)
@@ -3270,7 +3274,7 @@ def tick_state_buffs(
             dmode = b.get('decay_mode') or 'presence_or_clock'
             next_carry = int(b.get('carry_minutes') or 0)
             if dmode == 'global_turn' or hname in present_set or cur_min is None:
-                dec = 1
+                dec = turn_dec
                 ticked_clk = copy.deepcopy(new_clock) if new_clock else b.get('last_tick_clock')
             else:
                 last_min = _clock_to_total_minutes(b.get('last_tick_clock') or b.get('created_clock'))

@@ -2324,6 +2324,7 @@ class AgyStoryWorker:
                 'reset_reason': str(self.live_meta.get('reset_reason') or '')[:180],
                 'turn_count': int(self.live_meta.get('turn_count') or 0),
                 'max_turns': max_turns,
+                'pending_rollover': bool(self.live_meta.get('pending_rollover')),
             },
         }
 
@@ -2465,8 +2466,10 @@ class AgyStoryWorker:
         pr_digest = compute_project_rules_digest() if include_pr else ''
         save_epoch = str(task.get('save_epoch') or '')
         interaction_scope = str(task.get('interaction_scope') or '')
+        session_nonce = str(task.get('session_nonce') or '')
         prev_save_epoch = str(self.live_meta.get('save_epoch') or '')
         prev_scope = str(self.live_meta.get('interaction_scope') or '')
+        prev_nonce = str(self.live_meta.get('session_nonce') or '')
         identity = json.dumps([
             save_epoch,
             interaction_scope,
@@ -2478,6 +2481,7 @@ class AgyStoryWorker:
 
         save_changed = bool(prev_save_epoch and save_epoch and prev_save_epoch != save_epoch)
         scope_changed = bool(prev_scope and interaction_scope and prev_scope != interaction_scope)
+        nonce_changed = bool(session_nonce != prev_nonce and (prev_nonce or session_nonce))
 
         if self.live_meta.get('dirty') or self.session is None or not self.session.is_alive():
             if self.session is not None:
@@ -2486,16 +2490,28 @@ class AgyStoryWorker:
             if save_changed:
                 self.live_meta['last_tail_hook'] = ''
                 self.live_meta['last_committed_seq'] = 0
-            elif scope_changed:
+            elif scope_changed or nonce_changed:
                 self.live_meta['last_tail_hook'] = ''
+            self.live_meta['pending_rollover'] = False
             self.live_meta['save_epoch'] = save_epoch
             self.live_meta['interaction_scope'] = interaction_scope
+            self.live_meta['session_nonce'] = session_nonce
             self.live_meta['identity'] = identity
             return True
         if policy == 'per_action':
             self._reset_session('单次独立会话策略', keep_tail_hook=False, clear_seq=save_changed)
+            self.live_meta['pending_rollover'] = False
             self.live_meta['save_epoch'] = save_epoch
             self.live_meta['interaction_scope'] = interaction_scope
+            self.live_meta['session_nonce'] = session_nonce
+            self.live_meta['identity'] = identity
+            return True
+        if nonce_changed:
+            self._reset_session('撤回或截断未落印剧情，重置干净会话', keep_tail_hook=False)
+            self.live_meta['pending_rollover'] = False
+            self.live_meta['save_epoch'] = save_epoch
+            self.live_meta['interaction_scope'] = interaction_scope
+            self.live_meta['session_nonce'] = session_nonce
             self.live_meta['identity'] = identity
             return True
         if self.live_meta.get('identity') != identity:
@@ -2505,25 +2521,41 @@ class AgyStoryWorker:
                 self._reset_session('场景、在场角色或已解锁暗线变更', keep_tail_hook=False)
             else:
                 self._reset_session('自定义规则或主模型配置变化', keep_tail_hook=True)
+            self.live_meta['pending_rollover'] = False
             self.live_meta['save_epoch'] = save_epoch
             self.live_meta['interaction_scope'] = interaction_scope
+            self.live_meta['session_nonce'] = session_nonce
             self.live_meta['identity'] = identity
             return True
-        if int(self.live_meta.get('turn_count') or 0) >= max_turns:
+        cur_turns = int(self.live_meta.get('turn_count') or 0)
+        if cur_turns >= max_turns:
+            cluster_pending = bool(task.get('cluster_pending'))
+            hard_cap = max_turns + 6
+            if cluster_pending and cur_turns < hard_cap:
+                self.live_meta['pending_rollover'] = True
+                self.live_meta['save_epoch'] = save_epoch
+                self.live_meta['interaction_scope'] = interaction_scope
+                self.live_meta['session_nonce'] = session_nonce
+                return False
             self._reset_session(f'达到防漂移自动切窗上限（{max_turns}轮）', keep_tail_hook=True)
+            self.live_meta['pending_rollover'] = False
             self.live_meta['save_epoch'] = save_epoch
             self.live_meta['interaction_scope'] = interaction_scope
+            self.live_meta['session_nonce'] = session_nonce
             self.live_meta['identity'] = identity
             return True
         self.live_meta['save_epoch'] = save_epoch
         self.live_meta['interaction_scope'] = interaction_scope
+        self.live_meta['session_nonce'] = session_nonce
         return False
 
     def _execute_live_task(self, task: dict) -> None:
         key = task['request_id']
         lease = task['lease']
         started_at_ms = int(time.time() * 1000)
-        is_fresh = self._ensure_session_for_task(task)
+        is_stage2_only = bool(task.get('resume_stage2'))
+        # Stage-2-only jobs (cluster seal / Stage-2 retry / cut re-settle) MUST NOT touch or close the live Stage-1 primary session!
+        is_fresh = True if is_stage2_only else self._ensure_session_for_task(task)
 
         # Heartbeat daemon keeps lease alive and detects server-side cancellation/interrupt immediately
         hb_stop = threading.Event()
@@ -2581,7 +2613,7 @@ class AgyStoryWorker:
                     'last_committed_sequence': int(self.live_meta.get('last_committed_seq') or 0),
                     'is_fresh_session': fresh_flag,
                 }
-                if fresh_flag and self.live_meta.get('last_tail_hook'):
+                if fresh_flag and (not is_stage2_only) and self.live_meta.get('last_tail_hook'):
                     m_body['continuity_hook'] = self.live_meta['last_tail_hook']
                 if not fresh_flag:
                     if self.live_meta.get('zone1_flags') is not None:
@@ -2924,9 +2956,7 @@ class AgyStoryWorker:
                     self.live_meta['memory_fps'] = sm.get('memory_fps') or []
                     self.live_meta['state_hashes'] = sm.get('state_hashes')
                 self.live_meta['turn_count'] = int(self.live_meta.get('turn_count') or 0) + 1
-                seq_cl = (cl_res.get('beat') or {}).get('sequence') if isinstance(cl_res, dict) else None
-                if isinstance(seq_cl, int):
-                    self.live_meta['last_committed_seq'] = seq_cl
+                # Do NOT advance last_committed_seq on unsealed cluster beats; keep it aligned with RoundStore ledger.
                 tail_hook_cl = build_tail_hook(final_msgs)
                 if tail_hook_cl:
                     self.live_meta['last_tail_hook'] = tail_hook_cl
@@ -2938,6 +2968,10 @@ class AgyStoryWorker:
                 raise RuntimeError('__TASK_CANCELLED__')
 
             # ---- Stage 1.5: Parallel Zero-Block Voice Director ----
+            is_silent_seal = bool(
+                material.get('cluster_seal')
+                or (isinstance(resume_cp, dict) and isinstance(resume_cp.get('cluster_batch'), dict))
+            )
             v_ctx = material.get('voice_context') if isinstance(material.get('voice_context'), dict) else {}
             vd_tier = vd.normalize_tier(v_ctx.get('tier'), default='free')
             vd_tts_model = str(v_ctx.get('heroine_model') or 's3-pro-free').strip()
@@ -2952,7 +2986,8 @@ class AgyStoryWorker:
                 else None
             )
             vd_should_run = bool(
-                prev_cp_bundle is None
+                (not is_silent_seal)
+                and prev_cp_bundle is None
                 and vd_channel.get('ready')
                 and vd.should_run_voice_director(
                     vd_channel.get('mode'),
@@ -2963,7 +2998,14 @@ class AgyStoryWorker:
             )
             if prev_cp_bundle is not None:
                 stage1_checkpoint['voice_scripts'] = prev_cp_bundle
-            push_preview('settling', final_msgs, stage1_checkpoint, voice_director_pending=vd_should_run)
+            # Silent cluster-seal / interrupt re-settle jobs already played on screen:
+            # push empty messages so frontend never jumps back to Beat 1 Line 1 during Stage 2.
+            push_preview(
+                'settling',
+                [] if is_silent_seal else final_msgs,
+                stage1_checkpoint,
+                voice_director_pending=vd_should_run,
+            )
 
             vd_state: dict = {
                 'done': not vd_should_run,
@@ -3080,7 +3122,11 @@ class AgyStoryWorker:
                 )
                 if attempt > 1:
                     vd_state['current_stage'] = 'settling_retry'
-                    push_preview('settling_retry', vd_state['patched_msgs'], voice_director_pending=not vd_state['done'])
+                    push_preview(
+                        'settling_retry',
+                        [] if is_silent_seal else vd_state['patched_msgs'],
+                        voice_director_pending=not vd_state['done'],
+                    )
                 settle_user_obj = {
                     'context': settle_spec.get('user_context'),
                     'foreground_messages': final_msgs,
@@ -3152,7 +3198,8 @@ class AgyStoryWorker:
                         self._close_stage2_session()
                     if attempt < 3:
                         continue
-                    self.live_meta['dirty'] = True
+                    if not bool(task.get('cluster_seal') or material.get('cluster_seal')):
+                        self.live_meta['dirty'] = True
                     raise RuntimeError(f'后台结算失败：{last_settle_err}{diag_suffix}') from exc
 
                 settle_ms = max(0, int((time.monotonic() - settle_started) * 1000))
@@ -3221,32 +3268,50 @@ class AgyStoryWorker:
                     if not isinstance(seq, int):
                         seq = int(material.get('last_committed_sequence') or 0) + 1
                     smeta = material.get('session_meta') or {}
-                    self.live_meta['turn_count'] = int(self.live_meta.get('turn_count') or 0) + 1
+                    is_cluster_seal_commit = bool(
+                        task.get('cluster_seal')
+                        or material.get('cluster_seal')
+                        or (isinstance(resume_cp, dict) and isinstance(resume_cp.get('cluster_batch'), dict))
+                    )
+                    if not is_cluster_seal_commit:
+                        self.live_meta['turn_count'] = int(self.live_meta.get('turn_count') or 0) + 1
                     self.live_meta['last_committed_seq'] = seq
                     tail_hook = build_tail_hook(final_msgs)
                     if tail_hook:
                         self.live_meta['last_tail_hook'] = tail_hook
-                    if 'zone1_flags' in smeta:
-                        self.live_meta['zone1_flags'] = smeta['zone1_flags']
-                    if isinstance(smeta.get('injected_refs'), list):
-                        self.live_meta['injected_refs'] = smeta['injected_refs']
-                    if isinstance(smeta.get('injected_guides'), list):
-                        self.live_meta['injected_guides'] = smeta['injected_guides']
-                    if isinstance(smeta.get('memory_fps'), list):
-                        self.live_meta['memory_fps'] = smeta['memory_fps']
-                    if isinstance(smeta.get('state_hashes'), dict):
-                        self.live_meta['state_hashes'] = smeta['state_hashes']
-                    self.live_meta['dirty'] = bool(resumed_stage2)
+                    if not is_cluster_seal_commit:
+                        if 'zone1_flags' in smeta:
+                            self.live_meta['zone1_flags'] = smeta['zone1_flags']
+                        if isinstance(smeta.get('injected_refs'), list):
+                            self.live_meta['injected_refs'] = smeta['injected_refs']
+                        if isinstance(smeta.get('injected_guides'), list):
+                            self.live_meta['injected_guides'] = smeta['injected_guides']
+                        if isinstance(smeta.get('memory_fps'), list):
+                            self.live_meta['memory_fps'] = smeta['memory_fps']
+                        if isinstance(smeta.get('state_hashes'), dict):
+                            self.live_meta['state_hashes'] = smeta['state_hashes']
+                    if is_cluster_seal_commit:
+                        max_t = max(2, min(30, int(self.cfg['session'].get('max_turns') or 12)))
+                        if self.live_meta.get('pending_rollover') or int(self.live_meta.get('turn_count') or 0) >= max_t:
+                            self._reset_session('已于落印安全边界完成防漂移切窗', keep_tail_hook=True)
+                            self.live_meta['pending_rollover'] = False
+                        else:
+                            self.live_meta['dirty'] = False
+                    else:
+                        self.live_meta['dirty'] = bool(resumed_stage2)
                     self.last_error = ''
-                    _log(f'回合已提交 committed (seq={seq}, stage1={gen_ms}ms, stage2={settle_ms}ms)')
+                    _log(f'回合已提交 committed (seq={seq}, stage1={gen_ms}ms, stage2={settle_ms}ms, cluster_seal={is_cluster_seal_commit})')
                 else:
-                    self.live_meta['dirty'] = True
-                    _log(f'回合结束状态={status}，已标记下轮切干净会话')
+                    is_cluster_seal_fail = bool(task.get('cluster_seal') or material.get('cluster_seal'))
+                    if not is_cluster_seal_fail:
+                        self.live_meta['dirty'] = True
+                    _log(f'回合结束状态={status}' + ('（保持主会话热缓存）' if is_cluster_seal_fail else '，已标记下轮切干净会话'))
                 return
 
         except Exception as exc:
             err_msg = str(exc)
-            self.live_meta['dirty'] = True
+            if not bool(task.get('cluster_seal')):
+                self.live_meta['dirty'] = True
             if err_msg == '__TASK_CANCELLED__' or cancel_event.is_set():
                 task_cancelled = True
                 if interrupt_state.get('requested') and stage1_checkpoint is not None:

@@ -6545,6 +6545,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 st_post_t['panels']['系统宿主']['魅力']=min(100,cur_cm+1)
                 charm_gained_now=True
         # 纯 JSON Schema v3 Buff 倒计时结算、体液锁定挂载、微状态/计数器/生命周期与商业情报落盘
+        cost_p = parsed.get('cost') if isinstance(parsed, dict) else None
+        seal_beat_steps = max(1, int((cost_p or {}).get('cluster_beat_count') or 1)) if (isinstance(cost_p, dict) and cost_p.get('cluster_seal')) else 1
         engine.tick_state_buffs(
             st_post_t,
             shame_events=events['shame_events'],
@@ -6552,6 +6554,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             new_clock=parsed['clock'],
             overnight=False,
             clear_prev_expired=True,
+            beat_steps=seal_beat_steps,
         )
         # Short-lived, per participant. No charge or offscreen action is derived from this value.
         for h in participants:
