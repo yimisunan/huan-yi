@@ -5703,11 +5703,28 @@
   .btn-text { background: transparent; border: 0; color: var(--gold); font: 500 12.5px/1.3 var(--font-sans); padding: 4px 8px; border-radius: var(--r-sm); cursor: pointer; touch-action: manipulation; }
 
   /* M3 Three-in-One Diegetic Phone Dialog */
-  .phone-status-head { align-items: center; }
+  .phone-status-head { align-items: center; flex: none; }
+  .phone-head-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+  .phone-link-pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 28px;
+    padding: 3px 9px;
+    border-radius: var(--r-pill);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--ink-soft);
+    font: 500 11px/1.2 var(--font-sans);
+    white-space: nowrap;
+  }
+  .phone-link-pill::before { content: ""; position: absolute; inset: -6px -4px; }
+  .phone-link-pill.is-warn { border-color: color-mix(in srgb, var(--crimson) 52%, var(--line)); color: var(--ink); }
   .phone-signal-line { display: inline-flex; align-items: center; gap: 6px; font: 500 11px/1.2 var(--font-sans); color: var(--muted); font-variant-numeric: tabular-nums; margin-bottom: 2px; }
   .phone-sig-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--jade); display: inline-block; }
-  .phone-tab-bar { margin: 0 16px 10px; }
-  .phone-body { display: flex; flex-direction: column; gap: 10px; }
+  .phone-tab-bar { flex: none; margin: 0 16px 10px; padding-block: 2px; }
+  .phone-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
   .phone-thread-card, .phone-cam-card {
     padding: 10px 12px; border-radius: var(--r-md); border: 1px solid var(--line);
     background: var(--surface); display: flex; flex-direction: column; gap: 8px;
@@ -5757,6 +5774,93 @@
   .wager-verdict-banner.is-crimson { border-color: color-mix(in srgb, var(--crimson) 60%, transparent); color: var(--crimson); }
   .wager-verdict-banner.is-jade { border-color: color-mix(in srgb, var(--jade) 60%, transparent); color: var(--jade); }
   .wager-foot .btn-outline, .wager-foot .cta-gold { min-height: 44px; }
+
+  /* Unified Model & Engine Center + Phone / Settings Entry Points */
+  .conn-center-dialog { gap: 0; }
+  .conn-status-strip { margin: 2px 14px 8px; padding: 8px 12px; }
+  .conn-status-strip p { font-size: 12px; line-height: 1.45; }
+  .conn-center-dialog .picker-block select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    padding: 7px 10px;
+    border-radius: 11px;
+    background: var(--bg-elev);
+    border: 1px solid var(--line-strong);
+    color: var(--ink);
+    font: 400 13px/1.35 var(--font-sans);
+    box-sizing: border-box;
+    text-overflow: ellipsis;
+  }
+  .conn-center-dialog .picker-block select:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold-soft); }
+  .conn-tab-bar { margin: 0 14px 10px; display: flex; gap: 4px; flex: none; }
+  .conn-tab-bar .hub-tab { flex: 1 1 0; min-height: 36px; padding: 6px 8px; }
+  .conn-pane[hidden] { display: none; }
+  .model-overview-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0 14px 12px;
+  }
+  .model-overview-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 11px;
+    border-radius: var(--r-md);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    text-align: left;
+    min-width: 0;
+    min-height: 68px;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.14s ease;
+  }
+  .model-overview-tile:active { transform: scale(0.98); background: var(--surface-2); }
+  .model-overview-tile.is-warn { border-color: color-mix(in srgb, var(--crimson) 48%, var(--line)); }
+  .mot-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .mot-role { font: 500 11px/1.2 var(--font-sans); color: var(--muted); letter-spacing: 0.02em; }
+  .mot-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
+  .mot-dot.is-ready { background: var(--jade); }
+  .mot-dot.is-warn { background: var(--crimson); }
+  .mot-dot.is-off { background: var(--muted); opacity: 0.55; }
+  .mot-model { font: 600 12.5px/1.3 var(--font-sans); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mot-sub { font: 400 10.5px/1.2 var(--font-sans); color: var(--gold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bridge-group-card.is-spotlight { border-color: var(--gold); box-shadow: 0 0 0 1px color-mix(in srgb, var(--gold) 45%, transparent); }
+  .conn-sticky-foot {
+    flex: none;
+    padding: 10px 14px max(12px, env(safe-area-inset-bottom));
+    background: var(--bg-elev);
+    border-top: 1px solid var(--line);
+  }
+  .conn-save-all-btn { width: 100%; min-height: 44px; font-weight: 600; letter-spacing: 0.04em; }
+
+  .sys-model-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 11px 12px;
+    border-radius: var(--r-md);
+    background: var(--surface);
+    border: 1px solid color-mix(in srgb, var(--gold) 28%, var(--line));
+    margin-bottom: 10px;
+  }
+  .sys-model-banner-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .sys-model-banner-info strong { font: 600 13px/1.3 var(--font-sans); color: var(--ink); }
+  .sys-model-banner-info span { font: 400 11.5px/1.35 var(--font-sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sys-model-matrix { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 2px 0 8px; }
+  .sys-model-cell {
+    display: flex; flex-direction: column; gap: 2px;
+    padding: 8px 10px; border-radius: var(--r-sm);
+    background: var(--bg-elev); border: 1px solid var(--line); min-width: 0;
+  }
+  .sys-model-cell span { font: 400 10.5px/1.2 var(--font-sans); color: var(--muted); }
+  .sys-model-cell strong { font: 600 12px/1.3 var(--font-sans); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sys-model-cell.is-warn { border-color: color-mix(in srgb, var(--crimson) 45%, var(--line)); }
+  .sys-model-cell.is-warn strong { color: var(--crimson); }
 }
 
 

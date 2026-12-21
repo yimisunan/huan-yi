@@ -276,7 +276,8 @@
   let customRuleTab = 'primary', customRuleFoldOpen = false;
   let customRuleDrafts = { primary: null, settlement: null };
   let bridgePrimaryTargetSig = '', bridgePrimarySyncedKey = '', bridgeSettleSlotSig = '', bridgeBindModelSig = '', bridgeBindSyncedKey = '';
-  let agyConfigCache = null, agyConfigLoading = false, agyConfigBusy = false, agyFormSyncedSig = '', agySettleModelSig = '', agyVdFormSyncedSig = '', agyVdModelSig = '';
+  let agyConfigCache = null, agyConfigLoading = false, agyConfigBusy = false, agyFormSyncedSig = '', agySettleModelSig = '', agyMbFormSyncedSig = '', agyMbModelSig = '', agyVdFormSyncedSig = '', agyVdModelSig = '';
+  let activeConnTab = 'models';
   let agyQuotaCooldownUntil = 0, agyQuotaCooldownTimer = null, agyQuotaBodySig = '';
   const AGY_PROTOCOL_LABELS = { antigravity: 'Antigravity CLI', openai: 'OpenAI 兼容', gemini: 'Gemini 原生', anthropic: 'Anthropic' };
   const AGY_FALLBACK_MODELS = [
@@ -308,6 +309,7 @@
         const nextVdReady = Boolean(data?.voice_director?.channel_ready);
         agyConfigCache = data;
         agyFormSyncedSig = '';
+        agyMbFormSyncedSig = '';
         agyVdFormSyncedSig = '';
         controls();
         if (prevVdReady !== nextVdReady && snapshot) {
@@ -8240,7 +8242,7 @@
       fill.setAttribute('stroke-dashoffset', String(HUD_RING_C * 0.2));
       hold.setAttribute('stroke-dashoffset', String(HUD_RING_C));
       pill.classList.remove('is-low', 'is-mid');
-      clockText.textContent = snapshot?.world ? (snapshot.world.interaction.count + ' 段剧情') : '连接本地服务';
+      clockText.textContent = snapshot?.world ? ((snapshot.world.interaction?.count || 0) + ' 段剧情') : '连接本地服务';
     }
   }
 
@@ -9063,7 +9065,9 @@
     for (const el of document.querySelectorAll('#connectionDialog .agy-only-block')) el.hidden = !isAgy;
     for (const el of document.querySelectorAll('#connectionDialog .operit-only-block')) el.hidden = isAgy;
     if ($('connectionEyebrow')) $('connectionEyebrow').textContent = isAgy ? 'Antigravity 独立引擎' : '本地服务';
-    if ($('connectionTitle')) $('connectionTitle').textContent = isAgy ? '引擎与模型设置' : '连接与桥接';
+    if ($('connectionTitle')) $('connectionTitle').textContent = isAgy ? '模型与引擎中心' : '连接与桥接';
+    if (!isAgy && activeConnTab === 'quota') activeConnTab = 'models';
+    syncConnTabsUi(isAgy);
     if ($('bridgeStart')) $('bridgeStart').textContent = isAgy ? '恢复接单' : '启动桥接';
     if ($('bridgeStop')) $('bridgeStop').textContent = isAgy ? '暂停接单' : '暂停桥接';
     if ($('connectionFooterHint')) {
@@ -9298,11 +9302,51 @@
       const isSettleAgyProto = selectedProto === 'antigravity';
       if ($('agySettleAgyFields')) $('agySettleAgyFields').hidden = !isSettleAgyProto;
       if ($('agySettleApiFields')) $('agySettleApiFields').hidden = isSettleAgyProto;
-      for (const id of ['agySettleProtocol', 'agySettleAgyModel', 'agySettleBaseUrl', 'agySettleModelId', 'agySettleApiKey', 'agySaveSettleBtn', 'agyTestSettleBtn', 'agyFusionTarget', 'agyVdProvider', 'agyVdAgyModel', 'agyVdProtocol', 'agyVdBaseUrl', 'agyVdModelId', 'agyVdApiKey', 'agySaveVdBtn']) {
+      for (const id of ['agySettleProtocol', 'agySettleAgyModel', 'agySettleBaseUrl', 'agySettleModelId', 'agySettleApiKey', 'agySaveSettleBtn', 'agyTestSettleBtn', 'agyFusionTarget', 'agyMbProvider', 'agyMbAgyModel', 'agyMbProtocol', 'agyMbBaseUrl', 'agyMbModelId', 'agyMbApiKey', 'agySaveMbBtn', 'agyVdProvider', 'agyVdAgyModel', 'agyVdProtocol', 'agyVdBaseUrl', 'agyVdModelId', 'agyVdApiKey', 'agySaveVdBtn', 'agySaveAllModelsBtn']) {
         if ($(id)) $(id).disabled = !!agyEditableBusy;
       }
       if ($('agyFusionTarget')) {
         $('agyFusionTarget').value = agyConfigCache?.fusion?.target === 'primary' ? 'primary' : 'secondary';
+      }
+      const agyMb = agyConfigCache?.micro_beat;
+      if (agyMb) {
+        const mbAgySel = $('agyMbAgyModel');
+        if (mbAgySel) {
+          const sOpts = availModels.map(m => ({ value: m.model_id, label: m.model_id }));
+          const curMbAgyMid = agyMb.agy_model_id || 'gemini-4-carbon-low';
+          agyMbModelSig = syncSelectOptions(mbAgySel, sOpts, agyMbModelSig, curMbAgyMid);
+          mbAgySel.disabled = !!agyEditableBusy;
+        }
+        const mbSig = JSON.stringify([
+          agyMb.provider, agyMb.agy_model_id, agyMb.protocol,
+          agyMb.base_url, agyMb.model_id, agyMb.api_key_masked
+        ]);
+        if (agyMbFormSyncedSig !== mbSig) {
+          agyMbFormSyncedSig = mbSig;
+          if ($('agyMbProvider')) $('agyMbProvider').value = agyMb.provider || 'follow_settlement';
+          if ($('agyMbAgyModel')) $('agyMbAgyModel').value = agyMb.agy_model_id || 'gemini-4-carbon-low';
+          if ($('agyMbProtocol')) $('agyMbProtocol').value = agyMb.protocol || 'openai';
+          if ($('agyMbBaseUrl')) $('agyMbBaseUrl').value = agyMb.base_url || '';
+          if ($('agyMbModelId')) $('agyMbModelId').value = agyMb.model_id || '';
+          if ($('agyMbApiKey')) {
+            $('agyMbApiKey').placeholder = agyMb.api_key_configured
+              ? '已保存：' + agyMb.api_key_masked + '（留空保持不变）'
+              : '输入新的 API Key（留空保持不变）';
+          }
+        }
+        const selMbProv = $('agyMbProvider')?.value || agyMb.provider || 'follow_settlement';
+        if ($('agyMbAgyFields')) $('agyMbAgyFields').hidden = selMbProv !== 'antigravity';
+        if ($('agyMbApiFields')) $('agyMbApiFields').hidden = selMbProv !== 'custom_api';
+        if ($('agyMbBadge')) {
+          $('agyMbBadge').textContent = agyMb.channel_ready
+            ? (agyMb.channel_kind === 'antigravity' ? '反重力已就绪' : 'API 已就绪')
+            : '待配置';
+        }
+        if ($('agyMbStatus')) {
+          $('agyMbStatus').textContent = agyMb.channel_ready
+            ? ('通道就绪 · ' + (agyMb.channel_kind === 'antigravity' ? 'Antigravity 反重力' : '外部 API') + ' (' + (agyMb.channel_model_id || '默认模型') + ') · 随身手机微信与轻探可用')
+            : ('通道未就绪：' + (agyMb.channel_reason || '请选择 Antigravity 反重力或填写外部 API 后保存'));
+        }
       }
       const agyVd = agyConfigCache?.voice_director;
       if (agyVd) {
@@ -9333,6 +9377,9 @@
         const selVdProv = $('agyVdProvider')?.value || agyVd.provider || 'follow_settlement';
         if ($('agyVdAgyFields')) $('agyVdAgyFields').hidden = selVdProv !== 'antigravity';
         if ($('agyVdApiFields')) $('agyVdApiFields').hidden = selVdProv !== 'custom_api';
+        if ($('agyVdBadge')) {
+          $('agyVdBadge').textContent = agyVd.mode === 'always' ? '全开' : (agyVd.mode === 'smart' ? '智能按需' : '默认关闭');
+        }
         if ($('agyVdStatus')) {
           const modeLbl = agyVd.mode === 'always' ? '全开' : (agyVd.mode === 'smart' ? '智能按需' : '已关闭（默认）');
           const chLbl = agyVd.channel_ready
@@ -9343,6 +9390,7 @@
           $('agyVdStatus').textContent = '当前开关：' + modeLbl + ' · ' + chLbl;
         }
       }
+      updateModelOverviewGrid();
     }
 
     const settleThinkMode = isAgy
@@ -16765,7 +16813,7 @@
       ['display', '画面与体验'],
       ['voice', '语音配置'],
       ['ambient', '声景与音效'],
-      ['bridge', '连接与高级']
+      ['bridge', '模型与连接']
     ];
     for (const [k, label] of sysTabs) {
       const btn = node('button', 'sub-pill-btn' + (subKey === k ? ' is-active' : ''));
@@ -16820,6 +16868,30 @@
 
     // Sub-tab 1: Display, Narrative & Haptics
     if (subKey === 'display') {
+      if (!agyConfigCache && !agyConfigLoading) void loadAgyConfig();
+      const quickModelBanner = node('div', 'sys-model-banner');
+      const qmInfo = node('div', 'sys-model-banner-info');
+      const qmPrimary = snapshot?.bridge_model?.model_id || agyConfigCache?.primary?.model_id || '默认主模型';
+      const qmMb = agyConfigCache?.micro_beat;
+      const qmMbText = qmMb
+        ? (qmMb.channel_ready
+          ? ('手机/轻探：' + (qmMb.channel_kind === 'antigravity' ? '反重力' : 'API'))
+          : '手机/轻探待配置')
+        : '点击统一配置主/副/手机/语音模型';
+      qmInfo.append(
+        node('strong', '', '模型与引擎中心'),
+        node('span', '', qmPrimary + ' · ' + qmMbText)
+      );
+      const qmBtn = node('button', 'btn-outline compact-btn', '配置模型');
+      qmBtn.type = 'button';
+      qmBtn.onclick = () => {
+        haptic(8);
+        $('worldDialog').close();
+        openConnectionDialog({ tab: 'models' });
+      };
+      quickModelBanner.append(qmInfo, qmBtn);
+      pane.append(quickModelBanner);
+
       const uiGroup = node('section', 'pref-group');
       uiGroup.append(node('h3', '', '画面与阅读体验'));
       uiGroup.append(
@@ -17764,9 +17836,59 @@
       return pane;
     }
 
-    // Sub-tab 4: Engine & Maintenance
+    // Sub-tab 4: Models, Engine & Maintenance
     const isAgy = isAgyBridgeMode(snapshot);
     if (!agyConfigCache && !agyConfigLoading) void loadAgyConfig();
+
+    const modelGroup = node('section', 'pref-group');
+    modelGroup.append(node('h3', '', '统一模型配置（反重力 / 外部 API）'));
+    const matrix = node('div', 'sys-model-matrix');
+    const stCfg = agyConfigCache?.settlement || {};
+    const mbCfg = agyConfigCache?.micro_beat || {};
+    const vdCfg = agyConfigCache?.voice_director || {};
+    const pMid = snapshot?.bridge_model?.model_id || agyConfigCache?.primary?.model_id || 'gemini-4-neon-high';
+    const stIsAgy = stCfg.protocol === 'antigravity';
+    const stReady = stIsAgy || Boolean(stCfg.api_key_configured && stCfg.model_id);
+    const stText = stIsAgy
+      ? ('反重力 · ' + (stCfg.agy_model_id || 'gemini-4-carbon-low'))
+      : (stReady ? ('API · ' + stCfg.model_id) : '未配置');
+    const mbText = mbCfg.channel_ready
+      ? ((mbCfg.channel_kind === 'antigravity' ? '反重力 · ' : 'API · ') + (mbCfg.channel_model_id || '已就绪'))
+      : '未配置（点击前往）';
+    const vdText = vdCfg.mode === 'off' || !vdCfg.mode
+      ? '已关闭（可选）'
+      : (vdCfg.channel_ready ? (vdCfg.channel_model_id || '已就绪') : '未配置');
+    for (const [roleLbl, valText, isWarn, focusKey] of [
+      ['前景主模型', pMid, false, 'primary'],
+      ['后台副模型', stText, isAgy && !stReady, 'settlement'],
+      ['快探 · 手机微信', mbText, isAgy && !mbCfg.channel_ready, 'micro_beat'],
+      ['语音导演', vdText, false, 'voice_director'],
+    ]) {
+      const cell = node('button', 'sys-model-cell' + (isWarn ? ' is-warn' : ''));
+      cell.type = 'button';
+      cell.style.textAlign = 'left';
+      cell.style.cursor = 'pointer';
+      cell.append(node('span', '', roleLbl), node('strong', '', valText));
+      cell.onclick = () => {
+        haptic(8);
+        $('worldDialog').close();
+        openConnectionDialog({ tab: 'models', focusCard: focusKey });
+      };
+      matrix.append(cell);
+    }
+    modelGroup.append(matrix);
+    const openModelCenterBtn = node('button', 'cta-gold', '打开统一模型配置中心');
+    openModelCenterBtn.type = 'button';
+    openModelCenterBtn.style.width = '100%';
+    openModelCenterBtn.style.minHeight = '44px';
+    openModelCenterBtn.onclick = () => {
+      haptic(8);
+      $('worldDialog').close();
+      openConnectionDialog({ tab: 'models' });
+    };
+    modelGroup.append(openModelCenterBtn);
+    pane.append(modelGroup);
+
     const srvGroup = node('section', 'pref-group');
     srvGroup.append(node('h3', '', isAgy ? 'Antigravity 独立引擎与维护' : 'Operit 2 桥接与维护'));
 
@@ -18014,6 +18136,65 @@
     }
   }
 
+  function syncConnTabsUi(isAgy = isAgyBridgeMode(snapshot)) {
+    const validTabs = isAgy ? ['models', 'quota', 'session'] : ['models', 'session'];
+    if (!validTabs.includes(activeConnTab)) activeConnTab = 'models';
+    $('connTabBar')?.querySelectorAll('[data-conn-tab]').forEach(btn => {
+      const t = btn.dataset.connTab;
+      btn.setAttribute('aria-selected', String(t === activeConnTab));
+    });
+    document.querySelectorAll('#connectionScroll [data-conn-pane]').forEach(pane => {
+      pane.hidden = pane.dataset.connPane !== activeConnTab;
+    });
+    if ($('connStickyFoot')) {
+      $('connStickyFoot').hidden = !(isAgy && activeConnTab === 'models');
+    }
+  }
+
+  function updateModelOverviewGrid() {
+    const cfg = agyConfigCache;
+    if (!cfg) return;
+    const pMid = snapshot?.bridge_model?.model_id || cfg.primary?.model_id || 'gemini-4-neon-high';
+    if ($('motPrimaryModel')) $('motPrimaryModel').textContent = pMid;
+    if ($('motPrimarySub')) $('motPrimarySub').textContent = '反重力直驱';
+    if ($('motPrimaryDot')) $('motPrimaryDot').className = 'mot-dot is-ready';
+
+    const st = cfg.settlement || {};
+    const stIsAgy = st.protocol === 'antigravity';
+    const stReady = stIsAgy || Boolean(st.api_key_configured && st.model_id);
+    if ($('motSettleModel')) $('motSettleModel').textContent = stIsAgy ? (st.agy_model_id || 'gemini-4-carbon-low') : (st.model_id || '待填写模型');
+    if ($('motSettleSub')) $('motSettleSub').textContent = stIsAgy ? '反重力 · 后台结算' : (stReady ? (AGY_PROTOCOL_LABELS[st.protocol] || '外部 API') : '未配置 API');
+    if ($('motSettleDot')) $('motSettleDot').className = 'mot-dot ' + (stReady ? 'is-ready' : 'is-warn');
+    document.querySelector('[data-focus-fold="agySettlementFold"]')?.classList.toggle('is-warn', !stReady);
+
+    const mb = cfg.micro_beat || {};
+    const mbReady = Boolean(mb.channel_ready);
+    if ($('motMicroModel')) $('motMicroModel').textContent = mbReady ? (mb.channel_model_id || '已就绪') : '未配置';
+    if ($('motMicroSub')) $('motMicroSub').textContent = mbReady
+      ? (mb.channel_kind === 'antigravity' ? '反重力 · 手机/轻探' : 'API · 手机/轻探')
+      : '点此配置反重力/API';
+    if ($('motMicroDot')) $('motMicroDot').className = 'mot-dot ' + (mbReady ? 'is-ready' : 'is-warn');
+    document.querySelector('[data-focus-fold="agyMicroBeatFold"]')?.classList.toggle('is-warn', !mbReady);
+
+    const vd = cfg.voice_director || {};
+    const vdOn = vd.mode && vd.mode !== 'off';
+    const vdReady = Boolean(vd.channel_ready);
+    if ($('motVdModel')) $('motVdModel').textContent = !vdOn ? '已关闭' : (vdReady ? (vd.channel_model_id || '已就绪') : '待配置');
+    if ($('motVdSub')) $('motVdSub').textContent = !vdOn ? 'Stage 1.5 可选' : (vdReady ? (vd.channel_kind === 'antigravity' ? '反重力精修' : 'API 精修') : '需配置通道');
+    if ($('motVdDot')) $('motVdDot').className = 'mot-dot ' + (!vdOn ? 'is-off' : (vdReady ? 'is-ready' : 'is-warn'));
+  }
+
+  function focusConnFold(foldId) {
+    const fold = $(foldId);
+    if (!fold) return;
+    if (fold.tagName === 'DETAILS') fold.open = true;
+    fold.scrollIntoView({ behavior: reducedMotion() ? 'instant' : 'smooth', block: 'start' });
+    fold.classList.remove('is-spotlight');
+    void fold.offsetWidth;
+    fold.classList.add('is-spotlight');
+    setTimeout(() => fold.classList.remove('is-spotlight'), 1300);
+  }
+
   function openConnectionDialog(opts = {}) {
     $('connectionText').textContent = JSON.stringify({
       origin: location.origin,
@@ -18028,16 +18209,31 @@
       $('agySettleTestResult').textContent = '';
       $('agySettleTestResult').classList.remove('is-ok', 'is-err');
     }
-    if ($('agySettleApiKey')) {
-      $('agySettleApiKey').value = '';
-      $('agySettleApiKey').classList.add('is-masked');
-      if ($('agyToggleKeyVis')) $('agyToggleKeyVis').textContent = '显示';
+    for (const [keyId, btnId] of [['agySettleApiKey', 'agyToggleKeyVis'], ['agyMbApiKey', 'agyMbToggleKeyVis'], ['agyVdApiKey', '']]) {
+      if ($(keyId)) {
+        $(keyId).value = '';
+        $(keyId).classList.add('is-masked');
+      }
+      if (btnId && $(btnId)) $(btnId).textContent = '显示';
     }
+    if (opts?.focusQuota) activeConnTab = 'quota';
+    else if (opts?.tab && ['models', 'quota', 'session'].includes(opts.tab)) activeConnTab = opts.tab;
+    else activeConnTab = 'models';
+
     agyQuotaBodySig = '';
     controls();
     openSheetDialog($('connectionDialog'));
     void loadAgyConfig(true);
-    if (opts && opts.focusQuota) {
+    const foldMap = {
+      primary: 'agyPrimaryFold',
+      settlement: 'agySettlementFold',
+      micro_beat: 'agyMicroBeatFold',
+      voice_director: 'agyVoiceDirectorFold',
+    };
+    const targetFoldId = opts?.focusCard ? (foldMap[opts.focusCard] || opts.focusCard) : '';
+    if (targetFoldId) {
+      requestAnimationFrame(() => focusConnFold(targetFoldId));
+    } else if (opts && opts.focusQuota) {
       requestAnimationFrame(() => {
         const card = $('agyQuotaCard');
         if (card && !card.hidden) {
@@ -21454,6 +21650,8 @@
       if (updated && typeof updated === 'object') {
         agyConfigCache = updated;
         agyFormSyncedSig = '';
+        agyMbFormSyncedSig = '';
+        agyVdFormSyncedSig = '';
       }
       if (okMessage) toast(okMessage);
       return updated;
@@ -21569,22 +21767,130 @@
       );
     };
   }
+  if ($('connTabBar')) {
+    $('connTabBar').onclick = e => {
+      const btn = e.target?.closest?.('[data-conn-tab]');
+      if (!btn || btn.hidden) return;
+      const nextTab = btn.dataset.connTab;
+      if (!nextTab || nextTab === activeConnTab) return;
+      haptic(6);
+      activeConnTab = nextTab;
+      syncConnTabsUi();
+      if ($('connectionScroll')) $('connectionScroll').scrollTop = 0;
+    };
+  }
+  if ($('modelOverviewGrid')) {
+    $('modelOverviewGrid').onclick = e => {
+      const tile = e.target?.closest?.('[data-focus-fold]');
+      if (!tile) return;
+      haptic(6);
+      focusConnFold(tile.dataset.focusFold);
+    };
+  }
+  if ($('agyMbToggleKeyVis')) {
+    $('agyMbToggleKeyVis').onclick = () => {
+      const inp = $('agyMbApiKey');
+      if (!inp) return;
+      const show = inp.classList.contains('is-masked');
+      inp.classList.toggle('is-masked', !show);
+      $('agyMbToggleKeyVis').textContent = show ? '隐藏' : '显示';
+    };
+  }
+  if ($('agyMbProvider')) {
+    $('agyMbProvider').onchange = () => {
+      const prov = $('agyMbProvider').value || 'follow_settlement';
+      if ($('agyMbAgyFields')) $('agyMbAgyFields').hidden = prov !== 'antigravity';
+      if ($('agyMbApiFields')) $('agyMbApiFields').hidden = prov !== 'custom_api';
+      controls();
+    };
+  }
+  function buildMicroBeatPayloadFromForm() {
+    const provider = $('agyMbProvider')?.value || 'follow_settlement';
+    const payload = { provider };
+    if (provider === 'antigravity') {
+      payload.agy_model_id = ($('agyMbAgyModel')?.value || 'gemini-4-carbon-low').trim();
+    } else if (provider === 'custom_api') {
+      payload.protocol = $('agyMbProtocol')?.value || 'openai';
+      payload.base_url = ($('agyMbBaseUrl')?.value || '').trim();
+      payload.model_id = ($('agyMbModelId')?.value || '').trim();
+      const apiKey = ($('agyMbApiKey')?.value || '').trim();
+      if (apiKey) payload.api_key = apiKey;
+    }
+    return payload;
+  }
+  function buildSettlementPayloadFromForm() {
+    const protocol = $('agySettleProtocol')?.value || 'openai';
+    const thinking_mode = $('storySettlementThinkingMode')?.value || 'auto';
+    if (protocol === 'antigravity') {
+      return {
+        protocol,
+        agy_model_id: ($('agySettleAgyModel')?.value || 'gemini-4-carbon-low').trim(),
+        thinking_mode,
+      };
+    }
+    const payload = {
+      protocol,
+      base_url: ($('agySettleBaseUrl')?.value || '').trim(),
+      model_id: ($('agySettleModelId')?.value || '').trim(),
+      thinking_mode,
+    };
+    const api_key = ($('agySettleApiKey')?.value || '').trim();
+    if (api_key) payload.api_key = api_key;
+    return payload;
+  }
+  function buildVoiceDirectorPayloadFromForm() {
+    const provider = $('agyVdProvider')?.value || 'follow_settlement';
+    const payload = { provider };
+    if (provider === 'antigravity') {
+      payload.agy_model_id = ($('agyVdAgyModel')?.value || 'gemini-4-carbon-low').trim();
+    } else if (provider === 'custom_api') {
+      payload.protocol = $('agyVdProtocol')?.value || 'openai';
+      payload.base_url = ($('agyVdBaseUrl')?.value || '').trim();
+      payload.model_id = ($('agyVdModelId')?.value || '').trim();
+      const apiKey = ($('agyVdApiKey')?.value || '').trim();
+      if (apiKey) payload.api_key = apiKey;
+    }
+    return payload;
+  }
+  if ($('agySaveMbBtn')) {
+    $('agySaveMbBtn').onclick = async () => {
+      const payload = buildMicroBeatPayloadFromForm();
+      const okMsg = payload.provider === 'antigravity'
+        ? '快探与手机已切换为 Antigravity 反重力 (' + payload.agy_model_id + ')'
+        : (payload.provider === 'custom_api' ? '快探与手机独立 API 已保存并热重载' : '快探与手机已设为跟随副模型配置');
+      const saved = await saveAgyConfigPatch({ micro_beat: payload }, okMsg);
+      if (saved && $('agyMbApiKey')) $('agyMbApiKey').value = '';
+    };
+  }
+  if ($('agySaveAllModelsBtn')) {
+    $('agySaveAllModelsBtn').onclick = async () => {
+      const patch = {
+        settlement: buildSettlementPayloadFromForm(),
+        micro_beat: buildMicroBeatPayloadFromForm(),
+        voice_director: buildVoiceDirectorPayloadFromForm(),
+      };
+      const parsedPrimary = parseModelPair($('storyPrimaryTarget')?.value);
+      if (parsedPrimary?.model_id) {
+        patch.primary = {
+          model_id: parsedPrimary.model_id,
+          include_project_rules: $('agyProjectRulesToggle')?.value !== 'off',
+        };
+      }
+      if ($('agyFusionTarget')) {
+        patch.fusion = { target: $('agyFusionTarget').value === 'primary' ? 'primary' : 'secondary' };
+      }
+      const saved = await saveAgyConfigPatch(patch, '全部模型配置已保存并触发热重载');
+      if (saved) {
+        if ($('agySettleApiKey')) $('agySettleApiKey').value = '';
+        if ($('agyMbApiKey')) $('agyMbApiKey').value = '';
+        if ($('agyVdApiKey')) $('agyVdApiKey').value = '';
+      }
+    };
+  }
   if ($('agySaveSettleBtn')) {
     $('agySaveSettleBtn').onclick = async () => {
-      const protocol = $('agySettleProtocol')?.value || 'openai';
-      const thinking_mode = $('storySettlementThinkingMode')?.value || 'auto';
-      let payload;
-      if (protocol === 'antigravity') {
-        const agy_model_id = ($('agySettleAgyModel')?.value || 'gemini-4-carbon-low').trim();
-        payload = { protocol, agy_model_id, thinking_mode };
-      } else {
-        const base_url = ($('agySettleBaseUrl')?.value || '').trim();
-        const model_id = ($('agySettleModelId')?.value || '').trim();
-        const api_key = ($('agySettleApiKey')?.value || '').trim();
-        payload = { protocol, base_url, model_id, thinking_mode };
-        if (api_key) payload.api_key = api_key;
-      }
-      const okMsg = protocol === 'antigravity'
+      const payload = buildSettlementPayloadFromForm();
+      const okMsg = payload.protocol === 'antigravity'
         ? '副模型已切换为 Antigravity (' + payload.agy_model_id + ') 并热重载'
         : '副模型 API 配置已保存并触发热重载';
       const saved = await saveAgyConfigPatch({ settlement: payload }, okMsg);
@@ -21601,20 +21907,10 @@
   }
   if ($('agySaveVdBtn')) {
     $('agySaveVdBtn').onclick = async () => {
-      const provider = $('agyVdProvider')?.value || 'follow_settlement';
-      const payload = { provider };
-      if (provider === 'antigravity') {
-        payload.agy_model_id = ($('agyVdAgyModel')?.value || 'gemini-4-carbon-low').trim();
-      } else if (provider === 'custom_api') {
-        payload.protocol = $('agyVdProtocol')?.value || 'openai';
-        payload.base_url = ($('agyVdBaseUrl')?.value || '').trim();
-        payload.model_id = ($('agyVdModelId')?.value || '').trim();
-        const apiKey = ($('agyVdApiKey')?.value || '').trim();
-        if (apiKey) payload.api_key = apiKey;
-      }
-      const okMsg = provider === 'antigravity'
+      const payload = buildVoiceDirectorPayloadFromForm();
+      const okMsg = payload.provider === 'antigravity'
         ? '语音导演通道已保存为 Antigravity (' + payload.agy_model_id + ')'
-        : (provider === 'custom_api' ? '语音导演独立 API 通道已保存并热重载' : '语音导演通道已设为复用外部副模型 API（0 反重力消耗）');
+        : (payload.provider === 'custom_api' ? '语音导演独立 API 通道已保存并热重载' : '语音导演通道已设为复用外部副模型 API（0 反重力消耗）');
       const saved = await saveAgyConfigPatch({ voice_director: payload }, okMsg);
       if (saved && $('agyVdApiKey')) $('agyVdApiKey').value = '';
     };
@@ -22915,6 +23211,24 @@
       const ck = d.clock || {};
       $('phoneClockText').textContent = '第' + (ck.day || 1) + '天 ' + (ck.time || '12:00') + (d.weekday ? (' · ' + d.weekday) : '');
     }
+    const linkBtn = $('phoneOpenModelCfgBtn');
+    const linkDot = $('phoneLinkDot');
+    const linkTxt = $('phoneLinkText');
+    if (linkBtn && linkDot && linkTxt) {
+      const engineOffline = snapshot?.bridge_connected === false;
+      const ready = Boolean(d.fast_lane_available) && !engineOffline;
+      linkDot.className = 'mot-dot ' + (ready ? 'is-ready' : 'is-warn');
+      linkBtn.classList.toggle('is-warn', !ready);
+      linkTxt.textContent = ready ? '已连通' : (engineOffline ? '已断连' : '未配置');
+      linkBtn.title = ready
+        ? ((d.fast_lane_kind === 'antigravity' ? '反重力通道 · ' : '外部 API · ') + (d.fast_lane_model || '已就绪') + '（点击配置模型）')
+        : (engineOffline ? '本地引擎未连接（点击查看状态与模型设置）' : '微信通道未配置（点击配置反重力或外部 API）');
+      linkBtn.onclick = () => {
+        haptic(8);
+        $('phoneDialog')?.close();
+        openConnectionDialog({ tab: 'models', focusCard: 'micro_beat' });
+      };
+    }
     $('phoneTabBar')?.querySelectorAll('[data-phone-tab]').forEach(btn => {
       const activeTab = btn.dataset.phoneTab === phoneActiveTab;
       btn.classList.toggle('is-active', activeTab);
@@ -22972,12 +23286,18 @@
           inp.maxLength = 160;
           inp.placeholder = d.fast_lane_available
             ? ('给场外的' + th.contact + '发微信（剩 ' + Math.max(0, (d.max_send_per_gap || 2) - (d.sent_in_gap || 0)) + ' 条）…')
-            : '需配置独立高速副模型 HTTP API 以实时收信';
+            : '配置反重力或 API 后即可发信';
           inp.disabled = !d.fast_lane_available;
-          const btn = node('button', 'btn-outline compact-btn', '发送');
+          const btn = node('button', 'btn-outline compact-btn', d.fast_lane_available ? '发送' : '去配置');
           btn.type = 'button';
-          btn.disabled = !d.fast_lane_available;
+          btn.disabled = false;
           btn.onclick = async () => {
+            if (!d.fast_lane_available) {
+              haptic(8);
+              $('phoneDialog')?.close();
+              openConnectionDialog({ tab: 'models', focusCard: 'micro_beat' });
+              return;
+            }
             const txt = inp.value.trim();
             if (!txt || phoneBusy) return;
             phoneBusy = true;

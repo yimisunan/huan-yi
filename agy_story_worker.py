@@ -183,13 +183,14 @@ def default_config() -> dict:
         },
         'micro_beat': {
             'provider': 'follow_settlement',
+            'agy_model_id': 'gemini-4-carbon-low',
             'protocol': 'openai',
             'base_url': '',
             'api_key': '',
             'model_id': '',
             'max_tokens': 360,
             'temperature': 0.65,
-            'timeout_seconds': 18,
+            'timeout_seconds': 24,
         },
         'voice_director': {
             'mode': 'off',
@@ -1612,6 +1613,126 @@ def call_voice_director_via_agy_oneshot(
             return str(res.get('text') or '')
         finally:
             sess.close()
+
+
+def resolve_micro_beat_channel(cfg: dict) -> dict:
+    """Resolve effective inference channel for System 1 micro-beat & Diegetic Phone replies.
+
+    Supports both local Antigravity CLI and external HTTP APIs (OpenAI / Gemini / Anthropic).
+    """
+    mb_cfg = dict((cfg or {}).get('micro_beat') or {})
+    st_cfg = dict((cfg or {}).get('settlement') or {})
+    raw_prov = str(mb_cfg.get('provider') or 'follow_settlement').strip().lower()
+    if raw_prov == 'custom':
+        raw_prov = 'custom_api'
+    if raw_prov not in ('follow_settlement', 'custom_api', 'antigravity'):
+        raw_prov = 'follow_settlement'
+    timeout_sec = max(8.0, min(60.0, float(mb_cfg.get('timeout_seconds') or 24)))
+    max_tokens = max(180, min(600, int(mb_cfg.get('max_tokens') or 360)))
+    temperature = max(0.0, min(1.0, float(mb_cfg.get('temperature') if mb_cfg.get('temperature') is not None else 0.65)))
+
+    if raw_prov == 'antigravity':
+        mid = str(mb_cfg.get('agy_model_id') or 'gemini-4-carbon-low').strip() or 'gemini-4-carbon-low'
+        return {
+            'ready': True,
+            'provider': 'antigravity',
+            'kind': 'antigravity',
+            'protocol': 'antigravity',
+            'model_id': mid,
+            'timeout_seconds': max(timeout_sec, 28.0),
+            'max_tokens': max_tokens,
+            'temperature': temperature,
+            'reason': '',
+        }
+
+    if raw_prov == 'custom_api':
+        proto = str(mb_cfg.get('protocol') or 'openai').strip().lower()
+        if proto not in ('openai', 'gemini', 'anthropic'):
+            proto = 'openai'
+        api_key = str(mb_cfg.get('api_key') or '').strip()
+        model_id = str(mb_cfg.get('model_id') or '').strip()
+        base_url = str(mb_cfg.get('base_url') or 'https://api.openai.com/v1').strip()
+        if not api_key or not model_id:
+            return {
+                'ready': False,
+                'provider': 'custom_api',
+                'kind': 'api',
+                'protocol': proto,
+                'model_id': model_id,
+                'reason': '快探/手机独立 API 未填写密钥或模型 ID',
+            }
+        return {
+            'ready': True,
+            'provider': 'custom_api',
+            'kind': 'api',
+            'protocol': proto,
+            'model_id': model_id,
+            'timeout_seconds': timeout_sec,
+            'max_tokens': max_tokens,
+            'temperature': temperature,
+            'api_cfg': {
+                'protocol': proto,
+                'base_url': base_url,
+                'api_key': api_key,
+                'model_id': model_id,
+                'temperature': temperature,
+                'timeout_seconds': int(timeout_sec),
+                'max_tokens': max_tokens,
+                'extra_headers': dict(st_cfg.get('extra_headers') or {}),
+                'extra_body': dict(st_cfg.get('extra_body') or {}),
+            },
+            'reason': '',
+        }
+
+    # Default: follow_settlement (works seamlessly for BOTH Antigravity CLI and external HTTP API!)
+    s_proto = str(st_cfg.get('protocol') or 'openai').strip().lower()
+    if s_proto == 'antigravity':
+        mid = str(st_cfg.get('agy_model_id') or 'gemini-4-carbon-low').strip() or 'gemini-4-carbon-low'
+        return {
+            'ready': True,
+            'provider': 'follow_settlement',
+            'kind': 'antigravity',
+            'protocol': 'antigravity',
+            'model_id': mid,
+            'timeout_seconds': max(timeout_sec, 28.0),
+            'max_tokens': max_tokens,
+            'temperature': temperature,
+            'reason': '',
+        }
+    s_key = str(st_cfg.get('api_key') or '').strip()
+    s_mid = str(st_cfg.get('model_id') or '').strip()
+    s_url = str(st_cfg.get('base_url') or 'https://api.openai.com/v1').strip()
+    if s_proto not in ('openai', 'gemini', 'anthropic') or not s_key or not s_mid:
+        return {
+            'ready': False,
+            'provider': 'follow_settlement',
+            'kind': 'none',
+            'protocol': s_proto,
+            'model_id': s_mid,
+            'reason': '副模型尚未填写外部 API 密钥/模型 ID（可点此切为反重力或补全 API）',
+        }
+    return {
+        'ready': True,
+        'provider': 'follow_settlement',
+        'kind': 'api',
+        'protocol': s_proto,
+        'model_id': s_mid,
+        'timeout_seconds': timeout_sec,
+        'max_tokens': max_tokens,
+        'temperature': temperature,
+        'api_cfg': {
+            'protocol': s_proto,
+            'base_url': s_url,
+            'api_key': s_key,
+            'model_id': s_mid,
+            'temperature': temperature,
+            'timeout_seconds': int(timeout_sec),
+            'max_tokens': max_tokens,
+            'extra_headers': dict(st_cfg.get('extra_headers') or {}),
+            'extra_body': dict(st_cfg.get('extra_body') or {}),
+        },
+        'reason': '',
+    }
 
 
 def resolve_voice_director_channel(cfg: dict) -> dict:
@@ -3218,28 +3339,32 @@ class AgyStoryWorker:
         t0 = time.monotonic()
         try:
             if kind in ('micro_beat', 'phone_reply'):
-                mb_cfg = dict(self.cfg.get('micro_beat') or {})
-                scfg = dict(self.cfg.get('settlement') or {})
-                if mb_cfg.get('provider') == 'custom':
-                    eff_cfg = dict(scfg)
-                    eff_cfg.update({k: v for k, v in mb_cfg.items() if v not in (None, '')})
-                else:
-                    eff_cfg = dict(scfg)
-                proto = str(eff_cfg.get('protocol') or 'openai').strip().lower()
-                model_id = str(eff_cfg.get('model_id') or '').strip()
-                if proto == 'antigravity' or not str(eff_cfg.get('api_key') or '').strip() or not model_id:
+                ch = resolve_micro_beat_channel(self.cfg)
+                if not ch.get('ready'):
                     raise RuntimeError('fast_api_unconfigured')
-                eff_cfg['temperature'] = float(mb_cfg.get('temperature') or 0.65)
-                eff_cfg['timeout_seconds'] = min(20, int(mb_cfg.get('timeout_seconds') or 18))
-                mb_max_tok = max(180, min(600, int(mb_cfg.get('max_tokens') or 360)))
-                _log(f'System 1 快通道[{kind}] -> {proto}/{model_id} (thinking=False, max_tokens={mb_max_tok})')
-                text = call_settlement_api(
-                    eff_cfg,
-                    sys_prompt,
-                    user_content,
-                    enable_thinking=False,
-                    max_tokens_override=mb_max_tok,
-                )
+                proto = str(ch.get('protocol') or 'openai')
+                model_id = str(ch.get('model_id') or '').strip()
+                if ch.get('kind') == 'antigravity':
+                    _log(f'System 1 轻通道[{kind}] -> antigravity/{model_id}')
+                    text = call_fusion_via_agy_oneshot(
+                        self.agy_bin,
+                        model_id,
+                        sys_prompt,
+                        user_content,
+                        timeout=max(28.0, float(ch.get('timeout_seconds') or 28.0)),
+                        kind=kind,
+                    )
+                else:
+                    eff_cfg = dict(ch.get('api_cfg') or {})
+                    mb_max_tok = max(180, min(600, int(ch.get('max_tokens') or 360)))
+                    _log(f'System 1 轻通道[{kind}] -> {proto}/{model_id} (thinking=False, max_tokens={mb_max_tok})')
+                    text = call_settlement_api(
+                        eff_cfg,
+                        sys_prompt,
+                        user_content,
+                        enable_thinking=False,
+                        max_tokens_override=mb_max_tok,
+                    )
             elif target == 'primary':
                 model_id = str((self.cfg.get('primary') or {}).get('model_id') or 'gemini-4-neon-high').strip()
                 proto = 'antigravity'

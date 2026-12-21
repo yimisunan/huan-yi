@@ -859,256 +859,356 @@
     <div id="gazeLensFoot" class="gaze-lens-foot"></div>
   </div>
 
-  <!-- Connection & Bridge Diagnostics Sheet -->
-  <dialog id="connectionDialog" class="sheet-dialog" aria-label="连接与桥接详情">
+  <!-- Unified Model & Engine Configuration Center -->
+  <dialog id="connectionDialog" class="sheet-dialog conn-center-dialog" aria-label="模型与引擎配置中心">
     <div class="sheet-handle" aria-hidden="true"><span></span></div>
     <div class="dialog-head">
       <div class="dialog-title-group">
-        <span id="connectionEyebrow" class="eyebrow">本地服务</span>
-        <h2 id="connectionTitle">连接与桥接</h2>
+        <span id="connectionEyebrow" class="eyebrow">模型与引擎中心</span>
+        <h2 id="connectionTitle">模型配置</h2>
       </div>
       <button type="button" class="close-btn" data-close aria-label="关闭">
         <svg viewBox="0 0 24 24" class="hud-svg"><path d="M6 6 18 18M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
     </div>
-    <div class="connection-scroll">
-      <div class="bridge-status-card">
-        <span id="bridgeDot" class="status-beacon"></span>
-        <p id="bridgeInfo" role="status"></p>
-      </div>
-      <div class="world-actions">
-        <button id="bridgeStart" type="button" class="btn-outline">启动桥接</button>
-        <button id="bridgeStop" type="button" class="btn-outline">暂停桥接</button>
-        <a href="/admin" target="_blank" rel="noopener" class="btn-outline">声学工坊</a>
-      </div>
 
-      <section id="agyQuotaCard" class="bridge-group-card agy-quota-card agy-only-block" aria-label="Antigravity 账号额度" hidden>
-        <div class="agy-quota-head">
-          <div class="agy-quota-title-wrap">
-            <h3>Antigravity 账号额度</h3>
-            <span id="agyQuotaUpdated" class="agy-quota-updated">等待同步…</span>
-          </div>
-          <button id="agyQuotaRefreshBtn" type="button" class="btn-outline agy-quota-refresh-btn">刷新额度</button>
-        </div>
-        <div id="agyQuotaBody" class="agy-quota-body"></div>
-        <p id="agyQuotaTip" class="agy-quota-tip" hidden></p>
-      </section>
+    <div class="bridge-status-card conn-status-strip">
+      <span id="bridgeDot" class="status-beacon"></span>
+      <p id="bridgeInfo" role="status"></p>
+    </div>
 
-      <details class="bridge-group-card bridge-fold" open>
-        <summary class="bridge-group-head">
-          <h3>主模型 · 前景演播</h3>
-          <span class="fold-right"><span id="storyPrimaryBadge" class="cost-chip">Antigravity CLI</span><span class="fold-caret" aria-hidden="true">▾</span></span>
-        </summary>
-        <div class="bridge-fold-body">
-          <div class="picker-block">
-            <label id="storyPrimaryTargetLabel" for="storyPrimaryTarget">切换前景演播主模型</label>
-            <div class="action-row">
-              <select id="storyPrimaryTarget"></select>
-              <button id="storyBindPrimaryBtn" type="button" class="btn-outline compact-btn">应用</button>
-            </div>
-            <p id="storyPrimaryHint" class="muted">前景演播由 Termux 本地 Antigravity CLI 常驻流式会话直驱，剧场 HTML 自定义规则实时生效。</p>
-          </div>
-          <div id="agyPrimaryRulesBlock" class="bridge-subgrid agy-only-block" hidden>
+    <div id="connTabBar" class="hub-tabs conn-tab-bar" role="tablist" aria-label="模型与引擎页签">
+      <button type="button" class="hub-tab" role="tab" data-conn-tab="models" aria-selected="true">模型配置</button>
+      <button type="button" class="hub-tab agy-only-block" role="tab" data-conn-tab="quota" aria-selected="false" hidden>账号额度</button>
+      <button type="button" class="hub-tab" role="tab" data-conn-tab="session" aria-selected="false">会话与诊断</button>
+    </div>
+
+    <div id="connectionScroll" class="connection-scroll">
+      <!-- Tab 1: Unified Model Configuration -->
+      <div id="connPaneModels" class="conn-pane" data-conn-pane="models">
+        <section id="modelOverviewGrid" class="model-overview-grid agy-only-block" aria-label="四角色模型总览" hidden>
+          <button type="button" class="model-overview-tile" data-focus-fold="agyPrimaryFold">
+            <span class="mot-top"><span class="mot-role">前景主模型</span><span id="motPrimaryDot" class="mot-dot is-ready"></span></span>
+            <strong id="motPrimaryModel" class="mot-model">--</strong>
+            <span id="motPrimarySub" class="mot-sub">反重力直驱</span>
+          </button>
+          <button type="button" class="model-overview-tile" data-focus-fold="agySettlementFold">
+            <span class="mot-top"><span class="mot-role">后台副模型</span><span id="motSettleDot" class="mot-dot"></span></span>
+            <strong id="motSettleModel" class="mot-model">--</strong>
+            <span id="motSettleSub" class="mot-sub">结算与融合</span>
+          </button>
+          <button type="button" class="model-overview-tile" data-focus-fold="agyMicroBeatFold">
+            <span class="mot-top"><span class="mot-role">快探 · 手机</span><span id="motMicroDot" class="mot-dot"></span></span>
+            <strong id="motMicroModel" class="mot-model">--</strong>
+            <span id="motMicroSub" class="mot-sub">微信与 0 体力轻探</span>
+          </button>
+          <button type="button" class="model-overview-tile" data-focus-fold="agyVoiceDirectorFold">
+            <span class="mot-top"><span class="mot-role">语音导演</span><span id="motVdDot" class="mot-dot"></span></span>
+            <strong id="motVdModel" class="mot-model">--</strong>
+            <span id="motVdSub" class="mot-sub">Stage 1.5 声演精修</span>
+          </button>
+        </section>
+
+        <details id="agyPrimaryFold" class="bridge-group-card bridge-fold" open>
+          <summary class="bridge-group-head">
+            <h3>主模型 · 前景演播</h3>
+            <span class="fold-right"><span id="storyPrimaryBadge" class="cost-chip">Antigravity CLI</span><span class="fold-caret" aria-hidden="true">▾</span></span>
+          </summary>
+          <div class="bridge-fold-body">
             <div class="picker-block">
-              <label for="agyProjectRulesToggle">项目规则目录（.agent/rules/）同步</label>
-              <select id="agyProjectRulesToggle">
-                <option value="on">开启 · 自动读取项目 .agent/rules/*.md（增删改自动生效 · 推荐）</option>
-                <option value="off">关闭 · 仅使用剧场内置与 HTML 自定义规则</option>
-              </select>
-            </div>
-            <div id="agyProjectRulesChips" class="agy-rule-chips" aria-label="当前生效的规则文件"></div>
-          </div>
-          <p id="storyPrimaryStatus" class="muted" role="status"></p>
-        </div>
-      </details>
-
-      <details class="bridge-group-card bridge-fold">
-        <summary class="bridge-group-head">
-          <h3>副模型 · 后台结算</h3>
-          <span class="fold-right"><span id="storyDualBadge" class="cost-chip">双阶段流式</span><span class="fold-caret" aria-hidden="true">▾</span></span>
-        </summary>
-        <div class="bridge-fold-body">
-          <div id="operitSettlementBlock" class="bridge-subgrid operit-only-block">
-            <div class="picker-block">
-              <label for="storyDualStage">演播与结算模式</label>
-              <select id="storyDualStage" aria-describedby="storySettlementStatus">
-                <option value="dual">双阶段流式（主模型演播 + 副模型后台结算 · 推荐）</option>
-                <option value="single">单阶段精简（v2 前缀缓存 · 单次 JSON）</option>
-              </select>
-            </div>
-            <div id="storySettlementControls" class="bridge-subgrid">
-              <div class="picker-block">
-                <label for="storySettlementSlot">副模型功能槽</label>
-                <select id="storySettlementSlot"></select>
+              <label id="storyPrimaryTargetLabel" for="storyPrimaryTarget">切换前景演播主模型</label>
+              <div class="action-row">
+                <select id="storyPrimaryTarget"></select>
+                <button id="storyBindPrimaryBtn" type="button" class="btn-outline compact-btn">应用</button>
               </div>
-              <div class="picker-block">
-                <label id="storyBindSlotLabel" for="storyBindSlotModel">直接修改该功能槽绑定的模型</label>
-                <div class="action-row">
-                  <select id="storyBindSlotModel"></select>
-                  <button id="storyBindSlotBtn" type="button" class="btn-outline compact-btn">绑定</button>
-                </div>
-                <p class="muted">会直接更新 Operit 全局该功能槽绑定；若不想动默认摘要，可先改选 TRANSLATION 或 TITLE_GENERATION。</p>
-              </div>
+              <p id="storyPrimaryHint" class="muted">前景演播由 Termux 本地 Antigravity CLI 常驻流式会话直驱，剧场 HTML 自定义规则实时生效。</p>
             </div>
-          </div>
-
-          <div id="agySettlementBlock" class="bridge-subgrid agy-only-block" hidden>
-            <div class="picker-block">
-              <label for="agySettleProtocol">副模型通道 / 协议</label>
-              <select id="agySettleProtocol">
-                <option value="antigravity">Antigravity CLI（本机直驱 · 免外部 API · 约 11s）</option>
-                <option value="openai">OpenAI 兼容（/v1/chat/completions）</option>
-                <option value="gemini">Gemini 原生（:generateContent）</option>
-                <option value="anthropic">Anthropic（/v1/messages）</option>
-              </select>
-            </div>
-            <div id="agySettleAgyFields" class="bridge-subgrid" hidden>
+            <div id="agyPrimaryRulesBlock" class="bridge-subgrid agy-only-block" hidden>
               <div class="picker-block">
-                <label for="agySettleAgyModel">Antigravity 副模型（推荐 Carbon Low）</label>
-                <select id="agySettleAgyModel"></select>
-                <p class="muted">使用独立常驻会话做后台 JSON 结算（每 8 轮自动清窗兼顾 KV 缓存，与主模型完全隔离）；切回外部 API 时原 Base URL 与 Key 完好保留。</p>
-              </div>
-            </div>
-            <div id="agySettleApiFields" class="bridge-subgrid">
-              <div class="picker-block">
-                <label for="agySettleBaseUrl">API Base URL</label>
-                <input id="agySettleBaseUrl" class="agy-input" type="url" inputmode="url" placeholder="https://example.com/v1" autocomplete="off" spellcheck="false">
-              </div>
-              <div class="picker-block">
-                <label for="agySettleModelId">副模型 ID</label>
-                <input id="agySettleModelId" class="agy-input" type="text" placeholder="例如 deepseek-v4.1-flash / gemini-2.5-flash" autocomplete="off" spellcheck="false">
-              </div>
-              <div class="picker-block">
-                <label for="agySettleApiKey">API Key（仅存本机，不回传明文）</label>
-                <div class="action-row">
-                  <input id="agySettleApiKey" name="agy_settle_token_field" class="agy-input agy-key-input is-masked" type="text" placeholder="输入新的 API Key（留空保持不变）" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true">
-                  <button id="agyToggleKeyVis" type="button" class="btn-outline compact-btn" aria-label="切换密钥显示">显示</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="picker-block">
-            <label for="storySettlementThinkingMode">副模型思考策略</label>
-            <select id="storySettlementThinkingMode">
-              <option value="auto">智能自适应（首轮极速免思考，重试自动开思考 · 推荐）</option>
-              <option value="off">常关（极速非思考）</option>
-              <option value="on">常开（深度思考，最稳但稍慢）</option>
-            </select>
-            <p id="storySettlementThinkHint" class="muted">重试结算失败时可自动开启思考纠偏；剧场 HTML 副模型自定义规则实时生效。</p>
-          </div>
-
-          <div id="agyFusionModelBlock" class="picker-block agy-only-block" hidden>
-            <label for="agyFusionTarget">道具融合推演模型</label>
-            <select id="agyFusionTarget">
-              <option value="secondary">副模型（默认 · 快捷低耗，独立推演融合新 Buff / 用途）</option>
-              <option value="primary">主模型（Antigravity 主模型 · 创意与文笔更强）</option>
-            </select>
-            <p class="muted">行囊中点击道具融合时无感调用所选模型推演新道具与效果；调用失败直接提示且绝不消耗材料。</p>
-          </div>
-
-          <div id="agySettlementActions" class="world-actions flush agy-only-block" hidden>
-            <button id="agySaveSettleBtn" type="button" class="cta-gold compact-btn">保存副模型配置</button>
-            <button id="agyTestSettleBtn" type="button" class="btn-outline compact-btn">测试连通</button>
-          </div>
-          <p id="agySettleTestResult" class="muted agy-test-result agy-only-block" role="status" hidden></p>
-          <p id="storySettlementStatus" class="muted" role="status"></p>
-
-          <details id="agyVoiceDirectorFold" class="tech-details agy-only-block" hidden>
-            <summary>语音导演模型通道（Stage 1.5 可选精修）</summary>
-            <div class="bridge-subgrid" style="margin-top:8px;">
-              <div class="picker-block">
-                <label for="agyVdProvider">语音导演推理通道</label>
-                <select id="agyVdProvider">
-                  <option value="follow_settlement">复用外部副模型 API（推荐 · 约 ¥0.005/幕 · 0 反重力消耗）</option>
-                  <option value="custom_api">独立极速 API（单独指定 Flash Lite / DeepSeek 等）</option>
-                  <option value="antigravity">Antigravity 轻量模型（消耗额外反重力额度）</option>
+                <label for="agyProjectRulesToggle">项目规则目录（.agent/rules/）同步</label>
+                <select id="agyProjectRulesToggle">
+                  <option value="on">开启 · 自动读取 .agent/rules/*.md（推荐）</option>
+                  <option value="off">关闭 · 仅使用剧场内置与自定义规则</option>
                 </select>
               </div>
-              <div id="agyVdAgyFields" class="bridge-subgrid" hidden>
-                <div class="picker-block">
-                  <label for="agyVdAgyModel">Antigravity 语音导演模型</label>
-                  <select id="agyVdAgyModel"></select>
-                </div>
-              </div>
-              <div id="agyVdApiFields" class="bridge-subgrid" hidden>
-                <div class="picker-block">
-                  <label for="agyVdProtocol">独立 API 协议</label>
-                  <select id="agyVdProtocol">
-                    <option value="openai">OpenAI 兼容（DeepSeek / Qwen / OpenRouter）</option>
-                    <option value="gemini">Google Gemini 原生</option>
-                    <option value="anthropic">Anthropic Claude 原生</option>
-                  </select>
-                </div>
-                <div class="picker-block">
-                  <label for="agyVdBaseUrl">独立 API Base URL</label>
-                  <input id="agyVdBaseUrl" class="agy-input" type="url" inputmode="url" placeholder="https://example.com/v1" autocomplete="off" spellcheck="false">
-                </div>
-                <div class="picker-block">
-                  <label for="agyVdModelId">独立模型 ID</label>
-                  <input id="agyVdModelId" class="agy-input" type="text" placeholder="例如 gemini-2.5-flash-lite / deepseek-chat" autocomplete="off" spellcheck="false">
-                </div>
-                <div class="picker-block">
-                  <label for="agyVdApiKey">独立 API Key（留空保持不变）</label>
-                  <input id="agyVdApiKey" name="agy_vd_token_field" class="agy-input agy-key-input is-masked" type="text" placeholder="输入新的 API Key（留空保持不变）" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true">
-                </div>
-              </div>
-              <div class="world-actions flush">
-                <button id="agySaveVdBtn" type="button" class="btn-outline compact-btn">保存语音导演通道</button>
-              </div>
-              <p id="agyVdStatus" class="muted" role="status">语音导演默认关闭；可在「设置 → 语音与密钥」手动切换关闭 / 智能按需 / 全开。</p>
+              <div id="agyProjectRulesChips" class="agy-rule-chips" aria-label="当前生效的规则文件"></div>
             </div>
-          </details>
-        </div>
-      </details>
+            <p id="storyPrimaryStatus" class="muted" role="status"></p>
+          </div>
+        </details>
 
-      <details class="bridge-group-card bridge-fold">
-        <summary class="bridge-group-head">
-          <h3>会话与防漂移</h3>
-          <span class="fold-right"><span class="cost-chip">切窗与重置</span><span class="fold-caret" aria-hidden="true">▾</span></span>
-        </summary>
-        <div class="bridge-fold-body">
-          <div class="picker-block">
-            <label for="storySessionPolicy">剧情会话沿用</label>
-            <select id="storySessionPolicy" aria-describedby="storySessionHelp">
-              <option value="continuous">持续沿用（推荐）</option>
-              <option value="service_restart">重启 Python 服务后新建</option>
-              <option value="per_action">每次新行动新建</option>
-            </select>
-          </div>
-          <div class="picker-block">
-            <label for="storyMaxTurns">同场景防漂移自动切窗轮数</label>
-            <select id="storyMaxTurns">
-              <option value="6">每 6 轮自动开干净新会话</option>
-              <option value="8">每 8 轮自动开干净新会话</option>
-              <option value="10">每 10 轮自动开干净新会话（推荐）</option>
-              <option value="12">每 12 轮自动开干净新会话</option>
-              <option value="15">每 15 轮自动开干净新会话</option>
-              <option value="20">每 20 轮自动开干净新会话</option>
-              <option value="30">每 30 轮自动开干净新会话</option>
-            </select>
-          </div>
-          <div class="picker-block operit-only-block">
-            <label for="storyAutoDeleteOldChats">切窗/撤回后废弃旧窗处理</label>
-            <select id="storyAutoDeleteOldChats">
-              <option value="on">自动删除被替换的废弃旧窗（推荐，防侧边栏堆积）</option>
-              <option value="off">保留全部历史窗口</option>
-            </select>
-          </div>
-          <p id="storySessionHelp" class="muted">重试沿用当前会话；换场、撤回、改规则或满轮时自动建立干净新会话。</p>
-          <p id="storySessionStatus" class="muted" role="status"></p>
-          <div class="world-actions flush">
-            <button id="storySessionReset" type="button" class="btn-outline">下次行动新建会话</button>
-            <button id="storyCleanupOldChats" type="button" class="btn-outline operit-only-block">清理历史旧窗</button>
-          </div>
-        </div>
-      </details>
+        <details id="agySettlementFold" class="bridge-group-card bridge-fold" open>
+          <summary class="bridge-group-head">
+            <h3>副模型 · 后台结算与融合</h3>
+            <span class="fold-right"><span id="storyDualBadge" class="cost-chip">双阶段流式</span><span class="fold-caret" aria-hidden="true">▾</span></span>
+          </summary>
+          <div class="bridge-fold-body">
+            <div id="operitSettlementBlock" class="bridge-subgrid operit-only-block">
+              <div class="picker-block">
+                <label for="storyDualStage">演播与结算模式</label>
+                <select id="storyDualStage" aria-describedby="storySettlementStatus">
+                  <option value="dual">双阶段流式（主模型演播 + 副模型后台结算 · 推荐）</option>
+                  <option value="single">单阶段精简（v2 前缀缓存 · 单次 JSON）</option>
+                </select>
+              </div>
+              <div id="storySettlementControls" class="bridge-subgrid">
+                <div class="picker-block">
+                  <label for="storySettlementSlot">副模型功能槽</label>
+                  <select id="storySettlementSlot"></select>
+                </div>
+                <div class="picker-block">
+                  <label id="storyBindSlotLabel" for="storyBindSlotModel">直接修改该功能槽绑定的模型</label>
+                  <div class="action-row">
+                    <select id="storyBindSlotModel"></select>
+                    <button id="storyBindSlotBtn" type="button" class="btn-outline compact-btn">绑定</button>
+                  </div>
+                  <p class="muted">会直接更新 Operit 全局该功能槽绑定；若不想动默认摘要，可先改选 TRANSLATION 或 TITLE_GENERATION。</p>
+                </div>
+              </div>
+            </div>
 
-      <p id="connectionFooterHint" class="muted sheet-pad">当前使用 Termux Antigravity 独立引擎；手机桌面点击「深渊天平-一键启动 / 一键停止」即可启停，配置保存后实时热重载。</p>
-      <details class="tech-details">
-        <summary>查看技术诊断参数</summary>
-        <pre id="connectionText"></pre>
-      </details>
+            <div id="agySettlementBlock" class="bridge-subgrid agy-only-block" hidden>
+              <div class="picker-block">
+                <label for="agySettleProtocol">副模型通道 / 协议</label>
+                <select id="agySettleProtocol">
+                  <option value="antigravity">Antigravity 反重力（本机直驱 · 免外部 API · 约 11s）</option>
+                  <option value="openai">OpenAI 兼容（/v1/chat/completions）</option>
+                  <option value="gemini">Gemini 原生（:generateContent）</option>
+                  <option value="anthropic">Anthropic（/v1/messages）</option>
+                </select>
+              </div>
+              <div id="agySettleAgyFields" class="bridge-subgrid" hidden>
+                <div class="picker-block">
+                  <label for="agySettleAgyModel">Antigravity 副模型（推荐 Carbon Low）</label>
+                  <select id="agySettleAgyModel"></select>
+                  <p class="muted">使用独立常驻会话做后台 JSON 结算（每 8 轮自动清窗兼顾 KV 缓存，与主模型完全隔离）；切回外部 API 时原 Base URL 与 Key 完好保留。</p>
+                </div>
+              </div>
+              <div id="agySettleApiFields" class="bridge-subgrid">
+                <div class="picker-block">
+                  <label for="agySettleBaseUrl">API Base URL</label>
+                  <input id="agySettleBaseUrl" class="agy-input" type="url" inputmode="url" placeholder="https://example.com/v1" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="picker-block">
+                  <label for="agySettleModelId">副模型 ID</label>
+                  <input id="agySettleModelId" class="agy-input" type="text" placeholder="例如 deepseek-v4.1-flash / gemini-2.5-flash" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="picker-block">
+                  <label for="agySettleApiKey">API Key（仅存本机，不回传明文）</label>
+                  <div class="action-row">
+                    <input id="agySettleApiKey" name="agy_settle_token_field" class="agy-input agy-key-input is-masked" type="text" placeholder="输入新的 API Key（留空保持不变）" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true">
+                    <button id="agyToggleKeyVis" type="button" class="btn-outline compact-btn" aria-label="切换密钥显示">显示</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="picker-block">
+              <label for="storySettlementThinkingMode">副模型思考策略</label>
+              <select id="storySettlementThinkingMode">
+                <option value="auto">智能自适应（首轮极速免思考，重试自动开思考 · 推荐）</option>
+                <option value="off">常关（极速非思考）</option>
+                <option value="on">常开（深度思考，最稳但稍慢）</option>
+              </select>
+              <p id="storySettlementThinkHint" class="muted">重试结算失败时可自动开启思考纠偏；剧场 HTML 副模型自定义规则实时生效。</p>
+            </div>
+
+            <div id="agyFusionModelBlock" class="picker-block agy-only-block" hidden>
+              <label for="agyFusionTarget">道具融合推演模型</label>
+              <select id="agyFusionTarget">
+                <option value="secondary">副模型（默认 · 快捷低耗，独立推演融合新 Buff / 用途）</option>
+                <option value="primary">主模型（Antigravity 主模型 · 创意与文笔更强）</option>
+              </select>
+              <p class="muted">行囊中点击道具融合时无感调用所选模型推演新道具与效果；调用失败直接提示且绝不消耗材料。</p>
+            </div>
+
+            <div id="agySettlementActions" class="world-actions flush agy-only-block" hidden>
+              <button id="agySaveSettleBtn" type="button" class="btn-outline compact-btn">单独保存副模型</button>
+              <button id="agyTestSettleBtn" type="button" class="btn-outline compact-btn">测试连通</button>
+            </div>
+            <p id="agySettleTestResult" class="muted agy-test-result agy-only-block" role="status" hidden></p>
+            <p id="storySettlementStatus" class="muted" role="status"></p>
+          </div>
+        </details>
+
+        <details id="agyMicroBeatFold" class="bridge-group-card bridge-fold agy-only-block" open hidden>
+          <summary class="bridge-group-head">
+            <h3>快探与随身手机 · 轻通道</h3>
+            <span class="fold-right"><span id="agyMbBadge" class="cost-chip">跟随副模型</span><span class="fold-caret" aria-hidden="true">▾</span></span>
+          </summary>
+          <div class="bridge-fold-body">
+            <div class="picker-block">
+              <label for="agyMbProvider">快探与手机微信通道（支持反重力 / 外部 API）</label>
+              <select id="agyMbProvider">
+                <option value="follow_settlement">跟随副模型配置（反重力 / API · 推荐）</option>
+                <option value="antigravity">独立 Antigravity 反重力（免 API Key）</option>
+                <option value="custom_api">独立外部高速 API（OpenAI / Gemini / Claude）</option>
+              </select>
+              <p class="muted">用于「随身手机」场外女主实时微信回信与「0 体力轻探」插话，均支持反重力直驱或外部 HTTP API。</p>
+            </div>
+            <div id="agyMbAgyFields" class="bridge-subgrid" hidden>
+              <div class="picker-block">
+                <label for="agyMbAgyModel">Antigravity 轻量模型（推荐 Carbon Low）</label>
+                <select id="agyMbAgyModel"></select>
+              </div>
+            </div>
+            <div id="agyMbApiFields" class="bridge-subgrid" hidden>
+              <div class="picker-block">
+                <label for="agyMbProtocol">独立 API 协议</label>
+                <select id="agyMbProtocol">
+                  <option value="openai">OpenAI 兼容（DeepSeek / Qwen 等）</option>
+                  <option value="gemini">Google Gemini 原生</option>
+                  <option value="anthropic">Anthropic Claude 原生</option>
+                </select>
+              </div>
+              <div class="picker-block">
+                <label for="agyMbBaseUrl">独立 API Base URL</label>
+                <input id="agyMbBaseUrl" class="agy-input" type="url" inputmode="url" placeholder="https://example.com/v1" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="picker-block">
+                <label for="agyMbModelId">独立模型 ID</label>
+                <input id="agyMbModelId" class="agy-input" type="text" placeholder="例如 gemini-2.5-flash-lite / deepseek-chat" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="picker-block">
+                <label for="agyMbApiKey">独立 API Key（留空保持不变）</label>
+                <div class="action-row">
+                  <input id="agyMbApiKey" name="agy_mb_token_field" class="agy-input agy-key-input is-masked" type="text" placeholder="输入新的 API Key（留空保持不变）" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true">
+                  <button id="agyMbToggleKeyVis" type="button" class="btn-outline compact-btn" aria-label="切换轻通道密钥显示">显示</button>
+                </div>
+              </div>
+            </div>
+            <div class="world-actions flush">
+              <button id="agySaveMbBtn" type="button" class="btn-outline compact-btn">单独保存轻通道</button>
+            </div>
+            <p id="agyMbStatus" class="muted" role="status"></p>
+          </div>
+        </details>
+
+        <details id="agyVoiceDirectorFold" class="bridge-group-card bridge-fold agy-only-block" hidden>
+          <summary class="bridge-group-head">
+            <h3>语音导演 · Stage 1.5 声演精修</h3>
+            <span class="fold-right"><span id="agyVdBadge" class="cost-chip">默认关闭</span><span class="fold-caret" aria-hidden="true">▾</span></span>
+          </summary>
+          <div class="bridge-fold-body">
+            <div class="picker-block">
+              <label for="agyVdProvider">语音导演推理通道</label>
+              <select id="agyVdProvider">
+                <option value="follow_settlement">复用外部副模型 API（推荐 · 0 反重力消耗）</option>
+                <option value="custom_api">独立极速 API（单独指定 Flash Lite / DeepSeek 等）</option>
+                <option value="antigravity">Antigravity 轻量模型（消耗额外反重力额度）</option>
+              </select>
+            </div>
+            <div id="agyVdAgyFields" class="bridge-subgrid" hidden>
+              <div class="picker-block">
+                <label for="agyVdAgyModel">Antigravity 语音导演模型</label>
+                <select id="agyVdAgyModel"></select>
+              </div>
+            </div>
+            <div id="agyVdApiFields" class="bridge-subgrid" hidden>
+              <div class="picker-block">
+                <label for="agyVdProtocol">独立 API 协议</label>
+                <select id="agyVdProtocol">
+                  <option value="openai">OpenAI 兼容（DeepSeek / Qwen 等）</option>
+                  <option value="gemini">Google Gemini 原生</option>
+                  <option value="anthropic">Anthropic Claude 原生</option>
+                </select>
+              </div>
+              <div class="picker-block">
+                <label for="agyVdBaseUrl">独立 API Base URL</label>
+                <input id="agyVdBaseUrl" class="agy-input" type="url" inputmode="url" placeholder="https://example.com/v1" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="picker-block">
+                <label for="agyVdModelId">独立模型 ID</label>
+                <input id="agyVdModelId" class="agy-input" type="text" placeholder="例如 gemini-2.5-flash-lite / deepseek-chat" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="picker-block">
+                <label for="agyVdApiKey">独立 API Key（留空保持不变）</label>
+                <input id="agyVdApiKey" name="agy_vd_token_field" class="agy-input agy-key-input is-masked" type="text" placeholder="输入新的 API Key（留空保持不变）" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true">
+              </div>
+            </div>
+            <div class="world-actions flush">
+              <button id="agySaveVdBtn" type="button" class="btn-outline compact-btn">单独保存语音导演</button>
+            </div>
+            <p id="agyVdStatus" class="muted" role="status">语音导演默认关闭；可在「设置 → 语音配置」手动切换关闭 / 智能按需 / 全开。</p>
+          </div>
+        </details>
+      </div>
+
+      <!-- Tab 2: Antigravity Quota -->
+      <div id="connPaneQuota" class="conn-pane" data-conn-pane="quota" hidden>
+        <section id="agyQuotaCard" class="bridge-group-card agy-quota-card agy-only-block" aria-label="Antigravity 账号额度" hidden>
+          <div class="agy-quota-head">
+            <div class="agy-quota-title-wrap">
+              <h3>Antigravity 账号额度</h3>
+              <span id="agyQuotaUpdated" class="agy-quota-updated">等待同步…</span>
+            </div>
+            <button id="agyQuotaRefreshBtn" type="button" class="btn-outline agy-quota-refresh-btn">刷新额度</button>
+          </div>
+          <div id="agyQuotaBody" class="agy-quota-body"></div>
+          <p id="agyQuotaTip" class="agy-quota-tip" hidden></p>
+        </section>
+      </div>
+
+      <!-- Tab 3: Session & Diagnostics -->
+      <div id="connPaneSession" class="conn-pane" data-conn-pane="session" hidden>
+        <div class="world-actions">
+          <button id="bridgeStart" type="button" class="btn-outline">启动桥接</button>
+          <button id="bridgeStop" type="button" class="btn-outline">暂停桥接</button>
+          <a href="/admin" target="_blank" rel="noopener" class="btn-outline">声学工坊</a>
+        </div>
+
+        <details class="bridge-group-card bridge-fold" open>
+          <summary class="bridge-group-head">
+            <h3>会话与防漂移</h3>
+            <span class="fold-right"><span class="cost-chip">切窗与重置</span><span class="fold-caret" aria-hidden="true">▾</span></span>
+          </summary>
+          <div class="bridge-fold-body">
+            <div class="picker-block">
+              <label for="storySessionPolicy">剧情会话沿用</label>
+              <select id="storySessionPolicy" aria-describedby="storySessionHelp">
+                <option value="continuous">持续沿用（推荐）</option>
+                <option value="service_restart">重启 Python 服务后新建</option>
+                <option value="per_action">每次新行动新建</option>
+              </select>
+            </div>
+            <div class="picker-block">
+              <label for="storyMaxTurns">同场景防漂移自动切窗轮数</label>
+              <select id="storyMaxTurns">
+                <option value="6">每 6 轮自动开干净新会话</option>
+                <option value="8">每 8 轮自动开干净新会话</option>
+                <option value="10">每 10 轮自动开干净新会话（推荐）</option>
+                <option value="12">每 12 轮自动开干净新会话</option>
+                <option value="15">每 15 轮自动开干净新会话</option>
+                <option value="20">每 20 轮自动开干净新会话</option>
+                <option value="30">每 30 轮自动开干净新会话</option>
+              </select>
+            </div>
+            <div class="picker-block operit-only-block">
+              <label for="storyAutoDeleteOldChats">切窗/撤回后废弃旧窗处理</label>
+              <select id="storyAutoDeleteOldChats">
+                <option value="on">自动删除被替换的废弃旧窗（推荐，防侧边栏堆积）</option>
+                <option value="off">保留全部历史窗口</option>
+              </select>
+            </div>
+            <p id="storySessionHelp" class="muted">重试沿用当前会话；换场、撤回、改规则或满轮时自动建立干净新会话。</p>
+            <p id="storySessionStatus" class="muted" role="status"></p>
+            <div class="world-actions flush">
+              <button id="storySessionReset" type="button" class="btn-outline">下次行动新建会话</button>
+              <button id="storyCleanupOldChats" type="button" class="btn-outline operit-only-block">清理历史旧窗</button>
+            </div>
+          </div>
+        </details>
+
+        <p id="connectionFooterHint" class="muted sheet-pad">当前使用 Termux Antigravity 独立引擎；手机桌面点击「深渊天平-一键启动 / 一键停止」即可启停，配置保存后实时热重载。</p>
+        <details class="tech-details">
+          <summary>查看技术诊断参数</summary>
+          <pre id="connectionText"></pre>
+        </details>
+      </div>
+    </div>
+
+    <div id="connStickyFoot" class="conn-sticky-foot agy-only-block" hidden>
+      <button id="agySaveAllModelsBtn" type="button" class="cta-gold conn-save-all-btn">保存全部模型配置</button>
     </div>
   </dialog>
 
@@ -1270,9 +1370,15 @@
         <span class="phone-signal-line"><i class="phone-sig-dot" aria-hidden="true"></i><span id="phoneClockText">加密终端</span></span>
         <h2 id="phoneHeading">随身手机</h2>
       </div>
-      <button id="phoneCloseBtn" class="close-btn" type="button" data-close aria-label="收起手机">
-        <svg viewBox="0 0 24 24" class="hud-svg" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      </button>
+      <div class="phone-head-actions">
+        <button id="phoneOpenModelCfgBtn" class="phone-link-pill" type="button" aria-label="模型通道状态与设置">
+          <i id="phoneLinkDot" class="mot-dot" aria-hidden="true"></i>
+          <span id="phoneLinkText">检测中</span>
+        </button>
+        <button id="phoneCloseBtn" class="close-btn" type="button" data-close aria-label="收起手机">
+          <svg viewBox="0 0 24 24" class="hud-svg" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
     </div>
     <div id="phoneTabBar" class="sub-pill-bar phone-tab-bar" role="tablist">
       <button type="button" class="sub-pill-btn is-active" data-phone-tab="messages" role="tab" aria-selected="true">消息 · 来电</button>

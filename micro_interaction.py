@@ -516,6 +516,9 @@ def build_phone_view(
     presence: dict,
     player_location: str,
     fast_lane_available: bool = False,
+    fast_lane_kind: str = 'none',
+    fast_lane_model: str = '',
+    fast_lane_reason: str = '',
 ) -> dict:
     """Build 3-in-1 Diegetic Phone payload (Threads + Dark Mirror Cameras + Schedule Memo)."""
     rt = load_phone_runtime(root, save_epoch=save_epoch)
@@ -577,6 +580,9 @@ def build_phone_view(
         'weekday': weekday,
         'player_location': player_location,
         'fast_lane_available': bool(fast_lane_available),
+        'fast_lane_kind': str(fast_lane_kind or ('api' if fast_lane_available else 'none')),
+        'fast_lane_model': str(fast_lane_model or ''),
+        'fast_lane_reason': str(fast_lane_reason or ''),
         'sent_in_gap': sent_in_gap,
         'max_send_per_gap': MAX_PHONE_MESSAGES_PER_GAP,
         'threads': threads_out,

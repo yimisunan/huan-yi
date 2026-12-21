@@ -1015,6 +1015,75 @@ vm.runInNewContext(code, sandbox);
         finally:
             self.svc._dispatch_aux_to_worker = orig_dispatch
 
+    def test_micro_beat_antigravity_and_api_dual_channel_config(self):
+        # 1) Fresh workspace without config -> fast lane not configured
+        v0 = self.svc.agy_config_view()
+        self.assertIn('micro_beat', v0)
+        self.assertEqual(v0['micro_beat']['provider'], 'follow_settlement')
+        self.assertFalse(v0['micro_beat']['channel_ready'])
+        pv0 = self.svc.phone_view()
+        self.assertFalse(pv0['fast_lane_available'])
+        self.assertEqual(pv0['fast_lane_kind'], 'none')
+
+        # 2) Switching settlement to antigravity immediately enables fast lane via follow_settlement
+        v1 = self.svc.update_agy_config({
+            'settlement': {'protocol': 'antigravity', 'agy_model_id': 'gemini-4-carbon-low'},
+        })
+        self.assertTrue(v1['micro_beat']['channel_ready'])
+        self.assertEqual(v1['micro_beat']['channel_kind'], 'antigravity')
+        self.assertEqual(v1['micro_beat']['channel_model_id'], 'gemini-4-carbon-low')
+        pv1 = self.svc.phone_view()
+        self.assertTrue(pv1['fast_lane_available'])
+        self.assertEqual(pv1['fast_lane_kind'], 'antigravity')
+        self.assertEqual(pv1['fast_lane_model'], 'gemini-4-carbon-low')
+
+        # 3) Independent Antigravity model works even if settlement is unconfigured external API
+        v2 = self.svc.update_agy_config({
+            'settlement': {'protocol': 'openai', 'model_id': '', 'clear_api_key': True},
+            'micro_beat': {'provider': 'antigravity', 'agy_model_id': 'gemini-4-hydrogen-low'},
+        })
+        self.assertTrue(v2['micro_beat']['channel_ready'])
+        self.assertEqual(v2['micro_beat']['channel_kind'], 'antigravity')
+        self.assertEqual(v2['micro_beat']['channel_model_id'], 'gemini-4-hydrogen-low')
+
+        # 4) Independent external HTTP API masks key and reports api channel ready
+        v3 = self.svc.update_agy_config({
+            'micro_beat': {
+                'provider': 'custom_api',
+                'protocol': 'openai',
+                'base_url': 'https://api.example.com/v1',
+                'model_id': 'deepseek-chat',
+                'api_key': 'sk-test-secret-998877',
+            },
+        })
+        self.assertTrue(v3['micro_beat']['channel_ready'])
+        self.assertEqual(v3['micro_beat']['channel_kind'], 'api')
+        self.assertEqual(v3['micro_beat']['channel_model_id'], 'deepseek-chat')
+        self.assertTrue(v3['micro_beat']['api_key_configured'])
+        self.assertNotIn('sk-test-secret-998877', json.dumps(v3))
+        pv3 = self.svc.phone_view()
+        self.assertTrue(pv3['fast_lane_available'])
+        self.assertEqual(pv3['fast_lane_kind'], 'api')
+        self.assertEqual(pv3['fast_lane_model'], 'deepseek-chat')
+
+        # 5) Clearing API key drops channel_ready back to False
+        v4 = self.svc.update_agy_config({'micro_beat': {'clear_api_key': True}})
+        self.assertFalse(v4['micro_beat']['channel_ready'])
+        self.assertFalse(self.svc.phone_view()['fast_lane_available'])
+
+        # 6) Unified model center & phone entry DOM contracts
+        html = (REPO / 'main_template.html').read_text(encoding='utf-8')
+        js = (REPO / 'story_client.js').read_text(encoding='utf-8')
+        for dom_id in (
+            'connTabBar', 'modelOverviewGrid', 'agyPrimaryFold', 'agySettlementFold',
+            'agyMicroBeatFold', 'agyMbProvider', 'agyMbAgyModel', 'agyMbProtocol',
+            'agyMbBaseUrl', 'agyMbModelId', 'agyMbApiKey', 'agySaveMbBtn',
+            'agyVoiceDirectorFold', 'connStickyFoot', 'agySaveAllModelsBtn',
+        ):
+            self.assertIn(f'id="{dom_id}"', html, f'Missing unified model center DOM #{dom_id}')
+        self.assertIn("['bridge', '模型与连接']", js)
+        self.assertIn('phoneOpenModelCfgBtn', js)
+
 
 if __name__ == '__main__':
     unittest.main()

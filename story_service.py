@@ -682,13 +682,21 @@ class StoryService:
         s = cfg.get('session') or {}
         st = cfg.get('settlement') or {}
         fu = cfg.get('fusion') or {}
+        mb_cfg = cfg.get('micro_beat') or {}
         vd_cfg = cfg.get('voice_director') or {}
         rule_files = [name for name, _body in agy_w.collect_project_rule_files()]
         api_key = str(st.get('api_key') or '').strip()
+        mb_api_key = str(mb_cfg.get('api_key') or '').strip()
         vd_api_key = str(vd_cfg.get('api_key') or '').strip()
         fu_target = str(fu.get('target') or 'secondary').strip().lower()
         if fu_target not in ('secondary', 'primary'):
             fu_target = 'secondary'
+        mb_prov = str(mb_cfg.get('provider') or 'follow_settlement').strip().lower()
+        if mb_prov == 'custom':
+            mb_prov = 'custom_api'
+        if mb_prov not in ('follow_settlement', 'custom_api', 'antigravity'):
+            mb_prov = 'follow_settlement'
+        mb_channel = agy_w.resolve_micro_beat_channel(cfg)
         vd_channel = agy_w.resolve_voice_director_channel(cfg)
         return {
             'config_exists': cfg_path.is_file(),
@@ -720,6 +728,22 @@ class StoryService:
                 'target': fu_target,
                 'timeout_seconds': int(fu.get('timeout_seconds') or 90),
             },
+            'micro_beat': {
+                'provider': mb_prov,
+                'agy_model_id': str(mb_cfg.get('agy_model_id') or 'gemini-4-carbon-low'),
+                'protocol': str(mb_cfg.get('protocol') or 'openai').strip().lower(),
+                'base_url': str(mb_cfg.get('base_url') or ''),
+                'model_id': str(mb_cfg.get('model_id') or ''),
+                'timeout_seconds': int(mb_cfg.get('timeout_seconds') or 24),
+                'max_tokens': int(mb_cfg.get('max_tokens') or 360),
+                'temperature': mb_cfg.get('temperature', 0.65),
+                'api_key_configured': bool(mb_api_key),
+                'api_key_masked': self._mask_secret(mb_api_key),
+                'channel_ready': bool(mb_channel.get('ready')),
+                'channel_kind': str(mb_channel.get('kind') or 'none'),
+                'channel_model_id': str(mb_channel.get('model_id') or ''),
+                'channel_reason': str(mb_channel.get('reason') or ''),
+            },
             'voice_director': {
                 'mode': vd.normalize_mode(vd_cfg.get('mode'), default='off'),
                 'provider': vd.normalize_provider(vd_cfg.get('provider'), default='follow_settlement'),
@@ -743,7 +767,7 @@ class StoryService:
         import agy_story_worker as agy_w
         if not isinstance(body, dict):
             raise rr.RoundError('Antigravity 配置载荷必须为 JSON 对象')
-        allowed_top = {'primary', 'session', 'settlement', 'fusion', 'voice_director'}
+        allowed_top = {'primary', 'session', 'settlement', 'fusion', 'micro_beat', 'voice_director'}
         if set(body) - allowed_top:
             raise rr.RoundError('Antigravity 配置包含未知字段')
         cfg_path = self._agy_config_path()
@@ -830,6 +854,54 @@ class StoryService:
                     if type(ts) is not int or not 15 <= ts <= 180:
                         raise rr.RoundError('融合超时时间须为 15～180 秒的整数')
                     cfg['fusion']['timeout_seconds'] = ts
+            if isinstance(body.get('micro_beat'), dict):
+                mbin = body['micro_beat']
+                cfg.setdefault('micro_beat', agy_w.default_config()['micro_beat'])
+                if 'provider' in mbin:
+                    mp = str(mbin['provider'] or '').strip().lower()
+                    if mp == 'custom':
+                        mp = 'custom_api'
+                    if mp not in ('follow_settlement', 'custom_api', 'antigravity'):
+                        raise rr.RoundError('快探与手机通道须为 follow_settlement / antigravity / custom_api')
+                    cfg['micro_beat']['provider'] = mp
+                if 'agy_model_id' in mbin:
+                    ma = str(mbin['agy_model_id'] or '').strip()
+                    if not ma or len(ma) > 128:
+                        raise rr.RoundError('快探与手机 Antigravity 模型标识无效')
+                    cfg['micro_beat']['agy_model_id'] = ma
+                if 'protocol' in mbin:
+                    mproto = str(mbin['protocol'] or '').strip().lower()
+                    if mproto not in ('openai', 'gemini', 'anthropic'):
+                        raise rr.RoundError('快探与手机独立 API 协议须为 openai / gemini / anthropic')
+                    cfg['micro_beat']['protocol'] = mproto
+                if 'base_url' in mbin:
+                    mbu = str(mbin['base_url'] or '').strip()
+                    if len(mbu) > 512 or (mbu and not re.match(r'^https?://', mbu, re.I)):
+                        raise rr.RoundError('快探与手机 API Base URL 须以 http:// 或 https:// 开头')
+                    cfg['micro_beat']['base_url'] = mbu
+                if 'model_id' in mbin:
+                    mmid = str(mbin['model_id'] or '').strip()
+                    if len(mmid) > 256:
+                        raise rr.RoundError('快探与手机模型名称过长')
+                    cfg['micro_beat']['model_id'] = mmid
+                if 'timeout_seconds' in mbin:
+                    mts = mbin['timeout_seconds']
+                    if type(mts) is not int or not 8 <= mts <= 60:
+                        raise rr.RoundError('快探与手机超时时间须为 8～60 秒的整数')
+                    cfg['micro_beat']['timeout_seconds'] = mts
+                if 'max_tokens' in mbin:
+                    mmt = mbin['max_tokens']
+                    if type(mmt) is not int or not 180 <= mmt <= 600:
+                        raise rr.RoundError('快探与手机最大输出 Token 须为 180～600 的整数')
+                    cfg['micro_beat']['max_tokens'] = mmt
+                if mbin.get('clear_api_key') is True:
+                    cfg['micro_beat']['api_key'] = ''
+                elif 'api_key' in mbin:
+                    mak = str(mbin['api_key'] or '').strip()
+                    if mak:
+                        if len(mak) > 512:
+                            raise rr.RoundError('快探与手机 API Key 过长')
+                        cfg['micro_beat']['api_key'] = mak
             if isinstance(body.get('voice_director'), dict):
                 vdin = body['voice_director']
                 cfg.setdefault('voice_director', agy_w.default_config()['voice_director'])
@@ -3818,25 +3890,19 @@ class StoryService:
 
     # ---------------- M1–M4: Cluster Seal, Mid-Scene Interrupt, System 1 Micro-Beat, Diegetic Phone, Scale Wager ----------------
 
-    def _fast_lane_available(self):
-        """Return True iff an independent fast secondary HTTP API is configured (never exposes secrets)."""
-        cfg_path = self.root / 'agy_worker_config.json'
-        if not cfg_path.is_file():
-            return False
+    def _fast_lane_channel(self):
+        """Resolve effective fast-lane channel (Antigravity CLI or external HTTP API) without exposing secrets."""
+        import agy_story_worker as agy_w
+        cfg_path = self._agy_config_path()
         try:
-            cfg = json.loads(cfg_path.read_text(encoding='utf-8'))
-            if not isinstance(cfg, dict):
-                return False
-            mb = cfg.get('micro_beat') if isinstance(cfg.get('micro_beat'), dict) else {}
-            if mb.get('provider') == 'custom':
-                proto = str(mb.get('protocol') or 'openai').strip().lower()
-                if proto != 'antigravity' and str(mb.get('api_key') or '').strip() and str(mb.get('model_id') or '').strip():
-                    return True
-            scfg = cfg.get('settlement') if isinstance(cfg.get('settlement'), dict) else {}
-            s_proto = str(scfg.get('protocol') or 'openai').strip().lower()
-            return bool(s_proto != 'antigravity' and str(scfg.get('api_key') or '').strip() and str(scfg.get('model_id') or '').strip())
+            cfg = agy_w.load_config(cfg_path)
+            return agy_w.resolve_micro_beat_channel(cfg)
         except Exception:
-            return False
+            return {'ready': False, 'kind': 'none', 'model_id': '', 'reason': '模型配置读取异常'}
+
+    def _fast_lane_available(self):
+        """Return True iff micro-beat & Diegetic Phone have a ready Antigravity or external HTTP API channel."""
+        return bool(self._fast_lane_channel().get('ready'))
 
     def _handle_result_interrupt_cut(self, key, state, job, body, timing_update, ic):
         """Handle mid-scene interrupt that arrived post-Stage1 or raced late Stage-2 completion."""
@@ -4740,20 +4806,28 @@ class StoryService:
                 defense_hints=defense_hints,
                 intimate_active=intimate_active,
             )
+        fast_ch = self._fast_lane_channel()
+        if self._agy_config_path().is_file() and not fast_ch.get('ready'):
+            return {
+                'escalate': True,
+                'consumed': False,
+                'fast_lane_available': False,
+                'reason': '快探与手机尚未配置模型通道（支持反重力或外部 API），请在「设置 → 模型与连接」中配置；本次已自动切回正式主模型推进。',
+            }
         aux_res = self._dispatch_aux_to_worker(
             'micro_beat',
             'secondary',
             sys_prompt,
             user_content,
-            timeout=20.0,
+            timeout=42.0 if fast_ch.get('kind') == 'antigravity' else 20.0,
             op_label='快拍轻探',
             no_loss_note='（未消耗体力）',
         )
         if not aux_res.get('claimed'):
-            raise rr.ConflictError('高速快通道 Worker 离线，请直接通过正式行动推进')
+            raise rr.ConflictError('快探通道 Worker 离线，请直接通过正式行动推进')
         if aux_res.get('error'):
             if 'fast_api_unconfigured' in str(aux_res['error']):
-                return {'escalate': True, 'consumed': False, 'fast_lane_available': False, 'reason': '未配置独立高速副模型 HTTP API，已自动切换为正式主模型推进。'}
+                return {'escalate': True, 'consumed': False, 'fast_lane_available': False, 'reason': '快探与手机尚未配置模型通道，请在「设置 → 模型与连接」配置反重力或外部 API；已自动切回正式主模型推进。'}
             raise rr.RoundError(str(aux_res['error']))
         try:
             parsed = mi.parse_and_guard_micro_reply(
@@ -4812,6 +4886,7 @@ class StoryService:
             rt_clock = (bundle_state.get('runtime') or {}).get('clock') or {'day': 1, 'time': '12:00'}
             weekday = str((bundle_state.get('runtime') or {}).get('weekday') or '')
             radar = ir.build_schedule_radar(bundle_state, pres, rt_clock, weekday, p_loc)
+            fast_ch = self._fast_lane_channel()
             return mi.build_phone_view(
                 self.root,
                 cur_epoch,
@@ -4819,7 +4894,10 @@ class StoryService:
                 schedule_radar=radar,
                 presence=pres,
                 player_location=p_loc,
-                fast_lane_available=self._fast_lane_available(),
+                fast_lane_available=bool(fast_ch.get('ready')),
+                fast_lane_kind=str(fast_ch.get('kind') or 'none'),
+                fast_lane_model=str(fast_ch.get('model_id') or ''),
+                fast_lane_reason=str(fast_ch.get('reason') or ''),
             )
 
     def phone_message(self, body):
@@ -4870,21 +4948,24 @@ class StoryService:
             sys_prompt, user_content = mi.build_phone_reply_prompt(
                 contact, c_loc, clock, text, recent_thread, defense_intact=defense_intact,
             )
+        fast_ch = self._fast_lane_channel()
         try:
+            if self._agy_config_path().is_file() and not fast_ch.get('ready'):
+                raise rr.RoundError(str(fast_ch.get('reason') or '请点击手机上方「模型设置」配置反重力或外部 API 后即可实时收信'))
             aux_res = self._dispatch_aux_to_worker(
                 'phone_reply',
                 'secondary',
                 sys_prompt,
                 user_content,
-                timeout=20.0,
+                timeout=42.0 if fast_ch.get('kind') == 'antigravity' else 20.0,
                 op_label='微信回信',
                 no_loss_note='（未消耗体力）',
             )
             if not aux_res.get('claimed'):
-                raise rr.ConflictError('高速快通道 Worker 离线，暂无法实时收到微信回复')
+                raise rr.ConflictError('快探通道 Worker 离线，暂无法实时收到微信回复')
             if aux_res.get('error'):
                 if 'fast_api_unconfigured' in str(aux_res['error']):
-                    raise rr.RoundError('请先在连接面板配置独立高速副模型 HTTP API 以启用实时微信回复')
+                    raise rr.RoundError('请点击手机上方「模型设置」配置反重力或外部 API 后即可实时收信')
                 raise rr.RoundError(str(aux_res['error']))
             try:
                 parsed = mi.parse_phone_reply(self.root, contact, c_loc, aux_res.get('text') or '', secrets_unlocked=secrets_unlocked)
