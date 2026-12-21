@@ -260,7 +260,7 @@
   let sealTaskNotify = null;
   let interruptSheetOpen = false, interruptBusy = false;
   let activeLiveCut = null;
-  let microBeatBarOpen = false, microBeatBusy = false;
+  let composerBranchMode = 'action', microBeatBusy = false;
   let phoneActiveTab = 'messages', phoneCacheData = null, phoneBusy = false;
   let wagerCtx = null, wagerBusy = false, wagerRollTimer = null, wagerRollToken = 0;
   let retainedPreview = null, resumeRetainedContext = null, waitingAtPreviewEnd = false;
@@ -7038,6 +7038,7 @@
   }
 
   function attachMoveToComposer(dest, { openSheet = false, focusInput = true, companions = null, keepPickerOpen = false, silent = false } = {}) {
+    composerBranchMode = 'action';
     const target = String(dest || '').trim();
     const w = snapshot?.world;
     if (!target || !w) return;
@@ -7482,6 +7483,7 @@
   }
 
   function loadOptionForCustomEdit(opt, { openSheet = isMobileViewport(), focus = true } = {}) {
+    composerBranchMode = 'action';
     if (!opt || !opt.id) return;
     const turn = current();
     if (!turn?.id) return;
@@ -8833,22 +8835,39 @@
 
     const custCost = customReserveCost();
     const draftStr = ($('input')?.value || '');
+    const mbInfoCtrl = snapshot?.micro_beats;
+    const mbAvailCtrl = Boolean(mbInfoCtrl?.fast_lane_available);
+    const mbRemainCtrl = Math.max(0, Number(mbInfoCtrl?.limit || 3) - (Array.isArray(mbInfoCtrl?.items) ? mbInfoCtrl.items.length : 0));
+    if (composerBranchMode === 'micro' && (!mbAvailCtrl || mbRemainCtrl <= 0)) {
+      composerBranchMode = 'action';
+    }
+    const isMicroBranch = composerBranchMode === 'micro';
     const submitMeta = resolveComposerSubmissionMeta(draftStr, pendingItemAttachment);
     const activeOptBase = submitMeta.base;
     const isPureRec = submitMeta.isPureRec;
-    const effectiveSendCost = submitMeta.cost;
-    const sendCostLabel = submitMeta.isPause ? '免费暂停' : isPureRec ? '免费恢复' : (pg ? (effectiveSendCost > 0 ? ('预扣 ' + effectiveSendCost) : '护航 0') : '提交');
-    const inputDisabled = !ready || posting || progressing || !online || !storageOK || !!cache.pending || isAct;
-    const hasDraftOrAttach = Boolean(draftStr.trim() || pendingItemAttachment);
-    const sendDisabled = blocked() || (!submitMeta.isPause && !isPureRec && (rest || !afford(effectiveSendCost)));
+    const effectiveSendCost = isMicroBranch ? 0 : submitMeta.cost;
+    const sendCostLabel = isMicroBranch
+      ? '0 体力'
+      : (submitMeta.isPause ? '免费暂停' : isPureRec ? '免费恢复' : (pg ? (effectiveSendCost > 0 ? ('预扣 ' + effectiveSendCost) : '护航 0') : '提交'));
+    const inputDisabled = !ready || posting || progressing || microBeatBusy || !online || !storageOK || !!cache.pending || isAct;
+    const hasDraftOrAttach = isMicroBranch ? Boolean(draftStr.trim()) : Boolean(draftStr.trim() || pendingItemAttachment);
+    const sendDisabled = isMicroBranch
+      ? (base || microBeatBusy || !draftStr.trim())
+      : (blocked() || (!submitMeta.isPause && !isPureRec && (rest || !afford(effectiveSendCost))));
     $('sendCost').textContent = sendCostLabel;
+    const sendLblEl = $('send')?.querySelector('.send-label');
+    if (sendLblEl) sendLblEl.textContent = isMicroBranch ? '轻探' : '行动';
+    const sheetSendLblEl = $('sheetSendBtn')?.querySelector('.send-label');
+    if (sheetSendLblEl) sheetSendLblEl.textContent = isMicroBranch ? '轻探' : '行动';
+    if ($('input')) $('input').placeholder = isMicroBranch ? '0体力轻探一句细节或试探口风（1-2秒快回）…' : '说出你的回应或自由行动…';
+    if ($('sheetInput')) $('sheetInput').placeholder = isMicroBranch ? '0体力轻探一句细节或试探口风（1-2秒快回）…' : '写下你的回应、动作或（内心想法）…';
     $('send').disabled = sendDisabled;
     $('input').disabled = inputDisabled;
     if ($('expandComposerBtn')) $('expandComposerBtn').disabled = inputDisabled;
     if ($('sheetInput')) $('sheetInput').disabled = inputDisabled;
     if ($('sheetSendCost')) $('sheetSendCost').textContent = sendCostLabel;
     if ($('sheetSendBtn')) $('sheetSendBtn').disabled = sendDisabled || !hasDraftOrAttach;
-    if ($('sheetCharCount')) $('sheetCharCount').textContent = draftStr.length + ' / 2000';
+    if ($('sheetCharCount')) $('sheetCharCount').textContent = draftStr.length + ' / ' + (isMicroBranch ? '240' : '2000');
     if ($('sheetBagBtn')) $('sheetBagBtn').disabled = base;
     if ($('sheetMoveBtn')) $('sheetMoveBtn').disabled = ordinaryBlocked() || !afford(custCost);
     if (composerSheetOpen && (!showDecisions || inputDisabled)) closeComposerSheet();
@@ -20632,6 +20651,11 @@
 
   async function submitDraftFromComposer(source = 'inline') {
     const rawDraft = source === 'sheet' ? ($('sheetInput')?.value || '') : ($('input')?.value || '');
+    if (composerBranchMode === 'micro') {
+      if (!rawDraft.trim()) return;
+      await sendMicroBeat(rawDraft, source);
+      return;
+    }
     const attached = pendingItemAttachment;
     if (baseBlocked() || (!rawDraft.trim() && !attached)) return;
     const meta = resolveComposerSubmissionMeta(rawDraft, attached);
@@ -20737,14 +20761,20 @@
     $('sheetInput').addEventListener('input', () => {
       syncDraftInputs($('sheetInput').value, $('sheetInput'));
       syncInputHeight($('sheetInput'));
-      const hasContent = Boolean($('sheetInput').value.trim() || pendingItemAttachment);
+      const hasContent = composerBranchMode === 'micro'
+        ? Boolean($('sheetInput').value.trim())
+        : Boolean($('sheetInput').value.trim() || pendingItemAttachment);
       const pg = progression();
       const meta = resolveComposerSubmissionMeta($('sheetInput').value, pendingItemAttachment);
       if ($('sheetSendCost')) {
-        $('sheetSendCost').textContent = meta.isPause ? '免费暂停' : meta.isPureRec ? '免费恢复' : (pg ? (meta.cost > 0 ? ('-' + meta.cost + ' 体力') : '护航 0') : '提交');
+        $('sheetSendCost').textContent = composerBranchMode === 'micro'
+          ? '0 体力'
+          : (meta.isPause ? '免费暂停' : meta.isPureRec ? '免费恢复' : (pg ? (meta.cost > 0 ? ('-' + meta.cost + ' 体力') : '护航 0') : '提交'));
       }
       if ($('sheetSendBtn')) {
-        $('sheetSendBtn').disabled = !hasContent || blocked() || (!meta.isPause && !meta.isPureRec && (resting() || !afford(meta.cost)));
+        $('sheetSendBtn').disabled = composerBranchMode === 'micro'
+          ? (!hasContent || baseBlocked() || microBeatBusy)
+          : (!hasContent || blocked() || (!meta.isPause && !meta.isPureRec && (resting() || !afford(meta.cost))));
       }
       scheduleDraftControlsSave();
     });
@@ -22689,7 +22719,7 @@
       $('hudPhoneDot').hidden = !(pb && Number(pb.unread || 0) > 0);
     }
 
-    // 5. M3 System 1 Micro-Beat Toggle & Panel
+    // 5. M3 System 1 Micro-Beat Readout & Unified Composer Branch Sync
     const mb = snapshot?.micro_beats;
     const mbToggle = $('microBeatToggleBtn');
     const mbPanel = $('microBeatPanel');
@@ -22697,16 +22727,34 @@
     const mbLimit = Number(mb?.limit || 3);
     const mbRemain = Math.max(0, mbLimit - mbItems.length);
     const fastAvail = Boolean(mb?.fast_lane_available);
+    if (composerBranchMode === 'micro' && (!fastAvail || mbRemain <= 0)) {
+      composerBranchMode = 'action';
+    }
     if (mbToggle) {
-      mbToggle.hidden = !(ready && !previewOn && fastAvail);
+      mbToggle.hidden = !(ready && !previewOn && fastAvail && mbRemain > 0);
+      mbToggle.classList.toggle('is-active', composerBranchMode === 'micro');
       if ($('microBeatToggleLabel')) {
         $('microBeatToggleLabel').textContent = '轻探 ' + mbRemain + '/' + mbLimit;
       }
     }
+    for (const barId of ['composerModeBar', 'sheetModeBar']) {
+      const bar = $(barId);
+      if (!bar) continue;
+      bar.hidden = !(ready && !previewOn && fastAvail);
+      bar.querySelectorAll('[data-composer-mode]').forEach(btn => {
+        const isMicroBtn = btn.dataset.composerMode === 'micro';
+        const activeBtn = btn.dataset.composerMode === composerBranchMode;
+        btn.classList.toggle('is-active', activeBtn);
+        btn.setAttribute('aria-selected', String(activeBtn));
+        if (isMicroBtn) {
+          btn.textContent = '轻探 ' + mbRemain + '/' + mbLimit;
+          btn.disabled = mbRemain <= 0;
+        }
+      });
+    }
     if (mbPanel) {
-      const showMb = Boolean(ready && !previewOn && (mbItems.length > 0 || (microBeatBarOpen && fastAvail)));
+      const showMb = Boolean(ready && !previewOn && mbItems.length > 0);
       mbPanel.hidden = !showMb;
-      if ($('microBeatBar')) $('microBeatBar').hidden = !(microBeatBarOpen && fastAvail && mbRemain > 0);
       if ($('microBeatLog')) {
         const sig = mbItems.map(x => x.id).join(',');
         if ($('microBeatLog').dataset.sig !== sig) {
@@ -22798,23 +22846,25 @@
     }
   }
 
-  async function sendMicroBeat() {
-    const inp = $('microBeatInput');
-    const text = String(inp?.value || '').trim();
+  async function sendMicroBeat(rawText = '', source = 'inline') {
+    const text = String(rawText || '').trim();
     if (!text || microBeatBusy) return;
+    if (text.length > 240) {
+      toast('轻探内容请控制在 240 字内，长文请切至「正式行动」分支');
+      return;
+    }
     microBeatBusy = true;
-    if ($('microBeatSendBtn')) $('microBeatSendBtn').disabled = true;
+    controls();
     try {
       haptic(8);
       const res = await api('micro-beat', { save_epoch: cache.epoch, text });
       if (res?.escalate) {
-        toast(res.reason || '此操作需由主模型正式演绎，已带入输入框');
+        toast(res.reason || '此操作需由主模型正式演绎，已为你切回「正式行动」分支');
+        composerBranchMode = 'action';
         cache.draft = text;
         syncDraftInputs(text);
         syncInputHeight($('input'));
         save();
-        if (inp) inp.value = '';
-        microBeatBarOpen = false;
         if (res.ok || res.entry) {
           await restore();
         } else {
@@ -22825,14 +22875,19 @@
         }
         return;
       }
-      if (inp) inp.value = '';
+      if (composerSheetOpen) closeComposerSheet();
+      cache.draft = '';
+      syncDraftInputs('');
+      if ($('input')) $('input').style.height = 'auto';
+      if ($('sheetInput')) $('sheetInput').style.height = 'auto';
+      save();
       uiCue('advance');
       await restore();
     } catch (err) {
       toast('快探失败：' + (err?.message || err));
     } finally {
       microBeatBusy = false;
-      if ($('microBeatSendBtn')) $('microBeatSendBtn').disabled = false;
+      controls();
     }
   }
 
@@ -23131,20 +23186,40 @@
   if ($('interruptSendBtn')) {
     $('interruptSendBtn').onclick = () => void submitMidSceneInterrupt($('interruptInput')?.value || '');
   }
+  function setComposerBranchMode(nextMode, { openInput = false } = {}) {
+    const modeVal = nextMode === 'micro' ? 'micro' : 'action';
+    const mb = snapshot?.micro_beats;
+    const mbRemain = Math.max(0, Number(mb?.limit || 3) - (Array.isArray(mb?.items) ? mb.items.length : 0));
+    if (modeVal === 'micro' && (!mb?.fast_lane_available || mbRemain <= 0)) {
+      composerBranchMode = 'action';
+      toast('当前不可用轻探（次数已满或未配置高速副模型），已切回正式行动');
+    } else {
+      composerBranchMode = modeVal;
+    }
+    if (openInput) {
+      if (isMobileViewport()) {
+        openComposerSheet({ focus: true });
+      } else {
+        customComposerExpanded = true;
+      }
+    }
+    controls();
+    if (openInput && !isMobileViewport()) {
+      requestAnimationFrame(() => { sizing(); $('input')?.focus(); });
+    }
+  }
   if ($('microBeatToggleBtn')) {
     $('microBeatToggleBtn').onclick = () => {
       haptic(8);
-      microBeatBarOpen = !microBeatBarOpen;
-      controls();
-      if (microBeatBarOpen) $('microBeatInput')?.focus();
+      setComposerBranchMode(composerBranchMode === 'micro' ? 'action' : 'micro', { openInput: composerBranchMode !== 'micro' });
     };
   }
-  if ($('microBeatSendBtn')) $('microBeatSendBtn').onclick = () => void sendMicroBeat();
-  if ($('microBeatInput')) {
-    $('microBeatInput').addEventListener('keydown', ev => {
-      if (ev.key === 'Enter') { ev.preventDefault(); void sendMicroBeat(); }
-    });
-  }
+  document.querySelectorAll('[data-composer-mode]').forEach(btn => {
+    btn.onclick = () => {
+      haptic(6);
+      setComposerBranchMode(btn.dataset.composerMode || 'action');
+    };
+  });
   if ($('hudPhoneBtn')) $('hudPhoneBtn').onclick = () => void openPhoneDialog();
   if ($('phoneDialog')) {
     $('phoneDialog').addEventListener('close', () => scheduleClusterIdleSeal());

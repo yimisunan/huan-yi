@@ -688,6 +688,14 @@ class M3M4MicroPhoneWagerTests(unittest.TestCase):
         self.assertIn('if (isMobileViewport() && !composerSheetOpen) {', js)
         self.assertIn('openComposerSheet({ focus: true });', js)
 
+        # 5b) Unified single composer input: no duplicate toggle/input or separate #microBeatInput
+        html = (REPO / 'main_template.html').read_text(encoding='utf-8')
+        self.assertNotIn('id="microBeatInput"', html)
+        self.assertIn('id="composerModeBar"', html)
+        self.assertIn('id="sheetModeBar"', html)
+        self.assertIn('.custom-form.has-choices.is-compact .custom-form-toggle { display: flex; }', css)
+        self.assertNotIn('.custom-form.has-choices .custom-form-toggle { display: flex; }', css)
+
         # 6) Phone camera vs audio copy separation (BUG-09b)
         self.assertIn("const isVideo = cam.channel === 'video';", js)
         self.assertIn("isVideo ? '远程窥探此刻画面' : '远程窃听此刻动静'", js)

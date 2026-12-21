@@ -511,13 +511,9 @@
           <button id="clusterFullSealBtn" type="button" class="cta-gold compact-btn">天平落印</button>
         </div>
 
-        <!-- M3: System 1 Zero-Stamina Micro-Beat Fast Probe Deck -->
+        <!-- M3: System 1 Zero-Stamina Micro-Beat Readout (Input Unified Into Main Composer Branch) -->
         <div id="microBeatPanel" class="micro-beat-panel" hidden>
           <div id="microBeatLog" class="micro-beat-log"></div>
-          <div id="microBeatBar" class="micro-beat-bar" hidden>
-            <input id="microBeatInput" type="text" class="interrupt-input" maxlength="240" placeholder="0体力轻探一句细节或试探口风（1-2秒快回）…">
-            <button id="microBeatSendBtn" type="button" class="btn-outline compact-btn">轻探</button>
-          </div>
         </div>
 
         <!-- Collapsible Decision Choices Panel -->
@@ -563,6 +559,10 @@
             <span class="custom-form-toggle-hint">展开 ▾</span>
           </button>
           <div id="customFormBody" class="custom-form-body">
+            <div id="composerModeBar" class="composer-mode-bar" role="tablist" aria-label="输入分支模式" hidden>
+              <button type="button" class="composer-mode-btn is-active" data-composer-mode="action" role="tab" aria-selected="true">正式行动</button>
+              <button type="button" class="composer-mode-btn" data-composer-mode="micro" role="tab" aria-selected="false">轻探 3/3</button>
+            </div>
             <div id="bracketChips" class="bracket-chips" aria-label="快捷语境与括号输入"></div>
             <div id="inlineOptionEditBar" class="option-edit-bar" hidden></div>
             <div id="inlineMovePicker" class="move-quick-picker" hidden aria-label="快速选择本轮前往地点"></div>
@@ -1234,6 +1234,10 @@
         <span class="send-label">行动</span>
         <small id="sheetSendCost">-15 体力</small>
       </button>
+    </div>
+    <div id="sheetModeBar" class="composer-mode-bar is-sheet" role="tablist" aria-label="输入分支模式" hidden>
+      <button type="button" class="composer-mode-btn is-active" data-composer-mode="action" role="tab" aria-selected="true">正式行动</button>
+      <button type="button" class="composer-mode-btn" data-composer-mode="micro" role="tab" aria-selected="false">轻探 3/3</button>
     </div>
     <button id="sheetContextPeek" type="button" class="sheet-context-peek" hidden></button>
     <div id="sheetOptionEditBar" class="option-edit-bar is-sheet" hidden></div>
