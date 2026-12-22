@@ -4102,6 +4102,19 @@
   }
   .bag-picker-chip.is-active, .archive-filter-pill.is-active { border-color: var(--gold); background: var(--gold-soft); color: var(--gold-bright, var(--ink)); }
   .bag-picker-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink-soft); cursor: pointer; }
+  .bag-picker-custom-input {
+    width: 100%;
+    min-height: 36px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--line-strong, var(--line));
+    background: var(--surface, var(--bg-elev));
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.4;
+    box-sizing: border-box;
+  }
+  .bag-picker-custom-input:focus { outline: none; border-color: var(--gold); }
   .bag-picker-qty { display: flex; align-items: center; gap: 8px; font-size: 12.2px; color: var(--ink-soft); }
   .bag-picker-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .deployed-device-card {
@@ -7088,6 +7101,56 @@
   }
   .shop-context-btns { display: inline-flex; flex-wrap: wrap; gap: 6px; }
   .shop-forge-budget { width: 5.5rem; font-variant-numeric: tabular-nums; }
+  .shop-grade-guide {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 8px 10px;
+    background: color-mix(in srgb, var(--surface-2, var(--surface)) 86%, transparent);
+  }
+  .shop-grade-guide-sum {
+    cursor: pointer;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--gold-bright, var(--gold));
+    font-weight: 500;
+  }
+  .shop-grade-guide-list {
+    display: grid;
+    gap: 6px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--line);
+  }
+  .shop-grade-row {
+    display: grid;
+    gap: 3px;
+    padding: 6px 8px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .shop-grade-row.is-locked { opacity: 0.88; }
+  .shop-grade-row-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ink);
+  }
+  .shop-grade-row p { margin: 0; font-size: 11.5px; line-height: 1.45; }
+  .shop-grade-tip { margin: 2px 0 0; font-size: 11.5px; line-height: 1.45; color: var(--ink-soft); }
+  .shop-forge-goal-banner {
+    margin: 4px 0 6px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--gold) 42%, var(--line));
+    background: color-mix(in srgb, var(--gold) 10%, var(--surface));
+    color: var(--ink);
+    font-size: 12px;
+    line-height: 1.45;
+  }
   .shop-revise-row input { flex: 1 1 11rem; min-width: 0; }
   @media (max-width: 720px), (pointer: coarse) {
     .wardrobe-first-screen button, .shop-context-card button, .shop-revise-row button {

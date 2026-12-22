@@ -34,7 +34,7 @@ SHOP_GRADE_T4_RE = re.compile(
     r'深渊禁|扭转全局|彻底压制|一举定局|绝杀筹码|核心把柄|致命黑料|绝对顺从|强制服从|全息中控|全知视界|抗反窃听|终局调教|深渊感官锁|顶级禁药|覆水沙漏|印象改写|记忆改写|条件反射烙印|时间滞缓'
 )
 SHOP_GRADE_T3_RE = re.compile(
-    r'催情|迷情|媚药|发情|失神|强效催化|身理背叛|顶级秘药|费洛蒙|认知盲区|因果窥瞳|无线震动|跳蛋|项圈|贞操|调教套|支配契约|针孔|窃听|偷拍|监听|追踪器|隐蔽监控|微型摄像|扩香机|香薰机|拘束|手铐|束缚带|捆绑|情趣器具|高阶|稀缺|核心人脉|商业筹码|重磅筹码|暗中调查|彻底破防|心防崩溃'
+    r'强效催情|烈性催情|深度催情|迷情药|媚药|发情|失神|强效催化|身理背叛|顶级秘药|费洛蒙|认知盲区|因果窥瞳|无线震动|跳蛋|项圈|贞操|调教套|支配契约|针孔|窃听|偷拍|监听|追踪器|隐蔽监控|微型摄像|扩香机|香薰机|拘束|手铐|束缚带|捆绑|情趣器具|高阶|稀缺|核心人脉|商业筹码|重磅筹码|暗中调查|彻底破防|心防崩溃'
 )
 SHOP_GRADE_T2_RE = re.compile(
     r'高定丝袜|暗纹丝袜|记忆丝袜|记忆织物|丝袜礼盒|真丝睡裙|睡裙礼盒|情趣|眼罩|寒渊玉轮|冰玉|公关礼盒|厚礼|定制礼盒|微醺|桃露|真言蜜露|催化滴剂|助兴喷雾|隔空共感|双生共感|幽声.*耳印'
@@ -904,13 +904,73 @@ def host_unlocked_shop_grade(host_biz, max_depravity=0, host_charm=70):
     biz = int(host_biz or 0)
     dep = int(max_depravity or 0)
     charm = int(host_charm or 70)
-    if biz >= 55 or (dep >= 48 and charm >= 82):
+    if biz >= 45 or (dep >= 28 and charm >= 78):
         return 'T4'
-    if biz >= 30 or (dep >= 24 and charm >= 76):
+    if biz >= 24 or dep >= 15 or (dep >= 10 and charm >= 75):
         return 'T3'
-    if biz >= 12 or dep >= 8 or charm >= 75:
+    if biz >= 10 or dep >= 6 or charm >= 74:
         return 'T2'
     return 'T1'
+
+
+def build_shop_grade_guide(um, host_charm=None):
+    """Build player-facing tier scope & unlock progress guide for the shop workshop."""
+    biz = int((um or {}).get('host_biz', 0) or 0)
+    dep = int((um or {}).get('max_depravity', 0) or 0)
+    charm = int(host_charm if host_charm is not None else ((um or {}).get('host_charm', 70) or 70))
+    cur = host_unlocked_shop_grade(biz, dep, charm)
+    cur_rank = SHOP_GRADE_ORDER.get(cur, 1)
+    next_grade = {'T1': 'T2', 'T2': 'T3', 'T3': 'T4', 'T4': ''}[cur]
+    next_progress = ''
+    if next_grade == 'T2':
+        next_progress = f'商嗅 {biz}/10 或 最高堕落 {dep}/6 或 魅力 {charm}/74'
+    elif next_grade == 'T3':
+        next_progress = f'商嗅 {biz}/24 或 最高堕落 {dep}/15 或 (堕落 {dep}/10 且 魅力 {charm}/75)'
+    elif next_grade == 'T4':
+        next_progress = f'商嗅 {biz}/45 或 (最高堕落 {dep}/28 且 魅力 {charm}/78)'
+    tiers = [
+        {
+            'grade': 'T1',
+            'label': SHOP_GRADE_META['T1']['label'],
+            'price_range': '4~20 分',
+            'scope': '日常礼赠、轻度微奇、基础隔音/视线掩护与体能补给',
+            'unlock_text': '开局默认解锁',
+            'unlocked': cur_rank >= 1,
+        },
+        {
+            'grade': 'T2',
+            'label': SHOP_GRADE_META['T2']['label'],
+            'price_range': '22~48 分',
+            'scope': '暧昧暗料、贴身衣饰、临时房间氛围、透视查证与初阶体能法则',
+            'unlock_text': '商嗅≥10 或 最高堕落≥6 或 魅力≥74',
+            'unlocked': cur_rank >= 2,
+        },
+        {
+            'grade': 'T3',
+            'label': SHOP_GRADE_META['T3']['label'],
+            'price_range': '55~95 分',
+            'scope': '强效催化、费洛蒙、暗中监控装置、高反差情趣具装与进阶法则',
+            'unlock_text': '商嗅≥24 或 最高堕落≥15 或 (堕落≥10且魅力≥75)',
+            'unlocked': cur_rank >= 3,
+        },
+        {
+            'grade': 'T4',
+            'label': SHOP_GRADE_META['T4']['label'],
+            'price_range': '110~180 分',
+            'scope': '终局支配重器、印象改写、全知中枢与顶级宿主体能法则',
+            'unlock_text': '商嗅≥45 或 (最高堕落≥28且魅力≥78)',
+            'unlocked': cur_rank >= 4,
+        },
+    ]
+    return {
+        'current_grade': cur,
+        'current_label': SHOP_GRADE_META[cur]['label'],
+        'next_grade': next_grade,
+        'next_label': SHOP_GRADE_META[next_grade]['label'] if next_grade else '',
+        'next_progress': next_progress,
+        'high_grade_tip': '超出当前品级的定制方案仍会按真实品级预览放行，可先上架存为小目标，达标后再购入。',
+        'tiers': tiers,
+    }
 
 
 def concierge_biz_discount(host_biz):
@@ -1779,64 +1839,66 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         if grade == 'T2':
             min_aff = 0
             if is_covert_or_device:
-                min_biz = max(min_biz, 12)
+                min_biz = max(min_biz, 10)
                 min_dep = 0
                 min_charm = 0
                 mode_req = 'all'
             elif is_daily:
                 if min_biz > 0:
-                    min_biz = max(min_biz, 12)
+                    min_biz = max(min_biz, 10)
                 if min_charm > 0:
-                    min_charm = max(min_charm, 75)
-                if min_biz < 12 and min_charm < 75:
-                    min_biz = max(min_biz, 12)
-                    min_charm = max(min_charm, 75)
+                    min_charm = max(min_charm, 74)
+                if min_biz < 10 and min_charm < 74:
+                    min_biz = max(min_biz, 10)
+                    min_charm = max(min_charm, 74)
                     min_dep = 0
                     mode_req = 'any'
             else:
                 if min_biz > 0:
-                    min_biz = max(min_biz, 12)
+                    min_biz = max(min_biz, 10)
                 if min_dep > 0:
-                    min_dep = max(min_dep, 8)
+                    min_dep = max(min_dep, 6)
                 if min_charm > 0:
-                    min_charm = max(min_charm, 75)
-                if min_biz < 12 and min_dep < 8 and min_charm < 75:
-                    min_biz = max(min_biz, 12)
-                    min_dep = max(min_dep, 8)
-                    min_charm = max(min_charm, 75)
+                    min_charm = max(min_charm, 74)
+                if min_biz < 10 and min_dep < 6 and min_charm < 74:
+                    min_biz = max(min_biz, 10)
+                    min_dep = max(min_dep, 6)
+                    min_charm = max(min_charm, 74)
                     mode_req = 'any'
         elif grade == 'T3':
             min_aff = 0
             if is_covert_or_device:
-                min_biz = max(min_biz, 30)
+                min_biz = max(min_biz, 24)
                 min_dep = 0
                 min_charm = 0
                 mode_req = 'all'
             elif is_daily:
-                min_biz = max(min_biz, 25)
-                min_charm = max(min_charm, 78)
+                min_biz = max(min_biz, 22)
+                min_charm = max(min_charm, 76)
                 min_dep = 0
                 mode_req = 'any'
             else:
-                min_dep = max(min_dep, 24)
-                min_charm = max(min_charm, 76)
-                mode_req = 'all'
+                min_biz = max(min_biz, 28)
+                min_dep = max(min_dep, 15)
+                min_charm = 0
+                mode_req = 'any'
         elif grade == 'T4':
             min_aff = 0
             if is_covert_or_device:
-                min_biz = max(min_biz, 55)
+                min_biz = max(min_biz, 45)
                 min_dep = 0
                 min_charm = 0
                 mode_req = 'all'
             elif is_daily:
-                min_biz = max(min_biz, 50)
-                min_charm = max(min_charm, 84)
+                min_biz = max(min_biz, 45)
+                min_charm = max(min_charm, 82)
                 min_dep = 0
                 mode_req = 'any'
             else:
-                min_dep = max(min_dep, 48)
-                min_charm = max(min_charm, 82)
-                mode_req = 'all'
+                min_biz = max(min_biz, 50)
+                min_dep = max(min_dep, 28)
+                min_charm = 0
+                mode_req = 'any'
 
         unlock_req = None
         if min_biz > 0 or min_aff > 0 or min_dep > 0 or min_charm > 0:
@@ -4727,25 +4789,40 @@ def _verified_keepsakes(items, messages, room):
 def _target_item_result(engine, op, item, messages, present, facts):
     """Actor consumables need a named recipient and an actual use before stock or buffs move."""
     effect = str(item.get('system_effect') or '')
-    target = op.get('target','')
+    target = str(op.get('target') or '')
+    target_kind = str(op.get('target_kind') or '').strip().lower()
+    target_object = str(op.get('target_object') or '').strip()
     spec = parse_buff_effect_v3(effect, item_category=item.get('category',''),
                                 item_blob=item.get('name','')+' '+item.get('desc',''),
                                 usage_mode=item.get('usage_mode',''), target_hint=target)
     if spec and spec['scope']!='actor':
-        if spec['scope']=='host' and target not in ('','徐志北','系统宿主'):
-            return dict(item_id=op['item_id'],item_name=item['name'],target=target,result='unconfirmed')
-        if spec['scope']=='zone' and target not in ('','室内','室内氛围','当前场景'):
-            return dict(item_id=op['item_id'],item_name=item['name'],target=target,result='unconfirmed')
+        if spec['scope']=='host':
+            ok_host_target = (
+                target in ('','徐志北','系统宿主','自身','自己')
+                or target_kind in ('self','object')
+                or bool(target_object)
+            )
+            if not ok_host_target:
+                return dict(item_id=op['item_id'],item_name=item['name'],target=target,target_object=target_object,result='unconfirmed')
+        if spec['scope']=='zone':
+            ok_zone_target = (
+                target in ('','室内','室内氛围','当前场景')
+                or target_kind == 'zone'
+            )
+            if not ok_zone_target:
+                return dict(item_id=op['item_id'],item_name=item['name'],target=target,target_object=target_object,result='unconfirmed')
         for m in messages:
             if m['kind'] not in ('action','narration'):
                 continue
-            for c in re.split('[。！？，,]',m['text']):
+            for c in re.split('[。！？；\n]',m['text']):
                 if (not engine._NOT_FACT.search(c) and not re.search('没有|未|拒绝|不想',c)
                         and any(k in c for k in (item['id'],item['name'].split('（')[0]))
-                        and re.search('用上|使用了|捻碎|启用|启动|激活|布下|贴上|喝下|服下|张开',c)):
+                        and re.search('用上|使用了|捻碎|捏碎|启用|启动|激活|布下|贴上|喝下|服下|张开|扫过|掠过|透视|对准|照向|贴近|轻叩|按压|触发|晃动|开启|释放',c)):
                     return None
-        return dict(item_id=op['item_id'],item_name=item['name'],target=target,result='unconfirmed')
+        return dict(item_id=op['item_id'],item_name=item['name'],target=target,target_object=target_object,result='unconfirmed')
     if not spec and item.get('usage_mode')!='consumable_target':
+        return None
+    if not spec and (target_kind in ('self', 'zone', 'object') or bool(target_object) or target in ('徐志北', '自身', '室内', '室内氛围', '当前场景')):
         return None
     outcome = dict(item_id=op['item_id'],item_name=item['name'],target=target,result='unconfirmed')
     if target not in present or target not in save_store.HEROINES:
@@ -6277,9 +6354,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
     facts = parsed['facts']
     beat_levels = beat_buffs = None
     gifts, gift_bonuses = [], []
-    skipped_uses = {(u['item_id'],u['target']) for u in parsed['uses'] if u['result']!='applied'}
+    skipped_uses = {(u['item_id'], u['target'], u.get('target_object', '')) for u in parsed['uses'] if u['result']!='applied'}
     def skipped(op):
-        return (op.get('item_id'),op.get('target','')) in skipped_uses
+        return (op.get('item_id'), op.get('target',''), op.get('target_object','')) in skipped_uses
     eff_privacy=(
         (scene_state.get('privacy') if isinstance(scene_state,dict) and scene_state.get('privacy') in save_store.PRIVACY_LEVELS else None)
         or ('open_public' if moved_now else intl_pre.get('privacy'))
@@ -6357,6 +6434,10 @@ def apply_staged(store,engine,stage,body,files,parsed):
                         scope = pb['scope']
                         domain = pb['domain']
                         decay_mode = _resolve_buff_decay_mode(scope, domain, pb['tier'], eff_turns)
+                        eff_desc_mounted = pb['desc']
+                        op_target_obj = str(u_op.get('target_object') or '').strip()
+                        if op_target_obj and scope in ('host', 'zone'):
+                            eff_desc_mounted = f"{pb['desc']}（针对：{op_target_obj}）"[:140]
                         base_spec = {
                             'name': pb['name'],
                             'effect_id': pb['effect_id'],
@@ -6367,7 +6448,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                             'turns': eff_turns + 1,
                             'decay_mode': decay_mode,
                             'source_item_id': str((op_item or {}).get('id') or ''),
-                            'effect': pb['desc'],
+                            'effect': eff_desc_mounted,
                         }
                         if scope == 'host':
                             mounted=engine.upsert_state_buff(st_op, 'host', '系统宿主', base_spec, clock=parsed['clock'])
@@ -6410,8 +6491,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
         # Read both equipment sources once, before this action consumes the last turn.
         aura_levels, _ = engine.collect_passive_aura_map(st_lc_pre,active_cast=present_actors,
             location=player_loc_pre,sub_location=eff_sub_loc)
+        zone_sens_lv_lc = engine.collect_sensual_zone_level(st_lc_pre, location=player_loc_pre, sub_location=eff_sub_loc)
         beat_levels = {h:engine._sensual_buff_level(st_lc_pre['buffs']['actors'].get(h,[]),
-                       aroma_active=aura_levels.get(h,0)) for h in present_actors if h in save_store.HEROINES}
+                       aroma_active=aura_levels.get(h,0), zone_level=zone_sens_lv_lc) for h in present_actors if h in save_store.HEROINES}
         participants = {r['heroine'] for r in facts if r['kind']=='touch' and r.get('eligible') and r['occurred']
                         and (r.get('zone') or r.get('stim') or engine._event_tag('DS_04') in events['ds_events'].get(r['heroine'],()))}
         slow_targets = participants if engine.slow_beat(body['input']) else set()
@@ -8490,7 +8572,7 @@ _FUSION_SYSTEM_PROMPT = """你是互动都市暗黑情感剧《深渊天平》�
 {
   "name": "2~20字简洁精炼的中文实体道具名，不含竖线|与换行；若 constraints.custom_name 非空则必须原样使用",
   "desc": "24~150字生动具体的实体外观、融合改制工艺、伪装性及在剧情中生效的实际感官/心理/隐蔽效果，不含竖线|",
-  "system_effect": "可选字符串：base_is_device=true 时必须原样保留 base_item.system_effect；preserve_wardrobe=true 时仅可留空或用 aura:状态名:L1或L2:效果说明；否则三选一或留空：① 长期随身/赠予常置物件用 aura:状态名:L1或L2:效果说明（永久常驻、无回合数）；② 房间常驻扩香摆件用 deploy_device:aroma；③ 消耗品或可反复主动启用的器物用 buff:状态名:回合数:L1/L2/L3:domain:scope:效果说明（状态名2~12字，回合数1~4，效果说明4~55字，均不含冒号:与竖线|）。若任一原料自带 buff:/aura:，应合理继承或演化，切勿无故丢失",
+  "system_effect": "可选字符串：base_is_device=true 时必须原样保留 base_item.system_effect；preserve_wardrobe=true 时仅可留空或用 aura:状态名:L1或L2:效果说明；否则三选一或留空：① 长期随身/赠予常置物件用 aura:状态名:L1或L2:效果说明（永久常驻、无回合数）；② 房间常驻扩香摆件用 deploy_device:aroma；③ 消耗品或可反复主动启用的器物用 buff:状态名:回合数:L1/L2/L3:domain:scope:效果说明（状态名2~12字，回合数1~4，效果说明4~55字，均不含冒号:与竖线|；合法 domain:scope 仅限 sensual:actor / sensual:zone / medical:actor / stealth:zone / stealth:actor / stealth:host / mental:actor / mental:host / proxy:host）。若任一原料自带 buff:/aura:，应合理继承或演化，切勿无故丢失",
   "usage_mode": "base_is_device=true 或 system_effect=deploy_device:aroma 时为 deployable_device；preserve_wardrobe=true 时必须为 gift；否则从 gift / consumable_target / reusable_tool 中择最契合者",
   "giftable": "布尔值：usage_mode 为 gift 时必须为 true；deployable_device 时必须为 false",
   "category": "从 sensual / covert / daily 中择一",
@@ -9540,17 +9622,27 @@ _CUSTOM_SHOP_FORGE_PROMPT = """你是互动都市暗黑情感剧《深渊天平�
    - 房间常驻扩香/氛围摆件可用 **`deploy_device:aroma`**（`usage_mode:"deployable_device"`，永久生效）；
    - 可反复主动触发的永久器物用 `usage_mode:"reusable_tool"`（本体永久，每次启用生效 1~4 回合 `buff:状态名:回合数:L1/L2/L3:domain:scope:效果说明`）；
    - 一次性消耗品（薄片、喷雾、香露、凝露、急护凝胶等）用 `usage_mode:"consumable_target"` + `buff:状态名:回合数:L1/L2/L3:domain:scope:效果说明`；
-     - `domain` 必须按真实用途 5 选 1：`sensual`（情欲/催情/感官放大/支配束缚）、`medical`（医疗/烫伤/镇痛/舒缓护理）、`stealth`（隔音/开锁/伪装/声纹掩蔽/无痕防孕）、`proxy`（替身/商战代行/信息暗查）、`mental`（醒神/专注/冷静）；**严禁将医疗/隔音/替身/醒神类道具标为 `sensual`**；
-     - `scope` 必须 3 选 1：`actor`（作用于单名女主）、`host`（作用于宿主自身/远程替身/开锁器）、`zone`（作用于当前所在房间环境，如隔音帷幕、闭室气雾）。
+     - **合法 `domain:scope` 仅限以下 9 组（严禁自行拼装表外组合）**：
+       - `sensual:actor`（作用于单名女主的暧昧/感官/情欲放大）
+       - `sensual:zone`（作用于当前所在空间的临时暧昧/情欲氛围场域，1~4 回合笼罩同室在场女主）
+       - `medical:actor`（作用于单名女主的医疗/烫伤/镇痛/舒缓护理）
+       - `stealth:zone`（作用于当前房间的隔音帷幕）
+       - `stealth:actor`（作用于单名女主的视线盲区掩护）
+       - `stealth:host`（作用于宿主自身的隐蔽/开锁/透视物件/无痕掩护）
+       - `mental:actor`（作用于单名女主的真言/重述）
+       - `mental:host`（作用于宿主自身的醒神/专注/冷静）
+       - `proxy:host`（作用于宿主自身的远程替身/暗查文件/商战代行）
+     - **严禁将医疗/隔音/替身/醒神类道具标为 `sensual`**；透视物件、开锁、查文件类请用 `stealth:host` 或 `proxy:host`。
 5. **硬红线（触碰即驳回）**：
    - 除上述合规宿主法则令牌（`host_cap` / `host_endure` / `host_vital`）外，严禁直接增减/拉满/清零任何面板数值（好感、羞耻、堕落、欲望、魅力、商业嗅觉、积分、警惕等）；
    - 严禁延长/冻结/缩短/刷新/清除持续时间、倒计时或 BUFF；
    - 严禁输出 `host_stamina:*`；严禁出现游戏机制词、概率词、剧透未发生内容。
 
-【品级与定价参考（严禁超过 constraints.max_grade）】
-- T1（4~20分）：初阶微奇/日常精礼；buff ≤2回合/L1；aura ≤L1
-- T2（22~48分）：进阶秘物/暗料；buff ≤3回合/L2；aura ≤L1；宿主法则 ≤cap+10 / endure L1
-- T3（55~95分）：稀缺重器/强效催化/暗中装置；buff ≤4回合/L3；aura ≤L2；宿主法则 ≤cap+20 / endure L2 / vital 15+L1
+【品级与定价参考（优先匹配 constraints.max_grade）】
+- 优先按 `constraints.max_grade` 及以下拟定玩家当下即可购入的方案；若玩家明确要求超出当前品级的高阶能力（如强效催情、费洛蒙、暗中监控、重度支配、终局奇物），推荐给出 **1 件当下可买的降级平替款 + 1 件按真实 T3/T4 品级与定价的高阶目标款**（后端会自动加锁，供玩家上架存为小目标；严禁把高阶效果伪装成低价 T1/T2）。
+- T1（4~20分）：初阶微奇/日常精礼/基础隔音与视线掩护；buff ≤2回合/L1；aura ≤L1
+- T2（22~48分）：进阶秘物/暧昧暗料/临时房间氛围/透视查证；buff ≤3回合/L2；aura ≤L1；宿主法则 ≤cap+10 / endure L1
+- T3（55~95分）：稀缺重器/强效催化/费洛蒙/暗中监控装置；buff ≤4回合/L3；aura ≤L2；宿主法则 ≤cap+20 / endure L2 / vital 15+L1
 - T4（110~180分）：终局禁物（限购1）；buff ≤4回合/L3；aura ≤L2；宿主法则 ≤cap+35 / endure L3 / vital 35+L2
 
 【输出契约（严格输出单个裸 JSON 对象，禁止代码块与多余文字）】
@@ -9566,7 +9658,7 @@ _CUSTOM_SHOP_FORGE_PROMPT = """你是互动都市暗黑情感剧《深渊天平�
       "category": "sensual / covert / daily",
       "usage_mode": "gift / consumable_target / reusable_tool / deployable_device",
       "giftable": true,
-      "grade": "T1 / T2 / T3 / T4（不超过 constraints.max_grade）",
+      "grade": "T1 / T2 / T3 / T4（优先不超过 constraints.max_grade；高阶目标款按真实品级填写）",
       "price": 28,
       "pack_qty": 1,
       "desc": "24~140字实体外观、伪装性与实际效果描述，不含竖线|",
@@ -9745,22 +9837,22 @@ def _default_unlock_req_for_grade(grade, category, usage_mode):
     is_daily = (category == 'daily' and not is_covert_or_device)
     if grade == 'T2':
         if is_covert_or_device:
-            return {'min_biz': 12, 'mode': 'all'}
+            return {'min_biz': 10, 'mode': 'all'}
         if is_daily:
-            return {'min_biz': 12, 'min_charm': 75, 'mode': 'any'}
-        return {'min_biz': 12, 'min_max_depravity': 8, 'min_charm': 75, 'mode': 'any'}
+            return {'min_biz': 10, 'min_charm': 74, 'mode': 'any'}
+        return {'min_biz': 10, 'min_max_depravity': 6, 'min_charm': 74, 'mode': 'any'}
     if grade == 'T3':
         if is_covert_or_device:
-            return {'min_biz': 30, 'mode': 'all'}
+            return {'min_biz': 24, 'mode': 'all'}
         if is_daily:
-            return {'min_biz': 25, 'min_charm': 78, 'mode': 'any'}
-        return {'min_max_depravity': 24, 'min_charm': 76, 'mode': 'all'}
+            return {'min_biz': 22, 'min_charm': 76, 'mode': 'any'}
+        return {'min_biz': 28, 'min_max_depravity': 15, 'mode': 'any'}
     if grade == 'T4':
         if is_covert_or_device:
-            return {'min_biz': 55, 'mode': 'all'}
+            return {'min_biz': 45, 'mode': 'all'}
         if is_daily:
-            return {'min_biz': 50, 'min_charm': 84, 'mode': 'any'}
-        return {'min_max_depravity': 48, 'min_charm': 82, 'mode': 'all'}
+            return {'min_biz': 45, 'min_charm': 82, 'mode': 'any'}
+        return {'min_biz': 50, 'min_max_depravity': 28, 'mode': 'any'}
     return None
 
 
@@ -9782,6 +9874,40 @@ def _normalize_wardrobe_shop_item_common(entry, *, name, desc, raw_eff, require_
     return wd_meta, wd_min_grade, raw_eff
 
 
+_LEGAL_BUFF_PAIR_TEXT = (
+    'sensual:actor、sensual:zone、medical:actor、'
+    'stealth:zone、stealth:actor、stealth:host、'
+    'mental:actor、mental:host、proxy:host'
+)
+
+
+def _humanize_shop_forge_error(raw_err, op_label='商城定制'):
+    """Translate internal validator diagnostics into clear, jargon-free guidance for the player."""
+    msg = str(raw_err or '').strip()
+    if not msg:
+        return f'{op_label}未能生成合规方案，请微调描述后再试，或切换「深度精炼」重试。'
+    # Handle joined multi-item errors cleanly so sibling raw jargon never leaks alongside a budget/lock message
+    parts = [p.strip() for p in msg.split('；') if p.strip()]
+    direct_user_parts = [
+        p for p in parts
+        if any(k in p for k in ('预算冲突', '锁定条件冲突', '锁定部位冲突'))
+        and not any(j in p.lower() for j in ('buff', 'aura', 'system_effect', 'wardrobe'))
+    ]
+    if direct_user_parts:
+        return '；'.join(direct_user_parts)
+    if '数值修改器' in msg or '篡改时效' in msg:
+        return f'{op_label}生成的方案触碰了数值修改或时效篡改限制，请改为描述具体的感官/氛围/实用功能后再试。'
+    if 'host_stamina' in msg or '体力恢复' in msg:
+        return f'{op_label}不可定制直接回复体力的道具（如需续航可改为体能上限或省力法则），请调整描述后再试。'
+    if '重名' in msg:
+        return '本次拟定的方案与商城已有商品重名，请换个具体细节或切换「深度精炼」重试。'
+    if '合法 JSON' in msg or '模型返回为空' in msg or '未返回任何' in msg:
+        return f'工坊本次推演返回不完整，未消耗积分或回合，请重试一次或切换「深度精炼」。'
+    if any(k in msg.lower() for k in ('buff', 'aura', 'system_effect', '装置效果', 'wardrobe')):
+        return f'工坊生成的方案效果结构未通过规则校验（已自动重试），请换一种更具体的用法描述或切换「深度精炼」再试。'
+    return f'{op_label}未通过规则校验：{msg}'
+
+
 def _validate_custom_shop_forge_output(
     raw_text,
     *,
@@ -9796,6 +9922,7 @@ def _validate_custom_shop_forge_output(
     max_budget=None,
     locked_constraints=None,
     max_items=2,
+    allow_partial=False,
 ):
     """Validate and enrich zero-turn Shop Custom Forge AI output (existing recommendations + 1..2 bespoke drafts)."""
     obj = _extract_fusion_json(raw_text)
@@ -9845,21 +9972,20 @@ def _validate_custom_shop_forge_output(
         raise rr.RoundError('定制模型未返回任何 custom_items 方案')
 
     draft_items = []
+    item_errors = []
     seen_names = {str(n).strip().casefold() for n in (existing_names_set or ()) if str(n).strip()}
     preset = SHOP_FORGE_PRESETS.get(str(item_kind or 'auto').strip().lower(), SHOP_FORGE_PRESETS['auto'])
     is_wardrobe_mode = bool(preset.get('require_wardrobe') or lock_slot)
-    for entry in raw_items[:max(1, int(max_items or 2))]:
-        if not isinstance(entry, dict):
-            continue
+
+    def _validate_one_item(entry):
         name = _clean_single_line(entry.get('name') or '').replace('|', '').strip()[:20]
         desc = _clean_single_line(entry.get('desc') or '').replace('|', '').strip()[:160]
         tip = _clean_single_line(entry.get('tactical_tip') or '').replace('|', '').strip()[:80]
         if len(name) < 2 or len(desc) < 12:
             raise rr.RoundError('定制道具名称或描述过短')
         if name.casefold() in seen_names:
-            continue
+            return None
         raw_eff = _clean_single_line(entry.get('system_effect') or '')
-        pos_text = _strip_negated_clauses(f'{name} {desc}')
         scan_text = f'{_strip_negated_clauses(f"{name} {desc} {tip}")} {raw_eff}'
         if _is_forbidden_custom_shop_text(scan_text, raw_eff):
             raise rr.RoundError(f'定制方案「{name}」触碰数值修改器或篡改时效禁区')
@@ -9867,7 +9993,7 @@ def _validate_custom_shop_forge_output(
             raise rr.RoundError(f'定制方案「{name}」禁止生成宿主体力恢复效果（host_stamina）')
 
         if lock_no_magic and raw_eff:
-            raise rr.RoundError(f'锁定条件冲突：已锁定「不加魔法/普通衣饰」，但方案「{name}」附带了超凡效果（{raw_eff}），请去掉超凡效果后重试')
+            raise rr.RoundError(f'锁定条件冲突：已锁定「不加魔法/普通衣饰」，但方案「{name}」附带了超凡效果，请去掉超凡效果后重试')
 
         wd_meta, wd_min_grade, raw_eff = _normalize_wardrobe_shop_item_common(
             entry, name=name, desc=desc, raw_eff=raw_eff, require_wardrobe=is_wardrobe_mode,
@@ -9880,7 +10006,7 @@ def _validate_custom_shop_forge_output(
                 raise rr.RoundError(f'锁定部位冲突：方案「{name}」占槽为 {wd_meta.get("slot")}，与锁定部位「{sl_lbl}」不符')
         is_host_law = save_store.is_host_law_effect(raw_eff)
 
-        # Enforce real strength/boldness/device grade floor (prevent smuggling T3/T4 power at T1 prices!)
+        # Enforce real strength/boldness/device grade floor (anti-smuggling: lift to real grade & lock instead of low-price smuggling!)
         raw_mode_in = str(entry.get('usage_mode') or '').strip()
         pos_combined = _strip_negated_clauses(f'{name} {desc} {raw_eff}')
         min_grade = 'T1'
@@ -9901,32 +10027,25 @@ def _validate_custom_shop_forge_output(
         ):
             min_grade = 'T2'
         min_rank = SHOP_GRADE_ORDER[min_grade]
-        if min_rank > max_rank:
-            raise rr.RoundError(
-                f'定制方案「{name}」的实际强度或尺度属于 {min_grade}，超出当前最高已解锁品级 {max_grade}，'
-                f'请按 {max_grade} 及以下定位重新构思'
-            )
 
         ai_grade = str(entry.get('grade') or 'T1').strip().upper()
-        ai_rank = max(min_rank, min(max_rank, SHOP_GRADE_ORDER.get(ai_grade, min_rank)))
-        grade = _FUSION_RANK_TO_GRADE[max(1, ai_rank)]
+        ai_rank = max(min_rank, SHOP_GRADE_ORDER.get(ai_grade, min_rank))
+        grade = _FUSION_RANK_TO_GRADE[max(1, min(4, ai_rank))]
         gmeta = SHOP_GRADE_META[grade]
 
         eff = ''
         if raw_eff:
             if is_host_law:
-                if max_rank < 2:
-                    raise rr.RoundError(f'定制方案「{name}」宿主体能法则需解锁 T2 及以上商城品级')
+                if SHOP_GRADE_ORDER[grade] < 2:
+                    grade = 'T2'
                 clamped_eff, clamped_grade = _clamp_host_law_effect(raw_eff, grade)
-                if SHOP_GRADE_ORDER[clamped_grade] > max_rank:
-                    clamped_eff, clamped_grade = _clamp_host_law_effect(raw_eff, max_grade)
                 eff = clamped_eff
                 grade = clamped_grade
                 gmeta = SHOP_GRADE_META[grade]
             elif raw_eff.startswith('aura:'):
                 pa = _parse_aura_effect(raw_eff)
                 if not pa:
-                    raise rr.RoundError(f'定制方案「{name}」aura 格式无效')
+                    raise rr.RoundError(f'定制方案「{name}」aura 格式无效（须为 aura:状态名:L1或L2:4~55字说明）')
                 aname, alevel, adesc = pa
                 max_alv = _FUSION_GRADE_MAX_AURA[grade]
                 eff_alv = 'L2' if (alevel == 'L2' and max_alv >= 2) else 'L1'
@@ -9938,8 +10057,18 @@ def _validate_custom_shop_forge_output(
                     item_blob=f'{name} {desc} {tip}',
                     usage_mode=raw_mode_in,
                 )
-                if not pb or pb['effect_id'] in ('inactive','physiology'):
-                    raise rr.RoundError(f'定制方案「{name}」buff 格式无效')
+                if not pb:
+                    raise rr.RoundError(
+                        f'定制方案「{name}」buff 语法无效（须为 buff:2~12字名:1~4:L1|L2|L3:domain:scope:4~55字说明，'
+                        f'合法 domain:scope 仅限：{_LEGAL_BUFF_PAIR_TEXT}）'
+                    )
+                if pb['effect_id'] == 'physiology':
+                    raise rr.RoundError(f'定制方案「{name}」禁止生成 physiology 生理锁类 buff，请改用 sensual/medical/stealth/mental/proxy')
+                if pb['effect_id'] == 'inactive':
+                    raise rr.RoundError(
+                        f'定制方案「{name}」的 buff 组合「{pb["domain"]}:{pb["scope"]}」不受支持，'
+                        f'合法 domain:scope 仅限：{_LEGAL_BUFF_PAIR_TEXT}'
+                    )
                 max_t = _FUSION_GRADE_MAX_TURNS[grade]
                 max_l = _FUSION_GRADE_MAX_LEVEL[grade]
                 lv_map = {'L1': 1, 'L2': 2, 'L3': 3}
@@ -9951,11 +10080,11 @@ def _validate_custom_shop_forge_output(
                 if VALID_SYSTEM_EFFECT_RE.fullmatch(raw_eff):
                     eff = raw_eff
                 else:
-                    raise rr.RoundError(f'定制方案「{name}」装置效果未登记')
+                    raise rr.RoundError(f'定制方案「{name}」装置效果未登记（仅支持 deploy_device:aroma/audio/camera/camera_pro）')
             else:
-                raise rr.RoundError(f'定制方案「{name}」system_effect 格式不合法')
+                raise rr.RoundError(f'定制方案「{name}」system_effect 格式不合法（仅支持 aura:/buff:/deploy_device:/host_cap:/host_endure:/host_vital: 或空串）')
             if eff and not VALID_SYSTEM_EFFECT_RE.fullmatch(eff):
-                raise rr.RoundError(f'定制方案「{name}」system_effect 未通过校验')
+                raise rr.RoundError(f'定制方案「{name}」system_effect 未通过格式正则校验（请检查名称2~12字、说明4~55字且不含冒号与竖线）')
 
         usage_mode = raw_mode_in
         if is_wardrobe_mode or wd_meta:
@@ -10030,6 +10159,7 @@ def _validate_custom_shop_forge_output(
         )
         unlocked = bool(u_eval.get('unlocked', True))
         unlock_reason = str(u_eval.get('reason') or '')
+        above_unlocked_grade = not unlocked
         eff_price, _tot_disc, biz_disc = effective_shop_price(
             base_price, shelf, charm_disc=charm_disc, host_biz=um['host_biz'],
         )
@@ -10039,7 +10169,7 @@ def _validate_custom_shop_forge_output(
                 f'（需降低品级/去除超凡效果，或提高预算）'
             )
         seen_names.add(name.casefold())
-        draft_items.append({
+        return {
             'name': name,
             'shelf': shelf,
             'tier': 'low' if grade == 'T1' else ('mid' if grade == 'T2' else 'high'),
@@ -10063,18 +10193,37 @@ def _validate_custom_shop_forge_output(
             'unlock_req': unlock_req,
             'unlocked': unlocked,
             'unlock_reason': unlock_reason,
+            'above_unlocked_grade': above_unlocked_grade,
             'source': 'ai_restock',
             'tactical_tip': tip,
             **({'wardrobe': wd_meta} if wd_meta else {}),
-        })
+        }
+
+    for entry in raw_items[:max(1, int(max_items or 2))]:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            built = _validate_one_item(entry)
+            if built is not None:
+                draft_items.append(built)
+        except rr.RoundError as exc:
+            item_errors.append(str(exc))
+
+    if item_errors and (not allow_partial or not draft_items):
+        raise rr.RoundError('；'.join(item_errors))
 
     if not draft_items:
         raise rr.RoundError('定制模型生成的方案均与现有商品重名，请换个方向重试')
+
+    partial_notice = ''
+    if item_errors and draft_items:
+        partial_notice = f'本次推演中有 {len(item_errors)} 款方案未通过规则校验，已为你保留 {len(draft_items)} 款合规方案。'
 
     return {
         'scene_diagnosis': scene_diagnosis,
         'existing_recommendations': recs_out,
         'items': draft_items,
+        'partial_notice': partial_notice,
     }
 
 
@@ -10421,12 +10570,13 @@ def preview_custom_shop_draft(service, body):
                 max_budget=max_budget,
                 locked_constraints=locked_constraints,
                 max_items=1 if is_single_revise else 2,
+                allow_partial=(attempt >= 2),
             )
             break
         except rr.RoundError as exc:
             last_err = str(exc)
             if attempt >= 2:
-                raise rr.RoundError(f'{op_label}推演未通过规则校验：{last_err}') from exc
+                raise rr.RoundError(_humanize_shop_forge_error(last_err, op_label=op_label)) from exc
 
     assert validated is not None
     revision_diff = None
@@ -10484,6 +10634,7 @@ def preview_custom_shop_draft(service, body):
         'locked_constraints': locked_constraints,
         'include_scene_context': include_scene,
         'scene_diagnosis': validated['scene_diagnosis'],
+        'partial_notice': validated.get('partial_notice') or '',
         'owned_alternatives': owned_alternatives,
         'existing_recommendations': validated['existing_recommendations'],
         'items': final_items,

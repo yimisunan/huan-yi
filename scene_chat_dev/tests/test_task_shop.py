@@ -185,7 +185,7 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertIsNone(by_id['SHOP-009']['max_per_save'])
         self.assertEqual(by_id['SHOP-013']['usage_mode'], 'reusable_tool')
         self.assertEqual(by_id['SHOP-015']['usage_mode'], 'deployable_device')
-        self.assertEqual(by_id['SHOP-015']['unlock_req']['min_biz'], 25)
+        self.assertEqual(by_id['SHOP-015']['unlock_req']['min_biz'], 22)
         self.assertEqual(by_id['SHOP-007']['price'], 28)
         self.assertEqual(by_id['SHOP-008']['price'], 32)
         self.assertEqual(by_id['SHOP-008']['preferred_by'], ['沈知韫'])
@@ -198,10 +198,12 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(by_id['SHOP-021']['system_effect'], 'deploy_device:camera_pro')
         self.assertEqual(by_id['SHOP-022']['grade'], 'T3')
         self.assertEqual(by_id['SHOP-022']['price'], 82)
-        self.assertEqual(by_id['SHOP-022']['unlock_req']['min_max_depravity'], 25)
+        self.assertEqual(by_id['SHOP-022']['unlock_req']['min_max_depravity'], 15)
+        self.assertEqual(by_id['SHOP-022']['unlock_req']['min_biz'], 28)
         self.assertEqual(by_id['SHOP-023']['grade'], 'T4')
         self.assertEqual(by_id['SHOP-023']['price'], 155)
-        self.assertEqual(by_id['SHOP-023']['unlock_req']['min_max_depravity'], 48)
+        self.assertEqual(by_id['SHOP-023']['unlock_req']['min_max_depravity'], 28)
+        self.assertEqual(by_id['SHOP-023']['unlock_req']['min_biz'], 50)
         self.assertEqual(by_id['SHOP-024']['shelf'], 'abyss')
         self.assertEqual(by_id['SHOP-024']['grade'], 'T1')
         self.assertEqual(by_id['SHOP-025']['grade'], 'T2')
@@ -977,20 +979,20 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(by_id['DYN-001']['price'], 15)
         self.assertTrue(by_id['DYN-001']['unlocked'])
 
-        # DYN-002: covert camera auto-escalated to T3 -> >=55 pts, locked by min_biz>=30
+        # DYN-002: covert camera auto-escalated to T3 -> >=55 pts, locked by min_biz>=24
         self.assertEqual(by_id['DYN-002']['grade'], 'T3')
         self.assertGreaterEqual(by_id['DYN-002']['price'], 55)
         self.assertLessEqual(by_id['DYN-002']['max_per_save'], 2)
         self.assertFalse(by_id['DYN-002']['unlocked'])
-        self.assertEqual(by_id['DYN-002']['unlock_req'].get('min_biz'), 30)
+        self.assertEqual(by_id['DYN-002']['unlock_req'].get('min_biz'), 24)
 
         # DYN-003: OP sensual toy auto-escalated to T4 -> >=110 pts, max_per_save=1, LOCKED even with Shen Zhiyun aff=95!
         self.assertEqual(by_id['DYN-003']['grade'], 'T4')
         self.assertGreaterEqual(by_id['DYN-003']['price'], 110)
         self.assertEqual(by_id['DYN-003']['max_per_save'], 1)
         self.assertFalse(by_id['DYN-003']['unlocked'])
-        self.assertEqual(by_id['DYN-003']['unlock_req'].get('min_max_depravity'), 48)
-        self.assertEqual(by_id['DYN-003']['unlock_req'].get('min_charm'), 82)
+        self.assertEqual(by_id['DYN-003']['unlock_req'].get('min_max_depravity'), 28)
+        self.assertEqual(by_id['DYN-003']['unlock_req'].get('min_biz'), 50)
 
         # Attempting to redeem locked T4 on Turn 1 is deterministically rejected
         r_blocked = client.post(
@@ -1962,21 +1964,22 @@ class TaskAndShopTests(unittest.TestCase):
         )
         by_name = {x['name']: x for x in validated['items']}
 
-        # Ordinary aphrodisiac/vibrator lands in T3 (not T4!), price clamped to 55..95, dep>=24 & charm>=76
+        # Ordinary aphrodisiac/vibrator lands in T3 (not T4!), price clamped to 55..95, biz>=28 OR dep>=15
         toy = by_name['无线遥控强效催情跳蛋']
         self.assertEqual(toy['grade'], 'T3')
         self.assertGreaterEqual(toy['price'], 55)
         self.assertLessEqual(toy['price'], 95)
-        self.assertEqual(toy['unlock_req'].get('min_max_depravity'), 24)
-        self.assertEqual(toy['unlock_req'].get('min_charm'), 76)
+        self.assertEqual(toy['unlock_req'].get('min_max_depravity'), 15)
+        self.assertEqual(toy['unlock_req'].get('min_biz'), 28)
+        self.assertEqual(toy['unlock_req'].get('mode'), 'any')
 
-        # Daily T3 gift uses mode='any' (min_biz=25 OR min_charm=78) so charm=78 unlocks even with biz=0 & dep=0
+        # Daily T3 gift uses mode='any' (min_biz=22 OR min_charm=76) so charm=76 unlocks even with biz=0 & dep=0
         tea = by_name['百年沉香茶具礼盒']
         self.assertEqual(tea['grade'], 'T3')
         self.assertEqual(tea['unlock_req'].get('mode'), 'any')
-        self.assertEqual(tea['unlock_req'].get('min_biz'), 25)
-        self.assertEqual(tea['unlock_req'].get('min_charm'), 78)
-        ok_charm = sp.evaluate_unlock_req(tea['unlock_req'], 0, {'沈知韫': 50}, max_depravity=0, host_charm=78)
+        self.assertEqual(tea['unlock_req'].get('min_biz'), 22)
+        self.assertEqual(tea['unlock_req'].get('min_charm'), 76)
+        ok_charm = sp.evaluate_unlock_req(tea['unlock_req'], 0, {'沈知韫': 50}, max_depravity=0, host_charm=76)
         self.assertTrue(ok_charm['unlocked'])
         ok_low = sp.evaluate_unlock_req(tea['unlock_req'], 0, {'沈知韫': 95}, max_depravity=0, host_charm=70)
         self.assertFalse(ok_low['unlocked'])

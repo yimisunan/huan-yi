@@ -89,14 +89,19 @@ class CustomShopAuditFixesTests(unittest.TestCase):
                 },
             }],
         }, ensure_ascii=False)
-        with self.assertRaises(rr.RoundError):
-            sp._validate_custom_shop_forge_output(
-                hood_raw, max_grade='T1', preferred_shelf='auto',
-                all_catalog_by_id={}, existing_names_set=set(),
-                um=um_t1, charm_disc=1.0, item_kind='wardrobe',
-            )
+        # 1. T1 player cannot smuggle boldness=4 hood at T1 price: validator forces T4 grade, T4 price >= 110, unlocked=False (allowed as locked goal)
+        res_hood = sp._validate_custom_shop_forge_output(
+            hood_raw, max_grade='T1', preferred_shelf='auto',
+            all_catalog_by_id={}, existing_names_set=set(),
+            um=um_t1, charm_disc=1.0, item_kind='wardrobe',
+        )
+        hood_it = res_hood['items'][0]
+        self.assertEqual(hood_it['grade'], 'T4')
+        self.assertGreaterEqual(hood_it['base_price'], 110)
+        self.assertFalse(hood_it['unlocked'])
+        self.assertTrue(hood_it['above_unlocked_grade'])
 
-        # 2. T1 player cannot smuggle deploy_device:camera/aroma at T1 prices
+        # 2. T1 player cannot smuggle deploy_device:camera at T1 price: forced to T3, price >= 55, unlocked=False
         dev_raw = json.dumps({
             'scene_diagnosis': '',
             'existing_recommendations': [],
@@ -112,16 +117,20 @@ class CustomShopAuditFixesTests(unittest.TestCase):
                 'system_effect': 'deploy_device:camera',
             }],
         }, ensure_ascii=False)
-        with self.assertRaises(rr.RoundError):
-            sp._validate_custom_shop_forge_output(
-                dev_raw, max_grade='T1', preferred_shelf='auto',
-                all_catalog_by_id={}, existing_names_set=set(),
-                um=um_t1, charm_disc=1.0, item_kind='auto',
-            )
+        res_dev = sp._validate_custom_shop_forge_output(
+            dev_raw, max_grade='T1', preferred_shelf='auto',
+            all_catalog_by_id={}, existing_names_set=set(),
+            um=um_t1, charm_disc=1.0, item_kind='auto',
+        )
+        dev_it = res_dev['items'][0]
+        self.assertEqual(dev_it['grade'], 'T3')
+        self.assertGreaterEqual(dev_it['base_price'], 55)
+        self.assertFalse(dev_it['unlocked'])
+        self.assertTrue(dev_it['above_unlocked_grade'])
 
         # 3. T4 daily unlock_req uses biz/charm (NOT depravity!)
         t4_daily = sp._default_unlock_req_for_grade('T4', 'daily', 'gift')
-        self.assertEqual(t4_daily, {'min_biz': 50, 'min_charm': 84, 'mode': 'any'})
+        self.assertEqual(t4_daily, {'min_biz': 45, 'min_charm': 82, 'mode': 'any'})
         self.assertIsNone(sp._default_unlock_req_for_grade('T1', 'daily', 'gift'))
 
         # 4. Valid T2 consumable without system_effect gets fallback buff + grade max_per_save + casefold dedup

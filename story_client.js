@@ -2641,6 +2641,30 @@
     }
   }
 
+  function parseItemBuffScope(effStr) {
+    const s = String(effStr || '').trim();
+    if (!s.startsWith('buff:')) return '';
+    const parts = s.split(':');
+    if (parts.length >= 7) {
+      const sc = String(parts[5] || '').trim().toLowerCase();
+      if (sc === 'actor' || sc === 'host' || sc === 'zone') return sc;
+    }
+    return '';
+  }
+
+  function defaultUsePickerState(itemId, effStr, castList) {
+    const s = String(effStr || '').trim();
+    if (/^(?:host_cap:|host_endure:|host_vital:)/.test(s)) {
+      return { mode: 'use', itemId, targetKind: 'self', target: '徐志北', targetObject: '', qty: 1 };
+    }
+    const sc = parseItemBuffScope(s);
+    if (sc === 'host') return { mode: 'use', itemId, targetKind: 'self', target: '徐志北', targetObject: '', qty: 1 };
+    if (sc === 'zone') return { mode: 'use', itemId, targetKind: 'zone', target: '室内氛围', targetObject: '', qty: 1 };
+    if (sc === 'actor') return { mode: 'use', itemId, targetKind: 'actor', target: (castList && castList[0]) || '', targetObject: '', qty: 1 };
+    if (castList && castList.length) return { mode: 'use', itemId, targetKind: 'actor', target: castList[0], targetObject: '', qty: 1 };
+    return { mode: 'use', itemId, targetKind: 'self', target: '徐志北', targetObject: '', qty: 1 };
+  }
+
   function locateItemInBag(itemId, { openActionPicker = false, tacticalTip = '' } = {}) {
     if (!itemId) return;
     justAcquiredItemId = itemId;
@@ -2661,7 +2685,7 @@
       } else if (mode === 'deployable_device' || /^(?:deploy_device|device):/.test(eff)) {
         bagPickerState = { mode: 'deploy', itemId, spot: DEPLOY_SPOT_PRESETS[0], hidden: true };
       } else if (mode === 'consumable_target' || mode === 'reusable_tool') {
-        bagPickerState = { mode: 'use', itemId, target: castHere[0] || '室内氛围', qty: 1 };
+        bagPickerState = defaultUsePickerState(itemId, eff, castHere);
       } else if (castHere.length && found?.giftable !== false) {
         bagPickerState = { mode: 'gift', itemId, recipient: castHere[0], qty: 1 };
       }
@@ -14238,7 +14262,7 @@
         const cueStrip = node('div', 'body-cue-strip');
         cueStrip.append(node('span', 'body-cue-label', '✦ 身体记忆锚点（实际互动时可触发）'));
         const cueList = node('div', 'body-cue-list');
-        const castHere = Array.isArray(w.cast) ? w.cast : [];
+        const castHere = Array.isArray(w.cast) ? w.cast.filter(n => n && n !== '徐志北' && n !== '徐承邺') : [];
         const isHereNow = castHere.includes(name);
         for (const cue of unlockedCues) {
           const btn = node('button', 'body-cue-chip' + (cue.cooldown > 0 ? ' is-cooldown' : ''));
@@ -14924,7 +14948,7 @@
       : [];
     const legacyGifted = allItems.filter(it => (it.fields?.['当前状态'] || '') === '已交付');
     const giftedItems = [...deliveredList, ...legacyGifted];
-    const castHere = Array.isArray(w.cast) ? w.cast : [];
+    const castHere = Array.isArray(w.cast) ? w.cast.filter(n => n && n !== '徐志北' && n !== '徐承邺') : [];
     const custCost = customReserveCost(w);
     const custBadge = custCost > 0 ? (' (-' + custCost + ' 体力)') : ' (护航 0)';
     const keepsakes = Array.isArray(w?.intimate?.keepsakes) ? w.intimate.keepsakes.filter(k => k && k.id && k.name) : [];
@@ -15043,24 +15067,75 @@
       if (bagPickerState.mode === 'use') {
         const effStr = String(item.fields?.['系统效果'] || item.system_effect || '').trim();
         const isHostLaw = /^(?:host_cap:|host_endure:|host_vital:)/.test(effStr);
-        const targets = isHostLaw ? ['徐志北'] : [...castHere, '室内氛围'];
-        if (!targets.includes(bagPickerState.target)) bagPickerState.target = targets[0] || (isHostLaw ? '徐志北' : '室内氛围');
+        const buffScope = isHostLaw ? 'host' : parseItemBuffScope(effStr);
+        const options = [];
+        if (isHostLaw) {
+          options.push({ key: 'self:徐志北', kind: 'self', target: '徐志北', label: '自身（徐志北）' });
+        } else if (buffScope === 'actor') {
+          for (const h of castHere) options.push({ key: 'actor:' + h, kind: 'actor', target: h, label: h });
+        } else if (buffScope === 'zone') {
+          options.push({ key: 'zone:室内氛围', kind: 'zone', target: '室内氛围', label: '当前室内氛围' });
+        } else if (buffScope === 'host') {
+          options.push({ key: 'self:徐志北', kind: 'self', target: '徐志北', label: '自身（徐志北）' });
+          options.push({ key: 'object:custom', kind: 'object', target: '徐志北', label: '指定物件 / 自定义' });
+        } else {
+          options.push({ key: 'self:徐志北', kind: 'self', target: '徐志北', label: '自身（徐志北）' });
+          options.push({ key: 'object:custom', kind: 'object', target: '徐志北', label: '指定物件 / 自定义' });
+          for (const h of castHere) options.push({ key: 'actor:' + h, kind: 'actor', target: h, label: h });
+          options.push({ key: 'zone:室内氛围', kind: 'zone', target: '室内氛围', label: '室内氛围' });
+        }
+
+        const curKind = bagPickerState.targetKind || (
+          bagPickerState.target === '徐志北' ? 'self'
+            : (bagPickerState.target === '室内氛围' ? 'zone' : 'actor')
+        );
+        const curKey = curKind === 'object' ? 'object:custom' : (curKind + ':' + (bagPickerState.target || ''));
+        let activeOpt = options.find(o => o.key === curKey) || options[0] || null;
+        if (activeOpt) {
+          bagPickerState.targetKind = activeOpt.kind;
+          bagPickerState.target = activeOpt.target;
+        }
         const isConsumable = !isHostLaw && usageMode === 'consumable_target';
         const maxQty = isConsumable ? Math.max(1, Math.min(5, Number(item.quantity) || 1)) : 1;
         const curQty = Math.max(1, Math.min(maxQty, Number(bagPickerState.qty) || 1));
         bagPickerState.qty = curQty;
-        box.append(node('div', 'bag-picker-title', isHostLaw ? '作用于宿主自身（常驻生效，主动启运可稳气回耐）' : '选择作用目标'));
-        const chips = node('div', 'bag-picker-chips');
-        for (const t of targets) {
-          const b = node('button', 'bag-picker-chip' + (bagPickerState.target === t ? ' is-active' : ''), t);
-          b.type = 'button';
-          b.onclick = () => {
-            bagPickerState = { ...bagPickerState, target: t };
-            renderWorld(true);
-          };
-          chips.append(b);
+        const titleTxt = isHostLaw
+          ? '作用于宿主自身（常驻生效，主动启运可稳气回耐）'
+          : (buffScope === 'host'
+            ? '选择作用范围（可作用于自身或指定具体物件）'
+            : (buffScope === 'zone' ? '作用于当前室内空间（可补充局部方位）' : '选择作用目标'));
+        box.append(node('div', 'bag-picker-title', titleTxt));
+        if (!options.length) {
+          box.append(node('p', 'status-warn', '该道具仅可作用于同室在场人物，当前无人同处一室。'));
+        } else {
+          const chips = node('div', 'bag-picker-chips');
+          for (const opt of options) {
+            const b = node('button', 'bag-picker-chip' + (activeOpt && activeOpt.key === opt.key ? ' is-active' : ''), opt.label);
+            b.type = 'button';
+            b.onclick = () => {
+              bagPickerState = { ...bagPickerState, targetKind: opt.kind, target: opt.target };
+              renderWorld(true);
+            };
+            chips.append(b);
+          }
+          box.append(chips);
         }
-        box.append(chips);
+
+        const needCustomObj = Boolean(activeOpt && activeOpt.kind === 'object');
+        const allowZoneSpot = Boolean(activeOpt && activeOpt.kind === 'zone');
+        let objIn = null;
+        if (needCustomObj || allowZoneSpot) {
+          objIn = document.createElement('input');
+          objIn.type = 'text';
+          objIn.className = 'bag-picker-custom-input';
+          objIn.maxLength = 30;
+          objIn.value = bagPickerState.targetObject || '';
+          objIn.placeholder = needCustomObj
+            ? '填写具体物件或目标（如：茶几下的快递盒、密封文件、门锁）'
+            : '可选：补充局部落点（如：阳台栏杆旁、床头角落）';
+          box.append(objIn);
+        }
+
         if (isConsumable && maxQty > 1) {
           const qtyRow = node('div', 'bag-picker-qty');
           qtyRow.append(node('span', '', '使用数量：'));
@@ -15076,9 +15151,12 @@
           box.append(qtyRow);
         }
         const buildUsePayload = () => {
-          const tgt = isHostLaw ? '徐志北' : (bagPickerState.target || '室内氛围');
+          const kind = isHostLaw ? 'self' : (activeOpt ? activeOpt.kind : 'zone');
+          const tgt = isHostLaw ? '徐志北' : (activeOpt ? activeOpt.target : '室内氛围');
+          const objTxt = (needCustomObj || allowZoneSpot) ? String(bagPickerState.targetObject || '').replace(/[\r\n|]+/g, ' ').trim().slice(0, 30) : '';
           const qty = isConsumable ? (bagPickerState.qty || 1) : 1;
-          const op = { code: 'use_item', item_id: item.id, target: tgt };
+          const op = { code: 'use_item', item_id: item.id, target: tgt, target_kind: kind };
+          if (objTxt) op.target_object = objTxt;
           if (qty > 1) op.quantity = qty;
           const qtyTag = qty > 1 ? ('×' + qty) : '';
           const qtyText = qty > 1 ? (qty + '份') : '';
@@ -15089,23 +15167,55 @@
               defaultAction: '（暗中启运随身器物' + item.name + '，稳住气息并调动充沛体能）'
             };
           }
+          if (kind === 'object') {
+            return {
+              operation: op,
+              label: '🧴 使用「' + item.name + qtyTag + '」→ 物件「' + objTxt + '」',
+              defaultAction: '（拿出' + qtyText + item.name + '，对准「' + objTxt + '」使用）'
+            };
+          }
+          if (kind === 'self') {
+            return {
+              operation: op,
+              label: '🧴 使用「' + item.name + qtyTag + '」→ 自身',
+              defaultAction: '（拿出' + qtyText + item.name + '，暗中对自身启用）'
+            };
+          }
+          if (kind === 'zone') {
+            return {
+              operation: op,
+              label: '🧴 使用「' + item.name + qtyTag + '」→ 室内氛围' + (objTxt ? ('（' + objTxt + '）') : ''),
+              defaultAction: '（拿出' + qtyText + item.name + '，在当前空间' + (objTxt ? ('的' + objTxt) : '') + '启用）'
+            };
+          }
           return {
             operation: op,
             label: '🧴 使用「' + item.name + qtyTag + '」→ ' + tgt,
-            defaultAction: tgt === '室内氛围'
-              ? ('（拿出' + qtyText + item.name + '，在屋内启用营造氛围）')
-              : ('（拿出' + qtyText + item.name + '，自然地对' + tgt + '使用）')
+            defaultAction: '（拿出' + qtyText + item.name + '，自然地对' + tgt + '使用）'
           };
         };
         const foot = node('div', 'bag-picker-foot');
+        const canSubmitUse = () => {
+          if (!activeOpt || ordinaryBlocked() || !afford(custCost)) return false;
+          if (needCustomObj && !String(bagPickerState.targetObject || '').trim()) return false;
+          return true;
+        };
         const confirmBtn = node('button', 'btn-gold', '挂载并写行动' + custBadge);
         confirmBtn.type = 'button';
-        confirmBtn.disabled = ordinaryBlocked() || !afford(custCost);
+        confirmBtn.disabled = !canSubmitUse();
         confirmBtn.onclick = () => attachOperationToComposer({ ...buildUsePayload(), append: false });
         const addBtn = node('button', 'btn-outline', '+ 加入本轮组合');
         addBtn.type = 'button';
-        addBtn.disabled = ordinaryBlocked() || !afford(custCost);
+        addBtn.disabled = !canSubmitUse();
         addBtn.onclick = () => attachOperationToComposer({ ...buildUsePayload(), append: true });
+        if (objIn) {
+          objIn.oninput = () => {
+            bagPickerState.targetObject = objIn.value;
+            const ok = canSubmitUse();
+            confirmBtn.disabled = !ok;
+            addBtn.disabled = !ok;
+          };
+        }
         const cancelBtn = node('button', 'btn-outline', '取消');
         cancelBtn.type = 'button';
         cancelBtn.onclick = () => { bagPickerState = null; renderWorld(true); };
@@ -15565,7 +15675,7 @@
           btn.disabled = ordinaryBlocked() || !afford(custCost);
           btn.onclick = () => {
             haptic(8);
-            bagPickerState = isOpen ? null : { mode: 'use', itemId: item.id, target: castHere[0] || '室内氛围', qty: 1 };
+            bagPickerState = isOpen ? null : defaultUsePickerState(item.id, eff, castHere);
             renderWorld(true);
           };
           acts.append(btn);
@@ -16384,6 +16494,33 @@
 
     iqBody.append(
       node('p', 'shop-inquiry-sub', '不消耗回合与体力。直接描述想要的奇物或礼赠，或问「有没有帮我解开眼下局面的物件」，天平秘库会结合近况为你拟出草案，满意再收入行囊或摆上货架。'),
+    );
+    const gradeGuide = shopCatalog?.grade_guide;
+    if (gradeGuide && Array.isArray(gradeGuide.tiers) && gradeGuide.tiers.length) {
+      const ggBox = node('details', 'shop-grade-guide');
+      if (shopForgeState.guideOpen) ggBox.open = true;
+      ggBox.ontoggle = () => { if (ggBox.isConnected) shopForgeState.guideOpen = ggBox.open; };
+      const ggSumTxt = '📖 品级边界与解锁进度 · 当前 ' + (gradeGuide.current_label || unlockedGradeLabel)
+        + (gradeGuide.next_grade ? ('（距 ' + gradeGuide.next_grade + '：' + gradeGuide.next_progress + '）') : '（已全品级解锁）');
+      ggBox.append(node('summary', 'shop-grade-guide-sum', ggSumTxt));
+      const ggList = node('div', 'shop-grade-guide-list');
+      for (const tier of gradeGuide.tiers) {
+        const row = node('div', 'shop-grade-row' + (tier.unlocked ? ' is-unlocked' : ' is-locked'));
+        const head = node('div', 'shop-grade-row-head');
+        head.append(
+          node('strong', '', tier.label + '（' + tier.price_range + '）'),
+          node('span', 'item-tag ' + (tier.unlocked ? 'is-effect' : ''), tier.unlocked ? '✓ 已解锁' : ('🔒 ' + tier.unlock_text))
+        );
+        row.append(head, node('p', 'muted', tier.scope));
+        ggList.append(row);
+      }
+      if (gradeGuide.high_grade_tip) {
+        ggList.append(node('p', 'shop-grade-tip', '💡 ' + gradeGuide.high_grade_tip));
+      }
+      ggBox.append(ggList);
+      iqBody.append(ggBox);
+    }
+    iqBody.append(
       ideaRow,
       queryTa,
       ctrlRow,
@@ -16408,6 +16545,9 @@
       const metaLine = (draft.model_target === 'primary' ? '深度精炼' : '轻灵炼制')
         + (draft.duration_ms ? (' · ' + (draft.duration_ms / 1000).toFixed(1) + 's') : '');
       draftWrap.append(node('div', 'shop-forge-meta muted', '方案已拟就（' + metaLine + '）· 以下草案尚未入架，满意再确认：'));
+      if (draft.partial_notice) {
+        draftWrap.append(node('div', 'shop-forge-diagnosis', 'ℹ️ ' + draft.partial_notice));
+      }
 
       if (Array.isArray(draft.owned_alternatives) && draft.owned_alternatives.length) {
         const ownSec = node('div', 'shop-forge-rec-sec');
@@ -16490,9 +16630,6 @@
         if (dit.tactical_tip) {
           dCard.append(node('p', 'shop-forge-tip', '💡 破局用法：' + dit.tactical_tip));
         }
-        if (!dit.unlocked && dit.unlock_reason) {
-          dCard.append(node('p', 'status-warn', '未解锁：' + dit.unlock_reason));
-        }
         const dActs = node('div', 'shop-forge-draft-actions');
         const isCommitting = shopForgeState.committingIdx === idx;
         const listedMatch = (shopCatalog?.items || []).find(
@@ -16501,11 +16638,21 @@
         const liveDitPrice = listedMatch ? Number(listedMatch.effective_price ?? listedMatch.price ?? dit.effective_price) : Number(dit.effective_price);
         const liveDitUnlocked = listedMatch ? (listedMatch.unlocked !== false) : Boolean(dit.unlocked);
         const liveDitSoldOut = listedMatch ? Boolean(listedMatch.sold_out) : false;
-        const buyBtn = node('button', 'btn-gold', isCommitting ? '处理中…' : (liveDitSoldOut ? '已达限购' : ('直接买下入囊（' + liveDitPrice + ' 积分）')));
+        if (!liveDitUnlocked) {
+          const reasonTxt = (listedMatch && listedMatch.unlock_reason) || dit.unlock_reason || '尚未达到该品级解锁条件';
+          dCard.append(node('p', 'shop-forge-goal-banner', '🎯 进阶小目标（' + (dit.grade || 'T3') + '）· ' + reasonTxt + '；可先上架留存，达标后购入。'));
+        }
+        const buyBtnLabel = isCommitting
+          ? '处理中…'
+          : (liveDitSoldOut
+            ? '已达限购'
+            : (!liveDitUnlocked ? ('达标后可购（' + liveDitPrice + ' 积分）') : ('直接买下入囊（' + liveDitPrice + ' 积分）')));
+        const buyBtn = node('button', 'btn-gold', buyBtnLabel);
         buyBtn.type = 'button';
         buyBtn.disabled = shopBusy || shopForgeState.busy || !canTransactDeterministic() || !liveDitUnlocked || liveDitSoldOut || points < liveDitPrice;
         buyBtn.onclick = () => void commitCustomShopDraft(idx, 'buy');
-        const listBtn = node('button', 'btn-outline', listedMatch ? '已在货架' : '仅上架货架');
+        const listBtnLabel = listedMatch ? '已在货架' : (!liveDitUnlocked ? '📌 上架存为小目标' : '仅上架货架');
+        const listBtn = node('button', 'btn-outline', listBtnLabel);
         listBtn.type = 'button';
         listBtn.disabled = Boolean(listedMatch) || shopBusy || shopForgeState.busy || !canTransactDeterministic();
         listBtn.onclick = () => void commitCustomShopDraft(idx, 'list');

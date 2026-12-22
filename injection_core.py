@@ -2852,8 +2852,30 @@ def collect_passive_aura_map(state, *, active_cast=None, location=None, sub_loca
     return detail['levels'], detail['sources']
 
 
-def _sensual_buff_level(char_buffs, *, aroma_active=False):
-    """Return effective sensual/arousal buff tier (0..3) strictly from domain=='sensual' buffs plus passive aura.
+def collect_sensual_zone_level(state, *, location='', sub_location=''):
+    """Return highest active sensual:zone buff tier (0..3) matching current location/sub_location."""
+    st = state if isinstance(state, dict) else {}
+    buffs_root = st.get('buffs') if isinstance(st.get('buffs'), dict) else {}
+    intl = st.get('intimate') if isinstance(st.get('intimate'), dict) else {}
+    cur_loc = str(location or ((st.get('presence') or {}).get('徐志北') or {}).get('location') or st.get('location') or '')
+    cur_sub = str(sub_location if sub_location is not None else (intl.get('sub_location') or ''))
+    tier_map = {'L1': 1, 'L2': 2, 'L3': 3}
+    level = 0
+    for zb in (buffs_root.get('zones') or ()):
+        if not isinstance(zb, dict) or int(zb.get('turns') or 0) <= 0:
+            continue
+        if save_store.buff_effect_id(zb, 'zone') != 'sensory':
+            continue
+        if not zone_matches_scene(zb, cur_loc, cur_sub):
+            continue
+        lv = tier_map.get(str(zb.get('tier') or 'L1').strip().upper(), 1)
+        if lv > level:
+            level = lv
+    return level
+
+
+def _sensual_buff_level(char_buffs, *, aroma_active=False, zone_level=0):
+    """Return effective sensual/arousal buff tier (0..3) strictly from domain=='sensual' buffs plus passive aura/zone.
 
     Non-sensual domains (medical / stealth / proxy / mental / physiology) NEVER grant sensual arousal
     or violation mitigation bonuses.
@@ -2862,6 +2884,9 @@ def _sensual_buff_level(char_buffs, *, aroma_active=False):
         level = max(0, min(2, int(aroma_active)))
     else:
         level = 1 if aroma_active else 0
+    z_lv = max(0, min(3, int(zone_level or 0))) if not isinstance(zone_level, bool) else (1 if zone_level else 0)
+    if z_lv > level:
+        level = z_lv
     if not isinstance(char_buffs, list):
         return level
     tier_map = {'L1': 1, 'L2': 2, 'L3': 3}
@@ -2878,9 +2903,9 @@ def _sensual_buff_level(char_buffs, *, aroma_active=False):
     return level
 
 
-def _has_sensual_buff(char_buffs, *, aroma_active=False):
-    """True when any active domain=='sensual' buff on the heroine (or active passive aura) amplifies arousal."""
-    return _sensual_buff_level(char_buffs, aroma_active=aroma_active) >= 1
+def _has_sensual_buff(char_buffs, *, aroma_active=False, zone_level=0):
+    """True when any active domain=='sensual' buff on the heroine (or active passive aura/zone) amplifies arousal."""
+    return _sensual_buff_level(char_buffs, aroma_active=aroma_active, zone_level=zone_level) >= 1
 
 
 def collect_stealth_buff_flags(state, *, actor_buffs_map=None, active_cast=None, location='', sub_location=''):
@@ -4172,7 +4197,7 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
         "商业嗅觉": cur_biz
     }
 
-def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, inter_heroine_active=False, shame19_last_action=None, current_action=None, shame19_used_out=None, actor_buffs_map=None, wardrobe_traits_map=None, calc_notes_out=None):
+def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, sensual_zone_levels=None, inter_heroine_active=False, shame19_last_action=None, current_action=None, shame19_used_out=None, actor_buffs_map=None, wardrobe_traits_map=None, calc_notes_out=None):
     """
     语义化规则包：羞耻系统后台自动化物理计算引擎
     将 AI 前端的打标（如 'C烈度_轻度', '首次', '内射_首次核爆' 等）转换为绝对数值计算，
@@ -4277,7 +4302,11 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
             c_delta -= charm_info['shame_extra_drop']
             print(f" [羞耻引擎] ✨ 宿主魅力({charm_info['charm']}·{charm_info['name']})压场：羞耻防线额外 -{charm_info['shame_extra_drop']}。")
             _append_calc_note(calc_notes_out, 'shame', char_name, f'魅力{charm_info["charm"]}压场：{char_name}羞耻额外 -{charm_info["shame_extra_drop"]}', 'positive')
-        buff_lv = _sensual_buff_level(parsed_buffs_all.get(char_name) or [], aroma_active=_aroma_level_for(aroma_targets, char_name))
+        buff_lv = _sensual_buff_level(
+            parsed_buffs_all.get(char_name) or [],
+            aroma_active=_aroma_level_for(aroma_targets, char_name),
+            zone_level=int((sensual_zone_levels or {}).get(char_name) or 0),
+        )
         if buff_lv >= 3 and c_delta < 0:
             c_delta -= 1
             print(f" [羞耻引擎] 🌺 {char_name} 触发【L3 强效催化 BUFF】：深层克制松动，羞耻额外 -1。")
@@ -4633,6 +4662,7 @@ def process_desire_stamina_system(
     shame_events=None,
     nap_bonus=0,
     aroma_targets=None,
+    sensual_zone_levels=None,
     intimate_active=False,
     climax_held_targets=None,
     actor_buffs_map=None,
@@ -4730,7 +4760,11 @@ def process_desire_stamina_system(
         sig_hit = bool(sig_zone and sig_zone in char_acts)
         is_coy = char_name in coy_set
         char_buffs = parsed_buffs.get(char_name) or []
-        char_buff_lv = _sensual_buff_level(char_buffs, aroma_active=_aroma_level_for(aroma_targets, char_name))
+        char_buff_lv = _sensual_buff_level(
+            char_buffs,
+            aroma_active=_aroma_level_for(aroma_targets, char_name),
+            zone_level=int((sensual_zone_levels or {}).get(char_name) or 0),
+        )
         cur_acute = max(0, min(100, int((acute_shame_map or {}).get(char_name, 0) or 0)))
         cur_wet_ds = max(0, min(100, int((wetness_map or {}).get(char_name, 0) or 0)))
         ag_entry = (afterglow_map or {}).get(char_name) if isinstance((afterglow_map or {}).get(char_name), dict) else {}
@@ -5393,6 +5427,7 @@ def process_affection_system(
     ds_events=None,
     coy_out=None,
     aroma_targets=None,
+    sensual_zone_levels=None,
     intimate_active=False,
     host_biz=0,
     actor_buffs_map=None,
@@ -5477,7 +5512,11 @@ def process_affection_system(
         if not isinstance(s_tags, list): s_tags = []
         if not isinstance(d_tags, list): d_tags = []
         char_buffs = parsed_buffs_all.get(char_name) or []
-        buff_lv = _sensual_buff_level(char_buffs, aroma_active=_aroma_level_for(aroma_targets, char_name))
+        buff_lv = _sensual_buff_level(
+            char_buffs,
+            aroma_active=_aroma_level_for(aroma_targets, char_name),
+            zone_level=int((sensual_zone_levels or {}).get(char_name) or 0),
+        )
         has_sensual = buff_lv >= 1
 
         # 0. 共享基础判定上下文（供「欲拒还迎安全闸」与「合意沉沦闭环」共用）
@@ -8601,6 +8640,10 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
     aroma_targets, aura_sources = collect_passive_aura_map(
         state, active_cast=heroine_cast, location=player_loc_ev, sub_location=sub_loc_ev,
     )
+    sensual_zone_lv_ev = collect_sensual_zone_level(
+        state, location=player_loc_ev, sub_location=sub_loc_ev,
+    )
+    sensual_zone_levels_ev = {h: sensual_zone_lv_ev for h in heroine_cast} if sensual_zone_lv_ev > 0 else {}
     if aroma_targets and any((body_acts or {}).get(h) for h in aroma_targets):
         src_desc = '；'.join(
             f"{who}({'/'.join(aura_sources.get(who) or [f'L{lv}'])})"
@@ -8637,7 +8680,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
     if shame:
         for who, val in process_shame_system(
             shame, MEMORY_FILE, privacy=eff_privacy, host_charm=host_charm, body_acts=body_acts,
-            aroma_targets=aroma_targets, inter_heroine_active=inter_heroine_active,
+            aroma_targets=aroma_targets, sensual_zone_levels=sensual_zone_levels_ev, inter_heroine_active=inter_heroine_active,
             shame19_last_action=shame19_last_map, current_action=action_index,
             shame19_used_out=shame19_used_out, actor_buffs_map=actor_buffs_ev,
             wardrobe_traits_map=wardrobe_traits_ev,
@@ -8664,7 +8707,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             unlock_out=unlock_out, host_charm=host_charm,
             resentment_map=resentment_map, privacy=eff_privacy,
             active_cast=active_cast, ds_events=norm_events['ds_events'],
-            coy_out=coy_chars, aroma_targets=aroma_targets,
+            coy_out=coy_chars, aroma_targets=aroma_targets, sensual_zone_levels=sensual_zone_levels_ev,
             intimate_active=intimate_active_now,
             host_biz=host_biz_aff, actor_buffs_map=actor_buffs_ev,
             stealth_blindspot_map=stealth_flags_ev['blindspot_levels'],
@@ -8692,7 +8735,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             climax_out=auto_climax, body_dev=body_dev_now, body_acts=body_acts,
             nap_bonus=0,
             host_desire=host_desire_now, host_vigor=host_vigor_now, edging_streak=edging_streak_now,
-            coy_chars=coy_chars, shame_events=shame, aroma_targets=aroma_targets,
+            coy_chars=coy_chars, shame_events=shame, aroma_targets=aroma_targets, sensual_zone_levels=sensual_zone_levels_ev,
             intimate_active=intimate_active_now,
             climax_held_targets=climax_held_targets,
             actor_buffs_map=actor_buffs_ev,
@@ -9072,9 +9115,14 @@ def apply_interaction_operation(operation, *, clock_str=''):
             raise ValueError('该道具当前不可使用')
         mode = item.get('usage_mode', 'gift')
         target = str(operation.get('target') or '').strip()
+        target_object = str(operation.get('target_object') or '').strip()
         if save_store.is_host_law_effect(item.get('system_effect', '')):
             target = '徐志北'
-        target_label = target or '当前场景'
+            target_object = ''
+        if target_object:
+            target_label = f"物件「{target_object}」" if target in ('', '徐志北', '自身') else f"{target}（{target_object}）"
+        else:
+            target_label = target or '当前场景'
         is_consumable = (mode == 'consumable_target') or (mode == 'consumable_host') or ('消耗品' in str(item.get('type', '')) and mode != 'reusable_tool')
         req_qty = operation.get('quantity')
         use_qty = max(1, min(cur_qty, int(req_qty))) if (is_consumable and req_qty is not None) else 1
@@ -10053,6 +10101,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     cur_loc_w = str(location or ((state.get('presence') or {}).get('徐志北') or {}).get('location') or '')
     cur_sub_w = str(intl.get('sub_location') or '')
     aura_levels_w, _ = collect_passive_aura_map(state, active_cast=list(in_room_set), location=cur_loc_w, sub_location=cur_sub_w)
+    sensual_zone_lv_w = collect_sensual_zone_level(state, location=cur_loc_w, sub_location=cur_sub_w)
     cloth_seen = []
     onstage_max_wet = 0
     for hname in save_store.HEROINES:
@@ -10061,7 +10110,11 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         h_des_now = max(0, min(100, int(h_pan.get('欲望', 0) or 0)))
         h_buffs = buffs_all.get(hname) or []
         in_room = hname in in_room_set
-        sens_buff_lv = _sensual_buff_level(h_buffs, aroma_active=(aura_levels_w.get(hname, 0) if in_room else 0))
+        sens_buff_lv = _sensual_buff_level(
+            h_buffs,
+            aroma_active=(aura_levels_w.get(hname, 0) if in_room else 0),
+            zone_level=(sensual_zone_lv_w if in_room else 0),
+        )
         if beat_levels is not None and in_room:
             sens_buff_lv = beat_levels.get(hname,0)
         if sleep_kind == 'overnight':

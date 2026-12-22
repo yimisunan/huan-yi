@@ -2640,6 +2640,7 @@ class StoryService:
                 'charm_tier': charm_tier,
                 'unlocked_grade': unlocked_grade,
                 'unlocked_grade_label': sp.SHOP_GRADE_META[unlocked_grade]['label'],
+                'grade_guide': sp.build_shop_grade_guide(um, host_charm=host_charm),
                 'items': items,
                 'points': points if points is not None else 0,
                 'host_biz': host_biz,

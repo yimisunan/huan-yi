@@ -1701,7 +1701,7 @@ def operation(root, files, proposed, text='', explicit=False):
         return None
     rr._keys(
         proposed,
-        {'code', 'destination', 'companions', 'item_id', 'recipient', 'quantity', 'wear_after', 'target', 'spot', 'hidden', 'keepsake_id', 'action_type', 'actions'},
+        {'code', 'destination', 'companions', 'item_id', 'recipient', 'quantity', 'wear_after', 'target', 'target_kind', 'target_object', 'spot', 'hidden', 'keepsake_id', 'action_type', 'actions'},
         'operation',
         {'code'},
     )
@@ -1782,7 +1782,7 @@ def operation(root, files, proposed, text='', explicit=False):
                 raise rr.RoundError('多件库存交付缺少明确数量或整组依据')
         return copy.deepcopy(proposed)
     if code == 'use_item':
-        rr._keys(proposed, {'code', 'item_id', 'target', 'quantity'}, 'use_item', {'code', 'item_id'})
+        rr._keys(proposed, {'code', 'item_id', 'target', 'target_kind', 'target_object', 'quantity'}, 'use_item', {'code', 'item_id'})
         if not isinstance(proposed['item_id'], str) or not re.fullmatch(r'ITEM-\d+', proposed['item_id']):
             raise rr.RoundError('道具编号无效')
         bundle_state, _, _ = save_store.load_bundle(root, files)
@@ -1799,15 +1799,75 @@ def operation(root, files, proposed, text='', explicit=False):
             if req_qty > min(cur_qty, 5):
                 raise rr.RoundError('使用数量超过当前库存或单次上限（最多5份）')
         target = str(proposed.get('target') or '').strip()
-        if save_store.is_host_law_effect(rec.get('system_effect', '')):
+        raw_kind = proposed.get('target_kind')
+        target_kind = str(raw_kind or '').strip().lower()
+        if raw_kind is not None and target_kind not in ('actor', 'self', 'zone', 'object'):
+            raise rr.RoundError('道具目标类型无效（仅支持 actor/self/zone/object）')
+        raw_obj = proposed.get('target_object')
+        target_object = ''
+        if raw_obj is not None:
+            if not isinstance(raw_obj, str):
+                raise rr.RoundError('指定目标物件须为文本')
+            target_object = raw_obj.strip()
+            if target_object and (
+                len(target_object) > 30
+                or any(ord(ch) < 32 or ch in ('|', '｜', '\u2028', '\u2029', '「', '」') for ch in target_object)
+            ):
+                raise rr.RoundError('指定目标物件须为 1～30 字单行纯文本，不含竖线、书名引号或控制字符')
+        eff_str = str(rec.get('system_effect') or '').strip()
+        pb_use = (
+            sp.parse_buff_effect_v3(
+                eff_str,
+                item_category=str(rec.get('category') or ''),
+                item_blob=f"{rec.get('name', '')} {rec.get('desc', '')}",
+                usage_mode=str(rec.get('usage_mode') or ''),
+                target_hint='',
+            )
+            if eff_str.startswith('buff:')
+            else None
+        )
+        buff_scope = pb_use['scope'] if pb_use else ''
+        if save_store.is_host_law_effect(eff_str):
             target = '徐志北'
-        elif target and target not in ('室内', '室内氛围', '当前场景', '全员', '徐志北') and target not in cast_here:
-            raise rr.RoundError('道具作用目标必须实际在场')
+            target_kind = 'self' if raw_kind is not None else ''
+            target_object = ''
+        elif target_kind == 'object' or target_object:
+            if not target_object:
+                raise rr.RoundError('请选择或填写具体要作用的物件或目标（1～30字）')
+            if buff_scope == 'actor':
+                raise rr.RoundError('该道具仅可作用于具体在场人物，不可改为对物件使用')
+            if buff_scope == 'zone' or target_kind == 'zone':
+                target = '室内氛围'
+                target_kind = 'zone' if raw_kind is not None else ''
+            else:
+                target = '徐志北'
+                target_kind = 'object'
+        elif target_kind == 'self' or target in ('徐志北', '系统宿主', '自身', '自己'):
+            if buff_scope == 'actor':
+                raise rr.RoundError('该道具须对在场人物使用，不可仅作用于自身')
+            target = '徐志北'
+            if raw_kind is not None:
+                target_kind = 'self'
+        elif target_kind == 'zone' or target in ('室内', '室内氛围', '当前场景', '全员'):
+            if buff_scope == 'actor' and (target_kind == 'zone' or raw_kind is not None):
+                raise rr.RoundError('该道具须指定具体在场人物，不可作用于室内氛围')
+            target = target or '室内氛围'
+            if raw_kind is not None:
+                target_kind = 'zone'
+        else:
+            if target and target not in cast_here:
+                raise rr.RoundError('道具作用目标必须实际在场')
+            if raw_kind is not None:
+                target_kind = 'actor'
         if not explicit and not match_item_in_text(text, rec, active_list):
             raise rr.RoundError('使用道具缺少玩家原文依据')
         out = {'code': 'use_item', 'item_id': proposed['item_id']}
         if target:
             out['target'] = target
+        if target_kind:
+            out['target_kind'] = target_kind
+        if target_object:
+            out['target_object'] = target_object
         if req_qty is not None and req_qty > 1:
             out['quantity'] = int(req_qty)
         return out
@@ -2543,10 +2603,14 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
         if not item:
             return None
         target = resolved.get('target') or '当前场景'
+        target_kind = str(resolved.get('target_kind') or '').strip().lower()
+        target_object = str(resolved.get('target_object') or '').strip()
         eff = str(item.get('system_effect') or '')
         is_host_law = save_store.is_host_law_effect(eff)
         if is_host_law:
             target = '徐志北'
+            target_kind = 'self'
+            target_object = ''
         eff_human = humanize_item_effect(eff)
         umode = str(item.get('usage_mode') or '')
         is_reusable = (umode == 'reusable_tool')
@@ -2565,6 +2629,22 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
                 f"玩家在本轮行动中暗中启运随身宿主法则器物「{item['name']}」（仅作用于徐志北自身；{use_boundary}；质感与用法：{desc_txt}）。"
                 f"该器物触发【{eff_human}】，请自然描写徐志北体内气血回涌、呼吸沉稳、疲乏散去与精力充沛的体感（严禁误写为对女主的催情效果，禁直呼机制或数值词）。"
             )
+        elif target_kind == 'object' or (target_object and target == '徐志北'):
+            use_instr = (
+                f"玩家提议由徐志北对具体物件/目标「{target_object}」使用道具「{qty_prefix}{item['name']}」（仅作用于该物件，严禁误写成对在场人物或室内氛围生效；{use_boundary}；质感与用法：{desc_txt}）。"
+                + (f"如实际使用，写清徐志北对准或接触该物件的具体动作与所得反馈，仅按已登记用途【{eff_human}】描写，不凭空越权或穿帮。" if eff_human else "请围绕该物件自然描写使用动作与现场结果。")
+            )
+        elif target_kind == 'self' or target in ('徐志北', '自身', '系统宿主'):
+            use_instr = (
+                f"玩家提议对徐志北自身使用道具「{qty_prefix}{item['name']}」（仅作用于徐志北自身，严禁误写成对在场女主或室内氛围生效；{use_boundary}；质感与用法：{desc_txt}）。"
+                + (f"如实际使用，写清徐志北自用的具体动作与体感反馈，仅按已登记用途【{eff_human}】描写。" if eff_human else "请自然描写徐志北自用该道具的动作与体感。")
+            )
+        elif target_kind == 'zone' or target in ('室内', '室内氛围', '当前场景'):
+            spot_txt = f"；局部落点：{target_object}" if target_object else ''
+            use_instr = (
+                f"玩家提议在当前空间使用道具「{qty_prefix}{item['name']}」（作用于当前室内环境/氛围{spot_txt}；{use_boundary}；质感与用法：{desc_txt}）。"
+                + (f"如实际使用，写清启用动作与空间内的细微变化，仅按已登记用途【{eff_human}】描写，不推断同意、泄密或态度改变。" if eff_human else "请将道具启用后的空间氛围变化自然融入本幕。")
+            )
         else:
             use_instr = (
                 f"玩家提议使用道具「{qty_prefix}{item['name']}」（目标：{target}；{use_boundary}；质感与用法：{desc_txt}）。"
@@ -2579,6 +2659,8 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
                 **({'is_host_law': True} if is_host_law else {}),
             },
             'target': target,
+            **({'target_kind': target_kind} if target_kind else {}),
+            **({'target_object': target_object} if target_object else {}),
             'instruction': use_instr,
         }
     if code == 'transfer_item':

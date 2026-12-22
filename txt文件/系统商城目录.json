@@ -293,8 +293,8 @@
       "giftable": true,
       "max_per_save": 3,
       "unlock_req": {
-        "min_max_depravity": 10,
-        "min_charm": 75,
+        "min_max_depravity": 6,
+        "min_charm": 74,
         "mode": "any"
       },
       "preferred_by": [
@@ -340,8 +340,8 @@
       "giftable": false,
       "max_per_save": 1,
       "unlock_req": {
-        "min_biz": 12,
-        "min_max_depravity": 15,
+        "min_biz": 10,
+        "min_max_depravity": 10,
         "mode": "any"
       }
     },
@@ -363,8 +363,8 @@
       "giftable": false,
       "max_per_save": null,
       "unlock_req": {
-        "min_max_depravity": 8,
-        "min_charm": 75,
+        "min_max_depravity": 6,
+        "min_charm": 74,
         "mode": "any"
       }
     },
@@ -386,7 +386,7 @@
       "giftable": false,
       "max_per_save": 3,
       "unlock_req": {
-        "min_biz": 25
+        "min_biz": 22
       }
     },
     {
@@ -407,7 +407,7 @@
       "giftable": false,
       "max_per_save": 2,
       "unlock_req": {
-        "min_biz": 18
+        "min_biz": 14
       }
     },
     {
@@ -446,8 +446,8 @@
       "giftable": false,
       "max_per_save": null,
       "unlock_req": {
-        "min_biz": 12,
-        "min_charm": 75,
+        "min_biz": 10,
+        "min_charm": 74,
         "mode": "any"
       }
     },
@@ -469,8 +469,8 @@
       "giftable": false,
       "max_per_save": 2,
       "unlock_req": {
-        "min_biz": 30,
-        "min_max_depravity": 20,
+        "min_biz": 24,
+        "min_max_depravity": 15,
         "mode": "any"
       }
     },
@@ -492,9 +492,9 @@
       "giftable": false,
       "max_per_save": 1,
       "unlock_req": {
-        "min_max_depravity": 24,
-        "min_charm": 76,
-        "mode": "all"
+        "min_biz": 28,
+        "min_max_depravity": 15,
+        "mode": "any"
       }
     },
     {
@@ -515,7 +515,7 @@
       "giftable": false,
       "max_per_save": 1,
       "unlock_req": {
-        "min_biz": 55
+        "min_biz": 45
       }
     },
     {
@@ -536,9 +536,9 @@
       "giftable": false,
       "max_per_save": 6,
       "unlock_req": {
-        "min_max_depravity": 25,
-        "min_charm": 78,
-        "mode": "all"
+        "min_biz": 28,
+        "min_max_depravity": 15,
+        "mode": "any"
       }
     },
     {
@@ -559,9 +559,9 @@
       "giftable": false,
       "max_per_save": 1,
       "unlock_req": {
-        "min_max_depravity": 48,
-        "min_charm": 82,
-        "mode": "all"
+        "min_biz": 50,
+        "min_max_depravity": 28,
+        "mode": "any"
       }
     },
     {
@@ -600,8 +600,8 @@
       "giftable": false,
       "max_per_save": 1,
       "unlock_req": {
-        "min_max_depravity": 10,
-        "min_charm": 75,
+        "min_max_depravity": 6,
+        "min_charm": 74,
         "mode": "any"
       }
     },
@@ -623,8 +623,8 @@
       "giftable": false,
       "max_per_save": 6,
       "unlock_req": {
-        "min_biz": 25,
-        "min_max_depravity": 18,
+        "min_biz": 22,
+        "min_max_depravity": 14,
         "mode": "any"
       }
     },
@@ -646,9 +646,9 @@
       "giftable": false,
       "max_per_save": 3,
       "unlock_req": {
-        "min_max_depravity": 32,
-        "min_charm": 80,
-        "mode": "all"
+        "min_biz": 45,
+        "min_max_depravity": 24,
+        "mode": "any"
       }
     },
     {
@@ -848,8 +848,8 @@
       "giftable": true,
       "max_per_save": 3,
       "unlock_req": {
-        "min_max_depravity": 12,
-        "min_charm": 76,
+        "min_max_depravity": 8,
+        "min_charm": 74,
         "mode": "any"
       },
       "preferred_by": [
@@ -896,8 +896,8 @@
       "giftable": true,
       "max_per_save": 3,
       "unlock_req": {
-        "min_max_depravity": 10,
-        "min_charm": 75,
+        "min_max_depravity": 6,
+        "min_charm": 74,
         "mode": "any"
       },
       "preferred_by": [
@@ -945,8 +945,8 @@
       "giftable": true,
       "max_per_save": 3,
       "unlock_req": {
-        "min_max_depravity": 10,
-        "min_charm": 75,
+        "min_max_depravity": 6,
+        "min_charm": 74,
         "mode": "any"
       },
       "preferred_by": [
@@ -992,8 +992,9 @@
       "giftable": true,
       "max_per_save": 3,
       "unlock_req": {
-        "min_max_depravity": 16,
-        "min_charm": 76,
+        "min_biz": 24,
+        "min_max_depravity": 12,
+        "min_charm": 75,
         "mode": "any"
       },
       "preferred_by": [
@@ -1039,8 +1040,9 @@
       "giftable": true,
       "max_per_save": 3,
       "unlock_req": {
-        "min_max_depravity": 20,
-        "min_charm": 78,
+        "min_biz": 26,
+        "min_max_depravity": 15,
+        "min_charm": 76,
         "mode": "any"
       },
       "preferred_by": [
@@ -1090,9 +1092,9 @@
       "giftable": true,
       "max_per_save": 2,
       "unlock_req": {
-        "min_max_depravity": 30,
-        "min_charm": 80,
-        "mode": "all"
+        "min_biz": 45,
+        "min_max_depravity": 24,
+        "mode": "any"
       },
       "preferred_by": [
         "沈知韫",

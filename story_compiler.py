@@ -1405,7 +1405,20 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 h_phase_sc = str(ic.determine_cycle_detail(name, cur_day_sc).get('hormone_phase') or '')
         tension_prof = {}
         if not remote:
-            has_sens_sc = ic._sensual_buff_level(char_buffs, aroma_active=passive_aura_lv_map.get(name, 0)) >= 1
+            tier_map_sc = {'L1': 1, 'L2': 2, 'L3': 3}
+            sensual_zone_lv_sc = max(
+                (
+                    tier_map_sc.get(str(z.get('tier') or 'L1').strip().upper(), 1)
+                    for z in active_zones_here
+                    if save_store.buff_effect_id(z, 'zone') == 'sensory'
+                ),
+                default=0,
+            )
+            has_sens_sc = ic._sensual_buff_level(
+                char_buffs,
+                aroma_active=passive_aura_lv_map.get(name, 0),
+                zone_level=sensual_zone_lv_sc,
+            ) >= 1
             tension_prof = ic.compute_tension_profile(
                 name,
                 cur_aff=aff,

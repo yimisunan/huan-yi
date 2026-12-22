@@ -1702,7 +1702,8 @@ def _clean_clock_dict(raw):
 
 # Effect families are mechanical keys. Different sources retain independent timers.
 BUFF_EFFECTS = {
-    ('sensual','actor'): 'sensory', ('medical','actor'): 'care',
+    ('sensual','actor'): 'sensory', ('sensual','zone'): 'sensory',
+    ('medical','actor'): 'care',
     ('stealth','zone'): 'silence', ('stealth','actor'): 'blindspot',
     ('stealth','host'): 'blindspot', ('mental','actor'): 'rephrase',
     ('mental','host'): 'focus', ('proxy','host'): 'errand',
