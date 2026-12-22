@@ -395,5 +395,78 @@ class TestStoryServiceQuota(unittest.TestCase):
         self.assertGreater(self.svc.hub.seq, seq_after_1)
 
 
+class TestFetchAgyModels(unittest.TestCase):
+    def test_parses_tab_and_multispace_models_including_helium(self):
+        fake_stdout = (
+            'ERROR: logging before google.Init: I1222 17:23:47.954086 1 server_zerog.go:64] tz\n'
+            'Fetching available models...\n'
+            'gemini-4-neon-high\tGemini Neon (High)\n'
+            'gemini-helium-high\tGemini Helium (High)\n'
+            'gemini-helium-xhigh\tGemini Helium (XHigh)\n'
+            'gemini-helium-high\tGemini Helium (High)\n'
+            'gemini-4-hydrogen-xhigh  Gemini Hydrogen (XHigh)\n'
+            'gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n'
+        )
+        fake_res = subprocess.CompletedProcess(
+            args=['agy', 'models'],
+            returncode=0,
+            stdout=fake_stdout,
+            stderr='',
+        )
+        with mock.patch.object(agy_w.subprocess, 'run', return_value=fake_res):
+            models = agy_w.fetch_agy_models('agy')
+        ids = [m['model_id'] for m in models]
+        self.assertEqual(ids, [
+            'gemini-4-neon-high',
+            'gemini-helium-high',
+            'gemini-helium-xhigh',
+            'gemini-4-hydrogen-xhigh',
+            'gemini-pro-orchestrator-neon',
+        ])
+
+    def test_no_fallback_returns_empty_on_failure(self):
+        with mock.patch.object(agy_w.subprocess, 'run', side_effect=OSError('no agy')):
+            self.assertEqual(agy_w.fetch_agy_models('agy', fallback_to_default=False), [])
+            fallback = agy_w.fetch_agy_models('agy', fallback_to_default=True)
+            self.assertIn('gemini-helium-high', [m['model_id'] for m in fallback])
+
+    def test_manual_quota_refresh_also_refreshes_available_models(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / 'agy_worker_config.json'
+            cfg_path.write_text(json.dumps(agy_w.default_config()), encoding='utf-8')
+            with mock.patch.object(agy_w, 'resolve_agy_bin', return_value='/usr/bin/agy'), \
+                 mock.patch.object(agy_w, 'fetch_agy_models', return_value=[
+                     {'provider_id': 'antigravity', 'provider_name': 'Antigravity CLI', 'model_id': 'gemini-4-neon-high'},
+                 ]):
+                worker = agy_w.AgyStoryWorker(cfg_path)
+
+            done = threading.Event()
+            reported_models = []
+
+            def fake_usage(_bin):
+                return {'available': True, 'fetched_at': 1.0, 'refreshing': False, 'error': '', 'groups': []}
+
+            def fake_models(_bin, *, fallback_to_default=True):
+                self.assertFalse(fallback_to_default)
+                return [
+                    {'provider_id': 'antigravity', 'provider_name': 'Antigravity CLI', 'model_id': 'gemini-4-neon-high'},
+                    {'provider_id': 'antigravity', 'provider_name': 'Antigravity CLI', 'model_id': 'gemini-helium-high'},
+                ]
+
+            def fake_report_control(ack_id=None, ack_error='', *, allow_commands=True):
+                reported_models.append([m['model_id'] for m in worker._build_runtime_report()['available_models']])
+                done.set()
+
+            with mock.patch.object(agy_w, 'fetch_agy_usage', side_effect=fake_usage), \
+                 mock.patch.object(agy_w, 'fetch_agy_models', side_effect=fake_models) as m_models, \
+                 mock.patch.object(worker, 'report_control', side_effect=fake_report_control):
+                cid, err = worker._apply_control_command({'id': 'c' * 32, 'action': 'refresh_quota'})
+                self.assertEqual(cid, 'c' * 32)
+                self.assertEqual(err, '')
+                self.assertTrue(done.wait(timeout=3.0))
+                m_models.assert_called_once()
+                self.assertEqual(reported_models[-1], ['gemini-4-neon-high', 'gemini-helium-high'])
+
+
 if __name__ == '__main__':
     unittest.main()

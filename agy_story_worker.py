@@ -63,16 +63,23 @@ WORKER_PROTOCOL_VERSION = '2.3.5'
 TERMUX_AGY_BIN = '/data/data/com.termux/files/usr/bin/agy'
 
 DEFAULT_AGY_MODELS = [
-    ('gemini-4-neon-high', 'Gemini 4 Neon (High)'),
-    ('gemini-4-neon-xhigh', 'Gemini 4 Neon (XHigh)'),
-    ('gemini-4-neon-medium', 'Gemini 4 Neon (Medium)'),
-    ('gemini-4-neon-low', 'Gemini 4 Neon (Low)'),
-    ('gemini-4-carbon-high', 'Gemini 4 Carbon (High)'),
-    ('gemini-4-carbon-medium', 'Gemini 4 Carbon (Medium)'),
-    ('gemini-4-carbon-low', 'Gemini 4 Carbon (Low)'),
-    ('gemini-4-hydrogen-high', 'Gemini 4 Hydrogen (High)'),
-    ('gemini-4-hydrogen-medium', 'Gemini 4 Hydrogen (Medium)'),
-    ('gemini-4-hydrogen-low', 'Gemini 4 Hydrogen (Low)'),
+    ('gemini-4-neon-high', 'Gemini Neon (High)'),
+    ('gemini-4-neon-xhigh', 'Gemini Neon (XHigh)'),
+    ('gemini-4-neon-medium', 'Gemini Neon (Medium)'),
+    ('gemini-4-neon-low', 'Gemini Neon (Low)'),
+    ('gemini-4-carbon-high', 'Gemini Carbon (High)'),
+    ('gemini-4-carbon-medium', 'Gemini Carbon (Medium)'),
+    ('gemini-4-carbon-low', 'Gemini Carbon (Low)'),
+    ('gemini-helium-high', 'Gemini Helium (High)'),
+    ('gemini-helium-xhigh', 'Gemini Helium (XHigh)'),
+    ('gemini-helium-medium', 'Gemini Helium (Medium)'),
+    ('gemini-helium-low', 'Gemini Helium (Low)'),
+    ('gemini-4-hydrogen-high', 'Gemini Hydrogen (High)'),
+    ('gemini-4-hydrogen-xhigh', 'Gemini Hydrogen (XHigh)'),
+    ('gemini-4-hydrogen-medium', 'Gemini Hydrogen (Medium)'),
+    ('gemini-4-hydrogen-low', 'Gemini Hydrogen (Low)'),
+    ('gemini-pro-orchestrator-neon', 'Orchestrator (Neon)'),
+    ('gemini-pro-orchestrator', 'Orchestrator (Carbon)'),
     ('claude-opus-5-5-high', 'Claude Opus 5.5 (High)'),
     ('claude-opus-5-5-medium', 'Claude Opus 5.5 (Medium)'),
     ('claude-opus-5-5-low', 'Claude Opus 5.5 (Low)'),
@@ -592,9 +599,10 @@ def acquire_single_instance_lock():
     return fp
 
 
-def fetch_agy_models(agy_bin: str = 'agy') -> list[dict]:
+def fetch_agy_models(agy_bin: str = 'agy', *, fallback_to_default: bool = True) -> list[dict]:
     """Query `agy models` to populate web UI's available_models selector."""
     models: list[tuple[str, str]] = []
+    seen: set[str] = set()
     try:
         res = subprocess.run(
             [agy_bin, 'models'],
@@ -609,12 +617,20 @@ def fetch_agy_models(agy_bin: str = 'agy') -> list[dict]:
                 line = raw_line.strip()
                 if not line or 'Fetching available models' in line:
                     continue
-                m = re.match(r'^([a-z0-9][a-z0-9._-]{2,80})\s{2,}(.+)$', line)
+                m = re.match(r'^([a-z0-9][a-z0-9._-]{2,80})(?:\t+|\s{2,})(.+)$', line)
                 if m:
-                    models.append((m.group(1).strip(), m.group(2).strip()))
+                    mid = m.group(1).strip()
+                    if mid not in seen:
+                        seen.add(mid)
+                        models.append((mid, m.group(2).strip()))
     except Exception as exc:
-        _log(f'读取 agy models 失败，使用内置列表: {exc}')
+        if fallback_to_default:
+            _log(f'读取 agy models 失败，使用内置列表: {exc}')
+        else:
+            _log(f'后台刷新 agy models 失败，保留现有列表: {exc}')
     if not models:
+        if not fallback_to_default:
+            return []
         models = list(DEFAULT_AGY_MODELS)
     return [
         {
@@ -2218,13 +2234,15 @@ class AgyStoryWorker:
         force: bool = False,
         reason: str = '',
         min_cooldown: float | None = None,
+        refresh_models: bool | None = None,
     ) -> tuple[bool, str]:
-        """Trigger a non-blocking daemon refresh of official `agy usage --json` with cooldown protection."""
+        """Trigger a non-blocking daemon refresh of official `agy usage --json` (and optionally `agy models`) with cooldown protection."""
         cooldown = (
             float(min_cooldown)
             if min_cooldown is not None
             else (QUOTA_MANUAL_COOLDOWN_SECONDS if force else QUOTA_AUTO_COOLDOWN_SECONDS)
         )
+        should_refresh_models = bool(force) if refresh_models is None else bool(refresh_models)
         now = time.monotonic()
         with self._quota_lock:
             if self._quota_refreshing:
@@ -2249,6 +2267,18 @@ class AgyStoryWorker:
                     'error': f'刷新官方额度异常：{str(exc)[:180]}',
                     'groups': [],
                 }
+            if should_refresh_models:
+                try:
+                    fresh_models = fetch_agy_models(self.agy_bin, fallback_to_default=False)
+                except Exception as m_exc:
+                    fresh_models = []
+                    _log(f'顺带刷新 agy models 异常，保留现有列表: {m_exc}')
+                if fresh_models:
+                    prev_ids = [m.get('model_id') for m in (self.available_models or [])]
+                    next_ids = [m.get('model_id') for m in fresh_models]
+                    self.available_models = fresh_models
+                    if prev_ids != next_ids:
+                        _log(f'已同步更新 Antigravity 可用模型列表: {len(fresh_models)} 个模型')
             with self._quota_lock:
                 snap['refreshing'] = False
                 self._quota_cache = snap
@@ -2368,7 +2398,7 @@ class AgyStoryWorker:
                 else:
                     err = '副模型请在「副模型 · 独立 API」区直接保存配置'
             elif action == 'refresh_quota':
-                started, msg = self.trigger_quota_refresh(force=True, reason='网页手动刷新')
+                started, msg = self.trigger_quota_refresh(force=True, reason='网页手动刷新', refresh_models=True)
                 if not started:
                     _log(f'手动刷新额度跳过: {msg}')
             elif action in ('dual_stage', 'settlement_slot', 'auto_delete_old_chats', 'cleanup_old_chats'):

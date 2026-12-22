@@ -283,7 +283,9 @@
   const AGY_FALLBACK_MODELS = [
     'gemini-4-neon-high', 'gemini-4-neon-xhigh', 'gemini-4-neon-medium', 'gemini-4-neon-low',
     'gemini-4-carbon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-low',
-    'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low',
+    'gemini-helium-high', 'gemini-helium-xhigh', 'gemini-helium-medium', 'gemini-helium-low',
+    'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low',
+    'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator',
     'claude-opus-5-5-high', 'claude-opus-5-5-medium', 'claude-opus-5-5-low',
     'claude-sonnet-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-low'
   ].map(id => ({ provider_id: 'antigravity', provider_name: 'Antigravity CLI', model_id: id }));
