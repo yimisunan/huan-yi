@@ -124,12 +124,13 @@ class TabooNarrativeEngineTests(unittest.TestCase):
         )
         self.assertNotIn('深圳分部', z1_shen_locked)
 
-        # 4. World beats with secret business clues enforce min_biz >= 10 and desensitized wording
+        # 4. External commercial beats keep desensitized wording & decouple occurrence (min_biz == 0); host-acuity beat keeps min_biz >= 30
         beats = {b['id']: b for b in json.loads((ROOT / 'txt文件/世界变故库.json').read_text(encoding='utf-8'))['beats']}
-        self.assertGreaterEqual(beats['BEAT-T2-SHEN-URGENT-AUDIT-CALL']['min_biz'], 10)
+        self.assertEqual(beats['BEAT-T2-SHEN-URGENT-AUDIT-CALL']['min_biz'], 0)
         self.assertNotIn('深圳分部那笔异常走账', beats['BEAT-T2-SHEN-URGENT-AUDIT-CALL']['objective_event'])
-        self.assertGreaterEqual(beats['BEAT-T2-COMPANY-BOARD-DOCUMENT']['min_biz'], 10)
+        self.assertEqual(beats['BEAT-T2-COMPANY-BOARD-DOCUMENT']['min_biz'], 0)
         self.assertNotIn('估值漏洞', beats['BEAT-T2-COMPANY-BOARD-DOCUMENT']['objective_event'])
+        self.assertGreaterEqual(beats['BEAT-T2-SHEN-READ-HOST']['min_biz'], 30)
 
     def test_therapist_boilerplate_purged_from_compiler_outputs(self):
         banned = (

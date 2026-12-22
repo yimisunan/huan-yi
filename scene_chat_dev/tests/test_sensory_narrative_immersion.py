@@ -680,6 +680,145 @@ class SensoryNarrativeImmersionTests(unittest.TestCase):
         self.assertLess(len(sc.build_zone1_scene(ROOT, st_bud, '', mode='dual_stream_v2')), 7100)
         self.assertLess(len(sc.build_zone1_scene(ROOT, st_bud, '', mode='single_prefix_v2')), 8500)
 
+    def test_09_body_lens_cue_pacing_rotation_wardrobe_filter_and_cliche_avoidance(self):
+        proj_e = {'text': '', 'selected': [], 'omitted_count': 0, 'index': [], 'required': [], 'current': '', 'transfers': {}}
+        st = save_store.default_state()
+        st['intimate']['present_actors'] = ['沈知韫']
+        st['intimate']['room_confirmed'] = True
+        view_base = {**st, 'location': '公司', 'cast': ['沈知韫'], 'panels': []}
+        hist_t1 = [{
+            'sequence': 1,
+            'messages': [
+                {'kind': 'action', 'speaker': '沈知韫', 'text': '沈知韫眉眼冷淡，修身衬衫勾出纤腰曲线，高跟鞋尖轻晃，脚踝白皙。'},
+            ],
+        }]
+
+        # 1. Turn 1 fresh meet uses visual_focus_cue and MUST NOT stack body_lens_cue
+        d1 = json.loads(sc.build_user_delta(
+            ROOT, view_base, proj_e, [], [], '坐下说话', {'id': 'A', 'text': '坐下'},
+            None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': 2, 'time': '10:00'}, 'action_index': 1}, '',
+            include_full_anchor=True, mode='dual_stream_v2', weekday='周二',
+            director_roll={'triggered': False, 'scene_turns_in_place': 1},
+        ))
+        self.assertIn('visual_focus_cue', d1)
+        self.assertNotIn('body_lens_cue', d1)
+
+        # 2. Turn 2 & Turn 3 plain chat stay silent (balanced pacing, no spam)
+        for turn_n in (2, 3):
+            dn = json.loads(sc.build_user_delta(
+                ROOT, view_base, proj_e, hist_t1, [], '聊一下季度报表', {'id': 'A', 'text': '聊报表'},
+                None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': 2, 'time': '10:15'}, 'action_index': turn_n}, '',
+                include_full_anchor=False, mode='dual_stream_v2', weekday='周二',
+                director_roll={'triggered': False, 'scene_turns_in_place': turn_n},
+            ))
+            self.assertNotIn('body_lens_cue', dn)
+
+        # 3. Turn 4 rhythm anchor fires body_lens_cue and avoids overused legs/feet cliché
+        hist_feet_heavy = [
+            {'sequence': 1, 'messages': [{'kind': 'narration', 'speaker': '', 'text': '沈知韫的脚踝与高跟鞋尖在桌下轻晃。'}]},
+            {'sequence': 2, 'messages': [{'kind': 'narration', 'speaker': '', 'text': '黑丝小腿交叠，鞋尖微微点地。'}]},
+            {'sequence': 3, 'messages': [{'kind': 'dialogue', 'speaker': '沈知韫', 'text': '把文件放桌上吧。'}]},
+        ]
+        d4 = json.loads(sc.build_user_delta(
+            ROOT, view_base, proj_e, hist_feet_heavy, [], '继续看报表', {'id': 'A', 'text': '继续看报表'},
+            None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': 2, 'time': '10:30'}, 'action_index': 4}, '',
+            include_full_anchor=False, mode='dual_stream_v2', weekday='周二',
+            director_roll={'triggered': False, 'scene_turns_in_place': 4},
+        ))
+        cue4 = d4.get('body_lens_cue', '')
+        self.assertIn('【镜头切面·沈知韫】', cue4)
+        self.assertNotIn('黑丝绷紧', cue4)
+        self.assertIn('本拍换切面勿复读', cue4)
+
+        # 4. Home sleepwear filters out formal heels/stockings lens while still emitting a compatible home lens
+        hist_quiet_last = [
+            *hist_t1,
+            {'sequence': 2, 'messages': [{'kind': 'dialogue', 'speaker': '沈知韫', 'text': '把灯关小一点。'}]},
+        ]
+        st_home = copy.deepcopy(st)
+        st_home['intimate']['attire']['沈知韫'] = {'outfit': '重磅真丝睡袍', 'state': 'neat', 'gifted_items': []}
+        for day_i in range(1, 8):
+            dh = json.loads(sc.build_user_delta(
+                ROOT, {**st_home, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': []},
+                proj_e, hist_quiet_last, [], '聊聊天', {'id': 'A', 'text': '聊聊天'},
+                None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': day_i, 'time': '22:00'}, 'action_index': 4}, '',
+                include_full_anchor=False, mode='dual_stream_v2', weekday='周二',
+                director_roll={'triggered': False, 'scene_turns_in_place': 4},
+            ))
+            self.assertIn('【镜头切面·沈知韫】', dh.get('body_lens_cue', ''))
+            self.assertNotIn('丝袜绷紧修长腿线', dh.get('body_lens_cue', ''))
+
+        # 5. Adversarial checks: non-kinetic compounds ('解释'/'解决') & negations ('不要靠近'/'别回头') do NOT trigger Turn 3 kinetic cue
+        for neg_txt in ('向她解释一下今天的安排', '我们一起解决这个合同问题', '不要靠近她', '别回头看她'):
+            d_neg = json.loads(sc.build_user_delta(
+                ROOT, view_base, proj_e, hist_quiet_last, [], neg_txt, {'id': 'A', 'text': neg_txt},
+                None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': 2, 'time': '10:20'}, 'action_index': 3}, '',
+                include_full_anchor=False, mode='dual_stream_v2', weekday='周二',
+                director_roll={'triggered': False, 'scene_turns_in_place': 3},
+            ))
+            self.assertNotIn('body_lens_cue', d_neg, f'False kinetic trigger on: {neg_txt}')
+
+        # Back-to-back fatigue guard suppresses rhythm Turn 4 when Turn 3 already had rich body+sensory prose
+        d_b2b = json.loads(sc.build_user_delta(
+            ROOT, view_base, proj_e, hist_t1, [], '继续说话', {'id': 'A', 'text': '继续说话'},
+            None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': 2, 'time': '10:30'}, 'action_index': 4}, '',
+            include_full_anchor=False, mode='dual_stream_v2', weekday='周二',
+            director_roll={'triggered': False, 'scene_turns_in_place': 4},
+        ))
+        self.assertNotIn('body_lens_cue', d_b2b)
+
+        # Nude attire filters out clothed-fabric cues; 徐念薇 at 公司 never gets studio-only props ('画具'/'松节油')
+        st_nude = copy.deepcopy(st)
+        st_nude['intimate']['attire']['沈知韫'] = {'outfit': '', 'state': 'nude', 'gifted_items': []}
+        for day_i in range(1, 6):
+            dnude = json.loads(sc.build_user_delta(
+                ROOT, {**st_nude, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': []},
+                proj_e, hist_quiet_last, [], '看着她', {'id': 'A', 'text': '看着她'},
+                None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': day_i, 'time': '22:30'}, 'action_index': 4}, '',
+                include_full_anchor=False, mode='dual_stream_v2', weekday='周二',
+                director_roll={'triggered': False, 'scene_turns_in_place': 4},
+            ))
+            cue_n = dnude.get('body_lens_cue', '')
+            self.assertIn('【镜头切面·沈知韫】', cue_n)
+            self.assertNotIn('真丝领口', cue_n)
+            self.assertNotIn('衣料或系带', cue_n)
+
+        st_wei = save_store.default_state()
+        st_wei['intimate']['present_actors'] = ['徐念薇']
+        st_wei['intimate']['room_confirmed'] = True
+        hist_wei_q = [{'sequence': 1, 'messages': [{'kind': 'dialogue', 'speaker': '徐念薇', 'text': '说正事。'}]}]
+        for day_i in range(1, 7):
+            dwei = json.loads(sc.build_user_delta(
+                ROOT, {**st_wei, 'location': '公司', 'cast': ['徐念薇'], 'panels': []},
+                proj_e, hist_wei_q, [], '聊工作', {'id': 'A', 'text': '聊工作'},
+                None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': day_i, 'time': '15:00'}, 'action_index': 4}, '',
+                include_full_anchor=False, mode='dual_stream_v2', weekday='周二',
+                director_roll={'triggered': False, 'scene_turns_in_place': 4},
+            ))
+            cue_w = dwei.get('body_lens_cue', '')
+            self.assertNotIn('画具', cue_w)
+            self.assertNotIn('松节油', cue_w)
+
+        # 6. Negative guards: contact_stopped or intimate_active suppress body_lens_cue
+        d_stop = json.loads(sc.build_user_delta(
+            ROOT, view_base, proj_e, hist_quiet_last, [], '停一下，先休息', {'id': 'CUSTOM', 'text': '停一下'},
+            None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': 2, 'time': '10:30'}, 'action_index': 4}, '',
+            include_full_anchor=False, mode='dual_stream_v2', weekday='周二',
+            director_roll={'triggered': False, 'scene_turns_in_place': 4},
+        ))
+        self.assertNotIn('body_lens_cue', d_stop)
+
+        st_intl = copy.deepcopy(st)
+        st_intl['intimate']['scene_active'] = True
+        d_intl = json.loads(sc.build_user_delta(
+            ROOT, {**st_intl, 'location': '徐家主宅', 'cast': ['沈知韫'], 'panels': []},
+            proj_e, hist_quiet_last, [], '继续贴近', {'id': 'B', 'text': '继续贴近'},
+            None, None, {'before': 100, 'kind': 'action'}, {'clock': {'day': 2, 'time': '22:30'}, 'action_index': 4}, '',
+            include_full_anchor=False, mode='dual_stream_v2', weekday='周二',
+            director_roll={'triggered': False, 'scene_turns_in_place': 4},
+        ))
+        self.assertNotIn('body_lens_cue', d_intl)
+
 
 if __name__ == '__main__':
     unittest.main()

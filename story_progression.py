@@ -342,7 +342,8 @@ DIRECTOR_DEFAULTS = {
     'max_thread_age': 12,
     'channel_cooldown_window': 4,
     'motif_cooldown_window': 4,
-    'heroine_spark_ratio': 0.22,
+    'heroine_spark_ratio': 0.75,
+    'early_door_catch_weight_mult': 0.35,
     'clock_tick_interval': 3,
     'heroine_pity_turns': 3,
     'heroine_beat_cooldown': 1,
@@ -2011,7 +2012,9 @@ def load_world_beats(root, optional=True):
         if optional:
             return {
                 'version': 1, 'beats': [], 'channels': dict(DIRECTOR_DEFAULT_CHANNELS),
-                'spark_matrix': {}, 'sensual_spark_matrix': {}, 'offstage_clocks': {}, 'source': rel,
+                'spark_matrix': {}, 'sensual_spark_matrix': {}, 'offstage_clocks': {},
+                'catalyst_types': [], 'oblique_twists': [], 'cliche_ban_defaults': [],
+                'source': rel,
             }
         raise rr.RoundError('缺少世界变故库：' + rel)
     raw = rr.load_request(path.read_text(encoding='utf-8'))
@@ -2022,6 +2025,9 @@ def load_world_beats(root, optional=True):
     spark_matrix = raw.get('spark_matrix') if isinstance(raw.get('spark_matrix'), dict) else {}
     sensual_spark_matrix = raw.get('sensual_spark_matrix') if isinstance(raw.get('sensual_spark_matrix'), dict) else {}
     offstage_clocks = raw.get('offstage_clocks') if isinstance(raw.get('offstage_clocks'), dict) else {}
+    catalyst_types = [x for x in (raw.get('catalyst_types') or []) if isinstance(x, dict)]
+    oblique_twists = [str(x).strip() for x in (raw.get('oblique_twists') or []) if str(x).strip()]
+    cliche_ban_defaults = [str(x).strip() for x in (raw.get('cliche_ban_defaults') or []) if str(x).strip()]
     return {
         'version': int(raw.get('version', 1)),
         'beats': beats,
@@ -2029,6 +2035,9 @@ def load_world_beats(root, optional=True):
         'spark_matrix': spark_matrix,
         'sensual_spark_matrix': sensual_spark_matrix,
         'offstage_clocks': offstage_clocks,
+        'catalyst_types': catalyst_types,
+        'oblique_twists': oblique_twists,
+        'cliche_ban_defaults': cliche_ban_defaults,
         'source': rel,
     }
 
@@ -2761,12 +2770,107 @@ def build_director_settlement_context(root, memory_text, director_roll=None):
     return out
 
 
+def _is_door_catch_beat(beat):
+    if not isinstance(beat, dict):
+        return False
+    if 'requires_door_catch' in beat:
+        return bool(beat.get('requires_door_catch'))
+    bid = str(beat.get('id') or '')
+    return bid.startswith(('BEAT-T2-EROTIC-', 'BEAT-T3-EROTIC-', 'BEAT-T4-EROTIC-'))
+
+
+def _build_director_reaction_guard(char_stats, target_names, *, is_door_catch=False, category=''):
+    """Derive per-stage reaction guardrails so multi-heroine scenes never broadcast a higher stage onto a lower-stage heroine."""
+    targets = [n for n in (target_names or ()) if n in char_stats]
+    if not targets:
+        return ''
+    buckets = {'early': [], 'mid': [], 'deep': []}
+    for name in targets:
+        st = _heroine_stage(char_stats, [name])
+        buckets.setdefault(st, []).append(name)
+    clauses = []
+    for stage in ('early', 'mid', 'deep'):
+        names = buckets.get(stage) or []
+        if not names:
+            continue
+        who_label = '、'.join(names)
+        if stage == 'early':
+            if is_door_catch:
+                clauses.append(f'{who_label}当前处于[高墙]期：意外撞破后须骤然惊悸护身、强撑体面冷声划界或驱离，允许一瞬慌乱失态与身体显影，严禁顺从迎合')
+            else:
+                clauses.append(f'{who_label}当前处于[高墙]期：突发破冰中维持体面分寸与克制惊悸，允许细微动摇与视线停顿，严禁越界顺从')
+        elif stage == 'mid':
+            if is_door_catch:
+                clauses.append(f'{who_label}当前处于[撕扯]期：撞破瞬间僵住慢半拍、理智发紧却未能彻底冷脸赶人，写出羞耻拉扯与余温压力')
+            else:
+                clauses.append(f'{who_label}当前处于[撕扯]期：表面仍维系礼数，动作与呼吸却暗藏拉锯与欲拒还迎的张力')
+        else:
+            if is_door_catch:
+                clauses.append(f'{who_label}当前处于[深渊共犯]期：被撞破后不急于遮掩或反而慢半拍对视，透出隐秘纵容或反客为主的偏执试探')
+            else:
+                clauses.append(f'{who_label}当前处于[深渊共犯]期：人前依旧克制滴水不漏，独处时可顺势借意外制造隐秘共谋与反客为主的张力')
+    return '；'.join(clauses) + ('。' if clauses else '')
+
+
+def _pick_emergent_catalyst(
+    catalog, char_stats, target_names, recent_motif_set, recent_channel_set, *,
+    scene_stage='early', gen=None, fallback_channel='sensory_slip',
+):
+    """Build orthogonal Director 3.0 emergent catalyst fields shared by Heroine Opportunity & Routine tracks."""
+    cat_pool = [
+        ct for ct in (catalog.get('catalyst_types') or [])
+        if isinstance(ct, dict) and (scene_stage != 'early' or ct.get('allow_early', True))
+    ]
+    fresh_both = [
+        ct for ct in cat_pool
+        if str(ct.get('id') or '') not in recent_motif_set
+        and str(ct.get('channel_hint') or '') not in recent_channel_set
+    ]
+    fresh_motif = [ct for ct in cat_pool if str(ct.get('id') or '') not in recent_motif_set]
+    fresh_chan = [ct for ct in cat_pool if str(ct.get('channel_hint') or '') not in recent_channel_set]
+    chosen_pool = fresh_both or fresh_motif or fresh_chan or cat_pool
+    chosen_cat = _weighted_choice([(ct, 1.0) for ct in chosen_pool], gen) if chosen_pool else {}
+    cat_id = str(chosen_cat.get('id') or 'heroine_spark')
+    cat_label = str(chosen_cat.get('label') or '')
+    cat_goal = str(chosen_cat.get('goal') or '')
+    cat_chan = str(chosen_cat.get('channel_hint') or '').strip()
+    chan_hint = cat_chan if (cat_chan and cat_chan not in recent_channel_set) else (fallback_channel or cat_chan or 'sensory_slip')
+    twist_pool = list(catalog.get('oblique_twists') or [])
+    chosen_twist = _weighted_choice([(tw, 1.0) for tw in twist_pool], gen) if twist_pool else ''
+    ban_cliches = list(dict.fromkeys(
+        str(x) for x in (catalog.get('cliche_ban_defaults') or ()) if isinstance(x, str) and x
+    ))[:6]
+    reaction_guard = _build_director_reaction_guard(
+        char_stats, target_names, is_door_catch=(cat_id == 'privacy_slip'), category='sensual_hook',
+    )
+    return {
+        'catalyst_type': cat_id,
+        'catalyst_label': cat_label,
+        'catalyst_goal': cat_goal,
+        'oblique_twist': chosen_twist,
+        'reaction_guard': reaction_guard,
+        'banned_cliches': ban_cliches,
+        'channel_hint': chan_hint,
+    }
+
+
+def _build_biz_read_depth_hint(host_biz):
+    """Decouple commercial crisis occurrence from protagonist's business acuity reading depth."""
+    biz = int(host_biz or 0)
+    if biz < 15:
+        return '宿主当前商业嗅觉偏低：仅能捕捉碎片风声、对手压迫感与人物神色紧绷，看不透底层估值/账目细节，须借观察或试探逐步摸清。'
+    if biz < 60:
+        return '宿主具备一定商业嗅觉：能分辨危机焦点与各方筹码方向，可借此切入分忧或试探，但不凭空开挂全知。'
+    return '宿主商业嗅觉深厚：能敏锐察觉对方操作中的关键破绽或估值风险，可顺势酝酿反制筹码。'
+
+
 def format_surprise_directive(director_roll, catalog=None):
-    """Unified Stage 1 Zone 2 / packet formatter for all three Living Director v2 modes + legacy v1 rolls."""
+    """Unified Stage 1 Zone 2 / packet formatter for Director 3.0 emergent catalysts & curated beats."""
     if not isinstance(director_roll, dict) or not director_roll.get('triggered'):
         return None
     mode = director_roll.get('mode') or 'preset_beat'
     banned = [str(x) for x in (director_roll.get('banned_channels') or []) if isinstance(x, str) and x]
+    banned_cliches = [str(x) for x in (director_roll.get('banned_cliches') or []) if isinstance(x, str) and x]
     if mode == 'thread_spark':
         is_heroine_spark = director_roll.get('sub_mode') == 'heroine_spark'
         sd = {
@@ -2777,15 +2881,24 @@ def format_surprise_directive(director_roll, catalog=None):
             'anchor': director_roll.get('anchor', ''),
             'spark_pair': director_roll.get('spark_pair', ''),
             'rule': (
-                '锚点只涉及当事人。双词意象是可选素材，按距离、衣着和双方意愿取舍，旁人只知亲历部分；严禁使用banned_channels所列近期媒介套路，禁提系统/随机/概率/导演词，禁替主角做决定，禁让场外人物瞬移发言，严守K01知情边界。'
+                '请100%结合当前房间、正在进行的对话与女主此刻动态穿搭就地编织一处自然突发的破冰意外，不必生搬模板；'
+                '严格遵守reaction_guard阶段反应边界，严禁使用banned_cliches老梗与banned_channels近期媒介，禁提系统/随机/导演词，禁替主角做决定，禁让场外人物瞬移发言，严守K01知情边界。'
                 if is_heroine_spark else
                 '将锚点与双词意象火花自然融合成真实生活细节或局部变故（软动作留出试探博弈余地，硬动作令既有压力落地）；严禁使用banned_channels所列近期媒介套路，禁提系统/随机/概率/导演词，禁替主角做决定，禁让场外人物瞬移发言，严守K01知情边界。'
             ),
         }
         if is_heroine_spark:
             sd['sub_mode'] = 'heroine_spark'
+            if director_roll.get('catalyst_label'):
+                sd['catalyst_vector'] = f"{director_roll['catalyst_label']}（{director_roll.get('catalyst_goal', '')}）".rstrip('（）')
+            if director_roll.get('oblique_twist'):
+                sd['oblique_twist'] = director_roll['oblique_twist']
+            if director_roll.get('reaction_guard'):
+                sd['reaction_guard'] = director_roll['reaction_guard']
+            if banned_cliches:
+                sd['banned_cliches'] = banned_cliches
             sd['choice_hook_guide'] = (
-                '按当前档位提供选择，允许办完原事、维持距离或离开。'
+                '按当前档位提供选择，允许办完原事、借机破冰贴近、维持距离或离开。'
             )
         if banned:
             sd['banned_channels'] = banned
@@ -2828,7 +2941,11 @@ def format_surprise_directive(director_roll, catalog=None):
     }
     if is_erotic or is_sensual:
         sd['category'] = cat
-        sd['choice_hook_guide'] = '可继续原事、提供帮助或结束。照顾不默认接触，主动提议不预售接受。'
+        if director_roll.get('reaction_guard'):
+            sd['reaction_guard'] = director_roll['reaction_guard']
+        sd['choice_hook_guide'] = '可继续原事、提供帮助、趁机试探或克制退开。照顾不默认接触，主动提议不预售接受。'
+    if director_roll.get('biz_read_depth'):
+        sd['biz_read_depth'] = director_roll['biz_read_depth']
     if director_roll.get('linked_seed'):
         sd['linked_foreshadowing'] = director_roll['linked_seed']
     if banned:
@@ -2956,6 +3073,18 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
 
     clock = (runtime or {}).get('clock')
     slot = _clock_time_slot(clock)
+    day_now = int((clock or {}).get('day', 1) or 1) if isinstance(clock, dict) else 1
+    cycle_phase_map = {}
+    try:
+        import injection_core as _ic_cyc
+        for _hn in ('沈知韫', '苏婉青', '徐念薇'):
+            _det = _ic_cyc.determine_cycle_detail(_hn, day_now)
+            cycle_phase_map[_hn] = {
+                'phase': str((_det or {}).get('phase') or ''),
+                'hormone_phase': str((_det or {}).get('hormone_phase') or ''),
+            }
+    except Exception:
+        cycle_phase_map = {}
     seeds = dstate['pending_seeds']
     mature_seed_ids = {s['seed_id'] for s in seeds if s.get('age', 0) >= 2}
     all_seed_ids = {s['seed_id'] for s in seeds}
@@ -3001,13 +3130,10 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             continue
         if any(c not in cast for c in req_cast):
             continue
-        if 'requires_door_catch' in beat:
-            is_door_catch = bool(beat.get('requires_door_catch'))
-        else:
-            is_door_catch = bid.startswith(('BEAT-T2-EROTIC-', 'BEAT-T3-EROTIC-', 'BEAT-T4-EROTIC-'))
+        is_door_catch = _is_door_catch_beat(beat)
         if is_heroine_beat and not is_door_catch and any(c not in eff_present for c in req_cast):
             continue
-        if is_door_catch and scene_turns >= 2:
+        if is_door_catch and (scene_turns >= 2 or bool(intl_state.get('room_confirmed'))):
             if req_cast and all(c in eff_present for c in req_cast):
                 continue
         req_priv = beat.get('requires_privacy') or []
@@ -3029,8 +3155,9 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         min_des = int(beat.get('min_desire', 0))
         min_dep = int(beat.get('min_depravity', 0))
         req_unrel = bool(beat.get('requires_unrelieved', False))
+        req_private_urge = bool(beat.get('requires_private_urge', False))
         gate_target_names = [c for c in req_cast if c in char_stats]
-        if (min_aff > 0 or max_sha < 100 or min_des > 0 or min_dep > 0 or req_unrel):
+        if (min_aff > 0 or max_sha < 100 or min_des > 0 or min_dep > 0 or req_unrel or req_private_urge):
             if not gate_target_names:
                 continue
             gate_ok = True
@@ -3042,6 +3169,21 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 if req_unrel and (cst['unrelieved'] < 1 or (not is_door_catch and cname not in eff_present)):
                     gate_ok = False
                     break
+                if req_private_urge:
+                    c_info = cycle_phase_map.get(cname) or {}
+                    c_hormone = str(c_info.get('hormone_phase') or '')
+                    c_phase = str(c_info.get('phase') or '')
+                    urge_ok = (
+                        slot in ('evening', 'night')
+                        and (
+                            cst['unrelieved'] >= 1
+                            or cst['des'] >= 45
+                            or (day_now >= 2 and (c_hormone in ('排卵高欲期', '黄体敏倦期') or c_phase == '危险期'))
+                        )
+                    )
+                    if not urge_ok:
+                        gate_ok = False
+                        break
             if not gate_ok:
                 continue
         req_seed = beat.get('requires_seed')
@@ -3084,6 +3226,8 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                              key=('early', 'mid', 'deep').index, default='early')
             stage_mult = _STAGE_TIER_MULT.get(beat_stage, _STAGE_TIER_MULT['early']).get(btier, 1.0)
             w *= stage_mult
+            if is_door_catch and beat_stage == 'early':
+                w *= max(0.10, min(1.0, float(cfg.get('early_door_catch_weight_mult', 0.35))))
             beat_motif = str(beat.get('motif') or '').strip()
             if beat_motif and beat_motif in recent_motif_set:
                 w *= 0.12
@@ -3105,7 +3249,10 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     track_cfg = cfg.get('track_weights') or {'thread_spark': 45, 'offstage_clock': 30, 'preset_beat': 25}
     w_t3_base = float(track_cfg.get('preset_beat', 25))
     active_heroine_pool = heroine_candidates or (heroine_pity_fallback if pity_ready else [])
-    if w_t3_base > 0 and has_heroine_here and not intimate_active and heroine_cd <= 0 and active_heroine_pool:
+    sensual_spark_cfg = catalog.get('sensual_spark_matrix') if isinstance(catalog.get('sensual_spark_matrix'), dict) else {}
+    spark_ratio = max(0.0, min(0.85, float(cfg.get('heroine_spark_ratio', 0.75))))
+    can_emergent_spark = bool(sensual_spark_cfg and heroines_here and spark_ratio > 0)
+    if w_t3_base > 0 and has_heroine_here and not intimate_active and heroine_cd <= 0 and (active_heroine_pool or can_emergent_spark):
         heroine_curve = (0.12, 0.26, 0.45, 0.65, 0.80)
         if pity_ready:
             p_heroine = 1.0
@@ -3117,15 +3264,13 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 (b, w * ((1.35 if pity_ready else 1.20) if is_er else 1.0))
                 for b, w, is_er in active_heroine_pool
             ]
-            sensual_spark_cfg = catalog.get('sensual_spark_matrix') if isinstance(catalog.get('sensual_spark_matrix'), dict) else {}
-            spark_ratio = max(0.0, min(0.6, float(cfg.get('heroine_spark_ratio', 0.22))))
-            if sensual_spark_cfg and heroines_here and spark_ratio > 0 and weighted_h:
+            if can_emergent_spark and weighted_h:
                 saturated = sum(1 for b, _, _ in active_heroine_pool if str(b.get('motif') or '').strip() in recent_motif_set)
-                eff_ratio = min(0.45, spark_ratio + 0.16) if (saturated * 2 >= len(active_heroine_pool)) else spark_ratio
+                eff_ratio = min(0.85, spark_ratio + 0.08) if (saturated * 2 >= len(active_heroine_pool)) else spark_ratio
                 preset_total = sum(w for _, w in weighted_h)
                 spark_w = preset_total * (eff_ratio / max(0.05, 1.0 - eff_ratio))
                 weighted_h.append(('__HEROINE_SPARK__', spark_w))
-            chosen = _weighted_choice(weighted_h, gen)
+            chosen = _weighted_choice(weighted_h, gen) if weighted_h else '__HEROINE_SPARK__'
             if chosen == '__HEROINE_SPARK__':
                 target_h = heroines_here[int(gen.random() * len(heroines_here))]
                 scene_stage = _heroine_stage(char_stats, [target_h])
@@ -3149,8 +3294,16 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 chosen_act = _weighted_choice([(act, 1.0) for act in (s_acts or ['借物贴近'])], gen)
                 chosen_tex = _weighted_choice([(tx, 1.0) for tx in (allowed_texs or [{'label': '指尖停顿与呼吸变化', 'channel': 'sensory_slip'}])], gen)
                 tex_label = str(chosen_tex.get('label') or '')
-                chan_hint = str(chosen_tex.get('channel') or 'sensory_slip')
-                anchor_text = f'留意{location}中{target_h}正在做的事、身体感受与双方距离'
+                fallback_chan = str(chosen_tex.get('channel') or 'sensory_slip')
+                # Director 3.0: orthogonal catalyst vector + oblique twist + reaction guard + anti-cliché banlist
+                em = _pick_emergent_catalyst(
+                    catalog, char_stats, [target_h], recent_motif_set, recent_channel_set,
+                    scene_stage=scene_stage, gen=gen, fallback_channel=fallback_chan,
+                )
+                cat_id = em['catalyst_type']
+                cat_label = em['catalyst_label']
+                chan_hint = em['channel_hint']
+                anchor_text = f'留意{location}中{target_h}正在做的事、当前穿搭与双方距离'
                 spark_pair = f'{chosen_act} × {tex_label}'
                 return {
                     'triggered': True,
@@ -3164,7 +3317,13 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                     'tier': 'tier2' if scene_stage in ('mid', 'deep') else 'tier1',
                     'event_id': f'SPARK-HEROINE-{scene_stage.upper()}',
                     'category': 'sensual_hook',
-                    'motif': 'heroine_spark',
+                    'motif': cat_id,
+                    'catalyst_type': cat_id,
+                    'catalyst_label': cat_label,
+                    'catalyst_goal': em['catalyst_goal'],
+                    'oblique_twist': em['oblique_twist'],
+                    'reaction_guard': em['reaction_guard'],
+                    'banned_cliches': em['banned_cliches'],
                     'thread_id': '',
                     'anchor': anchor_text,
                     'move_kind': move_kind,
@@ -3175,7 +3334,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                     'spark_pair': spark_pair,
                     'channel_hint': chan_hint,
                     'banned_channels': banned_labels,
-                    'objective_event': f"{anchor_text}｜{move_obj.get('name', '')}｜火花：{spark_pair}",
+                    'objective_event': f"{anchor_text}｜{cat_label or move_obj.get('name', '')}｜火花：{spark_pair}",
                     'linked_seed': '',
                     'seed_to_add': None,
                     'seed_consumed': None,
@@ -3188,6 +3347,11 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                     if s['seed_id'] == chosen['requires_seed']:
                         linked_summary = s.get('summary', '')
                         break
+            chosen_targets = [c for c in (chosen.get('required_cast') or heroines_here) if c in char_stats]
+            chosen_door_catch = _is_door_catch_beat(chosen)
+            chosen_reaction_guard = _build_director_reaction_guard(
+                char_stats, chosen_targets, is_door_catch=chosen_door_catch, category=chosen.get('category', ''),
+            )
             return {
                 'triggered': True,
                 'mode': 'preset_beat',
@@ -3200,6 +3364,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 'event_id': chosen['id'],
                 'category': chosen.get('category', ''),
                 'motif': str(chosen.get('motif') or ''),
+                'reaction_guard': chosen_reaction_guard,
                 'channel_hint': str(chosen.get('channel') or ''),
                 'banned_channels': banned_labels,
                 'objective_event': chosen['objective_event'],
@@ -3281,11 +3446,11 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     track_pool = []
 
     # --- Track 1: Living Threads × Combinatorial Spark Matrix (Mythic GME + PbtA) ---
-    sensual_spark_cfg = catalog.get('sensual_spark_matrix') if isinstance(catalog.get('sensual_spark_matrix'), dict) else {}
     use_sensual_spark = bool(
         sensual_spark_cfg
         and has_heroine_here
-        and (intimate_active or sensual_drought >= 2)
+        and not intimate_active
+        and sensual_drought >= 2
     )
     actions = list(spark_cfg.get('actions') or [])
     textures = list(spark_cfg.get('textures') or [])
@@ -3347,10 +3512,12 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         threads = dstate['active_threads']
         chosen_thread = None
         is_heroine_spark = bool(use_sensual_spark and heroines_here)
+        spark_targets = []
         if is_heroine_spark and (not threads or gen.random() < 0.6):
             thread_id = ''
             target_h = heroines_here[int(gen.random() * len(heroines_here))]
-            anchor_text = f'留意{location}中{target_h}正在做的事、身体感受与双方距离'
+            spark_targets = [target_h]
+            anchor_text = f'留意{location}中{target_h}正在做的事、当前穿搭与双方距离'
             prefix = 'early_' if _heroine_stage(char_stats, [target_h]) == 'early' else ''
             s_acts = list(sensual_spark_cfg.get(prefix + 'actions') or actions)
             s_texs = [tx for tx in (sensual_spark_cfg.get(prefix + 'textures') or textures) if isinstance(tx, dict)]
@@ -3368,7 +3535,8 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             who_tag = '、'.join(chosen_thread['who']) if chosen_thread['who'] else '当前局势'
             anchor_text = f"承接活体线头[{chosen_thread['id']}]（{who_tag}）：{chosen_thread['topic']}"
             thread_id = chosen_thread['id']
-            is_heroine_spark = bool(is_heroine_spark and any(w in heroines_here for w in chosen_thread.get('who', [])))
+            spark_targets = [w for w in chosen_thread.get('who', []) if w in heroines_here]
+            is_heroine_spark = bool(is_heroine_spark and spark_targets)
         else:
             thread_id = ''
             l1_snip = _extract_latest_l1_snippet(memory_text)
@@ -3445,7 +3613,25 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             'once': False,
         }
         if is_heroine_spark:
+            t_list = spark_targets or heroines_here[:1]
+            t_stage = min(
+                (_heroine_stage(char_stats, [n]) for n in t_list),
+                key=('early', 'mid', 'deep').index,
+                default='early',
+            )
+            em_rt = _pick_emergent_catalyst(
+                catalog, char_stats, t_list, recent_motif_set, recent_channel_set,
+                scene_stage=t_stage, gen=gen, fallback_channel=chan_hint,
+            )
             out_spark['sub_mode'] = 'heroine_spark'
+            out_spark['motif'] = em_rt['catalyst_type']
+            out_spark['catalyst_type'] = em_rt['catalyst_type']
+            out_spark['catalyst_label'] = em_rt['catalyst_label']
+            out_spark['catalyst_goal'] = em_rt['catalyst_goal']
+            out_spark['oblique_twist'] = em_rt['oblique_twist']
+            out_spark['reaction_guard'] = em_rt['reaction_guard']
+            out_spark['banned_cliches'] = em_rt['banned_cliches']
+            out_spark['channel_hint'] = em_rt['channel_hint']
         return out_spark
 
     if chosen_track == 'offstage_clock':
@@ -3496,6 +3682,8 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 linked_summary = s.get('summary', '')
                 break
 
+    chosen_cat = chosen.get('category', '')
+    biz_depth = _build_biz_read_depth_hint(host_biz) if chosen_cat in ('biz_clue', 'biz_crisis') else ''
     return {
         'triggered': True,
         'mode': 'preset_beat',
@@ -3503,7 +3691,8 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         'scene_turns_in_place': scene_turns,
         'tier': chosen.get('tier', 'tier1'),
         'event_id': chosen['id'],
-        'category': chosen.get('category', ''),
+        'category': chosen_cat,
+        **({'biz_read_depth': biz_depth} if biz_depth else {}),
         'channel_hint': str(chosen.get('channel') or ''),
         'banned_channels': banned_labels,
         'objective_event': chosen['objective_event'],

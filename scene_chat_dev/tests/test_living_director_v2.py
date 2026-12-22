@@ -591,18 +591,44 @@ class LivingDirectorV2Tests(unittest.TestCase):
 
     def test_09_four_tier_erotic_accidents_gating_and_category_cooldown(self):
         mem = (self.tmp / rr.FILES[0]).read_text(encoding='utf-8')
-        # 1. At initial high shame (100), Tier 1 cold-start external accidents unlock while Tier 2/3/4 remain gated out
+        # 1. Director 3.0 decoupled occurrence from reaction: even at high shame (100), early door-catch (change/bath)
+        #    is reachable on entry at realistic low probability with [高墙] reaction_guard, while night masturbation still
+        #    requires physiological/emotional urge (night + unrelieved/desire/sensitive cycle).
         state_view = {'location': '徐家主宅', 'cast': ['沈知韫'], 'items': []}
         runtime_night = {'clock': {'day': 2, 'time': '22:30'}}
-        roll_early = sp.roll_director_beat(
-            self.tmp, state_view, mem, runtime_night, '周二',
-            rng=FixedRng([0.01, 0.99]),
-        )
-        self.assertTrue(roll_early['triggered'])
-        self.assertIn(roll_early.get('category'), ('erotic_accident', 'sensual_hook'))
-        self.assertNotIn(roll_early.get('tier'), ('tier3', 'tier4'))
+        seen_early_bath_or_change = False
+        early_sd = None
+        for i in range(80):
+            r_early = sp.roll_director_beat(
+                self.tmp, state_view, mem, runtime_night, '周二',
+                rng=FixedRng([0.01, i / 80.0]),
+            )
+            if r_early.get('event_id') in ('BEAT-T2-EROTIC-SHEN-CHANGE', 'BEAT-T3-EROTIC-SHEN-BATH'):
+                seen_early_bath_or_change = True
+                early_sd = sp.format_surprise_directive(r_early)
+                break
+        self.assertTrue(seen_early_bath_or_change, 'Early door-catch change/bath should be reachable without max_shame hard lock')
+        self.assertIn('[高墙]', (early_sd or {}).get('reaction_guard', ''))
 
-        # 2. Lower shame to 50, raise desire to 80, depravity to 22, and unrelieved streak to 1 -> Tier 1..4 unlock (T4 reachable)
+        # 1b. Commercial storm is decoupled from min_biz=0 and emits low-biz read depth hint
+        self._set_track_weights({'thread_spark': 0, 'offstage_clock': 0, 'preset_beat': 100})
+        st_co = {'location': '公司', 'cast': ['沈知韫'], 'items': []}
+        mem_co = sp.write_director_block(mem, {'heroine_cd': 1, 'global_cooldown': 0, 'turns_since_beat': 5})
+        seen_biz_zero = False
+        for i in range(40):
+            r_biz = sp.roll_director_beat(
+                self.tmp, st_co, mem_co, {'clock': {'day': 1, 'time': '10:30'}}, '周二',
+                rng=FixedRng([0.01, 0.01, i / 40.0]),
+            )
+            if r_biz.get('triggered') and r_biz.get('category') in ('biz_clue', 'biz_crisis'):
+                sd_biz = sp.format_surprise_directive(r_biz)
+                self.assertIn('商业嗅觉偏低', sd_biz.get('biz_read_depth', ''))
+                seen_biz_zero = True
+                break
+        self.assertTrue(seen_biz_zero, 'Commercial crisis/clue should fire even at host_biz=0 with read-depth fog')
+        self._set_track_weights({'thread_spark': 45, 'offstage_clock': 30, 'preset_beat': 25})
+
+        # 2. Night physiological urge (unrelieved >= 1 or desire >= 45) unlocks T4 masturbation door-catch
         high_tension_mem = sp.re.sub(
             r'(\[沈知韫\][^\n]*?好感\s*)\d+([^\n]*?堕落\s*)\d+([^\n]*?欲望\s*)\d+([^\n]*?羞耻\s*)\d+',
             r'\g<1>85\g<2>22\g<3>80\g<4>50',
@@ -618,10 +644,10 @@ class LivingDirectorV2Tests(unittest.TestCase):
             )
         seen_t4 = False
         roll_erotic = None
-        for i in range(40):
+        for i in range(120):
             r = sp.roll_director_beat(
                 self.tmp, state_view, high_tension_mem, runtime_night, '周二',
-                rng=FixedRng([0.01, i / 40.0]),
+                rng=FixedRng([0.01, i / 120.0]),
             )
             if r.get('triggered') and r.get('category') == 'erotic_accident':
                 if roll_erotic is None:
@@ -631,10 +657,11 @@ class LivingDirectorV2Tests(unittest.TestCase):
                     roll_erotic = r
                     break
         self.assertIsNotNone(roll_erotic)
-        self.assertTrue(seen_t4, 'Tier 4 erotic accident should be reachable under high desire/depravity/unrelieved')
+        self.assertTrue(seen_t4, 'Tier 4 erotic accident should be reachable under night physiological urge')
         sd = sp.format_surprise_directive(roll_erotic)
         self.assertEqual(sd.get('category'), 'erotic_accident')
         self.assertIn('choice_hook_guide', sd)
+        self.assertIn('reaction_guard', sd)
 
         # 3. Advancing director state sets decoupled heroine_cd=1 & __EROTIC_CATEGORY__=2 (without touching global_cooldown)
         after_mem = sp.advance_director_state(
@@ -742,6 +769,7 @@ class LivingDirectorV2Tests(unittest.TestCase):
         rng_a = random.Random(20261214)
         cliche_plain = 0
         spark_hits_early = 0
+        sample_spark_sd = None
         early_cat = sp.load_world_beats(self.tmp)['sensual_spark_matrix']
         early_act_set = set(early_cat['early_actions'])
         n_trials = 600
@@ -754,9 +782,17 @@ class LivingDirectorV2Tests(unittest.TestCase):
                 spark_hits_early += 1
                 self.assertEqual(r.get('category'), 'sensual_hook')
                 self.assertIn(r.get('spark_action'), early_act_set)
-        # Previously TEA-SPILL + HAIRPIN-CUFF was >50%; now should be well under 28% even before motif cooldown
-        self.assertLess(cliche_plain / n_trials, 0.28)
-        self.assertGreater(spark_hits_early, 60)
+                if sample_spark_sd is None:
+                    sample_spark_sd = sp.format_surprise_directive(r)
+        # Director 3.0 target: ~75% high-entropy emergent catalysts, ~25% curated preset floor
+        self.assertLess(cliche_plain / n_trials, 0.12)
+        self.assertGreater(spark_hits_early / n_trials, 0.65)
+        self.assertLess(spark_hits_early / n_trials, 0.85)
+        self.assertIsNotNone(sample_spark_sd)
+        self.assertIn('catalyst_vector', sample_spark_sd)
+        self.assertIn('oblique_twist', sample_spark_sd)
+        self.assertIn('reaction_guard', sample_spark_sd)
+        self.assertIn('banned_cliches', sample_spark_sd)
 
         rng_b = random.Random(20261214)
         cliche_suppressed = 0
@@ -764,9 +800,9 @@ class LivingDirectorV2Tests(unittest.TestCase):
             r = sp.roll_director_beat(self.tmp, state_shen, m_ban_cliche, runtime_day, '周二', rng=rng_b)
             if r.get('event_id') in ('BEAT-T1-EROTIC-SHEN-TEA-SPILL', 'BEAT-T1-EROTIC-SHEN-HAIRPIN-CUFF'):
                 cliche_suppressed += 1
-        self.assertLess(cliche_suppressed, cliche_plain * 0.35)
+        self.assertLessEqual(cliche_suppressed, max(3, int(cliche_plain * 0.45)))
 
-        # 3. Old/deep save (low shame, high depravity, scene_turns >= 2) shifts sharply toward tier2 + tier3
+        # 3. Old/deep save (low shame, high depravity, scene_turns >= 2) still produces tier2/tier3 & in-room T3 presets
         deep_mem = sp.re.sub(
             r'(\[沈知韫\][^\n]*?好感\s*)\d+([^\n]*?堕落\s*)\d+([^\n]*?欲望\s*)\d+([^\n]*?羞耻\s*)\d+',
             r'\g<1>92\g<2>26\g<3>20\g<4>55',
@@ -784,8 +820,8 @@ class LivingDirectorV2Tests(unittest.TestCase):
             tier_counts[r.get('tier', 'tier1')] = tier_counts.get(r.get('tier', 'tier1'), 0) + 1
             if r.get('event_id') == 'BEAT-T3-EROTIC-SHEN-LATE-GUARD-DROP':
                 deep_t3_inroom += 1
-        self.assertGreater(deep_t3_inroom, 40, 'Old save in-room T3 beat should trigger reliably even when scene_turns >= 2')
-        self.assertGreater((tier_counts['tier2'] + tier_counts['tier3']) / n_trials, 0.65)
+        self.assertGreater(deep_t3_inroom, 10, 'Old save in-room T3 beat should remain reachable inside the 25% preset floor')
+        self.assertGreater((tier_counts['tier2'] + tier_counts['tier3']) / n_trials, 0.80)
 
         # 4. Heroine beat records recent_motifs and decrements calm_streak by 1 instead of wiping it to 0
         m_calm = sp.write_director_block(mem, {'calm_streak': 4, 'sensual_drought': 3, 'heroine_cd': 0})
@@ -803,6 +839,90 @@ class LivingDirectorV2Tests(unittest.TestCase):
         self.assertEqual(ds_after['calm_streak'], 3)
         self.assertEqual(ds_after['recent_motifs'], ['spill_wet'])
         self.assertEqual(ds_after['event_cooldowns'].get('BEAT-T1-EROTIC-SHEN-TEA-SPILL'), 10)
+
+    def test_12_director_v3_adversarial_boundaries(self):
+        import injection_core as ic
+        mem = (self.tmp / rr.FILES[0]).read_text(encoding='utf-8')
+
+        # 1. P0: Chinese hormone_phase ('排卵高欲期' / '黄体敏倦期') actually unlocks T4 private urge at night with zero unrelieved/low desire
+        ov_day = next(
+            d for d in range(2, 12)
+            if (ic.determine_cycle_detail('沈知韫', d) or {}).get('hormone_phase') in ('排卵高欲期', '黄体敏倦期')
+        )
+        state_shen = {'location': '徐家主宅', 'cast': ['沈知韫'], 'items': []}
+        seen_cycle_t4 = False
+        for i in range(160):
+            r = sp.roll_director_beat(
+                self.tmp, state_shen, mem, {'clock': {'day': ov_day, 'time': '23:10'}}, '周三',
+                rng=FixedRng([0.01, i / 160.0]),
+            )
+            if r.get('event_id') == 'BEAT-T4-EROTIC-SHEN-MASTURBATION':
+                seen_cycle_t4 = True
+                break
+        self.assertTrue(seen_cycle_t4, f'Chinese sensitive hormone_phase on day {ov_day} should unlock T4 private urge')
+
+        # 2. P1: Multi-heroine reaction_guard isolates per-heroine stages (never broadcasts deep onto early)
+        mixed_stats = {
+            '沈知韫': {'aff': 95, 'dep': 35, 'des': 60, 'sha': 30},
+            '徐念薇': {'aff': 45, 'dep': 0, 'des': 5, 'sha': 98},
+        }
+        guard_mixed = sp._build_director_reaction_guard(mixed_stats, ['沈知韫', '徐念薇'], is_door_catch=True)
+        self.assertIn('徐念薇当前处于[高墙]期', guard_mixed)
+        self.assertIn('沈知韫当前处于[深渊共犯]期', guard_mixed)
+        self.assertNotIn('沈知韫、徐念薇当前处于[深渊共犯]期', guard_mixed)
+
+        # 3. P1: Routine Track heroine_spark populates full Director 3.0 fields & records motif, and never fires during intimate_active
+        self._set_track_weights({'thread_spark': 100, 'offstage_clock': 0, 'preset_beat': 0})
+        mem_rt = sp.write_director_block(mem, {
+            'heroine_cd': 1, 'sensual_drought': 3, 'global_cooldown': 0, 'turns_since_beat': 5,
+            'recent_channels': ['door_visit'],
+        })
+        r_rt = sp.roll_director_beat(
+            self.tmp, state_shen, mem_rt, {'clock': {'day': 2, 'time': '15:00'}}, '周二',
+            rng=FixedRng([0.01, 0.01, 0.10, 0.10, 0.10, 0.10, 0.10, 0.10]),
+        )
+        self.assertEqual(r_rt.get('sub_mode'), 'heroine_spark')
+        self.assertTrue(r_rt.get('motif'))
+        self.assertTrue(r_rt.get('reaction_guard'))
+        self.assertTrue(r_rt.get('banned_cliches'))
+        self.assertNotEqual(r_rt.get('channel_hint'), 'door_visit')
+        sd_rt = sp.format_surprise_directive(r_rt)
+        self.assertIn('reaction_guard', sd_rt)
+        self.assertIn('banned_cliches', sd_rt)
+
+        # Intimate active suppresses heroine_spark on Routine Track
+        st_intl = {'location': '徐家主宅', 'cast': ['沈知韫'], 'items': [], 'intimate': {'scene_active': True, 'present_actors': ['沈知韫']}}
+        r_intl = sp.roll_director_beat(
+            self.tmp, st_intl, mem_rt, {'clock': {'day': 2, 'time': '22:00'}}, '周二',
+            rng=FixedRng([0.01, 0.01, 0.10, 0.10, 0.10, 0.10]),
+        )
+        self.assertNotEqual(r_intl.get('sub_mode'), 'heroine_spark')
+        self._set_track_weights({'thread_spark': 45, 'offstage_clock': 30, 'preset_beat': 25})
+
+        # 4. P2: Empty preset pool (e.g. 沈知韫 at 市中心顶层公寓) still triggers emergent heroine_spark on pity
+        st_apt = {'location': '市中心顶层公寓', 'cast': ['沈知韫'], 'items': []}
+        mem_pity_apt = sp.write_director_block(mem, {'sensual_drought': 5, 'heroine_cd': 0})
+        r_apt = sp.roll_director_beat(
+            self.tmp, st_apt, mem_pity_apt, {'clock': {'day': 2, 'time': '16:00'}}, '周二',
+            rng=FixedRng([0.1, 0.1, 0.1, 0.1, 0.1, 0.1]),
+        )
+        self.assertTrue(r_apt.get('triggered'))
+        self.assertEqual(r_apt.get('sub_mode'), 'heroine_spark')
+
+        # 5. P3: room_confirmed=True on turn 1 blocks door-catch erotic beats (already face-to-face)
+        st_confirmed = {
+            'location': '徐家主宅', 'cast': ['沈知韫'], 'items': [],
+            'intimate': {'present_actors': ['沈知韫'], 'room_confirmed': True},
+        }
+        for i in range(60):
+            r_c = sp.roll_director_beat(
+                self.tmp, st_confirmed, mem, {'clock': {'day': ov_day, 'time': '22:30'}}, '周三',
+                rng=FixedRng([0.01, i / 60.0]),
+            )
+            self.assertNotIn(
+                r_c.get('event_id'),
+                ('BEAT-T2-EROTIC-SHEN-CHANGE', 'BEAT-T3-EROTIC-SHEN-BATH', 'BEAT-T4-EROTIC-SHEN-MASTURBATION'),
+            )
 
 
 if __name__ == '__main__':

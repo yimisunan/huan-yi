@@ -465,11 +465,12 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
         for bad in ('特意交代的任务', '催问主宅动静', '追问旧画里藏了谁'):
             self.assertNotIn(bad, all_choice_txt)
 
-        # World beats: BEAT-T1-APT-PHONE-GLOW desensitized, BEAT-T2-CHENGYE-MSG-PRESSURE min_biz >= 10
+        # World beats: BEAT-T1-APT-PHONE-GLOW desensitized; external commercial beats decoupled (min_biz == 0), while proactive host-read beat keeps min_biz >= 30
         beats_data = json.loads((self.tmp / 'txt文件/世界变故库.json').read_text(encoding='utf-8'))
         beats_by_id = {b['id']: b for b in beats_data.get('beats', [])}
         self.assertNotIn('妈这周有没有提南边', beats_by_id['BEAT-T1-APT-PHONE-GLOW']['objective_event'])
-        self.assertGreaterEqual(int(beats_by_id['BEAT-T2-CHENGYE-MSG-PRESSURE'].get('min_biz', 0)), 10)
+        self.assertEqual(int(beats_by_id['BEAT-T2-CHENGYE-MSG-PRESSURE'].get('min_biz', 0)), 0)
+        self.assertGreaterEqual(int(beats_by_id['BEAT-T2-SHEN-READ-HOST'].get('min_biz', 0)), 30)
 
         # format_surprise_directive subtext_leak ironclad cover rule
         sd = sp.format_surprise_directive({

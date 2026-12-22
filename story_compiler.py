@@ -2583,6 +2583,212 @@ def _build_visual_focus_cue(
     return focus_h, f'借{focus_h}眼下的动作带出可见的脸部特征、身形与衣料变化。写清过的只带新变化，别列清单。'
 
 
+_BODY_LENS_KINETIC_RE = re.compile(
+    r'俯身|弯腰|凑近|贴近|逼近|坐到|靠(?:近|过来)|揽(?:住|过|入|腰)|扶(?:住|起|着|她)|帮她|替她|'
+    r'解(?:开|扣|带|衣)|披(?:上|衣|肩)|拢(?:起|住|发|衣)|擦(?:拭|掉|汗|脸|手)|转身|回头|逆光|灯光|递(?:给|过)|接过|蹲(?:下|身)'
+)
+_HOME_LOUNGE_OUTFIT_RE = re.compile(r'睡袍|睡裙|居家|吊带|浴袍|赤足|拖鞋|赤裸|半褪|长裤|西裤|阔腿裤|牛仔裤|运动裤')
+_STOCKING_OUTFIT_RE = re.compile(r'丝袜|黑丝|肉丝|长筒袜|连裤袜')
+
+_HEROINE_SENSORY_LENSES = {
+    '沈知韫': (
+        {
+            'id': 'shen_upper',
+            'label': '领口与锁骨胸线',
+            'cliche_re': re.compile(r'锁骨|领口|胸口|胸线|肩颈'),
+            'forbid_nude': True,
+            'cue': '借她抬臂或低头时的真丝领口微敞，直白写出瓷白锁骨、随呼吸轻伏的熟龄胸线与颈侧冷感肉光',
+        },
+        {
+            'id': 'shen_waist_hip',
+            'label': '腰臀曲线与衣料紧绷',
+            'cliche_re': re.compile(r'腰臀|臀线|腰身|包臀|收腰|裙腰'),
+            'forbid_nude': True,
+            'cue': '借她俯身取物或转身停顿，直白写出衣料或系带勒紧的丰润腰臀曲线与布料贴合后的阻力弧度',
+        },
+        {
+            'id': 'shen_legs_feet',
+            'label': '腿线与足踝',
+            'cliche_re': re.compile(r'脚踝|足弓|鞋尖|高跟|黑丝|小腿|长腿'),
+            'forbid_nude': True,
+            'forbid_outfit_re': _HOME_LOUNGE_OUTFIT_RE,
+            'require_outfit_re': _STOCKING_OUTFIT_RE,
+            'cue': '借她换姿交叠双腿的瞬间，写出丝袜绷紧修长腿线的细腻光泽与纤细脚踝微悬的熟女反差',
+        },
+        {
+            'id': 'shen_back_nape',
+            'label': '后颈碎发与肩背疲态',
+            'cliche_re': re.compile(r'后颈|碎发|耳后|肩背|脊背'),
+            'cue': '借她侧身或卸防靠坐的间隙，写出乌发碎缕贴在冷白后颈与耳后的微凉肉感、以及略松垮的熟龄肩背',
+        },
+        {
+            'id': 'shen_scent_heat',
+            'label': '近距体香与微汗贴肤',
+            'cliche_re': re.compile(r'幽兰|纸墨|冷香|体温|热意|汗'),
+            'cue': '用非视觉近距细节破局：幽兰纸墨冷香里漫出熟女温热体息，近距肌肤透出细腻微汗与呼吸起伏',
+        },
+    ),
+    '苏婉青': (
+        {
+            'id': 'su_upper',
+            'label': '饱满胸乳与领口阴影',
+            'cliche_re': re.compile(r'胸乳|胸口|36D|领口|深沟|起伏'),
+            'forbid_nude': True,
+            'cue': '借她倾身递物或轻喘停顿，直白写出衣料兜裹下沉甸饱满的胸乳弧度与领口随呼吸显露的雪白阴影',
+        },
+        {
+            'id': 'su_waist_hip',
+            'label': '柔腻腰窝与圆润臀腿',
+            'cliche_re': re.compile(r'腰窝|臀腿|腰身|裙摆|大腿|坐姿'),
+            'forbid_nude': True,
+            'cue': '借她落座或挪步的力学挤压，直白写出细软腰窝、圆润饱满的臀腿轮廓与贴身衣料在大腿外侧绷出的曲线',
+        },
+        {
+            'id': 'su_legs_feet',
+            'label': '柔白小腿与足尖',
+            'cliche_re': re.compile(r'小腿|膝头|脚背|足尖|脚踝|赤足'),
+            'cue': '借她偏腿坐定或起身瞬间，写出圆润膝头、柔白匀称的小腿线条与脚背微微绷起时的娇怯弧度',
+        },
+        {
+            'id': 'su_face_lip',
+            'label': '桃花眼水光与润唇香肩',
+            'cliche_re': re.compile(r'桃花眼|水光|唇瓣|耳尖|香肩|低马尾'),
+            'cue': '聚焦近距神态与肉感：低马尾扫过柔白香肩，桃花眼尾泛起湿软水光，微张润唇里压着半声轻息',
+        },
+        {
+            'id': 'su_scent_ring',
+            'label': '暖甜浴香与婚戒反差',
+            'cliche_re': re.compile(r'浴香|暖甜|婚戒|无名指|乳香|指腹'),
+            'cue': '用反差感官偷袭：暖甜浴香贴面漫开，无名指冰凉婚戒抵在软白肌肤或指尖上刺眼又亵渎',
+        },
+    ),
+    '徐念薇': (
+        {
+            'id': 'wei_upper',
+            'label': '紧致胸线与锁骨窝',
+            'cliche_re': re.compile(r'锁骨|胸线|领口|天鹅颈|胸口'),
+            'forbid_nude': True,
+            'cue': '借她抬手拂发或微倾身体，直白写出薄衣贴肤勾勒的紧致胸线、纤巧锁骨窝与细长冷白颈项',
+        },
+        {
+            'id': 'wei_waist_back',
+            'label': '纤腰与蝴蝶骨背脊',
+            'cliche_re': re.compile(r'纤腰|蝴蝶骨|背脊|肩背|腰线|高挑'),
+            'cue': '借她伸手够物或侧身停顿，直白写出高挑清瘦身段里一握纤腰、紧绷显形的蝴蝶骨与冷白背脊弧线',
+        },
+        {
+            'id': 'wei_legs',
+            'label': '修长冷白腿线与脚踝',
+            'cliche_re': re.compile(r'长腿|腿线|小腿|脚踝|裙摆|开衩'),
+            'forbid_nude': True,
+            'cue': '借她落座收腿或迈步停顿，写出裙摆或裤脚交错下若隐若现的笔直冷白长腿与细瘦匀称的脚踝线条',
+        },
+        {
+            'id': 'wei_blush_neck',
+            'label': '冷白染红与倔强下颌',
+            'cliche_re': re.compile(r'耳尖|耳垂|薄红|染红|浓睫|下唇|下颌'),
+            'cue': '抓紧冷白肌肤染红的刺眼反差：浓睫垂落间薄红从耳垂漫向颈侧，微抿下唇仍强撑清冷神色',
+        },
+        {
+            'id': 'wei_hand_scent',
+            'label': '冷白指节腕骨与皂香体温',
+            'cliche_re': re.compile(r'腕骨|指节|手指|松节油|皂香|薄茧'),
+            'cue': '用非视觉近距细节切入：清冽皂香里混出温热体温，冷白修长指节与偏凉腕骨在近距停顿微颤',
+        },
+    ),
+}
+
+
+def _build_body_lens_cue(
+    root, state, cast, text, selected, history, *,
+    visible_heroines, scene_turns=1, blocked_heroines=(),
+    intimate_active=False, contact_stopped_now=False, clock=None,
+):
+    """Paced (balanced, non-spammy) Zone 2 sensory body-lens director with 3-turn anti-repetition & attire filter."""
+    if intimate_active or contact_stopped_now or not visible_heroines:
+        return ''
+    blocked = set(blocked_heroines or ())
+    eligible = [h for h in visible_heroines if h in _HEROINE_SENSORY_LENSES and h not in blocked]
+    if not eligible:
+        return ''
+
+    scene_turns = max(1, int(scene_turns or 1))
+    sel_txt = str((selected or {}).get('text') or '') if isinstance(selected, dict) else ''
+    in_blob = f'{text or ""} {sel_txt}'.strip()
+    is_rhythm_turn = (scene_turns >= 4 and (scene_turns - 1) % 3 == 0)
+    is_kinetic_turn = (scene_turns >= 3 and _has_affirmative_match(_BODY_LENS_KINETIC_RE, in_blob))
+    if not (is_rhythm_turn or is_kinetic_turn):
+        return ''
+
+    named_in_input = [
+        h for h in eligible
+        if any(tok in in_blob for tok in dict(_HEROINE_VISUAL_ALIASES).get(h, (h,)))
+    ]
+    day_now = int(((clock or {}).get('day') if isinstance(clock, dict) else 1) or 1)
+    if len(named_in_input) == 1:
+        focus_h = named_in_input[0]
+    elif len(eligible) == 1:
+        focus_h = eligible[0]
+    else:
+        focus_h = eligible[(day_now + scene_turns) % len(eligible)]
+
+    turns = _dedupe_turns_for_visual(history)
+    last_turn = turns[-1] if turns else None
+    if last_turn:
+        # Avoid back-to-back body cue fatigue (both kinetic and rhythm turns) when the preceding turn already had rich body prose
+        last_cov = _heroine_visual_coverage([last_turn], focus_h, current_cast=cast)
+        if last_cov.get('has_body') and last_cov.get('has_sensory'):
+            return ''
+
+    # Resolve observable outfit only (avoid matching concealed underwear in summary_line)
+    outfit_blob = ''
+    att_state = 'neat'
+    try:
+        loc_now = str((state or {}).get('location') or '')
+        att_row = (((state or {}).get('intimate') or {}).get('attire') or {}).get(focus_h) or {}
+        att_state = str(att_row.get('state') or 'neat')
+        res_out = save_store.resolve_heroine_active_outfit(
+            state or {}, focus_h, root=root, location=loc_now, clock=clock,
+        )
+        outfit_blob = f"{att_row.get('outfit') or ''} {(res_out or {}).get('observable_summary') or ''}"
+    except Exception:
+        outfit_blob = ''
+
+    lenses = list(_HEROINE_SENSORY_LENSES[focus_h])
+    compat = []
+    for ln in lenses:
+        if att_state == 'nude' and ln.get('forbid_nude'):
+            continue
+        forb = ln.get('forbid_outfit_re')
+        if forb and (att_state in ('nude', 'half_undressed') or (outfit_blob and forb.search(outfit_blob))):
+            continue
+        req = ln.get('require_outfit_re')
+        if req and not (outfit_blob and req.search(outfit_blob)):
+            continue
+        compat.append(ln)
+    if not compat:
+        compat = [ln for ln in lenses if not (att_state == 'nude' and ln.get('forbid_nude'))] or lenses
+
+    recent_blob = '\n'.join(
+        str(m.get('text') or '')
+        for t in turns[-3:]
+        for m in (t.get('messages') or ())
+        if isinstance(m, dict) and m.get('kind') in ('narration', 'action')
+    )
+    hit_counts = {}
+    for ln in compat:
+        hit_counts[ln['id']] = len(ln['cliche_re'].findall(recent_blob)) if recent_blob else 0
+    min_hits = min(hit_counts.values())
+    fresh_pool = [ln for ln in compat if hit_counts[ln['id']] == min_hits]
+    picked = fresh_pool[(day_now * 7 + scene_turns) % len(fresh_pool)]
+
+    overused = [ln['label'] for ln in lenses if recent_blob and len(ln['cliche_re'].findall(recent_blob)) >= 2 and ln['id'] != picked['id']]
+    avoid_note = f"（近幕已多次写{'/'.join(overused[:2])}，本拍换切面勿复读）" if overused else ''
+    return (
+        f"【镜头切面·{focus_h}】{picked['cue']}；顺势写出你视线一顿后的空气微紧与她的无意识或察觉微反应，点到即止不列清单{avoid_note}。"
+    )
+
+
 def analyze_recent_prose_rhythm(
     history, *, current_cast=(), intimate_active=False,
     visible_heroines=None, contact_stopped=False, has_specific_visual_cue=False,
@@ -3916,17 +4122,30 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         scene_turns=scene_turns,
         blocked_heroines=_blocked_for_visual,
     )
+    _bl_cue = ''
     if _vf_cue:
         delta['visual_focus_cue'] = _vf_cue
         if _fs_txt and f'{_vf_heroine}当前穿着' in _fs_txt and '；' not in _fs_txt:
             delta.pop('daily_outfit_first_sight', None)
+    else:
+        _bl_cue = _build_body_lens_cue(
+            root, state, cast, text, selected, rhythm_hist,
+            visible_heroines=_visible_for_cue,
+            scene_turns=scene_turns,
+            blocked_heroines=_blocked_for_visual,
+            intimate_active=intimate_active_now,
+            contact_stopped_now=_contact_stopped_now,
+            clock=clock,
+        )
+        if _bl_cue:
+            delta['body_lens_cue'] = _bl_cue
     prose_hint = analyze_recent_prose_rhythm(
         analysis_hist,
         current_cast=cast,
         intimate_active=intimate_active_now,
         visible_heroines=_visible_for_cue,
         contact_stopped=_contact_stopped_now,
-        has_specific_visual_cue=bool(_vf_cue or delta.get('wardrobe_followup')),
+        has_specific_visual_cue=bool(_vf_cue or _bl_cue or delta.get('wardrobe_followup')),
     )
     if prose_hint:
         delta['fresh_detail_hint'] = prose_hint
