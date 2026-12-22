@@ -8196,6 +8196,9 @@ def _normalize_deterministic_events(state, events, *, current_day=None, active_c
     tag_aff_rep = _event_tag('AFFECTION_05')
     tag_ds_labor = _event_tag('DS_09')
     tag_ds_nap = _event_tag('DS_12')
+    tag_ds_anx = _event_tag('DS_08')
+    tag_ds_mast = _event_tag('DS_18')
+    tag_dep_mast = _event_tag('DEPRAVITY_10')
 
     insomnia_set = set(insomnia_targets or ())
     cast_set = set(active_cast) if active_cast is not None else None
@@ -8213,12 +8216,12 @@ def _normalize_deterministic_events(state, events, *, current_day=None, active_c
         a_tags = list(norm['affection_events'].get(char) or [])
         ds_tags = list(norm['ds_events'].get(char) or [])
         if offstage_char:
-            # Offstage heroines cannot trigger on-scene intimate/shame/depravity/first_triggers consumption;
-            # only overnight insomnia / nap tags remain eligible.
+            # Offstage heroines cannot trigger on-scene intimate/shame/first_triggers consumption;
+            # preserve legitimate remote-monitored solo tags (自慰/私密自渎) and overnight nap/labor/anxiety tags.
             s_tags = []
-            d_tags = []
+            d_tags = [t for t in d_tags if t == tag_dep_mast]
             a_tags = []
-            ds_tags = [t for t in ds_tags if t in (tag_ds_nap, tag_ds_labor)]
+            ds_tags = [t for t in ds_tags if t in (tag_ds_nap, tag_ds_labor, tag_ds_anx, tag_ds_mast)]
 
         # 1. 小憩单日最多1次
         if current_day and tag_ds_nap in ds_tags:

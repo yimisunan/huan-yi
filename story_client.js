@@ -20288,7 +20288,9 @@
     haptic(16);
     uiCue('choice_commit', { force: true });
     void enqueue(ready.text, ready.op || null, ready.optionId || 'CUSTOM', {
-      dailyTactic: ready.savedTactic?.stance || ''
+      dailyTactic: ready.savedTactic?.stance || '',
+      attached: ready.attached || null,
+      rawDraft: ready.rawDraft || '',
     });
   }
 
@@ -20374,13 +20376,27 @@
         if (!sealed) return;
       }
       if (!local && optionId !== 'REST' && optionId !== 'BEGIN' && !extraOpts?.bypassWager && snapshot?.preferences?.scale_wager_enabled !== false) {
-        const wagerRes = await maybeOpenScaleWager({ text, op, optionId, dailyTactic: capturedDailyTactic });
+        const wagerRes = await maybeOpenScaleWager({
+          text,
+          op,
+          optionId,
+          dailyTactic: capturedDailyTactic,
+          attached: extraOpts?.attached || null,
+          rawDraft: extraOpts?.rawDraft || '',
+        });
         if (wagerRes === 'opened') return;
         if (wagerRes === 'error') {
-          if (optionId === 'CUSTOM' && !cache.draft) {
-            cache.draft = text;
-            syncDraftInputs(text);
-            save();
+          if (optionId === 'CUSTOM') {
+            if (extraOpts?.attached && !pendingItemAttachment) {
+              pendingItemAttachment = extraOpts.attached;
+              renderSheetAttachBar();
+            }
+            const restoreTxt = String(extraOpts?.rawDraft || text || '');
+            if (restoreTxt && !cache.draft) {
+              cache.draft = restoreTxt;
+              syncDraftInputs(restoreTxt);
+              save();
+            }
           }
           controls();
           return;
@@ -20954,7 +20970,7 @@
       if ($('input')) $('input').style.height = 'auto';
       if ($('sheetInput')) $('sheetInput').style.height = 'auto';
       save();
-      void enqueue(finalText, op, optionId);
+      void enqueue(finalText, op, optionId, { attached, rawDraft });
       return;
     }
     cache.draft = '';
@@ -23484,20 +23500,30 @@
     if ($('wagerSkipBtn')) $('wagerSkipBtn').disabled = false;
     const dlg = $('wagerDialog');
     if (closeDialog && dlg?.open) closeSheetDialog(dlg);
-    if (restoreDraft && prevCtx && prevCtx.text) {
-      if (!cache.draft) {
-        cache.draft = prevCtx.text;
-        syncDraftInputs(prevCtx.text);
-        syncInputHeight($('input'));
-        save();
+    if (restoreDraft && prevCtx) {
+      let didRestore = false;
+      if (prevCtx.optionId === 'CUSTOM') {
+        if (prevCtx.attached && !pendingItemAttachment) {
+          pendingItemAttachment = prevCtx.attached;
+          renderSheetAttachBar();
+          didRestore = true;
+        }
+        const restoreTxt = String(prevCtx.rawDraft || prevCtx.text || '');
+        if (restoreTxt && !cache.draft) {
+          cache.draft = restoreTxt;
+          syncDraftInputs(restoreTxt);
+          syncInputHeight($('input'));
+          save();
+          didRestore = true;
+        }
       }
-      toast('已取消天平称重，原行动文本已退回输入框');
+      toast(didRestore ? '已取消天平称重，原行动已退回输入框' : '已取消天平称重');
       controls();
     }
     scheduleClusterIdleSeal();
   }
 
-  async function maybeOpenScaleWager({ text, op, optionId, dailyTactic = '' }) {
+  async function maybeOpenScaleWager({ text, op, optionId, dailyTactic = '', attached = null, rawDraft = '' }) {
     if (wagerBusy) return 'none';
     try {
       const selected = { segment_id: snapshot.playback.segment_id, option_id: optionId };
@@ -23515,7 +23541,7 @@
         clearTimeout(wagerRollTimer);
         wagerRollTimer = null;
       }
-      wagerCtx = { text, op, optionId, dailyTactic: stance, preview: prev, selectedStakes: [...(prev.selected_stakes || [])] };
+      wagerCtx = { text, op, optionId, dailyTactic: stance, attached, rawDraft, preview: prev, selectedStakes: [...(prev.selected_stakes || [])] };
       renderWagerDialog();
       const dlg = $('wagerDialog');
       if (dlg) {

@@ -157,17 +157,20 @@ def detect_wager_triggers(
     op_target = str(op.get('target') or op.get('heroine') or '').strip()
     if op_target in heroines:
         target = op_target
-    if not target:
+    if not target and text:
+        _direct_aliases = {
+            '沈知韫': ('沈知韫', '知韫', '母亲', '妈妈', '沈董', '董事长', '沈总', '妈'),
+            '徐念薇': ('徐念薇', '念薇', '小薇', '二姐', '姐姐', '二小姐', '姐'),
+            '苏婉青': ('苏婉青', '婉青', '嫂子', '嫂嫂', '大嫂', '少奶奶'),
+        }
+        best_pos = None
         for h in heroines:
-            if h in text:
-                target = h
-                break
-    if not target:
-        for h in heroines:
-            aliases = save_store.PERSON_REFERENCE_ALIASES.get(h, ())
-            if any(al and al in text for al in aliases):
-                target = h
-                break
+            for al in _direct_aliases.get(h, (h,)):
+                pos = text.find(al)
+                if pos != -1 and (best_pos is None or pos < best_pos[0]):
+                    best_pos = (pos, h)
+        if best_pos is not None:
+            target = best_pos[1]
     if not target and heroines:
         target = heroines[0]
 
