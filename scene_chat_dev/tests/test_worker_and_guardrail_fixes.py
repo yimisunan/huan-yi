@@ -234,6 +234,85 @@ class WorkerAndGuardrailFixesTests(unittest.TestCase):
         self.assertIn('usage(in=5000,out=1800,reason=900)', brief)
         self.assertIn('content_len=2345', brief)
 
+    def test_06_worker_control_accepts_session_pending_rollover(self):
+        import json
+        import shutil
+        import tempfile
+        import importlib.util
+        import round_runtime as rr
+        import story_service as ss
+
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td) / 'ws'
+            ws.mkdir()
+            for fname in (
+                'injection_core.py', 'story_progression.py', 'round_runtime.py',
+                'save_store.py', 'interaction_runtime.py', 'story_compiler.py',
+                'relationship_query.py', 'scene_cluster.py', 'micro_interaction.py',
+                'scale_wager.py', 'voice_director.py', '存档清理器.py', '存档开局随机盲盒.py',
+            ):
+                if (ROOT / fname).is_file():
+                    shutil.copy2(ROOT / fname, ws / fname)
+            shutil.copytree(ROOT / 'txt文件', ws / 'txt文件')
+            spec = importlib.util.spec_from_file_location('_c_wc', str(ws / '存档清理器.py'))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            mod._reset_files(ws, keep_backup=False, request_id='init-wc', scenario_id=None)
+
+            svc = ss.StoryService(ws)
+            m_obj = {
+                'key': json.dumps(['CHAT', 'antigravity', 'gemini-4-neon-high'], separators=(',', ':')),
+                'function_type': 'CHAT',
+                'provider_id': 'antigravity',
+                'provider_name': 'Antigravity',
+                'model_id': 'gemini-4-neon-high',
+                'pricing_configured': True,
+            }
+            res = svc.worker_control({
+                'runtime': {
+                    'phase': 'ready',
+                    'running': True,
+                    'busy': False,
+                    'last_error': '',
+                    'plugin_version': '2.3.5',
+                    'worker_kind': 'agy',
+                    'model': m_obj,
+                    'dual_stage': True,
+                    'session': {
+                        'policy': 'continuous',
+                        'chat_id': 'agy:live',
+                        'generation': 1,
+                        'reset_reason': '',
+                        'turn_count': 3,
+                        'max_turns': 8,
+                        'pending_rollover': True,
+                    },
+                }
+            })
+            self.assertEqual(res['active_runner'], 'agy')
+            st = svc.status()
+            self.assertTrue(st['bridge_connected'])
+            self.assertIs(st['bridge']['session']['pending_rollover'], True)
+            with self.assertRaises(rr.RoundError):
+                svc.worker_control({
+                    'runtime': {
+                        'phase': 'ready',
+                        'running': True,
+                        'busy': False,
+                        'last_error': '',
+                        'plugin_version': '2.3.5',
+                        'worker_kind': 'agy',
+                        'model': m_obj,
+                        'session': {
+                            'policy': 'continuous',
+                            'chat_id': 'agy:live',
+                            'generation': 1,
+                            'reset_reason': '',
+                            'pending_rollover': 'yes',
+                        },
+                    }
+                })
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1736,7 +1736,7 @@ class StoryService:
         if runtime.get('session') is not None:
             session = runtime['session']
             sf = {'policy', 'chat_id', 'generation', 'reset_reason'}
-            sf_opt = {'turn_count', 'max_turns'}
+            sf_opt = {'turn_count', 'max_turns', 'pending_rollover'}
             rr._keys(session, sf | sf_opt, 'session', sf)
             if session['policy'] not in ('continuous', 'service_restart', 'per_action') or type(session['generation']) is not int or session['generation'] < 0:
                 raise rr.RoundError('桥接会话状态无效')
@@ -1745,6 +1745,8 @@ class StoryService:
             for k in ('turn_count', 'max_turns'):
                 if k in session and (type(session[k]) is not int or session[k] < 0):
                     raise rr.RoundError('桥接会话计数无效')
+            if 'pending_rollover' in session and type(session['pending_rollover']) is not bool:
+                raise rr.RoundError('桥接会话切窗标记须为布尔值')
         if 'dual_stage' in runtime and type(runtime['dual_stage']) is not bool:
             raise rr.RoundError('双阶段状态须为布尔值')
         if 'auto_delete_old_chats' in runtime and type(runtime['auto_delete_old_chats']) is not bool:
