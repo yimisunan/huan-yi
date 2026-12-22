@@ -31,11 +31,43 @@ MAX_PHONE_MESSAGES_PER_GAP = 2
 MAX_PHONE_THREAD_MESSAGES = 40
 
 HEROINE_VOICE_ANCHORS = {
-    '沈知韫': '40岁徐家董事长兼徐志北生母（常住徐家主宅）；清贵克制、端庄威严却暗藏偏宠；严禁自降辈分，严守K01亡夫遗嘱绝密',
-    '苏婉青': '24岁徐家大嫂（徐承邺妻子，常住市中心顶层公寓非主宅）；温婉娴静、含蓄试探、恪守叔嫂礼法分寸；未揭穿前绝不主动交底眼线委派',
-    '徐念薇': '23岁二姐/养姐（长徐志北三岁，绝非妹妹；校外画室/美院）；明艳清冷带点娇傲、嘴硬心软；严禁自称妹妹/小妹或喊志北哥哥，未揭穿前绝不主动吐露画作赞助暗箱',
+    '沈知韫': '40岁徐家董事长兼徐志北生母（常住徐家主宅）；端庄体面、事务化客套疏离（善意冷落·玻璃墙），不主动谈公司核心事务或吐露脆弱；严禁自降辈分，严守K01亡夫遗嘱绝密',
+    '苏婉青': '24岁徐家大嫂（徐承邺妻子，常住市中心顶层公寓非主宅）；温婉周到但谨守叔嫂礼法分寸与客套防备，不无铺垫托付私事；未揭穿前绝不主动交底眼线委派',
+    '徐念薇': '23岁二姐/养姐（长徐志北三岁，绝非妹妹；校外画室/美院）；清冷干净、少废话却不失礼、绝不无铺垫脸红或撒娇；严禁自称妹妹/小妹或喊志北哥哥，未揭穿前绝不主动吐露画作赞助暗箱',
     '徐承邺': '25岁徐家养兄/大哥；沉稳克制、公事公办中带审视压迫感',
 }
+
+_HEROINE_WARMER_ANCHORS = {
+    '沈知韫': '40岁徐家董事长兼徐志北生母（常住徐家主宅）；端庄克制、威严下藏着对儿子的隐秘在意却仍守母子高墙；严禁自降辈分，严守K01亡夫遗嘱绝密',
+    '苏婉青': '24岁徐家大嫂（徐承邺妻子，常住市中心顶层公寓非主宅）；温婉柔顺、客套下渐生试探软意但仍顾忌大嫂名分与婚戒；未揭穿前绝不主动交底眼线委派',
+    '徐念薇': '23岁二姐/养姐（长徐志北三岁，绝非妹妹；校外画室/美院）；清冷克制、察觉对方并非表面顺从，言辞直白不刻意刻薄；严禁自称妹妹/小妹或喊志北哥哥，未揭穿前绝不主动吐露画作赞助暗箱',
+}
+
+
+def _voice_anchor_for_state(
+    name: str,
+    state: dict | None = None,
+    *,
+    stage_hint: str = '',
+    defense_intact: bool = True,
+) -> str:
+    """Select stage-appropriate System 1 voice anchor so early low-affection turns stay behind the glass wall."""
+    base = HEROINE_VOICE_ANCHORS.get(name, '克制自然、贴合豪门语境')
+    if name not in _HEROINE_WARMER_ANCHORS:
+        return base
+    row = None
+    if isinstance(state, dict) and state.get('panels'):
+        pmap = sc._parse_panel_map(state.get('panels'))
+        cand = pmap.get(name) if isinstance(pmap, dict) else None
+        if isinstance(cand, dict) and cand:
+            row = cand
+    if row is not None:
+        warmer = not sc.is_in_early_glass_wall(name, row)
+    else:
+        warmer = (not defense_intact) or any(
+            tok in str(stage_hint or '') for tok in ('撕扯', '深渊共犯', 'stage2', 'stage3')
+        )
+    return _HEROINE_WARMER_ANCHORS[name] if warmer else base
 
 # Patterns indicating a substantive gameplay/escalation action that MUST go to the main model
 _ESCALATION_RE = re.compile(
@@ -294,7 +326,8 @@ def build_micro_beat_prompt(
     """Construct ultra-lightweight, zero-secret System 1 prompt for 1-2s fast reaction."""
     cast_lines = []
     for name in cast:
-        anchor = HEROINE_VOICE_ANCHORS.get(name, '克制自然、贴合豪门语境')
+        sh = (stage_hints or {}).get(name, '') if isinstance(stage_hints, dict) else ''
+        anchor = _voice_anchor_for_state(name, state, stage_hint=sh, defense_intact=(not intimate_active))
         cast_lines.append(f'- {name}：{anchor}')
     secret_rule, unlocked_notes = _build_secret_guard_clause(root, secrets_unlocked)
     sys_prompt = (
@@ -688,8 +721,9 @@ def build_phone_reply_prompt(
     root: Path | str | None = None,
     secrets_unlocked: tuple[str, ...] = (),
     stage_hint: str = '',
+    state: dict | None = None,
 ) -> tuple[str, str]:
-    anchor = HEROINE_VOICE_ANCHORS.get(contact, '得体克制')
+    anchor = _voice_anchor_for_state(contact, state, stage_hint=stage_hint, defense_intact=defense_intact)
     if root is not None:
         secret_rule, unlocked_notes = _build_secret_guard_clause(root, secrets_unlocked)
     else:

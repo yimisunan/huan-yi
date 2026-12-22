@@ -5110,6 +5110,7 @@ class StoryService:
                 root=self.root,
                 secrets_unlocked=secrets_unlocked,
                 stage_hint=stage_hint_ph,
+                state=bundle_state,
             )
         fast_ch = self._fast_lane_channel()
         try:

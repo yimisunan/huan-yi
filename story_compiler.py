@@ -1008,9 +1008,9 @@ def _biz_sense_desc(biz, has_leverage_plus=False):
         return '成为变量(可动用商业杠杆)'
     if biz >= 30:
         return '可参与非机密决策讨论'
-    if biz >= 10:
-        return '商业入门'
-    return '商业外行(初阶观察阶段)'
+    if biz >= 15:
+        return '商业入门(初露观察力，偶可旁听外围风声但尚无核心决策席位)'
+    return '商业外行(初阶观察阶段；未显商业实绩前，沈知韫与公司人士本能将其视作普通在校生，不主动征询公司决策、谈论核心并购或敞开密件，插嘴时礼貌岔回生活与学业)'
 
 
 def compile_breakout_hint(memory_text):
@@ -1366,6 +1366,33 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         tipsy_map_sc = intl.get('tipsy_turns') if isinstance(intl.get('tipsy_turns'), dict) else {}
         tipsy_t_sc = max(0, _safe_int(tipsy_map_sc.get(name), 0))
         wd_turns_sc, _wd_slot_sc = _safe_slot_turns(intl.get('withdrawal_tracker'), name)
+
+        # Pure qualitative relationship warmth & glass-wall anchor (suppressed during active intimacy/afterglow/high arousal)
+        glass_wall_suppressed = bool(
+            remote or intl.get('scene_active') or ag_turns_sc > 0 or wd_turns_sc > 0 or ac_sh_val >= 45 or desire >= 50
+        )
+        if not glass_wall_suppressed:
+            host_biz_sc = _int_stat((panel_map.get('系统宿主') or {}).get('商业嗅觉', '0'), 0)
+            if name == '沈知韫':
+                if is_in_early_glass_wall(name, stats):
+                    if host_biz_sc >= 30:
+                        core_parts.append('维持十二年习惯的客套体面与母子情感距离（善意冷落·玻璃墙），虽已开始正视其处事眼界，私下仍不轻易卸防吐露脆弱')
+                    else:
+                        core_parts.append('维持十二年习惯的客套体面与事务化关怀（善意冷落·玻璃墙），视志北为无需操心的后辈局外人，不主动吐露压力或平级谈公事')
+                elif aff < 75 and shame >= 80 and dep < 15:
+                    core_parts.append('客套外壳略有松动，偶有审视停顿但仍死守母职体面距离，不轻易卸防')
+                elif aff >= 75 and shame >= 75 and dep < 20:
+                    core_parts.append('开始正视志北的分量，防线内藏隐秘在意却仍紧绷母子礼法高墙')
+            elif name == '苏婉青':
+                if is_in_early_glass_wall(name, stats):
+                    core_parts.append('谨守大嫂礼数与客套周到，骨子里仍存试探防备，不主动托付私事或交底')
+                elif aff < 68 and shame >= 75 and dep < 15:
+                    core_parts.append('客套下微生松动与试探好感，但仍被婚戒与大房名分束缚')
+            elif name == '徐念薇':
+                if is_in_early_glass_wall(name, stats):
+                    core_parts.append('保持干净清冷的疏离距离，视作同住屋檐下少交集的弟弟，绝不无铺垫脸红或交底')
+                elif aff < 65 and shame >= 75 and dep < 15:
+                    core_parts.append('察觉他并非表面那般顺从，维持克制观望与淡然分寸')
         ctrl_map_sc = intl.get('control') if isinstance(intl.get('control'), dict) else {}
         ctrl_val = int(ctrl_map_sc.get(name, save_store.DEFAULT_HEROINE_CONTROL.get(name, -30)))
         phys_pre_sc = ((state or {}).get('physiology') or {}).get(name) or {}
@@ -3087,9 +3114,10 @@ def analyze_recent_prose_rhythm(
 
 
 _PROTAGONIST_WOUND_MOTIF_RE = re.compile(
-    r'十二年.*?(?:冷落|疏离|欠|委屈|错配|透明|隐形)|'
-    r'(?:撕碎|扯下|剥开|撕开).*?(?:面具|冷壳|外壳|伪装|神像|体面)|'
-    r'(?:病态|扭曲|阴暗|偏执).*?(?:占有|独占|执念|贪念|快感|拉扯)|'
+    r'十二年.*?(?:冷落|疏离|欠|委屈|错配|透明|隐形|寄人篱下|孤寂|空洞)|'
+    r'(?:寄人篱下|借住客|静默空洞|静默孤寂|玻璃墙|疏离墙|冷清感|偏执暗流|占有躁动)|'
+    r'(?:撕碎|扯下|剥开|撕开|撕破).*?(?:面具|冷壳|外壳|伪装|神像|体面|玻璃墙|疏离墙)|'
+    r'(?:病态|扭曲|阴暗|偏执).*?(?:占有|独占|执念|贪念|快感|拉扯|暗流)|'
     r'(?:只属于我|眼里只有我|独属于我|归我一人|分走她的目光|欠我的母爱|独占欲|占有欲)|'
     r'(?:掠夺|抢走|夺走).*?(?:养兄|大哥|承邺|领地|所有物)|'
     r'(?:拉|拖).{0,10}(?:清醒者|她).{0,6}(?:一同坠落|共坠|泥潭|下水|堕落|深渊)|'
@@ -3130,6 +3158,25 @@ _TABOO_FRICTION_TEXTS = {
     '苏婉青': '大嫂名分、无名指婚戒与承邺阴影悬在身侧，温软周旋下藏着偷情心虚与贪恋反差',
     '徐念薇': '姐弟名分与清冷洁癖如镜悬顶，清醒看穿伪装却逃不开近距体温拉扯',
 }
+_NEGLECT_EMPATHY_PROBE_RE = re.compile(
+    r'早点睡|别操心|放那儿|放桌角|回房|卡里|生活费|陈姨|大少爷|你哥|承邺|忙着呢|接电话|打断|没抬头|透明|客气|没事|顺心|打发|不懂|外行'
+)
+_NEGLECT_EMPATHY_CUES = {
+    '沈知韫': '【主角隐形人共情刺点】撞见她挑不出半分错处的客气敷衍或注意力顺手切回公事与养兄，[N]/[T:徐志北]可一瞬写出十二年寄人篱下般的静默空洞——习惯性放轻脚步、像借住客的微顿，以及冷寂之下悄然发紧的偏执暗流（点到即止，表层保持沉稳，立场全归玩家）。',
+    '苏婉青': '【主角隐形人共情刺点】在这栋人人按体面规矩运转的豪宅里，她周到却隔着大嫂礼数与婚戒的距离，[N]/[T:徐志北]可一瞬掠过十二年始终被隔在家庭核心之外的静默孤寂与微妙占有躁动（点到即止，表层从容，立场全归玩家）。',
+    '徐念薇': '【主角隐形人共情刺点】面对她干净却毫无温度的疏离目光，[N]/[T:徐志北]可一瞬闪过屋檐下十二年彼此陌生的冷清感，以及想撕破这份疏离墙的微弱执念（点到即止，不抢玩家决定）。',
+}
+_EARLY_GLASS_WALL_AFF = {'沈知韫': 65, '苏婉青': 55, '徐念薇': 50}
+
+
+def is_in_early_glass_wall(name, panel_row):
+    """Single source of truth for whether a heroine is still in her early glass-wall phase."""
+    if name not in _EARLY_GLASS_WALL_AFF or not isinstance(panel_row, dict) or not panel_row:
+        return False
+    aff = _safe_int(panel_row.get('好感'), 0)
+    dep = _safe_int(panel_row.get('堕落'), 0)
+    sha = _safe_int(panel_row.get('羞耻'), 100)
+    return bool(aff < _EARLY_GLASS_WALL_AFF[name] and dep < 10 and sha >= 85)
 _WOUND_TRIGGER_RULES = (
     (
         '沈知韫',
@@ -3234,7 +3281,8 @@ def _build_taboo_friction_anchor(heroines_here, intl_now, panel_map, turn_probe_
 
 
 def _build_protagonist_wound_trigger(heroines_here, turn_probe_text, history_turns, *,
-                                     location='', scene_turns=1, panel_map=None, is_single=False):
+                                     location='', scene_turns=1, panel_map=None, is_single=False,
+                                     intimate_active=False):
     if not heroines_here:
         return ''
     recent_turns = [t for t in (history_turns or ()) if isinstance(t, dict)][-2:]
@@ -3255,6 +3303,13 @@ def _build_protagonist_wound_trigger(heroines_here, turn_probe_text, history_tur
     for h_name, rx, cue in ordered_rules:
         if h_name not in heroines_here:
             continue
+        p_row = (panel_map or {}).get(h_name) if isinstance(panel_map, dict) else None
+        is_early_wall = (not intimate_active) and is_in_early_glass_wall(h_name, p_row)
+        if is_early_wall and _has_affirmative_match(_NEGLECT_EMPATHY_PROBE_RE, probe):
+            empathy_cue = _NEGLECT_EMPATHY_CUES.get(h_name, cue)
+            if is_single:
+                return empathy_cue.replace('[N]/[T:徐志北]', 'narration/thought(speaker=="徐志北")')
+            return empathy_cue
         if _has_affirmative_match(rx, probe):
             if is_single:
                 return cue.replace('[T:徐志北]', 'thought(speaker=="徐志北")')
@@ -3902,7 +3957,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             _wound_cue = _build_protagonist_wound_trigger(
                 _heroines_here, turn_probe_text, analysis_hist,
                 location=location, scene_turns=scene_turns, panel_map=_panel_map_z2,
-                is_single=is_single,
+                is_single=is_single, intimate_active=intimate_active_now,
             )
             if _wound_cue:
                 delta['protagonist_wound_trigger'] = _wound_cue
@@ -4959,7 +5014,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '7. operation：requested非空未拒原样返回（拒写""在handoff说明）；空但含free_text_item_hint且正文确动用按hint补发；均无写""（正文误写动用禁补发，记quality_flags:"premature_item_use:<名>"）。同(group,target)禁重复标签。\n'
             '8. checks：禁增basis等未知键，仅intent/knowledge/action/pace四条单行依据，禁“已读取/通过/同上”。intent仅据player_input与selection。action分清请求、实际结果、人物自主行为和外部事件；导演事件与推断不归玩家。\n'
             '9. quality_flags：无问题[]；违括号显形/未授权反派滤镜/擅自代做重大决定或物理升级/选项同质化(对照prev_turn_brief.prev_options记"option_stagnation")简列（按context.protagonist_style核对：natural允2～4来回口语与1～3条[T:徐志北]，faithful≤5句，silent禁[D:徐志北]；连带动作/生理反应及对三女主的三向禁忌暗涌念头不算代打或反派滤镜）；'
-            '对照persona_anchors，仅对有依据的身份、辈分、认知或决定权矛盾报告"persona_ooc:<角色>:<≤24字>"。温和、主动、求助、拒绝、改口本身不是失真；'
+            '对照persona_anchors，仅对有依据的身份、辈分、认知或决定权矛盾报告"persona_ooc:<角色>:<≤24字>"。常规转暖或拒/改口非失真，但按persona_anchors核验初期无铺垫热络/求助/谈商；'
             '暗线穿帮对照unlocked_secrets（INTEL-001=深圳走账/沈,INTEL-002=眼线/苏,INTEL-003=并购漏洞/承邺,SECRET-XNW-PAINTING=蒙布旧画/念薇）记"secret_premature_leak:<角色>:<≤24字>"（知情者自身[T:]不算穿帮）。\n'
             '10. 任务续接与道具增量：仅context.cost_preview.kind=="action"且(context.tasks.current空或status=="已完成")时，'
             '据task_whitelist_current续接1新任务入resolution.task：'
@@ -5041,11 +5096,18 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         '徐念薇': '23岁二姐/养姐(长志北3岁禁称妹妹)·校外工作室',
         '徐承邺': '25岁养兄/大哥(苏婉青之夫)·不知K01',
     }
+    s2_panel_map = _parse_panel_map((state or {}).get('panels'))
+    host_biz_s2 = _safe_int((s2_panel_map.get('系统宿主') or {}).get('商业嗅觉'), 0)
     persona_anchors = {}
     for cname in cast_s2:
         if isinstance(vb_map, dict) and isinstance(vb_map.get(cname), dict):
             id_note = f"{role_identity_s2[cname]}｜" if cname in role_identity_s2 else ''
-            persona_anchors[cname] = f"{id_note}{vb_map[cname].get('style', '')}｜{vb_map[cname].get('daily_hint', '')}"
+            p_row_s2 = s2_panel_map.get(cname) if isinstance(s2_panel_map.get(cname), dict) else None
+            if cname in _EARLY_GLASS_WALL_AFF and p_row_s2 is not None and not is_in_early_glass_wall(cname, p_row_s2):
+                persona_anchors[cname] = f"{id_note}已越过初期疏离，正常转暖、试探或求助非失真，仅核验身份/辈分/认知矛盾。"
+            else:
+                biz_tag = '（主角商嗅尚低未显实绩）' if (cname == '沈知韫' and host_biz_s2 < 15) else ''
+                persona_anchors[cname] = f"{id_note}{vb_map[cname].get('style', '')}{biz_tag}｜{vb_map[cname].get('daily_hint', '')}"
     unlocked_s2 = sorted({
         str(x).strip()
         for x in (((state or {}).get('mechanics') or {}).get('secrets_unlocked') or ())
@@ -6241,7 +6303,15 @@ def _clean_preview_line(text):
     return re.sub(r'\s+', ' ', cleaned).strip()
 
 
-def extract_settlement_review_signals(root, quality_flags, *, secrets_unlocked=()):
+_OOC_HARSHNESS_NITPICK_RE = re.compile(
+    r'(?:过于|太|态度|语气|显得|表现得)?(?:不够刻薄|没有冷嘲|不够带刺|没有羞辱|不够尖酸|会开玩笑|愿意认错|主动道歉|不够强势|没有试探)'
+)
+_OOC_WARMTH_DRIFT_RE = re.compile(
+    r'(?:过于|太|态度|语气|显得|表现得)?(?:温柔|温和|主动|热情|友好|不够冷淡|不够冷艳|不够疏离|主动求助)'
+)
+
+
+def extract_settlement_review_signals(root, quality_flags, *, secrets_unlocked=(), panels=None):
     """Extract Tier-2 review signals reported by Stage 2 quality_flags (persona_ooc / secret_premature_leak)."""
     if not isinstance(quality_flags, (list, tuple)) or not quality_flags:
         return []
@@ -6249,6 +6319,7 @@ def extract_settlement_review_signals(root, quality_flags, *, secrets_unlocked=(
     reg_secrets = guard_reg.get('secrets') if isinstance(guard_reg, dict) else {}
     vb_map = guard_reg.get('voice_budgets') if isinstance(guard_reg, dict) else {}
     unlocked = {str(x).strip() for x in (secrets_unlocked or ()) if str(x).strip()}
+    panel_dict = _parse_panel_map(panels) if panels else {}
     out = []
     for raw in quality_flags:
         if not isinstance(raw, str):
@@ -6259,8 +6330,17 @@ def extract_settlement_review_signals(root, quality_flags, *, secrets_unlocked=(
         tag = m.group(1).lower()
         char = m.group(2).strip()
         reason = m.group(3).strip().rstrip('。；;')[:40]
-        if (tag == 'persona_ooc' and char in PEOPLE and re.fullmatch(r'(?:过于|太|态度|语气|显得|表现得)?(?:温柔|温和|主动|热情|友好|会开玩笑|不够冷淡|不够冷艳|没有冷嘲|不够带刺|主动求助|愿意认错|主动道歉|不够强势|没有试探)', reason)):
-            continue
+        if tag == 'persona_ooc' and char in PEOPLE:
+            if _OOC_HARSHNESS_NITPICK_RE.fullmatch(reason):
+                continue
+            if _OOC_WARMTH_DRIFT_RE.fullmatch(reason):
+                p_row = panel_dict.get(char) if isinstance(panel_dict.get(char), dict) else None
+                if p_row is None:
+                    # Legacy caller without panels: preserve backward-compatible suppression
+                    continue
+                # Suppress warmth-drift complaints only AFTER the heroine has left her early glass-wall phase
+                if not is_in_early_glass_wall(char, p_row):
+                    continue
         if tag == 'secret_premature_leak':
             is_k01_reason = bool(reason and ('K01' in reason.upper() or '遗嘱' in reason or '继承' in reason or '瑞士' in reason))
             rel_metas = [

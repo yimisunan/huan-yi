@@ -4733,6 +4733,7 @@ def assemble(story, key, job, result, context, audit):
     s2_signals = sc.extract_settlement_review_signals(
         story.root, extra_audit.get('quality_flags') or (),
         secrets_unlocked=effective_unlocked,
+        panels=bundle_state.get('panels'),
     )
     all_review_signals = guard_signals + s2_signals
     if all_review_signals:

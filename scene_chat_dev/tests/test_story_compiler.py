@@ -962,7 +962,7 @@ class StoryCompilerTests(unittest.TestCase):
 
         # 1. Opening baselines & leverage_charges persistence roundtrip
         st0 = save_store.default_state()
-        self.assertEqual(st0['panels']['沈知韫']['好感'], 82)
+        self.assertEqual(st0['panels']['沈知韫']['好感'], 52)
         self.assertEqual(st0['panels']['沈知韫']['羞耻'], 100)
         self.assertEqual(st0['panels']['徐念薇']['羞耻'], 96)
         self.assertEqual(st0['panels']['苏婉青']['羞耻'], 92)
@@ -2363,6 +2363,90 @@ class StoryCompilerTests(unittest.TestCase):
             operation_context={'requested': move_op, 'detail': {'kind': 'move_player', 'companions': ['徐念薇']}},
         ))
         self.assertNotIn('scene_entry_residue', delta_arr)
+
+    def test_day1_glass_wall_brief_business_barrier_and_neglect_empathy_wound(self):
+        import copy
+        import save_store
+
+        st0 = save_store.default_state()
+        mem0 = save_store.render_memory_txt(st0, save_store.default_layers())
+        view0 = {
+            'location': '徐家主宅',
+            'cast': ['沈知韫', '苏婉青', '徐念薇'],
+            'panels': [
+                '[系统宿主] 积分 0 | 经验值 0 | 体力 100 | 魅力 70 | 商业嗅觉 0',
+                '[沈知韫] 好感 52 | 堕落 0 | 欲望 0 | 羞耻 100 | 体力 100 | 被动 Lv.0',
+                '[苏婉青] 好感 40 | 堕落 0 | 欲望 0 | 羞耻 92 | 体力 100 | 被动 Lv.0',
+                '[徐念薇] 好感 30 | 堕落 0 | 欲望 0 | 羞耻 96 | 体力 100 | 被动 Lv.0',
+            ],
+            'presence': st0['presence'],
+            'intimate': st0['intimate'],
+            'mechanics': st0['mechanics'],
+            'npc_mind': st0['npc_mind'],
+        }
+        brief = sc.compile_state_qualitative_brief(view0, mem0)
+        self.assertIn('善意冷落·玻璃墙', brief)
+        self.assertIn('谨守大嫂礼数与客套周到', brief)
+        self.assertIn('保持干净清冷的疏离距离', brief)
+        self.assertIn('未显商业实绩前，沈知韫与公司人士本能将其视作普通在校生', brief)
+        self.assertNotIn('好感52', brief)
+
+        # Business barrier lifts cleanly once host_biz >= 30
+        self.assertNotIn('普通在校生', sc._biz_sense_desc(30))
+        self.assertIn('非机密决策讨论', sc._biz_sense_desc(30))
+
+        # Early glass-wall neglect empathy wound triggers before high-aggression predation cue
+        pmap_early = {'沈知韫': {'好感': '52', '堕落': '0', '羞耻': '100'}}
+        cue_emp = sc._build_protagonist_wound_trigger(
+            ['沈知韫'], '她客气叮嘱早点睡，公司的事别操心', [], panel_map=pmap_early,
+        )
+        self.assertIn('主角隐形人共情刺点', cue_emp)
+
+        # Adversarial 1: 2-turn cooldown catches neglect-empathy motifs & intimate_active suppresses neglect cue
+        hist_emp = [{'sequence': 1, 'messages': [{'kind': 'narration', 'text': '像借住客般静默空洞，玻璃墙后偏执暗流悄然发紧。'}]}]
+        self.assertEqual(
+            sc._build_protagonist_wound_trigger(['沈知韫'], '早点睡吧', hist_emp, panel_map=pmap_early),
+            '',
+        )
+        self.assertNotIn(
+            '主角隐形人共情刺点',
+            sc._build_protagonist_wound_trigger(['沈知韫'], '早点睡吧', [], panel_map=pmap_early, intimate_active=True),
+        )
+
+        # Adversarial 2: Active intimacy/afterglow suppresses cold glass-wall text; high biz>=30 drops business-outsider subclause
+        st_intl = copy.deepcopy(view0)
+        st_intl['intimate'] = copy.deepcopy(st0['intimate'])
+        st_intl['intimate']['scene_active'] = True
+        st_intl['intimate']['afterglow_window']['沈知韫'] = {'turns': 2, 'fluid_relief_grace': False, 'orgasm_count': 1}
+        brief_intl = sc.compile_state_qualitative_brief(st_intl, mem0)
+        self.assertNotIn('善意冷落·玻璃墙', brief_intl)
+
+        st_hibiz = copy.deepcopy(view0)
+        st_hibiz['panels'][0] = '[系统宿主] 积分 50 | 经验值 20 | 体力 100 | 魅力 70 | 商业嗅觉 80'
+        brief_hibiz = sc.compile_state_qualitative_brief(st_hibiz, mem0)
+        self.assertIn('善意冷落·玻璃墙', brief_hibiz)
+        self.assertNotIn('视志北为无需操心的后辈局外人', brief_hibiz)
+
+        # Adversarial 3: Stage 2 persona_anchors adapts dynamically once heroine exits early glass wall
+        proj_s2 = {'text': '【L1】测试', 'current': None, 'index': [], 'transfers': {}}
+        spec_early = sc.build_settlement_spec(
+            ROOT, view0, proj_s2, '看看周围', None, None, None,
+            {'before': 100, 'kind': 'action'}, {'clock': {'day': 1, 'time': '22:40'}, 'action_index': 1},
+            mem0, {'kind': 'action'}, {'format': 'json'}, None,
+        )
+        self.assertLess(len(spec_early['system_prompt']), 10600)
+        self.assertIn('低好感期', spec_early['user_context']['persona_anchors']['沈知韫'])
+        self.assertIn('主角商嗅尚低', spec_early['user_context']['persona_anchors']['沈知韫'])
+
+        view_late = copy.deepcopy(view0)
+        view_late['panels'][1] = '[沈知韫] 好感 85 | 堕落 20 | 欲望 40 | 羞耻 60 | 体力 100 | 被动 Lv.2'
+        spec_late = sc.build_settlement_spec(
+            ROOT, view_late, proj_s2, '聊聊近况', None, None, None,
+            {'before': 100, 'kind': 'action'}, {'clock': {'day': 4, 'time': '20:00'}, 'action_index': 5},
+            mem0, {'kind': 'action'}, {'format': 'json'}, None,
+        )
+        self.assertNotIn('低好感期', spec_late['user_context']['persona_anchors']['沈知韫'])
+        self.assertIn('已越过初期疏离', spec_late['user_context']['persona_anchors']['沈知韫'])
 
 
 if __name__ == '__main__':

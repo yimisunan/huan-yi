@@ -936,7 +936,7 @@
       "once": true,
       "seed_to_add": null,
       "requires_seed": "SEED-MA-RUMOR",
-      "objective_event": "董事长助理敲门送进一份标着「外地并购案风控异议」的红签夹，提醒沈知韫二十分钟后风控部要当面陈述底稿里的异常项；沈知韫目光沉静地翻开第一页，余光却极自然地扫过站在一旁的徐志北。"
+      "objective_event": "董事长助理敲门送进一份标着「外地并购案风控异议」的红签夹，提醒沈知韫二十分钟后风控部要当面陈述底稿里的异常项；沈知韫目光沉静地翻开第一页眉头微蹙，顺手合上封皮，显然没打算让一旁的徐志北过问公司核心事务。"
     },
     {
       "id": "BEAT-T2-UNIV-SENIOR-VISIT",
@@ -2096,7 +2096,7 @@
       "min_depravity": 0,
       "requires_unrelieved": false,
       "requires_door_catch": false,
-      "weight": 12,
+      "weight": 8,
       "cooldown": 10,
       "once": false,
       "seed_to_add": null,
@@ -2127,12 +2127,12 @@
       "min_depravity": 0,
       "requires_unrelieved": false,
       "requires_door_catch": false,
-      "weight": 12,
+      "weight": 8,
       "cooldown": 10,
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "沈知韫俯身同徐志北核对纸面细节起身瞬间，鬓边垂落的一缕黑发与细银发夹不巧勾进了徐志北的袖扣里——她被迫停在半寸之内微微偏头，呼吸与清冷颈香直接扫过耳廓与锁骨，两人一时谁也不敢贸然扯开。",
+      "objective_event": "沈知韫俯身拾取桌沿纸页起身瞬间，鬓边垂落的一缕黑发与细银发夹不巧勾进了徐志北的袖扣里——她被迫停在半寸之内微微偏头，呼吸与清冷颈香直接扫过耳廓与锁骨，两人一时谁也不敢贸然扯开。",
       "motif": "hair_clasp"
     },
     {
@@ -2526,7 +2526,7 @@
       ],
       "min_vigilance": 0,
       "min_biz": 0,
-      "min_affection": 25,
+      "min_affection": 58,
       "max_shame": 100,
       "min_desire": 0,
       "min_depravity": 0,
@@ -2537,7 +2537,7 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "办公室暖气渐足，沈知韫俯身核对案头摊开的并购蓝图时，指尖顺手解开了收腰白衬衫最上面一颗扣子——微倾的姿态令雪白锁骨与紧绷衣襟下若隐若现的饱满沟壑直接落进你的平视视线，冷调幽兰香混着温热体温扑面而来；她抬眼撞见你的目光，嘴角挑起一丝若有若无的笑意却没有立刻合拢领口。",
+      "objective_event": "办公室暖气渐足，沈知韫俯身核对案头摊开的并购蓝图时，指尖顺手解开了收腰白衬衫最上面一颗扣子——微倾的姿态令雪白锁骨与紧绷衣襟下若隐若现的饱满沟壑直接落进你的平视视线，冷调幽兰香混着温热体温扑面而来；她察觉你视线停留后微微一顿，淡然别过目光去拿文件却未立刻合拢领口。",
       "motif": "wardrobe_slip"
     },
     {
@@ -2739,7 +2739,7 @@
       ],
       "min_vigilance": 0,
       "min_biz": 0,
-      "min_affection": 25,
+      "min_affection": 58,
       "max_shame": 100,
       "min_desire": 0,
       "min_depravity": 0,
@@ -2750,7 +2750,7 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "沈知韫连看几份细字密件有些乏眼，摘下无框细边眼镜捏着眉心，顺手把文件往你这边挪近半尺让你凑近替她核对一行小字——她微倾的肩线瞬间压进半步之内，幽兰冷香混着温热体温扑面而来，领口随俯身微敞露出一截冷白锁骨。"
+      "objective_event": "沈知韫连看几份细字行程单有些乏眼，摘下无框细边眼镜捏着眉心，顺手把物业日程表往你这边挪近半尺让你替她看一眼落款日期——她微倾的肩线瞬间压进半步之内，幽兰冷香混着温热体温扑面而来，领口随俯身微敞露出一截冷白锁骨。"
     },
     {
       "id": "BEAT-T2-EROTIC-SHEN-BELT-TIGHT",

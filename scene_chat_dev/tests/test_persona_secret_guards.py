@@ -486,6 +486,72 @@ class PersonaAndSecretGuardTests(unittest.TestCase):
             self.assertNotIn('烟草', desc, f'Residue {key} violates no-smoking lore')
             self.assertNotIn('吸烟', desc, f'Residue {key} violates no-smoking lore')
 
+    def test_09_glass_wall_ooc_restoration_fast_voice_and_opening_hygiene(self):
+        import copy
+        import micro_interaction as mi
+        import save_store
+
+        # 1. Stage 2 OOC warmth-drift is NOT silently swallowed during early glass-wall phase,
+        #    while harshness nitpicks remain suppressed & post-glass-wall warmth is allowed.
+        st0 = save_store.default_state()
+        self.assertEqual(st0['panels']['沈知韫']['好感'], 52)
+        s2_early = sc.extract_settlement_review_signals(
+            self.tmp,
+            [
+                'persona_ooc:沈知韫:过于温柔',
+                'persona_ooc:沈知韫:主动求助',
+                'persona_ooc:沈知韫:不够刻薄',
+            ],
+            secrets_unlocked=(),
+            panels=st0['panels'],
+        )
+        reasons_early = [s['reason'] for s in s2_early]
+        self.assertIn('过于温柔', reasons_early)
+        self.assertIn('主动求助', reasons_early)
+        self.assertNotIn('不够刻薄', reasons_early)
+
+        st_warm = copy.deepcopy(st0)
+        st_warm['panels']['沈知韫']['好感'] = 72
+        s2_later = sc.extract_settlement_review_signals(
+            self.tmp,
+            ['persona_ooc:沈知韫:过于温柔', 'persona_ooc:沈知韫:主动求助'],
+            secrets_unlocked=(),
+            panels=st_warm['panels'],
+        )
+        self.assertEqual(s2_later, [])
+
+        # 2. System 1 fast-path voice anchors stay behind the glass wall at Day 1,
+        #    tolerate list-form panels / empty-string shame / fallback stage_hint without crashing
+        shen_early = mi._voice_anchor_for_state('沈知韫', st0)
+        wei_early = mi._voice_anchor_for_state('徐念薇', st0)
+        self.assertIn('善意冷落·玻璃墙', shen_early)
+        self.assertNotIn('暗藏偏宠', shen_early)
+        self.assertNotIn('嘴硬心软', wei_early)
+        shen_later = mi._voice_anchor_for_state('沈知韫', st_warm)
+        self.assertIn('隐秘在意', shen_later)
+        # List-form panels, empty-string shame, and empty-dict fallback
+        self.assertIn('隐秘在意', mi._voice_anchor_for_state('沈知韫', {'panels': ['[沈知韫] 好感 80 | 堕落 15 | 羞耻 60']}))
+        self.assertIn('善意冷落·玻璃墙', mi._voice_anchor_for_state('沈知韫', {'panels': {'沈知韫': {'好感': '52', '堕落': '', '羞耻': ''}}}))
+        self.assertIn('隐秘在意', mi._voice_anchor_for_state('沈知韫', {}, stage_hint='撕扯', defense_intact=False))
+        # List-form panels also work in extract_settlement_review_signals
+        s2_list_early = sc.extract_settlement_review_signals(
+            self.tmp, ['persona_ooc:沈知韫:过于温柔'], secrets_unlocked=(),
+            panels=['[沈知韫] 好感 52 | 堕落 0 | 羞耻 100'],
+        )
+        self.assertEqual([s['reason'] for s in s2_list_early], ['过于温柔'])
+
+        # 3. All 12 openings purged of premature warmth, Day-1 biz=0 omniscience & private-thought leaks
+        self.assertNotIn('华南线', opening.OPENING_CHOICES['zhiyun_rain_aftermath'][0])
+        self.assertNotIn('过桥款', opening.OPENING_THOUGHTS['duo_shen_su_tea'][1])
+        all_opening_txt = '\n'.join([
+            *(s['l1_body'] for s in opening.SCENARIOS),
+            *(t[1] for t in opening.OPENING_THOUGHTS.values()),
+            *(ln[2] for ln in opening.OPENING_LINES.values()),
+            *('\n'.join(opts) for opts in opening.OPENING_CHOICES.values()),
+        ])
+        for bad_warm in ('母子暗中对表', '你消息灵通', '跟妈说说，你这手暗棋', '叫我做什么都认了', '耳根怎么反倒发烫了'):
+            self.assertNotIn(bad_warm, all_opening_txt)
+
 
 if __name__ == '__main__':
     unittest.main()
