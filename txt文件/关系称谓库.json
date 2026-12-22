@@ -389,9 +389,7 @@
         "intimate": []
       },
       "address": {
-        "formal": [
-          "丈夫"
-        ],
+        "formal": [],
         "relaxed": [
           "老公"
         ],
@@ -410,9 +408,7 @@
         "intimate": []
       },
       "address": {
-        "formal": [
-          "妻子"
-        ],
+        "formal": [],
         "relaxed": [
           "老婆"
         ],
@@ -460,12 +456,8 @@
         "intimate": []
       },
       "address": {
-        "formal": [
-          "儿媳"
-        ],
-        "relaxed": [
-          "儿媳"
-        ],
+        "formal": [],
+        "relaxed": [],
         "business": [],
         "intimate": []
       }
@@ -640,12 +632,8 @@
         "intimate": []
       },
       "address": {
-        "formal": [
-          "小姑"
-        ],
-        "relaxed": [
-          "小姑"
-        ],
+        "formal": [],
+        "relaxed": [],
         "business": [],
         "intimate": []
       }

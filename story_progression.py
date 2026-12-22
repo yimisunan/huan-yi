@@ -5009,7 +5009,7 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate):
             matched.append(row)
     touch = [r for r in matched if r['kind']=='touch']
     rank = max((r['rank'] for r in touch),default=0)
-    limit = 4 if category=='C' else (2 if category=='B' else 1) if intimate else 0
+    limit = 4 if category=='C' else ((2 if category=='B' else 1) if intimate else 0)
     release = any(engine.release_fact(r) for r in touch)
     levels = [engine._event_tag(f'SHAME_{n:02d}') for n in range(1,5)]
     senses = [engine._event_tag(f'DS_{n:02d}') for n in range(1,4)]

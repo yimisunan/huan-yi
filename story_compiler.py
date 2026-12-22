@@ -260,6 +260,21 @@ def compile_relationships(root, cast, references=()):
         fact for fact in data['facts'].values()
         if isinstance(fact.get('known_by'), list)
     ]
+    secret_per_entry = []
+    for fact in secret_entries:
+        sec_text = str(fact.get('text') or '').strip()
+        if not sec_text:
+            continue
+        k_set = set(fact.get('known_by') or ())
+        holders = [p for p in participants if p in k_set]
+        if not holders:
+            continue
+        unk_here = [p for p in sorted(related) if p not in k_set]
+        secret_per_entry.append({
+            'text': sec_text,
+            'known_only_by': holders,
+            'unknown_by_related': unk_here,
+        })
     for person in participants:
         secrets = [
             fact['text'] for fact in secret_entries
@@ -304,6 +319,7 @@ def compile_relationships(root, cast, references=()):
         'secret_boundaries': {
             'known_only_by': known_by,
             'unknown_by_present': unknown_by_present,
+            'entries': secret_per_entry,
         },
         'beliefs': beliefs,
         'forms': forms,
@@ -332,7 +348,16 @@ def _render_relationships_for_zone1(rels):
     sb = rels.get('secret_boundaries') if isinstance(rels.get('secret_boundaries'), dict) else {}
     known_only = sb.get('known_only_by') if isinstance(sb.get('known_only_by'), dict) else {}
     unknown_present = [str(x) for x in (sb.get('unknown_by_present') or ()) if str(x)]
-    if known_only:
+    sb_entries = [e for e in (sb.get('entries') or ()) if isinstance(e, dict)]
+    if sb_entries:
+        for entry in sb_entries:
+            sec_s = str(entry.get('text') or '').strip().rstrip('。')
+            holders = [str(x) for x in (entry.get('known_only_by') or ()) if str(x)]
+            unk_list = [str(x) for x in (entry.get('unknown_by_related') or ()) if str(x)]
+            if sec_s and holders:
+                unk_note = f'，严禁向[{"/".join(unk_list)}]泄露' if unk_list else ''
+                lines.append(f'绝密隔离：仅[{"/".join(holders)}]知晓{unk_note} — {sec_s}。')
+    elif known_only:
         grouped = {}
         for person, items in known_only.items():
             for sec in (items or ()):
@@ -764,11 +789,8 @@ def compute_zone1_persona_flags(state, memory_text=''):
     intl = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
     intl_active = bool(intl.get('scene_active'))
     wet_map = intl.get('wetness') if isinstance(intl.get('wetness'), dict) else {}
-    cast = (state or {}).get('cast', [])
     char_stage = {}
-    for name in cast:
-        if name not in PEOPLE:
-            continue
+    for name in PEOPLE:
         stats = panel_map.get(name, {})
         shame_m = re.match(r'-?\d+', str(stats.get('羞耻', '100')))
         dep_m = re.match(r'-?\d+', str(stats.get('堕落', '0')))
@@ -791,7 +813,7 @@ def compute_zone1_persona_flags(state, memory_text=''):
                 or (desire >= 45 and wet >= 40)
             )
         )
-        if dep >= 35 or shame < 45:
+        if dep >= 30 or (dep >= 25 and shame < 45):
             char_stage[name] = 'stage3'
         elif (
             (shame >= 75 and dep < 15 and not coy_unlock)
@@ -1983,7 +2005,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                 '若cost_preview.kind=="action"且tasks.current为空或status=="已完成"，结合task_whitelist_current按task_schema六键续接新任务（value严格大于当前值）；进行中或SYSTEM时resolution.task写""。'
                 '仅当玩家在正文中明确亮牌动用 delta.held_intel 中某条情报时才填 resolution.intel_used；action回合可选填 resolution.director_echo 维护未完线头、暗钟与角色心绪印象(mind_updates)，不编造。'
                 '身体互动与偏好改口均按本幕可见实况逐人核实，署名、计划、否定、旧事、心声与普通照料不能证明触碰；玩家明确叫停或收束立即生效，已发生事实照实保留；主动破锁只报当前一阶并引用她清醒主动的实际行为；听闻不作目击，目击不作共谋；body_acts仅报实际亲密部位；道具收礼、穿用与消耗各自核实，未使用不提交操作。'
-                '可选填 resolution.scene_state（无变化省略或写""）：{"intimate_active":true/false,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["当前房内实际在场女主"],"npc_arrivals":[],"npc_moves":{},"attire_updates":{},"trace_adds":{},"trace_clears":{},"inter_heroine_deltas":{},"body_acts":{},"host_release":true,"gift_rejected":false,"keepsake_adds":[],"keepsake_updates":[],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}（所有子键可选；shop_adds 仅当 delta.shop_custom_directive 生效时按定制诉求填写；unlock_secrets 仅当徐念薇在场且正文确已揭开蒙布旧画或点破画展赞助受阻时填写）。'
+                '可选填 resolution.scene_state（无变化省略或写""）：{"intimate_active":true/false,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["当前房内实际在场女主"],"npc_arrivals":[],"npc_moves":{},"attire_updates":{},"trace_adds":{},"trace_clears":{},"inter_heroine_deltas":{},"body_acts":{},"host_release":true,"gift_rejected":false,"keepsake_adds":[],"keepsake_updates":[],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}（所有子键可选；shop_adds 仅当 delta.shop_custom_directive 生效时按定制诉求填写；unlock_secrets 仅当徐念薇在场（工作室或好感≥70）且正文确已揭破蒙布旧画线索时填写）。'
             )
 
         parts = [protocol, codex, global_kb]
@@ -2979,7 +3001,7 @@ def _build_taboo_friction_anchor(heroines_here, intl_now, panel_map, turn_probe_
         des = _parse_panel_int(st.get('欲望', '0'), 0)
         sh = _parse_panel_int(st.get('羞耻', '100'), 100)
         dep = _parse_panel_int(st.get('堕落', '0'), 0)
-        if des >= 45 or sh <= 75 or dep >= 20:
+        if des >= 45 or sh < 70 or dep >= 20:
             high_tension_set.add(h)
     triggered = (
         intimate_active
@@ -4732,7 +4754,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '身体互动与偏好改口均按本幕可见实况逐人核实（署名/计划/否定/旧事/心声/普通照料不证触碰）；叫停后不追加动作，已发生照实保留；主动破锁只报当前一阶并引她清醒主动行为；听闻不作目击，目击不作共谋；body_acts仅报实际亲密部位；消耗品未实操不提交操作。\n'
             '14. resolution.scene_state（无变化省略/""）：仅隐私/子区/衣着/痕迹/女主暗流/部位开发/释放/贴身衣物/【商城定制】/赠礼拒收/画室旧画揭破或进出亲密态时填：'
             '{"intimate_active":bool,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["房内同席"],"attire_updates":{"女主":{"outfit":"名或default","state":"neat(整理/换衣)|disheveled(滑肩/散乱)|half_undressed(明确褪衣)|wet|torn"}},"trace_adds":{"女主":[{"kind":"吻痕|指印|潮红|发丝凌乱","desc":"<=60字","turns":4,"visible":true}]},"trace_clears":{"女主":["凌乱项"]},"inter_heroine_deltas":{"A->B":1或-1},"body_acts":{"女主":["oral|hand|chest|foot|core"]},"host_release":true,"gift_rejected":false,"npc_moves":{"场外角色":{"location":"徐家主宅|公司|大学|工作室|市中心顶层公寓","reason":"<=40字"}},"npc_arrivals":{"场外角色":{"eta_min":5-120,"reason":"<=40字"}},"keepsake_adds":[{"owner":"女主","name":"名","kind":"panties|stockings|bra|nightwear|accessory","method":"stolen|taken_intimate|gifted","condition":"fresh_warm|stained_damp|faded","desc":"<=60字"}],"keepsake_updates":[{"id":"KS-号","owner_aware":true,"condition":"stained_damp"}],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}'
-            '（均可选；npc_moves仅正文借来电/消息交代场外角色改地；npc_arrivals仅正文已交代其正赶来本幕所在地时填eta_min；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true按context.shop_custom_rule填；念薇在场揭破旧画/画展填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n'
+            '（均可选；npc_moves仅正文借来电/消息交代场外角色改地；npc_arrivals仅正文已交代其正赶来本幕所在地时填eta_min；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true按context.shop_custom_rule填；念薇在场且处于工作室或好感≥70、正文揭破蒙布旧画线索时填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n'
             '15. 全员基准：志北20生子(K01亡夫遗嘱唯一合法继承人,仅母子知)/知韫40生母(主宅)/承邺25养兄/婉青24大嫂(公寓)/念薇23二姐(工作室,长3岁禁称妹妹)。\n\n'
             '【合法事件标签白名单】\n'
             + json.dumps(catalog, ensure_ascii=False, separators=(',', ':'))

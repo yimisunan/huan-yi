@@ -406,7 +406,7 @@ def default_wardrobe_heroine():
     }
 
 
-def sync_attire_and_wardrobe(state, heroine, *, direction='from_attire', deep_or_heavy=False):
+def sync_attire_and_wardrobe(state, heroine, *, direction='from_attire', deep_or_heavy=False, explicit_restore=True):
     """Single-source bidirectional sync between `intimate.attire[heroine]` and 8-slot `intimate.wardrobe[heroine]`."""
     if not isinstance(state, dict) or heroine not in HEROINES:
         return
@@ -420,9 +420,13 @@ def sync_attire_and_wardrobe(state, heroine, *, direction='from_attire', deep_or
     if direction == 'from_attire':
         att_st = str(att.get('state') or 'neat')
         if att_st == 'neat':
-            for s in WARDROBE_SLOTS:
-                if st_map.get(s) in ('displaced', 'removed'):
-                    st_map[s] = 'intact'
+            if explicit_restore:
+                for s in WARDROBE_SLOTS:
+                    if not eq_map.get(s):
+                        continue
+                    cur_s = st_map.get(s)
+                    if cur_s == 'displaced' or (cur_s == 'removed' and s in ('outer', 'bra', 'panties')):
+                        st_map[s] = 'intact'
         elif att_st == 'nude':
             for s in ('outer', 'bra', 'panties'):
                 st_map[s] = 'removed'

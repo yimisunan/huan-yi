@@ -20374,8 +20374,17 @@
         if (!sealed) return;
       }
       if (!local && optionId !== 'REST' && optionId !== 'BEGIN' && !extraOpts?.bypassWager && snapshot?.preferences?.scale_wager_enabled !== false) {
-        const openedWager = await maybeOpenScaleWager({ text, op, optionId, dailyTactic: capturedDailyTactic });
-        if (openedWager) return;
+        const wagerRes = await maybeOpenScaleWager({ text, op, optionId, dailyTactic: capturedDailyTactic });
+        if (wagerRes === 'opened') return;
+        if (wagerRes === 'error') {
+          if (optionId === 'CUSTOM' && !cache.draft) {
+            cache.draft = text;
+            syncDraftInputs(text);
+            save();
+          }
+          controls();
+          return;
+        }
       }
       if (!local && optionId !== 'REST' && optionId !== 'BEGIN') {
         const neededCost = optionId === 'CUSTOM'
@@ -20904,6 +20913,11 @@
   async function submitDraftFromComposer(source = 'inline') {
     const rawDraft = source === 'sheet' ? ($('sheetInput')?.value || '') : ($('input')?.value || '');
     if (composerBranchMode === 'micro') {
+      if (pendingItemAttachment) {
+        toast('轻探快聊不支持携带物品/衣柜/移动附件，已自动切回「正式行动」分支');
+        setComposerBranchMode('action');
+        return;
+      }
       if (!rawDraft.trim()) return;
       await sendMicroBeat(rawDraft, source);
       return;
@@ -23227,14 +23241,14 @@
       toast('轻探内容请控制在 240 字内，长文请切至「正式行动」分支');
       return;
     }
-    if (isSilentBgSealActive() || clusterSealBusy) {
-      toast('正在等待本场归档收尾，完成后即刻发出轻探…');
-      const sealed = await ensureClusterSealedBeforeOp('auto_before_op', { quiet: true, force: true });
-      if (!sealed) return;
-    }
     microBeatBusy = true;
     controls();
     try {
+      if (isSilentBgSealActive() || clusterSealBusy) {
+        toast('正在等待本场归档收尾，完成后即刻发出轻探…');
+        const sealed = await ensureClusterSealedBeforeOp('auto_before_op', { quiet: true, force: true });
+        if (!sealed) return;
+      }
       haptic(8);
       const res = await api('micro-beat', { save_epoch: cache.epoch, text });
       if (res?.escalate) {
@@ -23457,7 +23471,8 @@
     }
   }
 
-  function cancelWagerFlow({ closeDialog = true } = {}) {
+  function cancelWagerFlow({ closeDialog = true, restoreDraft = false } = {}) {
+    const prevCtx = wagerCtx;
     wagerRollToken += 1;
     if (wagerRollTimer !== null) {
       clearTimeout(wagerRollTimer);
@@ -23469,11 +23484,21 @@
     if ($('wagerSkipBtn')) $('wagerSkipBtn').disabled = false;
     const dlg = $('wagerDialog');
     if (closeDialog && dlg?.open) closeSheetDialog(dlg);
+    if (restoreDraft && prevCtx && prevCtx.text) {
+      if (!cache.draft) {
+        cache.draft = prevCtx.text;
+        syncDraftInputs(prevCtx.text);
+        syncInputHeight($('input'));
+        save();
+      }
+      toast('已取消天平称重，原行动文本已退回输入框');
+      controls();
+    }
     scheduleClusterIdleSeal();
   }
 
   async function maybeOpenScaleWager({ text, op, optionId, dailyTactic = '' }) {
-    if (wagerBusy) return false;
+    if (wagerBusy) return 'none';
     try {
       const selected = { segment_id: snapshot.playback.segment_id, option_id: optionId };
       const stance = String(dailyTactic || dailyTacticState?.stance || '');
@@ -23484,7 +23509,7 @@
         operation: op || null,
         daily_tactic: stance,
       });
-      if (!prev || !prev.triggered) return false;
+      if (!prev || !prev.triggered) return 'none';
       wagerRollToken += 1;
       if (wagerRollTimer !== null) {
         clearTimeout(wagerRollTimer);
@@ -23498,9 +23523,10 @@
         openSheetDialog(dlg);
         if (clusterIdleTimer) { clearTimeout(clusterIdleTimer); clusterIdleTimer = null; }
       }
-      return true;
-    } catch (_) {
-      return false;
+      return 'opened';
+    } catch (err) {
+      toast('天平评估请求异常，已暂停提交：' + (err?.message || '请稍后重试'));
+      return 'error';
     }
   }
 
@@ -23640,8 +23666,8 @@
     };
   });
   if ($('wagerDialog')) {
-    $('wagerDialog').addEventListener('cancel', () => cancelWagerFlow({ closeDialog: false }));
-    $('wagerDialog').addEventListener('close', () => cancelWagerFlow({ closeDialog: false }));
+    $('wagerDialog').addEventListener('cancel', () => cancelWagerFlow({ closeDialog: false, restoreDraft: true }));
+    $('wagerDialog').addEventListener('close', () => cancelWagerFlow({ closeDialog: false, restoreDraft: Boolean(wagerCtx) }));
   }
   if ($('wagerSkipBtn')) {
     $('wagerSkipBtn').onclick = () => {

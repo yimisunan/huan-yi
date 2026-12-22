@@ -720,9 +720,11 @@ def scene_cast(presence, memory_text, location):
     """Authoritative on-stage speaker list; dynamically includes 徐承邺 when rolled into 徐家主宅 or 市中心顶层公寓."""
     cast = [n for n in PEOPLE if presence.get(n, {}).get('location') == location]
     if location == '徐家主宅' and re.search(r'^徐承邺位置：\s*(?:徐家主宅|徐家住宅)\b', memory_text or '', re.M):
-        cast.append('徐承邺')
+        if '徐承邺' not in cast:
+            cast.append('徐承邺')
     elif location == '市中心顶层公寓' and re.search(r'^徐承邺位置：\s*市中心顶层公寓\b', memory_text or '', re.M):
-        cast.append('徐承邺')
+        if '徐承邺' not in cast:
+            cast.append('徐承邺')
     return cast
 
 

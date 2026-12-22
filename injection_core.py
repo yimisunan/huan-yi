@@ -1226,7 +1226,7 @@ def parse_garment_prose_events(
             is_non_factual = bool(_NON_FACTUAL_CLAUSE_RE.search(part))
 
             # Refusal / hold-back / pending / return checks (allowed in dialogue AND narration/action)
-            if _GIFT_HOLD_REFUSE_RE.search(part) or _GIFT_NEG_REMOVE_RE.search(part):
+            if _GIFT_HOLD_REFUSE_RE.search(part) or (not is_non_factual and _GIFT_NEG_REMOVE_RE.search(part)):
                 cand = _match_candidate(part, actor_who, last_bound_id, event_kind='remove_refused')
                 if cand:
                     st_c = states[cand['id']]
@@ -1449,6 +1449,7 @@ def sync_wardrobe_removal_from_prose(
             if kname and (kname in wi['name'] or wi['name'] in kname or (kbase and (kbase in wbase or wbase in kbase))):
                 name_matches.append(wi)
         matched = None
+        matched_via_slot_fallback = False
         if len(name_matches) == 1:
             matched = name_matches[0]
         elif not name_matches:
@@ -1457,11 +1458,14 @@ def sync_wardrobe_removal_from_prose(
             slot_matches = [e['item'] for e in dedup_eq if e['slot'] in allowed_slots]
             if len(slot_matches) == 1:
                 matched = slot_matches[0]
+                matched_via_slot_fallback = True
         if matched:
-            # Respect explicit prose refusal if messages are present
+            # Respect explicit prose refusal if messages are present; for slot fallback also require prose removal/collection evidence
             if prose_parsed is not None:
                 st_m = (prose_parsed.get('items') or {}).get(matched['id']) or {}
                 if st_m.get('remove_refused') or st_m.get('rejected') or st_m.get('pending'):
+                    continue
+                if matched_via_slot_fallback and not (st_m.get('removed_in_scene') or st_m.get('collected_in_scene')):
                     continue
             remove_owned_wardrobe_item(state, owner, matched['id'], mark_retired=True)
             notes.append({'kind': 'wardrobe', 'level': 'info', 'text': f"🎀 已从{owner}衣橱移出并收入珍藏：「{matched['name']}」"})
@@ -3810,7 +3814,7 @@ _BODY_METHODS = {
 _FEEDBACK_PARTS = dict(oral=r'嘴唇|双唇|唇角|亲吻|接吻|口舌', hand=r'手腕|腕骨|掌心|手势|手背|手指|十指|牵手',
     chest=r'胸口|胸前|锁骨|肩带|胸部', foot=r'脚踝|足尖|足弓|脚背|脚尖|脚心|小腿|足部', core=r'深处|里面的节奏|进入的深浅')
 _RETRACT_METHOD = re.compile(r'改主意|不再喜欢|不喜欢|不想再|不想这样|别再|不要再|换个方式|换个办法|取消约定|撤回约定|以前的约定作废|以后不要|不舒服')
-_ACCEPT_METHOD = re.compile(r'^(?:我)?(?:更?喜欢|愿意|想沿用|同意|希望|想用|下次也|以后也|就用|就按)')
+_ACCEPT_METHOD = re.compile(r'^(?:(?:嗯|好|行|那|其实|那就|好吧|可以)[，,、…\.\s]*)?(?:我)?(?:更?喜欢|愿意|想沿用|同意|希望|想用|下次也|以后也|就用|就按)')
 
 
 def record_body_feedback(state, memory, messages, facts, cast, day, turn):
@@ -8202,11 +8206,19 @@ def _normalize_deterministic_events(state, events, *, current_day=None, active_c
         return list(dict.fromkeys(seq))
 
     for char in save_store.HEROINES:
+        offstage_char = (cast_set is not None and char not in cast_set)
         firsts = set(mech['first_triggers'].get(char) or [])
         s_tags = [t for t in norm['shame_events'].get(char, ()) if t not in (_event_tag('SHAME_10'), _event_tag('SHAME_18'))]
         d_tags = list(norm['depravity_events'].get(char) or [])
         a_tags = list(norm['affection_events'].get(char) or [])
         ds_tags = list(norm['ds_events'].get(char) or [])
+        if offstage_char:
+            # Offstage heroines cannot trigger on-scene intimate/shame/depravity/first_triggers consumption;
+            # only overnight insomnia / nap tags remain eligible.
+            s_tags = []
+            d_tags = []
+            a_tags = []
+            ds_tags = [t for t in ds_tags if t in (tag_ds_nap, tag_ds_labor)]
 
         # 1. 小憩单日最多1次
         if current_day and tag_ds_nap in ds_tags:
@@ -10011,7 +10023,11 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         if hname in neat_restored_heroines:
             attire_map.setdefault(hname, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})['state'] = 'neat'
         save_store.sync_attire_and_wardrobe(
-            state, hname, direction='from_attire', deep_or_heavy=bool(has_deep_intimate or has_heavy_sex),
+            state,
+            hname,
+            direction='from_attire',
+            deep_or_heavy=bool(has_deep_intimate or has_heavy_sex),
+            explicit_restore=bool(hname in neat_restored_heroines),
         )
         # 显式摘脱鞋袜/眼罩/项圈才置 removed，默认保留以强化反差与穿戴光环
         prose_str = '\n'.join(r['evidence'] for r in facts if r['kind']=='strip' and r['heroine']==hname)

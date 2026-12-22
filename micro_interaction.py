@@ -168,6 +168,7 @@ def _empty_micro_state(save_epoch: str = '', anchor_id: str = '', location: str 
         'anchor_id': str(anchor_id or ''),
         'location': str(location or ''),
         'items': [],
+        'pending_beats': 0,
         'updated_at': time.time(),
     }
 
@@ -194,7 +195,45 @@ def load_micro_state(
         return _empty_micro_state(save_epoch or '', anchor_id or '', location)
     items = raw.get('items') if isinstance(raw.get('items'), list) else []
     raw['items'] = [x for x in items if isinstance(x, dict)]
+    raw['pending_beats'] = max(0, int(raw.get('pending_beats') or 0))
     return raw
+
+
+def reserve_micro_beat_slot(
+    root: Path | str,
+    save_epoch: str,
+    *,
+    anchor_id: str = '',
+    location: str = '',
+) -> dict:
+    """Atomically reserve one per-gap micro-beat slot (must be called under store._locked())."""
+    st = load_micro_state(root, save_epoch=save_epoch, anchor_id=anchor_id or None, location=location or None)
+    st['save_epoch'] = str(save_epoch or '')
+    st['anchor_id'] = str(anchor_id or '')
+    st['location'] = str(location or '')
+    used = len(st.get('items') or [])
+    pending = max(0, int(st.get('pending_beats') or 0))
+    if used + pending >= MAX_MICRO_BEATS_PER_GAP:
+        raise ValueError(f'本轮幕间轻探已满 {MAX_MICRO_BEATS_PER_GAP} 拍，请转为正式行动由主模型推进并结算。')
+    st['pending_beats'] = pending + 1
+    return save_micro_state(root, st)
+
+
+def release_micro_beat_slot(
+    root: Path | str,
+    save_epoch: str,
+    *,
+    anchor_id: str = '',
+    location: str = '',
+) -> dict:
+    """Release an unused pending micro-beat slot on worker/validation error."""
+    st = load_micro_state(root, save_epoch=save_epoch)
+    if anchor_id and st.get('anchor_id') and str(st.get('anchor_id')) != str(anchor_id):
+        return st
+    if location and st.get('location') and str(st.get('location')) != str(location):
+        return st
+    st['pending_beats'] = max(0, int(st.get('pending_beats') or 0) - 1)
+    return save_micro_state(root, st)
 
 
 def save_micro_state(root: Path | str, state: dict) -> dict:
@@ -212,6 +251,31 @@ def clear_micro_state(root: Path | str) -> None:
         pass
 
 
+def _build_secret_guard_clause(root: Path | str, secrets_unlocked: tuple[str, ...] = ()) -> tuple[str, list[str]]:
+    """Build dynamic secret boundary rule so already-unlocked secrets are never permanently frozen."""
+    unlocked_set = {str(x).strip() for x in (secrets_unlocked or ()) if str(x).strip()}
+    locked_labels = ['K01 遗嘱']
+    unlocked_notes: list[str] = []
+    try:
+        reg = sc.load_secret_guard_registry(root)
+        for sid, meta in (reg.get('secrets') or {}).items():
+            if not isinstance(meta, dict):
+                continue
+            ukey = str(meta.get('unlock_key') or '').strip()
+            if ukey and ukey in unlocked_set:
+                branch = str(meta.get('unlocked_branch') or '').strip()
+                if branch:
+                    unlocked_notes.append(f'{meta.get("owner") or sid}：{branch[:80]}')
+            else:
+                locked_labels.append(sid)
+    except Exception:
+        locked_labels.append('S01~S04 未解锁暗线')
+    rule = f'严守未解锁暗线（{"、".join(locked_labels)}）绝不泄露'
+    if unlocked_notes:
+        rule += '；已解锁暗线仅在已有证据与知情者范围内自然回应'
+    return rule, unlocked_notes
+
+
 def build_micro_beat_prompt(
     root: Path | str,
     state: dict,
@@ -223,12 +287,16 @@ def build_micro_beat_prompt(
     prior_micro_items: list[dict],
     defense_hints: dict | None = None,
     intimate_active: bool = False,
+    secrets_unlocked: tuple[str, ...] = (),
+    wardrobe_hints: dict | None = None,
+    stage_hints: dict | None = None,
 ) -> tuple[str, str]:
     """Construct ultra-lightweight, zero-secret System 1 prompt for 1-2s fast reaction."""
     cast_lines = []
     for name in cast:
         anchor = HEROINE_VOICE_ANCHORS.get(name, '克制自然、贴合豪门语境')
         cast_lines.append(f'- {name}：{anchor}')
+    secret_rule, unlocked_notes = _build_secret_guard_clause(root, secrets_unlocked)
     sys_prompt = (
         '你是《深渊天平》现场快拍轻量应答器（System 1）。\n'
         '硬性红线：\n'
@@ -236,8 +304,9 @@ def build_micro_beat_prompt(
         '2. 最多输出 1～2 条短句（总计 ≤ 90 字），绝不替玩家做决定、绝不推进场景转场、绝不发生亲密越界升级。\n'
         '3. speaker 只能是在场人物或空串（narration），严禁代写徐志北台词，[dialogue] 只写纯口语不加外层引号或动作旁白。\n'
         '4. 严守称谓辈分铁律（徐念薇为二姐/养姐非妹妹，禁喊志北哥哥或自称妹妹/小妹）、各自驻地锁（苏婉青常住市中心顶层公寓非主宅）、'
-        '未破防前严禁越界暧昧或打破防线、严守 K01 遗嘱与 S01~S04 未解锁暗线。\n'
-        '5. 若玩家请求实质越界/交易/移动，将 hint_escalate 设为 true 并给出 1 句自然停顿提示。'
+        f'未破防前严禁越界暧昧或打破防线、{secret_rule}。\n'
+        '5. 描写人物穿着/外貌时严格服从 wardrobe_brief，禁止回退已褪去或未穿戴的衣物。\n'
+        '6. 若玩家请求实质越界/交易/移动，将 hint_escalate 设为 true 并给出 1 句自然停顿提示。'
     )
     user_obj = {
         'location': location,
@@ -245,6 +314,9 @@ def build_micro_beat_prompt(
         'defense_and_boundary': {
             'scene_mode': '亲密中' if intimate_active else '未破防',
             'cast_defense': dict(defense_hints) if isinstance(defense_hints, dict) else {},
+            **({'cast_stage': dict(stage_hints)} if isinstance(stage_hints, dict) and stage_hints else {}),
+            **({'wardrobe_brief': dict(wardrobe_hints)} if isinstance(wardrobe_hints, dict) and wardrobe_hints else {}),
+            **({'unlocked_secrets': unlocked_notes} if unlocked_notes else {}),
         },
         'recent_context': recent_lines[-3:],
         'prior_micro_exchanges': [
@@ -445,20 +517,33 @@ def sync_story_phone_events(
         msgs = seg.get('messages') or []
         matched_line = ''
         detected_contact = ''
+        valid_contacts = ('徐承邺', '沈知韫', '苏婉青', '徐念薇')
+        droll_actor = ''
+        for k_cand in ('actor', 'heroine', 'target', 'speaker', 'contact'):
+            val = str(droll.get(k_cand) or '').strip()
+            if val in valid_contacts:
+                droll_actor = val
+                break
         for m in msgs:
             if not isinstance(m, dict):
                 continue
             txt = sc.strip_dialogue_subtext(str(m.get('text') or '')).strip()
             if is_phone_channel or call_re.search(txt):
                 matched_line = txt
-                for who in ('徐承邺', '沈知韫', '苏婉青', '徐念薇'):
-                    if who in txt or any(alias in txt for alias in save_store.PERSON_REFERENCE_ALIASES.get(who, ())[:4]):
-                        detected_contact = who
-                        break
+                spk = str(m.get('speaker') or '').strip()
+                if spk in valid_contacts:
+                    detected_contact = spk
+                if not detected_contact:
+                    for who in valid_contacts:
+                        if who in txt or any(alias in txt for alias in save_store.PERSON_REFERENCE_ALIASES.get(who, ())[:4]):
+                            detected_contact = who
+                            break
+                if not detected_contact and droll_actor:
+                    detected_contact = droll_actor
                 if matched_line:
                     break
         if matched_line and (is_phone_channel or detected_contact):
-            contact = detected_contact or '徐承邺'
+            contact = detected_contact or droll_actor or '徐承邺'
             thread = rt['threads'].setdefault(contact, [])
             msg_id = f'story-{seg_id}'
             if not any(x.get('id') == msg_id for x in thread):
@@ -600,20 +685,30 @@ def build_phone_reply_prompt(
     recent_thread: list[dict],
     *,
     defense_intact: bool = True,
+    root: Path | str | None = None,
+    secrets_unlocked: tuple[str, ...] = (),
+    stage_hint: str = '',
 ) -> tuple[str, str]:
     anchor = HEROINE_VOICE_ANCHORS.get(contact, '得体克制')
+    if root is not None:
+        secret_rule, unlocked_notes = _build_secret_guard_clause(root, secrets_unlocked)
+    else:
+        secret_rule = '绝不越界破防或泄露 K01 遗嘱与 S01~S04 未解锁暗线'
+        unlocked_notes = []
     sys_prompt = (
         f'你是《深渊天平》里的 {contact}，正在用手机微信回复徐志北。\n'
         f'人设语气：{anchor}。\n'
         '硬性规则：\n'
         '1. 仅输出裸 JSON：{"reply":"1~2句自然微信文字（≤65字）","mood":"calm|warm|guarded|flustered"}\n'
-        '2. 符合你当下所在地点与时间，绝不编造新约定/转场。\n'
+        '2. 符合你当下所在地点与时间，严禁凭空猜测或说出你不在场时发生的事，绝不编造新约定/转场。\n'
         '3. 严守称谓辈分与驻地铁律（徐念薇为二姐/养姐非妹妹，禁喊志北哥哥或自称妹妹/小妹；苏婉青常住市中心顶层公寓非主宅）；'
-        '未破防前保持礼法分寸，绝不越界破防或泄露 K01 遗嘱与 S01~S04 未解锁暗线。'
+        f'未破防前保持礼法分寸，{secret_rule}。'
     )
     user_obj = {
         'contact': contact,
         'defense_intact': bool(defense_intact),
+        **({'persona_stage': stage_hint} if stage_hint else {}),
+        **({'unlocked_secrets': unlocked_notes} if unlocked_notes else {}),
         'your_current_location': contact_location or '外出途中',
         'clock': f"第{clock.get('day', 1)}天 {clock.get('time', '12:00')}",
         'recent_messages': [
@@ -707,12 +802,15 @@ def record_phone_exchange(
     reply_text: str,
     clock_label: str,
     anchor_id: str = '',
+    current_anchor_id: str = '',
+    mood: str = '',
 ) -> dict:
     rt = load_phone_runtime(root, save_epoch=save_epoch)
-    if anchor_id and rt.get('gap_anchor_id') != anchor_id:
+    same_gap = (not anchor_id) or (not rt.get('gap_anchor_id')) or (rt.get('gap_anchor_id') == anchor_id)
+    if current_anchor_id and anchor_id and current_anchor_id != anchor_id:
+        same_gap = False
+    if same_gap and anchor_id and not rt.get('gap_anchor_id'):
         rt['gap_anchor_id'] = anchor_id
-        rt['sent_in_gap'] = 0
-        rt['pending_sends'] = 0
     thread = rt['threads'].setdefault(contact, [])
     for m in thread:
         if isinstance(m, dict):
@@ -736,12 +834,19 @@ def record_phone_exchange(
         'clock': clock_label,
         'unread': False,
         'disposition': 'received',
+        **({'mood': mood} if mood in ('calm', 'warm', 'guarded', 'flustered') else {}),
         'ts': now + 0.01,
     })
     del thread[:-MAX_PHONE_THREAD_MESSAGES]
-    rt['pending_sends'] = max(0, int(rt.get('pending_sends') or 0) - 1)
-    rt['sent_in_gap'] = int(rt.get('sent_in_gap') or 0) + 1
-    rt['pending_bridge'].append(f'【手机微信】徐志北给{contact}发消息「{player_text[:48]}」，{contact}回复「{reply_text[:60]}」。')
+    if same_gap:
+        rt['pending_sends'] = max(0, int(rt.get('pending_sends') or 0) - 1)
+        rt['sent_in_gap'] = int(rt.get('sent_in_gap') or 0) + 1
+    mood_note = {
+        'flustered': '（语气偏向慌乱泛红）',
+        'warm': '（语气偏向温软亲近）',
+        'guarded': '（语气偏向戒备克制）',
+    }.get(str(mood or '').strip(), '')
+    rt['pending_bridge'].append(f'【手机微信】徐志北给{contact}发消息「{player_text[:48]}」，{contact}回复「{reply_text[:60]}」{mood_note}。')
     del rt['pending_bridge'][:-8]
     return save_phone_runtime(root, rt)
 

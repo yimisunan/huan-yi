@@ -194,7 +194,7 @@ class RelationshipRegistry:
     def _neutral(self, person, mode, include_short=True):
         entity = self.data['entities'][person]
         ref = '#/entities/' + person + '/short'
-        allow_short = include_short and not (mode == 'self' and entity['status'] == 'category')
+        allow_short = include_short and entity['status'] != 'category'
         if mode == 'self':
             items = [self._form('我', 'pronoun', '#/selection')]
             if allow_short:

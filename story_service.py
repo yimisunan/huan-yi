@@ -4085,7 +4085,13 @@ class StoryService:
             },
         }
         cp_job = {'request_id': trunc_req_id, 'save_epoch': cur_epoch, 'base_revision': cur_rev}
-        cp_ctx = {'location': str(context.get('location') or ''), 'cast': list(context.get('cast') or []), 'command': orig_op}
+        cp_ctx = {
+            'location': str(context.get('location') or ''),
+            'cast': list(context.get('cast') or []),
+            'command': orig_op,
+            'secrets_unlocked': list(context.get('secrets_unlocked') or []),
+            'intimate_active': bool(context.get('intimate_active')),
+        }
         saved_cp = ir.save_stage1_checkpoint(self, trunc_req_id, cp_job, cp_ctx, trunc_cp)
         self.hub.publish('task_state', {'request_id': key, 'status': 'interrupted'})
         if not saved_cp:
@@ -4361,11 +4367,14 @@ class StoryService:
                 'cluster_seal': True,
                 'cluster_beat_count': bundle['beat_count'],
             }
+            seal_bundle_st, _, _ = save_store.load_bundle(self.root, files)
             cp_ctx = {
                 'location': cl.get('location') or '',
                 'cast': cl.get('cast') or [],
                 'cluster_seal': True,
                 'cluster_beat_count': bundle['beat_count'],
+                'secrets_unlocked': list((seal_bundle_st.get('mechanics') or {}).get('secrets_unlocked') or []),
+                'intimate_active': bool((seal_bundle_st.get('intimate') or {}).get('scene_active')),
             }
             saved_cp = ir.save_stage1_checkpoint(self, seal_req_id, cp_job, cp_ctx, bundle['checkpoint'])
             if not saved_cp:
@@ -4818,6 +4827,10 @@ class StoryService:
         esc = mi.detect_escalation_intent(text)
         if esc.get('escalate'):
             return {'escalate': True, 'consumed': False, 'reason': esc['reason'], 'matched': esc.get('matched', '')}
+        slot_reserved = False
+        cur_epoch = ''
+        anchor_id = ''
+        loc = ''
         with self.store._locked():
             cur_epoch = self._save_epoch()
             if body['save_epoch'] != cur_epoch:
@@ -4838,12 +4851,16 @@ class StoryService:
             if str((bundle_state.get('vigilance') or {}).get('位置') or '') == loc:
                 cast_all.append('徐承邺')
             cast = save_store.room_actors(bundle_state.get('intimate') or {}, cast_all)
-            micro_st = mi.load_micro_state(self.root, save_epoch=cur_epoch, anchor_id=anchor_id or None, location=loc or None)
-            if len(micro_st.get('items') or []) >= mi.MAX_MICRO_BEATS_PER_GAP:
+            try:
+                micro_st = mi.reserve_micro_beat_slot(
+                    self.root, cur_epoch, anchor_id=anchor_id, location=loc,
+                )
+                slot_reserved = True
+            except ValueError as exc:
                 return {
                     'escalate': True,
                     'consumed': False,
-                    'reason': f'本轮幕间轻探已满 {mi.MAX_MICRO_BEATS_PER_GAP} 拍，请转为正式行动由主模型推进并结算。',
+                    'reason': str(exc),
                 }
             recent_src = (c_last or cur_seg or {}).get('messages') or []
             if c_last:
@@ -4861,7 +4878,14 @@ class StoryService:
             ]
             intimate_active = bool((bundle_state.get('intimate') or {}).get('scene_active'))
             panels_mb = bundle_state.get('panels') if isinstance(bundle_state.get('panels'), dict) else {}
+            stage_labels = {'stage1': '高墙（严守礼法边界）', 'stage2': '撕扯（理智与悸动拉锯）', 'stage3': '深渊共犯（人前克制、私下深陷）'}
+            pflags_mb = ir.sc.compute_zone1_persona_flags(bundle_state)
+            cstage_mb = pflags_mb.get('char_stage') or {}
             defense_hints = {}
+            stage_hints = {}
+            wardrobe_hints = {}
+            attire_mb = ((bundle_state.get('intimate') or {}).get('attire') or {})
+            import injection_core as ic
             for cname in cast:
                 if cname in save_store.HEROINES:
                     tp = panels_mb.get(cname) if isinstance(panels_mb.get(cname), dict) else {}
@@ -4872,6 +4896,18 @@ class StoryService:
                         if (passive_v < 4 or shame_v >= 65)
                         else '防线已松动（仍须严守人设称谓与未解锁暗线）'
                     )
+                    stage_hints[cname] = stage_labels.get(cstage_mb.get(cname, 'stage1'), '高墙')
+                    att_c = attire_mb.get(cname) if isinstance(attire_mb.get(cname), dict) else {}
+                    st_tag = str(att_c.get('state') or 'neat')
+                    eq_items = ic.get_heroine_equipped_wardrobe_items(bundle_state, cname)
+                    if st_tag == 'nude':
+                        kept = [str(x.get('name') or '')[:14] for x in eq_items if x.get('slot') not in ('outer', 'bra', 'panties') and x.get('slot_state') == 'intact']
+                        wardrobe_hints[cname] = '赤裸' + (f"（仅留{'/'.join(kept[:2])}）" if kept else '')
+                    else:
+                        eq_names = [str(x.get('name') or '')[:14] for x in eq_items if x.get('slot_state') in ('intact', 'displaced')][:3]
+                        outfit_txt = '、'.join(eq_names) if eq_names else str(att_c.get('outfit') or '日常常服')[:24]
+                        st_cn = {'neat': '整洁', 'disheveled': '微乱', 'half_undressed': '半褪'}.get(st_tag, st_tag)
+                        wardrobe_hints[cname] = f'{outfit_txt}（{st_cn}）'
                 elif cname == '徐承邺':
                     defense_hints[cname] = '防线完好（豪门长兄审视分寸）'
             secrets_unlocked = tuple((bundle_state.get('mechanics') or {}).get('secrets_unlocked') or ())
@@ -4881,62 +4917,85 @@ class StoryService:
                 player_text=text, prior_micro_items=micro_st.get('items') or [],
                 defense_hints=defense_hints,
                 intimate_active=intimate_active,
+                secrets_unlocked=secrets_unlocked,
+                wardrobe_hints=wardrobe_hints,
+                stage_hints=stage_hints,
             )
-        fast_ch = self._fast_lane_channel()
-        if self._agy_config_path().is_file() and not fast_ch.get('ready'):
-            return {
-                'escalate': True,
-                'consumed': False,
-                'fast_lane_available': False,
-                'reason': '快探与手机尚未配置模型通道（支持反重力或外部 API），请在「设置 → 模型与连接」中配置；本次已自动切回正式主模型推进。',
-            }
-        aux_res = self._dispatch_aux_to_worker(
-            'micro_beat',
-            'secondary',
-            sys_prompt,
-            user_content,
-            timeout=42.0 if fast_ch.get('kind') == 'antigravity' else 20.0,
-            op_label='快拍轻探',
-            no_loss_note='（未消耗体力）',
-        )
-        if not aux_res.get('claimed'):
-            raise rr.ConflictError('快探通道 Worker 离线，请直接通过正式行动推进')
-        if aux_res.get('error'):
-            if 'fast_api_unconfigured' in str(aux_res['error']):
-                return {'escalate': True, 'consumed': False, 'fast_lane_available': False, 'reason': '快探与手机尚未配置模型通道，请在「设置 → 模型与连接」配置反重力或外部 API；已自动切回正式主模型推进。'}
-            raise rr.RoundError(str(aux_res['error']))
         try:
-            parsed = mi.parse_and_guard_micro_reply(
-                self.root, loc, cast, aux_res.get('text') or '', secrets_unlocked=secrets_unlocked,
+            fast_ch = self._fast_lane_channel()
+            if self._agy_config_path().is_file() and not fast_ch.get('ready'):
+                return {
+                    'escalate': True,
+                    'consumed': False,
+                    'fast_lane_available': False,
+                    'reason': '快探与手机尚未配置模型通道（支持反重力或外部 API），请在「设置 → 模型与连接」中配置；本次已自动切回正式主模型推进。',
+                }
+            aux_res = self._dispatch_aux_to_worker(
+                'micro_beat',
+                'secondary',
+                sys_prompt,
+                user_content,
+                timeout=42.0 if fast_ch.get('kind') == 'antigravity' else 20.0,
+                op_label='快拍轻探',
+                no_loss_note='（未消耗体力）',
             )
-        except ValueError as exc:
-            raise rr.RoundError('快拍轻探未通过校验：' + str(exc)) from exc
-        with self.store._locked():
-            if self._save_epoch() != cur_epoch:
-                raise rr.ConflictError('轻探期间存档已切换')
-            micro_st = mi.load_micro_state(self.root, save_epoch=cur_epoch, anchor_id=anchor_id or None, location=loc or None)
-            micro_st['save_epoch'] = cur_epoch
-            micro_st['anchor_id'] = anchor_id
-            micro_st['location'] = loc
-            entry = {
-                'id': 'mb-' + secrets.token_hex(4),
-                'input': text,
-                'messages': parsed['messages'],
-                'hint_escalate': parsed['hint_escalate'],
-                'duration_ms': int(aux_res.get('duration_ms') or 0),
-                'ts': time.time(),
+            if not aux_res.get('claimed'):
+                raise rr.ConflictError('快探通道 Worker 离线，请直接通过正式行动推进')
+            if aux_res.get('error'):
+                if 'fast_api_unconfigured' in str(aux_res['error']):
+                    return {'escalate': True, 'consumed': False, 'fast_lane_available': False, 'reason': '快探与手机尚未配置模型通道，请在「设置 → 模型与连接」配置反重力或外部 API；已自动切回正式主模型推进。'}
+                raise rr.RoundError(str(aux_res['error']))
+            try:
+                parsed = mi.parse_and_guard_micro_reply(
+                    self.root, loc, cast, aux_res.get('text') or '', secrets_unlocked=secrets_unlocked,
+                )
+            except ValueError as exc:
+                raise rr.RoundError('快拍轻探未通过校验：' + str(exc)) from exc
+            with self.store._locked():
+                if self._save_epoch() != cur_epoch:
+                    raise rr.ConflictError('轻探期间存档已切换')
+                cur_files_wb = self.store._files()
+                cur_st_wb, _, _ = save_store.load_bundle(self.root, cur_files_wb)
+                cur_cl_wb = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+                cur_c_last_wb = scluster.latest_beat(cur_cl_wb)
+                cur_seg_wb = ir.segment(self.root, cur_files_wb)
+                cur_anchor_wb = str((cur_c_last_wb['id'] if cur_c_last_wb else (cur_seg_wb['id'] if cur_seg_wb else '')) or '')
+                cur_loc_wb = str(((cur_st_wb.get('presence') or {}).get('徐志北') or {}).get('location') or '')
+                if (anchor_id and cur_anchor_wb and cur_anchor_wb != anchor_id) or (loc and cur_loc_wb and cur_loc_wb != loc):
+                    raise rr.ConflictError('轻探期间主线已推进或场景已变化，请刷新后再试')
+                micro_st = mi.load_micro_state(self.root, save_epoch=cur_epoch, anchor_id=anchor_id or None, location=loc or None)
+                micro_st['save_epoch'] = cur_epoch
+                micro_st['anchor_id'] = anchor_id
+                micro_st['location'] = loc
+                micro_st['pending_beats'] = max(0, int(micro_st.get('pending_beats') or 0) - 1)
+                entry = {
+                    'id': 'mb-' + secrets.token_hex(4),
+                    'input': text,
+                    'messages': parsed['messages'],
+                    'hint_escalate': parsed['hint_escalate'],
+                    'duration_ms': int(aux_res.get('duration_ms') or 0),
+                    'ts': time.time(),
+                }
+                micro_st['items'].append(entry)
+                micro_st = mi.save_micro_state(self.root, micro_st)
+                slot_reserved = False
+            return {
+                'ok': True,
+                'escalate': bool(parsed['hint_escalate']),
+                'consumed': True,
+                'entry': entry,
+                'count': len(micro_st['items']),
+                'limit': mi.MAX_MICRO_BEATS_PER_GAP,
+                'items': micro_st['items'],
             }
-            micro_st['items'].append(entry)
-            micro_st = mi.save_micro_state(self.root, micro_st)
-        return {
-            'ok': True,
-            'escalate': bool(parsed['hint_escalate']),
-            'consumed': True,
-            'entry': entry,
-            'count': len(micro_st['items']),
-            'limit': mi.MAX_MICRO_BEATS_PER_GAP,
-            'items': micro_st['items'],
-        }
+        finally:
+            if slot_reserved and cur_epoch:
+                try:
+                    with self.store._locked():
+                        if self._save_epoch() == cur_epoch:
+                            mi.release_micro_beat_slot(self.root, cur_epoch, anchor_id=anchor_id, location=loc)
+                except Exception:
+                    pass
 
     def phone_view(self):
         """M3: Read-only 3-in-1 Diegetic Phone view (Threads + Dark Mirror Cameras + Schedule Radar)."""
@@ -4944,19 +5003,27 @@ class StoryService:
         with self.store._locked():
             files = self.store._files()
             cur_epoch = self._save_epoch()
-            bundle_state, _, _ = save_store.load_bundle(self.root, files)
+            bundle_state, _, recent_pv = save_store.load_bundle(self.root, files)
             cur_seg = ir.segment(self.root, files)
+            segs_to_sync = []
+            raw_segs = [s for s in ((recent_pv or {}).get('segments') or []) if isinstance(s, dict)]
+            cur_seg_id = str(cur_seg.get('id') or '') if isinstance(cur_seg, dict) else ''
+            for s in raw_segs[-4:]:
+                if cur_seg_id and str(s.get('id') or '') == cur_seg_id:
+                    continue
+                segs_to_sync.append(s)
             if cur_seg:
                 pb_pv = ir.playback(self.root, cur_seg)
                 if pb_pv.get('completed'):
-                    mi.sync_story_phone_events(self.root, cur_epoch, [cur_seg], bundle_state)
+                    segs_to_sync.append(cur_seg)
                 elif int(pb_pv.get('revealed') or 0) > 0:
-                    partial_seg_pv = {
+                    segs_to_sync.append({
                         **cur_seg,
                         'messages': list(cur_seg.get('messages') or [])[:int(pb_pv['revealed'])],
                         '_partial_sync': True,
-                    }
-                    mi.sync_story_phone_events(self.root, cur_epoch, [partial_seg_pv], bundle_state)
+                    })
+            if segs_to_sync:
+                mi.sync_story_phone_events(self.root, cur_epoch, segs_to_sync, bundle_state)
             pres = bundle_state.get('presence') or {}
             p_loc = str((pres.get('徐志北') or {}).get('location') or '')
             rt_clock = (bundle_state.get('runtime') or {}).get('clock') or {'day': 1, 'time': '12:00'}
@@ -5032,8 +5099,15 @@ class StoryService:
             secrets_unlocked = tuple((bundle_state.get('mechanics') or {}).get('secrets_unlocked') or ())
             tp_phone = ((bundle_state.get('panels') or {}).get(contact) or {}) if isinstance(bundle_state.get('panels'), dict) else {}
             defense_intact = bool(int(tp_phone.get('被动', 0) or 0) < 4 or int(tp_phone.get('羞耻', 70) or 0) >= 65)
+            pflags_ph = ir.sc.compute_zone1_persona_flags(bundle_state)
+            stage_labels_ph = {'stage1': '高墙（严守礼法边界）', 'stage2': '撕扯（理智与悸动拉锯）', 'stage3': '深渊共犯（人前克制、私下深陷）'}
+            stage_hint_ph = stage_labels_ph.get((pflags_ph.get('char_stage') or {}).get(contact, 'stage1'), '高墙')
             sys_prompt, user_content = mi.build_phone_reply_prompt(
-                contact, c_loc, clock, text, recent_thread, defense_intact=defense_intact,
+                contact, c_loc, clock, text, recent_thread,
+                defense_intact=defense_intact,
+                root=self.root,
+                secrets_unlocked=secrets_unlocked,
+                stage_hint=stage_hint_ph,
             )
         fast_ch = self._fast_lane_channel()
         try:
@@ -5061,10 +5135,17 @@ class StoryService:
             with self.store._locked():
                 if self._save_epoch() != cur_epoch:
                     raise rr.ConflictError('发信期间存档已切换')
+                cur_files_ph = self.store._files()
+                cur_cl_ph = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+                cur_c_last_ph = scluster.latest_beat(cur_cl_ph)
+                cur_seg_ph = ir.segment(self.root, cur_files_ph)
+                cur_anchor_ph = str((cur_c_last_ph['id'] if cur_c_last_ph else (cur_seg_ph['id'] if cur_seg_ph else '')) or '')
                 mi.record_phone_exchange(
                     self.root, cur_epoch,
                     contact=contact, player_text=text, reply_text=parsed['reply'],
                     clock_label=clock_label, anchor_id=anchor_id,
+                    current_anchor_id=cur_anchor_ph,
+                    mood=parsed.get('mood') or '',
                 )
                 slot_reserved = False
             return {'ok': True, 'reply': parsed['reply'], 'mood': parsed['mood'], 'phone': self.phone_view()}
@@ -5138,6 +5219,9 @@ class StoryService:
             cur_epoch = self._save_epoch()
             if body['save_epoch'] != cur_epoch:
                 raise rr.ConflictError('存档已切换，请刷新')
+            prefs = ir.load_story_prefs(self.root)
+            if not prefs.get('scale_wager_enabled', True):
+                raise rr.RoundError('当前设置已关闭天平称重功能')
             files = self.store._files()
             rev = rr._revision(files)
             if body['base_revision'] != rev:

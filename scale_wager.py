@@ -154,10 +154,20 @@ def detect_wager_triggers(
     climax_held = set(intl.get('climax_held_targets') or [])
 
     target = ''
-    for h in heroines:
-        if h in text:
-            target = h
-            break
+    op_target = str(op.get('target') or op.get('heroine') or '').strip()
+    if op_target in heroines:
+        target = op_target
+    if not target:
+        for h in heroines:
+            if h in text:
+                target = h
+                break
+    if not target:
+        for h in heroines:
+            aliases = save_store.PERSON_REFERENCE_ALIASES.get(h, ())
+            if any(al and al in text for al in aliases):
+                target = h
+                break
     if not target and heroines:
         target = heroines[0]
 
@@ -295,7 +305,7 @@ def build_wager_preview(
             'cost_note': f'当前耐力 {vigor}',
         })
     keepsakes = intl.get('keepsakes') if isinstance(intl.get('keepsakes'), list) else []
-    target_ks = [k for k in keepsakes if isinstance(k, dict) and not k.get('sealed') and (not target or k.get('owner') == target)]
+    target_ks = [k for k in keepsakes if isinstance(k, dict) and not k.get('sealed') and target and k.get('owner') == target]
     if target_ks:
         ks_name = str(target_ks[0].get('name') or '贴身珍藏')[:14]
         available_stakes.append({

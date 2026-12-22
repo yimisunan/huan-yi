@@ -498,6 +498,7 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
     cat_rank = {'A': 1, 'B': 2, 'C': 3, 'CUSTOM': 2}
     wager_verdicts: list[dict] = []
     wager_stakes_list: list[dict] = []
+    beat_operations: list[dict] = []
 
     for idx, b in enumerate(beats, 1):
         offset = len(merged_messages)
@@ -506,6 +507,8 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
         inp = str(b.get('input') or '').strip()
         if inp:
             merged_inputs.append(f'第{idx}拍：{inp}')
+        if isinstance(b.get('operation'), dict) and b['operation']:
+            beat_operations.append({'beat': idx, **copy.deepcopy(b['operation'])})
         if isinstance(b.get('decision'), dict) and b['decision'].get('options'):
             last_decision = copy.deepcopy(b['decision'])
         if isinstance(b.get('base_audit'), dict):
@@ -513,7 +516,7 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
         total_provisional_cost += max(0, int(b.get('provisional_cost') or 0))
         total_provisional_vigor += max(0, int(b.get('provisional_vigor') or 0))
         sel_cat = str((b.get('selection') or {}).get('option_id') or 'A').upper()
-        if sel_cat in ('A', 'B', 'C') and cat_rank.get(sel_cat, 1) > cat_rank.get(highest_cat, 1):
+        if sel_cat in cat_rank and cat_rank[sel_cat] > cat_rank.get(highest_cat, 1):
             highest_cat = sel_cat
         if isinstance(b.get('voice_scripts'), dict):
             for sc_row in b['voice_scripts'].get('scripts') or []:
@@ -566,6 +569,7 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
             }],
         }
 
+    est_minutes = sum(1 if b.get('interrupted') else SHADOW_MINUTES_PER_BEAT for b in beats)
     checkpoint = {
         'foreground_text': merged_script,
         'foreground_messages': merged_messages,
@@ -577,11 +581,12 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
             'total_provisional_vigor': total_provisional_vigor,
             'highest_category': highest_cat,
             'interrupted_count': sum(1 for b in beats if b.get('interrupted')),
-            'estimated_minutes': len(beats) * SHADOW_MINUTES_PER_BEAT,
+            'estimated_minutes': est_minutes,
             'beat_summaries': [s[:90] for s in merged_inputs[:8]],
+            **({'beat_operations': beat_operations[:8]} if beat_operations else {}),
             'settlement_note': (
-                f'本批合并结算 {len(beats)} 拍同场连续交锋（估算耗时约 {len(beats) * SHADOW_MINUTES_PER_BEAT} 分钟），'
-                f'请按全部 {len(beats)} 拍综合汇总完整事件、真实时间跨度与记忆。'
+                f'本批合并结算 {len(beats)} 拍同场连续交锋（参考耗时上限约 {est_minutes} 分钟，打断拍按 1 分钟折算），'
+                f'请按全部 {len(beats)} 拍正文动作的真实时间跨度综合汇总完整事件与记忆。'
             ),
         },
     }
