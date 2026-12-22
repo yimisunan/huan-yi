@@ -337,6 +337,65 @@ class ShopForgeAndTargetsTests(unittest.TestCase):
             self.assertIsNotNone(res_neg)
             self.assertEqual(res_neg['result'], 'unconfirmed')
 
+    def test_05_actor_item_ignores_unrelated_refusal_and_confirms_covert_apply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            _bootstrap_workspace(troot, biz=16, dep=10, charm=75, points=200)
+            engine = rr._engine(troot, troot)
+            drops = save_store.normalize_item_dict({
+                'id': 'ITEM-003',
+                'name': '静澜无痕滴露',
+                'category': 'sensual',
+                'usage_mode': 'consumable_target',
+                'quantity': 1,
+                'type': '临时性（消耗品）',
+                'desc': '无色无味渊液，轻擦肌肤即悄然渗入放大暧昧悸动。',
+                'system_effect': 'buff:静澜暗涌:3:L2:sensual:actor:无声无色渗入肌肤放大暧昧张力',
+            })
+            op_drops = {'code': 'use_item', 'item_id': 'ITEM-003', 'target': '苏婉青', 'target_kind': 'actor'}
+
+            # Real regression: heroine refuses moving a courier box ("不用不用，别动这个箱子"),
+            # then protagonist covertly rubs 静澜无痕滴露 across her wrist/shoulder across commas.
+            msgs_real = [
+                {'kind': 'dialogue', 'speaker': '苏婉青', 'text': '哎呀不用不用！志北你快歇着，别动这个！这箱子回头让保洁收就行。'},
+                {'kind': 'action', 'speaker': '徐志北', 'text': '你顺势扶稳她；借着掌心遮掩，将无色无味的「静澜无痕滴露」悄然渗在指腹，借着扶稳她防摔的体贴力道，极轻、极自然地擦过苏婉青微露在裙袖外的纤细腕内肌肤与锁骨下侧的滑嫩肩头。'},
+                {'kind': 'dialogue', 'speaker': '苏婉青', 'text': '志北，这箱子真不用你操心。'},
+            ]
+            # Even if facts had an unrelated care:refused, covert sensual item is still applied
+            res_ok = sp._target_item_result(
+                engine, op_drops, drops, msgs_real, ['苏婉青'],
+                [{'kind': 'care', 'heroine': '苏婉青', 'result': 'refused'}],
+            )
+            self.assertEqual(res_ok['result'], 'applied', res_ok)
+
+            # Genuine explicit refusal of the item itself still returns refused
+            msgs_refuse_explicit = [
+                {'kind': 'action', 'speaker': '徐志北', 'text': '你取出静澜无痕滴露递到苏婉青手边。'},
+                {'kind': 'dialogue', 'speaker': '苏婉青', 'text': '不用了，收起来吧。'},
+            ]
+            res_ref1 = sp._target_item_result(engine, op_drops, drops, msgs_refuse_explicit, ['苏婉青'], [])
+            self.assertEqual(res_ref1['result'], 'refused', res_ref1)
+
+            # Medical item still respects care:refused fact
+            med = save_store.normalize_item_dict({
+                'id': 'ITEM-004',
+                'name': '热敷贴',
+                'category': 'daily',
+                'usage_mode': 'consumable_target',
+                'quantity': 2,
+                'type': '临时性（消耗品）',
+                'desc': '舒缓烫伤或疲惫的热敷护理贴。',
+                'system_effect': 'buff:温热舒缓:2:L1:medical:actor:舒缓疼痛与不适',
+            })
+            op_med = {'code': 'use_item', 'item_id': 'ITEM-004', 'target': '沈知韫'}
+            res_med = sp._target_item_result(
+                engine, op_med, med,
+                [{'kind': 'action', 'speaker': '沈知韫', 'text': '沈知韫拒绝使用热敷贴。'}],
+                ['沈知韫'],
+                [{'kind': 'care', 'heroine': '沈知韫', 'result': 'refused'}],
+            )
+            self.assertEqual(res_med['result'], 'refused', res_med)
+
 
 if __name__ == '__main__':
     unittest.main()

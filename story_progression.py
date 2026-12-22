@@ -4827,31 +4827,70 @@ def _target_item_result(engine, op, item, messages, present, facts):
     outcome = dict(item_id=op['item_id'],item_name=item['name'],target=target,result='unconfirmed')
     if target not in present or target not in save_store.HEROINES:
         return outcome
-    if any(r['kind']=='care' and r['heroine']==target and r['result']=='refused' for r in facts):
+    item_name = str(item.get('name') or '')
+    base_name = item_name.split('（')[0].strip()
+    is_medical_item = bool(
+        (spec and spec.get('domain') == 'medical')
+        or re.search(r'热敷|镇痛|急护|凝膏|药膏|冰敷|理疗|舒缓照料', f"{item_name} {item.get('desc', '')}")
+    )
+    if is_medical_item and any(r['kind']=='care' and r['heroine']==target and r['result']=='refused' for r in facts):
         outcome['result']='refused'
         return outcome
-    for index,m in enumerate(messages):
-        if m['kind'] not in ('action','narration','dialogue'):
+    item_keys = tuple(dict.fromkeys(k for k in (item_name, item.get('id', ''), base_name) if k))
+    m_tail = re.search(r'(热敷贴|暖贴|滴露|蜜露|秘油|香烛|眼罩|丝带|冰酒|凝膏|凝露|凝胶|薄片|微珠|微晶|喷雾|香囊|秘戒|药剂)$', base_name)
+    item_ref_keys = item_keys + ((m_tail.group(1),) if (m_tail and m_tail.group(1) not in item_keys) else ())
+    refuse_re = re.compile(r'拒绝|不要|不必|不用|推开|不喝|没喝|没用|不肯|摇头|别用|别碰|挡开|避开')
+    item_refuse_cue_re = re.compile(r'这药|这油|这露|这酒|这东西|这个道具|别涂|别抹|别滴|别喝|不喝|没喝|没用|别用')
+    unrelated_refuse_re = re.compile(r'箱子|纸箱|快递|搬|拎|干活|操心|打扫|做饭|开门|送客|手腕|膝盖')
+    apply_verb_re = re.compile(
+        r'启用|启动|激活|轻捻|按下|触发|戴上|缠上|点燃|翻转|倒转|涂上|涂在|涂了|抹在|抹上|抹过|'
+        r'用上|用掉|使用了|喷在|喷上|敷在|敷上|贴上|喝了|喝下|饮下|吞下|吃了|吃下|服下|'
+        r'擦在|擦上|擦过|拂过|蹭在|蹭上|蹭过|揉开|抹开|涂开|点上|滴在|滴了|渗在|渗入|渗进|沁入|沾在|沾上|洒在|洒上|含住'
+    )
+    last_item_mention_idx = -99
+    refused_hit = None
+    applied_hit = None
+    seq_pos = 0
+    for index, m in enumerate(messages):
+        if m['kind'] not in ('action', 'narration', 'dialogue'):
             continue
-        for clause in re.split(r'[，,。；;！!\n]',m['text']):
-            if not clause:
+        msg_text = str(m.get('text') or '')
+        speaker = m.get('speaker', '')
+        for sentence in re.split(r'[。！？；;\n]', msg_text):
+            sentence = sentence.strip()
+            if not sentence:
                 continue
-            speaker=m.get('speaker','')
-            refs=engine._person_refs(clause,present,speaker)
-            names={h for _,h in refs if h in save_store.HEROINES}
-            if names!={target} and not (not names and speaker==target):
-                continue
-            if re.search(r'拒绝|不要|不必|不用|推开|不喝|没喝|没用|不肯|摇头|别用|别碰',clause):
-                outcome.update(result='refused',message_index=index,evidence=clause[:160])
-                return outcome
-            if m['kind']=='dialogue' or engine._NOT_FACT.search(clause):
-                continue
-            if not any(key and key in clause for key in (item['name'],item['id'],item['name'].split('（')[0])):
-                continue
-            if item.get('catalog_id')=='SHOP-025' and not re.search('启用|启动|激活|轻捻|按下|触发',clause):
-                continue
-            if re.search(r'启用|启动|激活|轻捻|按下|触发|戴上|缠上|点燃|翻转|倒转|涂上|涂在|涂了|抹在|抹上|用上|用掉|使用了|喷在|喷上|敷在|敷上|贴上|喝了|喝下|饮下|吞下|吃了|吃下|服下|擦在|揉开|抹开|涂开|点上|滴在|滴了|擦上|含住',clause):
-                outcome.update(result='applied',message_index=index,evidence=clause[:160])
+            seq_pos += 1
+            has_item_key = any(k in sentence for k in item_keys)
+            has_item_ref = has_item_key or any(k in sentence for k in item_ref_keys)
+            refs = engine._person_refs(sentence, present, speaker)
+            names = {h for _, h in refs if h in save_store.HEROINES}
+            target_matched = (names == {target}) or (not names and speaker == target)
+            sentence_refused_item = False
+            if target_matched and refuse_re.search(sentence):
+                near_offer = (0 <= index - last_item_mention_idx <= 1) and not unrelated_refuse_re.search(sentence)
+                if has_item_ref or item_refuse_cue_re.search(sentence) or near_offer:
+                    refused_hit = (index, seq_pos, sentence[:160])
+                    sentence_refused_item = True
+            if (
+                not sentence_refused_item
+                and m['kind'] != 'dialogue'
+                and target_matched
+                and has_item_key
+                and not engine._NOT_FACT.search(sentence)
+                and not re.search(r'想(?:涂|抹|滴|贴|敷|擦|用|塞|戴|绑)|企图|未能|没能', sentence)
+            ):
+                if item.get('catalog_id') == 'SHOP-025':
+                    if re.search(r'启用|启动|激活|轻捻|按下|触发', sentence):
+                        applied_hit = (index, seq_pos, sentence[:160])
+                elif apply_verb_re.search(sentence):
+                    applied_hit = (index, seq_pos, sentence[:160])
+            if has_item_key:
+                last_item_mention_idx = index
+    if applied_hit is not None and (refused_hit is None or applied_hit[1] > refused_hit[1]):
+        outcome.update(result='applied', message_index=applied_hit[0], evidence=applied_hit[2])
+    elif refused_hit is not None:
+        outcome.update(result='refused', message_index=refused_hit[0], evidence=refused_hit[2])
     return outcome
 
 
