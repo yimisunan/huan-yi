@@ -424,11 +424,24 @@
               <svg viewBox="0 0 24 24" class="game-icon"><path d="M20 14.5A8 8 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
             </span>
             <div>
-              <strong>体力已尽 · 休整时刻</strong>
-              <p>本段已经收束，安稳入眠后体力与补给余量将恢复如初。</p>
+              <strong>体力见底 · 该歇一歇了</strong>
+              <p>再撑下去只是硬耗。就地歇一歇，还是回徐家主宅躺下？</p>
             </div>
           </div>
-          <button id="rest" type="button" class="cta-gold full-btn" hidden>继续休息 · 免费</button>
+          <div id="restPlaces" class="rest-choice-row">
+            <button type="button" class="rest-choice" data-rest-place="here">就地休息</button>
+            <button type="button" class="rest-choice" data-rest-place="home">回徐家主宅休息</button>
+          </div>
+          <div id="restHoursBox" class="rest-hours" hidden>
+            <div class="rest-hours-head"><span>歇多久</span><em id="restHoursHint">每小时恢复 10 点体力</em></div>
+            <div class="rest-hours-row">
+              <button type="button" id="restHoursMinus" aria-label="减少一小时">−</button>
+              <input id="restHours" type="number" min="1" max="24" step="1" value="1" inputmode="numeric" aria-label="休息小时数">
+              <span class="rest-hours-unit">小时</span>
+              <button type="button" id="restHoursPlus" aria-label="增加一小时">＋</button>
+            </div>
+          </div>
+          <button id="rest" type="button" class="cta-gold full-btn" hidden>就地休息</button>
         </div>
 
         <!-- Non-Blocking Inline Settlement Recovery Sheet (Preserves Reading Stage on Stage-2 Failure) -->

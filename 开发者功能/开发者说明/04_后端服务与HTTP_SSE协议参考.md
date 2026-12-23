@@ -103,7 +103,7 @@
 
 ### 3.2 正式互动、档案室、确定性交易、任务、流式推送与 Worker 路由（`story_service.py`）
 
-> **统一行动、零体力交易与无感旁路 AI 融合分界**：地图移动、道具部分/整组赠予（`transfer_item`，含融合暗料 Buff 继承）、主动道具单/多份使用（`use_item`）、单轮多物批量组合（`batch_item_actions`）、隐蔽装置部署/回收/远程查看（`deploy_item` / `retrieve_item` / `inspect_deployed`）、私密珍藏互动（`keepsake_action`）、剧情内 `【商城定制】` 进货、免费恢复道具（含 `×N` 多份封顶连用）与强制休息统一经 `POST /api/story/tasks` 进入 `story_progression.create()`；**档案室存档槽快照/回档/删除、系统商城兑换、动态进货下架、委托奖励实体化领取、行囊道具轻量改名（`POST /api/story/item/rename`）、经验被动升级、宿主全局专长解锁（`POST /api/story/skill/unlock`）、商业情报获取与商业杠杆切换**为 0 体力、0 模型调用的纯确定性事务；**行囊道具 AI 无感融合（`POST /api/story/item/combine`）**为 0 体力三阶段无锁事务（先预检、释放锁调用副/主模型推演新道具与合规 Buff、再 2PC WAL 落盘，失败零扣料）；以上全部经独立路由共用 `RoundStore` WAL 原子落盘并广播 SSE `committed` / `save_reset` / `shop_updated`。
+> **统一行动、零体力交易与无感旁路 AI 融合分界**：地图移动、道具部分/整组赠予（`transfer_item`，含融合暗料 Buff 继承）、主动道具单/多份使用（`use_item`）、单轮多物批量组合（`batch_item_actions`）、隐蔽装置部署/回收/远程查看（`deploy_item` / `retrieve_item` / `inspect_deployed`）、私密珍藏互动（`keepsake_action`）、剧情内 `【商城定制】` 进货、免费恢复道具（含 `×N` 多份封顶连用）与休息（`REST`＋`rest_hours`/`rest_place`，就地或回主宅）统一经 `POST /api/story/tasks` 进入 `story_progression.create()`；**档案室存档槽快照/回档/删除、系统商城兑换、动态进货下架、委托奖励实体化领取、行囊道具轻量改名（`POST /api/story/item/rename`）、经验被动升级、宿主全局专长解锁（`POST /api/story/skill/unlock`）、商业情报获取与商业杠杆切换**为 0 体力、0 模型调用的纯确定性事务；**行囊道具 AI 无感融合（`POST /api/story/item/combine`）**为 0 体力三阶段无锁事务（先预检、释放锁调用副/主模型推演新道具与合规 Buff、再 2PC WAL 落盘，失败零扣料）；以上全部经独立路由共用 `RoundStore` WAL 原子落盘并广播 SSE `committed` / `save_reset` / `shop_updated`。
 
 | # | 方法 | 路径 | 鉴权 | 关键参数 / Body | 核心行为与返回 |
 |---|---|---|---|---|---|

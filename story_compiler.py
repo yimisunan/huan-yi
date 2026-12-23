@@ -5017,7 +5017,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '降警惕_轻度(缓疑)、降警惕_中度(圆场)、降警惕_深度(消痕)，余见白名单。\n'
             '4. conditions：付费action交完整7字段对象，intensity=category；npc限四登记角色(沈知韫/苏婉青/徐念薇/徐承邺)，无登记角色或仅配角(林秘书等)时npc写""且stress_signals=0；对照context.prev_turn_brief判断action_changed与effective_progress（仅新线索/态度实变/明确约定/转场/有效事件判true，寒暄客套判false）；'
             'breakout_triggered仅在触发破局时填精确键名("破局_日常冗余"/"破局_模式重复"/"破局_社交淤积"/"破局_张力淤积")否则[]；SYSTEM写""。\n'
-            '5. clock：单调向前，首次第1天初始化；休息按实际时间，至少30分钟才计小憩。sleep.kind=overnight须连续>=6h跨夜至05:00~12:59且引用主角实际入睡或醒来的叙述，短休引用实际休息的叙述，不另打整夜恢复标签。劳动只计实际承担者，不替本人承担身体反应。\n'
+            '5. clock：单调向前，首次第1天初始化；sleep.kind=overnight须连续>=6h跨夜至05:00~12:59且引用主角实际入睡或醒来的叙述，短休（interrupted）须满30分钟并引用实际休息的叙述，不另打整夜恢复标签。劳动只计实际承担者，不替本人承担身体反应。\n'
             '6. memory：{"fact":"<=160字新因果或空串","anchor_ops":[],"chronicle_digest":""}。'
             'fact记长期因果（禁换行、不复述pending_facts）；只写实际发生的事，分开答应、履约、改约和失约。单次偏好限当时，改口按新事实，勿把猜想或心声归为共同事实。本人当面说清误会及误认的具体事项时保留原话，拒绝或违约不算误会。'
             'anchor_ops（<=3条，仅跨幕持久约定/线索/秘密/质变，禁逐拍建milestone、常规imp<=3，无变化[]）：'

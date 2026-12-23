@@ -2310,6 +2310,45 @@
     return Math.max(0, base - provisionalStaminaUsed());
   };
   const resting = () => !!progression() && (progression().runtime.phase === 'resting' || (snapshot?.task?.reservation?.status !== 'held' && effectiveStamina() < (progression().minimum ?? COSTS.A)));
+  const REST_HOURS_MAX = 24;
+  const REST_RECOVERY_PER_HOUR = 10;
+  const restDraft = { place: '', hours: 1 };
+  const clampRestHours = (raw) => {
+    const n = Math.trunc(Number(raw));
+    return Number.isFinite(n) ? Math.max(1, Math.min(REST_HOURS_MAX, n)) : 1;
+  };
+  const restActionText = (hours, home) => (home ? '回徐家主宅休息' : '就地休息') + hours + '小时。';
+  const restRecoveryGain = (hours) => {
+    const pg = progression();
+    if (!pg) return 0;
+    const room = Math.max(0, Number(pg.stamina_max || 100) - Number(pg.stamina || 0));
+    return Math.min(room, Math.max(0, hours) * REST_RECOVERY_PER_HOUR);
+  };
+  function refreshRestLabel() {
+    const hours = restDraft.hours;
+    if ($('restHoursHint')) $('restHoursHint').textContent = '每小时恢复 ' + REST_RECOVERY_PER_HOUR + ' 点体力 · 可恢复 +' + restRecoveryGain(hours);
+    if ($('rest')) $('rest').textContent = (restDraft.place === 'home' ? '回徐家主宅休息 ' : '就地休息 ') + hours + ' 小时';
+  }
+  function syncRestCard(base) {
+    const atHome = (snapshot?.world?.location || '') === '徐家主宅';
+    if (atHome && restDraft.place === 'home') restDraft.place = '';
+    const placeBtns = $('restPlaces') ? $('restPlaces').querySelectorAll('[data-rest-place]') : [];
+    placeBtns.forEach(btn => {
+      const isHome = btn.dataset.restPlace === 'home';
+      btn.hidden = isHome && atHome;
+      const active = restDraft.place === btn.dataset.restPlace && !(isHome && atHome);
+      btn.classList.toggle('is-active', active);
+      btn.disabled = !!base;
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    const chosen = restDraft.place;
+    $('restHoursBox').hidden = !chosen;
+    if (!chosen) return;
+    const hours = clampRestHours(restDraft.hours);
+    restDraft.hours = hours;
+    if ($('restHours') && document.activeElement !== $('restHours')) $('restHours').value = String(hours);
+    refreshRestLabel();
+  }
   const PURE_RECOVERY_RE = /^\s*使用恢复道具\s*[：:]?\s*ITEM-\d+(?:\s*[×xX*]\s*[1-9]\d*)?\s*[。！!]?\s*$/;
   const PURE_PAUSE_RE = /^\s*[（(]?\s*(?:我|请)?(?:先)?(?:停一下|停下来|停下|停手|停|住手|别继续|不要了|放开我|到此为止|暂停|结束|停止)(?:接触|亲吻|拥抱|动作|互动)?[吧。！!…\s]*[）)]?[。！!\s]*$/;
   function recoveryPreview(effect, pg, quantity = 1) {
@@ -2349,17 +2388,10 @@
       hint.id = 'energySummary';
       hint.style.flexBasis = '100%';
       row.append(hint);
-      for (const [label,text,id] of [['停一下 · 免费','停一下。','CUSTOM'],['休息 · 免费','继续休息','REST']]) {
-        const btn = node('button','btn-outline',label);
-        btn.type = 'button';
-        btn.onclick = () => void enqueue(text,null,id);
-        row.append(btn);
-      }
       $('resourceStatus').after(row);
     }
     row.hidden = !ready || previewOn || !progression();
     row.style.display = row.hidden ? 'none' : '';
-    row.lastElementChild.hidden = rest;
     if (!row.hidden) {
       const label = energyHint(snapshot.world);
       if (row.firstElementChild.textContent !== label) row.firstElementChild.textContent = label;
@@ -8855,15 +8887,11 @@
       }
     }
 
+    if (!rest) restDraft.place = '';
     $('restCard').hidden = !ready || !rest || previewOn;
-    if (rest && ready) {
-      const note = $('restCard').querySelector('p');
-      const title = $('restCard').querySelector('strong');
-      if (title) title.textContent = '休整时刻';
-      if (note) note.textContent = '休息或补给后，体力够用即可继续。安稳睡足一晚才重置补给额度。';
-    }
-    $('rest').hidden = !ready || !rest || previewOn;
-    $('rest').disabled = base;
+    if (rest && ready) syncRestCard(base);
+    $('rest').hidden = !ready || !rest || previewOn || !restDraft.place;
+    $('rest').disabled = base || !restDraft.place;
     $('cancelTask').hidden = !isAct || !task?.reservation;
     $('cancelTask').disabled = posting || progressing;
 
@@ -9013,7 +9041,7 @@
 
     $('begin').hidden = hasSegment || previewOn || !$('archiveRecovery').hidden;
     $('begin').disabled = base;
-    if (!hasSegment) $('begin').textContent = rest ? '开始休息 · 免费' : '踏入此刻 · 继续剧情';
+    if (!hasSegment) $('begin').textContent = '踏入此刻 · 继续剧情';
 
     $('refresh').disabled = posting || polling || progressing;
     const showRetry = ['failed', 'interrupted', 'cancelled'].includes(task?.status);
@@ -9097,7 +9125,7 @@
       : bridgeWarn ? '抉择已就绪 · 请先在连接配置中开启连接。'
       : !hasSegment ? '幕布已备好，轻触下方按钮进入此刻现场。'
       : !p.completed ? '轻触屏幕继续阅读。'
-      : rest ? '可以暂停、使用补给或继续休息。'
+      : rest ? '体力见底，请选择休息地点与时长。'
       : '此刻由你决定下一步。')
     );
 
@@ -20563,11 +20591,16 @@
             save();
           }
           controls();
-          toast(resting() ? '当前可免费暂停、休息或使用恢复道具' : ('当前可用体力不足以暂扣 ' + neededCost + ' 体力（本场已暂记 ' + provUsed + '）'));
+          toast(resting() ? '当前体力见底，请先选择休息地点与时长，或使用恢复道具' : ('当前可用体力不足以暂扣 ' + neededCost + ' 体力（本场已暂记 ' + provUsed + '）'));
           return;
         }
       }
       const selected = { segment_id: optionId === 'BEGIN' ? '' : (snapshot?.playback?.segment_id || ''), option_id: optionId };
+      if (optionId === 'REST') {
+        if (!extraOpts?.rest) { toast('请先选择休息地点与时长'); return; }
+        selected.rest_hours = clampRestHours(extraOpts.rest.hours);
+        selected.rest_place = extraOpts.rest.place === 'home' ? 'home' : 'here';
+      }
       unlock();
       cache.pending = {
         request_id: 'live-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)),
@@ -20816,7 +20849,49 @@
   };
 
   // Wire Gameplay & Action Controls
-  $('rest').onclick = () => { haptic(14); uiCue('choice_commit', { force: true }); void enqueue('继续休息', null, 'REST'); };
+  if ($('restPlaces')) $('restPlaces').addEventListener('click', e => {
+    const btn = e.target.closest?.('[data-rest-place]');
+    if (!btn || btn.hidden || btn.disabled) return;
+    restDraft.place = btn.dataset.restPlace;
+    haptic(10);
+    uiCue('tap');
+    controls();
+  });
+  if ($('restHours')) $('restHours').addEventListener('input', () => {
+    restDraft.hours = clampRestHours($('restHours').value);
+    refreshRestLabel();
+  });
+  if ($('restHours')) $('restHours').addEventListener('change', () => {
+    restDraft.hours = clampRestHours($('restHours').value);
+    $('restHours').value = String(restDraft.hours);
+    refreshRestLabel();
+  });
+  if ($('restHoursMinus')) $('restHoursMinus').onclick = () => {
+    restDraft.hours = clampRestHours(restDraft.hours - 1);
+    if ($('restHours')) $('restHours').value = String(restDraft.hours);
+    haptic(6);
+    refreshRestLabel();
+  };
+  if ($('restHoursPlus')) $('restHoursPlus').onclick = () => {
+    restDraft.hours = clampRestHours(restDraft.hours + 1);
+    if ($('restHours')) $('restHours').value = String(restDraft.hours);
+    haptic(6);
+    refreshRestLabel();
+  };
+  $('rest').onclick = () => {
+    if ($('rest').disabled) return;
+    const home = restDraft.place === 'home' && (snapshot?.world?.location || '') !== '徐家主宅';
+    const place = restDraft.place === 'here' ? 'here' : (home ? 'home' : '');
+    if (!place) return;
+    const hours = clampRestHours(restDraft.hours);
+    haptic(14); uiCue('choice_commit', { force: true });
+    void enqueue(
+      restActionText(hours, home),
+      home ? { code: 'move_player', destination: '徐家主宅' } : null,
+      'REST',
+      { rest: { hours, place } },
+    );
+  };
   $('useRecovery').onclick = () => {
     if ($('useRecovery').disabled) return;
     haptic(14);
@@ -21091,7 +21166,7 @@
     if (baseBlocked() || (!rawDraft.trim() && !attached)) return;
     const meta = resolveComposerSubmissionMeta(rawDraft, attached);
     if (!meta.isPause && !meta.isPureRec && (resting() || !afford(meta.cost))) {
-      toast(resting() ? '当前可免费暂停、休息或使用恢复道具' : ('当前体力不足以暂扣 ' + meta.cost + ' 体力'));
+      toast(resting() ? '当前体力见底，请先选择休息地点与时长，或使用恢复道具' : ('当前体力不足以暂扣 ' + meta.cost + ' 体力'));
       return;
     }
     haptic(14);

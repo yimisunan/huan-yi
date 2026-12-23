@@ -4542,6 +4542,26 @@ def apply_stamina_floor(current_stamina, raw_cost, guard):
     return min(cost, max(0, current_stamina - floor))
 
 
+REST_HOURS_MAX = 24
+REST_RECOVERY_PER_HOUR = 10
+
+
+def rest_intent(selected):
+    if not isinstance(selected, dict) or selected.get('option_id') != 'REST':
+        return None
+    hours = selected.get('rest_hours')
+    place = selected.get('rest_place')
+    if type(hours) is not int or not 1 <= hours <= REST_HOURS_MAX:
+        raise rr.RoundError('休息时长须为1至24小时的整数')
+    if place not in ('here', 'home'):
+        raise rr.RoundError('休息地点须为就地或回主宅')
+    return {'hours': hours, 'place': place, 'home': place == 'home'}
+
+
+def rest_action_text(hours, home):
+    return f'回徐家主宅休息{hours}小时。' if home else f'就地休息{hours}小时。'
+
+
 def quote(root, files, selected, text, command=None, *, cluster_seal_meta=None, provisional_vigor_used=None):
     config(root)
     if selected is None:
@@ -4585,10 +4605,19 @@ def quote(root, files, selected, text, command=None, *, cluster_seal_meta=None, 
             raise rr.RoundError('恢复份数与指令不一致')
         qty_m = int(match[2]) if match[2] else (int(item.get('quantity') or 1) if isinstance(item, dict) else 1)
         item={'code':'use_recovery_item','item_id':match[1],'quantity':qty_m}
+    rest = rest_intent(selected) if option=='REST' else None
     tired = runtime['phase']=='resting' or current < profile['minimum']
-    if option=='REST' or (option=='BEGIN' and tired):
-        if command or (option=='REST' and text!='继续休息'):
-            raise rr.RoundError('休息只能提交单独休息指令')
+    if rest is not None:
+        if text != rest_action_text(rest['hours'], rest['home']):
+            raise rr.RoundError('休息行动须与所选时长一致')
+        if not tired:
+            raise rr.RoundError('体力尚足，不需要休息')
+        if rest['home']:
+            if not (isinstance(command,dict) and command.get('code')=='move_player'
+                    and command.get('destination')=='徐家主宅' and not command.get('companions')):
+                raise rr.RoundError('回主宅休息须返回徐家主宅')
+        elif command:
+            raise rr.RoundError('就地休息不能附带其他操作')
         kind='rest'
     elif option=='BEGIN':
         kind='begin'
@@ -4597,7 +4626,7 @@ def quote(root, files, selected, text, command=None, *, cluster_seal_meta=None, 
     elif item:
         kind='item'
     elif tired:
-        raise rr.RoundError('体力不足，仍可叫停、休息或使用恢复道具')
+        raise rr.RoundError('体力不足，仍可叫停、恢复或使用恢复道具')
     else:
         kind='action'
         check_proposal(root,files,text)
@@ -5390,9 +5419,20 @@ def resolution(root,files,body):
     elif value['category']!='SYSTEM':
         raise rr.RoundError('启动/道具/休息须为SYSTEM')
     rr._keys(value['clock'],{'day','time','basis'},'resolution.clock',{'day','time','basis'})
-    clock={k:value['clock'][k] for k in ('day','time')};end=minute(clock)
-    rr._audit_line(value['clock']['basis'],'clock.basis',reason=True)
     runtime=state(root,files);start=minute(runtime['clock']) if runtime['clock'] else None
+    rest=rest_intent(body.get('selection')) if kind=='rest' else None
+    if kind=='rest' and rest is None:
+        raise rr.RoundError('休息回合缺少休息选择')
+    clock={k:value['clock'][k] for k in ('day','time')}
+    if rest is not None:
+        if start is None:
+            raise rr.RoundError('缺少休息前的游戏时钟')
+        target=start+rest['hours']*60
+        clock={'day':target//1440+1,'time':f'{(target%1440)//60:02d}:{target%60:02d}'}
+        value['clock']['day']=clock['day'];value['clock']['time']=clock['time']
+        value['clock']['basis']=f"按玩家选择休息{rest['hours']}小时"
+    end=minute(clock)
+    rr._audit_line(value['clock']['basis'],'clock.basis',reason=True)
     if start is None and clock['day']!=1 and cost['kind']!='rest':
         raise rr.RoundError('首次时钟从游戏第1天初始化，不能借初始化关闭空回合')
     if start is not None and (end<start or end-start>7*1440):
@@ -5401,43 +5441,46 @@ def resolution(root,files,body):
     visible_texts='\n'.join(m['text'] for m in _visible_prose_messages(body['messages']))
     sleep=value['sleep']
     rr._keys(sleep,{'kind','start','evidence'},'sleep',{'kind','start','evidence'})
-    if sleep['kind'] not in ('none','interrupted','overnight','collapse'):
-        raise rr.RoundError('睡眠状态非法')
-    if sleep['kind']!='none':
-        rr._text(sleep['evidence'],'sleep.evidence',500)
-        if not _evidence_matches(sleep['evidence'],visible_texts,allow_subtext=False):
-            raise rr.RoundError('休息依据必须引用本段实际可见正文（不可仅引用未说出口心声）')
-    elif sleep['start'] is not None or sleep['evidence']!='':
-        raise rr.RoundError('无睡眠不应携带伪起点或依据')
-    if sleep['kind'] in ('overnight','interrupted'):
-        pattern = _SLEEP if sleep['kind']=='overnight' else _BREAK
-        if not _rest_evidence(body['messages'],sleep['evidence'],pattern):
-            raise rr.RoundError('休息依据须写明主角实际休息，整夜须有真实入睡或睡醒的叙述')
-    if sleep['kind']=='overnight':
-        raw_start=sleep['start']
-        if isinstance(raw_start,str) and re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',raw_start.strip()):
-            sh=int(raw_start.strip()[:2])
-            end_day=int(clock['day'])
-            end_h=int(clock['time'][:2])
-            if runtime['clock']:
-                base_day=int(runtime['clock']['day'])
-                cand={'day':base_day,'time':raw_start.strip()}
-                if minute(cand)<start:
-                    cand={'day':base_day+1,'time':raw_start.strip()}
-                raw_start=cand
-            else:
-                inferred_day=max(1,end_day-1) if sh>end_h else end_day
-                raw_start={'day':inferred_day,'time':raw_start.strip()}
-            sleep['start']=raw_start
-        begun=minute(sleep['start'])
-        if ((start is not None and begun<start) or begun>=end or end-begun<360
-                or (begun//1440>=end//1440 and int(sleep['start']['time'][:2])>=6)
-                or not 5<=int(clock['time'][:2])<=12):
-            raise rr.RoundError('安稳一晚须有至少六小时、跨夜至清晨的连续起止时间；短休不满恢复')
+    if rest is not None:
+        value['sleep']={'kind':'none','start':None,'evidence':''}
+        sleep=value['sleep']
+    else:
+        if sleep['kind'] not in ('none','interrupted','overnight','collapse'):
+            raise rr.RoundError('睡眠状态非法')
+        if sleep['kind']!='none':
+            rr._text(sleep['evidence'],'sleep.evidence',500)
+            if not _evidence_matches(sleep['evidence'],visible_texts,allow_subtext=False):
+                raise rr.RoundError('休息依据必须引用本段实际可见正文（不可仅引用未说出口心声）')
+        elif sleep['start'] is not None or sleep['evidence']!='':
+            raise rr.RoundError('无睡眠不应携带伪起点或依据')
+        if sleep['kind'] in ('overnight','interrupted'):
+            pattern = _SLEEP if sleep['kind']=='overnight' else _BREAK
+            if not _rest_evidence(body['messages'],sleep['evidence'],pattern):
+                raise rr.RoundError('休息依据须写明主角实际休息，整夜须有真实入睡或睡醒的叙述')
+        if sleep['kind']=='overnight':
+            raw_start=sleep['start']
+            if isinstance(raw_start,str) and re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',raw_start.strip()):
+                sh=int(raw_start.strip()[:2])
+                end_day=int(clock['day'])
+                end_h=int(clock['time'][:2])
+                if runtime['clock']:
+                    base_day=int(runtime['clock']['day'])
+                    cand={'day':base_day,'time':raw_start.strip()}
+                    if minute(cand)<start:
+                        cand={'day':base_day+1,'time':raw_start.strip()}
+                    raw_start=cand
+                else:
+                    inferred_day=max(1,end_day-1) if sh>end_h else end_day
+                    raw_start={'day':inferred_day,'time':raw_start.strip()}
+                sleep['start']=raw_start
+            begun=minute(sleep['start'])
+            if ((start is not None and begun<start) or begun>=end or end-begun<360
+                    or (begun//1440>=end//1440 and int(sleep['start']['time'][:2])>=6)
+                    or not 5<=int(clock['time'][:2])<=12):
+                raise rr.RoundError('安稳一晚须有至少六小时、跨夜至清晨的连续起止时间；短休不满恢复')
     if kind=='rest' and body.get('operation'):
-        raise rr.RoundError('休息不能附带其他操作')
-    if kind=='rest' and (sleep['kind'] not in ('interrupted','overnight') or (start is not None and end<=start)):
-        raise rr.RoundError('免费休息须实际推进休息过渡；中断保持休息')
+        if not (rest and rest['home'] and body.get('operation')=={'code':'move_player','destination':'徐家主宅'}):
+            raise rr.RoundError('休息不能附带其他操作')
     if kind=='begin' and sleep['kind']!='none':
         raise rr.RoundError('启动段不得凭空结算睡眠')
     limits=memory_policy(root)
@@ -7156,10 +7199,20 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 st_nap['panels']['系统宿主']['体力']=cur_sta_nap+gain_nap
                 save_store.save_bundle(stage,st_nap,ly_nap)
                 ev_mech_notes.append(f'短暂休整回体 +{gain_nap}')
+    # 玩家选择的休息：按所选小时数每小时回 10 点体力，封顶当前体力上限
+    rest_choice = rest_intent(body.get('selection')) if kind=='rest' else None
+    if rest_choice:
+        st_rest,ly_rest,_=save_store.load_bundle(stage)
+        cur_sta_rest=int(st_rest['panels']['系统宿主'].get('体力',0) or 0)
+        gain_rest=min(rest_choice['hours']*REST_RECOVERY_PER_HOUR,host_sta_max_commit-cur_sta_rest)
+        if gain_rest>0:
+            st_rest['panels']['系统宿主']['体力']=cur_sta_rest+gain_rest
+            save_store.save_bundle(stage,st_rest,ly_rest)
+            ev_mech_notes.append(f"休息回体 +{gain_rest}（{rest_choice['hours']}小时）")
     # 非亲密跨完整整点宿主自然微缓气：+4/h（vitality_pacing 专长 +6/h，封顶 30），默认封顶 +24，不绕过整夜满血机制
-    if (kind in ('action','rest') and clock_hour_ticks>=1
+    if (kind=='action' and clock_hour_ticks>=1
             and parsed['sleep']['kind'] not in ('overnight','collapse')
-            and (kind=='rest' or not bool(intl_pre.get('scene_active')))
+            and not bool(intl_pre.get('scene_active'))
             and not bool((scene_state or {}).get('intimate_active'))):
         rec_cfg=(config(store.root).get('resource') or {}).get('hourly_stamina_recovery') or {}
         has_vp_hr='vitality_pacing' in h_skills_hr

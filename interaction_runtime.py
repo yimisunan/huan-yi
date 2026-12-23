@@ -291,7 +291,8 @@ def selection(root, files, proposed, text, command=None, *, allow_handoff_drop=F
         if row is not None:
             raise rr.ConflictError('本段演播完成后须按当前抉择提交，旧输入不可绕过')
         return None  # Compatibility for pre-playback callers; the page uses BEGIN.
-    rr._keys(proposed, {'segment_id', 'option_id'}, 'selection', {'segment_id', 'option_id'})
+    rest_keys = {'rest_hours', 'rest_place'} if isinstance(proposed, dict) and proposed.get('option_id') == 'REST' else set()
+    rr._keys(proposed, {'segment_id', 'option_id'} | rest_keys, 'selection', {'segment_id', 'option_id'})
     if cluster_seal:
         expected_id = str(row['id']) if row is not None else ''
         if proposed.get('segment_id') != expected_id or proposed.get('option_id') != 'CUSTOM':
@@ -299,8 +300,22 @@ def selection(root, files, proposed, text, command=None, *, allow_handoff_drop=F
         return copy.deepcopy(proposed)
     if sp.enabled(root) and row is not None:
         if proposed['option_id']=='REST':
-            if not state['completed'] or proposed['segment_id']!=row['id'] or text!='继续休息' or command:
-                raise rr.ConflictError('请读完当前段落并单独提交休息')
+            if not state['completed'] or proposed['segment_id']!=row['id']:
+                raise rr.ConflictError('请读完当前段落并提交休息')
+            try:
+                rest = sp.rest_intent(proposed)
+            except rr.RoundError as exc:
+                raise rr.ConflictError(str(exc)) from exc
+            if text != sp.rest_action_text(rest['hours'], rest['home']):
+                raise rr.ConflictError('休息行动须与所选时长一致')
+            if rest['home']:
+                if not (isinstance(command, dict) and command.get('code')=='move_player'
+                        and command.get('destination')=='徐家主宅' and not command.get('companions')):
+                    raise rr.ConflictError('回主宅休息须返回徐家主宅')
+            elif command:
+                raise rr.ConflictError('就地休息不能附带其他操作')
+            if sp.state(root,files)['phase']!='resting' and sp.stamina(root,files)>=sp.cost_profile(root,files)['minimum']:
+                raise rr.ConflictError('体力尚足，不需要休息')
             return copy.deepcopy(proposed)
         pure = sp.is_pause(text,command) or (proposed['option_id']=='CUSTOM' and sp.PURE_ITEM.fullmatch(text)
                 and (not command or command.get('code')=='use_recovery_item'))
@@ -3131,7 +3146,7 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
                 **({'resolution_policy':sp.resolution_policy(preview_cost['kind'], (selected or {}).get('option_id'), intimate_mode=intimate_mode_now)} if charged else {}),
                 'output_contract': contract, 'instruction': '先执行读取阶段：逐一照用packet.path和packet.read_ranges中的start_line/end_line调用read_file_part，读完每一段；header显示请求范围不代表正文已齐，核对实际返回的末行。需要时补齐截断正文，文件末尾空白不作为未读正文。再读required_memory_reads与required_history_reads，最后生成完整JSON；只允许reading_tools和本任务文件路径，grep_code只定位不计正文覆盖，禁止list_files/find_files或读取许可外文件；其余旧事实按本任务精确行号或归档索引补读。返回单个裸JSON，生成连贯剧情及decision中的A/B/C；无需演完一场戏，不写旧完整回合、L1或SYSTEM_LOG。'}
     if charged:
-        envelope['instruction'] += ' 必须同时返回resolution并逐项遵循resolution_policy：普通付费action即使只澄清或未发生移动也必须交完整conditions对象，字段名称不改；SYSTEM才允许无条件。已预检的operation_context.requested直接对应玩家原文与登记别名，不再猜地点。只分类和提供依据，不计算成本/最终面板；女主体力低于35要给减负选项，15及以下禁止高负荷，零只保留无负荷相处与恢复。括号、快捷和补标签同限。停止立即生效。免费休息为SYSTEM且实际休息推进，睡眠有正文起止，不以短休冒充整夜。判档/事件/事实/时间只按当前资料；不能把人物系统数值或玩家私有记忆写成NPC知情。'
+        envelope['instruction'] += ' 必须同时返回resolution并逐项遵循resolution_policy：普通付费action即使只澄清或未发生移动也必须交完整conditions对象，字段名称不改；SYSTEM才允许无条件。已预检的operation_context.requested直接对应玩家原文与登记别名，不再猜地点。只分类和提供依据，不计算成本/最终面板；女主体力低于35要给减负选项，15及以下禁止高负荷，零只保留无负荷相处与恢复。括号、快捷和补标签同限。停止立即生效。休息回合按玩家所选时长推进，正文写足休息过程与醒来。判档/事件/事实/时间只按当前资料；不能把人物系统数值或玩家私有记忆写成NPC知情。'
     last_seq = int(all_rows[-1][1].get('sequence', 0)) if all_rows else 0
     recent_seqs = [meta[1] for meta, _ in recent]
     bundle_state_scope, memory_scope, _ = save_store.load_bundle(story.root, files)
