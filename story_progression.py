@@ -2660,6 +2660,10 @@ def advance_npc_mind(
                         shared['接触'] = source_round
                 for topic in sorted(new_issues):
                     pending[topic] = source_round
+                # 跨轮防死锁：本轮既没有新增叫停、也没有发生任何 stop，则「接触」边界自然解除
+                if ('接触' in pending and '接触' not in new_issues
+                        and not any(r['kind']=='stop' and r.get('occurred') for r in rows)):
+                    pending.pop('接触', None)
                 slot['relations'] = save_store.normalize_relations(dict(pending=pending,shared=shared))
 
             # 4b. Resentment healing on sincere respectful interaction & time cooling
@@ -5241,7 +5245,7 @@ def _relation_facts(messages, room, building, facts):
             elif not re.search('别|拒绝|没|不|未|希望|将来|以后会|会不会|下次再|醉|被迫|勉强|无意识|反射|吓|害怕|被要求',clause):
                 if re.search('谢谢你给我留了空间|确认.*给她留了空间|我休息好了.*可以聊|按她要求.*独处后主动回来',clause):
                     add('repair',who,'空间')
-                elif kind=='dialogue' and re.fullmatch('(?:我|我们|现在|我现在)?(?:可以重新牵手|愿意重新接触|可以再碰我的手|愿意再牵手|想重新牵手)(?:了|吧)?',clause):
+                elif kind=='dialogue' and re.search('(?:可以|愿意|想|能)(?:重新|再)?(?:牵手|接触|碰我的手|碰我|靠近些|靠过来)', clause):
                     add('repair',who,'接触')
                 elif (topics or '约定' in clause) and re.search('确认.*(?:履约|如约|兑现|误会已澄清|已澄清|守约|按约|说清了)|谢谢你.*(?:如约|守约|按约)|误会解开了|误会已经澄清|我收到了你按约',clause):
                     add('repair',who,topic)
@@ -5269,7 +5273,8 @@ def _player_pause_facts(player_input, room, facts, state):
                     row['player_pause'] = True
         pending = state['npc_mind'][who].get('relations',{}).get('pending',{})
         space_at = min((r['message_index'] for r in own if r['kind']=='rupture' and r['topic']=='空间'),default=None)
-        paused = bool({'玩家暂停','接触','空间'}.intersection(pending))
+        # 「接触」是关系层摩擦：仍由 _gate_relations 锁主动回馈，但不再把 touch/peak/sense 证据判死
+        paused = bool({'玩家暂停','空间'}.intersection(pending))
         if not paused and space_at is None:
             continue
         if ('玩家暂停' in pending and (len(people)==1 or named==[who])
@@ -5341,6 +5346,17 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate):
             row = facts[row['source_order']]
         if row['occurred']:
             matched.append(row)
+    # 引用句自证兜底：原匹配为空时，把 event.evidence 当徐志北的一句动作重新解析（只认 touch/sense/peak）
+    if (not matched and target in save_store.HEROINES
+            and not re.search(r'停下来|停手|住手|放开我|到此为止|不要了|别再?[碰摸吻按]', quote)):
+        qfacts = engine.action_facts(
+            [{'kind': 'action', 'speaker': '徐志北', 'text': quote}], [target])
+        matched = [r for r in qfacts
+                   if r['occurred'] and r['kind'] in ('touch', 'sense', 'peak')
+                   and r['heroine'] == target]
+        for r in matched:
+            if r['kind'] == 'touch':
+                r['eligible'] = engine.permitted_contact(r, category, intimate)
     touch = [r for r in matched if r['kind']=='touch']
     rank = max((r['rank'] for r in touch),default=0)
     limit = 4 if category=='C' else ((2 if category=='B' else 1) if intimate else 0)
