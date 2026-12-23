@@ -383,6 +383,40 @@ HOST_SKILLS = (
 )
 
 
+ITEM_BUDGET_BASE = 100
+ITEM_BUDGET_FIRST_GAIN = 30
+ITEM_BUDGET_STEP = 10
+ITEM_BUDGET_CAP = 500
+ITEM_BUDGET_COST_BASE = 100
+ITEM_BUDGET_COST_STEP = 50
+ITEM_BUDGET_MAX_LEVEL = 1 + (ITEM_BUDGET_CAP - ITEM_BUDGET_BASE - ITEM_BUDGET_FIRST_GAIN) // ITEM_BUDGET_STEP
+
+
+def item_budget_cap(level):
+    """Recovery-budget ceiling for an upgrade level (0..ITEM_BUDGET_MAX_LEVEL)."""
+    level = max(0, min(ITEM_BUDGET_MAX_LEVEL, int(level or 0)))
+    if level == 0:
+        return ITEM_BUDGET_BASE
+    if level == 1:
+        return ITEM_BUDGET_BASE + ITEM_BUDGET_FIRST_GAIN
+    return min(ITEM_BUDGET_CAP, ITEM_BUDGET_BASE + ITEM_BUDGET_FIRST_GAIN + ITEM_BUDGET_STEP * (level - 1))
+
+
+def item_budget_next(level):
+    """Next upgrade step for a level: {level, gain, cost, free}, or None when capped."""
+    level = max(0, min(ITEM_BUDGET_MAX_LEVEL, int(level or 0)))
+    if level >= ITEM_BUDGET_MAX_LEVEL:
+        return None
+    if level == 0:
+        return {'level': 1, 'gain': ITEM_BUDGET_FIRST_GAIN, 'cost': 0, 'free': True}
+    return {'level': level + 1, 'gain': ITEM_BUDGET_STEP,
+            'cost': ITEM_BUDGET_COST_BASE + ITEM_BUDGET_COST_STEP * (level - 1), 'free': False}
+
+
+def item_budget_level(st_obj):
+    return max(0, min(ITEM_BUDGET_MAX_LEVEL, int((((st_obj or {}).get('mechanics') or {}).get('item_budget_level')) or 0)))
+
+
 ACHIEVEMENTS = {
     'outside_frame': ('站到画外', '徐念薇', ('trial_hung','changed_view','verified')),
     'draft_counts': ('草稿也算数', '沈知韫', ('adopted','aware')),
@@ -4237,7 +4271,7 @@ def config(root):
     if (value['version'] != 2 or r.get('status') != 'active' or r.get('scheme') != 'fixed_tiers'
             or r.get('costs') != COSTS or r.get('custom_reserve') != CUSTOM_RESERVE_COST
             or r.get('attribute') != '体力' or r.get('maximum') != 100
-            or r.get('item_recovery_percent') != 20 or r.get('minimum_action') != MIN_ACTION_COST):
+            or r.get('item_recovery_percent') != ITEM_BUDGET_BASE or r.get('minimum_action') != MIN_ACTION_COST):
         raise rr.RoundError('固定三档配置非法，禁止隐式降级或重复旧基础费')
     return value
 
@@ -4320,7 +4354,7 @@ def state(root, files):
         raise rr.RecoveryError('互动时间状态无效')
     for key in ('memory_round','last_closed','item_recovered','action_index'):
         rr._integer(value[key], key, 1 if key == 'memory_round' else 0)
-    if value['last_closed'] != value['memory_round']-1 or value['item_recovered'] > 20:
+    if value['last_closed'] != value['memory_round']-1 or value['item_recovered'] > ITEM_BUDGET_CAP:
         raise rr.RecoveryError('互动回合或道具额度不一致')
     if value['clock'] is not None:
         minute(value['clock'])
@@ -4471,14 +4505,17 @@ def item_quote(root, files, item_id, quantity=1):
     runtime=state(root,files)
     single_eff=int(effect[1])
     sta_max=host_max_stamina(root,files)
-    room=min(20-runtime['item_recovered'],sta_max-stamina(root,files))
+    st_budget,_,_=save_store.load_bundle(Path(root),files)
+    budget_cap=item_budget_cap(item_budget_level(st_budget))
+    room=min(max(0,budget_cap-runtime['item_recovered']),sta_max-stamina(root,files))
     if room <= 0:
         raise rr.RoundError('体力已满或两次整夜间恢复额度已用完，未消耗道具')
     needed_qty = max(1, (room + single_eff - 1) // single_eff)
     actual_qty = min(req_qty, stock_qty, needed_qty)
     gain=min(single_eff * actual_qty, room)
     return {'item_id':item_id,'name':re.search(r'【道具名称】：([^\n]+)',found['block'])[1].strip(),
-            'effect':single_eff,'requested':req_qty,'overflow':single_eff*actual_qty-gain,'recovery':gain,'quantity':actual_qty,'remaining_budget':20-runtime['item_recovered']-gain}
+            'effect':single_eff,'requested':req_qty,'overflow':single_eff*actual_qty-gain,'recovery':gain,'quantity':actual_qty,
+            'remaining_budget':max(0,budget_cap-runtime['item_recovered']-gain),'budget_cap':budget_cap}
 
 
 def cost_profile(root, files=None):
@@ -7736,6 +7773,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
         })
         if len(calc_notes_clean) >= 16:
             break
+    budget_cap_commit = item_budget_cap(item_budget_level(st_final))
     receipt={'request_id':body['request_id'],'kind':kind,'reserved':parsed['cost']['total'],'refunded':parsed['refund'],
              'items_changed':(files[rr.FILES[1]] or b'')!=(stage/rr.FILES[1]).read_bytes(),
              'task_after':engine._parse_task_block(after_memory),
@@ -7748,7 +7786,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
              'events':events,'item':item_receipt,'clock':runtime['clock'],'weekday':weekday,
              'schedule_moves':schedule_moves,'leverage_triggered':leverage_triggered,'intel_consumed':intel_consumed,
              'memory_round':runtime['memory_round'],
-             'closed_round':runtime['last_closed'] if closed else None,'phase':runtime['phase'],'item_budget':20-runtime['item_recovered'],
+             'closed_round':runtime['last_closed'] if closed else None,'phase':runtime['phase'],'item_budget':max(0,budget_cap_commit-runtime['item_recovered']),'item_budget_cap':budget_cap_commit,
              'sleep_completed':parsed['sleep']['kind']=='overnight','_scene_known_by':scene_known_by,
              'intimate_meta':intimate_meta,'shop_added':shop_added,'shop_rejected':shop_rejected,'gift_rejected':gift_rejected_info,
              'gift_bonus':gift_bonus_info,'gift_buff_triggered':gift_buff_triggered,
@@ -9448,6 +9486,58 @@ def unlock_host_skill(service,body):
                 'charm_gain':charm_gain,
             })
             return {'status':'committed','receipt':receipt,'replayed':False}
+        finally:
+            shutil.rmtree(stage)
+
+
+def upgrade_item_budget(service, body):
+    """Deterministic zero-stamina, zero-LLM item recovery budget upgrade via RoundStore WAL."""
+    with service.store._locked():
+        guard = _guard_deterministic_tx(service, body, {'request_id', 'base_revision', 'save_epoch'}, '道具恢复额度扩容')
+        if guard['replayed']:
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        files = guard['files']
+        stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
+        try:
+            for name, raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            engine = rr._engine(service.root, stage)
+            memory = (stage / rr.FILES[0]).read_text(encoding='utf-8')
+            st_cur, ly_cur, _ = save_store.load_bundle(service.root, files)
+            level = item_budget_level(st_cur)
+            nxt = item_budget_next(level)
+            if nxt is None:
+                raise rr.RoundError(f'道具恢复额度已达上限 {ITEM_BUDGET_CAP}')
+            cap_before = item_budget_cap(level)
+            cap_after = item_budget_cap(nxt['level'])
+            cost = int(nxt['cost'])
+            points_before = engine._read_attr_value(memory, '系统宿主', '积分')
+            if points_before is None:
+                raise rr.RoundError('正式存档缺少宿主积分字段')
+            if points_before < cost:
+                raise rr.RoundError(f"当前积分不足（扩容需 {cost}，现有 {points_before}）")
+            points_after = points_before - cost
+            st_cur.setdefault('panels', {}).setdefault('系统宿主', {})['积分'] = points_after
+            st_cur.setdefault('mechanics', {})['item_budget_level'] = nxt['level']
+            _append_state_echo(
+                st_cur, 'item_budget_upgraded', f"Lv.{nxt['level']}",
+                f"道具恢复额度上限 {cap_before} → {cap_after}（+{nxt['gain']}，{'免费' if nxt['free'] else str(cost)+'积分'}）",
+            )
+            save_store.save_bundle(stage, st_cur, ly_cur)
+            receipt = _publish_deterministic_stage(service, guard, stage, {
+                'kind': 'item_budget_upgrade',
+                'level_before': level,
+                'level_after': nxt['level'],
+                'gain': nxt['gain'],
+                'cost_points': cost,
+                'free': bool(nxt['free']),
+                'points_before': points_before,
+                'points_after': points_after,
+                'cap_before': cap_before,
+                'cap_after': cap_after,
+            })
+            return {'status': 'committed', 'receipt': receipt, 'replayed': False}
         finally:
             shutil.rmtree(stage)
 

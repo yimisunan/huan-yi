@@ -3316,6 +3316,35 @@
     }
   }
 
+  async function upgradeItemBudget() {
+    if (!canTransactDeterministic()) return;
+    haptic(14);
+    uiCue('tap');
+    shopBusy = true;
+    renderWorld(true);
+    try {
+      const res = await runWithClusterSealRetry(() => api('item-budget/upgrade', {
+        request_id: makeReqId('ibud'),
+        base_revision: snapshot.revision,
+        save_epoch: cache.epoch
+      }));
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      uiCue('reward', { force: true });
+      const rcpt = res?.receipt || {};
+      toast((rcpt.free ? '道具恢复额度免费扩容 +' : '道具恢复额度扩容 +') + (rcpt.gain ?? '')
+        + (rcpt.cap_after != null ? ' → ' + rcpt.cap_after : '')
+        + (rcpt.free ? '' : '（-' + (rcpt.cost_points ?? 0) + ' 积分）'));
+    } catch (e) {
+      uiCue('warn', { force: true });
+      if (!e?.__sealHandled) toast(e.message || '扩容未完成，已刷新状态');
+      await restore();
+    } finally {
+      shopBusy = false;
+      renderWorld(true);
+    }
+  }
+
   async function upgradePassiveSkill(target) {
     if (!target || !canTransactDeterministic()) return;
     haptic(14);
@@ -12335,7 +12364,7 @@
     detail.append(node('summary', '', '展开本次明细 ▾'));
     const bill = s.cost_detail;
     if (bill) detail.append(node('p','',costPath(bill.tier,bill.original,bill.before_law,bill.quoted,s.net_cost,bill.floor,bill.entry) + ` · 实付 ${s.net_cost}`));
-    if (s.item_budget != null) detail.append(node('p','',`补给剩余额度 ${s.item_budget} / 20`));
+    if (s.item_budget != null) detail.append(node('p','',`补给剩余额度 ${s.item_budget} / ${s.item_budget_cap ?? 100}`));
     if (changes.length) detail.append(node('p','settlement-subhead','实际变化 · 已含本次入账的奖励与抵扣'));
     for (const c of changes) {
       if (c.attribute === '怀孕') {
@@ -12545,13 +12574,14 @@
      Unified Game Hub Renderers (主角 / 人物 / 地图 / 行囊 / 系统)
      ======================================================================== */
 
-  function buildStaminaDualRing(stamina, itemBudget, staminaMax = 100) {
+  function buildStaminaDualRing(stamina, itemBudget, staminaMax = 100, budgetCap = 100) {
     const stMax = Math.max(100, Number(staminaMax || 100));
     const st = Math.max(0, Math.min(stMax, stamina));
-    const bud = Math.max(0, Math.min(20, itemBudget));
+    const cap = Math.max(1, Number(budgetCap) || 100);
+    const bud = Math.max(0, Math.min(cap, itemBudget));
     const wrap = node('div', 'gauge-ring-wrap');
     wrap.setAttribute('role','img');
-    wrap.setAttribute('aria-label',`体力 ${st} / ${stMax}，道具恢复额度 ${bud} / 20`);
+    wrap.setAttribute('aria-label',`体力 ${st} / ${stMax}，道具恢复额度 ${bud} / ${cap}`);
     const svg = svgEl('svg', { viewBox: '0 0 124 124', class: 'gauge-ring-svg', 'aria-hidden': 'true' });
 
     const defs = svgEl('defs');
@@ -12578,7 +12608,7 @@
       svgEl('circle', {
         cx: 62, cy: 62, r: 41, fill: 'none', stroke: 'var(--gold)', 'stroke-width': 3.5,
         'stroke-linecap': 'round', 'stroke-dasharray': INNER_RING_C.toFixed(2),
-        'stroke-dashoffset': (INNER_RING_C * (1 - bud / 20)).toFixed(2),
+        'stroke-dashoffset': (INNER_RING_C * (1 - bud / cap)).toFixed(2),
         'stroke-opacity': '0.85'
       })
     );
@@ -12828,10 +12858,30 @@
       '道具恢复额度': {
         title: '道具恢复额度',
         subtitle: '两次安稳整夜之间的补给上限',
-        effect: '两次整夜之间最多补充 20 点体力，扩容不增加额度。',
-        gain: '睡足整夜后恢复至 20 / 20，跨零点不重置。',
+        effect: '两次整夜之间可经道具补回的体力上限。基础 100；可用系统积分扩容：首升 +30 免费，此后每档 +10，100 积分起价、每档加 50，最高 500。',
+        gain: '睡足整夜后恢复至满额（上限 / 上限），跨零点不重置。扩容立即抬高上限，不重置本周期已用额度。',
         loss: '使用体力恢复类道具时按实际回复量扣减；额度耗尽后不再消耗补给品。',
-        live: ctx => '剩余额度 ' + ctx.budget + ' / 20'
+        live: ctx => '剩余 ' + ctx.budget + ' / ' + (ctx.budgetCap ?? 100) + ' · 已扩容 ' + (ctx.budgetLevel ?? 0) + ' / ' + (ctx.budgetMaxLevel ?? 38) + ' 档',
+        meter: ctx => {
+          const cap = Math.max(1, Number(ctx.budgetCap ?? 100));
+          const capMax = Math.max(cap, Number(ctx.budgetCapMax ?? 500));
+          return {
+            label: '扩容进度 ' + (ctx.budgetLevel ?? 0) + ' / ' + (ctx.budgetMaxLevel ?? 38) + ' 档',
+            value: cap + ' / ' + capMax,
+            pct: (cap / capMax) * 100
+          };
+        },
+        action: ctx => {
+          const next = ctx.budgetNext;
+          if (!next) return { label: '已封顶 ' + (ctx.budgetCap ?? '—'), disabled: true };
+          const to = Number(ctx.budgetCap ?? 100) + Number(next.gain || 0);
+          if (next.free) {
+            return { label: '免费扩容 +' + next.gain + ' → ' + to, cls: 'btn-jade stat-guide-action', run: () => upgradeItemBudget() };
+          }
+          const lacking = Math.max(0, Number(next.cost || 0) - Number(ctx.points || 0));
+          if (lacking > 0) return { label: '扩容 +' + next.gain + ' · 需 ' + next.cost + ' 积分（还差 ' + lacking + '）', disabled: true };
+          return { label: '扩容 +' + next.gain + ' · ' + next.cost + ' 积分 → ' + to, cls: 'btn-gold stat-guide-action', run: () => upgradeItemBudget() };
+        }
       },
       '积分': {
         title: '系统积分',
@@ -13066,6 +13116,23 @@
       }
     }
 
+    if (typeof entry.meter === 'function') {
+      const meter = entry.meter(ctx || {});
+      if (meter) {
+        const meterBox = node('div', 'stat-guide-meter');
+        const meterTop = node('div', 'stat-guide-meter-top');
+        meterTop.append(node('span', '', meter.label || ''), node('b', '', meter.value || ''));
+        const meterTrack = node('div', 'stat-track');
+        const meterBar = node('span', 'stat-bar');
+        meterBar.style.width = Math.max(0, Math.min(100, Number(meter.pct) || 0)) + '%';
+        meterBar.style.background = meter.color || 'linear-gradient(90deg, var(--gold-deep), var(--gold-bright))';
+        meterTrack.append(meterBar);
+        meterBox.append(meterTop, meterTrack);
+        if (meter.hint) meterBox.append(node('div', 'stat-guide-meter-hint', meter.hint));
+        panel.append(meterBox);
+      }
+    }
+
     const rows = node('div', 'stat-guide-rows');
     const mkRow = (tag, cls, text) => {
       const row = node('div', 'stat-guide-row');
@@ -13081,11 +13148,13 @@
 
     if (typeof entry.action === 'function') {
       const act = entry.action(ctx || {});
-      if (act && act.label && typeof act.run === 'function') {
+      if (act && act.label) {
         const foot = node('div', 'stat-guide-foot');
-        const btn = node('button', 'btn-outline stat-guide-action', act.label);
+        if (act.note) foot.append(node('span', 'stat-guide-action-note', act.note));
+        const btn = node('button', act.cls || 'btn-outline stat-guide-action', act.label);
         btn.type = 'button';
-        btn.onclick = () => { haptic(8); act.run(); };
+        btn.disabled = Boolean(act.disabled);
+        btn.onclick = () => { if (btn.disabled) return; haptic(8); if (typeof act.run === 'function') act.run(); };
         foot.append(btn);
         panel.append(foot);
       }
@@ -13162,7 +13231,12 @@
     const host = panels['系统宿主'] || { stats: {}, ordered: [] };
     const pg = w.progression;
     const staminaVal = pg ? pg.stamina : (host.stats['体力']?.num ?? 100);
-    const budgetVal = pg ? pg.item_budget : 20;
+    const budgetCap = Math.max(1, Number(pg?.item_budget_cap ?? 100) || 100);
+    const budgetVal = pg ? Number(pg.item_budget ?? 0) : budgetCap;
+    const budgetLevel = Number(pg?.item_budget_level ?? 0) || 0;
+    const budgetMaxLevel = Number(pg?.item_budget_max_level ?? 38) || 38;
+    const budgetCapMax = Math.max(budgetCap, Number(pg?.item_budget_cap_max ?? 500) || 500);
+    const budgetNext = pg?.item_budget_next ?? null;
 
     // 1. Hero Identity Card
     const hero = node('section', 'host-hero-card');
@@ -13237,6 +13311,11 @@
       refractory: refVal,
       edgingStreak: Number(hp.edging_streak ?? 0),
       budget: budgetVal,
+      budgetCap,
+      budgetCapMax,
+      budgetLevel,
+      budgetMaxLevel,
+      budgetNext,
       charm: charmVal,
       biz: bizVal,
       points: ptsVal,
@@ -13254,7 +13333,7 @@
     };
 
     const vitals = node('section', 'vitals-card');
-    vitals.append(buildStaminaDualRing(staminaVal, budgetVal, staminaMax));
+    vitals.append(buildStaminaDualRing(staminaVal, budgetVal, staminaMax, budgetCap));
     const vDetails = node('div', 'vitals-details');
 
     const mkVitalRow = (statKey, label, valueText, pct, color) => {
@@ -13286,7 +13365,7 @@
       ...((climaxVal > 0 || refVal > 0 || isIntimateActive()) ? [
         mkVitalRow('射精临界', '射精临界（快感）', climaxVal + ' / 100' + climaxTag, climaxVal, climaxVal >= 80 ? 'linear-gradient(90deg, #b83b5e, #ff7096)' : 'linear-gradient(90deg, #6e59a8, #b694f6)')
       ] : []),
-      mkVitalRow('道具恢复额度', '道具恢复额度', budgetVal + ' / 20', (budgetVal / 20) * 100, 'linear-gradient(90deg, var(--gold-deep), var(--gold-bright))')
+      mkVitalRow('道具恢复额度', '道具恢复额度', budgetVal + ' / ' + budgetCap, (budgetVal / budgetCap) * 100, 'linear-gradient(90deg, var(--gold-deep), var(--gold-bright))')
     );
     const note = node('p', 'muted', pg ? energyHint(w) : '轻点体能条查看说明。');
     note.style.margin = '2px 0 0';

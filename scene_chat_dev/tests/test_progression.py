@@ -101,9 +101,12 @@ class ProgressionChecks(_ProgressionBase):
  def test_midnight_and_memory_append_do_not_close_twice(self):
   self.begin(time='23:50');self.accept(day=1,time='23:55',text='第一件事实已经说清。');self.play();self.accept(day=2,time='00:00',text='第二件事实也已确认。');self.play();runtime=sp.state(self.root,self.store._files());self.assertEqual(runtime['last_closed'],1);self.accept(day=2,time='00:10',text='凌晨继续谈到第三件事实。');self.play();self.assertEqual(sp.state(self.root,self.store._files())['last_closed'],1);memory=(self.root/rr.FILES[0]).read_text();self.assertIn('第一件事实',memory);self.assertIn('第二件事实',memory);self.assertIn('第三件事实',memory)
  def test_item_uses_actual_inventory_budget_and_free_path(self):
-  self.begin();self.edit_energy(10);self.item();request=self.request('CUSTOM','使用恢复道具 ITEM-001');result=self.service.create(request);self.assertEqual(result['task']['status'],'committed',result);self.assertEqual(self.energy(),20);self.service.create(request);self.assertEqual(self.energy(),20);self.play();result=self.service.create(self.request('CUSTOM','使用恢复道具 ITEM-001'));self.assertEqual(result['task']['status'],'committed',result);self.assertEqual(self.energy(),30);self.play()
+  self.begin();self.edit_energy(10);self.item()
+  data=json.loads((self.root/'data.json').read_text(encoding='utf-8'));data['story_runtime']['item_recovered']=90
+  (self.root/'data.json').write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
+  request=self.request('CUSTOM','使用恢复道具 ITEM-001');result=self.service.create(request);self.assertEqual(result['task']['status'],'committed',result);self.assertEqual(self.energy(),20);self.service.create(request);self.assertEqual(self.energy(),20);self.play()
   with self.assertRaises(rr.RoundError):self.service.create(self.request('CUSTOM','使用恢复道具 ITEM-001'))
-  self.assertEqual(sp.state(self.root,self.store._files())['item_recovered'],20)
+  self.assertEqual(sp.state(self.root,self.store._files())['item_recovered'],100)
  def test_item_full_missing_unregistered_and_mixed_are_rejected(self):
   self.begin();self.item()
   with self.assertRaises(rr.RoundError):self.service.create(self.request('CUSTOM','使用恢复道具 ITEM-001'))

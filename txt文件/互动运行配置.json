@@ -40,7 +40,7 @@
     "custom_reserve": 8,
     "maximum": 100,
     "minimum_action": 2,
-    "item_recovery_percent": 20,
+    "item_recovery_percent": 100,
     "overnight": "restore_to_maximum"
   },
   "progression": {

@@ -70,7 +70,7 @@ flowchart LR
     "vigor_costs": {"A": 2, "B": 4, "C": 7, "release": 12},
     "hourly_stamina_recovery": {"base": 4, "vitality_pacing": 6, "max_per_step": 24, "vitality_pacing_max_per_step": 30},
     "custom_reserve": 8, "maximum": 100, "minimum_action": 2,
-    "item_recovery_percent": 20,
+    "item_recovery_percent": 100,
     "recovery_cycle": "between_completed_overnight_sleeps",
     "overnight": "restore_to_maximum"
   },
@@ -208,6 +208,7 @@ flowchart LR
 | `buffs.host`、`actors`、`zones` | 分别保存宿主、人物和区域效果。按 `effect_id` 归类，同类效果仍保留各自的来源、覆盖条件和剩余时长。 |
 | `mechanics.passive_events`、`host_opportunities`、`visits` | 分别登记被动使用依据、材料核验和人物回访。只按白名单保留有效记录，界面从中推导可用提议。 |
 | `mechanics.achievements`、`specializations` | 成就以编号、人物和目标去重。专精区分已拥有、当前装备、试用和场内锁定。 |
+| `mechanics.item_budget_level` | 道具恢复额度扩容档位（`0..38`，旧档缺省归一为 `0`，`normalize_state()` 夹紧）。`story_progression.item_budget_cap()` / `item_budget_next()` 据此推导上限（`100→500`）与下一档价格，`interaction_runtime.view()` 透出 `item_budget_cap` / `item_budget_level` / `item_budget_next`；上限本身不落盘。 |
 | `mechanics.physiology_seed`、`physiology_history`、`pregnancy_latent_until` | 保存重放所需的种子、事件顺序和潜伏日期。事件发生、检测与谁已知情各自记录，禁止将整张时间轴交给角色。 |
 | `intimate.wardrobe[h].owned[*]`、`intimate.daily_outfit[h]` | 单女主衣橱新增上限 48 件（旧档超限原样保留不截断），同名异 `id`/`source_item_id` 保持独立，已退役珍藏不复活；单件保存 `followup`（收下/穿过/约定/反应状态）；`daily_outfit` 记录 `applied_day`、当日候选及单个 `pending_wear`（仅作下次更衣候选提示，不替代穿戴同意）。 |
 | `shop.dynamic_catalog`、`shop.pending_restock_proposals`、`.round-runtime/shop-undo.json` | 动态货架新增上限 30 件（旧档超限无损保留，满架移出须核对 `confirmed_eviction_ids`）；`pending_restock_proposals` 最多保留 12 条待上架提案；`.round-runtime/shop-undo.json` 与购买同进 `RoundStore` 2PC WAL，保存最近单笔购买撤销快照。 |

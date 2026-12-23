@@ -1177,6 +1177,8 @@ def view(store, files=None):
     host_sta_prof = sp.host_stamina_profile(store.root, files) if runtime is not None else {'base_max': 100, 'bonus_max': 0, 'stamina_max': 100, 'endure_level': 0, 'laws': []}
     intl_snap['active_costs'] = tier_costs
     intl_snap['stamina_guard'] = guard_info
+    budget_level_now = sp.item_budget_level(bundle_state) if runtime is not None else 0
+    budget_cap_now = sp.item_budget_cap(budget_level_now)
     progression = {'runtime': runtime, 'stamina': sp.stamina(store.root, files),
                    'stamina_max': host_sta_prof['stamina_max'],
                    'stamina_base_max': host_sta_prof['base_max'],
@@ -1190,7 +1192,12 @@ def view(store, files=None):
                                                   save_store.room_actors(intl_snap,cast)),
                    'intimate_mode': bool(intl_snap.get('scene_active')),
                    'stamina_guard': guard_info,
-                   'item_budget': 20 - runtime['item_recovered']} if runtime is not None else None
+                   'item_budget': max(0, budget_cap_now - runtime['item_recovered']),
+                   'item_budget_cap': budget_cap_now,
+                   'item_budget_cap_max': sp.ITEM_BUDGET_CAP,
+                   'item_budget_level': budget_level_now,
+                   'item_budget_max_level': sp.ITEM_BUDGET_MAX_LEVEL,
+                   'item_budget_next': sp.item_budget_next(budget_level_now)} if runtime is not None else None
     intel_cat = sp.load_intel_catalog(store.root, optional=True)
     intel_state = sp.parse_intel_block(memory)
     interaction_meta = data.get('interaction')

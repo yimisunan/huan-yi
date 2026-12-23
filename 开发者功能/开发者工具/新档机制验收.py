@@ -1095,14 +1095,14 @@ def check_energy(root, *, pace=False, callback=None):
     assert (prof['stamina_max'],prof['endure_level'])==(155,2),prof
     assert ss.parse_host_cap_effect('host_cap:stamina:55')[0]==50
     q=sp.item_quote(root,files,'ITEM-001',2)
-    assert (q['quantity'],q['recovery'],q['overflow'],q['remaining_budget'])==(1,11,9,9),q
+    assert (q['quantity'],q['recovery'],q['overflow'],q['remaining_budget'])==(1,11,9,89),q
     print('E01 stacked cap, single-item ceiling and partial coffee PASS',flush=True)
     reject(lambda:sp.item_quote(root,files,'ITEM-001',3),'库存不足')
     reject(lambda:sp.item_quote(root,files,'ITEM-001',6),'1至5')
     reject(lambda:sp.item_quote(root,files,'ITEM-005'),'未登记')
     assert store._files()==files
     r=local('coffee','使用恢复道具 ITEM-001 ×2')
-    assert (r['stamina_before'],r['stamina_after'],r['item_budget'],r['vigor_after'])==(144,155,9,100),r
+    assert (r['stamina_before'],r['stamina_after'],r['item_budget'],r['vigor_after'])==(144,155,89,100),r
     assert read()['items']['active'][0]['quantity']==1 and read()['runtime']['action_index']==0
     reject(lambda:sp.item_quote(root,store._files(),'ITEM-001'),'已满')
     assert read()['items']['active'][0]['quantity']==1
@@ -1126,7 +1126,7 @@ def check_energy(root, *, pace=False, callback=None):
         assert (r['reserved'],r['net_cost'],r['stamina_after'],r['vigor_after'])==(cost,cost,11-cost,vigor-4),r
         assert not sp.stamina_guard_info(root,store._files())['active']
     print('E05 continuation C, vigor 14/15 and next guard PASS',flush=True)
-    seed(0,13,True,phase='resting')
+    seed(0,13,True,phase='resting',spent=80)
     for text in ['停一下。','（到此为止）','停手！','别继续','结束互动']:
         assert sp.quote(root,store._files(),select(),text)['kind']=='pause'
     for text in ['停一下，然后去公司。','我先喝茶。','不要停。']:
@@ -1182,15 +1182,15 @@ def check_energy(root, *, pace=False, callback=None):
     print('E08 no-load, negation, room-specific care and rejected prose refund PASS',flush=True)
     seed(10,45,spent=17,clock='23:58')
     r=submit('midnight',clock='00:02',day=2)
-    assert (r['stamina_after'],r['item_budget'],r['closed_round'])==(13,3,1),r
+    assert (r['stamina_after'],r['item_budget'],r['closed_round'])==(13,83,1),r
     r=submit('night','REST','SYSTEM','继续休息','从凌晨零点十分睡到早上七点。','07:00',2,'overnight',dict(day=2,time='00:10'))
-    assert (r['stamina_after'],r['vigor_after'],r['item_budget'],r['closed_round'])==(155,100,20,None),r
+    assert (r['stamina_after'],r['vigor_after'],r['item_budget'],r['closed_round'])==(155,100,100,None),r
     print('E09 clock tick, midnight and single overnight reset PASS',flush=True)
     seed(0,20,True,spent=7,phase='resting',skills=['vitality_pacing'])
     r=submit('short','REST','SYSTEM','继续休息','坐下歇了片刻。','12:20',sleep='interrupted')
-    assert r['stamina_after']==0 and r['phase']=='resting' and r['item_budget']==13 and not read()['intimate']['scene_active'],r
+    assert r['stamina_after']==0 and r['phase']=='resting' and r['item_budget']==93 and not read()['intimate']['scene_active'],r
     r=submit('longer','REST','SYSTEM','继续休息','在沙发上休息了半小时。','12:50',sleep='interrupted')
-    assert r['stamina_after']==15 and r['phase']=='ready' and r['item_budget']==13,r
+    assert r['stamina_after']==15 and r['phase']=='ready' and r['item_budget']==93,r
     seed(0,10,phase='resting',clock='12:50')
     r=submit('tick','REST','SYSTEM','继续休息','一直休息到一点。','13:00',sleep='interrupted')
     assert r['stamina_after']==4 and r['phase']=='ready',r

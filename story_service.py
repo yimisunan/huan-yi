@@ -2762,6 +2762,11 @@ class StoryService:
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'host_skill_unlock'})
         return {**result, 'snapshot': self.interaction_snapshot()}
 
+    def upgrade_item_budget(self, body):
+        result = sp.upgrade_item_budget(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'item_budget_upgrade'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
     def acquire_intel(self, body):
         result = sp.acquire_intel(self, body)
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'intel_acquire'})
@@ -5588,6 +5593,10 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/skill/unlock')
     def host_skill_unlock():
         return jsonify(service.unlock_host_skill(body()))
+
+    @app.post('/api/story/item-budget/upgrade')
+    def item_budget_upgrade():
+        return jsonify(service.upgrade_item_budget(body()))
 
     @app.post('/api/story/intel/acquire')
     def intel_acquire():

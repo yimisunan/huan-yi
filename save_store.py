@@ -24,6 +24,7 @@ import uuid
 
 SAVE_SCHEMA_VERSION = 4
 MEMORY_SCHEMA_VERSION = 3
+ITEM_BUDGET_MAX_LEVEL = 38  # 道具恢复额度扩容档位上限（与 story_progression.ITEM_BUDGET_MAX_LEVEL 一致）
 
 
 class IncompatibleSaveVersionError(ValueError):
@@ -1663,6 +1664,7 @@ def default_mechanics():
         'su_affection_85_unlocked': False,
         'secrets_unlocked': [],
         'host_skills': [],
+        'item_budget_level': 0,
         'nap_last_day': {name: 0 for name in HEROINES},
         'insomnia_applied': {name: False for name in HEROINES},
         'visits': _visit_sources({}),
@@ -3348,6 +3350,7 @@ def normalize_state(raw):
         ))
     if isinstance(raw_mech.get('host_skills'), list):
         mech['host_skills'] = normalize_host_skills(raw_mech['host_skills'])
+    mech['item_budget_level'] = max(0, min(ITEM_BUDGET_MAX_LEVEL, _parse_int(raw_mech.get('item_budget_level'), 0)))
     raw_nap = raw_mech.get('nap_last_day') if isinstance(raw_mech.get('nap_last_day'), dict) else {}
     for name in HEROINES:
         mech['nap_last_day'][name] = max(0, _parse_int(raw_nap.get(name), 0))
