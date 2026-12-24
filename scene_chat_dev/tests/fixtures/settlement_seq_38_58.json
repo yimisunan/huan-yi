@@ -309,7 +309,7 @@
      "group": "affection_events",
      "target": "苏婉青",
      "tags": [
-      "暴力下流_雪崩"
+      "强逼胁迫"
      ],
      "evidence": "如果不想，就在我面前脱光卸甲。"
     }
@@ -318,7 +318,8 @@
    "expected": {
     "v1_delta": -20,
     "v2_delta": -8
-   }
+   },
+   "note_tag_renamed": "P1-8：AFFECTION_02 展示名 暴力下流_雪崩 → 强逼胁迫（ID 不变）"
   },
   {
    "seq": 50,

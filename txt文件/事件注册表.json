@@ -731,13 +731,13 @@
           "v2_new_aff": "v2 new_aff 扣减",
           "v2_turn_loss_cap": "v2 单轮好感损失上限"
         },
-        "description": "阻止侵犯_成功；触发条件见对应sys条目，数值不由模型计算。",
+        "description": "阻止侵犯_成功；她明确回头拒绝后仍继续（或被拦下的接触企图），依实际阻止/被拦事实核对，任何明确拒绝均须立即尊重。数值不由模型计算。",
         "pattern": null,
         "shared_parameters": []
       },
       {
         "id": "AFFECTION_02",
-        "tag": "暴力下流_雪崩",
+        "tag": "强逼胁迫",
         "parameters": {
           "new_aff_01": 20,
           "v2_new_aff": 8,
@@ -750,7 +750,7 @@
           "v2_res_gain": "v2 芥蒂增加",
           "v2_turn_loss_cap": "v2 单轮好感损失上限"
         },
-        "description": "暴力下流_雪崩；触发条件见对应sys条目，数值不由模型计算。",
+        "description": "强逼胁迫；以重大利害、胁迫、挟持把柄或压制反抗迫使屈从的性接触/强推（含胁迫型强推与无意识/断电下被侵入）。数值不由模型计算。",
         "pattern": null,
         "shared_parameters": []
       },
@@ -784,7 +784,7 @@
           "new_aff_02": "new_aff 增加",
           "new_aff_03": "new_aff 增加"
         },
-        "description": "深度操控_首次；触发条件见对应sys条目，数值不由模型计算。",
+        "description": "深度操控_首次；她清醒愿意但害羞迟疑、经他言语引导后顺从配合（须引她原话/顺从的正文实证）；首次 +5（羞耻≤60）/ +3。数值不由模型计算。",
         "pattern": null,
         "shared_parameters": []
       },
@@ -797,7 +797,7 @@
         "parameter_usage": {
           "new_aff_01": "new_aff 增加"
         },
-        "description": "深度操控_重复；触发条件见对应sys条目，数值不由模型计算。",
+        "description": "深度操控_重复；同一女主再次出现「清醒愿意但害羞迟疑、经引导后顺从」情形 +2。数值不由模型计算。",
         "pattern": null,
         "shared_parameters": []
       },
@@ -901,6 +901,32 @@
           "resentment_block_03": "resentment 真实反感硬拦截阈值"
         },
         "description": "欲拒还迎_嘴硬心软；在明确暧昧/亲密试探语境下，台面嘴硬轻拒/借故岔开，但内隐呼吸发软/泛红/未真推开且通过后端六重安全闸时触发好感反升与悸动（纯日常长辈拌嘴与礼仪客套严禁打标），数值不由模型计算。",
+        "pattern": null,
+        "shared_parameters": []
+      },
+      {
+        "id": "AFFECTION_13",
+        "tag": "尊重边界_修复",
+        "parameters": {
+          "new_aff_01": 3,
+          "res_heal_02": 12,
+          "cooldown_rounds_03": 3
+        },
+        "parameter_usage": {
+          "new_aff_01": "new_aff 增加",
+          "res_heal_02": "芥蒂缓和（与 4b 取大不叠加）",
+          "cooldown_rounds_03": "每女主冷却回合"
+        },
+        "description": "尊重边界_修复；引擎派生（不进模型事件表）：存在「接触」悬案时，本轮 repair 事实（停手/退开/道歉）清除它且无 C 触及，每女主 3 回合一次。数值不由模型计算。",
+        "pattern": null,
+        "shared_parameters": []
+      },
+      {
+        "id": "AFFECTION_14",
+        "tag": "明确应允",
+        "parameters": {},
+        "parameter_usage": {},
+        "description": "明确应允；副模型仅在正文中她本人清醒、明确说出口的许可（非反问/转述/玩笑）时补报，evidence须逐字引用她的原话；服务端核对后把同意态定为「明确应允」，标签本身不加减好感。",
         "pattern": null,
         "shared_parameters": []
       }

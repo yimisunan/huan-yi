@@ -498,6 +498,8 @@ def compile_event_catalog(root, active_groups=None, live_mode=False):
         items = groups.get(group, [])
         tags = []
         for item in items:
+            if item.get('id') == 'AFFECTION_13':
+                continue  # 引擎派生标签，不进模型白名单
             if live_mode and item.get('id') in _LIVE_FORBIDDEN_HOST_IDS:
                 continue
             tag = item.get('tag', '')
@@ -1354,6 +1356,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         shift_kind = str(mind_slot.get('last_shift_kind') or '').strip()
         if not remote and (shift_kind or aff_trend or resentment):
             core_parts.append(f'近期关系变化{aff_trend:+d}，未消芥蒂{resentment}，记录类型{shift_kind or "未标注"}（仅供判断）')
+        if not remote and shift_kind == 'true_friction' and (aff_trend < 0 or resentment >= 30):
+            if resentment >= 55:
+                core_parts.append('上次结算：她拒绝或叫停后关系受损，防备高、短期难修复；先停手道歉，未得明确应允前勿写成她主动迎合')
+            elif resentment >= 30:
+                core_parts.append('上次结算：她叫停或拒绝后关系受损，防备高、可修复；停手安抚可开始修复，未得明确应允前勿写成她主动迎合')
+            else:
+                core_parts.append('上次结算：关系受损但可修复；停手安抚可进入修复，未得明确应允前勿写成她主动迎合')
 
         char_buffs = buff_map.get(name, [])
         adr_turns, adr_slot = _safe_slot_turns(intl.get('adrenaline_window'), name)
@@ -5003,7 +5012,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '首次/首次核爆/同质化免疫/小憩限次/失眠防叠加/危险期由后端派生，只标基础事件。勿报空耗，维持与释放分开。衣物水痕按实际衣料和遮挡写，禁止按湿润值加痕迹。'
             '【三层判标】①纯礼仪照料(递水/挪椅/发夹勾挂无暧昧)→仅日常/好感，禁羞耻/刺激_物理/欲拒还迎；'
             '②香艳意外/走光/体香扑面/主动暧昧试探或商业探底→实标温和感官、心理破冰_暧昧试探或商业轨，禁避错空标；'
-            '③逐项依据实际行为与结果核对C烈度_*、刺激_物理、堕落与高潮，禁止联动推定。明确拒绝、叫停、沉默或单一生理信号不能证明同意或好感上升。履约须有完成证据。'
+            '③逐项依据实际行为与结果核对C烈度_*、刺激_物理、堕落与高潮，禁止联动推定。她清醒说出口的许可可报「明确应允」(引原话，反问/转述不算，不加分)。'
             '多档标签判准速查（严禁自造白名单外标签）：'
             '心理破冰_暧昧试探(羞耻>70主动撩拨或香艳失态引羞窘-1，纯礼仪禁)、'
             'C烈度_轻度(挑逗/近压/亲密A轻触)、C烈度_中度(亲吻/隔衣贴合/轻敏触)、C烈度_深度(褪衣/敏带/口交限C)、C烈度_重度(性交/强破限C)；'
@@ -5013,6 +5022,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '解离保护(空洞解离)；验孕只写实际完成的动作，结果和知情人由引擎记录；'
             '无意识被侵_苏醒发现(断电苏醒察觉)、耻感反弹_苏醒(失守反扑)、外射_体表面部(体外不进受孕)；'
             '消耗_轻微焦虑(心虚防备)、消耗_日常劳作(奔波/失眠)、消耗_剧烈抗拒(剧烈挣扎)；'
+            '深度操控_首次/重复：她清醒愿意但害羞迟疑，被引导后顺从，须引她原话；'
             'VIGILANCE（专指徐承邺监控；女主盘问/起疑禁打走mind_updates；外地无外传渠道禁目击/异常行迹）：目击确认(撞见)、异常行迹(向承邺侧露馅)、'
             '降警惕_轻度(缓疑)、降警惕_中度(圆场)、降警惕_深度(消痕)，余见白名单。\n'
             '4. conditions：付费action交完整7字段对象，intensity=category；npc限四登记角色(沈知韫/苏婉青/徐念薇/徐承邺)，无登记角色或仅配角(林秘书等)时npc写""且stress_signals=0；对照context.prev_turn_brief判断action_changed与effective_progress（仅新线索/态度实变/明确约定/转场/有效事件判true，寒暄客套判false）；'
@@ -5038,10 +5048,10 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '{"new_thread":{"who":["名"],"topic":"<=28字","tension":"soft|hard"}或"","close_thread":"编号或""","clock_nudges":{"CLK_XXX":1或-1}或{},"used_channel":"媒介或\\"\\"","mind_updates":{"在场角色":{"mood":"<=32字","preoccupation":"<=36字","impression":"<=36字"}}}；'
             f'channels_enum={channels_enum_json}；mind_updates禁泄未解锁绝密或K01。\n'
             '13. 抉择兜底：foreground_decision_missing为false省略fallback_decision；true补{"prompt":"<=300字","options":[{"id":"A","text":"<=500字"},{"id":"B","text":"<=500字"},{"id":"C","text":"<=500字"}]}。\n'
-            '身体互动与偏好改口均按本幕可见实况逐人核实（署名/计划/否定/旧事/心声/普通照料不证触碰）；叫停后不追加动作，已发生照实保留；主动破锁只报当前一阶并引她清醒主动行为；听闻不作目击，目击不作共谋；body_acts仅报实际亲密部位；消耗品未实操不提交操作。\n'
+            '身体互动与偏好改口均按本幕可见实况逐人核实（署名/计划/否定/旧事/心声/普通照料不证触碰）；叫停后不追加动作，已发生照实保留；主动破锁只报当前一阶并引她清醒主动行为；body_acts仅报实际亲密部位；消耗品未实操不提交操作。\n'
             '14. resolution.scene_state（无变化省略/""）：仅隐私/子区/衣着/痕迹/女主暗流/部位开发/释放/贴身衣物/【商城定制】/赠礼拒收/画室旧画揭破或进出亲密态时填：'
             '{"intimate_active":bool,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["房内同席"],"attire_updates":{"女主":{"outfit":"名或default","state":"neat(整理/换衣)|disheveled(滑肩/散乱)|half_undressed(明确褪衣)|wet|torn"}},"trace_adds":{"女主":[{"kind":"吻痕|指印|潮红|发丝凌乱","desc":"<=60字","turns":4,"visible":true}]},"trace_clears":{"女主":["凌乱项"]},"inter_heroine_deltas":{"A->B":1或-1},"body_acts":{"女主":["oral|hand|chest|foot|core"]},"host_release":true,"gift_rejected":false,"npc_moves":{"场外角色":{"location":"徐家主宅|公司|大学|工作室|市中心顶层公寓","reason":"<=40字"}},"npc_arrivals":{"场外角色":{"eta_min":5-120,"reason":"<=40字"}},"keepsake_adds":[{"owner":"女主","name":"名","kind":"panties|stockings|bra|nightwear|accessory","method":"stolen|taken_intimate|gifted","condition":"fresh_warm|stained_damp|faded","desc":"<=60字"}],"keepsake_updates":[{"id":"KS-号","owner_aware":true,"condition":"stained_damp"}],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}'
-            '（均可选；npc_moves仅正文借来电/消息交代场外角色改地；npc_arrivals仅正文已交代其正赶来本幕所在地时填eta_min；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested==true按context.shop_custom_rule填；念薇在场且处于工作室或好感≥70、正文揭破蒙布旧画线索时填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n'
+            '（均可选；npc_moves仅正文交代场外改地；npc_arrivals仅正文交代正赶来时填eta_min；贴身衣物走keepsake_adds；shop_adds仅shop_custom_requested按context.shop_custom_rule填；念薇在场且处于工作室或好感≥70、正文揭破蒙布旧画线索时填unlock_secrets:["SECRET-XNW-PAINTING"]）。\n'
             '15. 全员基准：志北20生子(K01亡夫遗嘱唯一合法继承人,仅母子知)/知韫40生母(主宅)/承邺25养兄/婉青24大嫂(公寓)/念薇23二姐(工作室,长3岁禁称妹妹)。\n\n'
             '【合法事件标签白名单】\n'
             + json.dumps(catalog, ensure_ascii=False, separators=(',', ':'))

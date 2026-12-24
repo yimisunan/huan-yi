@@ -221,7 +221,7 @@ def room_actors(intimate, cast):
 
 
 def default_npc_mind():
-    return {
+    mind = {
         '沈知韫': {
             'mood': '',
             'mood_ttl': 0,
@@ -263,6 +263,10 @@ def default_npc_mind():
             'relations': {},
         },
     }
+    for _h in HEROINES:
+        mind[_h]['aff_hist'] = []
+        mind[_h]['recover_left'] = 0
+    return mind
 
 
 PRIVACY_LEVELS = ('open_public', 'semi_open', 'thin_wall', 'under_cover', 'locked_private')
@@ -3940,6 +3944,19 @@ def normalize_state(raw):
         shift_kind = str(rm.get('last_shift_kind') or '').strip()
         if shift_kind not in ('', 'coy_fluster', 'warm_gain', 'true_friction'):
             shift_kind = ''
+        clean_hist = []
+        raw_hist = rm.get('aff_hist')
+        if isinstance(raw_hist, list):
+            for item in raw_hist[-3:]:
+                if not isinstance(item, dict):
+                    continue
+                h_round = _parse_int(item.get('round'), 0)
+                h_delta = max(-20, min(20, _parse_int(item.get('delta'), 0)))
+                h_tags = ([str(t)[:24] for t in item.get('tags') if isinstance(t, str) and t.strip()][:6]
+                          if isinstance(item.get('tags'), list) else [])
+                if h_round > 0:
+                    clean_hist.append({'round': h_round, 'delta': h_delta, 'tags': h_tags})
+        recover_left = max(0, min(2, _parse_int(rm.get('recover_left'), 0)))
         base['npc_mind'][name] = {
             'mood': mood_txt,
             'mood_ttl': mood_ttl,
@@ -3949,6 +3966,8 @@ def normalize_state(raw):
             'resentment': resentment,
             'last_shift_kind': shift_kind,
             'relations': normalize_relations(rm.get('relations')) if name in HEROINES else {},
+            'aff_hist': clean_hist if name in HEROINES else [],
+            'recover_left': recover_left if name in HEROINES else 0,
         }
     if isinstance(raw.get('lifecycle'), dict):
         rlc = copy.deepcopy(raw['lifecycle'])

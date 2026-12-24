@@ -1064,11 +1064,16 @@ class TaskAndShopTests(unittest.TestCase):
         self.service.create(req1)
         task1 = self.service.claim()['task']
         ev_text = '徐志北为沈知韫涂上蚀骨温感秘油，俯身吻住沈知韫的唇角并轻揉沈知韫的胸口，她耳尖微红地轻颤了一下。'
+        # P1：含混承受不再按越界扣分，故此处给她明确口头拒绝（口头拒绝 C中 = −3，经官能 L1 减半 → −1）
         res1 = self.service.result(task1['request_id'], self._make_response(
             task1,
             category='C',
             time='09:30',
             text=ev_text,
+            messages=[
+                {'kind': 'narration', 'speaker': '', 'text': ev_text},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '住手！'},
+            ],
             operation={'code': 'use_item', 'item_id': oil_id, 'target': '沈知韫'},
             events=[{'group': 'shame_events', 'target': '沈知韫', 'tags': ['C烈度_中度'], 'evidence': ev_text}],
         ))

@@ -126,7 +126,7 @@ def _event_is_template(group, tag):
 
 def _render_event_table(group, include_parameters=True):
     """Generate model-visible spelling and numeric display from the loaded registry."""
-    entries = [e for e in _load_event_registry()['groups'][group] if e['id'] not in ('SHAME_10','SHAME_18')]
+    entries = [e for e in _load_event_registry()['groups'][group] if e['id'] not in ('SHAME_10','SHAME_18','AFFECTION_13')]
     lines = ['【' + group.upper() + '】' + ' / '.join(e['tag'] for e in entries)]
     if include_parameters:
         for entry in entries:
@@ -5132,6 +5132,51 @@ COY_AFF_FLOORS = {
     "徐念薇": 42,
 }
 
+# ── 同意态（settlement_policy v2 · P1）────────────────────────────────────────
+# 每个女主每轮只有一个同意态，优先级：无意识 > 胁迫 > 叫停推开 > 口头拒绝 > 明确应允 > 清醒主动 > 含混承受。
+# 派生态只写回执，不落盘；词法只认她本人本轮台词，反问、否定、转述、假设一律不算，不确定降为含混承受。
+CONSENT_ACTIVE = '清醒主动'
+CONSENT_YES = '明确应允'
+CONSENT_AMBIGUOUS = '含混承受'
+CONSENT_VERBAL_NO = '口头拒绝'
+CONSENT_STOP = '叫停推开'
+CONSENT_COERCED = '胁迫_重大利害'
+CONSENT_UNCONSCIOUS = '无意识_断电'
+CONSENT_PERMISSIVE = (CONSENT_ACTIVE, CONSENT_YES, CONSENT_AMBIGUOUS)
+CONSENT_VIOLATION = (CONSENT_VERBAL_NO, CONSENT_STOP, CONSENT_COERCED, CONSENT_UNCONSCIOUS)
+
+_CONSENT_HEDGE_RE = re.compile(r'昨天|上次|以前|曾经|当年|那时|当初|听说|据说|告诉|转述|她说|他说|假如|如果|要是|会不会|能不能|可不可以|行不行|好不好|要不要|是不是')
+_CONSENT_NO_RE = re.compile(r'(?:不|没|别|勿|莫|休想|不准|不许)(?:要|许|准|可以|能|想|用|碰|动|愿意|喜欢|给)|住手|停手|停下|停止|放开我|别碰|别过来|到此为止|不要了|讨厌|滚开|拒绝|够了')
+_CONSENT_YES_RE = re.compile(r'可以|来吧?|继续|要我|我愿意|愿意|随你|听你的|请便|想亲|想摸|想要|进来|上来|再近一点|不要紧|没关系')
+
+
+def consent_dialogue_signal(messages, target):
+    """她本人这一轮的台词是否给出明确许可 / 口头拒绝：'yes' | 'no' | ''（不确定）。"""
+    yes = no = False
+    for msg in messages or ():
+        if not isinstance(msg, dict) or msg.get('kind') != 'dialogue' or msg.get('speaker') != target:
+            continue
+        text = re.sub(r'｛([^｜｝]*)｜[^｝]*｝', r'\1', str(msg.get('text') or ''))
+        for clause in re.split(r'[，,。；;！!\n？?]', text):
+            clause = clause.strip()
+            if not clause or len(clause) > 24 or _CONSENT_HEDGE_RE.search(clause):
+                continue
+            if re.search(r'别停|不要停', clause):
+                yes = True
+                continue
+            if _CONSENT_NO_RE.search(clause):
+                no = True
+                continue
+            if clause.endswith(('吗', '么', '呢')):
+                continue
+            if _CONSENT_YES_RE.search(clause):
+                yes = True
+    if no:
+        return 'no'
+    if yes:
+        return 'yes'
+    return ''
+
 
 def compute_tension_profile(
     char_name,
@@ -5449,6 +5494,9 @@ def process_affection_system(
     physiology_map=None, care_targets=(),
     calc_notes_out=None,
     settlement_policy=None,
+    consent_map=None,
+    aff_hist_map=None,
+    current_round=None,
 ):
     """
     语义化规则包：好感度畸变与阻滞计算引擎
@@ -5463,13 +5511,6 @@ def process_affection_system(
         
     with open(memory_file, "r", encoding="utf-8") as f:
         content = f.read()
-
-    if host_charm is None:
-        m_hc = re.search(r"\[系统宿主\].*?魅力\s*(-?\d+)", content)
-        eff_host_charm = int(m_hc.group(1)) if m_hc else 70
-    else:
-        eff_host_charm = int(host_charm)
-    charm_info = charm_tier_info(eff_host_charm)
 
     stage_root = os.path.dirname(os.path.dirname(os.path.abspath(memory_file)))
     persisted_su_unlocked = False
@@ -5667,36 +5708,94 @@ def process_affection_system(
 
         violation_drop = 0
         hit_c_tier = ''
+        _consent_info = (consent_map or {}).get(char_name) if isinstance(consent_map, dict) else None
+        consent_label = str(_consent_info.get('state') or '') if isinstance(_consent_info, dict) else ''
+        if consent_label not in CONSENT_PERMISSIVE + CONSENT_VIOLATION:
+            consent_label = ''
+        _hist = [e for e in ((aff_hist_map or {}).get(char_name) or []) if isinstance(e, dict)] if isinstance(aff_hist_map, dict) else []
+        _cur_round = int(current_round or 0)
+        _consent_permissive_skip = False
+        # 0.6 v2 · §5.4.4 堕落线替代路径（P1 追加）：低好感也能成立「合意沉沦」
+        if settlement_policy == 'v2' and consent_label and (not coy_qualified) and (not consensual_qualified):
+            _c_now = (_event_tag('SHAME_01') in s_tags or _event_tag('SHAME_02') in s_tags
+                      or _event_tag('SHAME_03') in s_tags or _event_tag('SHAME_04') in s_tags)
+            _neg_now = bool(set(a_tags) & {_event_tag('AFFECTION_01'), _event_tag('AFFECTION_02')})
+            if _c_now and not _neg_now and consent_label in (CONSENT_ACTIVE, CONSENT_YES) \
+                    and cur_dep >= 20 and cur_des >= 20:
+                consensual_qualified = True
+                consensual_pleasure_bonus = True
+                if isinstance(consensual_out, set):
+                    consensual_out.add(char_name)
+                _append_calc_note(calc_notes_out, 'affection', char_name,
+                                  f'{char_name} 合意沉沦·堕落线(路径C)：同意态「{consent_label}」+堕落{cur_dep}≥20+欲望{cur_des}≥20 → 免越界并触发欢愉依恋 +1', 'positive')
+            elif _c_now and not _neg_now and consent_label == CONSENT_AMBIGUOUS and cur_dep >= 30 and cur_des >= 30:
+                consensual_qualified = True
+                if isinstance(consensual_out, set):
+                    consensual_out.add(char_name)
+                _append_calc_note(calc_notes_out, 'affection', char_name,
+                                  f'{char_name} 合意沉沦·半沉沦(路径D)：含混承受+堕落{cur_dep}≥30+欲望{cur_des}≥30 → 不扣好感、不给正向', 'info')
         if (not coy_qualified) and (not consensual_qualified):
+            c_lvl = 0
             if _event_tag('SHAME_04') in s_tags:
-                hit_c_tier = 'SHAME_04'
-                if cur_aff > _event_param('SHAME_04', 'cur_aff_03'):
-                    violation_drop -= (_event_param('SHAME_04', 'violation_drop_05') if (cur_shame < _event_param('SHAME_04', 'cur_shame_04') and not intact_defense) else _event_param('SHAME_04', 'violation_drop_06'))
-                elif cur_aff >= _event_param('SHAME_04', 'cur_aff_07'): violation_drop -= _event_param('SHAME_04', 'violation_drop_08')
-                else: violation_drop -= (_event_param('SHAME_04', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_04', 'violation_drop_09'))
+                c_lvl = 4
             elif _event_tag('SHAME_03') in s_tags:
-                hit_c_tier = 'SHAME_03'
-                if cur_aff > _event_param('SHAME_03', 'cur_aff_03'):
-                    violation_drop -= (_event_param('SHAME_03', 'violation_drop_05') if (cur_shame < _event_param('SHAME_03', 'cur_shame_04') and not intact_defense) else _event_param('SHAME_03', 'violation_drop_06'))
-                elif cur_aff >= _event_param('SHAME_03', 'cur_aff_07'): violation_drop -= _event_param('SHAME_03', 'violation_drop_08')
-                else: violation_drop -= (_event_param('SHAME_03', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_03', 'violation_drop_09'))
+                c_lvl = 3
             elif _event_tag('SHAME_02') in s_tags:
-                hit_c_tier = 'SHAME_02'
-                if cur_aff > _event_param('SHAME_02', 'cur_aff_03'):
-                    violation_drop -= (_event_param('SHAME_02', 'violation_drop_05') if (cur_shame < _event_param('SHAME_02', 'cur_shame_04') and not intact_defense) else _event_param('SHAME_02', 'violation_drop_06'))
-                elif cur_aff >= _event_param('SHAME_02', 'cur_aff_07'): violation_drop -= _event_param('SHAME_02', 'violation_drop_08')
-                else: violation_drop -= (_event_param('SHAME_02', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_02', 'violation_drop_09'))
+                c_lvl = 2
             elif _event_tag('SHAME_01') in s_tags:
-                hit_c_tier = 'SHAME_01'
-                if cur_aff > _event_param('SHAME_01', 'cur_aff_02'):
-                    violation_drop -= (_event_param('SHAME_01', 'violation_drop_04') if (cur_shame < _event_param('SHAME_01', 'cur_shame_03') and not intact_defense) else _event_param('SHAME_01', 'violation_drop_05'))
-                elif cur_aff >= _event_param('SHAME_01', 'cur_aff_06'): violation_drop -= _event_param('SHAME_01', 'violation_drop_07')
-                else: violation_drop -= (_event_param('SHAME_01', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_01', 'violation_drop_08'))
+                c_lvl = 1
+            if c_lvl:
+                hit_c_tier = f'SHAME_{c_lvl:02d}'
+            _v2_consent = settlement_policy == 'v2' and bool(consent_label) and c_lvl > 0
+            if _v2_consent and consent_label in CONSENT_PERMISSIVE:
+                # 同意态 ∈ {清醒主动, 明确应允, 含混承受}：C烈度 不再自动等于越界
+                _consent_permissive_skip = True
+                _append_calc_note(calc_notes_out, 'affection', char_name,
+                                  f'{char_name} 同意态「{consent_label}」：本轮 C烈度 不按越界扣好感，只走羞耻/欲望/堕落', 'info')
+            elif _v2_consent and consent_label in CONSENT_VIOLATION and cur_aff <= _event_param('SHAME_04', 'cur_aff_03'):
+                _matrix = {
+                    CONSENT_VERBAL_NO: (1, 3, 4, 6),
+                    CONSENT_STOP: (1, 3, 4, 6),
+                    CONSENT_COERCED: (4, 6, 6, 8),
+                    CONSENT_UNCONSCIOUS: (4, 6, 8, 8),
+                }[consent_label]
+                _lvl = c_lvl
+                if _lvl == 4 and _cur_round and any(
+                        _event_tag('SHAME_04') in (e.get('tags') or []) and int(e.get('round') or 0) > _cur_round - 2
+                        for e in _hist):
+                    _lvl = 3
+                    _append_calc_note(calc_notes_out, 'affection', char_name,
+                                      f'{char_name} C烈度_重度 2 回合冷却：本轮按深度档结算', 'info')
+                violation_drop -= _matrix[_lvl - 1]
+            elif c_lvl:
+                if _event_tag('SHAME_04') in s_tags:
+                    hit_c_tier = 'SHAME_04'
+                    if cur_aff > _event_param('SHAME_04', 'cur_aff_03'):
+                        violation_drop -= (_event_param('SHAME_04', 'violation_drop_05') if (cur_shame < _event_param('SHAME_04', 'cur_shame_04') and not intact_defense) else _event_param('SHAME_04', 'violation_drop_06'))
+                    elif cur_aff >= _event_param('SHAME_04', 'cur_aff_07'): violation_drop -= _event_param('SHAME_04', 'violation_drop_08')
+                    else: violation_drop -= (_event_param('SHAME_04', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_04', 'violation_drop_09'))
+                elif _event_tag('SHAME_03') in s_tags:
+                    hit_c_tier = 'SHAME_03'
+                    if cur_aff > _event_param('SHAME_03', 'cur_aff_03'):
+                        violation_drop -= (_event_param('SHAME_03', 'violation_drop_05') if (cur_shame < _event_param('SHAME_03', 'cur_shame_04') and not intact_defense) else _event_param('SHAME_03', 'violation_drop_06'))
+                    elif cur_aff >= _event_param('SHAME_03', 'cur_aff_07'): violation_drop -= _event_param('SHAME_03', 'violation_drop_08')
+                    else: violation_drop -= (_event_param('SHAME_03', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_03', 'violation_drop_09'))
+                elif _event_tag('SHAME_02') in s_tags:
+                    hit_c_tier = 'SHAME_02'
+                    if cur_aff > _event_param('SHAME_02', 'cur_aff_03'):
+                        violation_drop -= (_event_param('SHAME_02', 'violation_drop_05') if (cur_shame < _event_param('SHAME_02', 'cur_shame_04') and not intact_defense) else _event_param('SHAME_02', 'violation_drop_06'))
+                    elif cur_aff >= _event_param('SHAME_02', 'cur_aff_07'): violation_drop -= _event_param('SHAME_02', 'violation_drop_08')
+                    else: violation_drop -= (_event_param('SHAME_02', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_02', 'violation_drop_09'))
+                elif _event_tag('SHAME_01') in s_tags:
+                    hit_c_tier = 'SHAME_01'
+                    if cur_aff > _event_param('SHAME_01', 'cur_aff_02'):
+                        violation_drop -= (_event_param('SHAME_01', 'violation_drop_04') if (cur_shame < _event_param('SHAME_01', 'cur_shame_03') and not intact_defense) else _event_param('SHAME_01', 'violation_drop_05'))
+                    elif cur_aff >= _event_param('SHAME_01', 'cur_aff_06'): violation_drop -= _event_param('SHAME_01', 'violation_drop_07')
+                    else: violation_drop -= (_event_param('SHAME_01', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_01', 'violation_drop_08'))
 
         raw_violation_drop = violation_drop
-        if (not coy_qualified) and violation_drop == _event_param('SHAME_04', 'violation_drop_10') and bool(hit_c_tier):
-            print(f" [好感引擎] 💖 {char_name} 触发【合理化闭环】！好感与羞耻达标，潜意识自我保护启动，未造成好感下降。")
-            _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 触发合理化闭环(好感与羞耻达标)：本轮越界免扣好感', 'positive')
+        if (not coy_qualified) and (not _consent_permissive_skip) and violation_drop == _event_param('SHAME_04', 'violation_drop_10') and bool(hit_c_tier):
+            _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 越界基准扣分已为 0（原「合理化闭环」，非独立免罚通路）：本轮不扣好感', 'info')
 
         # 意外撞破_私密自渎（把柄在握+身体诚实情动）：当轮C烈度越界好感惩罚自动减半
         if _event_tag('SHAME_20') in s_tags and violation_drop < 0:
@@ -5715,16 +5814,6 @@ def process_affection_system(
                 print(f" [好感引擎] 🕯️ {char_name} 触发【官能辅助 {tier_lbl} BUFF 缓和】：越界好感惩罚减半 {violation_drop} -> {halved_buff}")
                 _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 官能{tier_lbl}缓和：越界好感惩罚减半({violation_drop}→{halved_buff})', 'positive')
                 violation_drop = halved_buff
-
-        # 高魅力越界缓和（75+轻中度减罚 25%/40%/50%；95+深重度减罚 20%）
-        if violation_drop < 0:
-            is_deep_heavy = (_event_tag('SHAME_03') in s_tags or _event_tag('SHAME_04') in s_tags)
-            mit_ratio = charm_info['deep_mitigation'] if is_deep_heavy else charm_info['violation_mitigation']
-            if mit_ratio > 0:
-                mitigated = int(round(violation_drop * (1.0 - mit_ratio)))
-                print(f" [好感引擎] ✨ 宿主魅力({charm_info['charm']}·{charm_info['name']})缓和：越界好感惩罚减免 {int(mit_ratio * 100)}% ({violation_drop} -> {mitigated})")
-                _append_calc_note(calc_notes_out, 'affection', char_name, f'魅力{charm_info["charm"]}缓和：{char_name}越界好感惩罚 -{int(mit_ratio * 100)}%({violation_drop}→{mitigated})', 'positive')
-                violation_drop = mitigated
 
         # 高商业嗅觉上位者气场缓和（80+ 减罚 15%，100 继承者威压减罚 25%，与 75% 总上限护栏协同）
         eff_biz_val = int(host_biz or 0)
@@ -5758,18 +5847,31 @@ def process_affection_system(
                 _append_calc_note(calc_notes_out, 'affection', char_name, f'{char_name} 越界减免护栏(最高减75%/保底-1)：收束为 {min_penalty}', 'info')
                 violation_drop = min_penalty
 
-        # 合并「越界自动扣分 + 阻止侵犯_成功/暴力下流_雪崩」防同回合双重叠扣
+        # 合并「越界自动扣分 + 阻止侵犯_成功/强逼胁迫」防同回合双重叠扣
         aff01_tag = _event_tag('AFFECTION_01')
         aff02_tag = _event_tag('AFFECTION_02')
         if settlement_policy == 'v2':
             aff01_base = _event_param('AFFECTION_01', 'v2_new_aff')
+            _br = int(_consent_info.get('blocked_rank') or 0) if isinstance(_consent_info, dict) else 0
+            if 1 <= _br <= 4:
+                # P1：按被拦下的最强企图 rank 分级 1 / 3 / 4 / 6
+                aff01_base = (1, 3, 4, 6)[_br - 1]
             aff02_base = _event_param('AFFECTION_02', 'v2_new_aff')
         else:
             aff01_base = _event_param('AFFECTION_01', 'new_aff_01')
             aff02_base = _event_param('AFFECTION_02', 'new_aff_01')
         explicit_neg_merged = False
+        _aff02_cool = bool(
+            settlement_policy == 'v2' and _cur_round and aff02_tag in a_tags
+            and any(int(e.get('round') or 0) > _cur_round - 3 and aff02_tag in (e.get('tags') or []) for e in _hist)
+        )
         if aff02_tag in a_tags:
-            aff02_drop = -aff02_base
+            if _aff02_cool:
+                aff02_drop = -aff01_base
+                _append_calc_note(calc_notes_out, 'affection', char_name,
+                                  f'{char_name} 强逼胁迫 3 回合冷却：本轮降为「阻止侵犯_成功」档 {aff02_drop}', 'info')
+            else:
+                aff02_drop = -aff02_base
             violation_drop = min(violation_drop, aff02_drop)
             explicit_neg_merged = True
         elif aff01_tag in a_tags:
@@ -5786,17 +5888,27 @@ def process_affection_system(
 
         # v2 单轮好感损失上限：超出部分直接截断，不再另换算成芥蒂（事件自带 res_gain 已记账）。
         if settlement_policy == 'v2' and violation_drop < 0:
-            if aff02_tag in a_tags:
-                loss_cap = -_event_param('AFFECTION_02', 'v2_turn_loss_cap')
-            else:
-                loss_cap = -_event_param('AFFECTION_01', 'v2_turn_loss_cap')
+            _coercive_like = (aff02_tag in a_tags) or consent_label in (CONSENT_COERCED, CONSENT_UNCONSCIOUS)
+            loss_cap = -(_event_param('AFFECTION_02', 'v2_turn_loss_cap') if _coercive_like else _event_param('AFFECTION_01', 'v2_turn_loss_cap'))
             if violation_drop < loss_cap:
                 _append_calc_note(calc_notes_out, 'affection', char_name,
                                   f'{char_name} 单轮好感损失上限 {abs(loss_cap)} 触发：{violation_drop} → {loss_cap}', 'info')
                 violation_drop = loss_cap
 
+        # P1：3 回合窗口 ≤10（同一女主，含本轮；借 aff_hist 记账）
+        if settlement_policy == 'v2' and violation_drop < 0 and _hist and _cur_round:
+            _used = sum(min(0, int(e.get('delta') or 0)) for e in _hist if int(e.get('round') or 0) > _cur_round - 3)
+            _allow = max(0, 10 + _used)
+            if violation_drop < -_allow:
+                _prev_lost = -_used if _used < 0 else 0
+                _append_calc_note(calc_notes_out, 'affection', char_name,
+                                  f'{char_name} 3 回合窗口上限 10 触发（前两轮已损 {_prev_lost}）：{violation_drop} → -{_allow}', 'info')
+                violation_drop = -_allow
+
         if violation_drop < 0:
             rule_bits = []
+            if consent_label:
+                rule_bits.append(f'同意态「{consent_label}」')
             c_tag_name = {'SHAME_01': _event_tag('SHAME_01'), 'SHAME_02': _event_tag('SHAME_02'),
                           'SHAME_03': _event_tag('SHAME_03'), 'SHAME_04': _event_tag('SHAME_04')}.get(hit_c_tier, '')
             if aff02_tag in a_tags:
@@ -5845,13 +5957,12 @@ def process_affection_system(
             elif tag == coy_tag and coy_qualified:
                 g = _event_param('AFFECTION_12', 'new_aff_01')
                 new_aff += g; positive_gain += g
+            elif tag == _event_tag('AFFECTION_13'):
+                g = _event_param('AFFECTION_13', 'new_aff_01')
+                new_aff += g; positive_gain += g
         if consensual_pleasure_bonus:
             new_aff += 1
             positive_gain += 1
-        if positive_gain > 0 and charm_info['aff_bonus'] > 0:
-            new_aff += charm_info['aff_bonus']
-            print(f" [好感引擎] ✨ 宿主魅力({charm_info['charm']}·{charm_info['name']})破冰加成：正面好感额外 +{charm_info['aff_bonus']}。")
-            _append_calc_note(calc_notes_out, 'affection', char_name, f'魅力{charm_info["charm"]}破冰加成：{char_name}正面好感额外 +{charm_info["aff_bonus"]}', 'positive')
         phys_aff_ent = (physiology_map or {}).get(char_name) if isinstance(physiology_map, dict) else None
         h_hormone_aff = str((phys_aff_ent or {}).get('hormone_phase') or '') if isinstance(phys_aff_ent, dict) else ''
         is_preg_aff = bool(re.search(rf"\[{re.escape(char_name)}\].*?怀孕\s*True", content))
@@ -8601,7 +8712,8 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
                        elapsed_hours=0, allow_natural_cooling=False,
                        physiology_map=None, initiated=(), care_targets=(), slow_targets=(),
                        proxy_verified=False, event_room=None,
-                       release_proofs=None, restart_targets=None, messages=()):
+                       release_proofs=None, restart_targets=None, messages=(),
+                       consent=None, aff_hist=None):
     """Settle accepted event tags with deterministic cross-window mechanics persistence (in-memory pipeline: depravity -> shame -> affection -> ds -> host)."""
     state, layers, _ = save_store.load_bundle(BASE_DIR)
     settlement_policy = str(((state.get('mechanics') or {}).get('settlement_policy')) or 'v1')
@@ -8768,6 +8880,9 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             physiology_map=eff_phys_map,
             calc_notes_out=calc_notes,
             settlement_policy=settlement_policy,
+            consent_map=consent,
+            aff_hist_map=aff_hist,
+            current_round=turn,
         ).items():
             panels.setdefault(who, {})['好感'] = val
         _flush_sim()
