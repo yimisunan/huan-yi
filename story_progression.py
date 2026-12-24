@@ -5427,6 +5427,33 @@ def _derive_boundary_events(engine, grouped, facts, notes):
                           text=f'{name} 本轮存在明确叫停且其后有被拦下的接触：由事实补记「{tag}」'))
 
 
+def _tag_budget_trim(target, tags, notes, limit=2):
+    """v2 · P1（§5.6）：每 group 每 target 至多 limit 个标签，超出截断并记 info note。"""
+    if len(tags) <= limit:
+        return list(tags)
+    dropped = tags[limit:]
+    notes.append(dict(scope='evidence', target=target, level='info',
+                      text=f'{target} 标签预算（每组合每轮至多 {limit} 个）：已忽略「{"、".join(dropped)}」'))
+    return list(tags[:limit])
+
+
+def _weaken_b_grade_c(engine, admitted, ev_grades, target, notes):
+    """v2 · P1-5：仅靠引用句兜底命中（B 级）的 C烈度 降一档并记 warn note。"""
+    c_order = [engine._event_tag('SHAME_01'), engine._event_tag('SHAME_02'),
+               engine._event_tag('SHAME_03'), engine._event_tag('SHAME_04')]
+    fixed = []
+    for t in admitted:
+        if ev_grades.get(t) == 'B' and t in c_order:
+            idx = c_order.index(t)
+            if idx > 0:
+                fixed.append(c_order[idx - 1])
+            notes.append(dict(scope='evidence', target=target, level='warn',
+                              text=f'{target} 「{t}」仅靠引用句兜底命中，证据偏弱：按降一档结算'))
+            continue
+        fixed.append(t)
+    return fixed
+
+
 def _cap_turn_tags(engine, grouped, admit_grades, notes, limit=6):
     """v2 · P1（§5.6）：同一女主每回合原始标签 ≤6，超出按「命中事实表(A) > 引用句兑底(B)」保留。"""
     groups = ('shame_events', 'affection_events', 'depravity_events', 'ds_events')
@@ -5980,11 +6007,8 @@ def resolution(root,files,body):
     for event in value['events']:
         rr._keys(event,{'group','target','tags','evidence'},'event',{'group','target','tags','evidence'})
         group=event['group'];target=event['target'];tags=list(event['tags'])
-        if policy_v2 and len(tags) > 2:
-            _dropped = tags[2:]
-            tags = tags[:2]
-            soft_adjustments.append(dict(scope='evidence', target=target, level='info',
-                text=f'{target} 标签预算（每组合每轮至多 2 个）：已忽略「{"、".join(_dropped)}」'))
+        if policy_v2:
+            tags = _tag_budget_trim(target, tags, soft_adjustments, 2)
         if not isinstance(tags,list) or not tags or not all(isinstance(t,str) for t in tags):raise rr.RoundError('事件标签须为非空文本数组')
         if group not in grouped or (group=='host_events' and target!='系统宿主'):
             valid_grps = '/'.join(grouped.keys())
@@ -6024,20 +6048,7 @@ def resolution(root,files,body):
         ev_grades = {}
         admitted = _admit_tags(engine,tags,target,event['evidence'],facts,tier,intimate_mode, grade_out=ev_grades)
         if policy_v2 and group=='shame_events':
-            # P1-5：仅靠引用句兜底命中的 C烈度 证据偏弱，按降一档结算
-            _c_order = [engine._event_tag('SHAME_01'), engine._event_tag('SHAME_02'),
-                        engine._event_tag('SHAME_03'), engine._event_tag('SHAME_04')]
-            _fixed = []
-            for _t in admitted:
-                if ev_grades.get(_t) == 'B' and _t in _c_order:
-                    _idx = _c_order.index(_t)
-                    if _idx > 0:
-                        _fixed.append(_c_order[_idx-1])
-                    soft_adjustments.append(dict(scope='evidence', target=target, level='warn',
-                        text=f'{target} 「{_t}」仅靠引用句兜底命中，证据偏弱：按降一档结算'))
-                    continue
-                _fixed.append(_t)
-            admitted = _fixed
+            admitted = _weaken_b_grade_c(engine, admitted, ev_grades, target, soft_adjustments)
         if policy_v2 and any(g == 'B' for g in ev_grades.values()):
             evidence_grades[target] = 'B'
         elif policy_v2 and ev_grades and target in save_store.HEROINES and target not in evidence_grades:
