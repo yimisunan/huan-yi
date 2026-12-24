@@ -116,6 +116,10 @@ def replay_case(case, policy='v2'):
             sp._derive_positive_events(engine, grouped, facts, st, seq, notes)
         consent = (sp._derive_consent_states(engine, facts, case.get('messages') or [], {tgt},
                                              initiated, st, grouped) if policy == 'v2' else {})
+        if policy == 'v2':
+            disputes = sp._settlement_disputes(engine, grouped, facts, consent)
+            if disputes:
+                sp._resolve_settlement_disputes(engine, grouped, disputes, notes)
         before = st['panels'][tgt]['好感']
         res = ic.process_affection_system(
             grouped.get('affection_events', {}), grouped.get('shame_events', {}),

@@ -4968,6 +4968,39 @@ def _build_prev_turn_brief(history):
     return brief or None
 
 
+GATE_HINT_MODES = ('off', 'ab', 'on')
+
+
+def normalize_gate_hint_mode(value):
+    """P2-5 gate_hint 实验开关：off（默认）/ ab（按回合奇偶交替）/ on。"""
+    v = str(value or 'off').strip().lower()
+    return v if v in GATE_HINT_MODES else 'off'
+
+
+def build_gate_hint(state, names):
+    """P2-5：按“段”给副模型最小闸门提示（不给精确数值、不给上轮标签）。
+
+    分段取值与后端一致：好感段 低<30 / 中30–59 / 高≥60；欲拒还迎 锁定=芥蒂≥30
+    （AFFECTION_12.resentment_block_03）；合意沉沦 达标=（好感≥65且堕落≥20）或
+    （好感≥75且堕落≥15）。仅提示“哪道闸现在不可用”，不改任何结算规则。
+    """
+    panel_map = _parse_panel_map((state or {}).get('panels'))
+    mind = (state or {}).get('npc_mind') or {}
+    out = {}
+    for name in names or ():
+        row = panel_map.get(name)
+        if not isinstance(row, dict):
+            continue
+        aff = _safe_int(row.get('好感'), 0)
+        dep = _safe_int(row.get('堕落'), 0)
+        res = _safe_int((mind.get(name) or {}).get('resentment'), 0)
+        seg = '低' if aff < 30 else ('中' if aff < 60 else '高')
+        coy = '锁定' if res >= 30 else '可过'
+        cons = '达标' if ((aff >= 65 and dep >= 20) or (aff >= 75 and dep >= 15)) else '未达'
+        out[name] = {'好感段': seg, '欲拒还迎': coy, '合意沉沦': cons}
+    return out
+
+
 def build_settlement_spec(root, state, projection, text, selected, resolved_op, intent_evidence,
                           preview_cost, runtime, memory_text, resolution_policy, output_contract,
                           operation_context, required_sources=(), intel_catalog=None, director_roll=None,
@@ -5229,6 +5262,24 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             'rule': '请将以上最旧8幕浓缩写入 resolution.memory.chronicle_digest={"public":"<=260字公共纪要","views":{"角色名":"<=140字私密线(可选)"}}，严禁混写二人私密事件至public。',
         }} if archive_batch else {}),
     }
+    _gate_mode = normalize_gate_hint_mode(
+        settlement_custom_rules.get('settlement_gate_hint')
+        if isinstance(settlement_custom_rules, dict) else 'off'
+    )
+    _gate_round = 0
+    for _src in (runtime, (state or {}).get('runtime') if isinstance(state, dict) else None):
+        if isinstance(_src, dict) and _src.get('memory_round'):
+            _gate_round = _safe_int(_src.get('memory_round'), 0)
+            break
+    if _gate_mode == 'on' or (_gate_mode == 'ab' and _gate_round % 2 == 1):
+        _gate_hint = build_gate_hint(state, cast_s2)
+        if _gate_hint:
+            user_context['gate_hint'] = _gate_hint
+            user_context['gate_hint_note'] = (
+                'gate_hint 仅为分段闸门提示（无精确数值）：好感段 低<30/中30-59/高≥60；'
+                '欲拒还迎 锁定=芥蒂≥30 不可翻正；合意沉沦 未达=高好感门槛未达。'
+                '只用于避免为不可用的闸找证据，不得据此编造证据，也不改任何结算规则。'
+            )
     free_text_hint = _build_free_text_item_hint(text, state, operation_context, preview_cost)
     if free_text_hint:
         user_context['free_text_item_hint'] = free_text_hint

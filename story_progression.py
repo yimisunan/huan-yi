@@ -5597,6 +5597,67 @@ def _derive_positive_events(engine, grouped, facts, state, round_no, notes):
                                   text=f'{name} 停手修复清除了「接触」悬案：由事实补记「{aff13}」'))
 
 
+# P2-4 争议再判定：可选二次判定 hook（由调用方注入；返回 {(target, tag): 'support'|'reject'}）。
+# 未注入 / 抛错 / 无结论 → 直接取轻并标 ambiguous。
+SETTLEMENT_DISPUTE_ADJUDICATOR = None
+_SETTLEMENT_CONSENT_PERMISSIVE = ('清醒主动', '明确应允', '含混承受')
+
+
+def _settlement_disputes(engine, grouped, facts, consent_states):
+    """v2 · P2-4 确定性对账：争议标签（阻止侵犯_成功 / 强逼胁迫）与事实层是否冲突。"""
+    t_aff01 = engine._event_tag('AFFECTION_01')
+    t_aff02 = engine._event_tag('AFFECTION_02')
+    disputes = []
+    for name in save_store.HEROINES:
+        rows = [r for r in facts if r.get('heroine') == name]
+        a_tags = list((grouped.get('affection_events') or {}).get(name) or [])
+        label = str(((consent_states or {}).get(name) or {}).get('state') or '')
+        her_stop = any(r.get('kind') == 'stop' and r.get('initiator') == name and r.get('occurred')
+                       for r in rows)
+        if t_aff01 in a_tags and not her_stop:
+            disputes.append({'target': name, 'tag': t_aff01, 'code': 'stop_no_boundary',
+                             'detail': '「%s」缺她本人叫停事实' % t_aff01})
+        if t_aff02 in a_tags and label in _SETTLEMENT_CONSENT_PERMISSIVE:
+            disputes.append({'target': name, 'tag': t_aff02, 'code': 'coerce_vs_consent',
+                             'detail': '「%s」与同意态「%s」冲突' % (t_aff02, label)})
+    return disputes
+
+
+def _lighten_disputed_tag(engine, grouped, dispute):
+    """取轻：把争议标签从对应组里摘掉（最低档 = 不记）。"""
+    name, tag = dispute['target'], dispute['tag']
+    for group in ('affection_events', 'shame_events'):
+        bucket = (grouped.get(group) or {}).get(name) or []
+        if tag in bucket:
+            bucket.remove(tag)
+            if not bucket:
+                (grouped.get(group) or {}).pop(name, None)
+
+
+def _resolve_settlement_disputes(engine, grouped, disputes, notes, context=None):
+    """v2 · P2-4：两次一致才用；不一致 / 无二次判定 → 取轻并标 ambiguous。返回取轻条数。"""
+    verdicts = None
+    hook = SETTLEMENT_DISPUTE_ADJUDICATOR
+    if callable(hook):
+        try:
+            verdicts = hook(disputes, context)
+        except Exception:
+            verdicts = None
+    unresolved = 0
+    for d in disputes:
+        verdict = str(((verdicts or {}).get((d['target'], d['tag']))) or '')
+        if verdict == 'support':
+            d['verdict'] = 'support'
+            continue
+        unresolved += 1
+        _lighten_disputed_tag(engine, grouped, d)
+        d['verdict'] = 'ambiguous'
+        d['ambiguous'] = True
+        notes.append(dict(scope='evidence', target=d['target'], level='warn',
+                          text='%s 争议再判定：%s → 取轻并标 ambiguous' % (d['target'], d['detail'])))
+    return unresolved
+
+
 def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_out=None):
     """Use the original clause even if the submitted substring omits negation or subject."""
     matched = []
@@ -6143,6 +6204,10 @@ def resolution(root,files,body):
         _derive_boundary_events(engine, grouped, facts, soft_adjustments)
         _derive_positive_events(engine, grouped, facts, bundle_st, runtime.get('memory_round'), soft_adjustments)
     consent_states = _derive_consent_states(engine, facts, body['messages'], present, initiated, bundle_st, grouped, yes_claims=consent_claims) if policy_v2 else {}
+    settlement_disputes = _settlement_disputes(engine, grouped, facts, consent_states) if policy_v2 else []
+    if settlement_disputes:
+        _resolve_settlement_disputes(engine, grouped, settlement_disputes, soft_adjustments,
+                                     context={'messages': body['messages']})
     if kind=='action' and sleep['kind']=='none' and not op_res_move:
         _passive_facts(engine,bundle_st,body,present,facts,grouped,(scene_state or {}).get('privacy') or intl_now.get('privacy'),interruption,clock)
     # Keep one intensity per participant before lifecycle, first-time and economic effects.
@@ -6347,7 +6412,7 @@ def resolution(root,files,body):
             'intimate_mode':intimate_mode,'remote_cast':sorted(remote_inspect_cast),
             'stamina_guard':guard,'memory_payload':parsed_memory_payload,'soft_adjustments':soft_adjustments,
             'effective_items':effective_items,'facts':facts,'present':present,'initiated':initiated,'interruption':interruption,
-            'consent':consent_states,'evidence_grades':evidence_grades}
+            'consent':consent_states,'evidence_grades':evidence_grades,'disputes':settlement_disputes}
 
 
 def panel_values(engine,text):
@@ -8056,6 +8121,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
              'gift_bonus':gift_bonus_info,'gift_buff_triggered':gift_buff_triggered,
              'gift_results':gifts, 'gift_bonuses':gift_bonuses, 'target_item_results':parsed['uses'],
              'consent':parsed.get('consent') or {}, 'evidence_grades':parsed.get('evidence_grades') or {},
+             'disputes':parsed.get('disputes') or [],
              'action_evidence':dict(request_id=body['request_id'],selection=body.get('selection'),
                                     operation=op_now_all, facts=facts)}
     return runtime,receipt

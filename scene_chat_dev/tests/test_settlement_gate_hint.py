@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""P2-5 回归：gate_hint 分段构建、默认关闭、on/ab 注入、偏好持久化。"""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import interaction_runtime as ir
+import round_runtime as rr
+import story_compiler as sc
+
+
+class GateHintTests(unittest.TestCase):
+    def _state(self, aff=20, dep=0, res=40):
+        return {
+            'panels': {'苏婉青': {'好感': aff, '堕落': dep, '欲望': 0, '羞耻': 90, '体力': 100}},
+            'npc_mind': {'苏婉青': {'resentment': res}},
+            'cast': ['苏婉青'],
+        }
+
+    def _spec_args(self, state=None, rnd=1):
+        return (ROOT, state or self._state(), {}, '测试', {}, None, '', {}, {'memory_round': rnd},
+                '', {}, {}, '')
+
+    def test_01_gate_hint_segments(self):
+        h = sc.build_gate_hint(self._state(20, 0, 40), ['苏婉青'])
+        self.assertEqual(h['苏婉青'], {'好感段': '低', '欲拒还迎': '锁定', '合意沉沦': '未达'})
+        self.assertEqual(sc.build_gate_hint(self._state(29, 0, 0), ['苏婉青'])['苏婉青']['好感段'], '低')
+        self.assertEqual(sc.build_gate_hint(self._state(30, 0, 0), ['苏婉青'])['苏婉青']['好感段'], '中')
+        self.assertEqual(sc.build_gate_hint(self._state(59, 0, 0), ['苏婉青'])['苏婉青']['好感段'], '中')
+        self.assertEqual(sc.build_gate_hint(self._state(60, 0, 0), ['苏婉青'])['苏婉青']['好感段'], '高')
+        self.assertEqual(sc.build_gate_hint(self._state(60, 0, 29), ['苏婉青'])['苏婉青']['欲拒还迎'], '可过')
+        self.assertEqual(sc.build_gate_hint(self._state(60, 0, 30), ['苏婉青'])['苏婉青']['欲拒还迎'], '锁定')
+        self.assertEqual(sc.build_gate_hint(self._state(65, 20, 0), ['苏婉青'])['苏婉青']['合意沉沦'], '达标')
+        self.assertEqual(sc.build_gate_hint(self._state(75, 15, 0), ['苏婉青'])['苏婉青']['合意沉沦'], '达标')
+        self.assertEqual(sc.build_gate_hint(self._state(64, 20, 0), ['苏婉青'])['苏婉青']['合意沉沦'], '未达')
+        for row in h.values():
+            for v in row.values():
+                self.assertFalse(any(ch.isdigit() for ch in v), 'gate_hint 不带精确数值: %r' % v)
+
+    def test_02_settlement_spec_injects_only_when_on(self):
+        on = sc.build_settlement_spec(*self._spec_args(),
+                                      settlement_custom_rules={'settlement_gate_hint': 'on'})
+        self.assertIn('苏婉青', on['user_context']['gate_hint'])
+        self.assertIn('gate_hint_note', on['user_context'])
+        off = sc.build_settlement_spec(*self._spec_args())
+        self.assertNotIn('gate_hint', off['user_context'])
+        off2 = sc.build_settlement_spec(*self._spec_args(),
+                                        settlement_custom_rules={'settlement_gate_hint': 'off'})
+        self.assertNotIn('gate_hint', off2['user_context'])
+
+    def test_03_ab_alternates_by_round_parity(self):
+        for rnd, expect in ((1, True), (2, False), (3, True), (4, False)):
+            spec = sc.build_settlement_spec(*self._spec_args(rnd=rnd),
+                                            settlement_custom_rules={'settlement_gate_hint': 'ab'})
+            self.assertEqual('gate_hint' in spec['user_context'], expect, rnd)
+
+    def test_04_prefs_roundtrip(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(ir.load_story_prefs(td).get('settlement_gate_hint'), 'off')
+            ir.save_story_prefs(td, {'settlement_gate_hint': 'ab'})
+            self.assertEqual(ir.load_story_prefs(td)['settlement_gate_hint'], 'ab')
+            with self.assertRaises(rr.RoundError):
+                ir.save_story_prefs(td, {'settlement_gate_hint': 'maybe'})
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

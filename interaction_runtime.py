@@ -370,6 +370,7 @@ def load_story_prefs(root):
         'settlement_cadence': 'cluster',
         'cluster_idle_seal': True,
         'scale_wager_enabled': True,
+        'settlement_gate_hint': 'off',
     }
     p = Path(root) / STORY_PREFS_PATH
     if not p.is_file():
@@ -398,6 +399,7 @@ def load_story_prefs(root):
             'settlement_cadence': sc.normalize_settlement_cadence(raw.get('settlement_cadence', 'cluster')),
             'cluster_idle_seal': bool(raw.get('cluster_idle_seal', True)),
             'scale_wager_enabled': bool(raw.get('scale_wager_enabled', True)),
+            'settlement_gate_hint': sc.normalize_gate_hint_mode(raw.get('settlement_gate_hint', 'off')),
         }
     except Exception:
         return dict(defaults)
@@ -414,6 +416,7 @@ def save_story_prefs(root, updates):
         'settlement_custom_rules_position', 'settlement_custom_rules_text',
         'daily_outfit_rotation_enabled', 'heroine_auto_wear_gifted_enabled', 'worker_runner',
         'beat_density', 'settlement_cadence', 'cluster_idle_seal', 'scale_wager_enabled',
+        'settlement_gate_hint',
     }
     rr._keys(updates, allowed_keys, '偏好设置')
     cur = load_story_prefs(root)
@@ -442,6 +445,11 @@ def save_story_prefs(root, updates):
         if type(val) is not bool:
             raise rr.RoundError('天平前置押注检定开关须为布尔值')
         cur['scale_wager_enabled'] = val
+    if 'settlement_gate_hint' in updates:
+        val = updates['settlement_gate_hint']
+        if val not in sc.GATE_HINT_MODES:
+            raise rr.RoundError('gate_hint 实验开关须为 off、ab 或 on')
+        cur['settlement_gate_hint'] = val
     if 'director_pacing' in updates:
         val = updates['director_pacing']
         if val not in sp.DIRECTOR_PACING_MODES:

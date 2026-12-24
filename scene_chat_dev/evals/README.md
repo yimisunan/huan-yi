@@ -84,6 +84,11 @@ python3 scene_chat_dev/evals/settlement_shadow.py --seq 59
 - `ready=True`（≥20 条）时报告给出 `changed / old_total_delta / new_total_delta / old_total_loss / new_total_loss / worst_old / worst_new / new_gentler / new_stricter / delta_gap_mean`。
 - **不采用**：脚本不写 `save_state.json` / `data.json` / `存档/`；切换 policy 仍由用户手动改 `mechanics.settlement_policy`。
 
+## P2-4 / P2-5（在 story_progression / story_compiler，不在 evals）
+
+- **P2-4 争议再判定**：`story_progression._settlement_disputes()` 做确定性对账（只查 `阻止侵犯_成功` 缺她本人叫停事实、`强逼胁迫` 与 permissive 同意态冲突）；`_resolve_settlement_disputes()` 在 `SETTLEMENT_DISPUTE_ADJUDICATOR` hook 缺失/拒绝/异常时**取轻**（摘掉该标签）并写 `ambiguous` 的 warn note。结果进 `resolution()['disputes']` 与回执 `disputes`；hook 返回 `support` 才保留（两次一致）。回放器同步走这条链。
+- **P2-5 gate_hint**：`story_compiler.build_gate_hint()` + 偏好 `settlement_gate_hint`（`off` 默认 / `ab` 按回合奇偶交替 / `on`）；开启时 `user_context.gate_hint` 只给分段（`好感段` `欲拒还迎` `合意沉沦`），不给精确数值。
+
 ## 已知边界
 
 - 回放是**简化重放**：只喂 `privacy / resentment / facts / raw_events / 她的台词`，不喂 `host_charm / buffs / tipsy_turns / adrenaline / control_map` 等状态，所以 `delta` 与当轮真实 `changes` 可能不同；`recorded_delta` 只作参考。
