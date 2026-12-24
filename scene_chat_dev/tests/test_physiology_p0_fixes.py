@@ -29,6 +29,8 @@ class PhysiologyP0FixesTests(unittest.TestCase):
         old_base, old_mem = ic.BASE_DIR, ic.MEMORY_FILE
         try:
             # Baseline: biz=0, C烈度_重度 on aff=50, shame=80 -> raw drop -10
+            # 固定 v1：本测试验证 host_biz 读取来源；v2 的单轮上限 6 会把 C重 的减免差异抹平。
+            st1['mechanics']['settlement_policy'] = 'v1'
             st1['panels']['系统宿主']['商业嗅觉'] = 0
             st1['panels']['沈知韫'].update({'好感': 50, '羞耻': 80, '堕落': 0, '被动': 0})
             save_store.save_bundle(root1, st1, ly1)
@@ -42,6 +44,7 @@ class PhysiologyP0FixesTests(unittest.TestCase):
             aff_biz0 = st1_after['panels']['沈知韫']['好感']
 
             # With biz=100 (继承者威压 -25%), drop should be strictly lighter (-10 -> -8)
+            st2['mechanics']['settlement_policy'] = 'v1'
             st2['panels']['系统宿主']['商业嗅觉'] = 100
             st2['panels']['沈知韫'].update({'好感': 50, '羞耻': 80, '堕落': 0, '被动': 0})
             save_store.save_bundle(root2, st2, ly2)

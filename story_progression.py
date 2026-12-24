@@ -2544,6 +2544,7 @@ def advance_npc_mind(
 
     t_aff01 = _etag('AFFECTION_01', '阻止侵犯_成功')
     t_aff02 = _etag('AFFECTION_02', '暴力下流_雪崩')
+    policy_v2 = str(((st_final.get('mechanics') or {}).get('settlement_policy')) or 'v1') == 'v2'
     t_ds10 = _etag('DS_10', '消耗_剧烈抗拒')
     t_sh03 = _etag('SHAME_03', 'C烈度_深度')
     t_sh04 = _etag('SHAME_04', 'C烈度_重度')
@@ -2637,7 +2638,7 @@ def advance_npc_mind(
             res_gain = 0
             has_explicit_reject = (t_aff01 in a_tags) or (t_aff02 in a_tags)
             if t_aff02 in a_tags:
-                res_gain += 35
+                res_gain += 25 if policy_v2 else 35
             elif t_aff01 in a_tags:
                 res_gain += 12
             elif t_ds10 in d_tags:
@@ -5324,6 +5325,13 @@ def _player_pause_facts(player_input, room, facts, state):
                 row.update(result='blocked',occurred=False)
 
 
+def _boundary_stop_rows(facts, target):
+    """她本人明确叫停（boundary）且非玩家暂停的 stop 事实；排除“推开房门”等词法误报。"""
+    return [r for r in facts
+            if r.get('kind') == 'stop' and r.get('heroine') == target and r.get('boundary')
+            and r.get('initiator') == target and not r.get('player_pause')]
+
+
 def _active_initiative(row, target):
     if row['initiator'] != target or not row['occurred'] or row['result'] != 'confirmed':
         return False
@@ -5344,7 +5352,7 @@ def _gate_relations(engine, grouped, facts, state, category, intimate, notes):
         unresolved = (state['npc_mind'][name].get('relations') or {}).get('pending', {})
         aff = grouped['affection_events'].get(name, [])
         dep = grouped['depravity_events'].get(name, [])
-        rejected = any(x['kind']=='stop' for x in own) or any(engine._event_tag(t) in aff for t in ('AFFECTION_01','AFFECTION_02'))
+        rejected = bool(_boundary_stop_rows(own, name)) or any(engine._event_tag(t) in aff for t in ('AFFECTION_01','AFFECTION_02'))
         blocked = (rejected or {'空间','接触','玩家暂停'}.intersection(unresolved)
                    or any(r['kind']=='rupture' and r['topic']=='空间' for r in own) or panel['体力'] <= 15 or state['intimate']['tipsy_turns'].get(name,0) > 0
                    or any(x['kind']=='drink' for x in own) or engine._event_tag('DS_10') in grouped['ds_events'].get(name,[])
@@ -5371,6 +5379,30 @@ def _gate_relations(engine, grouped, facts, state, category, intimate, notes):
     return initiated
 
 
+def _derive_boundary_events(engine, grouped, facts, notes):
+    """v2：她明确叫停后仍有被事实层拦下的触摸 → 由硬事实补记 阻止侵犯_成功，模型已给时不重复。"""
+    tag = engine._event_tag('AFFECTION_01')
+    aff02 = engine._event_tag('AFFECTION_02')
+    for name in save_store.HEROINES:
+        stops = _boundary_stop_rows(facts, name)
+        stop_pos = [(r['message_index'], r.get('offset') or 0) for r in stops
+                    if isinstance(r.get('message_index'), int)]
+        if not stop_pos:
+            continue
+        blocked_after = [r for r in facts
+                         if r.get('heroine') == name and r.get('kind') == 'touch'
+                         and r.get('result') == 'blocked' and isinstance(r.get('message_index'), int)
+                         and any((r['message_index'], r.get('offset') or 0) > pos for pos in stop_pos)]
+        if not blocked_after:
+            continue
+        aff = grouped['affection_events'].setdefault(name, [])
+        if tag in aff or aff02 in aff:
+            continue
+        aff.append(tag)
+        notes.append(dict(scope='evidence', target=name, level='warn',
+                          text=f'{name} 本轮存在明确叫停且其后有被拦下的接触：由事实补记「{tag}」'))
+
+
 def _admit_tags(engine, tags, target, quote, facts, category, intimate):
     """Use the original clause even if the submitted substring omits negation or subject."""
     matched = []
@@ -5383,8 +5415,9 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate):
             row = facts[row['source_order']]
         if row['occurred']:
             matched.append(row)
-    # 引用句自证兜底：原匹配为空时，把 event.evidence 当徐志北的一句动作重新解析（只认 touch/sense/peak）
-    if (not matched and target in save_store.HEROINES
+    # 引用句自证兜底：原匹配为空时，把 event.evidence 当徐志北的一句动作重新解析（只认 touch/sense/peak）。
+    # 本轮她已明确叫停时不得兜底翻案：叫停之后的触摸已被事实层判为 blocked，之前的触摸仍靠事实表正常命中。
+    if (not matched and target in save_store.HEROINES and not _boundary_stop_rows(facts, target)
             and not re.search(r'停下来|停手|住手|放开我|到此为止|不要了|别再?[碰摸吻按]', quote)):
         qfacts = engine.action_facts(
             [{'kind': 'action', 'speaker': '徐志北', 'text': quote}], [target])
@@ -5837,7 +5870,7 @@ def resolution(root,files,body):
                 admitted=[t for t in admitted if t!=engine._event_tag('DS_12')]
         if admitted != tags:
             soft_adjustments.append(dict(scope='evidence',target=target,level='info',
-                text=f'{target} 本拍只结算有对应正文且符合档位的事件，已调整「{"、".join(tags)}」'))
+                text=f'{target} 本拍只结算有对应正文且符合档位的事件，已调整「{"、".join(tags)}」→「{"、".join(admitted) or "不予结算"}」'))
             tags = admitted
         if not tags:
             continue
@@ -5883,6 +5916,8 @@ def resolution(root,files,body):
         if not tags:
             grouped['ds_events'].pop(who)
     initiated = _gate_relations(engine, grouped, facts, bundle_st, tier, intimate_mode, soft_adjustments)
+    if str((bundle_st.get('mechanics') or {}).get('settlement_policy') or 'v1') == 'v2':
+        _derive_boundary_events(engine, grouped, facts, soft_adjustments)
     if kind=='action' and sleep['kind']=='none' and not op_res_move:
         _passive_facts(engine,bundle_st,body,present,facts,grouped,(scene_state or {}).get('privacy') or intl_now.get('privacy'),interruption,clock)
     # Keep one intensity per participant before lifecycle, first-time and economic effects.

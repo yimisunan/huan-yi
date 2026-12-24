@@ -1662,6 +1662,7 @@ def default_mechanics():
         'passive_events': _passive_events({}),
         'host_opportunities': _host_opportunities({}),
         'su_affection_85_unlocked': False,
+        'settlement_policy': 'v2',
         'secrets_unlocked': [],
         'host_skills': [],
         'item_budget_level': 0,
@@ -3338,6 +3339,9 @@ def normalize_state(raw):
     # Mechanics
     raw_mech = raw.get('mechanics') if isinstance(raw.get('mechanics'), dict) else {}
     mech = base['mechanics']
+    # 结算策略按存档保存：旧档缺字段一律沿用 v1，新档在 default_mechanics() 中默认 v2。
+    policy_raw = str(raw_mech.get('settlement_policy') or '').strip().lower()
+    mech['settlement_policy'] = policy_raw if policy_raw in ('v1', 'v2') else 'v1'
     mech['host_opportunities'] = _host_opportunities(raw_mech.get('host_opportunities'))
     mech['passive_events'] = _passive_events(raw_mech.get('passive_events'))
     su_open = raw_mech.get('su_affection_85_unlocked') is True

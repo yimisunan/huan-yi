@@ -704,7 +704,8 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         self.assertNotIn('刚才略有不快，语气比平日收紧了些', mat2['input_text'])
 
         st2, _, _ = save_store.load_bundle(self.root, sync_txt_drift=False)
-        self.assertGreaterEqual(st2['npc_mind']['沈知韫']['resentment'], 30)
+        # v2：AFFECTION_02 的芥蒂增益 35 → 25（旧 35 会直接越过 30 锁）
+        self.assertEqual(st2['npc_mind']['沈知韫']['resentment'], 25)
         self.assertEqual(st2['npc_mind']['沈知韫']['last_shift_kind'], 'true_friction')
 
         # Check Turn 3 material now surfaces real resentment directive & blocks coy directive!

@@ -63,22 +63,22 @@ class StatBalanceOverhaulTests(unittest.TestCase):
         )
         self.assertEqual(res_zero, {})  # 0 drop!
 
-        # 3. Double penalty merge: SHAME_02 (-2) + AFFECTION_01 (-5) -> min(-2,-5)-1 = -6 (not -7/-10)
+        # 3. Double penalty merge under v2: SHAME_02 (-2) + AFFECTION_01 (-3) -> min = -3 (no extra -1)
         self._init_save(heroine_patch={'沈知韫': {'好感': 82, '羞耻': 100, '堕落': 0}})
         res_merge = ic.process_affection_system(
             {'沈知韫': [ic._event_tag('AFFECTION_01')]},
             {'沈知韫': [ic._event_tag('SHAME_02')]},
             ic.MEMORY_FILE,
         )
-        self.assertEqual(res_merge['沈知韫'], 76)  # 82 - 6
+        self.assertEqual(res_merge['沈知韫'], 79)  # 82 - 3
 
-        # 4. AFFECTION_02 (-20) + SHAME_04 merges to -20 (not -26/-35)
+        # 4. AFFECTION_02 (-8 under v2) + SHAME_04 merges to -8 (not -10/-14)
         res_avalanche = ic.process_affection_system(
             {'沈知韫': [ic._event_tag('AFFECTION_02')]},
             {'沈知韫': [ic._event_tag('SHAME_04')]},
             ic.MEMORY_FILE,
         )
-        self.assertEqual(res_avalanche['沈知韫'], 62)  # 82 - 20
+        self.assertEqual(res_avalanche['沈知韫'], 74)  # 82 - 8
 
     def test_02_positive_affection_channels_and_warm_daily_fallback(self):
         # High affection (>=60) still gets +1 from AFFECTION_03 (基础安抚) and +1 from AFFECTION_06 (<80)

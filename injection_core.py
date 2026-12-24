@@ -131,7 +131,7 @@ def _render_event_table(group, include_parameters=True):
     if include_parameters:
         for entry in entries:
             items = [key + '=' + str(value) + '（' + entry['parameter_usage'][key] + '）'
-                     for key, value in entry['parameters'].items()]
+                     for key, value in entry['parameters'].items() if not key.startswith('v2_')]
             for ident in entry['shared_parameters']:
                 shared = _EVENT_INDEX[ident]
                 items.append('共享' + shared['tag'] + '的参数（同源引用）')
@@ -5448,6 +5448,7 @@ def process_affection_system(
     initiated=(),
     physiology_map=None, care_targets=(),
     calc_notes_out=None,
+    settlement_policy=None,
 ):
     """
     语义化规则包：好感度畸变与阻滞计算引擎
@@ -5472,12 +5473,17 @@ def process_affection_system(
 
     stage_root = os.path.dirname(os.path.dirname(os.path.abspath(memory_file)))
     persisted_su_unlocked = False
-    if su_85_unlocked is None:
+    policy_state = None
+    if su_85_unlocked is None or settlement_policy is None:
         try:
-            st_obj, _, _ = save_store.load_bundle(stage_root)
-            persisted_su_unlocked = bool((st_obj.get("mechanics") or {}).get("su_affection_85_unlocked", False))
+            policy_state, _, _ = save_store.load_bundle(stage_root)
         except Exception:
-            persisted_su_unlocked = False
+            policy_state = None
+    if settlement_policy is None:
+        settlement_policy = str(((policy_state or {}).get("mechanics") or {}).get("settlement_policy") or "v1")
+    settlement_policy = settlement_policy if settlement_policy in ("v1", "v2") else "v1"
+    if su_85_unlocked is None:
+        persisted_su_unlocked = bool(((policy_state or {}).get("mechanics") or {}).get("su_affection_85_unlocked", False))
     else:
         persisted_su_unlocked = bool(su_85_unlocked)
         
@@ -5667,25 +5673,25 @@ def process_affection_system(
                 if cur_aff > _event_param('SHAME_04', 'cur_aff_03'):
                     violation_drop -= (_event_param('SHAME_04', 'violation_drop_05') if (cur_shame < _event_param('SHAME_04', 'cur_shame_04') and not intact_defense) else _event_param('SHAME_04', 'violation_drop_06'))
                 elif cur_aff >= _event_param('SHAME_04', 'cur_aff_07'): violation_drop -= _event_param('SHAME_04', 'violation_drop_08')
-                else: violation_drop -= _event_param('SHAME_04', 'violation_drop_09')
+                else: violation_drop -= (_event_param('SHAME_04', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_04', 'violation_drop_09'))
             elif _event_tag('SHAME_03') in s_tags:
                 hit_c_tier = 'SHAME_03'
                 if cur_aff > _event_param('SHAME_03', 'cur_aff_03'):
                     violation_drop -= (_event_param('SHAME_03', 'violation_drop_05') if (cur_shame < _event_param('SHAME_03', 'cur_shame_04') and not intact_defense) else _event_param('SHAME_03', 'violation_drop_06'))
                 elif cur_aff >= _event_param('SHAME_03', 'cur_aff_07'): violation_drop -= _event_param('SHAME_03', 'violation_drop_08')
-                else: violation_drop -= _event_param('SHAME_03', 'violation_drop_09')
+                else: violation_drop -= (_event_param('SHAME_03', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_03', 'violation_drop_09'))
             elif _event_tag('SHAME_02') in s_tags:
                 hit_c_tier = 'SHAME_02'
                 if cur_aff > _event_param('SHAME_02', 'cur_aff_03'):
                     violation_drop -= (_event_param('SHAME_02', 'violation_drop_05') if (cur_shame < _event_param('SHAME_02', 'cur_shame_04') and not intact_defense) else _event_param('SHAME_02', 'violation_drop_06'))
                 elif cur_aff >= _event_param('SHAME_02', 'cur_aff_07'): violation_drop -= _event_param('SHAME_02', 'violation_drop_08')
-                else: violation_drop -= _event_param('SHAME_02', 'violation_drop_09')
+                else: violation_drop -= (_event_param('SHAME_02', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_02', 'violation_drop_09'))
             elif _event_tag('SHAME_01') in s_tags:
                 hit_c_tier = 'SHAME_01'
                 if cur_aff > _event_param('SHAME_01', 'cur_aff_02'):
                     violation_drop -= (_event_param('SHAME_01', 'violation_drop_04') if (cur_shame < _event_param('SHAME_01', 'cur_shame_03') and not intact_defense) else _event_param('SHAME_01', 'violation_drop_05'))
                 elif cur_aff >= _event_param('SHAME_01', 'cur_aff_06'): violation_drop -= _event_param('SHAME_01', 'violation_drop_07')
-                else: violation_drop -= _event_param('SHAME_01', 'violation_drop_08')
+                else: violation_drop -= (_event_param('SHAME_01', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_01', 'violation_drop_08'))
 
         raw_violation_drop = violation_drop
         if (not coy_qualified) and violation_drop == _event_param('SHAME_04', 'violation_drop_10') and bool(hit_c_tier):
@@ -5755,20 +5761,54 @@ def process_affection_system(
         # 合并「越界自动扣分 + 阻止侵犯_成功/暴力下流_雪崩」防同回合双重叠扣
         aff01_tag = _event_tag('AFFECTION_01')
         aff02_tag = _event_tag('AFFECTION_02')
+        if settlement_policy == 'v2':
+            aff01_base = _event_param('AFFECTION_01', 'v2_new_aff')
+            aff02_base = _event_param('AFFECTION_02', 'v2_new_aff')
+        else:
+            aff01_base = _event_param('AFFECTION_01', 'new_aff_01')
+            aff02_base = _event_param('AFFECTION_02', 'new_aff_01')
         explicit_neg_merged = False
         if aff02_tag in a_tags:
-            aff02_drop = -_event_param('AFFECTION_02', 'new_aff_01')
+            aff02_drop = -aff02_base
             violation_drop = min(violation_drop, aff02_drop)
             explicit_neg_merged = True
         elif aff01_tag in a_tags:
-            aff01_drop = -_event_param('AFFECTION_01', 'new_aff_01')
+            aff01_drop = -aff01_base
             if violation_drop < 0:
-                merged_drop = min(violation_drop, aff01_drop) - 1
+                merged_drop = min(violation_drop, aff01_drop)
+                if settlement_policy != 'v2':
+                    merged_drop -= 1
                 print(f" [好感引擎] ⚖️ {char_name} 越界({violation_drop})与阻止侵犯({aff01_drop})合并防重扣 -> {merged_drop}")
                 violation_drop = merged_drop
             else:
                 violation_drop = aff01_drop
             explicit_neg_merged = True
+
+        # v2 单轮好感损失上限：超出部分直接截断，不再另换算成芥蒂（事件自带 res_gain 已记账）。
+        if settlement_policy == 'v2' and violation_drop < 0:
+            if aff02_tag in a_tags:
+                loss_cap = -_event_param('AFFECTION_02', 'v2_turn_loss_cap')
+            else:
+                loss_cap = -_event_param('AFFECTION_01', 'v2_turn_loss_cap')
+            if violation_drop < loss_cap:
+                _append_calc_note(calc_notes_out, 'affection', char_name,
+                                  f'{char_name} 单轮好感损失上限 {abs(loss_cap)} 触发：{violation_drop} → {loss_cap}', 'info')
+                violation_drop = loss_cap
+
+        if violation_drop < 0:
+            rule_bits = []
+            c_tag_name = {'SHAME_01': _event_tag('SHAME_01'), 'SHAME_02': _event_tag('SHAME_02'),
+                          'SHAME_03': _event_tag('SHAME_03'), 'SHAME_04': _event_tag('SHAME_04')}.get(hit_c_tier, '')
+            if aff02_tag in a_tags:
+                rule_bits.append(f'强逼胁迫「{aff02_tag}」')
+            elif aff01_tag in a_tags:
+                rule_bits.append(f'边界叫停「{aff01_tag}」')
+            if hit_c_tier and (aff01_tag in a_tags or aff02_tag in a_tags):
+                rule_bits.append(f'与「{c_tag_name}」越界合并取 min')
+            elif hit_c_tier:
+                rule_bits.append(f'「{c_tag_name}」越界')
+            _append_calc_note(calc_notes_out, 'affection', char_name,
+                              f'{char_name} 好感 {violation_drop:+d}：' + '；'.join(rule_bits), 'warn')
 
         new_aff += violation_drop
         
@@ -5777,10 +5817,10 @@ def process_affection_system(
         for tag in a_tags:
             if tag == aff01_tag:
                 if not explicit_neg_merged:
-                    new_aff -= _event_param('AFFECTION_01', 'new_aff_01')
+                    new_aff -= aff01_base
             elif tag == aff02_tag:
                 if not explicit_neg_merged:
-                    new_aff -= _event_param('AFFECTION_02', 'new_aff_01')
+                    new_aff -= aff02_base
             elif tag == _event_tag('AFFECTION_03'):
                 g = (_event_param('AFFECTION_03', 'new_aff_02') if cur_aff < _event_param('AFFECTION_03', 'cur_aff_01') else _event_param('AFFECTION_03', 'new_aff_03'))
                 new_aff += g; positive_gain += g
@@ -8564,6 +8604,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
                        release_proofs=None, restart_targets=None, messages=()):
     """Settle accepted event tags with deterministic cross-window mechanics persistence (in-memory pipeline: depravity -> shame -> affection -> ds -> host)."""
     state, layers, _ = save_store.load_bundle(BASE_DIR)
+    settlement_policy = str(((state.get('mechanics') or {}).get('settlement_policy')) or 'v1')
     intl_now = state.get('intimate') or {}
     intimate_active_now = bool(intl_now.get('scene_active'))
     shame19_last_map = dict((state.get('mechanics') or {}).get('shame19_last_action') or {})
@@ -8726,6 +8767,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             consensual_out=consensual_chars, initiated=initiated, care_targets=care_targets,
             physiology_map=eff_phys_map,
             calc_notes_out=calc_notes,
+            settlement_policy=settlement_policy,
         ).items():
             panels.setdefault(who, {})['好感'] = val
         _flush_sim()
