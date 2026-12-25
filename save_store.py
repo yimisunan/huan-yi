@@ -1679,6 +1679,7 @@ def default_mechanics():
         'first_triggers': {name: [] for name in HEROINES},
         'c_streak': {name: {'tier': '', 'count': 0} for name in HEROINES},
         'depravity_unlocked_caps': {name: 30 for name in HEROINES},
+        'just_unlocked_depravity_caps': {},
         'physiology_history': {name: [] for name in HEROINES},
         'physiology_seed': uuid.uuid4().hex,
         'pregnancy_latent_until': {name: 0 for name in HEROINES},
@@ -3390,6 +3391,17 @@ def normalize_state(raw):
         cap = cap if type(cap) is int and cap in (30, 60, 90, 100) else 30
         mech['depravity_unlocked_caps'][name] = cap
         base['panels'][name]['堕落'] = min(cap, max(0, cur_dep_val))
+    raw_just_dep = raw_mech.get('just_unlocked_depravity_caps')
+    clean_just_dep = {}
+    if isinstance(raw_just_dep, dict):
+        for name, rec in raw_just_dep.items():
+            if name not in HEROINES or not isinstance(rec, dict):
+                continue
+            f_cap = _parse_int(rec.get('from'), 0)
+            t_cap = _parse_int(rec.get('to'), 0)
+            if (f_cap, t_cap) in ((30, 60), (60, 90), (90, 100)):
+                clean_just_dep[name] = {'from': f_cap, 'to': t_cap}
+    mech['just_unlocked_depravity_caps'] = clean_just_dep
     mech['physiology_history'] = _normalize_physiology(raw_mech.get('physiology_history'))
     seed = str(raw_mech.get('physiology_seed') or '')
     mech['physiology_seed'] = seed if re.fullmatch('[a-f0-9]{32}', seed) else '0' * 32

@@ -222,6 +222,55 @@ def build_heroine_desire_voice_tiers(panels: dict | None, cast: list[str] | tupl
     return out
 
 
+_HEROINE_DEPRAVITY_VOICE_CUES = {
+    '沈知韫': {
+        'deep': '私密双面反差：卸下台面威仪后嗓音低沉微哑，带克制不住的熟女掌控欲与偏执压迫（100%忠于原词并尊重停手）',
+        'terminal': '终局双面反差：关门独处声线沙哑滚烫、慢条斯理却不容抽身，母性独占与禁忌失控并存（100%忠于原词并尊重停手）',
+    },
+    '苏婉青': {
+        'deep': '私密双面反差：人前端庄外壳退去后声线柔媚发软、尾音带偷情般的微颤气音（100%忠于原词并尊重停手）',
+        'terminal': '终局双面反差：私下彻底抛开婚约礼数，柔软迎合里藏着羞耻上瘾的滚烫喘息与低哑勾缠（100%忠于原词并尊重停手）',
+    },
+    '徐念薇': {
+        'deep': '私密双面反差：清冷语调下呼吸发紧微哑，字句清醒带刺却透出偏执灼热（100%忠于原词并尊重停手）',
+        'terminal': '终局双面反差：冷静孤高与失控炙热极度对冲，咬字锋利尾音发颤、带着同坠深渊的执拗（100%忠于原词并尊重停手）',
+    },
+}
+
+
+def build_heroine_depravity_voice_tiers(
+    panels: dict | None,
+    cast: list[str] | tuple[str, ...] | None = None,
+    *,
+    privacy: str = 'open_public',
+    intimate_active: bool = False,
+) -> dict[str, dict]:
+    """Build qualitative dual-mask depravity voice cues for private/covert scenes (dep>=60, stamina>35, zero raw numbers)."""
+    if not isinstance(panels, dict):
+        return {}
+    private_ctx = bool(intimate_active or str(privacy or '') in ('locked_private', 'thin_wall', 'under_cover'))
+    if not private_ctx:
+        return {}
+    names = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
+    out: dict[str, dict] = {}
+    for h in names:
+        row = panels.get(h)
+        if not isinstance(row, dict):
+            continue
+        try:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+            dep = int(row.get('堕落', 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if sta <= 35 or dep < 60:
+            continue
+        tier_key = 'terminal' if dep >= 90 else 'deep'
+        cue = (_HEROINE_DEPRAVITY_VOICE_CUES.get(h) or {}).get(tier_key)
+        if cue:
+            out[h] = {'tier': tier_key, 'cue': cue}
+    return out
+
+
 def should_run_voice_director(
     mode: object,
     *,
@@ -230,6 +279,7 @@ def should_run_voice_director(
     intimate_active: bool = False,
     tension_high: bool = False,
     desire_tiers: dict[str, dict] | None = None,
+    depravity_tiers: dict[str, dict] | None = None,
 ) -> bool:
     eff_mode = normalize_mode(mode, default='off')
     if eff_mode == 'off':
@@ -238,20 +288,24 @@ def should_run_voice_director(
         return False
     if eff_mode == 'always':
         return True
-    # smart mode: fire on Drama 3, intimate scenes, high desire (>=70) speaking heroine, or high-tension dialogue
+    # smart mode: fire on Drama 3, intimate scenes, high desire (>=70) / high depravity (>=60 private) speaker, or high-tension dialogue
     eff_tier = normalize_tier(tier, default='free')
-    high_des_speaker = False
-    if isinstance(desire_tiers, dict) and desire_tiers:
-        speakers = {
-            str(m.get('speaker') or '')
-            for m in (messages or ())
-            if isinstance(m, dict) and m.get('kind') == 'dialogue'
-        }
-        high_des_speaker = any(
-            (desire_tiers.get(sp) or {}).get('tier') in ('high', 'peak')
-            for sp in speakers
-        )
-    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or detect_high_tension_messages(messages))
+    speakers = {
+        str(m.get('speaker') or '')
+        for m in (messages or ())
+        if isinstance(m, dict) and m.get('kind') == 'dialogue'
+    }
+    high_des_speaker = bool(
+        isinstance(desire_tiers, dict)
+        and desire_tiers
+        and any((desire_tiers.get(sp) or {}).get('tier') in ('high', 'peak') for sp in speakers)
+    )
+    high_dep_speaker = bool(
+        isinstance(depravity_tiers, dict)
+        and depravity_tiers
+        and any((depravity_tiers.get(sp) or {}).get('tier') in ('deep', 'terminal') for sp in speakers)
+    )
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or detect_high_tension_messages(messages))
 
 
 def _tier_directive_card(tier: str, tts_model: str) -> str:
@@ -349,6 +403,7 @@ def build_voice_director_prompt(
     recent_tags: list[str] | tuple[str, ...] = (),
     custom_rules: dict | None = None,
     desire_tiers: dict[str, dict] | None = None,
+    depravity_tiers: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
     eff_tier = normalize_tier(tier, default='free')
@@ -454,6 +509,14 @@ def build_voice_director_prompt(
         }
         if dcues:
             user_obj['desire_cues'] = dcues
+    if isinstance(depravity_tiers, dict) and depravity_tiers:
+        dep_cues = {
+            h: str((depravity_tiers.get(h) or {}).get('cue') or '')
+            for h in present_heroines
+            if isinstance(depravity_tiers.get(h), dict) and (depravity_tiers.get(h) or {}).get('cue')
+        }
+        if dep_cues:
+            user_obj['depravity_cues'] = dep_cues
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 

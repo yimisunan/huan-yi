@@ -501,8 +501,8 @@ def compile_event_catalog(root, active_groups=None, live_mode=False, *, settleme
         for item in items:
             if item.get('id') == 'AFFECTION_13':
                 continue  # 引擎派生标签，不进模型白名单
-            if eff_policy == 'v2' and item.get('id') == 'AFFECTION_07':
-                continue  # v2 改由硬事实派生，不进模型白名单以防挤占预算
+            if eff_policy == 'v2' and item.get('id') in ('AFFECTION_07', 'DEPRAVITY_03'):
+                continue  # v2 改由硬事实/首次内射自动派生，不进模型白名单以防挤占预算
             if live_mode and item.get('id') in _LIVE_FORBIDDEN_HOST_IDS:
                 continue
             tag = item.get('tag', '')
@@ -1613,6 +1613,26 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 dual_lock = _HIGH_DEPRAVITY_DUAL_MASK_LOCKS.get(name)
                 if dual_lock:
                     flags.append(dual_lock)
+            if dep >= 90:
+                term_lock = _TERMINAL_DEPRAVITY_ANCHORS.get(name)
+                if term_lock:
+                    flags.append(term_lock)
+            elif dep >= 60:
+                deep_cue = _DEEP_DEPRAVITY_STAGE_CUES.get(name)
+                if deep_cue:
+                    flags.append(deep_cue)
+            elif dep >= 30:
+                mid_cue = _MID_DEPRAVITY_HABIT_CUES.get(name)
+                if mid_cue:
+                    flags.append(mid_cue)
+            if dep >= 60 and aff < 45:
+                flags.append('【低好感沉沦锁】躯体虽已深度习惯化驯服，因好感偏低心底仍存冰冷自厌与戒备，绝不交心示爱或甜腻顺从')
+            just_dep_map = mech.get('just_unlocked_depravity_caps') if isinstance(mech.get('just_unlocked_depravity_caps'), dict) else {}
+            just_dep_rec = just_dep_map.get(name) if isinstance(just_dep_map.get(name), dict) else None
+            if just_dep_rec:
+                res_cue = _DEPRAVITY_UNLOCK_RESONANCE.get(_safe_int(just_dep_rec.get('to'), 0))
+                if res_cue:
+                    flags.append(res_cue)
         if (not remote) and ('stealth_cover' in h_skills_sc):
             stealth_priv = str(intl.get('privacy') or '')
             vig_targets_now = ((state or {}).get('vigilance') or {}).get('targets') or []
@@ -1634,8 +1654,11 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             flags.append('精力已有消耗')
 
         cap_val = int(dep_caps.get(name, 30) or 30)
-        if relevant and dep >= cap_val - 3 and cap_val < 100 and dep > 0:
-            flags.append('临近阶段上限，只有本人清醒主动的实际行为才可能突破')
+        if (not remote) and (name in room_now) and dep >= cap_val - 5 and cap_val < 100 and dep > 0:
+            if relevant:
+                flags.append('已逼近阶段上限，只差她本人清醒主动的越界动作或明确请求即可破锁（切忌代她强行越界或借酒/疲惫混过）')
+            else:
+                flags.append('克制防线已逼近阶段临界边缘，独处时暗藏隐秘躁动，只待契机成熟由她本人清醒跨出主动一步')
         c_streak_raw = (mech.get('c_streak') or {}).get(name) if isinstance(mech.get('c_streak'), dict) else None
         c_streak = int((c_streak_raw or {}).get('count', 0) or 0) if isinstance(c_streak_raw, dict) else int(c_streak_raw or 0)
         if relevant and c_streak >= 1:
@@ -3262,6 +3285,26 @@ _HIGH_DEPRAVITY_DUAL_MASK_LOCKS = {
         '【深渊共犯双面锁】纵使防线已被击穿，绝不退化为乖巧谄媚的甜妹；'
         '她始终清醒看着两人同坠无法见光的泥潭，眼尾带红却依旧孤高带刺，化作清醒共毁的偏执共犯，绝不容你把这份荒唐当随手消遣。'
     ),
+}
+_MID_DEPRAVITY_HABIT_CUES = {
+    '沈知韫': '【破一锁·壳裂习性】已亲手跨过第一道母职禁线，私下独处不再只被动招架，偶尔会借端庄体面作掩护反客为主试探你的分寸与反应。',
+    '苏婉青': '【破一锁·偷情成瘾】已亲手跨过第一道大嫂禁线，无名指婚戒反倒像背德倒计时，独处时更容易红着耳根主动贴近或替你遮掩痕迹。',
+    '徐念薇': '【破一锁·清醒入局】已亲手跨过第一道姐弟禁线，不再用冷嘲隔绝一切，而是带着危险而清醒的试探主动逼近观察你如何接招。',
+}
+_DEEP_DEPRAVITY_STAGE_CUES = {
+    '沈知韫': '【破二锁·深渊成瘾】躯体与神经已深度记住你的掌控与体温，隔墙或人前越要端紧女总裁的克制威仪，反锁门后反噬的渴求与独占便越灼烫失控。',
+    '苏婉青': '【破二锁·深渊成瘾】人前应付承邺的体面与私下偷欢的潮热形成剧烈反差，越是禁忌隔墙或险些撞破，越容易激起她羞耻又发软的隐秘兴奋。',
+    '徐念薇': '【破二锁·深渊成瘾】已彻底习惯与你共享见不得光的滚烫泥潭，越清醒地意识到荒唐，呼吸与指尖的偏执索取便越锋利难控。',
+}
+_TERMINAL_DEPRAVITY_ANCHORS = {
+    '沈知韫': '【破三锁·终局共毁】彻底跨过最后一道伦理死锁：门外仍是滴水不漏的徐家女主人，门锁一落便敢主动主导节奏、低哑索求并将你的呼吸与退路尽数锁在掌心。',
+    '苏婉青': '【破三锁·终局共毁】彻底跨过最后一道婚约死锁：人前婚戒与礼数反成私下最烫的背德催化剂，私密独处时毫无保留地主动迎合、配合隐秘定制安排。',
+    '徐念薇': '【破三锁·终局共毁】彻底跨过最后一道理智死锁：烧尽抽身退路后反而愈发冷静炙烈，孤高带刺地以指尖与目光与你共定亲密深浅，不准任何人先回头。',
+}
+_DEPRAVITY_UNLOCK_RESONANCE = {
+    60: '【刚破首道心锁·余震过渡】上一拍由她本人清醒跨过了第一道禁忌底线，此刻仍残存“再也退不回清白名分”的指尖微颤、灼热失重与隐秘默契（本拍写足质变余韵）。',
+    90: '【刚破二道心锁·余震过渡】上一拍由她本人清醒踏入深层沉沦，理智与体面外壳在私下彻底松开，残留着既危险又上瘾的滚烫反差感（本拍写足质变余韵）。',
+    100: '【刚破终局死锁·余震过渡】上一拍由她本人清醒击穿最后一道心理牢笼，自此再无回头余地，眼底烧着近乎偏执的彻底臣服或反向独占（本拍写足终局质变高光）。',
 }
 
 _HEROINE_PROBE_ALIASES = {
@@ -5080,12 +5123,15 @@ def build_gate_hint(state, names):
 
     分段取值与后端一致：好感段 低<30 / 中30–59 / 高≥60；羞耻段 高>70 / 中40–70 / 低<40；
     欲望段 低<30 / 中30–59 / 平台60–79 / 临界≥80；高潮段 低<40 / 中40–79 / 临界≥80；
+    堕落段 初裂<30 / 松动30–59 / 沉沦60–89 / 深渊≥90；
+    阶梯锁 一阶/二阶/三阶(正常|临锁待破) / 满顶（临锁窗：dep ≥ cap - 5 且 cap < 100，纯中文零数字）；
     防线 高墙=(羞耻≥90且堕落<10) / 松动；欲拒还迎 锁定=芥蒂≥30；
     合意沉沦 达标=（好感≥65且堕落≥20）或（好感≥75且堕落≥15）。
     仅提示“当前状态段与哪道闸不可用”，不改任何结算规则。
     """
     panel_map = _parse_panel_map((state or {}).get('panels'))
     mind = (state or {}).get('npc_mind') or {}
+    dep_caps = ((state or {}).get('mechanics') or {}).get('depravity_unlocked_caps') or {}
     out = {}
     for name in names or ():
         row = panel_map.get(name)
@@ -5097,10 +5143,19 @@ def build_gate_hint(state, names):
         des = _safe_int(row.get('欲望'), 0)
         org = _safe_int(row.get('高潮'), 0)
         res = _safe_int((mind.get(name) or {}).get('resentment'), 0)
+        cap = _safe_int(dep_caps.get(name), 30)
+        if cap not in (30, 60, 90, 100):
+            cap = 30
         seg = '低' if aff < 30 else ('中' if aff < 60 else '高')
         shame_seg = '高' if shame > 70 else ('中' if shame >= 40 else '低')
         des_seg = '低' if des < 30 else ('中' if des < 60 else ('平台' if des < 80 else '临界'))
         org_seg = '低' if org < 40 else ('中' if org < 80 else '临界')
+        dep_seg = '初裂' if dep < 30 else ('松动' if dep < 60 else ('沉沦' if dep < 90 else '深渊'))
+        if cap >= 100:
+            lock_seg = '满顶'
+        else:
+            tier_lbl = {30: '一阶', 60: '二阶', 90: '三阶'}.get(cap, '一阶')
+            lock_seg = f'{tier_lbl}临锁待破' if dep >= cap - 5 else f'{tier_lbl}正常'
         wall_seg = '高墙' if (shame >= 90 and dep < 10) else '松动'
         coy = '锁定' if res >= 30 else '可过'
         cons = '达标' if ((aff >= 65 and dep >= 20) or (aff >= 75 and dep >= 15)) else '未达'
@@ -5109,6 +5164,8 @@ def build_gate_hint(state, names):
             '羞耻段': shame_seg,
             '欲望段': des_seg,
             '高潮段': org_seg,
+            '堕落段': dep_seg,
+            '阶梯锁': lock_seg,
             '防线': wall_seg,
             '欲拒还迎': coy,
             '合意沉沦': cons,
@@ -5130,7 +5187,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     s2_policy = 'v1' if s2_policy == 'v1' else 'v2'
 
     sys_cache_key = (
-        'settlement_sys_base_v8',
+        'settlement_sys_base_v9',
         s2_policy,
         channels_enum_json,
         _stat_sig(root_p / 'txt文件/事件注册表.json'),
@@ -5398,6 +5455,8 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
                 'gate_hint 仅为分段闸门提示（无精确数值）：好感段 低<30/中30-59/高≥60；'
                 '羞耻段 高>70/中40-70/低<40；欲望段 低<30/中30-59/平台60-79/临界≥80（仅平台/临界且有压迫或羞辱正文时可报临界突破_*）；'
                 '高潮段 低<40/中40-79/临界≥80（临界未泄报重度累积，实泄才报绝顶清算）；'
+                '堕落段 初裂<30/松动30-59/沉沦60-89/深渊≥90；'
+                '阶梯锁 一/二/三阶临锁待破分别对应主动破锁_30/60/90阶梯（仅临锁待破且正文有她清醒主动越界动作或明确请求时可报对应一阶；正常或满顶禁报）；'
                 '防线 高墙(羞耻≥90且堕落<10)/松动；欲拒还迎 锁定=芥蒂≥30；合意沉沦 未达=高好感门槛未达。'
                 '只用于避免为不可用的闸找证据，不得据此编造证据，也不改任何结算规则。'
             )

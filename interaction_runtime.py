@@ -3647,6 +3647,12 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             'intimate_level': intl_level_mat,
             'recent_repeated_tags': recent_repeated_voice_tags,
             'desire_tiers': vd.build_heroine_desire_voice_tiers(effective_state.get('panels'), cast),
+            'depravity_tiers': vd.build_heroine_depravity_voice_tiers(
+                effective_state.get('panels'),
+                cast,
+                privacy=str((effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
+                intimate_active=intl_active_mat,
+            ),
             **({'aux_custom_rules': aux_custom_rules} if aux_custom_rules else {}),
         },
         'session_meta': {

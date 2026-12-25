@@ -3538,11 +3538,30 @@ def _contact_details(text, speaker, cast):
     if not verb:
         return
     # Keep ordinary hand-holding out of body-zone credit and require a partner for self-directed verbs.
-    if subject in cast and not any(person == _HOST for _, person in refs) and not re.search('他(?:的|身|掌|手|唇)',text):
+    if subject in cast and not any(person == _HOST for _, person in refs) and not re.search('他(?:的|身|掌|手|唇|怀|腿|胸|领)',text):
         return
-    if subject in cast and re.search(r'主动(?:牵住|握住|牵起)(?:了)?(?:徐志北|志北|我|你)的手$', text):
-        yield subject, subject, '手', '', 'reciprocal', 1
-        return
+    _heroine_guard_veto = bool(
+        subject in cast
+        and re.search(r'制止|阻止|拦住|推开|挣脱|躲开|避开|拒绝|不许|别碰|扶稳|搀扶|站稳|支撑|把脉|包扎|涂药|擦汗|失足|没站稳|跌进|撞进', text)
+    )
+    if subject in cast and not _heroine_guard_veto:
+        if re.search(r'主动(?:牵住|握住|牵起|扣住)(?:了)?(?:徐志北|志北|我|你|他)的?(?:手|手腕|手指|手背|十指)', text):
+            yield subject, subject, '手', '', 'reciprocal', 1
+            return
+        if re.search(
+            r'(?:(?:主动|率先|反过来|踮脚|俯身|仰头|勾住.{0,8}|拽着.{0,8}|拉住.{0,8}|捧住.{0,8}|反手.{0,10})?(?:轻吻|吻住|吻上|吻了|亲吻|覆上|贴上)(?:了)?(?:徐志北|志北|我|你|他)的?(?:双唇|嘴唇|唇瓣|唇角|嘴角|唇)'
+            r'|(?:踮脚|俯身|主动|率先|反过来)(?:凑上前|贴上来|仰起脸).{0,6}(?:吻住|吻上|吻了|亲上))',
+            text,
+        ):
+            yield subject, subject, '亲吻', 'oral', 'reciprocal', 2
+            return
+        if re.search(
+            r'(?:牵起|握住|抓起|引着|拉过|按住)(?:了)?(?:徐志北|志北|我|你|他)的手.{0,10}(?:按向|按在|覆上|贴上|放向|放在|探向|探入|滑进)'
+            r'|(?:俯身|主动|率先|反过来)?(?:跨坐|坐进|压向|压上)(?:了|在|到)?(?:徐志北|志北|我|你|他)的?(?:腿上|怀里|身上|胸口)',
+            text,
+        ):
+            yield subject, subject, '贴近', 'chest', 'reciprocal', 2
+            return
     parts = list(_PART.finditer(text))
     if not parts and re.search(r'亲吻|拥抱|搂住|抱住|贴耳低语|十指相扣', text):
         parts = [verb]
@@ -3559,13 +3578,13 @@ def _contact_details(text, speaker, cast):
         # 单女主场景：徐志北动作子句里没写“她/名字”的身体部位，默认归属唯一在场女主
         if not owner and len(cast) == 1 and subject == _HOST:
             owner = cast[0]
-        if (owner == _HOST and subject in cast and part[0] in ('唇','双唇','嘴唇','唇瓣')
-                and re.search(r'主动(?:轻吻|吻了?|吻住|亲吻)(?:徐志北|志北|我|你)的(?:双唇|嘴唇|唇瓣|唇)$', text)):
+        if (owner == _HOST and subject in cast and not _heroine_guard_veto and part[0] in ('唇','双唇','嘴唇','唇瓣','唇角','嘴角')
+                and re.search(r'(?:主动|率先|反过来|踮脚|俯身|仰头|反手)?.{0,6}(?:轻吻|吻住|吻上|吻了?|亲吻|覆上)(?:了)?(?:徐志北|志北|我|你|他)的?(?:双唇|嘴唇|唇瓣|唇角|嘴角|唇)', text)):
             yield subject, subject, '亲吻', 'oral', 'reciprocal', 2
             continue
         if owner == _HOST and subject in cast and part[0] == '十指相扣':
             owner = subject
-        elif owner == _HOST and subject in cast and re.search(r'主动.{0,6}(?:扣住|握住|牵住|十指相扣)',text) and part[0] in ('手腕','手指','手背'):
+        elif owner == _HOST and subject in cast and not _heroine_guard_veto and re.search(r'主动.{0,6}(?:扣住|握住|牵住|十指相扣)',text) and part[0] in ('手腕','手指','手背'):
             yield subject, subject, '十指相扣' if '十指相扣' in text else part[0], '', 'reciprocal', 1
             continue
         if owner not in cast:
@@ -4428,11 +4447,12 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
     return computed_shame_changes
 
 
-def process_depravity_system(depravity_events, memory_file, *, unlocked_caps=None, caps_out=None):
+def process_depravity_system(depravity_events, memory_file, *, unlocked_caps=None, caps_out=None, calc_notes_out=None, unlocked_transitions_out=None):
     """
     语义化规则包：堕落系统后台自动化物理计算引擎
     处理堕落值的常规增加，并严格执行 30/60/90 阶梯锁死机制与持久化解锁上限。
     只有接收到特定的主动破锁标签，才能跨越极值屏障。
+    当调用方传入 caps_out（正式 WAL 事务路径）时，不直接写盘，交由外层统一提交/回滚。
     """
     if not depravity_events or not os.path.exists(memory_file):
         return {}
@@ -4495,17 +4515,32 @@ def process_depravity_system(depravity_events, memory_file, *, unlocked_caps=Non
             persisted_caps[char_name] = cap
             if isinstance(caps_out, dict):
                 caps_out[char_name] = cap
-            try:
-                st_obj, ly_obj, _ = save_store.load_bundle(stage_root)
-                st_obj['mechanics'].setdefault('depravity_unlocked_caps', {})[char_name] = cap
-                save_store.save_bundle(stage_root, st_obj, ly_obj)
-            except Exception:
-                pass
+            if isinstance(unlocked_transitions_out, dict):
+                unlocked_transitions_out[char_name] = {'from': saved_cap, 'to': cap}
+            if caps_out is None:
+                # 仅独立脚本直调（未走外层 WAL 事务）时兼容落盘
+                try:
+                    st_obj, ly_obj, _ = save_store.load_bundle(stage_root)
+                    st_obj['mechanics'].setdefault('depravity_unlocked_caps', {})[char_name] = cap
+                    save_store.save_bundle(stage_root, st_obj, ly_obj)
+                except Exception:
+                    pass
             print(f" [堕落引擎] 🔓 {char_name} 触发阶梯破锁，堕落上限永久解锁至 {cap}！")
+            _append_calc_note(
+                calc_notes_out, 'depravity', char_name,
+                f'{char_name} 清醒主动突破 {saved_cap} 阶梯锁，堕落上限永久解封至 {cap}',
+                'milestone',
+            )
             
         if new_dep > cap:
             new_dep = cap
             print(f" [堕落引擎] {char_name} 触及 {cap} 阶梯死锁阈值（未满足破锁条件），数值已被强制拦截。")
+            if cap < 100:
+                _append_calc_note(
+                    calc_notes_out, 'depravity', char_name,
+                    f'{char_name} 已触及 {cap} 阶梯死锁上限（须由她清醒主动的越界动作或明确请求突破）',
+                    'info',
+                )
             
         new_dep = min(100, max(0, new_dep))
         computed_changes[char_name] = new_dep
@@ -4864,7 +4899,9 @@ def process_desire_stamina_system(
             stimulus_tags.add(_event_tag('DS_01'))
         has_source = bool(char_acts or has_active_c_shame or stimulus_tags.intersection(tags))
         seepage_context_ok = has_source and (privacy != 'open_public' or len(active_cast or ()) < 2 or intimate_active)
-        seepage_gain = 3 if (cur_shame < 40 and cur_aff > 75) else (2 if (cur_shame < 55 and cur_aff > 70) else 0)
+        aff_seepage_gain = 3 if (cur_shame < 40 and cur_aff > 75) else (2 if (cur_shame < 55 and cur_aff > 70) else 0)
+        dep_seepage_gain = 3 if cur_dep >= 90 else (2 if cur_dep >= 60 else 0)
+        seepage_gain = max(aff_seepage_gain, dep_seepage_gain)
         seepage_eligible = (seepage_gain > 0) and seepage_context_ok and (cur_sta > 15) and (cur_des < 65) and (not ag_grace)
         can_cool_passive = bool(allow_natural_cooling and (cur_des > 0 or cur_org > 0))
         if char_name in passive_only_chars and not seepage_eligible and not char_acts and not is_coy and not has_active_c_shame and not can_cool_passive:
@@ -4874,11 +4911,15 @@ def process_desire_stamina_system(
         new_sta = cur_sta
         new_org = cur_org
         
-        # 1. 引擎底层被动：好感渗漏机制（非断电、非饱足窗且欲望<65时生效，封顶65；中段<55且好感>70给+2，深段<40且好感>75给+3）
+        # 1. 引擎底层被动：好感渗漏 / 深渊易感体质习惯化唤起（非断电、非饱足窗且欲望<65时生效，封顶65；取max不叠加）
         if seepage_eligible:
             new_des = min(65, new_des + seepage_gain)
-            print(f" [欲望引擎] {char_name} 触发【好感渗漏】，欲望底层暗流自动 +{seepage_gain}（封顶65）。")
-            _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 好感渗漏(低羞耻+高好感)：欲望自动 +{seepage_gain}', 'info')
+            if dep_seepage_gain > aff_seepage_gain:
+                print(f" [欲望引擎] {char_name} 触发【深渊易感体质·习惯化唤起】(堕落{cur_dep})，欲望暗流自动 +{seepage_gain}（封顶65）。")
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 深渊易感体质习惯化唤起(堕落{cur_dep})：欲望自动 +{seepage_gain}', 'info')
+            else:
+                print(f" [欲望引擎] {char_name} 触发【好感渗漏】，欲望底层暗流自动 +{seepage_gain}（封顶65）。")
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 好感渗漏(低羞耻+高好感)：欲望自动 +{seepage_gain}', 'info')
             
         # 2. 标签解析
         sensory_visual = 0
@@ -4984,10 +5025,16 @@ def process_desire_stamina_system(
         if cur_acute >= 40 and has_active_arousal and not has_scene_decay and not has_sleep_reset:
             ac_raw_add = min(4, max(2, cur_acute // 20))
             ac_prof_mult = float(h_phys_prof.get('acute_shame_transfer_mult') or 1.0)
-            ac_des_add = min(6, max(ac_raw_add, int(round(ac_raw_add * ac_prof_mult))))
+            ac_dep_extra = 2 if cur_dep >= 90 else (1 if cur_dep >= 60 else 0)
+            ac_cap = 8 if cur_dep >= 90 else (7 if cur_dep >= 60 else 6)
+            ac_des_add = min(ac_cap, max(ac_raw_add, int(round(ac_raw_add * ac_prof_mult))) + ac_dep_extra)
             new_des += ac_des_add
-            print(f" [欲望引擎] 🔥 {char_name} 处于【瞬时羞耻潮({cur_acute})激发转移】，羞窘灼烧放大感官，欲望额外 +{ac_des_add}。")
-            _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 羞耻反差激发转移：感官灼热放大，欲望额外 +{ac_des_add}', 'positive')
+            if ac_dep_extra > 0:
+                print(f" [欲望引擎] 🔥 {char_name} 处于【瞬时羞耻潮({cur_acute}) × 深渊耻感快感化(堕落{cur_dep})】，欲望额外 +{ac_des_add}。")
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 深渊耻感反差快感化(堕落{cur_dep})：感官灼热放大，欲望额外 +{ac_des_add}', 'positive')
+            else:
+                print(f" [欲望引擎] 🔥 {char_name} 处于【瞬时羞耻潮({cur_acute})激发转移】，羞窘灼烧放大感官，欲望额外 +{ac_des_add}。")
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 羞耻反差激发转移：感官灼热放大，欲望额外 +{ac_des_add}', 'positive')
         if char_name in (withdrawal_chars or ()) and has_source and has_active_arousal and not has_scene_decay and not has_sleep_reset:
             new_des += 4
             print(f" [欲望引擎] ⚡ {char_name} 处于【打断重燃窗】顺势重续，压抑燥意回涌，欲望额外 +4。")
@@ -5023,14 +5070,16 @@ def process_desire_stamina_system(
                 if new_org < before_cool_org:
                     print(f" [生理引擎] 🍃 {char_name} 非亲密自然冷却：未清算高潮 {before_cool_org}% -> {new_org}%。")
         
-        # 4. 物理刺激上限拦截 (80；高湿润/招牌+L2官能/高羞耻潮允许平滑穿透至 90) 与 临界突破 (100；魅力<68门限75、常规70、魅力>=75门限60)
+        # 4. 物理刺激上限拦截 (80；高湿润/招牌+L2官能/高羞耻潮/终局堕落90+平滑穿透至 90) 与 临界突破 (100；魅力<68门限75、常规70、魅力>=75门限60；堕落>=90再降5点，底限55)
         bt_floor = int(charm_info.get('bt_floor', 70)) if has_charm_bt else 70
+        if cur_dep >= 90:
+            bt_floor = max(55, bt_floor - 5)
         if has_source and has_breakthrough and (cur_des >= bt_floor or new_des >= bt_floor):
             new_des = _event_param('DS_06', 'new_des_01')
             print(f" [欲望引擎] {char_name} 触发【临界突破】，欲望强行贯穿阈值直达 100！")
             _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 触发临界突破：欲望贯穿80上限直达 100', 'positive')
         elif new_des > 80 and cur_des < 100:
-            smooth_plateau_ok = (cur_wet_ds >= 75) or (sig_hit and char_buff_lv >= 2) or (cur_acute >= 55)
+            smooth_plateau_ok = (cur_wet_ds >= 75) or (sig_hit and char_buff_lv >= 2) or (cur_acute >= 55) or (cur_dep >= 90 and (sig_hit or cur_acute >= 40))
             if smooth_plateau_ok:
                 new_des = min(90, max(cur_des, new_des)) if cur_des > 80 else min(90, new_des)
                 print(f" [欲望引擎] 🌊 {char_name} 生理唤起/反差充盈，平滑穿透 80 平台期至 {new_des}。")
@@ -5421,12 +5470,34 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
                 offer('lead', '我来安排', '直接提出由我掌控这一拍的节奏，看她如何接招')
             offer('follow', '交还节奏' if control >= 16 else '请她带领' if control <= -16 else '一起商量',
                   '故意放软姿态把这一拍的主导权交回她手里' if abs(control) >= 16 else '试探着一起定下这一拍的先后分寸')
+            if dep_cap < 100 and depravity >= dep_cap - 5 and depravity > 0:
+                _nudge_act = {
+                    '沈知韫': '停在半步之外反把主动权递到她掌心，低声问她此刻到底想让我退开，还是亲自把我拉近',
+                    '苏婉青': '轻轻放开扣着她的手退开半寸，低眸看她耳尖发烫，把下一拍靠近与否的选择留给她自己迈出',
+                    '徐念薇': '收住动作抬眼直视她微颤的眸光，沉声把门锁与下一步的决定权交到她自己手里',
+                }.get(name, '退开半步把下一步的主动权递回她手里，看她是否愿亲自跨出那一步')
+                offer('break_lock_nudge', '递出主动权 · 试探破锁', _nudge_act)
             if dep_cap >= 60:
-                offer('revisit', '谈谈界限', '压低嗓音试探她先前死守的那条界限如今是否松动')
+                _revisit_act = {
+                    '沈知韫': '扣门反锁后压低声线试探她那道曾死守的母职禁线，看她冷艳外壳下还留着多少松动余地',
+                    '苏婉青': '指尖轻抚过她摘下婚戒后的无名指，低声试探她愿不愿再往背德深处多迈一步',
+                    '徐念薇': '趁夜深画室静谧直视她眼底微红的清醒克制，低声追问她先前画下的界限如今还算不算数',
+                }.get(name, '压低嗓音试探她先前死守的那条界限如今是否松动')
+                offer('revisit', '谈谈界限', _revisit_act)
             if dep_cap >= 90 and '接触' in shared:
-                offer('vary', '换个节奏', '贴近低问上回的亲密节奏要不要换一种更深的玩法')
+                _vary_act = {
+                    '沈知韫': '贴近她耳侧低问关上门后今晚要不要换一种更深的掌控节奏，或干脆由她亲自反客为主',
+                    '苏婉青': '借着独处微热的气息贴耳低问今晚要不要换个更大胆隐秘的节奏，彻底把外头规矩抛在门外',
+                    '徐念薇': '指尖轻擦过她发烫的腕骨低问上回的节奏够不够深，还是想清醒着试试更难抽身的玩法',
+                }.get(name, '贴近低问上回的亲密节奏要不要换一种更深的玩法')
+                offer('vary', '换个节奏', _vary_act)
             if dep_cap == 100:
-                offer('plan', '共同安排', '提议趁独处把门反锁，彻底按彼此心底最隐秘的念头来')
+                _plan_act = {
+                    '沈知韫': '反手落锁隔绝门外体面世界，低声提议今晚不再留退路，彻底按彼此骨子里的独占欲来',
+                    '苏婉青': '将手机静音扣在桌角隔绝承邺来电，轻声提议关上门后只听彼此呼吸与私密念头安排这一夜',
+                    '徐念薇': '拉严百叶窗并反锁门扉，压低声线提议清醒着与她共定今晚最隐秘的一场深渊沉沦',
+                }.get(name, '提议趁独处把门反锁，彻底按彼此心底最隐秘的念头来')
+                offer('plan', '共同安排', _plan_act)
             if depravity == 100 and dep_cap == 100:
                 offer('custom', '拟常用方案', {'沈知韫':'由她定下私密碰面的时辰，关上门后便只听彼此呼吸与掌控', '徐念薇':'由她偏过视线用指尖轻扣定下轻重，清醒看着彼此沉沦', '苏婉青':'关上门隔绝外界来电与婚约，私下只顺着她的呼吸与颤栗来'}[name])
     slot = (mechanics.get('passive_events') or {}).get(name, {})
@@ -8894,6 +8965,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
     leverage_meta = {'applied': False, 'targets': []}
     unlock_out = {}
     dep_caps_out = {}
+    dep_unlock_trans_out = {}
     masturbation_out = {}
     creampie_chars = set()
 
@@ -8908,6 +8980,8 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             norm_events['depravity_events'], MEMORY_FILE,
             unlocked_caps=state['mechanics'].get('depravity_unlocked_caps'),
             caps_out=dep_caps_out,
+            calc_notes_out=calc_notes,
+            unlocked_transitions_out=dep_unlock_trans_out,
         )
         for who, val in dep_updates.items():
             panels.setdefault(who, {})['堕落'] = val
@@ -9173,7 +9247,16 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             new_mast[hname] = max(0, int(prev_mast.get(hname, 0) or 0) - 1)
     mast_changed = (new_mast != prev_mast)
 
-    if panels or unlock_out.get('su_affection_85_unlocked') or dep_caps_out or mast_changed or shame19_used_out:
+    prev_just_dep = dict((state.get('mechanics') or {}).get('just_unlocked_depravity_caps') or {})
+    if dep_unlock_trans_out:
+        new_just_dep = dict(dep_unlock_trans_out)
+    elif str(action_category or '').upper() in ('A', 'B', 'C'):
+        new_just_dep = {}
+    else:
+        new_just_dep = prev_just_dep
+    just_dep_changed = (new_just_dep != prev_just_dep)
+
+    if panels or unlock_out.get('su_affection_85_unlocked') or dep_caps_out or mast_changed or shame19_used_out or just_dep_changed:
         st2, ly2, _ = save_store.load_bundle(BASE_DIR)
         for p_who, p_vals in panels.items():
             if p_who not in st2.get('panels', {}) or not isinstance(p_vals, dict):
@@ -9191,6 +9274,8 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             st2['mechanics']['su_affection_85_unlocked'] = True
         if dep_caps_out:
             st2['mechanics'].setdefault('depravity_unlocked_caps', {}).update(dep_caps_out)
+        if just_dep_changed:
+            st2['mechanics']['just_unlocked_depravity_caps'] = new_just_dep
         if mast_changed:
             st2['mechanics']['masturbation_trace'] = new_mast
         if shame19_used_out:

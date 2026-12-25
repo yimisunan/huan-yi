@@ -15,10 +15,11 @@ import story_compiler as sc
 
 
 class GateHintTests(unittest.TestCase):
-    def _state(self, aff=20, dep=0, res=40, shame=90, des=0, org=0):
+    def _state(self, aff=20, dep=0, res=40, shame=90, des=0, org=0, dep_cap=30):
         return {
             'panels': {'苏婉青': {'好感': aff, '堕落': dep, '欲望': des, '高潮': org, '羞耻': shame, '体力': 100}},
             'npc_mind': {'苏婉青': {'resentment': res}},
+            'mechanics': {'depravity_unlocked_caps': {'苏婉青': dep_cap}},
             'cast': ['苏婉青'],
         }
 
@@ -27,9 +28,10 @@ class GateHintTests(unittest.TestCase):
                 '', {}, {}, '')
 
     def test_01_gate_hint_segments(self):
-        h = sc.build_gate_hint(self._state(20, 0, 40, 90, 0, 0), ['苏婉青'])
+        h = sc.build_gate_hint(self._state(20, 0, 40, 90, 0, 0, 30), ['苏婉青'])
         self.assertEqual(h['苏婉青'], {
             '好感段': '低', '羞耻段': '高', '欲望段': '低', '高潮段': '低',
+            '堕落段': '初裂', '阶梯锁': '一阶正常',
             '防线': '高墙', '欲拒还迎': '锁定', '合意沉沦': '未达',
         })
         self.assertEqual(sc.build_gate_hint(self._state(29, 0, 0), ['苏婉青'])['苏婉青']['好感段'], '低')
@@ -47,6 +49,18 @@ class GateHintTests(unittest.TestCase):
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, 0, 39), ['苏婉青'])['苏婉青']['高潮段'], '低')
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, 0, 40), ['苏婉青'])['苏婉青']['高潮段'], '中')
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, 0, 80), ['苏婉青'])['苏婉青']['高潮段'], '临界')
+        # 堕落段 & 阶梯锁（纯中文零数字）
+        self.assertEqual(sc.build_gate_hint(self._state(40, 24, 0, 70, 0, 0, 30), ['苏婉青'])['苏婉青']['堕落段'], '初裂')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 24, 0, 70, 0, 0, 30), ['苏婉青'])['苏婉青']['阶梯锁'], '一阶正常')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 25, 0, 70, 0, 0, 30), ['苏婉青'])['苏婉青']['阶梯锁'], '一阶临锁待破')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 30, 0, 70, 0, 0, 60), ['苏婉青'])['苏婉青']['堕落段'], '松动')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 54, 0, 70, 0, 0, 60), ['苏婉青'])['苏婉青']['阶梯锁'], '二阶正常')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 55, 0, 70, 0, 0, 60), ['苏婉青'])['苏婉青']['阶梯锁'], '二阶临锁待破')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 60, 0, 70, 0, 0, 90), ['苏婉青'])['苏婉青']['堕落段'], '沉沦')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 84, 0, 70, 0, 0, 90), ['苏婉青'])['苏婉青']['阶梯锁'], '三阶正常')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 85, 0, 70, 0, 0, 90), ['苏婉青'])['苏婉青']['阶梯锁'], '三阶临锁待破')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 90, 0, 70, 0, 0, 100), ['苏婉青'])['苏婉青']['堕落段'], '深渊')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 90, 0, 70, 0, 0, 100), ['苏婉青'])['苏婉青']['阶梯锁'], '满顶')
         self.assertEqual(sc.build_gate_hint(self._state(40, 9, 0, 90), ['苏婉青'])['苏婉青']['防线'], '高墙')
         self.assertEqual(sc.build_gate_hint(self._state(40, 10, 0, 90), ['苏婉青'])['苏婉青']['防线'], '松动')
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 89), ['苏婉青'])['苏婉青']['防线'], '松动')
@@ -55,9 +69,11 @@ class GateHintTests(unittest.TestCase):
         self.assertEqual(sc.build_gate_hint(self._state(65, 20, 0), ['苏婉青'])['苏婉青']['合意沉沦'], '达标')
         self.assertEqual(sc.build_gate_hint(self._state(75, 15, 0), ['苏婉青'])['苏婉青']['合意沉沦'], '达标')
         self.assertEqual(sc.build_gate_hint(self._state(64, 20, 0), ['苏婉青'])['苏婉青']['合意沉沦'], '未达')
-        for row in h.values():
-            for v in row.values():
-                self.assertFalse(any(ch.isdigit() for ch in v), 'gate_hint 不带精确数值: %r' % v)
+        for dep_v, cap_v in ((0, 30), (25, 30), (55, 60), (85, 90), (95, 100)):
+            h_chk = sc.build_gate_hint(self._state(60, dep_v, 0, 50, 40, 20, cap_v), ['苏婉青'])
+            for row in h_chk.values():
+                for v in row.values():
+                    self.assertFalse(any(ch.isdigit() for ch in v), 'gate_hint 不带精确数值: %r' % v)
 
     def test_02_settlement_spec_default_on_and_explicit_off(self):
         default_spec = sc.build_settlement_spec(*self._spec_args())

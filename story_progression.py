@@ -5300,9 +5300,10 @@ def _relation_facts(messages, room, building, facts):
                 continue
             if kind == 'dialogue' and ('？' in text or '?' in text or clause.endswith(('吗','么','呢'))):
                 continue
+            dlg_body = re.sub(r'^(?:徐志北|志北|阿北|小叔|弟弟)[，,、\s]+', '', clause) if kind == 'dialogue' else clause
             if kind == 'dialogue' and not (
-                re.match(r'我|请|让|这次|别|给|今天|那件|关于|刚才|谢谢你|可以|愿意|你|现在', clause)
-                or (who == '苏婉青' and re.match(r'其实|不瞒|实话|说实话|老实说|徐承邺|承邺|他|这|往后|以后', clause))
+                re.match(r'我|请|让|这次|别|给|今天|那件|关于|刚才|谢谢你|可以|愿意|你|现在|把门|锁上门|反锁|今晚|此刻|过来|来吧|继续|快|由我|换我', dlg_body)
+                or (who == '苏婉青' and re.match(r'其实|不瞒|实话|说实话|老实说|徐承邺|承邺|他|这|往后|以后', dlg_body))
             ):
                 continue
             if kind != 'dialogue' and (not (clause.startswith(who) or (speaker==who and not subjects)) or re.search('转告|看见|听到|提及|说起|提到|回忆|听见', clause)):
@@ -5324,17 +5325,36 @@ def _relation_facts(messages, room, building, facts):
                 add('rupture',who,'空间')
             elif re.search('(?:你|徐志北|志北).{0,14}(?:失约|失信|爽约|食言|没守约|擅自翻看)|别再提|不再替(?:你|志北|徐志北)传话|拒绝.*传话',clause):
                 add('rupture',who,topic)
-            elif not re.search('别|拒绝|没|不|未|希望|将来|以后会|会不会|下次再|醉|被迫|勉强|无意识|反射|吓|害怕|被要求',clause):
-                if re.search('谢谢你给我留了空间|确认.*给她留了空间|我休息好了.*可以聊|按她要求.*独处后主动回来',clause):
-                    add('repair',who,'空间')
-                elif kind=='dialogue' and re.search('(?:可以|愿意|想|能)(?:重新|再)?(?:牵手|接触|碰我的手|碰我|靠近些|靠过来)', clause):
-                    add('repair',who,'接触')
-                elif (topics or '约定' in clause) and re.search('确认.*(?:履约|如约|兑现|误会已澄清|已澄清|守约|按约|说清了)|谢谢你.*(?:如约|守约|按约)|误会解开了|误会已经澄清|我收到了你按约',clause):
-                    add('repair',who,topic)
-                elif kind != 'dialogue' and topics and re.search(r'(?:和|与|同)(?:徐志北|我|你).{0,6}(?:一起|共同|核完|核对完|完成|吃完|商定)',clause) and re.search('完|敲定|确认了|办妥|商定了',clause):
-                    add('shared',who,topic)
-                if kind == 'dialogue' and re.fullmatch('(?:我想吻你|让我来吻你|请吻我|这次让我来带|我想试试换个节奏|我来引导你)(?:吧|啊)?',clause):
-                    add('request',who)
+            else:
+                if not re.search('别|拒绝|没|不|未|希望|将来|以后会|会不会|下次再|醉|被迫|勉强|无意识|反射|吓|害怕|被要求',clause):
+                    if re.search('谢谢你给我留了空间|确认.*给她留了空间|我休息好了.*可以聊|按她要求.*独处后主动回来',clause):
+                        add('repair',who,'空间')
+                    elif kind=='dialogue' and re.search('(?:可以|愿意|想|能)(?:重新|再)?(?:牵手|接触|碰我的手|碰我|靠近些|靠过来)', clause):
+                        add('repair',who,'接触')
+                    elif (topics or '约定' in clause) and re.search('确认.*(?:履约|如约|兑现|误会已澄清|已澄清|守约|按约|说清了)|谢谢你.*(?:如约|守约|按约)|误会解开了|误会已经澄清|我收到了你按约',clause):
+                        add('repair',who,topic)
+                    elif kind != 'dialogue' and topics and re.search(r'(?:和|与|同)(?:徐志北|我|你).{0,6}(?:一起|共同|核完|核对完|完成|吃完|商定)',clause) and re.search('完|敲定|确认了|办妥|商定了',clause):
+                        add('shared',who,topic)
+                if (
+                    kind == 'dialogue'
+                    and not re.search(
+                        r'拒绝|不敢|不想(?:吻|亲|碰|要|继续|做|来)|不愿|不要(?:碰|吻|亲|继续|这样|过来|靠近)|'
+                        r'别(?:碰|吻|亲|过来|靠近|这样|再[碰摸吻按])|停止|停下|住手|放开|滚|被迫|勉强|醉|害怕|被要求|'
+                        r'无意识|反射|以后会|将来|希望|下次再|明天再|改天|开玩笑|骗你',
+                        dlg_body,
+                    )
+                    and (
+                        re.fullmatch(r'(?:我想吻你|让我来吻你|请吻我|这次让我来带|我想试试换个节奏|我来引导你)(?:吧|啊)?', dlg_body)
+                        or re.search(
+                            r'(?:我想|我要|让我|请|现在就|过来|快|继续).{0,8}(?:吻你|吻我|亲我|碰我|抱我|要我|占有我|进来|更深|做吧)'
+                            r'|(?:把门(?:反锁|锁上)|锁上门).{0,12}(?:碰我|吻我|要我|过来|留下来|别走)'
+                            r'|(?:这次|今晚|现在)?(?:让我来带|我来带|我来引导你|我想试试换个节奏|由我来|换我来|别停|别松开|别克制了|我不想忍了|忍不住了)'
+                            r'|我要你(?:现在|今晚|此刻|留下来|碰我|吻我|抱我)',
+                            dlg_body,
+                        )
+                    )
+                ):
+                    add('request', who)
             if who == '苏婉青' and not re.search(
                 r'拒绝|不会把|才不会|不想(?:说|告诉|交|托付|坦白)|不愿(?:说|告诉|交|托付|坦白)|不肯|别想|没打算|未曾(?:坦白|托付|交)|并未(?:坦白|托付|交)|并非|醉|被迫|勉强|无意识|反射|吓|害怕|被要求|以后会|将来|希望|下次再',
                 clause,
@@ -5457,9 +5477,15 @@ def _active_initiative(row, target):
         return False
     if row['kind'] == 'request':
         return True
-    return bool(row['kind']=='touch' and row.get('eligible')
-                and re.search(r'主动|率先|反过来|牵起|引着|自己伸手',row['evidence'])
-                and not re.search(r'被迫|勉强|害怕|无意识|醉|反射|挣扎|推开|阻止|拒绝|制止|拦住|被要求|避开|挣脱|不许|扶稳|支撑|站稳|把脉|包扎',row['evidence']))
+    if row['kind'] != 'touch' or not row.get('eligible'):
+        return False
+    ev = str(row.get('evidence') or '')
+    if re.search(r'被迫|勉强|害怕|无意识|醉|反射|下意识|挣扎|推开|阻止|拒绝|制止|拦住|被要求|避开|挣脱|不许|扶稳|搀扶|支撑|站稳|把脉|包扎|失足|没站稳|跌进|撞进|险些|差点', ev):
+        return False
+    return bool(
+        row.get('stim') == 'reciprocal'
+        or re.search(r'主动|率先|反过来|牵起|引着|自己伸手|踮脚|俯身|仰头|跨坐|反手|拽着|勾住|捧住|拉过|迎上|吻住|吻上|亲吻|坐进', ev)
+    )
 
 
 _COY_SOFT_CUE_RE = re.compile(
@@ -5619,8 +5645,9 @@ def _weaken_b_grade_c(engine, admitted, ev_grades, target, notes):
 
 
 def _cap_turn_tags(engine, grouped, admit_grades, notes, limit=6):
-    """v2 · P1（§5.6）：同一女主每回合原始标签 ≤6，超出按「命中事实表(A) > 引用句兑底(B)」保留。"""
+    """v2 · P1（§5.6）：同一女主每回合原始标签 ≤6，超出按「主动破锁里程碑 > 命中事实表(A) > 引用句兜底(B)」保留。"""
     groups = ('shame_events', 'affection_events', 'depravity_events', 'ds_events')
+    unlock_tags = {engine._event_tag(f'DEPRAVITY_{n:02d}') for n in (4, 5, 6)}
     for name in save_store.HEROINES:
         entries = []
         for g in groups:
@@ -5628,8 +5655,14 @@ def _cap_turn_tags(engine, grouped, admit_grades, notes, limit=6):
                 entries.append((g, t))
         if len(entries) <= limit:
             continue
-        order = sorted(range(len(entries)),
-                       key=lambda i: (0 if admit_grades.get((entries[i][0], name, entries[i][1])) == 'A' else 1, i))
+        order = sorted(
+            range(len(entries)),
+            key=lambda i: (
+                -1 if (entries[i][0] == 'depravity_events' and entries[i][1] in unlock_tags)
+                else (0 if admit_grades.get((entries[i][0], name, entries[i][1])) == 'A' else 1),
+                i,
+            ),
+        )
         keep = {entries[i] for i in order[:limit]}
         dropped = []
         for g, t in entries:
@@ -5833,9 +5866,31 @@ _DS18_SELF_RELIEF_RE = re.compile(
 )
 _DS18_NEG_RE = re.compile(r'(?:没|未|并未|没有|不是|绝没)(?:自慰|自渎|碰自己|抚慰)')
 _DS05_COOL_RE = re.compile(r'离开|转身|退出|分开|松开|拉远|换了|回到|走出|推门|冷静|平复|缓过|收束|整理|降温|打断|散去|结束')
+_DEP01_SWALLOW_RE = re.compile(
+    r'吞咽|咽下|吞下|咽了下去|吞了下去|含着.{0,8}(?:精液|浊液|热液|白浊)|'
+    r'灌满.{0,6}(?:口腔|嘴里|喉咙)|射在.{0,4}(?:口中|嘴里|喉咙|舌尖)|口爆'
+)
+_DEP01_NEG_RE = re.compile(r'(?:没|未|并未|没有|拒绝|吐出|吐掉|躲开|别开脸).{0,6}(?:吞|咽|含|口)')
+_DEP02_CHECKIN_RE = re.compile(
+    r'(?:徐承邺|承邺|大哥|丈夫).{0,16}(?:来电|电话|视频|语音|查岗|敲门|回宅|回来|发来|打来|门外|逼近|脚步声)'
+    r'|(?:来电|视频|语音|电话|查岗).{0,14}(?:徐承邺|承邺|大哥|丈夫)'
+)
+_DEP07_COMPLICITY_RE = re.compile(
+    r'隐瞒|瞒着|保密|掩护|打掩护|别告诉|不要告诉|不能让.{0,6}(?:知道|看见|发现)|'
+    r'反锁|锁上门|合上百叶窗|销毁|藏起|掩饰|借口|撒谎|敷衍|共谋|默契|暗中约定|私下约定|背着.{0,6}(?:承邺|大哥|别人|大家|家里)|'
+    r'摘下.{0,4}婚戒|替你(?:瞒|遮|圆场)|(?:没[、，,]?没?有别人|家里就我一个|就我一个人|只有我一个|屋里没人)'
+)
+_DEP07_NEG_RE = re.compile(r'(?:拒绝|不会|不想|不愿|没答应|绝不).{0,6}(?:隐瞒|保密|掩护|撒谎|共谋|反锁)')
+_DEP08_YIELD_RE = re.compile(
+    r'半推半就|松动|软了下来|软塌|软倒|软成|发软|放弃抵抗|不再推拒|不再挣扎|没再推开|终究没推开|'
+    r'没敢.{0,8}(?:推开|抬起|躲开|挣脱|动)|(?:失了|使不出|没了).{0,10}(?:挣扎|反抗|逃避|推拒|力气)|'
+    r'推拒.{0,12}(?:使不出|半分力气|无力)|锐气.{0,6}散|心里有鬼|想歪了|大惊小怪推开|'
+    r'都听你的|听你的|随你|由着你|等着你.{0,8}动作|'
+    r'顺从|任由|默许|迎合|失守|呼吸发软|轻喘|低哼|妥协|退让|合理化|放任'
+)
 
 
-def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_out=None, moved=False, interrupted=False):
+def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_out=None, moved=False, interrupted=False, scene_text=''):
     """Use the original clause even if the submitted substring omits negation or subject."""
     matched = []
     fallback = False
@@ -5849,10 +5904,20 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
         if row['occurred']:
             matched.append(row)
     # 引用句自证兜底：原匹配为空时，把 event.evidence 当徐志北的一句动作重新解析（只认 touch/sense/peak）。
-    # 本轮她已明确叫停或因突发打断（来电/推门/离场）被事实层判为 blocked 时不得兜底翻案。
+    # 本轮她已明确叫停、该句本身对应被事实层拦截的 blocked 动作，或本拍所有接触均被拦下（如暂停期）时，不得兜底翻案。
+    _blocked_rows = [r for r in facts if r.get('heroine') == target and r.get('result') == 'blocked']
+    _quote_hit_blocked = any(
+        (r.get('evidence') and (r['evidence'] in quote or (len(quote) >= 2 and quote in r['evidence'])))
+        for r in _blocked_rows
+    )
+    _all_blocked_no_confirmed = bool(_blocked_rows) and not any(
+        r.get('heroine') == target and r.get('occurred') and r.get('kind') in ('touch', 'sense', 'peak')
+        for r in facts
+    )
     if (not matched and not interrupted and target in save_store.HEROINES
             and not _boundary_stop_rows(facts, target)
-            and not any(r.get('heroine') == target and r.get('result') == 'blocked' for r in facts)
+            and not _quote_hit_blocked
+            and not _all_blocked_no_confirmed
             and not re.search(r'停下来|停手|住手|放开我|到此为止|不要了|别再?[碰摸吻按]', quote)):
         qfacts = engine.action_facts(
             [{'kind': 'action', 'speaker': '徐志北', 'text': quote}], [target])
@@ -5888,6 +5953,30 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
                 continue
         if tag in {engine._event_tag(x) for x in ('DEPRAVITY_04','DEPRAVITY_05','DEPRAVITY_06')}:
             if not any(_active_initiative(row,target) for row in matched):
+                continue
+        elif tag == engine._event_tag('DEPRAVITY_01'):
+            has_oral_touch = any(r.get('zone') == 'oral' or r.get('stim') == 'oral' for r in touch)
+            if (category != 'C'
+                    or _DEP01_NEG_RE.search(quote)
+                    or not ((_DEP01_SWALLOW_RE.search(quote)) or (release and has_oral_touch))):
+                continue
+        elif tag == engine._event_tag('DEPRAVITY_02'):
+            checkin_hay = f'{quote}\n{scene_text}' if scene_text else quote
+            high_risk_ctx = bool(category == 'C' or intimate or touch or any(r['kind'] == 'peak' for r in matched))
+            if not (high_risk_ctx and _DEP02_CHECKIN_RE.search(checkin_hay)):
+                continue
+        elif tag == engine._event_tag('DEPRAVITY_07'):
+            has_complicit_fact = any(r['kind'] in ('cover', 'protect', 'disclose', 'trust', 'request') for r in matched)
+            if _DEP07_NEG_RE.search(quote) or not (
+                has_complicit_fact or _DEP07_COMPLICITY_RE.search(quote) or (intimate and bool(touch))
+            ):
+                continue
+        elif tag == engine._event_tag('DEPRAVITY_08'):
+            has_intimate_fact = bool(touch or any(r['kind'] in ('sense', 'peak', 'request') for r in matched))
+            if not ((category == 'C' or intimate) and (has_intimate_fact or _DEP08_YIELD_RE.search(quote))):
+                continue
+        elif tag == engine._event_tag('DEPRAVITY_10'):
+            if not ((_DS18_SELF_RELIEF_RE.search(quote) and not _DS18_NEG_RE.search(quote)) or any(r['kind'] == 'peak' for r in matched)):
                 continue
         elif tag == engine._event_tag('AFFECTION_12'):
             if (not any(_active_initiative(row, target) for row in matched)
@@ -6177,7 +6266,6 @@ def resolution(root,files,body):
     grouped={key:[] if key=='host_events' else {} for key in engine._load_event_registry()['groups']}
     if not isinstance(value['events'],list) or len(value['events'])>40:
         raise rr.RoundError('事件须为最多40组的数组')
-    dep02_tag=engine._event_tag('DEPRAVITY_02')
     ds09_tag=engine._event_tag('DS_09')
     ds16_tag=engine._event_tag('DS_16')
     ds17_tag=engine._event_tag('DS_17')
@@ -6276,6 +6364,8 @@ def resolution(root,files,body):
     prev_loc_res = str(((bundle_st.get('presence') or {}).get('徐志北') or {}).get('location') or '')
     scene_moved_res = bool((cond_scene_res and prev_loc_res and cond_scene_res != prev_loc_res) or (scene_state and scene_state.get('intimate_active') is False))
     aff_derived_only_tags = {engine._event_tag('AFFECTION_07'), engine._event_tag('AFFECTION_13')}
+    dep_derived_only_tags = {engine._event_tag('DEPRAVITY_03')}
+    dep_unlock_priority_tags = {engine._event_tag(f'DEPRAVITY_{n:02d}') for n in (4, 5, 6)}
     for event in value['events']:
         rr._keys(event,{'group','target','tags','evidence'},'event',{'group','target','tags','evidence'})
         group=event['group'];target=event['target'];tags=list(event['tags'])
@@ -6315,7 +6405,7 @@ def resolution(root,files,body):
             if require_visible:
                 raise rr.RoundError('监视或明确阻止侵犯事件必须引用本段实际可见正文（严禁以未说出口的 [T:] 心声作依据）')
             raise rr.RoundError('事件必须引用本段实际正文，不以选项或计划作已发生依据（请从 foreground_messages 的 text 中原样逐字截取子串作为 evidence）')
-        # P0-4：先剥离 v2 引擎独占派生标签与非计分同意信号，再执行组内预算截断，防止挤占合法好感加分名额
+        # P0-4：先剥离 v2 引擎独占派生标签与非计分同意信号，再执行组内预算截断，防止挤占合法加分或破锁名额
         if policy_v2 and group=='affection_events':
             if consent_yes_tag in tags and target in save_store.HEROINES:
                 consent_claims.setdefault(target, str(event.get('evidence') or ''))
@@ -6327,14 +6417,28 @@ def resolution(root,files,body):
             tags = pre_filtered
             if not tags:
                 continue
+        if policy_v2 and group=='depravity_events':
+            dropped_dep_derived = [t for t in tags if t in dep_derived_only_tags]
+            if dropped_dep_derived:
+                soft_adjustments.append(dict(scope='evidence', target=target, level='info',
+                    text=f'{target} 引擎派生标签「{"、".join(dropped_dep_derived)}」改由首次内射自动结算，不占模型标签预算'))
+                tags = [t for t in tags if t not in dep_derived_only_tags]
+            if not tags:
+                continue
+            # 破锁标签优先置顶，避免在预算裁剪中被普通渐进标签挤掉
+            tags = sorted(tags, key=lambda t: 0 if t in dep_unlock_priority_tags else 1)
         if policy_v2:
             if group == 'ds_events':
                 tags = _ds_tag_budget_trim(engine, target, tags, soft_adjustments, axis_limit=2, total_limit=5 if cluster_beat_count >= 3 else 4)
             else:
-                per_group_limit = 3 if (group == 'affection_events' and cluster_beat_count >= 3) else 2
+                per_group_limit = 3 if (group in ('affection_events', 'depravity_events') and cluster_beat_count >= 3) else 2
                 tags = _tag_budget_trim(target, tags, soft_adjustments, per_group_limit)
         ev_grades = {}
-        admitted = _admit_tags(engine,tags,target,event['evidence'],facts,tier,intimate_mode, grade_out=ev_grades, moved=scene_moved_res, interrupted=bool(interruption))
+        admitted = _admit_tags(
+            engine, tags, target, event['evidence'], facts, tier, intimate_mode,
+            grade_out=ev_grades, moved=scene_moved_res, interrupted=bool(interruption),
+            scene_text=visible_texts,
+        )
         if policy_v2 and group=='shame_events':
             admitted = _weaken_b_grade_c(engine, admitted, ev_grades, target, soft_adjustments)
         if policy_v2 and any(g == 'B' for g in ev_grades.values()):
@@ -6793,6 +6897,17 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
 
     # Private rolls and deadlines never enter public settlement.
     mb, ma = sb.get('mechanics') or {}, sa.get('mechanics') or {}
+    dcb = mb.get('depravity_unlocked_caps') if isinstance(mb.get('depravity_unlocked_caps'), dict) else {}
+    dca = ma.get('depravity_unlocked_caps') if isinstance(ma.get('depravity_unlocked_caps'), dict) else {}
+    for hname in save_store.HEROINES:
+        old_dc = int(dcb.get(hname, 30) or 30)
+        new_dc = int(dca.get(hname, 30) or 30)
+        if new_dc > old_dc:
+            notes.append({
+                'kind': 'depravity_unlock',
+                'level': 'milestone',
+                'text': f'🔓 堕落破锁：{hname} 清醒主动突破 {old_dc} → {new_dc} 阶梯锁',
+            })
     mtb = mb.get('masturbation_trace') if isinstance(mb.get('masturbation_trace'), dict) else {}
     mta = ma.get('masturbation_trace') if isinstance(ma.get('masturbation_trace'), dict) else {}
     for hname in save_store.HEROINES:

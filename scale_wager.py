@@ -281,7 +281,10 @@ def build_wager_preview(
     score += max(-10, min(14, (charm - 70) // 2))
     if target:
         score += max(-12, min(14, (affection - 55) // 3))
-        score += min(12, depravity // 4)
+        if depravity <= 48:
+            score += depravity // 4
+        else:
+            score += 12 + min(6, (depravity - 48) // 8)
         if passive_lv < 4 and shame >= 65:
             score -= min(18, (shame - 55) // 2)
         if passive_lv >= 3:
