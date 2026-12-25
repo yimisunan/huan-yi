@@ -318,11 +318,37 @@ def build_hidden_state_hints(state: dict | None, targets: list[str] | tuple[str,
     buffs_all = ((state.get('buffs') or {}).get('actors') or {}) if isinstance(state.get('buffs'), dict) else {}
     priv = str(intl.get('privacy') or 'open_public')
     ih_map = intl.get('inter_heroine') if isinstance(intl.get('inter_heroine'), dict) else {}
+    mind_all = state.get('npc_mind') if isinstance(state.get('npc_mind'), dict) else {}
+    ms_all = state.get('micro_states') if isinstance(state.get('micro_states'), dict) else {}
     out: dict[str, str] = {}
     for who in targets:
         if who not in save_store.HEROINES:
             continue
         bits: list[str] = []
+        cm_w = mind_all.get(who) if isinstance(mind_all.get(who), dict) else {}
+        ms_w = ms_all.get(who) if isinstance(ms_all.get(who), dict) else {}
+        res_w = int(cm_w.get('resentment') or 0)
+        dep_w = int(((panels.get(who) or {}).get('堕落')) or 0) if isinstance(panels.get(who), dict) else 0
+        pend_w = ((cm_w.get('relations') or {}).get('pending') or {})
+        if '空间' in pend_w:
+            bits.append('她方才明确要求独处留出空间，语气冷淡简短，不愿深聊或被缠着试探')
+        if res_w >= 55:
+            bits.append('先前冲突令她积怨甚深、彻底冷封防备，回话生硬简短、严词划清界线')
+        elif res_w >= 30:
+            if dep_w >= 45:
+                bits.append('心里仍记着先前摩擦的怨怼冷硬，字句带刺却藏着一丝被戳中后的紧绷不自然')
+            else:
+                bits.append('对先前越界摩擦仍存明显芥蒂与戒备，态度疏离冷淡、防着进一步试探')
+        elif res_w >= 10:
+            bits.append('心底略存一丝未散的别扭与轻芥蒂，客套间微带防备')
+        if bool(ms_w.get('confusion_debt')) or str(cm_w.get('last_shift_kind') or '') == 'coy_fluster':
+            bits.append('方才嘴硬动摇的羞窘仍未褪尽，回话略显躲闪停顿、欲盖弥彰')
+        elif int(cm_w.get('recover_left') or 0) > 0 and res_w < 55:
+            bits.append('眼底仍留先前被刺痛后的脆弱与委屈，若语气放软体贴极易动容')
+        if cm_w.get('mood') and int(cm_w.get('mood_ttl') or 0) > 0:
+            bits.append(f'当下余绪：{str(cm_w["mood"])[:28]}')
+        if cm_w.get('preoccupation'):
+            bits.append(f'手头牵挂：{str(cm_w["preoccupation"])[:32]}')
         tp = int(((intl.get('tipsy_turns') or {}).get(who)) or 0) if isinstance(intl.get('tipsy_turns'), dict) else 0
         if tp > 0:
             sta_w = int(((panels.get(who) or {}).get('体力')) if isinstance(panels.get(who), dict) and (panels.get(who) or {}).get('体力') is not None else 100)
@@ -358,7 +384,7 @@ def build_hidden_state_hints(state: dict | None, targets: list[str] | tuple[str,
         if ih_notes:
             bits.append('；'.join(ih_notes[:2]))
         if bits:
-            out[who] = '；'.join(bits[:3])
+            out[who] = '；'.join(bits[:4])
     return out
 
 

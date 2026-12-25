@@ -3848,9 +3848,25 @@
     const mc = w?.mind_cues?.[name] || {};
     const afterglow = Number(w?.physiology?.[name]?.afterglow_turns || 0) > 0;
     const coyFluster = Boolean(mc.coy_fluster);
+    const dissonance = Boolean(mc.dissonance || coyFluster);
+    const residualTension = Boolean(mc.residual_tension);
+    const guardedTier = String(mc.guarded_tier || 'none');
+    const fragileRecover = Boolean(mc.fragile_recover);
+    const insightAuraLabel = String(mc.insight_aura_label || '');
     const relation = w?.relation_options?.[name];
-    const eased = Boolean(mc.eased && relation?.available && !relation.strained && !afterglow && !coyFluster);
-    return { afterglow, coyFluster, eased, ready: Boolean(relation?.ready), clarify: relation?.options?.some(o => o.id === 'clarify') };
+    const eased = Boolean(mc.eased && relation?.available && !relation.strained && !afterglow && !coyFluster && !dissonance && !residualTension);
+    return {
+      afterglow,
+      coyFluster,
+      dissonance,
+      residualTension,
+      guardedTier,
+      fragileRecover,
+      insightAuraLabel,
+      eased,
+      ready: Boolean(relation?.ready),
+      clarify: relation?.options?.some(o => o.id === 'clarify')
+    };
   }
 
   function peakVigilance(w) {
@@ -4128,10 +4144,16 @@
     }
     if (!st.phys?.satiated && (st.mindCues.afterglow || Number(st.phys?.afterglow_turns || 0) > 0)) {
       tagsRow.append(node('span', 'gaze-vital-chip is-tension', '余韵未平'));
-    } else if (!st.phys?.satiated && st.mindCues.coyFluster) {
-      tagsRow.append(node('span', 'gaze-vital-chip is-confusion', '心绪失守'));
+    } else if (!st.phys?.satiated && (st.mindCues.dissonance || st.mindCues.coyFluster)) {
+      tagsRow.append(node('span', 'gaze-vital-chip is-confusion', '心虚失守'));
+    } else if (!st.phys?.satiated && st.mindCues.residualTension) {
+      tagsRow.append(node('span', 'gaze-vital-chip is-tension', '余悸紧绷'));
     } else if (!st.phys?.satiated && st.mindCues.eased) {
       tagsRow.append(node('span', 'gaze-vital-chip is-ease', '戒备微松'));
+    }
+    if (st.mindCues.insightAuraLabel) {
+      const auraTone = ['deep', 'rift', 'resentful_yield'].includes(st.mindCues.guardedTier) ? 'is-alert' : 'is-passive';
+      tagsRow.append(node('span', 'gaze-vital-chip ' + auraTone, `◈ ${st.mindCues.insightAuraLabel}`));
     }
     if (st.control >= -15 && st.control <= 15) {
       tagsRow.append(node('span', 'gaze-vital-chip is-tension', '⚖ 危险拉锯'));
@@ -6196,10 +6218,46 @@
           tier: 'subtle',
           speaker: who
         });
-      } else if (cues.coyFluster) {
-        push(`${pfx}心绪失守`, '仍有些羞窘，听她怎么说', 'is-micro', {
+      } else if (cues.dissonance || cues.coyFluster) {
+        push(`◈ ${pfx}心虚失守`, '她正忙着为方才动摇找体面借口，趁势逼近更易戳破嘴硬', 'is-micro', {
           id: `micro:${who}:confusion`,
-          shortTitle: `${pfx}心绪失守`,
+          shortTitle: `${pfx}心虚失守`,
+          icon: 'mind',
+          category: '心防微态',
+          tier: 'subtle',
+          speaker: who
+        });
+      } else if (cues.guardedTier === 'resentful_yield') {
+        push(`◈ ${pfx}强压芥蒂`, '心底记仇冷硬绝不示爱，私密逼近却藏着身软背叛反差', 'is-warn', {
+          id: `micro:${who}:resentful_yield`,
+          shortTitle: `${pfx}强压芥蒂`,
+          icon: 'mind',
+          category: '心防微态',
+          tier: 'subtle',
+          speaker: who
+        });
+      } else if (cues.guardedTier === 'deep' || cues.guardedTier === 'rift') {
+        push(`◈ ${pfx}冷拒筑墙`, '近期摩擦令她防备高筑，宜先停手安抚或审慎试探', 'is-warn', {
+          id: `micro:${who}:guarded`,
+          shortTitle: `${pfx}冷拒筑墙`,
+          icon: 'mind',
+          category: '心防微态',
+          tier: 'subtle',
+          speaker: who
+        });
+      } else if (cues.fragileRecover) {
+        push(`❀ ${pfx}脆弱可哄`, '被刺痛后的柔弱缝隙尚未合拢，真诚轻哄此刻极易奏效', 'is-ease', {
+          id: `micro:${who}:recover`,
+          shortTitle: `${pfx}脆弱可哄`,
+          icon: 'ease',
+          category: '心防微态',
+          tier: 'subtle',
+          speaker: who
+        });
+      } else if (cues.residualTension) {
+        push(`${pfx}余悸紧绷`, '先前压迫或摩擦余悸尚在，言辞与神色透出明显紧绷', 'is-micro', {
+          id: `micro:${who}:tension`,
+          shortTitle: `${pfx}余悸紧绷`,
           icon: 'mind',
           category: '心防微态',
           tier: 'subtle',
@@ -10196,6 +10254,10 @@
   }
 
   function resolveGreetingStage(name, w = snapshot?.world) {
+    const backendStage = w?.greeting_stages?.[name];
+    if (backendStage === 's1' || backendStage === 's2' || backendStage === 's3') {
+      return backendStage;
+    }
     const panels = parsePanels(w?.panels || []);
     const stats = panels?.[name]?.stats || {};
     const numOr = (v, fallback) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : fallback);
@@ -10206,11 +10268,12 @@
     const intl = w?.intimate && typeof w.intimate === 'object' ? w.intimate : {};
     const intlActive = Boolean(intl.scene_active || w?.progression?.intimate_mode);
     const wet = numOr(intl?.wetness?.[name], 0);
-    const resentment = numOr(w?.npc_mind?.[name]?.resentment, 0);
+    const guardedTier = String(w?.mind_cues?.[name]?.guarded_tier || 'none');
+    const resentfulLocked = ['rift', 'deep', 'resentful_yield'].includes(guardedTier) || numOr(w?.npc_mind?.[name]?.resentment, 0) >= 30;
     const coyFloors = { '沈知韫': 65, '苏婉青': 45, '徐念薇': 42 };
     const coyFloor = coyFloors[name] ?? 65;
     const coyUnlock = (
-      resentment < 30
+      !resentfulLocked
       && aff >= coyFloor
       && (
         (shame < 90 && desire >= 30)
@@ -10222,7 +10285,7 @@
     if (dep >= 30 || (dep >= 25 && shame < 45)) return 's3';
     if (
       (shame >= 75 && dep < 15 && !coyUnlock)
-      || (shame >= 70 && dep < 15 && resentment >= 30)
+      || (shame >= 70 && dep < 15 && resentfulLocked)
       || (shame >= 70 && dep < 15 && desire < 30 && aff < coyFloor)
     ) {
       return 's1';
@@ -11846,8 +11909,10 @@
         }
         if (!cStats.phys?.satiated && cStats.mindCues.afterglow) {
           stateStrip.append(node('span', 'micro-state-chip is-tension', '余韵未平'));
-        } else if (!cStats.phys?.satiated && cStats.mindCues.coyFluster) {
-          stateStrip.append(node('span', 'micro-state-chip is-confusion', '心绪失守'));
+        } else if (!cStats.phys?.satiated && (cStats.mindCues.dissonance || cStats.mindCues.coyFluster)) {
+          stateStrip.append(node('span', 'micro-state-chip is-confusion', '心虚失守'));
+        } else if (!cStats.phys?.satiated && cStats.mindCues.residualTension) {
+          stateStrip.append(node('span', 'micro-state-chip is-tension', '余悸紧绷'));
         } else if (!cStats.phys?.satiated && cStats.mindCues.eased) {
           stateStrip.append(node('span', 'micro-state-chip is-ease', '戒备微松'));
         }

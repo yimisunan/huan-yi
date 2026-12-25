@@ -478,8 +478,8 @@ class BizControlCharmOverhaulTests(unittest.TestCase):
     def test_12_world_beats_min_charm_filter_and_frontend_stat_guide(self):
         cat = json.loads((ROOT / 'txt文件/世界变故库.json').read_text(encoding='utf-8'))
         by_id = {b['id']: b for b in cat['beats']}
-        self.assertEqual(len(cat['beats']), 184)
-        self.assertEqual(sum(1 for b in cat['beats'] if b.get('category') == 'erotic_accident'), 131)
+        self.assertEqual(len(cat['beats']), 190)
+        self.assertEqual(sum(1 for b in cat['beats'] if b.get('category') == 'erotic_accident'), 137)
         new_ids = (
             'BEAT-T3-EROTIC-SHEN-BOARDROOM-LOCK',
             'BEAT-T3-EROTIC-SHEN-CHARM-GAZE',

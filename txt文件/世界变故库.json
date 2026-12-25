@@ -6096,6 +6096,217 @@
       "seed_to_add": null,
       "requires_seed": "SEED_KS_RETURN_SHEN",
       "objective_event": "沈知韫迎面与你错身时步子几不可察地顿了半拍——她前些时候暗自翻找却下落不明的那件贴身衣物，今早竟完好无损地折回抽屉原处，还带着不属于衣柜香薰的陌生微温折痕；她神色冷峻克制，审视的视线却久久停在你从容的眉眼上。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SHEN-DISSONANCE-CUFF",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "motif": "power_lock",
+      "channel": "conversation_twist",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 50,
+      "max_shame": 92,
+      "min_desire": 15,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "requires_coy_dissonance": true,
+      "weight": 26,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "方才那点逾矩动摇还压在心口没散，沈知韫正端坐在桌后借批注文件强迫自己找回体面借口，却一连两回把钢笔按错行距；听见你低声喊她时，冷艳沈董耳根泛着藏不住的薄红，语气越是硬邦邦地寻理由把方才归咎于屋里闷热，反倒越显得欲盖弥彰。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SHEN-RESENTFUL-DESK",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "power_lock",
+      "channel": "sensory_slip",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 20,
+      "max_shame": 75,
+      "min_desire": 20,
+      "min_depravity": 45,
+      "min_resentment": 30,
+      "max_resentment": 54,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 26,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "门落锁后的书房冷寂得能听见秒针跳动，沈知韫冷着眉眼背靠红木桌沿，嘴上仍以生母与董事长的冰冷口吻斥你放肆越界、半步也不肯认软；偏偏你气息刚贴近她颈侧一寸，那具早已被彻底驯熟的高挑身躯便先于理智绷紧发烫，连撑在桌面的冷白指节都在羞愤屈辱里微微发抖。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SU-RECOVER-TEA",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "motif": "sensory_slip",
+      "channel": "door_visit",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 35,
+      "max_shame": 95,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "max_resentment": 54,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "requires_recover_window": true,
+      "weight": 26,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "屋里安静得只剩暖水壶轻响，苏婉青垂着泛红的眼尾默默收拾着茶盘，指尖还带着先前被刺痛后的轻颤与委屈；她听见你的脚步走近却没有真的推门避开，只是攥紧袖口低声说句不用麻烦，悄悄抬眸偷瞥你神色时透出一股只要放软哄两句便会溃防的脆弱软意。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SU-DISSONANCE-RING",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "object_trace",
+      "channel": "sensory_slip",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 45,
+      "max_shame": 85,
+      "min_desire": 20,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "requires_coy_dissonance": true,
+      "weight": 26,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "苏婉青正站在镜前慌乱地把滑落半寸的领口重新系紧，无名指的婚戒在灯光下转了一圈又一圈，嘴里还在自言自语替刚才那一幕找着「只是没站稳」的蹩脚借口；余光撞见你靠在门框边似笑非笑看着她时，她耳尖轰地烧透，呼吸瞬间软乱半拍。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-WEI-RECOVER-CANVAS",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "motif": "object_trace",
+      "channel": "conversation_twist",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 30,
+      "max_shame": 95,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "max_resentment": 54,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "requires_recover_window": true,
+      "weight": 26,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "画架前的冷白灯光映着徐念薇微紧的下颌，她拿画刀刮掉画布上一道画歪的暗色笔触，神情仍强撑着平日干净的疏离；可你真放轻脚步停在半步外不催不逼时，她握刀的冷白手腕却几不可察地松了一丝，沉默片刻后冷声丢来一句别站门口挡光，眼底冰锋已悄然露缝。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-WEI-RESENTFUL-STUDIO",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "power_lock",
+      "channel": "sensory_slip",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 20,
+      "max_shame": 75,
+      "min_desire": 20,
+      "min_depravity": 45,
+      "min_resentment": 30,
+      "max_resentment": 54,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 26,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "画室反锁后的松节油气息里混着锋利的冷意，徐念薇黑眸清醒冰冷地直视你，字句带刺毫不掩饰心底的厌烦与戒备；然而当你手指轻轻擦过她偏凉的腕骨与耳垂时，那具早已被蚀刻出条件反射的冷白身躯却先一步透出灼红轻颤，让她咬紧下唇羞愤难抑却避无可避。"
     }
   ],
   "catalyst_types": [

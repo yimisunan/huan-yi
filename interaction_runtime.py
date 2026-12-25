@@ -873,7 +873,7 @@ def scan_visual_assets(root):
     return result
 
 
-def _compute_tension_from_bundle(engine, bundle_state, char_name, *, cur_day=1, privacy='open_public', has_buff=False, resentment=None):
+def _compute_tension_from_bundle(engine, bundle_state, char_name, *, cur_day=1, privacy='open_public', has_buff=None, resentment=None):
     """Read current tension for internal guidance only."""
     hp = (bundle_state.get('panels') or {}).get(char_name) or {}
     mind = (bundle_state.get('npc_mind') or {}).get(char_name) or {}
@@ -887,9 +887,25 @@ def _compute_tension_from_bundle(engine, bundle_state, char_name, *, cur_day=1, 
     tipsy_t = max(0, int(((intl.get('tipsy_turns') or {}).get(char_name) or 0)))
     wd_turns = max(0, int((((intl.get('withdrawal_tracker') or {}).get(char_name) or {}).get('turns') or 0))) if isinstance(intl.get('withdrawal_tracker'), dict) else 0
     is_preg = bool(hp.get('怀孕'))
+    try:
+        preg_st = save_store.physiology_status(bundle_state, char_name, '徐志北')
+    except Exception:
+        preg_st = 'none'
     h_phase = ''
-    if not is_preg and hasattr(engine, 'determine_cycle_detail'):
+    if (not is_preg) and preg_st not in ('observed', 'confirmed') and hasattr(engine, 'determine_cycle_detail'):
         h_phase = str((engine.determine_cycle_detail(char_name, cur_day) or {}).get('hormone_phase') or '')
+    if has_buff is None:
+        try:
+            cur_loc_tp = str(((bundle_state.get('presence') or {}).get('徐志北') or {}).get('location') or '')
+            cur_sub_tp = str(intl.get('sub_location') or '')
+            actor_b_tp = ((bundle_state.get('buffs') or {}).get('actors') or {}).get(char_name) or ()
+            aura_tp, _ = engine.collect_passive_aura_map(bundle_state, active_cast=[char_name], location=cur_loc_tp, sub_location=cur_sub_tp)
+            z_sens_tp = engine.collect_sensual_zone_level(bundle_state, location=cur_loc_tp, sub_location=cur_sub_tp)
+            eff_has_buff = engine._sensual_buff_level(actor_b_tp, aroma_active=aura_tp.get(char_name, 0), zone_level=z_sens_tp) >= 1
+        except Exception:
+            eff_has_buff = False
+    else:
+        eff_has_buff = bool(has_buff)
     _mech_tp = bundle_state.get('mechanics') if isinstance(bundle_state.get('mechanics'), dict) else {}
     return engine.compute_tension_profile(
         char_name,
@@ -900,7 +916,7 @@ def _compute_tension_from_bundle(engine, bundle_state, char_name, *, cur_day=1, 
         cur_passive=hp.get('被动', 0),
         cur_sta=hp.get('体力', 100),
         privacy=privacy,
-        has_buff=has_buff,
+        has_buff=eff_has_buff,
         resentment=res_val,
         public_mask_active=(pm_turns > 0),
         adrenaline_active=(adr_turns > 0),
@@ -1421,7 +1437,8 @@ def view(store, files=None):
             clock=bundle_state['runtime'].get('clock'), weekday=weekday,
             host_energy=bundle_state['panels']['系统宿主']['体力'], desire=hp_v.get('欲望', 0), orgasm=hp_v.get('高潮', 0),
             pregnancy_stage=physiology[hn]['pregnancy_stage'], hormone_phase=physiology[hn]['hormone_phase'],
-            has_remedy_item=has_remedy_v, has_tonic_item=has_tonic_v)
+            has_remedy_item=has_remedy_v, has_tonic_item=has_tonic_v,
+            micro_states=bundle_state.get('micro_states'))
         plan['learning'] = engine.body_learning(intl_snap,hn,hp_v['被动'],plan.get('can_suggest',False) and not tp_v['public_mask_active'] and bundle_state['panels']['系统宿主']['体力']>0 and intl_snap['host_phys']['vigor']>0)
         intl_snap['body_cues'][hn] = [cid for cid in intl_snap['body_cues'][hn]
             if engine._cue_allowed(intl_snap,hn,save_store.HEROINE_BODY_CUE_INDEX[cid])]
@@ -1440,6 +1457,67 @@ def view(store, files=None):
         (runtime or {}).get('clock') or (bundle_state.get('runtime') or {}).get('clock'),
         weekday, location,
     )
+    _micro_view_now = rr._current_micro(bundle_state)
+    _z1_flags_view = sc.compute_zone1_persona_flags(bundle_state)
+    _g_stage_map_view = {'stage1': 's1', 'stage2': 's2', 'stage3': 's3'}
+    _greeting_stages_view = {
+        h: _g_stage_map_view.get((_z1_flags_view.get('char_stage') or {}).get(h, 'stage1'), 's1')
+        for h in save_store.HEROINES
+    }
+    _has_si_view = 'social_insight' in set(mech.get('host_skills') or ())
+    _mind_cues_view = {}
+    for _k_mc in save_store.HEROINES:
+        _v_mc = (bundle_state.get('npc_mind') or {}).get(_k_mc) or {}
+        _p_mc = (bundle_state.get('panels') or {}).get(_k_mc) or {}
+        _ms_mc = _micro_view_now.get(_k_mc) or {}
+        _res_mc = int(_v_mc.get('resentment') or 0)
+        _dep_mc = int(_p_mc.get('堕落') or 0)
+        _pas_mc = int(_p_mc.get('被动') or 0)
+        _coy_mc = str(_v_mc.get('last_shift_kind') or '') == 'coy_fluster'
+        _diss_mc = bool(_ms_mc.get('confusion_debt')) or _coy_mc
+        _rt_mc = bool(_ms_mc.get('residual_tension'))
+        _eased_mc = (int(_v_mc.get('aff_delta_last') or 0) >= 1 and _res_mc < 30) or (bool(_ms_mc.get('momentary_ease')) and _res_mc < 30)
+        _rec_mc = int(_v_mc.get('recover_left') or 0) > 0 and _res_mc < 55
+        _has_mood_mc = bool(_v_mc.get('mood') and int(_v_mc.get('mood_ttl') or 0) > 0)
+        _g_tier = (
+            'deep' if _res_mc >= 55 else (
+                'resentful_yield' if (_res_mc >= 30 and _dep_mc >= 45) else (
+                    'rift' if _res_mc >= 30 else (
+                        'mild' if _res_mc >= 10 else 'none'
+                    )
+                )
+            )
+        )
+        _aura_lbl = ''
+        if _pas_mc >= 1 or _has_si_view:
+            if _g_tier == 'deep':
+                _aura_lbl = '冷拒筑墙'
+            elif _g_tier == 'resentful_yield':
+                _aura_lbl = '强压芥蒂·身软心冷'
+            elif _g_tier == 'rift':
+                _aura_lbl = '暗藏芥蒂'
+            elif _diss_mc:
+                _aura_lbl = '心虚难安'
+            elif _rec_mc:
+                _aura_lbl = '脆弱可哄'
+            elif _rt_mc:
+                _aura_lbl = '余悸未平'
+            elif _g_tier == 'mild':
+                _aura_lbl = '微存别扭'
+            elif _has_mood_mc:
+                _aura_lbl = '似藏心事'
+            elif _eased_mc:
+                _aura_lbl = '防线见松'
+        _mind_cues_view[_k_mc] = {
+            'coy_fluster': _coy_mc,
+            'eased': _eased_mc,
+            'dissonance': _diss_mc,
+            'residual_tension': _rt_mc,
+            'guarded_tier': _g_tier,
+            'fragile_recover': _rec_mc,
+            'has_mood': _has_mood_mc,
+            'insight_aura_label': _aura_lbl,
+        }
     return {'progression': progression, 'weekday': weekday, 'location': location, 'cast': cast,
             'presence': presence, 'panels': panels, 'items': items,
             'schedule_radar': schedule_radar,
@@ -1489,21 +1567,10 @@ def view(store, files=None):
             'just_expired_buffs': just_expired_buffs,
             'effective_auras': aura_detail_v['items'],
             'suspended_auras': aura_detail_v['suspended'],
-            'micro_states': rr._current_micro(bundle_state),
-            'npc_mind': {
-                k: {'resentment': int((v or {}).get('resentment') or 0)}
-                for k, v in (bundle_state.get('npc_mind') or {}).items()
-                if isinstance(v, dict)
-            },
+            'micro_states': _micro_view_now,
+            'greeting_stages': _greeting_stages_view,
             'relation_options': proposals,
-            'mind_cues': {
-                k: {
-                    'coy_fluster': str((v or {}).get('last_shift_kind') or '') == 'coy_fluster',
-                    'eased': int((v or {}).get('aff_delta_last') or 0) >= 1 and int((v or {}).get('resentment') or 0) < 30,
-                }
-                for k, v in (bundle_state.get('npc_mind') or {}).items()
-                if k in save_store.HEROINES and isinstance(v, dict)
-            },
+            'mind_cues': _mind_cues_view,
             'physiology': physiology,
             'visual_assets': scan_visual_assets(store.root),
             'vigilance': parse_public_vigilance(memory, save_state=bundle_state),
@@ -3820,6 +3887,8 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 cast,
                 privacy=str((effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
                 operation=operation,
+                npc_mind=bundle_state.get('npc_mind'),
+                micro_states=bundle_state.get('micro_states'),
             ),
             **({'aux_custom_rules': aux_custom_rules} if aux_custom_rules else {}),
         },

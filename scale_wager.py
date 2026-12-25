@@ -409,6 +409,27 @@ def build_wager_preview(
                     score -= 4
                 elif trig['primary'] == 'bold_push' and (depravity >= 30 or affection >= 65):
                     score += 4
+        # 暗箱心理与短效微态实战加权：resentment 梯度 / 认知失调攻心 / 脆弱修复窗 / 未了摩擦
+        _mind_w = ((state.get('npc_mind') or {}).get(target) or {}) if isinstance(state.get('npc_mind'), dict) else {}
+        _ms_w = ((state.get('micro_states') or {}).get(target) or {}) if isinstance(state.get('micro_states'), dict) else {}
+        _res_w = max(0, int(_mind_w.get('resentment') or 0))
+        if _res_w >= 55:
+            score -= 14
+        elif _res_w >= 30:
+            if depravity >= 45 and trig['primary'] in ('bold_push', 'defense_breach'):
+                score -= 4
+            else:
+                score -= 8
+        elif _res_w >= 15:
+            score -= 3
+        _cd_w = bool(_ms_w.get('confusion_debt')) or str(_mind_w.get('last_shift_kind') or '') == 'coy_fluster'
+        if _cd_w and _res_w < 30 and trig['primary'] in ('bold_push', 'defense_breach'):
+            score += 5
+        if int(_mind_w.get('recover_left') or 0) > 0 and _res_w < 55 and trig['primary'] != 'vigilance_evade':
+            score += 4
+        _pend_w = ((_mind_w.get('relations') or {}).get('pending') or {})
+        if {'空间', '接触'} & set(_pend_w.keys()):
+            score -= 4
     if trig['primary'] == 'vigilance_evade':
         score -= max(0, (max_vig - 40) // 3)
         score += min(10, biz // 10)

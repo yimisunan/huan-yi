@@ -4449,7 +4449,7 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
         "商业嗅觉": cur_biz
     }
 
-def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, sensual_zone_levels=None, inter_heroine_active=False, shame19_last_action=None, current_action=None, shame19_used_out=None, actor_buffs_map=None, wardrobe_traits_map=None, desire_map=None, breakthrough_targets=None, physiology_map=None, masturbation_trace_map=None, keepsake_confront_targets=None, calc_notes_out=None):
+def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, sensual_zone_levels=None, inter_heroine_active=False, shame19_last_action=None, current_action=None, shame19_used_out=None, actor_buffs_map=None, wardrobe_traits_map=None, desire_map=None, breakthrough_targets=None, physiology_map=None, masturbation_trace_map=None, keepsake_confront_targets=None, micro_states_map=None, calc_notes_out=None):
     """
     语义化规则包：羞耻系统后台自动化物理计算引擎
     将 AI 前端的打标（如 'C烈度_轻度', '首次', '内射_首次核爆' 等）转换为绝对数值计算，
@@ -4567,6 +4567,14 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
                 and (current_shame < 75 or current_depravity >= 15)):
             special_delta -= 1
             _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 当面出示贴身珍藏把柄施压：防线额外穿透 -1', 'positive')
+        _ms_sh_slot = (micro_states_map.get(char_name) if isinstance(micro_states_map, dict) else None) or {}
+        if _non_coercive_sh and bool(_ms_sh_slot.get('confusion_debt')):
+            if sh19_fired_this_turn:
+                special_delta -= 1
+                _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 认知失调余震：心防尚未回稳，心理破冰额外 -1', 'positive')
+            elif c_delta < 0:
+                c_delta -= 1
+                _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 认知失调余震：理智仍在替方才动摇找借口，防线穿透额外 -1', 'positive')
             
         if c_delta == 0 and special_delta == 0:
             continue
@@ -5855,6 +5863,7 @@ def compute_tension_profile(
     eff_ctrl = max(-100, raw_ctrl - pub_pen) if privacy in ('open_public', 'semi_open') else raw_ctrl
     in_tug_of_war = (-20 <= eff_ctrl <= 20)
 
+    res_block = int(_event_param('AFFECTION_12', 'resentment_block_03'))
     ac_inhib = min(15, ac_sh // 5) if (ac_sh >= 30 and shame >= 65) else 0
     ac_approach = min(10, ac_sh // 6) if (ac_sh >= 40 and (dep >= 60 or (shame < 55 and des >= 40))) else 0
     hp_str = str(hormone_phase or '').strip()
@@ -5868,17 +5877,22 @@ def compute_tension_profile(
     wd_approach = 6 if withdrawal_active else 0
     wd_inhib = -6 if (withdrawal_active and not high_wall_tp) else 0
     languor_inhib = -8 if (16 <= sta < 35 and not high_wall_tp) else 0
+    buff_approach = 8 if has_buff else 0
+    buff_inhib = -6 if (has_buff and not high_wall_tp) else 0
+    pas_approach = (8 if pas_lv >= 4 else (5 if pas_lv == 3 else 0)) if res < res_block else 0
+    pas_inhib = (-12 if pas_lv >= 4 else (-8 if pas_lv == 3 else (-4 if pas_lv == 2 else 0))) if not high_wall_tp else 0
+    res_inhib = min(10, (res + 2) // 3) if (0 < res < res_block) else 0
     approach = min(
         100,
-        max(0, int(round(0.45 * aff + 0.35 * des + 0.20 * dep)) + ac_approach + hp_approach + adr_approach + wd_approach),
+        max(0, int(round(0.45 * aff + 0.35 * des + 0.20 * dep)) + ac_approach + hp_approach + adr_approach + wd_approach + buff_approach + pas_approach),
     )
     priv_mod = 12 if privacy == 'open_public' else (-8 if privacy == 'locked_private' else 0)
     mask_mod = 22 if (public_mask_active and privacy != 'locked_private') else 0
     inhibition = min(
-        100, max(0, shame + priv_mod + mask_mod + ac_inhib + hp_inhib + adr_inhib + tipsy_inhib + wd_inhib + languor_inhib),
+        100, max(0, shame + priv_mod + mask_mod + ac_inhib + hp_inhib + adr_inhib + tipsy_inhib + wd_inhib + languor_inhib + buff_inhib + pas_inhib + res_inhib),
     )
     tension = min(100, min(approach, inhibition) + (10 if in_tug_of_war else 0))
-    res_block = int(_event_param('AFFECTION_12', 'resentment_block_03'))
+    resentful_body_betrayal = bool(res_block <= res < 55 and dep >= 45)
 
     if res >= res_block:
         quadrant = 'resentful'
@@ -5886,7 +5900,7 @@ def compute_tension_profile(
         quadrant = 'true_reject'
     elif (approach >= 45 or (aff >= aff_floor and des >= 30)) and inhibition >= 60 and tension >= 38:
         quadrant = 'coy_tension'
-    elif approach >= 55 and inhibition < 60:
+    elif (approach >= 40 or (privacy == 'locked_private' and des >= 35)) and inhibition < 60:
         quadrant = 'yielding'
     else:
         quadrant = 'neutral'
@@ -5897,6 +5911,7 @@ def compute_tension_profile(
         'tension': tension,
         'quadrant': quadrant,
         'resentment': res,
+        'resentful_body_betrayal': resentful_body_betrayal,
         'aff_floor': aff_floor,
         'public_mask_active': bool(mask_mod),
         'adrenaline_active': bool(adrenaline_active),
@@ -5910,13 +5925,15 @@ def compute_tension_profile(
         'effective_control': eff_ctrl,
         'in_tug_of_war': in_tug_of_war,
         'passive_lv': pas_lv,
+        'has_buff': bool(has_buff),
     }
 
 
 def relation_options(name, profile, *, affection, shame, depravity, passive, energy,
                      privacy, room, mind, mechanics, intimate, location='', clock=None, weekday='',
                      host_energy=100, host_charm=70, host_biz=0, desire=0, orgasm=0,
-                     pregnancy_stage='none', hormone_phase='', has_remedy_item=False, has_tonic_item=False):
+                     pregnancy_stage='none', hormone_phase='', has_remedy_item=False, has_tonic_item=False,
+                     micro_states=None):
     """Finite, editable invitations. No choice or NPC answer is settled here."""
     su = name == '苏婉青'
     aff_cap = (95 if mechanics.get('su_affection_85_unlocked') else 85) if su else 100
@@ -5956,6 +5973,15 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
             weekday in ('周二', '周五') and '20:20' <= time <= '20:30'
             or weekday == '周日' and '14:50' <= time <= '15:00'))
     conflict = bool('空间' in pending or '接触' in pending or '玩家暂停' in pending or profile['resentment'] >= 30)
+    _ms_ro_raw = micro_states if isinstance(micro_states, dict) else {}
+    _ms_ro = _ms_ro_raw.get(name) if isinstance(_ms_ro_raw.get(name), dict) else _ms_ro_raw
+    confusion_debt_ro = bool(_ms_ro.get('confusion_debt')) or (str((mind or {}).get('last_shift_kind') or '') == 'coy_fluster')
+    recover_left_ro = max(0, int(((mind or {}).get('recover_left')) or 0))
+    res_val_ro = int(profile.get('resentment') or 0)
+    resentful_betrayal_ro = bool(
+        30 <= res_val_ro < 55 and depravity >= 45
+        and not ('空间' in pending or '接触' in pending or '玩家暂停' in pending)
+    )
     ac_shame_blocks = (
         profile['acute_shame'] >= 45
         and (depravity < 30 or shame >= 65 or affection < 45)
@@ -6021,6 +6047,14 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
                     hint = '先前接触已暂歇，当前保持克制分寸，日常往来照常'
                     continue
                 offer('repair_' + topic, '商量' + topic, f'顺势重提{topic}的旧账，探探她的口风')
+            if resentful_betrayal_ro and private and not restrained and not heavy_drunk and not ending and energy >= 35 and host_energy > 0:
+                hint = '心底记仇冷硬，但被驯服的躯体仍藏着失守破绽（可强硬拆穿，也可先停手安抚）'
+                _ry_act = {
+                    '沈知韫': '不顾她冷脸端出的母威压迫贴近半步，低声拆穿她嘴上拒人却早已被驯熟的灼热反应',
+                    '苏婉青': '扣住她想避开的手腕缓缓逼近，压低声线拆穿她一边委屈咬唇、一边却藏不住发软泛潮的反差',
+                    '徐念薇': '顶着她清醒冷刺的目光近身压住退路，直白拆穿她冷白躯体比理智更先背叛自己的真实反应',
+                }.get(name, '顶着她的冷硬戒备步步紧逼，拆穿她嘴上记仇、躯体却早被驯服发软的屈辱反差')
+                offer('resentful_yield_push', '趁怨压迫 · 拆穿嘴硬', _ry_act)
         if affection >= 60:
             offer('time', '反锁留人', '压低声音顺手掩上门，留她多待几分钟看她眼底动静')
         if affection >= 75 and not conflict:
@@ -6042,6 +6076,10 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
                 offer('tipsy_tease', '趁微醺耳热低声试探', '趁她酒意微熏、耳根发烫且防线松软的当口压低声线贴近试探，看她醉眼微漾下的纵容')
             if int(((mechanics.get('masturbation_trace') or {}).get(name, 0)) or 0) > 0:
                 offer('masturbation_tease', '若无其事点破余韵', '不动声色地放慢语速贴近半步，借着若有似无的暗示试探她藏不住的心虚与余韵')
+            if confusion_debt_ro:
+                offer('dissonance_press', '趁心虚步步紧逼', '趁她大脑正忙着替方才的动摇找借口、耳根发烫尚未回神，缓步逼近半寸直接戳破她的嘴硬')
+            if recover_left_ro > 0 and res_val_ro < 55:
+                offer('fragile_soothe', '低头轻哄 · 趁脆弱拉近', '察觉她眼底尚留被刺痛后的脆弱与委屈，放软声线轻声哄劝，顺势借温存把距离重新拉近')
             des_val_ro = int(desire or 0)
             if des_val_ro >= 60:
                 _tease_act = {
@@ -6185,7 +6223,7 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
             hint += '，你需要休息'
         elif clear:
             hint += '，私下安排需天平达到 +16 或堕落达到 30'
-    if private and not conflict and not restrained and not ending and not profile['tipsy_active'] and energy >= 35:
+    if private and not conflict and not restrained and not ending and not heavy_drunk and energy >= 35:
         if not crowd and not pending and host_energy > 0:
             if host_charm >= 85:
                 offer('charm_tease', '磁吸逼视 · 压迫试探', '贴近她耳侧压低声线，以不容退让的侵略目光锁住她微红耳根与轻颤呼吸，看她还能端住几分矜持')
@@ -10210,6 +10248,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             physiology_map=eff_phys_map,
             masturbation_trace_map=mast_trace_ev,
             keepsake_confront_targets=keepsake_confront_targets,
+            micro_states_map=state.get('micro_states'),
             calc_notes_out=calc_notes,
         ).items():
             panels.setdefault(who, {})['羞耻'] = val
@@ -13077,6 +13116,21 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                         and (_has_erotic_probe_ac or any(r['kind'] in ('touch', 'sense') and r['heroine'] == hname and r.get('occurred') for r in facts))):
                     ac_gain += 10
                     _append_calc_note(calc_notes_out, 'shame', hname, f'{hname} 自渎余韵未消遭试探：心虚瞬羞 +10', 'positive')
+                # 认知失调余震窗遭戳破/近距试探：瞬时羞潮 +8
+                _ms_ac_slot = ((state.get('micro_states') or {}).get(hname) or {}) if isinstance(state.get('micro_states'), dict) else {}
+                if _non_coercive_ac and bool(_ms_ac_slot.get('confusion_debt')) and _has_erotic_probe_ac:
+                    ac_gain += 8
+                    _append_calc_note(calc_notes_out, 'shame', hname, f'{hname} 认知失调余震遭戳破：瞬时羞潮 +8', 'positive')
+                # 高堕落「带怨沉沦·躯体叛变」反差（30<=resentment<55 且 dep>=45 私密接触非强迫/非断电）：瞬时羞潮 +12
+                _res_ac_now = int(((mind_all_ag.get(hname) or {}).get('resentment')) or 0)
+                _dep_ac_now = int(((panels_now.get(hname) or {}).get('堕落')) or 0)
+                if (30 <= _res_ac_now < 55 and _dep_ac_now >= 45 and priv_after == 'locked_private'
+                        and sleep_kind == 'none' and hname not in stopped and _hp_sta_ac > 15
+                        and _event_tag('AFFECTION_02') not in _h_aff_ac
+                        and not (h_s_tags_ag & coercive_shame_ia)
+                        and (hname in heroine_c_intensity or hname in participants_now or bool(h_acts_ag))):
+                    ac_gain += 12
+                    _append_calc_note(calc_notes_out, 'shame', hname, f'{hname} 带怨沉沦·躯体叛变反差：瞬时羞潮 +12', 'positive')
                 # 修罗场暗流同室张力：Lv.1 疑心端倪暗触 +6；Lv.2 撞破掌握高防期把柄窒息 +12
                 _ih_room_obs = [o for o in inroom_heroines if o != hname]
                 if _ih_room_obs and _non_coercive_ac and _has_erotic_probe_ac:
@@ -13416,7 +13470,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         'body_cues_unlocked': body_cues_unlocked,
         'cue_triggered': cue_triggered,
         'washed_heroines': sorted(washed_heroines), 'cloth_seen':cloth_seen,
-        'aftercare_triggered': aftercare_triggered, 'natural_recovery': natural_recovery,
+        'aftercare_triggered': aftercare_triggered,
+        'aftercare_healed': sorted({x['heroine'] for x in aftercare_triggered if isinstance(x, dict) and x.get('res_healed')}),
+        'natural_recovery': natural_recovery,
         'retained': retained,
         'pace': ('interrupted' if (short_break or knock_break) else 'ended' if ended or (was_scene_active and not triggered_intimate)
                  else 'maintain' if slow and triggered_intimate else 'active' if triggered_intimate else 'idle'),

@@ -1062,7 +1062,7 @@ class StoryService:
                 'vigilance_tiers': vd.build_heroine_vigilance_voice_tiers(rt_panels, rt_vig, rt_intl, rt_cast, location=str(rt_view.get('location') or ''), intimate_active=rt_int_act),
                 'item_tiers': vd.build_heroine_item_voice_tiers(rt_panels, rt_buffs, rt_intl, rt_cast, wardrobe_traits={h: rt_eng.collect_equipped_wardrobe_traits(rt_bundle, h) for h in save_store.HEROINES}),
                 'cycle_tiers': vd.build_heroine_cycle_voice_tiers(rt_panels, rt_phys, rt_intl, rt_cast, intimate_active=rt_int_act),
-                'hidden_tiers': vd.build_heroine_hidden_voice_tiers(rt_panels, rt_intl, rt_bundle.get('mechanics'), rt_cast, privacy=rt_priv),
+                'hidden_tiers': vd.build_heroine_hidden_voice_tiers(rt_panels, rt_intl, rt_bundle.get('mechanics'), rt_cast, privacy=rt_priv, npc_mind=rt_bundle.get('npc_mind'), micro_states=rt_bundle.get('micro_states')),
             }
         except Exception:
             vd_rt_kwargs = {}
@@ -5223,7 +5223,8 @@ class StoryService:
             tp_phone = ((bundle_state.get('panels') or {}).get(contact) or {}) if isinstance(bundle_state.get('panels'), dict) else {}
             _ph_pas = int(tp_phone.get('被动', 0) or 0)
             _ph_sha = int(tp_phone.get('羞耻', 70) or 0)
-            defense_intact = not ((_ph_pas >= 4 and _ph_sha < 65) or (_ph_pas >= 3 and _ph_sha < 60))
+            _ph_res = int((((bundle_state.get('npc_mind') or {}).get(contact) or {}).get('resentment')) or 0)
+            defense_intact = (_ph_res >= 30) or not ((_ph_pas >= 4 and _ph_sha < 65) or (_ph_pas >= 3 and _ph_sha < 60))
             pflags_ph = ir.sc.compute_zone1_persona_flags(bundle_state)
             stage_labels_ph = {'stage1': '高墙（严守礼法边界）', 'stage2': '撕扯（理智与悸动拉锯）', 'stage3': '深渊共犯（人前克制、私下深陷）'}
             stage_hint_ph = stage_labels_ph.get((pflags_ph.get('char_stage') or {}).get(contact, 'stage1'), '高墙')

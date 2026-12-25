@@ -1157,17 +1157,35 @@ def compile_breakout_hint(memory_text):
             triggered.append(f'{key}({val}/{limit}：{reason_labels.get(key, "节奏滞涩")})')
     if not triggered:
         return None
-    return {
-        'triggered_reasons': triggered,
-        'allowed_accidents': [
+    erotic_stall = any(
+        k in ('破局_张力淤积', '破局_社交淤积')
+        and int(counters.get(k, 0)) >= rr.BREAKOUT_LIMITS[k]
+        and int(counters.get('冷却_' + k, 0)) <= 0
+        for k in ('破局_张力淤积', '破局_社交淤积')
+    )
+    if erotic_stall:
+        allowed_accidents = [
+            '近距递物、侧身错位或衣领/袖口微乱引发的半尺贴近与气息破冰',
+            '门外骤近的脚步声、敲门虚惊或未接通来电逼出短暂屏息共处',
+            '灯光角度变化、室内温差或随身小物滑落暴露出的细微身段与呼吸破绽',
+            '低语试探或话头意外擦过隐秘往事/称谓禁区带来的骤然沉默与心跳加速',
+            '突发日常家务/送物切入打断僵局并制造独处缝隙',
+        ]
+        rule_txt = '当前暧昧/高羞耻张力已连续淤积：可在不违背玩家意图与宿主主权的前提下，引入1个克制但富有感官拉扯或暴露边缘张力的微意外打破僵局；严禁强行越界跳级或凭空制造无依据目击。'
+    else:
+        allowed_accidents = [
             '家人来电或工作消息切入',
             '突发日常家务/送物打断',
             '门铃或宅内动静带来的短暂停顿',
             '随身小物件移位/光线角度变化等轻量生活插曲',
             '天气/灯光/设备突发变化',
             '时间节点或行程提醒',
-        ],
-        'rule': '当前节奏已达到自然破局窗口：可在不违背玩家本轮意图与宿主主权的前提下，顺势引入1个克制的日常意外或外部切入打破停滞；严禁强行狗血、严禁擅自推进越界或凭空制造无依据目击。',
+        ]
+        rule_txt = '当前节奏已达到自然破局窗口：可在不违背玩家本轮意图与宿主主权的前提下，顺势引入1个克制的日常意外或外部切入打破停滞；严禁强行狗血、严禁擅自推进越界或凭空制造无依据目击。'
+    return {
+        'triggered_reasons': triggered,
+        'allowed_accidents': allowed_accidents,
+        'rule': rule_txt,
     }
 
 
@@ -1481,7 +1499,16 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 f"{(eb.get('target') or '现场')}的「{eb['name']}」({_strip_buff_math_jargon(eb.get('effect', '')) or '效果'})"
                 for eb in rel_exp
             ]
-            notes.append('【本轮刚刚消退的状态（仅一次性过渡提示）】：' + '、'.join(exp_bits) + ' 已于上刻彻底散去，严禁继续按仍在生效状态书写，可自然承接余韵消退或声色/防线回归常态的转折。')
+            has_potent_withdrawal = any(
+                (eb.get('domain') == 'sensual' and str(eb.get('tier') or '').upper() in ('L2', 'L3'))
+                or eb.get('domain') == 'mental'
+                for eb in rel_exp
+            )
+            exp_tail = (
+                '（强效催化/心神药劲刚刚散尽，理智猛然回笼后回想起方才失态时的骤然羞愤、心虚与空虚戒断感尤为鲜明，可自然写出此种退潮反差）'
+                if has_potent_withdrawal else ''
+            )
+            notes.append('【本轮刚刚消退的状态（仅一次性过渡提示）】：' + '、'.join(exp_bits) + ' 已于上刻彻底散去，严禁继续按仍在生效状态书写，可自然承接余韵消退或声色/防线回归常态的转折' + exp_tail + '。')
 
     def _int_stat(raw_val, default=0):
         m = re.match(r'-?\d+', str(raw_val if raw_val is not None else ''))
@@ -1544,6 +1571,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 _rel_qual.append('积怨甚深难消')
             elif resentment >= 30:
                 _rel_qual.append('积怨未消')
+            elif resentment >= 10:
+                _mild_res_map = {
+                    '沈知韫': '略存芥蒂（微带上位审视与矜持别扭）',
+                    '苏婉青': '略存芥蒂（客套间微露躲闪）',
+                    '徐念薇': '略存芥蒂（眼底带着未散的清冷防备）',
+                }
+                _rel_qual.append(_mild_res_map.get(name, '略存芥蒂'))
             elif resentment > 0:
                 _rel_qual.append('略存芥蒂')
             _sk_lbl = _shift_zh_map.get(shift_kind, '')
@@ -1551,13 +1585,49 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 _rel_qual.append(f'互动基调偏{_sk_lbl}')
             if _rel_qual:
                 core_parts.append('，'.join(_rel_qual))
-        if not remote and shift_kind == 'true_friction' and (aff_trend < 0 or resentment >= 30):
+        if not remote and (resentment >= 30 or (shift_kind == 'true_friction' and aff_trend < 0)):
             if resentment >= 55:
-                core_parts.append('上次结算：她拒绝或叫停后关系受损，防备高、短期难修复；先停手道歉，未得明确应允前勿写成她主动迎合')
+                _deep_res_line = {
+                    '沈知韫': '上次结算：她拒绝或叫停后关系受损，防备高、短期难修复——沈董已彻底冷封母职威严与距离，先停手道歉，未得明确应允前勿写成她主动迎合',
+                    '苏婉青': '上次结算：她拒绝或叫停后关系受损，防备高、短期难修复——她受惊委屈、紧攥婚戒闭门防备，先停手道歉，未得明确应允前勿写成她主动迎合',
+                    '徐念薇': '上次结算：她拒绝或叫停后关系受损，防备高、短期难修复——她彻底拉回冰冷抽离的洁癖防线、字句带刺，先停手道歉，未得明确应允前勿写成她主动迎合',
+                }.get(name, '上次结算：她拒绝或叫停后关系受损，防备高、短期难修复；先停手道歉，未得明确应允前勿写成她主动迎合')
+                core_parts.append(_deep_res_line)
             elif resentment >= 30:
-                core_parts.append('上次结算：她叫停或拒绝后关系受损，防备高、可修复；停手安抚可开始修复，未得明确应允前勿写成她主动迎合')
+                if dep >= 45:
+                    _betray_line = {
+                        '沈知韫': '【带怨沉沦·躯体叛变】上次结算：她叫停或拒绝后关系受损、心底冰冷记仇绝不示爱讨好，却在私密贴近压迫下难以抑制已被彻底驯熟的高挑身躯先一步发烫泛潮，须写出冷艳上位者嘴硬压怒与躯体背叛的屈辱背德反差',
+                        '苏婉青': '【带怨沉沦·躯体叛变】上次结算：她叫停或拒绝后关系受损、心头委屈戒备绝不交心，偏偏被你驯熟的软糯身段一经近身试探便抢先发软泛潮，须写出咬唇记仇与止不住轻颤失守的羞耻反差',
+                        '徐念薇': '【带怨沉沦·躯体叛变】上次结算：她叫停或拒绝后关系受损、黑眸清醒冷刺满心自厌，然而冷白敏感躯体仍会背叛理智泛起灼红战栗，须写出嘴上冷斥与身下失控的锋利背德反差',
+                    }.get(name, '【带怨沉沦·躯体叛变】她心底仍存显性裂痕绝不示爱讨好，私密贴近时被驯服的躯体却先于理智发烫失守')
+                    core_parts.append(_betray_line)
+                else:
+                    _rift_line = {
+                        '沈知韫': '上次结算：她叫停或拒绝后关系受损，防备高、可修复——她正以董事长与生母的冷峻姿态收紧分寸；停手安抚可开始修复，未得明确应允前勿写成她主动迎合',
+                        '苏婉青': '上次结算：她叫停或拒绝后关系受损，防备高、可修复——她心存委屈、下意识借婚戒与大嫂礼数拉远距离；停手安抚可开始修复，未得明确应允前勿写成她主动迎合',
+                        '徐念薇': '上次结算：她叫停或拒绝后关系受损，防备高、可修复——她眼神清醒带刺、把你挡在安全距离外；停手安抚可开始修复，未得明确应允前勿写成她主动迎合',
+                    }.get(name, '上次结算：她叫停或拒绝后关系受损，防备高、可修复；停手安抚可开始修复，未得明确应允前勿写成她主动迎合')
+                    core_parts.append(_rift_line)
             else:
                 core_parts.append('上次结算：关系受损但可修复；停手安抚可进入修复，未得明确应允前勿写成她主动迎合')
+        _ms_sc_slot = (((state or {}).get('micro_states') or {}).get(name) or {}) if isinstance((state or {}).get('micro_states'), dict) else {}
+        _cd_sc_now = bool(_ms_sc_slot.get('confusion_debt')) or (shift_kind == 'coy_fluster')
+        _rec_sc_now = max(0, _safe_int(mind_slot.get('recover_left'), 0))
+        if not remote:
+            if _cd_sc_now and resentment < 30:
+                _cd_line = {
+                    '沈知韫': '【认知失调余震】方才那点逾矩动摇让她正忙着在心里搜刮体面借口自圆其说，表面越端着镇定、被你趁势点破或贴近时越易耳根泛红失语',
+                    '苏婉青': '【认知失调余震】方才半推半就的羞窘还烧在心口，她一边拿大嫂礼数搪塞自己、一边心虚发软，此刻步步紧逼极易令她呼吸紊乱松口',
+                    '徐念薇': '【认知失调余震】方才那一瞬理智与躯体的背离令她心绪微乱，强撑清冷解释反倒显得欲盖弥彰，趁热试探最易击中她清醒防线的裂缝',
+                }.get(name, '【认知失调余震】她正忙着替方才的失态找体面借口，此时顺势试探极易戳破嘴硬')
+                core_parts.append(_cd_line)
+            if _rec_sc_now > 0 and resentment < 55:
+                _rec_line = {
+                    '沈知韫': '【脆弱修复窗】先前摩擦刺痛了她的体面防线，冷硬外表下却暗暗留意你是否肯低头示软，真诚安抚与温和拉近此刻事半功倍',
+                    '苏婉青': '【脆弱修复窗】眼底尚留被刺痛后的委屈软意，虽未主动靠近却在偷偷看你神色，放轻语气哄劝极易撬开她心头的委屈缝隙',
+                    '徐念薇': '【脆弱修复窗】先前芥蒂令她更警惕被轻慢，但只要你退半步给足尊重与耐性，她冷硬的冰壳下便会先露出一线松动',
+                }.get(name, '【脆弱修复窗】她刚经情绪受挫仍存一丝脆弱，真诚轻哄与体贴安抚此刻极易奏效')
+                core_parts.append(_rec_line)
 
         char_buffs = buff_map.get(name, [])
         adr_turns, adr_slot = _safe_slot_turns(intl.get('adrenaline_window'), name)
@@ -1709,6 +1779,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 core_parts.append('防御明显松弛、情意与感官同步敞开，对私密贴近试探易顺势承接或暗自迎合')
             elif q_label == 'true_reject' and not (shift_kind == 'true_friction' and (aff_trend < 0 or resentment >= 30)):
                 core_parts.append('防线稳固且缺乏情动底座，突兀越界将招致明确划界或冷拒')
+            if int(tension_prof.get('tension') or 0) >= 65 and q_label in ('coy_tension', 'yielding'):
+                core_parts.append('【高张力临界拉锯】趋近渴望与体面压抑同时拉满，眼神交锋、吞咽声与半寸距离都带着随时失控的绷紧张力')
             # 关系主导格局五段三女主定性锚（仅进入动态 Zone 2，0 静态字数占用、零数字零后台词）
             eff_ctrl_sc = int(tension_prof.get('effective_control', ctrl_val))
             if eff_ctrl_sc <= -45:
@@ -2079,7 +2151,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 host_energy=_int_stat(host.get('体力'),100), desire=desire, orgasm=orgasm,
                 host_charm=charm, host_biz=biz,
                 pregnancy_stage=str(phys_pre_sc.get('pregnancy_stage') or 'none'),
-                hormone_phase=h_phase_sc, has_remedy_item=_has_remedy_sc, has_tonic_item=_has_tonic_sc)
+                hormone_phase=h_phase_sc, has_remedy_item=_has_remedy_sc, has_tonic_item=_has_tonic_sc,
+                micro_states=(state or {}).get('micro_states'))
             if relevant and options.get('can_suggest'):
                 for z,method in intl.get('agreed_methods',{}).get(name,{}).items():
                     if h_bd.get(z,0)==100:
@@ -3947,6 +4020,23 @@ _TABOO_FRICTION_TEXTS = {
     '苏婉青': '大嫂名分、无名指婚戒与承邺阴影悬在身侧，温软周旋下藏着偷情心虚与贪恋反差',
     '徐念薇': '姐弟名分与清冷洁癖如镜悬顶，清醒看穿伪装却逃不开近距体温拉扯',
 }
+_TABOO_FRICTION_BY_STAGE = {
+    '沈知韫': {
+        'stage1': '母子血缘与守寡体面高墙森严，端庄威仪之下突兀越界必生冷峻惊悸',
+        'stage2': '母子血缘与守寡体面和暗涌偏心激烈拉扯，冷艳外壳下已藏不住呼吸微乱与理智裂纹',
+        'stage3': '母子血缘与守寡体面在门外滴水不漏，落锁后却化作病态独占的滚烫禁忌催化剂',
+    },
+    '苏婉青': {
+        'stage1': '大嫂名分与无名指婚戒紧锁礼数，温婉客套之下警惕试探绝不轻放分寸',
+        'stage2': '大嫂名分、婚戒冰凉与承邺阴影悬在耳畔，温软周旋下藏着偷情心虚与发软贪恋的剧烈反差',
+        'stage3': '大嫂名分与人前戴戒应付丈夫，反衬出私下彻底倒向小叔子的背德共谋与羞颤上瘾',
+    },
+    '徐念薇': {
+        'stage1': '姐弟名分与清冷精神洁癖界线分明，冷静审视下容不得无铺垫冒犯',
+        'stage2': '姐弟名分如镜悬顶，清醒看穿你的步步试探却逃不开冷白躯体的滚烫反应与自厌渴望',
+        'stage3': '姐弟名分烧尽回头路后的孤高清醒共毁，越清楚荒唐、越用带刺执拗把彼此锁在暗处',
+    },
+}
 _NEGLECT_EMPATHY_PROBE_RE = re.compile(
     r'早点睡|别操心|放那儿|放桌角|回房|卡里|生活费|陈姨|大少爷|你哥|承邺|忙着呢|接电话|打断|没抬头|透明|客气|没事|顺心|打发|不懂|外行'
 )
@@ -4033,10 +4123,12 @@ def _parse_panel_int(raw, default=0):
 
 
 def _build_taboo_friction_anchor(heroines_here, intl_now, panel_map, turn_probe_text, *,
-                                 intimate_active=False, need_intl=False, contact_stopped_now=False):
+                                 intimate_active=False, need_intl=False, contact_stopped_now=False,
+                                 scene_turns=1):
     if contact_stopped_now or not heroines_here:
         return ''
     priv_now = str((intl_now or {}).get('privacy') or 'open_public')
+    explicit_probe = _has_affirmative_match(_TABOO_FRICTION_PROBE_RE, turn_probe_text)
     high_tension_set = set()
     for h in heroines_here:
         st = panel_map.get(h) or {}
@@ -4049,8 +4141,8 @@ def _build_taboo_friction_anchor(heroines_here, intl_now, panel_map, turn_probe_
         intimate_active
         or need_intl
         or priv_now in ('thin_wall', 'under_cover')
-        or bool(high_tension_set)
-        or _has_affirmative_match(_TABOO_FRICTION_PROBE_RE, turn_probe_text)
+        or explicit_probe
+        or (bool(high_tension_set) and (int(scene_turns or 1) <= 2 or int(scene_turns or 1) % 2 == 1))
     )
     if not triggered:
         return ''
@@ -4062,7 +4154,13 @@ def _build_taboo_friction_anchor(heroines_here, intl_now, panel_map, turn_probe_
             heroines_here.index(h),
         ),
     )
-    bits = [_TABOO_FRICTION_TEXTS[h] for h in ordered]
+    bits = []
+    for h in ordered:
+        st = panel_map.get(h) or {}
+        dep_h = _parse_panel_int(st.get('堕落', '0'), 0)
+        sh_h = _parse_panel_int(st.get('羞耻', '100'), 100)
+        stg_key = 'stage3' if (dep_h >= 30 or (dep_h >= 25 and sh_h < 45)) else ('stage1' if (sh_h >= 75 and dep_h < 15) else 'stage2')
+        bits.append((_TABOO_FRICTION_BY_STAGE.get(h) or {}).get(stg_key) or _TABOO_FRICTION_TEXTS[h])
     if not bits:
         return ''
     spatial = '（隔墙/掩护之下，一墙之隔的动静与暴露风险倍增窒息感）' if priv_now in ('thin_wall', 'under_cover') else ''
@@ -4106,26 +4204,41 @@ def _build_protagonist_wound_trigger(heroines_here, turn_probe_text, history_tur
     return ''
 
 
-def _build_post_transgression_dissonance(heroines_here, intl_now):
+def _build_post_transgression_dissonance(heroines_here, intl_now, *, panel_map=None, mind_map=None):
     if not heroines_here or not isinstance(intl_now, dict):
         return ''
     ag_map = intl_now.get('afterglow_window')
     pm_map = intl_now.get('public_mask')
     ac_map = intl_now.get('acute_shame') if isinstance(intl_now.get('acute_shame'), dict) else {}
-    affected = []
+    pmap = panel_map if isinstance(panel_map, dict) else {}
+    mmap = mind_map if isinstance(mind_map, dict) else {}
+    notes = []
     for h in heroines_here:
         ag_t, _ = _safe_slot_turns(ag_map, h)
         pm_t, _ = _safe_slot_turns(pm_map, h)
         ac_v = _safe_int(ac_map.get(h), 0)
-        if ag_t > 0 or pm_t > 0 or ac_v >= 40:
-            affected.append(h)
-    if not affected:
+        if not (ag_t > 0 or pm_t > 0 or ac_v >= 40):
+            continue
+        st_h = pmap.get(h) or {}
+        aff_h = _parse_panel_int(st_h.get('好感', '50'), 50)
+        res_h = _safe_int((mmap.get(h) or {}).get('resentment'), 0)
+        humiliated = bool(res_h >= 30 or aff_h < 45)
+        if humiliated:
+            line = {
+                '沈知韫': '沈知韫强压屈辱迅速整回冷硬衣襟，眼底烧着被背叛的寒意与自厌，绝不顺滑软化',
+                '苏婉青': '苏婉青咬唇掩住潮红匆匆理平裙摆，委屈自厌与心虚交织，眼神躲闪抗拒直视',
+                '徐念薇': '徐念薇冷着脸抹去眼尾薄红、指尖发凉，清醒自厌令她瞬间拉回带刺的冷硬距离',
+            }.get(h, f'{h}在失控余震后涌起清晰屈辱与自厌，迅速筑起冷硬外壳')
+        else:
+            line = {
+                '沈知韫': '沈知韫端回生母与董事长的体面声线时指尖仍留微颤，荒谬窒息感与隐秘贪恋反复拉扯',
+                '苏婉青': '苏婉青摸到无名指婚戒瞬间耳根发烫，方才偷欢余热未散却须强装温婉大嫂，心虚又暗生软意',
+                '徐念薇': '徐念薇垂睫重理袖口，清醒意识到刚才姐弟越界的荒唐，眼尾薄红与压不住的微喘难以遮掩',
+            }.get(h, f'{h}方才失守的潮热与气息尚未散尽，重戴体面时涌起荒谬窒息感与心虚余颤')
+        notes.append(line)
+    if not notes:
         return ''
-    who = '、'.join(affected)
-    return (
-        f'【越界余震与体面割裂】{who}方才失守的潮热与气息尚未散尽，此刻重整衣襟、戴回体面、面对亲属称谓或门外动静时，'
-        '须写出理智回神后的荒谬窒息感与心虚余颤，绝不顺滑切回普通日常。'
-    )
+    return '【越界余震与体面割裂】' + '；'.join(notes) + '（绝不顺滑切回普通日常）。'
 
 ANCHOR_HISTORY_MODES = ('balanced', 'full')
 _ARCHIVE_RECALL_RE = re.compile(r'之前|上次|那天|记得|记不记得|昨天|昨晚|前阵子|早先|那件事|旧账|当初|最早|以前|查一下|回忆|前几天|说过|答应过|忘了')
@@ -4562,6 +4675,12 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             entry['余绪'] = cm['mood']
         if (cm.get('relations') or {}).get('pending'):
             entry['本人未了事项，勿向旁人透露'] = list(cm['relations']['pending'])
+        _shared_rel = (cm.get('relations') or {}).get('shared') or {}
+        if isinstance(_shared_rel, dict) and _shared_rel:
+            _pend_set_cm = set((cm.get('relations') or {}).get('pending') or ())
+            _shared_clean = [t for t, _r in sorted(_shared_rel.items(), key=lambda kv: int(kv[1] or 0), reverse=True) if t not in _pend_set_cm and t != '接触'][:2]
+            if _shared_clean:
+                entry['共历旧事'] = _shared_clean
         if cm.get('preoccupation'):
             entry['手头牵挂'] = cm['preoccupation']
         imps = [it['text'] for it in (cm.get('impressions') or []) if isinstance(it, dict) and it.get('text')]
@@ -4748,6 +4867,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 intimate_active=intimate_active_now,
                 need_intl=need_intl_now,
                 contact_stopped_now=_contact_stopped_now,
+                scene_turns=scene_turns,
             )
             if _taboo_cue:
                 delta['taboo_friction_anchor'] = _taboo_cue
@@ -4758,7 +4878,9 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             )
             if _wound_cue:
                 delta['protagonist_wound_trigger'] = _wound_cue
-            _dissonance_cue = _build_post_transgression_dissonance(_heroines_here, intl_now)
+            _dissonance_cue = _build_post_transgression_dissonance(
+                _heroines_here, intl_now, panel_map=_panel_map_z2, mind_map=raw_mind,
+            )
             if _dissonance_cue:
                 delta['post_transgression_dissonance'] = _dissonance_cue
             _just_lv_raw = intl_now.get('just_leveled_body_dev') if isinstance(intl_now.get('just_leveled_body_dev'), list) else []
@@ -5921,7 +6043,54 @@ def build_gate_hint(state, names, *, runtime=None):
         _wd_gh = _safe_int(((intl_gh.get('withdrawal_tracker') or {}).get(name) or {}).get('turns'), 0)
         if _wd_gh > 0:
             entry['打断重燃'] = '可重续'
+        _ms_gh = (((state or {}).get('micro_states') or {}).get(name) or {}) if isinstance((state or {}).get('micro_states'), dict) else {}
+        _sk_gh = str((mind.get(name) or {}).get('last_shift_kind') or '')
+        if bool(_ms_gh.get('confusion_debt')) or _sk_gh == 'coy_fluster':
+            entry['心绪余震'] = '认知失调'
+        elif bool(_ms_gh.get('residual_tension')):
+            entry['心绪余震'] = '残余紧绷'
+        elif bool(_ms_gh.get('momentary_ease')):
+            entry['心绪余震'] = '防备微松'
+        _rec_gh = _safe_int((mind.get(name) or {}).get('recover_left'), 0)
+        if _rec_gh > 0 and res < 55:
+            entry['修复窗'] = '脆弱可哄'
+        if res >= 55:
+            entry['怨怼档'] = '深重决裂'
+        elif res >= 30:
+            entry['怨怼档'] = '带怨沉沦' if dep >= 45 else '显性裂痕'
+        elif res >= 10:
+            entry['怨怼档'] = '微芥蒂'
         out[name] = entry
+    return out
+
+
+def build_npc_mind_settlement_brief(state, cast):
+    """为 Stage 2 动态 user_context 提炼当前在场角色的精简暗箱心绪现状（防止盲写/复读 mind_updates，静态前缀 +0）。"""
+    mind_s2 = (state or {}).get('npc_mind') if isinstance((state or {}).get('npc_mind'), dict) else {}
+    if not mind_s2 or not cast:
+        return {}
+    out = {}
+    for cname in cast:
+        if cname not in save_store.NPC_MIND_TARGETS:
+            continue
+        cm = mind_s2.get(cname)
+        if not isinstance(cm, dict):
+            continue
+        item = {}
+        if cm.get('mood') and _safe_int(cm.get('mood_ttl'), 0) > 0:
+            item['余绪'] = str(cm['mood'])[:40]
+        if cm.get('preoccupation'):
+            item['牵挂'] = str(cm['preoccupation'])[:64]
+        imps = [str(it.get('text') or '')[:48] for it in (cm.get('impressions') or ()) if isinstance(it, dict) and it.get('text')]
+        if imps:
+            item['印象'] = imps[-2:]
+        pend = list(((cm.get('relations') or {}).get('pending') or ()))
+        if pend:
+            item['未了'] = pend
+        if cname in save_store.HEROINES and _safe_int(cm.get('recover_left'), 0) > 0:
+            item['修复窗'] = '生效中'
+        if item:
+            out[cname] = item
     return out
 
 
@@ -6265,6 +6434,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         **({'persona_anchors': persona_anchors} if persona_anchors else {}),
         **({'unlocked_secrets': unlocked_s2} if unlocked_s2 else {}),
         **({'active_buffs': active_buffs_s2} if active_buffs_s2 else {}),
+        **({'npc_mind_brief': build_npc_mind_settlement_brief(state, cast_s2)} if build_npc_mind_settlement_brief(state, cast_s2) else {}),
         **({'breakout_status': breakout_status_s2} if breakout_status_s2 else {}),
         'evidence_rule': '仅据本幕实际操作、动作和原话逐项列明对象与来源。旧记录、推断、心声和未选项不能证明本幕发生。',
         **({'sensory_settlement_guard': '仅凭外形、环境气味、衣料变化或单方反应，不推定触碰、洗浴、同意或数值事件。实际刺激按各标签条件、对象与知情证据判断。'} if (preview_cost or {}).get('kind') == 'action' else {}),
@@ -6322,6 +6492,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
                 '阶梯锁 一/二/三阶临锁待破分别对应主动破锁_30/60/90阶梯（仅临锁待破且正文有她清醒主动越界动作或明确请求时可报对应一阶；正常或满顶禁报）；'
                 '防线 高墙(羞耻≥90且堕落<10)/松动；欲拒还迎 锁定=芥蒂≥30；合意沉沦 未达=高好感门槛未达。'
                 '隐藏态按需出现：微醺=轻度微醺时可正常报暧昧与欲拒还迎但禁报30/60/90破锁，重度醉意禁借醉强推；激发/面具/自渎余韵/打断重燃与intimate.noise_level仅反映当前氛围，按正文实证如实标注inter_heroine_deltas与keepsake_updates。'
+                '心绪余震/修复窗/怨怼档与npc_mind_brief呈现当前在场角色已有余绪、牵挂与印象：填director_echo.mind_updates时优先提炼本幕未出口的情欲动摇、体面破绽、吃味嫉妒或心结转折，避免复读旧印象。'
                 '只用于避免为不可用的闸找证据，不得据此编造证据，也不改任何结算规则。'
             )
     free_text_hint = _build_free_text_item_hint(text, state, operation_context, preview_cost)

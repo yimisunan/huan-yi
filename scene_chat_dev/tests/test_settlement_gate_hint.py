@@ -62,6 +62,7 @@ class GateHintTests(unittest.TestCase):
             '欲望段': '低', '高潮段': '低',
             '堕落段': '初裂', '阶梯锁': '一阶正常',
             '防线': '高墙', '欲拒还迎': '锁定', '合意沉沦': '未达',
+            '怨怼档': '显性裂痕',
         })
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, stamina=60), ['苏婉青'])['苏婉青']['体力段'], '充沛')
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, stamina=59), ['苏婉青'])['苏婉青']['体力段'], '消耗')

@@ -72,7 +72,7 @@ HEROINES = ('沈知韫', '苏婉青', '徐念薇')
 ACTORS = ('徐志北', '沈知韫', '苏婉青', '徐念薇', '徐承邺')
 PRESENCE_ORDER = ('沈知韫', '徐念薇', '苏婉青', '徐志北')
 VIGILANCE_TARGETS = ('沈知韫', '苏婉青', '徐念薇', '徐志北')
-MICRO_STATES = ('momentary_ease', 'residual_tension', 'confusion_debt')  # Legacy compat only (manual execute_injection / historical tests); live_interaction uses npc_mind + traces + buffs.
+MICRO_STATES = ('momentary_ease', 'residual_tension', 'confusion_debt')  # Active short-lived psychological aftershock flags synced with npc_mind & lifecycle.micro.
 _BUFF_WASHABLE_RE = re.compile(r'秘油|温流|精油|凝胶|药膏|涂抹|外敷|润肤|护手|冷萃|芦荟|退红')
 LEGACY_HOST_SKILL_MAP = {
     'biz_radar': 'biz_mastery',
@@ -225,7 +225,7 @@ def default_npc_mind():
         '沈知韫': {
             'mood': '',
             'mood_ttl': 0,
-            'preoccupation': '临近明年股东会终审，一边压制承邺在外的激进扩张，一边维持集团高层稳定；对主宅里安静少言的小儿子习惯性以物质周全打发，无暇细问',
+            'preoccupation': '临近股东会终审，一边压制承邺激进扩张、稳住集团，一边以物质周全打发小儿子',
             'impressions': [],
             'aff_delta_last': 0,
             'resentment': 0,
@@ -235,7 +235,7 @@ def default_npc_mind():
         '苏婉青': {
             'mood': '',
             'mood_ttl': 0,
-            'preoccupation': '独自打理冷清空荡的顶层公寓，按日历准备回主宅请安的体面礼数，心里盘算如何两头不得罪地应付婆婆与丈夫的远程要求',
+            'preoccupation': '独守冷清顶层公寓，按日历准备回主宅请安礼数，盘算如何两头应付婆婆与承邺',
             'impressions': [],
             'aff_delta_last': 0,
             'resentment': 0,
@@ -4130,7 +4130,7 @@ def normalize_state(raw):
         if not mood_txt or mood_ttl <= 0:
             mood_txt = ''
             mood_ttl = 0
-        preocc = re.sub(r'[\r\n|]+', ' ', str(rm.get('preoccupation') or '')).strip()[:48]
+        preocc = re.sub(r'[\r\n|]+', ' ', str(rm.get('preoccupation') or '')).strip()[:64]
         if not preocc and 'preoccupation' not in rm:
             preocc = base['npc_mind'][name]['preoccupation']
         clean_imps = []

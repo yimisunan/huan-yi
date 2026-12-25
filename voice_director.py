@@ -854,13 +854,17 @@ def build_heroine_hidden_voice_tiers(
     *,
     privacy: str = 'open_public',
     operation: dict | None = None,
+    npc_mind: dict | None = None,
+    micro_states: dict | None = None,
 ) -> dict[str, dict]:
-    """Build 12th dynamic voice cue track for hidden interactive states (stamina <= 35 strictly silent; zero digits)."""
+    """Build 12th dynamic voice cue track for hidden interactive states & dark-box mind cues (stamina <= 35 strictly silent; zero digits)."""
     panel_map = _parse_voice_panel_map(panels)
     if not panel_map:
         return {}
     intl = intimate if isinstance(intimate, dict) else {}
     mech = mechanics if isinstance(mechanics, dict) else {}
+    mind_map = npc_mind if isinstance(npc_mind, dict) else {}
+    ms_map = micro_states if isinstance(micro_states, dict) else {}
     cast_list = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
     eff_priv = str(privacy or intl.get('privacy') or 'open_public')
     mast_map = mech.get('masturbation_trace') if isinstance(mech.get('masturbation_trace'), dict) else {}
@@ -940,6 +944,37 @@ def build_heroine_hidden_voice_tiers(
             out[h] = {
                 'tier': 'withdrawal_hush',
                 'cue': '打断余燥停顿：强装镇定回神却在句间显出半截微滞停顿，尾音残留悬而未落的隐秘燥意（绝对忠于原词并尊重停手）',
+            }
+            continue
+        cm_v = mind_map.get(h) if isinstance(mind_map.get(h), dict) else {}
+        ms_v = ms_map.get(h) if isinstance(ms_map.get(h), dict) else {}
+        try:
+            res_v = int(cm_v.get('resentment') or 0)
+            dep_v = int(row.get('堕落', 0) or 0)
+        except (TypeError, ValueError):
+            res_v, dep_v = 0, 0
+        if res_v >= 30:
+            if res_v < 55 and dep_v >= 45:
+                out[h] = {
+                    'tier': 'resentful_tremble',
+                    'cue': '带怨强撑反差：冷声斥责咬字发硬、竭力压住羞愤，却在气口处泄出一缕抑制不住的紧绷颤喘（绝对忠于原词并尊重停手）',
+                }
+            else:
+                out[h] = {
+                    'tier': 'resentful_cold',
+                    'cue': '暗箱芥蒂冷封：声线刻意收冷放平、吐字克制疏离带锋芒，绝无黏腻软调（绝对忠于原词并尊重停手）',
+                }
+            continue
+        if bool(ms_v.get('confusion_debt')) or str(cm_v.get('last_shift_kind') or '') == 'coy_fluster':
+            out[h] = {
+                'tier': 'coy_dissonance',
+                'cue': '认知失调嘴硬微乱：刻意寻找体面措辞反驳却尾音发虚、句间带半拍耳热躲闪的轻颤停顿（绝对忠于原词并尊重停手）',
+            }
+            continue
+        if int(cm_v.get('recover_left') or 0) > 0:
+            out[h] = {
+                'tier': 'fragile_recover',
+                'cue': '脆弱修复轻语：强装平静里藏着一丝被刺痛后的低落委屈，尾音略微放轻带试探性停顿（绝对忠于原词并尊重停手）',
             }
     return out
 
@@ -1105,7 +1140,7 @@ def should_run_voice_director(
     hidden_speaker = bool(
         isinstance(hidden_tiers, dict)
         and hidden_tiers
-        and any((hidden_tiers.get(sp) or {}).get('tier') in ('keepsake_confront', 'masturbation_guilt', 'inter_heroine_rival', 'public_mask_tremble') for sp in speakers)
+        and any((hidden_tiers.get(sp) or {}).get('tier') in ('keepsake_confront', 'masturbation_guilt', 'inter_heroine_rival', 'public_mask_tremble', 'resentful_cold', 'resentful_tremble', 'coy_dissonance') for sp in speakers)
     )
     return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or control_speaker or vigilance_speaker or item_speaker or cycle_speaker or hidden_speaker or detect_high_tension_messages(messages))
 

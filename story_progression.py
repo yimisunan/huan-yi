@@ -2610,7 +2610,7 @@ def _sanitize_director_echo(raw, catalog, dstate, is_action, *, secrets_unlocked
             if wname not in save_store.NPC_MIND_TARGETS or not isinstance(patch, dict):
                 continue
             entry = {}
-            for field, limit in (('mood', 40), ('preoccupation', 48), ('impression', 48)):
+            for field, limit in (('mood', 40), ('preoccupation', 64), ('impression', 48)):
                 val = patch.get(field)
                 if isinstance(val, str):
                     txt = _clean_single_line(val)[:limit]
@@ -2688,8 +2688,12 @@ def advance_npc_mind(
     facts=(),
     source_round=1,
     resting_in_afterglow=(),
+    aftercare_healed=None,
+    moved_now=False,
+    climax_heroines=(),
+    just_unlocked_caps=None,
 ):
-    """Decay transient moods/impressions, maintain dark-box resentment/shift kind, and apply Stage 2 mind_updates."""
+    """Decay transient moods/impressions, maintain dark-box resentment/shift kind, sync micro_states, and apply Stage 2 mind_updates."""
     if not isinstance(st_final, dict):
         return
     mind_map = st_final.setdefault('npc_mind', save_store.default_npc_mind())
@@ -2698,6 +2702,9 @@ def advance_npc_mind(
     aff_map = aff_deltas if isinstance(aff_deltas, dict) else {}
     coy_set = set(coy_chars or ())
     consensual_set = set(consensual_chars or ())
+    climax_set = set(climax_heroines or ())
+    just_unlocked_set = set((just_unlocked_caps or {}).keys()) if isinstance(just_unlocked_caps, dict) else set()
+    aftercare_healed_set = set(aftercare_healed) if aftercare_healed is not None else None
     ev_map = events if isinstance(events, dict) else {}
     shame_ev = ev_map.get('shame_events') or {}
     aff_ev = ev_map.get('affection_events') or {}
@@ -2722,6 +2729,7 @@ def advance_npc_mind(
     t_sh04 = _etag('SHAME_04', 'C烈度_重度')
     t_sh09 = _etag('SHAME_09', '无意识被侵_苏醒发现')
     t_sh14 = _etag('SHAME_14', '耻感反弹_苏醒')
+    t_sh20 = _etag('SHAME_20', '意外撞破_私密自渎')
     deep_warm_aff = {_etag('AFFECTION_10', '情感共振_深度交心'), _etag('AFFECTION_11', '危机并肩_实质破局')}
     mild_warm_aff = {
         _etag('AFFECTION_03', '基础安抚'),
@@ -2735,16 +2743,21 @@ def advance_npc_mind(
     }
     has_warm_host = any(t in warm_host_tags for t in host_ev)
 
+    ms_all = st_final.setdefault('micro_states', {h: {k: False for k in save_store.MICRO_STATES} for h in save_store.HEROINES})
+    lc_obj = st_final.setdefault('lifecycle', {'version': 2, 'round': 0, 'micro': {}, 'ab_streak': 0, 'scopes': {}})
+    lc_micro = lc_obj.setdefault('micro', {}) if isinstance(lc_obj, dict) else {}
+    cur_act_ms = max(1, int(((st_final.get('runtime') or {}).get('action_index')) or source_round or 1))
+
     for name in save_store.NPC_MIND_TARGETS:
         slot = mind_map.get(name)
         if not isinstance(slot, dict):
             slot = copy.deepcopy(save_store.default_npc_mind()[name])
             mind_map[name] = slot
-        # 1. Mood inertia decay (overnight or day boundary cools lingering temper)
+        # 1. Mood inertia decay (only cools when present in scene, or cleared on overnight/day cross)
         if overnight or day_crossed:
             slot['mood'] = ''
             slot['mood_ttl'] = 0
-        else:
+        elif name in cast_set:
             cur_ttl = max(0, int(slot.get('mood_ttl') or 0))
             if cur_ttl > 0:
                 cur_ttl -= 1
@@ -2766,12 +2779,14 @@ def advance_npc_mind(
         # 3. Apply Stage 2 mind_updates (zero-cost piggyback on director_echo)
         patch = updates.get(name)
         preocc_updated = False
+        mood_updated_by_s2 = False
         if name in cast_set and isinstance(patch, dict):
             if patch.get('mood'):
                 slot['mood'] = _clean_single_line(patch['mood'])[:40]
                 slot['mood_ttl'] = 2
+                mood_updated_by_s2 = True
             if patch.get('preoccupation'):
-                slot['preoccupation'] = _clean_single_line(patch['preoccupation'])[:48]
+                slot['preoccupation'] = _clean_single_line(patch['preoccupation'])[:64]
                 preocc_updated = True
             if patch.get('impression'):
                 new_imp = _clean_single_line(patch['impression'])[:48]
@@ -2878,17 +2893,29 @@ def advance_npc_mind(
                 if ('接触' in pending and '接触' not in new_issues
                         and not any(r['kind']=='stop' and r.get('occurred') for r in rows)):
                     pending.pop('接触', None)
+                # 跨夜/换地重逢防永久锁死：无新独处破裂或叫停时自动解除「空间」悬案
+                if ('空间' in pending and '空间' not in new_issues
+                        and (overnight or day_crossed or (moved_now and not any(r['kind'] == 'stop' and r.get('occurred') for r in rows)))):
+                    pending.pop('空间', None)
                 slot['relations'] = save_store.normalize_relations(dict(pending=pending,shared=shared))
+            elif overnight or day_crossed:
+                history_off = slot.get('relations') if isinstance(slot.get('relations'), dict) else {}
+                pending_off = dict(history_off.get('pending') or {})
+                if '空间' in pending_off:
+                    pending_off.pop('空间', None)
+                    slot['relations'] = save_store.normalize_relations(dict(pending=pending_off, shared=dict(history_off.get('shared') or {})))
 
             # 4b. Resentment healing on sincere respectful interaction & time cooling
             res_heal = 0
+            in_afterglow_rest = name in resting_in_afterglow
+            already_aftercare_healed = bool(aftercare_healed_set is not None and name in aftercare_healed_set)
             if res_gain == 0:
-                if name not in resting_in_afterglow and action_category in ('A', 'B') and name in cast_set and not s_tags and (t_aff01 not in a_tags) and (t_aff02 not in a_tags) and (t_ds10 not in d_tags):
+                if (not already_aftercare_healed) and action_category in ('A', 'B') and name in cast_set and not s_tags and (t_aff01 not in a_tags) and (t_aff02 not in a_tags) and (t_ds10 not in d_tags):
                     if any(t in deep_warm_aff for t in a_tags):
                         res_heal += 20
                     elif any(t in mild_warm_aff for t in a_tags) or has_warm_host:
                         res_heal += 12
-                    else:
+                    elif not in_afterglow_rest:
                         res_heal += 8
                 if overnight or day_crossed:
                     res_heal += 12
@@ -2927,7 +2954,24 @@ def advance_npc_mind(
             elif overnight or day_crossed or int(slot.get('aff_delta_last') or 0) == 0:
                 slot['last_shift_kind'] = ''
 
-            # 4d. P1：好感变动史（3 回合窗口/冷却）与修复窗口
+            # 4c-2. 防止三明治失忆：Stage 2 漏填 mood 时对高张力情绪转折做确定性短余绪兜底沉淀
+            if name in cast_set and (not mood_updated_by_s2) and (not overnight) and (not day_crossed):
+                _fb_mood = ''
+                if name in just_unlocked_set:
+                    _fb_mood = {'沈知韫': '亲手跨过禁忌底线后的灼热失重', '苏婉青': '破界偷欢后羞颤难平的滚烫余悸', '徐念薇': '清醒踏入禁区后的倔强躁动'}.get(name, '刚破心锁后的震荡余绪')
+                elif t_sh20 in s_tags:
+                    _fb_mood = {'沈知韫': '私密失态被撞破后的冷硬心虚', '苏婉青': '自渎被撞见后的耳热羞窘慌乱', '徐念薇': '洁癖防线被看穿后的紧绷羞恼'}.get(name, '私密失态被撞破后的心虚局促')
+                elif is_coy:
+                    _fb_mood = {'沈知韫': '嘴上端着体面却暗自心绪失守', '苏婉青': '耳热发软又强找借口掩饰羞怯', '徐念薇': '冷眼嘴硬下藏不住的呼吸微乱'}.get(name, '嘴硬心软后的羞窘动摇')
+                elif res_gain >= 12:
+                    _fb_mood = {'沈知韫': '被冒犯越界后的冷峻戒备与压怒', '苏婉青': '受惊委屈下紧攥防线的躲避芥蒂', '徐念薇': '遭强迫试探后的冰冷疏离与带刺防备'}.get(name, '界线受侵后的冷硬戒备')
+                elif name in climax_set:
+                    _fb_mood = {'沈知韫': '失控余韵里端不住威仪的微颤失神', '苏婉青': '软绵潮热未散的黏人羞怯余温', '徐念薇': '清醒失守后的眼尾泛红与静默余颤'}.get(name, '高潮过后的潮热失神余韵')
+                if _fb_mood:
+                    slot['mood'] = _fb_mood[:40]
+                    slot['mood_ttl'] = 2
+
+            # 4d. P1：好感变动史（3 回合窗口/冷却）与修复窗口（跨夜/换日自动自然衰减防僵尸窗）
             if policy_v2:
                 if dval != 0:
                     tags_rec = []
@@ -2940,6 +2984,58 @@ def advance_npc_mind(
                     slot['recover_left'] = 2
                 elif t_aff07 in a_tags:
                     slot['recover_left'] = max(0, int(slot.get('recover_left') or 0) - 1)
+                elif overnight or day_crossed:
+                    slot['recover_left'] = max(0, int(slot.get('recover_left') or 0) - 1)
+
+            # 4e. 方案 A：确定性同步三微态（confusion_debt / residual_tension / momentary_ease）与 lifecycle.micro
+            ms_slot = ms_all.setdefault(name, {k: False for k in save_store.MICRO_STATES})
+            lc_slot = lc_micro.setdefault(name, {}) if isinstance(lc_micro, dict) else {}
+            prev_cd = bool(ms_slot.get('confusion_debt'))
+            if overnight or day_crossed:
+                ms_slot['momentary_ease'] = False
+                ms_slot['residual_tension'] = False
+                lc_slot.pop('momentary_ease', None)
+                lc_slot.pop('residual_tension', None)
+                cd_entry = lc_slot.get('confusion_debt')
+                if prev_cd and isinstance(cd_entry, dict) and cur_act_ms - int(cd_entry.get('observed_round') or cur_act_ms) >= 2:
+                    ms_slot['confusion_debt'] = False
+                    lc_slot.pop('confusion_debt', None)
+            elif name in cast_set:
+                cur_dep_ms = int(((st_final.get('panels') or {}).get(name) or {}).get('堕落', 0) or 0)
+                cur_res_ms = int(slot.get('resentment') or 0)
+                shift_now_ms = str(slot.get('last_shift_kind') or '')
+                is_c_ms = str(action_category or '').upper() == 'C'
+                hit_cd = bool(is_coy or (name in just_unlocked_set) or (t_sh20 in s_tags))
+                hit_rt = bool(
+                    res_gain > 0
+                    or shift_now_ms == 'true_friction'
+                    or (prev_cd and is_c_ms and not hit_cd)
+                    or (30 <= cur_res_ms < 55 and cur_dep_ms >= 45 and bool(s_tags))
+                )
+                hit_me = bool(
+                    (not hit_cd) and (not hit_rt) and res_gain == 0
+                    and (shift_now_ms == 'warm_gain' or contact_repaired or (t_aff07 in a_tags))
+                )
+                if hit_cd:
+                    ms_slot['confusion_debt'] = True
+                    ms_slot['residual_tension'] = False
+                    ms_slot['momentary_ease'] = False
+                    lc_slot['confusion_debt'] = {'observed_round': cur_act_ms, 'origin': 'activated'}
+                    lc_slot.pop('residual_tension', None)
+                    lc_slot.pop('momentary_ease', None)
+                elif hit_rt:
+                    if is_c_ms:
+                        ms_slot['confusion_debt'] = False
+                        lc_slot.pop('confusion_debt', None)
+                    ms_slot['residual_tension'] = True
+                    ms_slot['momentary_ease'] = False
+                    lc_slot['residual_tension'] = {'observed_round': cur_act_ms, 'origin': 'activated'}
+                    lc_slot.pop('momentary_ease', None)
+                elif hit_me:
+                    ms_slot['momentary_ease'] = True
+                    ms_slot['residual_tension'] = False
+                    lc_slot['momentary_ease'] = {'observed_round': cur_act_ms, 'origin': 'activated'}
+                    lc_slot.pop('residual_tension', None)
 
 
 _SCENE_RESIDUE_TABLE = {
@@ -3008,6 +3104,7 @@ def build_scene_entry_snapshot(root, location, cast, weekday='', clock=None, dir
                 lbl = str(ph.get('label') or '').strip()
                 if lbl:
                     hot_clock_by_owner[owner] = lbl
+    mind_src = npc_mind if isinstance(npc_mind, dict) else {}
     out = {}
     for name in target_cast:
         if name not in save_store.NPC_MIND_TARGETS:
@@ -3015,8 +3112,27 @@ def build_scene_entry_snapshot(root, location, cast, weekday='', clock=None, dir
         base = _SCENE_RESIDUE_TABLE.get((name, location, slot)) or _SCENE_RESIDUE_GENERIC_BY_CHAR.get(name)
         if not base:
             continue
+        notes_res = []
         if name in hot_clock_by_owner:
-            base = f'{base}（心头正压着「{hot_clock_by_owner[name]}」的余波）'
+            notes_res.append(f'心头正压着「{hot_clock_by_owner[name]}」的余波')
+        cm = mind_src.get(name) if isinstance(mind_src.get(name), dict) else {}
+        if cm:
+            cm_res = int(cm.get('resentment') or 0)
+            cm_mood = str(cm.get('mood') or '').strip() if int(cm.get('mood_ttl') or 0) > 0 else ''
+            cm_shift = str(cm.get('last_shift_kind') or '').strip()
+            cm_rec = int(cm.get('recover_left') or 0)
+            if cm_res >= 55:
+                notes_res.append({'沈知韫': '神色冷峻如霜，抬眼见你时明显带着上位者的戒备与冷封', '苏婉青': '见你进门下意识攥紧无名指婚戒，身姿微僵流露躲避防备', '徐念薇': '黑眸极淡地扫过来，冷白肩线绷直透出清晰疏离'}.get(name, '眼底戒备甚重，透出明显冷淡疏离'))
+            elif cm_res >= 30:
+                notes_res.append({'沈知韫': '眉眼微敛压着先前摩擦后的余怒，口风冷硬疏离', '苏婉青': '指尖轻捏杯沿避开直视，神色间藏着委屈戒心', '徐念薇': '唇线微抿带着被冒犯后的冷淡刺意，未肯先开口'}.get(name, '眉间尚存未消芥蒂，见你时神色微绷'))
+            elif cm_shift == 'coy_fluster':
+                notes_res.append('耳根仍残留先前嘴硬动摇后的微热，见你走进视线不由微偏半寸')
+            elif cm_rec > 0:
+                notes_res.append('强端镇定却在眼尾留着一丝被刺痛后的脆弱，余光悄悄留意你的态度')
+            if cm_mood:
+                notes_res.append(f'余绪：{cm_mood[:24]}')
+        if notes_res:
+            base = f'{base}（{"；".join(notes_res[:2])}）'
         out[name] = base
     return out
 
@@ -3472,8 +3588,13 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         if locs and location not in locs:
             continue
         req_cast = beat.get('required_cast') or []
+        _beat_allows_strained = bool(int(beat.get('min_resentment', 0) or 0) > 0 or beat.get('requires_recover_window'))
         if is_heroine_beat and blocked.intersection(req_cast):
-            continue
+            if not _beat_allows_strained or any(
+                {'玩家暂停', '空间', '接触'}.intersection((((state or {}).get('npc_mind') or {}).get(c) or {}).get('relations', {}).get('pending', {}))
+                for c in req_cast
+            ):
+                continue
         if any(c not in cast for c in req_cast):
             continue
         is_door_catch = _is_door_catch_beat(beat)
@@ -3515,6 +3636,10 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         min_ih = int(beat.get('min_inter_heroine', 0) or 0)
         req_tipsy = bool(beat.get('requires_tipsy', False))
         req_vis_trace = bool(beat.get('requires_visible_trace', False))
+        min_res_b = int(beat.get('min_resentment', 0) or 0)
+        max_res_b = int(beat.get('max_resentment', 100) if beat.get('max_resentment') is not None else 100)
+        req_coy_dis = bool(beat.get('requires_coy_dissonance', False))
+        req_rec_win = bool(beat.get('requires_recover_window', False))
         gate_target_names = [c for c in req_cast if c in char_stats]
         if (min_aff > 0 or max_sha < 100 or min_des > 0 or min_dep > 0 or min_pas > 0 or req_unrel or req_private_urge or req_hormone_phases):
             if not gate_target_names:
@@ -3579,6 +3704,28 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 for c in tr_targets
             ):
                 continue
+        if min_res_b > 0 or max_res_b < 100 or req_coy_dis or req_rec_win:
+            mind_dir = (state or {}).get('npc_mind') or {}
+            ms_dir = (state or {}).get('micro_states') or {}
+            m_targets = gate_target_names or heroines_here
+            if not m_targets:
+                continue
+            m_ok = False
+            for cname in m_targets:
+                cm_d = mind_dir.get(cname) if isinstance(mind_dir.get(cname), dict) else {}
+                res_d = int(cm_d.get('resentment') or 0)
+                if res_d < min_res_b or res_d > max_res_b:
+                    continue
+                if req_coy_dis:
+                    cd_d = bool(((ms_dir.get(cname) or {}).get('confusion_debt')) or str(cm_d.get('last_shift_kind') or '') == 'coy_fluster')
+                    if not cd_d:
+                        continue
+                if req_rec_win and int(cm_d.get('recover_left') or 0) <= 0:
+                    continue
+                m_ok = True
+                break
+            if not m_ok:
+                continue
         req_seed = beat.get('requires_seed')
         if req_seed and req_seed not in all_seed_ids:
             continue
@@ -3616,6 +3763,8 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             w *= 2.80
         if req_hormone_phases:
             w *= 1.25
+        if min_res_b > 0 or req_coy_dis or req_rec_win:
+            w *= 1.30
 
         if is_heroine_beat:
             # A bystander cannot raise the tier of a shared incident.
@@ -5755,7 +5904,7 @@ def _relation_facts(messages, room, building, facts):
                 add('rupture',who,topic)
             else:
                 if not re.search('别|拒绝|没|不|未|希望|将来|以后会|会不会|下次再|醉|被迫|勉强|无意识|反射|吓|害怕|被要求',clause):
-                    if re.search('谢谢你给我留了空间|确认.*给她留了空间|我休息好了.*可以聊|按她要求.*独处后主动回来',clause):
+                    if re.search('谢谢你给我留了空间|确认.*给她留了空间|我休息好了.*可以聊|按她要求.*独处后主动回来|已经静好了|缓过来了|可以说话了|可以谈了|不用避着我了',clause):
                         add('repair',who,'空间')
                     elif kind=='dialogue' and re.search('(?:可以|愿意|想|能)(?:重新|再)?(?:牵手|接触|碰我的手|碰我|靠近些|靠过来)', clause):
                         add('repair',who,'接触')
@@ -8991,6 +9140,10 @@ def apply_staged(store,engine,stage,body,files,parsed):
             mind_updates=de_obj.get('mind_updates') if kind=='action' else None,
             facts=facts, source_round=runtime['memory_round'],
             resting_in_afterglow=intimate_meta.get('natural_recovery',{}),
+            aftercare_healed=intimate_meta.get('aftercare_healed') or (),
+            moved_now=moved_now,
+            climax_heroines=intimate_meta.get('climax_heroines') or (),
+            just_unlocked_caps=((st_final.get('mechanics') or {}).get('just_unlocked_depravity_caps') or {}),
             active_cast=present_actors if kind=='action' else active_cast,
             overnight=(parsed['sleep']['kind']=='overnight'),
             day_crossed=crossed,
