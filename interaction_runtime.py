@@ -1266,6 +1266,12 @@ def view(store, files=None):
             'acute_shame_active': bool(ac_val_v >= 45),
             'pregnancy_stage': stage,
             'creampie_count': int(hpanel.get('内射', 0) or 0),
+            'imprint_tier': (4 if int(hpanel.get('内射', 0) or 0) >= 12 else (3 if int(hpanel.get('内射', 0) or 0) >= 6 else (2 if int(hpanel.get('内射', 0) or 0) >= 3 else (1 if int(hpanel.get('内射', 0) or 0) >= 1 else 0)))),
+            'cocoon_active': bool(engine.has_active_cocoon_buff(bundle_state, hname)),
+            'scare_resolved_count': sum(
+                1 for r in ((mech.get('physiology_history') or {}).get(hname) or ())
+                if isinstance(r, dict) and r.get('kind') == 'resolve'
+            ),
             'unrelieved_streak': int(counters_map.get(f'空耗_连续未纾解_{hname}', 0) or 0),
             'masturbation_trace': int(trace_map.get(hname, 0) or 0),
             'fluid_lock_turns': fl_turns,
@@ -1331,6 +1337,10 @@ def view(store, files=None):
     social_insight_hints = {}
     proposals = {}
     room = save_store.room_actors(intl_snap, cast)
+    has_remedy_v = any(
+        isinstance(it, dict) and it.get('catalog_id') == 'SHOP-038' and int(it.get('quantity', 1) or 0) > 0
+        for it in ((bundle_state.get('items') or {}).get('active') or ())
+    )
     for hn in save_store.HEROINES:
         hp_v = bundle_state['panels'][hn]
         mind_v = bundle_state['npc_mind'][hn]
@@ -1341,7 +1351,9 @@ def view(store, files=None):
             host_charm=host_charm_val, host_biz=bundle_state['panels']['系统宿主']['商业嗅觉'],
             room=room, mind=mind_v, mechanics=mech, intimate=intl_snap, location=location,
             clock=bundle_state['runtime'].get('clock'), weekday=weekday,
-            host_energy=bundle_state['panels']['系统宿主']['体力'], desire=hp_v.get('欲望', 0), orgasm=hp_v.get('高潮', 0))
+            host_energy=bundle_state['panels']['系统宿主']['体力'], desire=hp_v.get('欲望', 0), orgasm=hp_v.get('高潮', 0),
+            pregnancy_stage=physiology[hn]['pregnancy_stage'], hormone_phase=physiology[hn]['hormone_phase'],
+            has_remedy_item=has_remedy_v)
         plan['learning'] = engine.body_learning(intl_snap,hn,hp_v['被动'],plan.get('can_suggest',False) and not tp_v['public_mask_active'] and bundle_state['panels']['系统宿主']['体力']>0 and intl_snap['host_phys']['vigor']>0)
         intl_snap['body_cues'][hn] = [cid for cid in intl_snap['body_cues'][hn]
             if engine._cue_allowed(intl_snap,hn,save_store.HEROINE_BODY_CUE_INDEX[cid])]
@@ -3665,6 +3677,13 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 effective_state.get('intimate'),
                 cast,
                 intimate_active=intl_active_mat,
+            ),
+            'creampie_tiers': vd.build_heroine_creampie_voice_tiers(
+                effective_state.get('panels'),
+                effective_state.get('buffs'),
+                effective_state.get('physiology'),
+                cast,
+                privacy=str((effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
             ),
             **({'aux_custom_rules': aux_custom_rules} if aux_custom_rules else {}),
         },

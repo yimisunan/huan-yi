@@ -4927,7 +4927,7 @@ def _target_item_result(engine, op, item, messages, present, facts):
                 continue
             for c in re.split('[。！？；\n]',m['text']):
                 if (not engine._NOT_FACT.search(c) and not re.search('没有|未|拒绝|不想',c)
-                        and any(k in c for k in (item['id'],item['name'].split('（')[0]))
+                        and any(k and k in c for k in (item['id'], item['name'].split('（')[0], spec.get('name', '')))
                         and re.search('用上|使用了|捻碎|捏碎|启用|启动|激活|布下|贴上|喝下|服下|张开|扫过|掠过|透视|对准|照向|贴近|轻叩|按压|触发|晃动|开启|释放',c)):
                     return None
         return dict(item_id=op['item_id'],item_name=item['name'],target=target,target_object=target_object,result='unconfirmed')
@@ -4948,7 +4948,7 @@ def _target_item_result(engine, op, item, messages, present, facts):
         outcome['result']='refused'
         return outcome
     item_keys = tuple(dict.fromkeys(k for k in (item_name, item.get('id', ''), base_name) if k))
-    m_tail = re.search(r'(热敷贴|暖贴|滴露|蜜露|秘油|香烛|眼罩|丝带|冰酒|凝膏|凝露|凝胶|薄片|微珠|微晶|喷雾|香囊|秘戒|药剂)$', base_name)
+    m_tail = re.search(r'(热敷贴|暖贴|滴露|蜜露|秘露|秘油|香烛|眼罩|丝带|冰酒|凝膏|凝露|凝胶|薄片|微珠|微晶|喷雾|香囊|秘戒|药剂)$', base_name)
     item_ref_keys = item_keys + ((m_tail.group(1),) if (m_tail and m_tail.group(1) not in item_keys) else ())
     refuse_re = re.compile(r'拒绝|不要|不必|不用|推开|不喝|没喝|没用|不肯|摇头|别用|别碰|挡开|避开')
     item_refuse_cue_re = re.compile(r'这药|这油|这露|这酒|这东西|这个道具|别涂|别抹|别滴|别喝|不喝|没喝|没用|别用')
@@ -6029,7 +6029,14 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
                      engine._event_tag('DEPRAVITY_03'),engine._event_tag('HOST_04')}:
             if not release or limit < 4:
                 continue
-            if tag == engine._event_tag('SHAME_05') and not any(re.search('外射|射在.{0,6}(?:脸|身上|体表)',r['evidence']) for r in touch):
+            if tag == engine._event_tag('SHAME_05') and not any(
+                r.get('stim') == 'external'
+                or re.search(
+                    r'外射|射在了?[^\n。！？]{0,14}(?:脸|身上|体表|腿根|大腿|腿间|腿侧|小腹|腹部|肚脐|胸口|双乳|乳沟|胸脯|酥胸|后背|腰|臀|唇瓣|嘴角|手心|丝袜|裙摆|体外|外面)',
+                    r['evidence'],
+                )
+                for r in touch
+            ):
                 continue
             if tag != engine._event_tag('SHAME_05') and not any(engine.internal_release(r) for r in touch):
                 continue
@@ -7328,7 +7335,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
                             'name': pb['name'],
                             'effect_id': pb['effect_id'],
                             'washable': op_item.get('catalog_id')=='SHOP-009',
-                            'modifier': {'SHOP-013':'blindfold','SHOP-018':'wine'}.get(op_item.get('catalog_id')),
+                            'modifier': {
+                                'SHOP-013': 'blindfold',
+                                'SHOP-018': 'wine',
+                                'SHOP-038': 'scare_remedy',
+                                'SHOP-039': 'invisible_cocoon',
+                            }.get(op_item.get('catalog_id')),
                             'domain': domain,
                             'tier': pb['tier'],
                             'turns': eff_turns + 1,
@@ -7350,6 +7362,14 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                 raise rr.RoundError('人物道具缺少已核实的在场对象')
                             mounted=engine.upsert_state_buff(st_op,'actor',op_target,base_spec,clock=parsed['clock'])
                             mounted_this_turn_buff_keys.add(('actor',op_target,save_store.buff_source_key(mounted)))
+                            if base_spec.get('modifier') == 'scare_remedy':
+                                engine.resolve_pregnancy_scare(
+                                    st_op, op_target,
+                                    int((parsed.get('clock') or {}).get('day') or 1),
+                                    runtime['action_index'] + 1,
+                                    source='remedy_item',
+                                    calc_notes_out=ev_calc_notes,
+                                )
                             op_dirty = True
             if op_dirty:
                 save_store.save_bundle(stage, st_op, ly_op)
@@ -7433,7 +7453,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             privacy=eff_privacy,body_acts=resolved_body_acts,
             action_category=value.get('category'),
             effective_progress=bool((value.get('conditions') or {}).get('effective_progress')),
-            action_index=action, messages=body['messages'], release_proofs=engine.release_measures(facts),
+            action_index=action, messages=body['messages'], release_proofs=engine.release_measures(facts, state=st_lc_pre),
             restart_targets=(participants if not parsed['interruption'] and not moved_now and parsed['sleep']['kind']=='none'
                              and not any(r['kind']=='stop' for r in facts) else set()),
             climax_held_targets=parsed.get('climax_held_targets'),
@@ -8340,17 +8360,42 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 audience &= {'徐志北',owner} | {x['observer'] for x in seen if x['heroine']==owner}
             scene_known_by = [a for a in scene_known_by if a in audience]
         # Private results have their own audience. Ordinary memory always adds the host.
+        phys_hist_final = st_final['mechanics']['physiology_history']
+        phys_owners_involved = [
+            owner for owner, rows in phys_hist_final.items()
+            if owner in prose_joined or owner in str(mem_payload) or any(r['round']==runtime['action_index'] for r in rows)
+        ]
+        resolved_owners_now = {
+            owner for owner in phys_owners_involved
+            if any(r['round'] == runtime['action_index'] and r.get('kind') == 'resolve' for r in phys_hist_final.get(owner, ()))
+        }
         if save_store.PHYS_RESULT.search(prose_joined):
-            for owner, rows in st_final['mechanics']['physiology_history'].items():
-                if owner in prose_joined or any(r['round']==runtime['action_index'] for r in rows):
-                    scene_known_by = [v for v in scene_known_by if save_store.physiology_status(st_final,owner,v)=='confirmed']
+            for owner in phys_owners_involved:
+                if owner in resolved_owners_now:
+                    scene_known_by = [v for v in scene_known_by if v in ('徐志北', owner)]
+                else:
+                    scene_known_by = [v for v in scene_known_by if save_store.physiology_status(st_final, owner, v) == 'confirmed']
         if save_store.PHYS_RESULT.search(str(mem_payload)):
-            mem_payload = dict(mem_payload)
-            if save_store.PHYS_RESULT.search(mem_payload.get('fact') or ''):
-                mem_payload.update(fact='',tags=[])
-            mem_payload['anchor_ops'] = [op for op in mem_payload.get('anchor_ops') or [] if not save_store.PHYS_RESULT.search(str(op))]
-            if save_store.PHYS_RESULT.search(str(mem_payload.get('chronicle_digest'))):
-                mem_payload['chronicle_digest'] = None
+            host_proven_all = bool(phys_owners_involved) and all(
+                (owner in resolved_owners_now) or (save_store.physiology_status(st_final, owner, '徐志北') == 'confirmed')
+                for owner in phys_owners_involved
+            )
+            if host_proven_all:
+                for owner in phys_owners_involved:
+                    if owner in resolved_owners_now:
+                        scene_known_by = [v for v in scene_known_by if v in ('徐志北', owner)]
+                    else:
+                        scene_known_by = [
+                            v for v in scene_known_by
+                            if v == '徐志北' or save_store.physiology_status(st_final, owner, v) == 'confirmed'
+                        ]
+            else:
+                mem_payload = dict(mem_payload)
+                if save_store.PHYS_RESULT.search(mem_payload.get('fact') or ''):
+                    mem_payload.update(fact='', tags=[])
+                mem_payload['anchor_ops'] = [op for op in mem_payload.get('anchor_ops') or [] if not save_store.PHYS_RESULT.search(str(op))]
+                if save_store.PHYS_RESULT.search(str(mem_payload.get('chronicle_digest'))):
+                    mem_payload['chronicle_digest'] = None
         ms_final=save_store.record_memory_turn(
             ms_final,
             fact=mem_payload.get('fact',''),

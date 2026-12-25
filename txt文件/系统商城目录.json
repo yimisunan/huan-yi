@@ -1129,6 +1129,47 @@
         "public_ok": false,
         "wear_prompt_hint": "哑光软皮支配头套紧裹面庞，呼吸热气在皮罩内回荡，出声闷哑破碎且颈扣受制"
       }
+    },
+    {
+      "id": "SHOP-038",
+      "name": "深渊调息秘露",
+      "shelf": "concierge",
+      "tier": "high",
+      "grade": "T3",
+      "category": "daily",
+      "usage_mode": "consumable_target",
+      "pack_qty": 1,
+      "price": 85,
+      "type": "临时性（消耗品）",
+      "desc": "私密渠道特调温养秘露，私下予她服下可即时化解早孕惊魂与周期不安、恢复气血元气。",
+      "duration": "无",
+      "expire_rule": "消耗归零后归档",
+      "system_effect": "buff:深渊调息:2:L1:medical:actor:私下服用可即时化解早孕惊魂与周期不安、恢复气血元气。",
+      "giftable": false,
+      "max_per_save": 5
+    },
+    {
+      "id": "SHOP-039",
+      "name": "无形承欢薄茧",
+      "shelf": "abyss",
+      "tier": "high",
+      "grade": "T4",
+      "category": "sensual",
+      "usage_mode": "consumable_target",
+      "pack_qty": 3,
+      "price": 165,
+      "type": "临时性（消耗品）",
+      "desc": "深渊秘制无感法则薄茧，宿主开启后生机截留并化作深渊种印余温，无套内射仍留体液锁且免后患。",
+      "duration": "无",
+      "expire_rule": "消耗归零后归档",
+      "system_effect": "buff:无形薄茧:4:L3:stealth:host:生机截留化作深渊种印余温，无套内射留体液锁且免后患。",
+      "giftable": false,
+      "max_per_save": 5,
+      "unlock_req": {
+        "min_max_depravity": 25,
+        "min_any_affection": 65,
+        "mode": "any"
+      }
     }
   ]
 }

@@ -3428,14 +3428,16 @@ _MALE_DIRECT_STIM_SERVICE_RE = re.compile(
     r'(?:鸡巴|肉棒|龟头|阳具|性器|肉柱)[^\n。！？]{0,10}(?:被含|被舔|被吮|被握|被撸|被套弄|被夹|被踩|被蹭|磨蹭|埋进(?:胸|双乳|乳沟)|抵在(?:唇|嘴|足心|脚心|胸))'
 )
 _MALE_DIRECT_STIM_CORE_RE = re.compile(
-    r'内射|外射|射进.{0,8}(?:体内|深处|里面)|射在.{0,5}体内|素股|抽插|顶弄|深处撞击|整根(?:没入|进出|顶|插|操)|'
+    r'内射|外射|射进.{0,8}(?:体内|深处|里面|子宫|花心|宫口)|射在.{0,6}(?:体内|深处|子宫|花心|宫口)|'
+    r'(?:灌进|灌入|灌满|射满|倾泻进|注入|涌入)[^\n。！？]{0,10}(?:体内|深处|里面|子宫|花心|花穴|小穴|宫口|嫩逼)|'
+    r'素股|抽插|顶弄|深处撞击|整根(?:没入|进出|顶|插|操)|'
     r'(?:插入|插进|顶进|捅进|操进|肏进|干进)[^\n。！？]{0,8}(?:体内|深处|花穴|花径|花心|花瓣|湿热|小穴|穴口|骚逼|嫩逼|逼)|'
     r'进入(?![^\n。！？]{0,8}(?:花园|花房|花店|花坛|走廊|通道|大厅|客厅|房间|画室|卧室|书房|公司|院子|电梯|会议室|办公室|商场|楼))[^\n。！？]{0,8}(?:体内|花穴|花径|花心|湿热|小穴|穴口|骚逼|嫩逼|逼|(?:她|身体|腿间|私处)[^\n。！？]{0,4}深处)|'
     r'(?:鸡巴|肉棒|龟头|阳具|肉柱)[^\n。！？]{0,10}(?:顶进|插进|操进|捅进|没入|抵住|进出|抽插|埋进|撞|操|肏)|'
     r'(?:顶到|顶住|顶入|顶进|顶|插了进|插在|插到|探入|探进|探上|探到|探向|抵进|刺入|挺入|挺进|没入|塞入|塞进|埋进|捣进|戳进|狠操|猛操|狠插|猛插|狂插|操弄|抽送|捅到|撞击|冲撞|顶撞)[^\n。！？]{0,8}(?:小穴|穴口|穴内|穴里|穴壁|穴肉|花心|花穴|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼|阴唇|花唇|阴户|阴道|体内|深处)'
 )
 _NON_PENILE_CORE_TOOL_RE = re.compile(r'手指|指尖|指腹|食指|中指|无名指|舌尖|舌头|唇舌|按摩棒|震动棒|跳蛋|假阳具|情趣棒|道具|玩具')
-_EXPLICIT_PENILE_RE = re.compile(r'鸡巴|肉棒|龟头|阳具|肉柱|分身|整根|内射|外射|射进|射在|素股')
+_EXPLICIT_PENILE_RE = re.compile(r'鸡巴|肉棒|龟头|阳具|肉柱|分身|整根|内射|外射|射进|射在|射满|灌进|灌入|灌满|倾泻进|精液|白浊|素股')
 _MALE_EXTERNAL_RELEASE_RE = re.compile(
     r'(?:外射|射在了?|射了.{0,4}一身|射满|喷洒在了?|浇在了?|溅在了?)[^\n。！？]{0,14}'
     r'(?:腿根|大腿|腿间|腿侧|小腹|腹部|肚脐|胸口|双乳|乳沟|胸脯|酥胸|后背|腰间|腰侧|臀|翘臀|脸颊|脸上|唇瓣|嘴角|手心|丝袜|裙摆|体外|外面)'
@@ -4781,7 +4783,8 @@ def _compute_orgasm_mult(
     edge_bonus = 0.15 if h_edge >= 3 else (0.10 if h_des >= 85 else 0.0)
     h_vig = 100 if host_vigor is None else int(host_vigor)
     vigor_penalty = -0.15 if h_vig < 15 else 0.0
-    creampie_bonus = 0.05 if int(creampie_count or 0) >= 3 else 0.0
+    cp_n_om = int(creampie_count or 0)
+    creampie_bonus = 0.12 if cp_n_om >= 12 else (0.08 if cp_n_om >= 6 else (0.05 if cp_n_om >= 3 else 0.0))
     acute_shame_bonus = 0.06 if int(acute_shame or 0) >= 40 else 0.0
     s_org = max(0, int(session_orgasms or 0))
     multi_orgasm_bonus = 0.20 if s_org >= 2 else (0.12 if s_org >= 1 else 0.0)
@@ -5470,7 +5473,9 @@ def compute_tension_profile(
 
 
 def relation_options(name, profile, *, affection, shame, depravity, passive, energy,
-                     privacy, room, mind, mechanics, intimate, location='', clock=None, weekday='', host_energy=100, host_charm=70, host_biz=0, desire=0, orgasm=0):
+                     privacy, room, mind, mechanics, intimate, location='', clock=None, weekday='',
+                     host_energy=100, host_charm=70, host_biz=0, desire=0, orgasm=0,
+                     pregnancy_stage='none', hormone_phase='', has_remedy_item=False):
     """Finite, editable invitations. No choice or NPC answer is settled here."""
     su = name == '苏婉青'
     aff_cap = (95 if mechanics.get('su_affection_85_unlocked') else 85) if su else 100
@@ -5699,6 +5704,10 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
         elif clear:
             hint += '，私下安排需天平达到 +16 或堕落达到 30'
     if private and not conflict and not restrained and not ending and not profile['tipsy_active'] and energy >= 35:
+        if pregnancy_stage in ('observed', 'confirmed'):
+            offer('scare_check', '陪同私密核验', '压低声音揽住她微颤的肩头，提议陪她私下核实身体状况，绝不让外人知情')
+            if has_remedy_item:
+                offer('scare_remedy_hint', '递上调息秘露 · 善后', '取出随身备好的深渊调息秘露轻递到她唇边，低声承诺替她妥善化解这场风波')
         if (intimate.get('withdrawal_tracker',{}).get(name) or {}).get('turns'):
             offer('check_again','问她还想继续吗','询问刚才的事还想不想继续，等她回答')
         elif intimate.get('scene_active') and name in intimate.get('session_participants',[]):
@@ -5706,6 +5715,8 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
                 offer('edge_release_push', '顺势放行 · 破堤', '不再刻意吊着她，收紧节奏顺势将她彻底推过临界边缘')
             if int(orgasm or 0) >= 75 and int(host.get('climax', 0) or 0) >= 75 and not host.get('refractory'):
                 offer('sync_climax_push', '同频冲刺 · 共赴', '扣紧她的腰身贴近喘息，配合彼此濒临失守的频率一起推向顶峰')
+            if hormone_phase == '排卵高欲期':
+                offer('fertile_risk_push', '趁排卵期深推', '贴近她滚烫耳侧低语点破此刻正是她最敏感危险的时段，故意试探她敢不敢毫无阻隔地承接到底')
             offer('maintain','维持并微调','稳住当下贴合的节奏，顺着她的呼吸细微试探')
             offer('shift','换个支点','换个更贴近省力的姿势，试探她防线的松动')
             if abs(control)<16:
@@ -6296,12 +6307,39 @@ def pregnancy_roll(seed, who, turn, seq):
 
 
 def internal_release(row):
+    ev = row['evidence']
     return (release_fact(row) and row.get('stim') == 'core'
-            and not re.search('外射|射进.{0,4}(?:口|嘴|套)|射在.{0,4}(?:体外|脸)', row['evidence'])
-            and bool(re.search('内射|射进.{0,8}(?:体内|深处|里面)|射在.{0,5}体内', row['evidence'])))
+            and not re.search(r'外射|射进.{0,4}(?:口|嘴|套)|射在.{0,4}(?:体外|脸|腿|腹|胸|乳|臀|背|手|袜|裙)', ev)
+            and bool(re.search(
+                r'内射|射进.{0,8}(?:体内|深处|里面|子宫|花心|宫口)|射在.{0,6}(?:体内|深处|子宫|花心|宫口)|'
+                r'(?:灌进|灌入|灌满|射满|倾泻进|注入|涌入)[^\n。！？]{0,10}(?:体内|深处|里面|子宫|花心|花穴|小穴|宫口|嫩逼)',
+                ev,
+            )))
 
 
-def release_measures(facts):
+_COCOON_BUFF_RE = re.compile(r'无形薄茧|薄茧|生机.*截留|避孕')
+
+
+def has_active_cocoon_buff(state, heroine=None):
+    """Check whether host or heroine holds an active cocoon/contraceptive buff."""
+    if not isinstance(state, dict):
+        return False
+    buffs_box = state.get('buffs') or {}
+    cands = list(buffs_box.get('host') or [])
+    if heroine and heroine in save_store.HEROINES:
+        cands.extend((buffs_box.get('actors') or {}).get(heroine) or [])
+    for b in cands:
+        if not isinstance(b, dict) or int(b.get('turns') or 0) <= 0:
+            continue
+        if b.get('modifier') == 'invisible_cocoon':
+            return True
+        blob = f"{b.get('name') or ''} {b.get('effect') or ''}"
+        if _COCOON_BUFF_RE.search(blob):
+            return True
+    return False
+
+
+def release_measures(facts, *, state=None):
     # One physical event can produce several region facts and both first/regular tags.
     result, seen = {}, set()
     for r in facts:
@@ -6313,9 +6351,10 @@ def release_measures(facts):
             continue
         seen.add(key)
         text = r['evidence']
-        protected = bool(re.search('戴着套|戴好(?:了)?避孕套|全程戴套|已采取避孕措施|避孕措施生效|薄茧生效|生机已截留', text)
-                         and not re.search('破裂|破了|失效|脱落|摘下|取下', text))
-        result.setdefault(h, []).append(protected)
+        prose_protected = bool(re.search('戴着套|戴好(?:了)?避孕套|全程戴套|已采取避孕措施|避孕措施生效|薄茧生效|生机已截留', text)
+                               and not re.search('破裂|破了|失效|脱落|摘下|取下', text))
+        buff_protected = has_active_cocoon_buff(state, h) if state is not None else False
+        result.setdefault(h, []).append(bool(prose_protected or buff_protected))
     return result
 
 
@@ -6355,52 +6394,216 @@ def process_pregnancy_rng(shame_events, memory_file=None, *, current_day=None, s
     return {}
 
 
-def advance_physiology(state, day, turn, messages=(), present=()):
+def resolve_pregnancy_scare(state, who, day, turn, *, source='remedy_item', calc_notes_out=None):
+    """Atomically resolve an active pregnancy scare or early pregnancy, restoring cycle/stamina and granting accomplice payoff."""
+    if not isinstance(state, dict) or who not in save_store.HEROINES:
+        return False
+    mech = state.setdefault('mechanics', save_store.default_mechanics())
+    rows = mech.setdefault('physiology_history', {h: [] for h in save_store.HEROINES}).setdefault(who, [])
+    panel = (state.get('panels') or {}).get(who)
+    if not isinstance(panel, dict):
+        return False
+    latent_map = mech.setdefault('pregnancy_latent_until', {h: 0 for h in save_store.HEROINES})
+    active_scare = bool(
+        panel.get('怀孕')
+        or int(latent_map.get(who) or 0) > 0
+        or save_store.physiology_status(state, who, who) in ('observed', 'confirmed')
+        or save_store.physiology_status(state, who, '徐志北') in ('observed', 'confirmed')
+    )
+    if not active_scare:
+        return False
+    turn_i = max(1, int(turn or 1))
+    day_i = max(1, int(day or 1))
+    if any(r.get('round') == turn_i and r.get('kind') == 'resolve' for r in rows):
+        return False
+    next_seq = max((int(r.get('seq') or 0) for r in rows if r.get('round') == turn_i), default=-1) + 1
+    rows.append(dict(kind='resolve', day=day_i, round=turn_i, seq=next_seq))
+    panel['怀孕'] = False
+    latent_map[who] = 0
+    intl_r = state.setdefault('intimate', save_store.default_intimate())
+    ctrl_map = intl_r.setdefault('control', dict(save_store.DEFAULT_HEROINE_CONTROL))
+    ctrl_gain = 8 if who == '沈知韫' else 6
+    old_ctrl = int(ctrl_map.get(who, save_store.DEFAULT_HEROINE_CONTROL.get(who, -30)) or 0)
+    ctrl_map[who] = max(-100, min(100, old_ctrl + ctrl_gain))
+    dep_caps = mech.get('depravity_unlocked_caps') or {}
+    saved_cap = int(dep_caps.get(who, 30) or 30)
+    cur_dep = int(panel.get('堕落') or 0)
+    new_dep = min(100, min(saved_cap, cur_dep + 6)) if cur_dep <= saved_cap else cur_dep
+    dep_gain = max(0, new_dep - cur_dep)
+    if dep_gain > 0:
+        panel['堕落'] = new_dep
+        shame_cap = max(0, 100 - int(new_dep * 0.6))
+        if int(panel.get('羞耻') or 0) > shame_cap:
+            panel['羞耻'] = shame_cap
+    src_label = '深渊调息秘露' if source == 'remedy_item' else '私密善后'
+    dep_txt = f'、堕落+{dep_gain}' if dep_gain > 0 else '（堕落已达当前阶梯上限）'
+    _append_calc_note(
+        calc_notes_out, 'physiology', who,
+        f'{who} 经{src_label}完成险孕善后：周期与体力上限恢复，险孕共犯主导+{ctrl_gain}{dep_txt}',
+        'milestone',
+    )
+    return True
+
+
+_PHYS_NEG_RE = re.compile(
+    r'未曾|并未|没有|没去|没做|没看|没告诉|没说|没来得及|不是|不会|不敢|不能|不要|拒绝|别|'
+    r'还要|准备|计划|打算|差点|险些|如果|假如|假设|倘若|或许|可能|以为|以为自己|以为她|'
+    r'想|要是|听说|回忆|曾经|上次|闺蜜|别人|梦里|担心|害怕|会不会|是不是|有没有|明天|改天|[?？]'
+)
+_PHYS_DELAY_RE = re.compile(r'(?:生理期|月经|经期|例假|大姨妈)(?:[^，,。；！\n]{0,6})?(?:推迟|延迟|晚了|没来|异常)')
+_PHYS_TEST_RE = re.compile(r'(?:做了|完成了?|进行了|接受了|验了|测了)[^，,。；！\n]{0,6}(?:验孕|早孕检查|妊娠检测|验孕检测|验孕检查|孕检|试纸)')
+_PHYS_LEARN_RE = re.compile(
+    r'(?:读完了?|看过了?|看完了?|看了|看了一眼|拿到并看了|拿到[^，,。；！\n]{0,6}看|看到了?|盯着|得知了?|确认了?)[^，,。；！\n]{0,12}(?:验孕|妊娠|早孕)(?:报告|结果|单|试纸)'
+    r'|(?:验孕|妊娠|早孕)(?:报告|结果|单|试纸)[^。；！\n]{0,16}(?:看了|看了一眼|读了|读完|确认|显示|写着|赫然|两道杠|阳性|怀孕)'
+)
+_PHYS_PROSE_RESOLVE_RE = re.compile(
+    r'(?:服下了?|喝下了?|饮下了?|用完了?|用过了?)[^，,。；！\n]{0,10}(?:深渊调息|调息秘露|善后药|秘露)'
+    r'|(?:私诊|私下)[^，,。；！\n]{0,10}(?:调息善后|处理妥当|妥善化解|解除危象|善后处理|化解了险孕)'
+    r'|(?:复查|复检|检查)确认(?:只是虚惊一场|并未受孕|已无大碍|险孕已解)'
+)
+_PHYS_VIEWER_ALIASES = {
+    '沈知韫': ('沈知韫', '知韫'),
+    '苏婉青': ('苏婉青', '婉青'),
+    '徐念薇': ('徐念薇', '念薇'),
+    '徐志北': ('徐志北', '志北', '你'),
+    '徐承邺': ('徐承邺', '承邺'),
+}
+
+
+def advance_physiology(state, day, turn, messages=(), present=(), *, calc_notes_out=None):
     """Only a completed action in narrated order may change an observer's knowledge."""
     mech = state['mechanics']
     present = set(present or ()) | {'徐志北'}
     for who, rows in mech['physiology_history'].items():
+        active_rows = save_store._active_physiology_rows(rows)
         due = mech['pregnancy_latent_until'][who]
         ready = bool(due and day >= due)
-        if ready and not any(r['kind']=='ready' for r in rows):
+        if ready and not any(r['kind']=='ready' for r in active_rows):
             rows.append(dict(kind='ready', day=due, round=turn, seq=0))
+            active_rows = save_store._active_physiology_rows(rows)
         if who not in present:
             continue
         seq = 0
+        who_pat = '(?:' + '|'.join(re.escape(a) for a in _PHYS_VIEWER_ALIASES.get(who, (who,))) + ')'
         for msg in messages:
-            if msg.get('kind') not in ('action', 'narration'):
+            mkind = msg.get('kind')
+            if mkind not in ('action', 'narration', 'dialogue'):
                 continue
-            text = re.sub(r'“[^”]*”|「[^」]*」|"[^"]*"', '', msg.get('text') or '')
-            for clause in re.split(r'[。；！\n]', text):
-                seq += 1
-                if _NOT_FACT.search(clause) or re.search('未|没|不|拒绝|别|还要|准备|计划|打算|如果|假如|可能|想|要是|听说|回忆|曾经|[?？]', clause):
+            speaker = str(msg.get('speaker') or '').strip()
+            raw_text = str(msg.get('text') or '')
+            if mkind == 'dialogue':
+                if speaker != who:
                     continue
-                clause = clause.strip()
-                if msg.get('kind') == 'action' and msg.get('speaker') == who:
+                for clause in re.split(r'[。；！\n]', raw_text):
+                    seq += 1
+                    clause = clause.strip()
+                    if not clause or _NOT_FACT.search(clause) or _PHYS_NEG_RE.search(clause):
+                        continue
+                    # 1. Dialogue observe (self-report of delayed period)
+                    if _PHYS_DELAY_RE.search(clause) and not re.search(r'(?:她|沈知韫|苏婉青|徐念薇)(?:的)?(?:生理期|月经|经期)', clause):
+                        targets_obs = [who]
+                        if '徐志北' in present and (
+                            len(present & set(save_store.HEROINES)) == 1
+                            or re.search(r'你|志北', clause)
+                        ):
+                            targets_obs.append('徐志北')
+                        for v_obs in targets_obs:
+                            if save_store.physiology_status(state, who, v_obs) in ('observed', 'confirmed'):
+                                continue
+                            if any(r['round']==turn and r['seq']==seq and r['kind']=='observe' and r.get('viewer')==v_obs for r in active_rows):
+                                continue
+                            rows.append(dict(kind='observe', day=day, round=turn, seq=seq, viewer=v_obs))
+                            active_rows = save_store._active_physiology_rows(rows)
+                    # 2. Dialogue tell (requires self-confirmed first)
+                    if (save_store.physiology_status(state, who, who) == 'confirmed'
+                            and re.search(r'(?:我|自己)(?:已经|已|真的|确实)?(?:确诊)?(?:怀孕|有孕|有了)', clause)):
+                        listeners = []
+                        for name in save_store.PHYS_VIEWERS:
+                            if name == who or name not in present:
+                                continue
+                            if any(al in clause for al in _PHYS_VIEWER_ALIASES.get(name, (name,))):
+                                listeners.append(name)
+                        if not listeners and present <= {who, '徐志北'}:
+                            listeners = ['徐志北']
+                        for v_tell in listeners:
+                            if save_store.physiology_status(state, who, v_tell) == 'confirmed':
+                                continue
+                            if any(r['round']==turn and r['seq']==seq and r['kind']=='tell' and r.get('viewer')==v_tell for r in active_rows):
+                                continue
+                            rows.append(dict(kind='tell', day=day, round=turn, seq=seq, viewer=v_tell))
+                            active_rows = save_store._active_physiology_rows(rows)
+                            if v_tell == '徐志北':
+                                state['panels'][who]['怀孕'] = True
+                                mech['pregnancy_latent_until'][who] = 0
+                continue
+
+            # Narration / action messages
+            # Preserve quoted pregnancy disclosure only when preceded by an explicit tell verb from `who`.
+            text_no_quotes = re.sub(r'“[^”]*”|「[^」]*」|"[^"]*"', '', raw_text)
+            for raw_clause in re.split(r'[。；！\n]', raw_text):
+                seq += 1
+                clause_stripped = re.sub(r'“[^”]*”|「[^」]*」|"[^"]*"', '', raw_clause).strip()
+                clause_full = raw_clause.strip()
+                if not clause_stripped:
+                    continue
+                if _NOT_FACT.search(clause_stripped) or _PHYS_NEG_RE.search(clause_stripped):
+                    continue
+                clause = clause_stripped
+                if mkind == 'action' and speaker == who:
                     clause = re.sub('^我', who, clause)
                     if not any(n in clause[:3] for n in save_store.PHYS_VIEWERS):
                         clause = who + clause
                 kind, viewer = '', ''
+                # 1. Observe (natural Chinese clause with optional adverbs/punctuation)
                 for name in save_store.PHYS_VIEWERS:
                     if name not in present:
                         continue
-                    if re.fullmatch(name+r'(?:注意到|发现|察觉到|留意到)'+('自己' if name==who else who)+r'(?:的)?(?:生理期推迟了?|月经推迟了?|经期推迟了?|周期异常)', clause):
+                    name_pat = '(?:' + '|'.join(re.escape(a) for a in _PHYS_VIEWER_ALIASES.get(name, (name,))) + ')'
+                    subj_target = r'(?:自己|她)?' if name == who else who_pat
+                    if re.search(
+                        name_pat + r'[^。；！\n]{0,18}(?:注意到|发现|察觉到|留意到|意识到|算着|数着)[^。；！\n]{0,10}'
+                        + subj_target + r'[^。；！\n]{0,8}' + _PHYS_DELAY_RE.pattern,
+                        clause,
+                    ):
                         kind, viewer = 'observe', name
-                    if (name != who and save_store.physiology_status(state, who, who)=='confirmed'
-                            and re.fullmatch(who+r'(?:亲口)?(?:告诉|告知)了?'+name+r'[，,]?(?:自己|她)?(?:已经|已)?(?:确诊)?怀孕了?', clause)):
-                        kind, viewer = 'tell', name
-                if re.fullmatch(who+r'(?:已|已经)?(?:做了|完成了?|进行了|接受了)(?:验孕|早孕检查|妊娠检测|验孕检测)', clause):
+                        break
+                # 2. Tell (natural Chinese clause, including "告诉你" or quoted "我怀孕了")
+                if not kind and save_store.physiology_status(state, who, who) == 'confirmed':
+                    for name in save_store.PHYS_VIEWERS:
+                        if name == who or name not in present:
+                            continue
+                        name_pat = '(?:' + '|'.join(re.escape(a) for a in _PHYS_VIEWER_ALIASES.get(name, (name,))) + ')'
+                        tell_pat = (
+                            who_pat + r'[^。；！\n]{0,16}(?:亲口|低声|颤声|轻声|哭着|红着眼)?(?:告诉|告知|坦白|说出|透露)了?'
+                            + r'(?:向|对|给)?' + name_pat
+                            + r'[^。；！\n]{0,12}(?:自己|她|我)?(?:已经|已|真的|确实)?(?:确诊)?(?:怀孕|有孕|有了)'
+                        )
+                        if (re.search(tell_pat, clause)
+                                or (not _PHYS_NEG_RE.search(clause_full) and re.search(tell_pat, clause_full))):
+                            kind, viewer = 'tell', name
+                            break
+                # 3. Test / early & Learn
+                if not kind and re.search(who_pat + r'[^。；！\n]{0,18}' + _PHYS_TEST_RE.pattern, clause):
                     kind = 'test' if ready else 'early'
-                elif (any(r['kind']=='test' for r in rows) and re.fullmatch(who+r'(?:亲自)?(?:读完了?|看过了?|看完了?|拿到并看了|看到了?|得知了?)(?:自己)?的?(?:验孕|妊娠|早孕)(?:报告|结果)', clause)):
+                elif (not kind and any(r['kind']=='test' for r in active_rows)
+                        and re.search(who_pat + r'[^。；！\n]{0,18}' + _PHYS_LEARN_RE.pattern, clause)):
                     kind, viewer = 'learn', who
+                # 4. Private prose resolve (backup when player resolves scare purely via narrative)
+                if (not kind and present <= {who, '徐志北'}
+                        and _PHYS_PROSE_RESOLVE_RE.search(clause)
+                        and (re.search(who_pat, clause) or len(present & set(save_store.HEROINES)) == 1)):
+                    if resolve_pregnancy_scare(state, who, day, turn, source='prose_resolve', calc_notes_out=calc_notes_out):
+                        active_rows = save_store._active_physiology_rows(rows)
+                    continue
                 if viewer and save_store.physiology_status(state, who, viewer) == 'confirmed':
                     continue
-                if not kind or any(r['round']==turn and r['seq']==seq and r['kind']==kind for r in rows):
+                if not kind or any(r['round']==turn and r['seq']==seq and r['kind']==kind for r in active_rows):
                     continue
                 entry = dict(kind=kind, day=day, round=turn, seq=seq)
                 if viewer:
                     entry['viewer'] = viewer
                 rows.append(entry)
+                active_rows = save_store._active_physiology_rows(rows)
                 if kind=='tell' and viewer=='徐志北':
                     # The legacy panel is the protagonist's public perspective only.
                     state['panels'][who]['怀孕'] = True
@@ -9056,22 +9259,27 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
     day = int(current_day or (state['lifecycle'].get('clock') or {}).get('day') or 1)
     events = copy.deepcopy(events or {})
     for who, tags in list(events.get('shame_events', {}).items()):
-        if ((release_proofs is not None and not release_proofs.get(who)) or
-                any(r['round']==turn and r['kind']=='event' for r in state['mechanics']['physiology_history'].get(who, ()))):
+        existing_seqs = {
+            r.get('seq', 0) for r in state['mechanics']['physiology_history'].get(who, ())
+            if r.get('round') == turn and r.get('kind') == 'event'
+        }
+        needed_seqs = set(range(len(release_proofs.get(who) or ()))) if release_proofs is not None else {0}
+        if ((release_proofs is not None and not release_proofs.get(who))
+                or (needed_seqs and needed_seqs <= existing_seqs)):
             events['shame_events'][who] = [t for t in tags if t not in (_event_tag('SHAME_06'), _event_tag('SHAME_07'))]
     norm_events, mech_notes = _normalize_deterministic_events(
         state, events, current_day=current_day, active_cast=active_cast, insomnia_targets=insomnia_targets,
     )
+    calc_notes = []
     process_pregnancy_rng(norm_events['shame_events'], current_day=day, state=state,
                           event_round=turn, measures=release_proofs)
-    advance_physiology(state, day, turn, messages, active_cast)
+    advance_physiology(state, day, turn, messages, active_cast, calc_notes_out=calc_notes)
     save_store.save_bundle(BASE_DIR, state, layers)
 
     with open(MEMORY_FILE, encoding='utf-8') as handle:
         content = handle.read()
     pre_baseline = pre_event_content if pre_event_content is not None else content
     panels = {}
-    calc_notes = []
     leverage_meta = {'applied': False, 'targets': []}
     unlock_out = {}
     dep_caps_out = {}
@@ -9889,8 +10097,8 @@ def apply_interaction_operation(operation, *, clock_str=''):
     raise ValueError('不支持的正式互动操作')
 
 
-_WASH_OFF_TRACE_KINDS = frozenset({'潮红', '腿软潮红', '汗息', '衣领凌乱', '衣衫凌乱', '衣着凌乱', '发丝凌乱', '头发凌乱', '妆容微乱', '裙摆凌乱', '极敏余韵', '体液残留', '水痕', '湿润水痕', '香气混杂'})
-_LOCAL_WIPE_TRACE_KINDS = frozenset({'汗息', '水痕', '湿润水痕', 'fluid', 'sweat'})
+_WASH_OFF_TRACE_KINDS = frozenset({'潮红', '腿软潮红', '汗息', '衣领凌乱', '衣衫凌乱', '衣着凌乱', '发丝凌乱', '头发凌乱', '妆容微乱', '裙摆凌乱', '极敏余韵', '体液残留', '精液残痕', '水痕', '湿润水痕', '香气混杂'})
+_LOCAL_WIPE_TRACE_KINDS = frozenset({'汗息', '水痕', '湿润水痕', '精液残痕', 'fluid', 'sweat'})
 _TIDY_TRACE_KINDS = frozenset({'衣领凌乱', '衣衫凌乱', '衣着凌乱', '发丝凌乱', '头发凌乱', '妆容微乱', '裙摆凌乱'})
 _ATTIRE_TIDY_RE = re.compile(
     r'整理[^\n。！？]{0,8}(?:衣|领|裙|衫|服|袖|肩带|着装|衣襟|衣摆|发丝|头发)|'
@@ -10005,8 +10213,12 @@ def release_fact(row):
     clean_t = _PEAK_HARMLESS_MOD_RE.sub('', text)
     return bool(row['kind']=='touch' and row['result']=='confirmed' and row.get('eligible',True)
                 and row.get('stim') in ('core','service','external') and not _NOT_FACT.search(clean_t)
-                and not re.search(r'忍住(?:没|不|了)?|没(?:有)?(?:射|释放|内射|外射)|未(?:射|释放|内射|外射)|不(?:射|释放|内射|外射)|将要|差点|险些|快要|准备|之前|即将|想要|差一|避免', clean_t)
-                and re.search(r'内射|外射|射出|射进|射在|喷洒在|浇在|射满|释放了',text))
+                and not re.search(r'忍住(?:没|不|了)?|没(?:有)?(?:射|释放|内射|外射|灌进|灌入|灌满|注入)|未(?:射|释放|内射|外射|灌进|灌入|灌满|注入)|不(?:射|释放|内射|外射|灌进|灌入|灌满|注入)|将要|差点|险些|快要|准备|之前|即将|想要|差一|避免', clean_t)
+                and re.search(
+                    r'内射|外射|射出|射进|射在|喷洒在|浇在|射满|释放了|'
+                    r'(?:灌进|灌入|灌满|倾泻进|注入|涌入)[^\n。！？]{0,10}(?:体内|深处|里面|子宫|花心|花穴|小穴|宫口|嫩逼)',
+                    text,
+                ))
 
 
 def slow_beat(text):
@@ -10726,12 +10938,22 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     sensual_zone_lv_w = collect_sensual_zone_level(state, location=cur_loc_w, sub_location=cur_sub_w)
     cloth_seen = []
     onstage_max_wet = 0
+    cocoon_ac_bonus = {}
+    fertile_risk_ac_bonus = {}
+    sh05_tag_w = _event_tag('SHAME_05')
+    cp_tags_w = {_event_tag('SHAME_06'), _event_tag('SHAME_07')}
+    cur_turn_w = int(((state.get('runtime') or {}).get('action_index')) or 0)
+    phys_hist_w = ((state.get('mechanics') or {}).get('physiology_history') or {})
     for hname in save_store.HEROINES:
         cur_w = max(0, min(100, int(wet_map.get(hname, 0) or 0)))
         h_pan = panels_now.get(hname) if isinstance(panels_now.get(hname), dict) else {}
         h_des_now = max(0, min(100, int(h_pan.get('欲望', 0) or 0)))
+        cp_w = int(h_pan.get('内射', 0) or 0)
         h_buffs = buffs_all.get(hname) or []
         in_room = hname in in_room_set
+        h_stags_all = set(shame_ev.get(hname) or ())
+        if sleep_kind != 'overnight' and sh05_tag_w in h_stags_all and hname not in washed_heroines:
+            _upsert_trace(hname, '精液残痕', '体表或衣料留有微凉白浊残痕，未擦净前极易暴露羞耻', 4, visible=True)
         sens_buff_lv = _sensual_buff_level(
             h_buffs,
             aroma_active=(aura_levels_w.get(hname, 0) if in_room else 0),
@@ -10747,12 +10969,17 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             h_core_dev = int((bd.get(hname) or {}).get('core', 0) or 0)
             p_raw = phys_info.get(hname)
             p_phase = str((p_raw.get('hormone_phase') or p_raw.get('phase')) if isinstance(p_raw, dict) else (p_raw or ''))
-            fertile_mult = 1.30 if any(k in p_phase for k in ('危险', '排卵')) else 1.0
+            is_fertile_w = any(k in p_phase for k in ('危险', '排卵'))
+            fertile_mult = 1.30 if is_fertile_w else 1.0
+            imprint_fertile_mult = 1.10 if (cp_w >= 6 and is_fertile_w) else 1.0
             wet_prof_mult = float((HEROINE_PHYS_PROFILE.get(hname) or {}).get('wetness_gain_mult') or 1.0)
             tot_org_w = int((intl.get('total_orgasms') or {}).get(hname, 0) or 0)
             org_train_mult = 1.15 if tot_org_w >= 25 else (1.10 if tot_org_w >= 12 else (1.05 if tot_org_w >= 5 else 1.0))
             if hname in washed_heroines:
                 cur_w = 0
+                if cp_w >= 6 and any(save_store.is_fluid_lock(b) for b in h_buffs) and h_des_now < 65:
+                    h_pan['欲望'] = min(65, h_des_now + 3)
+                    _append_calc_note(calc_notes_out, 'ds', hname, f'{hname} 深度承精体质净身后反生空虚暗涌：欲望 +3', 'positive')
             elif in_room and (h_acts or h_ds_active or hname in climax_h_set):
                 w_gain = 0
                 if h_des_now >= 25:
@@ -10768,7 +10995,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 if hname in climax_h_set:
                     w_gain += 22
                 pas_h_w = int((re.search(r'(\d+)', str(h_pan.get('被动', '0'))) or [0, 0])[1])
-                w_gain = int(round(w_gain * fertile_mult * wet_prof_mult * org_train_mult * (1.20 if pas_h_w >= 3 and hname in participants_now and hname not in stopped else 1.0)))
+                w_gain = int(round(w_gain * fertile_mult * imprint_fertile_mult * wet_prof_mult * org_train_mult * (1.20 if pas_h_w >= 3 and hname in participants_now and hname not in stopped else 1.0)))
                 if hname in ruined_climax_set:
                     w_gain += 15
                     _append_calc_note(calc_notes_out, 'ds', hname, f'{hname} 寸止溃堤倾泄：额外生理湿润 +15', 'positive')
@@ -10782,7 +11009,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     cur_w = min(100, cur_w + w_gain)
             else:
                 h_dtags_w = set(ds_ev.get(hname) or ())
-                h_stags_w = set(shame_ev.get(hname) or ())
+                h_stags_w = h_stags_all
                 if in_room and ds18_tag_w in h_dtags_w and hname not in neat_restored_heroines:
                     cur_w = min(100, cur_w + int(round(15 * fertile_mult * wet_prof_mult)))
                 elif in_room and h_des_now >= 60 and (bool(h_dtags_w & sensory_ds_tags) or sh19_tag_w in h_stags_w) and hname not in neat_restored_heroines:
@@ -10790,6 +11017,23 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 else:
                     loss = 30 if hname in neat_restored_heroines else (10 if in_room and sens_buff_lv >= 2 else 15)
                     cur_w = max(0, cur_w-loss)
+            # 无形薄茧·深渊种印余温 / 排卵高欲期无护中出禁忌赌局
+            if in_room and bool(cp_tags_w & h_stags_all) and hname not in washed_heroines:
+                if has_active_cocoon_buff(state, hname):
+                    cur_w = min(100, cur_w + 8)
+                    cocoon_ac_bonus[hname] = 5
+                    _append_calc_note(calc_notes_out, 'physiology', hname, f'{hname} ✦ 无形薄茧·生机截留转化为深渊种印余温（湿润+8、瞬羞+5）', 'positive')
+                elif is_fertile_w:
+                    protected_now = any(
+                        r.get('kind') == 'event' and r.get('protected') is True
+                        and (cur_turn_w <= 0 or r.get('round') == cur_turn_w)
+                        for r in (phys_hist_w.get(hname) or ())[-3:]
+                    )
+                    if not protected_now:
+                        fertile_risk_ac_bonus[hname] = 12
+                        ctrl_f = intl.setdefault('control', dict(save_store.DEFAULT_HEROINE_CONTROL))
+                        ctrl_f[hname] = max(-100, min(100, int(ctrl_f.get(hname, save_store.DEFAULT_HEROINE_CONTROL.get(hname, -30)) or 0) + 3))
+                        _append_calc_note(calc_notes_out, 'physiology', hname, f'{hname} 🔥 排卵期无护中出：禁忌压迫感拉满（瞬羞+12、主导+3）', 'milestone')
         wet_facts = wet_cloth_facts(facts,hname)
         att_slot = attire_map[hname]
         traces = intl['traces'][hname]
@@ -11382,6 +11626,16 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                         ac_gain += 35
                 if red_mark_acute_bonus.get(hname):
                     ac_gain += int(red_mark_acute_bonus[hname])
+                if cocoon_ac_bonus.get(hname):
+                    ac_gain += int(cocoon_ac_bonus[hname])
+                if fertile_risk_ac_bonus.get(hname):
+                    ac_gain += int(fertile_risk_ac_bonus[hname])
+                fl_turns_ac = max((int(b.get('turns') or 0) for b in (buffs_all.get(hname) or ()) if save_store.is_fluid_lock(b)), default=0)
+                if (fl_turns_ac >= 17 and not bool((ag_map.get(hname) or {}).get('fluid_relief_grace'))
+                        and priv_after in ('open_public', 'semi_open', 'thin_wall') and sleep_kind == 'none'):
+                    ac_gain += 10
+                    if hname == '苏婉青' and ('徐承邺' in in_room_set or cur_loc_w == '徐家主宅'):
+                        ac_gain += 6
                 pm_bonus_ac = int((HEROINE_PHYS_PROFILE.get(hname) or {}).get('public_mask_acute_shame') or 0)
                 if pm_bonus_ac > 0 and ac_gain > 0 and (
                     priv_after in ('open_public', 'semi_open')

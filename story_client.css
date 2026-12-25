@@ -2177,6 +2177,8 @@
   .ic-vital-pill.is-shame-contrast { color: var(--rose); border-color: color-mix(in srgb, var(--rose) 52%, var(--gold)); background: color-mix(in srgb, var(--rose) 14%, var(--surface)); }
   .ic-vital-pill.is-chain { color: var(--rose); border-color: color-mix(in srgb, var(--rose) 48%, transparent); background: color-mix(in srgb, var(--rose) 11%, var(--surface)); }
   .ic-vital-pill.is-sync { color: var(--gold-bright, var(--gold)); border-color: color-mix(in srgb, var(--gold) 62%, var(--rose)); background: color-mix(in srgb, var(--gold) 15%, var(--surface)); }
+  .ic-vital-pill.is-fertile { color: var(--crimson); border-color: color-mix(in srgb, var(--crimson) 55%, var(--rose)); background: color-mix(in srgb, var(--crimson) 12%, var(--surface)); }
+  .ic-vital-pill.is-cocoon { color: var(--jade); border-color: color-mix(in srgb, var(--jade) 52%, var(--gold)); background: color-mix(in srgb, var(--jade) 11%, var(--surface)); }
   .ic-vital-pill.is-cost { color: var(--gold); margin-inline-start: auto; }
   .ic-section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   .ic-section-title { font: 500 11px/1.2 var(--font-sans); letter-spacing: 0.8px; color: var(--muted); }

@@ -1610,15 +1610,26 @@ def _normalize_physiology(raw):
                              count=max(1, _parse_int(row.get('count'), 1)))
             elif kind in ('observe', 'learn', 'tell') and viewer in PHYS_VIEWERS:
                 entry['viewer'] = viewer
-            elif kind not in ('ready', 'test', 'early'):
+            elif kind not in ('ready', 'test', 'early', 'resolve'):
                 continue
             result[h].append(entry)
             seen.add((turn, seq, kind))
     return result
 
 
+def _active_physiology_rows(rows):
+    """Return physiology history rows strictly after the latest 'resolve' event."""
+    if not isinstance(rows, list) or not rows:
+        return []
+    last_resolve = -1
+    for idx, row in enumerate(rows):
+        if isinstance(row, dict) and row.get('kind') == 'resolve':
+            last_resolve = idx
+    return rows[last_resolve + 1:] if last_resolve >= 0 else rows
+
+
 def physiology_status(state, who, viewer):
-    rows = state['mechanics']['physiology_history'][who]
+    rows = _active_physiology_rows(state['mechanics']['physiology_history'][who])
     known = {r['kind'] for r in rows if r.get('viewer') == viewer}
     if known & {'learn', 'tell'}:
         return 'confirmed'
@@ -1785,7 +1796,7 @@ def normalize_buff_entry(raw, *, scope='actor', fallback_id='BUFF-001'):
         'source_item_id': src_item,
         'effect': effect,
     }
-    if raw.get('modifier') in ('blindfold','wine') and entry['effect_id']=='sensory':
+    if (raw.get('modifier') in ('blindfold', 'wine') and entry['effect_id'] == 'sensory') or raw.get('modifier') in ('invisible_cocoon', 'scare_remedy'):
         entry['modifier'] = raw['modifier']
     if entry['effect_id']=='errand' and raw.get('phase') in ('ordered','accepted','returned','verified'):
         entry['phase'] = raw['phase']

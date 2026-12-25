@@ -1252,6 +1252,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 for b in host_buffs[:4]
             ]
             notes.append('宿主当前生效持续法则：' + '；'.join(hb_bits) + '（自然体现在行动底气与外线进展中，严禁口播回合数或机制词）。')
+        if bool((intl or {}).get('scene_active')) and ic.has_active_cocoon_buff(state):
+            notes.append('【无形薄茧·深渊种印】宿主当前生机已截留并化作无感深渊种印余温，纵情深处释放无后顾之忧，仅留滚烫满胀与催情余韵（自然融入底气与躯体感受，禁口播机制词）。')
         # 商业嗅觉 60 / 80 / 100 阶前台剧情权力特权（仅达标时动态入包，不占低阶与 Zone 0 预算）
         priv_host_sc = str((intl or {}).get('privacy') or 'open_public')
         cast_host_sc = list((state or {}).get('cast') or [])
@@ -1643,6 +1645,26 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 somatic_lead.append('私处已有细密湿润温热反应、明显泛水滑腻，敏感度显著抬升，稍深贴合便易起湿热反应（外衣水痕须严格按实际接触与遮挡书写）')
             elif (scene_on and wet_val >= 25) or wet_val >= 40:
                 somatic_lead.append('私处初生温热湿润反应，防线在滚烫感官下悄然松动（外衣水痕须严格按实际接触与遮挡书写，禁凭空写水痕）')
+            cp_cnt = _int_stat(stats.get('内射', '0'), 0)
+            if npc_st > 15 and cp_cnt >= 1 and (scene_on or h_phase_sc == '排卵高欲期'):
+                if cp_cnt >= 12:
+                    _cp_anchor = {
+                        '沈知韫': '深渊种印烙进骨血：端庄外壳下深处已彻底习惯被滚烫填满的失重坠胀感，临界时身体会本能缠紧不肯放开',
+                        '苏婉青': '深渊种印烙进骨血：大嫂身段已养成隐秘承欢的渴填本能，越顾忌身份与名分深处越诚实发烫贴紧',
+                        '徐念薇': '深渊种印烙进骨血：清醒看着自己沦为只认你滚烫印记的共毁容器，越冷眼自厌越死死扣住不许抽身',
+                    }.get(name, '深渊种印烙进骨血：躯体深处已彻底习惯被滚烫填满的坠胀感，临界时本能缠紧承接')
+                    somatic_lead.append(_cp_anchor)
+                elif cp_cnt >= 6:
+                    _cp_mid = {
+                        '沈知韫': '躯体深处已熟悉滚烫充盈的失控滋味，遇敏感燥动或清洗后反倒暗生空虚潮热渴求',
+                        '苏婉青': '丰沛身段已熟记深处被滚烫灌满的温热坠胀，敏期燥动或刚净身后反而隐隐发空发烫',
+                        '徐念薇': '冷白躯壳下深处早已记住滚烫充盈的烙印，理智越想撇清，敏期与净身后的空虚燥热越尖锐',
+                    }.get(name, '躯体深处已熟悉滚烫充盈感，燥动或清洗后反倒暗生隐秘空虚渴求')
+                    somatic_lead.append(_cp_mid)
+                elif cp_cnt >= 3:
+                    somatic_lead.append('躯体深处已记住那股滚烫填满的坠胀余韵，再度深触时防线松动得比理智更快')
+                elif scene_on:
+                    somatic_lead.append('曾被破开深处的滚烫异物感仍留心悸余威，面对深入推进更易交织羞怯与慌乱')
         cues_for_h = [
             save_store.HEROINE_BODY_CUE_INDEX[cid]['name']
             for cid in ((intl.get('body_cues') or {}).get(name) or ())
@@ -1659,10 +1681,21 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             elif isinstance(sk_it, str) and sk_it:
                 h_skills_sc.add(sk_it)
         if not remote and name in room_now:
+            _items_raw_sc = (state or {}).get('items')
+            _active_items_sc = (
+                _items_raw_sc.get('active') if isinstance(_items_raw_sc, dict)
+                else (_items_raw_sc if isinstance(_items_raw_sc, list) else ())
+            ) or ()
+            _has_remedy_sc = any(
+                isinstance(it, dict) and it.get('catalog_id') == 'SHOP-038' and _safe_int(it.get('quantity'), 1) > 0
+                for it in _active_items_sc
+            )
             options = ic.relation_options(name, tension_prof, affection=aff, shame=shame, depravity=dep,
                 passive=lv_num, energy=npc_st, privacy=priv_now, room=room_now, mind=mind_slot,
                 mechanics=mech, intimate=intl, location=location, clock=clock, weekday=(state or {}).get('weekday', ''),
-                host_energy=_int_stat(host.get('体力'),100), desire=desire, orgasm=orgasm)
+                host_energy=_int_stat(host.get('体力'),100), desire=desire, orgasm=orgasm,
+                pregnancy_stage=str(phys_pre_sc.get('pregnancy_stage') or 'none'),
+                hormone_phase=h_phase_sc, has_remedy_item=_has_remedy_sc)
             if relevant and options.get('can_suggest'):
                 for z,method in intl.get('agreed_methods',{}).get(name,{}).items():
                     if h_bd.get(z,0)==100:
@@ -1826,10 +1859,23 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             elif not remote and location == '徐家主宅' and (aff < 70 or shame > 80):
                 flags.append('顾及大房身份及主宅礼数')
         phys = ((state or {}).get('physiology') or {}).get(name) or {}
+        if not remote and name == '苏婉青' and priv_now != 'locked_private' and not ag_satiated_sc and ('徐承邺' in room_now or location == '徐家主宅'):
+            if any(save_store.is_fluid_lock(b) and _safe_int(b.get('turns'), 0) >= 17 for b in char_buffs):
+                flags.append('体内仍带着未散尽的滚烫满胀余液却须强端大嫂体面周旋，极致的偷情背德反差令指尖与耳根阵阵发烫')
         if not remote and phys.get('pregnancy_stage') == 'confirmed':
-            flags.append('在场知情人可商量是否陪同、调整会面或由谁安排，不代其他人决定')
+            _preg_conf_anchor = {
+                '沈知韫': '【早孕隐秘危机】已私下确认异常孕兆，冷艳沈董面对母子血缘底线彻底失守的震荡与愧惧，在场知情人可私下商议服用调息善后或隐秘伴行，绝不代外人知情',
+                '苏婉青': '【早孕隐秘危机】已私下确认异常孕兆，大嫂身份与婚戒摇摇欲坠、惊惶无助又只能死死抓紧共谋的你，在场知情人可私下商议调息善后或隐秘伴行，绝不代外人知情',
+                '徐念薇': '【早孕隐秘危机】已私下确认异常孕兆，清醒眼底翻涌着禁忌共毁的颤栗与失控恐慌，在场知情人可私下商议调息善后或隐秘伴行，绝不代外人知情',
+            }.get(name, '【早孕隐秘危机】已私下确认异常孕兆，在场知情人可商量是否陪同、私密调息善后或调整会面，绝不代其他人知情')
+            flags.append(_preg_conf_anchor)
         elif not remote and phys.get('pregnancy_stage') == 'observed':
-            flags.append('只知道周期有变化，尚未确认原因，不推断结果')
+            _preg_obs_flavor = {
+                '沈知韫': '强端沈董镇定仪态却在独处时指尖发凉、心底暗沉',
+                '苏婉青': '摩挲婚戒心慌意乱，生怕大房隐秘稍有风吹草动便彻底败露',
+                '徐念薇': '对着日期眼神骤冷，强压住清醒防线随时崩坏的紧绷慌乱',
+            }.get(name, '神色隐有紧绷与试探，心底暗藏难以言说的惊悸')
+            flags.append('只知道周期有变化，尚未确认原因，不推断结果；' + _preg_obs_flavor)
         prefix = f'【远程监控对象态势】{name}' if remote else f'{name}当下心理与边界'
         core_txt = '；'.join(core_parts)
         all_flags = somatic_lead + flags
@@ -5229,6 +5275,8 @@ def build_gate_hint(state, names, *, runtime=None):
     ag_map_gh = intl_gh.get('afterglow_window') or {}
     wet_map_gh = intl_gh.get('wetness') or {}
     held_set_gh = set(intl_gh.get('climax_held_targets') or ())
+    buff_map_gh, _, _, _ = _extract_state_buffs_v3(state)
+    ft_gh = mech_gh.get('first_triggers') if isinstance(mech_gh.get('first_triggers'), dict) else {}
     out = {}
     for name in names or ():
         row = panel_map.get(name)
@@ -5239,6 +5287,7 @@ def build_gate_hint(state, names, *, runtime=None):
         shame = _safe_int(row.get('羞耻'), 100)
         des = _safe_int(row.get('欲望'), 0)
         org = _safe_int(row.get('高潮'), 0)
+        cp_gh = _safe_int(row.get('内射'), 0)
         res = _safe_int((mind.get(name) or {}).get('resentment'), 0)
         cap = _safe_int(dep_caps.get(name), 30)
         if cap not in (30, 60, 90, 100):
@@ -5256,6 +5305,9 @@ def build_gate_hint(state, names, *, runtime=None):
         ag_seg = '余温中' if ag_turns_gh > 0 else '无'
         wet_gh = _safe_int(wet_map_gh.get(name), 0)
         wet_seg = '泛滥' if wet_gh >= 80 else ('濡湿' if wet_gh >= 40 else '干爽')
+        fl_t_gh = max((_safe_int(b.get('turns'), 0) for b in (buff_map_gh.get(name) or ()) if save_store.is_fluid_lock(b)), default=0)
+        fl_seg = '满胀' if fl_t_gh >= 17 else ('余韵' if fl_t_gh >= 1 else '无')
+        first_cp_seg = '已破' if (cp_gh >= 1 or any('内射' in str(k) for k in (ft_gh.get(name) or ()))) else '未破'
         des_seg = '低' if des < 30 else ('中' if des < 60 else ('平台' if des < 80 else '临界'))
         org_seg = '低' if org < 40 else ('中' if org < 80 else '临界')
         dep_seg = '初裂' if dep < 30 else ('松动' if dep < 60 else ('沉沦' if dep < 90 else '深渊'))
@@ -5274,6 +5326,8 @@ def build_gate_hint(state, names, *, runtime=None):
             '瞬羞': ac_seg,
             '余温': ag_seg,
             '湿润段': wet_seg,
+            '体液锁': fl_seg,
+            '首射': first_cp_seg,
             '欲望段': des_seg,
             '高潮段': org_seg,
             '堕落段': dep_seg,
@@ -5570,6 +5624,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
                 '欲望段 低<30/中30-59/平台60-79/临界≥80（仅平台/临界且有压迫或羞辱正文时可报临界突破_*）；'
                 '高潮段 低<40/中40-79/临界≥80（临界未泄报重度累积，实泄才报绝顶清算；悬停=临界悬停时未实泄禁报绝顶清算）；'
                 '余温 余温中/无（余温中时照料优先走余温链路）；湿润段 干爽/濡湿/泛滥；'
+                '体液锁 满胀/余韵/无；首射 未破/已破（首次内射由引擎自动升级派生，正文实写内射/灌进深处即报常规内射或初次内射）；'
                 '堕落段 初裂<30/松动30-59/沉沦60-89/深渊≥90；'
                 '阶梯锁 一/二/三阶临锁待破分别对应主动破锁_30/60/90阶梯（仅临锁待破且正文有她清醒主动越界动作或明确请求时可报对应一阶；正常或满顶禁报）；'
                 '防线 高墙(羞耻≥90且堕落<10)/松动；欲拒还迎 锁定=芥蒂≥30；合意沉沦 未达=高好感门槛未达。'

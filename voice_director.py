@@ -384,6 +384,72 @@ def build_heroine_orgasm_voice_tiers(
     return out
 
 
+def build_heroine_creampie_voice_tiers(
+    panels,
+    buffs,
+    physiology,
+    cast: list[str] | tuple[str, ...] | None = None,
+    *,
+    privacy: str = 'open_public',
+) -> dict[str, dict]:
+    """Compute compact dynamic creampie/scare voice cues (strictly silent when stamina <= 35; zero digits)."""
+    panel_map: dict[str, dict] = {}
+    if isinstance(panels, dict):
+        panel_map = {k: v for k, v in panels.items() if isinstance(v, dict)}
+    elif isinstance(panels, list):
+        for line in panels:
+            if not isinstance(line, str):
+                continue
+            m_nm = re.match(r'^\[([^\]]+)\]', line.strip())
+            if not m_nm:
+                continue
+            m_st = re.search(r'体力\s*(-?\d+)', line)
+            panel_map[m_nm.group(1)] = {'体力': int(m_st.group(1)) if m_st else 100}
+    cast_list = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
+    buffs_actors = (buffs.get('actors') if isinstance(buffs, dict) and isinstance(buffs.get('actors'), dict) else (buffs if isinstance(buffs, dict) else {}))
+    phys_map = physiology if isinstance(physiology, dict) else {}
+    priv = str(privacy or 'open_public').strip()
+    out: dict[str, dict] = {}
+    for h in cast_list:
+        row = panel_map.get(h)
+        if not isinstance(row, dict):
+            continue
+        try:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+        except (TypeError, ValueError):
+            sta = 100
+        if sta <= 35:
+            continue
+        p_slot = phys_map.get(h) if isinstance(phys_map.get(h), dict) else {}
+        stage = str(p_slot.get('pregnancy_stage') or 'none')
+        if stage in ('observed', 'confirmed'):
+            out[h] = {
+                'tier': 'scare',
+                'cue': '险孕惊惶暗涌：表面强装镇定却藏不住声线发抖与局促屏息，尾音带微凉轻颤（100%忠于原词）',
+            }
+            continue
+        h_buffs = buffs_actors.get(h) if isinstance(buffs_actors.get(h), list) else []
+        fl_turns = 0
+        for b in h_buffs:
+            if (isinstance(b, dict) and b.get('effect_id') == 'fluid_lock'
+                    and b.get('domain', 'physiology') == 'physiology' and not b.get('source_item_id')):
+                try:
+                    fl_turns = max(fl_turns, int(b.get('turns') or 0))
+                except (TypeError, ValueError):
+                    pass
+        if fl_turns == 0 and isinstance(p_slot, dict):
+            try:
+                fl_turns = int(p_slot.get('fluid_lock_turns') or 0)
+            except (TypeError, ValueError):
+                fl_turns = 0
+        if fl_turns >= 17 and not bool(p_slot.get('fluid_lock_suspended')) and priv in ('open_public', 'semi_open', 'thin_wall'):
+            out[h] = {
+                'tier': 'fluid_public',
+                'cue': '带液强端体面：体内满胀温热却须在人前周旋，句尾藏着极轻的羞窘抽气与微哑停顿（100%忠于原词）',
+            }
+    return out
+
+
 def should_run_voice_director(
     mode: object,
     *,
@@ -395,6 +461,7 @@ def should_run_voice_director(
     depravity_tiers: dict[str, dict] | None = None,
     shame_tiers: dict[str, dict] | None = None,
     orgasm_tiers: dict[str, dict] | None = None,
+    creampie_tiers: dict[str, dict] | None = None,
 ) -> bool:
     eff_mode = normalize_mode(mode, default='off')
     if eff_mode == 'off':
@@ -430,7 +497,12 @@ def should_run_voice_director(
         and orgasm_tiers
         and any((orgasm_tiers.get(sp) or {}).get('tier') in ('edge', 'multi_orgasm') for sp in speakers)
     )
-    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or detect_high_tension_messages(messages))
+    creampie_speaker = bool(
+        isinstance(creampie_tiers, dict)
+        and creampie_tiers
+        and any((creampie_tiers.get(sp) or {}).get('tier') in ('scare', 'fluid_public') for sp in speakers)
+    )
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or detect_high_tension_messages(messages))
 
 
 def _tier_directive_card(tier: str, tts_model: str) -> str:
@@ -531,6 +603,7 @@ def build_voice_director_prompt(
     depravity_tiers: dict[str, dict] | None = None,
     shame_tiers: dict[str, dict] | None = None,
     orgasm_tiers: dict[str, dict] | None = None,
+    creampie_tiers: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
     eff_tier = normalize_tier(tier, default='free')
@@ -660,6 +733,14 @@ def build_voice_director_prompt(
         }
         if org_cues:
             user_obj['orgasm_cues'] = org_cues
+    if isinstance(creampie_tiers, dict) and creampie_tiers:
+        cp_cues = {
+            h: str((creampie_tiers.get(h) or {}).get('cue') or '')
+            for h in present_heroines
+            if isinstance(creampie_tiers.get(h), dict) and (creampie_tiers.get(h) or {}).get('cue')
+        }
+        if cp_cues:
+            user_obj['creampie_cues'] = cp_cues
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 

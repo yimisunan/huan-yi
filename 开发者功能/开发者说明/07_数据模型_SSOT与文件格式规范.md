@@ -205,7 +205,7 @@ flowchart LR
 | 字段 | 记录与读取约束 |
 |---|---|
 | `intimate.body_dev`、`body_feedback`、`cue_sources` | 按人物和部位区分熟练度、反馈原话与记忆来源。撤回状态优先于历史推荐。`body_cues` 只保留有来源的项。 |
-| `buffs.host`、`actors`、`zones` | 分别保存宿主、人物和区域效果。按 `effect_id` 归类，同类效果仍保留各自的来源、覆盖条件和剩余时长。 |
+| `buffs.host`、`actors`、`zones` | 分别保存宿主、人物和区域效果。按 `effect_id` 归类，同类效果仍保留各自的来源、覆盖条件和剩余时长。`normalize_buff_entry()` 保留特化 `modifier` 白名单（`sensory` 下的 `blindfold`/`wine`，以及生理闭环的 `invisible_cocoon`/`scare_remedy`），不抬 Schema 版本。 |
 | `mechanics.passive_events`、`host_opportunities`、`visits` | 分别登记被动使用依据、材料核验和人物回访。只按白名单保留有效记录，界面从中推导可用提议。 |
 | `mechanics.achievements`、`specializations` | 成就以编号、人物和目标去重。专精区分已拥有、当前装备、试用和场内锁定。 |
 | `mechanics.item_budget_level` | 道具恢复额度扩容档位（`0..38`，旧档缺省归一为 `0`，`normalize_state()` 夹紧）。`story_progression.item_budget_cap()` / `item_budget_next()` 据此推导上限（`100→500`）与下一档价格，`interaction_runtime.view()` 透出 `item_budget_cap` / `item_budget_level` / `item_budget_next`；上限本身不落盘。 |
@@ -215,7 +215,7 @@ flowchart LR
 | `mechanics.depravity_unlocked_caps`、`just_unlocked_depravity_caps` | 三女主堕落阶梯锁上限（默认 `30`，合法枚举 `30/60/90/100`）与一次性破锁过渡标记（仅存合法 `(from, to) ∈ {(30,60),(60,90),(90,100)}`；旧档缺省在 `normalize_state()` 归一为 `{}`，**不抬 `SAVE_SCHEMA_VERSION`（仍 4）**）。由 `apply_story_events()` 在单次 WAL 写入内原子更新，`just_unlocked_depravity_caps` 供下一拍 Stage 1 `Zone 2` 注入一次性破锁余震并在次轮付费行动结算后自动清零。 |
 | `mechanics.shame19_last_action` | 三女主 `SHAME_19（心理破冰_暧昧试探）` 上次生效的 `action_index` 冷却表（仅保留 `HEROINES` 内非负整数；旧档缺省由 `normalize_state()` 归一为 `{}`，**不抬 `SAVE_SCHEMA_VERSION`（仍 4）**）。由 `apply_story_events()` 在单次 WAL 写入内同步落盘，`process_shame_system()` 据此执行同角色 1 轮冷却，`story_compiler.build_gate_hint()` 据此动态透出纯中文 `破冰`（`可用 / 冷却 / 超窗`）。 |
 | `intimate.climax_held_targets`、`intimate.synced_afterglow` | 99% 临界寸止悬停名单（仅保留 `HEROINES` 去重，退出亲密/切场/过夜由 `advance_intimate_state()` 与 `normalize_state()` 自动清空）及双人同频绝顶 2 轮「同频余韵」倒计时（三女主各 `0..2`，过夜清零；旧档缺省补 `[]` / 全 `0`，**不抬 `SAVE_SCHEMA_VERSION`（仍 4）**）。供 `story_compiler`（`Zone 2` 寸止崩溃锚/同频余韵、`gate_hint` `悬停`）、`scale_wager`（99% 临界压线）、`relation_options`（`edge_release_push`）、`voice_director`（`orgasm_cues`）及前端 `#intimateConsoleDeck` / `hapticCue('edge')` 统一消费。 |
-| `mechanics.physiology_seed`、`physiology_history`、`pregnancy_latent_until` | 保存重放所需的种子、事件顺序和潜伏日期。事件发生、检测与谁已知情各自记录，禁止将整张时间轴交给角色。 |
+| `mechanics.physiology_seed`、`physiology_history`、`pregnancy_latent_until` | 保存重放所需的种子、事件顺序和潜伏日期。事件发生、检测、谁已知情与可逆险孕善后（`kind='resolve'`，不抬 Schema 仍 v4）各自记录；`physiology_status()` 与 `advance_physiology()` 经 `_active_physiology_rows()` 仅统计最新一条 `resolve` 之后的活跃周期，禁止将整张时间轴或潜伏倒计时交给角色；`interaction_runtime.view()` 另从既有字段只读派生 `imprint_tier`、`cocoon_active` 与 `scare_resolved_count`。 |
 | `intimate.wardrobe[h].owned[*]`、`intimate.daily_outfit[h]` | 单女主衣橱新增上限 48 件（旧档超限原样保留不截断），同名异 `id`/`source_item_id` 保持独立，已退役珍藏不复活；单件保存 `followup`（收下/穿过/约定/反应状态）；`daily_outfit` 记录 `applied_day`、当日候选及单个 `pending_wear`（仅作下次更衣候选提示，不替代穿戴同意）。 |
 | `shop.dynamic_catalog`、`shop.pending_restock_proposals`、`.round-runtime/shop-undo.json` | 动态货架新增上限 30 件（旧档超限无损保留，满架移出须核对 `confirmed_eviction_ids`）；`pending_restock_proposals` 最多保留 12 条待上架提案；`.round-runtime/shop-undo.json` 与购买同进 `RoundStore` 2PC WAL，保存最近单笔购买撤销快照。 |
 

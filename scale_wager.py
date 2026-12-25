@@ -278,10 +278,23 @@ def build_wager_preview(
     depravity = _int_stat(tp, '堕落', 0)
     target_desire = max(0, min(100, _int_stat(tp, '欲望', 0)))
     target_orgasm = max(0, min(100, _int_stat(tp, '高潮', 0)))
+    target_creampie = max(0, _int_stat(tp, '内射', 0))
     target_wet = max(0, min(100, _int_stat(intl.get('wetness'), target, 0))) if target else 0
     climax_held_set = set(intl.get('climax_held_targets') or ())
     passive_lv = _int_stat(tp, '被动', 0)
     max_vig = max([_int_stat(vig_targets.get(w), '警惕', 0) for w in (target, '徐志北') if w] or [0])
+    target_hormone = ''
+    if target and not bool(tp.get('怀孕')):
+        phys_w = (state.get('physiology') or {}).get(target) if isinstance(state.get('physiology'), dict) else None
+        if isinstance(phys_w, dict) and phys_w.get('hormone_phase'):
+            target_hormone = str(phys_w.get('hormone_phase') or '')
+        else:
+            try:
+                import injection_core as _ic_w
+                w_day = max(1, int((((state.get('runtime') or {}).get('clock') or {}).get('day')) or (((state.get('lifecycle') or {}).get('clock') or {}).get('day')) or 1))
+                target_hormone = str(_ic_w.determine_cycle_detail(target, w_day).get('hormone_phase') or '')
+            except Exception:
+                target_hormone = ''
 
     # Determine base success score (0..100) cleanly from real stats
     score = 52
@@ -305,6 +318,11 @@ def build_wager_preview(
             if target_orgasm >= 80 or target in climax_held_set:
                 score += 5
             if target_wet >= 75:
+                score += 3
+        if trig['primary'] != 'vigilance_evade' and (bool(intl.get('scene_active')) or trig['primary'] in ('bold_push', 'defense_breach')):
+            if target_creampie >= 6:
+                score += 4
+            if target_hormone == '排卵高欲期':
                 score += 3
     if trig['primary'] == 'vigilance_evade':
         score -= max(0, (max_vig - 40) // 3)

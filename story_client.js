@@ -1864,7 +1864,7 @@
         const add = text => rows.append(node('p', '', text));
         const stamp = r => `第 ${r.day} 天 · 行动 ${r.round}`;
         const labels = {ready: '已到最早可检测日', early: '检测未确认', test: '检测已确认，知情另记',
-          observe: '观察到变化', learn: '本人读到结果', tell: '收到本人告知'};
+          observe: '观察到变化', learn: '本人读到结果', tell: '收到本人告知', resolve: '已完成私密善后 · 险孕危象解除'};
         rows.append(node('b', '', `${name} · 仅玩家可见`));
         add('游戏机会为低 3%、常规 10%、高 20%。命中后最早两天可检测。');
         const events = data.mechanics.filter(r => r.who === name);
@@ -6594,6 +6594,9 @@
     const isSyncWindow = Boolean(Number(st.orgasm || 0) >= 75 && hostClimax >= 75 && hostRef === 0);
     const heroineWet = Number(w?.intimate?.wetness?.[who] ?? 0);
     const heroineAcuteShame = Number(w?.physiology?.[who]?.acute_shame ?? (w?.physiology?.[who]?.acute_shame_active ? 45 : 0));
+    const heroineHormone = String(w?.physiology?.[who]?.hormone_phase || '');
+    const isFertilePhase = heroineHormone === '排卵高欲期';
+    const isCocoonActive = Boolean(w?.physiology?.[who]?.cocoon_active);
     const heroineDep = Number(st.depravity ?? 0);
     const heroineAff = Number(st.affection ?? 0);
     const reserveCost = customReserveCost(w);
@@ -6618,6 +6621,8 @@
       st.desire,
       heroineWet,
       heroineAcuteShame,
+      heroineHormone,
+      isCocoonActive,
       heroineDep,
       heroineAff,
       st.orgasm,
@@ -6687,6 +6692,12 @@
     }
     if (isSyncWindow) {
       vitals.append(node('span', 'ic-vital-pill is-sync', '✦ 同频窗口'));
+    }
+    if (isFertilePhase) {
+      vitals.append(node('span', 'ic-vital-pill is-fertile', '排卵期·高危'));
+    }
+    if (isCocoonActive) {
+      vitals.append(node('span', 'ic-vital-pill is-cocoon', '✦ 薄茧种印'));
     }
     if (heroineAcuteShame >= 45) {
       const isContrast = heroineDep >= 60 && heroineAff >= 45;
@@ -12153,7 +12164,8 @@
     const who = c.target === '系统宿主' ? '' : c.target + ' ';
     const attr = c.attribute || '';
     if (attr === '怀孕') {
-      tag.append(node('span', '', who + (c.after === true ? '确诊怀孕' : '孕育状态变更')));
+      const pregText = c.after === true ? '确诊怀孕' : (c.before === true && c.after === false ? '险孕危象已私密化解' : '孕育状态变更');
+      tag.append(node('span', '', who + pregText));
       return;
     }
     const sign = Number(c.delta) > 0 ? '+' : '';
@@ -12441,7 +12453,7 @@
     if (changes.length) detail.append(node('p','settlement-subhead','实际变化 · 已含本次入账的奖励与抵扣'));
     for (const c of changes) {
       if (c.attribute === '怀孕') {
-        detail.append(node('p', 'is-milestone', '✦ ' + c.target + ' · 怀孕 ' + (c.before ? '已孕' : '未孕') + ' → ' + (c.after ? '确诊怀孕' : '未孕')));
+        detail.append(node('p', 'is-milestone', '✦ ' + c.target + ' · 怀孕 ' + (c.before ? '已孕' : '未孕') + ' → ' + (c.after ? '确诊怀孕' : (c.before ? '危象解除' : '未孕'))));
       } else {
         detail.append(node('p', '', c.target + ' · ' + c.attribute + ' ' + c.before + ' → ' + c.after + '（' + (c.delta > 0 ? '+' : '') + c.delta + '）'));
       }
@@ -13107,11 +13119,11 @@
         }
       },
       '内射': {
-        title: '深层内释次数',
-        subtitle: '确认发生后按实际次数记录',
-        effect: '触发三阶体液锁定（24 刻：滚烫满胀 → 温热潮意 → 隐秘余痕），重启亲密时极易再度失守；身处半公开或隔墙场合更添渗漏恐慌与背德反差；余温期暂缓迫燥，普通日常照常冷却。',
-        gain: '先核对措施，再按游戏规则判定。可在玩家机制页查看。',
-        loss: '清洗减少 8 刻，余量不超过 4 时不再扣。过夜额外减少 6 刻。'
+        title: '深层内释 · 承精驯化',
+        subtitle: '累计内射驱动五阶承精驯化与深渊种印',
+        effect: '触发三阶体液锁定（24 刻：滚烫满胀 → 温热潮意 → 隐秘余痕），带液身处半公开/隔墙/人前会触发瞬时羞潮与渗漏恐慌；累计达 3 / 6 / 12 次逐阶解锁承精驯化（高潮推进倍率加成、排卵期易湿与天平压制）；开启商城「无形承欢薄茧」后，生机自动截留并化作深渊种印余温（无套内射仍保留全部体液锁与驯化，且免除受孕后患）；排卵高欲期无护中出更触发高张力禁忌赌局回报。',
+        gain: '正文实证内射或灌进深处后核对措施（含无形薄茧自动判护）并记录；外射留 4 拍可见精液残痕，可局部擦拭或洗浴清除。',
+        loss: '清洗减少 8 刻体液锁（余量≤4 不再扣），高阶承精洗净后反生空虚暗涌；过夜额外减少 6 刻。'
       },
       '生理湿润': {
         title: '生理湿润度',
@@ -13121,11 +13133,11 @@
         loss: '无相关刺激通常每拍回落 15（同室官能 L2+ 回落 10），整理衣物、沐浴与跨夜会迅速消退或归零。'
       },
       '孕育状态': {
-        title: '孕育状态',
-        subtitle: '徐志北当前知道的情况',
-        effect: '观察只代表发现变化。检测、本人查看报告、告诉具体的人分开记录。',
-        gain: '可以提出陪同、调整会面，或让本人安排。',
-        loss: '经过时间或同场都不会自动知情。'
+        title: '孕育与险孕惊魂',
+        subtitle: '徐志北当前知道的情况（可善后闭环）',
+        effect: '未启用薄茧/避孕且命中 3%/10%/20% 暗骰后进入 2 日黑箱潜伏，随后经经期异常观察、验孕核验与本人告知逐层展开险孕惊魂；未善后时进入早孕隐秘伴行态（体力上限 88、长期羞耻锁顶 ≤35）。',
+        gain: '私下独处可陪同核验、服用商城「深渊调息秘露」或完成私密善后化解危象，恢复周期与体力上限并收获险孕共犯主导与堕落回报。',
+        loss: '经过时间或同场都不会自动知情；历史节点完整留存于玩家机制页。'
       },
       '被动': {
         title: '定向支配被动',

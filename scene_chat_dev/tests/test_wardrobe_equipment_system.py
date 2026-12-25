@@ -106,9 +106,9 @@ class WardrobeEquipmentSystemTests(unittest.TestCase):
     def test_02_shop_catalog_wardrobe_coverage_and_13_buff_invariant(self):
         cat = sp.load_shop_catalog(ROOT)
         items = cat['items']
-        self.assertGreaterEqual(len(items), 37)
+        self.assertGreaterEqual(len(items), 39)
         buff_items = [it for it in items if str(it.get('system_effect') or '').startswith('buff:')]
-        self.assertEqual(len(buff_items), 13, 'Must preserve exactly 13 buff: catalog items')
+        self.assertEqual(len(buff_items), 15, 'Must preserve all 13 original + 2 physiology buff: catalog items')
 
         by_id = {it['id']: it for it in items}
         self.assertEqual(by_id['SHOP-011']['wardrobe']['slot'], 'legs')
