@@ -268,9 +268,11 @@ def build_wager_preview(
     charm = _int_stat(host, '魅力', 70)
     biz = _int_stat(host, '商业嗅觉', 0)
     vigor = max(0, _int_stat(intl.get('host_phys'), 'vigor', 100) - prov_vig)
+    host_desire = max(0, min(100, _int_stat(intl.get('host_phys'), 'desire', 0)))
     affection = _int_stat(tp, '好感', 50)
     shame = _int_stat(tp, '羞耻', 70)
     depravity = _int_stat(tp, '堕落', 0)
+    target_desire = max(0, min(100, _int_stat(tp, '欲望', 0)))
     passive_lv = _int_stat(tp, '被动', 0)
     max_vig = max([_int_stat(vig_targets.get(w), '警惕', 0) for w in (target, '徐志北') if w] or [0])
 
@@ -284,6 +286,11 @@ def build_wager_preview(
             score -= min(18, (shame - 55) // 2)
         if passive_lv >= 3:
             score += 8
+        if trig['primary'] not in ('vigilance_evade', 'high_stakes_play'):
+            if target_desire >= 80:
+                score += 7
+            elif target_desire >= 60:
+                score += 4
     if trig['primary'] == 'vigilance_evade':
         score -= max(0, (max_vig - 40) // 3)
         score += min(10, biz // 10)
@@ -306,6 +313,13 @@ def build_wager_preview(
             'label': '透支精力稳场（-8 耐力）',
             'bonus': 10,
             'cost_note': f'当前耐力 {vigor}',
+        })
+    if host_desire >= 85 and vigor >= 15:
+        available_stakes.append({
+            'id': 'desire_edge_push',
+            'label': '压欲控场施压（-6 耐力）',
+            'bonus': 10,
+            'cost_note': f'欲火 {host_desire} · 控欲边缘专属',
         })
     keepsakes = intl.get('keepsakes') if isinstance(intl.get('keepsakes'), list) else []
     target_ks = [k for k in keepsakes if isinstance(k, dict) and not k.get('sealed') and target and k.get('owner') == target]
@@ -419,7 +433,7 @@ def roll_wager_ticket(
     stakes_committed = {
         'ids': list(preview['selected_stakes']),
         'biz_leverage_cost': 1 if 'biz_leverage' in preview['selected_stakes'] else 0,
-        'vigor_cost': 8 if 'vigor_push' in preview['selected_stakes'] else 0,
+        'vigor_cost': (8 if 'vigor_push' in preview['selected_stakes'] else 0) + (6 if 'desire_edge_push' in preview['selected_stakes'] else 0),
     }
     ticket = {
         'wager_id': wager_id,

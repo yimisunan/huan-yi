@@ -2270,7 +2270,7 @@ class StoryCompilerTests(unittest.TestCase):
                 'intimate': {'scene_active': True, 'privacy': 'locked_private', 'present_actors': [h], 'wetness': {h: 55}},
             }
             briefs[h] = sc.compile_state_qualitative_brief(st_h, memory_text='')
-        self.assertIn('情潮已起、躯体开始不自觉发烫发软', briefs['沈知韫'])
+        self.assertIn('情潮翻涌、一向端严的声线与指尖透出难以遮掩的发软燥热', briefs['沈知韫'])
         self.assertIn('个人敏感差异（仅相关接触时参考）：玉足', briefs['沈知韫'])
         self.assertIn('个人敏感差异（仅相关接触时参考）：胸乳', briefs['苏婉青'])
         self.assertIn('个人敏感差异（仅相关接触时参考）：纤手', briefs['徐念薇'])

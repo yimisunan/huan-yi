@@ -2169,6 +2169,8 @@
     background: var(--surface);
   }
   .ic-vital-pill.is-desire { color: var(--rose); border-color: color-mix(in srgb, var(--rose) 34%, transparent); }
+  .ic-vital-pill.is-wet { color: var(--mist, var(--ink-soft)); border-color: color-mix(in srgb, var(--rose) 28%, var(--line)); }
+  .ic-vital-pill.is-host-edge { color: var(--gold-bright, var(--gold)); border-color: color-mix(in srgb, var(--gold) 52%, var(--rose)); background: color-mix(in srgb, var(--gold) 12%, var(--surface)); }
   .ic-vital-pill.is-edge { color: var(--gold-bright, var(--gold)); border-color: color-mix(in srgb, var(--rose) 58%, var(--gold)); background: color-mix(in srgb, var(--rose) 14%, var(--surface)); }
   .ic-vital-pill.is-warn { color: var(--crimson); border-color: color-mix(in srgb, var(--crimson) 45%, transparent); }
   .ic-vital-pill.is-cost { color: var(--gold); margin-inline-start: auto; }

@@ -136,7 +136,7 @@ class Phase3PacingAndHostPhysTests(unittest.TestCase):
         st['intimate']['host_phys']['desire'] = 90
         st['intimate']['host_phys']['edging_streak'] = 0
         brief_des = sc.compile_state_qualitative_brief(view)
-        self.assertIn('宿主欲望较高', brief_des)
+        self.assertIn('宿主欲火高炽·控欲边缘', brief_des)
         self.assertNotIn('严禁代打擅自射精', brief_des)
 
     def test_early_low_vigilance_xcy_clock_gets_shadow_boost(self):

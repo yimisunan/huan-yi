@@ -1871,6 +1871,7 @@ def run_voice_director_pass(
     agy_bin: str = 'agy',
     force: bool = False,
     custom_rules: dict | None = None,
+    desire_tiers: dict | None = None,
 ) -> dict:
     """Execute one Stage 1.5 Voice Director pass and validate output against zero-tamper & UTF-8 byte locks."""
     channel = resolve_voice_director_channel(cfg)
@@ -1904,6 +1905,7 @@ def run_voice_director_pass(
         target_indices=target_indices,
         recent_tags=recent_tags,
         custom_rules=custom_rules,
+        desire_tiers=desire_tiers,
     )
     try:
         if channel['kind'] == 'antigravity':
@@ -3008,6 +3010,7 @@ class AgyStoryWorker:
             vd_intimate_active = bool(v_ctx.get('intimate_active'))
             vd_intimate_level = int(v_ctx.get('intimate_level') or 0)
             vd_recent_tags = list(v_ctx.get('recent_repeated_tags') or ())
+            vd_desire_tiers = v_ctx.get('desire_tiers') if isinstance(v_ctx.get('desire_tiers'), dict) else None
             vd_custom_rules = v_ctx.get('aux_custom_rules') if isinstance(v_ctx.get('aux_custom_rules'), dict) else None
             vd_channel = resolve_voice_director_channel(self.cfg)
             prev_cp_bundle = (
@@ -3024,6 +3027,7 @@ class AgyStoryWorker:
                     tier=vd_tier,
                     messages=final_msgs,
                     intimate_active=vd_intimate_active,
+                    desire_tiers=vd_desire_tiers,
                 )
             )
             if prev_cp_bundle is not None:
@@ -3064,6 +3068,7 @@ class AgyStoryWorker:
                         recent_tags=vd_recent_tags,
                         agy_bin=self.agy_bin,
                         custom_rules=vd_custom_rules,
+                        desire_tiers=vd_desire_tiers,
                     )
                     vd_state['duration_ms'] = int(res_vd.get('duration_ms') or 0)
                     vd_state['status'] = str(res_vd.get('status') or 'error')

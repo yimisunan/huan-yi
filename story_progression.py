@@ -5202,7 +5202,8 @@ def _passive_facts(engine, state, body, room, facts, grouped, privacy, interrupt
             host_charm=state['panels']['系统宿主']['魅力'],host_biz=state['panels']['系统宿主']['商业嗅觉'],
             passive=panel['被动'],energy=panel['体力'],host_energy=body.get('audit',{}).get('reservation',{}).get('quote',{}).get('before',state['panels']['系统宿主']['体力']),privacy=privacy,
             room=room,mind=state['npc_mind'][who],mechanics=state['mechanics'],intimate=intl,
-            location=state['presence']['徐志北']['location'],clock=clock,weekday=derive_weekday({},'',clock,state))
+            location=state['presence']['徐志北']['location'],clock=clock,weekday=derive_weekday({},'',clock,state),
+            desire=panel.get('欲望', 0))
         if not plan['can_suggest'] or plan['strained'] or prof['public_mask_active']:
             continue
         chosen = next((o for o in plan['options'] if o['snippet'].strip(' （）()。')==request),{})
@@ -5573,6 +5574,33 @@ def _tag_budget_trim(target, tags, notes, limit=2):
     return list(tags[:limit])
 
 
+def _ds_tag_budget_trim(engine, target, tags, notes, *, axis_limit=2, total_limit=4):
+    """ds_events 三正交子轴分桶预算：欲望(DS_01-07) / 高潮释放(DS_14-18) / 体力(DS_08-13) 各限 2 槽，合计不超 total_limit。"""
+    desire_axis = {engine._event_tag(f'DS_{n:02d}') for n in range(1, 8)}
+    orgasm_axis = {engine._event_tag(f'DS_{n:02d}') for n in (14, 15, 16, 17, 18)}
+    stamina_axis = {engine._event_tag(f'DS_{n:02d}') for n in (8, 9, 10, 12, 13)}
+    counts = {'desire': 0, 'orgasm': 0, 'stamina': 0, 'other': 0}
+    kept, dropped = [], []
+    for t in tags:
+        if t in desire_axis:
+            ax = 'desire'
+        elif t in orgasm_axis:
+            ax = 'orgasm'
+        elif t in stamina_axis:
+            ax = 'stamina'
+        else:
+            ax = 'other'
+        if len(kept) < total_limit and counts[ax] < axis_limit:
+            kept.append(t)
+            counts[ax] += 1
+        else:
+            dropped.append(t)
+    if dropped:
+        notes.append(dict(scope='evidence', target=target, level='info',
+                          text=f'{target} 生理/欲望分轴预算（每子轴至多 {axis_limit}、合计至多 {total_limit}）：已忽略「{"、".join(dropped)}」'))
+    return kept
+
+
 def _weaken_b_grade_c(engine, admitted, ev_grades, target, notes):
     """v2 · P1-5：仅靠引用句兜底命中（B 级）的 C烈度 降一档并记 warn note。"""
     c_order = [engine._event_tag('SHAME_01'), engine._event_tag('SHAME_02'),
@@ -5794,7 +5822,20 @@ def _resolve_settlement_disputes(engine, grouped, disputes, notes, context=None)
     return unresolved
 
 
-def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_out=None):
+_DS06_PRESSURE_RE = re.compile(
+    r'压迫|掌控|霸道|俯身逼近|抵在|扣住|按住|蛊惑|磁[性沉]|低沉|诱哄|强势|气场|不容抗拒|难以抗拒|眼底发暗|失守|溃堤|彻底软'
+)
+_DS07_HUMILIATE_RE = re.compile(
+    r'羞辱|戳破|耻辱|难堪|摆布|命令|屈辱|当众|嘲弄|调侃她|揭穿|叫出声|承认|喊.{0,4}(?:名字|小叔|哥哥|弟弟)|不许|跪|求我|失态|发软'
+)
+_DS18_SELF_RELIEF_RE = re.compile(
+    r'自慰|自渎|抚慰自己|指尖探|手探进|腿间|私处.{0,8}(?:揉|按|蹭|抚|泄|潮)|独自.{0,10}(?:揉弄|抚摸|喘息|泄|高潮|摩擦|纾解|夹紧)'
+)
+_DS18_NEG_RE = re.compile(r'(?:没|未|并未|没有|不是|绝没)(?:自慰|自渎|碰自己|抚慰)')
+_DS05_COOL_RE = re.compile(r'离开|转身|退出|分开|松开|拉远|换了|回到|走出|推门|冷静|平复|缓过|收束|整理|降温|打断|散去|结束')
+
+
+def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_out=None, moved=False, interrupted=False):
     """Use the original clause even if the submitted substring omits negation or subject."""
     matched = []
     fallback = False
@@ -5808,8 +5849,10 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
         if row['occurred']:
             matched.append(row)
     # 引用句自证兜底：原匹配为空时，把 event.evidence 当徐志北的一句动作重新解析（只认 touch/sense/peak）。
-    # 本轮她已明确叫停时不得兜底翻案：叫停之后的触摸已被事实层判为 blocked，之前的触摸仍靠事实表正常命中。
-    if (not matched and target in save_store.HEROINES and not _boundary_stop_rows(facts, target)
+    # 本轮她已明确叫停或因突发打断（来电/推门/离场）被事实层判为 blocked 时不得兜底翻案。
+    if (not matched and not interrupted and target in save_store.HEROINES
+            and not _boundary_stop_rows(facts, target)
+            and not any(r.get('heroine') == target and r.get('result') == 'blocked' for r in facts)
             and not re.search(r'停下来|停手|住手|放开我|到此为止|不要了|别再?[碰摸吻按]', quote)):
         qfacts = engine.action_facts(
             [{'kind': 'action', 'speaker': '徐志北', 'text': quote}], [target])
@@ -5830,8 +5873,19 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
     for tag in tags:
         if tag in (engine._event_tag('DS_11'),engine._event_tag('SHAME_10'),engine._event_tag('SHAME_18')):
             continue
-        if tag in {engine._event_tag('DS_06'),engine._event_tag('DS_07')} and not (any(r.get('eligible') for r in touch) or any(r['kind']=='sense' for r in matched)):
-            continue
+        if tag in {engine._event_tag('DS_06'),engine._event_tag('DS_07')}:
+            if not (any(r.get('eligible') for r in touch) or any(r['kind']=='sense' for r in matched)):
+                continue
+            if tag == engine._event_tag('DS_06') and rank < 2 and not _DS06_PRESSURE_RE.search(quote):
+                continue
+            if tag == engine._event_tag('DS_07') and not _DS07_HUMILIATE_RE.search(quote):
+                continue
+        if tag == engine._event_tag('DS_18'):
+            if not ((_DS18_SELF_RELIEF_RE.search(quote) and not _DS18_NEG_RE.search(quote)) or any(r['kind']=='peak' for r in matched)):
+                continue
+        if tag == engine._event_tag('DS_05'):
+            if not (moved or _DS05_COOL_RE.search(quote)):
+                continue
         if tag in {engine._event_tag(x) for x in ('DEPRAVITY_04','DEPRAVITY_05','DEPRAVITY_06')}:
             if not any(_active_initiative(row,target) for row in matched):
                 continue
@@ -5870,9 +5924,18 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
             if not rank or rank > max(1,limit):
                 continue
         elif tag in {engine._event_tag(f'DS_{n}') for n in (14,15,16,17)} | {engine._event_tag('DEPRAVITY_09')}:
-            if not limit or rank > limit or not (rank or any(r['kind']=='peak' for r in matched)):
+            has_peak = any(r['kind']=='peak' for r in matched)
+            if not limit or rank > limit or not (rank or has_peak):
                 continue
-            if tag in (engine._event_tag('DS_17'),engine._event_tag('DEPRAVITY_09')) and not any(r['kind']=='peak' for r in matched):
+            if tag in (engine._event_tag('DS_17'),engine._event_tag('DEPRAVITY_09')) and not has_peak:
+                continue
+            org_levels = [engine._event_tag('DS_14'), engine._event_tag('DS_15'), engine._event_tag('DS_16')]
+            if tag in org_levels and not has_peak:
+                eff_org_tier = min(org_levels.index(tag) + 1, min(3, max(1, rank)))
+                clamped_tag = org_levels[eff_org_tier - 1]
+                allowed.append(clamped_tag)
+                if grade_out is not None:
+                    grade_out[clamped_tag] = 'B' if fallback else 'A'
                 continue
         elif tag == engine._event_tag('AFFECTION_03') and (any(r['kind']=='care' and r['heroine']==target for r in facts)
                 or engine._CARE_OBJECT.search(quote)):
@@ -6209,6 +6272,9 @@ def resolution(root,files,body):
         if not any(engine.release_fact(r) for r in facts):
             scene_state.pop('host_release',None)
     cluster_beat_count = max(1, int(cost.get('cluster_beat_count') or 1)) if cost.get('cluster_seal') else 1
+    cond_scene_res = str(((value.get('conditions') or {}) if isinstance(value.get('conditions'), dict) else {}).get('scene') or '')
+    prev_loc_res = str(((bundle_st.get('presence') or {}).get('徐志北') or {}).get('location') or '')
+    scene_moved_res = bool((cond_scene_res and prev_loc_res and cond_scene_res != prev_loc_res) or (scene_state and scene_state.get('intimate_active') is False))
     aff_derived_only_tags = {engine._event_tag('AFFECTION_07'), engine._event_tag('AFFECTION_13')}
     for event in value['events']:
         rr._keys(event,{'group','target','tags','evidence'},'event',{'group','target','tags','evidence'})
@@ -6262,10 +6328,13 @@ def resolution(root,files,body):
             if not tags:
                 continue
         if policy_v2:
-            per_group_limit = 3 if (group == 'affection_events' and cluster_beat_count >= 3) else 2
-            tags = _tag_budget_trim(target, tags, soft_adjustments, per_group_limit)
+            if group == 'ds_events':
+                tags = _ds_tag_budget_trim(engine, target, tags, soft_adjustments, axis_limit=2, total_limit=5 if cluster_beat_count >= 3 else 4)
+            else:
+                per_group_limit = 3 if (group == 'affection_events' and cluster_beat_count >= 3) else 2
+                tags = _tag_budget_trim(target, tags, soft_adjustments, per_group_limit)
         ev_grades = {}
-        admitted = _admit_tags(engine,tags,target,event['evidence'],facts,tier,intimate_mode, grade_out=ev_grades)
+        admitted = _admit_tags(engine,tags,target,event['evidence'],facts,tier,intimate_mode, grade_out=ev_grades, moved=scene_moved_res, interrupted=bool(interruption))
         if policy_v2 and group=='shame_events':
             admitted = _weaken_b_grade_c(engine, admitted, ev_grades, target, soft_adjustments)
         if policy_v2 and any(g == 'B' for g in ev_grades.values()):
@@ -6958,7 +7027,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
     # 预扣差额退还直接落盘 JSON 并同步单向渲染视图（不再单独改写 TXT）
     st_pre['panels']['系统宿主']['体力']=int(st_pre['panels']['系统宿主'].get('体力',0) or 0)+int(parsed['refund'] or 0)
     save_store.save_bundle(stage,st_pre,ly_pre)
-    events=parsed['events'];lifecycle=None;states=None;counts=None
+    events=parsed['events'];lifecycle=None;states=None;counts=None;seal_beat_steps=1
     task_completed=False;task_issued=False;completed_task_info=None
     leverage_triggered=None;intel_consumed=None;schedule_moves=[]
     charm_gained_now=False;coy_chars=[];consensual_chars=[]
@@ -7716,8 +7785,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
             cur_h_des=int(st_ov['panels'][hname].get('欲望',0))
             is_h_preg=bool(st_ov['panels'][hname].get('怀孕'))
             st_ov['counters'][f'空耗_连续未纾解_{hname}']=0
-            if cur_h_des>20:
-                ov_patch[hname]['欲望']=min(cur_h_des,max(30 if cur_h_dep>=60 else 15,cur_h_des-20))
+            if cur_h_des>10:
+                ov_patch[hname]['欲望']=min(cur_h_des,max(25 if cur_h_dep>=60 else 10,cur_h_des-30))
             dep_coef=0.6
             shame_cap=min(35 if is_h_preg else 100,max(0,100-int(cur_h_dep*dep_coef)))
             if not ins_map.get(hname,False):
@@ -7843,6 +7912,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             prev_present_actors=prev_present_for_wd, beat_levels=beat_levels, interruption=parsed['interruption'],
             prev_washed=((data_before.get('last_settlement') or {}).get('intimate_meta') or {}).get('washed_heroines') or (),
             consent_map=parsed.get('consent') or None,
+            beat_steps=seal_beat_steps,
             calc_notes_out=ev_calc_notes,
         )
         washed_now = intimate_meta.get('washed_heroines') if isinstance(intimate_meta, dict) else None

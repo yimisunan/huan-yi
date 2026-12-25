@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""Comprehensive regression suite for P0 + P1 + P2 Desire Attribute Overhaul (玩家与三大女主欲望全链路改造)."""
+import copy
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import injection_core as ic
+import save_store
+import scale_wager as sw
+import story_compiler as sc
+import story_progression as sp
+import voice_director as vd
+
+
+class DesireOverhaulTests(unittest.TestCase):
+    def _mem_file(self, td, state):
+        mp = Path(td) / 'mem.txt'
+        mp.write_text(save_store.render_memory_txt(state, save_store.default_memory_store()), encoding='utf-8')
+        return str(mp)
+
+    # ── P0-1: Stage 1 Visibility, Anti-Shadowing & 3-Heroine Differentiation ──
+
+    def test_01_stage1_visibility_non_intimate_and_no_shadowing(self):
+        st = save_store.default_state()
+        st['location'] = '徐家主宅'
+        st['cast'] = ['沈知韫', '苏婉青', '徐念薇']
+        st['panels']['沈知韫'].update({'欲望': 88, '高潮': 85, '好感': 72})
+        st['panels']['苏婉青'].update({'欲望': 100, '高潮': 0, '好感': 72})
+        st['panels']['徐念薇'].update({'欲望': 68, '高潮': 0, '好感': 35})
+        st['intimate']['wetness'].update({'沈知韫': 85, '苏婉青': 50, '徐念薇': 20})
+        st['intimate']['host_phys'].update({'desire': 95, 'climax': 45, 'vigor': 90, 'edging_streak': 0})
+
+        # 1) Outside scene_active: heroine residual desire (>=50), wetness (>=55/75), host_desire (>=70) are ALL visible
+        st['intimate']['scene_active'] = False
+        b_out = sc.compile_state_qualitative_brief(st, text='我和沈知韫在客厅喝茶')
+        self.assertIn('宿主欲火高炽·控欲边缘', b_out)
+        self.assertNotIn('射精临界', b_out)
+        self.assertIn('体内残欲暗涌未褪', b_out)
+        self.assertIn('躯体深处潮湿充盈', b_out)
+
+        # 2) Inside scene_active: climax=45 does NOT shadow host_desire=95; orgasm=85 does NOT shadow heroine desire=88
+        st['intimate']['scene_active'] = True
+        b_in = sc.compile_state_qualitative_brief(st, text='我抱住沈知韫亲吻')
+        self.assertIn('宿主快感明显攀升', b_in)
+        self.assertIn('宿主欲火高炽·控欲边缘', b_in)
+        self.assertIn('濒临失守顶点', b_in)
+        self.assertIn('情欲紧绷在临界平台', b_in)
+        # 3-heroine differentiated flavors (沈88平台 / 苏100破堤 / 徐68低好感屈辱反差)
+        self.assertIn('彻底忘却大嫂礼数与婚戒束缚', b_in)
+        self.assertIn('越动情眼神越冷刺防备', b_in)
+        self.assertIn('私处已有细密湿润温热反应', b_in)
+
+        # 3) High host_desire (95) with low climax (10) MUST NOT emit ejaculation warning
+        st['intimate']['host_phys'].update({'desire': 95, 'climax': 10})
+        b_no_ejac = sc.compile_state_qualitative_brief(st, text='我抱住沈知韫亲吻')
+        self.assertIn('宿主欲火高炽·控欲边缘', b_no_ejac)
+        self.assertNotIn('临射', b_no_ejac)
+        self.assertNotIn('射精临界', b_no_ejac)
+
+    # ── P0-2: Deterministic Engine Bugs & Semantics Fixes ──
+
+    def test_02_ds17_ds18_never_raise_low_desire(self):
+        st = save_store.default_state()
+        st['cast'] = ['沈知韫', '苏婉青']
+        st['panels']['沈知韫']['欲望'] = 10
+        st['panels']['苏婉青']['欲望'] = 80
+        with tempfile.TemporaryDirectory() as td:
+            mf = self._mem_file(td, st)
+            r17 = ic.process_desire_stamina_system(
+                {'沈知韫': ['触发高潮_绝顶清算'], '苏婉青': ['触发高潮_绝顶清算']}, mf, active_cast=['沈知韫', '苏婉青']
+            )
+            self.assertEqual(r17['沈知韫']['欲望'], 10)
+            self.assertEqual(r17['苏婉青']['欲望'], 35)
+            r18 = ic.process_desire_stamina_system(
+                {'沈知韫': ['自慰_暗中纾解'], '苏婉青': ['自慰_暗中纾解']}, mf, active_cast=['沈知韫', '苏婉青']
+            )
+            self.assertEqual(r18['沈知韫']['欲望'], 10)
+            self.assertEqual(r18['苏婉青']['欲望'], 40)
+
+    def test_03_edging_bonus_decoupled_from_host_desire_and_breakthrough_cap_165(self):
+        # h_edge >= 3 independently awards +0.15 even when h_des < 85
+        m0, _ = ic._compute_orgasm_mult(60, 20, host_desire=60, edging_streak=0)
+        m_edge_low_des, d_edge = ic._compute_orgasm_mult(60, 20, host_desire=60, edging_streak=3)
+        self.assertAlmostEqual(d_edge['edge_bonus'], 0.15, places=4)
+        self.assertAlmostEqual(m_edge_low_des - m0, 0.15, places=4)
+
+        # h_des >= 85 independently awards +0.10 when h_edge < 3
+        m_des85, d_des85 = ic._compute_orgasm_mult(60, 20, host_desire=88, edging_streak=0)
+        self.assertAlmostEqual(d_des85['edge_bonus'], 0.10, places=4)
+        self.assertAlmostEqual(m_des85 - m0, 0.10, places=4)
+
+        # Default cap remains 1.50; breakthrough=True lifts cap to 1.65 with +0.12 surge
+        m_std, _ = ic._compute_orgasm_mult(
+            100, 70, host_charm=85, body_dev={'沈知韫': {'core': 90}}, char_name='沈知韫',
+            body_acts=['core'], host_desire=90, edging_streak=3, session_orgasms=2, breakthrough=False,
+        )
+        m_bt, d_bt = ic._compute_orgasm_mult(
+            100, 70, host_charm=85, body_dev={'沈知韫': {'core': 90}}, char_name='沈知韫',
+            body_acts=['core'], host_desire=90, edging_streak=3, session_orgasms=2, breakthrough=True,
+        )
+        self.assertEqual(m_std, 1.50)
+        self.assertEqual(m_bt, 1.65)
+        self.assertAlmostEqual(d_bt['breakthrough_bonus'], 0.12, places=4)
+
+    def test_04_withdrawal_reignite_only_on_real_stimulus(self):
+        st = save_store.default_state()
+        st['cast'] = ['徐念薇']
+        st['panels']['徐念薇']['欲望'] = 40
+        with tempfile.TemporaryDirectory() as td:
+            mf = self._mem_file(td, st)
+            # With real stimulus + withdrawal_chars -> +4 extra reignite surge
+            base = ic.process_desire_stamina_system({'徐念薇': ['刺激_物理']}, mf, active_cast=['徐念薇'], intimate_active=True)
+            reign = ic.process_desire_stamina_system(
+                {'徐念薇': ['刺激_物理']}, mf, active_cast=['徐念薇'], intimate_active=True, withdrawal_chars={'徐念薇'}
+            )
+            self.assertEqual(reign['徐念薇']['欲望'] - base['徐念薇']['欲望'], 4)
+            # Without real stimulus -> ZERO auto desire surge
+            idle = ic.process_desire_stamina_system(
+                {}, mf, active_cast=['徐念薇'], withdrawal_chars={'徐念薇'}
+            )
+            self.assertEqual(idle.get('徐念薇', {}).get('欲望', 40), 40)
+
+    # ── P0-3: Balanced DS Fact Admission + 3-Axis Budget + Negative Guards ──
+
+    def test_05_proven_sense_allows_host_whisper_and_scent_blocks_polite_and_negation(self):
+        # 1) Host ear whisper -> channel 3 admitted
+        m1 = [{'kind': 'action', 'speaker': '徐志北', 'text': '我凑到沈知韫耳畔低语，温热喘息扫过她耳垂，她呼吸一滞。'}]
+        f1 = ic.action_facts(m1, ['沈知韫'])
+        self.assertTrue(any(r['kind'] == 'sense' and r['channel'] == 3 and r['heroine'] == '沈知韫' for r in f1))
+        self.assertEqual(sp._admit_tags(ic, ['刺激_听觉'], '沈知韫', m1[0]['text'], f1, 'B', False), ['刺激_听觉'])
+
+        # 2) Narration body scent -> channel 2 admitted
+        m2 = [{'kind': 'narration', 'speaker': '', 'text': '门内冷幽幽的幽兰体香扑面而来，沈知韫耳根一红。'}]
+        f2 = ic.action_facts(m2, ['沈知韫'])
+        self.assertTrue(any(r['kind'] == 'sense' and r['channel'] == 2 and r['heroine'] == '沈知韫' for r in f2))
+        self.assertEqual(sp._admit_tags(ic, ['刺激_嗅觉'], '沈知韫', m2[0]['text'], f2, 'B', False), ['刺激_嗅觉'])
+
+        # 3) Heroine visual gaze across comma -> channel 1 admitted
+        m3 = [{'kind': 'action', 'speaker': '沈知韫', 'text': '沈知韫目光停在他领口，脸热心跳，呼吸一滞。'}]
+        f3 = ic.action_facts(m3, ['沈知韫'])
+        self.assertTrue(any(r['kind'] == 'sense' and r['channel'] == 1 and r['heroine'] == '沈知韫' for r in f3))
+
+        # 4) Negative cases: polite tea, hearsay, negation, hypothetical MUST all return NO sense
+        neg_msgs = [
+            [{'kind': 'action', 'speaker': '徐志北', 'text': '我把茶杯递到沈知韫手边，茶香飘起，她心跳平稳地点头。'}],
+            [{'kind': 'narration', 'speaker': '', 'text': '听说沈知韫刚才被我耳畔低语弄得耳根一红。'}],
+            [{'kind': 'action', 'speaker': '徐志北', 'text': '我凑到沈知韫耳畔低语，她神色如常，并未脸热。'}],
+            [{'kind': 'action', 'speaker': '徐志北', 'text': '如果我凑到沈知韫耳畔低语，她一定会呼吸一滞。'}],
+        ]
+        for nm in neg_msgs:
+            nf = ic.action_facts(nm, ['沈知韫'])
+            self.assertFalse(any(r['kind'] == 'sense' for r in nf), f'False positive sense on: {nm}')
+
+    def test_06_high_impact_ds_tags_tightened_and_3axis_budget(self):
+        # 1) Mild wrist touch (rank=1): DS_16 clamped down to DS_14; DS_06 & DS_07 rejected without pressure/humiliation
+        m_wrist = [{'kind': 'action', 'speaker': '徐志北', 'text': '我轻触沈知韫的手腕。'}]
+        f_wrist = ic.action_facts(m_wrist, ['沈知韫'])
+        for r in f_wrist:
+            if r['kind'] == 'touch':
+                r['eligible'] = ic.permitted_contact(r, 'C', True)
+        admitted = sp._admit_tags(
+            ic, ['高潮_重度累积', '临界突破_魅力压迫', '临界突破_心理羞辱'],
+            '沈知韫', m_wrist[0]['text'], f_wrist, 'C', True,
+        )
+        self.assertEqual(admitted, ['高潮_轻度累积'])
+
+        # 2) Real pressure / humiliation wording with eligible touch admits DS_06 / DS_07
+        m_bt = [{'kind': 'action', 'speaker': '徐志北', 'text': '我俯身逼近搂住沈知韫的腰吻住她的唇，霸道气场压迫得她彻底软了身子，当众羞辱戳破她的口是心非。'}]
+        f_bt = ic.action_facts(m_bt, ['沈知韫'])
+        for r in f_bt:
+            if r['kind'] == 'touch':
+                r['eligible'] = ic.permitted_contact(r, 'C', True)
+        admitted_bt = sp._admit_tags(
+            ic, ['临界突破_魅力压迫', '临界突破_心理羞辱'], '沈知韫', m_bt[0]['text'], f_bt, 'C', True,
+        )
+        self.assertEqual(admitted_bt, ['临界突破_魅力压迫', '临界突破_心理羞辱'])
+
+        # 3) Empty-fact DS_18 & DS_05 rejected; genuine evidence admitted
+        self.assertEqual(sp._admit_tags(ic, ['场景切换_欲望回落', '自慰_暗中纾解'], '沈知韫', '她在房里独自缓了口气。', [], 'A', False), [])
+        self.assertEqual(sp._admit_tags(ic, ['自慰_暗中纾解'], '沈知韫', '她关紧门后独自揉弄私处，压着喘息暗中自慰纾解。', [], 'A', False), ['自慰_暗中纾解'])
+        self.assertEqual(sp._admit_tags(ic, ['自慰_暗中纾解'], '沈知韫', '她并未自慰，只是坐着发呆。', [], 'A', False), [])
+        self.assertEqual(sp._admit_tags(ic, ['场景切换_欲望回落'], '沈知韫', '两人各自整理衣衫离开房间。', [], 'A', False), ['场景切换_欲望回落'])
+        self.assertEqual(sp._admit_tags(ic, ['场景切换_欲望回落'], '沈知韫', '她安静坐着。', [], 'A', False, moved=True), ['场景切换_欲望回落'])
+
+        # 4) 3-axis bucket budget allows Desire + Orgasm + Stamina simultaneously without crowding out
+        notes = []
+        trimmed = sp._ds_tag_budget_trim(
+            ic, '沈知韫',
+            ['刺激_物理', '临界突破_魅力压迫', '刺激_听觉', '高潮_中度累积', '消耗_轻微焦虑'],
+            notes, axis_limit=2, total_limit=4,
+        )
+        self.assertEqual(trimmed, ['刺激_物理', '临界突破_魅力压迫', '高潮_中度累积', '消耗_轻微焦虑'])
+        self.assertTrue(notes)
+
+    # ── P1: Shame Softening, Wardrobe, Scale Wager, Relation Options & Cluster Scaling ──
+
+    def test_07_desire_softens_shame_wardrobe_wager_and_relation_options(self):
+        # 1) process_shame_system: desire>=60 (-1), desire>=90 / breakthrough (-2), still bounded by soft cap
+        st = save_store.default_state()
+        st['panels']['苏婉青'].update({'羞耻': 65, '堕落': 10, '欲望': 0})
+        with tempfile.TemporaryDirectory() as td:
+            mf = self._mem_file(td, st)
+            s_low = ic.process_shame_system({'苏婉青': ['C烈度_中度']}, mf, desire_map={'苏婉青': 20})['苏婉青']
+            s_60 = ic.process_shame_system({'苏婉青': ['C烈度_中度']}, mf, desire_map={'苏婉青': 65})['苏婉青']
+            s_bt = ic.process_shame_system({'苏婉青': ['C烈度_中度']}, mf, desire_map={'苏婉青': 80}, breakthrough_targets={'苏婉青'})['苏婉青']
+            self.assertEqual(s_low - s_60, 1)
+            self.assertEqual(s_low - s_bt, 2)
+
+        # 2) Wardrobe wear gate: private high desire softens boldness=2/3, never breaks public/first-wear gates
+        st_w = save_store.default_state()
+        st_w['panels']['苏婉青'].update({'好感': 48, '堕落': 0, '欲望': 65})
+        wd_b2 = {'wardrobe': {'slot': 'outer', 'boldness': 2, 'layer': 'outer', 'public_ok': False}}
+        wd_b3 = {'wardrobe': {'slot': 'outer', 'boldness': 3, 'layer': 'outer', 'public_ok': False}}
+        g2_low = ic.evaluate_wardrobe_wear_gate(
+            {**st_w, 'panels': {**st_w['panels'], '苏婉青': {**st_w['panels']['苏婉青'], '欲望': 10}}},
+            '苏婉青', wd_b2, privacy='locked_private',
+        )
+        g2_high = ic.evaluate_wardrobe_wear_gate(
+            st_w, '苏婉青', wd_b2, privacy='locked_private',
+        )
+        self.assertEqual(g2_low['story_stance'], 'reluctant_negotiate')
+        self.assertEqual(g2_high['story_stance'], 'flustered_comply')
+        self.assertFalse(g2_high['direct_allowed'])  # first-wear ironclad!
+        g3_pub = ic.evaluate_wardrobe_wear_gate(
+            {**st_w, 'panels': {**st_w['panels'], '苏婉青': {'好感': 70, '堕落': 20, '欲望': 90}}},
+            '苏婉青', wd_b3, privacy='open_public',
+        )
+        self.assertEqual(g3_pub['story_stance'], 'refuse')  # public refusal ironclad!
+        g3_priv_high = ic.evaluate_wardrobe_wear_gate(
+            {**st_w, 'panels': {**st_w['panels'], '苏婉青': {'好感': 68, '堕落': 10, '欲望': 75}}},
+            '苏婉青', wd_b3, privacy='locked_private',
+        )
+        self.assertEqual(g3_priv_high['story_stance'], 'flustered_comply')
+
+        # 3) scale_wager: target high desire bonus + host desire>=85 stake with atomic vigor deduct & refund
+        st_sw = save_store.default_state()
+        st_sw['location'] = '徐家主宅'
+        st_sw['cast'] = ['沈知韫']
+        st_sw['panels']['沈知韫'].update({'好感': 60, '羞耻': 75, '欲望': 10})
+        st_sw['intimate']['host_phys'].update({'desire': 90, 'vigor': 40})
+        st_sw['presence']['徐志北']['location'] = '徐家主宅'
+        st_sw['presence']['沈知韫']['location'] = '徐家主宅'
+        p_low = sw.build_wager_preview(st_sw, action='强行扣住沈知韫的腰吻上去', selection={'option_id': 'C'})
+        st_sw['panels']['沈知韫']['欲望'] = 85
+        p_high = sw.build_wager_preview(st_sw, action='强行扣住沈知韫的腰吻上去', selection={'option_id': 'C'})
+        self.assertTrue(p_low['triggered'] and p_high['triggered'])
+        self.assertEqual(p_high['effective_score'] - p_low['effective_score'], 7)
+        stake_ids = [s['id'] for s in p_high['available_stakes']]
+        self.assertIn('desire_edge_push', stake_ids)
+        with tempfile.TemporaryDirectory() as td:
+            ticket = sw.roll_wager_ticket(
+                td, st_sw, save_epoch='e1', base_revision='r1', action_sig='sig1',
+                action='强行扣住沈知韫的腰吻上去', selection={'option_id': 'C'}, selected_stakes=['desire_edge_push'],
+            )
+            self.assertEqual(ticket['stakes_committed']['vigor_cost'], 6)
+            applied = sw.apply_wager_stakes_to_state(st_sw, ticket['stakes_committed'])
+            self.assertEqual(applied['vigor_deducted'], 6)
+            self.assertEqual(st_sw['intimate']['host_phys']['vigor'], 34)
+            sw.refund_wager_stakes_to_state(st_sw, applied)
+            self.assertEqual(st_sw['intimate']['host_phys']['vigor'], 40)
+
+        # 4) relation_options: desire>=60 unlocks desire_tease, desire>=85 unlocks desire_break
+        prof = ic.compute_tension_profile('沈知韫', cur_aff=70, cur_shame=50, cur_des=88, cur_dep=25, privacy='locked_private')
+        opts = ic.relation_options(
+            '沈知韫', prof, affection=70, shame=50, depravity=25, passive=2, energy=80,
+            privacy='locked_private', room=['沈知韫', '徐志北'], mind={}, mechanics=st['mechanics'],
+            intimate=st['intimate'], location='徐家主宅', desire=88,
+        )
+        opt_ids = {o['id'] for o in opts['options']}
+        self.assertIn('desire_tease', opt_ids)
+        self.assertIn('desire_break', opt_ids)
+
+    def test_08_cluster_seal_beat_steps_scaling(self):
+        st1 = save_store.default_state()
+        st1['intimate']['scene_active'] = True
+        st1['panels']['苏婉青']['欲望'] = 60
+        st3 = copy.deepcopy(st1)
+        ev = {'shame_events': {'苏婉青': ['C烈度_深度']}, 'ds_events': {'苏婉青': ['刺激_物理']}, 'host_events': []}
+        prose = '我吻住苏婉青的唇，指尖深入她私处轻柔磨蹭。'
+        ic.advance_intimate_state(
+            st1, ev, scene_state={'intimate_active': True}, active_cast=['苏婉青'],
+            category='C', prose_text=prose, body_acts={'苏婉青': ['core']}, beat_steps=1,
+        )
+        ic.advance_intimate_state(
+            st3, ev, scene_state={'intimate_active': True}, active_cast=['苏婉青'],
+            category='C', prose_text=prose, body_acts={'苏婉青': ['core']}, beat_steps=3,
+        )
+        self.assertGreater(st3['intimate']['host_phys']['desire'], st1['intimate']['host_phys']['desire'])
+        self.assertGreater(st3['intimate']['wetness']['苏婉青'], st1['intimate']['wetness']['苏婉青'])
+
+    # ── P2: High-Desire World Beats + Voice Director Tiers + Prompt Headroom ──
+
+    def test_09_world_beats_and_voice_director_desire_tiers(self):
+        wb = json.loads((ROOT / 'txt文件/世界变故库.json').read_text(encoding='utf-8'))
+        high_des_beats = [b for b in wb['beats'] if int(b.get('min_desire') or 0) >= 50]
+        self.assertEqual(len(high_des_beats), 6)
+        by_h = {}
+        for b in high_des_beats:
+            for h in b['required_cast']:
+                by_h.setdefault(h, []).append(b['min_desire'])
+        for h in save_store.HEROINES:
+            self.assertEqual(sorted(by_h[h]), [50, 70])
+
+        # Voice director: high desire injects cue; fatigue <= 35 suppresses cue; smart mode triggers on >=70
+        panels = {
+            '沈知韫': {'欲望': 92, '体力': 80},
+            '苏婉青': {'欲望': 80, '体力': 30},  # fatigued -> suppressed
+            '徐念薇': {'欲望': 55, '体力': 90},
+        }
+        tiers = vd.build_heroine_desire_voice_tiers(panels, ['沈知韫', '苏婉青', '徐念薇'])
+        self.assertEqual(tiers['沈知韫']['tier'], 'peak')
+        self.assertNotIn('苏婉青', tiers)
+        self.assertEqual(tiers['徐念薇']['tier'], 'warm')
+        msgs = [{'kind': 'dialogue', 'speaker': '沈知韫', 'text': '你先出去。'}]
+        self.assertTrue(vd.should_run_voice_director('smart', tier='pro', messages=msgs, intimate_active=False, desire_tiers=tiers))
+        _, user_json = vd.build_voice_director_prompt(msgs, tier='pro', tts_model='s3-pro', desire_tiers=tiers)
+        payload = json.loads(user_json)
+        self.assertIn('沈知韫', payload.get('desire_cues') or {})
+        self.assertNotIn('苏婉青', payload.get('desire_cues') or {})
+
+    def test_10_static_prompt_headroom_strictly_within_guardrails(self):
+        st = save_store.default_state()
+        st['location'] = '徐家主宅'
+        st['cast'] = ['沈知韫', '苏婉青', '徐念薇']
+        mem = save_store.render_memory_txt(st, save_store.default_memory_store())
+        z0 = sc.build_zone0_global(ROOT)
+        z1 = sc.build_zone1_scene(ROOT, st, st['cast'], (), mem)
+        spec = sc.build_settlement_spec(ROOT, st, {}, '测试', {'id': 'A', 'text': '测试'}, None, '', {}, {}, mem, {}, {}, None)
+        s2_sys = spec['system_prompt']
+        self.assertLess(len(z0), 8500)
+        self.assertLess(len(z1), 6400)
+        self.assertLess(len(s2_sys), 10600, f'Stage 2 static system_prompt exceeded 10600: {len(s2_sys)}')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

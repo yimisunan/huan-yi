@@ -1339,7 +1339,8 @@ def view(store, files=None):
             depravity=hp_v['堕落'], passive=hp_v['被动'], energy=hp_v['体力'], privacy=priv_v,
             host_charm=host_charm_val, host_biz=bundle_state['panels']['系统宿主']['商业嗅觉'],
             room=room, mind=mind_v, mechanics=mech, intimate=intl_snap, location=location,
-            clock=bundle_state['runtime'].get('clock'), weekday=weekday,host_energy=bundle_state['panels']['系统宿主']['体力'])
+            clock=bundle_state['runtime'].get('clock'), weekday=weekday,
+            host_energy=bundle_state['panels']['系统宿主']['体力'], desire=hp_v.get('欲望', 0))
         plan['learning'] = engine.body_learning(intl_snap,hn,hp_v['被动'],plan.get('can_suggest',False) and not tp_v['public_mask_active'] and bundle_state['panels']['系统宿主']['体力']>0 and intl_snap['host_phys']['vigor']>0)
         intl_snap['body_cues'][hn] = [cid for cid in intl_snap['body_cues'][hn]
             if engine._cue_allowed(intl_snap,hn,save_store.HEROINE_BODY_CUE_INDEX[cid])]
@@ -3645,6 +3646,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             'intimate_active': intl_active_mat,
             'intimate_level': intl_level_mat,
             'recent_repeated_tags': recent_repeated_voice_tags,
+            'desire_tiers': vd.build_heroine_desire_voice_tiers(effective_state.get('panels'), cast),
             **({'aux_custom_rules': aux_custom_rules} if aux_custom_rules else {}),
         },
         'session_meta': {

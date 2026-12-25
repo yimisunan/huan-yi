@@ -1194,23 +1194,26 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         h_vig = int(hp.get('vigor', 100) if hp.get('vigor') is not None else 100)
         h_edge = int(hp.get('edging_streak', 0) or 0)
         phys_parts = []
-        if h_climax >= 100:
-            phys_parts.append('宿主射精临界已满(一触即发，后续选择由玩家决定，不代为释放)')
-        elif h_climax >= 80:
-            if h_edge >= 3:
-                phys_parts.append(f'宿主极限控场(临射边缘已连蓄{h_edge}轮，耐力承压，严禁代打擅自射精)')
-            else:
-                edge_tag = f'，已连蓄{h_edge}轮' if h_edge >= 2 else ''
-                phys_parts.append(f'宿主临射边缘(小腹发紧克制控场{edge_tag}，严禁代打擅自射精)')
-        elif h_climax >= 40:
-            phys_parts.append('宿主快感明显攀升(刺激累积中)')
-        elif h_des >= 60:
-            phys_parts.append('宿主欲望较高')
-        elif h_des >= 30:
+        if physical:
+            if h_climax >= 100:
+                phys_parts.append('宿主射精临界已满(一触即发，后续选择由玩家决定，不代为释放)')
+            elif h_climax >= 80:
+                if h_edge >= 3:
+                    phys_parts.append(f'宿主极限控场(临射边缘已连蓄{h_edge}轮，耐力承压，严禁代打擅自射精)')
+                else:
+                    edge_tag = f'，已连蓄{h_edge}轮' if h_edge >= 2 else ''
+                    phys_parts.append(f'宿主临射边缘(小腹发紧克制控场{edge_tag}，严禁代打擅自射精)')
+            elif h_climax >= 40:
+                phys_parts.append('宿主快感明显攀升(刺激累积中)')
+        if h_des >= 85:
+            phys_parts.append('宿主欲火高炽·控欲边缘(支配与掠夺张力拉满，克制或推进全由玩家定夺)')
+        elif h_des >= 70 or (physical and h_des >= 60):
+            phys_parts.append('宿主欲火灼烫(呼吸微沉，压着隐秘念头)' if not physical else '宿主欲火灼烫')
+        elif physical and h_des >= 30:
             phys_parts.append('宿主情欲渐起')
-        if h_ref > 0:
+        if physical and h_ref > 0:
             phys_parts.append('宿主处于射后不应期(敏锐略缓、宜温存缓冲)')
-        if intl.get('scene_active') or h_vig < 80:
+        if physical and (intl.get('scene_active') or h_vig < 80):
             if h_vig < 15:
                 phys_parts.append('亲密耐力见底(已失护底托举，体能透支动作略沉，宜稍作缓冲或温存收束)')
             elif h_vig < 25:
@@ -1219,7 +1222,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 phys_parts.append('亲密耐力偏低(体能消耗明显)')
             else:
                 phys_parts.append('亲密耐力充沛，进行态可护底' if intl.get('scene_active') else '耐力尚可，当前为日常态')
-        phys_clause = ('；' + '；'.join(phys_parts)) if physical and phys_parts else ''
+        phys_clause = ('；' + '；'.join(phys_parts)) if phys_parts else ''
         extra = f'，积分{host.get("积分", "0")}，经验值{host.get("经验值", "0")}' if include_points else ''
         biz_base = _biz_sense_desc(biz, has_leverage_plus=has_lev_plus_sc)
         biz_note = f'{biz_base}·深局棋手' if biz >= 80 else biz_base
@@ -1524,11 +1527,49 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         sig_z = save_store.HEROINE_SIGNATURE_ZONES.get(name)
 
         somatic_lead = []
-        if relevant and intl.get('scene_active'):
-            if orgasm >= 80:
-                somatic_lead.append('濒临失守顶点，气息凌乱急促，理智与防线在滚烫浪潮下剧烈摇晃')
-            elif desire >= 60:
-                somatic_lead.append('情潮已起、躯体开始不自觉发烫发软，理智越想端住体面与称谓，身体背叛的羞耻反差越刺眼')
+        wet_val = max(0, min(100, _safe_int((intl.get('wetness') or {}).get(name), 0)))
+        in_room_here = (not remote) and (name in room_now)
+        scene_on = bool(intl.get('scene_active'))
+        has_live_fl = any(save_store.is_fluid_lock(b) for b in char_buffs) and not ag_satiated_sc
+        if relevant and scene_on and orgasm >= 80:
+            somatic_lead.append('濒临失守顶点，气息凌乱急促，理智与防线在滚烫浪潮下剧烈摇晃')
+        if in_room_here:
+            if scene_on:
+                _shame_contrast = '，理智越想端住体面与称谓，身体背叛的羞耻反差越刺眼' if shame >= 70 else ''
+                _des_flavor = {
+                    '沈知韫': {
+                        100: '理智彻底溃堤、女总裁端庄外壳尽碎，躯体发软颤栗却带着病态占有欲紧攥不放',
+                        80: '情欲紧绷在临界平台（极易被霸道气场压迫或羞辱戳破防线直冲溃堤），冷硬体面下呼吸已压不住滚烫乱颤',
+                        60: '情潮翻涌、一向端严的声线与指尖透出难以遮掩的发软燥热' + ('，眼底却强撑冷硬屈辱' if aff < 45 else ('，暗藏隐秘贪恋' if aff >= 65 else '')) + _shame_contrast,
+                    },
+                    '苏婉青': {
+                        100: '彻底忘却大嫂礼数与婚戒束缚，温软躯体发烫溃堤、眼尾含泪顺从迎合',
+                        80: '情欲蓄至临界平台（借压迫或低声戳破便会彻底溃堤），羞窘灼烧反衬出无力抗拒的湿软颤栗',
+                        60: '情潮涌起、羞窘与滚烫交织让温婉身段发软泛红' + ('，唇瓣咬紧难掩委屈自厌' if aff < 45 else ('，藏不住偷情般的软糯贪欢' if aff >= 65 else '')) + _shame_contrast,
+                    },
+                    '徐念薇': {
+                        100: '冷白躯体滚烫彻底失守，黑眸却依旧烧着执拗清醒的火，咬唇颤栗着死死盯住你',
+                        80: '情欲抵至临界平台（再加压迫或羞辱挑破即彻底溃堤），清冷疏离下锁骨发烫、喘息压成危险的细颤',
+                        60: '情潮渐烈、清冷孤傲的肌肤开始不自觉发烫发紧' + ('，越动情眼神越冷刺防备' if aff < 45 else ('，清醒着放任偏执烧开' if aff >= 65 else '')) + _shame_contrast,
+                    },
+                }.get(name, {})
+                if desire >= 100 and 100 in _des_flavor:
+                    somatic_lead.append(_des_flavor[100])
+                elif desire >= 80 and 80 in _des_flavor:
+                    somatic_lead.append(_des_flavor[80])
+                elif desire >= 60 and 60 in _des_flavor:
+                    somatic_lead.append(_des_flavor[60])
+                elif desire >= 35:
+                    somatic_lead.append('躯体初生细微燥热与敏感，呼吸略浅，理智察觉到身体开始松动')
+            elif npc_st > 15 and (desire >= 50 or has_live_fl):
+                if public_crowded or priv_now != 'locked_private':
+                    somatic_lead.append('体内残欲暗涌未褪，身处外人视线或半公开场合只能强端体面、坐姿微绷藏住燥热破绽')
+                else:
+                    somatic_lead.append('私下体内欲潮仍未散尽，微热气息与敏感反应一触即燃')
+            if wet_val >= 75:
+                somatic_lead.append('躯体深处潮湿充盈、敏感度极高（贴合易滑腻失守；外衣水痕须严格按实际接触与遮挡书写）')
+            elif (scene_on and wet_val >= 40) or wet_val >= 55:
+                somatic_lead.append('私处已有细密湿润温热反应（外衣水痕须严格按实际接触与遮挡书写，禁凭空写水痕）')
         cues_for_h = [
             save_store.HEROINE_BODY_CUE_INDEX[cid]['name']
             for cid in ((intl.get('body_cues') or {}).get(name) or ())
@@ -1547,7 +1588,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         if not remote and name in room_now:
             options = ic.relation_options(name, tension_prof, affection=aff, shame=shame, depravity=dep,
                 passive=lv_num, energy=npc_st, privacy=priv_now, room=room_now, mind=mind_slot,
-                mechanics=mech, intimate=intl, location=location, clock=clock, weekday=(state or {}).get('weekday', ''),host_energy=_int_stat(host.get('体力'),100))
+                mechanics=mech, intimate=intl, location=location, clock=clock, weekday=(state or {}).get('weekday', ''),
+                host_energy=_int_stat(host.get('体力'),100), desire=desire)
             if relevant and options.get('can_suggest'):
                 for z,method in intl.get('agreed_methods',{}).get(name,{}).items():
                     if h_bd.get(z,0)==100:
@@ -5037,6 +5079,7 @@ def build_gate_hint(state, names):
     """按“段”给副模型最小闸门提示（不给精确数值、不给上轮标签）。
 
     分段取值与后端一致：好感段 低<30 / 中30–59 / 高≥60；羞耻段 高>70 / 中40–70 / 低<40；
+    欲望段 低<30 / 中30–59 / 平台60–79 / 临界≥80；高潮段 低<40 / 中40–79 / 临界≥80；
     防线 高墙=(羞耻≥90且堕落<10) / 松动；欲拒还迎 锁定=芥蒂≥30；
     合意沉沦 达标=（好感≥65且堕落≥20）或（好感≥75且堕落≥15）。
     仅提示“当前状态段与哪道闸不可用”，不改任何结算规则。
@@ -5051,15 +5094,21 @@ def build_gate_hint(state, names):
         aff = _safe_int(row.get('好感'), 0)
         dep = _safe_int(row.get('堕落'), 0)
         shame = _safe_int(row.get('羞耻'), 100)
+        des = _safe_int(row.get('欲望'), 0)
+        org = _safe_int(row.get('高潮'), 0)
         res = _safe_int((mind.get(name) or {}).get('resentment'), 0)
         seg = '低' if aff < 30 else ('中' if aff < 60 else '高')
         shame_seg = '高' if shame > 70 else ('中' if shame >= 40 else '低')
+        des_seg = '低' if des < 30 else ('中' if des < 60 else ('平台' if des < 80 else '临界'))
+        org_seg = '低' if org < 40 else ('中' if org < 80 else '临界')
         wall_seg = '高墙' if (shame >= 90 and dep < 10) else '松动'
         coy = '锁定' if res >= 30 else '可过'
         cons = '达标' if ((aff >= 65 and dep >= 20) or (aff >= 75 and dep >= 15)) else '未达'
         out[name] = {
             '好感段': seg,
             '羞耻段': shame_seg,
+            '欲望段': des_seg,
+            '高潮段': org_seg,
             '防线': wall_seg,
             '欲拒还迎': coy,
             '合意沉沦': cons,
@@ -5347,8 +5396,9 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             user_context['gate_hint'] = _gate_hint
             user_context['gate_hint_note'] = (
                 'gate_hint 仅为分段闸门提示（无精确数值）：好感段 低<30/中30-59/高≥60；'
-                '羞耻段 高>70/中40-70/低<40；防线 高墙(羞耻≥90且堕落<10)/松动；'
-                '欲拒还迎 锁定=芥蒂≥30；合意沉沦 未达=高好感门槛未达。'
+                '羞耻段 高>70/中40-70/低<40；欲望段 低<30/中30-59/平台60-79/临界≥80（仅平台/临界且有压迫或羞辱正文时可报临界突破_*）；'
+                '高潮段 低<40/中40-79/临界≥80（临界未泄报重度累积，实泄才报绝顶清算）；'
+                '防线 高墙(羞耻≥90且堕落<10)/松动；欲拒还迎 锁定=芥蒂≥30；合意沉沦 未达=高好感门槛未达。'
                 '只用于避免为不可用的闸找证据，不得据此编造证据，也不改任何结算规则。'
             )
     free_text_hint = _build_free_text_item_hint(text, state, operation_context, preview_cost)

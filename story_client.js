@@ -3796,6 +3796,24 @@
     return 'calm';
   }
 
+  function deriveDesireTier(w) {
+    if (!w) return 'calm';
+    const cast = w.cast || [];
+    const panels = parsePanels(w.panels || []);
+    let maxDes = 0, maxOrg = 0;
+    for (const name of cast) {
+      if (!PEOPLE.includes(name)) continue;
+      const st = panels[name]?.stats || {};
+      maxDes = Math.max(maxDes, Number(st['欲望']?.num ?? 0));
+      maxOrg = Math.max(maxOrg, Number(st['高潮']?.num ?? 0));
+    }
+    const hDes = Number(w?.intimate?.host_phys?.desire ?? 0);
+    if (maxDes >= 85 || maxOrg >= 80) return 'peak';
+    if (maxDes >= 65 || hDes >= 85) return 'high';
+    if (maxDes >= 35 || hDes >= 60) return 'warm';
+    return 'calm';
+  }
+
   function initAmbientRain() {
     const box = $('ambientRain');
     if (!box || box.childElementCount > 0) return;
@@ -3816,6 +3834,7 @@
     if (!img) return;
     const w = snapshot?.world;
     document.documentElement.dataset.mood = deriveAtmosphereMood(w);
+    document.documentElement.dataset.desireTier = deriveDesireTier(w);
     syncAmbientSoundscape();
     const stageLoc = getActiveStageContext(w).location;
     const still = prefs.backdrop ? resolveSceneStill(stageLoc) : null;
@@ -6565,7 +6584,13 @@
 
     const heldTargets = Array.isArray(w?.intimate?.climax_held_targets) ? w.intimate.climax_held_targets : [];
     const isEdged = heldTargets.includes(who) || Number(st.orgasm || 0) >= 95;
-    const hostVigor = Number(w?.intimate?.host_phys?.vigor ?? 100);
+    const hostPhys = w?.intimate?.host_phys || {};
+    const hostVigor = Number(hostPhys.vigor ?? 100);
+    const hostDesire = Number(hostPhys.desire ?? 0);
+    const hostClimax = Number(hostPhys.climax ?? 0);
+    const hostEdge = Number(hostPhys.edging_streak ?? 0);
+    const hostRef = Number(hostPhys.refractory ?? 0);
+    const heroineWet = Number(w?.intimate?.wetness?.[who] ?? 0);
     const reserveCost = customReserveCost(w);
     const guardInfo = staminaGuard(w);
     const guardOn = Boolean(guardInfo.active && reserveCost === 0);
@@ -6586,10 +6611,15 @@
       heroinesHere,
       who,
       st.desire,
+      heroineWet,
       st.orgasm,
       st.stamina,
       isEdged,
       hostVigor,
+      hostDesire,
+      hostClimax,
+      hostEdge,
+      hostRef,
       reserveCost,
       guardOn,
       canSubmit,
@@ -6629,13 +6659,21 @@
       deck.append(tRow);
     }
 
-    // Live Physiological Telemetry Strip
+    // Live Physiological Telemetry Strip (Her + Host complete tactical telemetry)
     const vitals = node('div', 'ic-vitals-bar');
+    const desLabel = st.desire >= 100 ? `${who} · 欲 100 破堤` : (st.desire >= 80 ? `${who} · 欲 ${st.desire} 临界` : `${who} · 欲 ${st.desire}`);
+    const hDesLabel = hostDesire >= 85 ? `我欲 ${hostDesire} 控欲` : `我欲 ${hostDesire}`;
+    const hClxLabel = hostClimax >= 100 ? '临界 100% 满槽'
+      : (hostClimax >= 80 ? (hostEdge >= 3 ? `临界 ${hostClimax}% 控场` : `临界 ${hostClimax}% 临射`)
+        : (hostRef > 0 ? `临界 ${hostClimax}% 不应` : `临界 ${hostClimax}%`));
     vitals.append(
-      node('span', 'ic-vital-pill is-desire', `${who} · 欲 ${st.desire}`),
+      node('span', 'ic-vital-pill ' + (st.desire >= 80 ? 'is-edge' : 'is-desire'), desLabel),
+      node('span', 'ic-vital-pill ' + (heroineWet >= 75 ? 'is-desire' : 'is-wet'), `湿润 ${heroineWet}%`),
       node('span', 'ic-vital-pill ' + (isEdged ? 'is-edge' : 'is-orgasm'), isEdged ? '99% · 临界悬停' : `高潮 ${st.orgasm}%`),
       node('span', 'ic-vital-pill' + (st.stamina <= 15 ? ' is-warn' : ''), st.stamina <= 15 ? '她已断电' : `她体 ${st.stamina}`),
-      node('span', 'ic-vital-pill', `耐力 ${hostVigor}`),
+      node('span', 'ic-vital-pill' + (hostDesire >= 85 ? ' is-host-edge' : (hostDesire >= 60 ? ' is-desire' : '')), hDesLabel),
+      node('span', 'ic-vital-pill' + (hostClimax >= 80 ? ' is-edge' : ''), hClxLabel),
+      node('span', 'ic-vital-pill' + (hostVigor < 15 ? ' is-warn' : ''), `耐力 ${hostVigor}`),
       node('span', 'ic-vital-pill is-cost', guardOn ? '护航 0 体力' : (guardInfo.active ? `预扣 ${reserveCost}（护底 ${guardInfo.floor}）` : `预扣 ${reserveCost} 退差`))
     );
     deck.append(vitals);
@@ -9697,6 +9735,14 @@
       });
       if (isAftermath) {
         return pick(['aftermath_quiet', 'intimate_warm', 'rain_night', 'calm_home']);
+      }
+      const isPeakIntimate = sceneActive && cast.some(name => {
+        if (!PEOPLE.includes(name)) return false;
+        const st = panels[name]?.stats || {};
+        return Number(st['欲望']?.num ?? 0) >= 85 || Number(st['高潮']?.num ?? 0) >= 80;
+      });
+      if (isPeakIntimate) {
+        return pick(['intimate_deep', 'intimate_warm', 'rain_night', 'calm_home']);
       }
       return pick(['intimate_warm', 'rain_night', 'calm_home']);
     }
@@ -12830,14 +12876,12 @@
       },
       '宿主欲望': {
         title: '宿主欲望（欲火）',
-        subtitle: '蓄积的躁动张力与控欲临界火候',
-        effect: '蓄满至 ≥ 85 会进入「控欲边缘」态，使对方高潮推进倍率额外 +10%；若连续 3 轮以上稳住不放则升入「极限控场」（对方高潮 +15%，但每轮额外消耗 2 点亲密耐力；引擎绝不代你失控）。',
+        subtitle: '蓄积的躁动张力与控欲边缘火候',
+        effect: '蓄满至 ≥ 85 会进入「控欲边缘」态，使对方高潮推进倍率额外 +10%、满足同频绝顶替代门槛，并在天平博弈中开放「压欲控场（-6 耐力 / +10 胜率）」专属筹码；同时按 0.90–1.15× 温和调制自身射精临界增速。',
         gain: '感官挑逗（+3）、近身亲密升温（+5～+22）、实质性侍奉（+3～+6），以及独处时把玩私密珍藏（+18）都会推高欲火；日常礼仪照料与意外擦碰不会虚涨欲火。',
         loss: '主动释放后大幅回落；更换地点（-15）、平静日常（-6）与长时间非亲密跨时（每小时 -5）会自然降温；整夜入睡后高欲留底 25，否则归零。',
         live: ctx => {
-          const edge = Number(ctx.edgingStreak || 0);
-          const tag = (ctx.desire >= 85 && edge >= 3) ? ('极限控场中（连蓄 ' + edge + ' 轮，高潮 +15% / 耐力 -2）')
-            : ctx.desire >= 85 ? '已入控欲边缘（对方高潮 +10%）'
+          const tag = ctx.desire >= 85 ? '已入控欲边缘（对方高潮 +10% · 可压欲押注）'
             : ctx.desire >= 60 ? '欲火灼烫，距控欲边缘还差 ' + (85 - ctx.desire) : '气息平稳';
           return '当前 ' + ctx.desire + ' / 100 · ' + tag;
         }
@@ -12845,14 +12889,18 @@
       '射精临界': {
         title: '射精临界（快感累积）',
         subtitle: '单场针对主角下身的实质刺激进度（严守宿主主权）',
-        effect: '仅在对方口/手/胸/足直接侍奉主角下身或核心性交时稳步攀升（单方面亲吻或爱抚女主胸/足/锁骨仅涨对方开发度与欲火，高欲下临界最多缓升至 25～40 封顶，绝不早泄）；受欲火倍率（0.90–1.15×）、核心性交高湿润顺滑（+1/+3）与不应期调制。80–99 进临射边缘，蓄满 100 进入满槽待决，引擎绝不代主角强射。',
+        effect: '仅在对方口/手/胸/足直接侍奉主角下身或核心性交时稳步攀升（单方面亲吻或爱抚女主胸/足/锁骨高欲下最多缓升至 25～40 封顶，绝不早泄）。80–99 进临射边缘，连续维持 3 拍起独立升入「极限控场」（对方高潮推进 +15%，每拍额外耗耐 2，无需欲火满 85 亦可生效）；蓄满 100 进入满槽待决，引擎绝不代主角强射。',
         gain: '维持或放慢时，本拍可控增量减半并向下取整，实际体耗照计。已发生的结果照常记录。',
         loss: '释放后归零，恢复期为一至两拍。单独暂停免费，后续普通行动会自然降温。',
         live: ctx => {
           const c = Number(ctx.climax || 0);
           const r = Number(ctx.refractory || 0);
+          const edge = Number(ctx.edgingStreak || 0);
           if (r > 0 && c < 40) return '当前 ' + c + ' / 100 · 处于射后不应期（剩 ' + r + ' 轮，增速减半）';
-          const st = c >= 100 ? '满槽待决（须由你自主定夺释放或强忍）' : c >= 80 ? '临射边缘（可卡控场或顺势同频）' : c >= 40 ? '快感攀升中' : '气息平稳';
+          const st = c >= 100 ? '满槽待决（须由你自主定夺释放或强忍）'
+            : (c >= 80 && edge >= 3) ? ('极限控场中（连蓄 ' + edge + ' 轮，对方高潮 +15% / 耐力 -2）')
+            : c >= 80 ? ('临射边缘（已连蓄 ' + edge + ' 轮，满 3 轮升极限控场）')
+            : c >= 40 ? '快感攀升中' : '气息平稳';
           return '当前 ' + c + ' / 100 · ' + st;
         }
       },
@@ -12970,14 +13018,15 @@
       '欲望': {
         title: '情欲燥热',
         subtitle: '感官沉溺与理智融化的即时火候',
-        effect: '直接放大高潮推进并软化羞耻防线；常规刺激在 80 附近进入平台期，高湿润/招牌敏感/强反差可平滑推升，魅力压迫或心理羞辱可直接破百。',
-        gain: '实际接触或明确的感官刺激可推动变化。官能效果需有本拍依据，短暂打断后可以先问是否继续。',
-        loss: '非亲密平缓互动、生理断电与跨小时会自然降温；切换场景、绝顶清算（开启催产素饱足暂缓窗）、暗中自渎与洗漱清洗均会明显回落。',
+        effect: '放大高潮推进并实质软化羞耻防线（≥60 降羞额外 -1，破百/临界突破额外 -2），高欲同步放宽私密大胆着装阻力、提供亲密天平加成并解锁高欲贴近草稿；常规刺激在 80 进入平台期，魅力压迫或心理羞辱破百后可穿透常规 1.50× 顶棚至 1.65×。',
+        gain: '实际接触或明确的视/嗅/听感官刺激可推动变化。官能效果需有本拍依据，短暂打断后顺势重续会触发重燃悸动（+4）。',
+        loss: '非亲密平缓互动、生理断电与跨小时会自然降温；切换场景、绝顶清算（开启催产素饱足暂缓窗）、暗中自渎、洗漱清洗与跨夜均会明显回落。',
         live: ctx => {
           const tags = ['当前 ' + ctx.des + ' / 100'];
           if (ctx.phys?.satiated) tags.push('余温中，静息可恢复体力');
           else if (ctx.hasFluidLock) tags.push('重启拍可获临时加成');
-          else if (ctx.des >= 80) tags.push('已抵 80 临界，可凭高湿润/反差推进或魅力压迫破百');
+          else if (ctx.des >= 100) tags.push('已破百溃堤（高潮倍率上限抬升至 1.65× · 羞耻额外软化）');
+          else if (ctx.des >= 80) tags.push('已抵 80 临界，可凭高湿润/反差推进或魅力压迫/羞辱破百');
           if (ctx.stamina > 15 && ctx.des < 65 && !ctx.phys?.satiated) {
             if (ctx.shame < 40 && ctx.aff > 75) tags.push('有实际互动时可额外增加 3，至多到 65');
             else if (ctx.shame < 55 && ctx.aff > 70) tags.push('有实际互动时可额外增加 2，至多到 65');

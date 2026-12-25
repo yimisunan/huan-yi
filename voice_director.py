@@ -196,6 +196,32 @@ def detect_high_tension_messages(messages: list[dict] | None) -> bool:
     return hits >= 1
 
 
+def build_heroine_desire_voice_tiers(panels: dict | None, cast: list[str] | tuple[str, ...] | None = None) -> dict[str, dict]:
+    """Build qualitative desire tiers for active heroines (respects fatigue <=35; zero raw numbers leaked)."""
+    if not isinstance(panels, dict):
+        return {}
+    names = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
+    out: dict[str, dict] = {}
+    for h in names:
+        row = panels.get(h)
+        if not isinstance(row, dict):
+            continue
+        try:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+            des = int(row.get('欲望', 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if sta <= 35 or des < 45:
+            continue
+        if des >= 90:
+            out[h] = {'tier': 'peak', 'cue': '临界溃堤：气息急促微哑、压不住轻颤，仍须100%忠于原词并尊重停手'}
+        elif des >= 70:
+            out[h] = {'tier': 'high', 'cue': '情潮翻涌：声线微颤、尾音发软发哑（保留本人声线脊梁反差）'}
+        else:
+            out[h] = {'tier': 'warm', 'cue': '暗涌初起：可偶带轻顿或压抑微喘，维持表面克制'}
+    return out
+
+
 def should_run_voice_director(
     mode: object,
     *,
@@ -203,6 +229,7 @@ def should_run_voice_director(
     messages: list[dict] | None,
     intimate_active: bool = False,
     tension_high: bool = False,
+    desire_tiers: dict[str, dict] | None = None,
 ) -> bool:
     eff_mode = normalize_mode(mode, default='off')
     if eff_mode == 'off':
@@ -211,9 +238,20 @@ def should_run_voice_director(
         return False
     if eff_mode == 'always':
         return True
-    # smart mode: fire on Drama 3, intimate scenes, or high-tension dialogue
+    # smart mode: fire on Drama 3, intimate scenes, high desire (>=70) speaking heroine, or high-tension dialogue
     eff_tier = normalize_tier(tier, default='free')
-    return bool(eff_tier == 'drama' or intimate_active or tension_high or detect_high_tension_messages(messages))
+    high_des_speaker = False
+    if isinstance(desire_tiers, dict) and desire_tiers:
+        speakers = {
+            str(m.get('speaker') or '')
+            for m in (messages or ())
+            if isinstance(m, dict) and m.get('kind') == 'dialogue'
+        }
+        high_des_speaker = any(
+            (desire_tiers.get(sp) or {}).get('tier') in ('high', 'peak')
+            for sp in speakers
+        )
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or detect_high_tension_messages(messages))
 
 
 def _tier_directive_card(tier: str, tts_model: str) -> str:
@@ -310,6 +348,7 @@ def build_voice_director_prompt(
     target_indices: list[int] | None = None,
     recent_tags: list[str] | tuple[str, ...] = (),
     custom_rules: dict | None = None,
+    desire_tiers: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
     eff_tier = normalize_tier(tier, default='free')
@@ -407,6 +446,14 @@ def build_voice_director_prompt(
     }
     if intimate_note:
         user_obj['intimate_note'] = intimate_note
+    if isinstance(desire_tiers, dict) and desire_tiers:
+        dcues = {
+            h: str((desire_tiers.get(h) or {}).get('cue') or '')
+            for h in present_heroines
+            if isinstance(desire_tiers.get(h), dict) and (desire_tiers.get(h) or {}).get('cue')
+        }
+        if dcues:
+            user_obj['desire_cues'] = dcues
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 
