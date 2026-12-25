@@ -2825,8 +2825,9 @@ def advance_npc_mind(
             h_hormone_m = str((h_phys_m or {}).get('hormone_phase') or '') if isinstance(h_phys_m, dict) else ''
             is_preg_m = bool(((st_final.get('panels') or {}).get(name) or {}).get('怀孕'))
             h_acts_m = list((body_acts or {}).get(name) or ()) if isinstance(body_acts, dict) else []
-            # 温养休整期软引导：强推核心重度不锁死，仅增加 +6 隐性芥蒂提醒轻柔节奏
-            if (not is_preg_m) and h_hormone_m == '温养休整期' and (t_sh04 in s_tags) and ('core' in h_acts_m):
+            # 温养休整期软引导：强推核心重度不锁死，仅增加 +6 隐性芥蒂提醒轻柔节奏（持有红参温养时豁免）
+            has_rg_m = bool(engine is not None and hasattr(engine, 'has_active_red_ginseng_buff') and engine.has_active_red_ginseng_buff(st_final, name))
+            if (not is_preg_m) and h_hormone_m == '温养休整期' and (t_sh04 in s_tags) and ('core' in h_acts_m) and not has_rg_m:
                 res_gain += 6
             if res_gain > 0 and engine is not None and hasattr(engine, 'HEROINE_PHYS_PROFILE'):
                 coerc_mult = float((engine.HEROINE_PHYS_PROFILE.get(name) or {}).get('coercion_resentment_mult') or 1.0)
@@ -3378,15 +3379,31 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     clock = (runtime or {}).get('clock')
     slot = _clock_time_slot(clock)
     day_now = int((clock or {}).get('day', 1) or 1) if isinstance(clock, dict) else 1
+    _st_panels_d = (state or {}).get('panels')
+    _st_phys_d = (state or {}).get('physiology') if isinstance((state or {}).get('physiology'), dict) else {}
+
+    def _is_preg_director(hn):
+        if isinstance(_st_panels_d, dict) and bool((_st_panels_d.get(hn) or {}).get('怀孕')):
+            return True
+        if isinstance(_st_phys_d.get(hn), dict) and (
+            _st_phys_d[hn].get('pregnancy_stage') == 'confirmed'
+            or _st_phys_d[hn].get('cycle_phase') == '孕期停经'
+        ):
+            return True
+        return bool(re.search(rf'\[{re.escape(hn)}\][^\n]*?怀孕\s*True', memory_text or ''))
+
     cycle_phase_map = {}
     try:
         import injection_core as _ic_cyc
         for _hn in ('沈知韫', '苏婉青', '徐念薇'):
-            _det = _ic_cyc.determine_cycle_detail(_hn, day_now)
-            cycle_phase_map[_hn] = {
-                'phase': str((_det or {}).get('phase') or ''),
-                'hormone_phase': str((_det or {}).get('hormone_phase') or ''),
-            }
+            if _is_preg_director(_hn):
+                cycle_phase_map[_hn] = {'phase': '孕期停经', 'hormone_phase': '孕期停经'}
+            else:
+                _det = _ic_cyc.determine_cycle_detail(_hn, day_now)
+                cycle_phase_map[_hn] = {
+                    'phase': str((_det or {}).get('phase') or ''),
+                    'hormone_phase': str((_det or {}).get('hormone_phase') or ''),
+                }
     except Exception:
         cycle_phase_map = {}
     seeds = dstate['pending_seeds']
@@ -3461,8 +3478,9 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         min_pas = int(beat.get('min_passive', 0))
         req_unrel = bool(beat.get('requires_unrelieved', False))
         req_private_urge = bool(beat.get('requires_private_urge', False))
+        req_hormone_phases = [str(x).strip() for x in (beat.get('requires_hormone_phase') or ()) if str(x).strip()]
         gate_target_names = [c for c in req_cast if c in char_stats]
-        if (min_aff > 0 or max_sha < 100 or min_des > 0 or min_dep > 0 or min_pas > 0 or req_unrel or req_private_urge):
+        if (min_aff > 0 or max_sha < 100 or min_des > 0 or min_dep > 0 or min_pas > 0 or req_unrel or req_private_urge or req_hormone_phases):
             if not gate_target_names:
                 continue
             gate_ok = True
@@ -3474,6 +3492,11 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 if req_unrel and (cst['unrelieved'] < 1 or (not is_door_catch and cname not in eff_present)):
                     gate_ok = False
                     break
+                if req_hormone_phases:
+                    c_h_now = str((cycle_phase_map.get(cname) or {}).get('hormone_phase') or '')
+                    if c_h_now not in req_hormone_phases:
+                        gate_ok = False
+                        break
                 if req_private_urge:
                     c_info = cycle_phase_map.get(cname) or {}
                     c_hormone = str(c_info.get('hormone_phase') or '')
@@ -3483,7 +3506,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                         and (
                             cst['unrelieved'] >= 1
                             or cst['des'] >= 45
-                            or (day_now >= 2 and (c_hormone in ('排卵高欲期', '黄体敏倦期') or c_phase == '危险期'))
+                            or (day_now >= 2 and c_hormone != '孕期停经' and (c_hormone in ('排卵高欲期', '黄体敏倦期') or c_phase == '危险期'))
                         )
                     )
                     if not urge_ok:
@@ -3523,6 +3546,8 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             w *= 1.5
         if beat.get('requires_high_risk_device'):
             has_device_risk_beat = True
+        if req_hormone_phases:
+            w *= 1.25
             w *= 2.80
 
         if is_heroine_beat:
@@ -7765,7 +7790,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                 hp_med_op = (st_op.get('panels') or {}).get(op_target)
                                 if isinstance(hp_med_op, dict):
                                     cur_med_sta = int(hp_med_op.get('体力', 100) or 0)
-                                    med_cap = 88 if bool(hp_med_op.get('怀孕')) else 100
+                                    is_preg_med = bool(hp_med_op.get('怀孕'))
+                                    med_cap = 88 if is_preg_med else 100
                                     if cur_med_sta < med_cap:
                                         next_med_sta = min(med_cap, cur_med_sta + 10)
                                         hp_med_op['体力'] = next_med_sta
@@ -7774,6 +7800,19 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                             f"{op_target} 服用「{pb['name']}」即时温润回气：体力 +{next_med_sta - cur_med_sta}",
                                             'positive',
                                         )
+                                    med_day = int((parsed.get('clock') or {}).get('day') or (runtime.get('clock') or {}).get('day') or 1)
+                                    med_hphase = '' if is_preg_med else str((engine.determine_cycle_detail(op_target, med_day) or {}).get('hormone_phase') or '')
+                                    if (not is_preg_med) and med_hphase == '温养休整期' and engine.has_active_red_ginseng_buff(st_op, op_target):
+                                        cur_med_aff = int(hp_med_op.get('好感', 50) or 0)
+                                        su_unlk = bool(((st_op.get('mechanics') or {}).get('su_affection_85_unlocked')))
+                                        med_aff_cap = (95 if su_unlk else 85) if op_target == '苏婉青' else 100
+                                        if cur_med_aff < med_aff_cap:
+                                            hp_med_op['好感'] = min(med_aff_cap, cur_med_aff + 1)
+                                            engine._append_calc_note(
+                                                ev_calc_notes, 'medical', op_target,
+                                                f"{op_target} 温养休整期亲手喂饮「{pb['name']}」：暖流护体（免核心重度负荷），好感额外 +1",
+                                                'positive',
+                                            )
                             op_dirty = True
             if op_dirty:
                 save_store.save_bundle(stage, st_op, ly_op)

@@ -844,6 +844,75 @@ def build_heroine_item_voice_tiers(
     return out
 
 
+_HEROINE_CYCLE_VOICE_CUES = {
+    '沈知韫': {
+        'ovulation_heat': '高敏潮热反差：强撑女董事长沉稳咬字却藏不住呼吸微促发烫，尾音带一丝压不住的隐秘轻哑（绝对忠于原词并尊重停手）',
+        'luteal_tender': '敏倦细腻微颤：端严声线罕见带一分柔和易感，触及贴身时尾音泛出极轻的惊颤气音（绝对忠于原词并尊重停手）',
+        'warm_rest_soft': '温养卸防低语：冷硬威仪明显放缓，声线偏低偏软、带一丝罕见的倦意松弛与温热尾音（绝对忠于原词并尊重停手）',
+    },
+    '苏婉青': {
+        'ovulation_heat': '高敏潮热反差：丰沛身段燥热发烫，声线湿软绵密、句尾藏着极轻的发抖抽气与偷情般的心悸微喘（绝对忠于原词并尊重停手）',
+        'luteal_tender': '敏倦细腻微颤：胸乳胀敏与情绪黏人交织，尾音柔糯带娇怯轻颤与半推半就的软气音（绝对忠于原词并尊重停手）',
+        'warm_rest_soft': '温养卸防低语：语气怯软黏人、尾音绵暖轻柔，透出贪恋掌心暖意与哄劝的乖顺气音（绝对忠于原词并尊重停手）',
+    },
+    '徐念薇': {
+        'ovulation_heat': '高敏潮热反差：清冷咬字下呼吸骤紧发烫，越想冷静克制、停顿处越泄出尖锐细颤的压抑吸气（绝对忠于原词并尊重停手）',
+        'luteal_tender': '敏倦细腻微颤：表面清冷带刺却比平日更易惊颤变调，句尾藏着一闪而过的敏感轻吸（绝对忠于原词并尊重停手）',
+        'warm_rest_soft': '温养卸防低语：疏离锋芒略褪，声线比平日低半度、嘴硬字句里藏着一丝怕冷思暖的软顿（绝对忠于原词并尊重停手）',
+    },
+}
+
+
+def build_heroine_cycle_voice_tiers(
+    panels,
+    physiology: dict | None = None,
+    intimate: dict | None = None,
+    cast: list[str] | tuple[str, ...] | None = None,
+    *,
+    intimate_active: bool = False,
+) -> dict[str, dict]:
+    """Build 11th dynamic voice cue track for 4-phase hormone cycle (strictly silent at stamina <= 35, pregnant/masked, or follicular; zero digits)."""
+    panel_map = _parse_voice_panel_map(panels)
+    if not panel_map:
+        return {}
+    phys_map = physiology if isinstance(physiology, dict) else {}
+    intl = intimate if isinstance(intimate, dict) else {}
+    cast_list = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
+    scene_on = bool(intimate_active or intl.get('scene_active'))
+    out: dict[str, dict] = {}
+    for h in cast_list:
+        row = panel_map.get(h)
+        if not isinstance(row, dict):
+            continue
+        try:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+            des = int(row.get('欲望', 0) or 0)
+            aff = int(row.get('好感', 50) if row.get('好感') is not None else 50)
+        except (TypeError, ValueError):
+            continue
+        if sta <= 35:
+            continue
+        p_slot = phys_map.get(h) if isinstance(phys_map.get(h), dict) else {}
+        stage = str(p_slot.get('pregnancy_stage') or 'none')
+        if stage in ('observed', 'confirmed') or p_slot.get('cycle_phase') == '孕期停经':
+            continue
+        hp = str(p_slot.get('hormone_phase') or '').strip()
+        if not hp or hp in ('孕期停经', '卵泡清醒期'):
+            continue
+        tier_key = ''
+        if hp == '排卵高欲期' and (scene_on or des >= 40):
+            tier_key = 'ovulation_heat'
+        elif hp == '黄体敏倦期' and (scene_on or des >= 30):
+            tier_key = 'luteal_tender'
+        elif hp == '温养休整期' and (scene_on or aff >= 50):
+            tier_key = 'warm_rest_soft'
+        if tier_key:
+            cue = (_HEROINE_CYCLE_VOICE_CUES.get(h) or {}).get(tier_key)
+            if cue:
+                out[h] = {'tier': tier_key, 'cue': cue}
+    return out
+
+
 def should_run_voice_director(
     mode: object,
     *,
@@ -861,6 +930,7 @@ def should_run_voice_director(
     control_tiers: dict[str, dict] | None = None,
     vigilance_tiers: dict[str, dict] | None = None,
     item_tiers: dict[str, dict] | None = None,
+    cycle_tiers: dict[str, dict] | None = None,
 ) -> bool:
     eff_mode = normalize_mode(mode, default='off')
     if eff_mode == 'off':
@@ -926,7 +996,12 @@ def should_run_voice_director(
         and item_tiers
         and any((item_tiers.get(sp) or {}).get('tier') in ('muffled_hood', 'blindfold_tremble', 'aphrodisiac_l3', 'tipsy_soft') for sp in speakers)
     )
-    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or control_speaker or vigilance_speaker or item_speaker or detect_high_tension_messages(messages))
+    cycle_speaker = bool(
+        isinstance(cycle_tiers, dict)
+        and cycle_tiers
+        and any((cycle_tiers.get(sp) or {}).get('tier') == 'ovulation_heat' for sp in speakers)
+    )
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or control_speaker or vigilance_speaker or item_speaker or cycle_speaker or detect_high_tension_messages(messages))
 
 
 def _tier_directive_card(tier: str, tts_model: str) -> str:
@@ -1033,6 +1108,7 @@ def build_voice_director_prompt(
     control_tiers: dict[str, dict] | None = None,
     vigilance_tiers: dict[str, dict] | None = None,
     item_tiers: dict[str, dict] | None = None,
+    cycle_tiers: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
     eff_tier = normalize_tier(tier, default='free')
@@ -1210,6 +1286,14 @@ def build_voice_director_prompt(
         }
         if it_cues:
             user_obj['item_wardrobe_cues'] = it_cues
+    if isinstance(cycle_tiers, dict) and cycle_tiers:
+        cyc_cues = {
+            h: str((cycle_tiers.get(h) or {}).get('cue') or '')
+            for h in present_heroines
+            if isinstance(cycle_tiers.get(h), dict) and (cycle_tiers.get(h) or {}).get('cue')
+        }
+        if cyc_cues:
+            user_obj['cycle_cues'] = cyc_cues
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 

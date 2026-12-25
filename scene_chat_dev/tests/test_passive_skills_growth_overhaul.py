@@ -466,8 +466,8 @@ class PassiveSkillsGrowthOverhaulTests(unittest.TestCase):
     def test_11_world_beats_162_min_passive_gating(self):
         cat = json.loads((ROOT / 'txt文件/世界变故库.json').read_text(encoding='utf-8'))
         beats = cat['beats']
-        self.assertEqual(len(beats), 168)
-        self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 115)
+        self.assertEqual(len(beats), 174)
+        self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 121)
         channels = set(cat['channels'].keys())
         pas_beats = [b for b in beats if int(b.get('min_passive', 0) or 0) > 0]
         self.assertEqual(len(pas_beats), 6)

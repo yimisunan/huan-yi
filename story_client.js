@@ -6683,7 +6683,11 @@
     const heroineAcuteShame = Number(w?.physiology?.[who]?.acute_shame ?? (w?.physiology?.[who]?.acute_shame_active ? 45 : 0));
     const heroineHormone = String(w?.physiology?.[who]?.hormone_phase || '');
     const isFertilePhase = heroineHormone === '排卵高欲期';
+    const isLutealPhase = heroineHormone === '黄体敏倦期';
+    const isWarmRestPhase = heroineHormone === '温养休整期';
+    const isFollicularEase = heroineHormone === '卵泡清醒期' && Number(st.stamina || 0) >= 60;
     const isCocoonActive = Boolean(w?.physiology?.[who]?.cocoon_active);
+    const isRedGinsengActive = Boolean(w?.physiology?.[who]?.red_ginseng_active);
     const heroineDep = Number(st.depravity ?? 0);
     const heroineAff = Number(st.affection ?? 0);
     const reserveCost = customReserveCost(w);
@@ -6710,6 +6714,7 @@
       heroineAcuteShame,
       heroineHormone,
       isCocoonActive,
+      isRedGinsengActive,
       heroineDep,
       heroineAff,
       st.orgasm,
@@ -6782,6 +6787,16 @@
     }
     if (isFertilePhase) {
       vitals.append(node('span', 'ic-vital-pill is-fertile', '排卵期·高危'));
+    } else if (isLutealPhase) {
+      vitals.append(node('span', 'ic-vital-pill is-luteal', '黄体·胸乳胀敏'));
+    } else if (isWarmRestPhase) {
+      vitals.append(node(
+        'span',
+        'ic-vital-pill ' + (isRedGinsengActive ? 'is-cocoon' : 'is-warm-rest'),
+        isRedGinsengActive ? '✦ 红参护体·温养' : '温养·宜非核心'
+      ));
+    } else if (isFollicularEase) {
+      vitals.append(node('span', 'ic-vital-pill is-follicular', '清朗·省耗'));
     }
     if (isCocoonActive) {
       vitals.append(node('span', 'ic-vital-pill is-cocoon', '✦ 薄茧种印'));
@@ -13258,11 +13273,38 @@
         }
       },
       '生理周期': {
-        title: '生理周期',
-        subtitle: '十日轮转的游戏节律',
-        effect: '温养、清醒、高敏、敏倦四相错开。近期疲劳和个人差异影响恢复，同一阶段也可以没有明显表现。',
-        gain: '随游戏日历按每位女主各自固定相位自然轮转（每 10 天一轮）。',
-        loss: '自然周期循环，不受单次互动直接改写。'
+        title: '生理周期（十日四相节律）',
+        subtitle: '错位轮转 · 感官体感 · 玩法红利与排卵窗口预告',
+        effect: '三位女主按 10 日浓缩周期错开（沈知韫/苏婉青/徐念薇各错开 3 天），四相实质驱动剧情演播、欲望、湿润、羞耻、耗体与声演：① 温养休整期（2 日·受孕 3%）：温和照料好感 +1、芥蒂修复 ×1.5，且为口/手/胸/足非核心侍奉专属窗（欲望 +2、降羞额外 -1）；强推核心重度有额外负荷，喂饮「玫瑰红参温养凝露」可完全豁免并再获好感 +1。② 卵泡清醒期（4 日·受孕 10%）：跨夜回体更快，体力 ≥60 时亲密连战自然耗体 -1。③ 排卵高欲期（2 日·受孕 20%）：湿润 ×1.30、欲望 +2、SIS 软化与天平破防放大，无护中出禁忌瞬羞 +12/主导 +3，配「无形承欢薄茧」可零风险纵享高危张力。④ 黄体敏倦期（2 日·受孕 10%）：胸乳胀敏（触胸开发 ×1.15、欲望 +2/+3、瞬羞 +4/+6、高潮倍率加成），情绪细腻易被攻心破防。',
+        gain: '随游戏日历按固定偏移自然轮转（每 10 天完整轮回）；确诊怀孕后进入「孕期停经」暂停周期节律。',
+        loss: '自然节律不受单次互动直接改写，可搭配红参温养凝露或无形承欢薄茧择机顺势放大红利。',
+        live: ctx => {
+          const p = ctx?.phys || null;
+          if (ctx?.isPreg || p?.cycle_phase === '孕期停经' || p?.hormone_phase === '孕期停经') {
+            return '当前：孕期停经（已确认妊娠，常规十日四相节律暂停）';
+          }
+          if (!p || !p.hormone_phase) {
+            return '当前：常规节律轮转中（随游戏日历推进）';
+          }
+          const chanceMap = { '安全期': '3%', '危险期': '20%', '常规期': '10%' };
+          const chance = chanceMap[p.cycle_phase] || '10%';
+          const dayPart = Number(p.cycle_day) > 0 ? `第 ${p.cycle_day}/10 日 · ` : '';
+          const parts = [`${dayPart}${p.hormone_phase}（${p.cycle_phase || '常规期'} · 受孕基准 ${chance}）`];
+          if (p.hormone_hint) parts.push(p.hormone_hint);
+          const forecast = [];
+          if (p.hormone_phase === '排卵高欲期') {
+            forecast.push('当前正处排卵高欲窗口');
+          } else if (Number(p.days_to_ovulation) > 0) {
+            forecast.push(`距下次排卵高欲期还剩 ${p.days_to_ovulation} 天`);
+          }
+          if (Number(p.days_to_next_phase) > 0 && p.next_hormone_phase) {
+            forecast.push(`距「${p.next_hormone_phase}」还剩 ${p.days_to_next_phase} 天`);
+          }
+          if (p.red_ginseng_active) forecast.push('红参温养护体生效中');
+          if (p.cocoon_active) forecast.push('无形薄茧阻隔生效中');
+          if (forecast.length) parts.push(forecast.join(' · '));
+          return parts.join(' ｜ ');
+        }
       },
       '连续投入': {
         title: '连续投入',

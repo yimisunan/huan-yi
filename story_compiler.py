@@ -1608,10 +1608,15 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         ctrl_map_sc = intl.get('control') if isinstance(intl.get('control'), dict) else {}
         ctrl_val = int(ctrl_map_sc.get(name, save_store.DEFAULT_HEROINE_CONTROL.get(name, -30)))
         phys_pre_sc = ((state or {}).get('physiology') or {}).get(name) or {}
-        is_preg_sc = bool(phys_pre_sc.get('pregnancy_stage') == 'confirmed')
-        cur_day_sc = int(((((state or {}).get('progression') or {}).get('runtime') or {}).get('clock') or {}).get('day') or 1)
+        is_preg_sc = bool(phys_pre_sc.get('pregnancy_stage') == 'confirmed' or phys_pre_sc.get('cycle_phase') == '孕期停经')
+        phys_masked_sc = bool(
+            isinstance(phys_pre_sc, dict)
+            and 'cycle_phase' in phys_pre_sc
+            and not str(phys_pre_sc.get('cycle_phase') or '').strip()
+        )
+        cur_day_sc = int(((((state or {}).get('progression') or {}).get('runtime') or {}).get('clock') or {}).get('day') or (((state or {}).get('runtime') or {}).get('clock') or {}).get('day') or 1)
         h_phase_sc = ''
-        if not is_preg_sc:
+        if not is_preg_sc and not phys_masked_sc:
             h_phase_sc = str(phys_pre_sc.get('hormone_phase') or '')
             if not h_phase_sc and hasattr(ic, 'determine_cycle_detail'):
                 h_phase_sc = str(ic.determine_cycle_detail(name, cur_day_sc).get('hormone_phase') or '')
@@ -1861,6 +1866,40 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 somatic_lead.append('私处已有细密湿润温热反应、明显泛水滑腻，敏感度显著抬升，稍深贴合便易起湿热反应（外衣水痕须严格按实际接触与遮挡书写）')
             elif (scene_on and wet_val >= 25) or wet_val >= 40:
                 somatic_lead.append('私处初生温热湿润反应，防线在滚烫感官下悄然松动（外衣水痕须严格按实际接触与遮挡书写，禁凭空写水痕）')
+            if npc_st > 15 and (not is_preg_sc) and (not phys_masked_sc) and h_phase_sc:
+                if h_phase_sc == '排卵高欲期':
+                    _cyc_line = {
+                        '沈知韫': '生理节律（高敏躁动）：端庄衣冠下体温偏高、肌肤格外敏锐易泛潮意，公私周旋间越强端冷艳威仪，私下越难按住深处发烫的隐秘悸动',
+                        '苏婉青': '生理节律（高敏躁动）：丰沛身段格外滚烫濡润、指尖轻擦便易心悸腿软，婚戒束缚与躯体诚实渴求剧烈对冲',
+                        '徐念薇': '生理节律（高敏躁动）：清冷躯壳下潜藏燥热敏意，理智越想冷静旁观，肌肤与呼吸背叛得越快',
+                    }.get(name, '生理节律（高敏躁动）：肌肤偏热敏锐、呼吸略浅，私下极易泛起难控潮意')
+                    if ic.has_active_cocoon_buff(state, name) and (scene_on or desire >= 45):
+                        _cyc_line += '；她自知此刻正处极易失守怀胎的高危时段，却不知你早已备下无形阻隔，面对步步深逼愈发交织惊惶与纵情颤栗'
+                    somatic_lead.append(_cyc_line + '（自然融入神态与呼吸细节，禁提周期术语）')
+                elif h_phase_sc == '黄体敏倦期':
+                    _cyc_line = {
+                        '沈知韫': '生理节律（细腻胀敏）：端严心防略带疲软情绪波动，胸口衣料摩擦亦显细微胀敏，面对笃定而克制的贴身安抚更易短暂松口依恋',
+                        '苏婉青': '生理节律（细腻胀敏）：胸乳格外胀敏怕碰又暗渴温热揉按，心绪细腻脆弱易被低语与怀抱顺势攻心破防',
+                        '徐念薇': '生理节律（细腻胀敏）：神情略显倦懒敏感、胸口贴身布料稍蹭便微绷避让，嘴上带刺却比平日更易在安静贴近中失神动摇',
+                    }.get(name, '生理节律（细腻胀敏）：胸口微胀敏锐、心绪偏细腻黏人，更易被温柔贴近攻心松动')
+                    somatic_lead.append(_cyc_line + '（自然融入微动作，禁提周期术语）')
+                elif h_phase_sc == '温养休整期':
+                    _has_rg_sc = ic.has_active_red_ginseng_buff(state, name)
+                    if _has_rg_sc:
+                        _cyc_line = {
+                            '沈知韫': '生理节律（温养暖融）：刚饮下的温热参露暖流正沿着腰腹散开，冷硬董事长外壳彻底卸下锋芒，浑身发暖发软、连深处推进也柔顺承接',
+                            '苏婉青': '生理节律（温养暖融）：温热参露暖意直抵腰腹，平日怯凉倦懒尽化作温软顺从，贴近时呼吸甜软、连深处推进也能乖顺承受',
+                            '徐念薇': '生理节律（温养暖融）：温热参露驱散周身凉倦，清冷眉眼罕见染上柔暖松懈，即便深处相逼也少了几分冷拒锋芒',
+                        }.get(name, '生理节律（温养暖融）：温热参露暖流护体卸防，浑身发暖柔顺、深处推进亦能从容承受')
+                    else:
+                        _cyc_line = {
+                            '沈知韫': '生理节律（温养倦软）：冷硬董事长外壳少见透出几分倦怠思暖，温和照料或唇手胸足等迂回轻柔侍奉极易令她卸防发软；若蛮横强推深处则易激起加倍抵触',
+                            '苏婉青': '生理节律（温养倦软）：身子略显怯凉倦懒、格外贪恋掌心暖意与贴身哄劝，顺势转入唇舌或手胸等非核心侍奉极易乖顺耳热；强行粗暴深推则易委屈抗拒',
+                            '徐念薇': '生理节律（温养倦软）：清冷眉眼添了几分倦意怕冷，嘴硬不肯示弱却极吃温热照料与指尖足踝间的迂回磨蹭；强行直入深处易遭冷拒',
+                        }.get(name, '生理节律（温养倦软）：身子略显倦懒思暖，宜温和照料或口手胸足等迂回侍奉，蛮横深推易增抵触')
+                    somatic_lead.append(_cyc_line + '（忌直写经期病状或周期术语）')
+                elif h_phase_sc == '卵泡清醒期' and (scene_on or desire >= 45):
+                    somatic_lead.append('生理节律（清朗充沛）：体能与思绪皆处充沛清醒状态，私下耐力稳健、越清醒越凸显被步步拿捏破防的反差质感（禁提周期术语）')
             cp_cnt = _int_stat(stats.get('内射', '0'), 0)
             if npc_st > 15 and cp_cnt >= 1 and (scene_on or h_phase_sc == '排卵高欲期'):
                 if cp_cnt >= 12:
@@ -5609,14 +5648,25 @@ def build_gate_hint(state, names, *, runtime=None):
     dep_caps = mech_gh.get('depravity_unlocked_caps') or {}
     sh19_last = mech_gh.get('shame19_last_action') if isinstance(mech_gh.get('shame19_last_action'), dict) else {}
     cur_act_gh = -1
+    cur_day_gh = 0
     for _rt_src in (
         (state or {}).get('runtime') if isinstance(state, dict) else None,
         runtime if isinstance(runtime, dict) else None,
         ((state or {}).get('progression') or {}).get('runtime') if isinstance(state, dict) else None,
     ):
-        if isinstance(_rt_src, dict) and _rt_src.get('action_index') is not None:
-            cur_act_gh = _safe_int(_rt_src.get('action_index'), -1)
-            break
+        if isinstance(_rt_src, dict):
+            if cur_act_gh < 0 and _rt_src.get('action_index') is not None:
+                cur_act_gh = _safe_int(_rt_src.get('action_index'), -1)
+            if cur_day_gh <= 0 and isinstance(_rt_src.get('clock'), dict) and _rt_src['clock'].get('day') is not None:
+                cur_day_gh = _safe_int(_rt_src['clock'].get('day'), 0)
+    phys_map_gh = (state or {}).get('physiology') if isinstance((state or {}).get('physiology'), dict) else {}
+    _cyc_seg_labels = {
+        '温养休整期': '温养休整',
+        '卵泡清醒期': '卵泡清醒',
+        '排卵高欲期': '排卵高欲',
+        '黄体敏倦期': '黄体敏倦',
+        '孕期停经': '孕期停经',
+    }
     intl_gh = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
     ac_map_gh = intl_gh.get('acute_shame') or {}
     ag_map_gh = intl_gh.get('afterglow_window') or {}
@@ -5711,6 +5761,22 @@ def build_gate_hint(state, names, *, runtime=None):
             '欲拒还迎': coy,
             '合意沉沦': cons,
         }
+        _ps_gh = phys_map_gh.get(name) if isinstance(phys_map_gh.get(name), dict) else None
+        _p_masked_gh = bool(isinstance(_ps_gh, dict) and 'cycle_phase' in _ps_gh and not str(_ps_gh.get('cycle_phase') or '').strip())
+        if not _p_masked_gh:
+            _is_preg_gh = bool(
+                row.get('怀孕') is True
+                or str(row.get('怀孕') or '').strip() == 'True'
+                or (isinstance(_ps_gh, dict) and (_ps_gh.get('pregnancy_stage') == 'confirmed' or _ps_gh.get('cycle_phase') == '孕期停经'))
+            )
+            if _is_preg_gh:
+                entry['周期相'] = '孕期停经'
+            else:
+                _hp_gh = str((_ps_gh or {}).get('hormone_phase') or '')
+                if not _hp_gh and cur_day_gh > 0 and hasattr(ic, 'determine_cycle_detail'):
+                    _hp_gh = str((ic.determine_cycle_detail(name, cur_day_gh) or {}).get('hormone_phase') or '')
+                if _hp_gh in _cyc_seg_labels:
+                    entry['周期相'] = _cyc_seg_labels[_hp_gh]
         if name in held_set_gh:
             entry['悬停'] = '临界悬停'
         out[name] = entry

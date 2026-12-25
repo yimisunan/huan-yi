@@ -921,7 +921,10 @@ def project_physiology(effective_state, bundle_state, cast):
         slot = effective_state['physiology'][h]
         slot['pregnancy_stage'] = public
         if public != 'confirmed' and slot.get('cycle_phase') == '孕期停经':
-            slot.update(cycle_phase='',hormone_phase='',hormone_short_tag='')
+            slot.update(
+                cycle_phase='', hormone_phase='', hormone_short_tag='', hormone_hint='',
+                cycle_day=0, days_to_ovulation=0, days_to_next_phase=0, next_hormone_phase='',
+            )
     effective_state['panels'] = [re.sub(r'\s*\| 怀孕 (True|False)', '', line) for line in effective_state['panels']]
 
 
@@ -1278,6 +1281,7 @@ def view(store, files=None):
         stage = save_store.physiology_status(bundle_state,hname,'徐志北')
         is_preg = stage == 'confirmed'
         c_detail = engine.determine_cycle_detail(hname, cur_day) if hasattr(engine, 'determine_cycle_detail') else {'phase': engine.determine_cycle_phase(hname, cur_day), 'hormone_phase': '', 'short_tag': '', 'hint': ''}
+        c_fc = engine.cycle_forecast_info(hname, cur_day) if hasattr(engine, 'cycle_forecast_info') else {'cycle_day': 0, 'days_to_ovulation': 0, 'days_to_next_phase': 0, 'next_hormone_phase': ''}
         c_phase = c_detail.get('phase') or engine.determine_cycle_phase(hname, cur_day)
         fl_turns = 0
         for bitem in (parsed_buffs.get(hname) or []):
@@ -1293,6 +1297,11 @@ def view(store, files=None):
             'hormone_phase': '孕期停经' if is_preg else str(c_detail.get('hormone_phase') or ''),
             'hormone_short_tag': '孕期' if is_preg else str(c_detail.get('short_tag') or ''),
             'hormone_hint': '' if is_preg else str(c_detail.get('hint') or ''),
+            'cycle_day': 0 if is_preg else int(c_fc.get('cycle_day') or 0),
+            'days_to_ovulation': 0 if is_preg else int(c_fc.get('days_to_ovulation') or 0),
+            'days_to_next_phase': 0 if is_preg else int(c_fc.get('days_to_next_phase') or 0),
+            'next_hormone_phase': '' if is_preg else str(c_fc.get('next_hormone_phase') or ''),
+            'red_ginseng_active': bool(engine.has_active_red_ginseng_buff(bundle_state, hname)) if hasattr(engine, 'has_active_red_ginseng_buff') else False,
             'afterglow_turns': ag_turns_v,
             'satiated': ag_grace_v,
             'fluid_lock_suspended': bool(fl_turns > 0 and ag_grace_v),
@@ -3777,6 +3786,13 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                     h: sc.ic.collect_equipped_wardrobe_traits(effective_state, h)
                     for h in save_store.HEROINES
                 },
+            ),
+            'cycle_tiers': vd.build_heroine_cycle_voice_tiers(
+                bundle_state.get('panels') or effective_state.get('panels'),
+                effective_state.get('physiology'),
+                effective_state.get('intimate'),
+                cast,
+                intimate_active=intl_active_mat,
             ),
             **({'aux_custom_rules': aux_custom_rules} if aux_custom_rules else {}),
         },

@@ -4429,7 +4429,7 @@ def process_host_system(host_events, shame_events, memory_file, *, action_floor=
         "商业嗅觉": cur_biz
     }
 
-def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, sensual_zone_levels=None, inter_heroine_active=False, shame19_last_action=None, current_action=None, shame19_used_out=None, actor_buffs_map=None, wardrobe_traits_map=None, desire_map=None, breakthrough_targets=None, calc_notes_out=None):
+def process_shame_system(shame_events, memory_file, *, privacy='open_public', host_charm=70, body_acts=None, aroma_targets=None, sensual_zone_levels=None, inter_heroine_active=False, shame19_last_action=None, current_action=None, shame19_used_out=None, actor_buffs_map=None, wardrobe_traits_map=None, desire_map=None, breakthrough_targets=None, physiology_map=None, calc_notes_out=None):
     """
     语义化规则包：羞耻系统后台自动化物理计算引擎
     将 AI 前端的打标（如 'C烈度_轻度', '首次', '内射_首次核爆' 等）转换为绝对数值计算，
@@ -4584,6 +4584,12 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
             c_delta = -max(abs(c_delta) + 1, int(round(abs(c_delta) * 1.25)))
             print(f" [羞耻引擎] 🤫 {char_name} 处于【{privacy} 禁忌潜行压迫】，羞耻降幅 ×1.25 -> {c_delta}。")
             _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 禁忌潜行压迫：羞耻降幅 ×1.25', 'positive')
+        _phys_sh_ent = (physiology_map or {}).get(char_name) if isinstance(physiology_map, dict) else None
+        _h_hormone_sh = str((_phys_sh_ent or {}).get('hormone_phase') or '') if isinstance(_phys_sh_ent, dict) else ''
+        if (not is_pregnant) and _h_hormone_sh == '温养休整期' and bool(char_acts) and ('core' not in char_acts) and c_delta < 0:
+            c_delta -= 1
+            print(f" [羞耻引擎] 🫖 {char_name} 处于【温养休整期】非核心温柔迂回（口/手/胸/足），防线软化额外 -1。")
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 温养休整期非核心侍奉：防线软化额外 -1', 'positive')
             
         # 3. 堕落乘数 (堕落>60时，降幅 × 1.5) 与常规 C 烈度分级软顶（高羞耻>70收紧至 -7 保黄金拉扯窗，≤70 维持 -10）
         if current_depravity > 60:
@@ -4741,22 +4747,22 @@ HORMONE_CYCLE_META = {
     "温养休整期": {
         "phase": "安全期",
         "short_tag": "温养微倦",
-        "hint": "累时可询问是否想休息",
+        "hint": "受孕低(3%) · 宜温热照料与口/手/胸/足非核心侍奉；喂饮红参凝露可免重度核心负荷",
     },
     "卵泡清醒期": {
         "phase": "常规期",
         "short_tag": "清朗充沛",
-        "hint": "休息充分时可能恢复较快",
+        "hint": "受孕常规(10%) · 跨夜回体更快；体力充沛(≥60)时亲密连战自然耗体略缓",
     },
     "排卵高欲期": {
         "phase": "危险期",
         "short_tag": "排卵高敏",
-        "hint": "感受因人而异，也可能和平时相同",
+        "hint": "受孕高(20%) · 湿润与欲望唤起放大、破防更顺；配无形薄茧可零风险纵享禁忌张力",
     },
     "黄体敏倦期": {
         "phase": "常规期",
         "short_tag": "黄体细腻",
-        "hint": "可按近况调整安排",
+        "hint": "受孕常规(10%) · 胸乳胀敏(开发/欲望/羞潮放大)，情绪黏人易被贴身攻心破防",
     },
 }
 
@@ -4860,6 +4866,35 @@ def determine_cycle_detail(char_name, current_day=None):
     }
 
 
+def cycle_forecast_info(char_name, current_day=None):
+    """基于10日四相错位周期，返回当日周期日序(1..10)及距下次排卵高欲期与下一阶段的剩余天数。"""
+    if current_day is None or int(current_day or 0) <= 0:
+        return {
+            "cycle_day": 0,
+            "days_to_ovulation": 0,
+            "days_to_warm_rest": 0,
+            "days_to_next_phase": 0,
+            "next_hormone_phase": "",
+        }
+    offset = CYCLE_OFFSETS.get(char_name, 0)
+    pos = (int(current_day) + offset) % 10
+    if pos in (0, 1):
+        next_phase, days_next = "卵泡清醒期", 2 - pos
+    elif pos in (2, 3, 4, 5):
+        next_phase, days_next = "排卵高欲期", 6 - pos
+    elif pos in (6, 7):
+        next_phase, days_next = "黄体敏倦期", 8 - pos
+    else:
+        next_phase, days_next = "温养休整期", 10 - pos
+    return {
+        "cycle_day": pos + 1,
+        "days_to_ovulation": 0 if pos in (6, 7) else (6 - pos) % 10,
+        "days_to_warm_rest": 0 if pos in (0, 1) else (10 - pos) % 10,
+        "days_to_next_phase": days_next,
+        "next_hormone_phase": next_phase,
+    }
+
+
 def cycle_recovery(who, phase, stamina):
     if stamina > 65:
         return 0
@@ -4913,6 +4948,7 @@ def _compute_orgasm_mult(
     effective_control=0,
     privacy='open_public',
     coercive=False,
+    hormone_phase='',
 ):
     """Progress multiplier for accepted stimulation only."""
     des_clamped = min(100, max(0, int(eff_des or 0)))
@@ -4947,6 +4983,7 @@ def _compute_orgasm_mult(
     high_wet_core_bonus = float(h_prof_om.get('high_wet_core_orgasm_bonus') or 0.0) if (wet_clamped >= 75 and 'core' in zone_candidates) else 0.0
     edge_release_bonus = 0.10 if edge_release else 0.0
     breakthrough_bonus = 0.12 if breakthrough else 0.0
+    luteal_chest_bonus = (0.06 if char_name == '苏婉青' else 0.04) if (str(hormone_phase or '') == '黄体敏倦期' and 'chest' in zone_candidates) else 0.0
     if breakthrough:
         mult_cap = 1.65
     elif edge_release or (wet_clamped >= 75 and sig_orgasm_bonus > 0):
@@ -4959,7 +4996,7 @@ def _compute_orgasm_mult(
         0.6 + 0.4 * (des_clamped / 100.0) + 0.3 * (dep_clamped / 100.0)
         + charm_info['orgasm_mult_bonus'] + dev_bonus + edge_bonus + vigor_penalty + vigor_mastery_bonus + control_dom_bonus + creampie_bonus
         + acute_shame_bonus + multi_orgasm_bonus + wetness_bonus + sig_orgasm_bonus
-        + wet_sig_bonus + high_wet_core_bonus + edge_release_bonus + breakthrough_bonus
+        + wet_sig_bonus + high_wet_core_bonus + edge_release_bonus + breakthrough_bonus + luteal_chest_bonus
     )
     clamped = max(0.45, min(mult_cap, raw_mult))
     return clamped, {
@@ -4978,6 +5015,7 @@ def _compute_orgasm_mult(
         'high_wet_core_bonus': high_wet_core_bonus,
         'edge_release_bonus': edge_release_bonus,
         'breakthrough_bonus': breakthrough_bonus,
+        'luteal_chest_bonus': luteal_chest_bonus,
         'mult_cap': mult_cap,
         'raw_mult': raw_mult,
     }
@@ -5304,6 +5342,23 @@ def process_desire_stamina_system(
             new_des += 4
             print(f" [欲望引擎] ⚡ {char_name} 处于【打断重燃窗】顺势重续，压抑燥意回涌，欲望额外 +4。")
             _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 打断重燃悸动：顺势重续欲望额外 +4', 'positive')
+        # 3.6 四相生理周期动态欲望调制（严守已孕/高墙保护，均受下方 80 平台与突破规则约束）
+        if (not is_char_preg_ds) and h_hormone_ds and not has_scene_decay and not has_sleep_reset:
+            if h_hormone_ds == '排卵高欲期' and has_source and has_active_arousal and not (cur_shame >= 90 and cur_dep < 10):
+                new_des += 2
+                print(f" [欲望引擎] 🔥 {char_name} 处于【排卵高欲期】潮热敏感，欲望额外 +2。")
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 排卵高欲期潮热敏感：欲望额外 +2', 'positive')
+            elif h_hormone_ds == '黄体敏倦期' and ('chest' in char_acts):
+                luteal_des_add = 3 if char_name == '苏婉青' else 2
+                new_des += luteal_des_add
+                has_active_arousal = True
+                print(f" [欲望引擎] 💗 {char_name} 处于【黄体敏倦期】胸乳胀敏，触胸欲望额外 +{luteal_des_add}。")
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 黄体敏倦期胸乳胀敏：欲望额外 +{luteal_des_add}', 'positive')
+            elif h_hormone_ds == '温养休整期' and bool(char_acts) and ('core' not in char_acts):
+                new_des += 2
+                has_active_arousal = True
+                print(f" [欲望引擎] 🫖 {char_name} 处于【温养休整期】非核心侍奉窗口（口/手/胸/足），欲望额外 +2。")
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 温养休整期非核心侍奉：欲望额外 +2', 'positive')
         has_charm_bt = _event_tag('DS_06') in tags
         has_breakthrough = (has_charm_bt or _event_tag('DS_07') in tags)
         # 3.8 女主对称自然冷却（非亲密态且本轮无主动刺激/无显式回落时，按平稳互动、跨小时与生理断电自然回落欲望与未清算高潮）
@@ -5433,6 +5488,7 @@ def process_desire_stamina_system(
                 effective_control=_eff_ctrl_ds,
                 privacy=privacy,
                 coercive=_is_coercive_ds,
+                hormone_phase=('' if is_char_preg_ds else h_hormone_ds),
             )
             has_restraint_ds = bool(
                 privacy == 'locked_private' and not _is_coercive_ds
@@ -5442,6 +5498,8 @@ def process_desire_stamina_system(
                 org_mult = round(org_mult + 0.06, 4)
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 支配契约丝带私密轻缚：高潮倍率 +0.06', 'positive')
             mod_org_add = int(round(raw_org_add * org_mult))
+            if org_det.get('luteal_chest_bonus', 0) > 0:
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 黄体敏倦期胸乳胀敏：高潮倍率 +{org_det["luteal_chest_bonus"]:.2f}', 'positive')
             if org_det.get('control_dom_bonus', 0) > 0:
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 你主导节奏支配加成：高潮倍率 +{org_det["control_dom_bonus"]:.2f}', 'positive')
             if bt_active and org_det.get('breakthrough_bonus', 0) > 0:
@@ -5524,14 +5582,21 @@ def process_desire_stamina_system(
                 if cluster_sta_scale > 1.0:
                     intimate_sta_cost = max(intimate_sta_cost, int(round(intimate_sta_cost * cluster_sta_scale)))
                 intimate_sta_cost = _scale_sta_loss(intimate_sta_cost)
+                if (not is_char_preg_ds) and h_hormone_ds == '卵泡清醒期' and cur_sta >= 60 and intimate_sta_cost > 1:
+                    intimate_sta_cost = max(1, intimate_sta_cost - 1)
+                    _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 卵泡清醒期体能充沛(≥60)：亲密自然耗体 -1', 'positive')
                 new_sta -= intimate_sta_cost
                 print(f" [生理引擎] 💦 {char_name} 亲密/肢体互动自然消耗体力 -{intimate_sta_cost} -> {max(0, new_sta)}。")
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 亲密肢体互动自然耗体 -{intimate_sta_cost}', 'info')
-        # 6.6 温养休整期软引导：强推核心重度不锁死，仅令体能额外负荷 -5（非核心部位口/手/胸/足不受影响）
+        # 6.6 温养休整期软引导：强推核心重度不锁死，仅令体能额外负荷 -5（非核心部位口/手/胸/足不受影响；持有红参温养时豁免）
         if cur_sta <= 45 and (not is_char_preg_ds) and h_hormone_ds == '温养休整期' and is_heavy_c and ('core' in char_acts):
-            new_sta -= 5
-            print(f" [生理引擎] 🫧 {char_name} 处于【温养休整期】强推核心重度，体能额外负荷 -5 -> {max(0, new_sta)}。")
-            _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 温养休整期受重度核心冲击：体力额外 -5', 'warn')
+            if has_active_red_ginseng_buff(char_buffs):
+                print(f" [生理引擎] 🌹 {char_name} 持有【红参温养】护体，豁免温养休整期核心重度额外体耗。")
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 红参温养护体：豁免温养期重度核心额外耗体', 'positive')
+            else:
+                new_sta -= 5
+                print(f" [生理引擎] 🫧 {char_name} 处于【温养休整期】强推核心重度，体能额外负荷 -5 -> {max(0, new_sta)}。")
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 温养休整期受重度核心冲击：体力额外 -5', 'warn')
             
         # 7. 极限夹紧
         new_des = min(100, max(0, new_des))
@@ -5642,14 +5707,18 @@ def compute_tension_profile(
 
     ac_inhib = min(15, ac_sh // 5) if (ac_sh >= 30 and shame >= 65) else 0
     ac_approach = min(10, ac_sh // 6) if (ac_sh >= 40 and (dep >= 60 or (shame < 55 and des >= 40))) else 0
+    hp_str = str(hormone_phase or '').strip()
+    high_wall_tp = bool(shame >= 90 and dep < 10)
+    hp_approach = 5 if hp_str == '排卵高欲期' else (3 if hp_str == '黄体敏倦期' else 0)
+    hp_inhib = (-4 if hp_str == '排卵高欲期' else (-2 if hp_str == '黄体敏倦期' else 0)) if not high_wall_tp else 0
     approach = min(
         100,
-        max(0, int(round(0.45 * aff + 0.35 * des + 0.20 * dep)) + ac_approach),
+        max(0, int(round(0.45 * aff + 0.35 * des + 0.20 * dep)) + ac_approach + hp_approach),
     )
     priv_mod = 12 if privacy == 'open_public' else (-8 if privacy == 'locked_private' else 0)
     mask_mod = 22 if (public_mask_active and privacy != 'locked_private') else 0
     inhibition = min(
-        100, max(0, shame + priv_mod + mask_mod + ac_inhib),
+        100, max(0, shame + priv_mod + mask_mod + ac_inhib + hp_inhib),
     )
     tension = min(100, min(approach, inhibition) + (10 if in_tug_of_war else 0))
     res_block = int(_event_param('AFFECTION_12', 'resentment_block_03'))
@@ -5948,6 +6017,14 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
                 }.get(name)
                 if _biz_tease_copy:
                     offer('biz_leverage_tease', _biz_tease_copy[0], _biz_tease_copy[1])
+            if not intimate.get('scene_active'):
+                if hormone_phase == '温养休整期':
+                    if has_tonic_item:
+                        offer('warm_rest_tonic', '亲手喂饮温养凝露 · 暖腹卸防', '趁她今日身子略显倦软，取过温热红参凝露轻抵唇边细声哄她喝下，借替她暖手揉腹顺势拉近距离')
+                    if affection >= 45:
+                        offer('warm_rest_noncore', '暖手贴腹 · 迂回侍奉', '察觉她今日不宜蛮横硬推，顺势以温热掌心贴腹轻揉安抚，改用唇舌、指尖或胸足间的温柔挑逗引她卸防')
+                elif hormone_phase == '黄体敏倦期' and affection >= 45:
+                    offer('luteal_chest_soothe', '贴身安抚 · 揉按胀敏胸乳', '趁她今日情绪细腻、胸口微胀怕碰又渴贴，贴近耳侧轻哄着隔衣试探揉按，看她在羞窘轻颤里逐渐软下来')
         if pregnancy_stage in ('observed', 'confirmed'):
             offer('scare_check', '陪同私密核验', '压低声音揽住她微颤的肩头，提议陪她私下核实身体状况，绝不让外人知情')
             if has_remedy_item:
@@ -5961,6 +6038,10 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
                 offer('sync_climax_push', '同频冲刺 · 共赴', '扣紧她的腰身贴近喘息，配合彼此濒临失守的频率一起推向顶峰')
             if hormone_phase == '排卵高欲期':
                 offer('fertile_risk_push', '趁排卵期深推', '贴近她滚烫耳侧低语点破此刻正是她最敏感危险的时段，故意试探她敢不敢毫无阻隔地承接到底')
+            elif hormone_phase == '温养休整期':
+                offer('warm_rest_noncore', '暖手贴腹 · 改走口手胸足侍奉', '顾念她此刻温养微倦，刻意放缓深处冲击，改用唇舌、指尖或胸足间细密温柔的侍奉引她发软承欢')
+            elif hormone_phase == '黄体敏倦期':
+                offer('luteal_chest_soothe', '专注揉按胀敏胸乳', '顺着她今日格外胀敏脆弱的躯体反应，俯身专注揉按亲吻敏感胸乳，听她在又羞又软的轻颤中逐渐失守')
             offer('maintain','维持并微调','稳住当下贴合的节奏，顺着她的呼吸细微试探')
             offer('shift','换个支点','换个更贴近省力的姿势，试探她防线的松动')
             if abs(control)<16:
@@ -6587,6 +6668,35 @@ def has_active_cocoon_buff(state, heroine=None):
             return True
         blob = f"{b.get('name') or ''} {b.get('effect') or ''}"
         if _COCOON_BUFF_RE.search(blob):
+            return True
+    return False
+
+
+_RED_GINSENG_BUFF_RE = re.compile(r'红参温养|红参|温养凝露|玫瑰红参')
+
+
+def has_active_red_ginseng_buff(state_or_buffs, heroine=None):
+    """Check whether heroine holds an active red-ginseng warm-care medical buff (SHOP-042 or L2/L3 warm medical)."""
+    cands = []
+    if isinstance(state_or_buffs, list):
+        cands.extend(state_or_buffs)
+    elif isinstance(state_or_buffs, dict):
+        buffs_box = state_or_buffs.get('buffs') if isinstance(state_or_buffs.get('buffs'), dict) else {}
+        if heroine and heroine in save_store.HEROINES:
+            actors_map = buffs_box.get('actors') if isinstance(buffs_box.get('actors'), dict) else None
+            if actors_map is not None:
+                cands.extend(actors_map.get(heroine) or [])
+            elif isinstance(buffs_box.get(heroine), list):
+                cands.extend(buffs_box[heroine])
+    for b in cands:
+        if not isinstance(b, dict) or int(b.get('turns') or 0) <= 0:
+            continue
+        if b.get('source_item_id') == 'SHOP-042':
+            return True
+        dom = str(b.get('domain') or '')
+        tier = str(b.get('tier') or '').upper()
+        blob = f"{b.get('name') or ''} {b.get('effect') or ''}"
+        if dom == 'medical' and (_RED_GINSENG_BUFF_RE.search(blob) or (tier in ('L2', 'L3') and '温养' in blob)):
             return True
     return False
 
@@ -9871,6 +9981,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             wardrobe_traits_map=wardrobe_traits_ev,
             desire_map=desire_map_ev,
             breakthrough_targets=bt_targets_ev,
+            physiology_map=eff_phys_map,
             calc_notes_out=calc_notes,
         ).items():
             panels.setdefault(who, {})['羞耻'] = val
@@ -10171,9 +10282,10 @@ def _estimate_turn_wetness(state, ds_events, shame_events, body_acts, active_cas
         stags = set((shame_events or {}).get(h) or ())
         h_des = max(0, min(100, int(((panels_st.get(h) or {}).get('欲望')) or 0)))
         prof_m = float((HEROINE_PHYS_PROFILE.get(h) or {}).get('wetness_gain_mult') or 1.0)
+        is_preg_est = bool((panels_st.get(h) or {}).get('怀孕'))
         p_raw = (physiology_map or {}).get(h) if isinstance(physiology_map, dict) else None
-        p_phase = str((p_raw.get('hormone_phase') or p_raw.get('phase')) if isinstance(p_raw, dict) else (p_raw or ''))
-        fert_m = 1.30 if any(k in p_phase for k in ('危险', '排卵')) else 1.0
+        p_phase = '' if is_preg_est else str((p_raw.get('hormone_phase') or p_raw.get('phase')) if isinstance(p_raw, dict) else (p_raw or ''))
+        fert_m = 1.30 if (not is_preg_est and any(k in p_phase for k in ('危险', '排卵'))) else 1.0
         gain = 0
         if h_acts or (stags & c_shame):
             if h_des >= 25:
@@ -11219,7 +11331,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         h_wd_traits = collect_equipped_wardrobe_traits(state, hname)
         h_linked_zones = collect_equipped_linked_zones(state, hname)
         h_phys_bd = (physiology_map or {}).get(hname) if isinstance(physiology_map, dict) else None
-        h_hormone_bd = str((h_phys_bd or {}).get('hormone_phase') or '') if isinstance(h_phys_bd, dict) else ''
+        is_preg_bd = bool(((state.get('panels') or {}).get(hname) or {}).get('怀孕'))
+        h_hormone_bd = '' if is_preg_bd else (str((h_phys_bd or {}).get('hormone_phase') or '') if isinstance(h_phys_bd, dict) else '')
         for z in focus_zones:
             old_val = int(bd[hname].get(z, 0) or 0)
             old_lv = body_dev_level(old_val)
@@ -11228,7 +11341,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             heel_mult = 1.15 if (z == 'foot' and bool({'high_heel', 'garter'} & h_wd_traits)) else 1.0
             linked_zone_mult = 1.15 if z in h_linked_zones else 1.0
             fabric_mult = max(heel_mult, linked_zone_mult)
-            luteal_chest_mult = 1.15 if (z == 'chest' and h_hormone_bd == '黄体敏倦期') else 1.0
+            luteal_chest_mult = 1.15 if ((not is_preg_bd) and z == 'chest' and h_hormone_bd == '黄体敏倦期') else 1.0
             cur_wet_bd = int((intl.get('wetness') or {}).get(hname, 0) or 0)
             wet_core_mult = 1.15 if (z == 'core' and cur_wet_bd >= 70 and tier_hit in ('deep', 'heavy')) else 1.0
             base_pre_mult = base_gain * (1.35 if z == sig_zone else 1.0) * (1.15 if h_pas_lv >= 3 else 1.0) * cluster_bd_scale
@@ -11484,6 +11597,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     onstage_max_wet = 0
     cocoon_ac_bonus = {}
     fertile_risk_ac_bonus = {}
+    luteal_chest_ac_bonus = {}
     rv_ac_bonus = {}
     zi_ac_bonus = {}
     sh05_tag_w = _event_tag('SHAME_05')
@@ -11513,11 +11627,17 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             h_acts = list(acts_by_h.get(hname) or [])
             h_ds_active = hname in participants_now and hname in heroine_c_intensity
             h_core_dev = int((bd.get(hname) or {}).get('core', 0) or 0)
+            is_preg_w = bool((h_pan or {}).get('怀孕'))
             p_raw = phys_info.get(hname)
-            p_phase = str((p_raw.get('hormone_phase') or p_raw.get('phase')) if isinstance(p_raw, dict) else (p_raw or ''))
-            is_fertile_w = any(k in p_phase for k in ('危险', '排卵'))
+            p_phase = '' if is_preg_w else str((p_raw.get('hormone_phase') or p_raw.get('phase')) if isinstance(p_raw, dict) else (p_raw or ''))
+            p_hormone_w = '' if is_preg_w else (str(p_raw.get('hormone_phase') or '') if isinstance(p_raw, dict) else '')
+            is_fertile_w = (not is_preg_w) and any(k in p_phase for k in ('危险', '排卵'))
             fertile_mult = 1.30 if is_fertile_w else 1.0
             imprint_fertile_mult = 1.10 if (cp_w >= 6 and is_fertile_w) else 1.0
+            if in_room and (not is_preg_w) and p_hormone_w == '黄体敏倦期' and ('chest' in h_acts) and hname not in stopped:
+                _luteal_ac = 6 if hname == '苏婉青' else 4
+                luteal_chest_ac_bonus[hname] = _luteal_ac
+                _append_calc_note(calc_notes_out, 'physiology', hname, f'{hname} 黄体敏倦期胸乳胀敏：瞬羞 +{_luteal_ac}', 'positive')
             wet_prof_mult = float((HEROINE_PHYS_PROFILE.get(hname) or {}).get('wetness_gain_mult') or 1.0)
             tot_org_w = int((intl.get('total_orgasms') or {}).get(hname, 0) or 0)
             org_train_mult = 1.15 if tot_org_w >= 25 else (1.10 if tot_org_w >= 12 else (1.05 if tot_org_w >= 5 else 1.0))
@@ -12284,6 +12404,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     ac_gain += int(cocoon_ac_bonus[hname])
                 if fertile_risk_ac_bonus.get(hname):
                     ac_gain += int(fertile_risk_ac_bonus[hname])
+                if luteal_chest_ac_bonus.get(hname):
+                    ac_gain += int(luteal_chest_ac_bonus[hname])
                 _charm_bt_set_ac = {h for h in (charm_bt_heroines or ()) if h in save_store.HEROINES}
                 if hname in _charm_bt_set_ac:
                     ac_gain += 6

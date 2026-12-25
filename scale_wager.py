@@ -300,15 +300,21 @@ def build_wager_preview(
     target_hormone = ''
     if target and not bool(tp.get('怀孕')):
         phys_w = (state.get('physiology') or {}).get(target) if isinstance(state.get('physiology'), dict) else None
-        if isinstance(phys_w, dict) and phys_w.get('hormone_phase'):
-            target_hormone = str(phys_w.get('hormone_phase') or '')
-        else:
-            try:
-                import injection_core as _ic_w
-                w_day = max(1, int((((state.get('runtime') or {}).get('clock') or {}).get('day')) or (((state.get('lifecycle') or {}).get('clock') or {}).get('day')) or 1))
-                target_hormone = str(_ic_w.determine_cycle_detail(target, w_day).get('hormone_phase') or '')
-            except Exception:
-                target_hormone = ''
+        phys_masked_w = bool(
+            isinstance(phys_w, dict)
+            and 'cycle_phase' in phys_w
+            and not str(phys_w.get('cycle_phase') or '').strip()
+        )
+        if not phys_masked_w:
+            if isinstance(phys_w, dict) and phys_w.get('hormone_phase'):
+                target_hormone = str(phys_w.get('hormone_phase') or '')
+            else:
+                try:
+                    import injection_core as _ic_w
+                    w_day = max(1, int((((state.get('runtime') or {}).get('clock') or {}).get('day')) or (((state.get('lifecycle') or {}).get('clock') or {}).get('day')) or 1))
+                    target_hormone = str(_ic_w.determine_cycle_detail(target, w_day).get('hormone_phase') or '')
+                except Exception:
+                    target_hormone = ''
 
     # Determine base success score (0..100) cleanly from real stats
     score = 52
@@ -346,7 +352,12 @@ def build_wager_preview(
                 score += 4
             if target_creampie >= 6:
                 score += 4
+            _reason_kinds_w = {r.get('kind') for r in (trig.get('reasons') or ()) if isinstance(r, dict)}
             if target_hormone == '排卵高欲期':
+                score += 3
+                if target_creampie >= 3:
+                    score += 2
+            elif target_hormone == '黄体敏倦期' and ('defense_breach' in _reason_kinds_w or trig['primary'] == 'defense_breach'):
                 score += 3
             bd_map_w = (intl.get('body_dev') or {}).get(target) if isinstance(intl.get('body_dev'), dict) else {}
             if isinstance(bd_map_w, dict) and bd_map_w:

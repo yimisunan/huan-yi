@@ -5504,6 +5504,229 @@
       "seed_to_add": null,
       "requires_seed": null,
       "objective_event": "画室长椅上搭着一条柔滑微凉的暗红宽幅丝带，徐念薇整理画布时随手绕在细白手腕上比量了一圈，抬眸对上你灼热审视的视线却没有抽开，反倒微微仰起下颌冷声问你是不是就喜欢看她动弹不得的样子，指尖却已顺从地停在半空。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SHEN-OVUL-HEAT",
+      "title": "潮热松领 · 书桌暗涌",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "cycle_shen_ovul_heat",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "requires_hormone_phase": [
+        "排卵高欲期"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 50,
+      "max_shame": 88,
+      "min_desire": 15,
+      "min_depravity": 8,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "室内偏闷，沈知韫伏案核对季报时白皙颈侧悄然泛起一层难褪潮红，端庄冷脸下修长指尖无意识解开真丝衬衫最上方一颗盘扣轻喘；待你借递文件俯身逼近半尺，她身上骤然清晰的发烫余香与紧绷呼吸令那副生母威仪瞬间露出一道危险缝隙。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SHEN-WARM-SOOTHE",
+      "title": "倦软蜷足 · 暖杯卸防",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "object_trace",
+      "motif": "cycle_shen_warm_soothe",
+      "locations": [
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "requires_hormone_phase": [
+        "温养休整期"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 48,
+      "max_shame": 92,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "夜色渐凉，一向锋芒毕露的沈知韫难得卸下高跟鞋斜倚在书房真皮椅上，薄丝包裹的纤白足踝微蜷在脚凳边，掌心隔着真丝居家服轻抵一只温热茶杯歇气；听见你悄声入室她只是抬眸淡淡瞥了一眼，罕见没有立刻起身恢复戒备。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SU-LUTEAL-CHEST",
+      "title": "针织胀敏 · 捂心微颤",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "cycle_su_luteal_chest",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "requires_hormone_phase": [
+        "黄体敏倦期"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 45,
+      "max_shame": 88,
+      "min_desire": 10,
+      "min_depravity": 5,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "贴身米白细针织衫被丰润胸脯撑出饱满弧度，苏婉青俯身收拾茶盘时衣料蹭过胀敏处竟微微一颤，下意识抬腕轻捂心口吸了口气；撞见你灼热定睛的目光，她耳尖骤红却连端庄措辞都慢了半拍，眼底透出脆弱又黏人的慌乱。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SU-OVUL-RING",
+      "title": "昏灯婚戒 · 湿热失衡",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "object_trace",
+      "motif": "cycle_su_ovul_ring",
+      "locations": [
+        "市中心顶层公寓"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "requires_hormone_phase": [
+        "排卵高欲期"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 55,
+      "max_shame": 80,
+      "min_desire": 20,
+      "min_depravity": 15,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "顶层公寓落地灯昏暖，刚换下外出套裙的苏婉青肤色泛着一层细润潮热，左手无名指上的婚戒在光下刺眼发亮；她端着切果走近沙发，垂落裙摆不经意擦过你膝头瞬间竟腿根发软漏出极轻一声甜颤，托盘边缘几乎稳不住。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-WEI-OVUL-STUDIO",
+      "title": "画室燥热 · 镜前清醒失守",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "cycle_wei_ovul_studio",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "requires_hormone_phase": [
+        "排卵高欲期"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 45,
+      "max_shame": 88,
+      "min_desire": 15,
+      "min_depravity": 8,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "画室门扇虚掩，闷热光线把徐念薇锁骨与耳廓烘出一层反常绯色，握炭笔的修长指尖微微发烫颤动；她在穿衣镜反光里与你四目相对，清楚听见自己加快的呼吸却偏咬紧唇角不肯移步，像在冷眼试探你敢不敢再近半寸。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-WEI-WARM-ANKLE",
+      "title": "薄毯冷踝 · 嘴硬留手",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "conversation_twist",
+      "motif": "cycle_wei_warm_ankle",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "requires_hormone_phase": [
+        "温养休整期"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 45,
+      "max_shame": 92,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "室内空调偏凉，徐念薇裹着羊绒薄毯蜷在长椅一角，毯沿滑落露出一截冷白纤细的脚踝与微凉指尖；见你走近她嘴上仍冷淡嫌你多事，可在你递过温热瓷杯顺势覆上她冰凉手背的刹那，她纤指微僵却没有抽开。"
     }
   ],
   "catalyst_types": [
