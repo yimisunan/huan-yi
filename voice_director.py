@@ -316,6 +316,74 @@ def build_heroine_shame_voice_tiers(
     return out
 
 
+_HEROINE_ORGASM_EDGE_VOICE_CUES = {
+    '沈知韫': '寸止/濒临绝顶：平日低沉威仪的嗓音压成克制不住的沙哑断喘，字尾轻颤微哑却仍死咬分寸（100%忠于原词并尊重停手）',
+    '苏婉青': '寸止/濒临绝顶：柔婉声线彻底发软发颤、带泪意气声与细碎啜喘，尾音像快要绷断般轻晃（100%忠于原词并尊重停手）',
+    '徐念薇': '寸止/濒临绝顶：清冷咬字发紧却泄出滚烫紧绷的急促抽气，越强撑清醒尾音微颤反差越锐（100%忠于原词并尊重停手）',
+}
+
+
+def build_heroine_orgasm_voice_tiers(
+    panels: dict | None,
+    intimate: dict | None = None,
+    cast: list[str] | tuple[str, ...] | None = None,
+    *,
+    intimate_active: bool = False,
+) -> dict[str, dict]:
+    """Build qualitative orgasm/edging/multi-orgasm/afterglow voice cues (stamina <=35 silent; zero raw numbers)."""
+    if not isinstance(panels, dict):
+        return {}
+    intl = intimate if isinstance(intimate, dict) else {}
+    held_set = set(intl.get('climax_held_targets') or ())
+    sess_orgs = intl.get('session_orgasms') if isinstance(intl.get('session_orgasms'), dict) else {}
+    ag_map = intl.get('afterglow_window') if isinstance(intl.get('afterglow_window'), dict) else {}
+    sag_map = intl.get('synced_afterglow') if isinstance(intl.get('synced_afterglow'), dict) else {}
+    scene_on = bool(intimate_active or intl.get('scene_active'))
+    names = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
+    out: dict[str, dict] = {}
+    for h in names:
+        row = panels.get(h)
+        if not isinstance(row, dict):
+            continue
+        try:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+            org = int(row.get('高潮', 0) or 0)
+            s_org = int(sess_orgs.get(h, 0) or 0)
+            ag_t = int(((ag_map.get(h) or {}).get('turns')) or 0) if isinstance(ag_map.get(h), dict) else 0
+            sag_t = int(sag_map.get(h, 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if sta <= 35:
+            continue
+        if scene_on and (h in held_set or org >= 80):
+            cue = _HEROINE_ORGASM_EDGE_VOICE_CUES.get(
+                h, '濒临绝顶：气息短促颤抖、尾音沙哑拉扯（100%忠于原词并尊重停手）'
+            )
+            out[h] = {'tier': 'edge', 'cue': cue}
+        elif scene_on and s_org >= 2:
+            out[h] = {
+                'tier': 'multi_orgasm',
+                'cue': '连潮过载余颤：神经极敏、嗓音软哑带碎裂轻喘，句间自然漏出细微失力气音（100%忠于原词并尊重停手）',
+            }
+        elif ag_t > 0:
+            if sag_t > 0:
+                out[h] = {
+                    'tier': 'afterglow',
+                    'cue': '同频绝顶余韵：呼吸温热发软、声线微哑带着失神后的滚烫依恋轻叹（100%忠于原词并尊重停手）',
+                }
+            else:
+                out[h] = {
+                    'tier': 'afterglow',
+                    'cue': '绝顶余温未散：声线偏轻微哑、略带余颤停顿与回神后的柔缓气音（100%忠于原词并尊重停手）',
+                }
+        elif scene_on and org >= 60:
+            out[h] = {
+                'tier': 'rising',
+                'cue': '快感明显攀升：呼吸渐沉变浅，语尾偶带克制不住的微热轻顿（100%忠于原词并尊重停手）',
+            }
+    return out
+
+
 def should_run_voice_director(
     mode: object,
     *,
@@ -326,6 +394,7 @@ def should_run_voice_director(
     desire_tiers: dict[str, dict] | None = None,
     depravity_tiers: dict[str, dict] | None = None,
     shame_tiers: dict[str, dict] | None = None,
+    orgasm_tiers: dict[str, dict] | None = None,
 ) -> bool:
     eff_mode = normalize_mode(mode, default='off')
     if eff_mode == 'off':
@@ -334,7 +403,7 @@ def should_run_voice_director(
         return False
     if eff_mode == 'always':
         return True
-    # smart mode: fire on Drama 3, intimate scenes, high desire (>=70) / high depravity (>=60 private) / acute shame (>=45) speaker, or high-tension dialogue
+    # smart mode: fire on Drama 3, intimate scenes, high desire (>=70) / high depravity (>=60 private) / acute shame (>=45) / orgasm edge/multi speaker, or high-tension dialogue
     eff_tier = normalize_tier(tier, default='free')
     speakers = {
         str(m.get('speaker') or '')
@@ -356,7 +425,12 @@ def should_run_voice_director(
         and shame_tiers
         and any((shame_tiers.get(sp) or {}).get('tier') in ('acute_surge', 'acute_contrast') for sp in speakers)
     )
-    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or detect_high_tension_messages(messages))
+    high_org_speaker = bool(
+        isinstance(orgasm_tiers, dict)
+        and orgasm_tiers
+        and any((orgasm_tiers.get(sp) or {}).get('tier') in ('edge', 'multi_orgasm') for sp in speakers)
+    )
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or detect_high_tension_messages(messages))
 
 
 def _tier_directive_card(tier: str, tts_model: str) -> str:
@@ -456,6 +530,7 @@ def build_voice_director_prompt(
     desire_tiers: dict[str, dict] | None = None,
     depravity_tiers: dict[str, dict] | None = None,
     shame_tiers: dict[str, dict] | None = None,
+    orgasm_tiers: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
     eff_tier = normalize_tier(tier, default='free')
@@ -577,6 +652,14 @@ def build_voice_director_prompt(
         }
         if sh_cues:
             user_obj['shame_cues'] = sh_cues
+    if isinstance(orgasm_tiers, dict) and orgasm_tiers:
+        org_cues = {
+            h: str((orgasm_tiers.get(h) or {}).get('cue') or '')
+            for h in present_heroines
+            if isinstance(orgasm_tiers.get(h), dict) and (orgasm_tiers.get(h) or {}).get('cue')
+        }
+        if org_cues:
+            user_obj['orgasm_cues'] = org_cues
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 

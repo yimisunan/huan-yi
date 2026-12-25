@@ -2175,6 +2175,8 @@
   .ic-vital-pill.is-warn { color: var(--crimson); border-color: color-mix(in srgb, var(--crimson) 45%, transparent); }
   .ic-vital-pill.is-shame-surge { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 44%, transparent); background: color-mix(in srgb, var(--gold) 10%, var(--surface)); }
   .ic-vital-pill.is-shame-contrast { color: var(--rose); border-color: color-mix(in srgb, var(--rose) 52%, var(--gold)); background: color-mix(in srgb, var(--rose) 14%, var(--surface)); }
+  .ic-vital-pill.is-chain { color: var(--rose); border-color: color-mix(in srgb, var(--rose) 48%, transparent); background: color-mix(in srgb, var(--rose) 11%, var(--surface)); }
+  .ic-vital-pill.is-sync { color: var(--gold-bright, var(--gold)); border-color: color-mix(in srgb, var(--gold) 62%, var(--rose)); background: color-mix(in srgb, var(--gold) 15%, var(--surface)); }
   .ic-vital-pill.is-cost { color: var(--gold); margin-inline-start: auto; }
   .ic-section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   .ic-section-title { font: 500 11px/1.2 var(--font-sans); letter-spacing: 0.8px; color: var(--muted); }

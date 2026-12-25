@@ -1441,6 +1441,8 @@ def default_intimate():
             name: {'turns': 0, 'orgasm_count': 0, 'fluid_relief_grace': False, 'aftercare_extended': False}
             for name in HEROINES
         },
+        'climax_held_targets': [],
+        'synced_afterglow': {name: 0 for name in HEROINES},
         'tipsy_turns': {name: 0 for name in HEROINES},
         'retention_used': [],
         'withdrawal_tracker': {name: {'armed': False, 'turns': 0} for name in HEROINES},
@@ -3724,6 +3726,16 @@ def normalize_state(raw):
             'fluid_relief_grace': bool(rag.get('fluid_relief_grace', False)) if agt > 0 else False,
             'aftercare_extended': bool(rag.get('aftercare_extended', False)) if agt > 0 else False,
         }
+    raw_held = raw_int.get('climax_held_targets') if isinstance(raw_int.get('climax_held_targets'), list) else []
+    intl['climax_held_targets'] = (
+        list(dict.fromkeys(h for h in raw_held if h in HEROINES))
+        if intl['scene_active'] else []
+    )
+    raw_sag = raw_int.get('synced_afterglow') if isinstance(raw_int.get('synced_afterglow'), dict) else {}
+    intl['synced_afterglow'] = {
+        name: max(0, min(2, _parse_int(raw_sag.get(name), 0)))
+        for name in HEROINES
+    }
     raw_tipsy = raw_int.get('tipsy_turns') if isinstance(raw_int.get('tipsy_turns'), dict) else {}
     intl['tipsy_turns'] = {
         name: max(0, min(3, _parse_int(raw_tipsy.get(name), 0)))

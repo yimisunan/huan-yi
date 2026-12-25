@@ -177,12 +177,16 @@ def detect_wager_triggers(
     reasons: list[dict] = []
 
     # 1. high_stakes_play: intel play, keepsake confront, or 99% climax edge
+    target_org_edge = bool(
+        bool(intl.get('scene_active'))
+        and any(_int_stat(panels.get(h), '高潮', 0) >= 99 for h in heroines)
+    )
     if (
         str(op.get('code') or '') == 'keepsake_action' and str(op.get('action_type') or '') == 'confront'
     ) or (
         bool(intel.get('held')) and bool(_INTEL_PLAY_RE.search(text))
     ) or (
-        bool(intl.get('scene_active')) and bool(climax_held & set(heroines))
+        bool(intl.get('scene_active')) and (bool(climax_held & set(heroines)) or target_org_edge)
     ):
         reasons.append({'kind': 'high_stakes_play', 'label': '关键亮牌 / 临界压线'})
 
@@ -273,6 +277,9 @@ def build_wager_preview(
     shame = _int_stat(tp, '羞耻', 70)
     depravity = _int_stat(tp, '堕落', 0)
     target_desire = max(0, min(100, _int_stat(tp, '欲望', 0)))
+    target_orgasm = max(0, min(100, _int_stat(tp, '高潮', 0)))
+    target_wet = max(0, min(100, _int_stat(intl.get('wetness'), target, 0))) if target else 0
+    climax_held_set = set(intl.get('climax_held_targets') or ())
     passive_lv = _int_stat(tp, '被动', 0)
     max_vig = max([_int_stat(vig_targets.get(w), '警惕', 0) for w in (target, '徐志北') if w] or [0])
 
@@ -294,6 +301,11 @@ def build_wager_preview(
                 score += 7
             elif target_desire >= 60:
                 score += 4
+        if trig['primary'] != 'vigilance_evade' and bool(intl.get('scene_active')):
+            if target_orgasm >= 80 or target in climax_held_set:
+                score += 5
+            if target_wet >= 75:
+                score += 3
     if trig['primary'] == 'vigilance_evade':
         score -= max(0, (max_vig - 40) // 3)
         score += min(10, biz // 10)

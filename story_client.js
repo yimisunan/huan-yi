@@ -6590,6 +6590,8 @@
     const hostClimax = Number(hostPhys.climax ?? 0);
     const hostEdge = Number(hostPhys.edging_streak ?? 0);
     const hostRef = Number(hostPhys.refractory ?? 0);
+    const sessOrgs = Number(w?.intimate?.session_orgasms?.[who] ?? 0);
+    const isSyncWindow = Boolean(Number(st.orgasm || 0) >= 75 && hostClimax >= 75 && hostRef === 0);
     const heroineWet = Number(w?.intimate?.wetness?.[who] ?? 0);
     const heroineAcuteShame = Number(w?.physiology?.[who]?.acute_shame ?? (w?.physiology?.[who]?.acute_shame_active ? 45 : 0));
     const heroineDep = Number(st.depravity ?? 0);
@@ -6621,6 +6623,8 @@
       st.orgasm,
       st.stamina,
       isEdged,
+      sessOrgs,
+      isSyncWindow,
       hostVigor,
       hostDesire,
       hostClimax,
@@ -6678,6 +6682,12 @@
       node('span', 'ic-vital-pill ' + (isEdged ? 'is-edge' : 'is-orgasm'), isEdged ? '99% · 临界悬停' : `高潮 ${st.orgasm}%`),
       node('span', 'ic-vital-pill' + (st.stamina <= 15 ? ' is-warn' : ''), st.stamina <= 15 ? '她已断电' : `她体 ${st.stamina}`)
     );
+    if (sessOrgs >= 2) {
+      vitals.append(node('span', 'ic-vital-pill is-chain', `连潮 ×${sessOrgs}`));
+    }
+    if (isSyncWindow) {
+      vitals.append(node('span', 'ic-vital-pill is-sync', '✦ 同频窗口'));
+    }
     if (heroineAcuteShame >= 45) {
       const isContrast = heroineDep >= 60 && heroineAff >= 45;
       vitals.append(node(
@@ -13084,28 +13094,31 @@
       },
       '高潮': {
         title: '高潮累积',
-        subtitle: '濒临失控的感官峰谷与连潮余韵',
-        effect: '达到阈值或确认达峰后有两拍余温。同室静息每拍回体 2，明确接受照料可额外回 4 并延一拍，限一次。双方实际同步才有同场奖励。',
-        gain: '亲密刺激结合欲望、堕落、部位开发、主角控欲与瞬时羞耻反差共同加速推进。',
+        subtitle: '濒临失控的感官峰谷、寸止悬停与连潮余韵',
+        effect: '绝顶清算后进入两拍余温（同室静息每拍回体 2，照料额外回 4 并延一拍）与连潮极敏加速；刻意悬停于 99% 再放行可触发「寸止溃堤」（额外湿润、主导天平与瞬羞反差）；双方同步达峰激活同场高光与两拍「同频余韵」；累计绝顶次数越高，亲密时的身体易湿敏锐度越诚实。',
+        gain: '亲密刺激结合欲望、堕落、生理湿润、部位开发、主角控欲、瞬时羞耻潮与三女主专属敏带共同加速推进。',
         loss: '无相关动作时自然回落，整夜入睡清零。',
         live: ctx => {
           const it = snapshot?.world?.intimate;
-          return `本场 ${it?.session_orgasms?.[ctx.name] || 0} 次 · 累计 ${it?.total_orgasms?.[ctx.name] || 0} 次 · 余温 ${ctx.phys?.afterglow_turns || 0} 拍`;
+          const held = Array.isArray(it?.climax_held_targets) && it.climax_held_targets.includes(ctx.name);
+          const sag = Number(it?.synced_afterglow?.[ctx.name] || 0);
+          return `本场 ${it?.session_orgasms?.[ctx.name] || 0} 次 · 累计 ${it?.total_orgasms?.[ctx.name] || 0} 次 · 余温 ${ctx.phys?.afterglow_turns || 0} 拍`
+            + (held ? ' · 99%悬停中' : '') + (sag > 0 ? ` · 同频余韵 ${sag} 拍` : '');
         }
       },
       '内射': {
         title: '深层内释次数',
         subtitle: '确认发生后按实际次数记录',
-        effect: '体液锁刷新至 24 刻。剩 17–24、9–16、1–8 刻时，有效重启拍的倍率输入下限为 78、66、54。累计三次后末段为 58。余温暂缓，普通日常照常冷却。',
+        effect: '触发三阶体液锁定（24 刻：滚烫满胀 → 温热潮意 → 隐秘余痕），重启亲密时极易再度失守；身处半公开或隔墙场合更添渗漏恐慌与背德反差；余温期暂缓迫燥，普通日常照常冷却。',
         gain: '先核对措施，再按游戏规则判定。可在玩家机制页查看。',
         loss: '清洗减少 8 刻，余量不超过 4 时不再扣。过夜额外减少 6 刻。'
       },
       '生理湿润': {
         title: '生理湿润度',
         subtitle: '身体随情动与刺激自然流露的真实反应',
-        effect: '个人的身体反应会影响进度。衣物是否沾湿、旁人能否看见都要看现场，不能由数值推断。',
-        gain: '实际发生的相关互动会带来变化。官能等级和周期可能影响幅度。',
-        loss: '无相关动作通常每拍回落 15，同室官能 L2 及以上回落 10。清洗和睡眠另计。'
+        effect: '达到 60% / 85% 显著提升高潮推进倍率，达到 70% 提升核心部位开发效率，达到 75% 在半公开/隔墙场景触发瞬时羞潮反差并增强薄纱/开档衣橱贴合感；外衣水痕仍须严格依现场接触与遮挡判定，不凭数值推断。',
+        gain: '亲密爱抚、高欲感官挑逗、暧昧试探、私密自渎、绝顶与寸止溃堤均会推升湿润；生理周期、官能等级与累计绝顶次数会影响增幅。',
+        loss: '无相关刺激通常每拍回落 15（同室官能 L2+ 回落 10），整理衣物、沐浴与跨夜会迅速消退或归零。'
       },
       '孕育状态': {
         title: '孕育状态',
@@ -19625,21 +19638,27 @@
     if (!turn || !turn.id || turn.id === lastEffectSegmentId) return;
     lastEffectSegmentId = turn.id;
     const changes = turn.settlement?.changes || [];
-    const heldTargets = turn.settlement?.intimate_meta?.climax_held_targets;
+    const imeta = turn.settlement?.intimate_meta || {};
+    const heldTargets = imeta.climax_held_targets;
+    const climaxHeroines = Array.isArray(imeta.climax_heroines) ? imeta.climax_heroines : null;
+    const ruinedHeroines = Array.isArray(imeta.ruined_climax_heroines) ? imeta.ruined_climax_heroines : [];
     if (Array.isArray(heldTargets) && heldTargets.length > 0) {
       hapticCue('edge');
     }
-    if (!changes.length) return;
+    if (!changes.length && !(climaxHeroines && climaxHeroines.length)) return;
 
     for (const who of PEOPLE) {
       const charChanges = changes.filter(c => c.target === who);
-      if (!charChanges.length) continue;
       const orgDelta = charChanges.find(c => c.attribute === '高潮');
       const depDelta = charChanges.find(c => c.attribute === '堕落');
       const shameDelta = charChanges.find(c => c.attribute === '羞耻');
       const staDelta = charChanges.find(c => c.attribute === '体力');
       const creampieDelta = charChanges.find(c => c.attribute === '内射');
       const pregDelta = charChanges.find(c => c.attribute === '怀孕');
+      const isRealClimax = climaxHeroines
+        ? climaxHeroines.includes(who)
+        : Boolean(orgDelta && orgDelta.after === 0 && orgDelta.before >= 40);
+      if (!charChanges.length && !isRealClimax) continue;
 
       if (pregDelta && pregDelta.after === true) {
         hapticCue('climax');
@@ -19651,9 +19670,10 @@
         triggerStageEffect('climax', `💦 ${who} · 滚烫内射注入 · 体液锁定激活`);
         return;
       }
-      if (orgDelta && (orgDelta.after === 0 && orgDelta.before >= 40)) {
+      if (isRealClimax) {
         hapticCue('climax');
-        triggerStageEffect('climax', `💥 ${who} · 绝顶清算 · 余韵震颤`);
+        const isRuined = ruinedHeroines.includes(who);
+        triggerStageEffect('climax', isRuined ? `💥 ${who} · 寸止溃堤 · 失控倾泄` : `💥 ${who} · 绝顶清算 · 余韵震颤`);
         return;
       }
       if (depDelta && depDelta.delta > 0) {

@@ -1341,7 +1341,7 @@ def view(store, files=None):
             host_charm=host_charm_val, host_biz=bundle_state['panels']['系统宿主']['商业嗅觉'],
             room=room, mind=mind_v, mechanics=mech, intimate=intl_snap, location=location,
             clock=bundle_state['runtime'].get('clock'), weekday=weekday,
-            host_energy=bundle_state['panels']['系统宿主']['体力'], desire=hp_v.get('欲望', 0))
+            host_energy=bundle_state['panels']['系统宿主']['体力'], desire=hp_v.get('欲望', 0), orgasm=hp_v.get('高潮', 0))
         plan['learning'] = engine.body_learning(intl_snap,hn,hp_v['被动'],plan.get('can_suggest',False) and not tp_v['public_mask_active'] and bundle_state['panels']['系统宿主']['体力']>0 and intl_snap['host_phys']['vigor']>0)
         intl_snap['body_cues'][hn] = [cid for cid in intl_snap['body_cues'][hn]
             if engine._cue_allowed(intl_snap,hn,save_store.HEROINE_BODY_CUE_INDEX[cid])]
@@ -3658,6 +3658,12 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 effective_state.get('panels'),
                 cast,
                 acute_shame_map=(effective_state.get('intimate') or {}).get('acute_shame'),
+                intimate_active=intl_active_mat,
+            ),
+            'orgasm_tiers': vd.build_heroine_orgasm_voice_tiers(
+                effective_state.get('panels'),
+                effective_state.get('intimate'),
+                cast,
                 intimate_active=intl_active_mat,
             ),
             **({'aux_custom_rules': aux_custom_rules} if aux_custom_rules else {}),

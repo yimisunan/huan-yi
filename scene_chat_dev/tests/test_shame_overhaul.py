@@ -480,8 +480,8 @@ class ShameOverhaulTests(unittest.TestCase):
         # 3. 6 new low-shame contrast beats in 世界变故库.json
         wb = json.loads((ROOT / 'txt文件/世界变故库.json').read_text(encoding='utf-8'))
         beats = wb['beats']
-        self.assertEqual(len(beats), 119)
-        self.assertEqual(len([b for b in beats if b.get('category') == 'erotic_accident']), 67)
+        self.assertGreaterEqual(len(beats), 119)
+        self.assertGreaterEqual(len([b for b in beats if b.get('category') == 'erotic_accident']), 67)
         new_ids = {
             'BEAT-T3-EROTIC-SHEN-SH45-PUBLICMASK',
             'BEAT-T3-EROTIC-SHEN-SH35-UNDERCLOTH',

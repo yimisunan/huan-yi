@@ -6324,11 +6324,20 @@ def resolution(root,files,body):
     if not isinstance(value['events'],list) or len(value['events'])>40:
         raise rr.RoundError('事件须为最多40组的数组')
     ds09_tag=engine._event_tag('DS_09')
+    ds14_tag=engine._event_tag('DS_14')
+    ds15_tag=engine._event_tag('DS_15')
     ds16_tag=engine._event_tag('DS_16')
     ds17_tag=engine._event_tag('DS_17')
     consent_yes_tag=engine._event_tag('AFFECTION_14')
-    _edge_hold_re=re.compile(r'临界点|摇摇欲坠|悬在|差最后|险些|差点|停顿|蓄势|待发|憋住|忍住|没真泄|未泄|还没泄')
-    _real_climax_re=re.compile(r'喷水|潮吹|喷涌而出|泄了|泄身|泄出|高潮痉挛|迎向高潮|迎来.*高潮|攀上.*高潮|失控绝顶|彻底泄|绝顶喷')
+    _edge_hold_re=re.compile(r'临界点|临界边缘|摇摇欲坠|悬在|悬停|吊着.{0,8}呼吸|放慢半拍|不肯轻易给个痛快|差最后|险些|差点|停顿|蓄势|待发|憋住|忍住|没真泄|未泄|还没泄')
+    _edge_hold_neg_re=re.compile(r'不再(?:悬停|吊着|放慢|憋着)|别(?:悬停|吊着|放慢)|不要(?:悬停|吊着|放慢)')
+    _real_climax_re=re.compile(r'喷水|潮吹|喷涌而出|泄了|泄身|泄出|高潮痉挛|迎向.{0,4}高潮|迎来.{0,4}高潮|攀上.{0,4}高潮|高潮迭起|高潮了|失控绝顶|彻底泄|绝顶喷')
+    _input_txt_res = str(body.get('input') or '')
+    _input_edge_hold = bool(
+        _edge_hold_re.search(_input_txt_res)
+        and not _edge_hold_neg_re.search(_input_txt_res)
+        and not _real_climax_re.search(_input_txt_res)
+    )
     insomnia_targets=set()
     climax_held_targets=set()
     scene_state = rr._validate_scene_state(value.get('scene_state'), active_cast, building_cast=active_cast) if kind == 'action' else None
@@ -6499,6 +6508,26 @@ def resolution(root,files,body):
             else:
                 per_group_limit = 3 if (group in ('affection_events', 'depravity_events', 'shame_events') and cluster_beat_count >= 3) else 2
                 tags = _tag_budget_trim(target, tags, soft_adjustments, per_group_limit)
+        # P0：先于 _admit_tags 执行临界悬停降级（DS_17 -> DS_16）与 climax_held_targets 登记，避免 DS_17 先被 has_peak 删空导致死链
+        if group == 'ds_events' and target in save_store.HEROINES:
+            ev_txt_clx = str(event.get('evidence') or '')
+            has_peak_target = any(r['kind'] == 'peak' and r['occurred'] and r['heroine'] == target for r in facts)
+            has_real_clx_ev = bool(has_peak_target or _real_climax_re.search(ev_txt_clx))
+            ev_edge_hold = bool(
+                (_edge_hold_re.search(ev_txt_clx) and not _edge_hold_neg_re.search(ev_txt_clx))
+                or _input_edge_hold
+            )
+            if ev_edge_hold and not has_real_clx_ev:
+                if ds17_tag in tags:
+                    tags = [t for t in tags if t != ds17_tag]
+                    if ds16_tag not in tags:
+                        tags.append(ds16_tag)
+                    climax_held_targets.add(target)
+                elif any(t in tags for t in (ds14_tag, ds15_tag, ds16_tag)):
+                    climax_held_targets.add(target)
+            elif tier != 'C' and ds17_tag not in tags and not has_real_clx_ev and any(t in tags for t in (ds14_tag, ds15_tag)):
+                # 非 C 档轻推未实泄触顶时稳锁 99% 悬停，不越权静默绝顶
+                climax_held_targets.add(target)
         ev_grades = {}
         admitted = _admit_tags(
             engine, tags, target, event['evidence'], facts, tier, intimate_mode,
@@ -6546,17 +6575,6 @@ def resolution(root,files,body):
             tags = admitted
         if not tags:
             continue
-        if group=='ds_events' and ds17_tag in tags and target in save_store.HEROINES:
-            ev_txt_clx = str(event.get('evidence') or '')
-            if _edge_hold_re.search(ev_txt_clx) and not _real_climax_re.search(ev_txt_clx):
-                tags = [t for t in tags if t != ds17_tag]
-                if ds16_tag not in tags:
-                    tags.append(ds16_tag)
-                climax_held_targets.add(target)
-        if group=='ds_events' and ds16_tag in tags and ds17_tag not in tags and target in save_store.HEROINES:
-            ev_txt_clx = str(event.get('evidence') or '')
-            if _edge_hold_re.search(ev_txt_clx) and not _real_climax_re.search(ev_txt_clx):
-                climax_held_targets.add(target)
         if group=='ds_events' and ds09_tag in tags and _RESTLESS.search(event['evidence']):
             insomnia_targets.add(target)
         if policy_v2 and group=='affection_events' and consent_yes_tag in tags and target in save_store.HEROINES:
@@ -7211,7 +7229,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
     events=parsed['events'];lifecycle=None;states=None;counts=None;seal_beat_steps=1
     task_completed=False;task_issued=False;completed_task_info=None
     leverage_triggered=None;intel_consumed=None;schedule_moves=[]
-    charm_gained_now=False;coy_chars=[];consensual_chars=[]
+    charm_gained_now=False;coy_chars=[];consensual_chars=[];auto_climax=[];held_climax_now=[]
     active_cast=parsed.get('active_cast') or []
     prologue_active_pre=bool(ly_pre.get('prologue_active'))
     intl_pre=st_pre.get('intimate') or save_store.default_intimate()
@@ -7440,6 +7458,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
         coy_chars = (ev_meta or {}).get('coy_chars') or []
         consensual_chars = (ev_meta or {}).get('consensual_chars') or []
         auto_climax = (ev_meta or {}).get('auto_climax') or []
+        held_climax_now = sorted(set(parsed.get('climax_held_targets') or ()) | set((ev_meta or {}).get('held_climax') or ()))
         if auto_climax:
             check_load(engine,st_pre_snap['panels'],facts,events)
         lev_meta=(ev_meta or {}).get('leverage_meta') or {}
@@ -8094,6 +8113,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
             prev_washed=((data_before.get('last_settlement') or {}).get('intimate_meta') or {}).get('washed_heroines') or (),
             consent_map=parsed.get('consent') or None,
             beat_steps=seal_beat_steps,
+            climax_held_targets=held_climax_now,
+            climax_heroines=auto_climax,
             calc_notes_out=ev_calc_notes,
         )
         washed_now = intimate_meta.get('washed_heroines') if isinstance(intimate_meta, dict) else None
