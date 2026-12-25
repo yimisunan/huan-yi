@@ -450,6 +450,71 @@ def build_heroine_creampie_voice_tiers(
     return out
 
 
+def build_heroine_body_dev_voice_tiers(
+    panels,
+    intimate: dict | None = None,
+    cast: list[str] | tuple[str, ...] | None = None,
+    *,
+    intimate_active: bool = False,
+    privacy: str = 'open_public',
+) -> dict[str, dict]:
+    """Build dynamic body-sensitivity / semi-open cue voice cues (strictly silent when stamina <= 35; zero digits)."""
+    panel_map: dict[str, dict] = {}
+    if isinstance(panels, dict):
+        panel_map = {k: v for k, v in panels.items() if isinstance(v, dict)}
+    elif isinstance(panels, list):
+        for line in panels:
+            if not isinstance(line, str):
+                continue
+            m_nm = re.match(r'^\[([^\]]+)\]', line.strip())
+            if not m_nm:
+                continue
+            m_st = re.search(r'体力\s*(-?\d+)', line)
+            panel_map[m_nm.group(1)] = {'体力': int(m_st.group(1)) if m_st else 100}
+    intl = intimate if isinstance(intimate, dict) else {}
+    cast_list = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
+    bd_all = intl.get('body_dev') if isinstance(intl.get('body_dev'), dict) else {}
+    cues_all = intl.get('body_cues') if isinstance(intl.get('body_cues'), dict) else {}
+    sources_all = intl.get('cue_sources') if isinstance(intl.get('cue_sources'), dict) else {}
+    just_lv = intl.get('just_leveled_body_dev') if isinstance(intl.get('just_leveled_body_dev'), list) else []
+    leveled_h = {
+        str(row.get('heroine') or '')
+        for row in just_lv
+        if isinstance(row, dict) and int(row.get('new_level') or 0) >= 1
+    }
+    scene_on = bool(intimate_active or intl.get('scene_active'))
+    eff_priv = str(privacy or intl.get('privacy') or 'open_public').strip()
+    out: dict[str, dict] = {}
+    for h in cast_list:
+        row = panel_map.get(h)
+        if not isinstance(row, dict):
+            continue
+        try:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+        except (TypeError, ValueError):
+            sta = 100
+        if sta <= 35:
+            continue
+        h_bd = bd_all.get(h) if isinstance(bd_all.get(h), dict) else {}
+        max_bd = 0
+        for _v in h_bd.values():
+            try:
+                max_bd = max(max_bd, int(_v or 0))
+            except (TypeError, ValueError):
+                pass
+        h_cues = cues_all.get(h) if isinstance(cues_all.get(h), list) else []
+        h_src = sources_all.get(h) if isinstance(sources_all.get(h), dict) else {}
+        has_grounded_cue = any(cid in h_src for cid in h_cues) if h_src else bool(h_cues)
+        semi_open_cue = bool(has_grounded_cue and eff_priv in ('open_public', 'semi_open', 'thin_wall'))
+        intimate_lv3 = bool(scene_on and max_bd >= 80)
+        if h in leveled_h or semi_open_cue or intimate_lv3:
+            out[h] = {
+                'tier': 'body_trigger',
+                'cue': '敏点触动反差：被精准碰到最敏感处时句尾藏着极轻的一声惊颤抽气与瞬间软哑变调，绝对忠于原词并尊重停手',
+            }
+    return out
+
+
 def should_run_voice_director(
     mode: object,
     *,
@@ -462,6 +527,7 @@ def should_run_voice_director(
     shame_tiers: dict[str, dict] | None = None,
     orgasm_tiers: dict[str, dict] | None = None,
     creampie_tiers: dict[str, dict] | None = None,
+    body_dev_tiers: dict[str, dict] | None = None,
 ) -> bool:
     eff_mode = normalize_mode(mode, default='off')
     if eff_mode == 'off':
@@ -502,7 +568,12 @@ def should_run_voice_director(
         and creampie_tiers
         and any((creampie_tiers.get(sp) or {}).get('tier') in ('scare', 'fluid_public') for sp in speakers)
     )
-    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or detect_high_tension_messages(messages))
+    body_dev_speaker = bool(
+        isinstance(body_dev_tiers, dict)
+        and body_dev_tiers
+        and any((body_dev_tiers.get(sp) or {}).get('tier') == 'body_trigger' for sp in speakers)
+    )
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or detect_high_tension_messages(messages))
 
 
 def _tier_directive_card(tier: str, tts_model: str) -> str:
@@ -604,6 +675,7 @@ def build_voice_director_prompt(
     shame_tiers: dict[str, dict] | None = None,
     orgasm_tiers: dict[str, dict] | None = None,
     creampie_tiers: dict[str, dict] | None = None,
+    body_dev_tiers: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
     eff_tier = normalize_tier(tier, default='free')
@@ -741,6 +813,14 @@ def build_voice_director_prompt(
         }
         if cp_cues:
             user_obj['creampie_cues'] = cp_cues
+    if isinstance(body_dev_tiers, dict) and body_dev_tiers:
+        bd_cues = {
+            h: str((body_dev_tiers.get(h) or {}).get('cue') or '')
+            for h in present_heroines
+            if isinstance(body_dev_tiers.get(h), dict) and (body_dev_tiers.get(h) or {}).get('cue')
+        }
+        if bd_cues:
+            user_obj['body_dev_cues'] = bd_cues
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 

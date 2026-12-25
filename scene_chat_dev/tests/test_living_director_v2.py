@@ -137,9 +137,9 @@ class LivingDirectorV2Tests(unittest.TestCase):
         self.assertEqual(len(clocks['CLK_SZY']['phases']), 3)
 
         beats = cat['beats']
-        self.assertEqual(len(beats), 131)
+        self.assertEqual(len(beats), 137)
         erotic_beats = [b for b in beats if b.get('category') == 'erotic_accident']
-        self.assertEqual(len(erotic_beats), 79)
+        self.assertEqual(len(erotic_beats), 85)
         self.assertIn('sensual_spark_matrix', cat)
         self.assertTrue(cat['sensual_spark_matrix'].get('early_actions'))
         self.assertTrue(cat['sensual_spark_matrix'].get('early_textures'))

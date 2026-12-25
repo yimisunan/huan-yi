@@ -129,12 +129,61 @@ _PLAYER_ACTION_EMBODIMENT_RE = re.compile(
     r'伸手|抬手|俯身|弯腰|走近|靠近|凑近|贴近|坐下|起身|转身|递|倒|接过|拉住|握住|扶|抱|搂|揽|摸|揉|捏|抓|贴|吻|亲|舔|压|推|按|抽|插|顶|操|肏|感受|脱|解开|撩起|掀开|放|拿|递给|塞进|扣住|捏住|托住'
 )
 
-# 5-Zone × 3-Tier concrete sensory enactment bank (replaces bare 4-char labels in Zone 2)
+# 5-Zone × 4-Tier concrete literary sensory enactment bank (Zone 2 only; zero digits, zero game jargon)
+_BODY_ZONE_PROSE_LABELS = {
+    'oral': '唇瓣与耳侧',
+    'hand': '指尖与腕骨',
+    'chest': '锁骨与胸口',
+    'foot': '足踝与足弓',
+    'core': '腿心私密深处',
+}
+_BODY_DEV_TIER_PROSE = {
+    'oral': {
+        0: '唇瓣与耳侧尚显生涩，初遭贴近轻吻更易惊悸僵硬、本能偏头避让',
+        1: '唇瓣与耳侧渐生细密酥麻，气息贴近便易耳尖发烫、语尾微滞',
+        2: '唇瓣与耳侧已熟记纠缠热意，一经轻吻摩挲便呼吸发软、难以彻底推拒',
+        3: '唇瓣与耳侧沦为极敏弱点，气息与吻意一落便喉间发颤、理智瞬时失守',
+    },
+    'hand': {
+        0: '指尖与腕骨尚存防备，被扣住时多为紧绷抗拒与试图抽离',
+        1: '指尖与腕骨对滚烫掌心渐生微颤，扣紧时反抗力道暗暗发松',
+        2: '指尖与腕骨已习惯十指纠缠的温度，脉搏发烫、被握住便易牵动心神失稳',
+        3: '指尖与腕骨极度敏锐，被扣紧摩挲便眼尾泛红、浑身力气顺着掌心发软',
+    },
+    'chest': {
+        0: '锁骨与胸口尚存强烈羞怯，触及便易紧绷倒抽冷气、本能抬手护挡',
+        1: '锁骨与胸口初生细密酥热，隔衣轻抚亦易泛起薄红与微促起伏',
+        2: '锁骨与胸口已熟记被反复抚弄的滚烫滋味，一经贴压便软喘泛潮、遮掩愈显无力',
+        3: '锁骨与胸口沦为最难招架的极敏地带，稍加揉按贴近便声线碎软、浑身轻颤失守',
+    },
+    'foot': {
+        0: '足踝与足弓尚极生涩矜持，突遭触碰多为惊羞缩脚与骤冷防备',
+        1: '足踝与足弓渐生奇异酥麻，被托起轻揉时足尖微蜷、呼吸暗乱',
+        2: '足踝与足弓已熟记被掌心掌控的战栗感，一经摩挲便腰腿发软、端庄仪态难以为继',
+        3: '足踝与足弓已化作最致命的极敏弱点，指腹轻划足弓便足尖绷颤、压不住沙哑轻喘',
+    },
+    'core': {
+        0: '腿心私密深处尚极紧绷陌生，逼近探触最易激起惊惶抗拒与强烈羞悸',
+        1: '腿心私密深处防线初松，试探触及已能牵出细碎湿热与失控轻颤',
+        2: '腿心私密深处已熟记被反复挑逗填满的滚烫节奏，贴近便迅速泛潮发软迎合',
+        3: '腿心私密深处已彻底化作一触即溃的极敏渊薮，稍加深探便呼吸失律、无力自持',
+    },
+}
+_SIG_LV3_PROSE = {
+    ('沈知韫', 'foot'): '纤细足踝与白腻足弓早已沦为最致命的极敏弱点，端庄鞋尖下微微发颤、一经掌心揉按便彻底压不住熟女失守的沙哑轻喘',
+    ('苏婉青', 'chest'): '精致锁骨与丰盈胸口早已沦为最难自持的极敏弱点，温软起伏一经贴近揉弄便迅速泛潮软喘、羞窘与贪恋交织难掩',
+    ('徐念薇', 'hand'): '冷白指尖与偏凉腕骨早已沦为最敏锐的破防口，十指一旦被扣紧摩挲便眼尾漫红、紧绷躯壳顺着滚烫脉搏一点点发软',
+}
+_BD_BREAKTHROUGH_PROSE = {
+    1: '初生细密酥麻，防线开始对这处触碰暗暗松动',
+    2: '已熟记被反复抚弄的失控滋味，一经贴近便易发软泛潮',
+    3: '彻底沦为最难自持的极敏弱点，稍加撩拨便呼吸失律、难以招架',
+}
 _HEROINE_RETAG = {'沈知韫': '[clenched teeth, husky, breathless]', '苏婉青': '[moaning softly, breathy, whimpering]', '徐念薇': '[tight, breathless, shaky breath]'}
 _PLAYER_ZONE_TOUCH_PATTERNS = {
     'oral': re.compile(
-        r'亲吻|深吻|热吻|轻吻|吻她|吻住|亲她|亲嘴|堵住[^\n。！？]{0,4}嘴|唇舌|舌尖|含住|舔|吮|口交|深喉|用嘴|'
-        r'(?:抚|碰|捏|摩挲|擦过|咬)[^\n。！？]{0,5}(?:唇|嘴唇|嘴角|下唇|唇瓣)'
+        r'亲吻|深吻|热吻|轻吻|吻她|吻住|亲她|亲嘴|堵住[^\n。！？]{0,4}嘴|唇舌|舌尖|含住|舔|吮|口交|深喉|用嘴|贴耳低语|'
+        r'(?:抚|碰|捏|摩挲|擦过|咬|吻|亲|吹)[^\n。！？]{0,5}(?:唇|嘴唇|嘴角|下唇|唇瓣|耳垂|耳后|后颈|颈侧)'
     ),
     'hand': re.compile(
         r'纤手|玉手|手腕|腕骨|指尖|指节|指缝|掌心|手背|十指相扣|牵手|手交|套弄|撸|用手帮|'
@@ -142,15 +191,15 @@ _PLAYER_ZONE_TOUCH_PATTERNS = {
     ),
     'chest': re.compile(
         r'双乳|乳房|奶子|大奶|乳头|奶头|乳尖|乳晕|乳沟|胸线|胸乳|酥胸|36D|乳交|胸推|揉胸|摸胸|捏奶|抓奶|'
-        r'(?:揉|捏|摸|抓|掐|托|捧|贴|蹭|吻|舔|吮|咬|埋进|解开|撩开|拉开|滑落)[^\n。！？]{0,6}(?:胸|胸部|胸口|胸前|锁骨|领口|内衣|文胸|胸罩|肩带)'
+        r'(?:揉|捏|摸|抓|掐|托|捧|贴|蹭|吻|舔|吮|咬|埋进|解开|撩开|拉开|滑落)[^\n。！？]{0,6}(?:胸|胸部|胸口|胸前|锁骨|领口|内衣|文胸|胸罩|肩带|腰窝)'
     ),
     'foot': re.compile(
-        r'玉足|美足|足弓|足心|脚心|脚背|脚踝|脚趾|足尖|脚尖|袜尖|黑丝|白丝|丝袜|高跟鞋|足交|脱鞋|用脚|'
+        r'玉足|美足|足弓|足心|脚心|脚背|脚踝|足踝|脚趾|足尖|脚尖|袜尖|黑丝|白丝|丝袜|高跟鞋|足交|脱鞋|用脚|'
         r'(?:揉|捏|握|吻|舔|吮|抚|蹭|勾|踩|摩挲|按)[^\n。！？]{0,5}(?:脚|足|踝|小腿|鞋)'
     ),
     'core': re.compile(
         r'小穴|花穴|嫩逼|骚逼|穴口|穴肉|阴蒂|阴唇|腿心|腿根|大腿内侧|私处|股间|裙底|底裤|内裤|素股|指奸|抽插|顶进|插进|挺入|操|肏|'
-        r'(?:探进|伸进|摸|揉|蹭|抵住|隔衣按|隔着布料)[^\n。！？]{0,6}(?:下身|腿间|腿根|裙下|深处|底裤|内裤)'
+        r'(?:探进|伸进|摸|揉|捏|抓|蹭|抵住|隔衣按|隔着布料)[^\n。！？]{0,6}(?:下身|腿间|腿根|裙下|深处|底裤|内裤|翘臀|臀瓣|臀肉)'
     ),
 }
 
@@ -601,7 +650,8 @@ def _needs_intimate_turn(text='', selected=None, operation_context=None, state=N
         return True
     return bool(re.search(
         r'亲吻|拥吻|轻吻|接吻|爱抚|亲密接触|吻她|舌吻|性爱|做爱|射精|自慰|调情|挑逗|抚摸|抱紧她|'
-        r'贴近|搂腰|揽腰|摩挲|解开|褪下|脱下|揉捏|轻舔|吮吸|耳垂|锁骨|大腿|丝袜|内衣|内裤|胸口|臀|腰窝',
+        r'贴近|搂腰|揽腰|摩挲|解开|褪下|脱下|揉捏|轻揉|揉按|轻蹭|轻舔|吮吸|耳垂|锁骨|大腿|丝袜|内衣|内裤|胸口|臀|腰窝|足弓|腿心|唇瓣|'
+        r'(?:托起|轻触|捏住|扣住|扣紧|按住|蹭过|碰了碰)[^\n。！？，,；;]{0,6}(?:脚踝|足踝|脚背|足尖|腕骨|手腕|耳后|后颈)',
         current,
     ))
 
@@ -1665,14 +1715,44 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                     somatic_lead.append('躯体深处已记住那股滚烫填满的坠胀余韵，再度深触时防线松动得比理智更快')
                 elif scene_on:
                     somatic_lead.append('曾被破开深处的滚烫异物感仍留心悸余威，面对深入推进更易交织羞怯与慌乱')
+        if relevant and npc_st > 15:
+            _targeted_bd = _detect_targeted_body_zones(text)
+            if _targeted_bd:
+                _show_bd_zones = _targeted_bd[:2]
+            elif scene_on:
+                _ranked_bd = sorted(
+                    (z for z in save_store.BODY_ZONES if _safe_int(h_bd.get(z), 0) >= 20),
+                    key=lambda z: (-_safe_int(h_bd.get(z), 0), 0 if z == sig_z else (1 if z == 'core' else 2)),
+                )
+                _show_bd_zones = _ranked_bd[:2]
+            else:
+                _show_bd_zones = []
+            _bd_cues_out = []
+            for _bz in _show_bd_zones:
+                _b_lv = ic.body_dev_level(_safe_int(h_bd.get(_bz), 0))
+                if _b_lv == 0 and _bz not in _targeted_bd:
+                    continue
+                _b_prose = (_SIG_LV3_PROSE.get((name, _bz)) if _b_lv >= 3 else None) or (_BODY_DEV_TIER_PROSE.get(_bz) or {}).get(_b_lv)
+                if _b_prose:
+                    _bd_cues_out.append(_b_prose)
+            if _bd_cues_out:
+                somatic_lead.append('接触敏感反应：' + '；'.join(_bd_cues_out))
+            _multi_res_cnt = sum(1 for _rz in save_store.BODY_ZONES if _safe_int(h_bd.get(_rz), 0) >= 50)
+            _sig_core_res = bool(sig_z and _safe_int(h_bd.get(sig_z), 0) >= 80 and _safe_int(h_bd.get('core'), 0) >= 80)
+            if scene_on and (_multi_res_cnt >= 3 or _sig_core_res):
+                somatic_lead.append('全身多处敏点已连成一片，碰及一处便牵动呼吸发颤、腰肢发软，理智愈难维持体面')
+
         cues_for_h = [
             save_store.HEROINE_BODY_CUE_INDEX[cid]['name']
             for cid in ((intl.get('body_cues') or {}).get(name) or ())
             if cid in save_store.HEROINE_BODY_CUE_INDEX and cid in intl.get('cue_sources',{}).get(name,{})
             and ic._cue_allowed(intl,name,save_store.HEROINE_BODY_CUE_INDEX[cid])
         ]
-        if relevant and cues_for_h and set(room_now)-{'徐志北'}=={name} and priv_now=='locked_private':
-            somatic_lead.append('本人已有的身体记忆：' + '、'.join(cues_for_h))
+        if relevant and cues_for_h:
+            if set(room_now) - {'徐志北'} == {name} and priv_now == 'locked_private':
+                somatic_lead.append('本人已有的身体记忆：' + '、'.join(cues_for_h))
+            else:
+                somatic_lead.append('本人已有的身体记忆：' + '、'.join(cues_for_h) + '（人前暗处若被真实触及对应部位，极易激起表面强端体面却暗自发软屏息的偷情反差）')
 
         h_skills_sc = set(mech.get('host_skills') or [])
         for sk_it in ((state or {}).get('host_skills') or []):
@@ -1848,7 +1928,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 flags.append('身体留痕/余韵：' + tr_txt + '。隐性痕迹不外传，衣料水痕须有观察路径，不能推断成因。')
 
         if relevant and sig_z:
-            somatic_lead.append('个人敏感差异（仅相关接触时参考）：'+save_store.BODY_ZONE_LABELS.get(sig_z,sig_z))
+            somatic_lead.append('个人敏感差异（仅相关接触时参考）：' + _BODY_ZONE_PROSE_LABELS.get(sig_z, sig_z))
 
         if name == '苏婉青':
             if not su_unlocked and aff >= 75:
@@ -4262,9 +4342,9 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 _jz = str(_jl.get('zone') or '')
                 _jnl = int(_jl.get('new_level', 0) or 0)
                 if need_intl_now and _jh in save_store.room_actors(intl_now,cast) and _jz in save_store.BODY_ZONES and _jnl >= 1:
-                    _jlbl = str(_jl.get('label') or save_store.BODY_ZONE_LABELS.get(_jz, _jz))
-                    _jtier = ic.BODY_DEV_LEVEL_LABELS.get(_jnl, '')
-                    _lv_echo_parts.append(f'{_jh}的{_jlbl}敏感程度变为「{_jtier}」')
+                    _jlbl_prose = _BODY_ZONE_PROSE_LABELS.get(_jz, _jz)
+                    _jprose = _BD_BREAKTHROUGH_PROSE.get(_jnl, '敏感度进一步攀升')
+                    _lv_echo_parts.append(f'{_jh}的{_jlbl_prose}{_jprose}')
             if _lv_echo_parts:
                 delta['body_dev_breakthrough'] = '上次变化，只有实际涉及才参考。' + '；'.join(_lv_echo_parts)
 
@@ -5274,6 +5354,7 @@ def build_gate_hint(state, names, *, runtime=None):
     ac_map_gh = intl_gh.get('acute_shame') or {}
     ag_map_gh = intl_gh.get('afterglow_window') or {}
     wet_map_gh = intl_gh.get('wetness') or {}
+    bd_map_gh = intl_gh.get('body_dev') if isinstance(intl_gh.get('body_dev'), dict) else {}
     held_set_gh = set(intl_gh.get('climax_held_targets') or ())
     buff_map_gh, _, _, _ = _extract_state_buffs_v3(state)
     ft_gh = mech_gh.get('first_triggers') if isinstance(mech_gh.get('first_triggers'), dict) else {}
@@ -5319,6 +5400,9 @@ def build_gate_hint(state, names, *, runtime=None):
         wall_seg = '高墙' if (shame >= 90 and dep < 10) else '松动'
         coy = '锁定' if res >= 30 else '可过'
         cons = '达标' if ((aff >= 65 and dep >= 20) or (aff >= 75 and dep >= 15)) else '未达'
+        h_bd_gh = bd_map_gh.get(name) if isinstance(bd_map_gh.get(name), dict) else {}
+        max_bd_lv_gh = max((ic.body_dev_level(_safe_int(h_bd_gh.get(_z), 0)) for _z in save_store.BODY_ZONES), default=0)
+        bd_seg = '极敏' if max_bd_lv_gh >= 3 else ('开敏' if max_bd_lv_gh >= 1 else '生涩')
         entry = {
             '好感段': seg,
             '羞耻段': shame_seg,
@@ -5328,6 +5412,7 @@ def build_gate_hint(state, names, *, runtime=None):
             '湿润段': wet_seg,
             '体液锁': fl_seg,
             '首射': first_cp_seg,
+            '敏区': bd_seg,
             '欲望段': des_seg,
             '高潮段': org_seg,
             '堕落段': dep_seg,
@@ -5625,6 +5710,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
                 '高潮段 低<40/中40-79/临界≥80（临界未泄报重度累积，实泄才报绝顶清算；悬停=临界悬停时未实泄禁报绝顶清算）；'
                 '余温 余温中/无（余温中时照料优先走余温链路）；湿润段 干爽/濡湿/泛滥；'
                 '体液锁 满胀/余韵/无；首射 未破/已破（首次内射由引擎自动升级派生，正文实写内射/灌进深处即报常规内射或初次内射）；'
+                '敏区 极敏/开敏/生涩（body_acts 仅报本幕实证触及的亲密部位）；'
                 '堕落段 初裂<30/松动30-59/沉沦60-89/深渊≥90；'
                 '阶梯锁 一/二/三阶临锁待破分别对应主动破锁_30/60/90阶梯（仅临锁待破且正文有她清醒主动越界动作或明确请求时可报对应一阶；正常或满顶禁报）；'
                 '防线 高墙(羞耻≥90且堕落<10)/松动；欲拒还迎 锁定=芥蒂≥30；合意沉沦 未达=高好感门槛未达。'

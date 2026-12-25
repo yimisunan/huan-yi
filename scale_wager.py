@@ -324,6 +324,16 @@ def build_wager_preview(
                 score += 4
             if target_hormone == '排卵高欲期':
                 score += 3
+            bd_map_w = (intl.get('body_dev') or {}).get(target) if isinstance(intl.get('body_dev'), dict) else {}
+            if isinstance(bd_map_w, dict) and bd_map_w:
+                sig_zone_w = {'沈知韫': 'foot', '苏婉青': 'chest', '徐念薇': 'hand'}.get(target, '')
+                sig_val_w = int(bd_map_w.get(sig_zone_w, 0) or 0) if sig_zone_w else 0
+                sig_lv_w = 3 if sig_val_w >= 80 else (2 if sig_val_w >= 50 else 0)
+                dev_lv2_cnt_w = sum(1 for _zv in bd_map_w.values() if int(_zv or 0) >= 50)
+                if sig_lv_w >= 3 or dev_lv2_cnt_w >= 3:
+                    score += 5
+                elif sig_lv_w >= 2:
+                    score += 3
     if trig['primary'] == 'vigilance_evade':
         score -= max(0, (max_vig - 40) // 3)
         score += min(10, biz // 10)

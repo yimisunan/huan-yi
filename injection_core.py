@@ -3019,6 +3019,22 @@ def collect_equipped_wardrobe_traits(state, heroine):
     return traits
 
 
+def collect_equipped_linked_zones(state, heroine):
+    """Return {zone: item_name} for equipped non-removed owned wardrobe items declaring wardrobe.linked_zone."""
+    linked = {}
+    for eq_entry in get_heroine_equipped_wardrobe_items(state, heroine):
+        if eq_entry.get('state') == 'removed':
+            continue
+        item = eq_entry.get('item') or {}
+        w_meta = item.get('wardrobe')
+        if not isinstance(w_meta, dict):
+            continue
+        lz = str(w_meta.get('linked_zone') or '').strip()
+        if lz in save_store.BODY_ZONES and lz not in linked:
+            linked[lz] = str(item.get('name') or '定制衣饰').strip()[:24]
+    return linked
+
+
 def _clock_to_total_minutes(clk):
     if not isinstance(clk, dict):
         return None
@@ -3468,7 +3484,7 @@ _NOT_FACT = re.compile(
     r'照片|画中|画上|画像|录像|视频|电影|小说|选项|台词|剧本|草稿|念出|[？?]')
 _STOP = re.compile(r'(?<!不)(?:停一下|停下来|停下|停手|住手|到此为止|不要了|叫停|喊停|说停|别继续|别再?[碰摸吻按]|放开我|抽回|撤回|推开|甩开|松开手|收回手|躲开|避开|^停[吧啊呀了！!。]*$)')
 _CONTACT = re.compile(
-    r'把手放在|手指落在|掌心贴在|吻在|轻压|轻柔地按|轻轻按|十指相扣|交扣|扣住|捏住|按住|轻按|按压|揉按|揉捏|揉搓|轻揉|揉了揉|握住|牵住|牵起|攥住|'
+    r'把手放在|手指落在|掌心贴在|吻在|轻压|轻柔地按|轻轻按|十指相扣|交扣|扣住|扣紧|捏住|按住|轻按|按压|揉按|揉捏|揉搓|轻揉|揉了揉|握住|牵住|牵起|攥住|'
     r'轻触|碰到|碰了碰|触及|触碰|碰触|抚过|抚上|抚摸|轻抚|摩挲|磨蹭|轻蹭|蹭过|擦过|擦拭|掠过|划过|'
     r'轻咬|吻上|吻住|亲吻|亲了亲|吻了吻|舔舐|吮吸|含住|贴上|贴到|贴住|贴紧|理了理|勾了勾|'
     r'碾压|碾磨|碾过|研磨|刮磨|刮蹭|刮擦|搅弄|搅动|翻搅|揉磨|打转|画圈|抽送|抽插|抽动|顶到|顶住|顶进|顶入|顶撞|探入|探进|插入|插进|送进|刺入|挺入|挺送|没入|塞入|抵住|抵着|压住|贴着|勾舔|卷吮|舔吻|舔弄|含吮|吮吻|吸吮|吞吐|套弄|撸动|摩擦|蹭磨|揉弄|抓揉|撞击|冲撞|冲刺|耸动|挺腰|夹住|夹紧|绞紧|裹紧|狠操|操弄|操干|猛插|抽干|掐住|捧住|托住|抵在|顶在|探上|探到|探向|戳进|戳到|捣进|捣弄|伸进|伸入|挺进|塞进|埋进|'
@@ -3604,12 +3620,32 @@ def _contact_details(text, speaker, cast):
     parts = list(_PART.finditer(text))
     if not parts and re.search(r'亲吻|拥抱|搂住|抱住|贴耳低语|十指相扣', text):
         parts = [verb]
+    _host_tool_hand_words = {'手心', '掌心', '手背', '手指', '指腹', '指尖', '指节', '指根', '手腕'}
+    _has_non_hand_part = any(p[0] not in _host_tool_hand_words for p in parts)
+    _oral_erotic_v = bool(re.search(r'吻|亲了亲|亲吻|吮|舔|轻咬|咬|含|摩挲|轻吹|吐息|贴耳低语|热气|气音', text))
+    _intimate_erotic_v = bool(re.search(
+        r'吻|亲了亲|亲吻|吮|舔|轻咬|爱抚|摩挲|磨蹭|揉捏|揉按|抓揉|揉弄|抠弄|探入|探进|含住|缠绵|挑逗|'
+        r'抽插|抽送|抽动|顶弄|顶撞|撞击|冲撞|碾过|碾压|研磨|碾磨|刺入|挺入|没入|插入|耸动|挺腰|摩擦|按揉|掐|贴磨',
+        text,
+    ))
     for part in parts:
         tail = text[part.end():]
         if re.match(r'(?:上|边|旁|处|附近|旁边|边上|外侧)?的?(?:高跟|黑丝|[红白黑皮布长短凉]鞋|鞋|袜|手表|表带|饰品|项链|手链|衣|纽扣|画|照片|伤口|绷带|纱布|药膏|水杯|纸|笔|杯|标签|支架|布料|丝带)', tail):
             continue
         if part.start() < start and not re.search(r'被|让|给|主动|贴|蹭|压|抵|扣|相扣|按|吻|握|抚|揉', text[part.start():]):
             continue
+        # 防主角手掌/手指作为施力工具被错归为女主 hand 开发
+        if subject == _HOST and part[0] in _host_tool_hand_words:
+            _pre10 = text[max(0, part.start() - 10):part.start()]
+            _pre6 = text[max(0, part.start() - 6):part.start()]
+            _post8 = text[part.end():min(len(text), part.end() + 8)]
+            _heroine_poss = bool(re.search(r'(?:她|自己|沈知韫|苏婉青|徐念薇|知韫|婉青|念薇)的?(?:修长|纤细|冷白|柔软|微凉|白皙|细腻|细滑|戴着婚戒的)?$', _pre10))
+            if not _heroine_poss and (
+                _has_non_hand_part
+                or re.search(r'(?:用|以|伸出|抬起|将|把|借)?(?:自己|我|你|徐志北|志北)的?$', _pre6)
+                or re.match(r'(?:用力|缓缓|轻轻|慢慢|隔着|直接|顺势|反复|重重|狠狠|细细)?(?:按|贴|揉|捏|摸|抚|搓|掐|擦|划|滑|探|游走|摩挲|磨蹭|压|抵|托|捧|扣|抓|搅|刮|碾|戳|伸)', _post8)
+            ):
+                continue
         owners = [(i,h) for i,h in refs if i < part.start()]
         owner = owners[-1][1] if owners else ''
         if part[0] == verb[0] and refs:
@@ -3642,17 +3678,25 @@ def _contact_details(text, speaker, cast):
         key = part[0]
         if re.fullmatch(_CUE_PARTS['shen_foot_echo'],key):
             zone = 'foot'
-        elif re.fullmatch(_CUE_PARTS['xu_wrist_interlace']+'|手心|掌心|手指|手背',key):
+        elif re.fullmatch(_CUE_PARTS['xu_wrist_interlace']+'|手心|掌心|手指|手背|指腹|指尖|指节|指根',key):
             zone = 'hand'
         elif re.fullmatch(r'胸部|乳房|双乳|乳头|乳晕|胸口|锁骨|乳肉|奶肉|乳尖|奶头|奶尖|奶子|大奶|胸脯|酥胸|乳沟|锁骨窝',key):
             zone = 'chest'
+        elif re.fullmatch(r'腰窝|腰肢|纤腰', key) and _intimate_erotic_v:
+            zone = 'chest'
         elif re.fullmatch(r'嘴唇|双唇|唇|唇瓣|唇角|嘴角',key):
+            zone = 'oral'
+        elif re.fullmatch(r'耳垂|耳后|耳廓|耳根|耳尖|耳畔|后颈|颈后|颈侧|脖颈|颈窝', key) and _oral_erotic_v:
+            zone = 'oral'
+        elif key == '脸颊' and re.search(r'深吻|热吻|吻住|亲吻|缠吻|舌吻', text):
             zone = 'oral'
         elif re.fullmatch(r'小穴|阴蒂|穴口|穴里|穴内|穴心|穴壁|穴肉|花心|花穴|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼缝|逼口|逼里|逼肉|阴唇|花唇|阴户|阴道',key):
             zone = 'core'
+        elif re.fullmatch(r'大腿内侧|腿根|腿心|腿间|翘臀|臀瓣|臀肉|臀缝', key) and _intimate_erotic_v:
+            zone = 'core'
         intimate = bool(zone=='core' or re.search(r'吻|亲了亲|吮|舔|轻咬|爱抚|摩挲|磨蹭|揉捏|含住|缠绵|挑逗|十指相扣|抽插|抽送|抽动|顶弄|顶撞|撞击|冲撞|碾过|碾压|研磨|碾磨|刺入|挺入|没入|插入|耸动|挺腰|摩擦',text) or
                         any(p.search(text) for p in _BODY_ACT_PATTERNS.values()))
-        rank = 3 if zone == 'core' or re.search(r'吮吸|舔舐|含住',text) else 2 if intimate and not re.search('轻吻|轻轻吻|轻抚|十指相扣',text) else 1
+        rank = 3 if (re.fullmatch(r'小穴|阴蒂|穴口|穴里|穴内|穴心|穴壁|穴肉|花心|花穴|蜜穴|肉穴|淫穴|骚穴|骚逼|嫩逼|逼缝|逼口|逼里|逼肉|阴唇|花唇|阴户|阴道', key) or re.search(r'吮吸|舔舐|含住',text)) else 2 if intimate and not re.search('轻吻|轻轻吻|轻抚|十指相扣',text) else 1
         yield subject, owner, key, zone if intimate else '', '', rank
 
 
@@ -3932,10 +3976,11 @@ def _append_calc_note(calc_notes_out, scope, target, text, level='info'):
         calc_notes_out.append(entry)
 
 
-def infer_body_acts_from_prose(prose_text, events, explicit_acts=None, *, intimate_active=None, calc_notes_out=None, facts=None):
+def infer_body_acts_from_prose(prose_text, events, explicit_acts=None, *, intimate_active=None, calc_notes_out=None, facts=None, limit=MAX_BODY_ACTS_PER_TURN):
     """The model may prioritize proven regions but cannot create or transfer them."""
     rows = _prose_facts(prose_text) if facts is None else facts
     out = {}
+    eff_limit = max(1, int(limit or MAX_BODY_ACTS_PER_TURN))
     for who in save_store.HEROINES:
         zones = [r['zone'] for r in rows if r['kind']=='touch' and r['result']=='confirmed' and r.get('eligible',True)
                  and r['heroine']==who and r['zone']]
@@ -3943,23 +3988,44 @@ def infer_body_acts_from_prose(prose_text, events, explicit_acts=None, *, intima
             continue
         suggested = (explicit_acts or {}).get(who, ()) if isinstance(explicit_acts,dict) else ()
         ordered = [z for z in suggested if z in zones] + zones
-        out[who] = _prioritize_body_zones(who, ordered)
+        out[who] = _prioritize_body_zones(who, ordered, limit=eff_limit)
     return out
 
 
 # Each zone has its own invitation. Only a witnessed response can become a preference.
 _BODY_METHODS = {
-    '沈知韫': dict(oral='留出停顿，让她决定何时把话接上', hand='让她亲手引导落点，松手就停',
-        chest='由她调整衣料压力和靠近的角度', foot='辨明是久站后放松，还是想亲自定节奏', core='把快慢交给她掌握'),
-    '徐念薇': dict(oral='停一停，问她是要换气还是想先说话', hand='改用掌心手势换支点，让手腕卸力',
-        chest='改个手臂不用撑住的姿势', foot='换个支撑，腾出她的惯用手', core='商量暂停信号，换法后重新确认'),
-    '苏婉青': dict(oral='留出她自己决定是否吻回来的间隙', hand='问她是否愿意暂时交给我照应',
-        chest='听她的呼吸，由她选贴近的角度', foot='让她先歇脚，再商量留多久', core='请她直说想维持还是换一种方式'),
+    '沈知韫': dict(
+        oral='贴近唇边放慢喘息，逼她在欲拒还迎间自己开口接上',
+        hand='扣住她微凉指节贴上滚烫体温，看她是否肯顺势反握',
+        chest='顺着贴身衣料边缘轻压摩挲，试探她强撑威仪下的起伏轻颤',
+        foot='托起她纤细脚踝缓慢沿着足弓揉按，听她咬紧齿关压不住的轻喘',
+        core='放慢进退悬在深处边缘，让她自己决定要不要贴紧沉沦',
+    ),
+    '徐念薇': dict(
+        oral='趁她冷眼微怔时贴近耳垂与唇角轻磨，听清冽声线渐渐失稳',
+        hand='十指穿入她冷白指缝扣紧腕骨，感受她倔强绷直又微微发烫的脉搏',
+        chest='拂开颈侧碎发顺着锁骨滑入衣襟边缘，逼她清醒看着自己失守',
+        foot='捏住她微凉脚踝缓缓摩挲小腿线条，看清冷眼尾一点点漫开绯红',
+        core='压着呼吸试探深处最敏锐的节奏，让她清醒着说清想要轻还是重',
+    ),
+    '苏婉青': dict(
+        oral='指腹轻擦过她湿软微张的唇瓣，留出半寸距离诱她自己仰头贴近',
+        hand='牵起她戴着婚戒的手轻轻摩挲指腹，感受她偷情般的羞怯轻颤',
+        chest='贴近她温软起伏的锁骨与胸口缓缓打转，听她压着气音软声求饶',
+        foot='托住她圆润脚踝与柔白脚背轻柔摩挲，试探她腿根藏不住的发软',
+        core='贴紧她温热深处缓慢换着轻重试探，等她在软颤里自己吐露贪恋',
+    ),
 }
-_FEEDBACK_PARTS = dict(oral=r'嘴唇|双唇|唇角|亲吻|接吻|口舌', hand=r'手腕|腕骨|掌心|手势|手背|手指|十指|牵手',
-    chest=r'胸口|胸前|锁骨|肩带|胸部', foot=r'脚踝|足尖|足弓|脚背|脚尖|脚心|小腿|足部', core=r'深处|里面的节奏|进入的深浅')
+_FEEDBACK_PARTS = dict(oral=r'嘴唇|双唇|唇角|亲吻|接吻|口舌|耳垂|耳后', hand=r'手腕|腕骨|掌心|手势|手背|手指|十指|牵手',
+    chest=r'胸口|胸前|锁骨|肩带|胸部|腰窝', foot=r'脚踝|足尖|足弓|脚背|脚尖|脚心|小腿|足部', core=r'深处|里面的节奏|进入的深浅|里面')
 _RETRACT_METHOD = re.compile(r'改主意|不再喜欢|不喜欢|不想再|不想这样|别再|不要再|换个方式|换个办法|取消约定|撤回约定|以前的约定作废|以后不要|不舒服')
-_ACCEPT_METHOD = re.compile(r'^(?:(?:嗯|好|行|那|其实|那就|好吧|可以)[，,、…\.\s]*)?(?:我)?(?:更?喜欢|愿意|想沿用|同意|希望|想用|下次也|以后也|就用|就按)')
+_ACCEPT_METHOD = re.compile(
+    r'^(?:(?:嗯|好|行|那|其实|那就|好吧|可以)[，,、…\.\s]*)?(?:我)?(?:更?喜欢|愿意|想沿用|同意|希望|想用|下次也|以后也|就用|就按)'
+    r'|(?:挺|很|好|真)舒服|这样(?:很|挺|真)?(?:好|舒服|可以)|(?:再|就)(?:轻|慢|重)一点(?:挺|很|好)?舒服'
+)
+_ACCEPT_BLOCK_RE = re.compile(
+    r'不想|不愿|不要(?:了|这样|碰|摸|按|继续|来|再|$|[，,。！!])|没|未|不喜欢|不再|不能|除非|也许|可能|但是|不过|并不|不确定'
+)
 
 
 def record_body_feedback(state, memory, messages, facts, cast, day, turn):
@@ -3992,7 +4058,7 @@ def record_body_feedback(state, memory, messages, facts, cast, day, turn):
             if row in slot['history']:
                 continue
             slot['history'] = (slot['history']+[row])[-2:]
-            accept = not revoked and _ACCEPT_METHOD.search(text) and not re.search('不想|不愿|不要|没|未|不喜欢|不再|不能|除非|也许|可能|但是|不过|并不|不确定',text)
+            accept = not revoked and bool(_ACCEPT_METHOD.search(text)) and not _ACCEPT_BLOCK_RE.search(text)
             if not (accept or revoked):
                 continue
             aid = slot.pop('anchor_id','')
@@ -4801,6 +4867,8 @@ def _compute_orgasm_mult(
         mult_cap = 1.65
     elif edge_release or (wet_clamped >= 75 and sig_orgasm_bonus > 0):
         mult_cap = 1.58
+    elif max_z_lv >= 3 and (wet_clamped >= 60 or (wet_clamped >= 40 and cp_n_om >= 3)):
+        mult_cap = 1.56
     else:
         mult_cap = 1.50
     raw_mult = (
@@ -4852,6 +4920,7 @@ def process_desire_stamina_system(
     climax_held_targets=None,
     actor_buffs_map=None,
     wardrobe_traits_map=None,
+    wardrobe_linked_zones_map=None,
     adrenaline_chars=None,
     elapsed_hours=0,
     allow_natural_cooling=False,
@@ -5078,6 +5147,20 @@ def process_desire_stamina_system(
             new_des += 1
             has_active_arousal = True
             _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 高跟/吊带黑丝协同足部触碰：欲望额外 +1', 'positive')
+        char_linked_zones = (wardrobe_linked_zones_map or {}).get(char_name) if isinstance(wardrobe_linked_zones_map, dict) else {}
+        if isinstance(char_linked_zones, dict) and char_linked_zones and char_acts:
+            for _lz_z in char_acts:
+                if _lz_z not in char_linked_zones:
+                    continue
+                if _lz_z == 'core' and 'open_crotch' in char_traits:
+                    continue
+                if _lz_z == 'foot' and bool({'high_heel', 'garter'} & char_traits):
+                    continue
+                _lz_item = str(char_linked_zones.get(_lz_z) or '定制衣饰')
+                new_des += 2
+                has_active_arousal = True
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 穿戴「{_lz_item}」织物增敏协同：欲望额外 +2', 'positive')
+                break
 
         # L2 and L3 share the same active gain. L3 differs on one short interruption.
         if has_source and not has_scene_decay and not has_sleep_reset and char_buff_lv >= 2:
@@ -9355,6 +9438,10 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         h: collect_equipped_wardrobe_traits(state, h)
         for h in save_store.HEROINES
     }
+    wardrobe_linked_zones_ev = {
+        h: collect_equipped_linked_zones(state, h)
+        for h in save_store.HEROINES
+    }
     adr_map_ev = (intl_now.get('adrenaline_window') if isinstance(intl_now.get('adrenaline_window'), dict) else {})
     adrenaline_active_chars = {
         h for h in save_store.HEROINES
@@ -9456,6 +9543,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             climax_held_targets=climax_held_targets,
             actor_buffs_map=actor_buffs_ev,
             wardrobe_traits_map=wardrobe_traits_ev,
+            wardrobe_linked_zones_map=wardrobe_linked_zones_ev,
             adrenaline_chars=adrenaline_active_chars,
             elapsed_hours=elapsed_hours,
             allow_natural_cooling=allow_natural_cooling,
@@ -10352,7 +10440,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     slow = slow_beat(player_input)
     touches = [r for r in facts if r['kind']=='touch' and r['result']=='confirmed']
     care = {r['heroine']: r['result'] for r in facts if r['kind']=='care'}
-    body_acts = infer_body_acts_from_prose('', events, body_acts or (scene_state or {}).get('body_acts'), facts=facts)
+    _bd_zone_limit = 3 if int(beat_steps or 1) >= 3 else MAX_BODY_ACTS_PER_TURN
+    body_acts = infer_body_acts_from_prose('', events, body_acts or (scene_state or {}).get('body_acts'), facts=facts, limit=_bd_zone_limit)
     body_credits = []
 
     def _upsert_trace(hname, kind, desc, turns, visible=True):
@@ -10693,15 +10782,18 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     dev_milestones = []
     dev_econ_milestones = []
     leveled_this_turn = []
+    first_lv3_heroines = set()
     max_service_dev_lv = 0
+    cluster_bd_scale = min(1.6, 1.0 + 0.25 * max(0, int(beat_steps or 1) - 1))
     for hname, zones in resolved_body_acts.items():
         if hname not in save_store.HEROINES or not isinstance(zones, list):
             continue
         tier_hit = heroine_c_intensity.get(hname, 'light')
         base_gain = 8 if tier_hit in ('deep', 'heavy') else 4
         sig_zone = save_store.HEROINE_SIGNATURE_ZONES.get(hname)
-        focus_zones = list(dict.fromkeys(z for z in zones if z in save_store.BODY_ZONES))[:MAX_BODY_ACTS_PER_TURN]
+        focus_zones = list(dict.fromkeys(z for z in zones if z in save_store.BODY_ZONES))[:_bd_zone_limit]
         h_wd_traits = collect_equipped_wardrobe_traits(state, hname)
+        h_linked_zones = collect_equipped_linked_zones(state, hname)
         h_phys_bd = (physiology_map or {}).get(hname) if isinstance(physiology_map, dict) else None
         h_hormone_bd = str((h_phys_bd or {}).get('hormone_phase') or '') if isinstance(h_phys_bd, dict) else ''
         for z in focus_zones:
@@ -10710,18 +10802,22 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             h_pas_str = str(((state.get('panels') or {}).get(hname) or {}).get('被动', '0'))
             h_pas_lv = int((re.search(r'(\d+)', h_pas_str) or [0, 0])[1])
             heel_mult = 1.15 if (z == 'foot' and bool({'high_heel', 'garter'} & h_wd_traits)) else 1.0
+            linked_zone_mult = 1.15 if z in h_linked_zones else 1.0
+            fabric_mult = max(heel_mult, linked_zone_mult)
             luteal_chest_mult = 1.15 if (z == 'chest' and h_hormone_bd == '黄体敏倦期') else 1.0
             cur_wet_bd = int((intl.get('wetness') or {}).get(hname, 0) or 0)
-            wet_core_mult = 1.15 if (z == 'core' and cur_wet_bd >= 70) else 1.0
-            base_pre_mult = base_gain * (1.35 if z == sig_zone else 1.0) * (1.15 if h_pas_lv >= 3 else 1.0)
-            gain = int(round(base_pre_mult * heel_mult * luteal_chest_mult * wet_core_mult))
-            if (heel_mult > 1.0 or luteal_chest_mult > 1.0 or wet_core_mult > 1.0) and gain == int(round(base_pre_mult)):
+            wet_core_mult = 1.15 if (z == 'core' and cur_wet_bd >= 70 and tier_hit in ('deep', 'heavy')) else 1.0
+            base_pre_mult = base_gain * (1.35 if z == sig_zone else 1.0) * (1.15 if h_pas_lv >= 3 else 1.0) * cluster_bd_scale
+            gain = int(round(base_pre_mult * fabric_mult * luteal_chest_mult * wet_core_mult))
+            if (fabric_mult > 1.0 or luteal_chest_mult > 1.0 or wet_core_mult > 1.0) and gain == int(round(base_pre_mult)):
                 gain += 1
             credit = _credit(bd[hname], z, gain)
             new_val = credit['balance']
             origin = next(r for r in touches if r['heroine']==hname and r['zone']==z and r.get('eligible',True))
             label = save_store.BODY_ZONE_LABELS.get(z,z)
             detail = f'{hname} 开发 ' + _receipt_text({label: credit})
+            if linked_zone_mult > 1.0 and heel_mult == 1.0:
+                detail += f' · 「{h_linked_zones[z]}」织物增敏'
             for threshold, use in ((20,'回看反馈'),(50,'对照经历'),(80,'局部微调'),(100,'共同定法')):
                 if old_val < threshold <= new_val:
                     detail += f' · {use}' + ('（须有本人确认）' if threshold==100 else '')
@@ -10744,10 +10840,34 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     if crossed_lv in BODY_DEV_ECON_REWARDS and key not in claims:
                         claims.append(key)
                         dev_econ_milestones.append({'heroine': hname, 'zone': z, 'label': z_label, 'level': crossed_lv})
+                        if crossed_lv == 3:
+                            first_lv3_heroines.add(hname)
                 if new_lv >= 2:
                     dev_milestones.append({'heroine': hname, 'zone': z, 'label': z_label, 'level': new_lv})
             if any(r['heroine']==hname and r.get('stim')=='service' and r['zone']==z for r in touches):
                 max_service_dev_lv = max(max_service_dev_lv, new_lv)
+    # 非亲密 B 档温存轻触启蒙（rank==1，未遭拒/未叫停，至多 1 区 +2，不触发高阶外溢）
+    if str(category or '').upper() == 'B' and not was_scene_active:
+        _b_reject_aff = {_event_tag('AFFECTION_01'), _event_tag('AFFECTION_02')}
+        _b_aff_ev = (events or {}).get('affection_events') or {}
+        for _bh in (current_room & set(save_store.HEROINES)):
+            if _bh in resolved_body_acts or _bh in stopped:
+                continue
+            if set(_b_aff_ev.get(_bh) or ()) & _b_reject_aff:
+                continue
+            _b_touch = next(
+                (r for r in touches if r['heroine'] == _bh and r.get('rank') == 1 and r.get('zone') in save_store.BODY_ZONES),
+                None,
+            )
+            if not _b_touch:
+                continue
+            _bz = _b_touch['zone']
+            _b_credit = _credit(bd[_bh], _bz, 2)
+            if _b_credit['effective'] > 0:
+                _b_lbl = save_store.BODY_ZONE_LABELS.get(_bz, _bz)
+                _b_detail = f'{_bh} 暧昧启蒙 ' + _receipt_text({_b_lbl: _b_credit})
+                body_credits.append(dict(heroine=_bh, zone=_bz, order=_b_touch['order'], text=_b_detail, **_b_credit))
+                _append_calc_note(calc_notes_out, 'body', _bh, _b_detail)
     intl['just_leveled_body_dev'] = leveled_this_turn[:6]
     service_desire_bonus = min(6, 3 + max_service_dev_lv) if male_service_hit else 0
 
@@ -10994,6 +11114,15 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     w_gain += 4
                 if hname in climax_h_set:
                     w_gain += 22
+                _bd_res_map = bd.get(hname) if isinstance(bd.get(hname), dict) else {}
+                _sig_res_z = save_store.HEROINE_SIGNATURE_ZONES.get(hname, '')
+                _has_multi_res = bool(
+                    sum(1 for _rz in save_store.BODY_ZONES if int(_bd_res_map.get(_rz, 0) or 0) >= 50) >= 3
+                    or (int(_bd_res_map.get(_sig_res_z, 0) or 0) >= 80 and h_core_dev >= 80)
+                )
+                if h_acts and _has_multi_res:
+                    w_gain += 4
+                    _append_calc_note(calc_notes_out, 'ds', hname, f'{hname} 多区敏感共鸣：生理湿润额外 +4', 'positive')
                 pas_h_w = int((re.search(r'(\d+)', str(h_pan.get('被动', '0'))) or [0, 0])[1])
                 w_gain = int(round(w_gain * fertile_mult * imprint_fertile_mult * wet_prof_mult * org_train_mult * (1.20 if pas_h_w >= 3 and hname in participants_now and hname not in stopped else 1.0)))
                 if hname in ruined_climax_set:
@@ -11722,6 +11851,11 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         elif hname in synced_climax_partners and oe_ctrl_bonus > 0 and hname not in stopped:
             pos_d += oe_ctrl_bonus
             _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 同频破防余震：权力天平主导 +{oe_ctrl_bonus}', 'positive')
+        if (hname in first_lv3_heroines and hname not in stopped
+                and not h_a_tags.intersection({aff01_ctrl, aff02_ctrl})
+                and not bool(h_s_tags & coercive_shame_ia)):
+            pos_d += 2
+            _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 部位首破极敏(Lv.3)：权力天平主导 +2', 'positive')
         ctrl_boost = 1.0
         if pos_d > 0 and ctrl_boost > 1.0:
             pos_d = max(pos_d + 1, int(round(pos_d * ctrl_boost)))
@@ -11815,6 +11949,13 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         hit['credits'] = credits
         hit['text'] = f'身体记忆回响 {hname}【{hit["name"]}】' + _receipt_text(credits)
         _append_calc_note(calc_notes_out,'body_cue',hname,hit['text'],'positive')
+        if priv_after in ('open_public', 'semi_open', 'thin_wall'):
+            cur_ac_cue = max(0, min(100, int(ac_map.get(hname, 0) or 0)))
+            new_ac_cue = min(100, cur_ac_cue + 12)
+            ac_map[hname] = new_ac_cue
+            if new_ac_cue >= 50 and cur_ac_cue < 50 and hname not in acute_shame_peaks:
+                acute_shame_peaks.append(hname)
+            _append_calc_note(calc_notes_out, 'body_cue', hname, f'{hname} 半公开暗触触发条件反射：瞬时羞潮 +12', 'positive')
 
     return {
         'body_credits': body_credits, 'cue_decisions': cue_decisions,

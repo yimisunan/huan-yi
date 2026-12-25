@@ -92,7 +92,10 @@ class BodyDevNarrativeEnactmentTests(unittest.TestCase):
         view = _save_state_to_view(st, ['沈知韫'], '徐家主宅')
         # Physical turn surfaces signature contrast without leaking raw body_dev numbers or tier jargon.
         brief = sc.compile_state_qualitative_brief(view, memory_text='', text='她黑丝足弓被掌心揉捏')
-        self.assertIn('个人敏感差异（仅相关接触时参考）：玉足', brief)
+        self.assertIn('个人敏感差异（仅相关接触时参考）：足踝与足弓', brief)
+        self.assertIn('接触敏感反应：', brief)
+        self.assertNotIn('招牌', brief)
+        self.assertNotIn('玉足', brief)
         self.assertNotIn('身体敏感记忆', brief)
         self.assertNotIn('58', brief)
         self.assertNotIn('24', brief)
@@ -132,7 +135,9 @@ class BodyDevNarrativeEnactmentTests(unittest.TestCase):
         delta_hit = _call_delta(view, '蹲下身隔着黑丝揉捏她的足弓')
         self.assertIn('intimate_craft_guide', delta_hit)
         self.assertIn('边喘边说与三阶声息递进', delta_hit['intimate_craft_guide'])
-        self.assertIn('个人敏感差异（仅相关接触时参考）：玉足', delta_hit['qualitative_state'])
+        self.assertIn('个人敏感差异（仅相关接触时参考）：足踝与足弓', delta_hit['qualitative_state'])
+        self.assertNotIn('玉足', delta_hit['qualitative_state'])
+        self.assertNotIn('招牌', delta_hit['qualitative_state'])
         self.assertNotIn('body_sensitivity_trigger', delta_hit)
 
         # Case 2: Everyday conversation (no touch) stays free of intimate guide / sensitivity guidance.
@@ -180,7 +185,8 @@ class BodyDevNarrativeEnactmentTests(unittest.TestCase):
         view_next = _save_state_to_view(norm, ['苏婉青'], '市中心顶层公寓')
         delta_next = _call_delta(view_next, '凑近她耳边低声说话')
         self.assertIn('body_dev_breakthrough', delta_next)
-        self.assertIn('苏婉青的胸乳敏感程度变为「熟稔沉溺」', delta_next['body_dev_breakthrough'])
+        self.assertIn('苏婉青的锁骨与胸口', delta_next['body_dev_breakthrough'])
+        self.assertNotIn('胸乳敏感程度变为', delta_next['body_dev_breakthrough'])
 
         # Subsequent turn with no level-up clears just_leveled_body_dev (strictly one-shot)
         ic.advance_intimate_state(

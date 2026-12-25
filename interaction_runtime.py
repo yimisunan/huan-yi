@@ -3685,6 +3685,13 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 cast,
                 privacy=str((effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
             ),
+            'body_dev_tiers': vd.build_heroine_body_dev_voice_tiers(
+                effective_state.get('panels'),
+                effective_state.get('intimate'),
+                cast,
+                intimate_active=intl_active_mat,
+                privacy=str((effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
+            ),
             **({'aux_custom_rules': aux_custom_rules} if aux_custom_rules else {}),
         },
         'session_meta': {

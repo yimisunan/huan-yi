@@ -204,7 +204,7 @@ flowchart LR
 
 | 字段 | 记录与读取约束 |
 |---|---|
-| `intimate.body_dev`、`body_feedback`、`cue_sources` | 按人物和部位区分熟练度、反馈原话与记忆来源。撤回状态优先于历史推荐。`body_cues` 只保留有来源的项。 |
+| `intimate.body_dev`、`body_feedback`、`cue_sources` | 按人物和部位区分熟练度（`0–100` · `Lv.0–3`）、反馈原话与记忆来源。撤回状态优先于历史推荐，`body_cues` 只保留有来源的项；全身敏感共鸣（`>=3` 区 `Lv.2+` 或天赋敏区+`core` 双 `Lv.3`）、`wardrobe.linked_zone` 织物增敏及 `Zone 2` 五区四阶文学演播均实时派生（不抬 Schema 版本仍 v4）；`save_store.BODY_ZONE_LABELS` 仅用于账单/档案视图，主模型上下文一律经 `_BODY_ZONE_PROSE_LABELS` 自然解剖词渲染。 |
 | `buffs.host`、`actors`、`zones` | 分别保存宿主、人物和区域效果。按 `effect_id` 归类，同类效果仍保留各自的来源、覆盖条件和剩余时长。`normalize_buff_entry()` 保留特化 `modifier` 白名单（`sensory` 下的 `blindfold`/`wine`，以及生理闭环的 `invisible_cocoon`/`scare_remedy`），不抬 Schema 版本。 |
 | `mechanics.passive_events`、`host_opportunities`、`visits` | 分别登记被动使用依据、材料核验和人物回访。只按白名单保留有效记录，界面从中推导可用提议。 |
 | `mechanics.achievements`、`specializations` | 成就以编号、人物和目标去重。专精区分已拥有、当前装备、试用和场内锁定。 |

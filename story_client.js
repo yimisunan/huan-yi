@@ -6475,8 +6475,17 @@
     return out;
   }
 
-  function buildIntimateConsoleAction({ target, zoneLabel, cue, outfitHook, tacticObj, whisper }) {
-    const parts = [`将手与注意力落在${target}的「${zoneLabel}」`];
+  const INTIMATE_ZONE_PROSE = {
+    oral: '微颤唇瓣与耳侧',
+    hand: '修长手指与腕骨',
+    chest: '精致锁骨与柔软胸口',
+    foot: '纤细脚踝与足弓',
+    core: '温热湿软的深处',
+  };
+
+  function buildIntimateConsoleAction({ target, zoneId, zoneLabel, cue, outfitHook, tacticObj, whisper }) {
+    const naturalZone = (zoneId && INTIMATE_ZONE_PROSE[zoneId]) || String(zoneLabel || '').replace(/^[「『]+|[」』]+$/g, '');
+    const parts = [`将手与注意力落在${target}的${naturalZone}`];
     if (outfitHook?.prose) parts.push(outfitHook.prose);
     if (cue?.name) parts.push(`顺势唤起她铭刻过的「${cue.name}」记忆反应`);
     parts.push(`以「${tacticObj.label}」的节奏${tacticObj.prose}`);
@@ -6575,7 +6584,8 @@
     const zoneLabels = w?.body_zone_meta?.labels || {
       mouth: '唇舌与颈侧', chest: '胸口与敏感尖', waist: '腰腹与脊线', legs: '腿根与足踝', core: '私密核心'
     };
-    const sigZones = new Set(w?.body_zone_meta?.signatures?.[who] || []);
+    const rawSig = w?.body_zone_meta?.signatures?.[who];
+    const sigZones = new Set(Array.isArray(rawSig) ? rawSig : (rawSig ? [rawSig] : []));
     const devMap = w?.intimate?.body_dev?.[who] || {};
     if (!zones.includes(intimateConsoleState.zone)) {
       const firstSig = zones.find(z => sigZones.has(z));
@@ -6813,6 +6823,7 @@
     const btnWrap = node('div', 'ic-action-btns');
     const composePayload = () => buildIntimateConsoleAction({
       target: who,
+      zoneId: intimateConsoleState.zone,
       zoneLabel: zoneLabels[intimateConsoleState.zone] || intimateConsoleState.zone,
       cue: activeCue,
       outfitHook: activeHook,
@@ -13124,6 +13135,13 @@
         effect: '触发三阶体液锁定（24 刻：滚烫满胀 → 温热潮意 → 隐秘余痕），带液身处半公开/隔墙/人前会触发瞬时羞潮与渗漏恐慌；累计达 3 / 6 / 12 次逐阶解锁承精驯化（高潮推进倍率加成、排卵期易湿与天平压制）；开启商城「无形承欢薄茧」后，生机自动截留并化作深渊种印余温（无套内射仍保留全部体液锁与驯化，且免除受孕后患）；排卵高欲期无护中出更触发高张力禁忌赌局回报。',
         gain: '正文实证内射或灌进深处后核对措施（含无形薄茧自动判护）并记录；外射留 4 拍可见精液残痕，可局部擦拭或洗浴清除。',
         loss: '清洗减少 8 刻体液锁（余量≤4 不再扣），高阶承精洗净后反生空虚暗涌；过夜额外减少 6 刻。'
+      },
+      '身体开发': {
+        title: '身体开发与部位敏感度',
+        subtitle: '五处敏感部位（0–100 · Lv.0–3）不可逆递进驯化',
+        effect: '分四阶（0 / 20 / 50 / 80）：随阶梯叠加高潮推进倍率（+5% / +12% / +22%，极敏 Lv.3 配合高湿或承精可局部突破至 1.56×）并直接驱动主模型躯体失守演绎；穿戴定制衣橱对应 linked_zone 衣饰可激活织物增敏（开发 ×1.15、欲望 +2）；三区达 Lv.2+ 或天赋敏区与深处双 Lv.3 触发全身敏感共鸣（额外增湿 +4、天平赌局加成）；铭刻身体记忆锚点后，在半公开/隔墙场合暗触更会激起偷情反差与瞬时羞潮 +12。',
+        gain: '亲密态实证触碰按轻中 +4 / 深重 +8 累积（天赋敏区 ×1.35、被动 Lv.3 ×1.15、长剧场集群按拍数缩放）；非亲密 B 档温存轻触亦可启蒙 +2；首破 Lv.1/2/3 获一次性积分与经验红利，首破 Lv.3 另获主导 +2。',
+        loss: '永久敏感沉淀，只增不退；具体记忆偏好需本人明确回应方才生效或撤回。'
       },
       '生理湿润': {
         title: '生理湿润度',

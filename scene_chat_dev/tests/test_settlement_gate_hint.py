@@ -18,7 +18,7 @@ class GateHintTests(unittest.TestCase):
     def _state(self, aff=20, dep=0, res=40, shame=90, des=0, org=0, dep_cap=30,
                sh19_last=None, action_index=None, acute_shame=0,
                afterglow_turns=0, wetness=0, climax_held=False,
-               creampie=0, fluid_lock_turns=0, first_triggers=None):
+               creampie=0, fluid_lock_turns=0, first_triggers=None, body_dev=None):
         st = {
             'panels': {'苏婉青': {'好感': aff, '堕落': dep, '欲望': des, '高潮': org, '羞耻': shame, '体力': 100, '内射': creampie}},
             'npc_mind': {'苏婉青': {'resentment': res}},
@@ -31,6 +31,7 @@ class GateHintTests(unittest.TestCase):
                 'acute_shame': {'苏婉青': acute_shame},
                 'afterglow_window': {'苏婉青': {'turns': afterglow_turns}},
                 'wetness': {'苏婉青': wetness},
+                'body_dev': {'苏婉青': dict(body_dev or {})},
                 'climax_held_targets': ['苏婉青'] if climax_held else [],
             },
             'buffs': {
@@ -56,10 +57,14 @@ class GateHintTests(unittest.TestCase):
         self.assertEqual(h['苏婉青'], {
             '好感段': '低', '羞耻段': '高', '破冰': '可用', '瞬羞': '平稳',
             '余温': '无', '湿润段': '干爽', '体液锁': '无', '首射': '未破',
+            '敏区': '生涩',
             '欲望段': '低', '高潮段': '低',
             '堕落段': '初裂', '阶梯锁': '一阶正常',
             '防线': '高墙', '欲拒还迎': '锁定', '合意沉沦': '未达',
         })
+        self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, body_dev={'chest': 19}), ['苏婉青'])['苏婉青']['敏区'], '生涩')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, body_dev={'chest': 20}), ['苏婉青'])['苏婉青']['敏区'], '开敏')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, body_dev={'chest': 80}), ['苏婉青'])['苏婉青']['敏区'], '极敏')
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, fluid_lock_turns=20), ['苏婉青'])['苏婉青']['体液锁'], '满胀')
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, fluid_lock_turns=10), ['苏婉青'])['苏婉青']['体液锁'], '余韵')
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, creampie=1), ['苏婉青'])['苏婉青']['首射'], '已破')

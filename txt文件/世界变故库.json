@@ -2598,7 +2598,7 @@
       "once": false,
       "seed_to_add": null,
       "requires_seed": null,
-      "objective_event": "深夜办公室的落地窗映着城央灯火，沈知韫靠回真皮椅背摘下发簪轻揉微酸的脖颈，乌黑长发披散下来衬得后颈与耳垂雪白细腻；她微微仰头舒了口气，收腰白衬衫胸前被饱满曲线撑开一道微妙缝隙，连带着桌下脱了半只高跟鞋的精致黑丝玉足也无意识轻蹭了一下你的鞋边。",
+      "objective_event": "深夜办公室的落地窗映着城央灯火，沈知韫靠回真皮椅背摘下发簪轻揉微酸的脖颈，乌黑长发披散下来衬得后颈与耳垂雪白细腻；她微微仰头舒了口气，收腰白衬衫胸前被饱满曲线撑开一道微妙缝隙，连带着桌下脱了半只高跟鞋、裹着超薄黑丝的精致脚踝与足尖也无意识轻蹭了一下你的鞋边。",
       "motif": "scent_closeness"
     },
     {
@@ -4259,6 +4259,199 @@
       "seed_to_add": null,
       "requires_seed": null,
       "objective_event": "独处核对画展日程表时，徐念薇修长冷白的指尖忽然在某一页日期上骤然停顿，向来利落干脆的呼吸也随之漏了半拍；察觉你俯身逼近望向日历，她合拢本子抬眸冷冷盯住你，锁骨与耳尖却在极短的静默里漫开滚烫绯红，清醒眼底藏着一闪而过的失控恐慌。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SHEN-ANKLE-BRUSH",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "motif": "scent_closeness",
+      "channel": "sensory_slip",
+      "locations": [
+        "公司",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 40,
+      "max_shame": 85,
+      "min_desire": 20,
+      "min_depravity": 20,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 19,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "长桌对坐商谈公事时，沈知韫桌下脱了半只细跟舒缓疲惫的纤细脚踝不慎在换姿时擦过你西裤小腿；台面上她执笔批注的神色依旧端严从容，呼吸却骤顿半拍，悬在鞋跟边缘的足尖藏不住一丝极轻的失控微颤。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SHEN-EAR-BREATH",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "scent_closeness",
+      "channel": "sensory_slip",
+      "locations": [
+        "公司",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 55,
+      "max_shame": 65,
+      "min_desire": 30,
+      "min_depravity": 35,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 20,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "俯身替沈知韫拾起滑落桌沿的钢笔并顺手理正微斜领口时，你温热的呼吸不偏不倚擦过她耳后与瓷白颈侧；素来冷静自持的总裁肩背瞬间僵直轻颤，白皙耳廓以肉眼可见的速度漫开一抹难以遮掩的绯红。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SU-STRAP-SLIP",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "motif": "garment_slip",
+      "channel": "sensory_slip",
+      "locations": [
+        "公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 40,
+      "max_shame": 85,
+      "min_desire": 20,
+      "min_depravity": 20,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 19,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "厨房岛台旁转身递碗热汤时，苏婉青肩头细软吊带微微滑落半寸，滚烫水汽与精致锁骨连同饱满起伏的胸口险些贴擦过你伸来接碗的手背；她低呼一声腰肢骤软，指尖死死攥紧围裙边才勉强稳住瓷碗，颊边羞得发烫。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SU-LIP-RING",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "scent_closeness",
+      "channel": "conversation_twist",
+      "locations": [
+        "公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 55,
+      "max_shame": 65,
+      "min_desire": 30,
+      "min_depravity": 35,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 20,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "客厅低头接过你递来的温茶并被顺势拂去唇角水渍时，指腹擦过苏婉青湿软下唇与戴着婚戒的手背；她明明端着大嫂礼数想要后退半步，桃花眼却瞬间泛起慌乱水光，连端稳茶托的指节都在发软打颤。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-WEI-WRIST-STEADY",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "motif": "object_trace",
+      "channel": "sensory_slip",
+      "locations": [
+        "工作室",
+        "大学",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 40,
+      "max_shame": 85,
+      "min_desire": 20,
+      "min_depravity": 20,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 19,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "画架前调色换画刀时你顺势伸手托住她偏凉的冷白腕骨稳住画盘，向来落笔稳如磐石的画家指节竟在掌心触及腕间脉搏的瞬间极轻一抖，画笔沿画布边拖出一道细小斜痕，她抿紧薄唇却一时没能抽回手。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-WEI-NAPE-APRON",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "garment_slip",
+      "channel": "sensory_slip",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 55,
+      "max_shame": 65,
+      "min_desire": 30,
+      "min_depravity": 35,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 20,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "深夜收画俯身解开背后打结的围裙系带时，半扎的长发从肩头滑开露出大片冷白后颈与微红耳垂；你贴近替她理开系带的瞬间温热气息漫上颈窝，徐念薇清瘦肩背骤然绷直微颤，黑眸清醒掠过你却终究没有偏头躲开。"
     }
   ],
   "catalyst_types": [
