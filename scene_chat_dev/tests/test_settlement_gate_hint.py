@@ -15,13 +15,21 @@ import story_compiler as sc
 
 
 class GateHintTests(unittest.TestCase):
-    def _state(self, aff=20, dep=0, res=40, shame=90, des=0, org=0, dep_cap=30):
-        return {
+    def _state(self, aff=20, dep=0, res=40, shame=90, des=0, org=0, dep_cap=30,
+               sh19_last=None, action_index=None, acute_shame=0):
+        st = {
             'panels': {'苏婉青': {'好感': aff, '堕落': dep, '欲望': des, '高潮': org, '羞耻': shame, '体力': 100}},
             'npc_mind': {'苏婉青': {'resentment': res}},
-            'mechanics': {'depravity_unlocked_caps': {'苏婉青': dep_cap}},
+            'mechanics': {
+                'depravity_unlocked_caps': {'苏婉青': dep_cap},
+                'shame19_last_action': dict(sh19_last or {}),
+            },
+            'intimate': {'acute_shame': {'苏婉青': acute_shame}},
             'cast': ['苏婉青'],
         }
+        if action_index is not None:
+            st['runtime'] = {'action_index': action_index}
+        return st
 
     def _spec_args(self, state=None, rnd=1):
         return (ROOT, state or self._state(), {}, '测试', {}, None, '', {}, {'memory_round': rnd},
@@ -30,10 +38,16 @@ class GateHintTests(unittest.TestCase):
     def test_01_gate_hint_segments(self):
         h = sc.build_gate_hint(self._state(20, 0, 40, 90, 0, 0, 30), ['苏婉青'])
         self.assertEqual(h['苏婉青'], {
-            '好感段': '低', '羞耻段': '高', '欲望段': '低', '高潮段': '低',
+            '好感段': '低', '羞耻段': '高', '破冰': '可用', '瞬羞': '平稳',
+            '欲望段': '低', '高潮段': '低',
             '堕落段': '初裂', '阶梯锁': '一阶正常',
             '防线': '高墙', '欲拒还迎': '锁定', '合意沉沦': '未达',
         })
+        self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 71, sh19_last={'苏婉青': 3}, action_index=3), ['苏婉青'])['苏婉青']['破冰'], '冷却')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 71, sh19_last={'苏婉青': 3}, action_index=4), ['苏婉青'])['苏婉青']['破冰'], '可用')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, sh19_last={}, action_index=4), ['苏婉青'])['苏婉青']['破冰'], '超窗')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, acute_shame=44), ['苏婉青'])['苏婉青']['瞬羞'], '平稳')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, acute_shame=45), ['苏婉青'])['苏婉青']['瞬羞'], '涌动')
         self.assertEqual(sc.build_gate_hint(self._state(29, 0, 0), ['苏婉青'])['苏婉青']['好感段'], '低')
         self.assertEqual(sc.build_gate_hint(self._state(30, 0, 0), ['苏婉青'])['苏婉青']['好感段'], '中')
         self.assertEqual(sc.build_gate_hint(self._state(59, 0, 0), ['苏婉青'])['苏婉青']['好感段'], '中')

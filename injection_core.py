@@ -697,6 +697,7 @@ def evaluate_wardrobe_wear_gate(
     aff = int(hp.get('好感', 50) or 0)
     dep = int(hp.get('堕落', 0) or 0)
     des = int(hp.get('欲望', 0) or 0)
+    shame = int(hp.get('羞耻', 100) if hp.get('羞耻') is not None else 100)
     priv = str(privacy or 'open_public').strip()
     is_private = priv in ('locked_private', 'private_locked', 'private_unlocked')
 
@@ -721,12 +722,15 @@ def evaluate_wardrobe_wear_gate(
         stance = 'willing'
         stance_reason = '日常衣饰，收下与试穿视现场气氛与本人反应而定'
     elif boldness == 2:
-        if dep >= 25 or (aff >= 78 and worn_count >= 1):
+        if dep >= 25 or (aff >= 78 and worn_count >= 1) or (shame <= 35 and worn_count >= 1 and (priv != 'open_public' or is_public_safe)):
             stance = 'willing' if (worn_count >= 1 or dep >= 30) else 'flustered_comply'
             stance_reason = '防线已有所松动，私下试探下大概率耳热半推半就'
-        elif aff >= 55 or dep >= 8:
+        elif shame >= 92 and dep < 10 and aff < 65 and des < 60:
+            stance = 'reluctant_negotiate'
+            stance_reason = '羞耻高墙仍紧，觉得过于贴身越界，需先拉近距离或软化心防'
+        elif aff >= 55 or dep >= 8 or (shame <= 55 and (priv != 'open_public' or is_public_safe)):
             stance = 'flustered_comply' if (priv != 'open_public' or is_public_safe) else 'reluctant_negotiate'
-            stance_reason = '面皮尚薄、顾忌场合，需借私密氛围顺势施压或诱劝'
+            stance_reason = '面皮渐松但仍顾忌场合，私密氛围下易耳热半推半就'
         elif des >= 60 and aff >= 45 and (priv != 'open_public' or is_public_safe):
             stance = 'flustered_comply'
             stance_reason = '高欲燥热令防线微松，私下试探下耳热半推半就'
@@ -737,9 +741,15 @@ def evaluate_wardrobe_wear_gate(
         if priv == 'open_public' and not is_public_safe and dep < 45:
             stance = 'refuse'
             stance_reason = '公开场合绝不肯当众穿露骨外装，需带至私密处再提'
+        elif shame >= 90 and dep < 10:
+            stance = 'refuse'
+            stance_reason = '羞耻高墙尚在死守，会羞恼回绝这般露骨的要求'
         elif dep >= 35 or (aff >= 80 and dep >= 20) or (aff >= 85 and dep >= 15):
             stance = 'willing' if (worn_count >= 1) else 'flustered_comply'
             stance_reason = '私密独处下理智挣扎与羞耻拉扯并存，易在步步紧逼中松口'
+        elif priv != 'open_public' and shame <= 40 and (aff >= 55 or dep >= 15):
+            stance = 'flustered_comply'
+            stance_reason = '长期羞耻防线已大幅松动，私密独处下虽仍面薄，却已难彻底回绝'
         elif dep >= 15 or aff >= 65:
             if priv != 'open_public' and des >= 70:
                 stance = 'flustered_comply'
@@ -4323,6 +4333,7 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
             rebound_val = min(shame_cap, _event_param('SHAME_14', 'rebound_val_02'), max(_event_param('SHAME_14', 'rebound_val_03'), rebound_val))
             computed_shame_changes[char_name] = rebound_val
             print(f" [羞耻引擎] {char_name} 触发【耻感反弹_苏醒】，羞耻度回升至 {rebound_val} (堕落侵蚀上限 {shame_cap})。")
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 触发耻感反弹：羞耻回升至 {rebound_val}（上限 {shame_cap}）', 'warn')
             continue
             
         # 2. 基础衰减分值计算（拆分 C 烈度与特殊事件，防同质化免疫误伤内射/查岗/怀孕/自渎撞破）
@@ -4429,9 +4440,10 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
             
         # 4. 同质化递减折扣（柔化曲线：第2轮 ×0.7 / Lv.4 ×0.8，第3轮及以上 ×0.4 且保底 -1，告别归零卡死）
         if _event_tag('SHAME_15') in tags and c_delta < 0:
-            imm2_mult = float(_event_param('SHAME_15', 'base_delta_01'))
+            imm2_mult = 0.8 if cur_passive >= 4 else float(_event_param('SHAME_15', 'base_delta_01'))
             c_delta = min(-1, int(round(c_delta * imm2_mult)))
-            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 连续同类C烈度(第2轮)：羞耻降幅递减 ×{imm2_mult:g}', 'info')
+            lv4_hint = '·Lv.4优待' if cur_passive >= 4 else ''
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 连续同类C烈度(第2轮{lv4_hint})：羞耻降幅递减 ×{imm2_mult:g}', 'info')
         elif _event_tag('SHAME_16') in tags and c_delta < 0:
             imm3_mult = float(_event_param('SHAME_16', 'base_delta_01'))
             c_delta = min(-1, int(round(c_delta * imm3_mult))) if imm3_mult > 0 else 0
@@ -4580,6 +4592,7 @@ HEROINE_PHYS_PROFILE = {
         "company_control_rebound": -3,
         "aftercare_aff_bonus": 1,
         "acute_shame_transfer_mult": 1.0,
+        "public_mask_acute_shame": 10,
         "wetness_gain_mult": 1.0,
         "coercion_resentment_mult": 1.0,
         "red_mark_extra_turns": 0,
@@ -4591,6 +4604,7 @@ HEROINE_PHYS_PROFILE = {
         "company_control_rebound": 0,
         "aftercare_aff_bonus": 0,
         "acute_shame_transfer_mult": 1.35,
+        "public_mask_acute_shame": 0,
         "wetness_gain_mult": 1.15,
         "coercion_resentment_mult": 1.20,
         "red_mark_extra_turns": 0,
@@ -4602,6 +4616,7 @@ HEROINE_PHYS_PROFILE = {
         "company_control_rebound": 0,
         "aftercare_aff_bonus": 0,
         "acute_shame_transfer_mult": 1.0,
+        "public_mask_acute_shame": 0,
         "wetness_gain_mult": 1.0,
         "coercion_resentment_mult": 1.0,
         "red_mark_extra_turns": 1,
@@ -5331,9 +5346,10 @@ def compute_tension_profile(
     in_tug_of_war = (-20 <= eff_ctrl <= 20)
 
     ac_inhib = min(15, ac_sh // 5) if (ac_sh >= 30 and shame >= 65) else 0
+    ac_approach = min(10, ac_sh // 6) if (ac_sh >= 40 and (dep >= 60 or (shame < 55 and des >= 40))) else 0
     approach = min(
         100,
-        max(0, int(round(0.45 * aff + 0.35 * des + 0.20 * dep))),
+        max(0, int(round(0.45 * aff + 0.35 * des + 0.20 * dep)) + ac_approach),
     )
     priv_mod = 12 if privacy == 'open_public' else (-8 if privacy == 'locked_private' else 0)
     mask_mod = 22 if (public_mask_active and privacy != 'locked_private') else 0
@@ -5407,7 +5423,11 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
             weekday in ('周二', '周五') and '20:20' <= time <= '20:30'
             or weekday == '周日' and '14:50' <= time <= '15:00'))
     conflict = bool('空间' in pending or '接触' in pending or '玩家暂停' in pending or profile['resentment'] >= 30)
-    restrained = profile['acute_shame'] >= 45 or profile['adrenaline_active']
+    ac_shame_blocks = (
+        profile['acute_shame'] >= 45
+        and (depravity < 30 or shame >= 65 or affection < 45)
+    )
+    restrained = ac_shame_blocks or profile['adrenaline_active']
     if '空间' not in pending and (energy < 35 or profile['tipsy_active'] or ending):
         hint = '有酒意，等清醒再谈' if profile['tipsy_active'] else ('行程将尽，留个时间' if ending else '精力有限，减轻负担')
         if energy < 35:
@@ -5466,6 +5486,13 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
                 offer('desire_tease', '趁热贴近试探', _tease_act)
             if des_val_ro >= 85:
                 offer('desire_break', '压迫破堤 · 逼她失守', '趁她情欲逼近临界平台压低声线施压逼近，试探彻底击穿最后一层理智防线')
+            if profile['acute_shame'] >= 45:
+                _ac_act = {
+                    '沈知韫': '借她耳根发烫强端体面的羞窘瞬间压低声线点破反差，看她在体面与背德刺激间失守',
+                    '苏婉青': '趁她羞潮涌动面红发软贴近耳侧戳破心虚，看她是否顺势在羞耻快感里迎合',
+                    '徐念薇': '趁她冷白颈侧透红却仍强撑清醒时直白点破反差，逼视她眼底压不住的动摇',
+                }.get(name, '趁她此刻瞬时羞意涌动低声点破反差，试探她是否越羞越纵容')
+                offer('acute_shame_tease', '趁羞意逼近 · 戳破反差', _ac_act)
             if control >= 16:
                 offer('lead', '我来安排', '直接提出由我掌控这一拍的节奏，看她如何接招')
             offer('follow', '交还节奏' if control >= 16 else '请她带领' if control <= -16 else '一起商量',
@@ -11133,6 +11160,12 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                         ac_gain += 35
                 if red_mark_acute_bonus.get(hname):
                     ac_gain += int(red_mark_acute_bonus[hname])
+                pm_bonus_ac = int((HEROINE_PHYS_PROFILE.get(hname) or {}).get('public_mask_acute_shame') or 0)
+                if pm_bonus_ac > 0 and ac_gain > 0 and (
+                    priv_after in ('open_public', 'semi_open')
+                    or int(((pm_map.get(hname) or {}).get('turns') or 0)) > 0
+                ):
+                    ac_gain += pm_bonus_ac
             if ac_gain > 0:
                 new_ac = min(100, cur_ac + ac_gain)
                 if new_ac >= 50 and cur_ac < 50:

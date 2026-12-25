@@ -300,7 +300,7 @@ class AdultSystemsV3Tests(unittest.TestCase):
         self.assertEqual(shame_lv4, shame_lv0)
         self.assertLessEqual(shame_lv4, 88)  # 0.60 * 20 = 12 -> cap 88
 
-        # Turn-2 homogenization multiplier no longer varies by passive level (Lv.2 == Lv.4)
+        # Turn-2 homogenization multiplier: Lv.4 honors registry spec ×0.8 vs regular ×0.7
         st['panels']['沈知韫']['羞耻'] = 80
         st['panels']['沈知韫']['堕落'] = 0
         st['panels']['沈知韫']['被动'] = 2
@@ -309,8 +309,9 @@ class AdultSystemsV3Tests(unittest.TestCase):
         st['panels']['沈知韫']['被动'] = 4
         self._save(st, ly, rc)
         imm_lv4 = ic.process_shame_system({'沈知韫': ['C烈度_重度', ic._event_tag('SHAME_17'), ic._event_tag('SHAME_15')]}, ic.MEMORY_FILE)['沈知韫']
-        self.assertEqual(imm_lv4, imm_lv2)
-        self.assertEqual(imm_lv4, 76)
+        self.assertEqual(imm_lv2, 76)
+        self.assertEqual(imm_lv4, 75)
+        self.assertLess(imm_lv4, imm_lv2)
 
         # HOST_16 charm progression works and caps at 100
         host_res = ic.process_host_system([ic._event_tag('HOST_16')], {}, ic.MEMORY_FILE)

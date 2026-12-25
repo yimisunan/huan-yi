@@ -1684,6 +1684,7 @@ def default_mechanics():
         'physiology_seed': uuid.uuid4().hex,
         'pregnancy_latent_until': {name: 0 for name in HEROINES},
         'masturbation_trace': {name: 0 for name in HEROINES},
+        'shame19_last_action': {},
         'charm_scene_used': False,
     }
 
@@ -3413,6 +3414,15 @@ def normalize_state(raw):
         else:
             mech['pregnancy_latent_until'][name] = max(0, _parse_int(raw_latent.get(name), 0))
         mech['masturbation_trace'][name] = max(0, _parse_int(raw_mast.get(name), 0))
+    raw_sh19 = raw_mech.get('shame19_last_action')
+    clean_sh19 = {}
+    if isinstance(raw_sh19, dict):
+        for name, act_v in raw_sh19.items():
+            if name in HEROINES:
+                iv = _parse_int(act_v, -1)
+                if iv >= 0:
+                    clean_sh19[name] = iv
+    mech['shame19_last_action'] = clean_sh19
     mech['charm_scene_used'] = bool(raw_mech.get('charm_scene_used', False))
     # Intimate / Privacy / Attire / Traces / Inter-Heroine
     raw_int = raw.get('intimate') if isinstance(raw.get('intimate'), dict) else {}

@@ -6591,6 +6591,9 @@
     const hostEdge = Number(hostPhys.edging_streak ?? 0);
     const hostRef = Number(hostPhys.refractory ?? 0);
     const heroineWet = Number(w?.intimate?.wetness?.[who] ?? 0);
+    const heroineAcuteShame = Number(w?.physiology?.[who]?.acute_shame ?? (w?.physiology?.[who]?.acute_shame_active ? 45 : 0));
+    const heroineDep = Number(st.depravity ?? 0);
+    const heroineAff = Number(st.affection ?? 0);
     const reserveCost = customReserveCost(w);
     const guardInfo = staminaGuard(w);
     const guardOn = Boolean(guardInfo.active && reserveCost === 0);
@@ -6612,6 +6615,9 @@
       who,
       st.desire,
       heroineWet,
+      heroineAcuteShame,
+      heroineDep,
+      heroineAff,
       st.orgasm,
       st.stamina,
       isEdged,
@@ -6670,7 +6676,17 @@
       node('span', 'ic-vital-pill ' + (st.desire >= 80 ? 'is-edge' : 'is-desire'), desLabel),
       node('span', 'ic-vital-pill ' + (heroineWet >= 75 ? 'is-desire' : 'is-wet'), `湿润 ${heroineWet}%`),
       node('span', 'ic-vital-pill ' + (isEdged ? 'is-edge' : 'is-orgasm'), isEdged ? '99% · 临界悬停' : `高潮 ${st.orgasm}%`),
-      node('span', 'ic-vital-pill' + (st.stamina <= 15 ? ' is-warn' : ''), st.stamina <= 15 ? '她已断电' : `她体 ${st.stamina}`),
+      node('span', 'ic-vital-pill' + (st.stamina <= 15 ? ' is-warn' : ''), st.stamina <= 15 ? '她已断电' : `她体 ${st.stamina}`)
+    );
+    if (heroineAcuteShame >= 45) {
+      const isContrast = heroineDep >= 60 && heroineAff >= 45;
+      vitals.append(node(
+        'span',
+        'ic-vital-pill ' + (isContrast ? 'is-shame-contrast' : 'is-shame-surge'),
+        isContrast ? `反差羞潮 ${heroineAcuteShame}` : `羞潮涌动 ${heroineAcuteShame}`
+      ));
+    }
+    vitals.append(
       node('span', 'ic-vital-pill' + (hostDesire >= 85 ? ' is-host-edge' : (hostDesire >= 60 ? ' is-desire' : '')), hDesLabel),
       node('span', 'ic-vital-pill' + (hostClimax >= 80 ? ' is-edge' : ''), hClxLabel),
       node('span', 'ic-vital-pill' + (hostVigor < 15 ? ' is-warn' : ''), `耐力 ${hostVigor}`),
@@ -13006,13 +13022,18 @@
       },
       '羞耻': {
         title: '羞耻防线',
-        subtitle: '长期顾虑与表达分寸',
-        effect: '羞耻较低时私下更方便直说需要，公开仍会顾及身份，低于 55 且高好感时身体会不自觉渗出欲意；天花板受堕落永久压制，确诊怀孕后锁顶 ≤ 35。',
+        subtitle: '长期伦理心防与瞬时反差羞潮',
+        effect: '长期羞耻驱动五段神态分化并直接参与大胆衣饰私密接纳门禁；>70 处于高矜持窗口，≤55 且高好感时身体更易自发渗欲；天花板按 100 - ⌊堕落×0.6⌋ 永久压制，确诊怀孕锁顶 ≤35。',
         gain: '骤然清醒回神会触发耻感反弹；低堕落阶段安稳跨夜也会微幅回稳。',
-        loss: '暧昧试探破冰、亲密推进、偷情潜行压迫、撞破私密自渎与命中招牌敏感带都会瓦解防线；即便后期长期羞耻很低，公开/遮蔽反差仍会激发短效瞬时羞耻灼热。',
+        loss: '高羞耻阶段（>70）的暧昧试探破冰（间隔 1 轮冷却）、亲密推进、偷情潜行压迫、撞破私密自渎与招牌敏感带突破都会瓦解长期防线；即便后期长期羞耻很低，公开/隔墙/遮蔽反差仍会激发短效瞬时羞耻潮，在高堕落时转化为越羞越上瘾的背德反差快感。',
         live: ctx => {
           const cap = ctx.shameCap;
-          return '当前 ' + ctx.shame + ' · 当前天花板 ' + cap + (ctx.isPreg ? '（孕期永久锁顶 ≤35）' : ('（受堕落 ' + ctx.dep + ' 压制）'));
+          const parts = ['当前 ' + ctx.shame + ' · 天花板 ' + cap + (ctx.isPreg ? '（孕期永久锁顶 ≤35）' : ('（受堕落 ' + ctx.dep + '×0.6 压制）'))];
+          const ac = Number(ctx.phys?.acute_shame ?? (ctx.phys?.acute_shame_active ? 45 : 0));
+          if (ac >= 45) {
+            parts.push(ctx.dep >= 60 && ctx.aff >= 45 ? `瞬羞涌动 ${ac}（背德反差增欲）` : `瞬羞涌动 ${ac}（强抑反差）`);
+          }
+          return parts.join(' · ');
         }
       },
       '欲望': {

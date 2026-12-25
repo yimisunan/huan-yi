@@ -271,6 +271,51 @@ def build_heroine_depravity_voice_tiers(
     return out
 
 
+def build_heroine_shame_voice_tiers(
+    panels: dict | None,
+    cast: list[str] | tuple[str, ...] | None = None,
+    *,
+    acute_shame_map: dict | None = None,
+    intimate_active: bool = False,
+) -> dict[str, dict]:
+    """Build qualitative shame/acute-shame voice cues (respects fatigue <=35; zero raw numbers leaked)."""
+    if not isinstance(panels, dict):
+        return {}
+    ac_map = acute_shame_map if isinstance(acute_shame_map, dict) else {}
+    names = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
+    out: dict[str, dict] = {}
+    for h in names:
+        row = panels.get(h)
+        if not isinstance(row, dict):
+            continue
+        try:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+            shame = int(row.get('羞耻', 100) if row.get('羞耻') is not None else 100)
+            dep = int(row.get('堕落', 0) or 0)
+            ac_val = int(ac_map.get(h, 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if sta <= 35:
+            continue
+        if ac_val >= 45:
+            if dep >= 60:
+                out[h] = {
+                    'tier': 'acute_contrast',
+                    'cue': '背德羞潮反差：瞬时羞耻翻涌却激起压不住的发软微哑，喘息与尾音在体面与禁忌间剧烈拉扯（100%忠于原词并尊重停手）',
+                }
+            else:
+                out[h] = {
+                    'tier': 'acute_surge',
+                    'cue': '瞬时羞窘翻涌：耳热气短、语速微乱，强端体面却藏不住字尾局促发颤（100%忠于原词并尊重停手）',
+                }
+        elif intimate_active and shame >= 75:
+            out[h] = {
+                'tier': 'high_shame_intimate',
+                'cue': '高羞耻亲密拉扯：嘴硬绷着分寸、声线发紧带克制停顿，尾音藏着难掩的微颤（100%忠于原词并尊重停手）',
+            }
+    return out
+
+
 def should_run_voice_director(
     mode: object,
     *,
@@ -280,6 +325,7 @@ def should_run_voice_director(
     tension_high: bool = False,
     desire_tiers: dict[str, dict] | None = None,
     depravity_tiers: dict[str, dict] | None = None,
+    shame_tiers: dict[str, dict] | None = None,
 ) -> bool:
     eff_mode = normalize_mode(mode, default='off')
     if eff_mode == 'off':
@@ -288,7 +334,7 @@ def should_run_voice_director(
         return False
     if eff_mode == 'always':
         return True
-    # smart mode: fire on Drama 3, intimate scenes, high desire (>=70) / high depravity (>=60 private) speaker, or high-tension dialogue
+    # smart mode: fire on Drama 3, intimate scenes, high desire (>=70) / high depravity (>=60 private) / acute shame (>=45) speaker, or high-tension dialogue
     eff_tier = normalize_tier(tier, default='free')
     speakers = {
         str(m.get('speaker') or '')
@@ -305,7 +351,12 @@ def should_run_voice_director(
         and depravity_tiers
         and any((depravity_tiers.get(sp) or {}).get('tier') in ('deep', 'terminal') for sp in speakers)
     )
-    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or detect_high_tension_messages(messages))
+    acute_shame_speaker = bool(
+        isinstance(shame_tiers, dict)
+        and shame_tiers
+        and any((shame_tiers.get(sp) or {}).get('tier') in ('acute_surge', 'acute_contrast') for sp in speakers)
+    )
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or detect_high_tension_messages(messages))
 
 
 def _tier_directive_card(tier: str, tts_model: str) -> str:
@@ -404,6 +455,7 @@ def build_voice_director_prompt(
     custom_rules: dict | None = None,
     desire_tiers: dict[str, dict] | None = None,
     depravity_tiers: dict[str, dict] | None = None,
+    shame_tiers: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
     eff_tier = normalize_tier(tier, default='free')
@@ -517,6 +569,14 @@ def build_voice_director_prompt(
         }
         if dep_cues:
             user_obj['depravity_cues'] = dep_cues
+    if isinstance(shame_tiers, dict) and shame_tiers:
+        sh_cues = {
+            h: str((shame_tiers.get(h) or {}).get('cue') or '')
+            for h in present_heroines
+            if isinstance(shame_tiers.get(h), dict) and (shame_tiers.get(h) or {}).get('cue')
+        }
+        if sh_cues:
+            user_obj['shame_cues'] = sh_cues
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 

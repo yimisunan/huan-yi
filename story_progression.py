@@ -5888,6 +5888,30 @@ _DEP08_YIELD_RE = re.compile(
     r'都听你的|听你的|随你|由着你|等着你.{0,8}动作|'
     r'顺从|任由|默许|迎合|失守|呼吸发软|轻喘|低哼|妥协|退让|合理化|放任'
 )
+_SHAME19_FLIRT_OR_BLUSH_RE = re.compile(
+    r'暧昧|撩拨|调侃|调笑|挑逗|语带双关|破冰|试探|压低声音|贴近.{0,4}耳|凑近.{0,6}(?:耳|低声|调笑)|'
+    r'(?:耳尖|耳根|耳后|耳垂|脸颊|锁骨|脖颈).{0,12}(?:泛红|发红|薄红|薄粉|发烫|发热|染红|漫开|漫上)|'
+    r'(?:泛红|薄红|薄粉|羞红|红晕)|呼吸(?:骤停|微乱|一滞|浅薄|急促|发紧|发软)|'
+    r'慌忙|窘迫|羞窘|羞恼|咬(?:紧)?下?唇|抿(?:紧|了抿)?唇|心虚|神色微僵|躲闪|'
+    r'(?:领口|肩带|裙摆|衣料|长裙).{0,10}(?:滑开|滑落|溜下|下滑|走光|撑出|按住)|'
+    r'横贴在胸前|春光|黑丝|高跟|腿间|曲线|弧度'
+)
+_SHAME19_HARD_NEG_RE = re.compile(
+    r'一把推开|冷声喝止|厉声|翻脸|滚出去|滚开|毫无波澜|面不改色|并未脸红|没有丝毫动容|绝不可能|别碰我'
+)
+_SHAME09_WAKE_RE = re.compile(
+    r'(?:醒来|苏醒|睁开眼|恢复意识|酒醒|转醒).{0,24}(?:凌乱|异样|痕迹|湿腻|酸痛|被碰|动过|不对劲|衣衫|床单|侵犯|震惊|发现)'
+    r'|(?:凌乱|异样|湿腻|被碰|动过|侵犯).{0,16}(?:醒来|苏醒|酒醒|察觉|发现)'
+)
+_SHAME11_UNCONSCIOUS_RE = re.compile(r'昏迷|晕倒|昏睡|彻底醉倒|不省人事|失去意识|沉睡未醒|意识全无|人事不省')
+_SHAME12_DEAD_RE = re.compile(r'死寂|彻底僵死|麻木|毫无反应|像木偶|彻底冷硬|死水一般|生无可恋|面如死灰')
+_SHAME13_DISSOC_RE = re.compile(r'解离|眼神空洞|空洞|失焦|仿佛灵魂抽离|神游|目光涣散|木然|像隔着一层膜|抽离')
+_SHAME14_REBOUND_RE = re.compile(
+    r'骤然回神|猛地清醒|羞耻反弹|强烈自厌|猛地推开|一把推开|惊慌躲开|后悔|羞愤|'
+    r'(?:清醒|回神|反应)过来.{0,14}(?:推开|自厌|难堪|羞耻|僵住|躲开|抽身|冷下)'
+)
+_SHAME20_TRACE_RE = re.compile(r'自渎痕迹|未干.{0,6}(?:水渍|痕迹|湿痕|潮湿)|撞破.{0,8}(?:自慰|自渎|私密|纾解)|撞见.{0,8}(?:自慰|自渎|抚慰|揉弄)')
+_SHAME20_CAUGHT_RE = re.compile(r'撞破|撞见|推门看见|被发现|抓个正着|抓获|未干|水渍|湿痕|潮湿痕迹|镜头|监控|画面|偷看|映出|看个正着|当场')
 
 
 def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_out=None, moved=False, interrupted=False, scene_text=''):
@@ -6030,7 +6054,40 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
                 or engine._CARE_OBJECT.search(quote)):
             if not any(r['kind']=='care' and r['result']=='accepted' for r in matched) or any(r['kind']=='care' and r['heroine']==target and r['result']=='refused' for r in facts):
                 continue
-        elif tag in {engine._event_tag('SHAME_19'),engine._event_tag('AFFECTION_12')}:
+        elif tag == engine._event_tag('SHAME_08'):
+            checkin_hay_s = f'{quote}\n{scene_text}' if scene_text else quote
+            high_risk_s = bool(category == 'C' or intimate or touch or any(r['kind'] == 'peak' for r in matched))
+            if not (high_risk_s and _DEP02_CHECKIN_RE.search(checkin_hay_s)):
+                continue
+        elif tag == engine._event_tag('SHAME_09'):
+            if not _SHAME09_WAKE_RE.search(quote) or re.search(r'(?:没|未|并未|没有).{0,4}(?:醒|发现|察觉)', quote):
+                continue
+        elif tag == engine._event_tag('SHAME_11'):
+            if not _SHAME11_UNCONSCIOUS_RE.search(quote) or re.search(r'(?:没|未|并未|没有).{0,4}(?:昏|晕|醉倒|失去意识)', quote):
+                continue
+        elif tag == engine._event_tag('SHAME_12'):
+            if not _SHAME12_DEAD_RE.search(quote):
+                continue
+        elif tag == engine._event_tag('SHAME_13'):
+            if not _SHAME13_DISSOC_RE.search(quote):
+                continue
+        elif tag == engine._event_tag('SHAME_14'):
+            if not _SHAME14_REBOUND_RE.search(quote):
+                continue
+        elif tag == engine._event_tag('SHAME_20'):
+            caught_hay = f'{quote}\n{scene_text}' if scene_text else quote
+            has_self_act = bool(
+                ((_DS18_SELF_RELIEF_RE.search(quote) or _SHAME20_TRACE_RE.search(quote)) and not _DS18_NEG_RE.search(quote))
+                or any(r['kind'] == 'peak' for r in matched)
+            )
+            if not (has_self_act and _SHAME20_CAUGHT_RE.search(caught_hay)):
+                continue
+        elif tag == engine._event_tag('SHAME_19'):
+            if _boundary_stop_rows(facts, target) or _SHAME19_HARD_NEG_RE.search(quote):
+                continue
+            if not (touch or any(r['kind'] == 'sense' for r in matched) or _SHAME19_FLIRT_OR_BLUSH_RE.search(quote)):
+                continue
+        elif tag == engine._event_tag('AFFECTION_12'):
             if not touch and (engine._NOT_FACT.search(quote) or engine._PART.search(quote) or engine._STOP.search(quote)
                               or re.search('高跟|鞋尖|画架|围裙|黑丝|碰|亲吻|触摸|轻按',quote)
                               or any(r['heroine']==target and r['kind']=='stop' for r in facts)):
@@ -6365,6 +6422,8 @@ def resolution(root,files,body):
     scene_moved_res = bool((cond_scene_res and prev_loc_res and cond_scene_res != prev_loc_res) or (scene_state and scene_state.get('intimate_active') is False))
     aff_derived_only_tags = {engine._event_tag('AFFECTION_07'), engine._event_tag('AFFECTION_13')}
     dep_derived_only_tags = {engine._event_tag('DEPRAVITY_03')}
+    shame_first_cp_tag = engine._event_tag('SHAME_07')
+    shame_reg_cp_tag = engine._event_tag('SHAME_06')
     dep_unlock_priority_tags = {engine._event_tag(f'DEPRAVITY_{n:02d}') for n in (4, 5, 6)}
     for event in value['events']:
         rr._keys(event,{'group','target','tags','evidence'},'event',{'group','target','tags','evidence'})
@@ -6381,8 +6440,8 @@ def resolution(root,files,body):
                 raise rr.RoundError(
                     f'监视事件目标无效：{target}（vigilance_events.target 只能填被徐承邺监视的对象：{valid_vig}，严禁填监视者徐承邺本人；若正文仅口头提及徐承邺且无实质警惕增减，请直接删除该条事件）'
                 )
-        elif group=='depravity_events' and target=='徐承邺':
-            raise rr.RoundError('徐承邺为男性对手，无堕落面板；死亡查岗_沉沦期的 target 须填在场女主姓名（沈知韫/苏婉青/徐念薇），若本幕无女主沉沦请删除该条事件')
+        elif group in ('depravity_events', 'shame_events', 'ds_events', 'affection_events') and target == '徐承邺':
+            raise rr.RoundError(f'徐承邺为男性对手，无女主情感/羞耻/堕落/生理面板；{group} 的 target 须填在场女主姓名（沈知韫/苏婉青/徐念薇），若本幕无女主对应变化请删除该条事件')
         elif target!='系统宿主' and target not in active_cast and target not in remote_inspect_cast:
             valid_cast = '、'.join(sorted(set(active_cast) | set(remote_inspect_cast))) or '无'
             raise rr.RoundError(f'事件对象不在本段实际场内：{target}（当前合法在场角色：{valid_cast}；请核对target或删除场外人物事件）')
@@ -6427,11 +6486,18 @@ def resolution(root,files,body):
                 continue
             # 破锁标签优先置顶，避免在预算裁剪中被普通渐进标签挤掉
             tags = sorted(tags, key=lambda t: 0 if t in dep_unlock_priority_tags else 1)
+        if policy_v2 and group=='shame_events' and shame_first_cp_tag in tags:
+            # v2 由首次内射自动升级 SHAME_06 → SHAME_07；剥离 SHAME_07 防占预算，若未同时报 SHAME_06 则平滑转为 SHAME_06 承接首次派生
+            tags = [t for t in tags if t != shame_first_cp_tag]
+            if shame_reg_cp_tag not in tags:
+                tags.append(shame_reg_cp_tag)
+            soft_adjustments.append(dict(scope='evidence', target=target, level='info',
+                text=f'{target} 引擎派生标签「{shame_first_cp_tag}」改由首次内射自动升级结算，不占模型标签预算'))
         if policy_v2:
             if group == 'ds_events':
                 tags = _ds_tag_budget_trim(engine, target, tags, soft_adjustments, axis_limit=2, total_limit=5 if cluster_beat_count >= 3 else 4)
             else:
-                per_group_limit = 3 if (group in ('affection_events', 'depravity_events') and cluster_beat_count >= 3) else 2
+                per_group_limit = 3 if (group in ('affection_events', 'depravity_events', 'shame_events') and cluster_beat_count >= 3) else 2
                 tags = _tag_budget_trim(target, tags, soft_adjustments, per_group_limit)
         ev_grades = {}
         admitted = _admit_tags(
