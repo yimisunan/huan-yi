@@ -1170,6 +1170,65 @@
         "min_any_affection": 65,
         "mode": "any"
       }
+    },
+    {
+      "id": "SHOP-040",
+      "name": "墨玉养息扳指",
+      "shelf": "abyss",
+      "tier": "mid",
+      "grade": "T2",
+      "category": "covert",
+      "usage_mode": "reusable_tool",
+      "pack_qty": 1,
+      "price": 45,
+      "type": "永久性",
+      "desc": "温润墨玉雕琢的古拙扳指，常佩指间可潜移默化涵养元气、永久拓宽宿主体力上限并延缓日间耗神。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "host_cap:stamina:10:随身佩戴温润养息，永久拓宽宿主体力上限并延缓日间耗神",
+      "giftable": false,
+      "max_per_save": 1
+    },
+    {
+      "id": "SHOP-041",
+      "name": "玄金龙息秘录",
+      "shelf": "abyss",
+      "tier": "high",
+      "grade": "T4",
+      "category": "covert",
+      "usage_mode": "reusable_tool",
+      "pack_qty": 1,
+      "price": 160,
+      "type": "永久性",
+      "desc": "深渊暗纹玄金卷轴，铭载古法吐纳固本秘术，常驻持有可大幅拓宽宿主体能上限并减半亲密持久耐力损耗。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "host_vital:25:L2:深渊龙息恒流护持，拓宽体能上限并减半亲密耐力损耗",
+      "giftable": false,
+      "max_per_save": 1,
+      "unlock_req": {
+        "min_biz": 55,
+        "min_max_depravity": 35,
+        "mode": "any"
+      }
+    },
+    {
+      "id": "SHOP-042",
+      "name": "玫瑰红参温养凝露",
+      "shelf": "concierge",
+      "tier": "mid",
+      "grade": "T2",
+      "category": "daily",
+      "usage_mode": "consumable_target",
+      "pack_qty": 2,
+      "price": 38,
+      "type": "临时性（消耗品）",
+      "desc": "礼宾私酿大马士革玫瑰与老山红参温润凝露，私下亲手喂饮当拍即可帮她缓气回神，连潮余韵与疲倦期持续加速回体。",
+      "duration": "无",
+      "expire_rule": "消耗归零后归档",
+      "system_effect": "buff:红参温养:3:L2:medical:actor:私下亲手喂饮温润回气，连潮余韵与疲倦期大幅加速回复体力",
+      "giftable": false,
+      "max_per_save": 5
     }
   ]
 }

@@ -5912,6 +5912,23 @@ _SHAME14_REBOUND_RE = re.compile(
 )
 _SHAME20_TRACE_RE = re.compile(r'自渎痕迹|未干.{0,6}(?:水渍|痕迹|湿痕|潮湿)|撞破.{0,8}(?:自慰|自渎|私密|纾解)|撞见.{0,8}(?:自慰|自渎|抚慰|揉弄)')
 _SHAME20_CAUGHT_RE = re.compile(r'撞破|撞见|推门看见|被发现|抓个正着|抓获|未干|水渍|湿痕|潮湿痕迹|镜头|监控|画面|偷看|映出|看个正着|当场')
+_DS08_TENSION_RE = re.compile(
+    r'焦虑|紧张|紧绷|绷紧|僵直|僵住|发僵|僵硬|僵在|惊恐|惊骇|惊慌|惊惶|慌乱|恐慌|心慌|惶恐|忐忑|局促|不安|屈辱|'
+    r'心头一凛|心头一紧|心里发紧|神色一凛|骤然一紧|漏跳|警觉|戒备|压迫|冷汗|寒颤|如坠冰窖|发紧|发沉|乱颤|猛地一颤|剧烈颤抖|'
+    r'崩裂|仓促|屏息|呼吸.{0,8}(?:屏住|卡死|骤停|一滞)|喘不过气|提心吊胆|坐立难安|进退两难|'
+    r'攥紧|蜷紧|死死揪住|并得死紧|指节(?:发白|泛白)|疲惫|发倦'
+)
+_DS10_RESIST_RE = re.compile(
+    r'挣扎|挣脱|推搡|用力推开|猛地推开|狠狠推开|一把推开|'
+    r'拼命(?:推|挣|躲|退|反抗|抗拒)|死命(?:推|挣|抵|拦)|'
+    r'剧烈(?:反抗|抗拒|挣扎)|激烈(?:反抗|抗拒|挣扎)|反抗|甩开|踢打|拍开|扣腕拦住|咬牙挣|死死抵住|抵在.{0,6}用力推'
+)
+_DS10_NEG_RE = re.compile(r'(?:没有|未曾|并未|放弃|不再|没再|无力)(?:挣扎|反抗|推搡|推开|抗拒)')
+_COLLAPSE_EVIDENCE_RE = re.compile(
+    r'累倒|晕倒|昏倒|昏厥|昏迷|晕厥|眼前一黑|失去意识|虚脱|体力不支|'
+    r'透支(?:倒|晕|昏|瘫)|撑不住(?:倒|晕|昏|滑)|倒(?:在|下)[^\n。！？]{0,6}(?:地|床|沙发|怀)|昏睡过去'
+)
+_COLLAPSE_NEG_RE = re.compile(r'(?:没有|未|并未|险些|差点|几乎要?|差点儿)(?:累倒|晕倒|昏倒|昏厥|昏迷|晕厥|虚脱|倒下)')
 
 
 def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_out=None, moved=False, interrupted=False, scene_text=''):
@@ -6001,6 +6018,12 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
                 continue
         elif tag == engine._event_tag('DEPRAVITY_10'):
             if not ((_DS18_SELF_RELIEF_RE.search(quote) and not _DS18_NEG_RE.search(quote)) or any(r['kind'] == 'peak' for r in matched)):
+                continue
+        elif tag == engine._event_tag('DS_08'):
+            if not (_DS08_TENSION_RE.search(quote) or any(r['kind'] == 'stop' for r in matched)):
+                continue
+        elif tag == engine._event_tag('DS_10'):
+            if not ((_DS10_RESIST_RE.search(quote) and not _DS10_NEG_RE.search(quote)) or _boundary_stop_rows(facts, target)):
                 continue
         elif tag == engine._event_tag('AFFECTION_12'):
             if (not any(_active_initiative(row, target) for row in matched)
@@ -6162,6 +6185,29 @@ def resolution(root,files,body):
             pattern = _SLEEP if sleep['kind']=='overnight' else _BREAK
             if not _rest_evidence(body['messages'],sleep['evidence'],pattern):
                 raise rr.RoundError('休息依据须写明主角实际休息，整夜须有真实入睡或睡醒的叙述')
+        elif sleep['kind']=='collapse':
+            if (not _COLLAPSE_EVIDENCE_RE.search(sleep['evidence'])) or _COLLAPSE_NEG_RE.search(sleep['evidence']):
+                raise rr.RoundError('累倒依据须写明主角实际透支晕倒或虚脱，不可凭日常或假设事件判定累倒')
+            cur_host_sta_c, cur_host_vig_c = 100, 100
+            if files.get(save_store.SAVE_STATE_PATH):
+                try:
+                    st_col, _, _ = save_store.load_bundle(root, files)
+                    cur_host_sta_c = int(((st_col.get('panels') or {}).get('系统宿主') or {}).get('体力', 100) or 0)
+                    hp_col = ((st_col.get('intimate') or {}).get('host_phys') or {})
+                    cur_host_vig_c = int(hp_col.get('vigor', 100) if hp_col.get('vigor') is not None else 100)
+                except Exception:
+                    cur_host_sta_c, cur_host_vig_c = 100, 100
+            elif files.get(rr.FILES[0]):
+                try:
+                    eng_col = rr._engine(Path(root), Path(root))
+                    v_sta = eng_col._read_attr_value(files[rr.FILES[0]].decode('utf-8'), '系统宿主', '体力')
+                    if v_sta is not None:
+                        cur_host_sta_c = int(v_sta)
+                except Exception:
+                    pass
+            cost_val_c = int(cost.get('total', cost.get('cost', 0)) or 0) if isinstance(cost, dict) else 0
+            if (cur_host_sta_c - cost_val_c) > 30 and cur_host_vig_c > 15:
+                raise rr.RoundError('当前宿主体力与耐力均充裕，不得判定透支累倒')
         if sleep['kind']=='overnight':
             raw_start=sleep['start']
             if isinstance(raw_start,str) and re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',raw_start.strip()):
@@ -7233,7 +7279,13 @@ def apply_staged(store,engine,stage,body,files,parsed):
     # 预扣差额退还直接落盘 JSON 并同步单向渲染视图（不再单独改写 TXT）
     st_pre['panels']['系统宿主']['体力']=int(st_pre['panels']['系统宿主'].get('体力',0) or 0)+int(parsed['refund'] or 0)
     save_store.save_bundle(stage,st_pre,ly_pre)
-    events=parsed['events'];lifecycle=None;states=None;counts=None;seal_beat_steps=1
+    cost_p_top = parsed.get('cost') if isinstance(parsed, dict) else None
+    seal_beat_steps = (
+        max(1, int((cost_p_top or {}).get('cluster_beat_count') or 1))
+        if (isinstance(cost_p_top, dict) and cost_p_top.get('cluster_seal'))
+        else 1
+    )
+    events=parsed['events'];lifecycle=None;states=None;counts=None
     task_completed=False;task_issued=False;completed_task_info=None
     leverage_triggered=None;intel_consumed=None;schedule_moves=[]
     charm_gained_now=False;coy_chars=[];consensual_chars=[];auto_climax=[];held_climax_now=[]
@@ -7370,6 +7422,19 @@ def apply_staged(store,engine,stage,body,files,parsed):
                                     source='remedy_item',
                                     calc_notes_out=ev_calc_notes,
                                 )
+                            if domain == 'medical' and str(pb.get('tier') or '').upper() in ('L2', 'L3'):
+                                hp_med_op = (st_op.get('panels') or {}).get(op_target)
+                                if isinstance(hp_med_op, dict):
+                                    cur_med_sta = int(hp_med_op.get('体力', 100) or 0)
+                                    med_cap = 88 if bool(hp_med_op.get('怀孕')) else 100
+                                    if cur_med_sta < med_cap:
+                                        next_med_sta = min(med_cap, cur_med_sta + 10)
+                                        hp_med_op['体力'] = next_med_sta
+                                        engine._append_calc_note(
+                                            ev_calc_notes, 'medical', op_target,
+                                            f"{op_target} 服用「{pb['name']}」即时温润回气：体力 +{next_med_sta - cur_med_sta}",
+                                            'positive',
+                                        )
                             op_dirty = True
             if op_dirty:
                 save_store.save_bundle(stage, st_op, ly_op)
@@ -7466,6 +7531,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             consent=parsed.get('consent') or None,
             aff_hist={h: copy.deepcopy(((st_lc_pre.get('npc_mind') or {}).get(h) or {}).get('aff_hist') or [])
                       for h in save_store.HEROINES},
+            beat_steps=seal_beat_steps,
         )
         if isinstance(ev_meta,dict) and isinstance(ev_meta.get('normalized_events'),dict):
             events=ev_meta['normalized_events']
@@ -7727,8 +7793,6 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 st_post_t['panels']['系统宿主']['魅力']=min(100,cur_cm+1)
                 charm_gained_now=True
         # 纯 JSON Schema v3 Buff 倒计时结算、体液锁定挂载、微状态/计数器/生命周期与商业情报落盘
-        cost_p = parsed.get('cost') if isinstance(parsed, dict) else None
-        seal_beat_steps = max(1, int((cost_p or {}).get('cluster_beat_count') or 1)) if (isinstance(cost_p, dict) and cost_p.get('cluster_seal')) else 1
         engine.tick_state_buffs(
             st_post_t,
             shame_events=events['shame_events'],
@@ -7981,8 +8045,16 @@ def apply_staged(store,engine,stage,body,files,parsed):
     )
     host_sta_max_commit=int(host_law_prof_commit['stamina_max'])
     host_endure_commit=int(host_law_prof_commit['endure_level'])
-    if parsed['sleep']['kind']=='overnight':
-        # 跨夜安稳睡眠：宿主恢复至动态体力上限；体液锁定跨夜衰减6回合；未失眠女主恢复体力(孕期上限88)、残余高潮清零、堕落<30且欲望<15时羞耻防线微幅回弹+1，并即时夹紧羞耻上限
+    rest_choice = rest_intent(body.get('selection')) if kind=='rest' else None
+    _rest_end_h = int(str((parsed.get('clock') or {}).get('time') or '00:00')[:2])
+    rest_overnight = bool(
+        rest_choice
+        and int(rest_choice.get('hours') or 0) >= 6
+        and crossed
+        and 5 <= _rest_end_h <= 12
+    )
+    if parsed['sleep']['kind']=='overnight' or rest_overnight:
+        # 跨夜安稳睡眠（含跨夜长休 REST>=6h）：宿主恢复至动态体力上限；体液锁定跨夜衰减6回合；未失眠女主恢复体力(孕期上限88)、残余高潮清零、堕落<30且欲望<15时羞耻防线微幅回弹+1，并即时夹紧羞耻上限
         st_ov,ly_ov,_=save_store.load_bundle(stage)
         ins_map=st_ov['mechanics'].get('insomnia_applied') or {}
         # 1. 统一跨夜 Buff 衰减（体液锁定 -6，其余常规临时 host/zone/actor Buff 跨夜自然消退并记入 just_expired_buffs；本轮睡前新挂道具 Buff 豁免首夜秒清）
@@ -8025,6 +8097,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 st_ov['panels'][ch][ak]=av
         save_store.save_bundle(stage,st_ov,ly_ov)
         runtime['item_recovered']=0
+        if rest_overnight:
+            ev_mech_notes.append(f"跨夜长休（{rest_choice['hours']}小时）已完成整夜周期重置")
     # 短暂休整/打断休息（sleep.kind == 'interrupted'）解锁精力调息统筹或持有 L3 宿主续航法则时为宿主回体
     h_skills_hr=set(((st_pre.get('mechanics') or {}).get('host_skills') or []))
     if parsed['sleep']['kind']=='interrupted' and parsed['elapsed']>=30 and ('vitality_pacing' in h_skills_hr or host_endure_commit>=3):
@@ -8037,9 +8111,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 st_nap['panels']['系统宿主']['体力']=cur_sta_nap+gain_nap
                 save_store.save_bundle(stage,st_nap,ly_nap)
                 ev_mech_notes.append(f'短暂休整回体 +{gain_nap}')
-    # 玩家选择的休息：按所选小时数每小时回 10 点体力，封顶当前体力上限
-    rest_choice = rest_intent(body.get('selection')) if kind=='rest' else None
-    if rest_choice:
+    # 玩家选择的短时日间休息：按所选小时数每小时回 10 点体力，封顶当前体力上限（跨夜长休已走上方整夜重置）
+    if rest_choice and not rest_overnight:
         st_rest,ly_rest,_=save_store.load_bundle(stage)
         cur_sta_rest=int(st_rest['panels']['系统宿主'].get('体力',0) or 0)
         gain_rest=min(rest_choice['hours']*REST_RECOVERY_PER_HOUR,host_sta_max_commit-cur_sta_rest)
@@ -8114,7 +8187,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             scene_state=scene_state,
             active_cast=present_actors,
             building_cast=active_cast,
-            sleep_kind=parsed['sleep']['kind'],
+            sleep_kind=('overnight' if rest_overnight else parsed['sleep']['kind']),
             location_changed=moved_now,
             category=value.get('category','A'),
             prose_text=prose_joined, facts=facts,
@@ -8138,7 +8211,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             calc_notes_out=ev_calc_notes,
         )
         washed_now = intimate_meta.get('washed_heroines') if isinstance(intimate_meta, dict) else None
-        if washed_now and parsed['sleep']['kind'] != 'overnight':
+        if washed_now and parsed['sleep']['kind'] != 'overnight' and not rest_overnight:
             t_sh06_w = engine._event_tag('SHAME_06')
             t_sh07_w = engine._event_tag('SHAME_07')
             t_ds17_w = engine._event_tag('DS_17')
@@ -8155,7 +8228,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 skip_desire_cool_targets=skip_cool_w,
                 calc_notes_out=ev_calc_notes,
             )
-        if parsed['sleep']['kind']=='overnight' or moved_now:
+        if parsed['sleep']['kind']=='overnight' or rest_overnight or moved_now:
             st_final.setdefault('mechanics',{})['charm_scene_used']=False
         elif charm_gained_now:
             st_final.setdefault('mechanics',{})['charm_scene_used']=True

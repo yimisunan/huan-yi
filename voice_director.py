@@ -515,6 +515,59 @@ def build_heroine_body_dev_voice_tiers(
     return out
 
 
+def build_heroine_stamina_voice_tiers(
+    panels,
+    intimate: dict | None = None,
+    cast: list[str] | tuple[str, ...] | None = None,
+    *,
+    intimate_active: bool = False,
+) -> dict[str, dict]:
+    """Build dynamic erotic-languor breath cues for 16..35 intimate/afterglow heroines (strictly silent when stamina <= 15; zero digits)."""
+    panel_map: dict[str, dict] = {}
+    if isinstance(panels, dict):
+        panel_map = {k: v for k, v in panels.items() if isinstance(v, dict)}
+    elif isinstance(panels, list):
+        for line in panels:
+            if not isinstance(line, str):
+                continue
+            m_nm = re.match(r'^\[([^\]]+)\]', line.strip())
+            if not m_nm:
+                continue
+            m_st = re.search(r'体力\s*(-?\d+)', line)
+            panel_map[m_nm.group(1)] = {'体力': int(m_st.group(1)) if m_st else 100}
+    intl = intimate if isinstance(intimate, dict) else {}
+    cast_list = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
+    ag_map = intl.get('afterglow_window') if isinstance(intl.get('afterglow_window'), dict) else {}
+    scene_on = bool(intimate_active or intl.get('scene_active'))
+    languor_cues = {
+        '沈知韫': '情欲软瘫微喘：体能渐虚却强端威仪，声线低哑轻颤、句尾藏着极轻的一丝失力换气（绝对忠于原词并尊重停手）',
+        '苏婉青': '情欲软瘫微喘：连番纠缠后腰软失力，声线湿软发糯、尾音带细碎轻喘与柔弱乞缓感（绝对忠于原词并尊重停手）',
+        '徐念薇': '情欲软瘫微喘：肩背发软仍咬牙撑着清醒，声线偏冷紧哑、字句间透出压不住的细颤轻吸（绝对忠于原词并尊重停手）',
+    }
+    out: dict[str, dict] = {}
+    for h in cast_list:
+        row = panel_map.get(h)
+        if not isinstance(row, dict):
+            continue
+        try:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+        except (TypeError, ValueError):
+            sta = 100
+        if sta <= 15 or sta > 35:
+            continue
+        ag_slot = ag_map.get(h) if isinstance(ag_map.get(h), dict) else {}
+        try:
+            ag_turns = int(ag_slot.get('turns', 0) or 0)
+        except (TypeError, ValueError):
+            ag_turns = 0
+        if scene_on or ag_turns > 0:
+            out[h] = {
+                'tier': 'languor_breath',
+                'cue': languor_cues.get(h, '情欲软瘫微喘：体能渐虚、声线轻哑微颤并尊重停手（绝对忠于原词）'),
+            }
+    return out
+
+
 def should_run_voice_director(
     mode: object,
     *,
@@ -528,6 +581,7 @@ def should_run_voice_director(
     orgasm_tiers: dict[str, dict] | None = None,
     creampie_tiers: dict[str, dict] | None = None,
     body_dev_tiers: dict[str, dict] | None = None,
+    stamina_tiers: dict[str, dict] | None = None,
 ) -> bool:
     eff_mode = normalize_mode(mode, default='off')
     if eff_mode == 'off':
@@ -573,7 +627,12 @@ def should_run_voice_director(
         and body_dev_tiers
         and any((body_dev_tiers.get(sp) or {}).get('tier') == 'body_trigger' for sp in speakers)
     )
-    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or detect_high_tension_messages(messages))
+    stamina_speaker = bool(
+        isinstance(stamina_tiers, dict)
+        and stamina_tiers
+        and any((stamina_tiers.get(sp) or {}).get('tier') == 'languor_breath' for sp in speakers)
+    )
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or detect_high_tension_messages(messages))
 
 
 def _tier_directive_card(tier: str, tts_model: str) -> str:
@@ -676,6 +735,7 @@ def build_voice_director_prompt(
     orgasm_tiers: dict[str, dict] | None = None,
     creampie_tiers: dict[str, dict] | None = None,
     body_dev_tiers: dict[str, dict] | None = None,
+    stamina_tiers: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
     eff_tier = normalize_tier(tier, default='free')
@@ -821,6 +881,14 @@ def build_voice_director_prompt(
         }
         if bd_cues:
             user_obj['body_dev_cues'] = bd_cues
+    if isinstance(stamina_tiers, dict) and stamina_tiers:
+        sta_cues = {
+            h: str((stamina_tiers.get(h) or {}).get('cue') or '')
+            for h in present_heroines
+            if isinstance(stamina_tiers.get(h), dict) and (stamina_tiers.get(h) or {}).get('cue')
+        }
+        if sta_cues:
+            user_obj['stamina_cues'] = sta_cues
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 

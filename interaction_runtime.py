@@ -1341,6 +1341,13 @@ def view(store, files=None):
         isinstance(it, dict) and it.get('catalog_id') == 'SHOP-038' and int(it.get('quantity', 1) or 0) > 0
         for it in ((bundle_state.get('items') or {}).get('active') or ())
     )
+    has_tonic_v = any(
+        isinstance(it, dict) and int(it.get('quantity', 1) or 0) > 0 and (
+            it.get('catalog_id') == 'SHOP-042'
+            or (':medical:actor:' in str(it.get('system_effect') or '') and any(f':{t}:' in str(it.get('system_effect') or '') for t in ('L2', 'L3')))
+        )
+        for it in ((bundle_state.get('items') or {}).get('active') or ())
+    )
     for hn in save_store.HEROINES:
         hp_v = bundle_state['panels'][hn]
         mind_v = bundle_state['npc_mind'][hn]
@@ -1353,7 +1360,7 @@ def view(store, files=None):
             clock=bundle_state['runtime'].get('clock'), weekday=weekday,
             host_energy=bundle_state['panels']['系统宿主']['体力'], desire=hp_v.get('欲望', 0), orgasm=hp_v.get('高潮', 0),
             pregnancy_stage=physiology[hn]['pregnancy_stage'], hormone_phase=physiology[hn]['hormone_phase'],
-            has_remedy_item=has_remedy_v)
+            has_remedy_item=has_remedy_v, has_tonic_item=has_tonic_v)
         plan['learning'] = engine.body_learning(intl_snap,hn,hp_v['被动'],plan.get('can_suggest',False) and not tp_v['public_mask_active'] and bundle_state['panels']['系统宿主']['体力']>0 and intl_snap['host_phys']['vigor']>0)
         intl_snap['body_cues'][hn] = [cid for cid in intl_snap['body_cues'][hn]
             if engine._cue_allowed(intl_snap,hn,save_store.HEROINE_BODY_CUE_INDEX[cid])]
@@ -3691,6 +3698,12 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 cast,
                 intimate_active=intl_active_mat,
                 privacy=str((effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
+            ),
+            'stamina_tiers': vd.build_heroine_stamina_voice_tiers(
+                effective_state.get('panels'),
+                effective_state.get('intimate'),
+                cast,
+                intimate_active=intl_active_mat,
             ),
             **({'aux_custom_rules': aux_custom_rules} if aux_custom_rules else {}),
         },

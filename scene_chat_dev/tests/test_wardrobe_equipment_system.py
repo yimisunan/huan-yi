@@ -108,7 +108,7 @@ class WardrobeEquipmentSystemTests(unittest.TestCase):
         items = cat['items']
         self.assertGreaterEqual(len(items), 39)
         buff_items = [it for it in items if str(it.get('system_effect') or '').startswith('buff:')]
-        self.assertEqual(len(buff_items), 15, 'Must preserve all 13 original + 2 physiology buff: catalog items')
+        self.assertEqual(len(buff_items), 16, 'Must preserve all 13 original + 3 physiology/tonic buff: catalog items')
 
         by_id = {it['id']: it for it in items}
         self.assertEqual(by_id['SHOP-011']['wardrobe']['slot'], 'legs')

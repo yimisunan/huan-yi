@@ -173,12 +173,12 @@ class TaskAndShopTests(unittest.TestCase):
     # 1. Shop catalog schema & red-line validation
     def test_shop_catalog_valid_and_rejects_redline_violations(self):
         catalog = sp.load_shop_catalog(self.root, optional=False)
-        self.assertEqual(len(catalog['items']), 39)
+        self.assertEqual(len(catalog['items']), 42)
         self.assertEqual({it['tier'] for it in catalog['items']}, {'low', 'mid', 'high'})
         self.assertEqual({it['category'] for it in catalog['items']}, {'daily', 'sensual', 'covert'})
         self.assertEqual({it['shelf'] for it in catalog['items']}, {'abyss', 'concierge'})
-        self.assertEqual(sum(1 for it in catalog['items'] if it['shelf'] == 'abyss'), 27)
-        self.assertEqual(sum(1 for it in catalog['items'] if it['shelf'] == 'concierge'), 12)
+        self.assertEqual(sum(1 for it in catalog['items'] if it['shelf'] == 'abyss'), 29)
+        self.assertEqual(sum(1 for it in catalog['items'] if it['shelf'] == 'concierge'), 13)
         by_id = {it['id']: it for it in catalog['items']}
         self.assertEqual(by_id['SHOP-009']['usage_mode'], 'consumable_target')
         self.assertEqual(by_id['SHOP-009']['pack_qty'], 3)
@@ -641,7 +641,7 @@ class TaskAndShopTests(unittest.TestCase):
         self.assertEqual(r_get.status_code, 200)
         data = r_get.get_json()
         self.assertEqual(data['points'], 20)
-        self.assertEqual(len(data['items']), 39)
+        self.assertEqual(len(data['items']), 42)
         self.assertTrue(data['can_transact'])
 
         # Missing X-Story-Client header -> 403

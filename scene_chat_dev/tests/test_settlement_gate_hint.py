@@ -18,9 +18,9 @@ class GateHintTests(unittest.TestCase):
     def _state(self, aff=20, dep=0, res=40, shame=90, des=0, org=0, dep_cap=30,
                sh19_last=None, action_index=None, acute_shame=0,
                afterglow_turns=0, wetness=0, climax_held=False,
-               creampie=0, fluid_lock_turns=0, first_triggers=None, body_dev=None):
+               creampie=0, fluid_lock_turns=0, first_triggers=None, body_dev=None, stamina=100):
         st = {
-            'panels': {'苏婉青': {'好感': aff, '堕落': dep, '欲望': des, '高潮': org, '羞耻': shame, '体力': 100, '内射': creampie}},
+            'panels': {'苏婉青': {'好感': aff, '堕落': dep, '欲望': des, '高潮': org, '羞耻': shame, '体力': stamina, '内射': creampie}},
             'npc_mind': {'苏婉青': {'resentment': res}},
             'mechanics': {
                 'depravity_unlocked_caps': {'苏婉青': dep_cap},
@@ -55,13 +55,18 @@ class GateHintTests(unittest.TestCase):
     def test_01_gate_hint_segments(self):
         h = sc.build_gate_hint(self._state(20, 0, 40, 90, 0, 0, 30), ['苏婉青'])
         self.assertEqual(h['苏婉青'], {
-            '好感段': '低', '羞耻段': '高', '破冰': '可用', '瞬羞': '平稳',
+            '好感段': '低', '体力段': '充沛', '羞耻段': '高', '破冰': '可用', '瞬羞': '平稳',
             '余温': '无', '湿润段': '干爽', '体液锁': '无', '首射': '未破',
             '敏区': '生涩',
             '欲望段': '低', '高潮段': '低',
             '堕落段': '初裂', '阶梯锁': '一阶正常',
             '防线': '高墙', '欲拒还迎': '锁定', '合意沉沦': '未达',
         })
+        self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, stamina=60), ['苏婉青'])['苏婉青']['体力段'], '充沛')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, stamina=59), ['苏婉青'])['苏婉青']['体力段'], '消耗')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, stamina=34), ['苏婉青'])['苏婉青']['体力段'], '倦怠')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, stamina=15), ['苏婉青'])['苏婉青']['体力段'], '断电')
+        self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, stamina=0), ['苏婉青'])['苏婉青']['体力段'], '透支见底')
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, body_dev={'chest': 19}), ['苏婉青'])['苏婉青']['敏区'], '生涩')
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, body_dev={'chest': 20}), ['苏婉青'])['苏婉青']['敏区'], '开敏')
         self.assertEqual(sc.build_gate_hint(self._state(40, 0, 0, 70, body_dev={'chest': 80}), ['苏婉青'])['苏婉青']['敏区'], '极敏')

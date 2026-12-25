@@ -1261,17 +1261,27 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             phys_parts.append('宿主欲火灼烫(呼吸微沉，压着隐秘念头)' if not physical else '宿主欲火灼烫')
         elif physical and h_des >= 30:
             phys_parts.append('宿主情欲渐起')
+        h_sess_rel = int(hp.get('session_releases', 0) or 0)
         if physical and h_ref > 0:
-            phys_parts.append('宿主处于射后不应期(敏锐略缓、宜温存缓冲)')
+            if h_ref >= 2:
+                phys_parts.append('方才连番释放后正处射后不应期，敏锐暂缓但贴身温存或口手挑逗仍可重新撩起滚烫火意')
+            else:
+                phys_parts.append('刚经历释放正处短不应期，气息未定、若她唇手继续撩拨很快便能重燃')
+        if intl.get('scene_active') and h_sess_rel >= 2 and h_vig >= 25:
+            phys_parts.append('本场已连续释放多次却依旧气息滚烫沉稳，惊人持久力令她愈发难以招架')
         if physical and (intl.get('scene_active') or h_vig < 80):
             if h_vig < 15:
-                phys_parts.append('亲密耐力见底(已失护底托举，体能透支动作略沉，宜稍作缓冲或温存收束)')
+                phys_parts.append('体能与耐力已近枯竭，气息发沉、动作略沉滞重，宜放缓节奏稍作温存缓冲')
             elif h_vig < 25:
-                phys_parts.append('亲密耐力逼近断崖(再释放或强推极易失护底，宜留力缓冲)')
+                phys_parts.append('持续缠绵后耐力逼近临界，腰背与呼吸已显沉重消耗，再强推极易力竭')
             elif h_vig < 45:
-                phys_parts.append('亲密耐力偏低(体能消耗明显)')
-            else:
-                phys_parts.append('亲密耐力充沛，进行态可护底' if intl.get('scene_active') else '耐力尚可，当前为日常态')
+                phys_parts.append('连番拉锯后体能消耗明显，但仍勉强稳着节奏')
+            elif intl.get('scene_active') and h_vig >= 75:
+                phys_parts.append('体魄耐力极度充沛，呼吸沉稳游刃有余，长久纠缠下仍保有压迫感十足的持久掌控底气')
+            elif intl.get('scene_active'):
+                phys_parts.append('亲密续航稳定从容')
+        elif (not physical) and h_vig < 25:
+            phys_parts.append('方才纵欲消耗尚未缓过，眉宇与肩背藏着一丝压下去的隐秘疲态')
         phys_clause = ('；' + '；'.join(phys_parts)) if phys_parts else ''
         extra = f'，积分{host.get("积分", "0")}，经验值{host.get("经验值", "0")}' if include_points else ''
         biz_base = _biz_sense_desc(biz, has_leverage_plus=has_lev_plus_sc)
@@ -1715,7 +1725,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                     somatic_lead.append('躯体深处已记住那股滚烫填满的坠胀余韵，再度深触时防线松动得比理智更快')
                 elif scene_on:
                     somatic_lead.append('曾被破开深处的滚烫异物感仍留心悸余威，面对深入推进更易交织羞怯与慌乱')
-        if relevant and npc_st > 15:
+        if relevant and (npc_st > 15 or (npc_st > 0 and ag_turns_sc > 0)):
             _targeted_bd = _detect_targeted_body_zones(text)
             if _targeted_bd:
                 _show_bd_zones = _targeted_bd[:2]
@@ -1770,12 +1780,19 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 isinstance(it, dict) and it.get('catalog_id') == 'SHOP-038' and _safe_int(it.get('quantity'), 1) > 0
                 for it in _active_items_sc
             )
+            _has_tonic_sc = any(
+                isinstance(it, dict) and _safe_int(it.get('quantity'), 1) > 0 and (
+                    it.get('catalog_id') == 'SHOP-042'
+                    or (':medical:actor:' in str(it.get('system_effect') or '') and any(f':{t}:' in str(it.get('system_effect') or '') for t in ('L2', 'L3')))
+                )
+                for it in _active_items_sc
+            )
             options = ic.relation_options(name, tension_prof, affection=aff, shame=shame, depravity=dep,
                 passive=lv_num, energy=npc_st, privacy=priv_now, room=room_now, mind=mind_slot,
                 mechanics=mech, intimate=intl, location=location, clock=clock, weekday=(state or {}).get('weekday', ''),
                 host_energy=_int_stat(host.get('体力'),100), desire=desire, orgasm=orgasm,
                 pregnancy_stage=str(phys_pre_sc.get('pregnancy_stage') or 'none'),
-                hormone_phase=h_phase_sc, has_remedy_item=_has_remedy_sc)
+                hormone_phase=h_phase_sc, has_remedy_item=_has_remedy_sc, has_tonic_item=_has_tonic_sc)
             if relevant and options.get('can_suggest'):
                 for z,method in intl.get('agreed_methods',{}).get(name,{}).items():
                     if h_bd.get(z,0)==100:
@@ -1837,14 +1854,31 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         if in_room_here and synced_ag_sc > 0:
             somatic_lead.append('方才与你同步共赴绝顶，身心仍沉浸在罕见的失神共鸣与滚烫依恋余韵里')
 
+        in_languor_ctx = bool(in_room_here and (scene_on or ag_turns_sc > 0))
         if npc_st == 0:
             flags.append('体力已透支见底，只能静卧歇息与轻柔照料')
         elif npc_st <= 15:
-            flags.append('体倦乏力，暂停深度互动，转入余韵喘息与低负荷照料')
+            if ag_turns_sc > 0:
+                somatic_lead.append('高潮余韵脱力：浑身发软汗湿、呼吸细碎打颤，已无力承受高负荷，仅宜轻柔温存摩挲与喂水照料')
+            else:
+                flags.append('体倦乏力，暂停深度互动，转入余韵喘息与低负荷照料')
+        elif npc_st <= 45 and in_languor_ctx:
+            _languor_prose = {
+                '沈知韫': '情欲软瘫微颤：连番纠缠下体能渐虚，端庄仪态难以撑稳、靠着支点微颤喘息却仍咬紧齿关不肯示弱',
+                '苏婉青': '情欲软瘫微颤：香汗浸湿锁骨、腰腿发软几乎撑不住身子，眼神迷蒙含水软声求你轻一点',
+                '徐念薇': '情欲软瘫微颤：冷白肩背沁汗发抖、指尖失力发软，眼尾染红却依旧倔强咬唇死撑清醒',
+            }.get(name, '情欲软瘫微颤：连番纠缠下体能渐虚、腰腿发软喘息微颤')
+            somatic_lead.append(_languor_prose)
         elif npc_st < 35:
             flags.append('已有明显倦意，动作与语速趋缓')
+        elif npc_st <= 74 and in_room_here and scene_on:
+            somatic_lead.append('持续缠绵中气息渐促、额角锁骨微渗细汗，体能正肉眼可见地滑向柔软松弛')
         elif npc_st < 60 and lv_num >= 3:
             flags.append('精力已有消耗')
+        _tr_st_chk = traces_map.get(name) if isinstance(traces_map.get(name), list) else []
+        if (in_room_here and npc_st <= 50 and priv_now in ('open_public', 'semi_open', 'thin_wall')
+                and (pm_turns > 0 or any(isinstance(t, dict) and t.get('kind') == '腿软潮红' for t in _tr_st_chk))):
+            somatic_lead.append('纵欲后腰腿仍留细微发软，身处人前只能强撑仪态藏住步态与呼吸破绽')
 
         cap_val = int(dep_caps.get(name, 30) or 30)
         if (not remote) and (name in room_now) and dep >= cap_val - 5 and cap_val < 100 and dep > 0:
@@ -5368,12 +5402,14 @@ def build_gate_hint(state, names, *, runtime=None):
         shame = _safe_int(row.get('羞耻'), 100)
         des = _safe_int(row.get('欲望'), 0)
         org = _safe_int(row.get('高潮'), 0)
+        sta_gh = _safe_int(row.get('体力'), 100)
         cp_gh = _safe_int(row.get('内射'), 0)
         res = _safe_int((mind.get(name) or {}).get('resentment'), 0)
         cap = _safe_int(dep_caps.get(name), 30)
         if cap not in (30, 60, 90, 100):
             cap = 30
         seg = '低' if aff < 30 else ('中' if aff < 60 else '高')
+        sta_seg = '透支见底' if sta_gh <= 0 else ('断电' if sta_gh <= 15 else ('倦怠' if sta_gh < 35 else ('消耗' if sta_gh < 60 else '充沛')))
         shame_seg = '高' if shame > 70 else ('中' if shame >= 40 else '低')
         if shame <= 70:
             sh19_seg = '超窗'
@@ -5405,6 +5441,7 @@ def build_gate_hint(state, names, *, runtime=None):
         bd_seg = '极敏' if max_bd_lv_gh >= 3 else ('开敏' if max_bd_lv_gh >= 1 else '生涩')
         entry = {
             '好感段': seg,
+            '体力段': sta_seg,
             '羞耻段': shame_seg,
             '破冰': sh19_seg,
             '瞬羞': ac_seg,
@@ -5705,6 +5742,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             user_context['gate_hint'] = _gate_hint
             user_context['gate_hint_note'] = (
                 'gate_hint 仅为分段闸门提示（无精确数值）：好感段 低<30/中30-59/高≥60；'
+                '体力段 充沛/消耗/倦怠/断电/透支见底（倦怠应给减负选项，断电禁高负荷，透支见底只留无负荷与照料）；'
                 '羞耻段 高>70/中40-70/低<40；破冰 可用(羞耻>70且未冷却)/冷却/超窗(冷却或超窗禁报心理破冰_暧昧试探)；瞬羞 涌动/平稳；'
                 '欲望段 低<30/中30-59/平台60-79/临界≥80（仅平台/临界且有压迫或羞辱正文时可报临界突破_*）；'
                 '高潮段 低<40/中40-79/临界≥80（临界未泄报重度累积，实泄才报绝顶清算；悬停=临界悬停时未实泄禁报绝顶清算）；'

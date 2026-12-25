@@ -420,7 +420,8 @@ class BlindspotRemediationTests(unittest.TestCase):
         self.assertEqual(pflags['char_stage']['徐念薇'], 'stage1')
 
         brief = sc.compile_state_qualitative_brief(st_low, '')
-        self.assertIn('逼近断崖', brief)
+        self.assertIn('耐力逼近临界', brief)
+        self.assertNotIn('护底', brief)
         # Latent backend countdown must not leak into narrative cues.
         self.assertNotIn('只知道周期有变化', brief)
 

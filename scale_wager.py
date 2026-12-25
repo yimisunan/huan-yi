@@ -279,6 +279,8 @@ def build_wager_preview(
     target_desire = max(0, min(100, _int_stat(tp, '欲望', 0)))
     target_orgasm = max(0, min(100, _int_stat(tp, '高潮', 0)))
     target_creampie = max(0, _int_stat(tp, '内射', 0))
+    target_sta = _int_stat(tp, '体力', 100)
+    endure_lv_w = int(save_store.compute_host_stamina_profile(state).get('endure_level', 0) or 0)
     target_wet = max(0, min(100, _int_stat(intl.get('wetness'), target, 0))) if target else 0
     climax_held_set = set(intl.get('climax_held_targets') or ())
     passive_lv = _int_stat(tp, '被动', 0)
@@ -320,6 +322,8 @@ def build_wager_preview(
             if target_wet >= 75:
                 score += 3
         if trig['primary'] != 'vigilance_evade' and (bool(intl.get('scene_active')) or trig['primary'] in ('bold_push', 'defense_breach')):
+            if vigor >= 75 and (target_sta <= 55 or endure_lv_w >= 2):
+                score += 4
             if target_creampie >= 6:
                 score += 4
             if target_hormone == '排卵高欲期':

@@ -2994,12 +2994,26 @@ def collect_domain_buff_bonuses(state, *, active_cast=None):
     buffs_root = st.get('buffs') if isinstance(st.get('buffs'), dict) else {}
     actors_map = buffs_root.get('actors') if isinstance(buffs_root.get('actors'), dict) else {}
     host_list = buffs_root.get('host') if isinstance(buffs_root.get('host'), list) else []
+    tier_rank = {'L1': 1, 'L2': 2, 'L3': 3}
     def active(rows, effect, scope='actor'):
         return any(isinstance(b,dict) and int(b.get('turns',0))>0 and save_store.buff_effect_id(b,scope)==effect
                    for b in rows)
+    def max_lv(rows, effect, scope='actor'):
+        best = 0
+        for b in rows:
+            if isinstance(b, dict) and int(b.get('turns', 0) or 0) > 0 and save_store.buff_effect_id(b, scope) == effect:
+                best = max(best, tier_rank.get(str(b.get('tier') or 'L1').strip().upper(), 1))
+        return best
     candidates = save_store.HEROINES if active_cast is None else active_cast
+    med_levels = {}
+    for h in candidates:
+        if h in save_store.HEROINES:
+            lv = max_lv(actors_map.get(h, ()), 'care')
+            if lv > 0:
+                med_levels[h] = lv
     return {
-        'medical_targets': {h for h in candidates if h in save_store.HEROINES and active(actors_map.get(h,()),'care')},
+        'medical_targets': set(med_levels.keys()),
+        'medical_levels': med_levels,
         'mental_host': active(host_list,'focus','host'),
         'proxy_host': active(host_list,'errand','host'),
     }
@@ -4693,6 +4707,8 @@ HORMONE_CYCLE_META = {
 HEROINE_PHYS_PROFILE = {
     "沈知韫": {
         "stamina_drain_mult": 0.90,
+        "aftercare_sta_bonus": 0,
+        "nap_sta_bonus": 0,
         "company_control_rebound": -3,
         "aftercare_aff_bonus": 1,
         "acute_shame_transfer_mult": 1.0,
@@ -4708,6 +4724,8 @@ HEROINE_PHYS_PROFILE = {
     },
     "苏婉青": {
         "stamina_drain_mult": 1.0,
+        "aftercare_sta_bonus": 2,
+        "nap_sta_bonus": 0,
         "company_control_rebound": 0,
         "aftercare_aff_bonus": 0,
         "acute_shame_transfer_mult": 1.35,
@@ -4723,6 +4741,8 @@ HEROINE_PHYS_PROFILE = {
     },
     "徐念薇": {
         "stamina_drain_mult": 1.0,
+        "aftercare_sta_bonus": 0,
+        "nap_sta_bonus": 3,
         "company_control_rebound": 0,
         "aftercare_aff_bonus": 0,
         "acute_shame_transfer_mult": 1.0,
@@ -4832,6 +4852,8 @@ def _compute_orgasm_mult(
     breakthrough=False,
     wetness=0,
     edge_release=False,
+    heroine_stamina=100,
+    host_endure_level=0,
 ):
     """Progress multiplier for accepted stimulation only."""
     des_clamped = min(100, max(0, int(eff_des or 0)))
@@ -4849,6 +4871,8 @@ def _compute_orgasm_mult(
     edge_bonus = 0.15 if h_edge >= 3 else (0.10 if h_des >= 85 else 0.0)
     h_vig = 100 if host_vigor is None else int(host_vigor)
     vigor_penalty = -0.15 if h_vig < 15 else 0.0
+    h_sta_om = 100 if heroine_stamina is None else int(heroine_stamina)
+    vigor_mastery_bonus = 0.04 if (h_vig >= 75 and (h_sta_om <= 55 or int(host_endure_level or 0) >= 2)) else 0.0
     cp_n_om = int(creampie_count or 0)
     creampie_bonus = 0.12 if cp_n_om >= 12 else (0.08 if cp_n_om >= 6 else (0.05 if cp_n_om >= 3 else 0.0))
     acute_shame_bonus = 0.06 if int(acute_shame or 0) >= 40 else 0.0
@@ -4873,7 +4897,7 @@ def _compute_orgasm_mult(
         mult_cap = 1.50
     raw_mult = (
         0.6 + 0.4 * (des_clamped / 100.0) + 0.3 * (dep_clamped / 100.0)
-        + charm_info['orgasm_mult_bonus'] + dev_bonus + edge_bonus + vigor_penalty + creampie_bonus
+        + charm_info['orgasm_mult_bonus'] + dev_bonus + edge_bonus + vigor_penalty + vigor_mastery_bonus + creampie_bonus
         + acute_shame_bonus + multi_orgasm_bonus + wetness_bonus + sig_orgasm_bonus
         + wet_sig_bonus + high_wet_core_bonus + edge_release_bonus + breakthrough_bonus
     )
@@ -4883,6 +4907,7 @@ def _compute_orgasm_mult(
         'dev_bonus': dev_bonus,
         'edge_bonus': edge_bonus,
         'vigor_penalty': vigor_penalty,
+        'vigor_mastery_bonus': vigor_mastery_bonus,
         'creampie_bonus': creampie_bonus,
         'acute_shame_bonus': acute_shame_bonus,
         'multi_orgasm_bonus': multi_orgasm_bonus,
@@ -4934,6 +4959,8 @@ def process_desire_stamina_system(
     prev_climax_held=None,
     held_out=None,
     calc_notes_out=None,
+    beat_steps=1,
+    host_endure_level=0,
 ):
     """
     语义化规则包：生理体力与欲望高潮后台计算引擎
@@ -5112,7 +5139,10 @@ def process_desire_stamina_system(
                 new_sta -= _scale_sta_loss(resist_loss)
                 has_explicit_stamina = True
             elif tag == _event_tag('DS_11'): continue  # Retired. No fatigue from an unfinished scene.
-            elif tag == _event_tag('DS_12'): new_sta += (_event_param('DS_12', 'new_sta_01') + int(nap_bonus or 0)); has_explicit_stamina = True
+            elif tag == _event_tag('DS_12'):
+                nap_prof_bonus = int(h_phys_prof.get('nap_sta_bonus') or 0) if apply_phys_prof else 0
+                new_sta += (_event_param('DS_12', 'new_sta_01') + int(nap_bonus or 0) + nap_prof_bonus)
+                has_explicit_stamina = True
             elif tag == _event_tag('DS_13'):
                 new_sta += _event_param('DS_13', 'new_sta_01')
                 has_sleep_reset = True
@@ -5318,6 +5348,8 @@ def process_desire_stamina_system(
                 breakthrough=bt_active,
                 wetness=cur_wet_ds,
                 edge_release=is_edge_rel_now,
+                heroine_stamina=cur_sta,
+                host_endure_level=host_endure_level,
             )
             mod_org_add = int(round(raw_org_add * org_mult))
             if bt_active and org_det.get('breakthrough_bonus', 0) > 0:
@@ -5396,6 +5428,9 @@ def process_desire_stamina_system(
             elif is_light_or_touch:
                 intimate_sta_cost = 2
             if intimate_sta_cost > 0:
+                cluster_sta_scale = min(1.6, 1.0 + 0.25 * max(0, int(beat_steps or 1) - 1))
+                if cluster_sta_scale > 1.0:
+                    intimate_sta_cost = max(intimate_sta_cost, int(round(intimate_sta_cost * cluster_sta_scale)))
                 intimate_sta_cost = _scale_sta_loss(intimate_sta_cost)
                 new_sta -= intimate_sta_cost
                 print(f" [生理引擎] 💦 {char_name} 亲密/肢体互动自然消耗体力 -{intimate_sta_cost} -> {max(0, new_sta)}。")
@@ -5558,7 +5593,7 @@ def compute_tension_profile(
 def relation_options(name, profile, *, affection, shame, depravity, passive, energy,
                      privacy, room, mind, mechanics, intimate, location='', clock=None, weekday='',
                      host_energy=100, host_charm=70, host_biz=0, desire=0, orgasm=0,
-                     pregnancy_stage='none', hormone_phase='', has_remedy_item=False):
+                     pregnancy_stage='none', hormone_phase='', has_remedy_item=False, has_tonic_item=False):
     """Finite, editable invitations. No choice or NPC answer is settled here."""
     su = name == '苏婉青'
     aff_cap = (95 if mechanics.get('su_affection_85_unlocked') else 85) if su else 100
@@ -5596,9 +5631,26 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
     )
     restrained = ac_shame_blocks or profile['adrenaline_active']
     if '空间' not in pending and (energy < 35 or profile['tipsy_active'] or ending):
-        hint = '有酒意，等清醒再谈' if profile['tipsy_active'] else ('行程将尽，留个时间' if ending else '精力有限，减轻负担')
+        in_languor_ro = (
+            16 <= energy < 35
+            and not profile['tipsy_active']
+            and not ending
+            and (
+                bool(intimate.get('scene_active'))
+                or int(((intimate.get('afterglow_window') or {}).get(name) or {}).get('turns') or 0) > 0
+            )
+        )
+        hint = (
+            '有酒意，等清醒再谈' if profile['tipsy_active']
+            else ('行程将尽，留个时间' if ending
+                  else ('情欲软瘫余温中，宜扶腰温存或轻柔照料' if in_languor_ro else '精力有限，减轻负担'))
+        )
         if energy < 35:
             offer('rest', '歇一会儿', '提议就地休息，问她需不需要帮忙')
+        if in_languor_ro:
+            offer('languor_hold', '扶腰轻喘温存', '顺手揽住她发软的腰身贴近耳侧低声安抚，借着余温轻柔摩挲替她顺气')
+            if has_tonic_item:
+                offer('feed_tonic', '亲手喂饮滋补', '端来温润滋补凝露贴近唇边亲手喂她缓气回神')
         if energy > 0:
             offer('later', '改天再约', '询问改天是否有空，把时间留给她定')
     elif '空间' in pending:
@@ -9320,7 +9372,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
                        physiology_map=None, initiated=(), coy_eligible=None, care_targets=(), slow_targets=(),
                        proxy_verified=False, event_room=None,
                        release_proofs=None, restart_targets=None, messages=(),
-                       consent=None, aff_hist=None):
+                       consent=None, aff_hist=None, beat_steps=1):
     """Settle accepted event tags with deterministic cross-window mechanics persistence (in-memory pipeline: depravity -> shame -> affection -> ds -> host)."""
     state, layers, _ = save_store.load_bundle(BASE_DIR)
     settlement_policy = str(((state.get('mechanics') or {}).get('settlement_policy')) or 'v1')
@@ -9557,6 +9609,8 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             prev_climax_held=prev_held_ev,
             held_out=held_climax_out,
             calc_notes_out=calc_notes,
+            beat_steps=beat_steps,
+            host_endure_level=int(save_store.compute_host_stamina_profile(state).get('endure_level', 0) or 0),
         ).items():
             panels.setdefault(who, {}).update({k: values[k] for k in ('欲望', '体力', '高潮')})
         climax_tag = _event_tag('DS_17')
@@ -9618,24 +9672,30 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         if care_changed:
             _flush_sim()
 
-    # medical 域 Buff 持续护理回体（非消耗回合每轮自然 +3，加速走出断电/虚脱）
+    # medical 域 Buff 持续护理回体（按档位 L1:+3 / L2:+8 / L3:+12，加速走出断电/软瘫）
     if domain_bonuses_ev['medical_targets']:
         med_drain_tags = {
             _event_tag('DS_08'), _event_tag('DS_09'), _event_tag('DS_10'),
             _event_tag('DS_11'), _event_tag('DS_17'), _event_tag('DS_18'),
             _event_tag('DS_04'), _event_tag('DS_14'), _event_tag('DS_15'), _event_tag('DS_16'),
         }
+        med_step_map = {1: 3, 2: 8, 3: 12}
+        med_levels_ev = domain_bonuses_ev.get('medical_levels') or {}
         med_changed = False
         for who in sorted(domain_bonuses_ev['medical_targets']):
             if shame.get(who) or (body_acts or {}).get(who) or set((norm_events.get('ds_events') or {}).get(who) or ()) & med_drain_tags:
                 continue
             cur_sta_m = _read_attr_value(content, who, '体力')
-            if cur_sta_m is not None and cur_sta_m < 100:
-                next_sta_m = min(100, cur_sta_m + 3)
+            is_preg_m = bool(re.search(rf"\[{re.escape(who)}\].*?怀孕\s*True", content))
+            cap_m = 88 if is_preg_m else 100
+            if cur_sta_m is not None and cur_sta_m < cap_m:
+                med_lv = int(med_levels_ev.get(who) or 1)
+                med_step = med_step_map.get(med_lv, 3)
+                next_sta_m = min(cap_m, cur_sta_m + med_step)
                 if next_sta_m > cur_sta_m:
                     panels.setdefault(who, {})['体力'] = next_sta_m
                     med_changed = True
-                    _append_calc_note(calc_notes, 'medical', who, f'{who} 医疗/舒缓护理生效：体力持续回复 +{next_sta_m - cur_sta_m}', 'positive')
+                    _append_calc_note(calc_notes, 'medical', who, f'{who} 医疗/舒缓护理生效(L{med_lv})：体力持续回复 +{next_sta_m - cur_sta_m}', 'positive')
         if med_changed:
             _flush_sim()
 
@@ -11212,6 +11272,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     op_code = (operation or {}).get('code') if isinstance(operation, dict) else ''
     synced_climax = False
     synced_climax_partners = set()
+    endurance_dom_heroines = set()
     if sleep_kind == 'overnight':
         hp['vigor'] = 100
         hp['desire'] = 25 if cur_h_des >= 70 else 0
@@ -11261,7 +11322,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 elif onstage_max_wet >= 50:
                     base_climax_gain += 1
             des_mult = 0.90 + (cur_h_des / 400.0)
-            ref_mult = 0.5 if cur_h_ref > 0 else 1.0
+            ref_rekindle_pre = bool(not host_released and cur_h_ref > 0 and intl.get('scene_active') and male_service_hit and not ended)
+            ref_mult = 1.0 if ref_rekindle_pre else (0.5 if cur_h_ref > 0 else 1.0)
             delta_climax = max(1, int(round(base_climax_gain * des_mult * ref_mult * cluster_scale_h)))
             if slow and not host_released:
                 _append_calc_note(calc_notes_out,'pace','系统宿主',f'维持节奏，临界增量 +{delta_climax} → +{delta_climax//2}，体耗照计')
@@ -11293,6 +11355,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         acted = any(r.get('eligible',True) and (r.get('stim') or r.get('zone')) for r in touches)
         if category in ('A','B','C') and (intl.get('scene_active') or triggered_intimate or acted) and (not resumed or acted):
             tier_v_drain = vigor_loads(dict(state,buffs=beat_buffs) if beat_buffs is not None else state,vc,in_room_set)[category]
+            cluster_vig_scale = min(1.6, 1.0 + 0.25 * max(0, int(beat_steps or 1) - 1))
+            if cluster_vig_scale > 1.0:
+                tier_v_drain = max(1, int(round(tier_v_drain * cluster_vig_scale)))
             cur_h_vig = max(0, cur_h_vig - tier_v_drain)
         elif int(elapsed_hours or 0) > 0:
             h_skills_int = set(((state.get('mechanics') or {}).get('host_skills') or []))
@@ -11331,11 +11396,24 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             hp['release_count'] = prev_rel + 1
             hp['session_releases'] = prev_session_rel + 1 if intl.get('scene_active') else 0
             hp['edging_streak'] = 0
+            if intl.get('scene_active') and hp['session_releases'] == 2 and cur_h_vig >= 25:
+                endurance_dom_heroines.update(released_with)
         else:
             if not intl.get('scene_active'):
                 hp['session_releases'] = 0
             if cur_h_ref > 0:
+                prev_ref_tick = cur_h_ref
                 cur_h_ref = max(0, cur_h_ref - 1)
+                if intl.get('scene_active') and male_service_hit and not ended:
+                    if cur_h_ref > 0:
+                        cur_h_ref = max(0, cur_h_ref - 1)
+                    cur_h_vig = min(100, cur_h_vig + 5)
+                    rekindle_lbl = '恢复期缩短 1 拍' if prev_ref_tick >= 2 else '恢复期提前结束'
+                    _append_calc_note(
+                        calc_notes_out, 'host_phys', '系统宿主',
+                        f'不应期侍奉撩拨重燃：{rekindle_lbl}、耐力 +5',
+                        'positive',
+                    )
             # 严格分工：仅射精临界 climax>=80 驱动连蓄控场 edging_streak，常态 desire 不再重复触发
             if intl.get('scene_active') and cur_h_climax >= 80:
                 next_edge = min(20, int(hp.get('edging_streak', 0) or 0) + 1)
@@ -11669,8 +11747,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     cap_ag = (95 if su_unlocked_ag else 85) if hname == '苏婉青' else 100
                     sag_bonus_ag = 1 if prev_sag_map.get(hname, 0) > 0 else 0
                     ag_aff_step = 1 + int((HEROINE_PHYS_PROFILE.get(hname) or {}).get('aftercare_aff_bonus') or 0) + sag_bonus_ag
+                    ag_sta_step = 4 + int((HEROINE_PHYS_PROFILE.get(hname) or {}).get('aftercare_sta_bonus') or 0)
                     care_credits = {'好感': _credit(hp_ag,'好感',ag_aff_step,cap_ag),
-                                    '体力': _credit(hp_ag,'体力',4,cap)}
+                                    '体力': _credit(hp_ag,'体力',ag_sta_step,cap)}
                     aff_added_ag = care_credits['好感']['effective']
                     sta_added_ag = care_credits['体力']['effective']
                     cur_des_ag = int(hp_ag.get('欲望', 0) or 0)
@@ -11856,6 +11935,11 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 and not bool(h_s_tags & coercive_shame_ia)):
             pos_d += 2
             _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 部位首破极敏(Lv.3)：权力天平主导 +2', 'positive')
+        if (hname in endurance_dom_heroines and hname not in stopped
+                and not h_a_tags.intersection({aff01_ctrl, aff02_ctrl})
+                and not bool(h_s_tags & coercive_shame_ia)):
+            pos_d += 2
+            _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 连续释放持久续航震撼：权力天平主导 +2', 'positive')
         ctrl_boost = 1.0
         if pos_d > 0 and ctrl_boost > 1.0:
             pos_d = max(pos_d + 1, int(round(pos_d * ctrl_boost)))

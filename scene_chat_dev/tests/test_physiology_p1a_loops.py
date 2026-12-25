@@ -96,7 +96,7 @@ class PhysiologyP1ALoopsTests(unittest.TestCase):
             st['intimate']['afterglow_window']['苏婉青'] = {'turns': 2, 'orgasm_count': 1, 'fluid_relief_grace': True}
             save_store.save_bundle(root, st, ly)
 
-            # Route A: gentle A-tier aftercare heals resentment -10, aff +1, sta +6
+            # Route A: gentle A-tier aftercare heals resentment -10, aff +1, sta +8 (2 natural + 4 base + 2 苏婉青 aftercare fingerprint)
             st_before = copy.deepcopy(st)
             meta_ac = ic.advance_intimate_state(
                 st, {'shame_events': {}, 'ds_events': {}, 'affection_events': {}, 'host_events': []},
@@ -105,7 +105,7 @@ class PhysiologyP1ALoopsTests(unittest.TestCase):
             )
             self.assertTrue(meta_ac['aftercare_triggered'])
             self.assertEqual(st['panels']['苏婉青']['好感'], 71)
-            self.assertEqual(st['panels']['苏婉青']['体力'], 76)
+            self.assertEqual(st['panels']['苏婉青']['体力'], 78)
             self.assertEqual(st['npc_mind']['苏婉青']['resentment'], 14)
             _, notes = sp.collect_state_deltas(st_before, st, intimate_meta=meta_ac)
             self.assertTrue(any(n.get('kind') == 'aftercare' for n in notes))
