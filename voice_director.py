@@ -196,14 +196,40 @@ def detect_high_tension_messages(messages: list[dict] | None) -> bool:
     return hits >= 1
 
 
-def build_heroine_desire_voice_tiers(panels: dict | None, cast: list[str] | tuple[str, ...] | None = None) -> dict[str, dict]:
+def _parse_voice_panel_map(panels) -> dict[str, dict]:
+    """Normalize both raw dict panels (save_state['panels']) and view list[str] panels."""
+    if isinstance(panels, dict):
+        return {k: v for k, v in panels.items() if isinstance(v, dict)}
+    panel_map: dict[str, dict] = {}
+    if isinstance(panels, list):
+        for line in panels:
+            if not isinstance(line, str):
+                continue
+            m_nm = re.match(r'^\[([^\]]+)\]\s*(.*)$', line.strip())
+            if not m_nm:
+                continue
+            who = m_nm.group(1).strip()
+            body = m_nm.group(2)
+            row: dict[str, int] = {}
+            for key in ('体力', '欲望', '堕落', '羞耻', '高潮', '好感'):
+                km = re.search(rf'{key}\s*[:：]?\s*(-?\d+)', body)
+                if km:
+                    row[key] = int(km.group(1))
+            if '体力' not in row:
+                row['体力'] = 100
+            panel_map[who] = row
+    return panel_map
+
+
+def build_heroine_desire_voice_tiers(panels, cast: list[str] | tuple[str, ...] | None = None) -> dict[str, dict]:
     """Build qualitative desire tiers for active heroines (respects fatigue <=35; zero raw numbers leaked)."""
-    if not isinstance(panels, dict):
+    panel_map = _parse_voice_panel_map(panels)
+    if not panel_map:
         return {}
     names = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
     out: dict[str, dict] = {}
     for h in names:
-        row = panels.get(h)
+        row = panel_map.get(h)
         if not isinstance(row, dict):
             continue
         try:
@@ -239,14 +265,15 @@ _HEROINE_DEPRAVITY_VOICE_CUES = {
 
 
 def build_heroine_depravity_voice_tiers(
-    panels: dict | None,
+    panels,
     cast: list[str] | tuple[str, ...] | None = None,
     *,
     privacy: str = 'open_public',
     intimate_active: bool = False,
 ) -> dict[str, dict]:
     """Build qualitative dual-mask depravity voice cues for private/covert scenes (dep>=60, stamina>35, zero raw numbers)."""
-    if not isinstance(panels, dict):
+    panel_map = _parse_voice_panel_map(panels)
+    if not panel_map:
         return {}
     private_ctx = bool(intimate_active or str(privacy or '') in ('locked_private', 'thin_wall', 'under_cover'))
     if not private_ctx:
@@ -254,7 +281,7 @@ def build_heroine_depravity_voice_tiers(
     names = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
     out: dict[str, dict] = {}
     for h in names:
-        row = panels.get(h)
+        row = panel_map.get(h)
         if not isinstance(row, dict):
             continue
         try:
@@ -272,20 +299,21 @@ def build_heroine_depravity_voice_tiers(
 
 
 def build_heroine_shame_voice_tiers(
-    panels: dict | None,
+    panels,
     cast: list[str] | tuple[str, ...] | None = None,
     *,
     acute_shame_map: dict | None = None,
     intimate_active: bool = False,
 ) -> dict[str, dict]:
     """Build qualitative shame/acute-shame voice cues (respects fatigue <=35; zero raw numbers leaked)."""
-    if not isinstance(panels, dict):
+    panel_map = _parse_voice_panel_map(panels)
+    if not panel_map:
         return {}
     ac_map = acute_shame_map if isinstance(acute_shame_map, dict) else {}
     names = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
     out: dict[str, dict] = {}
     for h in names:
-        row = panels.get(h)
+        row = panel_map.get(h)
         if not isinstance(row, dict):
             continue
         try:
@@ -324,14 +352,15 @@ _HEROINE_ORGASM_EDGE_VOICE_CUES = {
 
 
 def build_heroine_orgasm_voice_tiers(
-    panels: dict | None,
+    panels,
     intimate: dict | None = None,
     cast: list[str] | tuple[str, ...] | None = None,
     *,
     intimate_active: bool = False,
 ) -> dict[str, dict]:
     """Build qualitative orgasm/edging/multi-orgasm/afterglow voice cues (stamina <=35 silent; zero raw numbers)."""
-    if not isinstance(panels, dict):
+    panel_map = _parse_voice_panel_map(panels)
+    if not panel_map:
         return {}
     intl = intimate if isinstance(intimate, dict) else {}
     held_set = set(intl.get('climax_held_targets') or ())
@@ -342,7 +371,7 @@ def build_heroine_orgasm_voice_tiers(
     names = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
     out: dict[str, dict] = {}
     for h in names:
-        row = panels.get(h)
+        row = panel_map.get(h)
         if not isinstance(row, dict):
             continue
         try:

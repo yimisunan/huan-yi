@@ -6513,13 +6513,21 @@ _COCOON_BUFF_RE = re.compile(r'无形薄茧|薄茧|生机.*截留|避孕')
 
 
 def has_active_cocoon_buff(state, heroine=None):
-    """Check whether host or heroine holds an active cocoon/contraceptive buff."""
+    """Check whether host or heroine holds an active cocoon/contraceptive buff (supports both save_state and ir.view())."""
     if not isinstance(state, dict):
         return False
-    buffs_box = state.get('buffs') or {}
-    cands = list(buffs_box.get('host') or [])
+    buffs_box = state.get('buffs') if isinstance(state.get('buffs'), dict) else {}
+    cands = []
+    if isinstance(buffs_box.get('host'), list):
+        cands.extend(buffs_box['host'])
+    if isinstance(state.get('host_buffs'), list):
+        cands.extend(state['host_buffs'])
     if heroine and heroine in save_store.HEROINES:
-        cands.extend((buffs_box.get('actors') or {}).get(heroine) or [])
+        actors_map = buffs_box.get('actors') if isinstance(buffs_box.get('actors'), dict) else None
+        if actors_map is not None:
+            cands.extend(actors_map.get(heroine) or [])
+        elif isinstance(buffs_box.get(heroine), list):
+            cands.extend(buffs_box[heroine])
     for b in cands:
         if not isinstance(b, dict) or int(b.get('turns') or 0) <= 0:
             continue

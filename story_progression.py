@@ -5222,7 +5222,7 @@ def _passive_facts(engine, state, body, room, facts, grouped, privacy, interrupt
         topic = (state['mechanics']['passive_events'][who].get('misunderstanding') or {}).get('topic')
         for i,kind,text in lines:
             _ho_excl = re.search(
-                r'不交|没交|不会把|休想|别想|凭什么|拒绝|推开|拦住|反抗|吗|呢|？|\?|如果|要是|上次|以为|听说|假装|逼我|逼她|强迫|威胁|掐着|按住不放',
+                r'不交|没交|没有把|没把|不会把|不会交|从未|怎么可能|哪可能|别做梦|没答应|不答应|可没答应|休想|别想|凭什么|凭啥|拒绝|推开|抽回|冷着脸|拦住|反抗|吗|呢|？|\?|如果|要是|上次|以为|听说|假装|逼我|逼她|强迫|威胁|掐着|按住不放|晚宴|菜单|行程|日程|司机|工作|会议|文件|报价|画稿',
                 text,
             )
             if kind!='dialogue':
@@ -5246,7 +5246,7 @@ def _passive_facts(engine, state, body, room, facts, grouped, privacy, interrupt
                     add('hand_over',i,text)
                 continue
             if not _ho_excl and re.search(
-                r'(?:把(?:这次的?|今晚的?|此刻的?)?(?:节奏|主导权|决定权|主动权)交给你|(?:节奏|主导权|决定权|主动权)[^\n。！？]{0,6}(?:都)?(?:由|归)?你(?:来?(?:带|主导|安排|拿主意))?|(?:这次|今晚|现在)?(?:都)?(?:由)?你来?(?:带着|带节奏|主导|拿主意|安排)|全交给你(?:带|来|主导|安排))',
+                r'(?:把(?:这次的?|今晚的?|此刻的?)?(?:节奏|主导权|决定权|主动权)交给你|(?:节奏|主导权|决定权|主动权)[^\n。！？]{0,6}(?:都)?(?:由|归)?你(?:来?(?:带|主导|安排|拿主意))?|(?:这次|今晚|现在)?(?:都)?(?:由)?你来?(?:带着|带节奏|主导)|全交给你(?:带|来|主导))',
                 text,
             ):
                 add('hand_over',i,text)
@@ -5933,7 +5933,8 @@ _SHAME19_FLIRT_OR_BLUSH_RE = re.compile(
     r'横贴在胸前|春光|黑丝|高跟|腿间|曲线|弧度'
 )
 _SHAME19_HARD_NEG_RE = re.compile(
-    r'一把推开|冷声喝止|厉声|翻脸|滚出去|滚开|毫无波澜|面不改色|并未脸红|没有丝毫动容|绝不可能|别碰我'
+    r'一把推开|反手[^\n。！？]{0,4}推开|冷声喝止|冷喝|厉声|翻脸|滚出去|滚开|毫无波澜|面不改色|并未脸红|没有丝毫动容|绝不可能|别碰我|'
+    r'气得[^\n。！？]{0,6}(?:发红|泛红|耳尖|发抖)|脸色一沉|神色如常地递|面无表情地递|刚从空调房|热得脸颊泛红|晒得脸红'
 )
 _SHAME09_WAKE_RE = re.compile(
     r'(?:醒来|苏醒|睁开眼|恢复意识|酒醒|转醒).{0,24}(?:凌乱|异样|痕迹|湿腻|酸痛|被碰|动过|不对劲|衣衫|床单|侵犯|震惊|发现)'
@@ -5954,6 +5955,10 @@ _DS08_TENSION_RE = re.compile(
     r'崩裂|仓促|屏息|呼吸.{0,8}(?:屏住|卡死|骤停|一滞)|喘不过气|提心吊胆|坐立难安|进退两难|'
     r'攥紧|蜷紧|死死揪住|并得死紧|指节(?:发白|泛白)|疲惫|发倦'
 )
+_DS08_NEG_RE = re.compile(
+    r'(?:没有|并未|未曾|完全没|毫不|并不|不再|毫无)[^\n。！？]{0,4}'
+    r'(?:焦虑|紧张|紧绷|僵直|僵硬|惊恐|惊慌|慌乱|恐慌|心慌|忐忑|局促|不安|戒备|警觉|疲惫)'
+)
 _DS10_RESIST_RE = re.compile(
     r'挣扎|挣脱|推搡|用力推开|猛地推开|狠狠推开|一把推开|'
     r'拼命(?:推|挣|躲|退|反抗|抗拒)|死命(?:推|挣|抵|拦)|'
@@ -5966,15 +5971,21 @@ _COLLAPSE_EVIDENCE_RE = re.compile(
 )
 _COLLAPSE_NEG_RE = re.compile(r'(?:没有|未|并未|险些|差点|几乎要?|差点儿)(?:累倒|晕倒|昏倒|昏厥|昏迷|晕厥|虚脱|倒下)')
 _HOST_BIZ_EVIDENCE_RE = re.compile(
-    r'情报|线索|商业|商战|账目|流水|走账|分部|报表|合同|协议|报价|标的|并购|股权|控股|股份|董事|股东|持股|份额|资金|融资|项目|条款|方案|甲案|乙案|'
+    r'情报|线索|商业|商战|账目|流水|走账|分部|报表|合同|协议|报价|标的|并购|股权|控股|股份|董事会|董事局|股东|持股|份额|资金|融资|项目|条款|方案|甲案|乙案|'
     r'风声|密件|原件|证据|筹码|底牌|把柄|亮牌|摊牌|布局|交锋|博弈|议价|拆谈|返程费|签字|签约|决议|压价|截胡|暗线|脉络|退路|资本|'
-    r'画展赞助|赞助|藏家|遗产|遗嘱|继承|集团|审批|经手人|回执|发票|单据|对账|核价|查账|收购|内幕|谈判|公关|清场|压制风声|盘活|估值'
+    r'画展赞助|赞助|藏家|遗产|遗嘱|继承|集团(?:并购|股权|控股|账目|财务|密件|决议|资本|资金|控制权|事务|资产|框架|内幕|暗线|利益|话语权|权力|股份|持股|估值)|'
+    r'审批|经手人|回执|发票|单据|对账|核价|查账|收购|内幕|谈判|公关|清场|压制风声|盘活|估值'
 )
 _HOST_BIZ_STRATEGIC_RE = re.compile(
-    r'并购|股权|控股|遗嘱|继承|董事会|决议|亮牌|摊牌|底牌|筹码|大单|签字|签约|协议|翻盘|破局|拿捏|资金链|收购|战略|布局|'
-    r'核心机密|走账|内幕|暗线|反客为主|彻底压制|主导权|清场|公关|压制风声|截胡|反制|博弈|掌控大局|集团'
+    r'并购|股权|控股|遗嘱|继承|董事会|董事局|决议|亮牌|摊牌|底牌|筹码|大单|签字|签约|协议|翻盘|破局|拿捏|资金链|收购|战略|布局|'
+    r'核心机密|走账|内幕|暗线|反客为主|彻底压制|主导权|清场|公关|压制风声|截胡|反制|博弈|掌控大局|'
+    r'集团(?:并购|股权|控股|控制权|资产|资本|决议|核心|话语权|权力)'
 )
-_HOST_BIZ_NEG_RE = re.compile(r'(?:没谈|不谈|绝口不提|懒得管)(?:商业|公司|账|合同|条款|生意)|一窍不通|听不懂(?:商业|账|合同|条款)')
+_HOST_BIZ_NEG_RE = re.compile(
+    r'(?:没|未|并未|不|绝口不|完全没|压根没|懒得)(?:谈|聊|提|提及|提到|涉及|管|懂|碰|问)[^\n。！？]{0,8}'
+    r'(?:商业|商战|公司|账|账目|流水|合同|条款|生意|股权|并购|报价|项目|资本|协议)|'
+    r'一窍不通|听不懂[^\n。！？]{0,8}(?:商业|账|合同|条款|股权|并购)'
+)
 _HOST_CHARM_EVIDENCE_RE = re.compile(
     r'从容|游刃有余|不疾不徐|淡定|波澜不惊|气场|压迫感|镇定|沉稳|稳住|拿捏|反客为主|掌控|进退有度|'
     r'(?:眼神|目光)[^\n。！？]{0,6}(?:侵略|锁住|逼视|灼热|深沉|沉着|危险|笃定)|'
@@ -5982,7 +5993,12 @@ _HOST_CHARM_EVIDENCE_RE = re.compile(
     r'耳根[^\n。！？]{0,4}(?:泛红|发烫|滚烫)|呼吸[^\n。！？]{0,4}(?:一滞|微乱|失律|发紧)|心跳[^\n。！？]{0,4}(?:漏拍|骤快)|'
     r'失神|动摇|移开视线|招架不住|破局|化解|化险为夷|优雅|震慑|威慑|压场|慑住|定住心神'
 )
-_HOST_CHARM_NEG_RE = re.compile(r'被她(?:喝止|冷拒|推开|打断|戳穿|识破)|狼狈|语塞|慌乱|手足无措|彻底冷场|摔门而去|冷声斥责')
+_HOST_CHARM_NEG_RE = re.compile(
+    r'被她(?:喝止|冷拒|推开|打断|戳穿|识破|看穿|拆穿|甩开|冷落|敷衍)|'
+    r'(?:冷声|厉声)?(?:呵斥|斥责)|(?:一眼)?(?:看穿|拆穿)|'
+    r'狼狈|语塞|慌乱|手足无措|彻底冷场|摔门而去|拂袖而去|冷着脸走|'
+    r'气得[^\n。！？]{0,6}(?:呼吸一滞|发抖|发红|泛红|转身)'
+)
 
 
 def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_out=None, moved=False, interrupted=False, scene_text=''):
@@ -6074,7 +6090,7 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
             if not ((_DS18_SELF_RELIEF_RE.search(quote) and not _DS18_NEG_RE.search(quote)) or any(r['kind'] == 'peak' for r in matched)):
                 continue
         elif tag == engine._event_tag('DS_08'):
-            if not (_DS08_TENSION_RE.search(quote) or any(r['kind'] == 'stop' for r in matched)):
+            if not ((_DS08_TENSION_RE.search(quote) and not _DS08_NEG_RE.search(quote)) or any(r['kind'] == 'stop' for r in matched)):
                 continue
         elif tag == engine._event_tag('DS_10'):
             if not ((_DS10_RESIST_RE.search(quote) and not _DS10_NEG_RE.search(quote)) or _boundary_stop_rows(facts, target)):
@@ -6170,11 +6186,6 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
             if _boundary_stop_rows(facts, target) or _SHAME19_HARD_NEG_RE.search(quote):
                 continue
             if not (touch or any(r['kind'] == 'sense' for r in matched) or _SHAME19_FLIRT_OR_BLUSH_RE.search(quote)):
-                continue
-        elif tag == engine._event_tag('AFFECTION_12'):
-            if not touch and (engine._NOT_FACT.search(quote) or engine._PART.search(quote) or engine._STOP.search(quote)
-                              or re.search('高跟|鞋尖|画架|围裙|黑丝|碰|亲吻|触摸|轻按',quote)
-                              or any(r['heroine']==target and r['kind']=='stop' for r in facts)):
                 continue
         elif tag in (engine._event_tag('HOST_09'), engine._event_tag('HOST_10'), engine._event_tag('HOST_11')):
             if _HOST_BIZ_NEG_RE.search(quote) or not _HOST_BIZ_EVIDENCE_RE.search(quote):
@@ -8113,11 +8124,13 @@ def apply_staged(store,engine,stage,body,files,parsed):
     host_sta_max_commit=int(host_law_prof_commit['stamina_max'])
     host_endure_commit=int(host_law_prof_commit['endure_level'])
     rest_choice = rest_intent(body.get('selection')) if kind=='rest' else None
+    _rest_start_clk = (parsed.get('runtime') or {}).get('clock') if isinstance(parsed, dict) else None
+    _rest_start_h = int(str((_rest_start_clk or {}).get('time') or '12:00')[:2])
     _rest_end_h = int(str((parsed.get('clock') or {}).get('time') or '00:00')[:2])
     rest_overnight = bool(
         rest_choice
         and int(rest_choice.get('hours') or 0) >= 6
-        and crossed
+        and (crossed or _rest_start_h < 6)
         and 5 <= _rest_end_h <= 12
     )
     if parsed['sleep']['kind']=='overnight' or rest_overnight:

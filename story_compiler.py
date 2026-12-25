@@ -1209,6 +1209,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
 
     physical = _needs_intimate_turn(text,state=state)
     notes = []
+    biz = 0
+    charm = 70
     host = panel_map.get('系统宿主', {})
     if host:
         st = int(re.match(r'-?\d+', host.get('体力', '100')).group(0)) if re.match(r'-?\d+', host.get('体力', '100')) else 100
@@ -1478,7 +1480,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             elif aff >= 65 and (dep >= 20 or shame < 50):
                 # Q4 高好感×高堕落：深渊共犯/偏执独占（终局背德风味分化）
                 if name == '沈知韫':
-                    tail = '；对你的情绪微澜极为敏锐，私下愿向你倾斜隐秘底牌与权柄' if aff >= 85 else ''
+                    tail = '；私下愿向你倾斜隐秘底牌与权柄，不再只把你当作需要庇护的晚辈' if aff >= 85 else ''
                     core_parts.append('母子高墙已碎为滚烫的病态母性独占与深层托付——人前依旧滴水不漏端庄威严，私下既沉溺你的掌控又不准你干干净净抽身' + tail)
                 elif name == '苏婉青':
                     tail = '；已向你交底托付退路，人前戴戒敷衍承邺、私下甘愿反水掩护并主动贪欢迎合' if (su_unlocked and aff >= 85) else ''
@@ -1828,6 +1830,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 passive=lv_num, energy=npc_st, privacy=priv_now, room=room_now, mind=mind_slot,
                 mechanics=mech, intimate=intl, location=location, clock=clock, weekday=(state or {}).get('weekday', ''),
                 host_energy=_int_stat(host.get('体力'),100), desire=desire, orgasm=orgasm,
+                host_charm=charm, host_biz=biz,
                 pregnancy_stage=str(phys_pre_sc.get('pregnancy_stage') or 'none'),
                 hormone_phase=h_phase_sc, has_remedy_item=_has_remedy_sc, has_tonic_item=_has_tonic_sc)
             if relevant and options.get('can_suggest'):

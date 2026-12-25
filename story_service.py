@@ -4039,6 +4039,7 @@ class StoryService:
         orig_sel = copy.deepcopy(job.get('selection'))
         orig_op = copy.deepcopy(job.get('operation'))
         orig_wager_verdict = copy.deepcopy(job.get('wager_verdict'))
+        orig_wager_verdicts = copy.deepcopy(job.get('wager_verdicts'))
         orig_wager_stakes = copy.deepcopy(job.get('wager_stakes'))
         orig_int_ctx = copy.deepcopy(job.get('interrupt_context'))
         chained_req = copy.deepcopy(ic.get('chained_request')) if isinstance(ic, dict) and isinstance(ic.get('chained_request'), dict) else None
@@ -4133,6 +4134,7 @@ class StoryService:
                 'cluster_batch': {'interrupted_cut': len(fg_msgs)},
                 **({'wager_stakes': orig_wager_stakes} if isinstance(orig_wager_stakes, dict) and orig_wager_stakes else {}),
                 **({'wager_verdict': orig_wager_verdict} if isinstance(orig_wager_verdict, dict) and orig_wager_verdict else {}),
+                **({'wager_verdicts': orig_wager_verdicts} if isinstance(orig_wager_verdicts, list) and orig_wager_verdicts else {}),
             },
             interrupt_context=orig_int_ctx,
         )
@@ -4711,6 +4713,11 @@ class StoryService:
                     or orig_audit.get('wager_verdict')
                     or cur_seg.get('wager_verdict')
                 )
+                orig_wager_verdicts = copy.deepcopy(
+                    (orig_job_b.get('wager_verdicts') if isinstance(orig_job_b, dict) else None)
+                    or orig_audit.get('wager_verdicts')
+                    or cur_seg.get('wager_verdicts')
+                )
                 keep_bridge = {
                     k: state[k]
                     for k in ('bridge_monitor', 'bridge_seen', 'bridge_model', 'bridge_control', 'bridge_runners')
@@ -4804,6 +4811,7 @@ class StoryService:
             } if orig_cluster_seal else {}),
             **({'wager_stakes': orig_wager_stakes} if isinstance(orig_wager_stakes, dict) and orig_wager_stakes else {}),
             **({'wager_verdict': orig_wager_verdict} if isinstance(orig_wager_verdict, dict) and orig_wager_verdict else {}),
+            **({'wager_verdicts': orig_wager_verdicts} if isinstance(orig_wager_verdicts, list) and orig_wager_verdicts else {}),
         }
         res = sp.create(
             self,
