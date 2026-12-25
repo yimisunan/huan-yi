@@ -4644,6 +4644,213 @@
       "seed_to_add": null,
       "requires_seed": null,
       "objective_event": "深夜透支后徐念薇倦极蜷在画室躺椅上缓神，听见推门脚步声强撑着抬眸望来，却连支起身子的指尖都在发软微颤；向来冷冽疏离的眼尾漫着未散潮热，倔强咬唇的脆弱反差比任何言语都直白。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SHEN-BOARDROOM-LOCK",
+      "title": "密件签罢 · 锁门讨赏",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "conversation_twist",
+      "motif": "power_reversal",
+      "locations": [
+        "公司",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 60,
+      "min_charm": 0,
+      "min_affection": 55,
+      "max_shame": 65,
+      "min_desire": 20,
+      "min_depravity": 20,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "沈知韫刚在关键并购密件上签完字、还没来得及收起女董事长的凌厉威仪，你顺手反锁门扉并把手中掌握的另一份暗账轻叩在桌面；她仰眸撞上你从容俯视的目光，肩颈线条骤然绷紧，高跟鞋尖在桌下微不可察地并紧发软。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SHEN-CHARM-GAZE",
+      "title": "深夜对账 · 逼视失神",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "charm_dominance",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 85,
+      "min_affection": 60,
+      "max_shame": 55,
+      "min_desire": 25,
+      "min_depravity": 25,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "昏暖台灯下核对集团文件时，你俯身替她按住翻页的纸角，不疾不徐的低哑声线与极具侵略性的近距逼视落进她眼底；向来喜怒不形于色的沈知韫指尖一顿，钢笔在页边晕开墨点，雪白耳根一路烧到微敞的真丝领口。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SU-CAPITAL-LEVER",
+      "title": "暗掐脉门 · 惊悸依附",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "conversation_twist",
+      "motif": "power_reversal",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 30,
+      "min_charm": 0,
+      "min_affection": 50,
+      "max_shame": 70,
+      "min_desire": 15,
+      "min_depravity": 15,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "苏婉青刚挂断徐承邺语气烦躁的催问电话，便听见你轻描淡写点出他那头资金链卡死的症结与你暗中替她备好的退路；她震惊得指节发白、背脊轻抵在门框上微微发软，望向你的目光里惊悸与压不住的暗涌依附彻底纠缠在一起。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SU-CHARM-SILENCE",
+      "title": "门外余声 · 磁吸噤声",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "door_visit",
+      "motif": "charm_dominance",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 75,
+      "min_affection": 55,
+      "max_shame": 65,
+      "min_desire": 20,
+      "min_depravity": 20,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "门外走廊隐约掠过脚步回声的瞬间，苏婉青慌得刚想退开，却被你从容稳重的气场与贴近耳畔的一声极轻嘘声定在原地；温热呼吸与沉定侵略的注视逼得她颈侧起栗、整个人贴着墙面微微发软，竟忘了伸手推开。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-XNW-PRIVATE-GALLERY",
+      "title": "私场清客 · 退无可退",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "object_trace",
+      "motif": "power_reversal",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 60,
+      "min_charm": 0,
+      "min_affection": 55,
+      "max_shame": 65,
+      "min_desire": 20,
+      "min_depravity": 20,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "展厅与工作室的闲杂人等被你一通电话尽数清场兜底后，静谧灯光里只剩画架前的两人；徐念薇明知独立展事与幕后藏家的命脉全系在你指尖，冷傲下颌微微抬起想撑住二姐气势，却被你缓步逼退到画桌边缘、指尖攥紧了画布边角。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-XNW-CHARM-TUG",
+      "title": "冷眼交锋 · 呼吸漏拍",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "charm_dominance",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 85,
+      "min_affection": 60,
+      "max_shame": 55,
+      "min_desire": 25,
+      "min_depravity": 25,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "徐念薇本想借冷冽反问抢回话语主导，却被你丝毫不退的灼热视线与贴近半寸的低沉调侃锁死节奏；她话音罕见地卡在喉间半拍，握着炭笔的纤指微颤发白，清冷眼尾泛起一抹压不住的窘迫潮红。"
     }
   ],
   "catalyst_types": [

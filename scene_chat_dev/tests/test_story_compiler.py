@@ -2072,8 +2072,10 @@ class StoryCompilerTests(unittest.TestCase):
             'intimate': {'privacy': 'locked_private', 'scene_active': False},
         }
         brief = sc.compile_state_qualitative_brief(st_high, self.memory_text)
-        self.assertIn('【80阶商业谈判】', brief)
-        self.assertIn('【100阶继承者令箭】', brief)
+        self.assertIn('【深局谈判筹码】', brief)
+        self.assertIn('【继承者令箭】', brief)
+        self.assertNotIn('【80阶商业谈判】', brief)
+        self.assertNotIn('【100阶继承者令箭】', brief)
         self.assertIn('继承者视野', brief)
         self.assertIn('深局棋手', brief)
         self.assertNotIn('被养子拿捏', brief)

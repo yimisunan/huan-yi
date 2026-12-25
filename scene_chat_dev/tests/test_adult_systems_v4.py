@@ -242,9 +242,14 @@ class AdultSystemsV4Tests(unittest.TestCase):
         self.assertEqual(ic.charm_tier_info(95)['name'], '深渊魅影')
         self.assertFalse(ic.charm_tier_info(95)['can_save'])
         self.assertTrue(ic.charm_tier_info(100)['can_save'])
-        # Current balance: charm tier does not inject flat affection/shame/orgasm bonuses
+        # Scheme B: charm tier keeps aff_bonus=0 while restoring shame_extra_drop (85+/95+: 1) and orgasm_mult_bonus (75+/85+/95+)
         self.assertEqual(ic.charm_tier_info(95)['aff_bonus'], 0)
-        self.assertEqual(ic.charm_tier_info(95)['shame_extra_drop'], 0)
+        self.assertEqual(ic.charm_tier_info(75)['shame_extra_drop'], 0)
+        self.assertEqual(ic.charm_tier_info(85)['shame_extra_drop'], 1)
+        self.assertEqual(ic.charm_tier_info(95)['shame_extra_drop'], 1)
+        self.assertAlmostEqual(ic.charm_tier_info(75)['orgasm_mult_bonus'], 0.03)
+        self.assertAlmostEqual(ic.charm_tier_info(85)['orgasm_mult_bonus'], 0.06)
+        self.assertAlmostEqual(ic.charm_tier_info(95)['orgasm_mult_bonus'], 0.09)
 
         st, ly, rc = self._load()
         st['panels']['沈知韫']['好感'] = 40
@@ -266,12 +271,12 @@ class AdultSystemsV4Tests(unittest.TestCase):
         drop95 = ic.process_affection_system({}, {'沈知韫': ['C烈度_中度']}, ic.MEMORY_FILE, host_charm=95)['沈知韫']
         self.assertEqual(drop95, drop70)
 
-        # Shame drop stays uniform across Charm tiers (no extra drop)
+        # Shame drop applies extra -1 at Charm >= 85 (Scheme B)
         sh70 = ic.process_shame_system({'沈知韫': ['C烈度_中度']}, ic.MEMORY_FILE, host_charm=70)['沈知韫']
         sh85 = ic.process_shame_system({'沈知韫': ['C烈度_中度']}, ic.MEMORY_FILE, host_charm=85)['沈知韫']
         sh95 = ic.process_shame_system({'沈知韫': ['C烈度_中度']}, ic.MEMORY_FILE, host_charm=95)['沈知韫']
-        self.assertEqual(sh85, sh70)
-        self.assertEqual(sh95, sh70)
+        self.assertEqual(sh85, sh70 - 1)
+        self.assertEqual(sh95, sh70 - 1)
 
         # Shop discount at Charm 85 (85%) in shop_view() AND redeem_shop_item()
         st['panels']['系统宿主']['积分'] = 200

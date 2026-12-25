@@ -1216,12 +1216,16 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         biz = int(re.match(r'-?\d+', host.get('商业嗅觉', '0')).group(0)) if re.match(r'-?\d+', host.get('商业嗅觉', '0')) else 0
         charm = int(re.match(r'-?\d+', host.get('魅力', '70')).group(0)) if re.match(r'-?\d+', host.get('魅力', '70')) else 70
         ctier = ic.charm_tier_info(charm)
-        if charm >= 75 and ctier.get('brief'):
-            charm_part = f'，个人气场：{ctier["name"]}'
-        elif charm < 68:
-            charm_part = f'，个人气场：{ctier["name"]}'
+        if charm >= 95:
+            charm_part = f'，个人气场：{ctier["name"]}（举手投足皆带令人心悸的沉溺磁力，从容低语与深沉逼视便足以压得她耳热失神、半推半就）'
+        elif charm >= 85:
+            charm_part = f'，个人气场：{ctier["name"]}（姿态从容自带侵略性荷尔蒙张力，近距凝视与低哑语调极易撩乱她的呼吸与心防）'
+        elif charm >= 75:
+            charm_part = f'，个人气场：{ctier["name"]}（声线低稳、举止收放有度，贴近时已带着令她耳尖微热的压迫与吸引）'
+        elif charm >= 68:
+            charm_part = f'，个人气场：{ctier["name"]}（面容清俊、神态克制从容，举止间透出超越年龄的沉静定力）'
         else:
-            charm_part = ''
+            charm_part = f'，个人气场：{ctier["name"]}（神态偏直率青涩，压迫与游刃有余的掌控感尚未成型）'
         h_skills_host_sc = set(mech.get('host_skills') or [])
         for sk_it in ((state or {}).get('host_skills') or []):
             if isinstance(sk_it, dict) and sk_it.get('unlocked') and sk_it.get('id'):
@@ -1314,16 +1318,18 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             notes.append('宿主当前生效持续法则：' + '；'.join(hb_bits) + '（自然体现在行动底气与外线进展中，严禁口播回合数或机制词）。')
         if bool((intl or {}).get('scene_active')) and ic.has_active_cocoon_buff(state):
             notes.append('【无形薄茧·深渊种印】宿主当前生机已截留并化作无感深渊种印余温，纵情深处释放无后顾之忧，仅留滚烫满胀与催情余韵（自然融入底气与躯体感受，禁口播机制词）。')
-        # 商业嗅觉 60 / 80 / 100 阶前台剧情权力特权（仅达标时动态入包，不占低阶与 Zone 0 预算）
+        # 商业嗅觉高阶前台剧情权力特权（仅达标时动态入包，纯文学零数字，不占低阶与 Zone 0 预算）
         priv_host_sc = str((intl or {}).get('privacy') or 'open_public')
         cast_host_sc = list((state or {}).get('cast') or [])
         biz_priv_parts = []
         if biz >= 60 and priv_host_sc in ('open_public', 'semi_open', 'thin_wall'):
-            biz_priv_parts.append('【60阶清场调度权】可提出另约密谈或安排清场，实际在场与隐私状态依执行结果')
+            biz_priv_parts.append('【清场调度权】可从容提出另约密谈或安排清场，实际在场与隐私状态依执行结果')
+        if biz >= 60 and priv_host_sc == 'locked_private' and any(h in cast_host_sc for h in ('沈知韫', '苏婉青', '徐念薇')):
+            biz_priv_parts.append('【权柄私密底气】手握资本线索与家族退路的上位底气自然延伸至锁门独处，靠近试探与索取更具不容退让的压迫感')
         if biz >= 80 and any(h in cast_host_sc for h in ('沈知韫', '苏婉青', '徐念薇')):
-            biz_priv_parts.append('【80阶商业谈判】具备独立议价筹码，是否亮牌由玩家决定')
+            biz_priv_parts.append('【深局谈判筹码】具备独立议价筹码与资本话语权，是否亮牌施压由玩家决定')
         if biz >= 100:
-            biz_priv_parts.append('【100阶继承者令箭】有与掌舵人平等谈判的实力。各方独立判断，结盟和披露仍需实际依据')
+            biz_priv_parts.append('【继承者令箭】拥有与掌舵人平起平坐的资本实力。各方独立判断，结盟和披露仍需实际依据')
         if biz_priv_parts:
             notes.append('商业权力剧情特权：' + '；'.join(biz_priv_parts) + '（自然融于行动与气场，严禁口播数值或机制词）。')
 
@@ -1558,6 +1564,37 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 core_parts.append('防御明显松弛、情意与感官同步敞开，对私密贴近试探易顺势承接或暗自迎合')
             elif q_label == 'true_reject' and not (shift_kind == 'true_friction' and (aff_trend < 0 or resentment >= 30)):
                 core_parts.append('防线稳固且缺乏情动底座，突兀越界将招致明确划界或冷拒')
+            # 关系主导格局五段三女主定性锚（仅进入动态 Zone 2，0 静态字数占用、零数字零后台词）
+            eff_ctrl_sc = int(tension_prof.get('effective_control', ctrl_val))
+            if eff_ctrl_sc <= -45:
+                _ctrl_tier_line = {
+                    '沈知韫': '主导格局：她稳居上位，以生母与董事长之威居高临下审视定调，话语与距离皆由她拿捏',
+                    '苏婉青': '主导格局：她端庄持重稳守大嫂位阶，借主客礼数与分寸感牢牢画清界线',
+                    '徐念薇': '主导格局：她以清冷疏离姿态居高俯视，语气与进退节奏完全握在自己手心',
+                }.get(name, '主导格局：她稳占上位，言谈与节奏皆由她定调')
+            elif eff_ctrl_sc <= -16:
+                _ctrl_tier_line = {
+                    '沈知韫': '主导格局：她仍略占上风试图以长辈和掌舵人姿态稳住话头，但面对你的紧逼已显出细微失势松口',
+                    '苏婉青': '主导格局：她表面仍维持大嫂分寸试图控住节奏，眼底却已藏不住被你步步试探牵动的慌乱',
+                    '徐念薇': '主导格局：她仍端着二姐的冷淡骄傲抢占话语权，却已开始被你的从容气势暗自牵制',
+                }.get(name, '主导格局：她略占主导，仍在试图稳住对话与距离节奏')
+            elif eff_ctrl_sc <= 15:
+                _ctrl_tier_line = '主导格局：势均力敌的危险拉锯——双方眼神与呼吸针锋相对，谁都不肯先退半步，主导权在唇齿试探与贴近间随时可能易手'
+            elif eff_ctrl_sc <= 44:
+                _ctrl_tier_line = {
+                    '沈知韫': '主导格局：你已渐占上风，昔日从容掌局的董事长生母正察觉节奏被你反客为主接管，强压惊悸却越来越难硬声打断你',
+                    '苏婉青': '主导格局：你已渐占上风，她呼吸微乱、不自觉垂眸看你神色，进退间已本能顺从你的试探与安排',
+                    '徐念薇': '主导格局：你已渐占上风，她咬唇想用冷脸夺回主动，肩线与视线却总在你逼近时先一步露怯退让',
+                }.get(name, '主导格局：你渐占上风，她的呼吸与应对节奏正一步步被你接管')
+            else:
+                _ctrl_tier_line = {
+                    '沈知韫': '主导格局：你已彻底主导节奏——昔日高高在上的冷艳董事长生母在你面前反客为主受制于人，强端威仪下藏着难以自抑的仰望与隐秘迎合',
+                    '苏婉青': '主导格局：你已彻底主导节奏——她卸下端庄外壳显出柔顺依附的臣服感，呼吸与身姿皆随你俯身定调而颤动承接',
+                    '徐念薇': '主导格局：你已彻底主导节奏——孤傲二姐的防线被完全拿捏，在清醒羞耻与被迫低眉顺从的剧烈反差中无处可逃',
+                }.get(name, '主导格局：你已彻底主导节奏，她呈现出明显的失势与受控臣服姿态')
+            if priv_now in ('open_public', 'semi_open') and ctrl_val >= 16 and eff_ctrl_sc < 16:
+                _ctrl_tier_line += '（私下节奏早已偏向于你，此刻身处人前只得竭力端回体面上位面具，台面威仪与暗里受制形成强烈偷情反差）'
+            core_parts.append(_ctrl_tier_line)
             # 长期羞耻五段三女主定性锚（仅进入动态 Zone 2，0 静态字数占用、零数字泄露）
             if shame >= 90:
                 _shame_tier_line = {
@@ -5389,6 +5426,8 @@ def build_gate_hint(state, names, *, runtime=None):
     ag_map_gh = intl_gh.get('afterglow_window') or {}
     wet_map_gh = intl_gh.get('wetness') or {}
     bd_map_gh = intl_gh.get('body_dev') if isinstance(intl_gh.get('body_dev'), dict) else {}
+    ctrl_map_gh = intl_gh.get('control') if isinstance(intl_gh.get('control'), dict) else {}
+    priv_gh = str(intl_gh.get('privacy') or 'open_public')
     held_set_gh = set(intl_gh.get('climax_held_targets') or ())
     buff_map_gh, _, _, _ = _extract_state_buffs_v3(state)
     ft_gh = mech_gh.get('first_triggers') if isinstance(mech_gh.get('first_triggers'), dict) else {}
@@ -5439,6 +5478,17 @@ def build_gate_hint(state, names, *, runtime=None):
         h_bd_gh = bd_map_gh.get(name) if isinstance(bd_map_gh.get(name), dict) else {}
         max_bd_lv_gh = max((ic.body_dev_level(_safe_int(h_bd_gh.get(_z), 0)) for _z in save_store.BODY_ZONES), default=0)
         bd_seg = '极敏' if max_bd_lv_gh >= 3 else ('开敏' if max_bd_lv_gh >= 1 else '生涩')
+        raw_ctrl_gh = _safe_int(ctrl_map_gh.get(name), save_store.DEFAULT_HEROINE_CONTROL.get(name, -30))
+        eff_ctrl_gh = max(-100, raw_ctrl_gh - 25) if priv_gh in ('open_public', 'semi_open') else raw_ctrl_gh
+        ctrl_seg = (
+            '她稳占上位' if eff_ctrl_gh <= -45 else (
+                '她略占主导' if eff_ctrl_gh <= -16 else (
+                    '势均力敌' if eff_ctrl_gh <= 15 else (
+                        '你渐占上风' if eff_ctrl_gh <= 44 else '你主导节奏'
+                    )
+                )
+            )
+        )
         entry = {
             '好感段': seg,
             '体力段': sta_seg,
@@ -5450,6 +5500,7 @@ def build_gate_hint(state, names, *, runtime=None):
             '体液锁': fl_seg,
             '首射': first_cp_seg,
             '敏区': bd_seg,
+            '天平段': ctrl_seg,
             '欲望段': des_seg,
             '高潮段': org_seg,
             '堕落段': dep_seg,
@@ -5462,6 +5513,41 @@ def build_gate_hint(state, names, *, runtime=None):
             entry['悬停'] = '临界悬停'
         out[name] = entry
     return out
+
+
+def build_host_gate_hint(state):
+    """按纯中文零数字段向 Stage 2 提供宿主商战、魅力与本场魅力冷却闸门提示（仅进动态 user_context，静态 +0）。"""
+    panel_map = _parse_panel_map((state or {}).get('panels'))
+    host_row = panel_map.get('系统宿主') if isinstance(panel_map.get('系统宿主'), dict) else {}
+    mech_hgh = (state or {}).get('mechanics') if isinstance((state or {}).get('mechanics'), dict) else {}
+    biz_v = _safe_int(host_row.get('商业嗅觉'), 0)
+    charm_v = _safe_int(host_row.get('魅力'), 70)
+    biz_seg = (
+        '继承者' if biz_v >= 100 else (
+            '深局棋手' if biz_v >= 80 else (
+                '杠杆可用' if biz_v >= 60 else (
+                    '牌桌' if biz_v >= 30 else (
+                        '入门' if biz_v >= 15 else '外行'
+                    )
+                )
+            )
+        )
+    )
+    charm_seg = (
+        '魅影' if charm_v >= 95 else (
+            '磁吸' if charm_v >= 85 else (
+                '锋芒' if charm_v >= 75 else (
+                    '清俊' if charm_v >= 68 else '朴素'
+                )
+            )
+        )
+    )
+    charm_cd = '冷却' if bool(mech_hgh.get('charm_scene_used')) else '可用'
+    return {
+        '商战段': biz_seg,
+        '魅力段': charm_seg,
+        '魅力本场': charm_cd,
+    }
 
 
 def build_settlement_spec(root, state, projection, text, selected, resolved_op, intent_evidence,
@@ -5738,6 +5824,9 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             break
     if _gate_mode == 'on' or (_gate_mode == 'ab' and _gate_round % 2 == 1):
         _gate_hint = build_gate_hint(state, cast_s2, runtime=runtime)
+        _host_gh = build_host_gate_hint(state)
+        if _host_gh:
+            user_context['host_gate_hint'] = _host_gh
         if _gate_hint:
             user_context['gate_hint'] = _gate_hint
             user_context['gate_hint_note'] = (
@@ -5749,6 +5838,8 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
                 '余温 余温中/无（余温中时照料优先走余温链路）；湿润段 干爽/濡湿/泛滥；'
                 '体液锁 满胀/余韵/无；首射 未破/已破（首次内射由引擎自动升级派生，正文实写内射/灌进深处即报常规内射或初次内射）；'
                 '敏区 极敏/开敏/生涩（body_acts 仅报本幕实证触及的亲密部位）；'
+                '天平段 她稳占上位/她略占主导/势均力敌/你渐占上风/你主导节奏（已含公开场合位阶修正）；'
+                'host_gate_hint 为宿主段位（商战段/魅力段/魅力本场：魅力本场=冷却时禁重报优雅掌控_魅力精进；商业_*须援引正文实际商业/情报/博弈语句，商业_战略突破须有实质战略破局依据）；'
                 '堕落段 初裂<30/松动30-59/沉沦60-89/深渊≥90；'
                 '阶梯锁 一/二/三阶临锁待破分别对应主动破锁_30/60/90阶梯（仅临锁待破且正文有她清醒主动越界动作或明确请求时可报对应一阶；正常或满顶禁报）；'
                 '防线 高墙(羞耻≥90且堕落<10)/松动；欲拒还迎 锁定=芥蒂≥30；合意沉沦 未达=高好感门槛未达。'

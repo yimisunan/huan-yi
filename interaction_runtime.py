@@ -3705,6 +3705,13 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 cast,
                 intimate_active=intl_active_mat,
             ),
+            'control_tiers': vd.build_heroine_control_voice_tiers(
+                effective_state.get('panels'),
+                effective_state.get('intimate'),
+                cast,
+                intimate_active=intl_active_mat,
+                privacy=str((effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
+            ),
             **({'aux_custom_rules': aux_custom_rules} if aux_custom_rules else {}),
         },
         'session_meta': {
@@ -4901,6 +4908,14 @@ def assemble(story, key, job, result, context, audit):
         accepted_audit['delivered_echo_ids'] = list(context['delivered_echo_ids'])
     if isinstance(context.get('director_roll'), dict):
         accepted_audit['director_roll'] = copy.deepcopy(context['director_roll'])
+    _wv_list_asm = (job.get('wager_verdicts') if isinstance(job, dict) else None)
+    _wv_one_asm = (job.get('wager_verdict') if isinstance(job, dict) else None) or (
+        context.get('pre_turn_verdict') if isinstance(context, dict) else None
+    )
+    if isinstance(_wv_list_asm, list) and _wv_list_asm:
+        accepted_audit['wager_verdicts'] = copy.deepcopy(_wv_list_asm)
+    elif isinstance(_wv_one_asm, dict) and _wv_one_asm:
+        accepted_audit['wager_verdict'] = copy.deepcopy(_wv_one_asm)
     if guard.get('warnings'):
         accepted_audit['guardrail_warnings'] = guard['warnings']
     guard_signals = list(guard.get('review_signals') or ())

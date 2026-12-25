@@ -3199,6 +3199,17 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     bm = re.search(r'\[系统宿主\][^\n]*?商业嗅觉\s*(-?\d+)', memory_text or '')
     if bm:
         host_biz = int(bm.group(1))
+    host_charm = 70
+    st_host_pan = ((state or {}).get('panels') or {}).get('系统宿主') if isinstance((state or {}).get('panels'), dict) else None
+    if isinstance(st_host_pan, dict) and st_host_pan.get('魅力') is not None:
+        try:
+            host_charm = int(st_host_pan['魅力'])
+        except (TypeError, ValueError):
+            host_charm = 70
+    else:
+        cm_ch = re.search(r'\[系统宿主\][^\n]*?魅力\s*(-?\d+)', memory_text or '')
+        if cm_ch:
+            host_charm = int(cm_ch.group(1))
 
     intl_state = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
     intimate_active = bool(intl_state.get('scene_active'))
@@ -3289,7 +3300,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         slots = beat.get('time_slots') or ['any']
         if 'any' not in slots and slot not in slots:
             continue
-        if max_vig < int(beat.get('min_vigilance', 0)) or host_biz < int(beat.get('min_biz', 0)):
+        if max_vig < int(beat.get('min_vigilance', 0)) or host_biz < int(beat.get('min_biz', 0)) or host_charm < int(beat.get('min_charm', 0)):
             continue
         min_aff = int(beat.get('min_affection', 0))
         max_sha = int(beat.get('max_shame', 100))
@@ -5210,10 +5221,35 @@ def _passive_facts(engine, state, body, room, facts, grouped, privacy, interrupt
         option = chosen.get('id')
         topic = (state['mechanics']['passive_events'][who].get('misunderstanding') or {}).get('topic')
         for i,kind,text in lines:
+            _ho_excl = re.search(
+                r'不交|没交|不会把|休想|别想|凭什么|拒绝|推开|拦住|反抗|吗|呢|？|\?|如果|要是|上次|以为|听说|假装|逼我|逼她|强迫|威胁|掐着|按住不放',
+                text,
+            )
             if kind!='dialogue':
-                if re.fullmatch(r'(?:'+who+r'|我)(?:主动|亲自)把(?:这次的)?(?:节奏|主导权|决定权)交给了?(?:徐志北|志北|你|我)',text) and (text.startswith(who) or kind=='action' and not text.endswith('我')):
+                if not _ho_excl and (
+                    (
+                        re.search(
+                            r'(?:' + who + r'|她|我)(?:[^\n。！？]{0,12})?(?:主动|亲自|轻声|索性|干脆|终于|顺从地|不再抗拒地)?把(?:这次的?|今晚的?|此刻的?)?(?:节奏|主导权|决定权|主动权)交给了?(?:徐志北|志北|你|我)',
+                            text,
+                        )
+                        and not (text.startswith('我') and text.endswith('我'))
+                        and (who in text or '她' in text or kind == 'action')
+                    )
+                    or (
+                        (who in text or '她' in text)
+                        and re.search(
+                            r'(?:不再争执|不再抗拒|退让半步|松开手|垂眸|轻叹)[^\n。！？]{0,12}(?:把(?:节奏|主导权|决定权)交给|交由(?:徐志北|志北|你)来?(?:带|主导|安排))',
+                            text,
+                        )
+                    )
+                ):
                     add('hand_over',i,text)
                 continue
+            if not _ho_excl and re.search(
+                r'(?:把(?:这次的?|今晚的?|此刻的?)?(?:节奏|主导权|决定权|主动权)交给你|(?:节奏|主导权|决定权|主动权)[^\n。！？]{0,6}(?:都)?(?:由|归)?你(?:来?(?:带|主导|安排|拿主意))?|(?:这次|今晚|现在)?(?:都)?(?:由)?你来?(?:带着|带节奏|主导|拿主意|安排)|全交给你(?:带|来|主导|安排))',
+                text,
+            ):
+                add('hand_over',i,text)
             issue = re.fullmatch(r'我(?:刚才)?(?:误会了你|误解了你|听错了|听岔了)[，,](?:还)?以为你(?:把|要|已经|改了|说的是|指的是)?([^。！？?]{2,36})',text)
             if issue and not topic and not re.search('你说过|昨天|如果|上次|没有误会|已经说清|爽约|擅自|骗我',text):
                 topics = [t for t in save_store.RELATION_TOPICS[:-3] if t in issue[1]]
@@ -5929,6 +5965,24 @@ _COLLAPSE_EVIDENCE_RE = re.compile(
     r'透支(?:倒|晕|昏|瘫)|撑不住(?:倒|晕|昏|滑)|倒(?:在|下)[^\n。！？]{0,6}(?:地|床|沙发|怀)|昏睡过去'
 )
 _COLLAPSE_NEG_RE = re.compile(r'(?:没有|未|并未|险些|差点|几乎要?|差点儿)(?:累倒|晕倒|昏倒|昏厥|昏迷|晕厥|虚脱|倒下)')
+_HOST_BIZ_EVIDENCE_RE = re.compile(
+    r'情报|线索|商业|商战|账目|流水|走账|分部|报表|合同|协议|报价|标的|并购|股权|控股|股份|董事|股东|持股|份额|资金|融资|项目|条款|方案|甲案|乙案|'
+    r'风声|密件|原件|证据|筹码|底牌|把柄|亮牌|摊牌|布局|交锋|博弈|议价|拆谈|返程费|签字|签约|决议|压价|截胡|暗线|脉络|退路|资本|'
+    r'画展赞助|赞助|藏家|遗产|遗嘱|继承|集团|审批|经手人|回执|发票|单据|对账|核价|查账|收购|内幕|谈判|公关|清场|压制风声|盘活|估值'
+)
+_HOST_BIZ_STRATEGIC_RE = re.compile(
+    r'并购|股权|控股|遗嘱|继承|董事会|决议|亮牌|摊牌|底牌|筹码|大单|签字|签约|协议|翻盘|破局|拿捏|资金链|收购|战略|布局|'
+    r'核心机密|走账|内幕|暗线|反客为主|彻底压制|主导权|清场|公关|压制风声|截胡|反制|博弈|掌控大局|集团'
+)
+_HOST_BIZ_NEG_RE = re.compile(r'(?:没谈|不谈|绝口不提|懒得管)(?:商业|公司|账|合同|条款|生意)|一窍不通|听不懂(?:商业|账|合同|条款)')
+_HOST_CHARM_EVIDENCE_RE = re.compile(
+    r'从容|游刃有余|不疾不徐|淡定|波澜不惊|气场|压迫感|镇定|沉稳|稳住|拿捏|反客为主|掌控|进退有度|'
+    r'(?:眼神|目光)[^\n。！？]{0,6}(?:侵略|锁住|逼视|灼热|深沉|沉着|危险|笃定)|'
+    r'(?:声线|嗓音|语调)[^\n。！？]{0,6}(?:低哑|沉稳|从容|磁性|低沉|缓慢)|'
+    r'耳根[^\n。！？]{0,4}(?:泛红|发烫|滚烫)|呼吸[^\n。！？]{0,4}(?:一滞|微乱|失律|发紧)|心跳[^\n。！？]{0,4}(?:漏拍|骤快)|'
+    r'失神|动摇|移开视线|招架不住|破局|化解|化险为夷|优雅|震慑|威慑|压场|慑住|定住心神'
+)
+_HOST_CHARM_NEG_RE = re.compile(r'被她(?:喝止|冷拒|推开|打断|戳穿|识破)|狼狈|语塞|慌乱|手足无措|彻底冷场|摔门而去|冷声斥责')
 
 
 def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_out=None, moved=False, interrupted=False, scene_text=''):
@@ -6121,6 +6175,18 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
             if not touch and (engine._NOT_FACT.search(quote) or engine._PART.search(quote) or engine._STOP.search(quote)
                               or re.search('高跟|鞋尖|画架|围裙|黑丝|碰|亲吻|触摸|轻按',quote)
                               or any(r['heroine']==target and r['kind']=='stop' for r in facts)):
+                continue
+        elif tag in (engine._event_tag('HOST_09'), engine._event_tag('HOST_10'), engine._event_tag('HOST_11')):
+            if _HOST_BIZ_NEG_RE.search(quote) or not _HOST_BIZ_EVIDENCE_RE.search(quote):
+                continue
+            if tag == engine._event_tag('HOST_11') and not _HOST_BIZ_STRATEGIC_RE.search(quote):
+                downgraded_biz = engine._event_tag('HOST_09')
+                allowed.append(downgraded_biz)
+                if grade_out is not None:
+                    grade_out[downgraded_biz] = 'B'
+                continue
+        elif tag == engine._event_tag('HOST_16'):
+            if _HOST_CHARM_NEG_RE.search(quote) or not _HOST_CHARM_EVIDENCE_RE.search(quote):
                 continue
         allowed.append(tag)
         if grade_out is not None:
@@ -7288,7 +7354,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
     events=parsed['events'];lifecycle=None;states=None;counts=None
     task_completed=False;task_issued=False;completed_task_info=None
     leverage_triggered=None;intel_consumed=None;schedule_moves=[]
-    charm_gained_now=False;coy_chars=[];consensual_chars=[];auto_climax=[];held_climax_now=[]
+    charm_gained_now=False;coy_chars=[];consensual_chars=[];auto_climax=[];held_climax_now=[];charm_bt_now=[]
     active_cast=parsed.get('active_cast') or []
     prologue_active_pre=bool(ly_pre.get('prologue_active'))
     intl_pre=st_pre.get('intimate') or save_store.default_intimate()
@@ -7544,6 +7610,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
         coy_chars = (ev_meta or {}).get('coy_chars') or []
         consensual_chars = (ev_meta or {}).get('consensual_chars') or []
         auto_climax = (ev_meta or {}).get('auto_climax') or []
+        charm_bt_now = (ev_meta or {}).get('charm_bt_heroines') or []
         held_climax_now = sorted(set(parsed.get('climax_held_targets') or ()) | set((ev_meta or {}).get('held_climax') or ()))
         if auto_climax:
             check_load(engine,st_pre_snap['panels'],facts,events)
@@ -8181,6 +8248,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 h for h in save_store.HEROINES
                 if str(((st_pre_snap.get('presence') or {}).get(h) or {}).get('location') or '') == pre_loc_snap
             ]
+        _audit_now_int = body.get('audit') if isinstance(body.get('audit'), dict) else {}
+        _wv_now_int = []
+        if isinstance(_audit_now_int.get('wager_verdicts'), list):
+            _wv_now_int.extend(w for w in _audit_now_int['wager_verdicts'] if isinstance(w, dict))
+        elif isinstance(_audit_now_int.get('wager_verdict'), dict):
+            _wv_now_int.append(_audit_now_int['wager_verdict'])
         intimate_meta=engine.advance_intimate_state(
             st_final,
             events,
@@ -8208,6 +8281,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
             beat_steps=seal_beat_steps,
             climax_held_targets=held_climax_now,
             climax_heroines=auto_climax,
+            wager_verdicts=_wv_now_int or None,
+            charm_bt_heroines=charm_bt_now or None,
             calc_notes_out=ev_calc_notes,
         )
         washed_now = intimate_meta.get('washed_heroines') if isinstance(intimate_meta, dict) else None
@@ -8835,6 +8910,7 @@ def create(service,body,retry_key=None,resume_stage2=False,*,bypass_cluster=Fals
                 raise rr.RoundError(str(exc)) from exc
             wager_verdict = {
                 'wager_id': ticket['wager_id'],
+                'target': ticket.get('target', ''),
                 'primary': ticket['primary'],
                 'primary_label': ticket['primary_label'],
                 'outcome': ticket['outcome'],
@@ -8848,9 +8924,14 @@ def create(service,body,retry_key=None,resume_stage2=False,*,bypass_cluster=Fals
                 wager_stakes = copy.deepcopy(cluster_seal_meta['wager_stakes'])
             if cluster_seal_meta.get('wager_verdict'):
                 wager_verdict = copy.deepcopy(cluster_seal_meta['wager_verdict'])
+        wager_verdicts_list = None
+        if isinstance(cluster_seal_meta, dict) and isinstance(cluster_seal_meta.get('wager_verdicts'), list):
+            wager_verdicts_list = copy.deepcopy(cluster_seal_meta['wager_verdicts'])
         if retry_key is not None and isinstance(existing, dict):
             if not wager_verdict and isinstance(existing.get('wager_verdict'), dict):
                 wager_verdict = copy.deepcopy(existing['wager_verdict'])
+            if not wager_verdicts_list and isinstance(existing.get('wager_verdicts'), list):
+                wager_verdicts_list = copy.deepcopy(existing['wager_verdicts'])
             if not wager_stakes and isinstance(existing.get('wager_stakes'), dict):
                 wager_stakes = copy.deepcopy(existing['wager_stakes'])
             if not interrupt_context and isinstance(existing.get('interrupt_context'), dict):
@@ -8873,6 +8954,8 @@ def create(service,body,retry_key=None,resume_stage2=False,*,bypass_cluster=Fals
              'skip_stage2':skip_stage2_flag}
         if wager_verdict:
             job['wager_verdict'] = wager_verdict
+        if wager_verdicts_list:
+            job['wager_verdicts'] = wager_verdicts_list
         if wager_stakes:
             job['wager_stakes'] = wager_stakes
         if interrupt_context:
@@ -9002,6 +9085,7 @@ def retry(service,key,body):
                 'cluster_batch': copy.deepcopy(job.get('cluster_batch') or {}),
                 'cluster_seal_playback': copy.deepcopy(job.get('cluster_seal_playback')) if isinstance(job.get('cluster_seal_playback'), dict) else None,
                 'wager_stakes': copy.deepcopy(job.get('wager_stakes')) if isinstance(job.get('wager_stakes'), dict) else None,
+                **({'wager_verdicts': copy.deepcopy(job['wager_verdicts'])} if isinstance(job.get('wager_verdicts'), list) and job.get('wager_verdicts') else {}),
                 'interrupted_by_player': bool(job.get('interrupted_by_player')),
             }
     return create(

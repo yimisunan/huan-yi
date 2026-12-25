@@ -4398,6 +4398,7 @@ class StoryService:
                 'cluster_batch': bundle['checkpoint']['cluster_batch'],
                 'cluster_seal_playback': last_beat_pb,
                 'wager_stakes': {'biz_leverage_cost': agg_lev, 'vigor_cost': agg_vig} if (agg_lev or agg_vig) else None,
+                **({'wager_verdicts': copy.deepcopy(bundle['wager_verdicts'])} if bundle.get('wager_verdicts') else {}),
             }
             req_body = {
                 'request_id': seal_req_id,

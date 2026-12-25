@@ -301,7 +301,14 @@ def build_wager_preview(
     # Determine base success score (0..100) cleanly from real stats
     score = 52
     score += max(-10, min(14, (charm - 70) // 2))
+    privacy_w = str(intl.get('privacy') or 'open_public')
+    eff_ctrl_w = 0
+    ctrl_mod_w = 0
     if target:
+        raw_ctrl_w = _int_stat(intl.get('control'), target, save_store.DEFAULT_HEROINE_CONTROL.get(target, -30))
+        eff_ctrl_w = max(-100, raw_ctrl_w - 25) if privacy_w in ('open_public', 'semi_open') else raw_ctrl_w
+        ctrl_mod_w = max(-8, min(10, eff_ctrl_w // 10))
+        score += ctrl_mod_w
         score += max(-12, min(14, (affection - 55) // 3))
         if depravity <= 48:
             score += depravity // 4
@@ -341,8 +348,13 @@ def build_wager_preview(
     if trig['primary'] == 'vigilance_evade':
         score -= max(0, (max_vig - 40) // 3)
         score += min(10, biz // 10)
-    if trig['primary'] == 'high_stakes_play':
+    elif trig['primary'] == 'high_stakes_play':
         score += min(10, biz // 8)
+    elif trig['primary'] in ('bold_push', 'defense_breach'):
+        if biz >= 80:
+            score += 5
+        elif biz >= 60:
+            score += 3
 
     # Legal stakes strictly verified against real state minus provisional cluster exposure
     eff_leverage = max(0, _int_stat(intel, 'leverage_charges', 0) - prov_lev)
@@ -367,6 +379,13 @@ def build_wager_preview(
             'label': '压欲控场施压（-6 耐力）',
             'bonus': 10,
             'cost_note': f'欲火 {host_desire} · 控欲边缘专属',
+        })
+    if charm >= 85 and vigor >= 15 and trig['primary'] in ('bold_push', 'defense_breach'):
+        available_stakes.append({
+            'id': 'charm_aura_push',
+            'label': '磁吸气场压阵（-3 耐力）',
+            'bonus': 8,
+            'cost_note': f'魅力 {charm} · 压迫破防专属',
         })
     keepsakes = intl.get('keepsakes') if isinstance(intl.get('keepsakes'), list) else []
     target_ks = [k for k in keepsakes if isinstance(k, dict) and not k.get('sealed') and target and k.get('owner') == target]
@@ -415,6 +434,8 @@ def build_wager_preview(
         'primary_label': trig['primary_label'],
         'reasons': trig['reasons'],
         'target': target,
+        'effective_control': eff_ctrl_w,
+        'control_mod': ctrl_mod_w,
         'effective_score': eff_score,
         'tilt_deg': tilt_deg,
         'odds': {
@@ -480,7 +501,11 @@ def roll_wager_ticket(
     stakes_committed = {
         'ids': list(preview['selected_stakes']),
         'biz_leverage_cost': 1 if 'biz_leverage' in preview['selected_stakes'] else 0,
-        'vigor_cost': (8 if 'vigor_push' in preview['selected_stakes'] else 0) + (6 if 'desire_edge_push' in preview['selected_stakes'] else 0),
+        'vigor_cost': (
+            (8 if 'vigor_push' in preview['selected_stakes'] else 0)
+            + (6 if 'desire_edge_push' in preview['selected_stakes'] else 0)
+            + (3 if 'charm_aura_push' in preview['selected_stakes'] else 0)
+        ),
     }
     ticket = {
         'wager_id': wager_id,

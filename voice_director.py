@@ -568,6 +568,68 @@ def build_heroine_stamina_voice_tiers(
     return out
 
 
+def build_heroine_control_voice_tiers(
+    panels,
+    intimate: dict | None = None,
+    cast: list[str] | tuple[str, ...] | None = None,
+    *,
+    intimate_active: bool = False,
+    privacy: str = 'open_public',
+) -> dict[str, dict]:
+    """Build dynamic power-balance voice cues (dominated_yield >=+45 / tug_of_war [-20,+20]); strictly silent at stamina <= 35; zero digits."""
+    panel_map: dict[str, dict] = {}
+    if isinstance(panels, dict):
+        panel_map = {k: v for k, v in panels.items() if isinstance(v, dict)}
+    elif isinstance(panels, list):
+        for line in panels:
+            if not isinstance(line, str):
+                continue
+            m_nm = re.match(r'^\[([^\]]+)\]', line.strip())
+            if not m_nm:
+                continue
+            m_st = re.search(r'体力\s*(-?\d+)', line)
+            panel_map[m_nm.group(1)] = {'体力': int(m_st.group(1)) if m_st else 100}
+    intl = intimate if isinstance(intimate, dict) else {}
+    cast_list = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
+    priv_now = str(privacy or intl.get('privacy') or 'open_public')
+    scene_on = bool(intimate_active or intl.get('scene_active') or priv_now == 'locked_private')
+    if not scene_on:
+        return {}
+    ctrl_map = intl.get('control') if isinstance(intl.get('control'), dict) else {}
+    defaults = {'沈知韫': -60, '徐念薇': -35, '苏婉青': -15}
+    dom_cues = {
+        '沈知韫': '高位倒错臣服：强端女董事长威仪却在节奏完全受制时藏不住低哑微颤与压抑低喘（绝对忠于原词）',
+        '苏婉青': '高位倒错臣服：卸下防线后的柔顺依附感，声线湿软贴近、尾音带细碎轻颤与乖顺喘息（绝对忠于原词）',
+        '徐念薇': '高位倒错臣服：骄傲防线被拿捏时的清醒羞耻反差，咬唇绷紧却溢出一丝低哑失守吸气（绝对忠于原词）',
+    }
+    tug_cues = {
+        '沈知韫': '危险拉锯争锋：嘴上试图稳住长辈与掌舵威严，语速微顿间透出被步步逼近的紧绷气音（绝对忠于原词）',
+        '苏婉青': '危险拉锯争锋：礼数防线与隐秘动摇剧烈拉扯，句尾微颤带慌乱换气与克制吞咽声（绝对忠于原词）',
+        '徐念薇': '危险拉锯争锋：冷眼硬撑不肯示弱，字句偏冷紧绷却在停顿处露出一线轻颤气音（绝对忠于原词）',
+    }
+    out: dict[str, dict] = {}
+    for h in cast_list:
+        row = panel_map.get(h)
+        if not isinstance(row, dict):
+            continue
+        try:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+        except (TypeError, ValueError):
+            sta = 100
+        if sta <= 35:
+            continue
+        try:
+            raw_c = int(ctrl_map.get(h, defaults.get(h, -30)) if ctrl_map.get(h) is not None else defaults.get(h, -30))
+        except (TypeError, ValueError):
+            raw_c = defaults.get(h, -30)
+        eff_c = max(-100, raw_c - 25) if priv_now in ('open_public', 'semi_open') else raw_c
+        if eff_c >= 45:
+            out[h] = {'tier': 'dominated_yield', 'cue': dom_cues.get(h, '高位倒错臣服：受制压抑低喘与微颤尾音（绝对忠于原词）')}
+        elif -20 <= eff_c <= 20:
+            out[h] = {'tier': 'tug_of_war', 'cue': tug_cues.get(h, '危险拉锯争锋：嘴硬紧绷间带克制气音（绝对忠于原词）')}
+    return out
+
+
 def should_run_voice_director(
     mode: object,
     *,
@@ -582,6 +644,7 @@ def should_run_voice_director(
     creampie_tiers: dict[str, dict] | None = None,
     body_dev_tiers: dict[str, dict] | None = None,
     stamina_tiers: dict[str, dict] | None = None,
+    control_tiers: dict[str, dict] | None = None,
 ) -> bool:
     eff_mode = normalize_mode(mode, default='off')
     if eff_mode == 'off':
@@ -632,7 +695,12 @@ def should_run_voice_director(
         and stamina_tiers
         and any((stamina_tiers.get(sp) or {}).get('tier') == 'languor_breath' for sp in speakers)
     )
-    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or detect_high_tension_messages(messages))
+    control_speaker = bool(
+        isinstance(control_tiers, dict)
+        and control_tiers
+        and any((control_tiers.get(sp) or {}).get('tier') in ('dominated_yield', 'tug_of_war') for sp in speakers)
+    )
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or control_speaker or detect_high_tension_messages(messages))
 
 
 def _tier_directive_card(tier: str, tts_model: str) -> str:
@@ -736,6 +804,7 @@ def build_voice_director_prompt(
     creampie_tiers: dict[str, dict] | None = None,
     body_dev_tiers: dict[str, dict] | None = None,
     stamina_tiers: dict[str, dict] | None = None,
+    control_tiers: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
     eff_tier = normalize_tier(tier, default='free')
@@ -889,6 +958,14 @@ def build_voice_director_prompt(
         }
         if sta_cues:
             user_obj['stamina_cues'] = sta_cues
+    if isinstance(control_tiers, dict) and control_tiers:
+        ctrl_cues = {
+            h: str((control_tiers.get(h) or {}).get('cue') or '')
+            for h in present_heroines
+            if isinstance(control_tiers.get(h), dict) and (control_tiers.get(h) or {}).get('cue')
+        }
+        if ctrl_cues:
+            user_obj['control_cues'] = ctrl_cues
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 

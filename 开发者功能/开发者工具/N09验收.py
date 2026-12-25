@@ -47,7 +47,8 @@ def run(root):
     for n in (67,68,74,75,84,85,94,95,99,100,101):
         host['魅力']=min(100,n);o=opts();tier=engine.charm_tier_info(n)
         assert tier['tier']==sum(n>=t for t in (68,75,85,95)) and tier['can_save']==(n>=100)
-        assert tier['orgasm_mult_bonus']==0 and tier['release_vigor_cost']==12 and 'ask' in o
+        exp_org_bonus = 0.09 if n>=95 else (0.06 if n>=85 else (0.03 if n>=75 else 0.0))
+        assert abs(tier['orgasm_mult_bonus']-exp_org_bonus)<1e-9 and tier['release_vigor_cost']==12 and 'ask' in o
         for k,t in [('retry',75),('clarify',85),('invite',95)]:assert (k in o)==(n>=t),(n,o)
     record('好',request=o['retry']);assert 'retry' not in opts()
     st['panels'][who]['被动']=2

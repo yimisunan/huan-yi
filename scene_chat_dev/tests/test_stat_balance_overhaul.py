@@ -226,7 +226,7 @@ class StatBalanceOverhaulTests(unittest.TestCase):
             {'沈知韫': [ic._event_tag('SHAME_04'), ic._event_tag('SHAME_17')]},
             ic.MEMORY_FILE, privacy='thin_wall', host_charm=95, body_acts={'沈知韫': ['foot']},
         )
-        self.assertEqual(sh_cap['沈知韫'], 41)  # -9 net (within -10 soft cap)
+        self.assertEqual(sh_cap['沈知韫'], 40)  # -10 net (clamped at -10 soft cap with Scheme B charm=95 extra drop)
 
         # 3. DS mid-band seepage (+2 at shame<55 & aff>70), visual floor +2 at shame>80, and Lv.3 DS_10 = -19 (x1.25)
         self._init_save(heroine_patch={

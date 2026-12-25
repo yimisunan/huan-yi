@@ -694,12 +694,19 @@ def evaluate_wardrobe_wear_gate(
 
     panels = (state or {}).get('panels') if isinstance(state, dict) else {}
     hp = panels.get(heroine) if isinstance(panels, dict) and isinstance(panels.get(heroine), dict) else {}
+    host_p = panels.get('系统宿主') if isinstance(panels, dict) and isinstance(panels.get('系统宿主'), dict) else {}
+    intl_w = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
     aff = int(hp.get('好感', 50) or 0)
     dep = int(hp.get('堕落', 0) or 0)
     des = int(hp.get('欲望', 0) or 0)
     shame = int(hp.get('羞耻', 100) if hp.get('羞耻') is not None else 100)
+    host_charm_w = int(host_p.get('魅力', 70) if host_p.get('魅力') is not None else 70)
     priv = str(privacy or 'open_public').strip()
     is_private = priv in ('locked_private', 'private_locked', 'private_unlocked')
+    ctrl_map_w = intl_w.get('control') if isinstance(intl_w.get('control'), dict) else {}
+    raw_ctrl_w = int(ctrl_map_w.get(heroine, save_store.DEFAULT_HEROINE_CONTROL.get(heroine, -30)) or 0)
+    eff_ctrl_w = max(-100, raw_ctrl_w - 25) if priv in ('open_public', 'semi_open') else raw_ctrl_w
+    high_aura_dom = (host_charm_w >= 85 or eff_ctrl_w >= 45)
 
     # 1. Direct 0-stamina equip gate
     direct_allowed = False
@@ -734,6 +741,12 @@ def evaluate_wardrobe_wear_gate(
         elif des >= 60 and aff >= 45 and (priv != 'open_public' or is_public_safe):
             stance = 'flustered_comply'
             stance_reason = '高欲燥热令防线微松，私下试探下耳热半推半就'
+        elif high_aura_dom and priv != 'open_public' and aff >= 45 and not (shame >= 90 and dep < 10):
+            stance = 'willing' if worn_count >= 1 else 'flustered_comply'
+            stance_reason = (
+                '在你的磁吸气场与主导压迫下难以抗拒，私密氛围中耳热失神、顺从换上'
+                if worn_count >= 1 else '在你的侵略目光与从容主导下心神微乱，私下试探下易耳热半推半就'
+            )
         else:
             stance = 'reluctant_negotiate'
             stance_reason = '觉得过于贴身越界，需先拉近距离或私下相劝'
@@ -751,9 +764,16 @@ def evaluate_wardrobe_wear_gate(
             stance = 'flustered_comply'
             stance_reason = '长期羞耻防线已大幅松动，私密独处下虽仍面薄，却已难彻底回绝'
         elif dep >= 15 or aff >= 65:
-            if priv != 'open_public' and des >= 70:
+            if priv != 'open_public' and worn_count >= 1 and host_charm_w >= 95 and eff_ctrl_w >= 45 and dep >= 25:
+                stance = 'willing'
+                stance_reason = '深渊魅影气场叠加绝对主导节奏，私密独处下她耳热失守、温顺承接复穿'
+            elif priv != 'open_public' and (des >= 70 or (worn_count >= 1 and high_aura_dom)):
                 stance = 'flustered_comply'
-                stance_reason = '高欲动摇理智防线，私密独处下羞耻拉扯却难彻底回绝'
+                stance_reason = (
+                    '在你强势主导与磁吸注视压迫下，私密复穿虽羞耻难抑却无力彻底推拒'
+                    if (worn_count >= 1 and high_aura_dom and des < 70)
+                    else '高欲动摇理智防线，私密独处下羞耻拉扯却难彻底回绝'
+                )
             else:
                 stance = 'reluctant_negotiate'
                 stance_reason = '防线仍在拉扯，面对直白要求会羞恼推拒或拖延'
@@ -3412,15 +3432,15 @@ def tick_state_buffs(
 
 CHARM_TIERS = tuple(
     dict(tier=i, min=lo, max=hi, name=name, next_at=hi+1 if hi<100 else None,
-         aff_bonus=0, violation_mitigation=0.0, deep_mitigation=0.0, shame_extra_drop=0,
-         orgasm_mult_bonus=0.0, shop_discount=disc, release_vigor_cost=12, bt_floor=70,
+         aff_bonus=0, violation_mitigation=0.0, deep_mitigation=0.0, shame_extra_drop=sh_drop,
+         orgasm_mult_bonus=org_bonus, shop_discount=disc, release_vigor_cost=12, bt_floor=bt_fl,
          brief=brief, summary=brief + (f' · 商城{disc:.0%}原价' if disc<1 else ''))
-    for i,(lo,hi,name,disc,brief) in enumerate((
-        (0,67,'朴素直接',1.0,'直接表达，听她的答复'),
-        (68,74,'清俊克制',1.0,'从容地询问她的想法'),
-        (75,84,'锋芒初显',0.90,'被打断的话题可自然重提一次'),
-        (85,94,'磁吸掌控',0.85,'可私下澄清具体误会，与二级被动共用一次'),
-        (95,100,'深渊魅影',0.85,'可请她从多项邀约中选择，满值可保存常用表达'),
+    for i,(lo,hi,name,disc,sh_drop,org_bonus,bt_fl,brief) in enumerate((
+        (0,67,'朴素直接',1.0,0,0.0,70,'直接表达，听她的答复'),
+        (68,74,'清俊克制',1.0,0,0.0,70,'从容地询问她的想法'),
+        (75,84,'锋芒初显',0.90,0,0.03,65,'近距压迫渐显（高潮倍率+3% · 破欲门槛65 · 中断话题可重提）'),
+        (85,94,'磁吸掌控',0.85,1,0.06,60,'磁吸气场压阵（高潮+6% · 降羞-1 · 破欲60 · 气场筹码/私密试探/澄清误会）'),
+        (95,100,'深渊魅影',0.85,1,0.09,55,'深渊级侵略磁力（高潮+9% · 降羞-1 · 破欲55 · 令她择姿 · 满值可存常用表达）'),
     )))
 
 BODY_DEV_LEVEL_LABELS = {0: '生涩防备', 1: '敏感初开', 2: '熟稔沉溺', 3: '彻底开发'}
@@ -4854,6 +4874,9 @@ def _compute_orgasm_mult(
     edge_release=False,
     heroine_stamina=100,
     host_endure_level=0,
+    effective_control=0,
+    privacy='open_public',
+    coercive=False,
 ):
     """Progress multiplier for accepted stimulation only."""
     des_clamped = min(100, max(0, int(eff_des or 0)))
@@ -4873,6 +4896,7 @@ def _compute_orgasm_mult(
     vigor_penalty = -0.15 if h_vig < 15 else 0.0
     h_sta_om = 100 if heroine_stamina is None else int(heroine_stamina)
     vigor_mastery_bonus = 0.04 if (h_vig >= 75 and (h_sta_om <= 55 or int(host_endure_level or 0) >= 2)) else 0.0
+    control_dom_bonus = 0.04 if (str(privacy or '') == 'locked_private' and not bool(coercive) and int(effective_control or 0) >= 45) else 0.0
     cp_n_om = int(creampie_count or 0)
     creampie_bonus = 0.12 if cp_n_om >= 12 else (0.08 if cp_n_om >= 6 else (0.05 if cp_n_om >= 3 else 0.0))
     acute_shame_bonus = 0.06 if int(acute_shame or 0) >= 40 else 0.0
@@ -4897,7 +4921,7 @@ def _compute_orgasm_mult(
         mult_cap = 1.50
     raw_mult = (
         0.6 + 0.4 * (des_clamped / 100.0) + 0.3 * (dep_clamped / 100.0)
-        + charm_info['orgasm_mult_bonus'] + dev_bonus + edge_bonus + vigor_penalty + vigor_mastery_bonus + creampie_bonus
+        + charm_info['orgasm_mult_bonus'] + dev_bonus + edge_bonus + vigor_penalty + vigor_mastery_bonus + control_dom_bonus + creampie_bonus
         + acute_shame_bonus + multi_orgasm_bonus + wetness_bonus + sig_orgasm_bonus
         + wet_sig_bonus + high_wet_core_bonus + edge_release_bonus + breakthrough_bonus
     )
@@ -4908,6 +4932,7 @@ def _compute_orgasm_mult(
         'edge_bonus': edge_bonus,
         'vigor_penalty': vigor_penalty,
         'vigor_mastery_bonus': vigor_mastery_bonus,
+        'control_dom_bonus': control_dom_bonus,
         'creampie_bonus': creampie_bonus,
         'acute_shame_bonus': acute_shame_bonus,
         'multi_orgasm_bonus': multi_orgasm_bonus,
@@ -4961,6 +4986,8 @@ def process_desire_stamina_system(
     calc_notes_out=None,
     beat_steps=1,
     host_endure_level=0,
+    control_map=None,
+    charm_bt_out=None,
 ):
     """
     语义化规则包：生理体力与欲望高潮后台计算引擎
@@ -5267,12 +5294,14 @@ def process_desire_stamina_system(
                 if new_org < before_cool_org:
                     print(f" [生理引擎] 🍃 {char_name} 非亲密自然冷却：未清算高潮 {before_cool_org}% -> {new_org}%。")
         
-        # 4. 物理刺激上限拦截 (80；高湿润/招牌+L2官能/高羞耻潮/终局堕落90+平滑穿透至 90) 与 临界突破 (100；魅力<68门限75、常规70、魅力>=75门限60；堕落>=90再降5点，底限55)
+        # 4. 物理刺激上限拦截 (80；高湿润/招牌+L2官能/高羞耻潮/终局堕落90+平滑穿透至 90) 与 临界突破 (100；魅力75/85/95分档下探至65/60/55；堕落>=90再降5点，底限50)
         bt_floor = int(charm_info.get('bt_floor', 70)) if has_charm_bt else 70
         if cur_dep >= 90:
-            bt_floor = max(55, bt_floor - 5)
+            bt_floor = max(50, bt_floor - 5)
         if has_source and has_breakthrough and (cur_des >= bt_floor or new_des >= bt_floor):
             new_des = _event_param('DS_06', 'new_des_01')
+            if has_charm_bt and isinstance(charm_bt_out, set):
+                charm_bt_out.add(char_name)
             print(f" [欲望引擎] {char_name} 触发【临界突破】，欲望强行贯穿阈值直达 100！")
             _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 触发临界突破：欲望贯穿80上限直达 100', 'positive')
         elif new_des > 80 and cur_des < 100:
@@ -5331,6 +5360,16 @@ def process_desire_stamina_system(
                 prev_climax_held and char_name in prev_climax_held
                 and not (climax_held_targets and char_name in climax_held_targets and _event_tag('DS_17') not in tags)
             )
+            _coercive_ds_tags = {
+                _event_tag('SHAME_09'), _event_tag('SHAME_11'), _event_tag('SHAME_12'),
+                _event_tag('SHAME_13'), _event_tag('SHAME_14'),
+            }
+            _is_coercive_ds = bool((set(char_shame_tags) & _coercive_ds_tags) or (_event_tag('DS_10') in tags))
+            _raw_ctrl_ds = (control_map or {}).get(char_name) if isinstance(control_map, dict) else None
+            _eff_ctrl_ds = (
+                (max(-100, int(_raw_ctrl_ds) - 25) if privacy in ('open_public', 'semi_open') else int(_raw_ctrl_ds))
+                if _raw_ctrl_ds is not None else 0
+            )
             org_mult, org_det = _compute_orgasm_mult(
                 eff_des,
                 cur_dep,
@@ -5350,8 +5389,13 @@ def process_desire_stamina_system(
                 edge_release=is_edge_rel_now,
                 heroine_stamina=cur_sta,
                 host_endure_level=host_endure_level,
+                effective_control=_eff_ctrl_ds,
+                privacy=privacy,
+                coercive=_is_coercive_ds,
             )
             mod_org_add = int(round(raw_org_add * org_mult))
+            if org_det.get('control_dom_bonus', 0) > 0:
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 你主导节奏支配加成：高潮倍率 +{org_det["control_dom_bonus"]:.2f}', 'positive')
             if bt_active and org_det.get('breakthrough_bonus', 0) > 0:
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 临界破堤涌动：高潮倍率穿透常规顶棚至 ×{org_mult:.2f}', 'positive')
             elif is_edge_rel_now and org_det.get('edge_release_bonus', 0) > 0:
@@ -5839,6 +5883,19 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
         elif clear:
             hint += '，私下安排需天平达到 +16 或堕落达到 30'
     if private and not conflict and not restrained and not ending and not profile['tipsy_active'] and energy >= 35:
+        if not crowd and not pending and host_energy > 0:
+            if host_charm >= 85:
+                offer('charm_tease', '磁吸逼视 · 压迫试探', '贴近她耳侧压低声线，以不容退让的侵略目光锁住她微红耳根与轻颤呼吸，看她还能端住几分矜持')
+            if host_charm >= 95:
+                offer('charm_command', '深渊魅影 · 令她择姿', '从容托起她微颤的下颌低声慢语，要她自己挑一个更贴近顺从的姿态承接此刻的压迫')
+            if host_biz >= 60:
+                _biz_tease_copy = {
+                    '沈知韫': ('锁门谈条件 · 权柄索赏', '反锁门扉借集团密件与掌局筹码贴近书桌，低声问这位高高在上的沈董打算拿什么私密筹码来换'),
+                    '苏婉青': ('暗护退路 · 试探索偿', '轻扣住她微凉指尖，低声点出已替她暗中掐住承邺那头的资金暗流与退路，试探她眼底压不住的依附与纵容'),
+                    '徐念薇': ('私场独揽 · 贴近掌局', '缓步逼近画架前，低声说明展事与幕后藏家皆已替她清场兜底，问她此刻退无可退还打算躲到哪里去'),
+                }.get(name)
+                if _biz_tease_copy:
+                    offer('biz_leverage_tease', _biz_tease_copy[0], _biz_tease_copy[1])
         if pregnancy_stage in ('observed', 'confirmed'):
             offer('scare_check', '陪同私密核验', '压低声音揽住她微颤的肩头，提议陪她私下核实身体状况，绝不让外人知情')
             if has_remedy_item:
@@ -9571,6 +9628,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
     # 温暖日常好感完全交由副模型依剧情如实判标（已移除后端静默暗补 +1）
     auto_climax = set()
     held_climax_out = set()
+    charm_bt_hit = set()
     acute_shame_ev = intl_now.get('acute_shame') if isinstance(intl_now.get('acute_shame'), dict) else {}
     afterglow_ev = intl_now.get('afterglow_window') if isinstance(intl_now.get('afterglow_window'), dict) else {}
     session_orgasms_ev = intl_now.get('session_orgasms') if isinstance(intl_now.get('session_orgasms'), dict) else {}
@@ -9611,6 +9669,8 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             calc_notes_out=calc_notes,
             beat_steps=beat_steps,
             host_endure_level=int(save_store.compute_host_stamina_profile(state).get('endure_level', 0) or 0),
+            control_map=intl_now.get('control'),
+            charm_bt_out=charm_bt_hit,
         ).items():
             panels.setdefault(who, {}).update({k: values[k] for k in ('欲望', '体力', '高潮')})
         climax_tag = _event_tag('DS_17')
@@ -9795,6 +9855,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         'calc_notes': calc_notes,
         'auto_climax': sorted(auto_climax),
         'held_climax': sorted(held_climax_out),
+        'charm_bt_heroines': sorted(charm_bt_hit),
         'coy_chars': sorted(coy_chars),
         'consensual_chars': sorted(consensual_chars),
     }
@@ -10461,7 +10522,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                            physiology_map=None, director_category='',
                            prev_present_actors=None, calc_notes_out=None, facts=None, beat_levels=None, interruption=None,
                            beat_buffs=None, prior_panels=None, elapsed_minutes=0, prev_washed=None, consent_map=None,
-                           beat_steps=1, climax_held_targets=None, climax_heroines=None):
+                           beat_steps=1, climax_held_targets=None, climax_heroines=None,
+                           wager_verdicts=None, charm_bt_heroines=None):
     """Deterministically advance save_state['intimate'] (privacy/stealth/attire/traces/inter_heroine/host_phys/body_dev/keepsakes/session beats & device risk)."""
     intl = state.setdefault('intimate', save_store.default_intimate())
     intl.setdefault('wardrobe', save_store.default_wardrobe())
@@ -11838,6 +11900,10 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     ac_gain += int(cocoon_ac_bonus[hname])
                 if fertile_risk_ac_bonus.get(hname):
                     ac_gain += int(fertile_risk_ac_bonus[hname])
+                _charm_bt_set_ac = {h for h in (charm_bt_heroines or ()) if h in save_store.HEROINES}
+                if hname in _charm_bt_set_ac:
+                    ac_gain += 6
+                    _append_calc_note(calc_notes_out, 'shame', hname, f'{hname} 魅力压迫破欲：瞬时羞耻反差 +6', 'positive')
                 fl_turns_ac = max((int(b.get('turns') or 0) for b in (buffs_all.get(hname) or ()) if save_store.is_fluid_lock(b)), default=0)
                 if (fl_turns_ac >= 17 and not bool((ag_map.get(hname) or {}).get('fluid_relief_grace'))
                         and priv_after in ('open_public', 'semi_open', 'thin_wall') and sleep_kind == 'none'):
@@ -11909,19 +11975,57 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         biz_ctrl_gain = 4
     aff01_ctrl = _event_tag('AFFECTION_01')
     aff02_ctrl = _event_tag('AFFECTION_02')
-    for hname in (in_room_set & set(save_store.HEROINES)):
+    sh20_ctrl = _event_tag('SHAME_20')
+    wv_list_ctrl = []
+    if isinstance(wager_verdicts, dict):
+        wv_list_ctrl = [wager_verdicts]
+    elif isinstance(wager_verdicts, (list, tuple)):
+        wv_list_ctrl = [w for w in wager_verdicts if isinstance(w, dict)]
+    room_heroines_ctrl = [h for h in (in_room_set & set(save_store.HEROINES))]
+    for hname in room_heroines_ctrl:
         cur_c = int(ctrl_map.get(hname, save_store.DEFAULT_HEROINE_CONTROL[hname]))
         pos_d = biz_ctrl_gain
         neg_d = 0
         h_s_tags = set(shame_ev.get(hname) or ())
         h_a_tags = set(aff_ev.get(hname) or ())
+        safe_ctrl_erotic = (
+            hname not in stopped
+            and not ended
+            and not h_a_tags.intersection({aff01_ctrl, aff02_ctrl})
+            and not bool(h_s_tags & coercive_shame_ia)
+        )
         # Only an actual handover changes the balance of a private interaction.
         handover = any(r['kind']=='hand_over' and r['heroine']==hname and r['occurred'] for r in facts)
-        if (handover and hname not in stopped and not ended and not h_a_tags.intersection({aff01_ctrl,aff02_ctrl})
+        if (handover and safe_ctrl_erotic
                 and intl.get('privacy')=='locked_private' and in_room_set - {'徐志北'} == {hname}
                 and panels_now[hname]['体力'] >= 35 and not tipsy_map.get(hname)
                 and not (state['npc_mind'][hname].get('relations') or {}).get('pending')):
             pos_d += 4 if panels_now[hname]['被动'] >= 3 else 3
+        for wv_item in wv_list_ctrl:
+            wv_tgt = str(wv_item.get('target') or '').strip()
+            if not wv_tgt and len(room_heroines_ctrl) == 1:
+                wv_tgt = room_heroines_ctrl[0]
+            if wv_tgt != hname:
+                continue
+            wv_out = str(wv_item.get('outcome') or '').strip()
+            if wv_out == 'crit_success' and safe_ctrl_erotic:
+                pos_d += 4
+                _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 前置天平大胜破防：权力天平主导 +4', 'positive')
+            elif wv_out == 'rebound':
+                neg_d += 3
+                _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 前置天平反噬生变：权力天平回落 -3', 'warn')
+        h_wd_tr_ctrl = collect_equipped_wardrobe_traits(state, hname)
+        if (safe_ctrl_erotic and 'collar_leash' in h_wd_tr_ctrl
+                and (hname in heroine_c_intensity or bool((body_acts or {}).get(hname)))):
+            pos_d += 2
+            _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 佩戴项圈亲密支配：权力天平主导 +2', 'positive')
+        if safe_ctrl_erotic and sh20_ctrl in h_s_tags:
+            pos_d += 4
+            _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 私密自渎被撞破把柄在握：权力天平主导 +4', 'positive')
+        if (safe_ctrl_erotic and hname in climax_h_set and hname not in ruined_climax_set
+                and int((panels_now.get(hname) or {}).get('堕落', 0) or 0) >= 60):
+            pos_d += 2
+            _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 深沉堕落合意绝顶：权力天平主导 +2', 'positive')
         oe_ctrl_bonus = int((HEROINE_PHYS_PROFILE.get(hname) or {}).get('over_edge_control_bonus') or 0)
         if hname in ruined_climax_set and hname not in stopped:
             ruined_ctrl = 3 + oe_ctrl_bonus
@@ -11930,19 +12034,12 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         elif hname in synced_climax_partners and oe_ctrl_bonus > 0 and hname not in stopped:
             pos_d += oe_ctrl_bonus
             _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 同频破防余震：权力天平主导 +{oe_ctrl_bonus}', 'positive')
-        if (hname in first_lv3_heroines and hname not in stopped
-                and not h_a_tags.intersection({aff01_ctrl, aff02_ctrl})
-                and not bool(h_s_tags & coercive_shame_ia)):
+        if (hname in first_lv3_heroines and safe_ctrl_erotic):
             pos_d += 2
             _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 部位首破极敏(Lv.3)：权力天平主导 +2', 'positive')
-        if (hname in endurance_dom_heroines and hname not in stopped
-                and not h_a_tags.intersection({aff01_ctrl, aff02_ctrl})
-                and not bool(h_s_tags & coercive_shame_ia)):
+        if (hname in endurance_dom_heroines and safe_ctrl_erotic):
             pos_d += 2
             _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 连续释放持久续航震撼：权力天平主导 +2', 'positive')
-        ctrl_boost = 1.0
-        if pos_d > 0 and ctrl_boost > 1.0:
-            pos_d = max(pos_d + 1, int(round(pos_d * ctrl_boost)))
         if aff02_ctrl in h_a_tags:
             neg_d += 12
         elif aff01_ctrl in h_a_tags:

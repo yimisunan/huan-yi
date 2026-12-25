@@ -153,7 +153,7 @@ flowchart LR
 - `channels`（8 类规范媒介通道）：`phone_msg`、`door_visit`、`object_trace`、`sensory_slip`、`third_party`、`schedule_clash`、`conversation_twist`、`offstage_ripple`。
 - `spark_matrix` & `sensual_spark_matrix`：25×25 常规生活张力火花矩阵 + 分阶段专属私密情欲张力火花矩阵（含初防安全子集 `early_actions`/`early_textures` 供新档在 Track 1 安全直通 `heroine_spark`），配 `moves.soft`（6 条）与 `moves.hard`（5 条）。
 - `offstage_clocks`：4 条角色暗钟（`CLK_XCY` / `CLK_SZY` / `CLK_XNW` / `CLK_SWQ`），每条含 `owner`、`max_segments=4`、`soft_at=3`、`k01_guard` 与 2～3 个循环阶段 `phases[{label, channel_hint, soft_omen, hard_landing}]`。
-- `beats`（**143 条**精选支点事件，含常规支点 + 5 条 NPC 自主作为事件 + 1 条 `covert_risk` 装置风控 + **15 条 `category: "sensual_hook"` 感官契机** + **91 条 `category: "erotic_accident"` 四阶香艳突发意外**，覆盖好感 75–88+、高欲、高堕落、低羞、高湿体液锁、承精险孕、部位敏点与疲惫/纵欲腿软反差支点）：单条含 `id`、`tier`（`tier1`–`tier4`）、`category`、`motif`（全部女主事件具备主题防复读标签）、`channel`、`locations[]`、`required_cast[]`、`time_slots[]`、`min_vigilance`、`min_biz`、可选生理门控与 `requires_door_catch` 防瞬移字段、`weight`、`cooldown`、`once`、`seed_to_add`、`requires_seed`、`objective_event`。
+- `beats`（**149 条**精选支点事件，含常规支点 + 5 条 NPC 自主作为事件 + 1 条 `covert_risk` 装置风控 + **15 条 `category: "sensual_hook"` 感官契机** + **97 条 `category: "erotic_accident"` 四阶香艳突发意外**，覆盖好感 75–88+、高欲、高堕落、低羞、高湿体液锁、承精险孕、部位敏点、疲惫/纵欲腿软与豪门商业权势/高魅力压场反差支点）：单条含 `id`、`tier`（`tier1`–`tier4`）、`category`、`motif`（全部女主事件具备主题防复读标签）、`channel`、`locations[]`、`required_cast[]`、`time_slots[]`、`min_vigilance`、`min_biz`、可选 `min_charm`（由 `roll_director_beat()` 强制过滤）、可选生理门控与 `requires_door_catch` 防瞬移字段、`weight`、`cooldown`、`once`、`seed_to_add`、`requires_seed`、`objective_event`。
 
 ### 2.8 `txt文件/隐秘守卫注册表.json` 与运行时纠偏缓冲（全员暗线隔离与话量预算 SSOT）
 - **权威文件**：`txt文件/隐秘守卫注册表.json`（`version: 1`），由 `story_compiler.load_secret_guard_registry()` 按 `(mtime_ns, size)` 线程安全热缓存加载：
@@ -205,6 +205,7 @@ flowchart LR
 | 字段 | 记录与读取约束 |
 |---|---|
 | `intimate.host_phys` 与三女主体力五段/软瘫派生态 | `host_phys` 保存宿主 `desire`/`climax`/`vigor`/`refractory`/`release_count`/`session_releases`/`edging_streak`；女主体力五段、亲密/余温「情欲软瘫态（`pleasure_languor`）」、高耐力持久支配（`vigor>=75`）、不应期侍奉重燃、动态 `gate_hint['体力段']` 与声演 `stamina_cues` 均由既有字段实时派生，**不抬 `SAVE_SCHEMA_VERSION`（仍 4）**。 |
+| `intimate.control`、`mechanics.charm_scene_used` 与商战/魅力派生态 | `intimate.control` 保存三女主权力天平（`-100..+100`，初始 `-60/-35/-15`），`mechanics.charm_scene_used` 追踪同场 `HOST_16` 冷却；`Zone 2` 五阶主导格局与公开 `-25` 双面反差、5 档具象魅力、去数字商业特权、`scale_wager` 双向胜率/押注反哺（单拍 `wager_verdict` 与集群 `wager_verdicts` 随 WAL `audit` 传递）、动态 `gate_hint['天平段']`/`host_gate_hint` 及声演 `control_cues` 均复用既有字段，**不抬 `SAVE_SCHEMA_VERSION`（仍 4）**。 |
 | `intimate.body_dev`、`body_feedback`、`cue_sources` | 按人物和部位区分熟练度（`0–100` · `Lv.0–3`）、反馈原话与记忆来源。撤回状态优先于历史推荐，`body_cues` 只保留有来源的项；全身敏感共鸣（`>=3` 区 `Lv.2+` 或天赋敏区+`core` 双 `Lv.3`）、`wardrobe.linked_zone` 织物增敏及 `Zone 2` 五区四阶文学演播均实时派生（不抬 Schema 版本仍 v4）；`save_store.BODY_ZONE_LABELS` 仅用于账单/档案视图，主模型上下文一律经 `_BODY_ZONE_PROSE_LABELS` 自然解剖词渲染。 |
 | `buffs.host`、`actors`、`zones` | 分别保存宿主、人物和区域效果。按 `effect_id` 归类，同类效果仍保留各自的来源、覆盖条件和剩余时长。`normalize_buff_entry()` 保留特化 `modifier` 白名单（`sensory` 下的 `blindfold`/`wine`，以及生理闭环的 `invisible_cocoon`/`scare_remedy`），不抬 Schema 版本。 |
 | `mechanics.passive_events`、`host_opportunities`、`visits` | 分别登记被动使用依据、材料核验和人物回访。只按白名单保留有效记录，界面从中推导可用提议。 |
