@@ -5730,7 +5730,8 @@ def build_gate_hint(state, names, *, runtime=None):
         max_bd_lv_gh = max((ic.body_dev_level(_safe_int(h_bd_gh.get(_z), 0)) for _z in save_store.BODY_ZONES), default=0)
         bd_seg = '极敏' if max_bd_lv_gh >= 3 else ('开敏' if max_bd_lv_gh >= 1 else '生涩')
         raw_ctrl_gh = _safe_int(ctrl_map_gh.get(name), save_store.DEFAULT_HEROINE_CONTROL.get(name, -30))
-        eff_ctrl_gh = max(-100, raw_ctrl_gh - 25) if priv_gh in ('open_public', 'semi_open') else raw_ctrl_gh
+        _pub_pen_gh = 18 if 'social_insight' in set((mech_gh.get('host_skills') or ())) else 25
+        eff_ctrl_gh = max(-100, raw_ctrl_gh - _pub_pen_gh) if priv_gh in ('open_public', 'semi_open') else raw_ctrl_gh
         ctrl_seg = (
             '她稳占上位' if eff_ctrl_gh <= -45 else (
                 '她略占主导' if eff_ctrl_gh <= -16 else (
@@ -5952,7 +5953,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             '暗线穿帮对照unlocked_secrets（INTEL-001=深圳走账/沈,INTEL-002=眼线/苏,INTEL-003=并购漏洞/承邺,SECRET-XNW-PAINTING=蒙布旧画/念薇）记"secret_premature_leak:<角色>:<≤24字>"（知情者自身[T:]不算穿帮）。\n'
             '10. 任务续接与道具增量：仅context.cost_preview.kind=="action"且(context.tasks.current空或status=="已完成")时，'
             '据task_whitelist_current续接1新任务入resolution.task：'
-            '{"title":"短标题","target":"系统宿主|沈知韫|徐念薇|苏婉青","attr":"宿主积分/经验值/商业嗅觉/体力，女主好感/堕落/羞耻","value":见task_caps合规正整数,"tier":"small|medium|large","item_name":"2~10字实物名词","item_desc":"10~40字外观说明"}；否则""。禁凑任务。'
+            '{"title":"短标题","target":"系统宿主|沈知韫|徐念薇|苏婉青","attr":"宿主积分/经验值/商业嗅觉/体力，女主好感/堕落/羞耻","value":按task_caps的非负整数,"tier":"small|medium|large","item_name":"2~10字实物名词","item_desc":"10~40字外观说明"}；否则""。禁凑任务。'
             '凡由operation执行的道具（含batch_item_actions）后端自动扣减交付，items严禁重复consume/archive；无资格禁add，余写[]；确需登记填{"entry":{"name":"名","action":"add|consume|archive",...},"evidence":"正文子串"}。\n'
             '11. 商业情报：正文明确亮牌动用held_intel时填resolution.intel_used={"id":"INTEL-00X","target":"合法对象","evidence":"正文子串"}，否则省略或""。\n'
             '12. 活体世界回响：仅action填resolution.director_echo（无变化省略/""）：'

@@ -234,6 +234,8 @@ def build_wager_preview(
     selected_stakes: list[str] | None = None,
     provisional_vigor_used: int | None = None,
     provisional_leverage_used: int | None = None,
+    provisional_points_used: int | None = None,
+    provisional_focus_used: bool | None = None,
     root: Path | str | None = None,
     save_epoch: str | None = None,
 ) -> dict:
@@ -248,7 +250,12 @@ def build_wager_preview(
     if not trig['triggered']:
         return {'triggered': False, 'reasons': []}
 
-    if (provisional_vigor_used is None or provisional_leverage_used is None) and root is not None:
+    if (
+        provisional_vigor_used is None
+        or provisional_leverage_used is None
+        or provisional_points_used is None
+        or provisional_focus_used is None
+    ) and root is not None:
         try:
             import scene_cluster as scluster
             cl = scluster.load_cluster(root, save_epoch=save_epoch)
@@ -256,10 +263,16 @@ def build_wager_preview(
                 provisional_vigor_used = int(cl.get('provisional_vigor_used') or 0)
             if provisional_leverage_used is None:
                 provisional_leverage_used = int(cl.get('provisional_leverage_used') or 0)
+            if provisional_points_used is None:
+                provisional_points_used = int(cl.get('provisional_points_used') or 0)
+            if provisional_focus_used is None:
+                provisional_focus_used = bool(cl.get('provisional_focus_used'))
         except Exception:
             pass
     prov_vig = max(0, int(provisional_vigor_used or 0))
     prov_lev = max(0, int(provisional_leverage_used or 0))
+    prov_pts = max(0, int(provisional_points_used or 0))
+    prov_focus = bool(provisional_focus_used)
 
     panels = state.get('panels') if isinstance(state.get('panels'), dict) else {}
     host = panels.get('系统宿主') or {}
@@ -271,7 +284,7 @@ def build_wager_preview(
 
     charm = _int_stat(host, '魅力', 70)
     biz = _int_stat(host, '商业嗅觉', 0)
-    host_pts_w = max(0, _int_stat(host, '积分', 0))
+    host_pts_w = max(0, _int_stat(host, '积分', 0) - prov_pts)
     mech_w = state.get('mechanics') if isinstance(state.get('mechanics'), dict) else {}
     temper_w = save_store.normalize_abyss_temper(mech_w.get('abyss_temper'))
     host_skills_w = set(mech_w.get('host_skills') or ())
@@ -425,7 +438,7 @@ def build_wager_preview(
             'bonus': 10,
             'cost_note': f'当前积分 {host_pts_w} · 大胜额外稳场压制',
         })
-    if temper_w.get('focus_wager_ready'):
+    if temper_w.get('focus_wager_ready') and not prov_focus:
         available_stakes.append({
             'id': 'abyss_temper_focus',
             'label': '深渊淬炼 · 心智锚点',
@@ -529,6 +542,8 @@ def roll_wager_ticket(
     selected_stakes: list[str] | None = None,
     provisional_vigor_used: int | None = None,
     provisional_leverage_used: int | None = None,
+    provisional_points_used: int | None = None,
+    provisional_focus_used: bool | None = None,
 ) -> dict:
     """Server-authoritative roll producing a single-use, tamper-proof wager ticket."""
     preview = build_wager_preview(
@@ -540,6 +555,8 @@ def roll_wager_ticket(
         selected_stakes=selected_stakes,
         provisional_vigor_used=provisional_vigor_used,
         provisional_leverage_used=provisional_leverage_used,
+        provisional_points_used=provisional_points_used,
+        provisional_focus_used=provisional_focus_used,
         root=root,
         save_epoch=save_epoch,
     )
@@ -549,6 +566,21 @@ def roll_wager_ticket(
     for sid in (selected_stakes or []):
         if sid not in valid_ids:
             raise ValueError(f'押注筹码无效或未持有：{sid}')
+
+    # Anti-reroll lock: return existing unconsumed, non-expired ticket for the same (save_epoch, base_revision, action_sig)
+    store = _load_tickets(root)
+    now_ts = time.time()
+    for existing_t in (store.get('tickets') or {}).values():
+        if not isinstance(existing_t, dict) or existing_t.get('consumed'):
+            continue
+        if now_ts - float(existing_t.get('created_at') or 0) > TICKET_TTL_SECONDS:
+            continue
+        if (
+            str(existing_t.get('save_epoch')) == str(save_epoch)
+            and str(existing_t.get('base_revision')) == str(base_revision)
+            and str(existing_t.get('action_sig')) == str(action_sig)
+        ):
+            return copy.deepcopy(existing_t)
 
     odds = preview['odds']
     roll_val = secrets.randbelow(100) + 1  # 1..100
@@ -563,13 +595,22 @@ def roll_wager_ticket(
 
     meta = OUTCOME_META[outcome]
     wager_id = 'wgr-' + secrets.token_hex(8)
-    _vp_ticket = 'vitality_pacing' in set((((state or {}).get('mechanics') or {}).get('host_skills') or ()))
+    _mech_t = (state or {}).get('mechanics') if isinstance((state or {}).get('mechanics'), dict) else {}
+    _vp_ticket = 'vitality_pacing' in set(_mech_t.get('host_skills') or ())
     _vp_cost_ticket = 6 if _vp_ticket else 8
+    _spec_t = _mech_t.get('specializations') if isinstance(_mech_t.get('specializations'), dict) else {}
+    _trial_spec_t = str(_spec_t.get('trial') or '').strip()
+    _consume_trial_t = bool(
+        _trial_spec_t in ('compare', 'swap')
+        and not _spec_t.get('used')
+        and f'spec_{_trial_spec_t}' in preview['selected_stakes']
+    )
     stakes_committed = {
         'ids': list(preview['selected_stakes']),
         'biz_leverage_cost': 1 if 'biz_leverage' in preview['selected_stakes'] else 0,
         'points_cost': 20 if 'points_bribe' in preview['selected_stakes'] else 0,
         'consume_focus_wager': bool('abyss_temper_focus' in preview['selected_stakes']),
+        'consume_trial_spec': _consume_trial_t,
         'vigor_cost': (
             (_vp_cost_ticket if 'vigor_push' in preview['selected_stakes'] else 0)
             + (6 if 'desire_edge_push' in preview['selected_stakes'] else 0)
@@ -592,9 +633,8 @@ def roll_wager_ticket(
         'narrative_directive': meta['directive'],
         'stakes_committed': stakes_committed,
         'consumed': False,
-        'created_at': time.time(),
+        'created_at': now_ts,
     }
-    store = _load_tickets(root)
     store['tickets'][wager_id] = ticket
     _save_tickets(root, store)
     return copy.deepcopy(ticket)
@@ -678,7 +718,7 @@ def consume_wager_ticket(
 
 def apply_wager_stakes_to_state(state: dict, stakes_committed: dict | None) -> dict:
     """Deduct committed stakes (biz_leverage / vigor / points / abyss_temper focus) deterministically from save_state."""
-    applied = {'biz_leverage_deducted': 0, 'vigor_deducted': 0, 'points_deducted': 0, 'focus_wager_consumed': False}
+    applied = {'biz_leverage_deducted': 0, 'vigor_deducted': 0, 'points_deducted': 0, 'focus_wager_consumed': False, 'trial_spec_consumed': False}
     if not isinstance(stakes_committed, dict):
         return applied
     lev_cost = max(0, int(stakes_committed.get('biz_leverage_cost') or 0))
@@ -710,6 +750,12 @@ def apply_wager_stakes_to_state(state: dict, stakes_committed: dict | None) -> d
             temper['focus_wager_ready'] = False
             mech['abyss_temper'] = temper
             applied['focus_wager_consumed'] = True
+    if stakes_committed.get('consume_trial_spec'):
+        mech = state.setdefault('mechanics', save_store.default_mechanics())
+        spec = mech.get('specializations')
+        if isinstance(spec, dict) and spec.get('trial') and not spec.get('used'):
+            spec['used'] = True
+            applied['trial_spec_consumed'] = True
     return applied
 
 
@@ -737,3 +783,8 @@ def refund_wager_stakes_to_state(state: dict, applied: dict | None) -> None:
         temper = save_store.normalize_abyss_temper(mech.get('abyss_temper'))
         temper['focus_wager_ready'] = True
         mech['abyss_temper'] = temper
+    if applied.get('trial_spec_consumed'):
+        mech = state.setdefault('mechanics', save_store.default_mechanics())
+        spec = mech.get('specializations')
+        if isinstance(spec, dict) and spec.get('trial'):
+            spec.pop('used', None)

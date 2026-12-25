@@ -490,7 +490,8 @@ def _validate(root, request, files, allow_panel_override):
               {'title', 'target', 'attr', 'value', 'tier', 'item_desc'})
         for key in ('title', 'target', 'attr', 'tier', 'item_desc'):
             _text(task[key], 'task_issue.' + key)
-        _integer(task['value'], 'task.value', 1)
+        _task_min_val = 0 if task.get('attr') == '羞耻' else 1
+        _integer(task['value'], 'task.value', _task_min_val)
         if task['target'] not in engine.TASK_WHITELIST or task['attr'] not in engine.TASK_WHITELIST[task['target']] or task['tier'] not in engine.TASK_REWARDS:
             raise RoundError('任务目标、属性或奖励档位非法')
         task_state = engine._parse_task_block(content)

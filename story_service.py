@@ -1032,6 +1032,39 @@ class StoryService:
                 eff_agy_bin = agy_w.resolve_agy_bin(str((cfg.get('primary') or {}).get('agy_bin') or 'agy'))
             except Exception as exc:
                 raise rr.RoundError(f'语音导演通道需要本地 agy 可执行文件：{exc}') from exc
+        vd_rt_kwargs = {}
+        try:
+            with self.store._locked():
+                rt_files = self.store._files()
+                rt_bundle, _, rt_recent = save_store.load_bundle(self.root, rt_files)
+                rt_view = ir.view(self.store)
+            rt_cast = [str(m.get('speaker') or '') for m in target_msgs if isinstance(m, dict) and m.get('kind') == 'dialogue']
+            rt_cast = list(dict.fromkeys([c for c in rt_cast if c in save_store.HEROINES] + list(rt_view.get('cast') or ())))
+            rt_intl = rt_view.get('intimate') if isinstance(rt_view.get('intimate'), dict) else (rt_bundle.get('intimate') or {})
+            rt_priv = str(rt_intl.get('privacy') or 'open_public')
+            rt_int_act = bool(intimate_level > 0 or rt_intl.get('scene_active'))
+            rt_panels = rt_bundle.get('panels') or rt_view.get('panels')
+            rt_buffs = rt_bundle.get('buffs') or rt_view.get('buffs')
+            rt_phys = rt_view.get('physiology')
+            rt_vig = rt_bundle.get('vigilance') or rt_view.get('vigilance')
+            rt_skills = set((rt_bundle.get('mechanics') or {}).get('host_skills') or ())
+            rt_eng = rr._engine(self.root, self.root)
+            vd_rt_kwargs = {
+                'recent_tags': vd.extract_recent_repeated_tags((rt_recent or {}).get('segments') or ()),
+                'desire_tiers': vd.build_heroine_desire_voice_tiers(rt_panels, rt_cast),
+                'depravity_tiers': vd.build_heroine_depravity_voice_tiers(rt_panels, rt_cast, privacy=rt_priv, intimate_active=rt_int_act),
+                'shame_tiers': vd.build_heroine_shame_voice_tiers(rt_panels, rt_cast, acute_shame_map=rt_intl.get('acute_shame'), intimate_active=rt_int_act),
+                'orgasm_tiers': vd.build_heroine_orgasm_voice_tiers(rt_panels, rt_intl, rt_cast, intimate_active=rt_int_act),
+                'creampie_tiers': vd.build_heroine_creampie_voice_tiers(rt_panels, rt_buffs, rt_phys, rt_cast, privacy=rt_priv),
+                'body_dev_tiers': vd.build_heroine_body_dev_voice_tiers(rt_panels, rt_intl, rt_cast, intimate_active=rt_int_act, privacy=rt_priv),
+                'stamina_tiers': vd.build_heroine_stamina_voice_tiers(rt_panels, rt_intl, rt_cast, intimate_active=rt_int_act),
+                'control_tiers': vd.build_heroine_control_voice_tiers(rt_panels, rt_intl, rt_cast, intimate_active=rt_int_act, privacy=rt_priv, has_social_insight=('social_insight' in rt_skills)),
+                'vigilance_tiers': vd.build_heroine_vigilance_voice_tiers(rt_panels, rt_vig, rt_intl, rt_cast, location=str(rt_view.get('location') or ''), intimate_active=rt_int_act),
+                'item_tiers': vd.build_heroine_item_voice_tiers(rt_panels, rt_buffs, rt_intl, rt_cast, wardrobe_traits={h: rt_eng.collect_equipped_wardrobe_traits(rt_bundle, h) for h in save_store.HEROINES}),
+                'cycle_tiers': vd.build_heroine_cycle_voice_tiers(rt_panels, rt_phys, rt_intl, rt_cast, intimate_active=rt_int_act),
+            }
+        except Exception:
+            vd_rt_kwargs = {}
         res = agy_w.run_voice_director_pass(
             cfg,
             target_msgs,
@@ -1042,6 +1075,7 @@ class StoryService:
             agy_bin=eff_agy_bin,
             force=True,
             custom_rules=story_prefs,
+            **vd_rt_kwargs,
         )
         if not res.get('ok') or msg_idx not in (res.get('accepted') or {}):
             raise rr.RoundError(f'导演精修未通过校验：{res.get("reason") or res.get("status")}')
@@ -2277,6 +2311,19 @@ class StoryService:
                         affected_zero_turn_ops.append(f"商城购买「{r['item_name']}」（-{r['price']}积分）")
                     elif r.get('kind') in ('shop_custom_list','shop_proposal','shop_dynamic_delete'):
                         affected_zero_turn_ops.append(f"货架变更「{r.get('item_name','定制商品')}」")
+                    elif r.get('kind') == 'concierge_service':
+                        affected_zero_turn_ops.append(f"黑卡私享调度「{r.get('service_name', r.get('service_id', '调度'))}」（-{r.get('price', 0)}积分）")
+                    elif r.get('kind') == 'abyss_temper':
+                        affected_zero_turn_ops.append(f"深渊淬炼「{r.get('mode', '淬炼')}」（-{r.get('cost_exp', 0)}经验）")
+                    elif r.get('kind') == 'item_combine':
+                        affected_zero_turn_ops.append(f"道具融合「{r.get('item_name', '新器物')}」")
+                    elif r.get('kind') == 'item_discard':
+                        rec_p = int(r.get('recycle_points') or 0)
+                        affected_zero_turn_ops.append(f"行囊{'拆解回收' if rec_p > 0 else '清理'}「{r.get('item_name', '道具')}」" + (f"（+{rec_p}积分）" if rec_p > 0 else ''))
+                    elif r.get('kind') == 'task_claim':
+                        affected_zero_turn_ops.append(f"领取委托奖励「{r.get('item_name', '委托赠礼')}」")
+                    elif r.get('kind') == 'item_budget_upgrade':
+                        affected_zero_turn_ops.append(f"道具恢复额度扩容至 {r.get('cap_after', '')}")
         return {
             'available': bool(latest),
             'mode': 'undo_snapshot',
@@ -4433,6 +4480,16 @@ class StoryService:
                 raise rr.RoundError('场次落印断点校验未通过，无法发起结算')
             agg_lev = sum(int((ws or {}).get('biz_leverage_cost') or 0) for ws in bundle.get('wager_stakes_list') or [])
             agg_vig = sum(int((ws or {}).get('vigor_cost') or 0) for ws in bundle.get('wager_stakes_list') or [])
+            agg_pts = sum(int((ws or {}).get('points_cost') or 0) for ws in bundle.get('wager_stakes_list') or [])
+            agg_focus = any(bool((ws or {}).get('consume_focus_wager')) for ws in bundle.get('wager_stakes_list') or [])
+            agg_trial_spec = any(bool((ws or {}).get('consume_trial_spec')) for ws in bundle.get('wager_stakes_list') or [])
+            seal_stakes = {
+                'biz_leverage_cost': agg_lev,
+                'vigor_cost': agg_vig,
+                'points_cost': agg_pts,
+                'consume_focus_wager': agg_focus,
+                'consume_trial_spec': agg_trial_spec,
+            } if (agg_lev or agg_vig or agg_pts or agg_focus or agg_trial_spec) else None
             seal_meta = {
                 'reason': reason,
                 'cluster_seal': True,
@@ -4441,7 +4498,7 @@ class StoryService:
                 'provisional_vigor_used': bundle['total_provisional_vigor'],
                 'cluster_batch': bundle['checkpoint']['cluster_batch'],
                 'cluster_seal_playback': last_beat_pb,
-                'wager_stakes': {'biz_leverage_cost': agg_lev, 'vigor_cost': agg_vig} if (agg_lev or agg_vig) else None,
+                'wager_stakes': seal_stakes,
                 **({'wager_verdicts': copy.deepcopy(bundle['wager_verdicts'])} if bundle.get('wager_verdicts') else {}),
             }
             req_body = {
@@ -5270,6 +5327,8 @@ class StoryService:
                 selected_stakes=body.get('selected_stakes') if isinstance(body.get('selected_stakes'), list) else None,
                 provisional_vigor_used=int(cl.get('provisional_vigor_used') or 0),
                 provisional_leverage_used=int(cl.get('provisional_leverage_used') or 0),
+                provisional_points_used=int(cl.get('provisional_points_used') or 0),
+                provisional_focus_used=bool(cl.get('provisional_focus_used')),
             )
 
     def wager_roll(self, body):
@@ -5313,6 +5372,8 @@ class StoryService:
                     selected_stakes=body.get('selected_stakes') if isinstance(body.get('selected_stakes'), list) else None,
                     provisional_vigor_used=int(cl.get('provisional_vigor_used') or 0),
                     provisional_leverage_used=int(cl.get('provisional_leverage_used') or 0),
+                    provisional_points_used=int(cl.get('provisional_points_used') or 0),
+                    provisional_focus_used=bool(cl.get('provisional_focus_used')),
                 )
             except ValueError as exc:
                 raise rr.RoundError(str(exc)) from exc

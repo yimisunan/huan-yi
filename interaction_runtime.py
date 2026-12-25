@@ -920,7 +920,11 @@ def project_physiology(effective_state, bundle_state, cast):
         public = 'none' if 'none' in statuses else ('observed' if 'observed' in statuses else 'confirmed')
         slot = effective_state['physiology'][h]
         slot['pregnancy_stage'] = public
-        if public != 'confirmed' and slot.get('cycle_phase') == '孕期停经':
+        if public != 'confirmed' and (
+            public == 'observed'
+            or slot.get('cycle_phase') == '孕期停经'
+            or bool(((bundle_state.get('panels') or {}).get(h) or {}).get('怀孕'))
+        ):
             slot.update(
                 cycle_phase='', hormone_phase='', hormone_short_tag='', hormone_hint='',
                 cycle_day=0, days_to_ovulation=0, days_to_next_phase=0, next_hormone_phase='',
@@ -1280,6 +1284,7 @@ def view(store, files=None):
         hpanel = panels_dict.get(hname) or {}
         stage = save_store.physiology_status(bundle_state,hname,'徐志北')
         is_preg = stage == 'confirmed'
+        is_obs_scare = (stage == 'observed')
         c_detail = engine.determine_cycle_detail(hname, cur_day) if hasattr(engine, 'determine_cycle_detail') else {'phase': engine.determine_cycle_phase(hname, cur_day), 'hormone_phase': '', 'short_tag': '', 'hint': ''}
         c_fc = engine.cycle_forecast_info(hname, cur_day) if hasattr(engine, 'cycle_forecast_info') else {'cycle_day': 0, 'days_to_ovulation': 0, 'days_to_next_phase': 0, 'next_hormone_phase': ''}
         c_phase = c_detail.get('phase') or engine.determine_cycle_phase(hname, cur_day)
@@ -1293,14 +1298,14 @@ def view(store, files=None):
         ag_grace_v = bool(ag_turns_v > 0 and ag_entry_v.get('fluid_relief_grace'))
         ac_val_v = max(0, int(ac_map_v.get(hname, 0) or 0))
         physiology[hname] = {
-            'cycle_phase': '孕期停经' if is_preg else c_phase,
-            'hormone_phase': '孕期停经' if is_preg else str(c_detail.get('hormone_phase') or ''),
-            'hormone_short_tag': '孕期' if is_preg else str(c_detail.get('short_tag') or ''),
-            'hormone_hint': '' if is_preg else str(c_detail.get('hint') or ''),
-            'cycle_day': 0 if is_preg else int(c_fc.get('cycle_day') or 0),
-            'days_to_ovulation': 0 if is_preg else int(c_fc.get('days_to_ovulation') or 0),
-            'days_to_next_phase': 0 if is_preg else int(c_fc.get('days_to_next_phase') or 0),
-            'next_hormone_phase': '' if is_preg else str(c_fc.get('next_hormone_phase') or ''),
+            'cycle_phase': '孕期停经' if is_preg else ('' if is_obs_scare else c_phase),
+            'hormone_phase': '孕期停经' if is_preg else ('' if is_obs_scare else str(c_detail.get('hormone_phase') or '')),
+            'hormone_short_tag': '孕期' if is_preg else ('经期推迟' if is_obs_scare else str(c_detail.get('short_tag') or '')),
+            'hormone_hint': '' if is_preg else ('生理节律推迟未至，暂不可按常规周期推算；宜私下核验或善后' if is_obs_scare else str(c_detail.get('hint') or '')),
+            'cycle_day': 0 if (is_preg or is_obs_scare) else int(c_fc.get('cycle_day') or 0),
+            'days_to_ovulation': 0 if (is_preg or is_obs_scare) else int(c_fc.get('days_to_ovulation') or 0),
+            'days_to_next_phase': 0 if (is_preg or is_obs_scare) else int(c_fc.get('days_to_next_phase') or 0),
+            'next_hormone_phase': '' if (is_preg or is_obs_scare) else str(c_fc.get('next_hormone_phase') or ''),
             'red_ginseng_active': bool(engine.has_active_red_ginseng_buff(bundle_state, hname)) if hasattr(engine, 'has_active_red_ginseng_buff') else False,
             'afterglow_turns': ag_turns_v,
             'satiated': ag_grace_v,
@@ -3408,7 +3413,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         'counters': copy.deepcopy(bundle_state.get('counters') or {}),
         'remote_vitals_targets': list(scenario.get('remote_vitals_targets') or []),
         'mechanics': {k:copy.deepcopy(v) for k,v in bundle_state['mechanics'].items()
-                      if k not in ('visits','passive_events','achievements','specializations','physiology_history','physiology_seed','pregnancy_latent_until','host_opportunities')},
+                      if k not in ('visits','passive_events','physiology_history','physiology_seed','pregnancy_latent_until','host_opportunities')},
         'npc_mind': copy.deepcopy(bundle_state.get('npc_mind') or save_store.default_npc_mind()),
         'prologue_active': bool((layers_bundle or {}).get('prologue_active', False)),
     }
@@ -3768,6 +3773,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 cast,
                 intimate_active=intl_active_mat,
                 privacy=str((effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
+                has_social_insight=('social_insight' in ((bundle_state.get('mechanics') or {}).get('host_skills') or ())),
             ),
             'vigilance_tiers': vd.build_heroine_vigilance_voice_tiers(
                 bundle_state.get('panels') or effective_state.get('panels'),

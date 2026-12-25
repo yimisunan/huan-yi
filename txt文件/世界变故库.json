@@ -1091,6 +1091,7 @@
         "市中心顶层公寓"
       ],
       "required_cast": [],
+      "requires_chengye_abroad": true,
       "time_slots": [
         "afternoon",
         "evening",
@@ -5068,7 +5069,9 @@
         "徐家主宅",
         "市中心顶层公寓"
       ],
-      "required_cast": [],
+      "required_cast": [
+        "徐承邺"
+      ],
       "time_slots": [
         "any"
       ],

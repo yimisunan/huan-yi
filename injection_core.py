@@ -711,7 +711,8 @@ def evaluate_wardrobe_wear_gate(
     is_private = priv in ('locked_private', 'private_locked', 'private_unlocked')
     ctrl_map_w = intl_w.get('control') if isinstance(intl_w.get('control'), dict) else {}
     raw_ctrl_w = int(ctrl_map_w.get(heroine, save_store.DEFAULT_HEROINE_CONTROL.get(heroine, -30)) or 0)
-    eff_ctrl_w = max(-100, raw_ctrl_w - 25) if priv in ('open_public', 'semi_open') else raw_ctrl_w
+    _pub_pen_w = 18 if 'social_insight' in set((((state or {}).get('mechanics') or {}).get('host_skills') or ())) else 25
+    eff_ctrl_w = max(-100, raw_ctrl_w - _pub_pen_w) if priv in ('open_public', 'semi_open') else raw_ctrl_w
     high_aura_dom = (host_charm_w >= 85 or eff_ctrl_w >= 45)
 
     # 1. Direct 0-stamina equip gate
@@ -3014,6 +3015,7 @@ def collect_stealth_buff_flags(state, *, actor_buffs_map=None, active_cast=None,
         'zone_silence': zone_silence,
         'zone_silence_level': zone_silence_level,
         'zone_silence_names': zone_silence_names,
+        'host_blindspot': host_blindspot,
         'blindspot_levels': blindspot_levels,
         'max_blindspot_level': max_blindspot,
         'max_stealth_level': max(zone_silence_level, max_blindspot),
@@ -4586,7 +4588,8 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
             _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 禁忌潜行压迫：羞耻降幅 ×1.25', 'positive')
         _phys_sh_ent = (physiology_map or {}).get(char_name) if isinstance(physiology_map, dict) else None
         _h_hormone_sh = str((_phys_sh_ent or {}).get('hormone_phase') or '') if isinstance(_phys_sh_ent, dict) else ''
-        if (not is_pregnant) and _h_hormone_sh == '温养休整期' and bool(char_acts) and ('core' not in char_acts) and c_delta < 0:
+        _sh_coercive_tags = {_event_tag('SHAME_09'), _event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13'), _event_tag('SHAME_14')}
+        if (not is_pregnant) and current_sta > 15 and not (set(tags) & _sh_coercive_tags) and _h_hormone_sh == '温养休整期' and bool(char_acts) and ('core' not in char_acts) and c_delta < 0:
             c_delta -= 1
             print(f" [羞耻引擎] 🫖 {char_name} 处于【温养休整期】非核心温柔迂回（口/手/胸/足），防线软化额外 -1。")
             _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 温养休整期非核心侍奉：防线软化额外 -1', 'positive')
@@ -5342,9 +5345,20 @@ def process_desire_stamina_system(
             new_des += 4
             print(f" [欲望引擎] ⚡ {char_name} 处于【打断重燃窗】顺势重续，压抑燥意回涌，欲望额外 +4。")
             _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 打断重燃悸动：顺势重续欲望额外 +4', 'positive')
-        # 3.6 四相生理周期动态欲望调制（严守已孕/高墙保护，均受下方 80 平台与突破规则约束）
-        if (not is_char_preg_ds) and h_hormone_ds and not has_scene_decay and not has_sleep_reset:
-            if h_hormone_ds == '排卵高欲期' and has_source and has_active_arousal and not (cur_shame >= 90 and cur_dep < 10):
+        # 3.6 四相生理周期动态欲望调制（严守已孕/高墙/断电/非强迫保护，均受下方 80 平台与突破规则约束）
+        _ds_coercive_sh = {_event_tag('SHAME_09'), _event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13'), _event_tag('SHAME_14')}
+        _cycle_des_safe = (
+            (not is_char_preg_ds)
+            and bool(h_hormone_ds)
+            and not has_scene_decay
+            and not has_sleep_reset
+            and cur_sta > 15
+            and not (cur_shame >= 90 and cur_dep < 10)
+            and _event_tag('DS_10') not in tags
+            and not (char_shame_tags & _ds_coercive_sh)
+        )
+        if _cycle_des_safe:
+            if h_hormone_ds == '排卵高欲期' and has_source and has_active_arousal:
                 new_des += 2
                 print(f" [欲望引擎] 🔥 {char_name} 处于【排卵高欲期】潮热敏感，欲望额外 +2。")
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 排卵高欲期潮热敏感：欲望额外 +2', 'positive')
@@ -6691,7 +6705,7 @@ def has_active_red_ginseng_buff(state_or_buffs, heroine=None):
     for b in cands:
         if not isinstance(b, dict) or int(b.get('turns') or 0) <= 0:
             continue
-        if b.get('source_item_id') == 'SHOP-042':
+        if b.get('source_item_id') == 'SHOP-042' or b.get('catalog_id') == 'SHOP-042':
             return True
         dom = str(b.get('domain') or '')
         tier = str(b.get('tier') or '').upper()
@@ -7223,6 +7237,7 @@ def _apply_vigilance_tags(
     host_skills=None,
     heroine_passives=None,
     stealth_cover_buff=0,
+    clear_room_active=False,
     stealth_blindspot_map=None,
     mental_focus_buff=False,
     heroine_affs=None,
@@ -7246,6 +7261,7 @@ def _apply_vigilance_tags(
     sb_host_lv = max(0, min(2, int(stealth_cover_buff or 0)))
     sb_actor_map = stealth_blindspot_map if isinstance(stealth_blindspot_map, dict) else {}
     mental_vig_mult = 0.85 if mental_focus_buff else 1.0
+    clear_room_mult = 0.70 if clear_room_active else 1.0
     lev_suppress_budget = (14 if bool({'biz_mastery', 'biz_leverage_plus'} & h_skills_vig) else 10) if leverage_active else 0
     direct_gains = {}
     heroine_spill_sources = []
@@ -7264,7 +7280,7 @@ def _apply_vigilance_tags(
         base_reduce_budget = 15
         t_sb_lv = max(sb_host_lv, max(0, min(2, int(sb_actor_map.get(target, 0) or 0))))
         t_sb_mult = 0.50 if t_sb_lv >= 2 else (0.75 if t_sb_lv == 1 else 1.0)
-        stealth_total_mult = max(0.35, (0.75 if 'stealth_cover' in h_skills_vig else 1.0) * t_sb_mult * mental_vig_mult)
+        stealth_total_mult = max(0.30, (0.75 if 'stealth_cover' in h_skills_vig else 1.0) * t_sb_mult * mental_vig_mult * clear_room_mult)
 
         for tag in tags:
             block_reason = _vigilance_tag_block_reason(
@@ -7284,16 +7300,20 @@ def _apply_vigilance_tags(
                 add = int(prof.get("witness_gain", _event_param('VIGILANCE_01', 't_01')))
                 t["警惕"] += add
                 t["发现"] = max(t["发现"], _event_param('VIGILANCE_01', 't_02'))
+                locked = t["发现"] >= 3
                 turn_pos_gain += add
                 pos_reason_fallback = "亲眼目击异常"
             elif tag == _event_tag('VIGILANCE_02'):
                 t["发现"] = max(t["发现"], _event_param('VIGILANCE_02', 't_01'))
+                locked = t["发现"] >= 3
                 pos_reason_fallback = pos_reason_fallback or "掌握实锤物证"
             elif tag == _event_tag('VIGILANCE_03'):
                 base = _event_param('VIGILANCE_03', 't_01')
                 add = max(1, int(round(base * mult * stealth_total_mult)))
                 if t_sb_lv > 0:
                     _append_calc_note(calc_notes_out, 'stealth', target, f'{target} 隐匿法则(L{t_sb_lv})遮掩：异常行迹警惕增幅压制', 'positive')
+                if clear_room_active:
+                    _append_calc_note(calc_notes_out, 'stealth', target, f'{target} 黑卡清场掩护：异常行迹警惕增幅 ×0.7', 'positive')
                 if mental_focus_buff:
                     _append_calc_note(calc_notes_out, 'mental', target, f'{target} 心智稳场生效：异常行迹警惕增幅压制', 'positive')
                 visible_traces_t = [
@@ -7324,6 +7344,8 @@ def _apply_vigilance_tags(
                 add = max(1, int(round(base * mult * stealth_total_mult)))
                 if t_sb_lv > 0:
                     _append_calc_note(calc_notes_out, 'stealth', target, f'{target} 隐匿法则(L{t_sb_lv})遮掩：眼线汇报警惕增幅压制', 'positive')
+                if clear_room_active:
+                    _append_calc_note(calc_notes_out, 'stealth', target, f'{target} 黑卡清场掩护：眼线汇报警惕增幅 ×0.7', 'positive')
                 if mental_focus_buff:
                     _append_calc_note(calc_notes_out, 'mental', target, f'{target} 心智稳场生效：眼线汇报警惕增幅压制', 'positive')
                 if counter_intel and add > 1:
@@ -7460,6 +7482,7 @@ def process_vigilance_system(
     host_skills=None,
     heroine_passives=None,
     stealth_cover_buff=0,
+    clear_room_active=False,
     stealth_blindspot_map=None,
     mental_focus_buff=False,
     heroine_affs=None,
@@ -7513,6 +7536,7 @@ def process_vigilance_system(
         host_skills=host_skills,
         heroine_passives=heroine_passives,
         stealth_cover_buff=stealth_cover_buff,
+        clear_room_active=clear_room_active,
         stealth_blindspot_map=stealth_blindspot_map,
         mental_focus_buff=mental_focus_buff,
         heroine_affs=heroine_affs,
@@ -7632,6 +7656,8 @@ def reconcile_post_intimate_vigilance(
     present_actors=None,
     already_trace_bonus_targets=None,
     stealth_flags=None,
+    mental_focus_buff=False,
+    clear_room_active=False,
     host_skills=None,
     calc_notes_out=None,
 ):
@@ -7694,7 +7720,13 @@ def reconcile_post_intimate_vigilance(
                     if isinstance((vig_ev or {}).get(who), list) and v03_tag in vig_ev[who]:
                         continue
                     t_sb = max(host_sb, int(act_sb.get(who, 0) or 0))
-                    t_mult = max(0.35, (0.75 if 'stealth_cover' in h_skills_r else 1.0) * (0.50 if t_sb >= 2 else (0.75 if t_sb == 1 else 1.0)))
+                    t_mult = max(
+                        0.30,
+                        (0.75 if 'stealth_cover' in h_skills_r else 1.0)
+                        * (0.50 if t_sb >= 2 else (0.75 if t_sb == 1 else 1.0))
+                        * (0.85 if mental_focus_buff else 1.0)
+                        * (0.70 if clear_room_active else 1.0),
+                    )
                     noise_vig_add = max(1, int(round(4 * t_mult)))
                     before_nv = int(targets_map[who].get('警惕', 0) or 0)
                     targets_map[who]['警惕'] = min(100, before_nv + noise_vig_add)
@@ -7882,7 +7914,7 @@ def _simulate_panel(content, panel_changes):
     return content
 
 
-def _task_attr_cap(target, attr, cur_val=None, *, memory_file=None, su_85_unlocked=None):
+def _task_attr_cap(target, attr, cur_val=None, *, memory_file=None, su_85_unlocked=None, depravity_unlocked_caps=None):
     """返回任务目标属性当前可达到的硬上限；无上限返回 None。"""
     if attr in ("体力", "商业嗅觉"):
         return 100
@@ -7890,7 +7922,9 @@ def _task_attr_cap(target, attr, cur_val=None, *, memory_file=None, su_85_unlock
         return 100
     if attr == "堕落":
         cap_d = 30
-        if memory_file:
+        if isinstance(depravity_unlocked_caps, dict):
+            cap_d = int(depravity_unlocked_caps.get(target, 30) or 30)
+        elif memory_file:
             try:
                 stage_root = os.path.dirname(os.path.dirname(os.path.abspath(memory_file)))
                 st_obj, _, _ = save_store.load_bundle(stage_root)
@@ -7988,7 +8022,7 @@ def normalize_task_reward_fields(raw_name='', raw_desc='', task_id='TASK-001'):
     return name, desc
 
 
-def _validate_task(task_issue, content, *, baseline_content=None, memory_file=None, su_85_unlocked=None):
+def _validate_task(task_issue, content, *, baseline_content=None, memory_file=None, su_85_unlocked=None, depravity_unlocked_caps=None):
     """校验新任务：白名单 / 目标>当前且不超过属性当前上限 / tier合法 / title与item_desc非空。返回 (ok, err)"""
     if not isinstance(task_issue, dict):
         return False, "task_issue 非字典"
@@ -8029,7 +8063,7 @@ def _validate_task(task_issue, content, *, baseline_content=None, memory_file=No
     else:
         if value <= cur_val:
             return False, f"目标值 {value} 必须大于当前值 {cur_val}"
-        cap = _task_attr_cap(target, attr, cur_val, memory_file=memory_file, su_85_unlocked=su_85_unlocked)
+        cap = _task_attr_cap(target, attr, cur_val, memory_file=memory_file, su_85_unlocked=su_85_unlocked, depravity_unlocked_caps=depravity_unlocked_caps)
         if cap is not None and value > cap:
             return False, f"目标值 {value} 超出 {target}·{attr} 当前上限 {cap}"
     return True, None
@@ -11333,6 +11367,17 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         h_phys_bd = (physiology_map or {}).get(hname) if isinstance(physiology_map, dict) else None
         is_preg_bd = bool(((state.get('panels') or {}).get(hname) or {}).get('怀孕'))
         h_hormone_bd = '' if is_preg_bd else (str((h_phys_bd or {}).get('hormone_phase') or '') if isinstance(h_phys_bd, dict) else '')
+        _bd_aff_h = set((((events or {}).get('affection_events') or {}).get(hname)) or ())
+        _bd_ds_h = set((ds_ev.get(hname)) or ())
+        _bd_sh_h = set((shame_ev.get(hname)) or ())
+        _bd_sta_h = int((((state.get('panels') or {}).get(hname) or {}).get('体力', 100)) or 0)
+        _safe_bd_h = (
+            hname not in stopped
+            and _bd_sta_h > 15
+            and not (_bd_aff_h & {_event_tag('AFFECTION_01'), _event_tag('AFFECTION_02')})
+            and _event_tag('DS_10') not in _bd_ds_h
+            and not (_bd_sh_h & {_event_tag('SHAME_09'), _event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13'), _event_tag('SHAME_14')})
+        )
         for z in focus_zones:
             old_val = int(bd[hname].get(z, 0) or 0)
             old_lv = body_dev_level(old_val)
@@ -11341,7 +11386,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             heel_mult = 1.15 if (z == 'foot' and bool({'high_heel', 'garter'} & h_wd_traits)) else 1.0
             linked_zone_mult = 1.15 if z in h_linked_zones else 1.0
             fabric_mult = max(heel_mult, linked_zone_mult)
-            luteal_chest_mult = 1.15 if ((not is_preg_bd) and z == 'chest' and h_hormone_bd == '黄体敏倦期') else 1.0
+            luteal_chest_mult = 1.15 if ((not is_preg_bd) and _safe_bd_h and z == 'chest' and h_hormone_bd == '黄体敏倦期') else 1.0
             cur_wet_bd = int((intl.get('wetness') or {}).get(hname, 0) or 0)
             wet_core_mult = 1.15 if (z == 'core' and cur_wet_bd >= 70 and tier_hit in ('deep', 'heavy')) else 1.0
             base_pre_mult = base_gain * (1.35 if z == sig_zone else 1.0) * (1.15 if h_pas_lv >= 3 else 1.0) * cluster_bd_scale
@@ -11550,7 +11595,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     wet_map = intl.setdefault('wetness', {h: 0 for h in save_store.HEROINES})
     phys_info = physiology_map if isinstance(physiology_map, dict) else {}
     panels_now = state.get('panels') if isinstance(state.get('panels'), dict) else {}
-    buffs_all = ((state.get('buffs') or {}).get('actors') or {}) if isinstance(state.get('buffs'), dict) else {}
+    _b_src_adv = beat_buffs if isinstance(beat_buffs, dict) else (state.get('buffs') or {})
+    buffs_all = (_b_src_adv.get('actors') or {}) if isinstance(_b_src_adv, dict) else {}
     attire_map = intl.setdefault('attire', {h: {'outfit': 'default', 'state': 'neat', 'gifted_items': []} for h in save_store.HEROINES})
     in_room_set = set(active_cast if active_cast is not None else intl.get('present_actors') or ())
     # 4.9 单源双向同步衣着与 8 槽 slot_state：保留鞋袜/眼罩/项圈除非明确摘脱
@@ -11634,7 +11680,17 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             is_fertile_w = (not is_preg_w) and any(k in p_phase for k in ('危险', '排卵'))
             fertile_mult = 1.30 if is_fertile_w else 1.0
             imprint_fertile_mult = 1.10 if (cp_w >= 6 and is_fertile_w) else 1.0
-            if in_room and (not is_preg_w) and p_hormone_w == '黄体敏倦期' and ('chest' in h_acts) and hname not in stopped:
+            _lut_aff_w = set((((events or {}).get('affection_events') or {}).get(hname)) or ())
+            _lut_ds_w = set((ds_ev.get(hname)) or ())
+            _lut_sta_w = int((h_pan or {}).get('体力', 100) or 0)
+            _safe_lut_w = (
+                hname not in stopped
+                and _lut_sta_w > 15
+                and not (_lut_aff_w & {_event_tag('AFFECTION_01'), _event_tag('AFFECTION_02')})
+                and _event_tag('DS_10') not in _lut_ds_w
+                and not (h_stags_all & {_event_tag('SHAME_09'), _event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13'), _event_tag('SHAME_14')})
+            )
+            if in_room and (not is_preg_w) and _safe_lut_w and p_hormone_w == '黄体敏倦期' and ('chest' in h_acts):
                 _luteal_ac = 6 if hname == '苏婉青' else 4
                 luteal_chest_ac_bonus[hname] = _luteal_ac
                 _append_calc_note(calc_notes_out, 'physiology', hname, f'{hname} 黄体敏倦期胸乳胀敏：瞬羞 +{_luteal_ac}', 'positive')
@@ -11751,19 +11807,21 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             zi_rec = zi_map_adv[hname]
             zi_zone = str(zi_rec.get('zone') or '')
             zi_turns = int(zi_rec.get('turns') or 0)
-            if in_room and hname not in stopped and zi_zone and zi_zone in (acts_by_h.get(hname) or ()):
-                wet_map[hname] = min(100, int(wet_map.get(hname, 0) or 0) + 6)
-                zi_ac_bonus[hname] = 6
-                if isinstance(panels_now.get(hname), dict):
-                    cur_o_zi = int(panels_now[hname].get('高潮', 0) or 0)
-                    panels_now[hname]['高潮'] = min(99, cur_o_zi + 5) if cur_o_zi < 100 else cur_o_zi
-                _append_calc_note(calc_notes_out, 'sensual', hname, f'{hname} 深渊淬炼敏区余颤({save_store.BODY_ZONE_LABELS.get(zi_zone, zi_zone)})：湿润 +6、高潮 +5、瞬羞 +6', 'positive')
-            if zi_turns <= 1:
-                zi_map_adv.pop(hname, None)
-            else:
-                zi_map_adv[hname]['turns'] = zi_turns - 1
-            temper_adv['zone_imprint'] = zi_map_adv
-            state.setdefault('mechanics', save_store.default_mechanics())['abyss_temper'] = temper_adv
+            if in_room:
+                if hname not in stopped and zi_zone and zi_zone in (acts_by_h.get(hname) or ()):
+                    wet_map[hname] = min(100, int(wet_map.get(hname, 0) or 0) + 6)
+                    zi_ac_bonus[hname] = 6
+                    if isinstance(panels_now.get(hname), dict):
+                        cur_o_zi = int(panels_now[hname].get('高潮', 0) or 0)
+                        panels_now[hname]['高潮'] = min(99, cur_o_zi + 5) if cur_o_zi < 100 else cur_o_zi
+                    _append_calc_note(calc_notes_out, 'sensual', hname, f'{hname} 深渊淬炼敏区余颤({save_store.BODY_ZONE_LABELS.get(zi_zone, zi_zone)})：湿润 +6、高潮 +5、瞬羞 +6', 'positive')
+                zi_step = max(1, int(beat_steps or 1))
+                if zi_turns <= zi_step:
+                    zi_map_adv.pop(hname, None)
+                else:
+                    zi_map_adv[hname]['turns'] = zi_turns - zi_step
+                temper_adv['zone_imprint'] = zi_map_adv
+                state.setdefault('mechanics', save_store.default_mechanics())['abyss_temper'] = temper_adv
         if hname in participants_now and 'core' in (acts_by_h.get(hname) or ()) and wet_map[hname] > onstage_max_wet:
             onstage_max_wet = wet_map[hname]
 
@@ -11870,6 +11928,15 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             cur_h_climax = max(0, cur_h_climax - 12)
         elif not intl.get('scene_active'):
             cur_h_climax = max(0, cur_h_climax - 40)
+
+        if (not hold_spec_triggered and slow and not host_released
+                and active_spec_adv == 'hold' and spec_ready_adv and not spec_map_adv.get('used')
+                and not ended and participants_now and intl.get('privacy') == 'locked_private'):
+            hold_spec_triggered = True
+            spec_triggered_name = 'hold'
+            if spec_map_adv.get('trial'):
+                spec_map_adv['used'] = True
+            _append_calc_note(calc_notes_out, 'pace', '系统宿主', '临界维持专精生效：手口寸止稳住边缘节律', 'positive')
 
         # 亲密进行态按档位温和消耗独立耐力（与日间体力彻底解耦；宿主续航法则 L2+ 消耗减半；mental 心神专注再减 1 保底 1）
         host_law_prof = save_store.compute_host_stamina_profile(state)
@@ -12038,6 +12105,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     elif isinstance(wager_verdicts, (list, tuple)):
         wv_list_ctrl = [w for w in wager_verdicts if isinstance(w, dict)]
     stealth_alert = False
+    noise_threshold = 60
     stealth_flags_noise = collect_stealth_buff_flags(
         dict(state,buffs=beat_buffs) if beat_buffs is not None else state, active_cast=active_cast, location=cur_loc_w, sub_location=cur_sub_w,
     )
@@ -12048,7 +12116,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             sil_names = '、'.join(stealth_flags_noise['zone_silence_names'][:2]) or '静默结界'
             noise_add = min(8, int(round(noise_add * 0.15))) if climax_hit else 0
             _append_calc_note(calc_notes_out, 'stealth', '', f'{sil_names}生效：隔墙/偷欢声响暴露已压制', 'positive')
-        elif noise_add > 0 and 'stealth_cover' in set(((state.get('mechanics') or {}).get('host_skills') or ())):
+        if noise_add > 0 and 'stealth_cover' in set(((state.get('mechanics') or {}).get('host_skills') or ())):
             reduced_noise = max(1, int(round(noise_add * 0.75)))
             if reduced_noise < noise_add:
                 _append_calc_note(calc_notes_out, 'stealth', '', f'暗线风声掩护：隔墙声响风险压减 -{noise_add - reduced_noise}', 'positive')
@@ -12096,8 +12164,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             before_nr = int(intl.get('noise_risk', 0) or 0)
             intl['noise_risk'] = min(100, before_nr + 20)
             _append_calc_note(calc_notes_out, 'vigilance', '', f'天平高警戒周旋反噬：隔墙声响风险 +{intl["noise_risk"] - before_nr}', 'warn')
-            if intl['noise_risk'] >= 60:
-                stealth_alert = True
+    if intl.get('privacy') in ('thin_wall', 'under_cover'):
+        stealth_alert = int(intl.get('noise_risk', 0) or 0) >= noise_threshold
 
     high_risk_devices = [
         {'id': d.get('id'), 'name': d.get('name'), 'location': d.get('location'), 'spot': d.get('spot'), 'detected_risk': int(d.get('detected_risk') or 0)}
@@ -12473,7 +12541,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                         ac_gain += 5
                         wet_map[hname] = min(100, int(wet_map.get(hname, 0) or 0) + 5)
                         _append_calc_note(calc_notes_out, 'pace', hname, f'{hname} 临界维持专精：压稳边缘节律，瞬羞 +5、湿润 +5', 'positive')
-                if _non_coercive_ac and active_spec_adv == 'compare' and spec_ready_adv and _has_erotic_probe_ac:
+                if _non_coercive_ac and active_spec_adv == 'compare' and spec_ready_adv and not spec_map_adv.get('used') and _has_erotic_probe_ac:
                     ac_gain += 8
                     spec_triggered_name = 'compare'
                     if spec_map_adv.get('trial'):
@@ -12575,7 +12643,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             and (r.get('stim') in ('service', 'reciprocal') or (r.get('kind') == 'touch' and r.get('initiator') == hname))
             for r in facts
         )
-        if (active_spec_adv == 'swap' and spec_ready_adv and safe_ctrl_erotic
+        if (active_spec_adv == 'swap' and spec_ready_adv and not spec_map_adv.get('used') and safe_ctrl_erotic
                 and intl.get('privacy') == 'locked_private' and (intl.get('scene_active') or triggered_intimate or handover)
                 and (handover or _reciprocal_swap or (male_service_hit and hname in participants_now))):
             pos_d += 2
@@ -12747,7 +12815,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             cr_end['turns'] = 0
             cr_end['location'] = ''
         elif int(cr_end.get('turns') or 0) > 0:
-            cr_end['turns'] = max(0, int(cr_end.get('turns') or 0) - 1)
+            cr_end['turns'] = max(0, int(cr_end.get('turns') or 0) - max(1, int(beat_steps or 1)))
             if cr_end['turns'] == 0:
                 cr_end['location'] = ''
         cs_end['active_clear_room'] = cr_end

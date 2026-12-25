@@ -604,6 +604,7 @@ def build_heroine_control_voice_tiers(
     *,
     intimate_active: bool = False,
     privacy: str = 'open_public',
+    has_social_insight: bool = False,
 ) -> dict[str, dict]:
     """Build dynamic power-balance & Lv.4 abyss-reflex voice cues (dominated_yield >=+45 / abyss_reflex Lv.4 / tug_of_war [-20,+20]); strictly silent at stamina <= 35; zero digits."""
     panel_map: dict[str, dict] = {}
@@ -666,7 +667,8 @@ def build_heroine_control_voice_tiers(
             raw_c = int(ctrl_map.get(h, defaults.get(h, -30)) if ctrl_map.get(h) is not None else defaults.get(h, -30))
         except (TypeError, ValueError):
             raw_c = defaults.get(h, -30)
-        eff_c = max(-100, raw_c - 25) if priv_now in ('open_public', 'semi_open') else raw_c
+        pub_pen_vc = 18 if has_social_insight else 25
+        eff_c = max(-100, raw_c - pub_pen_vc) if priv_now in ('open_public', 'semi_open') else raw_c
         if eff_c >= 45:
             out[h] = {'tier': 'dominated_yield', 'cue': dom_cues.get(h, '高位倒错臣服：受制压抑低喘与微颤尾音（绝对忠于原词）')}
         elif pas_lv >= 4 and (intimate_active or intl.get('scene_active') or priv_now == 'locked_private'):
@@ -984,7 +986,7 @@ def should_run_voice_director(
     control_speaker = bool(
         isinstance(control_tiers, dict)
         and control_tiers
-        and any((control_tiers.get(sp) or {}).get('tier') in ('dominated_yield', 'tug_of_war') for sp in speakers)
+        and any((control_tiers.get(sp) or {}).get('tier') in ('dominated_yield', 'abyss_reflex', 'tug_of_war') for sp in speakers)
     )
     vigilance_speaker = bool(
         isinstance(vigilance_tiers, dict)
@@ -1206,94 +1208,43 @@ def build_voice_director_prompt(
     }
     if intimate_note:
         user_obj['intimate_note'] = intimate_note
-    if isinstance(desire_tiers, dict) and desire_tiers:
-        dcues = {
-            h: str((desire_tiers.get(h) or {}).get('cue') or '')
-            for h in present_heroines
-            if isinstance(desire_tiers.get(h), dict) and (desire_tiers.get(h) or {}).get('cue')
-        }
-        if dcues:
-            user_obj['desire_cues'] = dcues
-    if isinstance(depravity_tiers, dict) and depravity_tiers:
-        dep_cues = {
-            h: str((depravity_tiers.get(h) or {}).get('cue') or '')
-            for h in present_heroines
-            if isinstance(depravity_tiers.get(h), dict) and (depravity_tiers.get(h) or {}).get('cue')
-        }
-        if dep_cues:
-            user_obj['depravity_cues'] = dep_cues
-    if isinstance(shame_tiers, dict) and shame_tiers:
-        sh_cues = {
-            h: str((shame_tiers.get(h) or {}).get('cue') or '')
-            for h in present_heroines
-            if isinstance(shame_tiers.get(h), dict) and (shame_tiers.get(h) or {}).get('cue')
-        }
-        if sh_cues:
-            user_obj['shame_cues'] = sh_cues
-    if isinstance(orgasm_tiers, dict) and orgasm_tiers:
-        org_cues = {
-            h: str((orgasm_tiers.get(h) or {}).get('cue') or '')
-            for h in present_heroines
-            if isinstance(orgasm_tiers.get(h), dict) and (orgasm_tiers.get(h) or {}).get('cue')
-        }
-        if org_cues:
-            user_obj['orgasm_cues'] = org_cues
-    if isinstance(creampie_tiers, dict) and creampie_tiers:
-        cp_cues = {
-            h: str((creampie_tiers.get(h) or {}).get('cue') or '')
-            for h in present_heroines
-            if isinstance(creampie_tiers.get(h), dict) and (creampie_tiers.get(h) or {}).get('cue')
-        }
-        if cp_cues:
-            user_obj['creampie_cues'] = cp_cues
-    if isinstance(body_dev_tiers, dict) and body_dev_tiers:
-        bd_cues = {
-            h: str((body_dev_tiers.get(h) or {}).get('cue') or '')
-            for h in present_heroines
-            if isinstance(body_dev_tiers.get(h), dict) and (body_dev_tiers.get(h) or {}).get('cue')
-        }
-        if bd_cues:
-            user_obj['body_dev_cues'] = bd_cues
-    if isinstance(stamina_tiers, dict) and stamina_tiers:
-        sta_cues = {
-            h: str((stamina_tiers.get(h) or {}).get('cue') or '')
-            for h in present_heroines
-            if isinstance(stamina_tiers.get(h), dict) and (stamina_tiers.get(h) or {}).get('cue')
-        }
-        if sta_cues:
-            user_obj['stamina_cues'] = sta_cues
-    if isinstance(control_tiers, dict) and control_tiers:
-        ctrl_cues = {
-            h: str((control_tiers.get(h) or {}).get('cue') or '')
-            for h in present_heroines
-            if isinstance(control_tiers.get(h), dict) and (control_tiers.get(h) or {}).get('cue')
-        }
-        if ctrl_cues:
-            user_obj['control_cues'] = ctrl_cues
-    if isinstance(vigilance_tiers, dict) and vigilance_tiers:
-        vig_cues = {
-            h: str((vigilance_tiers.get(h) or {}).get('cue') or '')
-            for h in present_heroines
-            if isinstance(vigilance_tiers.get(h), dict) and (vigilance_tiers.get(h) or {}).get('cue')
-        }
-        if vig_cues:
-            user_obj['vigilance_cues'] = vig_cues
-    if isinstance(item_tiers, dict) and item_tiers:
-        it_cues = {
-            h: str((item_tiers.get(h) or {}).get('cue') or '')
-            for h in present_heroines
-            if isinstance(item_tiers.get(h), dict) and (item_tiers.get(h) or {}).get('cue')
-        }
-        if it_cues:
-            user_obj['item_wardrobe_cues'] = it_cues
-    if isinstance(cycle_tiers, dict) and cycle_tiers:
-        cyc_cues = {
-            h: str((cycle_tiers.get(h) or {}).get('cue') or '')
-            for h in present_heroines
-            if isinstance(cycle_tiers.get(h), dict) and (cycle_tiers.get(h) or {}).get('cue')
-        }
-        if cyc_cues:
-            user_obj['cycle_cues'] = cyc_cues
+    # Priority-ordered arbitration & contradiction pruning (at most 4 coherent cues per heroine; static system_prompt stays +0)
+    _track_specs = [
+        ('stamina_cues', stamina_tiers),
+        ('orgasm_cues', orgasm_tiers),
+        ('vigilance_cues', vigilance_tiers),
+        ('item_wardrobe_cues', item_tiers),
+        ('creampie_cues', creampie_tiers),
+        ('shame_cues', shame_tiers),
+        ('body_dev_cues', body_dev_tiers),
+        ('control_cues', control_tiers),
+        ('desire_cues', desire_tiers),
+        ('depravity_cues', depravity_tiers),
+        ('cycle_cues', cycle_tiers),
+    ]
+    _per_hero_count: dict[str, int] = {h: 0 for h in present_heroines}
+    for _key, _tiers in _track_specs:
+        if not isinstance(_tiers, dict) or not _tiers:
+            continue
+        _bucket: dict[str, str] = {}
+        for h in present_heroines:
+            if _per_hero_count[h] >= 4:
+                continue
+            _slot = _tiers.get(h)
+            if not isinstance(_slot, dict) or not _slot.get('cue'):
+                continue
+            _t_name = str(_slot.get('tier') or '')
+            # Suppress direct tone contradictions on the same speaker
+            _vig_t = str(((vigilance_tiers or {}).get(h) or {}).get('tier') or '') if isinstance(vigilance_tiers, dict) else ''
+            _cp_t = str(((creampie_tiers or {}).get(h) or {}).get('tier') or '') if isinstance(creampie_tiers, dict) else ''
+            if _key == 'cycle_cues' and _t_name == 'warm_rest_soft' and _vig_t in ('exposed_cornered', 'covert_hush'):
+                continue
+            if _key == 'depravity_cues' and _cp_t == 'fluid_public':
+                continue
+            _bucket[h] = str(_slot.get('cue') or '')
+            _per_hero_count[h] += 1
+        if _bucket:
+            user_obj[_key] = _bucket
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 

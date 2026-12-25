@@ -3286,6 +3286,7 @@
       uiCue('warn', { force: true });
       if (!e?.__sealHandled) toast(e.message || '深渊淬炼未完成');
       await restore();
+      await loadShop(true, { silentStart: true });
     } finally {
       shopBusy = false;
       renderWorld(true);
@@ -3321,6 +3322,7 @@
       uiCue('warn', { force: true });
       if (!e?.__sealHandled) toast(e.message || '黑卡调度未完成');
       await restore();
+      await loadShop(true, { silentStart: true });
     } finally {
       shopBusy = false;
       renderWorld(true);
@@ -13260,7 +13262,7 @@
       '权力天平': {
         title: '双向权力天平',
         subtitle: '关系主导权的实时拉锯与倒错（-100 她主导 ↔ +100 你主导）',
-        effect: '分五阶直接驱动三女主上位威仪、危险拉锯与私下臣服演播，并双向参与前置天平押注胜率（-8～+10）：≤-45 她稳占上位、-44～-16 她略占主导、-15～+15 势均力敌·危险拉锯（有效天平落入 -20～+20 时张力额外 +10）、+16～+44 你渐占上风（解封 Lv.4 主导提案）、≥+45 你主导节奏（私密非强迫亲密高潮倍率额外 +4%、放宽大胆衣橱复穿并激活臣服低喘声演）。公开/半公开场合她的体面位阶使有效天平降低 25 点，形成人前强端与暗里受制的双面反差。',
+        effect: '分五阶直接驱动三女主上位威仪、危险拉锯与私下臣服演播，并双向参与前置天平押注胜率（-8～+10）：≤-45 她稳占上位、-44～-16 她略占主导、-15～+15 势均力敌·危险拉锯（有效天平落入 -20～+20 时张力额外 +10）、+16～+44 你渐占上风（解封 Lv.4 主导提案）、≥+45 你主导节奏（私密非强迫亲密高潮倍率额外 +4%、放宽大胆衣橱复穿并激活臣服低喘声演）。公开/半公开场合她的体面位阶使有效天平降低 25 点（掌握「局势斡旋」专长时缓至 18 点），形成人前强端与暗里受制的双面反差。',
         gain: '商战交锋胜出（+4/+8/+12）、前置天平押注大胜破防（+4）、私下自然交出节奏主导权（+3，三级起 +4）、佩戴项圈亲密支配（+2）、撞破私密自渎把柄在握（+4）、高堕落合意绝顶（+2）、寸止溃堤（+3 起）、部位首破极敏或持久续航震撼（+2）。',
         loss: '强行越界遭拒（-8/-12）、反噬或耻感反弹（-10）、监视撞破/魅力受挫（-8）、体力透支晕厥（-6）或前置天平押注反噬（-3）会将主导权拉回她手里（单轮双向封顶 ±15）。',
         live: ctx => {
@@ -13727,6 +13729,8 @@
     if (w.growth) {
       const g = w.growth;
       const fold = node('details', 'hub-fold intel-section');
+      if ('host:growth' in rosterFoldOpenState) fold.open = Boolean(rosterFoldOpenState['host:growth']);
+      fold.addEventListener('toggle', () => { rosterFoldOpenState['host:growth'] = fold.open; });
       fold.append(node('summary','hub-fold-summary',`成就 ${g.records.length} · 横向专精 · ${expVal} 经验`));
       fold.append(node('p','intel-desc',g.locked ? '本场已准备，转场或过夜可换。' : '每场准备一项，首次可免费试用一次。转场或过夜试用结束。'));
       for (const sk of g.choices) {
@@ -13734,10 +13738,12 @@
         line.append(node('strong','',sk.name + (sk.active ? (sk.snippet ? ' · 待触发' : ' · 本场已用') : '')));
         const button = (label, mode, disabled) => {
           const b = node('button', mode === 'buy' ? 'btn-jade compact-btn' : 'btn-outline compact-btn', label);
-          b.disabled = disabled || !canTransactDeterministic();
+          b.type = 'button';
+          b.disabled = disabled || shopBusy || !canTransactDeterministic();
           b.onclick = async () => {
-            if (!canTransactDeterministic()) return;
+            if (shopBusy || !canTransactDeterministic()) return;
             shopBusy = true;
+            renderWorld(true);
             try {
               await runWithClusterSealRetry(() => api('skill/specialize',{request_id:makeReqId('spec'),base_revision:snapshot.revision,save_epoch:cache.epoch,spec_id:sk.id,mode}));
               toast(sk.name + (mode==='buy' ? '已掌握' : '已准备'));
@@ -13765,6 +13771,8 @@
     if (Array.isArray(w.host_skills) && w.host_skills.length) {
       const unlockedCnt = w.host_skills.filter(s => s.unlocked).length;
       const skSec = node('details', 'hub-fold intel-section');
+      if ('host:skills' in rosterFoldOpenState) skSec.open = Boolean(rosterFoldOpenState['host:skills']);
+      skSec.addEventListener('toggle', () => { rosterFoldOpenState['host:skills'] = skSec.open; });
       const skHead = node('summary', 'hub-fold-summary');
       const skTitle = node('div', 'hub-fold-title');
       skTitle.append(
@@ -15013,7 +15021,11 @@
     if (name === '徐承邺' && w.vigilance) {
       const vCard = node('section', 'vigilance-card');
       const vHead = node('div', 'vigilance-head');
-      const isHome = w.vigilance.position === '徐家主宅' || w.vigilance.position === '徐家住宅';
+      const vPosRaw = String(w.vigilance.position || '外地');
+      const isHome = vPosRaw === '徐家主宅' || vPosRaw === '徐家住宅';
+      const isApt = vPosRaw === '市中心顶层公寓';
+      const isPresentDom = isHome || isApt;
+      const vPosLabel = isHome ? '徐家主宅 · 正在主宅' : (isApt ? '市中心顶层公寓 · 正在公寓' : vPosRaw);
       const vTitleBtn = node('button', 'vigilance-guide-btn' + (inspectedCharStat === '警惕' ? ' is-inspected' : ''));
       vTitleBtn.type = 'button';
       vTitleBtn.setAttribute('aria-expanded', String(inspectedCharStat === '警惕'));
@@ -15021,7 +15033,7 @@
       vTitleBtn.onclick = () => toggleCharInspect('警惕');
       vHead.append(
         vTitleBtn,
-        node('span', 'vigilance-pos-pill' + (isHome ? ' is-home' : ''), isHome ? '徐家主宅 · 正在主宅' : (w.vigilance.position || '外地'))
+        node('span', 'vigilance-pos-pill' + (isPresentDom ? ' is-home' : ''), vPosLabel)
       );
       vCard.append(vHead);
       if (inspectedCharStat === '警惕') {
@@ -15363,7 +15375,9 @@
           node('div', 'quest-title', curTask.title || '进行中委托'),
           node('span', 'quest-badge', (QUEST_TIERS[curTask.tier] || curTask.tier || '委托') + ' · ' + (curTask.status || '进行中'))
         );
-        const metaText = '目标：' + (curTask.target || '系统宿主') + ' · ' + (curTask.attr || '') + ' ≥ ' + (curTask.value ?? '')
+        const isShameTask = curTask.attr === '羞耻';
+        const opGlyph = isShameTask ? ' ≤ ' : ' ≥ ';
+        const metaText = '目标：' + (curTask.target || '系统宿主') + ' · ' + (curTask.attr || '') + opGlyph + (curTask.value ?? '')
           + (curTask.item_desc ? '\n附赠小物：' + curTask.item_desc : '')
           + (curTask.issue_round ? '\n发布回合：第 ' + curTask.issue_round + ' 回合' : '');
         qCard.append(head, node('div', 'quest-meta', metaText));
@@ -15376,12 +15390,14 @@
         }
 
         const targetPanel = panels[curTask.target]?.stats?.[curTask.attr];
-        if (targetPanel && targetPanel.num !== null && Number.isFinite(Number(curTask.value)) && Number(curTask.value) > 0) {
+        if (targetPanel && targetPanel.num !== null && Number.isFinite(Number(curTask.value)) && (isShameTask ? Number(curTask.value) >= 0 : Number(curTask.value) > 0)) {
           const curV = targetPanel.num, reqV = Number(curTask.value);
-          const pct = Math.max(0, Math.min(100, Math.round((curV / reqV) * 100)));
+          const pct = isShameTask
+            ? (curV <= reqV ? 100 : Math.max(0, Math.min(100, Math.round(((100 - curV) / Math.max(1, 100 - reqV)) * 100))))
+            : Math.max(0, Math.min(100, Math.round((curV / reqV) * 100)));
           const row = node('div', 'vital-row');
           const top = node('div', 'vital-row-top');
-          top.append(node('span', '', '当前达成进度'), node('b', '', curV + ' / ' + reqV));
+          top.append(node('span', '', isShameTask ? '当前破防进度' : '当前达成进度'), node('b', '', isShameTask ? (`当前 ${curV} → ≤ ${reqV}`) : (curV + ' / ' + reqV)));
           const track = node('div', 'stat-track');
           const bar = node('span', 'stat-bar');
           bar.style.width = pct + '%';
@@ -17084,8 +17100,12 @@
     pane.append(iqCard);
 
     // 2.5 Black-Card Private Concierge Services (Points Long-Term Erotic Sink)
+    const shopFresh = Boolean(shopCatalog && snapshot?.revision && shopCatalog.revision === snapshot.revision);
+    if (shopCatalog && shopCatalog.revision && snapshot?.revision && !shopFresh && !shopLoading) {
+      queueMicrotask(() => { if (!shopLoading) void loadShop(true, { silentStart: true }); });
+    }
     const concSvcs = Array.isArray(shopCatalog?.concierge_services) ? shopCatalog.concierge_services : [];
-    const concState = shopCatalog?.concierge_state || w.economy?.concierge_state || {};
+    const concState = (shopFresh ? shopCatalog?.concierge_state : null) || w.economy?.concierge_state || shopCatalog?.concierge_state || {};
     const castHeroinesShop = (Array.isArray(w.cast) ? w.cast : []).filter(n => PEOPLE.includes(n));
     if (concSvcs.length) {
       const cFold = node('details', 'hub-fold shop-sink-fold');
@@ -17191,12 +17211,12 @@
     }
 
     // 2.6 Abyss Tempering (EXP Long-Term Erotic Sink)
-    const temperState = shopCatalog?.abyss_temper || w.economy?.abyss_temper || {};
-    const temperCosts = shopCatalog?.abyss_temper_costs || w.economy?.abyss_temper_costs || { focus_wager: 35, zone_imprint: 45, refresh_spec: 30 };
-    const hostExpShop = shopCatalog && shopCatalog.revision === snapshot?.revision
+    const temperState = (shopFresh ? shopCatalog?.abyss_temper : null) || w.economy?.abyss_temper || shopCatalog?.abyss_temper || {};
+    const temperCosts = (shopFresh ? shopCatalog?.abyss_temper_costs : null) || w.economy?.abyss_temper_costs || shopCatalog?.abyss_temper_costs || { focus_wager: 35, zone_imprint: 45, refresh_spec: 30 };
+    const hostExpShop = shopFresh
       ? Number(shopCatalog.exp ?? 0)
       : (panels['系统宿主']?.stats?.['经验值']?.num ?? 0);
-    const curDayShop = Number(shopCatalog?.current_day || w.progression?.runtime?.clock?.day || 1);
+    const curDayShop = Number((shopFresh ? shopCatalog?.current_day : 0) || w.progression?.runtime?.clock?.day || shopCatalog?.current_day || 1);
     const Z_LABELS_SHOP = { oral: '唇口', hand: '指掌', chest: '胸乳', foot: '足踝', core: '私处' };
     {
       const tFold = node('details', 'hub-fold shop-sink-fold');
@@ -17285,8 +17305,11 @@
       // Row C: refresh_spec
       const costSpec = Number(temperCosts.refresh_spec || 30);
       const specChoicesShop = Array.isArray(w.growth?.choices) ? w.growth.choices : [];
-      const hasOwnedSpec = specChoicesShop.some(c => Boolean(c && c.owned));
+      const ownedSpecsCnt = specChoicesShop.filter(c => Boolean(c && c.owned)).length;
+      const hasOwnedSpec = ownedSpecsCnt > 0;
+      const activeSpecUsed = specChoicesShop.some(c => Boolean(c && c.active && !c.snippet));
       const specSpent = Boolean(w.growth?.locked);
+      const canBenefitRefresh = ownedSpecsCnt >= 2 || Boolean(w.growth?.free) || activeSpecUsed;
       const specRefreshedToday = Number(temperState.spec_refreshed_day || 0) >= curDayShop;
       const rowC = node('div', 'shop-sink-row');
       const headC = node('div', 'shop-sink-head');
@@ -17295,11 +17318,12 @@
       const actC = node('div', 'shop-sink-actions');
       const btnC = node('button', 'btn-gold is-tiny', specRefreshedToday ? '今日已重燃' : ('重燃专精 · ' + costSpec + ' 经验'));
       btnC.type = 'button';
-      btnC.disabled = shopBusy || !canTransactDeterministic() || !hasOwnedSpec || !specSpent || specRefreshedToday || hostExpShop < costSpec;
+      btnC.disabled = shopBusy || !canTransactDeterministic() || !hasOwnedSpec || !specSpent || !canBenefitRefresh || specRefreshedToday || hostExpShop < costSpec;
       btnC.onclick = () => void runAbyssTemper({ mode: 'refresh_spec' });
       actC.append(btnC);
       if (!hasOwnedSpec) actC.append(node('span', 'shop-reason-hint', '需先解锁任一横向专精'));
       else if (!specSpent) actC.append(node('span', 'shop-reason-hint', '当前专精尚可直接使用'));
+      else if (!canBenefitRefresh) actC.append(node('span', 'shop-reason-hint', '仅握 1 项专精且尚未触发，无需重燃'));
       else if (specRefreshedToday) actC.append(node('span', 'shop-reason-hint', '明日重置'));
       else if (hostExpShop < costSpec) actC.append(node('span', 'shop-reason-hint', '还差 ' + (costSpec - hostExpShop) + ' 经验'));
       rowC.append(actC);
@@ -18850,6 +18874,7 @@
         intel: w.intel,
         tasks: w.tasks,
         shop_state: w.shop_state,
+        economy: w.economy,
         interaction: w.interaction,
         prog: w.progression,
         micro_states: w.micro_states,
@@ -19634,23 +19659,27 @@
     else if (!privLabel && stageCtx.location) envBits.push(stageCtx.location);
     if (!envBits.length) envBits.push('此刻现场');
 
+    const vigPosNorm = (w.vigilance?.position === '徐家住宅') ? '徐家主宅' : String(w.vigilance?.position || '外地');
+    const curLocNorm = (stageCtx.location === '徐家住宅') ? '徐家主宅' : String(stageCtx.location || '');
+    const xuSameBldg = Boolean((vigPosNorm === '徐家主宅' || vigPosNorm === '市中心顶层公寓') && vigPosNorm === curLocNorm);
+
     let envTone = 'is-calm';
     let envWhisper = '';
     if (im.scene_active) {
-      envTone = 'is-intimate';
+      const noise = Number(im.noise_risk) || 0;
+      const isStealthPriv = im.privacy === 'thin_wall' || im.privacy === 'under_cover';
+      envTone = (isStealthPriv && (xuSameBldg || noise >= 40)) ? 'is-alert' : 'is-intimate';
       const beat = Math.max(1, Number(im.session_beats) || 1);
-      envWhisper = `慢燃第${beat}拍`;
+      envWhisper = `慢燃第${beat}拍` + (xuSameBldg ? ' · 同栋紧绷' : (isStealthPriv && noise >= 40 ? ' · 声息渐近' : ''));
     } else if (im.privacy === 'thin_wall' || im.privacy === 'under_cover') {
       const noise = Number(im.noise_risk) || 0;
-      const vigPosNorm = (w.vigilance?.position === '徐家住宅') ? '徐家主宅' : String(w.vigilance?.position || '外地');
-      const curLocNorm = (stageCtx.location === '徐家住宅') ? '徐家主宅' : String(stageCtx.location || '');
-      const xuSameBldg = Boolean((vigPosNorm === '徐家主宅' || vigPosNorm === '市中心顶层公寓') && vigPosNorm === curLocNorm);
       envTone = (noise >= 40 || xuSameBldg) ? 'is-alert' : 'is-hush';
       if (xuSameBldg && noise >= 40) envWhisper = `同栋 · 声息渐近`;
       else if (xuSameBldg) envWhisper = `同栋紧绷`;
       else if (noise >= 40) envWhisper = `声息渐近`;
     } else if (im.privacy === 'locked_private' || im.privacy === 'private') {
-      envTone = 'is-private';
+      envTone = xuSameBldg ? 'is-alert' : 'is-private';
+      if (xuSameBldg) envWhisper = `同栋紧绷`;
     }
 
     const modeSig = prefs.stageMode || 'galgame';

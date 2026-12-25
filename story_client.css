@@ -3822,16 +3822,16 @@
   .shop-shelf-tab-sub { font-size: 10.5px; color: var(--muted); line-height: 1.35; }
   .shop-shelf-tab.is-abyss.is-active {
     border-color: color-mix(in srgb, var(--rose) 56%, transparent);
-    background: linear-gradient(135deg, rgba(84, 24, 58, 0.34), color-mix(in srgb, var(--surface) 60%, transparent));
+    background: linear-gradient(135deg, color-mix(in srgb, var(--rose) 18%, var(--surface)), color-mix(in srgb, var(--surface) 60%, transparent));
     color: var(--ink);
   }
-  .shop-shelf-tab.is-abyss.is-active .shop-shelf-tab-sub { color: rgba(244, 210, 228, 0.8); }
+  .shop-shelf-tab.is-abyss.is-active .shop-shelf-tab-sub { color: var(--ink-soft); }
   .shop-shelf-tab.is-concierge.is-active {
     border-color: color-mix(in srgb, var(--gold) 54%, transparent);
-    background: linear-gradient(135deg, rgba(92, 68, 32, 0.28), color-mix(in srgb, var(--surface) 56%, transparent));
-    color: #f7e6c4;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--gold) 18%, var(--surface)), color-mix(in srgb, var(--surface) 56%, transparent));
+    color: var(--ink);
   }
-  .shop-shelf-tab.is-concierge.is-active .shop-shelf-tab-sub { color: rgba(236, 218, 182, 0.8); }
+  .shop-shelf-tab.is-concierge.is-active .shop-shelf-tab-sub { color: var(--ink-soft); }
   .shop-item-card.is-abyss-relic { border-left: 2.5px solid color-mix(in srgb, var(--rose) 52%, transparent); }
   .shop-item-card.is-concierge-item { border-left: 2px solid color-mix(in srgb, var(--gold) 36%, transparent); }
   .shop-custom-ideas { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
