@@ -24,7 +24,7 @@ import uuid
 
 SAVE_SCHEMA_VERSION = 4
 MEMORY_SCHEMA_VERSION = 3
-ITEM_BUDGET_MAX_LEVEL = 38  # 道具恢复额度扩容档位上限（与 story_progression.ITEM_BUDGET_MAX_LEVEL 一致）
+ITEM_BUDGET_MAX_LEVEL = 20  # 道具恢复额度扩容档位上限（与 story_progression.ITEM_BUDGET_MAX_LEVEL 一致）
 
 
 class IncompatibleSaveVersionError(ValueError):
@@ -1675,6 +1675,98 @@ def _host_opportunities(raw):
     return result
 
 
+def default_abyss_temper():
+    return {
+        'focus_wager_ready': False,
+        'zone_imprint': {},
+        'spec_refreshed_day': 0,
+        'count': 0,
+    }
+
+
+def normalize_abyss_temper(raw):
+    out = default_abyss_temper()
+    if not isinstance(raw, dict):
+        return out
+    out['focus_wager_ready'] = bool(raw.get('focus_wager_ready', False))
+    out['spec_refreshed_day'] = max(0, _parse_int(raw.get('spec_refreshed_day'), 0))
+    out['count'] = max(0, _parse_int(raw.get('count'), 0))
+    raw_zi = raw.get('zone_imprint')
+    if isinstance(raw_zi, dict):
+        clean_zi = {}
+        for h, rec in raw_zi.items():
+            if h not in HEROINES or not isinstance(rec, dict):
+                continue
+            z = str(rec.get('zone') or '').strip()
+            t = max(0, min(6, _parse_int(rec.get('turns'), 0)))
+            if z in BODY_ZONES and t > 0:
+                clean_zi[h] = {'zone': z, 'turns': t}
+        out['zone_imprint'] = clean_zi
+    return out
+
+
+def default_daily_redeemed():
+    return {'day': 0, 'counts': {}}
+
+
+def normalize_daily_redeemed(raw):
+    out = default_daily_redeemed()
+    if not isinstance(raw, dict):
+        return out
+    out['day'] = max(0, _parse_int(raw.get('day'), 0))
+    raw_c = raw.get('counts')
+    if isinstance(raw_c, dict):
+        out['counts'] = {
+            str(k).strip(): _parse_int(v, 0)
+            for k, v in raw_c.items()
+            if str(k).strip() and _parse_int(v, 0) > 0
+        }
+    return out
+
+
+def default_concierge_services():
+    return {
+        'day': 0,
+        'used': {},
+        'active_clear_room': {'day': 0, 'location': '', 'turns': 0},
+        'pending_parcel': {},
+    }
+
+
+def normalize_concierge_services(raw):
+    out = default_concierge_services()
+    if not isinstance(raw, dict):
+        return out
+    out['day'] = max(0, _parse_int(raw.get('day'), 0))
+    raw_u = raw.get('used')
+    if isinstance(raw_u, dict):
+        out['used'] = {
+            str(k).strip(): _parse_int(v, 0)
+            for k, v in raw_u.items()
+            if str(k).strip() and _parse_int(v, 0) > 0
+        }
+    raw_cr = raw.get('active_clear_room')
+    if isinstance(raw_cr, dict):
+        turns_cr = max(0, min(6, _parse_int(raw_cr.get('turns'), 0)))
+        loc_cr = str(raw_cr.get('location') or '').strip()[:32]
+        day_cr = max(0, _parse_int(raw_cr.get('day'), 0))
+        if turns_cr > 0 and loc_cr:
+            out['active_clear_room'] = {'day': day_cr, 'location': loc_cr, 'turns': turns_cr}
+    raw_pp = raw.get('pending_parcel')
+    if isinstance(raw_pp, dict):
+        clean_pp = {}
+        for h, rec in raw_pp.items():
+            if h not in HEROINES or not isinstance(rec, dict):
+                continue
+            iid = str(rec.get('item_id') or '').strip()
+            iname = str(rec.get('item_name') or '').strip()[:32]
+            pday = max(0, _parse_int(rec.get('day'), 0))
+            if iid and iname:
+                clean_pp[h] = {'item_id': iid, 'item_name': iname, 'day': pday}
+        out['pending_parcel'] = clean_pp
+    return out
+
+
 def default_mechanics():
     return {
         'passive_events': _passive_events({}),
@@ -1684,6 +1776,7 @@ def default_mechanics():
         'secrets_unlocked': [],
         'host_skills': [],
         'item_budget_level': 0,
+        'abyss_temper': default_abyss_temper(),
         'nap_last_day': {name: 0 for name in HEROINES},
         'insomnia_applied': {name: False for name in HEROINES},
         'visits': _visit_sources({}),
@@ -1796,7 +1889,7 @@ def normalize_buff_entry(raw, *, scope='actor', fallback_id='BUFF-001'):
         'source_item_id': src_item,
         'effect': effect,
     }
-    if (raw.get('modifier') in ('blindfold', 'wine') and entry['effect_id'] == 'sensory') or raw.get('modifier') in ('invisible_cocoon', 'scare_remedy'):
+    if (raw.get('modifier') in ('blindfold', 'wine', 'remote_vibe', 'restraint') and entry['effect_id'] == 'sensory') or raw.get('modifier') in ('invisible_cocoon', 'scare_remedy', 'mist_rewind'):
         entry['modifier'] = raw['modifier']
     if entry['effect_id']=='errand' and raw.get('phase') in ('ordered','accepted','returned','verified'):
         entry['phase'] = raw['phase']
@@ -1930,6 +2023,8 @@ def default_state():
         },
         'shop': {
             'redeemed': {},
+            'daily_redeemed': default_daily_redeemed(),
+            'concierge_services': default_concierge_services(),
             'recent': [],
             'echoes': [],
             'dynamic_catalog': [],
@@ -3375,6 +3470,7 @@ def normalize_state(raw):
     if isinstance(raw_mech.get('host_skills'), list):
         mech['host_skills'] = normalize_host_skills(raw_mech['host_skills'])
     mech['item_budget_level'] = max(0, min(ITEM_BUDGET_MAX_LEVEL, _parse_int(raw_mech.get('item_budget_level'), 0)))
+    mech['abyss_temper'] = normalize_abyss_temper(raw_mech.get('abyss_temper'))
     raw_nap = raw_mech.get('nap_last_day') if isinstance(raw_mech.get('nap_last_day'), dict) else {}
     for name in HEROINES:
         mech['nap_last_day'][name] = max(0, _parse_int(raw_nap.get(name), 0))
@@ -3915,6 +4011,8 @@ def normalize_state(raw):
     if isinstance(raw.get('shop'), dict):
         rs = raw['shop']
         base['shop']['redeemed'] = {str(k): _parse_int(v, 0) for k, v in (rs.get('redeemed') or {}).items() if _parse_int(v, 0) > 0}
+        base['shop']['daily_redeemed'] = normalize_daily_redeemed(rs.get('daily_redeemed'))
+        base['shop']['concierge_services'] = normalize_concierge_services(rs.get('concierge_services'))
         base['shop']['recent'] = [str(x).strip() for x in (rs.get('recent') or []) if str(x).strip()][:8]
         clean_echoes = []
         for e in (rs.get('echoes') or []):
@@ -4251,6 +4349,9 @@ def normalize_item_dict(it):
         out['sub_location'] = str(it['sub_location'] or '')[:48]
     if re.fullmatch(r'(?:SHOP|DYN)-[0-9]+', str(it.get('catalog_id') or '')):
         out['catalog_id'] = it['catalog_id']
+    paid_p = _parse_int(it.get('paid_price'), 0)
+    if paid_p > 0:
+        out['paid_price'] = paid_p
     if fused_from:
         out['fused_from'] = fused_from
     wd_meta = normalize_wardrobe_meta(it.get('wardrobe'))

@@ -500,7 +500,7 @@ class VigilanceOverhaulTests(unittest.TestCase):
     def test_10_world_beats_156_and_min_vigilance_gating(self):
         data = json.loads((ROOT / 'txt文件/世界变故库.json').read_text(encoding='utf-8'))
         beats = data['beats']
-        self.assertEqual(len(beats), 162)
+        self.assertEqual(len(beats), 168)
         min_v_beats = [b for b in beats if int(b.get('min_vigilance', 0) or 0) > 0]
         self.assertGreaterEqual(len(min_v_beats), 9)
         ids = {b['id'] for b in beats}

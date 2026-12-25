@@ -1880,6 +1880,7 @@ def run_voice_director_pass(
     stamina_tiers: dict | None = None,
     control_tiers: dict | None = None,
     vigilance_tiers: dict | None = None,
+    item_tiers: dict | None = None,
 ) -> dict:
     """Execute one Stage 1.5 Voice Director pass and validate output against zero-tamper & UTF-8 byte locks."""
     channel = resolve_voice_director_channel(cfg)
@@ -1922,6 +1923,7 @@ def run_voice_director_pass(
         stamina_tiers=stamina_tiers,
         control_tiers=control_tiers,
         vigilance_tiers=vigilance_tiers,
+        item_tiers=item_tiers,
     )
     try:
         if channel['kind'] == 'antigravity':
@@ -3035,6 +3037,7 @@ class AgyStoryWorker:
             vd_stamina_tiers = v_ctx.get('stamina_tiers') if isinstance(v_ctx.get('stamina_tiers'), dict) else None
             vd_control_tiers = v_ctx.get('control_tiers') if isinstance(v_ctx.get('control_tiers'), dict) else None
             vd_vigilance_tiers = v_ctx.get('vigilance_tiers') if isinstance(v_ctx.get('vigilance_tiers'), dict) else None
+            vd_item_tiers = v_ctx.get('item_tiers') if isinstance(v_ctx.get('item_tiers'), dict) else None
             vd_custom_rules = v_ctx.get('aux_custom_rules') if isinstance(v_ctx.get('aux_custom_rules'), dict) else None
             vd_channel = resolve_voice_director_channel(self.cfg)
             prev_cp_bundle = (
@@ -3060,6 +3063,7 @@ class AgyStoryWorker:
                     stamina_tiers=vd_stamina_tiers,
                     control_tiers=vd_control_tiers,
                     vigilance_tiers=vd_vigilance_tiers,
+                    item_tiers=vd_item_tiers,
                 )
             )
             if prev_cp_bundle is not None:
@@ -3109,6 +3113,7 @@ class AgyStoryWorker:
                         stamina_tiers=vd_stamina_tiers,
                         control_tiers=vd_control_tiers,
                         vigilance_tiers=vd_vigilance_tiers,
+                        item_tiers=vd_item_tiers,
                     )
                     vd_state['duration_ms'] = int(res_vd.get('duration_ms') or 0)
                     vd_state['status'] = str(res_vd.get('status') or 'error')

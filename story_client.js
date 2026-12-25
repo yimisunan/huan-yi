@@ -726,6 +726,8 @@
     reviseQuery: ''
   });
   let shopForgeState = freshForge();
+  let shopConciergeFold = { open: false, traceTarget: '', parcelTarget: '', parcelItemId: '' };
+  let shopTemperFold = { open: false, zoneTarget: '', zoneKey: '' };
   let forgeSequence = 0, shopSequence = 0;
   function leaveWardrobeShop() {
     if (!shopEntryContext) return;
@@ -3216,7 +3218,7 @@
     }
   }
 
-  async function discardItem({ item_id, quantity }) {
+  async function discardItem({ item_id, quantity, recycle = false }) {
     if (!item_id || !canTransactDeterministic()) return;
     haptic(12);
     uiCue('tap');
@@ -3225,24 +3227,99 @@
     try {
       const res = await runWithClusterSealRetry(() => {
         const payload = {
-          request_id: makeReqId('disc'),
+          request_id: makeReqId(recycle ? 'rcyc' : 'disc'),
           base_revision: snapshot.revision,
           save_epoch: cache.epoch,
           item_id
         };
         if (quantity !== undefined && quantity !== null) payload.quantity = Number(quantity);
+        if (recycle) payload.recycle = true;
         return api('item/discard', payload);
       });
       bagPickerState = null;
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
-      uiCue('tap');
+      if (recycle && shopCatalog) void loadShop(true, { silentStart: true });
+      uiCue(recycle ? 'reward' : 'tap');
       const rcpt = res?.receipt || {};
       const qtyTxt = Number(rcpt.discarded_qty || 1) > 1 ? (' ×' + rcpt.discarded_qty) : '';
-      toast('已清理「' + (rcpt.item_name || '道具') + '」' + qtyTxt);
+      if (rcpt.recycled && Number(rcpt.refund_points || 0) > 0) {
+        toast('已拆解回收「' + (rcpt.item_name || '道具') + '」' + qtyTxt + ' · 返还 +' + rcpt.refund_points + ' 积分');
+      } else {
+        toast('已清理「' + (rcpt.item_name || '道具') + '」' + qtyTxt);
+      }
     } catch (e) {
       uiCue('warn', { force: true });
-      if (!e?.__sealHandled) toast(e.message || '清理道具未完成');
+      if (!e?.__sealHandled) toast(e.message || (recycle ? '拆解回收未完成' : '清理道具未完成'));
+      await restore();
+    } finally {
+      shopBusy = false;
+      renderWorld(true);
+    }
+  }
+
+  async function runAbyssTemper({ mode, target = '', zone = '' }) {
+    if (!mode || shopBusy || !canTransactDeterministic()) return;
+    haptic(14);
+    uiCue('tap');
+    shopBusy = true;
+    renderWorld(true);
+    try {
+      const res = await runWithClusterSealRetry(() => {
+        const payload = {
+          request_id: makeReqId('tmpr'),
+          base_revision: snapshot.revision,
+          save_epoch: cache.epoch,
+          mode
+        };
+        if (target) payload.target = target;
+        if (zone) payload.zone = zone;
+        return api('exp/temper', payload);
+      });
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      await loadShop(true, { silentStart: true });
+      uiCue('reward', { force: true });
+      const rcpt = res?.receipt || {};
+      toast('✦ 深渊淬炼完成：' + (rcpt.detail || mode) + '（-' + (rcpt.cost_exp || 0) + ' 经验）');
+    } catch (e) {
+      uiCue('warn', { force: true });
+      if (!e?.__sealHandled) toast(e.message || '深渊淬炼未完成');
+      await restore();
+    } finally {
+      shopBusy = false;
+      renderWorld(true);
+    }
+  }
+
+  async function runConciergeService({ service, target = '', item_id = '', expected_price = null }) {
+    if (!service || shopBusy || !canTransactDeterministic()) return;
+    haptic(14);
+    uiCue('tap');
+    shopBusy = true;
+    renderWorld(true);
+    try {
+      const res = await runWithClusterSealRetry(() => {
+        const payload = {
+          request_id: makeReqId('conc'),
+          base_revision: snapshot.revision,
+          save_epoch: cache.epoch,
+          service_id: service
+        };
+        if (target) payload.target = target;
+        if (item_id) payload.item_id = item_id;
+        if (expected_price !== null && expected_price !== undefined) payload.expected_price = Number(expected_price);
+        return api('concierge/service', payload);
+      });
+      if (res?.snapshot) absorb(res.snapshot);
+      else await restore();
+      await loadShop(true, { silentStart: true });
+      uiCue('reward', { force: true });
+      const rcpt = res?.receipt || {};
+      toast('◈ 黑卡调度已落地：' + (rcpt.detail || rcpt.service_name || service) + '（-' + (rcpt.price || 0) + ' 积分）');
+    } catch (e) {
+      uiCue('warn', { force: true });
+      if (!e?.__sealHandled) toast(e.message || '黑卡调度未完成');
       await restore();
     } finally {
       shopBusy = false;
@@ -12955,16 +13032,16 @@
       },
       '道具恢复额度': {
         title: '道具恢复额度',
-        subtitle: '两次安稳整夜之间的补给上限',
-        effect: '两次整夜之间可经道具补回的体力上限。基础 100；可用系统积分扩容：首升 +30 免费，此后每档 +10，100 积分起价、每档加 50，最高 500。',
+        subtitle: '两次安稳整夜之间的补给上限与续航里程碑',
+        effect: '两次整夜之间可经道具补回的体力上限。基础 100；可用积分分 20 档高性价比扩容：首升 +30 免费，Lv.2 起 40 积分起价、每档 +20 额度，满档 500；并解锁续航里程碑：Lv.3 补给额外回耐 +8（单次上限 60）、Lv.6 同步缩短射后不应期 1 轮、Lv.10 额外回耐 +15 且溢出药效 1:1 转耐力（最多 +15）。',
         gain: '睡足整夜后恢复至满额（上限 / 上限），跨零点不重置。扩容立即抬高上限，不重置本周期已用额度。',
         loss: '使用体力恢复类道具时按实际回复量扣减；额度耗尽后不再消耗补给品。',
-        live: ctx => '剩余 ' + ctx.budget + ' / ' + (ctx.budgetCap ?? 100) + ' · 已扩容 ' + (ctx.budgetLevel ?? 0) + ' / ' + (ctx.budgetMaxLevel ?? 38) + ' 档',
+        live: ctx => '剩余 ' + ctx.budget + ' / ' + (ctx.budgetCap ?? 100) + ' · 已扩容 ' + (ctx.budgetLevel ?? 0) + ' / ' + (ctx.budgetMaxLevel ?? 20) + ' 档',
         meter: ctx => {
           const cap = Math.max(1, Number(ctx.budgetCap ?? 100));
           const capMax = Math.max(cap, Number(ctx.budgetCapMax ?? 500));
           return {
-            label: '扩容进度 ' + (ctx.budgetLevel ?? 0) + ' / ' + (ctx.budgetMaxLevel ?? 38) + ' 档',
+            label: '扩容进度 ' + (ctx.budgetLevel ?? 0) + ' / ' + (ctx.budgetMaxLevel ?? 20) + ' 档',
             value: cap + ' / ' + capMax,
             pct: (cap / capMax) * 100
           };
@@ -12984,9 +13061,9 @@
       '积分': {
         title: '系统积分',
         subtitle: '深渊天平结算出的硬通货',
-        effect: '用于在「系统商城」零体力兑换感官助兴器物、隐蔽布防装置、恢复补给及剧情定制稀缺品；魅力 ≥ 75 享 9 折，≥ 85 享 85 折。',
-        gain: '每段有效互动按「情欲侵蚀 / 日常守护 / 商业权力」三轨协同结算（主轨 100% + 次轨 50%；商业嗅觉 ≥ 80 时商业轨收益额外 +15%），完成委托任务亦可领赏 +20～+80（解锁「局势斡旋」专长再 +15%）。',
-        loss: '在系统商城兑换道具时按折后标价扣除。',
+        effect: '用于在「系统商城」零体力兑换感官奇物、每日补货高阶耗材与黑卡礼盒，亦可用于「黑卡私享调度」（清场掩护/痕印善后/私密包裹暗递）、天平「黑卡暗线打点（-20分/+10%胜算）」、额度扩容与 AI 融合淬炼；魅力 ≥ 75 享 9 折，≥ 85 享 85 折，买手渠道另享商嗅折上折；背包闲置付费道具可按 35% 折价拆解回收。',
+        gain: '每段有效互动按「情欲侵蚀 / 日常守护 / 商业权力」三轨协同结算（主轨 100% + 次轨 50%；商业嗅觉 ≥ 80 时商业轨收益额外 +15%），完成好感/堕落/羞耻委托任务亦可领赏 +20～+80（解锁「局势斡旋」专长再 +15%）。',
+        loss: '商城兑换、黑卡私享调度、天平黑卡暗筹、额度扩容与道具融合淬炼时按实付价扣除。',
         live: ctx => {
           const disc = ctx.charm >= 85 ? '当前享 85 折' : ctx.charm >= 75 ? '当前享 9 折' : '魅力达 75 起解锁商城折扣';
           return '当前余额 ' + ctx.points + ' · ' + disc;
@@ -12996,13 +13073,13 @@
       '经验值': {
         title: '掌控经验值',
         subtitle: '沉淀于心智博弈中的支配阅历',
-        effect: '用于在「人物名册」零体力逐阶解锁女主定向被动（20 / 50 / 90 / 150 EXP），亦可在主角档案解锁 4 项「宿主全局专长」（45–60 EXP）与 3 项「横向实战专精」（临界维持 80 / 反差拿捏 100 / 攻守易形 120 EXP）。',
+        effect: '用于解锁女主定向被动（20/50/90/150 EXP）、4 项宿主全局专长（45–60 EXP）与 3 项横向实战专精（80/100/120 EXP）；满配后可在商城「深渊淬炼」中转化为心智锚点（+12% 天平胜算）、敏区余颤烙印（3 回合触碰增效）或重燃同场专精，亦用于高阶 AI 融合淬炼费。',
         gain: '与积分同源，随每轮互动三轨协同（主 100% + 次 50%，商业嗅觉 ≥ 80 时商业轨额外 +15%）同步积累，完成委托任务也可获赠 +12～+50（解锁「局势斡旋」专长再 +15%）。',
-        loss: '在人物名册解锁女主定向被动阶梯，或在主角档案解锁「宿主全局专长 / 横向专精」时按门槛消耗。',
+        loss: '解锁被动/专长/专精、执行深渊淬炼或进行 T2+ 道具融合淬炼时消耗。',
         live: ctx => {
           const ready = ctx.readyPassives || [];
           if (ready.length) return '当前 ' + ctx.exp + ' · 可立即为 ' + ready.join('、') + ' 升阶被动';
-          return '当前 ' + ctx.exp + ' · 攒足门槛即可零体力解锁被动或专长';
+          return '当前 ' + ctx.exp + ' · 攒足门槛可解锁被动/专长或赴商城深渊淬炼';
         },
         action: () => ({ label: '前往名册解锁被动 →', run: () => openHub('roster') })
       },
@@ -13023,7 +13100,7 @@
       '商业嗅觉': {
         title: '商业嗅觉',
         subtitle: '看穿资本暗流、掌局清场与以权柄拿捏人心的上位底气（上限 100）',
-        effect: '解锁主线情报（10/30/60）与商城品级（12/30/55），买手渠道于 30/60/80/100 享 9.2/8.5/7.5/6.5 折；60（专长 45）起解锁杠杆护盾、每日 0 体力资本公关压风声（-10/-18/-28）、亲密天平权势压迫加成（+3/+5）与私密权柄调情提案；80/100 额外赋予越界好感惩罚缓和（-15%/-25%）、商业轨积分经验 +15% 与深局谈判/继承者令箭气场。',
+        effect: '解锁主线情报（10/30/60）与商城品级（10/24/45），买手渠道于 30/60/80/100 享 9.2/8.5/7.5/6.5 折；60（专长 45）起解锁杠杆护盾、每日 0 体力资本公关压风声（-10/-18/-28）、亲密天平权势压迫加成（+3/+5）与私密权柄调情提案；80/100 额外赋予越界好感惩罚缓和（-15%/-25%）、商业轨积分经验 +15% 与深局谈判/继承者令箭气场。',
         gain: '在涉及商业情报、资本布局、股权筹码与职场博弈的行动中按正文实证深度结算 +4 / +8 / +20（解锁「商战统御」专长额外 +2 且商业轨积分/经验 +15%）；满 100 后溢出嗅觉按 1:2 折算积分与 1:1 折算经验，永不浪费。',
         loss: '一旦沉淀不会随时间自然衰减；每日动用「资本公关」或「再生暗牌」均 0 体力且不扣嗅觉数值。',
         live: ctx => {
@@ -15636,8 +15713,20 @@
           box.append(chips);
 
           const gradeRank = g => ({ T1: 1, T2: 2, T3: 3, T4: 4 }[String(g || '').toUpperCase()] || 1);
-          const maxRank = Math.min(4, Math.max(gradeRank(item.grade), gradeRank(picked.grade)) + 1);
+          const fusionMeta = w.economy?.fusion_meta || (shopCatalog ? { unlocked_grade: shopCatalog.unlocked_grade, fees: shopCatalog.fusion_fees } : null);
+          const unlockedRank = gradeRank(fusionMeta?.unlocked_grade || 'T1');
+          const minRank = Math.max(gradeRank(item.grade), gradeRank(picked.grade));
+          const maxRank = Math.min(4, Math.max(minRank, unlockedRank), minRank + 1);
+          const minGradeCode = 'T' + minRank;
           const maxGradeLabel = 'T' + maxRank;
+          const feeTable = fusionMeta?.fees || { T1: { points: 5, exp: 0 }, T2: { points: 15, exp: 10 }, T3: { points: 35, exp: 25 }, T4: { points: 70, exp: 50 } };
+          const minFee = feeTable[minGradeCode] || { points: 5, exp: 0 };
+          const maxFee = feeTable[maxGradeLabel] || minFee;
+          const hostExpBag = panels['系统宿主']?.stats?.['经验值']?.num ?? 0;
+          const canAffordMinFee = hostPoints >= Number(minFee.points || 0) && hostExpBag >= Number(minFee.exp || 0);
+          const feeDesc = maxRank > minRank
+            ? (`淬炼费 ${minFee.points}–${maxFee.points}分` + (maxFee.exp > 0 ? (` / ${minFee.exp}–${maxFee.exp}经`) : ''))
+            : (`淬炼费 ${minFee.points}分` + (minFee.exp > 0 ? (` / ${minFee.exp}经`) : ''));
           const pEff = String(picked.fields?.['系统效果'] || '');
           const bEff = String(item.fields?.['系统效果'] || '');
           const effPreview = describeSystemEffect(pEff.startsWith('buff:') ? pEff : bEff);
@@ -15665,10 +15754,14 @@
 
           const pTags = node('div', 'item-tags');
           pTags.append(node('span', 'item-tag is-fused', baseIsDev ? '✦ 炼成隐蔽伪装' : '✦ 炼成全新效用'));
-          pTags.append(node('span', 'item-tag', '品级上限 ' + maxGradeLabel));
+          pTags.append(node('span', 'item-tag', '品级上限 ' + maxGradeLabel + '（已解锁 T' + unlockedRank + '）'));
+          pTags.append(node('span', 'item-tag' + (canAffordMinFee ? ' is-effect' : ''), feeDesc));
           if (effPreview) pTags.append(node('span', 'item-tag is-effect', '原有效果：' + effPreview));
-          pTags.append(node('span', 'item-tag', '失败不耗原料'));
+          pTags.append(node('span', 'item-tag', '失败不耗原料与费用'));
           preview.append(pTags);
+          if (!canAffordMinFee) {
+            preview.append(node('div', 'bag-fusion-error', '余额不足：至少需 ' + minFee.points + ' 积分' + (minFee.exp > 0 ? (' 与 ' + minFee.exp + ' 经验') : '')));
+          }
           box.append(preview);
 
           const hintInput = node('input', 'bag-picker-input');
@@ -15704,7 +15797,7 @@
           const foot = node('div', 'bag-picker-foot');
           const confirmBtn = node('button', 'btn-gold', fusionBusy ? '正在炼制中…' : ('开始炼制 · ' + targetLabel));
           confirmBtn.type = 'button';
-          confirmBtn.disabled = shopBusy || fusionBusy || !canTransactDeterministic();
+          confirmBtn.disabled = shopBusy || fusionBusy || !canTransactDeterministic() || !canAffordMinFee;
           confirmBtn.onclick = () => combineItems({
             base_item_id: item.id,
             material_item_id: picked.id,
@@ -15773,6 +15866,18 @@
           box.append(qtyRow);
         }
         const foot = node('div', 'bag-picker-foot');
+        const unitRecycle = isHostLaw ? 0 : Math.max(0, Number(item.recycle_value || 0));
+        const unitPaidP = Math.max(0, Number(item.paid_price || 0));
+        const totalRecycle = (unitRecycle > 0 && unitPaidP * curQty > 1)
+          ? Math.min(unitPaidP * curQty - 1, Math.max(1, Math.round(unitPaidP * 0.35)) * curQty)
+          : 0;
+        if (totalRecycle > 0) {
+          const recycleBtn = node('button', 'btn-gold', shopBusy ? '回收中…' : ('拆解回收 +' + totalRecycle + ' 积分'));
+          recycleBtn.type = 'button';
+          recycleBtn.disabled = shopBusy || !canTransactDeterministic();
+          recycleBtn.onclick = () => discardItem({ item_id: item.id, quantity: curQty, recycle: true });
+          foot.append(recycleBtn);
+        }
         const okBtn = node('button', 'btn-danger-soft', shopBusy ? '清理中…' : ('确认清理' + (totalQty > 1 ? (' ×' + curQty) : '') + ' · 零体力'));
         okBtn.type = 'button';
         okBtn.disabled = shopBusy || !canTransactDeterministic();
@@ -16936,6 +17041,232 @@
     iqCard.append(iqBody);
     pane.append(iqCard);
 
+    // 2.5 Black-Card Private Concierge Services (Points Long-Term Erotic Sink)
+    const concSvcs = Array.isArray(shopCatalog?.concierge_services) ? shopCatalog.concierge_services : [];
+    const concState = shopCatalog?.concierge_state || w.economy?.concierge_state || {};
+    const castHeroinesShop = (Array.isArray(w.cast) ? w.cast : []).filter(n => PEOPLE.includes(n));
+    if (concSvcs.length) {
+      const cFold = node('details', 'hub-fold shop-sink-fold');
+      if (shopConciergeFold.open) cFold.open = true;
+      cFold.ontoggle = () => { if (cFold.isConnected) shopConciergeFold.open = cFold.open; };
+      const cSum = node('summary', 'hub-fold-summary');
+      const cTitle = node('div', 'hub-fold-title');
+      const crLive = concState.active_clear_room || {};
+      const crLiveTxt = Number(crLive.turns || 0) > 0 && crLive.location
+        ? ('清场掩护生效中（' + crLive.location + ' · 余' + crLive.turns + '轮）')
+        : '积分直调 · 清场掩护 / 痕印善后 / 私密包裹暗递（享黑卡折上折）';
+      cTitle.append(node('strong', '', '◈ 黑卡私享调度 · 积分执掌'), node('span', 'muted', crLiveTxt));
+      const cRight = node('span', 'fold-right');
+      const remTotal = concSvcs.reduce((acc, s) => acc + Math.max(0, Number(s.remaining_today || 0)), 0);
+      cRight.append(node('span', 'item-tag is-effect', '今日余 ' + remTotal + ' 次'), node('span', 'fold-caret', '▾'));
+      cSum.append(cTitle, cRight);
+      cFold.append(cSum);
+
+      const cBody = node('div', 'hub-fold-body shop-sink-grid');
+      for (const svc of concSvcs) {
+        const sRow = node('div', 'shop-sink-row');
+        const sHead = node('div', 'shop-sink-head');
+        sHead.append(
+          node('strong', '', svc.name),
+          node('span', 'shop-price-pill' + (svc.effective_price < svc.base_price ? ' is-discounted' : ''), svc.effective_price + ' 积分')
+        );
+        const sTags = node('div', 'item-tags');
+        const rem = Math.max(0, Number(svc.remaining_today ?? 0));
+        sTags.append(node('span', 'item-tag' + (rem > 0 ? ' is-effect' : ' is-soldout'), rem > 0 ? ('今日余 ' + rem + '/' + svc.daily_limit) : '今日已用 · 次日重置'));
+        if (svc.id === 'clear_room' && Number(crLive.turns || 0) > 0 && crLive.location === w.location) {
+          sTags.append(node('span', 'item-tag is-effect', '✓ 当前地点生效中（余 ' + crLive.turns + ' 轮）'));
+        }
+        sRow.append(sHead, sTags, node('p', 'shop-sink-meta', svc.desc || ''));
+
+        const sActs = node('div', 'shop-sink-actions');
+        let canRunSvc = rem > 0 && points >= Number(svc.effective_price || 0) && canTransactDeterministic() && !shopBusy;
+        let runPayload = { service: svc.id, expected_price: svc.effective_price };
+        let disableTip = '';
+
+        if (svc.id === 'trace_cleanup') {
+          if (!castHeroinesShop.length) {
+            canRunSvc = false;
+            disableTip = '需有女主同处一地';
+          } else {
+            if (!castHeroinesShop.includes(shopConciergeFold.traceTarget)) shopConciergeFold.traceTarget = castHeroinesShop[0];
+            const selT = document.createElement('select');
+            selT.className = 'shop-forge-select';
+            for (const hn of castHeroinesShop) {
+              const o = document.createElement('option');
+              o.value = hn; o.textContent = '对象：' + hn;
+              if (shopConciergeFold.traceTarget === hn) o.selected = true;
+              selT.append(o);
+            }
+            selT.onchange = () => { shopConciergeFold.traceTarget = selT.value; renderWorld(true); };
+            sActs.append(selT);
+            runPayload.target = shopConciergeFold.traceTarget;
+          }
+        } else if (svc.id === 'secret_parcel') {
+          if (!PEOPLE.includes(shopConciergeFold.parcelTarget)) shopConciergeFold.parcelTarget = castHeroinesShop[0] || PEOPLE[0];
+          const selH = document.createElement('select');
+          selH.className = 'shop-forge-select';
+          for (const hn of PEOPLE) {
+            const o = document.createElement('option');
+            o.value = hn; o.textContent = '收件：' + hn;
+            if (shopConciergeFold.parcelTarget === hn) o.selected = true;
+            selH.append(o);
+          }
+          selH.onchange = () => { shopConciergeFold.parcelTarget = selH.value; shopConciergeFold.parcelItemId = ''; renderWorld(true); };
+          const hCloset = (w.intimate?.wardrobe?.[shopConciergeFold.parcelTarget]?.owned || []).filter(it => it && it.id);
+          sActs.append(selH);
+          if (!hCloset.length) {
+            canRunSvc = false;
+            disableTip = shopConciergeFold.parcelTarget + '衣橱暂无可暗递的定制衣饰';
+          } else {
+            if (!hCloset.some(it => it.id === shopConciergeFold.parcelItemId)) shopConciergeFold.parcelItemId = hCloset[0].id;
+            const selI = document.createElement('select');
+            selI.className = 'shop-forge-select';
+            for (const it of hCloset) {
+              const o = document.createElement('option');
+              o.value = it.id; o.textContent = it.name;
+              if (shopConciergeFold.parcelItemId === it.id) o.selected = true;
+              selI.append(o);
+            }
+            selI.onchange = () => { shopConciergeFold.parcelItemId = selI.value; renderWorld(true); };
+            sActs.append(selI);
+            runPayload.target = shopConciergeFold.parcelTarget;
+            runPayload.item_id = shopConciergeFold.parcelItemId;
+          }
+        }
+
+        const goBtn = node('button', 'btn-gold is-tiny', rem <= 0 ? '今日已用' : (shopBusy ? '调度中…' : ('立即调度 · ' + svc.effective_price + ' 分')));
+        goBtn.type = 'button';
+        goBtn.disabled = !canRunSvc;
+        goBtn.onclick = () => void runConciergeService(runPayload);
+        sActs.append(goBtn);
+        if (disableTip) sActs.append(node('span', 'shop-reason-hint', disableTip));
+        else if (rem > 0 && points < Number(svc.effective_price || 0)) sActs.append(node('span', 'shop-reason-hint', '还差 ' + (svc.effective_price - points) + ' 积分'));
+        sRow.append(sActs);
+        cBody.append(sRow);
+      }
+      cFold.append(cBody);
+      pane.append(cFold);
+    }
+
+    // 2.6 Abyss Tempering (EXP Long-Term Erotic Sink)
+    const temperState = shopCatalog?.abyss_temper || w.economy?.abyss_temper || {};
+    const temperCosts = shopCatalog?.abyss_temper_costs || w.economy?.abyss_temper_costs || { focus_wager: 35, zone_imprint: 45, refresh_spec: 30 };
+    const hostExpShop = shopCatalog && shopCatalog.revision === snapshot?.revision
+      ? Number(shopCatalog.exp ?? 0)
+      : (panels['系统宿主']?.stats?.['经验值']?.num ?? 0);
+    const curDayShop = Number(shopCatalog?.current_day || w.progression?.runtime?.clock?.day || 1);
+    const Z_LABELS_SHOP = { oral: '唇口', hand: '指掌', chest: '胸乳', foot: '足踝', core: '私处' };
+    {
+      const tFold = node('details', 'hub-fold shop-sink-fold');
+      if (shopTemperFold.open) tFold.open = true;
+      tFold.ontoggle = () => { if (tFold.isConnected) shopTemperFold.open = tFold.open; };
+      const tSum = node('summary', 'hub-fold-summary');
+      const tTitle = node('div', 'hub-fold-title');
+      const focusOn = Boolean(temperState.focus_wager_ready);
+      const activeImprints = Object.entries(temperState.zone_imprint || {}).filter(([, v]) => v && Number(v.turns || 0) > 0);
+      const tSubParts = ['当前经验 ' + hostExpShop];
+      if (focusOn) tSubParts.push('✦ 心智锚点已武装');
+      if (activeImprints.length) tSubParts.push('余颤烙印 ' + activeImprints.map(([hn, v]) => hn + '·' + (Z_LABELS_SHOP[v.zone] || v.zone) + '(余' + v.turns + '轮)').join(' / '));
+      tTitle.append(node('strong', '', '✦ 深渊淬炼 · 经验执掌'), node('span', 'muted', tSubParts.join(' · ')));
+      const tRight = node('span', 'fold-right');
+      tRight.append(node('span', 'item-tag is-effect', hostExpShop + ' EXP'), node('span', 'fold-caret', '▾'));
+      tSum.append(tTitle, tRight);
+      tFold.append(tSum);
+
+      const tBody = node('div', 'hub-fold-body shop-sink-grid');
+
+      // Row A: focus_wager
+      const costFocus = Number(temperCosts.focus_wager || 35);
+      const rowA = node('div', 'shop-sink-row');
+      const headA = node('div', 'shop-sink-head');
+      headA.append(node('strong', '', '心智锚点 · 免费天平筹码'), node('span', 'shop-price-pill', costFocus + ' 经验'));
+      rowA.append(headA, node('p', 'shop-sink-meta', '淬炼下一次天平博弈的免费专属筹码「心智锚点」（+12% 胜算，仅落锤时消耗，取消自动退还）。'));
+      const actA = node('div', 'shop-sink-actions');
+      const btnA = node('button', 'btn-gold is-tiny', focusOn ? '✓ 已武装待触发' : ('淬炼武装 · ' + costFocus + ' 经验'));
+      btnA.type = 'button';
+      btnA.disabled = focusOn || shopBusy || !canTransactDeterministic() || hostExpShop < costFocus;
+      btnA.onclick = () => void runAbyssTemper({ mode: 'focus_wager' });
+      actA.append(btnA);
+      if (!focusOn && hostExpShop < costFocus) actA.append(node('span', 'shop-reason-hint', '还差 ' + (costFocus - hostExpShop) + ' 经验'));
+      rowA.append(actA);
+      tBody.append(rowA);
+
+      // Row B: zone_imprint
+      const costZone = Number(temperCosts.zone_imprint || 45);
+      const rowB = node('div', 'shop-sink-row');
+      const headB = node('div', 'shop-sink-head');
+      headB.append(node('strong', '', '敏区余颤烙印 · 3 回合催化'), node('span', 'shop-price-pill', costZone + ' 经验'));
+      rowB.append(headB, node('p', 'shop-sink-meta', '对已开发至 Lv.2+（≥50）的指定敏感部位刻下 3 回合余颤烙印：亲密触碰该部位额外触发 湿润+6、高潮+5、瞬羞+6。'));
+      const bdMapShop = w.intimate?.body_dev || {};
+      const eligiblePairs = [];
+      for (const hn of PEOPLE) {
+        const hbd = bdMapShop[hn] || {};
+        for (const zk of Object.keys(Z_LABELS_SHOP)) {
+          if (Number(hbd[zk] || 0) >= 50) eligiblePairs.push({ heroine: hn, zone: zk, val: Number(hbd[zk] || 0) });
+        }
+      }
+      const actB = node('div', 'shop-sink-actions');
+      if (!eligiblePairs.length) {
+        const btnB = node('button', 'btn-outline is-tiny', '暂无达标敏区');
+        btnB.type = 'button';
+        btnB.disabled = true;
+        actB.append(btnB, node('span', 'shop-reason-hint', '需先将任一女主部位开发至 Lv.2（≥50）'));
+      } else {
+        const curPair = eligiblePairs.find(p => p.heroine === shopTemperFold.zoneTarget && p.zone === shopTemperFold.zoneKey) || eligiblePairs[0];
+        shopTemperFold.zoneTarget = curPair.heroine;
+        shopTemperFold.zoneKey = curPair.zone;
+        const selZ = document.createElement('select');
+        selZ.className = 'shop-forge-select';
+        for (const p of eligiblePairs) {
+          const o = document.createElement('option');
+          o.value = p.heroine + '|' + p.zone;
+          o.textContent = p.heroine + ' · ' + (Z_LABELS_SHOP[p.zone] || p.zone) + ' (' + p.val + ')';
+          if (p.heroine === curPair.heroine && p.zone === curPair.zone) o.selected = true;
+          selZ.append(o);
+        }
+        selZ.onchange = () => {
+          const [hn, zk] = String(selZ.value || '').split('|');
+          shopTemperFold.zoneTarget = hn || '';
+          shopTemperFold.zoneKey = zk || '';
+          renderWorld(true);
+        };
+        const btnB = node('button', 'btn-gold is-tiny', '刻下余颤 · ' + costZone + ' 经验');
+        btnB.type = 'button';
+        btnB.disabled = shopBusy || !canTransactDeterministic() || hostExpShop < costZone;
+        btnB.onclick = () => void runAbyssTemper({ mode: 'zone_imprint', target: shopTemperFold.zoneTarget, zone: shopTemperFold.zoneKey });
+        actB.append(selZ, btnB);
+        if (hostExpShop < costZone) actB.append(node('span', 'shop-reason-hint', '还差 ' + (costZone - hostExpShop) + ' 经验'));
+      }
+      rowB.append(actB);
+      tBody.append(rowB);
+
+      // Row C: refresh_spec
+      const costSpec = Number(temperCosts.refresh_spec || 30);
+      const specChoicesShop = Array.isArray(w.growth?.choices) ? w.growth.choices : [];
+      const hasOwnedSpec = specChoicesShop.some(c => Boolean(c && c.owned));
+      const specSpent = Boolean(w.growth?.locked);
+      const specRefreshedToday = Number(temperState.spec_refreshed_day || 0) >= curDayShop;
+      const rowC = node('div', 'shop-sink-row');
+      const headC = node('div', 'shop-sink-head');
+      headC.append(node('strong', '', '重燃同场横向专精'), node('span', 'shop-price-pill', costSpec + ' 经验'));
+      rowC.append(headC, node('p', 'shop-sink-meta', '重置当前场次已触发或锁定的横向专精（临界维持 / 反差拿捏 / 攻守易形），每日限 1 次。'));
+      const actC = node('div', 'shop-sink-actions');
+      const btnC = node('button', 'btn-gold is-tiny', specRefreshedToday ? '今日已重燃' : ('重燃专精 · ' + costSpec + ' 经验'));
+      btnC.type = 'button';
+      btnC.disabled = shopBusy || !canTransactDeterministic() || !hasOwnedSpec || !specSpent || specRefreshedToday || hostExpShop < costSpec;
+      btnC.onclick = () => void runAbyssTemper({ mode: 'refresh_spec' });
+      actC.append(btnC);
+      if (!hasOwnedSpec) actC.append(node('span', 'shop-reason-hint', '需先解锁任一横向专精'));
+      else if (!specSpent) actC.append(node('span', 'shop-reason-hint', '当前专精尚可直接使用'));
+      else if (specRefreshedToday) actC.append(node('span', 'shop-reason-hint', '明日重置'));
+      else if (hostExpShop < costSpec) actC.append(node('span', 'shop-reason-hint', '还差 ' + (costSpec - hostExpShop) + ' 经验'));
+      rowC.append(actC);
+      tBody.append(rowC);
+
+      tFold.append(tBody);
+      pane.append(tFold);
+    }
+
     // 3. Loading / Error / Scheme B Dual-Track Shelves (Abyss Relic Vault vs Private Concierge)
     if (shopLoading && !shopCatalog) {
       const loadingCard = node('section', 'empty-card');
@@ -17002,8 +17333,11 @@
           const bought = redeemedMap[it.id] ?? it.redeemed_count ?? 0;
           const cap = it.max_per_save;
           const soldOut = cap !== null && cap !== undefined && bought >= cap;
+          const dCap = it.daily_limit;
+          const dBought = Number(it.daily_bought || 0);
+          const soldOutToday = Boolean(it.sold_out_today || (dCap !== null && dCap !== undefined && dBought >= Number(dCap)));
           const effPrice = Number(it.effective_price ?? it.price);
-          return !soldOut && it.unlocked !== false && points >= effPrice;
+          return !soldOut && !soldOutToday && it.unlocked !== false && points >= effPrice;
         }
         return String(it.grade || 'T1').toUpperCase() === activeShopFilter;
       };
@@ -17087,16 +17421,21 @@
           const bought = redeemedMap[item.id] ?? item.redeemed_count ?? 0;
           const cap = item.max_per_save;
           const soldOut = cap !== null && cap !== undefined && bought >= cap;
+          const dCap = item.daily_limit;
+          const dBought = Number(item.daily_bought || 0);
+          const dRem = (dCap !== null && dCap !== undefined) ? Math.max(0, Number(dCap) - dBought) : null;
+          const soldOutToday = Boolean(item.sold_out_today || (dRem !== null && dRem <= 0));
+          const anySoldOut = soldOut || soldOutToday;
           const unlocked = item.unlocked !== false;
           const basePrice = Number(item.base_price ?? item.price);
           const effPrice = Number(item.effective_price ?? item.price);
           const hasDisc = effPrice < basePrice;
           const enough = points >= effPrice;
-          const canBuy = !soldOut && unlocked && enough && canTransactDeterministic();
+          const canBuy = !anySoldOut && unlocked && enough && canTransactDeterministic();
           const packQty = Number(item.pack_qty || 1);
 
           const isAbyssItem = shelfOf(item) === 'abyss';
-          const card = node('article', 'shop-item-card' + (isAbyssItem ? ' is-abyss-relic' : ' is-concierge-item') + (soldOut ? ' is-soldout' : '') + (!unlocked ? ' is-locked' : ''));
+          const card = node('article', 'shop-item-card' + (isAbyssItem ? ' is-abyss-relic' : ' is-concierge-item') + (anySoldOut ? ' is-soldout' : '') + (!unlocked ? ' is-locked' : ''));
           const top = node('div', 'shop-item-top');
           const nameWrap = node('span', 'shop-item-name', item.name + (packQty > 1 ? (' ×' + packQty) : ''));
           const pricePill = node('span', 'shop-price-pill' + (hasDisc ? ' is-discounted' : ''));
@@ -17140,6 +17479,9 @@
           if (cap !== null && cap !== undefined) {
             tags.append(node('span', 'item-tag' + (soldOut ? ' is-soldout' : ''), soldOut ? ('已售罄 ' + bought + '/' + cap) : ('限兑 ' + bought + '/' + cap)));
           }
+          if (dCap !== null && dCap !== undefined) {
+            tags.append(node('span', 'item-tag' + (soldOutToday ? ' is-soldout' : ' is-effect'), soldOutToday ? ('今日售罄 · 次日补货') : ('今日余 ' + dRem + '/' + dCap + ' · 次日补货')));
+          }
           if (!unlocked && item.unlock_hint) {
             tags.append(node('span', 'item-tag is-locked', '🔒 ' + item.unlock_hint));
           }
@@ -17155,6 +17497,7 @@
 
           const footer = node('div', 'shop-item-footer');
           const buyLabel = soldOut ? '已售罄'
+            : soldOutToday ? '今日售罄'
             : !unlocked ? '未解锁'
             : shopBusy ? '兑换中…'
             : ('兑换 · ' + effPrice + ' 积分');
@@ -17185,6 +17528,7 @@
 
           let reason = '';
           if (soldOut) reason = '已达本档限购上限';
+          else if (soldOutToday) reason = '今日限购已满，次日自动补货';
           else if (!unlocked) reason = item.unlock_reason || item.unlock_hint || '尚未满足解锁门槛';
           else if (!enough) reason = '还差 ' + (effPrice - points) + ' 积分';
           else if (blockReason) reason = blockReason;

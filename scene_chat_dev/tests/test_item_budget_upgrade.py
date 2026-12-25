@@ -51,19 +51,28 @@ class ItemBudgetUpgradeTests(unittest.TestCase):
         return st['mechanics']['item_budget_level']
 
     def test_01_cap_table_and_cost_ladder(self):
-        self.assertEqual(sp.ITEM_BUDGET_MAX_LEVEL, 38)
+        self.assertEqual(sp.ITEM_BUDGET_MAX_LEVEL, 20)
         self.assertEqual(sp.ITEM_BUDGET_MAX_LEVEL, save_store.ITEM_BUDGET_MAX_LEVEL)
-        caps = [sp.item_budget_cap(i) for i in range(39)]
-        self.assertEqual(caps[:4], [100, 130, 140, 150])
+        caps = [sp.item_budget_cap(i) for i in range(21)]
+        self.assertEqual(caps[:4], [100, 130, 150, 170])
         self.assertEqual(caps[-2:], [490, 500])
         self.assertEqual(sp.item_budget_cap(99), 500)
         self.assertEqual(sp.item_budget_next(0), {'level': 1, 'gain': 30, 'cost': 0, 'free': True})
-        costs = [sp.item_budget_next(i)['cost'] for i in range(38)]
-        self.assertEqual(costs[:4], [0, 100, 150, 200])
-        self.assertEqual(costs[-1], 1900)
-        self.assertEqual(sum(costs), 37000)
-        self.assertIsNone(sp.item_budget_next(38))
+        costs = [sp.item_budget_next(i)['cost'] for i in range(20)]
+        self.assertEqual(costs[:4], [0, 40, 65, 90])
+        self.assertEqual(costs[-1], 540)
+        self.assertEqual(sum(costs), 5310)
+        self.assertIsNone(sp.item_budget_next(20))
         self.assertEqual(save_store.default_mechanics()['item_budget_level'], 0)
+        # Milestones at Lv.3 / Lv.6 / Lv.10
+        self.assertEqual(sp.item_budget_milestones(0), {'extra_vigor': 0, 'vigor_cap_single': 50, 'refractory_trim': 0, 'overflow_to_vigor': 0})
+        self.assertEqual(sp.item_budget_milestones(3), {'extra_vigor': 8, 'vigor_cap_single': 60, 'refractory_trim': 0, 'overflow_to_vigor': 0})
+        self.assertEqual(sp.item_budget_milestones(6), {'extra_vigor': 8, 'vigor_cap_single': 60, 'refractory_trim': 1, 'overflow_to_vigor': 0})
+        self.assertEqual(sp.item_budget_milestones(10), {'extra_vigor': 15, 'vigor_cap_single': 65, 'refractory_trim': 1, 'overflow_to_vigor': 15})
+        # Legacy level > 20 clamps to 20 with full 500 cap (zero regression)
+        norm_legacy = save_store.normalize_state({'mechanics': {'item_budget_level': 30}})
+        self.assertEqual(norm_legacy['mechanics']['item_budget_level'], 20)
+        self.assertEqual(sp.item_budget_cap(norm_legacy['mechanics']['item_budget_level']), 500)
 
     def test_02_legacy_save_defaults_to_level_zero(self):
         st, ly, rc = save_store.load_bundle(self.root)
@@ -88,7 +97,7 @@ class ItemBudgetUpgradeTests(unittest.TestCase):
         self.assertEqual((rcpt['cap_before'], rcpt['cap_after']), (100, 130))
         pg = r.get_json()['snapshot']['world']['progression']
         self.assertEqual((pg['item_budget_cap'], pg['item_budget'], pg['item_budget_level']), (130, 130, 1))
-        self.assertEqual(pg['item_budget_next']['cost'], 100)
+        self.assertEqual(pg['item_budget_next']['cost'], 40)
         self.assertEqual(self.item_budget_level(), 1)
 
         # Same request_id replayed verbatim -> no second upgrade, no charge
@@ -96,52 +105,52 @@ class ItemBudgetUpgradeTests(unittest.TestCase):
         self.assertTrue(again['replayed'])
         self.assertEqual(self.item_budget_level(), 1)
 
-        # Insufficient points: 99 < 100 -> rejected, state untouched
-        self.set_points(99)
+        # Insufficient points: 39 < 40 -> rejected, state untouched
+        self.set_points(39)
         r = self.post_upgrade('ib-2')
         self.assertEqual(r.status_code, 400, r.get_json())
         self.assertIn('积分不足', r.get_json()['error'])
         self.assertEqual(self.item_budget_level(), 1)
 
-        # Exactly 100 -> level 2 / cap 140 / points 0
-        self.set_points(100)
+        # Exactly 40 -> level 2 / cap 150 / points 0
+        self.set_points(40)
         r = self.post_upgrade('ib-3')
         self.assertEqual(r.status_code, 200, r.get_json())
         rcpt = r.get_json()['receipt']
         self.assertEqual((rcpt['cost_points'], rcpt['points_before'], rcpt['points_after'], rcpt['cap_after']),
-                         (100, 100, 0, 140))
+                         (40, 40, 0, 150))
         self.assertEqual(self.item_budget_level(), 2)
 
-        # Third upgrade costs 150
-        self.set_points(149)
+        # Third upgrade costs 65
+        self.set_points(64)
         self.assertEqual(self.post_upgrade('ib-4').status_code, 400)
-        self.set_points(150)
+        self.set_points(65)
         r = self.post_upgrade('ib-5')
         self.assertEqual(r.status_code, 200, r.get_json())
-        self.assertEqual(r.get_json()['receipt']['cost_points'], 150)
-        self.assertEqual(self.progression()['item_budget_cap'], 150)
+        self.assertEqual(r.get_json()['receipt']['cost_points'], 65)
+        self.assertEqual(self.progression()['item_budget_cap'], 170)
 
     def test_04_tail_and_cap(self):
         st, ly, rc = save_store.load_bundle(self.root)
-        st['mechanics']['item_budget_level'] = 37
+        st['mechanics']['item_budget_level'] = 19
         save_store.save_bundle(self.root, st, ly, rc)
-        self.set_points(1900)
+        self.set_points(540)
         pg = self.progression()
-        self.assertEqual((pg['item_budget_cap'], pg['item_budget_next']['cost']), (490, 1900))
+        self.assertEqual((pg['item_budget_cap'], pg['item_budget_next']['cost']), (490, 540))
         r = self.post_upgrade('ib-tail')
         self.assertEqual(r.status_code, 200, r.get_json())
         self.assertEqual(r.get_json()['receipt']['cap_after'], 500)
         self.assertEqual(r.get_json()['receipt']['points_after'], 0)
 
         pg = self.progression()
-        self.assertEqual((pg['item_budget_level'], pg['item_budget_cap'], pg['item_budget_next']), (38, 500, None))
+        self.assertEqual((pg['item_budget_level'], pg['item_budget_cap'], pg['item_budget_next']), (20, 500, None))
 
         # Capped: rejected, even with points available
         self.set_points(99999)
         r = self.post_upgrade('ib-over')
         self.assertEqual(r.status_code, 400, r.get_json())
         self.assertIn('上限', r.get_json()['error'])
-        self.assertEqual(self.item_budget_level(), 38)
+        self.assertEqual(self.item_budget_level(), 20)
 
     def test_05_upgrade_keeps_used_budget_and_does_not_touch_clock(self):
         data = json.loads((self.root / 'data.json').read_text(encoding='utf-8'))

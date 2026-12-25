@@ -385,32 +385,99 @@ HOST_SKILLS = (
 
 ITEM_BUDGET_BASE = 100
 ITEM_BUDGET_FIRST_GAIN = 30
-ITEM_BUDGET_STEP = 10
+ITEM_BUDGET_STEP = 20
 ITEM_BUDGET_CAP = 500
-ITEM_BUDGET_COST_BASE = 100
-ITEM_BUDGET_COST_STEP = 50
-ITEM_BUDGET_MAX_LEVEL = 1 + (ITEM_BUDGET_CAP - ITEM_BUDGET_BASE - ITEM_BUDGET_FIRST_GAIN) // ITEM_BUDGET_STEP
+ITEM_BUDGET_COST_BASE = 40
+ITEM_BUDGET_COST_STEP = 25
+ITEM_BUDGET_MAX_LEVEL = 20
+
+FUSION_FEES = {
+    'T1': (5, 0),
+    'T2': (15, 10),
+    'T3': (35, 25),
+    'T4': (70, 50),
+}  # (points, exp) per target fused grade
+
+ABYSS_TEMPER_COSTS = {
+    'focus_wager': 35,
+    'zone_imprint': 45,
+    'refresh_spec': 30,
+}
+
+CONCIERGE_SERVICES = {
+    'clear_room': {
+        'id': 'clear_room',
+        'name': '黑卡清场借口',
+        'base_price': 35,
+        'daily_limit': 1,
+        'desc': '由私人助理与物业出面支开当前地点闲杂人等（持续 3 回合：非目击警惕增速 ×0.7、隔墙声响风险 -30%）。',
+    },
+    'trace_cleanup': {
+        'id': 'trace_cleanup',
+        'name': '痕印紧急善后',
+        'base_price': 30,
+        'daily_limit': 1,
+        'desc': '即时送达高奢遮瑕、丝巾与替换衣饰，清除指定同场女主可见非永久吻痕/水痕/凌乱并恢复仪容端庄。',
+    },
+    'secret_parcel': {
+        'id': 'secret_parcel',
+        'name': '私密试衣包裹暗递',
+        'base_price': 45,
+        'daily_limit': 1,
+        'desc': '以黑卡匿名礼盒将她私人衣橱中指定衣饰悄然送抵其房中，预约下次独处换穿并提前点燃隐秘期待。',
+    },
+}
+
+
+def fusion_fee_for_grade(grade):
+    g = str(grade or 'T1').strip().upper()
+    return FUSION_FEES.get(g, FUSION_FEES['T1'])
+
+
+def item_budget_milestones(level):
+    lv = max(0, min(ITEM_BUDGET_MAX_LEVEL, int(level or 0)))
+    return {
+        'extra_vigor': 15 if lv >= 10 else (8 if lv >= 3 else 0),
+        'vigor_cap_single': 65 if lv >= 10 else (60 if lv >= 3 else 50),
+        'refractory_trim': 1 if lv >= 6 else 0,
+        'overflow_to_vigor': 15 if lv >= 10 else 0,
+    }
 
 
 def item_budget_cap(level):
-    """Recovery-budget ceiling for an upgrade level (0..ITEM_BUDGET_MAX_LEVEL)."""
+    """Recovery-budget ceiling for an upgrade level (0..20, cap 500)."""
     level = max(0, min(ITEM_BUDGET_MAX_LEVEL, int(level or 0)))
     if level == 0:
         return ITEM_BUDGET_BASE
     if level == 1:
         return ITEM_BUDGET_BASE + ITEM_BUDGET_FIRST_GAIN
+    if level >= ITEM_BUDGET_MAX_LEVEL:
+        return ITEM_BUDGET_CAP
     return min(ITEM_BUDGET_CAP, ITEM_BUDGET_BASE + ITEM_BUDGET_FIRST_GAIN + ITEM_BUDGET_STEP * (level - 1))
 
 
 def item_budget_next(level):
-    """Next upgrade step for a level: {level, gain, cost, free}, or None when capped."""
+    """Next upgrade step for a level: {level, gain, cost, free, milestone}, or None when capped."""
     level = max(0, min(ITEM_BUDGET_MAX_LEVEL, int(level or 0)))
     if level >= ITEM_BUDGET_MAX_LEVEL:
         return None
     if level == 0:
         return {'level': 1, 'gain': ITEM_BUDGET_FIRST_GAIN, 'cost': 0, 'free': True}
-    return {'level': level + 1, 'gain': ITEM_BUDGET_STEP,
-            'cost': ITEM_BUDGET_COST_BASE + ITEM_BUDGET_COST_STEP * (level - 1), 'free': False}
+    nxt_lv = level + 1
+    gain = item_budget_cap(nxt_lv) - item_budget_cap(level)
+    if nxt_lv <= 10:
+        cost = ITEM_BUDGET_COST_BASE + ITEM_BUDGET_COST_STEP * (nxt_lv - 2)
+    else:
+        cost = 270 + 30 * (nxt_lv - 11)
+    out = {'level': nxt_lv, 'gain': gain, 'cost': cost, 'free': False}
+    ms_note = {
+        3: '解锁：恢复剂额外回亲密耐力 +8',
+        6: '解锁：恢复剂同步缩短不应期 -1 轮',
+        10: '解锁：恢复剂额外回耐力 +15 且溢出回体转耐力',
+    }.get(nxt_lv)
+    if ms_note:
+        out['milestone'] = ms_note
+    return out
 
 
 def item_budget_level(st_obj):
@@ -1208,9 +1275,30 @@ def _advance_item_choices(state, present, player, messages, notes):
     for who in present:
         if (who in save_store.HEROINES and who in player and '重新表达刚才的话' in player
                 and not re.search('不想|不要|不再|没有|拒绝',player)):
+            hit_mist_rewind = False
             for b in buffs['actors'][who]:
-                if save_store.buff_effect_id(b)=='rephrase':
+                if save_store.buff_effect_id(b)=='rephrase' and not b.get('spent'):
                     b['spent'] = True
+                    if b.get('modifier') == 'mist_rewind':
+                        hit_mist_rewind = True
+            if hit_mist_rewind:
+                # SHOP-027 覆水沙漏 T4 专属：顺势抚平近期小额芥蒂(-6)与非目击警惕(-8，严守目击锁底线 50)
+                mind_w = (state.get('npc_mind') or {}).get(who)
+                if isinstance(mind_w, dict):
+                    cur_res_mr = int(mind_w.get('resentment', 0) or 0)
+                    if cur_res_mr > 0:
+                        new_res_mr = max(0, cur_res_mr - 6)
+                        mind_w['resentment'] = new_res_mr
+                        notes.append(dict(scope='mental', target=who, text=f'覆水沙漏回溯：{who}近期芥蒂缓和 -{cur_res_mr - new_res_mr}', level='positive'))
+                vig_t = ((state.get('vigilance') or {}).get('目标') or {}).get(who)
+                if isinstance(vig_t, dict):
+                    cur_v_mr = int(vig_t.get('警惕', 0) or 0)
+                    locked_mr = int(vig_t.get('发现', 0) or 0) >= 3
+                    floor_mr = 50 if locked_mr else 0
+                    if cur_v_mr > floor_mr:
+                        new_v_mr = max(floor_mr, cur_v_mr - 8)
+                        vig_t['警惕'] = new_v_mr
+                        notes.append(dict(scope='vigilance', target=who, text=f'覆水沙漏淡化疑痕：{who}非目击警惕 -{cur_v_mr - new_v_mr}', level='positive'))
     rows = [b for b in buffs['host'] if save_store.buff_effect_id(b,'host')=='errand' and b['turns']>0]
     if not rows:
         return False
@@ -1322,7 +1410,7 @@ def load_shop_catalog(root, optional=False):
     seen_ids = set()
     seen_names = set()
     required_item = {'id', 'name', 'price', 'type', 'desc', 'duration', 'expire_rule', 'system_effect', 'giftable', 'max_per_save'}
-    optional_item = {'tier', 'category', 'usage_mode', 'pack_qty', 'unlock_req', 'grade', 'preferred_by', 'shelf', 'wardrobe'}
+    optional_item = {'tier', 'category', 'usage_mode', 'pack_qty', 'unlock_req', 'grade', 'preferred_by', 'shelf', 'wardrobe', 'daily_limit'}
     normalized = []
     for entry in raw['items']:
         rr._keys(entry, required_item | optional_item, '商城商品', required_item)
@@ -1368,6 +1456,11 @@ def load_shop_catalog(root, optional=False):
         cap = entry['max_per_save']
         if cap is not None:
             rr._integer(cap, 'shop.max_per_save', 1)
+        daily_limit = entry.get('daily_limit')
+        if daily_limit is not None:
+            rr._integer(daily_limit, 'shop.daily_limit', 1)
+            if daily_limit > 10:
+                raise rr.RoundError('商城商品每日限购上限为10: ' + sid)
         pack_qty = entry.get('pack_qty', 1)
         rr._integer(pack_qty, 'shop.pack_qty', 1)
         if pack_qty > 10:
@@ -1412,6 +1505,7 @@ def load_shop_catalog(root, optional=False):
             'type': item_type, 'desc': desc, 'duration': duration,
             'expire_rule': expire_rule, 'system_effect': eff,
             'giftable': entry['giftable'], 'max_per_save': cap,
+            **({'daily_limit': daily_limit} if daily_limit is not None else {}),
             'unlock_req': unlock_req, 'preferred_by': preferred_by, 'source': 'static',
             **({'wardrobe': wd_meta} if wd_meta else {}),
         })
@@ -6975,7 +7069,7 @@ def resolution(root,files,body):
     if engine._event_tag('HOST_15') in grouped['host_events'] and sleep['kind']!='overnight':
         raise rr.RoundError('整夜恢复事件缺少实际整夜睡眠')
     forbidden={engine._event_tag('HOST_12'),engine._event_tag('HOST_13'),engine._event_tag('HOST_14'),engine._event_tag('HOST_15'),engine._event_tag('HOST_07')}
-    grouped['host_events']=[tag for tag in grouped['host_events'] if tag not in forbidden]
+    grouped['host_events']=[tag for tag in grouped['host_events'] if tag not in forbidden and not str(tag).startswith('兑换道具_')]
     if kind=='action':
         if not isinstance(value['conditions'],dict):
             raise rr.RoundError('普通付费行动的resolution.conditions必须是完整对象，即使只作澄清或未移动；字段为intensity/effective_progress/scene/npc/action_changed/stress_signals/breakout_triggered，无NPC仅npc为null')
@@ -6988,7 +7082,7 @@ def resolution(root,files,body):
     # 前置校验任务与道具，使格式/业务校验错误可由 allow_settlement_retry 自动纠正而非落入 apply_staged 崩溃
     if value['task'] is not None:
         task=value['task'];rr._keys(task,{'title','target','attr','value','tier','item_name','item_desc'},'task',{'title','target','attr','value','tier','item_desc'})
-        rr._integer(task['value'],'task.value',1)
+        rr._integer(task['value'],'task.value',0 if task.get('attr')=='羞耻' else 1)
         for key in ('title','target','attr','tier','item_desc'):
             rr._text(task[key],'task.'+key,300)
             if '|' in task[key]:
@@ -7632,6 +7726,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
                             'modifier': {
                                 'SHOP-013': 'blindfold',
                                 'SHOP-018': 'wine',
+                                'SHOP-020': 'restraint',
+                                'SHOP-025': 'remote_vibe',
+                                'SHOP-027': 'mist_rewind',
                                 'SHOP-038': 'scare_remedy',
                                 'SHOP-039': 'invisible_cocoon',
                             }.get(op_item.get('catalog_id')),
@@ -7957,6 +8054,28 @@ def apply_staged(store,engine,stage,body,files,parsed):
                             if actual_aff_delta>0:
                                 st_g['panels'][rec_name_op]['好感']=new_aff_g
                                 save_store.save_bundle(stage,st_g,ly_g)
+                        # 黑卡私采精准礼盒专属场景钩子（终身每目录号限 1 次，防刷）
+                        g_cat_id = str(gift_item_pre.get('catalog_id') or '').strip()
+                        if g_cat_id in ('SHOP-005', 'SHOP-006', 'SHOP-007', 'SHOP-008'):
+                            st_gh, ly_gh, _ = save_store.load_bundle(stage)
+                            ft_gh = st_gh.setdefault('mechanics', {}).setdefault('first_triggers', {}).setdefault(rec_name_op, [])
+                            hook_key = f'concierge_gift:{g_cat_id}'
+                            if hook_key not in ft_gh:
+                                ft_gh.append(hook_key)
+                                intl_gh = st_gh.setdefault('intimate', save_store.default_intimate())
+                                ctrl_gh = intl_gh.setdefault('control', dict(save_store.DEFAULT_HEROINE_CONTROL))
+                                cur_c_gh = int(ctrl_gh.get(rec_name_op, save_store.DEFAULT_HEROINE_CONTROL.get(rec_name_op, -30)) or 0)
+                                ctrl_gh[rec_name_op] = min(100, cur_c_gh + 2)
+                                if g_cat_id == 'SHOP-005' and rec_name_op == '徐念薇':
+                                    ac_gh = intl_gh.setdefault('acute_shame', {h: 0 for h in save_store.HEROINES})
+                                    ac_gh[rec_name_op] = min(100, int(ac_gh.get(rec_name_op, 0) or 0) + 4)
+                                    ev_calc_notes.append(dict(scope='gift', target=rec_name_op, level='positive', text='艺廊画册直击心意：徐念薇主导天平 +2、破冰微颤 +4'))
+                                elif g_cat_id in ('SHOP-006', 'SHOP-007', 'SHOP-008') and rec_name_op == '沈知韫':
+                                    cur_biz_gh = int((st_gh.get('panels', {}).get('系统宿主') or {}).get('商业嗅觉', 0) or 0)
+                                    if cur_biz_gh < 100:
+                                        st_gh['panels']['系统宿主']['商业嗅觉'] = min(100, cur_biz_gh + 2)
+                                    ev_calc_notes.append(dict(scope='gift', target=rec_name_op, level='positive', text='黑卡商务礼盒见格局：商业嗅觉 +2、对沈知韫主导天平 +2'))
+                                save_store.save_bundle(stage, st_gh, ly_gh)
                         aff_cap_by_rec[rec_name_op] = used_aff + actual_aff_delta
                         res_cap_by_rec[rec_name_op] = used_res + res_drop
                         bonus=dict(item_id=sub_op['item_id'],item_name=g_name,recipient=rec_name_op,grade=g_grade or 'T1',
@@ -8243,6 +8362,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 and str(_mb.get('domain') or '').strip().lower() == 'mental'
                 for _mb in _mental_cands
             )
+            _cs_vig = save_store.normalize_concierge_services((st_vig_now.get('shop') or {}).get('concierge_services'))
+            _cr_vig = _cs_vig.get('active_clear_room') or {}
+            _clear_room_vig_active = bool(int(_cr_vig.get('turns', 0) or 0) > 0 and str(_cr_vig.get('location') or '') == player_loc_now)
             vig_trace_bonus_applied = set()
             rr._engine_call(
                 engine.process_vigilance_system,
@@ -8268,7 +8390,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     hn: int((re.search(r'(\d+)', str(((st_vig_now.get('panels') or {}).get(hn) or {}).get('被动', '0'))) or [0, 0])[1])
                     for hn in save_store.HEROINES
                 },
-                stealth_cover_buff=int(vig_stealth_flags.get('host_blindspot', 0) or 0),
+                stealth_cover_buff=max(int(vig_stealth_flags.get('host_blindspot', 0) or 0), 1 if _clear_room_vig_active else 0),
                 stealth_blindspot_map=vig_stealth_flags.get('blindspot_levels') or {},
                 mental_focus_buff=mental_focus_vig_now,
                 heroine_affs={
@@ -9608,6 +9730,24 @@ def undo_last_shop_purchase(service, body):
             shutil.rmtree(stage)
 
 
+def _current_game_day(service, files, st_obj=None):
+    try:
+        rt = state(service.root, files) if enabled(service.root) else {}
+    except Exception:
+        rt = {}
+    clk = rt.get('clock') if isinstance(rt.get('clock'), dict) else {}
+    st_clk = ((st_obj or {}).get('runtime') or {}).get('clock') if isinstance(st_obj, dict) else {}
+    day = clk.get('day') or (st_clk.get('day') if isinstance(st_clk, dict) else None) or 1
+    return max(1, int(day or 1))
+
+
+def _shop_daily_bought(st_obj, shop_id, cur_day):
+    dr = save_store.normalize_daily_redeemed(((st_obj or {}).get('shop') or {}).get('daily_redeemed'))
+    if int(dr.get('day', 0) or 0) != int(cur_day):
+        return 0
+    return max(0, int((dr.get('counts') or {}).get(shop_id, 0) or 0))
+
+
 def redeem_shop_item(service,body):
     """Deterministic zero-stamina, zero-LLM shop redemption via single RoundStore WAL transaction."""
     with service.store._locked():
@@ -9644,6 +9784,11 @@ def redeem_shop_item(service,body):
             bought=shop_state['redeemed'].get(product['id'],0)
             if product.get('max_per_save') is not None and bought>=product['max_per_save']:
                 raise rr.RoundError(f"「{product['name']}」已达本档限购上限（{product['max_per_save']}次）")
+            cur_day_rd = _current_game_day(service, files, st_cur)
+            daily_cap = product.get('daily_limit')
+            daily_bought = _shop_daily_bought(st_cur, product['id'], cur_day_rd)
+            if daily_cap is not None and daily_bought >= int(daily_cap):
+                raise rr.RoundError(f"「{product['name']}」今日已达限购上限（{daily_cap}次），请待次日补货")
             points=engine._read_attr_value(memory,'系统宿主','积分')
             if points is None:
                 raise rr.RoundError('正式存档缺少宿主积分字段')
@@ -9699,6 +9844,7 @@ def redeem_shop_item(service,body):
                 'system_effect':product.get('system_effect',''),
                 'giftable':bool(product.get('giftable',False)),
                 'preferred_by':list(product.get('preferred_by') or []),
+                'paid_price':max(1, int(eff_price) // max(1, int(pack_qty))),
                 **({'wardrobe':copy.deepcopy(product['wardrobe'])} if isinstance(product.get('wardrobe'),dict) else {}),
                 'action':'add',
             }
@@ -9713,6 +9859,12 @@ def redeem_shop_item(service,body):
             ) or 'ITEM-001'
             shop_box_rd = st_post_rd.setdefault('shop', {'redeemed': {}, 'recent': [], 'echoes': [], 'dynamic_catalog': [], 'next_dyn_seq': 1})
             shop_box_rd.setdefault('redeemed', {})[product['id']] = bought + 1
+            if daily_cap is not None:
+                dr_rd = save_store.normalize_daily_redeemed(shop_box_rd.get('daily_redeemed'))
+                if int(dr_rd.get('day', 0) or 0) != cur_day_rd:
+                    dr_rd = {'day': cur_day_rd, 'counts': {}}
+                dr_rd['counts'][product['id']] = int(dr_rd['counts'].get(product['id'], 0) or 0) + 1
+                shop_box_rd['daily_redeemed'] = dr_rd
             seq_tag=guard['ledger']['sequence']+1
             recent_row = f"{clock_str} | {product['id']} | {product['name']}×{pack_qty} | -{eff_price}积分 | {catalog_item_id}"
             rec_list = list(shop_box_rd.get('recent') or [])
@@ -9835,7 +9987,9 @@ def claim_task_reward(service,body):
                 if raw is not None:
                     rr._atomic(stage/name,raw)
             engine=rr._engine(service.root,stage)
-            pending_list=list(save_store.load_bundle(stage)[0]['tasks']['pending_items'])
+            st_pre_tc, _, _ = save_store.load_bundle(stage)
+            tasks_pre_tc = st_pre_tc.get('tasks') or {}
+            pending_list=list(tasks_pre_tc.get('pending_items') or [])
             pending=pending_list[0] if pending_list else None
             if not pending:
                 raise rr.RoundError('当前没有待领取的委托奖励道具')
@@ -9847,9 +10001,37 @@ def claim_task_reward(service,body):
             runtime=state(service.root,files) if enabled(service.root) else {'memory_round':1,'clock':None}
             memory_round=max(1,int(runtime.get('memory_round') or 1))
             clock_str=_clock_label(runtime)
+            # 从任务历史/当前任务解析关联女主与档位，赋予 preferred_by、grade 与对应轻量光环（告别白板奖品）
+            task_target_tc = ''
+            task_tier_tc = 'small'
+            cur_t_tc = tasks_pre_tc.get('current')
+            if isinstance(cur_t_tc, dict) and str(cur_t_tc.get('id') or '') == task_id:
+                task_target_tc = str(cur_t_tc.get('target') or '').strip()
+                task_tier_tc = str(cur_t_tc.get('tier') or 'small').strip()
+            else:
+                for h_line in (tasks_pre_tc.get('history') or []):
+                    h_s = str(h_line or '').strip()
+                    if h_s.startswith(task_id + ' ') or h_s.startswith(task_id + '|') or h_s.startswith(task_id + '：'):
+                        for h_nm in save_store.HEROINES:
+                            if h_nm in h_s:
+                                task_target_tc = h_nm
+                                break
+                        if any(tok in h_s for tok in ('积分+80', '积分+92', '|large|', 'large')):
+                            task_tier_tc = 'large'
+                        elif any(tok in h_s for tok in ('积分+45', '积分+52', '|medium|', 'medium')):
+                            task_tier_tc = 'medium'
+                        break
+            task_pref_tc = [task_target_tc] if task_target_tc in save_store.HEROINES else []
+            task_grade_tc = {'small': 'T1', 'medium': 'T2', 'large': 'T3'}.get(task_tier_tc, 'T1')
+            task_eff_tc = ''
+            if task_tier_tc == 'large':
+                task_eff_tc = 'aura:深渊誓记:L2:私密留存的深层羁绊信物，独处摩挲时显著放大心跳与顺从感官'
+            elif task_tier_tc == 'medium':
+                task_eff_tc = 'aura:私藏余温:L1:贴身留存的私密纪念小物，近距相伴时更易唤起羞怯心跳'
             entry={
                 'name':item_name,
                 'type':'永久性',
+                'grade':task_grade_tc,
                 'desc':clean_desc,
                 'quantity':1,
                 'status':'仓库中',
@@ -9858,9 +10040,10 @@ def claim_task_reward(service,body):
                 'duration':'无',
                 'expire_rule':'无',
                 'usage_record':f'{clock_str} - 委托奖励领取入囊',
-                'remark':f'委托奖励（{task_id}）· {clock_str}',
-                'system_effect':'',
+                'remark':f'委托奖励（{task_id}）· {task_grade_tc} · {clock_str}',
+                'system_effect':task_eff_tc,
                 'giftable':True,
+                'preferred_by':task_pref_tc,
                 'action':'add',
             }
             rr._engine_call(engine.update_item_catalog,memory_round,[entry])
@@ -10213,11 +10396,37 @@ def combine_items(service, body):
             )
         )
 
-    # Compute grade window: at least max(input grades), at most +1 tier (capped at T4)
+        # Read unlocked shop grade & currency balances inside Phase 1 lock (prevents Turn-1 free T4 escalation!)
+        host_p_f1 = (st_check.get('panels') or {}).get('系统宿主') or {}
+        host_biz_f1 = int(host_p_f1.get('商业嗅觉', 0) or 0)
+        host_charm_f1 = int(host_p_f1.get('魅力', 70) or 70)
+        host_pts_f1 = int(host_p_f1.get('积分', 0) or 0)
+        host_exp_f1 = int(host_p_f1.get('经验值', 0) or 0)
+        max_dep_f1 = max(
+            (int(((st_check.get('panels') or {}).get(h) or {}).get('堕落', 0) or 0) for h in save_store.HEROINES),
+            default=0,
+        )
+        unlocked_grade_f1 = host_unlocked_shop_grade(host_biz_f1, max_dep_f1, host_charm_f1)
+        unlocked_rank_f1 = SHOP_GRADE_ORDER.get(unlocked_grade_f1, 1)
+
+    # Compute grade window: at least max(input grades), NEVER exceed unlocked_rank unless inputs already exceed it
     g_b = SHOP_GRADE_ORDER.get(str(base_snap.get('grade') or '').upper(), 1)
     g_m = SHOP_GRADE_ORDER.get(str(mat_snap.get('grade') or '').upper(), 1)
     min_rank = max(1, g_b, g_m)
-    max_rank = min(4, min_rank + 1)
+    unlocked_cap_rank = max(min_rank, unlocked_rank_f1)
+    max_rank = min(4, unlocked_cap_rank, min_rank + 1)
+    min_fee_pts, min_fee_exp = fusion_fee_for_grade(_FUSION_RANK_TO_GRADE[min_rank])
+    if host_pts_f1 < min_fee_pts or host_exp_f1 < min_fee_exp:
+        raise rr.RoundError(
+            f"融合淬炼费用不足（{_FUSION_RANK_TO_GRADE[min_rank]} 阶需 {min_fee_pts} 积分 / {min_fee_exp} 经验，当前 {host_pts_f1} 分 / {host_exp_f1} 经，未消耗材料）"
+        )
+    # Clamp max_rank to what the host can actually afford so LLM does not produce an unaffordable jump
+    affordable_max_rank = min_rank
+    for rk in range(min_rank, max_rank + 1):
+        fp_rk, fe_rk = fusion_fee_for_grade(_FUSION_RANK_TO_GRADE[rk])
+        if host_pts_f1 >= fp_rk and host_exp_f1 >= fe_rk:
+            affordable_max_rank = rk
+    max_rank = affordable_max_rank
 
     # Phase 2: Unlocked seamless AI fusion call (secondary default or primary; fail-closed, retry once on schema error)
     fused_spec = None
@@ -10304,6 +10513,30 @@ def combine_items(service, body):
             merged_pref = fused_spec['preferred_by']
             ai_remark = fused_spec['remark']
 
+            # Re-verify unlocked grade ceiling & deduct tiered fusion tempering fee atomically inside WAL lock
+            host_p_f3 = st_obj.setdefault('panels', {}).setdefault('系统宿主', {})
+            host_biz_f3 = int(host_p_f3.get('商业嗅觉', 0) or 0)
+            host_charm_f3 = int(host_p_f3.get('魅力', 70) or 70)
+            max_dep_f3 = max(
+                (int(((st_obj.get('panels') or {}).get(h) or {}).get('堕落', 0) or 0) for h in save_store.HEROINES),
+                default=0,
+            )
+            unlocked_rank_f3 = SHOP_GRADE_ORDER.get(host_unlocked_shop_grade(host_biz_f3, max_dep_f3, host_charm_f3), 1)
+            merged_rank_f3 = SHOP_GRADE_ORDER.get(merged_grade, 1)
+            if merged_rank_f3 > max(min_rank, unlocked_rank_f3):
+                raise rr.RoundError(f'当前商城品级尚未解锁 {merged_grade} 阶融合（未消耗材料）')
+            fee_pts_f3, fee_exp_f3 = fusion_fee_for_grade(merged_grade)
+            pts_before_f3 = int(host_p_f3.get('积分', 0) or 0)
+            exp_before_f3 = int(host_p_f3.get('经验值', 0) or 0)
+            if pts_before_f3 < fee_pts_f3 or exp_before_f3 < fee_exp_f3:
+                raise rr.RoundError(
+                    f"融合淬炼费用不足（{merged_grade} 阶需 {fee_pts_f3} 积分 / {fee_exp_f3} 经验，当前 {pts_before_f3} 分 / {exp_before_f3} 经，本次未消耗材料）"
+                )
+            host_p_f3['积分'] = pts_before_f3 - fee_pts_f3
+            host_p_f3['经验值'] = exp_before_f3 - fee_exp_f3
+            fused_paid_price = fee_pts_f3 + int(base_it.get('paid_price', 0) or 0) + int(mat_it.get('paid_price', 0) or 0)
+            fused_paid_price = min(fused_paid_price, int(SHOP_GRADE_META.get(merged_grade, {}).get('max_price', 180)))
+
             runtime = state(service.root, files) if enabled(service.root) else {'memory_round': 1, 'clock': None}
             memory_round = max(1, int(runtime.get('memory_round') or 1))
             clock_str = _clock_label(runtime)
@@ -10357,12 +10590,13 @@ def combine_items(service, body):
                 'giftable': merged_giftable,
                 'preferred_by': merged_pref,
                 'fused_from': fused_sources,
+                **({'paid_price': fused_paid_price} if fused_paid_price > 0 else {}),
                 **({'wardrobe': copy.deepcopy(fused_spec['wardrobe'])} if isinstance(fused_spec.get('wardrobe'), dict) else {}),
             })
             active.insert(0, new_item)
             _append_state_echo(
                 st_obj, 'item_combined', new_id,
-                f"将「{base_it['name']}」与「{mat_it['name']}」融合炼制为「{fused_name}」（{new_id}）",
+                f"将「{base_it['name']}」与「{mat_it['name']}」融合炼制为「{fused_name}」（{new_id}，-{fee_pts_f3}积分/-{fee_exp_f3}经验）",
             )
             save_store.save_bundle(stage, st_obj, layers)
             receipt = _publish_deterministic_stage(service, guard, stage, {
@@ -10383,6 +10617,12 @@ def combine_items(service, body):
                 'material_item_name': mat_it['name'],
                 'system_effect': merged_eff,
                 'giftable': merged_giftable,
+                'fee_points': fee_pts_f3,
+                'fee_exp': fee_exp_f3,
+                'points_before': pts_before_f3,
+                'points_after': host_p_f3['积分'],
+                'exp_before': exp_before_f3,
+                'exp_after': host_p_f3['经验值'],
                 **({'wardrobe': copy.deepcopy(fused_spec['wardrobe'])} if isinstance(fused_spec.get('wardrobe'), dict) else {}),
                 'fusion_target': str(llm_meta.get('target') or fusion_target or 'secondary'),
                 'fusion_model': str(llm_meta.get('model_id') or ''),
@@ -10442,13 +10682,13 @@ def rename_item(service, body):
 
 
 def discard_item(service, body):
-    """Deterministic zero-stamina, zero-LLM 2PC WAL discard/cleanup of an owned active backpack item (partial or full stack)."""
+    """Deterministic zero-stamina, zero-LLM 2PC WAL discard/recycle of an owned active backpack item."""
     with service.store._locked():
         guard = _guard_deterministic_tx(
             service, body,
             {'request_id', 'base_revision', 'save_epoch', 'item_id'},
             '清理随身道具',
-            optional_keys={'quantity'},
+            optional_keys={'quantity', 'recycle'},
         )
         if guard['replayed']:
             return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
@@ -10458,6 +10698,7 @@ def discard_item(service, body):
         req_qty = body.get('quantity')
         if req_qty is not None:
             rr._integer(req_qty, 'discard_item.quantity', 1)
+        do_recycle = bool(body.get('recycle', False))
         files = guard['files']
         stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
         try:
@@ -10472,15 +10713,24 @@ def discard_item(service, body):
             cur_it = save_store.normalize_item_dict(active[idx])
             cur_qty = max(1, int(cur_it.get('quantity', 1) or 1))
             drop_qty = cur_qty if req_qty is None else min(cur_qty, max(1, int(req_qty)))
+            unit_paid = max(0, int(cur_it.get('paid_price', 0) or 0))
+            is_host_law_it = save_store.is_host_law_effect(str(cur_it.get('system_effect') or ''))
+            refund_points = 0
+            if do_recycle:
+                if is_host_law_it or unit_paid <= 0:
+                    raise rr.RoundError('该道具为免费/任务或法则常驻物品，无法折价回收积分（可普通清理）')
+                refund_points = max(1, int(round(unit_paid * 0.35))) * drop_qty
+                refund_points = min(refund_points, max(1, unit_paid * drop_qty - 1)) if unit_paid * drop_qty > 1 else 0
             runtime = state(service.root, files) if enabled(service.root) else {'clock': None}
             clock_str = _clock_label(runtime)
             stamp = (clock_str + ' - ') if clock_str else ''
-            note = f"{stamp}主动清理丢弃×{drop_qty}" if drop_qty > 1 else f"{stamp}主动清理丢弃"
+            act_lbl = f"折价拆解回收×{drop_qty}（+{refund_points}积分）" if refund_points > 0 else (f"主动清理丢弃×{drop_qty}" if drop_qty > 1 else "主动清理丢弃")
+            note = f"{stamp}{act_lbl}"
             prev_rec = str(cur_it.get('usage_record') or '').strip()
             merged_rec = f"{prev_rec} / {note}" if (prev_rec and prev_rec != '无') else note
             if drop_qty >= cur_qty:
                 removed = copy.deepcopy(active.pop(idx))
-                removed['status'] = '已丢弃'
+                removed['status'] = '已回收' if refund_points > 0 else '已丢弃'
                 removed['remaining_turns'] = None
                 removed['remaining'] = '无'
                 removed['usage_record'] = merged_rec
@@ -10491,7 +10741,9 @@ def discard_item(service, body):
                 cur_it['usage_record'] = merged_rec
                 active[idx] = cur_it
                 rem_qty = cur_it['quantity']
-            # 若清理的是宿主法则上限器物，同步重算宿主体力上限并夹紧当前体力，防越界
+            points_before_d = int((st_obj.get('panels', {}).get('系统宿主') or {}).get('积分', 0) or 0)
+            if refund_points > 0:
+                st_obj['panels']['系统宿主']['积分'] = points_before_d + refund_points
             base_max = int(config(service.root)['resource']['maximum']) if enabled(service.root) else 100
             prof_after = save_store.compute_host_stamina_profile(st_obj, base_max=base_max)
             sta_max_after = int(prof_after['stamina_max'])
@@ -10505,8 +10757,206 @@ def discard_item(service, body):
                 'item_name': cur_it['name'],
                 'discarded_qty': drop_qty,
                 'remaining_qty': rem_qty,
+                'recycled': bool(refund_points > 0),
+                'refund_points': refund_points,
+                'points_after': int(st_obj['panels']['系统宿主'].get('积分', 0) or 0),
                 'stamina_max_after': sta_max_after,
                 'stamina_after': sta_after,
+            })
+            if refund_points > 0:
+                clear_shop_undo_record(service)
+            return {'status': 'committed', 'receipt': receipt, 'replayed': False}
+        finally:
+            shutil.rmtree(stage)
+
+
+def abyss_temper(service, body):
+    """Deterministic zero-stamina EXP erotic sink via RoundStore 2PC WAL (focus_wager / zone_imprint / refresh_spec)."""
+    with service.store._locked():
+        guard = _guard_deterministic_tx(
+            service, body,
+            {'request_id', 'base_revision', 'save_epoch', 'mode'},
+            '深渊淬炼',
+            optional_keys={'target', 'zone'},
+        )
+        if guard['replayed']:
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        mode = str(body.get('mode') or '').strip().lower()
+        if mode not in ABYSS_TEMPER_COSTS:
+            raise rr.RoundError('不支持的深渊淬炼方式（仅支持 focus_wager / zone_imprint / refresh_spec）')
+        cost_exp = int(ABYSS_TEMPER_COSTS[mode])
+        files = guard['files']
+        stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
+        try:
+            for name, raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            host_p = st_obj.setdefault('panels', {}).setdefault('系统宿主', {})
+            exp_before = int(host_p.get('经验值', 0) or 0)
+            if exp_before < cost_exp:
+                raise rr.RoundError(f'经验值不足（深渊淬炼需 {cost_exp}，现有 {exp_before}）')
+            mech = st_obj.setdefault('mechanics', save_store.default_mechanics())
+            temper = save_store.normalize_abyss_temper(mech.get('abyss_temper'))
+            cur_day = _current_game_day(service, files, st_obj)
+            detail_msg = ''
+            target = str(body.get('target') or '').strip()
+            zone = str(body.get('zone') or '').strip()
+            if mode == 'focus_wager':
+                if temper.get('focus_wager_ready'):
+                    raise rr.RoundError('已武装「破防心智锚点」，请先在下次高张力天平博弈中消耗后再淬炼')
+                temper['focus_wager_ready'] = True
+                detail_msg = '武装「破防心智锚点」（下次高张力天平博弈免费 +12% 胜算）'
+            elif mode == 'zone_imprint':
+                if target not in save_store.HEROINES:
+                    raise rr.RoundError('请指定有效的女主对象')
+                if zone not in save_store.BODY_ZONES:
+                    raise rr.RoundError('请指定有效的敏感部位')
+                bd_val = int((((st_obj.get('intimate') or {}).get('body_dev') or {}).get(target) or {}).get(zone, 0) or 0)
+                if bd_val < 50:
+                    z_lbl = save_store.BODY_ZONE_LABELS.get(zone, zone)
+                    raise rr.RoundError(f'{target} 的「{z_lbl}」尚未达到 Lv.2 熟稔敏区（需开发 ≥ 50，当前 {bd_val}）')
+                temper.setdefault('zone_imprint', {})[target] = {'zone': zone, 'turns': 3}
+                z_lbl = save_store.BODY_ZONE_LABELS.get(zone, zone)
+                detail_msg = f'在 {target} 的「{z_lbl}」烙下 3 回合余颤易感态（触碰湿润+6/高潮+5/瞬羞+6）'
+            else:
+                spec = mech.setdefault('specializations', {'owned': [], 'equipped': ''})
+                if not (spec.get('owned') or []):
+                    raise rr.RoundError('尚未掌握任何横向实战专精，无法重燃专精')
+                if not spec.get('locked') and not spec.get('used'):
+                    raise rr.RoundError('当前横向专精尚未锁定或使用，可直接切换或启用')
+                if int(temper.get('spec_refreshed_day', 0) or 0) >= cur_day:
+                    raise rr.RoundError(f'今日（第 {cur_day} 天）已重燃过本场专精，请待明日刷新')
+                spec.pop('locked', None)
+                spec.pop('used', None)
+                temper['spec_refreshed_day'] = cur_day
+                detail_msg = '重燃本场横向实战专精（解除锁定并允许重新选配与触发）'
+            temper['count'] = int(temper.get('count', 0) or 0) + 1
+            mech['abyss_temper'] = temper
+            host_p['经验值'] = exp_before - cost_exp
+            _append_state_echo(st_obj, 'abyss_temper', f'{mode}@{temper["count"]}', f'深渊淬炼：{detail_msg}（-{cost_exp}经验）')
+            save_store.save_bundle(stage, st_obj, layers)
+            receipt = _publish_deterministic_stage(service, guard, stage, {
+                'kind': 'abyss_temper',
+                'mode': mode,
+                'target': target,
+                'zone': zone,
+                'detail': detail_msg,
+                'cost_exp': cost_exp,
+                'exp_before': exp_before,
+                'exp_after': host_p['经验值'],
+            })
+            return {'status': 'committed', 'receipt': receipt, 'replayed': False}
+        finally:
+            shutil.rmtree(stage)
+
+
+def dispatch_concierge_service(service, body):
+    """Deterministic zero-stamina Points erotic sink: Black-Card Private Concierge services (clear_room / trace_cleanup / secret_parcel)."""
+    with service.store._locked():
+        guard = _guard_deterministic_tx(
+            service, body,
+            {'request_id', 'base_revision', 'save_epoch', 'service_id'},
+            '黑卡私享调度',
+            optional_keys={'target', 'item_id', 'expected_price'},
+        )
+        if guard['replayed']:
+            return {'status': 'committed', 'receipt': guard['receipt'], 'replayed': True}
+        sid = str(body.get('service_id') or '').strip().lower()
+        svc_cfg = CONCIERGE_SERVICES.get(sid)
+        if not svc_cfg:
+            raise rr.RoundError('不支持的黑卡私享调度服务：' + sid)
+        files = guard['files']
+        stage = Path(tempfile.mkdtemp(prefix='work-', dir=service.store.runtime))
+        try:
+            for name, raw in files.items():
+                if raw is not None:
+                    rr._atomic(stage / name, raw)
+            engine = rr._engine(service.root, stage)
+            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            host_p = st_obj.setdefault('panels', {}).setdefault('系统宿主', {})
+            points_before = int(host_p.get('积分', 0) or 0)
+            host_biz = int(host_p.get('商业嗅觉', 0) or 0)
+            host_charm = int(host_p.get('魅力', 70) or 70)
+            charm_disc = float((engine.charm_tier_info(host_charm) or {}).get('shop_discount', 1.0) or 1.0)
+            eff_price, _, biz_disc = effective_shop_price(
+                svc_cfg['base_price'], 'concierge', charm_disc=charm_disc, host_biz=host_biz,
+            )
+            if body.get('expected_price') is not None:
+                exp_p = body['expected_price']
+                if type(exp_p) is not int or exp_p < 0:
+                    raise rr.RoundError('请重新确认实付积分')
+                if exp_p != eff_price:
+                    raise rr.ConflictError(f'黑卡调度实付积分已变动（原 {exp_p} → 现 {eff_price}），请刷新后再试')
+            if points_before < eff_price:
+                raise rr.RoundError(f"当前积分不足（「{svc_cfg['name']}」需 {eff_price}，现有 {points_before}）")
+            cur_day = _current_game_day(service, files, st_obj)
+            shop_box = st_obj.setdefault('shop', save_store.default_state()['shop'])
+            cs = save_store.normalize_concierge_services(shop_box.get('concierge_services'))
+            if int(cs.get('day', 0) or 0) != cur_day:
+                cs['day'] = cur_day
+                cs['used'] = {}
+            used_today = int((cs.get('used') or {}).get(sid, 0) or 0)
+            if used_today >= int(svc_cfg['daily_limit']):
+                raise rr.RoundError(f"「{svc_cfg['name']}」今日已达调度上限（{svc_cfg['daily_limit']}次/日），请待明日刷新")
+
+            target = str(body.get('target') or '').strip()
+            item_id = str(body.get('item_id') or '').strip()
+            cur_loc = str(((st_obj.get('presence') or {}).get('徐志北') or {}).get('location') or '徐家主宅')
+            detail_msg = ''
+            if sid == 'clear_room':
+                cs['active_clear_room'] = {'day': cur_day, 'location': cur_loc, 'turns': 3}
+                detail_msg = f'已在「{cur_loc}」安排黑卡清场掩护（持续 3 回合，非目击警惕×0.7、隔墙声响风险-30%）'
+            elif sid == 'trace_cleanup':
+                if target not in save_store.HEROINES:
+                    raise rr.RoundError('请指定需要善后痕印的在场女主')
+                t_loc = str(((st_obj.get('presence') or {}).get(target) or {}).get('location') or '')
+                if t_loc != cur_loc:
+                    raise rr.RoundError(f'{target} 当前不在你所在地点（{cur_loc}），无法当场送达善后礼盒')
+                intl = st_obj.setdefault('intimate', save_store.default_intimate())
+                traces_map = intl.setdefault('traces', {h: [] for h in save_store.HEROINES})
+                before_n = len(traces_map.get(target) or [])
+                kept_tr = [tr for tr in (traces_map.get(target) or []) if isinstance(tr, dict) and tr.get('permanent')]
+                traces_map[target] = kept_tr
+                att_t = intl.setdefault('attire', {}).setdefault(target, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
+                att_t['state'] = 'neat'
+                cleared_n = max(0, before_n - len(kept_tr))
+                detail_msg = f'已为 {target} 送达黑卡遮瑕与替换礼盒，清理 {cleared_n} 处可见痕印并恢复衣冠端庄'
+            else:
+                if target not in save_store.HEROINES:
+                    raise rr.RoundError('请指定接收私密包裹的女主')
+                if not item_id:
+                    raise rr.RoundError('请从她的私人衣橱中指定要暗递预约试穿的衣饰')
+                wd_it = engine.find_wardrobe_owned_item(st_obj, target, item_id)
+                if not wd_it:
+                    raise rr.RoundError(f'{target} 的私人衣橱中未找到指定衣饰（{item_id}）')
+                wd_box = engine._get_heroine_wardrobe_box(st_obj, target)
+                wd_box['pending_wear'] = {'item_id': wd_it['id'], 'context': 'next_change'}
+                cs.setdefault('pending_parcel', {})[target] = {
+                    'item_id': wd_it['id'],
+                    'item_name': str(wd_it.get('name') or '定制衣饰')[:32],
+                    'day': cur_day,
+                }
+                detail_msg = f"已暗递黑卡丝绒礼盒至 {target} 处，预约下次换装穿戴「{wd_it['name']}」"
+
+            cs['used'][sid] = used_today + 1
+            shop_box['concierge_services'] = cs
+            host_p['积分'] = points_before - eff_price
+            _append_state_echo(st_obj, 'concierge_service', f'{sid}@day-{cur_day}', f"黑卡私享调度：{detail_msg}（-{eff_price}积分）")
+            save_store.save_bundle(stage, st_obj, layers)
+            receipt = _publish_deterministic_stage(service, guard, stage, {
+                'kind': 'concierge_service',
+                'service_id': sid,
+                'service_name': svc_cfg['name'],
+                'target': target,
+                'item_id': item_id,
+                'detail': detail_msg,
+                'price': eff_price,
+                'base_price': svc_cfg['base_price'],
+                'charm_discount': charm_disc,
+                'biz_discount': biz_disc,
+                'points_before': points_before,
+                'points_after': host_p['积分'],
             })
             return {'status': 'committed', 'receipt': receipt, 'replayed': False}
         finally:
@@ -12285,6 +12735,7 @@ def commit_custom_shop_draft(service, body):
                 'system_effect': product.get('system_effect', ''),
                 'giftable': bool(product.get('giftable', False)),
                 'preferred_by': list(product.get('preferred_by') or []),
+                'paid_price': max(1, int(eff_price) // max(1, int(pack_qty))),
                 **({'wardrobe': copy.deepcopy(product['wardrobe'])} if isinstance(product.get('wardrobe'), dict) else {}),
                 'action': 'add',
             }

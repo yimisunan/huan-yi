@@ -770,6 +770,80 @@ def build_heroine_vigilance_voice_tiers(
     return out
 
 
+def build_heroine_item_voice_tiers(
+    panels,
+    buffs,
+    intimate: dict | None = None,
+    cast: list[str] | tuple[str, ...] | None = None,
+    *,
+    wardrobe_traits: dict[str, list[str] | tuple[str, ...] | set[str]] | None = None,
+) -> dict[str, dict]:
+    """Build 10th dynamic voice cue track for active items/wardrobe (stamina <= 35 strictly silent; zero digits)."""
+    panel_map = _parse_voice_panel_map(panels)
+    if not panel_map:
+        return {}
+    intl = intimate if isinstance(intimate, dict) else {}
+    cast_list = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
+    buffs_actors = (
+        buffs.get('actors')
+        if isinstance(buffs, dict) and isinstance(buffs.get('actors'), dict)
+        else (buffs if isinstance(buffs, dict) else {})
+    )
+    tipsy_map = intl.get('tipsy_turns') if isinstance(intl.get('tipsy_turns'), dict) else {}
+    traits_map = wardrobe_traits if isinstance(wardrobe_traits, dict) else {}
+
+    out: dict[str, dict] = {}
+    for h in cast_list:
+        row = panel_map.get(h)
+        if not isinstance(row, dict):
+            continue
+        try:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+        except (TypeError, ValueError):
+            sta = 100
+        if sta <= 35:
+            continue
+        raw_tr = traits_map.get(h) or ()
+        h_traits = {str(t).strip() for t in raw_tr if isinstance(t, str) and t.strip()}
+        h_buffs = [
+            b for b in (buffs_actors.get(h) if isinstance(buffs_actors.get(h), list) else ())
+            if isinstance(b, dict) and int(b.get('turns') or 0) > 0
+        ]
+        try:
+            tipsy_t = int(tipsy_map.get(h) or 0)
+        except (TypeError, ValueError):
+            tipsy_t = 0
+
+        if 'hood_muffle' in h_traits:
+            out[h] = {
+                'tier': 'muffled_hood',
+                'cue': '蒙头阻声发闷：气息与尾音被贴身布料略微闷住、呼吸近而微促，伴细碎闷哑气音与局促换气（绝对忠于原词并尊重停手）',
+            }
+        elif (
+            'blindfold' in h_traits
+            or any(b.get('modifier') == 'blindfold' or b.get('source_item_id') == 'SHOP-013' for b in h_buffs)
+        ):
+            out[h] = {
+                'tier': 'blindfold_tremble',
+                'cue': '盲视惊颤骤吸：因失去视线格外敏锐，声线易现半拍惊惶骤吸气与紧绷轻颤（绝对忠于原词并尊重停手）',
+            }
+        elif any(
+            (b.get('domain') == 'sensual' and str(b.get('tier') or '') == 'L3')
+            or b.get('modifier') == 'remote_vibe'
+            for b in h_buffs
+        ):
+            out[h] = {
+                'tier': 'aphrodisiac_l3',
+                'cue': '强催化湿软灼喘：语调被滚烫感官牵动得湿软发哑、句间克制不住轻促喘息与微颤停顿（绝对忠于原词并尊重停手）',
+            }
+        elif tipsy_t >= 2 or any(b.get('modifier') == 'wine' for b in h_buffs):
+            out[h] = {
+                'tier': 'tipsy_soft',
+                'cue': '微醺软糯拖腔：酒意熏得语速微缓、尾音绵软带一丝迷离轻叹与半推半就的温热气音（绝对忠于原词并尊重停手）',
+            }
+    return out
+
+
 def should_run_voice_director(
     mode: object,
     *,
@@ -786,6 +860,7 @@ def should_run_voice_director(
     stamina_tiers: dict[str, dict] | None = None,
     control_tiers: dict[str, dict] | None = None,
     vigilance_tiers: dict[str, dict] | None = None,
+    item_tiers: dict[str, dict] | None = None,
 ) -> bool:
     eff_mode = normalize_mode(mode, default='off')
     if eff_mode == 'off':
@@ -846,7 +921,12 @@ def should_run_voice_director(
         and vigilance_tiers
         and any((vigilance_tiers.get(sp) or {}).get('tier') in ('exposed_cornered', 'covert_hush', 'checkin_double_mask') for sp in speakers)
     )
-    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or control_speaker or vigilance_speaker or detect_high_tension_messages(messages))
+    item_speaker = bool(
+        isinstance(item_tiers, dict)
+        and item_tiers
+        and any((item_tiers.get(sp) or {}).get('tier') in ('muffled_hood', 'blindfold_tremble', 'aphrodisiac_l3', 'tipsy_soft') for sp in speakers)
+    )
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or control_speaker or vigilance_speaker or item_speaker or detect_high_tension_messages(messages))
 
 
 def _tier_directive_card(tier: str, tts_model: str) -> str:
@@ -952,6 +1032,7 @@ def build_voice_director_prompt(
     stamina_tiers: dict[str, dict] | None = None,
     control_tiers: dict[str, dict] | None = None,
     vigilance_tiers: dict[str, dict] | None = None,
+    item_tiers: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
     eff_tier = normalize_tier(tier, default='free')
@@ -1121,6 +1202,14 @@ def build_voice_director_prompt(
         }
         if vig_cues:
             user_obj['vigilance_cues'] = vig_cues
+    if isinstance(item_tiers, dict) and item_tiers:
+        it_cues = {
+            h: str((item_tiers.get(h) or {}).get('cue') or '')
+            for h in present_heroines
+            if isinstance(item_tiers.get(h), dict) and (item_tiers.get(h) or {}).get('cue')
+        }
+        if it_cues:
+            user_obj['item_wardrobe_cues'] = it_cues
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 

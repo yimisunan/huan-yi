@@ -2605,11 +2605,16 @@ class StoryService:
             shop_disc = float(charm_tier.get('shop_discount', 1.0) or 1.0)
             concierge_biz_disc = sp.concierge_biz_discount(host_biz)
             unlocked_grade = sp.host_unlocked_shop_grade(host_biz, max_depravity, host_charm)
+            cur_day_sv = sp._current_game_day(self, files, st)
             items = []
             for item in all_catalog_items:
                 bought = shop_state['redeemed'].get(item['id'], 0)
                 cap = item.get('max_per_save')
                 remaining = None if cap is None else max(0, cap - bought)
+                daily_lim = item.get('daily_limit')
+                daily_bought = sp._shop_daily_bought(st, item['id'], cur_day_sv) if daily_lim is not None else 0
+                daily_rem = None if daily_lim is None else max(0, int(daily_lim) - daily_bought)
+                sold_out_today = bool(daily_lim is not None and daily_bought >= int(daily_lim))
                 chk = sp.evaluate_unlock_req(
                     item.get('unlock_req'), host_biz, heroine_affs,
                     max_depravity=max_depravity, host_charm=host_charm,
@@ -2625,12 +2630,32 @@ class StoryService:
                     'biz_discount': item_biz_disc,
                     'redeemed_count': bought,
                     'remaining': remaining,
-                    'sold_out': cap is not None and bought >= cap,
+                    'daily_limit': daily_lim,
+                    'daily_bought': daily_bought,
+                    'daily_remaining': daily_rem,
+                    'sold_out_today': sold_out_today,
+                    'sold_out': (cap is not None and bought >= cap) or sold_out_today,
                     'affordable': (points or 0) >= eff_price,
                     'unlocked': chk['unlocked'],
                     'unlock_reason': chk['reason'],
                     'unlock_hint': chk['hint'],
                 })
+            cs_sv = save_store.normalize_concierge_services((st.get('shop') or {}).get('concierge_services'))
+            cs_used_sv = (cs_sv.get('used') or {}) if int(cs_sv.get('day', 0) or 0) == cur_day_sv else {}
+            concierge_svcs_view = []
+            for svc_k, svc_c in sp.CONCIERGE_SERVICES.items():
+                ep_s, _, bd_s = sp.effective_shop_price(svc_c['base_price'], 'concierge', charm_disc=shop_disc, host_biz=host_biz)
+                u_cnt = int(cs_used_sv.get(svc_k, 0) or 0)
+                concierge_svcs_view.append({
+                    **svc_c,
+                    'effective_price': ep_s,
+                    'biz_discount': bd_s,
+                    'used_today': u_cnt,
+                    'remaining_today': max(0, int(svc_c['daily_limit']) - u_cnt),
+                    'affordable': (points or 0) >= ep_s,
+                })
+            temper_sv = save_store.normalize_abyss_temper((st.get('mechanics') or {}).get('abyss_temper'))
+            host_exp_sv = int(((st.get('panels') or {}).get('系统宿主') or {}).get('经验值', 0) or 0)
             return {
                 'version': catalog['version'],
                 'tiers': catalog['tiers'],
@@ -2643,12 +2668,19 @@ class StoryService:
                 'grade_guide': sp.build_shop_grade_guide(um, host_charm=host_charm),
                 'items': items,
                 'points': points if points is not None else 0,
+                'exp': host_exp_sv,
+                'current_day': cur_day_sv,
                 'host_biz': host_biz,
                 'max_affection': max_affection,
                 'max_depravity': max_depravity,
                 'host_charm': host_charm,
                 'dynamic_count': len(dyn_items),
                 'dynamic_limit': sp.SHOP_DYNAMIC_LIMIT,
+                'concierge_services': concierge_svcs_view,
+                'concierge_state': cs_sv,
+                'abyss_temper': temper_sv,
+                'abyss_temper_costs': dict(sp.ABYSS_TEMPER_COSTS),
+                'fusion_fees': {k: {'points': v[0], 'exp': v[1]} for k, v in sp.FUSION_FEES.items()},
                 'recent': shop_state['recent'],
                 'can_transact': can_transact,
                 'busy': busy,
@@ -2765,6 +2797,16 @@ class StoryService:
     def upgrade_item_budget(self, body):
         result = sp.upgrade_item_budget(self, body)
         self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'item_budget_upgrade'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
+    def abyss_temper(self, body):
+        result = sp.abyss_temper(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'abyss_temper'})
+        return {**result, 'snapshot': self.interaction_snapshot()}
+
+    def dispatch_concierge_service(self, body):
+        result = sp.dispatch_concierge_service(self, body)
+        self.hub.publish('committed', {'request_id': result['receipt']['request_id'], 'kind': 'concierge_service'})
         return {**result, 'snapshot': self.interaction_snapshot()}
 
     def acquire_intel(self, body):
@@ -5612,6 +5654,14 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
     @app.post('/api/story/item-budget/upgrade')
     def item_budget_upgrade():
         return jsonify(service.upgrade_item_budget(body()))
+
+    @app.post('/api/story/exp/temper')
+    def exp_temper():
+        return jsonify(service.abyss_temper(body()))
+
+    @app.post('/api/story/concierge/service')
+    def concierge_service():
+        return jsonify(service.dispatch_concierge_service(body()))
 
     @app.post('/api/story/intel/acquire')
     def intel_acquire():

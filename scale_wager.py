@@ -271,7 +271,9 @@ def build_wager_preview(
 
     charm = _int_stat(host, '魅力', 70)
     biz = _int_stat(host, '商业嗅觉', 0)
+    host_pts_w = max(0, _int_stat(host, '积分', 0))
     mech_w = state.get('mechanics') if isinstance(state.get('mechanics'), dict) else {}
+    temper_w = save_store.normalize_abyss_temper(mech_w.get('abyss_temper'))
     host_skills_w = set(mech_w.get('host_skills') or ())
     has_social_w = 'social_insight' in host_skills_w
     has_stealth_w = 'stealth_cover' in host_skills_w
@@ -404,6 +406,21 @@ def build_wager_preview(
             'label': '磁吸气场压阵（-3 耐力）',
             'bonus': 8,
             'cost_note': f'魅力 {charm} · 压迫破防专属',
+        })
+    if host_pts_w >= 20:
+        available_stakes.append({
+            'id': 'points_bribe',
+            'label': '黑卡暗线打点（-20 积分）',
+            'bonus': 10,
+            'cost_note': f'当前积分 {host_pts_w} · 大胜额外稳场压制',
+        })
+    if temper_w.get('focus_wager_ready'):
+        available_stakes.append({
+            'id': 'abyss_temper_focus',
+            'label': '深渊淬炼 · 心智锚点',
+            'bonus': 12,
+            'cost_note': '已武装淬炼锚点 · 落锤后消耗',
+            'auto_free': True,
         })
     keepsakes = intl.get('keepsakes') if isinstance(intl.get('keepsakes'), list) else []
     target_ks = [k for k in keepsakes if isinstance(k, dict) and not k.get('sealed') and target and k.get('owner') == target]
@@ -540,6 +557,8 @@ def roll_wager_ticket(
     stakes_committed = {
         'ids': list(preview['selected_stakes']),
         'biz_leverage_cost': 1 if 'biz_leverage' in preview['selected_stakes'] else 0,
+        'points_cost': 20 if 'points_bribe' in preview['selected_stakes'] else 0,
+        'consume_focus_wager': bool('abyss_temper_focus' in preview['selected_stakes']),
         'vigor_cost': (
             (_vp_cost_ticket if 'vigor_push' in preview['selected_stakes'] else 0)
             + (6 if 'desire_edge_push' in preview['selected_stakes'] else 0)
@@ -647,8 +666,8 @@ def consume_wager_ticket(
 
 
 def apply_wager_stakes_to_state(state: dict, stakes_committed: dict | None) -> dict:
-    """Deduct committed stakes (biz_leverage / vigor) deterministically from save_state."""
-    applied = {'biz_leverage_deducted': 0, 'vigor_deducted': 0}
+    """Deduct committed stakes (biz_leverage / vigor / points / abyss_temper focus) deterministically from save_state."""
+    applied = {'biz_leverage_deducted': 0, 'vigor_deducted': 0, 'points_deducted': 0, 'focus_wager_consumed': False}
     if not isinstance(stakes_committed, dict):
         return applied
     lev_cost = max(0, int(stakes_committed.get('biz_leverage_cost') or 0))
@@ -666,6 +685,20 @@ def apply_wager_stakes_to_state(state: dict, stakes_committed: dict | None) -> d
         deduct = min(cur_v, vig_cost)
         hp['vigor'] = cur_v - deduct
         applied['vigor_deducted'] = deduct
+    pts_cost = max(0, int(stakes_committed.get('points_cost') or 0))
+    if pts_cost > 0:
+        hp_panel = state.setdefault('panels', {}).setdefault('系统宿主', {})
+        cur_p = max(0, int(hp_panel.get('积分', 0) or 0))
+        if cur_p >= pts_cost:
+            hp_panel['积分'] = cur_p - pts_cost
+            applied['points_deducted'] = pts_cost
+    if stakes_committed.get('consume_focus_wager'):
+        mech = state.setdefault('mechanics', save_store.default_mechanics())
+        temper = save_store.normalize_abyss_temper(mech.get('abyss_temper'))
+        if temper.get('focus_wager_ready'):
+            temper['focus_wager_ready'] = False
+            mech['abyss_temper'] = temper
+            applied['focus_wager_consumed'] = True
     return applied
 
 
@@ -683,3 +716,13 @@ def refund_wager_stakes_to_state(state: dict, applied: dict | None) -> None:
         hp = intl.setdefault('host_phys', {})
         cur_v = max(0, int(hp.get('vigor') if hp.get('vigor') is not None else 100))
         hp['vigor'] = min(100, cur_v + vig)
+    pts = max(0, int(applied.get('points_deducted') or 0))
+    if pts > 0:
+        hp_panel = state.setdefault('panels', {}).setdefault('系统宿主', {})
+        cur_p = max(0, int(hp_panel.get('积分', 0) or 0))
+        hp_panel['积分'] = cur_p + pts
+    if applied.get('focus_wager_consumed'):
+        mech = state.setdefault('mechanics', save_store.default_mechanics())
+        temper = save_store.normalize_abyss_temper(mech.get('abyss_temper'))
+        temper['focus_wager_ready'] = True
+        mech['abyss_temper'] = temper

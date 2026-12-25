@@ -4563,6 +4563,12 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
             c_delta -= 1
             print(f" [羞耻引擎] ⛓️ {char_name} 佩戴项圈/颈环标记，支配压迫令羞耻额外 -1。")
             _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 佩戴颈环/项圈支配压迫：羞耻额外 -1', 'positive')
+        if privacy == 'locked_private' and c_delta < 0 and any(
+            isinstance(b, dict) and b.get('modifier') == 'restraint' and int(b.get('turns') or 0) > 0
+            for b in (parsed_buffs_all.get(char_name) or ())
+        ):
+            c_delta -= 1
+            _append_calc_note(calc_notes_out, 'shame', char_name, f'{char_name} 支配契约丝带私密轻缚：防线穿透额外 -1', 'positive')
         if c_delta < 0 and (desire_map is not None or breakthrough_targets):
             cur_des_sh = int((desire_map or {}).get(char_name, 0) or 0)
             is_bt_sh = bool(breakthrough_targets and char_name in breakthrough_targets)
@@ -5253,6 +5259,11 @@ def process_desire_stamina_system(
         if has_source and not has_scene_decay and not has_sleep_reset and char_buff_lv >= 2:
             new_des += 2
             has_active_arousal = True
+        if (privacy in ('open_public', 'semi_open', 'thin_wall') and not has_scene_decay and not has_sleep_reset
+                and any(isinstance(b, dict) and b.get('modifier') == 'remote_vibe' and int(b.get('turns') or 0) > 0 for b in char_buffs)):
+            new_des += 2
+            has_active_arousal = True
+            _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 双生共感秘戒隔空暗震：半公开情动额外 +2', 'positive')
 
         # 3.5 欲拒还迎禁忌拉扯悸动 (+3)、空间隐私潜行肾上腺素 (+2)、招牌敏感带命中 (+3) 与高魅力压迫协同 (+2)
         if is_coy:
@@ -5423,6 +5434,13 @@ def process_desire_stamina_system(
                 privacy=privacy,
                 coercive=_is_coercive_ds,
             )
+            has_restraint_ds = bool(
+                privacy == 'locked_private' and not _is_coercive_ds
+                and any(isinstance(b, dict) and b.get('modifier') == 'restraint' and int(b.get('turns') or 0) > 0 for b in char_buffs)
+            )
+            if has_restraint_ds:
+                org_mult = round(org_mult + 0.06, 4)
+                _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 支配契约丝带私密轻缚：高潮倍率 +0.06', 'positive')
             mod_org_add = int(round(raw_org_add * org_mult))
             if org_det.get('control_dom_bonus', 0) > 0:
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 你主导节奏支配加成：高潮倍率 +{org_det["control_dom_bonus"]:.2f}', 'positive')
@@ -7031,10 +7049,10 @@ def _is_su_defected(intel_state=None, su_stats=None):
 # ============ 任务系统（AI生成属性型任务 · 后端判定 · 串行单任务） ============
 TASK_WHITELIST = {
     "系统宿主": ["积分", "经验值", "商业嗅觉", "体力"],
-    "沈知韫": ["好感"],
-    "徐念薇": ["好感"],
-    "苏婉青": ["好感"],
-}  # 严格白名单：堕落/欲望/羞耻/高潮/怀孕/内射/被动Lv 硬禁（任务化会诱导越界剧情）
+    "沈知韫": ["好感", "堕落", "羞耻"],
+    "徐念薇": ["好感", "堕落", "羞耻"],
+    "苏婉青": ["好感", "堕落", "羞耻"],
+}  # 允许宿主成长与女主好感/堕落/羞耻破防双轨委托（严守当前阶梯上限与反向羞耻步进）
 TASK_REWARDS = {"small": (20, 12), "medium": (45, 30), "large": (80, 50)}  # (积分, 经验) 固定档位
 TASK_HISTORY_LIMIT = 3  # 最近完成保留条数
 TASK_BLOCK_ANCHOR = "【任务状态】"
@@ -7758,6 +7776,18 @@ def _task_attr_cap(target, attr, cur_val=None, *, memory_file=None, su_85_unlock
     """返回任务目标属性当前可达到的硬上限；无上限返回 None。"""
     if attr in ("体力", "商业嗅觉"):
         return 100
+    if attr == "羞耻":
+        return 100
+    if attr == "堕落":
+        cap_d = 30
+        if memory_file:
+            try:
+                stage_root = os.path.dirname(os.path.dirname(os.path.abspath(memory_file)))
+                st_obj, _, _ = save_store.load_bundle(stage_root)
+                cap_d = int(((st_obj.get("mechanics") or {}).get("depravity_unlocked_caps") or {}).get(target, 30) or 30)
+            except Exception:
+                cap_d = 30
+        return max(30, min(100, cap_d))
     if attr == "好感":
         if target == "苏婉青":
             su_base_cap = int(_event_param('AFFECTION_08', 'cur_aff_01'))
@@ -7872,17 +7902,26 @@ def _validate_task(task_issue, content, *, baseline_content=None, memory_file=No
         value = int(task_issue.get("value"))
     except (TypeError, ValueError):
         return False, "value 非整数"
-    if value <= 0:
+    if attr == "羞耻":
+        if value < 0 or value > 100:
+            return False, "羞耻目标值须在 0~100 之间"
+    elif value <= 0:
         return False, "value 必须为正整数"
     ref_content = baseline_content if baseline_content is not None else content
     cur_val = _read_attr_value(ref_content, target, attr)
     if cur_val is None:
         return False, f"读取不到 {target} 的 {attr} 当前值"
-    if value <= cur_val:
-        return False, f"目标值 {value} 必须大于当前值 {cur_val}"
-    cap = _task_attr_cap(target, attr, cur_val, memory_file=memory_file, su_85_unlocked=su_85_unlocked)
-    if cap is not None and value > cap:
-        return False, f"目标值 {value} 超出 {target}·{attr} 当前上限 {cap}"
+    if attr == "羞耻":
+        if value >= cur_val:
+            return False, f"羞耻破防目标值 {value} 必须低于当前值 {cur_val}"
+        if cur_val - value < 5 and value > 0:
+            return False, f"羞耻破防目标步进至少为 5（当前 {cur_val}，目标 {value}）"
+    else:
+        if value <= cur_val:
+            return False, f"目标值 {value} 必须大于当前值 {cur_val}"
+        cap = _task_attr_cap(target, attr, cur_val, memory_file=memory_file, su_85_unlocked=su_85_unlocked)
+        if cap is not None and value > cap:
+            return False, f"目标值 {value} 超出 {target}·{attr} 当前上限 {cap}"
     return True, None
 
 
@@ -7925,16 +7964,18 @@ def process_task_system(task_issue, current_round, memory_file, sim_content=None
         return {}
     delta = {}
 
-    # 1. 当前任务判定（常驻，与是否提交 task_issue 无关）
+    # 1. 当前任务判定（常驻，与是否提交 task_issue 无关；羞耻为反向降破达标）
     cur = state.get("current")
     has_active = bool(cur and cur.get("status") == "进行中")
     if has_active:
         cur_val = _read_attr_value(content, cur["target"], cur["attr"])
-        if cur_val is not None and cur_val >= cur["value"]:
+        reached_now = (cur_val is not None) and (cur_val <= cur["value"] if cur["attr"] == "羞耻" else cur_val >= cur["value"])
+        if reached_now:
             points, exp = TASK_REWARDS.get(cur["tier"], TASK_REWARDS["small"])
             cur["status"] = "已完成"
             cur["complete_round"] = current_round
-            hist = (f"{cur['id']} | {cur['title']} | {cur['target']}{cur['attr']}达到{cur['value']}"
+            verb_t = "降至" if cur["attr"] == "羞耻" else "达到"
+            hist = (f"{cur['id']} | {cur['title']} | {cur['target']}{cur['attr']}{verb_t}{cur['value']}"
                     f" |完成于回合{current_round} |奖励积分+{points}经验+{exp}道具×1")
             state["history"].insert(0, hist)
             state["history"] = state["history"][:TASK_HISTORY_LIMIT]
@@ -7983,14 +8024,18 @@ def process_task_system(task_issue, current_round, memory_file, sim_content=None
                 "issue_round": current_round,
                 "complete_round": None,
             }
-            # 若挂接目标按 pre_event 合法但本幕事件已正好超过，顺带直接判定完成
+            # 若挂接目标按 pre_event 合法但本幕事件已正好达标，顺带直接判定完成
             post_val = _read_attr_value(content, state["current"]["target"], state["current"]["attr"])
-            if pre_event_content is not None and post_val is not None and post_val >= state["current"]["value"]:
+            post_reached = (post_val is not None) and (
+                post_val <= state["current"]["value"] if state["current"]["attr"] == "羞耻" else post_val >= state["current"]["value"]
+            )
+            if pre_event_content is not None and post_reached:
                 c2 = state["current"]
                 points, exp = TASK_REWARDS.get(c2["tier"], TASK_REWARDS["small"])
                 c2["status"] = "已完成"
                 c2["complete_round"] = current_round
-                hist = (f"{c2['id']} | {c2['title']} | {c2['target']}{c2['attr']}达到{c2['value']}"
+                verb_t2 = "降至" if c2["attr"] == "羞耻" else "达到"
+                hist = (f"{c2['id']} | {c2['title']} | {c2['target']}{c2['attr']}{verb_t2}{c2['value']}"
                         f" |完成于回合{current_round} |奖励积分+{points}经验+{exp}道具×1")
                 state["history"].insert(0, hist)
                 state["history"] = state["history"][:TASK_HISTORY_LIMIT]
@@ -8773,6 +8818,7 @@ def _normalize_item(item, current_round):
         "system_effect": sys_eff,
         "giftable": giftable,
         "preferred_by": list(dict.fromkeys(pref_list)),
+        **({"paid_price": max(0, _int_of(item.get("paid_price", 0), 0))} if _int_of(item.get("paid_price", 0), 0) > 0 else {}),
         **({"wardrobe": save_store.normalize_wardrobe_meta(item.get('wardrobe'))} if save_store.normalize_wardrobe_meta(item.get('wardrobe')) else {}),
         "_timer": has_timer,
         "_turns": turns if has_timer else 0,
@@ -10148,7 +10194,7 @@ def _estimate_turn_wetness(state, ds_events, shame_events, body_acts, active_cas
 
 
 def consume_story_recovery_item(item_id, recovery, memory_round, quantity=1):
-    """Consume quantity held registered recovery items via save_store; append usage even for a remaining stack and replenish vigor."""
+    """Consume quantity held registered recovery items via save_store; apply budget-level endurance milestones."""
     state, layers, _ = save_store.load_bundle(BASE_DIR)
     active = state['items']['active']
     idx = next((i for i, it in enumerate(active) if it.get('id') == item_id), None)
@@ -10163,8 +10209,23 @@ def consume_story_recovery_item(item_id, recovery, memory_round, quantity=1):
     host_sta_max = save_store.compute_host_stamina_profile(state)['stamina_max']
     if recovery <= 0 or cur_sta + recovery > host_sta_max:
         raise ValueError('实际恢复量无效')
-    vigor_gain = min(100-state['intimate']['host_phys']['vigor'],50, (15 if recovery <= 10 else 25) + max(0, use_qty - 1) * 10)
-    usage = f'游戏回合{memory_round} - 使用{use_qty}份，宿主体力恢复{recovery}（亲密耐力+{vigor_gain}）'
+    bud_lv = max(0, int(((state.get('mechanics') or {}).get('item_budget_level')) or 0))
+    extra_vig = 15 if bud_lv >= 10 else (8 if bud_lv >= 3 else 0)
+    vig_cap_single = 65 if bud_lv >= 10 else (60 if bud_lv >= 3 else 50)
+    raw_item_eff = 0
+    m_eff_r = re.fullmatch(r'host_stamina:([1-9]\d{0,3})', str(item.get('system_effect') or '').strip())
+    if m_eff_r:
+        raw_item_eff = int(m_eff_r.group(1)) * use_qty
+    overflow_vig = min(15, max(0, raw_item_eff - recovery)) if bud_lv >= 10 else 0
+    hp = state.setdefault('intimate', save_store.default_intimate()).setdefault('host_phys', save_store.default_host_phys())
+    cur_vig = int(hp.get('vigor', 100) or 0)
+    base_vig_gain = (15 if recovery <= 10 else 25) + max(0, use_qty - 1) * 10 + extra_vig + overflow_vig
+    vigor_gain = min(max(0, 100 - cur_vig), vig_cap_single, base_vig_gain)
+    ref_trim_note = ''
+    if bud_lv >= 6 and int(hp.get('refractory', 0) or 0) > 0:
+        hp['refractory'] = max(0, int(hp.get('refractory', 0) or 0) - 1)
+        ref_trim_note = '、不应期-1'
+    usage = f'游戏回合{memory_round} - 使用{use_qty}份，宿主体力恢复{recovery}（亲密耐力+{vigor_gain}{ref_trim_note}）'
     if cur_qty <= use_qty:
         done = copy.deepcopy(active.pop(idx))
         done['status'] = '已消耗'
@@ -10176,8 +10237,7 @@ def consume_story_recovery_item(item_id, recovery, memory_round, quantity=1):
         item['quantity'] = cur_qty - use_qty
         item['usage_record'] = _merge_usage(item.get('usage_record'), usage)
     state['panels']['系统宿主']['体力'] = cur_sta + recovery
-    hp = state.setdefault('intimate', save_store.default_intimate()).setdefault('host_phys', save_store.default_host_phys())
-    hp['vigor'] = min(100, int(hp.get('vigor', 100) or 0) + vigor_gain)
+    hp['vigor'] = min(100, cur_vig + vigor_gain)
     save_store.save_bundle(BASE_DIR, state, layers)
 
 
@@ -11424,6 +11484,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     onstage_max_wet = 0
     cocoon_ac_bonus = {}
     fertile_risk_ac_bonus = {}
+    rv_ac_bonus = {}
+    zi_ac_bonus = {}
     sh05_tag_w = _event_tag('SHAME_05')
     cp_tags_w = {_event_tag('SHAME_06'), _event_tag('SHAME_07')}
     cur_turn_w = int(((state.get('runtime') or {}).get('action_index')) or 0)
@@ -11551,8 +11613,39 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         if att_slot['state']=='wet' and not any(t['kind']=='湿润水痕' and t.get('visible', True) for t in traces):
             att_slot['state']='neat'
         wet_map[hname] = cur_w
-        if hname in participants_now and 'core' in (acts_by_h.get(hname) or ()) and cur_w > onstage_max_wet:
-            onstage_max_wet = cur_w
+        # 双生共感秘戒(SHOP-025 remote_vibe)：半公开/公开/隔墙启用隔空暗震，无物理接触痕即触发高瞬羞+10/湿润+8
+        if (in_room and sleep_kind != 'overnight' and hname not in stopped and hname not in washed_heroines
+                and intl.get('privacy') in ('open_public', 'semi_open', 'thin_wall')
+                and any(isinstance(b, dict) and b.get('modifier') == 'remote_vibe' and int(b.get('turns') or 0) > 0 for b in h_buffs)):
+            wet_map[hname] = min(100, int(wet_map.get(hname, 0) or 0) + 8)
+            rv_ac_bonus[hname] = 10
+            _append_calc_note(calc_notes_out, 'sensual', hname, f'{hname} 双生共感秘戒公开暗震：瞬羞 +10、湿润 +8（无物理接触痕）', 'positive')
+        # 深渊淬炼 · 敏区余颤烙印（EXP 销路）：触碰已烙印敏区附加湿润+6、高潮+5、瞬羞+6，每回合自然衰减
+        temper_adv = save_store.normalize_abyss_temper((state.get('mechanics') or {}).get('abyss_temper'))
+        zi_map_adv = temper_adv.get('zone_imprint') or {}
+        if sleep_kind == 'overnight':
+            if zi_map_adv:
+                temper_adv['zone_imprint'] = {}
+                state.setdefault('mechanics', save_store.default_mechanics())['abyss_temper'] = temper_adv
+        elif hname in zi_map_adv:
+            zi_rec = zi_map_adv[hname]
+            zi_zone = str(zi_rec.get('zone') or '')
+            zi_turns = int(zi_rec.get('turns') or 0)
+            if in_room and hname not in stopped and zi_zone and zi_zone in (acts_by_h.get(hname) or ()):
+                wet_map[hname] = min(100, int(wet_map.get(hname, 0) or 0) + 6)
+                zi_ac_bonus[hname] = 6
+                if isinstance(panels_now.get(hname), dict):
+                    cur_o_zi = int(panels_now[hname].get('高潮', 0) or 0)
+                    panels_now[hname]['高潮'] = min(99, cur_o_zi + 5) if cur_o_zi < 100 else cur_o_zi
+                _append_calc_note(calc_notes_out, 'sensual', hname, f'{hname} 深渊淬炼敏区余颤({save_store.BODY_ZONE_LABELS.get(zi_zone, zi_zone)})：湿润 +6、高潮 +5、瞬羞 +6', 'positive')
+            if zi_turns <= 1:
+                zi_map_adv.pop(hname, None)
+            else:
+                zi_map_adv[hname]['turns'] = zi_turns - 1
+            temper_adv['zone_imprint'] = zi_map_adv
+            state.setdefault('mechanics', save_store.default_mechanics())['abyss_temper'] = temper_adv
+        if hname in participants_now and 'core' in (acts_by_h.get(hname) or ()) and wet_map[hname] > onstage_max_wet:
+            onstage_max_wet = wet_map[hname]
 
     # 5.48 持久化 99% 临界悬停名单 climax_held_targets（跨夜/退出亲密/离室/绝顶/清洗自动清除）
     if sleep_kind == 'overnight' or location_changed or not intl.get('scene_active'):
@@ -11840,6 +11933,13 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             if reduced_noise < noise_add:
                 _append_calc_note(calc_notes_out, 'stealth', '', f'暗线风声掩护：隔墙声响风险压减 -{noise_add - reduced_noise}', 'positive')
                 noise_add = reduced_noise
+        cs_noise = save_store.normalize_concierge_services((state.get('shop') or {}).get('concierge_services'))
+        cr_noise = cs_noise.get('active_clear_room') or {}
+        if noise_add > 0 and int(cr_noise.get('turns', 0) or 0) > 0 and str(cr_noise.get('location') or '') == cur_loc_w:
+            reduced_cr = max(1, int(round(noise_add * 0.70)))
+            if reduced_cr < noise_add:
+                _append_calc_note(calc_notes_out, 'stealth', '', f'黑卡清场掩护：隔墙声响风险压减 -{noise_add - reduced_cr}', 'positive')
+                noise_add = reduced_cr
         if noise_add > 0:
             intl['noise_risk'] = min(100, int(intl.get('noise_risk', 0) or 0) + noise_add)
         else:
@@ -12257,6 +12357,10 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     if spec_map_adv.get('trial'):
                         spec_map_adv['used'] = True
                     _append_calc_note(calc_notes_out, 'pace', hname, f'{hname} 反差拿捏专精：戳破人前人后反差破绽，瞬羞 +8', 'positive')
+                if rv_ac_bonus.get(hname):
+                    ac_gain += int(rv_ac_bonus[hname])
+                if zi_ac_bonus.get(hname):
+                    ac_gain += int(zi_ac_bonus[hname])
                 pm_bonus_ac = int((HEROINE_PHYS_PROFILE.get(hname) or {}).get('public_mask_acute_shame') or 0)
                 if pm_bonus_ac > 0 and ac_gain > 0 and (
                     priv_after in ('open_public', 'semi_open')
@@ -12379,6 +12483,20 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 and (hname in heroine_c_intensity or bool((body_acts or {}).get(hname)))):
             pos_d += 2
             _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 佩戴项圈亲密支配：权力天平主导 +2', 'positive')
+        if (safe_ctrl_erotic and intl.get('privacy') == 'locked_private'
+                and (hname in heroine_c_intensity or bool((body_acts or {}).get(hname)))
+                and any(isinstance(b, dict) and b.get('modifier') == 'restraint' and int(b.get('turns') or 0) > 0 for b in (buffs_all.get(hname) or ()))):
+            pos_d += 3
+            _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 支配契约丝带私密轻缚：权力天平主导 +3', 'positive')
+        for wv_pb in wv_list_ctrl:
+            wv_pb_ids = set(((wv_pb.get('stakes_committed') or {}).get('ids') or ()))
+            if str(wv_pb.get('outcome') or '') == 'crit_success' and 'points_bribe' in wv_pb_ids:
+                wv_pb_tgt = str(wv_pb.get('target') or '').strip()
+                if (not wv_pb_tgt and len(room_heroines_ctrl) == 1) or wv_pb_tgt == hname:
+                    if safe_ctrl_erotic:
+                        ac_map[hname] = min(100, int(ac_map.get(hname, 0) or 0) + 6)
+                        _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 黑卡暗线打点大胜：压场瞬羞 +6', 'positive')
+                    intl['noise_risk'] = max(0, int(intl.get('noise_risk', 0) or 0) - 10)
         if safe_ctrl_erotic and sh20_ctrl in h_s_tags:
             pos_d += 4
             _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 私密自渎被撞破把柄在握：权力天平主导 +4', 'positive')
@@ -12497,6 +12615,27 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             if new_ac_cue >= 50 and cur_ac_cue < 50 and hname not in acute_shame_peaks:
                 acute_shame_peaks.append(hname)
             _append_calc_note(calc_notes_out, 'body_cue', hname, f'{hname} 半公开暗触触发条件反射：瞬时羞潮 +12', 'positive')
+
+    # 7.7 黑卡私享调度状态自然衰减：清场掩护按回合递减/跨夜清零；同室见面后核销已送抵私密包裹提示
+    shop_end = state.get('shop') if isinstance(state.get('shop'), dict) else None
+    if isinstance(shop_end, dict) and isinstance(shop_end.get('concierge_services'), dict):
+        cs_end = save_store.normalize_concierge_services(shop_end.get('concierge_services'))
+        cr_end = cs_end.get('active_clear_room') or {}
+        if sleep_kind == 'overnight':
+            cr_end['turns'] = 0
+            cr_end['location'] = ''
+        elif int(cr_end.get('turns') or 0) > 0:
+            cr_end['turns'] = max(0, int(cr_end.get('turns') or 0) - 1)
+            if cr_end['turns'] == 0:
+                cr_end['location'] = ''
+        cs_end['active_clear_room'] = cr_end
+        pp_end = cs_end.get('pending_parcel') if isinstance(cs_end.get('pending_parcel'), dict) else {}
+        if pp_end:
+            for hname in in_room_heroines:
+                if hname in pp_end:
+                    pp_end.pop(hname, None)
+        cs_end['pending_parcel'] = pp_end
+        shop_end['concierge_services'] = cs_end
 
     return {
         'body_credits': body_credits, 'cue_decisions': cue_decisions,

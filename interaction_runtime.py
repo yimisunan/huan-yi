@@ -1146,6 +1146,13 @@ def view(store, files=None):
         usage_mode = rec.get('usage_mode') or save_store.infer_usage_mode(
             fields.get('系统效果', ''), bool(giftable), fields.get('使用模式', '')
         )
+        paid_p = max(0, int(rec.get('paid_price') or 0))
+        is_hl_v = save_store.is_host_law_effect(str(rec.get('system_effect') or fields.get('系统效果', '') or ''))
+        unit_rec_v = (
+            min(paid_p - 1, max(1, int(round(paid_p * 0.35))))
+            if (paid_p > 1 and not is_hl_v)
+            else 0
+        )
         items.append({'id': iid, 'name': m.group('name').strip(), 'catalog_id':rec.get('catalog_id', ''),
                       'quantity': engine._int_of(fields['数量'], 1),
                       'remaining_turns': t_info['turns'] if t_info else None,
@@ -1153,6 +1160,8 @@ def view(store, files=None):
                       'usage_mode': usage_mode,
                       'category': rec.get('category', ''),
                       'grade': str(rec.get('grade') or fields.get('品级', '') or '').strip(),
+                      'paid_price': paid_p,
+                      'recycle_value': unit_rec_v,
                       'preferred_by': list(rec.get('preferred_by') or [
                           x.strip() for x in re.split(r'[、,，/\s]+', str(fields.get('偏好对象') or ''))
                           if x.strip() in save_store.HEROINES
@@ -1229,7 +1238,8 @@ def view(store, files=None):
                    'item_budget_cap_max': sp.ITEM_BUDGET_CAP,
                    'item_budget_level': budget_level_now,
                    'item_budget_max_level': sp.ITEM_BUDGET_MAX_LEVEL,
-                   'item_budget_next': sp.item_budget_next(budget_level_now)} if runtime is not None else None
+                   'item_budget_next': sp.item_budget_next(budget_level_now),
+                   'item_budget_milestones': sp.item_budget_milestones(budget_level_now)} if runtime is not None else None
     intel_cat = sp.load_intel_catalog(store.root, optional=True)
     intel_state = sp.parse_intel_block(memory)
     interaction_meta = data.get('interaction')
@@ -1506,6 +1516,20 @@ def view(store, files=None):
             },
             'tasks': engine._parse_task_block(memory),
             'shop_state': sp.parse_shop_echo_block(memory),
+            'economy': {
+                'abyss_temper': save_store.normalize_abyss_temper(mech.get('abyss_temper')),
+                'abyss_temper_costs': dict(sp.ABYSS_TEMPER_COSTS),
+                'concierge_state': save_store.normalize_concierge_services((bundle_state.get('shop') or {}).get('concierge_services')),
+                'fusion_meta': (lambda _ug: {
+                    'unlocked_grade': _ug,
+                    'unlocked_grade_label': sp.SHOP_GRADE_META[_ug]['label'],
+                    'fees': {k: {'points': v[0], 'exp': v[1]} for k, v in sp.FUSION_FEES.items()},
+                })(sp.host_unlocked_shop_grade(
+                    int(((bundle_state.get('panels') or {}).get('系统宿主') or {}).get('商业嗅觉', 0) or 0),
+                    max((int(((bundle_state.get('panels') or {}).get(h) or {}).get('堕落', 0) or 0) for h in save_store.HEROINES), default=0),
+                    host_charm_val,
+                )),
+            },
             'interaction': interaction_meta,
             'policy': policy(store.root)}
 
@@ -3743,6 +3767,16 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 cast,
                 location=str(effective_state.get('location') or ''),
                 intimate_active=intl_active_mat,
+            ),
+            'item_tiers': vd.build_heroine_item_voice_tiers(
+                bundle_state.get('panels') or effective_state.get('panels'),
+                bundle_state.get('buffs') or effective_state.get('buffs'),
+                effective_state.get('intimate'),
+                cast,
+                wardrobe_traits={
+                    h: sc.ic.collect_equipped_wardrobe_traits(effective_state, h)
+                    for h in save_store.HEROINES
+                },
             ),
             **({'aux_custom_rules': aux_custom_rules} if aux_custom_rules else {}),
         },

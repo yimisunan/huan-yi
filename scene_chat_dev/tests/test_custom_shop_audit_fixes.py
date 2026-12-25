@@ -343,6 +343,9 @@ class CustomShopAuditFixesTests(unittest.TestCase):
             })
             st['items']['active'] = [wd_item, mat_item, host_law_item]
             st['items']['next_seq'] = 4
+            st['panels']['系统宿主']['商业嗅觉'] = 30
+            st['panels']['系统宿主']['积分'] = 200
+            st['panels']['系统宿主']['经验值'] = 100
             save_store.save_bundle(troot, st, save_store.default_memory_store())
 
             svc = ss.StoryService(troot)

@@ -5300,6 +5300,210 @@
       "seed_to_add": null,
       "requires_seed": null,
       "objective_event": "深夜独处的画室静得只剩呼吸声，徐念薇放下画具缓步逼近半步，微凉指尖竟主动扣住你的手腕引向自己身侧，眼尾发红却依旧倔强直视着你，仿佛在挑衅这一拍究竟由谁来定轻重。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SHEN-PARCEL-LINGERIE",
+      "title": "黑卡暗递 · 丝缎错抵",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "object_trace",
+      "motif": "economy_supply_parcel",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 15,
+      "min_charm": 0,
+      "min_affection": 50,
+      "max_shame": 85,
+      "min_desire": 15,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "一只无署名的黑漆私人礼盒经由顶级礼宾渠道误送至沈知韫书案一角，她拆开绸带指尖触及盒内极薄的暗纹贴身丝缎时眸色骤沉——尺寸精准得令人心惊，她抬眼直视你的瞬间耳根泛红，合上盒盖却没有立刻让人退回。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SU-ICEWINE-DRIP",
+      "title": "冰酒倾覆 · 薄丝透润",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "economy_supply_wine",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 48,
+      "max_shame": 85,
+      "min_desire": 18,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "苏婉青端来刚醒好的冰镇甜酒，微醺间手腕轻晃让几滴冰凉酒液沿着锁骨滑落浸湿胸前浅色衣料；酒香混着温热体香瞬间散开，薄料半贴肌肤透出起伏轮廓，她惊呼低头手忙脚乱用纸巾按拭却愈擦愈红。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-WEI-SCENT-OIL",
+      "title": "暗香秘油 · 指尖试温",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "economy_supply_oil",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 48,
+      "max_shame": 82,
+      "min_desire": 18,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "画室案头那只未旋紧的调香按摩精油渗出温热淡香，徐念薇随手扶正瓶身沾了满指清润微烫的油泽，冷白指节与腕侧泛起细密光泽；暖香顺着窄小空间漫开，她轻蹙眉尖要抽纸擦拭，呼吸却在嗅到那股隐秘甜暖时悄然乱了一拍。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SHEN-REMOTE-RING",
+      "title": "共感暗震 · 席间失神",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "economy_supply_remote",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 24,
+      "min_charm": 0,
+      "min_affection": 62,
+      "max_shame": 75,
+      "min_desire": 30,
+      "min_depravity": 25,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "正值交代事务的片刻，沈知韫忽然停住签字钢笔，冷艳眉心几不可察地一颤，指节骤然攥白桌沿——桌下并拢的双腿微微发紧，向来沉稳的嗓音在念出下一行条款时险些泄出一声压抑的短促气音，唯有冷冽目光死死钉向你手边。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SU-SILK-TRYON",
+      "title": "私密试衣 · 叩门撞破",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "door_visit",
+      "motif": "economy_supply_tryon",
+      "locations": [
+        "市中心顶层公寓"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 20,
+      "min_charm": 0,
+      "min_affection": 60,
+      "max_shame": 75,
+      "min_desire": 28,
+      "min_depravity": 22,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "顶层公寓衣帽间虚掩着一道窄缝，苏婉青正对着落地镜咬唇试穿那件刚送抵的半透定制真丝睡裙，听见脚步声回眸撞上你目光的瞬间整个人僵在暖灯下，双手慌忙交叠遮掩却连耳垂到胸口全烧成一片绯红。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-WEI-RIBBON-RESTRAINT",
+      "title": "缎带缠腕 · 反差顺从",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "object_trace",
+      "motif": "economy_supply_restraint",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 20,
+      "min_charm": 0,
+      "min_affection": 62,
+      "max_shame": 72,
+      "min_desire": 28,
+      "min_depravity": 25,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "画室长椅上搭着一条柔滑微凉的暗红宽幅丝带，徐念薇整理画布时随手绕在细白手腕上比量了一圈，抬眸对上你灼热审视的视线却没有抽开，反倒微微仰起下颌冷声问你是不是就喜欢看她动弹不得的样子，指尖却已顺从地停在半空。"
     }
   ],
   "catalyst_types": [
