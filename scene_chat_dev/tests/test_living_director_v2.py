@@ -137,9 +137,9 @@ class LivingDirectorV2Tests(unittest.TestCase):
         self.assertEqual(len(clocks['CLK_SZY']['phases']), 3)
 
         beats = cat['beats']
-        self.assertEqual(len(beats), 95)
+        self.assertEqual(len(beats), 101)
         erotic_beats = [b for b in beats if b.get('category') == 'erotic_accident']
-        self.assertEqual(len(erotic_beats), 43)
+        self.assertEqual(len(erotic_beats), 49)
         self.assertIn('sensual_spark_matrix', cat)
         self.assertTrue(cat['sensual_spark_matrix'].get('early_actions'))
         self.assertTrue(cat['sensual_spark_matrix'].get('early_textures'))
@@ -815,12 +815,21 @@ class LivingDirectorV2Tests(unittest.TestCase):
         rng_deep = random.Random(998877)
         tier_counts = {'tier1': 0, 'tier2': 0, 'tier3': 0, 'tier4': 0}
         deep_t3_inroom = 0
+        deep_t3_legacy = 0
+        shen_inroom_t3_ids = {
+            'BEAT-T3-EROTIC-SHEN-LATE-GUARD-DROP',
+            'BEAT-T3-EROTIC-SHEN-STUDY-LOCK-FOOT',
+            'BEAT-T3-EROTIC-SHEN-MUTE-CALL-CLAIM',
+        }
         for _ in range(n_trials):
             r = sp.roll_director_beat(self.tmp, state_shen, deep_pity, runtime_night, '周六', rng=rng_deep)
             tier_counts[r.get('tier', 'tier1')] = tier_counts.get(r.get('tier', 'tier1'), 0) + 1
-            if r.get('event_id') == 'BEAT-T3-EROTIC-SHEN-LATE-GUARD-DROP':
+            if r.get('event_id') in shen_inroom_t3_ids:
                 deep_t3_inroom += 1
+            if r.get('event_id') == 'BEAT-T3-EROTIC-SHEN-LATE-GUARD-DROP':
+                deep_t3_legacy += 1
         self.assertGreater(deep_t3_inroom, 10, 'Old save in-room T3 beat should remain reachable inside the 25% preset floor')
+        self.assertGreater(deep_t3_legacy, 0, 'Existing in-room T3 beat should still be reachable alongside new 80+ beats')
         self.assertGreater((tier_counts['tier2'] + tier_counts['tier3']) / n_trials, 0.80)
 
         # 4. Heroine beat records recent_motifs and decrements calm_streak by 1 instead of wiping it to 0

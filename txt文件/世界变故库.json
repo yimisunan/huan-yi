@@ -3094,6 +3094,197 @@
       "seed_to_add": null,
       "requires_seed": null,
       "objective_event": "徐念薇借口找暗部人像光感，让你帮她调好台灯角度后竟半闭双眸静坐着一动不动——暖暗光影下她泛红的耳尖、轻颤的长睫与微抿的粉唇近在咫尺毫无设防，嘴上清冷催你别出声打扰她找感觉，身侧纤白十指却早已悄悄攥紧了裙摆布料。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SHEN-STUDY-LOCK-FOOT",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "intimate_trace",
+      "channel": "sensory_slip",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 80,
+      "max_shame": 85,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 20,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "书房或办公室反锁的门扉隔绝了外间动静，沈知韫合上最后一份密档卸下白日凛冽，斜倚椅背慢条斯理褪下当下鞋履，将温软雪白的纤足自然搭上你膝头；冷艳眼尾带着难以言喻的纵容与审视，足尖轻抵着你大腿外侧缓缓勾磨，明知不合伦理体统却半点没有收回的意思。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SHEN-MUTE-CALL-CLAIM",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "phone_tension",
+      "channel": "phone_msg",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 88,
+      "max_shame": 78,
+      "min_desire": 0,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 20,
+      "cooldown": 11,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "集团高层与族中长辈的语音电话接连打来，沈知韫指尖点开静音键却没有挂断，背靠办公桌沿被你圈在方寸阴影里；外头公事话音刚落她便恢复稳冷声线淡然应酬，垂在桌下的手却反扣住你的腕骨暗自按向自己腰腹，发丝间藏不住的耳垂潮红与克制微颤把端庄面具扯开一道危险缺口。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SU-RING-OFF-ZIPPER",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "wardrobe_slip",
+      "channel": "object_trace",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 78,
+      "max_shame": 85,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 20,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "四下无人时，苏婉青在梳妆台或玄关边悄悄摘下无名指上的婚戒搁进丝绒托盘，借口后背隐形拉链或衣裙系带够不到，咬着红唇主动背身退进你怀前；滑落半寸的衣肩映出雪白脊背与丰盈起伏的 36D 曲线，她回头递来湿漉漉的含羞眼波，呼吸温热却刻意没有伸手去捂前襟。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SU-UNLOCKED-CLOSET-TIPOFF",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "third_party_hide",
+      "channel": "door_visit",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 86,
+      "max_shame": 78,
+      "min_desire": 0,
+      "min_depravity": 5,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 21,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "苏婉青刚把一份自己私下抄录留底的徐承邺外埠行踪与往来便笺塞进你掌心，门外骤然传来脚步声——她不再像从前那样惊慌退避，反倒利落拽住你衣襟一并闪进衣帽间暗影反扣上门；温软丰腴的身躯隔着薄料紧贴你胸膛，她垫脚凑到你耳畔压低气息，带着背德共谋的颤意轻声叮嘱别出声。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-WEI-PORTRAIT-CORNER-CLAIM",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "intimate_trace",
+      "channel": "object_trace",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 75,
+      "max_shame": 85,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 20,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "画室最里侧那幅平日严实蒙着白布的画框意外滑开一角，露出里面精细描摹你喉结、锁骨与指节的特写炭笔速写；你刚抬手想揭开白布，徐念薇便急切扑上来用冷白细瘦的手腕死死按住你手背，背脊反抵进你怀中呼吸骤乱，耳根红透却偏执地咬唇不肯松开半寸。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-WEI-MIDNIGHT-DOOR-BOLT",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "motif": "power_lock",
+      "channel": "sensory_slip",
+      "locations": [
+        "徐家主宅",
+        "工作室"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_affection": 85,
+      "max_shame": 78,
+      "min_desire": 0,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 20,
+      "cooldown": 11,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "深夜廊灯尽熄，徐念薇敲开门后一言不发反手落上插销，微凉修长的十指沿着你衣襟摸上来紧紧攥住；平日清冷孤傲的眸底此刻涌动着压不住的偏执与灼热红晕，她贴近你颈侧低哑喘息着，指节收紧不许你再分神去顾及门外的任何人。"
     }
   ],
   "catalyst_types": [

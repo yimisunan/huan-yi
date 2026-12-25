@@ -1407,6 +1407,7 @@ def default_intimate():
         'scene_active': False,
         'session_beats': 0,
         'session_orgasms': {name: 0 for name in HEROINES},
+        'session_intimate_aff': {name: 0 for name in HEROINES},
         'total_orgasms': {name: 0 for name in HEROINES},
         'session_participants': [],
         'session_charm_gained': False,
@@ -3417,6 +3418,10 @@ def normalize_state(raw):
     raw_sorg = raw_int.get('session_orgasms') if isinstance(raw_int.get('session_orgasms'), dict) else {}
     for name in HEROINES:
         intl['session_orgasms'][name] = max(0, _parse_int(raw_sorg.get(name), 0)) if intl['scene_active'] else 0
+    raw_sia = raw_int.get('session_intimate_aff') if isinstance(raw_int.get('session_intimate_aff'), dict) else {}
+    intl.setdefault('session_intimate_aff', {name: 0 for name in HEROINES})
+    for name in HEROINES:
+        intl['session_intimate_aff'][name] = max(0, min(3, _parse_int(raw_sia.get(name), 0))) if intl['scene_active'] else 0
     priv = str(raw_int.get('privacy') or 'open_public').strip()
     intl['privacy'] = priv if priv in PRIVACY_LEVELS else 'open_public'
     intl['sub_location'] = str(raw_int.get('sub_location') or '').strip()[:48]

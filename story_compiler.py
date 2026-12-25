@@ -483,10 +483,11 @@ def compile_relationships_delta(root, cast, new_refs):
     return res_delta
 
 
-def compile_event_catalog(root, active_groups=None, live_mode=False):
+def compile_event_catalog(root, active_groups=None, live_mode=False, *, settlement_policy='v2'):
     """Strip internal numeric calculation parameters; emit only valid tag whitelist & patterns."""
     reg_path = Path(root) / 'txt文件/事件注册表.json'
-    key = ('event_catalog', _stat_sig(reg_path), tuple(active_groups) if active_groups is not None else None, bool(live_mode))
+    eff_policy = 'v1' if str(settlement_policy or 'v2') == 'v1' else 'v2'
+    key = ('event_catalog', _stat_sig(reg_path), tuple(active_groups) if active_groups is not None else None, bool(live_mode), eff_policy)
     cached = _sc_cache_get(key)
     if cached is not None:
         return cached
@@ -500,6 +501,8 @@ def compile_event_catalog(root, active_groups=None, live_mode=False):
         for item in items:
             if item.get('id') == 'AFFECTION_13':
                 continue  # 引擎派生标签，不进模型白名单
+            if eff_policy == 'v2' and item.get('id') == 'AFFECTION_07':
+                continue  # v2 改由硬事实派生，不进模型白名单以防挤占预算
             if live_mode and item.get('id') in _LIVE_FORBIDDEN_HOST_IDS:
                 continue
             tag = item.get('tag', '')
@@ -1376,32 +1379,67 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         tipsy_t_sc = max(0, _safe_int(tipsy_map_sc.get(name), 0))
         wd_turns_sc, _wd_slot_sc = _safe_slot_turns(intl.get('withdrawal_tracker'), name)
 
-        # Pure qualitative relationship warmth & glass-wall anchor (suppressed during active intimacy/afterglow/high arousal)
+        # Full-lifecycle qualitative relationship × depravity flavor anchor (covers early glass wall, mid/late & intimate)
         glass_wall_suppressed = bool(
             remote or intl.get('scene_active') or ag_turns_sc > 0 or wd_turns_sc > 0 or ac_sh_val >= 45 or desire >= 50
         )
-        if not glass_wall_suppressed:
-            host_biz_sc = _int_stat((panel_map.get('系统宿主') or {}).get('商业嗅觉', '0'), 0)
-            if name == '沈知韫':
-                if is_in_early_glass_wall(name, stats):
+        host_biz_sc = _int_stat((panel_map.get('系统宿主') or {}).get('商业嗅觉', '0'), 0)
+        if not remote:
+            if not glass_wall_suppressed and is_in_early_glass_wall(name, stats):
+                if name == '沈知韫':
                     if host_biz_sc >= 30:
                         core_parts.append('维持十二年习惯的客套体面与母子情感距离（善意冷落·玻璃墙），虽已开始正视其处事眼界，私下仍不轻易卸防吐露脆弱')
                     else:
                         core_parts.append('维持十二年习惯的客套体面与事务化关怀（善意冷落·玻璃墙），视志北为无需操心的后辈局外人，不主动吐露压力或平级谈公事')
-                elif aff < 75 and shame >= 80 and dep < 15:
-                    core_parts.append('客套外壳略有松动，偶有审视停顿但仍死守母职体面距离，不轻易卸防')
-                elif aff >= 75 and shame >= 75 and dep < 20:
-                    core_parts.append('开始正视志北的分量，防线内藏隐秘在意却仍紧绷母子礼法高墙')
-            elif name == '苏婉青':
-                if is_in_early_glass_wall(name, stats):
+                elif name == '苏婉青':
                     core_parts.append('谨守大嫂礼数与客套周到，骨子里仍存试探防备，不主动托付私事或交底')
-                elif aff < 68 and shame >= 75 and dep < 15:
-                    core_parts.append('客套下微生松动与试探好感，但仍被婚戒与大房名分束缚')
-            elif name == '徐念薇':
-                if is_in_early_glass_wall(name, stats):
+                elif name == '徐念薇':
                     core_parts.append('保持干净清冷的疏离距离，视作同住屋檐下少交集的弟弟，绝不无铺垫脸红或交底')
-                elif aff < 65 and shame >= 75 and dep < 15:
-                    core_parts.append('察觉他并非表面那般顺从，维持克制观望与淡然分寸')
+            elif aff < 45 and (dep >= 20 or shame < 55):
+                # Q2 低好感×高堕落：屈辱/怨恨沉沦（肉体背叛理智，但绝不交心）
+                _q2_map = {
+                    '沈知韫': '躯体在压迫下屡屡失守发软，心底却积着冰冷屈辱与戒心——绝不交心托权，事后迅速端回冷硬体面外壳',
+                    '苏婉青': '身子背叛理智沉溺快感，眼底却藏着委屈自厌与防备，绝不肯交出真实退路与底牌',
+                    '徐念薇': '冷白躯体躲不开滚烫反应，黑眸却愈发清醒冰冷带刺，自厌且防备着你的每一次靠近',
+                }
+                if name in _q2_map:
+                    core_parts.append(_q2_map[name])
+            elif aff >= 65 and (dep >= 20 or shame < 50):
+                # Q4 高好感×高堕落：深渊共犯/偏执独占（终局背德风味分化）
+                if name == '沈知韫':
+                    tail = '；对你的情绪微澜极为敏锐，私下愿向你倾斜隐秘底牌与权柄' if aff >= 85 else ''
+                    core_parts.append('母子高墙已碎为滚烫的病态母性独占与深层托付——人前依旧滴水不漏端庄威严，私下既沉溺你的掌控又不准你干干净净抽身' + tail)
+                elif name == '苏婉青':
+                    tail = '；已向你交底托付退路，人前戴戒敷衍承邺、私下甘愿反水掩护并主动贪欢迎合' if (su_unlocked and aff >= 85) else ''
+                    core_parts.append('已彻底倒向小叔子成为背叛冷婚的亲密共犯，私下对你的掠夺与珍视既羞耻又上瘾' + tail)
+                elif name == '徐念薇':
+                    tail = '；越清醒越偏执独占，绝不容你把这份荒唐当随手消遣' if aff >= 85 else ''
+                    core_parts.append('看透荒唐仍甘愿与你同坠泥潭——眼尾带红却依旧孤高带刺，清醒着将体温与隐秘依恋都押在你身上' + tail)
+            elif aff >= 65:
+                # Q3 高好感×低堕落：深情禁欲拉扯（伦理与偏心激烈对撞）
+                _q3_map = {
+                    '沈知韫': '对志北已生深沉隐秘的偏心与分量正视，偏偏越是在意，母子血缘伦理墙压得越窒息，越界时更易露出舍不得真推伤你的无措裂纹',
+                    '苏婉青': '心底已悄悄向小叔子倾斜、贪恋你的体贴与注视，却被无名指婚戒与大嫂名分勒得发紧，嘴上越客套、偷情心虚与纵容越藏不住',
+                    '徐念薇': '已将你视作老宅里唯一真正看懂自己的人，清冷外壳下藏着笨拙别扭的在意与偏心，唯独对姐弟名分的清醒自知仍死死绷着最后一线',
+                }
+                if name in _q3_map:
+                    core_parts.append(_q3_map[name])
+            elif not glass_wall_suppressed:
+                # 过渡中段（已微松动但尚未进入深水区）
+                _mid_map = {
+                    '沈知韫': '客套外壳略有松动，偶有审视停顿但仍死守母职体面距离，不轻易卸防',
+                    '苏婉青': '客套下微生松动与试探好感，但仍被婚戒与大房名分束缚',
+                    '徐念薇': '察觉他并非表面那般顺从，维持克制观望与淡然分寸',
+                }
+                if name in _mid_map:
+                    core_parts.append(_mid_map[name])
+            elif aff < 45:
+                core_parts.append('心底仍存疏离戒备，亲密逼近易激起冷拒或事后抽离')
+            else:
+                core_parts.append('对你的距离感已有所松动，但心防与身份顾忌仍在摇摆试探')
+            # 兑现全局执行法典：高好感(≥75)且低芥蒂时对主角细微伪装/情绪紧绷极为敏锐
+            if aff >= 75 and resentment < 30:
+                core_parts.append('对你的细微停顿、声线异样与情绪伪装极为敏锐，私下独处时对贴近或轻声唤名纵容度显著提高')
         ctrl_map_sc = intl.get('control') if isinstance(intl.get('control'), dict) else {}
         ctrl_val = int(ctrl_map_sc.get(name, save_store.DEFAULT_HEROINE_CONTROL.get(name, -30)))
         phys_pre_sc = ((state or {}).get('physiology') or {}).get(name) or {}
@@ -1447,6 +1485,14 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 withdrawal_active=(wd_turns_sc > 0),
                 hormone_phase=h_phase_sc,
             )
+            # 激活 SES/SIS 双控制张力象限，直接转化为前台演播指引（不泄数值、不与 true_friction 重复）
+            q_label = str(tension_prof.get('quadrant') or '')
+            if q_label == 'coy_tension':
+                core_parts.append('心口拉扯剧烈：嘴上与礼数仍在抵抗，呼吸与体温却已显松动（宜写出欲拒还迎的隐秘破绽）')
+            elif q_label == 'yielding':
+                core_parts.append('防御明显松弛、情意与感官同步敞开，对私密贴近试探易顺势承接或暗自迎合')
+            elif q_label == 'true_reject' and not (shift_kind == 'true_friction' and (aff_trend < 0 or resentment >= 30)):
+                core_parts.append('防线稳固且缺乏情动底座，突兀越界将招致明确划界或冷拒')
             if adr_turns > 0:
                 core_parts.append('先前压力仍有余波，来源为'+save_store.ADRENALINE_SOURCE_LABELS.get(adr_src,'高压事件'))
             if ac_sh_val >= 45:
@@ -1783,7 +1829,17 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             tail = f'·{d_txt}' if d_txt else ''
             ks_parts.append(f"{k.get('id', '')}·{save_store.format_keepsake_display_name(k.get('owner', ''), k.get('name', ''))}[{m_lbl}/{c_lbl}/{a_lbl}{tail}]")
         ks_txt = '、'.join(ks_parts)
-        notes.append(f'宿主私密珍藏（随身暗藏，未主动出示前严禁失主凭空撞破；若偷藏且失主在场可自然流露一丝丢件微惑）：{ks_txt}。')
+        high_aff_ks_owners = [
+            k.get('owner') for k in picked_ks[:4]
+            if k.get('owner') in room_now and priv_now == 'locked_private'
+            and _int_stat((panel_map.get(k.get('owner')) or {}).get('好感', '0'), 0) >= 75
+            and int(((mind_map.get(k.get('owner')) or {}).get('resentment')) or 0) < 30
+        ]
+        ks_aff_hint = (
+            f'；独处时若向{"、".join(dict.fromkeys(high_aff_ks_owners))}当面出示试探，更易激起羞赧心虚与背德纵容而非冷面翻脸'
+            if high_aff_ks_owners else ''
+        )
+        notes.append(f'宿主私密珍藏（随身暗藏，未主动出示前严禁失主凭空撞破；若偷藏且失主在场可自然流露一丝丢件微惑{ks_aff_hint}）：{ks_txt}。')
 
     # 远程监控对象态势（inspect_deployed 激活时透传远程地点女主真实生理/余韵/衣着）
     remote_targets = [r for r in ((state or {}).get('remote_vitals_targets') or []) if r in save_store.HEROINES and r not in cast]
@@ -4972,17 +5028,18 @@ GATE_HINT_MODES = ('off', 'ab', 'on')
 
 
 def normalize_gate_hint_mode(value):
-    """P2-5 gate_hint 实验开关：off（默认）/ ab（按回合奇偶交替）/ on。"""
-    v = str(value or 'off').strip().lower()
-    return v if v in GATE_HINT_MODES else 'off'
+    """P2-5/P1-4 gate_hint 开关：on（默认）/ ab（按回合奇偶交替）/ off。"""
+    v = str(value if value is not None else 'on').strip().lower()
+    return v if v in GATE_HINT_MODES else 'on'
 
 
 def build_gate_hint(state, names):
-    """P2-5：按“段”给副模型最小闸门提示（不给精确数值、不给上轮标签）。
+    """按“段”给副模型最小闸门提示（不给精确数值、不给上轮标签）。
 
-    分段取值与后端一致：好感段 低<30 / 中30–59 / 高≥60；欲拒还迎 锁定=芥蒂≥30
-    （AFFECTION_12.resentment_block_03）；合意沉沦 达标=（好感≥65且堕落≥20）或
-    （好感≥75且堕落≥15）。仅提示“哪道闸现在不可用”，不改任何结算规则。
+    分段取值与后端一致：好感段 低<30 / 中30–59 / 高≥60；羞耻段 高>70 / 中40–70 / 低<40；
+    防线 高墙=(羞耻≥90且堕落<10) / 松动；欲拒还迎 锁定=芥蒂≥30；
+    合意沉沦 达标=（好感≥65且堕落≥20）或（好感≥75且堕落≥15）。
+    仅提示“当前状态段与哪道闸不可用”，不改任何结算规则。
     """
     panel_map = _parse_panel_map((state or {}).get('panels'))
     mind = (state or {}).get('npc_mind') or {}
@@ -4993,11 +5050,20 @@ def build_gate_hint(state, names):
             continue
         aff = _safe_int(row.get('好感'), 0)
         dep = _safe_int(row.get('堕落'), 0)
+        shame = _safe_int(row.get('羞耻'), 100)
         res = _safe_int((mind.get(name) or {}).get('resentment'), 0)
         seg = '低' if aff < 30 else ('中' if aff < 60 else '高')
+        shame_seg = '高' if shame > 70 else ('中' if shame >= 40 else '低')
+        wall_seg = '高墙' if (shame >= 90 and dep < 10) else '松动'
         coy = '锁定' if res >= 30 else '可过'
         cons = '达标' if ((aff >= 65 and dep >= 20) or (aff >= 75 and dep >= 15)) else '未达'
-        out[name] = {'好感段': seg, '欲拒还迎': coy, '合意沉沦': cons}
+        out[name] = {
+            '好感段': seg,
+            '羞耻段': shame_seg,
+            '防线': wall_seg,
+            '欲拒还迎': coy,
+            '合意沉沦': cons,
+        }
     return out
 
 
@@ -5011,16 +5077,19 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     dir_ctx_full = sp.build_director_settlement_context(root, memory_text, director_roll=director_roll)
     channels_enum = list(dir_ctx_full.get('channels_enum') or sp.DIRECTOR_DEFAULT_CHANNELS.keys())
     channels_enum_json = json.dumps(channels_enum, ensure_ascii=False, separators=(',', ':'))
+    s2_policy = str((((state or {}).get('mechanics') or {}).get('settlement_policy')) or 'v2')
+    s2_policy = 'v1' if s2_policy == 'v1' else 'v2'
 
     sys_cache_key = (
-        'settlement_sys_base_v7',
+        'settlement_sys_base_v8',
+        s2_policy,
         channels_enum_json,
         _stat_sig(root_p / 'txt文件/事件注册表.json'),
         _stat_sig(root_p / 'txt文件/知识库/系统标签类.json'),
     )
     base_sys_prompt = _sc_cache_get(sys_cache_key)
     if base_sys_prompt is None:
-        catalog = compile_event_catalog(root, live_mode=True)
+        catalog = compile_event_catalog(root, live_mode=True, settlement_policy=s2_policy)
         sys_rules = compile_knowledge_rules(root, {}, '', '', mode='settlement')
         base_sys_prompt = _sc_cache_set(sys_cache_key, _clean_text(
             '你是深渊天平后台结构化结算器（非作家，不改写剧情）。根据玩家行动与前台完整微幕正文/选项，'
@@ -5264,7 +5333,8 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     }
     _gate_mode = normalize_gate_hint_mode(
         settlement_custom_rules.get('settlement_gate_hint')
-        if isinstance(settlement_custom_rules, dict) else 'off'
+        if isinstance(settlement_custom_rules, dict) and 'settlement_gate_hint' in settlement_custom_rules
+        else 'on'
     )
     _gate_round = 0
     for _src in (runtime, (state or {}).get('runtime') if isinstance(state, dict) else None):
@@ -5277,7 +5347,8 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             user_context['gate_hint'] = _gate_hint
             user_context['gate_hint_note'] = (
                 'gate_hint 仅为分段闸门提示（无精确数值）：好感段 低<30/中30-59/高≥60；'
-                '欲拒还迎 锁定=芥蒂≥30 不可翻正；合意沉沦 未达=高好感门槛未达。'
+                '羞耻段 高>70/中40-70/低<40；防线 高墙(羞耻≥90且堕落<10)/松动；'
+                '欲拒还迎 锁定=芥蒂≥30；合意沉沦 未达=高好感门槛未达。'
                 '只用于避免为不可用的闸找证据，不得据此编造证据，也不改任何结算规则。'
             )
     free_text_hint = _build_free_text_item_hint(text, state, operation_context, preview_cost)

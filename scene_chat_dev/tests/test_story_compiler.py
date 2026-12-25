@@ -1115,14 +1115,18 @@ class StoryCompilerTests(unittest.TestCase):
 
         # 9. Shop unlock_req (SHOP-011..014) + Compiler Plan B briefings
         cat = {it['id']: it for it in sp.load_shop_catalog(ROOT)['items']}
-        ok11_charm = sp.evaluate_unlock_req(cat['SHOP-011']['unlock_req'], 0, {'沈知韫': 82}, max_depravity=0, host_charm=75)
-        ok11_low = sp.evaluate_unlock_req(cat['SHOP-011']['unlock_req'], 0, {'沈知韫': 82}, max_depravity=0, host_charm=70)
+        ok11_charm = sp.evaluate_unlock_req(cat['SHOP-011']['unlock_req'], 0, {'沈知韫': 52}, max_depravity=0, host_charm=75)
+        ok11_aff = sp.evaluate_unlock_req(cat['SHOP-011']['unlock_req'], 0, {'沈知韫': 72}, max_depravity=0, host_charm=70)
+        ok11_low = sp.evaluate_unlock_req(cat['SHOP-011']['unlock_req'], 0, {'沈知韫': 60}, max_depravity=0, host_charm=70)
         self.assertTrue(ok11_charm['unlocked'])
+        self.assertTrue(ok11_aff['unlocked'])
         self.assertFalse(ok11_low['unlocked'])
-        ok14_no_dep = sp.evaluate_unlock_req(cat['SHOP-014']['unlock_req'], 20, {'沈知韫': 90}, max_depravity=5, host_charm=70)
+        ok14_low = sp.evaluate_unlock_req(cat['SHOP-014']['unlock_req'], 20, {'沈知韫': 60}, max_depravity=5, host_charm=70)
         ok14_ok = sp.evaluate_unlock_req(cat['SHOP-014']['unlock_req'], 20, {'沈知韫': 40}, max_depravity=10, host_charm=70)
-        self.assertFalse(ok14_no_dep['unlocked'])
+        ok14_aff = sp.evaluate_unlock_req(cat['SHOP-014']['unlock_req'], 20, {'沈知韫': 72}, max_depravity=0, host_charm=70)
+        self.assertFalse(ok14_low['unlocked'])
         self.assertTrue(ok14_ok['unlocked'])
+        self.assertTrue(ok14_aff['unlocked'])
 
         st_b = save_store.default_state()
         st_b['panels']['系统宿主']['商业嗅觉'] = 85

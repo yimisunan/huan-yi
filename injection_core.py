@@ -733,7 +733,7 @@ def evaluate_wardrobe_wear_gate(
         if priv == 'open_public' and not is_public_safe and dep < 45:
             stance = 'refuse'
             stance_reason = '公开场合绝不肯当众穿露骨外装，需带至私密处再提'
-        elif dep >= 35 or (aff >= 80 and dep >= 20):
+        elif dep >= 35 or (aff >= 80 and dep >= 20) or (aff >= 85 and dep >= 15):
             stance = 'willing' if (worn_count >= 1) else 'flustered_comply'
             stance_reason = '私密独处下理智挣扎与羞耻拉扯并存，易在步步紧逼中松口'
         elif dep >= 15 or aff >= 65:
@@ -746,7 +746,7 @@ def evaluate_wardrobe_wear_gate(
         if priv == 'open_public':
             stance = 'refuse'
             stance_reason = '公开场所绝对拒绝穿戴支配拘束具装'
-        elif dep >= 55:
+        elif dep >= 55 or (aff >= 90 and dep >= 45):
             stance = 'willing' if worn_count >= 1 else 'flustered_comply'
             stance_reason = '防线已深陷动摇，私密施压与禁忌张力下会羞耻失守穿戴'
         elif dep >= 35:
@@ -5324,10 +5324,17 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
                     continue
                 offer('repair_' + topic, '商量' + topic, f'顺势重提{topic}的旧账，探探她的口风')
         if affection >= 60:
-            offer('time', '多留片刻', '压低声音留她多待几分钟')
+            offer('time', '反锁留人', '压低声音顺手掩上门，留她多待几分钟看她眼底动静')
+        if affection >= 75 and not conflict:
+            short_nm = {'沈知韫': '知韫', '苏婉青': '婉青', '徐念薇': '念薇'}.get(name, name)
+            offer('private_name', f'耳畔唤「{short_nm}」', f'贴近耳侧压低声线试探直呼一声「{short_nm}」，试探她的伦理防线与纵容度')
         if affection >= 80 and recent:
-            offer('discuss', '商量下一步', f'提起共同处理过的{recent}，试探她还有哪一步没松口')
+            offer('discuss', '借旧事逼近', f'提起共同处理过的{recent}，顺势试探她还有哪一步没松口')
             hint += '，她也可能借旧事主动约谈'
+        elif affection >= 80 and not conflict and depravity >= 15:
+            offer('close_tease', '顺势贴近试探', '仗着独处与她的隐秘在意缓缓贴近半步，看她呼吸与防线的破绽')
+        if su and affection >= 85 and mechanics.get('su_affection_85_unlocked') and not conflict:
+            offer('su_complicity', '私下共谋 · 探承邺', '扣住她未戴戒的指尖低声商量承邺近况与私下掩护，试探她是否彻底倒向你')
         if affection >= aff_cap and recent:
             offer('recall', '回看' + recent, f'重提上回{recent}的后续，看她眼底动静')
         if not conflict:
@@ -5491,6 +5498,7 @@ def process_affection_system(
     depravity_events=None,
     consensual_out=None,
     initiated=(),
+    coy_eligible=None,
     physiology_map=None, care_targets=(),
     calc_notes_out=None,
     settlement_policy=None,
@@ -5500,9 +5508,10 @@ def process_affection_system(
 ):
     """
     语义化规则包：好感度畸变与阻滞计算引擎
-    监听 SHAME_EVENTS 中的越界行为，结合当前面板实现自动掉分、高羞耻完好防线修正、合理化闭环、
-    六重安全闸欲拒还迎表里翻正、三级官能Buff与扩香光环缓和、意外撞破自渎把柄折半、高魅力破冰加成与越界缓和。
-    处理苏婉青的 85 分背德天花板持久化锁死，以及商业杠杆（C烈度越界好感惩罚减半）。
+    监听 SHAME_EVENTS 中的越界行为，结合当前面板实现自动掉分、高羞耻完好防线修正、同意态矩阵、
+    六重安全闸欲拒还迎表里翻正、三级官能Buff与扩香光环缓和、意外撞破自渎把柄折半、
+    商业杠杆护盾与苏婉青 85→95 背德天花板解锁。
+    注：host_charm/adrenaline_chars/tipsy_chars/control_map 保留为兼容占位形参。
     """
     if not affection_events and not shame_events:
         return {}
@@ -5597,9 +5606,10 @@ def process_affection_system(
                 public_coy_blocked = True
 
         # 0.1 六重确定性安全硬闸：评估「欲拒还迎_嘴硬心软」是否真正满足表里翻正资格
+        eff_coy_eligible = set(initiated) if coy_eligible is None else set(coy_eligible)
         coy_qualified = False
         coy_pending_warn = None
-        if coy_tag in a_tags and char_name in initiated:
+        if coy_tag in a_tags and char_name in eff_coy_eligible:
             flirt_shame_tags = {
                 _event_tag('SHAME_01'), _event_tag('SHAME_02'), _event_tag('SHAME_03'),
                 _event_tag('SHAME_04'), _event_tag('SHAME_19'), _event_tag('SHAME_20'),
@@ -5709,7 +5719,8 @@ def process_affection_system(
         violation_drop = 0
         hit_c_tier = ''
         _consent_info = (consent_map or {}).get(char_name) if isinstance(consent_map, dict) else None
-        consent_label = str(_consent_info.get('state') or '') if isinstance(_consent_info, dict) else ''
+        consent_label = (str(_consent_info.get('state') or '') if isinstance(_consent_info, dict)
+                         else (str(_consent_info) if isinstance(_consent_info, str) else ''))
         if consent_label not in CONSENT_PERMISSIVE + CONSENT_VIOLATION:
             consent_label = ''
         _hist = [e for e in ((aff_hist_map or {}).get(char_name) or []) if isinstance(e, dict)] if isinstance(aff_hist_map, dict) else []
@@ -5747,18 +5758,28 @@ def process_affection_system(
             if c_lvl:
                 hit_c_tier = f'SHAME_{c_lvl:02d}'
             _v2_consent = settlement_policy == 'v2' and bool(consent_label) and c_lvl > 0
-            if _v2_consent and consent_label in CONSENT_PERMISSIVE:
-                # 同意态 ∈ {清醒主动, 明确应允, 含混承受}：C烈度 不再自动等于越界
+            # 高墙未破（羞耻≥90 且 堕落<10）且好感未达门槛时，「含混承受」不享受无条件零扣分，防震惊僵住穿透初期防线
+            _early_ambiguous_blocked = (
+                consent_label == CONSENT_AMBIGUOUS
+                and intact_defense
+                and cur_aff < aff_floor
+            )
+            if _v2_consent and consent_label in CONSENT_PERMISSIVE and not _early_ambiguous_blocked:
+                # 同意态 ∈ {清醒主动, 明确应允} 或已破高墙的 {含混承受}：C烈度 不再自动等于越界
                 _consent_permissive_skip = True
                 _append_calc_note(calc_notes_out, 'affection', char_name,
                                   f'{char_name} 同意态「{consent_label}」：本轮 C烈度 不按越界扣好感，只走羞耻/欲望/堕落', 'info')
-            elif _v2_consent and consent_label in CONSENT_VIOLATION and cur_aff <= _event_param('SHAME_04', 'cur_aff_03'):
-                _matrix = {
-                    CONSENT_VERBAL_NO: (1, 3, 4, 6),
-                    CONSENT_STOP: (1, 3, 4, 6),
-                    CONSENT_COERCED: (4, 6, 6, 8),
-                    CONSENT_UNCONSCIOUS: (4, 6, 8, 8),
-                }[consent_label]
+            elif _v2_consent and consent_label in CONSENT_VIOLATION:
+                if cur_aff <= _event_param('SHAME_04', 'cur_aff_03') or consent_label in (CONSENT_COERCED, CONSENT_UNCONSCIOUS):
+                    _matrix = {
+                        CONSENT_VERBAL_NO: (1, 3, 4, 6),
+                        CONSENT_STOP: (1, 3, 4, 6),
+                        CONSENT_COERCED: (4, 6, 6, 8),
+                        CONSENT_UNCONSCIOUS: (4, 6, 8, 8),
+                    }[consent_label]
+                else:
+                    # 高好感 (>60) 下的显式口头拒绝/叫停绝不因低羞耻归零，按高好感违背档 (1, 2, 4, 6) 扣分
+                    _matrix = (1, 2, 4, 6)
                 _lvl = c_lvl
                 if _lvl == 4 and _cur_round and any(
                         _event_tag('SHAME_04') in (e.get('tags') or []) and int(e.get('round') or 0) > _cur_round - 2
@@ -5768,6 +5789,9 @@ def process_affection_system(
                                       f'{char_name} C烈度_重度 2 回合冷却：本轮按深度档结算', 'info')
                 violation_drop -= _matrix[_lvl - 1]
             elif c_lvl:
+                if _early_ambiguous_blocked:
+                    _append_calc_note(calc_notes_out, 'affection', char_name,
+                                      f'{char_name} 处于初期高墙期（羞耻{cur_shame}≥90/堕落{cur_dep}<10/好感{cur_aff}<{aff_floor}），未得应允的含混沉默按防线越界结算', 'info')
                 if _event_tag('SHAME_04') in s_tags:
                     hit_c_tier = 'SHAME_04'
                     if cur_aff > _event_param('SHAME_04', 'cur_aff_03'):
@@ -5924,7 +5948,7 @@ def process_affection_system(
 
         new_aff += violation_drop
         
-        # 2. 手动标签结算（高魅力 75+ 正面互动额外破冰加成）
+        # 2. 手动标签与派生标签结算
         positive_gain = 0
         for tag in a_tags:
             if tag == aff01_tag:
@@ -5982,13 +6006,14 @@ def process_affection_system(
                     persisted_su_unlocked = True
                     if unlock_out is not None:
                         unlock_out['su_affection_85_unlocked'] = True
-                    try:
-                        st_obj, ly_obj, _ = save_store.load_bundle(stage_root)
-                        if not st_obj['mechanics'].get('su_affection_85_unlocked'):
-                            st_obj['mechanics']['su_affection_85_unlocked'] = True
-                            save_store.save_bundle(stage_root, st_obj, ly_obj)
-                    except Exception:
-                        pass
+                    else:
+                        try:
+                            st_obj, ly_obj, _ = save_store.load_bundle(stage_root)
+                            if not st_obj['mechanics'].get('su_affection_85_unlocked'):
+                                st_obj['mechanics']['su_affection_85_unlocked'] = True
+                                save_store.save_bundle(stage_root, st_obj, ly_obj)
+                        except Exception:
+                            pass
                     print(f" [好感引擎] 🔓 苏婉青触发【背德天花板解锁】，好感上限永久突破至 95！")
                     
         if new_aff > cap:
@@ -6374,6 +6399,9 @@ def _apply_vigilance_tags(
     heroine_passives=None,
     stealth_cover_buff=0,
     mental_focus_buff=False,
+    heroine_affs=None,
+    resentment_map=None,
+    su_85_unlocked=False,
     calc_notes_out=None,
 ):
     """按语义标签、人物敏感度、感知渠道门禁与商战反制结算警惕/发现程度；目击(发现>=3)后警惕下限锁定、降警惕标签无效。"""
@@ -6381,6 +6409,10 @@ def _apply_vigilance_tags(
     su_defected = _is_su_defected(intel_state=intel_state, su_stats=su_stats)
     ev_map = event_evidences if isinstance(event_evidences, dict) else {}
     traces_map = traces if isinstance(traces, dict) else {}
+    aff_map_vig = heroine_affs if isinstance(heroine_affs, dict) else {}
+    res_map_vig = resentment_map if isinstance(resentment_map, dict) else {}
+    cast_set_vig = set(active_cast or ())
+    cover_bonus_used = set()
     counter_intel = int(host_biz or 0) >= 80
     h_skills_vig = set(host_skills or ())
     h_pas_map = heroine_passives if isinstance(heroine_passives, dict) else {}
@@ -6487,6 +6519,29 @@ def _apply_vigilance_tags(
             elif tag == _event_tag('VIGILANCE_10'):
                 pass  # 时间衰减由后端每回合统一执行
 
+            # 高好感默契掩护放大：仅在正文明确触发降警惕/圆场/转移注意标签且未锁定目击时，放大实际掩护效果（每目标每轮至多1次）
+            if (not locked and target not in cover_bonus_used
+                    and tag in (_event_tag('VIGILANCE_05'), _event_tag('VIGILANCE_06'),
+                                _event_tag('VIGILANCE_07'), _event_tag('VIGILANCE_08'), _event_tag('VIGILANCE_09'))):
+                helper = None
+                if target in save_store.HEROINES and (not cast_set_vig or target in cast_set_vig):
+                    if int(aff_map_vig.get(target, 0) or 0) >= 75 and int(res_map_vig.get(target, 0) or 0) < 30:
+                        helper = target
+                elif target == '徐志北' and cast_set_vig:
+                    cands = [
+                        h for h in save_store.HEROINES
+                        if h in cast_set_vig and int(aff_map_vig.get(h, 0) or 0) >= 75 and int(res_map_vig.get(h, 0) or 0) < 30
+                    ]
+                    if cands:
+                        helper = max(cands, key=lambda h: (1 if (h == '苏婉青' and su_defected and su_85_unlocked) else 0, int(aff_map_vig.get(h, 0) or 0)))
+                if helper:
+                    extra_drop = 5 if (helper == '苏婉青' and su_defected and su_85_unlocked) else 3
+                    t["警惕"] -= extra_drop
+                    cover_bonus_used.add(target)
+                    tag_lbl = '深渊反水共谋掩护' if extra_drop == 5 else '高好感默契掩护'
+                    print(f" 🕶️ [监视矩阵] {helper} 触发【{tag_lbl}】：{target} 警惕额外 -{extra_drop}。")
+                    _append_calc_note(calc_notes_out, 'vigilance', target, f'{helper} {tag_lbl}：{target} 警惕额外 -{extra_drop}', 'positive')
+
         if t["发现"] >= 3 and t["警惕"] < VIGILANCE_LOCKED_FLOOR:
             t["警惕"] = VIGILANCE_LOCKED_FLOOR
         t["警惕"] = min(100, max(0, t["警惕"]))
@@ -6561,6 +6616,9 @@ def process_vigilance_system(
     heroine_passives=None,
     stealth_cover_buff=0,
     mental_focus_buff=False,
+    heroine_affs=None,
+    resentment_map=None,
+    su_85_unlocked=False,
     calc_notes_out=None,
 ):
     """
@@ -6594,6 +6652,9 @@ def process_vigilance_system(
         heroine_passives=heroine_passives,
         stealth_cover_buff=stealth_cover_buff,
         mental_focus_buff=mental_focus_buff,
+        heroine_affs=heroine_affs,
+        resentment_map=resentment_map,
+        su_85_unlocked=su_85_unlocked,
         calc_notes_out=calc_notes_out,
     )
 
@@ -8710,7 +8771,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
                        action_category=None, effective_progress=False, host_skills=None,
                        action_index=None, climax_held_targets=None,
                        elapsed_hours=0, allow_natural_cooling=False,
-                       physiology_map=None, initiated=(), care_targets=(), slow_targets=(),
+                       physiology_map=None, initiated=(), coy_eligible=None, care_targets=(), slow_targets=(),
                        proxy_verified=False, event_room=None,
                        release_proofs=None, restart_targets=None, messages=(),
                        consent=None, aff_hist=None):
@@ -8876,7 +8937,7 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             tipsy_chars=tipsy_active_chars,
             control_map=(intl_now.get('control') if isinstance(intl_now.get('control'), dict) else None),
             depravity_events=norm_events['depravity_events'],
-            consensual_out=consensual_chars, initiated=initiated, care_targets=care_targets,
+            consensual_out=consensual_chars, initiated=initiated, coy_eligible=coy_eligible, care_targets=care_targets,
             physiology_map=eff_phys_map,
             calc_notes_out=calc_notes,
             settlement_policy=settlement_policy,
@@ -9665,7 +9726,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                            charm_gained_this_turn=False,
                            physiology_map=None, director_category='',
                            prev_present_actors=None, calc_notes_out=None, facts=None, beat_levels=None, interruption=None,
-                           beat_buffs=None, prior_panels=None, elapsed_minutes=0, prev_washed=None):
+                           beat_buffs=None, prior_panels=None, elapsed_minutes=0, prev_washed=None, consent_map=None):
     """Deterministically advance save_state['intimate'] (privacy/stealth/attire/traces/inter_heroine/host_phys/body_dev/keepsakes/session beats & device risk)."""
     intl = state.setdefault('intimate', save_store.default_intimate())
     intl.setdefault('wardrobe', save_store.default_wardrobe())
@@ -9739,6 +9800,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         intl['scene_active'] = False
         intl['session_beats'] = 0
         intl['session_orgasms'] = {h: 0 for h in save_store.HEROINES}
+        intl['session_intimate_aff'] = {h: 0 for h in save_store.HEROINES}
         intl['session_charm_gained'] = False
         intl['session_econ_climax_paid'] = False
         hp['session_releases'] = 0
@@ -9763,6 +9825,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         intl['scene_active'] = False
         intl['session_beats'] = 0
         intl['session_orgasms'] = {h: 0 for h in save_store.HEROINES}
+        intl['session_intimate_aff'] = {h: 0 for h in save_store.HEROINES}
         intl['session_charm_gained'] = False
         intl['session_econ_climax_paid'] = False
         hp['session_releases'] = 0
@@ -10185,6 +10248,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     else:
         intl.update(scene_active=False, session_participants=[], session_beats=0,
                     session_orgasms={h:0 for h in save_store.HEROINES},
+                    session_intimate_aff={h:0 for h in save_store.HEROINES},
                     session_charm_gained=False, session_econ_climax_paid=False)
         if was_scene_active:
             intl['noise_risk'] = max(0, int(intl.get('noise_risk',0))-25)
@@ -10689,6 +10753,71 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         _event_tag('DS_06'), _event_tag('DS_07'), _event_tag('DS_14'), _event_tag('DS_15'), _event_tag('DS_16'),
     }
     su_unlocked_ag = bool((state.get('mechanics') or {}).get('su_affection_85_unlocked'))
+    # 7.15 成人快感依恋回流（非强迫/非断电/低芥蒂前提下：绝顶+1单场封顶+3；招牌敏感带首次跨级+2一次性里程碑）
+    sia_map = intl.setdefault('session_intimate_aff', {h: 0 for h in save_store.HEROINES})
+    coercive_shame_ia = {_event_tag('SHAME_09'), _event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13'), _event_tag('SHAME_14')}
+    ds10_ia = _event_tag('DS_10')
+    mind_ia = state.get('npc_mind') if isinstance(state.get('npc_mind'), dict) else {}
+    mech_ia = state.setdefault('mechanics', save_store.default_mechanics())
+    ft_ia = mech_ia.setdefault('first_triggers', {h: [] for h in save_store.HEROINES})
+    if sleep_kind != 'overnight':
+        leveled_sig_by_h = {}
+        for lv_row in leveled_this_turn:
+            lh = lv_row.get('heroine')
+            lz = lv_row.get('zone')
+            if lh in save_store.HEROINES and lz == save_store.HEROINE_SIGNATURE_ZONES.get(lh):
+                leveled_sig_by_h.setdefault(lh, []).append(lv_row)
+        for hname in (in_room_set & set(save_store.HEROINES)):
+            hp_ia = panels_now.get(hname)
+            if not isinstance(hp_ia, dict):
+                continue
+            h_s_ia = set(shame_ev.get(hname) or ())
+            h_a_ia = set(aff_ev_ag.get(hname) or ())
+            h_d_ia = set(ds_ev.get(hname) or ())
+            _cm_row = (consent_map or {}).get(hname) if isinstance(consent_map, dict) else None
+            c_state_ia = (str(_cm_row.get('state') or '') if isinstance(_cm_row, dict)
+                          else (str(_cm_row) if isinstance(_cm_row, str) else ''))
+            res_ia = int(((mind_ia.get(hname) or {}).get('resentment')) or 0)
+            sta_ia = int(hp_ia.get('体力', 100) or 0)
+            safe_for_ia = (
+                hname not in stopped
+                and not (h_a_ia & reject_aff_set)
+                and ds10_ia not in h_d_ia
+                and not (h_s_ia & coercive_shame_ia)
+                and sta_ia > 15
+                and res_ia < 30
+                and c_state_ia not in CONSENT_VIOLATION
+            )
+            if not safe_for_ia:
+                continue
+            cap_ia = (95 if su_unlocked_ag else 85) if hname == '苏婉青' else 100
+            cur_aff_ia = int(hp_ia.get('好感', 0) or 0)
+            cur_dep_ia = int(hp_ia.get('堕落', 0) or 0)
+            # A) 绝顶依恋回流：非强迫高潮且达好感门槛或堕落≥15，单场每女主上限 +3
+            used_sia = max(0, int(sia_map.get(hname, 0) or 0))
+            if (hname in climax_h_set and used_sia < 3
+                    and (cur_aff_ia >= COY_AFF_FLOORS.get(hname, 60) or cur_dep_ia >= 15)):
+                clx_cr = _credit(hp_ia, '好感', 1, cap_ia)
+                if clx_cr['effective'] > 0:
+                    sia_map[hname] = used_sia + clx_cr['effective']
+                    _append_calc_note(calc_notes_out, 'affection', hname, f'{hname} 绝顶沉溺依恋：好感 +{clx_cr["effective"]}（本场 {sia_map[hname]}/3）', 'positive')
+            # B) 招牌敏感带开发首次跨级（Lv.1/2/3）：永久一次性里程碑 +2（不受单场上限约束）
+            h_claims = ft_ia.setdefault(hname, [])
+            for lv_row in leveled_sig_by_h.get(hname, ()):
+                for crossed in range(int(lv_row['old_level']) + 1, int(lv_row['new_level']) + 1):
+                    if crossed not in (1, 2, 3):
+                        continue
+                    sig_key = f"aff_sig:{lv_row['zone']}:{crossed}"
+                    if sig_key in h_claims:
+                        continue
+                    h_claims.append(sig_key)
+                    sig_cr = _credit(hp_ia, '好感', 2, cap_ia)
+                    if sig_cr['effective'] > 0:
+                        _append_calc_note(
+                            calc_notes_out, 'affection', hname,
+                            f'{hname} 招牌敏感带「{lv_row["label"]}」升至 Lv.{crossed} 沉溺依恋：好感 +{sig_cr["effective"]}',
+                            'positive',
+                        )
     if sleep_kind == 'overnight':
         for hname in save_store.HEROINES:
             ag_map[hname] = {'turns': 0, 'orgasm_count': 0, 'fluid_relief_grace': False, 'aftercare_extended': False}

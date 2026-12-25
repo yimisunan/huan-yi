@@ -370,7 +370,7 @@ def load_story_prefs(root):
         'settlement_cadence': 'cluster',
         'cluster_idle_seal': True,
         'scale_wager_enabled': True,
-        'settlement_gate_hint': 'off',
+        'settlement_gate_hint': 'on',
     }
     p = Path(root) / STORY_PREFS_PATH
     if not p.is_file():
@@ -399,7 +399,7 @@ def load_story_prefs(root):
             'settlement_cadence': sc.normalize_settlement_cadence(raw.get('settlement_cadence', 'cluster')),
             'cluster_idle_seal': bool(raw.get('cluster_idle_seal', True)),
             'scale_wager_enabled': bool(raw.get('scale_wager_enabled', True)),
-            'settlement_gate_hint': sc.normalize_gate_hint_mode(raw.get('settlement_gate_hint', 'off')),
+            'settlement_gate_hint': sc.normalize_gate_hint_mode(raw.get('settlement_gate_hint', 'on')),
         }
     except Exception:
         return dict(defaults)
@@ -3374,7 +3374,9 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         and bool(synced_z1)
         and synced_flags_opt is not None
         and (prev_hashes_opt is None or prev_hashes_opt.get('scope') == scope)
-        and set(synced_flags_opt.get('stages', {}).keys()) == set(pflags_now.get('stages', {}).keys())
+        and {h: (synced_flags_opt.get('char_stage') or {}).get(h) for h in cast if h in save_store.HEROINES}
+            == {h: (pflags_now.get('char_stage') or {}).get(h) for h in cast if h in save_store.HEROINES}
+        and list(synced_flags_opt.get('unlocked_secrets') or ()) == list(pflags_now.get('unlocked_secrets') or ())
         and bool(synced_flags_opt.get('vig')) == bool(fresh_z1_flags['vig'])
         and bool(synced_flags_opt.get('intl')) == bool(fresh_z1_flags['intl'])
     )

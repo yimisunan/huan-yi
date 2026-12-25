@@ -9945,9 +9945,10 @@
         || (desire >= 45 && wet >= 40)
       )
     );
-    if (dep >= 35 || shame < 45) return 's3';
+    if (dep >= 30 || (dep >= 25 && shame < 45)) return 's3';
     if (
       (shame >= 75 && dep < 15 && !coyUnlock)
+      || (shame >= 70 && dep < 15 && resentment >= 30)
       || (shame >= 70 && dep < 15 && desire < 30 && aff < coyFloor)
     ) {
       return 's1';
@@ -11767,8 +11768,8 @@
       if (st.shame < 40 && st.affection > 75) {
         physChecks.push({
           tier: 'seep',
-          badge: '相处提示 · 可以先问一问',
-          text: `靠近前先听听${who}的想法。她也可以换个话题。`
+          badge: '情潮暗涌 · 心防松动',
+          text: `${who}对你既难藏偏心又失了大半顾忌，独处时贴近、耳畔唤名或试探界限皆易激起强烈反差。`
         });
       }
 
@@ -12943,14 +12944,14 @@
     char: {
       '好感': {
         title: '好感度',
-        subtitle: '信任与相处机会',
-        effect: '好感高时可以请求多留一会儿。有双方实际完成的事，才有继续商量或回访的依据。仍可拒绝重谈尚未解决的事。',
-        gain: '基础安抚、深度交心、危机并肩、实际收礼和接受照料均有机会增进感情。',
-        loss: '高防线时强推或冒犯会明显掉分；感官铺垫与商业杠杆均可有效减缓冲击。',
+        subtitle: '情感羁绊与背德纵容',
+        effect: '与堕落共同决定她的沉沦风味：高好感解锁私下反锁留人、耳畔私密唤名、贴身珍藏纵容、高阶背德变故与监视查岗默契掩护；低好感高堕落则偏向肉体背叛理智的屈辱防备。',
+        gain: '安抚交心、危机并肩、投其所好赠礼、尊重边界修复、余温照料，以及非强迫绝顶依恋与招牌敏感带开发突破均可稳步推升。',
+        loss: '初期高墙未破时的突兀冒犯、明确口头拒绝或强逼胁迫会显著受损；破墙后的暧昧拉扯、感官铺垫与商业杠杆可有效缓和冲击。',
         live: ctx => {
           const notes = ['当前 ' + ctx.aff + ' / ' + (ctx.relation.aff_cap ?? 100)];
-          if (ctx.name === '苏婉青') notes.push(ctx.relation.aff_cap === 95 ? '交底或交托私事后上限已开放' : '需本人交底或明确交托私事，才可升至 95');
-          if (ctx.shame >= 90 && ctx.dep < 10) notes.push('长期顾虑仍在，四级被动保留这一限制');
+          if (ctx.name === '苏婉青') notes.push(ctx.relation.aff_cap === 95 ? '已交底解封 95 上限（开放反水共谋与高阶变故）' : '需本人当场交底或交托具体私事/退路，才可解封 95 上限');
+          if (ctx.shame >= 90 && ctx.dep < 10) notes.push('初期高墙未破，未得应允的突兀越界仍会扣分');
           if (ctx.relation.hint) notes.push(ctx.relation.hint);
           return notes.join(' · ');
         }
@@ -13218,7 +13219,7 @@
     if (r.available && memory?.text) head.append(node('span','ledger-next',`她曾说「${memory.text}」 · 第 ${memory.round} 次行动`));
     else if (r.hint) head.append(node('span','ledger-next',r.hint));
     card.append(head, node('p','',`好感 ${aff} / ${r.aff_cap ?? '—'} · 堕落 ${dep} / ${r.dep_cap ?? '—'} · 天平 ${control > 0 ? '+' : ''}${control}`));
-    if (r.aff_cap === 85) card.append(node('p','','本人具体交底或交托私事后，后续好感上限可到 95。'));
+    if (r.aff_cap === 85) card.append(node('p','','本人当场交底或交托具体私事/退路后，上限可解封至 95（同步开放反水共谋与高阶变故）。'));
     if (r.dep_cap < 100) card.append(node('p','',`到 ${r.dep_cap} 后需本人清醒、主动的对应事件，每次最多解一道锁。`));
     if (memory && r.hint) card.append(node('p','',r.hint));
     if (phys?.afterglow_turns) card.append(node('p','',`余温剩 ${phys.afterglow_turns} 拍`));

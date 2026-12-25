@@ -123,9 +123,9 @@ flowchart LR
 }
 ```
 
-### 2.2 `txt文件/事件注册表.json`（6 组 86 条）
+### 2.2 `txt文件/事件注册表.json`（6 组 88 条）
 - 顶层：`{"version": 1, "groups": {<group>: [EventEntry, ...]}}`。
-- 6 个事件组规模：`shame_events` (20，含 `SHAME_03` 好感联动、`SHAME_10` 确诊怀孕 `-30` 且锁顶 `<=35`、`SHAME_19` `心理破冰_暧昧试探`、`SHAME_20` `意外撞破_私密自渎`) · `depravity_events` (10，含 `DEPRAVITY_07/08/09` 渐进堕落与 `DEPRAVITY_10` `堕落_私密自渎`) · `ds_events` (18，含 `DS_05` 高潮回落、`DS_12` `恢复_小憩` `+15`、`DS_17` 绝顶体力扣减与 `DS_18` `自慰_暗中纾解`) · `affection_events` (12，含 `AFFECTION_10/11` 60+ 非越界成长与 `AFFECTION_12` `欲拒还迎_嘴硬心软`) · **`host_events` (16**，含动态正则模板 `HOST_12: 兑换道具_X` 与新增 **`HOST_16: 情欲操控_温水攻心`** `+5分/+3经`) · `vigilance_events` (10)。
+- 6 个事件组规模：`shame_events` (20，含 `SHAME_03` 好感联动、`SHAME_10` 确诊怀孕 `-30` 且锁顶 `<=35`、`SHAME_19` `心理破冰_暧昧试探`、`SHAME_20` `意外撞破_私密自渎`) · `depravity_events` (10，含 `DEPRAVITY_07/08/09` 渐进堕落与 `DEPRAVITY_10` `堕落_私密自渎`) · `ds_events` (18，含 `DS_05` 高潮回落、`DS_12` `恢复_小憩` `+15`、`DS_17` 绝顶体力扣减与 `DS_18` `自慰_暗中纾解`) · `affection_events` (14，含 `AFFECTION_10/11` 60+ 非越界成长、`AFFECTION_12` `欲拒还迎_嘴硬心软`、`AFFECTION_13` `尊重边界_修复`［仅引擎派生，不进白名单］、`AFFECTION_14` `明确应允`［同意信号不计分］，且 `v2` 白名单过滤引擎派生 `AFFECTION_07`) · **`host_events` (16**，含动态正则模板 `HOST_12: 兑换道具_X` 与新增 **`HOST_16: 情欲操控_温水攻心`** `+5分/+3经`) · `vigilance_events` (10)。
 - 单条目固定 7 键：`id` (`^[A-Z]+_[0-9]{2}$`)、`tag`、`parameters`（具名数值字典）、`parameter_usage`（同键用途说明）、`description`、`pattern`（`null` 或模板正则）、`shared_parameters`（禁止循环或多级转引）。
 
 ### 2.3 `txt文件/关系称谓库.json` 与 `关系称谓查询.jsonl`
@@ -153,7 +153,7 @@ flowchart LR
 - `channels`（8 类规范媒介通道）：`phone_msg`、`door_visit`、`object_trace`、`sensory_slip`、`third_party`、`schedule_clash`、`conversation_twist`、`offstage_ripple`。
 - `spark_matrix` & `sensual_spark_matrix`：25×25 常规生活张力火花矩阵 + 分阶段专属私密情欲张力火花矩阵（含初防安全子集 `early_actions`/`early_textures` 供新档在 Track 1 安全直通 `heroine_spark`），配 `moves.soft`（6 条）与 `moves.hard`（5 条）。
 - `offstage_clocks`：4 条角色暗钟（`CLK_XCY` / `CLK_SZY` / `CLK_XNW` / `CLK_SWQ`），每条含 `owner`、`max_segments=4`、`soft_at=3`、`k01_guard` 与 2～3 个循环阶段 `phases[{label, channel_hint, soft_omen, hard_landing}]`。
-- `beats`（**95 条**精选支点事件，含常规支点 + 5 条 NPC 自主作为事件 + 1 条 `covert_risk` 装置风控 + **15 条 `category: "sensual_hook"` 感官契机** + **43 条 `category: "erotic_accident"` 四阶香艳突发意外**，其中 26 条为 `requires_door_catch: false` 同室意外、含老档单人同室 T3）：单条含 `id`、`tier`（`tier1`–`tier4`）、`category`、`motif`（全部 58 条女主事件具备 12 类主题防复读标签）、`channel`、`locations[]`、`required_cast[]`、`time_slots[]`、`min_vigilance`、`min_biz`、可选生理门控与 `requires_door_catch` 防瞬移字段、`weight`、`cooldown`、`once`、`seed_to_add`、`requires_seed`、`objective_event`。
+- `beats`（**101 条**精选支点事件，含常规支点 + 5 条 NPC 自主作为事件 + 1 条 `covert_risk` 装置风控 + **15 条 `category: "sensual_hook"` 感官契机** + **49 条 `category: "erotic_accident"` 四阶香艳突发意外**，其中含 6 条 75–88+ 后期背德共犯变故与苏婉青 `min_affection: 86` 解封专属变故、26 条 `requires_door_catch: false` 同室意外）：单条含 `id`、`tier`（`tier1`–`tier4`）、`category`、`motif`（全部女主事件具备 12 类主题防复读标签）、`channel`、`locations[]`、`required_cast[]`、`time_slots[]`、`min_vigilance`、`min_biz`、可选生理门控与 `requires_door_catch` 防瞬移字段、`weight`、`cooldown`、`once`、`seed_to_add`、`requires_seed`、`objective_event`。
 
 ### 2.8 `txt文件/隐秘守卫注册表.json` 与运行时纠偏缓冲（全员暗线隔离与话量预算 SSOT）
 - **权威文件**：`txt文件/隐秘守卫注册表.json`（`version: 1`），由 `story_compiler.load_secret_guard_registry()` 按 `(mtime_ns, size)` 线程安全热缓存加载：
@@ -211,6 +211,7 @@ flowchart LR
 | `mechanics.item_budget_level` | 道具恢复额度扩容档位（`0..38`，旧档缺省归一为 `0`，`normalize_state()` 夹紧）。`story_progression.item_budget_cap()` / `item_budget_next()` 据此推导上限（`100→500`）与下一档价格，`interaction_runtime.view()` 透出 `item_budget_cap` / `item_budget_level` / `item_budget_next`；上限本身不落盘。 |
 | `mechanics.settlement_policy` | 结算策略开关（`'v1'` / `'v2'`）。新档 `default_mechanics()` 默认 `'v2'`；旧档缺字段或非法值在 `normalize_state()` 一律归一为 `'v1'`。读方：`injection_core.process_affection_system()`（`v2_` 越界/显式负向基准、同意态矩阵、窗口与冷却、路径 C/D）、`story_progression.resolution()`（`_derive_boundary_events()` / `_derive_positive_events()` / `_derive_consent_states()` / `_cap_turn_tags()`）、`advance_npc_mind()`（`AFFECTION_02` 的 `v2_res_gain`、`aff_hist` / `recover_left`）。 |
 | `npc_mind[*].aff_hist`、`recover_left` | 结算策略 v2 的短期记录（仅三女主保留）：`aff_hist` 保留末 3 条 `{round, delta, tags}`（`round > 0`、`delta` 夹 ±20、`tags ≤6`）；`recover_left` 0–2。旧档缺省在 `normalize_state()` 补 `[]` / `0`，**不抬 `SAVE_SCHEMA_VERSION`（仍 4）**。写方：`advance_npc_mind()` 4d（`dval ≠ 0` 追加、`dval ≤ −4 → 2`、命中 `AFFECTION_07 → −1`）；读方：`process_affection_system()`（3 回合窗口 ≤10、`AFFECTION_02` 与 C重冷却）、`_derive_positive_events()`（`recover_left` 派生 `暴跌回升_恢复中`、`AFFECTION_13` 冷却）。 |
+| `intimate.session_intimate_aff` | 单场亲密绝顶依恋好感已获计数（三女主各 `0..3`，退出亲密态/切地点/过夜清零；旧档缺省由 `normalize_state()` 补零，**不抬 `SAVE_SCHEMA_VERSION`（仍 4）**）。由 `advance_intimate_state()` 7.15 节读写，防止单场无限刷好感；招牌敏感带跨级一次性 `+2` 另存于 `mechanics.first_triggers[h]`（键 `aff_sig:{zone}:{lv}`）。 |
 | `mechanics.physiology_seed`、`physiology_history`、`pregnancy_latent_until` | 保存重放所需的种子、事件顺序和潜伏日期。事件发生、检测与谁已知情各自记录，禁止将整张时间轴交给角色。 |
 | `intimate.wardrobe[h].owned[*]`、`intimate.daily_outfit[h]` | 单女主衣橱新增上限 48 件（旧档超限原样保留不截断），同名异 `id`/`source_item_id` 保持独立，已退役珍藏不复活；单件保存 `followup`（收下/穿过/约定/反应状态）；`daily_outfit` 记录 `applied_day`、当日候选及单个 `pending_wear`（仅作下次更衣候选提示，不替代穿戴同意）。 |
 | `shop.dynamic_catalog`、`shop.pending_restock_proposals`、`.round-runtime/shop-undo.json` | 动态货架新增上限 30 件（旧档超限无损保留，满架移出须核对 `confirmed_eviction_ids`）；`pending_restock_proposals` 最多保留 12 条待上架提案；`.round-runtime/shop-undo.json` 与购买同进 `RoundStore` 2PC WAL，保存最近单笔购买撤销快照。 |

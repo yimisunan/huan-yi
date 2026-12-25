@@ -245,6 +245,7 @@
       "giftable": true,
       "max_per_save": 3,
       "unlock_req": {
+        "min_any_affection": 72,
         "min_max_depravity": 5,
         "min_charm": 75,
         "mode": "any"
@@ -293,6 +294,7 @@
       "giftable": true,
       "max_per_save": 3,
       "unlock_req": {
+        "min_any_affection": 72,
         "min_max_depravity": 6,
         "min_charm": 74,
         "mode": "any"
@@ -363,6 +365,7 @@
       "giftable": false,
       "max_per_save": null,
       "unlock_req": {
+        "min_any_affection": 72,
         "min_max_depravity": 6,
         "min_charm": 74,
         "mode": "any"
@@ -753,6 +756,7 @@
       "giftable": true,
       "max_per_save": 3,
       "unlock_req": {
+        "min_any_affection": 72,
         "min_max_depravity": 6,
         "min_charm": 72,
         "mode": "any"
@@ -800,6 +804,7 @@
       "giftable": true,
       "max_per_save": 3,
       "unlock_req": {
+        "min_any_affection": 72,
         "min_max_depravity": 8,
         "min_charm": 74,
         "mode": "any"
@@ -1040,6 +1045,7 @@
       "giftable": true,
       "max_per_save": 3,
       "unlock_req": {
+        "min_any_affection": 82,
         "min_biz": 26,
         "min_max_depravity": 15,
         "min_charm": 76,

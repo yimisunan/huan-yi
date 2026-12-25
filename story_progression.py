@@ -1871,13 +1871,15 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
         is_covert_or_device = (category == 'covert' or usage_mode == 'deployable_device')
         is_daily = (category == 'daily' and not is_covert_or_device)
         if grade == 'T2':
-            min_aff = 0
             if is_covert_or_device:
+                min_aff = 0
                 min_biz = max(min_biz, 10)
                 min_dep = 0
                 min_charm = 0
                 mode_req = 'all'
             elif is_daily:
+                if min_aff > 0:
+                    min_aff = max(min_aff, 72)
                 if min_biz > 0:
                     min_biz = max(min_biz, 10)
                 if min_charm > 0:
@@ -1887,7 +1889,11 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
                     min_charm = max(min_charm, 74)
                     min_dep = 0
                     mode_req = 'any'
+                elif min_aff > 0:
+                    mode_req = 'any'
             else:
+                if min_aff > 0:
+                    min_aff = max(min_aff, 72)
                 if min_biz > 0:
                     min_biz = max(min_biz, 10)
                 if min_dep > 0:
@@ -1899,36 +1905,46 @@ def validate_dynamic_shop_items(raw_payload, existing_names, next_seq, *, query=
                     min_dep = max(min_dep, 6)
                     min_charm = max(min_charm, 74)
                     mode_req = 'any'
+                elif min_aff > 0:
+                    mode_req = 'any'
         elif grade == 'T3':
-            min_aff = 0
             if is_covert_or_device:
+                min_aff = 0
                 min_biz = max(min_biz, 24)
                 min_dep = 0
                 min_charm = 0
                 mode_req = 'all'
             elif is_daily:
+                if min_aff > 0:
+                    min_aff = max(min_aff, 82)
                 min_biz = max(min_biz, 22)
                 min_charm = max(min_charm, 76)
                 min_dep = 0
                 mode_req = 'any'
             else:
+                if min_aff > 0:
+                    min_aff = max(min_aff, 82)
                 min_biz = max(min_biz, 28)
                 min_dep = max(min_dep, 15)
                 min_charm = 0
                 mode_req = 'any'
         elif grade == 'T4':
-            min_aff = 0
             if is_covert_or_device:
+                min_aff = 0
                 min_biz = max(min_biz, 45)
                 min_dep = 0
                 min_charm = 0
                 mode_req = 'all'
             elif is_daily:
+                if min_aff > 0:
+                    min_aff = max(min_aff, 90)
                 min_biz = max(min_biz, 45)
                 min_charm = max(min_charm, 82)
                 min_dep = 0
                 mode_req = 'any'
             else:
+                if min_aff > 0:
+                    min_aff = max(min_aff, 90)
                 min_biz = max(min_biz, 50)
                 min_dep = max(min_dep, 28)
                 min_charm = 0
@@ -5283,7 +5299,10 @@ def _relation_facts(messages, room, building, facts):
                 continue
             if kind == 'dialogue' and ('？' in text or '?' in text or clause.endswith(('吗','么','呢'))):
                 continue
-            if kind == 'dialogue' and not re.match(r'我|请|让|这次|别|给|今天|那件|关于|刚才|谢谢你|可以|愿意|你|现在',clause):
+            if kind == 'dialogue' and not (
+                re.match(r'我|请|让|这次|别|给|今天|那件|关于|刚才|谢谢你|可以|愿意|你|现在', clause)
+                or (who == '苏婉青' and re.match(r'其实|不瞒|实话|说实话|老实说|徐承邺|承邺|他|这|往后|以后', clause))
+            ):
                 continue
             if kind != 'dialogue' and (not (clause.startswith(who) or (speaker==who and not subjects)) or re.search('转告|看见|听到|提及|说起|提到|回忆|听见', clause)):
                 continue
@@ -5315,11 +5334,87 @@ def _relation_facts(messages, room, building, facts):
                     add('shared',who,topic)
                 if kind == 'dialogue' and re.fullmatch('(?:我想吻你|让我来吻你|请吻我|这次让我来带|我想试试换个节奏|我来引导你)(?:吧|啊)?',clause):
                     add('request',who)
-                if who == '苏婉青':
-                    if re.search('坦白|承认|说清了|我一直|我曾',clause) and re.search('替.*(?:承邺|大房).*(?:传话|留意|监视|报告)|眼线',clause):
-                        add('disclose',who)
-                    elif (kind=='dialogue' and re.fullmatch('我愿意把(?:这件私事|我的秘密)交给你(?:了)?|我(?:愿意)?信任你[，,](?:这件私事|我的秘密)交给你(?:了)?',clause) or kind!='dialogue' and re.search('苏婉青(?:当面|明确|主动)?把(?:这件私事|自己的秘密)交给了徐志北',clause)):
-                        add('trust',who)
+            if who == '苏婉青' and not re.search(
+                r'拒绝|不会把|才不会|不想(?:说|告诉|交|托付|坦白)|不愿(?:说|告诉|交|托付|坦白)|不肯|别想|没打算|未曾(?:坦白|托付|交)|并未(?:坦白|托付|交)|并非|醉|被迫|勉强|无意识|反射|吓|害怕|被要求|以后会|将来|希望|下次再',
+                clause,
+            ):
+                if (
+                    (re.search(r'坦白|承认|说清了|我一直|我曾|其实|不瞒你|实话|说实话|老实说', clause)
+                     and re.search(r'替.*(?:承邺|大房|他).*(?:传话|留意|监视|报告|打听)|眼线|(?:承邺|他)让我.*(?:留意|盯着|打听|传话)|(?:承邺|他).*(?:没把我当|只当|利用|冷落|算计)', clause))
+                    or re.search(r'(?:承邺|他)让我(?:在主宅|回来)?(?:留意|盯着|打听|套话|传话)', clause)
+                ):
+                    add('disclose',who)
+                if (
+                    (kind == 'dialogue' and (
+                        re.fullmatch('我愿意把(?:这件私事|我的秘密)交给你(?:了)?|我(?:愿意)?信任你[，,](?:这件私事|我的秘密)交给你(?:了)?', clause)
+                        or (re.search(r'(?:这件)?(?:私事|秘密|底细|退路|难处|实话|心思|真话|心里话|委屈|账|日记|东西|这屋里|这些事)', clause)
+                            and re.search(r'交给你|托付给你|告诉你|只跟你说|全告诉你|说给你听|只敢说给你|留给你|给你看', clause))
+                    ))
+                    or (kind != 'dialogue' and re.search(r'苏婉青(?:当面|明确|主动)?把(?:这件)?(?:私事|自己的秘密|秘密|底细|退路)(?:交给|托付给|和盘托出|告诉)了?(?:徐志北|志北|你)', clause))
+                ):
+                    add('trust',who)
+
+
+_PLAYER_CONTACT_REPAIR_RE = re.compile(
+    r'停手|退开|退后半步|退了一步|松开手?|放开手?|收回手|撤回手|道歉|对不起|抱歉|是我(?:越界|孟浪|失礼|急了|唐突)|不碰你|不再碰|不强求|冷静一下|克制住'
+)
+_PLAYER_REPAIR_NEG_RE = re.compile(
+    r'(?:没|未|不曾|不会|不想|别|不要|假装|并非|假如|如果|要是|能否|是否).{0,6}(?:停手|退开|松开|放开|收回|道歉|抱歉)|[？?]'
+)
+
+
+def _player_contact_repair_facts(player_input, messages, room, facts, state):
+    """当存在「接触」悬案且本轮无新触碰/新叫停时，玩家明确停手/退开/致歉可产出 repair('接触') 事实。"""
+    people = [h for h in room if h in save_store.HEROINES]
+    if not people:
+        return
+    in_txt = str(player_input or '').strip()
+    protag_clauses = []
+    if in_txt:
+        protag_clauses.append((None, in_txt))
+    for idx, msg in enumerate(messages or ()):
+        if not isinstance(msg, dict):
+            continue
+        k = msg.get('kind')
+        spk = msg.get('speaker')
+        if k in ('action', 'dialogue') and spk == '徐志北':
+            txt = str(msg.get('text') or '')
+        elif k == 'narration':
+            txt = str(msg.get('text') or '')
+        else:
+            continue
+        for seg in re.split(r'[。；;！!\n]+', txt):
+            seg = seg.strip()
+            if seg:
+                protag_clauses.append((idx, seg))
+    if not protag_clauses:
+        return
+    for who in people:
+        pending = ((state.get('npc_mind') or {}).get(who) or {}).get('relations', {}).get('pending', {})
+        if '接触' not in pending:
+            continue
+        own = [r for r in facts if r.get('heroine') == who and r.get('occurred') is not False]
+        if any(r.get('kind') == 'repair' and r.get('topic') == '接触' for r in own):
+            continue
+        if any(r.get('kind') in ('touch', 'stop', 'rupture') for r in own):
+            continue
+        matched_ev = None
+        matched_idx = None
+        for idx, clause in protag_clauses:
+            if len(people) > 1 and who not in clause and any(other in clause for other in people if other != who):
+                continue
+            if _PLAYER_REPAIR_NEG_RE.search(clause):
+                continue
+            if _PLAYER_CONTACT_REPAIR_RE.search(clause):
+                matched_ev = clause[:160]
+                matched_idx = idx
+                break
+        if matched_ev:
+            facts.append(dict(
+                order=len(facts), message_index=matched_idx, offset=0, evidence=matched_ev,
+                kind='repair', heroine=who, initiator='徐志北', target=who, region='',
+                topic='接触', observers=[], occurred=True, result='confirmed',
+            ))
 
 
 def _player_pause_facts(player_input, room, facts, state):
@@ -5366,10 +5461,42 @@ def _active_initiative(row, target):
                 and not re.search(r'被迫|勉强|害怕|无意识|醉|反射|挣扎|推开|阻止|拒绝|制止|拦住|被要求|避开|挣脱|不许|扶稳|支撑|站稳|把脉|包扎',row['evidence']))
 
 
-def _gate_relations(engine, grouped, facts, state, category, intimate, notes):
+_COY_SOFT_CUE_RE = re.compile(
+    r'耳尖(?:泛|发|染)?红|耳根(?:发|泛)?(?:烫|红)|脸颊(?:泛|发)?红|泛起(?:薄|微)?红|'
+    r'呼吸(?:发软|微乱|一滞|发紧|渐促|变软)|气息(?:微乱|发软|发颤)|'
+    r'没(?:有)?(?:真)?推开|终究没(?:推开|躲开|抽回)|没(?:有)?躲开|没(?:有)?抽回|'
+    r'指尖(?:轻|微)颤|睫毛(?:轻|微)颤|身子(?:微|发)软|肩背(?:微|发)颤|半推半就|'
+    r'口是心非|嘴上(?:说着|嗔|提醒|推拒)[^。！？\n]{0,16}(?:却没|却没有|却仍|却放软|尾音发软)|'
+    r'尾音发软|压低嗓音|软声|轻哼|抿(?:紧|了抿)(?:下)?唇'
+)
+_COY_HARD_REJECT_RE = re.compile(
+    r'一把推开|狠狠甩开|冷声喝止|厉声|拂袖而去|摔门|怒不可遏|恶心|滚出去|滚开|绝不可能|别碰我'
+)
+
+
+def _has_coy_soft_prose_cue(messages, target):
+    """检查正文是否存在该女主在试探语境下内隐动摇/泛红/未真推开的可见信号（排除否定与冷拒）。"""
+    for m in messages or ():
+        if not isinstance(m, dict) or m.get('kind') not in ('action', 'dialogue', 'narration'):
+            continue
+        spk = str(m.get('speaker') or '')
+        txt = re.sub(r'｛([^｜｝]*)｜([^｝]*)｝', r'\1 \2', str(m.get('text') or ''))
+        if m.get('kind') == 'narration' and target not in txt:
+            continue
+        if m.get('kind') in ('action', 'dialogue') and spk != target and target not in txt:
+            continue
+        if _COY_HARD_REJECT_RE.search(txt):
+            return False
+        if _COY_SOFT_CUE_RE.search(txt):
+            return True
+    return False
+
+
+def _gate_relations(engine, grouped, facts, state, category, intimate, notes, *, messages=None, coy_eligible_out=None):
     """Block contradictory or premature milestones before any secondary effects."""
     mech = state['mechanics']
     initiated = []
+    coy_tag = engine._event_tag('AFFECTION_12')
     for name in save_store.HEROINES:
         own = [x for x in facts if x['heroine']==name]
         panel = state['panels'][name]
@@ -5383,6 +5510,15 @@ def _gate_relations(engine, grouped, facts, state, category, intimate, notes):
                    or any(engine._event_tag(t) in grouped['shame_events'].get(name,[]) for t in ('SHAME_09','SHAME_11','SHAME_12','SHAME_13','SHAME_14')))
         if not blocked and any(_active_initiative(row,name) for row in own):
             initiated.append(name)
+        coy_ok = (not blocked) and (
+            name in initiated
+            or (
+                coy_tag in aff
+                and _has_coy_soft_prose_cue(messages, name)
+            )
+        )
+        if coy_ok and isinstance(coy_eligible_out, set):
+            coy_eligible_out.add(name)
         cap = mech['depravity_unlocked_caps'][name]
         normal = sum(engine._event_param(f'DEPRAVITY_{n:02d}', 'base_delta_01') for n in (1,2,3,7,8,9,10)
                      if engine._event_tag(f'DEPRAVITY_{n:02d}') in dep)
@@ -5393,8 +5529,8 @@ def _gate_relations(engine, grouped, facts, state, category, intimate, notes):
                                or panel['堕落']+normal+engine._event_param(eid,'base_delta_01') < cap):
                 dep.remove(tag)
                 notes.append(dict(scope='depravity',target=name,level='info',text=f'{name} 本拍未满足当前阶梯的主动突破条件'))
-        if name not in initiated:
-            aff[:] = [tag for tag in aff if tag != engine._event_tag('AFFECTION_12')]
+        if not coy_ok:
+            aff[:] = [tag for tag in aff if tag != coy_tag]
         if rejected or any(r['kind']=='drink' for r in own) or state['intimate']['tipsy_turns'].get(name,0):
             aff[:] = [tag for tag in aff if tag not in (engine._event_tag('AFFECTION_08'),engine._event_tag('AFFECTION_09'))]
         for group in ('affection_events','depravity_events'):
@@ -5696,8 +5832,14 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
             continue
         if tag in {engine._event_tag('DS_06'),engine._event_tag('DS_07')} and not (any(r.get('eligible') for r in touch) or any(r['kind']=='sense' for r in matched)):
             continue
-        if tag in {engine._event_tag(x) for x in ('DEPRAVITY_04','DEPRAVITY_05','DEPRAVITY_06','AFFECTION_12')}:
+        if tag in {engine._event_tag(x) for x in ('DEPRAVITY_04','DEPRAVITY_05','DEPRAVITY_06')}:
             if not any(_active_initiative(row,target) for row in matched):
+                continue
+        elif tag == engine._event_tag('AFFECTION_12'):
+            if (not any(_active_initiative(row, target) for row in matched)
+                    and (any(r['heroine']==target and r['kind']=='stop' for r in facts)
+                         or _COY_HARD_REJECT_RE.search(quote)
+                         or (not touch and not any(r['kind']=='sense' for r in matched) and not _COY_SOFT_CUE_RE.search(quote)))):
                 continue
         elif tag in (engine._event_tag('AFFECTION_08'),engine._event_tag('AFFECTION_09')):
             needed = 'disclose' if tag==engine._event_tag('AFFECTION_08') else 'trust'
@@ -6001,6 +6143,7 @@ def resolution(root,files,body):
     if kind=='action':
         _relation_facts(body['messages'],present,active_cast,facts)
         _player_pause_facts(body.get('input'),present,facts,bundle_st)
+        _player_contact_repair_facts(body.get('input'),body['messages'],present,facts,bundle_st)
     soft_adjustments=[]
     evidence_grades = {}
     consent_claims = {}
@@ -6065,11 +6208,11 @@ def resolution(root,files,body):
             scene_state.pop('intimate_active',None)
         if not any(engine.release_fact(r) for r in facts):
             scene_state.pop('host_release',None)
+    cluster_beat_count = max(1, int(cost.get('cluster_beat_count') or 1)) if cost.get('cluster_seal') else 1
+    aff_derived_only_tags = {engine._event_tag('AFFECTION_07'), engine._event_tag('AFFECTION_13')}
     for event in value['events']:
         rr._keys(event,{'group','target','tags','evidence'},'event',{'group','target','tags','evidence'})
         group=event['group'];target=event['target'];tags=list(event['tags'])
-        if policy_v2:
-            tags = _tag_budget_trim(target, tags, soft_adjustments, 2)
         if not isinstance(tags,list) or not tags or not all(isinstance(t,str) for t in tags):raise rr.RoundError('事件标签须为非空文本数组')
         if group not in grouped or (group=='host_events' and target!='系统宿主'):
             valid_grps = '/'.join(grouped.keys())
@@ -6106,6 +6249,21 @@ def resolution(root,files,body):
             if require_visible:
                 raise rr.RoundError('监视或明确阻止侵犯事件必须引用本段实际可见正文（严禁以未说出口的 [T:] 心声作依据）')
             raise rr.RoundError('事件必须引用本段实际正文，不以选项或计划作已发生依据（请从 foreground_messages 的 text 中原样逐字截取子串作为 evidence）')
+        # P0-4：先剥离 v2 引擎独占派生标签与非计分同意信号，再执行组内预算截断，防止挤占合法好感加分名额
+        if policy_v2 and group=='affection_events':
+            if consent_yes_tag in tags and target in save_store.HEROINES:
+                consent_claims.setdefault(target, str(event.get('evidence') or ''))
+            pre_filtered = [t for t in tags if t != consent_yes_tag and t not in aff_derived_only_tags]
+            dropped_derived = [t for t in tags if t in aff_derived_only_tags]
+            if dropped_derived:
+                soft_adjustments.append(dict(scope='evidence', target=target, level='info',
+                    text=f'{target} 引擎派生标签「{"、".join(dropped_derived)}」改由事实自动结算，不占模型标签预算'))
+            tags = pre_filtered
+            if not tags:
+                continue
+        if policy_v2:
+            per_group_limit = 3 if (group == 'affection_events' and cluster_beat_count >= 3) else 2
+            tags = _tag_budget_trim(target, tags, soft_adjustments, per_group_limit)
         ev_grades = {}
         admitted = _admit_tags(engine,tags,target,event['evidence'],facts,tier,intimate_mode, grade_out=ev_grades)
         if policy_v2 and group=='shame_events':
@@ -6114,9 +6272,6 @@ def resolution(root,files,body):
             evidence_grades[target] = 'B'
         elif policy_v2 and ev_grades and target in save_store.HEROINES and target not in evidence_grades:
             evidence_grades.setdefault(target, 'A')
-        if policy_v2 and group=='affection_events':
-            # P1：暴跌回升 与 尊重边界_修复 由硬事实派生，不再接受副模型打标
-            admitted = [t for t in admitted if t not in (engine._event_tag('AFFECTION_07'), engine._event_tag('AFFECTION_13'))]
         if not _evidence_matches(event['evidence'],visible_texts,allow_subtext=False):
             admitted = [t for t in admitted if t!=engine._event_tag('SHAME_19')]
         if group=='affection_events' and (intl_now['afterglow_window'].get(target) or {}).get('turns'):
@@ -6198,9 +6353,11 @@ def resolution(root,files,body):
             tags[:] = [t for t in tags if t!=engine._event_tag('DS_13')]
         if not tags:
             grouped['ds_events'].pop(who)
-    initiated = _gate_relations(engine, grouped, facts, bundle_st, tier, intimate_mode, soft_adjustments)
+    coy_eligible_set = set()
+    initiated = _gate_relations(engine, grouped, facts, bundle_st, tier, intimate_mode, soft_adjustments,
+                                messages=body['messages'], coy_eligible_out=coy_eligible_set)
     if policy_v2:
-        _cap_turn_tags(engine, grouped, admit_grades, soft_adjustments)
+        _cap_turn_tags(engine, grouped, admit_grades, soft_adjustments, limit=8 if cluster_beat_count >= 4 else 6)
         _derive_boundary_events(engine, grouped, facts, soft_adjustments)
         _derive_positive_events(engine, grouped, facts, bundle_st, runtime.get('memory_round'), soft_adjustments)
     consent_states = _derive_consent_states(engine, facts, body['messages'], present, initiated, bundle_st, grouped, yes_claims=consent_claims) if policy_v2 else {}
@@ -6411,7 +6568,7 @@ def resolution(root,files,body):
             'insomnia_targets':sorted(insomnia_targets),'climax_held_targets':sorted(climax_held_targets),'scene_state':scene_state,
             'intimate_mode':intimate_mode,'remote_cast':sorted(remote_inspect_cast),
             'stamina_guard':guard,'memory_payload':parsed_memory_payload,'soft_adjustments':soft_adjustments,
-            'effective_items':effective_items,'facts':facts,'present':present,'initiated':initiated,'interruption':interruption,
+            'effective_items':effective_items,'facts':facts,'present':present,'initiated':initiated,'coy_eligible':sorted(coy_eligible_set),'interruption':interruption,
             'consent':consent_states,'evidence_grades':evidence_grades,'disputes':settlement_disputes}
 
 
@@ -7014,6 +7171,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             climax_held_targets=parsed.get('climax_held_targets'),
             elapsed_hours=elapsed_hours_pre,
             allow_natural_cooling=allow_cool_pre, initiated=parsed['initiated'],
+            coy_eligible=parsed.get('coy_eligible'),
             slow_targets=slow_targets, event_room=(player_loc_pre,eff_sub_loc),
             proxy_verified=proxy_verified,
             care_targets={r['heroine'] for r in facts if r['kind']=='care' and r['result']=='accepted'} - participants,
@@ -7494,6 +7652,15 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     for hn in save_store.HEROINES
                 },
                 stealth_cover_buff=0, mental_focus_buff=False,
+                heroine_affs={
+                    hn: int(((st_vig_now.get('panels') or {}).get(hn) or {}).get('好感', 0) or 0)
+                    for hn in save_store.HEROINES
+                },
+                resentment_map={
+                    hn: int(((st_vig_now.get('npc_mind') or {}).get(hn) or {}).get('resentment', 0) or 0)
+                    for hn in save_store.HEROINES
+                },
+                su_85_unlocked=bool((st_vig_now.get('mechanics') or {}).get('su_affection_85_unlocked')),
                 calc_notes_out=ev_calc_notes,
             )
         if kind=='action':
@@ -7635,6 +7802,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             slot.pop('arrangement',None)
         intl = st_final['intimate']
         intl.update(scene_active=False,session_beats=0,session_orgasms={h:0 for h in save_store.HEROINES},
+                    session_intimate_aff={h:0 for h in save_store.HEROINES},
                     session_charm_gained=False,session_econ_climax_paid=False)
         intl['host_phys'].update(session_releases=0,edging_streak=0)
         for row in facts:
@@ -7674,6 +7842,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             beat_buffs=beat_buffs, prior_panels=st_pre_snap['panels'], elapsed_minutes=parsed['elapsed'],
             prev_present_actors=prev_present_for_wd, beat_levels=beat_levels, interruption=parsed['interruption'],
             prev_washed=((data_before.get('last_settlement') or {}).get('intimate_meta') or {}).get('washed_heroines') or (),
+            consent_map=parsed.get('consent') or None,
             calc_notes_out=ev_calc_notes,
         )
         washed_now = intimate_meta.get('washed_heroines') if isinstance(intimate_meta, dict) else None
