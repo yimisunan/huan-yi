@@ -694,9 +694,7 @@ def recent_rows_tail(store, files=None, *, limit=24):
 
 
 def parse_public_vigilance(memory_text, save_state=None):
-    """Parse 【监视状态】 for frontend display: exposes position, vigilance, discovery, reason, stage & sensitivity; STRICTLY hides 发现几率."""
-    pos_m = re.search(r'^徐承邺位置：([^\n]+)', memory_text or '', re.M)
-    position = pos_m.group(1).strip() if pos_m else '外地'
+    """Parse vigilance for frontend display (JSON-first with TXT fallback); STRICTLY hides 发现几率."""
     su_defected = save_store.su_cover_confirmed((save_state or {}).get('intel'))
     role_meta = {
         '苏婉青': ('妻子 · 反水掩护' if su_defected else '妻子 · 极敏', 1.5),
@@ -704,15 +702,8 @@ def parse_public_vigilance(memory_text, save_state=None):
         '徐念薇': ('承邺养妹 · 易掩护', 3.0),
         '徐志北': ('养弟 · 连带汇聚', 2.0),
     }
-    targets = []
-    for m in re.finditer(
-        r'^徐承邺_([^\n：:]+)[：:]\s*警惕\s*(\d+)\s*\|\s*发现\s*(\d+)(?:\s*\|\s*发现几率\s*\d+)?(?:\s*\|\s*动因[：:]\s*([^\n|]+))?',
-        memory_text or '', re.M,
-    ):
-        who = m.group(1).strip()
-        v = int(m.group(2))
-        d = int(m.group(3))
-        reason = (m.group(4) or '').strip()[:48]
+
+    def _build_row(who, v, d, reason):
         if d >= 3:
             stage, stage_label = 4, ('目击锁定' if d == 3 else '证据实锤')
         elif v >= 85:
@@ -726,7 +717,7 @@ def parse_public_vigilance(memory_text, save_state=None):
         else:
             stage, stage_label = 0, '无察'
         r_label, decay_h = role_meta.get(who, ('受监视目标', 2.0))
-        targets.append({
+        return {
             'name': who,
             'vigilance': v,
             'discovery': d,
@@ -735,8 +726,39 @@ def parse_public_vigilance(memory_text, save_state=None):
             'stage_label': stage_label,
             'role_label': r_label,
             'decay_per_hour': decay_h,
-        })
-    return {'position': position, 'targets': targets}
+        }
+
+    pos_m = re.search(r'^徐承邺位置：([^\n]+)', memory_text or '', re.M)
+    txt_position = pos_m.group(1).strip() if pos_m else '外地'
+    txt_targets = []
+    for m in re.finditer(
+        r'^徐承邺_([^\n：:]+)[：:]\s*警惕\s*(\d+)\s*\|\s*发现\s*(\d+)(?:\s*\|\s*发现几率\s*\d+)?(?:\s*\|\s*动因[：:]\s*([^\n|]+))?',
+        memory_text or '', re.M,
+    ):
+        who = m.group(1).strip()
+        v = int(m.group(2))
+        d = int(m.group(3))
+        reason = (m.group(4) or '').strip()[:48]
+        txt_targets.append(_build_row(who, v, d, reason))
+
+    vig_json = (save_state or {}).get('vigilance') if isinstance(save_state, dict) else None
+    if isinstance(vig_json, dict) and isinstance(vig_json.get('目标'), dict) and vig_json['目标']:
+        position = str(vig_json.get('位置') or '外地').strip() or '外地'
+        targets = []
+        for who in save_store.VIGILANCE_TARGETS:
+            t = vig_json['目标'].get(who)
+            if not isinstance(t, dict):
+                continue
+            v = max(0, min(100, int(t.get('警惕', 0) or 0)))
+            d = max(0, int(t.get('发现', 0) or 0))
+            reason = str(t.get('动因') or t.get('reason') or '').strip()[:48]
+            targets.append(_build_row(who, v, d, reason))
+        json_has_data = bool(position != '外地' or any(r['vigilance'] > 0 or r['discovery'] > 0 or r['reason'] for r in targets))
+        txt_has_data = bool(txt_position != '外地' or any(r['vigilance'] > 0 or r['discovery'] > 0 or r['reason'] for r in txt_targets))
+        if targets and (json_has_data or not txt_has_data):
+            return {'position': position, 'targets': targets}
+
+    return {'position': txt_position, 'targets': txt_targets}
 
 
 def scene_cast(presence, memory_text, location):
@@ -3711,6 +3733,14 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 cast,
                 intimate_active=intl_active_mat,
                 privacy=str((effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
+            ),
+            'vigilance_tiers': vd.build_heroine_vigilance_voice_tiers(
+                bundle_state.get('panels') or effective_state.get('panels'),
+                bundle_state.get('vigilance') or effective_state.get('vigilance'),
+                effective_state.get('intimate'),
+                cast,
+                location=str(effective_state.get('location') or ''),
+                intimate_active=intl_active_mat,
             ),
             **({'aux_custom_rules': aux_custom_rules} if aux_custom_rules else {}),
         },

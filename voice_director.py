@@ -659,6 +659,100 @@ def build_heroine_control_voice_tiers(
     return out
 
 
+def build_heroine_vigilance_voice_tiers(
+    panels,
+    vigilance: dict | None = None,
+    intimate: dict | None = None,
+    cast: list[str] | tuple[str, ...] | None = None,
+    *,
+    location: str = '',
+    intimate_active: bool = False,
+) -> dict[str, dict]:
+    """Build qualitative surveillance/stealth voice cues (stamina <=35 silent; zero digits; supports dict & list[str])."""
+    panel_map = _parse_voice_panel_map(panels)
+    if not panel_map:
+        return {}
+    vig = vigilance if isinstance(vigilance, dict) else {}
+    intl = intimate if isinstance(intimate, dict) else {}
+    cast_raw = list(cast or VOICED_HEROINES)
+    cast_list = [h for h in cast_raw if h in VOICED_HEROINES]
+    xu_onstage = '徐承邺' in cast_raw
+    raw_pos = str(vig.get('位置') or vig.get('position') or '外地').strip()
+    vig_loc = '徐家主宅' if raw_pos == '徐家住宅' else raw_pos
+    cur_loc = '徐家主宅' if str(location or '').strip() == '徐家住宅' else str(location or '').strip()
+    xu_same_bldg = bool(vig_loc in ('徐家主宅', '市中心顶层公寓') and vig_loc == cur_loc)
+
+    vig_map: dict[str, tuple[int, int]] = {}
+    raw_tgts = vig.get('目标') if isinstance(vig.get('目标'), dict) else vig.get('targets')
+    if isinstance(raw_tgts, dict):
+        for k, info in raw_tgts.items():
+            if isinstance(info, dict):
+                try:
+                    vv = int(info.get('警惕', info.get('vigilance', 0)) or 0)
+                    dd = int(info.get('发现', info.get('discovery', 0)) or 0)
+                except (TypeError, ValueError):
+                    vv, dd = 0, 0
+                vig_map[str(k)] = (vv, dd)
+    elif isinstance(raw_tgts, list):
+        for info in raw_tgts:
+            if isinstance(info, dict):
+                nm = str(info.get('name') or info.get('target') or '').strip()
+                if not nm:
+                    continue
+                try:
+                    vv = int(info.get('vigilance', info.get('警惕', 0)) or 0)
+                    dd = int(info.get('discovery', info.get('发现', 0)) or 0)
+                except (TypeError, ValueError):
+                    vv, dd = 0, 0
+                vig_map[nm] = (vv, dd)
+
+    priv_now = str(intl.get('privacy') or 'open_public').strip()
+    try:
+        noise_val = int(intl.get('noise_risk') or 0)
+    except (TypeError, ValueError):
+        noise_val = 0
+    adr_map = intl.get('adrenaline_window') if isinstance(intl.get('adrenaline_window'), dict) else {}
+    scene_on = bool(intimate_active or intl.get('scene_active'))
+    covert_priv = priv_now in ('thin_wall', 'under_cover')
+
+    out: dict[str, dict] = {}
+    for h in cast_list:
+        row = panel_map.get(h)
+        if not isinstance(row, dict):
+            continue
+        try:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+        except (TypeError, ValueError):
+            sta = 100
+        if sta <= 35:
+            continue
+        hv, hd = vig_map.get(h, (0, 0))
+        adr_slot = adr_map.get(h) if isinstance(adr_map.get(h), dict) else {}
+        try:
+            adr_t = int(adr_slot.get('turns') or 0)
+        except (TypeError, ValueError):
+            adr_t = 0
+        adr_src = str(adr_slot.get('source') or '')
+        adr_vig = bool(adr_t > 0 and adr_src in ('vigilance_close_call', 'stealth_thrill'))
+
+        if hd >= 3 or hv >= 85:
+            out[h] = {
+                'tier': 'exposed_cornered',
+                'cue': '濒临摊牌压迫：端庄外壳几近绷裂，声线发紧微哑带克制不住的惊悸颤音与孤注一掷换气（绝对忠于原词并尊重停手）',
+            }
+        elif (covert_priv and noise_val >= 35) or (xu_same_bldg and (covert_priv or scene_on)):
+            out[h] = {
+                'tier': 'covert_hush',
+                'cue': '隔墙同栋压喘：刻意压低气音、咬字轻促，句间藏着怕被门外听见的屏息颤意与喉间闷软微喘（绝对忠于原词并尊重停手）',
+            }
+        elif hv >= 40 or xu_onstage or adr_vig:
+            out[h] = {
+                'tier': 'checkin_double_mask',
+                'cue': '查岗双面伪装：表层极力维持平日体面自然语调，句尾却漏出一丝偷情心虚、耳热换气与压不住的微颤（绝对忠于原词并尊重停手）',
+            }
+    return out
+
+
 def should_run_voice_director(
     mode: object,
     *,
@@ -674,6 +768,7 @@ def should_run_voice_director(
     body_dev_tiers: dict[str, dict] | None = None,
     stamina_tiers: dict[str, dict] | None = None,
     control_tiers: dict[str, dict] | None = None,
+    vigilance_tiers: dict[str, dict] | None = None,
 ) -> bool:
     eff_mode = normalize_mode(mode, default='off')
     if eff_mode == 'off':
@@ -729,7 +824,12 @@ def should_run_voice_director(
         and control_tiers
         and any((control_tiers.get(sp) or {}).get('tier') in ('dominated_yield', 'tug_of_war') for sp in speakers)
     )
-    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or control_speaker or detect_high_tension_messages(messages))
+    vigilance_speaker = bool(
+        isinstance(vigilance_tiers, dict)
+        and vigilance_tiers
+        and any((vigilance_tiers.get(sp) or {}).get('tier') in ('exposed_cornered', 'covert_hush', 'checkin_double_mask') for sp in speakers)
+    )
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or control_speaker or vigilance_speaker or detect_high_tension_messages(messages))
 
 
 def _tier_directive_card(tier: str, tts_model: str) -> str:
@@ -834,6 +934,7 @@ def build_voice_director_prompt(
     body_dev_tiers: dict[str, dict] | None = None,
     stamina_tiers: dict[str, dict] | None = None,
     control_tiers: dict[str, dict] | None = None,
+    vigilance_tiers: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
     eff_tier = normalize_tier(tier, default='free')
@@ -995,6 +1096,14 @@ def build_voice_director_prompt(
         }
         if ctrl_cues:
             user_obj['control_cues'] = ctrl_cues
+    if isinstance(vigilance_tiers, dict) and vigilance_tiers:
+        vig_cues = {
+            h: str((vigilance_tiers.get(h) or {}).get('cue') or '')
+            for h in present_heroines
+            if isinstance(vigilance_tiers.get(h), dict) and (vigilance_tiers.get(h) or {}).get('cue')
+        }
+        if vig_cues:
+            user_obj['vigilance_cues'] = vig_cues
     if repeat_note:
         user_obj['avoid_repeat'] = repeat_note
 

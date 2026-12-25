@@ -5317,18 +5317,34 @@ def _relation_facts(messages, room, building, facts):
                     kind=tag, heroine=who, initiator=observer or who, target=who, region='', topic=topic,
                     observers=[observer] if observer else [], occurred=True, result='confirmed'))
             if kind != 'dialogue':
-                watch = re.match(rf'({names})(?:亲眼|隔墙|隔着门|在门外|亲耳)?(看见|看到了|目睹|撞见|听见|听到|答应替|主动替)(.+)',clause)
+                _witness_aliases = {
+                    '沈知韫': ('沈知韫', '知韫', '母亲', '妈妈', '沈董'),
+                    '苏婉青': ('苏婉青', '婉青', '妻子', '大嫂', '少奶奶'),
+                    '徐念薇': ('徐念薇', '念薇', '二姐', '小薇', '妹妹'),
+                    '徐志北': ('徐志北', '志北', '弟弟', '小叔子', '小叔'),
+                }
+                _adult_witness_re = re.compile(
+                    r'接吻|亲吻|拥吻|偷吻|私会|相拥|抱在一起|拥在一起|递交密件|交换密件|藏起|偷看|'
+                    r'衣衫不整|裸露|赤裸|半裸|跨坐|交合|抽插|口交|含住|跪在.{0,6}腿间|潮红|吻痕|红痕|'
+                    r'精液|白浊|褪下|褪去|丝袜|裙摆掀起|按在.{0,6}(?:床|桌|墙|沙发)|缠绵|纠缠|喘息|失守|揉捏|爱抚|抚摸'
+                )
+                _door_entry_hit = bool(re.search(r'推门|推开.{0,4}门|闯进|撞开|拉开.{0,4}门|走进(?:房|屋|室)', clause))
+                watch = re.search(rf'({names})[^。；;！？!?\n]{{0,14}}?(?:亲眼|隔墙|隔着门|在门外|亲耳)?(看见|看到了|目睹|撞见|撞破|听见|听到|答应替|主动替)(.+)', clause)
                 if watch and watch[1] in building:
                     observer, verb, detail = watch.groups()
                     if not re.search(r'并非|没|未|不曾|不再|误以为|视频|屏幕|监控|回放|消息|不在|只是|并无',detail):
+                        in_room_or_burst = (observer in room) or (_door_entry_hit and observer in building)
                         for target in [*save_store.HEROINES, '徐志北']:
-                            if target not in detail or target == observer or (target != '徐志北' and target not in room):
+                            if target == observer or (target != '徐志北' and target not in room):
+                                continue
+                            target_hit = (target in detail) or any(al in detail for al in _witness_aliases.get(target, ()))
+                            if not target_hit:
                                 continue
                             if verb.startswith('听') and re.search('声音|喘息|私语|低语|说话|动静|耳语|喊|对话',detail):
                                 add('heard', target, observer=observer)
                             elif observer in room and verb.endswith('替') and re.search('保密|掩护|隐瞒',detail):
                                 add('cover', target, observer=observer)
-                            elif observer in room and verb in ('看见','看到了','目睹','撞见') and re.search('接吻|亲吻|拥吻|偷吻|私会|相拥|递交密件|交换密件|藏起|偷看', detail):
+                            elif in_room_or_burst and verb in ('看见','看到了','目睹','撞见','撞破') and _adult_witness_re.search(detail):
                                 add('witness', target, observer=observer)
             subjects = [h for h in save_store.HEROINES if h in clause]
             who = speaker if kind == 'dialogue' else subjects[0] if len(subjects)==1 else speaker
@@ -5349,10 +5365,23 @@ def _relation_facts(messages, room, building, facts):
                 continue
             topic = topics[0] if topics else '约定'
             if who == '苏婉青' and kind == 'dialogue':
-                if re.fullmatch('我(?:决定|会|愿意)替你(?:掩护|保密)[，,]不再(?:替|给)徐承邺(?:传话|报告)',clause):
-                    add('protect',who)
-                elif re.fullmatch('我(?:决定|会)?继续(?:替|给)徐承邺(?:传话|报告)',clause):
-                    add('report',who)
+                _su_def_excl = bool(re.search(r'吗|呢|？|\?|如果|要是|假如|怎么可能|哪可能|没答应|不答应|绝不会替你|不会替你|别想|逼我|强迫|威胁', clause))
+                if not _su_def_excl and (
+                    re.fullmatch('我(?:决定|会|愿意)替你(?:掩护|保密)[，,]不再(?:替|给)徐承邺(?:传话|报告)', clause)
+                    or (
+                        re.search(r'(?:替|帮|为|向着|站在)(?:你|志北|徐志北)(?:这边|打掩护|掩护|保密|瞒着|隐瞒|圆场|遮掩)', clause)
+                        and re.search(r'(?:不再|不会再|再也不|绝不|不给|不替|不向|停止)(?:替|给|向|跟)?(?:徐承邺|承邺|大哥|丈夫|他)(?:传话|报告|汇报|盯梢|通风报信|报信|打探|透露|告状)', clause)
+                    )
+                ):
+                    add('protect', who)
+                elif not _su_def_excl and (
+                    re.fullmatch('我(?:决定|会)?继续(?:替|给)徐承邺(?:传话|报告)', clause)
+                    or (
+                        re.search(r'(?:还是会|依然会|照样会|决定继续|会继续|继续)(?:替|给|向)(?:徐承邺|承邺|丈夫|他)(?:传话|报告|汇报|盯梢)', clause)
+                        and not re.search(r'不再|不会再|绝不|不替|不给|不向', clause)
+                    )
+                ):
+                    add('report', who)
             if re.search('不会失约|没失约|没有食言|没食言|并非|不算失约|并没|未失约|不必给我|不需要独处',clause):
                 continue
             if re.search('我失约|我食言|我失信|我爽约|我没守约|我擅自|担心|恐怕|你会|你可能|你要是|你怕|以免|万一|上次你说',clause) or (kind!='dialogue' and re.match(who+r'(?:又|再次)?(?:失约|食言|失信|爽约)',clause)):
@@ -5908,9 +5937,27 @@ _DEP01_SWALLOW_RE = re.compile(
 )
 _DEP01_NEG_RE = re.compile(r'(?:没|未|并未|没有|拒绝|吐出|吐掉|躲开|别开脸).{0,6}(?:吞|咽|含|口)')
 _DEP02_CHECKIN_RE = re.compile(
-    r'(?:徐承邺|承邺|大哥|丈夫).{0,16}(?:来电|电话|视频|语音|查岗|敲门|回宅|回来|发来|打来|门外|逼近|脚步声)'
-    r'|(?:来电|视频|语音|电话|查岗).{0,14}(?:徐承邺|承邺|大哥|丈夫)'
+    r'(?:徐承邺|承邺|大哥|丈夫|老公).{0,18}(?:来电|电话|视频|语音|查岗|敲门|回宅|回来|发来|打来|门外|逼近|脚步声)'
+    r'|(?:来电|视频|语音|电话|查岗).{0,16}(?:徐承邺|承邺|大哥|丈夫|老公)'
+    r'|(?:手机|屏幕).{0,12}(?:亮起|震动|响起).{0,16}(?:徐承邺|承邺|大哥|丈夫|老公|视频通话|查岗)'
 )
+_DEP02_NEG_RE = re.compile(r'(?:并非|不是|没有|并未|未曾)(?:徐承邺|承邺|大哥|丈夫|老公).{0,8}(?:来电|电话|视频|语音|查岗|敲门|回宅|回来)')
+_VIG02_PROOF_RE = re.compile(
+    r'照片|录像|视频|录音|监控画面|监控录像|实锤|铁证|物证|验孕|开房记录|聊天记录|账单原件|转账记录|'
+    r'吻痕照片|贴身衣物|内裤|底裤|精液|当场抓获|人赃并获|亲眼拍下|抓个正着|证据链|把柄原件|实证'
+)
+_VIG02_NEG_RE = re.compile(
+    r'(?:没有|并未|未曾|没拿到|没拍到|没找到|没留下|并无|毫无)(?:任何)?(?:证据|实锤|铁证|物证|照片|录像|录音|把柄)|'
+    r'只是猜测|空口无凭|已经?(?:删掉|删除|销毁|清空)|并未抓到'
+)
+_VIG_REDUCE_EVIDENCE_RE = re.compile(
+    r'解释|圆场|打圆场|敷衍|糊弄|打消|转移话题|岔开|掩饰|遮掩|搪塞|撇清|辩解|说清|说清楚|蒙混|消痕|清理|收拾|藏好|'
+    r'挂断|稳住|报备|打掩护|替.{0,4}瞒|合理解释|顺理成章|打发|应付过去|自然接过|装作无事|若无其事|化险为夷|压下疑心|打消疑虑'
+)
+_VIG_REDUCE_NEG_RE = re.compile(
+    r'(?:没信|不信|并不信|并不买账|拆穿|识破|露馅|越描越黑|更加怀疑|疑心更重|冷笑不语|并未打消|半信半疑地逼问|被看穿|戳穿)'
+)
+_VIG_CLEANUP_RE = re.compile(r'消痕|清理|收拾|藏好|遮掩|掩饰|销毁|擦净|整理衣领|整理衣衫|换衣|洗去|删掉|删除')
 _DEP07_COMPLICITY_RE = re.compile(
     r'隐瞒|瞒着|保密|掩护|打掩护|别告诉|不要告诉|不能让.{0,6}(?:知道|看见|发现)|'
     r'反锁|锁上门|合上百叶窗|销毁|藏起|掩饰|借口|撒谎|敷衍|共谋|默契|暗中约定|私下约定|背着.{0,6}(?:承邺|大哥|别人|大家|家里)|'
@@ -6001,7 +6048,7 @@ _HOST_CHARM_NEG_RE = re.compile(
 )
 
 
-def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_out=None, moved=False, interrupted=False, scene_text=''):
+def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_out=None, moved=False, interrupted=False, scene_text='', xcy_abroad=None):
     """Use the original clause even if the submitted substring omits negation or subject."""
     matched = []
     fallback = False
@@ -6074,7 +6121,7 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
         elif tag == engine._event_tag('DEPRAVITY_02'):
             checkin_hay = f'{quote}\n{scene_text}' if scene_text else quote
             high_risk_ctx = bool(category == 'C' or intimate or touch or any(r['kind'] == 'peak' for r in matched))
-            if not (high_risk_ctx and _DEP02_CHECKIN_RE.search(checkin_hay)):
+            if not (high_risk_ctx and _DEP02_CHECKIN_RE.search(checkin_hay) and not _DEP02_NEG_RE.search(quote)):
                 continue
         elif tag == engine._event_tag('DEPRAVITY_07'):
             has_complicit_fact = any(r['kind'] in ('cover', 'protect', 'disclose', 'trust', 'request') for r in matched)
@@ -6107,6 +6154,22 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
                 continue
         elif tag==engine._event_tag('VIGILANCE_01'):
             if not any('徐承邺' in row['observers'] and row['kind']=='witness' for row in matched):
+                continue
+        elif tag == engine._event_tag('VIGILANCE_02'):
+            if _VIG02_NEG_RE.search(quote) or not _VIG02_PROOF_RE.search(quote):
+                continue
+            if xcy_abroad is True and not engine._has_external_vigilance_channel(quote):
+                continue
+        elif tag in (
+            engine._event_tag('VIGILANCE_05'),
+            engine._event_tag('VIGILANCE_06'),
+            engine._event_tag('VIGILANCE_07'),
+            engine._event_tag('VIGILANCE_08'),
+            engine._event_tag('VIGILANCE_09'),
+        ):
+            if _VIG_REDUCE_NEG_RE.search(quote) or not _VIG_REDUCE_EVIDENCE_RE.search(quote):
+                continue
+            if xcy_abroad is True and not (engine._has_external_vigilance_channel(quote) or _VIG_CLEANUP_RE.search(quote)):
                 continue
         elif tag in levels:
             tier = min(rank,limit,levels.index(tag)+1) if rank <= limit else 0
@@ -6157,7 +6220,7 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
         elif tag == engine._event_tag('SHAME_08'):
             checkin_hay_s = f'{quote}\n{scene_text}' if scene_text else quote
             high_risk_s = bool(category == 'C' or intimate or touch or any(r['kind'] == 'peak' for r in matched))
-            if not (high_risk_s and _DEP02_CHECKIN_RE.search(checkin_hay_s)):
+            if not (high_risk_s and _DEP02_CHECKIN_RE.search(checkin_hay_s) and not _DEP02_NEG_RE.search(quote)):
                 continue
         elif tag == engine._event_tag('SHAME_09'):
             if not _SHAME09_WAKE_RE.search(quote) or re.search(r'(?:没|未|并未|没有).{0,4}(?:醒|发现|察觉)', quote):
@@ -6659,10 +6722,12 @@ def resolution(root,files,body):
                 # 非 C 档轻推未实泄触顶时稳锁 99% 悬停，不越权静默绝顶
                 climax_held_targets.add(target)
         ev_grades = {}
+        vig_pos_res = str(((bundle_st.get('vigilance') or {}).get('位置')) or '外地').strip()
+        xcy_abroad_res = (vig_pos_res in ('', '外地')) and ('徐承邺' not in active_cast)
         admitted = _admit_tags(
             engine, tags, target, event['evidence'], facts, tier, intimate_mode,
             grade_out=ev_grades, moved=scene_moved_res, interrupted=bool(interruption),
-            scene_text=visible_texts,
+            scene_text=visible_texts, xcy_abroad=xcy_abroad_res,
         )
         if policy_v2 and group=='shame_events':
             admitted = _weaken_b_grade_c(engine, admitted, ev_grades, target, soft_adjustments)
@@ -8059,6 +8124,26 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 else:
                     leverage_triggered={'intel_id':'SHIELD','intel_name':'商业杠杆护盾','targets':sorted((events.get('vigilance_events') or {}).keys()),'remaining_charges':existing_charges}
 
+            _audit_pre_vig = body.get('audit') if isinstance(body.get('audit'), dict) else {}
+            _wv_now_vig = []
+            if isinstance(_audit_pre_vig.get('wager_verdicts'), list):
+                _wv_now_vig.extend(w for w in _audit_pre_vig['wager_verdicts'] if isinstance(w, dict))
+            elif isinstance(_audit_pre_vig.get('wager_verdict'), dict):
+                _wv_now_vig.append(_audit_pre_vig['wager_verdict'])
+            vig_stealth_flags = engine.collect_stealth_buff_flags(
+                st_vig_now, active_cast=active_cast, location=player_loc_now, sub_location=eff_sub_loc,
+            )
+            _vig_buffs_root = save_store.normalize_buffs_state(st_vig_now.get('buffs'))
+            _mental_cands = list(_vig_buffs_root.get('host') or ())
+            for _mh in active_cast:
+                if _mh in save_store.HEROINES:
+                    _mental_cands.extend((_vig_buffs_root.get('actors') or {}).get(_mh) or ())
+            mental_focus_vig_now = any(
+                isinstance(_mb, dict) and int(_mb.get('turns') or 0) > 0
+                and str(_mb.get('domain') or '').strip().lower() == 'mental'
+                for _mb in _mental_cands
+            )
+            vig_trace_bonus_applied = set()
             rr._engine_call(
                 engine.process_vigilance_system,
                 events['vigilance_events'],
@@ -8068,6 +8153,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 roll_home=kind=='action',
                 active_cast=active_cast,
                 ds_events=events.get('ds_events'),
+                depravity_events=events.get('depravity_events'),
                 event_evidences=vig_evidences,
                 scene_prose=scene_prose_all,
                 scene_privacy=str(eff_privacy or intl_vig.get('privacy') or ''),
@@ -8082,7 +8168,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     hn: int((re.search(r'(\d+)', str(((st_vig_now.get('panels') or {}).get(hn) or {}).get('被动', '0'))) or [0, 0])[1])
                     for hn in save_store.HEROINES
                 },
-                stealth_cover_buff=0, mental_focus_buff=False,
+                stealth_cover_buff=int(vig_stealth_flags.get('host_blindspot', 0) or 0),
+                stealth_blindspot_map=vig_stealth_flags.get('blindspot_levels') or {},
+                mental_focus_buff=mental_focus_vig_now,
                 heroine_affs={
                     hn: int(((st_vig_now.get('panels') or {}).get(hn) or {}).get('好感', 0) or 0)
                     for hn in save_store.HEROINES
@@ -8092,6 +8180,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     for hn in save_store.HEROINES
                 },
                 su_85_unlocked=bool((st_vig_now.get('mechanics') or {}).get('su_affection_85_unlocked')),
+                wager_verdicts=_wv_now_vig or None,
+                vigilance_state=st_vig_now.get('vigilance'),
+                trace_bonus_applied_out=vig_trace_bonus_applied,
                 calc_notes_out=ev_calc_notes,
             )
         if kind=='action':
@@ -8298,6 +8389,22 @@ def apply_staged(store,engine,stage,body,files,parsed):
             charm_bt_heroines=charm_bt_now or None,
             calc_notes_out=ev_calc_notes,
         )
+        if kind == 'action':
+            _post_sf = engine.collect_stealth_buff_flags(
+                st_final, active_cast=active_cast, location=player_loc_now, sub_location=eff_sub_loc,
+            )
+            engine.reconcile_post_intimate_vigilance(
+                st_final,
+                intimate_meta,
+                events,
+                location=player_loc_now,
+                privacy=eff_privacy,
+                present_actors=present_actors,
+                already_trace_bonus_targets=locals().get('vig_trace_bonus_applied'),
+                stealth_flags=_post_sf,
+                host_skills=list((st_final.get('mechanics') or {}).get('host_skills') or ()),
+                calc_notes_out=ev_calc_notes,
+            )
         washed_now = intimate_meta.get('washed_heroines') if isinstance(intimate_meta, dict) else None
         if washed_now and parsed['sleep']['kind'] != 'overnight' and not rest_overnight:
             t_sh06_w = engine._event_tag('SHAME_06')
@@ -10678,7 +10785,7 @@ def suppress_vigilance_pr(service, body):
                 raise rr.RoundError('当前监视风声平稳（全员警惕为 0），无需白白消耗今日公关额度')
 
             drop_amt = 28 if biz >= 100 else (18 if biz >= 80 else 10)
-            lock_floor = int(getattr(engine, 'VIGILANCE_LOCKED_FLOOR', 65))
+            lock_floor = int(getattr(engine, 'VIGILANCE_LOCKED_FLOOR', 50))
             changes = {}
             for who, t in targets_map.items():
                 if not isinstance(t, dict):

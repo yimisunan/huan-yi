@@ -561,30 +561,98 @@ def compile_event_catalog(root, active_groups=None, live_mode=False, *, settleme
     return _sc_cache_set(key, catalog)
 
 
-def _parse_vigilance_state(memory_text):
-    pos_match = re.search(r'^徐承邺位置：([^\n]+)', memory_text or '', re.M)
-    position = pos_match.group(1).strip() if pos_match else '外地'
-    max_vig = 0
-    max_disc = 0
-    max_prob = 0
-    details = []
-    high_risk = []
-    targets = {}
+def _vigilance_stage_label_sc(v, d):
+    if d >= 4:
+        return '证据实锤'
+    if d >= 3:
+        return '目击锁定'
+    if v >= 85:
+        return '摊牌'
+    if v >= 65:
+        return '紧盯'
+    if v >= 40:
+        return '查岗'
+    if v >= 20:
+        return '起疑'
+    return '无察'
+
+
+def _parse_vigilance_state(memory_text, state=None):
+    txt_pos_match = re.search(r'^徐承邺位置：([^\n]+)', memory_text or '', re.M)
+    txt_position = txt_pos_match.group(1).strip() if txt_pos_match else '外地'
+    txt_targets = {}
     for m in re.finditer(
         r'^徐承邺_([^\n：:]+)[：:]\s*警惕\s*(\d+)\s*\|\s*发现\s*(\d+)(?:\s*\|\s*发现几率\s*(\d+))?(?:\s*\|\s*动因[：:]\s*([^\n|]+))?',
         memory_text or '', re.M,
     ):
         who = m.group(1).strip()
-        v, d = int(m.group(2)), int(m.group(3))
-        p = int(m.group(4)) if m.group(4) is not None else 0
-        reason = (m.group(5) or '').strip()[:48]
+        txt_targets[who] = {
+            'vigilance': int(m.group(2)),
+            'discovery': int(m.group(3)),
+            'prob': int(m.group(4)) if m.group(4) is not None else 0,
+            'reason': (m.group(5) or '').strip()[:48],
+        }
+
+    vig_src = (state or {}).get('vigilance') if isinstance((state or {}).get('vigilance'), dict) else None
+    position = txt_position
+    targets = {}
+    if vig_src:
+        raw_pos = str(vig_src.get('位置') or vig_src.get('position') or '').strip()
+        if raw_pos:
+            position = raw_pos
+        raw_t_dict = vig_src.get('目标') if isinstance(vig_src.get('目标'), dict) else None
+        raw_t_list = vig_src.get('targets') if isinstance(vig_src.get('targets'), list) else None
+        raw_t_map = vig_src.get('targets') if isinstance(vig_src.get('targets'), dict) else None
+        if raw_t_dict:
+            for who, info in raw_t_dict.items():
+                if not isinstance(info, dict):
+                    continue
+                v = _safe_int(info.get('警惕'), 0)
+                d = _safe_int(info.get('发现'), 0)
+                p = _safe_int(info.get('发现几率'), (txt_targets.get(who) or {}).get('prob', 0))
+                reason = str(info.get('动因') or info.get('reason') or '').strip()[:48]
+                targets[str(who).strip()] = {'vigilance': v, 'discovery': d, 'prob': p, 'reason': reason}
+        elif raw_t_list:
+            for info in raw_t_list:
+                if not isinstance(info, dict):
+                    continue
+                who = str(info.get('name') or info.get('target') or '').strip()
+                if not who:
+                    continue
+                v = _safe_int(info.get('vigilance', info.get('level')), 0)
+                d = _safe_int(info.get('discovery'), 0)
+                p = _safe_int(info.get('prob'), (txt_targets.get(who) or {}).get('prob', 0))
+                reason = str(info.get('reason') or info.get('动因') or '').strip()[:48]
+                targets[who] = {'vigilance': v, 'discovery': d, 'prob': p, 'reason': reason}
+        elif raw_t_map:
+            for who, info in raw_t_map.items():
+                if not isinstance(info, dict):
+                    continue
+                v = _safe_int(info.get('vigilance', info.get('level', info.get('警惕'))), 0)
+                d = _safe_int(info.get('discovery', info.get('发现')), 0)
+                p = _safe_int(info.get('prob', info.get('发现几率')), (txt_targets.get(who) or {}).get('prob', 0))
+                reason = str(info.get('reason') or info.get('动因') or '').strip()[:48]
+                targets[str(who).strip()] = {'vigilance': v, 'discovery': d, 'prob': p, 'reason': reason}
+    if not targets:
+        targets = txt_targets
+
+    max_vig = 0
+    max_disc = 0
+    max_prob = 0
+    details = []
+    details_qual = []
+    high_risk = []
+    for who, info in targets.items():
+        v, d, p = int(info['vigilance']), int(info['discovery']), int(info['prob'])
+        reason = str(info.get('reason') or '').strip()
         max_vig = max(max_vig, v)
         max_disc = max(max_disc, d)
         max_prob = max(max_prob, p)
-        targets[who] = {'vigilance': v, 'discovery': d, 'prob': p, 'reason': reason}
         if v >= 20 or d > 0:
             r_part = f'/{reason}' if reason else ''
-            details.append(f'{who}(警惕{v}/发现{d}{r_part})')
+            details.append(f'{who}:{v}(发现{d}{r_part})')
+            stage_lbl = _vigilance_stage_label_sc(v, d)
+            details_qual.append(f'{who}({stage_lbl}{r_part})')
         if p >= 70:
             high_risk.append(f'{who}(发现几率高危)')
     return {
@@ -593,6 +661,7 @@ def _parse_vigilance_state(memory_text):
         'max_discovery': max_disc,
         'max_prob': max_prob,
         'hot': details,
+        'hot_qual': details_qual,
         'high_risk': high_risk,
         'targets': targets,
     }
@@ -610,7 +679,7 @@ def _mentions_vigilance(extra_text=''):
 
 def _needs_vigilance_rules(state, memory_text='', extra_text=''):
     """Stable persistent-state gating for Zone 1 (protects Gemini 4 implicit KV cache from minor 0->5 jitter)."""
-    vig = _parse_vigilance_state(memory_text)
+    vig = _parse_vigilance_state(memory_text, state=state)
     if vig['position'] != '外地' or vig['max_vigilance'] >= 20 or vig['max_discovery'] > 0 or vig['max_prob'] >= 70:
         return True
     location = (state or {}).get('location', '')
@@ -1208,6 +1277,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
     mind_map = (state or {}).get('npc_mind') if isinstance((state or {}).get('npc_mind'), dict) else {}
 
     physical = _needs_intimate_turn(text,state=state)
+    vig_pre_sc = _parse_vigilance_state(memory_text, state=state)
+    vig_pos_norm_sc = '徐家主宅' if vig_pre_sc['position'] == '徐家住宅' else vig_pre_sc['position']
     notes = []
     biz = 0
     charm = 70
@@ -1617,7 +1688,10 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 _shame_tier_line = '长期羞耻防线：常规私密接触已几乎不生长期羞耻阻力，唯有公开视线、隔墙掩护或意外反差才会重新点燃灼热羞意'
             core_parts.append(_shame_tier_line)
             if adr_turns > 0:
-                core_parts.append('先前压力仍有余波，来源为'+save_store.ADRENALINE_SOURCE_LABELS.get(adr_src,'高压事件'))
+                if adr_src in ('vigilance_close_call', 'stealth_thrill'):
+                    core_parts.append('方才险险擦肩避过查岗或隔墙窥探，心跳仍擂鼓未平、掌心潮热，越怕被发现躯体反而越敏锐发软（激发转移余波）')
+                else:
+                    core_parts.append('先前压力仍有余波，来源为'+save_store.ADRENALINE_SOURCE_LABELS.get(adr_src,'高压事件'))
             if ac_sh_val >= 45:
                 if dep >= 60 and aff >= 45:
                     core_parts.append('此刻瞬时羞耻潮涌，非但未逼退理智，反而在禁忌、体面与刺激的剧烈对冲里燃起滚烫的背德反差快感')
@@ -2012,8 +2086,27 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 flags.append('此前身份已经揭穿，她已明确决定替志北掩护' if save_store.su_cover_confirmed(intel_state) else '此前身份已经揭穿，尚无有效掩护承诺')
             elif not remote and location == '徐家主宅' and (aff < 70 or shame > 80):
                 flags.append('顾及大房身份及主宅礼数')
+        # 三女主面向监视高压与同栋偷情的差异化官能指引（纯定性零数字，仅动态 Zone 2）
+        _loc_norm_h = '徐家主宅' if location == '徐家住宅' else location
+        _xu_same_bldg_h = bool(vig_pos_norm_sc in ('徐家主宅', '市中心顶层公寓') and vig_pos_norm_sc == _loc_norm_h)
+        _hv_info = (vig_pre_sc.get('targets') or {}).get(name) or {}
+        _hv_v = int(_hv_info.get('vigilance') or 0)
+        _hv_d = int(_hv_info.get('discovery') or 0)
+        if not remote:
+            if name == '苏婉青' and (_hv_v >= 40 or _xu_same_bldg_h or '徐承邺' in room_now):
+                if save_store.su_cover_confirmed(intel_state):
+                    flags.append('【双面共犯偷情张力】表面温婉端庄滴水不漏应付丈夫，关门或错身瞬间却被偷情背德感点燃、反而生出叛逆发烫的勾缠冲动')
+                else:
+                    flags.append('【婚戒查岗高压】丈夫疑云逼近令她反复摩挲无名指婚戒，既怕查岗撞破又在偷情紧张下呼吸发乱发软')
+            elif name == '沈知韫' and (
+                _hv_d >= 3 or _hv_v >= 45
+                or (_xu_same_bldg_h and priv_now in ('thin_wall', 'under_cover', 'locked_private') and (scene_on or desire >= 40))
+            ):
+                flags.append('【母子盲区击穿·窒息反差】察觉养子审视已逼近母子底线，人前愈发冷峻滴水不漏，门内独处却因怕败露与愧疚在你的紧逼下呼吸发紧、更易在强撑威仪中失守发软')
+            elif name == '徐念薇' and (_hv_v >= 40 or (_xu_same_bldg_h and priv_now in ('thin_wall', 'under_cover'))):
+                flags.append('【清醒把风·暗处发烫】惯用二姐名分冷静掐表圆场替你遮掩，偏偏越清醒越被一墙之隔的禁忌刺激烫红耳后与指尖')
         phys = ((state or {}).get('physiology') or {}).get(name) or {}
-        if not remote and name == '苏婉青' and priv_now != 'locked_private' and not ag_satiated_sc and ('徐承邺' in room_now or location == '徐家主宅'):
+        if not remote and name == '苏婉青' and priv_now != 'locked_private' and not ag_satiated_sc and ('徐承邺' in room_now or _xu_same_bldg_h or location == '徐家主宅'):
             if any(save_store.is_fluid_lock(b) and _safe_int(b.get('turns'), 0) >= 17 for b in char_buffs):
                 flags.append('体内仍带着未散尽的滚烫满胀余液却须强端大嫂体面周旋，极致的偷情背德反差令指尖与耳根阵阵发烫')
         if not remote and phys.get('pregnancy_stage') == 'confirmed':
@@ -2094,6 +2187,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if top_reason:
                 tgt_prefix = f'指向{top_target}·' if top_target else ''
                 x_mood += f'；近期心结：{tgt_prefix}{top_reason}'
+            if biz >= 80:
+                x_mood += '；宿主已具深局棋手/继承者资本底气，正面盘问可从容四两拨千斤反压气场'
             notes.append(f'徐承邺当轮态势：已抵达{place_label}且真实在场（{x_mood}；可合法对白与动作；按监视态势、礼貌掌控欲与信息差边界推演，严禁直呼数值）。')
             continue
         line = _compile_heroine_line(name, remote=False)
@@ -2122,7 +2217,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         if noise > 0:
             noise_warn_thr = 50 if any(int(lv or 0) >= 2 for lv in ih_map.values()) else 60
             risk_tag = '【高危：随时可能被门外/同席察觉】' if noise >= noise_warn_thr else '须压低呼吸与动静'
-            sp_parts.append(f'声响暴露压迫={noise}%({risk_tag})')
+            _loc_norm_sp = '徐家主宅' if location == '徐家住宅' else location
+            _xu_door_note = (
+                '；同栋门外正是徐承邺，隔墙声响极易引来当场敲门查问'
+                if (vig_pos_norm_sc in ('徐家主宅', '市中心顶层公寓') and vig_pos_norm_sc == _loc_norm_sp and '徐承邺' not in p_actors)
+                else ''
+            )
+            sp_parts.append(f'声响暴露压迫={noise}%({risk_tag}{_xu_door_note})')
         if ih_hot:
             sp_parts.append('仅箭头左侧人物知情，疑心不代表目击：' + '、'.join(ih_hot))
         notes.append('空间与私密态势：' + '；'.join(sp_parts) + '。')
@@ -2193,9 +2294,9 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         if rline:
             notes.append(rline)
 
-    vig = _parse_vigilance_state(memory_text)
+    vig = vig_pre_sc
     if vig['position'] != '外地' or vig['max_vigilance'] >= 20 or vig['max_discovery'] > 0 or vig['max_prob'] >= 70:
-        detail = '、'.join(vig['hot']) if vig['hot'] else '低警惕'
+        detail = '、'.join(vig.get('hot_qual') or vig['hot']) if (vig.get('hot_qual') or vig['hot']) else '低警惕'
         risk_clause = ''
         if vig['max_prob'] >= 70:
             risk_targets = '、'.join(vig['high_risk']) if vig['high_risk'] else '在场目标'
@@ -2204,8 +2305,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         szy_d = (vig['targets'].get('沈知韫') or {}).get('discovery', 0)
         blind_clause = ''
         if 0 < szy_v < 45 and szy_d < 3:
-            blind_clause = '；徐承邺对母亲存在伦理盲区（警惕<45只疑志北讨好母亲争家业，不疑母子私情）'
-        notes.append(f'监视态势：徐承邺位置={vig["position"]}，关注={detail}{risk_clause}{blind_clause}（未实际目击/来电/第三方外传前不凭数值凭空造实锤）。')
+            blind_clause = '；徐承邺对母亲存在伦理盲区（仅疑志北讨好母亲争家业，不疑母子私情）'
+        notes.append(f'监视态势：徐承邺位置={vig["position"]}，关注={detail}{risk_clause}{blind_clause}（未实际目击/来电/第三方外传前不凭数值凭空造实锤，严禁口播数值）。')
     else:
         low_reasons = [
             f'{tname}({tinfo.get("reason")})'
@@ -5553,6 +5654,44 @@ def build_host_gate_hint(state):
     }
 
 
+def build_vigilance_gate_hint(state, memory_text=''):
+    """按纯中文零数字段向 Stage 2 提供徐承邺监视矩阵闸门提示（仅进动态 user_context，静态 +0）。"""
+    vig = _parse_vigilance_state(memory_text, state=state)
+    loc = str((state or {}).get('location') or '').strip()
+    loc_norm = '徐家主宅' if loc == '徐家住宅' else loc
+    pos_norm = '徐家主宅' if vig['position'] == '徐家住宅' else vig['position']
+    cast_set = set((state or {}).get('cast') or ())
+    intl = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
+    intel = (state or {}).get('intel') if isinstance((state or {}).get('intel'), dict) else {}
+    if '徐承邺' in cast_set:
+        xu_seg = '同场对峙'
+    elif pos_norm in ('徐家主宅', '市中心顶层公寓') and pos_norm == loc_norm:
+        xu_seg = '同栋在宅' if pos_norm == '徐家主宅' else '同栋在公寓'
+    elif pos_norm != '外地':
+        xu_seg = f'在{pos_norm}'
+    else:
+        xu_seg = '外地'
+    witness_seg = '可用(须同室或闯门实见)' if xu_seg != '外地' else '禁(外地)'
+    su_seg = '已反水掩护' if save_store.su_cover_confirmed(intel) else '未反水(可报眼线)'
+    szy_info = (vig.get('targets') or {}).get('沈知韫') or {}
+    szy_blind = '盲区已破(疑私情)' if (int(szy_info.get('discovery') or 0) >= 3 or int(szy_info.get('vigilance') or 0) >= 45) else '伦理盲区(仅疑家业)'
+    locked_tgts = [
+        who for who, info in (vig.get('targets') or {}).items()
+        if isinstance(info, dict) and int(info.get('discovery') or 0) >= 3
+    ]
+    out = {
+        '徐承邺': xu_seg,
+        '可打目击': witness_seg,
+        '苏婉青反水': su_seg,
+        '沈知韫盲区': szy_blind,
+    }
+    if locked_tgts:
+        out['已目击锁定'] = locked_tgts
+    if bool(intl.get('scene_active')) or vig['max_vigilance'] >= 40 or xu_seg != '外地':
+        out['查岗窗'] = '高危亲密遇承邺来电/敲门实证可报SHAME_08或DEPRAVITY_02'
+    return out
+
+
 def build_settlement_spec(root, state, projection, text, selected, resolved_op, intent_evidence,
                           preview_cost, runtime, memory_text, resolution_policy, output_contract,
                           operation_context, required_sources=(), intel_catalog=None, director_roll=None,
@@ -5724,7 +5863,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     })
 
     # Compact handoff context: vigilance position/hot targets, active cast buffs, prev turn brief
-    vig_s2 = _parse_vigilance_state(memory_text)
+    vig_s2 = _parse_vigilance_state(memory_text, state=state)
     vig_pub_s2 = (state or {}).get('vigilance') if isinstance((state or {}).get('vigilance'), dict) else {}
     vig_pos_s2 = str(vig_pub_s2.get('position') or vig_s2.get('position') or '外地')
     vig_brief_s2 = {'xu_position': vig_pos_s2}
@@ -5828,8 +5967,11 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
     if _gate_mode == 'on' or (_gate_mode == 'ab' and _gate_round % 2 == 1):
         _gate_hint = build_gate_hint(state, cast_s2, runtime=runtime)
         _host_gh = build_host_gate_hint(state)
+        _vig_gh = build_vigilance_gate_hint(state, memory_text)
         if _host_gh:
             user_context['host_gate_hint'] = _host_gh
+        if _vig_gh:
+            user_context['vigilance_gate_hint'] = _vig_gh
         if _gate_hint:
             user_context['gate_hint'] = _gate_hint
             user_context['gate_hint_note'] = (

@@ -4851,6 +4851,242 @@
       "seed_to_add": null,
       "requires_seed": null,
       "objective_event": "徐念薇本想借冷冽反问抢回话语主导，却被你丝毫不退的灼热视线与贴近半寸的低沉调侃锁死节奏；她话音罕见地卡在喉间半拍，握着炭笔的纤指微颤发白，清冷眼尾泛起一抹压不住的窘迫潮红。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SHEN-VIG45-BLINDSPOT-CRACK",
+      "title": "盲区裂隙 · 门内屏息",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "door_visit",
+      "motif": "vigilance_taboo",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 45,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 55,
+      "max_shame": 75,
+      "min_desire": 15,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "沈知韫刚搁下徐承邺语气异常探底的来电，眉峰冷意未散却意识到养子的审视已不再只盯着家业——她下意识反手合拢门扉，肩背在逼仄静谧里微绷，被你步步压近时平日从容的嗓音罕见漏出一丝窒息微哑。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SHEN-VIG65-DOOR-HUSH",
+      "title": "一墙之隔 · 沉香失守",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "door_visit",
+      "motif": "vigilance_taboo",
+      "locations": [
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 65,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 60,
+      "max_shame": 65,
+      "min_desire": 25,
+      "min_depravity": 25,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 14,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "门廊外忽地传来管家低声回话与徐承邺随时折返主宅的风声，沈知韫指尖攥紧门把却被你自背后贴近锁进门后死角——她不敢发出半点声响，端庄领口下起伏急促、耳后烫红得几乎要烧穿强端着的冷艳体面。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-XNW-VIG40-STUDIO-COVER",
+      "title": "掐表圆场 · 指尖微烫",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "conversation_twist",
+      "motif": "vigilance_taboo",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 40,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 50,
+      "max_shame": 80,
+      "min_desire": 15,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "徐念薇手机跳出徐承邺不动声色打听你近况的消息；她面色冷静地替你编了句滴水不漏的画展借口发回去，挂屏瞬间却在发现你正贴身盯着她发红的耳后时呼吸微乱、抓着画笔的指节轻颤发白。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-XNW-VIG65-WALL-BREATH",
+      "title": "廊外脚步 · 暗角贴身",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "door_visit",
+      "motif": "vigilance_taboo",
+      "locations": [
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 65,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 55,
+      "max_shame": 65,
+      "min_desire": 25,
+      "min_depravity": 20,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 14,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "二楼回廊骤然响起朝这边走近的沉稳脚步声，徐念薇本能将你拽进遮帘后的狭窄阴影里屏息躲避——两人胸口几乎零距离相贴，她清冷黑眸越是强装镇定，脖颈与微凉指尖泄露出的滚烫颤意就越刺眼。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SU-VIG40-RING-CALL",
+      "title": "婚戒压声 · 隔线娇怯",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "phone_msg",
+      "motif": "vigilance_taboo",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 40,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 50,
+      "max_shame": 80,
+      "min_desire": 20,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "茶几上的手机在敏感时刻骤然响起徐承邺的查岗语音，苏婉青无名指上的婚戒冰凉抵在皮肤上，她慌乱划开接听、一边咬紧下唇用温婉嗓音报备家常，一边躲不开你近在咫尺的滚烫视线与试探。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SU-VIG65-DEFECT-TEASE",
+      "title": "紧盯反水 · 挂断即燃",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "phone_msg",
+      "motif": "vigilance_taboo",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 65,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 65,
+      "max_shame": 55,
+      "min_desire": 30,
+      "min_depravity": 40,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 26,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "面对徐承邺愈发急迫的连环查岗，苏婉青反倒彻底抛开了从前的惊惶——她用最柔婉滴水不漏的语调稳住丈夫后指尖轻点挂断，转身抬眸时眼尾泛着羞耻又上瘾的水光，主动凑近你身前压低滚烫气音。"
+    },
+    {
+      "id": "BEAT-T3-BIZ-CHENGYE-VIG80-CONFRONT",
+      "title": "深局反压 · 养兄吃瘪",
+      "tier": "tier3",
+      "category": "high_tension",
+      "channel": "third_party",
+      "motif": "biz_counter",
+      "locations": [
+        "徐家主宅",
+        "市中心顶层公寓"
+      ],
+      "required_cast": [],
+      "time_slots": [
+        "any"
+      ],
+      "min_vigilance": 80,
+      "min_biz": 80,
+      "min_charm": 0,
+      "min_affection": 0,
+      "max_shame": 100,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 14,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "徐承邺借机抛出一连串明里暗里的家宅与财务盘问试图借势压场，却撞上你早已摸透外埠并购软肋的从容反诘——几句点到即止的资本暗语反把他的咄咄逼人堵回喉间，在场女主的视线不由自主落在你沉稳掌控的侧脸上。"
     }
   ],
   "catalyst_types": [

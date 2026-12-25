@@ -4597,7 +4597,7 @@ def process_shame_system(shame_events, memory_file, *, privacy='open_public', ho
     return computed_shame_changes
 
 
-def process_depravity_system(depravity_events, memory_file, *, unlocked_caps=None, caps_out=None, calc_notes_out=None, unlocked_transitions_out=None):
+def process_depravity_system(depravity_events, memory_file, *, unlocked_caps=None, caps_out=None, calc_notes_out=None, unlocked_transitions_out=None, high_vig_targets=None):
     """
     语义化规则包：堕落系统后台自动化物理计算引擎
     处理堕落值的常规增加，并严格执行 30/60/90 阶梯锁死机制与持久化解锁上限。
@@ -4624,6 +4624,7 @@ def process_depravity_system(depravity_events, memory_file, *, unlocked_caps=Non
         persisted_caps = {k: int(v) for k, v in unlocked_caps.items() if isinstance(v, (int, float, str))}
         
     computed_changes = {}
+    high_vig_set = {h for h in (high_vig_targets or ()) if h in save_store.HEROINES}
     
     for char_name, tags in depravity_events.items() if depravity_events else []:
         if not tags or not isinstance(tags, list) or char_name == "徐承邺":
@@ -4637,13 +4638,18 @@ def process_depravity_system(depravity_events, memory_file, *, unlocked_caps=Non
         base_delta = 0
         saved_cap = int(persisted_caps.get(char_name, 30) or 30)
         unlock_delta = 0
+        has_risk_complicit = False
         
         for tag in tags:
             if tag == _event_tag('DEPRAVITY_01'): base_delta += _event_param('DEPRAVITY_01', 'base_delta_01')
             elif tag == _event_tag('DEPRAVITY_02'): base_delta += _event_param('DEPRAVITY_02', 'base_delta_01')
             elif tag == _event_tag('DEPRAVITY_03'): base_delta += _event_param('DEPRAVITY_03', 'base_delta_01')
-            elif tag == _event_tag('DEPRAVITY_07'): base_delta += _event_param('DEPRAVITY_07', 'base_delta_01')
-            elif tag == _event_tag('DEPRAVITY_08'): base_delta += _event_param('DEPRAVITY_08', 'base_delta_01')
+            elif tag == _event_tag('DEPRAVITY_07'):
+                base_delta += _event_param('DEPRAVITY_07', 'base_delta_01')
+                has_risk_complicit = True
+            elif tag == _event_tag('DEPRAVITY_08'):
+                base_delta += _event_param('DEPRAVITY_08', 'base_delta_01')
+                has_risk_complicit = True
             elif tag == _event_tag('DEPRAVITY_09'): base_delta += _event_param('DEPRAVITY_09', 'base_delta_01')
             elif tag == _event_tag('DEPRAVITY_10'): base_delta += _event_param('DEPRAVITY_10', 'base_delta_01')
             elif tag == _event_tag('DEPRAVITY_04') and saved_cap == _event_param('DEPRAVITY_04', 'unlocked_threshold_02'):
@@ -4652,6 +4658,14 @@ def process_depravity_system(depravity_events, memory_file, *, unlocked_caps=Non
                 unlock_delta = _event_param('DEPRAVITY_05', 'base_delta_01')
             elif tag == _event_tag('DEPRAVITY_06') and saved_cap == _event_param('DEPRAVITY_06', 'unlocked_threshold_02'):
                 unlock_delta = _event_param('DEPRAVITY_06', 'base_delta_01')
+
+        if has_risk_complicit and char_name in high_vig_set:
+            base_delta += 1
+            _append_calc_note(
+                calc_notes_out, 'depravity', char_name,
+                f'{char_name} 高危监视环境下越界失守/共谋：禁忌风险堕落额外 +1（仍受阶梯锁钳制）',
+                'positive',
+            )
 
         cap = saved_cap
         new_dep = current_dep + base_delta
@@ -7061,11 +7075,13 @@ def _apply_vigilance_tags(
     host_skills=None,
     heroine_passives=None,
     stealth_cover_buff=0,
+    stealth_blindspot_map=None,
     mental_focus_buff=False,
     heroine_affs=None,
     resentment_map=None,
     su_85_unlocked=False,
     calc_notes_out=None,
+    trace_bonus_applied_out=None,
 ):
     """按语义标签、人物敏感度、感知渠道门禁与商战反制结算警惕/发现程度；目击(发现>=3)后警惕下限锁定、降警惕标签无效。"""
     xcy_abroad = vig.get("位置", "外地") in ("", "外地") and ("徐承邺" not in (active_cast or ()))
@@ -7078,11 +7094,10 @@ def _apply_vigilance_tags(
     cover_bonus_used = set()
     counter_intel = int(host_biz or 0) >= 80
     h_skills_vig = set(host_skills or ())
-    h_pas_map = heroine_passives if isinstance(heroine_passives, dict) else {}
-    sb_lv = max(0, min(2, int(stealth_cover_buff or 0)))
-    sb_mult = 0.50 if sb_lv >= 2 else (0.75 if sb_lv == 1 else 1.0)
+    _ = heroine_passives  # 保留兼容形参：非目击警惕折扣专属 stealth_cover 与隐匿 Buff，不由被动 Lv.4 免费赠送
+    sb_host_lv = max(0, min(2, int(stealth_cover_buff or 0)))
+    sb_actor_map = stealth_blindspot_map if isinstance(stealth_blindspot_map, dict) else {}
     mental_vig_mult = 0.85 if mental_focus_buff else 1.0
-    stealth_total_mult = max(0.35, (0.75 if 'stealth_cover' in h_skills_vig else 1.0) * sb_mult * mental_vig_mult)
     lev_suppress_budget = (14 if bool({'biz_mastery', 'biz_leverage_plus'} & h_skills_vig) else 10) if leverage_active else 0
     direct_gains = {}
     heroine_spill_sources = []
@@ -7098,6 +7113,10 @@ def _apply_vigilance_tags(
         before_v = t["警惕"]
         turn_pos_gain = 0
         pos_reason_fallback = ""
+        base_reduce_budget = 15
+        t_sb_lv = max(sb_host_lv, max(0, min(2, int(sb_actor_map.get(target, 0) or 0))))
+        t_sb_mult = 0.50 if t_sb_lv >= 2 else (0.75 if t_sb_lv == 1 else 1.0)
+        stealth_total_mult = max(0.35, (0.75 if 'stealth_cover' in h_skills_vig else 1.0) * t_sb_mult * mental_vig_mult)
 
         for tag in tags:
             block_reason = _vigilance_tag_block_reason(
@@ -7125,14 +7144,18 @@ def _apply_vigilance_tags(
             elif tag == _event_tag('VIGILANCE_03'):
                 base = _event_param('VIGILANCE_03', 't_01')
                 add = max(1, int(round(base * mult * stealth_total_mult)))
-                if sb_lv > 0:
-                    _append_calc_note(calc_notes_out, 'stealth', target, f'{target} 隐匿法则(L{sb_lv})遮掩：异常行迹警惕增幅压制', 'positive')
+                if t_sb_lv > 0:
+                    _append_calc_note(calc_notes_out, 'stealth', target, f'{target} 隐匿法则(L{t_sb_lv})遮掩：异常行迹警惕增幅压制', 'positive')
+                if mental_focus_buff:
+                    _append_calc_note(calc_notes_out, 'mental', target, f'{target} 心智稳场生效：异常行迹警惕增幅压制', 'positive')
                 visible_traces_t = [
                     tr for tr in (traces_map.get(target) if isinstance(traces_map.get(target), list) else [])
                     if isinstance(tr, dict) and tr.get('visible', True) is not False and tr.get('kind')!='湿润水痕'
                 ]
                 if visible_traces_t:
                     add += VIGILANCE_TRACE_BONUS
+                    if isinstance(trace_bonus_applied_out, set):
+                        trace_bonus_applied_out.add(target)
                     print(f" 🔎 [监视矩阵] {target} 身上/现场仍有外露未清理痕迹，异常行迹额外兑现 +{VIGILANCE_TRACE_BONUS} 警惕。")
                 if counter_intel and add > 1:
                     ci_cut = max(1, int(round(add * 0.15)))
@@ -7151,8 +7174,10 @@ def _apply_vigilance_tags(
             elif tag == _event_tag('VIGILANCE_04'):
                 base = _event_param('VIGILANCE_04', 't_01')
                 add = max(1, int(round(base * mult * stealth_total_mult)))
-                if sb_lv > 0:
-                    _append_calc_note(calc_notes_out, 'stealth', target, f'{target} 隐匿法则(L{sb_lv})遮掩：眼线汇报警惕增幅压制', 'positive')
+                if t_sb_lv > 0:
+                    _append_calc_note(calc_notes_out, 'stealth', target, f'{target} 隐匿法则(L{t_sb_lv})遮掩：眼线汇报警惕增幅压制', 'positive')
+                if mental_focus_buff:
+                    _append_calc_note(calc_notes_out, 'mental', target, f'{target} 心智稳场生效：眼线汇报警惕增幅压制', 'positive')
                 if counter_intel and add > 1:
                     ci_cut = max(1, int(round(add * 0.15)))
                     add = max(1, add - ci_cut)
@@ -7168,17 +7193,25 @@ def _apply_vigilance_tags(
                     turn_pos_gain += add
                     pos_reason_fallback = pos_reason_fallback or "收到眼线汇报"
             elif tag == _event_tag('VIGILANCE_05'):
-                if not locked:
-                    t["警惕"] -= _event_param('VIGILANCE_05', 't_01')
+                if not locked and base_reduce_budget > 0:
+                    drop = min(base_reduce_budget, int(_event_param('VIGILANCE_05', 't_01')))
+                    t["警惕"] -= drop
+                    base_reduce_budget -= drop
             elif tag == _event_tag('VIGILANCE_06'):
-                if not locked:
-                    t["警惕"] -= _event_param('VIGILANCE_06', 't_01')
+                if not locked and base_reduce_budget > 0:
+                    drop = min(base_reduce_budget, int(_event_param('VIGILANCE_06', 't_01')))
+                    t["警惕"] -= drop
+                    base_reduce_budget -= drop
             elif tag == _event_tag('VIGILANCE_07'):
-                if not locked:
-                    t["警惕"] -= _event_param('VIGILANCE_07', 't_01')
+                if not locked and base_reduce_budget > 0:
+                    drop = min(base_reduce_budget, int(_event_param('VIGILANCE_07', 't_01')))
+                    t["警惕"] -= drop
+                    base_reduce_budget -= drop
             elif tag in (_event_tag('VIGILANCE_08'), _event_tag('VIGILANCE_09')):
-                if not locked:
-                    t["警惕"] -= _event_param('VIGILANCE_08', 't_01')
+                if not locked and base_reduce_budget > 0:
+                    drop = min(base_reduce_budget, int(_event_param('VIGILANCE_08', 't_01')))
+                    t["警惕"] -= drop
+                    base_reduce_budget -= drop
             elif tag == _event_tag('VIGILANCE_10'):
                 pass  # 时间衰减由后端每回合统一执行
 
@@ -7266,6 +7299,7 @@ def process_vigilance_system(
     roll_home=True,
     active_cast=None,
     ds_events=None,
+    depravity_events=None,
     event_evidences=None,
     scene_prose="",
     scene_privacy="",
@@ -7278,23 +7312,40 @@ def process_vigilance_system(
     host_skills=None,
     heroine_passives=None,
     stealth_cover_buff=0,
+    stealth_blindspot_map=None,
     mental_focus_buff=False,
     heroine_affs=None,
     resentment_map=None,
     su_85_unlocked=False,
+    wager_verdicts=None,
+    vigilance_state=None,
+    trace_bonus_applied_out=None,
     calc_notes_out=None,
 ):
     """
     徐承邺监视矩阵全自动结算：
-    感知渠道门禁 / 分人物敏感度与伦理盲区 / 商战反制与杠杆压制 / 30% 养弟连带 / 分人物时间衰减 /
-    五阶分人物回返掷骰（苏婉青40起15%·沈/徐50起10%·65起30~40%·85起65%）/ 发现几率。
-    每回合常驻执行（即使 AI 未打标签也走时间衰减与回返判定）。
+    权威 JSON 优先读源 / 感知渠道门禁 / 分人物敏感度与伦理盲区 / 隐匿心智与商战杠杆反制 /
+    天平高警戒周旋回写 / 死亡查岗抗拒&沉沦对称回落 / 30% 养弟连带 / 分人物时间衰减 /
+    五阶分人物回返掷骰 / 发现几率。
     """
     if not os.path.exists(memory_file):
         return {}
     with open(memory_file, "r", encoding="utf-8") as f:
         content = f.read()
-    vig = _parse_vigilance_block(content)
+    vig = None
+    if isinstance(vigilance_state, dict) and isinstance(vigilance_state.get("目标"), dict):
+        vig = copy.deepcopy(vigilance_state)
+    if not vig:
+        vig = _parse_vigilance_block(content)
+    if not vig:
+        stage_root = os.path.dirname(os.path.dirname(os.path.abspath(memory_file)))
+        if os.path.isfile(os.path.join(stage_root, save_store.SAVE_STATE_PATH)):
+            try:
+                st_v, _, _ = save_store.load_bundle(stage_root, sync_txt_drift=False)
+                if isinstance(st_v.get('vigilance'), dict) and isinstance(st_v['vigilance'].get('目标'), dict):
+                    vig = copy.deepcopy(st_v['vigilance'])
+            except Exception:
+                vig = None
     if not vig:
         return {}
 
@@ -7314,18 +7365,60 @@ def process_vigilance_system(
         host_skills=host_skills,
         heroine_passives=heroine_passives,
         stealth_cover_buff=stealth_cover_buff,
+        stealth_blindspot_map=stealth_blindspot_map,
         mental_focus_buff=mental_focus_buff,
         heroine_affs=heroine_affs,
         resentment_map=resentment_map,
         su_85_unlocked=su_85_unlocked,
         calc_notes_out=calc_notes_out,
+        trace_bonus_applied_out=trace_bonus_applied_out,
     )
 
-    # 死亡查岗衔接：查岗未抓实锤 → 该次越界目标警惕 -10（虚惊回落）
+    # 死亡查岗衔接：抗拒期(SHAME_08) -10、沉沦期(DEPRAVITY_02) -8（未目击锁定且同目标不叠扣）
+    checkin_recoil_done = set()
     for target, tags in (shame_events or {}).items():
         if target in vig["目标"] and isinstance(tags, list) and _event_tag('SHAME_08') in tags:
             if vig["目标"][target]["发现"] < _event_param('SHAME_08', 'vig_target_02'):
                 vig["目标"][target]["警惕"] = max(_event_param('SHAME_08', 'vig_target_03'), vig["目标"][target]["警惕"] - _event_param('SHAME_08', 'vig_target_04'))
+                checkin_recoil_done.add(target)
+    for target, tags in (depravity_events or {}).items():
+        if target in vig["目标"] and target not in checkin_recoil_done and isinstance(tags, list) and _event_tag('DEPRAVITY_02') in tags:
+            if vig["目标"][target]["发现"] < 3:
+                before_d2 = vig["目标"][target]["警惕"]
+                vig["目标"][target]["警惕"] = max(0, before_d2 - 8)
+                if vig["目标"][target]["警惕"] < before_d2:
+                    _append_calc_note(calc_notes_out, 'vigilance', target, f'{target} 沉沦期查岗惊险蒙混：警惕 -{before_d2 - vig["目标"][target]["警惕"]}', 'positive')
+
+    # 天平前置押注 vigilance_evade 裁决回写（大胜 -8；反噬仅在同场/同栋或有现实渠道时 +6，严守感知铁律）
+    wv_list_vig = []
+    if isinstance(wager_verdicts, dict):
+        wv_list_vig = [wager_verdicts]
+    elif isinstance(wager_verdicts, (list, tuple)):
+        wv_list_vig = [w for w in wager_verdicts if isinstance(w, dict)]
+    if wv_list_vig:
+        xcy_abroad_wv = vig.get("位置", "外地") in ("", "外地") and ("徐承邺" not in (active_cast or ()))
+        ev_blob_wv = " ".join(str(v) for v in (event_evidences or {}).values()) if isinstance(event_evidences, dict) else ""
+        has_chan_wv = (not xcy_abroad_wv) or _has_external_vigilance_channel(ev_blob_wv or scene_prose, scene_prose, scene_privacy)
+        for wv in wv_list_vig:
+            if str(wv.get('primary') or '').strip() != 'vigilance_evade':
+                continue
+            w_out = str(wv.get('outcome') or '').strip()
+            w_tgt = str(wv.get('target') or '').strip()
+            if w_tgt not in vig["目标"]:
+                w_tgt = max(vig["目标"].keys(), key=lambda n: int(vig["目标"][n].get("警惕", 0) or 0))
+            wt = vig["目标"][w_tgt]
+            if w_out == 'crit_success' and wt["发现"] < 3 and wt["警惕"] > 0:
+                before_wv = wt["警惕"]
+                wt["警惕"] = max(0, before_wv - 8)
+                _append_calc_note(calc_notes_out, 'vigilance', w_tgt, f'{w_tgt} 天平高警戒周旋大胜：警惕 -{before_wv - wt["警惕"]}', 'positive')
+            elif w_out == 'rebound' and has_chan_wv:
+                before_wv = wt["警惕"]
+                wt["警惕"] = min(100, before_wv + 6)
+                if wt["发现"] == 0 and wt["警惕"] >= 20:
+                    wt["发现"] = 1
+                if not wt.get("动因"):
+                    wt["动因"] = "查岗周旋露怯"
+                _append_calc_note(calc_notes_out, 'vigilance', w_tgt, f'{w_tgt} 天平高警戒周旋反噬露怯：警惕 +{wt["警惕"] - before_wv}', 'warn')
 
     # 分人物时间衰减：苏婉青 -1.5/h、沈知韫/徐志北 -2/h、徐念薇 -3/h；目击锁定目标不衰减
     hours = 1 if elapsed_hours is None else max(0, int(elapsed_hours))
@@ -7379,6 +7472,115 @@ def process_vigilance_system(
         summary[f"徐承邺_{name}"] = f"警惕 {t['警惕']} | 发现 {t['发现']} | 发现几率 {t['发现几率']}"
     print(f" [监视矩阵] 徐承邺回返判定：概率 {prob:.0%} → 位置 {vig['位置']} · {summary}")
     return summary
+
+
+def reconcile_post_intimate_vigilance(
+    state,
+    intimate_meta,
+    events,
+    *,
+    location='',
+    privacy='open_public',
+    present_actors=None,
+    already_trace_bonus_targets=None,
+    stealth_flags=None,
+    host_skills=None,
+    calc_notes_out=None,
+):
+    """Post-intimate reconciliation: same-turn trace bonus parity, same-building noise_risk, fluid_lock & high-risk device exposure."""
+    if not isinstance(state, dict) or not isinstance(state.get('vigilance'), dict):
+        return False
+    vig = state['vigilance']
+    targets_map = vig.get('目标') if isinstance(vig.get('目标'), dict) else {}
+    if not targets_map:
+        return False
+    intl = state.get('intimate') if isinstance(state.get('intimate'), dict) else {}
+    traces_now = intl.get('traces') if isinstance(intl.get('traces'), dict) else {}
+    vig_ev = (events or {}).get('vigilance_events') if isinstance(events, dict) else {}
+    v03_tag = _event_tag('VIGILANCE_03')
+    done_tr = set(already_trace_bonus_targets or ())
+    changed = False
+
+    # 1. 同拍新留痕补齐：当轮合法触发异常行迹且因时序差尚未计入留痕加分时，若本拍新添可见留痕则补足 +3
+    for tgt, ttags in (vig_ev or {}).items():
+        if tgt not in targets_map or tgt in done_tr or not isinstance(ttags, list) or v03_tag not in ttags:
+            continue
+        vis_tr = [
+            tr for tr in (traces_now.get(tgt) or ())
+            if isinstance(tr, dict) and tr.get('visible', True) is not False and tr.get('kind') != '湿润水痕'
+        ]
+        if vis_tr:
+            t_slot = targets_map[tgt]
+            before_v = int(t_slot.get('警惕', 0) or 0)
+            t_slot['警惕'] = min(100, before_v + VIGILANCE_TRACE_BONUS)
+            if t_slot['警惕'] > before_v:
+                changed = True
+                _append_calc_note(calc_notes_out, 'vigilance', tgt, f'{tgt} 本轮新留可见痕迹被外传：警惕额外 +{t_slot["警惕"] - before_v}', 'warn')
+
+    # 2. 同栋严格感知闭环：仅当徐承邺本轮位置与当前舞台同栋（主宅/公寓）时，隔墙声响/满胀体液锁/高危装置才施加暴露压迫
+    raw_pos = str(vig.get('位置') or '外地').strip()
+    vig_loc = '徐家主宅' if raw_pos == '徐家住宅' else raw_pos
+    cur_loc = '徐家主宅' if str(location or '').strip() == '徐家住宅' else str(location or '').strip()
+    if vig_loc in ('徐家主宅', '市中心顶层公寓') and vig_loc == cur_loc:
+        eff_priv = str(privacy or intl.get('privacy') or 'open_public')
+        noise_val = int(intl.get('noise_risk') or 0)
+        room_h = [h for h in (present_actors or ()) if h in save_store.HEROINES and h in targets_map]
+        sflags = stealth_flags if isinstance(stealth_flags, dict) else {}
+        h_skills_r = set(host_skills or ((state.get('mechanics') or {}).get('host_skills') or ()))
+
+        if eff_priv in ('thin_wall', 'under_cover') and noise_val >= 60:
+            prob_add = 25 if noise_val >= 80 else 15
+            for who in (*room_h, '徐志北'):
+                if who in targets_map:
+                    old_p = int(targets_map[who].get('发现几率', 0) or 0)
+                    new_p = min(100, old_p + prob_add)
+                    if new_p != old_p:
+                        targets_map[who]['发现几率'] = new_p
+                        changed = True
+            if noise_val >= 80:
+                host_sb = int(sflags.get('host_blindspot', 0) or 0)
+                act_sb = sflags.get('blindspot_levels') if isinstance(sflags.get('blindspot_levels'), dict) else {}
+                for who in (room_h or ['徐志北']):
+                    if who not in targets_map:
+                        continue
+                    if isinstance((vig_ev or {}).get(who), list) and v03_tag in vig_ev[who]:
+                        continue
+                    t_sb = max(host_sb, int(act_sb.get(who, 0) or 0))
+                    t_mult = max(0.35, (0.75 if 'stealth_cover' in h_skills_r else 1.0) * (0.50 if t_sb >= 2 else (0.75 if t_sb == 1 else 1.0)))
+                    noise_vig_add = max(1, int(round(4 * t_mult)))
+                    before_nv = int(targets_map[who].get('警惕', 0) or 0)
+                    targets_map[who]['警惕'] = min(100, before_nv + noise_vig_add)
+                    if targets_map[who]['发现'] == 0 and targets_map[who]['警惕'] >= 20:
+                        targets_map[who]['发现'] = 1
+                    if not targets_map[who].get('动因'):
+                        targets_map[who]['动因'] = '隔墙异响惊动'
+                    if targets_map[who]['警惕'] > before_nv:
+                        changed = True
+                        _append_calc_note(calc_notes_out, 'vigilance', who, f'{who} 同栋隔墙声响爆表惊动徐承邺：警惕 +{targets_map[who]["警惕"] - before_nv}', 'warn')
+
+        # 带液满胀在徐承邺同栋且非完全反锁密室时推高暗箱发现几率
+        if eff_priv in ('open_public', 'semi_open', 'thin_wall'):
+            buffs_actors = ((state.get('buffs') or {}).get('actors') or {})
+            for h in room_h:
+                fl_t = max((int(b.get('turns') or 0) for b in (buffs_actors.get(h) or ()) if save_store.is_fluid_lock(b)), default=0)
+                if fl_t >= 17:
+                    old_p = int(targets_map[h].get('发现几率', 0) or 0)
+                    new_p = min(100, old_p + 10)
+                    if new_p != old_p:
+                        targets_map[h]['发现几率'] = new_p
+                        changed = True
+
+        # 同栋存在高危暴露装置时推高徐志北暗箱发现几率
+        hi_devs = (intimate_meta or {}).get('high_risk_devices') if isinstance(intimate_meta, dict) else []
+        if any(isinstance(d, dict) and str(d.get('location') or '') == cur_loc for d in (hi_devs or ())):
+            if '徐志北' in targets_map:
+                old_p = int(targets_map['徐志北'].get('发现几率', 0) or 0)
+                new_p = min(100, old_p + 10)
+                if new_p != old_p:
+                    targets_map['徐志北']['发现几率'] = new_p
+                    changed = True
+
+    return changed
 
 
 # ============ 任务系统：AI生成属性型任务 · 后端判定 · 串行单任务 ============
@@ -9494,10 +9696,22 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             _h.write(content)
 
     if norm_events['depravity_events']:
+        vig_st_dep = state.get('vigilance') if isinstance(state.get('vigilance'), dict) else {}
+        vig_pos_dep = str(vig_st_dep.get('位置') or '外地').strip()
+        vig_pos_dep = '徐家主宅' if vig_pos_dep == '徐家住宅' else vig_pos_dep
+        ploc_dep = str(((state.get('presence') or {}).get('徐志北') or {}).get('location') or '').strip()
+        ploc_dep = '徐家主宅' if ploc_dep == '徐家住宅' else ploc_dep
+        xu_same_bldg_dep = bool(vig_pos_dep in ('徐家主宅', '市中心顶层公寓') and vig_pos_dep == ploc_dep)
+        vig_tgts_dep = vig_st_dep.get('目标') if isinstance(vig_st_dep.get('目标'), dict) else {}
+        high_vig_dep_targets = {
+            h for h in save_store.HEROINES
+            if xu_same_bldg_dep or int(((vig_tgts_dep.get(h) or {}).get('警惕')) or 0) >= 40
+        }
         dep_updates = process_depravity_system(
             norm_events['depravity_events'], MEMORY_FILE,
             unlocked_caps=state['mechanics'].get('depravity_unlocked_caps'),
             caps_out=dep_caps_out,
+            high_vig_targets=high_vig_dep_targets,
             calc_notes_out=calc_notes,
             unlocked_transitions_out=dep_unlock_trans_out,
         )
@@ -11580,6 +11794,11 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         host_panel['经验值'] = int(host_panel.get('经验值', 0) or 0) + econ_exp_bonus
 
     # 6. 隔墙/同席潜行声响暴露风险与同栋楼女主疑心联动
+    wv_list_ctrl = []
+    if isinstance(wager_verdicts, dict):
+        wv_list_ctrl = [wager_verdicts]
+    elif isinstance(wager_verdicts, (list, tuple)):
+        wv_list_ctrl = [w for w in wager_verdicts if isinstance(w, dict)]
     stealth_alert = False
     stealth_flags_noise = collect_stealth_buff_flags(
         dict(state,buffs=beat_buffs) if beat_buffs is not None else state, active_cast=active_cast, location=cur_loc_w, sub_location=cur_sub_w,
@@ -11611,6 +11830,25 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     else:
         intl['noise_risk'] = max(0, int(intl.get('noise_risk', 0) or 0) - 15)
 
+    # 天平 vigilance_evade 裁决同步作用于声响暴露风险
+    has_vig_wager_win = False
+    for _wv_n in wv_list_ctrl:
+        if str(_wv_n.get('primary') or '').strip() != 'vigilance_evade':
+            continue
+        _wv_no = str(_wv_n.get('outcome') or '').strip()
+        if _wv_no == 'crit_success':
+            has_vig_wager_win = True
+            before_nr = int(intl.get('noise_risk', 0) or 0)
+            if before_nr > 0:
+                intl['noise_risk'] = max(0, before_nr - 25)
+                _append_calc_note(calc_notes_out, 'vigilance', '', f'天平高警戒周旋大胜：声响风险 -{before_nr - intl["noise_risk"]}', 'positive')
+        elif _wv_no == 'rebound' and intl.get('privacy') in ('thin_wall', 'under_cover'):
+            before_nr = int(intl.get('noise_risk', 0) or 0)
+            intl['noise_risk'] = min(100, before_nr + 20)
+            _append_calc_note(calc_notes_out, 'vigilance', '', f'天平高警戒周旋反噬：隔墙声响风险 +{intl["noise_risk"] - before_nr}', 'warn')
+            if intl['noise_risk'] >= 60:
+                stealth_alert = True
+
     high_risk_devices = [
         {'id': d.get('id'), 'name': d.get('name'), 'location': d.get('location'), 'spot': d.get('spot'), 'detected_risk': int(d.get('detected_risk') or 0)}
         for d in (state.get('items', {}).get('deployed') or [])
@@ -11623,6 +11861,10 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     adr_active_before = {
         h for h in save_store.HEROINES
         if int((adr_map.get(h) or {}).get('turns') or 0) > 0
+    }
+    adr_source_before = {
+        h: str((adr_map.get(h) or {}).get('source') or '')
+        for h in save_store.HEROINES
     }
     for hname in save_store.HEROINES:
         ae = adr_map.setdefault(hname, {'turns': 0, 'source': ''})
@@ -11644,9 +11886,12 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     # 触发源挂载激发转移（商战交锋 / 查岗擦肩 / 突发香艳意外 / 潜行高压）
     biz_host_tags = {_event_tag('HOST_09'), _event_tag('HOST_10'), _event_tag('HOST_11')}
     vig_close_tags = {_event_tag('VIGILANCE_03'), _event_tag('VIGILANCE_04')}
+    dep_ev = (events or {}).get('depravity_events') or {}
     has_biz_clash = any(t in biz_host_tags for t in host_ev)
     has_vig_close = (
         any(_event_tag('SHAME_08') in (shame_ev.get(h) or ()) for h in save_store.HEROINES)
+        or any(_event_tag('DEPRAVITY_02') in (dep_ev.get(h) or ()) for h in save_store.HEROINES)
+        or has_vig_wager_win
         or (not vig_caught_hit and any(bool(set(vtags or ()) & vig_close_tags) for vtags in vig_ev.values() if isinstance(vtags, list)))
     )
     has_erotic_dir = str(director_category or '').strip() in ('erotic_accident', 'high_tension')
@@ -11918,6 +12163,33 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     ac_gain += 10
                     if hname == '苏婉青' and ('徐承邺' in in_room_set or cur_loc_w == '徐家主宅'):
                         ac_gain += 6
+                # 风险即春药：高警惕/徐承邺同栋/查岗或潜行激发窗内的非强迫亲密，放大瞬时羞耻潮(+12)与生理湿润(+6)
+                _vig_st_ac = state.get('vigilance') if isinstance(state.get('vigilance'), dict) else {}
+                _vig_loc_ac = str(_vig_st_ac.get('位置') or '外地').strip()
+                _vig_loc_ac = '徐家主宅' if _vig_loc_ac == '徐家住宅' else _vig_loc_ac
+                _cur_loc_ac = '徐家主宅' if cur_loc_w == '徐家住宅' else cur_loc_w
+                _xu_same_bldg_ac = bool(_vig_loc_ac in ('徐家主宅', '市中心顶层公寓') and _vig_loc_ac == _cur_loc_ac)
+                _h_vig_ac = int((((_vig_st_ac.get('目标') or {}).get(hname) or {}).get('警惕')) or 0)
+                _adr_vig_ac = bool(
+                    adr_source == 'vigilance_close_call'
+                    or (hname in adr_active_before and adr_source_before.get(hname) == 'vigilance_close_call')
+                )
+                _hp_sta_ac = int(((panels_now.get(hname) or {}).get('体力')) or 100)
+                _h_aff_ac = set(aff_ev_ag.get(hname) or ())
+                _h_ds_ac = set(ds_ev.get(hname) or ())
+                _safe_vig_erotic = (
+                    (hname in heroine_c_intensity or hname in climax_h_set)
+                    and sleep_kind == 'none'
+                    and hname not in stopped
+                    and _hp_sta_ac > 15
+                    and not (_h_aff_ac & reject_aff_set)
+                    and ds10_ia not in _h_ds_ac
+                    and not (h_s_tags_ag & coercive_shame_ia)
+                )
+                if _safe_vig_erotic and (_h_vig_ac >= 40 or _xu_same_bldg_ac or _adr_vig_ac):
+                    ac_gain += 12
+                    wet_map[hname] = min(100, int(wet_map.get(hname, 0) or 0) + 6)
+                    _append_calc_note(calc_notes_out, 'vigilance', hname, f'{hname} 🔥 禁忌高危偷情反差：瞬时羞潮 +12、生理湿润 +6', 'positive')
                 pm_bonus_ac = int((HEROINE_PHYS_PROFILE.get(hname) or {}).get('public_mask_acute_shame') or 0)
                 if pm_bonus_ac > 0 and ac_gain > 0 and (
                     priv_after in ('open_public', 'semi_open')
@@ -11984,11 +12256,6 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     aff01_ctrl = _event_tag('AFFECTION_01')
     aff02_ctrl = _event_tag('AFFECTION_02')
     sh20_ctrl = _event_tag('SHAME_20')
-    wv_list_ctrl = []
-    if isinstance(wager_verdicts, dict):
-        wv_list_ctrl = [wager_verdicts]
-    elif isinstance(wager_verdicts, (list, tuple)):
-        wv_list_ctrl = [w for w in wager_verdicts if isinstance(w, dict)]
     room_heroines_ctrl = [h for h in (in_room_set & set(save_store.HEROINES))]
     for hname in room_heroines_ctrl:
         cur_c = int(ctrl_map.get(hname, save_store.DEFAULT_HEROINE_CONTROL[hname]))

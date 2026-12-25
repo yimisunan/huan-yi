@@ -467,10 +467,10 @@ console.log(JSON.stringify({ ok: true, out }));
 
         cat = json.loads((ROOT / 'txt文件/世界变故库.json').read_text(encoding='utf-8'))
         by_id = {b['id']: b for b in cat['beats']}
-        self.assertEqual(len(cat['beats']), 149)
-        self.assertEqual(len(by_id), 149)
+        self.assertEqual(len(cat['beats']), 156)
+        self.assertEqual(len(by_id), 156)
         erotic_cnt = sum(1 for b in cat['beats'] if b.get('category') == 'erotic_accident')
-        self.assertEqual(erotic_cnt, 97)
+        self.assertEqual(erotic_cnt, 103)
         new_ids = (
             'BEAT-T2-EROTIC-SHEN-ANKLE-BRUSH',
             'BEAT-T3-EROTIC-SHEN-EAR-BREATH',
