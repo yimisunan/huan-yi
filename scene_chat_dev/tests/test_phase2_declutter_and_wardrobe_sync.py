@@ -72,9 +72,10 @@ class Phase2DeclutterAndWardrobeSyncTests(unittest.TestCase):
         self.assertNotIn('微凉', brief)
         self.assertNotIn(robe['name'], brief)
         self.assertNotIn('外显[', brief)
-        # Lv.1 insight reads npc_mind + traces, ignores retired momentary_ease micro_state
-        self.assertIn('coy_fluster', brief)
-        self.assertNotIn('coy_fluster', sc.compile_state_qualitative_brief({**view, 'npc_mind':{}}))
+        # Lv.1 insight reads npc_mind + traces (de-numericized pure Chinese), ignores retired momentary_ease micro_state
+        self.assertIn('互动基调偏嘴硬动摇', brief)
+        self.assertNotIn('互动基调偏嘴硬动摇', sc.compile_state_qualitative_brief({**view, 'npc_mind':{}}))
+        self.assertNotIn('coy_fluster', brief)
         self.assertIn('余韵未平', brief)
         self.assertNotIn('刚经历短暂缓和，神色戒备略松但底线仍在', brief)
 

@@ -438,9 +438,9 @@ class MenstrualCycleOverhaulTests(unittest.TestCase):
         cat = json.loads((ROOT / 'txt文件' / '世界变故库.json').read_text(encoding='utf-8'))
         beats = cat['beats']
         legal_channels = set((cat.get('channels') or {}).keys())
-        self.assertEqual(len(beats), 174)
-        self.assertEqual(len({b['id'] for b in beats}), 174)
-        self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 121)
+        self.assertEqual(len(beats), 184)
+        self.assertEqual(len({b['id'] for b in beats}), 184)
+        self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 131)
         new_ids = {
             'BEAT-T2-EROTIC-SHEN-OVUL-HEAT', 'BEAT-T2-EROTIC-SHEN-WARM-SOOTHE',
             'BEAT-T2-EROTIC-SU-LUTEAL-CHEST', 'BEAT-T3-EROTIC-SU-OVUL-RING',

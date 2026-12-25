@@ -1062,6 +1062,7 @@ class StoryService:
                 'vigilance_tiers': vd.build_heroine_vigilance_voice_tiers(rt_panels, rt_vig, rt_intl, rt_cast, location=str(rt_view.get('location') or ''), intimate_active=rt_int_act),
                 'item_tiers': vd.build_heroine_item_voice_tiers(rt_panels, rt_buffs, rt_intl, rt_cast, wardrobe_traits={h: rt_eng.collect_equipped_wardrobe_traits(rt_bundle, h) for h in save_store.HEROINES}),
                 'cycle_tiers': vd.build_heroine_cycle_voice_tiers(rt_panels, rt_phys, rt_intl, rt_cast, intimate_active=rt_int_act),
+                'hidden_tiers': vd.build_heroine_hidden_voice_tiers(rt_panels, rt_intl, rt_bundle.get('mechanics'), rt_cast, privacy=rt_priv),
             }
         except Exception:
             vd_rt_kwargs = {}
@@ -5031,6 +5032,7 @@ class StoryService:
                 elif cname == '徐承邺':
                     defense_hints[cname] = '防线完好（豪门长兄审视分寸）'
             secrets_unlocked = tuple((bundle_state.get('mechanics') or {}).get('secrets_unlocked') or ())
+            hidden_hints_mb = mi.build_hidden_state_hints(bundle_state, cast)
             sys_prompt, user_content = mi.build_micro_beat_prompt(
                 self.root, bundle_state,
                 location=loc, cast=cast, recent_lines=recent_lines,
@@ -5040,6 +5042,7 @@ class StoryService:
                 secrets_unlocked=secrets_unlocked,
                 wardrobe_hints=wardrobe_hints,
                 stage_hints=stage_hints,
+                hidden_hints=hidden_hints_mb or None,
             )
         try:
             fast_ch = self._fast_lane_channel()
@@ -5224,6 +5227,7 @@ class StoryService:
             pflags_ph = ir.sc.compute_zone1_persona_flags(bundle_state)
             stage_labels_ph = {'stage1': '高墙（严守礼法边界）', 'stage2': '撕扯（理智与悸动拉锯）', 'stage3': '深渊共犯（人前克制、私下深陷）'}
             stage_hint_ph = stage_labels_ph.get((pflags_ph.get('char_stage') or {}).get(contact, 'stage1'), '高墙')
+            hidden_hint_ph = (mi.build_hidden_state_hints(bundle_state, [contact]) or {}).get(contact, '')
             sys_prompt, user_content = mi.build_phone_reply_prompt(
                 contact, c_loc, clock, text, recent_thread,
                 defense_intact=defense_intact,
@@ -5231,6 +5235,7 @@ class StoryService:
                 secrets_unlocked=secrets_unlocked,
                 stage_hint=stage_hint_ph,
                 state=bundle_state,
+                hidden_hint=hidden_hint_ph,
             )
         fast_ch = self._fast_lane_channel()
         try:

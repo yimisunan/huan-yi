@@ -455,8 +455,8 @@ class CreampiePregnancyOverhaulTests(unittest.TestCase):
 
         cat = json.loads((ROOT / 'txt文件/世界变故库.json').read_text(encoding='utf-8'))
         by_id = {b['id']: b for b in cat['beats']}
-        self.assertEqual(len(cat['beats']), 174)
-        self.assertEqual(len(by_id), 174)
+        self.assertEqual(len(cat['beats']), 184)
+        self.assertEqual(len(by_id), 184)
         new_ids = (
             'BEAT-T3-EROTIC-SHEN-FERTILE-DESK',
             'BEAT-T3-EROTIC-SHEN-CALENDAR-MARK',

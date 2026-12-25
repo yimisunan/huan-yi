@@ -134,10 +134,10 @@ class PhysiologyP1BBuffsAndNaturalStatesTests(unittest.TestCase):
             tp_tired = ic.compute_tension_profile('苏婉青', cur_aff=50, cur_shame=75, cur_des=30, cur_sta=25)
             self.assertTrue(tp_tipsy['tipsy_active'])
             self.assertFalse(tp_plain['tipsy_active'])
-            self.assertEqual(tp_plain['inhibition'], tp_tipsy['inhibition'])
+            self.assertEqual(tp_tipsy['inhibition'], tp_plain['inhibition'] - 10)
             self.assertEqual(tp_plain['aff_floor'], tp_tipsy['aff_floor'])
             self.assertTrue(tp_tired['low_energy'])
-            self.assertEqual(tp_plain['inhibition'], tp_tired['inhibition'])
+            self.assertEqual(tp_tired['inhibition'], tp_plain['inhibition'] - 8)
 
             ic.advance_intimate_state(
                 st, {}, active_cast=['苏婉青'], prose_text='苏婉青喝下浓茶醒酒，酒意很快散去', category='A',
@@ -190,13 +190,13 @@ class PhysiologyP1BBuffsAndNaturalStatesTests(unittest.TestCase):
         _, notes = sp.collect_state_deltas(st_before, st_norm, intimate_meta=meta_re)
         self.assertTrue(any(n.get('kind') == 'withdrawal' for n in notes))
 
-        # Current contract: withdrawal_active is a metadata flag; no numeric SIS/approach penalty is applied
+        # Option A contract: withdrawal_active lifts approach (+6) and softens SIS (-6) when not behind high wall
         tp_wd = ic.compute_tension_profile('徐念薇', cur_aff=75, cur_shame=60, cur_des=78, withdrawal_active=True)
         tp_no = ic.compute_tension_profile('徐念薇', cur_aff=75, cur_shame=60, cur_des=78, withdrawal_active=False)
         self.assertTrue(tp_wd['withdrawal_active'])
         self.assertFalse(tp_no['withdrawal_active'])
-        self.assertEqual(tp_wd['inhibition'], tp_no['inhibition'])
-        self.assertEqual(tp_wd['approach'], tp_no['approach'])
+        self.assertEqual(tp_wd['inhibition'], tp_no['inhibition'] - 6)
+        self.assertEqual(tp_wd['approach'], tp_no['approach'] + 6)
 
         st_norm['intimate']['tipsy_turns']['徐念薇'] = 2
         view = {

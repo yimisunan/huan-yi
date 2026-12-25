@@ -533,12 +533,13 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         self.assertIn('沈知韫当下心理与边界', brief)
         self.assertIn('苏婉青当下心理与边界', brief)
         self.assertIn('徐念薇当下心理与边界', brief)
-        self.assertEqual(brief.count('记录类型coy_fluster（仅供判断）'), 2)
-        self.assertIn('近期关系变化+1，未消芥蒂0，记录类型coy_fluster（仅供判断）', brief)
-        self.assertIn('近期关系变化-1，未消芥蒂0，记录类型coy_fluster（仅供判断）', brief)
+        self.assertEqual(brief.count('互动基调偏嘴硬动摇'), 2)
+        self.assertIn('近期关系略有转暖，互动基调偏嘴硬动摇', brief)
+        self.assertIn('近期关系略生摩擦，互动基调偏嘴硬动摇', brief)
+        self.assertNotIn('记录类型coy_fluster', brief)
         self.assertNotIn('刚才略有不快，语气比平日收紧了些', brief)
 
-        # Now verify resentment >= 30 and >= 50 surface as true_friction and never poison coy cues
+        # Now verify resentment >= 30 and >= 50 surface as true_friction (pure Chinese) and never poison coy cues
         rift_state = copy.deepcopy(base_state)
         rift_state['npc_mind'] = {
             '沈知韫': {'aff_delta_last': -2, 'resentment': 30, 'last_shift_kind': 'true_friction'},
@@ -546,9 +547,9 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             '徐念薇': {'aff_delta_last': 0, 'resentment': 0, 'last_shift_kind': ''},
         }
         rift_brief = sc.compile_state_qualitative_brief(rift_state, mem)
-        self.assertIn('近期关系变化-2，未消芥蒂30，记录类型true_friction（仅供判断）', rift_brief)
-        self.assertIn('近期关系变化-6，未消芥蒂55，记录类型true_friction（仅供判断）', rift_brief)
-        self.assertNotIn('记录类型coy_fluster', rift_brief)
+        self.assertIn('近期关系略生摩擦，积怨未消，互动基调偏真实摩擦', rift_brief)
+        self.assertIn('近期关系明显受损，积怨甚深难消，互动基调偏真实摩擦', rift_brief)
+        self.assertNotIn('互动基调偏嘴硬动摇', rift_brief)
 
     def test_zone1_stage2_unlock_on_high_aff_desire_and_kv_stability(self):
         """Scenario 7: High aff + high desire + low resentment unlocks stage2; high resentment stays stage1; frozen Zone 1 SHA-256 never drifts."""
@@ -699,8 +700,8 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         self.assertEqual(r2['task']['status'], 'committed')
         # Check Turn 2 foreground delta carried the coy-fluster state from Turn 1 and ZERO false annoyance!
         self.assertIn('沈知韫当下心理与边界', mat2['input_text'])
-        self.assertIn('记录类型coy_fluster（仅供判断）', mat2['input_text'])
-        self.assertIn('未消芥蒂0', mat2['input_text'])
+        self.assertIn('互动基调偏嘴硬动摇', mat2['input_text'])
+        self.assertNotIn('未消芥蒂', mat2['input_text'])
         self.assertNotIn('刚才略有不快，语气比平日收紧了些', mat2['input_text'])
 
         st2, _, _ = save_store.load_bundle(self.root, sync_txt_drift=False)
@@ -726,9 +727,10 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             'synced_zone0_sha256': z0_sha, 'synced_zone1_sha256': z1_sha,
             'last_committed_sequence': seq + 2, 'is_fresh_session': False,
         }).get_json()
-        self.assertIn('记录类型true_friction（仅供判断）', mat3['input_text'])
-        self.assertIn('未消芥蒂', mat3['input_text'])
-        self.assertNotIn('记录类型coy_fluster', mat3['input_text'])
+        self.assertIn('互动基调偏真实摩擦', mat3['input_text'])
+        self.assertIn('略存芥蒂', mat3['input_text'])
+        self.assertNotIn('互动基调偏嘴硬动摇', mat3['input_text'])
+        self.assertNotIn('记录类型true_friction', mat3['input_text'])
 
     def test_registry_sync_worldbook_and_stage2_12k_budget(self):
         """Scenario 10: Registry, guide table, sys.affection, worldbook export are 100% synced and Stage 2 prompt stays < 12,000 chars."""
@@ -812,7 +814,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         }
         brief = sc.compile_state_qualitative_brief(foot_state, mem)
         self.assertIn('沈知韫当下心理与边界', brief)
-        self.assertIn('记录类型coy_fluster（仅供判断）', brief)
+        self.assertIn('互动基调偏嘴硬动摇', brief)
         self.assertIn('情潮翻涌、一向端严的声线与指尖透出难以遮掩的发软燥热', brief)
         self.assertIn('身体背叛的羞耻反差越刺眼', brief)
         self.assertIn('个人敏感差异（仅相关接触时参考）：足踝与足弓', brief)

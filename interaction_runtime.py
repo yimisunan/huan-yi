@@ -907,6 +907,7 @@ def _compute_tension_from_bundle(engine, bundle_state, char_name, *, cur_day=1, 
         control=ctrl_val,
         acute_shame=ac_val,
         tipsy_active=(tipsy_t > 0),
+        heavy_drunk=engine.is_heavy_drunk(bundle_state, char_name),
         withdrawal_active=(wd_turns > 0),
         hormone_phase=h_phase,
         has_social_insight=('social_insight' in (_mech_tp.get('host_skills') or ())),
@@ -1297,6 +1298,11 @@ def view(store, files=None):
         ag_turns_v = max(0, int((ag_entry_v.get('turns') or 0)))
         ag_grace_v = bool(ag_turns_v > 0 and ag_entry_v.get('fluid_relief_grace'))
         ac_val_v = max(0, int(ac_map_v.get(hname, 0) or 0))
+        adr_v = ((intl_snap.get('adrenaline_window') or {}).get(hname) or {}) if isinstance(intl_snap.get('adrenaline_window'), dict) else {}
+        pm_v = ((intl_snap.get('public_mask') or {}).get(hname) or {}) if isinstance(intl_snap.get('public_mask'), dict) else {}
+        wd_v = ((intl_snap.get('withdrawal_tracker') or {}).get(hname) or {}) if isinstance(intl_snap.get('withdrawal_tracker'), dict) else {}
+        tipsy_v = max(0, int(((intl_snap.get('tipsy_turns') or {}).get(hname)) or 0)) if isinstance(intl_snap.get('tipsy_turns'), dict) else 0
+        heavy_drunk_v = bool(engine.is_heavy_drunk(bundle_state, hname)) if tipsy_v > 0 else False
         physiology[hname] = {
             'cycle_phase': '孕期停经' if is_preg else ('' if is_obs_scare else c_phase),
             'hormone_phase': '孕期停经' if is_preg else ('' if is_obs_scare else str(c_detail.get('hormone_phase') or '')),
@@ -1312,6 +1318,13 @@ def view(store, files=None):
             'fluid_lock_suspended': bool(fl_turns > 0 and ag_grace_v),
             'acute_shame': ac_val_v,
             'acute_shame_active': bool(ac_val_v >= 45),
+            'adrenaline_turns': max(0, int(adr_v.get('turns') or 0)),
+            'adrenaline_source': str(adr_v.get('source') or ''),
+            'public_mask_turns': max(0, int(pm_v.get('turns') or 0)),
+            'tipsy_turns': tipsy_v,
+            'heavy_drunk': heavy_drunk_v,
+            'withdrawal_turns': max(0, int(wd_v.get('turns') or 0)),
+            'withdrawal_source': str(wd_v.get('source') or ''),
             'pregnancy_stage': stage,
             'creampie_count': int(hpanel.get('内射', 0) or 0),
             'imprint_tier': (4 if int(hpanel.get('内射', 0) or 0) >= 12 else (3 if int(hpanel.get('内射', 0) or 0) >= 6 else (2 if int(hpanel.get('内射', 0) or 0) >= 3 else (1 if int(hpanel.get('内射', 0) or 0) >= 1 else 0)))),
@@ -3799,6 +3812,14 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 effective_state.get('intimate'),
                 cast,
                 intimate_active=intl_active_mat,
+            ),
+            'hidden_tiers': vd.build_heroine_hidden_voice_tiers(
+                bundle_state.get('panels') or effective_state.get('panels'),
+                effective_state.get('intimate'),
+                bundle_state.get('mechanics') or effective_state.get('mechanics'),
+                cast,
+                privacy=str((effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
+                operation=operation,
             ),
             **({'aux_custom_rules': aux_custom_rules} if aux_custom_rules else {}),
         },

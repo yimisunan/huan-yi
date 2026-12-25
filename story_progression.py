@@ -3512,6 +3512,9 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         req_unrel = bool(beat.get('requires_unrelieved', False))
         req_private_urge = bool(beat.get('requires_private_urge', False))
         req_hormone_phases = [str(x).strip() for x in (beat.get('requires_hormone_phase') or ()) if str(x).strip()]
+        min_ih = int(beat.get('min_inter_heroine', 0) or 0)
+        req_tipsy = bool(beat.get('requires_tipsy', False))
+        req_vis_trace = bool(beat.get('requires_visible_trace', False))
         gate_target_names = [c for c in req_cast if c in char_stats]
         if (min_aff > 0 or max_sha < 100 or min_des > 0 or min_dep > 0 or min_pas > 0 or req_unrel or req_private_urge or req_hormone_phases):
             if not gate_target_names:
@@ -3547,6 +3550,35 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                         break
             if not gate_ok:
                 continue
+        if min_ih > 0:
+            ih_dir = intl_state.get('inter_heroine') or {}
+            ih_targets = gate_target_names or heroines_here
+            if len(gate_target_names) >= 2:
+                ih_ok = any(
+                    int(ih_dir.get(f'{a}->{b}', 0) or 0) >= min_ih
+                    for a in gate_target_names for b in gate_target_names if a != b
+                )
+            else:
+                ih_ok = any(
+                    int(ih_dir.get(f'{a}->{b}', 0) or 0) >= min_ih
+                    for a in cast if a in save_store.HEROINES
+                    for b in ih_targets if a != b
+                )
+            if not ih_ok:
+                continue
+        if req_tipsy:
+            tp_dir = intl_state.get('tipsy_turns') or {}
+            tp_targets = gate_target_names or heroines_here
+            if not any(int(tp_dir.get(c, 0) or 0) >= 1 for c in tp_targets):
+                continue
+        if req_vis_trace:
+            tr_dir = intl_state.get('traces') or {}
+            tr_targets = gate_target_names or heroines_here
+            if not any(
+                any(isinstance(t, dict) and t.get('visible', True) for t in (tr_dir.get(c) or ()))
+                for c in tr_targets
+            ):
+                continue
         req_seed = beat.get('requires_seed')
         if req_seed and req_seed not in all_seed_ids:
             continue
@@ -3572,10 +3604,12 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         beat_chan = str(beat.get('channel') or '').strip()
         if beat_chan and beat_chan in recent_channel_set:
             w *= (0.45 if is_heroine_beat else 0.15)
-        if req_seed and req_seed in mature_seed_ids:
+        if req_seed and (req_seed in mature_seed_ids or str(req_seed).startswith('SEED_KS_RETURN_')):
             w *= 3.0
             has_mature_seed_beat = True
         elif req_seed:
+            w *= 1.5
+        if min_ih > 0 and int(intl_state.get('noise_risk', 0) or 0) >= 70:
             w *= 1.5
         if beat.get('requires_high_risk_device'):
             has_device_risk_beat = True
@@ -5103,24 +5137,69 @@ def refund(service,tasks,job,status,error):
         commit_tasks(service.store,service.store._files(),tasks)
 
 
+_KS_VERIFY_NEG_RE = re.compile(
+    r'没有(?:收|拿|藏|带|给|递|交|送|塞|看|认|接|放|留)|没能|未曾(?:收|拿|藏|看|认|接|带|给|交|送)|并未(?:收|拿|藏|看|认|接|带|给|交|送)|'
+    r'并没有|没看见|没看到|没认出|没收起|没拿走|没交给|没送给|别(?:收|拿|藏|碰)|假如|如果|假设|准备|打算|昨天|回想|曾经|假装|仿佛|[“「？?]'
+)
+_KS_KIND_KEYWORDS = {
+    'panties': ('内裤', '底裤', '小裤', '蕾丝'),
+    'stockings': ('丝袜', '黑丝', '长袜', '袜子'),
+    'bra': ('内衣', '文胸', '胸衣', '抹胸'),
+    'nightwear': ('睡裙', '睡衣', '真丝裙', '吊带裙'),
+    'accessory': ('发圈', '丝带', '发带', '贴身', '耳环', '手帕'),
+}
+
+
+def _keepsake_name_tokens(name, kind=''):
+    kname = str(name or '').strip()
+    tokens = []
+    if kname:
+        tokens.append(kname)
+        if len(kname) >= 3:
+            tokens.append(kname[-2:])
+        if len(kname) >= 4:
+            tokens.append(kname[-3:])
+    tokens.extend(_KS_KIND_KEYWORDS.get(str(kind or '').strip(), ()))
+    return [t for t in dict.fromkeys(tokens) if len(t) >= 2]
+
+
 def _verified_keepsakes(items, messages, room):
     verified = []
+    room_h = [x for x in (room or ()) if x in save_store.HEROINES]
     for item in items:
         h = item['owner']
         if h not in room:
             continue
         method = item['method']
-        pattern = {'gifted':r'交给我|送给我|递给我|交给徐志北|送给徐志北',
-                   'stolen':r'我.{0,12}(?:偷藏|偷偷收起|藏进|悄悄收起)',
-                   'taken_intimate':r'我.{0,12}(?:收好|收起|留下|保管|收进)'}[method]
+        pattern = {
+            'gifted': r'(?:交给|送给|递给|塞给|放到)(?:我|徐志北|志北|他)|亲手(?:递|交|送)',
+            'stolen': r'(?:我|徐志北|志北|他)?.{0,16}(?:偷藏|偷偷收[起进]|悄悄收[起进]|悄然收[起进]|暗中[收藏][起进]?|顺手收[起进]|偷偷带走|悄悄带走|(?:藏进|收进|揣进).{0,8}(?:口袋|衣袋|袖袋|衣兜|兜里?))',
+            'taken_intimate': r'(?:我|徐志北|志北|他)?.{0,16}(?:收好|收起|留下|保管|收进|揣进|装进|留存|带走)',
+        }[method]
+        tokens = _keepsake_name_tokens(item.get('name', ''), item.get('kind', ''))
+        h_short = h[1:]
+        other_heroines = [other for other in save_store.HEROINES if other != h]
         for m in messages:
-            if m.get('kind') not in ('narration','action'):
+            if m.get('kind') not in ('narration', 'action'):
                 continue
-            lines = re.split(r'[。！？；\n]',str(m.get('text') or ''))
-            if any(item['name'] in line and (h in line or m.get('speaker')==h) and re.search(pattern,line)
-                   and not re.search('没有|没能|并未|不|别|想|假如|准备|打算|昨天|回想|曾经|说|[“「？?]',line)
-                   and not any(other in line for other in save_store.HEROINES if other!=h) for line in lines):
-                verified.append(dict(item,owner_aware=method=='gifted'))
+            sents = [s.strip() for s in re.split(r'[。！？；\n]+', str(m.get('text') or '')) if s.strip()]
+            matched = False
+            for i in range(len(sents)):
+                win = '。'.join(sents[i:i + 2])
+                if not any(tok in win for tok in tokens):
+                    continue
+                if not re.search(pattern, win):
+                    continue
+                if _KS_VERIFY_NEG_RE.search(win):
+                    continue
+                if any(other in win for other in other_heroines):
+                    continue
+                owner_ok = (h in win or h_short in win or m.get('speaker') == h or (len(room_h) == 1 and room_h[0] == h))
+                if owner_ok:
+                    matched = True
+                    break
+            if matched:
+                verified.append(dict(item, owner_aware=method == 'gifted'))
                 break
     return verified
 
@@ -5600,7 +5679,8 @@ def _relation_facts(messages, room, building, facts):
                     r'精液|白浊|褪下|褪去|丝袜|裙摆掀起|按在.{0,6}(?:床|桌|墙|沙发)|缠绵|纠缠|喘息|失守|揉捏|爱抚|抚摸'
                 )
                 _door_entry_hit = bool(re.search(r'推门|推开.{0,4}门|闯进|撞开|拉开.{0,4}门|走进(?:房|屋|室)', clause))
-                watch = re.search(rf'({names})[^。；;！？!?\n]{{0,14}}?(?:亲眼|隔墙|隔着门|在门外|亲耳)?(看见|看到了|目睹|撞见|撞破|听见|听到|答应替|主动替)(.+)', clause)
+                _door_peek_hit = bool(re.search(r'门缝|透过门缝|虚掩的门|门边', clause))
+                watch = re.search(rf'({names})[^。；;！？!?\n]{{0,14}}?(?:亲眼|隔墙|隔着门|在门外|透过门缝|亲耳)?(看见|看到了|瞥见|目睹|撞见|撞破|听见|听到|注意到|答应替|主动替)(.+)', clause)
                 if watch and watch[1] in building:
                     observer, verb, detail = watch.groups()
                     if not re.search(r'并非|没|未|不曾|不再|误以为|视频|屏幕|监控|回放|消息|不在|只是|并无',detail):
@@ -5613,10 +5693,22 @@ def _relation_facts(messages, room, building, facts):
                                 continue
                             if verb.startswith('听') and re.search('声音|喘息|私语|低语|说话|动静|耳语|喊|对话',detail):
                                 add('heard', target, observer=observer)
+                            elif verb in ('瞥见', '注意到') and (observer in room or _door_peek_hit) and re.search(r'吻痕|红痕|精液|衣领|凌乱|潮红|接吻|相拥|贴近', detail):
+                                add('heard', target, observer=observer)
                             elif observer in room and verb.endswith('替') and re.search('保密|掩护|隐瞒',detail):
                                 add('cover', target, observer=observer)
                             elif in_room_or_burst and verb in ('看见','看到了','目睹','撞见','撞破') and _adult_witness_re.search(detail):
                                 add('witness', target, observer=observer)
+            if kind == 'dialogue' and speaker in room and speaker in save_store.HEROINES:
+                if (not re.search(r'不会替你|绝不保密|不可能瞒着|休想|威胁|逼迫|[？?吗呢]', clause)
+                        and re.search(r'不告诉承邺|不会告诉|替你瞒着|帮你瞒着|替你们瞒着|不会说出去|帮你圆场|替你打掩护|守口如瓶|心照不宣|睁一只眼闭一只眼|当做没看见|绝不外泄|彼此保密', clause)):
+                    other_h_in_room = [h for h in room if h in save_store.HEROINES and h != speaker]
+                    if len(other_h_in_room) == 1:
+                        add('cover', other_h_in_room[0], observer=speaker)
+                    else:
+                        for oh_c in other_h_in_room:
+                            if oh_c in clause or oh_c[1:] in clause:
+                                add('cover', oh_c, observer=speaker)
             subjects = [h for h in save_store.HEROINES if h in clause]
             who = speaker if kind == 'dialogue' else subjects[0] if len(subjects)==1 else speaker
             if who not in room or who not in save_store.HEROINES or any(h != who for h in subjects):
@@ -5867,9 +5959,11 @@ def _gate_relations(engine, grouped, facts, state, category, intimate, notes, *,
         aff = grouped['affection_events'].get(name, [])
         dep = grouped['depravity_events'].get(name, [])
         rejected = bool(_boundary_stop_rows(own, name)) or any(engine._event_tag(t) in aff for t in ('AFFECTION_01','AFFECTION_02'))
+        heavy_drunk_gr = engine.is_heavy_drunk(state, name, own, messages)
+        tipsy_any_gr = (state['intimate']['tipsy_turns'].get(name,0) > 0) or any(x['kind']=='drink' for x in own)
         blocked = (rejected or {'空间','接触','玩家暂停'}.intersection(unresolved)
-                   or any(r['kind']=='rupture' and r['topic']=='空间' for r in own) or panel['体力'] <= 15 or state['intimate']['tipsy_turns'].get(name,0) > 0
-                   or any(x['kind']=='drink' for x in own) or engine._event_tag('DS_10') in grouped['ds_events'].get(name,[])
+                   or any(r['kind']=='rupture' and r['topic']=='空间' for r in own) or panel['体力'] <= 15 or heavy_drunk_gr
+                   or engine._event_tag('DS_10') in grouped['ds_events'].get(name,[])
                    or any(engine._event_tag(t) in grouped['shame_events'].get(name,[]) for t in ('SHAME_09','SHAME_11','SHAME_12','SHAME_13','SHAME_14')))
         if not blocked and any(_active_initiative(row,name) for row in own):
             initiated.append(name)
@@ -5888,13 +5982,13 @@ def _gate_relations(engine, grouped, facts, state, category, intimate, notes, *,
         for no, threshold in enumerate((30,60,90),4):
             eid = f'DEPRAVITY_{no:02d}'
             tag = engine._event_tag(eid)
-            if tag in dep and (name not in initiated or threshold!=cap or (category!='C' and not intimate)
+            if tag in dep and (name not in initiated or tipsy_any_gr or threshold!=cap or (category!='C' and not intimate)
                                or panel['堕落']+normal+engine._event_param(eid,'base_delta_01') < cap):
                 dep.remove(tag)
-                notes.append(dict(scope='depravity',target=name,level='info',text=f'{name} 本拍未满足当前阶梯的主动突破条件'))
+                notes.append(dict(scope='depravity',target=name,level='info',text=f'{name} 本拍未满足当前阶梯的清醒主动突破条件'))
         if not coy_ok:
             aff[:] = [tag for tag in aff if tag != coy_tag]
-        if rejected or any(r['kind']=='drink' for r in own) or state['intimate']['tipsy_turns'].get(name,0):
+        if rejected or tipsy_any_gr:
             aff[:] = [tag for tag in aff if tag not in (engine._event_tag('AFFECTION_08'),engine._event_tag('AFFECTION_09'))]
         for group in ('affection_events','depravity_events'):
             if not grouped[group].get(name):
@@ -6067,8 +6161,7 @@ def _derive_consent_states(engine, facts, messages, present, initiated, state, g
         blocked_rank = _blocked_attempt_rank(facts, name)
         panel = (state.get('panels') or {}).get(name) or {}
         sta = int(panel.get('体力', 100) or 0)
-        drunk = int(tipsy_map.get(name, 0) or 0) > 0 or any(
-            r.get('kind') == 'drink' and r.get('heroine') == name for r in facts)
+        drunk = engine.is_heavy_drunk(state, name, facts, messages)
         her_dialogue = any(m.get('kind') == 'dialogue' and m.get('speaker') == name for m in (messages or ()))
         her_action = any(r.get('initiator') == name and r.get('occurred') for r in facts)
         claimed = False
@@ -6844,10 +6937,28 @@ def resolution(root,files,body):
         if not ks or ks.get('sealed') or ks['owner'] not in present:
             raise rr.RoundError('珍藏不可用或本人不在场')
         owner = ks['owner']
-        seen = any(ks['name'] in line and (owner in line or m.get('speaker')==owner)
-                   and re.search('看到|看见|看清|认出|接过|接下|拿过',line) and not re.search('想|未|不|没|仿佛|说|假如|如果|准备|打算|[“「？?]',line)
-                   for m in body['messages'] if m.get('kind') in ('narration','action')
-                   for line in re.split(r'[。；！\n]',m['text']))
+        ks_tokens = _keepsake_name_tokens(ks.get('name', ''), ks.get('kind', ''))
+        owner_short = owner[1:]
+        present_h = [x for x in present if x in save_store.HEROINES]
+        seen = False
+        for m in body['messages']:
+            if m.get('kind') not in ('narration', 'action'):
+                continue
+            sents = [s.strip() for s in re.split(r'[。；！？\n]+', str(m.get('text') or '')) if s.strip()]
+            for i in range(len(sents)):
+                win = '。'.join(sents[i:i + 2])
+                if not any(tok in win for tok in ks_tokens):
+                    continue
+                if _KS_VERIFY_NEG_RE.search(win):
+                    continue
+                if (owner in win or owner_short in win or m.get('speaker') == owner or (len(present_h) == 1 and '她' in win)) and re.search(
+                    r'看到|看见|看清|瞥见|认出|认得|发现|接过|接下|拿过|拿回|盯住|瞪大眼|递到.{0,4}眼前|亮出|掏出|穿回|套上|系上|缠上|递给',
+                    win,
+                ):
+                    seen = True
+                    break
+            if seen:
+                break
         if not seen:
             raise rr.RoundError('缺少本人实际看到或接过珍藏的依据')
     transfers = [op for op in raw_ops if op and op['code']=='transfer_item']
@@ -7942,6 +8053,21 @@ def apply_staged(store,engine,stage,body,files,parsed):
             else 0
         )
         allow_cool_pre = parsed['sleep']['kind'] != 'overnight'
+        _ks_confront_ev = set()
+        _ks_use_ev = set()
+        _ops_ev_scan = (body.get('operation') or {}).get('actions') if isinstance(body.get('operation'), dict) else None
+        _ops_ev_list = _ops_ev_scan if isinstance(_ops_ev_scan, list) else ([body.get('operation')] if isinstance(body.get('operation'), dict) else [])
+        for _op_ev in _ops_ev_list:
+            if isinstance(_op_ev, dict) and _op_ev.get('code') == 'keepsake_action':
+                _ks_e_id = str(_op_ev.get('keepsake_id') or '').strip()
+                _ks_e_act = str(_op_ev.get('action_type') or '').strip()
+                _ks_e_obj = next((k for k in ((st_lc_pre.get('intimate') or {}).get('keepsakes') or []) if isinstance(k, dict) and k.get('id') == _ks_e_id), None)
+                _ks_e_ow = str((_ks_e_obj or {}).get('owner') or '').strip()
+                if _ks_e_ow in save_store.HEROINES:
+                    if _ks_e_act == 'confront':
+                        _ks_confront_ev.add(_ks_e_ow)
+                    elif _ks_e_act == 'use_intimate':
+                        _ks_use_ev.add(_ks_e_ow)
         ev_meta=rr._engine_call(
             engine.apply_story_events,events,value['task'],runtime['memory_round'],
             business_leverage=use_leverage,current_day=parsed['clock']['day'],
@@ -7964,6 +8090,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
             aff_hist={h: copy.deepcopy(((st_lc_pre.get('npc_mind') or {}).get(h) or {}).get('aff_hist') or [])
                       for h in save_store.HEROINES},
             beat_steps=seal_beat_steps,
+            keepsake_confront_targets=_ks_confront_ev or None,
+            keepsake_use_targets=_ks_use_ev or None,
+            building_cast=active_cast,
         )
         if isinstance(ev_meta,dict) and isinstance(ev_meta.get('normalized_events'),dict):
             events=ev_meta['normalized_events']
@@ -9091,14 +9220,16 @@ def apply_staged(store,engine,stage,body,files,parsed):
         state_notes.append({'kind': 'mechanics', 'level': 'info', 'text': mn_txt})
     op_fin = body.get('operation') if isinstance(body.get('operation'), dict) else {}
     ks_act_fin = str(op_fin.get('action_type') or op_fin.get('action') or '').strip()
-    if op_fin.get('code') == 'keepsake_action' and ks_act_fin in ('return_secret', 'confront'):
+    if op_fin.get('code') == 'keepsake_action' and ks_act_fin in ('return_secret', 'confront', 'use_intimate'):
         ks_id_op = str(op_fin.get('keepsake_id') or '')
         ks_pre_obj = next((k for k in ((st_pre_snap.get('intimate') or {}).get('keepsakes') or []) if isinstance(k, dict) and k.get('id') == ks_id_op), None)
         ks_name_op = (ks_pre_obj or {}).get('name') or ks_id_op
         if ks_act_fin == 'return_secret':
-            state_notes.append({'kind': 'keepsake_action', 'level': 'info', 'text': f"已悄悄放回私密珍藏「{ks_name_op}」"})
+            state_notes.append({'kind': 'keepsake_action', 'level': 'info', 'text': f"已悄悄放回私密珍藏「{ks_name_op}」（已埋下归还异样悬念种子）"})
         elif ks_act_fin == 'confront':
             state_notes.append({'kind': 'keepsake_action', 'level': 'info', 'text': f"已当面出示私密珍藏「{ks_name_op}」（失主已知情）"})
+        elif ks_act_fin == 'use_intimate':
+            state_notes.append({'kind': 'keepsake_action', 'level': 'positive', 'text': f"已于亲密互动中复用私密珍藏「{ks_name_op}」"})
     for use in parsed['uses']:
         if use['result']!='applied':
             reason='已拒绝' if use['result']=='refused' else '未确认对象和实际使用'
@@ -13142,6 +13273,9 @@ def wardrobe_move_to_keepsake(service, body):
             }
             ks_kind = slot_to_ks_kind.get(slot, 'accessory')
             intl = st_obj.setdefault('intimate', save_store.default_intimate())
+            active_ks_cnt = sum(1 for k in (intl.get('keepsakes') or []) if isinstance(k, dict) and not k.get('sealed'))
+            if active_ks_cnt >= save_store.KEEPSAKE_ACTIVE_LIMIT:
+                raise rr.RoundError(f'活跃珍藏盒已满 {save_store.KEEPSAKE_ACTIVE_LIMIT} 件，请先封存部分旧藏至密盒或清理后再收录')
             ks_id = engine._alloc_keepsake_id(intl)
             runtime = state(service.root, files) if enabled(service.root) else {'clock': None}
             clock_str = _clock_label(runtime)
@@ -13163,7 +13297,6 @@ def wardrobe_move_to_keepsake(service, body):
                 'interactions': 0,
             }, fallback_id=ks_id)
             intl.setdefault('keepsakes', []).insert(0, ks_rec)
-            intl['keepsakes'] = intl['keepsakes'][:24]
             save_store.save_bundle(stage, st_obj, layers)
             receipt = _publish_deterministic_stage(service, guard, stage, {
                 'kind': 'wardrobe_to_keepsake',

@@ -337,6 +337,51 @@ KEEPSAKE_ACTION_LABELS = {
     'use_intimate': '亲密穿戴复用',
     'return_secret': '悄悄放回原处',
 }
+KEEPSAKE_ACTIVE_LIMIT = 24
+
+_CANONICAL_TRACE_KINDS = frozenset({
+    '吻痕', '红痕', '指印', '咬痕', '勒痕',
+    '精液残痕', '湿润水痕', '汗息', '潮红', '腿软潮红',
+    '衣领凌乱', '衣衫凌乱', '衣着凌乱', '发丝凌乱', '头发凌乱',
+    '妆容微乱', '裙摆凌乱', '极敏余韵', '香气混杂', '体液残留', '水痕',
+})
+_TRACE_NORM_RULES = (
+    (re.compile(r'精液|白浊|白液|浊液|残精|精斑|体液残|残液'), '精液残痕'),
+    (re.compile(r'湿润|水痕|湿痕|花液|蜜液|濡湿|水渍|泥泞|爱液'), '湿润水痕'),
+    (re.compile(r'吻痕|吻印|草莓印|唇印|吮痕'), '吻痕'),
+    (re.compile(r'咬痕|牙印|齿痕|齿印'), '咬痕'),
+    (re.compile(r'指印|捏痕|掐痕|握痕|掌印'), '指印'),
+    (re.compile(r'勒痕|缚痕|绳痕'), '勒痕'),
+    (re.compile(r'红痕|红印|淤红|泛红印'), '红痕'),
+    (re.compile(r'(?:发丝|头发|长发|鬓发|马尾).{0,4}(?:乱|散|歪|湿)'), '发丝凌乱'),
+    (re.compile(r'(?:妆|口红|唇釉|唇妆|眼妆).{0,4}(?:乱|花|晕|蹭|淡)'), '妆容微乱'),
+    (re.compile(r'(?:裙摆|裙角|裙子).{0,4}(?:乱|皱|歪|掀)'), '裙摆凌乱'),
+    (re.compile(r'(?:衣领|领口|领子|衣襟|衬衫|肩带|衣衫|衣着|衣服).{0,4}(?:乱|皱|歪|松|滑|敞|解)'), '衣领凌乱'),
+    (re.compile(r'汗息|汗渍|汗液|薄汗|香汗|微汗|sweat', re.I), '汗息'),
+    (re.compile(r'极敏|高敏余韵|余韵未平'), '极敏余韵'),
+    (re.compile(r'腿软|发软|瘫软'), '腿软潮红'),
+    (re.compile(r'潮红|绯红|红晕|酡红'), '潮红'),
+    (re.compile(r'香气|体香|香水|气味|气息|余香|混杂'), '香气混杂'),
+)
+
+
+def normalize_trace_kind(kind, desc=''):
+    """Normalize freeform trace kind into canonical vocabulary aligned with cleanup sets."""
+    raw_k = str(kind or '').strip()[:24]
+    if not raw_k:
+        return ''
+    if raw_k in _CANONICAL_TRACE_KINDS:
+        return raw_k
+    probe = raw_k
+    for rx, canon in _TRACE_NORM_RULES:
+        if rx.search(probe):
+            return canon
+    if desc:
+        probe_d = str(desc or '').strip()[:80]
+        for rx, canon in _TRACE_NORM_RULES:
+            if rx.search(probe_d):
+                return canon
+    return raw_k
 
 WARDROBE_SLOTS = (
     'head_face', 'neck', 'outer', 'bra', 'panties', 'waist_hand', 'legs', 'feet',
@@ -3659,7 +3704,8 @@ def normalize_state(raw):
             if m_ks:
                 max_ks_seq = max(max_ks_seq, int(m_ks.group(1)))
             clean_ks.append(norm_k)
-    intl['keepsakes'] = clean_ks[:24]
+    # Preserve legacy saves over 24 keepsakes without silent truncation; active limit is enforced on new additions.
+    intl['keepsakes'] = clean_ks
     intl['next_keepsake_seq'] = max(_parse_int(raw_int.get('next_keepsake_seq'), 1), max_ks_seq + 1)
     # 8-Slot Heroine Wardrobe (SSOT)
     raw_wd = raw_int.get('wardrobe') if isinstance(raw_int.get('wardrobe'), dict) else {}
@@ -3815,7 +3861,11 @@ def normalize_state(raw):
         rp = raw_pm.get(name) if isinstance(raw_pm.get(name), dict) else {}
         pt = max(0, min(5, _parse_int(rp.get('turns'), 0)))
         preason = str(rp.get('reason') or '').strip()[:32] if pt > 0 else ''
-        intl['public_mask'][name] = {'turns': pt, 'reason': preason}
+        pm_entry = {'turns': pt, 'reason': preason}
+        aft_ttl = max(0, min(2, _parse_int(rp.get('aftermath_ttl'), 0)))
+        if aft_ttl > 0 and pt == 0:
+            pm_entry['aftermath_ttl'] = aft_ttl
+        intl['public_mask'][name] = pm_entry
     raw_ac = raw_int.get('acute_shame') if isinstance(raw_int.get('acute_shame'), dict) else {}
     intl['acute_shame'] = {
         name: max(0, min(100, _parse_int(raw_ac.get(name), 0)))
@@ -3854,10 +3904,19 @@ def normalize_state(raw):
     intl['withdrawal_tracker'] = {}
     for name in HEROINES:
         rw = raw_wd_tr.get(name) if isinstance(raw_wd_tr.get(name), dict) else {}
-        wt = int(rw.get('source')=='call' and _parse_int(rw.get('turns'), 0)==1 and name in intl['present_actors'] and not intl['scene_active'])
+        wsrc = str(rw.get('source') or '').strip()
+        raw_wt = _parse_int(rw.get('turns'), 0)
+        in_present_calm = name in intl['present_actors'] and not intl['scene_active']
+        if wsrc == 'call' and raw_wt >= 1 and in_present_calm:
+            wt = 1
+        elif wsrc == 'knock' and raw_wt >= 1 and in_present_calm:
+            wt = min(2, raw_wt)
+        else:
+            wt = 0
+            wsrc = ''
         intl['withdrawal_tracker'][name] = {
             'armed': False,
-            'turns': wt, **({'source':'call'} if wt else {}),
+            'turns': wt, **({'source': wsrc} if wt and wsrc else {}),
         }
     raw_ctrl = raw_int.get('control') if isinstance(raw_int.get('control'), dict) else {}
     intl['control'] = {

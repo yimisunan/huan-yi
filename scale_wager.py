@@ -196,7 +196,7 @@ def detect_wager_triggers(
         max_vig = max(max_vig, _int_stat(vig_targets.get(who), '警惕', 0))
     privacy = str(intl.get('privacy') or '')
     if (max_vig >= 55 and (opt_id == 'C' or _VIGILANCE_EVADE_RE.search(text) or _BOLD_PUSH_RE.search(text))) or (
-        privacy == 'thin_wall' and (opt_id == 'C' or tactic == 'bold')
+        privacy in ('thin_wall', 'under_cover') and (opt_id == 'C' or tactic == 'bold')
     ):
         reasons.append({'kind': 'vigilance_evade', 'label': '高警戒 / 隔墙周旋'})
 
@@ -382,6 +382,33 @@ def build_wager_preview(
                     score += 5
                 elif sig_lv_w >= 2:
                     score += 3
+        # 高色气隐藏态实战加权：自渎心虚把柄 / 激发转移 / 轻度微醺卸防 / 同频余韵 / 修罗场暗流
+        _reason_kinds_hd = {r.get('kind') for r in (trig.get('reasons') or ()) if isinstance(r, dict)}
+        if int((mech_w.get('masturbation_trace') or {}).get(target, 0) or 0) > 0:
+            score += 6
+        if int(((intl.get('adrenaline_window') or {}).get(target) or {}).get('turns') or 0) > 0 and trig['primary'] in ('bold_push', 'defense_breach'):
+            score += 4
+        if int((intl.get('tipsy_turns') or {}).get(target, 0) or 0) > 0 and ('defense_breach' in _reason_kinds_hd or trig['primary'] == 'defense_breach'):
+            try:
+                import injection_core as _ic_tp
+                _is_heavy_w = _ic_tp.is_heavy_drunk(state, target)
+            except Exception:
+                _is_heavy_w = False
+            if not _is_heavy_w:
+                score += 4
+        if int((intl.get('synced_afterglow') or {}).get(target, 0) or 0) > 0 and trig['primary'] != 'vigilance_evade':
+            score += 4
+        _ih_w = intl.get('inter_heroine') or {}
+        _other_h_w = [oh for oh in present_actors_w if oh in save_store.HEROINES and oh != target]
+        if _other_h_w:
+            _max_ih_w = max((int(_ih_w.get(f'{oh}->{target}', 0) or 0) for oh in _other_h_w), default=0)
+            if _max_ih_w >= 3 and '徐承邺' not in present_actors_w and trig['primary'] == 'vigilance_evade':
+                score += 6
+            elif _max_ih_w == 2:
+                if trig['primary'] == 'vigilance_evade':
+                    score -= 4
+                elif trig['primary'] == 'bold_push' and (depravity >= 30 or affection >= 65):
+                    score += 4
     if trig['primary'] == 'vigilance_evade':
         score -= max(0, (max_vig - 40) // 3)
         score += min(10, biz // 10)

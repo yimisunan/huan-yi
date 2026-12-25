@@ -1182,9 +1182,11 @@ class StoryCompilerTests(unittest.TestCase):
             'npc_mind': st['npc_mind'],
         }
         brief = sc.compile_state_qualitative_brief(state3, mem_txt)
-        self.assertIn('近期关系变化+4', brief)
-        self.assertIn('近期关系变化-3', brief)
-        self.assertIn('记录类型未标注（仅供判断）', brief)
+        self.assertIn('近期关系明显升温', brief)
+        self.assertIn('近期关系明显受损', brief)
+        self.assertNotIn('近期关系变化+4', brief)
+        self.assertNotIn('近期关系变化-3', brief)
+        self.assertNotIn('未消芥蒂', brief)
         self.assertNotIn('好感82/羞耻100/堕落0', brief)
         self.assertNotIn('凡人体质', brief)
         self.assertNotIn('好感天花板85未解锁', brief)

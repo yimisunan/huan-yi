@@ -308,6 +308,60 @@ def _build_secret_guard_clause(root: Path | str, secrets_unlocked: tuple[str, ..
     return rule, unlocked_notes
 
 
+def build_hidden_state_hints(state: dict | None, targets: list[str] | tuple[str, ...]) -> dict[str, str]:
+    """Extract compact, zero-digit qualitative hints for active hidden states (strict knowledge isolation)."""
+    if not isinstance(state, dict) or not targets:
+        return {}
+    intl = state.get('intimate') if isinstance(state.get('intimate'), dict) else {}
+    mech = state.get('mechanics') if isinstance(state.get('mechanics'), dict) else {}
+    panels = state.get('panels') if isinstance(state.get('panels'), dict) else {}
+    buffs_all = ((state.get('buffs') or {}).get('actors') or {}) if isinstance(state.get('buffs'), dict) else {}
+    priv = str(intl.get('privacy') or 'open_public')
+    ih_map = intl.get('inter_heroine') if isinstance(intl.get('inter_heroine'), dict) else {}
+    out: dict[str, str] = {}
+    for who in targets:
+        if who not in save_store.HEROINES:
+            continue
+        bits: list[str] = []
+        tp = int(((intl.get('tipsy_turns') or {}).get(who)) or 0) if isinstance(intl.get('tipsy_turns'), dict) else 0
+        if tp > 0:
+            sta_w = int(((panels.get(who) or {}).get('体力')) if isinstance(panels.get(who), dict) and (panels.get(who) or {}).get('体力') is not None else 100)
+            has_wine = any(isinstance(b, dict) and b.get('modifier') == 'wine' and int(b.get('turns') or 0) > 0 for b in (buffs_all.get(who) or ()))
+            if tp >= 3 and has_wine and sta_w < 35:
+                bits.append('酒意过重、神志微沉发倦，回话简短模糊')
+            else:
+                bits.append('轻度微醺耳热，语气温软松弛、防备略慢半拍')
+        pm_t = int((((intl.get('public_mask') or {}).get(who)) or {}).get('turns') or 0) if isinstance(intl.get('public_mask'), dict) else 0
+        if pm_t > 0 and priv != 'locked_private':
+            bits.append('身处外人视线强端体面礼数，字句客套却暗藏事后心虚余悸')
+        adr_t = int((((intl.get('adrenaline_window') or {}).get(who)) or {}).get('turns') or 0) if isinstance(intl.get('adrenaline_window'), dict) else 0
+        if adr_t > 0:
+            bits.append('方才高压惊魂余波未平，心跳偏快、语气略显紧绷敏锐')
+        mast_t = int(((mech.get('masturbation_trace') or {}).get(who)) or 0) if isinstance(mech.get('masturbation_trace'), dict) else 0
+        if mast_t > 0:
+            bits.append('私下纾解后的心虚余韵未消，回话偶有躲闪微顿（主角未亲眼撞破前绝不知情，仅呈其自身局促）')
+        wd_t = int((((intl.get('withdrawal_tracker') or {}).get(who)) or {}).get('turns') or 0) if isinstance(intl.get('withdrawal_tracker'), dict) else 0
+        if wd_t > 0:
+            bits.append('方才情动被打断余燥未落，强装镇定却藏半拍停顿')
+        ih_notes = []
+        for pair, lv in ih_map.items():
+            lv_i = int(lv or 0)
+            if lv_i <= 0 or not pair.startswith(f'{who}->'):
+                continue
+            other = pair.split('->', 1)[1]
+            if lv_i == 1:
+                ih_notes.append(f'对{other}隐约起疑试探')
+            elif lv_i == 2:
+                ih_notes.append(f'已撞破掌握{other}的隐秘，语气暗藏审视或吃味')
+            elif lv_i >= 3:
+                ih_notes.append(f'与{other}已成默契共谋，彼此打掩护')
+        if ih_notes:
+            bits.append('；'.join(ih_notes[:2]))
+        if bits:
+            out[who] = '；'.join(bits[:3])
+    return out
+
+
 def build_micro_beat_prompt(
     root: Path | str,
     state: dict,
@@ -322,6 +376,7 @@ def build_micro_beat_prompt(
     secrets_unlocked: tuple[str, ...] = (),
     wardrobe_hints: dict | None = None,
     stage_hints: dict | None = None,
+    hidden_hints: dict | None = None,
 ) -> tuple[str, str]:
     """Construct ultra-lightweight, zero-secret System 1 prompt for 1-2s fast reaction."""
     cast_lines = []
@@ -348,6 +403,7 @@ def build_micro_beat_prompt(
             'scene_mode': '亲密中' if intimate_active else '未破防',
             'cast_defense': dict(defense_hints) if isinstance(defense_hints, dict) else {},
             **({'cast_stage': dict(stage_hints)} if isinstance(stage_hints, dict) and stage_hints else {}),
+            **({'hidden_atmosphere': dict(hidden_hints)} if isinstance(hidden_hints, dict) and hidden_hints else {}),
             **({'wardrobe_brief': dict(wardrobe_hints)} if isinstance(wardrobe_hints, dict) and wardrobe_hints else {}),
             **({'unlocked_secrets': unlocked_notes} if unlocked_notes else {}),
         },
@@ -722,6 +778,7 @@ def build_phone_reply_prompt(
     secrets_unlocked: tuple[str, ...] = (),
     stage_hint: str = '',
     state: dict | None = None,
+    hidden_hint: str = '',
 ) -> tuple[str, str]:
     anchor = _voice_anchor_for_state(contact, state, stage_hint=stage_hint, defense_intact=defense_intact)
     if root is not None:
@@ -742,6 +799,7 @@ def build_phone_reply_prompt(
         'contact': contact,
         'defense_intact': bool(defense_intact),
         **({'persona_stage': stage_hint} if stage_hint else {}),
+        **({'current_mood_nuance': hidden_hint} if hidden_hint else {}),
         **({'unlocked_secrets': unlocked_notes} if unlocked_notes else {}),
         'your_current_location': contact_location or '外出途中',
         'clock': f"第{clock.get('day', 1)}天 {clock.get('time', '12:00')}",

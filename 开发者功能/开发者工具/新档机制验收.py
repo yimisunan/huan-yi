@@ -698,11 +698,20 @@ def check_relations(root):
                                   physiology_map={}, defer_task=True)
         return ss.load_bundle(root)[0]
 
-    for energy in (100,35,34,15,0):
-        for tipsy in (False,True):
+    for energy in (100, 35, 34, 15, 0):
+        for tipsy in (False, True):
             v = engine.compute_tension_profile(h, cur_aff=100, cur_shame=65, cur_des=65,
                     privacy='thin_wall', cur_sta=energy, tipsy_active=tipsy)
-            assert (v['approach'],v['inhibition'],v['quadrant']) == (68,65,'coy_tension'), v
+            exp_inhib = 65 - (10 if tipsy else 0) - (8 if 16 <= energy < 35 else 0)
+            exp_q = 'coy_tension' if exp_inhib >= 60 else 'yielding'
+            assert (v['approach'], v['inhibition'], v['quadrant']) == (68, exp_inhib, exp_q), (energy, tipsy, v)
+    # 生理断电(<=15)、重度醉倒与高墙防线(shame>=90 & dep<10)均严禁降低 SIS
+    v_heavy = engine.compute_tension_profile(h, cur_aff=100, cur_shame=65, cur_des=65,
+            privacy='thin_wall', cur_sta=15, tipsy_active=True, heavy_drunk=True)
+    assert (v_heavy['approach'], v_heavy['inhibition'], v_heavy['quadrant']) == (68, 65, 'coy_tension'), v_heavy
+    v_hw = engine.compute_tension_profile(h, cur_aff=60, cur_shame=92, cur_des=40, cur_dep=5,
+            privacy='thin_wall', cur_sta=25, tipsy_active=True)
+    assert v_hw['inhibition'] == 92, v_hw
     print('R01 fatigue and alcohol PASS')
     costs = []
     for energy in (35,34):

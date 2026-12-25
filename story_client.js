@@ -6216,6 +6216,68 @@
         });
       }
 
+      const physWho = w.physiology?.[who] || {};
+      const adrTurns = Number(physWho.adrenaline_turns || 0);
+      if (adrTurns > 0) {
+        push(`✦ ${pfx}激发转移`, '高压惊魂余波未平，心跳错位放大情动与试探响应', 'is-intimate', {
+          id: `hidden:${who}:adrenaline`,
+          shortTitle: `${pfx}激发转移`,
+          icon: 'spark',
+          badge: '余波',
+          category: '临场张力',
+          tier: 'aura',
+          group: 'timed',
+          speaker: who
+        });
+      }
+      const tipsyTurns = Number(physWho.tipsy_turns || 0);
+      if (tipsyTurns > 0) {
+        const isHeavyDrunk = Boolean(physWho.heavy_drunk);
+        push(
+          isHeavyDrunk ? `◈ ${pfx}酒意过重` : `❀ ${pfx}微醺松防`,
+          isHeavyDrunk
+            ? '酒意过重神志微沉，须醒酒歇息，严禁借醉越界'
+            : '轻度微醺卸防，可温和贴近试探与触发欲拒还迎（30/60/90破锁仍须清醒）',
+          isHeavyDrunk ? 'is-warn' : 'is-ease',
+          {
+            id: `hidden:${who}:tipsy`,
+            shortTitle: isHeavyDrunk ? `${pfx}酒意过重` : `${pfx}微醺松防`,
+            icon: 'aroma',
+            badge: isHeavyDrunk ? '醒酒' : '微醺',
+            category: '临场张力',
+            tier: 'aura',
+            group: 'timed',
+            speaker: who
+          }
+        );
+      }
+      const pmTurns = Number(physWho.public_mask_turns || 0);
+      if (pmTurns > 0 && privStage !== 'locked_private') {
+        push(`◈ ${pfx}公开面具`, '人前竭力端出体面礼数，暗处低语或轻触触发强烈表里反差', 'is-buff', {
+          id: `hidden:${who}:public_mask`,
+          shortTitle: `${pfx}公开面具`,
+          icon: 'shield',
+          badge: '面具',
+          category: '临场张力',
+          tier: 'aura',
+          group: 'timed',
+          speaker: who
+        });
+      }
+      const wdTurns = Number(physWho.withdrawal_turns || 0);
+      if (wdTurns > 0) {
+        push(`♥ ${pfx}打断重燃`, '亲密暂歇余燥未散，顺势重续触发压抑回涌与感官加成', 'is-intimate', {
+          id: `hidden:${who}:withdrawal`,
+          shortTitle: `${pfx}打断重燃`,
+          icon: 'heart',
+          badge: '重燃',
+          category: '临场张力',
+          tier: 'aura',
+          group: 'timed',
+          speaker: who
+        });
+      }
+
       const att = im.attire?.[who];
       const attLabel = att ? (ATTIRE_STATE_LABELS[att.state] || '') : '';
       if (attLabel) {
@@ -6690,6 +6752,12 @@
     const isFollicularEase = heroineHormone === '卵泡清醒期' && Number(st.stamina || 0) >= 60;
     const isCocoonActive = Boolean(w?.physiology?.[who]?.cocoon_active);
     const isRedGinsengActive = Boolean(w?.physiology?.[who]?.red_ginseng_active);
+    const icAdrTurns = Number(w?.physiology?.[who]?.adrenaline_turns || 0);
+    const icTipsyTurns = Number(w?.physiology?.[who]?.tipsy_turns || 0);
+    const icHeavyDrunk = Boolean(w?.physiology?.[who]?.heavy_drunk);
+    const icPmTurns = Number(w?.physiology?.[who]?.public_mask_turns || 0);
+    const icWdTurns = Number(w?.physiology?.[who]?.withdrawal_turns || 0);
+    const icPrivacy = String(w?.intimate?.privacy || 'open_public');
     const heroineDep = Number(st.depravity ?? 0);
     const heroineAff = Number(st.affection ?? 0);
     const reserveCost = customReserveCost(w);
@@ -6717,6 +6785,12 @@
       heroineHormone,
       isCocoonActive,
       isRedGinsengActive,
+      icAdrTurns,
+      icTipsyTurns,
+      icHeavyDrunk,
+      icPmTurns,
+      icWdTurns,
+      icPrivacy,
       heroineDep,
       heroineAff,
       st.orgasm,
@@ -6802,6 +6876,18 @@
     }
     if (isCocoonActive) {
       vitals.append(node('span', 'ic-vital-pill is-cocoon', '✦ 薄茧种印'));
+    }
+    if (icAdrTurns > 0) {
+      vitals.append(node('span', 'ic-vital-pill is-edge', '✦ 激发转移'));
+    }
+    if (icTipsyTurns > 0) {
+      vitals.append(node('span', 'ic-vital-pill ' + (icHeavyDrunk ? 'is-warn' : 'is-luteal'), icHeavyDrunk ? '◈ 酒意过重' : '❀ 微醺松防'));
+    }
+    if (icPmTurns > 0 && icPrivacy !== 'locked_private') {
+      vitals.append(node('span', 'ic-vital-pill is-shame-surge', '◈ 公开面具'));
+    }
+    if (icWdTurns > 0) {
+      vitals.append(node('span', 'ic-vital-pill is-desire', '♥ 打断重燃'));
     }
     if (heroineAcuteShame >= 45) {
       const isContrast = heroineDep >= 60 && heroineAff >= 45;
@@ -18877,7 +18963,6 @@
         economy: w.economy,
         interaction: w.interaction,
         prog: w.progression,
-        micro_states: w.micro_states,
         physiology: w.physiology,
         intimate: w.intimate,
         host_charm_tier: w.host_charm_tier,

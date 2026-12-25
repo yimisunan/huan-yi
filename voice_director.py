@@ -838,10 +838,108 @@ def build_heroine_item_voice_tiers(
                 'tier': 'aphrodisiac_l3',
                 'cue': '强催化湿软灼喘：语调被滚烫感官牵动得湿软发哑、句间克制不住轻促喘息与微颤停顿（绝对忠于原词并尊重停手）',
             }
-        elif tipsy_t >= 2 or any(b.get('modifier') == 'wine' for b in h_buffs):
+        elif tipsy_t >= 1 or any(b.get('modifier') == 'wine' for b in h_buffs):
             out[h] = {
                 'tier': 'tipsy_soft',
                 'cue': '微醺软糯拖腔：酒意熏得语速微缓、尾音绵软带一丝迷离轻叹与半推半就的温热气音（绝对忠于原词并尊重停手）',
+            }
+    return out
+
+
+def build_heroine_hidden_voice_tiers(
+    panels,
+    intimate: dict | None = None,
+    mechanics: dict | None = None,
+    cast: list[str] | tuple[str, ...] | None = None,
+    *,
+    privacy: str = 'open_public',
+    operation: dict | None = None,
+) -> dict[str, dict]:
+    """Build 12th dynamic voice cue track for hidden interactive states (stamina <= 35 strictly silent; zero digits)."""
+    panel_map = _parse_voice_panel_map(panels)
+    if not panel_map:
+        return {}
+    intl = intimate if isinstance(intimate, dict) else {}
+    mech = mechanics if isinstance(mechanics, dict) else {}
+    cast_list = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
+    eff_priv = str(privacy or intl.get('privacy') or 'open_public')
+    mast_map = mech.get('masturbation_trace') if isinstance(mech.get('masturbation_trace'), dict) else {}
+    pm_map = intl.get('public_mask') if isinstance(intl.get('public_mask'), dict) else {}
+    adr_map = intl.get('adrenaline_window') if isinstance(intl.get('adrenaline_window'), dict) else {}
+    wd_map = intl.get('withdrawal_tracker') if isinstance(intl.get('withdrawal_tracker'), dict) else {}
+    ih_map = intl.get('inter_heroine') if isinstance(intl.get('inter_heroine'), dict) else {}
+    ks_list = intl.get('keepsakes') if isinstance(intl.get('keepsakes'), list) else []
+    op = operation if isinstance(operation, dict) else {}
+    confront_owner = ''
+    if op.get('code') == 'keepsake_action' and op.get('action_type') == 'confront':
+        ks_id = str(op.get('keepsake_id') or '').strip()
+        ks_obj = next((k for k in ks_list if isinstance(k, dict) and k.get('id') == ks_id), None)
+        confront_owner = str((ks_obj or {}).get('owner') or '').strip()
+
+    out: dict[str, dict] = {}
+    for h in cast_list:
+        row = panel_map.get(h)
+        if not isinstance(row, dict):
+            continue
+        try:
+            sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
+        except (TypeError, ValueError):
+            sta = 100
+        if sta <= 35:
+            continue
+        if confront_owner == h:
+            out[h] = {
+                'tier': 'keepsake_confront',
+                'cue': '当面撞破失声：骤然认出贴身私物瞬间气息陡停、声线发紧发抖，强端镇定却句尾走音失声（绝对忠于原词并尊重停手）',
+            }
+            continue
+        if int(mast_map.get(h) or 0) > 0:
+            out[h] = {
+                'tier': 'masturbation_guilt',
+                'cue': '余韵心虚走音：刻意稳住平日端庄声线却气息发虚、语速略显躲闪，句尾暗藏一丝心虚微哑（绝对忠于原词并尊重停手）',
+            }
+            continue
+        other_h = [o for o in cast_list if o != h]
+        if other_h:
+            has_rival = any(
+                int(ih_map.get(f'{o}->{h}') or 0) == 2 or int(ih_map.get(f'{h}->{o}') or 0) == 2
+                for o in other_h
+            )
+            has_complicit = any(
+                int(ih_map.get(f'{o}->{h}') or 0) >= 3 or int(ih_map.get(f'{h}->{o}') or 0) >= 3
+                for o in other_h
+            )
+            if has_rival:
+                out[h] = {
+                    'tier': 'inter_heroine_rival',
+                    'cue': '修罗场暗锋压迫：同场视线交锋下语调清冷带刺或暗藏审视试探，平稳礼数下透出紧绷换气（绝对忠于原词并尊重停手）',
+                }
+                continue
+            if has_complicit:
+                out[h] = {
+                    'tier': 'inter_heroine_complicit',
+                    'cue': '共谋压低气音：心照不宣替彼此打掩护，语调放轻压低、句间带着默契隐晦的贴近气音（绝对忠于原词并尊重停手）',
+                }
+                continue
+        pm_t = int(((pm_map.get(h) or {}).get('turns')) or 0) if isinstance(pm_map.get(h), dict) else 0
+        if pm_t > 0 and eff_priv != 'locked_private':
+            out[h] = {
+                'tier': 'public_mask_tremble',
+                'cue': '人前面具暗颤：表层极力维持得体礼数与清朗咬字，句尾却漏出一丝事后未平的微颤气音（绝对忠于原词并尊重停手）',
+            }
+            continue
+        adr_t = int(((adr_map.get(h) or {}).get('turns')) or 0) if isinstance(adr_map.get(h), dict) else 0
+        if adr_t > 0:
+            out[h] = {
+                'tier': 'adrenaline_flush',
+                'cue': '激发心跳微促：余波未平下语速略快、胸口微促换气，刻意克制却透出紧绷发烫的隐秘悸动（绝对忠于原词并尊重停手）',
+            }
+            continue
+        wd_t = int(((wd_map.get(h) or {}).get('turns')) or 0) if isinstance(wd_map.get(h), dict) else 0
+        if wd_t > 0:
+            out[h] = {
+                'tier': 'withdrawal_hush',
+                'cue': '打断余燥停顿：强装镇定回神却在句间显出半截微滞停顿，尾音残留悬而未落的隐秘燥意（绝对忠于原词并尊重停手）',
             }
     return out
 
@@ -933,6 +1031,7 @@ def should_run_voice_director(
     vigilance_tiers: dict[str, dict] | None = None,
     item_tiers: dict[str, dict] | None = None,
     cycle_tiers: dict[str, dict] | None = None,
+    hidden_tiers: dict[str, dict] | None = None,
 ) -> bool:
     eff_mode = normalize_mode(mode, default='off')
     if eff_mode == 'off':
@@ -1003,7 +1102,12 @@ def should_run_voice_director(
         and cycle_tiers
         and any((cycle_tiers.get(sp) or {}).get('tier') == 'ovulation_heat' for sp in speakers)
     )
-    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or control_speaker or vigilance_speaker or item_speaker or cycle_speaker or detect_high_tension_messages(messages))
+    hidden_speaker = bool(
+        isinstance(hidden_tiers, dict)
+        and hidden_tiers
+        and any((hidden_tiers.get(sp) or {}).get('tier') in ('keepsake_confront', 'masturbation_guilt', 'inter_heroine_rival', 'public_mask_tremble') for sp in speakers)
+    )
+    return bool(eff_tier == 'drama' or intimate_active or tension_high or high_des_speaker or high_dep_speaker or acute_shame_speaker or high_org_speaker or creampie_speaker or body_dev_speaker or stamina_speaker or control_speaker or vigilance_speaker or item_speaker or cycle_speaker or hidden_speaker or detect_high_tension_messages(messages))
 
 
 def _tier_directive_card(tier: str, tts_model: str) -> str:
@@ -1111,6 +1215,7 @@ def build_voice_director_prompt(
     vigilance_tiers: dict[str, dict] | None = None,
     item_tiers: dict[str, dict] | None = None,
     cycle_tiers: dict[str, dict] | None = None,
+    hidden_tiers: dict[str, dict] | None = None,
 ) -> tuple[str, str]:
     """Build compact (system_prompt, user_json_str) for the Stage 1.5 Voice Director."""
     eff_tier = normalize_tier(tier, default='free')
@@ -1214,6 +1319,7 @@ def build_voice_director_prompt(
         ('orgasm_cues', orgasm_tiers),
         ('vigilance_cues', vigilance_tiers),
         ('item_wardrobe_cues', item_tiers),
+        ('hidden_state_cues', hidden_tiers),
         ('creampie_cues', creampie_tiers),
         ('shame_cues', shame_tiers),
         ('body_dev_cues', body_dev_tiers),

@@ -5730,6 +5730,372 @@
       "seed_to_add": null,
       "requires_seed": null,
       "objective_event": "室内空调偏凉，徐念薇裹着羊绒薄毯蜷在长椅一角，毯沿滑落露出一截冷白纤细的脚踝与微凉指尖；见你走近她嘴上仍冷淡嫌你多事，可在你递过温热瓷杯顺势覆上她冰凉手背的刹那，她纤指微僵却没有抽开。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SHURABA-SHENSU-COLLAR",
+      "title": "同席暗审 · 领口异色",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "object_trace",
+      "motif": "shuraba_shen_su_collar",
+      "locations": [
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "沈知韫",
+        "苏婉青"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_inter_heroine": 1,
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 45,
+      "max_shame": 92,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "客厅茶几光影偏暖，沈知韫端起骨瓷杯的瞬间目光似有若无掠过苏婉青微松的领口与泛红耳根，随后不动声色转眸看了你一眼，语气依旧平缓体面地顺口问起刚才走廊里是不是风太大吹乱了衣领。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SHURABA-SU-DOORCRACK",
+      "title": "门廊脚步 · 疑心试探",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "shuraba_su_whisper_probe",
+      "locations": [
+        "徐家主宅",
+        "市中心顶层公寓"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_inter_heroine": 1,
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 50,
+      "max_shame": 88,
+      "min_desire": 10,
+      "min_depravity": 5,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "门廊外隐约掠过一阵极轻的高跟鞋步声又很快远去，苏婉青指尖陡然扣紧掌心茶杯、耳根烧得发烫，她下意识借着为你添茶的空当压低嗓音试探刚才门外的动静是不是被旁人听去了几分。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SHURABA-WEI-RIVAL",
+      "title": "冷眼识破 · 话里藏锋",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "conversation_twist",
+      "motif": "shuraba_wei_rival_edge",
+      "locations": [
+        "徐家主宅",
+        "工作室"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_inter_heroine": 2,
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 45,
+      "max_shame": 85,
+      "min_desire": 10,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "徐念薇慢条斯理擦净指尖松节油味，黑眸越过画框边缘冷冷扫过你衣袖上若有似无的陌生香氛，唇角勾起一丝极淡的讥诮弧度，偏偏走近递工具时指尖故意擦过你掌背不肯先退开。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SEMIOPEN-CORRIDOR",
+      "title": "虚掩门缝 · 步声逼近",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "door_visit",
+      "motif": "semi_open_shen_ajar",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "morning",
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "requires_privacy": [
+        "semi_open"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 45,
+      "max_shame": 92,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "书房厚木门虚掩着留出一线斜光，门外走廊忽然传来管家或助理低声交代事务的脚步声由远及近；近在咫尺的沈知韫呼吸骤停半拍，端庄肩线瞬间绷紧，连垂在身侧的手指都下意识攥住了西装衣角。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-UNDERCOVER-TABLE",
+      "title": "长桌暗影 · 桌下轻蹭",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "under_cover_su_tablecloth",
+      "locations": [
+        "徐家主宅",
+        "市中心顶层公寓"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "requires_privacy": [
+        "under_cover",
+        "semi_open"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 55,
+      "max_shame": 85,
+      "min_desire": 15,
+      "min_depravity": 10,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 22,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "垂落过膝的暗金桌布遮住桌下所有光景，苏婉青在桌面上端庄温婉地替人斟茶寒暄，裙摆下温润脚踝却在挪姿时措手不及擦过你小腿外侧，令她握壶的手腕轻不可察地一颤，耳尖瞬间透出薄红。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-TIPSY-SHEN-WINE",
+      "title": "夜酌微醺 · 端庄松弦",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "tipsy_shen_wine_relax",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "requires_tipsy": true,
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 45,
+      "max_shame": 92,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 9,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "晚间残酒的琥珀香在灯下慢慢散开，微醺让沈知韫平日紧绷的冷艳眉眼罕见柔和了几分，她抬指慢悠悠解开领口第一枚珍珠扣透风，声线比白日低缓半拍，眼尾泛着一层克制不住的薄红水色。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-TIPSY-SU-APARTMENT",
+      "title": "微醺耳热 · 醉灯软声",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "conversation_twist",
+      "motif": "tipsy_su_warm_slip",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "requires_tipsy": true,
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 45,
+      "max_shame": 92,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 9,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "几口果酒下肚后，苏婉青白皙颈侧与耳垂泛起柔粉热意，向来周全拘谨的大嫂话头不知不觉慢了半拍；她靠在沙发扶手上晃着见底的高脚杯，望向你时眼波湿润微漾，连平时紧绷的称呼分寸都显得绵软摇晃。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-TRACE-COLLARBONE-SHEN",
+      "title": "风动衣襟 · 隐痕险露",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "object_trace",
+      "motif": "visible_trace_shen_scarf",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "morning",
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "requires_visible_trace": true,
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 45,
+      "max_shame": 92,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "空调送风轻轻掀开沈知韫颈间真丝丝巾一角，锁骨旁那枚未褪尽的暧昧痕迹在顶灯下险险露出一瞬；她反应极快地抬指按回丝巾边缘，面上端着董事长惯常的冷淡，眼底却掠过一抹压不住的窘悸暗火直直锁住你。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-TRACE-NECK-WEI",
+      "title": "镜角余痕 · 拨发掩饰",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "object_trace",
+      "motif": "visible_trace_wei_mirror",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "morning",
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "requires_visible_trace": true,
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 45,
+      "max_shame": 92,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 24,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "落地画室镜面斜斜映出徐念薇后颈与腕间尚未散去的淡红印记，她察觉你的视线落点后脊背骤然绷直，迅速抬手把长发拨向那一侧遮住皮肤，清冷眼尾却烧起一层恼羞交织的锋利绯红。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-KS-RETURN-SHEN",
+      "title": "失物归位 · 折痕惊悸",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "object_trace",
+      "motif": "keepsake_return_shen_shock",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "morning",
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 40,
+      "max_shame": 100,
+      "min_desire": 0,
+      "min_depravity": 0,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 28,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": "SEED_KS_RETURN_SHEN",
+      "objective_event": "沈知韫迎面与你错身时步子几不可察地顿了半拍——她前些时候暗自翻找却下落不明的那件贴身衣物，今早竟完好无损地折回抽屉原处，还带着不属于衣柜香薰的陌生微温折痕；她神色冷峻克制，审视的视线却久久停在你从容的眉眼上。"
     }
   ],
   "catalyst_types": [

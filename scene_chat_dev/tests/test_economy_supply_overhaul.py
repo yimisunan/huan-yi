@@ -639,9 +639,9 @@ class EconomySupplyOverhaulTests(unittest.TestCase):
         channels = set(cat['channels'].keys())
         beats = cat['beats']
         by_id = {b['id']: b for b in beats}
-        self.assertEqual(len(beats), 174)
-        self.assertEqual(len(by_id), 174)
-        self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 121)
+        self.assertEqual(len(beats), 184)
+        self.assertEqual(len(by_id), 184)
+        self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 131)
         for bid in (
             'BEAT-T2-EROTIC-SHEN-PARCEL-LINGERIE',
             'BEAT-T2-EROTIC-SU-ICEWINE-DRIP',

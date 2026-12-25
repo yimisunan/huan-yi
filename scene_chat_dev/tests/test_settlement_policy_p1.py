@@ -84,7 +84,13 @@ class ConsentStateTests(unittest.TestCase):
         self.assertEqual(out[SU]['blocked_rank'], 3)
         out = self._derive(engine, [_touch()], [], aff=[ic._event_tag('AFFECTION_02')])
         self.assertEqual(out[SU]['state'], '胁迫_重大利害')
-        st_ud = self._state(tipsy_turns={SU: 1})
+        # Option A: mild tipsy (tipsy_turns=1) is NOT blackout; heavy drunk (tipsy=3 + wine buff + sta<35) IS 无意识_断电
+        st_mild = self._state(tipsy_turns={SU: 1})
+        out_mild = self._derive(engine, [_touch()], [], state=st_mild)
+        self.assertEqual(out_mild[SU]['state'], '含混承受')
+        st_ud = self._state(tipsy_turns={SU: 3})
+        st_ud['panels'][SU]['体力'] = 30
+        st_ud['buffs']['actors'][SU] = [{'name': '窖藏冰酒', 'modifier': 'wine', 'domain': 'sensual', 'tier': 'L2', 'turns': 2}]
         out = self._derive(engine, [_touch()], [], state=st_ud)
         self.assertEqual(out[SU]['state'], '无意识_断电')
 
