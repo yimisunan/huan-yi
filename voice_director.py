@@ -605,7 +605,7 @@ def build_heroine_control_voice_tiers(
     intimate_active: bool = False,
     privacy: str = 'open_public',
 ) -> dict[str, dict]:
-    """Build dynamic power-balance voice cues (dominated_yield >=+45 / tug_of_war [-20,+20]); strictly silent at stamina <= 35; zero digits."""
+    """Build dynamic power-balance & Lv.4 abyss-reflex voice cues (dominated_yield >=+45 / abyss_reflex Lv.4 / tug_of_war [-20,+20]); strictly silent at stamina <= 35; zero digits."""
     panel_map: dict[str, dict] = {}
     if isinstance(panels, dict):
         panel_map = {k: v for k, v in panels.items() if isinstance(v, dict)}
@@ -617,7 +617,11 @@ def build_heroine_control_voice_tiers(
             if not m_nm:
                 continue
             m_st = re.search(r'体力\s*(-?\d+)', line)
-            panel_map[m_nm.group(1)] = {'体力': int(m_st.group(1)) if m_st else 100}
+            m_pas = re.search(r'被动\s*Lv\.?(\d+)', line)
+            panel_map[m_nm.group(1)] = {
+                '体力': int(m_st.group(1)) if m_st else 100,
+                '被动': int(m_pas.group(1)) if m_pas else 0,
+            }
     intl = intimate if isinstance(intimate, dict) else {}
     cast_list = [h for h in (cast or VOICED_HEROINES) if h in VOICED_HEROINES]
     priv_now = str(privacy or intl.get('privacy') or 'open_public')
@@ -630,6 +634,11 @@ def build_heroine_control_voice_tiers(
         '沈知韫': '高位倒错臣服：强端女董事长威仪却在节奏完全受制时藏不住低哑微颤与压抑低喘（绝对忠于原词）',
         '苏婉青': '高位倒错臣服：卸下防线后的柔顺依附感，声线湿软贴近、尾音带细碎轻颤与乖顺喘息（绝对忠于原词）',
         '徐念薇': '高位倒错臣服：骄傲防线被拿捏时的清醒羞耻反差，咬唇绷紧却溢出一丝低哑失守吸气（绝对忠于原词）',
+    }
+    abyss_cues = {
+        '沈知韫': '深渊条件反射：私下被目光锁住或轻唤便本能卸去半分冷硬，声线转低发哑带克制不住的微乱轻息（绝对忠于原词）',
+        '苏婉青': '深渊条件反射：听见贴近声息便下意识放软声调，尾音泛潮微颤透出习以为常的羞顺依恋（绝对忠于原词）',
+        '徐念薇': '深渊条件反射：明知已深陷掌控仍强撑清冷咬字，呼吸却抢先发紧微哑、在停顿处泄出滚烫轻颤（绝对忠于原词）',
     }
     tug_cues = {
         '沈知韫': '危险拉锯争锋：嘴上试图稳住长辈与掌舵威严，语速微顿间透出被步步逼近的紧绷气音（绝对忠于原词）',
@@ -647,6 +656,12 @@ def build_heroine_control_voice_tiers(
             sta = 100
         if sta <= 35:
             continue
+        raw_pas = row.get('被动', 0)
+        if isinstance(raw_pas, int):
+            pas_lv = raw_pas
+        else:
+            mp = re.search(r'(\d+)', str(raw_pas or 0))
+            pas_lv = int(mp.group(1)) if mp else 0
         try:
             raw_c = int(ctrl_map.get(h, defaults.get(h, -30)) if ctrl_map.get(h) is not None else defaults.get(h, -30))
         except (TypeError, ValueError):
@@ -654,6 +669,8 @@ def build_heroine_control_voice_tiers(
         eff_c = max(-100, raw_c - 25) if priv_now in ('open_public', 'semi_open') else raw_c
         if eff_c >= 45:
             out[h] = {'tier': 'dominated_yield', 'cue': dom_cues.get(h, '高位倒错臣服：受制压抑低喘与微颤尾音（绝对忠于原词）')}
+        elif pas_lv >= 4 and (intimate_active or intl.get('scene_active') or priv_now == 'locked_private'):
+            out[h] = {'tier': 'abyss_reflex', 'cue': abyss_cues.get(h, '深渊条件反射：低哑贴近微颤轻息（绝对忠于原词）')}
         elif -20 <= eff_c <= 20:
             out[h] = {'tier': 'tug_of_war', 'cue': tug_cues.get(h, '危险拉锯争锋：嘴硬紧绷间带克制气音（绝对忠于原词）')}
     return out

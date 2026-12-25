@@ -271,6 +271,16 @@ def build_wager_preview(
 
     charm = _int_stat(host, '魅力', 70)
     biz = _int_stat(host, '商业嗅觉', 0)
+    mech_w = state.get('mechanics') if isinstance(state.get('mechanics'), dict) else {}
+    host_skills_w = set(mech_w.get('host_skills') or ())
+    has_social_w = 'social_insight' in host_skills_w
+    has_stealth_w = 'stealth_cover' in host_skills_w
+    has_biz_m_w = bool({'biz_mastery', 'biz_leverage_plus'} & host_skills_w)
+    has_vp_w = 'vitality_pacing' in host_skills_w
+    spec_w = mech_w.get('specializations') if isinstance(mech_w.get('specializations'), dict) else {}
+    active_spec_w = str(spec_w.get('equipped') or spec_w.get('trial') or '').strip()
+    spec_ready_w = bool(active_spec_w and not spec_w.get('used'))
+    present_actors_w = list(intl.get('present_actors') or ())
     vigor = max(0, _int_stat(intl.get('host_phys'), 'vigor', 100) - prov_vig)
     host_desire = max(0, min(100, _int_stat(intl.get('host_phys'), 'desire', 0)))
     affection = _int_stat(tp, '好感', 50)
@@ -306,7 +316,8 @@ def build_wager_preview(
     ctrl_mod_w = 0
     if target:
         raw_ctrl_w = _int_stat(intl.get('control'), target, save_store.DEFAULT_HEROINE_CONTROL.get(target, -30))
-        eff_ctrl_w = max(-100, raw_ctrl_w - 25) if privacy_w in ('open_public', 'semi_open') else raw_ctrl_w
+        pub_pen_w = 18 if has_social_w else 25
+        eff_ctrl_w = max(-100, raw_ctrl_w - pub_pen_w) if privacy_w in ('open_public', 'semi_open') else raw_ctrl_w
         ctrl_mod_w = max(-8, min(10, eff_ctrl_w // 10))
         score += ctrl_mod_w
         score += max(-12, min(14, (affection - 55) // 3))
@@ -348,6 +359,8 @@ def build_wager_preview(
     if trig['primary'] == 'vigilance_evade':
         score -= max(0, (max_vig - 40) // 3)
         score += min(10, biz // 10)
+        if has_stealth_w:
+            score += 6
     elif trig['primary'] == 'high_stakes_play':
         score += min(10, biz // 8)
     elif trig['primary'] in ('bold_push', 'defense_breach'):
@@ -355,6 +368,10 @@ def build_wager_preview(
             score += 5
         elif biz >= 60:
             score += 3
+        if has_biz_m_w:
+            score += 4
+    if has_social_w and (len(present_actors_w) >= 2 or privacy_w in ('open_public', 'semi_open')):
+        score += 6
 
     # Legal stakes strictly verified against real state minus provisional cluster exposure
     eff_leverage = max(0, _int_stat(intel, 'leverage_charges', 0) - prov_lev)
@@ -366,12 +383,13 @@ def build_wager_preview(
             'bonus': 16,
             'cost_note': f'当前剩余 {eff_leverage} 次',
         })
-    if vigor >= 25:
+    vigor_push_cost = 6 if has_vp_w else 8
+    if vigor >= (20 if has_vp_w else 25):
         available_stakes.append({
             'id': 'vigor_push',
-            'label': '透支精力稳场（-8 耐力）',
+            'label': f'透支精力稳场（-{vigor_push_cost} 耐力）',
             'bonus': 10,
-            'cost_note': f'当前耐力 {vigor}',
+            'cost_note': f'当前耐力 {vigor}' + (' · 调息专长减耗' if has_vp_w else ''),
         })
     if host_desire >= 85 and vigor >= 15:
         available_stakes.append({
@@ -398,11 +416,30 @@ def build_wager_preview(
             'cost_note': '不消耗物件 · 提升破防率',
         })
     if target and passive_lv >= 1:
+        _pas_bonus_map = {1: 8, 2: 10, 3: 12, 4: 15}
+        _pas_name_map = {1: '洞察之瞳', 2: '认知欺诈', 3: '心防瓦解', 4: '深渊支配'}
+        _plv_c = min(4, passive_lv)
         available_stakes.append({
             'id': 'insight_read',
-            'label': f'洞察之瞳 Lv.{passive_lv} 预判',
-            'bonus': 8,
-            'cost_note': '免费被动加成',
+            'label': f'{_pas_name_map[_plv_c]} Lv.{_plv_c} 预判',
+            'bonus': _pas_bonus_map[_plv_c],
+            'cost_note': '免费被动阶梯加成',
+            'auto_free': True,
+        })
+    if spec_ready_w and active_spec_w == 'compare' and trig['primary'] in ('high_stakes_play', 'bold_push', 'defense_breach'):
+        available_stakes.append({
+            'id': 'spec_compare',
+            'label': '反差拿捏 · 对照破绽',
+            'bonus': 8 if trig['primary'] == 'high_stakes_play' else 6,
+            'cost_note': '本场横向专精加成',
+            'auto_free': True,
+        })
+    if spec_ready_w and active_spec_w == 'swap' and privacy_w == 'locked_private' and trig['primary'] in ('bold_push', 'defense_breach'):
+        available_stakes.append({
+            'id': 'spec_swap',
+            'label': '攻守易形 · 主客倒错',
+            'bonus': 6,
+            'cost_note': '本场横向专精加成',
             'auto_free': True,
         })
 
@@ -498,11 +535,13 @@ def roll_wager_ticket(
 
     meta = OUTCOME_META[outcome]
     wager_id = 'wgr-' + secrets.token_hex(8)
+    _vp_ticket = 'vitality_pacing' in set((((state or {}).get('mechanics') or {}).get('host_skills') or ()))
+    _vp_cost_ticket = 6 if _vp_ticket else 8
     stakes_committed = {
         'ids': list(preview['selected_stakes']),
         'biz_leverage_cost': 1 if 'biz_leverage' in preview['selected_stakes'] else 0,
         'vigor_cost': (
-            (8 if 'vigor_push' in preview['selected_stakes'] else 0)
+            (_vp_cost_ticket if 'vigor_push' in preview['selected_stakes'] else 0)
             + (6 if 'desire_edge_push' in preview['selected_stakes'] else 0)
             + (3 if 'charm_aura_push' in preview['selected_stakes'] else 0)
         ),

@@ -369,17 +369,17 @@ WEEKDAYS = ('周一', '周二', '周三', '周四', '周五', '周六', '周日'
 PASSIVE_TARGETS = ('沈知韫', '苏婉青', '徐念薇')
 PASSIVE_LEVELS = (
     {'level': 0, 'tag': 'Lv.0', 'name': '凡人体质', 'cost': 0, 'effect': '无被动增益；越界面临正常防御或反击'},
-    {'level': 1, 'tag': 'Lv.1', 'name': '洞察之瞳', 'cost': 20, 'effect': '可开关本人心声、回看同类可见反馈。心声仅玩家可见。有据试探且羞耻高于70时额外降1。'},
-    {'level': 2, 'tag': 'Lv.2', 'name': '认知欺诈滤镜', 'cost': 50, 'effect': '私下解释具体误会，经本人确认后恢复该次实际损失一次。拒绝、违约和越界不适用。'},
-    {'level': 3, 'tag': 'Lv.3', 'name': '心防瓦解', 'cost': 90, 'effect': '可商量微调已确认偏好。有效动作湿润+20%、开发+15%，实际交出主导权时天平由+3变为+4。'},
-    {'level': 4, 'tag': 'Lv.4', 'name': '深渊支配', 'cost': 150, 'effect': '锁门独处，天平≥+16或堕落≥30，双方状态合适可商量谁带。约好且配合过，来电后可询问接回一次。临界65至79可提议同步。'},
+    {'level': 1, 'tag': 'Lv.1', 'name': '洞察之瞳', 'cost': 20, 'effect': '解锁本人心声开关与两段反馈回看（心声仅玩家可见）；羞耻>70心理破冰额外降1，天平押注免费+8。'},
+    {'level': 2, 'tag': 'Lv.2', 'name': '认知欺诈滤镜', 'cost': 50, 'effect': '心理破冰窗口延展至羞耻>55；半公开/偷情暗触试探瞬羞+6；私下澄清具体误会可恢复该次损失；天平预判升至+10。'},
+    {'level': 3, 'tag': 'Lv.3', 'name': '心防瓦解', 'cost': 90, 'effect': '有效亲密湿润+20%、部位开发+15%、交权主导+4；私密放宽大胆衣橱与快探/微信心防；可微调已确认偏好；天平押注+8且预判升至+12。'},
+    {'level': 4, 'tag': 'Lv.4', 'name': '深渊支配', 'cost': 150, 'effect': '锁门且天平≥+16或堕落≥30开放私密主导与来电接回；私密自然应允同步即降同频门槛至65；SHAME_15衰减优待×0.8；押注免高羞压制且预判升至+15；激活深渊条件反射声演。'},
 )
 
 HOST_SKILLS = (
-    {'id': 'biz_mastery', 'name': '商战统御', 'track': '商业线', 'cost': 60, 'effect': '凭单据提前核实二次打样与返程费。实际免返工后可商量空出的时间。杠杆门槛45，护盾4次。'},
-    {'id': 'social_insight', 'name': '局势斡旋', 'track': '社交控场', 'cost': 45, 'effect': '可接手招呼、另约或重提被打断的话题。以在场人员实际离开为准。'},
-    {'id': 'stealth_cover', 'name': '暗线风声掩护', 'track': '隐秘反侦察', 'cost': 60, 'effect': '降低非目击警惕与装置风险。独处时收好批注可免一次无依据的猜测，目击仍有效。'},
-    {'id': 'vitality_pacing', 'name': '精力调息统筹', 'track': '节奏续航', 'cost': 50, 'effect': '非亲密跨整点回体+6/h(封顶30)、亲密耐力+12/h；短休至少30分钟额外+15宿主体力；释放耐力-2、亲密连战免+3惩罚且不应期封顶1轮'},
+    {'id': 'biz_mastery', 'name': '商战统御', 'track': '商业线', 'cost': 60, 'effect': '商业轨积分/经验+15%且嗅觉+2（满80折算+3分/+3经）；杠杆与公关门槛降至45、护盾4次且压警惕至14；强势/破防押注威压+4；凭单据提前核价。'},
+    {'id': 'social_insight', 'name': '局势斡旋', 'track': '社交控场', 'cost': 45, 'effect': '任务积分/经验+15%；公开/半公开权力天平位阶折减由-25缓至-18，多人/公开押注+6；余温照料多消3点芥蒂；解锁局势研判与接手/另约提案。'},
+    {'id': 'stealth_cover', 'name': '暗线风声掩护', 'track': '隐秘反侦察', 'cost': 60, 'effect': '非目击警惕×0.75、全局警惕衰减+1/h、装置暴露增速减半；隔墙/遮掩亲密声响风险压减25%、高警戒押注+6；独处收好痕迹可免一次无依据猜测（目击仍有效）。'},
+    {'id': 'vitality_pacing', 'name': '精力调息统筹', 'track': '节奏续航', 'cost': 50, 'effect': '非亲密跨整点回体+6/h(封顶30)、亲密耐力+12/h；短休≥30分钟额外+15体力；释放耗耐-2、连战免+3惩罚、不应期封顶1轮；透支稳场押注耗耐8→6。'},
 )
 
 
@@ -424,11 +424,25 @@ ACHIEVEMENTS = {
     'remembered': ('不用从头猜', '', ('prior','adjusted','confirmed')),
     'both_done': ('两件事都办妥', '', ('delivered','protected')),
     'resume': ('还照刚才那样', '', ('brief_pause','mutual','continued')),
+    'abyss_mastery': ('深渊主宰', '', ('lv4_unlocked',)),
+    'synced_peak': ('同频坠落', '', ('synced_climax',)),
+    'thrill_escape': ('虎口偷欢', '', ('high_risk_intimate','not_caught')),
+    'triple_sensitive': ('浑身皆敏', '', ('sensitive_threshold',)),
+    'scare_accomplice': ('险孕共犯', '', ('scare_resolved',)),
+    'heart_unsealed': ('高墙初裂', '', ('aff_ready','dep_ready')),
 }
+MILESTONE_ACHIEVEMENTS = frozenset({
+    'abyss_mastery', 'synced_peak', 'thrill_escape', 'triple_sensitive', 'scare_accomplice', 'heart_unsealed',
+})
 SPECIALIZATIONS = {
     'hold': ('临界维持',80,'维持临界，按彼此的示意再放慢一档'),
-    'compare': ('对照两版',100,'请她并排核对原稿和改稿，指出保留哪一处，等她决定'),
-    'swap': ('临时换分工',120,'提议临时互换分工，问她愿意接哪一步，也可以照旧'),
+    'compare': ('反差拿捏',100,'请她并排核对原稿和改稿，指出保留哪一处，等她决定'),
+    'swap': ('攻守易形',120,'提议临时互换分工，问她愿意接哪一步，也可以照旧'),
+}
+SPECIALIZATION_EFFECTS = {
+    'hold': '反锁私密慢燃/悬停即生效（无需背模板）：宿主临界增速再减半，女主边缘悬停额外瞬羞+5、湿润+5。',
+    'compare': '商战/核单押注+8；私密/半公开借人前体面与人后破绽反差施压，额外瞬羞+8、破防押注+6。',
+    'swap': '反锁私密亲密中诱发她主动贴近/侍奉或交出节奏时，额外主导+2、欲望+4、瞬羞+6，破防押注+6。',
 }
 
 
@@ -453,10 +467,22 @@ def growth_view(state):
     mech = state['mechanics']
     spec = mech['specializations']
     active = spec['equipped'] or spec.get('trial','')
-    return dict(records=[dict(r,name=ACHIEVEMENTS[r['id']][0]) for r in mech['achievements'] if r['id'] in ACHIEVEMENTS],
-                locked=bool(spec.get('locked')), free=not spec.get('tried'),
-                choices=[dict(id=k,name=n,cost=c,owned=k in spec['owned'],active=active==k,
-                    snippet=text if active==k and not spec.get('used') else '') for k,(n,c,text) in SPECIALIZATIONS.items()])
+    return dict(
+        records=[
+            dict(r, name=ACHIEVEMENTS[r['id']][0], category='milestone' if r['id'] in MILESTONE_ACHIEVEMENTS else 'visit')
+            for r in mech['achievements'] if r['id'] in ACHIEVEMENTS
+        ],
+        locked=bool(spec.get('locked')),
+        free=not spec.get('tried'),
+        choices=[
+            dict(
+                id=k, name=n, cost=c, owned=k in spec['owned'], active=active==k,
+                effect=SPECIALIZATION_EFFECTS.get(k, ''),
+                snippet=text if active==k and not spec.get('used') else '',
+            )
+            for k,(n,c,text) in SPECIALIZATIONS.items()
+        ],
+    )
 
 
 def specialize(service, body):
@@ -672,6 +698,36 @@ def settle_growth(state, previous, meta, facts, body, parsed, moved, gifts=()):
                 if msg.get('kind')=='action' and msg.get('speaker')==who and re.fullmatch(r'(?:我|'+who+r')?把刚收到的'+re.escape(gift['item_name'])+r'锁进了保险柜[。]?',msg['text']):
                     record_achievement(state,'both_done',who,gift['item_id'],turn,delivered=True,protected=True,
                         delivery_id='transfer',protection_id=f'message.{i}')
+        # 自动色情里程碑成就（确定性引擎结果触发，严守 record_achievement 不发二次经济奖与 N12 零误触）
+        intl_g = state.get('intimate') if isinstance(state.get('intimate'), dict) else {}
+        vig_g = state.get('vigilance') if isinstance(state.get('vigilance'), dict) else {}
+        vig_loc_g = str(vig_g.get('位置') or '外地').strip()
+        vig_loc_g = '徐家主宅' if vig_loc_g == '徐家住宅' else vig_loc_g
+        cur_loc_g = str(((state.get('presence') or {}).get('徐志北') or {}).get('location') or '').strip()
+        cur_loc_g = '徐家主宅' if cur_loc_g == '徐家住宅' else cur_loc_g
+        xu_same_bldg_g = bool(vig_loc_g in ('徐家主宅', '市中心顶层公寓') and vig_loc_g == cur_loc_g)
+        present_g = set(parsed.get('present') or ()) & set(save_store.HEROINES)
+        for sp_h in (meta.get('synced_climax_partners') or ()):
+            if sp_h in save_store.HEROINES:
+                record_achievement(state, 'synced_peak', sp_h, 'sync', turn, synced_climax=True)
+        for who in present_g:
+            hp_g = (state.get('panels') or {}).get(who) or {}
+            stopped_g = any(r.get('heroine') == who and r.get('kind') == 'stop' for r in facts)
+            if not stopped_g and int(hp_g.get('好感', 0) or 0) >= 65 and int(hp_g.get('堕落', 0) or 0) >= 30:
+                record_achievement(state, 'heart_unsealed', who, 'bond', turn, aff_ready=True, dep_ready=True)
+            v_tgt_g = ((vig_g.get('目标') or {}).get(who) or {})
+            if (bool(intl_g.get('scene_active')) and not stopped_g
+                    and (xu_same_bldg_g or int(v_tgt_g.get('警惕', 0) or 0) >= 40)
+                    and int(v_tgt_g.get('发现', 0) or 0) < 3):
+                record_achievement(state, 'thrill_escape', who, 'stealth', turn, high_risk_intimate=True, not_caught=True)
+            bd_g = (intl_g.get('body_dev') or {}).get(who) if isinstance(intl_g.get('body_dev'), dict) else {}
+            if (isinstance(bd_g, dict)
+                    and sum(1 for z in save_store.BODY_ZONES if int(bd_g.get(z, 0) or 0) >= 50) >= 3
+                    and any(r.get('heroine') == who and r.get('kind') == 'touch' and r.get('occurred') and r.get('eligible', True) for r in facts)):
+                record_achievement(state, 'triple_sensitive', who, 'body', turn, sensitive_threshold=True)
+            ph_rows_g = ((state.get('mechanics') or {}).get('physiology_history') or {}).get(who) or ()
+            if any(isinstance(r, dict) and r.get('kind') == 'resolve' and int(r.get('round') or 0) == turn for r in ph_rows_g):
+                record_achievement(state, 'scare_accomplice', who, 'resolve', turn, scare_resolved=True)
     if changed:
         spec.pop('locked',None)
         spec.pop('trial',None); spec.pop('used',None)
@@ -3111,12 +3167,14 @@ def _parse_director_heroine_stats(memory_text, counters):
         has_fluid_lock = ('[持续_体液锁定]' in line) or bool(
             lock_m and (lock_m.group(1) is None or int(lock_m.group(1)) > 0)
         )
+        pas_m = re.search(r'被动\s*Lv\.?(\d+)', line)
         stats[name] = {
             'aff': _val('好感', 50),
             'sha': _val('羞耻', 95),
             'des': _val('欲望', 0),
             'dep': _val('堕落', 0),
             'sta': _val('体力', 80),
+            'pas': int(pas_m.group(1)) if pas_m else 0,
             'fluid_lock': has_fluid_lock,
             'unrelieved': int((counters or {}).get(f'空耗_连续未纾解_{name}', 0)),
         }
@@ -3306,16 +3364,17 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         max_sha = int(beat.get('max_shame', 100))
         min_des = int(beat.get('min_desire', 0))
         min_dep = int(beat.get('min_depravity', 0))
+        min_pas = int(beat.get('min_passive', 0))
         req_unrel = bool(beat.get('requires_unrelieved', False))
         req_private_urge = bool(beat.get('requires_private_urge', False))
         gate_target_names = [c for c in req_cast if c in char_stats]
-        if (min_aff > 0 or max_sha < 100 or min_des > 0 or min_dep > 0 or req_unrel or req_private_urge):
+        if (min_aff > 0 or max_sha < 100 or min_des > 0 or min_dep > 0 or min_pas > 0 or req_unrel or req_private_urge):
             if not gate_target_names:
                 continue
             gate_ok = True
             for cname in gate_target_names:
                 cst = char_stats[cname]
-                if cst['aff'] < min_aff or cst['sha'] > max_sha or cst['des'] < min_des or cst['dep'] < min_dep:
+                if cst['aff'] < min_aff or cst['sha'] > max_sha or cst['des'] < min_des or cst['dep'] < min_dep or cst.get('pas', 0) < min_pas:
                     gate_ok = False
                     break
                 if req_unrel and (cst['unrelieved'] < 1 or (not is_door_catch and cname not in eff_present)):
@@ -5164,16 +5223,25 @@ def _protect_annotation(engine, state, body, room, privacy, events, evidence, da
     row=state['mechanics']['host_opportunities'][who]
     if row.get('day')==day and row.get('cover'):
         return
-    if not any(m.get('kind') in ('action','narration') and re.search(r'志北(?:已)?收好(?:了)?私密批注',m['text']) and not re.search('未|没|如果|打算|准备|想要|[？?]',m['text']) for m in body.get('messages',())):
+    if not any(
+        m.get('kind') in ('action', 'narration')
+        and re.search(r'(?:志北|我)(?:[^\n。！？]{0,8})?(?:已)?(?:收好|藏好|收起|抹掉|掩好|藏起|整理好)(?:了)?(?:[^\n。！？]{0,12})?(?:私密批注|批注|纸条|痕迹|破绽|残留|私密物件|衣领|衣摆)', m['text'])
+        and not re.search('未|没|如果|打算|准备|想要|[？?]', m['text'])
+        for m in body.get('messages', ())
+    ):
         return
     tags=events.get(who,[])
     tag=engine._event_tag('VIGILANCE_03')
-    if tag in tags and re.fullmatch(r'(?:门外|旁人)?(?:猜测|怀疑|猜想)(?:屋内|有人|她)?(?:藏有|有|写了)?私密批注[。]?',evidence.get(who,'')):
+    ev_txt = str(evidence.get(who, '') or '')
+    if tag in tags and (
+        re.fullmatch(r'(?:门外|旁人)?(?:猜测|怀疑|猜想)(?:屋内|有人|她)?(?:藏有|有|写了)?私密批注[。]?', ev_txt)
+        or (re.search(r'猜测|猜想|疑心|捕风捉影|无凭据|怀疑屋内|门外起疑', ev_txt) and not re.search(r'目击|撞破|撞见|亲眼|拍到|照片|录音|监控', ev_txt))
+    ):
         tags.remove(tag)
         if row.get('day')!=day:
             row.clear()
         row.update(day=day,cover=number)
-        notes.append(who+' 的批注已收好，免去一次无依据的猜测，目击仍有效')
+        notes.append(who+' 独处痕迹/批注已提前收好，免去一次无依据的猜测，目击仍有效')
 
 
 def _passive_facts(engine, state, body, room, facts, grouped, privacy, interruption, clock):
@@ -5250,12 +5318,22 @@ def _passive_facts(engine, state, body, room, facts, grouped, privacy, interrupt
                 text,
             ):
                 add('hand_over',i,text)
-            issue = re.fullmatch(r'我(?:刚才)?(?:误会了你|误解了你|听错了|听岔了)[，,](?:还)?以为你(?:把|要|已经|改了|说的是|指的是)?([^。！？?]{2,36})',text)
-            if issue and not topic and not re.search('你说过|昨天|如果|上次|没有误会|已经说清|爽约|擅自|骗我',text):
+            issue = (
+                re.fullmatch(r'我(?:刚才)?(?:误会了你|误解了你|听错了|听岔了)[，,](?:还)?以为你(?:把|要|已经|改了|说的是|指的是)?([^。！？?]{2,36})',text)
+                or re.search(r'(?:我|刚才)(?:[^\n。！？]{0,6})?(?:误会了你|误解了你|听岔了|错怪了你)[^\n。！？]{0,8}(?:以为|关于)([^。！？?]{2,36})', text)
+            )
+            if issue and not topic and not re.search('你说过|昨天|如果|上次|没有误会|已经说清|爽约|擅自|骗我|失约|违约|没误会|不是误会|[？?吗]',text):
                 topics = [t for t in save_store.RELATION_TOPICS[:-3] if t in issue[1]]
                 if len(topics)==1 and not any(r['kind'] in ('touch','peak') for r in own):
                     add('misunderstood',i,text,topic=topics[0])
-            if option=='clarify' and topic and re.fullmatch(r'(?:我确认|我明白了[，,]|刚才)?(?:关于)?'+topic+r'(?:这件事)?的?误会(?:已经|已)?(?:说清楚了|澄清了?|解开了)',text):
+            if option=='clarify' and topic and (
+                re.fullmatch(r'(?:我确认|我明白了[，,]|刚才)?(?:关于)?'+topic+r'(?:这件事)?的?误会(?:已经|已)?(?:说清楚了|澄清了?|解开了)',text)
+                or (
+                    topic in text
+                    and re.search(r'误会(?:已经|已|算是|总算)?(?:说清|澄清|解开|消除)|原来是这样|确实是我误会|我明白了.*误会', text)
+                    and not re.search(r'没说清|未澄清|没解开|不信|失约|违约|拒绝|不愿|不想|还是觉得|[？?吗]', text)
+                )
+            ):
                 add('clarified',i,text,topic=topic,event_id=chosen['event_id'])
             if option in ('lv4','lv4_follow'):
                 lead = '你' if option=='lv4' else '我'
@@ -5264,9 +5342,31 @@ def _passive_facts(engine, state, body, room, facts, grouped, privacy, interrupt
                     or re.fullmatch(r'(?:好|可以|行|随你|听你的|我愿意)[，,。]?(?:这次|今天|这一拍)?(?:就)?(?:由)?'+lead+r'(?:来)?(?:带(?:着|节奏)?|主导|安排)(?:吧|好了|就是了)?(?:[，,][^。！？?]{1,16})?', text)
                 ):
                     add('arranged',i,text,lead='host' if lead=='你' else 'partner')
-            if option=='lv4_resume' and re.fullmatch(r'(?:好|可以|我愿意)[，,](?:就)?按(?:来电前|刚才|约好)的(?:配合|节奏|安排)继续',text):
+            if option=='lv4_resume' and (
+                re.fullmatch(r'(?:好|可以|我愿意)[，,](?:就)?按(?:来电前|刚才|约好)的(?:配合|节奏|安排)继续',text)
+                or (
+                    re.search(r'(?:继续|接回|接着刚才|按刚才|照刚才)(?:的?(?:节奏|配合|来))?', text)
+                    and re.search(r'好|可以|嗯|行|我愿意|继续吧|接回来', text)
+                    and not re.search(r'不继续|不再继续|别继续|算了|停|拒绝|不愿|不行|改天|[？?吗]', text)
+                )
+            ):
                 add('resume_agreed',i,text,event_id=chosen['event_id'])
-            if option=='lv4_sync' and re.fullmatch(r'(?:好|可以|我愿意)[，,](?:我们)?(?:一起|同步)(?:来|节奏|试试)?',text):
+            _sync_asked = (
+                option == 'lv4_sync'
+                or (
+                    panel['被动'] >= 4
+                    and bool(intl.get('scene_active'))
+                    and bool(re.search(r'一起|同步|同时|共赴', request))
+                )
+            )
+            if _sync_asked and (
+                re.fullmatch(r'(?:好|可以|我愿意)[，,](?:我们)?(?:一起|同步)(?:来|节奏|试试)?',text)
+                or (
+                    re.search(r'(?:一起|同步|同时)(?:来|节奏|吧|试试|到达|去|高潮)?', text)
+                    and re.search(r'好|可以|嗯|行|我愿意|听你的', text)
+                    and not re.search(r'再想想|考虑|再说|不要|不行|不愿|停|别|算了|拒绝|[？?吗]', text)
+                )
+            ):
                 if not any(r['kind'] in ('peak','touch') and r['message_index']<=i for r in own):
                     add('sync_agreed',i,text)
 
@@ -10488,15 +10588,18 @@ def upgrade_passive_skill(service,body):
             engine=rr._engine(service.root,stage)
             memory_path=stage/rr.FILES[0]
             memory=memory_path.read_text(encoding='utf-8')
-            cur_lv=read_passive_level(memory,target)
+            st_up,ly_up,_=save_store.load_bundle(stage)
+            cur_lv=int(((st_up.get('panels') or {}).get(target) or {}).get('被动', read_passive_level(memory,target)) or 0)
             levels=passive_levels(service.root)
             if cur_lv>=len(levels)-1:
                 raise rr.RoundError(f'{target} 定向被动已达最高级 Lv.{cur_lv}')
             next_info=levels[cur_lv+1]
             cost_exp=next_info['cost']
-            exp_before=engine._read_attr_value(memory,'系统宿主','经验值')
+            host_up_p=(st_up.get('panels') or {}).get('系统宿主') or {}
+            exp_before=host_up_p.get('经验值') if '经验值' in host_up_p else engine._read_attr_value(memory,'系统宿主','经验值')
             if exp_before is None:
                 raise rr.RoundError('正式存档缺少宿主经验值字段')
+            exp_before=int(exp_before)
             if exp_before<cost_exp:
                 raise rr.RoundError(f"当前经验值不足（解锁 {next_info['tag']} {next_info['name']} 需 {cost_exp}，现有 {exp_before}）")
             exp_after=exp_before-cost_exp
@@ -10504,8 +10607,10 @@ def upgrade_passive_skill(service,body):
             charm_gain=0
             target_patch={'被动':next_info['tag']}
             shame_clamped=None
-            st_up,ly_up,_=save_store.load_bundle(stage)
             _patch_state_panels(st_up,{'系统宿主':host_patch,target:target_patch})
+            if next_info['level'] >= 4:
+                turn_up = max(1, int(((st_up.get('runtime') or {}).get('action_index')) or 1))
+                record_achievement(st_up, 'abyss_mastery', target, 'lv4', turn_up, lv4_unlocked=True)
             _append_state_echo(
                 st_up,'passive_upgraded',f"{target}@{next_info['tag']}",
                 f"对{target}解锁「{next_info['name']}」（{next_info['tag']}，-{cost_exp}经验）",
@@ -10553,9 +10658,11 @@ def unlock_host_skill(service,body):
             if skill_id in cur_skills:
                 raise rr.RoundError(f"宿主专长「{skill['name']}」已解锁")
             cost_exp=int(skill['cost'])
-            exp_before=engine._read_attr_value(memory,'系统宿主','经验值')
+            host_sk_p=(st_cur.get('panels') or {}).get('系统宿主') or {}
+            exp_before=host_sk_p.get('经验值') if '经验值' in host_sk_p else engine._read_attr_value(memory,'系统宿主','经验值')
             if exp_before is None:
                 raise rr.RoundError('正式存档缺少宿主经验值字段')
+            exp_before=int(exp_before)
             if exp_before<cost_exp:
                 raise rr.RoundError(f"当前经验值不足（解锁「{skill['name']}」需 {cost_exp}，现有 {exp_before}）")
             exp_after=exp_before-cost_exp

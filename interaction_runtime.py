@@ -890,6 +890,7 @@ def _compute_tension_from_bundle(engine, bundle_state, char_name, *, cur_day=1, 
     h_phase = ''
     if not is_preg and hasattr(engine, 'determine_cycle_detail'):
         h_phase = str((engine.determine_cycle_detail(char_name, cur_day) or {}).get('hormone_phase') or '')
+    _mech_tp = bundle_state.get('mechanics') if isinstance(bundle_state.get('mechanics'), dict) else {}
     return engine.compute_tension_profile(
         char_name,
         cur_aff=hp.get('好感', 50),
@@ -908,6 +909,7 @@ def _compute_tension_from_bundle(engine, bundle_state, char_name, *, cur_day=1, 
         tipsy_active=(tipsy_t > 0),
         withdrawal_active=(wd_turns > 0),
         hormone_phase=h_phase,
+        has_social_insight=('social_insight' in (_mech_tp.get('host_skills') or ())),
     )
 
 

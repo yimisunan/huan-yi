@@ -4909,9 +4909,13 @@ class StoryService:
                     shame_v = int(tp.get('羞耻', 70) or 0)
                     passive_v = int(tp.get('被动', 0) or 0)
                     defense_hints[cname] = (
-                        '未破防（防线完好，守礼法分寸，禁越界暧昧或主动交底）'
-                        if (passive_v < 4 or shame_v >= 65)
-                        else '防线已松动（仍须严守人设称谓与未解锁暗线）'
+                        '防线已松动（仍须严守人设称谓与未解锁暗线）'
+                        if (passive_v >= 4 and shame_v < 65)
+                        else (
+                            '心防已显松动（仍守表面礼数与未解锁暗线，但对私下试探易现耳热破绽）'
+                            if (passive_v >= 3 and shame_v < 75)
+                            else '未破防（防线完好，守礼法分寸，禁越界暧昧或主动交底）'
+                        )
                     )
                     stage_hints[cname] = stage_labels.get(cstage_mb.get(cname, 'stage1'), '高墙')
                     att_c = attire_mb.get(cname) if isinstance(attire_mb.get(cname), dict) else {}
@@ -5115,7 +5119,9 @@ class StoryService:
             recent_thread = list((prt.get('threads') or {}).get(contact) or [])
             secrets_unlocked = tuple((bundle_state.get('mechanics') or {}).get('secrets_unlocked') or ())
             tp_phone = ((bundle_state.get('panels') or {}).get(contact) or {}) if isinstance(bundle_state.get('panels'), dict) else {}
-            defense_intact = bool(int(tp_phone.get('被动', 0) or 0) < 4 or int(tp_phone.get('羞耻', 70) or 0) >= 65)
+            _ph_pas = int(tp_phone.get('被动', 0) or 0)
+            _ph_sha = int(tp_phone.get('羞耻', 70) or 0)
+            defense_intact = not ((_ph_pas >= 4 and _ph_sha < 65) or (_ph_pas >= 3 and _ph_sha < 60))
             pflags_ph = ir.sc.compute_zone1_persona_flags(bundle_state)
             stage_labels_ph = {'stage1': '高墙（严守礼法边界）', 'stage2': '撕扯（理智与悸动拉锯）', 'stage3': '深渊共犯（人前克制、私下深陷）'}
             stage_hint_ph = stage_labels_ph.get((pflags_ph.get('char_stage') or {}).get(contact, 'stage1'), '高墙')

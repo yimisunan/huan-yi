@@ -5876,7 +5876,7 @@
     const maxVigStage = Math.max(0, ...(w.vigilance?.targets || []).map(t => Number(t.vigilance) || 0));
     const privStage = String(im.privacy || '');
     if (hasHostSkill(w, 'stealth_cover') && (['thin_wall', 'under_cover', 'semi_open', 'open_public'].includes(privStage) || maxVigStage >= 30)) {
-      push('✦ 暗线风声掩护', '非目击警惕增幅降低25%，目击仍有效', 'is-aroma', {
+      push('✦ 暗线风声掩护', '非目击警惕×0.75、隔墙声响风险压减25%、高警戒押注+6，目击仍有效', 'is-aroma', {
         id: 'skill:stealth_cover',
         shortTitle: '风声掩护',
         icon: 'shield',
@@ -5886,7 +5886,7 @@
       });
     }
     if (hasHostSkill(w, 'social_insight') && (stageCtx.cast || []).length >= 2) {
-      push('✦ 局势斡旋控场', '可接手招呼或另约时间，等在场人回应', 'is-ease', {
+      push('✦ 局势斡旋控场', '公开权力天平折减缓至-18、多人/公开押注+6，可接手招呼或另约独处', 'is-ease', {
         id: 'skill:social_insight',
         shortTitle: '局势斡旋',
         icon: 'chess',
@@ -6061,8 +6061,8 @@
       if (hStats && hStats.passiveLv >= 4) {
         const lv4Ready = hStats.mindCues.ready;
         push(`♛ ${pfx}深渊支配 Lv.4`, lv4Ready
-          ? '可提出主导方案，也可以请她带领。具体配合由双方商量。'
-          : '锁门独处、状态合适，天平达到 +16 或堕落达到 30 时可提议主导。', 'is-peak', {
+          ? '已开放主导与来电接回提案；私密自然应允同步即降同频门槛至65，SHAME_15优待×0.8，押注免高羞压制且预判+15。'
+          : '私密自然应允同步即降同频门槛至65、押注预判+15；锁门且天平≥+16或堕落≥30时开放深层主导提案。', 'is-peak', {
           id: `passive:${who}:lv4`,
           shortTitle: `${pfx}深渊支配`,
           icon: 'crown',
@@ -6072,7 +6072,7 @@
           speaker: who
         });
       } else if (hStats && hStats.passiveLv >= 3) {
-        push(`✦ ${pfx}心防瓦解 Lv.3`, '可商量偏好微调，有效动作湿润+20%/开发+15%，实际交出主导权时天平+4', 'is-intimate', {
+        push(`✦ ${pfx}心防瓦解 Lv.3`, '有效亲密湿润+20%/开发+15%、交权主导+4；私密放宽大胆衣橱与快探心防，押注+8且预判+12', 'is-intimate', {
           id: `passive:${who}:lv3`,
           shortTitle: `${pfx}心防瓦解`,
           icon: 'mind',
@@ -6623,7 +6623,7 @@
     if (intimateConsoleState.outfitHookId && !activeHook) intimateConsoleState.outfitHookId = '';
 
     const tacticObj = INTIMATE_CONSOLE_TACTICS.find(t => t.id === intimateConsoleState.tactic) || INTIMATE_CONSOLE_TACTICS[1];
-    const hasHoldSpec = (w?.growth?.choices || []).some(c => c && c.id === 'hold');
+    const hasHoldSpec = (w?.growth?.choices || []).some(c => c && c.id === 'hold' && c.active && Boolean(c.snippet));
 
     const consoleSig = JSON.stringify([
       heroinesHere,
@@ -12996,9 +12996,9 @@
       '经验值': {
         title: '掌控经验值',
         subtitle: '沉淀于心智博弈中的支配阅历',
-        effect: '用于在「人物名册」为每位女主零体力解锁定向被动（Lv.1 需 20、Lv.2 需 50、Lv.3 需 90、Lv.4 需 150），亦可在主角档案解锁 4 项「宿主全局专长」（商战/社交/隐秘/续航，45–60 EXP）。',
+        effect: '用于在「人物名册」零体力逐阶解锁女主定向被动（20 / 50 / 90 / 150 EXP），亦可在主角档案解锁 4 项「宿主全局专长」（45–60 EXP）与 3 项「横向实战专精」（临界维持 80 / 反差拿捏 100 / 攻守易形 120 EXP）。',
         gain: '与积分同源，随每轮互动三轨协同（主 100% + 次 50%，商业嗅觉 ≥ 80 时商业轨额外 +15%）同步积累，完成委托任务也可获赠 +12～+50（解锁「局势斡旋」专长再 +15%）。',
-        loss: '在人物名册解锁女主定向被动阶梯，或在主角档案解锁「宿主全局专长」时按门槛消耗。',
+        loss: '在人物名册解锁女主定向被动阶梯，或在主角档案解锁「宿主全局专长 / 横向专精」时按门槛消耗。',
         live: ctx => {
           const ready = ctx.readyPassives || [];
           if (ready.length) return '当前 ' + ctx.exp + ' · 可立即为 ' + ready.join('、') + ' 升阶被动';
@@ -13161,7 +13161,7 @@
       '被动': {
         title: '定向支配被动',
         subtitle: '以主角经验值刻下的专属心理支配阶梯',
-        effect: '一级开关玩家心声、回看反馈。二级澄清具体误会一次。三级微调已确认偏好，有效动作湿润+20%、开发+15%。四级私下约定谁带，短暂来电后可询问接回一次，临界前可提议同步。',
+        effect: 'Lv.1 洞察之瞳：开关心声与两段反馈、羞耻>70破冰-1、押注预判+8；Lv.2 认知欺诈滤镜：破冰窗口延至羞耻>55、半公开/偷情暗触瞬羞+6、私下澄清误会、预判+10；Lv.3 心防瓦解：有效亲密湿润+20%/开发+15%/交权主导+4、放宽大胆衣橱与快探心防、微调偏好、押注+8且预判+12；Lv.4 深渊支配：开放私密主导与来电接回、自然应允同步即降同频门槛至65、SHAME_15优待×0.8、押注免高羞压制且预判+15、激活深渊条件反射声演。',
         gain: '消耗主角「经验值」在下方被动卡片零体力逐阶解锁（20 / 50 / 90 / 150）。',
         loss: '永久生效，不会降级。'
       },
@@ -13627,6 +13627,7 @@
           };
           line.append(b);
         };
+        if (sk.effect) line.append(node('p','muted',sk.effect));
         if (sk.snippet) line.append(node('p','',sk.snippet));
         if (!sk.owned && expVal < sk.cost) line.append(node('span','muted',' · 还差 '+(sk.cost-expVal)+' 经验'));
         if (!sk.owned && g.free) button('免费试用','try',g.locked);
@@ -13634,7 +13635,10 @@
         else button('准备','equip',g.locked || sk.active);
         fold.append(line);
       }
-      for (const r of g.records) fold.append(node('p','intel-desc',`${r.name} · ${r.actor} · 第${r.round}次行动`));
+      const milestoneRecs = g.records.filter(r => r.category === 'milestone');
+      const visitRecs = g.records.filter(r => r.category !== 'milestone');
+      for (const r of milestoneRecs) fold.append(node('p','intel-desc',`✦ 羁绊里程碑 · ${r.name} · ${r.actor} · 第${r.round}次行动`));
+      for (const r of visitRecs) fold.append(node('p','intel-desc',`${r.name} · ${r.actor} · 第${r.round}次行动`));
       pane.append(fold);
     }
 

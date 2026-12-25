@@ -5087,6 +5087,219 @@
       "seed_to_add": null,
       "requires_seed": null,
       "objective_event": "徐承邺借机抛出一连串明里暗里的家宅与财务盘问试图借势压场，却撞上你早已摸透外埠并购软肋的从容反诘——几句点到即止的资本暗语反把他的咄咄逼人堵回喉间，在场女主的视线不由自主落在你沉稳掌控的侧脸上。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SHEN-PAS2-REASONING-SLIP",
+      "title": "领口替整 · 合理化失神",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "passive_lv2_shen",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 58,
+      "max_shame": 88,
+      "min_desire": 15,
+      "min_depravity": 0,
+      "min_passive": 2,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 26,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "书房或办公室独处间隙，沈知韫习惯性俯身替你抚平微歪的领口，指尖触到你温热颈侧时呼吸却陡然一滞——她下意识想找句端庄体面的长辈说辞圆场，话到唇边却莫名卡壳，唯有泛红的耳尖暴露了心防松动。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SHEN-PAS4-GAZE-REFLEX",
+      "title": "轻叩桌面 · 深渊条件反射",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "passive_lv4_shen",
+      "locations": [
+        "徐家主宅",
+        "公司"
+      ],
+      "required_cast": [
+        "沈知韫"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 70,
+      "max_shame": 65,
+      "min_desire": 30,
+      "min_depravity": 25,
+      "min_passive": 4,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 28,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "门扉反锁的静谧片刻，你并未急着动手，只从容锁住她的视线并用指节轻叩了两下桌沿——沈知韫平日雷厉风行的冷艳脊背竟本能发软微颤，高跟鞋尖往内微收半寸，眼底交织着羞恼与压不住的顺从悸动。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-SU-PAS2-MASK-FLUSH",
+      "title": "一句点破 · 茶杯微颤",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "conversation_twist",
+      "motif": "passive_lv2_su",
+      "locations": [
+        "徐家主宅",
+        "市中心顶层公寓"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 55,
+      "max_shame": 85,
+      "min_desire": 15,
+      "min_depravity": 0,
+      "min_passive": 2,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 26,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "客厅茶几旁你只漫不经心点破她方才下意识藏起的小动作，苏婉青端着骨瓷茶杯的指尖立刻泛白微颤，连声替自己辩解的柔婉话音越说越轻，整片颈窝在灯下迅速染开藏不住的绯热。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-SU-PAS4-WHISPER-OBEY",
+      "title": "门外微响 · 本能入怀",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "door_visit",
+      "motif": "passive_lv4_su",
+      "locations": [
+        "市中心顶层公寓",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "苏婉青"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 70,
+      "max_shame": 65,
+      "min_desire": 30,
+      "min_depravity": 25,
+      "min_passive": 4,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 28,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "廊道远处忽然传来一阵短暂的电梯或脚步回音，苏婉青这回竟没像从前那样惊慌推开你，反而条件反射般往你怀里缩近半寸、屏息仰起微烫脖颈，纤手死死攥住你袖口等你的下一声低语指示。"
+    },
+    {
+      "id": "BEAT-T2-EROTIC-XNW-PAS2-BRUSH-STILL",
+      "title": "一眼看穿 · 悬笔失语",
+      "tier": "tier2",
+      "category": "erotic_accident",
+      "channel": "object_trace",
+      "motif": "passive_lv2_xnw",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "afternoon",
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 50,
+      "max_shame": 85,
+      "min_desire": 15,
+      "min_depravity": 0,
+      "min_passive": 2,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 26,
+      "cooldown": 10,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "画室灯下你一眼看穿她偏头回避视线时的那点别扭心思，淡淡开口戳中要害——徐念薇沾着颜料的画笔顿时悬在画布半寸前落不下去，清冷眉眼紧绷着不肯示弱，锁骨上方却泄出细密的薄红。"
+    },
+    {
+      "id": "BEAT-T3-EROTIC-XNW-PAS4-WRIST-DARE",
+      "title": "反扣腕骨 · 清醒纵容",
+      "tier": "tier3",
+      "category": "erotic_accident",
+      "channel": "sensory_slip",
+      "motif": "passive_lv4_xnw",
+      "locations": [
+        "工作室",
+        "徐家主宅"
+      ],
+      "required_cast": [
+        "徐念薇"
+      ],
+      "time_slots": [
+        "evening",
+        "night"
+      ],
+      "min_vigilance": 0,
+      "min_biz": 0,
+      "min_charm": 0,
+      "min_affection": 68,
+      "max_shame": 65,
+      "min_desire": 30,
+      "min_depravity": 25,
+      "min_passive": 4,
+      "requires_unrelieved": false,
+      "requires_door_catch": false,
+      "weight": 28,
+      "cooldown": 12,
+      "once": false,
+      "seed_to_add": null,
+      "requires_seed": null,
+      "objective_event": "深夜独处的画室静得只剩呼吸声，徐念薇放下画具缓步逼近半步，微凉指尖竟主动扣住你的手腕引向自己身侧，眼尾发红却依旧倔强直视着你，仿佛在挑衅这一拍究竟由谁来定轻重。"
     }
   ],
   "catalyst_types": [

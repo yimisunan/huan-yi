@@ -1307,12 +1307,14 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 h_skills_host_sc.add(sk_it)
         has_lev_plus_sc = bool({'biz_mastery', 'biz_leverage_plus'} & h_skills_host_sc)
         extra_skill_tags = []
+        if has_lev_plus_sc:
+            extra_skill_tags.append('商战统御(执掌集团要害与底牌，牌桌与私下皆透出上位沉稳威压)')
         if 'social_insight' in h_skills_host_sc:
-            extra_skill_tags.append('局势斡旋(善于协调人情和安排独处，须有实际行动与相应结果)')
+            extra_skill_tags.append('局势斡旋(审时度势、长于不动声色圆场解围与替她自然造出二人空隙)')
         if 'stealth_cover' in h_skills_host_sc:
-            extra_skill_tags.append('暗线风声掩护(擅长控声和遮掩行迹，是否被察觉按现场判定)')
+            extra_skill_tags.append('暗线风声掩护(极擅压低动静、控声敛迹与遮掩亲密痕迹)')
         if 'vitality_pacing' in h_skills_host_sc:
-            extra_skill_tags.append('气息调息回神极快')
+            extra_skill_tags.append('精力调息统筹(调息沉稳、连番纠缠仍气息充沛游刃有余)' if physical else '气息调息回神极快')
         skill_clause = f'（特质：{"；".join(extra_skill_tags)}）' if extra_skill_tags else ''
         hp = intl.get('host_phys') if isinstance(intl.get('host_phys'), dict) else {}
         h_des = int(hp.get('desire', 0) or 0)
@@ -1364,6 +1366,16 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         biz_base = _biz_sense_desc(biz, has_leverage_plus=has_lev_plus_sc)
         biz_note = f'{biz_base}·深局棋手' if biz >= 80 else biz_base
         notes.append(f'宿主状态：{st_desc}{charm_part}，商战眼界[{biz_note}]{skill_clause}{extra}{phys_clause}。')
+        spec_sc = mech.get('specializations') if isinstance(mech.get('specializations'), dict) else {}
+        act_spec_sc = str(spec_sc.get('equipped') or spec_sc.get('trial') or '').strip()
+        if act_spec_sc and not spec_sc.get('used'):
+            priv_host_sc = str(intl.get('privacy') or 'open_public')
+            if act_spec_sc == 'hold' and (physical or intl.get('scene_active')):
+                notes.append('本场蓄势【临界维持】：从容压稳贴合节奏与边缘停顿，放大她悬而未落的潮热战栗。')
+            elif act_spec_sc == 'compare':
+                notes.append('本场蓄势【反差拿捏】：敏锐捕捉她人前体面与人后失守的细微破绽或原件细节，步步紧逼令其无从遮掩。')
+            elif act_spec_sc == 'swap' and (priv_host_sc == 'locked_private' or intl.get('scene_active')):
+                notes.append('本场蓄势【攻守易形】：有意留白退半步诱她主动迈近、侍奉或短暂掌舵，激起强烈的主客倒错张力。')
         # 宿主随身常驻体能法则（host_vital / host_cap / host_endure）直出，消除主模型感知断层
         host_laws_sc = list(((state or {}).get('progression') or {}).get('host_laws') or [])
         if not host_laws_sc:
@@ -1610,6 +1622,12 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 aroma_active=passive_aura_lv_map.get(name, 0),
                 zone_level=sensual_zone_lv_sc,
             ) >= 1
+            _h_skills_tp_sc = set(mech.get('host_skills') or [])
+            for _sk_tp in ((state or {}).get('host_skills') or []):
+                if isinstance(_sk_tp, dict) and _sk_tp.get('unlocked') and _sk_tp.get('id'):
+                    _h_skills_tp_sc.add(str(_sk_tp['id']))
+                elif isinstance(_sk_tp, str) and _sk_tp:
+                    _h_skills_tp_sc.add(_sk_tp)
             tension_prof = ic.compute_tension_profile(
                 name,
                 cur_aff=aff,
@@ -1628,6 +1646,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 tipsy_active=(tipsy_t_sc > 0),
                 withdrawal_active=(wd_turns_sc > 0),
                 hormone_phase=h_phase_sc,
+                has_social_insight=('social_insight' in _h_skills_tp_sc),
             )
             # 激活 SES/SIS 双控制张力象限，直接转化为前台演播指引（不泄数值、不与 true_friction 重复）
             q_label = str(tension_prof.get('quadrant') or '')
@@ -1920,6 +1939,47 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 flags.append('尚有未了芥蒂与心结，提及旧事时她可回避或拒谈')
             if options['ready']:
                 flags.append('私下已具备深层主导契机（可切入「私下安排 · 我带」或「私下安排 · 她带」，顺从还是反客为主由现场张力与她性格定夺）')
+            if lv_num >= 4:
+                _pas4_cue = {
+                    '沈知韫': '深层掌控烙印已成：私下眼神锁死便暗生顺从与独占悸动，端庄威严下极易被你从容压得失神发软',
+                    '苏婉青': '深层掌控烙印已成：私下本能依附你的节奏与轻唤，指尖微颤间既羞耻又贪恋被彻底引领',
+                    '徐念薇': '深层掌控烙印已成：清醒对视间反客为主与臣服激烈拉锯，越强撑冷傲越难挣脱你的掌控节拍',
+                }.get(name)
+                if _pas4_cue:
+                    flags.append(_pas4_cue)
+            elif lv_num == 3:
+                _pas3_cue = {
+                    '沈知韫': '心防松动显著：私下威仪外壳渐薄，一经贴近轻触便易呼吸微乱、躯体抢先泛潮',
+                    '苏婉青': '心防已显瓦解：私下贴近即软，对你的手势与轻重极易耳热顺从迎合',
+                    '徐念薇': '心防暗裂：嘴上依旧清冷带刺却藏不住一触即燃的敏感战栗与失守潮热',
+                }.get(name)
+                if _pas3_cue:
+                    flags.append(_pas3_cue)
+            elif lv_num == 2:
+                _pas2_cue = {
+                    '沈知韫': '面皮下已生自我合理化裂纹：面对半推半就的试探常下意识替越界寻个体面借口',
+                    '苏婉青': '心防被柔声与反差悄然软化：偷情羞怯里愈发藏不住顺从动摇',
+                    '徐念薇': '被精准切中思绪时清冷外壳易现刹那失语，冷眼戒备暗生松动',
+                }.get(name)
+                if _pas2_cue:
+                    flags.append(_pas2_cue)
+            elif lv_num == 1:
+                flags.append('细微神色停顿与呼吸异样极易落入你眼底（心声仅玩家可见，不直接点破）')
+            _ach_list_sc = mech.get('achievements') if isinstance(mech.get('achievements'), list) else []
+            _ach_prose_map = {
+                'abyss_mastery': '彼此已跨入不可逆的私密深渊默契',
+                'synced_peak': '身体仍隐约记得与你同频失守坠落的滚烫余韵',
+                'thrill_escape': '曾共历近在咫尺的险境偷欢，禁忌刺激在眼底悄悄发酵',
+                'triple_sensitive': '多处敏感弱点已被你悉数记牢，一触便易牵动浑身轻颤',
+                'scare_accomplice': '曾私下共渡隐秘风波成为贴身共犯，信任与依附更深一层',
+                'heart_unsealed': '那道曾死守的高墙已真正裂开，隐秘偏心再难彻底掩回',
+            }
+            _own_ach = [
+                r for r in reversed(_ach_list_sc)
+                if isinstance(r, dict) and r.get('actor') == name and r.get('id') in _ach_prose_map
+            ]
+            if _own_ach:
+                flags.append(_ach_prose_map[_own_ach[0]['id']])
             if any(o['id']=='clarify' for o in options['options']):
                 flags.append('存在待当面澄清的误会，须由本人核实具体原委')
             if '行程将尽' in str(options.get('hint') or ''):
@@ -5547,14 +5607,19 @@ def build_gate_hint(state, names, *, runtime=None):
         org = _safe_int(row.get('高潮'), 0)
         sta_gh = _safe_int(row.get('体力'), 100)
         cp_gh = _safe_int(row.get('内射'), 0)
+        _pas_raw_gh = row.get('被动', 0)
+        _pas_m_gh = re.search(r'(\d+)', str(_pas_raw_gh)) if not isinstance(_pas_raw_gh, int) else None
+        pas_gh = max(0, min(4, int(_pas_raw_gh) if isinstance(_pas_raw_gh, int) else (int(_pas_m_gh.group(1)) if _pas_m_gh else 0)))
         res = _safe_int((mind.get(name) or {}).get('resentment'), 0)
         cap = _safe_int(dep_caps.get(name), 30)
         if cap not in (30, 60, 90, 100):
             cap = 30
         seg = '低' if aff < 30 else ('中' if aff < 60 else '高')
+        pas_seg = ('凡人', '洞察', '滤镜', '瓦解', '深渊支配')[pas_gh]
         sta_seg = '透支见底' if sta_gh <= 0 else ('断电' if sta_gh <= 15 else ('倦怠' if sta_gh < 35 else ('消耗' if sta_gh < 60 else '充沛')))
         shame_seg = '高' if shame > 70 else ('中' if shame >= 40 else '低')
-        if shame <= 70:
+        sh19_cut = 55 if pas_gh >= 2 else 70
+        if shame <= sh19_cut:
             sh19_seg = '超窗'
         else:
             last_a = _safe_int(sh19_last.get(name), -1) if name in sh19_last else -1
@@ -5595,6 +5660,7 @@ def build_gate_hint(state, names, *, runtime=None):
         )
         entry = {
             '好感段': seg,
+            '被动段': pas_seg,
             '体力段': sta_seg,
             '羞耻段': shame_seg,
             '破冰': sh19_seg,
@@ -5647,11 +5713,33 @@ def build_host_gate_hint(state):
         )
     )
     charm_cd = '冷却' if bool(mech_hgh.get('charm_scene_used')) else '可用'
-    return {
+    out_hgh = {
         '商战段': biz_seg,
         '魅力段': charm_seg,
         '魅力本场': charm_cd,
     }
+    _sk_labels = {
+        'biz_mastery': '商战统御',
+        'biz_radar': '商战统御',
+        'biz_leverage_plus': '商战统御',
+        'social_insight': '局势斡旋',
+        'stealth_cover': '暗线风声掩护',
+        'vitality_pacing': '精力调息统筹',
+    }
+    _unlocked_sk = []
+    for _sid in (mech_hgh.get('host_skills') or ()):
+        _lbl = _sk_labels.get(str(_sid or '').strip())
+        if _lbl and _lbl not in _unlocked_sk:
+            _unlocked_sk.append(_lbl)
+    if _unlocked_sk:
+        out_hgh['专长'] = _unlocked_sk
+    _spec_hgh = mech_hgh.get('specializations') if isinstance(mech_hgh.get('specializations'), dict) else {}
+    _act_spec_hgh = str(_spec_hgh.get('equipped') or _spec_hgh.get('trial') or '').strip()
+    if _act_spec_hgh and not _spec_hgh.get('used'):
+        _spec_lbl = {'hold': '临界维持', 'compare': '反差拿捏', 'swap': '攻守易形'}.get(_act_spec_hgh)
+        if _spec_lbl:
+            out_hgh['本场专精'] = _spec_lbl
+    return out_hgh
 
 
 def build_vigilance_gate_hint(state, memory_text=''):
@@ -5975,9 +6063,9 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         if _gate_hint:
             user_context['gate_hint'] = _gate_hint
             user_context['gate_hint_note'] = (
-                'gate_hint 仅为分段闸门提示（无精确数值）：好感段 低<30/中30-59/高≥60；'
+                'gate_hint 仅为分段闸门提示（无精确数值）：好感段 低<30/中30-59/高≥60；被动段 凡人/洞察/滤镜/瓦解/深渊支配（滤镜起破冰窗口延至羞耻>55）；'
                 '体力段 充沛/消耗/倦怠/断电/透支见底（倦怠应给减负选项，断电禁高负荷，透支见底只留无负荷与照料）；'
-                '羞耻段 高>70/中40-70/低<40；破冰 可用(羞耻>70且未冷却)/冷却/超窗(冷却或超窗禁报心理破冰_暧昧试探)；瞬羞 涌动/平稳；'
+                '羞耻段 高>70/中40-70/低<40；破冰 可用(常规羞耻>70或滤镜起>55且未冷却)/冷却/超窗(冷却或超窗禁报心理破冰_暧昧试探)；瞬羞 涌动/平稳；'
                 '欲望段 低<30/中30-59/平台60-79/临界≥80（仅平台/临界且有压迫或羞辱正文时可报临界突破_*）；'
                 '高潮段 低<40/中40-79/临界≥80（临界未泄报重度累积，实泄才报绝顶清算；悬停=临界悬停时未实泄禁报绝顶清算）；'
                 '余温 余温中/无（余温中时照料优先走余温链路）；湿润段 干爽/濡湿/泛滥；'
