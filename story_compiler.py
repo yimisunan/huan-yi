@@ -534,9 +534,9 @@ def compile_relationships_delta(root, cast, new_refs):
 
 def compile_event_catalog(root, active_groups=None, live_mode=False, *, settlement_policy='v2'):
     """Strip internal numeric calculation parameters; emit only valid tag whitelist & patterns."""
+    del settlement_policy  # 统一采用现代 v2 结算白名单（保留可选形参仅作外部兼容）
     reg_path = Path(root) / 'txt文件/事件注册表.json'
-    eff_policy = 'v1' if str(settlement_policy or 'v2') == 'v1' else 'v2'
-    key = ('event_catalog', _stat_sig(reg_path), tuple(active_groups) if active_groups is not None else None, bool(live_mode), eff_policy)
+    key = ('event_catalog', _stat_sig(reg_path), tuple(active_groups) if active_groups is not None else None, bool(live_mode))
     cached = _sc_cache_get(key)
     if cached is not None:
         return cached
@@ -548,10 +548,8 @@ def compile_event_catalog(root, active_groups=None, live_mode=False, *, settleme
         items = groups.get(group, [])
         tags = []
         for item in items:
-            if item.get('id') == 'AFFECTION_13':
-                continue  # 引擎派生标签，不进模型白名单
-            if eff_policy == 'v2' and item.get('id') in ('AFFECTION_07', 'DEPRAVITY_03', 'SHAME_07'):
-                continue  # v2 改由硬事实/首次内射自动派生，不进模型白名单以防挤占预算
+            if item.get('id') in ('AFFECTION_13', 'AFFECTION_07', 'DEPRAVITY_03', 'SHAME_07'):
+                continue  # 引擎自动派生标签，不进模型白名单以防挤占预算
             if live_mode and item.get('id') in _LIVE_FORBIDDEN_HOST_IDS:
                 continue
             tag = item.get('tag', '')
@@ -1137,11 +1135,78 @@ def _biz_sense_desc(biz, has_leverage_plus=False):
     return '商业外行(初阶观察阶段；未显商业实绩前，沈知韫与公司人士本能将其视作普通在校生，不主动征询公司决策、谈论核心并购或敞开密件，插嘴时礼貌岔回生活与学业)'
 
 
-def compile_breakout_hint(memory_text):
+def _sanitize_milestone_echo_for_stage1(kind, summary):
+    """Translate raw shop/system echo summaries into pure in-world atmospheric cues (zero RPG/system terms)."""
+    k = str(kind or '').strip()
+    raw = str(summary or '').strip()
+    quotes = re.findall(r'「([^」]{1,40})」', raw)
+    q0 = quotes[0] if quotes else ''
+    if k == 'shop_redeemed':
+        return f'方才暗中置办的「{q0}」已静置随身，尚未拆用' if q0 else '方才暗中置办的新物件已静置随身，尚未拆用'
+    if k == 'shop_custom_listed':
+        return f'先前留心托人搜罗的「{q0}」已有了着落，待时机合适再取用' if q0 else '先前留心托人搜罗的物件已有了着落'
+    if k == 'task_reward_claimed':
+        return f'先前费心促成之事终于落袋，所得「{q0}」已静置随身' if q0 else '先前费心促成之事的回报已静置随身'
+    if k == 'task_completed':
+        return f'暗中惦记的「{q0}」一桩事终于有了着落，心底微松' if q0 else '暗中谋划的一桩心事终于有了着落，心底微松'
+    if k == 'item_combined':
+        target_name = quotes[-1] if quotes else ''
+        return f'暗中改制调和妥当的「{target_name}」已收入随身处，静候时机' if target_name else '暗中改制调和妥当的新物件已静置随身'
+    if k == 'abyss_temper':
+        return '方才独自调息蓄势过后，周身精力更沉稳、气场亦收放自如了几分'
+    if k == 'concierge_service':
+        return '方才暗中打点安排的外围后勤与私密事宜已悄然妥当，眼下并无后顾之忧'
+    if k == 'passive_upgraded':
+        who_m = re.search(r'(沈知韫|苏婉青|徐念薇)', raw)
+        who_s = f'与{who_m.group(1)}之间' if who_m else '彼此之间'
+        return f'经过近来暗中拉扯，{who_s}那层隐秘的节奏与分寸又松动了几分'
+    if k == 'host_skill_unlocked':
+        return '近来周旋于各方之间的体悟沉淀下来，举手投足间的拿捏与定力愈发从容'
+    if k == 'item_budget_upgraded':
+        return '连日调理周转之后，自身恢复气力的余地与耐力似乎比从前充裕了些'
+    if k == 'intel_acquired':
+        return f'先前暗中留意的「{q0}」已理出眉目，成了攥在心底的一张暗牌' if q0 else '先前暗中留意的商界动向已理出眉目，心里多了底气'
+    if k == 'intel_pr_suppress':
+        return '暗中托人疏通压下外围风声之后，周遭紧绷的探听视线暂时缓和了些'
+    if k == 'intel_leverage_refill':
+        return '借着商界人脉重新理顺了几张暗牌，进退周旋时心里更有把握'
+    cleaned = re.sub(r'[（(][^）)]*(?:积分|经验|额度|SHOP-|DYN-|ITEM-|TASK-|INTEL-|Lv\.?\d|警惕)[^）)]*[）)]', '', raw)
+    cleaned = re.sub(r'\b(?:SHOP|DYN|ITEM|TASK|INTEL)-\d+\b', '', cleaned)
+    cleaned = re.sub(r'(?:商城定制工坊|商城定制直购|商城兑换|深渊淬炼|黑卡私享调度|委托|系统|积分|经验值?|额度上限?|全局专长|商业杠杆越界护盾|Lv\.?\d+)', '', cleaned)
+    cleaned = re.sub(r'[+-]?\d+\s*(?:积分|经验|点|次)', '', cleaned)
+    cleaned = re.sub(r'警惕[+-]?\d+', '外围风声渐缓', cleaned)
+    cleaned = re.sub(r'\s{2,}', ' ', cleaned).strip(' ：:，,；;（）()')
+    return cleaned or '方才暗中打点的一桩私事已妥当落定，心底多了一分底气'
+
+
+_FIRST_TRIGGER_AFTERSHOCK = {
+    '内射': {
+        '沈知韫': '【生涯首次承精余震】理性高墙首度被滚烫灌注击穿，腹底陌生灼烫与端庄体面剧烈撕扯，神思短暂失重却说不出赶人的话',
+        '苏婉青': '【生涯首次承精余震】婚约背德感与体内实打实的温热填满同时涌来，眼尾泛红轻颤、既羞耻惶恐又本能攥紧你衣袖',
+        '徐念薇': '【生涯首次承精余震】骄傲防线首度在最隐秘处失守，冷白耳根烧透、呼吸发抖咬唇僵住，嘴硬壳下藏着骤然翻涌的震撼失神',
+    },
+    'C_重度': {
+        '沈知韫': '【生涯首次彻底越界余震】多年自持的母辈底线首次被实质突破，气息难平、目光躲闪间已再难退回从前冷淡距离',
+        '苏婉青': '【生涯首次彻底越界余震】对哥哥名分的最后一层遮羞布骤然扯破，羞愧与骤然决堤的战栗交织、身子软得几乎撑不住',
+        '徐念薇': '【生涯首次彻底越界余震】一向高傲清冷的身段首次被彻底攻陷，倔强眼底泛起水雾与失措震颤，再装不出游刃有余',
+    },
+    'C_深度': {
+        '沈知韫': '【生涯首次深度破界余震】贴身防线首次被推至褪衣深触边缘，理智警铃大作却被灼热呼吸绊住脚步，端庄仪态出现明显裂口',
+        '苏婉青': '【生涯首次深度破界余震】从未与外人至此深度的羞耻灼烧锁骨耳尖，呼吸细碎发颤、半推半就间防线已溃不成军',
+        '徐念薇': '【生涯首次深度破界余震】敏感防线首次被直抵深处试探，冷白肩颈绷紧发抖、嘴上仍想呛声却连尾音都飘了',
+    },
+}
+
+
+def compile_breakout_hint(memory_text, *, state=None):
     """Return a concise gated breakout hint ONLY when a counter hits threshold and is not cooling down."""
-    if not memory_text:
+    counters = None
+    if isinstance(state, dict) and isinstance(state.get('counters'), dict):
+        counters = state['counters']
+    elif memory_text:
+        counters = rr._counters(memory_text)
+    if not counters:
         return None
-    counters = rr._counters(memory_text)
     if counters.get('冷却_破局全局', 0) > 0:
         return None
     reason_labels = {
@@ -2237,6 +2302,14 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 res_cue = _DEPRAVITY_UNLOCK_RESONANCE.get(_safe_int(just_dep_rec.get('to'), 0))
                 if res_cue:
                     flags.append(res_cue)
+            just_first_map = mech.get('just_first_triggered') if isinstance(mech.get('just_first_triggered'), dict) else {}
+            just_first_keys = just_first_map.get(name) if isinstance(just_first_map.get(name), (list, tuple)) else ()
+            for _fk in ('内射', 'C_重度', 'C_深度'):
+                if _fk in just_first_keys:
+                    _fk_cue = (_FIRST_TRIGGER_AFTERSHOCK.get(_fk) or {}).get(name)
+                    if _fk_cue:
+                        flags.append(_fk_cue)
+                    break
         if (not remote) and ('stealth_cover' in h_skills_sc):
             stealth_priv = str(intl.get('privacy') or '')
             vig_targets_now = ((state or {}).get('vigilance') or {}).get('targets') or []
@@ -4555,8 +4628,8 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     if isinstance(director_roll, dict) and isinstance(director_roll.get('scene_turns_in_place'), int):
         scene_turns = director_roll['scene_turns_in_place']
     else:
-        dstate = sp.parse_director_block(memory_text)
-        scene_turns = (dstate['scene_turns'] + 1) if dstate['scene_location'] == location else 1
+        dstate = (state or {}).get('director') if isinstance((state or {}).get('director'), dict) else sp.parse_director_block(memory_text)
+        scene_turns = (int(dstate.get('scene_turns') or 0) + 1) if dstate.get('scene_location') == location else 1
     exit_threshold = int(dcfg.get('scene_exit_threshold', 3))
 
     avail_dests = _build_available_destinations(root, location, cur_weekday, clock)
@@ -4602,8 +4675,12 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                     _in_min = sp.minute(e['eta']) - _now_min
                 except Exception:
                     continue
-                if 0 <= _in_min <= 120:
-                    _outlook.append({'who': e['who'], 'in_min': max(0, _in_min), 'kind': 'eta'})
+                if -90 <= _in_min <= 120:
+                    _o_entry = {'who': e['who'], 'in_min': max(0, _in_min), 'kind': 'eta'}
+                    if _in_min <= 0:
+                        _o_entry['imminent_outside'] = True
+                        _o_entry['overdue_min'] = abs(_in_min)
+                    _outlook.append(_o_entry)
             if cur_weekday in sp.WEEKDAYS:
                 _hhmm_l = _now_min % 1440
                 for _hn in ('沈知韫', '徐念薇', '苏婉青'):
@@ -4615,9 +4692,15 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         except Exception:
             _outlook = []
     if _outlook:
+        _has_imminent_outside = any(bool(o.get('imminent_outside')) for o in _outlook)
+        _outlook_rule = (
+            '其中标有 imminent_outside=true 者按约定早已抵近门外/楼下，只因门锁或当前亲密尚未收束而被挡在门外，随时可能敲门、试拧门把或来电催促；须借门外脚步声/门把轻响/屏幕震动写出压低声息与暴露边缘紧迫感，到场前仍不得瞬移开口，真正入场只认程序的arrival_now。'
+            if _has_imminent_outside else
+            '可在[N]借传话/车声/管家通报带一笔“她快到了”；到场前不得开口或有当场动作，入场只认程序的arrival_now。'
+        )
         delta['arrival_outlook'] = {
             'entries': _outlook,
-            'rule': '可在[N]借传话/车声/管家通报带一笔“她快到了”；到场前不得开口或有当场动作，入场只认程序的arrival_now。',
+            'rule': _outlook_rule,
         }
     # Waiting/appointment context with heroines still offstage: grant the legal announce channel (zero cost otherwise).
     _off_heroines = [
@@ -4717,7 +4800,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                     if str(c).strip()
                 )
         entry_cast = [c for c in cast if c not in move_arriving_comps] if move_arriving_comps else list(cast)
-        dstate_entry = sp.parse_director_block(memory_text) if memory_text else {}
+        dstate_entry = (state or {}).get('director') if isinstance((state or {}).get('director'), dict) else (sp.parse_director_block(memory_text) if memory_text else {})
         entry_res = (
             sp.build_scene_entry_snapshot(
                 root, location, entry_cast, weekday=cur_weekday, clock=clock,
@@ -5384,7 +5467,10 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         if _has_item_echo and not _has_explicit_item_op:
             _echo_rule += '（新入囊道具仅静置随身未启用，严禁在本幕擅自掏出、涂抹或提前推进到使用阶段）'
         delta['milestone_echo'] = {
-            'events': [{'kind': e['kind'], 'summary': e['summary']} for e in pending_echoes],
+            'events': [
+                {'kind': e['kind'], 'summary': _sanitize_milestone_echo_for_stage1(e.get('kind'), e.get('summary'))}
+                for e in pending_echoes
+            ],
             'rule': _echo_rule,
         }
 
@@ -5459,16 +5545,19 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         delta['required_sources'] = required_sources
 
     if is_single:
-        istate = sp.parse_intel_block(memory_text)
+        _st_intel = (state or {}).get('intel') if isinstance((state or {}).get('intel'), dict) else None
+        istate = _st_intel if (_st_intel is not None and 'held' in _st_intel) else sp.parse_intel_block(memory_text)
         held_intel = [
             {'id': it['id'], 'name': it['name'], 'targets': sorted(it['effects'].keys())}
-            for it in cat.get('items', []) if it['id'] in istate['held']
+            for it in cat.get('items', []) if it['id'] in (istate.get('held') or ())
         ]
         delta['cost_preview'] = preview_cost
         delta['resolution_policy'] = resolution_policy
         delta['output_contract'] = output_contract
         delta['held_intel'] = held_intel
-        delta['director_context'] = sp.build_director_settlement_context(root, memory_text, director_roll=director_roll)
+        delta['director_context'] = sp.build_director_settlement_context(
+            root, memory_text, director_roll=director_roll, director_state=(state or {}).get('director'),
+        )
         delta['task_whitelist_current'] = _extract_task_whitelist_values((state or {}).get('panels', []))
         delta['task_schema'] = {
             'title': '简短中文标题',
@@ -5533,7 +5622,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 st_m = re.match(r'-?\d+', st_str)
                 if st_m and int(st_m.group(0)) <= 15:
                     any_blackout_here = True
-            long_scene_exit = int(dir_now_d.get('scene_turns') or 0) >= 12
+            long_scene_exit = max(int(scene_turns or 0), int(dir_now_d.get('scene_turns') or 0)) >= 12
             aftercare_exit_cue = (
                 '【事后收束出口】当前已完成释放整理或目标体倦临近外部事务，A档须提供自然收束亲密态、切回手头要务或转场[MOVE:登记地点]的体面出口，避免三项选项全困在原地亲密循环。'
                 if (any_tidied_after_release or any_blackout_here or long_scene_exit) else ''
@@ -6196,22 +6285,21 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
                           protagonist_style='natural'):
     """Build static-system + compact-user specification for background SUMMARY Tools.Chat.call."""
     root_p = Path(root)
-    dir_ctx_full = sp.build_director_settlement_context(root, memory_text, director_roll=director_roll)
+    dir_ctx_full = sp.build_director_settlement_context(
+        root, memory_text, director_roll=director_roll, director_state=(state or {}).get('director'),
+    )
     channels_enum = list(dir_ctx_full.get('channels_enum') or sp.DIRECTOR_DEFAULT_CHANNELS.keys())
     channels_enum_json = json.dumps(channels_enum, ensure_ascii=False, separators=(',', ':'))
-    s2_policy = str((((state or {}).get('mechanics') or {}).get('settlement_policy')) or 'v2')
-    s2_policy = 'v1' if s2_policy == 'v1' else 'v2'
 
     sys_cache_key = (
         'settlement_sys_base_v10',
-        s2_policy,
         channels_enum_json,
         _stat_sig(root_p / 'txt文件/事件注册表.json'),
         _stat_sig(root_p / 'txt文件/知识库/系统标签类.json'),
     )
     base_sys_prompt = _sc_cache_get(sys_cache_key)
     if base_sys_prompt is None:
-        catalog = compile_event_catalog(root, live_mode=True, settlement_policy=s2_policy)
+        catalog = compile_event_catalog(root, live_mode=True)
         sys_rules = compile_knowledge_rules(root, {}, '', '', mode='settlement')
         base_sys_prompt = _sc_cache_set(sys_cache_key, _clean_text(
             '你是深渊天平后台结构化结算器（非作家，不改写剧情）。根据玩家行动与前台完整微幕正文/选项，'

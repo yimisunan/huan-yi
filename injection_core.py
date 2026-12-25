@@ -6339,18 +6339,14 @@ def process_affection_system(
         content = f.read()
 
     stage_root = os.path.dirname(os.path.dirname(os.path.abspath(memory_file)))
+    del settlement_policy  # 统一采用现代 v2 结算策略（保留可选形参仅作向后兼容）
     persisted_su_unlocked = False
-    policy_state = None
-    if su_85_unlocked is None or settlement_policy is None:
+    if su_85_unlocked is None:
         try:
             policy_state, _, _ = save_store.load_bundle(stage_root)
+            persisted_su_unlocked = bool(((policy_state or {}).get("mechanics") or {}).get("su_affection_85_unlocked", False))
         except Exception:
-            policy_state = None
-    if settlement_policy is None:
-        settlement_policy = str(((policy_state or {}).get("mechanics") or {}).get("settlement_policy") or "v1")
-    settlement_policy = settlement_policy if settlement_policy in ("v1", "v2") else "v1"
-    if su_85_unlocked is None:
-        persisted_su_unlocked = bool(((policy_state or {}).get("mechanics") or {}).get("su_affection_85_unlocked", False))
+            persisted_su_unlocked = False
     else:
         persisted_su_unlocked = bool(su_85_unlocked)
         
@@ -6547,7 +6543,7 @@ def process_affection_system(
         _cur_round = int(current_round or 0)
         _consent_permissive_skip = False
         # 0.6 v2 · §5.4.4 堕落线替代路径（P1 追加）：低好感也能成立「合意沉沦」
-        if settlement_policy == 'v2' and consent_label and (not coy_qualified) and (not consensual_qualified):
+        if consent_label and (not coy_qualified) and (not consensual_qualified):
             _c_now = (_event_tag('SHAME_01') in s_tags or _event_tag('SHAME_02') in s_tags
                       or _event_tag('SHAME_03') in s_tags or _event_tag('SHAME_04') in s_tags)
             _neg_now = bool(set(a_tags) & {_event_tag('AFFECTION_01'), _event_tag('AFFECTION_02')})
@@ -6577,7 +6573,7 @@ def process_affection_system(
                 c_lvl = 1
             if c_lvl:
                 hit_c_tier = f'SHAME_{c_lvl:02d}'
-            _v2_consent = settlement_policy == 'v2' and bool(consent_label) and c_lvl > 0
+            _v2_consent = bool(consent_label) and c_lvl > 0
             # 高墙未破（羞耻≥90 且 堕落<10）且好感未达门槛时，「含混承受」不享受无条件零扣分，防震惊僵住穿透初期防线
             _early_ambiguous_blocked = (
                 consent_label == CONSENT_AMBIGUOUS
@@ -6617,25 +6613,25 @@ def process_affection_system(
                     if cur_aff > _event_param('SHAME_04', 'cur_aff_03'):
                         violation_drop -= (_event_param('SHAME_04', 'violation_drop_05') if (cur_shame < _event_param('SHAME_04', 'cur_shame_04') and not intact_defense) else _event_param('SHAME_04', 'violation_drop_06'))
                     elif cur_aff >= _event_param('SHAME_04', 'cur_aff_07'): violation_drop -= _event_param('SHAME_04', 'violation_drop_08')
-                    else: violation_drop -= (_event_param('SHAME_04', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_04', 'violation_drop_09'))
+                    else: violation_drop -= _event_param('SHAME_04', 'v2_violation_drop')
                 elif _event_tag('SHAME_03') in s_tags:
                     hit_c_tier = 'SHAME_03'
                     if cur_aff > _event_param('SHAME_03', 'cur_aff_03'):
                         violation_drop -= (_event_param('SHAME_03', 'violation_drop_05') if (cur_shame < _event_param('SHAME_03', 'cur_shame_04') and not intact_defense) else _event_param('SHAME_03', 'violation_drop_06'))
                     elif cur_aff >= _event_param('SHAME_03', 'cur_aff_07'): violation_drop -= _event_param('SHAME_03', 'violation_drop_08')
-                    else: violation_drop -= (_event_param('SHAME_03', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_03', 'violation_drop_09'))
+                    else: violation_drop -= _event_param('SHAME_03', 'v2_violation_drop')
                 elif _event_tag('SHAME_02') in s_tags:
                     hit_c_tier = 'SHAME_02'
                     if cur_aff > _event_param('SHAME_02', 'cur_aff_03'):
                         violation_drop -= (_event_param('SHAME_02', 'violation_drop_05') if (cur_shame < _event_param('SHAME_02', 'cur_shame_04') and not intact_defense) else _event_param('SHAME_02', 'violation_drop_06'))
                     elif cur_aff >= _event_param('SHAME_02', 'cur_aff_07'): violation_drop -= _event_param('SHAME_02', 'violation_drop_08')
-                    else: violation_drop -= (_event_param('SHAME_02', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_02', 'violation_drop_09'))
+                    else: violation_drop -= _event_param('SHAME_02', 'v2_violation_drop')
                 elif _event_tag('SHAME_01') in s_tags:
                     hit_c_tier = 'SHAME_01'
                     if cur_aff > _event_param('SHAME_01', 'cur_aff_02'):
                         violation_drop -= (_event_param('SHAME_01', 'violation_drop_04') if (cur_shame < _event_param('SHAME_01', 'cur_shame_03') and not intact_defense) else _event_param('SHAME_01', 'violation_drop_05'))
                     elif cur_aff >= _event_param('SHAME_01', 'cur_aff_06'): violation_drop -= _event_param('SHAME_01', 'violation_drop_07')
-                    else: violation_drop -= (_event_param('SHAME_01', 'v2_violation_drop') if settlement_policy == 'v2' else _event_param('SHAME_01', 'violation_drop_08'))
+                    else: violation_drop -= _event_param('SHAME_01', 'v2_violation_drop')
 
         raw_violation_drop = violation_drop
         if (not coy_qualified) and (not _consent_permissive_skip) and violation_drop == _event_param('SHAME_04', 'violation_drop_10') and bool(hit_c_tier):
@@ -6694,19 +6690,15 @@ def process_affection_system(
         # 合并「越界自动扣分 + 阻止侵犯_成功/强逼胁迫」防同回合双重叠扣
         aff01_tag = _event_tag('AFFECTION_01')
         aff02_tag = _event_tag('AFFECTION_02')
-        if settlement_policy == 'v2':
-            aff01_base = _event_param('AFFECTION_01', 'v2_new_aff')
-            _br = int(_consent_info.get('blocked_rank') or 0) if isinstance(_consent_info, dict) else 0
-            if 1 <= _br <= 4:
-                # P1：按被拦下的最强企图 rank 分级 1 / 3 / 4 / 6
-                aff01_base = (1, 3, 4, 6)[_br - 1]
-            aff02_base = _event_param('AFFECTION_02', 'v2_new_aff')
-        else:
-            aff01_base = _event_param('AFFECTION_01', 'new_aff_01')
-            aff02_base = _event_param('AFFECTION_02', 'new_aff_01')
+        aff01_base = _event_param('AFFECTION_01', 'v2_new_aff')
+        _br = int(_consent_info.get('blocked_rank') or 0) if isinstance(_consent_info, dict) else 0
+        if 1 <= _br <= 4:
+            # P1：按被拦下的最强企图 rank 分级 1 / 3 / 4 / 6
+            aff01_base = (1, 3, 4, 6)[_br - 1]
+        aff02_base = _event_param('AFFECTION_02', 'v2_new_aff')
         explicit_neg_merged = False
         _aff02_cool = bool(
-            settlement_policy == 'v2' and _cur_round and aff02_tag in a_tags
+            _cur_round and aff02_tag in a_tags
             and any(int(e.get('round') or 0) > _cur_round - 3 and aff02_tag in (e.get('tags') or []) for e in _hist)
         )
         if aff02_tag in a_tags:
@@ -6722,8 +6714,6 @@ def process_affection_system(
             aff01_drop = -aff01_base
             if violation_drop < 0:
                 merged_drop = min(violation_drop, aff01_drop)
-                if settlement_policy != 'v2':
-                    merged_drop -= 1
                 print(f" [好感引擎] ⚖️ {char_name} 越界({violation_drop})与阻止侵犯({aff01_drop})合并防重扣 -> {merged_drop}")
                 violation_drop = merged_drop
             else:
@@ -6731,7 +6721,7 @@ def process_affection_system(
             explicit_neg_merged = True
 
         # v2 单轮好感损失上限：超出部分直接截断，不再另换算成芥蒂（事件自带 res_gain 已记账）。
-        if settlement_policy == 'v2' and violation_drop < 0:
+        if violation_drop < 0:
             _coercive_like = (aff02_tag in a_tags) or consent_label in (CONSENT_COERCED, CONSENT_UNCONSCIOUS)
             loss_cap = -(_event_param('AFFECTION_02', 'v2_turn_loss_cap') if _coercive_like else _event_param('AFFECTION_01', 'v2_turn_loss_cap'))
             if violation_drop < loss_cap:
@@ -6740,7 +6730,7 @@ def process_affection_system(
                 violation_drop = loss_cap
 
         # P1：3 回合窗口 ≤10（同一女主，含本轮；借 aff_hist 记账）
-        if settlement_policy == 'v2' and violation_drop < 0 and _hist and _cur_round:
+        if violation_drop < 0 and _hist and _cur_round:
             _used = sum(min(0, int(e.get('delta') or 0)) for e in _hist if int(e.get('round') or 0) > _cur_round - 3)
             _allow = max(0, 10 + _used)
             if violation_drop < -_allow:
@@ -7722,7 +7712,7 @@ def process_vigilance_system(
         stage_root = os.path.dirname(os.path.dirname(os.path.abspath(memory_file)))
         if os.path.isfile(os.path.join(stage_root, save_store.SAVE_STATE_PATH)):
             try:
-                st_v, _, _ = save_store.load_bundle(stage_root, sync_txt_drift=False)
+                st_v, _, _ = save_store.load_bundle(stage_root)
                 if isinstance(st_v.get('vigilance'), dict) and isinstance(st_v['vigilance'].get('目标'), dict):
                     vig = copy.deepcopy(st_v['vigilance'])
             except Exception:
@@ -9382,11 +9372,6 @@ def process_item_timers(memory_file, item_file, current_round):
     return {"expired": expired}
 
 
-def update_npc_roster(current_round, new_npc_entries):
-    """兼容保留空操作：次要NPC名册已移除，配角线头统一由四层记忆与活体世界导演承载。"""
-    return None
-
-
 # 【ENI 改造：绝对路径日志生成器】
 # SYSTEM_LOG 方案A：强制模板节名（与常驻主规则一致）
 _SYSLOG_REQUIRED_HEADERS = (
@@ -9716,7 +9701,7 @@ def generate_data_json(current_round, story_nodes, options_text="", presence=Non
     print(f" [√] data.json 已生成（场景标题: {scene_title} · 含人物所在）")
 
 
-def _normalize_deterministic_events(state, events, *, current_day=None, active_cast=None, insomnia_targets=None):
+def _normalize_deterministic_events(state, events, *, current_day=None, active_cast=None, insomnia_targets=None, just_first_out=None):
     """后端确定性派生跨回合规则（小憩限次/失眠不叠加/首次首杀/同质化免疫），防止跨新窗失忆或重复刷奖。"""
     norm = copy.deepcopy(events) if isinstance(events, dict) else {}
     for g in ('shame_events', 'depravity_events', 'ds_events', 'affection_events', 'vigilance_events'):
@@ -9755,6 +9740,7 @@ def _normalize_deterministic_events(state, events, *, current_day=None, active_c
     for char in save_store.HEROINES:
         offstage_char = (cast_set is not None and char not in cast_set)
         firsts = set(mech['first_triggers'].get(char) or [])
+        newly_first_char = []
         s_tags = [t for t in norm['shame_events'].get(char, ()) if t not in (_event_tag('SHAME_10'), _event_tag('SHAME_18'))]
         d_tags = list(norm['depravity_events'].get(char) or [])
         a_tags = list(norm['affection_events'].get(char) or [])
@@ -9795,6 +9781,7 @@ def _normalize_deterministic_events(state, events, *, current_day=None, active_c
                 if tag_dep_first not in d_tags:
                     d_tags.append(tag_dep_first)
                 firsts.add('内射')
+                newly_first_char.append('内射')
                 any_first_creampie = True
                 notes.append(f'{char}:首次内射自动派生内射_首次核爆(羞耻+堕落+宿主)')
             else:
@@ -9821,6 +9808,8 @@ def _normalize_deterministic_events(state, events, *, current_day=None, active_c
         for ctag, ckey in ((tag_c2, 'C_中度'), (tag_c3, 'C_深度'), (tag_c4, 'C_重度')):
             if ctag in s_tags and ckey not in firsts:
                 firsts.add(ckey)
+                if ckey in ('C_深度', 'C_重度'):
+                    newly_first_char.append(ckey)
                 c_hit_first = True
         if c_hit_first:
             s_tags.append(tag_first)
@@ -9848,6 +9837,8 @@ def _normalize_deterministic_events(state, events, *, current_day=None, active_c
             streak['count'] = 0
 
         mech['first_triggers'][char] = sorted(firsts)
+        if newly_first_char and isinstance(just_first_out, dict):
+            just_first_out[char] = _dedup(newly_first_char)
         if s_tags:
             norm['shame_events'][char] = _dedup(s_tags)
         elif char in norm['shame_events']:
@@ -10038,7 +10029,6 @@ def _execute_injection_internal(current_round, story_nodes, memory_deltas, panel
     update_presence(presence_changes if isinstance(presence_changes, dict) else {})
     update_item_catalog(current_round, item_entries)
     process_item_timers(MEMORY_FILE, ITEM_FILE, current_round)
-    update_npc_roster(current_round, npc_entries)
     
     # 拆场景戳为 header；不再执行过时的 120 字硬切分（契约上限已为 4000 字）
     normalized_nodes, _scene_title = _normalize_story_headers(list(story_nodes or []))
@@ -10063,7 +10053,6 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
                        keepsake_confront_targets=None, keepsake_use_targets=None, building_cast=None):
     """Settle accepted event tags with deterministic cross-window mechanics persistence (in-memory pipeline: depravity -> shame -> affection -> ds -> host)."""
     state, layers, _ = save_store.load_bundle(BASE_DIR)
-    settlement_policy = str(((state.get('mechanics') or {}).get('settlement_policy')) or 'v1')
     intl_now = state.get('intimate') or {}
     intimate_active_now = bool(intl_now.get('scene_active'))
     shame19_last_map = dict((state.get('mechanics') or {}).get('shame19_last_action') or {})
@@ -10090,8 +10079,10 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         if ((release_proofs is not None and not release_proofs.get(who))
                 or (needed_seqs and needed_seqs <= existing_seqs)):
             events['shame_events'][who] = [t for t in tags if t not in (_event_tag('SHAME_06'), _event_tag('SHAME_07'))]
+    just_first_out = {}
     norm_events, mech_notes = _normalize_deterministic_events(
-        state, events, current_day=current_day, active_cast=active_cast, insomnia_targets=insomnia_targets,
+        state, events, current_day=current_day, active_cast=active_cast,
+        insomnia_targets=insomnia_targets, just_first_out=just_first_out,
     )
     calc_notes = []
     process_pregnancy_rng(norm_events['shame_events'], current_day=day, state=state,
@@ -10283,7 +10274,6 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             consensual_out=consensual_chars, initiated=initiated, coy_eligible=coy_eligible, care_targets=care_targets,
             physiology_map=eff_phys_map,
             calc_notes_out=calc_notes,
-            settlement_policy=settlement_policy,
             consent_map=consent,
             aff_hist_map=aff_hist,
             current_round=turn,
@@ -10484,7 +10474,16 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         new_just_dep = prev_just_dep
     just_dep_changed = (new_just_dep != prev_just_dep)
 
-    if panels or unlock_out.get('su_affection_85_unlocked') or dep_caps_out or mast_changed or shame19_used_out or just_dep_changed:
+    prev_just_first = dict((state.get('mechanics') or {}).get('just_first_triggered') or {})
+    if just_first_out:
+        new_just_first = {h: list(v) for h, v in just_first_out.items() if v}
+    elif str(action_category or '').upper() in ('A', 'B', 'C'):
+        new_just_first = {}
+    else:
+        new_just_first = prev_just_first
+    just_first_changed = (new_just_first != prev_just_first)
+
+    if panels or unlock_out.get('su_affection_85_unlocked') or dep_caps_out or mast_changed or shame19_used_out or just_dep_changed or just_first_changed:
         st2, ly2, _ = save_store.load_bundle(BASE_DIR)
         for p_who, p_vals in panels.items():
             if p_who not in st2.get('panels', {}) or not isinstance(p_vals, dict):
@@ -10504,6 +10503,8 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
             st2['mechanics'].setdefault('depravity_unlocked_caps', {}).update(dep_caps_out)
         if just_dep_changed:
             st2['mechanics']['just_unlocked_depravity_caps'] = new_just_dep
+        if just_first_changed:
+            st2['mechanics']['just_first_triggered'] = new_just_first
         if mast_changed:
             st2['mechanics']['masturbation_trace'] = new_mast
         if shame19_used_out:

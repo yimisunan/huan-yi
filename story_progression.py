@@ -342,7 +342,8 @@ DIRECTOR_DEFAULTS = {
     'max_thread_age': 12,
     'channel_cooldown_window': 4,
     'motif_cooldown_window': 4,
-    'heroine_spark_ratio': 0.75,
+    'heroine_spark_ratio': 0.45,
+    'rare_gate_spark_ratio': 0.15,
     'early_door_catch_weight_mult': 0.35,
     'clock_tick_interval': 3,
     'heroine_pity_turns': 3,
@@ -660,7 +661,11 @@ def _settle_visits(state, body, parsed, facts, moved):
                         mark('bag')
                     elif match('(?:别|不要|不用)取稿袋'):
                         clear('bag')
-                    elif studio and prior('hung') and prior('view') and day==row['hung']['day']+1 and row['view']['day']==day and match('我(?:已经)?(?:核实|确认)(?:了)?这幅画的(?:角度|位置|尺寸)(?:合适|没问题|无误)'):
+                    elif studio and prior('hung') and prior('view') and day==row['hung']['day']+1 and row['view']['day']==day and (
+                        match('我(?:已经)?(?:核实|确认)(?:了)?这幅画的(?:角度|位置|尺寸)(?:合适|没问题|无误)')
+                        or (not re.search(r'没|未|不|别|歪|不合|有问题|如果|要是|[？?吗]', text)
+                            and re.search(r'(?:角度|位置|尺寸|挂法).{0,8}(?:合适|正好|没问题|无误|妥当)', text))
+                    ):
                         mark('verified')
                         record_achievement(state,'outside_frame',h,'studio',turn,trial_hung=True,changed_view=True,verified=True)
                     continue
@@ -673,22 +678,34 @@ def _settle_visits(state, body, parsed, facts, moved):
                         clear('led','public','gesture'); mark('corrected')
                 elif studio and prior('bag') and row['bag']['day']==day and match('接过了?徐志北取回的稿袋'):
                     clear('bag'); mark('collected')
-                elif studio and match('(?:(?:和|与)徐志北(?:一起)?)?(?:完成了?试挂|试挂好(?:了)?(?:画稿|画框)|把画稿试挂在了?墙上)'):
+                elif studio and match('(?:(?:和|与)徐志北(?:一起)?)?(?:完成了?试挂|试挂好(?:了)?(?:画稿|画框)|把画稿试挂在了?墙上)') or (
+                    studio and not re.search(r'没|未|不|别|取消|撤下|取下|如果|要是|打算|准备|[？?吗]', text)
+                    and re.search(r'(?:试挂|挂上|挂好).{0,8}(?:画稿|画框|这幅画)|(?:画稿|画框|这幅画).{0,8}(?:试挂|挂到|挂在了?)墙', text)
+                ):
                     clear('view','verified'); mark('hung')
                 elif studio and match('(?:撤下|取下)了?(?:画稿|画框)'):
                     clear('hung','view')
-                elif studio and prior('hung') and day==row['hung']['day']+1 and match('(?:换了?(?:一个)?(?:观看位置|位置|角度)|退到门口|走到侧面)(?:重新)?(?:看|查看|核对)(?:了)?(?:这幅画|画稿|试挂效果)'):
+                elif studio and prior('hung') and day==row['hung']['day']+1 and (
+                    match('(?:换了?(?:一个)?(?:观看位置|位置|角度)|退到门口|走到侧面)(?:重新)?(?:看|查看|核对)(?:了)?(?:这幅画|画稿|试挂效果)')
+                    or (not re.search(r'没|未|不|别|如果|要是|[？?吗]', text) and re.search(r'(?:退到|退开|走到|换个|换了).{0,8}(?:位置|角度|门口|侧面).{0,10}(?:看|端详|审视|核对)', text))
+                ):
                     mark('view')
             elif h=='沈知韫':
                 if place=='公司':
                     if not speech and match('(?:翻开|核对了?)报价附件[，,]确认(?:报价)?(?:已含|包含|不含|未含)返程费'):
                         clear('included','excluded','adopted','aware','consult')
                         mark('excluded' if re.search('不含|未含',text) else 'included')
-                    elif not speech and (prior('included') or prior('excluded')) and match('(?:将|把)徐志北(?:在)?草稿(?:里|中|上)?的返程费修改(?:写入|纳入|列入)了?(?:最终)?(?:报价决议|会议决议|最终报价)'):
+                    elif not speech and (prior('included') or prior('excluded')) and (
+                        match('(?:将|把)徐志北(?:在)?草稿(?:里|中|上)?的返程费修改(?:写入|纳入|列入)了?(?:最终)?(?:报价决议|会议决议|最终报价)')
+                        or (not re.search(r'没|未|不|别|否决|撤回|拒绝|如果|要是|[？?吗]', text) and re.search(r'返程费.{0,12}(?:写入|纳入|采纳|列入).{0,10}(?:报价|决议)', text))
+                    ):
                         clear('aware'); mark('adopted')
                     elif match('(?:我)?(?:撤回|否决|拒绝)了?(?:草稿中)?(?:这处|这项|返程费)修改'):
                         clear('adopted','aware')
-                    elif speech and (prior('included') or prior('excluded')) and prior('adopted') and match('我(?:知道|确认|看到了?)[，,]?你(?:在)?草稿(?:里|中|上)?的返程费修改(?:已|已经)?(?:进入|写入|纳入)了?(?:最终)?(?:报价决议|会议决议|最终报价)'):
+                    elif speech and (prior('included') or prior('excluded')) and prior('adopted') and (
+                        match('我(?:知道|确认|看到了?)[，,]?你(?:在)?草稿(?:里|中|上)?的返程费修改(?:已|已经)?(?:进入|写入|纳入)了?(?:最终)?(?:报价决议|会议决议|最终报价)')
+                        or (not re.search(r'没|未|不|别|否决|拒绝|如果|要是|[？?吗]', text) and re.search(r'返程费.{0,14}(?:写入|纳入|进了|进入|采纳).{0,10}(?:报价|决议)', text))
+                    ):
                         mark('aware')
                         record_achievement(state,'draft_counts',h,'return_fee',turn,adopted=True,aware=True)
                     elif speech and prior('aware') and day>row['aware']['day'] and match('(?:这次|今天)?(?:我想|我来)找你(?:一起)?商量(?:一下)?(?:新|下一份|这份)(?:报价|草稿)'):
@@ -705,12 +722,21 @@ def _settle_visits(state, body, parsed, facts, moved):
                     clear('invite')
                 elif speech and match('我(?:今天)?(?:失约了|没能赴约)'):
                     clear('invite'); mark('missed')
-                elif private and speech and match('(?:我愿意|我答应|好)[，,]?明天(?:中午|晚上)?(?:只和你|就我们两个|咱们俩单独)(?:一起)?吃饭'):
+                elif private and speech and (
+                    match('(?:我愿意|我答应|好)[，,]?明天(?:中午|晚上)?(?:只和你|就我们两个|咱们俩单独)(?:一起)?吃饭')
+                    or (not re.search(r'没|未|不|别|算了|改天|取消|失约|如果|要是|假如|可能|[？?吗]', text)
+                        and re.search(r'明天.{0,8}(?:单独|只和你|就我们两个|就咱们俩).{0,8}(?:吃饭|吃顿饭|用饭|午饭|晚饭|午餐|晚餐)', text)
+                        and re.search(r'好|愿意|答应|行|嗯|可以|没问题', text))
+                ):
                     if prior('attended'):
                         mark('next')
                     clear('missed'); mark('invite')
                     row['invite']['detail'] = '中午' if '中午' in text else '晚上' if '晚上' in text else '不限'
-                elif private and not speech and prior('invite') and day==row['invite']['day']+1 and match('(?:如约|按约)(?:和|与)徐志北(?:单独|两个人一起)(?:吃完了?|用完了?)(?:这顿饭|午饭|晚饭|午餐|晚餐)'):
+                elif private and not speech and prior('invite') and day==row['invite']['day']+1 and (
+                    match('(?:如约|按约)(?:和|与)徐志北(?:单独|两个人一起)(?:吃完了?|用完了?)(?:这顿饭|午饭|晚饭|午餐|晚餐)')
+                    or (not re.search(r'没|未|不|取消|失约|如果|要是|[？?吗]', text)
+                        and re.search(r'(?:如约|按约|单独|两个人).{0,12}(?:吃完了?|用完了?|共进).{0,8}(?:饭|午餐|晚餐|午饭|晚饭)', text))
+                ):
                     slot = row['invite']['detail']
                     time = clock.get('time','')
                     if slot=='中午' and (not '10:00'<=time<'15:00' or '晚' in text):
@@ -762,7 +788,14 @@ def settle_growth(state, previous, meta, facts, body, parsed, moved, gifts=()):
             for i,msg in enumerate(body['messages']):
                 if not any(hit['result']=='accepted' and hit['message_index']<i for hit in gift['evidence']):
                     continue
-                if msg.get('kind')=='action' and msg.get('speaker')==who and re.fullmatch(r'(?:我|'+who+r')?把刚收到的'+re.escape(gift['item_name'])+r'锁进了保险柜[。]?',msg['text']):
+                if msg.get('kind') in ('action', 'narration') and (msg.get('speaker') == who or (msg.get('kind') == 'narration' and who in msg.get('text', ''))) and (
+                    re.fullmatch(r'(?:我|'+who+r')?把刚收到的'+re.escape(gift['item_name'])+r'锁进了保险柜[。]?', msg['text'])
+                    or (
+                        gift['item_name'] in msg.get('text', '')
+                        and not re.search(r'没|未|不|拒|退回|扔|丢|如果|要是|打算|准备|[？?吗]', msg.get('text', ''))
+                        and re.search(r'(?:锁进|收进|藏进|放进|贴身收好|小心收好|妥善收好).{0,10}(?:保险柜|暗格|抽屉|首饰盒|衣柜|包里|内袋)?', msg.get('text', ''))
+                    )
+                ):
                     record_achievement(state,'both_done',who,gift['item_id'],turn,delivered=True,protected=True,
                         delivery_id='transfer',protection_id=f'message.{i}')
         # 自动色情里程碑成就（确定性引擎结果触发，严守 record_achievement 不发二次经济奖与 N12 零误触）
@@ -834,7 +867,6 @@ ACTIVE_JOB_STATUSES = {'preparing', 'queued', 'generating', 'validating', 'await
 
 MEMORY_DEFAULTS = {'fact_chars': 160, 'round_chars': 600, 'context_chars': 6000,
                    'history_turns': 6, 'history_chars': 12000, 'index_entries': 24}
-_LEGACY_MEMORY_KEYS = frozenset({'l2_chars', 'l3_chars', 'l4_chars'})
 
 
 def _clean_single_line(text):
@@ -2723,7 +2755,6 @@ def advance_npc_mind(
     t_aff01 = _etag('AFFECTION_01', '阻止侵犯_成功')
     t_aff02 = _etag('AFFECTION_02', '强逼胁迫')
     t_aff07 = _etag('AFFECTION_07', '暴跌回升_恢复中')
-    policy_v2 = str(((st_final.get('mechanics') or {}).get('settlement_policy')) or 'v1') == 'v2'
     t_ds10 = _etag('DS_10', '消耗_剧烈抗拒')
     t_sh03 = _etag('SHAME_03', 'C烈度_深度')
     t_sh04 = _etag('SHAME_04', 'C烈度_重度')
@@ -2825,10 +2856,10 @@ def advance_npc_mind(
             res_gain = 0
             has_explicit_reject = (t_aff01 in a_tags) or (t_aff02 in a_tags)
             hist_before = [e for e in (slot.get('aff_hist') or []) if isinstance(e, dict)]
-            aff02_cool = bool(policy_v2 and t_aff02 in a_tags and any(
+            aff02_cool = bool(t_aff02 in a_tags and any(
                 t_aff02 in (e.get('tags') or []) and int(e.get('round') or 0) > int(source_round) - 3 for e in hist_before))
             if t_aff02 in a_tags:
-                res_gain += 12 if aff02_cool else (25 if policy_v2 else 35)
+                res_gain += 12 if aff02_cool else 25
             elif t_aff01 in a_tags:
                 res_gain += 12
             elif t_ds10 in d_tags:
@@ -2920,7 +2951,7 @@ def advance_npc_mind(
                 if overnight or day_crossed:
                     res_heal += 12
                 # P1：停手修复（repair 事实清除「接触」悬案）与 4b 取大不叠加
-                if policy_v2 and contact_repaired and not s_tags:
+                if contact_repaired and not s_tags:
                     res_heal = max(res_heal, int(engine._event_param('AFFECTION_13', 'res_heal_02') or 12))
             if res_heal > 0:
                 h_skills_mind = set(((st_final.get('mechanics') or {}).get('host_skills') or []))
@@ -2971,21 +3002,20 @@ def advance_npc_mind(
                     slot['mood'] = _fb_mood[:40]
                     slot['mood_ttl'] = 2
 
-            # 4d. P1：好感变动史（3 回合窗口/冷却）与修复窗口（跨夜/换日自动自然衰减防僵尸窗）
-            if policy_v2:
-                if dval != 0:
-                    tags_rec = []
-                    for t in list(a_tags) + list(s_tags):
-                        if t not in tags_rec:
-                            tags_rec.append(t)
-                    hist_before.append({'round': int(source_round), 'delta': int(dval), 'tags': tags_rec[:6]})
-                slot['aff_hist'] = hist_before[-3:]
-                if dval <= -4:
-                    slot['recover_left'] = 2
-                elif t_aff07 in a_tags:
-                    slot['recover_left'] = max(0, int(slot.get('recover_left') or 0) - 1)
-                elif overnight or day_crossed:
-                    slot['recover_left'] = max(0, int(slot.get('recover_left') or 0) - 1)
+            # 4d. 好感变动史（3 回合窗口/冷却）与修复窗口（跨夜/换日自动自然衰减防僵尸窗）
+            if dval != 0:
+                tags_rec = []
+                for t in list(a_tags) + list(s_tags):
+                    if t not in tags_rec:
+                        tags_rec.append(t)
+                hist_before.append({'round': int(source_round), 'delta': int(dval), 'tags': tags_rec[:6]})
+            slot['aff_hist'] = hist_before[-3:]
+            if dval <= -4:
+                slot['recover_left'] = 2
+            elif t_aff07 in a_tags:
+                slot['recover_left'] = max(0, int(slot.get('recover_left') or 0) - 1)
+            elif overnight or day_crossed:
+                slot['recover_left'] = max(0, int(slot.get('recover_left') or 0) - 1)
 
             # 4e. 方案 A：确定性同步三微态（confusion_debt / residual_tension / momentary_ease）与 lifecycle.micro
             ms_slot = ms_all.setdefault(name, {k: False for k in save_store.MICRO_STATES})
@@ -3137,10 +3167,14 @@ def build_scene_entry_snapshot(root, location, cast, weekday='', clock=None, dir
     return out
 
 
-def build_director_settlement_context(root, memory_text, director_roll=None):
+def build_director_settlement_context(root, memory_text, director_roll=None, *, director_state=None):
     """Build compact read-only Living Director snapshot for Stage 2 SUMMARY user_context."""
     catalog = load_world_beats(root, optional=True)
-    dstate = parse_director_block(memory_text)
+    if isinstance(director_state, dict) and 'active_threads' in director_state:
+        dstate = copy.deepcopy(_default_director_state())
+        dstate.update(copy.deepcopy(director_state))
+    else:
+        dstate = parse_director_block(memory_text)
     channels_map = catalog.get('channels') or DIRECTOR_DEFAULT_CHANNELS
     clocks_cfg = catalog.get('offstage_clocks') or {}
     clocks_view = {}
@@ -3440,39 +3474,115 @@ def _resolve_director_pacing(cfg, pacing_mode='standard'):
     }
 
 
-def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, pacing_mode='standard'):
-    """Run one Living Director v2.1 Dual-Track (Heroine Pity + Routine Entropy RNG) roll. Freeze once per request_id."""
+def _director_heroine_stats(state, memory_text, counters):
+    """JSON-SSOT first heroine stats for Living Director; falls back to memory_text when panels are absent/strings."""
+    panels = (state or {}).get('panels') if isinstance(state, dict) else None
+    if isinstance(panels, dict) and any(isinstance(panels.get(h), dict) for h in ('沈知韫', '苏婉青', '徐念薇')):
+        buffs_root = (state or {}).get('buffs') if isinstance((state or {}).get('buffs'), dict) else {}
+        actors_b = buffs_root.get('actors') if isinstance(buffs_root.get('actors'), dict) else buffs_root
+        stats = {}
+        for name in ('沈知韫', '苏婉青', '徐念薇'):
+            hp = panels.get(name) if isinstance(panels.get(name), dict) else {}
+            b_list = actors_b.get(name) if isinstance(actors_b, dict) else ()
+            has_fl = any(isinstance(b, dict) and save_store.is_fluid_lock(b) and int(b.get('turns') or 0) > 0 for b in (b_list or ()))
+            pas_raw = hp.get('被动', 0)
+            try:
+                pas_v = int(pas_raw)
+            except (TypeError, ValueError):
+                pm = re.search(r'(\d+)', str(pas_raw or '0'))
+                pas_v = int(pm.group(1)) if pm else 0
+            stats[name] = {
+                'aff': int(hp.get('好感', 50) or 0),
+                'sha': int(hp.get('羞耻', 95) if hp.get('羞耻') is not None else 95),
+                'des': int(hp.get('欲望', 0) or 0),
+                'dep': int(hp.get('堕落', 0) or 0),
+                'sta': int(hp.get('体力', 80) if hp.get('体力') is not None else 80),
+                'pas': pas_v,
+                'fluid_lock': has_fl,
+                'unrelieved': int((counters or {}).get(f'空耗_连续未纾解_{name}', 0) or 0),
+            }
+        return stats
+    return _parse_director_heroine_stats(memory_text, counters)
+
+
+def _is_rare_situational_beat(beat):
+    """Identify high-value context-gated curated beats that should not be drowned out by generic heroine_spark."""
+    if not isinstance(beat, dict):
+        return False
+    return bool(
+        beat.get('requires_seed')
+        or int(beat.get('min_inter_heroine', 0) or 0) > 0
+        or beat.get('requires_tipsy')
+        or beat.get('requires_visible_trace')
+        or beat.get('requires_hormone_phase')
+        or int(beat.get('min_resentment', 0) or 0) > 0
+        or beat.get('requires_coy_dissonance')
+        or beat.get('requires_recover_window')
+        or beat.get('requires_private_urge')
+        or int(beat.get('min_vigilance', 0) or 0) >= 45
+        or int(beat.get('min_passive', 0) or 0) >= 2
+        or beat.get('requires_gifted_outfit')
+        or beat.get('requires_privacy')
+    )
+
+
+def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, pacing_mode='standard', virtual_exclude=None):
+    """Run one Living Director v2.2/3.0 Dual-Track (Heroine Pity + Routine Entropy RNG) roll. Freeze once per request_id."""
     cfg = director_config(root)
     pacing = _resolve_director_pacing(cfg, pacing_mode)
-    dstate = parse_director_block(memory_text)
+    raw_dir_st = (state or {}).get('director') if isinstance(state, dict) else None
+    if isinstance(raw_dir_st, dict) and 'calm_streak' in raw_dir_st:
+        dstate = copy.deepcopy(_default_director_state())
+        dstate.update(copy.deepcopy(raw_dir_st))
+    else:
+        dstate = parse_director_block(memory_text)
     location = (state or {}).get('location', '')
     cast = list((state or {}).get('cast', []))
     scene_turns = (dstate['scene_turns'] + 1) if dstate['scene_location'] == location else 1
     if cfg.get('status') != 'active':
-        return {'triggered': False, 'probability': 0.0, 'scene_turns_in_place': scene_turns}
+        return {'triggered': False, 'probability': 0.0, 'scene_turns_in_place': scene_turns, 'pacing_mode': pacing['mode']}
 
     catalog = load_world_beats(root, optional=True)
     channels_map = catalog.get('channels') or DIRECTOR_DEFAULT_CHANNELS
     clocks_cfg = catalog.get('offstage_clocks') or {}
     spark_cfg = catalog.get('spark_matrix') or {}
 
-    try:
-        counters = rr._counters(memory_text or '')
-    except Exception:
-        counters = {}
-    char_stats = _parse_director_heroine_stats(memory_text, counters)
+    if isinstance((state or {}).get('counters'), dict):
+        counters = dict((state or {}).get('counters') or {})
+    else:
+        try:
+            counters = rr._counters(memory_text or '')
+        except Exception:
+            counters = {}
+    char_stats = _director_heroine_stats(state, memory_text, counters)
+    vx = virtual_exclude if isinstance(virtual_exclude, dict) else {}
+    vx_events = {str(x) for x in (vx.get('event_ids') or ()) if x}
+    vx_chans = {str(x) for x in (vx.get('channels') or ()) if x}
+    vx_motifs = {str(x) for x in (vx.get('motifs') or ()) if x}
+    vx_heroine_fired = bool(vx.get('heroine_beat_fired'))
     cooldowns = dstate['event_cooldowns']
     erotic_cd = int(cooldowns.get('__EROTIC_CATEGORY__', 0))
     sensual_drought = max(0, int(dstate.get('sensual_drought', 0)))
     heroine_cd = max(0, int(dstate.get('heroine_cd', 0)))
+    if vx_heroine_fired:
+        heroine_cd = max(heroine_cd, 1)
 
     vig_by_target = {}
     st_vig_dir = (state or {}).get('vigilance') if isinstance((state or {}).get('vigilance'), dict) else {}
-    vig_pos_dir = str(st_vig_dir.get('位置') or '').strip()
+    vig_pos_dir = str(st_vig_dir.get('位置') or st_vig_dir.get('position') or '').strip()
     if isinstance(st_vig_dir.get('目标'), dict):
         for _vn, _vt in st_vig_dir['目标'].items():
             if isinstance(_vt, dict):
                 vig_by_target[_vn] = max(vig_by_target.get(_vn, 0), int(_vt.get('警惕', 0) or 0))
+    elif isinstance(st_vig_dir.get('targets'), dict):
+        for _vn, _vt in st_vig_dir['targets'].items():
+            if isinstance(_vt, dict):
+                vig_by_target[_vn] = max(vig_by_target.get(_vn, 0), int(_vt.get('vigilance', _vt.get('level', 0)) or 0))
+    elif isinstance(st_vig_dir.get('targets'), list):
+        for _vt in st_vig_dir['targets']:
+            if isinstance(_vt, dict) and _vt.get('name'):
+                _vn = str(_vt['name'])
+                vig_by_target[_vn] = max(vig_by_target.get(_vn, 0), int(_vt.get('vigilance', _vt.get('level', 0)) or 0))
     for vm in re.finditer(r'^徐承邺_([^\n：:]+)[：:]\s*警惕\s*(\d+)', memory_text or '', re.M):
         _vname, _vval = vm.group(1).strip(), int(vm.group(2))
         if _vname not in vig_by_target:
@@ -3482,11 +3592,17 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         vig_pos_dir = _pm_v.group(1).strip() if _pm_v else '外地'
     max_vig = max(vig_by_target.values(), default=0)
     host_biz = 0
-    bm = re.search(r'\[系统宿主\][^\n]*?商业嗅觉\s*(-?\d+)', memory_text or '')
-    if bm:
-        host_biz = int(bm.group(1))
-    host_charm = 70
     st_host_pan = ((state or {}).get('panels') or {}).get('系统宿主') if isinstance((state or {}).get('panels'), dict) else None
+    if isinstance(st_host_pan, dict) and st_host_pan.get('商业嗅觉') is not None:
+        try:
+            host_biz = int(st_host_pan['商业嗅觉'])
+        except (TypeError, ValueError):
+            host_biz = 0
+    else:
+        bm = re.search(r'\[系统宿主\][^\n]*?商业嗅觉\s*(-?\d+)', memory_text or '')
+        if bm:
+            host_biz = int(bm.group(1))
+    host_charm = 70
     if isinstance(st_host_pan, dict) and st_host_pan.get('魅力') is not None:
         try:
             host_charm = int(st_host_pan['魅力'])
@@ -3499,6 +3615,9 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
 
     intl_state = (state or {}).get('intimate') if isinstance((state or {}).get('intimate'), dict) else {}
     intimate_active = bool(intl_state.get('scene_active'))
+    if intimate_active:
+        # 方案 A-2：亲密进行态物理隔离常规世界导演与日常/生活暗钟，避免床戏中乱入快递/约车/杂务
+        return {'triggered': False, 'probability': 0.0, 'scene_turns_in_place': scene_turns, 'pacing_mode': pacing['mode']}
     present_actors = save_store.room_actors(intl_state, cast)
     eff_present = set(present_actors)
     cur_privacy = str(intl_state.get('privacy') or 'open_public')
@@ -3554,10 +3673,10 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     thread_people = {w for t in dstate['active_threads'] for w in t.get('who', [])}
     chan_win = max(1, int(cfg.get('channel_cooldown_window', 4)))
     recent_channels = list(dstate['recent_channels'][-chan_win:])
-    recent_channel_set = set(recent_channels)
+    recent_channel_set = set(recent_channels) | vx_chans
     motif_win = max(1, int(cfg.get('motif_cooldown_window', 4)))
     recent_motifs = list(dstate.get('recent_motifs', [])[-motif_win:])
-    recent_motif_set = set(recent_motifs)
+    recent_motif_set = set(recent_motifs) | vx_motifs
     banned_labels = [channels_map[c] for c in recent_channels if c in channels_map]
     tier_weights = cfg.get('tier_weights') or {'tier1': 50, 'tier2': 38, 'tier3': 12}
 
@@ -3578,7 +3697,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     has_device_risk_beat = False
     for beat in catalog.get('beats', []):
         bid = beat.get('id', '')
-        if not bid or bid in consumed or cooldowns.get(bid, 0) > 0:
+        if not bid or bid in consumed or bid in vx_events or cooldowns.get(bid, 0) > 0:
             continue
         bcat = beat.get('category', '')
         is_erotic_beat = bcat == 'erotic_accident'
@@ -3765,6 +3884,8 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             w *= 1.25
         if min_res_b > 0 or req_coy_dis or req_rec_win:
             w *= 1.30
+        if not is_heroine_beat and not all_seed_ids and isinstance(add_seed, dict) and add_seed.get('seed_id'):
+            w *= 2.20
 
         if is_heroine_beat:
             # A bystander cannot raise the tier of a shared incident.
@@ -3796,7 +3917,8 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     w_t3_base = float(track_cfg.get('preset_beat', 25))
     active_heroine_pool = heroine_candidates or (heroine_pity_fallback if pity_ready else [])
     sensual_spark_cfg = catalog.get('sensual_spark_matrix') if isinstance(catalog.get('sensual_spark_matrix'), dict) else {}
-    spark_ratio = max(0.0, min(0.85, float(cfg.get('heroine_spark_ratio', 0.75))))
+    spark_ratio = max(0.0, min(0.85, float(cfg.get('heroine_spark_ratio', 0.45))))
+    rare_spark_ratio = max(0.0, min(spark_ratio, float(cfg.get('rare_gate_spark_ratio', 0.15))))
     can_emergent_spark = bool(sensual_spark_cfg and heroines_here and spark_ratio > 0)
     if w_t3_base > 0 and has_heroine_here and not intimate_active and heroine_cd <= 0 and (active_heroine_pool or can_emergent_spark):
         heroine_curve = (0.12, 0.26, 0.45, 0.65, 0.80)
@@ -3811,8 +3933,12 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 for b, w, is_er in active_heroine_pool
             ]
             if can_emergent_spark and weighted_h:
-                saturated = sum(1 for b, _, _ in active_heroine_pool if str(b.get('motif') or '').strip() in recent_motif_set)
-                eff_ratio = min(0.85, spark_ratio + 0.08) if (saturated * 2 >= len(active_heroine_pool)) else spark_ratio
+                has_rare_gate = any(_is_rare_situational_beat(b) for b, _, _ in active_heroine_pool)
+                if has_rare_gate:
+                    eff_ratio = rare_spark_ratio
+                else:
+                    saturated = sum(1 for b, _, _ in active_heroine_pool if str(b.get('motif') or '').strip() in recent_motif_set)
+                    eff_ratio = min(0.58, spark_ratio + 0.08) if (saturated * 2 >= len(active_heroine_pool)) else spark_ratio
                 preset_total = sum(w for _, w in weighted_h)
                 spark_w = preset_total * (eff_ratio / max(0.05, 1.0 - eff_ratio))
                 weighted_h.append(('__HEROINE_SPARK__', spark_w))
@@ -3911,6 +4037,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
                 'category': chosen.get('category', ''),
                 'motif': str(chosen.get('motif') or ''),
                 'reaction_guard': chosen_reaction_guard,
+                'required_cast': list(chosen.get('required_cast') or []),
                 'channel_hint': str(chosen.get('channel') or ''),
                 'banned_channels': banned_labels,
                 'objective_event': chosen['objective_event'],
@@ -3944,7 +4071,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         if su_st['aff'] < 70 or su_st['sha'] > 80:
             p_tension += 0.10
     if host_biz >= 10:
-        istate = parse_intel_block(memory_text or '')
+        istate = (state or {}).get('intel') if isinstance((state or {}).get('intel'), dict) and 'held' in ((state or {}).get('intel') or {}) else parse_intel_block(memory_text or '')
         icat = load_intel_catalog(root, optional=True)
         if any(it['id'] not in istate['held'] and it['id'] not in istate['consumed'] and host_biz >= it['min_biz']
                for it in icat.get('items', [])):
@@ -3955,6 +4082,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
 
     p_context = 0.10 if _is_boundary_window(clock, weekday) else 0.0
     p_seed = 0.12 if mature_seed_ids else 0.0
+    p_drought_routine = min(0.16, max(0, int(dstate.get('turns_since_beat', 0)) - 4) * 0.04)
 
     # Inspect ready offstage clocks (3/4 soft omen or 4/4 hard landing)
     ready_clocks = []
@@ -3983,10 +4111,10 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     else:
         penalty = float(cfg.get('soft_cooldown_penalty', 0.25)) if dstate['turns_since_beat'] <= 2 else 0.0
         prob = max(0.0, min(float(cfg.get('max_prob', 0.85)),
-                            base + p_stag + p_tension + p_context + p_seed + p_clock - penalty))
+                            base + p_stag + p_tension + p_context + p_seed + p_clock + p_drought_routine - penalty))
 
     if prob <= 0.0 or gen.random() >= prob:
-        return {'triggered': False, 'probability': round(prob, 4), 'scene_turns_in_place': scene_turns}
+        return {'triggered': False, 'probability': round(prob, 4), 'scene_turns_in_place': scene_turns, 'pacing_mode': pacing['mode']}
 
     track_cfg = cfg.get('track_weights') or {'thread_spark': 45, 'offstage_clock': 30, 'preset_beat': 25}
     track_pool = []
@@ -4190,12 +4318,22 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         }
         owner = str(meta.get('owner') or '')
         owner_in_scene = owner in eff_present
-        clock_event = str(phase.get('hard_landing' if stage_kind == 'hard' else 'soft_omen') or '')
+        if owner in char_stats:
+            _clk_mat = _heroine_stage(char_stats, [owner])
+        else:
+            _clk_mat = 'deep' if max_vig >= 45 else ('mid' if max_vig >= 25 else _heroine_stage(char_stats, heroines_here or list(char_stats.keys())))
+        _use_md_clk = (_clk_mat in ('mid', 'deep'))
+        if stage_kind == 'hard':
+            clock_event = str((phase.get('mid_deep_landing') if _use_md_clk else None) or phase.get('hard_landing') or '')
+        else:
+            clock_event = str((phase.get('mid_deep_omen') if _use_md_clk else None) or phase.get('soft_omen') or '')
         chan_hint = str(phase.get('channel_hint') or 'offstage_ripple')
         progress_label = f"{min(cst['p'], max_seg)}/{max_seg}"
         return {
             'triggered': True,
             'mode': 'offstage_clock',
+            'pacing_mode': pacing['mode'],
+            'clock_maturity': _clk_mat,
             'probability': round(prob, 4),
             'scene_turns_in_place': scene_turns,
             'tier': 'tier2' if stage_kind == 'soft' else 'tier3',
@@ -4233,11 +4371,13 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     return {
         'triggered': True,
         'mode': 'preset_beat',
+        'pacing_mode': pacing['mode'],
         'probability': round(prob, 4),
         'scene_turns_in_place': scene_turns,
         'tier': chosen.get('tier', 'tier1'),
         'event_id': chosen['id'],
         'category': chosen_cat,
+        'required_cast': list(chosen.get('required_cast') or []),
         **({'biz_read_depth': biz_depth} if biz_depth else {}),
         'channel_hint': str(chosen.get('channel') or ''),
         'banned_channels': banned_labels,
@@ -4250,24 +4390,36 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
     }
 
 
-def advance_director_state(root, memory_text, *, location, director_roll, effective_progress, had_events, memory_fact,
-                           director_echo=None, active_cast=(), new_clock=None, day_crossed=False, pacing_mode='standard'):
-    """Atomically advance 【世界导演状态】 (threads, clocks, channels, seeds, dual-track cooldowns & entropy) on committed paid action."""
+def advance_director_dict(root, dstate_in, *, location, director_roll, effective_progress, had_events, memory_fact,
+                          director_echo=None, active_cast=(), new_clock=None, day_crossed=False, pacing_mode='standard',
+                          beat_steps=1, extra_director_rolls=None):
+    """Pure-JSON Living Director state advancement (shared by JSON-SSOT commit & TXT wrapper)."""
     cfg = director_config(root)
-    roll = director_roll if isinstance(director_roll, dict) else {}
+    rolls_list = []
+    if isinstance(extra_director_rolls, list):
+        for r_item in extra_director_rolls:
+            if isinstance(r_item, dict) and r_item.get('triggered'):
+                rolls_list.append(r_item)
+    if isinstance(director_roll, dict) and director_roll.get('triggered'):
+        if not any(r.get('event_id') == director_roll.get('event_id') and r.get('mode') == director_roll.get('mode') for r in rolls_list):
+            rolls_list.append(director_roll)
+    roll = rolls_list[-1] if rolls_list else (director_roll if isinstance(director_roll, dict) else {})
     eff_pacing_mode = roll.get('pacing_mode') or pacing_mode
     pacing = _resolve_director_pacing(cfg, eff_pacing_mode)
     catalog = load_world_beats(root, optional=True)
     channels_map = catalog.get('channels') or DIRECTOR_DEFAULT_CHANNELS
     clocks_cfg = catalog.get('offstage_clocks') or {}
-    dstate = parse_director_block(memory_text)
+    dstate = copy.deepcopy(_default_director_state())
+    if isinstance(dstate_in, dict):
+        dstate.update(copy.deepcopy(dstate_in))
+    steps = max(1, int(beat_steps or 1))
 
     loc_changed = bool(dstate['scene_location'] and dstate['scene_location'] != location)
-    dstate['scene_turns'] = (dstate['scene_turns'] + 1) if dstate['scene_location'] == location else 1
+    dstate['scene_turns'] = (dstate['scene_turns'] + steps) if dstate['scene_location'] == location else steps
     dstate['scene_location'] = location
     dstate['global_cooldown'] = max(0, dstate['global_cooldown'] - 1)
     dstate['heroine_cd'] = max(0, int(dstate.get('heroine_cd', 0)) - 1)
-    dstate['turns_since_beat'] = min(999, dstate['turns_since_beat'] + 1)
+    dstate['turns_since_beat'] = min(999, dstate['turns_since_beat'] + steps)
     dstate['event_cooldowns'] = {k: v - 1 for k, v in dstate['event_cooldowns'].items() if v > 1}
     new_slot_pre = _clock_time_slot(new_clock) if isinstance(new_clock, dict) else ''
     slot_changed_pre = bool(new_slot_pre and dstate.get('last_time_slot') and new_slot_pre != dstate.get('last_time_slot'))
@@ -4291,14 +4443,17 @@ def advance_director_state(root, memory_text, *, location, director_roll, effect
     max_thread_age = max(2, min(18, int(cfg.get('max_thread_age', 12))))
     echo = director_echo if isinstance(director_echo, dict) else {}
     closed_ids = set(echo.get('close_thread') or [])
-    touched_tid = roll.get('thread_id') if (roll.get('triggered') and roll.get('mode') == 'thread_spark') else ''
+    touched_tids = {
+        r.get('thread_id') for r in rolls_list
+        if r.get('triggered') and r.get('mode') == 'thread_spark' and r.get('thread_id')
+    }
 
     next_threads = []
     for t in dstate['active_threads']:
         if t['id'] in closed_ids:
             continue
         t['age'] = int(t.get('age', 0)) + 1
-        if t['id'] == touched_tid:
+        if t['id'] in touched_tids:
             t['touches'] = int(t.get('touches', 0)) + 1
             if t.get('tension') == 'soft':
                 t['tension'] = 'hard'
@@ -4344,20 +4499,21 @@ def advance_director_state(root, memory_text, *, location, director_roll, effect
         for cid, cst in dstate['offstage_clocks'].items():
             cst['cd'] = max(0, int(cst.get('cd', 0)) - 1)
 
-        if roll.get('triggered') and roll.get('mode') == 'offstage_clock':
-            rcid = roll.get('clock_id')
-            if rcid in dstate['offstage_clocks'] and rcid in clocks_cfg:
-                cst = dstate['offstage_clocks'][rcid]
-                phases = clocks_cfg[rcid].get('phases') or []
-                if roll.get('clock_stage') == 'hard':
-                    cst['p'] = 0
-                    cst['so'] = False
-                    if phases:
-                        cst['ph'] = (int(cst.get('ph', 0)) + 1) % len(phases)
-                    cst['cd'] = 6
-                else:
-                    cst['so'] = True
-                    cst['cd'] = max(int(cst.get('cd', 0)), 2)
+        for r_clk in rolls_list:
+            if r_clk.get('triggered') and r_clk.get('mode') == 'offstage_clock':
+                rcid = r_clk.get('clock_id')
+                if rcid in dstate['offstage_clocks'] and rcid in clocks_cfg:
+                    cst = dstate['offstage_clocks'][rcid]
+                    phases = clocks_cfg[rcid].get('phases') or []
+                    if r_clk.get('clock_stage') == 'hard':
+                        cst['p'] = 0
+                        cst['so'] = False
+                        if phases:
+                            cst['ph'] = (int(cst.get('ph', 0)) + 1) % len(phases)
+                        cst['cd'] = 6
+                    else:
+                        cst['so'] = True
+                        cst['cd'] = max(int(cst.get('cd', 0)), 2)
 
         for cid, delta in (echo.get('clock_nudges') or {}).items():
             if cid in dstate['offstage_clocks'] and cid in clocks_cfg and type(delta) is int:
@@ -4371,7 +4527,7 @@ def advance_director_state(root, memory_text, *, location, director_roll, effect
         new_slot = _clock_time_slot(new_clock) if isinstance(new_clock, dict) else ''
         slot_changed = bool(new_slot and dstate['last_time_slot'] and new_slot != dstate['last_time_slot'])
         tick_interval = max(1, int(cfg.get('clock_tick_interval', 3)))
-        dstate['clock_tick_acc'] = int(dstate.get('clock_tick_acc', 0)) + 1
+        dstate['clock_tick_acc'] = int(dstate.get('clock_tick_acc', 0)) + steps
         if day_crossed or slot_changed or dstate['clock_tick_acc'] >= tick_interval:
             dstate['clock_tick_acc'] = 0
             cast_set = set(active_cast or ())
@@ -4395,64 +4551,97 @@ def advance_director_state(root, memory_text, *, location, director_roll, effect
 
     # 3. Record anti-cliché media channel & motif sliding windows
     chan_win = max(1, int(cfg.get('channel_cooldown_window', 4)))
-    used_chan = echo.get('used_channel') or (roll.get('channel_hint') if roll.get('triggered') else '')
-    if isinstance(used_chan, str) and used_chan in channels_map:
-        dstate['recent_channels'].append(used_chan)
-        dstate['recent_channels'] = dstate['recent_channels'][-chan_win:]
+    used_chans = []
+    for r_ch in rolls_list:
+        ch_h = r_ch.get('channel_hint')
+        if isinstance(ch_h, str) and ch_h in channels_map:
+            used_chans.append(ch_h)
+    echo_ch = echo.get('used_channel')
+    if isinstance(echo_ch, str) and echo_ch in channels_map and echo_ch not in used_chans:
+        used_chans.append(echo_ch)
+    for uc in used_chans:
+        dstate['recent_channels'].append(uc)
+    dstate['recent_channels'] = dstate['recent_channels'][-chan_win:]
     motif_win = max(1, int(cfg.get('motif_cooldown_window', 4)))
-    used_motif = str(roll.get('motif') or '').strip() if roll.get('triggered') else ''
-    if used_motif and used_motif != 'heroine_spark':
-        dstate['recent_motifs'].append(used_motif)
-        dstate['recent_motifs'] = dstate['recent_motifs'][-motif_win:]
+    for r_m in rolls_list:
+        used_motif = str(r_m.get('motif') or '').strip()
+        if used_motif and used_motif != 'heroine_spark':
+            dstate['recent_motifs'].append(used_motif)
+    dstate['recent_motifs'] = dstate['recent_motifs'][-motif_win:]
 
-    # 4. Advance decoupled cooldowns, seeds & entropy calm_streak
-    is_heroine_beat = bool(
-        roll.get('triggered')
-        and (roll.get('category') in ('sensual_hook', 'erotic_accident') or roll.get('sub_mode') == 'heroine_spark')
-    )
-    if roll.get('triggered'):
-        mode = roll.get('mode') or 'preset_beat'
-        if mode == 'preset_beat':
-            eid = roll.get('event_id')
-            if eid:
-                cd = max(1, int(roll.get('cooldown', 8)))
-                dstate['event_cooldowns'][eid] = cd
-                if roll.get('once') and eid not in dstate['consumed_once']:
-                    dstate['consumed_once'].append(eid)
-            if roll.get('category') == 'erotic_accident':
-                dstate['event_cooldowns']['__EROTIC_CATEGORY__'] = pacing['erotic_category_cooldown']
-            consumed_seed = roll.get('seed_consumed')
-            if consumed_seed:
-                dstate['pending_seeds'] = [s for s in dstate['pending_seeds'] if s['seed_id'] != consumed_seed]
-            add_seed = roll.get('seed_to_add')
-            if isinstance(add_seed, dict) and add_seed.get('seed_id'):
-                sid = add_seed['seed_id']
-                dstate['pending_seeds'] = [s for s in dstate['pending_seeds'] if s['seed_id'] != sid]
-                dstate['pending_seeds'].append({
-                    'seed_id': sid,
-                    'summary': str(add_seed.get('summary') or '')[:120],
-                    'age': 0,
-                })
-                dstate['pending_seeds'] = dstate['pending_seeds'][-DIRECTOR_SEED_LIMIT:]
-        if is_heroine_beat:
+    # 4. Advance decoupled cooldowns, seeds & entropy calm_streak across all real rolls
+    any_heroine_beat = False
+    any_routine_heavy = False
+    if rolls_list:
+        for r_item in rolls_list:
+            is_h_item = bool(
+                r_item.get('category') in ('sensual_hook', 'erotic_accident')
+                or r_item.get('sub_mode') == 'heroine_spark'
+            )
+            mode = r_item.get('mode') or 'preset_beat'
+            if mode == 'preset_beat':
+                eid = r_item.get('event_id')
+                if eid:
+                    cd = max(1, int(r_item.get('cooldown', 8)))
+                    dstate['event_cooldowns'][eid] = cd
+                    if r_item.get('once') and eid not in dstate['consumed_once']:
+                        dstate['consumed_once'].append(eid)
+                if r_item.get('category') == 'erotic_accident':
+                    dstate['event_cooldowns']['__EROTIC_CATEGORY__'] = pacing['erotic_category_cooldown']
+                consumed_seed = r_item.get('seed_consumed')
+                if consumed_seed:
+                    dstate['pending_seeds'] = [s for s in dstate['pending_seeds'] if s['seed_id'] != consumed_seed]
+                add_seed = r_item.get('seed_to_add')
+                if isinstance(add_seed, dict) and add_seed.get('seed_id'):
+                    sid = add_seed['seed_id']
+                    dstate['pending_seeds'] = [s for s in dstate['pending_seeds'] if s['seed_id'] != sid]
+                    dstate['pending_seeds'].append({
+                        'seed_id': sid,
+                        'summary': str(add_seed.get('summary') or '')[:120],
+                        'age': 0,
+                    })
+                    dstate['pending_seeds'] = dstate['pending_seeds'][-DIRECTOR_SEED_LIMIT:]
+            if is_h_item:
+                any_heroine_beat = True
+            elif r_item.get('tier') in ('tier2', 'tier3', 'tier4'):
+                any_routine_heavy = True
+        if any_heroine_beat:
             dstate['heroine_cd'] = pacing['heroine_beat_cooldown']
             dstate['calm_streak'] = max(0, dstate['calm_streak'] - 1)
-        elif roll.get('tier') in ('tier2', 'tier3', 'tier4'):
+        if any_routine_heavy:
             dstate['global_cooldown'] = max(1, int(cfg.get('global_cooldown', 1)))
             dstate['turns_since_beat'] = 0
             dstate['calm_streak'] = 0
-        else:
+        elif not any_heroine_beat:
             dstate['calm_streak'] = max(0, dstate['calm_streak'] - 1)
     else:
         meaningful = bool(effective_progress or had_events or loc_changed)
         dstate['calm_streak'] = 0 if meaningful else (dstate['calm_streak'] + 1)
 
-    if is_heroine_beat:
+    if any_heroine_beat:
         dstate['sensual_drought'] = 0
     else:
         dstate['sensual_drought'] = min(12, int(dstate.get('sensual_drought', 0)) + 1)
 
-    return write_director_block(memory_text, dstate)
+    return dstate
+
+
+def advance_director_state(root, memory_text, *, location, director_roll, effective_progress, had_events, memory_fact,
+                           director_echo=None, active_cast=(), new_clock=None, day_crossed=False, pacing_mode='standard',
+                           director_state=None, beat_steps=1, extra_director_rolls=None):
+    """Atomically advance 【世界导演状态】 (JSON-SSOT first; returns updated rendered memory_text for TXT callers)."""
+    base_dstate = director_state if isinstance(director_state, dict) else parse_director_block(memory_text)
+    updated = advance_director_dict(
+        root, base_dstate, location=location, director_roll=director_roll,
+        effective_progress=effective_progress, had_events=had_events, memory_fact=memory_fact,
+        director_echo=director_echo, active_cast=active_cast, new_clock=new_clock,
+        day_crossed=day_crossed, pacing_mode=pacing_mode, beat_steps=beat_steps,
+        extra_director_rolls=extra_director_rolls,
+    )
+    if isinstance(director_state, dict):
+        director_state.clear()
+        director_state.update(updated)
+    return write_director_block(memory_text, updated)
 
 
 def derive_weekday(data, memory_text, clock, save_state=None):
@@ -4667,7 +4856,7 @@ def memory_policy(root):
     policy = rr.load_request((Path(root)/'txt文件/互动运行配置.json').read_text(encoding='utf-8')).get('memory', MEMORY_DEFAULTS)
     if (not isinstance(policy, dict)
             or not set(MEMORY_DEFAULTS).issubset(policy)
-            or not set(policy).issubset(set(MEMORY_DEFAULTS) | _LEGACY_MEMORY_KEYS)
+            or not set(policy).issubset(set(MEMORY_DEFAULTS))
             or any(type(v) is not int or v < 1 or v > 100000 for v in policy.values())):
         raise rr.RoundError('记忆预算配置无效')
     return policy
@@ -6988,7 +7177,6 @@ def resolution(root,files,body):
     engine=rr._engine(Path(root),Path(root))
     memory_raw=files[rr.FILES[0]].decode('utf-8')
     bundle_st, _, _ = save_store.load_bundle(Path(root), files)
-    policy_v2 = str((bundle_st.get('mechanics') or {}).get('settlement_policy') or 'v1') == 'v2'
     intl_now = bundle_st.get('intimate') or save_store.default_intimate()
     intimate_mode = bool(intl_now.get('scene_active'))
     presence=engine.parse_presence_from_memory(memory_raw)
@@ -7197,8 +7385,8 @@ def resolution(root,files,body):
             if require_visible:
                 raise rr.RoundError('监视或明确阻止侵犯事件必须引用本段实际可见正文（严禁以未说出口的 [T:] 心声作依据）')
             raise rr.RoundError('事件必须引用本段实际正文，不以选项或计划作已发生依据（请从 foreground_messages 的 text 中原样逐字截取子串作为 evidence）')
-        # P0-4：先剥离 v2 引擎独占派生标签与非计分同意信号，再执行组内预算截断，防止挤占合法加分或破锁名额
-        if policy_v2 and group=='affection_events':
+        # P0-4：先剥离引擎独占派生标签与非计分同意信号，再执行组内预算截断，防止挤占合法加分或破锁名额
+        if group=='affection_events':
             if consent_yes_tag in tags and target in save_store.HEROINES:
                 consent_claims.setdefault(target, str(event.get('evidence') or ''))
             pre_filtered = [t for t in tags if t != consent_yes_tag and t not in aff_derived_only_tags]
@@ -7209,7 +7397,7 @@ def resolution(root,files,body):
             tags = pre_filtered
             if not tags:
                 continue
-        if policy_v2 and group=='depravity_events':
+        if group=='depravity_events':
             dropped_dep_derived = [t for t in tags if t in dep_derived_only_tags]
             if dropped_dep_derived:
                 soft_adjustments.append(dict(scope='evidence', target=target, level='info',
@@ -7219,19 +7407,18 @@ def resolution(root,files,body):
                 continue
             # 破锁标签优先置顶，避免在预算裁剪中被普通渐进标签挤掉
             tags = sorted(tags, key=lambda t: 0 if t in dep_unlock_priority_tags else 1)
-        if policy_v2 and group=='shame_events' and shame_first_cp_tag in tags:
-            # v2 由首次内射自动升级 SHAME_06 → SHAME_07；剥离 SHAME_07 防占预算，若未同时报 SHAME_06 则平滑转为 SHAME_06 承接首次派生
+        if group=='shame_events' and shame_first_cp_tag in tags:
+            # 由首次内射自动升级 SHAME_06 → SHAME_07；剥离 SHAME_07 防占预算，若未同时报 SHAME_06 则平滑转为 SHAME_06 承接首次派生
             tags = [t for t in tags if t != shame_first_cp_tag]
             if shame_reg_cp_tag not in tags:
                 tags.append(shame_reg_cp_tag)
             soft_adjustments.append(dict(scope='evidence', target=target, level='info',
                 text=f'{target} 引擎派生标签「{shame_first_cp_tag}」改由首次内射自动升级结算，不占模型标签预算'))
-        if policy_v2:
-            if group == 'ds_events':
-                tags = _ds_tag_budget_trim(engine, target, tags, soft_adjustments, axis_limit=2, total_limit=5 if cluster_beat_count >= 3 else 4)
-            else:
-                per_group_limit = 3 if (group in ('affection_events', 'depravity_events', 'shame_events') and cluster_beat_count >= 3) else 2
-                tags = _tag_budget_trim(target, tags, soft_adjustments, per_group_limit)
+        if group == 'ds_events':
+            tags = _ds_tag_budget_trim(engine, target, tags, soft_adjustments, axis_limit=2, total_limit=5 if cluster_beat_count >= 3 else 4)
+        else:
+            per_group_limit = 3 if (group in ('affection_events', 'depravity_events', 'shame_events') and cluster_beat_count >= 3) else 2
+            tags = _tag_budget_trim(target, tags, soft_adjustments, per_group_limit)
         # P0：先于 _admit_tags 执行临界悬停降级（DS_17 -> DS_16）与 climax_held_targets 登记，避免 DS_17 先被 has_peak 删空导致死链
         if group == 'ds_events' and target in save_store.HEROINES:
             ev_txt_clx = str(event.get('evidence') or '')
@@ -7260,11 +7447,11 @@ def resolution(root,files,body):
             grade_out=ev_grades, moved=scene_moved_res, interrupted=bool(interruption),
             scene_text=visible_texts, xcy_abroad=xcy_abroad_res,
         )
-        if policy_v2 and group=='shame_events':
+        if group=='shame_events':
             admitted = _weaken_b_grade_c(engine, admitted, ev_grades, target, soft_adjustments)
-        if policy_v2 and any(g == 'B' for g in ev_grades.values()):
+        if any(g == 'B' for g in ev_grades.values()):
             evidence_grades[target] = 'B'
-        elif policy_v2 and ev_grades and target in save_store.HEROINES and target not in evidence_grades:
+        elif ev_grades and target in save_store.HEROINES and target not in evidence_grades:
             evidence_grades.setdefault(target, 'A')
         if not _evidence_matches(event['evidence'],visible_texts,allow_subtext=False):
             admitted = [t for t in admitted if t!=engine._event_tag('SHAME_19')]
@@ -7303,11 +7490,10 @@ def resolution(root,files,body):
             continue
         if group=='ds_events' and ds09_tag in tags and _RESTLESS.search(event['evidence']):
             insomnia_targets.add(target)
-        if policy_v2 and group=='affection_events' and consent_yes_tag in tags and target in save_store.HEROINES:
+        if group=='affection_events' and consent_yes_tag in tags and target in save_store.HEROINES:
             consent_claims.setdefault(target, str(event.get('evidence') or ''))
-        if policy_v2:
-            for t in tags:
-                admit_grades[(group, target, t)] = ev_grades.get(t, 'A')
+        for t in tags:
+            admit_grades[(group, target, t)] = ev_grades.get(t, 'A')
         if group=='host_events':
             for t in tags:
                 if t not in grouped[group]:
@@ -7339,12 +7525,11 @@ def resolution(root,files,body):
     coy_eligible_set = set()
     initiated = _gate_relations(engine, grouped, facts, bundle_st, tier, intimate_mode, soft_adjustments,
                                 messages=body['messages'], coy_eligible_out=coy_eligible_set)
-    if policy_v2:
-        _cap_turn_tags(engine, grouped, admit_grades, soft_adjustments, limit=8 if cluster_beat_count >= 4 else 6)
-        _derive_boundary_events(engine, grouped, facts, soft_adjustments)
-        _derive_positive_events(engine, grouped, facts, bundle_st, runtime.get('memory_round'), soft_adjustments)
-    consent_states = _derive_consent_states(engine, facts, body['messages'], present, initiated, bundle_st, grouped, yes_claims=consent_claims) if policy_v2 else {}
-    settlement_disputes = _settlement_disputes(engine, grouped, facts, consent_states) if policy_v2 else []
+    _cap_turn_tags(engine, grouped, admit_grades, soft_adjustments, limit=8 if cluster_beat_count >= 4 else 6)
+    _derive_boundary_events(engine, grouped, facts, soft_adjustments)
+    _derive_positive_events(engine, grouped, facts, bundle_st, runtime.get('memory_round'), soft_adjustments)
+    consent_states = _derive_consent_states(engine, facts, body['messages'], present, initiated, bundle_st, grouped, yes_claims=consent_claims)
+    settlement_disputes = _settlement_disputes(engine, grouped, facts, consent_states)
     if settlement_disputes:
         _resolve_settlement_disputes(engine, grouped, settlement_disputes, soft_adjustments,
                                      context={'messages': body['messages']})
@@ -7507,7 +7692,7 @@ def resolution(root,files,body):
     director_echo=_sanitize_director_echo(
         value.get('director_echo'),
         load_world_beats(root,optional=True),
-        parse_director_block(memory_raw),
+        bundle_st.get('director') if isinstance(bundle_st.get('director'), dict) else parse_director_block(memory_raw),
         is_action=(kind=='action'),
         secrets_unlocked=secrets_pre,
     )
@@ -7848,7 +8033,7 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
             notes.append({
                 'kind': 'adrenaline',
                 'level': 'positive',
-                'text': f'⚡ 激发转移：{hname} 刚经历{src_lbl}心跳未平（余波 {na} 轮）',
+                'text': f'激发转移：{hname} 刚经历{src_lbl}心跳未平（余波 {na} 轮）',
             })
         opm = int((pm_b.get(hname) or {}).get('turns') or 0)
         npm = int((pm_a.get(hname) or {}).get('turns') or 0)
@@ -7856,7 +8041,7 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
             notes.append({
                 'kind': 'public_mask',
                 'level': 'info',
-                'text': f'🧊 体面面具：{hname} 重回体面场合强撑端庄反差（{npm} 轮）',
+                'text': f'体面面具：{hname} 重回体面场合强撑端庄反差（{npm} 轮）',
             })
     for who,credit in ((intimate_meta or {}).get('natural_recovery') or {}).items():
         if credit.get('effective'):
@@ -8329,7 +8514,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 if isinstance(sec, dict) and str(sec.get('unlock_key') or '').strip()
             }
             if iid in reg_unlock_keys:
-                st_s,ly_s,_=save_store.load_bundle(stage,sync_txt_drift=True)
+                st_s,ly_s,_=save_store.load_bundle(stage)
                 sec_list=st_s.setdefault('mechanics',{}).setdefault('secrets_unlocked',[])
                 if iid not in sec_list:
                     sec_list.append(iid)
@@ -8534,15 +8719,32 @@ def apply_staged(store,engine,stage,body,files,parsed):
             clear_prev_expired=True,
             beat_steps=seal_beat_steps,
         )
-        # Short-lived, per participant. No charge or offscreen action is derived from this value.
-        for h in participants:
+        # Preserve unrelieved desire across offstage/verbal turns; clear on climax/satiation/blackout/overnight, decay on >=2h gaps.
+        for h in save_store.HEROINES:
             panel = st_post_t['panels'][h]
             key = '空耗_连续未纾解_'+h
+            prev_u = max(0, int((st_pre_snap.get('counters') or {}).get(key, 0) or 0))
             seen = set(events['ds_events'].get(h,()))
-            if (panel['欲望']>70 and panel['体力']>15 and not elapsed_hours_pre and not moved_now
-                    and not seen.intersection({engine._event_tag('DS_17'),engine._event_tag('DS_18')})
-                    and not intl_pre['afterglow_window'][h]['fluid_relief_grace']):
-                counts[key] = min(2,st_pre_snap['counters'].get(key,0)+1)
+            climax_now_u = bool(seen.intersection({engine._event_tag('DS_17'),engine._event_tag('DS_18')}) or h in auto_climax)
+            satiated_u = bool(((intl_pre.get('afterglow_window') or {}).get(h) or {}).get('fluid_relief_grace'))
+            if climax_now_u or satiated_u or int(panel.get('体力', 100) if panel.get('体力') is not None else 100) <= 15:
+                counts[key] = 0
+            elif h in participants:
+                if panel['欲望'] > 70 and panel['体力'] > 15 and not elapsed_hours_pre and not moved_now:
+                    counts[key] = min(2, prev_u + 1)
+                elif allow_cool_pre and panel['欲望'] <= 70:
+                    counts[key] = 0
+                elif elapsed_hours_pre >= 2:
+                    counts[key] = max(0, prev_u - 1)
+                else:
+                    counts[key] = prev_u
+            else:
+                if elapsed_hours_pre >= 2:
+                    counts[key] = max(0, prev_u - 1)
+                elif prev_u > 0 and int(panel.get('欲望', 0) or 0) <= 35:
+                    counts[key] = max(0, prev_u - 1)
+                else:
+                    counts[key] = prev_u
         st_post_t['micro_states']=copy.deepcopy(states)
         st_post_t['counters']=copy.deepcopy(counts)
         st_post_t['lifecycle']=copy.deepcopy(lifecycle)
@@ -8668,7 +8870,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                     if ev_t and ev_s:
                         vig_evidences[ev_t]=(vig_evidences.get(ev_t,'')+' '+ev_s).strip()
             scene_prose_all=' '.join(str(m.get('text') or '') for m in _visible_prose_messages(body.get('messages') or []))
-            st_vig_now,ms_vig,_=save_store.load_bundle(stage,sync_txt_drift=True)
+            st_vig_now,ms_vig,_=save_store.load_bundle(stage)
             intl_vig=st_vig_now.get('intimate') or {}
             vig_privacy_now=str(eff_privacy or intl_vig.get('privacy') or '')
             if events.get('vigilance_events'):
@@ -8780,10 +8982,13 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 calc_notes_out=ev_calc_notes,
             )
         if kind=='action':
-            dir_mem=memory_path.read_text(encoding='utf-8')
-            dir_updated=advance_director_state(
-                store.root,dir_mem,location=player_loc_now,
-                director_roll=body.get('audit',{}).get('director_roll'),
+            st_dir,ly_dir,_=save_store.load_bundle(stage)
+            _audit_dir = body.get('audit') if isinstance(body.get('audit'), dict) else {}
+            st_dir['director']=advance_director_dict(
+                store.root,
+                st_dir.get('director'),
+                location=player_loc_now,
+                director_roll=_audit_dir.get('director_roll'),
                 effective_progress=bool((value.get('conditions') or {}).get('effective_progress')),
                 had_events=bool(any(events[g] for g in events)),
                 memory_fact=(value.get('memory') or {}).get('fact',''),
@@ -8791,17 +8996,18 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 active_cast=active_cast,
                 new_clock=new_clock,
                 day_crossed=crossed,
+                beat_steps=seal_beat_steps,
+                extra_director_rolls=_audit_dir.get('cluster_director_rolls'),
             )
-            if dir_updated!=dir_mem:
-                st_dir,ly_dir,_=save_store.load_bundle(stage)
-                st_dir['director']=parse_director_block(dir_updated)
-                save_store.save_bundle(stage,st_dir,ly_dir)
+            save_store.save_bundle(stage,st_dir,ly_dir)
     if crossed or parsed['sleep']['kind']=='overnight':
-        st_day,ly_day,_=save_store.load_bundle(stage,sync_txt_drift=True)
+        st_day,ly_day,_=save_store.load_bundle(stage)
         cur_day_num=int((parsed.get('clock') or {}).get('day') or 1)
         engine.advance_physiology(st_day,cur_day_num,max(1,runtime['action_index']))
+        for _h_ov in save_store.HEROINES:
+            st_day.setdefault('counters',{})['空耗_连续未纾解_'+_h_ov]=0
         save_store.save_bundle(stage,st_day,ly_day)
-    st_cap_check,_,_=save_store.load_bundle(stage,sync_txt_drift=True)
+    st_cap_check,_,_=save_store.load_bundle(stage)
     host_law_prof_commit=save_store.compute_host_stamina_profile(
         st_cap_check,
         base_max=int(config(store.root)['resource']['maximum']),
@@ -8908,7 +9114,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
     # Phase is decided after the scene transition, using the next available A tier.
     was_resting=runtime['phase']=='resting'
     # 最终统一同步 P3 纯 JSON 真相（save_state.json + memory_store.json）与单向可读视图
-    st_final,ms_final,_=save_store.load_bundle(stage,sync_txt_drift=True)
+    st_final,ms_final,_=save_store.load_bundle(stage)
     if kind not in ('item','pause'):
         st_final['arrivals']=arrivals_state
     else:
@@ -9025,6 +9231,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 skip_desire_cool_targets=skip_cool_w,
                 calc_notes_out=ev_calc_notes,
             )
+            for _wh_u in washed_now:
+                if _wh_u in save_store.HEROINES and _wh_u not in skip_cool_w:
+                    st_final.setdefault('counters', {})[f'空耗_连续未纾解_{_wh_u}'] = 0
         if parsed['sleep']['kind']=='overnight' or rest_overnight or moved_now:
             st_final.setdefault('mechanics',{})['charm_scene_used']=False
         elif charm_gained_now:
@@ -9618,8 +9827,10 @@ def create(service,body,retry_key=None,resume_stage2=False,*,bypass_cluster=Fals
             skip_stage2_flag = True
         if has_cluster and not bypass_cluster and not local and not skip_stage2_flag:
             raise rr.ConflictError('当前有未落印交锋，请先落印结算后再切换单回合推演 [cluster_seal_required]')
+        pending_cluster_meta = None
         if has_cluster and not bypass_cluster:
             pending_cluster_transcript = scluster.build_pending_transcript_for_zone2(cur_cluster)
+            pending_cluster_meta = scluster.collect_cluster_director_meta(cur_cluster)
         if not local and not bypass_cluster:
             micro_beat_bridge = mi.build_micro_bridge_for_zone2(service.root, body['save_epoch'], location=cur_loc) or None
             phone_bridge = mi.peek_phone_bridge(service.root, body['save_epoch']) or None
@@ -9729,7 +9940,13 @@ def create(service,body,retry_key=None,resume_stage2=False,*,bypass_cluster=Fals
         if local:
             context={'protocol':3,'interaction_protocol':3,'entry_mode':ir.MODE,'audit':{n:rr._digest(service.store._path(n).read_bytes()) for n in ('story_progression.py','injection_core.py','txt文件/互动运行配置.json','txt文件/事件注册表.json')},'system_item':True,'command':command,'selection':selected}
         else:
-            context=ir.packet(service,prepared,key,action,command,previous_error=previous_error,selected=selected,reservation=job['reservation'],lazy_live_txt=lazy_live_txt)
+            context=ir.packet(
+                service,prepared,key,action,command,
+                previous_error=previous_error,selected=selected,reservation=job['reservation'],
+                lazy_live_txt=lazy_live_txt,
+                cluster_seal_meta=cluster_seal_meta,
+                cluster_director_meta=pending_cluster_meta if not bypass_cluster else None,
+            )
             if pending_cluster_transcript:
                 context['pending_cluster_transcript'] = pending_cluster_transcript
             if micro_beat_bridge:
@@ -9935,7 +10152,7 @@ def _publish_deterministic_stage(service,guard,stage,extra_receipt):
     data['state_version']=sequence
     after['data.json']=rr._json(data)
     # 原子同步 P3 save_state.json + memory_store.json + 单向渲染视图
-    st_obj,ly_obj,_=save_store.load_bundle(stage,after,sync_txt_drift=True)
+    st_obj,ly_obj,_=save_store.load_bundle(stage,after)
     st_obj['runtime']['last_sequence']=max(int(st_obj['runtime'].get('last_sequence') or 0),sequence)
     after.update(save_store.render_bundle_bytes(st_obj,ly_obj,data_dict=data))
     revision=rr._revision(after)
@@ -10754,7 +10971,7 @@ def combine_items(service, body):
             for name, raw in files.items():
                 if raw is not None:
                     rr._atomic(stage_check / name, raw)
-            st_check, _, _ = save_store.load_bundle(stage_check, sync_txt_drift=True)
+            st_check, _, _ = save_store.load_bundle(stage_check)
             active_check = st_check['items']['active']
             base_raw = next((it for it in active_check if it.get('id') == base_id), None)
             mat_raw = next((it for it in active_check if it.get('id') == mat_id), None)
@@ -10883,7 +11100,7 @@ def combine_items(service, body):
                 if raw is not None:
                     rr._atomic(stage / name, raw)
             engine = rr._engine(service.root, stage)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             active = st_obj['items']['active']
             base_idx = next((i for i, it in enumerate(active) if it.get('id') == base_id), None)
             mat_idx = next((i for i, it in enumerate(active) if it.get('id') == mat_id), None)
@@ -11049,7 +11266,7 @@ def rename_item(service, body):
             for name,raw in files.items():
                 if raw is not None:
                     rr._atomic(stage/name,raw)
-            st_obj,layers,_=save_store.load_bundle(stage,sync_txt_drift=True)
+            st_obj,layers,_=save_store.load_bundle(stage)
             active=st_obj['items']['active']
             idx=next((i for i,it in enumerate(active) if it.get('id')==item_id),None)
             if idx is None:
@@ -11097,7 +11314,7 @@ def discard_item(service, body):
             for name, raw in files.items():
                 if raw is not None:
                     rr._atomic(stage / name, raw)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             active = st_obj['items']['active']
             idx = next((i for i, it in enumerate(active) if it.get('id') == item_id), None)
             if idx is None:
@@ -11183,7 +11400,7 @@ def abyss_temper(service, body):
             for name, raw in files.items():
                 if raw is not None:
                     rr._atomic(stage / name, raw)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             host_p = st_obj.setdefault('panels', {}).setdefault('系统宿主', {})
             exp_before = int(host_p.get('经验值', 0) or 0)
             if exp_before < cost_exp:
@@ -11269,7 +11486,7 @@ def dispatch_concierge_service(service, body):
                 if raw is not None:
                     rr._atomic(stage / name, raw)
             engine = rr._engine(service.root, stage)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             host_p = st_obj.setdefault('panels', {}).setdefault('系统宿主', {})
             points_before = int(host_p.get('积分', 0) or 0)
             host_biz = int(host_p.get('商业嗅觉', 0) or 0)
@@ -11401,7 +11618,7 @@ def manage_keepsake(service, body):
                 if raw is not None:
                     rr._atomic(stage / name, raw)
             engine = rr._engine(service.root, stage)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             intl = st_obj.setdefault('intimate', save_store.default_intimate())
             ks_list = intl.setdefault('keepsakes', [])
             idx = next((i for i, it in enumerate(ks_list) if isinstance(it, dict) and it.get('id') == ks_id), None)
@@ -11728,7 +11945,7 @@ def suppress_vigilance_pr(service, body):
                 if raw is not None:
                     rr._atomic(stage / name, raw)
             engine = rr._engine(service.root, stage)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             panels = st_obj.get('panels') or {}
             host_panel = panels.get('系统宿主') or {}
             biz = int(host_panel.get('商业嗅觉', 0) or 0)
@@ -11813,7 +12030,7 @@ def refill_business_leverage(service, body):
             for name, raw in files.items():
                 if raw is not None:
                     rr._atomic(stage / name, raw)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             panels = st_obj.get('panels') or {}
             biz = int((panels.get('系统宿主') or {}).get('商业嗅觉', 0) or 0)
             h_skills = set(((st_obj.get('mechanics') or {}).get('host_skills') or []))
@@ -12995,7 +13212,7 @@ def commit_custom_shop_draft(service, body):
                 if raw is not None:
                     rr._atomic(stage / name, raw)
             engine = rr._engine(service.root, stage)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             shop_box = st_obj.setdefault('shop', {'redeemed': {}, 'recent': [], 'echoes': [], 'dynamic_catalog': [], 'next_dyn_seq': 1})
             dyn_list = list(shop_box.get('dynamic_catalog') or [])
             static_names = {str(it['name']).strip().casefold() for it in load_shop_catalog(service.root)['items']}
@@ -13229,7 +13446,7 @@ def wardrobe_equip_direct(service, body):
                 if raw is not None:
                     rr._atomic(stage / name, raw)
             engine = rr._engine(service.root, stage)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             w_item = engine.find_wardrobe_owned_item(st_obj, heroine, item_id)
             if not w_item:
                 raise rr.RoundError(f'{heroine} 的私人衣橱中未找到该件衣物')
@@ -13291,7 +13508,7 @@ def wardrobe_set_pending_wear(service, body):
                 if raw is not None:
                     rr._atomic(stage / name, raw)
             engine = rr._engine(service.root, stage)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             intl = st_obj.setdefault('intimate', save_store.default_intimate())
             daily_map = intl.setdefault('daily_outfit', save_store.default_daily_outfit())
             d_entry = daily_map.setdefault(heroine, save_store.default_daily_outfit()[heroine])
@@ -13361,7 +13578,7 @@ def wardrobe_unequip_direct(service, body):
                 if raw is not None:
                     rr._atomic(stage / name, raw)
             engine = rr._engine(service.root, stage)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             res = engine.unequip_wardrobe_slot(st_obj, heroine, slot)
             if not res:
                 raise rr.RoundError('该部位当前已经是默认常服，无需收回')
@@ -13403,7 +13620,7 @@ def wardrobe_move_to_keepsake(service, body):
                 if raw is not None:
                     rr._atomic(stage / name, raw)
             engine = rr._engine(service.root, stage)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             w_item = engine.find_wardrobe_owned_item(st_obj, heroine, item_id)
             if not w_item:
                 raise rr.RoundError(f'{heroine} 的私人衣橱中未找到该件衣物')
@@ -13486,7 +13703,7 @@ def cycle_daily_outfit(service, body):
                 if raw is not None:
                     rr._atomic(stage / name, raw)
             engine = rr._engine(service.root, stage)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             runtime = state(service.root, files) if enabled(service.root) else {'clock': {'day': 1, 'time': '08:00'}}
             res = engine.cycle_heroine_daily_outfit(
                 st_obj, heroine, root=service.root, clock=runtime.get('clock'),
@@ -13526,7 +13743,7 @@ def toggle_wardrobe_pin(service, body):
                 if raw is not None:
                     rr._atomic(stage / name, raw)
             engine = rr._engine(service.root, stage)
-            st_obj, layers, _ = save_store.load_bundle(stage, sync_txt_drift=True)
+            st_obj, layers, _ = save_store.load_bundle(stage)
             res = engine.toggle_wardrobe_item_pin(st_obj, heroine, item_id)
             save_store.save_bundle(stage, st_obj, layers)
             receipt = _publish_deterministic_stage(service, guard, stage, {

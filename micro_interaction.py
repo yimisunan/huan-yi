@@ -628,17 +628,41 @@ def sync_story_phone_events(
         is_partial = bool(seg.get('_partial_sync'))
         audit = seg.get('audit') if isinstance(seg.get('audit'), dict) else {}
         droll = audit.get('director_roll') if isinstance(audit.get('director_roll'), dict) else {}
-        is_phone_channel = (droll.get('channel') == 'phone_msg') and not is_partial
+        cand_rolls = [droll] if droll else []
+        for _cr in (audit.get('cluster_director_rolls') or ()):
+            if isinstance(_cr, dict):
+                cand_rolls.append(_cr)
+        phone_roll = next(
+            (r for r in reversed(cand_rolls) if r.get('triggered') and str(r.get('channel_hint') or r.get('channel') or '') == 'phone_msg'),
+            None,
+        )
+        if phone_roll is None and str(droll.get('channel_hint') or droll.get('channel') or '') == 'phone_msg':
+            phone_roll = droll
+        is_phone_channel = (phone_roll is not None) and not is_partial
+        active_roll = phone_roll if isinstance(phone_roll, dict) else droll
         msgs = seg.get('messages') or []
         matched_line = ''
         detected_contact = ''
         valid_contacts = ('徐承邺', '沈知韫', '苏婉青', '徐念薇')
         droll_actor = ''
-        for k_cand in ('actor', 'heroine', 'target', 'speaker', 'contact'):
-            val = str(droll.get(k_cand) or '').strip()
+        for k_cand in ('clock_owner', 'actor', 'heroine', 'target', 'speaker', 'contact', 'owner'):
+            val = str(active_roll.get(k_cand) or '').strip()
             if val in valid_contacts:
                 droll_actor = val
                 break
+        if not droll_actor:
+            req_cast = active_roll.get('required_cast')
+            if isinstance(req_cast, (list, tuple)):
+                for rc in req_cast:
+                    if str(rc or '').strip() in valid_contacts:
+                        droll_actor = str(rc).strip()
+                        break
+        if not droll_actor:
+            anchor_txt = str(active_roll.get('anchor') or '')
+            for who in valid_contacts:
+                if who in anchor_txt:
+                    droll_actor = who
+                    break
         for m in msgs:
             if not isinstance(m, dict):
                 continue

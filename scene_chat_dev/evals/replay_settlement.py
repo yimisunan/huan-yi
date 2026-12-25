@@ -12,7 +12,7 @@
     aff_loss_per_round / 3-round death spiral rate / recovery_success_rate
 
 用法：
-  python3 scene_chat_dev/evals/replay_settlement.py [--policy v2|v1] [--json]
+  python3 scene_chat_dev/evals/replay_settlement.py [--json]
 """
 from __future__ import annotations
 
@@ -65,7 +65,8 @@ class _ReplayEnv:
 
 
 def replay_case(case, policy='v2'):
-    """重跑一个回合卡，返回 {consent, blocked_rank, tags, delta, notes, initiated, raw_tags}。"""
+    """重跑一个回合卡（统一现代 v2 结算策略），返回 {consent, blocked_rank, tags, delta, notes, initiated, raw_tags}。"""
+    del policy
     tgt = case['target']
     category = case.get('category') or 'A'
     intimate = bool(case.get('intimate_active'))
@@ -75,7 +76,6 @@ def replay_case(case, policy='v2'):
     with _ReplayEnv() as env:
         root = env.root
         st = save_store.default_state()
-        st['mechanics']['settlement_policy'] = policy
         st['panels'][tgt].update(case.get('panel') or {})
         st['npc_mind'][tgt]['resentment'] = int(case.get('resentment') or 0)
         save_store.save_bundle(root, st, save_store.default_layers())
@@ -95,13 +95,12 @@ def replay_case(case, policy='v2'):
             if group not in GROUPS:
                 continue
             ev_grades = {}
-            if policy == 'v2':
-                tags = sp._tag_budget_trim(tgt, tags, notes, 2)
+            tags = sp._tag_budget_trim(tgt, tags, notes, 2)
             admitted = sp._admit_tags(engine, tags, tgt, ev.get('evidence') or '', facts,
                                       category, intimate, grade_out=ev_grades)
-            if policy == 'v2' and group == 'shame_events':
+            if group == 'shame_events':
                 admitted = sp._weaken_b_grade_c(engine, admitted, ev_grades, tgt, notes)
-            if policy == 'v2' and group == 'affection_events':
+            if group == 'affection_events':
                 admitted = [t for t in admitted if t not in (engine._event_tag('AFFECTION_07'),
                                                               engine._event_tag('AFFECTION_13'))]
             for t in admitted:
@@ -110,16 +109,14 @@ def replay_case(case, policy='v2'):
                 if t not in bucket:
                     bucket.append(t)
         initiated = sp._gate_relations(engine, grouped, facts, st, category, intimate, notes)
-        if policy == 'v2':
-            sp._cap_turn_tags(engine, grouped, admit_grades, notes)
-            sp._derive_boundary_events(engine, grouped, facts, notes)
-            sp._derive_positive_events(engine, grouped, facts, st, seq, notes)
-        consent = (sp._derive_consent_states(engine, facts, case.get('messages') or [], {tgt},
-                                             initiated, st, grouped) if policy == 'v2' else {})
-        if policy == 'v2':
-            disputes = sp._settlement_disputes(engine, grouped, facts, consent)
-            if disputes:
-                sp._resolve_settlement_disputes(engine, grouped, disputes, notes)
+        sp._cap_turn_tags(engine, grouped, admit_grades, notes)
+        sp._derive_boundary_events(engine, grouped, facts, notes)
+        sp._derive_positive_events(engine, grouped, facts, st, seq, notes)
+        consent = sp._derive_consent_states(engine, facts, case.get('messages') or [], {tgt},
+                                            initiated, st, grouped)
+        disputes = sp._settlement_disputes(engine, grouped, facts, consent)
+        if disputes:
+            sp._resolve_settlement_disputes(engine, grouped, disputes, notes)
         before = st['panels'][tgt]['好感']
         res = ic.process_affection_system(
             grouped.get('affection_events', {}), grouped.get('shame_events', {}),
@@ -128,7 +125,7 @@ def replay_case(case, policy='v2'):
             privacy=case.get('privacy') or 'semi_open',
             active_cast=[tgt], ds_events=grouped.get('ds_events', {}),
             depravity_events=grouped.get('depravity_events', {}),
-            initiated=tuple(initiated), calc_notes_out=notes, settlement_policy=policy,
+            initiated=tuple(initiated), calc_notes_out=notes,
             consent_map=consent or None, aff_hist_map={tgt: []}, current_round=seq,
         )
         delta = res.get(tgt, before) - before
@@ -213,7 +210,7 @@ def summarize(cases, results, policy='v2'):
 def main(argv=None):
     ap = argparse.ArgumentParser(description='结算回放器（P2-2/P2-6）')
     ap.add_argument('--golden', default=str(GOLDEN_PATH))
-    ap.add_argument('--policy', default='v2', choices=('v1', 'v2'))
+    ap.add_argument('--policy', default='v2', choices=('v2',))
     ap.add_argument('--json', action='store_true', help='输出 JSON 汇总')
     args = ap.parse_args(argv)
     cases = load_cases(args.golden)

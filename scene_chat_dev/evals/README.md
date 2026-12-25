@@ -10,18 +10,13 @@
 | `settlement_golden.jsonl` | P2-1 黄金集。第 1 行 `kind=meta`，其后每行一张 `(seq, target)` 卡。**脱敏拷贝**，不引用 `.round-runtime/` 或 `存档/`。 |
 | `build_golden_from_interactions.py` | 从 `.round-runtime/interaction/*.json` 抽卡 → 喂 `replay_case('v2')` → 写黄金集。**构建期**才读现用目录。 |
 | `replay_settlement.py` | P2-2 回放器 + P2-6 指标。读黄金集，重跑 `_tag_budget_trim → _admit_tags → _weaken_b_grade_c → _gate_relations → _cap_turn_tags / _derive_boundary_events / _derive_positive_events → _derive_consent_states → process_affection_system`。 |
-| `settlement_shadow.py` | P2-3 影子模式（离线侧车）。每个已落盘回合并行跑 v1 / v2：`shadow_old`=v1、`shadow_new`=v2，写 `.round-runtime/settlement_shadow.json`（只留最近 20 条）；**不写存档**，满窗口出对比报告。 |
 | `../tests/test_settlement_eval_golden.py` | 回归：黄金集结构 / 脱敏自包含 / v2 回放一致 / 指标字段。 |
-| `../tests/test_settlement_shadow.py` | 回归：影子双侧结果 / 入账幂等 / 窗口截断 / 报告字段。 |
 
 ## 用法
 
 ```bash
-# 回放 v2（默认）
+# 回放现代统一 v2 结算策略
 python3 scene_chat_dev/evals/replay_settlement.py
-
-# 回放 v1（对比旧策略；与 v2 黄金期望对不上是预期行为）
-python3 scene_chat_dev/evals/replay_settlement.py --policy v1
 
 # 输出 JSON（summary + mismatches）
 python3 scene_chat_dev/evals/replay_settlement.py --json
@@ -70,20 +65,6 @@ expect        {intensity, consent, blocked_rank, tags, delta, delta_range}
 | `aff_loss_per_round` | 所有卡 delta<0 部分取绝对值后的均值 |
 | `recovery_chances` / `recovery_success_rate` | 掉分（≤−4）后的下一回合里，`AFFECTION_07` 被派生的次数 / 机会数 |
 
-## 影子模式（P2-3）
-
-```bash
-python3 scene_chat_dev/evals/settlement_shadow.py            # 补齐未入账回合 + 出报告
-python3 scene_chat_dev/evals/settlement_shadow.py --no-ingest
-python3 scene_chat_dev/evals/settlement_shadow.py --seq 59
-```
-
-- 账本：`.round-runtime/settlement_shadow.json`（gitignored），每条 = `{id, seq, target, shadow_old, shadow_new, recorded_delta?}`。
-- `shadow_old` 固定是 `v1`、`shadow_new` 固定是 `v2`（不论存档当前挂在哪个 policy）；每条带 `delta / consent / tags`。
-- 只留最近 `window`（默认 20）条；`ingested` 列表记已入账 id → 重跑幂等（不会回填旧的）。
-- `ready=True`（≥20 条）时报告给出 `changed / old_total_delta / new_total_delta / old_total_loss / new_total_loss / worst_old / worst_new / new_gentler / new_stricter / delta_gap_mean`。
-- **不采用**：脚本不写 `save_state.json` / `data.json` / `存档/`；切换 policy 仍由用户手动改 `mechanics.settlement_policy`。
-
 ## P2-4 / P2-5（在 story_progression / story_compiler，不在 evals）
 
 - **P2-4 争议再判定**：`story_progression._settlement_disputes()` 做确定性对账（只查 `阻止侵犯_成功` 缺她本人叫停事实、`强逼胁迫` 与 permissive 同意态冲突）；`_resolve_settlement_disputes()` 在 `SETTLEMENT_DISPUTE_ADJUDICATOR` hook 缺失/拒绝/异常时**取轻**（摘掉该标签）并写 `ambiguous` 的 warn note。结果进 `resolution()['disputes']` 与回执 `disputes`；hook 返回 `support` 才保留（两次一致）。回放器同步走这条链。
@@ -93,4 +74,4 @@ python3 scene_chat_dev/evals/settlement_shadow.py --seq 59
 
 - 回放是**简化重放**：只喂 `privacy / resentment / facts / raw_events / 她的台词`，不喂 `host_charm / buffs / tipsy_turns / adrenaline / control_map` 等状态，所以 `delta` 与当轮真实 `changes` 可能不同；`recorded_delta` 只作参考。
 - 回放器每次在 tempdir 里 `save_store.save_bundle` 一份默认存档再绑定 `injection_core` 路径，不改真实存档与 `data.json`。
-- v1 回放不做 P1 的派生/预算步骤（`consent` 恒为空）；`--policy v1` 用来确认黄金集能区分两套策略。
+- 全引擎已统一现代 `v2` 结算策略，历史 `v1` 分支及过渡期 `settlement_shadow.py` 已归档移除。

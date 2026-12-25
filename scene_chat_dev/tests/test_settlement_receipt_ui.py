@@ -38,7 +38,7 @@ class SettlementReceiptUiTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_collect_state_deltas_covers_all_non_panel_stats_and_excludes_dark_box(self):
-        st_before, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        st_before, _, _ = save_store.load_bundle(self.root)
         st_after = copy.deepcopy(st_before)
 
         # 1. Host intimate dual-pool
@@ -123,7 +123,7 @@ class SettlementReceiptUiTests(unittest.TestCase):
         }
 
         # Put host & Su Wanqing alone in apartment with intimate warm-up
-        st, ms, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        st, ms, _ = save_store.load_bundle(self.root)
         st['presence']['徐志北'] = {'location': '市中心顶层公寓', 'state': '与苏婉青独处'}
         st['presence']['苏婉青'] = {'location': '市中心顶层公寓', 'state': '客卧'}
         st['presence']['沈知韫'] = {'location': '徐家主宅', 'state': '常住'}

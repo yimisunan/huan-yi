@@ -92,29 +92,20 @@ class SettlementReplayFixturesTests(_TempWorkspace):
         new_aff = result.get('苏婉青', fx['panel']['好感'])
         return new_aff - fx['panel']['好感'], aff_tags, shame_tags, notes
 
-    def test_01_v1_replay_keeps_legacy_numbers(self):
-        for fx in _load_fixtures():
-            delta, tags, _, notes = self._run_fixture(fx, 'v1')
-            self.assertEqual(delta, fx['expected']['v1_delta'],
-                             f"seq{fx['seq']} v1 delta mismatch: {delta} tags={tags} notes={notes}")
-
-    def test_02_v2_replay_matches_p0_estimates(self):
+    def test_01_v2_replay_matches_p0_estimates(self):
         for fx in _load_fixtures():
             delta, tags, _, notes = self._run_fixture(fx, 'v2')
             self.assertEqual(delta, fx['expected']['v2_delta'],
                              f"seq{fx['seq']} v2 delta mismatch: {delta} tags={tags} notes={notes}")
 
-    def test_03_seq58_boundary_event_is_derived_only_in_v2(self):
+    def test_02_seq58_boundary_event_is_derived_from_hard_facts(self):
         fx = next(f for f in _load_fixtures() if f['seq'] == 58)
         aff01 = ic._event_tag('AFFECTION_01')
-        delta_v1, tags_v1, shame_v1, _ = self._run_fixture(fx, 'v1')
-        self.assertEqual(shame_v1, [], 'blocked 触摸不得再被引用句兜底放行')
-        self.assertEqual(tags_v1, [], 'v1 不做硬事实派生')
         delta_v2, tags_v2, shame_v2, notes_v2 = self._run_fixture(fx, 'v2')
-        self.assertEqual(shame_v2, [])
+        self.assertEqual(shame_v2, [], 'blocked 触摸不得再被引用句兜底放行')
         self.assertEqual(tags_v2, [aff01])
         self.assertTrue(any('由事实补记' in n['text'] for n in notes_v2), notes_v2)
-        self.assertEqual([delta_v1, delta_v2], [0, -3])
+        self.assertEqual(delta_v2, -3)
 
     def test_04_seq38_existing_affection_01_is_not_duplicated(self):
         fx = next(f for f in _load_fixtures() if f['seq'] == 38)
@@ -234,13 +225,7 @@ class SettlementPolicyNumberTests(_TempWorkspace):
         )
         return res.get('苏婉青')
 
-    def test_01_v1_low_tier_keeps_heavy_ladder(self):
-        base = 16
-        got = [self._aff('v1', {'好感': base, '羞耻': 85, '堕落': 20, '欲望': 13}, shame_tag=ic._event_tag(f'SHAME_{n:02d}'))
-               for n in (1, 2, 3, 4)]
-        self.assertEqual([base - v for v in got], [2, 6, 10, 14])
-
-    def test_02_v2_low_tier_flattened_and_capped(self):
+    def test_01_v2_low_tier_flattened_and_capped(self):
         base = 16
         got = [self._aff('v2', {'好感': base, '羞耻': 85, '堕落': 20, '欲望': 13}, shame_tag=ic._event_tag(f'SHAME_{n:02d}'))
                for n in (1, 2, 3, 4)]
@@ -254,10 +239,9 @@ class SettlementPolicyNumberTests(_TempWorkspace):
         self.assertEqual([base - v for v in got], [1, 3, 6, 6])
 
     def test_04_v2_high_affection_branch_unchanged(self):
-        # >60 分支两侧一致：aff 82、羞耻 85 的 C中 仍为 −2
-        v1 = self._aff('v1', {'好感': 82, '羞耻': 85, '堕落': 20}, shame_tag=ic._event_tag('SHAME_02'))
+        # >60 分支：aff 82、羞耻 85 的 C中 为 −2
         v2 = self._aff('v2', {'好感': 82, '羞耻': 85, '堕落': 20}, shame_tag=ic._event_tag('SHAME_02'))
-        self.assertEqual([v1, v2], [80, 80])
+        self.assertEqual(v2, 80)
 
     def test_05_v2_affection_values_and_merge(self):
         panel = {'好感': 82, '羞耻': 85, '堕落': 20}
@@ -265,11 +249,6 @@ class SettlementPolicyNumberTests(_TempWorkspace):
         a2 = self._aff('v2', panel, aff_tag=ic._event_tag('AFFECTION_02'))
         merge = self._aff('v2', panel, shame_tag=ic._event_tag('SHAME_02'), aff_tag=ic._event_tag('AFFECTION_01'))
         self.assertEqual([a1, a2, merge], [79, 74, 79])
-        # v1 保留旧值（5 / 20 / min(-2,-5)-1 = -6）
-        v1a1 = self._aff('v1', panel, aff_tag=ic._event_tag('AFFECTION_01'))
-        v1a2 = self._aff('v1', panel, aff_tag=ic._event_tag('AFFECTION_02'))
-        v1merge = self._aff('v1', panel, shame_tag=ic._event_tag('SHAME_02'), aff_tag=ic._event_tag('AFFECTION_01'))
-        self.assertEqual([v1a1, v1a2, v1merge], [77, 62, 76])
 
     def test_06_v2_turn_cap_and_receipt_note(self):
         notes = []
@@ -287,47 +266,45 @@ class SettlementPolicyNumberTests(_TempWorkspace):
         texts = [n['text'] for n in notes]
         self.assertTrue(any('好感 -3：边界叫停「阻止侵犯_成功」' in t for t in texts), texts)
 
-    def test_08_policy_defaults_from_save(self):
-        # 不显式传 settlement_policy 时，按存档 mechanics.settlement_policy 取策略
+    def test_08_policy_unified_v2_even_for_legacy_saves(self):
+        # 全引擎已统一采用现代 v2 策略，旧档缺省或写入 'v1' 亦自动按 v2 结算
         self._save('v2', panel_patch={'好感': 16, '羞耻': 85, '堕落': 20})
         v2 = ic.process_affection_system({}, {'苏婉青': [ic._event_tag('SHAME_02')]}, ic.MEMORY_FILE,
                                          resentment_map={'苏婉青': 0}, privacy='locked_private',
                                          active_cast=['苏婉青'])
         self.assertEqual(v2.get('苏婉青'), 13)
         self._save('v1', panel_patch={'好感': 16, '羞耻': 85, '堕落': 20})
-        v1 = ic.process_affection_system({}, {'苏婉青': [ic._event_tag('SHAME_02')]}, ic.MEMORY_FILE,
-                                         resentment_map={'苏婉青': 0}, privacy='locked_private',
-                                         active_cast=['苏婉青'])
-        self.assertEqual(v1.get('苏婉青'), 10)
+        migrated = ic.process_affection_system({}, {'苏婉青': [ic._event_tag('SHAME_02')]}, ic.MEMORY_FILE,
+                                               resentment_map={'苏婉青': 0}, privacy='locked_private',
+                                               active_cast=['苏婉青'])
+        self.assertEqual(migrated.get('苏婉青'), 13)
 
 
 class PolicySwitchTests(unittest.TestCase):
-    """P0-6：存档级策略开关与芥蒂数值。"""
+    """P0-6：旧档无损自动升级为 v2 与现代芥蒂数值。"""
 
-    def test_01_default_state_is_v2_and_old_save_missing_key_is_v1(self):
+    def test_01_normalize_state_always_upgrades_to_v2(self):
         self.assertEqual(save_store.default_state()['mechanics']['settlement_policy'], 'v2')
         old = copy.deepcopy(save_store.default_state())
         old['mechanics'].pop('settlement_policy', None)
-        self.assertEqual(save_store.normalize_state(old)['mechanics']['settlement_policy'], 'v1')
-        v2 = copy.deepcopy(save_store.default_state())
-        v2['mechanics']['settlement_policy'] = 'v2'
-        self.assertEqual(save_store.normalize_state(v2)['mechanics']['settlement_policy'], 'v2')
+        self.assertEqual(save_store.normalize_state(old)['mechanics']['settlement_policy'], 'v2')
+        legacy_v1 = copy.deepcopy(save_store.default_state())
+        legacy_v1['mechanics']['settlement_policy'] = 'v1'
+        self.assertEqual(save_store.normalize_state(legacy_v1)['mechanics']['settlement_policy'], 'v2')
         bad = copy.deepcopy(save_store.default_state())
         bad['mechanics']['settlement_policy'] = 'v9'
-        self.assertEqual(save_store.normalize_state(bad)['mechanics']['settlement_policy'], 'v1')
+        self.assertEqual(save_store.normalize_state(bad)['mechanics']['settlement_policy'], 'v2')
 
-    def test_02_resentment_gain_for_coercion_tag_follows_policy(self):
-        for policy, expected in (('v1', 42), ('v2', 30)):
-            st = save_store.default_state()
-            st['mechanics']['settlement_policy'] = policy
-            st['npc_mind']['苏婉青']['resentment'] = 0
-            sp.advance_npc_mind(
-                st, active_cast=['苏婉青'], action_category='C',
-                events={'affection_events': {'苏婉青': [ic._event_tag('AFFECTION_02')]},
-                        'shame_events': {}, 'ds_events': {}},
-                engine=ic,
-            )
-            self.assertEqual(st['npc_mind']['苏婉青']['resentment'], expected, policy)
+    def test_02_resentment_gain_for_coercion_tag_uses_unified_v2(self):
+        st = save_store.default_state()
+        st['npc_mind']['苏婉青']['resentment'] = 0
+        sp.advance_npc_mind(
+            st, active_cast=['苏婉青'], action_category='C',
+            events={'affection_events': {'苏婉青': [ic._event_tag('AFFECTION_02')]},
+                    'shame_events': {}, 'ds_events': {}},
+            engine=ic,
+        )
+        self.assertEqual(st['npc_mind']['苏婉青']['resentment'], 30)
 
 
 if __name__ == '__main__':

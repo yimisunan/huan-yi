@@ -996,11 +996,39 @@ def _derive_lifecycle(engine, body, state, *, active_cast=None,
         result['host_events'].append(guard_tag)
     if guard_due:
         events['host'].append(guard_tag)
-    # No projected fatigue. The actual beat owns short-lived momentum.
+    # No projected fatigue. Preserve per-heroine unrelieved streaks across offstage/verbal turns,
+    # clearing only on climax/satiation/blackout/on-scene cooling and decaying on >=2h offstage gaps.
+    _ag_src = afterglow_map if isinstance(afterglow_map, dict) else ((state.get('intimate') or {}).get('afterglow_window') or {})
+    _ds14_16 = {engine._event_tag('DS_14'), engine._event_tag('DS_15'), engine._event_tag('DS_16')}
+    _ds17_18 = {engine._event_tag('DS_17'), engine._event_tag('DS_18')}
+    _cat_u = str(action_category or 'A').upper()
+    _cool_step = 5 if _cat_u == 'A' else (3 if _cat_u == 'B' else 0)
     for name in ROUND_NPCS:
-        if exhaust_tag in result['ds_events'].get(name, ()):
+        n_ds = set(result['ds_events'].get(name, ()))
+        if exhaust_tag in n_ds:
             raise RoundError('空耗惩罚已停用，不得扣体力')
-        updates['空耗_连续未纾解_' + name] = 0
+        uk = '空耗_连续未纾解_' + name
+        old_u = max(0, int(counts.get(uk, 0) or 0))
+        if old_u <= 0:
+            if uk in counts:
+                updates[uk] = 0
+            continue
+        p_u = panels.get(name) if isinstance(panels.get(name), dict) else {}
+        ag_u = _ag_src.get(name) if isinstance(_ag_src.get(name), dict) else {}
+        satiated_u = bool(int(ag_u.get('turns') or 0) > 0 and ag_u.get('fluid_relief_grace'))
+        org_u = int(p_u.get('高潮', 0) or 0)
+        sta_u = int(p_u.get('体力', 100) if p_u.get('体力') is not None else 100)
+        des_u = int(p_u.get('欲望', 0) or 0)
+        climax_u = bool((n_ds & _ds17_18) or (org_u >= 80 and bool(n_ds & _ds14_16)))
+        in_scene_u = (cast_set is None) or (name in cast_set)
+        if satiated_u or climax_u or sta_u <= 15:
+            updates[uk] = 0
+        elif in_scene_u and allow_natural_cooling and (des_u - _cool_step - 5 * max(0, int(elapsed_hours or 0))) <= 70:
+            updates[uk] = 0
+        elif not in_scene_u and int(elapsed_hours or 0) >= 2:
+            updates[uk] = max(0, old_u - 1)
+        else:
+            updates[uk] = old_u
     for key, value in body['counter_updates'].items():
         if key in updates and value != updates[key]:
             raise RoundError('counter_updates与程序推导值不符: ' + key)

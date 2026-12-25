@@ -87,7 +87,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def _patch_save_panels(self, panel_patches, *, mind_patches=None, intimate_patch=None, presence_patch=None):
-        st, ms, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        st, ms, _ = save_store.load_bundle(self.root)
         for char_name, attrs in (panel_patches or {}).items():
             st.setdefault('panels', {}).setdefault(char_name, {}).update(attrs)
         if mind_patches:
@@ -250,7 +250,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             initiated=('沈知韫',),
         )
         self.assertEqual(ev_meta['coy_chars'], ['沈知韫'])
-        st, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        st, _, _ = save_store.load_bundle(self.root)
         self.assertEqual(st['panels']['沈知韫']['好感'], 86)
         self.assertLess(st['panels']['沈知韫']['羞耻'], 88)
         self.assertGreaterEqual(st['panels']['沈知韫']['欲望'], 51)
@@ -397,7 +397,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             '沈知韫': {'好感': 85, '羞耻': 86, '欲望': 50, '堕落': 8, '体力': 88, '被动': 0},
         })
         mem_file = str(self.root / rr.FILES[0])
-        st, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        st, _, _ = save_store.load_bundle(self.root)
         # Turn A1: Genuine rejection + violent struggle -> raw +20 capped at +15 (anti-death-spiral)
         reject_events = {
             'shame_events': {'沈知韫': [ic._event_tag('SHAME_02')]},
@@ -577,7 +577,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
 
     def test_dark_box_isolation_and_save_store_roundtrip(self):
         """Scenario 8: resentment & last_shift_kind persist/normalize cleanly in save_store and NEVER leak into ir.view()."""
-        st, ms, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        st, ms, _ = save_store.load_bundle(self.root)
         # Simulate dirty/legacy values
         st['npc_mind']['沈知韫']['resentment'] = 142
         st['npc_mind']['沈知韫']['last_shift_kind'] = 'coy_fluster'
@@ -587,7 +587,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         del st['npc_mind']['徐念薇']['last_shift_kind']
         save_store.save_bundle(self.root, st, ms)
 
-        st2, _, _ = save_store.load_bundle(self.root, sync_txt_drift=False)
+        st2, _, _ = save_store.load_bundle(self.root)
         self.assertEqual(st2['npc_mind']['沈知韫']['resentment'], 100)
         self.assertEqual(st2['npc_mind']['沈知韫']['last_shift_kind'], 'coy_fluster')
         self.assertEqual(st2['npc_mind']['苏婉青']['resentment'], 0)
@@ -661,7 +661,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             synced_z0=z0_sha, synced_z1=z1_sha, last_seq=seq, prev_hashes=hashes,
         )
         self.assertEqual(r1['task']['status'], 'committed')
-        st1, _, _ = save_store.load_bundle(self.root, sync_txt_drift=False)
+        st1, _, _ = save_store.load_bundle(self.root)
         self.assertEqual(st1['panels']['沈知韫']['好感'], 86)
         self.assertEqual(st1['panels']['沈知韫']['欲望'], 51)
         self.assertEqual(st1['npc_mind']['沈知韫']['last_shift_kind'], 'coy_fluster')
@@ -704,7 +704,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         self.assertNotIn('未消芥蒂', mat2['input_text'])
         self.assertNotIn('刚才略有不快，语气比平日收紧了些', mat2['input_text'])
 
-        st2, _, _ = save_store.load_bundle(self.root, sync_txt_drift=False)
+        st2, _, _ = save_store.load_bundle(self.root)
         # v2：AFFECTION_02 的芥蒂增益 35 → 25（旧 35 会直接越过 30 锁）
         self.assertEqual(st2['npc_mind']['沈知韫']['resentment'], 25)
         self.assertEqual(st2['npc_mind']['沈知韫']['last_shift_kind'], 'true_friction')
@@ -1005,7 +1005,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         self.assertEqual(res_87, {})  # 0 drop!
         self.assertTrue(any('合意沉沦' in n['text'] for n in notes_87), notes_87)
 
-        st87, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        st87, _, _ = save_store.load_bundle(self.root)
         sp.advance_npc_mind(
             st87, active_cast=['苏婉青'], aff_deltas={'苏婉青': 0},
             events={'shame_events': {'苏婉青': [c_heavy]}, 'affection_events': {}, 'ds_events': {'苏婉青': [ds_mid_org]}, 'host_events': []},
@@ -1034,7 +1034,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
         self.assertEqual(res_89['苏婉青'], 80)  # +1 comfort +1 pleasure bonus (current charm tier has no extra aff_bonus)
         self.assertTrue(any('欢愉依恋 +1' in n['text'] for n in notes_89), notes_89)
 
-        st89, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        st89, _, _ = save_store.load_bundle(self.root)
         sp.advance_npc_mind(
             st89, active_cast=['苏婉青'], aff_deltas={'苏婉青': 3},
             events={'shame_events': {'苏婉青': [c_heavy]}, 'affection_events': {'苏婉青': [aff_comfort]}, 'ds_events': {'苏婉青': [ds_climax]}, 'host_events': []},
@@ -1063,7 +1063,7 @@ class StatTensionAndSubtextTests(unittest.TestCase):
             initiated=('苏婉青',),
         )
         self.assertEqual(ev_meta.get('consensual_chars'), ['苏婉青'])
-        st_post, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        st_post, _, _ = save_store.load_bundle(self.root)
         self.assertGreaterEqual(st_post['panels']['苏婉青']['好感'], 79)
 
     def test_consensual_surrender_respects_all_coercion_and_early_defense_guards(self):

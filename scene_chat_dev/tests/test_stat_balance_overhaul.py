@@ -97,7 +97,7 @@ class StatBalanceOverhaulTests(unittest.TestCase):
              'affection_events': {}, 'host_events': [ic._event_tag('HOST_05')], 'vigilance_events': {}},
             None, 1, active_cast=['沈知韫'], action_category='A', effective_progress=True,
         )
-        st_after, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        st_after, _, _ = save_store.load_bundle(self.root)
         self.assertEqual(st_after['panels']['沈知韫']['好感'], 82)
 
         # Warm daily fallback must NOT stack when explicit positive affection already fired
@@ -108,7 +108,7 @@ class StatBalanceOverhaulTests(unittest.TestCase):
              'host_events': [ic._event_tag('HOST_05')], 'vigilance_events': {}},
             None, 1, active_cast=['沈知韫'], action_category='A', effective_progress=True,
         )
-        st_no_stack, _, _ = save_store.load_bundle(self.root, sync_txt_drift=True)
+        st_no_stack, _, _ = save_store.load_bundle(self.root)
         self.assertEqual(st_no_stack['panels']['沈知韫']['好感'], 83)  # only +1 from AFFECTION_03
 
     def test_03_coy_gates_and_resentment_anti_death_spiral(self):

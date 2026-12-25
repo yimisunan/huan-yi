@@ -118,7 +118,7 @@ flowchart LR
     "track_weights": {"thread_spark": 45, "offstage_clock": 30, "preset_beat": 25},
     "max_active_threads": 5, "max_thread_age": 12,
     "channel_cooldown_window": 4, "motif_cooldown_window": 4,
-    "heroine_spark_ratio": 0.22, "clock_tick_interval": 3
+    "heroine_spark_ratio": 0.45, "rare_gate_spark_ratio": 0.15, "clock_tick_interval": 3
   }
 }
 ```
@@ -152,8 +152,8 @@ flowchart LR
 - 顶层：`{"version": 2, "channels": {...}, "spark_matrix": {...}, "sensual_spark_matrix": {...}, "offstage_clocks": {...}, "beats": [WorldBeat, ...]}`。
 - `channels`（8 类规范媒介通道）：`phone_msg`、`door_visit`、`object_trace`、`sensory_slip`、`third_party`、`schedule_clash`、`conversation_twist`、`offstage_ripple`。
 - `spark_matrix` & `sensual_spark_matrix`：25×25 常规生活张力火花矩阵 + 分阶段专属私密情欲张力火花矩阵（含初防安全子集 `early_actions`/`early_textures` 供新档在 Track 1 安全直通 `heroine_spark`），配 `moves.soft`（6 条）与 `moves.hard`（5 条）。
-- `offstage_clocks`：4 条角色暗钟（`CLK_XCY` / `CLK_SZY` / `CLK_XNW` / `CLK_SWQ`），每条含 `owner`、`max_segments=4`、`soft_at=3`、`k01_guard` 与 2～3 个循环阶段 `phases[{label, channel_hint, soft_omen, hard_landing}]`。
-- `beats`（**168 条**精选支点事件，含常规支点 + 5 条 NPC 自主作为事件 + 1 条 `covert_risk` 装置风控 + **15 条 `category: "sensual_hook"` 感官契机** + **115 条 `category: "erotic_accident"` 四阶香艳突发意外**，覆盖好感 75–88+、高欲、高堕落、低羞、高湿体液锁、承精险孕、部位敏点、疲惫/纵欲腿软、豪门商业权势/高魅力压场、高警惕偷情、高阶被动条件反射及经济私采/奇物反差支点，其中 `min_vigilance > 0` 达 **9 条**、`min_passive > 0` 达 **6 条**）：单条含 `id`、`tier`（`tier1`–`tier4`）、`category`、`motif`（全部女主事件具备主题防复读标签）、`channel`、`locations[]`、`required_cast[]`、`time_slots[]`、`min_vigilance`、`min_biz`、可选 `min_charm` / `min_passive`（由 `roll_director_beat()` 强制过滤）、可选生理门控与 `requires_door_catch` 防瞬移字段、`weight`、`cooldown`、`once`、`seed_to_add`、`requires_seed`、`objective_event`。
+- `offstage_clocks`：4 条角色暗钟（`CLK_XCY` / `CLK_SZY` / `CLK_XNW` / `CLK_SWQ`），每条含 `owner`、`max_segments=4`、`soft_at=3`、`k01_guard` 与 2～3 个循环阶段 `phases[{label, channel_hint, soft_omen, hard_landing, mid_deep_omen, mid_deep_landing}]`（`early` 用克制权争文案，`mid`/`deep` 自动切换禁忌/查岗/独占/背德双相演化文案）。
+- `beats`（**192 条**精选支点事件，含常规支点 + 5 条 NPC 自主作为事件 + 1 条 `covert_risk` 装置风控 + **15 条 `category: "sensual_hook"` 感官契机** + **139 条 `category: "erotic_accident"` 四阶香艳突发意外**，覆盖全部色情属性、隐藏态与修罗场、暗箱怨怼与带怨沉沦及三女主 `SEED_KS_RETURN_*` 珍藏归还惊魂，全部地名均属于 5 个规范开放地点）：单条含 `id`、`tier`（`tier1`–`tier4`）、`category`、`motif`（全部女主事件具备主题防复读标签）、`channel`、`locations[]`、`required_cast[]`、`time_slots[]`、`min_vigilance`、`min_biz`、可选 `min_charm` / `min_passive` / `min_inter_heroine` / `min_resentment` / `max_resentment` / `requires_hormone_phase` / `requires_tipsy` / `requires_visible_trace` / `requires_coy_dissonance` / `requires_recover_window` / `requires_chengye_abroad`（由 `roll_director_beat()` 强制过滤）、可选生理门控与 `requires_door_catch` 防瞬移字段、`weight`、`cooldown`、`once`、`seed_to_add`、`requires_seed`、`objective_event`。
 
 ### 2.8 `txt文件/隐秘守卫注册表.json` 与运行时纠偏缓冲（全员暗线隔离与话量预算 SSOT）
 - **权威文件**：`txt文件/隐秘守卫注册表.json`（`version: 1`），由 `story_compiler.load_secret_guard_registry()` 按 `(mtime_ns, size)` 线程安全热缓存加载：
@@ -211,7 +211,8 @@ flowchart LR
 | `mechanics.passive_events`、`host_opportunities`、`visits` | 分别登记被动使用依据、材料核验和人物回访。只按白名单保留有效记录，界面从中推导可用提议。 |
 | `mechanics.achievements`、`specializations`、`abyss_temper` | 成就以编号、人物和目标去重。专精区分已拥有、当前装备、试用和场内锁定。`abyss_temper`（Schema v4 兼容清洗）记录 EXP 深渊淬炼的 `focus_wager_ready`、`zone_imprint`（按女主 3 回合余颤，跨夜清零）与 `spec_refreshed_day`。 |
 | `mechanics.item_budget_level` | 道具恢复额度扩容档位（`0..20`，旧档缺省归一为 `0`，旧高位 `>20` 夹紧至 `20` 仍满顶 `500` 零倒扣）。`story_progression.item_budget_cap()` / `item_budget_next()` / `item_budget_milestones()` 据此推导上限（`100→500`）、下一档价格（总耗 `5,310` 分）与 Lv.3/6/10 耐力续航红利；上限本身不落盘。 |
-| `mechanics.settlement_policy` | 结算策略开关（`'v1'` / `'v2'`）。新档 `default_mechanics()` 默认 `'v2'`；旧档缺字段或非法值在 `normalize_state()` 一律归一为 `'v1'`。读方：`injection_core.process_affection_system()`（`v2_` 越界/显式负向基准、同意态矩阵、窗口与冷却、路径 C/D）、`story_progression.resolution()`（`_derive_boundary_events()` / `_derive_positive_events()` / `_derive_consent_states()` / `_cap_turn_tags()`）、`advance_npc_mind()`（`AFFECTION_02` 的 `v2_res_gain`、`aff_hist` / `recover_left`）。 |
+| `mechanics.settlement_policy` | 统一现代结算策略固定为 `'v2'`：旧档缺字段或残留 `'v1'` 在 `normalize_state()` 自动无损升级为 `'v2'`，历史 `v1` 分支、`settlement_shadow.py`、`sync_txt_drift` 死形参、`_LEGACY_MEMORY_KEYS` 与空函数 `update_npc_roster()` 已移除；运行时导演/情报/回响/计数器热路径全面直读 JSON-SSOT。 |
+| `mechanics.just_first_triggered` | 生涯首破一次性过渡标记（Schema v4 兼容清洗，旧档缺省补 `{}`，仅保留 `HEROINES` 下合法键 `内射 / C_深度 / C_重度`）：由 `apply_story_events()` 在首次触发时同步写入，供下一拍 Stage 1 `Zone 2` 注入三女主差异化初破余震，次轮付费行动结算自动清零。 |
 | `npc_mind[*]`（`aff_hist`、`recover_left`、`mood_ttl`、`preoccupation`、`pending`）与 `micro_states` | 暗箱心理与三微态实时记录（仅三女主，**不抬 `SAVE_SCHEMA_VERSION`（仍 4）**）：`aff_hist` 保留末 3 条 `{round, delta, tags}`（`round > 0`、`delta` 夹 ±20、`tags ≤6`）；`recover_left` 0–2（跨夜衰减 `-1`）；`mood_ttl` 离场保活、仅在场或跨夜衰减且高张力自动兜底生成心绪；`preoccupation` 清洗上限扩至 `64` 字；`pending['空间']` 随跨夜/转场自动清理并兼容自然中文修复；`micro_states`（`confusion_debt` 2 轮受 C 烈度翻转为 `residual_tension`、`residual_tension` 1 轮、`momentary_ease` 1 轮）由 `advance_npc_mind()` 确定性复活并与 `lifecycle.micro` 同步维护；`ir.view()` 严禁直出原始 `npc_mind[*].resentment`，改为只读投影 `greeting_stages` 与脱敏零数字 `mind_cues`。 |
 | `intimate.session_intimate_aff` | 单场亲密绝顶依恋好感已获计数（三女主各 `0..3`，退出亲密态/切地点/过夜清零；旧档缺省由 `normalize_state()` 补零，**不抬 `SAVE_SCHEMA_VERSION`（仍 4）**）。由 `advance_intimate_state()` 7.15 节读写，防止单场无限刷好感；招牌敏感带跨级一次性 `+2` 另存于 `mechanics.first_triggers[h]`（键 `aff_sig:{zone}:{lv}`）。 |
 | `mechanics.depravity_unlocked_caps`、`just_unlocked_depravity_caps` | 三女主堕落阶梯锁上限（默认 `30`，合法枚举 `30/60/90/100`）与一次性破锁过渡标记（仅存合法 `(from, to) ∈ {(30,60),(60,90),(90,100)}`；旧档缺省在 `normalize_state()` 归一为 `{}`，**不抬 `SAVE_SCHEMA_VERSION`（仍 4）**）。由 `apply_story_events()` 在单次 WAL 写入内原子更新，`just_unlocked_depravity_caps` 供下一拍 Stage 1 `Zone 2` 注入一次性破锁余震并在次轮付费行动结算后自动清零。 |

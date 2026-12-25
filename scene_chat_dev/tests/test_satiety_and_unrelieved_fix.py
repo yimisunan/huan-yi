@@ -230,8 +230,8 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
             ic.MEMORY_FILE, ic.BASE_DIR = orig_mem, orig_base
             td.cleanup()
 
-    def test_05_lifecycle_settlement_always_clears_unrelieved_streak(self):
-        """Lifecycle settlement clears legacy unrelieved_streak counters regardless of elapsed hours."""
+    def test_05_offstage_unrelieved_streak_preserved_short_gap_and_decays_after_2h(self):
+        """Offstage heroine keeps unrelieved_streak over short turns (enabling tier4 solo masturbation catch) and decays on >=2h gaps; DS_11 stays disabled."""
         td, root, st, ly, mem = self._make_stage()
         orig_mem, orig_base = ic.MEMORY_FILE, ic.BASE_DIR
         try:
@@ -240,20 +240,20 @@ class SatietyAndUnrelievedFixTests(unittest.TestCase):
             st['counters']['空耗_连续未纾解_苏婉青'] = 1
             save_store.save_bundle(root, st, ly)
 
-            # Stale counter is retired at settlement even with 0 elapsed hours.
+            # Short offstage gap (0h): preserved at 1, DS_11 never fires.
             derived0, _, _, counts0 = rr._derive_lifecycle(
                 ic, self._base_body(npc='沈知韫', intensity='A'), st,
                 active_cast=['沈知韫'], elapsed_hours=0,
             )
-            self.assertEqual(counts0['空耗_连续未纾解_苏婉青'], 0)
+            self.assertEqual(counts0['空耗_连续未纾解_苏婉青'], 1)
             self.assertNotIn(ic._event_tag('DS_11'), derived0['ds_events'].get('苏婉青', []))
 
-            # >=1 elapsed hour keeps it at 0 as well.
-            _, _, _, counts1 = rr._derive_lifecycle(
+            # Long offstage gap (>=2h): decays naturally 1 -> 0.
+            _, _, _, counts2 = rr._derive_lifecycle(
                 ic, self._base_body(npc='沈知韫', intensity='A'), st,
-                active_cast=['沈知韫'], elapsed_hours=1,
+                active_cast=['沈知韫'], elapsed_hours=2,
             )
-            self.assertEqual(counts1['空耗_连续未纾解_苏婉青'], 0)
+            self.assertEqual(counts2['空耗_连续未纾解_苏婉青'], 0)
         finally:
             ic.MEMORY_FILE, ic.BASE_DIR = orig_mem, orig_base
             td.cleanup()

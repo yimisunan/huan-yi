@@ -1828,6 +1828,7 @@ def default_mechanics():
         'achievements': [],
         'specializations': {'owned': [], 'equipped': ''},
         'first_triggers': {name: [] for name in HEROINES},
+        'just_first_triggered': {},
         'c_streak': {name: {'tier': '', 'count': 0} for name in HEROINES},
         'depravity_unlocked_caps': {name: 30 for name in HEROINES},
         'just_unlocked_depravity_caps': {},
@@ -3499,9 +3500,8 @@ def normalize_state(raw):
     # Mechanics
     raw_mech = raw.get('mechanics') if isinstance(raw.get('mechanics'), dict) else {}
     mech = base['mechanics']
-    # 结算策略按存档保存：旧档缺字段一律沿用 v1，新档在 default_mechanics() 中默认 v2。
-    policy_raw = str(raw_mech.get('settlement_policy') or '').strip().lower()
-    mech['settlement_policy'] = policy_raw if policy_raw in ('v1', 'v2') else 'v1'
+    # 全引擎统一现代 v2 结算策略：旧档缺字段或残留 v1 一律无损自动升级为 v2。
+    mech['settlement_policy'] = 'v2'
     mech['host_opportunities'] = _host_opportunities(raw_mech.get('host_opportunities'))
     mech['passive_events'] = _passive_events(raw_mech.get('passive_events'))
     su_open = raw_mech.get('su_affection_85_unlocked') is True
@@ -3531,6 +3531,19 @@ def normalize_state(raw):
             mech['first_triggers'][name] = list(dict.fromkeys(
                 str(x).strip() for x in vals if isinstance(x, str) and x.strip()
             ))
+    raw_just_ft = raw_mech.get('just_first_triggered')
+    clean_just_ft = {}
+    if isinstance(raw_just_ft, dict):
+        for name, vals in raw_just_ft.items():
+            if name not in HEROINES or not isinstance(vals, list):
+                continue
+            kept_ft = list(dict.fromkeys(
+                str(x).strip() for x in vals
+                if isinstance(x, str) and str(x).strip() in ('内射', 'C_深度', 'C_重度')
+            ))
+            if kept_ft:
+                clean_just_ft[name] = kept_ft
+    mech['just_first_triggered'] = clean_just_ft
     raw_streak = raw_mech.get('c_streak') if isinstance(raw_mech.get('c_streak'), dict) else {}
     for name in HEROINES:
         st = raw_streak.get(name)
@@ -4893,13 +4906,8 @@ def _runtime_sig(data_dict):
     return _sha256_bytes(_json_bytes(subset))
 
 
-def load_bundle(root, files=None, *, sync_txt_drift=False):
-    """Load (state, memory_store, recent) from independently versioned JSON files.
-
-    Legacy TXT reverse-parsing and v1/v2 save migration have been removed in Schema v3.
-    The `sync_txt_drift` keyword is retained as a no-op signature parameter during phased transition.
-    """
-    _ = sync_txt_drift
+def load_bundle(root, files=None):
+    """Load (state, memory_store, recent) from independently versioned JSON files."""
     root = Path(root)
 
     def _read_bytes(rel):

@@ -400,14 +400,16 @@ class NpcMindHistoryTests(unittest.TestCase):
         self.assertNotIn('接触', (st['npc_mind'][SU].get('relations') or {}).get('pending') or {})
         self.assertEqual(st['npc_mind'][SU]['resentment'], 28)
 
-    def test_04_v1_does_not_touch_new_fields(self):
+    def test_04_legacy_v1_save_auto_upgrades_to_v2_and_tracks_hist(self):
         st = self._state(policy='v1')
+        st = save_store.normalize_state(st)
+        self.assertEqual(st['mechanics']['settlement_policy'], 'v2')
         sp.advance_npc_mind(st, active_cast=[SU], action_category='C', engine=ic,
                             aff_deltas={SU: -5}, source_round=7,
                             events={'affection_events': {SU: [ic._event_tag('AFFECTION_01')]},
                                     'shame_events': {}, 'ds_events': {}})
-        self.assertEqual(st['npc_mind'][SU]['aff_hist'], [])
-        self.assertEqual(st['npc_mind'][SU]['recover_left'], 0)
+        self.assertEqual(st['npc_mind'][SU]['recover_left'], 2)
+        self.assertEqual(st['npc_mind'][SU]['aff_hist'][-1]['delta'], -5)
 
 
 class RenameAndSchemaTests(unittest.TestCase):

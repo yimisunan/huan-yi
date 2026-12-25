@@ -259,6 +259,8 @@ def append_beat(
     wager_verdict: dict | None = None,
     wager_stakes: dict | None = None,
     operation: dict | None = None,
+    director_roll: dict | None = None,
+    delivered_echo_ids: list[str] | None = None,
 ) -> tuple[dict, dict]:
     """Append one Stage-1-only beat to the durable cluster buffer (idempotent by request_id)."""
     cl = load_cluster(root, save_epoch=save_epoch)
@@ -295,6 +297,8 @@ def append_beat(
         'interrupted': bool(interrupted),
         'wager_verdict': copy.deepcopy(wager_verdict) if isinstance(wager_verdict, dict) else None,
         'wager_stakes': copy.deepcopy(wager_stakes) if isinstance(wager_stakes, dict) else None,
+        **({'director_roll': copy.deepcopy(director_roll)} if isinstance(director_roll, dict) else {}),
+        **({'delivered_echo_ids': [str(x).strip() for x in delivered_echo_ids if str(x).strip()]} if delivered_echo_ids else {}),
         'revealed': 1 if total_msgs > 0 else 0,
         'completed': total_msgs == 0,
         'cluster_buffered': True,
@@ -493,6 +497,47 @@ def build_pending_transcript_for_zone2(cluster: dict, max_chars: int = 4800) -> 
     return kept_rev
 
 
+def collect_cluster_director_meta(cluster: dict | None) -> dict:
+    """Aggregate real triggered director rolls & delivered milestone echoes across unsealed cluster beats."""
+    beats = (cluster.get('beats') if isinstance(cluster, dict) else None) or []
+    rolls: list[dict] = []
+    event_ids: list[str] = []
+    channels: list[str] = []
+    motifs: list[str] = []
+    delivered_echo_ids: list[str] = []
+    heroine_beat_fired = False
+    for b in beats:
+        if not isinstance(b, dict):
+            continue
+        dr = b.get('director_roll')
+        if isinstance(dr, dict) and dr.get('triggered'):
+            rolls.append(copy.deepcopy(dr))
+            eid = str(dr.get('event_id') or '').strip()
+            if eid and eid not in event_ids:
+                event_ids.append(eid)
+            ch = str(dr.get('channel_hint') or dr.get('channel') or '').strip()
+            if ch and ch not in channels:
+                channels.append(ch)
+            mt = str(dr.get('motif') or '').strip()
+            if mt and mt not in motifs:
+                motifs.append(mt)
+            if dr.get('category') in ('erotic_accident', 'sensual_hook') or dr.get('sub_mode') == 'heroine_spark':
+                heroine_beat_fired = True
+        for ech_id in (b.get('delivered_echo_ids') or ()):
+            s_id = str(ech_id or '').strip()
+            if s_id and s_id not in delivered_echo_ids:
+                delivered_echo_ids.append(s_id)
+    return {
+        'beat_count': len(beats),
+        'director_rolls': rolls,
+        'event_ids': event_ids,
+        'channels': channels,
+        'motifs': motifs,
+        'heroine_beat_fired': heroine_beat_fired,
+        'delivered_echo_ids': delivered_echo_ids,
+    }
+
+
 def build_batch_stage2_bundle(cluster: dict) -> dict:
     """Merge 1..N unsealed cluster beats into one coherent Stage 2 settlement bundle."""
     beats = cluster.get('beats') if isinstance(cluster.get('beats'), list) else []
@@ -605,6 +650,7 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
     if voice_scripts_entries:
         checkpoint['voice_scripts'] = {'scripts': voice_scripts_entries}
 
+    dir_meta = collect_cluster_director_meta(cluster)
     return {
         'beat_count': len(beats),
         'combined_input': combined_input,
@@ -616,6 +662,8 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
         'checkpoint': checkpoint,
         'wager_verdicts': wager_verdicts,
         'wager_stakes_list': wager_stakes_list,
+        'director_rolls': dir_meta['director_rolls'],
+        'delivered_echo_ids': dir_meta['delivered_echo_ids'],
     }
 
 

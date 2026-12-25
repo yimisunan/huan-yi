@@ -388,11 +388,11 @@ class P0Zone2FourQuadrantsTests(unittest.TestCase):
 class P0WhitelistBudgetAndP1FactsTests(_IsolatedSaveTestCase):
     """P0-4 + P1-1 + P2-3: v2 白名单、预算过滤顺序、AFFECTION_13/12 解死、苏婉青自然交底与场次簇扩容。"""
 
-    def test_01_v2_event_catalog_omits_affection_07_while_v1_keeps_it(self):
-        cat_v2 = sc.compile_event_catalog(ROOT, settlement_policy='v2')
-        cat_v1 = sc.compile_event_catalog(ROOT, settlement_policy='v1')
-        self.assertNotIn('暴跌回升_恢复中', cat_v2['affection_events'])
-        self.assertIn('暴跌回升_恢复中', cat_v1['affection_events'])
+    def test_01_unified_event_catalog_omits_engine_derived_affection_07(self):
+        cat_default = sc.compile_event_catalog(ROOT)
+        cat_compat = sc.compile_event_catalog(ROOT, settlement_policy='v1')
+        self.assertNotIn('暴跌回升_恢复中', cat_default['affection_events'])
+        self.assertEqual(cat_default, cat_compat)
 
     def test_02_resolution_v2_strips_derived_and_consent_before_budget_trim(self):
         self._init_save(lambda st, _: (

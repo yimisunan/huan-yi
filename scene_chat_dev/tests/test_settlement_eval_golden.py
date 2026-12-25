@@ -79,10 +79,10 @@ class SettlementGoldenTests(unittest.TestCase):
                       if t.startswith('C烈度_')]
             self.assertEqual(c['expect']['intensity'], c_tags[0] if c_tags else '', c['id'])
 
-    def test_06_v1_replay_diverges_from_v2_golden(self):
-        diff = sum(1 for c in self.cases
-                   if rs.replay_case(c, 'v1')['delta'] != c['expect']['delta'])
-        self.assertGreaterEqual(diff, 1, '黄金集应能区分 v1 与 v2 的 delta')
+    def test_06_default_replay_uses_unified_v2_policy(self):
+        for c in self.cases[:5]:
+            r = rs.replay_case(c)
+            self.assertEqual(r['delta'], c['expect']['delta'], c['id'])
 
 
 if __name__ == '__main__':

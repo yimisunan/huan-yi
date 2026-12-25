@@ -148,7 +148,7 @@ class SaveV3SchemaTests(unittest.TestCase):
             # Tamper with one-way rendered .txt; load_bundle MUST ignore it and read pure JSON truth
             txt_p = d / save_store.RENDERED_MEMORY_PATH
             txt_p.write_text(txt_p.read_text(encoding='utf-8').replace('积分 88', '积分 99999'), encoding='utf-8')
-            loaded_st, loaded_ms, _ = save_store.load_bundle(d, sync_txt_drift=True)
+            loaded_st, loaded_ms, _ = save_store.load_bundle(d)
             self.assertEqual(loaded_st['panels']['系统宿主']['积分'], 88)
             self.assertEqual(loaded_ms['version'], 3)
 

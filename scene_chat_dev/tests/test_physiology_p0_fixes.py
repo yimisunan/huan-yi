@@ -28,38 +28,35 @@ class PhysiologyP0FixesTests(unittest.TestCase):
         td2, root2, st2, ly2 = self._make_stage()
         old_base, old_mem = ic.BASE_DIR, ic.MEMORY_FILE
         try:
-            # Baseline: biz=0, C烈度_重度 on aff=50, shame=80 -> raw drop -10
-            # 固定 v1：本测试验证 host_biz 读取来源；v2 的单轮上限 6 会把 C重 的减免差异抹平。
-            st1['mechanics']['settlement_policy'] = 'v1'
+            # Baseline under unified v2: biz=0, C烈度_深度 on aff=50, shame=80 -> raw drop -6
             st1['panels']['系统宿主']['商业嗅觉'] = 0
             st1['panels']['沈知韫'].update({'好感': 50, '羞耻': 80, '堕落': 0, '被动': 0})
             save_store.save_bundle(root1, st1, ly1)
             ic.BASE_DIR = str(root1)
             ic.MEMORY_FILE = str(root1 / '存档' / '全局记忆库.txt')
             ic.apply_story_events(
-                {'shame_events': {'沈知韫': ['C烈度_重度']}, 'depravity_events': {}, 'ds_events': {}, 'affection_events': {}, 'host_events': []},
+                {'shame_events': {'沈知韫': ['C烈度_深度']}, 'depravity_events': {}, 'ds_events': {}, 'affection_events': {}, 'host_events': []},
                 None, 1, active_cast=['沈知韫'], defer_task=True,
             )
             st1_after, _, _ = save_store.load_bundle(root1)
             aff_biz0 = st1_after['panels']['沈知韫']['好感']
 
-            # With biz=100 (继承者威压 -25%), drop should be strictly lighter (-10 -> -8)
-            st2['mechanics']['settlement_policy'] = 'v1'
+            # With biz=100 (继承者威压 -25%), drop should be strictly lighter (-6 -> -4)
             st2['panels']['系统宿主']['商业嗅觉'] = 100
             st2['panels']['沈知韫'].update({'好感': 50, '羞耻': 80, '堕落': 0, '被动': 0})
             save_store.save_bundle(root2, st2, ly2)
             ic.BASE_DIR = str(root2)
             ic.MEMORY_FILE = str(root2 / '存档' / '全局记忆库.txt')
             res2 = ic.apply_story_events(
-                {'shame_events': {'沈知韫': ['C烈度_重度']}, 'depravity_events': {}, 'ds_events': {}, 'affection_events': {}, 'host_events': []},
+                {'shame_events': {'沈知韫': ['C烈度_深度']}, 'depravity_events': {}, 'ds_events': {}, 'affection_events': {}, 'host_events': []},
                 None, 1, active_cast=['沈知韫'], defer_task=True,
             )
             st2_after, _, _ = save_store.load_bundle(root2)
             aff_biz100 = st2_after['panels']['沈知韫']['好感']
 
             self.assertGreater(aff_biz100, aff_biz0, 'biz=100 must reduce C-tier violation affection drop')
-            self.assertEqual(aff_biz0, 40)
-            self.assertEqual(aff_biz100, 42)
+            self.assertEqual(aff_biz0, 44)
+            self.assertEqual(aff_biz100, 46)
             self.assertTrue(any('继承者威压' in str(n.get('text', '')) for n in (res2.get('calc_notes') or [])))
         finally:
             ic.BASE_DIR, ic.MEMORY_FILE = old_base, old_mem

@@ -2628,10 +2628,15 @@ class StoryService:
             memory = (files[rr.FILES[0]] or b'').decode('utf-8')
             engine = rr._engine(self.root, self.root)
             points = engine._read_attr_value(memory, '系统宿主', '积分')
-            shop_state = sp.parse_shop_echo_block(memory)
             catalog = sp.load_shop_catalog(self.root, optional=True)
             st, _, _ = save_store.load_bundle(self.root, files)
-            dyn_items = list((st.get('shop') or {}).get('dynamic_catalog') or [])
+            _shop_j = st.get('shop') if isinstance(st.get('shop'), dict) else {}
+            shop_state = {
+                'redeemed': copy.deepcopy(_shop_j.get('redeemed') or {}),
+                'recent': list(_shop_j.get('recent') or []),
+                'echoes': copy.deepcopy(_shop_j.get('echoes') or []),
+            }
+            dyn_items = list(_shop_j.get('dynamic_catalog') or [])
             um = sp.read_shop_unlock_metrics_full(engine, memory)
             host_biz = um['host_biz']
             heroine_affs = um['heroine_affs']
@@ -4222,6 +4227,8 @@ class StoryService:
             cluster_seal_meta={
                 'interrupted_by_player': True,
                 'cluster_batch': {'interrupted_cut': len(fg_msgs)},
+                **({'director_roll': copy.deepcopy(context['director_roll'])} if isinstance(context.get('director_roll'), dict) else {}),
+                **({'delivered_echo_ids': list(context['delivered_echo_ids'])} if context.get('delivered_echo_ids') else {}),
                 **({'wager_stakes': orig_wager_stakes} if isinstance(orig_wager_stakes, dict) and orig_wager_stakes else {}),
                 **({'wager_verdict': orig_wager_verdict} if isinstance(orig_wager_verdict, dict) and orig_wager_verdict else {}),
                 **({'wager_verdicts': orig_wager_verdicts} if isinstance(orig_wager_verdicts, list) and orig_wager_verdicts else {}),
@@ -4389,6 +4396,8 @@ class StoryService:
                 wager_verdict=job.get('wager_verdict'),
                 wager_stakes=job.get('wager_stakes'),
                 operation=job.get('operation'),
+                director_roll=context.get('director_roll'),
+                delivered_echo_ids=context.get('delivered_echo_ids'),
             )
             if interrupted_flag:
                 new_cl, beat, _ = scluster.update_beat_playback(
@@ -4499,6 +4508,8 @@ class StoryService:
                 'provisional_vigor_used': bundle['total_provisional_vigor'],
                 'cluster_batch': bundle['checkpoint']['cluster_batch'],
                 'cluster_seal_playback': last_beat_pb,
+                'director_rolls': copy.deepcopy(bundle.get('director_rolls') or []),
+                'delivered_echo_ids': list(bundle.get('delivered_echo_ids') or []),
                 'wager_stakes': seal_stakes,
                 **({'wager_verdicts': copy.deepcopy(bundle['wager_verdicts'])} if bundle.get('wager_verdicts') else {}),
             }
@@ -4909,6 +4920,9 @@ class StoryService:
                 'provisional_stamina_used': orig_prov_stamina,
                 'provisional_vigor_used': orig_prov_vigor,
             } if orig_cluster_seal else {}),
+            **({'director_roll': copy.deepcopy(orig_audit['director_roll'])} if isinstance(orig_audit.get('director_roll'), dict) else {}),
+            **({'director_rolls': copy.deepcopy(orig_audit['cluster_director_rolls'])} if isinstance(orig_audit.get('cluster_director_rolls'), list) else {}),
+            **({'delivered_echo_ids': list(orig_audit['delivered_echo_ids'])} if orig_audit.get('delivered_echo_ids') else {}),
             **({'wager_stakes': orig_wager_stakes} if isinstance(orig_wager_stakes, dict) and orig_wager_stakes else {}),
             **({'wager_verdict': orig_wager_verdict} if isinstance(orig_wager_verdict, dict) and orig_wager_verdict else {}),
             **({'wager_verdicts': orig_wager_verdicts} if isinstance(orig_wager_verdicts, list) and orig_wager_verdicts else {}),

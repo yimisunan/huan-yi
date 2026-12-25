@@ -1265,7 +1265,16 @@ def view(store, files=None):
                    'item_budget_next': sp.item_budget_next(budget_level_now),
                    'item_budget_milestones': sp.item_budget_milestones(budget_level_now)} if runtime is not None else None
     intel_cat = sp.load_intel_catalog(store.root, optional=True)
-    intel_state = sp.parse_intel_block(memory)
+    _intel_json = bundle_state.get('intel') if isinstance(bundle_state.get('intel'), dict) else {}
+    intel_state = {
+        'held': list(_intel_json.get('held') or []),
+        'consumed': list(_intel_json.get('consumed') or []),
+        'su_ab_contacts': int(_intel_json.get('su_ab_contacts') or 0),
+        'leverage_armed': str(_intel_json.get('leverage_armed') or ''),
+        'leverage_charges': int(_intel_json.get('leverage_charges') or 0),
+        'pr_suppress_day': int(_intel_json.get('pr_suppress_day') or 0),
+        'leverage_refill_day': int(_intel_json.get('leverage_refill_day') or 0),
+    }
     interaction_meta = data.get('interaction')
     if not isinstance(interaction_meta, dict):
         rt_meta = bundle_state.get('runtime') or {}
@@ -1609,7 +1618,11 @@ def view(store, files=None):
                 'catalog': sp.intel_view(bundle_state,intel_cat.get('items', [])),
             },
             'tasks': engine._parse_task_block(memory),
-            'shop_state': sp.parse_shop_echo_block(memory),
+            'shop_state': {
+                'redeemed': copy.deepcopy(((bundle_state.get('shop') or {}).get('redeemed')) or {}),
+                'recent': list(((bundle_state.get('shop') or {}).get('recent')) or []),
+                'echoes': copy.deepcopy(((bundle_state.get('shop') or {}).get('echoes')) or []),
+            },
             'economy': {
                 'abyss_temper': save_store.normalize_abyss_temper(mech.get('abyss_temper')),
                 'abyss_temper_costs': dict(sp.ABYSS_TEMPER_COSTS),
@@ -2369,7 +2382,7 @@ def settle(store, body, files, sequence, request_id):
         # Keep P3 save_state.json / memory_store.json runtime & hashes synced atomically.
         # For non-charged pure chat without state mutation, keep legacy .txt byte-identical.
         mutated_world = bool(charged or op or cost.get('status') == 'active')
-        st_bundle, layers_bundle, _ = save_store.load_bundle(stage, after, sync_txt_drift=bool(op and not charged))
+        st_bundle, layers_bundle, _ = save_store.load_bundle(stage, after)
         st_bundle['runtime']['last_sequence'] = sequence
         if modern:
             st_bundle['runtime']['last_segment_id'] = request_id
@@ -3013,7 +3026,7 @@ def _delivery_scope(state, memory, text):
           (intl.get('afterglow_window') or {}).get(w)) for w in room]]))
 
 
-def packet(story, prepared, key, text, command=None, previous_error='', selected=None, reservation=None, *, lazy_live_txt=False):
+def packet(story, prepared, key, text, command=None, previous_error='', selected=None, reservation=None, *, lazy_live_txt=False, cluster_seal_meta=None, cluster_director_meta=None):
     """Deterministic source extracts, scoped knowledge and original accepted messages."""
     files = {n: v.encode('utf-8') if v is not None else None for n, v in prepared['snapshot'].items()}
     state = view(story.store, files)
@@ -3176,8 +3189,27 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
     else:
         projection=memory_context(story.root,memory,text,runtime,cast=effective['cast'],location=effective['location'])
     is_action_turn = (not charged or preview_cost.get('kind') == 'action')
-    pending_echoes = sp.parse_shop_echo_block(memory)['echoes'] if is_action_turn else []
-    delivered_echo_ids = [e['id'] for e in pending_echoes]
+    is_seal_or_interrupt_settle = bool(
+        isinstance(cluster_seal_meta, dict)
+        and (cluster_seal_meta.get('cluster_seal') or cluster_seal_meta.get('interrupted_by_player'))
+    )
+    _cl_dir_meta = cluster_director_meta if isinstance(cluster_director_meta, dict) else {}
+    _cl_seen_echo_ids = {str(x).strip() for x in (_cl_dir_meta.get('delivered_echo_ids') or ()) if str(x).strip()}
+    _raw_shop_echoes = list(((bundle_state.get('shop') or {}).get('echoes') or []))
+    if is_seal_or_interrupt_settle:
+        pending_echoes = []
+        delivered_echo_ids = list(dict.fromkeys(
+            str(x).strip() for x in (cluster_seal_meta.get('delivered_echo_ids') or ()) if str(x).strip()
+        ))
+    elif is_action_turn:
+        pending_echoes = [
+            e for e in _raw_shop_echoes
+            if isinstance(e, dict) and str(e.get('id') or '').strip() not in _cl_seen_echo_ids
+        ]
+        delivered_echo_ids = [e['id'] for e in pending_echoes if e.get('id')]
+    else:
+        pending_echoes = []
+        delivered_echo_ids = []
     prior_roll = None
     try:
         ctx_blob = story._blob(key, '.context.json')
@@ -3187,25 +3219,44 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
                 prior_roll = old_ctx['director_roll']
     except Exception:
         prior_roll = None
+    cluster_director_rolls = []
+    _dstate_json = bundle_state.get('director') if isinstance(bundle_state.get('director'), dict) else sp.parse_director_block(memory)
     if prior_roll is not None:
         director_roll = prior_roll
+        if is_seal_or_interrupt_settle and isinstance(cluster_seal_meta.get('director_rolls'), list):
+            cluster_director_rolls = [copy.deepcopy(r) for r in cluster_seal_meta['director_rolls'] if isinstance(r, dict) and r.get('triggered')]
+    elif is_seal_or_interrupt_settle:
+        _seal_rolls = [copy.deepcopy(r) for r in (cluster_seal_meta.get('director_rolls') or ()) if isinstance(r, dict) and r.get('triggered')]
+        _seal_steps = max(1, int(cluster_seal_meta.get('cluster_beat_count') or ((cluster_seal_meta.get('cluster_batch') or {}).get('beat_count')) or 1))
+        _st_cnt_seal = (int(_dstate_json.get('scene_turns') or 0) + _seal_steps) if _dstate_json.get('scene_location') == effective['location'] else _seal_steps
+        if _seal_rolls:
+            cluster_director_rolls = _seal_rolls
+            director_roll = copy.deepcopy(_seal_rolls[-1])
+        elif isinstance(cluster_seal_meta.get('director_roll'), dict) and cluster_seal_meta['director_roll'].get('triggered'):
+            director_roll = copy.deepcopy(cluster_seal_meta['director_roll'])
+        else:
+            director_roll = {'triggered': False, 'probability': 0.0, 'scene_turns_in_place': _st_cnt_seal}
     elif is_action_turn:
         _arr_landed_now = [
             e for e in (save_store.normalize_arrivals_state((effective or {}).get('arrivals'))['landed'])
             if int(e.get('action_index') or 0) == max(0, int((runtime or {}).get('action_index') or 0))
         ]
         if _arr_landed_now:
-            dstate_l = sp.parse_director_block(memory)
-            _st_cnt_l = (dstate_l['scene_turns'] + 1) if dstate_l['scene_location'] == effective['location'] else 1
+            _st_cnt_l = (int(_dstate_json.get('scene_turns') or 0) + 1) if _dstate_json.get('scene_location') == effective['location'] else 1
             director_roll = {'triggered': False, 'probability': 0.0, 'scene_turns_in_place': _st_cnt_l}
         else:
+            _dir_roll_state = {
+                **effective,
+                'director': copy.deepcopy(bundle_state.get('director') or save_store.default_director()),
+                'counters': copy.deepcopy(bundle_state.get('counters') or {}),
+            }
             director_roll = sp.roll_director_beat(
-                story.root, effective, memory, runtime, state.get('weekday', ''),
+                story.root, _dir_roll_state, memory, runtime, state.get('weekday', ''),
                 pacing_mode=load_story_prefs(story.root)['director_pacing'],
+                virtual_exclude=_cl_dir_meta if _cl_dir_meta else None,
             )
     else:
-        dstate = sp.parse_director_block(memory)
-        st_cnt = (dstate['scene_turns'] + 1) if dstate['scene_location'] == effective['location'] else 1
+        st_cnt = (int(_dstate_json.get('scene_turns') or 0) + 1) if _dstate_json.get('scene_location') == effective['location'] else 1
         director_roll = {'triggered': False, 'probability': 0.0, 'scene_turns_in_place': st_cnt}
     if isinstance(director_roll, dict) and director_roll.get('triggered'):
         _dir_actors = []
@@ -3282,7 +3333,7 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
                     'memory_context':{'selected':projection['selected'],'omitted_count':projection['omitted_count'],
                         'index':projection['index'],'full_index':memory_index,'required_reads':projection['required'],'limits':limits,
                         'rule':'仅含完整源条目的预算内视图，不代表其余事实消失；旧记忆为玩家私有，不能传播NPC未知秘密。需旧事实时据精确行号补读。'}},
-                **({'milestone_echo': {'events': [{'kind': e['kind'], 'summary': e['summary']} for e in pending_echoes],
+                **({'milestone_echo': {'events': [{'kind': e['kind'], 'summary': sc._sanitize_milestone_echo_for_stage1(e.get('kind'), e.get('summary'))} for e in pending_echoes],
                     'rule': '一次性特定时刻微回响：仅允许在自然间隙或收束处用1句氛围/感官/内心轻顿带过，禁直呼任务/委托/商城/积分/系统词，禁扭转玩家意图，禁泄露给NPC。'}} if pending_echoes else {}),
                 **({'surprise_directive': sp.format_surprise_directive(director_roll)} if sp.format_surprise_directive(director_roll) else {}),
                 'accepted_history': history, 'input': text, 'selection': selected,
@@ -3353,6 +3404,7 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
             'cost_preview': preview_cost,
             'delivered_echo_ids': delivered_echo_ids,
             'director_roll': director_roll,
+            **({'cluster_director_rolls': cluster_director_rolls} if cluster_director_rolls else {}),
             **({'recent_room_continuity': recent_room_continuity} if recent_room_continuity else {}),
             'reading_policy': {'version': READING_VERSION},
             'turns': [{'kind': 'user', 'content': json.dumps(envelope, ensure_ascii=False)}]}
@@ -3491,6 +3543,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         'effective_auras': eff_auras_v2,
         'suspended_auras': eff_susp_auras_v2,
         'counters': copy.deepcopy(bundle_state.get('counters') or {}),
+        'director': copy.deepcopy(bundle_state.get('director') or save_store.default_director()),
         'remote_vitals_targets': list(scenario.get('remote_vitals_targets') or []),
         'mechanics': {k:copy.deepcopy(v) for k,v in bundle_state['mechanics'].items()
                       if k not in ('visits','passive_events','physiology_history','physiology_seed','pregnancy_latent_until','host_opportunities')},
@@ -3610,8 +3663,16 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         exclude_fingerprints=injected_memory_fps if not include_full_anchor else None,
     )
     is_action_turn = (not charged or (packet_data.get('cost_preview') or {}).get('kind') == 'action')
-    pending_echoes = list(((bundle_state.get('shop') or {}).get('echoes') or [])) if is_action_turn else []
-    breakout_hint = sc.compile_breakout_hint(memory_text) if is_action_turn else None
+    if is_action_turn:
+        _all_shop_echoes = list(((bundle_state.get('shop') or {}).get('echoes') or []))
+        if 'delivered_echo_ids' in context:
+            _ctx_echo_ids = {str(x).strip() for x in (context.get('delivered_echo_ids') or ()) if str(x).strip()}
+            pending_echoes = [e for e in _all_shop_echoes if isinstance(e, dict) and str(e.get('id') or '').strip() in _ctx_echo_ids]
+        else:
+            pending_echoes = _all_shop_echoes
+    else:
+        pending_echoes = []
+    breakout_hint = sc.compile_breakout_hint(memory_text, state=effective_state) if is_action_turn else None
     intel_catalog = sp.load_intel_catalog(story.root, optional=True)
     stage1_supplements = () if protocol_mode == 'dual_stream_v2' else supplements
     persona_correction = ''
@@ -4348,7 +4409,7 @@ def save_stage1_checkpoint(story, key, job, context, checkpoint):
         beat_mult_cp = max(1, int(cb_raw or 1)) if is_cluster_cp else 1
         max_player_dlg = sc.max_player_dialogue_for_style(protagonist_style) * beat_mult_cp
         bundle_state, _, _ = save_store.load_bundle(story.root, files)
-        held_intel_ids = list((sp.parse_intel_block(mem_text) or {}).get('held') or ())
+        held_intel_ids = list(((bundle_state.get('intel') or {}).get('held')) or ())
         secrets_unlocked = list(dict.fromkeys([
             *_effective_guardrail_secrets(bundle_state, checkpoint.get('settlement'), context),
             *held_intel_ids,
@@ -5086,6 +5147,8 @@ def assemble(story, key, job, result, context, audit):
         accepted_audit['delivered_echo_ids'] = list(context['delivered_echo_ids'])
     if isinstance(context.get('director_roll'), dict):
         accepted_audit['director_roll'] = copy.deepcopy(context['director_roll'])
+    if isinstance(context.get('cluster_director_rolls'), list) and context['cluster_director_rolls']:
+        accepted_audit['cluster_director_rolls'] = copy.deepcopy(context['cluster_director_rolls'])
     _wv_list_asm = (job.get('wager_verdicts') if isinstance(job, dict) else None)
     _wv_one_asm = (job.get('wager_verdict') if isinstance(job, dict) else None) or (
         context.get('pre_turn_verdict') if isinstance(context, dict) else None

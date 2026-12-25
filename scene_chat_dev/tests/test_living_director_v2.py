@@ -137,9 +137,9 @@ class LivingDirectorV2Tests(unittest.TestCase):
         self.assertEqual(len(clocks['CLK_SZY']['phases']), 3)
 
         beats = cat['beats']
-        self.assertEqual(len(beats), 190)
+        self.assertEqual(len(beats), 192)
         erotic_beats = [b for b in beats if b.get('category') == 'erotic_accident']
-        self.assertEqual(len(erotic_beats), 137)
+        self.assertEqual(len(erotic_beats), 139)
         self.assertIn('sensual_spark_matrix', cat)
         self.assertTrue(cat['sensual_spark_matrix'].get('early_actions'))
         self.assertTrue(cat['sensual_spark_matrix'].get('early_textures'))
@@ -784,10 +784,10 @@ class LivingDirectorV2Tests(unittest.TestCase):
                 self.assertIn(r.get('spark_action'), early_act_set)
                 if sample_spark_sd is None:
                     sample_spark_sd = sp.format_surprise_directive(r)
-        # Director 3.0 target: ~75% high-entropy emergent catalysts, ~25% curated preset floor
-        self.assertLess(cliche_plain / n_trials, 0.12)
-        self.assertGreater(spark_hits_early / n_trials, 0.65)
-        self.assertLess(spark_hits_early / n_trials, 0.85)
+        # Phase 3 Track 3 Option A-1 target: ~45% high-entropy emergent catalysts, ~55% curated preset beats
+        self.assertLess(cliche_plain / n_trials, 0.28)
+        self.assertGreater(spark_hits_early / n_trials, 0.35)
+        self.assertLess(spark_hits_early / n_trials, 0.55)
         self.assertIsNotNone(sample_spark_sd)
         self.assertIn('catalyst_vector', sample_spark_sd)
         self.assertIn('oblique_twist', sample_spark_sd)
