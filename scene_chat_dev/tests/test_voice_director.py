@@ -495,6 +495,34 @@ class TestVoiceDirectorAndPhase1Base(unittest.TestCase):
             import shutil
             shutil.rmtree(ws, ignore_errors=True)
 
+    def test_prewarm_infers_missing_voice_tier_from_heroine_model(self):
+        dispatched = []
+        svc = ss.StoryService.__new__(ss.StoryService)
+        svc.root = self.tmpdir
+        svc._tts_prewarmer = lambda items: dispatched.extend(items)
+        svc._stream_lock = threading.Lock()
+        svc._prewarmed_keys = set()
+        # voice_config.json omits explicit __settings__.voice_tier but heroines use drama-3
+        (self.tmpdir / 'voice_config.json').write_text(json.dumps({
+            '__settings__': {'fish_tts_model': 'drama-3'},
+            '苏婉青': {'voice': 'fish:su-id', 'tts_model': 'drama-3'},
+        }, ensure_ascii=False), encoding='utf-8')
+        msgs = [{
+            'kind': 'dialogue',
+            'speaker': '苏婉青',
+            'text': '晚饭做好了。',
+            'voice_scripts': {
+                'free': '[warm] 晚饭做好了。',
+                'drama': '[warm, teasing] <soft>晚饭</soft>做好了。',
+            },
+            'voice_director_polished': True,
+        }]
+        with patch.object(ss.ir, 'load_story_prefs', return_value={'voice_playback_enabled': True}), \
+             patch.object(ss.save_store, 'load_bundle', return_value=({'panels': {}}, None, None)):
+            svc._trigger_tts_prewarm(msgs, dedup_prefix='req-infer-tier', stage='settling')
+        self.assertEqual(len(dispatched), 1)
+        self.assertEqual(dispatched[0]['voice_script'], '[warm, teasing] <soft>晚饭</soft>做好了。')
+
 
 if __name__ == '__main__':
     unittest.main()

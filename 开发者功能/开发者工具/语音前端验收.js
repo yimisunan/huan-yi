@@ -367,9 +367,10 @@ async function run() {
     assert.equal(greetCtx.resolveGreetingStage('沈知韫', { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 0 }, '羞耻': { num: 68 }, '欲望': { num: 10 } } } } }), 's2');
     assert.equal(greetCtx.resolveGreetingStage('沈知韫', { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 20 }, '羞耻': { num: 82 }, '欲望': { num: 10 } } } } }), 's2');
     assert.equal(greetCtx.resolveGreetingStage('沈知韫', { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 0 }, '羞耻': { num: 82 }, '欲望': { num: 35 } } } } }), 's2');
-    // s3 when depravity >= 35 or shame < 45
+    // s3 when depravity >= 30 or (depravity >= 25 && shame < 45)
     assert.equal(greetCtx.resolveGreetingStage('沈知韫', { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 35 }, '羞耻': { num: 70 }, '欲望': { num: 10 } } } } }), 's3');
-    assert.equal(greetCtx.resolveGreetingStage('沈知韫', { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 10 }, '羞耻': { num: 40 }, '欲望': { num: 10 } } } } }), 's3');
+    assert.equal(greetCtx.resolveGreetingStage('沈知韫', { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 26 }, '羞耻': { num: 40 }, '欲望': { num: 10 } } } } }), 's3');
+    assert.equal(greetCtx.resolveGreetingStage('沈知韫', { panels: { '沈知韫': { stats: { '好感': { num: 83 }, '堕落': { num: 10 }, '羞耻': { num: 40 }, '欲望': { num: 10 } } } } }), 's2');
     // s3 empty falls back to s2
     const fbClip = greetCtx.pickGreetingClip('沈知韫', {
         world: { panels: { '沈知韫': { stats: { '好感': { num: 85 }, '堕落': { num: 40 }, '羞耻': { num: 40 } } } }, progression: { runtime: { clock: { time: '14:00' } } } },
@@ -410,6 +411,10 @@ async function run() {
     class MockSourceBuffer {
         constructor() { this.updating = false; this.listeners = {}; }
         addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+        removeEventListener(ev, fn) {
+            if (!this.listeners[ev]) return;
+            this.listeners[ev] = this.listeners[ev].filter(f => f !== fn);
+        }
         appendBuffer() { setImmediate(() => (this.listeners.updateend || []).forEach(f => f())); }
     }
     class MockMediaSource {
@@ -456,7 +461,138 @@ async function run() {
     const sTo = await streamToCtx.VoiceClient.requestStream({ text: '超时测试' }, { channel: 'live', timeoutMs: 20 });
     const errTo = await sTo.done.catch(e => e);
     assert.equal(errTo.name, 'TimeoutError', 'requestStream timeout must throw TimeoutError, not AbortError');
+    assert.equal(errTo.timeoutStage, 'ttfb', 'first-byte stall should classify as ttfb timeout');
     sTo.dispose();
+
+    // Voice pipeline hardening checks: free role fallback in buildPayload, LRU touch, MSE onComplete cache backfill, MSE->Blob same-stream fallback, and diagnostics redaction
+    const freeFallbackPayload = csrfCtx.client.buildPayload('动作句', { voice: 'fish:narr1' }, { fish_tts_model: 'drama-3' }, '', '动作');
+    assert.equal(freeFallbackPayload.tts_model, 's3-pro-free', 'Free default role 动作 must never inherit paid drama-3 fallback');
+    await csrfCtx.client.prefetchBatch([{ text: '对齐预热', speaker: '动作', voice: 'fish:narr1', tts_model: 's3-pro-free', temperature: 0.64 }]);
+    const pfFull = JSON.parse(sentHeaders.filter(r => r.url === '/api/tts/prefetch').pop().body).items[0];
+    assert.equal(pfFull.voice, 'fish:narr1');
+    assert.equal(pfFull.tts_model, 's3-pro-free');
+    assert.equal(pfFull.temperature, 0.64);
+
+    // LRU touch preserves recently replayed entry
+    const lruStore = new client.AudioUrlStore(2, 100);
+    const u1 = lruStore.add(new Blob(['aa']));
+    const u2 = lruStore.add(new Blob(['bb']));
+    lruStore.touch(u1);
+    const u3 = lruStore.add(new Blob(['cc']));
+    assert.equal(lruStore.has(u1), true, 'Touched u1 should stay in LRU cache');
+    assert.equal(lruStore.has(u2), false, 'Untouched u2 should be evicted first');
+    assert.equal(lruStore.has(u3), true);
+    lruStore.clear();
+
+    // MSE stream completes -> backfills Blob via onComplete; MSE append error -> drains SAME stream to onFallbackBlob with 1 fetch
+    function makeChunkReader(chunks) {
+        let idx = 0;
+        return {
+            async read() {
+                if (idx >= chunks.length) return { done: true, value: undefined };
+                return { done: false, value: new Uint8Array(Buffer.from(chunks[idx++])) };
+            },
+            cancel: async () => {},
+            releaseLock() {}
+        };
+    }
+    let okBackfillBlob = null;
+    const streamOkCtx = vm.createContext({
+        console, setTimeout, clearTimeout, AbortController, DOMException, Blob, Uint8Array,
+        MediaSource: MockMediaSource,
+        URL: { createObjectURL: () => 'blob:stream-ok', revokeObjectURL: () => {} },
+        fetch: async () => ({
+            ok: true, status: 200,
+            headers: { get: k => (String(k).toLowerCase() === 'content-type' ? 'audio/mpeg' : (k === 'X-TTS-Cache' ? 'inflight_stream' : (k === 'X-TTS-Key' ? 'abcdef123456' : ''))) },
+            body: { getReader: () => makeChunkReader(['ID3-', 'AUDIO']) }
+        }),
+        globalThis: null,
+    });
+    streamOkCtx.globalThis = streamOkCtx;
+    vm.runInContext(clientSource, streamOkCtx);
+    const sOk = await streamOkCtx.VoiceClient.requestStream({ text: '回填测试', speaker: '旁白' }, {
+        channel: 'live',
+        onComplete: b => { okBackfillBlob = b; }
+    });
+    await sOk.done;
+    assert.ok(okBackfillBlob && okBackfillBlob.size === 9, 'Completed MSE stream must backfill full Blob for instant replay');
+    const okDiag = streamOkCtx.VoiceClient.getDiagnostics(4)[0];
+    assert.equal(okDiag.cache_hit, 'inflight_stream');
+    assert.equal(okDiag.server_key_prefix, 'abcdef123456');
+    sOk.dispose();
+
+    class FailingSourceBuffer extends MockSourceBuffer {
+        appendBuffer() { setImmediate(() => (this.listeners.error || []).forEach(f => f())); }
+    }
+    class FailingMediaSource extends MockMediaSource {
+        addSourceBuffer() { return new FailingSourceBuffer(); }
+    }
+    let fbFetchCount = 0;
+    let fbReceivedBlob = null;
+    const streamFbCtx = vm.createContext({
+        console, setTimeout, clearTimeout, AbortController, DOMException, Blob, Uint8Array,
+        MediaSource: FailingMediaSource,
+        URL: { createObjectURL: () => 'blob:stream-fb', revokeObjectURL: () => {} },
+        fetch: async () => {
+            fbFetchCount += 1;
+            return {
+                ok: true, status: 200,
+                headers: { get: k => (String(k).toLowerCase() === 'content-type' ? 'audio/mpeg' : '') },
+                body: { getReader: () => makeChunkReader(['ID3-A', 'ID3-B']) }
+            };
+        },
+        globalThis: null,
+    });
+    streamFbCtx.globalThis = streamFbCtx;
+    vm.runInContext(clientSource, streamFbCtx);
+    const sFb = await streamFbCtx.VoiceClient.requestStream({ text: '降级测试', speaker: '沈知韫', tts_model: 'drama-3' }, {
+        channel: 'live',
+        onFallbackBlob: async b => { fbReceivedBlob = b; }
+    });
+    await sFb.done;
+    assert.equal(fbFetchCount, 1, 'MSE decode error must drain SAME stream without issuing a second paid HTTP request');
+    assert.ok(fbReceivedBlob && fbReceivedBlob.size === 10, 'Fallback blob must contain full drained audio');
+    assert.equal(streamFbCtx.VoiceClient.getDiagnostics(2)[0].mode, 'mse_fallback_blob');
+    sFb.dispose();
+
+    // Diagnostics redacts credentials
+    streamOkCtx.VoiceClient.recordDiag({ channel: 'live', detail: 'Authorization: Bearer sk-secret-abcdef123456 failed' });
+    assert.doesNotMatch(streamOkCtx.VoiceClient.getDiagnostics(1)[0].detail, /sk-secret-abcdef123456/);
+    assert.match(streamOkCtx.VoiceClient.getDiagnostics(1)[0].detail, /\[REDACTED\]/);
+
+    // Verify story_client per-line deferral (prevents paid double-billing on settling+voice_director_pending while letting free narration play immediately) & free gain helper
+    const deferCtx = vm.createContext({
+        VOICED_SPEAKERS: new Set(['沈知韫', '苏婉青', '徐念薇']),
+        FREE_DEFAULT_VOICE_ROLES: new Set(['旁白', '动作', '徐志北', '徐志北·心声']),
+        activeVoiceTier: 'drama',
+        voiceConfigCache: {
+            __settings__: { voice_tier: 'drama', fish_tts_model: 'drama-3', action_voice_mode: 'separate', action_voice_scope: 'all' },
+            旁白: { voice: 'fish:narr1', tts_model: 's3-pro-free', volume: 0 },
+            动作: { voice: '', tts_model: 's3-pro-free', volume: -1.5 },
+            沈知韫: { voice: 'fish:shen1', tts_model: 'drama-3', volume: 0 },
+        },
+        getNpcThoughtAccess: () => ({ canReveal: false }),
+    });
+    vm.runInContext(allowBlock, deferCtx);
+    for (const fnName of ['resolveEffectiveVoiceScript', 'resolveVoiceModelKey', 'isPaidHeroineVoiceTier', 'isPaidVoiceModelName', 'shouldDeferPreviewLineAudio', 'computeClientGainForVoice', 'formatVoiceErrorStatus']) {
+        const m = storySource.match(new RegExp(`function ${fnName}\\([\\s\\S]*?\\n  \\}`));
+        assert.ok(m, `story_client.js missing ${fnName}()`);
+        vm.runInContext(m[0], deferCtx);
+    }
+    const pvStream = { stage: 'streaming', voice_director_pending: false };
+    const pvSettleVd = { stage: 'settling', voice_director_pending: true };
+    const pvSettleDone = { stage: 'settling', voice_director_pending: false };
+    assert.equal(deferCtx.shouldDeferPreviewLineAudio({ kind: 'narration', speaker: '', text: '雨停了。' }, pvStream), false, 'Free narration must NOT wait during streaming on drama tier');
+    assert.equal(deferCtx.shouldDeferPreviewLineAudio({ kind: 'action', speaker: '沈知韫', text: '她合上文件。' }, pvStream), false, 'Free action must NOT wait during streaming on drama tier');
+    assert.equal(deferCtx.shouldDeferPreviewLineAudio({ kind: 'dialogue', speaker: '沈知韫', text: '过来。' }, pvStream), true, 'Paid heroine line MUST defer during streaming');
+    assert.equal(deferCtx.shouldDeferPreviewLineAudio({ kind: 'dialogue', speaker: '沈知韫', text: '过来。' }, pvSettleVd), true, 'Unpolished heroine line MUST defer while voice_director_pending=true in settling');
+    assert.equal(deferCtx.shouldDeferPreviewLineAudio({ kind: 'dialogue', speaker: '沈知韫', text: '过来。', voice_script: '[cool] 过来。', voice_director_polished: true }, pvSettleVd), false, 'Polished heroine line may play immediately');
+    assert.equal(deferCtx.shouldDeferPreviewLineAudio({ kind: 'dialogue', speaker: '沈知韫', text: '过来。' }, pvSettleDone), false);
+    assert.ok(deferCtx.computeClientGainForVoice('动作', { voice: 'fish:narr1', tts_model: 's3-pro-free', volume: -1.5 }, {}) < 0.9, 'Free action with -1.5dB must apply client gain');
+    assert.equal(deferCtx.computeClientGainForVoice('沈知韫', { voice: 'fish:shen1', tts_model: 'drama-3', volume: -1.5 }, {}), 1.0, 'Paid model keeps full gain (handled upstream)');
+    assert.match(deferCtx.formatVoiceErrorStatus({ status: 429, code: 'rate_limit', retryAfter: 6 }).text, /限流冷却\(6s\)/);
+    assert.match(deferCtx.formatVoiceErrorStatus({ name: 'TimeoutError', timeoutStage: 'ttfb' }).text, /首包超时/);
+    assert.match(deferCtx.formatVoiceErrorStatus({ status: 400, code: 'upstream_400' }).text, /400/);
 
     // Regression: mid-playback move_player turn uses destination location, destination cast & home outfit (not stale before_world)
     const stageMoveCtx = vm.createContext({

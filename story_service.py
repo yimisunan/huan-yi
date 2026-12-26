@@ -255,7 +255,8 @@ class StoryService:
         except (OSError, ValueError):
             voice_cfg_rev = '0'
         v_settings = voice_cfg.get('__settings__') if isinstance(voice_cfg.get('__settings__'), dict) else {}
-        voice_tier = str(v_settings.get('voice_tier') or 'free').strip().lower()
+        raw_voice_tier = str(v_settings.get('voice_tier') or '').strip().lower()
+        voice_tier = raw_voice_tier or vd.read_active_voice_profile(self.root).get('tier', 'free')
         has_paid_role_model = any(
             isinstance(voice_cfg.get(rname), dict)
             and not str(voice_cfg[rname].get('voice') or '').strip().startswith('edge:')
@@ -372,8 +373,8 @@ class StoryService:
         if candidates:
             try:
                 fn(candidates)
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f'⚠️ TTS 预热派发失败: {type(exc).__name__}: {exc}')
 
     def _clear_preview(self, key=None):
         with self._stream_lock:
@@ -3459,7 +3460,15 @@ class StoryService:
             self._stream_preview[key] = preview
         self.hub.publish('story_stream', preview)
         if clean_msgs and stage in ('streaming', 'settling'):
-            if (stage == 'streaming' and (early_ready or len(clean_msgs) < 2)) or stage1_ready:
+            if stage == 'streaming' and early_ready and len(clean_msgs) >= 2:
+                # 流式阶段仅预热已被后续标签闭合的完整句（跳过末句，避免续行改写或未闭合文本白白消耗上游配额）
+                self._trigger_tts_prewarm(
+                    clean_msgs[:-1][:5],
+                    dedup_prefix=key,
+                    stage=stage,
+                    voice_director_pending=voice_director_pending,
+                )
+            elif stage == 'settling' and stage1_ready:
                 self._trigger_tts_prewarm(
                     clean_msgs[:5],
                     dedup_prefix=key,

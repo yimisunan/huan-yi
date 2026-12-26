@@ -31,7 +31,7 @@
 
 ### 1.2 语音与配置 `/api/*` 安全边界（[`语音运行.py`](../../语音运行.py)）
 
-对非 `/api/story/*` 的语音与配置路由（`/api/fish_key`、`/api/voice_tier`、`/api/voice_routing`、`/api/voice_design`、`/api/config`、`/api/voice_repo`、`/api/tts`、`/api/voices`、`/api/edge_voices`、`/api/fish_wallet`）统一施加 `@app.before_request` 防护：
+对非 `/api/story/*` 的语音与配置路由（`/api/fish_key`、`/api/voice_tier`、`/api/voice_routing`、`/api/voice_design`、`/api/config`、`/api/voice_repo`、`/api/tts`、`/api/tts/prefetch`、`/api/tts/diagnostics`、`/api/voices`、`/api/edge_voices`、`/api/fish_wallet`）统一施加 `@app.before_request` 防护：
 
 | 检查项 | 规则 | 失败状态码 |
 |---|---|---|
@@ -98,8 +98,9 @@
 | `POST` | `/api/voice_repo` | `add_voice_repo` | `{id, name?, note?}`（须 `X-Voice-Client: 1`） | 规范化并新增收藏音色（重复返 `409`） |
 | `PATCH` | `/api/voice_repo` | `update_voice_repo` | `{id, name?, note?}`（须 `X-Voice-Client: 1`） | 更新指定收藏音色的名称与备注（未找到返 `404`） |
 | `DELETE` | `/api/voice_repo` | `delete_voice_repo` | `?id=...`（须 `X-Voice-Client: 1`） | 删除指定收藏音色 |
-| `GET`/`POST` | `/api/tts` | `tts_api` | `text`(1–12000), `voice_script?`, `voice`, `speaker?`, `emotion?`, `tts_model?`, `context_hint?`, `speed_scale?`, `expressive_boost?`, `retake?`, `raw_params?`, `stream?` | 剥离 `【】*`；`drama-3` 物理丢弃 `subtext_hint` 与 `hiding:` 拼接，仅对无标/单薄单标启用 `context_hint` 安全英文声学白名单转译（多标/饱满标直通、纯物理动作不注入）及精简高动态参数载荷（省略无用 S2 参数、默认关 `quality-guard`），非 `drama-3` 执行 `[pause]→[break]`、XML 与反义词安全中文降级；`retake: true` 绕过并原子覆写内存/磁盘 LRU（返 `X-TTS-Retake: 1`）；Singleflight + 4 并发槽 |
-| `POST` | `/api/tts/prefetch` | `tts_prefetch_api` | `{items: [{text, voice_script?, voice, speaker?, emotion?, context_hint?, speed_scale?, expressive_boost?, intimate_level?}]}`（须 `X-Voice-Client: 1`） | 批量向后预热接下来 3 句台词（与 `/api/tts` 共享同一 `_prepare_tts_job` 缓存键及付费/免费分区磁盘缓存），闲置槽位并发 2，先抢槽再入在途表（100ms 满槽静默放弃，不毒化实时播放） |
+| `GET`/`POST` | `/api/tts` | `tts_api` | `text`(1–12000), `voice_script?`, `voice`, `speaker?`, `emotion?`, `tts_model?`, `context_hint?`, `speed_scale?`, `expressive_boost?`, `retake?`, `raw_params?`, `stream?`, `cache_only?` | 剥离 `【】*`；`_FREE_FISH_MODELS` 剥离受限 `prosody.speed`/`prosody.volume`（遇上游 400 拒收 `prosody` 自动零计费剥离重试 1 次），`drama-3` 物理丢弃 `subtext_hint` 与 `hiding:` 拼接，仅对无标/单薄单标启用 `context_hint` 安全英文声学白名单转译及精简高动态参数载荷，非 `drama-3` 执行 `[pause]→[break]`、XML 与反义词安全中文降级；基于共享流式在途任务 `_InflightTtsJob` + 4 并发槽，命中后台预热在途任务直接零等待流式尾随（`X-TTS-Cache: inflight_stream`），`cache_only: true` 仅读缓存/在途（未命中返 `404 cache_miss` 不外呼）；`retake: true` 绕过并原子覆写内存/磁盘 LRU；响应附加 `X-Fish-Model`/`X-TTS-Cache`/`X-TTS-Key`/`X-TTS-Fallback`/`X-TTS-TTFB-Ms`/`X-TTS-Error-Code`/`Retry-After` |
+| `POST` | `/api/tts/prefetch` | `tts_prefetch_api` | `{items: [{text, voice_script?, voice?, speaker?, tts_model?, emotion?, context_hint?, speed_scale?, expressive_boost?, intimate_level?, ...规范化风格字段}]}`（须 `X-Voice-Client: 1`） | 批量向后预热至多 6 句台词（与 `/api/tts` 共享同一 `_prepare_tts_job` 缓存键、`_InflightTtsJob` 流式在途及付费/免费分区磁盘缓存），由固定 2 Worker 最新批次优先队列低优先级执行（实时活跃 `>=2` 或 429 冷却期自动让路并写入诊断环） |
+| `GET` | `/api/tts/diagnostics` | `tts_diagnostics_api` | `?limit=<1..64>` | 同源只读返回后端 `TTS_DIAG_RING` 最近合成/预热诊断记录（缓存命中类型、12 位键前缀、有效模型/是否回退、TTFB/总耗时、HTTP 与上游状态码、脱敏错误分类）及内存缓存/429 冷却/S3 回退态，严禁暴露任何 API Key 或 Bearer 凭据 |
 
 ### 3.2 正式互动、档案室、确定性交易、任务、流式推送与 Worker 路由（`story_service.py`）
 

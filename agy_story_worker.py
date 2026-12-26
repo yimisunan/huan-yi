@@ -2850,6 +2850,11 @@ class AgyStoryWorker:
                 def _on_thinking():
                     push_preview('thinking', [])
 
+                v_ctx_stream = material.get('voice_context') if isinstance(material.get('voice_context'), dict) else {}
+                vd_chan_stream = resolve_voice_director_channel(self.cfg)
+                vd_tier_stream = vd.normalize_tier(v_ctx_stream.get('tier'), default='free')
+                vd_intimate_stream = bool(v_ctx_stream.get('intimate_active'))
+
                 def _on_delta(acc_text: str):
                     nonlocal last_pushed_count, last_push_at
                     try:
@@ -2868,7 +2873,28 @@ class AgyStoryWorker:
                         last_pushed_count = len(parsed)
                         last_push_at = now
                         interrupt_state['last_parsed'] = list(parsed)
-                        push_preview('streaming', parsed)
+                        vd_stream_pending = bool(
+                            vd_chan_stream.get('ready')
+                            and vd.should_run_voice_director(
+                                vd_chan_stream.get('mode'),
+                                tier=vd_tier_stream,
+                                messages=parsed,
+                                intimate_active=vd_intimate_stream,
+                                desire_tiers=v_ctx_stream.get('desire_tiers') if isinstance(v_ctx_stream.get('desire_tiers'), dict) else None,
+                                depravity_tiers=v_ctx_stream.get('depravity_tiers') if isinstance(v_ctx_stream.get('depravity_tiers'), dict) else None,
+                                shame_tiers=v_ctx_stream.get('shame_tiers') if isinstance(v_ctx_stream.get('shame_tiers'), dict) else None,
+                                orgasm_tiers=v_ctx_stream.get('orgasm_tiers') if isinstance(v_ctx_stream.get('orgasm_tiers'), dict) else None,
+                                creampie_tiers=v_ctx_stream.get('creampie_tiers') if isinstance(v_ctx_stream.get('creampie_tiers'), dict) else None,
+                                body_dev_tiers=v_ctx_stream.get('body_dev_tiers') if isinstance(v_ctx_stream.get('body_dev_tiers'), dict) else None,
+                                stamina_tiers=v_ctx_stream.get('stamina_tiers') if isinstance(v_ctx_stream.get('stamina_tiers'), dict) else None,
+                                control_tiers=v_ctx_stream.get('control_tiers') if isinstance(v_ctx_stream.get('control_tiers'), dict) else None,
+                                vigilance_tiers=v_ctx_stream.get('vigilance_tiers') if isinstance(v_ctx_stream.get('vigilance_tiers'), dict) else None,
+                                item_tiers=v_ctx_stream.get('item_tiers') if isinstance(v_ctx_stream.get('item_tiers'), dict) else None,
+                                cycle_tiers=v_ctx_stream.get('cycle_tiers') if isinstance(v_ctx_stream.get('cycle_tiers'), dict) else None,
+                                hidden_tiers=v_ctx_stream.get('hidden_tiers') if isinstance(v_ctx_stream.get('hidden_tiers'), dict) else None,
+                            )
+                        )
+                        push_preview('streaming', parsed, voice_director_pending=vd_stream_pending)
 
                 push_preview('thinking', [])
                 stage1_interrupted = False

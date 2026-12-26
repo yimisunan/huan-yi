@@ -225,6 +225,7 @@
   let archiveFilterHero = 'all', archiveSelectedScenario = 'random', archiveBusy = false;
   let archiveArmKey = '', archiveArmTimer = null;
   let audioSerial = 0, audioMessage = null, audioStatus = '', isSpeaking = false;
+  let audioRetryable = false, audioWatchdogTimer = null;
   let gesture = false, configPromise = null, voiceConfigCache = null, activeVoiceTier = 'free', lastTap = 0;
   let audioAssets = { ambient: {}, greetings: {} };
   let audioAssetsLoaded = false, ambientTrackKey = '', ambientActiveIdx = 0;
@@ -1080,7 +1081,7 @@
   };
   const BRIDGE_BASE_SLOTS = ['SUMMARY', 'TRANSLATION', 'TITLE_GENERATION', 'MEMORY', 'GREP', 'ROLE_RESPONSE_PLANNER', 'CHAT'];
 
-  const urls = new VoiceClient.AudioUrlStore(8, 16 * 1024 * 1024);
+  const urls = new VoiceClient.AudioUrlStore(24, 16 * 1024 * 1024);
   const audioCache = new Map();
   const prosodyModCache = new Map();
   function rememberProsodyMod(id, mod) {
@@ -2056,12 +2057,14 @@
     return { script, polished };
   }
 
-  async function prewarmFirstLineForCurtain(msgs, reqId, firstIdx = 0, timeoutMs = 2600) {
+  async function prewarmFirstLineForCurtain(msgs, reqId, firstIdx = 0, timeoutMs = 750) {
     if (!cache.voice || !gesture || document.hidden || !Array.isArray(msgs) || !msgs[firstIdx]) return false;
     try {
       const config = await loadVoiceConfig();
       if (!config || !cache.voice || document.hidden) return false;
       const m = withContextHint(msgs[firstIdx], msgs, firstIdx);
+      const pv = streamPreview && streamPreview.request_id === reqId ? streamPreview : null;
+      if (pv && shouldDeferPreviewLineAudio(m, pv, config)) return false;
       const who = resolveVoiceSpeaker(m, config);
       if (!who) return false;
       const cfg = resolveEffectiveVoiceCfg(who, config, m);
@@ -2071,9 +2074,6 @@
       const id = 'preview:' + reqId + ':' + firstIdx;
       const prosodyMod = resolveFrozenProsodyMod(id, m, who);
       const { script: effScript, polished: effPolished } = resolveEffectiveVoiceScript(m, config);
-      if (streamPreview && streamPreview.request_id === reqId && streamPreview.voice_director_pending && m.kind === 'dialogue' && VOICED_SPEAKERS.has(m.speaker) && !effPolished) {
-        return false;
-      }
       const contextHint = effPolished ? '' : String(m.context_hint || '');
       const subtextHint = effPolished ? '' : String(m.subtext_hint || '');
       const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, m.kind === 'thought', effScript, effPolished);
@@ -2086,7 +2086,7 @@
       if (effPolished) extra.skip_auto_cue = true;
       const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
       const payload = VoiceClient.buildPayload(effScript || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
-      const blob = await VoiceClient.requestAudio(payload, { channel: 'curtain', timeoutMs, maxBytes: 16 * 1024 * 1024 }).catch(() => null);
+      const blob = await VoiceClient.requestAudio(payload, { channel: 'curtain', timeoutMs, ttfbTimeoutMs: timeoutMs, maxBytes: 16 * 1024 * 1024, kind: m.kind || '' }).catch(() => null);
       if (blob && cache.voice && !document.hidden) {
         const blobUrl = urls.add(blob);
         audioCache.set(cacheKey, blobUrl);
@@ -2099,6 +2099,30 @@
   function isPaidHeroineVoiceTier() {
     const tier = String(activeVoiceTier || 'free').trim().toLowerCase();
     return tier === 'pro' || tier === 'drama';
+  }
+  function isPaidVoiceModelName(modelName) {
+    const m = String(modelName || '').trim().toLowerCase();
+    return Boolean(m && m !== 'edge' && !m.endsWith('-free'));
+  }
+  function shouldDeferPreviewLineAudio(m, pv, config = voiceConfigCache) {
+    if (!m || !pv) return false;
+    const isStreaming = pv.stage === 'streaming';
+    const isHeroDlg = m.kind === 'dialogue' && VOICED_SPEAKERS.has(m.speaker);
+    const { polished } = resolveEffectiveVoiceScript(m, config);
+    // 1) Stage 1.5 语音导演精修进行中：仅暂缓尚未精修的三女主对白（防止双扣费），免费旁白/动作不阻塞
+    if (pv.voice_director_pending && isHeroDlg && !polished) return true;
+    // 2) Stage 1 流式阶段：仅暂缓实际走付费模型的句子，免费旁白/动作/主角即时起播
+    if (isStreaming) {
+      if (config) {
+        const who = resolveVoiceSpeaker(m, config);
+        if (!who) return false;
+        const effCfg = resolveEffectiveVoiceCfg(who, config, m);
+        if (!effCfg) return false;
+        return isPaidVoiceModelName(resolveVoiceModelKey(who, effCfg, config.__settings__ || {}));
+      }
+      return isHeroDlg && isPaidHeroineVoiceTier();
+    }
+    return false;
   }
   function armStagedReveal(pv) {
     if (!isStagedMode() || !pv || !pv.request_id) return;
@@ -2114,13 +2138,13 @@
           render();
         }
       }
-      if (isSettlingReady && pendingDeferredAudioKey && !pv.voice_director_pending && streamPreview && streamPreview.request_id === pv.request_id) {
+      if (isSettlingReady && pendingDeferredAudioKey && streamPreview && streamPreview.request_id === pv.request_id) {
         const curFocus = resolveFocalAudioIndex(streamPreview.messages, streamPreview.revealed);
         const curKey = 'preview:' + pv.request_id + ':' + curFocus;
-        if (curKey === pendingDeferredAudioKey && curFocus >= 0 && speakingMessageId !== curKey) {
-          const curMsg = streamPreview.messages[curFocus];
+        const curMsg = curFocus >= 0 ? streamPreview.messages[curFocus] : null;
+        if (curKey === pendingDeferredAudioKey && curMsg && !shouldDeferPreviewLineAudio(curMsg, streamPreview, voiceConfigCache) && speakingMessageId !== curKey) {
           pendingDeferredAudioKey = '';
-          if (curMsg && !isHiddenNpcThoughtMsg(curMsg)) {
+          if (!isHiddenNpcThoughtMsg(curMsg)) {
             void speak(withContextHint(curMsg, streamPreview.messages, curFocus), curKey);
           }
         }
@@ -2153,15 +2177,19 @@
     stagedPrewarmingReqId = pv.request_id;
     updateStageCurtain();
     void (async () => {
+      const cfgNow = await loadVoiceConfig().catch(() => voiceConfigCache);
+      if (token !== stagedPrewarmToken || !isStagedMode()) return;
       const firstIdx = firstVisibleMessageIndex(pv.messages);
       const preBaseRev = Math.min(pv.messages.length, Math.max(pv.revealed || 0, firstIdx + 1));
       const prePackedRev = isGalgameMobileActive()
         ? packGalgameRevealed(pv.messages, preBaseRev)
         : preBaseRev;
       const preTargetIdx = resolveFocalAudioIndex(pv.messages, prePackedRev);
-      const deferPaidEarly = Boolean(isEarly && (isPaidHeroineVoiceTier() || pv.voice_director_pending));
-      if (!deferPaidEarly) {
-        await prewarmFirstLineForCurtain(pv.messages, pv.request_id, preTargetIdx >= 0 ? preTargetIdx : firstIdx, isEarly ? 1400 : 2600);
+      const preTargetMsg = pv.messages[preTargetIdx >= 0 ? preTargetIdx : firstIdx] || null;
+      const deferPreTarget = shouldDeferPreviewLineAudio(preTargetMsg, pv, cfgNow);
+      if (!deferPreTarget) {
+        // 缩短拉幕前缓冲等待，未秒命中时立即掀幕交由 MSE 无缝接管后端在途流
+        await prewarmFirstLineForCurtain(pv.messages, pv.request_id, preTargetIdx >= 0 ? preTargetIdx : firstIdx, isEarly ? 550 : 750);
       }
       if (token !== stagedPrewarmToken || !isStagedMode()) return;
       if (!streamPreview || streamPreview.request_id !== pv.request_id || !active()) {
@@ -2183,15 +2211,18 @@
       const firstMsg = focusIdx >= 0 ? streamPreview.messages[focusIdx] : null;
       if (firstMsg && !isHiddenNpcThoughtMsg(firstMsg)) {
         const firstId = 'preview:' + pv.request_id + ':' + focusIdx;
-        if (deferPaidEarly) {
+        if (shouldDeferPreviewLineAudio(firstMsg, streamPreview, voiceConfigCache)) {
           pendingDeferredAudioKey = firstId;
+          audioMessage = { m: withContextHint(firstMsg, streamPreview.messages, focusIdx), id: firstId };
+          audioStatus = streamPreview.voice_director_pending ? '等待导演精修后播报…' : '等待本幕成稿后播报…';
+          controls();
         } else if (speakingMessageId !== firstId) {
           pendingDeferredAudioKey = '';
           void speak(withContextHint(firstMsg, streamPreview.messages, focusIdx), firstId);
         }
       }
-      if (!deferPaidEarly && streamPreview.messages.length > streamPreview.revealed) {
-        schedulePrefetchWindow(streamPreview.messages, 'preview:' + pv.request_id, streamPreview.revealed);
+      if (streamPreview.messages.length > streamPreview.revealed) {
+        schedulePrefetchWindow(streamPreview.messages, 'preview:' + pv.request_id, streamPreview.revealed, streamPreview);
       }
     })();
   }
@@ -4576,6 +4607,14 @@
       item.id || ('thought:' + startIdx),
       { allowNpcThought: true, fromThoughtPopover: true }
     );
+    const nextItem = thoughtPopoverQueue[startIdx + 1];
+    if (nextItem && nextItem.text && VOICED_SPEAKERS.has(nextItem.speaker)) {
+      schedulePrefetch(
+        { kind: 'thought', speaker: nextItem.speaker || '', text: nextItem.text || '' },
+        nextItem.id || ('thought:' + (startIdx + 1)),
+        { allowNpcThought: true, delayMs: 220 }
+      );
+    }
   }
 
   function openThoughtPopover(items, anchorEl) {
@@ -9403,8 +9442,9 @@
     $('hudVoiceWave').classList.toggle('is-speaking', isSpeaking && cache.voice);
 
     const needsAudioUnlock = audioStatus.includes('启用');
-    $('replayVoice').hidden = !audioMessage || !needsAudioUnlock;
-    $('replayVoice').textContent = needsAudioUnlock ? '启用语音' : '重听';
+    const canRetryAudio = Boolean(audioRetryable && !isSpeaking);
+    $('replayVoice').hidden = !audioMessage || (!needsAudioUnlock && !canRetryAudio);
+    $('replayVoice').textContent = needsAudioUnlock ? '启用语音' : (canRetryAudio ? '重试语音' : '重听');
     $('audioStatus').textContent = audioStatus;
 
     $('begin').hidden = hasSegment || previewOn || !$('archiveRecovery').hidden;
@@ -10571,12 +10611,41 @@
 
   let innerVoiceFx = null;
   let innerVoiceSuspendTimer = null;
+  let innerVoiceGestureResumeBound = false;
 
   function clearInnerVoiceSuspendTimer() {
     if (innerVoiceSuspendTimer !== null) {
       clearTimeout(innerVoiceSuspendTimer);
       innerVoiceSuspendTimer = null;
     }
+  }
+
+  function bindInnerVoiceGestureResume() {
+    if (innerVoiceGestureResumeBound) return;
+    innerVoiceGestureResumeBound = true;
+    const wake = () => {
+      innerVoiceGestureResumeBound = false;
+      document.removeEventListener('pointerdown', wake, true);
+      document.removeEventListener('keydown', wake, true);
+      if (innerVoiceFx?.ctx && innerVoiceFx.ctx.state === 'suspended') {
+        try { const p = innerVoiceFx.ctx.resume(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+      }
+    };
+    document.addEventListener('pointerdown', wake, { capture: true, passive: true, once: true });
+    document.addEventListener('keydown', wake, { capture: true, once: true });
+  }
+
+  function resumeInnerVoiceAudioFx() {
+    clearInnerVoiceSuspendTimer();
+    if (!innerVoiceFx?.ctx) return true;
+    if (innerVoiceFx.ctx.state === 'suspended') {
+      try {
+        const p = innerVoiceFx.ctx.resume();
+        if (p && p.catch) p.catch(() => {});
+      } catch (_) {}
+      if (innerVoiceFx.ctx.state === 'suspended') bindInnerVoiceGestureResume();
+    }
+    return innerVoiceFx.ctx.state === 'running';
   }
 
   function suspendInnerVoiceAudioFx(delayMs = 0) {
@@ -10603,6 +10672,14 @@
     if (!AudioCtx || !audioEl) return null;
     try {
       const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        try { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+      }
+      // 移动端异步手势过期后若 AudioContext 仍处 suspended，绝不强行劫持 <audio> 导致后续全静音
+      if (ctx.state === 'suspended') {
+        try { void ctx.close(); } catch (_) {}
+        return null;
+      }
       const source = ctx.createMediaElementSource(audioEl);
       const hp = ctx.createBiquadFilter();
       hp.type = 'highpass';
@@ -10661,9 +10738,8 @@
     if (mode === 'normal' && !innerVoiceFx) return;
     const fx = ensureInnerVoiceAudioFx();
     if (!fx) return;
-    clearInnerVoiceSuspendTimer();
+    resumeInnerVoiceAudioFx();
     try {
-      if (fx.ctx.state === 'suspended') void fx.ctx.resume().catch(() => {});
       const now = fx.ctx.currentTime;
       const panVal = Math.max(-0.5, Math.min(0.5, Number(opts?.pan) || 0));
       const useConvolver = mode === 'inner' || mode === 'muffled' || mode === 'whisper';
@@ -10708,6 +10784,20 @@
     setAudioSpatialProfile(enabled ? 'inner' : 'normal');
   }
 
+  function computeClientGainForVoice(who, cfg, settings) {
+    const voice = String(cfg?.voice || '');
+    if (voice.startsWith('edge:')) return 1.0;
+    const modelKey = resolveVoiceModelKey(who, cfg, settings);
+    // Fish 免费模型后端已移除 prosody.volume 以避免 400，由前端按 dB 换算线性增益保留动作/心声听感层次
+    if (modelKey === 's3-pro-free' || modelKey === 's2.1-pro-free') {
+      const db = Number(cfg?.volume);
+      if (Number.isFinite(db) && db < -0.1) {
+        return Math.max(0.25, Math.min(1.0, Math.pow(10, db / 20)));
+      }
+    }
+    return 1.0;
+  }
+
   function resolveVoiceSpatialProfile(m, cfg, w = snapshot?.world) {
     if (cfg?._innerVoiceFx || m?.kind === 'thought') return { profile: 'inner', pan: 0 };
     if (prefs.spatialAudio === false || !m) return { profile: 'normal', pan: 0 };
@@ -10725,11 +10815,32 @@
     return { profile: 'normal', pan: 0 };
   }
 
+  function clearAudioWatchdog() {
+    if (audioWatchdogTimer !== null) {
+      clearTimeout(audioWatchdogTimer);
+      audioWatchdogTimer = null;
+    }
+  }
+
+  function resetAudioElement() {
+    clearAudioWatchdog();
+    const audioEl = $('audio');
+    if (!audioEl) return;
+    audioEl.onended = null;
+    audioEl.onerror = null;
+    audioEl.onpause = null;
+    audioEl.onstalled = null;
+    audioEl.onwaiting = null;
+    audioEl.ontimeupdate = null;
+    try { audioEl.pause(); } catch (_) {}
+  }
+
   function stopVoice() {
     audioSerial++;
     isSpeaking = false;
     speakingMessageId = '';
     thoughtPopoverPlaying = false;
+    audioRetryable = false;
     if (activeStream) {
       activeStream.dispose();
       activeStream = null;
@@ -10737,9 +10848,7 @@
     VoiceClient.cancel('live');
     VoiceClient.cancel('curtain');
     cancelPrefetch();
-    $('audio').pause();
-    $('audio').onended = null;
-    $('audio').onerror = null;
+    resetAudioElement();
     audioStatus = '';
     updateSpeakingUI();
     syncThoughtPopoverAudioUI();
@@ -10980,17 +11089,75 @@
     return fishKeyStatusPromise;
   }
 
-  function schedulePrefetch(m, id) {
+  function storeAudioBlob(cacheKey, blob) {
+    if (!cacheKey || !blob || !blob.size) return '';
+    const blobUrl = urls.add(blob);
+    audioCache.set(cacheKey, blobUrl);
+    for (const [key, value] of audioCache) if (!urls.has(value)) audioCache.delete(key);
+    return blobUrl;
+  }
+
+  function describeRouteSkipReason(m, config, who, cfg) {
+    if (!m) return 'empty_message';
+    const s = config?.__settings__ || {};
+    if (!who) {
+      if (m.kind === 'action') {
+        const mode = s.action_voice_mode || 'follow_narrator';
+        if (mode === 'muted') return 'action_voice_mode=muted';
+        const scope = s.action_voice_scope || 'all';
+        if (scope === 'heroines' && m.speaker === '徐志北') return 'action_voice_scope=heroines';
+        return 'action_non_voiced_speaker:' + (m.speaker || 'empty');
+      }
+      if (m.kind === 'dialogue' && m.speaker === '徐志北') {
+        return s.protagonist_voice_enabled === true ? 'protagonist_voice_unbound' : 'protagonist_voice_disabled';
+      }
+      if (m.kind === 'thought') return 'thought_not_allowed';
+      return 'speaker_not_voiced:' + (m.speaker || m.kind || '');
+    }
+    if (!cfg) return 'voice_slot_unbound:' + who;
+    return 'unknown';
+  }
+
+  function formatVoiceErrorStatus(e) {
+    if (!e) return { text: '语音暂不可用，点此重试', retryable: true };
+    if (e.name === 'NotAllowedError') return { text: '点“启用语音”继续听读', retryable: false };
+    const code = String(e.code || '');
+    const st = Number(e.status || 0);
+    if (code === 'missing_key' || st === 503) return { text: '请在系统设置配置 Fish 密钥', retryable: false };
+    if (code === 'auth' || st === 401 || st === 403) return { text: 'Fish 密钥无效或无权限', retryable: false };
+    if (code === 'quota' || st === 402) return { text: 'Fish 余额不足，可切免费档', retryable: false };
+    if (code === 'rate_limit' || st === 429) {
+      const sec = Math.max(1, Math.round(Number(e.retryAfter) || 0));
+      return { text: sec > 0 ? (`语音限流冷却(${sec}s)，稍后重试`) : '语音请求较频，稍后重试', retryable: true };
+    }
+    if (code === 'upstream_400' || st === 400 || st === 422) {
+      return { text: '语音参数被拒(400)，请查诊断', retryable: true };
+    }
+    if (e.name === 'TimeoutError' || code === 'timeout' || st === 504) {
+      const lbl = e.timeoutStage === 'ttfb' ? '首包超时' : (e.timeoutStage === 'chunk_idle' ? '流传输中断' : '生成超时');
+      return { text: lbl + '，点此重试', retryable: true };
+    }
+    if (code === 'mse_decode' || code === 'mse_open_timeout') {
+      return { text: '音频解码异常，点此重试', retryable: true };
+    }
+    if (code === 'network' || st === 502) {
+      return { text: '语音网络异常，点此重试', retryable: true };
+    }
+    return { text: '语音暂不可用，点此重试', retryable: true };
+  }
+
+  function schedulePrefetch(m, id, opts = {}) {
     cancelPrefetch();
     if (!m || !id || !cache.voice || !gesture || document.hidden) return;
     const serial = audioSerial;
+    const delayMs = Number.isFinite(Number(opts?.delayMs)) ? Math.max(0, Number(opts.delayMs)) : 80;
     prefetchTimer = setTimeout(async () => {
       prefetchTimer = null;
       if (serial !== audioSerial || !cache.voice || !gesture || document.hidden) return;
       try {
         const config = await loadVoiceConfig();
         if (serial !== audioSerial || !cache.voice || document.hidden) return;
-        const who = resolveVoiceSpeaker(m, config);
+        const who = resolveVoiceSpeaker(m, config, opts);
         if (!who) return;
         const cfg = resolveEffectiveVoiceCfg(who, config, m);
         if (!cfg) return;
@@ -11010,16 +11177,14 @@
         if (effPolished) extra.skip_auto_cue = true;
         const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
         const payload = VoiceClient.buildPayload(effScript || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
-        const blob = await VoiceClient.requestAudio(payload, { channel: 'prefetch', maxBytes: 16 * 1024 * 1024 });
+        const blob = await VoiceClient.requestAudio(payload, { channel: 'prefetch', maxBytes: 16 * 1024 * 1024, kind: m.kind || '' });
         if (!cache.voice || document.hidden) return;
-        const blobUrl = urls.add(blob);
-        audioCache.set(cacheKey, blobUrl);
-        for (const [key, value] of audioCache) if (!urls.has(value)) audioCache.delete(key);
+        storeAudioBlob(cacheKey, blob);
       } catch (_) {}
-    }, 250);
+    }, delayMs);
   }
 
-  function schedulePrefetchWindow(messages, idPrefix, startIndex = 0) {
+  function schedulePrefetchWindow(messages, idPrefix, startIndex = 0, previewCtx = null) {
     if (!Array.isArray(messages) || !messages.length || !cache.voice || document.hidden) return;
     void loadVoiceConfig().then(async config => {
       if (!config || !cache.voice || document.hidden) return;
@@ -11027,6 +11192,7 @@
       let needsFish = false;
       for (let i = Math.max(0, startIndex); i < messages.length && voiced.length < 3; i++) {
         const m = withContextHint(messages[i], messages, i);
+        if (previewCtx && shouldDeferPreviewLineAudio(m, previewCtx, config)) continue;
         const who = resolveVoiceSpeaker(m, config);
         if (!who) continue;
         const effCfg = resolveEffectiveVoiceCfg(who, config, m);
@@ -11035,26 +11201,24 @@
         if (!isEdge) needsFish = true;
         const lineId = idPrefix + ':' + i;
         const emotion = (!isEdge && effCfg._thoughtEmotion) ? effCfg._thoughtEmotion : '';
-        voiced.push({ m, who, isEdge, emotion, idx: i, id: lineId, prosodyMod: resolveFrozenProsodyMod(lineId, m, who) });
+        voiced.push({ m, who, effCfg, isEdge, emotion, idx: i, id: lineId, prosodyMod: resolveFrozenProsodyMod(lineId, m, who) });
       }
       if (!voiced.length) return;
       const fishOk = needsFish ? await ensureFishKeyReady() : false;
       if (!cache.voice || document.hidden) return;
       const ready = voiced.filter(v => v.isEdge || fishOk);
       if (!ready.length) return;
-      if (typeof VoiceClient.prefetchBatch === 'function') {
-        void VoiceClient.prefetchBatch(ready.map(v => {
+      // 手势已解锁时：第 1 句直接走 schedulePrefetch 同步暖服务端与浏览器 Blob 缓存，避免同句双重 HTTP 往返；其余送后端队列预热
+      const batchTargets = gesture ? ready.slice(1) : ready;
+      if (batchTargets.length && typeof VoiceClient.prefetchBatch === 'function') {
+        void VoiceClient.prefetchBatch(batchTargets.map(v => {
           const { script: effScript, polished: effPolished } = resolveEffectiveVoiceScript(v.m, config);
-          return {
-            text: effScript || v.m.text,
-            speaker: v.who,
-            ...(v.emotion ? { emotion: v.emotion } : {}),
-            ...(!effPolished && v.m.context_hint ? { context_hint: v.m.context_hint } : {}),
-            ...(!effPolished && v.m.subtext_hint ? { subtext_hint: v.m.subtext_hint } : {}),
-            ...(effScript ? { voice_script: effScript } : {}),
-            ...(effPolished ? { skip_auto_cue: true } : {}),
-            ...(v.prosodyMod || {})
-          };
+          const extra = {};
+          if (!effPolished && v.m.context_hint) extra.context_hint = v.m.context_hint;
+          if (!effPolished && v.m.subtext_hint) extra.subtext_hint = v.m.subtext_hint;
+          if (effScript) extra.voice_script = effScript;
+          if (effPolished) extra.skip_auto_cue = true;
+          return VoiceClient.buildPayload(effScript || v.m.text, v.effCfg, config.__settings__ || {}, v.emotion, v.who, v.prosodyMod, extra);
         }));
       }
       if (gesture) {
@@ -11065,20 +11229,32 @@
 
   function unlock(force = false) {
     uiSound.warmup();
+    resumeInnerVoiceAudioFx();
     if (gesture && !force) {
       syncAmbientSoundscape();
       return;
     }
     gesture = true;
-    $('audio').src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
-    const result = $('audio').play();
-    if (result?.catch) result.catch(() => {});
+    if (!isSpeaking) {
+      const audioEl = $('audio');
+      audioEl.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+      const result = audioEl.play();
+      if (result?.catch) {
+        result.catch(err => {
+          if (err?.name === 'NotAllowedError') gesture = false;
+        });
+      }
+    }
     syncAmbientSoundscape();
   }
 
   async function speak(m, id, opts = {}) {
     stopVoice();
     stopCharGreeting({ resumeAmbient: false });
+    if (document.hidden) {
+      controls();
+      return;
+    }
     if (!m || m.isPlayerInput || !String(resolveEffectiveVoiceScript(m, voiceConfigCache).script || m.text || '').trim()) {
       audioMessage = null;
       audioStatus = '';
@@ -11088,11 +11264,23 @@
     const fromThoughtPop = Boolean(opts && opts.fromThoughtPopover);
     const quickWho = voiceConfigCache ? resolveVoiceSpeaker(m, voiceConfigCache, opts) : null;
     if (voiceConfigCache && !quickWho) {
+      VoiceClient.recordDiag({
+        channel: 'live',
+        speaker: m.speaker || '',
+        kind: m.kind || '',
+        mode: 'route_skip',
+        error_code: 'route_skip',
+        stage: 'route',
+        detail: describeRouteSkipReason(m, voiceConfigCache, '', null)
+      });
       if (!fromThoughtPop) {
         audioMessage = null;
         audioStatus = '';
-        controls();
+      } else {
+        thoughtPopoverPlaying = false;
+        syncThoughtPopoverAudioUI();
       }
+      controls();
       return;
     }
     const isRetake = opts && opts.retake === true;
@@ -11100,22 +11288,31 @@
     if (fromThoughtPop) thoughtPopoverPlaying = true;
     if (!cache.voice || !gesture) {
       if (cache.voice && !gesture) audioStatus = '点“启用语音”继续听读';
+      if (fromThoughtPop) {
+        thoughtPopoverPlaying = false;
+        syncThoughtPopoverAudioUI();
+      }
       controls();
       return;
     }
     const serial = audioSerial;
+    audioRetryable = false;
     audioStatus = isRetake ? '重演语音中…' : (m.kind === 'thought' ? '心声合成中…' : '合成语音中…');
     controls();
+    const audioEl = $('audio');
     const bindEnded = () => {
-      const cleanupAudioState = (statusText, isErr = false) => {
+      const cleanupAudioState = (statusText, isErr = false, retryable = false) => {
         if (serial !== audioSerial) return;
+        clearAudioWatchdog();
         isSpeaking = false;
         speakingMessageId = '';
+        audioRetryable = Boolean(retryable);
         audioStatus = statusText;
         if (activeStream) {
           activeStream.dispose();
           activeStream = null;
         }
+        resetAudioElement();
         updateSpeakingUI();
         if (fromThoughtPop) {
           const pop = $('thoughtPopover');
@@ -11129,14 +11326,77 @@
         suspendInnerVoiceAudioFx(1500);
         controls();
       };
-      $('audio').onended = () => cleanupAudioState('已播完', false);
-      $('audio').onerror = () => cleanupAudioState('语音播放中断', true);
+      const armStallWatchdog = () => {
+        clearAudioWatchdog();
+        const startPos = audioEl.currentTime || 0;
+        audioWatchdogTimer = setTimeout(() => {
+          audioWatchdogTimer = null;
+          if (serial !== audioSerial || !isSpeaking || audioEl.paused || audioEl.ended) return;
+          if ((audioEl.currentTime || 0) > startPos + 0.05) return;
+          VoiceClient.recordDiag({
+            channel: 'live',
+            speaker: m.speaker || '',
+            kind: m.kind || '',
+            mode: activeStream ? 'stream' : 'buffered',
+            error_code: 'playback_stall',
+            stage: 'playback_stall',
+            detail: 'audio element stalled >8s at ' + startPos.toFixed(2) + 's'
+          });
+          cleanupAudioState('播放缓冲停滞，点此重试', true, true);
+        }, 8000);
+      };
+      audioEl.onended = () => cleanupAudioState('已播完', false, false);
+      audioEl.onerror = () => {
+        const mediaErrCode = audioEl.error?.code || 0;
+        VoiceClient.recordDiag({
+          channel: 'live',
+          speaker: m.speaker || '',
+          kind: m.kind || '',
+          mode: activeStream ? 'stream' : 'buffered',
+          error_code: 'media_error_' + mediaErrCode,
+          stage: 'audio_element',
+          detail: audioEl.error?.message || ('HTMLAudioElement error code ' + mediaErrCode)
+        });
+        cleanupAudioState('语音播放中断，点此重试', true, true);
+      };
+      audioEl.onpause = () => {
+        if (serial !== audioSerial || !isSpeaking || audioEl.ended) return;
+        VoiceClient.recordDiag({
+          channel: 'live',
+          speaker: m.speaker || '',
+          kind: m.kind || '',
+          mode: activeStream ? 'stream' : 'buffered',
+          error_code: 'external_pause',
+          stage: 'audio_pause',
+          detail: 'paused externally (OS audio focus or user media control)'
+        });
+        cleanupAudioState('播放已暂停，点此继续', true, true);
+      };
+      audioEl.onstalled = () => { if (serial === audioSerial && isSpeaking) armStallWatchdog(); };
+      audioEl.onwaiting = () => { if (serial === audioSerial && isSpeaking) armStallWatchdog(); };
+      audioEl.ontimeupdate = () => { clearAudioWatchdog(); };
     };
     try {
       const config = await loadVoiceConfig();
-      if (serial !== audioSerial || !cache.voice || document.hidden) return;
+      if (serial !== audioSerial || !cache.voice || document.hidden) {
+        if (serial === audioSerial) {
+          thoughtPopoverPlaying = false;
+          audioStatus = '';
+          syncThoughtPopoverAudioUI();
+        }
+        return;
+      }
       const who = resolveVoiceSpeaker(m, config, opts);
       if (!who) {
+        VoiceClient.recordDiag({
+          channel: 'live',
+          speaker: m.speaker || '',
+          kind: m.kind || '',
+          mode: 'route_skip',
+          error_code: 'route_skip',
+          stage: 'route',
+          detail: describeRouteSkipReason(m, config, '', null)
+        });
         if (!fromThoughtPop) audioMessage = null;
         thoughtPopoverPlaying = false;
         audioStatus = '';
@@ -11146,6 +11406,15 @@
       }
       const cfg = resolveEffectiveVoiceCfg(who, config, m);
       if (!cfg) {
+        VoiceClient.recordDiag({
+          channel: 'live',
+          speaker: who,
+          kind: m.kind || '',
+          mode: 'route_skip',
+          error_code: 'route_skip',
+          stage: 'route',
+          detail: describeRouteSkipReason(m, config, who, null)
+        });
         thoughtPopoverPlaying = false;
         audioStatus = '';
         syncThoughtPopoverAudioUI();
@@ -11154,8 +11423,10 @@
       }
       const spProf = resolveVoiceSpatialProfile(m, cfg, snapshot?.world);
       setAudioSpatialProfile(spProf.profile, { pan: spProf.pan });
+      audioEl.volume = computeClientGainForVoice(who, cfg, config.__settings__ || {});
       const modelKey = resolveVoiceModelKey(who, cfg, config.__settings__ || {});
       const isD3 = modelKey === 'drama-3';
+      const isPaidModel = isPaidVoiceModelName(modelKey);
       const isThoughtLine = m.kind === 'thought';
       if (isRetake && id) {
         prosodyModCache.delete(id);
@@ -11168,39 +11439,61 @@
       if (isRetake) {
         audioCache.delete(cacheKey);
       }
-      const playBuffered = async payload => {
-        const blob = await VoiceClient.requestAudio(payload, { channel: 'live', maxBytes: 16 * 1024 * 1024 });
+      const startBlobPlayback = async (blobUrl, labelText) => {
         if (serial !== audioSerial || !cache.voice || document.hidden) return;
-        const blobUrl = urls.add(blob);
-        audioCache.set(cacheKey, blobUrl);
-        for (const [key, value] of audioCache) if (!urls.has(value)) audioCache.delete(key);
         urls.pin(blobUrl);
-        $('audio').src = blobUrl;
+        audioEl.src = blobUrl;
         bindEnded();
-        await $('audio').play();
-        if (serial !== audioSerial) return;
+        await audioEl.play();
+        if (serial !== audioSerial || audioEl.ended) return;
         isSpeaking = true;
         speakingMessageId = id;
-        audioStatus = isThoughtLine ? '心声轻语中' : (isRetake ? (isD3 ? 'D3 重演朗读中' : '重演朗读中') : (isD3 ? 'D3 朗读中' : '朗读中'));
+        audioRetryable = false;
+        audioStatus = labelText;
         updateSpeakingUI();
         syncThoughtPopoverAudioUI();
       };
+      const playBuffered = async (payload, { cacheOnly = false } = {}) => {
+        const blob = await VoiceClient.requestAudio(payload, {
+          channel: 'live',
+          maxBytes: 16 * 1024 * 1024,
+          cacheOnly,
+          kind: m.kind || ''
+        });
+        if (serial !== audioSerial || !cache.voice || document.hidden) return;
+        const blobUrl = storeAudioBlob(cacheKey, blob);
+        const label = isThoughtLine ? '心声轻语中' : (isRetake ? (isD3 ? 'D3 重演朗读中' : '重演朗读中') : (isD3 ? 'D3 朗读中' : '朗读中'));
+        await startBlobPlayback(blobUrl, label);
+      };
       const cachedUrl = isRetake ? null : audioCache.get(cacheKey);
       if (cachedUrl && urls.has(cachedUrl)) {
-        if (serial !== audioSerial || !cache.voice || document.hidden) return;
-        urls.pin(cachedUrl);
-        $('audio').src = cachedUrl;
-        bindEnded();
-        await $('audio').play();
-        if (serial !== audioSerial) return;
-        isSpeaking = true;
-        speakingMessageId = id;
-        audioStatus = isThoughtLine ? '心声轻语中' : (isD3 ? 'D3 朗读中' : '朗读中');
-        updateSpeakingUI();
-        syncThoughtPopoverAudioUI();
+        VoiceClient.recordDiag({
+          channel: 'live',
+          speaker: who,
+          kind: m.kind || '',
+          mode: 'client_blob',
+          cache_hit: 'client_blob',
+          model: modelKey,
+          ttfb_ms: 0,
+          total_ms: 0,
+          http_status: 200,
+          error_code: 'ok',
+          stage: 'done'
+        });
+        const label = isThoughtLine ? '心声轻语中' : (isD3 ? 'D3 朗读中' : '朗读中');
+        await startBlobPlayback(cachedUrl, label);
       } else {
         const isEdge = String(cfg.voice).startsWith('edge:');
         if (!isEdge && !(await ensureFishKeyReady())) {
+          VoiceClient.recordDiag({
+            channel: 'live',
+            speaker: who,
+            kind: m.kind || '',
+            mode: 'config_skip',
+            error_code: 'missing_key',
+            stage: 'config',
+            detail: 'fish api key not configured'
+          });
           thoughtPopoverPlaying = false;
           audioStatus = '未配置语音密钥';
           if (!fishMissingToastShown) {
@@ -11223,16 +11516,34 @@
           await playBuffered(payload);
         } else {
           let streamStarted = false;
+          let fellBackInStream = false;
           const stream = await VoiceClient.requestStream(payload, {
             channel: 'live',
+            kind: m.kind || '',
             onReady: () => {
-              if (serial !== audioSerial) return;
+              if (serial !== audioSerial || audioEl.ended) return;
               streamStarted = true;
               isSpeaking = true;
               speakingMessageId = id;
+              audioRetryable = false;
               audioStatus = isThoughtLine ? '心声轻语中' : (isD3 ? 'D3 流式朗读中' : '流式朗读中');
               updateSpeakingUI();
               syncThoughtPopoverAudioUI();
+              controls();
+            },
+            onComplete: blob => {
+              if (blob && cache.voice && !isRetake) {
+                storeAudioBlob(cacheKey, blob);
+              }
+            },
+            onFallbackBlob: async blob => {
+              if (serial !== audioSerial || !cache.voice || document.hidden) return;
+              fellBackInStream = true;
+              if (activeStream === stream) activeStream = null;
+              resetAudioElement();
+              const blobUrl = storeAudioBlob(cacheKey, blob);
+              const label = isThoughtLine ? '心声轻语中' : (isD3 ? 'D3 朗读中' : '朗读中');
+              await startBlobPlayback(blobUrl, label);
               controls();
             }
           });
@@ -11242,21 +11553,41 @@
               return;
             }
             activeStream = stream;
-            $('audio').src = stream.url;
+            audioEl.src = stream.url;
             bindEnded();
             try {
-              await Promise.all([$('audio').play(), stream.done]);
-              if (serial === audioSerial && !streamStarted && !$('audio').paused) {
+              const playP = audioEl.play().catch(err => {
+                // 若 MSE 已在同流内平滑切换至 Blob 播放，忽略旧 MSE url 的 play 中断报错
+                if (fellBackInStream) return;
+                throw err;
+              });
+              await Promise.all([playP, stream.done]);
+              if (serial === audioSerial && !fellBackInStream && !streamStarted && !audioEl.paused && !audioEl.ended) {
                 isSpeaking = true;
                 speakingMessageId = id;
-                audioStatus = isD3 ? 'D3 朗读中' : '朗读中';
+                audioStatus = isThoughtLine ? '心声轻语中' : (isD3 ? 'D3 朗读中' : '朗读中');
                 updateSpeakingUI();
+                syncThoughtPopoverAudioUI();
               }
             } catch (streamErr) {
               if (serial !== audioSerial) return;
               if (activeStream === stream) { stream.dispose(); activeStream = null; }
+              resetAudioElement();
               const noRetryStatus = streamErr?.status >= 400 && streamErr?.status < 600;
-              if (!streamStarted && !noRetryStatus && streamErr?.name !== 'AbortError' && streamErr?.name !== 'NotAllowedError' && streamErr?.name !== 'TimeoutError') {
+              if (streamErr?.name === 'AbortError' || streamErr?.name === 'NotAllowedError') {
+                throw streamErr;
+              }
+              // 若已收到响应头说明后端已触发/完成合成，仅允许 cache_only 回退拾取服务端缓存，杜绝付费双扣费
+              if (streamErr?.headersReceived) {
+                try {
+                  await playBuffered(payload, { cacheOnly: true });
+                  return;
+                } catch (_) {
+                  throw streamErr;
+                }
+              }
+              // 未到上游响应且非 4xx/5xx/超时、非付费模型时可安全回退缓冲播放
+              if (!streamStarted && !noRetryStatus && !isPaidModel && streamErr?.name !== 'TimeoutError') {
                 await playBuffered(payload);
               } else {
                 throw streamErr;
@@ -11276,12 +11607,15 @@
           activeStream.dispose();
           activeStream = null;
         }
+        resetAudioElement();
         updateSpeakingUI();
         syncThoughtPopoverAudioUI();
         suspendInnerVoiceAudioFx(1500);
         if (e?.name === 'NotAllowedError') gesture = false;
         if (e?.name !== 'AbortError') {
-          audioStatus = e?.name === 'NotAllowedError' ? '点“启用语音”继续听读' : (e?.status === 503 ? '请在系统设置配置 Fish 密钥' : '语音暂不可用');
+          const fmtErr = formatVoiceErrorStatus(e);
+          audioStatus = fmtErr.text;
+          audioRetryable = fmtErr.retryable;
         }
       }
     }
@@ -18601,6 +18935,87 @@
           toast(err.message || '清除失败');
         }
       };
+
+      // Collapsible Voice Diagnostics Card (zero clutter when collapsed, strictly secret-free)
+      const diagFold = node('details', 'hub-fold pref-fold');
+      const diagSum = node('summary', 'hub-fold-summary');
+      const diagTitleWrap = node('div', 'hub-fold-title');
+      const diagSub = node('span', 'muted', '展开查看最近合成缓存命中、首包耗时与异常分类（不含密钥）');
+      diagTitleWrap.append(node('strong', '', '语音诊断日志'), diagSub);
+      const diagRight = node('span', 'fold-right');
+      const diagBadge = node('span', 'cost-chip', '只读');
+      diagRight.append(diagBadge, node('span', 'fold-caret', '▾'));
+      diagSum.append(diagTitleWrap, diagRight);
+      diagFold.append(diagSum);
+
+      const diagBody = node('div', 'hub-fold-body');
+      const diagTools = node('div', 'action-row');
+      const diagRefreshBtn = node('button', 'btn-outline', '刷新诊断');
+      diagRefreshBtn.type = 'button';
+      const diagCopyBtn = node('button', 'btn-outline', '复制报告');
+      diagCopyBtn.type = 'button';
+      diagTools.append(diagRefreshBtn, diagCopyBtn);
+      const diagPre = node('pre', '');
+      diagPre.style.cssText = 'margin:8px 0 0;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);font-size:11.5px;line-height:1.45;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-variant-numeric:tabular-nums;';
+      diagPre.textContent = '展开后自动拉取最近诊断记录…';
+      diagBody.append(diagTools, diagPre);
+      diagFold.append(diagBody);
+      pane.append(diagFold);
+
+      let lastDiagReport = '';
+      const loadVoiceDiagnostics = async () => {
+        diagPre.textContent = '正在汇总前后端语音诊断…';
+        const clientRows = typeof VoiceClient.getDiagnostics === 'function' ? VoiceClient.getDiagnostics(16) : [];
+        let srv = null;
+        try {
+          srv = typeof VoiceClient.getServerDiagnostics === 'function' ? await VoiceClient.getServerDiagnostics(16) : null;
+        } catch (err) {
+          srv = { error: err?.message || String(err) };
+        }
+        const lines = [];
+        const srvCache = srv?.cache || {};
+        lines.push(`[后端状态] 内存缓存 ${srvCache.mem_entries ?? '-'} 条 (${Math.round((srvCache.mem_bytes || 0) / 1024)}KB) · 在途 ${srvCache.inflight_count ?? 0} · 429冷却 ${srv?.cooldown_remaining_sec ?? 0}s · S3回退 ${(srv?.s3_fallback_active || []).join(',') || '无'}`);
+        lines.push(`[前端状态] 本地Blob ${urls.entries.size} 条 (${Math.round(urls.bytes / 1024)}KB) · 手势=${gesture ? '已解锁' : '未解锁'} · AudioCtx=${innerVoiceFx?.ctx?.state || '未启用'}`);
+        lines.push('');
+        lines.push('── 后端最近合成/预热 ──');
+        const sRecent = Array.isArray(srv?.recent) ? srv.recent.slice(0, 12) : [];
+        if (!sRecent.length) {
+          lines.push(srv?.error ? ('拉取失败：' + srv.error) : '暂无后端记录');
+        } else {
+          for (const r of sRecent) {
+            const fb = r.fallback_applied ? ' [FB]' : '';
+            const err = r.error_code && r.error_code !== 'ok' ? ` ERR=${r.error_code}(${r.error_stage || ''}${r.upstream_status ? '/up' + r.upstream_status : ''}): ${r.error_detail || ''}` : '';
+            lines.push(`${r.source} | ${r.speaker || '-'} | ${r.effective_model || r.requested_model || '-'}${fb} | hit=${r.cache_hit} | key=${r.key_prefix || '-'} | ttfb=${r.ttfb_ms ?? '-'}ms tot=${r.total_ms ?? '-'}ms | HTTP ${r.http_status}${err}`);
+          }
+        }
+        lines.push('');
+        lines.push('── 前端最近播报/跳过 ──');
+        if (!clientRows.length) {
+          lines.push('暂无前端记录');
+        } else {
+          for (const r of clientRows.slice(0, 12)) {
+            const err = r.error_code && r.error_code !== 'ok' ? ` ERR=${r.error_code}(${r.stage || ''}): ${r.detail || ''}` : '';
+            lines.push(`${r.channel}/${r.mode} | ${r.speaker || '-'}(${r.kind || '-'}) | ${r.model || '-'} | hit=${r.cache_hit || '-'} | key=${r.server_key_prefix || '-'} | ttfb=${r.ttfb_ms ?? '-'}ms tot=${r.total_ms ?? '-'}ms${err}`);
+          }
+        }
+        const hasErr = sRecent.some(r => r.error_code && r.error_code !== 'ok') || clientRows.some(r => r.error_code && r.error_code !== 'ok' && r.error_code !== 'route_skip');
+        diagBadge.textContent = hasErr ? '有异常' : '正常';
+        lastDiagReport = lines.join('\n');
+        diagPre.textContent = lastDiagReport;
+      };
+      diagFold.addEventListener('toggle', () => { if (diagFold.open) void loadVoiceDiagnostics(); });
+      diagRefreshBtn.onclick = () => { haptic(6); void loadVoiceDiagnostics(); };
+      diagCopyBtn.onclick = async () => {
+        haptic(6);
+        if (!lastDiagReport) await loadVoiceDiagnostics();
+        try {
+          await navigator.clipboard.writeText(lastDiagReport);
+          toast('已复制脱敏语音诊断报告');
+        } catch (_) {
+          toast('请手动长按上方日志框复制');
+        }
+      };
+
       void refreshVoiceKeyAndTier();
       return pane;
     }
@@ -20424,7 +20839,7 @@
         if (previewRevealedChanged) render();
         armStagedReveal(streamPreview);
         if (voiceScriptHotPatched && stagedRevealReqId === pv.request_id && streamPreview.messages.length > streamPreview.revealed) {
-          schedulePrefetchWindow(streamPreview.messages, 'preview:' + pv.request_id, streamPreview.revealed);
+          schedulePrefetchWindow(streamPreview.messages, 'preview:' + pv.request_id, streamPreview.revealed, streamPreview);
         }
       } else {
         if (previewRevealedChanged) render();
@@ -20930,9 +21345,18 @@
         const focusIdx = resolveFocalAudioIndex(readerPv.messages, readerPv.revealed);
         const m = focusIdx >= 0 ? readerPv.messages[focusIdx] : null;
         if (m && !isHiddenNpcThought(m)) {
-          void speak(withContextHint(m, readerPv.messages, focusIdx), 'preview:' + readerPv.request_id + ':' + focusIdx);
+          const lineId = 'preview:' + readerPv.request_id + ':' + focusIdx;
+          if (shouldDeferPreviewLineAudio(m, readerPv, voiceConfigCache)) {
+            pendingDeferredAudioKey = lineId;
+            audioMessage = { m: withContextHint(m, readerPv.messages, focusIdx), id: lineId };
+            audioStatus = readerPv.voice_director_pending ? '等待导演精修后播报…' : '等待本幕成稿后播报…';
+            controls();
+          } else {
+            pendingDeferredAudioKey = '';
+            void speak(withContextHint(m, readerPv.messages, focusIdx), lineId);
+          }
         }
-        schedulePrefetchWindow(readerPv.messages, 'preview:' + readerPv.request_id, readerPv.revealed);
+        schedulePrefetchWindow(readerPv.messages, 'preview:' + readerPv.request_id, readerPv.revealed, readerPv);
       } else {
         lastTap = Date.now();
         haptic(10);
@@ -23787,9 +24211,9 @@
       suspendInnerVoiceAudioFx(0);
       closeSSE();
     } else {
-      try { lastVoiceCfgSyncTs = localStorage.getItem('abyss_voice_cfg_ts') || lastVoiceCfgSyncTs; } catch (_) {}
-      invalidateVoiceConfig();
-      void loadVoiceConfig().catch(() => null);
+      // 仅当跨标签页/管理页确实修改了语音配置时才清空音频缓存；普通息屏亮屏或切回前台保留本地已下载音频
+      syncCrossTabVoiceConfig();
+      if (!voiceConfigCache) void loadVoiceConfig().catch(() => null);
       void loadAudioAssets(true).catch(() => null);
       sseRetryAttempt = 0;
       connectSSE();

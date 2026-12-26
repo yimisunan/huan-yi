@@ -1,6 +1,12 @@
 (function (global) {
     'use strict';
     const TTS_TIMEOUT_MS = 65000;
+    const TTS_TTFB_TIMEOUT_MS = 15000;
+    const TTS_DRAMA_TTFB_TIMEOUT_MS = 20000;
+    const TTS_CHUNK_IDLE_TIMEOUT_MS = 12000;
+    const MSE_OPEN_TIMEOUT_MS = 3000;
+    const MAX_DIAG_ENTRIES = 48;
+    const FREE_DEFAULT_ROLES = new Set(['旁白', '动作', '徐志北', '徐志北·心声']);
     const fishDefaults = Object.freeze({
         speed: 1, volume: 0, normalize_loudness: true,
         temperature: 0.68, top_p: 0.75,
@@ -18,7 +24,95 @@
         opus: [48000],
         wav: [8000, 16000, 24000, 32000, 44100]
     });
+    const PREFETCH_PASSTHROUGH_KEYS = Object.freeze([
+        'tts_model', 'speed', 'volume', 'normalize_loudness',
+        'temperature', 'top_p', 'latency', 'chunk_length', 'min_chunk_length',
+        'repetition_penalty', 'condition_on_previous_chunks', 'normalize',
+        'language', 'format', 'mp3_bitrate', 'opus_bitrate', 'sample_rate',
+        'max_new_tokens', 'early_stop_threshold', 'quality_guard',
+        'pronunciation_dictionary_id', 'pronunciation_dictionary_version',
+        'rate', 'pitch'
+    ]);
+    const KNOWN_CACHE_HITS = new Set(['mem', 'disk', 'inflight_stream', 'inflight_wait', 'miss', 'client_blob', 'skip']);
     const channels = new Map();
+    const diagRing = [];
+
+    function sanitizeDetail(raw, maxLen = 160) {
+        const s = String(raw == null ? '' : raw).replace(/[\r\n]+/g, ' ').trim();
+        if (!s) return '';
+        return s.replace(/(?:Bearer\s+[A-Za-z0-9._~+/-]{6,}|(?:api[_-]?key|token)\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{6,}["']?)/gi, '[REDACTED]')
+            .replace(/\s+/g, ' ')
+            .slice(0, maxLen);
+    }
+    function recordDiag(entry = {}) {
+        const row = {
+            ts: Date.now(),
+            channel: String(entry.channel || ''),
+            speaker: String(entry.speaker || ''),
+            kind: String(entry.kind || ''),
+            mode: String(entry.mode || ''),
+            cache_hit: String(entry.cache_hit || ''),
+            server_key_prefix: String(entry.server_key_prefix || ''),
+            model: String(entry.model || ''),
+            fallback: Boolean(entry.fallback),
+            ttfb_ms: Number.isFinite(Number(entry.ttfb_ms)) ? Math.round(Number(entry.ttfb_ms)) : null,
+            total_ms: Number.isFinite(Number(entry.total_ms)) ? Math.round(Number(entry.total_ms)) : null,
+            bytes: Number.isFinite(Number(entry.bytes)) ? Math.round(Number(entry.bytes)) : 0,
+            http_status: Number.isFinite(Number(entry.http_status)) ? Math.round(Number(entry.http_status)) : null,
+            error_code: String(entry.error_code || 'ok'),
+            stage: String(entry.stage || ''),
+            detail: sanitizeDetail(entry.detail)
+        };
+        diagRing.push(row);
+        if (diagRing.length > MAX_DIAG_ENTRIES) diagRing.shift();
+        return row;
+    }
+    function getDiagnostics(limit = 32) {
+        const n = Math.max(1, Math.min(MAX_DIAG_ENTRIES, Math.round(Number(limit) || 32)));
+        return diagRing.slice(-n).reverse();
+    }
+    function clearDiagnostics() {
+        diagRing.length = 0;
+    }
+    function readSafeHeader(response, name, validator) {
+        try {
+            const raw = response && response.headers && typeof response.headers.get === 'function'
+                ? response.headers.get(name)
+                : '';
+            const val = String(raw || '').trim();
+            if (!val) return '';
+            if (validator && !validator(val)) return '';
+            return val;
+        } catch (_) {
+            return '';
+        }
+    }
+    function extractResponseMeta(response) {
+        const cacheHit = readSafeHeader(response, 'X-TTS-Cache', v => KNOWN_CACHE_HITS.has(v));
+        const keyPrefix = readSafeHeader(response, 'X-TTS-Key', v => /^[0-9a-f]{6,16}$/i.test(v));
+        const model = readSafeHeader(response, 'X-Fish-Model', v => /^[a-z0-9._-]{2,32}$/i.test(v) && !v.includes('/'));
+        const fallback = readSafeHeader(response, 'X-TTS-Fallback', v => v === '1' || v === '0') === '1';
+        const errorCode = readSafeHeader(response, 'X-TTS-Error-Code', v => /^[a-z0-9_]{2,32}$/i.test(v));
+        const retryAfterRaw = readSafeHeader(response, 'Retry-After', v => /^\d+(?:\.\d+)?$/.test(v));
+        const retryAfter = retryAfterRaw ? Math.max(0, Number(retryAfterRaw)) : 0;
+        return { cacheHit, keyPrefix, model, fallback, errorCode, retryAfter };
+    }
+    function defaultTtfbFor(payload) {
+        const model = String((payload && payload.tts_model) || '').toLowerCase();
+        const textLen = String((payload && (payload.voice_script || payload.text)) || '').length;
+        if (model === 'drama-3' || textLen >= 160) return TTS_DRAMA_TTFB_TIMEOUT_MS;
+        return TTS_TTFB_TIMEOUT_MS;
+    }
+    function makeTimeoutError(stage) {
+        const msg = stage === 'ttfb'
+            ? '语音首包等待超时，请重试。'
+            : (stage === 'chunk_idle' ? '语音流传输中断超时，请重试。' : '语音生成等待超时，请稍后重试。');
+        const err = new Error(msg);
+        err.name = 'TimeoutError';
+        err.code = 'timeout';
+        err.timeoutStage = stage || 'total';
+        return err;
+    }
     function number(value, fallback, min, max) {
         const n = parseFloat(value);
         return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
@@ -75,7 +169,10 @@
         if (voice.startsWith('edge:')) {
             Object.assign(body, { rate: cfg.rate || '-8%', pitch: cfg.pitch || '-4Hz', volume: cfg.volume || '+0%', emotion: '' });
         } else {
-            Object.assign(body, normalizeFish(cfg), { tts_model: cfg.tts_model || settings.fish_tts_model || 's3-pro-free' });
+            const fallbackModel = FREE_DEFAULT_ROLES.has(String(speaker || ''))
+                ? 's3-pro-free'
+                : (settings.fish_tts_model || 's3-pro-free');
+            Object.assign(body, normalizeFish(cfg), { tts_model: cfg.tts_model || fallbackModel });
             if (prosodyMod && typeof prosodyMod === 'object') {
                 const sc = number(prosodyMod.speed_scale, 1, 0.85, 1.10);
                 if (Math.abs(sc - 1) >= 0.005) body.speed_scale = +sc.toFixed(2);
@@ -97,16 +194,35 @@
                 if (extra.skip_auto_cue === true) body.skip_auto_cue = true;
                 if (extra.retake === true) body.retake = true;
                 if (extra.raw_params === true) body.raw_params = true;
+                if (extra.cache_only === true) body.cache_only = true;
             }
         }
         return body;
     }
     async function checkedResponse(response) {
         if (response.ok) return response;
+        const meta = extractResponseMeta(response);
         let message = '服务请求失败，请稍后重试。';
-        try { const data = await response.json(); if (data.error || data.msg) message = data.error || data.msg; } catch (_) {}
+        let data = null;
+        try {
+            if (typeof response.json === 'function') {
+                data = await response.json();
+            } else if (typeof response.text === 'function') {
+                const rawText = await response.text();
+                if (rawText) data = JSON.parse(rawText);
+            }
+        } catch (_) {}
+        if (data && typeof data === 'object') {
+            if (data.error || data.msg) message = data.error || data.msg;
+        }
         const error = new Error(message);
         error.status = response.status;
+        error.code = (data && data.error_code) || meta.errorCode || ('http_' + response.status);
+        if (data && Number.isFinite(Number(data.upstream_status))) {
+            error.upstreamStatus = Number(data.upstream_status);
+        }
+        const retrySec = (data && Number.isFinite(Number(data.retry_after))) ? Number(data.retry_after) : meta.retryAfter;
+        if (retrySec > 0) error.retryAfter = retrySec;
         throw error;
     }
     async function requestJson(url, options = {}, timeoutMs = 10000) {
@@ -144,6 +260,10 @@
     function getAudioAssets() {
         return requestJson('/api/audio_assets?t=' + Date.now(), { cache: 'no-store' }, 6000);
     }
+    function getServerDiagnostics(limit = 32) {
+        const n = Math.max(1, Math.min(64, Math.round(Number(limit) || 32)));
+        return requestJson('/api/tts/diagnostics?limit=' + n + '&t=' + Date.now(), { cache: 'no-store' }, 6000);
+    }
     function cancel(channel) {
         const job = channels.get(channel);
         if (job) {
@@ -151,17 +271,48 @@
             else job.controller.abort();
         }
     }
-    async function requestAudio(payload, { channel = 'audio', timeoutMs = TTS_TIMEOUT_MS, maxBytes = Infinity } = {}) {
+    async function requestAudio(payload, {
+        channel = 'audio',
+        timeoutMs = TTS_TIMEOUT_MS,
+        ttfbTimeoutMs = 0,
+        maxBytes = Infinity,
+        cacheOnly = false,
+        kind = ''
+    } = {}) {
         cancel(channel);
-        const job = { controller: new AbortController(), timedOut: false };
+        const started = Date.now();
+        const reqBody = cacheOnly ? { ...payload, cache_only: true } : payload;
+        const job = { controller: new AbortController(), timedOut: false, timeoutStage: '' };
         channels.set(channel, job);
-        const timer = setTimeout(() => { job.timedOut = true; job.controller.abort(); }, timeoutMs);
+        const effTotal = Math.max(1, Number(timeoutMs) || TTS_TIMEOUT_MS);
+        const effTtfb = Math.min(effTotal, Number(ttfbTimeoutMs) > 0 ? Number(ttfbTimeoutMs) : defaultTtfbFor(payload));
+        let ttfbTimer = setTimeout(() => {
+            job.timedOut = true;
+            job.timeoutStage = 'ttfb';
+            job.controller.abort();
+        }, effTtfb);
+        const totalTimer = setTimeout(() => {
+            job.timedOut = true;
+            job.timeoutStage = job.timeoutStage || 'total';
+            job.controller.abort();
+        }, effTotal);
+        let respMeta = { cacheHit: '', keyPrefix: '', model: '', fallback: false };
+        let ttfbMs = null;
         try {
             const response = await checkedResponse(await fetch('/api/tts', {
-                method: 'POST', headers: { 'Content-Type': 'application/json', ...VOICE_CLIENT_HEADER },
-                body: JSON.stringify(payload), signal: job.controller.signal
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...VOICE_CLIENT_HEADER },
+                body: JSON.stringify(reqBody),
+                signal: job.controller.signal
             }));
-            if (!(response.headers.get('content-type') || '').startsWith('audio/')) throw new Error('服务没有返回可播放的音频。');
+            if (ttfbTimer) { clearTimeout(ttfbTimer); ttfbTimer = null; }
+            ttfbMs = Date.now() - started;
+            respMeta = extractResponseMeta(response);
+            if (!(response.headers.get('content-type') || '').startsWith('audio/')) {
+                const e = new Error('服务没有返回可播放的音频。');
+                e.code = 'non_audio';
+                throw e;
+            }
             let blob;
             if (Number.isFinite(maxBytes) && response.body) {
                 const reader = response.body.getReader(), parts = [];
@@ -173,109 +324,392 @@
                         size += part.value.byteLength;
                         if (size > maxBytes) {
                             await reader.cancel();
-                            throw new Error('音频超过预取容量限制。');
+                            const e = new Error('音频超过预取容量限制。');
+                            e.code = 'too_large';
+                            throw e;
                         }
                         parts.push(part.value);
                     }
                     blob = new Blob(parts, { type: response.headers.get('content-type') });
                 } finally { reader.releaseLock(); }
             } else blob = await response.blob();
-            if (blob.size > maxBytes) throw new Error('音频超过预取容量限制。');
-            if (!blob.size) throw new Error('生成的音频为空，请重试。');
+            if (blob.size > maxBytes) {
+                const e = new Error('音频超过预取容量限制。');
+                e.code = 'too_large';
+                throw e;
+            }
+            if (!blob.size) {
+                const e = new Error('生成的音频为空，请重试。');
+                e.code = 'empty_audio';
+                throw e;
+            }
             if (job.controller.signal.aborted) throw new DOMException('已取消语音等待', 'AbortError');
+            recordDiag({
+                channel,
+                speaker: payload?.speaker || '',
+                kind,
+                mode: cacheOnly ? 'cache_only_buffered' : 'buffered',
+                cache_hit: respMeta.cacheHit || 'miss',
+                server_key_prefix: respMeta.keyPrefix,
+                model: respMeta.model || payload?.tts_model || '',
+                fallback: respMeta.fallback,
+                ttfb_ms: ttfbMs,
+                total_ms: Date.now() - started,
+                bytes: blob.size,
+                http_status: 200,
+                error_code: 'ok',
+                stage: 'done'
+            });
             return blob;
         } catch (error) {
-            if (job.timedOut) { const timeout = new Error('语音生成等待超时，请稍后重试。'); timeout.name = 'TimeoutError'; throw timeout; }
-            throw error;
+            const finalErr = job.timedOut ? makeTimeoutError(job.timeoutStage || 'total') : error;
+            if (finalErr?.name !== 'AbortError') {
+                recordDiag({
+                    channel,
+                    speaker: payload?.speaker || '',
+                    kind,
+                    mode: cacheOnly ? 'cache_only_buffered' : 'buffered',
+                    cache_hit: respMeta.cacheHit || 'miss',
+                    server_key_prefix: respMeta.keyPrefix,
+                    model: respMeta.model || payload?.tts_model || '',
+                    fallback: respMeta.fallback,
+                    ttfb_ms: ttfbMs,
+                    total_ms: Date.now() - started,
+                    http_status: finalErr?.status || null,
+                    error_code: finalErr?.code || finalErr?.name || 'error',
+                    stage: job.timedOut ? (job.timeoutStage || 'timeout') : 'fetch',
+                    detail: finalErr?.message || String(finalErr)
+                });
+            }
+            throw finalErr;
         } finally {
-            clearTimeout(timer);
+            if (ttfbTimer) clearTimeout(ttfbTimer);
+            clearTimeout(totalTimer);
             if (channels.get(channel) === job) channels.delete(channel);
         }
     }
-    async function requestStream(payload, { channel = 'story', onReady, timeoutMs = TTS_TIMEOUT_MS } = {}) {
+    async function requestStream(payload, {
+        channel = 'story',
+        onReady,
+        onComplete,
+        onFallbackBlob,
+        timeoutMs = TTS_TIMEOUT_MS,
+        ttfbTimeoutMs = 0,
+        chunkIdleTimeoutMs = TTS_CHUNK_IDLE_TIMEOUT_MS,
+        maxCacheBytes = 12 * 1024 * 1024,
+        kind = ''
+    } = {}) {
         const fmt = String(payload.format || 'mp3').toLowerCase();
         if (fmt !== 'mp3' || !global.MediaSource || !MediaSource.isTypeSupported('audio/mpeg') || String(payload.voice || '').startsWith('edge:')) return null;
         cancel(channel);
+        const started = Date.now();
         const controller = new AbortController();
-        const job = { controller, timedOut: false };
+        const job = { controller, timedOut: false, timeoutStage: '' };
         channels.set(channel, job);
         const media = new MediaSource();
         const url = URL.createObjectURL(media);
-        let reader, disposed = false, first = true;
-        const timer = setTimeout(() => { job.timedOut = true; controller.abort(); }, timeoutMs);
+        let reader = null;
+        let disposed = false;
+        let urlRevoked = false;
+        let first = true;
+        let headersReceived = false;
+        let mseFailed = false;
+        let ttfbMs = null;
+        let totalBytes = 0;
+        let respMeta = { cacheHit: '', keyPrefix: '', model: '', fallback: false };
+        let contentType = 'audio/mpeg';
+        const collectedChunks = [];
+        let collectAborted = false;
+
+        const effTotal = Math.max(1, Number(timeoutMs) || TTS_TIMEOUT_MS);
+        const effTtfb = Math.min(effTotal, Number(ttfbTimeoutMs) > 0 ? Number(ttfbTimeoutMs) : defaultTtfbFor(payload));
+        const effIdle = Math.min(effTotal, Math.max(50, Number(chunkIdleTimeoutMs) || TTS_CHUNK_IDLE_TIMEOUT_MS));
+
+        let ttfbTimer = setTimeout(() => {
+            job.timedOut = true;
+            job.timeoutStage = 'ttfb';
+            controller.abort();
+        }, effTtfb);
+        let idleTimer = null;
+        const resetIdleTimer = () => {
+            if (idleTimer) clearTimeout(idleTimer);
+            idleTimer = setTimeout(() => {
+                job.timedOut = true;
+                job.timeoutStage = 'chunk_idle';
+                controller.abort();
+            }, effIdle);
+        };
+        const totalTimer = setTimeout(() => {
+            job.timedOut = true;
+            job.timeoutStage = job.timeoutStage || 'total';
+            controller.abort();
+        }, effTotal);
+        const clearAllTimers = () => {
+            if (ttfbTimer) { clearTimeout(ttfbTimer); ttfbTimer = null; }
+            if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+            clearTimeout(totalTimer);
+        };
+        const revokeUrlOnce = () => {
+            if (urlRevoked) return;
+            urlRevoked = true;
+            try { URL.revokeObjectURL(url); } catch (_) {}
+        };
         const dispose = () => {
             if (disposed) return;
-            disposed = true; controller.abort(); clearTimeout(timer);
+            disposed = true;
+            controller.abort();
+            clearAllTimers();
             if (reader) reader.cancel().catch(() => {});
-            URL.revokeObjectURL(url);
+            revokeUrlOnce();
             if (channels.get(channel) === job) channels.delete(channel);
         };
         job.dispose = dispose;
+
         const opened = new Promise((resolve, reject) => {
-            media.addEventListener('sourceopen', resolve, { once: true });
-            controller.signal.addEventListener('abort', () => reject(new DOMException('已取消', 'AbortError')), { once: true });
+            let openTimer = null;
+            const cleanOpen = () => {
+                if (openTimer) { clearTimeout(openTimer); openTimer = null; }
+            };
+            const onOpen = () => { cleanOpen(); resolve(); };
+            const onAbort = () => { cleanOpen(); reject(new DOMException('已取消', 'AbortError')); };
+            media.addEventListener('sourceopen', onOpen, { once: true });
+            controller.signal.addEventListener('abort', onAbort, { once: true });
+            const openMs = Math.min(MSE_OPEN_TIMEOUT_MS, effTotal);
+            openTimer = setTimeout(() => {
+                openTimer = null;
+                if (media.readyState !== 'open') {
+                    const e = new Error('音频媒体源打开超时。');
+                    e.code = 'mse_open_timeout';
+                    reject(e);
+                }
+            }, Math.max(50, openMs));
         });
         opened.catch(() => {});
+
+        const collectChunk = value => {
+            if (collectAborted) return;
+            if (totalBytes + value.byteLength > maxCacheBytes) {
+                collectAborted = true;
+                collectedChunks.length = 0;
+                return;
+            }
+            collectedChunks.push(value);
+        };
+
+        const drainToBlob = async (firstPendingChunk = null) => {
+            if (firstPendingChunk && firstPendingChunk.byteLength) {
+                totalBytes += firstPendingChunk.byteLength;
+                collectChunk(firstPendingChunk);
+            }
+            while (true) {
+                const part = await reader.read();
+                if (part.done) break;
+                if (!part.value || !part.value.length) continue;
+                if (disposed || controller.signal.aborted) throw new DOMException('已取消', 'AbortError');
+                if (ttfbTimer) { clearTimeout(ttfbTimer); ttfbTimer = null; }
+                if (ttfbMs === null) ttfbMs = Date.now() - started;
+                resetIdleTimer();
+                totalBytes += part.value.byteLength;
+                collectChunk(part.value);
+            }
+            if (!totalBytes || collectAborted || !collectedChunks.length) {
+                const e = new Error('音频流降级缓冲失败。');
+                e.code = 'mse_fallback_empty';
+                throw e;
+            }
+            return new Blob(collectedChunks, { type: contentType });
+        };
+
         const done = (async () => {
+            let failStage = 'fetch';
             try {
                 const response = await checkedResponse(await fetch('/api/tts', {
-                    method: 'POST', headers: { 'Content-Type': 'application/json', ...VOICE_CLIENT_HEADER },
-                    body: JSON.stringify({ ...payload, stream: true }), signal: controller.signal
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', ...VOICE_CLIENT_HEADER },
+                    body: JSON.stringify({ ...payload, stream: true }),
+                    signal: controller.signal
                 }));
-                if (!(response.headers.get('content-type') || '').startsWith('audio/') || !response.body) throw new Error('没有可播放的音频流。');
-                reader = response.body.getReader();
-                await opened;
-                if (disposed || controller.signal.aborted || media.readyState !== 'open') {
-                    throw new DOMException('已取消', 'AbortError');
+                headersReceived = true;
+                respMeta = extractResponseMeta(response);
+                const ct = response.headers.get('content-type') || '';
+                if (!ct.startsWith('audio/') || !response.body) {
+                    const e = new Error('没有可播放的音频流。');
+                    e.code = 'non_audio';
+                    throw e;
                 }
-                const buffer = media.addSourceBuffer('audio/mpeg');
-                while (true) {
-                    const part = await reader.read();
-                    if (part.done) break;
-                    if (!part.value.length) continue;
+                contentType = ct;
+                reader = response.body.getReader();
+
+                let buffer = null;
+                let pendingChunk = null;
+                try {
+                    failStage = 'mse_open';
+                    await opened;
                     if (disposed || controller.signal.aborted || media.readyState !== 'open') {
                         throw new DOMException('已取消', 'AbortError');
                     }
-                    await new Promise((resolve, reject) => {
-                        const clean = () => {
-                            buffer.removeEventListener('updateend', ok);
-                            buffer.removeEventListener('error', fail);
-                            controller.signal.removeEventListener('abort', abort);
-                        };
-                        const ok = () => { clean(); resolve(); };
-                        const fail = () => { clean(); reject(new Error('音频解码失败。')); };
-                        const abort = () => { clean(); reject(new DOMException('已取消', 'AbortError')); };
-                        buffer.addEventListener('updateend', ok, { once: true });
-                        buffer.addEventListener('error', fail, { once: true });
-                        controller.signal.addEventListener('abort', abort, { once: true });
-                        try {
-                            if (disposed || media.readyState !== 'open' || buffer.updating) {
-                                clean();
-                                reject(new DOMException('已取消', 'AbortError'));
-                                return;
-                            }
-                            buffer.appendBuffer(part.value);
-                        } catch (error) { clean(); reject(error); }
-                    });
-                    if (first) { first = false; if (onReady) onReady(); }
+                    buffer = media.addSourceBuffer('audio/mpeg');
+                } catch (mseInitErr) {
+                    if (disposed || controller.signal.aborted || mseInitErr?.name === 'AbortError' || typeof onFallbackBlob !== 'function') {
+                        throw mseInitErr;
+                    }
+                    mseFailed = true;
                 }
-                if (first) throw new Error('音频为空。');
-                if (!disposed && media.readyState === 'open' && !buffer.updating) media.endOfStream();
+
+                if (!mseFailed) {
+                    failStage = 'stream_read';
+                    while (true) {
+                        const part = await reader.read();
+                        if (part.done) break;
+                        if (!part.value || !part.value.length) continue;
+                        if (disposed || controller.signal.aborted) {
+                            throw new DOMException('已取消', 'AbortError');
+                        }
+                        if (ttfbTimer) { clearTimeout(ttfbTimer); ttfbTimer = null; }
+                        if (ttfbMs === null) ttfbMs = Date.now() - started;
+                        resetIdleTimer();
+                        if (media.readyState !== 'open') {
+                            if (typeof onFallbackBlob === 'function') {
+                                mseFailed = true;
+                                pendingChunk = part.value;
+                                break;
+                            }
+                            throw new DOMException('已取消', 'AbortError');
+                        }
+                        totalBytes += part.value.byteLength;
+                        collectChunk(part.value);
+                        try {
+                            failStage = 'mse_append';
+                            await new Promise((resolve, reject) => {
+                                const clean = () => {
+                                    buffer.removeEventListener('updateend', ok);
+                                    buffer.removeEventListener('error', fail);
+                                    controller.signal.removeEventListener('abort', abort);
+                                };
+                                const ok = () => { clean(); resolve(); };
+                                const fail = () => { clean(); const e = new Error('音频解码失败。'); e.code = 'mse_decode'; reject(e); };
+                                const abort = () => { clean(); reject(new DOMException('已取消', 'AbortError')); };
+                                buffer.addEventListener('updateend', ok, { once: true });
+                                buffer.addEventListener('error', fail, { once: true });
+                                controller.signal.addEventListener('abort', abort, { once: true });
+                                try {
+                                    if (disposed || media.readyState !== 'open' || buffer.updating) {
+                                        clean();
+                                        reject(new DOMException('已取消', 'AbortError'));
+                                        return;
+                                    }
+                                    buffer.appendBuffer(part.value);
+                                } catch (error) { clean(); reject(error); }
+                            });
+                            failStage = 'stream_read';
+                        } catch (appendErr) {
+                            if (disposed || controller.signal.aborted || appendErr?.name === 'AbortError' || typeof onFallbackBlob !== 'function') {
+                                throw appendErr;
+                            }
+                            mseFailed = true;
+                            break;
+                        }
+                        if (first) {
+                            first = false;
+                            if (onReady) onReady({ meta: respMeta, ttfbMs });
+                        }
+                    }
+                }
+
+                if (mseFailed) {
+                    failStage = 'mse_fallback_drain';
+                    if (media.readyState === 'open') { try { media.endOfStream(); } catch (_) {} }
+                    revokeUrlOnce();
+                    const fbBlob = await drainToBlob(pendingChunk);
+                    if (disposed || controller.signal.aborted) throw new DOMException('已取消', 'AbortError');
+                    if (typeof onComplete === 'function') { try { onComplete(fbBlob); } catch (_) {} }
+                    await onFallbackBlob(fbBlob);
+                    recordDiag({
+                        channel,
+                        speaker: payload?.speaker || '',
+                        kind,
+                        mode: 'mse_fallback_blob',
+                        cache_hit: respMeta.cacheHit || 'miss',
+                        server_key_prefix: respMeta.keyPrefix,
+                        model: respMeta.model || payload?.tts_model || '',
+                        fallback: true,
+                        ttfb_ms: ttfbMs,
+                        total_ms: Date.now() - started,
+                        bytes: fbBlob.size,
+                        http_status: 200,
+                        error_code: 'ok',
+                        stage: 'done'
+                    });
+                    return { blob: fbBlob, fallbackUsed: true, meta: respMeta };
+                }
+
+                if (first) {
+                    const e = new Error('音频为空。');
+                    e.code = 'empty_audio';
+                    throw e;
+                }
+                if (!disposed && media.readyState === 'open' && !buffer.updating) {
+                    try { media.endOfStream(); } catch (_) {}
+                }
+                let fullBlob = null;
+                if (!collectAborted && collectedChunks.length) {
+                    fullBlob = new Blob(collectedChunks, { type: contentType });
+                    if (typeof onComplete === 'function') {
+                        try { onComplete(fullBlob); } catch (_) {}
+                    }
+                }
+                recordDiag({
+                    channel,
+                    speaker: payload?.speaker || '',
+                    kind,
+                    mode: 'stream',
+                    cache_hit: respMeta.cacheHit || 'miss',
+                    server_key_prefix: respMeta.keyPrefix,
+                    model: respMeta.model || payload?.tts_model || '',
+                    fallback: respMeta.fallback,
+                    ttfb_ms: ttfbMs,
+                    total_ms: Date.now() - started,
+                    bytes: totalBytes,
+                    http_status: 200,
+                    error_code: 'ok',
+                    stage: 'done'
+                });
+                return { blob: fullBlob, fallbackUsed: false, meta: respMeta };
             } catch (error) {
                 if (!first && media.readyState === 'open') { try { media.endOfStream('network'); } catch (_) {} }
-                if (job.timedOut) {
-                    const timeout = new Error('语音生成等待超时，请稍后重试。');
-                    timeout.name = 'TimeoutError';
-                    throw timeout;
+                const finalErr = job.timedOut ? makeTimeoutError(job.timeoutStage || 'total') : error;
+                if (finalErr && typeof finalErr === 'object') {
+                    finalErr.headersReceived = headersReceived;
+                    finalErr.streamStarted = !first;
+                    if (!finalErr.stage) finalErr.stage = job.timedOut ? (job.timeoutStage || 'timeout') : failStage;
                 }
-                throw error;
+                if (finalErr?.name !== 'AbortError') {
+                    recordDiag({
+                        channel,
+                        speaker: payload?.speaker || '',
+                        kind,
+                        mode: mseFailed ? 'mse_fallback_blob' : 'stream',
+                        cache_hit: respMeta.cacheHit || 'miss',
+                        server_key_prefix: respMeta.keyPrefix,
+                        model: respMeta.model || payload?.tts_model || '',
+                        fallback: respMeta.fallback,
+                        ttfb_ms: ttfbMs,
+                        total_ms: Date.now() - started,
+                        bytes: totalBytes,
+                        http_status: finalErr?.status || null,
+                        error_code: finalErr?.code || finalErr?.name || 'stream_error',
+                        stage: finalErr?.stage || failStage,
+                        detail: finalErr?.message || String(finalErr)
+                    });
+                }
+                throw finalErr;
             } finally {
-                clearTimeout(timer);
-                if (disposed || controller.signal.aborted || first) {
+                clearAllTimers();
+                if (disposed || controller.signal.aborted || first || mseFailed) {
                     if (reader) reader.cancel().catch(() => {});
                     if (!disposed) {
                         disposed = true;
-                        URL.revokeObjectURL(url);
+                        revokeUrlOnce();
                     }
                 }
                 if (channels.get(channel) === job) channels.delete(channel);
@@ -296,7 +730,14 @@
             this.trim(url);
             return url;
         }
-        pin(url) { this.pinned = url; this.trim(url); }
+        touch(url) {
+            if (!this.entries.has(url)) return false;
+            const size = this.entries.get(url);
+            this.entries.delete(url);
+            this.entries.set(url, size);
+            return true;
+        }
+        pin(url) { this.pinned = url; this.touch(url); this.trim(url); }
         has(url) { return this.entries.has(url); }
         trim(newest) {
             for (const [url, size] of this.entries) {
@@ -338,6 +779,11 @@
             if (it.skip_auto_cue === true) {
                 row.skip_auto_cue = true;
             }
+            for (const k of PREFETCH_PASSTHROUGH_KEYS) {
+                if (it[k] !== undefined && it[k] !== null && it[k] !== '') {
+                    row[k] = it[k];
+                }
+            }
             return row;
         });
         if (!clean.length) return Promise.resolve({ scheduled: 0 });
@@ -371,7 +817,11 @@
         }, TTS_TIMEOUT_MS);
     }
 
-    global.VoiceClient = Object.freeze({ TTS_TIMEOUT_MS, fishDefaults, normalizeFish, buildPayload,
+    global.VoiceClient = Object.freeze({
+        TTS_TIMEOUT_MS, TTS_TTFB_TIMEOUT_MS, TTS_DRAMA_TTFB_TIMEOUT_MS, TTS_CHUNK_IDLE_TIMEOUT_MS,
+        fishDefaults, normalizeFish, buildPayload,
         requestJson, requestAudio, requestStream, prefetchBatch, cancel, AudioUrlStore,
-        getFishKeyStatus, saveFishKey, clearFishKey, setVoiceTier, setVoiceRouting, getAudioAssets, designVoice });
+        recordDiag, getDiagnostics, clearDiagnostics, getServerDiagnostics,
+        getFishKeyStatus, saveFishKey, clearFishKey, setVoiceTier, setVoiceRouting, getAudioAssets, designVoice
+    });
 })(typeof window === 'undefined' ? globalThis : window);

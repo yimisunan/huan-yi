@@ -115,10 +115,11 @@ class VoiceServiceChecks(unittest.TestCase):
             self.assertEqual(calls[0][0]['text'], request['text'])
             self.assertEqual(calls[0][0]['latency'], 'balanced')
             self.assertEqual(calls[0][0]['chunk_length'], 180)
-            self.client.post('/api/tts', json={**request, 'speed': 1.2})
+            self.client.post('/api/tts', json={**request, 'temperature': 0.9})
             self.assertEqual(len(calls), 2)
-            self.client.post('/api/tts', json={**request, 'tts_model': 's2.1-pro'})
+            self.client.post('/api/tts', json={**request, 'tts_model': 's2.1-pro', 'speed': 1.2})
             self.assertEqual(len(calls), 3)
+            self.assertEqual(calls[2][0]['prosody']['speed'], 1.2)
         self.assertEqual(self.client.post('/api/tts', json={'text': ''}).status_code, 400)
         self.assertEqual(self.client.post('/api/tts', json={'text': '字' * 12001}).status_code, 413)
 
@@ -519,7 +520,7 @@ class VoiceServiceChecks(unittest.TestCase):
         for r in ('旁白', '动作', '徐志北'):
             self.assertEqual(tcfg[r]['tts_model'], 's3-pro-free')
 
-        # 3. 动作 with empty voice inherits 旁白 Fish voice ID while keeping 动作 speed (1.03) and volume (-1.5)
+        # 3. 动作 with empty voice inherits 旁白 Fish voice ID; free model strips restricted prosody.speed/volume
         cfg = module._load_config()
         cfg['旁白']['voice'] = 'fish:narrator-id-123'
         cfg['动作']['voice'] = ''
@@ -533,8 +534,9 @@ class VoiceServiceChecks(unittest.TestCase):
             self.assertEqual(r_act.status_code, 200)
             self.assertEqual(captured[-1][0], 's3-pro-free')
             self.assertEqual(captured[-1][1]['reference_id'], 'narrator-id-123')
-            self.assertEqual(captured[-1][1]['prosody']['speed'], 1.03)
-            self.assertEqual(captured[-1][1]['prosody']['volume'], -1.5)
+            self.assertNotIn('speed', captured[-1][1]['prosody'])
+            self.assertNotIn('volume', captured[-1][1]['prosody'])
+            self.assertEqual(captured[-1][1]['temperature'], 0.64)
 
         # 4. 动作 inherits Edge voice when 旁白 uses edge: with distinct Edge prosody (+0% / -2Hz / -10%)
         cfg2 = module._load_config()
@@ -708,6 +710,131 @@ class VoiceServiceChecks(unittest.TestCase):
         self.assertTrue(s.get('protagonist_voice_enabled'))
         self.assertEqual(s.get('action_voice_mode'), 'separate')
         self.assertEqual(s.get('action_voice_scope'), 'heroines')
+
+    def test_s3_fallback_http_e2e_prosody_400_guard_inflight_stream_and_diagnostics(self):
+        # 1. Full /api/tts S3->S2.1 fallback must NOT raise NameError (_put_cached_tts) and caches cleanly
+        with module._S3_FALLBACK_LOCK:
+            module._S3_FALLBACK_ACTIVE.clear()
+        with module.TTS_DIAG_LOCK:
+            module.TTS_DIAG_RING.clear()
+
+        class FakeResp:
+            def __init__(self, status, body=b'', text='', ct='audio/mpeg'):
+                self.status_code = status
+                self._body = body
+                self.text = text
+                self.headers = {'Content-Type': ct}
+            def iter_content(self, chunk_size=4096):
+                if self._body:
+                    yield self._body
+            def close(self):
+                pass
+
+        seen_calls = []
+        def fake_post_s3_fb(_url, json=None, headers=None, **_kwargs):
+            m = (headers or {}).get('model', '')
+            seen_calls.append((m, dict(json or {})))
+            if m == 's3-pro-free':
+                return FakeResp(400, text='{"error":"model s3-pro-free not found"}', ct='application/json')
+            return FakeResp(200, body=b'ID3-s21-ok')
+
+        with patch.object(module, '_fish_http_post', side_effect=fake_post_s3_fb):
+            r = self.client.post('/api/tts', json={'text': '回退缓存测试。', 'speaker': '旁白'})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.data, b'ID3-s21-ok')
+            self.assertEqual(r.headers.get('X-Fish-Model'), 's2.1-pro-free')
+            self.assertEqual(r.headers.get('X-TTS-Fallback'), '1')
+            self.assertEqual([m for m, _ in seen_calls], ['s3-pro-free', 's2.1-pro-free'])
+            # Second call hits cached s2.1-pro-free key with 0 upstream calls
+            r2 = self.client.post('/api/tts', json={'text': '回退缓存测试。', 'speaker': '旁白'})
+            self.assertEqual(r2.status_code, 200)
+            self.assertEqual(r2.headers.get('X-TTS-Cache'), 'mem')
+            self.assertEqual(len(seen_calls), 2)
+
+        # 2. Free model 400 rejecting prosody strips prosody (0 billing) and does NOT poison _S3_FALLBACK_ACTIVE
+        with module._S3_FALLBACK_LOCK:
+            module._S3_FALLBACK_ACTIVE.clear()
+        pros_calls = []
+        def fake_post_pros400(_url, json=None, headers=None, **_kwargs):
+            pros_calls.append(dict(json or {}))
+            if 'prosody' in (json or {}):
+                return FakeResp(400, text='{"error":"invalid prosody on free model"}', ct='application/json')
+            return FakeResp(200, body=b'ID3-pros-stripped')
+
+        with patch.object(module, '_fish_http_post', side_effect=fake_post_pros400):
+            r_p = self.client.post('/api/tts', json={'text': '动作参数兜底测试。', 'speaker': '动作'})
+            self.assertEqual(r_p.status_code, 200)
+            self.assertEqual(r_p.data, b'ID3-pros-stripped')
+            self.assertEqual(len(pros_calls), 2)
+            self.assertIn('prosody', pros_calls[0])
+            self.assertNotIn('prosody', pros_calls[1])
+            with module._S3_FALLBACK_LOCK:
+                self.assertNotIn('s3-pro-free', module._S3_FALLBACK_ACTIVE)
+
+        # 3. Non-model 400 (e.g. invalid reference_id) returns HTTP 400 + error_code='upstream_400' without downgrading S3
+        def fake_post_bad_ref(_url, json=None, headers=None, **_kwargs):
+            return FakeResp(400, text='{"error":"invalid reference_id Bearer secret_tok_999999"}', ct='application/json')
+
+        with patch.object(module, '_fish_http_post', side_effect=fake_post_bad_ref):
+            r_bad = self.client.post('/api/tts', json={'text': '坏音色测试。', 'voice': 'fish:badref', 'tts_model': 's3-pro-free'})
+            self.assertEqual(r_bad.status_code, 400)
+            self.assertEqual(r_bad.get_json().get('error_code'), 'upstream_400')
+            self.assertEqual(r_bad.headers.get('X-TTS-Error-Code'), 'upstream_400')
+            with module._S3_FALLBACK_LOCK:
+                self.assertNotIn('s3-pro-free', module._S3_FALLBACK_ACTIVE)
+
+        # 4. Prewarm-to-live streaming handoff: live stream receives chunk 1 BEFORE prewarm finishes chunk 2 (1 upstream call)
+        chunk1_sent = threading.Event()
+        release_chunk2 = threading.Event()
+        stream_calls = []
+
+        def fake_slow_fish(payload, tts_model, on_chunk=None, **_kwargs):
+            stream_calls.append(payload['text'])
+            if on_chunk:
+                on_chunk(b'CHUNK1-')
+            chunk1_sent.set()
+            release_chunk2.wait(3.0)
+            if on_chunk:
+                on_chunk(b'CHUNK2')
+            return b'CHUNK1-CHUNK2'
+
+        with patch.object(module, '_fish_audio', side_effect=fake_slow_fish):
+            pf = self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
+                'items': [{'text': '在途预热转流式验证。', 'speaker': '旁白'}]
+            })
+            self.assertEqual(pf.status_code, 202)
+            self.assertTrue(chunk1_sent.wait(2.0), 'Prewarm should emit first chunk')
+            # Live streaming request joins the in-flight prewarm job immediately!
+            live_resp = self.client.post('/api/tts', json={'text': '在途预热转流式验证。', 'speaker': '旁白', 'stream': True}, buffered=False)
+            self.assertEqual(live_resp.status_code, 200)
+            self.assertEqual(live_resp.headers.get('X-TTS-Cache'), 'inflight_stream')
+            it = live_resp.iter_encoded()
+            first_bytes = next(it)
+            self.assertEqual(first_bytes, b'CHUNK1-', 'Live stream must receive chunk 1 before chunk 2 finishes')
+            release_chunk2.set()
+            rest = b''.join(it)
+            live_resp.close()
+            self.assertEqual(first_bytes + rest, b'CHUNK1-CHUNK2')
+            self.assertEqual(len(stream_calls), 1, 'Prewarm + live stream must share 1 upstream call')
+
+        # 5. cache_only=True hits cache or returns 404 without calling upstream
+        with patch.object(module, '_fish_audio', side_effect=AssertionError('cache_only must never call Fish')):
+            r_hit = self.client.post('/api/tts', json={'text': '在途预热转流式验证。', 'speaker': '旁白', 'cache_only': True})
+            self.assertEqual(r_hit.status_code, 200)
+            self.assertEqual(r_hit.data, b'CHUNK1-CHUNK2')
+            r_miss = self.client.post('/api/tts', json={'text': '绝对未缓存的新句子。', 'speaker': '旁白', 'cache_only': True})
+            self.assertEqual(r_miss.status_code, 404)
+            self.assertEqual(r_miss.get_json().get('error_code'), 'cache_miss')
+
+        # 6. GET /api/tts/diagnostics returns structured records and scrubs secrets
+        diag_res = self.client.get('/api/tts/diagnostics?limit=20')
+        self.assertEqual(diag_res.status_code, 200)
+        diag_body = diag_res.get_json()
+        self.assertTrue(diag_body['ok'])
+        raw_dump = json.dumps(diag_body, ensure_ascii=False)
+        self.assertNotIn('secret_tok_999999', raw_dump, 'Diagnostics must redact Bearer tokens')
+        self.assertIn('[REDACTED]', raw_dump)
+        self.assertTrue(any(row.get('cache_hit') == 'inflight_stream' for row in diag_body['recent']))
 
 
 if __name__ == '__main__':

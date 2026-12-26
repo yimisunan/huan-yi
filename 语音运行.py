@@ -11,7 +11,7 @@ import copy
 import hashlib
 import io
 import queue
-from collections import OrderedDict
+from collections import OrderedDict, deque
 import webbrowser
 from threading import Timer
 from flask import Flask, request, send_file, jsonify, abort, Response
@@ -27,8 +27,10 @@ PHONEME_MAP_FILE = os.path.join(BASE_DIR, 'txt文件', 'character_phoneme_map.js
 TTS_MAX_TEXT_LENGTH = 12000
 TEMP_AUDIO_MAX_AGE_SECONDS = 6 * 60 * 60
 FILE_WRITE_LOCK = threading.RLock()
-FISH_HTTP_TIMEOUT = (8, 45)
+FISH_HTTP_TIMEOUT = (6, 22)
 TTS_WAIT_SECONDS = 60
+TTS_STREAM_FIRST_TIMEOUT = 25
+TTS_STREAM_CHUNK_TIMEOUT = 15
 TTS_CACHE_MAX_BYTES = 32 * 1024 * 1024
 TTS_CACHE_MAX_ENTRIES = 64
 TTS_DISK_CACHE_DIR = os.path.join(BASE_DIR, '.cache', 'tts_audio')
@@ -43,6 +45,10 @@ TTS_CACHE = OrderedDict()
 TTS_CACHE_PAID_KEYS = set()
 TTS_INFLIGHT = {}
 TTS_CACHE_BYTES = 0
+_TTS_LIVE_ACTIVE = 0
+TTS_DIAG_LOCK = threading.Lock()
+TTS_DIAG_RING = deque(maxlen=64)
+_DIAG_SECRET_RE = re.compile(r'(?:Bearer\s+[A-Za-z0-9._~+/-]{6,}|(?:api[_-]?key|token)\s*[:=]\s*["\']?[A-Za-z0-9._~+/-]{6,}["\']?)', re.I)
 _HEX64_RE = re.compile(r'^[0-9a-f]{64}$')
 
 _ORIG_REQUESTS_POST = requests.post
@@ -111,6 +117,71 @@ def _record_fish_ok():
 def _in_fish_429_cooldown():
     with _FISH_RATE_LOCK:
         return time.monotonic() < _FISH_429_COOLDOWN_UNTIL
+
+
+def _fish_429_cooldown_remaining():
+    with _FISH_RATE_LOCK:
+        rem = _FISH_429_COOLDOWN_UNTIL - time.monotonic()
+        return max(0.0, rem)
+
+
+def _sanitize_diag_text(text, max_len=160):
+    s = str(text or '').replace('\r', ' ').replace('\n', ' ').strip()
+    if not s:
+        return ''
+    s = _DIAG_SECRET_RE.sub('[REDACTED]', s)
+    s = re.sub(r'\s+', ' ', s)
+    return s[:max_len]
+
+
+def _record_tts_diag(
+    *,
+    source='live_buffered',
+    speaker='',
+    voice_kind='',
+    voice_id='',
+    requested_model='',
+    effective_model='',
+    fallback_applied=False,
+    is_paid=False,
+    key='',
+    cache_hit='miss',
+    stream=False,
+    ttfb_ms=None,
+    total_ms=None,
+    audio_bytes_len=0,
+    http_status=200,
+    upstream_status=None,
+    error_code='ok',
+    error_stage='',
+    error_detail='',
+):
+    vid = str(voice_id or '').strip()
+    entry = {
+        'ts': round(time.time(), 3),
+        'source': str(source or 'live_buffered'),
+        'speaker': str(speaker or ''),
+        'voice_kind': str(voice_kind or ''),
+        'voice_id_tail': vid[-6:] if vid else '',
+        'requested_model': str(requested_model or ''),
+        'effective_model': str(effective_model or requested_model or ''),
+        'fallback_applied': bool(fallback_applied),
+        'is_paid': bool(is_paid),
+        'key_prefix': str(key or '')[:12],
+        'cache_hit': str(cache_hit or 'miss'),
+        'stream': bool(stream),
+        'ttfb_ms': int(round(ttfb_ms)) if ttfb_ms is not None else None,
+        'total_ms': int(round(total_ms)) if total_ms is not None else None,
+        'bytes': int(audio_bytes_len or 0),
+        'http_status': int(http_status or 200),
+        'upstream_status': int(upstream_status) if upstream_status is not None else None,
+        'error_code': str(error_code or 'ok'),
+        'error_stage': str(error_stage or ''),
+        'error_detail': _sanitize_diag_text(error_detail),
+    }
+    with TTS_DIAG_LOCK:
+        TTS_DIAG_RING.append(entry)
+    return entry
 
 app = Flask(__name__, static_folder=None)
 app.config['MAX_CONTENT_LENGTH'] = 5 * 1024 * 1024
@@ -1797,8 +1868,10 @@ def _build_fish_payload(text, voice_id, cfg=None, tts_model=None, *, expressive_
         "normalize_loudness": fish_cfg["normalize_loudness"]
     }
     if model in _FREE_FISH_MODELS:
-        # Fish 免费模型不接受自定义语速，携带 prosody.speed 会直接 400
+        # Fish 免费模型拒绝自定义语速/音量（携带非零 prosody.speed / prosody.volume 会直接 400）；
+        # 动作与心声的相对响度差改为前端增益补偿，保证免费声道稳定起播。
         payload["prosody"].pop("speed", None)
+        payload["prosody"].pop("volume", None)
     return payload
 
 
@@ -2431,9 +2504,24 @@ def _request_tts_data():
 
 
 class TtsError(Exception):
-    def __init__(self, message, status=502):
+    def __init__(
+        self,
+        message,
+        status=502,
+        *,
+        error_code='tts_error',
+        upstream_status=None,
+        error_stage='',
+        error_detail='',
+        retry_after=None,
+    ):
         super().__init__(message)
-        self.status = status
+        self.status = int(status or 502)
+        self.error_code = str(error_code or 'tts_error')
+        self.upstream_status = int(upstream_status) if upstream_status is not None else None
+        self.error_stage = str(error_stage or '')
+        self.error_detail = _sanitize_diag_text(error_detail)
+        self.retry_after = float(retry_after) if retry_after is not None else None
 
 
 def _is_paid_tts_model(tts_model):
@@ -2571,77 +2659,276 @@ def _store_mem_tts_cache_locked(key, audio, *, is_paid=False):
         TTS_CACHE_BYTES -= len(old_audio)
 
 
-def _cached_tts(key, producer, *, slot_timeout=4, force_refresh=False, is_paid=False, is_prefetch=False):
-    """相同文本、模型和参数共用生成任务；付费/免费分区双层 LRU 缓存，只缓存成功音频。支持 force_refresh（重演覆盖缓存）。"""
+def _store_tts_cache(key, audio, *, is_paid=False):
+    if not key or not audio:
+        return
+    with TTS_STATE_LOCK:
+        _store_mem_tts_cache_locked(key, audio, is_paid=is_paid)
+    _write_disk_tts_cache(key, audio, is_paid=is_paid)
+
+
+class _InflightTtsJob:
+    """共享在途语音任务：允许后台预热与前台实时流式共用单次合成，首包零额外等待、绝不双扣费。"""
+
+    def __init__(self, *, is_prefetch=False, is_paid=False):
+        self.cond = threading.Condition()
+        self.chunks = []
+        self.audio = None
+        self.error = None
+        self.done = False
+        self.is_prefetch = bool(is_prefetch)
+        self.is_paid = bool(is_paid)
+        self.effective_model = ''
+        self.fallback_applied = False
+        self.started_at = time.monotonic()
+        self.first_chunk_at = None
+
+    def push_chunk(self, data):
+        if not data:
+            return
+        with self.cond:
+            if self.done:
+                return
+            if self.first_chunk_at is None:
+                self.first_chunk_at = time.monotonic()
+            self.chunks.append(data)
+            self.cond.notify_all()
+
+    def finish_ok(self, audio, *, effective_model='', fallback_applied=False):
+        with self.cond:
+            if not self.chunks and audio:
+                if self.first_chunk_at is None:
+                    self.first_chunk_at = time.monotonic()
+                self.chunks.append(audio)
+            self.audio = audio
+            if effective_model:
+                self.effective_model = str(effective_model)
+            self.fallback_applied = bool(fallback_applied)
+            self.done = True
+            self.cond.notify_all()
+
+    def finish_error(self, exc):
+        with self.cond:
+            self.error = exc
+            self.done = True
+            self.cond.notify_all()
+
+    def wait_done(self, timeout):
+        deadline = time.monotonic() + float(timeout)
+        with self.cond:
+            while not self.done:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    return False
+                self.cond.wait(timeout=min(0.25, rem))
+            return True
+
+    def iter_chunks(self, first_timeout, chunk_timeout, stopped_event):
+        idx = 0
+        while not stopped_event.is_set():
+            with self.cond:
+                wait_limit = float(first_timeout if idx == 0 else chunk_timeout)
+                deadline = time.monotonic() + wait_limit
+                while idx >= len(self.chunks) and not self.done and not stopped_event.is_set():
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        stage = 'stream_ttfb' if idx == 0 else 'stream_idle'
+                        msg = '语音首包等待超时，请重试。' if idx == 0 else '语音流式传输中断，请重试。'
+                        raise TtsError(msg, 504, error_code='timeout', error_stage=stage)
+                    self.cond.wait(timeout=min(0.2, rem))
+                if stopped_event.is_set():
+                    return
+                if idx < len(self.chunks):
+                    batch = self.chunks[idx:]
+                    idx = len(self.chunks)
+                else:
+                    if self.error is not None:
+                        raise self.error
+                    return
+            for part in batch:
+                if stopped_event.is_set():
+                    return
+                yield part
+
+
+def _evict_expired_mem_cache_locked(now):
     global TTS_CACHE_BYTES
+    for old_key, (created, audio) in list(TTS_CACHE.items()):
+        if now - created > TEMP_AUDIO_MAX_AGE_SECONDS:
+            TTS_CACHE_BYTES -= len(audio)
+            TTS_CACHE_PAID_KEYS.discard(old_key)
+            del TTS_CACHE[old_key]
+
+
+def _run_inflight_owner(
+    key,
+    inflight_key,
+    job,
+    producer,
+    *,
+    stream_factory=None,
+    slot_timeout=4,
+    force_refresh=False,
+    is_paid=False,
+    is_prefetch=False,
+    acquired=False,
+    fb_meta=None,
+):
+    """执行在途任务所有者合成：先查磁盘缓存，再占槽流式/缓冲合成，完成后原子写缓存并唤醒所有观察者。"""
+    global _TTS_LIVE_ACTIVE
+    live_counted = False
+    cache_hit = 'miss'
+    try:
+        if not force_refresh:
+            disk_audio = _read_disk_tts_cache(key, is_paid=is_paid)
+            if disk_audio:
+                cache_hit = 'disk'
+                with TTS_STATE_LOCK:
+                    _store_mem_tts_cache_locked(key, disk_audio, is_paid=is_paid)
+                job.finish_ok(disk_audio)
+                return disk_audio, cache_hit
+        if not is_prefetch:
+            with TTS_STATE_LOCK:
+                _TTS_LIVE_ACTIVE += 1
+                live_counted = True
+        if not acquired:
+            acquired = TTS_SLOTS.acquire(timeout=slot_timeout)
+            if not acquired:
+                raise TtsError(
+                    '正在处理其他语音，请稍后重试。',
+                    429,
+                    error_code='slot_busy',
+                    error_stage='slot',
+                    retry_after=1.0,
+                )
+        if stream_factory is not None:
+            audio = stream_factory(job.push_chunk)
+        else:
+            audio = producer()
+        if not audio:
+            raise TtsError('语音服务没有返回音频，请重试。', 502, error_code='empty_audio', error_stage='upstream_read')
+        eff_model = str((fb_meta or {}).get('effective_model') or '')
+        fb_applied = bool((fb_meta or {}).get('fallback_applied'))
+        eff_paid = _is_paid_tts_model(eff_model) if eff_model else is_paid
+        _store_tts_cache(key, audio, is_paid=eff_paid)
+        job.finish_ok(audio, effective_model=eff_model, fallback_applied=fb_applied)
+        return audio, cache_hit
+    except Exception as exc:
+        err = exc if isinstance(exc, TtsError) else TtsError(
+            '语音生成失败，请检查网络后重试。',
+            502,
+            error_code='internal',
+            error_stage='producer',
+            error_detail=f'{type(exc).__name__}: {exc}',
+        )
+        job.finish_error(err)
+        raise err from exc
+    finally:
+        if live_counted:
+            with TTS_STATE_LOCK:
+                _TTS_LIVE_ACTIVE = max(0, _TTS_LIVE_ACTIVE - 1)
+        if acquired:
+            TTS_SLOTS.release()
+        with TTS_STATE_LOCK:
+            if TTS_INFLIGHT.get(inflight_key) is job:
+                TTS_INFLIGHT.pop(inflight_key, None)
+
+
+def _cached_tts(
+    key,
+    producer,
+    *,
+    slot_timeout=4,
+    force_refresh=False,
+    is_paid=False,
+    is_prefetch=False,
+    stream_factory=None,
+    cache_only=False,
+    fb_meta=None,
+    meta_out=None,
+):
+    """相同文本、模型和参数共用生成任务；付费/免费分区双层 LRU 缓存，只缓存成功音频。支持 force_refresh 与 cache_only。"""
     inflight_key = f'retake:{key}:{uuid.uuid4().hex}' if force_refresh else key
     acquired = False
     if is_prefetch and not force_refresh:
-        # 后台预热先判缓存并先抢占槽位，未抢到槽位直接静默放弃，绝不注册 TTS_INFLIGHT 毒化并发实时播放
+        # 后台预热先判缓存与实时拥塞，再先抢占槽位；未抢到直接放弃，绝不注册 TTS_INFLIGHT 毒化并发实时播放
         if _is_tts_cached(key, is_paid=is_paid):
+            if isinstance(meta_out, dict):
+                meta_out['cache_hit'] = 'skip_cached'
+            return None
+        with TTS_STATE_LOCK:
+            busy_for_live = _TTS_LIVE_ACTIVE >= 2
+        if busy_for_live:
+            if isinstance(meta_out, dict):
+                meta_out['cache_hit'] = 'skip_live_busy'
             return None
         acquired = TTS_SLOTS.acquire(timeout=slot_timeout)
         if not acquired:
+            if isinstance(meta_out, dict):
+                meta_out['cache_hit'] = 'skip_slot_busy'
             return None
     with TTS_STATE_LOCK:
-        now = time.monotonic()
-        for old_key, (created, audio) in list(TTS_CACHE.items()):
-            if now - created > TEMP_AUDIO_MAX_AGE_SECONDS:
-                TTS_CACHE_BYTES -= len(audio)
-                TTS_CACHE_PAID_KEYS.discard(old_key)
-                del TTS_CACHE[old_key]
+        _evict_expired_mem_cache_locked(time.monotonic())
         if not force_refresh and key in TTS_CACHE:
             created, audio = TTS_CACHE.pop(key)
             TTS_CACHE[key] = (created, audio)
             if acquired:
                 TTS_SLOTS.release()
                 acquired = False
+            if isinstance(meta_out, dict):
+                meta_out['cache_hit'] = 'mem'
             return audio
         job = None if force_refresh else TTS_INFLIGHT.get(key)
         owner = job is None
-        if owner:
-            job = {'event': threading.Event(), 'audio': None, 'error': None}
+        if owner and not cache_only:
+            job = _InflightTtsJob(is_prefetch=is_prefetch, is_paid=is_paid)
             TTS_INFLIGHT[inflight_key] = job
+    if cache_only and owner:
+        disk_audio = _read_disk_tts_cache(key, is_paid=is_paid)
+        if disk_audio:
+            with TTS_STATE_LOCK:
+                _store_mem_tts_cache_locked(key, disk_audio, is_paid=is_paid)
+            if isinstance(meta_out, dict):
+                meta_out['cache_hit'] = 'disk'
+            return disk_audio
+        raise TtsError('缓存中尚无该句音频。', 404, error_code='cache_miss', error_stage='cache_only')
     if not owner:
         if acquired:
             TTS_SLOTS.release()
             acquired = False
         if is_prefetch:
+            if isinstance(meta_out, dict):
+                meta_out['cache_hit'] = 'skip_inflight'
             return None
-        if not job['event'].wait(TTS_WAIT_SECONDS):
-            raise TtsError('语音仍在生成，请稍后重试。', 504)
-        if job['error']:
-            raise job['error']
-        return job['audio']
-    try:
-        if not force_refresh:
-            disk_audio = _read_disk_tts_cache(key, is_paid=is_paid)
-            if disk_audio:
-                job['audio'] = disk_audio
-                with TTS_STATE_LOCK:
-                    _store_mem_tts_cache_locked(key, disk_audio, is_paid=is_paid)
-                return disk_audio
-        if not acquired:
-            acquired = TTS_SLOTS.acquire(timeout=slot_timeout)
-            if not acquired:
-                raise TtsError('正在处理其他语音，请稍后重试。', 429)
-        audio = producer()
-        if not audio:
-            raise TtsError('语音服务没有返回音频，请重试。')
-        job['audio'] = audio
-        with TTS_STATE_LOCK:
-            _store_mem_tts_cache_locked(key, audio, is_paid=is_paid)
-        _write_disk_tts_cache(key, audio, is_paid=is_paid)
-        return audio
-    except Exception as exc:
-        job['error'] = exc if isinstance(exc, TtsError) else TtsError('语音生成失败，请检查网络后重试。')
-        raise job['error'] from exc
-    finally:
-        if acquired:
-            TTS_SLOTS.release()
-        with TTS_STATE_LOCK:
-            job['event'].set()
-            TTS_INFLIGHT.pop(inflight_key, None)
+        if not job.wait_done(TTS_WAIT_SECONDS):
+            raise TtsError('语音仍在生成，请稍后重试。', 504, error_code='timeout', error_stage='inflight_wait')
+        if job.error:
+            raise job.error
+        if isinstance(meta_out, dict):
+            meta_out['cache_hit'] = 'inflight_wait'
+            if job.effective_model:
+                meta_out['effective_model'] = job.effective_model
+            meta_out['fallback_applied'] = job.fallback_applied
+        return job.audio
+    audio, cache_hit = _run_inflight_owner(
+        key,
+        inflight_key,
+        job,
+        producer,
+        stream_factory=stream_factory,
+        slot_timeout=slot_timeout,
+        force_refresh=force_refresh,
+        is_paid=is_paid,
+        is_prefetch=is_prefetch,
+        acquired=acquired,
+        fb_meta=fb_meta,
+    )
+    if isinstance(meta_out, dict):
+        meta_out['cache_hit'] = cache_hit
+        if job.effective_model:
+            meta_out['effective_model'] = job.effective_model
+        meta_out['fallback_applied'] = job.fallback_applied
+    return audio
 
 
 def _edge_audio(text, voice_id, rate, pitch, volume):
@@ -2677,17 +2964,48 @@ def _mark_s3_fallback(tts_model):
     return _S3_FALLBACK_MAP[m]
 
 
-def _fish_audio(payload, tts_model, on_chunk=None, api_key=None, intimate_level=0, fallback_info_out=None):
+def _is_s3_model_unsupported_error(status, err_snippet):
+    """仅当上游 400/404/422 明确指向 S3 模型不可用时才触发 S3→S2.1 回退，避免把 prosody/音色参数错判成模型不支持。"""
+    if status not in (400, 404, 422):
+        return False
+    low = str(err_snippet or '').lower()
+    if any(p in low for p in ('prosody', 'speed', 'volume', 'normalize_loudness', 'reference_id', 'voice', 'bitrate', 'sample_rate', 'chunk_length')):
+        return False
+    if status == 404 and ('model' in low or 's3' in low or 'not found' in low):
+        return True
+    return ('model' in low or 's3-pro' in low) and any(
+        k in low for k in ('unsupported', 'not found', 'invalid', 'unknown', 'not available', 'does not exist', 'disabled')
+    )
+
+
+def _fish_audio(
+    payload,
+    tts_model,
+    on_chunk=None,
+    api_key=None,
+    intimate_level=0,
+    fallback_info_out=None,
+    _prosody_retried=False,
+):
     eff_model = _resolve_effective_fish_model(tts_model)
+    is_paid_call = _is_paid_tts_model(eff_model)
     if isinstance(fallback_info_out, dict):
         fallback_info_out['effective_model'] = eff_model
+        if eff_model != tts_model:
+            fallback_info_out['fallback_applied'] = True
     fmt = str((payload or {}).get('format') or 'mp3').lower()
     headers = _fish_headers(eff_model, fmt, api_key=api_key)
     if not headers:
-        raise TtsError('尚未配置 Fish Audio 密钥，请在主页「系统 → 语音与密钥」或「声学工坊」填入保存。', 503)
+        raise TtsError(
+            '尚未配置 Fish Audio 密钥，请在主页「系统 → 语音与密钥」或「声学工坊」填入保存。',
+            503,
+            error_code='missing_key',
+            error_stage='prepare',
+        )
     try:
         response = None
         for attempt in range(2):
+            connect_started = time.monotonic()
             try:
                 response = _fish_http_post(
                     f'{FISH_BASE_URL}/v1/tts', json=payload,
@@ -2697,26 +3015,51 @@ def _fish_audio(payload, tts_model, on_chunk=None, api_key=None, intimate_level=
             except requests.Timeout:
                 raise
             except requests.exceptions.ConnectionError:
-                # 移动端切网/长空闲后长连接半开重置：仅在尚未收到任何上游响应前重置连接池并重试 1 次（不产生双倍扣费）
-                if attempt == 0:
+                # 移动端切网/长空闲后长连接半开重置：仅在极短建连/写入阶段（未收到响应且耗时 <2s）重置连接池并重试 1 次，避免付费双扣费
+                elapsed = time.monotonic() - connect_started
+                max_retry_window = 2.0 if is_paid_call else 3.0
+                if attempt == 0 and elapsed < max_retry_window:
                     _reset_fish_http_session()
                     continue
                 raise
         try:
             if response.status_code != 200:
                 status = response.status_code
+                wait_sec = None
                 if status == 429:
-                    _record_fish_429()
+                    wait_sec = _record_fish_429()
                 try:
-                    err_snippet = (response.text or '')[:300].replace('\n', ' ')
+                    err_snippet = _sanitize_diag_text(response.text or '', max_len=240)
                 except Exception:
                     err_snippet = ''
-                # 账号暂未灰度 s3-pro* 时自动无缝回退至对应 s2.1-pro*（400/404 不产生计费）
+                err_low = err_snippet.lower()
+                # 1) 免费模型 400/422 因 prosody 字段被拒（合成前校验失败，零计费）：自动剥离 prosody 重试 1 次
                 if (
-                    status in (400, 404, 422)
-                    and eff_model in _S3_FALLBACK_MAP
-                    and any(k in err_snippet.lower() for k in ('model', 'unsupported', 'not found', 'invalid', 'unknown'))
+                    status in (400, 422)
+                    and eff_model in _FREE_FISH_MODELS
+                    and not _prosody_retried
+                    and isinstance(payload, dict)
+                    and 'prosody' in payload
+                    and any(k in err_low for k in ('prosody', 'volume', 'speed', 'normalize_loudness'))
                 ):
+                    fb_payload = dict(payload)
+                    fb_payload.pop('prosody', None)
+                    print(f"⚠️ Fish 免费模型 {eff_model} 拒绝 prosody 参数 [{status}]，已自动剥离并重试: {err_snippet}")
+                    if isinstance(fallback_info_out, dict):
+                        fallback_info_out['prosody_stripped'] = True
+                        fallback_info_out['fallback_applied'] = True
+                        fallback_info_out['fallback_payload'] = fb_payload
+                    return _fish_audio(
+                        fb_payload,
+                        eff_model,
+                        on_chunk=on_chunk,
+                        api_key=api_key,
+                        intimate_level=intimate_level,
+                        fallback_info_out=fallback_info_out,
+                        _prosody_retried=True,
+                    )
+                # 2) 账号暂未灰度 s3-pro* 时自动无缝回退至对应 s2.1-pro*（400/404 不产生计费）
+                if eff_model in _S3_FALLBACK_MAP and _is_s3_model_unsupported_error(status, err_snippet):
                     fb_model = _mark_s3_fallback(eff_model)
                     print(f"⚠️ Fish 账号暂不支持 {eff_model} [{status}]，已自动回退至 {fb_model}: {err_snippet}")
                     fb_payload = dict(payload or {})
@@ -2728,18 +3071,74 @@ def _fish_audio(payload, tts_model, on_chunk=None, api_key=None, intimate_level=
                         fb_payload['text'] = fb_txt
                     if isinstance(fallback_info_out, dict):
                         fallback_info_out['effective_model'] = fb_model
+                        fallback_info_out['fallback_applied'] = True
                         fallback_info_out['fallback_payload'] = fb_payload
-                    return _fish_audio(fb_payload, fb_model, on_chunk=on_chunk, api_key=api_key, intimate_level=intimate_level, fallback_info_out=fallback_info_out)
+                    return _fish_audio(
+                        fb_payload,
+                        fb_model,
+                        on_chunk=on_chunk,
+                        api_key=api_key,
+                        intimate_level=intimate_level,
+                        fallback_info_out=fallback_info_out,
+                        _prosody_retried=_prosody_retried,
+                    )
                 print(f"⚠️ Fish /v1/tts 请求失败 [{status}] model={eff_model}: {err_snippet}")
-                message = '语音服务暂时不可用，请稍后重试。'
                 if status in (401, 403):
-                    message = '语音服务授权失败，请检查 Fish Audio 密钥或音色权限。'
-                elif status in (402, 429):
-                    message = '语音服务额度不足或请求过于频繁，请稍后重试。'
-                raise TtsError(message, 429 if status == 429 else 502)
+                    raise TtsError(
+                        '语音服务授权失败，请检查 Fish Audio 密钥或音色权限。',
+                        status,
+                        error_code='auth',
+                        upstream_status=status,
+                        error_stage='upstream_status',
+                        error_detail=err_snippet,
+                    )
+                if status == 402:
+                    raise TtsError(
+                        'Fish Audio 账户余额不足，请充值或切回免费档。',
+                        402,
+                        error_code='quota',
+                        upstream_status=402,
+                        error_stage='upstream_status',
+                        error_detail=err_snippet,
+                    )
+                if status == 429:
+                    sec = max(1, int(round(wait_sec or _fish_429_cooldown_remaining() or 3)))
+                    raise TtsError(
+                        f'语音服务请求过于频繁，请 {sec} 秒后重试。',
+                        429,
+                        error_code='rate_limit',
+                        upstream_status=429,
+                        error_stage='upstream_status',
+                        error_detail=err_snippet,
+                        retry_after=wait_sec or sec,
+                    )
+                if status in (400, 422):
+                    raise TtsError(
+                        '语音请求参数被上游拒绝，请检查音色配置或查看语音诊断。',
+                        400,
+                        error_code='upstream_400',
+                        upstream_status=status,
+                        error_stage='upstream_status',
+                        error_detail=err_snippet,
+                    )
+                raise TtsError(
+                    '语音服务暂时不可用，请稍后重试。',
+                    502,
+                    error_code='upstream_5xx',
+                    upstream_status=status,
+                    error_stage='upstream_status',
+                    error_detail=err_snippet,
+                )
             content_type = response.headers.get('Content-Type', '').lower()
             if content_type and not (content_type.startswith('audio/') or 'octet-stream' in content_type):
-                raise TtsError('语音服务返回了非音频内容，请重试。')
+                raise TtsError(
+                    '语音服务返回了非音频内容，请重试。',
+                    502,
+                    error_code='non_audio',
+                    upstream_status=response.status_code,
+                    error_stage='upstream_header',
+                    error_detail=content_type,
+                )
             parts = []
             size = 0
             for chunk in response.iter_content(chunk_size=4096):
@@ -2747,7 +3146,7 @@ def _fish_audio(payload, tts_model, on_chunk=None, api_key=None, intimate_level=
                     continue
                 size += len(chunk)
                 if size > TTS_CACHE_MAX_BYTES:
-                    raise TtsError('音频超过传输容量限制。', 413)
+                    raise TtsError('音频超过传输容量限制。', 413, error_code='too_large', error_stage='upstream_read')
                 parts.append(chunk)
                 if on_chunk is not None:
                     on_chunk(chunk)
@@ -2756,96 +3155,179 @@ def _fish_audio(payload, tts_model, on_chunk=None, api_key=None, intimate_level=
         finally:
             if response is not None:
                 response.close()
+    except TtsError:
+        raise
     except requests.Timeout as exc:
-        raise TtsError('语音生成等待超时，请稍后重试。', 504) from exc
+        raise TtsError(
+            '语音生成等待超时，请稍后重试。',
+            504,
+            error_code='timeout',
+            error_stage='upstream_timeout',
+            error_detail=str(exc),
+        ) from exc
     except requests.RequestException as exc:
-        raise TtsError('语音服务连接失败，请检查网络后重试。', 502) from exc
+        raise TtsError(
+            '语音服务连接失败，请检查网络后重试。',
+            502,
+            error_code='network',
+            error_stage='upstream_connect',
+            error_detail=str(exc),
+        ) from exc
 
 
 _REAL_FISH_AUDIO = _fish_audio
 
 
-def _stream_cached_tts(key, factory, mimetype='audio/mpeg', extra_headers=None, *, force_refresh=False, is_paid=False):
-    """复用现有缓存及请求去重；单客户端提前取消或卡顿不再毒化同 key 的并发等待者与缓存。"""
-    messages = queue.Queue(maxsize=128)
-    stopped = threading.Event()
+def _stream_cached_tts(
+    key,
+    factory,
+    mimetype='audio/mpeg',
+    extra_headers=None,
+    *,
+    force_refresh=False,
+    is_paid=False,
+    fb_meta=None,
+    diag_ctx=None,
+):
+    """基于共享 _InflightTtsJob 流式下发：命中内存直接返回，命中预热在途任务立即实时尾随首包，单客户端断开不毒化缓存。"""
+    started = time.monotonic()
+    inflight_key = f'retake:{key}:{uuid.uuid4().hex}' if force_refresh else key
+    diag = diag_ctx if isinstance(diag_ctx, dict) else {}
 
-    def emit(kind, value):
-        deadline = time.monotonic() + 8.0
-        while not stopped.is_set():
+    with TTS_STATE_LOCK:
+        _evict_expired_mem_cache_locked(time.monotonic())
+        if not force_refresh and key in TTS_CACHE:
+            created, cached_audio = TTS_CACHE.pop(key)
+            TTS_CACHE[key] = (created, cached_audio)
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            _record_tts_diag(
+                source='live_stream',
+                speaker=diag.get('speaker', ''),
+                voice_kind=diag.get('voice_kind', 'fish'),
+                voice_id=diag.get('voice_id', ''),
+                requested_model=diag.get('requested_model', ''),
+                effective_model=diag.get('requested_model', ''),
+                is_paid=is_paid,
+                key=key,
+                cache_hit='mem',
+                stream=True,
+                ttfb_ms=elapsed_ms,
+                total_ms=elapsed_ms,
+                audio_bytes_len=len(cached_audio),
+                http_status=200,
+                error_code='ok',
+            )
+            response = Response(cached_audio, mimetype=mimetype)
+            response.headers['Cache-Control'] = 'no-store'
+            response.headers['X-Accel-Buffering'] = 'no'
+            response.headers['X-TTS-Cache'] = 'mem'
+            response.headers['X-TTS-Key'] = key[:12]
+            response.headers['X-TTS-TTFB-Ms'] = str(int(round(elapsed_ms)))
+            if isinstance(extra_headers, dict):
+                for hk, hv in extra_headers.items():
+                    if hk and hv is not None:
+                        response.headers[hk] = str(hv)
+            return response
+        existing = None if force_refresh else TTS_INFLIGHT.get(key)
+        owner = existing is None
+        if owner:
+            job = _InflightTtsJob(is_prefetch=False, is_paid=is_paid)
+            TTS_INFLIGHT[inflight_key] = job
+        else:
+            job = existing
+
+    owner_cache_hit = {'val': 'inflight_stream' if not owner else 'miss'}
+    if owner:
+        def _owner_worker():
             try:
-                messages.put((kind, value), timeout=0.1)
-                return
-            except queue.Full:
-                if time.monotonic() >= deadline:
-                    stopped.set()
-                    return
-                continue
+                _audio, ch = _run_inflight_owner(
+                    key,
+                    inflight_key,
+                    job,
+                    lambda: factory(None),
+                    stream_factory=factory,
+                    slot_timeout=4,
+                    force_refresh=force_refresh,
+                    is_paid=is_paid,
+                    is_prefetch=False,
+                    fb_meta=fb_meta,
+                )
+                owner_cache_hit['val'] = ch
+            except Exception:
+                pass
+        threading.Thread(target=_owner_worker, daemon=True).start()
 
-    def worker():
-        sent = False
-        def chunk(data):
-            nonlocal sent
-            if not stopped.is_set():
-                emit('audio', data)
-                sent = True
-        try:
-            audio = _cached_tts(key, lambda: factory(chunk), force_refresh=force_refresh, is_paid=is_paid)
-            if not sent and not stopped.is_set():
-                emit('audio', audio)
-            if not stopped.is_set():
-                emit('done', None)
-        except Exception as exc:
-            if not stopped.is_set():
-                emit('error', exc)
-        finally:
-            if stopped.is_set():
-                try:
-                    messages.put_nowait(('done', None))
-                except queue.Full:
-                    pass
-
-    threading.Thread(target=worker, daemon=True).start()
+    stopped = threading.Event()
+    chunk_iter = job.iter_chunks(TTS_STREAM_FIRST_TIMEOUT, TTS_STREAM_CHUNK_TIMEOUT, stopped)
     try:
-        kind, first = messages.get(timeout=TTS_WAIT_SECONDS)
-    except queue.Empty:
+        first = next(chunk_iter)
+    except StopIteration:
         stopped.set()
-        raise TtsError('语音生成等待超时。', 504)
-    if kind == 'error':
+        if job.error is not None:
+            raise job.error
+        raise TtsError('语音服务没有返回音频。', 502, error_code='empty_audio', error_stage='stream_first')
+    except Exception:
         stopped.set()
-        raise first
-    if kind != 'audio':
-        stopped.set()
-        raise TtsError('语音服务没有返回音频。')
+        raise
+
+    ttfb_ms = (time.monotonic() - started) * 1000.0
+    eff_model = str((fb_meta or {}).get('effective_model') or job.effective_model or diag.get('requested_model') or '')
+    fb_applied = bool((fb_meta or {}).get('fallback_applied') or job.fallback_applied)
+    cache_hit = owner_cache_hit['val']
 
     def body():
+        total_sent = 0
+        stream_err = None
         try:
+            total_sent += len(first)
             yield first
-            wait_deadline = time.monotonic() + TTS_WAIT_SECONDS
-            while True:
-                if stopped.is_set() and messages.empty():
-                    return
-                try:
-                    kind, value = messages.get(timeout=0.5)
-                    wait_deadline = time.monotonic() + TTS_WAIT_SECONDS
-                except queue.Empty:
-                    if stopped.is_set() or time.monotonic() >= wait_deadline:
-                        return
-                    continue
-                if kind == 'done':
-                    return
-                if kind == 'error':
-                    return
-                yield value
+            for part in chunk_iter:
+                total_sent += len(part)
+                yield part
+        except Exception as exc:
+            stream_err = exc
         finally:
             stopped.set()
+            total_ms = (time.monotonic() - started) * 1000.0
+            final_eff = str((fb_meta or {}).get('effective_model') or job.effective_model or eff_model)
+            final_fb = bool((fb_meta or {}).get('fallback_applied') or job.fallback_applied or fb_applied)
+            err_obj = stream_err or (job.error if job.done else None)
+            _record_tts_diag(
+                source='live_stream',
+                speaker=diag.get('speaker', ''),
+                voice_kind=diag.get('voice_kind', 'fish'),
+                voice_id=diag.get('voice_id', ''),
+                requested_model=diag.get('requested_model', ''),
+                effective_model=final_eff,
+                fallback_applied=final_fb,
+                is_paid=is_paid,
+                key=key,
+                cache_hit=owner_cache_hit['val'],
+                stream=True,
+                ttfb_ms=ttfb_ms,
+                total_ms=total_ms,
+                audio_bytes_len=total_sent,
+                http_status=200 if err_obj is None else getattr(err_obj, 'status', 502),
+                upstream_status=getattr(err_obj, 'upstream_status', None),
+                error_code='ok' if err_obj is None else getattr(err_obj, 'error_code', 'stream_error'),
+                error_stage='' if err_obj is None else (getattr(err_obj, 'error_stage', '') or 'stream_body'),
+                error_detail='' if err_obj is None else (getattr(err_obj, 'error_detail', '') or str(err_obj)),
+            )
+
     response = Response(body(), mimetype=mimetype)
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Accel-Buffering'] = 'no'
+    response.headers['X-TTS-Cache'] = cache_hit
+    response.headers['X-TTS-Key'] = key[:12]
+    response.headers['X-TTS-TTFB-Ms'] = str(int(round(ttfb_ms)))
+    if fb_applied:
+        response.headers['X-TTS-Fallback'] = '1'
     if isinstance(extra_headers, dict):
         for hk, hv in extra_headers.items():
             if hk and hv is not None:
                 response.headers[hk] = str(hv)
+    if eff_model:
+        response.headers['X-Fish-Model'] = eff_model
     response.call_on_close(stopped.set)
     return response
 
@@ -2855,9 +3337,9 @@ def _prepare_tts_job(data):
     src_text = str((data or {}).get('voice_script') or (data or {}).get('text') or '')
     raw_input = src_text.strip().replace('【', '').replace('】', '').replace('*', '')
     if len(raw_input) > TTS_MAX_TEXT_LENGTH:
-        raise TtsError(f'文本超过 {TTS_MAX_TEXT_LENGTH} 字符上限', 413)
+        raise TtsError(f'文本超过 {TTS_MAX_TEXT_LENGTH} 字符上限', 413, error_code='too_long', error_stage='prepare')
     if not raw_input:
-        raise TtsError('请提供需要朗读的文本。', 400)
+        raise TtsError('请提供需要朗读的文本。', 400, error_code='empty_text', error_stage='prepare')
     speaker = str((data or {}).get('speaker') or '').strip()
     raw_voice = str((data or {}).get('voice') or '').strip()
     all_cfg = _load_config()
@@ -2885,12 +3367,13 @@ def _prepare_tts_job(data):
     stream_factory = None
     resolved_tts_model = 'edge'
     payload = None
+    fb_meta = {}
     if model_name == 'edge':
         if voice_id in EDGE_UNAVAILABLE_HINTS or not voice_id:
             voice_id = EDGE_DEFAULT_VOICE
         text = _strip_edge_voice_markup(_SUBTEXT_RUBY_RE.sub(r'\1', raw_input))
         if not text:
-            raise TtsError('没有可朗读的文本。', 400)
+            raise TtsError('没有可朗读的文本。', 400, error_code='empty_text', error_stage='prepare')
         if inherited_narrator_edge and not _is_edge_voice(matched_voice):
             edge_rate_default, edge_pitch_default, edge_vol_default = '+0%', '-2Hz', '-10%'
             rate = _normalize_edge_param((data or {}).get('rate') or edge_rate_default, 'rate')
@@ -2906,11 +3389,17 @@ def _prepare_tts_job(data):
             pitch = _normalize_edge_param((data or {}).get('pitch') or matched.get('pitch') or '-4Hz', 'pitch')
             volume = _normalize_edge_param((data or {}).get('volume') or matched.get('volume') or '+0%', 'volume')
         key_data = ['edge', text, voice_id, rate, pitch, volume]
+        key = hashlib.sha256(json.dumps(key_data, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
         producer = lambda: _edge_audio(text, voice_id, rate, pitch, volume)
     else:
         api_key, _ = _resolve_fish_api_key()
         if not api_key:
-            raise TtsError('尚未配置 Fish Audio 密钥，请在主页「系统 → 语音与密钥」或「声学工坊」填入保存。', 503)
+            raise TtsError(
+                '尚未配置 Fish Audio 密钥，请在主页「系统 → 语音与密钥」或「声学工坊」填入保存。',
+                503,
+                error_code='missing_key',
+                error_stage='prepare',
+            )
         runtime_cfg = dict(matched)
         for name in FISH_DEFAULT_STYLE:
             if (data or {}).get(name) is not None:
@@ -2994,6 +3483,7 @@ def _prepare_tts_job(data):
         audio_ext = fmt_meta['ext']
         key_data = ['fish', tts_model, payload]
         fb_meta = {}
+        key = hashlib.sha256(json.dumps(key_data, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
         def _run_fish(emit_fn=None):
             if _fish_audio is _REAL_FISH_AUDIO:
                 audio_bytes = _fish_audio(
@@ -3004,19 +3494,21 @@ def _prepare_tts_job(data):
                 audio_bytes = _fish_audio(
                     payload, tts_model, on_chunk=emit_fn, api_key=api_key,
                 )
-            eff_m = fb_meta.get('effective_model')
+            eff_m = fb_meta.get('effective_model') or tts_model
             fb_p = fb_meta.get('fallback_payload')
-            if eff_m and eff_m != tts_model and isinstance(fb_p, dict):
+            if isinstance(fb_p, dict) and (eff_m != tts_model or fb_meta.get('prosody_stripped')):
                 fb_key = hashlib.sha256(
                     json.dumps(['fish', eff_m, fb_p], ensure_ascii=False, sort_keys=True).encode('utf-8')
                 ).hexdigest()
-                _put_cached_tts(fb_key, audio_bytes)
+                if fb_key != key:
+                    _store_tts_cache(fb_key, audio_bytes, is_paid=_is_paid_tts_model(eff_m))
             return audio_bytes
         producer = lambda: _run_fish(None)
         stream_factory = lambda emit: _run_fish(emit)
-    key = hashlib.sha256(json.dumps(key_data, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
     return {
         'key': key,
+        'speaker': speaker,
+        'voice_id': voice_id,
         'model_name': model_name,
         'tts_model': resolved_tts_model,
         'is_paid': _is_paid_tts_model(resolved_tts_model),
@@ -3025,11 +3517,127 @@ def _prepare_tts_job(data):
         'producer': producer,
         'stream_factory': stream_factory,
         'payload': payload,
+        'fb_meta': fb_meta,
     }
 
 
+_PREWARM_QUEUE_LOCK = threading.Lock()
+_PREWARM_QUEUE_COND = threading.Condition(_PREWARM_QUEUE_LOCK)
+_PREWARM_DEQUE = deque()
+_PREWARM_QUEUED_KEYS = set()
+_PREWARM_WORKERS_STARTED = False
+_PREWARM_QUEUE_MAX = 12
+
+
+def _prewarm_worker_loop():
+    """固定双 Worker 消费预热队列（最新批次优先、支持流式共享、全路径写诊断环）。"""
+    while True:
+        with _PREWARM_QUEUE_COND:
+            while not _PREWARM_DEQUE:
+                _PREWARM_QUEUE_COND.wait(timeout=5.0)
+            job = _PREWARM_DEQUE.pop()
+            _PREWARM_QUEUED_KEYS.discard(job['key'])
+        started = time.monotonic()
+        if _in_fish_429_cooldown():
+            _record_tts_diag(
+                source='prefetch',
+                speaker=job.get('speaker', ''),
+                voice_kind=job.get('model_name', ''),
+                voice_id=job.get('voice_id', ''),
+                requested_model=job.get('tts_model', ''),
+                is_paid=job['is_paid'],
+                key=job['key'],
+                cache_hit='skip_cooldown',
+                http_status=429,
+                error_code='rate_limit',
+                error_stage='prefetch_cooldown',
+                error_detail=f'cooldown {_fish_429_cooldown_remaining():.1f}s',
+            )
+            continue
+        if _is_tts_cached(job['key'], is_paid=job['is_paid']):
+            continue
+        if not TTS_PREFETCH_SLOTS.acquire(timeout=0.5):
+            _record_tts_diag(
+                source='prefetch',
+                speaker=job.get('speaker', ''),
+                voice_kind=job.get('model_name', ''),
+                voice_id=job.get('voice_id', ''),
+                requested_model=job.get('tts_model', ''),
+                is_paid=job['is_paid'],
+                key=job['key'],
+                cache_hit='skip_prefetch_busy',
+                http_status=200,
+                error_code='ok',
+                error_stage='prefetch_slot',
+            )
+            continue
+        meta_out = {}
+        try:
+            audio = _cached_tts(
+                job['key'],
+                job['producer'],
+                slot_timeout=0.1,
+                is_paid=job['is_paid'],
+                is_prefetch=True,
+                stream_factory=job.get('stream_factory'),
+                fb_meta=job.get('fb_meta'),
+                meta_out=meta_out,
+            )
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            fb_meta = job.get('fb_meta') or {}
+            _record_tts_diag(
+                source='prefetch',
+                speaker=job.get('speaker', ''),
+                voice_kind=job.get('model_name', ''),
+                voice_id=job.get('voice_id', ''),
+                requested_model=job.get('tts_model', ''),
+                effective_model=meta_out.get('effective_model') or fb_meta.get('effective_model') or job.get('tts_model', ''),
+                fallback_applied=bool(meta_out.get('fallback_applied') or fb_meta.get('fallback_applied')),
+                is_paid=job['is_paid'],
+                key=job['key'],
+                cache_hit=meta_out.get('cache_hit') or ('miss' if audio else 'skip'),
+                stream=bool(job.get('stream_factory')),
+                total_ms=elapsed_ms,
+                audio_bytes_len=len(audio) if audio else 0,
+                http_status=200,
+                error_code='ok',
+            )
+        except Exception as exc:
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            _record_tts_diag(
+                source='prefetch',
+                speaker=job.get('speaker', ''),
+                voice_kind=job.get('model_name', ''),
+                voice_id=job.get('voice_id', ''),
+                requested_model=job.get('tts_model', ''),
+                effective_model=(job.get('fb_meta') or {}).get('effective_model') or job.get('tts_model', ''),
+                fallback_applied=bool((job.get('fb_meta') or {}).get('fallback_applied')),
+                is_paid=job['is_paid'],
+                key=job['key'],
+                cache_hit='miss',
+                stream=bool(job.get('stream_factory')),
+                total_ms=elapsed_ms,
+                http_status=getattr(exc, 'status', 502),
+                upstream_status=getattr(exc, 'upstream_status', None),
+                error_code=getattr(exc, 'error_code', 'prefetch_error'),
+                error_stage=getattr(exc, 'error_stage', 'prefetch'),
+                error_detail=getattr(exc, 'error_detail', '') or f'{type(exc).__name__}: {exc}',
+            )
+        finally:
+            TTS_PREFETCH_SLOTS.release()
+
+
+def _ensure_prewarm_workers_locked():
+    global _PREWARM_WORKERS_STARTED
+    if _PREWARM_WORKERS_STARTED:
+        return
+    _PREWARM_WORKERS_STARTED = True
+    for idx in range(2):
+        threading.Thread(target=_prewarm_worker_loop, name=f'tts-prewarm-{idx}', daemon=True).start()
+
+
 def prewarm_tts_items(items):
-    """低优先级后台预合成最多 6 句语音；严格受限于 2 并发与 429 冷却，绝不抢占或毒化实时播放。"""
+    """低优先级后台预合成最多 6 句语音；固定 2 Worker + 最新批次优先 + 共享流式在途，绝不阻塞实时播放。"""
     if not isinstance(items, (list, tuple)) or not items:
         return 0
     if _in_fish_429_cooldown():
@@ -3041,7 +3649,18 @@ def prewarm_tts_items(items):
             continue
         try:
             job = _prepare_tts_job(raw)
-        except (TtsError, ConfigError):
+        except (TtsError, ConfigError) as exc:
+            _record_tts_diag(
+                source='prefetch',
+                speaker=str(raw.get('speaker') or ''),
+                voice_kind='edge' if str(raw.get('voice') or '').startswith('edge:') else 'fish',
+                requested_model=str(raw.get('tts_model') or ''),
+                cache_hit='skip_prepare',
+                http_status=getattr(exc, 'status', 400),
+                error_code=getattr(exc, 'error_code', 'prepare_error'),
+                error_stage='prepare',
+                error_detail=str(exc),
+            )
             continue
         key = job['key']
         if key in seen_keys or _is_tts_cached(key, is_paid=job['is_paid']):
@@ -3051,25 +3670,19 @@ def prewarm_tts_items(items):
     if not jobs:
         return 0
 
-    def _run_batch():
-        for job in jobs:
-            if _in_fish_429_cooldown():
-                break
-            if _is_tts_cached(job['key'], is_paid=job['is_paid']):
+    with _PREWARM_QUEUE_COND:
+        _ensure_prewarm_workers_locked()
+        # 逆序压入右端：新批次整体优先于旧批次，同时批次内部保持第 1 句先出队
+        for job in reversed(jobs):
+            k = job['key']
+            if k in _PREWARM_QUEUED_KEYS:
                 continue
-            if not TTS_PREFETCH_SLOTS.acquire(timeout=0.5):
-                continue
-            try:
-                _cached_tts(
-                    job['key'], job['producer'],
-                    slot_timeout=0.1, is_paid=job['is_paid'], is_prefetch=True
-                )
-            except Exception:
-                pass
-            finally:
-                TTS_PREFETCH_SLOTS.release()
-
-    threading.Thread(target=_run_batch, daemon=True).start()
+            if len(_PREWARM_DEQUE) >= _PREWARM_QUEUE_MAX:
+                dropped = _PREWARM_DEQUE.popleft()
+                _PREWARM_QUEUED_KEYS.discard(dropped['key'])
+            _PREWARM_DEQUE.append(job)
+            _PREWARM_QUEUED_KEYS.add(k)
+        _PREWARM_QUEUE_COND.notify_all()
     return len(jobs)
 
 
@@ -3084,35 +3697,157 @@ def tts_prefetch_api():
         'status': 'accepted',
         'scheduled': scheduled,
         'cooldown': _in_fish_429_cooldown(),
+        'cooldown_remaining_sec': round(_fish_429_cooldown_remaining(), 1),
     }), 202
+
+
+@app.route('/api/tts/diagnostics', methods=['GET'])
+def tts_diagnostics_api():
+    """只读返回最近语音合成与预热诊断记录（严格零密钥脱敏，仅限本机同源访问）。"""
+    try:
+        limit = max(1, min(64, int(request.args.get('limit', 32))))
+    except (TypeError, ValueError):
+        limit = 32
+    with TTS_DIAG_LOCK:
+        recent = list(TTS_DIAG_RING)[-limit:]
+    recent.reverse()
+    with TTS_STATE_LOCK:
+        cache_info = {
+            'mem_entries': len(TTS_CACHE),
+            'mem_bytes': TTS_CACHE_BYTES,
+            'mem_paid_entries': len(TTS_CACHE_PAID_KEYS),
+            'inflight_count': len(TTS_INFLIGHT),
+            'live_active': _TTS_LIVE_ACTIVE,
+        }
+    with _S3_FALLBACK_LOCK:
+        s3_fb = sorted(_S3_FALLBACK_ACTIVE)
+    return jsonify({
+        'ok': True,
+        'cooldown_remaining_sec': round(_fish_429_cooldown_remaining(), 1),
+        's3_fallback_active': s3_fb,
+        'cache': cache_info,
+        'recent': recent,
+    })
 
 
 @app.route('/api/tts', methods=['GET', 'POST'])
 def tts_api():
+    started = time.monotonic()
     data = _request_tts_data()
+    job = None
+    want_stream = bool(data.get('stream') is True)
     try:
         job = _prepare_tts_job(data)
         retake = (request.method == 'POST') and _normalize_bool(data.get('retake'), False)
+        cache_only = (request.method == 'POST') and _normalize_bool(data.get('cache_only'), False)
         model_hdr = {'X-Fish-Model': job['tts_model']}
         if retake:
             model_hdr['X-TTS-Retake'] = '1'
-        if job['model_name'] != 'edge' and data.get('stream') is True and job['stream_factory'] is not None:
+        diag_ctx = {
+            'speaker': job.get('speaker', ''),
+            'voice_kind': job.get('model_name', ''),
+            'voice_id': job.get('voice_id', ''),
+            'requested_model': job.get('tts_model', ''),
+        }
+        if job['model_name'] != 'edge' and want_stream and not cache_only and job['stream_factory'] is not None:
             return _stream_cached_tts(
                 job['key'], job['stream_factory'],
                 mimetype=job['audio_mime'], extra_headers=model_hdr,
-                force_refresh=retake, is_paid=job['is_paid']
+                force_refresh=retake, is_paid=job['is_paid'],
+                fb_meta=job.get('fb_meta'), diag_ctx=diag_ctx,
             )
-        audio = _cached_tts(job['key'], job['producer'], force_refresh=retake, is_paid=job['is_paid'])
+        meta_out = {}
+        audio = _cached_tts(
+            job['key'],
+            job['producer'],
+            force_refresh=retake,
+            is_paid=job['is_paid'],
+            stream_factory=job.get('stream_factory') if not cache_only else None,
+            cache_only=cache_only,
+            fb_meta=job.get('fb_meta'),
+            meta_out=meta_out,
+        )
+        total_ms = (time.monotonic() - started) * 1000.0
+        fb_meta = job.get('fb_meta') or {}
+        eff_model = meta_out.get('effective_model') or fb_meta.get('effective_model') or job['tts_model']
+        fb_applied = bool(meta_out.get('fallback_applied') or fb_meta.get('fallback_applied'))
+        cache_hit = meta_out.get('cache_hit') or 'miss'
+        _record_tts_diag(
+            source='live_buffered',
+            speaker=job.get('speaker', ''),
+            voice_kind=job.get('model_name', ''),
+            voice_id=job.get('voice_id', ''),
+            requested_model=job['tts_model'],
+            effective_model=eff_model,
+            fallback_applied=fb_applied,
+            is_paid=job['is_paid'],
+            key=job['key'],
+            cache_hit=cache_hit,
+            stream=False,
+            ttfb_ms=total_ms,
+            total_ms=total_ms,
+            audio_bytes_len=len(audio),
+            http_status=200,
+            error_code='ok',
+        )
         response = send_file(io.BytesIO(audio), mimetype=job['audio_mime'], download_name=f"tts.{job['audio_ext']}")
         response.headers['Cache-Control'] = 'no-store'
-        response.headers['X-Fish-Model'] = job['tts_model']
+        response.headers['X-Fish-Model'] = eff_model
+        response.headers['X-TTS-Cache'] = cache_hit
+        response.headers['X-TTS-Key'] = job['key'][:12]
+        response.headers['X-TTS-TTFB-Ms'] = str(int(round(total_ms)))
+        if fb_applied:
+            response.headers['X-TTS-Fallback'] = '1'
         if retake:
             response.headers['X-TTS-Retake'] = '1'
         return response
     except ConfigError as exc:
-        return jsonify({'error': str(exc)}), 503
+        total_ms = (time.monotonic() - started) * 1000.0
+        _record_tts_diag(
+            source='live_stream' if want_stream else 'live_buffered',
+            speaker=str((data or {}).get('speaker') or ''),
+            stream=want_stream,
+            total_ms=total_ms,
+            http_status=503,
+            error_code='config_error',
+            error_stage='config',
+            error_detail=str(exc),
+        )
+        resp = jsonify({'error': str(exc), 'error_code': 'config_error'})
+        resp.headers['X-TTS-Error-Code'] = 'config_error'
+        return resp, 503
     except TtsError as exc:
-        return jsonify({'error': str(exc)}), exc.status
+        total_ms = (time.monotonic() - started) * 1000.0
+        fb_meta = (job or {}).get('fb_meta') or {}
+        _record_tts_diag(
+            source='live_stream' if want_stream else 'live_buffered',
+            speaker=(job or {}).get('speaker') or str((data or {}).get('speaker') or ''),
+            voice_kind=(job or {}).get('model_name') or '',
+            voice_id=(job or {}).get('voice_id') or '',
+            requested_model=(job or {}).get('tts_model') or str((data or {}).get('tts_model') or ''),
+            effective_model=fb_meta.get('effective_model') or (job or {}).get('tts_model') or '',
+            fallback_applied=bool(fb_meta.get('fallback_applied')),
+            is_paid=bool((job or {}).get('is_paid')),
+            key=(job or {}).get('key') or '',
+            cache_hit='miss',
+            stream=want_stream,
+            total_ms=total_ms,
+            http_status=exc.status,
+            upstream_status=exc.upstream_status,
+            error_code=exc.error_code,
+            error_stage=exc.error_stage,
+            error_detail=exc.error_detail or str(exc),
+        )
+        body = {'error': str(exc), 'error_code': exc.error_code}
+        if exc.upstream_status is not None:
+            body['upstream_status'] = exc.upstream_status
+        if exc.retry_after is not None:
+            body['retry_after'] = int(round(exc.retry_after))
+        resp = jsonify(body)
+        resp.headers['X-TTS-Error-Code'] = exc.error_code
+        if exc.retry_after is not None:
+            resp.headers['Retry-After'] = str(max(1, int(round(exc.retry_after))))
+        return resp, exc.status
 
 
 
