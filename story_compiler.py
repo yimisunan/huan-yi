@@ -1331,6 +1331,13 @@ def _collect_view_passive_auras(state, cast_names, location='', sub_location=Non
             cues.append(f"本室常驻扩香「{name}」（安置于{loc_tag}，室内持续弥漫暗香，轻柔缓和戒备与感官拘谨）")
             for h in sorted(cast_set):
                 _bump(h, lv, lbl)
+        elif kind == 'wardrobe_aura':
+            tgt = str(it.get('target') or '').strip()
+            if tgt in cast_set:
+                aname = str(it.get('aura_name') or name).strip()
+                clean_nm = save_store.strip_wardrobe_channel_tag(name)
+                cues.append(f"{tgt}贴身穿戴「{clean_nm}」（{aname}：{desc}）")
+                _bump(tgt, lv, lbl)
         elif kind == 'delivered_aura':
             tgt = str(it.get('target') or '').strip()
             if tgt in cast_set:
@@ -1490,9 +1497,16 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         priv_host_sc = str((intl or {}).get('privacy') or 'open_public')
         cast_host_sc = list((state or {}).get('cast') or [])
         biz_priv_parts = []
-        if biz >= 60 and priv_host_sc in ('open_public', 'semi_open', 'thin_wall'):
+        _h_sk_biz_sc = set(mech.get('host_skills') or ())
+        for _sk_hb in ((state or {}).get('host_skills') or ()):
+            if isinstance(_sk_hb, dict) and _sk_hb.get('unlocked') and _sk_hb.get('id'):
+                _h_sk_biz_sc.add(str(_sk_hb['id']))
+            elif isinstance(_sk_hb, str) and _sk_hb:
+                _h_sk_biz_sc.add(_sk_hb)
+        _biz_thr_sc = 45 if bool({'biz_mastery', 'biz_leverage_plus'} & _h_sk_biz_sc) else 60
+        if biz >= _biz_thr_sc and priv_host_sc in ('open_public', 'semi_open', 'thin_wall'):
             biz_priv_parts.append('【清场调度权】可从容提出另约密谈或安排清场，实际在场与隐私状态依执行结果')
-        if biz >= 60 and priv_host_sc == 'locked_private' and any(h in cast_host_sc for h in ('沈知韫', '苏婉青', '徐念薇')):
+        if biz >= _biz_thr_sc and priv_host_sc == 'locked_private' and any(h in cast_host_sc for h in ('沈知韫', '苏婉青', '徐念薇')):
             biz_priv_parts.append('【权柄私密底气】手握资本线索与家族退路的上位底气自然延伸至锁门独处，靠近试探与索取更具不容退让的压迫感')
         if biz >= 80 and any(h in cast_host_sc for h in ('沈知韫', '苏婉青', '徐念薇')):
             biz_priv_parts.append('【深局谈判筹码】具备独立议价筹码与资本话语权，是否亮牌施压由玩家决定')
@@ -1557,7 +1571,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         cast_set_exp = set((state or {}).get('cast') or ())
         rel_exp = [
             eb for eb in just_expired_buffs
-            if eb.get('scope') in ('host', 'zone') or eb.get('target') in cast_set_exp
+            if eb.get('scope') in ('host', 'zone')
+            or eb.get('target') in cast_set_exp
         ][:4]
         if rel_exp:
             exp_bits = [
@@ -1963,19 +1978,27 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 core_parts.append(_mast_flavor_map.get(name, '私下纾解后的心虚余韵未散（未撞破前主角不知情，仅呈其自身局促破绽）'))
             if unrelieved_sc >= 1 and npc_st > 15 and not ag_satiated_sc and not intl.get('scene_active'):
                 core_parts.append('先前积蓄的情潮悬而未决，呼吸微浅、皮肤底层残留隐秘燥动，稍加撩拨便易再度泛起热意')
-            _dir_seeds_sc = ((state or {}).get('director') or {}).get('pending_seeds') if isinstance((state or {}).get('director'), dict) else ()
+            _dir_obj_sc = (state or {}).get('director') if isinstance((state or {}).get('director'), dict) else {}
+            _dir_seeds_sc = _dir_obj_sc.get('pending_seeds') or ()
             _ks_ret_code = {'沈知韫': 'SEED_KS_RETURN_SHEN', '苏婉青': 'SEED_KS_RETURN_SU', '徐念薇': 'SEED_KS_RETURN_XU'}.get(name, '')
-            _ks_ret_seed = next((s for s in (_dir_seeds_sc or ()) if isinstance(s, dict) and str(s.get('seed_id') or '') == _ks_ret_code), None)
+            _ks_ret_seed = ((_dir_obj_sc.get('keepsake_return_seeds') or {}).get(name) if isinstance(_dir_obj_sc.get('keepsake_return_seeds'), dict) else None) or next(
+                (s for s in _dir_seeds_sc if isinstance(s, dict) and str(s.get('seed_id') or '') == _ks_ret_code),
+                None,
+            )
             if _ks_ret_seed:
                 core_parts.append(f"【失物悄然归位悬念】{_ks_ret_seed.get('summary', '曾不见的贴身衣物悄然回到原处，令她心底惊惶心虚又无从质问')}（她暗自惊疑打量你的神色，除非你主动挑破否则只能强装无事）")
+            _spy_ev_sc = (mech.get('spycam_evidence') or {}).get(name) if isinstance(mech.get('spycam_evidence'), dict) else None
+            if isinstance(_spy_ev_sc, dict) and not _spy_ev_sc.get('used') and (name in room_now):
+                core_parts.append('【暗镜留证在握】你手机里暗存着此前暗镜录下她私下失态的实锤片段（她此刻毫不知情；除非你主动亮出播放，否则严禁她凭空察觉，一旦当面出示必将彻底击穿体面）')
 
         flags = []
         if not remote and lv_num >= 1:
             flags.append('心声仅玩家可见，志北不能据此问话，选项和共同记忆只引用可见事实')
 
-        if char_buffs:
+        live_char_buffs = [b for b in (char_buffs or ()) if not b.get('spent')]
+        if live_char_buffs:
             b_parts = []
-            for b in char_buffs:
+            for b in live_char_buffs:
                 is_fl_b = save_store.is_fluid_lock(b)
                 if is_fl_b:
                     fl_t_b = _safe_int(b.get('turns'), 0)
@@ -1993,17 +2016,36 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                     eff_txt = _strip_buff_math_jargon(b.get('effect', '')) or b.get('effect', '')
                 b_parts.append(f"{b['name']}[{save_store.BUFF_DOMAIN_LABELS.get(b.get('domain', ''), '状态')}]（{eff_txt}）")
             flags.append('生效持久化状态：' + '、'.join(b_parts))
+        if remote:
+            rem_obs = []
+            if desire >= 60 or unrelieved_sc >= 1:
+                rem_obs.append('独处中呼吸微沉、双腿似有躁热难安')
+            if _safe_int((intl.get('wetness') or {}).get(name), 0) >= 55:
+                rem_obs.append('腿心与私处显见湿热未退')
+            if mast_t_sc > 0:
+                rem_obs.append('刚经历私下纾解，耳根潮红且带着未散的心虚余韵')
+            if any(isinstance(b, dict) and b.get('modifier') == 'remote_vibe' and _safe_int(b.get('turns'), 0) > 0 for b in live_char_buffs):
+                rem_obs.append('贴身暗藏震颤正令她细微夹腿轻颤、强忍失声')
+            if _safe_int((intl.get('tipsy_turns') or {}).get(name), 0) > 0:
+                rem_obs.append('微醺泛红、举止比平日松弛懒散')
+            if _safe_int(((intl.get('afterglow_window') or {}).get(name) or {}).get('turns'), 0) > 0:
+                rem_obs.append('绝顶余韵未消、身姿微软')
+            if rem_obs:
+                flags.append('【暗镜远距可观测细节（女主毫不知情，严禁隔空对话或未出示前凭空点破；纯音频通道仅描声息禁画）】：' + '；'.join(rem_obs))
         if (not remote) and (name in room_now):
-            if any(isinstance(b, dict) and b.get('modifier') == 'remote_vibe' and _safe_int(b.get('turns'), 0) > 0 for b in char_buffs):
+            if any(isinstance(b, dict) and b.get('modifier') == 'remote_vibe' and _safe_int(b.get('turns'), 0) > 0 for b in live_char_buffs):
                 if priv_now in ('open_public', 'semi_open', 'thin_wall'):
                     flags.append('【暗藏震颤共感】她贴身处正持续传来细密震颤暗流，身处外人视线或隔墙环境却无任何外显接触，只能强撑体面克制双腿发软与呼吸失稳（禁直呼道具参数或数值）')
                 else:
                     flags.append('【暗藏震颤共感】她贴身处正有细腻震颤持续撩拨敏点，随时牵动呼吸失稳与湿热潮意')
-            if any(isinstance(b, dict) and b.get('modifier') == 'restraint' and _safe_int(b.get('turns'), 0) > 0 for b in char_buffs):
+            if any(isinstance(b, dict) and b.get('modifier') == 'restraint' and _safe_int(b.get('turns'), 0) > 0 for b in live_char_buffs):
                 flags.append('【轻缚受制状态】腕间丝带轻缠形成清晰的行动受限与上位支配张力，挣动与迎合间羞耻反差骤增（她若明确叫停须立刻松绑停手）')
             pp_rec = (cs_brief.get('pending_parcel') or {}).get(name)
             if isinstance(pp_rec, dict) and pp_rec.get('item_name'):
                 flags.append(f"【私密匿名包裹已送抵】一件由暗线渠道悄然送至她手边的「{pp_rec['item_name']}」正待拆看或私下试穿，拆封瞬间自带隐秘试探与羞窘张力（现实黑卡渠道，禁提商城或系统）")
+            _pw_sc = (((intl.get('daily_outfit') or {}).get(name) or {}).get('pending_wear'))
+            if isinstance(_pw_sc, dict) and _pw_sc.get('item_name') and (priv_now == 'locked_private' or len(set(room_now) - {'徐志北'}) == 1):
+                flags.append(f"【预约试穿期待】她心底记着你预约的「{_pw_sc['item_name']}」，私密独处或更衣空当里更容易被言语撩动顺势换上")
             zi_rec = (temper_brief.get('zone_imprint') or {}).get(name)
             if isinstance(zi_rec, dict) and _safe_int(zi_rec.get('turns'), 0) > 0 and zi_rec.get('zone'):
                 _z_cn = save_store.BODY_ZONE_LABELS.get(str(zi_rec['zone']), str(zi_rec['zone']))
@@ -2265,6 +2307,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 'triple_sensitive': '多处敏感弱点已被你悉数记牢，一触便易牵动浑身轻颤',
                 'scare_accomplice': '曾私下共渡隐秘风波成为贴身共犯，信任与依附更深一层',
                 'heart_unsealed': '那道曾死守的高墙已真正裂开，隐秘偏心再难彻底掩回',
+                'remembered': '她记得你准确记住了她最隐秘的偏爱与敏感节拍',
+                'resume': '曾被打断后又心照不宣接回先前的私密节奏，默契更深一层',
             }
             _own_ach = [
                 r for r in reversed(_ach_list_sc)
@@ -2272,8 +2316,12 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             ]
             if _own_ach:
                 flags.append(_ach_prose_map[_own_ach[0]['id']])
-            if any(o['id']=='clarify' for o in options['options']):
+            _pe_brief_h = ((mech.get('passive_events_brief') or {}).get(name) or {}) if isinstance(mech.get('passive_events_brief'), dict) else {}
+            if any(o['id']=='clarify' for o in options['options']) or _pe_brief_h.get('misunderstanding_topic'):
                 flags.append('存在待当面澄清的误会，须由本人核实具体原委')
+            if _pe_brief_h.get('arrangement_lead'):
+                _arr_who = '你主导带节奏' if _pe_brief_h['arrangement_lead'] == 'host' else '由她掌控节奏'
+                flags.append(f'先前已私下约定由{_arr_who}，接续互动须自然延续这份默契')
             if '行程将尽' in str(options.get('hint') or ''):
                 flags.append('行程将尽，临近离场时点')
             if location == '公司' and name == '沈知韫':
@@ -2368,13 +2416,14 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         att = attire_map.get(name) if isinstance(attire_map.get(name), dict) else {}
         att_state = str(att.get('state') or 'neat')
         att_gifts = list(att.get('gifted_items') or [])
-        eq_wd_list = ic.get_heroine_equipped_wardrobe_items(state, name) if not remote and name in room_now else []
+        eq_wd_list = ic.get_heroine_equipped_wardrobe_items(state, name) if (remote or name in room_now) else []
+        _rem_loc_o = str(((state.get('presence') or {}).get(name) or {}).get('location') or location) if remote else location
         resolved_outfit = (
             save_store.resolve_heroine_active_outfit(
-                state, name, root=root, location=location, clock=clock,
+                state, name, root=root, location=_rem_loc_o, clock=clock,
                 daily_rotation_enabled=daily_rotation_enabled,
             )
-            if (not remote and name in room_now and name in save_store.HEROINES) else None
+            if ((remote or name in room_now) and name in save_store.HEROINES) else None
         )
         # Story-set outfit strings are context-bound: a work suit must not stay glued on at home in the evening.
         att_outfit = (
@@ -2617,6 +2666,14 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                         f'{obs_n}与{tgt_n}已成默契共谋（{"同席间心照不宣互相打掩护、压低声息并容忍暗中越界" if same_room_ih else "私下守口如瓶彼此遮掩"}）'
                     )
             sp_parts.append('女主间暗流（严守仅左侧知情，疑心不代表目击）：' + '；'.join(_ih_cues))
+        _room_h_tr = [h for h in room_now if h in save_store.HEROINES]
+        if len(_room_h_tr) >= 2:
+            _marked_h = [
+                h for h in _room_h_tr
+                if any(t.get('visible', True) and t.get('kind') in ic._EXPLICIT_EXPOSED_TRACE_KINDS for t in ((traces_map.get(h) or [])))
+            ]
+            if _marked_h:
+                sp_parts.append(f'【同室见痕暗流】{"、".join(_marked_h)}身上带有显性外露痕印，同席其他女主若视线掠过极易起疑试探或借题暗压（可自然推动互相察觉）')
         notes.append('空间与私密态势：' + '；'.join(sp_parts) + '。')
 
     # 私密贴身收藏态势（跳过已封存归箱项；在场失主珍藏或玩家原文提及珍藏名/品类词均召回，守知情隔离）
@@ -2678,8 +2735,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         )
         notes.append(f'宿主私密珍藏（随身暗藏，未主动出示前严禁失主凭空撞破；若偷藏且失主在场可自然流露一丝丢件微惑{ks_aff_hint}）：{ks_txt}。')
 
-    # 远程监控对象态势（inspect_deployed 激活时透传远程地点女主真实生理/余韵/衣着）
-    remote_targets = [r for r in ((state or {}).get('remote_vitals_targets') or []) if r in save_store.HEROINES and r not in cast]
+    # 远程监控对象态势（inspect_deployed 激活时透传远程/同栋异室女主真实生理/余韵/衣着）
+    remote_targets = [r for r in ((state or {}).get('remote_vitals_targets') or []) if r in save_store.HEROINES and r not in room_now]
     for rname in remote_targets:
         rline = _compile_heroine_line(rname, remote=True)
         if rline:
@@ -2697,7 +2754,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         blind_clause = ''
         if 0 < szy_v < 45 and szy_d < 3:
             blind_clause = '；徐承邺对母亲存在伦理盲区（仅疑志北讨好母亲争家业，不疑母子私情）'
-        notes.append(f'监视态势：徐承邺位置={vig["position"]}，关注={detail}{risk_clause}{blind_clause}（未实际目击/来电/第三方外传前不凭数值凭空造实锤，严禁口播数值）。')
+        locked_targets_sc = [tn for tn, ti in (vig.get('targets') or {}).items() if isinstance(ti, dict) and int(ti.get('discovery', 0) or 0) >= 3]
+        lock_ploy_clause = ''
+        if locked_targets_sc:
+            host_biz_v = _int_stat((panel_map.get('系统宿主') or {}).get('商业嗅觉'), 0)
+            if host_biz_v >= 100 or any(_int_stat((panel_map.get(h) or {}).get('好感'), 0) >= 75 for h in room_now if h in save_store.HEROINES):
+                lock_ploy_clause = '；【目击锁高阶博弈】既有目击实锤永不可靠公关抹除，但可借百阶资本压阵或高好感/共犯女主联手周旋拖延，在刀尖压迫下放大偷欢背德感'
+        notes.append(f'监视态势：徐承邺位置={vig["position"]}，关注={detail}{risk_clause}{blind_clause}{lock_ploy_clause}（未实际目击/来电/第三方外传前不凭数值凭空造实锤，严禁口播数值）。')
     else:
         low_reasons = [
             f'{tname}({tinfo.get("reason")})'
@@ -5755,7 +5818,8 @@ def _compact_intimate_for_settlement(intl, cast):
         if isinstance(ks, dict) and ks.get('owner') in cast_set and not ks.get('sealed')
     ]
     raw_ih = intl.get('inter_heroine') if isinstance(intl.get('inter_heroine'), dict) else {}
-    ih_hot = {k: int(v) for k, v in raw_ih.items() if set(k.split('->')) <= cast_set and int(v or 0) > 0}
+    # Expose any active inter_heroine pair involving at least one on-stage heroine (enabling 1-on-1 excuse 1->0 and private pact 2->3)
+    ih_hot = {k: int(v) for k, v in raw_ih.items() if bool(set(k.split('->')) & cast_set) and int(v or 0) > 0}
     heroines_in_cast = [c for c in (cast or ()) if c in save_store.HEROINES]
     out = {
         'scene_active': scene_active,
@@ -6190,10 +6254,12 @@ def build_host_gate_hint(state):
     mech_hgh = (state or {}).get('mechanics') if isinstance((state or {}).get('mechanics'), dict) else {}
     biz_v = _safe_int(host_row.get('商业嗅觉'), 0)
     charm_v = _safe_int(host_row.get('魅力'), 70)
+    _h_sk_hgh = set(mech_hgh.get('host_skills') or ())
+    _biz_lev_thr_hgh = 45 if bool({'biz_mastery', 'biz_leverage_plus'} & _h_sk_hgh) else 60
     biz_seg = (
         '继承者' if biz_v >= 100 else (
             '深局棋手' if biz_v >= 80 else (
-                '杠杆可用' if biz_v >= 60 else (
+                '杠杆可用' if biz_v >= _biz_lev_thr_hgh else (
                     '牌桌' if biz_v >= 30 else (
                         '入门' if biz_v >= 15 else '外行'
                     )
@@ -6489,6 +6555,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         entries = [
             f"{b['name']}[{b.get('domain', 'sensual')}](剩{b['turns']}轮)"
             for b in (buff_map_s2.get(cname) or [])
+            if not b.get('spent')
         ]
         entries.extend(passive_aura_s2.get(cname) or [])
         if entries:

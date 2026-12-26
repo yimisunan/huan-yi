@@ -2172,7 +2172,8 @@
   .ic-vital-pill.is-wet { color: var(--mist, var(--ink-soft)); border-color: color-mix(in srgb, var(--rose) 28%, var(--line)); }
   .ic-vital-pill.is-host-edge { color: var(--gold-bright, var(--gold)); border-color: color-mix(in srgb, var(--gold) 52%, var(--rose)); background: color-mix(in srgb, var(--gold) 12%, var(--surface)); }
   .ic-vital-pill.is-edge { color: var(--gold-bright, var(--gold)); border-color: color-mix(in srgb, var(--rose) 58%, var(--gold)); background: color-mix(in srgb, var(--rose) 14%, var(--surface)); }
-  .ic-vital-pill.is-warn { color: var(--crimson); border-color: color-mix(in srgb, var(--crimson) 45%, transparent); }
+  .ic-vital-pill.is-warn { color: var(--crimson); border-color: color-mix(in srgb, var(--crimson) 45%, transparent); font-variant-numeric: tabular-nums; }
+  .ic-vital-pill.is-noise { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 48%, var(--line)); background: color-mix(in srgb, var(--gold) 10%, var(--surface)); font-variant-numeric: tabular-nums; }
   .ic-vital-pill.is-shame-surge { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 44%, transparent); background: color-mix(in srgb, var(--gold) 10%, var(--surface)); }
   .ic-vital-pill.is-shame-contrast { color: var(--rose); border-color: color-mix(in srgb, var(--rose) 52%, var(--gold)); background: color-mix(in srgb, var(--rose) 14%, var(--surface)); }
   .ic-vital-pill.is-chain { color: var(--rose); border-color: color-mix(in srgb, var(--rose) 48%, transparent); background: color-mix(in srgb, var(--rose) 11%, var(--surface)); }
@@ -5137,6 +5138,10 @@
   .atl-buff-row.is-expired { background: rgba(160, 154, 150, 0.07); border-style: dashed; border-color: rgba(190, 182, 176, 0.24); opacity: 0.78; }
   .atl-buff-row.is-expired strong { color: var(--ink-soft); font-weight: 500; }
   .atl-buff-row.is-attire, .atl-buff-row.is-trace, .atl-buff-row.is-micro { background: rgba(232, 182, 146, 0.1); border-color: rgba(242, 204, 168, 0.24); }
+  .atl-buff-row.is-trace-exposed { border-color: color-mix(in srgb, var(--crimson) 46%, var(--line)); background: color-mix(in srgb, var(--crimson) 10%, var(--surface)); }
+  .atl-buff-row.is-trace-hidden { border-color: color-mix(in srgb, var(--plum, var(--rose)) 36%, var(--line)); background: color-mix(in srgb, var(--rose) 8%, var(--surface)); }
+  .phone-cam-card.is-evidence { border-color: color-mix(in srgb, var(--rose) 48%, var(--gold)); background: color-mix(in srgb, var(--rose) 8%, var(--surface)); }
+  .phone-contact-meta.is-warn { color: var(--crimson); font-weight: 600; font-variant-numeric: tabular-nums; }
   .atl-buff-row strong { flex: none; color: var(--ink); font-weight: 600; }
   .atl-buff-row span { color: var(--ink-soft); text-align: right; font-size: 11.5px; }
   .atl-buff-empty { padding: 8px 11px; margin-bottom: 14px; border-radius: 10px; border: 1px dashed var(--line); color: var(--ink-soft); font-size: 12px; }

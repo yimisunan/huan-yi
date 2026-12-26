@@ -761,10 +761,14 @@ def parse_public_vigilance(memory_text, save_state=None):
     return {'position': txt_position, 'targets': txt_targets}
 
 
-def scene_cast(presence, memory_text, location):
+def scene_cast(presence, memory_text, location, *, state=None):
     """Authoritative on-stage speaker list; dynamically includes 徐承邺 when rolled into 徐家主宅 or 市中心顶层公寓."""
     cast = [n for n in PEOPLE if presence.get(n, {}).get('location') == location]
-    if location == '徐家主宅' and re.search(r'^徐承邺位置：\s*(?:徐家主宅|徐家住宅)\b', memory_text or '', re.M):
+    xcy_loc = save_store.effective_npc_location(state, '徐承邺') if isinstance(state, dict) else ''
+    if xcy_loc in ('徐家主宅', '市中心顶层公寓'):
+        if xcy_loc == location and '徐承邺' not in cast:
+            cast.append('徐承邺')
+    elif location == '徐家主宅' and re.search(r'^徐承邺位置：\s*(?:徐家主宅|徐家住宅)\b', memory_text or '', re.M):
         if '徐承邺' not in cast:
             cast.append('徐承邺')
     elif location == '市中心顶层公寓' and re.search(r'^徐承邺位置：\s*市中心顶层公寓\b', memory_text or '', re.M):
@@ -907,6 +911,12 @@ def _compute_tension_from_bundle(engine, bundle_state, char_name, *, cur_day=1, 
     else:
         eff_has_buff = bool(has_buff)
     _mech_tp = bundle_state.get('mechanics') if isinstance(bundle_state.get('mechanics'), dict) else {}
+    _ih_tp = intl.get('inter_heroine') if isinstance(intl.get('inter_heroine'), dict) else {}
+    _room_tp = list(intl.get('present_actors') or ())
+    _jealous_rival_tp = any(
+        int(_ih_tp.get(f'{char_name}->{other}', 0) or 0) == 2
+        for other in _room_tp if other in save_store.HEROINES and other != char_name
+    )
     return engine.compute_tension_profile(
         char_name,
         cur_aff=hp.get('好感', 50),
@@ -927,6 +937,7 @@ def _compute_tension_from_bundle(engine, bundle_state, char_name, *, cur_day=1, 
         withdrawal_active=(wd_turns > 0),
         hormone_phase=h_phase,
         has_social_insight=('social_insight' in (_mech_tp.get('host_skills') or ())),
+        jealous_rival_in_room=_jealous_rival_tp,
     )
 
 
@@ -1108,7 +1119,13 @@ def build_schedule_radar(bundle_state, presence, clock, weekday, player_location
             'story_arrival': bool(story_eta_min is not None),
         })
 
-    xcy_loc = str(((presence.get('徐承邺') or {}) if isinstance(presence.get('徐承邺'), dict) else {}).get('location') or '')
+    xcy_loc = str((presence.get('徐承邺') or {}).get('location') or '').strip()
+    if xcy_loc == '徐家住宅':
+        xcy_loc = '徐家主宅'
+    if not xcy_loc or xcy_loc == '外地':
+        xcy_loc = save_store.effective_npc_location(bundle_state, '徐承邺')
+    if xcy_loc == '外地':
+        xcy_loc = ''
     opportunity_windows = []
     seen_win = set()
     for idx, occ_map in enumerate(slot_occupants):
@@ -1451,10 +1468,10 @@ def view(store, files=None):
         plan['learning'] = engine.body_learning(intl_snap,hn,hp_v['被动'],plan.get('can_suggest',False) and not tp_v['public_mask_active'] and bundle_state['panels']['系统宿主']['体力']>0 and intl_snap['host_phys']['vigor']>0)
         intl_snap['body_cues'][hn] = [cid for cid in intl_snap['body_cues'][hn]
             if engine._cue_allowed(intl_snap,hn,save_store.HEROINE_BODY_CUE_INDEX[cid])]
-        if (plan['available'] and priv_v=='locked_private' and len(room)==1
+        if (plan['available']
                 and '空间' not in (mind_v.get('relations',{}).get('pending') or {})
                 and sp.apply_impression_rewrite(bundle_state,hn)):
-            plan['options'].append(dict(id='rephrase',label='换个说法',snippet=f'（向{hn}重新表达刚才的话，等她决定是否回应）'))
+            plan['options'].append(dict(id='rephrase',label='换个说法',snippet=f'（向{hn}重新表达刚才的话，等她决定是否回应）',domain='story'))
         _learning_display(plan, intl_snap, hn)
         proposals[hn] = plan
         if plan['available'] and 'social_insight' in (mech.get('host_skills') or []):
@@ -1588,6 +1605,11 @@ def view(store, files=None):
             'growth': sp.growth_view(bundle_state),
             'social_insight_hints': social_insight_hints,
             'secrets_unlocked': list(mech.get('secrets_unlocked', [])),
+            'spycam_evidence': [
+                {'heroine': h, 'location': str(rec.get('location') or ''), 'spot': str(rec.get('spot') or ''), 'summary': str(rec.get('summary') or '')}
+                for h, rec in ((mech.get('spycam_evidence') or {}).items() if isinstance(mech.get('spycam_evidence'), dict) else ())
+                if isinstance(rec, dict) and not rec.get('used')
+            ],
             'intel': {
                 **intel_state,
                 'su_defection_confirmed': save_store.su_cover_confirmed(bundle_state.get('intel')),
@@ -2699,14 +2721,26 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
         sub = intl.get('sub_location','')
         pres_map = bundle_state.get('presence') or {}
         if state.get('location') == dev_loc:
-            known = bool(intl.get('room_confirmed') and ic.zone_matches_scene(dev, dev_loc, sub) and ic.spot_matches_sub_location(dev.get('spot'), sub))
-            remote_cast = save_store.room_actors(intl, state.get('cast', [])) if known else []
+            room_here_d = set(save_store.room_actors(intl, state.get('cast', [])))
+            same_room_dev = bool(intl.get('room_confirmed') and ic.zone_matches_scene(dev, dev_loc, sub) and ic.spot_matches_sub_location(dev.get('spot'), sub))
+            if same_room_dev:
+                remote_cast = [h for h in state.get('cast', []) if h in room_here_d]
+            else:
+                # 同栋异室跨房查看暗镜：解析同栋楼中不在玩家当前房间内的可观测名单（含徐承邺）
+                remote_cast = [
+                    h for h in save_store.HEROINES
+                    if str((pres_map.get(h) or {}).get('location') or '') == dev_loc and h not in room_here_d
+                ]
+                if save_store.effective_npc_location(bundle_state, '徐承邺') == dev_loc and '徐承邺' not in room_here_d:
+                    remote_cast.append('徐承邺')
         else:
-            # 跨地点远程查看已部署音视频装置：按设备所在地的真实人物分布解析可观测名单
+            # 跨地点远程查看已部署音视频装置：按设备所在地的真实人物分布解析可观测名单（含徐承邺）
             remote_cast = [
                 h for h in save_store.HEROINES
                 if str((pres_map.get(h) or {}).get('location') or '') == dev_loc
             ]
+            if save_store.effective_npc_location(bundle_state, '徐承邺') == dev_loc:
+                remote_cast.append('徐承邺')
         eff = dev['system_effect']
         if 'aroma' in eff:
             instr = (
@@ -3071,7 +3105,7 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
     eff_intl = effective.get('intimate') or {}
     history_audience = save_store.room_actors(eff_intl, effective['cast'])
     remote_vitals_targets = (
-        [r for r in (op_detail.get('remote_cast') or []) if r in save_store.HEROINES and r not in effective['cast']]
+        [r for r in (op_detail.get('remote_cast') or []) if r in save_store.HEROINES and r not in history_audience]
         if (op_detail and op_detail.get('kind') == 'inspect_deployed' and op_detail.get('channel') in ('video', 'audio'))
         else []
     )
@@ -3545,8 +3579,21 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         'counters': copy.deepcopy(bundle_state.get('counters') or {}),
         'director': copy.deepcopy(bundle_state.get('director') or save_store.default_director()),
         'remote_vitals_targets': list(scenario.get('remote_vitals_targets') or []),
-        'mechanics': {k:copy.deepcopy(v) for k,v in bundle_state['mechanics'].items()
-                      if k not in ('visits','passive_events','physiology_history','physiology_seed','pregnancy_latent_until','host_opportunities')},
+        'mechanics': {
+            **{k: copy.deepcopy(v) for k, v in bundle_state['mechanics'].items()
+               if k not in ('visits', 'passive_events', 'physiology_history', 'physiology_seed', 'pregnancy_latent_until', 'host_opportunities')},
+            'passive_events_brief': {
+                h: {
+                    **({'misunderstanding_topic': str((pe.get('misunderstanding') or {}).get('topic') or '')}
+                       if isinstance(pe.get('misunderstanding'), dict) and (pe.get('misunderstanding') or {}).get('topic') else {}),
+                    **({'arrangement_lead': str((pe.get('arrangement') or {}).get('lead') or ''),
+                        'arrangement_practiced': bool((pe.get('arrangement') or {}).get('practiced'))}
+                       if isinstance(pe.get('arrangement'), dict) and (pe.get('arrangement') or {}).get('lead') else {}),
+                }
+                for h, pe in ((bundle_state['mechanics'].get('passive_events') or {}).items())
+                if h in save_store.HEROINES and isinstance(pe, dict)
+            },
+        },
         'npc_mind': copy.deepcopy(bundle_state.get('npc_mind') or save_store.default_npc_mind()),
         'prologue_active': bool((layers_bundle or {}).get('prologue_active', False)),
     }
@@ -3725,7 +3772,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         director_roll=context.get('director_roll'),
         protagonist_style=protagonist_style,
         memory_view=mem_view,
-        continuity_hook=(str(opts.get('continuity_hook') or '').strip()[:360] if include_full_anchor else ''),
+        continuity_hook=(str(opts.get('continuity_hook') or '').strip()[:360] if (include_full_anchor and (is_fresh or last_seen_seq <= 0)) else ''),
         recent_room_continuity=context.get('recent_room_continuity'),
         references=references,
         injected_refs=injected_refs,

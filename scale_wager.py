@@ -195,8 +195,11 @@ def detect_wager_triggers(
     for who in (*heroines, '徐志北'):
         max_vig = max(max_vig, _int_stat(vig_targets.get(who), '警惕', 0))
     privacy = str(intl.get('privacy') or '')
+    noise_now_w = _int_stat(intl, 'noise_risk', 0)
     if (max_vig >= 55 and (opt_id == 'C' or _VIGILANCE_EVADE_RE.search(text) or _BOLD_PUSH_RE.search(text))) or (
         privacy in ('thin_wall', 'under_cover') and (opt_id == 'C' or tactic == 'bold')
+    ) or (
+        privacy == 'semi_open' and (noise_now_w >= 30 or max_vig >= 30 or len(cast) >= 2) and (opt_id == 'C' or tactic == 'bold')
     ):
         reasons.append({'kind': 'vigilance_evade', 'label': '高警戒 / 隔墙周旋'})
 
@@ -236,6 +239,7 @@ def build_wager_preview(
     provisional_leverage_used: int | None = None,
     provisional_points_used: int | None = None,
     provisional_focus_used: bool | None = None,
+    provisional_trial_spec_used: bool | None = None,
     root: Path | str | None = None,
     save_epoch: str | None = None,
 ) -> dict:
@@ -255,6 +259,7 @@ def build_wager_preview(
         or provisional_leverage_used is None
         or provisional_points_used is None
         or provisional_focus_used is None
+        or provisional_trial_spec_used is None
     ) and root is not None:
         try:
             import scene_cluster as scluster
@@ -267,12 +272,15 @@ def build_wager_preview(
                 provisional_points_used = int(cl.get('provisional_points_used') or 0)
             if provisional_focus_used is None:
                 provisional_focus_used = bool(cl.get('provisional_focus_used'))
+            if provisional_trial_spec_used is None:
+                provisional_trial_spec_used = bool(cl.get('provisional_trial_spec_used'))
         except Exception:
             pass
     prov_vig = max(0, int(provisional_vigor_used or 0))
     prov_lev = max(0, int(provisional_leverage_used or 0))
     prov_pts = max(0, int(provisional_points_used or 0))
     prov_focus = bool(provisional_focus_used)
+    prov_trial_spec = bool(provisional_trial_spec_used)
 
     panels = state.get('panels') if isinstance(state.get('panels'), dict) else {}
     host = panels.get('系统宿主') or {}
@@ -293,8 +301,11 @@ def build_wager_preview(
     has_biz_m_w = bool({'biz_mastery', 'biz_leverage_plus'} & host_skills_w)
     has_vp_w = 'vitality_pacing' in host_skills_w
     spec_w = mech_w.get('specializations') if isinstance(mech_w.get('specializations'), dict) else {}
-    active_spec_w = str(spec_w.get('equipped') or spec_w.get('trial') or '').strip()
-    spec_ready_w = bool(active_spec_w and not spec_w.get('used'))
+    equipped_spec_w = str(spec_w.get('equipped') or '').strip()
+    trial_spec_w = str(spec_w.get('trial') or '').strip()
+    active_spec_w = equipped_spec_w or trial_spec_w
+    trial_blocked_by_cluster = bool((not equipped_spec_w) and trial_spec_w and prov_trial_spec)
+    spec_ready_w = bool(active_spec_w and not spec_w.get('used') and not trial_blocked_by_cluster)
     present_actors_w = list(intl.get('present_actors') or ())
     vigor = max(0, _int_stat(intl.get('host_phys'), 'vigor', 100) - prov_vig)
     host_desire = max(0, min(100, _int_stat(intl.get('host_phys'), 'desire', 0)))
@@ -437,6 +448,11 @@ def build_wager_preview(
             score += 6
     elif trig['primary'] == 'high_stakes_play':
         score += min(10, biz // 8)
+        if any(
+            isinstance(hb, dict) and int(hb.get('turns') or 0) > 0 and save_store.buff_effect_id(hb, 'host') == 'errand'
+            for hb in ((state.get('buffs') or {}).get('host') or ())
+        ):
+            score += 5
     elif trig['primary'] in ('bold_push', 'defense_breach'):
         if biz >= 80:
             score += 5
@@ -592,6 +608,7 @@ def roll_wager_ticket(
     provisional_leverage_used: int | None = None,
     provisional_points_used: int | None = None,
     provisional_focus_used: bool | None = None,
+    provisional_trial_spec_used: bool | None = None,
 ) -> dict:
     """Server-authoritative roll producing a single-use, tamper-proof wager ticket."""
     preview = build_wager_preview(
@@ -605,6 +622,7 @@ def roll_wager_ticket(
         provisional_leverage_used=provisional_leverage_used,
         provisional_points_used=provisional_points_used,
         provisional_focus_used=provisional_focus_used,
+        provisional_trial_spec_used=provisional_trial_spec_used,
         root=root,
         save_epoch=save_epoch,
     )
@@ -802,7 +820,11 @@ def apply_wager_stakes_to_state(state: dict, stakes_committed: dict | None) -> d
         mech = state.setdefault('mechanics', save_store.default_mechanics())
         spec = mech.get('specializations')
         if isinstance(spec, dict) and spec.get('trial') and not spec.get('used'):
+            # Lock spec['used']=True on reserve (blocking double-reserve) while setting
+            # trial_committed_turn=True so advance_intimate_state() still delivers the
+            # trial's on-turn prose payoff until settle_growth() clears it!
             spec['used'] = True
+            spec['trial_committed_turn'] = True
             applied['trial_spec_consumed'] = True
     return applied
 
@@ -836,3 +858,4 @@ def refund_wager_stakes_to_state(state: dict, applied: dict | None) -> None:
         spec = mech.get('specializations')
         if isinstance(spec, dict) and spec.get('trial'):
             spec.pop('used', None)
+            spec.pop('trial_committed_turn', None)

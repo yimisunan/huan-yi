@@ -182,6 +182,7 @@ def default_director():
         'event_cooldowns': {},
         'consumed_once': [],
         'pending_seeds': [],
+        'keepsake_return_seeds': {},
         'active_threads': [],
         'next_thread_seq': 1,
         'offstage_clocks': {},
@@ -218,6 +219,24 @@ def su_cover_confirmed(intel):
 def room_actors(intimate, cast):
     known = intimate.get('present_actors') or intimate.get('room_confirmed')
     return [h for h in (intimate.get('present_actors', []) if known else cast) if h in cast]
+
+
+def effective_npc_location(state, who):
+    """Canonical location lookup across heroines, host, and Xu Chengye (without mutating DEFAULT_PRESENCE)."""
+    st = state if isinstance(state, dict) else {}
+    name = str(who or '').strip()
+    if not name:
+        return ''
+    if name == '徐承邺':
+        vig = st.get('vigilance') if isinstance(st.get('vigilance'), dict) else {}
+        raw_pos = str(vig.get('位置') or vig.get('position') or vig.get('location') or '外地').strip()
+        if not raw_pos:
+            return '外地'
+        return '徐家主宅' if raw_pos == '徐家住宅' else raw_pos
+    pres = st.get('presence') if isinstance(st.get('presence'), dict) else {}
+    info = pres.get(name) if isinstance(pres.get(name), dict) else {}
+    loc = str(info.get('location') or '').strip()
+    return '徐家主宅' if loc == '徐家住宅' else loc
 
 
 def default_npc_mind():
@@ -346,7 +365,8 @@ _CANONICAL_TRACE_KINDS = frozenset({
     '妆容微乱', '裙摆凌乱', '极敏余韵', '香气混杂', '体液残留', '水痕',
 })
 _TRACE_NORM_RULES = (
-    (re.compile(r'精液|白浊|白液|浊液|残精|精斑|体液残|残液'), '精液残痕'),
+    (re.compile(r'精液|白浊|白液|浊液|残精|精斑'), '精液残痕'),
+    (re.compile(r'体液残|残液'), '体液残留'),
     (re.compile(r'湿润|水痕|湿痕|花液|蜜液|濡湿|水渍|泥泞|爱液'), '湿润水痕'),
     (re.compile(r'吻痕|吻印|草莓印|唇印|吮痕'), '吻痕'),
     (re.compile(r'咬痕|牙印|齿痕|齿印'), '咬痕'),
@@ -1098,12 +1118,14 @@ def resolve_heroine_active_outfit(state, heroine, *, root=None, location='', clo
     wearer_sensory = []
     concealed_items = []
 
+    removed_slots = set()
     for sl in WARDROBE_SLOTS:
         wid = str(eq_map.get(sl) or '').strip()
         if not wid or wid not in owned_by_id:
             continue
         sl_st = str(st_map.get(sl) or 'intact')
         if sl_st == 'removed':
+            removed_slots.add(sl)
             continue
         it = owned_by_id[wid]
         wm = it.get('wardrobe') if isinstance(it.get('wardrobe'), dict) else {}
@@ -1182,44 +1204,67 @@ def resolve_heroine_active_outfit(state, heroine, *, root=None, location='', clo
     # Slot-level merge: custom equipped slots cleanly replace corresponding base slots.
     # If an active non-default attire.outfit (e.g. opening home outfit) is in effect and no custom outer
     # replaces it, preserve it instead of falling back to base_set outer/legs/feet.
-    eff_att_outfit = effective_attire_outfit((intl.get('attire') or {}).get(heroine), ctx_kind, location, clock)
-    use_attire_override = bool(eff_att_outfit and eff_att_outfit != 'default' and not custom_outer)
+    att_entry = (intl.get('attire') or {}).get(heroine) if isinstance(intl.get('attire'), dict) else {}
+    att_state_now = str((att_entry or {}).get('state') or 'neat').strip()
+    eff_att_outfit = effective_attire_outfit(att_entry, ctx_kind, location, clock)
+    is_nude_now = att_state_now == 'nude'
+    is_half_undressed_now = att_state_now == 'half_undressed'
+    outer_removed_now = is_nude_now or (is_half_undressed_now and ('outer' in removed_slots or not custom_outer))
+    use_attire_override = bool(eff_att_outfit and eff_att_outfit != 'default' and not custom_outer and not outer_removed_now)
     visible_parts = []
     observable_parts = []
-    if custom_outer:
-        visible_parts.extend(custom_outer)
-        observable_parts.extend(obs_outer)
-    elif use_attire_override:
-        eff_att_display = eff_att_outfit
+    if is_nude_now:
+        # Never dress a nude heroine back into business suits or base sets; keep only still-worn accents/hosiery if any
+        if custom_legs:
+            visible_parts.extend(custom_legs)
+            observable_parts.extend(obs_legs)
         if custom_feet:
-            eff_att_display = re.sub(
-                r'(?:与|配|及|和)[^，、；。]{0,12}(?:拖鞋|高跟鞋?|凉拖|皮鞋|单鞋|凉鞋)$',
-                '',
-                eff_att_display,
-            ).strip(' 、，与和') or eff_att_display
-        visible_parts.append(eff_att_display)
-        observable_parts.append(eff_att_display)
-    elif base_set.get('outer'):
-        visible_parts.append(str(base_set['outer']))
-        observable_parts.append(str(base_set['outer']))
+            visible_parts.extend(custom_feet)
+            observable_parts.extend(obs_feet)
+        if custom_acc:
+            visible_parts.extend(custom_acc)
+            observable_parts.extend(obs_acc)
+        if not visible_parts:
+            visible_parts.append('赤身未着外衣')
+            observable_parts.append('赤身未着外衣')
+    else:
+        if custom_outer:
+            visible_parts.extend(custom_outer)
+            observable_parts.extend(obs_outer)
+        elif outer_removed_now:
+            visible_parts.append('衣衫半褪（外衣已褪）')
+            observable_parts.append('衣衫半褪（外衣已褪）')
+        elif use_attire_override:
+            eff_att_display = eff_att_outfit
+            if custom_feet:
+                eff_att_display = re.sub(
+                    r'(?:与|配|及|和)[^，、；。]{0,12}(?:拖鞋|高跟鞋?|凉拖|皮鞋|单鞋|凉鞋)$',
+                    '',
+                    eff_att_display,
+                ).strip(' 、，与和') or eff_att_display
+            visible_parts.append(eff_att_display)
+            observable_parts.append(eff_att_display)
+        elif base_set.get('outer'):
+            visible_parts.append(str(base_set['outer']))
+            observable_parts.append(str(base_set['outer']))
 
-    if custom_legs:
-        visible_parts.extend(custom_legs)
-        observable_parts.extend(obs_legs)
-    elif not use_attire_override and base_set.get('legs'):
-        visible_parts.append(str(base_set['legs']))
-        observable_parts.append(str(base_set['legs']))
+        if custom_legs:
+            visible_parts.extend(custom_legs)
+            observable_parts.extend(obs_legs)
+        elif (not use_attire_override) and ('legs' not in removed_slots) and base_set.get('legs'):
+            visible_parts.append(str(base_set['legs']))
+            observable_parts.append(str(base_set['legs']))
 
-    if custom_feet:
-        visible_parts.extend(custom_feet)
-        observable_parts.extend(obs_feet)
-    elif not use_attire_override and base_set.get('feet'):
-        visible_parts.append(str(base_set['feet']))
-        observable_parts.append(str(base_set['feet']))
+        if custom_feet:
+            visible_parts.extend(custom_feet)
+            observable_parts.extend(obs_feet)
+        elif (not use_attire_override) and ('feet' not in removed_slots) and base_set.get('feet'):
+            visible_parts.append(str(base_set['feet']))
+            observable_parts.append(str(base_set['feet']))
 
-    if custom_acc:
-        visible_parts.extend(custom_acc)
-        observable_parts.extend(obs_acc)
+        if custom_acc:
+            visible_parts.extend(custom_acc)
+            observable_parts.extend(obs_acc)
 
     groups = []
     if visible_parts:
@@ -1335,7 +1380,7 @@ def normalize_keepsake_dict(raw, fallback_id='KS-001'):
     cond = str(raw.get('condition') or 'fresh_warm').strip()
     if cond not in KEEPSAKE_CONDITIONS:
         cond = 'fresh_warm'
-    return {
+    out_ks = {
         'id': ks_id,
         'owner': owner,
         'name': name,
@@ -1349,6 +1394,12 @@ def normalize_keepsake_dict(raw, fallback_id='KS-001'):
         'desc': str(raw.get('desc') or '').strip()[:80],
         'interactions': max(0, _parse_int(raw.get('interactions'), 0)),
     }
+    src_wd = raw.get('source_wardrobe_item')
+    if isinstance(src_wd, dict) and str(src_wd.get('id') or '').strip() and str(src_wd.get('name') or '').strip():
+        norm_wd = normalize_wardrobe_owned_item(src_wd, fallback_id=str(src_wd.get('id') or 'WD-001'))
+        if norm_wd:
+            out_ks['source_wardrobe_item'] = norm_wd
+    return out_ks
 
 
 ADRENALINE_SOURCE_LABELS = {
@@ -1356,6 +1407,9 @@ ADRENALINE_SOURCE_LABELS = {
     'vigilance_close_call': '查岗与耳目惊险擦肩',
     'erotic_accident': '突发香艳意外',
     'stealth_thrill': '隔墙/同席潜行压迫',
+    'imminent_door': '门外归返迫近与偷情惊悸',
+    'phone_mute_flip': '查岗来电静音翻扣的背德心跳',
+    'inter_heroine_spike': '同席撞破与修罗场暗流激荡',
 }
 
 DEFAULT_HEROINE_CONTROL = {
@@ -1487,6 +1541,7 @@ def default_intimate():
             for name in HEROINES
         },
         'climax_held_targets': [],
+        'last_ks_revealed': [],
         'synced_afterglow': {name: 0 for name in HEROINES},
         'tipsy_turns': {name: 0 for name in HEROINES},
         'retention_used': [],
@@ -1561,6 +1616,8 @@ def _normalize_progress(mech, raw):
             progress['locked'] = True
         if spec.get('used') is True and progress.get('trial'):
             progress['used'] = True
+        if spec.get('trial_committed_turn') is True and progress.get('trial'):
+            progress['trial_committed_turn'] = True
 
 
 
@@ -1836,6 +1893,7 @@ def default_mechanics():
         'physiology_seed': uuid.uuid4().hex,
         'pregnancy_latent_until': {name: 0 for name in HEROINES},
         'masturbation_trace': {name: 0 for name in HEROINES},
+        'spycam_evidence': {},
         'shame19_last_action': {},
         'charm_scene_used': False,
     }
@@ -2000,11 +2058,15 @@ def normalize_expired_buff_entry(raw):
         domain = 'sensual'
     target = re.sub(r'[\r\n]+', ' ', str(raw.get('target') or '')).strip()[:32]
     effect = re.sub(r'[\r\n]+', ' ', str(raw.get('effect') or '')).strip()[:120]
+    tier_exp = str(raw.get('tier') or 'L1').strip().upper()
+    if tier_exp not in BUFF_TIERS:
+        tier_exp = 'L1'
     entry = {
         'scope': sc,
         'target': target,
         'name': name,
         'domain': domain,
+        'tier': tier_exp,
         'effect': effect,
     }
     exp_clk = _clean_clock_dict(raw.get('expired_at'))
@@ -3590,6 +3652,22 @@ def normalize_state(raw):
                 if iv >= 0:
                     clean_sh19[name] = iv
     mech['shame19_last_action'] = clean_sh19
+    raw_spy_ev = raw_mech.get('spycam_evidence')
+    clean_spy_ev = {}
+    if isinstance(raw_spy_ev, dict):
+        for name, rec in raw_spy_ev.items():
+            if name in HEROINES and isinstance(rec, dict) and not rec.get('used'):
+                clean_spy_ev[name] = {
+                    'item_id': str(rec.get('item_id') or '').strip()[:32],
+                    'location': str(rec.get('location') or '').strip()[:32],
+                    'spot': str(rec.get('spot') or '').strip()[:32],
+                    'channel': str(rec.get('channel') or 'video').strip()[:16],
+                    'day': max(1, _parse_int(rec.get('day'), 1)),
+                    'round': max(1, _parse_int(rec.get('round'), 1)),
+                    'summary': str(rec.get('summary') or '暗镜录下私下失态把柄').strip()[:80],
+                    'used': False,
+                }
+    mech['spycam_evidence'] = clean_spy_ev
     mech['charm_scene_used'] = bool(raw_mech.get('charm_scene_used', False))
     # Intimate / Privacy / Attire / Traces / Inter-Heroine
     raw_int = raw.get('intimate') if isinstance(raw.get('intimate'), dict) else {}
@@ -3901,6 +3979,8 @@ def normalize_state(raw):
         list(dict.fromkeys(h for h in raw_held if h in HEROINES))
         if intl['scene_active'] else []
     )
+    raw_lkr = raw_int.get('last_ks_revealed') if isinstance(raw_int.get('last_ks_revealed'), list) else []
+    intl['last_ks_revealed'] = list(dict.fromkeys(h for h in raw_lkr if h in HEROINES))
     raw_sag = raw_int.get('synced_afterglow') if isinstance(raw_int.get('synced_afterglow'), dict) else {}
     intl['synced_afterglow'] = {
         name: max(0, min(2, _parse_int(raw_sag.get(name), 0)))

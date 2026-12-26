@@ -84,6 +84,52 @@ class _EventHub:
             return missed, self.seq
 
 
+def _sanitize_public_settlement(settlement):
+    """Strip dark-box raw resentment integers before exposing settlement JSON to HTTP/SSE clients."""
+    if not isinstance(settlement, dict):
+        return settlement
+    out = copy.deepcopy(settlement)
+    im = out.get('intimate_meta')
+    if isinstance(im, dict) and isinstance(im.get('aftercare_triggered'), list):
+        for row in im['aftercare_triggered']:
+            if isinstance(row, dict) and 'res_healed' in row:
+                healed = int(row.pop('res_healed', 0) or 0)
+                row['res_eased'] = healed > 0
+    gb = out.get('gift_bonus')
+    if isinstance(gb, dict):
+        drop_v = int(gb.pop('resentment_drop', 0) or 0)
+        delta_v = int(gb.pop('resentment_delta', 0) or 0)
+        if drop_v > 0 or delta_v < 0:
+            gb['resentment_eased'] = True
+    gbs = out.get('gift_bonuses')
+    if isinstance(gbs, list):
+        for g_item in gbs:
+            if isinstance(g_item, dict):
+                drop_v = int(g_item.pop('resentment_drop', 0) or 0)
+                delta_v = int(g_item.pop('resentment_delta', 0) or 0)
+                if drop_v > 0 or delta_v < 0:
+                    g_item['resentment_eased'] = True
+    return out
+
+
+def _sanitize_public_payload(payload):
+    """Recursively strip dark-box raw resentment integers from HTTP/SSE response payloads."""
+    if not isinstance(payload, dict):
+        return payload
+    out = dict(payload)
+    if isinstance(out.get('settlement'), dict):
+        out['settlement'] = _sanitize_public_settlement(out['settlement'])
+    if isinstance(out.get('history'), list):
+        out['history'] = [
+            ({**seg, 'settlement': _sanitize_public_settlement(seg['settlement'])}
+             if isinstance(seg, dict) and isinstance(seg.get('settlement'), dict) else seg)
+            for seg in out['history']
+        ]
+    if isinstance(out.get('snapshot'), dict):
+        out['snapshot'] = _sanitize_public_payload(out['snapshot'])
+    return out
+
+
 class StoryService:
     def __init__(self, root, *, tts_prewarmer=None):
         self.store = rr.RoundStore(root)
@@ -5349,6 +5395,7 @@ class StoryService:
                 provisional_leverage_used=int(cl.get('provisional_leverage_used') or 0),
                 provisional_points_used=int(cl.get('provisional_points_used') or 0),
                 provisional_focus_used=bool(cl.get('provisional_focus_used')),
+                provisional_trial_spec_used=bool(cl.get('provisional_trial_spec_used')),
             )
 
     def wager_roll(self, body):
@@ -5394,6 +5441,7 @@ class StoryService:
                     provisional_leverage_used=int(cl.get('provisional_leverage_used') or 0),
                     provisional_points_used=int(cl.get('provisional_points_used') or 0),
                     provisional_focus_used=bool(cl.get('provisional_focus_used')),
+                    provisional_trial_spec_used=bool(cl.get('provisional_trial_spec_used')),
                 )
             except ValueError as exc:
                 raise rr.RoundError(str(exc)) from exc
@@ -5406,6 +5454,12 @@ _ERROR_LOG_LOCK = threading.Lock()
 def register_story_routes(app, root, *, tts_prewarmer=None):
     service = StoryService(root, tts_prewarmer=tts_prewarmer)
     app.extensions['story_service'] = service
+    _raw_jsonify = globals()['jsonify']
+
+    def jsonify(*args, **kwargs):
+        if len(args) == 1 and not kwargs and isinstance(args[0], dict):
+            return _raw_jsonify(_sanitize_public_payload(args[0]))
+        return _raw_jsonify(*args, **kwargs)
 
     @app.before_request
     def story_request_boundary():
@@ -5571,7 +5625,8 @@ def register_story_routes(app, root, *, tts_prewarmer=None):
                         yield ': keepalive\n\n'
                         continue
                     for item_seq, event_type, payload in missed:
-                        data = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
+                        safe_ev = _sanitize_public_payload(payload) if isinstance(payload, dict) else payload
+                        data = json.dumps(safe_ev, ensure_ascii=False, separators=(',', ':'))
                         yield f'id: {item_seq}\nevent: {event_type}\ndata: {data}\n\n'
             except GeneratorExit:
                 return

@@ -779,12 +779,16 @@ def build_phone_view(
         if ch not in ('video', 'audio'):
             continue
         d_loc = str(item.get('location') or '')
+        room_here_m = set(save_store.room_actors(state.get('intimate') or {}, [
+            n for n in save_store.HEROINES if str((presence.get(n) or {}).get('location') or '') == player_location
+        ])) if d_loc == player_location else set()
         remote_here = [
             name for name in save_store.HEROINES
             if str((presence.get(name) or {}).get('location') or '') == d_loc
+            and (d_loc != player_location or name not in room_here_m)
         ]
-        vig_loc = str((state.get('vigilance') or {}).get('位置') or '')
-        if vig_loc == d_loc:
+        vig_loc = save_store.effective_npc_location(state, '徐承邺')
+        if vig_loc == d_loc and (d_loc != player_location or '徐承邺' not in room_here_m):
             remote_here.append('徐承邺')
         cameras_out.append({
             'item_id': str(item.get('id') or item.get('item_id') or ''),
@@ -793,6 +797,7 @@ def build_phone_view(
             'location': d_loc,
             'spot': str(item.get('spot') or '隐蔽角落'),
             'hidden': bool(item.get('hidden', True)),
+            'detected_risk': max(0, min(100, int(item.get('detected_risk') or 0))),
             'installed_at': str(item.get('installed_at') or ''),
             'remote_cast': remote_here,
             'signal_live': True,
@@ -1015,5 +1020,6 @@ def record_phone_disposition(
         rt['pending_bridge'].append(f'【手机处置】徐志北查看了{contact}发来的消息，选择已读不回。')
     elif had_unread and disposition == 'mute_flip':
         rt['pending_bridge'].append(f'【手机处置】{contact}来电/发信时，徐志北直接静音并反扣手机暂不接听。')
+        rt['pending_mute_flip_adr'] = True
     del rt['pending_bridge'][:-8]
     return save_phone_runtime(root, rt)

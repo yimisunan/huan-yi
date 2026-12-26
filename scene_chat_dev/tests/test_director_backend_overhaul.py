@@ -264,8 +264,8 @@ class DirectorBackendOverhaulTests(unittest.TestCase):
     def test_04_world_beats_192_locations_keepsake_seeds_and_dual_phase_clocks(self):
         cat = sp.load_world_beats(ROOT)
         beats = cat['beats']
-        self.assertEqual(len(beats), 192)
-        self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 139)
+        self.assertEqual(len(beats), 199)
+        self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 146)
         valid_locs = set(ir.policy(ROOT)['locations'])
         for b in beats:
             for loc in (b.get('locations') or ()):

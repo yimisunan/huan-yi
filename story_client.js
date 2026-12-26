@@ -6352,12 +6352,14 @@
       const traces = Array.isArray(im.traces?.[who]) ? im.traces[who] : [];
       for (const tr of traces.slice(0, 2)) {
         if (tr?.kind) {
-          push(`${pfx}${tr.kind}`, tr.desc || '身上留有明显痕迹', 'is-trace', {
+          const isHiddenTr = tr.visible === false;
+          const visTag = isHiddenTr ? '衣下暗藏' : '外露可见';
+          push(`${pfx}${tr.kind}·${visTag}`, (tr.desc || '身上留有明显痕迹') + (isHiddenTr ? '（贴身暗藏，旁人不易直视）' : '（外露可见，遇旁人易起疑）'), 'is-trace ' + (isHiddenTr ? 'is-trace-hidden' : 'is-trace-exposed'), {
             id: `trace:${who}:${tr.kind}`,
-            shortTitle: `${pfx}${tr.kind}`,
+            shortTitle: `${pfx}${tr.kind}(${isHiddenTr ? '暗' : '露'})`,
             icon: 'trace',
             category: '留痕印记',
-            tier: 'subtle',
+            tier: isHiddenTr ? 'subtle' : 'mid',
             speaker: who
           });
         }
@@ -6816,6 +6818,7 @@
     const icPmTurns = Number(w?.physiology?.[who]?.public_mask_turns || 0);
     const icWdTurns = Number(w?.physiology?.[who]?.withdrawal_turns || 0);
     const icPrivacy = String(w?.intimate?.privacy || 'open_public');
+    const icNoiseRisk = Math.max(0, Math.min(100, Number(w?.intimate?.noise_risk || 0)));
     const heroineDep = Number(st.depravity ?? 0);
     const heroineAff = Number(st.affection ?? 0);
     const reserveCost = customReserveCost(w);
@@ -6849,6 +6852,7 @@
       icPmTurns,
       icWdTurns,
       icPrivacy,
+      icNoiseRisk,
       heroineDep,
       heroineAff,
       st.orgasm,
@@ -6913,6 +6917,13 @@
       node('span', 'ic-vital-pill ' + (isEdged ? 'is-edge' : 'is-orgasm'), isEdged ? '99% · 临界悬停' : `高潮 ${st.orgasm}%`),
       node('span', 'ic-vital-pill' + (st.stamina <= 15 ? ' is-warn' : ''), st.stamina <= 15 ? '她已断电' : `她体 ${st.stamina}`)
     );
+    if (['thin_wall', 'under_cover', 'semi_open'].includes(icPrivacy) && icNoiseRisk > 0) {
+      vitals.append(node(
+        'span',
+        'ic-vital-pill ' + (icNoiseRisk >= 60 ? 'is-warn' : 'is-noise'),
+        `声息 ${icNoiseRisk}%` + (icNoiseRisk >= 80 ? ' · 险露' : (icNoiseRisk >= 60 ? ' · 偏高' : ''))
+      ));
+    }
     if (sessOrgs >= 2) {
       vitals.append(node('span', 'ic-vital-pill is-chain', `连潮 ×${sessOrgs}`));
     }
@@ -8336,15 +8347,19 @@
       if (sk.id === 'hold' && (priv !== 'locked_private' || !w.intimate?.scene_active)) continue;
       out.push({id:'spec:'+sk.id,cls:'is-skill',label:sk.name,title:sk.snippet,snippet:'（'+sk.snippet+'）'});
     }
+    const hideOfficeChips = priv === 'locked_private' || isIntimateActive(w);
+    const officeChipIds = new Set(['verify', 'trace', 'check_art', 'verified', 'conflict', 'terms', 'compare', 'preflight', 'spare', 'short_rest', 'hang', 'rest_art']);
     for (const who of presentHeroines) {
       const plan = w.relation_options[who];
       for (const opt of plan.options || []) {
-        out.push({ id: `relation:${who}:${opt.id}`, cls: opt.id.startsWith('lv4') ? 'is-skill is-dom' : 'is-skill',
+        if (hideOfficeChips && (opt.domain === 'office' || officeChipIds.has(opt.id))) continue;
+        const isDomChip = opt.id.startsWith('lv4') || opt.id === 'spycam_confront' || opt.id === 'biz_leverage_tease' || opt.id === 'resentful_yield_push';
+        out.push({ id: `relation:${who}:${opt.id}`, cls: isDomChip ? 'is-skill is-dom' : 'is-skill',
           label: `${who} · ${opt.label}`, title: plan.hint, snippet: opt.snippet });
       }
       if (plan.can_suggest && !plan.ready && getLiveCharStats(who)?.passiveLv >= 3) {
-        out.push({ id: `sk:lv3:${who}`, cls: 'is-skill is-intimate', label: `${who.slice(-2)} · 商量轻重`,
-          title: '请她指出需要调整的地方', snippet: `（问${who}想让我怎样调整力度，等她示意）` });
+        out.push({ id: `sk:lv3:${who}`, cls: 'is-skill is-intimate', label: `${who.slice(-2)} · 拿捏轻重`,
+          title: '循着她的敏感反应微调节奏与深浅', snippet: `（放慢半拍试探${who}最难招架的轻重节奏，看她呼吸破绽）` });
       }
     }
     for (const hName of presentHeroines) {
@@ -12127,24 +12142,26 @@
       if (st.passiveLv >= 3 && (hadStaDrop || st.stamina <= 45)) {
         passiveChecks.push({
           tier: 'fatigue',
-          badge: '心防瓦解 · 躯体疲倦',
-          text: `${who}需要减轻负担，问问她想怎么休息。`
+          badge: '心防瓦解 · 躯体发软',
+          text: st.stamina <= 15
+            ? `${who}体力已近断电边界，宜转入余温照护与轻柔安抚。`
+            : `${who}体力渐乏却防线更松，宜改走慢燃或口手胸足轻抚持续试探。`
         });
       }
       if (st.passiveLv >= 1) {
         if (hadShameDrop && st.shame >= 65) {
           passiveChecks.push({
             tier: 'insight',
-            badge: '洞察之瞳 · 留意回应',
-            text: `${who}仍有顾虑，等她自己说说想法。`
+            badge: '洞察之瞳 · 羞防松动',
+            text: `${who}嘴上仍端着防线，眼底与呼吸却已泄出松动破绽。`
           });
         } else if (st.mindCues?.coyFluster || st.mindCues?.afterglow) {
           passiveChecks.push({
             tier: 'insight',
             badge: '洞察之瞳 · 破绽捕捉',
             text: st.mindCues.coyFluster
-              ? `${who}仍有些羞窘，留意她是否愿意继续。`
-              : `${who}余韵未平，下一步可以重新商量。`
+              ? `${who}羞窘发烫正忙着掩饰动摇，趁热贴近最易击穿嘴硬。`
+              : `${who}余韵未平、身心仍处敏感空当，顺势安抚或再燃皆宜。`
           });
         }
       }
@@ -13989,7 +14006,7 @@
       const hasLevPlusBanner = Array.isArray(w.host_skills) && w.host_skills.some(s => (s.id === 'biz_mastery' || s.id === 'biz_leverage_plus') && s.unlocked);
       const levBarTh = hasLevPlusBanner ? 45 : 60;
       const tierStrip = node('div', 'intel-tier-strip is-five');
-      for (const [th, lbl] of [[10, '10 入门'], [30, '30 买手'], [levBarTh, levBarTh + ' 杠杆/公关'], [80, '80 拆条件'], [100, '100 比方案']]) {
+      for (const [th, lbl] of [[10, '10 入门'], [30, '30 买手'], [levBarTh, levBarTh + ' 杠杆/公关'], [80, '80 深局反制'], [100, '100 继承者掌局']]) {
         tierStrip.append(node('span', 'intel-tier-pill' + (bizVal >= th ? ' is-reached' : ''), lbl));
       }
       iBody.append(tierStrip);
@@ -14769,6 +14786,10 @@
         cueStrip.append(node('span', 'body-cue-label', '✦ 身体记忆锚点（实际互动时可触发）'));
         const cueList = node('div', 'body-cue-list');
         const castHere = Array.isArray(w.cast) ? w.cast.filter(n => n && n !== '徐志北' && n !== '徐承邺') : [];
+    const roomExplicitBag = Boolean(w?.intimate?.room_confirmed || (Array.isArray(w?.intimate?.present_actors) && w.intimate.present_actors.length));
+    const roomActorsBag = roomExplicitBag
+      ? castHere.filter(n => (w.intimate.present_actors || []).includes(n))
+      : castHere;
         const isHereNow = castHere.includes(name);
         for (const cue of unlockedCues) {
           const btn = node('button', 'body-cue-chip' + (cue.cooldown > 0 ? ' is-cooldown' : ''));
@@ -15459,6 +15480,10 @@
     const legacyGifted = allItems.filter(it => (it.fields?.['当前状态'] || '') === '已交付');
     const giftedItems = [...deliveredList, ...legacyGifted];
     const castHere = Array.isArray(w.cast) ? w.cast.filter(n => n && n !== '徐志北' && n !== '徐承邺') : [];
+    const roomExplicitBag = Boolean(w?.intimate?.room_confirmed || (Array.isArray(w?.intimate?.present_actors) && w.intimate.present_actors.length));
+    const roomActorsBag = roomExplicitBag
+      ? castHere.filter(n => (w.intimate.present_actors || []).includes(n))
+      : castHere;
     const custCost = customReserveCost(w);
     const custBadge = custCost > 0 ? (' (-' + custCost + ' 体力)') : ' (护航 0)';
     const keepsakes = Array.isArray(w?.intimate?.keepsakes) ? w.intimate.keepsakes.filter(k => k && k.id && k.name) : [];
@@ -16399,6 +16424,7 @@
 
       if (ks.desc) card.append(node('p', 'item-desc', ks.desc));
 
+      const ownerInRoom = roomActorsBag.includes(ks.owner);
       const ownerHere = castHere.includes(ks.owner);
       const ownerLoc = w.presence?.[ks.owner]?.location || '';
       const homeOk = (['沈知韫', '徐念薇'].includes(ks.owner) && w.location === '徐家主宅')
@@ -16422,10 +16448,10 @@
         };
         acts.append(sniffBtn);
 
-        const confBtn = node('button', ownerHere ? 'btn-gold' : 'btn-outline', '👀 当面出示试探');
+        const confBtn = node('button', ownerInRoom ? 'btn-gold' : 'btn-outline', '👀 当面出示试探');
         confBtn.type = 'button';
-        confBtn.disabled = !canPay || !ownerHere;
-        if (!ownerHere) confBtn.title = '需与 ' + ks.owner + ' 身处同一场景';
+        confBtn.disabled = !canPay || !ownerInRoom;
+        if (!ownerInRoom) confBtn.title = '需与 ' + ks.owner + ' 同处一室才可当面出示';
         confBtn.onclick = () => {
           haptic(10);
           attachOperationToComposer({
@@ -16438,8 +16464,8 @@
 
         const useIntBtn = node('button', 'btn-outline', '🎭 亲密穿戴复用');
         useIntBtn.type = 'button';
-        useIntBtn.disabled = !canPay || !ownerHere;
-        if (!ownerHere) useIntBtn.title = '需与 ' + ks.owner + ' 身处同一场景';
+        useIntBtn.disabled = !canPay || !ownerInRoom;
+        if (!ownerInRoom) useIntBtn.title = '需与 ' + ks.owner + ' 同处一室才可亲密复用';
         useIntBtn.onclick = () => {
           haptic(10);
           attachOperationToComposer({
@@ -19817,11 +19843,11 @@
     let envWhisper = '';
     if (im.scene_active) {
       const noise = Number(im.noise_risk) || 0;
-      const isStealthPriv = im.privacy === 'thin_wall' || im.privacy === 'under_cover';
+      const isStealthPriv = im.privacy === 'thin_wall' || im.privacy === 'under_cover' || im.privacy === 'semi_open';
       envTone = (isStealthPriv && (xuSameBldg || noise >= 40)) ? 'is-alert' : 'is-intimate';
       const beat = Math.max(1, Number(im.session_beats) || 1);
       envWhisper = `慢燃第${beat}拍` + (xuSameBldg ? ' · 同栋紧绷' : (isStealthPriv && noise >= 40 ? ' · 声息渐近' : ''));
-    } else if (im.privacy === 'thin_wall' || im.privacy === 'under_cover') {
+    } else if (im.privacy === 'thin_wall' || im.privacy === 'under_cover' || im.privacy === 'semi_open') {
       const noise = Number(im.noise_risk) || 0;
       envTone = (noise >= 40 || xuSameBldg) ? 'is-alert' : 'is-hush';
       if (xuSameBldg && noise >= 40) envWhisper = `同栋 · 声息渐近`;
@@ -19903,7 +19929,7 @@
     maybeAutoOpenPrologueFolio();
     if ($('sceneBriefDialog')?.open && w) renderSceneBriefDialog(w);
     const maxVigNow = Math.max(0, ...(w?.vigilance?.targets || []).map(t => Number(t.vigilance) || 0));
-    const stealthNow = Boolean(w?.intimate && (w.intimate.privacy === 'thin_wall' || w.intimate.privacy === 'under_cover') && Number(w.intimate.noise_risk || 0) >= 40);
+    const stealthNow = Boolean(w?.intimate && (w.intimate.privacy === 'thin_wall' || w.intimate.privacy === 'under_cover' || w.intimate.privacy === 'semi_open') && Number(w.intimate.noise_risk || 0) >= 40);
     document.body.classList.toggle('is-intimate-stage', Boolean(intimateOn));
     document.body.classList.toggle('is-vigilant-stage', !intimateOn && (maxVigNow >= 45 || stealthNow));
 
@@ -20188,13 +20214,14 @@
       if (intimateOn) return { text: '缓拍挑逗 · 喘息过渡', tone: 'gold' };
       if (present.some(s => s.mindCues.eased)) return { text: '近期相处缓和', tone: 'jade' };
       if (hasHostSkill(w, 'social_insight') && (w.cast || []).length >= 2) return { text: '局势斡旋 · 接手招呼或另约', tone: 'gold' };
-      if (bizNow >= 60 && ['open_public', 'semi_open', 'thin_wall'].includes(privNow)) return { text: '商业查证 · 核对单据冲突', tone: 'jade' };
+      const bizClearTh = hasHostSkill(w, 'biz_mastery') ? 45 : 60;
+      if (bizNow >= bizClearTh && ['open_public', 'semi_open', 'thin_wall'].includes(privNow)) return { text: '掌局清场 · 借势调度私密空间', tone: 'jade' };
       if (maxVig >= 50) return { text: '稳妥周旋 · 避开耳目', tone: 'gold' };
       return null;
     }
     if (optId === 'B') {
       if (intimateOn) return { text: '亲密加深 · 轻中度放行', tone: 'rose' };
-      if (hasHostSkill(w, 'stealth_cover') && ['thin_wall', 'under_cover', 'semi_open'].includes(privNow)) return { text: '风声掩护 · 收好私密批注', tone: 'jade' };
+      if (hasHostSkill(w, 'stealth_cover') && ['thin_wall', 'under_cover', 'semi_open'].includes(privNow)) return { text: '风声掩护 · 隐匿动静与视线遮掩', tone: 'jade' };
       if (present.some(s => s.phys?.masturbation_trace > 0)) return { text: '自渎心虚 · 羞耻易溃', tone: 'rose' };
       if (present.some(s => s.phys?.pregnancy_stage === 'observed')) return { text: '尚未确认 · 可商量是否陪同', tone: 'rose' };
       if (present.some(s => s.passiveLv >= 3)) return { text: '心防瓦解 Lv.3 · 可商量轻重', tone: 'rose' };
@@ -20215,7 +20242,7 @@
       if (present.some(s => s.mindCues.ready)) return { text: '深渊支配 Lv.4 · 可商量主导', tone: 'gold' };
       if (present.some(s => s.passiveLv >= 4)) return { text: '深渊支配 Lv.4 · 提案暂缓', tone: 'gold' };
       if (present.some(s => s.passiveLv >= 3)) return { text: '心防瓦解 Lv.3 · 可商量轻重', tone: 'rose' };
-      if (present.some(s => s.passiveLv >= 2)) return { text: '认知滤镜 · 仅限澄清具体误会', tone: 'gold' };
+      if (present.some(s => s.passiveLv >= 2)) return { text: '认知滤镜 · 暗触破绽与失守余波', tone: 'gold' };
       if (bizNow >= 80) return { text: bizNow >= 100 ? '继承者威压 · 越界减罚 25%' : '上位者气场 · 越界减罚 15%', tone: 'gold' };
       if (present.some(s => s.shame >= 90 && s.depravity < 10)) return { text: '防线完好 · 强推易掉好感', tone: 'alert' };
       return null;
@@ -24435,15 +24462,33 @@
         body.append(card);
       }
     } else if (phoneActiveTab === 'cameras') {
+      const wLiveCam = snapshot?.world;
+      const camCost = wLiveCam ? customReserveCost(wLiveCam) : 0;
+      const camCanPay = !ordinaryBlocked() && afford(camCost);
+      const spyEvidence = Array.isArray(wLiveCam?.spycam_evidence) ? wLiveCam.spycam_evidence : [];
+      if (spyEvidence.length) {
+        for (const ev of spyEvidence) {
+          const evCard = node('div', 'phone-cam-card is-evidence');
+          const evTop = node('div', 'phone-thread-top');
+          evTop.append(node('span', 'phone-contact-name', '🎞 暗镜留证 · ' + ev.heroine), node('span', 'phone-contact-meta', (ev.location || '') + (ev.spot ? ' · ' + ev.spot : '')));
+          evCard.append(evTop, node('div', 'phone-msg-row', ev.summary || '已录下私下失态把柄，同室当面亮出可彻底击穿心防。'));
+          body.append(evCard);
+        }
+      }
       const cams = (d.cameras || []).filter(cam => !cam.channel || cam.channel === 'video' || cam.channel === 'audio');
       if (!cams.length) {
         body.append(node('div', 'phone-cam-card', '尚未部署隐蔽监测装置。可在行囊中部署针孔摄像头或录音器后在此实时查看。'));
       } else {
         for (const cam of cams) {
           const isVideo = cam.channel === 'video';
+          const riskVal = Math.max(0, Math.min(100, Number(cam.detected_risk || 0)));
+          const riskLabel = riskVal >= 60 ? `高危 ${riskVal}%` : (riskVal >= 30 ? `略高 ${riskVal}%` : `隐蔽 ${riskVal}%`);
           const card = node('div', 'phone-cam-card');
           const top = node('div', 'phone-thread-top');
-          top.append(node('span', 'phone-contact-name', cam.name + ' · ' + cam.location), node('span', 'phone-contact-meta', cam.spot));
+          top.append(
+            node('span', 'phone-contact-name', cam.name + ' · ' + cam.location),
+            node('span', 'phone-contact-meta' + (riskVal >= 60 ? ' is-warn' : ''), cam.spot + ' · ' + riskLabel)
+          );
           const vp = node('div', 'phone-cam-viewport');
           vp.append(
             node('span', 'phone-cam-live', isVideo ? '● LIVE' : '● 监听中'),
@@ -24453,9 +24498,12 @@
             )
           );
           const actRow = node('div', 'phone-actions-row');
-          const btn = node('button', 'cta-gold compact-btn', isVideo ? '远程窥探此刻画面' : '远程窃听此刻动静');
+          const btn = node('button', 'cta-gold compact-btn', (isVideo ? '远程窥探此刻画面' : '远程窃听此刻动静') + (camCost > 0 ? ` (-${camCost}体)` : ''));
           btn.type = 'button';
+          btn.disabled = !camCanPay;
+          if (!camCanPay) btn.title = ordinaryBlocked() ? '当前有进行中任务或暂不可行动' : '体力不足以远程查探';
           btn.onclick = () => {
+            if (!camCanPay) return;
             closeSheetDialog($('phoneDialog'));
             const actionText = isVideo
               ? ('打开手机暗镜，远程查看部署在' + cam.location + '的' + cam.name + '实时画面。')

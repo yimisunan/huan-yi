@@ -604,8 +604,8 @@ class StaminaVigorOverhaulTests(unittest.TestCase):
 
         cat = json.loads((ROOT / 'txt文件/世界变故库.json').read_text(encoding='utf-8'))
         by_id = {b['id']: b for b in cat['beats']}
-        self.assertEqual(len(cat['beats']), 192)
-        self.assertEqual(sum(1 for b in cat['beats'] if b.get('category') == 'erotic_accident'), 139)
+        self.assertEqual(len(cat['beats']), 199)
+        self.assertEqual(sum(1 for b in cat['beats'] if b.get('category') == 'erotic_accident'), 146)
         for bid in (
             'BEAT-T2-EROTIC-SHEN-LATE-NAP-GUARD',
             'BEAT-T3-EROTIC-SHEN-HEEL-LANGUOR',

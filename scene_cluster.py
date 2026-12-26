@@ -70,6 +70,7 @@ def empty_cluster(
         'provisional_leverage_used': 0,
         'provisional_points_used': 0,
         'provisional_focus_used': False,
+        'provisional_trial_spec_used': False,
         'soft_limit': DEFAULT_SOFT_LIMIT,
         'updated_at': time.time(),
     }
@@ -98,6 +99,7 @@ def load_cluster(root: Path | str, save_epoch: str | None = None) -> dict:
     data['provisional_leverage_used'] = max(0, int(data.get('provisional_leverage_used') or 0))
     data['provisional_points_used'] = max(0, int(data.get('provisional_points_used') or 0))
     data['provisional_focus_used'] = bool(data.get('provisional_focus_used'))
+    data['provisional_trial_spec_used'] = bool(data.get('provisional_trial_spec_used'))
     data['soft_limit'] = max(2, min(12, int(data.get('soft_limit') or DEFAULT_SOFT_LIMIT)))
     return data
 
@@ -119,6 +121,10 @@ def save_cluster(root: Path | str, data: dict) -> dict:
     )
     out['provisional_focus_used'] = any(
         bool(((b.get('wager_stakes') or {}).get('consume_focus_wager')))
+        for b in beats
+    )
+    out['provisional_trial_spec_used'] = any(
+        bool(((b.get('wager_stakes') or {}).get('consume_trial_spec')))
         for b in beats
     )
     _atomic_write_json(cluster_path(root), out)

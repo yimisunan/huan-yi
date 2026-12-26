@@ -732,7 +732,7 @@ def build_heroine_vigilance_voice_tiers(
         noise_val = 0
     adr_map = intl.get('adrenaline_window') if isinstance(intl.get('adrenaline_window'), dict) else {}
     scene_on = bool(intimate_active or intl.get('scene_active'))
-    covert_priv = priv_now in ('thin_wall', 'under_cover')
+    covert_priv = priv_now in ('thin_wall', 'under_cover', 'semi_open')
 
     out: dict[str, dict] = {}
     for h in cast_list:
@@ -752,7 +752,7 @@ def build_heroine_vigilance_voice_tiers(
         except (TypeError, ValueError):
             adr_t = 0
         adr_src = str(adr_slot.get('source') or '')
-        adr_vig = bool(adr_t > 0 and adr_src in ('vigilance_close_call', 'stealth_thrill'))
+        adr_vig = bool(adr_t > 0 and adr_src in ('vigilance_close_call', 'stealth_thrill', 'imminent_door', 'phone_mute_flip'))
 
         if hd >= 3 or hv >= 85:
             out[h] = {
@@ -874,11 +874,16 @@ def build_heroine_hidden_voice_tiers(
     ih_map = intl.get('inter_heroine') if isinstance(intl.get('inter_heroine'), dict) else {}
     ks_list = intl.get('keepsakes') if isinstance(intl.get('keepsakes'), list) else []
     op = operation if isinstance(operation, dict) else {}
-    confront_owner = ''
+    confront_owners = set()
     if op.get('code') == 'keepsake_action' and op.get('action_type') == 'confront':
         ks_id = str(op.get('keepsake_id') or '').strip()
         ks_obj = next((k for k in ks_list if isinstance(k, dict) and k.get('id') == ks_id), None)
-        confront_owner = str((ks_obj or {}).get('owner') or '').strip()
+        if (ks_obj or {}).get('owner'):
+            confront_owners.add(str(ks_obj['owner']).strip())
+    for ks_rev_h in (intl.get('last_ks_revealed') or ()):
+        if ks_rev_h in VOICED_HEROINES:
+            confront_owners.add(ks_rev_h)
+    spy_ev_map = mech.get('spycam_evidence') if isinstance(mech.get('spycam_evidence'), dict) else {}
 
     out: dict[str, dict] = {}
     for h in cast_list:
@@ -891,13 +896,27 @@ def build_heroine_hidden_voice_tiers(
             sta = 100
         if sta <= 35:
             continue
-        if confront_owner == h:
+        if h in confront_owners:
             out[h] = {
                 'tier': 'keepsake_confront',
                 'cue': '当面撞破失声：骤然认出贴身私物瞬间气息陡停、声线发紧发抖，强端镇定却句尾走音失声（绝对忠于原词并尊重停手）',
             }
             continue
-        if int(mast_map.get(h) or 0) > 0:
+        cm_v = mind_map.get(h) if isinstance(mind_map.get(h), dict) else {}
+        ms_v = ms_map.get(h) if isinstance(ms_map.get(h), dict) else {}
+        try:
+            res_v = int(cm_v.get('resentment') or 0)
+            dep_v = int(row.get('堕落', 0) or 0)
+        except (TypeError, ValueError):
+            res_v, dep_v = 0, 0
+        # 极高怨怼(>=55)冷封最高优先，严禁被短效心跳窗或面具冲淡成软调
+        if res_v >= 55:
+            out[h] = {
+                'tier': 'resentful_cold',
+                'cue': '暗箱芥蒂冷封：声线刻意收冷放平、吐字克制疏离带锋芒，绝无黏腻软调（绝对忠于原词并尊重停手）',
+            }
+            continue
+        if int(mast_map.get(h) or 0) > 0 or (isinstance(spy_ev_map.get(h), dict) and not spy_ev_map[h].get('used')):
             out[h] = {
                 'tier': 'masturbation_guilt',
                 'cue': '余韵心虚走音：刻意稳住平日端庄声线却气息发虚、语速略显躲闪，句尾暗藏一丝心虚微哑（绝对忠于原词并尊重停手）',
@@ -946,13 +965,6 @@ def build_heroine_hidden_voice_tiers(
                 'cue': '打断余燥停顿：强装镇定回神却在句间显出半截微滞停顿，尾音残留悬而未落的隐秘燥意（绝对忠于原词并尊重停手）',
             }
             continue
-        cm_v = mind_map.get(h) if isinstance(mind_map.get(h), dict) else {}
-        ms_v = ms_map.get(h) if isinstance(ms_map.get(h), dict) else {}
-        try:
-            res_v = int(cm_v.get('resentment') or 0)
-            dep_v = int(row.get('堕落', 0) or 0)
-        except (TypeError, ValueError):
-            res_v, dep_v = 0, 0
         if res_v >= 30:
             if res_v < 55 and dep_v >= 45:
                 out[h] = {
@@ -1375,12 +1387,17 @@ def build_voice_director_prompt(
             if not isinstance(_slot, dict) or not _slot.get('cue'):
                 continue
             _t_name = str(_slot.get('tier') or '')
-            # Suppress direct tone contradictions on the same speaker
+            # Suppress direct tone contradictions & duplicate slot crowding on the same speaker
             _vig_t = str(((vigilance_tiers or {}).get(h) or {}).get('tier') or '') if isinstance(vigilance_tiers, dict) else ''
             _cp_t = str(((creampie_tiers or {}).get(h) or {}).get('tier') or '') if isinstance(creampie_tiers, dict) else ''
+            _hid_t = str(((hidden_tiers or {}).get(h) or {}).get('tier') or '') if isinstance(hidden_tiers, dict) else ''
             if _key == 'cycle_cues' and _t_name == 'warm_rest_soft' and _vig_t in ('exposed_cornered', 'covert_hush'):
                 continue
             if _key == 'depravity_cues' and _cp_t == 'fluid_public':
+                continue
+            if _key == 'item_wardrobe_cues' and _t_name == 'tipsy_soft' and _hid_t == 'resentful_cold':
+                continue
+            if _key == 'hidden_state_cues' and _t_name == 'adrenaline_flush' and _vig_t == 'checkin_double_mask':
                 continue
             _bucket[h] = str(_slot.get('cue') or '')
             _per_hero_count[h] += 1

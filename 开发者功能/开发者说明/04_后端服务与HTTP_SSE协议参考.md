@@ -151,7 +151,7 @@
 | 23d | `POST` | `/api/story/concierge/service` | Client | `{request_id, base_revision, save_epoch, service_id, target?, item_id?, expected_price?}` | 确定性 0 体力 2PC WAL 黑卡私享调度（积分销路，享商嗅+魅力折上折、每项每日限 1 次）：`clear_room`（清场 3 回合）、`trace_cleanup`（同场可见痕善后整装）、`secret_parcel`（暗递衣橱衣饰进 Zone 2），广播 SSE `committed` |
 | 24 | `POST` | `/api/story/intel/acquire` | Client | `request_id, base_revision, save_epoch, intel_id` | 核验当面确认的材料、目录条件及持有和消耗状态。 |
 | 25 | `POST` | `/api/story/intel/leverage` | Client | `request_id, base_revision, save_epoch, action, intel_id` | `arm` 绑定可用情报，`disarm` 解除绑定。 |
-| 25a | `POST` | `/api/story/intel/pr-suppress` | Client | `{request_id, base_revision, save_epoch}` | 确定性 0 体力「资本公关 · 压制风声」（`商业嗅觉 >= 60`，`biz_mastery` 降为 `45`，每日 1 次）：压降全员警惕 `-10 / -18 / -28`，满 `100` 阶可破除一次目击锁死（`发现 3→2`），广播 SSE `committed` |
+| 25a | `POST` | `/api/story/intel/pr-suppress` | Client | `{request_id, base_revision, save_epoch}` | 确定性 0 体力「资本公关 · 压制风声」（`商业嗅觉 >= 60`，`biz_mastery` 降为 `45`，每日 1 次）：压降未目击全员警惕 `-10 / -18 / -28`（目击锁死目标严守底线 `50` 且 `pr_suppress_breaks_lock = False` 不破锁），广播 SSE `committed` |
 | 25b | `POST` | `/api/story/intel/leverage-refill` | Client | `{request_id, base_revision, save_epoch}` | 确定性 0 体力「再生商战暗牌」（一次性情报耗尽且无持有/无护盾，`商业嗅觉 >= 60`/`45`，每日 1 次）：直接重开 `3` 次（`biz_mastery` `4` 次）商业杠杆护盾，广播 SSE `committed` |
 | 26 | `GET` | `/api/story/bridge-info` | 同源 | — | 读取或懒生成 `.round-runtime/story/bridge-key.json` 返回 `{token}`（Worker 侧缓存复用） |
 | 27 | `GET` | `/api/story/diagnostics` | 同源 | `?request_id=<id>&limit=<1..20>` | 读取 `日志/story_diagnostics.jsonl` 返回近期异常记录与可直接粘贴的 Markdown 诊断文本 `copy_text`（同步持久化至自动滚动的 `日志/story_diagnostics.log`） |

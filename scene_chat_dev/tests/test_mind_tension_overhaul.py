@@ -455,8 +455,8 @@ console.log(JSON.stringify(out));
         """P2: 世界变故库.json has 190 beats (137 erotic_accident), all 6 new mind beats valid, no K01 leak, and new gates fire."""
         wb = json.loads((ROOT / 'txt文件' / '世界变故库.json').read_text(encoding='utf-8'))
         beats = wb['beats']
-        self.assertEqual(len(beats), 192)
-        self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 139)
+        self.assertEqual(len(beats), 199)
+        self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 146)
         chans = set(wb['channels'].keys())
         new_ids = {
             'BEAT-T2-EROTIC-SHEN-DISSONANCE-CUFF',

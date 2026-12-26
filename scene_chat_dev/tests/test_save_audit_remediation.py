@@ -83,19 +83,22 @@ class SaveAuditRemediationTests(unittest.TestCase):
             {('暗纹超薄黑丝礼盒', 2), ('法式真丝蕾丝无痕底裤', 1)},
         )
 
-        # Mirror check in story_compiler Zone 2 view collector: equipped wardrobe auras are emitted
-        # as kind='wardrobe_aura' and are not folded by the legacy delivered/carried aura branches;
-        # the superseded panties must never leak through the delivered_items fallback either.
+        # Mirror check in story_compiler Zone 2 view collector: equipped wardrobe auras are now
+        # wired into Stage 1/2 auras with exact per-slot mutual exclusion; the superseded panties
+        # must never leak through either wardrobe_aura or the delivered_items fallback.
         v_levels, v_cues, v_per_char = sc._collect_view_passive_auras(
             {'world': {'delivered_items': state['items']['delivered'], 'location': '公司', 'intimate': state['intimate']}},
             ['沈知韫'],
             location='公司',
         )
-        self.assertIsNone(v_levels.get('沈知韫'))
-        self.assertEqual(v_cues, [])
-        self.assertEqual(v_per_char, {})
-        self.assertFalse(any('暗纹温香蕾丝底裤' in c for c in v_cues))
-        self.assertFalse(any('法式真丝蕾丝无痕底裤' in c for c in v_cues))
+        self.assertEqual(v_levels.get('沈知韫'), 2)
+        self.assertTrue(any('法式真丝蕾丝无痕底裤' in c for c in v_cues))
+        self.assertTrue(any('暗纹超薄黑丝礼盒' in c for c in v_cues))
+        self.assertFalse(any('暗纹温香蕾丝底裤' in c for c in v_cues), f'Superseded panties aura leaked: {v_cues}')
+        self.assertEqual(
+            set(v_per_char.get('沈知韫') or ()),
+            {'法式真丝蕾丝无痕底裤(穿戴L1)', '暗纹超薄黑丝礼盒(穿戴L2)'},
+        )
 
     def test_02_keepsake_owner_aware_default_and_display_dedup(self):
         """taken_intimate defaults to owner_aware=True; stolen stays False; display name avoids duplicate owner prefix."""
