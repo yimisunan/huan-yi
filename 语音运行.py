@@ -1796,6 +1796,9 @@ def _build_fish_payload(text, voice_id, cfg=None, tts_model=None, *, expressive_
         "volume": fish_cfg["volume"],
         "normalize_loudness": fish_cfg["normalize_loudness"]
     }
+    if model in _FREE_FISH_MODELS:
+        # Fish 免费模型不接受自定义语速，携带 prosody.speed 会直接 400
+        payload["prosody"].pop("speed", None)
     return payload
 
 

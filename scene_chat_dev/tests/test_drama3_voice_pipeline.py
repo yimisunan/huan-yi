@@ -93,7 +93,7 @@ class TestDrama3VoicePipeline(unittest.TestCase):
             self.assertEqual(model, 's3-pro-free')
             self.assertEqual(payload['temperature'], 0.84)
             self.assertEqual(payload['top_p'], 0.87)
-            self.assertEqual(payload['prosody']['speed'], 0.99)
+            self.assertNotIn('speed', payload['prosody'])  # Fish 免费模型拒绝 prosody.speed
             self.assertEqual(payload.get('features'), ['quality-guard'])
             self.assertIn('chunk_length', payload)
 
