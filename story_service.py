@@ -241,9 +241,20 @@ class StoryService:
             return {'expressive_boost': 0.04}
         return {}
 
-    def _trigger_tts_prewarm(self, messages, *, dedup_prefix='', stage='streaming', voice_director_pending=False):
+    def _trigger_tts_prewarm(
+        self,
+        messages,
+        *,
+        dedup_prefix='',
+        stage='streaming',
+        voice_director_pending=False,
+        start_index=0,
+    ):
         fn = self._tts_prewarmer
         if not callable(fn) or not messages:
+            return
+        start = max(0, int(start_index or 0))
+        if start >= len(messages):
             return
         voice_cfg = {}
         voice_cfg_path = self.root / 'voice_config.json'
@@ -264,7 +275,11 @@ class StoryService:
             for rname in ('沈知韫', '苏婉青', '徐念薇', '旁白', '动作', '徐志北')
         )
         is_paid_tier = (voice_tier not in ('', 'free')) or has_paid_role_model
-        if is_paid_tier:
+        if stage == 'playback':
+            if not ir.load_story_prefs(self.root).get('voice_playback_enabled', True):
+                return
+            max_candidates = 2 if is_paid_tier else 3
+        elif is_paid_tier:
             # Paid TTS safeguard (free tier stays 100% untouched):
             # 1) Never burn paid credits while client voice playback is muted;
             # 2) Wait until Stage 1 finishes ('settling') so retried/partial streaming drafts never bill;
@@ -302,7 +317,10 @@ class StoryService:
             state_bundle = None
 
         candidates = []
-        for idx, m in enumerate(messages):
+        is_windowed = (stage == 'playback' or start > 0)
+        window_voiced = 0
+        for idx in range(start, len(messages)):
+            m = messages[idx]
             if not isinstance(m, dict):
                 continue
             kind = m.get('kind')
@@ -343,6 +361,8 @@ class StoryService:
                 continue
             if _is_explicit_empty_slot(voice_who):
                 continue
+            if is_windowed:
+                window_voiced += 1
             prosody = self._compute_prewarm_prosody(text, voice_who, state_bundle) if kind == 'dialogue' else {}
             is_heroine_dialogue = kind == 'dialogue' and voice_who in ('沈知韫', '苏婉青', '徐念薇')
             ctx_hint = self._find_adjacent_action_hint(messages, idx, speaker) if is_heroine_dialogue else ''
@@ -351,13 +371,17 @@ class StoryService:
             sig = f'{dedup_prefix}:{voice_cfg_rev}:{voice_who}:{p_sig}:{txt_hash}'
             line_sig = f'line:{dedup_prefix}:{voice_cfg_rev}:{voice_who}:{txt_hash}' if dedup_prefix else ''
             with self._stream_lock:
-                if sig in self._prewarmed_keys or (line_sig and line_sig in self._prewarmed_keys):
-                    continue
-                if len(self._prewarmed_keys) > 256:
-                    self._prewarmed_keys.clear()
-                self._prewarmed_keys.add(sig)
-                if line_sig:
-                    self._prewarmed_keys.add(line_sig)
+                already_prewarmed = sig in self._prewarmed_keys or (line_sig and line_sig in self._prewarmed_keys)
+                if not already_prewarmed:
+                    if len(self._prewarmed_keys) > 256:
+                        self._prewarmed_keys.clear()
+                    self._prewarmed_keys.add(sig)
+                    if line_sig:
+                        self._prewarmed_keys.add(line_sig)
+            if already_prewarmed:
+                if is_windowed and window_voiced >= max_candidates:
+                    break
+                continue
             item = {'speaker': voice_who, 'text': text}
             if voice_script:
                 item['voice_script'] = voice_script
@@ -368,7 +392,7 @@ class StoryService:
             if prosody:
                 item.update(prosody)
             candidates.append(item)
-            if len(candidates) >= max_candidates:
+            if (is_windowed and window_voiced >= max_candidates) or len(candidates) >= max_candidates:
                 break
         if candidates:
             try:
@@ -2611,6 +2635,8 @@ class StoryService:
             raise rr.RoundError('演播追平标记须为布尔值')
         if 'compact' in body and type(body['compact']) is not bool:
             raise rr.RoundError('演播精简标记须为布尔值')
+        prewarm_args = None
+        compact_result = None
         with self.store._locked():
             cur_epoch = self._save_epoch()
             if body['save_epoch'] != cur_epoch:
@@ -2630,11 +2656,20 @@ class StoryService:
                     )
                 except ValueError as exc:
                     raise rr.ConflictError(str(exc)) from exc
+                if not progress.get('completed'):
+                    beat_msgs = list(upd_beat.get('messages') or [])
+                    beat_rev = int(progress.get('revealed') or 0)
+                    if beat_rev < len(beat_msgs):
+                        prewarm_args = (
+                            beat_msgs,
+                            str(upd_beat.get('request_id') or upd_beat.get('id') or ''),
+                            beat_rev,
+                        )
                 if compact:
                     state = self._read()
                     self._expire(state)
                     public_seg = scluster.public_beat_segment(upd_beat, is_current=True)
-                    return {
+                    compact_result = {
                         'compact': True,
                         'playback': progress,
                         'history': [public_seg],
@@ -2645,27 +2680,46 @@ class StoryService:
                         'state_version': self.store._ledger()['sequence'],
                         **self._status(state),
                     }
-                return self.interaction_snapshot()
-            row = ir.segment(self.root, files)
-            if not row or row['id'] != body['segment_id']:
-                raise rr.ConflictError('本段已更新，旧演播进度无效')
-            progress = ir.update_playback(self.store, row, body['revealed'], body['completed'], allow_catchup=catchup)
-            if compact:
-                state = self._read()
-                self._expire(state)
-                public_seg = self._public_segment(row, row, progress)
-                world = ir.view(self.store, files) if progress['completed'] else None
-                settlement = row.get('settlement') if progress['completed'] else None
-                return {
-                    'compact': True,
-                    'playback': progress,
-                    'history': [public_seg],
-                    'world': world,
-                    'settlement': settlement,
-                    'revision': rr._revision(files),
-                    'state_version': self.store._ledger()['sequence'],
-                    **self._status(state),
-                }
+            else:
+                row = ir.segment(self.root, files)
+                if not row or row['id'] != body['segment_id']:
+                    raise rr.ConflictError('本段已更新，旧演播进度无效')
+                progress = ir.update_playback(self.store, row, body['revealed'], body['completed'], allow_catchup=catchup)
+                if not progress.get('completed'):
+                    row_msgs = list(row.get('messages') or [])
+                    row_rev = int(progress.get('revealed') or 0)
+                    if row_rev < len(row_msgs):
+                        prewarm_args = (
+                            row_msgs,
+                            str(row.get('id') or ''),
+                            row_rev,
+                        )
+                if compact:
+                    state = self._read()
+                    self._expire(state)
+                    public_seg = self._public_segment(row, row, progress)
+                    world = ir.view(self.store, files) if progress['completed'] else None
+                    settlement = row.get('settlement') if progress['completed'] else None
+                    compact_result = {
+                        'compact': True,
+                        'playback': progress,
+                        'history': [public_seg],
+                        'world': world,
+                        'settlement': settlement,
+                        'revision': rr._revision(files),
+                        'state_version': self.store._ledger()['sequence'],
+                        **self._status(state),
+                    }
+        if prewarm_args is not None:
+            pw_msgs, pw_prefix, pw_start = prewarm_args
+            self._trigger_tts_prewarm(
+                pw_msgs,
+                dedup_prefix=pw_prefix,
+                stage='playback',
+                start_index=pw_start,
+            )
+        if compact_result is not None:
+            return compact_result
         return self.interaction_snapshot()
 
     def shop_view(self):
@@ -4465,6 +4519,8 @@ class StoryService:
             summary = scluster.cluster_summary(new_cl)
             pub = {'task': self._public(job), 'cluster': summary, 'beat': scluster.public_beat_segment(beat, is_current=True)}
         self._clear_preview(key)
+        if not interrupted_flag and messages:
+            self._trigger_tts_prewarm(messages[:5], dedup_prefix=key, stage='committed')
         self.hub.publish('cluster_updated', {'cluster': summary, 'beat_id': beat['id'], 'request_id': key})
         self.hub.publish('committed', {'request_id': key, 'status': 'committed', 'cluster_buffered': True, 'beat_id': beat['id']})
         if isinstance(chained_req, dict):

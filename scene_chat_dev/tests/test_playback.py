@@ -168,4 +168,56 @@ class PlaybackChecks(unittest.TestCase):
   self.assertTrue(done['playback']['completed'])
   self.assertNotIn('trailing_npc_thought_count',done['history'][0])
 
+ def test_playback_progress_rolls_tts_prewarm_window_with_context_and_mute_guard(self):
+  batches=[]
+  self.service=StoryService(self.root,tts_prewarmer=lambda items:batches.append(list(items)))
+  long_msgs=[
+   {'kind':'narration','speaker':'','text':'第一句客厅灯光偏暗。'},
+   {'kind':'dialogue','speaker':'沈知韫','text':'第二句先看看这份材料。'},
+   {'kind':'narration','speaker':'','text':'第三句窗外风声渐起。'},
+   {'kind':'action','speaker':'沈知韫','text':'她轻敲桌面，目光停在你脸上。'},
+   {'kind':'dialogue','speaker':'沈知韫','text':'第五句别急着回答。'},
+   {'kind':'narration','speaker':'','text':'第六句室内陷入短暂沉默。'},
+  ]
+  req=self.request('seg-roll-prewarm');req['messages']=copy.deepcopy(long_msgs)
+  self.store.submit(req)
+  (self.root/'voice_config.json').write_text(json.dumps({
+   '__settings__':{'voice_tier':'free','action_voice_mode':'separate','action_voice_scope':'all'},
+   '旁白':{'voice':'fish:narr-id','tts_model':'s3-pro-free'},
+   '动作':{'voice':'fish:act-id','tts_model':'s3-pro-free'},
+   '沈知韫':{'voice':'fish:shen-id','tts_model':'s3-pro-free'},
+  },ensure_ascii=False),encoding='utf-8')
+  ir.save_story_prefs(self.root,{'voice_playback_enabled':True})
+
+  # Initial commit prewarms first 3 lines (0, 1, 2)
+  self.service._trigger_tts_prewarm(long_msgs[:5],dedup_prefix='seg-roll-prewarm',stage='committed')
+  self.assertEqual(len(batches),1)
+  self.assertEqual([x['text'] for x in batches[0]],[m['text'] for m in long_msgs[:3]])
+
+  # Step to revealed=1: still hides unrevealed messages from client, rolls prewarm to line index 3 only
+  batches.clear()
+  step1=self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-roll-prewarm','revealed':1,'completed':False,'compact':True})
+  self.assertEqual(len(step1['history'][0]['messages']),1)
+  self.assertEqual(len(batches),1)
+  self.assertEqual([x['text'] for x in batches[0]],[long_msgs[3]['text']])
+
+  # Step to revealed=2: rolls prewarm to line index 4 and preserves adjacent action context_hint from index 3
+  batches.clear()
+  self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-roll-prewarm','revealed':2,'completed':False,'compact':True})
+  self.assertEqual(len(batches),1)
+  self.assertEqual(batches[0][0]['text'],long_msgs[4]['text'])
+  self.assertIn('轻敲桌面',batches[0][0].get('context_hint',''))
+
+  # Muted voice disables playback rolling prewarm cleanly
+  batches.clear()
+  ir.save_story_prefs(self.root,{'voice_playback_enabled':False})
+  self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-roll-prewarm','revealed':3,'completed':False,'compact':True})
+  self.assertEqual(batches,[])
+
+  # Re-enable voice: advancing to revealed=4 catches up remaining line index 5
+  ir.save_story_prefs(self.root,{'voice_playback_enabled':True})
+  self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-roll-prewarm','revealed':4,'completed':False,'compact':True})
+  self.assertEqual(len(batches),1)
+  self.assertEqual([x['text'] for x in batches[0]],[long_msgs[5]['text']])
+
 if __name__=='__main__':unittest.main(verbosity=2)
