@@ -254,6 +254,7 @@
   let activeShopShelf = 'abyss', activeShopCat = 'all', activeShopFilter = 'all', activeSystemSubTab = 'display', activeActionTab = 'move';
   let settlementFolded = true, settlementDismissedId = '', deckCollapsed = false, customComposerExpanded = false, lastUiMode = '';
   let activeStream = null, speakingMessageId = '', lastVectorLocation = '';
+  let liveTtsFetching = false, deferredPrefetchJob = null, liveSlowStatusTimer = null;
   let streamPreview = null, earlyStreamPreview = null, handoffPreview = null, sse = null, sseOpen = false, sseRetryTimer = null;
   let stagedRevealReqId = '', stagedPrewarmingReqId = '', stagedPrewarmToken = 0;
   let pendingDeferredAudioKey = '', clusterIdleTimer = null, clusterSealBusy = false;
@@ -10601,7 +10602,28 @@
     }
   }
 
+  function clearLiveSlowStatusTimer() {
+    if (liveSlowStatusTimer !== null) {
+      clearTimeout(liveSlowStatusTimer);
+      liveSlowStatusTimer = null;
+    }
+  }
+
+  function markLiveTtsSettled(serial, flushPrefetch = true) {
+    if (serial !== audioSerial) return;
+    liveTtsFetching = false;
+    clearLiveSlowStatusTimer();
+    const pending = deferredPrefetchJob;
+    if (pending && pending.serial === serial) {
+      deferredPrefetchJob = null;
+      if (flushPrefetch && cache.voice && gesture && !document.hidden) {
+        schedulePrefetch(pending.m, pending.id, pending.opts);
+      }
+    }
+  }
+
   function cancelPrefetch() {
+    deferredPrefetchJob = null;
     if (prefetchTimer !== null) {
       clearTimeout(prefetchTimer);
       prefetchTimer = null;
@@ -10837,6 +10859,8 @@
 
   function stopVoice() {
     audioSerial++;
+    liveTtsFetching = false;
+    clearLiveSlowStatusTimer();
     isSpeaking = false;
     speakingMessageId = '';
     thoughtPopoverPlaying = false;
@@ -11150,10 +11174,19 @@
     cancelPrefetch();
     if (!m || !id || !cache.voice || !gesture || document.hidden) return;
     const serial = audioSerial;
+    // 当前句仍在等待上游音频时暂缓前端预取，待当前句下载完成后立刻补发，避免争抢上游队列
+    if (liveTtsFetching) {
+      deferredPrefetchJob = { m, id, opts, serial };
+      return;
+    }
     const delayMs = Number.isFinite(Number(opts?.delayMs)) ? Math.max(0, Number(opts.delayMs)) : 80;
     prefetchTimer = setTimeout(async () => {
       prefetchTimer = null;
       if (serial !== audioSerial || !cache.voice || !gesture || document.hidden) return;
+      if (liveTtsFetching) {
+        deferredPrefetchJob = { m, id, opts, serial };
+        return;
+      }
       try {
         const config = await loadVoiceConfig();
         if (serial !== audioSerial || !cache.voice || document.hidden) return;
@@ -11177,7 +11210,7 @@
         if (effPolished) extra.skip_auto_cue = true;
         const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
         const payload = VoiceClient.buildPayload(effScript || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
-        const blob = await VoiceClient.requestAudio(payload, { channel: 'prefetch', maxBytes: 16 * 1024 * 1024, kind: m.kind || '' });
+        const blob = await VoiceClient.requestAudio(payload, { channel: 'prefetch', isPrefetch: true, maxBytes: 16 * 1024 * 1024, kind: m.kind || '' });
         if (!cache.voice || document.hidden) return;
         storeAudioBlob(cacheKey, blob);
       } catch (_) {}
@@ -11208,10 +11241,9 @@
       if (!cache.voice || document.hidden) return;
       const ready = voiced.filter(v => v.isEdge || fishOk);
       if (!ready.length) return;
-      // 手势已解锁时：第 1 句直接走 schedulePrefetch 同步暖服务端与浏览器 Blob 缓存，避免同句双重 HTTP 往返；其余送后端队列预热
-      const batchTargets = gesture ? ready.slice(1) : ready;
-      if (batchTargets.length && typeof VoiceClient.prefetchBatch === 'function') {
-        void VoiceClient.prefetchBatch(batchTargets.map(v => {
+      // 全部候选句按序入后端低优先级队列（严格先合成下一句，且实时播放中自动礼让）；下一句待当前句落网后再同步进浏览器 Blob 缓存
+      if (typeof VoiceClient.prefetchBatch === 'function') {
+        void VoiceClient.prefetchBatch(ready.map(v => {
           const { script: effScript, polished: effPolished } = resolveEffectiveVoiceScript(v.m, config);
           const extra = {};
           if (!effPolished && v.m.context_hint) extra.context_hint = v.m.context_hint;
@@ -11296,8 +11328,16 @@
       return;
     }
     const serial = audioSerial;
+    liveTtsFetching = true;
+    clearLiveSlowStatusTimer();
     audioRetryable = false;
     audioStatus = isRetake ? '重演语音中…' : (m.kind === 'thought' ? '心声合成中…' : '合成语音中…');
+    liveSlowStatusTimer = setTimeout(() => {
+      liveSlowStatusTimer = null;
+      if (serial !== audioSerial || isSpeaking || !liveTtsFetching) return;
+      audioStatus = isRetake ? '重演排队合成中…' : '排队合成中，请稍候…';
+      controls();
+    }, 5500);
     controls();
     const audioEl = $('audio');
     const bindEnded = () => {
@@ -11329,6 +11369,7 @@
       const armStallWatchdog = () => {
         clearAudioWatchdog();
         const startPos = audioEl.currentTime || 0;
+        const stallMs = activeStream ? 26000 : 10000;
         audioWatchdogTimer = setTimeout(() => {
           audioWatchdogTimer = null;
           if (serial !== audioSerial || !isSpeaking || audioEl.paused || audioEl.ended) return;
@@ -11340,10 +11381,10 @@
             mode: activeStream ? 'stream' : 'buffered',
             error_code: 'playback_stall',
             stage: 'playback_stall',
-            detail: 'audio element stalled >8s at ' + startPos.toFixed(2) + 's'
+            detail: 'audio element stalled >' + Math.round(stallMs / 1000) + 's at ' + startPos.toFixed(2) + 's'
           });
           cleanupAudioState('播放缓冲停滞，点此重试', true, true);
-        }, 8000);
+        }, stallMs);
       };
       audioEl.onended = () => cleanupAudioState('已播完', false, false);
       audioEl.onerror = () => {
@@ -11376,6 +11417,7 @@
       audioEl.onwaiting = () => { if (serial === audioSerial && isSpeaking) armStallWatchdog(); };
       audioEl.ontimeupdate = () => { clearAudioWatchdog(); };
     };
+    let liveFetchFailed = false;
     try {
       const config = await loadVoiceConfig();
       if (serial !== audioSerial || !cache.voice || document.hidden) {
@@ -11467,6 +11509,7 @@
       };
       const cachedUrl = isRetake ? null : audioCache.get(cacheKey);
       if (cachedUrl && urls.has(cachedUrl)) {
+        markLiveTtsSettled(serial, true);
         VoiceClient.recordDiag({
           channel: 'live',
           speaker: who,
@@ -11522,6 +11565,7 @@
             kind: m.kind || '',
             onReady: () => {
               if (serial !== audioSerial || audioEl.ended) return;
+              clearLiveSlowStatusTimer();
               streamStarted = true;
               isSpeaking = true;
               speakingMessageId = id;
@@ -11599,6 +11643,7 @@
         }
       }
     } catch (e) {
+      liveFetchFailed = true;
       if (serial === audioSerial) {
         isSpeaking = false;
         speakingMessageId = '';
@@ -11618,6 +11663,8 @@
           audioRetryable = fmtErr.retryable;
         }
       }
+    } finally {
+      markLiveTtsSettled(serial, !liveFetchFailed);
     }
     controls();
   }

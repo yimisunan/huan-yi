@@ -560,6 +560,87 @@ async function run() {
     assert.doesNotMatch(streamOkCtx.VoiceClient.getDiagnostics(1)[0].detail, /sk-secret-abcdef123456/);
     assert.match(streamOkCtx.VoiceClient.getDiagnostics(1)[0].detail, /\[REDACTED\]/);
 
+    // Timeout calibration, buffered no-premature-TTFB, isPrefetch passthrough, post-fetch MSE open timer & 26-byte ID3 header guard
+    assert.ok(client.TTS_TTFB_TIMEOUT_MS >= 40000, 'TTS_TTFB_TIMEOUT_MS must tolerate Fish free-tier queue latency');
+    assert.ok(client.TTS_CHUNK_IDLE_TIMEOUT_MS >= 25000, 'TTS_CHUNK_IDLE_TIMEOUT_MS must tolerate inter-chunk pauses');
+    const seenPrefetchBodies = [];
+    const bufDelayCtx = makeContext((url, opts = {}) => {
+        if (opts.body) seenPrefetchBodies.push(JSON.parse(opts.body));
+        return new Promise((resolve, reject) => {
+            const t = setTimeout(() => resolve(response('AUDIO-OK', 200, 'audio/mpeg')), 45);
+            opts.signal.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('aborted', 'AbortError')); }, { once: true });
+        });
+    });
+    const bufOk = await bufDelayCtx.client.requestAudio({ text: '缓冲不早退' }, { channel: 'buf1', timeoutMs: 300, isPrefetch: true });
+    assert.equal(bufOk.size, 8, 'Buffered requestAudio without explicit ttfbTimeoutMs should wait up to timeoutMs');
+    assert.equal(seenPrefetchBodies[0].prefetch, true, 'isPrefetch:true must forward prefetch:true to backend');
+    const bufShortTtfb = await bufDelayCtx.client.requestAudio({ text: '落幕短超时' }, { channel: 'buf2', timeoutMs: 300, ttfbTimeoutMs: 15 }).catch(e => e);
+    assert.equal(bufShortTtfb.name, 'TimeoutError');
+    assert.equal(bufShortTtfb.timeoutStage, 'ttfb');
+
+    // MSE onReady waits for playable audio (>=256 bytes) instead of firing on a 26-byte ID3 header alone
+    const id3ChunkEvents = [];
+    const secondChunkGate = deferred();
+    let id3ReadyCount = 0;
+    const id3Ctx = vm.createContext({
+        console, setTimeout, clearTimeout, AbortController, DOMException, Blob, Uint8Array,
+        MediaSource: class extends MockMediaSource {
+            constructor() {
+                super();
+                this.readyState = 'closed';
+                this.listeners = {};
+                setTimeout(() => {
+                    this.readyState = 'open';
+                    (this.listeners.sourceopen || []).forEach(f => f());
+                }, 25);
+            }
+        },
+        URL: { createObjectURL: () => 'blob:stream-id3', revokeObjectURL: () => {} },
+        fetch: async () => {
+            await new Promise(r => setTimeout(r, 40));
+            return {
+                ok: true, status: 200,
+                headers: { get: k => (String(k).toLowerCase() === 'content-type' ? 'audio/mpeg' : '') },
+                body: {
+                    getReader() {
+                        let step = 0;
+                        return {
+                            async read() {
+                                if (step === 0) {
+                                    step = 1;
+                                    id3ChunkEvents.push('id3_sent');
+                                    return { done: false, value: new Uint8Array(26) };
+                                }
+                                if (step === 1) {
+                                    step = 2;
+                                    await secondChunkGate.promise;
+                                    id3ChunkEvents.push('frame_sent');
+                                    return { done: false, value: new Uint8Array(512) };
+                                }
+                                return { done: true, value: undefined };
+                            },
+                            cancel: async () => {},
+                            releaseLock() {}
+                        };
+                    }
+                }
+            };
+        },
+        globalThis: null,
+    });
+    id3Ctx.globalThis = id3Ctx;
+    vm.runInContext(clientSource, id3Ctx);
+    const sId3 = await id3Ctx.VoiceClient.requestStream({ text: 'ID3帧保护', speaker: '沈知韫' }, {
+        channel: 'live',
+        onReady: () => { id3ReadyCount += 1; }
+    });
+    await new Promise(r => setTimeout(r, 80));
+    assert.equal(id3ReadyCount, 0, '26-byte ID3 header alone must not trigger onReady prematurely');
+    secondChunkGate.resolve();
+    await sId3.done;
+    assert.equal(id3ReadyCount, 1, 'Playable audio chunk (>=256B) must trigger onReady once');
+    sId3.dispose();
+
     // Verify story_client per-line deferral (prevents paid double-billing on settling+voice_director_pending while letting free narration play immediately) & free gain helper
     const deferCtx = vm.createContext({
         VOICED_SPEAKERS: new Set(['沈知韫', '苏婉青', '徐念薇']),

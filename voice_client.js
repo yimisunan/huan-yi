@@ -1,10 +1,10 @@
 (function (global) {
     'use strict';
     const TTS_TIMEOUT_MS = 65000;
-    const TTS_TTFB_TIMEOUT_MS = 15000;
-    const TTS_DRAMA_TTFB_TIMEOUT_MS = 20000;
-    const TTS_CHUNK_IDLE_TIMEOUT_MS = 12000;
-    const MSE_OPEN_TIMEOUT_MS = 3000;
+    const TTS_TTFB_TIMEOUT_MS = 45000;
+    const TTS_DRAMA_TTFB_TIMEOUT_MS = 52000;
+    const TTS_CHUNK_IDLE_TIMEOUT_MS = 30000;
+    const MSE_OPEN_TIMEOUT_MS = 4000;
     const MAX_DIAG_ENTRIES = 48;
     const FREE_DEFAULT_ROLES = new Set(['旁白', '动作', '徐志北', '徐志北·心声']);
     const fishDefaults = Object.freeze({
@@ -277,20 +277,24 @@
         ttfbTimeoutMs = 0,
         maxBytes = Infinity,
         cacheOnly = false,
+        isPrefetch = false,
         kind = ''
     } = {}) {
         cancel(channel);
         const started = Date.now();
-        const reqBody = cacheOnly ? { ...payload, cache_only: true } : payload;
+        const reqBody = (cacheOnly || isPrefetch)
+            ? { ...payload, ...(cacheOnly ? { cache_only: true } : {}), ...(isPrefetch ? { prefetch: true } : {}) }
+            : payload;
         const job = { controller: new AbortController(), timedOut: false, timeoutStage: '' };
         channels.set(channel, job);
         const effTotal = Math.max(1, Number(timeoutMs) || TTS_TIMEOUT_MS);
-        const effTtfb = Math.min(effTotal, Number(ttfbTimeoutMs) > 0 ? Number(ttfbTimeoutMs) : defaultTtfbFor(payload));
-        let ttfbTimer = setTimeout(() => {
+        // 缓冲接口在整句合成完前不会发送响应头，仅当调用方显式指定 ttfbTimeoutMs（如落幕预暖）时启用首包短超时
+        const effTtfb = Number(ttfbTimeoutMs) > 0 ? Math.min(effTotal, Number(ttfbTimeoutMs)) : 0;
+        let ttfbTimer = effTtfb > 0 ? setTimeout(() => {
             job.timedOut = true;
             job.timeoutStage = 'ttfb';
             job.controller.abort();
-        }, effTtfb);
+        }, effTtfb) : null;
         const totalTimer = setTimeout(() => {
             job.timedOut = true;
             job.timeoutStage = job.timeoutStage || 'total';
@@ -465,26 +469,49 @@
         };
         job.dispose = dispose;
 
-        const opened = new Promise((resolve, reject) => {
-            let openTimer = null;
-            const cleanOpen = () => {
-                if (openTimer) { clearTimeout(openTimer); openTimer = null; }
-            };
-            const onOpen = () => { cleanOpen(); resolve(); };
-            const onAbort = () => { cleanOpen(); reject(new DOMException('已取消', 'AbortError')); };
-            media.addEventListener('sourceopen', onOpen, { once: true });
-            controller.signal.addEventListener('abort', onAbort, { once: true });
-            const openMs = Math.min(MSE_OPEN_TIMEOUT_MS, effTotal);
-            openTimer = setTimeout(() => {
-                openTimer = null;
-                if (media.readyState !== 'open') {
-                    const e = new Error('音频媒体源打开超时。');
-                    e.code = 'mse_open_timeout';
-                    reject(e);
+        let mediaOpened = (media.readyState === 'open');
+        let openWaitResolve = null;
+        const onSourceOpen = () => {
+            mediaOpened = true;
+            if (openWaitResolve) {
+                const fn = openWaitResolve;
+                openWaitResolve = null;
+                fn();
+            }
+        };
+        media.addEventListener('sourceopen', onSourceOpen, { once: true });
+        // 仅在收到上游 HTTP 响应头后再启动 MSE 打开超时，避免上游排队耗时误判为 mse_open_timeout
+        const waitMediaOpen = () => {
+            if (mediaOpened || media.readyState === 'open') return Promise.resolve();
+            return new Promise((resolve, reject) => {
+                if (disposed || controller.signal.aborted) {
+                    reject(new DOMException('已取消', 'AbortError'));
+                    return;
                 }
-            }, Math.max(50, openMs));
-        });
-        opened.catch(() => {});
+                let openTimer = null;
+                const cleanOpen = () => {
+                    openWaitResolve = null;
+                    if (openTimer) { clearTimeout(openTimer); openTimer = null; }
+                    controller.signal.removeEventListener('abort', onAbort);
+                };
+                const onAbort = () => { cleanOpen(); reject(new DOMException('已取消', 'AbortError')); };
+                openWaitResolve = () => { cleanOpen(); resolve(); };
+                controller.signal.addEventListener('abort', onAbort, { once: true });
+                const openMs = Math.min(MSE_OPEN_TIMEOUT_MS, effTotal);
+                openTimer = setTimeout(() => {
+                    openTimer = null;
+                    if (mediaOpened || media.readyState === 'open') {
+                        cleanOpen();
+                        resolve();
+                    } else {
+                        cleanOpen();
+                        const e = new Error('音频媒体源打开超时。');
+                        e.code = 'mse_open_timeout';
+                        reject(e);
+                    }
+                }, Math.max(50, openMs));
+            });
+        };
 
         const collectChunk = value => {
             if (collectAborted) return;
@@ -544,7 +571,7 @@
                 let pendingChunk = null;
                 try {
                     failStage = 'mse_open';
-                    await opened;
+                    await waitMediaOpen();
                     if (disposed || controller.signal.aborted || media.readyState !== 'open') {
                         throw new DOMException('已取消', 'AbortError');
                     }
@@ -609,10 +636,14 @@
                             mseFailed = true;
                             break;
                         }
-                        if (first) {
+                        if (first && totalBytes >= 256) {
                             first = false;
                             if (onReady) onReady({ meta: respMeta, ttfbMs });
                         }
+                    }
+                    if (first && totalBytes > 0 && !mseFailed) {
+                        first = false;
+                        if (onReady) onReady({ meta: respMeta, ttfbMs });
                     }
                 }
 

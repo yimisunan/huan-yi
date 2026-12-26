@@ -836,6 +836,98 @@ class VoiceServiceChecks(unittest.TestCase):
         self.assertIn('[REDACTED]', raw_dump)
         self.assertTrue(any(row.get('cache_hit') == 'inflight_stream' for row in diag_body['recent']))
 
+    def test_timeout_floors_live_priority_and_free_prefetch_serialization(self):
+        # 1. Backend upstream & stream timeouts comfortably cover real Fish free-tier latency
+        self.assertGreaterEqual(module.FISH_HTTP_TIMEOUT[1], 45)
+        self.assertGreaterEqual(module.TTS_STREAM_FIRST_TIMEOUT, 45)
+        self.assertGreaterEqual(module.TTS_STREAM_CHUNK_TIMEOUT, 30)
+
+        # 2. Live TTS holds priority: background /api/tts/prefetch waits (never dropped) & client prefetch=True yields 429
+        live_entered = threading.Event()
+        release_live = threading.Event()
+        prefetch_started_while_live = []
+        prefetch_done = threading.Event()
+
+        def fake_fish_live_priority(payload, tts_model, on_chunk=None, **_kwargs):
+            txt = payload['text']
+            if '实时句' in txt:
+                live_entered.set()
+                release_live.wait(3.0)
+                if on_chunk:
+                    on_chunk(b'LIVE-AUDIO')
+                return b'LIVE-AUDIO'
+            if not release_live.is_set():
+                prefetch_started_while_live.append(txt)
+            if on_chunk:
+                on_chunk(b'PF-AUDIO')
+            prefetch_done.set()
+            return b'PF-AUDIO'
+
+        live_result = {}
+        with patch.object(module, '_fish_audio', side_effect=fake_fish_live_priority):
+            def run_live():
+                c = module.app.test_client()
+                r = c.post('/api/tts', json={'text': '实时句优先测试。', 'speaker': '旁白'})
+                live_result['status'] = r.status_code
+                live_result['data'] = r.data
+
+            t_live = threading.Thread(target=run_live)
+            t_live.start()
+            self.assertTrue(live_entered.wait(2.0), 'Live TTS should enter upstream producer')
+
+            # Queue background prewarm while live is active: must wait, NOT run concurrently
+            r_pf = self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
+                'items': [{'text': '后台排队预热句。', 'speaker': '旁白'}]
+            })
+            self.assertEqual(r_pf.status_code, 202)
+            # Client prefetch=True for uncached item yields immediately with 429 prefetch_deferred
+            r_cli_pf = self.client.post('/api/tts', json={
+                'text': '前端预取礼让句。', 'speaker': '旁白', 'prefetch': True
+            })
+            self.assertEqual(r_cli_pf.status_code, 429)
+            self.assertEqual(r_cli_pf.get_json().get('error_code'), 'prefetch_deferred')
+            time.sleep(0.15)
+            self.assertEqual(prefetch_started_while_live, [], 'Background prewarm must NOT compete with active live TTS')
+
+            # Once live finishes, queued prewarm wakes automatically and completes
+            release_live.set()
+            t_live.join(timeout=3.0)
+            self.assertEqual(live_result.get('status'), 200)
+            self.assertTrue(prefetch_done.wait(3.0), 'Deferred prewarm job must resume automatically once live completes')
+
+        # 3. Free Fish background prewarm serializes strictly 1-at-a-time (prevents free-tier queue choking)
+        active_free = 0
+        max_concurrent_free = 0
+        free_done_count = 0
+        free_lock = threading.Lock()
+        all_free_done = threading.Event()
+
+        def fake_fish_free_serial(payload, tts_model, on_chunk=None, **_kwargs):
+            nonlocal active_free, max_concurrent_free, free_done_count
+            with free_lock:
+                active_free += 1
+                max_concurrent_free = max(max_concurrent_free, active_free)
+            time.sleep(0.12)
+            with free_lock:
+                active_free -= 1
+                free_done_count += 1
+                if free_done_count >= 2:
+                    all_free_done.set()
+            if on_chunk:
+                on_chunk(b'SERIAL-OK')
+            return b'SERIAL-OK'
+
+        with patch.object(module, '_fish_audio', side_effect=fake_fish_free_serial):
+            r_ser = self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
+                'items': [
+                    {'text': '免费串行预热一。', 'speaker': '旁白'},
+                    {'text': '免费串行预热二。', 'speaker': '动作'},
+                ]
+            })
+            self.assertEqual(r_ser.status_code, 202)
+            self.assertTrue(all_free_done.wait(3.0), 'Both serialized free prewarm jobs should complete')
+            self.assertEqual(max_concurrent_free, 1, 'Free Fish prewarm must run strictly 1-at-a-time')
+
 
 if __name__ == '__main__':
     protected = ['voice_config.json', 'data.json', '存档/全局记忆库.txt', 'injection_core.py']

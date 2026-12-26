@@ -27,10 +27,10 @@ PHONEME_MAP_FILE = os.path.join(BASE_DIR, 'txt文件', 'character_phoneme_map.js
 TTS_MAX_TEXT_LENGTH = 12000
 TEMP_AUDIO_MAX_AGE_SECONDS = 6 * 60 * 60
 FILE_WRITE_LOCK = threading.RLock()
-FISH_HTTP_TIMEOUT = (6, 22)
-TTS_WAIT_SECONDS = 60
-TTS_STREAM_FIRST_TIMEOUT = 25
-TTS_STREAM_CHUNK_TIMEOUT = 15
+FISH_HTTP_TIMEOUT = (10, 50)
+TTS_WAIT_SECONDS = 65
+TTS_STREAM_FIRST_TIMEOUT = 50
+TTS_STREAM_CHUNK_TIMEOUT = 35
 TTS_CACHE_MAX_BYTES = 32 * 1024 * 1024
 TTS_CACHE_MAX_ENTRIES = 64
 TTS_DISK_CACHE_DIR = os.path.join(BASE_DIR, '.cache', 'tts_audio')
@@ -2773,10 +2773,12 @@ def _run_inflight_owner(
     is_prefetch=False,
     acquired=False,
     fb_meta=None,
+    count_as_live=None,
 ):
     """执行在途任务所有者合成：先查磁盘缓存，再占槽流式/缓冲合成，完成后原子写缓存并唤醒所有观察者。"""
     global _TTS_LIVE_ACTIVE
     live_counted = False
+    use_live_counter = (not is_prefetch) if count_as_live is None else bool(count_as_live)
     cache_hit = 'miss'
     try:
         if not force_refresh:
@@ -2787,7 +2789,7 @@ def _run_inflight_owner(
                     _store_mem_tts_cache_locked(key, disk_audio, is_paid=is_paid)
                 job.finish_ok(disk_audio)
                 return disk_audio, cache_hit
-        if not is_prefetch:
+        if use_live_counter:
             with TTS_STATE_LOCK:
                 _TTS_LIVE_ACTIVE += 1
                 live_counted = True
@@ -2824,14 +2826,19 @@ def _run_inflight_owner(
         job.finish_error(err)
         raise err from exc
     finally:
+        live_became_idle = False
         if live_counted:
             with TTS_STATE_LOCK:
                 _TTS_LIVE_ACTIVE = max(0, _TTS_LIVE_ACTIVE - 1)
+                live_became_idle = (_TTS_LIVE_ACTIVE == 0)
         if acquired:
             TTS_SLOTS.release()
         with TTS_STATE_LOCK:
             if TTS_INFLIGHT.get(inflight_key) is job:
                 TTS_INFLIGHT.pop(inflight_key, None)
+        if live_became_idle:
+            with _PREWARM_QUEUE_COND:
+                _PREWARM_QUEUE_COND.notify_all()
 
 
 def _cached_tts(
@@ -2846,6 +2853,7 @@ def _cached_tts(
     cache_only=False,
     fb_meta=None,
     meta_out=None,
+    count_as_live=None,
 ):
     """相同文本、模型和参数共用生成任务；付费/免费分区双层 LRU 缓存，只缓存成功音频。支持 force_refresh 与 cache_only。"""
     inflight_key = f'retake:{key}:{uuid.uuid4().hex}' if force_refresh else key
@@ -2857,7 +2865,7 @@ def _cached_tts(
                 meta_out['cache_hit'] = 'skip_cached'
             return None
         with TTS_STATE_LOCK:
-            busy_for_live = _TTS_LIVE_ACTIVE >= 2
+            busy_for_live = _TTS_LIVE_ACTIVE >= 1
         if busy_for_live:
             if isinstance(meta_out, dict):
                 meta_out['cache_hit'] = 'skip_live_busy'
@@ -2922,6 +2930,7 @@ def _cached_tts(
         is_prefetch=is_prefetch,
         acquired=acquired,
         fb_meta=fb_meta,
+        count_as_live=count_as_live,
     )
     if isinstance(meta_out, dict):
         meta_out['cache_hit'] = cache_hit
@@ -3526,105 +3535,142 @@ _PREWARM_QUEUE_COND = threading.Condition(_PREWARM_QUEUE_LOCK)
 _PREWARM_DEQUE = deque()
 _PREWARM_QUEUED_KEYS = set()
 _PREWARM_WORKERS_STARTED = False
+_PREWARM_FREE_FISH_ACTIVE = False
 _PREWARM_QUEUE_MAX = 12
 
 
 def _prewarm_worker_loop():
-    """固定双 Worker 消费预热队列（最新批次优先、支持流式共享、全路径写诊断环）。"""
+    """固定双 Worker 消费预热队列（最新批次优先、实时播放优先礼让、免费 Fish 串行防挤队、支持流式共享）。"""
+    global _PREWARM_FREE_FISH_ACTIVE
     while True:
+        claimed_free_fish = False
+        job = None
         with _PREWARM_QUEUE_COND:
-            while not _PREWARM_DEQUE:
-                _PREWARM_QUEUE_COND.wait(timeout=5.0)
-            job = _PREWARM_DEQUE.pop()
-            _PREWARM_QUEUED_KEYS.discard(job['key'])
+            while True:
+                while not _PREWARM_DEQUE:
+                    _PREWARM_QUEUE_COND.wait(timeout=5.0)
+                with TTS_STATE_LOCK:
+                    live_busy = _TTS_LIVE_ACTIVE > 0
+                if live_busy:
+                    # 实时播放正在拉取上游：预热线程原位等待，不丢弃任务，实时落网后由 notify_all 立即唤醒
+                    _PREWARM_QUEUE_COND.wait(timeout=1.0)
+                    continue
+                picked_idx = None
+                for idx in range(len(_PREWARM_DEQUE) - 1, -1, -1):
+                    cand = _PREWARM_DEQUE[idx]
+                    cand_free_fish = (not cand['is_paid'] and cand.get('model_name') == 'fish')
+                    if cand_free_fish and _PREWARM_FREE_FISH_ACTIVE:
+                        continue
+                    picked_idx = idx
+                    break
+                if picked_idx is None:
+                    # 仅剩免费 Fish 任务且已有 1 条免费预热在途：串行等待其完成后再启动下一条，避免免费队列翻倍拥堵
+                    _PREWARM_QUEUE_COND.wait(timeout=1.0)
+                    continue
+                if picked_idx == len(_PREWARM_DEQUE) - 1:
+                    job = _PREWARM_DEQUE.pop()
+                else:
+                    job = _PREWARM_DEQUE[picked_idx]
+                    del _PREWARM_DEQUE[picked_idx]
+                _PREWARM_QUEUED_KEYS.discard(job['key'])
+                if not job['is_paid'] and job.get('model_name') == 'fish':
+                    _PREWARM_FREE_FISH_ACTIVE = True
+                    claimed_free_fish = True
+                break
         started = time.monotonic()
-        if _in_fish_429_cooldown():
-            _record_tts_diag(
-                source='prefetch',
-                speaker=job.get('speaker', ''),
-                voice_kind=job.get('model_name', ''),
-                voice_id=job.get('voice_id', ''),
-                requested_model=job.get('tts_model', ''),
-                is_paid=job['is_paid'],
-                key=job['key'],
-                cache_hit='skip_cooldown',
-                http_status=429,
-                error_code='rate_limit',
-                error_stage='prefetch_cooldown',
-                error_detail=f'cooldown {_fish_429_cooldown_remaining():.1f}s',
-            )
-            continue
-        if _is_tts_cached(job['key'], is_paid=job['is_paid']):
-            continue
-        if not TTS_PREFETCH_SLOTS.acquire(timeout=0.5):
-            _record_tts_diag(
-                source='prefetch',
-                speaker=job.get('speaker', ''),
-                voice_kind=job.get('model_name', ''),
-                voice_id=job.get('voice_id', ''),
-                requested_model=job.get('tts_model', ''),
-                is_paid=job['is_paid'],
-                key=job['key'],
-                cache_hit='skip_prefetch_busy',
-                http_status=200,
-                error_code='ok',
-                error_stage='prefetch_slot',
-            )
-            continue
-        meta_out = {}
         try:
-            audio = _cached_tts(
-                job['key'],
-                job['producer'],
-                slot_timeout=0.1,
-                is_paid=job['is_paid'],
-                is_prefetch=True,
-                stream_factory=job.get('stream_factory'),
-                fb_meta=job.get('fb_meta'),
-                meta_out=meta_out,
-            )
-            elapsed_ms = (time.monotonic() - started) * 1000.0
-            fb_meta = job.get('fb_meta') or {}
-            _record_tts_diag(
-                source='prefetch',
-                speaker=job.get('speaker', ''),
-                voice_kind=job.get('model_name', ''),
-                voice_id=job.get('voice_id', ''),
-                requested_model=job.get('tts_model', ''),
-                effective_model=meta_out.get('effective_model') or fb_meta.get('effective_model') or job.get('tts_model', ''),
-                fallback_applied=bool(meta_out.get('fallback_applied') or fb_meta.get('fallback_applied')),
-                is_paid=job['is_paid'],
-                key=job['key'],
-                cache_hit=meta_out.get('cache_hit') or ('miss' if audio else 'skip'),
-                stream=bool(job.get('stream_factory')),
-                total_ms=elapsed_ms,
-                audio_bytes_len=len(audio) if audio else 0,
-                http_status=200,
-                error_code='ok',
-            )
-        except Exception as exc:
-            elapsed_ms = (time.monotonic() - started) * 1000.0
-            _record_tts_diag(
-                source='prefetch',
-                speaker=job.get('speaker', ''),
-                voice_kind=job.get('model_name', ''),
-                voice_id=job.get('voice_id', ''),
-                requested_model=job.get('tts_model', ''),
-                effective_model=(job.get('fb_meta') or {}).get('effective_model') or job.get('tts_model', ''),
-                fallback_applied=bool((job.get('fb_meta') or {}).get('fallback_applied')),
-                is_paid=job['is_paid'],
-                key=job['key'],
-                cache_hit='miss',
-                stream=bool(job.get('stream_factory')),
-                total_ms=elapsed_ms,
-                http_status=getattr(exc, 'status', 502),
-                upstream_status=getattr(exc, 'upstream_status', None),
-                error_code=getattr(exc, 'error_code', 'prefetch_error'),
-                error_stage=getattr(exc, 'error_stage', 'prefetch'),
-                error_detail=getattr(exc, 'error_detail', '') or f'{type(exc).__name__}: {exc}',
-            )
+            if _in_fish_429_cooldown():
+                _record_tts_diag(
+                    source='prefetch',
+                    speaker=job.get('speaker', ''),
+                    voice_kind=job.get('model_name', ''),
+                    voice_id=job.get('voice_id', ''),
+                    requested_model=job.get('tts_model', ''),
+                    is_paid=job['is_paid'],
+                    key=job['key'],
+                    cache_hit='skip_cooldown',
+                    http_status=429,
+                    error_code='rate_limit',
+                    error_stage='prefetch_cooldown',
+                    error_detail=f'cooldown {_fish_429_cooldown_remaining():.1f}s',
+                )
+                continue
+            if _is_tts_cached(job['key'], is_paid=job['is_paid']):
+                continue
+            if not TTS_PREFETCH_SLOTS.acquire(timeout=0.5):
+                _record_tts_diag(
+                    source='prefetch',
+                    speaker=job.get('speaker', ''),
+                    voice_kind=job.get('model_name', ''),
+                    voice_id=job.get('voice_id', ''),
+                    requested_model=job.get('tts_model', ''),
+                    is_paid=job['is_paid'],
+                    key=job['key'],
+                    cache_hit='skip_prefetch_busy',
+                    http_status=200,
+                    error_code='ok',
+                    error_stage='prefetch_slot',
+                )
+                continue
+            meta_out = {}
+            try:
+                audio = _cached_tts(
+                    job['key'],
+                    job['producer'],
+                    slot_timeout=0.1,
+                    is_paid=job['is_paid'],
+                    is_prefetch=True,
+                    stream_factory=job.get('stream_factory'),
+                    fb_meta=job.get('fb_meta'),
+                    meta_out=meta_out,
+                )
+                elapsed_ms = (time.monotonic() - started) * 1000.0
+                fb_meta = job.get('fb_meta') or {}
+                _record_tts_diag(
+                    source='prefetch',
+                    speaker=job.get('speaker', ''),
+                    voice_kind=job.get('model_name', ''),
+                    voice_id=job.get('voice_id', ''),
+                    requested_model=job.get('tts_model', ''),
+                    effective_model=meta_out.get('effective_model') or fb_meta.get('effective_model') or job.get('tts_model', ''),
+                    fallback_applied=bool(meta_out.get('fallback_applied') or fb_meta.get('fallback_applied')),
+                    is_paid=job['is_paid'],
+                    key=job['key'],
+                    cache_hit=meta_out.get('cache_hit') or ('miss' if audio else 'skip'),
+                    stream=bool(job.get('stream_factory')),
+                    total_ms=elapsed_ms,
+                    audio_bytes_len=len(audio) if audio else 0,
+                    http_status=200,
+                    error_code='ok',
+                )
+            except Exception as exc:
+                elapsed_ms = (time.monotonic() - started) * 1000.0
+                _record_tts_diag(
+                    source='prefetch',
+                    speaker=job.get('speaker', ''),
+                    voice_kind=job.get('model_name', ''),
+                    voice_id=job.get('voice_id', ''),
+                    requested_model=job.get('tts_model', ''),
+                    effective_model=(job.get('fb_meta') or {}).get('effective_model') or job.get('tts_model', ''),
+                    fallback_applied=bool((job.get('fb_meta') or {}).get('fallback_applied')),
+                    is_paid=job['is_paid'],
+                    key=job['key'],
+                    cache_hit='miss',
+                    stream=bool(job.get('stream_factory')),
+                    total_ms=elapsed_ms,
+                    http_status=getattr(exc, 'status', 502),
+                    upstream_status=getattr(exc, 'upstream_status', None),
+                    error_code=getattr(exc, 'error_code', 'prefetch_error'),
+                    error_stage=getattr(exc, 'error_stage', 'prefetch'),
+                    error_detail=getattr(exc, 'error_detail', '') or f'{type(exc).__name__}: {exc}',
+                )
+            finally:
+                TTS_PREFETCH_SLOTS.release()
         finally:
-            TTS_PREFETCH_SLOTS.release()
+            if claimed_free_fish:
+                with _PREWARM_QUEUE_COND:
+                    _PREWARM_FREE_FISH_ACTIVE = False
+                    _PREWARM_QUEUE_COND.notify_all()
 
 
 def _ensure_prewarm_workers_locked():
@@ -3740,6 +3786,7 @@ def tts_api():
         job = _prepare_tts_job(data)
         retake = (request.method == 'POST') and _normalize_bool(data.get('retake'), False)
         cache_only = (request.method == 'POST') and _normalize_bool(data.get('cache_only'), False)
+        is_prefetch_req = (request.method == 'POST') and _normalize_bool(data.get('prefetch'), False)
         model_hdr = {'X-Fish-Model': job['tts_model']}
         if retake:
             model_hdr['X-TTS-Retake'] = '1'
@@ -3756,24 +3803,57 @@ def tts_api():
                 force_refresh=retake, is_paid=job['is_paid'],
                 fb_meta=job.get('fb_meta'), diag_ctx=diag_ctx,
             )
+        global _PREWARM_FREE_FISH_ACTIVE
+        claimed_free_prefetch = False
+        if is_prefetch_req and not retake and not cache_only:
+            if not _is_tts_cached(job['key'], is_paid=job['is_paid']):
+                with TTS_STATE_LOCK:
+                    live_busy = _TTS_LIVE_ACTIVE > 0
+                if live_busy:
+                    raise TtsError(
+                        '实时语音优先，后台预取已礼让。',
+                        429,
+                        error_code='prefetch_deferred',
+                        error_stage='prefetch_live_yield',
+                        retry_after=1.0,
+                    )
+                if not job['is_paid'] and job.get('model_name') == 'fish':
+                    with _PREWARM_QUEUE_COND:
+                        if _PREWARM_FREE_FISH_ACTIVE:
+                            raise TtsError(
+                                '免费语音队列繁忙，后台预取已礼让。',
+                                429,
+                                error_code='prefetch_deferred',
+                                error_stage='prefetch_free_busy',
+                                retry_after=1.0,
+                            )
+                        _PREWARM_FREE_FISH_ACTIVE = True
+                        claimed_free_prefetch = True
         meta_out = {}
-        audio = _cached_tts(
-            job['key'],
-            job['producer'],
-            force_refresh=retake,
-            is_paid=job['is_paid'],
-            stream_factory=job.get('stream_factory') if not cache_only else None,
-            cache_only=cache_only,
-            fb_meta=job.get('fb_meta'),
-            meta_out=meta_out,
-        )
+        try:
+            audio = _cached_tts(
+                job['key'],
+                job['producer'],
+                force_refresh=retake,
+                is_paid=job['is_paid'],
+                stream_factory=job.get('stream_factory') if not cache_only else None,
+                cache_only=cache_only,
+                fb_meta=job.get('fb_meta'),
+                meta_out=meta_out,
+                count_as_live=not is_prefetch_req,
+            )
+        finally:
+            if claimed_free_prefetch:
+                with _PREWARM_QUEUE_COND:
+                    _PREWARM_FREE_FISH_ACTIVE = False
+                    _PREWARM_QUEUE_COND.notify_all()
         total_ms = (time.monotonic() - started) * 1000.0
         fb_meta = job.get('fb_meta') or {}
         eff_model = meta_out.get('effective_model') or fb_meta.get('effective_model') or job['tts_model']
         fb_applied = bool(meta_out.get('fallback_applied') or fb_meta.get('fallback_applied'))
         cache_hit = meta_out.get('cache_hit') or 'miss'
         _record_tts_diag(
-            source='live_buffered',
+            source='prefetch_client' if is_prefetch_req else 'live_buffered',
             speaker=job.get('speaker', ''),
             voice_kind=job.get('model_name', ''),
             voice_id=job.get('voice_id', ''),
