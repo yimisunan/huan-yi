@@ -1222,6 +1222,7 @@
     color: var(--gold-bright);
     font-size: 11px;
     letter-spacing: 0.3px;
+    font-variant-numeric: tabular-nums;
   }
   .stage-curtain-quote {
     margin: 4px 0 2px;

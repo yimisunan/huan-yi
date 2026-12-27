@@ -197,7 +197,7 @@ class RuntimeEfficiencyTests(unittest.TestCase):
             ir.verify(svc, req2, proof2)
 
     def test_03_paid_tts_guard_leaves_free_tier_untouched(self):
-        """Free TTS tier stays 100% unchanged; paid tiers respect voice mute, skip streaming stage, and cap to 2 lines."""
+        """Split-track TTS prewarm: mute pauses all; free tier prewarms full turn; paid tier prewarms free narration during streaming & enforces Lookahead-1 on settling."""
         prewarm_batches = []
         svc = ss.StoryService(self.tmp, tts_prewarmer=lambda items: prewarm_batches.append(list(items)))
         sample_msgs = [
@@ -208,29 +208,36 @@ class RuntimeEfficiencyTests(unittest.TestCase):
         ]
         vcfg_path = self.tmp / 'voice_config.json'
 
-        # 1) Free tier: even when muted and stage='streaming', STILL prewarms 3 lines (100% unchanged!)
+        # 1) Muted globally: 0 prewarm calls (saves both free queue & paid credits)
         vcfg_path.write_text(json.dumps({'__settings__': {'voice_tier': 'free'}}, ensure_ascii=False), encoding='utf-8')
         ir.save_story_prefs(self.tmp, {'voice_playback_enabled': False})
+        svc._trigger_tts_prewarm(sample_msgs, dedup_prefix='free-muted', stage='streaming')
+        self.assertEqual(len(prewarm_batches), 0, 'muted voice must skip prewarm')
+
+        # 2) Free tier + unmuted + stage='streaming': prewarms full closed turn (all 4 lines!)
+        ir.save_story_prefs(self.tmp, {'voice_playback_enabled': True})
         svc._trigger_tts_prewarm(sample_msgs, dedup_prefix='free-1', stage='streaming')
         self.assertEqual(len(prewarm_batches), 1)
-        self.assertEqual(len(prewarm_batches[0]), 3, 'free tier must remain 100% untouched (3 lines on streaming)')
+        self.assertEqual(len(prewarm_batches[0]), 4, 'free tier must prewarm full turn without 3-line truncation')
 
-        # 2) Paid tier + muted: 0 prewarm calls!
+        # 3) Paid tier + muted: 0 prewarm calls!
         prewarm_batches.clear()
         vcfg_path.write_text(json.dumps({'__settings__': {'voice_tier': 'vip'}}, ensure_ascii=False), encoding='utf-8')
         ir.save_story_prefs(self.tmp, {'voice_playback_enabled': False})
         svc._trigger_tts_prewarm(sample_msgs, dedup_prefix='paid-muted', stage='settling')
         self.assertEqual(len(prewarm_batches), 0, 'paid tier must NOT prewarm while muted')
 
-        # 3) Paid tier + unmuted + stage='streaming': 0 prewarm calls (wait for settling)!
+        # 4) Paid tier + unmuted + stage='streaming': ONLY free narration prewarms, 0 paid heroines!
         ir.save_story_prefs(self.tmp, {'voice_playback_enabled': True})
         svc._trigger_tts_prewarm(sample_msgs, dedup_prefix='paid-stream', stage='streaming')
-        self.assertEqual(len(prewarm_batches), 0, 'paid tier must skip streaming stage prewarm')
+        self.assertEqual(len(prewarm_batches), 1)
+        self.assertEqual([x['speaker'] for x in prewarm_batches[0]], ['旁白'], 'paid tier streaming must prewarm free narration only, 0 paid heroines')
 
-        # 4) Paid tier + unmuted + stage='settling': prewarms cleanly, capped at 2 lines!
+        # 5) Paid tier + unmuted + stage='settling' (default lookahead_1): free narration + strictly 1 immediate paid heroine!
+        prewarm_batches.clear()
         svc._trigger_tts_prewarm(sample_msgs, dedup_prefix='paid-settle', stage='settling')
         self.assertEqual(len(prewarm_batches), 1)
-        self.assertEqual(len(prewarm_batches[0]), 2, 'paid tier prewarm must cap at 2 lines')
+        self.assertEqual([x['speaker'] for x in prewarm_batches[0]], ['旁白', '沈知韫'], 'paid tier settling lookahead_1 must cap paid lines to 1')
 
 
 if __name__ == '__main__':

@@ -720,6 +720,70 @@ async function run() {
     assert.equal(stageMoveCtx.primaryPortraitHero(stageMoveCtx.snapshot.world), '沈知韫', 'hero must stay on 沈知韫 during 徐志北 thought');
     assert.equal(stageMoveCtx.resolveCharacterAsset('沈知韫').slot, 'fullbody2', '沈知韫 at destination 徐家主宅 must resolve home outfit fullbody2');
 
+    // Verify new AudioUrlStore.pruneOlderTurns, >6 prefetchBatch + turn_id, turn_status/cursor/clear APIs & heroine thought unlock gate
+    const prunedStore = new client.AudioUrlStore(12, 1024 * 1024);
+    const uT1 = prunedStore.add({ size: 100 }, 'turn-1');
+    const uT2 = prunedStore.add({ size: 100 }, 'turn-2');
+    const uT3 = prunedStore.add({ size: 100 }, 'turn-3');
+    prunedStore.pin(uT2);
+    const prunedCount = prunedStore.pruneOlderTurns(['turn-2', 'turn-3']);
+    assert.equal(prunedCount, 1, 'pruneOlderTurns must revoke Turn 1 blob');
+    assert.equal(prunedStore.has(uT1), false);
+    assert.equal(prunedStore.has(uT2), true);
+    assert.equal(prunedStore.has(uT3), true);
+    prunedStore.clear();
+
+    const newApiCalls = [];
+    const newApiCtx = vm.createContext({
+        AbortController, Blob, URL: { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} },
+        setTimeout, clearTimeout,
+        fetch: async (url, init = {}) => {
+            newApiCalls.push({ url, method: init.method || 'GET', headers: init.headers || {}, body: init.body ? JSON.parse(init.body) : null });
+            return { ok: true, status: 200, headers: new Map(), json: async () => ({ ok: true, scheduled: 10, total: 10, ready: 5 }) };
+        }
+    });
+    newApiCtx.globalThis = newApiCtx;
+    vm.runInContext(clientSource, newApiCtx);
+    const tenItems = Array.from({ length: 10 }, (_, i) => ({ text: `第${i + 1}句`, speaker: '旁白', seq_index: i, priority: i < 2 ? 1 : 2, kind: 'narration' }));
+    await newApiCtx.VoiceClient.prefetchBatch(tenItems, { turn_id: 'turn-10', cursor: 1 });
+    assert.equal(newApiCalls[0].body.items.length, 10, 'prefetchBatch must accept >6 items for full-turn prewarm');
+    assert.equal(newApiCalls[0].body.turn_id, 'turn-10');
+    assert.equal(newApiCalls[0].body.cursor, 1);
+    await newApiCtx.VoiceClient.getTurnTtsStatus('turn-10', 1);
+    assert.match(newApiCalls[1].url, /^\/api\/tts\/turn_status\?turn_id=turn-10&cursor=1/);
+    await newApiCtx.VoiceClient.updateTurnCursor('turn-10', 3);
+    assert.equal(newApiCalls[2].url, '/api/tts/turn_cursor');
+    assert.equal(newApiCalls[2].headers['X-Voice-Client'], '1');
+    assert.equal(newApiCalls[2].body.cursor, 3);
+    await newApiCtx.VoiceClient.clearTtsCache('free');
+    assert.equal(newApiCalls[3].url, '/api/tts/cache/clear');
+    assert.equal(newApiCalls[3].headers['X-Voice-Client'], '1');
+    assert.equal(newApiCalls[3].body.scope, 'free');
+
+    // Verify heroine thought auto-play gate (speakOptsForMessage + resolveVoiceSpeaker): unlocked speaks, locked NEVER speaks
+    const thoughtGateCtx = vm.createContext({
+        VOICED_SPEAKERS: new Set(['沈知韫', '苏婉青', '徐念薇']),
+        FREE_DEFAULT_VOICE_ROLES: new Set(['旁白', '动作', '徐志北', '徐志北·心声']),
+        isNpcThoughtMsg: m => Boolean(m && m.kind === 'thought' && m.speaker !== '徐志北'),
+        getNpcThoughtAccess: spk => ({ canReveal: spk === '沈知韫' }),
+        voiceConfigCache: {
+            __settings__: { voice_tier: 'drama', free_tts_model: 's3-pro-free' },
+            沈知韫: { voice: 'fish:shen1', tts_model: 'drama-3' },
+            苏婉青: { voice: 'fish:su1', tts_model: 'drama-3' },
+        },
+    });
+    vm.runInContext(allowBlock, thoughtGateCtx);
+    const spOptsM = storySource.match(/function speakOptsForMessage\([\s\S]*?\n  \}/);
+    assert.ok(spOptsM, 'story_client.js missing speakOptsForMessage()');
+    vm.runInContext(spOptsM[0], thoughtGateCtx);
+    const unlockedTh = { kind: 'thought', speaker: '沈知韫', text: '原来他在试探我。' };
+    const lockedTh = { kind: 'thought', speaker: '苏婉青', text: '未解锁绝不能播放。' };
+    assert.deepEqual(Array.from(Object.keys(thoughtGateCtx.speakOptsForMessage(unlockedTh))), ['allowNpcThought']);
+    assert.deepEqual(Array.from(Object.keys(thoughtGateCtx.speakOptsForMessage(lockedTh))), []);
+    assert.equal(thoughtGateCtx.resolveVoiceSpeaker(unlockedTh, thoughtGateCtx.voiceConfigCache, thoughtGateCtx.speakOptsForMessage(unlockedTh)), '沈知韫');
+    assert.equal(thoughtGateCtx.resolveVoiceSpeaker(lockedTh, thoughtGateCtx.voiceConfigCache, { allowNpcThought: true }), '', 'Locked heroine thought MUST be rejected even if allowNpcThought=true');
+    assert.ok(mainHtml.includes('id="curtainSkipAudioBtn"'), 'main_template.html must contain curtainSkipAudioBtn');
+
     console.log('PASS story_client & main_template: 4-speaker allowlist, Drama 3 director tag hiding, cache invalidation, ambient soundscape/ducking/prosody, character greetings, Scheme A+B confirm, v3 Archive Center & item fusion/batch tray');
     console.log('All frontend checks passed; external requests: 0');
 }

@@ -170,7 +170,7 @@
             Object.assign(body, { rate: cfg.rate || '-8%', pitch: cfg.pitch || '-4Hz', volume: cfg.volume || '+0%', emotion: '' });
         } else {
             const fallbackModel = FREE_DEFAULT_ROLES.has(String(speaker || ''))
-                ? 's3-pro-free'
+                ? (settings.free_tts_model || 's3-pro-free')
                 : (settings.fish_tts_model || 's3-pro-free');
             Object.assign(body, normalizeFish(cfg), { tts_model: cfg.tts_model || fallbackModel });
             if (prosodyMod && typeof prosodyMod === 'object') {
@@ -751,13 +751,15 @@
     }
 
     class AudioUrlStore {
-        constructor(maxEntries = 24, maxBytes = 24 * 1024 * 1024) {
-            this.entries = new Map(); this.maxEntries = maxEntries; this.maxBytes = maxBytes;
+        constructor(maxEntries = 36, maxBytes = 24 * 1024 * 1024) {
+            this.entries = new Map(); this.tags = new Map();
+            this.maxEntries = maxEntries; this.maxBytes = maxBytes;
             this.bytes = 0; this.pinned = null;
         }
-        add(blob) {
+        add(blob, tag = '') {
             const url = URL.createObjectURL(blob);
             this.entries.set(url, blob.size); this.bytes += blob.size;
+            if (tag) this.tags.set(url, String(tag));
             this.trim(url);
             return url;
         }
@@ -770,21 +772,38 @@
         }
         pin(url) { this.pinned = url; this.touch(url); this.trim(url); }
         has(url) { return this.entries.has(url); }
+        pruneOlderTurns(keepTags) {
+            const keep = new Set(Array.isArray(keepTags) ? keepTags.filter(Boolean).map(String) : []);
+            if (!keep.size) return 0;
+            let removed = 0;
+            for (const [url, size] of [...this.entries.entries()]) {
+                if (url === this.pinned) continue;
+                const tag = this.tags.get(url);
+                if (tag && !keep.has(tag)) {
+                    URL.revokeObjectURL(url);
+                    this.entries.delete(url);
+                    this.tags.delete(url);
+                    this.bytes = Math.max(0, this.bytes - size);
+                    removed += 1;
+                }
+            }
+            return removed;
+        }
         trim(newest) {
             for (const [url, size] of this.entries) {
                 if (this.entries.size <= this.maxEntries && this.bytes <= this.maxBytes) break;
                 if (url === this.pinned || url === newest) continue;
-                URL.revokeObjectURL(url); this.entries.delete(url); this.bytes -= size;
+                URL.revokeObjectURL(url); this.entries.delete(url); this.tags.delete(url); this.bytes -= size;
             }
         }
         clear() {
             for (const url of this.entries.keys()) URL.revokeObjectURL(url);
-            this.entries.clear(); this.bytes = 0; this.pinned = null;
+            this.entries.clear(); this.tags.clear(); this.bytes = 0; this.pinned = null;
         }
     }
-    function prefetchBatch(items) {
+    function prefetchBatch(items, opts = {}) {
         if (!Array.isArray(items) || !items.length) return Promise.resolve({ scheduled: 0 });
-        const clean = items.slice(0, 6).filter(it => it && typeof it.text === 'string' && it.text.trim()).map(it => {
+        const clean = items.slice(0, 40).filter(it => it && typeof it.text === 'string' && it.text.trim()).map(it => {
             const row = {
                 text: it.text,
                 speaker: it.speaker || '',
@@ -810,6 +829,9 @@
             if (it.skip_auto_cue === true) {
                 row.skip_auto_cue = true;
             }
+            if (Number.isInteger(it.seq_index) && it.seq_index >= 0) row.seq_index = it.seq_index;
+            if (Number.isInteger(it.priority) && it.priority >= 1 && it.priority <= 3) row.priority = it.priority;
+            if (typeof it.kind === 'string' && it.kind.trim()) row.kind = it.kind.trim();
             for (const k of PREFETCH_PASSTHROUGH_KEYS) {
                 if (it[k] !== undefined && it[k] !== null && it[k] !== '') {
                     row[k] = it[k];
@@ -818,11 +840,43 @@
             return row;
         });
         if (!clean.length) return Promise.resolve({ scheduled: 0 });
+        const body = { items: clean };
+        if (opts && typeof opts === 'object') {
+            if (typeof opts.turn_id === 'string' && opts.turn_id.trim()) body.turn_id = opts.turn_id.trim();
+            if (Number.isInteger(opts.cursor) && opts.cursor >= 0) body.cursor = opts.cursor;
+            if (opts.replace_turn === true) body.replace_turn = true;
+        }
         return fetch('/api/tts/prefetch', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...VOICE_CLIENT_HEADER },
-            body: JSON.stringify({ items: clean })
+            body: JSON.stringify(body)
         }).then(r => (r.ok ? r.json().catch(() => ({ scheduled: clean.length })) : { scheduled: 0 })).catch(() => ({ scheduled: 0 }));
+    }
+
+    function getTurnTtsStatus(turnId = '', cursor = null) {
+        const params = [];
+        if (turnId) params.push('turn_id=' + encodeURIComponent(String(turnId)));
+        if (Number.isInteger(cursor) && cursor >= 0) params.push('cursor=' + encodeURIComponent(String(cursor)));
+        params.push('t=' + Date.now());
+        return requestJson('/api/tts/turn_status?' + params.join('&'), { cache: 'no-store' }, 6000);
+    }
+
+    function updateTurnCursor(turnId, cursor = 0) {
+        const tid = String(turnId || '').trim();
+        if (!tid) return Promise.resolve({ ok: false });
+        return requestJson('/api/tts/turn_cursor', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ turn_id: tid, cursor: Math.max(0, Math.trunc(Number(cursor) || 0)) })
+        }, 6000).catch(() => ({ ok: false }));
+    }
+
+    function clearTtsCache(scope = 'free') {
+        return requestJson('/api/tts/cache/clear', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ scope: String(scope || 'free') })
+        }, 10000);
     }
 
     function setVoiceRouting(patch) {
@@ -852,6 +906,7 @@
         TTS_TIMEOUT_MS, TTS_TTFB_TIMEOUT_MS, TTS_DRAMA_TTFB_TIMEOUT_MS, TTS_CHUNK_IDLE_TIMEOUT_MS,
         fishDefaults, normalizeFish, buildPayload,
         requestJson, requestAudio, requestStream, prefetchBatch, cancel, AudioUrlStore,
+        getTurnTtsStatus, updateTurnCursor, clearTtsCache,
         recordDiag, getDiagnostics, clearDiagnostics, getServerDiagnostics,
         getFishKeyStatus, saveFishKey, clearFishKey, setVoiceTier, setVoiceRouting, getAudioAssets, designVoice
     });

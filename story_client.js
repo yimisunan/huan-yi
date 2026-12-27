@@ -257,6 +257,7 @@
   let liveTtsFetching = false, deferredPrefetchJob = null, liveSlowStatusTimer = null;
   let streamPreview = null, earlyStreamPreview = null, handoffPreview = null, sse = null, sseOpen = false, sseRetryTimer = null;
   let stagedRevealReqId = '', stagedPrewarmingReqId = '', stagedPrewarmToken = 0;
+  let turnTtsProgress = null, curtainAudioGate = null, fullCurtainAudioHoldingId = '', fullCurtainAudioToken = 0;
   let pendingDeferredAudioKey = '', clusterIdleTimer = null, clusterSealBusy = false;
   let clusterSealPromise = null, enqueueBusy = false;
   let sealTaskNotify = null;
@@ -268,7 +269,7 @@
   let retainedPreview = null, resumeRetainedContext = null, waitingAtPreviewEnd = false;
   let inlineSettleOpen = false, reviewOverlayRequested = false, inlineSettleDiagLoadedReqId = '';
   let bgSettleToastText = '', bgSettleToastTimer = null;
-  let lastSseSeq = 0, sseRetryAttempt = 0, initialSyncDone = false, voicePrefBootSynced = false;
+  let lastSseSeq = 0, sseRetryAttempt = 0, initialSyncDone = false, voicePrefBootSynced = false, insightPrefBootSynced = false;
   let fishKeyStatusPromise = null, fishKeyConfigured = null, fishMissingToastShown = false;
   let restoreTimer = null, restoreQueued = false, prefetchTimer = null, catchingUp = false;
   let curtainTrackedReqId = '', curtainHideTimer = null, backendPrefBusy = false;
@@ -1082,7 +1083,7 @@
   };
   const BRIDGE_BASE_SLOTS = ['SUMMARY', 'TRANSLATION', 'TITLE_GENERATION', 'MEMORY', 'GREP', 'ROLE_RESPONSE_PLANNER', 'CHAT'];
 
-  const urls = new VoiceClient.AudioUrlStore(24, 16 * 1024 * 1024);
+  const urls = new VoiceClient.AudioUrlStore(36, 18 * 1024 * 1024);
   const audioCache = new Map();
   const prosodyModCache = new Map();
   function rememberProsodyMod(id, mod) {
@@ -1999,6 +2000,9 @@
     stagedRevealReqId = '';
     stagedPrewarmingReqId = '';
     stagedPrewarmToken += 1;
+    releaseCurtainAudioGate('clear');
+    fullCurtainAudioHoldingId = '';
+    fullCurtainAudioToken += 1;
     retainedPreview = null;
     resumeRetainedContext = null;
     waitingAtPreviewEnd = false;
@@ -2058,21 +2062,85 @@
     return { script, polished };
   }
 
-  async function prewarmFirstLineForCurtain(msgs, reqId, firstIdx = 0, timeoutMs = 750) {
-    if (!cache.voice || !gesture || document.hidden || !Array.isArray(msgs) || !msgs[firstIdx]) return false;
-    try {
-      const config = await loadVoiceConfig();
-      if (!config || !cache.voice || document.hidden) return false;
-      const m = withContextHint(msgs[firstIdx], msgs, firstIdx);
-      const pv = streamPreview && streamPreview.request_id === reqId ? streamPreview : null;
-      if (pv && shouldDeferPreviewLineAudio(m, pv, config)) return false;
+  function speakOptsForMessage(m) {
+    if (isNpcThoughtMsg(m) && getNpcThoughtAccess(m.speaker).canReveal) {
+      return { allowNpcThought: true };
+    }
+    return {};
+  }
+
+  function releaseCurtainAudioGate(reason = 'skip') {
+    const gate = curtainAudioGate;
+    if (!gate) return;
+    curtainAudioGate = null;
+    if (gate.timer !== null) {
+      clearTimeout(gate.timer);
+      gate.timer = null;
+    }
+    try { gate.resolve(reason); } catch (_) {}
+  }
+
+  function isCurtainGateSatisfied(status, gate) {
+    if (!status || !gate) return false;
+    if (gate.turnId && status.turn_id && status.turn_id !== gate.turnId) return false;
+    const totalFree = Math.max(0, Number(status.free_total) || 0);
+    const readyFree = Math.max(0, Number(status.free_ready) || 0);
+    const headReady = Math.max(0, Number(status.free_head_ready_count ?? status.head_ready_count) || 0);
+    if (totalFree > 0 && readyFree >= totalFree) return true;
+    if (gate.targetK > 0 && headReady >= gate.targetK) return true;
+    // 429 冷却中且无在途任务时立即放行幕布，绝不干等软超时
+    if ((Number(status.cooldown_remaining_sec) || 0) > 0 && (Number(status.inflight) || 0) === 0) return true;
+    // 若无在途或待生成免费句（例如全部失败或已无需等待）则立即放行，绝不死等
+    const pendingOrInflight = (Number(status.pending) || 0) + (Number(status.inflight) || 0);
+    if ((Number(status.total) || 0) > 0 && pendingOrInflight === 0) return true;
+    return false;
+  }
+
+  function checkCurtainAudioGate(summary) {
+    if (!summary || typeof summary !== 'object') return;
+    turnTtsProgress = summary;
+    if (curtainAudioGate && isCurtainGateSatisfied(summary, curtainAudioGate)) {
+      releaseCurtainAudioGate('ready');
+    } else if (curtainAudioGate || fullCurtainAudioHoldingId || stagedPrewarmingReqId) {
+      updateStageCurtain();
+    }
+  }
+
+  function countEligibleFreeHeadLines(msgs, startIdx, config, pv, cap) {
+    if (!Array.isArray(msgs) || !msgs.length || !config) return 0;
+    let count = 0;
+    for (let i = Math.max(0, startIdx); i < msgs.length && count < cap; i++) {
+      const m = msgs[i];
+      if (!m || m.kind === 'thought') continue;
+      if (pv && shouldDeferPreviewLineAudio(m, pv, config)) {
+        // 首句即被暂缓的付费台词时不强行阻塞幕布
+        if (count === 0) return 0;
+        break;
+      }
       const who = resolveVoiceSpeaker(m, config);
+      if (!who) continue;
+      const effCfg = resolveEffectiveVoiceCfg(who, config, m);
+      if (!effCfg) continue;
+      const modelKey = resolveVoiceModelKey(who, effCfg, config.__settings__ || {});
+      if (isPaidVoiceModelName(modelKey)) {
+        if (count === 0) return 0;
+        break;
+      }
+      count += 1;
+    }
+    return count;
+  }
+
+  async function hydrateMessageBlobCacheOnly(m, id, config, turnTag = '', timeoutMs = 650) {
+    if (!m || !id || !config || !cache.voice || document.hidden) return false;
+    try {
+      const spOpts = speakOptsForMessage(m);
+      const who = resolveVoiceSpeaker(m, config, spOpts);
       if (!who) return false;
       const cfg = resolveEffectiveVoiceCfg(who, config, m);
       if (!cfg) return false;
       const isEdge = String(cfg.voice).startsWith('edge:');
       if (!isEdge && !(await ensureFishKeyReady())) return false;
-      const id = 'preview:' + reqId + ':' + firstIdx;
       const prosodyMod = resolveFrozenProsodyMod(id, m, who);
       const { script: effScript, polished: effPolished } = resolveEffectiveVoiceScript(m, config);
       const contextHint = effPolished ? '' : String(m.context_hint || '');
@@ -2080,20 +2148,88 @@
       const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, m.kind === 'thought', effScript, effPolished);
       const existing = audioCache.get(cacheKey);
       if (existing && urls.has(existing)) return true;
-      const extra = {};
+      const extra = { cache_only: true };
       if (contextHint) extra.context_hint = contextHint;
       if (subtextHint) extra.subtext_hint = subtextHint;
       if (effScript) extra.voice_script = effScript;
       if (effPolished) extra.skip_auto_cue = true;
       const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
       const payload = VoiceClient.buildPayload(effScript || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
-      const blob = await VoiceClient.requestAudio(payload, { channel: 'curtain', timeoutMs, ttfbTimeoutMs: timeoutMs, maxBytes: 16 * 1024 * 1024, kind: m.kind || '' }).catch(() => null);
+      const blob = await VoiceClient.requestAudio(payload, {
+        channel: 'hydrate:' + id,
+        cacheOnly: true,
+        timeoutMs,
+        maxBytes: 16 * 1024 * 1024,
+        kind: m.kind || ''
+      }).catch(() => null);
       if (blob && cache.voice && !document.hidden) {
-        const blobUrl = urls.add(blob);
-        audioCache.set(cacheKey, blobUrl);
-        for (const [key, value] of audioCache) if (!urls.has(value)) audioCache.delete(key);
+        storeAudioBlob(cacheKey, blob, turnTag);
         return true;
       }
+    } catch (_) {}
+    return false;
+  }
+
+  async function waitCurtainAudioGate({ turnId, mode = 'staged', cursor = 0, targetK = 1, softTimeoutMs = 4000, msgs = null, config = null } = {}) {
+    if (!cache.voice || !gesture || document.hidden || !turnId || targetK <= 0) return 'skip';
+    const isEdgeOnly = Boolean(
+      Array.isArray(msgs) && config && msgs[cursor]
+      && String(resolveEffectiveVoiceCfg(resolveVoiceSpeaker(msgs[cursor], config) || '', config, msgs[cursor])?.voice || '').startsWith('edge:')
+    );
+    if (!isEdgeOnly && !(await ensureFishKeyReady())) return 'no_key';
+    releaseCurtainAudioGate('superseded');
+    let curStatus = (turnTtsProgress && turnTtsProgress.turn_id === turnId) ? turnTtsProgress : null;
+    if (!curStatus && typeof VoiceClient.getTurnTtsStatus === 'function') {
+      curStatus = await VoiceClient.getTurnTtsStatus(turnId, cursor).catch(() => null);
+      if (curStatus && curStatus.turn_id) turnTtsProgress = curStatus;
+    }
+    const probeGate = { turnId, mode, targetK };
+    if (curStatus && isCurtainGateSatisfied(curStatus, probeGate)) return 'ready';
+    return await new Promise(resolve => {
+      const gate = {
+        turnId,
+        mode,
+        targetK,
+        resolve,
+        timer: setTimeout(() => {
+          if (curtainAudioGate === gate) releaseCurtainAudioGate('timeout');
+        }, Math.max(400, Number(softTimeoutMs) || 4000))
+      };
+      curtainAudioGate = gate;
+      updateStageCurtain();
+      // 若尚未收到过 SSE 进度且服务端状态为空，补一次短查防竞态漏唤醒
+      if (!curStatus || (Number(curStatus.total) || 0) === 0) {
+        setTimeout(() => {
+          if (curtainAudioGate !== gate || typeof VoiceClient.getTurnTtsStatus !== 'function') return;
+          void VoiceClient.getTurnTtsStatus(turnId, cursor).then(st => {
+            if (curtainAudioGate === gate && st) checkCurtainAudioGate(st);
+          }).catch(() => {});
+        }, 450);
+      }
+    });
+  }
+
+  async function prewarmFirstLineForCurtain(msgs, reqId, firstIdx = 0, timeoutMs = 4000) {
+    if (!cache.voice || !gesture || document.hidden || !Array.isArray(msgs) || !msgs[firstIdx]) return false;
+    try {
+      const config = await loadVoiceConfig();
+      if (!config || !cache.voice || document.hidden) return false;
+      const pv = streamPreview && streamPreview.request_id === reqId ? streamPreview : null;
+      const targetK = countEligibleFreeHeadLines(msgs, firstIdx, config, pv, 2);
+      if (targetK > 0) {
+        await waitCurtainAudioGate({
+          turnId: reqId,
+          mode: 'staged',
+          cursor: firstIdx,
+          targetK,
+          softTimeoutMs: timeoutMs,
+          msgs,
+          config
+        });
+      }
+      const m = withContextHint(msgs[firstIdx], msgs, firstIdx);
+      if (pv && shouldDeferPreviewLineAudio(m, pv, config)) return false;
+      return await hydrateMessageBlobCacheOnly(m, 'preview:' + reqId + ':' + firstIdx, config, reqId, 550);
     } catch (_) {}
     return false;
   }
@@ -2146,7 +2282,7 @@
         if (curKey === pendingDeferredAudioKey && curMsg && !shouldDeferPreviewLineAudio(curMsg, streamPreview, voiceConfigCache) && speakingMessageId !== curKey) {
           pendingDeferredAudioKey = '';
           if (!isHiddenNpcThoughtMsg(curMsg)) {
-            void speak(withContextHint(curMsg, streamPreview.messages, curFocus), curKey);
+            void speak(withContextHint(curMsg, streamPreview.messages, curFocus), curKey, speakOptsForMessage(curMsg));
           }
         }
       }
@@ -2189,8 +2325,8 @@
       const preTargetMsg = pv.messages[preTargetIdx >= 0 ? preTargetIdx : firstIdx] || null;
       const deferPreTarget = shouldDeferPreviewLineAudio(preTargetMsg, pv, cfgNow);
       if (!deferPreTarget) {
-        // 缩短拉幕前缓冲等待，未秒命中时立即掀幕交由 MSE 无缝接管后端在途流
-        await prewarmFirstLineForCurtain(pv.messages, pv.request_id, preTargetIdx >= 0 ? preTargetIdx : firstIdx, isEarly ? 550 : 750);
+        // 先行揭幕软屏障：等前 2 句就绪或软超时（4s）即揭幕，期间可随时点击「直接揭幕」立即放行
+        await prewarmFirstLineForCurtain(pv.messages, pv.request_id, preTargetIdx >= 0 ? preTargetIdx : firstIdx, isEarly ? 4000 : 4500);
       }
       if (token !== stagedPrewarmToken || !isStagedMode()) return;
       if (!streamPreview || streamPreview.request_id !== pv.request_id || !active()) {
@@ -2219,7 +2355,7 @@
           controls();
         } else if (speakingMessageId !== firstId) {
           pendingDeferredAudioKey = '';
-          void speak(withContextHint(firstMsg, streamPreview.messages, focusIdx), firstId);
+          void speak(withContextHint(firstMsg, streamPreview.messages, focusIdx), firstId, speakOptsForMessage(firstMsg));
         }
       }
       if (streamPreview.messages.length > streamPreview.revealed) {
@@ -4817,6 +4953,7 @@
         haptic(6);
         prefs.insightThoughts = true;
         savePrefs();
+        syncInsightThoughtsPref(true);
         segmentDomCache.clear();
         signature = '';
         render();
@@ -5374,6 +5511,7 @@
           uiCue('tap');
           prefs.insightThoughts = prefs.insightThoughts === false;
           savePrefs();
+          syncInsightThoughtsPref(prefs.insightThoughts);
           segmentDomCache.clear();
           signature = '';
           render();
@@ -8918,6 +9056,13 @@
       }
     });
   }
+  if ($('curtainSkipAudioBtn')) {
+    $('curtainSkipAudioBtn').addEventListener('click', () => {
+      haptic(8);
+      uiCue('tap');
+      releaseCurtainAudioGate('user_skip');
+    });
+  }
 
   function updateStageCurtain() {
     const curtain = $('stageCurtain');
@@ -8932,9 +9077,10 @@
 
     const isReviewTask = !isSubmitting && !!task && task.status === 'awaiting_review';
     const isQuietBgSeal = !isSubmitting && isSilentBgSealActive();
+    const isFullAudioHold = Boolean(fullCurtain && fullCurtainAudioHoldingId);
     const showReview = isReviewTask && (fullCurtain || !hasRetainedPreview() || reviewOverlayRequested);
-    const showActive = !showReview && !isQuietBgSeal && (isAct || isSubmitting) && (fullCurtain || (stagedMode && !readerOnScreen));
-    const showError = !showReview && !isAct && !isSubmitting && task
+    const showActive = !showReview && !isQuietBgSeal && (isFullAudioHold || ((isAct || isSubmitting) && (fullCurtain || (stagedMode && !readerOnScreen))));
+    const showError = !showReview && !isAct && !isSubmitting && !isFullAudioHold && task
       && ['failed', 'interrupted'].includes(task.status)
       && !!curtainTrackedReqId && task.request_id === curtainTrackedReqId
       && (fullCurtain || !hasRetainedPreview());
@@ -9012,6 +9158,7 @@
     const reviewAcceptBtn = $('curtainReviewAcceptBtn');
     const reviewCancelBtn = $('curtainReviewCancelBtn');
     const cancelBtn = $('curtainCancelBtn');
+    const skipAudioBtn = $('curtainSkipAudioBtn');
     const retryBtn = $('curtainRetryBtn');
     const fullRetryBtn = $('curtainFullRetryBtn');
     const dismissBtn = $('curtainDismissBtn');
@@ -9053,6 +9200,7 @@
       if (reviewAcceptBtn) { reviewAcceptBtn.hidden = false; reviewAcceptBtn.disabled = busy; }
       if (reviewCancelBtn) { reviewCancelBtn.hidden = false; reviewCancelBtn.disabled = busy; }
       if (cancelBtn) cancelBtn.hidden = true;
+      if (skipAudioBtn) skipAudioBtn.hidden = true;
       if (retryBtn) retryBtn.hidden = true;
       if (fullRetryBtn) fullRetryBtn.hidden = true;
       if (dismissBtn) dismissBtn.hidden = true;
@@ -9086,6 +9234,7 @@
       }
       if (progEl) progEl.hidden = true;
       if (cancelBtn) cancelBtn.hidden = true;
+      if (skipAudioBtn) skipAudioBtn.hidden = true;
       if (dismissBtn) dismissBtn.hidden = false;
       if (copyDiagBtn) { copyDiagBtn.hidden = false; copyDiagBtn.disabled = false; }
       return;
@@ -9107,7 +9256,15 @@
     const queueIssue = isSubmitting ? '' : queuedBridgeIssue(snapshot);
     const isSilentSeal = isSilentSealTask(activeTask);
     const isStage2Resume = Boolean(activeTask && activeTask.resume_stage2);
-    const isPrewarmingFirstLine = !isSilentSeal && stagedMode && Boolean(reqId) && stagedPrewarmingReqId === reqId;
+    const activeAudioGate = curtainAudioGate;
+    const isPrewarmingFirstLine = !isSilentSeal && (
+      isFullAudioHold || (stagedMode && Boolean(reqId) && stagedPrewarmingReqId === reqId)
+    );
+    const matchedTts = (turnTtsProgress && (
+      (activeAudioGate?.turnId && turnTtsProgress.turn_id === activeAudioGate.turnId)
+      || (reqId && turnTtsProgress.turn_id === reqId)
+      || (fullCurtainAudioHoldingId && turnTtsProgress.turn_id === fullCurtainAudioHoldingId)
+    )) ? turnTtsProgress : null;
 
     // Monotonic stage progression per request_id (prevents title/step regressions on SSE/poll gaps)
     let nextStage = 1;
@@ -9126,10 +9283,20 @@
       progText = bCnt > 0 ? ('本场 ' + bCnt + ' 拍 · 结算写入中') : '因果归档中';
     } else if (isPrewarmingFirstLine) {
       nextStage = 5; stepIdx = 3;
-      eyebrow = '声韵初起 · 即刻揭幕';
+      eyebrow = isFullAudioHold ? '满幕声韵 · 即刻揭幕' : '声韵初起 · 即刻揭幕';
       title = '这一幕已成 · 正在备好声韵……';
-      sub = '本幕对白已备妥，声韵就绪后即刻启幕。';
-      progText = pvCount ? ('共 ' + pvCount + ' 句 · 即刻揭幕') : '声韵准备中';
+      sub = isFullAudioHold
+        ? '剧情与因果已全部定格，正在补齐本幕声韵以实现顺畅连播，也可直接揭幕。'
+        : '本幕对白已备妥，前序声韵就绪后即刻启幕（也可直接揭幕边播边缓）。';
+      if (matchedTts && matchedTts.free_total > 0) {
+        const tgt = activeAudioGate?.targetK ? Math.min(activeAudioGate.targetK, matchedTts.free_total) : matchedTts.free_total;
+        const doneN = isFullAudioHold ? matchedTts.free_ready : Math.min(tgt, matchedTts.free_head_ready_count ?? matchedTts.ready);
+        progText = isFullAudioHold
+          ? ('本幕声韵 ' + doneN + ' / ' + matchedTts.free_total + ' 句 · 即将启幕')
+          : ('前序声韵 ' + doneN + ' / ' + tgt + ' 句 · 即将启幕');
+      } else {
+        progText = pvCount ? ('共 ' + pvCount + ' 句 · 声韵就绪中') : '声韵准备中';
+      }
     } else if (stagedMode && (pvStage === 'settling' || pvStage === 'settling_retry') && streamPreview?.stage1_ready === false) {
       nextStage = 3; stepIdx = 2;
       eyebrow = '细修定稿 · 片刻即启';
@@ -9191,8 +9358,12 @@
     }
 
     if (cancelBtn) {
-      cancelBtn.hidden = !(isAct && task?.reservation);
+      cancelBtn.hidden = isFullAudioHold || !(isAct && task?.reservation);
       cancelBtn.disabled = posting || progressing;
+    }
+    if (skipAudioBtn) {
+      skipAudioBtn.hidden = !activeAudioGate;
+      skipAudioBtn.disabled = false;
     }
     if (retryBtn) retryBtn.hidden = true;
     if (fullRetryBtn) fullRetryBtn.hidden = true;
@@ -10924,8 +11095,21 @@
     return '';
   }
 
+  function extractTurnIdFromMsgId(id) {
+    const s = String(id || '').trim();
+    if (!s) return '';
+    if (s.startsWith('preview:')) {
+      const rest = s.slice(8);
+      const sep = rest.lastIndexOf(':');
+      return sep > 0 ? rest.slice(0, sep) : rest;
+    }
+    const sep = s.lastIndexOf(':');
+    return sep > 0 ? s.slice(0, sep) : '';
+  }
+
   function resolveEffectiveVoiceCfg(who, config, m = null) {
     const raw = config?.[who];
+    const freeModel = config?.__settings__?.free_tts_model || 's3-pro-free';
     if (who === '徐志北·心声') {
       const slot = (raw && typeof raw === 'object') ? raw : {};
       const v = String(slot.voice || '').trim();
@@ -10941,7 +11125,7 @@
           ...protag,
           ...slot,
           voice: pv,
-          tts_model: slot.tts_model || 's3-pro-free',
+          tts_model: slot.tts_model || freeModel,
           speed: typeof slot.speed === 'number' ? slot.speed : 0.94,
           volume: typeof slot.volume === 'number' ? slot.volume : -2.5,
           normalize_loudness: false,
@@ -10952,7 +11136,7 @@
       const sameAsProtag = Boolean(pv && v === pv);
       return {
         ...slot,
-        tts_model: slot.tts_model || 's3-pro-free',
+        tts_model: slot.tts_model || freeModel,
         _innerVoiceFx: sameAsProtag,
         ...(sameAsProtag ? { _thoughtEmotion: 'soft' } : {})
       };
@@ -10977,7 +11161,7 @@
       const baseVol = typeof raw.volume === 'number' ? raw.volume : 0;
       return {
         ...raw,
-        tts_model: 's3-pro-free',
+        tts_model: freeModel,
         speed: +Math.max(0.82, Math.min(1.15, baseSpeed * 0.96)).toFixed(2),
         volume: +Math.max(-12, baseVol - 2.0).toFixed(1),
         normalize_loudness: false,
@@ -10998,7 +11182,8 @@
   function resolveVoiceModelKey(who, cfg, settings) {
     const voice = String(cfg?.voice || '');
     if (voice.startsWith('edge:')) return 'edge';
-    return String(cfg?.tts_model || (FREE_DEFAULT_VOICE_ROLES.has(who) ? 's3-pro-free' : (settings?.fish_tts_model || 's3-pro-free'))).trim() || 's3-pro-free';
+    const freeFallback = settings?.free_tts_model || 's3-pro-free';
+    return String(cfg?.tts_model || (FREE_DEFAULT_VOICE_ROLES.has(who) ? freeFallback : (settings?.fish_tts_model || freeFallback))).trim() || freeFallback;
   }
 
   function shortVoiceScriptSig(text) {
@@ -11047,6 +11232,9 @@
     const s = cfg?.__settings__ || {};
     return [
       s.voice_tier || 'free',
+      s.free_tts_model || 's3-pro-free',
+      s.paid_prefetch_mode || 'lookahead_1',
+      String(s.free_mp3_bitrate || 64),
       s.protagonist_voice_enabled === true ? '1' : '0',
       hasUsableVoiceSlot(cfg?.['徐志北']) ? '1' : '0',
       s.action_voice_mode || 'follow_narrator',
@@ -11113,9 +11301,9 @@
     return fishKeyStatusPromise;
   }
 
-  function storeAudioBlob(cacheKey, blob) {
+  function storeAudioBlob(cacheKey, blob, turnTag = '') {
     if (!cacheKey || !blob || !blob.size) return '';
-    const blobUrl = urls.add(blob);
+    const blobUrl = urls.add(blob, turnTag);
     audioCache.set(cacheKey, blobUrl);
     for (const [key, value] of audioCache) if (!urls.has(value)) audioCache.delete(key);
     return blobUrl;
@@ -11174,23 +11362,25 @@
     cancelPrefetch();
     if (!m || !id || !cache.voice || !gesture || document.hidden) return;
     const serial = audioSerial;
-    // 当前句仍在等待上游音频时暂缓前端预取，待当前句下载完成后立刻补发，避免争抢上游队列
-    if (liveTtsFetching) {
+    const cacheOnlyMode = Boolean(opts && opts.cacheOnly);
+    // 非 cacheOnly 模式且当前句仍在等待上游时暂缓，避免争抢上游队列；cacheOnly 仅取本地/后端已就绪缓存，随时可拉
+    if (!cacheOnlyMode && liveTtsFetching) {
       deferredPrefetchJob = { m, id, opts, serial };
       return;
     }
-    const delayMs = Number.isFinite(Number(opts?.delayMs)) ? Math.max(0, Number(opts.delayMs)) : 80;
+    const delayMs = Number.isFinite(Number(opts?.delayMs)) ? Math.max(0, Number(opts.delayMs)) : (cacheOnlyMode ? 40 : 80);
     prefetchTimer = setTimeout(async () => {
       prefetchTimer = null;
       if (serial !== audioSerial || !cache.voice || !gesture || document.hidden) return;
-      if (liveTtsFetching) {
+      if (!cacheOnlyMode && liveTtsFetching) {
         deferredPrefetchJob = { m, id, opts, serial };
         return;
       }
       try {
         const config = await loadVoiceConfig();
         if (serial !== audioSerial || !cache.voice || document.hidden) return;
-        const who = resolveVoiceSpeaker(m, config, opts);
+        const effOpts = (opts && opts.allowNpcThought) ? opts : speakOptsForMessage(m);
+        const who = resolveVoiceSpeaker(m, config, effOpts);
         if (!who) return;
         const cfg = resolveEffectiveVoiceCfg(who, config, m);
         if (!cfg) return;
@@ -11210,38 +11400,132 @@
         if (effPolished) extra.skip_auto_cue = true;
         const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
         const payload = VoiceClient.buildPayload(effScript || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
-        const blob = await VoiceClient.requestAudio(payload, { channel: 'prefetch', isPrefetch: true, maxBytes: 16 * 1024 * 1024, kind: m.kind || '' });
+        const blob = await VoiceClient.requestAudio(payload, {
+          channel: 'prefetch',
+          cacheOnly: cacheOnlyMode,
+          isPrefetch: !cacheOnlyMode,
+          timeoutMs: cacheOnlyMode ? 1200 : VoiceClient.TTS_TIMEOUT_MS,
+          maxBytes: 16 * 1024 * 1024,
+          kind: m.kind || ''
+        });
         if (!cache.voice || document.hidden) return;
-        storeAudioBlob(cacheKey, blob);
+        storeAudioBlob(cacheKey, blob, extractTurnIdFromMsgId(id));
       } catch (_) {}
     }, delayMs);
   }
 
-  function schedulePrefetchWindow(messages, idPrefix, startIndex = 0, previewCtx = null) {
-    if (!Array.isArray(messages) || !messages.length || !cache.voice || document.hidden) return;
+  let lastHydrateRunAt = 0;
+  function hydrateNearbyReadyBlobs(summary) {
+    if (!summary || !summary.turn_id || !Array.isArray(summary.items) || !cache.voice || !gesture || document.hidden) return;
+    const now = Date.now();
+    if (now - lastHydrateRunAt < 240) return;
+    lastHydrateRunAt = now;
+    const readerPv = activeReaderPreview();
+    let msgs = null, idPrefix = '', curCursor = 0;
+    if (readerPv && readerPv.request_id === summary.turn_id) {
+      msgs = readerPv.messages;
+      idPrefix = 'preview:' + readerPv.request_id;
+      curCursor = Math.max(0, Number(readerPv.revealed) || 0);
+    } else {
+      const turn = current();
+      if (turn && turn.id === summary.turn_id && Array.isArray(turn.messages)) {
+        msgs = turn.messages;
+        idPrefix = turn.id;
+        curCursor = Math.max(0, Number(snapshot?.playback?.revealed) || 0);
+      }
+    }
+    if (!msgs || !msgs.length) return;
+    const readyIdxs = summary.items
+      .filter(it => it && it.state === 'ready' && Number.isInteger(it.idx))
+      .map(it => it.idx);
+    if (!readyIdxs.length) return;
+    const targetIdxs = readyIdxs
+      .filter(idx => idx >= Math.max(0, curCursor - 1) && idx <= curCursor + 2)
+      .slice(0, 3);
+    if (!targetIdxs.length) return;
     void loadVoiceConfig().then(async config => {
       if (!config || !cache.voice || document.hidden) return;
+      for (const idx of targetIdxs) {
+        if (!msgs[idx]) continue;
+        const m = withContextHint(msgs[idx], msgs, idx);
+        if (isHiddenNpcThoughtMsg(m)) continue;
+        await hydrateMessageBlobCacheOnly(m, idPrefix + ':' + idx, config, summary.turn_id, 600);
+      }
+    }).catch(() => {});
+  }
+
+  function schedulePrefetchWindow(messages, idPrefix, startIndex = 0, previewCtx = null) {
+    if (!Array.isArray(messages) || !messages.length || !cache.voice || document.hidden) return;
+    const turnId = idPrefix.startsWith('preview:') ? idPrefix.slice(8) : idPrefix;
+    void loadVoiceConfig().then(async config => {
+      if (!config || !cache.voice || document.hidden) return;
+      const settings = config.__settings__ || {};
+      const paidMode = String(settings.paid_prefetch_mode || 'lookahead_1').trim().toLowerCase();
       const voiced = [];
       let needsFish = false;
-      for (let i = Math.max(0, startIndex); i < messages.length && voiced.length < 3; i++) {
+      let mainAheadOffset = 0;
+      let paidCount = 0;
+      // 整幕扫描：免费轨全幕入队（含已解锁心声），付费女主严格遵守 paid_prefetch_mode 与定稿/导演锁
+      for (let i = Math.max(0, startIndex); i < messages.length && voiced.length < 40; i++) {
         const m = withContextHint(messages[i], messages, i);
-        if (previewCtx && shouldDeferPreviewLineAudio(m, previewCtx, config)) continue;
-        const who = resolveVoiceSpeaker(m, config);
+        if (isHiddenNpcThoughtMsg(m)) continue;
+        const isUnlockedNpcThought = isNpcThoughtMsg(m) && getNpcThoughtAccess(m.speaker).canReveal;
+        if (previewCtx && shouldDeferPreviewLineAudio(m, previewCtx, config)) {
+          if (!isUnlockedNpcThought) mainAheadOffset += 1;
+          continue;
+        }
+        const who = resolveVoiceSpeaker(m, config, isUnlockedNpcThought ? { allowNpcThought: true } : {});
         if (!who) continue;
         const effCfg = resolveEffectiveVoiceCfg(who, config, m);
         if (!effCfg) continue;
         const isEdge = String(effCfg.voice).startsWith('edge:');
+        const modelKey = resolveVoiceModelKey(who, effCfg, settings);
+        const isPaidLine = !isEdge && isPaidVoiceModelName(modelKey) && !isUnlockedNpcThought && m.kind !== 'thought';
+        const curOff = isUnlockedNpcThought ? -1 : mainAheadOffset;
+        if (!isUnlockedNpcThought) mainAheadOffset += 1;
+        if (isPaidLine) {
+          if (paidMode === 'off') continue;
+          if (paidMode === 'lookahead_1' && (curOff !== 0 || paidCount >= 1)) continue;
+          if (paidMode === 'lookahead_2' && (curOff > 2 || paidCount >= 2)) continue;
+          paidCount += 1;
+        }
         if (!isEdge) needsFish = true;
         const lineId = idPrefix + ':' + i;
         const emotion = (!isEdge && effCfg._thoughtEmotion) ? effCfg._thoughtEmotion : '';
-        voiced.push({ m, who, effCfg, isEdge, emotion, idx: i, id: lineId, prosodyMod: resolveFrozenProsodyMod(lineId, m, who) });
+        const priority = isUnlockedNpcThought ? 3 : (curOff >= 0 && curOff < 2 ? 1 : 2);
+        voiced.push({
+          m, who, effCfg, isEdge, emotion, idx: i, id: lineId, priority,
+          prosodyMod: resolveFrozenProsodyMod(lineId, m, who)
+        });
+      }
+      // 在沉浸剧场竖屏模式下，确保挂在当前主句上的已解锁心声也一并预热与水合
+      if (isGalgameMobileActive() && Array.isArray(galgameAttachedThoughts) && galgameAttachedThoughts.length) {
+        const seenIds = new Set(voiced.map(v => v.id));
+        for (const att of galgameAttachedThoughts) {
+          if (!att || !att.text || !getNpcThoughtAccess(att.speaker).canReveal) continue;
+          const mAtt = { kind: 'thought', speaker: att.speaker, text: att.text };
+          const who = resolveVoiceSpeaker(mAtt, config, { allowNpcThought: true });
+          if (!who) continue;
+          const effCfg = resolveEffectiveVoiceCfg(who, config, mAtt);
+          if (!effCfg) continue;
+          const isEdge = String(effCfg.voice).startsWith('edge:');
+          if (!isEdge) needsFish = true;
+          const lid = att.id || (idPrefix + ':att:' + voiced.length);
+          if (seenIds.has(lid)) continue;
+          seenIds.add(lid);
+          voiced.push({
+            m: mAtt, who, effCfg, isEdge,
+            emotion: (!isEdge && effCfg._thoughtEmotion) ? effCfg._thoughtEmotion : '',
+            idx: Math.max(0, startIndex), id: lid, priority: 3, prosodyMod: null
+          });
+        }
       }
       if (!voiced.length) return;
       const fishOk = needsFish ? await ensureFishKeyReady() : false;
       if (!cache.voice || document.hidden) return;
       const ready = voiced.filter(v => v.isEdge || fishOk);
       if (!ready.length) return;
-      // 全部候选句按序入后端低优先级队列（严格先合成下一句，且实时播放中自动礼让）；下一句待当前句落网后再同步进浏览器 Blob 缓存
+      // 整幕交由后端 AIMD 4-Worker 游标优先池统一调度；前端仅以 cache_only 静默水合已就绪的紧邻句到 Blob，彻底消灭 429 撞车
       if (typeof VoiceClient.prefetchBatch === 'function') {
         void VoiceClient.prefetchBatch(ready.map(v => {
           const { script: effScript, polished: effPolished } = resolveEffectiveVoiceScript(v.m, config);
@@ -11250,11 +11534,18 @@
           if (!effPolished && v.m.subtext_hint) extra.subtext_hint = v.m.subtext_hint;
           if (effScript) extra.voice_script = effScript;
           if (effPolished) extra.skip_auto_cue = true;
-          return VoiceClient.buildPayload(effScript || v.m.text, v.effCfg, config.__settings__ || {}, v.emotion, v.who, v.prosodyMod, extra);
-        }));
+          const pl = VoiceClient.buildPayload(effScript || v.m.text, v.effCfg, settings, v.emotion, v.who, v.prosodyMod, extra);
+          pl.seq_index = v.idx;
+          pl.priority = v.priority;
+          pl.kind = v.m.kind || '';
+          return pl;
+        }), { turn_id: turnId, cursor: Math.max(0, startIndex) });
       }
       if (gesture) {
-        schedulePrefetch(ready[0].m, ready[0].id);
+        const hydrateTargets = ready.slice(0, 2);
+        for (const ht of hydrateTargets) {
+          void hydrateMessageBlobCacheOnly(ht.m, ht.id, config, turnId, 600);
+        }
       }
     }).catch(() => {});
   }
@@ -11495,6 +11786,7 @@
         updateSpeakingUI();
         syncThoughtPopoverAudioUI();
       };
+      const turnTag = extractTurnIdFromMsgId(id);
       const playBuffered = async (payload, { cacheOnly = false } = {}) => {
         const blob = await VoiceClient.requestAudio(payload, {
           channel: 'live',
@@ -11503,7 +11795,7 @@
           kind: m.kind || ''
         });
         if (serial !== audioSerial || !cache.voice || document.hidden) return;
-        const blobUrl = storeAudioBlob(cacheKey, blob);
+        const blobUrl = storeAudioBlob(cacheKey, blob, turnTag);
         const label = isThoughtLine ? '心声轻语中' : (isRetake ? (isD3 ? 'D3 重演朗读中' : '重演朗读中') : (isD3 ? 'D3 朗读中' : '朗读中'));
         await startBlobPlayback(blobUrl, label);
       };
@@ -11555,6 +11847,7 @@
         if (isRetake) extra.retake = true;
         const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
         const payload = VoiceClient.buildPayload(effScript || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
+        if (turnTag) payload.turn_id = turnTag;
         if (isRetake) {
           await playBuffered(payload);
         } else {
@@ -11577,7 +11870,7 @@
             },
             onComplete: blob => {
               if (blob && cache.voice && !isRetake) {
-                storeAudioBlob(cacheKey, blob);
+                storeAudioBlob(cacheKey, blob, turnTag);
               }
             },
             onFallbackBlob: async blob => {
@@ -11585,7 +11878,7 @@
               fellBackInStream = true;
               if (activeStream === stream) activeStream = null;
               resetAudioElement();
-              const blobUrl = storeAudioBlob(cacheKey, blob);
+              const blobUrl = storeAudioBlob(cacheKey, blob, turnTag);
               const label = isThoughtLine ? '心声轻语中' : (isD3 ? 'D3 朗读中' : '朗读中');
               await startBlobPlayback(blobUrl, label);
               controls();
@@ -18303,6 +18596,9 @@
         mkSwitchRow('揭幕方式', '先行揭幕在写就后即刻开演，因果轻快同步；完整揭幕待一切定格后再启幕', [['staged', '先行揭幕'], ['curtain', '完整揭幕']], prefs.displayMode, v => {
           prefs.displayMode = v;
           savePrefs();
+          releaseCurtainAudioGate('mode_change');
+          fullCurtainAudioHoldingId = '';
+          fullCurtainAudioToken += 1;
           if (v === 'curtain') {
             stagedPrewarmingReqId = '';
             stagedPrewarmToken += 1;
@@ -18314,9 +18610,10 @@
           controls();
           toast(v === 'staged' ? '已设为先行揭幕（写就即开演）' : '已设为完整揭幕（全部定格后开演）');
         }),
-        mkSwitchRow('洞察之瞳 · 心声显影', '仅玩家可见，志北不能据此提问；关闭时仅留淡淡微痕（主角心声不受影响）', [['on', '开启显影'], ['off', '暂时隐藏']], prefs.insightThoughts !== false ? 'on' : 'off', v => {
+        mkSwitchRow('洞察之瞳 · 心声显影', '仅玩家可见，志北不能据此提问；解锁后可自动轻声播报心声，关闭时完全静默', [['on', '开启显影'], ['off', '暂时隐藏']], prefs.insightThoughts !== false ? 'on' : 'off', v => {
           prefs.insightThoughts = v === 'on';
           savePrefs();
+          syncInsightThoughtsPref(prefs.insightThoughts);
           segmentDomCache.clear();
           signature = '';
           render();
@@ -18753,14 +19050,41 @@
       const actScopeSwitch = node('div', 'seg-switch');
       const actScopeButtons = new Map();
 
+      const freeModelRow = node('div', 'pref-row');
+      const freeModelLbl = node('div', 'pref-row-label');
+      const freeModelDesc = node('span', '', '默认 S3 Pro Free（原生音质 + 并行预热）；若遇免费池高峰排队，可临时切 S2.1 极速备用。');
+      freeModelLbl.append(node('strong', '', '免费声道引擎'), freeModelDesc);
+      const freeModelSwitch = node('div', 'seg-switch');
+      const freeModelButtons = new Map();
+
+      const paidPrefRow = node('div', 'pref-row');
+      const paidPrefLbl = node('div', 'pref-row-label');
+      const paidPrefDesc = node('span', '', '仅在 Pro / Drama 3 生效（免费旁白/动作/心声恒全速预热）；紧邻1句在定稿且导演完工后预拉下1句女主台词。');
+      paidPrefLbl.append(node('strong', '', '付费女主预热'), paidPrefDesc);
+      const paidPrefSwitch = node('div', 'seg-switch');
+      const paidPrefButtons = new Map();
+
+      const freeBrRow = node('div', 'pref-row');
+      const freeBrLbl = node('div', 'pref-row-label');
+      const freeBrDesc = node('span', '', '旁白/动作/主角/心声的 MP3 码率；64k 体积与流量减半（三女主维持 128k 高清）。');
+      freeBrLbl.append(node('strong', '', '免费声道码率'), freeBrDesc);
+      const freeBrSwitch = node('div', 'seg-switch');
+      const freeBrButtons = new Map();
+
       const markRoutingUI = cfg => {
         const s = cfg?.__settings__ || {};
         const pOn = s.protagonist_voice_enabled === true;
         const aMode = s.action_voice_mode || 'follow_narrator';
         const aScope = s.action_voice_scope || 'all';
+        const fModel = s.free_tts_model || 's3-pro-free';
+        const pPref = s.paid_prefetch_mode || 'lookahead_1';
+        const fBr = Number(s.free_mp3_bitrate) === 128 ? 128 : 64;
         for (const [val, btn] of protagButtons) btn.setAttribute('aria-pressed', String(val === pOn));
         for (const [val, btn] of actModeButtons) btn.setAttribute('aria-pressed', String(val === aMode));
         for (const [val, btn] of actScopeButtons) btn.setAttribute('aria-pressed', String(val === aScope));
+        for (const [val, btn] of freeModelButtons) btn.setAttribute('aria-pressed', String(val === fModel));
+        for (const [val, btn] of paidPrefButtons) btn.setAttribute('aria-pressed', String(val === pPref));
+        for (const [val, btn] of freeBrButtons) btn.setAttribute('aria-pressed', String(val === fBr));
         const hasProtagVoice = hasUsableVoiceSlot(cfg?.['徐志北']);
         const hints = [];
         if (curProtagStyle === 'silent') hints.push('当前为「仅动作感官」模式，切回「自然流畅」或「克制忠实」后方有主角台词');
@@ -18895,7 +19219,47 @@
       }
       vdRow.append(vdLbl, vdSwitch);
 
-      voiceGroup.append(tierRow, vdRow, protagRow, actModeRow, actScopeRow);
+      for (const [val, label] of [['s3-pro-free', 'S3 Pro 推荐'], ['s2.1-pro-free', 'S2.1 极速']]) {
+        const b = node('button', '', label);
+        b.type = 'button';
+        b.setAttribute('aria-pressed', 'false');
+        b.onclick = () => {
+          haptic(8);
+          void applyRoutingPatch({ free_tts_model: val }, val === 's3-pro-free' ? '免费通道已设为 S3 Pro Free（推荐音质）' : '免费通道已切至 S2.1 Pro Free（极速备用）');
+        };
+        freeModelButtons.set(val, b);
+        freeModelSwitch.append(b);
+      }
+      freeModelRow.append(freeModelLbl, freeModelSwitch);
+
+      for (const [val, label] of [['lookahead_1', '紧邻1句'], ['off', '零预拉'], ['lookahead_2', '超前2句']]) {
+        const b = node('button', '', label);
+        b.type = 'button';
+        b.setAttribute('aria-pressed', 'false');
+        b.onclick = () => {
+          haptic(8);
+          const msg = val === 'off' ? '付费女主已设为零预拉（仅点击按需合成）' : (val === 'lookahead_2' ? '付费女主已设为超前 2 句畅听预拉' : '付费女主已设为紧邻 1 句精准微预拉');
+          void applyRoutingPatch({ paid_prefetch_mode: val }, msg);
+        };
+        paidPrefButtons.set(val, b);
+        paidPrefSwitch.append(b);
+      }
+      paidPrefRow.append(paidPrefLbl, paidPrefSwitch);
+
+      for (const [val, label] of [[64, '64k 省流'], [128, '128k 标准']]) {
+        const b = node('button', '', label);
+        b.type = 'button';
+        b.setAttribute('aria-pressed', 'false');
+        b.onclick = () => {
+          haptic(8);
+          void applyRoutingPatch({ free_mp3_bitrate: val }, val === 64 ? '免费声道码率已设为 64k（体积减半）' : '免费声道码率已设为 128k');
+        };
+        freeBrButtons.set(val, b);
+        freeBrSwitch.append(b);
+      }
+      freeBrRow.append(freeBrLbl, freeBrSwitch);
+
+      voiceGroup.append(tierRow, freeModelRow, paidPrefRow, freeBrRow, vdRow, protagRow, actModeRow, actScopeRow);
       pane.append(voiceGroup);
 
       // Collapsible Fish API Key Card (auto-opens only when unconfigured)
@@ -19001,7 +19365,11 @@
       diagRefreshBtn.type = 'button';
       const diagCopyBtn = node('button', 'btn-outline', '复制报告');
       diagCopyBtn.type = 'button';
-      diagTools.append(diagRefreshBtn, diagCopyBtn);
+      const clearFreeCacheBtn = node('button', 'btn-outline', '清免费缓存');
+      clearFreeCacheBtn.type = 'button';
+      const clearAllCacheBtn = node('button', 'btn-outline', '清全部缓存');
+      clearAllCacheBtn.type = 'button';
+      diagTools.append(diagRefreshBtn, diagCopyBtn, clearFreeCacheBtn, clearAllCacheBtn);
       const diagPre = node('pre', '');
       diagPre.style.cssText = 'margin:8px 0 0;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);font-size:11.5px;line-height:1.45;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-variant-numeric:tabular-nums;';
       diagPre.textContent = '展开后自动拉取最近诊断记录…';
@@ -19021,8 +19389,10 @@
         }
         const lines = [];
         const srvCache = srv?.cache || {};
-        lines.push(`[后端状态] 内存缓存 ${srvCache.mem_entries ?? '-'} 条 (${Math.round((srvCache.mem_bytes || 0) / 1024)}KB) · 在途 ${srvCache.inflight_count ?? 0} · 429冷却 ${srv?.cooldown_remaining_sec ?? 0}s · S3回退 ${(srv?.s3_fallback_active || []).join(',') || '无'}`);
-        lines.push(`[前端状态] 本地Blob ${urls.entries.size} 条 (${Math.round(urls.bytes / 1024)}KB) · 手势=${gesture ? '已解锁' : '未解锁'} · AudioCtx=${innerVoiceFx?.ctx?.state || '未启用'}`);
+        const actTurn = srv?.active_turn;
+        const turnTxt = actTurn ? ` · 当前幕 ${actTurn.ready}/${actTurn.total}(免费 ${actTurn.free_ready}/${actTurn.free_total})` : '';
+        lines.push(`[后端状态] 内存 ${srvCache.mem_entries ?? '-'} 条 (${Math.round((srvCache.mem_bytes || 0) / 1024)}KB) · 磁盘免费 ${Math.round((srvCache.disk_free_bytes || 0) / 1024)}KB(${srvCache.disk_free_files ?? 0}) / 付费 ${Math.round((srvCache.disk_paid_bytes || 0) / 1024)}KB(${srvCache.disk_paid_files ?? 0}) · AIMD并发=${srv?.aimd_limit ?? '-'} · 在途 ${srvCache.inflight_count ?? 0} · 429冷却 ${srv?.cooldown_remaining_sec ?? 0}s${turnTxt}`);
+        lines.push(`[前端状态] 本地Blob ${urls.entries.size} 条 (${Math.round(urls.bytes / 1024)}KB) · 免费切幕自动清，付费保留防回听二次扣费 · 手势=${gesture ? '已解锁' : '未解锁'}`);
         lines.push('');
         lines.push('── 后端最近合成/预热 ──');
         const sRecent = Array.isArray(srv?.recent) ? srv.recent.slice(0, 12) : [];
@@ -19060,6 +19430,29 @@
           toast('已复制脱敏语音诊断报告');
         } catch (_) {
           toast('请手动长按上方日志框复制');
+        }
+      };
+      clearFreeCacheBtn.onclick = async () => {
+        haptic(8);
+        try {
+          const res = await VoiceClient.clearTtsCache('free');
+          clearAudioCache();
+          toast(`已清理免费语音缓存（释放 ${Math.round(((res?.freed_disk_bytes || 0) + (res?.freed_mem_bytes || 0)) / 1024)} KB）`);
+          void loadVoiceDiagnostics();
+        } catch (err) {
+          toast('清理失败：' + (err?.message || err));
+        }
+      };
+      clearAllCacheBtn.onclick = async () => {
+        haptic(8);
+        if (!window.confirm('清理全部缓存会一并删除已付费合成的女主音频，上滑回听将重新计费。确认继续？')) return;
+        try {
+          const res = await VoiceClient.clearTtsCache('all');
+          clearAudioCache();
+          toast(`已清理全部语音缓存（释放 ${Math.round(((res?.freed_disk_bytes || 0) + (res?.freed_mem_bytes || 0)) / 1024)} KB）`);
+          void loadVoiceDiagnostics();
+        } catch (err) {
+          toast('清理失败：' + (err?.message || err));
         }
       };
 
@@ -20970,6 +21363,12 @@
         syncVoicePlaybackPref(Boolean(cache.voice));
       }
     }
+    if (typeof insightPrefBootSynced !== 'undefined' && !insightPrefBootSynced && typeof fresh?.preferences?.insight_thoughts_enabled === 'boolean') {
+      insightPrefBootSynced = true;
+      if (fresh.preferences.insight_thoughts_enabled !== (prefs.insightThoughts !== false)) {
+        syncInsightThoughtsPref(prefs.insightThoughts !== false);
+      }
+    }
     if (fresh && fresh.compact && snapshot && snapshot.save_epoch === fresh.save_epoch) {
       fresh = {
         ...snapshot,
@@ -21231,6 +21630,12 @@
     if (prevSegmentId && fresh.playback?.segment_id && fresh.playback.segment_id !== prevSegmentId) {
       const settledTurn = history.find(t => t.id === fresh.playback.segment_id);
       if (settledTurn) checkTurnStageEffects(settledTurn);
+      if (typeof urls !== 'undefined' && typeof urls?.pruneOlderTurns === 'function') {
+        urls.pruneOlderTurns([fresh.playback.segment_id, prevSegmentId]);
+        if (typeof audioCache !== 'undefined') {
+          for (const [k, v] of audioCache) if (!urls.has(v)) audioCache.delete(k);
+        }
+      }
     } else if (!prevSegmentId && fresh.playback?.segment_id) {
       lastEffectSegmentId = fresh.playback.segment_id;
     }
@@ -21245,8 +21650,50 @@
       const revCount = Math.min(committedTurn?.messages?.length || 0, fresh.playback.revealed || 1);
       const revIdx = committedTurn?.messages?.length ? resolveFocalAudioIndex(committedTurn.messages, revCount) : -1;
       if (revIdx >= 0 && committedTurn?.messages?.[revIdx]) {
-        void speak(withContextHint(committedTurn.messages[revIdx], committedTurn.messages, revIdx), committedTurn.id + ':' + revIdx);
-        schedulePrefetchWindow(committedTurn.messages, committedTurn.id, Math.max(revIdx + 1, revCount));
+        const startCommittedSpeak = () => {
+          const firstM = committedTurn.messages[revIdx];
+          if (firstM && !isHiddenNpcThoughtMsg(firstM)) {
+            void speak(withContextHint(firstM, committedTurn.messages, revIdx), committedTurn.id + ':' + revIdx, speakOptsForMessage(firstM));
+          }
+          schedulePrefetchWindow(committedTurn.messages, committedTurn.id, Math.max(revIdx + 1, revCount));
+        };
+        if (isFullCurtainMode() && cache.voice && gesture && !document.hidden) {
+          const holdToken = ++fullCurtainAudioToken;
+          fullCurtainAudioHoldingId = committedTurn.id;
+          updateStageCurtain();
+          void (async () => {
+            try {
+              const cfgNow = await loadVoiceConfig().catch(() => voiceConfigCache);
+              if (holdToken !== fullCurtainAudioToken) return;
+              const targetK = countEligibleFreeHeadLines(committedTurn.messages, revIdx, cfgNow, null, 6);
+              if (targetK > 0) {
+                await waitCurtainAudioGate({
+                  turnId: committedTurn.id,
+                  mode: 'curtain',
+                  cursor: revIdx,
+                  targetK,
+                  softTimeoutMs: 8000,
+                  msgs: committedTurn.messages,
+                  config: cfgNow
+                });
+              }
+              if (holdToken !== fullCurtainAudioToken) return;
+              const fm = withContextHint(committedTurn.messages[revIdx], committedTurn.messages, revIdx);
+              if (cfgNow && fm && !isHiddenNpcThoughtMsg(fm)) {
+                await hydrateMessageBlobCacheOnly(fm, committedTurn.id + ':' + revIdx, cfgNow, committedTurn.id, 600);
+              }
+            } catch (_) {} finally {
+              if (holdToken === fullCurtainAudioToken) {
+                fullCurtainAudioHoldingId = '';
+                updateStageCurtain();
+                controls();
+                startCommittedSpeak();
+              }
+            }
+          })();
+        } else {
+          startCommittedSpeak();
+        }
       }
     }
     if (shouldShowSettleDoneToast) {
@@ -21400,8 +21847,11 @@
             controls();
           } else {
             pendingDeferredAudioKey = '';
-            void speak(withContextHint(m, readerPv.messages, focusIdx), lineId);
+            void speak(withContextHint(m, readerPv.messages, focusIdx), lineId, speakOptsForMessage(m));
           }
+        }
+        if (typeof VoiceClient.updateTurnCursor === 'function') {
+          void VoiceClient.updateTurnCursor(readerPv.request_id, readerPv.revealed);
         }
         schedulePrefetchWindow(readerPv.messages, 'preview:' + readerPv.request_id, readerPv.revealed, readerPv);
       } else {
@@ -21503,7 +21953,10 @@
           : -1;
         const m = focusIdx >= 0 ? turn.messages[focusIdx] : null;
         if (m && !isHiddenNpcThought(m)) {
-          void speak(withContextHint(m, turn.messages, focusIdx), turn.id + ':' + focusIdx);
+          void speak(withContextHint(m, turn.messages, focusIdx), turn.id + ':' + focusIdx, speakOptsForMessage(m));
+        }
+        if (turn?.id && typeof VoiceClient.updateTurnCursor === 'function') {
+          void VoiceClient.updateTurnCursor(turn.id, revealed);
         }
         if (turn?.messages) schedulePrefetchWindow(turn.messages, turn.id, revealed);
       }
@@ -21919,6 +22372,12 @@
     }).catch(() => {});
   }
 
+  function syncInsightThoughtsPref(enabled) {
+    void api('preferences', { insight_thoughts_enabled: !!enabled }).then(res => {
+      if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
+    }).catch(() => {});
+  }
+
   function toggleVoice() {
     haptic(8);
     unlock();
@@ -21926,12 +22385,18 @@
     save();
     syncVoicePlaybackPref(cache.voice);
     if (!cache.voice) {
+      releaseCurtainAudioGate('muted');
+      fullCurtainAudioHoldingId = '';
+      fullCurtainAudioToken += 1;
       stopVoice();
       stopCharGreeting();
+      updateStageCurtain();
       toast('语音已静音');
     } else {
       toast('语音已开启');
-      if (audioMessage) void speak(audioMessage.m, audioMessage.id);
+      if (audioMessage && !isHiddenNpcThoughtMsg(audioMessage.m)) {
+        void speak(audioMessage.m, audioMessage.id, speakOptsForMessage(audioMessage.m));
+      }
     }
     controls();
   }
@@ -23801,6 +24266,14 @@
         try {
           const pv = JSON.parse(event.data);
           applyStreamPreview(pv, false);
+        } catch (_) {}
+      });
+      es.addEventListener('tts_progress', event => {
+        trackSseEventSeq(event);
+        try {
+          const summary = JSON.parse(event.data);
+          checkCurtainAudioGate(summary);
+          hydrateNearbyReadyBlobs(summary);
         } catch (_) {}
       });
       es.addEventListener('committed', event => { trackSseEventSeq(event); if (sealTaskNotify) sealTaskNotify(); scheduleRestore(20); });

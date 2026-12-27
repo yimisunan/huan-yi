@@ -189,35 +189,30 @@ class PlaybackChecks(unittest.TestCase):
   },ensure_ascii=False),encoding='utf-8')
   ir.save_story_prefs(self.root,{'voice_playback_enabled':True})
 
-  # Initial commit prewarms first 3 lines (0, 1, 2)
+  # Initial commit prewarms all closed free lines in the slice (0..4) and preserves adjacent action context_hint on index 4
   self.service._trigger_tts_prewarm(long_msgs[:5],dedup_prefix='seg-roll-prewarm',stage='committed')
   self.assertEqual(len(batches),1)
-  self.assertEqual([x['text'] for x in batches[0]],[m['text'] for m in long_msgs[:3]])
+  self.assertEqual([x['text'] for x in batches[0]],[m['text'] for m in long_msgs[:5]])
+  self.assertIn('轻敲桌面',batches[0][4].get('context_hint',''))
 
-  # Step to revealed=1: still hides unrevealed messages from client, rolls prewarm to line index 3 only
+  # Step to revealed=1: still hides unrevealed messages from client; already-prewarmed lines 0..4 are deduped, remaining line 5 catches up
   batches.clear()
   step1=self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-roll-prewarm','revealed':1,'completed':False,'compact':True})
   self.assertEqual(len(step1['history'][0]['messages']),1)
   self.assertEqual(len(batches),1)
-  self.assertEqual([x['text'] for x in batches[0]],[long_msgs[3]['text']])
+  self.assertEqual([x['text'] for x in batches[0]],[long_msgs[5]['text']])
 
-  # Step to revealed=2: rolls prewarm to line index 4 and preserves adjacent action context_hint from index 3
+  # Muted voice disables playback prewarm cleanly even for unprewarmed lines
   batches.clear()
-  self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-roll-prewarm','revealed':2,'completed':False,'compact':True})
-  self.assertEqual(len(batches),1)
-  self.assertEqual(batches[0][0]['text'],long_msgs[4]['text'])
-  self.assertIn('轻敲桌面',batches[0][0].get('context_hint',''))
-
-  # Muted voice disables playback rolling prewarm cleanly
-  batches.clear()
+  self.service._prewarmed_keys.clear()
   ir.save_story_prefs(self.root,{'voice_playback_enabled':False})
-  self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-roll-prewarm','revealed':3,'completed':False,'compact':True})
+  self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-roll-prewarm','revealed':2,'completed':False,'compact':True})
   self.assertEqual(batches,[])
 
-  # Re-enable voice: advancing to revealed=4 catches up remaining line index 5
+  # Re-enable voice: advancing catches up cleanly and preserves adjacent action context_hint
   ir.save_story_prefs(self.root,{'voice_playback_enabled':True})
-  self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-roll-prewarm','revealed':4,'completed':False,'compact':True})
+  self.service.playback_progress({'save_epoch':self.service._save_epoch(),'segment_id':'seg-roll-prewarm','revealed':3,'completed':False,'compact':True})
   self.assertEqual(len(batches),1)
-  self.assertEqual([x['text'] for x in batches[0]],[long_msgs[5]['text']])
+  self.assertTrue(any('轻敲桌面' in (x.get('context_hint') or '') for x in batches[0]))
 
 if __name__=='__main__':unittest.main(verbosity=2)

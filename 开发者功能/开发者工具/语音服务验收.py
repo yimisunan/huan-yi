@@ -507,7 +507,31 @@ class VoiceServiceChecks(unittest.TestCase):
             'protagonist_voice_enabled': True,
             'action_voice_mode': 'separate',
             'action_voice_scope': 'heroines',
+            'free_tts_model': 's3-pro-free',
+            'paid_prefetch_mode': 'lookahead_1',
+            'free_mp3_bitrate': 64,
         })
+
+        # 1b. Update new routing options: free_tts_model, paid_prefetch_mode, free_mp3_bitrate
+        res2 = self.client.post(
+            '/api/voice_routing',
+            headers={'X-Voice-Client': '1'},
+            json={'free_tts_model': 's2.1-pro-free', 'paid_prefetch_mode': 'off', 'free_mp3_bitrate': 128},
+        )
+        self.assertEqual(res2.status_code, 200)
+        b2 = res2.get_json()
+        self.assertEqual(b2['routing']['free_tts_model'], 's2.1-pro-free')
+        self.assertEqual(b2['routing']['paid_prefetch_mode'], 'off')
+        self.assertEqual(b2['routing']['free_mp3_bitrate'], 128)
+        self.assertEqual(b2['config']['旁白']['tts_model'], 's2.1-pro-free')
+        self.assertEqual(b2['config']['旁白']['mp3_bitrate'], 128)
+        # Switch back to default s3-pro-free & 64kbps before tier checks
+        res3 = self.client.post(
+            '/api/voice_routing',
+            headers={'X-Voice-Client': '1'},
+            json={'free_tts_model': 's3-pro-free', 'paid_prefetch_mode': 'lookahead_1', 'free_mp3_bitrate': 64},
+        )
+        self.assertEqual(res3.status_code, 200)
 
         # 2. /api/voice_tier keeps 旁白 / 动作 / 徐志北 on s2.1-pro-free and applies DRAMA3_ROLE_PROFILES to 3 heroines
         tier_res = self.client.post('/api/voice_tier', headers={'X-Voice-Client': '1'}, json={'tier': 'drama'})
@@ -836,97 +860,189 @@ class VoiceServiceChecks(unittest.TestCase):
         self.assertIn('[REDACTED]', raw_dump)
         self.assertTrue(any(row.get('cache_hit') == 'inflight_stream' for row in diag_body['recent']))
 
-    def test_timeout_floors_live_priority_and_free_prefetch_serialization(self):
+    def test_timeout_floors_aimd_parallel_prewarm_and_turn_eviction(self):
         # 1. Backend upstream & stream timeouts comfortably cover real Fish free-tier latency
         self.assertGreaterEqual(module.FISH_HTTP_TIMEOUT[1], 45)
         self.assertGreaterEqual(module.TTS_STREAM_FIRST_TIMEOUT, 45)
         self.assertGreaterEqual(module.TTS_STREAM_CHUNK_TIMEOUT, 30)
 
-        # 2. Live TTS holds priority: background /api/tts/prefetch waits (never dropped) & client prefetch=True yields 429
-        live_entered = threading.Event()
-        release_live = threading.Event()
-        prefetch_started_while_live = []
-        prefetch_done = threading.Event()
+        # 2. S3 Pro / S3 Pro Free legacy latency='normal' upgrades to low / balanced; Drama 3 stays 'normal'
+        p_s3_pro = module._build_fish_payload('测试', 'vid', {'latency': 'normal'}, tts_model='s3-pro')
+        p_s3_free = module._build_fish_payload('测试', 'vid', {'latency': 'normal'}, tts_model='s3-pro-free')
+        p_d3 = module._build_fish_payload('测试', 'vid', {'latency': 'normal'}, tts_model='drama-3')
+        self.assertEqual(p_s3_pro['latency'], 'low')
+        self.assertEqual(p_s3_free['latency'], 'balanced')
+        self.assertEqual(p_d3['latency'], 'normal')
 
-        def fake_fish_live_priority(payload, tts_model, on_chunk=None, **_kwargs):
-            txt = payload['text']
-            if '实时句' in txt:
-                live_entered.set()
-                release_live.wait(3.0)
-                if on_chunk:
-                    on_chunk(b'LIVE-AUDIO')
-                return b'LIVE-AUDIO'
-            if not release_live.is_set():
-                prefetch_started_while_live.append(txt)
-            if on_chunk:
-                on_chunk(b'PF-AUDIO')
-            prefetch_done.set()
-            return b'PF-AUDIO'
-
-        live_result = {}
-        with patch.object(module, '_fish_audio', side_effect=fake_fish_live_priority):
-            def run_live():
-                c = module.app.test_client()
-                r = c.post('/api/tts', json={'text': '实时句优先测试。', 'speaker': '旁白'})
-                live_result['status'] = r.status_code
-                live_result['data'] = r.data
-
-            t_live = threading.Thread(target=run_live)
-            t_live.start()
-            self.assertTrue(live_entered.wait(2.0), 'Live TTS should enter upstream producer')
-
-            # Queue background prewarm while live is active: must wait, NOT run concurrently
-            r_pf = self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
-                'items': [{'text': '后台排队预热句。', 'speaker': '旁白'}]
-            })
-            self.assertEqual(r_pf.status_code, 202)
-            # Client prefetch=True for uncached item yields immediately with 429 prefetch_deferred
-            r_cli_pf = self.client.post('/api/tts', json={
-                'text': '前端预取礼让句。', 'speaker': '旁白', 'prefetch': True
-            })
-            self.assertEqual(r_cli_pf.status_code, 429)
-            self.assertEqual(r_cli_pf.get_json().get('error_code'), 'prefetch_deferred')
-            time.sleep(0.15)
-            self.assertEqual(prefetch_started_while_live, [], 'Background prewarm must NOT compete with active live TTS')
-
-            # Once live finishes, queued prewarm wakes automatically and completes
-            release_live.set()
-            t_live.join(timeout=3.0)
-            self.assertEqual(live_result.get('status'), 200)
-            self.assertTrue(prefetch_done.wait(3.0), 'Deferred prewarm job must resume automatically once live completes')
-
-        # 3. Free Fish background prewarm serializes strictly 1-at-a-time (prevents free-tier queue choking)
+        # 3. AIMD parallel free prewarm runs >= 2 concurrently (no longer starved at 1) AND continues alongside live TTS
+        module._reset_fish_aimd(4)
         active_free = 0
         max_concurrent_free = 0
         free_done_count = 0
         free_lock = threading.Lock()
         all_free_done = threading.Event()
+        barrier = threading.Event()
 
-        def fake_fish_free_serial(payload, tts_model, on_chunk=None, **_kwargs):
+        def fake_fish_parallel(payload, tts_model, on_chunk=None, **_kwargs):
             nonlocal active_free, max_concurrent_free, free_done_count
             with free_lock:
                 active_free += 1
                 max_concurrent_free = max(max_concurrent_free, active_free)
-            time.sleep(0.12)
+                if max_concurrent_free >= 2:
+                    barrier.set()
+            barrier.wait(1.2)
+            time.sleep(0.05)
             with free_lock:
                 active_free -= 1
                 free_done_count += 1
-                if free_done_count >= 2:
+                if free_done_count >= 4:
                     all_free_done.set()
             if on_chunk:
-                on_chunk(b'SERIAL-OK')
-            return b'SERIAL-OK'
+                on_chunk(b'PARALLEL-OK')
+            return b'PARALLEL-OK'
 
-        with patch.object(module, '_fish_audio', side_effect=fake_fish_free_serial):
-            r_ser = self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
+        with patch.object(module, '_fish_audio', side_effect=fake_fish_parallel):
+            r_par = self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
+                'turn_id': 'turn-par-1',
+                'cursor': 0,
                 'items': [
-                    {'text': '免费串行预热一。', 'speaker': '旁白'},
-                    {'text': '免费串行预热二。', 'speaker': '动作'},
+                    {'text': '并行预热一。', 'speaker': '旁白', 'seq_index': 0, 'priority': 1, 'kind': 'narration'},
+                    {'text': '并行预热二。', 'speaker': '动作', 'seq_index': 1, 'priority': 1, 'kind': 'action'},
+                    {'text': '并行预热三。', 'speaker': '旁白', 'seq_index': 2, 'priority': 2, 'kind': 'narration'},
+                    {'text': '并行预热四。', 'speaker': '动作', 'seq_index': 3, 'priority': 2, 'kind': 'action'},
                 ]
             })
-            self.assertEqual(r_ser.status_code, 202)
-            self.assertTrue(all_free_done.wait(3.0), 'Both serialized free prewarm jobs should complete')
-            self.assertEqual(max_concurrent_free, 1, 'Free Fish prewarm must run strictly 1-at-a-time')
+            self.assertEqual(r_par.status_code, 202)
+            self.assertTrue(all_free_done.wait(4.0), 'All 4 parallel free prewarm jobs should complete')
+            self.assertGreaterEqual(max_concurrent_free, 2, 'AIMD free Fish prewarm must run concurrently (>=2)')
+
+        # 4. /api/tts/turn_status & /api/tts/turn_cursor report readiness accurately
+        st_res = self.client.get('/api/tts/turn_status?turn_id=turn-par-1&cursor=0')
+        self.assertEqual(st_res.status_code, 200)
+        st = st_res.get_json()
+        self.assertEqual(st['turn_id'], 'turn-par-1')
+        self.assertEqual(st['total'], 4)
+        self.assertEqual(st['free_ready'], 4)
+        self.assertEqual(st['head_ready_count'], 4)
+
+        cur_res = self.client.post('/api/tts/turn_cursor', headers={'X-Voice-Client': '1'}, json={
+            'turn_id': 'turn-par-1', 'cursor': 2,
+        })
+        self.assertEqual(cur_res.status_code, 200)
+        self.assertEqual(cur_res.get_json()['cursor'], 2)
+        self.assertEqual(cur_res.get_json()['turn_status']['head_ready_count'], 2)
+
+        # 5. AIMD multiplicative decrease on 429 & additive recovery on consecutive OKs
+        module._reset_fish_aimd(4)
+        module._record_fish_429()
+        self.assertEqual(module._get_fish_aimd_limit(), 2)
+        module._record_fish_429()
+        self.assertEqual(module._get_fish_aimd_limit(), 1)
+        for _ in range(module._FISH_AIMD_RECOVER_STREAK):
+            module._record_fish_ok()
+        self.assertEqual(module._get_fish_aimd_limit(), 2)
+        module._reset_fish_aimd(4)
+
+        # 6. Turn-aware free eviction cleans turns older than keep_turns=2 while preserving paid cache 100%
+        k_t1 = '1' * 64
+        k_t2 = '2' * 64
+        k_t3 = '3' * 64
+        k_paid = '9' * 64
+        module._store_tts_cache(k_t1, b'FREE-T1-AUDIO', is_paid=False, turn_id='seg-ev-1')
+        module._store_tts_cache(k_t2, b'FREE-T2-AUDIO', is_paid=False, turn_id='seg-ev-2')
+        module._store_tts_cache(k_paid, b'PAID-D3-AUDIO', is_paid=True, turn_id='seg-ev-1')
+        module._store_tts_cache(k_t3, b'FREE-T3-AUDIO', is_paid=False, turn_id='seg-ev-3')
+        ev = module.evict_old_free_turns('seg-ev-3', keep_turns=2)
+        self.assertGreaterEqual(ev['removed_files'], 1)
+        self.assertEqual(module._tts_key_state(k_t1, is_paid=False), 'none', 'Turn 1 free audio must be evicted on Turn 3')
+        self.assertEqual(module._tts_key_state(k_t2, is_paid=False), 'ready', 'Turn 2 (prev) free audio must be preserved')
+        self.assertEqual(module._tts_key_state(k_t3, is_paid=False), 'ready', 'Turn 3 (curr) free audio must be preserved')
+        self.assertEqual(module._tts_key_state(k_paid, is_paid=True), 'ready', 'Paid D3 audio MUST survive turn eviction')
+
+        # 7. /api/tts/cache/clear free clears free only, leaving paid intact; all clears both
+        clr_free = self.client.post('/api/tts/cache/clear', headers={'X-Voice-Client': '1'}, json={'scope': 'free'})
+        self.assertEqual(clr_free.status_code, 200)
+        self.assertEqual(module._tts_key_state(k_t3, is_paid=False), 'none')
+        self.assertEqual(module._tts_key_state(k_paid, is_paid=True), 'ready')
+        clr_all = self.client.post('/api/tts/cache/clear', headers={'X-Voice-Client': '1'}, json={'scope': 'all'})
+        self.assertEqual(clr_all.status_code, 200)
+        self.assertEqual(module._tts_key_state(k_paid, is_paid=True), 'none')
+
+    def test_story_service_split_track_paid_locks_and_thought_prewarm(self):
+        import story_service as ss
+        dispatched = []
+        with tempfile.TemporaryDirectory() as td:
+            svc = ss.StoryService.__new__(ss.StoryService)
+            svc.root = Path(td)
+            svc._tts_prewarmer = lambda items: dispatched.extend(items)
+            svc._tts_controller = None
+            svc._stream_lock = threading.Lock()
+            svc._prewarmed_keys = set()
+
+            (svc.root / 'voice_config.json').write_text(json.dumps({
+                '__settings__': {
+                    'voice_tier': 'drama',
+                    'fish_tts_model': 'drama-3',
+                    'free_tts_model': 's3-pro-free',
+                    'paid_prefetch_mode': 'lookahead_1',
+                    'protagonist_voice_enabled': True,
+                    'action_voice_mode': 'follow_narrator',
+                    'action_voice_scope': 'all',
+                },
+                '旁白': {'voice': 'fish:narr1', 'tts_model': 's3-pro-free'},
+                '徐志北': {'voice': 'fish:protag1', 'tts_model': 's3-pro-free'},
+                '徐志北·心声': {'voice': '', 'tts_model': 's3-pro-free'},
+                '沈知韫': {'voice': 'fish:shen1', 'tts_model': 'drama-3'},
+                '苏婉青': {'voice': 'fish:su1', 'tts_model': 'drama-3'},
+            }, ensure_ascii=False), encoding='utf-8')
+
+            msgs = [
+                {'kind': 'narration', 'speaker': '', 'text': '夜风吹过窗棂。'},
+                {'kind': 'dialogue', 'speaker': '沈知韫', 'text': '过来坐。'},
+                {'kind': 'thought', 'speaker': '沈知韫', 'text': '他今天眼神不太一样。'},
+                {'kind': 'thought', 'speaker': '苏婉青', 'text': '我还没解锁洞察，绝不能预热！'},
+                {'kind': 'thought', 'speaker': '徐志北', 'text': '先试探她的态度。'},
+                {'kind': 'action', 'speaker': '沈知韫', 'text': '她推过来一杯热茶。'},
+                {'kind': 'dialogue', 'speaker': '苏婉青', 'text': '第二句付费对白。'},
+            ]
+            # Only 沈知韫 has 被动 >= 1; 苏婉青 has 被动 == 0 (locked)
+            bundle = ({'panels': {'沈知韫': {'被动': 1, '体力': 90}, '苏婉青': {'被动': 0, '体力': 90}}}, None, None)
+
+            # A. During streaming on Drama 3: ALL free lines (narration, action, protag thought, unlocked 沈知韫 thought) prewarm immediately;
+            #    paid dialogues & locked 苏婉青 thought are strictly excluded!
+            with patch.object(ss.ir, 'load_story_prefs', return_value={'voice_playback_enabled': True, 'insight_thoughts_enabled': True}), \
+                 patch.object(ss.save_store, 'load_bundle', return_value=bundle):
+                svc._trigger_tts_prewarm(msgs, dedup_prefix='turn-split-1', stage='streaming')
+            stream_speakers = [(x['kind'], x['speaker']) for x in dispatched]
+            self.assertIn(('narration', '旁白'), stream_speakers)
+            self.assertIn(('action', '旁白'), stream_speakers)
+            self.assertIn(('thought', '徐志北·心声'), stream_speakers)
+            self.assertIn(('thought', '沈知韫'), stream_speakers)
+            self.assertNotIn(('thought', '苏婉青'), stream_speakers, 'Locked heroine thought MUST NOT prewarm')
+            self.assertNotIn(('dialogue', '沈知韫'), stream_speakers, 'Paid dialogue MUST NOT prewarm during streaming')
+            self.assertNotIn(('dialogue', '苏婉青'), stream_speakers)
+            shen_th = [x for x in dispatched if x['kind'] == 'thought' and x['speaker'] == '沈知韫'][0]
+            self.assertEqual(shen_th['tts_model'], 's3-pro-free')
+            self.assertEqual(shen_th['emotion'], 'soft')
+
+            # B. On settling (director finished) with lookahead_1: ONLY immediate next paid heroine (沈知韫) prewarms, NOT 苏婉青!
+            dispatched.clear()
+            with patch.object(ss.ir, 'load_story_prefs', return_value={'voice_playback_enabled': True, 'insight_thoughts_enabled': True}), \
+                 patch.object(ss.save_store, 'load_bundle', return_value=bundle):
+                svc._trigger_tts_prewarm(msgs, dedup_prefix='turn-split-1', stage='settling', voice_director_pending=False)
+            settled_dlgs = [(x['kind'], x['speaker']) for x in dispatched if x['kind'] == 'dialogue']
+            self.assertEqual(settled_dlgs, [('dialogue', '沈知韫')], 'lookahead_1 must prewarm strictly 1 immediate paid line')
+
+            # C. When paid_prefetch_mode == 'off': ZERO paid dialogues prewarm even on settling!
+            dispatched.clear()
+            svc._prewarmed_keys.clear()
+            cfg_off = json.loads((svc.root / 'voice_config.json').read_text(encoding='utf-8'))
+            cfg_off['__settings__']['paid_prefetch_mode'] = 'off'
+            (svc.root / 'voice_config.json').write_text(json.dumps(cfg_off, ensure_ascii=False), encoding='utf-8')
+            with patch.object(ss.ir, 'load_story_prefs', return_value={'voice_playback_enabled': True, 'insight_thoughts_enabled': True}), \
+                 patch.object(ss.save_store, 'load_bundle', return_value=bundle):
+                svc._trigger_tts_prewarm(msgs, dedup_prefix='turn-split-off', stage='settling', voice_director_pending=False)
+            self.assertEqual([x for x in dispatched if x['kind'] == 'dialogue'], [], 'paid_prefetch_mode=off must schedule 0 paid lines')
 
 
 if __name__ == '__main__':

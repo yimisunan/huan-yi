@@ -512,9 +512,9 @@ class TestDrama3VoicePipeline(unittest.TestCase):
     def test_prefetch_busy_slots_never_poison_inflight_and_stale_keepalive_retries_once(self):
         # 1. Busy TTS_SLOTS during prefetch must silently skip without registering/poisoning TTS_INFLIGHT
         held = []
-        for _ in range(4):
-            self.assertTrue(voice_mod.TTS_SLOTS.acquire(blocking=False))
+        while voice_mod.TTS_SLOTS.acquire(blocking=False):
             held.append(1)
+        self.assertGreaterEqual(len(held), 4)
         try:
             res = voice_mod._cached_tts(
                 'a' * 64,
@@ -614,7 +614,7 @@ class TestDrama3VoicePipeline(unittest.TestCase):
             'temperature': 0.56, 'top_p': 0.68, 'latency': 'balanced',
             'chunk_length': 200, 'min_chunk_length': 35, 'repetition_penalty': 1.18,
             'condition_on_previous_chunks': True, 'normalize': True, 'language': 'zh-CN',
-            'format': 'mp3', 'mp3_bitrate': 128, 'opus_bitrate': -1000, 'sample_rate': 44100,
+            'format': 'mp3', 'mp3_bitrate': self.cfg['徐志北·心声']['mp3_bitrate'], 'opus_bitrate': -1000, 'sample_rate': 44100,
             'max_new_tokens': 1024, 'early_stop_threshold': 1.0, 'quality_guard': True,
         })
         self.assertEqual(j_pre['key'], j_live['key'])

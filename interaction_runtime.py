@@ -356,6 +356,7 @@ def load_story_prefs(root):
         'anchor_history_mode': 'balanced',
         'drift_review_mode': 'ask',
         'voice_playback_enabled': True,
+        'insight_thoughts_enabled': True,
         'custom_rules_enabled': False,
         'custom_rules_position': 'append',
         'custom_rules_text': '',
@@ -385,6 +386,7 @@ def load_story_prefs(root):
             'anchor_history_mode': sc.normalize_anchor_history_mode(raw.get('anchor_history_mode', 'balanced')),
             'drift_review_mode': sc.normalize_drift_review_mode(raw.get('drift_review_mode', 'ask')),
             'voice_playback_enabled': bool(raw.get('voice_playback_enabled', True)),
+            'insight_thoughts_enabled': bool(raw.get('insight_thoughts_enabled', True)),
             'custom_rules_enabled': bool(raw.get('custom_rules_enabled', False)),
             'custom_rules_position': sc.normalize_custom_rules_position(raw.get('custom_rules_position', 'append')),
             'custom_rules_text': sc.normalize_custom_rules_text(raw.get('custom_rules_text', '')),
@@ -411,6 +413,7 @@ def save_story_prefs(root, updates):
         raise rr.RoundError('偏好设置须为对象')
     allowed_keys = {
         'protagonist_style', 'director_pacing', 'anchor_history_mode', 'drift_review_mode', 'voice_playback_enabled',
+        'insight_thoughts_enabled',
         'custom_rules_enabled', 'custom_rules_position', 'custom_rules_text',
         'settlement_custom_rules_enabled', 'settlement_custom_rules_aux_enabled',
         'settlement_custom_rules_position', 'settlement_custom_rules_text',
@@ -470,6 +473,11 @@ def save_story_prefs(root, updates):
         if type(val) is not bool:
             raise rr.RoundError('语音播放开关须为布尔值')
         cur['voice_playback_enabled'] = val
+    if 'insight_thoughts_enabled' in updates:
+        val = updates['insight_thoughts_enabled']
+        if type(val) is not bool:
+            raise rr.RoundError('心声显影开关须为布尔值')
+        cur['insight_thoughts_enabled'] = val
     if 'settlement_custom_rules_aux_enabled' in updates:
         val = updates['settlement_custom_rules_aux_enabled']
         if type(val) is not bool:

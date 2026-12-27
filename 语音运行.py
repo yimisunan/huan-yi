@@ -32,17 +32,18 @@ TTS_WAIT_SECONDS = 65
 TTS_STREAM_FIRST_TIMEOUT = 50
 TTS_STREAM_CHUNK_TIMEOUT = 35
 TTS_CACHE_MAX_BYTES = 32 * 1024 * 1024
-TTS_CACHE_MAX_ENTRIES = 64
+TTS_CACHE_MAX_ENTRIES = 96
 TTS_DISK_CACHE_DIR = os.path.join(BASE_DIR, '.cache', 'tts_audio')
-TTS_DISK_CACHE_MAX_BYTES = 40 * 1024 * 1024
-TTS_DISK_CACHE_PAID_MAX_BYTES = 64 * 1024 * 1024
-TTS_DISK_CACHE_FREE_MAX_BYTES = 32 * 1024 * 1024
+TTS_DISK_CACHE_MAX_BYTES = 48 * 1024 * 1024
+TTS_DISK_CACHE_PAID_MAX_BYTES = 32 * 1024 * 1024
+TTS_DISK_CACHE_FREE_MAX_BYTES = 16 * 1024 * 1024
 TTS_DISK_CACHE_LOCK = threading.Lock()
 TTS_STATE_LOCK = threading.Lock()
-TTS_SLOTS = threading.BoundedSemaphore(4)
-TTS_PREFETCH_SLOTS = threading.BoundedSemaphore(2)
+TTS_SLOTS = threading.BoundedSemaphore(6)
+TTS_PREFETCH_SLOTS = threading.BoundedSemaphore(4)
 TTS_CACHE = OrderedDict()
 TTS_CACHE_PAID_KEYS = set()
+TTS_CACHE_TURN_TAGS = {}
 TTS_INFLIGHT = {}
 TTS_CACHE_BYTES = 0
 _TTS_LIVE_ACTIVE = 0
@@ -58,7 +59,7 @@ _FISH_SESSION_LOCK = threading.Lock()
 
 def _create_fish_http_session():
     sess = requests.Session()
-    adapter = requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=6)
+    adapter = requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=12)
     sess.mount('https://', adapter)
     sess.mount('http://', adapter)
     return sess
@@ -69,6 +70,12 @@ _FISH_HTTP_SESSION = _create_fish_http_session()
 _FISH_RATE_LOCK = threading.Lock()
 _FISH_429_COOLDOWN_UNTIL = 0.0
 _FISH_429_STREAK = 0
+_FISH_AIMD_MIN = 1
+_FISH_AIMD_MAX = 4
+_FISH_AIMD_DEFAULT = 4
+_FISH_AIMD_LIMIT = _FISH_AIMD_DEFAULT
+_FISH_AIMD_OK_STREAK = 0
+_FISH_AIMD_RECOVER_STREAK = 6
 
 
 def _reset_fish_http_session():
@@ -99,17 +106,40 @@ def _fish_http_get(*args, **kwargs):
 
 
 def _record_fish_429():
-    global _FISH_429_COOLDOWN_UNTIL, _FISH_429_STREAK
+    global _FISH_429_COOLDOWN_UNTIL, _FISH_429_STREAK, _FISH_AIMD_LIMIT, _FISH_AIMD_OK_STREAK
     with _FISH_RATE_LOCK:
         _FISH_429_STREAK = min(_FISH_429_STREAK + 1, 5)
+        _FISH_AIMD_LIMIT = max(_FISH_AIMD_MIN, _FISH_AIMD_LIMIT // 2)
+        _FISH_AIMD_OK_STREAK = 0
         wait_sec = min(24.0, 3.0 * (2 ** (_FISH_429_STREAK - 1)))
         _FISH_429_COOLDOWN_UNTIL = time.monotonic() + wait_sec
         return wait_sec
 
 
 def _record_fish_ok():
-    global _FISH_429_COOLDOWN_UNTIL, _FISH_429_STREAK
+    global _FISH_429_COOLDOWN_UNTIL, _FISH_429_STREAK, _FISH_AIMD_LIMIT, _FISH_AIMD_OK_STREAK
     with _FISH_RATE_LOCK:
+        _FISH_429_STREAK = 0
+        _FISH_429_COOLDOWN_UNTIL = 0.0
+        _FISH_AIMD_OK_STREAK += 1
+        if _FISH_AIMD_OK_STREAK >= _FISH_AIMD_RECOVER_STREAK and _FISH_AIMD_LIMIT < _FISH_AIMD_MAX:
+            _FISH_AIMD_LIMIT += 1
+            _FISH_AIMD_OK_STREAK = 0
+
+
+def _get_fish_aimd_limit():
+    with _FISH_RATE_LOCK:
+        return int(_FISH_AIMD_LIMIT)
+
+
+def _reset_fish_aimd(limit=None):
+    global _FISH_AIMD_LIMIT, _FISH_AIMD_OK_STREAK, _FISH_429_STREAK, _FISH_429_COOLDOWN_UNTIL
+    with _FISH_RATE_LOCK:
+        if limit is None:
+            _FISH_AIMD_LIMIT = _FISH_AIMD_DEFAULT
+        else:
+            _FISH_AIMD_LIMIT = max(_FISH_AIMD_MIN, min(_FISH_AIMD_MAX, int(limit)))
+        _FISH_AIMD_OK_STREAK = 0
         _FISH_429_STREAK = 0
         _FISH_429_COOLDOWN_UNTIL = 0.0
 
@@ -186,8 +216,40 @@ def _record_tts_diag(
 app = Flask(__name__, static_folder=None)
 app.config['MAX_CONTENT_LENGTH'] = 5 * 1024 * 1024
 
+class _TtsControllerProxy:
+    """延迟绑定语音中控控制器，向 StoryService 暴露游标调度、切幕清理与进度推送钩子。"""
+
+    def prewarm(self, items, *, turn_id='', cursor=0, replace_turn=False):
+        return prewarm_tts_items(items, turn_id=turn_id, cursor=cursor, replace_turn=replace_turn)
+
+    def update_cursor(self, turn_id, cursor):
+        return update_turn_cursor(turn_id, cursor)
+
+    def alias_turn(self, old_turn_id, new_turn_id):
+        return alias_turn_id(old_turn_id, new_turn_id)
+
+    def get_turn_status(self, turn_id, cursor=0):
+        return get_turn_tts_status(turn_id, cursor=cursor)
+
+    def evict_old_free_turns(self, current_turn_id, keep_turns=2):
+        return evict_old_free_turns(current_turn_id, keep_turns=keep_turns)
+
+    def set_progress_callback(self, cb):
+        return set_tts_progress_callback(cb)
+
+    def set_cursor_hook(self, cb):
+        return set_turn_cursor_hook(cb)
+
+
+_TTS_CONTROLLER = _TtsControllerProxy()
+
 from story_service import register_story_routes
-register_story_routes(app, BASE_DIR, tts_prewarmer=lambda items: prewarm_tts_items(items))
+register_story_routes(
+    app,
+    BASE_DIR,
+    tts_prewarmer=lambda items, **kw: prewarm_tts_items(items, **kw),
+    tts_controller=_TTS_CONTROLLER,
+)
 
 # ==========================================
 # Fish Audio API 配置（零硬编码：优先读受保护本地缓存 .cache/fish_api_key.json，其次环境变量）
@@ -199,11 +261,14 @@ FISH_TTS_MODELS = [
     {"id": "s3-pro-free", "name": "S3 Pro Free（新一代零费用主力 · 原生 XML · 推荐）"},
     {"id": "s3-pro", "name": "S3 Pro（新一代稳定生产档 · 原生 XML · $15/M字节）"},
     {"id": "drama-3", "name": "Drama 3（高消费旗舰导演 · 原价$50/M字节）"},
-    {"id": "s2.1-pro-free", "name": "S2.1 Pro Free（兼容零费用主力）"},
+    {"id": "s2.1-pro-free", "name": "S2.1 Pro Free（极速零费用备用 · 响应更快）"},
     {"id": "s2.1-pro", "name": "S2.1 Pro（兼容稳定生产档 · $15/M字节）"},
     {"id": "s2-pro", "name": "S2 Pro（上一代开源 S2）"},
 ]
 FISH_FREE_TTS_MODEL = "s3-pro-free"
+VALID_FREE_TTS_MODELS = ("s3-pro-free", "s2.1-pro-free")
+VALID_PAID_PREFETCH_MODES = ("off", "lookahead_1", "lookahead_2")
+VALID_FREE_MP3_BITRATES = (64, 128)
 _FREE_FISH_MODELS = frozenset({"s3-pro-free", "s2.1-pro-free"})
 _SCOPED_XML_MODELS = frozenset({"drama-3", "s3-pro", "s3-pro-free"})
 _S3_FALLBACK_MAP = {
@@ -250,18 +315,32 @@ DRAMA3_ROLE_PROFILES = {
         "normalize_loudness": False, "quality_guard": False, "latency": "normal",
     },
 }
-S2_ROLE_PROFILES = {
+S3_PRO_ROLE_PROFILES = {
     "沈知韫": {
         "temperature": 0.80, "top_p": 0.84, "speed": 0.99, "volume": 0.0,
-        "normalize_loudness": False, "quality_guard": True, "latency": "normal",
+        "normalize_loudness": False, "quality_guard": True, "latency": "low",
     },
     "苏婉青": {
         "temperature": 0.84, "top_p": 0.87, "speed": 0.99, "volume": 0.0,
-        "normalize_loudness": False, "quality_guard": True, "latency": "normal",
+        "normalize_loudness": False, "quality_guard": True, "latency": "low",
     },
     "徐念薇": {
         "temperature": 0.78, "top_p": 0.82, "speed": 1.01, "volume": 0.0,
-        "normalize_loudness": False, "quality_guard": True, "latency": "normal",
+        "normalize_loudness": False, "quality_guard": True, "latency": "low",
+    },
+}
+S2_ROLE_PROFILES = {
+    "沈知韫": {
+        "temperature": 0.80, "top_p": 0.84, "speed": 0.99, "volume": 0.0,
+        "normalize_loudness": False, "quality_guard": True, "latency": "balanced",
+    },
+    "苏婉青": {
+        "temperature": 0.84, "top_p": 0.87, "speed": 0.99, "volume": 0.0,
+        "normalize_loudness": False, "quality_guard": True, "latency": "balanced",
+    },
+    "徐念薇": {
+        "temperature": 0.78, "top_p": 0.82, "speed": 1.01, "volume": 0.0,
+        "normalize_loudness": False, "quality_guard": True, "latency": "balanced",
     },
 }
 FISH_DEFAULT_VOICE_ID = ""
@@ -301,6 +380,8 @@ _VOICE_MUTATING_PATHS = frozenset({
     '/api/voice_routing',
     '/api/voice_repo',
     '/api/tts/prefetch',
+    '/api/tts/turn_cursor',
+    '/api/tts/cache/clear',
     '/api/voice_design',
 })
 _DRAMA3_XML_RE = re.compile(
@@ -1071,6 +1152,9 @@ EDGE_UNAVAILABLE_HINTS = {
 default_config = {
     "__settings__": {
         "fish_tts_model": FISH_TTS_MODEL,
+        "free_tts_model": FISH_FREE_TTS_MODEL,
+        "paid_prefetch_mode": "lookahead_1",
+        "free_mp3_bitrate": 64,
         "protagonist_voice_enabled": False,
         "action_voice_mode": "follow_narrator",
         "action_voice_scope": "all",
@@ -1098,6 +1182,7 @@ default_config = {
         "voice_ids": [],
         "tts_model": FISH_FREE_TTS_MODEL,
         **FISH_DEFAULT_STYLE,
+        "mp3_bitrate": 64,
         "speed": 0.94,
         "temperature": 0.58,
         "top_p": 0.66,
@@ -1112,6 +1197,7 @@ default_config = {
         "voice_ids": [],
         "tts_model": FISH_FREE_TTS_MODEL,
         **FISH_DEFAULT_STYLE,
+        "mp3_bitrate": 64,
         "speed": 1.03,
         "volume": -1.5,
         "temperature": 0.64,
@@ -1126,6 +1212,7 @@ default_config = {
         "voice_ids": [],
         "tts_model": FISH_FREE_TTS_MODEL,
         **FISH_DEFAULT_STYLE,
+        "mp3_bitrate": 64,
         "speed": 0.98,
         "volume": 0.0,
         "temperature": 0.60,
@@ -1140,6 +1227,7 @@ default_config = {
         "voice_ids": [],
         "tts_model": FISH_FREE_TTS_MODEL,
         **FISH_DEFAULT_STYLE,
+        "mp3_bitrate": 64,
         "speed": 0.94,
         "volume": -2.5,
         "normalize_loudness": False,
@@ -1154,6 +1242,7 @@ default_config = {
         "voice": "fish:",
         "voice_ids": [],
         **FISH_DEFAULT_STYLE,
+        "mp3_bitrate": 64,
         "emotion": ""
     }
 }
@@ -1364,6 +1453,19 @@ def _normalize_config(data):
     fish_tts_model = str(settings.get("fish_tts_model") or FISH_TTS_MODEL).strip()
     if fish_tts_model not in allowed_fish_models:
         fish_tts_model = FISH_TTS_MODEL
+    free_tts_model = str(settings.get("free_tts_model") or "").strip()
+    if free_tts_model not in VALID_FREE_TTS_MODELS:
+        narr_m = str((data.get("旁白") or {}).get("tts_model") or "").strip() if isinstance(data.get("旁白"), dict) else ""
+        free_tts_model = narr_m if narr_m in VALID_FREE_TTS_MODELS else FISH_FREE_TTS_MODEL
+    paid_prefetch_mode = str(settings.get("paid_prefetch_mode") or "lookahead_1").strip().lower()
+    if paid_prefetch_mode not in VALID_PAID_PREFETCH_MODES:
+        paid_prefetch_mode = "lookahead_1"
+    raw_free_br = settings.get("free_mp3_bitrate")
+    if raw_free_br in VALID_FREE_MP3_BITRATES:
+        free_mp3_bitrate = int(raw_free_br)
+    else:
+        narr_br = (data.get("旁白") or {}).get("mp3_bitrate") if isinstance(data.get("旁白"), dict) else None
+        free_mp3_bitrate = int(narr_br) if narr_br in VALID_FREE_MP3_BITRATES else 64
     protag_enabled = bool(settings.get("protagonist_voice_enabled", False))
     action_mode = str(settings.get("action_voice_mode") or "follow_narrator").strip().lower()
     if action_mode not in VALID_ACTION_VOICE_MODES:
@@ -1374,6 +1476,9 @@ def _normalize_config(data):
     cleaned["__settings__"] = {
         **settings,
         "fish_tts_model": fish_tts_model,
+        "free_tts_model": free_tts_model,
+        "paid_prefetch_mode": paid_prefetch_mode,
+        "free_mp3_bitrate": free_mp3_bitrate,
         "protagonist_voice_enabled": protag_enabled,
         "action_voice_mode": action_mode,
         "action_voice_scope": action_scope,
@@ -1426,7 +1531,7 @@ def _normalize_config(data):
                 "voice_ids": _normalize_voice_ids(cfg, norm_voice),
                 "tts_model": _normalize_fish_tts_model(
                     cfg.get("tts_model"),
-                    FISH_FREE_TTS_MODEL if name in FREE_DEFAULT_ROLES else fish_tts_model
+                    free_tts_model if name in FREE_DEFAULT_ROLES else fish_tts_model
                 ),
                 **_normalize_fish_cfg(cfg),
                 "emotion": ""
@@ -1820,11 +1925,18 @@ def _build_fish_payload(text, voice_id, cfg=None, tts_model=None, *, expressive_
                 drama3_speed = round(max(0.90, drama3_speed * 0.95), 2)
     else:
         drama3_speed = fish_cfg["speed"]
+        eff_latency = fish_cfg["latency"]
+        if not raw_params and eff_latency == "normal":
+            # S3 Pro / S3 Pro Free / S2.1 在 latency=normal 下会攒满整块才吐首字节；自动升级为流式低延迟档
+            if model == "s3-pro":
+                eff_latency = "low"
+            elif model in ("s3-pro-free", "s2.1-pro", "s2.1-pro-free"):
+                eff_latency = "balanced"
         payload = {
             "text": text,
             "format": fmt,
             "sample_rate": fish_cfg["sample_rate"],
-            "latency": fish_cfg["latency"],
+            "latency": eff_latency,
             "normalize": fish_cfg["normalize"],
             "temperature": fish_cfg["temperature"],
             "top_p": fish_cfg["top_p"],
@@ -2198,30 +2310,39 @@ def fish_key_api():
 
 @app.route('/api/voice_tier', methods=['POST'])
 def voice_tier_api():
-    """一键切换三档语音品质：free(全免费推荐) / pro(三女主S2.1 Pro) / drama(三女主Drama 3高消费)，并联动切换模型级声学画像。"""
+    """一键切换三档语音品质：free(全免费推荐) / pro(三女主S3 Pro) / drama(三女主Drama 3高消费)，并联动切换模型级声学画像。"""
     payload = request.get_json(silent=True) or {}
     tier = str(payload.get('tier') or '').strip().lower() if isinstance(payload, dict) else ''
     if tier not in VOICE_TIERS:
         return jsonify({'error': '不支持的语音档位，仅允许 free / pro / drama。'}), 400
     spec = VOICE_TIERS[tier]
-    role_profiles = DRAMA3_ROLE_PROFILES if spec['heroine_model'] == 'drama-3' else S2_ROLE_PROFILES
     try:
         with FILE_WRITE_LOCK:
             cfg = _load_config()
-            cfg.setdefault('__settings__', {})
-            cfg['__settings__']['fish_tts_model'] = spec['heroine_model']
-            cfg['__settings__']['voice_tier'] = tier
+            settings = cfg.setdefault('__settings__', {})
+            free_model = str(settings.get('free_tts_model') or FISH_FREE_TTS_MODEL).strip()
+            if free_model not in VALID_FREE_TTS_MODELS:
+                free_model = FISH_FREE_TTS_MODEL
+            heroine_model = free_model if tier == 'free' else spec['heroine_model']
+            if heroine_model == 'drama-3':
+                role_profiles = DRAMA3_ROLE_PROFILES
+            elif heroine_model == 's3-pro':
+                role_profiles = S3_PRO_ROLE_PROFILES
+            else:
+                role_profiles = S2_ROLE_PROFILES
+            settings['fish_tts_model'] = heroine_model
+            settings['voice_tier'] = tier
             for heroine in VOICED_HEROINES:
                 if isinstance(cfg.get(heroine), dict) and not _is_edge_voice(cfg[heroine].get('voice', '')):
-                    cfg[heroine]['tts_model'] = spec['heroine_model']
+                    cfg[heroine]['tts_model'] = heroine_model
                     prof = role_profiles.get(heroine)
                     if prof:
                         cfg[heroine].update(prof)
             for role_name in FREE_DEFAULT_ROLES:
                 if isinstance(cfg.get(role_name), dict) and not _is_edge_voice(cfg[role_name].get('voice', '')):
-                    cfg[role_name]['tts_model'] = spec['narrator_model']
+                    cfg[role_name]['tts_model'] = free_model
             if isinstance(cfg.get('default'), dict) and not _is_edge_voice(cfg['default'].get('voice', '')):
-                cfg['default']['tts_model'] = FISH_FREE_TTS_MODEL
+                cfg['default']['tts_model'] = free_model
             cleaned = _save_config(cfg)
         return jsonify({
             'status': 'success',
@@ -2324,11 +2445,14 @@ def voice_design_api():
 
 @app.route('/api/voice_routing', methods=['POST'])
 def voice_routing_api():
-    """原子更新主角配音开关与动作声线路由（不覆盖角色详细音色参数）。"""
+    """原子更新主角配音、动作声线路由、免费通道模型/码率与付费预热策略（不覆盖角色详细音色）。"""
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict) or not payload:
         return jsonify({'error': '请提供需要更新的语音路由项。'}), 400
-    allowed_keys = {'protagonist_voice_enabled', 'action_voice_mode', 'action_voice_scope'}
+    allowed_keys = {
+        'protagonist_voice_enabled', 'action_voice_mode', 'action_voice_scope',
+        'free_tts_model', 'paid_prefetch_mode', 'free_mp3_bitrate',
+    }
     patch_keys = set(payload.keys()) & allowed_keys
     if not patch_keys:
         return jsonify({'error': '未提供合法的语音路由字段。'}), 400
@@ -2351,6 +2475,40 @@ def voice_routing_api():
                 if scope not in VALID_ACTION_VOICE_SCOPES:
                     return jsonify({'error': 'action_voice_scope 仅允许 all / heroines。'}), 400
                 settings['action_voice_scope'] = scope
+            if 'free_tts_model' in payload:
+                fm = str(payload['free_tts_model'] or '').strip()
+                if fm not in VALID_FREE_TTS_MODELS:
+                    return jsonify({'error': 'free_tts_model 仅允许 s3-pro-free / s2.1-pro-free。'}), 400
+                settings['free_tts_model'] = fm
+                cur_tier = str(settings.get('voice_tier') or _infer_voice_tier(cfg)).strip().lower()
+                for role_name in FREE_DEFAULT_ROLES:
+                    if isinstance(cfg.get(role_name), dict) and not _is_edge_voice(cfg[role_name].get('voice', '')):
+                        cfg[role_name]['tts_model'] = fm
+                if isinstance(cfg.get('default'), dict) and not _is_edge_voice(cfg['default'].get('voice', '')):
+                    cfg['default']['tts_model'] = fm
+                if cur_tier == 'free':
+                    settings['fish_tts_model'] = fm
+                    for heroine in VOICED_HEROINES:
+                        if isinstance(cfg.get(heroine), dict) and not _is_edge_voice(cfg[heroine].get('voice', '')):
+                            cfg[heroine]['tts_model'] = fm
+            if 'paid_prefetch_mode' in payload:
+                pm = str(payload['paid_prefetch_mode'] or '').strip().lower()
+                if pm not in VALID_PAID_PREFETCH_MODES:
+                    return jsonify({'error': 'paid_prefetch_mode 仅允许 off / lookahead_1 / lookahead_2。'}), 400
+                settings['paid_prefetch_mode'] = pm
+            if 'free_mp3_bitrate' in payload:
+                try:
+                    br = int(payload['free_mp3_bitrate'])
+                except (TypeError, ValueError):
+                    br = -1
+                if br not in VALID_FREE_MP3_BITRATES:
+                    return jsonify({'error': 'free_mp3_bitrate 仅允许 64 或 128。'}), 400
+                settings['free_mp3_bitrate'] = br
+                for role_name in FREE_DEFAULT_ROLES:
+                    if isinstance(cfg.get(role_name), dict) and not _is_edge_voice(cfg[role_name].get('voice', '')):
+                        cfg[role_name]['mp3_bitrate'] = br
+                if isinstance(cfg.get('default'), dict) and not _is_edge_voice(cfg['default'].get('voice', '')):
+                    cfg['default']['mp3_bitrate'] = br
             cleaned = _save_config(cfg)
         out_settings = cleaned.get('__settings__', {})
         return jsonify({
@@ -2360,6 +2518,9 @@ def voice_routing_api():
                 'protagonist_voice_enabled': bool(out_settings.get('protagonist_voice_enabled', False)),
                 'action_voice_mode': out_settings.get('action_voice_mode', 'follow_narrator'),
                 'action_voice_scope': out_settings.get('action_voice_scope', 'all'),
+                'free_tts_model': out_settings.get('free_tts_model', FISH_FREE_TTS_MODEL),
+                'paid_prefetch_mode': out_settings.get('paid_prefetch_mode', 'lookahead_1'),
+                'free_mp3_bitrate': int(out_settings.get('free_mp3_bitrate', 64)),
             },
             'config': cleaned,
         })
@@ -2625,14 +2786,246 @@ def _write_disk_tts_cache(key, audio, *, is_paid=False):
                     pass
 
 
-def _is_tts_cached(key, *, is_paid=False):
+def _tts_key_state(key, *, is_paid=False):
+    """返回单个语音缓存键状态：ready（内存或磁盘就绪）/ inflight（合成中）/ none（未缓存）。"""
+    if not key:
+        return 'none'
     with TTS_STATE_LOCK:
-        if key in TTS_CACHE or key in TTS_INFLIGHT:
-            return True
-    return any(os.path.isfile(p) for p in _disk_cache_candidates(key, is_paid=is_paid))
+        if key in TTS_CACHE:
+            return 'ready'
+        if key in TTS_INFLIGHT:
+            return 'inflight'
+    for path in _disk_cache_candidates(key, is_paid=is_paid):
+        try:
+            if os.path.isfile(path) and os.path.getsize(path) > 0:
+                return 'ready'
+        except OSError:
+            continue
+    return 'none'
 
 
-def _store_mem_tts_cache_locked(key, audio, *, is_paid=False):
+def _is_tts_cached(key, *, is_paid=False):
+    return _tts_key_state(key, is_paid=is_paid) in ('ready', 'inflight')
+
+
+def _free_turn_index_path():
+    if not TTS_DISK_CACHE_DIR:
+        return ''
+    return os.path.join(TTS_DISK_CACHE_DIR, 'free', '.turn_index.json')
+
+
+def _load_free_turn_index_locked():
+    idx_path = _free_turn_index_path()
+    empty = {'order': [], 'turns': {}}
+    if not idx_path or not os.path.isfile(idx_path):
+        return empty
+    try:
+        with open(idx_path, 'r', encoding='utf-8') as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            return empty
+        turns_in = raw.get('turns') if isinstance(raw.get('turns'), dict) else {}
+        turns = {}
+        for tid, keys in turns_in.items():
+            st = str(tid or '').strip()
+            if not st or not isinstance(keys, list):
+                continue
+            clean_keys = [str(k) for k in keys if isinstance(k, str) and _HEX64_RE.fullmatch(k)]
+            if clean_keys:
+                turns[st] = list(dict.fromkeys(clean_keys))
+        order_in = raw.get('order') if isinstance(raw.get('order'), list) else list(turns.keys())
+        order = [str(t) for t in order_in if isinstance(t, str) and t in turns]
+        for tid in turns:
+            if tid not in order:
+                order.append(tid)
+        return {'order': order, 'turns': turns}
+    except (OSError, ValueError, TypeError):
+        return empty
+
+
+def _save_free_turn_index_locked(idx_data):
+    idx_path = _free_turn_index_path()
+    if not idx_path:
+        return
+    tmp_path = None
+    try:
+        os.makedirs(os.path.dirname(idx_path), exist_ok=True)
+        tmp_path = f'{idx_path}.{uuid.uuid4().hex}.tmp'
+        with open(tmp_path, 'w', encoding='utf-8') as f:
+            json.dump(idx_data, f, ensure_ascii=False, separators=(',', ':'))
+        os.replace(tmp_path, idx_path)
+        tmp_path = None
+    except OSError:
+        pass
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def _record_free_turn_key(turn_id, key):
+    tid = _resolve_turn_alias(turn_id)
+    if not tid or not key or not _HEX64_RE.fullmatch(str(key)):
+        return
+    with TTS_DISK_CACHE_LOCK:
+        idx_data = _load_free_turn_index_locked()
+        bucket = idx_data['turns'].setdefault(tid, [])
+        if key not in bucket:
+            bucket.append(key)
+        if tid in idx_data['order']:
+            idx_data['order'].remove(tid)
+        idx_data['order'].append(tid)
+        _save_free_turn_index_locked(idx_data)
+
+
+def _disk_cache_usage_stats():
+    """统计免费与付费磁盘缓存占用字节数与条目数。"""
+    stats = {'free_bytes': 0, 'free_files': 0, 'paid_bytes': 0, 'paid_files': 0}
+    if not TTS_DISK_CACHE_DIR:
+        return stats
+    for bucket in ('free', 'paid'):
+        bdir = Path(TTS_DISK_CACHE_DIR) / bucket
+        if not bdir.is_dir():
+            continue
+        cnt = 0
+        total = 0
+        for item in bdir.glob('*.bin'):
+            try:
+                total += item.stat().st_size
+                cnt += 1
+            except OSError:
+                continue
+        stats[f'{bucket}_bytes'] = total
+        stats[f'{bucket}_files'] = cnt
+    return stats
+
+
+def evict_old_free_turns(current_turn_id, keep_turns=2):
+    """进入新幕后自动清理早于最近 keep_turns 幕的免费区内存与磁盘缓存；严禁触碰付费区缓存。"""
+    global TTS_CACHE_BYTES
+    cur_tid = _resolve_turn_alias(current_turn_id)
+    keep_n = max(1, int(keep_turns or 2))
+    if not cur_tid:
+        return {'removed_files': 0, 'removed_mem': 0, 'freed_bytes': 0}
+    with TTS_STATE_LOCK:
+        inflight_keys = set(TTS_INFLIGHT.keys())
+        paid_keys = set(TTS_CACHE_PAID_KEYS)
+    expired_keys = set()
+    removed_files = 0
+    freed_bytes = 0
+    with TTS_DISK_CACHE_LOCK:
+        idx_data = _load_free_turn_index_locked()
+        order = list(idx_data['order'])
+        turns = idx_data['turns']
+        if cur_tid in order:
+            order.remove(cur_tid)
+        order.append(cur_tid)
+        turns.setdefault(cur_tid, [])
+        keep_tids = set(order[-keep_n:])
+        drop_tids = [t for t in order if t not in keep_tids]
+        keep_keys = set()
+        for kt in keep_tids:
+            keep_keys.update(turns.get(kt) or ())
+        for dt in drop_tids:
+            for k in (turns.pop(dt, None) or ()):
+                if k not in keep_keys and k not in inflight_keys and k not in paid_keys:
+                    expired_keys.add(k)
+        idx_data['order'] = [t for t in order if t in keep_tids]
+        idx_data['turns'] = {t: turns.get(t, []) for t in idx_data['order']}
+        for k in expired_keys:
+            fpath = _disk_cache_path(k, 'free')
+            if fpath and os.path.isfile(fpath):
+                try:
+                    sz = os.path.getsize(fpath)
+                    os.unlink(fpath)
+                    removed_files += 1
+                    freed_bytes += sz
+                except OSError:
+                    continue
+        if drop_tids:
+            _save_free_turn_index_locked(idx_data)
+    removed_mem = 0
+    with TTS_STATE_LOCK:
+        mem_drop = set(expired_keys)
+        for mk, mtid in list(TTS_CACHE_TURN_TAGS.items()):
+            resolved_mtid = _resolve_turn_alias(mtid)
+            if resolved_mtid and resolved_mtid not in keep_tids and mk not in TTS_CACHE_PAID_KEYS and mk not in TTS_INFLIGHT:
+                mem_drop.add(mk)
+        for k in mem_drop:
+            if k in TTS_CACHE and k not in TTS_CACHE_PAID_KEYS:
+                _, old_audio = TTS_CACHE.pop(k)
+                TTS_CACHE_BYTES = max(0, TTS_CACHE_BYTES - len(old_audio))
+                TTS_CACHE_TURN_TAGS.pop(k, None)
+                removed_mem += 1
+    return {
+        'removed_files': removed_files,
+        'removed_mem': removed_mem,
+        'freed_bytes': freed_bytes,
+        'kept_turns': list(keep_tids),
+    }
+
+
+def clear_tts_cache(scope='free'):
+    """按分区手动清理内存与磁盘语音缓存：scope 仅允许 free / paid / all。"""
+    global TTS_CACHE_BYTES
+    sc = str(scope or 'free').strip().lower()
+    if sc not in ('free', 'paid', 'all'):
+        raise ValueError('scope 仅允许 free / paid / all。')
+    clear_free = sc in ('free', 'all')
+    clear_paid = sc in ('paid', 'all')
+    removed_mem = 0
+    freed_mem_bytes = 0
+    with TTS_STATE_LOCK:
+        for k in list(TTS_CACHE.keys()):
+            if k in TTS_INFLIGHT:
+                continue
+            is_p = k in TTS_CACHE_PAID_KEYS
+            if (is_p and clear_paid) or (not is_p and clear_free):
+                _, old_audio = TTS_CACHE.pop(k)
+                TTS_CACHE_PAID_KEYS.discard(k)
+                TTS_CACHE_TURN_TAGS.pop(k, None)
+                TTS_CACHE_BYTES = max(0, TTS_CACHE_BYTES - len(old_audio))
+                removed_mem += 1
+                freed_mem_bytes += len(old_audio)
+    removed_files = 0
+    freed_disk_bytes = 0
+    with TTS_DISK_CACHE_LOCK:
+        buckets = []
+        if clear_free:
+            buckets.append('free')
+        if clear_paid:
+            buckets.append('paid')
+        for bucket in buckets:
+            bdir = Path(TTS_DISK_CACHE_DIR) / bucket if TTS_DISK_CACHE_DIR else None
+            if not bdir or not bdir.is_dir():
+                continue
+            for item in bdir.glob('*.bin'):
+                try:
+                    sz = item.stat().st_size
+                    item.unlink()
+                    removed_files += 1
+                    freed_disk_bytes += sz
+                except OSError:
+                    continue
+        if clear_free:
+            idx_path = _free_turn_index_path()
+            if idx_path and os.path.isfile(idx_path):
+                try:
+                    os.unlink(idx_path)
+                except OSError:
+                    pass
+    return {
+        'scope': sc,
+        'removed_mem': removed_mem,
+        'freed_mem_bytes': freed_mem_bytes,
+        'removed_files': removed_files,
+        'freed_disk_bytes': freed_disk_bytes,
+    }
+
+
+def _store_mem_tts_cache_locked(key, audio, *, is_paid=False, turn_id=''):
     """在持有 TTS_STATE_LOCK 时写入内存缓存；容量超限时优先淘汰免费音频，保护付费缓存。"""
     global TTS_CACHE_BYTES
     if len(audio) > TTS_CACHE_MAX_BYTES:
@@ -2644,8 +3037,11 @@ def _store_mem_tts_cache_locked(key, audio, *, is_paid=False):
     TTS_CACHE_BYTES += len(audio)
     if is_paid:
         TTS_CACHE_PAID_KEYS.add(key)
+        TTS_CACHE_TURN_TAGS.pop(key, None)
     else:
         TTS_CACHE_PAID_KEYS.discard(key)
+        if turn_id:
+            TTS_CACHE_TURN_TAGS[key] = _resolve_turn_alias(turn_id)
     while TTS_CACHE and (len(TTS_CACHE) > TTS_CACHE_MAX_ENTRIES or TTS_CACHE_BYTES > TTS_CACHE_MAX_BYTES):
         evict_key = None
         for cand_key in TTS_CACHE:
@@ -2656,15 +3052,18 @@ def _store_mem_tts_cache_locked(key, audio, *, is_paid=False):
             evict_key = next(iter(TTS_CACHE))
         _, old_audio = TTS_CACHE.pop(evict_key)
         TTS_CACHE_PAID_KEYS.discard(evict_key)
+        TTS_CACHE_TURN_TAGS.pop(evict_key, None)
         TTS_CACHE_BYTES -= len(old_audio)
 
 
-def _store_tts_cache(key, audio, *, is_paid=False):
+def _store_tts_cache(key, audio, *, is_paid=False, turn_id=''):
     if not key or not audio:
         return
     with TTS_STATE_LOCK:
-        _store_mem_tts_cache_locked(key, audio, is_paid=is_paid)
+        _store_mem_tts_cache_locked(key, audio, is_paid=is_paid, turn_id=turn_id)
     _write_disk_tts_cache(key, audio, is_paid=is_paid)
+    if not is_paid and turn_id:
+        _record_free_turn_key(turn_id, key)
 
 
 class _InflightTtsJob:
@@ -2757,6 +3156,7 @@ def _evict_expired_mem_cache_locked(now):
         if now - created > TEMP_AUDIO_MAX_AGE_SECONDS:
             TTS_CACHE_BYTES -= len(audio)
             TTS_CACHE_PAID_KEYS.discard(old_key)
+            TTS_CACHE_TURN_TAGS.pop(old_key, None)
             del TTS_CACHE[old_key]
 
 
@@ -2774,6 +3174,7 @@ def _run_inflight_owner(
     acquired=False,
     fb_meta=None,
     count_as_live=None,
+    turn_id='',
 ):
     """执行在途任务所有者合成：先查磁盘缓存，再占槽流式/缓冲合成，完成后原子写缓存并唤醒所有观察者。"""
     global _TTS_LIVE_ACTIVE
@@ -2786,8 +3187,9 @@ def _run_inflight_owner(
             if disk_audio:
                 cache_hit = 'disk'
                 with TTS_STATE_LOCK:
-                    _store_mem_tts_cache_locked(key, disk_audio, is_paid=is_paid)
+                    _store_mem_tts_cache_locked(key, disk_audio, is_paid=is_paid, turn_id=turn_id)
                 job.finish_ok(disk_audio)
+                _notify_turn_progress_for_key(key, ok=True)
                 return disk_audio, cache_hit
         if use_live_counter:
             with TTS_STATE_LOCK:
@@ -2812,8 +3214,9 @@ def _run_inflight_owner(
         eff_model = str((fb_meta or {}).get('effective_model') or '')
         fb_applied = bool((fb_meta or {}).get('fallback_applied'))
         eff_paid = _is_paid_tts_model(eff_model) if eff_model else is_paid
-        _store_tts_cache(key, audio, is_paid=eff_paid)
+        _store_tts_cache(key, audio, is_paid=eff_paid, turn_id=turn_id)
         job.finish_ok(audio, effective_model=eff_model, fallback_applied=fb_applied)
+        _notify_turn_progress_for_key(key, ok=True)
         return audio, cache_hit
     except Exception as exc:
         err = exc if isinstance(exc, TtsError) else TtsError(
@@ -2824,6 +3227,7 @@ def _run_inflight_owner(
             error_detail=f'{type(exc).__name__}: {exc}',
         )
         job.finish_error(err)
+        _notify_turn_progress_for_key(key, ok=False)
         raise err from exc
     finally:
         live_became_idle = False
@@ -2854,21 +3258,16 @@ def _cached_tts(
     fb_meta=None,
     meta_out=None,
     count_as_live=None,
+    turn_id='',
 ):
     """相同文本、模型和参数共用生成任务；付费/免费分区双层 LRU 缓存，只缓存成功音频。支持 force_refresh 与 cache_only。"""
     inflight_key = f'retake:{key}:{uuid.uuid4().hex}' if force_refresh else key
     acquired = False
     if is_prefetch and not force_refresh:
-        # 后台预热先判缓存与实时拥塞，再先抢占槽位；未抢到直接放弃，绝不注册 TTS_INFLIGHT 毒化并发实时播放
+        # 后台预热先判缓存再抢占槽位；AIMD 与总槽位负责为实时播报保留余量，不再因单条实时播报彻底冻结预热
         if _is_tts_cached(key, is_paid=is_paid):
             if isinstance(meta_out, dict):
                 meta_out['cache_hit'] = 'skip_cached'
-            return None
-        with TTS_STATE_LOCK:
-            busy_for_live = _TTS_LIVE_ACTIVE >= 1
-        if busy_for_live:
-            if isinstance(meta_out, dict):
-                meta_out['cache_hit'] = 'skip_live_busy'
             return None
         acquired = TTS_SLOTS.acquire(timeout=slot_timeout)
         if not acquired:
@@ -2931,6 +3330,7 @@ def _cached_tts(
         acquired=acquired,
         fb_meta=fb_meta,
         count_as_live=count_as_live,
+        turn_id=turn_id,
     )
     if isinstance(meta_out, dict):
         meta_out['cache_hit'] = cache_hit
@@ -3197,6 +3597,7 @@ def _stream_cached_tts(
     is_paid=False,
     fb_meta=None,
     diag_ctx=None,
+    turn_id='',
 ):
     """基于共享 _InflightTtsJob 流式下发：命中内存直接返回，命中预热在途任务立即实时尾随首包，单客户端断开不毒化缓存。"""
     started = time.monotonic()
@@ -3260,6 +3661,7 @@ def _stream_cached_tts(
                     is_paid=is_paid,
                     is_prefetch=False,
                     fb_meta=fb_meta,
+                    turn_id=turn_id,
                 )
                 owner_cache_hit['val'] = ch
             except Exception:
@@ -3535,47 +3937,309 @@ _PREWARM_QUEUE_COND = threading.Condition(_PREWARM_QUEUE_LOCK)
 _PREWARM_DEQUE = deque()
 _PREWARM_QUEUED_KEYS = set()
 _PREWARM_WORKERS_STARTED = False
-_PREWARM_FREE_FISH_ACTIVE = False
-_PREWARM_QUEUE_MAX = 12
+_PREWARM_WORKERS_COUNT = 4
+_PREWARM_FREE_FISH_ACTIVE_COUNT = 0
+_PREWARM_PAID_ACTIVE_COUNT = 0
+_PREWARM_PAID_MAX_CONC = 2
+_PREWARM_QUEUE_MAX = 48
+_TURN_PLANS = OrderedDict()
+_TURN_ALIASES = {}
+_TURN_PLAN_MAX = 4
+_ACTIVE_TURN_ID = ''
+_TTS_PROGRESS_CB = None
+_TURN_CURSOR_HOOK = None
+
+
+def set_tts_progress_callback(cb):
+    global _TTS_PROGRESS_CB
+    _TTS_PROGRESS_CB = cb if callable(cb) else None
+
+
+def set_turn_cursor_hook(cb):
+    global _TURN_CURSOR_HOOK
+    _TURN_CURSOR_HOOK = cb if callable(cb) else None
+
+
+def _resolve_turn_alias(turn_id):
+    tid = str(turn_id or '').strip()
+    seen = set()
+    while tid and tid not in seen:
+        nxt = _TURN_ALIASES.get(tid)
+        if not nxt:
+            break
+        seen.add(tid)
+        tid = nxt
+    return tid
+
+
+def alias_turn_id(old_turn_id, new_turn_id):
+    """将预览期 request_id 无缝映射到提交后的 segment_id，确保状态查询与切幕清理连贯一致。"""
+    global _ACTIVE_TURN_ID
+    old_id = _resolve_turn_alias(old_turn_id)
+    new_id = str(new_turn_id or '').strip()
+    if not old_id or not new_id or old_id == new_id:
+        return
+    with _PREWARM_QUEUE_COND:
+        _TURN_ALIASES[old_id] = new_id
+        if len(_TURN_ALIASES) > 64:
+            for k in list(_TURN_ALIASES.keys())[:32]:
+                _TURN_ALIASES.pop(k, None)
+        old_plan = _TURN_PLANS.pop(old_id, None)
+        if old_plan is not None:
+            cur_plan = _TURN_PLANS.get(new_id)
+            if cur_plan is None:
+                old_plan['turn_id'] = new_id
+                _TURN_PLANS[new_id] = old_plan
+            else:
+                existing_keys = {it['key'] for it in cur_plan['items']}
+                for it in old_plan['items']:
+                    if it['key'] not in existing_keys:
+                        cur_plan['items'].append(it)
+                        existing_keys.add(it['key'])
+                cur_plan['items'].sort(key=lambda r: (r['idx'], r['priority']))
+                cur_plan['cursor'] = max(cur_plan.get('cursor', 0), old_plan.get('cursor', 0))
+            _TURN_PLANS.move_to_end(new_id)
+        for qjob in _PREWARM_DEQUE:
+            if _resolve_turn_alias(qjob.get('turn_id')) == new_id:
+                qjob['turn_id'] = new_id
+        if _ACTIVE_TURN_ID == old_id:
+            _ACTIVE_TURN_ID = new_id
+    with TTS_DISK_CACHE_LOCK:
+        idx_data = _load_free_turn_index_locked()
+        old_keys = idx_data['turns'].pop(old_id, None)
+        if old_keys is not None:
+            merged = idx_data['turns'].setdefault(new_id, [])
+            for k in old_keys:
+                if k not in merged:
+                    merged.append(k)
+            if old_id in idx_data['order']:
+                pos = idx_data['order'].index(old_id)
+                if new_id in idx_data['order']:
+                    idx_data['order'].pop(pos)
+                else:
+                    idx_data['order'][pos] = new_id
+            elif new_id not in idx_data['order']:
+                idx_data['order'].append(new_id)
+            _save_free_turn_index_locked(idx_data)
+
+
+def _compute_turn_status_from_snapshot(plan_snap, cursor_override=None):
+    turn_id = plan_snap['turn_id']
+    cursor = int(plan_snap.get('cursor', 0)) if cursor_override is None else max(0, int(cursor_override))
+    failed_keys = plan_snap.get('failed_keys') or set()
+    items_out = []
+    ready_cnt = 0
+    inflight_cnt = 0
+    pending_cnt = 0
+    failed_cnt = 0
+    free_total = 0
+    free_ready = 0
+    # head_ready_count：从 cursor 起的连续就绪主线句数（跳过心声，便于软屏障准确判定前 K 句可连播数）
+    head_items = []
+    for row in plan_snap['items']:
+        key = row['key']
+        is_paid = bool(row['is_paid'])
+        st = _tts_key_state(key, is_paid=is_paid)
+        if st == 'ready':
+            ready_cnt += 1
+        elif st == 'inflight':
+            inflight_cnt += 1
+        elif key in failed_keys:
+            st = 'failed'
+            failed_cnt += 1
+        else:
+            st = 'pending'
+            pending_cnt += 1
+        if not is_paid:
+            free_total += 1
+            if st == 'ready':
+                free_ready += 1
+        item_info = {
+            'idx': row['idx'],
+            'kind': row.get('kind', ''),
+            'speaker': row.get('speaker', ''),
+            'is_paid': is_paid,
+            'state': st,
+            'key_prefix': key[:12],
+        }
+        items_out.append(item_info)
+        if row['idx'] >= cursor and row.get('kind') != 'thought':
+            head_items.append(item_info)
+    head_items.sort(key=lambda r: r['idx'])
+    head_ready_count = 0
+    free_head_ready_count = 0
+    for hi in head_items:
+        if hi['state'] == 'ready':
+            head_ready_count += 1
+        else:
+            break
+    for hi in head_items:
+        if hi['is_paid']:
+            continue
+        if hi['state'] == 'ready':
+            free_head_ready_count += 1
+        else:
+            break
+    return {
+        'turn_id': turn_id,
+        'cursor': cursor,
+        'total': len(items_out),
+        'ready': ready_cnt,
+        'inflight': inflight_cnt,
+        'pending': pending_cnt,
+        'failed': failed_cnt,
+        'free_total': free_total,
+        'free_ready': free_ready,
+        'head_ready_count': head_ready_count,
+        'free_head_ready_count': free_head_ready_count,
+        'aimd_limit': _get_fish_aimd_limit(),
+        'cooldown_remaining_sec': round(_fish_429_cooldown_remaining(), 1),
+        'items': items_out,
+    }
+
+
+def get_turn_tts_status(turn_id='', cursor=None):
+    """查询指定幕（默认当前活跃幕）的语音预热进度。"""
+    tid = _resolve_turn_alias(turn_id)
+    with _PREWARM_QUEUE_COND:
+        if not tid:
+            tid = _ACTIVE_TURN_ID
+        plan = _TURN_PLANS.get(tid)
+        if not plan:
+            return {
+                'turn_id': tid,
+                'cursor': int(cursor or 0),
+                'total': 0,
+                'ready': 0,
+                'inflight': 0,
+                'pending': 0,
+                'failed': 0,
+                'free_total': 0,
+                'free_ready': 0,
+                'head_ready_count': 0,
+                'free_head_ready_count': 0,
+                'aimd_limit': _get_fish_aimd_limit(),
+                'cooldown_remaining_sec': round(_fish_429_cooldown_remaining(), 1),
+                'items': [],
+            }
+        snap = {
+            'turn_id': plan['turn_id'],
+            'cursor': plan.get('cursor', 0),
+            'items': [dict(r) for r in plan['items']],
+            'failed_keys': set(plan.get('failed_keys') or ()),
+        }
+    return _compute_turn_status_from_snapshot(snap, cursor_override=cursor)
+
+
+def _emit_turn_progress(turn_id):
+    cb = _TTS_PROGRESS_CB
+    if not callable(cb):
+        return
+    tid = _resolve_turn_alias(turn_id)
+    if not tid:
+        return
+    summary = get_turn_tts_status(tid)
+    if summary.get('total', 0) <= 0:
+        return
+    try:
+        cb(summary)
+    except Exception:
+        pass
+
+
+def _notify_turn_progress_for_key(key, *, ok=True):
+    matched_tids = []
+    with _PREWARM_QUEUE_COND:
+        for tid, plan in _TURN_PLANS.items():
+            if any(it['key'] == key for it in plan['items']):
+                if ok:
+                    plan['failed_keys'].discard(key)
+                else:
+                    plan['failed_keys'].add(key)
+                matched_tids.append(tid)
+    for tid in matched_tids:
+        _emit_turn_progress(tid)
+
+
+def update_turn_cursor(turn_id, cursor):
+    """更新活跃幕播放游标，立即唤醒后台预热线程按新游标重排优先级。"""
+    tid = _resolve_turn_alias(turn_id)
+    cur = max(0, int(cursor or 0))
+    if not tid:
+        return {'ok': False, 'turn_id': '', 'cursor': cur}
+    with _PREWARM_QUEUE_COND:
+        plan = _TURN_PLANS.get(tid)
+        if plan is not None:
+            plan['cursor'] = cur
+            _TURN_PLANS.move_to_end(tid)
+        _PREWARM_QUEUE_COND.notify_all()
+    return {'ok': True, 'turn_id': tid, 'cursor': cur}
+
+
+def _effective_free_prewarm_limit_locked(live_active):
+    """根据 AIMD 限额与当前实时播报活跃数动态计算免费预热并发上限（保留实时专槽，永不彻底停摆）。"""
+    aimd = _get_fish_aimd_limit()
+    if live_active <= 0:
+        return aimd
+    # 总槽位 6：为实时请求预留 live_active + 1 个缓冲余量，同时至少留 1 槽给后台继续预热下一句
+    reserve_free = max(1, 6 - int(live_active) - 1)
+    return max(1, min(aimd, reserve_free, 3))
 
 
 def _prewarm_worker_loop():
-    """固定双 Worker 消费预热队列（最新批次优先、实时播放优先礼让、免费 Fish 串行防挤队、支持流式共享）。"""
-    global _PREWARM_FREE_FISH_ACTIVE
+    """四 Worker 游标优先 + AIMD 自适应并发预热池：支持流式共享、实时专槽礼让、429 自动降级。"""
+    global _PREWARM_FREE_FISH_ACTIVE_COUNT, _PREWARM_PAID_ACTIVE_COUNT
     while True:
         claimed_free_fish = False
+        claimed_paid = False
         job = None
         with _PREWARM_QUEUE_COND:
             while True:
                 while not _PREWARM_DEQUE:
                     _PREWARM_QUEUE_COND.wait(timeout=5.0)
-                with TTS_STATE_LOCK:
-                    live_busy = _TTS_LIVE_ACTIVE > 0
-                if live_busy:
-                    # 实时播放正在拉取上游：预热线程原位等待，不丢弃任务，实时落网后由 notify_all 立即唤醒
-                    _PREWARM_QUEUE_COND.wait(timeout=1.0)
+                if _in_fish_429_cooldown():
+                    wait_c = min(1.0, max(0.15, _fish_429_cooldown_remaining()))
+                    _PREWARM_QUEUE_COND.wait(timeout=wait_c)
                     continue
+                with TTS_STATE_LOCK:
+                    live_active = _TTS_LIVE_ACTIVE
+                eff_free_limit = _effective_free_prewarm_limit_locked(live_active)
+                active_tid = _ACTIVE_TURN_ID
+                active_plan = _TURN_PLANS.get(active_tid)
+                active_cursor = int(active_plan.get('cursor', 0)) if active_plan else 0
+
                 picked_idx = None
-                for idx in range(len(_PREWARM_DEQUE) - 1, -1, -1):
+                best_rank = None
+                for idx in range(len(_PREWARM_DEQUE)):
                     cand = _PREWARM_DEQUE[idx]
                     cand_free_fish = (not cand['is_paid'] and cand.get('model_name') == 'fish')
-                    if cand_free_fish and _PREWARM_FREE_FISH_ACTIVE:
+                    cand_paid = bool(cand['is_paid'])
+                    if cand_free_fish and _PREWARM_FREE_FISH_ACTIVE_COUNT >= eff_free_limit:
                         continue
-                    picked_idx = idx
-                    break
+                    if cand_paid and _PREWARM_PAID_ACTIVE_COUNT >= _PREWARM_PAID_MAX_CONC:
+                        continue
+                    c_tid = _resolve_turn_alias(cand.get('turn_id'))
+                    is_active = 0 if (not active_tid or c_tid == active_tid) else 1
+                    seq_i = int(cand.get('seq_index', 0))
+                    prio = int(cand.get('priority', 2))
+                    ahead = 0 if seq_i >= active_cursor else 1
+                    dist = (seq_i - active_cursor) if seq_i >= active_cursor else (active_cursor - seq_i + 1000)
+                    rank = (is_active, ahead, prio, dist, int(cand.get('enqueued_seq', 0)))
+                    if best_rank is None or rank < best_rank:
+                        best_rank = rank
+                        picked_idx = idx
                 if picked_idx is None:
-                    # 仅剩免费 Fish 任务且已有 1 条免费预热在途：串行等待其完成后再启动下一条，避免免费队列翻倍拥堵
-                    _PREWARM_QUEUE_COND.wait(timeout=1.0)
+                    _PREWARM_QUEUE_COND.wait(timeout=0.5)
                     continue
-                if picked_idx == len(_PREWARM_DEQUE) - 1:
-                    job = _PREWARM_DEQUE.pop()
-                else:
-                    job = _PREWARM_DEQUE[picked_idx]
-                    del _PREWARM_DEQUE[picked_idx]
+                job = _PREWARM_DEQUE[picked_idx]
+                del _PREWARM_DEQUE[picked_idx]
                 _PREWARM_QUEUED_KEYS.discard(job['key'])
                 if not job['is_paid'] and job.get('model_name') == 'fish':
-                    _PREWARM_FREE_FISH_ACTIVE = True
+                    _PREWARM_FREE_FISH_ACTIVE_COUNT += 1
                     claimed_free_fish = True
+                elif job['is_paid']:
+                    _PREWARM_PAID_ACTIVE_COUNT += 1
+                    claimed_paid = True
                 break
         started = time.monotonic()
         try:
@@ -3594,10 +4258,13 @@ def _prewarm_worker_loop():
                     error_stage='prefetch_cooldown',
                     error_detail=f'cooldown {_fish_429_cooldown_remaining():.1f}s',
                 )
+                _notify_turn_progress_for_key(job['key'], ok=False)
                 continue
             if _is_tts_cached(job['key'], is_paid=job['is_paid']):
+                if job.get('turn_id'):
+                    _emit_turn_progress(job['turn_id'])
                 continue
-            if not TTS_PREFETCH_SLOTS.acquire(timeout=0.5):
+            if not TTS_PREFETCH_SLOTS.acquire(timeout=0.8):
                 _record_tts_diag(
                     source='prefetch',
                     speaker=job.get('speaker', ''),
@@ -3611,18 +4278,20 @@ def _prewarm_worker_loop():
                     error_code='ok',
                     error_stage='prefetch_slot',
                 )
+                _notify_turn_progress_for_key(job['key'], ok=False)
                 continue
             meta_out = {}
             try:
                 audio = _cached_tts(
                     job['key'],
                     job['producer'],
-                    slot_timeout=0.1,
+                    slot_timeout=0.35,
                     is_paid=job['is_paid'],
                     is_prefetch=True,
                     stream_factory=job.get('stream_factory'),
                     fb_meta=job.get('fb_meta'),
                     meta_out=meta_out,
+                    turn_id=job.get('turn_id', ''),
                 )
                 elapsed_ms = (time.monotonic() - started) * 1000.0
                 fb_meta = job.get('fb_meta') or {}
@@ -3667,9 +4336,12 @@ def _prewarm_worker_loop():
             finally:
                 TTS_PREFETCH_SLOTS.release()
         finally:
-            if claimed_free_fish:
+            if claimed_free_fish or claimed_paid:
                 with _PREWARM_QUEUE_COND:
-                    _PREWARM_FREE_FISH_ACTIVE = False
+                    if claimed_free_fish:
+                        _PREWARM_FREE_FISH_ACTIVE_COUNT = max(0, _PREWARM_FREE_FISH_ACTIVE_COUNT - 1)
+                    if claimed_paid:
+                        _PREWARM_PAID_ACTIVE_COUNT = max(0, _PREWARM_PAID_ACTIVE_COUNT - 1)
                     _PREWARM_QUEUE_COND.notify_all()
 
 
@@ -3678,19 +4350,24 @@ def _ensure_prewarm_workers_locked():
     if _PREWARM_WORKERS_STARTED:
         return
     _PREWARM_WORKERS_STARTED = True
-    for idx in range(2):
+    for idx in range(_PREWARM_WORKERS_COUNT):
         threading.Thread(target=_prewarm_worker_loop, name=f'tts-prewarm-{idx}', daemon=True).start()
 
 
-def prewarm_tts_items(items):
-    """低优先级后台预合成最多 6 句语音；固定 2 Worker + 最新批次优先 + 共享流式在途，绝不阻塞实时播放。"""
+_PREWARM_ENQUEUE_SEQ = 0
+
+
+def prewarm_tts_items(items, *, turn_id='', cursor=0, replace_turn=False):
+    """整幕游标优先后台预热（单批最多 40 句）：4 Worker AIMD 并行、实时专槽礼让、支持在途流式共享。"""
+    global _ACTIVE_TURN_ID, _PREWARM_ENQUEUE_SEQ
     if not isinstance(items, (list, tuple)) or not items:
         return 0
-    if _in_fish_429_cooldown():
-        return 0
+    resolved_tid = _resolve_turn_alias(turn_id)
+    cur_pos = max(0, int(cursor or 0))
     jobs = []
+    plan_rows = []
     seen_keys = set()
-    for raw in items[:6]:
+    for pos, raw in enumerate(items[:40]):
         if not isinstance(raw, dict):
             continue
         try:
@@ -3709,42 +4386,138 @@ def prewarm_tts_items(items):
             )
             continue
         key = job['key']
-        if key in seen_keys or _is_tts_cached(key, is_paid=job['is_paid']):
+        if key in seen_keys:
             continue
         seen_keys.add(key)
-        jobs.append(job)
-    if not jobs:
-        return 0
+        seq_idx = raw.get('seq_index')
+        seq_i = int(seq_idx) if isinstance(seq_idx, int) and seq_idx >= 0 else pos
+        prio_raw = raw.get('priority')
+        prio = int(prio_raw) if isinstance(prio_raw, int) and 1 <= prio_raw <= 3 else (1 if seq_i < cur_pos + 2 else 2)
+        kind_s = str(raw.get('kind') or '').strip()
+        job['turn_id'] = resolved_tid
+        job['seq_index'] = seq_i
+        job['priority'] = prio
+        job['kind'] = kind_s
+        if resolved_tid:
+            plan_rows.append({
+                'key': key,
+                'idx': seq_i,
+                'priority': prio,
+                'kind': kind_s,
+                'speaker': job.get('speaker', ''),
+                'is_paid': bool(job['is_paid']),
+            })
+        if not _is_tts_cached(key, is_paid=job['is_paid']):
+            jobs.append(job)
 
+    scheduled = 0
     with _PREWARM_QUEUE_COND:
-        _ensure_prewarm_workers_locked()
-        # 逆序压入右端：新批次整体优先于旧批次，同时批次内部保持第 1 句先出队
-        for job in reversed(jobs):
-            k = job['key']
-            if k in _PREWARM_QUEUED_KEYS:
-                continue
-            if len(_PREWARM_DEQUE) >= _PREWARM_QUEUE_MAX:
-                dropped = _PREWARM_DEQUE.popleft()
-                _PREWARM_QUEUED_KEYS.discard(dropped['key'])
-            _PREWARM_DEQUE.append(job)
-            _PREWARM_QUEUED_KEYS.add(k)
-        _PREWARM_QUEUE_COND.notify_all()
-    return len(jobs)
+        if resolved_tid:
+            _ACTIVE_TURN_ID = resolved_tid
+            plan = _TURN_PLANS.get(resolved_tid)
+            if plan is None or replace_turn:
+                plan = {'turn_id': resolved_tid, 'cursor': cur_pos, 'items': [], 'failed_keys': set()}
+                _TURN_PLANS[resolved_tid] = plan
+            else:
+                plan['cursor'] = max(plan.get('cursor', 0), cur_pos)
+            existing_by_key = {r['key']: r for r in plan['items']}
+            for row in plan_rows:
+                if row['key'] in existing_by_key:
+                    existing_by_key[row['key']].update(row)
+                else:
+                    plan['items'].append(row)
+                    existing_by_key[row['key']] = row
+            plan['items'].sort(key=lambda r: (r['idx'], r['priority']))
+            _TURN_PLANS.move_to_end(resolved_tid)
+            while len(_TURN_PLANS) > _TURN_PLAN_MAX:
+                _TURN_PLANS.popitem(last=False)
+        if jobs and not _in_fish_429_cooldown():
+            _ensure_prewarm_workers_locked()
+            for job in jobs:
+                k = job['key']
+                if k in _PREWARM_QUEUED_KEYS:
+                    continue
+                if len(_PREWARM_DEQUE) >= _PREWARM_QUEUE_MAX:
+                    dropped = _PREWARM_DEQUE.popleft()
+                    _PREWARM_QUEUED_KEYS.discard(dropped['key'])
+                _PREWARM_ENQUEUE_SEQ += 1
+                job['enqueued_seq'] = _PREWARM_ENQUEUE_SEQ
+                _PREWARM_DEQUE.append(job)
+                _PREWARM_QUEUED_KEYS.add(k)
+                scheduled += 1
+            _PREWARM_QUEUE_COND.notify_all()
+    if resolved_tid and plan_rows:
+        _emit_turn_progress(resolved_tid)
+    return scheduled
 
 
 @app.route('/api/tts/prefetch', methods=['POST'])
 def tts_prefetch_api():
-    """接收前端即将播放的 1~6 句语音列表，异步预热到内存+磁盘缓存。"""
+    """接收前端整幕或局部语音列表，异步预热到内存+磁盘缓存。"""
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict) or not isinstance(payload.get('items'), list):
         return jsonify({'error': 'items 必须为列表。'}), 400
-    scheduled = prewarm_tts_items(payload['items'])
+    turn_id = str(payload.get('turn_id') or '').strip()
+    try:
+        cursor = max(0, int(payload.get('cursor', 0) or 0))
+    except (TypeError, ValueError):
+        cursor = 0
+    replace_turn = bool(payload.get('replace_turn', False))
+    scheduled = prewarm_tts_items(payload['items'], turn_id=turn_id, cursor=cursor, replace_turn=replace_turn)
     return jsonify({
         'status': 'accepted',
         'scheduled': scheduled,
+        'aimd_limit': _get_fish_aimd_limit(),
         'cooldown': _in_fish_429_cooldown(),
         'cooldown_remaining_sec': round(_fish_429_cooldown_remaining(), 1),
     }), 202
+
+
+@app.route('/api/tts/turn_status', methods=['GET'])
+def tts_turn_status_api():
+    """只读查询指定幕（或当前活跃幕）的声韵预热进度，供软屏障幕布与诊断面板使用。"""
+    turn_id = str(request.args.get('turn_id') or '').strip()
+    raw_cursor = request.args.get('cursor')
+    cursor = None
+    if raw_cursor is not None and str(raw_cursor).strip() != '':
+        try:
+            cursor = max(0, int(raw_cursor))
+        except (TypeError, ValueError):
+            cursor = 0
+    return jsonify(get_turn_tts_status(turn_id, cursor=cursor))
+
+
+@app.route('/api/tts/turn_cursor', methods=['POST'])
+def tts_turn_cursor_api():
+    """接收前端游标推进，重排预热队列并按需触发服务端 Lookahead-1 付费微预拉。"""
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({'error': '请求体必须是 JSON 对象。'}), 400
+    turn_id = str(payload.get('turn_id') or '').strip()
+    try:
+        cursor = max(0, int(payload.get('cursor', 0) or 0))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'cursor 必须为非负整数。'}), 400
+    res = update_turn_cursor(turn_id, cursor)
+    hook = _TURN_CURSOR_HOOK
+    if callable(hook) and turn_id:
+        try:
+            hook(turn_id, cursor)
+        except Exception:
+            pass
+    status = get_turn_tts_status(turn_id, cursor=cursor)
+    return jsonify({**res, 'turn_status': status})
+
+
+@app.route('/api/tts/cache/clear', methods=['POST'])
+def tts_cache_clear_api():
+    """手动清理语音缓存（free / paid / all），返回释放统计与当前磁盘占用。"""
+    payload = request.get_json(silent=True) or {}
+    scope = str((payload if isinstance(payload, dict) else {}).get('scope') or 'free').strip().lower()
+    if scope not in ('free', 'paid', 'all'):
+        return jsonify({'error': 'scope 仅允许 free / paid / all。'}), 400
+    result = clear_tts_cache(scope)
+    return jsonify({'status': 'success', **result, 'disk': _disk_cache_usage_stats()})
 
 
 @app.route('/api/tts/diagnostics', methods=['GET'])
@@ -3765,13 +4538,25 @@ def tts_diagnostics_api():
             'inflight_count': len(TTS_INFLIGHT),
             'live_active': _TTS_LIVE_ACTIVE,
         }
+    disk_stats = _disk_cache_usage_stats()
+    cache_info.update({
+        'disk_free_bytes': disk_stats['free_bytes'],
+        'disk_free_files': disk_stats['free_files'],
+        'disk_paid_bytes': disk_stats['paid_bytes'],
+        'disk_paid_files': disk_stats['paid_files'],
+    })
     with _S3_FALLBACK_LOCK:
         s3_fb = sorted(_S3_FALLBACK_ACTIVE)
+    active_turn = get_turn_tts_status('') if _ACTIVE_TURN_ID else None
+    if isinstance(active_turn, dict):
+        active_turn = {k: v for k, v in active_turn.items() if k != 'items'}
     return jsonify({
         'ok': True,
+        'aimd_limit': _get_fish_aimd_limit(),
         'cooldown_remaining_sec': round(_fish_429_cooldown_remaining(), 1),
         's3_fallback_active': s3_fb,
         'cache': cache_info,
+        'active_turn': active_turn,
         'recent': recent,
     })
 
@@ -3787,6 +4572,7 @@ def tts_api():
         retake = (request.method == 'POST') and _normalize_bool(data.get('retake'), False)
         cache_only = (request.method == 'POST') and _normalize_bool(data.get('cache_only'), False)
         is_prefetch_req = (request.method == 'POST') and _normalize_bool(data.get('prefetch'), False)
+        turn_id = str((data or {}).get('turn_id') or '').strip()
         model_hdr = {'X-Fish-Model': job['tts_model']}
         if retake:
             model_hdr['X-TTS-Retake'] = '1'
@@ -3802,32 +4588,34 @@ def tts_api():
                 mimetype=job['audio_mime'], extra_headers=model_hdr,
                 force_refresh=retake, is_paid=job['is_paid'],
                 fb_meta=job.get('fb_meta'), diag_ctx=diag_ctx,
+                turn_id=turn_id,
             )
-        global _PREWARM_FREE_FISH_ACTIVE
+        global _PREWARM_FREE_FISH_ACTIVE_COUNT
         claimed_free_prefetch = False
         if is_prefetch_req and not retake and not cache_only:
             if not _is_tts_cached(job['key'], is_paid=job['is_paid']):
-                with TTS_STATE_LOCK:
-                    live_busy = _TTS_LIVE_ACTIVE > 0
-                if live_busy:
+                if _in_fish_429_cooldown():
                     raise TtsError(
-                        '实时语音优先，后台预取已礼让。',
+                        '语音限流冷却中，后台预取已礼让。',
                         429,
                         error_code='prefetch_deferred',
-                        error_stage='prefetch_live_yield',
-                        retry_after=1.0,
+                        error_stage='prefetch_cooldown',
+                        retry_after=max(1.0, _fish_429_cooldown_remaining()),
                     )
                 if not job['is_paid'] and job.get('model_name') == 'fish':
                     with _PREWARM_QUEUE_COND:
-                        if _PREWARM_FREE_FISH_ACTIVE:
+                        with TTS_STATE_LOCK:
+                            live_active = _TTS_LIVE_ACTIVE
+                        eff_limit = _effective_free_prewarm_limit_locked(live_active)
+                        if _PREWARM_FREE_FISH_ACTIVE_COUNT >= eff_limit:
                             raise TtsError(
-                                '免费语音队列繁忙，后台预取已礼让。',
+                                '免费语音预热池繁忙，后台预取已礼让。',
                                 429,
                                 error_code='prefetch_deferred',
                                 error_stage='prefetch_free_busy',
                                 retry_after=1.0,
                             )
-                        _PREWARM_FREE_FISH_ACTIVE = True
+                        _PREWARM_FREE_FISH_ACTIVE_COUNT += 1
                         claimed_free_prefetch = True
         meta_out = {}
         try:
@@ -3841,11 +4629,12 @@ def tts_api():
                 fb_meta=job.get('fb_meta'),
                 meta_out=meta_out,
                 count_as_live=not is_prefetch_req,
+                turn_id=turn_id,
             )
         finally:
             if claimed_free_prefetch:
                 with _PREWARM_QUEUE_COND:
-                    _PREWARM_FREE_FISH_ACTIVE = False
+                    _PREWARM_FREE_FISH_ACTIVE_COUNT = max(0, _PREWARM_FREE_FISH_ACTIVE_COUNT - 1)
                     _PREWARM_QUEUE_COND.notify_all()
         total_ms = (time.monotonic() - started) * 1000.0
         fb_meta = job.get('fb_meta') or {}

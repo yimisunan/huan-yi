@@ -131,7 +131,7 @@ def _sanitize_public_payload(payload):
 
 
 class StoryService:
-    def __init__(self, root, *, tts_prewarmer=None):
+    def __init__(self, root, *, tts_prewarmer=None, tts_controller=None):
         self.store = rr.RoundStore(root)
         self.root = self.store.root
         self.directory = self.store._path('.round-runtime/story')
@@ -146,7 +146,91 @@ class StoryService:
         self._shop_drafts_lock = threading.Lock()
         self._shop_drafts = {}
         self._tts_prewarmer = tts_prewarmer
+        self._tts_controller = tts_controller
         self._prewarmed_keys = set()
+        if tts_controller is not None:
+            try:
+                if hasattr(tts_controller, 'set_progress_callback'):
+                    tts_controller.set_progress_callback(self._publish_tts_progress)
+                if hasattr(tts_controller, 'set_cursor_hook'):
+                    tts_controller.set_cursor_hook(self._on_tts_turn_cursor)
+            except Exception:
+                pass
+
+    def _publish_tts_progress(self, summary):
+        if not isinstance(summary, dict) or not summary.get('turn_id'):
+            return
+        try:
+            self.hub.publish('tts_progress', summary)
+        except Exception:
+            pass
+
+    def _on_tts_turn_cursor(self, turn_id, cursor):
+        """响应前端游标推进：在先行揭幕定稿且导演完工后触发 Lookahead-1 付费微预拉与队列补齐。"""
+        tid = str(turn_id or '').strip()
+        cur = max(0, int(cursor or 0))
+        if not tid:
+            return
+        pv = None
+        with self._stream_lock:
+            pv = self._stream_preview.get(tid)
+            if isinstance(pv, dict):
+                pv = dict(pv)
+        if isinstance(pv, dict) and pv.get('messages'):
+            pv_stage = str(pv.get('stage') or 'streaming')
+            eff_stage = 'playback' if (pv_stage in ('settling', 'settling_retry') and pv.get('stage1_ready') is not False) else 'streaming'
+            self._trigger_tts_prewarm(
+                pv['messages'],
+                dedup_prefix=tid,
+                turn_id=tid,
+                stage=eff_stage,
+                voice_director_pending=bool(pv.get('voice_director_pending', False)),
+                start_index=cur,
+            )
+            return
+        try:
+            with self.store._locked():
+                cur_epoch = self._save_epoch()
+                cur_cluster = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+                c_last = scluster.latest_beat(cur_cluster)
+                if c_last and str(c_last.get('id') or '') == tid and c_last.get('messages'):
+                    msgs = list(c_last.get('messages') or [])
+                else:
+                    row = ir.segment(self.root, self.store._files())
+                    msgs = list(row.get('messages') or []) if (row and str(row.get('id') or '') == tid) else []
+            if msgs:
+                self._trigger_tts_prewarm(
+                    msgs,
+                    dedup_prefix=tid,
+                    turn_id=tid,
+                    stage='playback',
+                    start_index=cur,
+                )
+        except Exception:
+            pass
+
+    def _on_turn_committed_tts(self, req_key, seg_id, messages):
+        """新幕提交时无缝承接预热键映射、补齐整幕预热并清理旧幕免费区缓存（绝不删付费区）。"""
+        final_tid = str(seg_id or req_key or '').strip()
+        ctrl = self._tts_controller
+        if ctrl is not None and req_key and seg_id and str(req_key) != str(seg_id):
+            try:
+                ctrl.alias_turn(str(req_key), str(seg_id))
+            except Exception:
+                pass
+        if messages:
+            self._trigger_tts_prewarm(
+                messages,
+                dedup_prefix=final_tid,
+                turn_id=final_tid,
+                stage='committed',
+                start_index=0,
+            )
+        if ctrl is not None and final_tid:
+            try:
+                ctrl.evict_old_free_turns(final_tid, keep_turns=2)
+            except Exception:
+                pass
 
     _PREWARM_PEAK_TAG_RE = re.compile(
         r'<whisper>|\[(?:[^\]\r\n]*(?:shaky|trembl|crack|chok|sob|breathless|breathy|pant|moan|groan|whimper|plead|gasp|ragged|muffled|破音|哽咽|哭腔|发颤|喘息|气喘|娇喘|呻吟|低吟|呜咽|哭喘|带喘|抽气)[^\]\r\n]*)\]',
@@ -246,16 +330,19 @@ class StoryService:
         messages,
         *,
         dedup_prefix='',
+        turn_id='',
         stage='streaming',
         voice_director_pending=False,
         start_index=0,
     ):
-        fn = self._tts_prewarmer
-        if not callable(fn) or not messages:
+        ctrl = getattr(self, '_tts_controller', None)
+        fn = getattr(self, '_tts_prewarmer', None)
+        if (ctrl is None and not callable(fn)) or not messages:
             return
         start = max(0, int(start_index or 0))
         if start >= len(messages):
             return
+        eff_turn_id = str(turn_id or dedup_prefix or '').strip()
         voice_cfg = {}
         voice_cfg_path = self.root / 'voice_config.json'
         try:
@@ -268,31 +355,26 @@ class StoryService:
         v_settings = voice_cfg.get('__settings__') if isinstance(voice_cfg.get('__settings__'), dict) else {}
         raw_voice_tier = str(v_settings.get('voice_tier') or '').strip().lower()
         voice_tier = raw_voice_tier or vd.read_active_voice_profile(self.root).get('tier', 'free')
-        has_paid_role_model = any(
-            isinstance(voice_cfg.get(rname), dict)
-            and not str(voice_cfg[rname].get('voice') or '').strip().startswith('edge:')
-            and str(voice_cfg[rname].get('tts_model') or 's3-pro-free').strip() not in ('', 's2.1-pro-free', 's3-pro-free')
-            for rname in ('沈知韫', '苏婉青', '徐念薇', '旁白', '动作', '徐志北')
-        )
-        is_paid_tier = (voice_tier not in ('', 'free')) or has_paid_role_model
-        if stage == 'playback':
-            if not ir.load_story_prefs(self.root).get('voice_playback_enabled', True):
-                return
-            max_candidates = 2 if is_paid_tier else 3
-        elif is_paid_tier:
-            # Paid TTS safeguard (free tier stays 100% untouched):
-            # 1) Never burn paid credits while client voice playback is muted;
-            # 2) Wait until Stage 1 finishes ('settling') so retried/partial streaming drafts never bill;
-            # 3) Cap prewarm to top 2 lines.
-            if not ir.load_story_prefs(self.root).get('voice_playback_enabled', True):
-                return
-            if stage == 'streaming':
-                return
-            max_candidates = 2
-        else:
-            max_candidates = 3
+        free_model = str(v_settings.get('free_tts_model') or '').strip()
+        if free_model not in ('s3-pro-free', 's2.1-pro-free'):
+            narr_m = str((voice_cfg.get('旁白') or {}).get('tts_model') or '').strip() if isinstance(voice_cfg.get('旁白'), dict) else ''
+            free_model = narr_m if narr_m in ('s3-pro-free', 's2.1-pro-free') else 's3-pro-free'
+        paid_mode = str(v_settings.get('paid_prefetch_mode') or 'lookahead_1').strip().lower()
+        if paid_mode not in ('off', 'lookahead_1', 'lookahead_2'):
+            paid_mode = 'lookahead_1'
+
+        story_prefs = ir.load_story_prefs(self.root)
+        voice_playback_on = bool(story_prefs.get('voice_playback_enabled', True))
+        insight_thoughts_on = bool(story_prefs.get('insight_thoughts_enabled', True))
+        if not voice_playback_on:
+            # 玩家全局静音时停止预热，既不浪费免费队列也绝不消耗付费额度
+            return
+
         protag_enabled = bool(v_settings.get('protagonist_voice_enabled', False))
         protag_usable = protag_enabled and self._has_usable_voice_slot(voice_cfg.get('徐志北'))
+        protag_thought_usable = protag_enabled and (
+            self._has_usable_voice_slot(voice_cfg.get('徐志北·心声')) or self._has_usable_voice_slot(voice_cfg.get('徐志北'))
+        )
         action_mode = str(v_settings.get('action_voice_mode') or 'follow_narrator').strip().lower()
         if action_mode not in ('follow_narrator', 'separate', 'muted'):
             action_mode = 'follow_narrator'
@@ -307,19 +389,52 @@ class StoryService:
                     return not self._has_usable_voice_slot(act_cfg)
                 narr_cfg = voice_cfg.get('旁白')
                 return isinstance(narr_cfg, dict) and not self._has_usable_voice_slot(narr_cfg)
+            if who == '徐志北·心声':
+                th_cfg = voice_cfg.get('徐志北·心声')
+                if isinstance(th_cfg, dict) and str(th_cfg.get('voice') or '').strip() not in ('', 'fish:'):
+                    return not self._has_usable_voice_slot(th_cfg)
+                pr_cfg = voice_cfg.get('徐志北')
+                return isinstance(pr_cfg, dict) and not self._has_usable_voice_slot(pr_cfg)
             role_cfg = voice_cfg.get(who)
             return isinstance(role_cfg, dict) and not self._has_usable_voice_slot(role_cfg)
+
+        def _is_role_paid(who, kind_str):
+            if kind_str == 'thought' or who in ('旁白', '动作', '徐志北', '徐志北·心声'):
+                return False
+            rcfg = voice_cfg.get(who) if isinstance(voice_cfg.get(who), dict) else {}
+            rv = str(rcfg.get('voice') or '').strip()
+            if rv.startswith('edge:'):
+                return False
+            explicit_m = str(rcfg.get('tts_model') or v_settings.get('fish_tts_model') or '').strip().lower()
+            if explicit_m:
+                return bool(explicit_m != 'edge' and not explicit_m.endswith('-free'))
+            if who in ('沈知韫', '苏婉青', '徐念薇') and voice_tier not in ('', 'free'):
+                return True
+            return False
 
         state_bundle = None
         try:
             state_bundle, _, _ = save_store.load_bundle(self.root)
         except Exception:
             state_bundle = None
+        panels_map = (state_bundle.get('panels') if isinstance(state_bundle, dict) else {}) or {}
+
+        def _heroine_insight_unlocked(heroine_name):
+            if not insight_thoughts_on or heroine_name not in ('沈知韫', '苏婉青', '徐念薇'):
+                return False
+            h_panel = panels_map.get(heroine_name) if isinstance(panels_map, dict) else None
+            if not isinstance(h_panel, dict):
+                return False
+            try:
+                return int(h_panel.get('被动', 0) or 0) >= 1
+            except (TypeError, ValueError):
+                return False
 
         candidates = []
-        is_windowed = (stage == 'playback' or start > 0)
-        window_voiced = 0
-        for idx in range(start, len(messages)):
+        paid_scheduled = 0
+        main_voiced_offset = 0
+        # 始终全幕扫描已闭合消息：免费轨整幕铺满，付费轨严格按四重安全锁 + paid_prefetch_mode 精准裁剪
+        for idx in range(0, len(messages)):
             m = messages[idx]
             if not isinstance(m, dict):
                 continue
@@ -332,15 +447,22 @@ class StoryService:
             text = (voice_script or m.get('text') or '').strip()
             if not text:
                 continue
+
+            is_npc_thought = False
+            is_protag_thought = False
             if kind == 'thought':
-                continue
-            if kind == 'narration':
+                if speaker == '徐志北' and protag_thought_usable:
+                    voice_who = '徐志北·心声'
+                    is_protag_thought = True
+                elif speaker in ('沈知韫', '苏婉青', '徐念薇') and _heroine_insight_unlocked(speaker):
+                    voice_who = speaker
+                    is_npc_thought = True
+                else:
+                    continue
+            elif kind == 'narration':
                 voice_who = '旁白'
             elif kind == 'dialogue':
                 if speaker in ('沈知韫', '苏婉青', '徐念薇'):
-                    # 当 Stage 1.5 并行语音导演正在精修本幕对白时，暂缓预热未精修女主台词，避免抢先消耗 Fish 额度
-                    if voice_director_pending and not polished:
-                        continue
                     voice_who = speaker
                 elif speaker == '徐志北' and protag_usable:
                     voice_who = '徐志北'
@@ -350,7 +472,7 @@ class StoryService:
                 if action_mode == 'muted':
                     continue
                 allowed_actor = (
-                    speaker in ('沈知韫', '苏婉青', '徐念薇', '徐志北')
+                    speaker in ('沈知韫', '苏婉青', '徐志北', '徐念薇')
                     if action_scope == 'all'
                     else speaker in ('沈知韫', '苏婉青', '徐念薇')
                 )
@@ -361,42 +483,108 @@ class StoryService:
                 continue
             if _is_explicit_empty_slot(voice_who):
                 continue
-            if is_windowed:
-                window_voiced += 1
+
+            line_is_paid = _is_role_paid(voice_who, kind)
+            in_ahead_window = idx >= start
+            cur_offset = main_voiced_offset if (in_ahead_window and not is_npc_thought) else -1
+            if in_ahead_window and not is_npc_thought:
+                main_voiced_offset += 1
+
+            # 付费轨四重安全锁：1) 未静音(已验) 2) 非流式未定稿 3) 语音导演已完工 4) 严格遵守 paid_prefetch_mode
+            if line_is_paid:
+                if stage == 'streaming':
+                    continue
+                if voice_director_pending and not polished:
+                    continue
+                if not in_ahead_window:
+                    continue
+                if paid_mode == 'off':
+                    continue
+                if paid_mode == 'lookahead_1':
+                    # settling/committed 时 start=0 是首句，offset=1 为首句后的紧邻下一句；playback 时 start=revealed 本身即下一句（严格封顶 1 句）
+                    max_off = 1 if stage in ('settling', 'committed') else 0
+                    if cur_offset < 0 or cur_offset > max_off or paid_scheduled >= 1:
+                        continue
+                elif paid_mode == 'lookahead_2':
+                    if cur_offset < 0 or cur_offset > 2 or paid_scheduled >= 2:
+                        continue
+                paid_scheduled += 1
+            elif kind == 'dialogue' and voice_who in ('沈知韫', '苏婉青', '徐念薇'):
+                # 免费档下若语音导演正在精修本幕对白，也暂缓未精修女主对白以省去重复免费队列占用
+                if voice_director_pending and not polished:
+                    continue
+
             prosody = self._compute_prewarm_prosody(text, voice_who, state_bundle) if kind == 'dialogue' else {}
             is_heroine_dialogue = kind == 'dialogue' and voice_who in ('沈知韫', '苏婉青', '徐念薇')
             ctx_hint = self._find_adjacent_action_hint(messages, idx, speaker) if is_heroine_dialogue else ''
-            p_sig = f"{prosody.get('speed_scale', '')}:{prosody.get('expressive_boost', '')}:{prosody.get('intimate_level', 0)}:{ctx_hint[:16]}"
-            txt_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+            eff_model_sig = free_model if is_npc_thought else str((voice_cfg.get(voice_who) or {}).get('tts_model') or '')
+            p_sig = f"{prosody.get('speed_scale', '')}:{prosody.get('expressive_boost', '')}:{prosody.get('intimate_level', 0)}:{ctx_hint[:16]}:{int(polished)}:{eff_model_sig}:{kind}"
+            txt_hash = hashlib.sha1(text.encode('utf-8')).hexdigest()[:12]
             sig = f'{dedup_prefix}:{voice_cfg_rev}:{voice_who}:{p_sig}:{txt_hash}'
-            line_sig = f'line:{dedup_prefix}:{voice_cfg_rev}:{voice_who}:{txt_hash}' if dedup_prefix else ''
+            line_sig = f'line:{dedup_prefix}:{voice_cfg_rev}:{voice_who}:{int(polished)}:{eff_model_sig}:{kind}:{txt_hash}' if dedup_prefix else ''
             with self._stream_lock:
                 already_prewarmed = sig in self._prewarmed_keys or (line_sig and line_sig in self._prewarmed_keys)
                 if not already_prewarmed:
-                    if len(self._prewarmed_keys) > 256:
+                    if len(self._prewarmed_keys) > 512:
                         self._prewarmed_keys.clear()
                     self._prewarmed_keys.add(sig)
                     if line_sig:
                         self._prewarmed_keys.add(line_sig)
             if already_prewarmed:
-                if is_windowed and window_voiced >= max_candidates:
-                    break
                 continue
-            item = {'speaker': voice_who, 'text': text}
-            if voice_script:
-                item['voice_script'] = voice_script
-            if polished:
-                item['skip_auto_cue'] = True
-            if ctx_hint and not polished:
-                item['context_hint'] = ctx_hint
-            if prosody:
-                item.update(prosody)
+
+            if is_npc_thought:
+                priority = 3
+            elif in_ahead_window and cur_offset in (0, 1):
+                priority = 1
+            else:
+                priority = 2
+
+            item = {
+                'speaker': voice_who,
+                'text': text,
+                'kind': kind,
+                'seq_index': idx,
+                'priority': priority,
+            }
+            if is_npc_thought:
+                h_voice = str((voice_cfg.get(voice_who) or {}).get('voice') or '').strip()
+                if h_voice.startswith('edge:'):
+                    item.update({'rate': '-6%', 'pitch': '-2Hz', 'volume': '-15%'})
+                else:
+                    item.update({
+                        'tts_model': free_model,
+                        'normalize_loudness': False,
+                        'emotion': 'soft',
+                    })
+            elif is_protag_thought:
+                th_slot = voice_cfg.get('徐志北·心声') if isinstance(voice_cfg.get('徐志北·心声'), dict) else {}
+                pr_slot = voice_cfg.get('徐志北') if isinstance(voice_cfg.get('徐志北'), dict) else {}
+                th_v = str(th_slot.get('voice') or '').strip()
+                pr_v = str(pr_slot.get('voice') or '').strip()
+                inherits_or_same = (not th_v or th_v == 'fish:' or (pr_v and th_v == pr_v))
+                if not (th_v.startswith('edge:') or (inherits_or_same and pr_v.startswith('edge:'))):
+                    if inherits_or_same:
+                        item['emotion'] = 'soft'
+                    item['normalize_loudness'] = False
+            else:
+                if voice_script:
+                    item['voice_script'] = voice_script
+                if polished:
+                    item['skip_auto_cue'] = True
+                if ctx_hint and not polished:
+                    item['context_hint'] = ctx_hint
+                if prosody:
+                    item.update(prosody)
             candidates.append(item)
-            if (is_windowed and window_voiced >= max_candidates) or len(candidates) >= max_candidates:
+            if len(candidates) >= 40:
                 break
         if candidates:
             try:
-                fn(candidates)
+                if ctrl is not None:
+                    ctrl.prewarm(candidates, turn_id=eff_turn_id, cursor=start)
+                else:
+                    fn(candidates)
             except Exception as exc:
                 print(f'⚠️ TTS 预热派发失败: {type(exc).__name__}: {exc}')
 
@@ -2712,9 +2900,15 @@ class StoryService:
                     }
         if prewarm_args is not None:
             pw_msgs, pw_prefix, pw_start = prewarm_args
+            if self._tts_controller is not None and pw_prefix:
+                try:
+                    self._tts_controller.update_cursor(pw_prefix, pw_start)
+                except Exception:
+                    pass
             self._trigger_tts_prewarm(
                 pw_msgs,
                 dedup_prefix=pw_prefix,
+                turn_id=pw_prefix,
                 stage='playback',
                 start_index=pw_start,
             )
@@ -3514,18 +3708,20 @@ class StoryService:
             self._stream_preview[key] = preview
         self.hub.publish('story_stream', preview)
         if clean_msgs and stage in ('streaming', 'settling'):
-            if stage == 'streaming' and early_ready and len(clean_msgs) >= 2:
-                # 流式阶段仅预热已被后续标签闭合的完整句（跳过末句，避免续行改写或未闭合文本白白消耗上游配额）
+            if stage == 'streaming' and len(clean_msgs) >= 2:
+                # 流式阶段每闭合 1 句即纳入免费轨整幕预热（跳过末句防续行改写；付费轨在内部自动受 streaming 锁隔离）
                 self._trigger_tts_prewarm(
-                    clean_msgs[:-1][:5],
+                    clean_msgs[:-1],
                     dedup_prefix=key,
+                    turn_id=key,
                     stage=stage,
                     voice_director_pending=voice_director_pending,
                 )
             elif stage == 'settling' and stage1_ready:
                 self._trigger_tts_prewarm(
-                    clean_msgs[:5],
+                    clean_msgs,
                     dedup_prefix=key,
+                    turn_id=key,
                     stage=stage,
                     voice_director_pending=voice_director_pending,
                 )
@@ -3839,6 +4035,7 @@ class StoryService:
         if existing.get('reservation'):
             sp.finish(self,key)
             committed_msgs = []
+            committed_seg_id = ''
             with self.store._locked():
                 state = self._read()
                 current = state['jobs'][key]
@@ -3866,7 +4063,8 @@ class StoryService:
                         cur_files_f = self.store._files()
                         seg = ir.segment(self.root, cur_files_f)
                         if seg and seg.get('messages'):
-                            committed_msgs = seg['messages'][:5]
+                            committed_msgs = list(seg['messages'])
+                            committed_seg_id = str(seg.get('id') or '')
                         if seg:
                             cur_ep_f = self._save_epoch()
                             if not current.get('cluster_seal'):
@@ -3913,7 +4111,7 @@ class StoryService:
                 pub = {'task': self._public(current)}
             self._clear_preview(key)
             if committed_msgs:
-                self._trigger_tts_prewarm(committed_msgs, dedup_prefix=key, stage='committed')
+                self._on_turn_committed_tts(key, committed_seg_id if current['status'] == 'committed' else '', committed_msgs)
             self.hub.publish('committed' if current['status'] == 'committed' else 'task_state',
                              {'request_id': key, 'status': current['status']})
             if current['status'] == 'committed' and isinstance(current.get('chained_interrupt_action'), dict):
@@ -3943,6 +4141,7 @@ class StoryService:
             receipt, status, error = None, 'failed', '回合校验未通过：' + str(exc)
         # Storage failures leave the saved result in validating for replay after recovery.
         committed_msgs = []
+        committed_seg_id = ''
         with self.store._locked():
             state = self._read()
             current = state['jobs'][key]
@@ -3968,13 +4167,14 @@ class StoryService:
                 try:
                     seg = ir.segment(self.root, self.store._files())
                     if seg and seg.get('messages'):
-                        committed_msgs = seg['messages'][:5]
+                        committed_msgs = list(seg['messages'])
+                        committed_seg_id = str(seg.get('id') or '')
                 except Exception:
                     committed_msgs = []
             pub = {'task': self._public(current)}
         self._clear_preview(key)
         if committed_msgs:
-            self._trigger_tts_prewarm(committed_msgs, dedup_prefix=key, stage='committed')
+            self._on_turn_committed_tts(key, committed_seg_id, committed_msgs)
         self.hub.publish('committed' if current['status'] == 'committed' else 'task_state',
                          {'request_id': key, 'status': current['status']})
         return pub
@@ -4520,7 +4720,7 @@ class StoryService:
             pub = {'task': self._public(job), 'cluster': summary, 'beat': scluster.public_beat_segment(beat, is_current=True)}
         self._clear_preview(key)
         if not interrupted_flag and messages:
-            self._trigger_tts_prewarm(messages[:5], dedup_prefix=key, stage='committed')
+            self._on_turn_committed_tts(key, str(beat['id']), list(messages))
         self.hub.publish('cluster_updated', {'cluster': summary, 'beat_id': beat['id'], 'request_id': key})
         self.hub.publish('committed', {'request_id': key, 'status': 'committed', 'cluster_buffered': True, 'beat_id': beat['id']})
         if isinstance(chained_req, dict):
@@ -5516,8 +5716,8 @@ class StoryService:
 _ERROR_LOG_LOCK = threading.Lock()
 
 
-def register_story_routes(app, root, *, tts_prewarmer=None):
-    service = StoryService(root, tts_prewarmer=tts_prewarmer)
+def register_story_routes(app, root, *, tts_prewarmer=None, tts_controller=None):
+    service = StoryService(root, tts_prewarmer=tts_prewarmer, tts_controller=tts_controller)
     app.extensions['story_service'] = service
     _raw_jsonify = globals()['jsonify']
 
