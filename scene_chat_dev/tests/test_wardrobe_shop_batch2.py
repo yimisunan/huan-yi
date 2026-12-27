@@ -271,6 +271,12 @@ class WardrobeBatch2Tests(unittest.TestCase):
             svc = ss.StoryService(ws)
             svc.start()
             _seed_begin(svc, text='会议室里还在核对预算。', time_str='10:00')
+            st_d2, ms_d2, rc_d2 = save_store.load_bundle(ws)
+            st_d2['runtime']['clock'] = {'day': 2, 'time': '10:00'}
+            save_store.save_bundle(ws, st_d2, ms_d2, rc_d2)
+            _d2_raw = json.loads((ws / 'data.json').read_text(encoding='utf-8'))
+            _d2_raw.setdefault('story_runtime', {})['clock'] = {'day': 2, 'time': '10:00'}
+            (ws / 'data.json').write_text(json.dumps(_d2_raw, ensure_ascii=False), encoding='utf-8')
             run_action_turn(
                 svc,
                 text='小声问她是不是穿了那双丝袜',

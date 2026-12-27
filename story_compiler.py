@@ -287,12 +287,13 @@ def _entry_key(entry):
     return entry.get('name', '').split('（', 1)[0]
 
 
-def compile_relationships(root, cast, references=()):
+def compile_relationships(root, cast, references=(), *, unlocked_secrets=()):
     """Losslessly compile scoped relationship facts, secret boundaries, beliefs, and address forms."""
     root = Path(root)
     reg = RelationshipRegistry(root)
     rows = reg.verify_view()[1:]
     data = reg.data
+    unlocked_set = {str(x).strip() for x in (unlocked_secrets or ()) if str(x).strip()}
     ref_names = [r['name'] if isinstance(r, dict) else str(r) for r in references]
     participants = sorted(set(cast) | {'徐志北'})
     participant_set = set(participants)
@@ -306,15 +307,21 @@ def compile_relationships(root, cast, references=()):
 
     known_by = {}
     secret_entries = [
-        fact for fact in data['facts'].values()
+        (fid, fact) for fid, fact in data['facts'].items()
         if isinstance(fact.get('known_by'), list)
     ]
     secret_per_entry = []
-    for fact in secret_entries:
+    k01_public = bool({'K01', 'K01_REVEALED', 'K01_PUBLIC'} & unlocked_set)
+    k01_xcy = k01_public or ('K01_EXPOSED_XCY' in unlocked_set)
+    for fid, fact in secret_entries:
         sec_text = str(fact.get('text') or '').strip()
         if not sec_text:
             continue
         k_set = set(fact.get('known_by') or ())
+        if fid == 'K01' and k01_public:
+            k_set |= related
+        elif fid == 'K01' and k01_xcy:
+            k_set.add('徐承邺')
         holders = [p for p in participants if p in k_set]
         if not holders:
             continue
@@ -325,21 +332,34 @@ def compile_relationships(root, cast, references=()):
             'unknown_by_related': unk_here,
         })
     for person in participants:
-        secrets = [
-            fact['text'] for fact in secret_entries
-            if person in fact['known_by']
-        ]
+        secrets = []
+        for fid, fact in secret_entries:
+            k_set = set(fact.get('known_by') or ())
+            if fid == 'K01' and k01_public:
+                k_set |= related
+            elif fid == 'K01' and k01_xcy:
+                k_set.add('徐承邺')
+            if person in k_set:
+                secrets.append(fact['text'])
         if secrets:
             known_by[person] = secrets
 
     unknown_by_present = [
         p for p in participants
-        if any(p not in fact['known_by'] for fact in secret_entries)
+        if any(
+            p not in (
+                (set(fact.get('known_by') or ()) | (related if (fid == 'K01' and k01_public) else set()) | ({'徐承邺'} if (fid == 'K01' and k01_xcy) else set()))
+            )
+            for fid, fact in secret_entries
+        )
     ] if secret_entries else []
 
     beliefs = {}
     for person in participants:
-        items = [b['text'] for b in data['beliefs'].values() if b['holder'] == person]
+        if unlocked_set and person in data.get('entities', {}) and data['entities'][person].get('status') == 'active':
+            items = [b['text'] for b in reg.knowledge(person, secrets_unlocked=unlocked_set).get('beliefs', ()) if b.get('text')]
+        else:
+            items = [b['text'] for b in data['beliefs'].values() if b['holder'] == person]
         if items:
             beliefs[person] = items
 
@@ -486,7 +506,7 @@ def _compact_relationship_occasions(row):
     return base_f if len(compact_occ) == 1 else compact_occ
 
 
-def compile_relationships_delta(root, cast, new_refs):
+def compile_relationships_delta(root, cast, new_refs, *, unlocked_secrets=()):
     """Losslessly compile directional address forms & public facts for newly mentioned offstage characters."""
     root = Path(root)
     ref_names = [r['name'] if isinstance(r, dict) else str(r) for r in (new_refs or ())]
@@ -498,6 +518,7 @@ def compile_relationships_delta(root, cast, new_refs):
     data = reg.data
     participants = sorted(set(cast or ()) | {'徐志北'})
     participant_set = set(participants)
+    unlocked_set = {str(x).strip() for x in (unlocked_secrets or ()) if str(x).strip()}
 
     shared_delta = [
         fact['text'] for fact in data['facts'].values()
@@ -514,7 +535,10 @@ def compile_relationships_delta(root, cast, new_refs):
 
     beliefs_delta = {}
     for person in sorted(ref_set):
-        items = [b['text'] for b in data['beliefs'].values() if b['holder'] == person]
+        if unlocked_set and person in data.get('entities', {}) and data['entities'][person].get('status') == 'active':
+            items = [b['text'] for b in reg.knowledge(person, secrets_unlocked=unlocked_set).get('beliefs', ()) if b.get('text')]
+        else:
+            items = [b['text'] for b in data['beliefs'].values() if b['holder'] == person]
         if items:
             beliefs_delta[person] = items
 
@@ -757,6 +781,23 @@ def _needs_pregnancy_rules(state, memory_text='', extra_text=''):
     return False
 
 
+_INFO_GAP_TRIGGER_RE = re.compile(r'信息差|遗嘱|继承|承邺.*秘密|唯一知情人|继承权|唯一合法继承人|家业|集团|并购案|家产|遗产')
+_INFO_GAP_LONG_PARA_RE = re.compile(r'\n*【表里定基】[^\n]*')
+
+
+def _needs_full_info_gap_rule(state, memory_text='', extra_text=''):
+    st = state if isinstance(state, dict) else {}
+    mech = st.get('mechanics') if isinstance(st.get('mechanics'), dict) else {}
+    unlocked = {str(x).strip() for x in (mech.get('secrets_unlocked') or ()) if str(x).strip()}
+    if {'K01', 'K01_PUBLIC', 'K01_EXPOSED_XCY'} & unlocked:
+        return True
+    cast = set(st.get('cast') or ())
+    if '徐承邺' in cast:
+        return True
+    probe = f'{memory_text or ""}\n{extra_text or ""}'
+    return bool(probe.strip() and _INFO_GAP_TRIGGER_RE.search(probe))
+
+
 def compile_knowledge_rules(root, state, memory_text='', extra_text='', mode='foreground',
                             *, protagonist_style='faithful', protocol_mode='dual_stream_v2'):
     """Compile slimmed, state-gated knowledge rules from authoritative JSON sources."""
@@ -764,6 +805,7 @@ def compile_knowledge_rules(root, state, memory_text='', extra_text='', mode='fo
     vig_active = _needs_vigilance_rules(state, memory_text)
     intimate_active = _needs_intimate_zone1(state, memory_text)
     preg_active = _needs_pregnancy_rules(state, memory_text, extra_text)
+    full_info_gap = (mode == 'single') or _needs_full_info_gap_rule(state, memory_text, extra_text)
     blocks = []
 
     if mode in ('foreground', 'single'):
@@ -776,15 +818,15 @@ def compile_knowledge_rules(root, state, memory_text='', extra_text='', mode='fo
                     continue
                 if key == 'narrative.intimate' and not intimate_active:
                     continue
-                blocks.append({
-                    'key': key,
-                    'body': _strip_kb_noise(
-                        entry['content'],
-                        mode='foreground',
-                        protagonist_style=protagonist_style,
-                        protocol_mode=protocol_mode,
-                    ),
-                })
+                body_txt = _strip_kb_noise(
+                    entry['content'],
+                    mode='foreground',
+                    protagonist_style=protagonist_style,
+                    protocol_mode=protocol_mode,
+                )
+                if key == 'lore.信息差' and not full_info_gap:
+                    body_txt = _MULTI_NL_RE.sub('\n\n', _INFO_GAP_LONG_PARA_RE.sub('', body_txt)).strip()
+                blocks.append({'key': key, 'body': body_txt})
 
     if mode in ('settlement', 'single'):
         for entry in _load_kb_entries(root, '系统标签类'):
@@ -904,6 +946,35 @@ def sanitize_history_for_context(history, *, keep_thought_turns=2):
     return out
 
 
+def _classify_heroine_stage(name, stats, *, intl_active=False, wet=0, resentment=0):
+    """Unified stage1/stage2/stage3 classifier shared by Zone 1 persona filter & Zone 2 taboo friction anchor."""
+    stats = stats if isinstance(stats, dict) else {}
+    shame = _safe_int(stats.get('羞耻', '100'), 100)
+    dep = _safe_int(stats.get('堕落', '0'), 0)
+    aff = _safe_int(stats.get('好感', '0'), 0)
+    desire = _safe_int(stats.get('欲望', '0'), 0)
+    coy_floor = max(20, ic.COY_AFF_FLOORS.get(name, 65))
+    coy_unlock = (
+        resentment < 30
+        and aff >= coy_floor
+        and (
+            (shame < 90 and desire >= 30)
+            or desire >= 55
+            or (intl_active and desire >= 45)
+            or (desire >= 45 and wet >= 40)
+        )
+    )
+    if dep >= 30 or (dep >= 25 and shame < 45):
+        return 'stage3'
+    if (
+        (shame >= 75 and dep < 15 and not coy_unlock)
+        or (shame >= 70 and dep < 15 and resentment >= 30)
+        or (shame >= 70 and dep < 15 and desire < 30 and aff < coy_floor)
+    ):
+        return 'stage1'
+    return 'stage2'
+
+
 def compute_zone1_persona_flags(state, memory_text=''):
     """Compute coarse session-freezable persona stage buckets and unlocked secret keys for Zone 1."""
     panel_map = _parse_panel_map((state or {}).get('panels', []))
@@ -914,37 +985,11 @@ def compute_zone1_persona_flags(state, memory_text=''):
     char_stage = {}
     for name in PEOPLE:
         stats = panel_map.get(name, {})
-        shame_m = re.match(r'-?\d+', str(stats.get('羞耻', '100')))
-        dep_m = re.match(r'-?\d+', str(stats.get('堕落', '0')))
-        aff_m = re.match(r'-?\d+', str(stats.get('好感', '0')))
-        des_m = re.match(r'-?\d+', str(stats.get('欲望', '0')))
-        shame = int(shame_m.group(0)) if shame_m else 100
-        dep = int(dep_m.group(0)) if dep_m else 0
-        aff = int(aff_m.group(0)) if aff_m else 0
-        desire = int(des_m.group(0)) if des_m else 0
         wet = int(wet_map.get(name, 0) or 0)
         resentment = int(((mind_map.get(name) or {}).get('resentment') or 0))
-        coy_floor = max(20, ic.COY_AFF_FLOORS.get(name, 65))
-        coy_unlock = (
-            resentment < 30
-            and aff >= coy_floor
-            and (
-                (shame < 90 and desire >= 30)
-                or desire >= 55
-                or (intl_active and desire >= 45)
-                or (desire >= 45 and wet >= 40)
-            )
+        char_stage[name] = _classify_heroine_stage(
+            name, stats, intl_active=intl_active, wet=wet, resentment=resentment,
         )
-        if dep >= 30 or (dep >= 25 and shame < 45):
-            char_stage[name] = 'stage3'
-        elif (
-            (shame >= 75 and dep < 15 and not coy_unlock)
-            or (shame >= 70 and dep < 15 and resentment >= 30)
-            or (shame >= 70 and dep < 15 and desire < 30 and aff < coy_floor)
-        ):
-            char_stage[name] = 'stage1'
-        else:
-            char_stage[name] = 'stage2'
     mech = (state or {}).get('mechanics') if isinstance((state or {}).get('mechanics'), dict) else {}
     raw_unlocked = list(mech.get('secrets_unlocked') or ())
     if not raw_unlocked and isinstance((state or {}).get('secrets_unlocked'), (list, tuple)):
@@ -1155,7 +1200,29 @@ def _sanitize_milestone_echo_for_stage1(kind, summary):
     if k == 'abyss_temper':
         return '方才独自调息蓄势过后，周身精力更沉稳、气场亦收放自如了几分'
     if k == 'concierge_service':
+        who_m = re.search(r'(沈知韫|苏婉青|徐念薇)', raw)
+        who_s = who_m.group(1) if who_m else ''
+        if '清场掩护' in raw or '清场' in raw:
+            loc_s = f'「{q0}」' if q0 else '眼下所在之处'
+            return f'方才已暗中打点妥当{loc_s}的外围清场与遮蔽，闲杂人等一时不会轻易靠近打扰'
+        if '遮瑕' in raw or '痕印' in raw or '替换礼盒' in raw:
+            who_tag = f'为{who_s}' if who_s else ''
+            return f'方才已暗中{who_tag}送去遮瑕与备换衣物，先前留下的凌乱与痕印皆已收拾妥帖'
+        if '暗递' in raw or '丝绒礼盒' in raw or '预约下次换装' in raw:
+            who_tag = f'至{who_s}处' if who_s else ''
+            item_tag = f'「{q0}」' if q0 else '一件私密衣饰'
+            return f'先前已托人悄然递送一只素面丝绒礼盒{who_tag}，里头盛着预约下次换装的{item_tag}'
         return '方才暗中打点安排的外围后勤与私密事宜已悄然妥当，眼下并无后顾之忧'
+    if k == 'wardrobe_keepsake':
+        who_m = re.search(r'(沈知韫|苏婉青|徐念薇)', raw)
+        who_s = who_m.group(1) if who_m else '她'
+        item_tag = f'「{q0}」' if q0 else '那件贴身衣物'
+        return f'先前暗中收起留作私藏的{who_s}的{item_tag}已妥善放好'
+    if k == 'wardrobe_equip_direct':
+        who_m = re.search(r'(沈知韫|苏婉青|徐念薇)', raw)
+        who_s = who_m.group(1) if who_m else '她'
+        item_tag = f'「{q0}」' if q0 else '新换的衣饰'
+        return f'{who_s}眼下已换上了那件{item_tag}，细微的布料贴合感仍留在心头'
     if k == 'passive_upgraded':
         who_m = re.search(r'(沈知韫|苏婉青|徐念薇)', raw)
         who_s = f'与{who_m.group(1)}之间' if who_m else '彼此之间'
@@ -2582,7 +2649,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 if w_tags:
                     wearer_note = f"；仅当事人本人真实穿着/触碰可感：{w_tags}（旁人仅见外观，不知来源与内在体验）"
             if merged_line:
-                flags.append('【此刻真实穿着（覆盖默认档案对应部位，严禁写回旧默认衣着）】：' + state_prefix + merged_line + tr_suffix + wearer_note)
+                flags.append('【此刻真实穿着（硬约束·覆盖旧默认）】' + state_prefix + merged_line + tr_suffix + wearer_note)
         else:
             if att_state != 'neat' or att_outfit != 'default':
                 st_lbl = save_store.ATTIRE_LABELS.get(att_state, att_state)
@@ -2600,7 +2667,7 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 for t in tr_list[:4] if isinstance(t, dict) and t.get('kind')
             )
             if tr_txt:
-                flags.append('身体留痕/余韵：' + tr_txt + '。隐性痕迹不外传，衣料水痕须有观察路径，不能推断成因。')
+                flags.append('身体留痕/余韵：' + tr_txt + '（隐性不外传，水痕须有观察路径）')
 
         if relevant and sig_z:
             somatic_lead.append('个人敏感差异（仅相关接触时参考）：' + _BODY_ZONE_PROSE_LABELS.get(sig_z, sig_z))
@@ -2638,21 +2705,36 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 flags.append('体内仍带着未散尽的滚烫满胀余液却须强端大嫂体面周旋，极致的偷情背德反差令指尖与耳根阵阵发烫')
         if not remote and phys.get('pregnancy_stage') == 'confirmed':
             _preg_conf_anchor = {
-                '沈知韫': '【早孕隐秘危机】已私下确认异常孕兆，冷艳沈董面对母子血缘底线彻底失守的震荡与愧惧，在场知情人可私下商议服用调息善后或隐秘伴行，绝不代外人知情',
-                '苏婉青': '【早孕隐秘危机】已私下确认异常孕兆，大嫂身份与婚戒摇摇欲坠、惊惶无助又只能死死抓紧共谋的你，在场知情人可私下商议调息善后或隐秘伴行，绝不代外人知情',
-                '徐念薇': '【早孕隐秘危机】已私下确认异常孕兆，清醒眼底翻涌着禁忌共毁的颤栗与失控恐慌，在场知情人可私下商议调息善后或隐秘伴行，绝不代外人知情',
-            }.get(name, '【早孕隐秘危机】已私下确认异常孕兆，在场知情人可商量是否陪同、私密调息善后或调整会面，绝不代其他人知情')
+                '沈知韫': '【早孕隐秘危机】已私下确认异常孕兆，面对母子血缘底线失守的震荡与愧惧，知情人可私下商议善后或伴行，禁代外人知情',
+                '苏婉青': '【早孕隐秘危机】已私下确认异常孕兆，大房身份与婚戒摇摇欲坠、惊惶无助又只能抓紧你，知情人可私下商议善后或伴行，禁代外人知情',
+                '徐念薇': '【早孕隐秘危机】已私下确认异常孕兆，清醒眼底翻涌禁忌共毁的颤栗与恐慌，知情人可私下商议善后或伴行，禁代外人知情',
+            }.get(name, '【早孕隐秘危机】已私下确认异常孕兆，知情人可私下商议善后或伴行，禁代外人知情')
             flags.append(_preg_conf_anchor)
         elif not remote and phys.get('pregnancy_stage') == 'observed':
             _preg_obs_flavor = {
-                '沈知韫': '强端沈董镇定仪态却在独处时指尖发凉、心底暗沉',
-                '苏婉青': '摩挲婚戒心慌意乱，生怕大房隐秘稍有风吹草动便彻底败露',
-                '徐念薇': '对着日期眼神骤冷，强压住清醒防线随时崩坏的紧绷慌乱',
-            }.get(name, '神色隐有紧绷与试探，心底暗藏难以言说的惊悸')
+                '沈知韫': '强端镇定却在独处时指尖发凉、心底暗沉',
+                '苏婉青': '摩挲婚戒心慌意乱，生怕隐秘稍有风吹草动败露',
+                '徐念薇': '对着日期眼神骤冷，强压清醒防线紧绷慌乱',
+            }.get(name, '神色隐有紧绷试探，心底暗藏惊悸')
             flags.append('只知道周期有变化，尚未确认原因，不推断结果；' + _preg_obs_flavor)
         prefix = f'【远程监控对象态势】{name}' if remote else f'{name}当下心理与边界'
         core_txt = '；'.join(core_parts)
-        all_flags = somatic_lead + flags
+        all_flags = list(dict.fromkeys(somatic_lead + flags))
+        if len(room_now) >= 3 and len(all_flags) > 5:
+            _PINNED_FLAG_KEYS = ('此刻真实穿着', '早孕', '周期有变化', '身体留痕', '身份已经揭穿', '低好感沉沦锁')
+            pinned_fl = []
+            opt_fl = []
+            for fl in all_flags:
+                if fl.startswith('【') or any(k in fl for k in _PINNED_FLAG_KEYS):
+                    pinned_fl.append(fl)
+                else:
+                    fl_s = re.sub(
+                        r'（[^）]{18,}）',
+                        lambda m: m.group(0) if ('【' in m.group(0) or '(' in m.group(0)) else (m.group(0)[:20] + '…）'),
+                        fl,
+                    )
+                    opt_fl.append(fl_s)
+            all_flags = pinned_fl + opt_fl[:max(0, 7 - len(pinned_fl))]
         if all_flags:
             return f'{prefix}：{core_txt}（{"；".join(all_flags)}）。'
         return f'{prefix}：{core_txt}。'
@@ -3066,7 +3148,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
         if mode == 'dual_stream_v2':
             if style == 'natural':
                 protagonist_rule = (
-                    '   - 主角档位（自然流畅）：[N]/[A:徐志北]用「你」，保持连带动作、自主神经生理本能反应、1～3条 [T:徐志北] 心声与 2～4 来回自然口语复句（[D:徐志北] 零标签、≤10句，沿用玩家称呼）。\n'
+                    '   - 主角档位（自然流畅）：[N]/[A:徐志北]用「你」，保持连带动作、自主神经生理本能反应、1～3条 [T:徐志北] 心声与自然口语复句（常规幕 2～4 来回、剧场短拍按 beat_directive 收束单拍交锋；[D:徐志北] 零标签、≤10句，沿用玩家称呼）。\n'
                 )
                 action_line_rule = '   [A:角色名] 具体动作（切到「你」另起 [A:徐志北]；零声学/XML标签；露馅可用 ｛端庄｜破绽｝）\n'
                 dialogue_line_rule = '   [D:角色名] 纯开口台词（限在场cast或自然连贯 [D:徐志北]；无引号与动作旁白；三女主声演见下方 Drama 3 语法）\n'
@@ -3168,7 +3250,7 @@ def build_zone1_scene(root, state, cast, references=(), memory_text='', extra_te
         root, cast, references, include_host=False,
         stage_filter=char_stage, unlocked_secrets=unlocked_secrets,
     )
-    rels = compile_relationships(root, cast, references)
+    rels = compile_relationships(root, cast, references, unlocked_secrets=unlocked_secrets)
     location = (state or {}).get('location', '')
     offstage = [c['name'] for c in chars if c['scope'] == 'referenced_background_offstage']
     if style == 'natural' and cast:
@@ -3211,6 +3293,16 @@ def build_zone1_scene(root, state, cast, references=(), memory_text='', extra_te
         intimate_body = _load_intimate_body(root)
         if intimate_body:
             sections.append('【本场激活亲密与高压肢体描写技法】\n' + intimate_body)
+
+    if mode == 'single_prefix_v2' or _needs_full_info_gap_rule(
+        {**(state or {}), 'cast': list(cast or ())}, memory_text, extra_text,
+    ):
+        for entry in _load_kb_entries(root, '世界观类'):
+            if entry.get('enabled', True) is True and _entry_key(entry) == 'lore.信息差':
+                m_base = _INFO_GAP_LONG_PARA_RE.search(_strip_kb_noise(entry['content'], mode='foreground', protocol_mode=mode))
+                if m_base and m_base.group(0).strip():
+                    sections.append(m_base.group(0).strip())
+                break
 
     if mode == 'single_prefix_v2':
         sys_rules = compile_knowledge_rules(root, state, memory_text, extra_text, mode='single', protocol_mode=mode)
@@ -4378,10 +4470,12 @@ def _parse_panel_int(raw, default=0):
 
 def _build_taboo_friction_anchor(heroines_here, intl_now, panel_map, turn_probe_text, *,
                                  intimate_active=False, need_intl=False, contact_stopped_now=False,
-                                 scene_turns=1):
+                                 scene_turns=1, mind_map=None):
     if contact_stopped_now or not heroines_here:
         return ''
     priv_now = str((intl_now or {}).get('privacy') or 'open_public')
+    wet_map = (intl_now or {}).get('wetness') if isinstance((intl_now or {}).get('wetness'), dict) else {}
+    mind_dict = mind_map if isinstance(mind_map, dict) else {}
     explicit_probe = _has_affirmative_match(_TABOO_FRICTION_PROBE_RE, turn_probe_text)
     high_tension_set = set()
     for h in heroines_here:
@@ -4411,9 +4505,9 @@ def _build_taboo_friction_anchor(heroines_here, intl_now, panel_map, turn_probe_
     bits = []
     for h in ordered:
         st = panel_map.get(h) or {}
-        dep_h = _parse_panel_int(st.get('堕落', '0'), 0)
-        sh_h = _parse_panel_int(st.get('羞耻', '100'), 100)
-        stg_key = 'stage3' if (dep_h >= 30 or (dep_h >= 25 and sh_h < 45)) else ('stage1' if (sh_h >= 75 and dep_h < 15) else 'stage2')
+        wet_h = int(wet_map.get(h, 0) or 0)
+        res_h = int(((mind_dict.get(h) or {}).get('resentment') or 0))
+        stg_key = _classify_heroine_stage(h, st, intl_active=intimate_active, wet=wet_h, resentment=res_h)
         bits.append((_TABOO_FRICTION_BY_STAGE.get(h) or {}).get(stg_key) or _TABOO_FRICTION_TEXTS[h])
     if not bits:
         return ''
@@ -4913,6 +5007,30 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 f'场外女主（{"、".join(_off_heroines)}）若按剧情本该赴约/回家却未到，可在[N]借传话/来电/车声交代“她正赶来，约N分钟后到”'
                 '（须写明具体分钟数供程序登记）；到场前不得开口或有当场动作，真正入场只认程序的arrival_now；不必用外部意外填充等待。'
             )
+    delta['selection'] = selected
+    delta['player_input'] = text
+    # Elevate scoped_memory right after player_input for high-signal attention before lengthy state blocks.
+    if isinstance(memory_view, dict):
+        scoped_block = {}
+        if memory_view.get('shared_scene_memory'):
+            scoped_block['shared_with_cast'] = memory_view['shared_scene_memory']
+        if memory_view.get('actor_private_memory'):
+            scoped_block['actor_private_with_host'] = memory_view['actor_private_memory']
+        if memory_view.get('host_private_memory'):
+            scoped_block['host_private_only'] = memory_view['host_private_memory']
+        if scoped_block:
+            has_private_bucket = bool(
+                scoped_block.get('actor_private_with_host') or scoped_block.get('host_private_only')
+            )
+            if include_full_anchor or mode != 'dual_stream_v2' or has_private_bucket:
+                scoped_block['rule'] = (
+                    '严格按知情分区引用：shared_with_cast可自然提及；'
+                    'actor_private_with_host仅该角色与徐志北私下共知（禁当众对其他人说破）；'
+                    'host_private_only仅徐志北私下知晓（在场NPC严禁察觉）。'
+                )
+            delta['scoped_memory'] = scoped_block
+    delta['operation_context'] = operation_context
+
     dests_hash = _short_hash(avail_dests)
     if can_diff_blocks and prev_state_hashes.get('dests') == dests_hash:
         unchanged_blocks.append('available_destinations')
@@ -4924,10 +5042,6 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         unchanged_blocks.append('qualitative_state')
     else:
         delta['qualitative_state'] = brief
-
-    delta['selection'] = selected
-    delta['player_input'] = text
-    delta['operation_context'] = operation_context
     delta['action_boundary'] = (
         '严格按玩家本轮原话与所选行动演进，不擅自替玩家跳级或代做决定；'
         '操作按实际结果落定，承诺与办妥分开，玩家明确暂停或收束当场生效。'
@@ -4970,6 +5084,8 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             mind_block = {'people': cast_mind_view}
             if include_full_anchor:
                 mind_block['rule'] = '在场人物此刻暗自斟酌的内在心绪、手头牵挂与私下印象：外在通过微动作、神色停顿与选词分寸折射，严禁当成[D:]开口台词直白说破或长段自我剖析，真实纠结与暗涌可写入[T:角色]心声轨，更禁开上帝视角读主角括号内心。'
+            else:
+                mind_block['rule'] = '在场人物内在暗涌与未了私事：仅以微动作/神色折射或写入本人[T:]，禁直白当众说破或跨人泄露。'
             delta['cast_mind'] = mind_block
     elif can_diff_blocks and prev_state_hashes.get('mind') and prev_state_hashes.get('mind') != empty_dict_hash:
         delta['cast_mind'] = {'people': {}}
@@ -5045,7 +5161,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 root, [], new_ref_names, include_host=False,
                 stage_filter=ref_stage_map, unlocked_secrets=ref_unlocked,
             )
-            ref_rels = compile_relationships_delta(root, cast, new_ref_names)
+            ref_rels = compile_relationships_delta(root, cast, new_ref_names, unlocked_secrets=ref_unlocked)
             delta['referenced_offstage'] = {
                 'characters': [{'key': c['key'], 'name': c['name'], 'body': c['body']} for c in ref_chars],
                 'relationships_delta': ref_rels,
@@ -5141,6 +5257,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 need_intl=need_intl_now,
                 contact_stopped_now=_contact_stopped_now,
                 scene_turns=scene_turns,
+                mind_map=raw_mind,
             )
             if _taboo_cue:
                 delta['taboo_friction_anchor'] = _taboo_cue
@@ -5491,23 +5608,6 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         gifts_hash, (prev_state_hashes or {}).get('gifts') if can_diff_blocks else None, can_diff_blocks,
     )
 
-    if isinstance(memory_view, dict):
-        scoped_block = {}
-        if memory_view.get('shared_scene_memory'):
-            scoped_block['shared_with_cast'] = memory_view['shared_scene_memory']
-        if memory_view.get('actor_private_memory'):
-            scoped_block['actor_private_with_host'] = memory_view['actor_private_memory']
-        if memory_view.get('host_private_memory'):
-            scoped_block['host_private_only'] = memory_view['host_private_memory']
-        if scoped_block:
-            if include_full_anchor or mode != 'dual_stream_v2':
-                scoped_block['rule'] = (
-                    '严格按知情分区引用：shared_with_cast可自然提及；'
-                    'actor_private_with_host仅该角色与徐志北私下共知（禁当众对其他人说破）；'
-                    'host_private_only仅徐志北私下知晓（在场NPC严禁察觉）。'
-                )
-            delta['scoped_memory'] = scoped_block
-
     if include_full_anchor:
         if continuity_hook:
             delta['continuity_hook'] = continuity_hook
@@ -5851,8 +5951,13 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 )
         else:
             # Zone 0 already freezes line-tag syntax; Turn 2+ carries compact embodiment + speaker lock + dynamic cues.
+            _bd_turn2 = normalize_beat_density(beat_density) if beat_density is not None else None
             if style == 'natural':
-                protag_cue = '顺戏流自然写2～4个来回的完整口语[D:徐志北](防呆≤10句、零标签)与全幕[A:徐志北]连带动作/生理悸动/1～3条零滤镜[T:徐志北]；'
+                protag_cue = (
+                    '剧场短拍按 beat_directive 聚焦单拍核心交锋（顺戏流可1～2句自然口语[D:徐志北]零标签）与[A:徐志北]/1～2条[T:徐志北]；'
+                    if _bd_turn2 == 'theater' else
+                    '顺戏流自然写2～4个来回的完整口语[D:徐志北](防呆≤10句、零标签)与全幕[A:徐志北]连带动作/生理悸动/1～3条零滤镜[T:徐志北]；'
+                )
             elif style == 'faithful':
                 protag_cue = '允≤5句贴合原意的自然口语[D:徐志北](零标签)及全幕[A:徐志北]连带动作/生理悸动/1～2条[T:徐志北]；'
             else:
@@ -5870,18 +5975,22 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
                 'target_nodes': '8-12' if intimate_active_now else '4-8',
                 'target_chars': '450-800' if intimate_active_now else '250-450',
                 'rule': (
-                    '剧场高频短拍：禁止替主角连续代跑多轮问答；围绕本拍核心刺激、回应或破绽精准推进，'
-                    '在产生第一个值得玩家接招的分歧或情绪微变处立刻停顿交还控制权。'
+                    '剧场高频短拍（优先于常规多来回篇幅）：禁止替主角连续代跑多轮问答；围绕本拍核心刺激、回应或破绽精准推进'
+                    '（自然档主角顺戏流1～2句口语承接即可），在产生第一个值得玩家接招的分歧或情绪微变处立刻停顿交还控制权。'
                 ),
             }
-        if isinstance(pending_cluster_transcript, list) and pending_cluster_transcript:
+        # Only resend pending_cluster_transcript on cold-start/window-switch; same persistent session already holds prior beats.
+        if include_full_anchor and isinstance(pending_cluster_transcript, list) and pending_cluster_transcript:
             delta['pending_cluster_transcript'] = pending_cluster_transcript
         if isinstance(interrupt_context, dict) and interrupt_context:
             delta['interrupt_context'] = interrupt_context
         if isinstance(micro_beat_bridge, list) and micro_beat_bridge:
             delta['micro_beat_bridge'] = micro_beat_bridge
         if isinstance(phone_bridge, list) and phone_bridge:
-            delta['phone_bridge'] = phone_bridge
+            delta['phone_bridge'] = {
+                'entries': phone_bridge,
+                'rule': '以上为徐志北私下手机收发与处置记录，仅徐志北本人知晓，在场NPC严禁凭空察觉、听见或接话。',
+            }
         if isinstance(pre_turn_verdict, dict) and pre_turn_verdict.get('outcome'):
             delta['pre_turn_verdict'] = pre_turn_verdict
 
@@ -6160,6 +6269,17 @@ def _build_prev_turn_brief(history):
             recent_turns.append(t_entry)
     if recent_turns:
         brief['recent_turns'] = recent_turns
+    last_dec = last.get('decision') if isinstance(last.get('decision'), dict) else None
+    if last_dec and isinstance(last_dec.get('options'), list):
+        prev_opts = []
+        for opt in last_dec['options'][:3]:
+            if isinstance(opt, dict) and str(opt.get('text') or '').strip():
+                prev_opts.append({
+                    'id': str(opt.get('id') or '').strip()[:4],
+                    'text': re.sub(r'\s+', ' ', str(opt['text']).strip())[:60],
+                })
+        if prev_opts:
+            brief['prev_options'] = prev_opts
     return brief or None
 
 
@@ -6490,7 +6610,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
                           preview_cost, runtime, memory_text, resolution_policy, output_contract,
                           operation_context, required_sources=(), intel_catalog=None, director_roll=None,
                           settlement_custom_rules=None, memory_view=None, history=None,
-                          protagonist_style='natural'):
+                          protagonist_style='natural', cluster_beat_count=1):
     """Build static-system + compact-user specification for background SUMMARY Tools.Chat.call."""
     root_p = Path(root)
     dir_ctx_full = sp.build_director_settlement_context(
@@ -6604,10 +6724,26 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             'pending_facts': memory_view.get('pending_facts', []),
             'pending_known_by': memory_view.get('pending_known_by', []),
         }
+        anchor_cat_s2 = memory_view.get('active_anchors_catalog') or []
+        if anchor_cat_s2:
+            mem_store_ctx['anchor_catalog_index'] = list(anchor_cat_s2)
         archive_batch = memory_view.get('chronicle_archive_batch') or []
+        era_batch = memory_view.get('era_archive_batch') or []
     else:
         mem_store_ctx = {'active_anchors': [], 'pending_facts': []}
         archive_batch = []
+        era_batch = []
+    _cb_count = max(1, int(cluster_beat_count or 1))
+    cluster_mem_budget = None
+    if _cb_count >= 2:
+        _c_fact_max = min(400, 160 + 60 * (_cb_count - 1))
+        _c_anchor_max = min(6, 3 + _cb_count // 2)
+        cluster_mem_budget = {
+            'beat_count': _cb_count,
+            'fact_max_chars': _c_fact_max,
+            'anchor_ops_max': _c_anchor_max,
+            'rule': f'本轮为{_cb_count}拍连拍合并结算：resolution.memory.fact 上限放宽至{_c_fact_max}字（按时间顺序串联各拍核心转折，勿压扁漏记），anchor_ops 上限放宽至{_c_anchor_max}条。',
+        }
 
     raw_cp = (resolution_policy or {}).get('category_policy')
     compact_cp = (
@@ -6769,10 +6905,15 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         **({'deployed_items': deployed_items} if deployed_items else {}),
         'tasks': tasks_obj,
         'memory_store_context': mem_store_ctx,
+        **({'cluster_memory_budget': cluster_mem_budget} if cluster_mem_budget else {}),
         **({'chronicle_archive_request': {
             'episodes': archive_batch,
             'rule': '请将以上最旧8幕浓缩写入 resolution.memory.chronicle_digest={"public":"<=260字公共纪要","views":{"角色名":"<=140字私密线(可选)"}}，严禁混写二人私密事件至public。',
         }} if archive_batch else {}),
+        **({'era_archive_request': {
+            'chapters': era_batch,
+            'rule': '请将以上最旧4章编年史浓缩为1卷长期总纲写入 resolution.memory.era_digest={"public":"<=300字跨章公共主线与转折","views":{"角色名":"<=160字该角色此卷关系演进与心结(可选)"}}，保留核心承诺/关系转折与因果，严禁把二人私密事件混入public或泄露未解锁绝密。',
+        }} if era_batch else {}),
     }
     _gate_mode = normalize_gate_hint_mode(
         settlement_custom_rules.get('settlement_gate_hint')
@@ -7655,9 +7796,13 @@ def guardrail_check(root, location, cast, messages, memory_text='', *,
     for fact in reg.data['facts'].values():
         if isinstance(fact['known_by'], list):
             secret_holders.update(fact['known_by'])
+    k01_public_g = bool({'K01', 'K01_REVEALED', 'K01_PUBLIC'} & unlocked)
+    k01_xcy_g = k01_public_g or ('K01_EXPOSED_XCY' in unlocked)
+    if k01_xcy_g:
+        secret_holders.add('徐承邺')
     all_present = cast_set | {'徐志北'}
     non_holders_present = [p for p in all_present if p not in secret_holders]
-    if secret_holders and 'K01' not in unlocked:
+    if secret_holders and not k01_public_g:
         for m in messages:
             kind = m.get('kind')
             speaker = m.get('speaker', '')

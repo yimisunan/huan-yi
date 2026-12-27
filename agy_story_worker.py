@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import save_store  # noqa: E402
 import scene_cluster as scluster  # noqa: E402
 import story_compiler as sc  # noqa: E402
 import voice_director as vd  # noqa: E402
@@ -95,6 +96,7 @@ Follow these runtime constraints with zero exceptions:
 1. NEVER invoke any tools (no file reading, no shell commands, no web search, no subagents). All authoritative rules, scene state, and memory for this turn are already provided in your system rules and user prompt.
 2. Output ONLY the raw foreground script lines (`[N]...`, `[A:角色名]...`, `[D:在场角色名]...`, `[T:徐志北]...`) followed by `---DECISION---` and the A/B/C decision block as required by the scene rules.
 3. NEVER output JSON, markdown code fences (```), preambles, explanations, meta-commentary, or postscripts. Begin directly with the first story tag line.
+4. FORMAT & PERSPECTIVE PRECEDENCE: If any supplementary writing rule conflicts with this theater protocol, ALWAYS obey this lock and Zone 0/1: use second-person 「你」 for 徐志北 narration/action, start every line with `[N]`/`[A:...]`/`[D:...]`/`[T:...]`, NEVER use KaTeX/LaTeX math formatting, and ALWAYS end with the `---DECISION---` A/B/C block.
 """
 
 STAGE2_RUNTIME_LOCK_TEXT = """# Stage 2 Backend JSON Settlement Lock
@@ -153,6 +155,14 @@ def _deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
+DEFAULT_PROJECT_RULE_EXCLUDE = (
+    'dev-guardrails.md',
+    'main-branch.md',
+    'dev-*.md',
+    '*-branch.md',
+)
+
+
 def default_config() -> dict:
     return {
         'server_url': 'http://127.0.0.1:5000',
@@ -160,8 +170,9 @@ def default_config() -> dict:
             'model_id': 'gemini-4-neon-high',
             'agy_bin': 'agy',
             'include_project_rules': True,
+            'project_rule_exclude': list(DEFAULT_PROJECT_RULE_EXCLUDE),
             'rule_chunk_bytes': 20000,
-            'rules_token_budget': 16500,
+            'rules_token_budget': 18500,
             'turn_timeout_seconds': 300,
             'init_timeout_seconds': 35,
         },
@@ -220,6 +231,9 @@ def load_config(path: Path) -> dict:
         raw = json.loads(path.read_text(encoding='utf-8'))
         if isinstance(raw, dict):
             cfg = _deep_merge(cfg, raw)
+            # Upgrade legacy default 16500 budget so 3-heroine Zone 1 never overflows when project rules are enabled.
+            if int((cfg.get('primary') or {}).get('rules_token_budget') or 0) == 16500:
+                cfg['primary']['rules_token_budget'] = 18500
     # Optional environment variable overrides
     if os.environ.get('AGY_WORKER_SERVER_URL'):
         cfg['server_url'] = os.environ['AGY_WORKER_SERVER_URL'].strip()
@@ -464,13 +478,24 @@ def resolve_agy_settlement_model(base_model: str, attempt: int, thinking_mode: s
     return mid
 
 
-def collect_project_rule_files() -> list[tuple[str, str]]:
-    """Read all non-hidden .md files currently in <project>/.agent/rules/ (sorted by name)."""
+def _is_excluded_project_rule(filename: str, exclude_patterns: tuple[str, ...] | list[str] | None = None) -> bool:
+    import fnmatch
+    pats = DEFAULT_PROJECT_RULE_EXCLUDE if exclude_patterns is None else tuple(exclude_patterns)
+    low = str(filename or '').strip().lower()
+    return any(fnmatch.fnmatch(low, str(p or '').strip().lower()) for p in pats if str(p or '').strip())
+
+
+def collect_project_rule_files(
+    exclude_patterns: tuple[str, ...] | list[str] | None = None,
+) -> list[tuple[str, str]]:
+    """Read non-hidden .md story rule files in <project>/.agent/rules/, excluding dev/git engineering rules."""
     if not PROJECT_RULES_DIR.is_dir():
         return []
     found: list[tuple[str, str]] = []
     for path in sorted(PROJECT_RULES_DIR.iterdir(), key=lambda p: p.name.lower()):
         if not path.is_file() or path.name.startswith('.') or path.suffix.lower() != '.md':
+            continue
+        if _is_excluded_project_rule(path.name, exclude_patterns):
             continue
         raw = path.read_text(encoding='utf-8', errors='replace')
         body = _FRONTMATTER_RE.sub('', raw).strip()
@@ -479,10 +504,12 @@ def collect_project_rule_files() -> list[tuple[str, str]]:
     return found
 
 
-def compute_project_rules_digest() -> str:
-    """Compute a live SHA-256 digest of all .agent/rules/*.md files so edits/removals auto-rotate sessions."""
+def compute_project_rules_digest(
+    exclude_patterns: tuple[str, ...] | list[str] | None = None,
+) -> str:
+    """Compute a live SHA-256 digest of eligible .agent/rules/*.md files so edits/removals auto-rotate sessions."""
     h = hashlib.sha256()
-    for name, body in collect_project_rule_files():
+    for name, body in collect_project_rule_files(exclude_patterns):
         h.update(name.encode('utf-8'))
         h.update(b'\0')
         h.update(body.encode('utf-8'))
@@ -495,14 +522,15 @@ def prepare_stage1_rules(
     zone1_scene: str,
     *,
     include_project_rules: bool = True,
+    exclude_patterns: tuple[str, ...] | list[str] | None = None,
     chunk_bytes: int = 20000,
-    rules_token_budget: int = 16500,
+    rules_token_budget: int = 18500,
 ) -> tuple[str, dict]:
     """Write system-level always_on rules under STAGE1_CWD/.agent/rules/ without 24KB truncation.
 
+    Zone 0 and Zone 1 are prioritized as `must_inline=True` so supplementary project rules can never
+    evict core game rules or scene character cards into Turn 1 user overflow.
     Returns (turn1_overflow_prefix, stats_dict).
-    Any block that would exceed the conservative aggregate token budget is returned in
-    `turn1_overflow_prefix` so it is delivered verbatim in Turn 1 without silent pointer demotion.
     """
     ensure_isolated_stage1_repo()
     for old in STAGE1_RULES_DIR.glob('*.md'):
@@ -523,19 +551,22 @@ def prepare_stage1_rules(
     fm_bytes = len(frontmatter.encode('utf-8'))
     eff_chunk_bytes = max(4096, min(22000, int(chunk_bytes)) - fm_bytes)
 
+    # Allocate budget to core runtime lock + Zone 0 + Zone 1 first (must_inline=True),
+    # while preserving alphabetical file order (00_lock -> 01_rule_* -> 02_zone0 -> 03_zone1)
+    # so Zone 0/1 always appear closest to the user turn and hold higher recency weight.
     sections: list[tuple[str, str, bool]] = [
         ('00_runtime_lock', STAGE1_RUNTIME_LOCK_TEXT.strip(), True),
     ]
+    if zone0_global and zone0_global.strip():
+        sections.append(('02_zone0_global', zone0_global.strip(), True))
+    if zone1_scene and zone1_scene.strip():
+        sections.append(('03_zone1_scene', zone1_scene.strip(), True))
     loaded_project_rule_names: list[str] = []
     if include_project_rules:
-        for r_idx, (r_name, r_body) in enumerate(collect_project_rule_files(), 1):
+        for r_idx, (r_name, r_body) in enumerate(collect_project_rule_files(exclude_patterns), 1):
             slug = _SAFE_SLUG_RE.sub('_', Path(r_name).stem).strip('_')[:24] or f'rule{r_idx}'
-            sections.append((f'01_rule_{r_idx:02d}_{slug}', r_body, True))
+            sections.append((f'01_rule_{r_idx:02d}_{slug}', r_body, False))
             loaded_project_rule_names.append(r_name)
-    if zone0_global and zone0_global.strip():
-        sections.append(('02_zone0_global', zone0_global.strip(), False))
-    if zone1_scene and zone1_scene.strip():
-        sections.append(('03_zone1_scene', zone1_scene.strip(), False))
 
     used_tokens = 0
     written_files = 0
@@ -1312,8 +1343,51 @@ _TIMEOUT_OR_STARVATION_HINTS = (
     'output token limit',
     '思考耗尽',
     'finish_reason=length',
+    'finishreason=max_tokens',
+    'stop_reason=max_tokens',
     'max_tokens=',
+    'max_tokens',
+    'likely_truncated',
+    '截断',
 )
+
+
+def refresh_settlement_anchors_post_stage1(settle_spec: dict, fg_text: str) -> dict:
+    """Re-select Stage 2 active_anchors & catalog_index locally after Stage 1 prose is ready (zero extra HTTP)."""
+    if not isinstance(settle_spec, dict):
+        return {'refreshed': False, 'selected_count': 0, 'catalog_count': 0}
+    pool = settle_spec.get('anchor_pool')
+    user_ctx = settle_spec.get('user_context')
+    if not isinstance(pool, list) or not isinstance(user_ctx, dict):
+        return {'refreshed': False, 'selected_count': 0, 'catalog_count': 0}
+    params = settle_spec.get('anchor_select_params') if isinstance(settle_spec.get('anchor_select_params'), dict) else {}
+    max_count = max(1, int(params.get('max_count') or 24))
+    pool_ms = {'anchors': pool}
+    cast_p = params['present_actors'] if params.get('present_actors') is not None else (params.get('cast') or ())
+    body_ctx_p = bool(params.get('body_context'))
+    selected = save_store.select_stage2_anchors(
+        pool_ms,
+        cast=cast_p,
+        query=str(params.get('query') or ''),
+        text=str(fg_text or ''),
+        body_context=body_ctx_p,
+        max_count=max_count,
+    )
+    sel_ids = {str(a.get('id') or '') for a in selected if isinstance(a, dict) and a.get('id')}
+    catalog = save_store.build_stage2_anchor_catalog_index(
+        pool_ms,
+        excluded_ids=sel_ids,
+        cast=cast_p,
+        body_context=body_ctx_p,
+    )
+    mem_ctx = user_ctx.setdefault('memory_store_context', {})
+    if isinstance(mem_ctx, dict):
+        mem_ctx['active_anchors'] = sc._format_anchors_compact_lossless(selected)
+        if catalog:
+            mem_ctx['anchor_catalog_index'] = catalog
+        else:
+            mem_ctx.pop('anchor_catalog_index', None)
+    return {'refreshed': True, 'selected_count': len(selected), 'catalog_count': len(catalog)}
 
 
 def _is_timeout_or_starvation_error(err_text: str) -> bool:
@@ -1500,25 +1574,49 @@ def call_settlement_api(
             'generationConfig': gen_cfg,
         }
         if extra_body:
-            payload = _deep_merge(payload, extra_body)
+            if not enable_thinking:
+                clean_extra = {}
+                for k, v in extra_body.items():
+                    if k in ('thinking', 'enable_thinking', 'reasoning_effort', 'reasoning', 'thinkingConfig', 'thinking_config'):
+                        continue
+                    if k == 'generationConfig' and isinstance(v, dict):
+                        v = {gk: gv for gk, gv in v.items() if gk not in ('thinkingConfig', 'thinking_config')}
+                    clean_extra[k] = v
+                payload = _deep_merge(payload, clean_extra)
+            else:
+                payload = _deep_merge(payload, extra_body)
         headers = {'x-goog-api-key': api_key, **extra_headers}
         res = _http_json(endpoint, method='POST', body=payload, headers=headers, timeout=timeout)
         cands = res.get('candidates') or []
         if not cands:
             raise RuntimeError(f'副模型 Gemini 响应缺少 candidates: {str(res)[:240]}')
-        parts = ((cands[0].get('content') or {}).get('parts')) or []
+        cand0 = cands[0] if isinstance(cands[0], dict) else {}
+        finish_reason = str(cand0.get('finishReason') or 'unknown')
+        parts = ((cand0.get('content') or {}).get('parts')) or []
         text = ''.join(
             str(p.get('text') or '')
             for p in parts
             if isinstance(p, dict) and not p.get('thought')
         )
+        thought_len = sum(len(str(p.get('text') or '')) for p in parts if isinstance(p, dict) and p.get('thought'))
         if isinstance(meta_out, dict):
             meta_out.update({
-                'finish_reason': str(cands[0].get('finishReason') or 'unknown'),
+                'finish_reason': finish_reason,
                 'usage': res.get('usageMetadata') if isinstance(res.get('usageMetadata'), dict) else {},
                 'content_len': len(text),
+                'reasoning_len': thought_len,
                 'elapsed_ms': max(0, int((time.monotonic() - t0) * 1000)),
             })
+        if not text.strip() and thought_len > 0:
+            raise RuntimeError(f'副模型 Gemini 思考耗尽输出配额(max_tokens={max_tokens}, finishReason={finish_reason})，正文为空')
+        if finish_reason.upper() == 'MAX_TOKENS':
+            _log(f'警告：副模型 Gemini 输出触及 max_tokens={max_tokens} 截断上限（finishReason=MAX_TOKENS）')
+            try:
+                normalize_settlement_json(text)
+            except Exception as trunc_exc:
+                raise RuntimeError(
+                    f'副模型 Gemini 输出因 max_tokens={max_tokens} 截断(finishReason=MAX_TOKENS)导致 JSON 不完整: {trunc_exc}'
+                ) from trunc_exc
         return text
 
     if protocol == 'anthropic':
@@ -1536,21 +1634,45 @@ def call_settlement_api(
             'messages': [{'role': 'user', 'content': user_content}],
         }
         if extra_body:
-            payload.update(extra_body)
+            if not enable_thinking:
+                clean_extra = {
+                    k: v for k, v in extra_body.items()
+                    if k not in ('thinking', 'enable_thinking', 'reasoning_effort', 'reasoning', 'budget_tokens')
+                }
+                payload.update(clean_extra)
+            else:
+                payload.update(extra_body)
         res = _http_json(endpoint, method='POST', body=payload, headers=headers, timeout=timeout)
+        stop_reason = str(res.get('stop_reason') or 'unknown')
         blocks = res.get('content') or []
         text = ''.join(
             str(b.get('text') or '')
             for b in blocks
             if isinstance(b, dict) and b.get('type') == 'text'
         )
+        thought_len = sum(
+            len(str(b.get('thinking') or b.get('text') or ''))
+            for b in blocks
+            if isinstance(b, dict) and b.get('type') == 'thinking'
+        )
         if isinstance(meta_out, dict):
             meta_out.update({
-                'finish_reason': str(res.get('stop_reason') or 'unknown'),
+                'finish_reason': stop_reason,
                 'usage': res.get('usage') if isinstance(res.get('usage'), dict) else {},
                 'content_len': len(text),
+                'reasoning_len': thought_len,
                 'elapsed_ms': max(0, int((time.monotonic() - t0) * 1000)),
             })
+        if not text.strip() and thought_len > 0:
+            raise RuntimeError(f'副模型 Anthropic 思考耗尽输出配额(max_tokens={max_tokens}, stop_reason={stop_reason})，正文为空')
+        if stop_reason.lower() == 'max_tokens':
+            _log(f'警告：副模型 Anthropic 输出触及 max_tokens={max_tokens} 截断上限（stop_reason=max_tokens）')
+            try:
+                normalize_settlement_json(text)
+            except Exception as trunc_exc:
+                raise RuntimeError(
+                    f'副模型 Anthropic 输出因 max_tokens={max_tokens} 截断(stop_reason=max_tokens)导致 JSON 不完整: {trunc_exc}'
+                ) from trunc_exc
         return text
 
     raise RuntimeError(f'不支持的副模型协议: {protocol}（支持 antigravity / openai / gemini / anthropic）')
@@ -2144,54 +2266,45 @@ class AgyStoryWorker:
         timeout: float = 120.0,
         cancel_event: threading.Event | None = None,
     ) -> str:
+        # Stateless single-turn Stage 2 call: prevents cross-turn settlement history leakage/contamination.
         sys_sha = hashlib.sha256(system_prompt.encode('utf-8')).hexdigest()
-        max_turns = max(2, min(20, int((self.cfg.get('settlement') or {}).get('agy_max_turns') or 8)))
         epoch_str = str(save_epoch or '')
-        need_fresh = (
-            self.stage2_session is None
-            or not self.stage2_session.is_alive()
-            or self.stage2_meta.get('model_id') != model_id
-            or self.stage2_meta.get('sys_sha') != sys_sha
-            or (epoch_str and self.stage2_meta.get('save_epoch') != epoch_str)
-            or int(self.stage2_meta.get('turns') or 0) >= max_turns
+        self._close_stage2_session()
+        overflow, stats = prepare_stage2_rules(
+            system_prompt,
+            cwd=STAGE2_CWD,
+            chunk_bytes=int(self.cfg['primary'].get('rule_chunk_bytes') or 20000),
+            rules_token_budget=int(self.cfg['primary'].get('rules_token_budget') or 18500),
         )
-        overflow = ''
-        if need_fresh:
-            self._close_stage2_session()
-            overflow, stats = prepare_stage2_rules(
-                system_prompt,
-                cwd=STAGE2_CWD,
-                chunk_bytes=int(self.cfg['primary'].get('rule_chunk_bytes') or 20000),
-                rules_token_budget=int(self.cfg['primary'].get('rules_token_budget') or 16500),
-            )
-            _log(
-                f'已装配 Stage 2 agy 规则: model={model_id}, '
-                f'files={stats["rule_files"]}, est_tokens={stats["rules_est_tokens"]}'
-            )
-            self.stage2_session = AgyPersistentSession(
-                agy_bin=self.agy_bin,
-                model_id=model_id,
-                init_timeout=float(self.cfg['primary'].get('init_timeout_seconds') or 35),
-                cwd=STAGE2_CWD,
-                label='Stage 2',
-            )
+        _log(
+            f'已装配 Stage 2 agy 规则(单轮无状态): model={model_id}, '
+            f'files={stats["rule_files"]}, est_tokens={stats["rules_est_tokens"]}'
+        )
+        self.stage2_session = AgyPersistentSession(
+            agy_bin=self.agy_bin,
+            model_id=model_id,
+            init_timeout=float(self.cfg['primary'].get('init_timeout_seconds') or 35),
+            cwd=STAGE2_CWD,
+            label='Stage 2',
+        )
+        try:
             self.stage2_session.start()
             self.stage2_meta = {'model_id': model_id, 'sys_sha': sys_sha, 'save_epoch': epoch_str, 'turns': 0}
-
-        assert self.stage2_session is not None
-        prompt = f'{overflow}\n\n{user_content}' if overflow else user_content
-        res = self.stage2_session.send_turn(
-            prompt,
-            timeout=timeout,
-            cancel_event=cancel_event,
-        )
-        self.stage2_meta['turns'] = int(self.stage2_meta.get('turns') or 0) + 1
-        u = res.get('usage') or {}
-        _log(
-            f'Stage 2 (agy/{model_id}) 完成 ({res["duration_ms"]}ms, '
-            f'in={u.get("input_tokens", 0)}, cache={u.get("cache_read_tokens", 0)}, out={u.get("output_tokens", 0)})'
-        )
-        return str(res.get('text') or '')
+            prompt = f'{overflow}\n\n{user_content}' if overflow else user_content
+            res = self.stage2_session.send_turn(
+                prompt,
+                timeout=timeout,
+                cancel_event=cancel_event,
+            )
+            self.stage2_meta['turns'] = 1
+            u = res.get('usage') or {}
+            _log(
+                f'Stage 2 (agy/{model_id}) 完成 ({res["duration_ms"]}ms, '
+                f'in={u.get("input_tokens", 0)}, cache={u.get("cache_read_tokens", 0)}, out={u.get("output_tokens", 0)})'
+            )
+            return str(res.get('text') or '')
+        finally:
+            self._close_stage2_session()
 
     def _url(self, path: str) -> str:
         return f"{self.cfg['server_url']}{path}"
@@ -2396,28 +2509,28 @@ class AgyStoryWorker:
                 self._reset_session('网页手动重置会话')
             elif action == 'session_policy':
                 self.cfg['session']['policy'] = cmd['session_policy']
-                self._save_cfg_local()
+                self._save_cfg_local({'session': {'policy': cmd['session_policy']}})
                 self._reset_session(f'切换会话策略: {cmd["session_policy"]}')
             elif action == 'max_turns':
                 self.cfg['session']['max_turns'] = int(cmd['max_turns'])
-                self._save_cfg_local()
+                self._save_cfg_local({'session': {'max_turns': int(cmd['max_turns'])}})
             elif action == 'settlement_thinking':
                 mode = cmd.get('settlement_thinking_mode') or ('on' if cmd.get('settlement_thinking') else 'off')
                 self.cfg['settlement']['thinking_mode'] = mode
-                self._save_cfg_local()
+                self._save_cfg_local({'settlement': {'thinking_mode': mode}})
                 _log(f'副模型思考模式切换为: {mode}')
             elif action == 'primary_model':
                 new_model = str(cmd.get('primary_model_id') or '').strip()
                 if new_model:
                     self.cfg['primary']['model_id'] = new_model
-                    self._save_cfg_local()
+                    self._save_cfg_local({'primary': {'model_id': new_model}})
                     self._reset_session(f'网页切换主模型: {new_model}')
             elif action == 'bind_function_slot':
                 slot = str(cmd.get('slot') or '')
                 new_model = str(cmd.get('model_id') or '').strip()
                 if slot == 'CHAT' and new_model:
                     self.cfg['primary']['model_id'] = new_model
-                    self._save_cfg_local()
+                    self._save_cfg_local({'primary': {'model_id': new_model}})
                     self._reset_session(f'网页改绑主模型: {new_model}')
                 else:
                     err = '副模型请在「副模型 · 独立 API」区直接保存配置'
@@ -2441,7 +2554,22 @@ class AgyStoryWorker:
         except OSError:
             return (0, 0)
 
-    def _save_cfg_local(self) -> None:
+    def _save_cfg_local(self, patch: dict | None = None) -> None:
+        # Route config persistence through Flask /api/story/agy-config to serialize writes under RoundStore lock.
+        payload = patch if isinstance(patch, dict) and patch else {
+            'primary': {'model_id': str((self.cfg.get('primary') or {}).get('model_id') or '')},
+            'session': {
+                'policy': str((self.cfg.get('session') or {}).get('policy') or 'continuous'),
+                'max_turns': int((self.cfg.get('session') or {}).get('max_turns') or 8),
+            },
+            'settlement': {'thinking_mode': str((self.cfg.get('settlement') or {}).get('thinking_mode') or 'auto')},
+        }
+        try:
+            self._worker_http('/api/story/agy-config', method='POST', body=payload, timeout=10.0)
+            self._cfg_stat = self._read_cfg_stat()
+            return
+        except Exception as exc:
+            _log(f'经主服务保存配置失败，降级本地落盘: {exc}')
         save_config(self.config_path, self.cfg)
         self._cfg_stat = self._read_cfg_stat()
 
@@ -2517,7 +2645,8 @@ class AgyStoryWorker:
         max_turns = max(2, min(30, int(self.cfg['session'].get('max_turns') or 12)))
         model_id = str(self.cfg['primary'].get('model_id') or 'gemini-4-neon-high')
         include_pr = bool(self.cfg['primary'].get('include_project_rules', True))
-        pr_digest = compute_project_rules_digest() if include_pr else ''
+        pr_exclude = self.cfg['primary'].get('project_rule_exclude')
+        pr_digest = compute_project_rules_digest(pr_exclude) if include_pr else ''
         save_epoch = str(task.get('save_epoch') or '')
         interaction_scope = str(task.get('interaction_scope') or '')
         session_nonce = str(task.get('session_nonce') or '')
@@ -2820,8 +2949,9 @@ class AgyStoryWorker:
                         material.get('zone0_global', ''),
                         material.get('zone1_scene', ''),
                         include_project_rules=bool(self.cfg['primary'].get('include_project_rules', True)),
+                        exclude_patterns=self.cfg['primary'].get('project_rule_exclude'),
                         chunk_bytes=int(self.cfg['primary'].get('rule_chunk_bytes') or 20000),
-                        rules_token_budget=int(self.cfg['primary'].get('rules_token_budget') or 16500),
+                        rules_token_budget=int(self.cfg['primary'].get('rules_token_budget') or 18500),
                     )
                     pr_names = ', '.join(rstats.get('project_rules') or ()) or '无'
                     _log(
@@ -3274,6 +3404,8 @@ class AgyStoryWorker:
             settle_system = str(settle_spec.get('system_prompt') or '')
             if not settle_system:
                 raise RuntimeError('服务端缺少 settlement_spec.system_prompt')
+            # Post-Stage-1 local anchor re-selection against actual foreground prose (eliminates Top-K blind spots).
+            refresh_settlement_anchors_post_stage1(settle_spec, fg_text)
 
             settle_cfg = self.cfg.get('settlement') or {}
             settle_proto = str(settle_cfg.get('protocol') or 'openai').strip().lower()
@@ -3816,8 +3948,9 @@ def run_self_check(config_path: Path) -> int:
             z0,
             z1,
             include_project_rules=bool(cfg['primary'].get('include_project_rules', True)),
+            exclude_patterns=cfg['primary'].get('project_rule_exclude'),
             chunk_bytes=int(cfg['primary'].get('rule_chunk_bytes') or 20000),
-            rules_token_budget=int(cfg['primary'].get('rules_token_budget') or 16500),
+            rules_token_budget=int(cfg['primary'].get('rules_token_budget') or 18500),
         )
         print(f'  [OK] 规则分片装配成功: {stats}, overflow={len(overflow)} chars')
         sess = AgyPersistentSession(

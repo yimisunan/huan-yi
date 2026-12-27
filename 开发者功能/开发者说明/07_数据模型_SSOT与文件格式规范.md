@@ -198,9 +198,9 @@ flowchart LR
 
 ### 3.2 新档结构、档槽和单向视图
 
-`save_store.py` 对 `save_state.json` 使用整数版本 **4**，对 `memory_store.json` 使用整数版本 **3**。任务的 `schema_version` 独立于这两个版本。存档文件版本不匹配时，`require_schema()` 抛出 `IncompatibleSaveVersionError` 并保留原始文件。禁止通过修改版本号绕过校验。
+`save_store.py` 对 `save_state.json` 使用整数版本 **5**（`SAVE_SCHEMA_VERSION = 5`），对 `memory_store.json` 使用整数版本 **4**（`MEMORY_SCHEMA_VERSION = 4`），对 `phone_store.json` 使用整数版本 **1**（`PHONE_SCHEMA_VERSION = 1`）。任务的 `schema_version` 独立于这三个版本。存档文件版本不匹配时，`require_schema()` 抛出 `IncompatibleSaveVersionError` 并保留原始文件。禁止通过修改版本号绕过校验。
 
-**`存档/save_state.json`** 保存 `panels`、`presence`、`runtime`、`npc_mind`、交易状态和正式机制记录。维护时按下表检查字段的来源。
+**`存档/save_state.json`（v5）** 保存 `panels`、`presence`、`runtime`、`npc_mind`、`director`（`normalize_state()` 对全部 18 个导演字段实施严格类型与上下限校验，阻断非可迭代损坏 JSON 崩溃）、交易状态和正式机制记录。维护时按下表检查字段的来源（表中提及的历史扩展字段均已在 v5 中统一拉齐保留）。
 
 | 字段 | 记录与读取约束 |
 |---|---|
@@ -224,15 +224,15 @@ flowchart LR
 | `shop.dynamic_catalog`、`shop.pending_restock_proposals`、`shop.daily_redeemed`、`shop.concierge_services`、`.round-runtime/shop-undo.json` | 动态货架新增上限 30 件（旧档超限无损保留，满架移出须核对 `confirmed_eviction_ids`）；`pending_restock_proposals` 最多保留 12 条待上架提案；`daily_redeemed` 记录按游戏日重置的 6 款高频耗材限购计数并随 `shop_undo` 原子回滚；`concierge_services` 记录每日黑卡私享调度次数、`active_clear_room` 与 `pending_parcel`；活跃道具可选 `paid_price` 供 35% 拆解回收防刷分校验；`.round-runtime/shop-undo.json` 与购买同进 `RoundStore` 2PC WAL，拆解回收时自动失效防套利。 |
 
 
-- **`存档/memory_store.json`（v3 三轨结构化记忆真相）**：
-  - `version: 3`、`prologue_active`、`next_anchor_seq` / `next_episode_seq` / `next_chronicle_seq`；
-  - `anchors`（上限 60）与 `resolved_anchors`（上限 40）：单条含 `id`/`kind`/`importance`/`day`/`topic_key`/`keywords`（零依赖自动提取 2～6 核心检索词元）/`entities`/`known_by`/`status`（`active` / `resolved` / `superseded`）/`superseded_by`/`text`；支持 `anchor_ops` 的 `add`/`supersede`（带 `replaces` 或同 `topic_key` 自动归档旧锚点）/`update`/`share`（揭秘批量同步 `known_by`）/`resolve`；非 `secret` 在场锚点自动补齐未受遮目（`blinded_actors`）的同室女主 `known_by`（仍受 K01 遗嘱锁守卫），并内置单日同人 `milestone <= 3` 自动归并防刷屏安全阀；
-  - `episodes`（热窗 24，硬上限 32）+ `pending_buffer`（满 4 条/360 字或地点/知情者/跨日/过夜自动封箱）；
-  - `retrieve_memory_view()` 从 `pending_buffer.known_by` 投影 `pending_known_by`，与 `pending_facts` 一起交给单阶段及双阶段后台的 `memory_store_context`。该字段属于读取视图，无需在存档根部增设同名字段。第三人加入时检查 `shared_scene_memory`、`actor_private_memory` 与 `host_private_memory` 的归属。私人牵挂保留在 `npc_mind`，不得仅因同桌就当成共同记忆。
-  - 例子中，玩家答应取稿时保留未履行的 `promise`。交还画稿后用 `resolve` 关闭。提前改到明天则用 `supersede` 替换。次日改口后的偏好以新锚点为准，旧经历仍可保留在历史中。
-  - `chronicle`（上限 16 章）：达到 24 幕时由 Stage 2 搭车将最旧 8 幕折算为 `{id, day_range, episode_range, entities, public, views}` 分视角编年史。
+- **`存档/memory_store.json`（v4 三轨 + 卷级总纲结构化记忆真相）**：
+  - `version: 4`、`prologue_active`、`next_anchor_seq` / `next_episode_seq` / `next_chronicle_seq` / `next_era_seq`；
+  - `anchors`（上限 60）与 `resolved_anchors`（上限 40）：单条含 `id`/`kind`/`importance`/`pinned`（高价值确定性里程碑/秘密永久豁免淘汰）/`last_recalled_round`/`day`/`topic_key`（不同非空 `topic_key` 严禁模糊文本去重误吞）/`keywords`（零依赖自动提取 2～6 核心检索词元）/`entities`/`known_by`/`status`（`active` / `resolved` / `superseded`）/`superseded_by`/`text`；支持 `anchor_ops` 的 `add`/`supersede`/`update`/`share`/`resolve`，以及后端权威 `trusted_known_by=True` 保留盲视女主自身锚点知情权（仍受 K01 遗嘱锁守卫）；`settle_wardrobe_followups` 与 `record_body_feedback` 锚点合入当轮单次 `record_memory_turn()` 提交；单日同人 `milestone <= 3` 安全阀严保 `pinned=True` 与不同 `topic_key` 不误合并；
+  - `episodes`（热窗 24，硬上限 32）+ `pending_buffer`（满 4 条/360 字或地点/知情者/跨日/过夜自动封箱，增量 Slot A 预算 `0.42*budget` 保障 `pending_buffer` 与最新 `episode` 同框）；
+  - `retrieve_memory_view()` 完整投影三分区 `shared_scene_memory`、`actor_private_memory`（设硬字数上限）与 `host_private_memory`（设硬字数上限 + Slot C 关键词门控），同时产出 `pending_known_by`、`active_anchors_index`（Stage 2 详表上限 `24`）、`active_anchors_catalog`（`<=40` 条 ID+类型+14 字头部紧凑索引）与 `era_archive_batch`；已确认空房间严格遵守 `present_actors` 不回退 `cast`，防止 `body.*` 外泄；
+  - `chronicle`（上限 `MAX_CHRONICLE_CHAPTERS = 16` 章）与 **`eras`（卷级总纲，上限 `MAX_ERAS = 8` 卷）**：达到 24 幕时由 Stage 2 搭车将最旧 8 幕折算为分视角编年史；编年史满 16 章时由 Stage 2 搭车（`era_archive_request`）或确定性兜底将最旧 `ERA_ARCHIVE_BATCH = 4` 章浓缩为卷级总纲 `ERA-NNN`（含 `public`/`views`/`chapter_range`/`day_range`），支撑 200+ 回合长局早期脉络不腰斩。
+- **`存档/phone_store.json`（v1 拟真随身手机资产）**：独立持久化 `version: 1` 及各女主微信会话线程、来电记录与行程备忘；随核心 Save Bundle 纳入 `RoundStore` 2PC WAL、`save-slots` 多档槽、开局重置与 5 步撤回栈。
 - **`存档/近期演播.json`**：滚动保存最新 **16 幕**（`MAX_RECENT_SEGMENTS`）已接受演播原文与 `playback` 播放游标；刻意置于 `round_runtime.FILES` 之外，避免单纯推进播放进度改变世界版本指纹。
-- **档槽**　`存档清理器.py` 的 `list_save_slots()` 检查状态和记忆两个文件。缺失或版本不匹配的槽标为 `incompatible`，恢复前还要复核来源。重开前自动备份失败即中止。保留旧槽不表示当前引擎能读取其中的进度。
+- **档槽**　`存档清理器.py` 的 `list_save_slots()` 检查状态（v5）、记忆（v4）与可选手机（v1）文件。缺失或版本不匹配的槽标为 `incompatible`，恢复前还要复核来源。重开前自动备份失败即中止。保留旧槽不表示当前引擎能读取其中的进度。
 - **派生视图**　`全局记忆库.txt` 和 `徐志北道具图鉴.txt` 由 JSON 单向渲染。不要通过编辑文本、`data.json` 或运行缓存修复版本冲突。
 
 ### 3.3 `存档/全局记忆库.txt`（单向自动渲染的人类/手动只读视图）

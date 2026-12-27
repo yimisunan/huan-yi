@@ -150,7 +150,7 @@ class SaveV3SchemaTests(unittest.TestCase):
             txt_p.write_text(txt_p.read_text(encoding='utf-8').replace('积分 88', '积分 99999'), encoding='utf-8')
             loaded_st, loaded_ms, _ = save_store.load_bundle(d)
             self.assertEqual(loaded_st['panels']['系统宿主']['积分'], 88)
-            self.assertEqual(loaded_ms['version'], 3)
+            self.assertEqual(loaded_ms['version'], save_store.MEMORY_SCHEMA_VERSION)
 
     def test_cleaner_v3_templates_and_legacy_slot_rejection(self):
         cleaner = _load_cleaner()

@@ -1863,9 +1863,27 @@
     setTimeout(() => svg.remove(), 620);
   }
 
-  function save() {
+  function save(opts = null) {
     try {
-      localStorage.setItem(KEY, JSON.stringify(cache));
+      let payload = cache;
+      if (opts && opts.preserveRemotePending && !cache.pending) {
+        const rawPrev = localStorage.getItem(KEY);
+        if (rawPrev) {
+          try {
+            const prevObj = JSON.parse(rawPrev);
+            const remPend = prevObj && typeof prevObj === 'object' ? prevObj.pending : null;
+            const settledIds = opts.settledRequestIds || null;
+            if (
+              remPend && typeof remPend === 'object'
+              && prevObj.epoch && prevObj.epoch === cache.epoch
+              && (!settledIds || !settledIds.has(String(remPend.request_id || '')))
+            ) {
+              payload = { ...cache, pending: remPend };
+            }
+          } catch (_) {}
+        }
+      }
+      localStorage.setItem(KEY, JSON.stringify(payload));
       storageOK = true;
     } catch (_) {
       storageOK = false;
@@ -15121,8 +15139,9 @@
 
     // 4. Compact Chronicle Stats Bar
     const summary = node('section', 'host-chronicle-strip');
+    const effActions = Math.max(Number(w?.progression?.runtime?.action_index || 0), Number(w?.interaction?.actions || 0));
     summary.append(
-      node('strong', '', w.interaction.count + ' 段已存剧情 · ' + w.interaction.actions + ' 次行动'),
+      node('strong', '', w.interaction.count + ' 段已存剧情 · ' + effActions + ' 次行动'),
       node('span', 'muted', pg ? '跨零点或不够最低行动费用时收束回合' : '正式演播存档')
     );
     pane.append(summary);
@@ -21963,6 +21982,10 @@
       phoneCacheData = null;
       phoneBusy = false;
       if ($('phoneDialog')?.open) $('phoneDialog').close();
+      if ($('undoConfirmDialog')?.open) $('undoConfirmDialog').close();
+      if ($('newGameDialog')?.open) $('newGameDialog').close();
+      if ($('worldDialog')?.open) $('worldDialog').close();
+      if ($('actionDialog')?.open) $('actionDialog').close();
       stopVoice();
       clearAudioCache();
       audioMessage = null;
@@ -22160,7 +22183,11 @@
     }
     if (olderCursor === null && typeof fresh.has_older === 'boolean') hasOlder = Boolean(fresh.has_older || trimmedOlder);
     else if (trimmedOlder) hasOlder = true;
-    save();
+    const settledReqIds = new Set(
+      [fresh?.task?.request_id, fresh?.playback?.segment_id, ...(Array.isArray(fresh?.history) ? fresh.history.slice(-3).map(h => h?.id) : [])]
+        .filter(Boolean).map(String)
+    );
+    save({ preserveRemotePending: !epochChanged, settledRequestIds: settledReqIds });
     render();
     if (shouldArmStagedReveal && streamPreview) {
       armStagedReveal(streamPreview);
@@ -22500,7 +22527,20 @@
     try {
       await api('tasks', cache.pending);
     } catch (e) {
-      error = '提交状态待确认：' + e.message;
+      const httpStatus = Number(e?.status || 0);
+      if (httpStatus === 400 || httpStatus === 422) {
+        const wasCustomDraft = cache.pending?.selection?.option_id === 'CUSTOM' && !cache.pending?.operation;
+        const rejectedAction = String(cache.pending?.action || '');
+        cache.pending = null;
+        if (wasCustomDraft && rejectedAction && !String(cache.draft || '').trim()) {
+          cache.draft = rejectedAction;
+          syncDraftInputs(rejectedAction);
+        }
+        save();
+        error = '行动未能受理：' + e.message;
+      } else {
+        error = '提交状态待确认：' + e.message;
+      }
     } finally {
       posting = false;
       await restore({ preserveError: true });
@@ -24000,24 +24040,34 @@
         }
         clearArchiveArm();
         archiveBusy = true;
-        posting = true;
         $('newGameStatus').textContent = '';
         controls();
         renderArchiveSaves();
-        intentionalEpochSwitch = true;
         try {
           const reqId = 'restore-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36));
-          await api('saves/restore', {
-            save_epoch: archiveSaves.save_epoch,
-            slot_id: slot.id,
-            confirm: 'restore_save',
-            request_id: reqId
-          });
+          await runWithClusterSealRetry(async () => {
+            try {
+              posting = true;
+              intentionalEpochSwitch = true;
+              controls();
+              await api('saves/restore', {
+                save_epoch: archiveSaves.save_epoch,
+                slot_id: slot.id,
+                confirm: 'restore_save',
+                request_id: reqId
+              });
+            } catch (err) {
+              posting = false;
+              intentionalEpochSwitch = false;
+              controls();
+              throw err;
+            }
+          }, { reason: 'auto_before_restore' });
           $('newGameDialog').close();
           toast('已回档至「' + (slot.label || slot.id) + '」');
         } catch (e) {
           intentionalEpochSwitch = false;
-          $('newGameStatus').textContent = e.message;
+          if (!e?.__sealHandled) $('newGameStatus').textContent = e.message;
         } finally {
           archiveBusy = false;
           posting = false;
@@ -24044,7 +24094,8 @@
         controls();
         renderArchiveSaves();
         try {
-          const res = await api('saves/' + encodeURIComponent(slot.id) + '?save_epoch=' + encodeURIComponent(cache.epoch || ''), { save_epoch: cache.epoch }, 'DELETE');
+          const delEpoch = archiveSaves?.save_epoch || cache.epoch || '';
+          const res = await api('saves/' + encodeURIComponent(slot.id) + '?save_epoch=' + encodeURIComponent(delEpoch), { save_epoch: delEpoch }, 'DELETE');
           if (archiveSaves && Array.isArray(res?.slots)) archiveSaves.slots = res.slots;
           toast('已删除存档槽');
         } catch (e) {
@@ -24166,7 +24217,7 @@
         const res = await runWithClusterSealRetry(() => api('saves/snapshot', { save_epoch: cache.epoch, label }));
         if (inp) inp.value = '';
         if (archiveSaves && Array.isArray(res?.slots)) archiveSaves.slots = res.slots;
-        else await refreshArchiveData();
+        await refreshArchiveData();
         toast('已存为档槽：' + (res?.slot?.label || '手动存档'));
       } catch (e) {
         $('newGameStatus').textContent = e.message;
@@ -24190,7 +24241,6 @@
     clearArchiveArm();
     haptic(16);
     archiveBusy = true;
-    posting = true;
     $('newGameStatus').textContent = '';
     controls();
     const chosen = archiveSelectedScenario && archiveSelectedScenario !== 'random' ? archiveSelectedScenario : 'random';
@@ -24201,16 +24251,29 @@
       scenario_id: chosen,
       ...(canReroll ? { reroll_only: true } : {})
     };
-    intentionalEpochSwitch = true;
     try {
-      const res = await api('new-game', resetRequest);
+      const res = await runWithClusterSealRetry(async () => {
+        try {
+          posting = true;
+          intentionalEpochSwitch = true;
+          controls();
+          return await api('new-game', resetRequest);
+        } catch (err) {
+          posting = false;
+          intentionalEpochSwitch = false;
+          controls();
+          throw err;
+        }
+      }, { reason: 'auto_before_reset' });
       resetRequest = null;
       $('newGameDialog').close();
       toast((canReroll ? '已切换序幕：' : '已开启新档：') + (res?.prologue?.title || '随机盲盒'));
     } catch (e) {
       intentionalEpochSwitch = false;
       if (e?.status === 409) resetRequest = null;
-      $('newGameStatus').textContent = e.message + (e?.status === 409 ? '；已刷新请求编号，可重新确认。' : '；可按原编号再次确认。');
+      if (!e?.__sealHandled) {
+        $('newGameStatus').textContent = e.message + (e?.status === 409 ? '；已刷新请求编号，可重新确认。' : '；可按原编号再次确认。');
+      }
     } finally {
       archiveBusy = false;
       posting = false;
@@ -24889,8 +24952,8 @@
           hydrateNearbyReadyBlobs(summary);
         } catch (_) {}
       });
-      es.addEventListener('committed', event => { trackSseEventSeq(event); if (sealTaskNotify) sealTaskNotify(); scheduleRestore(20); });
-      es.addEventListener('cluster_updated', event => { trackSseEventSeq(event); scheduleRestore(20); });
+      es.addEventListener('committed', event => { trackSseEventSeq(event); if (sealTaskNotify) sealTaskNotify(); scheduleRestore(20); void refreshOpenPhoneDialogSilent(); });
+      es.addEventListener('cluster_updated', event => { trackSseEventSeq(event); scheduleRestore(20); void refreshOpenPhoneDialogSilent(); });
       es.addEventListener('task_state', event => { trackSseEventSeq(event); if (sealTaskNotify) sealTaskNotify(); scheduleRestore(40); });
       es.addEventListener('task_interrupt', event => { trackSseEventSeq(event); if (sealTaskNotify) sealTaskNotify(); scheduleRestore(30); });
       es.addEventListener('bridge_state', event => { trackSseEventSeq(event); scheduleRestore(80); });
@@ -25321,7 +25384,23 @@
     void loadVoiceConfig().catch(() => null);
   };
   window.addEventListener('storage', ev => {
-    if (ev && ev.key === 'abyss_voice_cfg_ts') syncCrossTabVoiceConfig();
+    if (!ev) return;
+    if (ev.key === 'abyss_voice_cfg_ts') {
+      syncCrossTabVoiceConfig();
+      return;
+    }
+    if (ev.key === KEY && ev.newValue) {
+      try {
+        const other = JSON.parse(ev.newValue);
+        if (other && typeof other === 'object') {
+          if (other.epoch && other.epoch !== cache.epoch) {
+            scheduleRestore(60);
+          } else if (other.pending && !cache.pending && !posting) {
+            scheduleRestore(80);
+          }
+        }
+      } catch (_) {}
+    }
   });
   window.addEventListener('focus', syncCrossTabVoiceConfig);
   document.addEventListener('visibilitychange', () => {
@@ -25930,6 +26009,29 @@
 
   let phoneReqSeq = 0;
   let phoneOpSeq = 0;
+
+  async function refreshOpenPhoneDialogSilent() {
+    const dlg = $('phoneDialog');
+    if (!dlg || !dlg.open || phoneBusy || !phoneCacheData) return;
+    const bodyEl = $('phoneBody');
+    const hasActiveDraft = () => {
+      if (!bodyEl) return false;
+      const inputs = bodyEl.querySelectorAll('.interrupt-input');
+      for (const inp of inputs) {
+        if (document.activeElement === inp || String(inp.value || '').trim()) return true;
+      }
+      return false;
+    };
+    if (hasActiveDraft()) return;
+    const seq = ++phoneReqSeq;
+    const reqEpoch = cache.epoch;
+    try {
+      const data = await api('phone');
+      if (seq !== phoneReqSeq || reqEpoch !== cache.epoch || !dlg.open || phoneBusy) return;
+      phoneCacheData = data;
+      if (!hasActiveDraft()) renderPhoneDialog();
+    } catch (_) {}
+  }
 
   async function openPhoneDialog() {
     const dlg = $('phoneDialog');

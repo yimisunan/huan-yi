@@ -35,6 +35,7 @@ SLIM_SLOT_FILES = (
     save_store.SAVE_STATE_PATH,
     save_store.MEMORY_LAYERS_PATH,
     save_store.RECENT_PLAYBACK_PATH,
+    save_store.PHONE_STORE_PATH,
     save_store.RENDERED_MEMORY_PATH,
     save_store.RENDERED_ITEMS_PATH,
     'data.json',
@@ -50,13 +51,14 @@ UNDO_SNAPSHOT_FILES = (
 _STORY_BLOB_RE = re.compile(
     r'[0-9a-f]{64}\.(?:context\.json|result\.txt|read-audit\.json|assembled\.json|delivery\.json|stage1\.json)'
 )
-_STORY_TMP_RE = re.compile(r'(?:\.?[^\s/]+)?\.round-tmp-[^\s/]+')
+_STORY_TMP_RE = re.compile(r'(?:(?:\.?[^\s/]+)?\.round-tmp-[^\s/]+|\.[^/\s]+\.(?:json\.)?tmp|\.[^/\s]+\.\d+\.\d+\.tmp)')
 _SS_TMP_RE = re.compile(r'(?:\.?[^\s/]+)?\.ss-tmp-[^\s/]+')
 _SLOT_ID_RE = re.compile(r'[A-Za-z0-9_-]{4,80}')
 _TEMPLATE_PATHS = (
     save_store.SAVE_STATE_PATH,
     save_store.MEMORY_STORE_PATH,
     save_store.RECENT_PLAYBACK_PATH,
+    save_store.PHONE_STORE_PATH,
     save_store.RENDERED_MEMORY_PATH,
     save_store.RENDERED_ITEMS_PATH,
 )
@@ -84,7 +86,9 @@ def _initial_templates():
     layers = save_store.default_memory_store('', prologue_active=False)
     recent = save_store.default_recent()
     raw_map = save_store.render_bundle_bytes(state, layers, recent, data_dict=init_data)
-    return {k: v.decode('utf-8') for k, v in raw_map.items()}
+    out = {k: v.decode('utf-8') for k, v in raw_map.items()}
+    out[save_store.PHONE_STORE_PATH] = json.dumps(save_store.default_phone_store(), ensure_ascii=False, indent=2) + '\n'
+    return out
 
 
 def _get_templates():
@@ -166,7 +170,10 @@ def plan_reset(root):
     if story.exists():
         for child in sorted(story.iterdir()):
             if (
-                child.name in ('tasks.json', 'shop_inquiries.json', 'persona-correction.json')
+                child.name in (
+                    'tasks.json', 'shop_inquiries.json', 'persona-correction.json',
+                    'pending-cluster.json', 'micro-beats.json', 'wager-tickets.json', 'phone-runtime.json',
+                )
                 or _STORY_BLOB_RE.fullmatch(child.name)
                 or _STORY_TMP_RE.fullmatch(child.name)
             ):
@@ -177,6 +184,63 @@ def plan_reset(root):
             if child.is_symlink() or child.is_dir():
                 paths.append(child.relative_to(root).as_posix())
     paths.extend(['txt文件/.story-reading', '.round-runtime/interaction', '.scene-chat'])
+    return [{'path': path, 'before': inventory(root, path),
+             'action': '初始化' if path in _TEMPLATE_PATHS or path == 'data.json' else '新档标识' if path == EPOCH else '清理'} for path in paths]
+
+
+def plan_undo_reset(root, last_seg_seq, restore_sources=()):
+    """Incremental O(1) WAL plan for restore_latest_undo: only touches core files + segments with seq > last_seg_seq."""
+    root = project_root(root)
+    paths = list(_TEMPLATE_PATHS) + [
+        'data.json',
+        '.round-runtime/state.json',
+        '.round-runtime/journal.json',
+        '.round-runtime/shop-undo.json',
+        EPOCH,
+    ]
+    for retired in (LEGACY_RETIRED_ROSTER, LEGACY_MEMORY_LAYERS):
+        if safe(root, retired).exists():
+            paths.append(retired)
+    save_dir = safe(root, '存档')
+    if save_dir.is_dir():
+        for child in sorted(save_dir.iterdir()):
+            if _SS_TMP_RE.fullmatch(child.name):
+                paths.append(child.relative_to(root).as_posix())
+    story = safe(root, '.round-runtime/story')
+    if story.exists():
+        for child in sorted(story.iterdir()):
+            if (
+                child.name in (
+                    'tasks.json', 'shop_inquiries.json', 'persona-correction.json',
+                    'pending-cluster.json', 'micro-beats.json', 'wager-tickets.json', 'phone-runtime.json',
+                )
+                or _STORY_BLOB_RE.fullmatch(child.name)
+                or _STORY_TMP_RE.fullmatch(child.name)
+            ):
+                paths.append(child.relative_to(root).as_posix())
+    runtime = safe(root, '.round-runtime')
+    if runtime.exists():
+        for child in sorted(runtime.glob('work-*')):
+            if child.is_symlink() or child.is_dir():
+                paths.append(child.relative_to(root).as_posix())
+    paths.extend(['txt文件/.story-reading', '.scene-chat'])
+    inter_dir = safe(root, '.round-runtime/interaction')
+    if inter_dir.is_dir():
+        pb_rel = '.round-runtime/interaction/playback.json'
+        if (inter_dir / 'playback.json').exists() or pb_rel in restore_sources:
+            paths.append(pb_rel)
+        for child in sorted(inter_dir.iterdir()):
+            cname = child.name
+            if len(cname) == 17 and cname.endswith('.json') and cname[:12].isdigit():
+                if int(cname[:12]) > int(last_seg_seq or 0):
+                    paths.append(f'.round-runtime/interaction/{cname}')
+    elif '.round-runtime/interaction/playback.json' in restore_sources:
+        paths.append('.round-runtime/interaction/playback.json')
+    existing_set = set(paths)
+    for rel in restore_sources:
+        if rel not in existing_set:
+            paths.append(rel)
+            existing_set.add(rel)
     return [{'path': path, 'before': inventory(root, path),
              'action': '初始化' if path in _TEMPLATE_PATHS or path == 'data.json' else '新档标识' if path == EPOCH else '清理'} for path in paths]
 
@@ -336,7 +400,7 @@ def _summarize_save_state(st_obj, data_obj):
     loc = (presence.get('徐志北') or {}).get('location') or (data_obj.get('sceneTitle') if isinstance(data_obj, dict) else '') or '徐家主宅'
     prologue = rt.get('prologue') or (data_obj.get('prologue') if isinstance(data_obj, dict) else None) or {}
     inter = (data_obj.get('interaction') or {}) if isinstance(data_obj, dict) else {}
-    actions = int(inter.get('actions') if inter.get('actions') is not None else (rt.get('action_index') or 0))
+    actions = max(int(rt.get('action_index') or 0), int(inter.get('actions') or 0))
     round_num = int(rt.get('memory_round') or (data_obj.get('round') if isinstance(data_obj, dict) else 0) or 1)
     panels = (st_obj.get('panels') or {}) if isinstance(st_obj, dict) else {}
     host_p = panels.get('系统宿主') or {}
@@ -967,12 +1031,8 @@ def restore_latest_undo(root, *, request_id=None):
     _assert_restore_compatible(restore_sources, label=f'撤回快照({snap_dir.name})')
     last_seg_seq = int(meta.get('last_segment_seq') or 0)
 
-    # 2PC WAL safeguard (identical durability guarantee to restore_save_slot)
-    entries = plan_reset(root)
-    existing_paths = {item['path'] for item in entries}
-    for rel in restore_sources:
-        if rel not in existing_paths:
-            entries.append({'path': rel, 'before': inventory(root, rel)})
+    # Incremental O(1) 2PC WAL safeguard: only snapshots core files + newly added segments (seq > last_seg_seq) & playback.json.
+    entries = plan_undo_reset(root, last_seg_seq, restore_sources)
     ident = datetime.now().strftime('%Y%m%d_%H%M%S_') + uuid.uuid4().hex
     backup = safe(root, BACKUPS + '/' + ident)
     backup.mkdir(parents=True)
@@ -1080,11 +1140,14 @@ def read_record(root):
             '.round-runtime/state.json', '.round-runtime/journal.json', '.round-runtime/shop-undo.json', EPOCH,
             '.round-runtime/story/tasks.json', '.round-runtime/story/shop_inquiries.json',
             '.round-runtime/story/persona-correction.json',
+            '.round-runtime/story/pending-cluster.json', '.round-runtime/story/micro-beats.json',
+            '.round-runtime/story/wager-tickets.json', '.round-runtime/story/phone-runtime.json',
             'txt文件/.story-reading', '.round-runtime/interaction', '.round-runtime/interaction/playback.json', '.scene-chat',
         )
-        allowed = allowed or bool(re.fullmatch(r'\.round-runtime/story/' + _STORY_BLOB_RE.pattern, rel))
-        allowed = allowed or bool(re.fullmatch(r'\.round-runtime/story/' + _STORY_TMP_RE.pattern, rel))
-        allowed = allowed or bool(re.fullmatch(r'存档/' + _SS_TMP_RE.pattern, rel))
+        allowed = allowed or bool(re.fullmatch(r'\.round-runtime/interaction/\d{12}\.json', rel))
+        allowed = allowed or bool(re.fullmatch(r'\.round-runtime/story/(?:' + _STORY_BLOB_RE.pattern + r')', rel))
+        allowed = allowed or bool(re.fullmatch(r'\.round-runtime/story/(?:' + _STORY_TMP_RE.pattern + r')', rel))
+        allowed = allowed or bool(re.fullmatch(r'存档/(?:' + _SS_TMP_RE.pattern + r')', rel))
         allowed = allowed or bool(re.fullmatch(r'\.round-runtime/work-[^/]+', rel))
         if not allowed:
             raise RuntimeError('恢复清单越出允许范围')

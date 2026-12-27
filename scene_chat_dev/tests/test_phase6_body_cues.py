@@ -204,11 +204,17 @@ class Phase6BodyCuesTests(unittest.TestCase):
         )
         self.assertNotIn('body_cue_trigger', ud_cd)
 
-        # interaction_runtime.view exposes body_cue_meta for all 3 heroines
-        v = ir.view(rr.RoundStore(ROOT))
-        self.assertIn('body_cue_meta', v)
-        for h in save_store.HEROINES:
-            self.assertEqual(len(v['body_cue_meta'][h]), 2)
+        # interaction_runtime.view exposes body_cue_meta for all 3 heroines (in isolated workspace)
+        import tempfile, shutil
+        from _workspace_helpers import make_isolated_workspace
+        ws_iso = make_isolated_workspace()
+        try:
+            v = ir.view(rr.RoundStore(ws_iso))
+            self.assertIn('body_cue_meta', v)
+            for h in save_store.HEROINES:
+                self.assertEqual(len(v['body_cue_meta'][h]), 2)
+        finally:
+            shutil.rmtree(ws_iso, ignore_errors=True)
 
 
 if __name__ == '__main__':

@@ -275,7 +275,14 @@ def selection(root, files, proposed, text, command=None, *, allow_handoff_drop=F
     if not bypass_cluster and not cluster_seal:
         try:
             import scene_cluster as scluster
-            cl = scluster.load_cluster(root)
+            ep_path = Path(root) / '.round-runtime/save-epoch.json'
+            cur_ep_sel = None
+            if ep_path.is_file():
+                try:
+                    cur_ep_sel = str(json.loads(ep_path.read_text(encoding='utf-8')).get('epoch') or '') or None
+                except Exception:
+                    cur_ep_sel = None
+            cl = scluster.load_cluster(root, save_epoch=cur_ep_sel)
             c_beat = scluster.latest_beat(cl)
             if c_beat is not None:
                 row = c_beat
@@ -2254,7 +2261,7 @@ def operation(root, files, proposed, text='', explicit=False):
     raise rr.RoundError('未登记的正式行动；请先明确可执行范围')
 
 
-def validate(root, request, files):
+def validate(root, request, files, *, check_memory_consistency=False):
     required = {'schema_version', 'entry_mode', 'request_id', 'base_revision', 'input', 'messages', 'operation', 'handoff', 'audit'}
     modern = request.get('schema_version') in (2, 3)
     charged = request.get('schema_version') == 3
@@ -2345,7 +2352,7 @@ def validate(root, request, files):
     if proposed and request['handoff']:
         raise rr.RoundError('待处理行动不得同时宣称执行')
     if charged:
-        sp.resolution(root, files, request)
+        sp.resolution(root, files, request, check_memory_consistency=check_memory_consistency)
     else:
         quote(root, files, proposed)
     return copy.deepcopy(request)
@@ -2472,6 +2479,21 @@ def settle(store, body, files, sequence, request_id):
                 tot_msgs_pb = len(body.get('messages') or [])
                 rev_pb = max(0, min(tot_msgs_pb, int(cs_pb.get('revealed') or 0)))
                 done_pb = bool(cs_pb.get('completed')) and (rev_pb >= tot_msgs_pb)
+                # Refresh against live pending-cluster.json so silent background seal never rewinds player progress.
+                live_cl_path = store.root / '.round-runtime/story/pending-cluster.json'
+                if live_cl_path.is_file():
+                    try:
+                        live_cl = json.loads(live_cl_path.read_bytes())
+                        live_beats = live_cl.get('beats') if isinstance(live_cl, dict) else None
+                        if isinstance(live_beats, list) and live_beats:
+                            live_last = live_beats[-1] if isinstance(live_beats[-1], dict) else {}
+                            live_last_msgs = live_last.get('messages') if isinstance(live_last.get('messages'), list) else []
+                            pb_offset = max(0, int(cs_pb.get('offset') or 0))
+                            live_rev = pb_offset + max(0, min(len(live_last_msgs), int(live_last.get('revealed') or 0)))
+                            rev_pb = max(rev_pb, min(tot_msgs_pb, live_rev))
+                            done_pb = (bool(cs_pb.get('completed')) or bool(live_last.get('completed'))) and (rev_pb >= tot_msgs_pb)
+                    except (OSError, ValueError, TypeError):
+                        pass
                 pb_obj = {'version': 1, 'segment_id': request_id, 'revealed': rev_pb, 'completed': done_pb}
             else:
                 pb_obj = {'version': 1, 'segment_id': request_id, 'revealed': 0, 'completed': False}
@@ -2487,6 +2509,15 @@ def settle(store, body, files, sequence, request_id):
                 existing_recent = save_store.default_recent()
         updated_recent = save_store.append_recent_segment(existing_recent, accepted, playback_state=pb_obj)
         after[rr.RECENT_PLAYBACK] = rr._json(updated_recent)
+        # Fold staged phone_store mutations & cluster/micro cleanup atomically into the same RoundStore 2PC WAL.
+        staged_phone = stage / save_store.PHONE_STORE_PATH
+        if staged_phone.is_file():
+            after[save_store.PHONE_STORE_PATH] = staged_phone.read_bytes()
+        if modern:
+            if (store.root / '.round-runtime/story/micro-beats.json').exists():
+                after['.round-runtime/story/micro-beats.json'] = None
+            if bool((body.get('audit') or {}).get('cluster_seal')) and (store.root / '.round-runtime/story/pending-cluster.json').exists():
+                after['.round-runtime/story/pending-cluster.json'] = None
         return after
     finally:
         shutil.rmtree(stage)
@@ -3061,13 +3092,28 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
 
 
 def _delivery_scope(state, memory, text):
+    """Hash only hard session-rotation boundaries so KV prefix cache survives normal per-turn ticks and anchor adds."""
     intl = state.get('intimate') or {}
-    room = save_store.room_actors(intl,state['cast'])
-    anchors = [(a['id'],a['text'],a['known_by']) for a in memory.get('anchors',[])]
-    return rr._digest(rr._json([state['location'],room,intl.get('sub_location'),intl.get('privacy'),
-        bool(intl.get('scene_active')),sc.contact_stopped(text),anchors,
-        [(w,(intl.get('withdrawal_tracker') or {}).get(w), (intl.get('tipsy_turns') or {}).get(w),
-          (intl.get('afterglow_window') or {}).get(w)) for w in room]]))
+    room = save_store.room_actors(intl, state['cast'])
+    privacy_tier = 'private' if str(intl.get('privacy') or '') == 'locked_private' else 'non_private'
+    return rr._digest(rr._json([
+        state['location'],
+        room,
+        privacy_tier,
+        bool(intl.get('scene_active')),
+    ]))
+
+
+def _trim_continuity_hook_tail(raw_hook, max_chars=360):
+    """Keep the newest trailing lines of continuity_hook (up to max_chars), preferring clean line boundaries."""
+    text = str(raw_hook or '').strip()
+    if len(text) <= max_chars:
+        return text
+    tail = text[-max_chars:]
+    nl = tail.find('\n')
+    if 0 < nl <= max_chars // 2:
+        tail = tail[nl + 1:].strip()
+    return tail.strip()
 
 
 def packet(story, prepared, key, text, command=None, previous_error='', selected=None, reservation=None, *, lazy_live_txt=False, cluster_seal_meta=None, cluster_director_meta=None):
@@ -3160,7 +3206,8 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
         if last_id and not any(h.get('id') == last_id for h in history) and last_loc == effective['location']:
             shared_here = [a for a in history_audience if a in last_kb]
             unseen_here = [a for a in history_audience if a not in last_kb]
-            if shared_here and unseen_here:
+            is_solo_to_entry = (not last_kb) and bool(unseen_here)
+            if (shared_here and unseen_here) or is_solo_to_entry:
                 tail_bits = []
                 visible_last = [
                     m for m in (last_turn.get('messages') or [])
@@ -3180,12 +3227,20 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
                     else:
                         tail_bits.append(t_clean)
                 if tail_bits:
-                    recent_room_continuity = {
-                        'only_known_by': ['徐志北', *shared_here],
-                        'unseen_by': unseen_here,
-                        'tail': tail_bits,
-                        'rule': f"上一幕紧接此前发生于同地，仅 {'、'.join(shared_here)} 与徐志北亲历；{'、'.join(unseen_here)} 刚入场毫不知情，严禁当众说破或让其凭空知晓。",
-                    }
+                    if is_solo_to_entry:
+                        recent_room_continuity = {
+                            'only_known_by': ['徐志北'],
+                            'unseen_by': unseen_here,
+                            'tail': tail_bits,
+                            'rule': f"上一幕紧接此前发生于同地，仅徐志北独自经历；{'、'.join(unseen_here)} 刚入场毫不知情，严禁凭空察觉或主动提及徐志北刚才独处所为。",
+                        }
+                    else:
+                        recent_room_continuity = {
+                            'only_known_by': ['徐志北', *shared_here],
+                            'unseen_by': unseen_here,
+                            'tail': tail_bits,
+                            'rule': f"上一幕紧接此前发生于同地，仅 {'、'.join(shared_here)} 与徐志北亲历；{'、'.join(unseen_here)} 刚入场毫不知情，严禁当众说破或让其凭空知晓。",
+                        }
     included = {meta[0] for meta, _ in recent if meta[0] is not None}
     omitted_archive = [str(p.relative_to(story.root)) for p in visible_archive_paths if p not in included]
     last_cand_path = candidates[-1][0][0] if candidates else None
@@ -3685,9 +3740,12 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
     injected_memory_fps = [x for x in (opts.get('injected_memory_fps') or ()) if isinstance(x, str) and x] if not include_full_anchor else []
     prev_state_hashes = prev_hashes_opt if (not include_full_anchor and prev_hashes_opt is not None) else None
 
+    raw_accepted_history = [
+        turn for turn in packet_data.get('accepted_history', []) if isinstance(turn, dict)
+    ]
     raw_history_for_analysis = [
         {k: v for k, v in turn.items() if k not in ('decision', 'handoff')}
-        for turn in packet_data.get('accepted_history', []) if isinstance(turn, dict)
+        for turn in raw_accepted_history
     ]
     keep_t_v2 = 3 if bool(eff_intl_v2.get('scene_active')) else 2
     history = sc.sanitize_history_for_context(raw_history_for_analysis, keep_thought_turns=keep_t_v2)
@@ -3700,10 +3758,14 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
     runtime = (packet_data.get('accounting') or {}).get('runtime') or (
         sp.state(story.root, prompt_files) if charged else {'memory_round': 1, 'last_closed': 0, 'phase': 'ready'}
     )
-    projection = memory_context(
-        story.root, memory_text, text_input, runtime,
-        cast=cast, location=effective_state['location'], is_single=(protocol_mode == 'single_prefix_v2'),
-    )
+    # dual_stream_v2 consumes structured JSON memory_view directly; skip unused TXT memory_context() scan.
+    if protocol_mode == 'dual_stream_v2':
+        projection = {'text': '', 'sources': [], 'current': None, 'recalled_old_entries': []}
+    else:
+        projection = memory_context(
+            story.root, memory_text, text_input, runtime,
+            cast=cast, location=effective_state['location'], is_single=(protocol_mode == 'single_prefix_v2'),
+        )
     room_actors_v2 = save_store.room_actors(eff_intl_v2, cast)
     sel_query_txt = str((packet_data.get('selection') or {}).get('text') or '').strip() if isinstance(packet_data.get('selection'), dict) else ''
     mem_query_v2 = (f'{text_input} {sel_query_txt}').strip()
@@ -3786,7 +3848,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         director_roll=context.get('director_roll'),
         protagonist_style=protagonist_style,
         memory_view=mem_view,
-        continuity_hook=(str(opts.get('continuity_hook') or '').strip()[:360] if (include_full_anchor and (is_fresh or last_seen_seq <= 0)) else ''),
+        continuity_hook=(_trim_continuity_hook_tail(opts.get('continuity_hook'), 360) if (include_full_anchor and (is_fresh or last_seen_seq <= 0)) else ''),
         recent_room_continuity=context.get('recent_room_continuity'),
         references=references,
         injected_refs=injected_refs,
@@ -3810,9 +3872,12 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
     if total_bytes > 2 * 1024 * 1024:
         raise rr.RoundError('资料直送超过2MiB，停止生成，不截断正文')
 
+    is_cluster_seal_mat = bool((isinstance(job, dict) and job.get('cluster_seal')) or context.get('cluster_seal'))
+    beat_mult_mat = max(1, int((job or {}).get('cluster_beat_count') or context.get('cluster_beat_count') or 1)) if is_cluster_seal_mat else 1
+
     settlement_spec = None
     if protocol_mode == 'dual_stream_v2':
-        # Stage 2 后台结算使用未裁剪的完整记忆视图（model_scope=False），保障锚点 share/私密维护与编年史归档
+        # Stage 2 后台结算使用未裁剪的完整记忆视图（model_scope=False），保障 pending_facts / 锚点 share / 编年史与卷级归档
         mem_view_stage2 = save_store.retrieve_memory_view(
             layers_bundle,
             query=mem_query_v2,
@@ -3824,10 +3889,10 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             max_chars=3600,
             incremental=False,
         )
-        # Keep Stage 2 pending_facts room-scoped to avoid leaking private room facts when another actor joins,
-        # while preserving active_anchors_index (share/resolve) and chronicle_archive_batch (anti-deadlock).
-        mem_view_stage2['pending_facts'] = list(mem_view.get('pending_facts') or [])
-        mem_view_stage2['pending_known_by'] = list(mem_view.get('pending_known_by') or [])
+        # Preserve latest turn's decision for Stage 2 _build_prev_turn_brief().prev_options (option_stagnation QA).
+        history_for_stage2 = list(history)
+        if history_for_stage2 and raw_accepted_history and isinstance(raw_accepted_history[-1].get('decision'), dict):
+            history_for_stage2[-1] = {**history_for_stage2[-1], 'decision': raw_accepted_history[-1]['decision']}
         settlement_spec = sc.build_settlement_spec(
             story.root, effective_state, projection, text_input, packet_data.get('selection'),
             context.get('command'), (packet_data.get('operation') or {}).get('input_evidence'),
@@ -3837,14 +3902,43 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             intel_catalog=intel_catalog, director_roll=context.get('director_roll'),
             settlement_custom_rules=story_prefs,
             memory_view=mem_view_stage2,
-            history=history,
+            history=history_for_stage2,
             protagonist_style=protagonist_style,
+            cluster_beat_count=beat_mult_mat,
         )
         if isinstance(settlement_spec, dict) and isinstance(settlement_spec.get('user_context'), dict):
             if isinstance(job, dict) and job.get('interrupted_by_player'):
                 settlement_spec['user_context']['interrupted_by_player'] = True
             if isinstance(job, dict) and isinstance(job.get('cluster_batch'), dict):
                 settlement_spec['user_context']['cluster_batch'] = dict(job['cluster_batch'])
+            # Attach lightweight active anchor pool (<=60 items) so worker re-ranks post-Stage-1 against fg_text.
+            ms_raw_s2 = (
+                layers_bundle.get('memory_store')
+                if isinstance(layers_bundle, dict) and isinstance(layers_bundle.get('memory_store'), dict)
+                else layers_bundle
+            )
+            if isinstance(ms_raw_s2, dict) and isinstance(ms_raw_s2.get('anchors'), list):
+                _s2_cast_set = {c for c in (room_actors_v2 or ()) if c in save_store.HEROINES or c == '徐承邺'}
+                pool_s2 = [
+                    a for a in (ms_raw_s2.get('anchors') or ())
+                    if isinstance(a, dict) and a.get('status') == 'active'
+                    and not (
+                        str(a.get('topic_key') or '').startswith('body.')
+                        and (
+                            not body_context_v2
+                            or len(_s2_cast_set) != 1
+                            or not _s2_cast_set.issubset(a.get('known_by') or ())
+                        )
+                    )
+                ]
+                settlement_spec['anchor_pool'] = pool_s2
+                settlement_spec['anchor_select_params'] = {
+                    'cast': list(cast),
+                    'present_actors': list(room_actors_v2),
+                    'query': mem_query_v2,
+                    'body_context': bool(body_context_v2),
+                    'max_count': 24,
+                }
 
     record = {
         'version': 2, 'kind': 'program_prefix_v2', 'protocol_mode': protocol_mode,
@@ -3902,8 +3996,6 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             'settlement_custom_rules_position': story_prefs.get('settlement_custom_rules_position', 'append'),
             'settlement_custom_rules_text': story_prefs.get('settlement_custom_rules_text', ''),
         }
-    is_cluster_seal_mat = bool((isinstance(job, dict) and job.get('cluster_seal')) or context.get('cluster_seal'))
-    beat_mult_mat = max(1, int((job or {}).get('cluster_beat_count') or context.get('cluster_beat_count') or 1)) if is_cluster_seal_mat else 1
     # Build read-only Turn-N preview buffs/wardrobe traits for Voice Director (eliminates 1-turn lag on use_item/equip_wardrobe)
     vd_privacy_mat = str((effective_state.get('intimate') or {}).get('privacy') or 'open_public')
     preview_buffs_vd = copy.deepcopy(bundle_state.get('buffs') or effective_state.get('buffs') or save_store.default_buffs_state())
@@ -4101,6 +4193,8 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 'foreground_messages': cp['foreground_messages'],
                 'generation_ms': cp['generation_ms'],
                 'base_audit': cp['base_audit'],
+                **({'voice_scripts': cp['voice_scripts']} if isinstance(cp.get('voice_scripts'), dict) else {}),
+                **({'cluster_batch': cp['cluster_batch']} if isinstance(cp.get('cluster_batch'), dict) else {}),
             }
     return res_payload
 
@@ -4595,6 +4689,11 @@ def save_stage1_checkpoint(story, key, job, context, checkpoint):
     raw_vs = checkpoint.get('voice_scripts')
     if isinstance(raw_vs, dict) and isinstance(raw_vs.get('scripts'), list) and raw_vs['scripts']:
         record['voice_scripts'] = copy.deepcopy(raw_vs)
+    raw_cb = checkpoint.get('cluster_batch') if isinstance(checkpoint.get('cluster_batch'), dict) else (
+        job.get('cluster_batch') if isinstance(job, dict) and isinstance(job.get('cluster_batch'), dict) else None
+    )
+    if isinstance(raw_cb, dict) and raw_cb:
+        record['cluster_batch'] = copy.deepcopy(raw_cb)
     rr._atomic(stage1_checkpoint_path(story, key), rr._json(record))
     return True
 

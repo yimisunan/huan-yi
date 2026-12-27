@@ -818,7 +818,7 @@ def evaluate_wardrobe_wear_gate(
     }
 
 
-def equip_wardrobe_item(state, heroine, item_id, *, record_just_equipped=True, current_round=0):
+def equip_wardrobe_item(state, heroine, item_id, *, record_just_equipped=True, current_round=0, protagonist_knows=False):
     """Equip an owned wardrobe item on heroine, resolving multi-slot occupies and returning replaced items."""
     if heroine not in save_store.HEROINES:
         raise ValueError(f'未知女主：{heroine}')
@@ -871,6 +871,16 @@ def equip_wardrobe_item(state, heroine, item_id, *, record_just_equipped=True, c
     followup = item.get('followup') or {}
     if followup.get('arrangement'):
         followup['arrangement']['interrupted'] = True
+    if protagonist_knows:
+        fu_pk = item.setdefault('followup', {})
+        rev_pk = fu_pk.setdefault('reveal', {
+            'protagonist_knows_worn': False, 'source_revealed': False,
+            'touch_occurred': False, 'declined_discuss': False, 'day': 0, 'round': int(current_round or 0),
+        })
+        rev_pk['protagonist_knows_worn'] = True
+        rev_pk['source_revealed'] = True
+        if current_round:
+            rev_pk['round'] = int(current_round)
     item['worn_count'] = int(item.get('worn_count') or 0) + 1
     if current_round:
         item['last_worn_round'] = int(current_round)
@@ -1956,15 +1966,17 @@ def settle_wardrobe_followups(
     interrupted=False,
     gifts=None,
     op=None,
+    defer_anchor_ops=False,
 ):
     """Settle grounded per-instance wardrobe follow-ups (preference, arrangement, reveal, temp_hold, overlay).
 
     - Uses existing `record_memory_turn` with `topic_key` & `known_by` (never pollutes RELATION_TOPICS).
     - Never creates shared memory from purchase alone, `preferred_by`, player guess, or passive Lv.
     - Immediately invalidates revoked/interrupted cues and clears ephemeral overlays on departure/interruption.
+    - When `defer_anchor_ops=True`, returns `(anchor_ops_batch, backfill_fn)` so caller merges into a single `record_memory_turn()`.
     """
     if not isinstance(state, dict):
-        return mem_store
+        return ([], lambda _ms: None) if defer_anchor_ops else mem_store
     present = [h for h in (present_actors or ()) if h in save_store.HEROINES]
     clk = clock if isinstance(clock, dict) else ((state.get('lifecycle') or {}).get('clock') or {})
     day_num = max(1, int(clk.get('day') or 1))
@@ -2004,7 +2016,7 @@ def settle_wardrobe_followups(
                 wi.pop('followup', None)
 
     if not present or not msgs:
-        return mem_store
+        return ([], lambda _ms: None) if defer_anchor_ops else mem_store
 
     # Mark protagonist_knows_worn when protagonist witnessed wear during this turn's gift / equip_wardrobe
     op_dict = op if isinstance(op, dict) else {}
@@ -2261,7 +2273,7 @@ def settle_wardrobe_followups(
 
         contact = any(_WF_TOUCH_CONTACT_RE.search(line) and re.search(r'碰到|触到|触及|轻抚|贴住|摩挲|按在|停在|划过|摸到|握住', line)
                       and not re.search(r'(?:没有|没|未|不曾|差点|险些|想|试图|打算|准备|还没).{0,6}(?:碰|触|抚|贴|按|停|划|摸|握)', line)
-                      for line in combined_actions.split(' '))
+                      for line in re.split(r'[。！？；\n\s]+', combined_actions) if line)
         if wid in eq_ids and contact and not scene_interrupted:
             rev = fu.setdefault('reveal', {
                 'protagonist_knows_worn': False, 'source_revealed': False,
@@ -2298,23 +2310,12 @@ def settle_wardrobe_followups(
         if not fu:
             target_item.pop('followup', None)
 
-    # Record structured anchors into memory_store (reusing existing record_memory_turn & known_by!)
-    if anchor_ops_batch and isinstance(mem_store, dict):
-        mem_store = save_store.record_memory_turn(
-            mem_store,
-            fact='',
-            anchor_ops=anchor_ops_batch,
-            day=day_num,
-            time_str=time_str,
-            location=location,
-            sub_location=str(((state.get('intimate') or {}).get('sub_location')) or ''),
-            known_by=known_by_batch,
-            entities=known_by_batch,
-        )
-        # Backfill newly assigned anchor IDs onto items for exact resolve/supersede later
+    def _backfill_wardrobe_anchors(ms_target):
+        if not isinstance(ms_target, dict):
+            return
         anchors_by_tkey = {
             str(a.get('topic_key') or ''): str(a.get('id') or '')
-            for a in (mem_store.get('anchors') or ())
+            for a in (ms_target.get('anchors') or ())
             if isinstance(a, dict) and a.get('topic_key') and a.get('id')
         }
         for h in present:
@@ -2332,6 +2333,25 @@ def settle_wardrobe_followups(
                     aid = anchors_by_tkey.get(f'wardrobe.{h}.{wid}.arr')
                     if aid:
                         fu['arrangement']['anchor_id'] = aid
+
+    if defer_anchor_ops:
+        return (anchor_ops_batch, _backfill_wardrobe_anchors)
+
+    # Record structured anchors into memory_store (reusing existing record_memory_turn & known_by!)
+    if anchor_ops_batch and isinstance(mem_store, dict):
+        mem_store = save_store.record_memory_turn(
+            mem_store,
+            fact='',
+            anchor_ops=anchor_ops_batch,
+            day=day_num,
+            time_str=time_str,
+            location=location,
+            sub_location=str(((state.get('intimate') or {}).get('sub_location')) or ''),
+            known_by=known_by_batch,
+            entities=known_by_batch,
+            max_anchor_ops=max(3, len(anchor_ops_batch)),
+        )
+        _backfill_wardrobe_anchors(mem_store)
     return mem_store
 
 
@@ -4115,11 +4135,13 @@ _ACCEPT_BLOCK_RE = re.compile(
 )
 
 
-def record_body_feedback(state, memory, messages, facts, cast, day, turn):
+def record_body_feedback(state, memory, messages, facts, cast, day, turn, *, defer_anchor_ops=False):
     """Use public words by the participant. Keep at most two short references per zone."""
     intl = state['intimate']
     book = intl['body_feedback']
     stopped = {r['heroine'] for r in facts if r['kind']=='stop'}
+    deferred_ops = []
+    deferred_accepts = []
     for i, m in enumerate(messages):
         h = m.get('speaker')
         if m.get('kind') != 'dialogue' or h not in cast or h not in book:
@@ -4148,23 +4170,56 @@ def record_body_feedback(state, memory, messages, facts, cast, day, turn):
             accept = not revoked and bool(_ACCEPT_METHOD.search(text)) and not _ACCEPT_BLOCK_RE.search(text)
             if not (accept or revoked):
                 continue
+            tkey_bf = f'body.{h}.{z}'
             aid = slot.pop('anchor_id','')
             if revoked:
                 slot['withdrawn'] = True
-                ops = [dict(op='resolve', id=aid, note='本人改意')] if aid else []
+                if defer_anchor_ops:
+                    prior_replaces = []
+                    kept_ops = []
+                    for dop in deferred_ops:
+                        if isinstance(dop, dict) and dop.get('topic_key') == tkey_bf and dop.get('op') in ('add', 'supersede'):
+                            for rid in (dop.get('replaces') or ()):
+                                if rid and rid not in prior_replaces:
+                                    prior_replaces.append(rid)
+                            continue
+                        kept_ops.append(dop)
+                    deferred_ops[:] = kept_ops
+                    deferred_accepts[:] = [x for x in deferred_accepts if x[1] != tkey_bf]
+                    res_id = aid or (prior_replaces[0] if prior_replaces else '')
+                    ops = [dict(op='resolve', id=res_id, note='本人改意')] if res_id else []
+                else:
+                    ops = [dict(op='resolve', id=aid, note='本人改意')] if aid else []
             else:
                 slot.pop('withdrawn',None)
                 ops = [dict(op='supersede' if aid else 'add', replaces=[aid] if aid else [], kind='secret',
-                    topic_key=f'body.{h}.{z}', text=f'{h}曾说「{text}」', known_by=[_HOST,h], importance=3)]
+                    topic_key=tkey_bf, text=f'{h}曾说「{text}」', known_by=[_HOST,h], importance=3,
+                    trusted_known_by=True)]
             if ops:
-                memory = save_store.record_memory_turn(memory,anchor_ops=ops,day=day,known_by=[_HOST,h])
-                if accept:
-                    a = next((a for a in memory['anchors'] if a['topic_key']==ops[0]['topic_key']),None)
-                    if a:
-                        slot['anchor_id'] = a['id']
-                        slot['preference'] = text
+                if defer_anchor_ops:
+                    deferred_ops.extend(ops)
+                    if accept:
+                        deferred_accepts.append((slot, ops[0]['topic_key'], text))
+                else:
+                    memory = save_store.record_memory_turn(memory,anchor_ops=ops,day=day,known_by=[_HOST,h])
+                    if accept:
+                        a = next((a for a in memory['anchors'] if a['topic_key']==ops[0]['topic_key']),None)
+                        if a:
+                            slot['anchor_id'] = a['id']
+                            slot['preference'] = text
             if revoked:
                 slot.pop('preference',None)
+    if defer_anchor_ops:
+        def _backfill_body(ms_target):
+            if isinstance(ms_target, dict):
+                anchors = ms_target.get('anchors') or ()
+                for slot_b, tkey_b, txt_b in deferred_accepts:
+                    a = next((x for x in anchors if isinstance(x, dict) and x.get('topic_key') == tkey_b), None)
+                    if a and a.get('id'):
+                        slot_b['anchor_id'] = a['id']
+                        slot_b['preference'] = txt_b
+                save_store.sync_body_preferences(intl, ms_target)
+        return (deferred_ops, _backfill_body)
     save_store.sync_body_preferences(intl, memory)
     return memory
 
@@ -11727,12 +11782,13 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         cleaned_pa = [a for a in ss['present_actors'] if isinstance(a, str) and (not valid_pool or a in valid_pool)]
         intl['present_actors'] = list(dict.fromkeys(cleaned_pa))
         intl['room_confirmed'] = True
+    prev_privacy_before_ss = str(intl.get('privacy') or 'open_public')
     eff_room_priv = set(intl.get('present_actors') or ()) | set(current_room or ())
     if interruption=='entry' or (interruption=='leave' and not ss.get('privacy')):
         intl['privacy'] = 'open_public'
     elif ss.get('privacy') in save_store.PRIVACY_LEVELS:
         intl['privacy'] = ss['privacy']
-    # privacy 防漂移校验：徐承邺在场严禁反锁私密；公共厅区多非共谋女主且无反锁描写降为半开放
+    # privacy 防漂移校验：徐承邺在场严禁反锁私密；公共厅区（含1v1新切入）无反锁描写降为半开放
     if intl.get('privacy') == 'locked_private':
         if '徐承邺' in eff_room_priv:
             sub_now_p = str(intl.get('sub_location') or '')
@@ -11749,16 +11805,51 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     for a in room_h_priv for b in room_h_priv if a != b
                 )
             )
-            if (len(room_h_priv) >= 2 and _PUBLIC_HALL_SUB_RE.search(sub_now_p)
-                    and not all_complicit_p and not _DOOR_LOCKED_PROSE_RE.search(str(prose_text or '') + ' ' + str(player_input or ''))):
+            has_lock_cue = bool(_DOOR_LOCKED_PROSE_RE.search(str(prose_text or '') + ' ' + str(player_input or '')))
+            if len(room_h_priv) >= 2 and _PUBLIC_HALL_SUB_RE.search(sub_now_p) and not all_complicit_p and not has_lock_cue:
                 intl['privacy'] = 'semi_open'
                 _append_calc_note(calc_notes_out, 'stealth', '', '公共区域多人且未反锁，空间隐私自动校正为虚掩半开放', 'info')
+            elif (
+                len(room_h_priv) == 1
+                and prev_privacy_before_ss != 'locked_private'
+                and ss.get('privacy') == 'locked_private'
+                and _PUBLIC_HALL_SUB_RE.search(sub_now_p)
+                and str(prose_text or '').strip()
+                and not has_lock_cue
+            ):
+                intl['privacy'] = 'semi_open'
+                _append_calc_note(calc_notes_out, 'stealth', '', '公共区域未交代反锁或闭门，空间隐私自动校正为虚掩半开放', 'info')
+    enforce_present_phys = (active_cast is not None) or (building_cast is not None)
+    present_phys_heroines = {a for a in eff_room_priv if a in save_store.HEROINES}
+    prose_phys_blob = str(prose_text or '')
+
+    def _actor_present_for_phys_mutation(hname_chk):
+        if not enforce_present_phys:
+            return True
+        return hname_chk in present_phys_heroines
+
+    _PROSE_HEROINE_ALIASES = {
+        '沈知韫': ('沈知韫', '知韫', '沈董', '董事长', '母亲', '妈'),
+        '苏婉青': ('苏婉青', '婉青', '嫂子', '嫂嫂', '少奶奶', '苏女士'),
+        '徐念薇': ('徐念薇', '念薇', '二姐', '姐姐', '二小姐', '徐小姐'),
+    }
+
+    def _actor_mentioned_in_prose(hname_chk):
+        if not prose_phys_blob.strip():
+            return True
+        aliases = _PROSE_HEROINE_ALIASES.get(hname_chk, (hname_chk, hname_chk[1:]))
+        if any(tok and tok in prose_phys_blob for tok in aliases):
+            return True
+        return len(present_phys_heroines) == 1 and hname_chk in present_phys_heroines and ('她' in prose_phys_blob)
+
     neat_restored_heroines = set()
     washed_heroines = set()
     explicit_non_neat_heroines = set()
     if isinstance(ss.get('attire_updates'), dict):
         for hname, patch in ss['attire_updates'].items():
             if hname not in save_store.HEROINES or not isinstance(patch, dict):
+                continue
+            if not _actor_present_for_phys_mutation(hname) or not _actor_mentioned_in_prose(hname):
                 continue
             att = intl.setdefault('attire', {}).setdefault(hname, {'outfit': 'default', 'state': 'neat', 'gifted_items': []})
             if isinstance(patch.get('outfit'), str) and patch['outfit'].strip():
@@ -11772,6 +11863,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     if isinstance(ss.get('trace_clears'), dict):
         for hname, kinds in ss['trace_clears'].items():
             if hname not in save_store.HEROINES or not isinstance(kinds, list):
+                continue
+            if not _actor_present_for_phys_mutation(hname):
                 continue
             clear_set = set()
             for k in kinds:
@@ -11855,6 +11948,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     if isinstance(ss.get('trace_adds'), dict):
         for hname, items in ss['trace_adds'].items():
             if hname not in save_store.HEROINES or not isinstance(items, list):
+                continue
+            if not _actor_present_for_phys_mutation(hname) or not _actor_mentioned_in_prose(hname):
                 continue
             h_tr_prof = HEROINE_PHYS_PROFILE.get(hname) or {}
             extra_tr_turns = int(h_tr_prof.get('red_mark_extra_turns') or 0)

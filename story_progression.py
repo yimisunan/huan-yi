@@ -19,7 +19,7 @@ PURE_ITEM = re.compile(r'\s*使用恢复道具\s*[：:]?\s*(ITEM-\d+)(?:\s*[×xX
 SHOP_ANCHOR = '【商城与回响状态】'
 SHOP_CATALOG_DEFAULT = 'txt文件/系统商城目录.json'
 SHOP_RECENT_LIMIT = 8
-SHOP_ECHO_LIMIT = 4
+SHOP_ECHO_LIMIT = 8
 SHOP_TIER_RANGES = {'low': (1, 20), 'mid': (21, 48), 'high': (49, 999999)}
 SHOP_DYNAMIC_LIMIT = 30
 SHOP_GRADES = ('T1', 'T2', 'T3', 'T4')
@@ -2661,6 +2661,23 @@ _ECHO_WILL_SECRET_RE = re.compile(
     r'|遗嘱[^\n。！？]{0,12}(?:指定|写着|留给|归|给了|继承|家产|份额)'
     r'|(?:志北|亲生子|继承权)[^\n。！？]{0,10}遗嘱'
 )
+_ECHO_LOCKED_SECRET_PATTERNS = {
+    'INTEL-001': re.compile(r'深圳走账|离岸走账|暗账把柄|挪用公款|子公司暗账|虚构咨询费|INTEL-001'),
+    'INTEL-002': re.compile(r'承邺的?眼线|暗中向徐?承邺.{0,6}(?:汇报|递风声|通气|通风报信)|受徐?承邺指使探风声|INTEL-002'),
+    'INTEL-003': re.compile(r'并购漏洞|对赌协议漏洞|城东地皮.{0,8}(?:漏洞|违规|底牌)|INTEL-003'),
+    'SECRET-XNW-PAINTING': re.compile(r'蒙布旧画|蒙布的?画|白布(?:下|后)的?(?:画|肖像)|藏画的?秘密|偷画(?:志北|他)|SECRET-XNW-PAINTING'),
+}
+
+
+def _echo_leaks_locked_secret(text, unlocked_set):
+    if not text:
+        return False
+    if save_store.PHYS_RESULT.search(text):
+        return True
+    for ukey, pat in _ECHO_LOCKED_SECRET_PATTERNS.items():
+        if ukey not in unlocked_set and pat.search(text):
+            return True
+    return False
 
 
 def _sanitize_director_echo(raw, catalog, dstate, is_action, *, secrets_unlocked=()):
@@ -2671,7 +2688,8 @@ def _sanitize_director_echo(raw, catalog, dstate, is_action, *, secrets_unlocked
     channels_map = (catalog or {}).get('channels') or DIRECTOR_DEFAULT_CHANNELS
     clocks_cfg = (catalog or {}).get('offstage_clocks') or {}
     active_ids = {t['id'] for t in (dstate or {}).get('active_threads', []) if isinstance(t, dict) and t.get('id')}
-    k01_open = 'K01' in set(secrets_unlocked or ())
+    unlocked_set = {str(x).strip() for x in (secrets_unlocked or ()) if str(x).strip()}
+    k01_open = 'K01' in unlocked_set
 
     nt = raw.get('new_thread')
     if isinstance(nt, dict):
@@ -2687,7 +2705,7 @@ def _sanitize_director_echo(raw, catalog, dstate, is_action, *, secrets_unlocked
                     if ws in DIRECTOR_VALID_PEOPLE and ws not in who:
                         who.append(ws)
             k01_leak = (not k01_open) and bool(_ECHO_WILL_SECRET_RE.search(topic)) and (not who or any(w != '沈知韫' for w in who))
-            if not k01_leak:
+            if not k01_leak and not _echo_leaks_locked_secret(topic, unlocked_set):
                 tension = 'hard' if nt.get('tension') == 'hard' else 'soft'
                 out['new_thread'] = {'who': who, 'topic': topic, 'tension': tension}
 
@@ -2730,6 +2748,8 @@ def _sanitize_director_echo(raw, catalog, dstate, is_action, *, secrets_unlocked
                     txt = _clean_single_line(val)[:limit]
                     if len(txt) >= 3 and txt.lower() not in invalid_tokens:
                         if (not k01_open) and wname != '沈知韫' and _ECHO_WILL_SECRET_RE.search(txt):
+                            continue
+                        if _echo_leaks_locked_secret(txt, unlocked_set):
                             continue
                         entry[field] = txt
             if entry:
@@ -2892,7 +2912,7 @@ def advance_npc_mind(
                 ittl -= 1
             if ittl > 0:
                 next_imps.append({'text': str(item['text'])[:48], 'ttl': ittl})
-        slot['impressions'] = next_imps[-2:]
+        slot['impressions'] = next_imps[-4:]
         # 3. Apply Stage 2 mind_updates (zero-cost piggyback on director_echo)
         patch = updates.get(name)
         preocc_updated = False
@@ -2916,7 +2936,7 @@ def advance_npc_mind(
                         break
                 if not replaced:
                     slot['impressions'].append({'text': new_imp, 'ttl': 6})
-                slot['impressions'] = slot['impressions'][-2:]
+                slot['impressions'] = slot['impressions'][-4:]
         # 3.5 Clock-driven offstage preoccupation aging (prevents stale "8:00 AM" / "tomorrow morning" locks)
         if (not preocc_updated) and (name not in cast_set):
             cur_preocc = str(slot.get('preoccupation') or '').strip()
@@ -4596,7 +4616,7 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
 
 def advance_director_dict(root, dstate_in, *, location, director_roll, effective_progress, had_events, memory_fact,
                           director_echo=None, active_cast=(), new_clock=None, day_crossed=False, pacing_mode='standard',
-                          beat_steps=1, extra_director_rolls=None):
+                          beat_steps=1, extra_director_rolls=None, save_state=None):
     """Pure-JSON Living Director state advancement (shared by JSON-SSOT commit & TXT wrapper)."""
     cfg = director_config(root)
     rolls_list = []
@@ -4745,7 +4765,7 @@ def advance_director_dict(root, dstate_in, *, location, director_roll, effective
                 max_seg = max(2, int(meta.get('max_segments', 4)))
                 if meta.get('owner') in cast_set or cst['cd'] > 0 or cst['p'] >= max_seg:
                     continue
-                if cid == 'CLK_XCY' and save_store.effective_npc_location(state, '徐承邺') != '外地':
+                if cid == 'CLK_XCY' and isinstance(save_state, dict) and save_store.effective_npc_location(save_state, '徐承邺') != '外地':
                     continue
                 eligible.append((cst['p'], idx_pos, cid, max_seg))
             if eligible:
@@ -4834,7 +4854,7 @@ def advance_director_dict(root, dstate_in, *, location, director_roll, effective
 
 def advance_director_state(root, memory_text, *, location, director_roll, effective_progress, had_events, memory_fact,
                            director_echo=None, active_cast=(), new_clock=None, day_crossed=False, pacing_mode='standard',
-                           director_state=None, beat_steps=1, extra_director_rolls=None):
+                           director_state=None, beat_steps=1, extra_director_rolls=None, save_state=None):
     """Atomically advance 【世界导演状态】 (JSON-SSOT first; returns updated rendered memory_text for TXT callers)."""
     base_dstate = director_state if isinstance(director_state, dict) else parse_director_block(memory_text)
     updated = advance_director_dict(
@@ -4842,7 +4862,7 @@ def advance_director_state(root, memory_text, *, location, director_roll, effect
         effective_progress=effective_progress, had_events=had_events, memory_fact=memory_fact,
         director_echo=director_echo, active_cast=active_cast, new_clock=new_clock,
         day_crossed=day_crossed, pacing_mode=pacing_mode, beat_steps=beat_steps,
-        extra_director_rolls=extra_director_rolls,
+        extra_director_rolls=extra_director_rolls, save_state=save_state,
     )
     if isinstance(director_state, dict):
         director_state.clear()
@@ -5958,7 +5978,10 @@ def _protect_thoughts(messages, surfaces):
             continue
         for part in re.split('[，,。！？!?；;\n]',m['text']):
             token = flat(part)
-            if len(token)>=4 and not any(token in v for v in visible) and any(token in x for x in checks):
+            cands = [token] if len(token) >= 4 else []
+            if token.startswith('我') and len(token) >= 6:
+                cands.append(token[1:])
+            if any(not any(c in v for v in visible) and any(c in x for x in checks) for c in cands):
                 raise rr.RoundError('私人心声仅供玩家查看，请改用已说出口或实际可见的事实')
 
 
@@ -7227,7 +7250,48 @@ def _admit_tags(engine, tags, target, quote, facts, category, intimate, grade_ou
     return list(dict.fromkeys(allowed))
 
 
-def resolution(root,files,body):
+_TIME_SKIP_CUE_RE = re.compile(
+    r'半天|几小时|数小时|几个小时|一下午|一上午|一整个|大半天|转眼|不知不觉|傍晚|入夜|天黑|深夜|凌晨|次日|第二天|隔天|忙到|等到|熬到|睡了|小憩|闭目|午后|黄昏|夜深|许久|良久|过了很久|一路|奔波|会议|整天|清晨|天亮'
+)
+_GIFT_CLAIM_ACCEPT_RE = re.compile(r'收下|接受|接过|穿上|换上|戴上|收入|留作|欣然')
+_GIFT_CLAIM_NEG_RE = re.compile(r'拒|退回|推回|未收|没收|没接|谢绝|放回|拒收|退还|暂留|婉拒')
+_CORE_EVENT_CONFLICT_SPECS = (
+    ({'SHAME_06', 'SHAME_07'}, re.compile(r'内射|射进|灌进深处|中出'), re.compile(r'未|没|拒|停|止步|打断|没能|未能')),
+    ({'SHAME_04', 'SHAME_05'}, re.compile(r'性交|交合|贯穿|占有|彻底沦陷|强破'), re.compile(r'未|没|拒|停|止步|打断|没能|未能')),
+    ({'DEPRAVITY_04', 'DEPRAVITY_05', 'DEPRAVITY_06'}, re.compile(r'破锁|突破.{0,4}防线|主动越界失守|彻底失守'), re.compile(r'未|没|拒|停|止步|打断|没能|未能')),
+    ({'DS_17'}, re.compile(r'高潮|绝顶|泄身|潮吹'), re.compile(r'未|没|悬停|差一点|临门|压住|没泄|未泄|打断')),
+)
+
+
+def _memory_text_contradicts_rejection(text, rejected_outcomes, engine):
+    """Return list of human-readable conflict reasons if `text` asserts a rejected core event or gift succeeded."""
+    txt = str(text or '').strip()
+    if not txt or not isinstance(rejected_outcomes, dict):
+        return []
+    reasons = []
+    for g in (rejected_outcomes.get('gifts') or ()):
+        rec = str(g.get('recipient') or '')
+        iname = str(g.get('item_name') or '')
+        if not rec:
+            continue
+        mentions_gift = (iname and iname in txt) or bool(re.search(r'礼物|礼盒|赠予|送给|赠送', txt))
+        if mentions_gift and (rec in txt or rec[1:] in txt) and _GIFT_CLAIM_ACCEPT_RE.search(txt) and not _GIFT_CLAIM_NEG_RE.search(txt):
+            reasons.append(f'赠予{rec}的「{iname or "物品"}」已被后端判定未收下/拒收，记忆不得写成已收下或穿戴')
+    for ev_r in (rejected_outcomes.get('core_events') or ()):
+        tgt = str(ev_r.get('target') or '')
+        dropped_codes = set(ev_r.get('dropped_codes') or ())
+        if not tgt or not dropped_codes:
+            continue
+        if tgt not in txt and (len(tgt) < 2 or tgt[1:] not in txt):
+            continue
+        for code_set, claim_re, neg_re in _CORE_EVENT_CONFLICT_SPECS:
+            if (dropped_codes & code_set) and claim_re.search(txt) and not neg_re.search(txt):
+                reasons.append(f'{tgt}的越档/核心事件({"、".join(ev_r.get("dropped_tags") or ())})已被后端驳回，记忆不得将其写成既成事实')
+                break
+    return reasons
+
+
+def resolution(root,files,body,*,check_memory_consistency=False):
     value=body['resolution']
     required={'category','basis','clock','events','memory','conditions','sleep','task','items'}
     rr._keys(value,required | {'intel_used','director_echo','scene_state'},'resolution',required)
@@ -7262,7 +7326,9 @@ def resolution(root,files,body):
     rr._audit_line(value['clock']['basis'],'clock.basis',reason=True)
     if start is None and clock['day']!=1 and cost['kind']!='rest':
         raise rr.RoundError('首次时钟从游戏第1天初始化，不能借初始化关闭空回合')
-    if start is not None and (end<start or end-start>7*1440):
+    if start is not None and end<start:
+        raise rr.RoundError('游戏时间须连续向前，不得倒流')
+    if start is not None and end-start>7*1440:
         raise rr.RoundError('游戏时间须连续向前，单次不得跳过七天')
     texts='\n'.join(m['text'] for m in body['messages'])
     visible_texts='\n'.join(m['text'] for m in _visible_prose_messages(body['messages']))
@@ -7333,15 +7399,27 @@ def resolution(root,files,body):
             raise rr.RoundError('休息不能附带其他操作')
     if kind=='begin' and sleep['kind']!='none':
         raise rr.RoundError('启动段不得凭空结算睡眠')
+    cluster_beat_count = max(1, int(cost.get('cluster_beat_count') or 1)) if cost.get('cluster_seal') else 1
+    if start is not None and rest is None and sleep['kind'] not in ('overnight', 'collapse'):
+        delta_min_chk = end - start
+        soft_jump_cap = min(720, 240 * min(3, cluster_beat_count))
+        if delta_min_chk > 720:
+            raise rr.RoundError('非跨夜/长休单幕时间推进不得超过12小时（跨夜请走整夜休息）')
+        if delta_min_chk > soft_jump_cap:
+            cue_haystack = f"{visible_texts}\n{body.get('input') or ''}\n{value['clock'].get('basis') or ''}"
+            if not _TIME_SKIP_CUE_RE.search(cue_haystack):
+                raise rr.RoundError('非跨夜单幕推进超过4小时且正文缺少明确时间过渡依据，请回调至合理耗时')
     limits=memory_policy(root)
+    fact_limit = min(400, max(int(limits['fact_chars']), 160 + 60 * (cluster_beat_count - 1))) if cluster_beat_count >= 2 else int(limits['fact_chars'])
+    anchor_ops_limit = min(6, 3 + cluster_beat_count // 2) if cluster_beat_count >= 2 else 3
     mem_raw_obj=value['memory']
-    rr._keys(mem_raw_obj,{'fact','anchor_ops','chronicle_digest','tags','transfers','compact'},'memory',{'fact'})
-    clean_fact=memory_text(mem_raw_obj['fact'],'memory.fact',limits['fact_chars'],empty=True)
+    rr._keys(mem_raw_obj,{'fact','anchor_ops','chronicle_digest','era_digest','tags','transfers','compact'},'memory',{'fact'})
+    clean_fact=memory_text(mem_raw_obj['fact'],'memory.fact',fact_limit,empty=True)
     raw_anchor_ops=mem_raw_obj.get('anchor_ops')
     parsed_anchor_ops=[]
     if raw_anchor_ops not in (None,''):
-        if not isinstance(raw_anchor_ops,list) or len(raw_anchor_ops)>3:
-            raise rr.RoundError('memory.anchor_ops须为最多3条的数组')
+        if not isinstance(raw_anchor_ops,list) or len(raw_anchor_ops)>anchor_ops_limit:
+            raise rr.RoundError(f'memory.anchor_ops须为最多{anchor_ops_limit}条的数组')
         for idx_op, aop in enumerate(raw_anchor_ops):
             if not isinstance(aop,dict):
                 raise rr.RoundError(f'memory.anchor_ops[{idx_op}]须为对象')
@@ -7425,12 +7503,35 @@ def resolution(root,files,body):
                     clean_views[vk]=memory_text(vv,f'memory.chronicle_digest.views.{vk}',140,empty=False)
         if pub_txt or clean_views:
             parsed_chronicle_digest={'public':pub_txt,'views':clean_views}
+    raw_ed=mem_raw_obj.get('era_digest')
+    parsed_era_digest=None
+    if raw_ed not in (None,''):
+        if not isinstance(raw_ed,dict):
+            raise rr.RoundError('memory.era_digest须为对象或空字符串')
+        rr._keys(raw_ed,{'public','views'},'memory.era_digest')
+        ep_txt=memory_text(raw_ed.get('public','') or '','memory.era_digest.public',320,empty=True)
+        eviews_raw=raw_ed.get('views')
+        eclean_views={}
+        if eviews_raw not in (None,''):
+            if not isinstance(eviews_raw,dict):
+                raise rr.RoundError('memory.era_digest.views须为对象')
+            for vk,vv in eviews_raw.items():
+                if vk in save_store._VALID_MEMORY_ACTORS and isinstance(vv,str) and vv.strip():
+                    eclean_views[vk]=memory_text(vv,f'memory.era_digest.views.{vk}',180,empty=False)
+        if ep_txt or eclean_views:
+            parsed_era_digest={'public':ep_txt,'views':eclean_views}
     parsed_mem_tags=[str(t).strip()[:16] for t in (mem_raw_obj.get('tags') or []) if isinstance(t,str) and t.strip()][:6] if isinstance(mem_raw_obj.get('tags'),list) else []
     _protect_thoughts(body['messages'],[clean_fact,parsed_mem_tags,(parsed_chronicle_digest or {}).get('public'),
-                        ((parsed_chronicle_digest or {}).get('views') or {}).get('徐志北'),
-                        *[op for op in parsed_anchor_ops if '徐志北' in op.get('known_by',[]) or not op.get('known_by')],
+                        *(((parsed_chronicle_digest or {}).get('views') or {}).values()),
+                        (parsed_era_digest or {}).get('public'),
+                        *(((parsed_era_digest or {}).get('views') or {}).values()),
+                        *parsed_anchor_ops,
                         body.get('decision'),body.get('handoff')])
-    parsed_memory_payload={'fact':clean_fact,'anchor_ops':parsed_anchor_ops,'chronicle_digest':parsed_chronicle_digest,'tags':parsed_mem_tags}
+    parsed_memory_payload={
+        'fact':clean_fact,'anchor_ops':parsed_anchor_ops,'chronicle_digest':parsed_chronicle_digest,
+        'era_digest':parsed_era_digest,'tags':parsed_mem_tags,
+        'fact_limit':fact_limit,'anchor_ops_limit':anchor_ops_limit,
+    }
     engine=rr._engine(Path(root),Path(root))
     memory_raw=files[rr.FILES[0]].decode('utf-8')
     bundle_st, _, _ = save_store.load_bundle(Path(root), files)
@@ -7494,7 +7595,10 @@ def resolution(root,files,body):
     )
     insomnia_targets=set()
     climax_held_targets=set()
-    scene_state = rr._validate_scene_state(value.get('scene_state'), active_cast, building_cast=active_cast) if kind == 'action' else None
+    scene_state = rr._validate_scene_state(
+        value.get('scene_state'), active_cast, building_cast=active_cast,
+        prose_text=visible_texts, player_input=str(body.get('input') or ''),
+    ) if kind == 'action' else None
     present = _room_cast(active_cast,scene_state,intl_now,op_res_move)
     facts = engine.action_facts(body['messages'],present,player_input=body.get('input')) if kind=='action' else []
     interruption = ''
@@ -7590,9 +7694,18 @@ def resolution(root,files,body):
             present=present,
             candidates=same_rec_cands if repeated else None,
         ))
+    rejected_keepsakes = []
     if scene_state:
         if scene_state.get('keepsake_adds'):
-            scene_state['keepsake_adds'] = _verified_keepsakes(scene_state['keepsake_adds'], body['messages'], present, player_location=place)
+            raw_ks_before = list(scene_state['keepsake_adds'])
+            kept_ks = _verified_keepsakes(raw_ks_before, body['messages'], present, player_location=place)
+            kept_keys = {(k.get('owner'), k.get('name')) for k in kept_ks if isinstance(k, dict)}
+            rejected_keepsakes = [
+                {'owner': str(k.get('owner') or ''), 'name': str(k.get('name') or '')}
+                for k in raw_ks_before
+                if isinstance(k, dict) and (k.get('owner'), k.get('name')) not in kept_keys
+            ]
+            scene_state['keepsake_adds'] = kept_ks
         if 'body_acts' in scene_state:
             scene_state['body_acts'] = engine.infer_body_acts_from_prose('',{},scene_state['body_acts'],facts=facts)
         if any(r['kind']=='stop' for r in facts):
@@ -7601,7 +7714,13 @@ def resolution(root,files,body):
             scene_state.pop('intimate_active',None)
         if not any(engine.release_fact(r) for r in facts):
             scene_state.pop('host_release',None)
-    cluster_beat_count = max(1, int(cost.get('cluster_beat_count') or 1)) if cost.get('cluster_seal') else 1
+    core_code_by_tag = {
+        engine._event_tag(eid): eid
+        for eid in ('SHAME_03', 'SHAME_04', 'SHAME_05', 'SHAME_06', 'SHAME_07',
+                    'DEPRAVITY_04', 'DEPRAVITY_05', 'DEPRAVITY_06', 'DEPRAVITY_07', 'DEPRAVITY_08',
+                    'DS_17', 'AFFECTION_01')
+    }
+    rejected_core_events = []
     cond_scene_res = str(((value.get('conditions') or {}) if isinstance(value.get('conditions'), dict) else {}).get('scene') or '')
     prev_loc_res = str(((bundle_st.get('presence') or {}).get('徐志北') or {}).get('location') or '')
     scene_moved_res = bool((cond_scene_res and prev_loc_res and cond_scene_res != prev_loc_res) or (scene_state and scene_state.get('intimate_active') is False))
@@ -7747,6 +7866,16 @@ def resolution(root,files,body):
                     or night or not _rest_evidence(body['messages'],evidence,_NAP,target)):
                 admitted=[t for t in admitted if t!=engine._event_tag('DS_12')]
         if admitted != tags:
+            dropped_now = [t for t in tags if t not in admitted]
+            dropped_core_tags = [t for t in dropped_now if t in core_code_by_tag]
+            if dropped_core_tags:
+                rejected_core_events.append({
+                    'group': group,
+                    'target': target,
+                    'dropped_tags': dropped_core_tags,
+                    'dropped_codes': [core_code_by_tag[t] for t in dropped_core_tags],
+                    'all_dropped': not admitted,
+                })
             soft_adjustments.append(dict(scope='evidence',target=target,level='info',
                 text=f'{target} 本拍只结算有对应正文且符合档位的事件，已调整「{"、".join(tags)}」→「{"、".join(admitted) or "不予结算"}」'))
             tags = admitted
@@ -7773,6 +7902,33 @@ def resolution(root,files,body):
             bucket=grouped['ds_events'].setdefault(row['heroine'],[])
             if ds17_tag not in bucket:
                 bucket.append(ds17_tag)
+    if rejected_core_events:
+        admitted_codes_by_target = {}
+        for g_adm, val_adm in grouped.items():
+            if g_adm == 'host_events' or not isinstance(val_adm, dict):
+                continue
+            for tgt_adm, tlist_adm in val_adm.items():
+                aset = admitted_codes_by_target.setdefault(tgt_adm, set())
+                for t_adm in (tlist_adm or ()):
+                    c_adm = core_code_by_tag.get(t_adm)
+                    if c_adm:
+                        aset.add(c_adm)
+        reconciled_rejected = []
+        for ev_rec in rejected_core_events:
+            tgt_rec = ev_rec.get('target') or ''
+            adm_here = admitted_codes_by_target.get(tgt_rec, set())
+            kept_codes = []
+            kept_tags = []
+            for c_drop, t_drop in zip(ev_rec.get('dropped_codes') or (), ev_rec.get('dropped_tags') or ()):
+                if c_drop in adm_here:
+                    continue
+                if any((c_drop in cset) and bool(adm_here & cset) for cset, _, _ in _CORE_EVENT_CONFLICT_SPECS):
+                    continue
+                kept_codes.append(c_drop)
+                kept_tags.append(t_drop)
+            if kept_codes:
+                reconciled_rejected.append({**ev_rec, 'dropped_codes': kept_codes, 'dropped_tags': kept_tags})
+        rejected_core_events[:] = reconciled_rejected
     for who in sorted(workers):
         if bundle_st['panels'][who]['体力']<=15:
             raise rr.RoundError(f'{who}体力过低，不能承担高负荷劳动')
@@ -7995,6 +8151,22 @@ def resolution(root,files,body):
             gift_outcomes and not any(g['transferred'] for g in gift_outcomes) and len(raw_ops)==len(transfers)
         ):
             conditions['effective_progress'] = False
+    rejected_outcomes = {
+        'gifts': [
+            {'recipient': str(g.get('recipient') or ''), 'item_name': str(g.get('item_name') or ''), 'result': str(g.get('result') or '')}
+            for g in gift_outcomes if isinstance(g, dict) and not g.get('transferred')
+        ],
+        'keepsakes': rejected_keepsakes,
+        'core_events': rejected_core_events,
+    }
+    if check_memory_consistency and kind == 'action':
+        conflict_reasons = _memory_text_contradicts_rejection(parsed_memory_payload.get('fact', ''), rejected_outcomes, engine)
+        if conflict_reasons:
+            raise rr.RoundError(
+                '[memory_state_conflict] 记忆事实与后端驳回结果冲突（backend_rejection_reasons：'
+                + '；'.join(conflict_reasons)
+                + '）；请改写 resolution.memory.fact 与 anchor_ops，严禁将已驳回的事件或拒收赠礼写成既成事实'
+            )
     return {'uses':uses,'gift_outcomes':gift_outcomes,'conditions':conditions,'runtime':runtime,'cost':cost,'refund':max(0,cost['total']-final_cost),'net':final_cost,
             'events':grouped,'clock':clock,'elapsed':0 if start is None else end-start,'sleep':sleep,
             'intel_used':intel_used,'director_echo':director_echo,'active_cast':sorted(active_cast),
@@ -8002,7 +8174,8 @@ def resolution(root,files,body):
             'intimate_mode':intimate_mode,'remote_cast':sorted(remote_inspect_cast),
             'stamina_guard':guard,'memory_payload':parsed_memory_payload,'soft_adjustments':soft_adjustments,
             'effective_items':effective_items,'facts':facts,'present':present,'initiated':initiated,'coy_eligible':sorted(coy_eligible_set),'interruption':interruption,
-            'consent':consent_states,'evidence_grades':evidence_grades,'disputes':settlement_disputes}
+            'consent':consent_states,'evidence_grades':evidence_grades,'disputes':settlement_disputes,
+            'rejected_outcomes':rejected_outcomes}
 
 
 def panel_values(engine,text):
@@ -8636,6 +8809,11 @@ def apply_staged(store,engine,stage,body,files,parsed):
                         eff_use_qty = min(use_qty, 1 + max_addable)
                         if eff_use_qty < int(u_op.get('quantity') or 1):
                             use_qty_cap_map[id(u_op)] = eff_use_qty
+                            use_qty_cap_map[(
+                                str(u_op.get('item_id') or ''),
+                                str(u_op.get('target') or '').strip(),
+                                str(u_op.get('target_object') or '').strip(),
+                            )] = eff_use_qty
                             if is_consumable_u and eff_use_qty < use_qty:
                                 engine._append_calc_note(
                                     ev_calc_notes, 'item', op_target or '系统宿主',
@@ -9325,7 +9503,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
         op_now=body['operation']
         if isinstance(op_now, dict) and op_now.get('code') == 'use_item':
             cap_k_main = (str(op_now.get('item_id') or ''), str(op_now.get('target') or '').strip(), str(op_now.get('target_object') or '').strip())
-            if cap_k_main in use_qty_cap_map:
+            if id(op_now) in use_qty_cap_map:
+                op_now = dict(op_now, quantity=use_qty_cap_map[id(op_now)])
+            elif cap_k_main in use_qty_cap_map:
                 op_now = dict(op_now, quantity=use_qty_cap_map[cap_k_main])
         op_clock=_clock_label({'clock':parsed['clock']})
         rr._engine_call(engine.apply_interaction_operation,op_now,clock_str=op_clock)
@@ -9539,6 +9719,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 day_crossed=crossed,
                 beat_steps=seal_beat_steps,
                 extra_director_rolls=_audit_dir.get('cluster_director_rolls'),
+                save_state=st_dir,
             )
             save_store.save_bundle(stage,st_dir,ly_dir)
     if crossed or parsed['sleep']['kind']=='overnight':
@@ -9705,7 +9886,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
             if _prt_adr.get('pending_mute_flip_adr'):
                 extra_adr_sources.append('phone_mute_flip')
                 _prt_adr['pending_mute_flip_adr'] = False
-                _mi_adr.save_phone_runtime(store.root, _prt_adr)
+                # Stage updated phone_store so interaction_runtime.settle commits it atomically inside RoundStore 2PC WAL
+                _staged_phone = stage / save_store.PHONE_STORE_PATH
+                _staged_phone.parent.mkdir(parents=True, exist_ok=True)
+                _prt_adr['version'] = save_store.PHONE_SCHEMA_VERSION
+                _prt_adr['updated_at'] = time.time()
+                rr._atomic(_staged_phone, rr._json(_prt_adr))
         except Exception:
             pass
         _def_xcy = locals().get('deferred_xcy_return') if isinstance(locals().get('deferred_xcy_return'), dict) else {}
@@ -10046,9 +10232,9 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 or bool({'blindfold', 'hood_muffle'} & engine.collect_equipped_wardrobe_traits(st_final, h))
             )
         ]
-        # One memory fact can include several clauses. Keep the intersection of proven audiences.
+        # One memory fact can include several clauses. Narrow witness scope ONLY when actual wet-cloth facts occurred.
         fabric = [r for r in facts if r['kind'] in ('wet_cloth','see_cloth','dry_cloth','cover_cloth')]
-        if fabric or re.search('湿润|湿痕|水痕|水渍|洇湿|湿透|浸湿',str(mem_payload.get('fact') or '')):
+        if fabric:
             covered = set(blinded_now)
             for actor in present_actors:
                 if actor in save_store.HEROINES and ({'blindfold','hood_muffle'} & engine.collect_equipped_wardrobe_traits(st_pre_snap,actor)
@@ -10098,27 +10284,162 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 mem_payload['anchor_ops'] = [op for op in mem_payload.get('anchor_ops') or [] if not save_store.PHYS_RESULT.search(str(op))]
                 if save_store.PHYS_RESULT.search(str(mem_payload.get('chronicle_digest'))):
                     mem_payload['chronicle_digest'] = None
-        ms_final=save_store.record_memory_turn(
-            ms_final,
-            fact=mem_payload.get('fact',''),
-            anchor_ops=mem_payload.get('anchor_ops'),
-            chronicle_digest=mem_payload.get('chronicle_digest'),
-            day=int((parsed.get('clock') or {}).get('day') or 1),
-            time_str=str((parsed.get('clock') or {}).get('time') or ''),
-            location=player_loc_now,
-            sub_location=cur_sub_loc,
-            known_by=scene_known_by,
-            entities=scene_known_by,
-            tags=mem_payload.get('tags'),
-            day_crossed=crossed,
-            overnight=(parsed['sleep']['kind']=='overnight'),
-            secrets_unlocked=cur_secrets,
-            blinded_actors=blinded_now,
-        )
-        if kind=='action':
-            ms_final = engine.record_body_feedback(st_final, ms_final, body['messages'], facts,
-                present_actors, int(parsed['clock']['day']), runtime['action_index'])
-    if kind not in ('item','pause'):
+        # P0-7 Layer A: deterministically strip Stage 2 anchor_ops contradicting rejected gifts/keepsakes/core events
+        rej_out = parsed.get('rejected_outcomes') if isinstance(parsed.get('rejected_outcomes'), dict) else {}
+        main_anchor_ops = list(mem_payload.get('anchor_ops') or [])
+        rejected_memory_ops = []
+        if rej_out and (rej_out.get('gifts') or rej_out.get('keepsakes') or rej_out.get('core_events')):
+            filtered_main_ops = []
+            for aop_chk in main_anchor_ops:
+                if not isinstance(aop_chk, dict):
+                    continue
+                atxt_chk = str(aop_chk.get('text') or '')
+                op_conflict = bool(_memory_text_contradicts_rejection(atxt_chk, rej_out, engine))
+                if not op_conflict and rej_out.get('keepsakes') and atxt_chk:
+                    for rk in rej_out['keepsakes']:
+                        kname = rk.get('name') or ''
+                        if kname and kname in atxt_chk and re.search(r'珍藏|收走|拿到|偷走|得手|带走', atxt_chk):
+                            op_conflict = True
+                            break
+                if op_conflict:
+                    rejected_memory_ops.append({'op': aop_chk.get('op'), 'text': atxt_chk[:80], 'reason': 'contradicts_backend_rejection'})
+                else:
+                    filtered_main_ops.append(aop_chk)
+            main_anchor_ops = filtered_main_ops
+            if _memory_text_contradicts_rejection(mem_payload.get('fact', ''), rej_out, engine):
+                mem_payload = dict(mem_payload, fact='')
+                ev_calc_notes.append(dict(scope='memory', target='', level='info', text='后端已拦截与驳回结果冲突的记忆写入，避免幻觉落盘'))
+        if rejected_memory_ops:
+            ev_calc_notes.append(dict(scope='memory', target='', level='info', text=f'后端已剔除 {len(rejected_memory_ops)} 条与驳回结果冲突的记忆锚点'))
+
+        # P0-7 Deterministic pinned anchors for high-value state transitions (never rely solely on Stage 2 memory ops)
+        det_anchor_ops = []
+        just_caps_m = ((st_final.get('mechanics') or {}).get('just_unlocked_depravity_caps') or {})
+        if kind == 'action' and isinstance(just_caps_m, dict):
+            for h_cap, cap_v in just_caps_m.items():
+                if h_cap in save_store.HEROINES and cap_v:
+                    cap_to = int(cap_v.get('to') or 0) if isinstance(cap_v, dict) else (int(cap_v) if isinstance(cap_v, (int, float)) and not isinstance(cap_v, bool) else 0)
+                    if cap_to > 0:
+                        det_anchor_ops.append({
+                            'op': 'add', 'kind': 'milestone', 'importance': 5, 'pinned': True,
+                            'topic_key': f'milestone.{h_cap}.dep_cap_{cap_to}',
+                            'text': f'{h_cap}心理防线突破{cap_to}阶梯锁，关系进入更深一阶',
+                            'known_by': ['徐志北', h_cap], 'entities': ['徐志北', h_cap],
+                            'keywords': [h_cap, f'破锁{cap_to}', '堕落'],
+                        })
+        for h_cp in save_store.HEROINES:
+            cp_before = int(((st_pre_snap.get('panels') or {}).get(h_cp) or {}).get('内射', 0) or 0)
+            cp_after = int(((st_final.get('panels') or {}).get(h_cp) or {}).get('内射', 0) or 0)
+            if cp_before == 0 and cp_after > 0:
+                det_anchor_ops.append({
+                    'op': 'add', 'kind': 'milestone', 'importance': 5, 'pinned': True,
+                    'topic_key': f'milestone.{h_cp}.first_creampie',
+                    'text': f'与{h_cp}发生生涯首次内射，身心界线彻底突破',
+                    'known_by': ['徐志北', h_cp], 'entities': ['徐志北', h_cp],
+                    'keywords': [h_cp, '首次内射', '突破'],
+                })
+        seen_preg_conf = set()
+        for owner_ph, rows_ph in (phys_hist_final or {}).items():
+            if owner_ph not in save_store.HEROINES or not isinstance(rows_ph, list):
+                continue
+            for r_ph in rows_ph:
+                if not isinstance(r_ph, dict) or r_ph.get('round') != runtime['action_index']:
+                    continue
+                if (
+                    owner_ph not in seen_preg_conf
+                    and r_ph.get('kind') in ('tell', 'learn')
+                    and save_store.physiology_status(st_pre_snap, owner_ph, '徐志北') != 'confirmed'
+                    and save_store.physiology_status(st_final, owner_ph, '徐志北') == 'confirmed'
+                ):
+                    seen_preg_conf.add(owner_ph)
+                    kb_ph = [v for v in scene_known_by if v == '徐志北' or save_store.physiology_status(st_final, owner_ph, v) == 'confirmed']
+                    if owner_ph not in kb_ph:
+                        kb_ph.append(owner_ph)
+                    det_anchor_ops.append({
+                        'op': 'add', 'kind': 'secret', 'importance': 5, 'pinned': True,
+                        'topic_key': f'milestone.{owner_ph}.preg_confirmed',
+                        'text': f'{owner_ph}验孕确认阳性结果，当事知情方已明确掌握',
+                        'known_by': kb_ph or ['徐志北', owner_ph], 'entities': ['徐志北', owner_ph],
+                        'keywords': [owner_ph, '验孕', '确认'],
+                    })
+                elif r_ph.get('kind') == 'resolve':
+                    det_anchor_ops.append({
+                        'op': 'add', 'kind': 'milestone', 'importance': 4, 'pinned': True,
+                        'topic_key': f'milestone.{owner_ph}.preg_resolved',
+                        'text': f'{owner_ph}的受孕疑云已获核实排除',
+                        'known_by': ['徐志北', owner_ph], 'entities': ['徐志北', owner_ph],
+                        'keywords': [owner_ph, '验孕', '排除'],
+                    })
+        if parsed.get('intel_used'):
+            iu_m = parsed['intel_used']
+            iu_tgt = str(iu_m.get('target') or '')
+            iu_kb = sorted({'徐志北', iu_tgt} & set(save_store._VALID_MEMORY_ACTORS)) or ['徐志北']
+            det_anchor_ops.append({
+                'op': 'add', 'kind': 'milestone', 'importance': 5, 'pinned': True,
+                'topic_key': f"intel.used.{iu_m['id']}",
+                'text': f"对{iu_tgt}亮牌动用商业情报「{iu_m['item']['name']}」({iu_m['id']})",
+                'known_by': iu_kb, 'entities': iu_kb,
+                'keywords': [iu_m['id'], str(iu_m['item']['name'])[:8], '亮牌'],
+            })
+        for h_spy in (locals().get('remote_spycam_sh20_hits') or ()):
+            if h_spy in save_store.HEROINES:
+                det_anchor_ops.append({
+                    'op': 'add', 'kind': 'secret', 'importance': 5, 'pinned': True, 'private_host': True,
+                    'topic_key': f'spycam.ev.{h_spy}',
+                    'text': f'暗镜已留存{h_spy}私下失态影像把柄（待当面出示）',
+                    'known_by': ['徐志北'], 'entities': ['徐志北', h_spy],
+                    'keywords': [h_spy, '暗镜', '把柄'],
+                })
+        for h_spy_u in (locals().get('consumed_spycam_ev_targets') or ()):
+            if h_spy_u in save_store.HEROINES:
+                det_anchor_ops.append({
+                    'op': 'add', 'kind': 'milestone', 'importance': 5, 'pinned': True,
+                    'topic_key': f'spycam.exposed.{h_spy_u}',
+                    'text': f'已向{h_spy_u}当面出示暗镜影像把柄，击穿其防线',
+                    'known_by': ['徐志北', h_spy_u], 'entities': ['徐志北', h_spy_u],
+                    'keywords': [h_spy_u, '暗镜', '亮牌'],
+                })
+        vig_pre_pos = str(((st_pre_snap.get('vigilance') or {}).get('位置')) or '外地').strip()
+        vig_fin_pos = str(((st_final.get('vigilance') or {}).get('位置')) or '外地').strip()
+        if vig_pre_pos == '外地' and vig_fin_pos not in ('', '外地'):
+            det_anchor_ops.append({
+                'op': 'add', 'kind': 'milestone', 'importance': 5, 'pinned': True,
+                'topic_key': 'vigilance.xcy_return',
+                'text': f'徐承邺已从外地折返至{vig_fin_pos}，监视压力升级',
+                'known_by': list(scene_known_by), 'entities': ['徐志北', '徐承邺'],
+                'keywords': ['徐承邺', '折返', vig_fin_pos[:6]],
+            })
+        vig_pre_tgts = ((st_pre_snap.get('vigilance') or {}).get('目标') or {})
+        vig_fin_tgts = ((st_final.get('vigilance') or {}).get('目标') or {})
+        for h_vg in save_store.HEROINES:
+            d_pre = int(((vig_pre_tgts.get(h_vg) or {}).get('发现')) or 0)
+            d_fin = int(((vig_fin_tgts.get(h_vg) or {}).get('发现')) or 0)
+            if d_pre < 3 <= d_fin:
+                det_anchor_ops.append({
+                    'op': 'add', 'kind': 'milestone', 'importance': 5, 'pinned': True,
+                    'topic_key': f'vigilance.discovery3.{h_vg}',
+                    'text': f'徐承邺对徐志北与{h_vg}的异常关系发现等级升至{d_fin}级（已握实证/目击）',
+                    'known_by': ['徐志北', h_vg, '徐承邺'], 'entities': ['徐志北', h_vg, '徐承邺'],
+                    'keywords': ['徐承邺', h_vg, '发现升级'],
+                })
+        pre_secs_set = set(((st_pre_snap.get('mechanics') or {}).get('secrets_unlocked')) or ())
+        if 'SECRET-XNW-PAINTING' in set(cur_secrets) - pre_secs_set:
+            det_anchor_ops.append({
+                'op': 'add', 'kind': 'secret', 'importance': 5, 'pinned': True,
+                'topic_key': 'secret.xnw_painting',
+                'text': '徐念薇画室蒙布旧画的秘密已向徐志北揭破',
+                'known_by': ['徐志北', '徐念薇'], 'entities': ['徐志北', '徐念薇'],
+                'keywords': ['徐念薇', '蒙布旧画', '画室'],
+            })
+
+        # P1-5: Defer body feedback & wardrobe followup anchor_ops so ALL anchors commit in ONE record_memory_turn()!
+        body_ops_def, body_backfill_fn = ([], None)
+        if kind == 'action':
+            body_ops_def, body_backfill_fn = engine.record_body_feedback(
+                st_final, ms_final, body['messages'], facts,
+                present_actors, int(parsed['clock']['day']), runtime['action_index'],
+                defer_anchor_ops=True,
+            )
         wardrobe_prose_notes = engine.sync_wardrobe_removal_from_prose(
             st_final,
             player_input=str(body.get('input') or body.get('action') or ''),
@@ -10129,7 +10450,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             clock_str=_clock_label(runtime),
             location=str(((st_final.get('presence') or {}).get('徐志北') or {}).get('location') or ''),
         )
-        ms_final = engine.settle_wardrobe_followups(
+        wardrobe_ops_def, wardrobe_backfill_fn = engine.settle_wardrobe_followups(
             st_final,
             ms_final,
             messages=body.get('messages'),
@@ -10142,7 +10463,49 @@ def apply_staged(store,engine,stage,body,files,parsed):
             interrupted=bool(parsed.get('interruption')),
             gifts=gifts,
             op=op_now_all,
+            defer_anchor_ops=True,
         )
+        remote_parts_mem = list(parsed.get('remote_cast') or ())
+        if parsed.get('intel_used') and parsed['intel_used'].get('target'):
+            remote_parts_mem.append(str(parsed['intel_used']['target']))
+        if vig_pre_pos == '外地' and vig_fin_pos not in ('', '外地'):
+            remote_parts_mem.append('徐承邺')
+        for h_vg2 in save_store.HEROINES:
+            if int(((vig_pre_tgts.get(h_vg2) or {}).get('发现')) or 0) < 3 <= int(((vig_fin_tgts.get(h_vg2) or {}).get('发现')) or 0):
+                remote_parts_mem.extend(['徐承邺', h_vg2])
+        for _trusted_list in (det_anchor_ops, body_ops_def, wardrobe_ops_def):
+            for _top in (_trusted_list or ()):
+                if isinstance(_top, dict) and _top.get('op') in ('add', 'supersede') and isinstance(_top.get('known_by'), list) and _top['known_by']:
+                    _top['trusted_known_by'] = True
+        combined_anchor_ops = main_anchor_ops + det_anchor_ops + body_ops_def + wardrobe_ops_def
+        eff_max_ops = max(int(mem_payload.get('anchor_ops_limit') or 3), len(main_anchor_ops)) + len(det_anchor_ops) + len(body_ops_def) + len(wardrobe_ops_def)
+        ms_final = save_store.record_memory_turn(
+            ms_final,
+            fact=mem_payload.get('fact',''),
+            anchor_ops=combined_anchor_ops,
+            chronicle_digest=mem_payload.get('chronicle_digest'),
+            era_digest=mem_payload.get('era_digest'),
+            day=int((parsed.get('clock') or {}).get('day') or 1),
+            time_str=str((parsed.get('clock') or {}).get('time') or ''),
+            location=player_loc_now,
+            sub_location=cur_sub_loc,
+            known_by=scene_known_by,
+            entities=scene_known_by,
+            tags=mem_payload.get('tags'),
+            day_crossed=crossed,
+            overnight=(parsed['sleep']['kind']=='overnight' or rest_overnight),
+            secrets_unlocked=cur_secrets,
+            blinded_actors=blinded_now,
+            remote_participants=remote_parts_mem,
+            max_anchor_ops=eff_max_ops,
+            current_round=int(runtime.get('memory_round') or 1),
+            fact_max_chars=int(mem_payload.get('fact_limit') or 180),
+        )
+        if body_backfill_fn is not None:
+            body_backfill_fn(ms_final)
+        if wardrobe_backfill_fn is not None:
+            wardrobe_backfill_fn(ms_final)
+    if kind not in ('item','pause'):
         # Anti-checklist outfit announcement tracking + daily outfit rotation & proactive gifted wear on day advance
         try:
             import interaction_runtime as _ir_outfit
@@ -10168,7 +10531,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 if _res_ann.get('auto_gifted_name'):
                     _de_ann['auto_gifted_announced'] = True
         save_store.reconcile_attire_outfit_context(st_final, root=store.root, clock=_clk_fin)
-        _is_overnight = (parsed['sleep']['kind'] == 'overnight')
+        _is_overnight = (parsed['sleep']['kind'] == 'overnight' or rest_overnight)
         _prose_change_ev = bool(re.search(r'换了身|换好衣服|洗完澡|沐浴后|晨起更衣|回房换|进更衣室', prose_joined or ''))
         _change_opp_map = {}
         for _h_co in save_store.HEROINES:
@@ -10536,15 +10899,19 @@ def create(service,body,retry_key=None,resume_stage2=False,*,bypass_cluster=Fals
                 job['interrupted_by_player'] = True
         job.pop('refund',None);job.pop('receipt',None);job.pop('generation_model',None);job.pop('review',None)
         service._blob(key,'.assembled.json').unlink(missing_ok=True)
-        if retry_key is None and str((selected or {}).get('option_id') or '') != 'BEGIN':
-            if hasattr(service, '_stage_pending_undo'):
-                service._stage_pending_undo(
-                    key,
-                    player_input=action,
-                    selection=selected,
-                    operation=body.get('operation'),
-                    current_round=job['current_round'],
-                )
+        need_stage_undo = (
+            str((selected or {}).get('option_id') or '') != 'BEGIN'
+            and hasattr(service, '_stage_pending_undo')
+            and (retry_key is None or not (hasattr(service, '_has_pending_undo') and service._has_pending_undo(key)))
+        )
+        if need_stage_undo:
+            service._stage_pending_undo(
+                key,
+                player_input=action,
+                selection=selected,
+                operation=body.get('operation'),
+                current_round=job['current_round'],
+            )
         reserve(service,tasks,job,files,cost)
         if wager_id and not local:
             try:
@@ -11201,7 +11568,11 @@ def delete_dynamic_shop_item(service, item_id, *, save_epoch=None, base_revision
                 'receipt': {**res_out, 'request_id': req_key, 'status': 'committed', 'replayed': False},
             }
             if len(receipts_map) > 120:
-                for old_k in list(receipts_map.keys())[:-120]:
+                sorted_keys = sorted(
+                    receipts_map.keys(),
+                    key=lambda rk: int(((receipts_map[rk].get('receipt') or {}).get('state_version')) or 0),
+                )
+                for old_k in sorted_keys[:-120]:
                     receipts_map.pop(old_k, None)
         after[rr.META] = rr._json(ledger)
         service.store._commit_files(after)
@@ -12231,6 +12602,22 @@ def dispatch_concierge_service(service, body):
             shop_box['concierge_services'] = cs
             host_p['积分'] = points_before - eff_price
             _append_state_echo(st_obj, 'concierge_service', f'{sid}@day-{cur_day}', f"黑卡私享调度：{detail_msg}（-{eff_price}积分）")
+            if isinstance(layers, dict) and isinstance(layers.get('anchors'), list):
+                layers = save_store.record_memory_turn(
+                    layers,
+                    fact='',
+                    anchor_ops=[{
+                        'op': 'add', 'kind': 'clue', 'importance': 3, 'private_host': True,
+                        'topic_key': f'concierge.{sid}.day{cur_day}',
+                        'text': f'黑卡调度（{svc_cfg["name"]}）：{detail_msg}'[:100],
+                        'known_by': ['徐志北'], 'entities': ['徐志北', *([target] if target in save_store.HEROINES else [])],
+                        'keywords': [svc_cfg['name'][:8], *([target] if target in save_store.HEROINES else [cur_loc[:6]])],
+                    }],
+                    day=cur_day,
+                    location=cur_loc,
+                    known_by=['徐志北'],
+                    entities=['徐志北'],
+                )
             save_store.save_bundle(stage, st_obj, layers)
             receipt = _publish_deterministic_stage(service, guard, stage, {
                 'kind': 'concierge_service',
@@ -12526,6 +12913,24 @@ def acquire_intel(service,body):
                 st_ai,'intel_acquired',intel_id,
                 f"整理掌握商业情报「{item['name']}」（一次性筹码）",
             )
+            if isinstance(ly_ai, dict) and isinstance(ly_ai.get('anchors'), list):
+                cur_day_ai = max(1, int((((st_ai.get('runtime') or {}).get('clock') or {}).get('day')) or 1))
+                cur_loc_ai = str(((st_ai.get('presence') or {}).get('徐志北') or {}).get('location') or '徐家主宅')
+                ly_ai = save_store.record_memory_turn(
+                    ly_ai,
+                    fact='',
+                    anchor_ops=[{
+                        'op': 'add', 'kind': 'secret', 'importance': 5, 'pinned': True, 'private_host': True,
+                        'topic_key': f'intel.held.{intel_id}',
+                        'text': f"徐志北暗中掌握商业情报「{item['name']}」({intel_id})，可择机亮牌博弈",
+                        'known_by': ['徐志北'], 'entities': ['徐志北'],
+                        'keywords': [intel_id, str(item['name'])[:8], '情报'],
+                    }],
+                    day=cur_day_ai,
+                    location=cur_loc_ai,
+                    known_by=['徐志北'],
+                    entities=['徐志北'],
+                )
             save_store.save_bundle(stage,st_ai,ly_ai)
             receipt=_publish_deterministic_stage(service,guard,stage,{
                 'kind':'intel_acquire',
@@ -12658,6 +13063,23 @@ def suppress_vigilance_pr(service, body):
                 st_obj, 'intel_pr_suppress', f'day-{cur_day}',
                 f"动用资本公关掐断风声（{'、'.join(summary_parts) or '压平风声'}）",
             )
+            if isinstance(layers, dict) and isinstance(layers.get('anchors'), list):
+                cur_loc_pr = str(((st_obj.get('presence') or {}).get('徐志北') or {}).get('location') or '徐家主宅')
+                layers = save_store.record_memory_turn(
+                    layers,
+                    fact='',
+                    anchor_ops=[{
+                        'op': 'add', 'kind': 'clue', 'importance': 3, 'private_host': True,
+                        'topic_key': f'intel.pr_suppress.day{cur_day}',
+                        'text': f"第{cur_day}天暗中动用资本公关压制外围风声（{'、'.join(summary_parts) or '平抑风声'}）"[:100],
+                        'known_by': ['徐志北'], 'entities': ['徐志北'],
+                        'keywords': ['资本公关', '压风声'],
+                    }],
+                    day=cur_day,
+                    location=cur_loc_pr,
+                    known_by=['徐志北'],
+                    entities=['徐志北'],
+                )
             save_store.save_bundle(stage, st_obj, layers)
             receipt = _publish_deterministic_stage(service, guard, stage, {
                 'kind': 'intel_pr_suppress',
@@ -14147,6 +14569,11 @@ def wardrobe_equip_direct(service, body):
                 st_obj, heroine, w_item['id'],
                 record_just_equipped=True,
                 current_round=max(1, int(runtime.get('memory_round') or 1)),
+                protagonist_knows=True,
+            )
+            _append_state_echo(
+                st_obj, 'wardrobe_equip_direct', f"{heroine}:{res['item']['id']}",
+                f"{heroine}已直接换穿「{res['item']['name']}」",
             )
             save_store.save_bundle(stage, st_obj, layers)
             receipt = _publish_deterministic_stage(service, guard, stage, {
@@ -14349,6 +14776,27 @@ def wardrobe_move_to_keepsake(service, body):
                 'interactions': 0,
             }, fallback_id=ks_id)
             intl.setdefault('keepsakes', []).insert(0, ks_rec)
+            _append_state_echo(
+                st_obj, 'wardrobe_keepsake', ks_id,
+                f"将{heroine}的「{w_item['name']}」收入私密珍藏盒",
+            )
+            if isinstance(layers, dict) and isinstance(layers.get('anchors'), list):
+                cur_day_ks = max(1, int(((runtime.get('clock') or {}).get('day')) or 1))
+                layers = save_store.record_memory_turn(
+                    layers,
+                    fact='',
+                    anchor_ops=[{
+                        'op': 'add', 'kind': 'milestone', 'importance': 4,
+                        'topic_key': f'keepsake.{ks_id}',
+                        'text': f"徐志北将{heroine}亲身穿过的「{w_item['name']}」收入私密珍藏",
+                        'known_by': ['徐志北', heroine], 'entities': ['徐志北', heroine],
+                        'keywords': [heroine, str(w_item['name'])[:8], '珍藏'],
+                    }],
+                    day=cur_day_ks,
+                    location=cur_loc,
+                    known_by=['徐志北', heroine],
+                    entities=['徐志北', heroine],
+                )
             save_store.save_bundle(stage, st_obj, layers)
             receipt = _publish_deterministic_stage(service, guard, stage, {
                 'kind': 'wardrobe_to_keepsake',

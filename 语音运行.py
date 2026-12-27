@@ -240,6 +240,9 @@ class _TtsControllerProxy:
     def set_cursor_hook(self, cb):
         return set_turn_cursor_hook(cb)
 
+    def clear_prewarm(self):
+        return clear_prewarm_queue()
+
 
 _TTS_CONTROLLER = _TtsControllerProxy()
 
@@ -3958,6 +3961,20 @@ def set_tts_progress_callback(cb):
 def set_turn_cursor_hook(cb):
     global _TURN_CURSOR_HOOK
     _TURN_CURSOR_HOOK = cb if callable(cb) else None
+
+
+def clear_prewarm_queue():
+    """Discard all queued TTS prewarm jobs & active turn plans (used on new_game/restore/undo/cancel)."""
+    global _ACTIVE_TURN_ID
+    with _PREWARM_QUEUE_COND:
+        dropped = len(_PREWARM_DEQUE)
+        _PREWARM_DEQUE.clear()
+        _PREWARM_QUEUED_KEYS.clear()
+        _TURN_PLANS.clear()
+        _TURN_ALIASES.clear()
+        _ACTIVE_TURN_ID = ''
+        _PREWARM_QUEUE_COND.notify_all()
+    return dropped
 
 
 def _resolve_turn_alias(turn_id):

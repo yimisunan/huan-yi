@@ -286,9 +286,10 @@ class GitHubSyncTests(unittest.TestCase):
         (self.work / '存档/全局记忆库.txt').unlink()
         (self.work / '存档/.nomedia').write_bytes(b'')
         zip_fresh = self.base / 'fresh.zip'
+        import save_store as _ss_ver
         p2_seed_files = {
-            '存档/save_state.json': '{"version": 4}\n',
-            '存档/memory_store.json': '{"version": 3, "segments": []}\n',
+            '存档/save_state.json': f'{{"version": {_ss_ver.SAVE_SCHEMA_VERSION}}}\n',
+            '存档/memory_store.json': f'{{"version": {_ss_ver.MEMORY_SCHEMA_VERSION}, "segments": []}}\n',
             '存档/近期演播.json': '{"version": 1, "segments": []}\n',
             '存档/全局记忆库.txt': '初始只读视图\n',
             '存档/徐志北道具图鉴.txt': '初始道具图鉴\n',
@@ -316,15 +317,16 @@ class GitHubSyncTests(unittest.TestCase):
     def test_existing_p2_save_skips_missing_rendered_view_and_guards_journals(self):
         # Existing P2 save with save_state.json present, but rendered 徐志北道具图鉴.txt absent:
         # sync must NOT drop an empty template that would drift against save_state.json.
-        (self.work / '存档/save_state.json').write_text('{"version": 4, "real": true}\n', encoding='utf-8')
-        (self.work / '存档/memory_store.json').write_text('{"version": 3, "segments": []}\n', encoding='utf-8')
+        import save_store as _ss_ver
+        (self.work / '存档/save_state.json').write_text(f'{{"version": {_ss_ver.SAVE_SCHEMA_VERSION}, "real": true}}\n', encoding='utf-8')
+        (self.work / '存档/memory_store.json').write_text(f'{{"version": {_ss_ver.MEMORY_SCHEMA_VERSION}, "segments": []}}\n', encoding='utf-8')
         (self.work / '一键同步GitHub.py').write_text('# old sync script\n', encoding='utf-8')
         zip_p2 = self.base / 'p2_update.zip'
         _make_github_zip(zip_p2, {
             '语音运行.py': 'print("old server")\n',
             'story_service.py': '# old service v1\n',
             '一键同步GitHub.py': '# new sync script v2\n',
-            '存档/save_state.json': '{"version": 4, "blank": true}\n',
+            '存档/save_state.json': f'{{"version": {_ss_ver.SAVE_SCHEMA_VERSION}, "blank": true}}\n',
             '存档/徐志北道具图鉴.txt': '空档道具模板\n',
         })
         remote_root, ref = MOD.extract_github_zip(zip_p2, self.base / 'p2_ext')

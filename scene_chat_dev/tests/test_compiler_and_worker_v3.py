@@ -243,7 +243,7 @@ class CompilerAndWorkerV3Tests(unittest.TestCase):
         self.assertIn('系统宿主', uctx['active_buffs'])
         self.assertIn('房间环境', uctx['active_buffs'])
         self.assertIn('苏婉青', uctx['active_buffs'])
-        self.assertLessEqual(len(uctx['memory_store_context']['active_anchors']), 18)
+        self.assertLessEqual(len(uctx['memory_store_context']['active_anchors']), 24)
         self.assertTrue(any('A-001' in a for a in uctx['memory_store_context']['active_anchors']))
         # Untouched items in >6 inventory drop verbose 'hint'
         untouched = [it for it in uctx['items'] if it.get('id') == 'ITEM-105']

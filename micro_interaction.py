@@ -25,7 +25,8 @@ import save_store
 import story_compiler as sc
 
 MICRO_BEATS_REL = '.round-runtime/story/micro-beats.json'
-PHONE_STATE_REL = '.round-runtime/story/phone-runtime.json'
+PHONE_STATE_REL = save_store.PHONE_STORE_PATH
+LEGACY_PHONE_STATE_REL = '.round-runtime/story/phone-runtime.json'
 MAX_MICRO_BEATS_PER_GAP = 3
 MAX_PHONE_MESSAGES_PER_GAP = 2
 MAX_PHONE_THREAD_MESSAGES = 40
@@ -428,6 +429,45 @@ def build_hidden_state_hints(
     return out
 
 
+def _compact_memory_snippet(
+    root: Path | str | None,
+    mem_store: dict | None,
+    *,
+    query: str,
+    cast: list[str],
+    location: str,
+    max_chars: int = 700,
+) -> dict:
+    """Build compact read-only memory snippet for micro-beats / phone replies without polluting main turn state."""
+    ms = mem_store
+    if ms is None and root is not None:
+        try:
+            _, ms, _ = save_store.load_bundle(Path(root))
+        except Exception:
+            ms = None
+    if not isinstance(ms, dict):
+        return {}
+    try:
+        mv = save_store.retrieve_memory_view(
+            ms,
+            query=query,
+            cast=list(cast or []),
+            present_actors=['徐志北', *list(cast or [])],
+            location=str(location or ''),
+            max_chars=max(260, int(max_chars or 700)),
+            incremental=False,
+            model_scope=True,
+        )
+    except Exception:
+        return {}
+    out = {}
+    if mv.get('shared_scene_memory'):
+        out['shared'] = list(mv['shared_scene_memory'])[:6]
+    if mv.get('actor_private_memory'):
+        out['actor_private'] = mv['actor_private_memory']
+    return out
+
+
 def build_micro_beat_prompt(
     root: Path | str,
     state: dict,
@@ -443,6 +483,7 @@ def build_micro_beat_prompt(
     wardrobe_hints: dict | None = None,
     stage_hints: dict | None = None,
     hidden_hints: dict | None = None,
+    mem_store: dict | None = None,
 ) -> tuple[str, str]:
     """Construct ultra-lightweight, zero-secret System 1 prompt for 1-2s fast reaction."""
     cast_lines = []
@@ -462,6 +503,9 @@ def build_micro_beat_prompt(
         '5. 描写人物穿着/外貌时严格服从 wardrobe_brief，禁止回退已褪去或未穿戴的衣物。\n'
         '6. 若玩家请求实质越界/交易/移动，将 hint_escalate 设为 true 并给出 1 句自然停顿提示。'
     )
+    mem_snip = _compact_memory_snippet(
+        root, mem_store, query=str(player_text or ''), cast=cast, location=location, max_chars=700,
+    )
     user_obj = {
         'location': location,
         'present_cast': cast_lines or ['当前独处'],
@@ -473,6 +517,7 @@ def build_micro_beat_prompt(
             **({'wardrobe_brief': dict(wardrobe_hints)} if isinstance(wardrobe_hints, dict) and wardrobe_hints else {}),
             **({'unlocked_secrets': unlocked_notes} if unlocked_notes else {}),
         },
+        **({'shared_memory': mem_snip} if mem_snip else {}),
         'recent_context': recent_lines[-3:],
         'prior_micro_exchanges': [
             {'player': x.get('input', ''), 'reply': [m.get('text', '') for m in (x.get('messages') or [])]}
@@ -582,47 +627,53 @@ def build_micro_bridge_for_zone2(root: Path | str, save_epoch: str, location: st
 # ---------------- Diegetic Phone Runtime Engine ----------------
 
 def _empty_phone_runtime(save_epoch: str = '') -> dict:
-    return {
-        'version': 1,
-        'save_epoch': str(save_epoch or ''),
-        'threads': {},          # contact_name -> list of msg dicts
-        'pending_bridge': [],   # list of short summaries waiting for next main turn Zone 2
-        'sent_in_gap': 0,
-        'pending_sends': 0,
-        'gap_anchor_id': '',
-        'synced_seg_ids': [],
-        'updated_at': time.time(),
-    }
+    base = save_store.default_phone_store(save_epoch)
+    base['updated_at'] = time.time()
+    return base
 
 
 def load_phone_runtime(root: Path | str, save_epoch: str | None = None) -> dict:
     p = Path(root) / PHONE_STATE_REL
     raw = _read_json(p)
-    if not raw or raw.get('version') != 1:
+    if not raw or raw.get('version') != save_store.PHONE_SCHEMA_VERSION:
         return _empty_phone_runtime(save_epoch or '')
-    if save_epoch is not None and str(raw.get('save_epoch') or '') != str(save_epoch):
-        clear_phone_runtime(root)
-        return _empty_phone_runtime(save_epoch)
     raw.setdefault('threads', {})
     raw.setdefault('pending_bridge', [])
     raw.setdefault('sent_in_gap', 0)
     raw.setdefault('pending_sends', 0)
     raw.setdefault('gap_anchor_id', '')
     raw.setdefault('synced_seg_ids', [])
+    raw.setdefault('pending_mute_flip_adr', False)
+    # 存档/phone_store.json now follows save slots & undo snapshots atomically.
+    # On save_epoch rotation (e.g. undo / restore), PRESERVE thread history and only clear transient gap bridge counters.
+    if save_epoch is not None and str(raw.get('save_epoch') or '') != str(save_epoch):
+        raw['save_epoch'] = str(save_epoch)
+        raw['pending_bridge'] = []
+        raw['sent_in_gap'] = 0
+        raw['pending_sends'] = 0
+        raw['gap_anchor_id'] = ''
     return raw
 
 
 def save_phone_runtime(root: Path | str, data: dict) -> dict:
     out = dict(data)
-    out['version'] = 1
+    out['version'] = save_store.PHONE_SCHEMA_VERSION
     out['updated_at'] = time.time()
     _atomic_write_json(Path(root) / PHONE_STATE_REL, out)
     return out
 
 
-def clear_phone_runtime(root: Path | str) -> None:
+def clear_phone_runtime(root: Path | str, *, keep_empty_file: bool = False) -> None:
     try:
-        (Path(root) / PHONE_STATE_REL).unlink(missing_ok=True)
+        (Path(root) / LEGACY_PHONE_STATE_REL).unlink(missing_ok=True)
+    except Exception:
+        pass
+    p = Path(root) / PHONE_STATE_REL
+    try:
+        if keep_empty_file:
+            _atomic_write_json(p, _empty_phone_runtime(''))
+        else:
+            p.unlink(missing_ok=True)
     except Exception:
         pass
 
@@ -838,7 +889,7 @@ def build_phone_view(
             'spot': str(item.get('spot') or '隐蔽角落'),
             'hidden': bool(item.get('hidden', True)),
             'detected_risk': max(0, min(100, int(item.get('detected_risk') or 0))),
-            'installed_at': str(item.get('installed_at') or ''),
+            'installed_at': str(item.get('installed_clock') or item.get('installed_at') or ''),
             'remote_cast': remote_here,
             'signal_live': True,
         })
@@ -874,6 +925,7 @@ def build_phone_reply_prompt(
     stage_hint: str = '',
     state: dict | None = None,
     hidden_hint: str = '',
+    mem_store: dict | None = None,
 ) -> tuple[str, str]:
     anchor = _voice_anchor_for_state(contact, state, stage_hint=stage_hint, defense_intact=defense_intact)
     if root is not None:
@@ -890,12 +942,16 @@ def build_phone_reply_prompt(
         '3. 严守称谓辈分与驻地铁律（徐念薇为二姐/养姐非妹妹，禁喊志北哥哥或自称妹妹/小妹；苏婉青常住市中心顶层公寓非主宅）；'
         f'未破防前保持礼法分寸，{secret_rule}。'
     )
+    mem_snip = _compact_memory_snippet(
+        root, mem_store, query=str(player_message or ''), cast=[contact], location=contact_location or '', max_chars=700,
+    )
     user_obj = {
         'contact': contact,
         'defense_intact': bool(defense_intact),
         **({'persona_stage': stage_hint} if stage_hint else {}),
         **({'current_mood_nuance': hidden_hint} if hidden_hint else {}),
         **({'unlocked_secrets': unlocked_notes} if unlocked_notes else {}),
+        **({'shared_memory': mem_snip['shared']} if mem_snip.get('shared') else {}),
         'your_current_location': contact_location or '外出途中',
         'clock': f"第{clock.get('day', 1)}天 {clock.get('time', '12:00')}",
         'recent_messages': [

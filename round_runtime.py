@@ -570,7 +570,22 @@ def _round_conditions(value, body, *, intimate_mode=False):
     return value
 
 
-def _validate_scene_state(raw, active_cast, building_cast=None):
+_NPC_MENTION_ALIASES = {
+    '沈知韫': ('沈知韫', '知韫', '沈董', '董事长', '母亲', '妈'),
+    '苏婉青': ('苏婉青', '婉青', '嫂子', '嫂嫂', '少奶奶', '苏女士'),
+    '徐念薇': ('徐念薇', '念薇', '二姐', '姐姐', '二小姐', '徐小姐'),
+    '徐承邺': ('徐承邺', '承邺', '大哥', '养兄', '徐总', '大少爷'),
+}
+
+
+def _actor_mentioned_in_text(who, text):
+    if not text:
+        return True
+    aliases = _NPC_MENTION_ALIASES.get(who) or (who,)
+    return any(tok in text for tok in aliases)
+
+
+def _validate_scene_state(raw, active_cast, building_cast=None, *, prose_text='', player_input=''):
     """Validate optional resolution.scene_state dict (privacy/sub_location/present_actors/attire/traces/inter_heroine/intimate_active)."""
     if raw is None or raw == '':
         return None
@@ -783,6 +798,7 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
         clean_us = list(dict.fromkeys(x.strip()[:48] for x in us[:4] if x.strip()))
         if clean_us:
             out['unlock_secrets'] = clean_us
+    mention_haystack = (str(prose_text or '') + '\n' + str(player_input or '')).strip()
     if 'npc_moves' in raw and raw['npc_moves'] not in (None, ''):
         nm = raw['npc_moves']
         if not isinstance(nm, dict):
@@ -792,6 +808,8 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
         clean_nm = {}
         for who, spec in nm.items():
             if who not in CONDITION_NPCS or who in present_here or not isinstance(spec, dict):
+                continue
+            if mention_haystack and not _actor_mentioned_in_text(who, mention_haystack):
                 continue
             loc_to = str(spec.get('location') or '').strip()
             if loc_to not in valid_locs:
@@ -808,6 +826,8 @@ def _validate_scene_state(raw, active_cast, building_cast=None):
         clean_na = {}
         for who, spec in na.items():
             if who not in CONDITION_NPCS or who in present_here or not isinstance(spec, dict):
+                continue
+            if mention_haystack and not _actor_mentioned_in_text(who, mention_haystack):
                 continue
             try:
                 eta = int(spec.get('eta_min'))
@@ -1193,8 +1213,11 @@ def acquire_process_lock(root, *, timeout=10.0, conflict_message='已有其他�
             if getattr(exc, 'errno', None) in (_LOCK_FALLBACK_ERRNOS | _LOCKF_DEGRADE_ERRNOS):
                 continue
             raise
-    if not locked and last_exc is not None and getattr(last_exc, 'errno', None) not in (_LOCK_FALLBACK_ERRNOS | _LOCKF_DEGRADE_ERRNOS):
-        raise last_exc
+    if not locked and (fcntl is not None or msvcrt is not None):
+        raise RecoveryError(
+            f'无法获取跨进程文件锁（{last_exc or "all lock candidates failed"}），'
+            '为防并发写坏存档已中止写入，请检查 Termux 临时目录与工作区权限'
+        )
     try:
         yield
     finally:
@@ -1331,7 +1354,7 @@ class RoundStore:
             raise ValueError('journal file set')
         for name in key_set:
             if name not in set(FILES) | {META, SHOP_UNDO} and not re.fullmatch(
-                r'(?:日志/Round_\d+_[0-9a-f]{16}\.txt|\.round-runtime/interaction/(?:\d{12}|playback)\.json|\.round-runtime/story/tasks\.json|存档/(?:近期演播|memory_store|四层记忆)\.json)',
+                r'(?:日志/Round_\d+_[0-9a-f]{16}\.txt|\.round-runtime/interaction/(?:\d{12}|playback)\.json|\.round-runtime/story/(?:tasks|pending-cluster|micro-beats|persona-correction)\.json|存档/(?:近期演播|memory_store|四层记忆|phone_store)\.json)',
                 name,
             ):
                 raise ValueError('journal path: ' + str(name))
@@ -1359,7 +1382,12 @@ class RoundStore:
                 _fsync_dir(journal.parent)
             except Exception as exc:
                 raise RecoveryError('未完成事务尚未恢复，记录已保留；请修复存储/权限后运行recover') from exc
-        for relative in (*FILES, RECENT_PLAYBACK, META, SHOP_UNDO, '.round-runtime/story/tasks.json', '.round-runtime/journal.json'):
+        for relative in (
+            *FILES, RECENT_PLAYBACK, save_store.PHONE_STORE_PATH, META, SHOP_UNDO,
+            '.round-runtime/story/tasks.json', '.round-runtime/story/pending-cluster.json',
+            '.round-runtime/story/micro-beats.json', '.round-runtime/story/persona-correction.json',
+            '.round-runtime/journal.json',
+        ):
             target = self._path(relative)
             for leftover in target.parent.glob('.' + target.name + '.round-tmp-*'):
                 if leftover.is_file() and not leftover.is_symlink():

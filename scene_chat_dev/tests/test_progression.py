@@ -202,7 +202,7 @@ class DailyStaminaPacingChecks(unittest.TestCase):
   data=json.loads((h.root/'data.json').read_text(encoding='utf-8'))
   data['story_runtime']['clock']={'day':1,'time':'09:00'}
   (h.root/'data.json').write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
-  h.accept(option='A',category='A',time='17:00')
+  h.accept(option='A',category='A',time='17:00',text='一直忙到傍晚五点，房间里灯光安静下来。')
   h.play()
   # 50 - 2 (A) + 24 (cap for 8h) = 72
   self.assertEqual(h.energy(),72)

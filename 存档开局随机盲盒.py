@@ -888,10 +888,14 @@ def initialize_prologue(root, request_id, scenario_id=None):
     files[ir.ARCHIVE + '/000000000001.json'] = rr._json(row)
     files[ir.PLAYBACK] = rr._json(pb_obj)
     files[rr.RECENT_PLAYBACK] = rr._json(save_store.append_recent_segment(save_store.default_recent(), row, playback_state=pb_obj))
+    files[save_store.PHONE_STORE_PATH] = rr._json(save_store.default_phone_store())
     revision = rr._revision(files)
     receipt = {'request_id': ident, 'revision': revision, 'round': 1, 'state_version': 1, 'status': 'committed', 'replayed': False}
     files[rr.META] = rr._json({'version': 1, 'sequence': 1, 'receipts': {ident: {'payload_hash': rr._digest(rr._json(chosen)), 'receipt': receipt}}})
     store._commit_files(files)
+    epoch_path = store._path('.round-runtime/save-epoch.json')
+    if not epoch_path.is_file():
+        rr._atomic(epoch_path, rr._json({'version': 1, 'epoch': uuid.uuid4().hex, 'request_id': ident}))
     return {'scenario_id': chosen['id'], 'replayed': False}
 
 

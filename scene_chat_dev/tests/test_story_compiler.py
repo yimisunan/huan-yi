@@ -1477,7 +1477,7 @@ class StoryCompilerTests(unittest.TestCase):
         }
         import copy as _copy
         import save_store as _ss
-        st_active, ly_active, _ = _ss.load_bundle(ROOT)
+        st_active, ly_active = _ss.default_state(), _ss.default_memory_store()
         st_active = _copy.deepcopy(st_active)
         st_active['tasks'] = {'current': {'id': 'TASK-001', 'status': '进行中'}, 'history': []}
         mock_files = {
@@ -1565,7 +1565,7 @@ class StoryCompilerTests(unittest.TestCase):
         import interaction_runtime as ir
         import save_store as _ss
 
-        st_cur, ms_cur, _ = _ss.load_bundle(ROOT)
+        st_cur, ms_cur = _ss.default_state(), _ss.default_memory_store()
         mock_files = {
             _ss.SAVE_STATE_PATH: json.dumps(st_cur, ensure_ascii=False).encode('utf-8'),
             _ss.MEMORY_STORE_PATH: json.dumps(ms_cur, ensure_ascii=False).encode('utf-8'),

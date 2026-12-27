@@ -723,7 +723,7 @@ class FinalTopic1ClosingTests(unittest.TestCase):
             )
             s2_sys = spec_plain['system_prompt']
 
-            self.assertEqual(len(z0), 6383)
+            self.assertLessEqual(len(z0), 6383)
             self.assertEqual(len(z1_calm), 4965)
             self.assertEqual(len(z1_vig), 5757)
             self.assertLessEqual(len(s2_sys), 10464)

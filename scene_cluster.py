@@ -662,6 +662,8 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
         'base_audit': last_audit,
         'cluster_batch': {
             'beat_count': len(beats),
+            'beat_ids': [str(b.get('id') or '') for b in beats if b.get('id')],
+            'request_ids': [str(b.get('request_id') or '') for b in beats if b.get('request_id')],
             'total_provisional_cost': total_provisional_cost,
             'total_provisional_vigor': total_provisional_vigor,
             'highest_category': highest_cat,

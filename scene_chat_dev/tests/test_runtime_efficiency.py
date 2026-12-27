@@ -144,7 +144,7 @@ class RuntimeEfficiencyTests(unittest.TestCase):
             'checks': {'intent': '递水', 'knowledge': '仅在场', 'action': '无登记操作', 'pace': '交还'},
             'resolution': {
                 'category': 'A', 'basis': '日常递水互动',
-                'clock': {'day': 1, 'time': '23:10', 'basis': '递水闲谈约5分钟'},
+                'clock': {'day': 1, 'time': '15:15', 'basis': '递水闲谈约5分钟'},
                 'events': [],
                 'memory': {'fact': '', 'anchor_ops': [], 'chronicle_digest': ''},
                 'conditions': {'intensity': 'A', 'effective_progress': True, 'scene': '徐家主宅', 'npc': None, 'action_changed': True, 'stress_signals': 0, 'breakout_triggered': []},

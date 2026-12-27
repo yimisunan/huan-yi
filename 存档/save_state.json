@@ -30,13 +30,14 @@
     "event_cooldowns": {},
     "global_cooldown": 0,
     "heroine_cd": 0,
-    "last_time_slot": "evening",
+    "keepsake_return_seeds": {},
+    "last_time_slot": "afternoon",
     "next_thread_seq": 1,
     "offstage_clocks": {},
     "pending_seeds": [],
     "recent_channels": [],
     "recent_motifs": [],
-    "scene_location": "徐家主宅",
+    "scene_location": "市中心顶层公寓",
     "scene_turns": 0,
     "sensual_drought": 0,
     "turns_since_beat": 99
@@ -146,6 +147,7 @@
       "沈知韫": {},
       "苏婉青": {}
     },
+    "climax_held_targets": [],
     "control": {
       "徐念薇": -35,
       "沈知韫": -60,
@@ -226,12 +228,13 @@
     "just_equipped_wardrobe": [],
     "just_leveled_body_dev": [],
     "keepsakes": [],
+    "last_ks_revealed": [],
     "next_keepsake_seq": 1,
     "noise_risk": 0,
     "present_actors": [
-      "沈知韫"
+      "苏婉青"
     ],
-    "privacy": "semi_open",
+    "privacy": "locked_private",
     "public_mask": {
       "徐念薇": {
         "reason": "",
@@ -252,13 +255,23 @@
     "session_beats": 0,
     "session_charm_gained": false,
     "session_econ_climax_paid": false,
+    "session_intimate_aff": {
+      "徐念薇": 0,
+      "沈知韫": 0,
+      "苏婉青": 0
+    },
     "session_orgasms": {
       "徐念薇": 0,
       "沈知韫": 0,
       "苏婉青": 0
     },
     "session_participants": [],
-    "sub_location": "主宅二楼小客厅",
+    "sub_location": "公寓步入式储物廊",
+    "synced_afterglow": {
+      "徐念薇": 0,
+      "沈知韫": 0,
+      "苏婉青": 0
+    },
     "tipsy_turns": {
       "徐念薇": 0,
       "沈知韫": 0,
@@ -384,6 +397,12 @@
     "version": 2
   },
   "mechanics": {
+    "abyss_temper": {
+      "count": 0,
+      "focus_wager_ready": false,
+      "spec_refreshed_day": 0,
+      "zone_imprint": {}
+    },
     "achievements": [],
     "c_streak": {
       "徐念薇": {
@@ -410,6 +429,7 @@
       "沈知韫": [],
       "苏婉青": []
     },
+    "host_law_vigor_day": 0,
     "host_opportunities": {
       "intel": {},
       "徐念薇": {},
@@ -422,6 +442,9 @@
       "沈知韫": false,
       "苏婉青": false
     },
+    "item_budget_level": 0,
+    "just_first_triggered": {},
+    "just_unlocked_depravity_caps": {},
     "masturbation_trace": {
       "徐念薇": 0,
       "沈知韫": 0,
@@ -442,17 +465,20 @@
       "沈知韫": [],
       "苏婉青": []
     },
-    "physiology_seed": "cdf99682d2024118b94fd78c185eef58",
+    "physiology_seed": "0ab802f6f75249828121d5af3d5d04eb",
     "pregnancy_latent_until": {
       "徐念薇": 0,
       "沈知韫": 0,
       "苏婉青": 0
     },
     "secrets_unlocked": [],
+    "settlement_policy": "v2",
+    "shame19_last_action": {},
     "specializations": {
       "equipped": "",
       "owned": []
     },
+    "spycam_evidence": {},
     "su_affection_85_unlocked": false,
     "visits": {
       "徐念薇": {},
@@ -480,41 +506,49 @@
   "npc_mind": {
     "徐念薇": {
       "aff_delta_last": 0,
+      "aff_hist": [],
       "impressions": [],
       "last_shift_kind": "",
       "mood": "",
       "mood_ttl": 0,
-      "preoccupation": "在画室独自赶画避开徐家争斗，暗中却愈发觉得志北这些年的怯懦并不像表面那样简单",
+      "preoccupation": "专注赶制秋季美院联展画稿，刻意避开主宅餐桌的虚伪客套与徐家权争，对同住屋檐下的家人保持干净疏离",
+      "recover_left": 0,
       "relations": {},
       "resentment": 0
     },
     "徐承邺": {
       "aff_delta_last": 0,
+      "aff_hist": [],
       "impressions": [],
       "last_shift_kind": "",
       "mood": "",
       "mood_ttl": 0,
       "preoccupation": "在外高调资本围剿徐氏核心产业，急于用真战绩向沈知韫证明自己理应堂堂正正接权",
+      "recover_left": 0,
       "relations": {},
       "resentment": 0
     },
     "沈知韫": {
       "aff_delta_last": 0,
+      "aff_hist": [],
       "impressions": [],
       "last_shift_kind": "",
       "mood": "",
       "mood_ttl": 0,
-      "preoccupation": "距志北21岁终审只剩一年，一边稳住养子在外的资本围剿，一边在严苛保护壳下暗自掂量亲生子的定力",
+      "preoccupation": "临近股东会终审，一边压制承邺激进扩张、稳住集团，一边以物质周全打发小儿子",
+      "recover_left": 0,
       "relations": {},
       "resentment": 0
     },
     "苏婉青": {
       "aff_delta_last": 0,
+      "aff_hist": [],
       "impressions": [],
       "last_shift_kind": "",
       "mood": "",
       "mood_ttl": 0,
-      "preoccupation": "盘算回主宅周旋稳住婆婆的礼数与丈夫的远程要求，独守空房的倦意里已隐隐看清局势",
+      "preoccupation": "独守冷清顶层公寓，按日历准备回主宅请安礼数，盘算如何两头应付婆婆与承邺",
+      "recover_left": 0,
       "relations": {},
       "resentment": 0
     }
@@ -535,7 +569,7 @@
       "体力": 100,
       "内射": 0,
       "堕落": 0,
-      "好感": 82,
+      "好感": 52,
       "怀孕": false,
       "欲望": 0,
       "羞耻": 100,
@@ -563,12 +597,12 @@
   },
   "presence": {
     "徐志北": {
-      "location": "徐家主宅",
-      "reason": "常住"
+      "location": "市中心顶层公寓",
+      "reason": "应托送充电宝与汤盅到访"
     },
     "徐念薇": {
       "location": "徐家主宅",
-      "reason": "晚间在卧室休息"
+      "reason": "周末在家"
     },
     "沈知韫": {
       "location": "徐家主宅",
@@ -580,35 +614,49 @@
     }
   },
   "rendered_sha256": {
-    "data_runtime": "7a4523551857e6d18eafb60bc4a83ff96c656084dce1cd0ffdcdd3449759ddb3",
+    "data_runtime": "d705e082cc8180c0b82b7718cf17a8cc9e47e5d0e15f510f7b82a47f058d1e9d",
     "items_txt": "53acf6c14bff73f357e2b5c7098f61fb396ca8ada4f1b9792953272d8a413cd6",
-    "memory_txt": "78ffe5e07b946a608c18ab7a21be1da713ff99faa88e27e27475e6aca7fa6019"
+    "memory_txt": "6e52489eff9334983f1aa84400950d90574d23f82699d92a1119242c875ac64b"
   },
   "runtime": {
     "action_index": 0,
     "clock": {
       "day": 1,
-      "time": "22:40"
+      "time": "14:30"
     },
     "closed_by": "",
     "item_recovered": 0,
     "last_closed": 0,
-    "last_segment_id": "prologue-16abb4db784da0f89ff43e9d0db1923a",
+    "last_segment_id": "prologue-6dc6154535e80170f2bd809cae499ea3",
     "last_sequence": 1,
     "memory_round": 1,
     "phase": "ready",
     "prologue": {
-      "heroine": "沈知韫",
-      "privacy": "semi_open",
-      "request_id": "reset-20261221_015820_592880203c0e41ea81573bce05cecd35",
-      "scenario_id": "zhiyun_rain_aftermath",
-      "sub_location": "主宅二楼小客厅",
-      "title": "周五雨夜 · 主宅归宅 · 母亲",
-      "weekday": "周五"
+      "heroine": "苏婉青",
+      "privacy": "locked_private",
+      "request_id": "reset-20261228_011912_cada4ef3490745a4bb3274ca94222c36",
+      "scenario_id": "wanqing_blackout_ladder",
+      "sub_location": "公寓步入式储物廊",
+      "title": "周六午后 · 停电偶遇 · 嫂子",
+      "weekday": "周六"
     },
-    "weekday": "周五"
+    "weekday": "周六"
   },
   "shop": {
+    "concierge_services": {
+      "active_clear_room": {
+        "day": 0,
+        "location": "",
+        "turns": 0
+      },
+      "day": 0,
+      "pending_parcel": {},
+      "used": {}
+    },
+    "daily_redeemed": {
+      "counts": {},
+      "day": 0
+    },
     "dynamic_catalog": [],
     "echoes": [],
     "next_dyn_seq": 1,
@@ -621,17 +669,17 @@
       "complete_round": null,
       "id": "TASK-001",
       "issue_round": 1,
-      "item_desc": "苏绣真丝手帕",
+      "item_desc": "便携复古小夜灯",
       "status": "进行中",
-      "target": "沈知韫",
+      "target": "苏婉青",
       "tier": "small",
-      "title": "雨夜微澜",
-      "value": 85
+      "title": "闷热微光",
+      "value": 42
     },
     "history": [],
     "pending_items": []
   },
-  "version": 4,
+  "version": 5,
   "vigilance": {
     "位置": "外地",
     "目标": {

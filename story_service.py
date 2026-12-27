@@ -726,8 +726,36 @@ class StoryService:
                         for b in (cl.get('beats') or [])
                         if isinstance(b, dict) and b.get('request_id')
                     }
+                    cluster_beat_ids = {
+                        str(b.get('id') or '')
+                        for b in (cl.get('beats') or [])
+                        if isinstance(b, dict) and b.get('id')
+                    }
                 except Exception:
                     cluster_req_ids = set()
+                    cluster_beat_ids = set()
+                # Crash-recovery reconciliation 1: if a committed cluster_seal already settled these beats, clear stale pending-cluster.json
+                if cluster_req_ids or cluster_beat_ids:
+                    already_sealed = False
+                    for job in state['jobs'].values():
+                        if job.get('status') == 'committed' and job.get('cluster_seal'):
+                            cb = job.get('cluster_batch') if isinstance(job.get('cluster_batch'), dict) else {}
+                            cb_bids = {str(x) for x in (cb.get('beat_ids') or ()) if x}
+                            cb_rids = {str(x) for x in (cb.get('request_ids') or ()) if x}
+                            if (cb_bids and (cb_bids & cluster_beat_ids)) or (cb_rids and (cb_rids & cluster_req_ids)):
+                                already_sealed = True
+                                break
+                    if already_sealed:
+                        scluster.clear_cluster(self.root)
+                        cluster_req_ids = set()
+                # Crash-recovery reconciliation 2: promote orphaned undo-pending snapshot of latest committed job (never for cluster_buffered beats)
+                latest_id_rec = state.get('latest')
+                latest_job_rec = (state.get('jobs') or {}).get(latest_id_rec) if latest_id_rec else None
+                if isinstance(latest_job_rec, dict) and latest_job_rec.get('status') == 'committed' and self._has_pending_undo(latest_id_rec):
+                    if latest_job_rec.get('cluster_buffered'):
+                        self._discard_pending_undo(latest_id_rec)
+                    else:
+                        self._promote_pending_undo(latest_id_rec)
                 if cluster_req_ids:
                     for job in list(state['jobs'].values()):
                         if (
@@ -744,6 +772,9 @@ class StoryService:
                                     res.pop('before_save_state', None)
                                 job.update(status='committed', error='', lease=None, cluster_buffered=True)
                                 self._write(state)
+                            jrid_cl = str(job.get('request_id') or '')
+                            if jrid_cl and self._has_pending_undo(jrid_cl):
+                                self._discard_pending_undo(jrid_cl)
                 for job in state['jobs'].values():
                     if job.get('reservation') and job['status']=='preparing':
                         sp.refund(self,state,job,'interrupted','准备过程被中断，预扣已返还。')
@@ -1069,8 +1100,8 @@ class StoryService:
                     cfg['settlement']['agy_model_id'] = amid
                 if 'agy_max_turns' in stin:
                     amt = stin['agy_max_turns']
-                    if type(amt) is not int or not 2 <= amt <= 20:
-                        raise rr.RoundError('Antigravity 副模型自动清窗轮数须为 2～20 的整数')
+                    if type(amt) is not int or not 1 <= amt <= 20:
+                        raise rr.RoundError('Antigravity 副模型自动清窗轮数须为 1～20 的整数')
                     cfg['settlement']['agy_max_turns'] = amt
                 if 'base_url' in stin:
                     bu = str(stin['base_url'] or '').strip()
@@ -1371,6 +1402,7 @@ class StoryService:
             with self.store._locked():
                 if self._save_epoch() != cur_epoch_before:
                     raise rr.ConflictError('导演精修期间存档已切换或撤回，已放弃回写以防污染新档')
+                wal_updates = {}
                 if disk_record_path is not None and disk_record_path.is_file():
                     try:
                         drow = rr.load_request(disk_record_path.read_text(encoding='utf-8'))
@@ -1382,7 +1414,8 @@ class StoryService:
                             vmap[tier] = polished_script
                             dm['voice_scripts'] = vmap
                             dm['voice_director_polished'] = True
-                            rr._atomic(disk_record_path, rr._json(drow))
+                            rel_disk = str(disk_record_path.resolve().relative_to(self.root.resolve())).replace('\\', '/')
+                            wal_updates[rel_disk] = rr._json(drow)
                     except Exception:
                         pass
                 _, _, recent = save_store.load_bundle(self.root)
@@ -1401,7 +1434,9 @@ class StoryService:
                             changed = True
                         break
                 if changed:
-                    rr._atomic(self.root / '存档' / '近期演播.json', rr._json(recent))
+                    wal_updates[rr.RECENT_PLAYBACK] = rr._json(recent)
+                if wal_updates:
+                    self.store._commit_files(wal_updates)
         elif source_kind == 'cluster' and seg_id:
             with self.store._locked():
                 if self._save_epoch() != cur_epoch_before:
@@ -2303,11 +2338,21 @@ class StoryService:
         if any(j['status'] in blocking_statuses for j in state['jobs'].values()) or self._bridge_view(state).get('busy'):
             raise rr.ConflictError(f'仍有行动在处理，请等待完成并暂停桥接后再{action_label}')
 
+    def _clear_tts_prewarm_state(self):
+        with self._stream_lock:
+            self._prewarmed_keys.clear()
+        ctrl = getattr(self, '_tts_controller', None)
+        if ctrl is not None and hasattr(ctrl, 'clear_prewarm'):
+            try:
+                ctrl.clear_prewarm()
+            except Exception:
+                pass
+
     def new_game(self, body):
         self.start()
         rr._keys(
             body,
-            {'request_id', 'save_epoch', 'confirm', 'scenario_id', 'reroll_only'},
+            {'request_id', 'save_epoch', 'confirm', 'scenario_id', 'reroll_only', 'discard_pending_cluster'},
             'new_game',
             {'request_id', 'save_epoch', 'confirm'},
         )
@@ -2324,6 +2369,9 @@ class StoryService:
         reroll_only = bool(body.get('reroll_only', False))
         if 'reroll_only' in body and not isinstance(body['reroll_only'], bool):
             raise rr.RoundError('reroll_only 须为布尔值')
+        discard_pending_cluster = bool(body.get('discard_pending_cluster', False))
+        if 'discard_pending_cluster' in body and not isinstance(body['discard_pending_cluster'], bool):
+            raise rr.RoundError('discard_pending_cluster 须为布尔值')
 
         experimental = getattr(self, 'experimental', None)
         from contextlib import nullcontext
@@ -2340,6 +2388,9 @@ class StoryService:
                 state = self._read()
                 self._expire(state)
                 self._assert_idle_for_save_mutation(state, experimental, '开新档')
+                has_pending_beats = scluster.has_pending_beats(self.root, epoch)
+                if has_pending_beats and not discard_pending_cluster:
+                    raise rr.ConflictError('当前尚有未落印的本场交锋，请先落印结算或确认放弃后再开新档 [cluster_seal_required]')
                 cleaner = self._load_cleaner_module()
                 opening = self._load_opening_module()
                 scenarios = opening.list_scenarios()
@@ -2352,7 +2403,7 @@ class StoryService:
                 if reroll_only:
                     if cur_summary['incompatible']:
                         raise rr.ConflictError('当前档案不能免费重摇，请确认留档后开启新档')
-                    if int(cur_summary.get('actions') or 0) > 0:
+                    if int(cur_summary.get('actions') or 0) > 0 or has_pending_beats:
                         raise rr.ConflictError('已有正式行动，无法免费重摇序幕，请使用重开新档')
                     keep_backup = False
                     if chosen_sid is None:
@@ -2360,6 +2411,11 @@ class StoryService:
                         pool = [sid for sid in valid_ids if sid != cur_sid] or valid_ids
                         idx = int(hashlib.sha256(body['request_id'].encode('utf-8')).hexdigest()[:8], 16) % len(pool)
                         chosen_sid = pool[idx]
+                keep_bridge = {
+                    k: state[k]
+                    for k in ('bridge_monitor', 'bridge_seen', 'bridge_model', 'bridge_control', 'bridge_runners')
+                    if k in state
+                }
                 try:
                     reset_res = cleaner._reset_files(
                         self.root,
@@ -2372,13 +2428,18 @@ class StoryService:
                     raise rr.RoundError(str(exc)) from exc
                 except RuntimeError as exc:
                     raise rr.ConflictError(str(exc)) from exc
+                if keep_bridge:
+                    fresh_state = self._read()
+                    fresh_state.update(keep_bridge)
+                    self._write(fresh_state)
                 data = json.loads(self.store._files()['data.json'] or b'{}')
                 self._clear_preview()
+                self._clear_tts_prewarm_state()
                 ir.clear_persona_correction(self.root)
                 sp.clear_shop_undo_record(self)
                 scluster.clear_cluster(self.root)
                 mi.clear_micro_state(self.root)
-                mi.clear_phone_runtime(self.root)
+                mi.clear_phone_runtime(self.root, keep_empty_file=True)
                 sw.clear_tickets(self.root)
                 result = {
                     'status': 'reset',
@@ -2399,14 +2460,16 @@ class StoryService:
             summary = cleaner.current_save_summary(self.root)
             data = json.loads(self.store._files().get('data.json') or b'{}')
             actions = int(summary.get('actions') or 0)
+            epoch = self._save_epoch()
+            has_pending_beats = scluster.has_pending_beats(self.root, epoch)
             return {
                 'scenarios': opening.list_scenarios(),
                 'current': data.get('prologue'),
                 'actions': actions,
-                'can_reroll': actions == 0 and not summary['incompatible'],
+                'can_reroll': actions == 0 and not summary['incompatible'] and not has_pending_beats,
                 'incompatible': summary['incompatible'],
                 'schema_label': save_store.schema_label(),
-                'save_epoch': self._save_epoch(),
+                'save_epoch': epoch,
             }
 
     def list_saves(self):
@@ -2452,12 +2515,15 @@ class StoryService:
         self.start()
         rr._keys(
             body,
-            {'save_epoch', 'slot_id', 'confirm', 'request_id'},
+            {'save_epoch', 'slot_id', 'confirm', 'request_id', 'discard_pending_cluster'},
             'restore_save',
             {'save_epoch', 'slot_id', 'confirm'},
         )
         if body['confirm'] != 'restore_save' or not isinstance(body['slot_id'], str) or not body['slot_id'].strip():
             raise rr.RoundError('回档确认信息无效')
+        discard_pending_cluster = bool(body.get('discard_pending_cluster', False))
+        if 'discard_pending_cluster' in body and not isinstance(body['discard_pending_cluster'], bool):
+            raise rr.RoundError('discard_pending_cluster 须为布尔值')
         req_id = body.get('request_id')
         if req_id is not None and (not isinstance(req_id, str) or not re.fullmatch(r'[A-Za-z0-9-]{1,100}', req_id)):
             raise rr.RoundError('回档请求编号无效')
@@ -2483,6 +2549,13 @@ class StoryService:
                 state = self._read()
                 self._expire(state)
                 self._assert_idle_for_save_mutation(state, experimental, '回档')
+                if scluster.has_pending_beats(self.root, epoch) and not discard_pending_cluster:
+                    raise rr.ConflictError('当前尚有未落印的本场交锋，请先落印结算或确认放弃后再回档 [cluster_seal_required]')
+                keep_bridge = {
+                    k: state[k]
+                    for k in ('bridge_monitor', 'bridge_seen', 'bridge_model', 'bridge_control', 'bridge_runners')
+                    if k in state
+                }
                 try:
                     res = cleaner.restore_save_slot(
                         self.root,
@@ -2494,12 +2567,16 @@ class StoryService:
                     raise rr.RoundError(str(exc)) from exc
                 except RuntimeError as exc:
                     raise rr.ConflictError(str(exc)) from exc
+                if keep_bridge:
+                    fresh_state = self._read()
+                    fresh_state.update(keep_bridge)
+                    self._write(fresh_state)
                 self._clear_preview()
+                self._clear_tts_prewarm_state()
                 ir.clear_persona_correction(self.root)
                 sp.clear_shop_undo_record(self)
                 scluster.clear_cluster(self.root)
                 mi.clear_micro_state(self.root)
-                mi.clear_phone_runtime(self.root)
                 sw.clear_tickets(self.root)
                 result = {
                     **res,
@@ -2536,6 +2613,14 @@ class StoryService:
     def _undo_key_hash(key):
         return hashlib.sha256(str(key).encode('utf-8')).hexdigest()[:32]
 
+    def _has_pending_undo(self, key):
+        try:
+            cleaner = self._load_cleaner_module()
+            pend_dir = self.root / cleaner.UNDO_PENDING / self._undo_key_hash(key)
+            return pend_dir.is_dir() and (pend_dir / 'undo_meta.json').is_file()
+        except Exception:
+            return False
+
     def _stage_pending_undo(self, key, *, player_input='', selection=None, operation=None, current_round=0):
         try:
             cleaner = self._load_cleaner_module()
@@ -2559,8 +2644,11 @@ class StoryService:
         try:
             cleaner = self._load_cleaner_module()
             cleaner.promote_undo_snapshot(self.root, self._undo_key_hash(key))
-        except Exception:
-            pass
+        except Exception as exc:
+            try:
+                self.record_diagnostic(key, stage='undo_promote', status='failed', error=f'{type(exc).__name__}: {exc}')
+            except Exception:
+                pass
 
     def _discard_pending_undo(self, key):
         try:
@@ -2632,6 +2720,47 @@ class StoryService:
                         affected_zero_turn_ops.append(f"领取委托奖励「{r.get('item_name', '委托赠礼')}」")
                     elif r.get('kind') == 'item_budget_upgrade':
                         affected_zero_turn_ops.append(f"道具恢复额度扩容至 {r.get('cap_after', '')}")
+                    elif r.get('kind') == 'passive_upgrade':
+                        affected_zero_turn_ops.append(
+                            f"被动技能升级「{r.get('target', '')}·{r.get('skill_name', '')}」（{r.get('level_before', '')}→{r.get('level_after', '')}）"
+                        )
+                    elif r.get('kind') == 'host_skill_unlock':
+                        affected_zero_turn_ops.append(
+                            f"解锁全局专长「{r.get('skill_name', r.get('skill_id', '专长'))}」（-{r.get('cost_exp', 0)}经验）"
+                        )
+                    elif r.get('kind') == 'specialize':
+                        sp_mode_lbl = {'buy': '解锁', 'try': '试用', 'equip': '装备'}.get(str(r.get('mode') or ''), str(r.get('mode') or ''))
+                        affected_zero_turn_ops.append(
+                            f"横向专精{sp_mode_lbl}「{r.get('spec_id', '')}」" + (f"（-{r.get('cost_exp', 0)}经验）" if int(r.get('cost_exp') or 0) > 0 else '')
+                        )
+                    elif r.get('kind') == 'wardrobe_equip':
+                        affected_zero_turn_ops.append(f"衣橱换穿「{r.get('heroine', '')}·{r.get('item_name', '衣饰')}」")
+                    elif r.get('kind') == 'wardrobe_unequip':
+                        affected_zero_turn_ops.append(f"衣橱收回「{r.get('heroine', '')}·{r.get('item_name', '衣饰')}」")
+                    elif r.get('kind') == 'wardrobe_to_keepsake':
+                        affected_zero_turn_ops.append(f"衣橱转入珍藏「{r.get('heroine', '')}·{r.get('item_name', '衣饰')}」")
+                    elif r.get('kind') == 'wardrobe_cycle_daily':
+                        affected_zero_turn_ops.append(f"切换今日常服「{r.get('heroine', '')}·{r.get('outfit_name', '常服')}」")
+                    elif r.get('kind') == 'wardrobe_pin':
+                        affected_zero_turn_ops.append(f"{'固定' if r.get('pinned') else '解除固定'}衣饰「{r.get('heroine', '')}·{r.get('item_name', '衣饰')}」")
+                    elif r.get('kind') == 'wardrobe_pending_wear':
+                        affected_zero_turn_ops.append(
+                            f"{'清空' if r.get('cleared') else '预约'}下次更衣「{r.get('heroine', '')}{('·' + r['item_name']) if r.get('item_name') else ''}」"
+                        )
+                    elif r.get('kind') == 'item_rename':
+                        affected_zero_turn_ops.append(f"道具重命名「{r.get('old_name', '')}」→「{r.get('new_name', '')}」")
+                    elif r.get('kind') == 'keepsake_manage':
+                        affected_zero_turn_ops.append(f"私密珍藏处置「{r.get('owner', '')}·{r.get('name', '藏品')}」({r.get('action', '')})")
+                    elif r.get('kind') == 'intel_acquire':
+                        affected_zero_turn_ops.append(f"录入商业情报「{r.get('intel_name', r.get('intel_id', '情报'))}」")
+                    elif r.get('kind') == 'business_leverage':
+                        affected_zero_turn_ops.append(
+                            f"{'启用' if r.get('action') == 'arm' else '撤下'}商业杠杆「{r.get('intel_name', r.get('leverage_armed', ''))}」"
+                        )
+                    elif r.get('kind') == 'intel_pr_suppress':
+                        affected_zero_turn_ops.append(f"资本公关压制风声（第{r.get('day', '')}天）")
+                    elif r.get('kind') == 'intel_leverage_refill':
+                        affected_zero_turn_ops.append(f"再生商战暗牌充能（+{r.get('charges', 0)}）")
         return {
             'available': bool(latest),
             'mode': 'undo_snapshot',
@@ -2682,20 +2811,43 @@ class StoryService:
                 state = self._read()
                 self._expire(state)
                 self._assert_idle_for_save_mutation(state, experimental, '撤回上一幕')
-                # O(1) cluster beat pop when unsealed beats exist (zero save_epoch churn)
+                # O(1) cluster beat pop when unsealed beats exist (zero save_epoch churn; request_id idempotent)
+                if (
+                    req_id
+                    and state.get('last_cluster_pop_req_id') == req_id
+                    and state.get('last_cluster_pop_epoch') == epoch
+                ):
+                    cur_cl_rep = scluster.load_cluster(self.root, save_epoch=epoch)
+                    return {
+                        'status': 'undone',
+                        'mode': 'cluster_pop',
+                        'save_epoch': epoch,
+                        'replayed': True,
+                        'restored_input': str(state.get('last_cluster_pop_input') or ''),
+                        'cluster': scluster.cluster_summary(cur_cl_rep),
+                        'undo': self.undo_summary(),
+                        'summary': cleaner.current_save_summary(self.root),
+                    }
                 cur_cluster = scluster.load_cluster(self.root, save_epoch=epoch)
                 if cur_cluster.get('beats'):
                     new_cl, popped = scluster.pop_last_beat(self.root, save_epoch=epoch)
+                    restored_in_pop = str((popped or {}).get('input') or '')
                     state['primary_session_nonce'] = secrets.token_hex(6)
+                    if req_id:
+                        state['last_cluster_pop_req_id'] = req_id
+                        state['last_cluster_pop_epoch'] = epoch
+                        state['last_cluster_pop_input'] = restored_in_pop
                     self._write(state)
                     self._clear_preview()
+                    self._clear_tts_prewarm_state()
                     mi.clear_micro_state(self.root)
+                    sw.clear_tickets(self.root)
                     res_pop = {
                         'status': 'undone',
                         'mode': 'cluster_pop',
                         'save_epoch': epoch,
                         'replayed': False,
-                        'restored_input': str((popped or {}).get('input') or ''),
+                        'restored_input': restored_in_pop,
                         'cluster': scluster.cluster_summary(new_cl),
                         'undo': self.undo_summary(),
                         'summary': cleaner.current_save_summary(self.root),
@@ -2719,6 +2871,7 @@ class StoryService:
                     fresh_state.update(keep_bridge)
                     self._write(fresh_state)
                 self._clear_preview()
+                self._clear_tts_prewarm_state()
                 ir.clear_persona_correction(self.root)
                 sp.clear_shop_undo_record(self)
                 scluster.clear_cluster(self.root)
@@ -3912,13 +4065,17 @@ class StoryService:
                 validated_payload = None
                 if job.get('entry_mode') == ir.MODE:
                     context = json.loads(self._blob(key, '.context.json').read_bytes())
+                    mem_cons_retries = int(job.get('memory_consistency_retries') or 0)
                     try:
                         maybe_parsed = rr.load_request(text)
                         if isinstance(maybe_parsed, dict) and maybe_parsed.get('dual_stage_version') == 1:
                             parsed_dual = maybe_parsed
                         if isinstance(maybe_parsed, dict):
                             cand_payload = ir.assemble(self, key, job, maybe_parsed, context, audit)
-                            ir.validate(self.root, cand_payload, self.store._files())
+                            ir.validate(
+                                self.root, cand_payload, self.store._files(),
+                                check_memory_consistency=(allow_settlement_retry and parsed_dual is not None and mem_cons_retries < 1),
+                            )
                             validated_payload = cand_payload
                     except rr.ConflictError:
                         if allow_settlement_retry and parsed_dual is not None:
@@ -3929,7 +4086,16 @@ class StoryService:
                             msg = str(exc)
                             # Settlement-layer errors (or foreground missing ONLY the decision block after
                             # passing prose & redline guardrails) are safely retryable without re-running foreground.
-                            if ir.is_settlement_retryable_error(msg):
+                            if '[memory_state_conflict]' in msg:
+                                if mem_cons_retries < 1:
+                                    job['memory_consistency_retries'] = mem_cons_retries + 1
+                                    self._write(state)
+                                    self.record_diagnostic(
+                                        key, stage='stage2_auto_retry', status='retryable_settlement',
+                                        error=msg, job=job, context=context, raw_text=text,
+                                    )
+                                    return {'retryable_settlement': True, 'error': msg, 'task': self._public(job)}
+                            elif ir.is_settlement_retryable_error(msg):
                                 self.record_diagnostic(
                                     key, stage='stage2_auto_retry', status='retryable_settlement',
                                     error=msg, job=job, context=context, raw_text=text,
@@ -4393,9 +4559,9 @@ class StoryService:
 
     def _fast_lane_channel(self):
         """Resolve effective fast-lane channel (Antigravity CLI or external HTTP API) without exposing secrets."""
-        import agy_story_worker as agy_w
-        cfg_path = self._agy_config_path()
         try:
+            import agy_story_worker as agy_w
+            cfg_path = self._agy_config_path()
             cfg = agy_w.load_config(cfg_path)
             return agy_w.resolve_micro_beat_channel(cfg)
         except Exception:
@@ -4701,20 +4867,41 @@ class StoryService:
                     ],
                 }
 
+            files = self.store._files()
+            mem_text_cl = (files.get(rr.FILES[0]) or b'').decode('utf-8')
+            st_cl_guard = {}
+            try:
+                st_cl_guard, _, _ = save_store.load_bundle(self.root, files)
+            except Exception:
+                st_cl_guard = {}
+            held_intel_cl = list(((st_cl_guard.get('intel') or {}).get('held')) or ())
+            eff_secrets_cl = tuple(dict.fromkeys([
+                *(context.get('secrets_unlocked') or ()),
+                *((st_cl_guard.get('mechanics') or {}).get('secrets_unlocked') or ()),
+            ]))
             try:
                 guard_res = sc.guardrail_check(
                     self.root,
                     context.get('location', ''),
                     list(context.get('cast') or []),
                     messages,
-                    '',
-                    secrets_unlocked=tuple(context.get('secrets_unlocked') or ()),
+                    mem_text_cl,
+                    secrets_unlocked=eff_secrets_cl,
                     allow_player_dialogue=allow_player_dlg,
                     max_player_dialogue=max_player_dlg,
+                    panels=st_cl_guard.get('panels'),
                     intimate_active=bool(context.get('intimate_active')),
                     decision=None if interrupted_flag else decision,
                     player_input=str(job.get('action') or ''),
+                    held_intel=held_intel_cl,
                 )
+                hard_sigs_cl = [
+                    s for s in ((guard_res or {}).get('review_signals') or ())
+                    if isinstance(s, dict) and s.get('kind') in ('secret_leak', 'persona_ooc')
+                ]
+                if hard_sigs_cl:
+                    first_sig = hard_sigs_cl[0]
+                    raise rr.RoundError(str(first_sig.get('summary') or first_sig.get('title') or '暗线或人设称谓越界'))
             except rr.RoundError as exc:
                 if job.get('reservation'):
                     sp.refund(self, state, job, 'failed', '前台红线守卫未通过，预扣已返还：' + str(exc))
@@ -4729,7 +4916,6 @@ class StoryService:
                 job['timing'].update(timing_update)
                 job['committed_at'] = time.time()
 
-            files = self.store._files()
             cur_epoch = self._save_epoch()
             cur_seg = ir.segment(self.root, files)
             last_seq = int((cur_seg or {}).get('sequence') or 0)
@@ -5113,38 +5299,42 @@ class StoryService:
                     'reason': '玩家在话音未落时当场打断，未读后文已完全作废',
                 }
                 summary = scluster.cluster_summary(new_cl)
-            follow_body = {
-                'request_id': follow_req_id,
-                'base_revision': rev,
-                'action': action_text,
-                'entry_mode': ir.MODE,
-                'save_epoch': cur_epoch,
-                'selection': {'segment_id': cut_beat['id'], 'option_id': 'CUSTOM'},
-            }
-            if follow_op is not None:
-                follow_body['operation'] = follow_op
-            try:
-                if need_auto_seal:
-                    chained_payload = {
-                        'request_id': follow_req_id,
-                        'action': action_text,
-                        'operation': follow_op,
-                        'interrupt_context': int_ctx,
-                    }
-                    seal_res = self._start_cluster_seal(cur_epoch, reason='interrupt_seal', chained_interrupt_action=chained_payload)
-                    self.hub.publish('cluster_updated', {'cluster': summary, 'beat_id': cut_beat['id'], 'reason': 'interrupt_cut'})
-                    return {
-                        'status': 'interrupted',
-                        'mode': 'cluster_cut_seal',
-                        'kept_count': cut_idx + 1,
-                        'task': seal_res.get('task'),
-                        'cluster': summary,
-                    }
-                res = sp.create(self, follow_body, interrupt_context=int_ctx)
-            except Exception:
-                if raw_cl_backup is not None:
-                    scluster.save_cluster(self.root, raw_cl_backup)
-                raise
+                follow_body = {
+                    'request_id': follow_req_id,
+                    'base_revision': rev,
+                    'action': action_text,
+                    'entry_mode': ir.MODE,
+                    'save_epoch': cur_epoch,
+                    'selection': {'segment_id': cut_beat['id'], 'option_id': 'CUSTOM'},
+                }
+                if follow_op is not None:
+                    follow_body['operation'] = follow_op
+                seal_res = None
+                res = None
+                try:
+                    if need_auto_seal:
+                        chained_payload = {
+                            'request_id': follow_req_id,
+                            'action': action_text,
+                            'operation': follow_op,
+                            'interrupt_context': int_ctx,
+                        }
+                        seal_res = self._start_cluster_seal(cur_epoch, reason='interrupt_seal', chained_interrupt_action=chained_payload)
+                    else:
+                        res = sp.create(self, follow_body, interrupt_context=int_ctx)
+                except Exception:
+                    if raw_cl_backup is not None and self._save_epoch() == cur_epoch:
+                        scluster.save_cluster(self.root, raw_cl_backup)
+                    raise
+            if need_auto_seal:
+                self.hub.publish('cluster_updated', {'cluster': summary, 'beat_id': cut_beat['id'], 'reason': 'interrupt_cut'})
+                return {
+                    'status': 'interrupted',
+                    'mode': 'cluster_cut_seal',
+                    'kept_count': cut_idx + 1,
+                    'task': (seal_res or {}).get('task'),
+                    'cluster': summary,
+                }
             self.hub.publish('cluster_updated', {'cluster': summary, 'beat_id': cut_beat['id'], 'reason': 'interrupt_cut'})
             task = (res or {}).get('task') or {}
             self.hub.publish('task_state', {'request_id': follow_req_id, 'status': task.get('status')}, wake_worker=(task.get('status') == 'queued'))
@@ -5179,13 +5369,16 @@ class StoryService:
                 undo_snaps = cleaner.list_undo_snapshots(self.root)
                 if not undo_snaps or str((cur_seg.get('selection') or {}).get('option_id') or '').upper() == 'BEGIN':
                     raise rr.ConflictError('当前段落无前序撤回快照（开局序章无法句中回滚打断）')
+                if undo_snaps[0].get('key_hash') and undo_snaps[0].get('key_hash') != self._undo_key_hash(cur_seg.get('id') or ''):
+                    raise rr.ConflictError('撤回快照与当前段落归属不匹配，已中止句中回滚以防错退多幕')
                 if body.get('operation') is not None:
                     ir.operation(self.root, files, body.get('operation'), action_text, True)
                 kept_msgs = orig_msgs[:cut_idx + 1]
                 last_msg = kept_msgs[-1]
                 orig_input = str(cur_seg.get('input') or '继续当前剧情')
                 orig_op = copy.deepcopy(cur_seg.get('operation'))
-                orig_opt_id = str((cur_seg.get('selection') or {}).get('option_id') or 'CUSTOM')
+                orig_sel_raw = copy.deepcopy(cur_seg.get('selection')) if isinstance(cur_seg.get('selection'), dict) else {}
+                orig_opt_id = str(orig_sel_raw.get('option_id') or 'CUSTOM')
                 orig_dec = cur_seg.get('decision') or {
                     'prompt': '你当场打断了对方，接下来怎么做？',
                     'options': [
@@ -5231,6 +5424,7 @@ class StoryService:
                     fresh_state.update(keep_bridge)
                     self._write(fresh_state)
                 self._clear_preview()
+                self._clear_tts_prewarm_state()
                 ir.clear_persona_correction(self.root)
                 sp.clear_shop_undo_record(self)
                 scluster.clear_cluster(self.root)
@@ -5289,50 +5483,53 @@ class StoryService:
                     'cut_line': str(last_msg.get('text') or '')[:160],
                     'reason': '玩家在话音未落时当场打断，未读后文已彻底回滚作废',
                 }
+                if prev_seg_id:
+                    rebuilt_sel = {**orig_sel_raw, 'segment_id': prev_seg_id, 'option_id': orig_opt_id}
+                else:
+                    rebuilt_sel = {'segment_id': '', 'option_id': 'BEGIN'}
                 trunc_body = {
                     'request_id': trunc_req_id,
                     'base_revision': new_rev,
                     'action': orig_input,
                     'entry_mode': ir.MODE,
                     'save_epoch': new_epoch,
-                    'selection': {'segment_id': prev_seg_id, 'option_id': orig_opt_id} if prev_seg_id else {'segment_id': '', 'option_id': 'BEGIN'},
+                    'selection': rebuilt_sel,
                 }
                 if orig_op is not None:
                     trunc_body['operation'] = orig_op
-        trunc_seal_meta = {
-            'interrupted_by_player': True,
-            'cluster_batch': {'interrupted_cut': cut_idx + 1, **({'beat_count': orig_beat_cnt} if orig_cluster_seal else {})},
-            **({
-                'cluster_seal': True,
-                'cluster_beat_count': orig_beat_cnt,
-                'provisional_stamina_used': orig_prov_stamina,
-                'provisional_vigor_used': orig_prov_vigor,
-            } if orig_cluster_seal else {}),
-            **({'director_roll': copy.deepcopy(orig_audit['director_roll'])} if isinstance(orig_audit.get('director_roll'), dict) else {}),
-            **({'director_rolls': copy.deepcopy(orig_audit['cluster_director_rolls'])} if isinstance(orig_audit.get('cluster_director_rolls'), list) else {}),
-            **({'delivered_echo_ids': list(orig_audit['delivered_echo_ids'])} if orig_audit.get('delivered_echo_ids') else {}),
-            **({'wager_stakes': orig_wager_stakes} if isinstance(orig_wager_stakes, dict) and orig_wager_stakes else {}),
-            **({'wager_verdict': orig_wager_verdict} if isinstance(orig_wager_verdict, dict) and orig_wager_verdict else {}),
-            **({'wager_verdicts': orig_wager_verdicts} if isinstance(orig_wager_verdicts, list) and orig_wager_verdicts else {}),
-        }
-        res = sp.create(
-            self,
-            trunc_body,
-            resume_stage2=True,
-            bypass_cluster=True,
-            cluster_seal_meta=trunc_seal_meta,
-        )
-        with self.store._locked():
-            st2 = self._read()
-            jb2 = st2['jobs'].get(trunc_req_id)
-            if isinstance(jb2, dict):
-                jb2['chained_interrupt_action'] = {
-                    'request_id': follow_req_id,
-                    'action': action_text,
-                    'operation': body.get('operation'),
-                    'interrupt_context': int_ctx,
+                trunc_seal_meta = {
+                    'interrupted_by_player': True,
+                    'cluster_batch': {'interrupted_cut': cut_idx + 1, **({'beat_count': orig_beat_cnt} if orig_cluster_seal else {})},
+                    **({
+                        'cluster_seal': True,
+                        'cluster_beat_count': orig_beat_cnt,
+                        'provisional_stamina_used': orig_prov_stamina,
+                        'provisional_vigor_used': orig_prov_vigor,
+                    } if orig_cluster_seal else {}),
+                    **({'director_roll': copy.deepcopy(orig_audit['director_roll'])} if isinstance(orig_audit.get('director_roll'), dict) else {}),
+                    **({'director_rolls': copy.deepcopy(orig_audit['cluster_director_rolls'])} if isinstance(orig_audit.get('cluster_director_rolls'), list) else {}),
+                    **({'delivered_echo_ids': list(orig_audit['delivered_echo_ids'])} if orig_audit.get('delivered_echo_ids') else {}),
+                    **({'wager_stakes': orig_wager_stakes} if isinstance(orig_wager_stakes, dict) and orig_wager_stakes else {}),
+                    **({'wager_verdict': orig_wager_verdict} if isinstance(orig_wager_verdict, dict) and orig_wager_verdict else {}),
+                    **({'wager_verdicts': orig_wager_verdicts} if isinstance(orig_wager_verdicts, list) and orig_wager_verdicts else {}),
                 }
-                self._write(st2)
+                res = sp.create(
+                    self,
+                    trunc_body,
+                    resume_stage2=True,
+                    bypass_cluster=True,
+                    cluster_seal_meta=trunc_seal_meta,
+                )
+                st2 = self._read()
+                jb2 = st2['jobs'].get(trunc_req_id)
+                if isinstance(jb2, dict):
+                    jb2['chained_interrupt_action'] = {
+                        'request_id': follow_req_id,
+                        'action': action_text,
+                        'operation': body.get('operation'),
+                        'interrupt_context': int_ctx,
+                    }
+                    self._write(st2)
         self.hub.publish('save_reset', {'save_epoch': new_epoch, 'reason': 'interrupt_rollback'})
         self.hub.publish('task_state', {'request_id': trunc_req_id, 'status': (res.get('task') or {}).get('status')}, wake_worker=True)
         return {'status': 're_settling_cut', 'mode': 'committed_rollback_cut', 'save_epoch': new_epoch, 'kept_count': cut_idx + 1, 'task': res.get('task')}
@@ -5359,7 +5556,7 @@ class StoryService:
             if any(j['status'] in ACTIVE for j in state_jobs['jobs'].values()):
                 raise rr.ConflictError('当前有主线行动处理中，请稍候轻探')
             files = self.store._files()
-            bundle_state, _, _ = save_store.load_bundle(self.root, files)
+            bundle_state, bundle_mem_mb, _ = save_store.load_bundle(self.root, files)
             cl = scluster.load_cluster(self.root, save_epoch=cur_epoch)
             c_last = scluster.latest_beat(cl)
             cur_seg = ir.segment(self.root, files)
@@ -5445,6 +5642,7 @@ class StoryService:
                 wardrobe_hints=wardrobe_hints,
                 stage_hints=stage_hints,
                 hidden_hints=hidden_hints_mb or None,
+                mem_store=bundle_mem_mb,
             )
         try:
             fast_ch = self._fast_lane_channel()
@@ -5603,7 +5801,7 @@ class StoryService:
             if any(j['status'] in ACTIVE for j in state_jobs['jobs'].values()):
                 raise rr.ConflictError('当前有主线行动处理中，请稍候发信')
             files = self.store._files()
-            bundle_state, _, _ = save_store.load_bundle(self.root, files)
+            bundle_state, bundle_mem_ph, _ = save_store.load_bundle(self.root, files)
             pres = bundle_state.get('presence') or {}
             p_loc = str((pres.get('徐志北') or {}).get('location') or '')
             c_loc = str((pres.get(contact) or {}).get('location') or '')
@@ -5639,6 +5837,7 @@ class StoryService:
                 stage_hint=stage_hint_ph,
                 state=bundle_state,
                 hidden_hint=hidden_hint_ph,
+                mem_store=bundle_mem_ph,
             )
         fast_ch = self._fast_lane_channel()
         try:
@@ -6008,6 +6207,7 @@ def register_story_routes(app, root, *, tts_prewarmer=None, tts_controller=None)
     def cancel_task(key):
         res = sp.cancel(service, key)
         service._clear_preview(key)
+        service._clear_tts_prewarm_state()
         service.hub.publish('task_state', {'request_id': key, 'status': 'cancelled'})
         return jsonify(res)
 
@@ -6124,7 +6324,7 @@ def register_story_routes(app, root, *, tts_prewarmer=None, tts_controller=None)
     def specialize():
         result = sp.specialize(service, body())
         service.hub.publish('committed', {'request_id':result['receipt']['request_id'],'kind':'specialize'})
-        return jsonify(result)
+        return jsonify({**result, 'snapshot': service.interaction_snapshot()})
 
     @app.post('/api/story/skill/unlock')
     def host_skill_unlock():

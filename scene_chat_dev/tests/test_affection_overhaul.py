@@ -667,7 +667,7 @@ class P1IntimateFeedbackAndOldSaveTests(_IsolatedSaveTestCase):
         self.assertEqual(st['panels']['沈知韫']['好感'], 72)
 
     def test_04_old_save_without_session_intimate_aff_normalizes_cleanly(self):
-        self.assertEqual(save_store.SAVE_SCHEMA_VERSION, 4)
+        self.assertEqual(save_store.SAVE_SCHEMA_VERSION, 5)
         old = save_store.default_state()
         old['intimate'].pop('session_intimate_aff', None)
         norm = save_store.normalize_state(old)

@@ -268,13 +268,49 @@ class RelationshipRegistry:
                 'self_candidates': candidates, 'targets': targets, 'facts': list(facts.values()),
                 'source': self.source, 'selection': self.data['selection']}
 
-    def knowledge(self, perspective):
+    def knowledge(self, perspective, *, secrets_unlocked=()):
         self._entity(perspective, speaking=True)
+        unlocked = {str(x).strip() for x in (secrets_unlocked or ()) if str(x).strip()}
+        k01_public = bool({'K01', 'K01_REVEALED', 'K01_PUBLIC'} & unlocked)
+        k01_xcy = k01_public or ('K01_EXPOSED_XCY' in unlocked)
+        facts = [
+            self._fact(k, f) for k, f in self.data['facts'].items()
+            if f['known_by'] != '*' and (
+                self._visible(f, [perspective])
+                or (k == 'K01' and (k01_public or (perspective == '徐承邺' and k01_xcy)))
+            )
+        ]
+        beliefs = []
+        for k, f in self.data['beliefs'].items():
+            if f['holder'] != perspective:
+                continue
+            text = f['text']
+            if k == 'B01' and perspective == '徐承邺' and k01_xcy:
+                text = '瑞士遗嘱已不再是绝对秘密，徐承邺已察觉或获悉遗产格局变动，对徐志北的态度由纯粹轻视转为高度警觉与敌视。'
+            elif k == 'B02' and perspective == '徐念薇' and 'INTEL-002' in unlocked:
+                text = '自认豪门局外人，早就隐约察觉徐志北的懦弱是装出来的；如今也已知晓或隐约感知苏婉青那条探风声旧账已生变。'
+            beliefs.append({'text': text, 'status': 'belief_not_fact', 'source': '#/beliefs/' + k})
+        if perspective == '苏婉青' and 'INTEL-002' in unlocked:
+            beliefs.append({
+                'text': '徐志北已握有你曾受徐承邺指使探风声的实据（INTEL-002），你在他面前再难装作无辜局外人，处境转为被动博弈或暗中倒戈。',
+                'status': 'dynamic_unlocked',
+                'source': '#/unlocked/INTEL-002',
+            })
+        if perspective == '沈知韫' and 'INTEL-001' in unlocked:
+            beliefs.append({
+                'text': '徐志北已察觉并掌握了公司深圳走账的暗线把柄（INTEL-001），你不再能纯粹以长辈与董事长威严单向压制他。',
+                'status': 'dynamic_unlocked',
+                'source': '#/unlocked/INTEL-001',
+            })
+        if perspective == '徐念薇' and 'SECRET-XNW-PAINTING' in unlocked:
+            beliefs.append({
+                'text': '画室蒙布旧画的隐秘心思已被徐志北当面揭破（SECRET-XNW-PAINTING），惯用的淡漠疏离外壳已现实质裂口。',
+                'status': 'dynamic_unlocked',
+                'source': '#/unlocked/SECRET-XNW-PAINTING',
+            })
         return {'perspective': perspective,
-                'facts': [self._fact(k, f) for k, f in self.data['facts'].items()
-                          if f['known_by'] != '*' and self._visible(f, [perspective])],
-                'beliefs': [{'text': f['text'], 'status': 'belief_not_fact', 'source': '#/beliefs/' + k}
-                            for k, f in self.data['beliefs'].items() if f['holder'] == perspective],
+                'facts': facts,
+                'beliefs': beliefs,
                 'rule': '仅供该人物视角推演；信念不等于事实，未返回的信息不得推定知情。知情不等于获准对外说出。',
                 'source': self.source}
 

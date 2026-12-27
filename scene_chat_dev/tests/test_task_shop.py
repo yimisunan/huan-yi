@@ -524,7 +524,7 @@ class TaskAndShopTests(unittest.TestCase):
             },
         }]
         self._accept_paid(
-            time='23:25',
+            time='12:25',
             text='你将紫檀木书签仔细收进了随身口袋。',
             task_issue=next_task,
             items=add_item,
@@ -601,7 +601,7 @@ class TaskAndShopTests(unittest.TestCase):
         # Retry and commit -> consumes delivered echo once
         self.service.retry(task['request_id'], {})
         task2 = self.service.claim()['task']
-        res = self.service.result(task2['request_id'], self._make_response(task2, category='A', time='23:15'))
+        res = self.service.result(task2['request_id'], self._make_response(task2, category='A', time='15:25'))
         self.assertEqual(res['task']['status'], 'committed', res)
         self._play_all()
         mem_after_commit = (self.root / rr.FILES[0]).read_text(encoding='utf-8')

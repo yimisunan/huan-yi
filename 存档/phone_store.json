@@ -1,0 +1,12 @@
+{
+  "gap_anchor_id": "",
+  "pending_bridge": [],
+  "pending_mute_flip_adr": false,
+  "pending_sends": 0,
+  "save_epoch": "",
+  "sent_in_gap": 0,
+  "synced_seg_ids": [],
+  "threads": {},
+  "updated_at": 0,
+  "version": 1
+}
