@@ -732,8 +732,8 @@ class FinalTopic1ClosingTests(unittest.TestCase):
             beats_path = ROOT / 'txt文件' / '世界变故库.json'
             beats_data = json.loads(beats_path.read_text(encoding='utf-8'))
             beats = beats_data.get('beats') if isinstance(beats_data, dict) else beats_data
-            self.assertEqual(len(beats), 199)
-            self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 146)
+            self.assertEqual(len(beats), 203)
+            self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 150)
             self.assertGreaterEqual(sum(1 for b in beats if b.get('min_passive', 0) >= 3), 3)
             self.assertGreaterEqual(sum(1 for b in beats if b.get('min_inter_heroine', 0) >= 3), 3)
             self.assertTrue(any(

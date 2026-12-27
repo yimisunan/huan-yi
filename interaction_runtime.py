@@ -2032,6 +2032,8 @@ def operation(root, files, proposed, text='', explicit=False):
         req_qty = proposed.get('quantity')
         if req_qty is not None:
             rr._integer(req_qty, 'use_item.quantity', 1)
+            if rec.get('usage_mode') == 'reusable_tool' and req_qty > 1:
+                raise rr.RoundError('可复用器物单次仅可使用 1 份')
             if req_qty > min(cur_qty, 5):
                 raise rr.RoundError('使用数量超过当前库存或单次上限（最多5份）')
         target = str(proposed.get('target') or '').strip()
@@ -3603,6 +3605,10 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             },
         },
         'npc_mind': copy.deepcopy(bundle_state.get('npc_mind') or save_store.default_npc_mind()),
+        'shop': {
+            'concierge_services': copy.deepcopy((bundle_state.get('shop') or {}).get('concierge_services') or {}),
+            'dynamic_catalog': copy.deepcopy((bundle_state.get('shop') or {}).get('dynamic_catalog') or []),
+        },
         'prologue_active': bool((layers_bundle or {}).get('prologue_active', False)),
     }
     cast = effective_state['cast']
@@ -3898,6 +3904,71 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         }
     is_cluster_seal_mat = bool((isinstance(job, dict) and job.get('cluster_seal')) or context.get('cluster_seal'))
     beat_mult_mat = max(1, int((job or {}).get('cluster_beat_count') or context.get('cluster_beat_count') or 1)) if is_cluster_seal_mat else 1
+    # Build read-only Turn-N preview buffs/wardrobe traits for Voice Director (eliminates 1-turn lag on use_item/equip_wardrobe)
+    vd_privacy_mat = str((effective_state.get('intimate') or {}).get('privacy') or 'open_public')
+    preview_buffs_vd = copy.deepcopy(bundle_state.get('buffs') or effective_state.get('buffs') or save_store.default_buffs_state())
+    preview_traits_vd = {
+        h: set(sc.ic.collect_equipped_wardrobe_traits(effective_state, h))
+        for h in save_store.HEROINES
+    }
+    rel_plans_vd = (live_state.get('relation_options') or {}) if isinstance(live_state, dict) else {}
+    if isinstance(req_op_v2, dict) and not stopped:
+        vd_use_ops = []
+        if req_op_v2.get('code') == 'use_item':
+            vd_use_ops = [req_op_v2]
+        elif req_op_v2.get('code') == 'batch_item_actions':
+            vd_use_ops = [
+                sub for sub in (req_op_v2.get('actions') or [])
+                if isinstance(sub, dict) and sub.get('code') == 'use_item'
+            ]
+        active_items_vd = (bundle_state.get('items') or {}).get('active') or []
+        for u_vd in vd_use_ops:
+            it_vd = next((x for x in active_items_vd if isinstance(x, dict) and x.get('id') == u_vd.get('item_id')), None)
+            if not isinstance(it_vd, dict) or not save_store.usable_item(it_vd) or int(it_vd.get('quantity', 1) or 0) < 1:
+                continue
+            if str(u_vd.get('target_kind') or '').strip().lower() in ('self', 'zone', 'object'):
+                continue
+            eff_vd = str(it_vd.get('system_effect') or '').strip()
+            tgt_vd = str(u_vd.get('target') or '').strip()
+            if (
+                eff_vd.startswith('buff:')
+                and tgt_vd in save_store.HEROINES
+                and tgt_vd in room_actors_v2
+                and not (rel_plans_vd.get(tgt_vd) or {}).get('strained')
+            ):
+                pb_vd = sp.parse_buff_effect_v3(
+                    eff_vd,
+                    item_category=str(it_vd.get('category') or ''),
+                    item_blob=f"{it_vd.get('name', '')} {it_vd.get('desc', '')}",
+                    usage_mode=str(it_vd.get('usage_mode') or ''),
+                    target_hint=tgt_vd,
+                )
+                if pb_vd and pb_vd.get('scope') == 'actor' and pb_vd.get('effect_id') != 'inactive':
+                    mod_vd, _ = sp._resolve_item_buff_modifier(it_vd, effect_str=eff_vd)
+                    actors_vd = preview_buffs_vd.setdefault('actors', {h: [] for h in save_store.HEROINES})
+                    actors_vd.setdefault(tgt_vd, []).append({
+                        'name': pb_vd['name'],
+                        'effect_id': pb_vd['effect_id'],
+                        'domain': pb_vd['domain'],
+                        'tier': pb_vd['tier'],
+                        'turns': pb_vd['turns'],
+                        'source_item_id': str(it_vd.get('id') or ''),
+                        **({'modifier': mod_vd} if mod_vd else {}),
+                    })
+        if req_op_v2.get('code') == 'equip_wardrobe':
+            rec_vd = str(req_op_v2.get('recipient') or '').strip()
+            wid_vd = str(req_op_v2.get('item_id') or '').strip()
+            if rec_vd in save_store.HEROINES and rec_vd in room_actors_v2 and wid_vd:
+                w_owned_vd = ((((bundle_state.get('intimate') or {}).get('wardrobe') or {}).get(rec_vd) or {}).get('owned') or [])
+                w_it_vd = next((x for x in w_owned_vd if isinstance(x, dict) and x.get('id') == wid_vd), None)
+                if isinstance(w_it_vd, dict):
+                    wear_gate_vd = sc.ic.evaluate_wardrobe_wear_gate(
+                        bundle_state, rec_vd, w_it_vd, privacy=vd_privacy_mat, in_story=True,
+                    )
+                    if str((wear_gate_vd or {}).get('story_stance') or '') in ('willing', 'flustered_comply'):
+                        w_tr_vd = ((w_it_vd.get('wardrobe') or {}).get('traits')) or ()
+                        preview_traits_vd[rec_vd].update(str(t).strip() for t in w_tr_vd if isinstance(t, str) and t.strip())
+
     res_payload = {
         'delivery_version': 2,
         'protocol_mode': protocol_mode,
@@ -3981,13 +4052,13 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             ),
             'item_tiers': vd.build_heroine_item_voice_tiers(
                 bundle_state.get('panels') or effective_state.get('panels'),
-                bundle_state.get('buffs') or effective_state.get('buffs'),
+                preview_buffs_vd,
                 effective_state.get('intimate'),
                 cast,
-                wardrobe_traits={
-                    h: sc.ic.collect_equipped_wardrobe_traits(effective_state, h)
-                    for h in save_store.HEROINES
-                },
+                wardrobe_traits=preview_traits_vd,
+                privacy=vd_privacy_mat,
+                just_expired_buffs=bundle_state.get('just_expired_buffs') or effective_state.get('just_expired_buffs'),
+                abyss_temper=(bundle_state.get('mechanics') or {}).get('abyss_temper'),
             ),
             'cycle_tiers': vd.build_heroine_cycle_voice_tiers(
                 bundle_state.get('panels') or effective_state.get('panels'),
@@ -4001,8 +4072,8 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
                 effective_state.get('intimate'),
                 bundle_state.get('mechanics') or effective_state.get('mechanics'),
                 cast,
-                privacy=str((effective_state.get('intimate') or {}).get('privacy') or 'open_public'),
-                operation=operation,
+                privacy=vd_privacy_mat,
+                operation=req_op_v2,
                 npc_mind=bundle_state.get('npc_mind'),
                 micro_states=bundle_state.get('micro_states'),
             ),
@@ -4910,31 +4981,58 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
         # false positives on DS_04 (刺激_物理), SHAME_19 (心理破冰_暧昧试探), and orphan AFFECTION_12 (欲拒还迎_嘴硬心软).
         cat_now = str(res.get('category') or '').strip().upper()
         intimate_now = bool((res.get('scene_state') or {}).get('intimate_active')) if isinstance(res.get('scene_state'), dict) else False
-        if not intimate_now:
-            try:
-                bundle_st_bd, _, _ = save_store.load_bundle(root, files)
+        active_sensual_mod_targets = set()
+        active_phys_device_targets = set()
+        try:
+            bundle_st_bd, _, _ = save_store.load_bundle(root, files)
+            if not intimate_now:
                 intimate_now = bool((bundle_st_bd.get('intimate') or {}).get('scene_active'))
-            except Exception:
-                intimate_now = False
+            eff_priv_bd = str(
+                ((res.get('scene_state') or {}).get('privacy') if isinstance(res.get('scene_state'), dict) else None)
+                or ((bundle_st_bd.get('intimate') or {}).get('privacy'))
+                or 'open_public'
+            )
+            _bd_actors = ((bundle_st_bd.get('buffs') or {}).get('actors') or {})
+            for _bh in save_store.HEROINES:
+                _bh_mods = {
+                    str(b.get('modifier') or '')
+                    for b in (_bd_actors.get(_bh) or ())
+                    if isinstance(b, dict) and int(b.get('turns') or 0) > 0 and not b.get('spent')
+                }
+                _has_mt_bd = ('micro_tease' in _bh_mods) and (eff_priv_bd in ('open_public', 'semi_open', 'thin_wall'))
+                if _has_mt_bd or bool(_bh_mods & {'remote_vibe', 'aphrodisiac_potent', 'sensory_lock'}):
+                    active_sensual_mod_targets.add(_bh)
+                if _has_mt_bd or ('remote_vibe' in _bh_mods):
+                    active_phys_device_targets.add(_bh)
+        except Exception:
+            pass
         if not intimate_now and cat_now in ('A', 'B') and kept:
             player_action_txt = str(raw_input or (context or {}).get('action') or (context or {}).get('text') or '')
+            _buff_sensory_re = re.compile(r'震|抖|颤|潮热|发软|发烫|喘|失稳|酥麻|湿热|耳热|耳尖|耳根|泛红|绯红|咬唇|暗流|药效|热意|发虚|发颤|燥热|发酥|腿软|失态')
             daily_kept = []
             for ev in kept:
                 if (isinstance(ev, dict) and isinstance(ev.get('group'), str)
                         and isinstance(ev.get('tags'), list) and ev['tags']):
                     grp_d = ev['group']
+                    ev_tgt = str(ev.get('target') or '')
                     ev_txt = str(ev.get('evidence') or '')
                     haystack = f'{player_action_txt}\n{ev_txt}'
                     has_explicit_flirt = bool(_EXPLICIT_FLIRT_OR_EROTIC_RE.search(haystack))
                     has_polite_or_accidental = bool(_POLITE_OR_ACCIDENTAL_RE.search(haystack))
+                    has_buff_sensory_ev = bool(ev_tgt in active_sensual_mod_targets and _buff_sensory_re.search(haystack))
+                    has_phys_dev_ev = bool(ev_tgt in active_phys_device_targets and _buff_sensory_re.search(haystack))
                     new_tags = []
                     for t in ev['tags']:
                         if grp_d == 'ds_events' and t == '刺激_物理':
-                            if cat_now == 'A' or (not has_explicit_flirt):
+                            if cat_now == 'A':
+                                if not has_phys_dev_ev:
+                                    cleaned.append(f'resolution.events.daily_boundary(dropped_刺激_物理_on_{cat_now})')
+                                    continue
+                            elif (not has_explicit_flirt) and (not has_buff_sensory_ev):
                                 cleaned.append(f'resolution.events.daily_boundary(dropped_刺激_物理_on_{cat_now})')
                                 continue
                         elif grp_d == 'shame_events' and t == '心理破冰_暧昧试探':
-                            if (not has_explicit_flirt) and (cat_now == 'A' or has_polite_or_accidental):
+                            if (not has_explicit_flirt) and (not has_buff_sensory_ev) and (cat_now == 'A' or has_polite_or_accidental):
                                 cleaned.append(f'resolution.events.daily_boundary(dropped_心理破冰_暧昧试探_on_{cat_now})')
                                 continue
                         new_tags.append(t)
@@ -4945,7 +5043,7 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
                 daily_kept.append(ev)
 
             # Drop orphan 欲拒还迎_嘴硬心软 on non-intimate daily A/B turns when target has no remaining flirt/intimate tag
-            # and neither player action nor evidence expresses explicit flirting/erotic touch.
+            # and neither player action nor evidence expresses explicit flirting/erotic touch or active buff reaction.
             flirt_context_tags = {
                 'C烈度_轻度', 'C烈度_中度', 'C烈度_深度', 'C烈度_重度',
                 '心理破冰_暧昧试探', '意外撞破_私密自渎',
@@ -4964,7 +5062,8 @@ def _sanitize_settlement_mechanical_noise(settlement, context, files, root, *, r
                         and '欲拒还迎_嘴硬心软' in ev['tags']
                         and ev['target'] not in targets_with_flirt):
                     haystack = f"{player_action_txt}\n{str(ev.get('evidence') or '')}"
-                    if not _EXPLICIT_FLIRT_OR_EROTIC_RE.search(haystack):
+                    has_mod_ev = bool(ev['target'] in active_sensual_mod_targets and _buff_sensory_re.search(haystack))
+                    if (not _EXPLICIT_FLIRT_OR_EROTIC_RE.search(haystack)) and (not has_mod_ev):
                         rem = [t for t in ev['tags'] if t != '欲拒还迎_嘴硬心软']
                         cleaned.append(f'resolution.events.daily_boundary(dropped_orphan_欲拒还迎_嘴硬心软_on_{cat_now})')
                         if not rem:

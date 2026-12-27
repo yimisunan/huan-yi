@@ -590,7 +590,7 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
             if isinstance(bvs.get('tts_model'), str) and bvs['tts_model'].strip():
                 vs_model = bvs['tts_model'].strip()
             for sc_row in bvs.get('scripts') or []:
-                if isinstance(sc_row, dict) and isinstance(sc_row.get('idx'), int):
+                if isinstance(sc_row, dict) and isinstance(sc_row.get('idx'), int) and 0 <= sc_row['idx'] < len(b_msgs):
                     sc_val = str(sc_row.get('voice_script') or '').strip()
                     if sc_val:
                         voice_scripts_by_idx[offset + sc_row['idx']] = sc_val

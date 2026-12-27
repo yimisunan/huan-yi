@@ -231,7 +231,7 @@ class SaveV3SchemaTests(unittest.TestCase):
         # 2. All 16 static shop buff items (13 original + SHOP-038/039/042) are explicit 7-part v3 format & self-describing
         cat = sp.load_shop_catalog(ROOT)
         buff_items = [it for it in cat['items'] if str(it.get('system_effect') or '').startswith('buff:')]
-        self.assertEqual(len(buff_items), 16)
+        self.assertEqual(len(buff_items), 17)
         for it in buff_items:
             eff = it['system_effect']
             self.assertIsNotNone(sp.VALID_SYSTEM_EFFECT_RE.fullmatch(eff), f'Invalid 7-part effect: {it["id"]} {eff}')

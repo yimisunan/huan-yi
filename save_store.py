@@ -1614,7 +1614,7 @@ def _normalize_progress(mech, raw):
                 progress['trial'] = trial
         if spec.get('locked') is True:
             progress['locked'] = True
-        if spec.get('used') is True and progress.get('trial'):
+        if spec.get('used') is True and (progress.get('trial') or progress.get('equipped')):
             progress['used'] = True
         if spec.get('trial_committed_turn') is True and progress.get('trial'):
             progress['trial_committed_turn'] = True
@@ -1896,6 +1896,7 @@ def default_mechanics():
         'spycam_evidence': {},
         'shame19_last_action': {},
         'charm_scene_used': False,
+        'host_law_vigor_day': 0,
     }
 
 
@@ -1958,6 +1959,18 @@ def device_channel(row):
             'deploy_device:audio':'audio','deploy_device:aroma':'status'}.get(row.get('system_effect'),'')
 
 
+SENSORY_BUFF_MODIFIERS = (
+    'blindfold', 'wine', 'remote_vibe', 'restraint',
+    'aphrodisiac_potent', 'sensory_lock', 'micro_tease',
+)
+GLOBAL_BUFF_MODIFIERS = ('invisible_cocoon', 'scare_remedy', 'mist_rewind')
+VALID_BUFF_MODIFIERS = SENSORY_BUFF_MODIFIERS + GLOBAL_BUFF_MODIFIERS
+INHERITABLE_BUFF_MODIFIERS = (
+    'blindfold', 'wine', 'remote_vibe', 'restraint',
+    'aphrodisiac_potent', 'sensory_lock', 'micro_tease', 'mist_rewind',
+)
+
+
 def normalize_buff_entry(raw, *, scope='actor', fallback_id='BUFF-001'):
     if not isinstance(raw, dict):
         return None
@@ -1993,8 +2006,11 @@ def normalize_buff_entry(raw, *, scope='actor', fallback_id='BUFF-001'):
         'source_item_id': src_item,
         'effect': effect,
     }
-    if (raw.get('modifier') in ('blindfold', 'wine', 'remote_vibe', 'restraint') and entry['effect_id'] == 'sensory') or raw.get('modifier') in ('invisible_cocoon', 'scare_remedy', 'mist_rewind'):
-        entry['modifier'] = raw['modifier']
+    raw_mod = str(raw.get('modifier') or '').strip()
+    if (raw_mod in SENSORY_BUFF_MODIFIERS and entry['effect_id'] == 'sensory') or raw_mod in GLOBAL_BUFF_MODIFIERS:
+        entry['modifier'] = raw_mod
+    if sc == 'actor' and raw.get('covert_source') is True:
+        entry['covert_source'] = True
     if entry['effect_id']=='errand' and raw.get('phase') in ('ordered','accepted','returned','verified'):
         entry['phase'] = raw['phase']
     if entry['effect_id']=='rephrase' and raw.get('spent') is True:
@@ -2069,6 +2085,12 @@ def normalize_expired_buff_entry(raw):
         'tier': tier_exp,
         'effect': effect,
     }
+    exp_mod = str(raw.get('modifier') or '').strip()
+    if exp_mod in VALID_BUFF_MODIFIERS:
+        entry['modifier'] = exp_mod
+    exp_reason = str(raw.get('reason') or '').strip()
+    if exp_reason in ('natural', 'washed', 'overnight'):
+        entry['reason'] = exp_reason
     exp_clk = _clean_clock_dict(raw.get('expired_at'))
     if exp_clk is not None:
         entry['expired_at'] = exp_clk
@@ -3578,6 +3600,7 @@ def normalize_state(raw):
         mech['host_skills'] = normalize_host_skills(raw_mech['host_skills'])
     mech['item_budget_level'] = max(0, min(ITEM_BUDGET_MAX_LEVEL, _parse_int(raw_mech.get('item_budget_level'), 0)))
     mech['abyss_temper'] = normalize_abyss_temper(raw_mech.get('abyss_temper'))
+    mech['host_law_vigor_day'] = max(0, _parse_int(raw_mech.get('host_law_vigor_day'), 0))
     raw_nap = raw_mech.get('nap_last_day') if isinstance(raw_mech.get('nap_last_day'), dict) else {}
     for name in HEROINES:
         mech['nap_last_day'][name] = max(0, _parse_int(raw_nap.get(name), 0))
@@ -4506,6 +4529,11 @@ def normalize_item_dict(it):
         out['paid_price'] = paid_p
     if fused_from:
         out['fused_from'] = fused_from
+    raw_bm = str(it.get('buff_modifier') or '').strip()
+    if raw_bm in VALID_BUFF_MODIFIERS:
+        out['buff_modifier'] = raw_bm
+    if it.get('buff_washable') is True:
+        out['buff_washable'] = True
     wd_meta = normalize_wardrobe_meta(it.get('wardrobe'))
     if wd_meta:
         out['wardrobe'] = wd_meta
@@ -4597,6 +4625,11 @@ def normalize_dynamic_shop_item(entry):
     tip = re.sub(r'[\r\n|]+', ' ', str(entry.get('tactical_tip') or '')).strip()[:90]
     if tip:
         out['tactical_tip'] = tip
+    raw_bm_d = str(entry.get('buff_modifier') or '').strip()
+    if raw_bm_d in INHERITABLE_BUFF_MODIFIERS:
+        out['buff_modifier'] = raw_bm_d
+    if entry.get('buff_washable') is True:
+        out['buff_washable'] = True
     wd_meta = normalize_wardrobe_meta(entry.get('wardrobe'))
     if wd_meta:
         out['wardrobe'] = wd_meta

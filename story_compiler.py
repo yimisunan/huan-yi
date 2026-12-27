@@ -1557,16 +1557,23 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         if ic.zone_matches_scene(z, cur_loc_brief, cur_sub_brief)
     ]
     if active_zones_here:
-        zb_bits = [
-            f"{z['name']}[{save_store.BUFF_DOMAIN_LABELS.get(z.get('domain', ''), '环境')}]（{_strip_buff_math_jargon(z.get('effect', '')) or z.get('effect', '')}）"
-            for z in active_zones_here[:3]
-        ]
+        _tier_zh_sc = {'L1': '轻度', 'L2': '进阶', 'L3': '强效'}
+        zb_bits = []
+        for z in active_zones_here[:3]:
+            _zt_zh = _tier_zh_sc.get(str(z.get('tier') or 'L1').upper(), '')
+            _z_fade = '·将散' if _safe_int(z.get('turns'), 0) == 1 else ''
+            _z_eff = _strip_buff_math_jargon(z.get('effect', '')) or z.get('effect', '')
+            _z_pfx = f'{_zt_zh}{_z_fade}·' if (_zt_zh or _z_fade) else ''
+            zb_bits.append(f"{z['name']}[{save_store.BUFF_DOMAIN_LABELS.get(z.get('domain', ''), '环境')}]（{_z_pfx}{_z_eff}）")
         notes.append('当前房间生效环境法则：' + '；'.join(zb_bits) + '（仅笼罩当前房间，可自然体现空间隔绝/氛围变化，严禁口播回合数或机制词）。')
     cs_brief = save_store.normalize_concierge_services(((state or {}).get('shop') or {}).get('concierge_services'))
     cr_brief = cs_brief.get('active_clear_room') or {}
     if _safe_int(cr_brief.get('turns'), 0) > 0 and str(cr_brief.get('location') or '') == cur_loc_brief and cur_loc_brief:
-        notes.append('【黑卡清场掩护生效中】外围闲杂动静已被提前疏散压低，门外不易有人突兀靠近，私密试探的容错与隐蔽度显著提升（纯现实排场体现，严禁提系统、商城或积分）。')
+        _cr_fade = '（掩护即将到期，门外随时可能恢复动静）' if _safe_int(cr_brief.get('turns'), 0) == 1 else ''
+        notes.append(f'【黑卡清场掩护生效中】外围闲杂动静已被提前疏散压低，门外不易有人突兀靠近，私密试探的容错与隐蔽度显著提升{_cr_fade}（纯现实排场体现，严禁提系统、商城或积分）。')
     temper_brief = save_store.normalize_abyss_temper(mech.get('abyss_temper'))
+    if temper_brief.get('focus_wager_ready'):
+        notes.append('【心智锚点已武装】你此刻眼底藏着笃定沉稳的狩猎压迫气场，下一场高张力言语或动作博弈时更具精准洞悉破绽的从容底气（自然化入神色，禁提淬炼或数值）。')
     if just_expired_buffs:
         cast_set_exp = set((state or {}).get('cast') or ())
         rel_exp = [
@@ -1575,20 +1582,40 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             or eb.get('target') in cast_set_exp
         ][:4]
         if rel_exp:
-            exp_bits = [
-                f"{(eb.get('target') or '现场')}的「{eb['name']}」({_strip_buff_math_jargon(eb.get('effect', '')) or '效果'})"
-                for eb in rel_exp
-            ]
-            has_potent_withdrawal = any(
-                (eb.get('domain') == 'sensual' and str(eb.get('tier') or '').upper() in ('L2', 'L3'))
-                or eb.get('domain') == 'mental'
-                for eb in rel_exp
-            )
-            exp_tail = (
-                '（强效催化/心神药劲刚刚散尽，理智猛然回笼后回想起方才失态时的骤然羞愤、心虚与空虚戒断感尤为鲜明，可自然写出此种退潮反差）'
-                if has_potent_withdrawal else ''
-            )
-            notes.append('【本轮刚刚消退的状态（仅一次性过渡提示）】：' + '、'.join(exp_bits) + ' 已于上刻彻底散去，严禁继续按仍在生效状态书写，可自然承接余韵消退或声色/防线回归常态的转折' + exp_tail + '。')
+            midday_exp = [eb for eb in rel_exp if eb.get('reason') != 'overnight']
+            overnight_exp = [eb for eb in rel_exp if eb.get('reason') == 'overnight']
+            if midday_exp:
+                exp_bits = [
+                    f"{(eb.get('target') or '现场')}的「{eb['name']}」({_strip_buff_math_jargon(eb.get('effect', '')) or '效果'})"
+                    for eb in midday_exp
+                ]
+                _device_exp_mods = {'remote_vibe', 'restraint', 'blindfold', 'sensory_lock', 'micro_tease'}
+                _has_device_release = any(eb.get('modifier') in _device_exp_mods for eb in midday_exp)
+                _has_washed_exp = any(eb.get('reason') == 'washed' for eb in midday_exp)
+                _has_drug_withdrawal = any(
+                    eb.get('modifier') not in _device_exp_mods
+                    and (
+                        eb.get('modifier') in ('aphrodisiac_potent', 'wine')
+                        or (eb.get('domain') == 'sensual' and str(eb.get('tier') or '').upper() in ('L2', 'L3'))
+                        or eb.get('domain') == 'mental'
+                    )
+                    for eb in midday_exp
+                )
+                _exp_tails = []
+                if _has_drug_withdrawal:
+                    _exp_tails.append('药劲/催情潮热骤然退散后理智猛然回笼，回想方才失守瞬间涌上羞愤与空虚退潮反差（沈知韫冷整理衣领压惊、苏婉青强稳呼吸掩腿软、徐念薇红耳偏头逃视）')
+                if _has_device_release:
+                    _exp_tails.append('贴身器物震颤停歇或丝带/遮目解除后骤然袭来失重空虚与余悸，皮肤仍留敏感余麻（按三女各自性格承接松绑/停震后的羞窘喘息）')
+                if _has_washed_exp and not _has_drug_withdrawal:
+                    _exp_tails.append('体表残留已被清水冲淡，残留着微凉松懈与方才越界后的淡淡余悸')
+                exp_tail = f"（{'；'.join(_exp_tails)}）" if _exp_tails else ''
+                notes.append('【本轮刚刚消退的状态（仅一次性过渡提示）】：' + '、'.join(exp_bits) + ' 已于上刻彻底散去，严禁继续按仍在生效状态书写，可自然承接余韵消退或声色/防线回归常态的转折' + exp_tail + '。')
+            if overnight_exp:
+                ov_bits = [
+                    f"{(eb.get('target') or '现场')}的「{eb['name']}」"
+                    for eb in overnight_exp
+                ]
+                notes.append('【昨夜残效已随整夜安眠散尽】：' + '、'.join(ov_bits) + ' 已经过整夜休息自然褪净，今晨回归常态，勿当作刚刚突发停药或骤冷退潮处理。')
 
     def _int_stat(raw_val, default=0):
         m = re.match(r'-?\d+', str(raw_val if raw_val is not None else ''))
@@ -1608,6 +1635,21 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
         state, actor_buffs_map=buff_map, active_cast=cast,
         location=cur_loc_brief, sub_location=cur_sub_brief,
     )
+    if stealth_flags_sc.get('zone_silence'):
+        _sil_fading = any(
+            save_store.buff_effect_id(z, 'zone') == 'silence' and _safe_int(z.get('turns'), 0) == 1
+            for z in active_zones_here
+        )
+        _sil_urg = '，且隔音余效将散、随时可能漏声，此刻压迫与紧迫感陡增' if _sil_fading else ''
+        notes.append(f'【房间静默隔音屏障生效中】室内细碎喘息、衣料摩擦与低声调情被无形吸音层吞没，门外难以听清声响{_sil_urg}（自然化作放胆贴近的暗涌氛围，禁提屏障或机制词）。')
+    if stealth_flags_sc.get('host_blindspot') or stealth_flags_sc.get('blindspot_levels'):
+        _bs_fading = any(
+            save_store.buff_effect_id(b, 'host') == 'blindspot' and _safe_int(b.get('turns'), 0) == 1
+            for b in host_buffs
+        )
+        _bs_urg = '（遮掩将散，需防随时回眸撞破）' if _bs_fading else ''
+        if priv_now in ('open_public', 'semi_open', 'thin_wall') or len(cast) >= 2:
+            notes.append(f'【视线死角暗流掩护】桌下、灯影与人群交错间天然替你遮住极隐秘的贴近与小动作，旁人视线易被错开而她却清晰感知每寸逾矩{_bs_urg}（自然描写刺激偷欢张力，禁提规则词）。')
 
 
     def _compile_heroine_line(name, *, remote=False):
@@ -1997,11 +2039,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
 
         live_char_buffs = [b for b in (char_buffs or ()) if not b.get('spent')]
         if live_char_buffs:
+            _tier_qual_sc = {'L1': '轻度', 'L2': '进阶', 'L3': '强效'}
             b_parts = []
             for b in live_char_buffs:
                 is_fl_b = save_store.is_fluid_lock(b)
+                b_turns_sc = _safe_int(b.get('turns'), 0)
                 if is_fl_b:
-                    fl_t_b = _safe_int(b.get('turns'), 0)
+                    fl_t_b = b_turns_sc
                     if ag_satiated_sc:
                         eff_txt = '绝顶余温暂缓中，体内温热满胀暂不迫燥'
                     elif fl_t_b >= 17:
@@ -2012,9 +2056,20 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                         eff_txt = '深处仍残留淡薄湿腻余痕，提醒着先前的越界印记'
                     if (not ag_satiated_sc) and priv_now in ('open_public', 'semi_open', 'thin_wall'):
                         eff_txt += '（身处外人或半公开视线内，越发忌惮起身走动渗漏失态）'
+                    b_parts.append(f"{b['name']}[{save_store.BUFF_DOMAIN_LABELS.get(b.get('domain', ''), '状态')}]（{eff_txt}）")
                 else:
                     eff_txt = _strip_buff_math_jargon(b.get('effect', '')) or b.get('effect', '')
-                b_parts.append(f"{b['name']}[{save_store.BUFF_DOMAIN_LABELS.get(b.get('domain', ''), '状态')}]（{eff_txt}）")
+                    _tq = _tier_qual_sc.get(str(b.get('tier') or 'L1').upper(), '')
+                    _fade_tag = '·将散' if b_turns_sc == 1 else ''
+                    if b.get('covert_source'):
+                        if b.get('domain') == 'sensual':
+                            eff_txt += '；她尚不知情，突如其来的身软发烫令她暗生惊疑'
+                        else:
+                            eff_txt += '；她尚不知情，只觉气息与状态悄然生变'
+                    if b_turns_sc == 1:
+                        eff_txt += '（余效将散，宜趁此刻推高张力或承接退潮转折）'
+                    _b_pfx = f'{_tq}{_fade_tag}·' if (_tq or _fade_tag) else ''
+                    b_parts.append(f"{b['name']}[{save_store.BUFF_DOMAIN_LABELS.get(b.get('domain', ''), '状态')}]（{_b_pfx}{eff_txt}）")
             flags.append('生效持久化状态：' + '、'.join(b_parts))
         if remote:
             rem_obs = []
@@ -2033,13 +2088,71 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             if rem_obs:
                 flags.append('【暗镜远距可观测细节（女主毫不知情，严禁隔空对话或未出示前凭空点破；纯音频通道仅描声息禁画）】：' + '；'.join(rem_obs))
         if (not remote) and (name in room_now):
-            if any(isinstance(b, dict) and b.get('modifier') == 'remote_vibe' and _safe_int(b.get('turns'), 0) > 0 for b in live_char_buffs):
+            _live_mods_h = {
+                str(b.get('modifier') or '')
+                for b in live_char_buffs
+                if isinstance(b, dict) and _safe_int(b.get('turns'), 0) > 0 and b.get('modifier')
+            }
+            if 'remote_vibe' in _live_mods_h:
+                _rv_h = {
+                    '沈知韫': '她端着女总裁冷冽仪态指节悄然攥白，暗自屏息压住嗓音深处的细颤',
+                    '苏婉青': '她强撑温和笑意掩饰膝弯发软，眼尾染上藏不住的湿润绯红',
+                    '徐念薇': '她清冷眉梢微蹙、偏头咬住下唇掩饰骤然急促的呼吸',
+                }.get(name, '她强忍双腿发软与呼吸失稳')
                 if priv_now in ('open_public', 'semi_open', 'thin_wall'):
-                    flags.append('【暗藏震颤共感】她贴身处正持续传来细密震颤暗流，身处外人视线或隔墙环境却无任何外显接触，只能强撑体面克制双腿发软与呼吸失稳（禁直呼道具参数或数值）')
+                    flags.append(f'【暗藏震颤共感】她贴身处正持续传来细密震颤暗流，身处外人视线或隔墙环境却无任何外显接触，{_rv_h}（禁直呼道具参数或数值）')
                 else:
-                    flags.append('【暗藏震颤共感】她贴身处正有细腻震颤持续撩拨敏点，随时牵动呼吸失稳与湿热潮意')
-            if any(isinstance(b, dict) and b.get('modifier') == 'restraint' and _safe_int(b.get('turns'), 0) > 0 for b in live_char_buffs):
-                flags.append('【轻缚受制状态】腕间丝带轻缠形成清晰的行动受限与上位支配张力，挣动与迎合间羞耻反差骤增（她若明确叫停须立刻松绑停手）')
+                    flags.append(f'【暗藏震颤共感】她贴身处正有细腻震颤持续撩拨敏点，{_rv_h}，随时牵动湿热潮意')
+            if 'restraint' in _live_mods_h and priv_now == 'locked_private':
+                _rs_h = {
+                    '沈知韫': '平日掌控一切的手腕被轻缚受制，冷艳高傲与无力反抗的反差骤然刺眼',
+                    '苏婉青': '柔顺垂眼间流露半推半就的委屈与依赖，愈发激起温软顺从感',
+                    '徐念薇': '清冷倔强地暗暗试探拉扯丝带却挣不脱，羞恼与灼热在眼底交织',
+                }.get(name, '挣动与迎合间羞耻反差骤增')
+                flags.append(f'【轻缚受制状态】腕间丝带轻缠形成清晰的行动受限与上位支配张力，{_rs_h}（她若明确叫停须立刻松绑停手）')
+            if 'aphrodisiac_potent' in _live_mods_h:
+                _ap_h = {
+                    '沈知韫': '嘴上仍冷声克制，小腹与腿心却违背理智滚烫发软，躯体背叛感令她羞恼难抑',
+                    '苏婉青': '明明念着分寸规矩，温热躯体却先于理智发腻贴近、眼神湿迷',
+                    '徐念薇': '越想守住冷淡清醒，耳尖与脖颈越烧得绯红，呼吸乱成不受控的细喘',
+                }.get(name, '躯体背叛理智般持续泛起滚烫湿热，口是心非的反差极为鲜明')
+                flags.append(f'【身理背叛催化中】{_ap_h}（自然落于生理与神态反差，禁提药名参数或数值）')
+            if 'sensory_lock' in _live_mods_h:
+                _sl_h = {
+                    '沈知韫': '满身冷傲被持续锁温在滚烫亢奋线上，片刻停歇也难以冷却回神',
+                    '苏婉青': '整个人像被暖潮裹住般持续软热湿润，连视线都带着柔顺沉溺',
+                    '徐念薇': '敏锐神经被牢牢锁在高热微颤中，每寸呼吸与衣料摩擦都在放大酥麻',
+                }.get(name, '滚烫感官被牢牢锁定难以自然冷却，每寸碰触都直击神经深处')
+                flags.append(f'【深渊感官锁温】{_sl_h}（自然体现支配余热不退，禁提神器或数值）')
+            if 'micro_tease' in _live_mods_h and priv_now in ('open_public', 'semi_open', 'thin_wall'):
+                flags.append('【贴肤微震暗挑】隐秘小巧的微温轻震在衣下若即若离地搔刮耳际或敏肤，令她在旁人眼皮底下耳根暗烫、分神轻颤（禁提道具参数）')
+            _raw_ea_sc = (state or {}).get('effective_auras')
+            if isinstance(_raw_ea_sc, list):
+                _has_wd_aura_sc = any(
+                    isinstance(a, dict) and a.get('kind') == 'wardrobe_aura'
+                    and (a.get('target') == name or name in (a.get('targets') or ()))
+                    for a in _raw_ea_sc
+                )
+            elif isinstance(_raw_ea_sc, dict):
+                _has_wd_aura_sc = any(
+                    isinstance(a, dict) and a.get('kind') == 'wardrobe_aura'
+                    for a in (_raw_ea_sc.get(name) or ())
+                )
+            else:
+                _ea_det_sc = ic.collect_passive_aura_detail(
+                    state, active_cast=cast, location=cur_loc_brief, sub_location=cur_sub_brief,
+                )
+                _has_wd_aura_sc = any(
+                    isinstance(a, dict) and a.get('kind') == 'wardrobe_aura'
+                    and (a.get('target') == name or name in (a.get('targets') or ()))
+                    for a in (_ea_det_sc.get('items') or ())
+                )
+            _has_act_sens_sc = any(
+                isinstance(b, dict) and b.get('domain') == 'sensual' and _safe_int(b.get('turns'), 0) > 0
+                for b in live_char_buffs
+            )
+            if _has_wd_aura_sc and _has_act_sens_sc:
+                flags.append('【织物贴肤 × 感官催化双轨协同】情趣衣料的贴身摩擦正不断放大她体内涌动的感官燥热，布料越贴身越勾出失守微颤')
             pp_rec = (cs_brief.get('pending_parcel') or {}).get(name)
             if isinstance(pp_rec, dict) and pp_rec.get('item_name'):
                 flags.append(f"【私密匿名包裹已送抵】一件由暗线渠道悄然送至她手边的「{pp_rec['item_name']}」正待拆看或私下试穿，拆封瞬间自带隐秘试探与羞窘张力（现实黑卡渠道，禁提商城或系统）")
@@ -2049,7 +2162,12 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
             zi_rec = (temper_brief.get('zone_imprint') or {}).get(name)
             if isinstance(zi_rec, dict) and _safe_int(zi_rec.get('turns'), 0) > 0 and zi_rec.get('zone'):
                 _z_cn = save_store.BODY_ZONE_LABELS.get(str(zi_rec['zone']), str(zi_rec['zone']))
-                flags.append(f'【敏区余颤未歇】先前深度开发在她{_z_cn}留下的隐秘热麻余颤仍未退散，此刻再度轻触或摩挲该处极易激起剧烈轻颤与失神反应（自然落于感官描写，禁提淬炼或数值）')
+                _zi_h = {
+                    '沈知韫': '向来冷硬的肩线会因一触即发的过电轻颤骤然绷紧',
+                    '苏婉青': '稍一摩挲便容易溢出一声藏不住的甜软低哼、腰身微塌',
+                    '徐念薇': '指尖刚掠过便会激起敏锐轻缩与骤急吸气，眼尾泛起克制不住的潮红',
+                }.get(name, '再度轻触或摩挲该处极易激起剧烈轻颤与失神反应')
+                flags.append(f'【敏区余颤未歇】先前深度开发在她{_z_cn}留下的隐秘热麻余颤仍未退散，{_zi_h}（自然落于感官描写，禁提淬炼或数值）')
 
         relevant = physical and not remote and name in room_now
         bd_all = intl.get('body_dev') if isinstance(intl.get('body_dev'), dict) else {}
@@ -4399,7 +4517,16 @@ _ITEM_GENERIC_STOPWORDS = frozenset({
 _ITEM_SUFFIX_STRIP_RE = re.compile(r'(?:礼盒|套装|组合|盒|瓶|袋|包|件)$')
 _BUFF_MATH_JARGON_RE = re.compile(
     r'[（(][^）)]*(?:惩罚减半|掉好感减半|不衰减|穿透|倍率输入下限)[^）)]*[）)]'
-    r'|[，,、；;]?\s*(?:且|并)?\s*(?:轻中度越界(?:好感惩罚|掉好感)减半|视觉(?:刺激不衰减|羞耻穿透)|重启拍倍率输入下限>=?\d+)'
+    r'|[，,、；;]?\s*(?:且|并|与)?\s*(?:'
+    r'轻中度越界(?:好感惩罚|掉好感)减半'
+    r'|视觉(?:刺激不衰减|羞耻穿透)'
+    r'|重启拍倍率输入下限>=?\d+'
+    r'|高羞耻嘴硬态下触发躯体背叛瞬羞反差并放大高潮'
+    r'|瞬羞反差(?:并放大高潮)?'
+    r'|高潮穿透'
+    r'|屏蔽降温'
+    r'|短暂来电可保一次进度'
+    r')'
 )
 
 
@@ -5911,11 +6038,26 @@ def _build_free_text_item_hint(text, state, operation_context, preview_cost):
         f = it.get('fields') or {}
         giftable = bool(it.get('giftable', f.get('可赠予', '是') != '否'))
         umode = it.get('usage_mode') or f.get('使用模式', '')
+        eff_it = str(it.get('system_effect') or f.get('系统效果') or '').strip()
         ops = []
         if umode == 'deployable_device':
             ops.append({'code': 'deploy_item', 'item_id': it['id'], 'spot': '点位', 'hidden': True})
+        elif save_store.is_host_law_effect(eff_it):
+            ops.append({'code': 'use_item', 'item_id': it['id'], 'target': '徐志北', 'target_kind': 'self'})
         else:
-            ops.append({'code': 'use_item', 'item_id': it['id'], 'target': '在场角色或室内氛围'})
+            pb_it = sp.parse_buff_effect_v3(
+                eff_it,
+                item_category=str(it.get('category') or ''),
+                item_blob=f"{it.get('name', '')} {it.get('desc', '')}",
+                usage_mode=umode,
+            ) if eff_it.startswith('buff:') else None
+            b_scope = (pb_it or {}).get('scope') or 'actor'
+            if b_scope == 'host':
+                ops.append({'code': 'use_item', 'item_id': it['id'], 'target': '徐志北', 'target_kind': 'self'})
+            elif b_scope == 'zone':
+                ops.append({'code': 'use_item', 'item_id': it['id'], 'target': '室内氛围', 'target_kind': 'zone'})
+            else:
+                ops.append({'code': 'use_item', 'item_id': it['id'], 'target': '在场女主姓名'})
         if giftable:
             ops.append({'code': 'transfer_item', 'item_id': it['id'], 'recipient': '在场角色', 'quantity': 1})
         cands.append({
@@ -6537,29 +6679,44 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         if pub_hot:
             vig_brief_s2['hot'] = pub_hot
 
-    buff_map_s2, host_buffs_s2, zone_buffs_s2, _ = _extract_state_buffs_v3(state)
+    buff_map_s2, host_buffs_s2, zone_buffs_s2, expired_buffs_s2 = _extract_state_buffs_v3(state)
     loc_s2 = str((state or {}).get('location') or '')
     sub_loc_s2 = str(((state or {}).get('intimate') or {}).get('sub_location') or '')
     _, _, passive_aura_s2 = _collect_view_passive_auras(state, cast_s2, loc_s2, sub_location=sub_loc_s2)
+
+    def _fmt_s2_buff(b, default_dom):
+        _t = str(b.get('tier') or 'L1').upper()
+        _m = f":{b['modifier']}" if b.get('modifier') else ''
+        return f"{b['name']}[{b.get('domain', default_dom)}/{_t}{_m}](剩{b['turns']}轮)"
+
     active_buffs_s2 = {}
     if host_buffs_s2:
-        active_buffs_s2['系统宿主'] = [
-            f"{b['name']}[{b.get('domain', 'proxy')}](剩{b['turns']}轮)" for b in host_buffs_s2
-        ]
+        active_buffs_s2['系统宿主'] = [_fmt_s2_buff(b, 'proxy') for b in host_buffs_s2]
     zones_here_s2 = [z for z in zone_buffs_s2 if ic.zone_matches_scene(z, loc_s2, sub_loc_s2)]
     if zones_here_s2:
-        active_buffs_s2['房间环境'] = [
-            f"{z['name']}[{z.get('domain', 'stealth')}](剩{z['turns']}轮)" for z in zones_here_s2
-        ]
+        active_buffs_s2['房间环境'] = [_fmt_s2_buff(z, 'stealth') for z in zones_here_s2]
+    has_non_contact_erotic_s2 = any(
+        z.get('domain') == 'sensual' for z in zones_here_s2
+    ) or any(
+        isinstance(d, dict) and d.get('location') == loc_s2 and 'aroma' in str(d.get('system_effect') or '')
+        for d in ((state or {}).get('deployed_items') or ())
+    )
     for cname in cast_s2:
-        entries = [
-            f"{b['name']}[{b.get('domain', 'sensual')}](剩{b['turns']}轮)"
-            for b in (buff_map_s2.get(cname) or [])
-            if not b.get('spent')
-        ]
+        c_rows_s2 = [b for b in (buff_map_s2.get(cname) or []) if not b.get('spent')]
+        if any(b.get('modifier') in ('remote_vibe', 'aphrodisiac_potent', 'sensory_lock', 'micro_tease') for b in c_rows_s2):
+            has_non_contact_erotic_s2 = True
+        entries = [_fmt_s2_buff(b, 'sensual') for b in c_rows_s2]
         entries.extend(passive_aura_s2.get(cname) or [])
         if entries:
             active_buffs_s2[cname] = entries
+    cast_s2_set = set(cast_s2)
+    just_expired_s2 = [
+        f"{eb.get('target', '现场')}:{eb['name']}[{eb.get('domain', 'sensual')}/{eb.get('tier', 'L1')}{(':' + eb['modifier']) if eb.get('modifier') else ''}]"
+        for eb in (expired_buffs_s2 or ())
+        if isinstance(eb, dict) and (eb.get('scope') in ('host', 'zone') or eb.get('target') in cast_s2_set)
+    ][:4]
+    cr_s2 = save_store.normalize_concierge_services(((state or {}).get('shop') or {}).get('concierge_services')).get('active_clear_room') or {}
+    clear_room_active_s2 = bool(_safe_int(cr_s2.get('turns'), 0) > 0 and str(cr_s2.get('location') or '') == loc_s2 and loc_s2)
     prev_turn_brief = _build_prev_turn_brief(history)
     counters_s2 = (state or {}).get('counters') if isinstance((state or {}).get('counters'), dict) else (
         rr._counters(memory_text) if memory_text else {}
@@ -6589,10 +6746,15 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         **({'persona_anchors': persona_anchors} if persona_anchors else {}),
         **({'unlocked_secrets': unlocked_s2} if unlocked_s2 else {}),
         **({'active_buffs': active_buffs_s2} if active_buffs_s2 else {}),
+        **({'just_expired_buffs': just_expired_s2} if just_expired_s2 else {}),
+        **({'clear_room_active': True} if clear_room_active_s2 else {}),
         **({'npc_mind_brief': build_npc_mind_settlement_brief(state, cast_s2)} if build_npc_mind_settlement_brief(state, cast_s2) else {}),
         **({'breakout_status': breakout_status_s2} if breakout_status_s2 else {}),
         'evidence_rule': '仅据本幕实际操作、动作和原话逐项列明对象与来源。旧记录、推断、心声和未选项不能证明本幕发生。',
-        **({'sensory_settlement_guard': '仅凭外形、环境气味、衣料变化或单方反应，不推定触碰、洗浴、同意或数值事件。实际刺激按各标签条件、对象与知情证据判断。'} if (preview_cost or {}).get('kind') == 'action' else {}),
+        **({'sensory_settlement_guard': (
+            '仅凭外形、环境气味、衣料变化或单方反应，不推定触碰、洗浴、同意或数值事件。实际刺激按各标签条件、对象与知情证据判断。'
+            + ('若正文实写了生效中的暗震/催情/扩香引发的生理潮热或失稳反应，可按实证正常标注对应刺激与动摇标签。' if has_non_contact_erotic_s2 else '')
+        )} if (preview_cost or {}).get('kind') == 'action' else {}),
         **({'task_whitelist_current': _extract_task_whitelist_values(panels), 'task_caps': task_caps_s2, 'task_pacing_hint': '好感/堕落步进≥5(好感85+≥4，堕落不超堕落_max)；羞耻为降破目标(须低于当前≥5且≥0)；优先轮换未饱和女主'} if can_issue_task else {}),
         **({'held_intel': held_intel} if held_intel else {}),
         'director_context': dir_ctx_dynamic,
@@ -6697,7 +6859,7 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
         user_context['shop_existing_names'] = list(dict.fromkeys(n for n in existing_s2_names if n))
         user_context['shop_custom_rule'] = (
             f'本轮已触发【商城定制】（诉求见 shop_custom_query，当前已解锁最高阶：{cur_grade_s2}）。'
-            'shop_adds每项Schema：{"name":"名","grade":"T1-T4","category":"sensual|covert|daily","usage_mode":"gift|consumable_target|reusable_tool|deployable_device","price":4-180,"pack_qty":1-3,"desc":"说明","system_effect":""或"buff:名:1-4:L1|L2|L3:domain:scope:效"或"aura:名:L1|L2:效"或"deploy_device:camera|camera_pro|audio|aroma","preferred_by":["可选偏好女主"],"max_per_save":1-5}。'
+            'shop_adds每项Schema：{"name":"名","grade":"T1-T4","category":"sensual|covert|daily","usage_mode":"gift|consumable_target|reusable_tool|deployable_device","price":4-180,"pack_qty":1-3,"desc":"说明","system_effect":""或"buff:名:1-4:L1|L2|L3:domain:scope:效"或"aura:名:L1|L2:效"或"deploy_device:camera|camera_pro|audio|aroma","preferred_by":["可选偏好女主"],"max_per_save":1-5}（合法 domain:scope 仅限 sensual:actor|sensual:zone|medical:actor|stealth:zone|stealth:actor|stealth:host|mental:actor|mental:host|proxy:host；若定制贴身衣饰可附 wardrobe:{slot,boldness,linked_zone,traits,sensory_tags,wear_prompt_hint} 且 usage_mode 设 gift）。'
             '【商城定制】是深渊天平炼制「都市暗黑超凡奇物 / 规则造物」的专属通道（仅当玩家明确点名日常凡物礼赠时才设 category:"daily" 归入私人买手，否则默认按深渊奇物构思）；'
             '鼓励大胆设计现实金钱绝对买不到的规则概念奇物（如隔音结界、认知盲区、视线偏折、隔空共感触觉、记忆温感织物、真言失守露、身理背叛禁露、印象改写沙漏、无形因果窥瞳、条件反射敏感烙印等，可外表伪装成奢华日用品而内核承载系统法则）；'
             '前台正文仅作简短系统涟漪不列商品清单，必须由你结合本轮剧情与玩家诉求构思 1～3 件不与 shop_existing_names 重名的新道具填入 resolution.scene_state.shop_adds（严禁留空；若前台正文已提及具体道具则优先沿用）；'

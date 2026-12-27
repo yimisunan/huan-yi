@@ -308,8 +308,13 @@ def _build_secret_guard_clause(root: Path | str, secrets_unlocked: tuple[str, ..
     return rule, unlocked_notes
 
 
-def build_hidden_state_hints(state: dict | None, targets: list[str] | tuple[str, ...]) -> dict[str, str]:
-    """Extract compact, zero-digit qualitative hints for active hidden states (strict knowledge isolation)."""
+def build_hidden_state_hints(
+    state: dict | None,
+    targets: list[str] | tuple[str, ...],
+    *,
+    offstage_phone: bool = False,
+) -> dict[str, str]:
+    """Extract compact, zero-digit qualitative hints for active hidden states & active erotic buffs (strict knowledge isolation)."""
     if not isinstance(state, dict) or not targets:
         return {}
     intl = state.get('intimate') if isinstance(state.get('intimate'), dict) else {}
@@ -324,51 +329,85 @@ def build_hidden_state_hints(state: dict | None, targets: list[str] | tuple[str,
     for who in targets:
         if who not in save_store.HEROINES:
             continue
-        bits: list[str] = []
+        priority_bits: list[str] = []
+        soft_bits: list[str] = []
         cm_w = mind_all.get(who) if isinstance(mind_all.get(who), dict) else {}
         ms_w = ms_all.get(who) if isinstance(ms_all.get(who), dict) else {}
         res_w = int(cm_w.get('resentment') or 0)
         dep_w = int(((panels.get(who) or {}).get('堕落')) or 0) if isinstance(panels.get(who), dict) else 0
         pend_w = ((cm_w.get('relations') or {}).get('pending') or {})
         if '空间' in pend_w:
-            bits.append('她方才明确要求独处留出空间，语气冷淡简短，不愿深聊或被缠着试探')
+            priority_bits.append('她方才明确要求独处留出空间，语气冷淡简短，不愿深聊或被缠着试探')
         if res_w >= 55:
-            bits.append('先前冲突令她积怨甚深、彻底冷封防备，回话生硬简短、严词划清界线')
+            priority_bits.append('先前冲突令她积怨甚深、彻底冷封防备，回话生硬简短、严词划清界线')
         elif res_w >= 30:
             if dep_w >= 45:
-                bits.append('心里仍记着先前摩擦的怨怼冷硬，字句带刺却藏着一丝被戳中后的紧绷不自然')
+                soft_bits.append('心里仍记着先前摩擦的怨怼冷硬，字句带刺却藏着一丝被戳中后的紧绷不自然')
             else:
-                bits.append('对先前越界摩擦仍存明显芥蒂与戒备，态度疏离冷淡、防着进一步试探')
+                soft_bits.append('对先前越界摩擦仍存明显芥蒂与戒备，态度疏离冷淡、防着进一步试探')
         elif res_w >= 10:
-            bits.append('心底略存一丝未散的别扭与轻芥蒂，客套间微带防备')
+            soft_bits.append('心底略存一丝未散的别扭与轻芥蒂，客套间微带防备')
         if bool(ms_w.get('confusion_debt')) or str(cm_w.get('last_shift_kind') or '') == 'coy_fluster':
-            bits.append('方才嘴硬动摇的羞窘仍未褪尽，回话略显躲闪停顿、欲盖弥彰')
+            soft_bits.append('方才嘴硬动摇的羞窘仍未褪尽，回话略显躲闪停顿、欲盖弥彰')
         elif int(cm_w.get('recover_left') or 0) > 0 and res_w < 55:
-            bits.append('眼底仍留先前被刺痛后的脆弱与委屈，若语气放软体贴极易动容')
+            soft_bits.append('眼底仍留先前被刺痛后的脆弱与委屈，若语气放软体贴极易动容')
         if cm_w.get('mood') and int(cm_w.get('mood_ttl') or 0) > 0:
-            bits.append(f'当下余绪：{str(cm_w["mood"])[:28]}')
+            soft_bits.append(f'当下余绪：{str(cm_w["mood"])[:28]}')
         if cm_w.get('preoccupation'):
-            bits.append(f'手头牵挂：{str(cm_w["preoccupation"])[:32]}')
+            soft_bits.append(f'手头牵挂：{str(cm_w["preoccupation"])[:32]}')
         tp = int(((intl.get('tipsy_turns') or {}).get(who)) or 0) if isinstance(intl.get('tipsy_turns'), dict) else 0
         if tp > 0:
             sta_w = int(((panels.get(who) or {}).get('体力')) if isinstance(panels.get(who), dict) and (panels.get(who) or {}).get('体力') is not None else 100)
             has_wine = any(isinstance(b, dict) and b.get('modifier') == 'wine' and int(b.get('turns') or 0) > 0 for b in (buffs_all.get(who) or ()))
             if tp >= 3 and has_wine and sta_w < 35:
-                bits.append('酒意过重、神志微沉发倦，回话简短模糊')
+                priority_bits.append('酒意过重、神志微沉发倦，回话简短模糊')
             else:
-                bits.append('轻度微醺耳热，语气温软松弛、防备略慢半拍')
+                soft_bits.append('轻度微醺耳热，语气温软松弛、防备略慢半拍')
         pm_t = int((((intl.get('public_mask') or {}).get(who)) or {}).get('turns') or 0) if isinstance(intl.get('public_mask'), dict) else 0
         if pm_t > 0 and priv != 'locked_private':
-            bits.append('身处外人视线强端体面礼数，字句客套却暗藏事后心虚余悸')
+            soft_bits.append('身处外人视线强端体面礼数，字句客套却暗藏事后心虚余悸')
         adr_t = int((((intl.get('adrenaline_window') or {}).get(who)) or {}).get('turns') or 0) if isinstance(intl.get('adrenaline_window'), dict) else 0
         if adr_t > 0:
-            bits.append('方才高压惊魂余波未平，心跳偏快、语气略显紧绷敏锐')
+            soft_bits.append('方才高压惊魂余波未平，心跳偏快、语气略显紧绷敏锐')
         mast_t = int(((mech.get('masturbation_trace') or {}).get(who)) or 0) if isinstance(mech.get('masturbation_trace'), dict) else 0
         if mast_t > 0:
-            bits.append('私下纾解后的心虚余韵未消，回话偶有躲闪微顿（主角未亲眼撞破前绝不知情，仅呈其自身局促）')
+            soft_bits.append('私下纾解后的心虚余韵未消，回话偶有躲闪微顿（主角未亲眼撞破前绝不知情，仅呈其自身局促）')
         wd_t = int((((intl.get('withdrawal_tracker') or {}).get(who)) or {}).get('turns') or 0) if isinstance(intl.get('withdrawal_tracker'), dict) else 0
         if wd_t > 0:
-            bits.append('方才情动被打断余燥未落，强装镇定却藏半拍停顿')
+            soft_bits.append('方才情动被打断余燥未落，强装镇定却藏半拍停顿')
+        # 活跃高色气 Buff 感知（高优先级保活，严守在场快探与场外随身手机的物理隔离）
+        who_buffs = [
+            b for b in (buffs_all.get(who) or ())
+            if isinstance(b, dict) and int(b.get('turns') or 0) > 0 and not b.get('spent')
+        ]
+        who_mods = {str(b.get('modifier') or '') for b in who_buffs if b.get('modifier')}
+        if 'remote_vibe' in who_mods:
+            if offstage_phone:
+                priority_bits.append('贴身暗震正阵阵袭来，打字略显停顿错漏、强端镇定却藏不住羞窘颤意')
+            else:
+                priority_bits.append('贴身暗震正暗暗搅动感官，强忍双腿发软、语尾藏着极轻的微抖与换气')
+        ag_grace_mi = bool(((intl.get('afterglow_window') or {}).get(who) or {}).get('fluid_relief_grace'))
+        if (not ag_grace_mi) and any(save_store.is_fluid_lock(b) and int(b.get('turns') or 0) >= 17 for b in who_buffs):
+            priority_bits.append('深处尚承满胀湿暖余液，腿心微坠拘谨、生怕稍动便露失态痕迹')
+        if (
+            'aphrodisiac_potent' in who_mods
+            or 'sensory_lock' in who_mods
+            or any(b.get('domain') == 'sensual' and str(b.get('tier') or '').upper() in ('L2', 'L3') for b in who_buffs)
+        ):
+            priority_bits.append('体内燥热感官被持续催化放大，气息偏热、理智与情动在字句间暗中拉扯')
+        if not offstage_phone:
+            if 'restraint' in who_mods:
+                priority_bits.append('腕间轻缚令动作受制，神色在紧绷顺从与羞恼试探间摇摆')
+            wd_box_mi = (((intl.get('wardrobe') or {}).get(who) or {}) if isinstance(intl.get('wardrobe'), dict) else {})
+            eq_ids_mi = set((wd_box_mi.get('equipped') or {}).values()) if isinstance(wd_box_mi.get('equipped'), dict) else set()
+            wd_traits_mi = {
+                str(t)
+                for it in (wd_box_mi.get('owned') or ())
+                if isinstance(it, dict) and it.get('id') in eq_ids_mi
+                for t in ((it.get('wardrobe') or {}).get('traits') or ())
+            }
+            if 'blindfold' in who_mods or bool({'blindfold', 'hood_muffle'} & wd_traits_mi):
+                priority_bits.append('视线被遮蔽后听觉与触觉格外敏锐，轻响即可引发紧绷轻颤或试探性低问')
         ih_notes = []
         for pair, lv in ih_map.items():
             lv_i = int(lv or 0)
@@ -382,9 +421,10 @@ def build_hidden_state_hints(state: dict | None, targets: list[str] | tuple[str,
             elif lv_i >= 3:
                 ih_notes.append(f'与{other}已成默契共谋，彼此打掩护')
         if ih_notes:
-            bits.append('；'.join(ih_notes[:2]))
+            soft_bits.append('；'.join(ih_notes[:2]))
+        bits = (priority_bits + soft_bits)[:5]
         if bits:
-            out[who] = '；'.join(bits[:4])
+            out[who] = '；'.join(bits)
     return out
 
 

@@ -1328,7 +1328,13 @@ class StoryService:
                 'stamina_tiers': vd.build_heroine_stamina_voice_tiers(rt_panels, rt_intl, rt_cast, intimate_active=rt_int_act),
                 'control_tiers': vd.build_heroine_control_voice_tiers(rt_panels, rt_intl, rt_cast, intimate_active=rt_int_act, privacy=rt_priv, has_social_insight=('social_insight' in rt_skills)),
                 'vigilance_tiers': vd.build_heroine_vigilance_voice_tiers(rt_panels, rt_vig, rt_intl, rt_cast, location=str(rt_view.get('location') or ''), intimate_active=rt_int_act),
-                'item_tiers': vd.build_heroine_item_voice_tiers(rt_panels, rt_buffs, rt_intl, rt_cast, wardrobe_traits={h: rt_eng.collect_equipped_wardrobe_traits(rt_bundle, h) for h in save_store.HEROINES}),
+                'item_tiers': vd.build_heroine_item_voice_tiers(
+                    rt_panels, rt_buffs, rt_intl, rt_cast,
+                    wardrobe_traits={h: rt_eng.collect_equipped_wardrobe_traits(rt_bundle, h) for h in save_store.HEROINES},
+                    privacy=rt_priv,
+                    just_expired_buffs=rt_bundle.get('just_expired_buffs'),
+                    abyss_temper=(rt_bundle.get('mechanics') or {}).get('abyss_temper'),
+                ),
                 'cycle_tiers': vd.build_heroine_cycle_voice_tiers(rt_panels, rt_phys, rt_intl, rt_cast, intimate_active=rt_int_act),
                 'hidden_tiers': vd.build_heroine_hidden_voice_tiers(rt_panels, rt_intl, rt_bundle.get('mechanics'), rt_cast, privacy=rt_priv, npc_mind=rt_bundle.get('npc_mind'), micro_states=rt_bundle.get('micro_states')),
             }
@@ -4652,6 +4658,27 @@ class StoryService:
             if ic and isinstance(ic.get('cut_after_index'), int):
                 cut_idx = max(0, min(len(messages) - 1, int(ic['cut_after_index'])))
                 messages = messages[:cut_idx + 1]
+                if isinstance(voice_scripts, dict) and isinstance(voice_scripts.get('scripts'), list):
+                    voice_scripts = dict(
+                        voice_scripts,
+                        scripts=[
+                            s for s in voice_scripts['scripts']
+                            if isinstance(s, dict) and isinstance(s.get('idx'), int) and 0 <= s['idx'] < len(messages)
+                        ],
+                    )
+            if voice_scripts and isinstance(voice_scripts.get('scripts'), list) and messages:
+                if not any(isinstance(m, dict) and m.get('voice_director_polished') is True for m in messages):
+                    try:
+                        vd_apply_cl = vd.validate_and_apply_voice_scripts(
+                            messages,
+                            voice_scripts,
+                            tier=str(voice_scripts.get('tier') or 'free'),
+                            tts_model=str(voice_scripts.get('tts_model') or 's3-pro-free'),
+                        )
+                        if vd_apply_cl.get('accepted'):
+                            messages = vd_apply_cl['patched_messages']
+                    except Exception:
+                        pass
             if not messages:
                 if job.get('reservation'):
                     sp.refund(self, state, job, 'failed', '前台未产出有效演播内容，预扣已返还。')
@@ -4769,9 +4796,17 @@ class StoryService:
             try:
                 chained_req = dict(chained_req)
                 chained_req['selection'] = {'segment_id': beat['id'], 'option_id': 'CUSTOM'}
+                chained_act = str(chained_req.get('action') or '')
+                st_cur_ch = None
+                try:
+                    st_cur_ch, _, _ = save_store.load_bundle(self.root, files)
+                except Exception:
+                    st_cur_ch = None
                 need_seal = (
                     len(new_cl.get('beats') or []) >= int(new_cl.get('soft_limit') or scluster.DEFAULT_SOFT_LIMIT)
                     or scluster.is_hard_operation(chained_req.get('operation'))
+                    or sp.detect_shop_custom_request(chained_act)
+                    or (isinstance(st_cur_ch, dict) and sp._has_free_text_active_item_use(chained_act, st_cur_ch))
                 )
                 if need_seal:
                     self._start_cluster_seal(cur_epoch, reason='interrupt_seal', chained_interrupt_action=chained_req)
@@ -5595,7 +5630,7 @@ class StoryService:
             pflags_ph = ir.sc.compute_zone1_persona_flags(bundle_state)
             stage_labels_ph = {'stage1': '高墙（严守礼法边界）', 'stage2': '撕扯（理智与悸动拉锯）', 'stage3': '深渊共犯（人前克制、私下深陷）'}
             stage_hint_ph = stage_labels_ph.get((pflags_ph.get('char_stage') or {}).get(contact, 'stage1'), '高墙')
-            hidden_hint_ph = (mi.build_hidden_state_hints(bundle_state, [contact]) or {}).get(contact, '')
+            hidden_hint_ph = (mi.build_hidden_state_hints(bundle_state, [contact], offstage_phone=True) or {}).get(contact, '')
             sys_prompt, user_content = mi.build_phone_reply_prompt(
                 contact, c_loc, clock, text, recent_thread,
                 defense_intact=defense_intact,

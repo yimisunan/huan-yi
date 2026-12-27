@@ -3210,8 +3210,12 @@ def apply_wash_buff_decay(state, washed_heroines, *, new_clock=None, skip_desire
                     'target': hname,
                     'name': b['name'],
                     'domain': b.get('domain', 'sensual'),
+                    'tier': str(b.get('tier') or 'L1').strip().upper(),
                     'effect': b.get('effect', ''),
+                    'reason': 'washed',
                 }
+                if b.get('modifier'):
+                    rec['modifier'] = b['modifier']
                 if isinstance(new_clock, dict):
                     rec['expired_at'] = copy.deepcopy(new_clock)
                 norm_e = save_store.normalize_expired_buff_entry(rec)
@@ -3254,6 +3258,7 @@ def tick_state_buffs(
     preserve_overnight_keys=None,
     calc_notes_out=None,
     beat_steps=1,
+    skip_decay=False,
 ):
     """Pure-JSON Schema v3 buff lifecycle tick:
     - host & zone buffs decrement by 1 per action (cleared overnight unless preserved);
@@ -3275,7 +3280,7 @@ def tick_state_buffs(
     raw_steps = max(1, int(beat_steps or 1))
     turn_dec = 1 if raw_steps <= 1 else (2 if raw_steps <= 3 else 3)
 
-    def _record_expired(scope, target, b):
+    def _record_expired(scope, target, b, reason='natural'):
         rec = {
             'scope': scope,
             'target': target,
@@ -3283,7 +3288,10 @@ def tick_state_buffs(
             'domain': b.get('domain', 'sensual'),
             'tier': str(b.get('tier') or 'L1').strip().upper(),
             'effect': b.get('effect', ''),
+            'reason': 'overnight' if overnight else reason,
         }
+        if b.get('modifier'):
+            rec['modifier'] = b['modifier']
         if isinstance(new_clock, dict):
             rec['expired_at'] = copy.deepcopy(new_clock)
         if scope == 'zone':
@@ -3293,131 +3301,138 @@ def tick_state_buffs(
         if norm_e:
             expired_out.append(norm_e)
 
-    # 1. Host buffs
-    next_host = []
-    for b in buffs['host']:
-        if overnight and ('host', '系统宿主', save_store.buff_source_key(b)) in preserve_set:
-            nb = dict(b)
-            if new_clock:
-                nb['last_tick_clock'] = copy.deepcopy(new_clock)
-            next_host.append(nb)
-            continue
-        if overnight and b.get('decay_mode') == 'overnight_decay':
-            rem = max(0, int(b.get('turns') or 0) - 2)
-        else:
-            rem = 0 if overnight else (int(b.get('turns') or 0) - turn_dec)
-        if rem <= 0:
-            _record_expired('host', '系统宿主', b)
-        else:
-            nb = dict(b, turns=rem)
-            if new_clock:
-                nb['last_tick_clock'] = copy.deepcopy(new_clock)
-            next_host.append(nb)
-    buffs['host'] = next_host
-
-    # 2. Zone buffs
-    next_zones = []
-    for b in buffs['zones']:
-        if overnight and ('zone', b.get('location') or '', save_store.buff_source_key(b)) in preserve_set:
-            nb = dict(b)
-            if new_clock:
-                nb['last_tick_clock'] = copy.deepcopy(new_clock)
-            next_zones.append(nb)
-            continue
-        if overnight and b.get('decay_mode') == 'overnight_decay':
-            rem = max(0, int(b.get('turns') or 0) - 2)
-        else:
-            rem = 0 if overnight else (int(b.get('turns') or 0) - turn_dec)
-        if rem <= 0:
-            loc_lbl = b.get('location') or '当前场所'
-            if b.get('sub_location'):
-                loc_lbl = f"{loc_lbl}·{b['sub_location']}"
-            _record_expired('zone', loc_lbl, b)
-        else:
-            nb = dict(b, turns=rem)
-            if new_clock:
-                nb['last_tick_clock'] = copy.deepcopy(new_clock)
-            next_zones.append(nb)
-    buffs['zones'] = next_zones
-
-    # 3. Actor buffs
-    step_mins = max(15, int(offstage_minutes_per_turn))
-    for hname in save_store.HEROINES:
-        cur_cp = int((panels.get(hname) or {}).get('内射', 0) or 0)
-        next_actor = []
-        for b in buffs['actors'].get(hname) or []:
-            old_turns = int(b.get('turns') or 0)
-            is_fluid_lock = save_store.is_fluid_lock(b)
-            if is_fluid_lock:
-                dec = 6 if overnight else turn_dec
-                rem = max(0, old_turns - dec)
-                if rem <= 0:
-                    _record_expired('actor', hname, b)
-                else:
-                    fl_floor = fluid_lock_floor_for_turns(rem, creampie_count=cur_cp)
-                    nb = dict(
-                        b,
-                        turns=rem,
-                        domain='physiology',
-                        decay_mode='global_turn',
-                        effect=f'仅有效重启拍倍率输入下限 {fl_floor}',
-                    )
-                    if new_clock:
-                        nb['last_tick_clock'] = copy.deepcopy(new_clock)
-                    next_actor.append(nb)
+    if not (skip_decay and not overnight):
+        # 1. Host buffs
+        next_host = []
+        for b in buffs['host']:
+            if overnight and ('host', '系统宿主', save_store.buff_source_key(b)) in preserve_set:
+                nb = dict(b)
+                if new_clock:
+                    nb['last_tick_clock'] = copy.deepcopy(new_clock)
+                next_host.append(nb)
                 continue
+            if overnight and b.get('decay_mode') == 'overnight_decay':
+                rem = max(0, int(b.get('turns') or 0) - 2)
+            else:
+                rem = 0 if overnight else (int(b.get('turns') or 0) - turn_dec)
+            if rem <= 0:
+                _record_expired('host', '系统宿主', b)
+            else:
+                nb = dict(b, turns=rem)
+                if new_clock:
+                    nb['last_tick_clock'] = copy.deepcopy(new_clock)
+                next_host.append(nb)
+        buffs['host'] = next_host
 
-            if overnight:
-                if ('actor', hname, save_store.buff_source_key(b)) in preserve_set:
-                    nb = dict(b)
-                    nb.pop('carry_minutes', None)
-                    if new_clock:
-                        nb['last_tick_clock'] = copy.deepcopy(new_clock)
-                    next_actor.append(nb)
-                elif b.get('decay_mode') == 'overnight_decay':
-                    rem_od = max(0, old_turns - 2)
-                    if rem_od <= 0:
+        # 2. Zone buffs
+        next_zones = []
+        for b in buffs['zones']:
+            if overnight and ('zone', b.get('location') or '', save_store.buff_source_key(b)) in preserve_set:
+                nb = dict(b)
+                if new_clock:
+                    nb['last_tick_clock'] = copy.deepcopy(new_clock)
+                next_zones.append(nb)
+                continue
+            if overnight and b.get('decay_mode') == 'overnight_decay':
+                rem = max(0, int(b.get('turns') or 0) - 2)
+            else:
+                rem = 0 if overnight else (int(b.get('turns') or 0) - turn_dec)
+            if rem <= 0:
+                loc_lbl = b.get('location') or '当前场所'
+                if b.get('sub_location'):
+                    loc_lbl = f"{loc_lbl}·{b['sub_location']}"
+                _record_expired('zone', loc_lbl, b)
+            else:
+                nb = dict(b, turns=rem)
+                if new_clock:
+                    nb['last_tick_clock'] = copy.deepcopy(new_clock)
+                next_zones.append(nb)
+        buffs['zones'] = next_zones
+
+        # 3. Actor buffs
+        step_mins = max(15, int(offstage_minutes_per_turn))
+        for hname in save_store.HEROINES:
+            cur_cp = int((panels.get(hname) or {}).get('内射', 0) or 0)
+            next_actor = []
+            for b in buffs['actors'].get(hname) or []:
+                old_turns = int(b.get('turns') or 0)
+                is_fluid_lock = save_store.is_fluid_lock(b)
+                if is_fluid_lock:
+                    if overnight and ('actor', hname, save_store.buff_source_key(b)) in preserve_set:
+                        nb = dict(b)
+                        if new_clock:
+                            nb['last_tick_clock'] = copy.deepcopy(new_clock)
+                        next_actor.append(nb)
+                        continue
+                    dec = 6 if overnight else turn_dec
+                    rem = max(0, old_turns - dec)
+                    if rem <= 0:
                         _record_expired('actor', hname, b)
                     else:
-                        nb = dict(b, turns=rem_od)
+                        fl_floor = fluid_lock_floor_for_turns(rem, creampie_count=cur_cp)
+                        nb = dict(
+                            b,
+                            turns=rem,
+                            domain='physiology',
+                            decay_mode='global_turn',
+                            effect=f'仅有效重启拍倍率输入下限 {fl_floor}',
+                        )
+                        if new_clock:
+                            nb['last_tick_clock'] = copy.deepcopy(new_clock)
+                        next_actor.append(nb)
+                    continue
+
+                if overnight:
+                    if ('actor', hname, save_store.buff_source_key(b)) in preserve_set:
+                        nb = dict(b)
                         nb.pop('carry_minutes', None)
                         if new_clock:
                             nb['last_tick_clock'] = copy.deepcopy(new_clock)
                         next_actor.append(nb)
+                    elif b.get('decay_mode') == 'overnight_decay':
+                        rem_od = max(0, old_turns - 2)
+                        if rem_od <= 0:
+                            _record_expired('actor', hname, b)
+                        else:
+                            nb = dict(b, turns=rem_od)
+                            nb.pop('carry_minutes', None)
+                            if new_clock:
+                                nb['last_tick_clock'] = copy.deepcopy(new_clock)
+                            next_actor.append(nb)
+                    else:
+                        _record_expired('actor', hname, b)
+                    continue
+
+                dmode = b.get('decay_mode') or 'presence_or_clock'
+                next_carry = int(b.get('carry_minutes') or 0)
+                if dmode == 'global_turn' or hname in present_set or cur_min is None:
+                    dec = turn_dec
+                    ticked_clk = copy.deepcopy(new_clock) if new_clock else b.get('last_tick_clock')
                 else:
+                    last_min = _clock_to_total_minutes(b.get('last_tick_clock') or b.get('created_clock'))
+                    if last_min is None:
+                        dec = 0
+                        ticked_clk = copy.deepcopy(new_clock)
+                    else:
+                        carry = max(0, min(step_mins - 1, int(b.get('carry_minutes') or 0)))
+                        total_elapsed = carry + max(0, cur_min - last_min)
+                        dec = total_elapsed // step_mins
+                        next_carry = total_elapsed % step_mins
+                        ticked_clk = copy.deepcopy(new_clock)
+
+                rem = max(0, old_turns - dec)
+                if rem <= 0:
                     _record_expired('actor', hname, b)
-                continue
-
-            dmode = b.get('decay_mode') or 'presence_or_clock'
-            next_carry = int(b.get('carry_minutes') or 0)
-            if dmode == 'global_turn' or hname in present_set or cur_min is None:
-                dec = turn_dec
-                ticked_clk = copy.deepcopy(new_clock) if new_clock else b.get('last_tick_clock')
-            else:
-                last_min = _clock_to_total_minutes(b.get('last_tick_clock') or b.get('created_clock'))
-                if last_min is None:
-                    dec = 0
-                    ticked_clk = copy.deepcopy(new_clock)
                 else:
-                    carry = max(0, min(step_mins - 1, int(b.get('carry_minutes') or 0)))
-                    total_elapsed = carry + max(0, cur_min - last_min)
-                    dec = total_elapsed // step_mins
-                    next_carry = total_elapsed % step_mins
-                    ticked_clk = copy.deepcopy(new_clock)
-
-            rem = max(0, old_turns - dec)
-            if rem <= 0:
-                _record_expired('actor', hname, b)
-            else:
-                nb = dict(b, turns=rem)
-                if next_carry > 0:
-                    nb['carry_minutes'] = next_carry
-                else:
-                    nb.pop('carry_minutes', None)
-                if ticked_clk:
-                    nb['last_tick_clock'] = ticked_clk
-                next_actor.append(nb)
-        buffs['actors'][hname] = next_actor
+                    nb = dict(b, turns=rem)
+                    if next_carry > 0:
+                        nb['carry_minutes'] = next_carry
+                    else:
+                        nb.pop('carry_minutes', None)
+                    if ticked_clk:
+                        nb['last_tick_clock'] = ticked_clk
+                    next_actor.append(nb)
+            buffs['actors'][hname] = next_actor
 
     # 4. Mount / refresh 24-turn fluid lock on creampie events
     if isinstance(shame_events, dict):
@@ -5447,7 +5462,15 @@ def process_desire_stamina_system(
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 温养休整期非核心侍奉：欲望额外 +2', 'positive')
         has_charm_bt = _event_tag('DS_06') in tags
         has_breakthrough = (has_charm_bt or _event_tag('DS_07') in tags)
-        # 3.8 女主对称自然冷却（非亲密态且本轮无主动刺激/无显式回落时，按平稳互动、跨小时与生理断电自然回落欲望与未清算高潮）
+        has_aphro_potent_ds = any(
+            isinstance(b, dict) and b.get('modifier') == 'aphrodisiac_potent' and int(b.get('turns') or 0) > 0
+            for b in char_buffs
+        )
+        has_sensory_lock_ds = any(
+            isinstance(b, dict) and b.get('modifier') == 'sensory_lock' and int(b.get('turns') or 0) > 0
+            for b in char_buffs
+        )
+        # 3.8 女主对称自然冷却（非亲密态且本轮无主动刺激/无显式回落时，按平稳互动、跨小时与生理断电自然回落欲望与未清算高潮；sensory_lock 锁温保欲屏蔽常规降温）
         if (
             allow_natural_cooling
             and not has_active_arousal
@@ -5458,23 +5481,27 @@ def process_desire_stamina_system(
             and not char_acts
             and _event_tag('DS_17') not in tags
         ):
-            cat_up_cool = str(action_category or 'A').upper()
-            cool_a_des = 5 if cat_up_cool == 'A' else 3
-            cool_h_des = min(25, max(0, int(elapsed_hours or 0)) * 5)
-            cool_exh_des = 10 if cur_sta <= 15 else 0
-            cool_des_total = cool_a_des + cool_h_des + cool_exh_des
-            cool_org_total = (15 if cat_up_cool == 'A' else 8) + min(75, max(0, int(elapsed_hours or 0)) * 25) + (20 if cur_sta <= 15 else 0)
-            dep_cool_floor = 25 if cur_dep >= 60 else 0
-            if cool_des_total > 0 and new_des > dep_cool_floor:
-                before_cool_des = new_des
-                new_des = max(dep_cool_floor, new_des - cool_des_total)
-                if new_des < before_cool_des:
-                    print(f" [欲望引擎] 🍃 {char_name} 非亲密平缓自然冷却：欲望 {before_cool_des} -> {new_des}。")
-            if cool_org_total > 0 and new_org > 0:
-                before_cool_org = new_org
-                new_org = max(0, new_org - cool_org_total)
-                if new_org < before_cool_org:
-                    print(f" [生理引擎] 🍃 {char_name} 非亲密自然冷却：未清算高潮 {before_cool_org}% -> {new_org}%。")
+            if has_sensory_lock_ds and cur_sta > 15:
+                if new_des > 0:
+                    _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 深渊鎏金支配神匣锁温保欲：屏蔽非亲密自然降温', 'positive')
+            else:
+                cat_up_cool = str(action_category or 'A').upper()
+                cool_a_des = 5 if cat_up_cool == 'A' else 3
+                cool_h_des = min(25, max(0, int(elapsed_hours or 0)) * 5)
+                cool_exh_des = 10 if cur_sta <= 15 else 0
+                cool_des_total = cool_a_des + cool_h_des + cool_exh_des
+                cool_org_total = (15 if cat_up_cool == 'A' else 8) + min(75, max(0, int(elapsed_hours or 0)) * 25) + (20 if cur_sta <= 15 else 0)
+                dep_cool_floor = 25 if cur_dep >= 60 else 0
+                if cool_des_total > 0 and new_des > dep_cool_floor:
+                    before_cool_des = new_des
+                    new_des = max(dep_cool_floor, new_des - cool_des_total)
+                    if new_des < before_cool_des:
+                        print(f" [欲望引擎] 🍃 {char_name} 非亲密平缓自然冷却：欲望 {before_cool_des} -> {new_des}。")
+                if cool_org_total > 0 and new_org > 0:
+                    before_cool_org = new_org
+                    new_org = max(0, new_org - cool_org_total)
+                    if new_org < before_cool_org:
+                        print(f" [生理引擎] 🍃 {char_name} 非亲密自然冷却：未清算高潮 {before_cool_org}% -> {new_org}%。")
         
         # 4. 物理刺激上限拦截 (80；高湿润/招牌+L2官能/高羞耻潮/终局堕落90+平滑穿透至 90) 与 临界突破 (100；魅力75/85/95分档下探至65/60/55；堕落>=90再降5点，底限50)
         bt_floor = int(charm_info.get('bt_floor', 70)) if has_charm_bt else 70
@@ -5584,6 +5611,19 @@ def process_desire_stamina_system(
             if has_restraint_ds:
                 org_mult = round(org_mult + 0.06, 4)
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 支配契约丝带私密轻缚：高潮倍率 +0.06', 'positive')
+            if has_aphro_potent_ds and not _is_coercive_ds and cur_sta > 15:
+                ap_cap = max(org_mult, 1.50)
+                next_ap_m = min(ap_cap, round(org_mult + 0.05, 4))
+                if next_ap_m > org_mult:
+                    org_mult = next_ap_m
+                    _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 身理背叛禁露催化：高潮倍率 +0.05', 'positive')
+            if has_sensory_lock_ds and not _is_coercive_ds and cur_sta > 15:
+                sl_cap = max(org_mult, 1.56 if cur_wet_ds >= 60 else 1.50)
+                prev_sl_m = org_mult
+                next_sl_m = min(sl_cap, round(org_mult + 0.08, 4))
+                if next_sl_m > prev_sl_m:
+                    org_mult = next_sl_m
+                    _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 深渊鎏金支配神匣锁定：高潮倍率 +{next_sl_m - prev_sl_m:.2f}', 'positive')
             mod_org_add = int(round(raw_org_add * org_mult))
             if org_det.get('luteal_chest_bonus', 0) > 0:
                 _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 黄体敏倦期胸乳胀敏：高潮倍率 +{org_det["luteal_chest_bonus"]:.2f}', 'positive')
@@ -6932,7 +6972,7 @@ def has_active_red_ginseng_buff(state_or_buffs, heroine=None):
     for b in cands:
         if not isinstance(b, dict) or int(b.get('turns') or 0) <= 0:
             continue
-        if b.get('source_item_id') == 'SHOP-042' or b.get('catalog_id') == 'SHOP-042':
+        if b.get('source_item_id') == 'SHOP-042':
             return True
         dom = str(b.get('domain') or '')
         tier = str(b.get('tier') or '').upper()
@@ -9202,6 +9242,8 @@ def _normalize_item(item, current_round):
         "giftable": giftable,
         "preferred_by": list(dict.fromkeys(pref_list)),
         **({"paid_price": max(0, _int_of(item.get("paid_price", 0), 0))} if _int_of(item.get("paid_price", 0), 0) > 0 else {}),
+        **({"buff_modifier": str(item.get("buff_modifier") or "").strip()} if str(item.get("buff_modifier") or "").strip() in save_store.VALID_BUFF_MODIFIERS else {}),
+        **({"buff_washable": True} if item.get("buff_washable") is True else {}),
         **({"wardrobe": save_store.normalize_wardrobe_meta(item.get('wardrobe'))} if save_store.normalize_wardrobe_meta(item.get('wardrobe')) else {}),
         "_timer": has_timer,
         "_turns": turns if has_timer else 0,
@@ -10431,30 +10473,51 @@ def apply_story_events(events, task_issue, memory_round, *, business_leverage=Fa
         if care_changed:
             _flush_sim()
 
-    # medical 域 Buff 持续护理回体（按档位 L1:+3 / L2:+8 / L3:+12，加速走出断电/软瘫）
+    # medical 域 Buff 持续护理回体（按档位 L1:+3 / L2:+8 / L3:+12，加速走出断电/软瘫；温养休整期非核心温柔互动折半温养 L1:+2/L2:+4/L3:+6）
     if domain_bonuses_ev['medical_targets']:
         med_drain_tags = {
             _event_tag('DS_08'), _event_tag('DS_09'), _event_tag('DS_10'),
             _event_tag('DS_11'), _event_tag('DS_17'), _event_tag('DS_18'),
             _event_tag('DS_04'), _event_tag('DS_14'), _event_tag('DS_15'), _event_tag('DS_16'),
         }
+        med_heavy_shame = {
+            _event_tag('SHAME_04'), _event_tag('SHAME_06'), _event_tag('SHAME_07'),
+            _event_tag('SHAME_09'), _event_tag('SHAME_11'), _event_tag('SHAME_12'),
+            _event_tag('SHAME_13'), _event_tag('SHAME_14'),
+        }
         med_step_map = {1: 3, 2: 8, 3: 12}
+        med_half_step_map = {1: 2, 2: 4, 3: 6}
         med_levels_ev = domain_bonuses_ev.get('medical_levels') or {}
+        med_day_ev = day
         med_changed = False
         for who in sorted(domain_bonuses_ev['medical_targets']):
-            if shame.get(who) or (body_acts or {}).get(who) or set((norm_events.get('ds_events') or {}).get(who) or ()) & med_drain_tags:
+            who_ds_m = set((norm_events.get('ds_events') or {}).get(who) or ())
+            if who_ds_m & med_drain_tags:
                 continue
-            cur_sta_m = _read_attr_value(content, who, '体力')
+            who_acts_m = list((body_acts or {}).get(who) or ())
+            who_sh_m = set(shame.get(who) or ())
             is_preg_m = bool(re.search(rf"\[{re.escape(who)}\].*?怀孕\s*True", content))
+            half_warm_ok = False
+            if who_sh_m or who_acts_m:
+                if (not is_preg_m) and ('core' not in who_acts_m) and not (who_sh_m & med_heavy_shame):
+                    who_hp_m = str((determine_cycle_detail(who, med_day_ev) or {}).get('hormone_phase') or '')
+                    if who_hp_m == '温养休整期' and bool(who_acts_m):
+                        half_warm_ok = True
+                if not half_warm_ok:
+                    continue
+            cur_sta_m = _read_attr_value(content, who, '体力')
             cap_m = 88 if is_preg_m else 100
             if cur_sta_m is not None and cur_sta_m < cap_m:
                 med_lv = int(med_levels_ev.get(who) or 1)
-                med_step = med_step_map.get(med_lv, 3)
+                med_step = (med_half_step_map if half_warm_ok else med_step_map).get(med_lv, 2 if half_warm_ok else 3)
                 next_sta_m = min(cap_m, cur_sta_m + med_step)
                 if next_sta_m > cur_sta_m:
                     panels.setdefault(who, {})['体力'] = next_sta_m
                     med_changed = True
-                    _append_calc_note(calc_notes, 'medical', who, f'{who} 医疗/舒缓护理生效(L{med_lv})：体力持续回复 +{next_sta_m - cur_sta_m}', 'positive')
+                    if half_warm_ok:
+                        _append_calc_note(calc_notes, 'medical', who, f'{who} 温养休整期非核心柔和照料(L{med_lv})：温润回气 +{next_sta_m - cur_sta_m}', 'positive')
+                    else:
+                        _append_calc_note(calc_notes, 'medical', who, f'{who} 医疗/舒缓护理生效(L{med_lv})：体力持续回复 +{next_sta_m - cur_sta_m}', 'positive')
         if med_changed:
             _flush_sim()
 
@@ -12229,7 +12292,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     sh19_tag_w = _event_tag('SHAME_19')
     cur_loc_w = str(location or ((state.get('presence') or {}).get('徐志北') or {}).get('location') or '')
     cur_sub_w = str(intl.get('sub_location') or '')
-    aura_levels_w, _ = collect_passive_aura_map(state, active_cast=list(in_room_set), location=cur_loc_w, sub_location=cur_sub_w)
+    aura_det_w = collect_passive_aura_detail(state, active_cast=list(in_room_set), location=cur_loc_w, sub_location=cur_sub_w)
+    aura_levels_w = aura_det_w['levels']
+    effective_auras_w = aura_det_w['items']
     sensual_zone_lv_w = collect_sensual_zone_level(state, location=cur_loc_w, sub_location=cur_sub_w)
     cloth_seen = []
     onstage_max_wet = 0
@@ -12238,6 +12303,9 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     luteal_chest_ac_bonus = {}
     rv_ac_bonus = {}
     zi_ac_bonus = {}
+    buff_extra_ac_bonus = {}
+    aff_ev_w = (events or {}).get('affection_events') or {}
+    coercive_tags_w = {_event_tag('SHAME_09'), _event_tag('SHAME_11'), _event_tag('SHAME_12'), _event_tag('SHAME_13'), _event_tag('SHAME_14')}
     sh05_tag_w = _event_tag('SHAME_05')
     cp_tags_w = {_event_tag('SHAME_06'), _event_tag('SHAME_07')}
     cur_turn_w = int(((state.get('runtime') or {}).get('action_index')) or 0)
@@ -12392,7 +12460,48 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             wet_map[hname] = min(100, int(wet_map.get(hname, 0) or 0) + 8)
             rv_ac_bonus[hname] = 10
             _append_calc_note(calc_notes_out, 'sensual', hname, f'{hname} 双生共感秘戒公开暗震：瞬羞 +10、湿润 +8（无物理接触痕）', 'positive')
-        # 深渊淬炼 · 敏区余颤烙印（EXP 销路）：触碰已烙印敏区附加湿润+6、高潮+5、瞬羞+6，每回合自然衰减
+        _non_coercive_buf_w = not (h_stags_all & coercive_tags_w) and (_event_tag('DS_10') not in (ds_ev.get(hname) or ()))
+        if in_room and sleep_kind != 'overnight' and hname not in stopped and hname not in washed_heroines and _non_coercive_buf_w:
+            _h_mods_w = {
+                str(b.get('modifier') or '')
+                for b in h_buffs
+                if isinstance(b, dict) and int(b.get('turns') or 0) > 0 and b.get('modifier')
+            }
+            _h_acts_w = list(acts_by_h.get(hname) or ())
+            _h_touched_w = bool(hname in participants_now or _h_acts_w or intl.get('scene_active'))
+            # SHOP-043 T1 微震暗挑(micro_tease)：半公开/公开/隔墙非强迫轻挑放大瞬羞 +6
+            if ('micro_tease' in _h_mods_w
+                    and intl.get('privacy') in ('open_public', 'semi_open', 'thin_wall')
+                    and (str(category or 'A').upper() in ('B', 'C') or _h_touched_w)):
+                buff_extra_ac_bonus[hname] = int(buff_extra_ac_bonus.get(hname, 0)) + 6
+                _append_calc_note(calc_notes_out, 'sensual', hname, f'{hname} 隐纹温感耳骨扣微震暗挑：半公开瞬羞 +6', 'positive')
+            # SHOP-022 T3 身理背叛禁露(aphrodisiac_potent)：高羞耻/嘴硬反差触发躯体背叛湿润 +6、瞬羞 +8
+            _h_sta_w = int(h_pan.get('体力', 100) if h_pan.get('体力') is not None else 100)
+            _h_res_w = int(((state.get('npc_mind') or {}).get(hname) or {}).get('resentment', 0) or 0)
+            if ('aphrodisiac_potent' in _h_mods_w and _h_sta_w > 15 and _h_res_w < 40
+                    and (int(h_pan.get('羞耻', 0) or 0) >= 60 or _event_tag('AFFECTION_12') in (aff_ev_w.get(hname) or ()) or _h_touched_w)):
+                wet_map[hname] = min(100, int(wet_map.get(hname, 0) or 0) + 6)
+                buff_extra_ac_bonus[hname] = int(buff_extra_ac_bonus.get(hname, 0)) + 8
+                _append_calc_note(calc_notes_out, 'sensual', hname, f'{hname} 身理背叛禁露躯体反差：湿润 +6、瞬羞 +8', 'positive')
+            # SHOP-023 T4 深渊鎏金支配神匣(sensory_lock)：亲密触碰态感官锁温额外湿润 +6
+            if 'sensory_lock' in _h_mods_w and _h_sta_w > 15 and _h_touched_w:
+                wet_map[hname] = min(100, int(wet_map.get(hname, 0) or 0) + 6)
+                _append_calc_note(calc_notes_out, 'sensual', hname, f'{hname} 深渊鎏金支配神匣锁温增敏：湿润 +6', 'positive')
+            # 衣橱穿戴光环 × 主动官能 Buff 双轨协同（不吞噬、不双叠越界减罚，触碰/亲密单次催化湿润 +4、瞬羞 +6）
+            _has_actor_sensual_w = any(
+                isinstance(b, dict) and b.get('domain') == 'sensual' and int(b.get('turns') or 0) > 0
+                for b in h_buffs
+            )
+            _has_wardrobe_aura_w = any(
+                isinstance(a, dict) and a.get('kind') == 'wardrobe_aura'
+                and (a.get('target') == hname or hname in (a.get('targets') or ()))
+                for a in (effective_auras_w or ())
+            )
+            if _has_actor_sensual_w and _has_wardrobe_aura_w and _h_touched_w:
+                wet_map[hname] = min(100, int(wet_map.get(hname, 0) or 0) + 4)
+                buff_extra_ac_bonus[hname] = int(buff_extra_ac_bonus.get(hname, 0)) + 6
+                _append_calc_note(calc_notes_out, 'sensual', hname, f'{hname} 衣橱情趣光环 × 主动官能双轨催化：湿润 +4、瞬羞 +6', 'positive')
+        # 深渊淬炼 · 敏区余颤烙印（EXP 销路）：触碰已烙印敏区附加湿润+6、高潮+5、瞬羞+6，与 Buff 统一步长且昼休/离室冻结
         temper_adv = save_store.normalize_abyss_temper((state.get('mechanics') or {}).get('abyss_temper'))
         zi_map_adv = temper_adv.get('zone_imprint') or {}
         if sleep_kind == 'overnight':
@@ -12411,13 +12520,16 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                         cur_o_zi = int(panels_now[hname].get('高潮', 0) or 0)
                         panels_now[hname]['高潮'] = min(99, cur_o_zi + 5) if cur_o_zi < 100 else cur_o_zi
                     _append_calc_note(calc_notes_out, 'sensual', hname, f'{hname} 深渊淬炼敏区余颤({save_store.BODY_ZONE_LABELS.get(zi_zone, zi_zone)})：湿润 +6、高潮 +5、瞬羞 +6', 'positive')
-                zi_step = max(1, int(beat_steps or 1))
-                if zi_turns <= zi_step:
-                    zi_map_adv.pop(hname, None)
-                else:
-                    zi_map_adv[hname]['turns'] = zi_turns - zi_step
-                temper_adv['zone_imprint'] = zi_map_adv
-                state.setdefault('mechanics', save_store.default_mechanics())['abyss_temper'] = temper_adv
+                is_daytime_rest_zi = bool(sleep_kind == 'interrupted' or str(category or '').upper() == 'REST')
+                if not is_daytime_rest_zi:
+                    raw_bs_zi = max(1, int(beat_steps or 1))
+                    zi_step = 1 if raw_bs_zi <= 1 else (2 if raw_bs_zi <= 3 else 3)
+                    if zi_turns <= zi_step:
+                        zi_map_adv.pop(hname, None)
+                    else:
+                        zi_map_adv[hname]['turns'] = zi_turns - zi_step
+                    temper_adv['zone_imprint'] = zi_map_adv
+                    state.setdefault('mechanics', save_store.default_mechanics())['abyss_temper'] = temper_adv
         if hname in participants_now and 'core' in (acts_by_h.get(hname) or ()) and wet_map[hname] > onstage_max_wet:
             onstage_max_wet = wet_map[hname]
 
@@ -13277,6 +13389,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                     ac_gain += int(rv_ac_bonus[hname])
                 if zi_ac_bonus.get(hname):
                     ac_gain += int(zi_ac_bonus[hname])
+                if buff_extra_ac_bonus.get(hname):
+                    ac_gain += int(buff_extra_ac_bonus[hname])
                 # 自渎余韵残留期遭试探/触碰：心虚瞬羞 +10（当轮 SHAME_20 已加 +35 不重复叠加）
                 _mast_ac_turns = int(((state.get('mechanics') or {}).get('masturbation_trace') or {}).get(hname, 0) or 0)
                 if (_mast_ac_turns > 0 and _non_coercive_ac and _event_tag('SHAME_20') not in h_s_tags_ag
@@ -13461,6 +13575,11 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 and any(isinstance(b, dict) and b.get('modifier') == 'restraint' and int(b.get('turns') or 0) > 0 for b in (buffs_all.get(hname) or ()))):
             pos_d += 3
             _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 支配契约丝带私密轻缚：权力天平主导 +3', 'positive')
+        if (safe_ctrl_erotic
+                and (hname in heroine_c_intensity or bool((body_acts or {}).get(hname)) or intl.get('scene_active'))
+                and any(isinstance(b, dict) and b.get('modifier') == 'sensory_lock' and int(b.get('turns') or 0) > 0 for b in (buffs_all.get(hname) or ()))):
+            pos_d += 2
+            _append_calc_note(calc_notes_out, 'control', hname, f'{hname} 深渊鎏金支配神匣主导锁压：权力天平主导 +2', 'positive')
         for wv_pb in wv_list_ctrl:
             wv_pb_ids = set(((wv_pb.get('stakes_committed') or {}).get('ids') or ()))
             if str(wv_pb.get('outcome') or '') == 'crit_success' and 'points_bribe' in wv_pb_ids:
@@ -13616,9 +13735,15 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             cr_end['turns'] = 0
             cr_end['location'] = ''
         elif int(cr_end.get('turns') or 0) > 0:
-            cr_end['turns'] = max(0, int(cr_end.get('turns') or 0) - max(1, int(beat_steps or 1)))
-            if cr_end['turns'] == 0:
-                cr_end['location'] = ''
+            is_daytime_rest_cr = bool(sleep_kind == 'interrupted' or str(category or '').upper() == 'REST')
+            cr_loc = str(cr_end.get('location') or '').strip()
+            in_cr_loc = (not cr_loc) or (cur_loc_w == cr_loc)
+            if (not is_daytime_rest_cr) and in_cr_loc:
+                raw_bs_cr = max(1, int(beat_steps or 1))
+                cr_step = 1 if raw_bs_cr <= 1 else (2 if raw_bs_cr <= 3 else 3)
+                cr_end['turns'] = max(0, int(cr_end.get('turns') or 0) - cr_step)
+                if cr_end['turns'] == 0:
+                    cr_end['location'] = ''
         cs_end['active_clear_room'] = cr_end
         pp_end = cs_end.get('pending_parcel') if isinstance(cs_end.get('pending_parcel'), dict) else {}
         if pp_end:

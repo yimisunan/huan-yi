@@ -532,10 +532,10 @@
       "pack_qty": 2,
       "price": 82,
       "type": "临时性（消耗品）",
-      "desc": "绯暗秘酿浓缩催情禁露，吞服或轻拭后深处潮热暗涌难抑，强效放大情动失守；锁门私密遇短暂来电可保一次进度。",
+      "desc": "绯暗秘酿浓缩催情禁露，吞服或轻拭后高羞耻嘴硬态反触发躯体背叛湿润潮涌与瞬羞反差，放大高潮倍率；锁门私密遇短暂来电可保一次进度。",
       "duration": "无",
       "expire_rule": "消耗归零后归档",
-      "system_effect": "buff:身理背叛:4:L3:sensual:actor:深处潮热暗涌强效放大情动失守，同室短暂来电可保留一次进度。",
+      "system_effect": "buff:身理背叛:4:L3:sensual:actor:高羞耻嘴硬态触发躯体背叛湿润瞬羞反差并放大高潮，短暂来电可保一次进度。",
       "giftable": false,
       "max_per_save": null,
       "daily_limit": 2,
@@ -556,10 +556,10 @@
       "pack_qty": 1,
       "price": 155,
       "type": "永久性",
-      "desc": "刻满暗金纹路的深渊秘匣，主动开启后弥散令人膝软失神的支配律动，强效放大感官沉溺；锁门私密遇短暂来电可保一次进度。",
+      "desc": "刻满暗金纹路的深渊秘匣，开启后锁温保欲屏蔽非亲密降温，亲密互动中强化湿润、主导压迫与高潮峰值穿透；锁门私密遇短暂来电可保一次进度。",
       "duration": "无",
       "expire_rule": "无",
-      "system_effect": "buff:深渊感官锁:3:L3:sensual:actor:开启后弥散支配律动强效放大感官沉溺，同室短暂来电可保留一次进度。",
+      "system_effect": "buff:深渊感官锁:3:L3:sensual:actor:锁温保欲屏蔽降温并强化亲密湿润、主导与高潮穿透，短暂来电可保一次进度。",
       "giftable": false,
       "max_per_save": 1,
       "unlock_req": {
@@ -1235,6 +1235,47 @@
       "giftable": false,
       "max_per_save": null,
       "daily_limit": 3
+    },
+    {
+      "id": "SHOP-043",
+      "name": "隐纹温感耳骨扣",
+      "shelf": "abyss",
+      "tier": "low",
+      "grade": "T1",
+      "category": "sensual",
+      "usage_mode": "reusable_tool",
+      "pack_qty": 1,
+      "price": 16,
+      "type": "永久性",
+      "desc": "哑光素银耳骨小扣，轻扣耳廓即散出贴肤温热微震，外人只当雅致配饰；半公开场合轻挑破冰时暗中放大她的瞬时羞潮。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "buff:微震暗挑:2:L1:sensual:actor:贴耳微温震颤，半公开轻挑破冰放大瞬时羞潮",
+      "giftable": false,
+      "max_per_save": 1
+    },
+    {
+      "id": "SHOP-044",
+      "name": "玄玉调息吊坠",
+      "shelf": "abyss",
+      "tier": "mid",
+      "grade": "T2",
+      "category": "covert",
+      "usage_mode": "reusable_tool",
+      "pack_qty": 1,
+      "price": 42,
+      "type": "永久性",
+      "desc": "温凉墨色玄玉贴身小坠，常佩胸前自成绵长吐纳节律，常驻减缓常规行动与高强度周旋的体能损耗。",
+      "duration": "无",
+      "expire_rule": "无",
+      "system_effect": "host_endure:L1:随身贴肤调息，常规行动体力消耗各减一并保底一点",
+      "giftable": false,
+      "max_per_save": 1,
+      "unlock_req": {
+        "min_biz": 10,
+        "min_charm": 74,
+        "mode": "any"
+      }
     }
   ]
 }

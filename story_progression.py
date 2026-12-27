@@ -1323,12 +1323,68 @@ def _advance_item_choices(state, present, player, messages, notes):
     # One verified step per action. No history edits or invented deliveries.
     buffs = state['buffs']
     beat_inputs = _split_cluster_inputs(player)
+    present_heroines = [h for h in present if h in save_store.HEROINES]
     for who in present:
-        rephrase_beat = next(
-            (b for b in beat_inputs if who in save_store.HEROINES and who in b and '重新表达刚才的话' in b),
-            '',
+        if who not in save_store.HEROINES:
+            continue
+        unspent_rephrase = [
+            b for b in (buffs['actors'].get(who) or [])
+            if save_store.buff_effect_id(b) == 'rephrase' and int(b.get('turns') or 0) > 0 and not b.get('spent')
+        ]
+        if not unspent_rephrase:
+            continue
+        has_mist_rewind = any(b.get('modifier') == 'mist_rewind' for b in unspent_rephrase)
+        has_truth_elixir = any(b.get('modifier') != 'mist_rewind' for b in unspent_rephrase)
+        other_heroines = [h for h in save_store.HEROINES if h != who]
+        mind_w_pre = (state.get('npc_mind') or {}).get(who)
+        cur_res_pre = int(mind_w_pre.get('resentment', 0) or 0) if isinstance(mind_w_pre, dict) else 0
+        vig_t_pre = ((state.get('vigilance') or {}).get('目标') or {}).get(who)
+        cur_v_pre = int(vig_t_pre.get('警惕', 0) or 0) if isinstance(vig_t_pre, dict) else 0
+        locked_pre = (int(vig_t_pre.get('发现', 0) or 0) >= 3) if isinstance(vig_t_pre, dict) else False
+        has_mist_need = (cur_res_pre > 0) or ((not locked_pre) and cur_v_pre > 0)
+        _rephrase_neg_re = re.compile(
+            r'不想|不要|不再|没有|并没有|并未|拒绝|暂不|先不|先别|'
+            r'别再?(?:追问|逼问|套话|戳破|问|挑明|圆场|改口|解释|换个说法|挽回|缓和|重说)|'
+            r'(?:没|不|未|莫)(?:追问|逼问|套话|戳破|问清|挑明|改口|解释|圆场|找补|补救|挽回|重说)'
         )
-        if rephrase_beat and not re.search('不想|不要|不再|没有|拒绝', rephrase_beat):
+        _truth_trig_re = re.compile(r'重新表达|追问|逼问|套话|戳破|问清|说实话|别瞒|挑明|再问')
+        _mist_trig_re = re.compile(r'重新表达|换个说法|圆场|打圆场|找补|补救|改口|重新解释|刚才失言|另找借口|撇清|收回刚才|刚才那句')
+        _mist_soft_re = re.compile(r'挽回|缓和气氛|递台阶|递出台阶')
+
+        def _beat_targets_who(b_text):
+            if who in b_text:
+                return True
+            if len(present_heroines) == 1 and present_heroines[0] == who and not any(oh in b_text for oh in other_heroines):
+                return True
+            return False
+
+        def _beat_matches_trigger(b_text, trig_re):
+            if not _beat_targets_who(b_text):
+                return False
+            sub_clauses = [c.strip() for c in re.split(r'[，,。！？；\n]', b_text) if c.strip()]
+            for cl in sub_clauses:
+                if not trig_re.search(cl):
+                    continue
+                if _rephrase_neg_re.search(cl):
+                    continue
+                if any(oh in cl for oh in other_heroines) and who not in cl:
+                    continue
+                if len(present_heroines) > 1 and who not in cl and any(oh in b_text for oh in other_heroines):
+                    # Multi-heroine beat mentioning another heroine: require explicit target in clause or no rival ambiguity
+                    other_pos = [b_text.find(oh) for oh in other_heroines if oh in b_text]
+                    who_pos = b_text.find(who)
+                    cl_pos = b_text.find(cl)
+                    if who_pos < 0 or any(who_pos < op < cl_pos for op in other_pos):
+                        continue
+                return True
+            return False
+
+        matched_truth = has_truth_elixir and any(_beat_matches_trigger(b, _truth_trig_re) for b in beat_inputs)
+        matched_mist = has_mist_rewind and any(
+            _beat_matches_trigger(b, _mist_trig_re) or (has_mist_need and _beat_matches_trigger(b, _mist_soft_re))
+            for b in beat_inputs
+        )
+        if matched_mist or matched_truth:
             heroine_refused = any(
                 m.get('kind') == 'dialogue' and m.get('speaker') == who
                 and re.search(r'不用解释|别说了|少来这套|我不听|滚开|闭嘴|到此为止|够了|不想听', str(m.get('text') or ''))
@@ -1338,12 +1394,15 @@ def _advance_item_choices(state, present, player, messages, notes):
             hit_mist_rewind = False
             hit_truth_elixir = False
             for b in buffs['actors'][who]:
-                if save_store.buff_effect_id(b)=='rephrase' and int(b.get('turns') or 0) > 0 and not b.get('spent'):
-                    b['spent'] = True
+                if save_store.buff_effect_id(b) == 'rephrase' and int(b.get('turns') or 0) > 0 and not b.get('spent'):
                     if b.get('modifier') == 'mist_rewind':
-                        hit_mist_rewind = True
+                        if matched_mist:
+                            b['spent'] = True
+                            hit_mist_rewind = True
                     else:
-                        hit_truth_elixir = True
+                        if matched_truth:
+                            b['spent'] = True
+                            hit_truth_elixir = True
             if hit_mist_rewind and not heroine_refused:
                 # SHOP-027 覆水沙漏 T4 专属：顺势抚平近期小额芥蒂(-6)与非目击警惕(-8，严守目击锁不可降警惕红线)
                 mind_w = (state.get('npc_mind') or {}).get(who)
@@ -1361,7 +1420,7 @@ def _advance_item_choices(state, present, player, messages, notes):
                         new_v_mr = max(0, cur_v_mr - 8)
                         vig_t['警惕'] = new_v_mr
                         notes.append(dict(scope='vigilance', target=who, text=f'覆水沙漏淡化疑痕：{who}非目击警惕 -{cur_v_mr - new_v_mr}', level='positive'))
-            elif hit_truth_elixir and not heroine_refused:
+            if hit_truth_elixir and not heroine_refused:
                 # SHOP-014 失守真言蜜露实效：顺势逼出破绽，激活嘴硬动摇(confusion_debt)并叠瞬时羞潮 +10
                 ms_te = state.setdefault('micro_states', {}).setdefault(who, {k: False for k in save_store.MICRO_STATES})
                 ms_te['confusion_debt'] = True
@@ -1377,8 +1436,8 @@ def _advance_item_choices(state, present, player, messages, notes):
     if not rows:
         return False
     row = max(rows, key=lambda b: (b.get('tier', 'L1'), b['turns']))
-    if row.get('phase') != 'active':
-        row['phase'] = 'active'
+    if row.get('phase') not in ('accepted', 'returned', 'verified'):
+        row['phase'] = 'accepted'
         notes.append(dict(scope='proxy', target='系统宿主', text='外线代办生效：跑腿协调交由助理统筹，省体省心', level='positive'))
     return True
 
@@ -3580,6 +3639,8 @@ def _is_rare_situational_beat(beat):
         or int(beat.get('min_passive', 0) or 0) >= 2
         or beat.get('requires_gifted_outfit')
         or beat.get('requires_privacy')
+        or beat.get('requires_buff_modifier')
+        or beat.get('requires_wardrobe_trait')
     )
 
 
@@ -3783,8 +3844,82 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         if req_priv and cur_privacy not in req_priv:
             continue
         if beat.get('requires_gifted_outfit'):
-            if not req_cast or not any((attire_map.get(c) or {}).get('gifted_items') for c in req_cast):
+            if not req_cast or not any(
+                (attire_map.get(c) or {}).get('gifted_items')
+                or bool((((intl_state.get('wardrobe') or {}).get(c) or {}).get('equipped')) or {})
+                for c in req_cast
+            ):
                 continue
+        req_buff_mods = [str(x).strip() for x in (beat.get('requires_buff_modifier') or ()) if str(x).strip()]
+        req_wd_traits = [str(x).strip() for x in (beat.get('requires_wardrobe_trait') or ()) if str(x).strip()]
+        if is_heroine_beat and not req_cast and not heroines_here:
+            continue
+        buff_gate_matched = False
+        matched_buff_targets = []
+        if req_buff_mods:
+            _b_targets = [c for c in req_cast if c in save_store.HEROINES] or list(heroines_here)
+            _st_b_dir = state if isinstance(state, dict) else {}
+            _buffs_dir = save_store.normalize_buffs_state(_st_b_dir.get('buffs'))
+            _st_flags_dir = {'zone_silence': False, 'host_blindspot': False, 'blindspot_levels': {}}
+            try:
+                import injection_core as _ic_dir_b
+                _st_flags_dir = _ic_dir_b.collect_stealth_buff_flags(
+                    _st_b_dir,
+                    actor_buffs_map=_buffs_dir.get('actors'),
+                    active_cast=eff_present,
+                    location=location,
+                    sub_location=str(intl_state.get('sub_location') or ''),
+                )
+            except Exception:
+                pass
+            _room_mod_ok = False
+            for _rm in req_buff_mods:
+                if _rm == 'silence' and _st_flags_dir.get('zone_silence'):
+                    _room_mod_ok = True
+                    for _bh in _b_targets:
+                        if _bh not in matched_buff_targets:
+                            matched_buff_targets.append(_bh)
+                    continue
+                if _rm == 'blindspot' and (_st_flags_dir.get('host_blindspot') or bool(_st_flags_dir.get('blindspot_levels'))):
+                    _room_mod_ok = True
+                    _bs_lv_map = _st_flags_dir.get('blindspot_levels') or {}
+                    _bs_cands = _b_targets if _st_flags_dir.get('host_blindspot') else [h for h in _b_targets if int(_bs_lv_map.get(h, 0) or 0) > 0]
+                    for _bh in _bs_cands:
+                        if _bh not in matched_buff_targets:
+                            matched_buff_targets.append(_bh)
+                    continue
+                for _bh in _b_targets:
+                    _hb_rows = (_buffs_dir.get('actors') or {}).get(_bh) or ()
+                    if _rm == 'fluid_lock':
+                        _ag_grace_d = bool(((intl_state.get('afterglow_window') or {}).get(_bh) or {}).get('fluid_relief_grace'))
+                        if (not _ag_grace_d) and any(isinstance(b, dict) and save_store.is_fluid_lock(b) and int(b.get('turns') or 0) >= 12 for b in _hb_rows):
+                            if _bh not in matched_buff_targets:
+                                matched_buff_targets.append(_bh)
+                    elif any(
+                        isinstance(b, dict) and int(b.get('turns') or 0) > 0 and not b.get('spent')
+                        and (b.get('modifier') == _rm or save_store.buff_effect_id(b) == _rm)
+                        for b in _hb_rows
+                    ):
+                        if _bh not in matched_buff_targets:
+                            matched_buff_targets.append(_bh)
+            _mod_ok = bool(matched_buff_targets) if is_heroine_beat else (bool(matched_buff_targets) or _room_mod_ok)
+            if not _mod_ok:
+                continue
+            buff_gate_matched = True
+        if req_wd_traits:
+            _wt_targets = list(matched_buff_targets) if matched_buff_targets else ([c for c in req_cast if c in save_store.HEROINES] or list(heroines_here))
+            _matched_wt = []
+            try:
+                import injection_core as _ic_dir_w
+                for _wh in _wt_targets:
+                    if set(req_wd_traits) & set(_ic_dir_w.collect_equipped_wardrobe_traits(state or {}, _wh)):
+                        _matched_wt.append(_wh)
+            except Exception:
+                _matched_wt = []
+            if not _matched_wt:
+                continue
+            matched_buff_targets = _matched_wt
+            buff_gate_matched = True
         if beat.get('requires_high_risk_device'):
             if not high_risk_devs_here:
                 continue
@@ -3817,40 +3952,47 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
         req_coy_dis = bool(beat.get('requires_coy_dissonance', False))
         req_rec_win = bool(beat.get('requires_recover_window', False))
         gate_target_names = [c for c in req_cast if c in char_stats]
+        use_any_buff_target = bool((not req_cast) and buff_gate_matched)
+        if use_any_buff_target:
+            gate_target_names = [c for c in (matched_buff_targets or heroines_here) if c in char_stats]
+
+        def _target_passes_stat_gates(cname):
+            cst = char_stats[cname]
+            if cst['aff'] < min_aff or cst['sha'] > max_sha or cst['des'] < min_des or cst['dep'] < min_dep or cst.get('pas', 0) < min_pas:
+                return False
+            if req_unrel and (cst['unrelieved'] < 1 or (not is_door_catch and cname not in eff_present)):
+                return False
+            if req_hormone_phases:
+                c_h_now = str((cycle_phase_map.get(cname) or {}).get('hormone_phase') or '')
+                if c_h_now not in req_hormone_phases:
+                    return False
+            if req_private_urge:
+                c_info = cycle_phase_map.get(cname) or {}
+                c_hormone = str(c_info.get('hormone_phase') or '')
+                c_phase = str(c_info.get('phase') or '')
+                urge_ok = (
+                    slot in ('evening', 'night')
+                    and (
+                        cst['unrelieved'] >= 1
+                        or cst['des'] >= 45
+                        or (day_now >= 2 and c_hormone != '孕期停经' and (c_hormone in ('排卵高欲期', '黄体敏倦期') or c_phase == '危险期'))
+                    )
+                )
+                if not urge_ok:
+                    return False
+            return True
+
         if (min_aff > 0 or max_sha < 100 or min_des > 0 or min_dep > 0 or min_pas > 0 or req_unrel or req_private_urge or req_hormone_phases):
             if not gate_target_names:
                 continue
-            gate_ok = True
-            for cname in gate_target_names:
-                cst = char_stats[cname]
-                if cst['aff'] < min_aff or cst['sha'] > max_sha or cst['des'] < min_des or cst['dep'] < min_dep or cst.get('pas', 0) < min_pas:
-                    gate_ok = False
-                    break
-                if req_unrel and (cst['unrelieved'] < 1 or (not is_door_catch and cname not in eff_present)):
-                    gate_ok = False
-                    break
-                if req_hormone_phases:
-                    c_h_now = str((cycle_phase_map.get(cname) or {}).get('hormone_phase') or '')
-                    if c_h_now not in req_hormone_phases:
-                        gate_ok = False
-                        break
-                if req_private_urge:
-                    c_info = cycle_phase_map.get(cname) or {}
-                    c_hormone = str(c_info.get('hormone_phase') or '')
-                    c_phase = str(c_info.get('phase') or '')
-                    urge_ok = (
-                        slot in ('evening', 'night')
-                        and (
-                            cst['unrelieved'] >= 1
-                            or cst['des'] >= 45
-                            or (day_now >= 2 and c_hormone != '孕期停经' and (c_hormone in ('排卵高欲期', '黄体敏倦期') or c_phase == '危险期'))
-                        )
-                    )
-                    if not urge_ok:
-                        gate_ok = False
-                        break
-            if not gate_ok:
-                continue
+            if use_any_buff_target:
+                passing_targets = [cname for cname in gate_target_names if _target_passes_stat_gates(cname)]
+                if not passing_targets:
+                    continue
+                gate_target_names = passing_targets
+            else:
+                if not all(_target_passes_stat_gates(cname) for cname in gate_target_names):
+                    continue
         if min_ih > 0:
             ih_dir = intl_state.get('inter_heroine') or {}
             ih_targets = gate_target_names or heroines_here
@@ -3939,6 +4081,8 @@ def roll_director_beat(root, state, memory_text, runtime, weekday, *, rng=None, 
             w *= 2.80
         if req_hormone_phases:
             w *= 1.25
+        if buff_gate_matched:
+            w *= 2.20
         if min_res_b > 0 or req_coy_dis or req_rec_win:
             w *= 1.30
         if not is_heroine_beat and not all_seed_ids and isinstance(add_seed, dict) and add_seed.get('seed_id'):
@@ -5664,6 +5808,29 @@ def _target_item_result(engine, op, item, messages, present, facts):
                         and re.search('用上|使用了|捻碎|捏碎|启用|启动|激活|布下|贴上|喝下|服下|张开|扫过|掠过|透视|对准|照向|贴近|轻叩|按压|触发|晃动|开启|释放',c)):
                     return None
         return dict(item_id=op['item_id'],item_name=item['name'],target=target,target_object=target_object,result='unconfirmed')
+    if save_store.is_host_law_effect(effect):
+        ok_hl_target = target in ('', '徐志北', '系统宿主', '自身', '自己') or target_kind == 'self'
+        if not ok_hl_target:
+            return dict(item_id=op['item_id'], item_name=item['name'], target=target, target_object=target_object, result='unconfirmed')
+        hl_base = str(item.get('name') or '').split('（')[0].strip()
+        hl_keys = tuple(k for k in (item.get('id', ''), hl_base) if k)
+        for m in messages:
+            if m.get('kind') not in ('action', 'narration'):
+                continue
+            m_spk = str(m.get('speaker') or '')
+            if m.get('kind') == 'action' and m_spk and m_spk != '徐志北':
+                continue
+            for c in re.split('[。！？；\n]', str(m.get('text') or '')):
+                if engine._NOT_FACT.search(c) or re.search('没有|未|拒绝|不想', c):
+                    continue
+                c_no_hl = c
+                for k_hl in hl_keys:
+                    c_no_hl = c_no_hl.replace(k_hl, '')
+                if any(k in c for k in hl_keys) and re.search('调息|护持|运息|稳住气息|凝神|收息|平复|催动|运转|握住|轻触|启用|启动|激活|用上|使用', c_no_hl):
+                    return None
+                if (m_spk == '徐志北' or (re.search(r'(?:徐志北|他|我)', c_no_hl) and not any(h in c for h in save_store.HEROINES))) and re.search('调息|运息|吐纳回气', c_no_hl):
+                    return None
+        return dict(item_id=op['item_id'], item_name=item['name'], target=target, target_object=target_object, result='unconfirmed')
     if not spec and item.get('usage_mode')!='consumable_target':
         return None
     if not spec and (target_kind in ('self', 'zone', 'object') or bool(target_object) or target in ('徐志北', '自身', '室内', '室内氛围', '当前场景')):
@@ -8226,6 +8393,115 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
     return extra_changes, notes
 
 
+_STATIC_CATALOG_BUFF_MODIFIERS = {
+    'SHOP-013': 'blindfold',
+    'SHOP-018': 'wine',
+    'SHOP-020': 'restraint',
+    'SHOP-022': 'aphrodisiac_potent',
+    'SHOP-023': 'sensory_lock',
+    'SHOP-025': 'remote_vibe',
+    'SHOP-027': 'mist_rewind',
+    'SHOP-038': 'scare_remedy',
+    'SHOP-039': 'invisible_cocoon',
+    'SHOP-043': 'micro_tease',
+}
+
+
+def _resolve_item_buff_modifier(item, *, effect_str=''):
+    """Resolve static catalog or inherited buff modifier & washable flag for an item."""
+    if not isinstance(item, dict):
+        return None, False
+    cat_id = str(item.get('catalog_id') or '').strip()
+    mod = _STATIC_CATALOG_BUFF_MODIFIERS.get(cat_id)
+    if not mod:
+        raw_m = str(item.get('buff_modifier') or '').strip()
+        if raw_m in save_store.VALID_BUFF_MODIFIERS:
+            mod = raw_m
+    washable = bool(cat_id == 'SHOP-009' or item.get('buff_washable') is True)
+    if effect_str and mod:
+        pb = parse_buff_effect_v3(
+            effect_str,
+            item_category=str(item.get('category') or ''),
+            item_blob=f"{item.get('name', '')} {item.get('desc', '')}",
+            usage_mode=str(item.get('usage_mode') or ''),
+        )
+        if pb:
+            if mod in save_store.SENSORY_BUFF_MODIFIERS and (pb['domain'] != 'sensual' or pb['scope'] != 'actor'):
+                mod = None
+            elif mod == 'mist_rewind' and (pb['domain'] != 'mental' or pb['scope'] != 'actor'):
+                mod = None
+    return mod, washable
+
+
+def _resolve_inherited_fusion_modifier(base_it, merged_eff):
+    """Controlled modifier inheritance for AI-fused items (excludes limited-supply global remedies)."""
+    if not isinstance(base_it, dict) or not str(merged_eff or '').startswith('buff:'):
+        return None, False
+    pb = parse_buff_effect_v3(merged_eff)
+    if not pb or pb['effect_id'] in ('inactive', 'physiology'):
+        return None, False
+    cat_id = str(base_it.get('catalog_id') or '').strip()
+    raw_mod = str(base_it.get('buff_modifier') or '').strip() or _STATIC_CATALOG_BUFF_MODIFIERS.get(cat_id, '')
+    inherited_mod = None
+    if raw_mod in save_store.INHERITABLE_BUFF_MODIFIERS:
+        if raw_mod in save_store.SENSORY_BUFF_MODIFIERS and pb['domain'] == 'sensual' and pb['scope'] == 'actor':
+            inherited_mod = raw_mod
+        elif raw_mod == 'mist_rewind' and pb['domain'] == 'mental' and pb['scope'] == 'actor':
+            inherited_mod = raw_mod
+    inherited_wash = bool(
+        (cat_id == 'SHOP-009' or base_it.get('buff_washable') is True)
+        and pb['domain'] == 'sensual'
+    )
+    return inherited_mod, inherited_wash
+
+
+def _has_free_text_active_item_use(action, state_obj):
+    """Detect high-confidence free-text active item usage/gift/deploy so cluster mode falls back to immediate Stage 2."""
+    text = str(action or '').strip()
+    if not text or not isinstance(state_obj, dict):
+        return False
+    active_items = [
+        it for it in ((state_obj.get('items') or {}).get('active') or [])
+        if isinstance(it, dict) and save_store.usable_item(it)
+        and not str(it.get('system_effect') or '').startswith('host_stamina:')
+    ]
+    if not active_items:
+        return False
+    import story_compiler as sc
+    mentioned = sc.find_mentioned_items(text, active_items)
+    if not mentioned:
+        return False
+    use_verb_re = re.compile(
+        r'使用|用上|用掉|启用|启动|激活|开启|释放|触发|按下|轻捻|捻碎|捏碎|点上|点燃|翻转|倒转|'
+        r'涂上|涂抹|抹上|抹在|滴入|滴在|喷上|喷在|敷上|敷在|贴上|贴在|喂她|喂下|喂给|'
+        r'换上|戴上|缠上|系上|蒙上|套上|安装|布下|放置|部署|暗装|调息|运转'
+    )
+    give_verb_re = re.compile(r'递给|送给|赠给|交给')
+    neg_re = re.compile(r'不用|不要|不想|没用|没有|并没有|并未|未曾|没给|不给|别给|没戴|不戴|别戴|暂不|别用|收起来|先不用|放回|改天再|留着')
+    if not (use_verb_re.search(text) or give_verb_re.search(text)):
+        return False
+    # Check at least one mentioned item appears in a non-negated sentence alongside an active use verb (no blind cross-sentence fallback)
+    sentences = [c.strip() for c in re.split(r'[。！？；\n]', text) if c.strip()]
+    for it in mentioned:
+        iname = str(it.get('name') or '').strip()
+        base_n = iname.split('（')[0].strip()
+        iid = str(it.get('id') or '').strip()
+        m_tail_fi = re.search(r'(耳骨扣|热敷贴|暖贴|滴露|蜜露|秘露|秘油|香烛|眼罩|丝带|冰酒|凝膏|凝露|凝胶|薄片|微珠|微晶|喷雾|香囊|秘戒|药剂|沙漏|吊坠|扳指|秘录)$', base_n)
+        keys = [k for k in (iid, iname, base_n, m_tail_fi.group(1) if m_tail_fi else '') if k]
+        for sent in sentences:
+            if not any(k in sent for k in keys):
+                continue
+            if neg_re.search(sent):
+                continue
+            if use_verb_re.search(sent):
+                return True
+            if give_verb_re.search(sent):
+                for sub_cl in [c.strip() for c in re.split(r'[，,]', sent) if c.strip()]:
+                    if any(k in sub_cl for k in keys) and give_verb_re.search(sub_cl) and not neg_re.search(sub_cl):
+                        return True
+    return False
+
+
 def apply_staged(store,engine,stage,body,files,parsed):
     runtime=copy.deepcopy(parsed['runtime']);value=dict(body['resolution'],conditions=parsed['conditions']);kind=parsed['cost']['kind']
     memory_path=stage/rr.FILES[0]
@@ -8291,6 +8567,11 @@ def apply_staged(store,engine,stage,body,files,parsed):
     gift_bonus_info=None
     gift_buff_triggered=[]
     mounted_this_turn_buff_keys=set()
+    pre_mounted_gift_buffs=set()
+    use_qty_cap_map={}
+    seal_turn_dec = 1 if seal_beat_steps <= 1 else (2 if seal_beat_steps <= 3 else 3)
+    will_overnight_now = bool((parsed.get('sleep') or {}).get('kind') == 'overnight')
+    mount_pad = 0 if will_overnight_now else seal_turn_dec
     op_handled_early=False
     if kind=='action':
         # 0. 纯 JSON Schema v3 道具 Buff 挂载：按 scope 精准路由至 host / zones / actors，彻底杜绝独处丢弃与错挂女主
@@ -8315,11 +8596,29 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 op_item=next((it for it in active_op_items if it.get('id')==u_op.get('item_id')),None)
                 eff_str=str((op_item or {}).get('system_effect') or '')
                 if save_store.is_host_law_effect(eff_str):
+                    if will_overnight_now:
+                        continue
+                    cur_day_hl = int((parsed.get('clock') or {}).get('day') or (runtime.get('clock') or {}).get('day') or 1)
+                    mech_hl = st_op.setdefault('mechanics', save_store.default_mechanics())
+                    last_hl_day = int(mech_hl.get('host_law_vigor_day', 0) or 0)
                     hp_hl=st_op.setdefault('intimate',save_store.default_intimate()).setdefault('host_phys',save_store.default_host_phys())
                     cur_v_hl=max(0,min(100,int(hp_hl.get('vigor',100) or 0)))
-                    if cur_v_hl<100:
-                        hp_hl['vigor']=min(100,cur_v_hl+8)
+                    if cur_day_hl > last_hl_day and cur_v_hl < 100:
+                        next_v_hl = min(100, cur_v_hl + 8)
+                        hp_hl['vigor'] = next_v_hl
+                        mech_hl['host_law_vigor_day'] = cur_day_hl
+                        engine._append_calc_note(
+                            ev_calc_notes, 'host_law', '系统宿主',
+                            f"运转「{(op_item or {}).get('name') or '宿主法则'}」调息护体：耐力 +{next_v_hl - cur_v_hl}（每日限1次）",
+                            'positive',
+                        )
                         op_dirty=True
+                    elif cur_day_hl <= last_hl_day:
+                        engine._append_calc_note(
+                            ev_calc_notes, 'host_law', '系统宿主',
+                            f"今日已借宿主法则调息回耐，本次仅维持常驻法则护持（次日重置）",
+                            'info',
+                        )
                 elif eff_str.startswith('buff:'):
                     op_target=str(u_op.get('target') or '').strip()
                     item_blob=f"{(op_item or {}).get('name','')} {(op_item or {}).get('desc','')}"
@@ -8331,8 +8630,19 @@ def apply_staged(store,engine,stage,body,files,parsed):
                         target_hint=op_target,
                     )
                     if pb:
-                        use_qty = max(1, min(5, int(u_op.get('quantity') or 1)))
-                        eff_turns = min(4, pb['turns'] + max(0, use_qty - 1))
+                        is_consumable_u = str((op_item or {}).get('usage_mode') or '') == 'consumable_target'
+                        use_qty = max(1, min(5, int(u_op.get('quantity') or 1))) if is_consumable_u else 1
+                        max_addable = max(0, 4 - int(pb['turns']))
+                        eff_use_qty = min(use_qty, 1 + max_addable)
+                        if eff_use_qty < int(u_op.get('quantity') or 1):
+                            use_qty_cap_map[id(u_op)] = eff_use_qty
+                            if is_consumable_u and eff_use_qty < use_qty:
+                                engine._append_calc_note(
+                                    ev_calc_notes, 'item', op_target or '系统宿主',
+                                    f"「{(op_item or {}).get('name') or pb['name']}」已达 4 回合时效上限，仅消耗 {eff_use_qty} 份并保留多余库存",
+                                    'info',
+                                )
+                        eff_turns = min(4, pb['turns'] + max(0, eff_use_qty - 1))
                         scope = pb['scope']
                         domain = pb['domain']
                         decay_mode = _resolve_buff_decay_mode(scope, domain, pb['tier'], eff_turns)
@@ -8340,40 +8650,36 @@ def apply_staged(store,engine,stage,body,files,parsed):
                         op_target_obj = str(u_op.get('target_object') or '').strip()
                         if op_target_obj and scope in ('host', 'zone'):
                             eff_desc_mounted = f"{pb['desc']}（针对：{op_target_obj}）"[:140]
+                        item_mod, item_washable = _resolve_item_buff_modifier(op_item, effect_str=eff_str)
                         base_spec = {
                             'name': pb['name'],
                             'effect_id': pb['effect_id'],
-                            'washable': op_item.get('catalog_id')=='SHOP-009',
-                            'modifier': {
-                                'SHOP-013': 'blindfold',
-                                'SHOP-018': 'wine',
-                                'SHOP-020': 'restraint',
-                                'SHOP-025': 'remote_vibe',
-                                'SHOP-027': 'mist_rewind',
-                                'SHOP-038': 'scare_remedy',
-                                'SHOP-039': 'invisible_cocoon',
-                            }.get(op_item.get('catalog_id')),
+                            'washable': item_washable,
+                            'modifier': item_mod,
                             'domain': domain,
                             'tier': pb['tier'],
-                            'turns': eff_turns + 1,
+                            'turns': eff_turns + mount_pad,
                             'decay_mode': decay_mode,
                             'source_item_id': str((op_item or {}).get('id') or ''),
                             'effect': eff_desc_mounted,
                         }
                         if scope == 'host':
                             mounted=engine.upsert_state_buff(st_op, 'host', '系统宿主', base_spec, clock=parsed['clock'])
-                            mounted_this_turn_buff_keys.add(('host', '系统宿主',save_store.buff_source_key(mounted)))
+                            if mounted is not None:
+                                mounted_this_turn_buff_keys.add(('host', '系统宿主',save_store.buff_source_key(mounted)))
                             op_dirty = True
                         elif scope == 'zone':
                             z_spec = {**base_spec, 'location': player_loc_pre, 'sub_location': eff_sub_loc}
                             mounted=engine.upsert_state_buff(st_op, 'zone', player_loc_pre, z_spec, clock=parsed['clock'])
-                            mounted_this_turn_buff_keys.add(('zone', player_loc_pre,save_store.buff_source_key(mounted)))
+                            if mounted is not None:
+                                mounted_this_turn_buff_keys.add(('zone', player_loc_pre,save_store.buff_source_key(mounted)))
                             op_dirty = True
                         else:
                             if op_target not in present_actors or op_target not in save_store.HEROINES:
                                 raise rr.RoundError('人物道具缺少已核实的在场对象')
                             mounted=engine.upsert_state_buff(st_op,'actor',op_target,base_spec,clock=parsed['clock'])
-                            mounted_this_turn_buff_keys.add(('actor',op_target,save_store.buff_source_key(mounted)))
+                            if mounted is not None:
+                                mounted_this_turn_buff_keys.add(('actor',op_target,save_store.buff_source_key(mounted)))
                             if base_spec.get('modifier') == 'scare_remedy':
                                 engine.resolve_pregnancy_scare(
                                     st_op, op_target,
@@ -8412,6 +8718,76 @@ def apply_staged(store,engine,stage,body,files,parsed):
                             op_dirty = True
             if op_dirty:
                 save_store.save_bundle(stage, st_op, ly_op)
+        # 0.5 融合赠礼暗料 Buff 前置挂载（在 beat_buffs 快照前入账，确保收礼当拍即刻生效并保留 covert_source 标记）
+        if isinstance(op_now, dict) and op_now.get('code') in ('transfer_item', 'batch_item_actions'):
+            tr_ops_pre = [op_now] if op_now.get('code') == 'transfer_item' else [
+                sub for sub in (op_now.get('actions') or [])
+                if isinstance(sub, dict) and sub.get('code') == 'transfer_item'
+            ]
+            gift_outs_pre = list(parsed.get('gift_outcomes') or [])
+            if tr_ops_pre and gift_outs_pre:
+                st_gp, ly_gp, _ = save_store.load_bundle(stage)
+                gp_dirty = False
+                for g_idx, g_sub in enumerate(tr_ops_pre):
+                    if g_idx >= len(gift_outs_pre):
+                        break
+                    g_out = gift_outs_pre[g_idx] or {}
+                    rec_gp = str(g_sub.get('recipient') or '')
+                    if rec_gp not in save_store.HEROINES:
+                        continue
+                    if not g_out.get('transferred'):
+                        continue
+                    if set(events.get('affection_events', {}).get(rec_gp, ())) & {'阻止侵犯_成功', '强逼胁迫'}:
+                        continue
+                    g_item_pre = next(
+                        (it for it in ((st_gp.get('items') or {}).get('active') or []) if isinstance(it, dict) and it.get('id') == g_sub.get('item_id')),
+                        None,
+                    )
+                    if not isinstance(g_item_pre, dict):
+                        continue
+                    # Do not pre-mount if wearable gift would fail wardrobe capacity gate
+                    if save_store.infer_wardrobe_meta(g_item_pre):
+                        cur_q_gp = max(1, int(g_item_pre.get('quantity', 1) or 1))
+                        req_q_gp = g_sub.get('quantity')
+                        give_q_gp = cur_q_gp if (req_q_gp is None or int(req_q_gp) >= cur_q_gp) else max(1, int(req_q_gp))
+                        wd_box_gp = (((st_gp.get('intimate') or {}).get('wardrobe') or {}).get(rec_gp) or {})
+                        if len(wd_box_gp.get('owned') or []) + give_q_gp > engine.WARDROBE_CAPACITY_LIMIT:
+                            continue
+                    g_eff_pre = str(g_item_pre.get('system_effect') or '').strip()
+                    if not g_eff_pre.startswith('buff:'):
+                        continue
+                    parsed_gb_pre = parse_buff_effect_v3(
+                        g_eff_pre,
+                        item_category=str(g_item_pre.get('category') or ''),
+                        item_blob=f"{g_item_pre.get('name', '')} {g_item_pre.get('desc', '')}",
+                        usage_mode=str(g_item_pre.get('usage_mode') or 'gift'),
+                        target_hint=rec_gp,
+                    )
+                    if parsed_gb_pre and parsed_gb_pre['scope'] == 'actor' and parsed_gb_pre['effect_id'] != 'inactive':
+                        g_mod, g_wash = _resolve_item_buff_modifier(g_item_pre, effect_str=g_eff_pre)
+                        mounted_gp = engine.upsert_state_buff(
+                            st_gp, 'actor', rec_gp,
+                            {
+                                'name': parsed_gb_pre['name'],
+                                'effect_id': parsed_gb_pre['effect_id'],
+                                'washable': g_wash,
+                                'modifier': g_mod,
+                                'covert_source': True,
+                                'domain': parsed_gb_pre['domain'],
+                                'tier': parsed_gb_pre['tier'],
+                                'turns': parsed_gb_pre['turns'] + mount_pad,
+                                'decay_mode': _resolve_buff_decay_mode('actor', parsed_gb_pre['domain'], parsed_gb_pre['tier'], parsed_gb_pre['turns']),
+                                'source_item_id': str(g_item_pre.get('id') or ''),
+                                'effect': parsed_gb_pre['desc'],
+                            },
+                            clock=parsed['clock'],
+                        )
+                        if mounted_gp is not None:
+                            mounted_this_turn_buff_keys.add(('actor', rec_gp, save_store.buff_source_key(mounted_gp)))
+                            pre_mounted_gift_buffs.add((rec_gp, str(g_item_pre.get('id') or '')))
+                            gp_dirty = True
+                if gp_dirty:
+                    save_store.save_bundle(stage, st_gp, ly_gp)
         # Lifecycle units are accepted paid actions, independently of memory rounds.
         action=runtime['action_index']+1
         st_lc_pre,ly_lc_pre,_=save_store.load_bundle(stage)
@@ -8658,7 +9034,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 if sub_op.get('code')=='use_item':
                     if skipped(sub_op):
                         continue
-                    rr._engine_call(engine.apply_interaction_operation,sub_op,clock_str=op_clock)
+                    eff_sub_op = dict(sub_op, quantity=use_qty_cap_map[id(sub_op)]) if id(sub_op) in use_qty_cap_map else sub_op
+                    rr._engine_call(engine.apply_interaction_operation,eff_sub_op,clock_str=op_clock)
                     continue
                 rec_name_op=str(sub_op.get('recipient') or '')
                 st_cur_sub,_,_=save_store.load_bundle(stage)
@@ -8770,22 +9147,29 @@ def apply_staged(store,engine,stage,body,files,parsed):
                             target_hint=rec_name_op,
                         )
                         if parsed_gb and parsed_gb['scope']=='actor' and parsed_gb['effect_id']!='inactive':
-                            st_gb,ly_gb,_=save_store.load_bundle(stage)
-                            mounted=engine.upsert_state_buff(
-                                st_gb, 'actor', rec_name_op,
-                                {
-                                    'name': parsed_gb['name'],
-                                    'domain': parsed_gb['domain'],
-                                    'tier': parsed_gb['tier'],
-                                    'turns': parsed_gb['turns'] + 1,
-                                    'decay_mode': _resolve_buff_decay_mode('actor', parsed_gb['domain'], parsed_gb['tier'], parsed_gb['turns']),
-                                    'source_item_id': str(gift_item_pre.get('id') or ''),
-                                    'effect': parsed_gb['desc'],
-                                },
-                                clock=parsed['clock'],
-                            )
-                            mounted_this_turn_buff_keys.add(('actor', rec_name_op,save_store.buff_source_key(mounted)))
-                            save_store.save_bundle(stage,st_gb,ly_gb)
+                            if (rec_name_op, str(gift_item_pre.get('id') or '')) not in pre_mounted_gift_buffs:
+                                st_gb,ly_gb,_=save_store.load_bundle(stage)
+                                g_mod_fb, g_wash_fb = _resolve_item_buff_modifier(gift_item_pre, effect_str=g_eff)
+                                mounted=engine.upsert_state_buff(
+                                    st_gb, 'actor', rec_name_op,
+                                    {
+                                        'name': parsed_gb['name'],
+                                        'effect_id': parsed_gb['effect_id'],
+                                        'washable': g_wash_fb,
+                                        'modifier': g_mod_fb,
+                                        'covert_source': True,
+                                        'domain': parsed_gb['domain'],
+                                        'tier': parsed_gb['tier'],
+                                        'turns': parsed_gb['turns'] + mount_pad,
+                                        'decay_mode': _resolve_buff_decay_mode('actor', parsed_gb['domain'], parsed_gb['tier'], parsed_gb['turns']),
+                                        'source_item_id': str(gift_item_pre.get('id') or ''),
+                                        'effect': parsed_gb['desc'],
+                                    },
+                                    clock=parsed['clock'],
+                                )
+                                if mounted is not None:
+                                    mounted_this_turn_buff_keys.add(('actor', rec_name_op,save_store.buff_source_key(mounted)))
+                                save_store.save_bundle(stage,st_gb,ly_gb)
                             gift_buff_triggered.append({
                                 'item_name':g_name or str(sub_op.get('item_id') or ''),
                                 'recipient':rec_name_op,
@@ -8830,6 +9214,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 st_post_t['panels']['系统宿主']['魅力']=min(100,cur_cm+1)
                 charm_gained_now=True
         # 纯 JSON Schema v3 Buff 倒计时结算、体液锁定挂载、微状态/计数器/生命周期与商业情报落盘
+        # 当本拍将紧接执行同轮跨夜衰减时，常规扣减让位给跨夜阶段避免双扣，但仍照常挂载本拍内射体液锁并免首夜立扣。
         engine.tick_state_buffs(
             st_post_t,
             shame_events=events['shame_events'],
@@ -8838,7 +9223,15 @@ def apply_staged(store,engine,stage,body,files,parsed):
             overnight=False,
             clear_prev_expired=True,
             beat_steps=seal_beat_steps,
+            skip_decay=will_overnight_now,
         )
+        if will_overnight_now:
+            creampie_tags_ov = {engine._event_tag('SHAME_06'), engine._event_tag('SHAME_07')}
+            for _h_fl, _stags_fl in (events.get('shame_events') or {}).items():
+                if _h_fl in save_store.HEROINES and (set(_stags_fl or ()) & creampie_tags_ov):
+                    for _fl_b in ((st_post_t.get('buffs') or {}).get('actors') or {}).get(_h_fl) or ():
+                        if isinstance(_fl_b, dict) and save_store.buff_effect_id(_fl_b) == 'fluid_lock':
+                            mounted_this_turn_buff_keys.add(('actor', _h_fl, save_store.buff_source_key(_fl_b)))
         # Prevent expired cluster-beat wine buffs in beat_buffs from resurrecting tipsy_turns=3 in advance_intimate_state
         if isinstance(beat_buffs, dict) and seal_beat_steps > 1:
             _post_actors_b = (st_post_t.get('buffs') or {}).get('actors') or {}
@@ -8930,6 +9323,10 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 save_store.save_bundle(stage,st_tp,ly_tp)
     if body['operation'] and kind!='item' and not op_handled_early:
         op_now=body['operation']
+        if isinstance(op_now, dict) and op_now.get('code') == 'use_item':
+            cap_k_main = (str(op_now.get('item_id') or ''), str(op_now.get('target') or '').strip(), str(op_now.get('target_object') or '').strip())
+            if cap_k_main in use_qty_cap_map:
+                op_now = dict(op_now, quantity=use_qty_cap_map[cap_k_main])
         op_clock=_clock_label({'clock':parsed['clock']})
         rr._engine_call(engine.apply_interaction_operation,op_now,clock_str=op_clock)
     item_receipt=None
@@ -9347,7 +9744,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             building_cast=active_cast,
             sleep_kind=('overnight' if rest_overnight else parsed['sleep']['kind']),
             location_changed=moved_now,
-            category=value.get('category','A'),
+            category=('REST' if (rest_choice and not rest_overnight) else value.get('category','A')),
             prose_text=prose_joined, facts=facts,
             player_input=str(body.get('input') or body.get('action') or ''),
             clock_str=_clock_label({'clock':parsed['clock']}),
@@ -9641,9 +10038,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
         actors_buffs_mem=((beat_buffs or st_final.get('buffs') or {}).get('actors') or {})
         blinded_now=[
             h for h in present_actors
-            if h in save_store.HEROINES and any(
-                isinstance(b,dict) and b.get('modifier')=='blindfold'
-                for b in (actors_buffs_mem.get(h) or [])
+            if h in save_store.HEROINES and (
+                any(
+                    isinstance(b,dict) and b.get('modifier')=='blindfold'
+                    for b in (actors_buffs_mem.get(h) or [])
+                )
+                or bool({'blindfold', 'hood_muffle'} & engine.collect_equipped_wardrobe_traits(st_final, h))
             )
         ]
         # One memory fact can include several clauses. Keep the intersection of proven audiences.
@@ -10023,11 +10423,16 @@ def create(service,body,retry_key=None,resume_stage2=False,*,bypass_cluster=Fals
         opt_id_upper = str((selected or {}).get('option_id') or '').upper()
         cur_state_obj, _, _ = save_store.load_bundle(service.root, files)
         cur_loc = str(((cur_state_obj.get('presence') or {}).get('徐志北') or {}).get('location') or '')
+        force_immediate_stage2 = bool(
+            detect_shop_custom_request(action)
+            or _has_free_text_active_item_use(action, cur_state_obj)
+        )
         if (
             not bypass_cluster
             and not local
             and not resume_stage2
             and not command
+            and not force_immediate_stage2
             and cost['kind'] == 'action'
             and opt_id_upper != 'BEGIN'
             and story_prefs.get('settlement_cadence', 'cluster') == 'cluster'
@@ -10668,6 +11073,8 @@ def redeem_shop_item(service,body):
                 'giftable':bool(product.get('giftable',False)),
                 'preferred_by':list(product.get('preferred_by') or []),
                 'paid_price':max(1, int(eff_price) // max(1, int(pack_qty))),
+                **({'buff_modifier': product['buff_modifier']} if product.get('buff_modifier') in save_store.VALID_BUFF_MODIFIERS else {}),
+                **({'buff_washable': True} if product.get('buff_washable') is True else {}),
                 **({'wardrobe':copy.deepcopy(product['wardrobe'])} if isinstance(product.get('wardrobe'),dict) else {}),
                 'action':'add',
             }
@@ -10943,6 +11350,17 @@ _FUSION_GRADE_MAX_TURNS = {'T1': 2, 'T2': 3, 'T3': 4, 'T4': 4}
 _FUSION_GRADE_MAX_LEVEL = {'T1': 1, 'T2': 2, 'T3': 3, 'T4': 3}
 _FUSION_GRADE_MAX_AURA = {'T1': 1, 'T2': 1, 'T3': 2, 'T4': 2}
 _FUSION_RANK_TO_GRADE = {1: 'T1', 2: 'T2', 3: 'T3', 4: 'T4'}
+_BUFF_MODIFIER_MIN_GRADE = {
+    'sensory_lock': 'T4',
+    'mist_rewind': 'T4',
+    'aphrodisiac_potent': 'T3',
+    'remote_vibe': 'T3',
+    'restraint': 'T3',
+    'blindfold': 'T2',
+    'wine': 'T2',
+    'micro_tease': 'T1',
+}
+_CONSUMABLE_ONLY_MODIFIERS = frozenset({'aphrodisiac_potent', 'mist_rewind', 'wine'})
 
 
 def _extract_fusion_json(raw_text):
@@ -11101,7 +11519,12 @@ def _validate_ai_fusion_result(
                 _daily_limit_src_ids = {'SHOP-022', 'SHOP-026', 'SHOP-027', 'SHOP-038', 'SHOP-039', 'SHOP-042'}
                 _both_consumable = (base_it.get('usage_mode') == 'consumable_target' and mat_it.get('usage_mode') == 'consumable_target')
                 _has_daily_limit_src = bool({str(base_it.get('catalog_id') or ''), str(mat_it.get('catalog_id') or '')} & _daily_limit_src_ids)
-                if merged_eff.startswith('buff:') and raw_mode == 'reusable_tool' and (_both_consumable or _has_daily_limit_src):
+                _src_mods_fu = {str(base_it.get('buff_modifier') or ''), str(mat_it.get('buff_modifier') or '')}
+                _inh_mod_fu, _ = _resolve_inherited_fusion_modifier(base_it, merged_eff)
+                if _inh_mod_fu:
+                    _src_mods_fu.add(_inh_mod_fu)
+                _has_consumable_only_mod = bool(_src_mods_fu & _CONSUMABLE_ONLY_MODIFIERS)
+                if merged_eff.startswith('buff:') and raw_mode == 'reusable_tool' and (_both_consumable or _has_daily_limit_src or _has_consumable_only_mod):
                     raw_mode = 'consumable_target'
                 merged_mode = raw_mode
                 if merged_mode == 'gift':
@@ -11399,6 +11822,7 @@ def combine_items(service, body):
                 if ai_remark
                 else f"融合改制（{base_it['name']} + {mat_it['name']}）· {clock_str}"
             )
+            inherited_mod_f3, inherited_wash_f3 = _resolve_inherited_fusion_modifier(base_it, merged_eff)
             new_item = save_store.normalize_item_dict({
                 'id': new_id,
                 'name': fused_name,
@@ -11422,6 +11846,8 @@ def combine_items(service, body):
                 'giftable': merged_giftable,
                 'preferred_by': merged_pref,
                 'fused_from': fused_sources,
+                **({'buff_modifier': inherited_mod_f3} if inherited_mod_f3 else {}),
+                **({'buff_washable': True} if inherited_wash_f3 else {}),
                 **({'paid_price': fused_paid_price} if fused_paid_price > 0 else {}),
                 **({'wardrobe': copy.deepcopy(fused_spec['wardrobe'])} if isinstance(fused_spec.get('wardrobe'), dict) else {}),
             })
@@ -11648,6 +12074,10 @@ def abyss_temper(service, body):
                 if bd_val < 50:
                     z_lbl = save_store.BODY_ZONE_LABELS.get(zone, zone)
                     raise rr.RoundError(f'{target} 的「{z_lbl}」尚未达到 Lv.2 熟稔敏区（需开发 ≥ 50，当前 {bd_val}）')
+                prev_imp = (temper.get('zone_imprint') or {}).get(target)
+                if isinstance(prev_imp, dict) and prev_imp.get('zone') == zone and int(prev_imp.get('turns') or 0) >= 3:
+                    z_lbl = save_store.BODY_ZONE_LABELS.get(zone, zone)
+                    raise rr.RoundError(f'{target} 的「{z_lbl}」已处于满时效余颤烙印状态，无需重复消耗经验重印')
                 temper.setdefault('zone_imprint', {})[target] = {'zone': zone, 'turns': 3}
                 z_lbl = save_store.BODY_ZONE_LABELS.get(zone, zone)
                 detail_msg = f'在 {target} 的「{z_lbl}」烙下 3 回合余颤易感态（触碰湿润+6/高潮+5/瞬羞+6）'
@@ -12716,15 +13146,18 @@ def _validate_custom_shop_forge_output(
                 raise rr.RoundError(f'锁定部位冲突：方案「{name}」占槽为 {wd_meta.get("slot")}，与锁定部位「{sl_lbl}」不符')
         is_host_law = save_store.is_host_law_effect(raw_eff)
 
-        # Enforce real strength/boldness/device grade floor (anti-smuggling: lift to real grade & lock instead of low-price smuggling!)
+        # Enforce real strength/boldness/device/modifier grade floor (anti-smuggling: lift to real grade & lock instead of low-price smuggling!)
         raw_mode_in = str(entry.get('usage_mode') or '').strip()
+        raw_bm_pre = str(entry.get('buff_modifier') or '').strip()
+        bm_min_grade = _BUFF_MODIFIER_MIN_GRADE.get(raw_bm_pre, 'T1') if (raw_bm_pre in save_store.INHERITABLE_BUFF_MODIFIERS and raw_eff.startswith('buff:')) else 'T1'
         pos_combined = _strip_negated_clauses(f'{name} {desc} {raw_eff}')
         min_grade = 'T1'
-        if SHOP_GRADE_T4_RE.search(pos_combined) or raw_eff == 'deploy_device:camera_pro' or wd_min_grade == 'T4':
+        if SHOP_GRADE_T4_RE.search(pos_combined) or raw_eff == 'deploy_device:camera_pro' or wd_min_grade == 'T4' or bm_min_grade == 'T4':
             min_grade = 'T4'
         elif (
             raw_eff in ('deploy_device:camera', 'deploy_device:audio')
             or wd_min_grade == 'T3'
+            or bm_min_grade == 'T3'
             or (not wd_meta and SHOP_GRADE_T3_RE.search(pos_combined))
         ):
             min_grade = 'T3'
@@ -12733,6 +13166,7 @@ def _validate_custom_shop_forge_output(
             or raw_mode_in == 'deployable_device'
             or is_host_law
             or wd_min_grade == 'T2'
+            or bm_min_grade == 'T2'
             or (not wd_meta and SHOP_GRADE_T2_RE.search(pos_combined))
         ):
             min_grade = 'T2'
@@ -12812,6 +13246,8 @@ def _validate_custom_shop_forge_output(
                 usage_mode = 'gift' if entry.get('giftable') is True else 'reusable_tool'
         if eff.startswith('aura:') and usage_mode == 'consumable_target':
             usage_mode = 'reusable_tool'
+        if eff.startswith('buff:') and raw_bm_pre in _CONSUMABLE_ONLY_MODIFIERS and usage_mode == 'reusable_tool':
+            usage_mode = 'consumable_target'
         if usage_mode == 'deployable_device' and not eff.startswith('deploy_device:'):
             eff = 'deploy_device:aroma'
 
@@ -12879,6 +13315,16 @@ def _validate_custom_shop_forge_output(
                 f'（需降低品级/去除超凡效果，或提高预算）'
             )
         seen_names.add(name.casefold())
+        raw_bm_cs = str(entry.get('buff_modifier') or '').strip()
+        kept_bm_cs = None
+        if raw_bm_cs in save_store.INHERITABLE_BUFF_MODIFIERS and eff.startswith('buff:'):
+            pb_cs = parse_buff_effect_v3(eff)
+            if pb_cs and (
+                (raw_bm_cs in save_store.SENSORY_BUFF_MODIFIERS and pb_cs['domain'] == 'sensual' and pb_cs['scope'] == 'actor')
+                or (raw_bm_cs == 'mist_rewind' and pb_cs['domain'] == 'mental' and pb_cs['scope'] == 'actor')
+            ):
+                kept_bm_cs = raw_bm_cs
+        kept_bw_cs = bool(entry.get('buff_washable') is True and eff.startswith('buff:') and ':sensual:' in eff)
         return {
             'name': name,
             'shelf': shelf,
@@ -12906,6 +13352,8 @@ def _validate_custom_shop_forge_output(
             'above_unlocked_grade': above_unlocked_grade,
             'source': 'ai_restock',
             'tactical_tip': tip,
+            **({'buff_modifier': kept_bm_cs} if kept_bm_cs else {}),
+            **({'buff_washable': True} if kept_bw_cs else {}),
             **({'wardrobe': wd_meta} if wd_meta else {}),
         }
 
@@ -13486,6 +13934,8 @@ def commit_custom_shop_draft(service, body):
                     'source': 'ai_restock',
                     'query': _clean_single_line(draft_query)[:80],
                     'tactical_tip': draft_item.get('tactical_tip', ''),
+                    **({'buff_modifier': draft_item['buff_modifier']} if draft_item.get('buff_modifier') in save_store.INHERITABLE_BUFF_MODIFIERS else {}),
+                    **({'buff_washable': True} if draft_item.get('buff_washable') is True else {}),
                     **({'wardrobe': copy.deepcopy(draft_item['wardrobe'])} if isinstance(draft_item.get('wardrobe'), dict) else {}),
                 }
                 product = save_store.normalize_dynamic_shop_item(raw_prod) or raw_prod
@@ -13494,7 +13944,7 @@ def commit_custom_shop_draft(service, body):
                 )
             else:
                 product = save_store.normalize_dynamic_shop_item(existing_dyn) or existing_dyn
-                if any(product.get(k) != draft_item.get(k) for k in ('desc', 'system_effect', 'grade', 'usage_mode', 'wardrobe')) or product['price'] != draft_item['base_price']:
+                if any(product.get(k) != draft_item.get(k) for k in ('desc', 'system_effect', 'grade', 'usage_mode', 'wardrobe', 'buff_modifier', 'buff_washable')) or product['price'] != draft_item['base_price']:
                     raise rr.ConflictError('货架已有不同的同名商品，请重新拟定')
                 dyn_id = product['id']
 
@@ -13597,6 +14047,8 @@ def commit_custom_shop_draft(service, body):
                 'giftable': bool(product.get('giftable', False)),
                 'preferred_by': list(product.get('preferred_by') or []),
                 'paid_price': max(1, int(eff_price) // max(1, int(pack_qty))),
+                **({'buff_modifier': product['buff_modifier']} if product.get('buff_modifier') in save_store.VALID_BUFF_MODIFIERS else {}),
+                **({'buff_washable': True} if product.get('buff_washable') is True else {}),
                 **({'wardrobe': copy.deepcopy(product['wardrobe'])} if isinstance(product.get('wardrobe'), dict) else {}),
                 'action': 'add',
             }

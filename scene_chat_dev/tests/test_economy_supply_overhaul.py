@@ -586,7 +586,7 @@ class EconomySupplyOverhaulTests(unittest.TestCase):
 
     # 11. voice_director 10th dynamic track item_wardrobe_cues + stamina<=35 silence + static +0
     def test_11_voice_director_item_wardrobe_track_and_stamina_guard(self):
-        panels_hi = {'沈知韫': {'体力': 80}, '苏婉青': {'体力': 80}, '徐念薇': {'体力': 30}}
+        panels_hi = {'沈知韫': {'体力': 80}, '苏婉青': {'体力': 80}, '徐念薇': {'体力': 15}}
         buffs = {'actors': {
             '沈知韫': [{'name': '双生暗震', 'turns': 2, 'tier': 'L3', 'domain': 'sensual', 'modifier': 'remote_vibe'}],
             '苏婉青': [{'name': '冰酒微醺', 'turns': 2, 'tier': 'L1', 'domain': 'mental', 'modifier': 'wine'}],
@@ -596,7 +596,7 @@ class EconomySupplyOverhaulTests(unittest.TestCase):
             panels_hi, buffs, {'tipsy_turns': {'苏婉青': 2}}, ['沈知韫', '苏婉青', '徐念薇'],
             wardrobe_traits={'徐念薇': {'hood_muffle'}},
         )
-        self.assertEqual(tiers['沈知韫']['tier'], 'aphrodisiac_l3')
+        self.assertEqual(tiers['沈知韫']['tier'], 'remote_vibe_covert')
         self.assertEqual(tiers['苏婉青']['tier'], 'tipsy_soft')
         self.assertNotIn('徐念薇', tiers)
 
@@ -639,9 +639,9 @@ class EconomySupplyOverhaulTests(unittest.TestCase):
         channels = set(cat['channels'].keys())
         beats = cat['beats']
         by_id = {b['id']: b for b in beats}
-        self.assertEqual(len(beats), 199)
-        self.assertEqual(len(by_id), 199)
-        self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 146)
+        self.assertEqual(len(beats), 203)
+        self.assertEqual(len(by_id), 203)
+        self.assertEqual(sum(1 for b in beats if b.get('category') == 'erotic_accident'), 150)
         for bid in (
             'BEAT-T2-EROTIC-SHEN-PARCEL-LINGERIE',
             'BEAT-T2-EROTIC-SU-ICEWINE-DRIP',

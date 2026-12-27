@@ -4369,6 +4369,27 @@
     if (Array.isArray(st.bodyCues) && st.bodyCues.length) {
       tagsRow.append(node('span', 'gaze-vital-chip is-passive', `✦ 记忆锚点 ×${st.bodyCues.length}`));
     }
+    const wGaze = snapshot?.world;
+    const gazeExtraChips = [];
+    const ziGaze = wGaze?.economy?.abyss_temper?.zone_imprint?.[name];
+    if (ziGaze && Number(ziGaze.turns || 0) > 0 && ziGaze.zone) {
+      const zLblG = wGaze?.body_zone_meta?.labels?.[ziGaze.zone] || ziGaze.zone;
+      gazeExtraChips.push(['is-desire', `✦ 余颤 · ${zLblG} (${ziGaze.turns}刻)`]);
+    }
+    const gazeBuffs = (st.buffs || []).filter(b => b && !b.spent && Number(b.turns || 0) > 0 && !isFluidLock(b));
+    for (const gb of gazeBuffs) {
+      const gTone = gb.domain === 'medical' ? 'is-ease' : (gb.domain === 'stealth' ? 'is-passive' : 'is-desire');
+      gazeExtraChips.push([gTone, `✦ ${stripAuraSymbols(gb.name)}·${gb.turns}刻`]);
+    }
+    const gazeWardrobeAuras = (wGaze?.effective_auras || []).filter(
+      a => a && a.kind === 'wardrobe_aura' && (a.target === name || (a.targets || []).includes(name))
+    );
+    for (const wa of gazeWardrobeAuras) {
+      gazeExtraChips.push(['is-passive', `♾ ${wa.aura_name || wa.name}`]);
+    }
+    for (const [gTone, gTxt] of gazeExtraChips.slice(0, 3)) {
+      tagsRow.append(node('span', 'gaze-vital-chip ' + gTone, gTxt));
+    }
     hud.append(tagsRow);
 
     const grid = node('div', 'gaze-vitals-grid');
@@ -6114,10 +6135,28 @@
     });
   }
 
+  const DISTINCT_BUFF_MODIFIERS = new Set([
+    'wine', 'remote_vibe', 'restraint', 'blindfold', 'aphrodisiac_potent', 'sensory_lock', 'micro_tease'
+  ]);
+
+  function cleanBuffEffectText(rawEffect, isFluid = false) {
+    const txt = String(rawEffect || '').trim();
+    if (!txt) return '';
+    if (isFluid || /仅有效重启拍倍率输入下限/.test(txt)) {
+      return '深处湿暖余韵未散，再度亲近极易迅速失守';
+    }
+    return txt
+      .replace(/（?来源\s*ITEM-\d+）?/g, '')
+      .replace(/(?:，|,)?\s*(?:全局拍|在场或计时|过夜衰减)/g, '')
+      .replace(/^[，,·\s]+/, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
   function effectInfo(b, target) {
-    const clock = {global_turn:'全局拍',presence_or_clock:'在场或计时',overnight_decay:'过夜衰减'}[b.decay_mode];
-    const phase = {ordered:'待接单',accepted:'已接单',returned:'待核实',verified:'已核实'}[b.phase];
-    return [target, b.source_item_id && `来源 ${b.source_item_id}`, clock, phase, b.effect].filter(Boolean).join(' · ');
+    const phase = {ordered:'待统筹',accepted:'执行中',returned:'已回报',verified:'已落实'}[b.phase];
+    const cleanEff = cleanBuffEffectText(b.effect, isFluidLock(b));
+    return [target, phase, cleanEff].filter(Boolean).join(' · ');
   }
 
   function collectActiveStageBuffs(w, stageCtx = getActiveStageContext(w), focusHero = '', opts = null) {
@@ -6244,20 +6283,75 @@
         tier: 'aura'
       });
     }
+    // Black-card clear_room & abyss_temper (focus_wager / zone_imprint) surfaced cleanly on stage
+    const crStage = w.economy?.concierge_state?.active_clear_room || {};
+    const crTurnsStage = Number(crStage.turns || 0);
+    if (!stageCtx.moved && crTurnsStage > 0 && (!crStage.location || crStage.location === stageCtx.location)) {
+      push(`◈ 黑卡清场掩护·${crTurnsStage}轮`, '外围闲杂已提前疏散压低，门外不易突兀靠近，高警戒博弈同步增权', 'is-zone-buff', {
+        id: 'concierge:clear_room',
+        shortTitle: '黑卡清场',
+        surfaceText: '黑卡清场掩护',
+        icon: 'shield',
+        badge: `${crTurnsStage}轮`,
+        turns: crTurnsStage,
+        category: '空间掩护',
+        tier: 'core',
+        group: 'timed',
+        accent: 'jade',
+        speaker: '本室'
+      });
+    }
+    const temperStage = w.economy?.abyss_temper || {};
+    if (temperStage.focus_wager_ready) {
+      push('✦ 心智锚点已武装', '下场高张力天平博弈自动加持胜算，落锤后消耗', 'is-peak', {
+        id: 'temper:focus_wager',
+        shortTitle: '心智锚点',
+        surfaceText: '心智锚点',
+        icon: 'mind',
+        badge: '待发',
+        category: '深渊淬炼',
+        tier: 'aura',
+        group: 'passive',
+        accent: 'gold',
+        speaker: '你'
+      });
+    }
+    const ziStageMap = temperStage.zone_imprint || {};
+    for (const who of watchHeroes) {
+      const zi = ziStageMap[who];
+      if (!zi || Number(zi.turns || 0) <= 0 || !zi.zone) continue;
+      const zLbl = w?.body_zone_meta?.labels?.[zi.zone] || zi.zone;
+      const pfxZi = multiHero ? (who.slice(-2) + '·') : '';
+      push(`✦ ${pfxZi}敏区余颤·${zLbl}`, `${who}的「${zLbl}」留有余颤易感态，亲密触碰显著放大湿润、羞潮与快感`, 'is-intimate', {
+        id: `temper:imprint:${who}:${zi.zone}`,
+        shortTitle: `${pfxZi}余颤·${zLbl}`,
+        surfaceText: `${pfxZi}${zLbl}余颤`,
+        icon: 'spark',
+        badge: `${zi.turns}轮`,
+        turns: Number(zi.turns),
+        category: '敏区烙印',
+        tier: 'core',
+        group: 'timed',
+        accent: 'rose',
+        speaker: who
+      });
+    }
     const strongest = (rows, target) => {
       const byEffect = new Map();
       for (const b of rows || []) {
         if (!b || b.turns <= 0 || b.spent || b.effect_id === 'inactive') continue;
-        const key = b.effect_id || b.id || b.name;
+        const hasMod = Boolean(b.modifier && DISTINCT_BUFF_MODIFIERS.has(b.modifier));
+        const key = hasMod ? (`mod:${b.modifier}`) : (b.effect_id || b.id || b.name);
         const prev = byEffect.get(key);
         if (!prev || b.tier > prev.tier || (b.tier === prev.tier && b.turns > prev.turns)) byEffect.set(key, b);
       }
       const winners = [...byEffect.values()];
       for (const b of rows || []) {
         if (!b?.name || b.turns <= 0 || b.effect_id === 'inactive') continue;
-        const covered = b.effect_id === 'sensory' && PEOPLE.includes(target) && passiveLevel(target) > sensoryLevel(target);
+        const hasMod = Boolean(b.modifier && DISTINCT_BUFF_MODIFIERS.has(b.modifier));
+        const covered = (!hasMod) && b.effect_id === 'sensory' && PEOPLE.includes(target) && nonWardrobePassiveLevel(target) > sensoryLevel(target);
         if (!covered && winners.includes(b)) continue;
-        const status = b.spent ? '已用完' : '被覆盖';
+        const status = b.spent ? '已用完' : '同效取高';
         push(`${target} · ${b.name} · ${status}`,effectInfo(b,target),'is-buff',{
           id:`reserve:${target}:${b.id}:${b.source_item_id}`, turns:b.turns, pinned:false, group:'timed', speaker:target
         });
@@ -6269,6 +6363,8 @@
       .filter(b => b.effect_id === 'sensory' && b.turns > 0).map(b => Number(b.tier?.[1]) || 0));
     const passiveLevel = who => Math.max(0, ...(w.effective_auras || [])
       .filter(a => a.targets?.includes(who) && !stageCtx.moved).map(a => Number(a.level) || 0));
+    const nonWardrobePassiveLevel = who => Math.max(0, ...(w.effective_auras || [])
+      .filter(a => a && a.kind !== 'wardrobe_aura' && a.targets?.includes(who) && !stageCtx.moved).map(a => Number(a.level) || 0));
     // Host active scoped buffs (Schema v3: buffs.host)
     const hostBuffs = Array.isArray(w.host_buffs) ? w.host_buffs : [];
     for (const hb of strongest(hostBuffs,'宿主')) {
@@ -6326,11 +6422,14 @@
       for (const ea of w.effective_auras) {
         if (!ea || !ea.name || stageCtx.moved) continue;
         const targets = (ea.targets || []).filter(n => castSetAura.has(n));
-        for (const n of targets) if (ea.level < passiveLevel(n) || ea.level <= sensoryLevel(n)) {
-          push(`${ea.name} · 被覆盖`,`${n} · ${ea.item_id || ea.name} · 同类效果取最高有效强度`,'is-buff',{
-            id:`covered:${n}:${ea.item_id || ea.name}`, speaker:n, pinned:false});
+        const isWardrobeDual = ea.kind === 'wardrobe_aura';
+        if (!isWardrobeDual) {
+          for (const n of targets) if (ea.level < passiveLevel(n) || ea.level <= sensoryLevel(n)) {
+            push(`${ea.name} · 同效取高`,`${n} · 同类氛围当前以更高强度的感官催化为主`,'is-buff',{
+              id:`covered:${n}:${ea.item_id || ea.name}`, speaker:n, pinned:false});
+          }
         }
-        const activeNames = targets.filter(n => ea.level >= passiveLevel(n) && ea.level > sensoryLevel(n)).join('、');
+        const activeNames = (isWardrobeDual ? targets : targets.filter(n => ea.level >= passiveLevel(n) && ea.level > sensoryLevel(n))).join('、');
         if (!activeNames) continue;
         if (ea.kind === 'deployed_aroma') {
           if (stageCtx.moved) continue;
@@ -6402,7 +6501,8 @@
         });
       }
       for (const b of strongest(characterBuffList(w, who),who)) {
-        if (!b || !b.name || (b.effect_id === 'sensory' && passiveLevel(who) > sensoryLevel(who))) continue;
+        const hasModB = Boolean(b?.modifier && DISTINCT_BUFF_MODIFIERS.has(b.modifier));
+        if (!b || !b.name || (!hasModB && b.effect_id === 'sensory' && nonWardrobePassiveLevel(who) > sensoryLevel(who))) continue;
         const hasTurns = Number.isFinite(Number(b.turns));
         const turnsNum = hasTurns ? Number(b.turns) : null;
         const turnsTxt = hasTurns ? `·${turnsNum}轮` : '';
@@ -7054,6 +7154,23 @@
 
     const tacticObj = INTIMATE_CONSOLE_TACTICS.find(t => t.id === intimateConsoleState.tactic) || INTIMATE_CONSOLE_TACTICS[1];
     const hasHoldSpec = (w?.growth?.choices || []).some(c => c && c.id === 'hold' && c.active && Boolean(c.snippet));
+    const icZiRec = w?.economy?.abyss_temper?.zone_imprint?.[who] || null;
+    const icImprintZone = (icZiRec && Number(icZiRec.turns || 0) > 0) ? String(icZiRec.zone || '') : '';
+    const icImprintTurns = icImprintZone ? Number(icZiRec.turns || 0) : 0;
+    const icLinkedZones = new Set();
+    for (const eq of collectHeroineEquippedWardrobe(w, who)) {
+      const lz = String(eq?.item?.wardrobe?.linked_zone || '').trim();
+      if (lz && eq.state !== 'removed') icLinkedZones.add(lz);
+    }
+    const icWhoBuffs = characterBuffList(w, who).filter(b => b && !b.spent && Number(b.turns || 0) > 0);
+    const icMods = new Set(icWhoBuffs.map(b => String(b.modifier || '')).filter(Boolean));
+    const icZoneSilence = (Array.isArray(w?.zone_buffs) ? w.zone_buffs : []).some(
+      z => z && Number(z.turns || 0) > 0 && (z.effect_id === 'silence' || /静默|隔音/.test(String(z.name || '')))
+    );
+    const icClearRoom = Boolean(
+      Number(w?.economy?.concierge_state?.active_clear_room?.turns || 0) > 0
+      && (!w?.economy?.concierge_state?.active_clear_room?.location || w.economy.concierge_state.active_clear_room.location === w?.location)
+    );
 
     const consoleSig = JSON.stringify([
       heroinesHere,
@@ -7091,6 +7208,12 @@
       intimateConsoleState.outfitHookId,
       intimateConsoleState.tactic,
       hasHoldSpec,
+      icImprintZone,
+      icImprintTurns,
+      [...icLinkedZones].sort(),
+      [...icMods].sort(),
+      icZoneSilence,
+      icClearRoom,
       zones.map(z => Number(devMap[z] || 0)),
       zoneCues.map(c => c.id),
       outfitHooks.map(h => h.id),
@@ -7178,6 +7301,24 @@
     if (icWdTurns > 0) {
       extraVitals.push(node('span', 'ic-vital-pill is-desire', '♥ 打断重燃'));
     }
+    if (icMods.has('remote_vibe')) {
+      extraVitals.push(node('span', 'ic-vital-pill is-edge', '✦ 暗震共感'));
+    }
+    if (icMods.has('restraint') && icPrivacy === 'locked_private') {
+      extraVitals.push(node('span', 'ic-vital-pill is-shame-contrast', '◈ 轻缚受制'));
+    }
+    if (icMods.has('aphrodisiac_potent')) {
+      extraVitals.push(node('span', 'ic-vital-pill is-desire', '✦ 身理背叛'));
+    }
+    if (icMods.has('sensory_lock')) {
+      extraVitals.push(node('span', 'ic-vital-pill is-sync', '♛ 感官锁温'));
+    }
+    if (icZoneSilence) {
+      extraVitals.push(node('span', 'ic-vital-pill is-cocoon', '◈ 静默隔音'));
+    }
+    if (icClearRoom) {
+      extraVitals.push(node('span', 'ic-vital-pill is-cocoon', '◈ 黑卡清场'));
+    }
     if (heroineAcuteShame >= 45) {
       const isContrast = heroineDep >= 60 && heroineAff >= 45;
       extraVitals.push(node(
@@ -7208,13 +7349,28 @@
     for (const z of zones) {
       const val = Number(devMap[z] || 0);
       const isSig = sigZones.has(z);
+      const isImp = icImprintZone === z;
+      const isLinked = icLinkedZones.has(z);
       const selected = intimateConsoleState.zone === z;
-      const zb = node('button', 'ic-zone-btn' + (selected ? ' is-selected' : '') + (isSig ? ' is-sig' : ''));
+      const zb = node(
+        'button',
+        'ic-zone-btn'
+          + (selected ? ' is-selected' : '')
+          + (isSig ? ' is-sig' : '')
+          + (isImp ? ' is-imprinted' : '')
+          + (isLinked ? ' is-linked' : '')
+      );
       zb.type = 'button';
       zb.setAttribute('aria-pressed', String(selected));
       const topLine = node('span', 'ic-zone-name', (isSig ? '✦ ' : '') + (zoneLabels[z] || z));
       const subLine = node('small', 'ic-zone-dev', `开发 ${val}`);
       zb.append(topLine, subLine);
+      if (isImp || isLinked) {
+        const bWrap = node('span', 'ic-zone-badges');
+        if (isImp) bWrap.append(node('span', 'ic-zone-badge is-imprint', `✦ 余颤 ${icImprintTurns}刻`));
+        if (isLinked) bWrap.append(node('span', 'ic-zone-badge is-fabric', '织物增敏'));
+        zb.append(bWrap);
+      }
       zb.onclick = () => {
         hapticCue('tease');
         uiCue('choice_arm');
@@ -8573,15 +8729,38 @@
     const priv = String(w.intimate?.privacy || '');
 
     for (const sk of w.growth?.choices || []) {
-      if (!sk.snippet || presentHeroines.length !== 1) continue;
+      if (!sk.snippet) continue;
+      if (sk.id === 'compare') {
+        if (presentHeroines.length < 1) continue;
+      } else if (presentHeroines.length !== 1) {
+        continue;
+      }
       if (sk.id === 'hold' && (priv !== 'locked_private' || !w.intimate?.scene_active)) continue;
       out.push({id:'spec:'+sk.id,cls:'is-skill',label:sk.name,title:sk.snippet,snippet:'（'+sk.snippet+'）'});
+    }
+    const addedRephraseFor = new Set();
+    for (const who of presentHeroines) {
+      const repBuff = characterBuffList(w, who).find(b => b && b.effect_id === 'rephrase' && !b.spent && Number(b.turns || 0) > 0);
+      if (repBuff) {
+        addedRephraseFor.add(who);
+        const isMist = repBuff.modifier === 'mist_rewind';
+        out.push({
+          id: `rephrase:${who}:${repBuff.modifier || 'truth'}`,
+          cls: 'is-skill is-intimate',
+          label: isMist ? `${who.slice(-2)} · 覆水圆场` : `${who.slice(-2)} · 真言追问`,
+          title: isMist ? '顺势改口圆场，淡化近期芥蒂与非目击疑痕' : '趁她话锋松动顺势追问真话，逼出嘴硬破绽',
+          snippet: isMist
+            ? `（放缓语气对${who}换个说法重新解释刚才的话，替她递出台阶安抚缓和气氛）`
+            : `（盯住${who}微乱的眼神趁势追问，让她别瞒着把心里实话说出来）`
+        });
+      }
     }
     const hideOfficeChips = priv === 'locked_private' || isIntimateActive(w);
     const officeChipIds = new Set(['verify', 'trace', 'check_art', 'verified', 'conflict', 'terms', 'compare', 'preflight', 'spare', 'short_rest', 'hang', 'rest_art']);
     for (const who of presentHeroines) {
       const plan = w.relation_options[who];
       for (const opt of plan.options || []) {
+        if (opt.id === 'rephrase' && addedRephraseFor.has(who)) continue;
         if (hideOfficeChips && (opt.domain === 'office' || officeChipIds.has(opt.id))) continue;
         const isDomChip = opt.id.startsWith('lv4') || opt.id === 'spycam_confront' || opt.id === 'biz_leverage_tease' || opt.id === 'resentful_yield_push';
         out.push({ id: `relation:${who}:${opt.id}`, cls: isDomChip ? 'is-skill is-dom' : 'is-skill',
@@ -8689,7 +8868,8 @@
       } else {
         chip.onclick = () => {
           const w = snapshot?.world;
-          if (!collectSkillActionChips(w, w?.cast || []).some(x => x.id === sk.id && x.snippet === sk.snippet)) return toast('对象或条件已改变');
+          const curCast = getActiveStageContext(w).cast || w?.cast || [];
+          if (!collectSkillActionChips(w, curCast).some(x => x.id === sk.id && x.snippet === sk.snippet)) return toast('对象或条件已改变');
           insertChipSnippet(sk.snippet, isSheetBar);
         };
       }
@@ -15371,13 +15551,40 @@
       }
     }
 
-    // Persistent BUFF Badges (e.g., 持续_体液锁定)
-    if (charBuffs.length) {
+    // Persistent BUFF Badges + Wardrobe Auras + Zone Imprint (cleaned player-facing prose)
+    const rosterZi = w?.economy?.abyss_temper?.zone_imprint?.[name];
+    const hasRosterZi = Boolean(rosterZi && Number(rosterZi.turns || 0) > 0 && rosterZi.zone);
+    let rosterWdAuras = (w?.effective_auras || []).filter(
+      a => a && a.kind === 'wardrobe_aura' && (a.target === name || (a.targets || []).includes(name))
+    );
+    if (!rosterWdAuras.length && PEOPLE.includes(name)) {
+      const wbR = w?.intimate?.wardrobe?.[name];
+      const eqIdsR = new Set(Object.values(wbR?.equipped || {}).filter(Boolean));
+      rosterWdAuras = (wbR?.owned || [])
+        .filter(it => it && eqIdsR.has(it.id) && /^aura:/.test(String(it.system_effect || '')))
+        .map(it => {
+          const parts = String(it.system_effect || '').split(':');
+          return { aura_name: parts[1] || it.name, name: it.name, desc: parts[3] || '贴身常驻衣饰光环' };
+        });
+    }
+    if (charBuffs.length || hasRosterZi || rosterWdAuras.length) {
       const bRow = node('div', 'buff-row');
       for (const b of charBuffs) {
         const badge = node('span', 'buff-badge');
-        badge.append(node('b', '', stripAuraSymbols(b.name)), node('span', '', '尚余 ' + b.turns + ' 刻' + (b.effect ? ' · ' + b.effect : '')));
+        const cleanEffR = cleanBuffEffectText(b.effect, isFluidLock(b));
+        badge.append(node('b', '', stripAuraSymbols(b.name)), node('span', '', '尚余 ' + b.turns + ' 刻' + (cleanEffR ? ' · ' + cleanEffR : '')));
         bRow.append(badge);
+      }
+      if (hasRosterZi) {
+        const zLblR = w?.body_zone_meta?.labels?.[rosterZi.zone] || rosterZi.zone;
+        const ziB = node('span', 'buff-badge');
+        ziB.append(node('b', '', '✦ 敏区余颤'), node('span', '', `${zLblR} 尚余 ${rosterZi.turns} 刻`));
+        bRow.append(ziB);
+      }
+      for (const wa of rosterWdAuras) {
+        const waB = node('span', 'buff-badge');
+        waB.append(node('b', '', '♾ ' + (wa.aura_name || wa.name)), node('span', '', wa.desc || '贴身常驻衣饰光环'));
+        bRow.append(waB);
       }
       body.append(bRow);
     }
@@ -21337,6 +21544,20 @@
 
     const privNow = String(w.intimate?.privacy || '');
     const bizNow = Number(parsePanels(w.panels)['系统宿主']?.stats?.['商业嗅觉']?.num ?? 0);
+    const presentNamesRes = (w.cast || []).filter(n => PEOPLE.includes(n) && w.relation_options?.[n]?.available);
+    const presentBuffMods = new Set();
+    let hasZoneImprintRes = false;
+    for (const pn of presentNamesRes) {
+      for (const b of characterBuffList(w, pn)) {
+        if (b && !b.spent && Number(b.turns || 0) > 0 && b.modifier) presentBuffMods.add(String(b.modifier));
+      }
+      const ziP = w?.economy?.abyss_temper?.zone_imprint?.[pn];
+      if (ziP && Number(ziP.turns || 0) > 0) hasZoneImprintRes = true;
+    }
+    const hasSilenceOrClear = Boolean(
+      (Array.isArray(w?.zone_buffs) && w.zone_buffs.some(z => z && Number(z.turns || 0) > 0 && (z.effect_id === 'silence' || /静默|隔音/.test(String(z.name || '')))))
+      || (Number(w?.economy?.concierge_state?.active_clear_room?.turns || 0) > 0 && (!w?.economy?.concierge_state?.active_clear_room?.location || w.economy.concierge_state.active_clear_room.location === w?.location))
+    );
     if (optId === 'A') {
       if (present.some(s => s.stamina <= 15)) return { text: '断电照护 · 温和收束', tone: 'jade' };
       if (present.some(s => s.phys?.satiated)) return { text: '余温中 · 可安静休息或递毯子', tone: 'jade' };
@@ -21350,6 +21571,8 @@
     }
     if (optId === 'B') {
       if (intimateOn) return { text: '亲密加深 · 轻中度放行', tone: 'rose' };
+      if (presentBuffMods.has('remote_vibe') || presentBuffMods.has('micro_tease')) return { text: '暗震扰防 · 表层镇定难掩轻颤', tone: 'rose' };
+      if (hasSilenceOrClear && ['thin_wall', 'under_cover', 'semi_open', 'open_public'].includes(privNow)) return { text: '静默掩护 · 声息隔绝大胆试探', tone: 'jade' };
       if (hasHostSkill(w, 'stealth_cover') && ['thin_wall', 'under_cover', 'semi_open'].includes(privNow)) return { text: '风声掩护 · 隐匿动静与视线遮掩', tone: 'jade' };
       if (present.some(s => s.phys?.masturbation_trace > 0)) return { text: '自渎心虚 · 羞耻易溃', tone: 'rose' };
       if (present.some(s => s.phys?.pregnancy_stage === 'observed')) return { text: '尚未确认 · 可商量是否陪同', tone: 'rose' };
@@ -21364,6 +21587,11 @@
       if (present.some(s => s.stamina <= 15)) return { text: '体力透支 · 断电锁限制', tone: 'alert' };
       if (present.some(s => s.phys?.satiated)) return { text: '极敏连潮窗 · 追击易入二段绝顶', tone: 'climax' };
       if (present.some(s => s.orgasm >= 70 || s.desire >= 80)) return { text: '临近峰值 · 易触发绝顶', tone: 'climax' };
+      if (presentBuffMods.has('sensory_lock')) return { text: '感官锁温 · 持续沸腾易破峰', tone: 'climax' };
+      if (presentBuffMods.has('aphrodisiac_potent')) return { text: '身理背叛 · 嘴硬躯软反差', tone: 'climax' };
+      if (presentBuffMods.has('restraint') && privNow === 'locked_private') return { text: '轻缚受制 · 主导压制加重', tone: 'climax' };
+      if (presentBuffMods.has('remote_vibe')) return { text: '隔空暗震 · 羞潮湿润激增', tone: 'climax' };
+      if (hasZoneImprintRes) return { text: '敏区余颤 · 命中部位极敏爆发', tone: 'rose' };
       if (present.some(s => s.pregnant)) return { text: '已确认 · 可商量后续安排', tone: 'climax' };
       if (present.some(s => s.hasFluidLock && !s.phys?.fluid_lock_suspended)) return { text: '体液锁定 · 重启窗口', tone: 'climax' };
       if (present.some(s => s.phys?.unrelieved_streak >= 1 && !s.phys?.satiated)) return { text: '连续投入 · 可缓一缓或换个方式', tone: 'rose' };

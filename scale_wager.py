@@ -465,6 +465,62 @@ def build_wager_preview(
     if has_social_w and (len(present_actors_w) >= 2 or privacy_w in ('open_public', 'semi_open')):
         score += 6
 
+    # 主被动 Buff / 潜行清场 / 衣橱与淬炼烙印联动加权（与下方 auto_free 说明筹码严格分轨不重复叠加）
+    cur_loc_w = str(state.get('location') or (((state.get('presence') or {}).get('徐志北') or {}).get('location')) or '')
+    cur_sub_w = str(intl.get('sub_location') or '')
+    buffs_w = save_store.normalize_buffs_state(state.get('buffs'))
+    target_buffs_w = [
+        b for b in ((buffs_w.get('actors') or {}).get(target) or ())
+        if isinstance(b, dict) and int(b.get('turns') or 0) > 0 and not b.get('spent')
+    ] if target else []
+    target_mods_w = {str(b.get('modifier') or '') for b in target_buffs_w if b.get('modifier')}
+    target_wd_traits_w = set()
+    stealth_flags_w = {'zone_silence': False, 'host_blindspot': False, 'blindspot_levels': {}}
+    try:
+        import injection_core as _ic_bw
+        stealth_flags_w = _ic_bw.collect_stealth_buff_flags(
+            state, actor_buffs_map=buffs_w.get('actors'), active_cast=present_actors_w,
+            location=cur_loc_w, sub_location=cur_sub_w,
+        )
+        if target:
+            target_wd_traits_w = set(_ic_bw.collect_equipped_wardrobe_traits(state, target))
+    except Exception:
+        pass
+    cs_w = save_store.normalize_concierge_services(((state.get('shop') or {}).get('concierge_services')))
+    cr_w = cs_w.get('active_clear_room') or {}
+    clear_room_here_w = bool(int(cr_w.get('turns') or 0) > 0 and str(cr_w.get('location') or '') == cur_loc_w and cur_loc_w)
+    _rk_w = {
+        str(r.get('kind') or '')
+        for r in (trig.get('reasons') or ())
+        if isinstance(r, dict) and r.get('kind')
+    } | {str(trig.get('primary') or '')}
+    if 'vigilance_evade' in _rk_w:
+        bs_lv_w = max(
+            [int((stealth_flags_w.get('blindspot_levels') or {}).get(h, 0) or 0) for h in present_actors_w]
+            + [int(stealth_flags_w.get('host_blindspot') or 0)]
+        )
+        if bs_lv_w >= 2:
+            score += 8
+        elif bs_lv_w >= 1:
+            score += 5
+    if target and (_rk_w & {'bold_push', 'defense_breach'}):
+        if 'blindfold' in target_mods_w or bool({'blindfold', 'hood_muffle'} & target_wd_traits_w):
+            score += 5
+        if 'aphrodisiac_potent' in target_mods_w or 'sensory_lock' in target_mods_w:
+            score += 6
+        elif any(b.get('domain') == 'sensual' and str(b.get('tier') or '').upper() in ('L2', 'L3') for b in target_buffs_w):
+            score += 4
+        if 'micro_tease' in target_mods_w:
+            score += 3
+        _ag_grace_w = bool(((intl.get('afterglow_window') or {}).get(target) or {}).get('fluid_relief_grace'))
+        if (not _ag_grace_w) and any(save_store.is_fluid_lock(b) and int(b.get('turns') or 0) >= 17 for b in target_buffs_w):
+            score += 4
+        _zi_w = (temper_w.get('zone_imprint') or {}).get(target)
+        if isinstance(_zi_w, dict) and int(_zi_w.get('turns') or 0) > 0:
+            score += 4
+        if 'collar_leash' in target_wd_traits_w:
+            score += 3
+
     # Legal stakes strictly verified against real state minus provisional cluster exposure
     eff_leverage = max(0, _int_stat(intel, 'leverage_charges', 0) - prov_lev)
     available_stakes = []
@@ -547,6 +603,38 @@ def build_wager_preview(
             'label': '攻守易形 · 主客倒错',
             'bonus': 6,
             'cost_note': '本场横向专精加成',
+            'auto_free': True,
+        })
+    if 'vigilance_evade' in _rk_w and stealth_flags_w.get('zone_silence'):
+        available_stakes.append({
+            'id': 'buff_zone_silence',
+            'label': '静默帷幕 · 声响遮蔽',
+            'bonus': 8,
+            'cost_note': '当前房间隔音结界加成',
+            'auto_free': True,
+        })
+    if 'vigilance_evade' in _rk_w and clear_room_here_w:
+        available_stakes.append({
+            'id': 'buff_clear_room',
+            'label': '黑卡清场 · 外围掩护',
+            'bonus': 8,
+            'cost_note': '外围闲杂已清场加成',
+            'auto_free': True,
+        })
+    if target and (_rk_w & {'bold_push', 'defense_breach'}) and 'remote_vibe' in target_mods_w:
+        available_stakes.append({
+            'id': 'buff_remote_vibe',
+            'label': '共感秘戒 · 暗震牵制',
+            'bonus': 6,
+            'cost_note': '贴身暗震扰乱防线加成',
+            'auto_free': True,
+        })
+    if target and privacy_w == 'locked_private' and (_rk_w & {'bold_push', 'defense_breach'}) and 'restraint' in target_mods_w:
+        available_stakes.append({
+            'id': 'buff_restraint',
+            'label': '契约丝带 · 轻缚支配',
+            'bonus': 6,
+            'cost_note': '私密轻缚上位压制加成',
             'auto_free': True,
         })
 

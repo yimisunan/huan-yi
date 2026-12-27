@@ -2209,12 +2209,18 @@
     transition: border-color 0.16s ease, background 0.16s ease;
   }
   .ic-zone-btn.is-sig { border-color: color-mix(in srgb, var(--gold) 28%, var(--line)); }
+  .ic-zone-btn.is-imprinted { border-color: color-mix(in srgb, var(--rose) 54%, var(--line)); background: color-mix(in srgb, var(--rose) 8%, var(--surface)); }
+  .ic-zone-btn.is-linked:not(.is-imprinted) { border-color: color-mix(in srgb, var(--gold) 44%, var(--line)); }
   .ic-zone-btn.is-selected {
     border-color: color-mix(in srgb, var(--rose) 62%, var(--gold));
     background: color-mix(in srgb, var(--rose) 14%, var(--surface-2));
   }
   .ic-zone-name { font: 500 12.5px/1.25 var(--font-sans); color: var(--ink); }
   .ic-zone-dev { font: 400 11px/1.2 var(--font-sans); font-variant-numeric: tabular-nums; color: var(--muted); }
+  .ic-zone-badges { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
+  .ic-zone-badge { font: 500 10px/1.15 var(--font-sans); padding: 1px 5px; border-radius: var(--r-pill, 999px); border: 1px solid var(--line); color: var(--ink-soft); background: var(--surface-2); }
+  .ic-zone-badge.is-imprint { border-color: color-mix(in srgb, var(--rose) 48%, transparent); color: var(--rose); background: color-mix(in srgb, var(--rose) 12%, var(--surface-2)); }
+  .ic-zone-badge.is-fabric { border-color: color-mix(in srgb, var(--gold) 42%, transparent); color: var(--gold); background: color-mix(in srgb, var(--gold) 10%, var(--surface-2)); }
   .ic-hook-chip {
     border: 1px dashed var(--line-strong);
     background: var(--surface);

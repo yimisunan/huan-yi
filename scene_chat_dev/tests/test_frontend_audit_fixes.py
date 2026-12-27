@@ -361,7 +361,7 @@ console.log('OK');
             'wardrobePendingCtx', 'is-quota-warn',
         ):
             self.assertIn(required, js, f'Missing JS marker: {required}')
-        for forbidden in ('SHAME_15', 'SHAME_08', 'DEPRAVITY_02', 'linked_zone', 'AI 融合炼成', 'AI 融合炼制', '（落点 '):
+        for forbidden in ('SHAME_15', 'SHAME_08', 'DEPRAVITY_02', 'linked_zone 增敏', 'linked_zone:', 'AI 融合炼成', 'AI 融合炼制', '（落点 '):
             self.assertNotIn(forbidden, js, f'Leaked internal token still present in story_client.js: {forbidden}')
 
         vm_html = (ROOT / 'voice_manager.html').read_text(encoding='utf-8')

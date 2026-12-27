@@ -779,8 +779,11 @@ def build_heroine_item_voice_tiers(
     cast: list[str] | tuple[str, ...] | None = None,
     *,
     wardrobe_traits: dict[str, list[str] | tuple[str, ...] | set[str]] | None = None,
+    privacy: str = 'open_public',
+    just_expired_buffs: list[dict] | tuple[dict, ...] | None = None,
+    abyss_temper: dict | None = None,
 ) -> dict[str, dict]:
-    """Build 10th dynamic voice cue track for active items/wardrobe (stamina <= 35 strictly silent; zero digits)."""
+    """Build 10th dynamic voice cue track for active items/wardrobe/withdrawal/imprint (physical acoustics survive sta<=35 until blackout <=15; zero digits)."""
     panel_map = _parse_voice_panel_map(panels)
     if not panel_map:
         return {}
@@ -793,6 +796,31 @@ def build_heroine_item_voice_tiers(
     )
     tipsy_map = intl.get('tipsy_turns') if isinstance(intl.get('tipsy_turns'), dict) else {}
     traits_map = wardrobe_traits if isinstance(wardrobe_traits, dict) else {}
+    eff_priv = str(privacy or intl.get('privacy') or 'open_public').strip()
+    is_covert_priv = eff_priv in ('open_public', 'semi_open', 'thin_wall')
+    zi_map = (abyss_temper.get('zone_imprint') or {}) if isinstance(abyss_temper, dict) else {}
+    exp_list = list(just_expired_buffs or ()) if isinstance(just_expired_buffs, (list, tuple)) else []
+
+    _rv_cov_cues = {
+        '沈知韫': '半公开暗震强忍：极力维持冷艳威仪的沉稳语调，字尾却绷着一丝压不住的细颤与骤停换气（绝对忠于原词并尊重停手）',
+        '苏婉青': '半公开暗震强忍：柔声强端端庄体面，尾音却泛起极轻的湿软发抖与忍耐轻吸（绝对忠于原词并尊重停手）',
+        '徐念薇': '半公开暗震强忍：刻意冷清压平语速，字句间隙漏出一丝咬唇强忍的短促微颤（绝对忠于原词并尊重停手）',
+    }
+    _rv_prv_cues = {
+        '沈知韫': '私密暗震失声：平日冷硬声线被细密震颤搅得低哑碎乱，句尾带着克制不住的颤喘（绝对忠于原词并尊重停手）',
+        '苏婉青': '私密暗震失声：嗓音湿软甜糯得发抖，话音随暗震起落泛起绵软轻喘（绝对忠于原词并尊重停手）',
+        '徐念薇': '私密暗震失声：清冷咬字发紧打颤，句间藏不住骤促气音与轻颤低哼（绝对忠于原词并尊重停手）',
+    }
+    _restraint_cues = {
+        '沈知韫': '私密轻缚受制：高傲声线被束缚感压低发紧，隐忍喘息间透出不甘却无力挣脱的暗哑张力（绝对忠于原词并尊重停手）',
+        '苏婉青': '私密轻缚受制：声线柔弱发颤，带着半推半就的委屈软气与依顺微喘（绝对忠于原词并尊重停手）',
+        '徐念薇': '私密轻缚受制：尾音倔强紧绷却带着羞恼轻颤，气息偏急而克制（绝对忠于原词并尊重停手）',
+    }
+    _withdraw_cues = {
+        '沈知韫': '退潮骤冷回防：强效燥意或震颤刚散，声线骤然收冷发哑、带着压抑羞愤与强装镇定的微僵（绝对忠于原词并尊重停手）',
+        '苏婉青': '退潮羞窘哑声：余韵骤退后心虚涌上，语调偏轻发虚、尾音带一丝没来得及稳住的局促换气（绝对忠于原词并尊重停手）',
+        '徐念薇': '退潮冷涩逃避：清醒回笼后羞恼偏冷，咬字短促发紧、夹着一丝极轻的不自然微喘（绝对忠于原词并尊重停手）',
+    }
 
     out: dict[str, dict] = {}
     for h in cast_list:
@@ -803,7 +831,7 @@ def build_heroine_item_voice_tiers(
             sta = int(row.get('体力', 100) if row.get('体力') is not None else 100)
         except (TypeError, ValueError):
             sta = 100
-        if sta <= 35:
+        if sta <= 15:
             continue
         raw_tr = traits_map.get(h) or ()
         h_traits = {str(t).strip() for t in raw_tr if isinstance(t, str) and t.strip()}
@@ -811,34 +839,77 @@ def build_heroine_item_voice_tiers(
             b for b in (buffs_actors.get(h) if isinstance(buffs_actors.get(h), list) else ())
             if isinstance(b, dict) and int(b.get('turns') or 0) > 0
         ]
+        h_mods = {str(b.get('modifier') or '') for b in h_buffs if b.get('modifier')}
         try:
             tipsy_t = int(tipsy_map.get(h) or 0)
         except (TypeError, ValueError):
             tipsy_t = 0
 
+        # Physical acoustic cues survive sta<=35 down to blackout (>15)
         if 'hood_muffle' in h_traits:
             out[h] = {
                 'tier': 'muffled_hood',
                 'cue': '蒙头阻声发闷：气息与尾音被贴身布料略微闷住、呼吸近而微促，伴细碎闷哑气音与局促换气（绝对忠于原词并尊重停手）',
             }
-        elif (
-            'blindfold' in h_traits
-            or any(b.get('modifier') == 'blindfold' or b.get('source_item_id') == 'SHOP-013' for b in h_buffs)
-        ):
+            continue
+        if 'remote_vibe' in h_mods:
+            if is_covert_priv:
+                out[h] = {
+                    'tier': 'remote_vibe_covert',
+                    'cue': _rv_cov_cues.get(h, '半公开暗震强忍：表层极力保持平静语调，句尾漏出一丝压不住的细微发抖与轻吸（绝对忠于原词并尊重停手）'),
+                }
+            else:
+                out[h] = {
+                    'tier': 'remote_vibe_private',
+                    'cue': _rv_prv_cues.get(h, '私密暗震失声：语调被贴身震颤牵动得湿软发哑、句间克制不住颤喘停顿（绝对忠于原词并尊重停手）'),
+                }
+            continue
+        if 'blindfold' in h_traits or 'blindfold' in h_mods or any(b.get('source_item_id') == 'SHOP-013' for b in h_buffs):
             out[h] = {
                 'tier': 'blindfold_tremble',
                 'cue': '盲视惊颤骤吸：因失去视线格外敏锐，声线易现半拍惊惶骤吸气与紧绷轻颤（绝对忠于原词并尊重停手）',
             }
-        elif any(
-            (b.get('domain') == 'sensual' and str(b.get('tier') or '') == 'L3')
-            or b.get('modifier') == 'remote_vibe'
-            for b in h_buffs
+            continue
+
+        # Non-physical psychological/catalytic cues remain silent at sta <= 35
+        if sta <= 35:
+            continue
+        if 'restraint' in h_mods and eff_priv == 'locked_private':
+            out[h] = {
+                'tier': 'restraint_yield',
+                'cue': _restraint_cues.get(h, '私密轻缚受制：声线因受制而微紧轻颤、呼吸低促带着羞耻张力（绝对忠于原词并尊重停手）'),
+            }
+        elif (
+            'aphrodisiac_potent' in h_mods
+            or 'sensory_lock' in h_mods
+            or any(b.get('domain') == 'sensual' and str(b.get('tier') or '').upper() == 'L3' for b in h_buffs)
         ):
             out[h] = {
                 'tier': 'aphrodisiac_l3',
                 'cue': '强催化湿软灼喘：语调被滚烫感官牵动得湿软发哑、句间克制不住轻促喘息与微颤停顿（绝对忠于原词并尊重停手）',
             }
-        elif tipsy_t >= 1 or any(b.get('modifier') == 'wine' for b in h_buffs):
+        elif any(b.get('domain') == 'sensual' and str(b.get('tier') or '').upper() == 'L2' for b in h_buffs):
+            out[h] = {
+                'tier': 'aphrodisiac_l2',
+                'cue': '中阶催化微颤：声线比平日柔热半度、尾音略软发虚，换气间藏着一丝克制的燥热轻颤（绝对忠于原词并尊重停手）',
+            }
+        elif isinstance(zi_map.get(h), dict) and int((zi_map.get(h) or {}).get('turns') or 0) > 0:
+            out[h] = {
+                'tier': 'zone_imprint_tremble',
+                'cue': '敏区余颤气音：身躯尚留易感热麻，声线比平日敏锐轻软、句尾易现极轻的一丝颤意（绝对忠于原词并尊重停手）',
+            }
+        elif any(
+            isinstance(eb, dict) and eb.get('target') == h and eb.get('reason') != 'overnight' and (
+                eb.get('modifier') in ('remote_vibe', 'restraint', 'aphrodisiac_potent', 'sensory_lock')
+                or (eb.get('domain') == 'sensual' and str(eb.get('tier') or '').upper() in ('L2', 'L3'))
+            )
+            for eb in exp_list
+        ):
+            out[h] = {
+                'tier': 'withdrawal_crash',
+                'cue': _withdraw_cues.get(h, '退潮冷涩微僵：强效燥意刚退，声线略显发哑局促并带着回过神后的羞窘克制（绝对忠于原词并尊重停手）'),
+            }
+        elif tipsy_t >= 1 or 'wine' in h_mods:
             out[h] = {
                 'tier': 'tipsy_soft',
                 'cue': '微醺软糯拖腔：酒意熏得语速微缓、尾音绵软带一丝迷离轻叹与半推半就的温热气音（绝对忠于原词并尊重停手）',
@@ -1142,7 +1213,14 @@ def should_run_voice_director(
     item_speaker = bool(
         isinstance(item_tiers, dict)
         and item_tiers
-        and any((item_tiers.get(sp) or {}).get('tier') in ('muffled_hood', 'blindfold_tremble', 'aphrodisiac_l3', 'tipsy_soft') for sp in speakers)
+        and any(
+            (item_tiers.get(sp) or {}).get('tier') in (
+                'muffled_hood', 'remote_vibe_covert', 'remote_vibe_private',
+                'blindfold_tremble', 'restraint_yield', 'aphrodisiac_l3',
+                'aphrodisiac_l2', 'zone_imprint_tremble', 'withdrawal_crash', 'tipsy_soft',
+            )
+            for sp in speakers
+        )
     )
     cycle_speaker = bool(
         isinstance(cycle_tiers, dict)
@@ -1391,6 +1469,9 @@ def build_voice_director_prompt(
             _vig_t = str(((vigilance_tiers or {}).get(h) or {}).get('tier') or '') if isinstance(vigilance_tiers, dict) else ''
             _cp_t = str(((creampie_tiers or {}).get(h) or {}).get('tier') or '') if isinstance(creampie_tiers, dict) else ''
             _hid_t = str(((hidden_tiers or {}).get(h) or {}).get('tier') or '') if isinstance(hidden_tiers, dict) else ''
+            _item_t = str(((item_tiers or {}).get(h) or {}).get('tier') or '') if isinstance(item_tiers, dict) else ''
+            if _key == 'stamina_cues' and _t_name == 'languor_breath' and _item_t == 'remote_vibe_covert':
+                continue
             if _key == 'cycle_cues' and _t_name == 'warm_rest_soft' and _vig_t in ('exposed_cornered', 'covert_hush'):
                 continue
             if _key == 'depravity_cues' and _cp_t == 'fluid_public':

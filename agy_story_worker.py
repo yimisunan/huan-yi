@@ -3002,11 +3002,96 @@ class AgyStoryWorker:
                     allow_player_dialogue=allow_player_dlg,
                     max_player_dialogue=max_player_dlg,
                 )
+                # Stage 1.5 Voice Director on fast cluster beat (bounded timeout so fast pace stays snappy)
+                cl_voice_bundle = None
+                if not interrupt_state.get('requested'):
+                    v_ctx_cl = material.get('voice_context') if isinstance(material.get('voice_context'), dict) else {}
+                    vd_tier_cl = vd.normalize_tier(v_ctx_cl.get('tier'), default='free')
+                    vd_tts_model_cl = str(v_ctx_cl.get('heroine_model') or 's3-pro-free').strip()
+                    vd_channel_cl = resolve_voice_director_channel(self.cfg)
+                    vd_should_cl = bool(
+                        vd_channel_cl.get('ready')
+                        and vd.should_run_voice_director(
+                            vd_channel_cl.get('mode'),
+                            tier=vd_tier_cl,
+                            messages=final_msgs,
+                            intimate_active=bool(v_ctx_cl.get('intimate_active')),
+                            desire_tiers=v_ctx_cl.get('desire_tiers') if isinstance(v_ctx_cl.get('desire_tiers'), dict) else None,
+                            depravity_tiers=v_ctx_cl.get('depravity_tiers') if isinstance(v_ctx_cl.get('depravity_tiers'), dict) else None,
+                            shame_tiers=v_ctx_cl.get('shame_tiers') if isinstance(v_ctx_cl.get('shame_tiers'), dict) else None,
+                            orgasm_tiers=v_ctx_cl.get('orgasm_tiers') if isinstance(v_ctx_cl.get('orgasm_tiers'), dict) else None,
+                            creampie_tiers=v_ctx_cl.get('creampie_tiers') if isinstance(v_ctx_cl.get('creampie_tiers'), dict) else None,
+                            body_dev_tiers=v_ctx_cl.get('body_dev_tiers') if isinstance(v_ctx_cl.get('body_dev_tiers'), dict) else None,
+                            stamina_tiers=v_ctx_cl.get('stamina_tiers') if isinstance(v_ctx_cl.get('stamina_tiers'), dict) else None,
+                            control_tiers=v_ctx_cl.get('control_tiers') if isinstance(v_ctx_cl.get('control_tiers'), dict) else None,
+                            vigilance_tiers=v_ctx_cl.get('vigilance_tiers') if isinstance(v_ctx_cl.get('vigilance_tiers'), dict) else None,
+                            item_tiers=v_ctx_cl.get('item_tiers') if isinstance(v_ctx_cl.get('item_tiers'), dict) else None,
+                            cycle_tiers=v_ctx_cl.get('cycle_tiers') if isinstance(v_ctx_cl.get('cycle_tiers'), dict) else None,
+                            hidden_tiers=v_ctx_cl.get('hidden_tiers') if isinstance(v_ctx_cl.get('hidden_tiers'), dict) else None,
+                        )
+                    )
+                    if vd_should_cl:
+                        vd_cl_box: dict = {}
+                        vd_cfg_cl = copy.deepcopy(self.cfg)
+
+                        def _run_cl_vd():
+                            try:
+                                vd_cl_box['res'] = run_voice_director_pass(
+                                    vd_cfg_cl,
+                                    final_msgs,
+                                    tier=vd_tier_cl,
+                                    tts_model=vd_tts_model_cl,
+                                    intimate_level=int(v_ctx_cl.get('intimate_level') or 0),
+                                    recent_tags=list(v_ctx_cl.get('recent_repeated_tags') or ()),
+                                    agy_bin=self.agy_bin,
+                                    custom_rules=v_ctx_cl.get('aux_custom_rules') if isinstance(v_ctx_cl.get('aux_custom_rules'), dict) else None,
+                                    desire_tiers=v_ctx_cl.get('desire_tiers') if isinstance(v_ctx_cl.get('desire_tiers'), dict) else None,
+                                    depravity_tiers=v_ctx_cl.get('depravity_tiers') if isinstance(v_ctx_cl.get('depravity_tiers'), dict) else None,
+                                    shame_tiers=v_ctx_cl.get('shame_tiers') if isinstance(v_ctx_cl.get('shame_tiers'), dict) else None,
+                                    orgasm_tiers=v_ctx_cl.get('orgasm_tiers') if isinstance(v_ctx_cl.get('orgasm_tiers'), dict) else None,
+                                    creampie_tiers=v_ctx_cl.get('creampie_tiers') if isinstance(v_ctx_cl.get('creampie_tiers'), dict) else None,
+                                    body_dev_tiers=v_ctx_cl.get('body_dev_tiers') if isinstance(v_ctx_cl.get('body_dev_tiers'), dict) else None,
+                                    stamina_tiers=v_ctx_cl.get('stamina_tiers') if isinstance(v_ctx_cl.get('stamina_tiers'), dict) else None,
+                                    control_tiers=v_ctx_cl.get('control_tiers') if isinstance(v_ctx_cl.get('control_tiers'), dict) else None,
+                                    vigilance_tiers=v_ctx_cl.get('vigilance_tiers') if isinstance(v_ctx_cl.get('vigilance_tiers'), dict) else None,
+                                    item_tiers=v_ctx_cl.get('item_tiers') if isinstance(v_ctx_cl.get('item_tiers'), dict) else None,
+                                    cycle_tiers=v_ctx_cl.get('cycle_tiers') if isinstance(v_ctx_cl.get('cycle_tiers'), dict) else None,
+                                    hidden_tiers=v_ctx_cl.get('hidden_tiers') if isinstance(v_ctx_cl.get('hidden_tiers'), dict) else None,
+                                )
+                            except Exception:
+                                vd_cl_box['res'] = None
+
+                        t_cl_vd = threading.Thread(target=_run_cl_vd, daemon=True)
+                        t_cl_vd.start()
+                        _vd_deadline = time.monotonic() + 4.5
+                        while t_cl_vd.is_alive() and time.monotonic() < _vd_deadline:
+                            if cancel_event.is_set() or interrupt_state.get('requested'):
+                                break
+                            t_cl_vd.join(timeout=min(0.2, max(0.01, _vd_deadline - time.monotonic())))
+                        if interrupt_state.get('requested'):
+                            cut_n_vd = interrupt_state.get('cut_after')
+                            if isinstance(cut_n_vd, int) and 0 <= cut_n_vd < len(final_msgs):
+                                final_msgs = list(final_msgs[:cut_n_vd + 1])
+                                fg_text = scluster.rebuild_foreground_script(final_msgs, None)
+                        else:
+                            res_cl_vd = vd_cl_box.get('res')
+                            if isinstance(res_cl_vd, dict) and res_cl_vd.get('ok') and res_cl_vd.get('accepted'):
+                                final_msgs = res_cl_vd['patched_messages']
+                                cl_voice_bundle = {
+                                    'tier': vd_tier_cl,
+                                    'tts_model': vd_tts_model_cl,
+                                    'scripts': [
+                                        {'idx': idx, 'voice_script': script}
+                                        for idx, script in sorted(res_cl_vd['accepted'].items())
+                                        if isinstance(idx, int) and 0 <= idx < len(final_msgs)
+                                    ],
+                                }
                 cl_body: dict = {
                     'lease': lease,
                     'cluster_stage1_only': True,
                     'foreground_text': fg_text,
                     'foreground_messages': final_msgs,
+                    **({'voice_scripts': cl_voice_bundle} if cl_voice_bundle else {}),
                     'decision': parsed_full.get('decision'),
                     'interrupted': bool(interrupt_state.get('requested')),
                     'conversation_audit': {
