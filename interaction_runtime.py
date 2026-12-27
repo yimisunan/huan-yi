@@ -4521,6 +4521,9 @@ def save_stage1_checkpoint(story, key, job, context, checkpoint):
         'base_audit': sanitized_audit,
         'saved_at': time.time(),
     }
+    raw_vs = checkpoint.get('voice_scripts')
+    if isinstance(raw_vs, dict) and isinstance(raw_vs.get('scripts'), list) and raw_vs['scripts']:
+        record['voice_scripts'] = copy.deepcopy(raw_vs)
     rr._atomic(stage1_checkpoint_path(story, key), rr._json(record))
     return True
 

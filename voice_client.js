@@ -772,6 +772,17 @@
         }
         pin(url) { this.pinned = url; this.touch(url); this.trim(url); }
         has(url) { return this.entries.has(url); }
+        remove(url, { force = false } = {}) {
+            if (!url || !this.entries.has(url)) return false;
+            if (!force && this.pinned === url) return false;
+            const size = this.entries.get(url) || 0;
+            URL.revokeObjectURL(url);
+            this.entries.delete(url);
+            this.tags.delete(url);
+            this.bytes = Math.max(0, this.bytes - size);
+            if (this.pinned === url) this.pinned = null;
+            return true;
+        }
         pruneOlderTurns(keepTags) {
             const keep = new Set(Array.isArray(keepTags) ? keepTags.filter(Boolean).map(String) : []);
             if (!keep.size) return 0;

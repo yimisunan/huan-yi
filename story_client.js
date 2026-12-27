@@ -322,7 +322,7 @@
           signature = '';
           render();
         }
-        if ($('worldDialog')?.open && activeHubTab === 'system') renderWorld();
+        if ($('worldDialog')?.open && activeHubTab === 'system') renderWorld(true);
       }
       return agyConfigCache;
     } catch (_) {
@@ -483,6 +483,8 @@
     }, 1000);
   }
 
+  let agyQuotaLowWarn = false;
+
   function renderAgyQuotaUi(isAgy) {
     const bridge = snapshot?.bridge;
     const quota = bridge?.quota;
@@ -496,25 +498,29 @@
     const activeGroup = groups.length ? resolveQuotaModelGroup(curPrimaryMid, groups) : null;
     const settleGroup = (groups.length && curSettleMid) ? resolveQuotaModelGroup(curSettleMid, groups) : null;
 
-    // 1. Ultra-compact Top HUD Quota Pill (Quiet when healthy; surfaces automatically on <=20% warn/critical)
+    // 1. Keep main topbar free of engineering quota badges; surface <=20% alert via settings dot & Connection Center
     const hudBtn = $('hudQuotaBtn');
     const hudVal = $('hudQuotaVal');
+    const low = activeGroup ? pickQuotaLowestBucket(activeGroup) : null;
+    const frac = low ? low.fraction : 1;
+    const isWarn = frac <= 0.20 && frac > 0.05;
+    const isCrit = frac <= 0.05;
+    agyQuotaLowWarn = Boolean(isAgy && quota?.available && activeGroup && (isWarn || isCrit));
     if (hudBtn && hudVal) {
-      const low = activeGroup ? pickQuotaLowestBucket(activeGroup) : null;
-      const frac = low ? low.fraction : 1;
-      const isWarn = frac <= 0.20 && frac > 0.05;
-      const isCrit = frac <= 0.05;
-      const showPill = Boolean(isAgy && quota?.available && activeGroup && (isWarn || isCrit));
-      hudBtn.hidden = !showPill;
-      if (showPill) {
+      hudBtn.hidden = true;
+      if (agyQuotaLowWarn) {
         hudVal.textContent = formatQuotaPct(frac, true);
         hudBtn.classList.toggle('is-warn', isWarn);
         hudBtn.classList.toggle('is-critical', isCrit);
         const summary = buildQuotaSummaryLine(snapshot).text;
-        const tip = 'Antigravity 官方额度预警（' + summary + '）· 点击查看详情';
+        const tip = '模型额度偏低（' + summary + '）· 可在系统设定查看';
         hudBtn.title = tip;
         hudBtn.setAttribute('aria-label', tip);
       }
+    }
+    if ($('hudMenuDot')) {
+      $('hudMenuDot').classList.toggle('is-quota-warn', agyQuotaLowWarn);
+      if (agyQuotaLowWarn) $('hudMenuDot').hidden = false;
     }
 
     // 2. Connection Dialog Quota Card (Agy mode only)
@@ -729,19 +735,26 @@
     reviseQuery: ''
   });
   let shopForgeState = freshForge();
-  let shopConciergeFold = { open: false, traceTarget: '', parcelTarget: '', parcelItemId: '' };
-  let shopTemperFold = { open: false, zoneTarget: '', zoneKey: '' };
+  let activeShopSection = 'shelf';
+  let shopConciergeFold = { open: true, traceTarget: '', parcelTarget: '', parcelItemId: '' };
+  let shopTemperFold = { open: true, zoneTarget: '', zoneKey: '' };
   let forgeSequence = 0, shopSequence = 0;
   function leaveWardrobeShop() {
     if (!shopEntryContext) return;
     const prior = shopEntryContext.filters;
-    if (prior) [activeShopShelf, activeShopCat, activeShopFilter] = prior;
+    if (prior) {
+      [activeShopShelf, activeShopCat, activeShopFilter] = prior;
+      activeShopSection = prior[3] || 'shelf';
+    } else {
+      activeShopSection = 'shelf';
+    }
     ++forgeSequence;
     shopEntryContext = null;
     shopForgeState = freshForge();
   }
   let wardrobeBusy = false;
   const wardrobeSelectedSlot = {};
+  const wardrobePendingCtx = {};
   const rosterFoldOpenState = {};
   const WARDROBE_SLOT_ORDER = ['head_face', 'neck', 'outer', 'bra', 'panties', 'waist_hand', 'legs', 'feet'];
   const WARDROBE_SLOT_LABELS = {
@@ -841,7 +854,9 @@
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       const rcpt = res?.receipt || {};
-      toast(rcpt.cleared ? `已取消${heroine}的下次更衣候选` : `已将「${rcpt.item_name || '衣饰'}」留作${heroine}下次更衣候选`);
+      const pwCtxNames = { next_change: '下次更衣', home: '居家更衣', private: '私密独处', studio: '画室更衣', outing: '外出换装' };
+      const pwCtxLbl = pwCtxNames[rcpt.context || context] || '下次更衣';
+      toast(rcpt.cleared ? `已取消${heroine}的更衣预约` : `已将「${rcpt.item_name || '衣饰'}」留作${heroine}的${pwCtxLbl}候选`);
     } catch (e) {
       uiCue('warn', { force: true });
       if (!e?.__sealHandled) toast(e?.message || '未能更新更衣候选');
@@ -860,7 +875,7 @@
     const preference = sourceItem?.followup?.preference;
     if (!preference?.known_by?.includes('徐志北') || !preference.known_by.includes(heroine) || preference.resolved) reasonQuote = '';
     shopEntryContext = {
-      filters: [activeShopShelf, activeShopCat, activeShopFilter],
+      filters: [activeShopShelf, activeShopCat, activeShopFilter, activeShopSection],
       heroine: heroine || '',
       slot: slot || '',
       sourceItemId: sourceItem?.id || '',
@@ -894,6 +909,7 @@
       reviseIdx: -1,
       reviseQuery: ''
     };
+    activeShopSection = (openForge || sourceItem) ? 'forge' : 'shelf';
     openHub('shop', '', { preserveShopContext: true });
   }
 
@@ -1187,8 +1203,15 @@
     applyPrefs();
   }
 
+  function canTriggerUserGestureMedia() {
+    if (typeof navigator !== 'undefined' && navigator.userActivation && !navigator.userActivation.hasBeenActive) {
+      return false;
+    }
+    return true;
+  }
+
   function haptic(ms = 10) {
-    if (!prefs.haptics || reducedMotion()) return;
+    if (!prefs.haptics || reducedMotion() || !canTriggerUserGestureMedia()) return;
     try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {}
   }
 
@@ -1203,7 +1226,7 @@
   let lastHapticCueAt = 0;
   let lastHapticCueKind = '';
   function hapticCue(kind = 'heartbeat') {
-    if (!prefs.haptics || reducedMotion()) return;
+    if (!prefs.haptics || reducedMotion() || !canTriggerUserGestureMedia()) return;
     const pat = HAPTIC_PATTERNS[kind];
     if (!pat) return;
     const nowMs = Date.now();
@@ -1250,6 +1273,7 @@
 
     function ensureContext() {
       clearIdleSuspend();
+      if (typeof navigator !== 'undefined' && navigator.userActivation && !navigator.userActivation.hasBeenActive) return null;
       if (ctx) {
         if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
           try { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
@@ -1859,33 +1883,39 @@
   function physiologyDetails(name) {
     const box = node('details', 'stat-guide-panel');
     const rows = node('div', '');
-    box.append(node('summary', '', '玩家机制页 · 生理与知情时间轴'), rows);
+    let physReqSeq = 0;
+    box.append(node('summary', '', '私密生理手记（仅你可见）'), rows);
     box.ontoggle = async () => {
+      const seq = ++physReqSeq;
       rows.replaceChildren();
       if (!box.open) return;
       try {
         const data = await api('physiology');
-        if (!box.isConnected || !box.open) return;
+        if (seq !== physReqSeq || !box.isConnected || !box.open) return;
+        rows.replaceChildren();
         const add = text => rows.append(node('p', '', text));
         const stamp = r => `第 ${r.day} 天 · 行动 ${r.round}`;
-        const labels = {ready: '已到最早可检测日', early: '检测未确认', test: '检测已确认，知情另记',
-          observe: '观察到变化', learn: '本人读到结果', tell: '收到本人告知', resolve: '已完成私密善后 · 险孕危象解除'};
-        rows.append(node('b', '', `${name} · 仅玩家可见`));
-        add('游戏机会为低 3%、常规 10%、高 20%。命中后最早两天可检测。');
-        const events = data.mechanics.filter(r => r.who === name);
-        if (!events.length) add('暂无记录');
+        const labels = {ready: '已到可觉察阶段', early: '尚无确切征兆', test: '检测已确认（知情另记）',
+          observe: '察觉到身体变化', learn: '本人读到结果', tell: '收到本人告知', resolve: '已完成私密善后 · 危象解除'};
+        const labelFor = kind => labels[kind] || String(kind || '状态变动');
+        rows.append(node('b', '', `${name} · 私密纪要`));
+        const events = (data.mechanics || []).filter(r => r.who === name);
+        if (!events.length) add('暂无相关记录');
         for (const r of events) {
-          if (r.kind !== 'event') { add(`${stamp(r)} · ${labels[r.kind]}`); continue; }
-          const detail = r.protected ? '措施生效，跳过判定' : !r.roll ? '已有结果，不再判定' :
-            `无已确认措施 · ${r.chance}% · 骰值 ${r.roll} · ` + (r.roll <= r.chance ? `命中，最早第 ${r.day + 2} 天可检测` : '未命中');
+          if (r.kind !== 'event') { add(`${stamp(r)} · ${labelFor(r.kind)}`); continue; }
+          const detail = r.protected
+            ? '措施妥当，无后顾之忧'
+            : (!r.roll ? '已有既定结果' : (r.roll <= r.chance ? '埋下隐患，数日后可觉察' : '未留隐患'));
           add(`${stamp(r)} · 第 ${r.count} 次 · ${detail}`);
         }
-        rows.append(node('b', '', '各角色实际知情时间轴'));
-        for (const [viewer, history] of Object.entries(data.knowledge)) {
-          const facts = history.filter(r => r.who === name).map(r => `${stamp(r)} ${labels[r.kind]}`);
-          add(viewer + ' · ' + (facts.join(' / ') || '无已知迹象'));
+        rows.append(node('b', '', '各方知情脉络'));
+        for (const [viewer, history] of Object.entries(data.knowledge || {})) {
+          const facts = history.filter(r => r.who === name).map(r => `${stamp(r)} ${labelFor(r.kind)}`);
+          add(viewer + ' · ' + (facts.join(' / ') || '暂不知情'));
         }
-      } catch (error) { rows.textContent = error.message || '暂时无法读取时间轴'; }
+      } catch (error) {
+        if (seq === physReqSeq) rows.textContent = error.message || '暂时无法读取记录';
+      }
     };
     return box;
   }
@@ -2371,8 +2401,7 @@
     pre.textContent = '正在读取失败诊断日志…';
     try {
       const qs = key ? ('?request_id=' + encodeURIComponent(key)) : '';
-      const res = await fetch('/api/story/diagnostics' + qs, { cache: 'no-store' });
-      const data = await res.json();
+      const data = await VoiceClient.requestJson('/api/story/diagnostics' + qs, { cache: 'no-store' }, 8000);
       const text = (data && typeof data.copy_text === 'string' && data.copy_text.trim())
         ? data.copy_text
         : ('【异常摘要】\n错误：' + (retainedPreview?.error || snapshot?.task?.error || '未知异常') + '\n请求：' + (key || '无'));
@@ -2571,7 +2600,7 @@
   const afford = n => !progression() || effectiveStamina() >= n;
   const ordinaryBlocked = () => blocked() || resting();
   const canTransactDeterministic = () => online && !posting && !progressing && !catchingUp
-    && !(active() && !isSilentBgSealActive()) && !shopBusy && !enqueueBusy && !cache.pending && !inkCommit && !!snapshot?.revision
+    && !(active() && !isSilentBgSealActive()) && !shopBusy && !wardrobeBusy && !enqueueBusy && !cache.pending && !inkCommit && !!snapshot?.revision
     && (!snapshot?.playback?.segment_id || snapshot.playback.completed);
 
   function isClusterSealRequiredError(err) {
@@ -2805,11 +2834,19 @@
     shopBusy = true;
     renderWorld(true);
     try {
-      const res = await runWithClusterSealRetry(() => api('shop/dynamic/' + encodeURIComponent(item.id), {
-        save_epoch: cache.epoch,
-        base_revision: snapshot?.revision || '',
-        request_id: makeReqId('shopdel')
-      }, 'DELETE'));
+      const res = await runWithClusterSealRetry(() => {
+        const delReqId = makeReqId('shopdel');
+        const qs = new URLSearchParams({
+          save_epoch: cache.epoch || '',
+          base_revision: snapshot?.revision || '',
+          request_id: delReqId,
+        }).toString();
+        return api('shop/dynamic/' + encodeURIComponent(item.id) + '?' + qs, {
+          save_epoch: cache.epoch,
+          base_revision: snapshot?.revision || '',
+          request_id: delReqId
+        }, 'DELETE');
+      });
       if (res?.snapshot) absorb(res.snapshot);
       else await restore();
       toast('已下架动态商品「' + item.name + '」');
@@ -2911,7 +2948,7 @@
     if (!dlg || !body) return;
     const kind = meta.kind || receipt.kind || 'shop_redeem';
     const eyebrowMap = {
-      item_combine: '炼制工坊 · AI 融合炼成',
+      item_combine: '炼制工坊 · 融合炼成',
       shop_custom_buy: '深渊定制工坊 · 炼成并入囊',
       shop_custom_list: '深渊定制工坊 · 已上架货架',
       shop_redeem: '系统商城 · 购入回执'
@@ -2954,7 +2991,7 @@
     if (USAGE_MODE_LABELS[usageMode]) {
       tags.append(node('span', 'item-tag' + (usageMode === 'deployable_device' ? ' is-device' : ''), USAGE_MODE_LABELS[usageMode]));
     }
-    if (kind === 'item_combine') tags.append(node('span', 'item-tag is-fused', '✦ AI 融合炼制'));
+    if (kind === 'item_combine') tags.append(node('span', 'item-tag is-fused', '✦ 深渊融合炼制'));
     if (prefs.length) tags.append(node('span', 'item-tag is-effect', '💝 偏好：' + prefs.join(' / ')));
     const wdMeta = receipt.wardrobe || meta.wardrobe || null;
     if (wdMeta && wdMeta.slot) {
@@ -3268,7 +3305,8 @@
         grade: item.grade,
         usage_mode: item.usage_mode,
         system_effect: item.system_effect,
-        preferred_by: item.preferred_by
+        preferred_by: item.preferred_by,
+        wardrobe: item.wardrobe || null
       });
     } catch (e) {
       uiCue('warn', { force: true });
@@ -4867,19 +4905,20 @@
     const popW = Math.min(324, vw - 24);
     pop.style.width = popW + 'px';
     const realH = pop.getBoundingClientRect().height || 156;
+    const minTop = Math.max(54, Math.round(($('topbar')?.getBoundingClientRect?.().bottom || 46) + 8));
     if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
       const r = anchorEl.getBoundingClientRect();
       let left = r.left + r.width / 2 - popW / 2;
       left = Math.max(12, Math.min(vw - popW - 12, left));
       let top = r.top - realH - 10;
-      if (top < 54) {
+      if (top < minTop) {
         top = Math.min(vh - realH - 86, r.bottom + 8);
       }
       pop.style.left = Math.round(left) + 'px';
-      pop.style.top = Math.round(Math.max(54, top)) + 'px';
+      pop.style.top = Math.round(Math.max(minTop, top)) + 'px';
     } else {
       pop.style.left = Math.round((vw - popW) / 2) + 'px';
-      pop.style.top = Math.round(Math.max(68, vh * 0.24)) + 'px';
+      pop.style.top = Math.round(Math.max(minTop + 12, vh * 0.24)) + 'px';
     }
 
     if (anyVoiced && cache.voice) {
@@ -5782,9 +5821,10 @@
     const rect = anchorBtn?.getBoundingClientRect ? anchorBtn.getBoundingClientRect() : { left: 12, bottom: 112, top: 84 };
     const popW = Math.min(312, Math.max(240, vvw - 24));
     const estH = Math.min(pop.offsetHeight || 290, Math.round(vvh * 0.56));
+    const minTop = Math.max(54, Math.round(($('topbar')?.getBoundingClientRect?.().bottom || 46) + 8));
     let topPx = Math.round((rect.bottom || 112) + 8);
     if (topPx + estH > vvh - 18) {
-      topPx = Math.max(54, vvh - estH - 18);
+      topPx = Math.max(minTop, vvh - estH - 18);
     }
     let leftPx = Math.round(rect.left || 12);
     if (leftPx + popW > vvw - 12) {
@@ -6340,7 +6380,7 @@
       if (hStats && hStats.passiveLv >= 4) {
         const lv4Ready = hStats.mindCues.ready;
         push(`♛ ${pfx}深渊支配 Lv.4`, lv4Ready
-          ? '已开放主导与来电接回提案；私密自然应允同步即降同频门槛至65，SHAME_15优待×0.8，押注免高羞压制且预判+15。'
+          ? '已开放主导与来电接回提案；私密自然应允同步即降同频门槛至65，越界抗拒大减，押注免高羞压制且预判+15。'
           : '私密自然应允同步即降同频门槛至65、押注预判+15；锁门且天平≥+16或堕落≥30时开放深层主导提案。', 'is-peak', {
           id: `passive:${who}:lv4`,
           shortTitle: `${pfx}深渊支配`,
@@ -7082,7 +7122,7 @@
       deck.append(tRow);
     }
 
-    // Live Physiological Telemetry Strip (Her + Host complete tactical telemetry)
+    // Live Physiological Telemetry Strip (Top 4 pinned + collapsible extras to avoid multi-row clutter)
     const vitals = node('div', 'ic-vitals-bar');
     const desLabel = st.desire >= 100 ? `${who} · 欲 100 破堤` : (st.desire >= 80 ? `${who} · 欲 ${st.desire} 临界` : `${who} · 欲 ${st.desire}`);
     const hDesLabel = hostDesire >= 85 ? `我欲 ${hostDesire} 控欲` : `我欲 ${hostDesire}`;
@@ -7093,64 +7133,73 @@
       node('span', 'ic-vital-pill ' + (st.desire >= 80 ? 'is-edge' : 'is-desire'), desLabel),
       node('span', 'ic-vital-pill ' + (heroineWet >= 75 ? 'is-desire' : 'is-wet'), `湿润 ${heroineWet}%`),
       node('span', 'ic-vital-pill ' + (isEdged ? 'is-edge' : 'is-orgasm'), isEdged ? '99% · 临界悬停' : `高潮 ${st.orgasm}%`),
-      node('span', 'ic-vital-pill' + (st.stamina <= 15 ? ' is-warn' : ''), st.stamina <= 15 ? '她已断电' : `她体 ${st.stamina}`)
+      node('span', 'ic-vital-pill' + (hostVigor < 15 ? ' is-warn' : ''), `耐力 ${hostVigor}`)
     );
+    const extraVitals = [];
+    extraVitals.push(node('span', 'ic-vital-pill' + (st.stamina <= 15 ? ' is-warn' : ''), st.stamina <= 15 ? '她已断电' : `她体 ${st.stamina}`));
     if (['thin_wall', 'under_cover', 'semi_open'].includes(icPrivacy) && icNoiseRisk > 0) {
-      vitals.append(node(
+      extraVitals.push(node(
         'span',
         'ic-vital-pill ' + (icNoiseRisk >= 60 ? 'is-warn' : 'is-noise'),
         `声息 ${icNoiseRisk}%` + (icNoiseRisk >= 80 ? ' · 险露' : (icNoiseRisk >= 60 ? ' · 偏高' : ''))
       ));
     }
     if (sessOrgs >= 2) {
-      vitals.append(node('span', 'ic-vital-pill is-chain', `连潮 ×${sessOrgs}`));
+      extraVitals.push(node('span', 'ic-vital-pill is-chain', `连潮 ×${sessOrgs}`));
     }
     if (isSyncWindow) {
-      vitals.append(node('span', 'ic-vital-pill is-sync', '✦ 同频窗口'));
+      extraVitals.push(node('span', 'ic-vital-pill is-sync', '✦ 同频窗口'));
     }
     if (isFertilePhase) {
-      vitals.append(node('span', 'ic-vital-pill is-fertile', '排卵期·高危'));
+      extraVitals.push(node('span', 'ic-vital-pill is-fertile', '排卵期·高危'));
     } else if (isLutealPhase) {
-      vitals.append(node('span', 'ic-vital-pill is-luteal', '黄体·胸乳胀敏'));
+      extraVitals.push(node('span', 'ic-vital-pill is-luteal', '黄体·胸乳胀敏'));
     } else if (isWarmRestPhase) {
-      vitals.append(node(
+      extraVitals.push(node(
         'span',
         'ic-vital-pill ' + (isRedGinsengActive ? 'is-cocoon' : 'is-warm-rest'),
         isRedGinsengActive ? '✦ 红参护体·温养' : '温养·宜非核心'
       ));
     } else if (isFollicularEase) {
-      vitals.append(node('span', 'ic-vital-pill is-follicular', '清朗·省耗'));
+      extraVitals.push(node('span', 'ic-vital-pill is-follicular', '清朗·省耗'));
     }
     if (isCocoonActive) {
-      vitals.append(node('span', 'ic-vital-pill is-cocoon', '✦ 薄茧种印'));
+      extraVitals.push(node('span', 'ic-vital-pill is-cocoon', '✦ 薄茧种印'));
     }
     if (icAdrTurns > 0) {
-      vitals.append(node('span', 'ic-vital-pill is-edge', '✦ 激发转移'));
+      extraVitals.push(node('span', 'ic-vital-pill is-edge', '✦ 激发转移'));
     }
     if (icTipsyTurns > 0) {
-      vitals.append(node('span', 'ic-vital-pill ' + (icHeavyDrunk ? 'is-warn' : 'is-luteal'), icHeavyDrunk ? '◈ 酒意过重' : '❀ 微醺松防'));
+      extraVitals.push(node('span', 'ic-vital-pill ' + (icHeavyDrunk ? 'is-warn' : 'is-luteal'), icHeavyDrunk ? '◈ 酒意过重' : '❀ 微醺松防'));
     }
     if (icPmTurns > 0 && icPrivacy !== 'locked_private') {
-      vitals.append(node('span', 'ic-vital-pill is-shame-surge', '◈ 公开面具'));
+      extraVitals.push(node('span', 'ic-vital-pill is-shame-surge', '◈ 公开面具'));
     }
     if (icWdTurns > 0) {
-      vitals.append(node('span', 'ic-vital-pill is-desire', '♥ 打断重燃'));
+      extraVitals.push(node('span', 'ic-vital-pill is-desire', '♥ 打断重燃'));
     }
     if (heroineAcuteShame >= 45) {
       const isContrast = heroineDep >= 60 && heroineAff >= 45;
-      vitals.append(node(
+      extraVitals.push(node(
         'span',
         'ic-vital-pill ' + (isContrast ? 'is-shame-contrast' : 'is-shame-surge'),
         isContrast ? `反差羞潮 ${heroineAcuteShame}` : `羞潮涌动 ${heroineAcuteShame}`
       ));
     }
-    vitals.append(
+    extraVitals.push(
       node('span', 'ic-vital-pill' + (hostDesire >= 85 ? ' is-host-edge' : (hostDesire >= 60 ? ' is-desire' : '')), hDesLabel),
       node('span', 'ic-vital-pill' + (hostClimax >= 80 ? ' is-edge' : ''), hClxLabel),
-      node('span', 'ic-vital-pill' + (hostVigor < 15 ? ' is-warn' : ''), `耐力 ${hostVigor}`),
       node('span', 'ic-vital-pill is-cost', guardOn ? '护航 0 体力' : (guardInfo.active ? `预扣 ${reserveCost}（护底 ${guardInfo.floor}）` : `预扣 ${reserveCost} 退差`))
     );
     deck.append(vitals);
+    if (extraVitals.length) {
+      const moreDet = node('details', 'ic-vitals-more');
+      moreDet.append(node('summary', '', `状态细览 (+${extraVitals.length})`));
+      const extraWrap = node('div', 'ic-vitals-extra');
+      extraWrap.append(...extraVitals);
+      moreDet.append(extraWrap);
+      deck.append(moreDet);
+    }
 
     // Step 1: Zone Selector
     const zSec = node('div', 'ic-section');
@@ -8410,6 +8459,9 @@
     const sheet = $('composerSheet');
     const bd = $('composerSheetBackdrop');
     if (!sheet || !bd) return;
+    closeLorePopover();
+    closeThoughtPopover();
+    closeGalBuffPopover();
     composerSheetOpen = true;
     movePickerOpenInline = false;
     renderMoveQuickPickers(snapshot?.world);
@@ -9156,6 +9208,7 @@
     const reviewExcerpt = $('curtainReviewExcerpt');
     const reviewRegenBtn = $('curtainReviewRegenBtn');
     const reviewAcceptBtn = $('curtainReviewAcceptBtn');
+    const reviewAcceptPlainBtn = $('curtainReviewAcceptPlainBtn');
     const reviewCancelBtn = $('curtainReviewCancelBtn');
     const cancelBtn = $('curtainCancelBtn');
     const skipAudioBtn = $('curtainSkipAudioBtn');
@@ -9198,6 +9251,7 @@
       const busy = posting || polling || !online;
       if (reviewRegenBtn) { reviewRegenBtn.hidden = false; reviewRegenBtn.disabled = busy; }
       if (reviewAcceptBtn) { reviewAcceptBtn.hidden = false; reviewAcceptBtn.disabled = busy; }
+      if (reviewAcceptPlainBtn) { reviewAcceptPlainBtn.hidden = false; reviewAcceptPlainBtn.disabled = busy; }
       if (reviewCancelBtn) { reviewCancelBtn.hidden = false; reviewCancelBtn.disabled = busy; }
       if (cancelBtn) cancelBtn.hidden = true;
       if (skipAudioBtn) skipAudioBtn.hidden = true;
@@ -9212,6 +9266,7 @@
     if (reviewDetails) reviewDetails.hidden = true;
     if (reviewRegenBtn) reviewRegenBtn.hidden = true;
     if (reviewAcceptBtn) reviewAcceptBtn.hidden = true;
+    if (reviewAcceptPlainBtn) reviewAcceptPlainBtn.hidden = true;
     if (reviewCancelBtn) reviewCancelBtn.hidden = true;
 
     if (showError) {
@@ -9969,9 +10024,10 @@
       const isSettleAgyProto = selectedProto === 'antigravity';
       if ($('agySettleAgyFields')) $('agySettleAgyFields').hidden = !isSettleAgyProto;
       if ($('agySettleApiFields')) $('agySettleApiFields').hidden = isSettleAgyProto;
-      for (const id of ['agySettleProtocol', 'agySettleAgyModel', 'agySettleBaseUrl', 'agySettleModelId', 'agySettleApiKey', 'agySaveSettleBtn', 'agyTestSettleBtn', 'agyFusionTarget', 'agyMbProvider', 'agyMbAgyModel', 'agyMbProtocol', 'agyMbBaseUrl', 'agyMbModelId', 'agyMbApiKey', 'agySaveMbBtn', 'agyVdProvider', 'agyVdAgyModel', 'agyVdProtocol', 'agyVdBaseUrl', 'agyVdModelId', 'agyVdApiKey', 'agySaveVdBtn', 'agySaveAllModelsBtn']) {
+      for (const id of ['agySettleProtocol', 'agySettleAgyModel', 'agySettleBaseUrl', 'agySettleModelId', 'agySettleApiKey', 'agyClearSettleKeyBtn', 'agySaveSettleBtn', 'agyTestSettleBtn', 'agyFusionTarget', 'agyMbProvider', 'agyMbAgyModel', 'agyMbProtocol', 'agyMbBaseUrl', 'agyMbModelId', 'agyMbApiKey', 'agyClearMbKeyBtn', 'agySaveMbBtn', 'agyVdProvider', 'agyVdAgyModel', 'agyVdProtocol', 'agyVdBaseUrl', 'agyVdModelId', 'agyVdApiKey', 'agyClearVdKeyBtn', 'agySaveVdBtn', 'agySaveAllModelsBtn']) {
         if ($(id)) $(id).disabled = !!agyEditableBusy;
       }
+      if ($('agyClearSettleKeyBtn')) $('agyClearSettleKeyBtn').hidden = !agySettle.api_key_configured;
       if ($('agyFusionTarget')) {
         $('agyFusionTarget').value = agyConfigCache?.fusion?.target === 'primary' ? 'primary' : 'secondary';
       }
@@ -10002,6 +10058,7 @@
           }
         }
         const selMbProv = $('agyMbProvider')?.value || agyMb.provider || 'follow_settlement';
+        if ($('agyClearMbKeyBtn')) $('agyClearMbKeyBtn').hidden = !agyMb.api_key_configured;
         if ($('agyMbAgyFields')) $('agyMbAgyFields').hidden = selMbProv !== 'antigravity';
         if ($('agyMbApiFields')) $('agyMbApiFields').hidden = selMbProv !== 'custom_api';
         if ($('agyMbBadge')) {
@@ -10042,6 +10099,7 @@
           }
         }
         const selVdProv = $('agyVdProvider')?.value || agyVd.provider || 'follow_settlement';
+        if ($('agyClearVdKeyBtn')) $('agyClearVdKeyBtn').hidden = !agyVd.api_key_configured;
         if ($('agyVdAgyFields')) $('agyVdAgyFields').hidden = selVdProv !== 'antigravity';
         if ($('agyVdApiFields')) $('agyVdApiFields').hidden = selVdProv !== 'custom_api';
         if ($('agyVdBadge')) {
@@ -11179,6 +11237,37 @@
     urls.clear();
   }
 
+  function isFreeAudioCacheKey(cacheKey) {
+    const parts = String(cacheKey || '').split('|');
+    if (parts.includes('thought:1')) return true;
+    const modelKey = parts[3] || '';
+    return !isPaidVoiceModelName(modelKey);
+  }
+
+  function clearFreeAudioCache() {
+    cancelPrefetch();
+    for (const [k, blobUrl] of [...audioCache.entries()]) {
+      if (isFreeAudioCacheKey(k)) {
+        audioCache.delete(k);
+        const msgId = String(k || '').split('|')[0];
+        if (msgId) prosodyModCache.delete(msgId);
+        if (blobUrl && typeof urls.remove === 'function') urls.remove(blobUrl);
+      }
+    }
+  }
+
+  function clearPaidAudioCache() {
+    cancelPrefetch();
+    for (const [k, blobUrl] of [...audioCache.entries()]) {
+      if (!isFreeAudioCacheKey(k)) {
+        audioCache.delete(k);
+        const msgId = String(k || '').split('|')[0];
+        if (msgId) prosodyModCache.delete(msgId);
+        if (blobUrl && typeof urls.remove === 'function') urls.remove(blobUrl);
+      }
+    }
+  }
+
   function resolveVoiceModelKey(who, cfg, settings) {
     const voice = String(cfg?.voice || '');
     if (voice.startsWith('edge:')) return 'edge';
@@ -11303,8 +11392,10 @@
 
   function storeAudioBlob(cacheKey, blob, turnTag = '') {
     if (!cacheKey || !blob || !blob.size) return '';
+    const prevUrl = audioCache.get(cacheKey);
     const blobUrl = urls.add(blob, turnTag);
     audioCache.set(cacheKey, blobUrl);
+    if (prevUrl && prevUrl !== blobUrl && typeof urls.remove === 'function') urls.remove(prevUrl);
     for (const [key, value] of audioCache) if (!urls.has(value)) audioCache.delete(key);
     return blobUrl;
   }
@@ -11770,7 +11861,9 @@
       const subtextHint = effPolished ? '' : String(m.subtext_hint || '');
       const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, isThoughtLine, effScript, effPolished);
       if (isRetake) {
+        const prevRetakeUrl = audioCache.get(cacheKey);
         audioCache.delete(cacheKey);
+        if (prevRetakeUrl && typeof urls.remove === 'function') urls.remove(prevRetakeUrl);
       }
       const startBlobPlayback = async (blobUrl, labelText) => {
         if (serial !== audioSerial || !cache.voice || document.hidden) return;
@@ -12081,19 +12174,20 @@
     const popW = Math.min(316, vw - 24);
     pop.style.width = popW + 'px';
     const realH = pop.getBoundingClientRect().height || popRect.height || 140;
+    const minTop = Math.max(54, Math.round(($('topbar')?.getBoundingClientRect?.().bottom || 46) + 8));
     if (anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
       const r = anchorEl.getBoundingClientRect();
       let left = r.left + r.width / 2 - popW / 2;
       left = Math.max(12, Math.min(vw - popW - 12, left));
       let top = r.bottom + 8;
       if (top + realH > vh - 86) {
-        top = Math.max(54, r.top - realH - 8);
+        top = Math.max(minTop, r.top - realH - 8);
       }
       pop.style.left = Math.round(left) + 'px';
-      pop.style.top = Math.round(top) + 'px';
+      pop.style.top = Math.round(Math.max(minTop, top)) + 'px';
     } else {
       pop.style.left = Math.round((vw - popW) / 2) + 'px';
-      pop.style.top = Math.round(Math.max(68, vh * 0.24)) + 'px';
+      pop.style.top = Math.round(Math.max(minTop + 12, vh * 0.24)) + 'px';
     }
   }
 
@@ -12676,13 +12770,21 @@
                 if (wasMuted) syncVoicePlaybackPref(true);
                 vdBtn.classList.add('is-busy');
                 toast('语音导演正在精修本句…');
+                const reqEpoch = cache.epoch;
+                const effVoiceCfg = voiceConfigCache ? resolveEffectiveVoiceCfg(speaker, voiceConfigCache, voiceMsg) : null;
+                const effTtsModel = effVoiceCfg ? resolveVoiceModelKey(speaker, effVoiceCfg, voiceConfigCache?.__settings__ || {}) : '';
+                const frozenProsody = resolveFrozenProsodyMod(id, voiceMsg, speaker);
+                const effIntimateLv = Math.max(0, Math.min(4, Number(frozenProsody?.intimate_level || (snapshot?.world?.intimate?.scene_active ? 2 : 0)) || 0));
                 try {
                   const res = await api('voice-director/retake', {
                     segment_id: opts.segmentId,
                     message_index: opts.msgIndex,
                     tier: activeVoiceTier || 'free',
-                    save_epoch: cache.epoch
+                    ...(effTtsModel && effTtsModel !== 'edge' ? { tts_model: effTtsModel } : {}),
+                    intimate_level: effIntimateLv,
+                    save_epoch: reqEpoch
                   }, 'POST', 65000);
+                  if (reqEpoch !== cache.epoch) return;
                   if (res && res.ok && res.voice_script) {
                     const effT = res.tier || activeVoiceTier || 'free';
                     voiceMsg.voice_script = res.voice_script;
@@ -13506,24 +13608,29 @@
         }
       }
     }
-    if (eventLines.length) {
-      const evBlock = node('div', 'settlement-events-block');
-      evBlock.append(node('p', 'settlement-subhead', '✦ 本幕触发'));
-      for (const line of eventLines) {
-        evBlock.append(node('p', 'muted', line));
-      }
-      detail.append(evBlock);
-    }
     const calcNotes = Array.isArray(s.calc_notes) ? s.calc_notes.filter(cn => cn && cn.text) : [];
-    if (calcNotes.length) {
-      const calcBlock = node('div', 'settlement-calc-block');
-      calcBlock.append(node('p', 'settlement-subhead', '来源与计算（' + calcNotes.length + '项）'));
-      for (const cn of calcNotes) {
-        const cls = cn.level === 'warn' ? 'is-warn' : cn.level === 'positive' ? 'is-positive' : 'muted';
-        const mark = cn.level === 'warn' ? '⚠ ' : /封顶|上限/.test(cn.text) ? '上限 · ' : '· ';
-        calcBlock.append(node('p', cls, mark + (cn.target && !cn.text.includes(cn.target) ? cn.target + ' · ' : '') + cn.text));
+    if (eventLines.length || calcNotes.length) {
+      const subFold = node('details', 'settlement-sub-fold');
+      subFold.append(node('summary', '', '查看触发记录与数值明细（' + (eventLines.length + calcNotes.length) + ' 项）'));
+      if (eventLines.length) {
+        const evBlock = node('div', 'settlement-events-block');
+        evBlock.append(node('p', 'settlement-subhead', '✦ 本幕触发'));
+        for (const line of eventLines) {
+          evBlock.append(node('p', 'muted', line));
+        }
+        subFold.append(evBlock);
       }
-      detail.append(calcBlock);
+      if (calcNotes.length) {
+        const calcBlock = node('div', 'settlement-calc-block');
+        calcBlock.append(node('p', 'settlement-subhead', '来源与计算（' + calcNotes.length + '项）'));
+        for (const cn of calcNotes) {
+          const cls = cn.level === 'warn' ? 'is-warn' : cn.level === 'positive' ? 'is-positive' : 'muted';
+          const mark = cn.level === 'warn' ? '⚠ ' : /封顶|上限/.test(cn.text) ? '上限 · ' : '· ';
+          calcBlock.append(node('p', cls, mark + (cn.target && !cn.text.includes(cn.target) ? cn.target + ' · ' : '') + cn.text));
+        }
+        subFold.append(calcBlock);
+      }
+      detail.append(subFold);
     }
     body.append(detail);
     box.append(body);
@@ -13895,7 +14002,16 @@
         effect: '两次整夜之间可经道具补回的体力上限。基础 100；可用积分分 20 档高性价比扩容：首升 +30 免费，Lv.2 起 40 积分起价、每档 +20 额度，满档 500；并解锁续航里程碑：Lv.3 补给额外回耐 +8（单次上限 60）、Lv.6 同步缩短射后不应期 1 轮、Lv.10 额外回耐 +15 且溢出药效 1:1 转耐力（最多 +15）。',
         gain: '睡足整夜后恢复至满额（上限 / 上限），跨零点不重置。扩容立即抬高上限，不重置本周期已用额度。',
         loss: '使用体力恢复类道具时按实际回复量扣减；额度耗尽后不再消耗补给品。',
-        live: ctx => '剩余 ' + ctx.budget + ' / ' + (ctx.budgetCap ?? 100) + ' · 已扩容 ' + (ctx.budgetLevel ?? 0) + ' / ' + (ctx.budgetMaxLevel ?? 20) + ' 档',
+        live: ctx => {
+          const base = '剩余 ' + ctx.budget + ' / ' + (ctx.budgetCap ?? 100) + ' · 已扩容 ' + (ctx.budgetLevel ?? 0) + ' / ' + (ctx.budgetMaxLevel ?? 20) + ' 档';
+          const ms = ctx.budgetMilestones;
+          if (!ms) return base;
+          const perks = [];
+          if (ms.extra_vigor > 0) perks.push('补给回耐 +' + ms.extra_vigor + '（单次上限' + (ms.vigor_cap_single || 60) + '）');
+          if (ms.refractory_trim > 0) perks.push('不应期-' + ms.refractory_trim + '轮');
+          if (ms.overflow_to_vigor > 0) perks.push('溢出转耐+' + ms.overflow_to_vigor);
+          return perks.length ? (base + ' · 已激活：' + perks.join(' / ')) : base;
+        },
         meter: ctx => {
           const cap = Math.max(1, Number(ctx.budgetCap ?? 100));
           const capMax = Math.max(cap, Number(ctx.budgetCapMax ?? 500));
@@ -14076,7 +14192,7 @@
       '身体开发': {
         title: '身体开发与部位敏感度',
         subtitle: '五处敏感部位（0–100 · Lv.0–3）不可逆递进驯化',
-        effect: '分四阶（0 / 20 / 50 / 80）：随阶梯叠加高潮推进倍率（+5% / +12% / +22%，极敏 Lv.3 配合高湿或承精可局部突破至 1.56×）并直接驱动主模型躯体失守演绎；穿戴定制衣橱对应 linked_zone 衣饰可激活织物增敏（开发 ×1.15、欲望 +2）；三区达 Lv.2+ 或天赋敏区与深处双 Lv.3 触发全身敏感共鸣（额外增湿 +4、天平赌局加成）；铭刻身体记忆锚点后，在半公开/隔墙场合暗触更会激起偷情反差与瞬时羞潮 +12。',
+        effect: '分四阶（0 / 20 / 50 / 80）：随阶梯叠加高潮推进倍率（+5% / +12% / +22%，极敏 Lv.3 配合高湿或承精可局部突破至 1.56×）并直接驱动主模型躯体失守演绎；穿戴定制衣橱对应部位衣饰可激活织物增敏（开发 ×1.15、欲望 +2）；三区达 Lv.2+ 或天赋敏区与深处双 Lv.3 触发全身敏感共鸣（额外增湿 +4、天平赌局加成）；铭刻身体记忆锚点后，在半公开/隔墙场合暗触更会激起偷情反差与瞬时羞潮 +12。',
         gain: '亲密态实证触碰按轻中 +4 / 深重 +8 累积（天赋敏区 ×1.35、被动 Lv.3 ×1.15、长剧场集群按拍数缩放）；非亲密 B 档温存轻触亦可启蒙 +2；首破 Lv.1/2/3 获一次性积分与经验红利，首破 Lv.3 另获主导 +2。',
         loss: '永久敏感沉淀，只增不退；具体记忆偏好需本人明确回应方才生效或撤回。'
       },
@@ -14097,7 +14213,7 @@
       '被动': {
         title: '定向支配被动',
         subtitle: '以主角经验值刻下的专属心理支配阶梯',
-        effect: 'Lv.1 洞察之瞳：开关心声与两段反馈、羞耻>70破冰-1、押注预判+8；Lv.2 认知欺诈滤镜：破冰窗口延至羞耻>55、半公开/偷情暗触瞬羞+6、私下澄清误会、预判+10；Lv.3 心防瓦解：有效亲密湿润+20%/开发+15%/交权主导+4、放宽大胆衣橱与快探心防、微调偏好、押注+8且预判+12；Lv.4 深渊支配：开放私密主导与来电接回、自然应允同步即降同频门槛至65、SHAME_15优待×0.8、押注免高羞压制且预判+15、激活深渊条件反射声演。',
+        effect: 'Lv.1 洞察之瞳：开关心声与两段反馈、羞耻>70破冰-1、押注预判+8；Lv.2 认知欺诈滤镜：破冰窗口延至羞耻>55、半公开/偷情暗触瞬羞+6、私下澄清误会、预判+10；Lv.3 心防瓦解：有效亲密湿润+20%/开发+15%/交权主导+4、放宽大胆衣橱与快探心防、微调偏好、押注+8且预判+12；Lv.4 深渊支配：开放私密主导与来电接回、自然应允同步即降同频门槛至65、越界抗拒大减、押注免高羞压制且预判+15、激活深渊条件反射声演。',
         gain: '消耗主角「经验值」在下方被动卡片零体力逐阶解锁（20 / 50 / 90 / 150）。',
         loss: '永久生效，不会降级。'
       },
@@ -14119,7 +14235,7 @@
       '生理周期': {
         title: '生理周期（十日四相节律）',
         subtitle: '错位轮转 · 感官体感 · 玩法红利与排卵窗口预告',
-        effect: '三位女主按 10 日浓缩周期错开（沈知韫/苏婉青/徐念薇各错开 3 天），四相实质驱动剧情演播、欲望、湿润、羞耻、耗体与声演：① 温养休整期（2 日·受孕 3%）：温和照料好感 +1、芥蒂修复 ×1.5，且为口/手/胸/足非核心侍奉专属窗（欲望 +2、降羞额外 -1）；强推核心重度有额外负荷，喂饮「玫瑰红参温养凝露」可完全豁免并再获好感 +1。② 卵泡清醒期（4 日·受孕 10%）：跨夜回体更快，体力 ≥60 时亲密连战自然耗体 -1。③ 排卵高欲期（2 日·受孕 20%）：湿润 ×1.30、欲望 +2、SIS 软化与天平破防放大，无护中出禁忌瞬羞 +12/主导 +3，配「无形承欢薄茧」可零风险纵享高危张力。④ 黄体敏倦期（2 日·受孕 10%）：胸乳胀敏（触胸开发 ×1.15、欲望 +2/+3、瞬羞 +4/+6、高潮倍率加成），情绪细腻易被攻心破防。',
+        effect: '三位女主按 10 日浓缩周期错开（沈知韫/苏婉青/徐念薇各错开 3 天），四相实质驱动剧情演播、欲望、湿润、羞耻、耗体与声演：① 温养休整期（2 日·受孕 3%）：温和照料好感 +1、芥蒂修复 ×1.5，且为口/手/胸/足非核心侍奉专属窗（欲望 +2、降羞额外 -1）；强推核心重度有额外负荷，喂饮「玫瑰红参温养凝露」可完全豁免并再获好感 +1。② 卵泡清醒期（4 日·受孕 10%）：跨夜回体更快，体力 ≥60 时亲密连战自然耗体 -1。③ 排卵高欲期（2 日·受孕 20%）：湿润 ×1.30、欲望 +2、心理克制松动与天平破防放大，无护中出禁忌瞬羞 +12/主导 +3，配「无形承欢薄茧」可零风险纵享高危张力。④ 黄体敏倦期（2 日·受孕 10%）：胸乳胀敏（触胸开发 ×1.15、欲望 +2/+3、瞬羞 +4/+6、高潮倍率加成），情绪细腻易被攻心破防。',
         gain: '随游戏日历按固定偏移自然轮转（每 10 天完整轮回）；确诊怀孕后进入「孕期停经」暂停周期节律。',
         loss: '自然节律不受单次互动直接改写，可搭配红参温养凝露或无形承欢薄茧择机顺势放大红利。',
         live: ctx => {
@@ -14162,7 +14278,7 @@
         subtitle: '分渠道感知 · 分人物敏感度 · 五阶递进与偷情张力',
         effect: '五阶推进：0–19 无察；20–39 起疑（远程消息/电话试探）；40–64 查岗（苏婉青 40 起 15% 折返公寓，沈/徐 50 起 10% 回主宅）；65–84 紧盯（高频返城 30%–40%）；85+ 摊牌搜证（65% 在场）。沈知韫 <45 存在母子伦理盲区；高警惕(≥40)、徐承邺同栋或查岗激发窗下的非强迫亲密会触发“风险即春药”反差（瞬时羞耻与湿润加速）；发现 ≥3 目击锁定后警戒底线锁死 ≥50。',
         gain: '遵循「无现实渠道不涨警惕」铁律：徐承邺在外地且密室独处无来电/旁人时绝不凭空涨警惕；仅在当场察觉、来电/消息露馅、第三方外传或徐承邺同栋时隔墙声响爆表(≥80)时触发。按关系加权：苏婉青 ×1.4（揭穿眼线且明确反水掩护后降为 ×1.0）、沈知韫 ×1.0、徐念薇 ×0.65（目击按满额）；外露痕迹额外 +3，同场女主涨警惕时徐志北连带分担 30%；天平高警戒周旋反噬在有渠道时 +6。',
-        loss: '未目击锁定前每完整游戏小时自然回落：苏婉青 -1.5/h、沈知韫/徐志北 -2/h、徐念薇 -3/h（解锁「隐匿掩护」专长额外 -1/h）；佩戴隐匿/心智法则道具可按目标压制非目击增幅；查岗蒙混(SHAME_08 -10 / DEPRAVITY_02 -8)、天平高警戒大胜(-8)、实证圆场解释(单轮基础封顶 -15，高好感掩护额外 -3/-5)与每日资本公关可主动压低，归零后清除疑点。一旦目击锁定，普通衰减与解释均失效。'
+        loss: '未目击锁定前每完整游戏小时自然回落：苏婉青 -1.5/h、沈知韫/徐志北 -2/h、徐念薇 -3/h（解锁「隐匿掩护」专长额外 -1/h）；佩戴隐匿/心智法则道具可按目标压制非目击增幅；查岗圆场(-10)与暗中脱身(-8)、天平高警戒大胜(-8)、实证圆场解释(单轮基础封顶 -15，高好感掩护额外 -3/-5)与每日资本公关可主动压低，归零后清除疑点。一旦目击锁定，普通衰减与解释均失效。'
       }
     }
   };
@@ -14213,6 +14329,8 @@
       }
     }
 
+    const moreRules = node('details', 'stat-guide-more');
+    moreRules.append(node('summary', '', '查看详细规则与数值说明'));
     const rows = node('div', 'stat-guide-rows');
     const mkRow = (tag, cls, text) => {
       const row = node('div', 'stat-guide-row');
@@ -14224,7 +14342,8 @@
       mkRow('增长', 'is-gain', entry.gain),
       mkRow('减少', 'is-loss', entry.loss)
     );
-    panel.append(rows);
+    moreRules.append(rows);
+    panel.append(moreRules);
 
     if (typeof entry.action === 'function') {
       const act = entry.action(ctx || {});
@@ -14302,7 +14421,6 @@
     if (r.dep_cap < 100) card.append(node('p','',`到 ${r.dep_cap} 后需本人清醒、主动的对应事件，每次最多解一道锁。`));
     if (memory && r.hint) card.append(node('p','',r.hint));
     if (phys?.afterglow_turns) card.append(node('p','',`余温剩 ${phys.afterglow_turns} 拍`));
-    for (const t of tiers || []) if (t.level > 0) card.append(node('p','',`${t.tag} ${t.level <= passiveLv ? '已解锁' : '未解锁'} · ${t.effect}`));
     return card;
   }
 
@@ -14396,6 +14514,7 @@
       budgetLevel,
       budgetMaxLevel,
       budgetNext,
+      budgetMilestones: pg?.item_budget_milestones || null,
       charm: charmVal,
       biz: bizVal,
       points: ptsVal,
@@ -15401,14 +15520,6 @@
         sigZone ? node('span', 'sig-zone-pill', '★ 招牌：' + (zLabels[sigZone] || sigZone)) : node('span', 'item-tag', '5 部位'),
         node('span', 'fold-caret', '▾')
       );
-      const overview = node('span','zone-overview');
-      for (const z of zones) {
-        const score = Number(hDev[z]) || 0;
-        const learn = w.relation_options?.[name]?.learning?.[z];
-        const method = score === 100 ? ' · ' + (learn?.label || '暂不可提议') : '';
-        overview.append(node('span','',`${z === sigZone ? '★ ' : ''}${zLabels[z] || z} ${score} · ${zoneDistance(score)}${method}`));
-      }
-      bdTitle.append(overview);
       bdHead.append(bdTitle, bdRight);
       bdCard.append(bdHead);
 
@@ -15489,10 +15600,12 @@
         cueStrip.append(cueList);
         bdBody.append(cueStrip);
       }
-      bdBody.append(
-        node('p', 'stat-inline-note', '提议可在草稿中修改或删除。只有本人明确回应才会更改或撤回约定，历史原话仅供回看。'),
-        node('p', 'stat-inline-note', '五区开发只增不退（Lv.0–3：0 / 20 / 50 / 80），单回至多聚焦 2 区（轻中 +4 / 深度 +8），随阶梯叠加 +5% / +12% / +22% 高潮推进；20 回看、50 对照、80 微调、100 可商量共同做法。具体记忆须有对应经历和 50 点熟练，改意后停用，实际互动且对象明确时可触发回响（每人每拍最多一次，冷却一拍，实际增量见结算）。')
+      const bdRulesFold = node('details', 'stat-guide-more');
+      bdRulesFold.append(
+        node('summary', '', '开发阶梯与记忆回响说明'),
+        node('p', 'stat-inline-note', '五区敏感度只增不退（20 / 50 / 80 升阶），阶梯越高亲密推进越强；具体记忆锚点需对应经历与 50 熟练激活，实际互动时可触发回响。')
       );
+      bdBody.append(bdRulesFold);
       bdCard.append(bdBody);
       body.append(bdCard);
     }
@@ -15539,8 +15652,10 @@
             heroSumCard.append(node('div', 'status-warn', '衣橱已满 ' + ownedList.length + '/48 件，请先整理再赠新衣。'));
           }
           if (dailySum.pending_wear && dailySum.pending_wear.item_name) {
+            const pwCtxMap = { next_change: '下次更衣', home: '居家更衣', private: '私密独处', studio: '画室更衣', outing: '外出换装' };
+            const pwCtxLbl = pwCtxMap[dailySum.pending_wear.context] || '下次更衣';
             const pwBar = node('div', 'wardrobe-pending-bar');
-            pwBar.append(node('span', 'item-tag is-effect', '已留到下次更衣：' + dailySum.pending_wear.item_name));
+            pwBar.append(node('span', 'item-tag is-effect', '已预约（' + pwCtxLbl + '）：' + dailySum.pending_wear.item_name));
             const pwClr = node('button', 'btn-outline is-tiny', '取消');
             pwClr.type = 'button';
             pwClr.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
@@ -15758,11 +15873,30 @@
                 dirBtn.onclick = () => void directEquipWardrobe(name, wi.id, wi);
                 rActs.append(dirBtn);
               } else if (wi.can_schedule_pending) {
+                const pwKey = name + ':' + wi.id;
+                const pwCurCtx = wardrobePendingCtx[pwKey]
+                  || (dailySum?.pending_wear?.item_id === wi.id ? dailySum.pending_wear.context : '')
+                  || 'next_change';
+                const pwCtxSel = document.createElement('select');
+                pwCtxSel.className = 'shop-forge-select';
+                pwCtxSel.setAttribute('aria-label', '预约更衣场合');
+                pwCtxSel.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
+                [['next_change', '下次更衣'], ['home', '居家时'], ['private', '独处时'], ['studio', '画室时'], ['outing', '外出前']].forEach(([cv, cl]) => {
+                  const opt = document.createElement('option');
+                  opt.value = cv; opt.textContent = cl;
+                  if (cv === pwCurCtx) opt.selected = true;
+                  pwCtxSel.append(opt);
+                });
+                pwCtxSel.onchange = () => { wardrobePendingCtx[pwKey] = pwCtxSel.value || 'next_change'; };
                 const pwBtn = node('button', 'btn-outline', '留到下次更衣');
                 pwBtn.type = 'button';
                 pwBtn.disabled = wardrobeBusy || shopBusy || !canTransactDeterministic();
-                pwBtn.onclick = () => void setWardrobePendingWear(name, wi.id, 'next_change');
-                rActs.append(pwBtn);
+                pwBtn.onclick = () => {
+                  const chosen = pwCtxSel.value || 'next_change';
+                  wardrobePendingCtx[pwKey] = chosen;
+                  void setWardrobePendingWear(name, wi.id, chosen);
+                };
+                rActs.append(pwCtxSel, pwBtn);
               }
               const altOwnedBtn = node('button', 'btn-outline', '照这件改');
               altOwnedBtn.type = 'button';
@@ -15990,6 +16124,25 @@
     };
     travelBar.append(info, goBtn);
     pane.append(travelBar);
+
+    const pendingArrivals = Array.isArray(w.arrivals?.pending) ? w.arrivals.pending.filter(Boolean) : [];
+    if (pendingArrivals.length) {
+      const arrCard = node('section', 'schedule-radar-card');
+      const arrHead = node('div', 'radar-head');
+      arrHead.append(
+        node('strong', '', '近期赴约 / 即将抵达'),
+        node('span', 'radar-clarity-pill is-clear', pendingArrivals.length + ' 项动向')
+      );
+      arrCard.append(arrHead);
+      for (const ar of pendingArrivals.slice(0, 4)) {
+        const who = ar.actor || ar.who || ar.heroine || '相关人物';
+        const loc = ar.destination || ar.location || '';
+        const eta = ar.eta_time || ar.time || (typeof ar.in_minutes === 'number' ? ('约 ' + ar.in_minutes + ' 分钟后') : '稍后');
+        const reason = ar.reason || ar.note || '';
+        arrCard.append(node('p', 'muted', `${who} · ${eta}${loc ? (' → ' + loc) : ''}${reason ? ('（' + reason + '）') : ''}`));
+      }
+      pane.append(arrCard);
+    }
 
     // P1-3: Visual Schedule Radar (SSOT from backend interaction_runtime.build_schedule_radar)
     const radar = w.schedule_radar;
@@ -17456,7 +17609,7 @@
     balMain.append(
       balLabel,
       node('div', 'shop-balance-num', String(points)),
-      node('div', 'shop-balance-sub', '商业嗅觉 ' + hostBiz + ' · 最高堕落 ' + maxDep + ' · 魅力 ' + hostCharm + discLabel + bizDiscLabel + ' · 0 体力即时入囊')
+      node('div', 'shop-balance-sub', '商业嗅觉 ' + hostBiz + ' · 最高堕落 ' + maxDep + ' · 魅力 ' + hostCharm + discLabel + bizDiscLabel + ' · 免耗体力 · 即时入囊')
     );
     const balActs = node('div', 'shop-context-btns');
     const shopUndoInfo = shopCatalog?.shop_undo;
@@ -17555,6 +17708,7 @@
         relBtn.type = 'button';
         relBtn.onclick = () => {
           shopEntryContext = { ...shopEntryContext, relaxToGift: !shopEntryContext.relaxToGift };
+          activeShopSection = 'shelf';
           renderWorld(true);
         };
         filterRow.append(relBtn);
@@ -17563,11 +17717,33 @@
       pane.append(ctxCard);
     }
 
-    // 2. Zero-Turn Scene-Aware Custom Shop Forge (Scheme B: Preview Draft -> Direct Buy / List / Retry)
-    const iqCard = node('details', 'hub-fold shop-inquiry-card');
-    if (shopForgeState.open || shopForgeState.busy || shopForgeState.draft || shopForgeState.error) {
-      iqCard.open = true;
+    // 1.8 Shop Section Sub-Navigation (现货货架 | 定制工坊 | 秘库服务)
+    const shopSecKey = ['shelf', 'forge', 'services'].includes(activeShopSection) ? activeShopSection : 'shelf';
+    const forgePillLabel = shopForgeState.busy
+      ? '✦ 定制工坊 · 炼制中'
+      : (shopForgeState.draft ? '✦ 定制工坊 · 有草稿' : '✦ 定制工坊');
+    const shopSecBar = node('div', 'sub-pill-bar shop-section-pills');
+    shopSecBar.setAttribute('role', 'tablist');
+    for (const [sk, sLbl] of [['shelf', '现货货架'], ['forge', forgePillLabel], ['services', '◈ 秘库服务']]) {
+      const sb = node('button', 'sub-pill-btn' + (shopSecKey === sk ? ' is-active' : ''));
+      sb.type = 'button';
+      sb.setAttribute('role', 'tab');
+      sb.setAttribute('aria-selected', String(shopSecKey === sk));
+      sb.append(node('span', '', sLbl));
+      sb.onclick = () => {
+        haptic(6);
+        activeShopSection = sk;
+        if (sk === 'forge') shopForgeState.open = true;
+        renderWorld(true);
+      };
+      shopSecBar.append(sb);
     }
+    pane.append(shopSecBar);
+
+    // 2. Zero-Turn Scene-Aware Custom Shop Forge (Shown in 'forge' section)
+    if (shopSecKey === 'forge') {
+    const iqCard = node('details', 'hub-fold shop-inquiry-card');
+    iqCard.open = shopForgeState.open !== false;
     iqCard.ontoggle = () => { if (iqCard.isConnected) shopForgeState.open = iqCard.open; };
     const iqHead = node('summary', 'hub-fold-summary');
     const dynCount = shopCatalog?.dynamic_count ?? (shopCatalog?.items || []).filter(it => it.source === 'ai_restock').length;
@@ -17576,7 +17752,7 @@
     const iqTitleWrap = node('div', 'hub-fold-title');
     iqTitleWrap.append(
       node('strong', '', '✦ 深渊定制工坊 · 零回合炼制'),
-      node('span', 'muted', '已解锁 ' + unlockedGradeLabel + ' · 试拟不扣游戏积分、回合或体力，模型服务可能计费')
+      node('span', 'muted', '已解锁 ' + unlockedGradeLabel + ' · 试拟不扣游戏积分、回合或体力')
     );
     const iqRight = node('span', 'fold-right');
     iqRight.append(node('span', 'item-tag is-effect', '定制 ' + dynCount + '/' + dynLimit), node('span', 'fold-caret', '▾'));
@@ -17725,7 +17901,12 @@
     noMagicChk.onchange = () => { shopForgeState.noMagic = noMagicChk.checked; shopForgeState.draft = null; renderWorld(true); };
     noMagicLabel.append(noMagicChk, node('span', '', '不加魔法'));
 
-    ctrlRow.append(sceneLabel, noMagicLabel, budgetInput, shelfSel, modelSel);
+    const advForgeFold = node('details', 'shop-forge-adv');
+    advForgeFold.append(node('summary', '', '更多炼制偏好（预算 / 货架 / 风格）'));
+    const advForgeBody = node('div', 'shop-forge-controls');
+    advForgeBody.append(noMagicLabel, budgetInput, shelfSel, modelSel);
+    advForgeFold.append(advForgeBody);
+    ctrlRow.append(sceneLabel);
 
     const actRow = node('div', 'shop-inquiry-form');
     const forgeBtn = node('button', 'btn-gold', shopForgeState.busy ? '⏳ 正在结合局势拟定方案…' : '✦ 拟定方案（0 积分）');
@@ -17735,7 +17916,7 @@
     actRow.append(forgeBtn);
 
     iqBody.append(
-      node('p', 'shop-inquiry-sub', '不消耗回合与体力。直接描述想要的奇物或礼赠，或问「有没有帮我解开眼下局面的物件」，天平秘库会结合近况为你拟出草案，满意再收入行囊或摆上货架。'),
+      node('p', 'shop-inquiry-sub', '不消耗回合与体力。描述想定制的奇物或礼赠，满意后再收入行囊或摆上货架。'),
     );
     const gradeGuide = shopCatalog?.grade_guide;
     if (gradeGuide && Array.isArray(gradeGuide.tiers) && gradeGuide.tiers.length) {
@@ -17766,6 +17947,7 @@
       ideaRow,
       queryTa,
       ctrlRow,
+      advForgeFold,
       actRow
     );
 
@@ -17949,18 +18131,20 @@
 
     iqCard.append(iqBody);
     pane.append(iqCard);
+    }
 
-    // 2.5 Black-Card Private Concierge Services (Points Long-Term Erotic Sink)
+    // 2.5 Black-Card Private Concierge Services & 2.6 Abyss Tempering (Shown in 'services' section)
     const shopFresh = Boolean(shopCatalog && snapshot?.revision && shopCatalog.revision === snapshot.revision);
     if (shopCatalog && shopCatalog.revision && snapshot?.revision && !shopFresh && !shopLoading) {
       queueMicrotask(() => { if (!shopLoading) void loadShop(true, { silentStart: true }); });
     }
+    if (shopSecKey === 'services') {
     const concSvcs = Array.isArray(shopCatalog?.concierge_services) ? shopCatalog.concierge_services : [];
     const concState = (shopFresh ? shopCatalog?.concierge_state : null) || w.economy?.concierge_state || shopCatalog?.concierge_state || {};
     const castHeroinesShop = (Array.isArray(w.cast) ? w.cast : []).filter(n => PEOPLE.includes(n));
     if (concSvcs.length) {
       const cFold = node('details', 'hub-fold shop-sink-fold');
-      if (shopConciergeFold.open) cFold.open = true;
+      cFold.open = shopConciergeFold.open !== false;
       cFold.ontoggle = () => { if (cFold.isConnected) shopConciergeFold.open = cFold.open; };
       const cSum = node('summary', 'hub-fold-summary');
       const cTitle = node('div', 'hub-fold-title');
@@ -18071,7 +18255,7 @@
     const Z_LABELS_SHOP = { oral: '唇口', hand: '指掌', chest: '胸乳', foot: '足踝', core: '私处' };
     {
       const tFold = node('details', 'hub-fold shop-sink-fold');
-      if (shopTemperFold.open) tFold.open = true;
+      tFold.open = shopTemperFold.open !== false;
       tFold.ontoggle = () => { if (tFold.isConnected) shopTemperFold.open = tFold.open; };
       const tSum = node('summary', 'hub-fold-summary');
       const tTitle = node('div', 'hub-fold-title');
@@ -18109,7 +18293,7 @@
       const rowB = node('div', 'shop-sink-row');
       const headB = node('div', 'shop-sink-head');
       headB.append(node('strong', '', '敏区余颤烙印 · 3 回合催化'), node('span', 'shop-price-pill', costZone + ' 经验'));
-      rowB.append(headB, node('p', 'shop-sink-meta', '对已开发至 Lv.2+（≥50）的指定敏感部位刻下 3 回合余颤烙印：亲密触碰该部位额外触发 湿润+6、高潮+5、瞬羞+6。'));
+      rowB.append(headB, node('p', 'shop-sink-meta', '对已开发至 Lv.2+（≥50）的指定敏感部位刻下 3 回合余颤烙印，显著放大亲密触碰时的湿润、快感与羞怯反差。'));
       const bdMapShop = w.intimate?.body_dev || {};
       const eligiblePairs = [];
       for (const hn of PEOPLE) {
@@ -18183,8 +18367,10 @@
       tFold.append(tBody);
       pane.append(tFold);
     }
+    }
 
-    // 3. Loading / Error / Scheme B Dual-Track Shelves (Abyss Relic Vault vs Private Concierge)
+    // 3. Loading / Error / Scheme B Dual-Track Shelves (Shown in 'shelf' section)
+    if (shopSecKey === 'shelf') {
     if (shopLoading && !shopCatalog) {
       const loadingCard = node('section', 'empty-card');
       loadingCard.append(icon('shop'), node('p', '', '正在读取深渊秘库与私人买手货架……'));
@@ -18363,42 +18549,39 @@
           card.append(top);
 
           const tags = node('div', 'item-tags');
+          const tagNodes = [];
           if (item.grade || item.source === 'ai_restock') {
             const gCode = String(item.grade || 'T1').toLowerCase();
             const baseLabel = item.grade_label || (item.grade ? (item.grade + ' 品级') : '剧情定制');
             const gLabel = item.source === 'ai_restock' && !baseLabel.includes('定制') ? (baseLabel + ' · 定制') : baseLabel;
-            tags.append(node('span', 'item-tag is-grade-' + gCode, gLabel));
-          }
-          if (USAGE_MODE_LABELS[item.usage_mode]) {
-            tags.append(node('span', 'item-tag' + (item.usage_mode === 'deployable_device' ? ' is-device' : ''), USAGE_MODE_LABELS[item.usage_mode]));
-          } else {
-            tags.append(node('span', 'item-tag', item.type || '道具'));
+            tagNodes.push(node('span', 'item-tag is-grade-' + gCode, gLabel));
           }
           const effLabel = describeSystemEffect(item.system_effect, item.usage_mode);
-          if (effLabel) tags.append(node('span', 'item-tag is-effect', effLabel));
-          if (Array.isArray(item.preferred_by) && item.preferred_by.length) {
-            tags.append(node('span', 'item-tag is-effect', '💝 偏好：' + item.preferred_by.join(' / ')));
-          }
           if (item.wardrobe && item.wardrobe.slot) {
             const wSlCat = (item.wardrobe.occupies?.length ? item.wardrobe.occupies : [item.wardrobe.slot]).map(s => WARDROBE_SLOT_LABELS[s] || s).join('、');
             const wBdCat = WARDROBE_BOLDNESS_LABELS[item.wardrobe.boldness || 2] || '贴身';
-            tags.append(node('span', 'item-tag is-effect', '👗 可赠入衣橱 · ' + wSlCat + ' · ' + wBdCat));
-          } else if (item.usage_mode === 'reusable_tool' || item.giftable === false) {
-            tags.append(node('span', 'item-tag', '随身使用'));
-          } else if (shopEntryContext && shopEntryContext.relaxToGift && shopEntryContext.strictWearable) {
-            tags.append(node('span', 'item-tag', '另选礼物'));
+            tagNodes.push(node('span', 'item-tag is-effect', '👗 ' + wSlCat + ' · ' + wBdCat));
+          } else if (effLabel) {
+            tagNodes.push(node('span', 'item-tag is-effect', effLabel));
+          } else if (USAGE_MODE_LABELS[item.usage_mode]) {
+            tagNodes.push(node('span', 'item-tag' + (item.usage_mode === 'deployable_device' ? ' is-device' : ''), USAGE_MODE_LABELS[item.usage_mode]));
           }
           const inBagNow = (w.items || []).some(bi => bi && (bi.catalog_id ? bi.catalog_id === item.id : bi.name === item.name));
           const inClosetOwner = PEOPLE.find(hn => (w.intimate?.wardrobe?.[hn]?.owned || []).some(wi => wi && (wi.catalog_id ? wi.catalog_id === item.id : wi.name === item.name)));
-          if (inBagNow) tags.append(node('span', 'item-tag is-effect', '已在行囊'));
-          if (inClosetOwner) tags.append(node('span', 'item-tag is-effect', inClosetOwner + '已收下'));
-          if (item.giftable && item.usage_mode !== 'gift') tags.append(node('span', 'item-tag', '可赠予'));
-          if (cap !== null && cap !== undefined) {
-            tags.append(node('span', 'item-tag' + (soldOut ? ' is-soldout' : ''), soldOut ? ('已售罄 ' + bought + '/' + cap) : ('限兑 ' + bought + '/' + cap)));
+          if (anySoldOut) {
+            tagNodes.push(node('span', 'item-tag is-soldout', soldOut ? ('已售罄 ' + bought + '/' + cap) : '今日售罄'));
+          } else if (inClosetOwner) {
+            tagNodes.push(node('span', 'item-tag is-effect', inClosetOwner + '已收下'));
+          } else if (inBagNow) {
+            tagNodes.push(node('span', 'item-tag is-effect', '已在行囊'));
+          } else if (Array.isArray(item.preferred_by) && item.preferred_by.length) {
+            tagNodes.push(node('span', 'item-tag is-effect', '💝 ' + item.preferred_by.join(' / ')));
+          } else if (dCap !== null && dCap !== undefined) {
+            tagNodes.push(node('span', 'item-tag is-effect', '今日余 ' + dRem + '/' + dCap));
+          } else if (cap !== null && cap !== undefined) {
+            tagNodes.push(node('span', 'item-tag', '限兑 ' + bought + '/' + cap));
           }
-          if (dCap !== null && dCap !== undefined) {
-            tags.append(node('span', 'item-tag' + (soldOutToday ? ' is-soldout' : ' is-effect'), soldOutToday ? ('今日售罄 · 次日补货') : ('今日余 ' + dRem + '/' + dCap + ' · 次日补货')));
-          }
+          for (const tn of tagNodes.slice(0, 3)) tags.append(tn);
           if (!unlocked && item.unlock_hint) {
             tags.append(node('span', 'item-tag is-locked', '🔒 ' + item.unlock_hint));
           }
@@ -18461,6 +18644,7 @@
       emptyShop.append(icon('shop'), node('p', '', '商城货架暂未上架商品'));
       pane.append(emptyShop);
     }
+    }
 
     // 4. Recent Redemptions Ledger (persisted in 【商城与回响状态】)
     const recent = (w.shop_state?.recent?.length ? w.shop_state.recent : shopCatalog?.recent) || [];
@@ -18493,7 +18677,7 @@
       btn.setAttribute('aria-selected', String(subKey === k));
       btn.append(node('span', '', label));
       if (k === 'bridge') {
-        const d = node('i', 'sub-pill-dot' + (snapshot?.bridge_connected ? ' is-online' : ''));
+        const d = node('i', 'sub-pill-dot' + (agyQuotaLowWarn ? ' is-quota-warn' : (snapshot?.bridge_connected ? ' is-online' : '')));
         btn.append(d);
       }
       btn.onclick = () => {
@@ -18539,32 +18723,8 @@
 
     // Sub-tab 1: Display, Narrative & Haptics
     if (subKey === 'display') {
-      if (!agyConfigCache && !agyConfigLoading) void loadAgyConfig();
-      const quickModelBanner = node('div', 'sys-model-banner');
-      const qmInfo = node('div', 'sys-model-banner-info');
-      const qmPrimary = snapshot?.bridge_model?.model_id || agyConfigCache?.primary?.model_id || '默认主模型';
-      const qmMb = agyConfigCache?.micro_beat;
-      const qmMbText = qmMb
-        ? (qmMb.channel_ready
-          ? ('手机/轻探：' + (qmMb.channel_kind === 'antigravity' ? '反重力' : 'API'))
-          : '手机/轻探待配置')
-        : '点击统一配置主/副/手机/语音模型';
-      qmInfo.append(
-        node('strong', '', '模型与引擎中心'),
-        node('span', '', qmPrimary + ' · ' + qmMbText)
-      );
-      const qmBtn = node('button', 'btn-outline compact-btn', '配置模型');
-      qmBtn.type = 'button';
-      qmBtn.onclick = () => {
-        haptic(8);
-        $('worldDialog').close();
-        openConnectionDialog({ tab: 'models' });
-      };
-      quickModelBanner.append(qmInfo, qmBtn);
-      pane.append(quickModelBanner);
-
       const uiGroup = node('section', 'pref-group');
-      uiGroup.append(node('h3', '', '画面与阅读体验'));
+      uiGroup.append(node('h3', '', '常用体验'));
       uiGroup.append(
         mkSwitchRow('视觉主题', '墨印刊（默认）/ 暗绯刊 / 象牙纸本', [['noir', '墨印'], ['neon', '暗绯'], ['ivory', '纸本']], prefs.theme, v => { prefs.theme = v; savePrefs(); }),
         mkSwitchRow('画面模式', '沉浸剧场为全屏立绘逐句演播；书卷长文支持连续上下滚动阅读', [['galgame', '沉浸剧场'], ['stream', '书卷长文']], prefs.stageMode || 'galgame', v => {
@@ -18578,11 +18738,41 @@
           toast(v === 'galgame' ? '已切换至沉浸剧场模式' : '已切换至书卷长文模式');
         }),
         mkSwitchRow('正文字号', '适应你的阅读舒适度', [['normal', '标准'], ['large', '大字']], prefs.font, v => { prefs.font = v; savePrefs(); }),
-        mkSwitchRow('文字浮现', '逐字柔显如剧场字幕流（轻触第一下立刻补全，第二下继续）；即刻显示整句呈现', [['soft', '逐字柔显'], ['instant', '即刻显示']], prefs.textReveal || 'soft', v => {
+        mkSwitchRow('文字浮现', '逐字柔显如剧场字幕流；即刻显示整句呈现', [['soft', '逐字柔显'], ['instant', '即刻显示']], prefs.textReveal || 'soft', v => {
           prefs.textReveal = v;
           savePrefs();
           toast(v === 'soft' ? '已开启文字逐字柔显' : '已切换为即刻显示');
         }),
+        mkSwitchRow('洞察之瞳 · 心声显影', '仅玩家可见；解锁后可自动轻声播报心声，关闭时静默', [['on', '开启显影'], ['off', '暂时隐藏']], prefs.insightThoughts !== false ? 'on' : 'off', v => {
+          prefs.insightThoughts = v === 'on';
+          savePrefs();
+          syncInsightThoughtsPref(prefs.insightThoughts);
+          segmentDomCache.clear();
+          signature = '';
+          render();
+          if (hasAnyUnlockedInsight()) {
+            toast(prefs.insightThoughts ? '洞察之瞳 · 心声显影已开启' : '洞察之瞳 · 心声显影已关闭');
+          } else {
+            toast(prefs.insightThoughts ? '已设为开启（角色解锁洞察之瞳后生效）' : '已设为隐藏（角色解锁洞察之瞳后生效）');
+          }
+        }),
+        mkSwitchRow('落子防误触', '原位二次轻确认与短时收墨撤回', [['inline', '原位确认'], ['critical', '仅关键抉择'], ['off', '直接落子']], prefs.confirmMode, v => { prefs.confirmMode = v; savePrefs(); disarmChoice(); })
+      );
+      pane.append(uiGroup);
+
+      const paceFold = node('details', 'hub-fold pref-fold');
+      if (rosterFoldOpenState['sys:pace']) paceFold.open = true;
+      paceFold.ontoggle = () => { rosterFoldOpenState['sys:pace'] = paceFold.open; };
+      const pSum = node('summary', 'hub-fold-summary');
+      const pTitle = node('div', 'hub-fold-title');
+      pTitle.append(
+        node('strong', '', '演播节奏与进阶玩法'),
+        node('span', 'muted', '节拍、结算、押注、立绘呼吸、潜台词与常服轮换等 14 项设定')
+      );
+      pSum.append(pTitle, node('span', 'fold-caret', '▾'));
+      paceFold.append(pSum);
+      const paceBody = node('div', 'hub-fold-body');
+      paceBody.append(
         mkSwitchRow('状态微标', '静谧隐现在日常阅读时收起具体百分比，升温时自动浮现；全程常显随时可见', [['compact', '静谧隐现'], ['full', '全程常显']], prefs.galTelemetry || 'compact', v => {
           prefs.galTelemetry = v;
           savePrefs();
@@ -18610,19 +18800,6 @@
           controls();
           toast(v === 'staged' ? '已设为先行揭幕（写就即开演）' : '已设为完整揭幕（全部定格后开演）');
         }),
-        mkSwitchRow('洞察之瞳 · 心声显影', '仅玩家可见，志北不能据此提问；解锁后可自动轻声播报心声，关闭时完全静默', [['on', '开启显影'], ['off', '暂时隐藏']], prefs.insightThoughts !== false ? 'on' : 'off', v => {
-          prefs.insightThoughts = v === 'on';
-          savePrefs();
-          syncInsightThoughtsPref(prefs.insightThoughts);
-          segmentDomCache.clear();
-          signature = '';
-          render();
-          if (hasAnyUnlockedInsight()) {
-            toast(prefs.insightThoughts ? '洞察之瞳 · 心声显影已开启' : '洞察之瞳 · 心声显影已关闭');
-          } else {
-            toast(prefs.insightThoughts ? '已设为开启（角色解锁洞察之瞳后生效）' : '已设为隐藏（角色解锁洞察之瞳后生效）');
-          }
-        }),
         mkSwitchRow('演播节拍', '剧场快拍将日常交锋收紧为 4-8 句高张力短拍，频繁把话筒交还给你；文学深读保留自由长幕', [['theater', '剧场快拍'], ['novel', '文学深读']], curBeatDensity, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
@@ -18637,7 +18814,7 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('结算节奏', '场次收束允许同场 1-6 拍丝滑连打、免每拍等待副模型，在切场/购物/落印时批量精算；每拍即结维持逐轮即时结算', [['cluster', '场次收束'], ['per_turn', '每拍即结']], curSettleCadence, async v => {
+        mkSwitchRow('结算节奏', '场次收束允许同场 1-6 拍丝滑连打，切场或落印时批量精算；每拍即结逐轮结算', [['cluster', '场次收束'], ['per_turn', '每拍即结']], curSettleCadence, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
@@ -18651,7 +18828,7 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('挂机静默落印', '场次收束模式下，停留无操作 60 秒且未在翻抽屉/打字时在后台静默归档（不拉幕、不打断浏览）', [[true, '开启'], [false, '仅手动/切场']], curIdleSeal, async v => {
+        mkSwitchRow('挂机静默落印', '场次收束模式下，停留无操作 60 秒且未操作时后台静默归档', [[true, '开启'], [false, '仅手动/切场']], curIdleSeal, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
@@ -18665,7 +18842,7 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('天平前置押注', '在 C 档越界、破防、高警惕周旋或亮牌临界 4 类高张力冲突前，唤起天平筹码称重落锤', [[true, '开启'], [false, '关闭']], curScaleWager, async v => {
+        mkSwitchRow('天平前置押注', '在高张力博弈前唤起天平筹码称重落锤', [[true, '开启'], [false, '关闭']], curScaleWager, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
@@ -18679,7 +18856,7 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('主角表现', '鲜活互动保留连贯交锋与真实生理/内心反应；克制简练收紧对白；静默视角仅写动作与感官', [['natural', '鲜活互动'], ['faithful', '克制简练'], ['silent', '静默视角']], curProtagStyle, async v => {
+        mkSwitchRow('主角表现', '鲜活互动保留连贯交锋；克制简练收紧对白；静默视角仅写动作与感官', [['natural', '鲜活互动'], ['faithful', '克制简练'], ['silent', '静默视角']], curProtagStyle, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
@@ -18698,7 +18875,7 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('邂逅频次', '调节突发事件与推进契机的出现节奏（细水长流 / 自然节奏 / 暗涌频发）', [['slow', '细水长流'], ['standard', '自然节奏'], ['frequent', '暗涌频发']], curDirectorPacing, async v => {
+        mkSwitchRow('邂逅频次', '调节突发事件与推进契机的出现节奏', [['slow', '细水长流'], ['standard', '自然节奏'], ['frequent', '暗涌频发']], curDirectorPacing, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
@@ -18713,7 +18890,7 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('记忆深浅', '轻盈连贯保留近期关键脉络（流畅推荐）；深层回溯保留更长过往细节', [['balanced', '轻盈连贯'], ['full', '深层回溯']], curAnchorHistoryMode, async v => {
+        mkSwitchRow('记忆深浅', '轻盈连贯保留近期关键脉络；深层回溯保留更长过往细节', [['balanced', '轻盈连贯'], ['full', '深层回溯']], curAnchorHistoryMode, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
@@ -18742,7 +18919,7 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('女主日常常服轮换', '按日与外出/居家场合切换贴合人设的优雅常服（纯后台确定性托管，绝不报菜名打卡）', [[true, '开启'], [false, '经典单套']], curDailyOutfitRot, async v => {
+        mkSwitchRow('女主日常常服轮换', '按日与外出/居家场合切换贴合人设的常服', [[true, '开启'], [false, '经典单套']], curDailyOutfitRot, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
@@ -18756,7 +18933,7 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('女主主动挑穿赠衣', '好感与场合达标时偶有惊喜主动穿戴你送过的藏衣（可随时在衣橱固定或换下）', [[true, '开启'], [false, '关闭']], curAutoWearGifted, async v => {
+        mkSwitchRow('女主主动挑穿赠衣', '好感与场合达标时偶有惊喜主动穿戴你送过的藏衣', [[true, '开启'], [false, '关闭']], curAutoWearGifted, async v => {
           if (backendPrefBusy) return;
           backendPrefBusy = true;
           try {
@@ -18770,205 +18947,10 @@
             backendPrefBusy = false;
           }
         }),
-        mkSwitchRow('潜台词展现', '「指尖剥雾」需轻划、按住或点按揭开弦外之音；历史记录恒为明文', [['veil', '指尖剥雾'], ['direct', '直接明文']], prefs.subtextMode || 'veil', v => { prefs.subtextMode = v; savePrefs(); segmentDomCache.clear(); signature = ''; render(); }),
-        mkSwitchRow('落子防误触', '原位二次轻确认与短时收墨撤回，不弹遮挡窗口', [['inline', '原位确认'], ['critical', '仅关键抉择'], ['off', '直接落子']], prefs.confirmMode, v => { prefs.confirmMode = v; savePrefs(); disarmChoice(); })
+        mkSwitchRow('潜台词展现', '「指尖剥雾」需轻划、按住或点按揭开弦外之音；历史记录恒为明文', [['veil', '指尖剥雾'], ['direct', '直接明文']], prefs.subtextMode || 'veil', v => { prefs.subtextMode = v; savePrefs(); segmentDomCache.clear(); signature = ''; render(); })
       );
-      pane.append(uiGroup);
-
-      // Custom System-Level Rules (Primary Zone 0 + Secondary Stage 2, unlimited length)
-      const bp = snapshot?.preferences || {};
-      const normRulePos = v => (v === 'prepend' || v === 'user_tail') ? v : 'append';
-      const rulePosLabel = v => (v === 'prepend' ? '系统置顶' : (v === 'user_tail' ? '消息末尾' : '系统置底'));
-      const ruleConfigs = {
-        primary: {
-          tabLabel: '主模型 · 前景演播',
-          enKey: 'custom_rules_enabled',
-          posKey: 'custom_rules_position',
-          txtKey: 'custom_rules_text',
-          enabled: !!bp.custom_rules_enabled,
-          position: normRulePos(bp.custom_rules_position),
-          savedText: typeof bp.custom_rules_text === 'string' ? bp.custom_rules_text : '',
-          posTitle: '注入位置',
-          posSub: '系统置顶/置底写入 Zone 0（命中前缀缓存）；消息末尾挂在每轮 User 最底部（贴合最新上下文且不破坏系统缓存）',
-          placeholder: '填写主模型（前景演播）的自定义规则，不限字数。\n例如：\n- 对话节奏偏电影质感，减少解释性内心独白\n- 描写更侧重环境声响、光影与肢体微反应',
-          hint: '仅作用于主模型前景演播，不污染后台数值结算；系统置顶/置底内容不变时 100% 命中 KV 前缀缓存，消息末尾直接拼在每轮 User 尾部，重置存档与同步 GitHub 均自动保留。',
-        },
-        settlement: {
-          tabLabel: '副模型 · 后台结算',
-          enKey: 'settlement_custom_rules_enabled',
-          posKey: 'settlement_custom_rules_position',
-          txtKey: 'settlement_custom_rules_text',
-          enabled: !!bp.settlement_custom_rules_enabled,
-          position: normRulePos(bp.settlement_custom_rules_position),
-          savedText: typeof bp.settlement_custom_rules_text === 'string' ? bp.settlement_custom_rules_text : '',
-          posTitle: '注入位置',
-          posSub: '系统置顶/置底写入 Stage 2 系统提示词；消息末尾挂在每轮 User 尾部（同步作用于旁路任务）',
-          placeholder: '填写副模型（后台结构化结算 Stage 2）的自定义规则，不限字数。\n例如：\n- 当正文出现明显口是心非时，在 quality_flags 额外留意记录\n- 严禁改变裸 JSON 结构与合法标签白名单',
-          hint: '默认作用于副模型后台结算，与主模型互不干扰；开启上方同步开关后亦会按所选位置一并作用于道具融合、商城/服装工坊与 Stage 1.5 语音精修，重置存档与同步 GitHub 均自动保留。',
-        },
-      };
-      const pLen = ruleConfigs.primary.savedText.trim().length;
-      const sLen = ruleConfigs.settlement.savedText.trim().length;
-      const sAuxOn = !!bp.settlement_custom_rules_aux_enabled;
-      const summaryParts = [];
-      if (ruleConfigs.primary.enabled) summaryParts.push('主模型已开' + (pLen ? `(${pLen}字)` : '(空)'));
-      if (ruleConfigs.settlement.enabled) summaryParts.push('副模型已开' + (sAuxOn ? '+旁路' : '') + (sLen ? `(${sLen}字)` : '(空)'));
-      const ruleFold = node('details', 'hub-fold pref-fold custom-rule-fold');
-      ruleFold.open = !!customRuleFoldOpen;
-      ruleFold.ontoggle = () => { customRuleFoldOpen = !!ruleFold.open; };
-      const rSum = node('summary', 'hub-fold-summary');
-      const rTitle = node('div', 'hub-fold-title');
-      rTitle.append(
-        node('strong', '', '自定义系统级 Rule（主 / 副模型）'),
-        node('span', 'muted', summaryParts.length ? summaryParts.join(' · ') : '未启用（不限字数，本地持久保存）')
-      );
-      rSum.append(rTitle, node('span', 'fold-caret', '▾'));
-      ruleFold.append(rSum);
-
-      const rBody = node('div', 'hub-fold-body');
-      const tabBar = node('div', 'custom-rule-tabs');
-      tabBar.setAttribute('role', 'tablist');
-      for (const tabKey of ['primary', 'settlement']) {
-        const cfg = ruleConfigs[tabKey];
-        const tb = node('button', 'custom-rule-tab', cfg.tabLabel + (cfg.enabled ? ' · 开' : ''));
-        tb.type = 'button';
-        tb.setAttribute('role', 'tab');
-        tb.setAttribute('aria-selected', String(customRuleTab === tabKey));
-        tb.onclick = () => {
-          if (customRuleTab === tabKey) return;
-          haptic(6);
-          customRuleTab = tabKey;
-          customRuleFoldOpen = true;
-          renderWorld(true);
-        };
-        tabBar.append(tb);
-      }
-      rBody.append(tabBar);
-
-      const activeKey = customRuleTab === 'settlement' ? 'settlement' : 'primary';
-      const activeCfg = ruleConfigs[activeKey];
-      const existingDraft = customRuleDrafts[activeKey];
-      const curDraftText = (existingDraft && existingDraft.dirty) ? existingDraft.text : activeCfg.savedText;
-
-      const saveRulePatch = async (patch, successMsg, resetDraft = false) => {
-        if (backendPrefBusy) return;
-        backendPrefBusy = true;
-        try {
-          const res = await api('preferences', patch);
-          if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
-          if (resetDraft) customRuleDrafts[activeKey] = null;
-          toast(successMsg);
-          customRuleFoldOpen = true;
-          renderWorld(true);
-        } catch (err) {
-          toast('保存规则失败：' + (err?.message || err));
-        } finally {
-          backendPrefBusy = false;
-        }
-      };
-
-      rBody.append(
-        mkSwitchRow(
-          activeKey === 'primary' ? '启用主模型自定义 Rule' : '启用副模型自定义 Rule',
-          activeKey === 'primary' ? '开启后注入前景演播 Zone 0（下幕生效）' : '开启后注入后台结算 Stage 2 system_prompt（下幕生效）',
-          [[true, '开启'], [false, '关闭']],
-          activeCfg.enabled,
-          v => {
-            const curDraft = customRuleDrafts[activeKey];
-            const isCurDirty = Boolean(curDraft && curDraft.dirty);
-            const payload = { [activeCfg.enKey]: !!v };
-            if (isCurDirty) payload[activeCfg.txtKey] = curDraft.text;
-            void saveRulePatch(
-              payload,
-              (activeKey === 'primary' ? '主模型' : '副模型') + '自定义 Rule 已' + (v ? '开启（下幕生效）' : '关闭（下幕生效）'),
-              isCurDirty
-            );
-          }
-        ),
-        mkSwitchRow(
-          activeCfg.posTitle,
-          activeCfg.posSub,
-          [['prepend', '系统置顶'], ['append', '系统置底'], ['user_tail', '消息末尾']],
-          activeCfg.position,
-          v => {
-            void saveRulePatch(
-              { [activeCfg.posKey]: v },
-              (activeKey === 'primary' ? '主模型' : '副模型') + '注入位置已设为' + rulePosLabel(v) + '（下幕生效）'
-            );
-          }
-        )
-      );
-      if (activeKey === 'settlement') {
-        rBody.append(
-          mkSwitchRow(
-            '同步作用于道具推演与语音导演',
-            '开启后将下方副模型自定义 Rule 一并注入道具融合、商城/服装工坊与 Stage 1.5 语音精修（保持各自 JSON 铁律）',
-            [[true, '开启'], [false, '关闭']],
-            !!bp.settlement_custom_rules_aux_enabled,
-            v => {
-              const curDraft = customRuleDrafts[activeKey];
-              const isCurDirty = Boolean(curDraft && curDraft.dirty);
-              const payload = { settlement_custom_rules_aux_enabled: !!v };
-              if (isCurDirty) payload[activeCfg.txtKey] = curDraft.text;
-              void saveRulePatch(
-                payload,
-                v ? '已开启：副模型自定义 Rule 同步作用于道具推演与语音导演' : '已关闭：道具推演与语音导演恢复仅用内置专用提示词',
-                isCurDirty
-              );
-            }
-          )
-        );
-      }
-
-      const editorWrap = node('div', 'custom-rule-editor');
-      const ta = node('textarea', 'custom-rule-textarea');
-      ta.rows = 7;
-      ta.value = curDraftText;
-      ta.placeholder = activeCfg.placeholder;
-      ta.setAttribute('aria-label', activeCfg.tabLabel + ' 自定义系统级规则');
-
-      const metaRow = node('div', 'custom-rule-meta');
-      const countSpan = node('span', '', `当前 ${curDraftText.length} 字 · 不限字数`);
-      const dirtySpan = node('span', 'custom-rule-dirty', curDraftText !== activeCfg.savedText ? '有未保存修改' : '');
-      metaRow.append(countSpan, dirtySpan);
-
-      ta.oninput = () => {
-        const val = ta.value;
-        const isDirty = val !== activeCfg.savedText;
-        customRuleDrafts[activeKey] = isDirty ? { text: val, dirty: true } : null;
-        countSpan.textContent = `当前 ${val.length} 字 · 不限字数`;
-        dirtySpan.textContent = isDirty ? '有未保存修改' : '';
-      };
-
-      const actRow = node('div', 'custom-rule-actions');
-      const clearBtn = node('button', 'btn-outline compact-btn', '清空');
-      clearBtn.type = 'button';
-      clearBtn.onclick = () => {
-        if (backendPrefBusy) return;
-        haptic(8);
-        void saveRulePatch(
-          { [activeCfg.txtKey]: '' },
-          (activeKey === 'primary' ? '主模型' : '副模型') + '自定义 Rule 已清空',
-          true
-        );
-      };
-      const saveBtn = node('button', 'btn-gold compact-btn', '保存规则');
-      saveBtn.type = 'button';
-      saveBtn.onclick = () => {
-        haptic(10);
-        const val = ta.value;
-        const label = activeKey === 'primary' ? '主模型' : '副模型';
-        const suffix = activeCfg.enabled || !val.trim()
-          ? '（下幕生效，前缀缓存自动刷新）'
-          : '（请开启上方开关使其生效）';
-        void saveRulePatch({ [activeCfg.txtKey]: val }, `${label}自定义 Rule 已保存${suffix}`, true);
-      };
-      actRow.append(clearBtn, saveBtn);
-
-      editorWrap.append(ta, metaRow, actRow, node('p', 'custom-rule-hint', activeCfg.hint));
-      rBody.append(editorWrap);
-      ruleFold.append(rBody);
-      pane.append(ruleFold);
+      paceFold.append(paceBody);
+      pane.append(paceFold);
 
       const visualFold = node('details', 'hub-fold pref-fold');
       const vSum = node('summary', 'hub-fold-summary');
@@ -19031,14 +19013,14 @@
 
       const protagRow = node('div', 'pref-row');
       const protagLbl = node('div', 'pref-row-label');
-      const protagDesc = node('span', '', '开启后朗读 AI 正文中的 [D:徐志北]（恒走免费档，需绑定男声音色）。');
+      const protagDesc = node('span', '', '开启后朗读剧情中的主角对白与心声（恒免费，需在声学工坊绑定男声音色）。');
       protagLbl.append(node('strong', '', '主角配音（徐志北）'), protagDesc);
       const protagSwitch = node('div', 'seg-switch');
       const protagButtons = new Map();
 
       const actModeRow = node('div', 'pref-row');
       const actModeLbl = node('div', 'pref-row-label');
-      const actModeDesc = node('span', '', '区分旁白 [N] 与舞台动作 [A]：「独立动作」默认继承旁白并微调韵律。');
+      const actModeDesc = node('span', '', '区分旁白与舞台动作声线：「独立动作」默认继承旁白并微调韵律。');
       actModeLbl.append(node('strong', '', '动作声线模式'), actModeDesc);
       const actModeSwitch = node('div', 'seg-switch');
       const actModeButtons = new Map();
@@ -19090,13 +19072,23 @@
         if (curProtagStyle === 'silent') hints.push('当前为「仅动作感官」模式，切回「自然流畅」或「克制忠实」后方有主角台词');
         if (pOn && !hasProtagVoice) hints.push('尚未在声学工坊为徐志北绑定音色');
         if (!hints.length) {
-          hints.push(hasProtagVoice ? '已绑定徐志北音色；开启后朗读 [D:徐志北] 对白与 [T:徐志北] 心声（独立槽位/脑内混响区分 · 恒免费）' : '开启后朗读 [D:徐志北] 对白与 [T:徐志北] 心声；可在声学工坊选定男声音色');
+          hints.push(hasProtagVoice ? '已绑定徐志北音色；开启后朗读主角对白与脑内混响心声（恒免费）' : '开启后朗读主角对白与心声；可在声学工坊选定男声音色');
         }
         protagDesc.textContent = hints.join('；');
         actScopeRow.style.opacity = aMode === 'muted' ? '0.55' : '';
       };
 
+      let voiceRoutingBusy = false;
+      const setVoiceControlsBusy = busy => {
+        voiceRoutingBusy = busy;
+        for (const map of [protagButtons, actModeButtons, actScopeButtons, tierButtons, vdButtons, freeModelButtons, paidPrefButtons, freeBrButtons]) {
+          for (const btn of map.values()) btn.disabled = busy;
+        }
+      };
+
       const applyRoutingPatch = async (patch, okMsg) => {
+        if (voiceRoutingBusy) return;
+        setVoiceControlsBusy(true);
         try {
           const res = await VoiceClient.setVoiceRouting(patch);
           invalidateVoiceConfig();
@@ -19110,6 +19102,8 @@
           toast(okMsg || res?.msg || '语音路由已更新');
         } catch (err) {
           toast('语音路由保存失败：' + (err?.message || err));
+        } finally {
+          setVoiceControlsBusy(false);
         }
       };
 
@@ -19152,10 +19146,12 @@
         b.type = 'button';
         b.setAttribute('aria-pressed', 'false');
         b.onclick = async () => {
+          if (voiceRoutingBusy) return;
           haptic(8);
           if (tid === 'drama' && !window.confirm('旗舰导演档（Drama 3）将对三大女主全部台词启用导演声演，旁白、动作与主角仍免费。按字节计费较高（促销后约 $50/百万字节），确认切换？')) {
             return;
           }
+          setVoiceControlsBusy(true);
           try {
             const res = await VoiceClient.setVoiceTier(tid);
             invalidateVoiceConfig();
@@ -19171,6 +19167,8 @@
             toast((res.msg || '语音品质档位已切换') + '（已刷新本幕音频缓存）');
           } catch (err) {
             toast(err.message || '档位切换失败');
+          } finally {
+            setVoiceControlsBusy(false);
           }
         };
         tierButtons.set(tid, b);
@@ -19205,14 +19203,20 @@
         b.type = 'button';
         b.setAttribute('aria-pressed', String(val === 'off'));
         b.onclick = async () => {
+          if (voiceRoutingBusy) return;
           haptic(8);
-          const msgMap = {
-            off: '已关闭语音导演精修（0 额外费用）',
-            smart: '语音导演已切至「智能按需」（Drama 3 / 亲密高张力场自动并行精修）',
-            always: '语音导演已切至「全开」（三档每幕自动并行精修）'
-          };
-          const saved = await saveAgyConfigPatch({ voice_director: { mode: val } }, msgMap[val]);
-          if (saved) markVdUI(agyConfigCache);
+          setVoiceControlsBusy(true);
+          try {
+            const msgMap = {
+              off: '已关闭语音导演精修（0 额外费用）',
+              smart: '语音导演已切至「智能按需」（Drama 3 / 亲密高张力场自动并行精修）',
+              always: '语音导演已切至「全开」（三档每幕自动并行精修）'
+            };
+            const saved = await saveAgyConfigPatch({ voice_director: { mode: val } }, msgMap[val]);
+            if (saved) markVdUI(agyConfigCache);
+          } finally {
+            setVoiceControlsBusy(false);
+          }
         };
         vdButtons.set(val, b);
         vdSwitch.append(b);
@@ -19259,14 +19263,29 @@
       }
       freeBrRow.append(freeBrLbl, freeBrSwitch);
 
-      voiceGroup.append(tierRow, freeModelRow, paidPrefRow, freeBrRow, vdRow, protagRow, actModeRow, actScopeRow);
+      voiceGroup.append(tierRow, protagRow, actModeRow, actScopeRow);
       pane.append(voiceGroup);
 
-      // Collapsible Fish API Key Card (auto-opens only when unconfigured)
+      // Collapsible Advanced Voice Routing, API Key & Diagnostics Maintenance
+      const advVoiceFold = node('details', 'hub-fold pref-fold');
+      if (rosterFoldOpenState['sys:voiceAdv']) advVoiceFold.open = true;
+      advVoiceFold.ontoggle = () => { rosterFoldOpenState['sys:voiceAdv'] = advVoiceFold.open; };
+      const advVSum = node('summary', 'hub-fold-summary');
+      const advVTitle = node('div', 'hub-fold-title');
+      advVTitle.append(
+        node('strong', '', '进阶语音、密钥与缓存维护'),
+        node('span', 'muted', '免费通道引擎、码率、预拉策略、语音导演、API 密钥与诊断日志')
+      );
+      advVSum.append(advVTitle, node('span', 'fold-caret', '▾'));
+      advVoiceFold.append(advVSum);
+      const advVBody = node('div', 'hub-fold-body');
+      advVBody.append(freeModelRow, paidPrefRow, freeBrRow, vdRow);
+
+      // Collapsible Fish API Key Card (inside advanced maintenance)
       const keyFold = node('details', 'hub-fold pref-fold');
       const keySum = node('summary', 'hub-fold-summary');
       const keyTitleWrap = node('div', 'hub-fold-title');
-      const keyDesc = node('span', 'muted', '正在检测本地受保护缓存 (.cache/fish_api_key.json)…');
+      const keyDesc = node('span', 'muted', '正在检测本地密钥状态…');
       keyTitleWrap.append(node('strong', '', 'Fish Audio API 密钥'), keyDesc);
       const keyRight = node('span', 'fold-right');
       const keyBadge = node('span', 'cost-chip', '检测中');
@@ -19291,7 +19310,7 @@
       keyFormRow.append(keyInput, keySaveBtn, keyTestBtn, keyClearBtn);
       keyBody.append(keyFormRow);
       keyFold.append(keyBody);
-      pane.append(keyFold);
+      advVBody.append(keyFold);
 
       const refreshVoiceKeyAndTier = async () => {
         try {
@@ -19337,6 +19356,7 @@
       keyTestBtn.onclick = () => { haptic(8); void doSaveKey(true); };
       keyClearBtn.onclick = async () => {
         haptic(8);
+        keySaveBtn.disabled = keyTestBtn.disabled = keyClearBtn.disabled = true;
         try {
           const res = await VoiceClient.clearFishKey();
           invalidateVoiceConfig();
@@ -19344,6 +19364,8 @@
           await refreshVoiceKeyAndTier();
         } catch (err) {
           toast(err.message || '清除失败');
+        } finally {
+          keySaveBtn.disabled = keyTestBtn.disabled = keyClearBtn.disabled = false;
         }
       };
 
@@ -19365,17 +19387,23 @@
       diagRefreshBtn.type = 'button';
       const diagCopyBtn = node('button', 'btn-outline', '复制报告');
       diagCopyBtn.type = 'button';
+      const diagClearLogBtn = node('button', 'btn-outline', '清空日志');
+      diagClearLogBtn.type = 'button';
       const clearFreeCacheBtn = node('button', 'btn-outline', '清免费缓存');
       clearFreeCacheBtn.type = 'button';
+      const clearPaidCacheBtn = node('button', 'btn-outline', '清付费缓存');
+      clearPaidCacheBtn.type = 'button';
       const clearAllCacheBtn = node('button', 'btn-outline', '清全部缓存');
       clearAllCacheBtn.type = 'button';
-      diagTools.append(diagRefreshBtn, diagCopyBtn, clearFreeCacheBtn, clearAllCacheBtn);
+      diagTools.append(diagRefreshBtn, diagCopyBtn, diagClearLogBtn, clearFreeCacheBtn, clearPaidCacheBtn, clearAllCacheBtn);
       const diagPre = node('pre', '');
       diagPre.style.cssText = 'margin:8px 0 0;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);font-size:11.5px;line-height:1.45;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-variant-numeric:tabular-nums;';
       diagPre.textContent = '展开后自动拉取最近诊断记录…';
       diagBody.append(diagTools, diagPre);
       diagFold.append(diagBody);
-      pane.append(diagFold);
+      advVBody.append(diagFold);
+      advVoiceFold.append(advVBody);
+      pane.append(advVoiceFold);
 
       let lastDiagReport = '';
       const loadVoiceDiagnostics = async () => {
@@ -19432,20 +19460,51 @@
           toast('请手动长按上方日志框复制');
         }
       };
+      diagClearLogBtn.onclick = () => {
+        haptic(6);
+        if (typeof VoiceClient.clearDiagnostics === 'function') VoiceClient.clearDiagnostics();
+        toast('已清空前端语音诊断记录');
+        void loadVoiceDiagnostics();
+      };
+      const setCacheBtnsBusy = busy => {
+        clearFreeCacheBtn.disabled = clearPaidCacheBtn.disabled = clearAllCacheBtn.disabled = busy;
+      };
       clearFreeCacheBtn.onclick = async () => {
+        if (clearFreeCacheBtn.disabled) return;
         haptic(8);
+        setCacheBtnsBusy(true);
         try {
           const res = await VoiceClient.clearTtsCache('free');
-          clearAudioCache();
-          toast(`已清理免费语音缓存（释放 ${Math.round(((res?.freed_disk_bytes || 0) + (res?.freed_mem_bytes || 0)) / 1024)} KB）`);
+          clearFreeAudioCache();
+          toast(`已清理免费语音缓存（释放 ${Math.round(((res?.freed_disk_bytes || 0) + (res?.freed_mem_bytes || 0)) / 1024)} KB，付费缓存保留）`);
           void loadVoiceDiagnostics();
         } catch (err) {
           toast('清理失败：' + (err?.message || err));
+        } finally {
+          setCacheBtnsBusy(false);
+        }
+      };
+      clearPaidCacheBtn.onclick = async () => {
+        if (clearPaidCacheBtn.disabled) return;
+        haptic(8);
+        if (!window.confirm('清理付费缓存将删除已付费合成的女主音频，回听旧台词需重新计费。确认继续？')) return;
+        setCacheBtnsBusy(true);
+        try {
+          const res = await VoiceClient.clearTtsCache('paid');
+          clearPaidAudioCache();
+          toast(`已清理付费语音缓存（释放 ${Math.round(((res?.freed_disk_bytes || 0) + (res?.freed_mem_bytes || 0)) / 1024)} KB）`);
+          void loadVoiceDiagnostics();
+        } catch (err) {
+          toast('清理失败：' + (err?.message || err));
+        } finally {
+          setCacheBtnsBusy(false);
         }
       };
       clearAllCacheBtn.onclick = async () => {
+        if (clearAllCacheBtn.disabled) return;
         haptic(8);
         if (!window.confirm('清理全部缓存会一并删除已付费合成的女主音频，上滑回听将重新计费。确认继续？')) return;
+        setCacheBtnsBusy(true);
         try {
           const res = await VoiceClient.clearTtsCache('all');
           clearAudioCache();
@@ -19453,6 +19512,8 @@
           void loadVoiceDiagnostics();
         } catch (err) {
           toast('清理失败：' + (err?.message || err));
+        } finally {
+          setCacheBtnsBusy(false);
         }
       };
 
@@ -19741,6 +19802,203 @@
     modelGroup.append(openModelCenterBtn);
     pane.append(modelGroup);
 
+    // Custom System-Level Rules (Advanced · relocated from Display tab to Models & Engine tab)
+    {
+      const bp = snapshot?.preferences || {};
+      const normRulePos = v => (v === 'prepend' || v === 'user_tail') ? v : 'append';
+      const rulePosLabel = v => (v === 'prepend' ? '系统置顶' : (v === 'user_tail' ? '消息末尾' : '系统置底'));
+      const ruleConfigs = {
+        primary: {
+          tabLabel: '主模型 · 前景演播',
+          enKey: 'custom_rules_enabled',
+          posKey: 'custom_rules_position',
+          txtKey: 'custom_rules_text',
+          enabled: !!bp.custom_rules_enabled,
+          position: normRulePos(bp.custom_rules_position),
+          savedText: typeof bp.custom_rules_text === 'string' ? bp.custom_rules_text : '',
+          posTitle: '注入位置',
+          posSub: '系统置顶/置底写入静态系统前缀；消息末尾挂在每轮对话最底部',
+          placeholder: '填写主模型（前景演播）的自定义规则，不限字数。\n例如：\n- 对话节奏偏电影质感，减少解释性内心独白\n- 描写更侧重环境声响、光影与肢体微反应',
+          hint: '仅作用于主模型前景演播，重置存档与同步均自动保留。',
+        },
+        settlement: {
+          tabLabel: '副模型 · 后台结算',
+          enKey: 'settlement_custom_rules_enabled',
+          posKey: 'settlement_custom_rules_position',
+          txtKey: 'settlement_custom_rules_text',
+          enabled: !!bp.settlement_custom_rules_enabled,
+          position: normRulePos(bp.settlement_custom_rules_position),
+          savedText: typeof bp.settlement_custom_rules_text === 'string' ? bp.settlement_custom_rules_text : '',
+          posTitle: '注入位置',
+          posSub: '系统置顶/置底写入后台结算系统指令；消息末尾挂在每轮请求尾部',
+          placeholder: '填写副模型（后台结构化结算）的自定义规则，不限字数。\n例如：\n- 当正文出现明显口是心非时，在偏离标注中留意记录\n- 严禁改变结构化结算格式与合法标签范围',
+          hint: '默认作用于副模型后台结算，开启同步开关后一并作用于道具推演与语音导演精修。',
+        },
+      };
+      const pLen = ruleConfigs.primary.savedText.trim().length;
+      const sLen = ruleConfigs.settlement.savedText.trim().length;
+      const sAuxOn = !!bp.settlement_custom_rules_aux_enabled;
+      const summaryParts = [];
+      if (ruleConfigs.primary.enabled) summaryParts.push('主模型已开' + (pLen ? `(${pLen}字)` : '(空)'));
+      if (ruleConfigs.settlement.enabled) summaryParts.push('副模型已开' + (sAuxOn ? '+旁路' : '') + (sLen ? `(${sLen}字)` : '(空)'));
+      const ruleFold = node('details', 'hub-fold pref-fold custom-rule-fold');
+      ruleFold.open = !!customRuleFoldOpen;
+      ruleFold.ontoggle = () => { customRuleFoldOpen = !!ruleFold.open; };
+      const rSum = node('summary', 'hub-fold-summary');
+      const rTitle = node('div', 'hub-fold-title');
+      rTitle.append(
+        node('strong', '', '自定义系统级 Rule（主 / 副模型 · 高级）'),
+        node('span', 'muted', summaryParts.length ? summaryParts.join(' · ') : '未启用（不限字数，本地持久保存）')
+      );
+      rSum.append(rTitle, node('span', 'fold-caret', '▾'));
+      ruleFold.append(rSum);
+
+      const rBody = node('div', 'hub-fold-body');
+      const tabBar = node('div', 'custom-rule-tabs');
+      tabBar.setAttribute('role', 'tablist');
+      for (const tabKey of ['primary', 'settlement']) {
+        const cfg = ruleConfigs[tabKey];
+        const tb = node('button', 'custom-rule-tab', cfg.tabLabel + (cfg.enabled ? ' · 开' : ''));
+        tb.type = 'button';
+        tb.setAttribute('role', 'tab');
+        tb.setAttribute('aria-selected', String(customRuleTab === tabKey));
+        tb.onclick = () => {
+          if (customRuleTab === tabKey) return;
+          haptic(6);
+          customRuleTab = tabKey;
+          customRuleFoldOpen = true;
+          renderWorld(true);
+        };
+        tabBar.append(tb);
+      }
+      rBody.append(tabBar);
+
+      const activeKey = customRuleTab === 'settlement' ? 'settlement' : 'primary';
+      const activeCfg = ruleConfigs[activeKey];
+      const existingDraft = customRuleDrafts[activeKey];
+      const curDraftText = (existingDraft && existingDraft.dirty) ? existingDraft.text : activeCfg.savedText;
+
+      const saveRulePatch = async (patch, successMsg, resetDraft = false) => {
+        if (backendPrefBusy) return;
+        backendPrefBusy = true;
+        try {
+          const res = await api('preferences', patch);
+          if (snapshot && res?.preferences) snapshot.preferences = res.preferences;
+          if (resetDraft) customRuleDrafts[activeKey] = null;
+          toast(successMsg);
+          customRuleFoldOpen = true;
+          renderWorld(true);
+        } catch (err) {
+          toast('保存规则失败：' + (err?.message || err));
+        } finally {
+          backendPrefBusy = false;
+        }
+      };
+
+      rBody.append(
+        mkSwitchRow(
+          activeKey === 'primary' ? '启用主模型自定义 Rule' : '启用副模型自定义 Rule',
+          activeKey === 'primary' ? '开启后注入前景演播系统前缀（下幕生效）' : '开启后注入后台结算系统指令（下幕生效）',
+          [[true, '开启'], [false, '关闭']],
+          activeCfg.enabled,
+          v => {
+            const curDraft = customRuleDrafts[activeKey];
+            const isCurDirty = Boolean(curDraft && curDraft.dirty);
+            const payload = { [activeCfg.enKey]: !!v };
+            if (isCurDirty) payload[activeCfg.txtKey] = curDraft.text;
+            void saveRulePatch(
+              payload,
+              (activeKey === 'primary' ? '主模型' : '副模型') + '自定义 Rule 已' + (v ? '开启（下幕生效）' : '关闭（下幕生效）'),
+              isCurDirty
+            );
+          }
+        ),
+        mkSwitchRow(
+          activeCfg.posTitle,
+          activeCfg.posSub,
+          [['prepend', '系统置顶'], ['append', '系统置底'], ['user_tail', '消息末尾']],
+          activeCfg.position,
+          v => {
+            void saveRulePatch(
+              { [activeCfg.posKey]: v },
+              (activeKey === 'primary' ? '主模型' : '副模型') + '注入位置已设为' + rulePosLabel(v) + '（下幕生效）'
+            );
+          }
+        )
+      );
+      if (activeKey === 'settlement') {
+        rBody.append(
+          mkSwitchRow(
+            '同步作用于道具推演与语音导演',
+            '开启后将副模型自定义 Rule 一并注入道具融合、定制工坊与语音精修',
+            [[true, '开启'], [false, '关闭']],
+            !!bp.settlement_custom_rules_aux_enabled,
+            v => {
+              const curDraft = customRuleDrafts[activeKey];
+              const isCurDirty = Boolean(curDraft && curDraft.dirty);
+              const payload = { settlement_custom_rules_aux_enabled: !!v };
+              if (isCurDirty) payload[activeCfg.txtKey] = curDraft.text;
+              void saveRulePatch(
+                payload,
+                v ? '已开启：副模型自定义 Rule 同步作用于道具推演与语音导演' : '已关闭：道具推演与语音导演恢复仅用内置专用提示词',
+                isCurDirty
+              );
+            }
+          )
+        );
+      }
+
+      const editorWrap = node('div', 'custom-rule-editor');
+      const ta = node('textarea', 'custom-rule-textarea');
+      ta.rows = 7;
+      ta.value = curDraftText;
+      ta.placeholder = activeCfg.placeholder;
+      ta.setAttribute('aria-label', activeCfg.tabLabel + ' 自定义系统级规则');
+
+      const metaRow = node('div', 'custom-rule-meta');
+      const countSpan = node('span', '', `当前 ${curDraftText.length} 字 · 不限字数`);
+      const dirtySpan = node('span', 'custom-rule-dirty', curDraftText !== activeCfg.savedText ? '有未保存修改' : '');
+      metaRow.append(countSpan, dirtySpan);
+
+      ta.oninput = () => {
+        const val = ta.value;
+        const isDirty = val !== activeCfg.savedText;
+        customRuleDrafts[activeKey] = isDirty ? { text: val, dirty: true } : null;
+        countSpan.textContent = `当前 ${val.length} 字 · 不限字数`;
+        dirtySpan.textContent = isDirty ? '有未保存修改' : '';
+      };
+
+      const actRow = node('div', 'custom-rule-actions');
+      const clearBtn = node('button', 'btn-outline compact-btn', '清空');
+      clearBtn.type = 'button';
+      clearBtn.onclick = () => {
+        if (backendPrefBusy) return;
+        haptic(8);
+        void saveRulePatch(
+          { [activeCfg.txtKey]: '' },
+          (activeKey === 'primary' ? '主模型' : '副模型') + '自定义 Rule 已清空',
+          true
+        );
+      };
+      const saveBtn = node('button', 'btn-gold compact-btn', '保存规则');
+      saveBtn.type = 'button';
+      saveBtn.onclick = () => {
+        haptic(10);
+        const val = ta.value;
+        const label = activeKey === 'primary' ? '主模型' : '副模型';
+        const suffix = activeCfg.enabled || !val.trim()
+          ? '（下幕生效）'
+          : '（请开启上方开关使其生效）';
+        void saveRulePatch({ [activeCfg.txtKey]: val }, `${label}自定义 Rule 已保存${suffix}`, true);
+      };
+      actRow.append(clearBtn, saveBtn);
+
+      editorWrap.append(ta, metaRow, actRow, node('p', 'custom-rule-hint', activeCfg.hint));
+      rBody.append(editorWrap);
+      ruleFold.append(rBody);
+      pane.append(ruleFold);
+    }
+
     const srvGroup = node('section', 'pref-group');
     srvGroup.append(node('h3', '', isAgy ? 'Antigravity 独立引擎与维护' : 'Operit 2 桥接与维护'));
 
@@ -19859,6 +20117,7 @@
       ksOwner: activeKeepsakeOwner,
       ksConfirm: keepsakeConfirmDiscardId,
       shopShelf: activeShopShelf,
+      shopSection: activeShopSection,
       shopCat: activeShopCat,
       shopFilter: activeShopFilter,
       sysSub: activeSystemSubTab,
@@ -19884,6 +20143,12 @@
       shopRev: shopCatalog?.revision || '',
       shopCount: shopCatalog?.items?.length || 0,
       voiceSig: voiceConfigCache ? voiceRoutingSig(voiceConfigCache) : activeVoiceTier,
+      agyReady: activeHubTab === 'system' ? [
+        agyConfigCache?.primary?.model_id || '',
+        agyConfigCache?.settlement?.protocol || '',
+        Boolean(agyConfigCache?.voice_director?.channel_ready),
+        agyConfigCache?.voice_director?.mode || 'off'
+      ].join('|') : '',
       bridge: (activeHubTab === 'system' && activeSystemSubTab === 'bridge') ? snapshot?.bridge_connected : null,
       model: (activeHubTab === 'system' && activeSystemSubTab === 'bridge') ? snapshot?.bridge_model?.model_id : null,
       workerRunner: (activeHubTab === 'system' && activeSystemSubTab === 'bridge') ? (snapshot?.preferences?.worker_runner || snapshot?.bridge?.worker_runner || 'auto') : null,
@@ -20059,9 +20324,10 @@
     }, null, 2);
     if ($('agySettleTestResult')) {
       $('agySettleTestResult').textContent = '';
+      $('agySettleTestResult').hidden = true;
       $('agySettleTestResult').classList.remove('is-ok', 'is-err');
     }
-    for (const [keyId, btnId] of [['agySettleApiKey', 'agyToggleKeyVis'], ['agyMbApiKey', 'agyMbToggleKeyVis'], ['agyVdApiKey', '']]) {
+    for (const [keyId, btnId] of [['agySettleApiKey', 'agyToggleKeyVis'], ['agyMbApiKey', 'agyMbToggleKeyVis'], ['agyVdApiKey', 'agyVdToggleKeyVis']]) {
       if ($(keyId)) {
         $(keyId).value = '';
         $(keyId).classList.add('is-masked');
@@ -20459,6 +20725,7 @@
   function maybeAutoOpenPrologueFolio() {
     const folio = $('prologueFolio');
     if (!folio || !folio.hidden) return;
+    if (document.querySelector('dialog[open]')) return;
     const w = snapshot?.world;
     const p = snapshot?.playback;
     if (!w || !p?.segment_id) return;
@@ -20792,7 +21059,13 @@
     const hasBagNotice = !!(w?.tasks?.current || w?.tasks?.pending_item || w?.items?.length > 0 || w?.intimate?.keepsakes?.length > 0);
     if ($('dockRosterDot')) $('dockRosterDot').hidden = !(stageCast.length > 0);
     if ($('dockBagDot')) $('dockBagDot').hidden = !hasBagNotice;
-    if ($('hudMenuDot')) $('hudMenuDot').hidden = !hasBagNotice;
+    if ($('hudMenuDot')) {
+      $('hudMenuDot').hidden = !(hasBagNotice || agyQuotaLowWarn);
+      $('hudMenuDot').classList.toggle('is-quota-warn', agyQuotaLowWarn);
+    }
+    if ($('settingsBtn')) {
+      $('settingsBtn').title = agyQuotaLowWarn ? '档案与系统设定（模型额度偏低）' : '档案与系统设定';
+    }
 
     let pvSig = '';
     const readerPvForSig = activeReaderPreview();
@@ -21034,6 +21307,7 @@
           && i.giftable !== false && i.fields['可赠予'] !== '否'
           && ['', '无', '未使用', '徐志北'].includes(i.fields['使用对象']))
         .map(i => [i.id, i.name + ' × ' + i.quantity]));
+      syncGiveFormMeta();
       options('recoveryItem', [
         ['', '请选择恢复道具'],
         ...w.items
@@ -21337,6 +21611,7 @@
       }
     } catch (_) {
       handoffPreview = null;
+      toast('进度同步稍慢，请轻触继续阅读');
       render();
     } finally {
       catchingUp = false;
@@ -21437,6 +21712,9 @@
       shopLoading = false;
       activeShopShelf = 'abyss';
       activeShopCat = activeShopFilter = 'all';
+      activeShopSection = 'shelf';
+      lastGiveItemId = '';
+      Object.keys(wardrobePendingCtx).forEach(k => delete wardrobePendingCtx[k]);
       galgameAttachedThoughts = [];
       seenGalBuffIds.clear();
       revealedSubtextKeys.clear();
@@ -21444,6 +21722,19 @@
       resetDailyTacticState('');
       galBuffRailExpanded = false;
       closeGalBuffPopover();
+      closeLorePopover();
+      closeThoughtPopover({ stopAudio: true });
+      if (composerSheetOpen) closeComposerSheet();
+      if ($('gazeLens')?.classList.contains('is-open')) closeGazeLens();
+      if (topPeekOpen) { topPeekOpen = false; renderTopPeekDrawer(); }
+      interruptSheetOpen = false;
+      if ($('interruptQuickSheet')) $('interruptQuickSheet').hidden = true;
+      if ($('interruptInput')) $('interruptInput').value = '';
+      ++phoneReqSeq;
+      ++phoneOpSeq;
+      phoneCacheData = null;
+      phoneBusy = false;
+      if ($('phoneDialog')?.open) $('phoneDialog').close();
       stopVoice();
       clearAudioCache();
       audioMessage = null;
@@ -22205,7 +22496,7 @@
     uiCue('tap');
     const dock = $('inkCommitDock');
     if (!dock) {
-      void enqueue(text, op, optionId);
+      void enqueue(text, op, optionId, { attached, rawDraft, dailyTactic: savedTactic?.stance || '' });
       return;
     }
     const card = node('article', 'msg player is-ink-drying');
@@ -22251,16 +22542,26 @@
   document.addEventListener('pointerdown', e => {
     if (armedChoice && !e.target.closest?.('#choices')) disarmChoice();
   }, { passive: true });
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') {
-      if (inkCommit) { e.preventDefault(); recallInkCommit(); }
-      else if (armedChoice) disarmChoice();
-    }
-  });
 
   async function enqueue(text, op = null, optionId = 'CUSTOM', extraOpts = null) {
     if (enqueueBusy || baseBlocked() || !text.trim() || (optionId !== 'BEGIN' && !canDecide())) return;
     enqueueBusy = true;
+    let shouldRestoreCustomOnExit = optionId === 'CUSTOM' && Boolean(extraOpts?.rawDraft || extraOpts?.attached || (!op && text));
+    const restoreCustomDraftAndAttach = () => {
+      if (!shouldRestoreCustomOnExit) return;
+      shouldRestoreCustomOnExit = false;
+      if (extraOpts?.attached && !pendingItemAttachment) {
+        pendingItemAttachment = extraOpts.attached;
+        renderSheetAttachBar();
+      }
+      const restoreTxt = String(extraOpts?.rawDraft || (!op ? text : '') || '');
+      if (restoreTxt && !cache.draft) {
+        cache.draft = restoreTxt;
+        syncDraftInputs(restoreTxt);
+        syncInputHeight($('input'));
+        save();
+      }
+    };
     controls();
     try {
       const capturedDailyTactic = String(extraOpts?.dailyTactic ?? dailyTacticState?.stance ?? '');
@@ -22289,20 +22590,12 @@
           attached: extraOpts?.attached || null,
           rawDraft: extraOpts?.rawDraft || '',
         });
-        if (wagerRes === 'opened') return;
+        if (wagerRes === 'opened') {
+          shouldRestoreCustomOnExit = false;
+          return;
+        }
         if (wagerRes === 'error') {
-          if (optionId === 'CUSTOM') {
-            if (extraOpts?.attached && !pendingItemAttachment) {
-              pendingItemAttachment = extraOpts.attached;
-              renderSheetAttachBar();
-            }
-            const restoreTxt = String(extraOpts?.rawDraft || text || '');
-            if (restoreTxt && !cache.draft) {
-              cache.draft = restoreTxt;
-              syncDraftInputs(restoreTxt);
-              save();
-            }
-          }
+          restoreCustomDraftAndAttach();
           controls();
           return;
         }
@@ -22313,11 +22606,7 @@
           : optionCost(optionId);
         const provUsed = provisionalStaminaUsed();
         if (resting() || !afford(neededCost)) {
-          if (optionId === 'CUSTOM' && !op && !cache.draft) {
-            cache.draft = text;
-            syncDraftInputs(text);
-            save();
-          }
+          restoreCustomDraftAndAttach();
           controls();
           toast(resting() ? '当前体力见底，请先选择休息地点与时长，或使用恢复道具' : ('当前可用体力不足以暂扣 ' + neededCost + ' 体力（本场已暂记 ' + provUsed + '）'));
           return;
@@ -22350,6 +22639,7 @@
         controls();
         return;
       }
+      shouldRestoreCustomOnExit = false;
       if (optionId === 'CUSTOM') {
         clearCustomOptionBase();
         syncDraftInputs(keepDraft ? cache.draft : '');
@@ -22361,6 +22651,7 @@
       }
       await dispatch();
     } finally {
+      restoreCustomDraftAndAttach();
       enqueueBusy = false;
       controls();
     }
@@ -22660,7 +22951,7 @@
     cache.voice = true;
     save();
     if (wasMuted) syncVoicePlaybackPref(true);
-    void speak(audioMessage.m, audioMessage.id);
+    void speak(audioMessage.m, audioMessage.id, speakOptsForMessage(audioMessage.m));
   };
 
   if ($('messages')) {
@@ -22686,6 +22977,10 @@
       return;
     }
     if (e.target.closest('button,a,input,textarea,select,summary,details,.is-ink-drying,.subtext-ruby') || getSelection()?.toString()) return;
+    if ($('thoughtPopover') && !$('thoughtPopover').hidden) {
+      closeThoughtPopover({ stopAudio: true });
+      return;
+    }
     if ($('lorePopover') && !$('lorePopover').hidden) {
       closeLorePopover();
       return;
@@ -22712,6 +23007,14 @@
         haptic(6);
         galgameExpanded = false;
         renderGalgameStage(snapshot?.world);
+        return;
+      }
+      if ($('thoughtPopover') && !$('thoughtPopover').hidden) {
+        closeThoughtPopover({ stopAudio: true });
+        return;
+      }
+      if ($('lorePopover') && !$('lorePopover').hidden) {
+        closeLorePopover();
         return;
       }
       if ($('galgameBuffPopover') && !$('galgameBuffPopover').hidden) {
@@ -23089,6 +23392,7 @@
     try {
       await api('tasks/' + encodeURIComponent(task.request_id) + '/review-decision', { decision });
       if (decision === 'regenerate') toast('已附定向纠偏提示，正在重新演播本幕……');
+      else if (decision === 'accept') toast('本幕已按原貌留存入档');
       else if (decision === 'accept_with_correction') toast('本幕已留存入档，下轮将自动温和回拉');
       else if (decision === 'cancel') toast('已撤回本幕，预扣体力全额退还');
     } catch (e) {
@@ -23166,6 +23470,38 @@
     $('actionDialog').close();
     await enqueue(moveText, moveOp);
   };
+  let lastGiveItemId = '';
+  function syncGiveFormMeta({ resetFields = false } = {}) {
+    const id = $('item')?.value || '';
+    const item = (snapshot?.world?.items || []).find(i => i && i.id === id) || null;
+    const itemChanged = Boolean(resetFields || id !== lastGiveItemId);
+    lastGiveItemId = id;
+    const maxQty = Math.max(1, Number(item?.quantity || 1));
+    const qtyWrap = $('giveQuantityWrap');
+    const qtyInp = $('giveQuantity');
+    if (qtyWrap && qtyInp) {
+      qtyWrap.hidden = !item || maxQty <= 1;
+      qtyInp.max = String(maxQty);
+      if (maxQty <= 1 || itemChanged) {
+        qtyInp.value = '1';
+      } else if (document.activeElement !== qtyInp) {
+        const curV = Math.max(1, Math.min(maxQty, Math.trunc(Number(qtyInp.value) || 1)));
+        qtyInp.value = String(curV);
+      }
+    }
+    if ($('giveCostChip')) {
+      $('giveCostChip').textContent = !item ? '按件交付' : (maxQty > 1 ? ('可选数量 · 现有 ' + maxQty) : '单件交付');
+    }
+    const wearWrap = $('giveWearAfterWrap');
+    const wearChk = $('giveWearAfter');
+    if (wearWrap && wearChk) {
+      const recWho = $('recipient')?.value || '';
+      const canWear = Boolean(item && item.wardrobe && typeof item.wardrobe === 'object' && PEOPLE.includes(recWho));
+      wearWrap.hidden = !canWear;
+      if (!canWear || itemChanged) wearChk.checked = false;
+    }
+  }
+
   $('giveForm').onsubmit = async e => {
     e.preventDefault();
     if ($('give').disabled) return;
@@ -23177,16 +23513,35 @@
       controls();
       return;
     }
+    const maxQty = Math.max(1, Number(item.quantity || 1));
+    let qty = 1;
+    if (maxQty > 1) {
+      const rawStr = String($('giveQuantity')?.value ?? '').trim();
+      const parsed = Number(rawStr);
+      if (!rawStr || !Number.isInteger(parsed) || parsed < 1 || parsed > maxQty) {
+        toast('请输入 1～' + maxQty + ' 之间的整数数量');
+        $('giveQuantity')?.focus();
+        return;
+      }
+      qty = parsed;
+    }
+    const wearAfter = Boolean(item.wardrobe && PEOPLE.includes(who) && $('giveWearAfter')?.checked);
+    const opPayload = { code: 'transfer_item', item_id: id, recipient: who, quantity: qty };
+    if (wearAfter) opPayload.wear_after = true;
+    const qtyText = maxQty > 1 ? (qty === maxQty ? '整组' : (qty + '份')) : '';
+    const actionText = '把' + qtyText + item.name + '交给' + who + (wearAfter ? '，并顺手请她试穿' : '');
+    if ($('giveQuantity')) $('giveQuantity').value = '1';
+    if ($('giveWearAfter')) $('giveWearAfter').checked = false;
     $('actionDialog').close();
-    await enqueue('把' + item.name + '整组交给' + who, { code: 'transfer_item', item_id: id, recipient: who });
+    await enqueue(actionText, opPayload);
   };
   $('destination').onchange = () => {
     const val = $('destination').value;
     $('moveCards')?.querySelectorAll('.place-chip').forEach(b => b.setAttribute('aria-pressed', String(b.textContent === val)));
     controls();
   };
-  $('item').onchange = controls;
-  $('recipient').onchange = controls;
+  $('item').onchange = () => { syncGiveFormMeta(); controls(); };
+  $('recipient').onchange = () => { syncGiveFormMeta(); controls(); };
 
   function clearArchiveArm() {
     archiveArmKey = '';
@@ -23446,9 +23801,9 @@
       const delBtn = node('button', 'btn-danger-outline archive-slot-btn is-del' + (archiveArmKey === deleteKey ? ' is-armed' : ''),
         archiveArmKey === deleteKey ? '确认删除？' : '删除');
       delBtn.type = 'button';
-      delBtn.disabled = archiveBusy || baseBlocked();
+      delBtn.disabled = archiveBusy || archiveBlocked();
       delBtn.onclick = async () => {
-        if (archiveBusy || baseBlocked()) return;
+        if (archiveBusy || archiveBlocked()) return;
         haptic(10);
         if (archiveArmKey !== deleteKey) {
           armArchiveAction(deleteKey);
@@ -23461,7 +23816,7 @@
         controls();
         renderArchiveSaves();
         try {
-          const res = await api('saves/' + encodeURIComponent(slot.id), { save_epoch: cache.epoch }, 'DELETE');
+          const res = await api('saves/' + encodeURIComponent(slot.id) + '?save_epoch=' + encodeURIComponent(cache.epoch || ''), { save_epoch: cache.epoch }, 'DELETE');
           if (archiveSaves && Array.isArray(res?.slots)) archiveSaves.slots = res.slots;
           toast('已删除存档槽');
         } catch (e) {
@@ -23626,7 +23981,8 @@
       toast((canReroll ? '已切换序幕：' : '已开启新档：') + (res?.prologue?.title || '随机盲盒'));
     } catch (e) {
       intentionalEpochSwitch = false;
-      $('newGameStatus').textContent = e.message + '；可按原编号再次确认。';
+      if (e?.status === 409) resetRequest = null;
+      $('newGameStatus').textContent = e.message + (e?.status === 409 ? '；已刷新请求编号，可重新确认。' : '；可按原编号再次确认。');
     } finally {
       archiveBusy = false;
       posting = false;
@@ -23804,6 +24160,7 @@
       if ($('agySettleApiFields')) $('agySettleApiFields').hidden = isAgyS;
       if ($('agySettleTestResult')) {
         $('agySettleTestResult').textContent = '';
+        $('agySettleTestResult').hidden = true;
         $('agySettleTestResult').classList.remove('is-ok', 'is-err');
       }
       controls();
@@ -23846,6 +24203,29 @@
       inp.classList.toggle('is-masked', !show);
       $('agyMbToggleKeyVis').textContent = show ? '隐藏' : '显示';
     };
+  }
+  if ($('agyVdToggleKeyVis')) {
+    $('agyVdToggleKeyVis').onclick = () => {
+      const inp = $('agyVdApiKey');
+      if (!inp) return;
+      const show = inp.classList.contains('is-masked');
+      inp.classList.toggle('is-masked', !show);
+      $('agyVdToggleKeyVis').textContent = show ? '隐藏' : '显示';
+    };
+  }
+  for (const [btnId, sectionKey, inputId, label] of [
+    ['agyClearSettleKeyBtn', 'settlement', 'agySettleApiKey', '副模型'],
+    ['agyClearMbKeyBtn', 'micro_beat', 'agyMbApiKey', '快探与手机'],
+    ['agyClearVdKeyBtn', 'voice_director', 'agyVdApiKey', '语音导演'],
+  ]) {
+    if ($(btnId)) {
+      $(btnId).onclick = async () => {
+        if (agyConfigBusy) return;
+        haptic(8);
+        const saved = await saveAgyConfigPatch({ [sectionKey]: { clear_api_key: true } }, '已清除' + label + '本机密钥');
+        if (saved && $(inputId)) $(inputId).value = '';
+      };
+    }
   }
   if ($('agyMbProvider')) {
     $('agyMbProvider').onchange = () => {
@@ -23973,6 +24353,7 @@
       const protocol = $('agySettleProtocol')?.value || 'openai';
       agyConfigBusy = true; haptic(8); controls();
       if (resEl) {
+        resEl.hidden = false;
         resEl.classList.remove('is-ok', 'is-err');
         resEl.textContent = protocol === 'antigravity'
           ? '正在实测 Antigravity 副模型（首次冷启约 8～15 秒）…'
@@ -24074,6 +24455,11 @@
       void runReviewDecision('accept_with_correction');
     };
   }
+  if ($('curtainReviewAcceptPlainBtn')) {
+    $('curtainReviewAcceptPlainBtn').onclick = () => {
+      void runReviewDecision('accept');
+    };
+  }
   if ($('curtainReviewCancelBtn')) {
     $('curtainReviewCancelBtn').onclick = () => {
       void runReviewDecision('cancel');
@@ -24108,8 +24494,7 @@
     if (btn) btn.disabled = true;
     try {
       const qs = cleanReqId ? ('?request_id=' + encodeURIComponent(cleanReqId)) : '';
-      const res = await fetch('/api/story/diagnostics' + qs, { cache: 'no-store' });
-      const data = await res.json();
+      const data = await VoiceClient.requestJson('/api/story/diagnostics' + qs, { cache: 'no-store' }, 8000);
       const text = (data && typeof data.copy_text === 'string' && data.copy_text.trim())
         ? data.copy_text
         : ('【异常摘要】\n错误：' + (retainedPreview?.error || snapshot?.task?.error || '未知异常') + '\n请求：' + (cleanReqId || '无'));
@@ -24279,6 +24664,7 @@
       es.addEventListener('committed', event => { trackSseEventSeq(event); if (sealTaskNotify) sealTaskNotify(); scheduleRestore(20); });
       es.addEventListener('cluster_updated', event => { trackSseEventSeq(event); scheduleRestore(20); });
       es.addEventListener('task_state', event => { trackSseEventSeq(event); if (sealTaskNotify) sealTaskNotify(); scheduleRestore(40); });
+      es.addEventListener('task_interrupt', event => { trackSseEventSeq(event); if (sealTaskNotify) sealTaskNotify(); scheduleRestore(30); });
       es.addEventListener('bridge_state', event => { trackSseEventSeq(event); scheduleRestore(80); });
       es.addEventListener('preferences_updated', event => { trackSseEventSeq(event); scheduleRestore(60); });
       es.addEventListener('save_reset', event => { trackSseEventSeq(event); if (sealTaskNotify) sealTaskNotify(); scheduleRestore(20); });
@@ -24571,17 +24957,6 @@
   };
   window.addEventListener('pointerup', releaseHoldGaze);
   window.addEventListener('pointercancel', releaseHoldGaze);
-  document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return;
-    if (composerSheetOpen) {
-      closeComposerSheet();
-    } else if ($('gazeLens')?.classList.contains('is-open')) {
-      closeGazeLens();
-    } else if (topPeekOpen) {
-      topPeekOpen = false;
-      renderTopPeekDrawer();
-    }
-  });
 
   const rootCssVarCache = Object.create(null);
   function setRootCssVar(name, value) {
@@ -24839,11 +25214,45 @@
     }
   });
   document.addEventListener('keydown', ev => {
-    if (ev.key === 'Escape') {
-      if ($('thoughtPopover') && !$('thoughtPopover').hidden) closeThoughtPopover({ stopAudio: true });
-      else if ($('lorePopover') && !$('lorePopover').hidden) closeLorePopover();
-      else if ($('galgameBuffPopover') && !$('galgameBuffPopover').hidden) closeGalBuffPopover();
-      else if ($('prologueFolio') && !$('prologueFolio').hidden) closePrologueFolio({ revealFirst: false });
+    if (ev.key !== 'Escape') return;
+    if ($('gazeLens')?.classList.contains('is-open')) {
+      ev.preventDefault();
+      closeGazeLens();
+      return;
+    }
+    if (document.querySelector('dialog[open]')) return;
+    if (interruptSheetOpen) {
+      ev.preventDefault();
+      interruptSheetOpen = false;
+      if ($('interruptQuickSheet')) $('interruptQuickSheet').hidden = true;
+    } else if ($('thoughtPopover') && !$('thoughtPopover').hidden) {
+      ev.preventDefault();
+      closeThoughtPopover({ stopAudio: true });
+    } else if ($('lorePopover') && !$('lorePopover').hidden) {
+      ev.preventDefault();
+      closeLorePopover();
+    } else if ($('galgameBuffPopover') && !$('galgameBuffPopover').hidden) {
+      ev.preventDefault();
+      closeGalBuffPopover();
+    } else if (composerSheetOpen) {
+      ev.preventDefault();
+      closeComposerSheet();
+    } else if (topPeekOpen) {
+      ev.preventDefault();
+      topPeekOpen = false;
+      renderTopPeekDrawer();
+    } else if ($('prologueFolio') && !$('prologueFolio').hidden) {
+      ev.preventDefault();
+      closePrologueFolio({ revealFirst: false });
+    } else if (galgameExpanded) {
+      ev.preventDefault();
+      galgameExpanded = false;
+      renderGalgameStage(snapshot?.world);
+    } else if (inkCommit) {
+      ev.preventDefault();
+      recallInkCommit();
+    } else if (armedChoice) {
+      disarmChoice();
     }
   });
 
@@ -25040,6 +25449,13 @@
         if ($('clusterSealText')) {
           $('clusterSealText').textContent = sealingNow ? '归档中…' : ('落印 · ' + (cl?.count || 0) + '拍');
         }
+        const provParts = [];
+        if (Number(cl?.provisional_stamina_used || 0) > 0) provParts.push('体力 ' + cl.provisional_stamina_used);
+        if (Number(cl?.provisional_vigor_used || 0) > 0) provParts.push('耐力 ' + cl.provisional_vigor_used);
+        if (Number(cl?.provisional_leverage_used || 0) > 0) provParts.push('杠杆 ' + cl.provisional_leverage_used);
+        sealBtn.title = sealingNow
+          ? '正在归档本场交锋…'
+          : ('落印归档本场 ' + (cl?.count || 0) + ' 拍' + (provParts.length ? ('（暂记 ' + provParts.join(' · ') + '）') : ''));
         sealBtn.disabled = sealingNow || active();
       }
     }
@@ -25048,7 +25464,10 @@
       const showFull = Boolean(ready && !previewOn && !sealingNow && cl?.active && cl.glow_state === 'full');
       fullBanner.hidden = !showFull;
       if (showFull && $('clusterFullText')) {
-        $('clusterFullText').textContent = '本场已连演 ' + cl.count + ' 拍（暂记 ' + (cl.provisional_stamina_used || 0) + ' 体力），落印归档即可结算属性与委托收获';
+        const provParts = ['体力 ' + (cl.provisional_stamina_used || 0)];
+        if (Number(cl.provisional_vigor_used || 0) > 0) provParts.push('耐力 ' + cl.provisional_vigor_used);
+        if (Number(cl.provisional_leverage_used || 0) > 0) provParts.push('杠杆 ' + cl.provisional_leverage_used);
+        $('clusterFullText').textContent = '本场已连演 ' + cl.count + ' 拍（暂记 ' + provParts.join(' · ') + '），落印归档即可结算属性与委托收获';
       }
     }
     if (mode === 'decision' && !sealingNow) scheduleClusterIdleSeal();
@@ -25089,10 +25508,19 @@
     }
     if (intSheet) intSheet.hidden = !interruptSheetOpen;
 
-    // 4. M3 Phone Badge Dot
+    // 4. M3 Phone Badge Dot & Incoming Call Ringing State
     const pb = snapshot?.phone_badge;
+    const hasUnreadPhone = Boolean(pb && Number(pb.unread || 0) > 0);
+    const hasIncomingCall = Boolean(pb && pb.has_incoming_call);
     if ($('hudPhoneDot')) {
-      $('hudPhoneDot').hidden = !(pb && Number(pb.unread || 0) > 0);
+      $('hudPhoneDot').hidden = !(hasUnreadPhone || hasIncomingCall);
+    }
+    if ($('hudPhoneBtn')) {
+      $('hudPhoneBtn').classList.toggle('is-ringing', hasIncomingCall);
+      $('hudPhoneBtn').title = hasIncomingCall
+        ? '随身手机 · 有未接来电'
+        : (hasUnreadPhone ? ('随身手机 · ' + pb.unread + ' 条未读消息') : '随身手机');
+      $('hudPhoneBtn').setAttribute('aria-label', $('hudPhoneBtn').title);
     }
 
     // 5. M3 System 1 Micro-Beat Readout & Unified Composer Branch Sync
@@ -25238,7 +25666,7 @@
         if (!sealed) return;
       }
       haptic(8);
-      const res = await api('micro-beat', { save_epoch: cache.epoch, text });
+      const res = await api('micro-beat', { save_epoch: cache.epoch, text }, 'POST', 65000);
       if (res?.escalate) {
         toast(res.reason || '此操作需由主模型正式演绎，已为你切回「正式行动」分支');
         composerBranchMode = 'action';
@@ -25272,6 +25700,9 @@
     }
   }
 
+  let phoneReqSeq = 0;
+  let phoneOpSeq = 0;
+
   async function openPhoneDialog() {
     const dlg = $('phoneDialog');
     if (!dlg) return;
@@ -25280,10 +25711,15 @@
     openSheetDialog(dlg);
     if (clusterIdleTimer) { clearTimeout(clusterIdleTimer); clusterIdleTimer = null; }
     if ($('phoneBody')) $('phoneBody').textContent = '正在连接加密信号…';
+    const seq = ++phoneReqSeq;
+    const reqEpoch = cache.epoch;
     try {
-      phoneCacheData = await api('phone');
+      const data = await api('phone');
+      if (seq !== phoneReqSeq || reqEpoch !== cache.epoch || !dlg.open) return;
+      phoneCacheData = data;
       renderPhoneDialog();
     } catch (err) {
+      if (seq !== phoneReqSeq || reqEpoch !== cache.epoch || !dlg.open) return;
       if ($('phoneBody')) $('phoneBody').textContent = '无法读取随身手机：' + (err?.message || err);
     }
   }
@@ -25299,15 +25735,13 @@
     const linkBtn = $('phoneOpenModelCfgBtn');
     const linkDot = $('phoneLinkDot');
     const linkTxt = $('phoneLinkText');
+    const engineOffline = snapshot?.bridge_connected === false;
+    const phoneChannelReady = Boolean(d.fast_lane_available) && !engineOffline;
     if (linkBtn && linkDot && linkTxt) {
-      const engineOffline = snapshot?.bridge_connected === false;
-      const ready = Boolean(d.fast_lane_available) && !engineOffline;
-      linkDot.className = 'mot-dot ' + (ready ? 'is-ready' : 'is-warn');
-      linkBtn.classList.toggle('is-warn', !ready);
-      linkTxt.textContent = ready ? '已连通' : (engineOffline ? '已断连' : '未配置');
-      linkBtn.title = ready
-        ? ((d.fast_lane_kind === 'antigravity' ? '反重力通道 · ' : '外部 API · ') + (d.fast_lane_model || '已就绪') + '（点击配置模型）')
-        : (engineOffline ? '本地引擎未连接（点击查看状态与模型设置）' : '微信通道未配置（点击配置反重力或外部 API）');
+      linkBtn.hidden = true;
+      linkDot.className = 'mot-dot ' + (phoneChannelReady ? 'is-ready' : 'is-warn');
+      linkBtn.classList.toggle('is-warn', !phoneChannelReady);
+      linkTxt.textContent = phoneChannelReady ? '已连通' : (engineOffline ? '已断连' : '未配置');
       linkBtn.onclick = () => {
         haptic(8);
         $('phoneDialog')?.close();
@@ -25322,6 +25756,19 @@
     body.textContent = '';
 
     if (phoneActiveTab === 'messages') {
+      if (!phoneChannelReady) {
+        const offBanner = node('div', 'phone-offline-banner');
+        offBanner.append(node('span', '', engineOffline ? '加密信号暂未接通 · 请先确认本地引擎已启动' : '加密通信暂未就绪 · 请在系统设定检查对话通道'));
+        const cfgGo = node('button', 'btn-outline compact-btn', '前往设定');
+        cfgGo.type = 'button';
+        cfgGo.onclick = () => {
+          haptic(8);
+          $('phoneDialog')?.close();
+          openConnectionDialog({ tab: 'models', focusCard: 'micro_beat' });
+        };
+        offBanner.append(cfgGo);
+        body.append(offBanner);
+      }
       for (const th of (d.threads || [])) {
         const card = node('div', 'phone-thread-card' + (th.unread > 0 ? ' has-unread' : ''));
         const top = node('div', 'phone-thread-top');
@@ -25337,6 +25784,7 @@
           for (const m of th.messages) {
             const cls = 'phone-msg-row' + (m.sender === '徐志北' ? ' is-me' : '') + (m.kind === 'call' ? ' is-call' : '');
             const row = node('div', cls, (m.kind === 'call' ? '【来电】' : '') + (m.sender === '徐志北' ? '我：' : (m.sender + '：')) + (m.text || ''));
+            if (m.mood && m.sender !== '徐志北') row.append(node('span', 'phone-msg-mood', m.mood));
             if (m.clock) row.append(node('span', 'phone-msg-clock', m.clock));
             list.append(row);
           }
@@ -25348,16 +25796,33 @@
           for (const [dispKey, lbl] of [['ignore_read', '已读不回'], ['mute_flip', '静音反扣'], ['mark_read', '标为已读']]) {
             const b = node('button', 'btn-outline compact-btn', lbl);
             b.type = 'button';
+            b.disabled = phoneBusy;
             b.onclick = async () => {
               if (phoneBusy) return;
+              const myOp = ++phoneOpSeq;
               phoneBusy = true;
+              const reqEpoch = cache.epoch;
+              const sibs = body.querySelectorAll('.phone-actions-row button, .interrupt-input-row button');
+              sibs.forEach(sb => { sb.disabled = true; });
+              const prevLbl = b.textContent;
+              b.textContent = '处理中…';
               try {
-                const res = await api('phone/disposition', { save_epoch: cache.epoch, contact: th.contact, disposition: dispKey });
+                const res = await api('phone/disposition', { save_epoch: reqEpoch, contact: th.contact, disposition: dispKey });
+                if (phoneOpSeq !== myOp || reqEpoch !== cache.epoch) return;
+                phoneBusy = false;
                 phoneCacheData = res.phone || phoneCacheData;
                 renderPhoneDialog();
                 void restore();
                 toast('已记录手机处置：' + lbl);
-              } catch (e) { toast(e?.message || String(e)); } finally { phoneBusy = false; }
+              } catch (e) {
+                if (phoneOpSeq === myOp && reqEpoch === cache.epoch) {
+                  toast(e?.message || String(e));
+                  sibs.forEach(sb => { sb.disabled = false; });
+                  b.textContent = prevLbl;
+                }
+              } finally {
+                if (phoneOpSeq === myOp) phoneBusy = false;
+              }
             };
             dispRow.append(b);
           }
@@ -25370,12 +25835,12 @@
           inp.type = 'text';
           inp.maxLength = 160;
           inp.placeholder = d.fast_lane_available
-            ? ('给场外的' + th.contact + '发微信（剩 ' + Math.max(0, (d.max_send_per_gap || 2) - (d.sent_in_gap || 0)) + ' 条）…')
-            : '配置反重力或 API 后即可发信';
+            ? ('给场外的' + th.contact + '发消息（剩 ' + Math.max(0, (d.max_send_per_gap || 2) - (d.sent_in_gap || 0)) + ' 条）…')
+            : '当前离线，前往系统设定接通信号后可发信';
           inp.disabled = !d.fast_lane_available;
           const btn = node('button', 'btn-outline compact-btn', d.fast_lane_available ? '发送' : '去配置');
           btn.type = 'button';
-          btn.disabled = false;
+          btn.disabled = phoneBusy && d.fast_lane_available;
           btn.onclick = async () => {
             if (!d.fast_lane_available) {
               haptic(8);
@@ -25385,20 +25850,41 @@
             }
             const txt = inp.value.trim();
             if (!txt || phoneBusy) return;
+            const myOp = ++phoneOpSeq;
             phoneBusy = true;
-            btn.disabled = true;
+            const prevBtnText = btn.textContent;
+            const sibs = body.querySelectorAll('.phone-actions-row button, .interrupt-input-row button');
+            sibs.forEach(sb => { sb.disabled = true; });
+            btn.textContent = '发送中…';
+            const reqEpoch = cache.epoch;
             try {
               if (isSilentBgSealActive() || clusterSealBusy) {
                 toast('正在等待本场归档收尾，随后自动发送微信…');
                 const sealed = await ensureClusterSealedBeforeOp('auto_before_op', { quiet: true, force: true });
-                if (!sealed) return;
+                if (!sealed) {
+                  if (phoneOpSeq === myOp && reqEpoch === cache.epoch) {
+                    sibs.forEach(sb => { sb.disabled = false; });
+                    btn.textContent = prevBtnText;
+                  }
+                  return;
+                }
               }
-              const res = await api('phone/message', { save_epoch: cache.epoch, contact: th.contact, text: txt });
+              const res = await api('phone/message', { save_epoch: reqEpoch, contact: th.contact, text: txt }, 'POST', 65000);
+              if (phoneOpSeq !== myOp || reqEpoch !== cache.epoch) return;
+              phoneBusy = false;
               phoneCacheData = res.phone || phoneCacheData;
               renderPhoneDialog();
               void restore();
               toast(th.contact + '已回复');
-            } catch (e) { toast(e?.message || String(e)); } finally { phoneBusy = false; btn.disabled = false; }
+            } catch (e) {
+              if (phoneOpSeq === myOp && reqEpoch === cache.epoch) {
+                toast(e?.message || String(e));
+                sibs.forEach(sb => { sb.disabled = false; });
+                btn.textContent = prevBtnText;
+              }
+            } finally {
+              if (phoneOpSeq === myOp) phoneBusy = false;
+            }
           };
           sendRow.append(inp, btn);
           card.append(sendRow);
@@ -25429,9 +25915,10 @@
           const riskLabel = riskVal >= 60 ? `高危 ${riskVal}%` : (riskVal >= 30 ? `略高 ${riskVal}%` : `隐蔽 ${riskVal}%`);
           const card = node('div', 'phone-cam-card');
           const top = node('div', 'phone-thread-top');
+          const installedNote = cam.installed_at ? (' · 布设于 ' + cam.installed_at) : '';
           top.append(
             node('span', 'phone-contact-name', cam.name + ' · ' + cam.location),
-            node('span', 'phone-contact-meta' + (riskVal >= 60 ? ' is-warn' : ''), cam.spot + ' · ' + riskLabel)
+            node('span', 'phone-contact-meta' + (riskVal >= 60 ? ' is-warn' : ''), (cam.spot || '隐蔽点位') + ' · ' + riskLabel + installedNote)
           );
           const vp = node('div', 'phone-cam-viewport');
           vp.append(
@@ -25462,6 +25949,18 @@
     } else {
       const radar = d.schedule_radar;
       const rows = radar?.heroines || [];
+      const slotLabels = Array.isArray(radar?.slot_labels) ? radar.slot_labels : [];
+      const oppWins = Array.isArray(radar?.opportunity_windows) ? radar.opportunity_windows : [];
+      if (oppWins.length) {
+        const oppCard = node('div', 'phone-thread-card');
+        oppCard.append(node('span', 'phone-contact-name', '近期独处 / 撞见窗口'));
+        for (const ow of oppWins.slice(0, 4)) {
+          const tag = ow.kind === 'solo' ? '独处' : '交汇';
+          const whoTxt = Array.isArray(ow.heroines) ? ow.heroines.join('、') : (ow.heroine || '');
+          oppCard.append(node('div', 'phone-msg-row', `【${tag}】${ow.slot_label || ''} · ${ow.location || ''}${whoTxt ? ('（' + whoTxt + '）') : ''}`));
+        }
+        body.append(oppCard);
+      }
       if (!rows.length) {
         body.append(node('div', 'phone-thread-card', '暂无行程情报。'));
       } else {
@@ -25472,7 +25971,12 @@
             node('span', 'phone-contact-name', h.name),
             node('span', 'phone-contact-meta', h.co_present ? '此刻同场' : ('现处：' + (h.current_location || '未知')))
           );
-          const slots = (h.slots || []).map(s => (s.period || '') + ':' + (s.location || '—')).join('  |  ');
+          const slots = h.clarity === 'fog'
+            ? '行程迷雾中（提升情报或亲近度后可见规律）'
+            : (h.slots || []).map((s, idx) => {
+              const lbl = slotLabels[idx] || (typeof s.offset_min === 'number' ? ('+' + Math.round(s.offset_min / 60) + 'h') : '');
+              return (lbl ? (lbl + '：') : '') + (s.location || '—');
+            }).join('  |  ');
           card.append(top, node('div', 'phone-msg-row', slots || '行程迷雾中'));
           body.append(card);
         }
@@ -25518,23 +26022,26 @@
 
   async function maybeOpenScaleWager({ text, op, optionId, dailyTactic = '', attached = null, rawDraft = '' }) {
     if (wagerBusy) return 'none';
+    const reqEpoch = cache.epoch;
     try {
       const selected = { segment_id: snapshot.playback.segment_id, option_id: optionId };
       const stance = String(dailyTactic || dailyTacticState?.stance || '');
       const prev = await api('wager/preview', {
-        save_epoch: cache.epoch,
+        save_epoch: reqEpoch,
         action: text,
         selection: selected,
         operation: op || null,
         daily_tactic: stance,
       });
+      if (reqEpoch !== cache.epoch) return 'none';
       if (!prev || !prev.triggered) return 'none';
       wagerRollToken += 1;
       if (wagerRollTimer !== null) {
         clearTimeout(wagerRollTimer);
         wagerRollTimer = null;
       }
-      wagerCtx = { text, op, optionId, dailyTactic: stance, attached, rawDraft, preview: prev, selectedStakes: [...(prev.selected_stakes || [])] };
+      const initStakes = [...(prev.selected_stakes || [])];
+      wagerCtx = { text, op, optionId, dailyTactic: stance, attached, rawDraft, preview: prev, selectedStakes: initStakes, confirmedStakes: [...initStakes] };
       renderWagerDialog();
       const dlg = $('wagerDialog');
       if (dlg) {
@@ -25552,11 +26059,19 @@
   function renderWagerDialog() {
     if (!wagerCtx?.preview) return;
     const pv = wagerCtx.preview;
-    if ($('wagerTag')) $('wagerTag').textContent = pv.primary_label || '高张力博弈 · 天平称重';
+    const reasonLabels = Array.isArray(pv.reasons)
+      ? pv.reasons.map(r => (typeof r === 'string' ? r : (r?.label || ''))).filter(Boolean)
+      : [];
+    const tagSummary = reasonLabels.length > 1
+      ? reasonLabels.join(' · ')
+      : (pv.primary_label || reasonLabels[0] || '高张力博弈 · 天平称重');
+    if ($('wagerTag')) $('wagerTag').textContent = tagSummary;
     if ($('wagerHeading')) $('wagerHeading').textContent = pv.target ? ('对峙「' + pv.target + '」 · 押注落锤') : '高张力博弈 · 押注落锤';
     if ($('wagerBeam')) $('wagerBeam').style.transform = 'rotate(' + (pv.tilt_deg || 0) + 'deg)';
     const od = pv.odds || {};
-    if ($('wagerScoreReadout')) $('wagerScoreReadout').textContent = '综合胜算 ' + (od.win_total || 50) + '%';
+    const ctrlMod = Number(pv.control_mod || 0);
+    const ctrlNote = ctrlMod !== 0 ? ('（天平加成 ' + (ctrlMod > 0 ? '+' : '') + ctrlMod + '%）') : '';
+    if ($('wagerScoreReadout')) $('wagerScoreReadout').textContent = '综合胜算 ' + (od.win_total ?? 50) + '%' + ctrlNote;
     if ($('wagerOddsBar')) {
       $('wagerOddsBar').textContent = '';
       for (const [cls, val] of [['wager-seg-crit', od.crit_success], ['wager-seg-win', od.success], ['wager-seg-part', od.partial_cost], ['wager-seg-reb', od.rebound]]) {
@@ -25585,26 +26100,44 @@
           row.onclick = async () => {
             if (wagerBusy || !wagerCtx) return;
             haptic(6);
-            if (wagerCtx.selectedStakes.includes(st.id)) {
-              wagerCtx.selectedStakes = wagerCtx.selectedStakes.filter(x => x !== st.id);
-            } else {
-              wagerCtx.selectedStakes = [...wagerCtx.selectedStakes, st.id];
-            }
+            const curStakes = [...wagerCtx.selectedStakes];
+            const nextStakes = curStakes.includes(st.id)
+              ? curStakes.filter(x => x !== st.id)
+              : [...curStakes, st.id];
+            wagerCtx.selectedStakes = nextStakes;
+            const mySeq = (wagerCtx._previewSeq = (wagerCtx._previewSeq || 0) + 1);
+            const ctxRef = wagerCtx;
+            const reqEpoch = cache.epoch;
+            row.classList.toggle('is-selected', nextStakes.includes(st.id));
+            row.disabled = true;
             try {
-              const selected = { segment_id: snapshot.playback.segment_id, option_id: wagerCtx.optionId };
+              const selected = { segment_id: snapshot.playback.segment_id, option_id: ctxRef.optionId };
               const nextPrev = await api('wager/preview', {
-                save_epoch: cache.epoch,
-                action: wagerCtx.text,
+                save_epoch: reqEpoch,
+                action: ctxRef.text,
                 selection: selected,
-                operation: wagerCtx.op || null,
-                daily_tactic: (wagerCtx.dailyTactic || dailyTacticState?.stance || ''),
-                selected_stakes: wagerCtx.selectedStakes,
+                operation: ctxRef.op || null,
+                daily_tactic: (ctxRef.dailyTactic || dailyTacticState?.stance || ''),
+                selected_stakes: nextStakes,
               });
-              if (nextPrev?.triggered && wagerCtx) {
-                wagerCtx.preview = nextPrev;
+              if (wagerCtx !== ctxRef || ctxRef._previewSeq !== mySeq || wagerBusy || reqEpoch !== cache.epoch) return;
+              if (nextPrev?.triggered) {
+                ctxRef.preview = nextPrev;
+                const confirmed = Array.isArray(nextPrev.selected_stakes) ? [...nextPrev.selected_stakes] : [...nextStakes];
+                ctxRef.confirmedStakes = confirmed;
+                ctxRef.selectedStakes = [...confirmed];
                 renderWagerDialog();
+              } else {
+                ctxRef.selectedStakes = [...(ctxRef.confirmedStakes || [])];
+                renderWagerDialog();
+                toast('筹码预估已变更，已还原原选择');
               }
-            } catch (_) {}
+            } catch (err) {
+              if (wagerCtx !== ctxRef || ctxRef._previewSeq !== mySeq || wagerBusy || reqEpoch !== cache.epoch) return;
+              ctxRef.selectedStakes = [...(ctxRef.confirmedStakes || [])];
+              renderWagerDialog();
+              toast('筹码胜算重算失败：' + (err?.message || '请重试'));
+            }
           };
         }
         list.append(row);
@@ -25696,6 +26229,8 @@
         void enqueue(ctx.text, ctx.op, ctx.optionId, {
           bypassWager: true,
           dailyTactic: ctx.dailyTactic || '',
+          attached: ctx.attached || null,
+          rawDraft: ctx.rawDraft || '',
         });
       }
     };
@@ -25705,9 +26240,11 @@
       if (!wagerCtx || wagerBusy) return;
       const myToken = ++wagerRollToken;
       const rollEpoch = cache.epoch;
+      wagerCtx._previewSeq = (wagerCtx._previewSeq || 0) + 1;
       wagerBusy = true;
       $('wagerRollBtn').disabled = true;
       if ($('wagerSkipBtn')) $('wagerSkipBtn').disabled = true;
+      $('wagerStakes')?.querySelectorAll('button').forEach(b => { b.disabled = true; });
       try {
         haptic(14);
         uiCue('choice_commit');
@@ -25730,7 +26267,7 @@
         if (banner && tk) {
           banner.hidden = false;
           banner.className = 'wager-verdict-banner' + (tk.tone === 'crimson' ? ' is-crimson' : tk.tone === 'jade' ? ' is-jade' : '');
-          banner.textContent = tk.outcome_label + '（落点 ' + tk.roll_val + '）';
+          banner.textContent = tk.outcome_label;
         }
         wagerRollTimer = setTimeout(() => {
           wagerRollTimer = null;
@@ -25747,6 +26284,8 @@
               bypassWager: true,
               wagerId: tk.wager_id,
               dailyTactic: ctx.dailyTactic || '',
+              attached: ctx.attached || null,
+              rawDraft: ctx.rawDraft || '',
             });
           }
         }, 720);
@@ -25755,6 +26294,7 @@
         wagerBusy = false;
         $('wagerRollBtn').disabled = false;
         if ($('wagerSkipBtn')) $('wagerSkipBtn').disabled = false;
+        $('wagerStakes')?.querySelectorAll('button').forEach(b => { b.disabled = false; });
         toast('称重落锤失败：' + (err?.message || err));
       }
     };

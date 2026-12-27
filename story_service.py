@@ -1254,6 +1254,8 @@ class StoryService:
                     source_kind = 'preview'
         if target_msgs is None and seg_id:
             with self.store._locked():
+                if self._save_epoch() != cur_epoch_before:
+                    raise rr.ConflictError('存档已切换，请刷新后再执行导演精修')
                 # 优先查 .round-runtime/interaction/*.json（与 recent_rows_page 读取优先级保持一致）
                 for p in reversed(ir.records(self.store)):
                     try:
@@ -1272,6 +1274,13 @@ class StoryService:
                         if isinstance(seg, dict) and str(seg.get('id') or '') == seg_id and isinstance(seg.get('messages'), list):
                             target_msgs = copy.deepcopy(seg['messages'])
                             source_kind = 'segment'
+                            break
+                if target_msgs is None:
+                    cl_now = scluster.load_cluster(self.root, save_epoch=cur_epoch_before)
+                    for beat in (cl_now.get('beats') or []):
+                        if isinstance(beat, dict) and str(beat.get('id') or '') == seg_id and isinstance(beat.get('messages'), list):
+                            target_msgs = copy.deepcopy(beat['messages'])
+                            source_kind = 'cluster'
                             break
         if target_msgs is None or msg_idx >= len(target_msgs):
             raise rr.RoundError('未找到目标台词节点')
@@ -1387,6 +1396,39 @@ class StoryService:
                         break
                 if changed:
                     rr._atomic(self.root / '存档' / '近期演播.json', rr._json(recent))
+        elif source_kind == 'cluster' and seg_id:
+            with self.store._locked():
+                if self._save_epoch() != cur_epoch_before:
+                    raise rr.ConflictError('导演精修期间存档已切换或撤回，已放弃回写以防污染新档')
+                cl_save = scluster.load_cluster(self.root, save_epoch=cur_epoch_before)
+                cl_changed = False
+                for beat in (cl_save.get('beats') or []):
+                    if isinstance(beat, dict) and str(beat.get('id') or '') == seg_id:
+                        bmsgs = beat.get('messages')
+                        if isinstance(bmsgs, list) and msg_idx < len(bmsgs):
+                            bm = bmsgs[msg_idx]
+                            bm['voice_script'] = polished_script
+                            vmap = dict(bm.get('voice_scripts') or {}) if isinstance(bm.get('voice_scripts'), dict) else {}
+                            vmap[tier] = polished_script
+                            bm['voice_scripts'] = vmap
+                            bm['voice_director_polished'] = True
+                            bvs = dict(beat.get('voice_scripts') or {}) if isinstance(beat.get('voice_scripts'), dict) else {}
+                            b_entries = [
+                                dict(r) for r in (bvs.get('scripts') or [])
+                                if isinstance(r, dict) and isinstance(r.get('idx'), int) and r.get('idx') != msg_idx
+                            ]
+                            b_entries.append({'idx': msg_idx, 'voice_script': polished_script})
+                            b_entries.sort(key=lambda r: int(r['idx']))
+                            beat['voice_scripts'] = {
+                                'tier': tier,
+                                'tts_model': tts_model,
+                                'scripts': b_entries,
+                            }
+                            cl_changed = True
+                        break
+                if not cl_changed:
+                    raise rr.ConflictError('本场连拍已落印或撤回，请刷新后再执行导演精修')
+                scluster.save_cluster(self.root, cl_save)
 
         return {
             'ok': True,
@@ -2578,7 +2620,7 @@ class StoryService:
                     elif r.get('kind') == 'item_combine':
                         affected_zero_turn_ops.append(f"道具融合「{r.get('item_name', '新器物')}」")
                     elif r.get('kind') == 'item_discard':
-                        rec_p = int(r.get('recycle_points') or 0)
+                        rec_p = int(r.get('refund_points') or r.get('recycle_points') or 0)
                         affected_zero_turn_ops.append(f"行囊{'拆解回收' if rec_p > 0 else '清理'}「{r.get('item_name', '道具')}」" + (f"（+{rec_p}积分）" if rec_p > 0 else ''))
                     elif r.get('kind') == 'task_claim':
                         affected_zero_turn_ops.append(f"领取委托奖励「{r.get('item_name', '委托赠礼')}」")
@@ -5990,8 +6032,9 @@ def register_story_routes(app, root, *, tts_prewarmer=None, tts_controller=None)
         payload = request.get_json(silent=True) if request.is_json else None
         if not isinstance(payload, dict):
             payload = {}
-        if 'save_epoch' not in payload and request.args.get('save_epoch'):
-            payload['save_epoch'] = request.args.get('save_epoch')
+        for qk in ('save_epoch', 'base_revision', 'request_id'):
+            if qk not in payload and request.args.get(qk):
+                payload[qk] = request.args.get(qk)
         return jsonify(service.delete_dynamic_shop_item(item_id, payload, require_epoch=True))
 
     @app.post('/api/story/task/claim')

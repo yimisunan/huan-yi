@@ -9,6 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="description" content="深渊天平 · 沉浸式互动剧情演播">
   <title>深渊天平 · 同席</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0b0d'/%3E%3Cpath d='M16 6v20M11 26h10M7 12h18M7 12l-2.2 5.2h4.4ZM25 12l-2.2 5.2h4.4Z' fill='none' stroke='%23d4ad6b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/story_client.css">
   <script defer src="/voice_client.js"></script>
   <script defer src="/story_client.js"></script>
@@ -184,11 +185,10 @@
 
       <div class="scene-bottom">
         <span id="revision"></span>
-        <p class="scope-note" id="policyNote">A 2 · B 5 · C 8 体力</p>
+        <p class="scope-note" id="policyNote">点按演播 · 体力按实计扣</p>
         <div class="scene-links">
           <button id="archiveQuickBtn" type="button" class="text-link-btn">档案室</button>
-          <button id="connection" type="button" class="text-link-btn">连接配置</button>
-          <a href="/admin" target="_blank" rel="noopener" class="text-link-btn">声学工坊</a>
+          <button id="connection" type="button" class="text-link-btn" hidden>连接配置</button>
         </div>
       </div>
     </aside>
@@ -291,7 +291,7 @@
       <!-- Whisper-Thin Galgame Telemetry Hairline (Sits Cleanly Above Dialogue, Never Over Face) -->
       <div id="galgameTelemetryStrip" class="galgame-telemetry-strip" hidden>
         <div class="galgame-hairline-left">
-          <span id="galgamePrivacyTag" class="galgame-privacy-tag" hidden>LOCKED</span>
+          <span id="galgamePrivacyTag" class="galgame-privacy-tag" hidden>私密</span>
           <span id="galgameBpmPill" class="galgame-bpm-inline" role="button" tabindex="0" aria-label="实时心率 · 轻触查看本幕局势" title="查看本幕局势与人物状态">
             <i class="galgame-bpm-dot" aria-hidden="true"></i>
             <span id="galgameBpmVal">82</span>
@@ -374,6 +374,7 @@
         <div id="curtainActions" class="stage-curtain-actions">
           <button id="curtainReviewRegenBtn" type="button" class="cta-gold compact-cta" hidden>按原意重演本幕</button>
           <button id="curtainReviewAcceptBtn" type="button" class="btn-outline compact-btn" hidden>留存本幕 · 下轮回拉</button>
+          <button id="curtainReviewAcceptPlainBtn" type="button" class="btn-outline compact-btn" hidden>仅留存本幕</button>
           <button id="curtainReviewCancelBtn" type="button" class="pill-danger-sm" hidden>撤回并退还体力</button>
           <button id="curtainCancelBtn" type="button" class="pill-danger-sm" hidden>取消并退还体力</button>
           <button id="curtainSkipAudioBtn" type="button" class="btn-outline compact-btn" hidden>直接揭幕</button>
@@ -769,17 +770,25 @@
     <form id="giveForm" class="action-card-form" hidden>
       <div class="action-card-head">
         <h3>赠予在场人物</h3>
-        <span class="cost-chip">整组交付</span>
+        <span id="giveCostChip" class="cost-chip">按件交付</span>
       </div>
       <div class="picker-block">
         <label for="item">选择物品</label>
         <select id="item" required></select>
       </div>
+      <div id="giveQuantityWrap" class="picker-block" hidden>
+        <label for="giveQuantity">赠予数量</label>
+        <input id="giveQuantity" class="agy-input" type="number" inputmode="numeric" min="1" max="1" step="1" value="1">
+      </div>
+      <label id="giveWearAfterWrap" class="check-inline" hidden>
+        <input id="giveWearAfter" type="checkbox">
+        <span>赠予后顺手请她试穿</span>
+      </label>
       <div class="picker-block">
         <label for="recipient">交给谁</label>
         <div class="action-row">
           <select id="recipient" required></select>
-          <button id="give" type="submit" class="cta-gold">交付整组</button>
+          <button id="give" type="submit" class="cta-gold">交付赠予</button>
         </div>
       </div>
     </form>
@@ -923,7 +932,7 @@
           </button>
         </section>
 
-        <details id="agyPrimaryFold" class="bridge-group-card bridge-fold" open>
+        <details id="agyPrimaryFold" class="bridge-group-card bridge-fold">
           <summary class="bridge-group-head">
             <h3>主模型 · 前景演播</h3>
             <span class="fold-right"><span id="storyPrimaryBadge" class="cost-chip">Antigravity CLI</span><span class="fold-caret" aria-hidden="true">▾</span></span>
@@ -935,7 +944,7 @@
                 <select id="storyPrimaryTarget"></select>
                 <button id="storyBindPrimaryBtn" type="button" class="btn-outline compact-btn">应用</button>
               </div>
-              <p id="storyPrimaryHint" class="muted">前景演播由 Termux 本地 Antigravity CLI 常驻流式会话直驱，剧场 HTML 自定义规则实时生效。</p>
+              <p id="storyPrimaryHint" class="muted">控制主线剧情演绎模型，修改后即时生效。</p>
             </div>
             <div id="agyPrimaryRulesBlock" class="bridge-subgrid agy-only-block" hidden>
               <div class="picker-block">
@@ -951,7 +960,7 @@
           </div>
         </details>
 
-        <details id="agySettlementFold" class="bridge-group-card bridge-fold" open>
+        <details id="agySettlementFold" class="bridge-group-card bridge-fold">
           <summary class="bridge-group-head">
             <h3>副模型 · 后台结算与融合</h3>
             <span class="fold-right"><span id="storyDualBadge" class="cost-chip">双阶段流式</span><span class="fold-caret" aria-hidden="true">▾</span></span>
@@ -985,17 +994,17 @@
               <div class="picker-block">
                 <label for="agySettleProtocol">副模型通道 / 协议</label>
                 <select id="agySettleProtocol">
-                  <option value="antigravity">Antigravity 反重力（本机直驱 · 免外部 API · 约 11s）</option>
-                  <option value="openai">OpenAI 兼容（/v1/chat/completions）</option>
-                  <option value="gemini">Gemini 原生（:generateContent）</option>
-                  <option value="anthropic">Anthropic（/v1/messages）</option>
+                  <option value="antigravity">Antigravity 反重力（本机直驱 · 免外部 API）</option>
+                  <option value="openai">OpenAI 兼容接口</option>
+                  <option value="gemini">Google Gemini 原生接口</option>
+                  <option value="anthropic">Anthropic Claude 接口</option>
                 </select>
               </div>
               <div id="agySettleAgyFields" class="bridge-subgrid" hidden>
                 <div class="picker-block">
                   <label for="agySettleAgyModel">Antigravity 副模型（推荐 Carbon Low）</label>
                   <select id="agySettleAgyModel"></select>
-                  <p class="muted">使用独立常驻会话做后台 JSON 结算（每 8 轮自动清窗兼顾 KV 缓存，与主模型完全隔离）；切回外部 API 时原 Base URL 与 Key 完好保留。</p>
+                  <p class="muted">独立通道处理后台数值结算，切回外部 API 时原地址与密钥保持不变。</p>
                 </div>
               </div>
               <div id="agySettleApiFields" class="bridge-subgrid">
@@ -1012,6 +1021,7 @@
                   <div class="action-row">
                     <input id="agySettleApiKey" name="agy_settle_token_field" class="agy-input agy-key-input is-masked" type="text" placeholder="输入新的 API Key（留空保持不变）" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true">
                     <button id="agyToggleKeyVis" type="button" class="btn-outline compact-btn" aria-label="切换密钥显示">显示</button>
+                    <button id="agyClearSettleKeyBtn" type="button" class="btn-outline compact-btn" aria-label="清除副模型已存密钥" hidden>清除</button>
                   </div>
                 </div>
               </div>
@@ -1040,12 +1050,12 @@
               <button id="agySaveSettleBtn" type="button" class="btn-outline compact-btn">单独保存副模型</button>
               <button id="agyTestSettleBtn" type="button" class="btn-outline compact-btn">测试连通</button>
             </div>
-            <p id="agySettleTestResult" class="muted agy-test-result agy-only-block" role="status" hidden></p>
+            <p id="agySettleTestResult" class="muted agy-test-result" role="status" hidden></p>
             <p id="storySettlementStatus" class="muted" role="status"></p>
           </div>
         </details>
 
-        <details id="agyMicroBeatFold" class="bridge-group-card bridge-fold agy-only-block" open hidden>
+        <details id="agyMicroBeatFold" class="bridge-group-card bridge-fold agy-only-block" hidden>
           <summary class="bridge-group-head">
             <h3>快探与随身手机 · 轻通道</h3>
             <span class="fold-right"><span id="agyMbBadge" class="cost-chip">跟随副模型</span><span class="fold-caret" aria-hidden="true">▾</span></span>
@@ -1088,6 +1098,7 @@
                 <div class="action-row">
                   <input id="agyMbApiKey" name="agy_mb_token_field" class="agy-input agy-key-input is-masked" type="text" placeholder="输入新的 API Key（留空保持不变）" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true">
                   <button id="agyMbToggleKeyVis" type="button" class="btn-outline compact-btn" aria-label="切换轻通道密钥显示">显示</button>
+                  <button id="agyClearMbKeyBtn" type="button" class="btn-outline compact-btn" aria-label="清除轻通道已存密钥" hidden>清除</button>
                 </div>
               </div>
             </div>
@@ -1137,7 +1148,11 @@
               </div>
               <div class="picker-block">
                 <label for="agyVdApiKey">独立 API Key（留空保持不变）</label>
-                <input id="agyVdApiKey" name="agy_vd_token_field" class="agy-input agy-key-input is-masked" type="text" placeholder="输入新的 API Key（留空保持不变）" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true">
+                <div class="action-row">
+                  <input id="agyVdApiKey" name="agy_vd_token_field" class="agy-input agy-key-input is-masked" type="text" placeholder="输入新的 API Key（留空保持不变）" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true">
+                  <button id="agyVdToggleKeyVis" type="button" class="btn-outline compact-btn" aria-label="切换语音导演密钥显示">显示</button>
+                  <button id="agyClearVdKeyBtn" type="button" class="btn-outline compact-btn" aria-label="清除语音导演已存密钥" hidden>清除</button>
+                </div>
               </div>
             </div>
             <div class="world-actions flush">
@@ -1310,11 +1325,7 @@
     <div class="sheet-body sheet-pad">
       <p id="undoConfirmTarget" class="muted"></p>
       <blockquote id="undoConfirmInputQuote" class="stage-curtain-quote" hidden></blockquote>
-      <ul class="muted" style="padding-left:1.2em;line-height:1.65;margin:10px 0 14px">
-        <li>剧情、记忆、体力、积分、行囊与进度将精准回到上一幕行动之前；</li>
-        <li>重新演绎时自动开启全新脉络，不受刚才内容干扰；</li>
-        <li>原行动输入已为你留回框中，微调后即可再次落子。</li>
-      </ul>
+      <p class="muted" style="margin:8px 0 14px;line-height:1.6;">将回到上一幕行动前的状态，原行动已留回输入框，可微调后再落子。</p>
       <p id="undoConfirmError" class="status-warn" role="status"></p>
       <div class="confirm-actions">
         <button type="button" class="btn-outline" data-close>保留本幕</button>
@@ -1385,7 +1396,7 @@
         <h2 id="phoneHeading">随身手机</h2>
       </div>
       <div class="phone-head-actions">
-        <button id="phoneOpenModelCfgBtn" class="phone-link-pill" type="button" aria-label="模型通道状态与设置">
+        <button id="phoneOpenModelCfgBtn" class="phone-link-pill" type="button" aria-label="模型通道状态与设置" hidden>
           <i id="phoneLinkDot" class="mot-dot" aria-hidden="true"></i>
           <span id="phoneLinkText">检测中</span>
         </button>

@@ -10711,6 +10711,7 @@ def redeem_shop_item(service,body):
                 'usage_mode':usage_mode,
                 'system_effect':product.get('system_effect',''),
                 'preferred_by':list(product.get('preferred_by') or []),
+                **({'wardrobe':copy.deepcopy(product['wardrobe'])} if isinstance(product.get('wardrobe'),dict) else {}),
                 'location_label':'委托·行囊 → 随身仓库',
                 'quantity':pack_qty,
                 'price':eff_price,
@@ -10745,6 +10746,9 @@ def delete_dynamic_shop_item(service, item_id, *, save_epoch=None, base_revision
             pb_cur = ir.playback(service.root, cur_seg)
             if not pb_cur.get('completed'):
                 raise rr.ConflictError('请先看完当前这段演播，再进行商城下架操作')
+        import scene_cluster as scluster
+        if scluster.has_pending_beats(service.root, save_epoch=service._save_epoch()):
+            raise rr.ConflictError('cluster_seal_required: 本场尚有未落印交锋，请先落印归档后再下架商品')
         cur_rev = rr._revision(files)
         ledger = service.store._ledger()
         req_key = str(request_id or '').strip()

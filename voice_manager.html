@@ -2,9 +2,11 @@
 <html lang="zh-CN" data-theme="noir">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#0b0b0d">
+  <meta name="color-scheme" content="dark light">
   <title>深渊天平 · 声学工坊</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0b0d'/%3E%3Cpath d='M16 6v20M11 26h10M7 12h18M7 12l-2.2 5.2h4.4ZM25 12l-2.2 5.2h4.4Z' fill='none' stroke='%23d4ad6b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <style>
     @layer tokens, base, header, layout, rail, workspace, dock, themes;
 
@@ -570,6 +572,7 @@
         align-items: center;
         gap: 6px;
         overflow-x: auto;
+        overscroll-behavior-x: contain;
         padding: 0 14px;
         scroll-snap-type: x proximity;
         scrollbar-width: none;
@@ -874,6 +877,8 @@
         gap: 3px;
         white-space: nowrap;
         min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
 
       .studio-tab.is-active {
@@ -1284,13 +1289,17 @@
       }
 
       .voice-chip-del {
-        min-width: 28px;
-        min-height: 32px;
+        min-width: 34px;
+        min-height: 36px;
         display: inline-grid;
         place-items: center;
         border-left: 1px solid var(--line);
         color: var(--muted);
-        font-size: 13px;
+        font-size: 14px;
+      }
+      .voice-chip-del.is-remove {
+        margin-left: 3px;
+        color: var(--crimson);
       }
 
       /* Search results */
@@ -1305,6 +1314,7 @@
         border-top: 1px solid var(--line);
         max-height: 280px;
         overflow-y: auto;
+        overscroll-behavior: contain;
       }
 
       .search-row-card {
@@ -1498,7 +1508,7 @@
         -webkit-appearance: none;
         appearance: none;
         width: 100%;
-        height: 22px;
+        height: 32px;
         background: transparent;
         margin: 0;
         cursor: pointer;
@@ -1512,12 +1522,12 @@
 
       input[type="range"]::-webkit-slider-thumb {
         -webkit-appearance: none;
-        width: 15px;
-        height: 15px;
+        width: 22px;
+        height: 22px;
         border-radius: 50%;
         background: var(--gold);
         border: 2px solid var(--bg);
-        margin-top: -6px;
+        margin-top: -9.5px;
       }
 
       input[type="range"]::-moz-range-track {
@@ -1527,8 +1537,8 @@
       }
 
       input[type="range"]::-moz-range-thumb {
-        width: 15px;
-        height: 15px;
+        width: 22px;
+        height: 22px;
         border-radius: 50%;
         background: var(--gold);
         border: 2px solid var(--bg);
@@ -1965,6 +1975,14 @@
         .studio-dock:not(.is-idle) .btn-save-all {
           width: 100%;
         }
+        .ab-btn-row { grid-template-columns: 1fr; }
+        .search-row-card { flex-wrap: wrap; gap: 8px; }
+        .row-actions { width: 100%; justify-content: flex-end; }
+        body.kb-open .studio-dock { display: none; }
+      }
+      @media (pointer: coarse) {
+        .hdr-pill, .tier-chip, .mini-act-btn, .voice-chip, .preset-pill, .cue-chip { min-height: 38px; }
+        .btn-save-all { min-height: 42px; }
       }
     }
   </style>
@@ -1981,6 +1999,7 @@
       <h1 class="brand-title">声学工坊</h1>
     </div>
     <div class="header-actions">
+      <button type="button" class="hdr-pill" id="pro-mode-toggle-btn" onclick="toggleStudioProMode()" aria-pressed="false" aria-label="切换专业调音模式" title="切换专业调音模式">专业</button>
       <button type="button" class="hdr-pill" id="toggle-key-drawer-btn" onclick="toggleKeyDrawer()">
         <i id="key-drawer-dot" class="key-dot"></i>
         <span>密钥</span>
@@ -2008,9 +2027,25 @@
       </div>
       <div id="fish-wallet-data" class="wallet-data">尚未查询 · 点右上刷新</div>
     </div>
-    <div class="key-drawer-note">
-      <div><strong>多声道路由：</strong><strong>沈知韫 / 苏婉青 / 徐念薇</strong>对白随全局分档切换模型（S3 Pro / Drama 3），女主心声恒走免费 <code>s3-pro-free</code>；<strong>旁白 / 动作 / 徐志北 / 徐志北·心声</strong>恒走免费档（$0）；徐承邺及次要 NPC 静默无声。</div>
-      <div style="margin-top:6px;">正式语气由台词内导演词与词级 XML 驱动；「试听情绪」仅用于试听，保存配置时 <code>emotion</code> 自动清空。</div>
+    <div id="studio-pro-routing-note" class="key-drawer-note" hidden>
+      <div><strong>全局声道与缓存策略：</strong></div>
+      <div class="routing-controls" style="margin-top:8px;">
+        <select id="studio-free-model-sel" aria-label="免费通道引擎" onchange="applyStudioRoutingPatch({ free_tts_model: this.value })">
+          <option value="s3-pro-free">免费引擎：S3 Pro（推荐）</option>
+          <option value="s2.1-pro-free">免费引擎：S2.1 极速</option>
+        </select>
+        <select id="studio-paid-prefetch-sel" aria-label="付费预拉策略" onchange="applyStudioRoutingPatch({ paid_prefetch_mode: this.value })">
+          <option value="lookahead_1">付费预拉：紧邻 1 句</option>
+          <option value="off">付费预拉：零预拉</option>
+          <option value="lookahead_2">付费预拉：超前 2 句</option>
+        </select>
+        <select id="studio-free-bitrate-sel" aria-label="免费通道码率" onchange="applyStudioRoutingPatch({ free_mp3_bitrate: Number(this.value) })">
+          <option value="64">免费码率：64k 省流</option>
+          <option value="128">免费码率：128k 标准</option>
+        </select>
+      </div>
+      <div style="margin-top:8px;"><strong>多声道路由：</strong><strong>沈知韫 / 苏婉青 / 徐念薇</strong>对白随全局分档切换模型，女主心声与<strong>旁白 / 动作 / 徐志北 / 徐志北·心声</strong>恒走免费档（$0）；徐承邺及次要 NPC 静默。</div>
+      <div style="margin-top:4px;">「试听情绪」仅用于试听，保存配置时自动清空。</div>
     </div>
   </div>
 </section>
@@ -2334,6 +2369,12 @@
         return m ? parseInt(m[1], 10) : -4;
     }
 
+    function parseVolume(volStr) {
+        if (volStr === undefined || volStr === null || volStr === "") return 0;
+        const m = String(volStr).match(/([+-]?\d+)/);
+        return m ? Math.max(-50, Math.min(50, parseInt(m[1], 10))) : 0;
+    }
+
     function formatRate(n) {
         const v = parseInt(n, 10);
         return (v >= 0 ? "+" : "") + v + "%";
@@ -2342,6 +2383,11 @@
     function formatPitch(n) {
         const v = parseInt(n, 10);
         return (v >= 0 ? "+" : "") + v + "Hz";
+    }
+
+    function formatVolume(n) {
+        const v = Math.max(-50, Math.min(50, parseInt(n, 10) || 0));
+        return (v >= 0 ? "+" : "") + v + "%";
     }
 
     function formatMaybeNumber(value) {
@@ -2396,8 +2442,44 @@
         document.body.classList.remove('dock-audio-open');
     }
 
+    let studioActionBusy = false;
+    const STUDIO_PRO_KEY = 'abyss_studio_pro_mode';
+    let studioProMode = false;
+    try {
+        if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function') {
+            studioProMode = localStorage.getItem(STUDIO_PRO_KEY) === '1';
+        }
+    } catch (_) {}
+
+    function updateProModeUI() {
+        const btn = document.getElementById('pro-mode-toggle-btn');
+        if (btn) {
+            if (btn.classList && btn.classList.toggle) btn.classList.toggle('is-active', studioProMode);
+            if (btn.setAttribute) btn.setAttribute('aria-pressed', String(studioProMode));
+            btn.textContent = studioProMode ? '专业·开' : '专业';
+        }
+        const note = document.getElementById('studio-pro-routing-note');
+        if (note) note.hidden = !studioProMode;
+    }
+
+    function toggleStudioProMode() {
+        studioProMode = !studioProMode;
+        try {
+            if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.setItem === 'function') {
+                localStorage.setItem(STUDIO_PRO_KEY, studioProMode ? '1' : '0');
+            }
+        } catch (_) {}
+        if (!studioProMode && (activeStudioTab === 'params' || activeStudioTab === 'design')) {
+            activeStudioTab = 'voice';
+        }
+        updateProModeUI();
+        renderEditor();
+        setManagerStatus(studioProMode ? '已开启专业调音模式（显示参数微调与音色设计标签）' : '已切回精简模式（隐藏底层参数标签）');
+    }
+
     function updateStudioTierUI() {
-        const tier = (configData.__settings__ && configData.__settings__.voice_tier) || 'free';
+        const s = (configData && configData.__settings__) || {};
+        const tier = s.voice_tier || 'free';
         const badge = document.getElementById('studio-tier-badge');
         if (badge) badge.textContent = STUDIO_TIER_LABELS[tier] || STUDIO_TIER_LABELS.custom;
         document.querySelectorAll('[data-tier-btn]').forEach(btn => {
@@ -2405,15 +2487,51 @@
             btn.classList.toggle('is-tier-active', active);
             btn.setAttribute('aria-pressed', String(active));
         });
+        const fm = document.getElementById('studio-free-model-sel');
+        if (fm) fm.value = s.free_tts_model === 's2.1-pro-free' ? 's2.1-pro-free' : 's3-pro-free';
+        const pp = document.getElementById('studio-paid-prefetch-sel');
+        if (pp) pp.value = ['off', 'lookahead_1', 'lookahead_2'].includes(s.paid_prefetch_mode) ? s.paid_prefetch_mode : 'lookahead_1';
+        const fb = document.getElementById('studio-free-bitrate-sel');
+        if (fb) fb.value = String(Number(s.free_mp3_bitrate) === 128 ? 128 : 64);
+    }
+
+    async function applyStudioRoutingPatch(patch) {
+        if (!patch) return;
+        if (studioActionBusy) {
+            updateStudioTierUI();
+            return;
+        }
+        if (isDirty() && typeof confirm === 'function' && !confirm('当前存在未保存的角色音色或参数修改，变更全局语音路由将同步已保存配置并丢弃未保存草稿。是否继续？')) {
+            updateStudioTierUI();
+            return;
+        }
+        studioActionBusy = true;
+        setManagerStatus('正在保存全局语音路由策略…');
+        try {
+            const res = await VoiceClient.setVoiceRouting(patch);
+            if (res && res.config) {
+                configData = res.config;
+                configData.__settings__ = configData.__settings__ || {};
+                window.fishTtsModel = configData.__settings__.fish_tts_model || 's2.1-pro-free';
+                savedConfigSnapshot = canonicalJson(sanitizeConfigForSave(configData));
+                renderEditor();
+                updateStudioTierUI();
+                updateSaveState();
+            }
+            notifyVoiceConfigUpdated();
+            setManagerStatus((res && res.msg) || '全局语音路由策略已更新。');
+        } catch (err) {
+            updateStudioTierUI();
+            setManagerStatus((err && err.message) || '保存路由策略失败', true);
+        } finally {
+            studioActionBusy = false;
+        }
     }
 
     function updateRepoCountBadge() {
-        const badge = document.getElementById('toolbar-fav-count');
-        if (badge) badge.textContent = String(repoItems.length);
-        const favBtn = document.getElementById('open-fav-tab-btn');
-        if (favBtn && favBtn.classList && favBtn.classList.toggle) {
-            favBtn.classList.toggle('is-active', activeStudioTab === 'favorites');
-        }
+        document.querySelectorAll('.studio-tab .tab-count').forEach(el => {
+            el.textContent = `(${repoItems.length})`;
+        });
     }
 
     function toggleKeyDrawer(forceState) {
@@ -2429,10 +2547,6 @@
         activeStudioTab = ['voice', 'favorites', 'params', 'design'].includes(tab) ? tab : 'voice';
         updateRepoCountBadge();
         renderEditor();
-    }
-
-    function openStudioFavorites() {
-        setStudioTab(activeStudioTab === 'favorites' ? 'voice' : 'favorites');
     }
 
     async function loadStudioFishKey() {
@@ -2456,9 +2570,11 @@
     }
 
     async function saveStudioFishKey() {
+        if (studioActionBusy) return;
         const input = document.getElementById('studio-fish-key');
         const val = input ? input.value.trim() : '';
         if (!val) { setManagerStatus('请先输入 Fish Audio API Key', true); return; }
+        studioActionBusy = true;
         setManagerStatus('正在保存密钥至本机受保护缓存…');
         try {
             const res = await VoiceClient.saveFishKey(val, false);
@@ -2468,17 +2584,23 @@
             loadVoiceLibraries();
         } catch (err) {
             setManagerStatus(err.message || '保存密钥失败', true);
+        } finally {
+            studioActionBusy = false;
         }
     }
 
     async function clearStudioFishKey() {
-        if (!confirm('确认清除本机缓存的 Fish Audio 密钥？')) return;
+        if (studioActionBusy) return;
+        if (typeof confirm === 'function' && !confirm('确认清除本机缓存的 Fish Audio 密钥？')) return;
+        studioActionBusy = true;
         try {
             const res = await VoiceClient.clearFishKey();
             setManagerStatus(res.msg || '已清除本地缓存密钥。');
             await loadStudioFishKey();
         } catch (err) {
             setManagerStatus(err.message || '清除失败', true);
+        } finally {
+            studioActionBusy = false;
         }
     }
 
@@ -2491,12 +2613,14 @@
     }
 
     async function applyStudioVoiceTier(tier) {
+        if (studioActionBusy) return;
         if (isDirty() && typeof confirm === 'function' && !confirm('当前存在未保存的参数草稿，切换全局档位将覆盖未保存修改。是否继续？')) {
             return;
         }
-        if (tier === 'drama' && !confirm('旗舰导演档（Drama 3）按字符计费较高（促销后约 $50 / 百万字节，仅对三大女主启用，旁白/动作/主角仍免费）。确认切换？')) {
+        if (tier === 'drama' && typeof confirm === 'function' && !confirm('旗舰导演档（Drama 3）按字符计费较高（促销后约 $50 / 百万字节，仅对三大女主启用，旁白/动作/主角仍免费）。确认切换？')) {
             return;
         }
+        studioActionBusy = true;
         setManagerStatus('正在切换全局语音品质档位…');
         try {
             const res = await VoiceClient.setVoiceTier(tier);
@@ -2512,6 +2636,8 @@
             setManagerStatus(res.msg || '语音品质档位已切换并保存。');
         } catch (err) {
             setManagerStatus(err.message || '档位切换失败', true);
+        } finally {
+            studioActionBusy = false;
         }
     }
 
@@ -2560,7 +2686,7 @@
     function captureEditorDraft() {
         document.querySelectorAll('#editor-container input[type="text"], #editor-container textarea').forEach(el => {
             if (!el.id) return;
-            if (/^(?:test-text-|fish-search-|design-|repo-|ab-)/.test(el.id)) {
+            if (/^(?:test-text-|fish-search-|design-|repo-|ab-|fav-edit-)/.test(el.id)) {
                 editorDrafts.set(el.id, el.value);
             }
         });
@@ -2605,6 +2731,7 @@
 
     async function initializeManager() {
         configReady = false; updateSaveState();
+        updateProModeUI();
         setManagerStatus('正在读取本地语音配置…');
         loadStudioFishKey();
         try {
@@ -2687,6 +2814,17 @@
             if (!document.hidden) void syncExternalVoiceConfig();
         });
     }
+    if (typeof window !== 'undefined' && window.visualViewport && typeof document !== 'undefined' && document.body && document.body.classList) {
+        const syncStudioKb = () => {
+            const ae = document.activeElement;
+            const editing = Boolean(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
+            const shrunk = (window.screen?.height || 800) - window.visualViewport.height > 140;
+            document.body.classList.toggle('kb-open', editing && shrunk);
+        };
+        window.visualViewport.addEventListener('resize', syncStudioKb);
+        document.addEventListener('focusin', syncStudioKb);
+        document.addEventListener('focusout', () => setTimeout(syncStudioKb, 120));
+    }
     window.addEventListener('pagehide', () => {
         previewSequence++; VoiceClient.cancel('preview');
         const audio = document.getElementById('tester-audio');
@@ -2752,7 +2890,7 @@
         const settingsObj = configData.__settings__ || {};
         const roleRoutingBanner = isActionRole ? `
             <div class="role-callout">
-                <div><strong>动作声线路由（[A:*]）：</strong>留空音色即自动继承「旁白」音色并套用下方独立语速/音量（默认 <code>1.03x / -1.5dB</code>，零费用区分听感）；也可绑定独立第二音色。</div>
+                <div><strong>动作声线路由：</strong>留空音色即自动继承「旁白」音色并套用独立韵律（零费用区分听感），也可绑定独立第二音色。</div>
                 <div class="routing-controls">
                     <select onchange="updateStudioRouting('action_voice_mode', this.value)">
                         <option value="follow_narrator" ${(settingsObj.action_voice_mode || 'follow_narrator') === 'follow_narrator' ? 'selected' : ''}>跟随旁白</option>
@@ -2769,20 +2907,22 @@
             <div class="role-callout">
                 <label class="routing-check">
                     <input type="checkbox" ${settingsObj.protagonist_voice_enabled === true ? 'checked' : ''} onchange="updateStudioRouting('protagonist_voice_enabled', this.checked)">
-                    <span><strong>启用主角配音（徐志北）</strong>：开启并绑定下方男声音色（Fish 或 Edge）后，将朗读 AI 正文中的 <code>[D:徐志北]</code> 与 <code>[T:徐志北]</code> 心声（恒走免费档，绝不朗读玩家提交气泡）。</span>
+                    <span><strong>启用主角配音（徐志北）</strong>：开启并绑定下方男声音色后，将朗读剧情中的主角对白与心声（恒免费，不朗读你发出的行动气泡）。</span>
                 </label>
             </div>
         ` : (isProtagThoughtRole ? `
             <div class="role-callout">
-                <div><strong>男主心声专属声道（<code>[T:徐志北]</code>）：</strong>留空音色即自动继承「徐志北」音色并叠加“脑内低语/轻混响”听感滤镜（默认 <code>0.94x / -2.5dB</code>，零费用 <code>s3-pro-free</code>），与开口对白 <code>[D:徐志北]</code> 明显区分；也可在此绑定独立男声音色实现完全双声线。</div>
+                <div><strong>男主心声专属声道：</strong>留空音色即自动继承「徐志北」音色并叠加“脑内低语”柔化效果（恒免费），也可绑定独立男声音色区分开口与心声。</div>
             </div>
         ` : ''));
 
+        updateProModeUI();
         updateRepoCountBadge();
 
         if (edgeMode) {
             const rateNum = parseRate(cfg.rate);
             const pitchNum = parsePitch(cfg.pitch);
+            const volNum = parseVolume(cfg.volume);
             const speakerHtml = edgeVoices.map(v =>
                 `<option value="${escapeHtml(v.id)}" ${currentSpeaker === v.id ? 'selected' : ''}>${escapeHtml(v.name)}</option>`
             ).join('');
@@ -2807,6 +2947,10 @@
                                 <div class="slider-row">
                                     <div class="slider-header"><span>音高 pitch</span><span class="slider-val" id="pitch-val-${attrChar}">${formatPitch(pitchNum)}</span></div>
                                     <input type="range" min="-20" max="20" step="1" value="${pitchNum}" oninput="updateEdgeSlider('${jsChar}', 'pitch', this.value, 'pitch-val-${jsChar}')">
+                                </div>
+                                <div class="slider-row">
+                                    <div class="slider-header"><span>音量 volume</span><span class="slider-val" id="vol-val-${attrChar}">${formatVolume(volNum)}</span></div>
+                                    <input type="range" min="-50" max="50" step="2" value="${volNum}" oninput="updateEdgeSlider('${jsChar}', 'volume', this.value, 'vol-val-${jsChar}')">
                                 </div>
                             </div>
                             <button type="button" class="secondary-action" style="margin-top:12px;" onclick="applyNarrationFilmPreset('${jsChar}')">应用电影旁白预设（-8% / -4Hz）</button>
@@ -2864,7 +3008,8 @@
             const curDisplayName = inheritsNarrator
                 ? '自动继承「旁白」音色'
                 : (inheritsProtag ? '自动继承「徐志北」音色（叠加脑内低语/轻混响）' : voiceDisplayName(currentSpeaker));
-            const tabKey = ['voice', 'favorites', 'params', 'design'].includes(activeStudioTab) ? activeStudioTab : 'voice';
+            const allowedTabs = studioProMode ? ['voice', 'favorites', 'params', 'design'] : ['voice', 'favorites'];
+            const tabKey = allowedTabs.includes(activeStudioTab) ? activeStudioTab : 'voice';
 
             const modelHtml = fishTtsModels.map(m =>
                 `<option value="${escapeHtml(m.id)}" ${currentFishTtsModel === m.id ? 'selected' : ''}>${escapeHtml(m.name)}</option>`
@@ -2909,9 +3054,9 @@
                             <div class="current-summary">
                                 <div class="current-summary-info">
                                     <strong>${escapeHtml(curDisplayName)}</strong>
-                                    <small>${inheritsNarrator ? '可从收藏夹或下方搜索绑定独立第二音色' : (currentSpeaker ? escapeHtml(shortenRepoId(currentSpeaker)) : '请从收藏夹或下方搜索绑定音色 ID')} · ${escapeHtml(currentFishTtsModel)}</small>
+                                    <small>${inheritsParent ? (inheritsProtag ? '可从收藏夹或下方搜索为男主心声绑定独立第二音色' : '可从收藏夹或下方搜索绑定独立第二音色') : (currentSpeaker ? escapeHtml(shortenRepoId(currentSpeaker)) : '请从收藏夹或下方搜索绑定音色 ID')} · ${escapeHtml(currentFishTtsModel)}</small>
                                 </div>
-                                ${(!inheritsNarrator && currentSpeaker) ? `<button type="button" class="mini-act-btn ${curFaved ? 'is-faved' : 'is-primary'}" onclick="quickFavoriteVoice(decodeURIComponent('${encodeURIComponent(currentSpeaker)}'), decodeURIComponent('${encodeURIComponent(curDisplayName)}'), '${jsChar}')">${curFaved ? STUDIO_ICONS.starFilled + '已收藏' : STUDIO_ICONS.star + '收藏'}</button>` : '<span class="engine-tag fish">当前生效</span>'}
+                                ${(!inheritsParent && currentSpeaker) ? `<button type="button" class="mini-act-btn ${curFaved ? 'is-faved' : 'is-primary'}" onclick="quickFavoriteVoice(decodeURIComponent('${encodeURIComponent(currentSpeaker)}'), decodeURIComponent('${encodeURIComponent(curDisplayName)}'), '${jsChar}')">${curFaved ? STUDIO_ICONS.starFilled + '已收藏' : STUDIO_ICONS.star + '收藏'}</button>` : '<span class="engine-tag fish">当前生效</span>'}
                             </div>
                             <div class="form-group">
                                 <label>Fish TTS 推理模型</label>
@@ -2959,12 +3104,12 @@
                                 <button class="btn-test" data-test-char="${attrChar}" onclick="testVoice('${jsChar}')">试听与生成</button>
                                 <a id="download-link-${attrChar}" class="download-btn">下载音频</a>
                             </div>
-                            ${renderAbPanelHtml(character)}
+                            ${studioProMode ? renderAbPanelHtml(character) : ''}
                         </section>
                     </div>
                 `;
             } else if (tabKey === 'favorites') {
-                bodyPanelHtml = renderFavoritesPanelHtml(character, currentSpeaker, false, inheritsNarrator);
+                bodyPanelHtml = renderFavoritesPanelHtml(character, currentSpeaker, false, inheritsParent);
             } else if (tabKey === 'design') {
                 bodyPanelHtml = renderVoiceDesignPanelHtml(character);
             } else {
@@ -3001,7 +3146,7 @@
                                     <div class="slider-row"><div class="slider-header"><span>表现力 temperature</span><span class="slider-val" id="fish-temperature-val-${attrChar}">${fishCfg.temperature.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${fishCfg.temperature}" oninput="updateFishParam('${jsChar}', 'temperature', this.value, 'fish-temperature-val-${jsChar}', 2)"><small class="param-help">${isDrama3 ? 'Drama 3 推荐 0.90–1.00；低于 0.80 时后端常规演播会自动抬升至 0.92。' : 'S3 / S2.1 推荐 0.78–0.88；越低越稳，越高起伏越大。'}</small></div>
                                     <div class="slider-row"><div class="slider-header"><span>核采样 top_p</span><span class="slider-val" id="fish-top-p-val-${attrChar}">${fishCfg.top_p.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${fishCfg.top_p}" oninput="updateFishParam('${jsChar}', 'top_p', this.value, 'fish-top-p-val-${jsChar}', 2)"><small class="param-help">${isDrama3 ? 'Drama 3 推荐 0.88–0.95；低于 0.82 时后端常规演播会自动抬升至 0.88。' : 'S3 / S2.1 推荐 0.80–0.88；过低容易声音发呆。'}</small></div>
                                     <div class="slider-row" style="${isDrama3 ? 'opacity:0.55;' : ''}"><div class="slider-header"><span>分块长度 chunk_length ${isDrama3 ? '<span class="warn-chip">Drama 3 已忽略</span>' : ''}</span><span class="slider-val" id="fish-chunk-val-${attrChar}">${fishCfg.chunk_length}</span></div><input type="range" min="100" max="300" step="10" value="${fishCfg.chunk_length}" ${isDrama3 ? 'disabled' : ''} oninput="updateFishParam('${jsChar}', 'chunk_length', this.value, 'fish-chunk-val-${jsChar}', 0)"><small class="param-help">${isDrama3 ? 'Drama 3 内部自动切块，发包时已省略。' : '100–300；小块出声快，大块语境连贯。'}</small></div>
-                                    <div class="slider-row" style="${isDrama3 ? 'opacity:0.55;' : ''}"><div class="slider-header"><span>最小分块 min_chunk_length ${isDrama3 ? '<span class="warn-chip">Drama 3 已忽略</span>' : ''}</span><span class="slider-val" id="fish-min-chunk-val-${attrChar}">${fishCfg.min_chunk_length}</span></div><input type="range" min="0" max="100" step="5" value="${fishCfg.min_chunk_length}" ${isDrama3 ? 'disabled' : ''} oninput="updateFishParam('${jsChar}', 'min_chunk_length', this.value, 'fish-min-chunk-val-${jsChar}', 0)"><small class="param-help">${isDrama3 ? 'Drama 3 发包时已自动省略。' : '末段短句最小阈值，不超过分块长度。'}</small></div>
+                                    <div class="slider-row" style="${isDrama3 ? 'opacity:0.55;' : ''}"><div class="slider-header"><span>最小分块 min_chunk_length ${isDrama3 ? '<span class="warn-chip">Drama 3 已忽略</span>' : ''}</span><span class="slider-val" id="fish-min-chunk-val-${attrChar}">${fishCfg.min_chunk_length}</span></div><input id="fish-min-chunk-range-${attrChar}" type="range" min="0" max="100" step="5" value="${fishCfg.min_chunk_length}" ${isDrama3 ? 'disabled' : ''} oninput="updateFishParam('${jsChar}', 'min_chunk_length', this.value, 'fish-min-chunk-val-${jsChar}', 0)"><small class="param-help">${isDrama3 ? 'Drama 3 发包时已自动省略。' : '末段短句最小阈值，不超过分块长度。'}</small></div>
                                 </div>
                                 <div class="form-group" style="margin-top:12px;">
                                     <label>延迟与稳定模式 latency${isDrama3 ? ' <span class="warn-chip">Drama 3 将 balanced 自动升为 normal</span>' : ''}</label>
@@ -3110,11 +3255,10 @@
                     </div>
                 </div>
                 ${roleRoutingBanner}
-                <div class="studio-tabs" role="tablist">
+                <div class="studio-tabs${studioProMode ? '' : ' is-two-col'}" role="tablist">
                     <button type="button" class="studio-tab ${tabKey === 'voice' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'voice'}" onclick="setStudioTab('voice')">音色试听</button>
                     <button type="button" class="studio-tab ${tabKey === 'favorites' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'favorites'}" onclick="setStudioTab('favorites')">收藏夹<span class="tab-count">(${repoItems.length})</span></button>
-                    <button type="button" class="studio-tab ${tabKey === 'params' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'params'}" onclick="setStudioTab('params')">参数微调</button>
-                    <button type="button" class="studio-tab ${tabKey === 'design' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'design'}" onclick="setStudioTab('design')">母带工坊</button>
+                    ${studioProMode ? `<button type="button" class="studio-tab ${tabKey === 'params' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'params'}" onclick="setStudioTab('params')">参数微调</button><button type="button" class="studio-tab ${tabKey === 'design' ? 'is-active' : ''}" role="tab" aria-selected="${tabKey === 'design'}" onclick="setStudioTab('design')">母带工坊</button>` : ''}
                 </div>
                 ${bodyPanelHtml}
             `;
@@ -3363,10 +3507,16 @@
     function updateEdgeSlider(char, key, val, textId) {
         if (key === 'rate') {
             configData[char].rate = formatRate(val);
-            document.getElementById(textId).innerText = formatRate(val);
+            const el = document.getElementById(textId);
+            if (el) el.innerText = formatRate(val);
         } else if (key === 'pitch') {
             configData[char].pitch = formatPitch(val);
-            document.getElementById(textId).innerText = formatPitch(val);
+            const el = document.getElementById(textId);
+            if (el) el.innerText = formatPitch(val);
+        } else if (key === 'volume') {
+            configData[char].volume = formatVolume(val);
+            const el = document.getElementById(textId);
+            if (el) el.innerText = formatVolume(val);
         }
         configData[char].voice = configData[char].voice || `edge:${edgeDefaultVoice}`;
         if (!configData[char].voice.startsWith("edge:")) configData[char].voice = `edge:${edgeDefaultVoice}`;
@@ -3398,6 +3548,12 @@
         if (el) {
             const value = configData[char][key];
             el.innerText = digits > 0 ? Number(value).toFixed(digits) : String(value);
+        }
+        if (key === 'chunk_length') {
+            const minValEl = document.getElementById('fish-min-chunk-val-' + char);
+            if (minValEl) minValEl.innerText = String(configData[char].min_chunk_length);
+            const minRangeEl = document.getElementById('fish-min-chunk-range-' + char);
+            if (minRangeEl) minRangeEl.value = String(configData[char].min_chunk_length);
         }
         updateSaveState();
     }
@@ -3557,6 +3713,8 @@
 
     function removeVoiceId(char, id) {
         if (!configData[char]) return;
+        const disp = voiceDisplayName(id);
+        if (typeof confirm === 'function' && !confirm(`确认从「${char}」候选列表中移除音色「${disp}」？`)) return;
         let ids = Array.isArray(configData[char].voice_ids) ? configData[char].voice_ids.slice() : [];
         ids = ids.filter(x => x !== id);
         configData[char].voice_ids = ids;
@@ -3581,7 +3739,7 @@
             return `<span class="voice-chip-wrap${isCur ? ' is-current' : ''}">` +
                    `<button type="button" class="voice-chip${isCur ? ' current' : ''}" title="${escapeHtml(id)}" onclick="setCurrentVoiceId('${jsChar}', decodeURIComponent('${enc}'))">${label}${curTag}</button>` +
                    `<button type="button" class="voice-chip-del" style="color:${faved ? 'var(--gold-bright)' : 'var(--muted)'};" aria-label="${faved ? '已收藏' : '收藏该音色'}" title="${faved ? '已收藏（点击取消）' : '一键收藏'}" onclick="quickFavoriteVoice(decodeURIComponent('${enc}'), decodeURIComponent('${encName}'), '${jsChar}')">${faved ? STUDIO_ICONS.starFilled : STUDIO_ICONS.star}</button>` +
-                   `<button type="button" class="voice-chip-del" aria-label="删除候选音色" title="移除候选" onclick="removeVoiceId('${jsChar}', decodeURIComponent('${enc}'))">×</button>` +
+                   `<button type="button" class="voice-chip-del is-remove" aria-label="删除候选音色" title="移除候选" onclick="removeVoiceId('${jsChar}', decodeURIComponent('${enc}'))">×</button>` +
                    `</span>`;
         }).join('');
         return `<div class="voice-chips-block"><span class="chips-label">角色候选 (${ids.length})</span><div class="voice-chips">${chips}</div></div>`;
@@ -3622,6 +3780,8 @@
     }
 
     function saveRepoEdit(id) {
+        if (studioActionBusy) return;
+        studioActionBusy = true;
         const nameEl = document.getElementById('fav-edit-name');
         const noteEl = document.getElementById('fav-edit-note');
         const name = nameEl ? nameEl.value.trim() : '';
@@ -3640,15 +3800,18 @@
             setManagerStatus(res.msg || '已更新收藏信息');
             renderEditor();
         })
-        .catch(err => setManagerStatus(err.message || '更新失败，请检查后端服务', true));
+        .catch(err => setManagerStatus(err.message || '更新失败，请检查后端服务', true))
+        .finally(() => { studioActionBusy = false; });
     }
 
     function quickFavoriteVoice(id, suggestedName, charContext) {
+        if (studioActionBusy) return;
         if (!id) { setManagerStatus('当前角色尚未绑定可收藏的 Fish 音色 ID', true); return; }
         if (isVoiceFavorited(id)) {
             deleteRepoVoice(id);
             return;
         }
+        studioActionBusy = true;
         const fallbackName = (suggestedName && suggestedName !== id && suggestedName !== 'Fish 默认音色')
             ? suggestedName
             : (charContext ? `${charContext} 音色` : '');
@@ -3663,7 +3826,8 @@
             setManagerStatus(res.msg || `已收藏「${fallbackName || shortenRepoId(id)}」`);
             renderEditor();
         })
-        .catch(err => setManagerStatus(err.message || '收藏失败，请检查后端服务', true));
+        .catch(err => setManagerStatus(err.message || '收藏失败，请检查后端服务', true))
+        .finally(() => { studioActionBusy = false; });
     }
 
     function applyFavoriteToRole(character, id) {
@@ -3757,11 +3921,13 @@
     }
 
     function addRepoVoice(character) {
+        if (studioActionBusy) return;
         const idInput = document.getElementById('repo-id-' + character);
         const nameInput = document.getElementById('repo-name-' + character);
         const noteInput = document.getElementById('repo-note-' + character);
         const id = idInput ? idInput.value.trim() : '';
         if (!id) { setManagerStatus('请先粘贴音色 ID', true); return; }
+        studioActionBusy = true;
         VoiceClient.requestJson('/api/voice_repo', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -3776,11 +3942,14 @@
             if (noteInput) noteInput.value = '';
             renderEditor();
         })
-        .catch(err => setManagerStatus(err.message || '加入失败，请检查后端服务', true));
+        .catch(err => setManagerStatus(err.message || '加入失败，请检查后端服务', true))
+        .finally(() => { studioActionBusy = false; });
     }
 
     function deleteRepoVoice(id) {
-        if (!id || !confirm('从收藏夹移除该音色？')) return;
+        if (studioActionBusy) return;
+        if (!id || (typeof confirm === 'function' && !confirm('从收藏夹移除该音色？'))) return;
+        studioActionBusy = true;
         VoiceClient.requestJson('/api/voice_repo?id=' + encodeURIComponent(id), { method: 'DELETE' })
         .then(res => {
             if (res.items) repoItems = res.items;
@@ -3789,7 +3958,8 @@
             setManagerStatus(res.msg || '已从收藏夹移除');
             renderEditor();
         })
-        .catch(err => setManagerStatus(err.message || '删除失败，请检查后端服务', true));
+        .catch(err => setManagerStatus(err.message || '删除失败，请检查后端服务', true))
+        .finally(() => { studioActionBusy = false; });
     }
 
     function pullRepoVoice(character, id) {
@@ -3869,6 +4039,7 @@
             ? { ...baseCfg, tts_model: 'drama-3', temperature: 0.70, top_p: 0.76, speed: 0.93, volume: 3.0, normalize_loudness: false, quality_guard: true, latency: 'normal' }
             : { ...baseCfg, tts_model: 'drama-3', temperature: 0.96, top_p: 0.91, speed: char === '徐念薇' ? 1.02 : 1.00, volume: 0.0, normalize_loudness: false, quality_guard: false, latency: 'normal' };
         const text = isLegacy ? item.legacy : item.drama;
+        document.querySelectorAll('button.btn-test[data-test-char]').forEach(b => { b.textContent = '试听与生成'; });
         const sequence = ++previewSequence;
         previewPending = true;
         previewPendingChar = '';
@@ -3892,6 +4063,7 @@
             if (dlLink) {
                 dlLink.href = activeTestObjectUrl;
                 dlLink.download = `${char}_AB_${isLegacy ? 'A' : 'B'}.${activePreviewExt}`;
+                dlLink.style.display = 'inline-flex';
             }
             setTesterStatus(`${char} · ${isLegacy ? 'A 组（旧平调）' : 'B 组（Drama 3 满血）'}已就绪（${Math.ceil(blob.size / 1024)} KB）`);
             try { await audio.play(); }
@@ -3913,6 +4085,7 @@
             designState[char] = {
                 description: tpl.description,
                 text: tpl.text,
+                language: 'zh',
                 count: 3,
                 temperature: 0.90,
                 pending: false,
@@ -3947,10 +4120,12 @@
         if (st.pending) return;
         const descEl = document.getElementById('design-desc-' + char);
         const textEl = document.getElementById('design-text-' + char);
+        const langEl = document.getElementById('design-lang-' + char);
         const countEl = document.getElementById('design-count-' + char);
         const tempEl = document.getElementById('design-temp-' + char);
         st.description = (descEl ? descEl.value : st.description).trim();
         st.text = (textEl ? textEl.value : st.text).trim();
+        st.language = (langEl ? langEl.value : st.language) || 'zh';
         st.count = Math.max(2, Math.min(4, Number(countEl ? countEl.value : st.count) || 3));
         st.temperature = Math.max(0.3, Math.min(1.0, Number(tempEl ? tempEl.value : st.temperature) || 0.90));
         if (st.description.length < 5 || st.text.length < 5) {
@@ -3966,7 +4141,7 @@
             const res = await VoiceClient.designVoice({
                 description: st.description,
                 text: st.text,
-                language: 'zh',
+                language: st.language,
                 count: st.count,
                 temperature: st.temperature
             });
@@ -4035,7 +4210,15 @@
                     <label>宽动态试音脚本（建议含锋芒/轻笑/轻声两段情绪反差）</label>
                     <textarea id="design-text-${attrChar}" rows="3">${escapeHtml(st.text)}</textarea>
                 </div>
-                <div class="param-grid">
+                <div class="param-grid three">
+                    <div class="form-group">
+                        <label>目标语种 language</label>
+                        <select id="design-lang-${attrChar}">
+                            <option value="zh" ${(st.language || 'zh') === 'zh' ? 'selected' : ''}>中文（zh）</option>
+                            <option value="en" ${st.language === 'en' ? 'selected' : ''}>英文（en）</option>
+                            <option value="ja" ${st.language === 'ja' ? 'selected' : ''}>日文（ja）</option>
+                        </select>
+                    </div>
                     <div class="form-group">
                         <label>单次生成候选条数（2～4）</label>
                         <select id="design-count-${attrChar}">

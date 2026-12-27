@@ -21,7 +21,7 @@
     "api_key": "",
     "model_id": "",
     "provider_name": "副模型 API",
-    "thinking_mode": "max",
+    "thinking_mode": "auto",
     "temperature": 0.2,
     "max_tokens": 4096,
     "timeout_seconds": 120,

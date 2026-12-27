@@ -119,11 +119,13 @@ def _int_stat(panel: dict | None, key: str, default: int = 0) -> int:
 
 def _present_heroines(state: dict) -> list[str]:
     pres = state.get('presence') if isinstance(state.get('presence'), dict) else {}
-    p_loc = str((pres.get('徐志北') or {}).get('location') or '')
+    p_loc = str((pres.get('徐志北') or {}).get('location') or '').strip()
+    if not p_loc:
+        return []
     intl = state.get('intimate') if isinstance(state.get('intimate'), dict) else {}
     cast = [
         name for name in save_store.HEROINES
-        if str((pres.get(name) or {}).get('location') or '') == p_loc
+        if str((pres.get(name) or {}).get('location') or '').strip() == p_loc
     ]
     return [c for c in save_store.room_actors(intl, cast) if c in save_store.HEROINES]
 
@@ -199,7 +201,7 @@ def detect_wager_triggers(
     if (max_vig >= 55 and (opt_id == 'C' or _VIGILANCE_EVADE_RE.search(text) or _BOLD_PUSH_RE.search(text))) or (
         privacy in ('thin_wall', 'under_cover') and (opt_id == 'C' or tactic == 'bold')
     ) or (
-        privacy == 'semi_open' and (noise_now_w >= 30 or max_vig >= 30 or len(cast) >= 2) and (opt_id == 'C' or tactic == 'bold')
+        privacy == 'semi_open' and (noise_now_w >= 30 or max_vig >= 30 or len(heroines) >= 2) and (opt_id == 'C' or tactic == 'bold')
     ):
         reasons.append({'kind': 'vigilance_evade', 'label': '高警戒 / 隔墙周旋'})
 

@@ -551,7 +551,9 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
         raise ValueError('当前没有待落印结算的缓冲拍')
     merged_messages: list[dict] = []
     merged_inputs: list[str] = []
-    voice_scripts_entries: list[dict] = []
+    voice_scripts_by_idx: dict[int, str] = {}
+    vs_tier = ''
+    vs_model = ''
     last_decision: dict = {'prompt': '接下来怎么做？', 'options': []}
     last_audit: dict | None = None
     total_gen_ms = 0
@@ -582,12 +584,32 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
         if sel_cat in cat_rank and cat_rank[sel_cat] > cat_rank.get(highest_cat, 1):
             highest_cat = sel_cat
         if isinstance(b.get('voice_scripts'), dict):
-            for sc_row in b['voice_scripts'].get('scripts') or []:
+            bvs = b['voice_scripts']
+            if isinstance(bvs.get('tier'), str) and bvs['tier'].strip():
+                vs_tier = bvs['tier'].strip()
+            if isinstance(bvs.get('tts_model'), str) and bvs['tts_model'].strip():
+                vs_model = bvs['tts_model'].strip()
+            for sc_row in bvs.get('scripts') or []:
                 if isinstance(sc_row, dict) and isinstance(sc_row.get('idx'), int):
-                    voice_scripts_entries.append({
-                        'idx': offset + sc_row['idx'],
-                        'voice_script': sc_row.get('voice_script', ''),
-                    })
+                    sc_val = str(sc_row.get('voice_script') or '').strip()
+                    if sc_val:
+                        voice_scripts_by_idx[offset + sc_row['idx']] = sc_val
+        for local_i, bm in enumerate(b_msgs):
+            if not isinstance(bm, dict):
+                continue
+            bm_vs = str(bm.get('voice_script') or '').strip()
+            bm_vmap = bm.get('voice_scripts') if isinstance(bm.get('voice_scripts'), dict) else {}
+            if bm_vmap:
+                for tk in ('drama', 'pro', 'free'):
+                    cand_s = str(bm_vmap.get(tk) or '').strip()
+                    if cand_s:
+                        if not vs_tier:
+                            vs_tier = tk
+                        if not bm_vs:
+                            bm_vs = cand_s
+                        break
+            if bm_vs and (bm.get('voice_director_polished') is True or bool(bm_vmap)):
+                voice_scripts_by_idx[offset + local_i] = bm_vs
         if isinstance(b.get('wager_verdict'), dict):
             wager_verdicts.append(copy.deepcopy(b['wager_verdict']))
         if isinstance(b.get('wager_stakes'), dict):
@@ -653,8 +675,15 @@ def build_batch_stage2_bundle(cluster: dict) -> dict:
             ),
         },
     }
-    if voice_scripts_entries:
-        checkpoint['voice_scripts'] = {'scripts': voice_scripts_entries}
+    if voice_scripts_by_idx:
+        checkpoint['voice_scripts'] = {
+            **({'tier': vs_tier} if vs_tier else {}),
+            **({'tts_model': vs_model} if vs_model else {}),
+            'scripts': [
+                {'idx': k, 'voice_script': v}
+                for k, v in sorted(voice_scripts_by_idx.items())
+            ],
+        }
 
     dir_meta = collect_cluster_director_meta(cluster)
     return {
