@@ -1,8 +1,9 @@
 (function (global) {
     'use strict';
-    const TTS_TIMEOUT_MS = 65000;
-    const TTS_TTFB_TIMEOUT_MS = 45000;
-    const TTS_DRAMA_TTFB_TIMEOUT_MS = 52000;
+    const TTS_TIMEOUT_MS = 130000;
+    const TTS_TTFB_TIMEOUT_MS = 78000;
+    const TTS_PAID_TTFB_TIMEOUT_MS = 55000;
+    const TTS_DRAMA_TTFB_TIMEOUT_MS = 55000;
     const TTS_CHUNK_IDLE_TIMEOUT_MS = 30000;
     const MSE_OPEN_TIMEOUT_MS = 4000;
     const MAX_DIAG_ENTRIES = 48;
@@ -98,10 +99,60 @@
         return { cacheHit, keyPrefix, model, fallback, errorCode, retryAfter };
     }
     function defaultTtfbFor(payload) {
-        const model = String((payload && payload.tts_model) || '').toLowerCase();
-        const textLen = String((payload && (payload.voice_script || payload.text)) || '').length;
-        if (model === 'drama-3' || textLen >= 160) return TTS_DRAMA_TTFB_TIMEOUT_MS;
+        const model = String((payload && payload.tts_model) || '').trim().toLowerCase();
+        const isPaid = Boolean(model && model !== 'edge' && !model.endsWith('-free'));
+        if (isPaid) return TTS_PAID_TTFB_TIMEOUT_MS;
         return TTS_TTFB_TIMEOUT_MS;
+    }
+    function isId3OnlyBytes(bytes) {
+        if (!bytes || bytes.length < 10) return false;
+        let offset = 0;
+        let sawId3 = false;
+        while (offset + 10 <= bytes.length
+            && bytes[offset] === 0x49 && bytes[offset + 1] === 0x44 && bytes[offset + 2] === 0x33
+            && bytes[offset + 3] >= 2 && bytes[offset + 3] <= 4 && bytes[offset + 4] === 0) {
+            const b6 = bytes[offset + 6], b7 = bytes[offset + 7], b8 = bytes[offset + 8], b9 = bytes[offset + 9];
+            if ((b6 | b7 | b8 | b9) & 0x80) return true;
+            const tagSize = (b6 << 21) | (b7 << 14) | (b8 << 7) | b9;
+            const footer = (bytes[offset + 5] & 0x10) ? 10 : 0;
+            offset += 10 + tagSize + footer;
+            sawId3 = true;
+            if (offset >= bytes.length) return true;
+        }
+        return sawId3 && (bytes.length - offset) < 24;
+    }
+    function concatChunksCapped(chunks, maxBytes = 8192) {
+        let total = 0;
+        for (const c of chunks) total += c ? c.byteLength : 0;
+        const outLen = Math.min(total, maxBytes);
+        const out = new Uint8Array(outLen);
+        let pos = 0;
+        for (const c of chunks) {
+            if (!c || !c.byteLength || pos >= outLen) break;
+            const slice = c.byteLength > outLen - pos ? c.subarray(0, outLen - pos) : c;
+            out.set(slice, pos);
+            pos += slice.byteLength;
+        }
+        return out;
+    }
+    async function validateAudioBlobHeader(blob, contentType) {
+        if (!blob || !blob.size) {
+            const e = new Error('生成的音频为空，请重试。');
+            e.code = 'empty_audio';
+            throw e;
+        }
+        if (String(contentType || '').toLowerCase().includes('mpeg') && typeof blob.arrayBuffer === 'function' && blob.size <= 65536) {
+            try {
+                const head = new Uint8Array(await blob.arrayBuffer());
+                if (isId3OnlyBytes(head)) {
+                    const e = new Error('返回的音频缺少有效音轨帧，请重试。');
+                    e.code = 'invalid_audio';
+                    throw e;
+                }
+            } catch (err) {
+                if (err && err.code === 'invalid_audio') throw err;
+            }
+        }
     }
     function makeTimeoutError(stage) {
         const msg = stage === 'ttfb'
@@ -347,6 +398,7 @@
                 e.code = 'empty_audio';
                 throw e;
             }
+            await validateAudioBlobHeader(blob, response.headers.get('content-type') || '');
             if (job.controller.signal.aborted) throw new DOMException('已取消语音等待', 'AbortError');
             recordDiag({
                 channel,
@@ -642,6 +694,12 @@
                         }
                     }
                     if (first && totalBytes > 0 && !mseFailed) {
+                        const headProbe = concatChunksCapped(collectedChunks, 8192);
+                        if (String(contentType || '').toLowerCase().includes('mpeg') && isId3OnlyBytes(headProbe)) {
+                            const e = new Error('音频流缺少有效音轨帧，请重试。');
+                            e.code = 'invalid_audio';
+                            throw e;
+                        }
                         first = false;
                         if (onReady) onReady({ meta: respMeta, ttfbMs });
                     }
@@ -652,6 +710,7 @@
                     if (media.readyState === 'open') { try { media.endOfStream(); } catch (_) {} }
                     revokeUrlOnce();
                     const fbBlob = await drainToBlob(pendingChunk);
+                    await validateAudioBlobHeader(fbBlob, contentType);
                     if (disposed || controller.signal.aborted) throw new DOMException('已取消', 'AbortError');
                     if (typeof onComplete === 'function') { try { onComplete(fbBlob); } catch (_) {} }
                     await onFallbackBlob(fbBlob);
@@ -685,6 +744,7 @@
                 let fullBlob = null;
                 if (!collectAborted && collectedChunks.length) {
                     fullBlob = new Blob(collectedChunks, { type: contentType });
+                    await validateAudioBlobHeader(fullBlob, contentType);
                     if (typeof onComplete === 'function') {
                         try { onComplete(fullBlob); } catch (_) {}
                     }
@@ -842,6 +902,7 @@
             }
             if (Number.isInteger(it.seq_index) && it.seq_index >= 0) row.seq_index = it.seq_index;
             if (Number.isInteger(it.priority) && it.priority >= 1 && it.priority <= 3) row.priority = it.priority;
+            if (typeof it.curtain_required === 'boolean') row.curtain_required = it.curtain_required;
             if (typeof it.kind === 'string' && it.kind.trim()) row.kind = it.kind.trim();
             for (const k of PREFETCH_PASSTHROUGH_KEYS) {
                 if (it[k] !== undefined && it[k] !== null && it[k] !== '') {
@@ -882,6 +943,15 @@
         }, 6000).catch(() => ({ ok: false }));
     }
 
+    function retryTurnFailedTts(turnId = '') {
+        const tid = String(turnId || '').trim();
+        return requestJson('/api/tts/turn_retry_failed', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(tid ? { turn_id: tid } : {})
+        }, 8000);
+    }
+
     function clearTtsCache(scope = 'free') {
         return requestJson('/api/tts/cache/clear', {
             method: 'POST',
@@ -914,10 +984,10 @@
     }
 
     global.VoiceClient = Object.freeze({
-        TTS_TIMEOUT_MS, TTS_TTFB_TIMEOUT_MS, TTS_DRAMA_TTFB_TIMEOUT_MS, TTS_CHUNK_IDLE_TIMEOUT_MS,
+        TTS_TIMEOUT_MS, TTS_TTFB_TIMEOUT_MS, TTS_PAID_TTFB_TIMEOUT_MS, TTS_DRAMA_TTFB_TIMEOUT_MS, TTS_CHUNK_IDLE_TIMEOUT_MS,
         fishDefaults, normalizeFish, buildPayload,
         requestJson, requestAudio, requestStream, prefetchBatch, cancel, AudioUrlStore,
-        getTurnTtsStatus, updateTurnCursor, clearTtsCache,
+        getTurnTtsStatus, updateTurnCursor, retryTurnFailedTts, clearTtsCache,
         recordDiag, getDiagnostics, clearDiagnostics, getServerDiagnostics,
         getFishKeyStatus, saveFishKey, clearFishKey, setVoiceTier, setVoiceRouting, getAudioAssets, designVoice
     });

@@ -27,10 +27,18 @@ PHONEME_MAP_FILE = os.path.join(BASE_DIR, 'txt文件', 'character_phoneme_map.js
 TTS_MAX_TEXT_LENGTH = 12000
 TEMP_AUDIO_MAX_AGE_SECONDS = 6 * 60 * 60
 FILE_WRITE_LOCK = threading.RLock()
-FISH_HTTP_TIMEOUT = (10, 50)
-TTS_WAIT_SECONDS = 65
-TTS_STREAM_FIRST_TIMEOUT = 50
+FISH_HTTP_CONNECT_TIMEOUT = 10
+FISH_HTTP_READ_TIMEOUT_PAID = 50
+FISH_HTTP_READ_TIMEOUT_FREE = 75
+FISH_HTTP_TIMEOUT = (FISH_HTTP_CONNECT_TIMEOUT, FISH_HTTP_READ_TIMEOUT_PAID)
+TTS_WAIT_SECONDS = 90
+TTS_STREAM_FIRST_TIMEOUT_PAID = 50
+TTS_STREAM_FIRST_TIMEOUT_FREE = 75
+TTS_STREAM_FIRST_TIMEOUT = TTS_STREAM_FIRST_TIMEOUT_FREE
 TTS_STREAM_CHUNK_TIMEOUT = 35
+_VERIFIED_DISK_KEYS = {}
+_VERIFIED_DISK_KEYS_MAX = 512
+_VERIFIED_DISK_LOCK = threading.Lock()
 TTS_CACHE_MAX_BYTES = 32 * 1024 * 1024
 TTS_CACHE_MAX_ENTRIES = 96
 TTS_DISK_CACHE_DIR = os.path.join(BASE_DIR, '.cache', 'tts_audio')
@@ -155,6 +163,14 @@ def _fish_429_cooldown_remaining():
         return max(0.0, rem)
 
 
+def _fish_429_cooldown_due(pad=0.3):
+    with _FISH_RATE_LOCK:
+        now = time.monotonic()
+        if now < _FISH_429_COOLDOWN_UNTIL:
+            return _FISH_429_COOLDOWN_UNTIL + max(0.0, float(pad))
+        return 0.0
+
+
 def _sanitize_diag_text(text, max_len=160):
     s = str(text or '').replace('\r', ' ').replace('\n', ' ').strip()
     if not s:
@@ -219,8 +235,14 @@ app.config['MAX_CONTENT_LENGTH'] = 5 * 1024 * 1024
 class _TtsControllerProxy:
     """延迟绑定语音中控控制器，向 StoryService 暴露游标调度、切幕清理与进度推送钩子。"""
 
-    def prewarm(self, items, *, turn_id='', cursor=0, replace_turn=False):
-        return prewarm_tts_items(items, turn_id=turn_id, cursor=cursor, replace_turn=replace_turn)
+    def prewarm(self, items, *, turn_id='', cursor=0, replace_turn=False, seal_plan=False):
+        return prewarm_tts_items(
+            items,
+            turn_id=turn_id,
+            cursor=cursor,
+            replace_turn=replace_turn,
+            seal_plan=seal_plan,
+        )
 
     def update_cursor(self, turn_id, cursor):
         return update_turn_cursor(turn_id, cursor)
@@ -230,6 +252,9 @@ class _TtsControllerProxy:
 
     def get_turn_status(self, turn_id, cursor=0):
         return get_turn_tts_status(turn_id, cursor=cursor)
+
+    def retry_failed(self, turn_id=''):
+        return retry_failed_turn_items(turn_id)
 
     def evict_old_free_turns(self, current_turn_id, keep_turns=2):
         return evict_old_free_turns(current_turn_id, keep_turns=keep_turns)
@@ -384,6 +409,7 @@ _VOICE_MUTATING_PATHS = frozenset({
     '/api/voice_repo',
     '/api/tts/prefetch',
     '/api/tts/turn_cursor',
+    '/api/tts/turn_retry_failed',
     '/api/tts/cache/clear',
     '/api/voice_design',
 })
@@ -2713,22 +2739,193 @@ def _disk_cache_candidates(key, *, is_paid=False):
     return [p for p in paths if p]
 
 
-def _read_disk_tts_cache(key, *, is_paid=False):
+_MP3_BITRATES_V1_L1 = (0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0)
+_MP3_BITRATES_V1_L2 = (0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0)
+_MP3_BITRATES_V1_L3 = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0)
+_MP3_BITRATES_V2_L1 = (0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0)
+_MP3_BITRATES_V2_L23 = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0)
+_MP3_SAMPLE_RATES = {
+    3: (44100, 48000, 32000),  # MPEG 1
+    2: (22050, 24000, 16000),  # MPEG 2
+    0: (11025, 12000, 8000),   # MPEG 2.5
+}
+
+
+def _parse_mpeg_frame_header(data, pos):
+    """解析单个 4 字节 MPEG Audio 帧头，返回 (frame_len, frame_duration_ms) 或 None。"""
+    if pos + 4 > len(data):
+        return None
+    b0, b1, b2 = data[pos], data[pos + 1], data[pos + 2]
+    if b0 != 0xFF or (b1 & 0xE0) != 0xE0:
+        return None
+    ver = (b1 >> 3) & 0x03
+    layer = (b1 >> 1) & 0x03
+    br_idx = (b2 >> 4) & 0x0F
+    sr_idx = (b2 >> 2) & 0x03
+    pad = (b2 >> 1) & 0x01
+    if ver == 1 or layer == 0 or br_idx in (0, 15) or sr_idx == 3:
+        return None
+    sr = _MP3_SAMPLE_RATES[ver][sr_idx]
+    if ver == 3:
+        br_kbps = (_MP3_BITRATES_V1_L3 if layer == 1 else (_MP3_BITRATES_V1_L2 if layer == 2 else _MP3_BITRATES_V1_L1))[br_idx]
+    else:
+        br_kbps = (_MP3_BITRATES_V2_L1 if layer == 3 else _MP3_BITRATES_V2_L23)[br_idx]
+    if br_kbps <= 0 or sr <= 0:
+        return None
+    bps = br_kbps * 1000
+    if layer == 3:  # Layer I
+        samples = 384
+        frame_len = ((12 * bps // sr) + pad) * 4
+    elif layer == 2 or ver == 3:  # Layer II or MPEG1 Layer III
+        samples = 1152
+        frame_len = (144 * bps // sr) + pad
+    else:  # MPEG2 / MPEG2.5 Layer III
+        samples = 576
+        frame_len = (72 * bps // sr) + pad
+    if frame_len < 24:
+        return None
+    return frame_len, (samples * 1000.0) / sr
+
+
+def _validate_audio_bytes(audio, fmt='mp3'):
+    """纯 Python 音频可用性校验（零原生依赖）：校验容器头、连续有效音频帧与估算时长 > 0。返回 (ok, duration_ms, reason)。"""
+    if not audio or not isinstance(audio, (bytes, bytearray, memoryview)):
+        return False, 0.0, 'empty_audio'
+    data = bytes(audio)
+    n = len(data)
+    kind = str(fmt or 'mp3').strip().lower()
+    if kind in ('mpeg', 'audio/mpeg'):
+        kind = 'mp3'
+    elif kind in ('ogg', 'audio/ogg', 'audio/opus'):
+        kind = 'opus'
+    elif kind in ('audio/wav', 'audio/x-wav'):
+        kind = 'wav'
+
+    if kind == 'mp3':
+        offset = 0
+        # 跳过头部零个或多个 ID3v2 标签
+        while offset + 10 <= n and data[offset:offset + 3] == b'ID3':
+            b6, b7, b8, b9 = data[offset + 6], data[offset + 7], data[offset + 8], data[offset + 9]
+            if (b6 | b7 | b8 | b9) & 0x80:
+                return False, 0.0, 'corrupt_id3_header'
+            tag_size = (b6 << 21) | (b7 << 14) | (b8 << 7) | b9
+            footer = 10 if (data[offset + 5] & 0x10) else 0
+            offset += 10 + tag_size + footer
+            if offset >= n:
+                return False, 0.0, 'id3_only_no_frames'
+        if n - offset < 48:
+            return False, 0.0, 'mp3_payload_too_short'
+        # 在偏移后最多 2048 字节窗口内定位连续有效 MPEG 音频帧
+        scan_end = min(n - 4, offset + 2048)
+        best_frames = 0
+        best_dur = 0.0
+        pos = offset
+        while pos <= scan_end:
+            parsed = _parse_mpeg_frame_header(data, pos)
+            if parsed is None:
+                pos += 1
+                continue
+            cur = pos
+            frames = 0
+            dur_ms = 0.0
+            # 沿帧边界连续步进验证，最多查 8 帧即可确认结构合法且时长 > 0（耗时 < 0.05ms）
+            while cur + 4 <= n and frames < 8:
+                step = _parse_mpeg_frame_header(data, cur)
+                if step is None:
+                    break
+                flen, fdur = step
+                if cur + flen > n:
+                    break
+                frames += 1
+                dur_ms += fdur
+                cur += flen
+            if frames > best_frames:
+                best_frames = frames
+                best_dur = dur_ms
+            if frames >= 2 and dur_ms >= 40.0:
+                return True, round(dur_ms, 1), 'ok'
+            pos += 1
+        return False, round(best_dur, 1), f'mp3_invalid_frames(frames={best_frames})'
+
+    if kind == 'wav':
+        if n < 44 or data[:4] != b'RIFF' or data[8:12] != b'WAVE':
+            return False, 0.0, 'wav_invalid_header'
+        pos = 12
+        byte_rate = 0
+        data_size = 0
+        while pos + 8 <= n:
+            cid = data[pos:pos + 4]
+            csize = int.from_bytes(data[pos + 4:pos + 8], 'little')
+            cstart = pos + 8
+            if cid == b'fmt ' and csize >= 16 and cstart + 16 <= n:
+                byte_rate = int.from_bytes(data[cstart + 8:cstart + 12], 'little')
+            elif cid == b'data':
+                avail = (n - cstart) if csize == 0 else max(0, min(csize, n - cstart))
+                data_size = avail
+                break
+            pos = cstart + csize + (csize & 1)
+        if byte_rate <= 0 or data_size <= 0:
+            return False, 0.0, 'wav_empty_data'
+        dur_ms = (data_size * 1000.0) / byte_rate
+        if dur_ms < 40.0:
+            return False, round(dur_ms, 1), 'wav_duration_too_short'
+        return True, round(dur_ms, 1), 'ok'
+
+    if kind == 'opus':
+        if n < 64 or data[:4] != b'OggS' or b'OpusHead' not in data[:128]:
+            return False, 0.0, 'opus_invalid_header'
+        # Ogg/Opus 规范：页 0 为 OpusHead、页 1 为 OpusTags，至少需要第 3 页才含实际音轨帧
+        ogg_pages = 0
+        search_pos = 0
+        while ogg_pages < 3:
+            idx = data.find(b'OggS', search_pos)
+            if idx < 0:
+                break
+            ogg_pages += 1
+            search_pos = idx + 4
+        if ogg_pages < 3:
+            return False, 0.0, 'opus_truncated'
+        return True, 100.0, 'ok'
+
+    return (n > 0), (100.0 if n > 0 else 0.0), ('ok' if n > 0 else 'empty_audio')
+
+
+def _read_disk_tts_cache(key, *, is_paid=False, audio_fmt=''):
     for path in _disk_cache_candidates(key, is_paid=is_paid):
         if not os.path.isfile(path):
             continue
         try:
             st = os.stat(path)
             if st.st_size <= 0 or st.st_size > TTS_CACHE_MAX_BYTES:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
                 continue
             with open(path, 'rb') as f:
                 data = f.read()
             if not data:
                 continue
+            if audio_fmt:
+                ok_audio, _dur_ms, _reason = _validate_audio_bytes(data, audio_fmt)
+                if not ok_audio:
+                    with _VERIFIED_DISK_LOCK:
+                        _VERIFIED_DISK_KEYS.pop(path, None)
+                    try:
+                        os.unlink(path)
+                    except OSError:
+                        pass
+                    continue
             try:
                 os.utime(path, None)
+                st = os.stat(path)
             except OSError:
                 pass
+            if audio_fmt:
+                with _VERIFIED_DISK_LOCK:
+                    if len(_VERIFIED_DISK_KEYS) >= _VERIFIED_DISK_KEYS_MAX:
+                        _VERIFIED_DISK_KEYS.clear()
+                    _VERIFIED_DISK_KEYS[path] = (st.st_mtime_ns, st.st_size, audio_fmt)
             return data
         except OSError:
             continue
@@ -2752,9 +2949,13 @@ def _write_disk_tts_cache(key, audio, *, is_paid=False):
                 f.write(audio)
             os.replace(tmp_path, path)
             tmp_path = None
+            with _VERIFIED_DISK_LOCK:
+                _VERIFIED_DISK_KEYS.pop(path, None)
             if legacy_path and legacy_path != path and os.path.isfile(legacy_path):
                 try:
                     os.unlink(legacy_path)
+                    with _VERIFIED_DISK_LOCK:
+                        _VERIFIED_DISK_KEYS.pop(legacy_path, None)
                 except OSError:
                     pass
             entries = []
@@ -2776,6 +2977,8 @@ def _write_disk_tts_cache(key, audio, *, is_paid=False):
                         continue
                     try:
                         item.unlink()
+                        with _VERIFIED_DISK_LOCK:
+                            _VERIFIED_DISK_KEYS.pop(str(item), None)
                         total -= sz
                     except OSError:
                         continue
@@ -2789,8 +2992,8 @@ def _write_disk_tts_cache(key, audio, *, is_paid=False):
                     pass
 
 
-def _tts_key_state(key, *, is_paid=False):
-    """返回单个语音缓存键状态：ready（内存或磁盘就绪）/ inflight（合成中）/ none（未缓存）。"""
+def _tts_key_state(key, *, is_paid=False, audio_fmt=''):
+    """返回单个语音缓存键状态：ready（内存或已验真磁盘就绪）/ inflight（合成中）/ none（未缓存或坏文件已清理）。"""
     if not key:
         return 'none'
     with TTS_STATE_LOCK:
@@ -2800,15 +3003,45 @@ def _tts_key_state(key, *, is_paid=False):
             return 'inflight'
     for path in _disk_cache_candidates(key, is_paid=is_paid):
         try:
-            if os.path.isfile(path) and os.path.getsize(path) > 0:
-                return 'ready'
+            if not os.path.isfile(path):
+                continue
+            st = os.stat(path)
+            if st.st_size <= 0 or st.st_size > TTS_CACHE_MAX_BYTES:
+                with _VERIFIED_DISK_LOCK:
+                    _VERIFIED_DISK_KEYS.pop(path, None)
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+                continue
+            if audio_fmt:
+                sig = (st.st_mtime_ns, st.st_size, audio_fmt)
+                with _VERIFIED_DISK_LOCK:
+                    verified_hit = (_VERIFIED_DISK_KEYS.get(path) == sig)
+                if not verified_hit:
+                    with open(path, 'rb') as f:
+                        raw = f.read()
+                    ok_audio, _dur_ms, _reason = _validate_audio_bytes(raw, audio_fmt)
+                    if not ok_audio:
+                        with _VERIFIED_DISK_LOCK:
+                            _VERIFIED_DISK_KEYS.pop(path, None)
+                        try:
+                            os.unlink(path)
+                        except OSError:
+                            pass
+                        continue
+                    with _VERIFIED_DISK_LOCK:
+                        if len(_VERIFIED_DISK_KEYS) >= _VERIFIED_DISK_KEYS_MAX:
+                            _VERIFIED_DISK_KEYS.clear()
+                        _VERIFIED_DISK_KEYS[path] = sig
+            return 'ready'
         except OSError:
             continue
     return 'none'
 
 
-def _is_tts_cached(key, *, is_paid=False):
-    return _tts_key_state(key, is_paid=is_paid) in ('ready', 'inflight')
+def _is_tts_cached(key, *, is_paid=False, audio_fmt=''):
+    return _tts_key_state(key, is_paid=is_paid, audio_fmt=audio_fmt) in ('ready', 'inflight')
 
 
 def _free_turn_index_path():
@@ -3019,6 +3252,8 @@ def clear_tts_cache(scope='free'):
                     os.unlink(idx_path)
                 except OSError:
                     pass
+        with _VERIFIED_DISK_LOCK:
+            _VERIFIED_DISK_KEYS.clear()
     return {
         'scope': sc,
         'removed_mem': removed_mem,
@@ -3059,9 +3294,13 @@ def _store_mem_tts_cache_locked(key, audio, *, is_paid=False, turn_id=''):
         TTS_CACHE_BYTES -= len(old_audio)
 
 
-def _store_tts_cache(key, audio, *, is_paid=False, turn_id=''):
+def _store_tts_cache(key, audio, *, is_paid=False, turn_id='', audio_fmt=''):
     if not key or not audio:
         return
+    if audio_fmt:
+        ok_audio, _dur_ms, _reason = _validate_audio_bytes(audio, audio_fmt)
+        if not ok_audio:
+            return
     with TTS_STATE_LOCK:
         _store_mem_tts_cache_locked(key, audio, is_paid=is_paid, turn_id=turn_id)
     _write_disk_tts_cache(key, audio, is_paid=is_paid)
@@ -3178,15 +3417,16 @@ def _run_inflight_owner(
     fb_meta=None,
     count_as_live=None,
     turn_id='',
+    audio_fmt='',
 ):
-    """执行在途任务所有者合成：先查磁盘缓存，再占槽流式/缓冲合成，完成后原子写缓存并唤醒所有观察者。"""
+    """执行在途任务所有者合成：先查磁盘缓存，再占槽流式/缓冲合成，校验音频可用后原子写缓存并唤醒所有观察者。"""
     global _TTS_LIVE_ACTIVE
     live_counted = False
     use_live_counter = (not is_prefetch) if count_as_live is None else bool(count_as_live)
     cache_hit = 'miss'
     try:
         if not force_refresh:
-            disk_audio = _read_disk_tts_cache(key, is_paid=is_paid)
+            disk_audio = _read_disk_tts_cache(key, is_paid=is_paid, audio_fmt=audio_fmt)
             if disk_audio:
                 cache_hit = 'disk'
                 with TTS_STATE_LOCK:
@@ -3214,10 +3454,20 @@ def _run_inflight_owner(
             audio = producer()
         if not audio:
             raise TtsError('语音服务没有返回音频，请重试。', 502, error_code='empty_audio', error_stage='upstream_read')
+        if audio_fmt:
+            ok_audio, _dur_ms, reason = _validate_audio_bytes(audio, audio_fmt)
+            if not ok_audio:
+                raise TtsError(
+                    '返回的音频内容不完整或无法解码，请重试。',
+                    502,
+                    error_code='invalid_audio',
+                    error_stage='audio_validate',
+                    error_detail=reason,
+                )
         eff_model = str((fb_meta or {}).get('effective_model') or '')
         fb_applied = bool((fb_meta or {}).get('fallback_applied'))
         eff_paid = _is_paid_tts_model(eff_model) if eff_model else is_paid
-        _store_tts_cache(key, audio, is_paid=eff_paid, turn_id=turn_id)
+        _store_tts_cache(key, audio, is_paid=eff_paid, turn_id=turn_id, audio_fmt=audio_fmt)
         job.finish_ok(audio, effective_model=eff_model, fallback_applied=fb_applied)
         _notify_turn_progress_for_key(key, ok=True)
         return audio, cache_hit
@@ -3230,7 +3480,14 @@ def _run_inflight_owner(
             error_detail=f'{type(exc).__name__}: {exc}',
         )
         job.finish_error(err)
-        _notify_turn_progress_for_key(key, ok=False)
+        if not is_prefetch:
+            _notify_turn_progress_for_key(
+                key,
+                ok=False,
+                error_code=err.error_code,
+                error_detail=err.error_detail or str(err),
+                skip_if_queued=True,
+            )
         raise err from exc
     finally:
         live_became_idle = False
@@ -3262,15 +3519,17 @@ def _cached_tts(
     meta_out=None,
     count_as_live=None,
     turn_id='',
+    audio_fmt='',
 ):
-    """相同文本、模型和参数共用生成任务；付费/免费分区双层 LRU 缓存，只缓存成功音频。支持 force_refresh 与 cache_only。"""
+    """相同文本、模型和参数共用生成任务；付费/免费分区双层 LRU 缓存，只缓存验真成功的音频。支持 force_refresh 与 cache_only。"""
     inflight_key = f'retake:{key}:{uuid.uuid4().hex}' if force_refresh else key
     acquired = False
     if is_prefetch and not force_refresh:
         # 后台预热先判缓存再抢占槽位；AIMD 与总槽位负责为实时播报保留余量，不再因单条实时播报彻底冻结预热
-        if _is_tts_cached(key, is_paid=is_paid):
+        key_st = _tts_key_state(key, is_paid=is_paid, audio_fmt=audio_fmt)
+        if key_st in ('ready', 'inflight'):
             if isinstance(meta_out, dict):
-                meta_out['cache_hit'] = 'skip_cached'
+                meta_out['cache_hit'] = 'skip_cached' if key_st == 'ready' else 'skip_inflight'
             return None
         acquired = TTS_SLOTS.acquire(timeout=slot_timeout)
         if not acquired:
@@ -3294,7 +3553,7 @@ def _cached_tts(
             job = _InflightTtsJob(is_prefetch=is_prefetch, is_paid=is_paid)
             TTS_INFLIGHT[inflight_key] = job
     if cache_only and owner:
-        disk_audio = _read_disk_tts_cache(key, is_paid=is_paid)
+        disk_audio = _read_disk_tts_cache(key, is_paid=is_paid, audio_fmt=audio_fmt)
         if disk_audio:
             with TTS_STATE_LOCK:
                 _store_mem_tts_cache_locked(key, disk_audio, is_paid=is_paid)
@@ -3334,6 +3593,7 @@ def _cached_tts(
         fb_meta=fb_meta,
         count_as_live=count_as_live,
         turn_id=turn_id,
+        audio_fmt=audio_fmt,
     )
     if isinstance(meta_out, dict):
         meta_out['cache_hit'] = cache_hit
@@ -3416,12 +3676,17 @@ def _fish_audio(
         )
     try:
         response = None
+        http_timeout = (
+            (FISH_HTTP_CONNECT_TIMEOUT, FISH_HTTP_READ_TIMEOUT_PAID)
+            if is_paid_call
+            else (FISH_HTTP_CONNECT_TIMEOUT, FISH_HTTP_READ_TIMEOUT_FREE)
+        )
         for attempt in range(2):
             connect_started = time.monotonic()
             try:
                 response = _fish_http_post(
                     f'{FISH_BASE_URL}/v1/tts', json=payload,
-                    headers=headers, timeout=FISH_HTTP_TIMEOUT, stream=True
+                    headers=headers, timeout=http_timeout, stream=True
                 )
                 break
             except requests.Timeout:
@@ -3562,8 +3827,18 @@ def _fish_audio(
                 parts.append(chunk)
                 if on_chunk is not None:
                     on_chunk(chunk)
+            audio_out = b''.join(parts)
+            ok_audio, _dur_ms, reason = _validate_audio_bytes(audio_out, fmt)
+            if not ok_audio:
+                raise TtsError(
+                    '上游返回的音频不完整或无法解码，请重试。',
+                    502,
+                    error_code='invalid_audio',
+                    error_stage='audio_validate',
+                    error_detail=reason,
+                )
             _record_fish_ok()
-            return b''.join(parts)
+            return audio_out
         finally:
             if response is not None:
                 response.close()
@@ -3601,6 +3876,7 @@ def _stream_cached_tts(
     fb_meta=None,
     diag_ctx=None,
     turn_id='',
+    audio_fmt='',
 ):
     """基于共享 _InflightTtsJob 流式下发：命中内存直接返回，命中预热在途任务立即实时尾随首包，单客户端断开不毒化缓存。"""
     started = time.monotonic()
@@ -3665,6 +3941,7 @@ def _stream_cached_tts(
                     is_prefetch=False,
                     fb_meta=fb_meta,
                     turn_id=turn_id,
+                    audio_fmt=audio_fmt,
                 )
                 owner_cache_hit['val'] = ch
             except Exception:
@@ -3672,7 +3949,8 @@ def _stream_cached_tts(
         threading.Thread(target=_owner_worker, daemon=True).start()
 
     stopped = threading.Event()
-    chunk_iter = job.iter_chunks(TTS_STREAM_FIRST_TIMEOUT, TTS_STREAM_CHUNK_TIMEOUT, stopped)
+    first_timeout = TTS_STREAM_FIRST_TIMEOUT_PAID if is_paid else TTS_STREAM_FIRST_TIMEOUT_FREE
+    chunk_iter = job.iter_chunks(first_timeout, TTS_STREAM_CHUNK_TIMEOUT, stopped)
     try:
         first = next(chunk_iter)
     except StopIteration:
@@ -3915,7 +4193,7 @@ def _prepare_tts_job(data):
                     json.dumps(['fish', eff_m, fb_p], ensure_ascii=False, sort_keys=True).encode('utf-8')
                 ).hexdigest()
                 if fb_key != key:
-                    _store_tts_cache(fb_key, audio_bytes, is_paid=_is_paid_tts_model(eff_m))
+                    _store_tts_cache(fb_key, audio_bytes, is_paid=_is_paid_tts_model(eff_m), audio_fmt=audio_ext)
             return audio_bytes
         producer = lambda: _run_fish(None)
         stream_factory = lambda emit: _run_fish(emit)
@@ -3939,12 +4217,22 @@ _PREWARM_QUEUE_LOCK = threading.Lock()
 _PREWARM_QUEUE_COND = threading.Condition(_PREWARM_QUEUE_LOCK)
 _PREWARM_DEQUE = deque()
 _PREWARM_QUEUED_KEYS = set()
+_PREWARM_ACTIVE_COUNTS = {}
 _PREWARM_WORKERS_STARTED = False
 _PREWARM_WORKERS_COUNT = 4
 _PREWARM_FREE_FISH_ACTIVE_COUNT = 0
 _PREWARM_PAID_ACTIVE_COUNT = 0
 _PREWARM_PAID_MAX_CONC = 2
 _PREWARM_QUEUE_MAX = 48
+_PREWARM_FREE_MAX_RETRIES = 2
+_PREWARM_RETRY_BACKOFFS = (1.5, 4.0)
+_PREWARM_MAX_DEFERS = 12
+_NON_RETRYABLE_TTS_ERRORS = frozenset({
+    'missing_key', 'auth', 'quota', 'upstream_400', 'too_long', 'empty_text',
+})
+_SAFE_MANUAL_PAID_RETRY_ERRORS = frozenset({
+    'rate_limit', 'missing_key', 'auth', 'quota', 'slot_busy', 'prefetch_deferred', 'queue_overflow', 'slot_starved',
+})
 _TURN_PLANS = OrderedDict()
 _TURN_ALIASES = {}
 _TURN_PLAN_MAX = 4
@@ -4008,13 +4296,18 @@ def alias_turn_id(old_turn_id, new_turn_id):
                 old_plan['turn_id'] = new_id
                 _TURN_PLANS[new_id] = old_plan
             else:
-                existing_keys = {it['key'] for it in cur_plan['items']}
+                existing_by_key = {it['key']: it for it in cur_plan['items']}
                 for it in old_plan['items']:
-                    if it['key'] not in existing_keys:
+                    if it['key'] not in existing_by_key:
                         cur_plan['items'].append(it)
-                        existing_keys.add(it['key'])
+                        existing_by_key[it['key']] = it
                 cur_plan['items'].sort(key=lambda r: (r['idx'], r['priority']))
                 cur_plan['cursor'] = max(cur_plan.get('cursor', 0), old_plan.get('cursor', 0))
+                cur_plan['plan_sealed'] = bool(cur_plan.get('plan_sealed') or old_plan.get('plan_sealed'))
+                for fk, fmeta in (old_plan.get('failed_keys') or {}).items():
+                    cur_plan.setdefault('failed_keys', {}).setdefault(fk, fmeta)
+                for rk, rmeta in (old_plan.get('retrying_keys') or {}).items():
+                    cur_plan.setdefault('retrying_keys', {}).setdefault(rk, rmeta)
             _TURN_PLANS.move_to_end(new_id)
         for qjob in _PREWARM_DEQUE:
             if _resolve_turn_alias(qjob.get('turn_id')) == new_id:
@@ -4040,45 +4333,135 @@ def alias_turn_id(old_turn_id, new_turn_id):
             _save_free_turn_index_locked(idx_data)
 
 
+def _is_curtain_required_item(kind_str, speaker_str, explicit_flag=None):
+    """完整揭幕判定：主线必读句（旁白/动作/对白/主角心声）纳入阻塞门禁，已解锁女主洞察心声后台预热不阻塞。"""
+    if isinstance(explicit_flag, bool):
+        return explicit_flag
+    k = str(kind_str or '').strip().lower()
+    spk = str(speaker_str or '').strip()
+    if k == 'thought' and spk not in ('徐志北', '徐志北·心声'):
+        return False
+    return True
+
+
+def _empty_turn_status(turn_id='', cursor=0):
+    return {
+        'turn_id': str(turn_id or ''),
+        'cursor': max(0, int(cursor or 0)),
+        'total': 0,
+        'ready': 0,
+        'inflight': 0,
+        'retrying': 0,
+        'pending': 0,
+        'failed': 0,
+        'free_total': 0,
+        'free_ready': 0,
+        'head_ready_count': 0,
+        'free_head_ready_count': 0,
+        'required_total': 0,
+        'verified_ready': 0,
+        'remaining': 0,
+        'required_failed': 0,
+        'required_pending': 0,
+        'required_inflight': 0,
+        'all_verified_ready': False,
+        'curtain_failed_terminal': False,
+        'plan_sealed': False,
+        'last_error_summary': '',
+        'aimd_limit': _get_fish_aimd_limit(),
+        'cooldown_remaining_sec': round(_fish_429_cooldown_remaining(), 1),
+        'items': [],
+    }
+
+
 def _compute_turn_status_from_snapshot(plan_snap, cursor_override=None):
     turn_id = plan_snap['turn_id']
     cursor = int(plan_snap.get('cursor', 0)) if cursor_override is None else max(0, int(cursor_override))
-    failed_keys = plan_snap.get('failed_keys') or set()
+    failed_keys = plan_snap.get('failed_keys') or {}
+    retrying_keys = plan_snap.get('retrying_keys') or {}
+    queued_keys = plan_snap.get('queued_keys') or set()
+    active_keys = plan_snap.get('active_keys') or set()
+    plan_sealed = bool(plan_snap.get('plan_sealed', False))
     items_out = []
     ready_cnt = 0
     inflight_cnt = 0
+    retrying_all_cnt = 0
     pending_cnt = 0
     failed_cnt = 0
     free_total = 0
     free_ready = 0
-    # head_ready_count：从 cursor 起的连续就绪主线句数（跳过心声，便于软屏障准确判定前 K 句可连播数）
+    required_total = 0
+    verified_ready = 0
+    required_retrying = 0
+    required_failed = 0
+    required_pending = 0
+    required_inflight = 0
+    last_error_summary = ''
+    # head_ready_count：从 cursor 起的连续就绪主线句数（跳过心声，便于先行揭幕软屏障判定前 K 句可连播数）
     head_items = []
     for row in plan_snap['items']:
         key = row['key']
         is_paid = bool(row['is_paid'])
-        st = _tts_key_state(key, is_paid=is_paid)
+        audio_fmt = str(row.get('audio_fmt') or 'mp3')
+        curtain_req = _is_curtain_required_item(row.get('kind', ''), row.get('speaker', ''), row.get('curtain_required'))
+        st = _tts_key_state(key, is_paid=is_paid, audio_fmt=audio_fmt)
+        fail_meta = failed_keys.get(key) if isinstance(failed_keys, dict) else (None if key not in failed_keys else {})
+        retry_meta = retrying_keys.get(key) if isinstance(retrying_keys, dict) else None
         if st == 'ready':
             ready_cnt += 1
-        elif st == 'inflight':
-            inflight_cnt += 1
-        elif key in failed_keys:
+        elif st == 'inflight' or key in active_keys:
+            if retry_meta:
+                st = 'retrying'
+                retrying_all_cnt += 1
+            else:
+                st = 'inflight'
+                inflight_cnt += 1
+        elif retry_meta and key in queued_keys:
+            st = 'retrying'
+            retrying_all_cnt += 1
+        elif fail_meta is not None:
             st = 'failed'
             failed_cnt += 1
-        else:
+            if not last_error_summary and isinstance(fail_meta, dict):
+                last_error_summary = str(fail_meta.get('error_code') or fail_meta.get('error_detail') or '')
+        elif key in queued_keys:
             st = 'pending'
             pending_cnt += 1
+        else:
+            # 兜底：不在缓存、不在途、也不在等待队列的孤儿项绝不假冒 pending 死等，明确记为 failed 以便暴露与一键重拉
+            st = 'failed'
+            failed_cnt += 1
+            if not last_error_summary:
+                last_error_summary = 'dropped_from_queue'
         if not is_paid:
             free_total += 1
             if st == 'ready':
                 free_ready += 1
+        if curtain_req:
+            required_total += 1
+            if st == 'ready':
+                verified_ready += 1
+            elif st == 'retrying':
+                required_retrying += 1
+            elif st == 'failed':
+                required_failed += 1
+            elif st == 'inflight':
+                required_inflight += 1
+            else:
+                required_pending += 1
         item_info = {
             'idx': row['idx'],
             'kind': row.get('kind', ''),
             'speaker': row.get('speaker', ''),
             'is_paid': is_paid,
+            'curtain_required': curtain_req,
             'state': st,
             'key_prefix': key[:12],
         }
+        if isinstance(retry_meta, dict) and st == 'retrying':
+            item_info['retry_attempt'] = int(retry_meta.get('attempt') or 1)
+        if isinstance(fail_meta, dict) and st == 'failed':
+            item_info['error_code'] = str(fail_meta.get('error_code') or '')
         items_out.append(item_info)
         if row['idx'] >= cursor and row.get('kind') != 'thought':
             head_items.append(item_info)
@@ -4097,18 +4480,47 @@ def _compute_turn_status_from_snapshot(plan_snap, cursor_override=None):
             free_head_ready_count += 1
         else:
             break
+    remaining = max(0, required_total - verified_ready)
+    all_verified_ready = bool(
+        plan_sealed
+        and required_total > 0
+        and verified_ready >= required_total
+        and required_failed == 0
+        and required_pending == 0
+        and required_inflight == 0
+        and required_retrying == 0
+    )
+    curtain_failed_terminal = bool(
+        plan_sealed
+        and required_failed > 0
+        and required_pending == 0
+        and required_inflight == 0
+        and required_retrying == 0
+    )
     return {
         'turn_id': turn_id,
         'cursor': cursor,
         'total': len(items_out),
         'ready': ready_cnt,
         'inflight': inflight_cnt,
+        'retrying': required_retrying,
+        'retrying_total': retrying_all_cnt,
         'pending': pending_cnt,
         'failed': failed_cnt,
         'free_total': free_total,
         'free_ready': free_ready,
         'head_ready_count': head_ready_count,
         'free_head_ready_count': free_head_ready_count,
+        'required_total': required_total,
+        'verified_ready': verified_ready,
+        'remaining': remaining,
+        'required_failed': required_failed,
+        'required_pending': required_pending,
+        'required_inflight': required_inflight,
+        'all_verified_ready': all_verified_ready,
+        'curtain_failed_terminal': curtain_failed_terminal,
+        'plan_sealed': plan_sealed,
+        'last_error_summary': last_error_summary,
         'aimd_limit': _get_fish_aimd_limit(),
         'cooldown_remaining_sec': round(_fish_429_cooldown_remaining(), 1),
         'items': items_out,
@@ -4123,27 +4535,19 @@ def get_turn_tts_status(turn_id='', cursor=None):
             tid = _ACTIVE_TURN_ID
         plan = _TURN_PLANS.get(tid)
         if not plan:
-            return {
-                'turn_id': tid,
-                'cursor': int(cursor or 0),
-                'total': 0,
-                'ready': 0,
-                'inflight': 0,
-                'pending': 0,
-                'failed': 0,
-                'free_total': 0,
-                'free_ready': 0,
-                'head_ready_count': 0,
-                'free_head_ready_count': 0,
-                'aimd_limit': _get_fish_aimd_limit(),
-                'cooldown_remaining_sec': round(_fish_429_cooldown_remaining(), 1),
-                'items': [],
-            }
+            return _empty_turn_status(tid, cursor=int(cursor or 0))
         snap = {
             'turn_id': plan['turn_id'],
             'cursor': plan.get('cursor', 0),
-            'items': [dict(r) for r in plan['items']],
-            'failed_keys': set(plan.get('failed_keys') or ()),
+            'items': [
+                {k: v for k, v in r.items() if k != 'job_spec'}
+                for r in plan['items']
+            ],
+            'failed_keys': dict(plan.get('failed_keys') or {}),
+            'retrying_keys': dict(plan.get('retrying_keys') or {}),
+            'queued_keys': set(_PREWARM_QUEUED_KEYS),
+            'active_keys': set(_PREWARM_ACTIVE_COUNTS.keys()),
+            'plan_sealed': bool(plan.get('plan_sealed', False)),
         }
     return _compute_turn_status_from_snapshot(snap, cursor_override=cursor)
 
@@ -4156,7 +4560,7 @@ def _emit_turn_progress(turn_id):
     if not tid:
         return
     summary = get_turn_tts_status(tid)
-    if summary.get('total', 0) <= 0:
+    if summary.get('total', 0) <= 0 and not summary.get('plan_sealed'):
         return
     try:
         cb(summary)
@@ -4164,18 +4568,162 @@ def _emit_turn_progress(turn_id):
         pass
 
 
-def _notify_turn_progress_for_key(key, *, ok=True):
+def _notify_turn_progress_for_key(
+    key,
+    *,
+    ok=True,
+    error_code='',
+    error_detail='',
+    attempts=1,
+    skip_if_queued=False,
+):
     matched_tids = []
     with _PREWARM_QUEUE_COND:
         for tid, plan in _TURN_PLANS.items():
             if any(it['key'] == key for it in plan['items']):
+                failed_map = plan.setdefault('failed_keys', {})
+                retrying_map = plan.setdefault('retrying_keys', {})
                 if ok:
-                    plan['failed_keys'].discard(key)
+                    failed_map.pop(key, None)
+                    retrying_map.pop(key, None)
                 else:
-                    plan['failed_keys'].add(key)
+                    if skip_if_queued and (key in _PREWARM_QUEUED_KEYS or key in retrying_map):
+                        continue
+                    retrying_map.pop(key, None)
+                    failed_map[key] = {
+                        'error_code': str(error_code or 'tts_error'),
+                        'error_detail': _sanitize_diag_text(error_detail, max_len=120),
+                        'attempts': int(attempts or 1),
+                    }
                 matched_tids.append(tid)
     for tid in matched_tids:
         _emit_turn_progress(tid)
+
+
+def _release_prewarm_active_locked(key):
+    if not key:
+        return
+    cnt = int(_PREWARM_ACTIVE_COUNTS.get(key) or 0) - 1
+    if cnt > 0:
+        _PREWARM_ACTIVE_COUNTS[key] = cnt
+    else:
+        _PREWARM_ACTIVE_COUNTS.pop(key, None)
+
+
+def _push_prewarm_job_locked(job, *, allow_active_self=False):
+    """在持有 _PREWARM_QUEUE_COND 时将预热任务压入队列；满队优先淘汰非活跃幕任务并明确标失败防僵尸 pending。"""
+    global _PREWARM_ENQUEUE_SEQ
+    k = job['key']
+    if k in _PREWARM_QUEUED_KEYS or (not allow_active_self and k in _PREWARM_ACTIVE_COUNTS):
+        return False
+    if len(_PREWARM_DEQUE) >= _PREWARM_QUEUE_MAX:
+        drop_idx = 0
+        active_tid = _ACTIVE_TURN_ID
+        for idx, qj in enumerate(_PREWARM_DEQUE):
+            if active_tid and _resolve_turn_alias(qj.get('turn_id')) != active_tid:
+                drop_idx = idx
+                break
+        dropped = _PREWARM_DEQUE[drop_idx]
+        del _PREWARM_DEQUE[drop_idx]
+        _PREWARM_QUEUED_KEYS.discard(dropped['key'])
+        dtid = _resolve_turn_alias(dropped.get('turn_id'))
+        dplan = _TURN_PLANS.get(dtid) if dtid else None
+        if dplan is not None:
+            dplan.setdefault('retrying_keys', {}).pop(dropped['key'], None)
+            dplan.setdefault('failed_keys', {})[dropped['key']] = {
+                'error_code': 'queue_overflow',
+                'error_detail': '预热队列已满',
+                'attempts': int(dropped.get('attempts') or 0),
+            }
+    _PREWARM_ENQUEUE_SEQ += 1
+    job['enqueued_seq'] = _PREWARM_ENQUEUE_SEQ
+    _PREWARM_DEQUE.append(job)
+    _PREWARM_QUEUED_KEYS.add(k)
+    return True
+
+
+def _requeue_or_fail_prewarm_job(job, *, is_failure, error_code='', error_detail='', defer_delay=1.2, release_active=False):
+    """统一处理预热任务失败重试与非故障礼让重入队：保证零丢单、零僵尸 pending、付费绝不超时重发。"""
+    key = job['key']
+    is_paid = bool(job.get('is_paid'))
+    err_code = str(error_code or ('tts_error' if is_failure else 'deferred'))
+    requeued = False
+    matched_tids = []
+    with _PREWARM_QUEUE_COND:
+        job_tid = _resolve_turn_alias(job.get('turn_id'))
+        if job_tid and job_tid not in _TURN_PLANS:
+            # 所属幕已被 clear_prewarm_queue 清理或淘汰，不再僵尸重试抢占新幕槽位
+            if release_active:
+                _release_prewarm_active_locked(key)
+                _PREWARM_QUEUE_COND.notify_all()
+            return False
+        now = time.monotonic()
+        cooldown_due = _fish_429_cooldown_due(0.3)
+        if is_failure:
+            attempts = int(job.get('attempts') or 0) + 1
+            job['attempts'] = attempts
+            max_retries = 0 if is_paid else int(job.get('max_retries', _PREWARM_FREE_MAX_RETRIES))
+            can_retry = (
+                not is_paid
+                and attempts <= max_retries
+                and err_code not in _NON_RETRYABLE_TTS_ERRORS
+            )
+            if can_retry:
+                backoff_idx = min(attempts - 1, len(_PREWARM_RETRY_BACKOFFS) - 1)
+                backoff = float(_PREWARM_RETRY_BACKOFFS[backoff_idx])
+                job['next_retry_at'] = max(now + backoff, cooldown_due)
+                requeued = _push_prewarm_job_locked(job, allow_active_self=True)
+                if requeued:
+                    _ensure_prewarm_workers_locked()
+            for tid, plan in _TURN_PLANS.items():
+                if any(it['key'] == key for it in plan['items']):
+                    failed_map = plan.setdefault('failed_keys', {})
+                    retrying_map = plan.setdefault('retrying_keys', {})
+                    if requeued:
+                        failed_map.pop(key, None)
+                        retrying_map[key] = {
+                            'attempt': attempts,
+                            'max_retries': max_retries,
+                            'next_retry_at': job['next_retry_at'],
+                            'error_code': err_code,
+                        }
+                    else:
+                        retrying_map.pop(key, None)
+                        failed_map[key] = {
+                            'error_code': err_code,
+                            'error_detail': _sanitize_diag_text(error_detail, max_len=120),
+                            'attempts': attempts,
+                        }
+                    matched_tids.append(tid)
+        else:
+            defers = int(job.get('defer_count') or 0) + 1
+            job['defer_count'] = defers
+            if defers <= _PREWARM_MAX_DEFERS:
+                job['next_retry_at'] = max(now + max(0.3, float(defer_delay)), cooldown_due)
+                requeued = _push_prewarm_job_locked(job, allow_active_self=True)
+                if requeued:
+                    _ensure_prewarm_workers_locked()
+            for tid, plan in _TURN_PLANS.items():
+                if any(it['key'] == key for it in plan['items']):
+                    failed_map = plan.setdefault('failed_keys', {})
+                    retrying_map = plan.setdefault('retrying_keys', {})
+                    if requeued:
+                        failed_map.pop(key, None)
+                    else:
+                        retrying_map.pop(key, None)
+                        failed_map[key] = {
+                            'error_code': 'slot_starved',
+                            'error_detail': _sanitize_diag_text(error_detail or '预热槽位持续繁忙', max_len=120),
+                            'attempts': int(job.get('attempts') or 0),
+                        }
+                    matched_tids.append(tid)
+        if release_active:
+            _release_prewarm_active_locked(key)
+        if requeued or release_active:
+            _PREWARM_QUEUE_COND.notify_all()
+    for tid in matched_tids:
+        _emit_turn_progress(tid)
+    return requeued
 
 
 def update_turn_cursor(turn_id, cursor):
@@ -4204,11 +4752,12 @@ def _effective_free_prewarm_limit_locked(live_active):
 
 
 def _prewarm_worker_loop():
-    """四 Worker 游标优先 + AIMD 自适应并发预热池：支持流式共享、实时专槽礼让、429 自动降级。"""
+    """四 Worker 游标优先 + AIMD 自适应并发预热池：支持流式共享、实时专槽礼让、单句退避重试与 429 冷却续跑。"""
     global _PREWARM_FREE_FISH_ACTIVE_COUNT, _PREWARM_PAID_ACTIVE_COUNT
     while True:
         claimed_free_fish = False
         claimed_paid = False
+        claimed_active_key = ''
         job = None
         with _PREWARM_QUEUE_COND:
             while True:
@@ -4224,11 +4773,20 @@ def _prewarm_worker_loop():
                 active_tid = _ACTIVE_TURN_ID
                 active_plan = _TURN_PLANS.get(active_tid)
                 active_cursor = int(active_plan.get('cursor', 0)) if active_plan else 0
+                now_mono = time.monotonic()
 
                 picked_idx = None
                 best_rank = None
+                earliest_due = None
                 for idx in range(len(_PREWARM_DEQUE)):
                     cand = _PREWARM_DEQUE[idx]
+                    if cand['key'] in _PREWARM_ACTIVE_COUNTS:
+                        continue
+                    due_at = float(cand.get('next_retry_at') or 0.0)
+                    if due_at > now_mono:
+                        if earliest_due is None or due_at < earliest_due:
+                            earliest_due = due_at
+                        continue
                     cand_free_fish = (not cand['is_paid'] and cand.get('model_name') == 'fish')
                     cand_paid = bool(cand['is_paid'])
                     if cand_free_fish and _PREWARM_FREE_FISH_ACTIVE_COUNT >= eff_free_limit:
@@ -4246,11 +4804,16 @@ def _prewarm_worker_loop():
                         best_rank = rank
                         picked_idx = idx
                 if picked_idx is None:
-                    _PREWARM_QUEUE_COND.wait(timeout=0.5)
+                    wait_s = 0.5
+                    if earliest_due is not None:
+                        wait_s = max(0.05, min(0.5, earliest_due - now_mono))
+                    _PREWARM_QUEUE_COND.wait(timeout=wait_s)
                     continue
                 job = _PREWARM_DEQUE[picked_idx]
                 del _PREWARM_DEQUE[picked_idx]
                 _PREWARM_QUEUED_KEYS.discard(job['key'])
+                _PREWARM_ACTIVE_COUNTS[job['key']] = int(_PREWARM_ACTIVE_COUNTS.get(job['key']) or 0) + 1
+                claimed_active_key = job['key']
                 if not job['is_paid'] and job.get('model_name') == 'fish':
                     _PREWARM_FREE_FISH_ACTIVE_COUNT += 1
                     claimed_free_fish = True
@@ -4259,6 +4822,7 @@ def _prewarm_worker_loop():
                     claimed_paid = True
                 break
         started = time.monotonic()
+        audio_fmt = str(job.get('audio_ext') or 'mp3')
         try:
             if _in_fish_429_cooldown():
                 _record_tts_diag(
@@ -4275,10 +4839,21 @@ def _prewarm_worker_loop():
                     error_stage='prefetch_cooldown',
                     error_detail=f'cooldown {_fish_429_cooldown_remaining():.1f}s',
                 )
-                _notify_turn_progress_for_key(job['key'], ok=False)
+                _requeue_or_fail_prewarm_job(
+                    job,
+                    is_failure=False,
+                    error_code='rate_limit',
+                    error_detail=f'cooldown {_fish_429_cooldown_remaining():.1f}s',
+                    defer_delay=max(1.0, _fish_429_cooldown_remaining() + 0.3),
+                    release_active=True,
+                )
+                claimed_active_key = ''
                 continue
-            if _is_tts_cached(job['key'], is_paid=job['is_paid']):
-                if job.get('turn_id'):
+            key_st = _tts_key_state(job['key'], is_paid=job['is_paid'], audio_fmt=audio_fmt)
+            if key_st in ('ready', 'inflight'):
+                if key_st == 'ready':
+                    _notify_turn_progress_for_key(job['key'], ok=True)
+                elif job.get('turn_id'):
                     _emit_turn_progress(job['turn_id'])
                 continue
             if not TTS_PREFETCH_SLOTS.acquire(timeout=0.8):
@@ -4295,7 +4870,15 @@ def _prewarm_worker_loop():
                     error_code='ok',
                     error_stage='prefetch_slot',
                 )
-                _notify_turn_progress_for_key(job['key'], ok=False)
+                _requeue_or_fail_prewarm_job(
+                    job,
+                    is_failure=False,
+                    error_code='prefetch_busy',
+                    error_detail='prefetch slot busy',
+                    defer_delay=1.2,
+                    release_active=True,
+                )
+                claimed_active_key = ''
                 continue
             meta_out = {}
             try:
@@ -4309,9 +4892,11 @@ def _prewarm_worker_loop():
                     fb_meta=job.get('fb_meta'),
                     meta_out=meta_out,
                     turn_id=job.get('turn_id', ''),
+                    audio_fmt=audio_fmt,
                 )
                 elapsed_ms = (time.monotonic() - started) * 1000.0
                 fb_meta = job.get('fb_meta') or {}
+                hit_kind = meta_out.get('cache_hit') or ('miss' if audio else 'skip')
                 _record_tts_diag(
                     source='prefetch',
                     speaker=job.get('speaker', ''),
@@ -4322,15 +4907,29 @@ def _prewarm_worker_loop():
                     fallback_applied=bool(meta_out.get('fallback_applied') or fb_meta.get('fallback_applied')),
                     is_paid=job['is_paid'],
                     key=job['key'],
-                    cache_hit=meta_out.get('cache_hit') or ('miss' if audio else 'skip'),
+                    cache_hit=hit_kind,
                     stream=bool(job.get('stream_factory')),
                     total_ms=elapsed_ms,
                     audio_bytes_len=len(audio) if audio else 0,
                     http_status=200,
                     error_code='ok',
                 )
+                if hit_kind == 'skip_slot_busy':
+                    _requeue_or_fail_prewarm_job(
+                        job,
+                        is_failure=False,
+                        error_code='slot_busy',
+                        error_detail='TTS_SLOTS busy',
+                        defer_delay=1.2,
+                        release_active=True,
+                    )
+                    claimed_active_key = ''
+                elif hit_kind == 'skip_cached':
+                    _notify_turn_progress_for_key(job['key'], ok=True)
             except Exception as exc:
                 elapsed_ms = (time.monotonic() - started) * 1000.0
+                err_code = getattr(exc, 'error_code', 'prefetch_error')
+                err_detail = getattr(exc, 'error_detail', '') or f'{type(exc).__name__}: {exc}'
                 _record_tts_diag(
                     source='prefetch',
                     speaker=job.get('speaker', ''),
@@ -4346,15 +4945,25 @@ def _prewarm_worker_loop():
                     total_ms=elapsed_ms,
                     http_status=getattr(exc, 'status', 502),
                     upstream_status=getattr(exc, 'upstream_status', None),
-                    error_code=getattr(exc, 'error_code', 'prefetch_error'),
+                    error_code=err_code,
                     error_stage=getattr(exc, 'error_stage', 'prefetch'),
-                    error_detail=getattr(exc, 'error_detail', '') or f'{type(exc).__name__}: {exc}',
+                    error_detail=err_detail,
                 )
+                _requeue_or_fail_prewarm_job(
+                    job,
+                    is_failure=True,
+                    error_code=err_code,
+                    error_detail=err_detail,
+                    release_active=True,
+                )
+                claimed_active_key = ''
             finally:
                 TTS_PREFETCH_SLOTS.release()
         finally:
-            if claimed_free_fish or claimed_paid:
+            if claimed_free_fish or claimed_paid or claimed_active_key:
                 with _PREWARM_QUEUE_COND:
+                    if claimed_active_key:
+                        _release_prewarm_active_locked(claimed_active_key)
                     if claimed_free_fish:
                         _PREWARM_FREE_FISH_ACTIVE_COUNT = max(0, _PREWARM_FREE_FISH_ACTIVE_COUNT - 1)
                     if claimed_paid:
@@ -4374,13 +4983,28 @@ def _ensure_prewarm_workers_locked():
 _PREWARM_ENQUEUE_SEQ = 0
 
 
-def prewarm_tts_items(items, *, turn_id='', cursor=0, replace_turn=False):
-    """整幕游标优先后台预热（单批最多 40 句）：4 Worker AIMD 并行、实时专槽礼让、支持在途流式共享。"""
-    global _ACTIVE_TURN_ID, _PREWARM_ENQUEUE_SEQ
-    if not isinstance(items, (list, tuple)) or not items:
-        return 0
+def prewarm_tts_items(items, *, turn_id='', cursor=0, replace_turn=False, seal_plan=False):
+    """整幕游标优先后台预热（单批最多 40 句）：4 Worker AIMD 并行、单句自动退避重试、实时专槽礼让与在途流式共享。"""
+    global _ACTIVE_TURN_ID
     resolved_tid = _resolve_turn_alias(turn_id)
     cur_pos = max(0, int(cursor or 0))
+    if not isinstance(items, (list, tuple)) or not items:
+        if resolved_tid and seal_plan:
+            with _PREWARM_QUEUE_COND:
+                _ACTIVE_TURN_ID = resolved_tid
+                _TURN_PLANS[resolved_tid] = {
+                    'turn_id': resolved_tid,
+                    'cursor': cur_pos,
+                    'items': [],
+                    'failed_keys': {},
+                    'retrying_keys': {},
+                    'plan_sealed': True,
+                }
+                _TURN_PLANS.move_to_end(resolved_tid)
+                while len(_TURN_PLANS) > _TURN_PLAN_MAX:
+                    _TURN_PLANS.popitem(last=False)
+            _emit_turn_progress(resolved_tid)
+        return 0
     jobs = []
     plan_rows = []
     seen_keys = set()
@@ -4411,10 +5035,16 @@ def prewarm_tts_items(items, *, turn_id='', cursor=0, replace_turn=False):
         prio_raw = raw.get('priority')
         prio = int(prio_raw) if isinstance(prio_raw, int) and 1 <= prio_raw <= 3 else (1 if seq_i < cur_pos + 2 else 2)
         kind_s = str(raw.get('kind') or '').strip()
+        curtain_req = _is_curtain_required_item(kind_s, job.get('speaker', ''), raw.get('curtain_required'))
         job['turn_id'] = resolved_tid
         job['seq_index'] = seq_i
         job['priority'] = prio
         job['kind'] = kind_s
+        job['curtain_required'] = curtain_req
+        job['attempts'] = 0
+        job['defer_count'] = 0
+        job['max_retries'] = 0 if job['is_paid'] else _PREWARM_FREE_MAX_RETRIES
+        job['next_retry_at'] = 0.0
         if resolved_tid:
             plan_rows.append({
                 'key': key,
@@ -4423,49 +5053,162 @@ def prewarm_tts_items(items, *, turn_id='', cursor=0, replace_turn=False):
                 'kind': kind_s,
                 'speaker': job.get('speaker', ''),
                 'is_paid': bool(job['is_paid']),
+                'audio_fmt': str(job.get('audio_ext') or 'mp3'),
+                'curtain_required': curtain_req,
+                'job_spec': job,
             })
-        if not _is_tts_cached(key, is_paid=job['is_paid']):
+        if not _is_tts_cached(key, is_paid=job['is_paid'], audio_fmt=str(job.get('audio_ext') or 'mp3')):
             jobs.append(job)
 
     scheduled = 0
+    cooldown_due = _fish_429_cooldown_due(0.3)
+    in_cooldown = cooldown_due > 0.0
     with _PREWARM_QUEUE_COND:
+        plan = None
         if resolved_tid:
             _ACTIVE_TURN_ID = resolved_tid
             plan = _TURN_PLANS.get(resolved_tid)
             if plan is None or replace_turn:
-                plan = {'turn_id': resolved_tid, 'cursor': cur_pos, 'items': [], 'failed_keys': set()}
+                plan = {
+                    'turn_id': resolved_tid,
+                    'cursor': cur_pos,
+                    'items': list(plan_rows),
+                    'failed_keys': {},
+                    'retrying_keys': {},
+                    'plan_sealed': bool(seal_plan),
+                }
                 _TURN_PLANS[resolved_tid] = plan
+            elif seal_plan:
+                # 封口提交以最终定稿句集为唯一权威真源：裁剪流式草稿/精修前过时键，同时保留仍在定稿中的失败/重试状态
+                valid_keys = {r['key'] for r in plan_rows}
+                plan['cursor'] = max(plan.get('cursor', 0), cur_pos)
+                plan['items'] = list(plan_rows)
+                plan['failed_keys'] = {k: v for k, v in (plan.get('failed_keys') or {}).items() if k in valid_keys}
+                plan['retrying_keys'] = {k: v for k, v in (plan.get('retrying_keys') or {}).items() if k in valid_keys}
+                plan['plan_sealed'] = True
             else:
                 plan['cursor'] = max(plan.get('cursor', 0), cur_pos)
-            existing_by_key = {r['key']: r for r in plan['items']}
-            for row in plan_rows:
-                if row['key'] in existing_by_key:
-                    existing_by_key[row['key']].update(row)
-                else:
-                    plan['items'].append(row)
-                    existing_by_key[row['key']] = row
+                existing_by_key = {r['key']: r for r in plan['items']}
+                for row in plan_rows:
+                    if row['key'] in existing_by_key:
+                        existing_by_key[row['key']].update(row)
+                    else:
+                        plan['items'].append(row)
+                        existing_by_key[row['key']] = row
             plan['items'].sort(key=lambda r: (r['idx'], r['priority']))
             _TURN_PLANS.move_to_end(resolved_tid)
             while len(_TURN_PLANS) > _TURN_PLAN_MAX:
                 _TURN_PLANS.popitem(last=False)
-        if jobs and not _in_fish_429_cooldown():
+        # 归属具体幕（turn_id 非空）时遇 429 冷却不再丢弃整幕任务，改为挂冷却延迟入队自动续跑；无 turn_id 临时预取冷却期礼让返回 0
+        allow_enqueue = bool(jobs and (not in_cooldown or resolved_tid))
+        if allow_enqueue:
             _ensure_prewarm_workers_locked()
             for job in jobs:
                 k = job['key']
-                if k in _PREWARM_QUEUED_KEYS:
+                if k in _PREWARM_QUEUED_KEYS or k in _PREWARM_ACTIVE_COUNTS:
                     continue
-                if len(_PREWARM_DEQUE) >= _PREWARM_QUEUE_MAX:
-                    dropped = _PREWARM_DEQUE.popleft()
-                    _PREWARM_QUEUED_KEYS.discard(dropped['key'])
-                _PREWARM_ENQUEUE_SEQ += 1
-                job['enqueued_seq'] = _PREWARM_ENQUEUE_SEQ
-                _PREWARM_DEQUE.append(job)
-                _PREWARM_QUEUED_KEYS.add(k)
-                scheduled += 1
-            _PREWARM_QUEUE_COND.notify_all()
-    if resolved_tid and plan_rows:
+                if plan is not None:
+                    prev_fail = (plan.get('failed_keys') or {}).get(k)
+                    if prev_fail is not None:
+                        prev_code = str(prev_fail.get('error_code') or '')
+                        # 已耗尽重试的付费句或不可重试错（401/402/400 等）不因重复预热调用被盲目重发
+                        if job['is_paid'] or prev_code in _NON_RETRYABLE_TTS_ERRORS or not seal_plan:
+                            continue
+                        plan['failed_keys'].pop(k, None)
+                if cooldown_due > 0.0:
+                    job['next_retry_at'] = cooldown_due
+                if _push_prewarm_job_locked(job):
+                    scheduled += 1
+            if scheduled > 0:
+                _PREWARM_QUEUE_COND.notify_all()
+    if resolved_tid and (plan_rows or seal_plan):
         _emit_turn_progress(resolved_tid)
     return scheduled
+
+
+def retry_failed_turn_items(turn_id=''):
+    """仅重拉指定幕中已失败的单句（已就绪句零重复计算；付费超时句不批量重拉防双扣费；磁盘状态检查放在锁外防阻塞预热池）。"""
+    tid = _resolve_turn_alias(turn_id)
+    with _PREWARM_QUEUE_COND:
+        if not tid:
+            tid = _ACTIVE_TURN_ID
+        plan = _TURN_PLANS.get(tid)
+        if not plan:
+            return {
+                'ok': True,
+                'turn_id': tid,
+                'retried': 0,
+                'skipped_paid_timeout': 0,
+                'turn_status': _empty_turn_status(tid),
+            }
+        rows_probe = [
+            (r['key'], bool(r.get('is_paid')), str(r.get('audio_fmt') or 'mp3'))
+            for r in plan['items']
+        ]
+    # 在 _PREWARM_QUEUE_COND 锁外完成磁盘验真检查，避免阻塞后台 4-Worker 预热与进度推送
+    key_states = {
+        k: _tts_key_state(k, is_paid=is_p, audio_fmt=fmt)
+        for k, is_p, fmt in rows_probe
+    }
+    cooldown_due = _fish_429_cooldown_due(0.3)
+    retried = 0
+    skipped_paid_timeout = 0
+    with _PREWARM_QUEUE_COND:
+        plan = _TURN_PLANS.get(tid)
+        if not plan:
+            return {
+                'ok': True,
+                'turn_id': tid,
+                'retried': 0,
+                'skipped_paid_timeout': 0,
+                'turn_status': _empty_turn_status(tid),
+            }
+        failed_map = plan.setdefault('failed_keys', {})
+        retrying_map = plan.setdefault('retrying_keys', {})
+        for row in plan['items']:
+            key = row['key']
+            is_paid = bool(row.get('is_paid'))
+            st = key_states.get(key, 'none')
+            if st in ('ready', 'inflight') or key in _PREWARM_QUEUED_KEYS or key in _PREWARM_ACTIVE_COUNTS:
+                if st == 'ready':
+                    failed_map.pop(key, None)
+                    retrying_map.pop(key, None)
+                continue
+            fail_meta = failed_map.get(key)
+            err_code = str((fail_meta or {}).get('error_code') or '')
+            if is_paid and err_code not in _SAFE_MANUAL_PAID_RETRY_ERRORS:
+                skipped_paid_timeout += 1
+                continue
+            base_job = row.get('job_spec')
+            if not isinstance(base_job, dict):
+                continue
+            fresh_job = dict(base_job)
+            fresh_job['turn_id'] = tid
+            fresh_job['attempts'] = 0
+            fresh_job['defer_count'] = 0
+            fresh_job['max_retries'] = 0 if is_paid else _PREWARM_FREE_MAX_RETRIES
+            fresh_job['next_retry_at'] = cooldown_due
+            if _push_prewarm_job_locked(fresh_job):
+                failed_map.pop(key, None)
+                retrying_map[key] = {
+                    'attempt': 1,
+                    'max_retries': fresh_job['max_retries'],
+                    'next_retry_at': cooldown_due,
+                    'error_code': err_code or 'manual_retry',
+                }
+                retried += 1
+        if retried > 0:
+            _ensure_prewarm_workers_locked()
+            _PREWARM_QUEUE_COND.notify_all()
+    if tid:
+        _emit_turn_progress(tid)
+    return {
+        'ok': True,
+        'turn_id': tid,
+        'retried': retried,
+        'skipped_paid_timeout': skipped_paid_timeout,
+        'turn_status': get_turn_tts_status(tid),
+    }
 
 
 @app.route('/api/tts/prefetch', methods=['POST'])
@@ -4480,7 +5223,14 @@ def tts_prefetch_api():
     except (TypeError, ValueError):
         cursor = 0
     replace_turn = bool(payload.get('replace_turn', False))
-    scheduled = prewarm_tts_items(payload['items'], turn_id=turn_id, cursor=cursor, replace_turn=replace_turn)
+    seal_plan = bool(payload.get('seal_plan', False))
+    scheduled = prewarm_tts_items(
+        payload['items'],
+        turn_id=turn_id,
+        cursor=cursor,
+        replace_turn=replace_turn,
+        seal_plan=seal_plan,
+    )
     return jsonify({
         'status': 'accepted',
         'scheduled': scheduled,
@@ -4492,7 +5242,7 @@ def tts_prefetch_api():
 
 @app.route('/api/tts/turn_status', methods=['GET'])
 def tts_turn_status_api():
-    """只读查询指定幕（或当前活跃幕）的声韵预热进度，供软屏障幕布与诊断面板使用。"""
+    """只读查询指定幕（或当前活跃幕）的声韵预热进度，供幕布门禁与诊断面板使用。"""
     turn_id = str(request.args.get('turn_id') or '').strip()
     raw_cursor = request.args.get('cursor')
     cursor = None
@@ -4524,6 +5274,16 @@ def tts_turn_cursor_api():
             pass
     status = get_turn_tts_status(turn_id, cursor=cursor)
     return jsonify({**res, 'turn_status': status})
+
+
+@app.route('/api/tts/turn_retry_failed', methods=['POST'])
+def tts_turn_retry_failed_api():
+    """仅重拉指定幕（默认当前活跃幕）中的失败单句，不影响已就绪缓存，受 X-Voice-Client CSRF 保护。"""
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({'error': '请求体必须是 JSON 对象。'}), 400
+    turn_id = str(payload.get('turn_id') or '').strip()
+    return jsonify(retry_failed_turn_items(turn_id))
 
 
 @app.route('/api/tts/cache/clear', methods=['POST'])
@@ -4606,11 +5366,12 @@ def tts_api():
                 force_refresh=retake, is_paid=job['is_paid'],
                 fb_meta=job.get('fb_meta'), diag_ctx=diag_ctx,
                 turn_id=turn_id,
+                audio_fmt=job['audio_ext'],
             )
         global _PREWARM_FREE_FISH_ACTIVE_COUNT
         claimed_free_prefetch = False
         if is_prefetch_req and not retake and not cache_only:
-            if not _is_tts_cached(job['key'], is_paid=job['is_paid']):
+            if not _is_tts_cached(job['key'], is_paid=job['is_paid'], audio_fmt=job['audio_ext']):
                 if _in_fish_429_cooldown():
                     raise TtsError(
                         '语音限流冷却中，后台预取已礼让。',
@@ -4647,6 +5408,7 @@ def tts_api():
                 meta_out=meta_out,
                 count_as_live=not is_prefetch_req,
                 turn_id=turn_id,
+                audio_fmt=job['audio_ext'],
             )
         finally:
             if claimed_free_prefetch:

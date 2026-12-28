@@ -26,6 +26,12 @@ exec(compile(VOICE_SRC.read_text(encoding='utf-8'), str(VOICE_SRC), 'exec'), voi
 voice_mod.FISH_API_KEY = 'test-key-placeholder'
 
 
+def _make_valid_mp3(tag=b'ok', frames=3):
+    raw_tag = tag if isinstance(tag, (bytes, bytearray)) else str(tag).encode('utf-8')
+    frame = b'\xff\xfb\x90\x00' + raw_tag[:32].ljust(32, b'\x00') + b'\x00' * (417 - 36)
+    return frame * max(2, int(frames))
+
+
 class TestVoiceDirectorAndPhase1Base(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='vd-unit-')
@@ -63,7 +69,7 @@ class TestVoiceDirectorAndPhase1Base(unittest.TestCase):
 
         def fake_fish(payload, tts_model, **_kwargs):
             captured.append((tts_model, dict(payload)))
-            return b'ID3-s3'
+            return _make_valid_mp3(b's3')
 
         with patch.object(voice_mod, '_fish_audio', side_effect=fake_fish):
             res = self.client.post('/api/tts', json={
@@ -87,11 +93,13 @@ class TestVoiceDirectorAndPhase1Base(unittest.TestCase):
             def close(self):
                 pass
 
+        s21_fb_mp3 = _make_valid_mp3(b's21-fallback')
+
         class Fake200:
             status_code = 200
             headers = {'Content-Type': 'audio/mpeg'}
             def iter_content(self, chunk_size=4096):
-                yield b'ID3-s21-fallback'
+                yield s21_fb_mp3
             def close(self):
                 pass
 
@@ -107,7 +115,7 @@ class TestVoiceDirectorAndPhase1Base(unittest.TestCase):
                 {'text': '<whisper>轻点说，</whisper>别被听见。', 'format': 'mp3'},
                 's3-pro-free',
             )
-            self.assertEqual(audio, b'ID3-s21-fallback')
+            self.assertEqual(audio, s21_fb_mp3)
             self.assertEqual([m for m, _ in http_models], ['s3-pro-free', 's2.1-pro-free'])
             self.assertNotIn('<whisper>', http_models[1][1])
             self.assertIn('[whispering]', http_models[1][1])
@@ -130,7 +138,7 @@ class TestVoiceDirectorAndPhase1Base(unittest.TestCase):
 
         def fake_fish(payload, tts_model, **_kwargs):
             captured.append((tts_model, dict(payload)))
-            return b'ID3-polished'
+            return _make_valid_mp3(b'polished')
 
         with patch.object(voice_mod, '_fish_audio', side_effect=fake_fish):
             res = self.client.post('/api/tts', json={
@@ -406,7 +414,7 @@ class TestVoiceDirectorAndPhase1Base(unittest.TestCase):
 
         # 3. Direct /api/tts with skip_auto_cue=True still strips hallucinated XML tags as defense-in-depth
         captured = []
-        with patch.object(voice_mod, '_fish_audio', side_effect=lambda p, m, **_kw: (captured.append((m, dict(p))), b'ID3')[1]):
+        with patch.object(voice_mod, '_fish_audio', side_effect=lambda p, m, **_kw: (captured.append((m, dict(p))), _make_valid_mp3(b'xml-guard'))[1]):
             r = self.client.post('/api/tts', json={
                 'text': '[warm] <bogus attr="x">别站门口，</bogus><soft>进来吧。</soft>',
                 'speaker': '苏婉青',

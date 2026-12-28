@@ -366,6 +366,12 @@
         <p id="curtainSub" class="stage-curtain-sub">正在铺陈这一幕的光影与对白，片刻即启</p>
         <p id="curtainWhisper" class="curtain-whisper" hidden></p>
         <div id="curtainProgress" class="stage-curtain-pill" hidden></div>
+        <div id="curtainAudioMeter" class="curtain-audio-meter" hidden aria-live="polite">
+          <div id="curtainAudioTrack" class="curtain-audio-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <span id="curtainAudioBarFill" class="curtain-audio-bar-fill"></span>
+          </div>
+          <div id="curtainAudioMeta" class="curtain-audio-meta"></div>
+        </div>
         <blockquote id="curtainActionQuote" class="stage-curtain-quote" hidden></blockquote>
         <details id="curtainReviewDetails" class="stage-curtain-review-details" hidden>
           <summary>展开审阅本幕关键片段</summary>
@@ -377,7 +383,8 @@
           <button id="curtainReviewAcceptPlainBtn" type="button" class="btn-outline compact-btn" hidden>仅留存本幕</button>
           <button id="curtainReviewCancelBtn" type="button" class="pill-danger-sm" hidden>撤回并退还体力</button>
           <button id="curtainCancelBtn" type="button" class="pill-danger-sm" hidden>取消并退还体力</button>
-          <button id="curtainSkipAudioBtn" type="button" class="btn-outline compact-btn" hidden>直接揭幕</button>
+          <button id="curtainRetryAudioBtn" type="button" class="cta-gold compact-cta" hidden>重试失败句</button>
+          <button id="curtainSkipAudioBtn" type="button" class="btn-outline compact-btn" hidden>跳过等待 · 直接揭幕</button>
           <button id="curtainRetryBtn" type="button" class="cta-gold compact-cta" hidden>重新尝试本幕</button>
           <button id="curtainFullRetryBtn" type="button" class="btn-outline compact-btn" hidden>重新演绎本幕</button>
           <button id="curtainDismissBtn" type="button" class="btn-outline compact-btn" hidden>返回上幕</button>

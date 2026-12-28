@@ -18,6 +18,12 @@ voice_mod.__file__ = str(SOURCE)
 exec(compile(SOURCE.read_text(encoding='utf-8'), str(SOURCE), 'exec'), voice_mod.__dict__)
 voice_mod.FISH_API_KEY = 'test-key-placeholder'
 
+
+def _make_valid_mp3(tag=b'ok', frames=3):
+    raw_tag = tag if isinstance(tag, (bytes, bytearray)) else str(tag).encode('utf-8')
+    frame = b'\xff\xfb\x90\x00' + raw_tag[:32].ljust(32, b'\x00') + b'\x00' * (417 - 36)
+    return frame * max(2, int(frames))
+
 import story_service as ss
 import 存档开局随机盲盒 as blind_box
 
@@ -59,7 +65,7 @@ class TestDrama3VoicePipeline(unittest.TestCase):
 
         def fake_fish(payload, tts_model, **_kwargs):
             captured.append((tts_model, dict(payload)))
-            return b'ID3-drama3'
+            return _make_valid_mp3(b'drama3')
 
         with patch.object(voice_mod, '_fish_audio', side_effect=fake_fish):
             for hero, exp_temp, exp_top_p, exp_speed in (
@@ -102,7 +108,7 @@ class TestDrama3VoicePipeline(unittest.TestCase):
 
         def fake_fish(payload, tts_model, **_kwargs):
             captured.append((tts_model, dict(payload)))
-            return b'ID3-subtext'
+            return _make_valid_mp3(b'subtext')
 
         with patch.object(voice_mod, '_fish_audio', side_effect=fake_fish):
             # 1. Drama 3 strips ｛surface｜subtext｝ without leaking raw Chinese subtext or 'hiding:' into brackets
@@ -167,13 +173,15 @@ class TestDrama3VoicePipeline(unittest.TestCase):
             self.assertEqual(captured[-1][1]['text'], '别站门口吹风。')
 
         # Edge also strips subtext cleanly
-        with patch.object(voice_mod, '_edge_audio', return_value=b'edge-clean') as mock_edge:
+        with patch.object(voice_mod, '_edge_audio', return_value=_make_valid_mp3(b'edge-clean')) as mock_edge:
             res_edge = self.client.post('/api/tts', json={'text': raw, 'voice': 'edge:zh-CN-XiaoxiaoNeural'})
             self.assertEqual(res_edge.status_code, 200)
             self.assertEqual(mock_edge.call_args.args[0], '哥，你别误会，我先回屋了。')
 
     def test_retake_bypasses_and_overwrites_memory_and_disk_cache(self):
-        takes = iter([b'ID3-take-one', b'ID3-take-two'])
+        take_one = _make_valid_mp3(b'take-one')
+        take_two = _make_valid_mp3(b'take-two')
+        takes = iter([take_one, take_two])
 
         def fake_fish(_payload, _model, **_kwargs):
             return next(takes)
@@ -182,24 +190,24 @@ class TestDrama3VoicePipeline(unittest.TestCase):
         with patch.object(voice_mod, '_fish_audio', side_effect=fake_fish):
             r1 = self.client.post('/api/tts', json=req)
             self.assertEqual(r1.status_code, 200)
-            self.assertEqual(r1.data, b'ID3-take-one')
+            self.assertEqual(r1.data, take_one)
             # Second normal call hits cache
             r1_hit = self.client.post('/api/tts', json=req)
-            self.assertEqual(r1_hit.data, b'ID3-take-one')
+            self.assertEqual(r1_hit.data, take_one)
             # Retake forces fresh synthesis & overwrites cache
             r2 = self.client.post('/api/tts', json={**req, 'retake': True})
             self.assertEqual(r2.status_code, 200)
             self.assertEqual(r2.headers.get('X-TTS-Retake'), '1')
-            self.assertEqual(r2.data, b'ID3-take-two')
+            self.assertEqual(r2.data, take_two)
             # Subsequent normal call gets take-two from memory
             r2_mem = self.client.post('/api/tts', json=req)
-            self.assertEqual(r2_mem.data, b'ID3-take-two')
+            self.assertEqual(r2_mem.data, take_two)
             # Clear memory -> disk cache must also hold take-two
             with voice_mod.TTS_STATE_LOCK:
                 voice_mod.TTS_CACHE.clear()
                 voice_mod.TTS_CACHE_BYTES = 0
             r2_disk = self.client.post('/api/tts', json=req)
-            self.assertEqual(r2_disk.data, b'ID3-take-two')
+            self.assertEqual(r2_disk.data, take_two)
 
     def test_s2_degradation_and_chinese_antonym_safety(self):
         # [pause] -> [break], [long pause] -> [long-break], <forceful> -> [firm tone]
@@ -320,7 +328,7 @@ class TestDrama3VoicePipeline(unittest.TestCase):
 
         def fake_fish(payload, tts_model, **_kwargs):
             captured.append((tts_model, dict(payload)))
-            return b'ID3-intimate'
+            return _make_valid_mp3(b'intimate')
 
         with patch.object(voice_mod, '_fish_audio', side_effect=fake_fish):
             # 1. Seg 5 [9]: <fast> inside intimate/gasping line must NOT wipe [choked up] into crisp [speaking fast]
@@ -461,11 +469,11 @@ class TestDrama3VoicePipeline(unittest.TestCase):
 
         def fake_fish(payload, tts_model, **_kwargs):
             calls.append((tts_model, payload['text']))
-            return b'ID3-' + (b'P' * 60 if tts_model == 'drama-3' else b'F' * 60)
+            return _make_valid_mp3(b'paid' if tts_model == 'drama-3' else b'free', frames=2)
 
         with patch.object(voice_mod, '_fish_audio', side_effect=fake_fish), \
-             patch.object(voice_mod, 'TTS_DISK_CACHE_PAID_MAX_BYTES', 256), \
-             patch.object(voice_mod, 'TTS_DISK_CACHE_FREE_MAX_BYTES', 100):
+             patch.object(voice_mod, 'TTS_DISK_CACHE_PAID_MAX_BYTES', 2048), \
+             patch.object(voice_mod, 'TTS_DISK_CACHE_FREE_MAX_BYTES', 1000):
             r_paid = self.client.post('/api/tts', json={
                 'text': '付费缓存保护验证。', 'speaker': '沈知韫', 'tts_model': 'drama-3',
             })
@@ -531,11 +539,13 @@ class TestDrama3VoicePipeline(unittest.TestCase):
         # 2. Pre-response ConnectionError (stale keep-alive) resets session & retries once; Timeout never retries
         attempts = []
 
+        recovered_mp3 = _make_valid_mp3(b'recovered')
+
         class FakeOkResp:
             status_code = 200
             headers = {'Content-Type': 'audio/mpeg'}
             def iter_content(self, chunk_size=4096):
-                yield b'ID3-recovered'
+                yield recovered_mp3
             def close(self):
                 pass
 
@@ -547,7 +557,7 @@ class TestDrama3VoicePipeline(unittest.TestCase):
 
         with patch.object(voice_mod, '_fish_http_post', side_effect=flaky_post):
             audio = voice_mod._fish_audio({'text': '重连测试', 'format': 'mp3'}, 'drama-3')
-            self.assertEqual(audio, b'ID3-recovered')
+            self.assertEqual(audio, recovered_mp3)
             self.assertEqual(len(attempts), 2)
 
         timeout_attempts = []

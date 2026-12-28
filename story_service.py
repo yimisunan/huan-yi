@@ -522,8 +522,12 @@ class StoryService:
             txt_hash = hashlib.sha1(text.encode('utf-8')).hexdigest()[:12]
             sig = f'{dedup_prefix}:{voice_cfg_rev}:{voice_who}:{p_sig}:{txt_hash}'
             line_sig = f'line:{dedup_prefix}:{voice_cfg_rev}:{voice_who}:{int(polished)}:{eff_model_sig}:{kind}:{txt_hash}' if dedup_prefix else ''
+            # 有中控且进入 committed 定稿封口时，交由后端 prewarm_tts_items 按缓存/在途/队列幂等去重，避免曾失败句被 _prewarmed_keys 永久跳过
+            bypass_local_dedup = bool(ctrl is not None and stage == 'committed')
             with self._stream_lock:
-                already_prewarmed = sig in self._prewarmed_keys or (line_sig and line_sig in self._prewarmed_keys)
+                already_prewarmed = (not bypass_local_dedup) and (
+                    sig in self._prewarmed_keys or (line_sig and line_sig in self._prewarmed_keys)
+                )
                 if not already_prewarmed:
                     if len(self._prewarmed_keys) > 512:
                         self._prewarmed_keys.clear()
@@ -546,6 +550,7 @@ class StoryService:
                 'kind': kind,
                 'seq_index': idx,
                 'priority': priority,
+                'curtain_required': not is_npc_thought,
             }
             if is_npc_thought:
                 h_voice = str((voice_cfg.get(voice_who) or {}).get('voice') or '').strip()
@@ -579,11 +584,16 @@ class StoryService:
             candidates.append(item)
             if len(candidates) >= 40:
                 break
-        if candidates:
+        if candidates or (ctrl is not None and stage == 'committed' and eff_turn_id):
             try:
                 if ctrl is not None:
-                    ctrl.prewarm(candidates, turn_id=eff_turn_id, cursor=start)
-                else:
+                    ctrl.prewarm(
+                        candidates,
+                        turn_id=eff_turn_id,
+                        cursor=start,
+                        seal_plan=(stage == 'committed'),
+                    )
+                elif candidates:
                     fn(candidates)
             except Exception as exc:
                 print(f'⚠️ TTS 预热派发失败: {type(exc).__name__}: {exc}')
@@ -4364,8 +4374,13 @@ class StoryService:
                     **({'after_privacy_guard': after_privacy_guard} if isinstance(after_privacy_guard, dict) else {}),
                 }
             self._clear_preview(key)
-            if committed_msgs:
+            if committed_msgs and not current.get('cluster_seal'):
                 self._on_turn_committed_tts(key, committed_seg_id if current['status'] == 'committed' else '', committed_msgs)
+            elif current.get('cluster_seal') and committed_seg_id and self._tts_controller is not None:
+                try:
+                    self._tts_controller.evict_old_free_turns(str(committed_seg_id), keep_turns=2)
+                except Exception:
+                    pass
             self.hub.publish('committed' if current['status'] == 'committed' else 'task_state',
                              {'request_id': key, 'status': current['status']})
             if current['status'] == 'committed' and isinstance(current.get('chained_interrupt_action'), dict):
@@ -4435,8 +4450,13 @@ class StoryService:
                 **({'after_privacy_guard': after_privacy_guard_nc} if isinstance(after_privacy_guard_nc, dict) else {}),
             }
         self._clear_preview(key)
-        if committed_msgs:
+        if committed_msgs and not current.get('cluster_seal'):
             self._on_turn_committed_tts(key, committed_seg_id, committed_msgs)
+        elif current.get('cluster_seal') and committed_seg_id and self._tts_controller is not None:
+            try:
+                self._tts_controller.evict_old_free_turns(str(committed_seg_id), keep_turns=2)
+            except Exception:
+                pass
         self.hub.publish('committed' if current['status'] == 'committed' else 'task_state',
                          {'request_id': key, 'status': current['status']})
         return pub

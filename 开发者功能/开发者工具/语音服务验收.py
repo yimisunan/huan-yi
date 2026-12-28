@@ -23,6 +23,13 @@ exec(compile(SOURCE.read_text(encoding='utf-8'), str(SOURCE), 'exec'), module.__
 module.FISH_API_KEY = 'test-placeholder'
 
 
+def _make_valid_mp3(tag=b'ok', frames=3):
+    raw_tag = tag if isinstance(tag, (bytes, bytearray)) else str(tag).encode('utf-8')
+    # MPEG1 Layer III, 128kbps, 44.1kHz, no padding -> 417 bytes/frame (~26.1ms/frame)
+    frame = b'\xff\xfb\x90\x00' + raw_tag[:32].ljust(32, b'\x00') + b'\x00' * (417 - 36)
+    return frame * max(2, int(frames))
+
+
 class VoiceServiceChecks(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='voice-check-', dir=ROOT / '开发者功能' / '开发者工具')
@@ -102,15 +109,16 @@ class VoiceServiceChecks(unittest.TestCase):
 
     def test_http_cache_reuses_only_matching_parameters(self):
         calls = []
+        sample_mp3 = _make_valid_mp3(b'http-cache')
         def fake_fish(payload, model, **_kwargs):
             calls.append((payload, model))
-            return b'ID3-audio'
+            return sample_mp3
         request = {'text': '[whispers] 测试文字', 'voice': 'fish:test', 'tts_model': 's2.1-pro-free'}
         with patch.object(module, '_fish_audio', side_effect=fake_fish):
             for _ in range(2):
                 result = self.client.post('/api/tts', json=request)
                 self.assertEqual(result.status_code, 200)
-                self.assertEqual(result.data, b'ID3-audio')
+                self.assertEqual(result.data, sample_mp3)
             self.assertEqual(len(calls), 1)
             self.assertEqual(calls[0][0]['text'], request['text'])
             self.assertEqual(calls[0][0]['latency'], 'balanced')
@@ -157,10 +165,11 @@ class VoiceServiceChecks(unittest.TestCase):
         # 1. Disk cache hit survives full memory cache clear.
         calls = []
         done = threading.Event()
+        disk_mp3 = _make_valid_mp3(b'disk-cached')
         def fake_fish(payload, model, **_kwargs):
             calls.append(payload['text'])
             done.set()
-            return b'ID3-disk-cached'
+            return disk_mp3
         with patch.object(module, '_fish_audio', side_effect=fake_fish):
             r1 = self.client.post('/api/tts', json={'text': '磁盘缓存测试', 'speaker': '沈知韫'})
             self.assertEqual(r1.status_code, 200)
@@ -170,7 +179,7 @@ class VoiceServiceChecks(unittest.TestCase):
                 module.TTS_CACHE_BYTES = 0
             r2 = self.client.post('/api/tts', json={'text': '磁盘缓存测试', 'speaker': '沈知韫'})
             self.assertEqual(r2.status_code, 200)
-            self.assertEqual(r2.data, b'ID3-disk-cached')
+            self.assertEqual(r2.data, disk_mp3)
             self.assertEqual(len(calls), 1, 'Disk LRU cache must satisfy request without re-calling Fish')
 
             # 2. /api/tts/prefetch enforces X-Voice-Client CSRF and warms cache with identical key.
@@ -198,7 +207,7 @@ class VoiceServiceChecks(unittest.TestCase):
             self.assertTrue(pf_cool.get_json()['cooldown'])
 
     def test_edge_tags_and_fish_failures(self):
-        with patch.object(module, '_edge_audio', return_value=b'edge-audio') as edge:
+        with patch.object(module, '_edge_audio', return_value=_make_valid_mp3(b'edge-audio')) as edge:
             result = self.client.post('/api/tts', json={'text': '[低声] 测试', 'voice': 'edge:test'})
             self.assertEqual(result.status_code, 200)
             self.assertEqual(edge.call_args.args[0], '测试')
@@ -219,7 +228,7 @@ class VoiceServiceChecks(unittest.TestCase):
         captured = []
         def fake_fish_audio(payload, tts_model, on_chunk=None, api_key=None):
             captured.append((tts_model, dict(payload)))
-            return b'fake-mp3-audio'
+            return _make_valid_mp3(b'd3-map')
 
         with patch.object(module, '_fish_audio', side_effect=fake_fish_audio):
             # 1. Drama 3 keeps director brief + paired XML tags, omits S2-only/no-op params
@@ -325,7 +334,7 @@ class VoiceServiceChecks(unittest.TestCase):
         def fake_fish_audio(payload, tts_model, on_chunk=None, api_key=None):
             counter['n'] += 1
             captured.append((tts_model, dict(payload)))
-            return f'ID3-take-{counter["n"]}'.encode('utf-8')
+            return _make_valid_mp3(f'take-{counter["n"]}'.encode('utf-8'))
 
         with patch.object(module, '_fish_audio', side_effect=fake_fish_audio):
             # 1. Subtext safety: Drama 3 NEVER leaks raw Chinese subtext or 'hiding:' into brackets;
@@ -552,7 +561,7 @@ class VoiceServiceChecks(unittest.TestCase):
         captured = []
         def fake_fish(payload, tts_model, **_kwargs):
             captured.append((tts_model, dict(payload)))
-            return b'ID3-action-fish'
+            return _make_valid_mp3(b'action-fish')
         with patch.object(module, '_fish_audio', side_effect=fake_fish):
             r_act = self.client.post('/api/tts', json={'text': '她把茶杯放回桌面。', 'speaker': '动作'})
             self.assertEqual(r_act.status_code, 200)
@@ -567,7 +576,7 @@ class VoiceServiceChecks(unittest.TestCase):
         cfg2['旁白'] = {'voice': 'edge:zh-CN-YunyangNeural', 'rate': '-8%', 'pitch': '-4Hz', 'volume': '+0%', 'emotion': ''}
         cfg2['动作']['voice'] = ''
         module._save_config(cfg2)
-        with patch.object(module, '_edge_audio', return_value=b'ID3-action-edge') as mock_edge:
+        with patch.object(module, '_edge_audio', return_value=_make_valid_mp3(b'action-edge')) as mock_edge:
             r_edge = self.client.post('/api/tts', json={'text': '他合上文件。', 'speaker': '动作'})
             self.assertEqual(r_edge.status_code, 200)
             self.assertEqual(mock_edge.call_args.args[1], 'zh-CN-YunyangNeural')
@@ -755,17 +764,18 @@ class VoiceServiceChecks(unittest.TestCase):
                 pass
 
         seen_calls = []
+        s21_ok_mp3 = _make_valid_mp3(b's21-ok')
         def fake_post_s3_fb(_url, json=None, headers=None, **_kwargs):
             m = (headers or {}).get('model', '')
             seen_calls.append((m, dict(json or {})))
             if m == 's3-pro-free':
                 return FakeResp(400, text='{"error":"model s3-pro-free not found"}', ct='application/json')
-            return FakeResp(200, body=b'ID3-s21-ok')
+            return FakeResp(200, body=s21_ok_mp3)
 
         with patch.object(module, '_fish_http_post', side_effect=fake_post_s3_fb):
             r = self.client.post('/api/tts', json={'text': '回退缓存测试。', 'speaker': '旁白'})
             self.assertEqual(r.status_code, 200)
-            self.assertEqual(r.data, b'ID3-s21-ok')
+            self.assertEqual(r.data, s21_ok_mp3)
             self.assertEqual(r.headers.get('X-Fish-Model'), 's2.1-pro-free')
             self.assertEqual(r.headers.get('X-TTS-Fallback'), '1')
             self.assertEqual([m for m, _ in seen_calls], ['s3-pro-free', 's2.1-pro-free'])
@@ -779,16 +789,17 @@ class VoiceServiceChecks(unittest.TestCase):
         with module._S3_FALLBACK_LOCK:
             module._S3_FALLBACK_ACTIVE.clear()
         pros_calls = []
+        pros_stripped_mp3 = _make_valid_mp3(b'pros-stripped')
         def fake_post_pros400(_url, json=None, headers=None, **_kwargs):
             pros_calls.append(dict(json or {}))
             if 'prosody' in (json or {}):
                 return FakeResp(400, text='{"error":"invalid prosody on free model"}', ct='application/json')
-            return FakeResp(200, body=b'ID3-pros-stripped')
+            return FakeResp(200, body=pros_stripped_mp3)
 
         with patch.object(module, '_fish_http_post', side_effect=fake_post_pros400):
             r_p = self.client.post('/api/tts', json={'text': '动作参数兜底测试。', 'speaker': '动作'})
             self.assertEqual(r_p.status_code, 200)
-            self.assertEqual(r_p.data, b'ID3-pros-stripped')
+            self.assertEqual(r_p.data, pros_stripped_mp3)
             self.assertEqual(len(pros_calls), 2)
             self.assertIn('prosody', pros_calls[0])
             self.assertNotIn('prosody', pros_calls[1])
@@ -812,15 +823,19 @@ class VoiceServiceChecks(unittest.TestCase):
         release_chunk2 = threading.Event()
         stream_calls = []
 
+        chunk1_bytes = _make_valid_mp3(b'chunk1', frames=2)
+        chunk2_bytes = _make_valid_mp3(b'chunk2', frames=2)
+        full_stream_bytes = chunk1_bytes + chunk2_bytes
+
         def fake_slow_fish(payload, tts_model, on_chunk=None, **_kwargs):
             stream_calls.append(payload['text'])
             if on_chunk:
-                on_chunk(b'CHUNK1-')
+                on_chunk(chunk1_bytes)
             chunk1_sent.set()
             release_chunk2.wait(3.0)
             if on_chunk:
-                on_chunk(b'CHUNK2')
-            return b'CHUNK1-CHUNK2'
+                on_chunk(chunk2_bytes)
+            return full_stream_bytes
 
         with patch.object(module, '_fish_audio', side_effect=fake_slow_fish):
             pf = self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
@@ -834,18 +849,18 @@ class VoiceServiceChecks(unittest.TestCase):
             self.assertEqual(live_resp.headers.get('X-TTS-Cache'), 'inflight_stream')
             it = live_resp.iter_encoded()
             first_bytes = next(it)
-            self.assertEqual(first_bytes, b'CHUNK1-', 'Live stream must receive chunk 1 before chunk 2 finishes')
+            self.assertEqual(first_bytes, chunk1_bytes, 'Live stream must receive chunk 1 before chunk 2 finishes')
             release_chunk2.set()
             rest = b''.join(it)
             live_resp.close()
-            self.assertEqual(first_bytes + rest, b'CHUNK1-CHUNK2')
+            self.assertEqual(first_bytes + rest, full_stream_bytes)
             self.assertEqual(len(stream_calls), 1, 'Prewarm + live stream must share 1 upstream call')
 
         # 5. cache_only=True hits cache or returns 404 without calling upstream
         with patch.object(module, '_fish_audio', side_effect=AssertionError('cache_only must never call Fish')):
             r_hit = self.client.post('/api/tts', json={'text': '在途预热转流式验证。', 'speaker': '旁白', 'cache_only': True})
             self.assertEqual(r_hit.status_code, 200)
-            self.assertEqual(r_hit.data, b'CHUNK1-CHUNK2')
+            self.assertEqual(r_hit.data, full_stream_bytes)
             r_miss = self.client.post('/api/tts', json={'text': '绝对未缓存的新句子。', 'speaker': '旁白', 'cache_only': True})
             self.assertEqual(r_miss.status_code, 404)
             self.assertEqual(r_miss.get_json().get('error_code'), 'cache_miss')
@@ -897,9 +912,10 @@ class VoiceServiceChecks(unittest.TestCase):
                 free_done_count += 1
                 if free_done_count >= 4:
                     all_free_done.set()
+            par_mp3 = _make_valid_mp3(b'parallel-ok')
             if on_chunk:
-                on_chunk(b'PARALLEL-OK')
-            return b'PARALLEL-OK'
+                on_chunk(par_mp3)
+            return par_mp3
 
         with patch.object(module, '_fish_audio', side_effect=fake_fish_parallel):
             r_par = self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
@@ -1043,6 +1059,325 @@ class VoiceServiceChecks(unittest.TestCase):
                  patch.object(ss.save_store, 'load_bundle', return_value=bundle):
                 svc._trigger_tts_prewarm(msgs, dedup_prefix='turn-split-off', stage='settling', voice_director_pending=False)
             self.assertEqual([x for x in dispatched if x['kind'] == 'dialogue'], [], 'paid_prefetch_mode=off must schedule 0 paid lines')
+
+    def test_audio_validation_prewarm_retry_paid_zero_retry_and_full_curtain_gate(self):
+        # 1. Pure ID3-only 26B packet, truncated bytes, and corrupt disk cache are strictly rejected & cleaned
+        id3_only_26 = b'ID3\x04\x00\x00\x00\x00\x00\x10' + b'\x00' * 16
+        ok_id3, _, reason_id3 = module._validate_audio_bytes(id3_only_26, 'mp3')
+        self.assertFalse(ok_id3)
+        self.assertEqual(reason_id3, 'id3_only_no_frames')
+        ok_mp3, dur_mp3, _ = module._validate_audio_bytes(_make_valid_mp3(b'good', frames=3), 'mp3')
+        self.assertTrue(ok_mp3)
+        self.assertGreater(dur_mp3, 40.0)
+        # Valid & invalid WAV / Opus checks
+        pcm_data = b'\x00\x00' * 2205  # 50ms 44.1kHz mono 16-bit
+        wav_fmt = (1).to_bytes(2, 'little') + (1).to_bytes(2, 'little') + (44100).to_bytes(4, 'little') + (88200).to_bytes(4, 'little') + (2).to_bytes(2, 'little') + (16).to_bytes(2, 'little')
+        wav_ok = b'RIFF' + (36 + len(pcm_data)).to_bytes(4, 'little') + b'WAVEfmt ' + (16).to_bytes(4, 'little') + wav_fmt + b'data' + len(pcm_data).to_bytes(4, 'little') + pcm_data
+        wav_stream_csize0 = b'RIFF' + (0).to_bytes(4, 'little') + b'WAVEfmt ' + (16).to_bytes(4, 'little') + wav_fmt + b'data' + (0).to_bytes(4, 'little') + pcm_data
+        self.assertTrue(module._validate_audio_bytes(wav_ok, 'wav')[0])
+        self.assertTrue(module._validate_audio_bytes(wav_stream_csize0, 'wav')[0], 'Streaming WAV with data csize==0 must be accepted')
+        self.assertFalse(module._validate_audio_bytes(b'RIFF\x24\x00\x00\x00WAVEfmt ', 'wav')[0])
+        opus_header_only_2pages = b'OggS' + b'\x00' * 24 + b'OpusHead' + b'\x00' * 20 + b'OggS' + b'\x00' * 24 + b'OpusTags' + b'\x00' * 200
+        opus_valid_3pages = opus_header_only_2pages + b'OggS' + b'\x00' * 80
+        self.assertFalse(module._validate_audio_bytes(opus_header_only_2pages, 'opus')[0], 'Header-only 2-page Opus must be rejected')
+        self.assertTrue(module._validate_audio_bytes(opus_valid_3pages, 'opus')[0], '3-page Ogg/Opus must be accepted')
+        self.assertFalse(module._validate_audio_bytes(b'not-ogg', 'opus')[0])
+
+        class BadId3Resp:
+            status_code = 200
+            headers = {'Content-Type': 'audio/mpeg'}
+            def iter_content(self, chunk_size=4096):
+                yield id3_only_26
+            def close(self):
+                pass
+
+        with patch.object(module, '_fish_http_post', return_value=BadId3Resp()):
+            r_bad = self.client.post('/api/tts', json={'text': '纯ID3残包测试。', 'speaker': '旁白'})
+            self.assertEqual(r_bad.status_code, 502)
+            self.assertEqual(r_bad.get_json().get('error_code'), 'invalid_audio')
+            self.assertEqual(len(module.TTS_CACHE), 0, 'Invalid audio MUST never enter memory cache')
+
+        # Corrupt disk cache file is auto-deleted on read/state check
+        corrupt_key = 'c' * 64
+        corrupt_path = Path(module._disk_cache_path(corrupt_key, 'free'))
+        corrupt_path.parent.mkdir(parents=True, exist_ok=True)
+        corrupt_path.write_bytes(id3_only_26)
+        self.assertEqual(module._tts_key_state(corrupt_key, is_paid=False, audio_fmt='mp3'), 'none')
+        self.assertFalse(corrupt_path.exists(), 'Corrupt disk cache must be unlinked automatically')
+
+        # 2. Free prewarm auto-retries transient timeout up to 2 times without dropping AIMD concurrency;
+        #    slot_busy deferral requeues cleanly (zero zombie pending); heroine insight thought does not block curtain
+        module.clear_prewarm_queue()
+        module._reset_fish_aimd(4)
+        attempts_by_text = {}
+        ok_mp3_bytes = _make_valid_mp3(b'retry-ok', frames=3)
+
+        def flaky_free_fish(payload, tts_model, on_chunk=None, **_kwargs):
+            txt = payload['text']
+            attempts_by_text[txt] = attempts_by_text.get(txt, 0) + 1
+            if '重试恢复句' in txt and attempts_by_text[txt] < 3:
+                raise module.TtsError('read timeout', 504, error_code='timeout', error_stage='upstream_timeout')
+            if '洞察心声失败句' in txt:
+                raise module.TtsError('read timeout', 504, error_code='timeout', error_stage='upstream_timeout')
+            if on_chunk:
+                on_chunk(ok_mp3_bytes)
+            return ok_mp3_bytes
+
+        with patch.object(module, '_fish_audio', side_effect=flaky_free_fish), \
+             patch.object(module, '_PREWARM_RETRY_BACKOFFS', (0.05, 0.05)):
+            pf = self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
+                'turn_id': 'turn-retry-ok',
+                'cursor': 0,
+                'seal_plan': True,
+                'items': [
+                    {'text': '主线稳句。', 'speaker': '旁白', 'seq_index': 0, 'priority': 1, 'kind': 'narration', 'curtain_required': True},
+                    {'text': '重试恢复句。', 'speaker': '动作', 'seq_index': 1, 'priority': 1, 'kind': 'action', 'curtain_required': True},
+                    {'text': '洞察心声失败句。', 'speaker': '沈知韫', 'seq_index': 2, 'priority': 3, 'kind': 'thought', 'tts_model': 's3-pro-free', 'curtain_required': False},
+                ],
+            })
+            self.assertEqual(pf.status_code, 202)
+            deadline = time.monotonic() + 5.0
+            final_st = None
+            while time.monotonic() < deadline:
+                final_st = self.client.get('/api/tts/turn_status?turn_id=turn-retry-ok').get_json()
+                if final_st.get('all_verified_ready') and final_st.get('failed', 0) >= 1:
+                    break
+                time.sleep(0.05)
+            self.assertIsNotNone(final_st)
+            self.assertTrue(final_st['all_verified_ready'], f'Main lines should succeed & ignore heroine thought: {final_st}')
+            self.assertEqual(final_st['required_total'], 2)
+            self.assertEqual(final_st['verified_ready'], 2)
+            self.assertEqual(final_st['remaining'], 0)
+            self.assertEqual(final_st['required_failed'], 0)
+            self.assertEqual(final_st['pending'], 0, 'No zombie pending allowed')
+            self.assertEqual(attempts_by_text.get('重试恢复句。'), 3, 'Free line should retry twice (3 total attempts)')
+            self.assertEqual(module._get_fish_aimd_limit(), 4, 'Timeouts MUST NOT lower AIMD concurrency (429 only)')
+
+        # 2b. Non-failure skip_slot_busy requeues instead of leaving zombie pending
+        module.clear_prewarm_queue()
+        orig_cached = module._cached_tts
+        busy_once = {'done': False}
+
+        def busy_first_cached(key, producer, **kw):
+            if kw.get('is_prefetch') and not busy_once['done']:
+                busy_once['done'] = True
+                if isinstance(kw.get('meta_out'), dict):
+                    kw['meta_out']['cache_hit'] = 'skip_slot_busy'
+                return None
+            return orig_cached(key, producer, **kw)
+
+        with patch.object(module, '_cached_tts', side_effect=busy_first_cached), \
+             patch.object(module, '_fish_audio', return_value=ok_mp3_bytes):
+            self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
+                'turn_id': 'turn-slot-defer',
+                'seal_plan': True,
+                'items': [{'text': '忙槽重入队验证。', 'speaker': '旁白', 'seq_index': 0, 'kind': 'narration'}],
+            })
+            deadline = time.monotonic() + 5.0
+            st_defer = None
+            while time.monotonic() < deadline:
+                st_defer = self.client.get('/api/tts/turn_status?turn_id=turn-slot-defer').get_json()
+                if st_defer.get('all_verified_ready'):
+                    break
+                time.sleep(0.08)
+            self.assertTrue(st_defer and st_defer['all_verified_ready'], f'skip_slot_busy must requeue cleanly: {st_defer}')
+            self.assertEqual(st_defer['pending'], 0)
+
+        # 3. Paid model timeout has ZERO auto-retry (max_retries=0) and turn_retry_failed skips paid timeout (no double billing)
+        module.clear_prewarm_queue()
+        paid_calls = []
+        def paid_timeout_fish(payload, tts_model, **_kwargs):
+            paid_calls.append((tts_model, payload['text']))
+            raise module.TtsError('paid timeout', 504, error_code='timeout', error_stage='upstream_timeout')
+
+        with patch.object(module, '_fish_audio', side_effect=paid_timeout_fish), \
+             patch.object(module, '_PREWARM_RETRY_BACKOFFS', (0.05, 0.05)):
+            self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
+                'turn_id': 'turn-paid-timeout',
+                'seal_plan': True,
+                'items': [{'text': '付费台词超时零重发。', 'speaker': '沈知韫', 'voice': 'fish:shen-id', 'tts_model': 'drama-3', 'seq_index': 0, 'kind': 'dialogue'}],
+            })
+            deadline = time.monotonic() + 3.0
+            st_paid = None
+            while time.monotonic() < deadline:
+                st_paid = self.client.get('/api/tts/turn_status?turn_id=turn-paid-timeout').get_json()
+                if st_paid.get('curtain_failed_terminal'):
+                    break
+                time.sleep(0.05)
+            time.sleep(0.15)
+            self.assertTrue(st_paid and st_paid['curtain_failed_terminal'])
+            self.assertFalse(st_paid['all_verified_ready'])
+            self.assertEqual(len(paid_calls), 1, 'Paid timeout MUST NEVER auto-retry')
+            # CSRF guard on /api/tts/turn_retry_failed
+            self.assertEqual(self.client.post('/api/tts/turn_retry_failed', json={'turn_id': 'turn-paid-timeout'}).status_code, 403)
+            r_paid_retry = self.client.post('/api/tts/turn_retry_failed', headers={'X-Voice-Client': '1'}, json={'turn_id': 'turn-paid-timeout'})
+            self.assertEqual(r_paid_retry.status_code, 200)
+            body_pr = r_paid_retry.get_json()
+            self.assertEqual(body_pr['retried'], 0)
+            self.assertEqual(body_pr['skipped_paid_timeout'], 1)
+            self.assertEqual(len(paid_calls), 1, 'Manual batch retry must not re-bill timed-out paid line')
+
+        # 4. POST /api/tts/turn_retry_failed re-fetches ONLY failed free lines (0 extra calls for already-ready lines)
+        module.clear_prewarm_queue()
+        selective_calls = []
+        fail_flag = {'fail_line2': True}
+
+        def selective_fish(payload, tts_model, on_chunk=None, **_kwargs):
+            txt = payload['text']
+            selective_calls.append(txt)
+            if '待补救失败句' in txt and fail_flag['fail_line2']:
+                raise module.TtsError('upstream timeout', 504, error_code='timeout', error_stage='upstream_timeout')
+            if on_chunk:
+                on_chunk(ok_mp3_bytes)
+            return ok_mp3_bytes
+
+        with patch.object(module, '_fish_audio', side_effect=selective_fish), \
+             patch.object(module, '_PREWARM_RETRY_BACKOFFS', (0.04, 0.04)):
+            self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
+                'turn_id': 'turn-partial-fail',
+                'seal_plan': True,
+                'items': [
+                    {'text': '已就绪一。', 'speaker': '旁白', 'seq_index': 0, 'kind': 'narration'},
+                    {'text': '已就绪二。', 'speaker': '动作', 'seq_index': 1, 'kind': 'action'},
+                    {'text': '待补救失败句。', 'speaker': '旁白', 'seq_index': 2, 'kind': 'narration'},
+                ],
+            })
+            deadline = time.monotonic() + 4.0
+            st_pf = None
+            while time.monotonic() < deadline:
+                st_pf = self.client.get('/api/tts/turn_status?turn_id=turn-partial-fail').get_json()
+                if st_pf.get('curtain_failed_terminal') and st_pf.get('verified_ready') == 2:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(st_pf and st_pf['curtain_failed_terminal'])
+            self.assertFalse(st_pf['all_verified_ready'])
+            self.assertEqual(st_pf['remaining'], 1)
+            self.assertEqual(st_pf['required_failed'], 1)
+
+            # Now recover only the failed line
+            calls_before = list(selective_calls)
+            fail_flag['fail_line2'] = False
+            r_retry = self.client.post('/api/tts/turn_retry_failed', headers={'X-Voice-Client': '1'}, json={'turn_id': 'turn-partial-fail'})
+            self.assertEqual(r_retry.status_code, 200)
+            self.assertEqual(r_retry.get_json()['retried'], 1)
+            deadline = time.monotonic() + 4.0
+            st_after = None
+            while time.monotonic() < deadline:
+                st_after = self.client.get('/api/tts/turn_status?turn_id=turn-partial-fail').get_json()
+                if st_after.get('all_verified_ready'):
+                    break
+                time.sleep(0.05)
+            self.assertTrue(st_after and st_after['all_verified_ready'])
+            self.assertEqual(st_after['verified_ready'], 3)
+            self.assertEqual(st_after['remaining'], 0)
+            new_calls = selective_calls[len(calls_before):]
+            self.assertEqual(new_calls, ['待补救失败句。'], 'turn_retry_failed must ONLY call upstream for the failed line')
+
+        # 5. Adversarial regression checks:
+        #    (a) unsealed plan never returns all_verified_ready=True;
+        #    (b) seal_plan=True prunes stale streaming draft keys & their failures;
+        #    (c) _PREWARM_ACTIVE_COUNTS eliminates false dropped_from_queue / duplicate enqueue during worker gap;
+        #    (d) clear_prewarm_queue blocks orphaned worker requeue;
+        #    (e) paid queue_overflow / slot_starved are safe for manual retry;
+        #    (f) _cached_tts distinguishes skip_inflight vs skip_cached.
+        module.clear_prewarm_queue()
+        with patch.object(module, '_fish_audio', return_value=ok_mp3_bytes):
+            # Unsealed draft turn with 1 ready item must NOT claim all_verified_ready=True
+            self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
+                'turn_id': 'turn-draft-prune',
+                'seal_plan': False,
+                'items': [{'text': '草稿旧句。', 'speaker': '旁白', 'seq_index': 0, 'kind': 'narration'}],
+            })
+            deadline = time.monotonic() + 3.0
+            st_draft = None
+            while time.monotonic() < deadline:
+                st_draft = self.client.get('/api/tts/turn_status?turn_id=turn-draft-prune').get_json()
+                if st_draft.get('verified_ready') == 1:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(st_draft['verified_ready'], 1)
+            self.assertFalse(st_draft['plan_sealed'])
+            self.assertFalse(st_draft['all_verified_ready'], 'Unsealed turn MUST NOT report all_verified_ready=True')
+
+            # Inject a stale failed draft key, then seal with committed final text -> stale draft pruned!
+            with module._PREWARM_QUEUE_COND:
+                p_dp = module._TURN_PLANS['turn-draft-prune']
+                p_dp['failed_keys']['stale-draft-key'] = {'error_code': 'timeout', 'error_detail': 'draft', 'attempts': 3}
+            self.client.post('/api/tts/prefetch', headers={'X-Voice-Client': '1'}, json={
+                'turn_id': 'turn-draft-prune',
+                'seal_plan': True,
+                'items': [{'text': '定稿新句。', 'speaker': '旁白', 'seq_index': 0, 'kind': 'narration'}],
+            })
+            deadline = time.monotonic() + 3.0
+            st_sealed = None
+            while time.monotonic() < deadline:
+                st_sealed = self.client.get('/api/tts/turn_status?turn_id=turn-draft-prune').get_json()
+                if st_sealed.get('all_verified_ready'):
+                    break
+                time.sleep(0.05)
+            self.assertTrue(st_sealed and st_sealed['all_verified_ready'], f'Sealed turn must prune stale drafts: {st_sealed}')
+            self.assertEqual(st_sealed['required_total'], 1, 'Stale draft line must be pruned on seal_plan=True')
+            self.assertEqual(st_sealed['failed'], 0)
+
+        # (c) Active worker gap: key in _PREWARM_ACTIVE_COUNTS reports inflight (not dropped_from_queue) & blocks dup enqueue
+        module.clear_prewarm_queue()
+        job_gap = module._prepare_tts_job({'text': '活跃间隙防误判句。', 'speaker': '旁白'})
+        gap_key = job_gap['key']
+        with module._PREWARM_QUEUE_COND:
+            module._TURN_PLANS['turn-gap'] = {
+                'turn_id': 'turn-gap',
+                'cursor': 0,
+                'items': [{
+                    'key': gap_key, 'idx': 0, 'priority': 1, 'kind': 'narration',
+                    'speaker': '旁白', 'is_paid': False, 'audio_fmt': 'mp3',
+                    'curtain_required': True, 'job_spec': job_gap,
+                }],
+                'failed_keys': {},
+                'retrying_keys': {},
+                'plan_sealed': True,
+            }
+            module._PREWARM_ACTIVE_COUNTS[gap_key] = 1
+        try:
+            st_gap = module.get_turn_tts_status('turn-gap')
+            self.assertEqual(st_gap['inflight'], 1, f'Active worker key must report inflight, not dropped_from_queue: {st_gap}')
+            self.assertEqual(st_gap['failed'], 0)
+            self.assertFalse(st_gap['curtain_failed_terminal'])
+            dup_sched = module.prewarm_tts_items(
+                [{'text': '活跃间隙防误判句。', 'speaker': '旁白', 'seq_index': 0}],
+                turn_id='turn-gap',
+                seal_plan=True,
+            )
+            self.assertEqual(dup_sched, 0, 'Active worker key must NOT be duplicate-enqueued')
+        finally:
+            with module._PREWARM_QUEUE_COND:
+                module._PREWARM_ACTIVE_COUNTS.pop(gap_key, None)
+
+        # (d) Orphaned active worker does NOT requeue after clear_prewarm_queue()
+        module.clear_prewarm_queue()
+        orphan_job = dict(job_gap)
+        orphan_job['turn_id'] = 'turn-discarded'
+        self.assertFalse(
+            module._requeue_or_fail_prewarm_job(orphan_job, is_failure=True, error_code='timeout'),
+            'Discarded turn job must not requeue after clear_prewarm_queue()',
+        )
+        self.assertEqual(len(module._PREWARM_DEQUE), 0)
+
+        # (e) Paid queue_overflow / slot_starved are safe for manual retry
+        self.assertIn('queue_overflow', module._SAFE_MANUAL_PAID_RETRY_ERRORS)
+        self.assertIn('slot_starved', module._SAFE_MANUAL_PAID_RETRY_ERRORS)
+
+        # (f) _cached_tts reports skip_inflight when key is currently inflight (not skip_cached)
+        inflight_meta = {}
+        with module.TTS_STATE_LOCK:
+            module.TTS_INFLIGHT[gap_key] = module._InflightTtsJob(is_prefetch=False, is_paid=False)
+        try:
+            module._cached_tts(gap_key, lambda: ok_mp3_bytes, is_prefetch=True, meta_out=inflight_meta, audio_fmt='mp3')
+            self.assertEqual(inflight_meta.get('cache_hit'), 'skip_inflight')
+        finally:
+            with module.TTS_STATE_LOCK:
+                module.TTS_INFLIGHT.pop(gap_key, None)
+
+        module.clear_prewarm_queue()
 
 
 if __name__ == '__main__':

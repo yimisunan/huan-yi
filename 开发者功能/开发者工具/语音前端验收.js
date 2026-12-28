@@ -783,6 +783,165 @@ async function run() {
     assert.equal(thoughtGateCtx.resolveVoiceSpeaker(unlockedTh, thoughtGateCtx.voiceConfigCache, thoughtGateCtx.speakOptsForMessage(unlockedTh)), '沈知韫');
     assert.equal(thoughtGateCtx.resolveVoiceSpeaker(lockedTh, thoughtGateCtx.voiceConfigCache, { allowNpcThought: true }), '', 'Locked heroine thought MUST be rejected even if allowNpcThought=true');
     assert.ok(mainHtml.includes('id="curtainSkipAudioBtn"'), 'main_template.html must contain curtainSkipAudioBtn');
+    assert.ok(mainHtml.includes('id="curtainRetryAudioBtn"'), 'main_template.html must contain curtainRetryAudioBtn');
+    assert.ok(mainHtml.includes('id="curtainAudioMeter"'), 'main_template.html must contain curtainAudioMeter');
+    assert.ok(mainHtml.includes('id="curtainAudioBarFill"'), 'main_template.html must contain curtainAudioBarFill');
+    assert.ok(mainHtml.includes('跳过等待 · 直接揭幕'), 'curtainSkipAudioBtn must display 跳过等待 · 直接揭幕');
+    assert.match(cssSource, /\.curtain-audio-bar-fill[\s\S]*?transform:\s*scaleX\(0\)/, 'curtain progress bar must animate compositor-only scaleX');
+    assert.match(cssSource, /#curtainSkipAudioBtn[\s\S]*?min-height:\s*40px/, 'curtain audio action buttons must keep >=40px mobile touch height');
+
+    // Verify aligned frontend timeout floors (free 78s > backend 75s, paid 55s > backend 50s, total 130s)
+    assert.equal(client.TTS_TTFB_TIMEOUT_MS, 78000, 'Free TTFB timeout must exceed backend 75s');
+    assert.equal(client.TTS_PAID_TTFB_TIMEOUT_MS, 55000, 'Paid TTFB timeout must exceed backend 50s');
+    assert.equal(client.TTS_TIMEOUT_MS, 130000, 'Total TTS timeout must allow long free-queue lines');
+
+    // Verify pure 26B ID3v2.4 header without audio frames is rejected as invalid_audio on both buffered & stream paths
+    const id3Only26 = new Uint8Array(26);
+    id3Only26.set([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10], 0);
+    const id3BufCtx = vm.createContext({
+        console, setTimeout, clearTimeout, AbortController, DOMException, Blob, Uint8Array,
+        URL: { createObjectURL: () => 'blob:id3-buf', revokeObjectURL: () => {} },
+        fetch: async () => ({
+            ok: true, status: 200,
+            headers: { get: k => (String(k).toLowerCase() === 'content-type' ? 'audio/mpeg' : '') },
+            blob: async () => new Blob([id3Only26], { type: 'audio/mpeg' })
+        }),
+        globalThis: null
+    });
+    id3BufCtx.globalThis = id3BufCtx;
+    vm.runInContext(clientSource, id3BufCtx);
+    const id3BufErr = await id3BufCtx.VoiceClient.requestAudio({ text: '坏包测试' }, { channel: 'bad-id3' }).catch(e => e);
+    assert.equal(id3BufErr.code, 'invalid_audio', 'Pure 26B ID3 header must be rejected by requestAudio');
+
+    const id3StreamCtx = vm.createContext({
+        console, setTimeout, clearTimeout, AbortController, DOMException, Blob, Uint8Array,
+        MediaSource: MockMediaSource,
+        URL: { createObjectURL: () => 'blob:id3-stream', revokeObjectURL: () => {} },
+        fetch: async () => ({
+            ok: true, status: 200,
+            headers: { get: k => (String(k).toLowerCase() === 'content-type' ? 'audio/mpeg' : '') },
+            body: {
+                getReader() {
+                    let done = false;
+                    return {
+                        async read() {
+                            if (done) return { done: true, value: undefined };
+                            done = true;
+                            return { done: false, value: id3Only26 };
+                        },
+                        cancel: async () => {},
+                        releaseLock() {}
+                    };
+                }
+            }
+        }),
+        globalThis: null
+    });
+    id3StreamCtx.globalThis = id3StreamCtx;
+    vm.runInContext(clientSource, id3StreamCtx);
+    let badStreamReady = false;
+    const sBadId3 = await id3StreamCtx.VoiceClient.requestStream({ text: '流式ID3残包' }, {
+        channel: 'bad-stream',
+        onReady: () => { badStreamReady = true; }
+    });
+    const badStreamErr = await sBadId3.done.catch(e => e);
+    assert.equal(badStreamReady, false, 'Pure ID3 stream must never trigger onReady');
+    assert.equal(badStreamErr.code, 'invalid_audio', 'Pure ID3 stream must reject with invalid_audio');
+    sBadId3.dispose();
+
+    // Verify >=256B pure-ID3v2 MSE stream is rejected before onComplete (never cached as corrupt blob)
+    const bigId3Size = 320; // syncsafe 0x00, 0x00, 0x02, 0x40 => 2*128 + 64 = 320
+    const bigId3StreamBytes = new Uint8Array(10 + bigId3Size);
+    bigId3StreamBytes.set([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x40], 0);
+    const bigId3Ctx = vm.createContext({
+        console, setTimeout, clearTimeout, AbortController, DOMException, Blob, Uint8Array,
+        MediaSource: MockMediaSource,
+        URL: { createObjectURL: () => 'blob:big-id3-stream', revokeObjectURL: () => {} },
+        fetch: async () => ({
+            ok: true, status: 200,
+            headers: { get: k => (String(k).toLowerCase() === 'content-type' ? 'audio/mpeg' : '') },
+            body: {
+                getReader() {
+                    let sent = false;
+                    return {
+                        async read() {
+                            if (sent) return { done: true, value: undefined };
+                            sent = true;
+                            return { done: false, value: bigId3StreamBytes };
+                        },
+                        cancel: async () => {},
+                        releaseLock() {}
+                    };
+                }
+            }
+        }),
+        globalThis: null
+    });
+    bigId3Ctx.globalThis = bigId3Ctx;
+    vm.runInContext(clientSource, bigId3Ctx);
+    let bigId3Completed = false;
+    const sBigId3 = await bigId3Ctx.VoiceClient.requestStream({ text: '超256字节纯ID3流' }, {
+        channel: 'big-id3-stream',
+        onComplete: () => { bigId3Completed = true; }
+    });
+    const bigId3Err = await sBigId3.done.catch(e => e);
+    assert.equal(bigId3Completed, false, '>=256B pure-ID3 MSE stream must NEVER invoke onComplete');
+    assert.equal(bigId3Err.code, 'invalid_audio', '>=256B pure-ID3 MSE stream must reject with invalid_audio');
+    sBigId3.dispose();
+
+    // Verify retryTurnFailedTts posts /api/tts/turn_retry_failed with X-Voice-Client: 1
+    await newApiCtx.VoiceClient.retryTurnFailedTts('turn-10');
+    const retryFailedCall = newApiCalls[newApiCalls.length - 1];
+    assert.equal(retryFailedCall.url, '/api/tts/turn_retry_failed');
+    assert.equal(retryFailedCall.method, 'POST');
+    assert.equal(retryFailedCall.headers['X-Voice-Client'], '1');
+    assert.equal(retryFailedCall.body.turn_id, 'turn-10');
+
+    // Verify strict full-curtain gate vs staged soft-barrier, cross-turn SSE isolation & single-line auto-retry classifier
+    const gateCtx = vm.createContext({
+        turnTtsProgress: { turn_id: 't-curtain', verified_ready: 5, required_total: 10 },
+        curtainAudioGate: { turnId: 't-curtain', mode: 'curtain', targetK: 1 },
+        fullCurtainAudioHoldingId: 't-curtain',
+        stagedPrewarmingReqId: '',
+        releaseCurtainAudioGate: () => { gateCtx._released = true; },
+        updateStageCurtain: () => { gateCtx._updated = true; },
+        _released: false,
+        _updated: false
+    });
+    for (const fnName of ['isCurtainGateSatisfied', 'isAutoRetryableVoiceError', 'checkCurtainAudioGate']) {
+        const m = storySource.match(new RegExp(`function ${fnName}\\([\\s\\S]*?\\n  \\}`));
+        assert.ok(m, `story_client.js missing ${fnName}()`);
+        vm.runInContext(m[0], gateCtx);
+    }
+    // Stale SSE from another turn must NOT clobber active turnTtsProgress
+    gateCtx.checkCurtainAudioGate({ turn_id: 't-old-turn', verified_ready: 1, required_total: 1, all_verified_ready: true });
+    assert.equal(gateCtx.turnTtsProgress.turn_id, 't-curtain', 'Cross-turn SSE must not overwrite active turnTtsProgress');
+    assert.equal(gateCtx._released, false, 'Cross-turn SSE must not release active curtain gate');
+    assert.equal(gateCtx._updated, false);
+    const curtainGate = { turnId: 't-curtain', mode: 'curtain', targetK: 1 };
+    const stagedGate = { turnId: 't-curtain', mode: 'staged', targetK: 2 };
+    // Full curtain MUST NOT pass on head_ready_count=1, cooldown, or failed>0 with pending=0!
+    assert.equal(gateCtx.isCurtainGateSatisfied({ turn_id: 't-curtain', head_ready_count: 1, free_head_ready_count: 1, required_total: 10, verified_ready: 1, remaining: 9, pending: 9, inflight: 0, failed: 0, all_verified_ready: false }, curtainGate), false, 'Full curtain must not release on targetK=1 head ready');
+    assert.equal(gateCtx.isCurtainGateSatisfied({ turn_id: 't-curtain', total: 10, ready: 9, pending: 0, inflight: 0, retrying: 0, failed: 1, required_total: 10, verified_ready: 9, remaining: 1, required_failed: 1, all_verified_ready: false, curtain_failed_terminal: true }, curtainGate), false, 'Full curtain must hold when failed>0');
+    assert.equal(gateCtx.isCurtainGateSatisfied({ turn_id: 't-curtain', cooldown_remaining_sec: 5, inflight: 0, required_total: 10, verified_ready: 4, all_verified_ready: false }, curtainGate), false, 'Full curtain must not bypass on 429 cooldown');
+    assert.equal(gateCtx.isCurtainGateSatisfied({ turn_id: 't-curtain', required_total: 10, verified_ready: 10, remaining: 0, failed: 0, all_verified_ready: true }, curtainGate), true, 'Full curtain must release when all_verified_ready=true');
+    assert.equal(gateCtx.isCurtainGateSatisfied({ turn_id: 't-curtain', required_total: 0, plan_sealed: true, all_verified_ready: false }, curtainGate), true, 'Full curtain must release immediately for sealed 0-line silent turn');
+    // Staged mode retains soft-barrier fast launch
+    assert.equal(gateCtx.isCurtainGateSatisfied({ turn_id: 't-curtain', free_total: 10, free_ready: 2, free_head_ready_count: 2, pending: 8, inflight: 0, all_verified_ready: false }, stagedGate), true, 'Staged mode must keep fast 2-line soft barrier');
+    // Retryable vs non-retryable single-line errors
+    assert.equal(gateCtx.isAutoRetryableVoiceError({ name: 'TimeoutError', code: 'timeout' }), true);
+    assert.equal(gateCtx.isAutoRetryableVoiceError({ status: 504, code: 'timeout' }), true);
+    assert.equal(gateCtx.isAutoRetryableVoiceError({ status: 429, code: 'rate_limit' }), true);
+    assert.equal(gateCtx.isAutoRetryableVoiceError({ code: 'invalid_audio' }), true);
+    assert.equal(gateCtx.isAutoRetryableVoiceError({ status: 402, code: 'quota' }), false);
+    assert.equal(gateCtx.isAutoRetryableVoiceError({ status: 401, code: 'auth' }), false);
+    assert.equal(gateCtx.isAutoRetryableVoiceError({ status: 503, code: 'missing_key' }), false);
+    assert.equal(gateCtx.isAutoRetryableVoiceError({ name: 'AbortError' }), false);
+    assert.equal(gateCtx.isAutoRetryableVoiceError({ name: 'NotAllowedError' }), false);
+    // Verify structural guards added by adversarial audit: cluster_seal guard, paid blob eviction & async skip re-check
+    assert.ok(storySource.includes('!fresh.task?.cluster_seal && !fresh.playback?.completed'), 'cluster_seal silent commit must not re-open full curtain audio gate');
+    assert.ok(storySource.includes('const cachedUrl = (isRetake || paidCachePickupOnly) ? null : audioCache.get(cacheKey);'), 'paid cache pickup retry must bypass broken local blob');
+    assert.ok(storySource.split('curtainSkipRequestedTurnId && curtainSkipRequestedTurnId === turnId').length >= 3, 'waitCurtainAudioGate must re-check curtainSkipRequestedTurnId after awaits');
 
     console.log('PASS story_client & main_template: 4-speaker allowlist, Drama 3 director tag hiding, cache invalidation, ambient soundscape/ducking/prosody, character greetings, Scheme A+B confirm, v3 Archive Center & item fusion/batch tray');
     console.log('All frontend checks passed; external requests: 0');

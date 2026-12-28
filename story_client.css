@@ -1307,6 +1307,48 @@
     letter-spacing: 0.3px;
     font-variant-numeric: tabular-nums;
   }
+  .curtain-audio-meter {
+    width: min(100%, 304px);
+    min-height: 36px;
+    margin-top: 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  .curtain-audio-bar-track {
+    width: 100%;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    overflow: hidden;
+  }
+  .curtain-audio-bar-fill {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--gold), var(--gold-bright));
+    transform-origin: left center;
+    transform: scaleX(0);
+    transition: transform 0.28s var(--ease-out);
+    will-change: transform;
+  }
+  .curtain-audio-meter.is-has-failed .curtain-audio-bar-fill {
+    background: linear-gradient(90deg, var(--crimson), var(--rose));
+  }
+  .curtain-audio-meta {
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--ink-soft);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    min-height: 17px;
+  }
+  .curtain-audio-meter.is-has-failed .curtain-audio-meta {
+    color: var(--rose);
+  }
   .stage-curtain-quote {
     margin: 4px 0 2px;
     padding: 9px 13px;
@@ -1343,6 +1385,11 @@
   }
   .stage-curtain-review-excerpt li:first-child { border-top: 0; padding-top: 0; }
   .stage-curtain-actions { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+  .stage-curtain-actions #curtainSkipAudioBtn,
+  .stage-curtain-actions #curtainRetryAudioBtn {
+    min-height: 40px;
+    touch-action: manipulation;
+  }
   .msg.player.is-ink-drying { position: relative; cursor: pointer; animation: ink-enter 0.22s ease-out both; }
   .msg.player.is-ink-drying > .text {
     position: relative;
@@ -7268,6 +7315,7 @@
   html[data-stage-motion="off"] .hud-cluster-pill.is-full .hud-cluster-dot,
   html[data-stage-motion="off"] .hud-cluster-pill.is-sealing .hud-cluster-dot,
   html[data-stage-motion="off"] .subtext-ruby.is-peel-flash > .subtext-rt { animation: none !important; }
+  html[data-stage-motion="off"] .curtain-audio-bar-fill { transition: none !important; }
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {

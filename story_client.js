@@ -225,7 +225,8 @@
   let archiveFilterHero = 'all', archiveSelectedScenario = 'random', archiveBusy = false;
   let archiveArmKey = '', archiveArmTimer = null;
   let audioSerial = 0, audioMessage = null, audioStatus = '', isSpeaking = false;
-  let audioRetryable = false, audioWatchdogTimer = null;
+  let audioRetryable = false, audioWatchdogTimer = null, audioRetryTimer = null;
+  let curtainRetryAudioBusy = false;
   let gesture = false, configPromise = null, voiceConfigCache = null, activeVoiceTier = 'free', lastTap = 0;
   let audioAssets = { ambient: {}, greetings: {} };
   let audioAssetsLoaded = false, ambientTrackKey = '', ambientActiveIdx = 0;
@@ -258,6 +259,7 @@
   let streamPreview = null, earlyStreamPreview = null, handoffPreview = null, sse = null, sseOpen = false, sseRetryTimer = null;
   let stagedRevealReqId = '', stagedPrewarmingReqId = '', stagedPrewarmToken = 0;
   let turnTtsProgress = null, curtainAudioGate = null, fullCurtainAudioHoldingId = '', fullCurtainAudioToken = 0;
+  let curtainSkipRequestedTurnId = '';
   let pendingDeferredAudioKey = '', clusterIdleTimer = null, clusterSealBusy = false;
   let clusterSealPromise = null, enqueueBusy = false;
   let sealTaskNotify = null;
@@ -2048,6 +2050,7 @@
     stagedRevealReqId = '';
     stagedPrewarmingReqId = '';
     stagedPrewarmToken += 1;
+    curtainSkipRequestedTurnId = '';
     releaseCurtainAudioGate('clear');
     fullCurtainAudioHoldingId = '';
     fullCurtainAudioToken += 1;
@@ -2125,12 +2128,24 @@
       clearTimeout(gate.timer);
       gate.timer = null;
     }
+    if (gate.pollTimer !== null && gate.pollTimer !== undefined) {
+      clearInterval(gate.pollTimer);
+      gate.pollTimer = null;
+    }
     try { gate.resolve(reason); } catch (_) {}
   }
 
   function isCurtainGateSatisfied(status, gate) {
     if (!status || !gate) return false;
     if (gate.turnId && status.turn_id && status.turn_id !== gate.turnId) return false;
+    // 完整揭幕（curtain）：严格以服务端全幕必读计划验真就绪为准，禁止截断前 K 句、冷却期或吞失败短路放行
+    if (gate.mode === 'curtain') {
+      if (status.all_verified_ready === true) return true;
+      const reqTotal = Number(status.required_total);
+      if (status.plan_sealed === true && Number.isFinite(reqTotal) && reqTotal === 0) return true;
+      return false;
+    }
+    // 先行揭幕（staged）：保留原有前 K 句软屏障快启逻辑
     const totalFree = Math.max(0, Number(status.free_total) || 0);
     const readyFree = Math.max(0, Number(status.free_ready) || 0);
     const headReady = Math.max(0, Number(status.free_head_ready_count ?? status.head_ready_count) || 0);
@@ -2138,14 +2153,53 @@
     if (gate.targetK > 0 && headReady >= gate.targetK) return true;
     // 429 冷却中且无在途任务时立即放行幕布，绝不干等软超时
     if ((Number(status.cooldown_remaining_sec) || 0) > 0 && (Number(status.inflight) || 0) === 0) return true;
-    // 若无在途或待生成免费句（例如全部失败或已无需等待）则立即放行，绝不死等
-    const pendingOrInflight = (Number(status.pending) || 0) + (Number(status.inflight) || 0);
-    if ((Number(status.total) || 0) > 0 && pendingOrInflight === 0) return true;
+    // 若无在途、重试中或待生成免费句（例如全部失败或已无需等待）则立即放行，绝不死等
+    const activeWork = (Number(status.pending) || 0) + (Number(status.inflight) || 0) + (Number(status.retrying) || 0);
+    if ((Number(status.total) || 0) > 0 && activeWork === 0) return true;
     return false;
+  }
+
+  function verifyBlobUrlPlayable(blobUrl, timeoutMs = 1500) {
+    if (!blobUrl) return Promise.resolve(false);
+    if (typeof Audio !== 'function') return Promise.resolve(true);
+    return new Promise(resolve => {
+      let settled = false;
+      const probe = new Audio();
+      const finish = ok => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        probe.onloadedmetadata = null;
+        probe.ondurationchange = null;
+        probe.onerror = null;
+        try { probe.src = ''; } catch (_) {}
+        resolve(Boolean(ok));
+      };
+      const checkDur = () => {
+        const d = Number(probe.duration);
+        if (Number.isFinite(d) && d > 0) finish(true);
+      };
+      const timer = setTimeout(() => {
+        const d = Number(probe.duration);
+        finish(Number.isFinite(d) && d > 0);
+      }, Math.max(250, Number(timeoutMs) || 1500));
+      probe.preload = 'metadata';
+      probe.onloadedmetadata = checkDur;
+      probe.ondurationchange = checkDur;
+      probe.onerror = () => finish(false);
+      try {
+        probe.src = blobUrl;
+        if (typeof probe.load === 'function') probe.load();
+      } catch (_) {
+        finish(false);
+      }
+    });
   }
 
   function checkCurtainAudioGate(summary) {
     if (!summary || typeof summary !== 'object') return;
+    const activeTid = curtainAudioGate?.turnId || fullCurtainAudioHoldingId || stagedPrewarmingReqId || '';
+    if (activeTid && summary.turn_id && summary.turn_id !== activeTid) return;
     turnTtsProgress = summary;
     if (curtainAudioGate && isCurtainGateSatisfied(summary, curtainAudioGate)) {
       releaseCurtainAudioGate('ready');
@@ -2179,7 +2233,7 @@
     return count;
   }
 
-  async function hydrateMessageBlobCacheOnly(m, id, config, turnTag = '', timeoutMs = 650) {
+  async function hydrateMessageBlobCacheOnly(m, id, config, turnTag = '', timeoutMs = 650, { verifyPlayable = false } = {}) {
     if (!m || !id || !config || !cache.voice || document.hidden) return false;
     try {
       const spOpts = speakOptsForMessage(m);
@@ -2195,7 +2249,12 @@
       const subtextHint = effPolished ? '' : String(m.subtext_hint || '');
       const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, m.kind === 'thought', effScript, effPolished);
       const existing = audioCache.get(cacheKey);
-      if (existing && urls.has(existing)) return true;
+      if (existing && urls.has(existing)) {
+        if (!verifyPlayable) return true;
+        if (await verifyBlobUrlPlayable(existing, 1500)) return true;
+        audioCache.delete(cacheKey);
+        if (typeof urls.remove === 'function') urls.remove(existing);
+      }
       const extra = { cache_only: true };
       if (contextHint) extra.context_hint = contextHint;
       if (subtextHint) extra.subtext_hint = subtextHint;
@@ -2211,27 +2270,47 @@
         kind: m.kind || ''
       }).catch(() => null);
       if (blob && cache.voice && !document.hidden) {
-        storeAudioBlob(cacheKey, blob, turnTag);
-        return true;
+        const blobUrl = storeAudioBlob(cacheKey, blob, turnTag);
+        if (!verifyPlayable) return Boolean(blobUrl);
+        if (blobUrl && await verifyBlobUrlPlayable(blobUrl, 1500)) return true;
+        audioCache.delete(cacheKey);
+        if (blobUrl && typeof urls.remove === 'function') urls.remove(blobUrl);
+        return false;
       }
     } catch (_) {}
     return false;
   }
 
   async function waitCurtainAudioGate({ turnId, mode = 'staged', cursor = 0, targetK = 1, softTimeoutMs = 4000, msgs = null, config = null } = {}) {
-    if (!cache.voice || !gesture || document.hidden || !turnId || targetK <= 0) return 'skip';
+    const isCurtainFull = mode === 'curtain';
+    if (!cache.voice || !gesture || document.hidden || !turnId || (!isCurtainFull && targetK <= 0)) return 'skip';
+    if (curtainSkipRequestedTurnId && curtainSkipRequestedTurnId === turnId) {
+      curtainSkipRequestedTurnId = '';
+      return 'user_skip';
+    }
     const isEdgeOnly = Boolean(
       Array.isArray(msgs) && config && msgs[cursor]
       && String(resolveEffectiveVoiceCfg(resolveVoiceSpeaker(msgs[cursor], config) || '', config, msgs[cursor])?.voice || '').startsWith('edge:')
     );
     if (!isEdgeOnly && !(await ensureFishKeyReady())) return 'no_key';
     releaseCurtainAudioGate('superseded');
-    let curStatus = (turnTtsProgress && turnTtsProgress.turn_id === turnId) ? turnTtsProgress : null;
-    if (!curStatus && typeof VoiceClient.getTurnTtsStatus === 'function') {
+    let curStatus = null;
+    if (isCurtainFull && typeof VoiceClient.getTurnTtsStatus === 'function') {
+      // 完整揭幕入口必须直查一次服务端最新封口计划，绝不轻信流式阶段的旧快照
       curStatus = await VoiceClient.getTurnTtsStatus(turnId, cursor).catch(() => null);
       if (curStatus && curStatus.turn_id) turnTtsProgress = curStatus;
+    } else {
+      curStatus = (turnTtsProgress && turnTtsProgress.turn_id === turnId) ? turnTtsProgress : null;
+      if (!curStatus && typeof VoiceClient.getTurnTtsStatus === 'function') {
+        curStatus = await VoiceClient.getTurnTtsStatus(turnId, cursor).catch(() => null);
+        if (curStatus && curStatus.turn_id) turnTtsProgress = curStatus;
+      }
     }
     const probeGate = { turnId, mode, targetK };
+    if (curtainSkipRequestedTurnId && curtainSkipRequestedTurnId === turnId) {
+      curtainSkipRequestedTurnId = '';
+      return 'user_skip';
+    }
     if (curStatus && isCurtainGateSatisfied(curStatus, probeGate)) return 'ready';
     return await new Promise(resolve => {
       const gate = {
@@ -2239,14 +2318,34 @@
         mode,
         targetK,
         resolve,
-        timer: setTimeout(() => {
+        timer: isCurtainFull ? null : setTimeout(() => {
           if (curtainAudioGate === gate) releaseCurtainAudioGate('timeout');
-        }, Math.max(400, Number(softTimeoutMs) || 4000))
+        }, Math.max(400, Number(softTimeoutMs) || 4000)),
+        pollTimer: null
       };
       curtainAudioGate = gate;
       updateStageCurtain();
-      // 若尚未收到过 SSE 进度且服务端状态为空，补一次短查防竞态漏唤醒
-      if (!curStatus || (Number(curStatus.total) || 0) === 0) {
+      if (isCurtainFull && typeof VoiceClient.getTurnTtsStatus === 'function') {
+        // 2.5s 低频轮询兜底，防止 SSE 瞬断错过最后一次 all_verified_ready 推送
+        let emptyMisses = 0;
+        gate.pollTimer = setInterval(() => {
+          if (curtainAudioGate !== gate) return;
+          void VoiceClient.getTurnTtsStatus(turnId, cursor).then(st => {
+            if (curtainAudioGate !== gate || !st) return;
+            if ((Number(st.total) || 0) === 0 && !st.plan_sealed) {
+              emptyMisses += 1;
+              if (emptyMisses >= 3) {
+                releaseCurtainAudioGate('empty_plan');
+                return;
+              }
+            } else {
+              emptyMisses = 0;
+            }
+            checkCurtainAudioGate(st);
+          }).catch(() => {});
+        }, 2500);
+      } else if (!curStatus || (Number(curStatus.total) || 0) === 0) {
+        // 先行揭幕短查补齐防竞态漏唤醒
         setTimeout(() => {
           if (curtainAudioGate !== gate || typeof VoiceClient.getTurnTtsStatus !== 'function') return;
           void VoiceClient.getTurnTtsStatus(turnId, cursor).then(st => {
@@ -9310,7 +9409,39 @@
     $('curtainSkipAudioBtn').addEventListener('click', () => {
       haptic(8);
       uiCue('tap');
-      releaseCurtainAudioGate('user_skip');
+      const targetTid = curtainAudioGate?.turnId || fullCurtainAudioHoldingId || stagedPrewarmingReqId || '';
+      if (curtainAudioGate) {
+        releaseCurtainAudioGate('user_skip');
+      } else if (targetTid) {
+        curtainSkipRequestedTurnId = targetTid;
+      }
+    });
+  }
+  if ($('curtainRetryAudioBtn')) {
+    $('curtainRetryAudioBtn').addEventListener('click', async () => {
+      if (curtainRetryAudioBusy) return;
+      const tid = curtainAudioGate?.turnId || fullCurtainAudioHoldingId || turnTtsProgress?.turn_id || '';
+      if (!tid || typeof VoiceClient.retryTurnFailedTts !== 'function') return;
+      haptic(10);
+      uiCue('tap');
+      curtainRetryAudioBusy = true;
+      updateStageCurtain();
+      try {
+        const res = await VoiceClient.retryTurnFailedTts(tid);
+        if (res && res.turn_status) {
+          checkCurtainAudioGate(res.turn_status);
+        }
+        if (res && Number(res.retried) > 0) {
+          toast('已重新排队 ' + res.retried + ' 句失败语音');
+        } else if (res && Number(res.skipped_paid_timeout) > 0) {
+          toast('付费超时句为防重复扣费未批量重拉，可直接揭幕后按需单句重听');
+        }
+      } catch (err) {
+        toast('重试失败句受阻：' + (err?.message || err));
+      } finally {
+        curtainRetryAudioBusy = false;
+        updateStageCurtain();
+      }
     });
   }
 
@@ -9409,12 +9540,17 @@
     const reviewAcceptPlainBtn = $('curtainReviewAcceptPlainBtn');
     const reviewCancelBtn = $('curtainReviewCancelBtn');
     const cancelBtn = $('curtainCancelBtn');
+    const retryAudioBtn = $('curtainRetryAudioBtn');
     const skipAudioBtn = $('curtainSkipAudioBtn');
     const retryBtn = $('curtainRetryBtn');
     const fullRetryBtn = $('curtainFullRetryBtn');
     const dismissBtn = $('curtainDismissBtn');
     const copyDiagBtn = $('curtainCopyDiagBtn');
     const progEl = $('curtainProgress');
+    const audioMeterEl = $('curtainAudioMeter');
+    const audioTrackEl = $('curtainAudioTrack');
+    const audioBarFillEl = $('curtainAudioBarFill');
+    const audioMetaEl = $('curtainAudioMeta');
 
     if (showReview) {
       stopCurtainInterlude();
@@ -9452,7 +9588,9 @@
       if (reviewAcceptPlainBtn) { reviewAcceptPlainBtn.hidden = false; reviewAcceptPlainBtn.disabled = busy; }
       if (reviewCancelBtn) { reviewCancelBtn.hidden = false; reviewCancelBtn.disabled = busy; }
       if (cancelBtn) cancelBtn.hidden = true;
+      if (retryAudioBtn) retryAudioBtn.hidden = true;
       if (skipAudioBtn) skipAudioBtn.hidden = true;
+      if (audioMeterEl) audioMeterEl.hidden = true;
       if (retryBtn) retryBtn.hidden = true;
       if (fullRetryBtn) fullRetryBtn.hidden = true;
       if (dismissBtn) dismissBtn.hidden = true;
@@ -9486,7 +9624,9 @@
         if (fullRetryBtn) fullRetryBtn.hidden = true;
       }
       if (progEl) progEl.hidden = true;
+      if (audioMeterEl) audioMeterEl.hidden = true;
       if (cancelBtn) cancelBtn.hidden = true;
+      if (retryAudioBtn) retryAudioBtn.hidden = true;
       if (skipAudioBtn) skipAudioBtn.hidden = true;
       if (dismissBtn) dismissBtn.hidden = false;
       if (copyDiagBtn) { copyDiagBtn.hidden = false; copyDiagBtn.disabled = false; }
@@ -9527,6 +9667,12 @@
     let sub = '正在铺陈这一幕的光影与对白，片刻即启。';
     let progText = '';
 
+    let audioMeterVisible = false;
+    let audioMeterRatio = 0;
+    let audioMeterText = '';
+    let audioMeterHasFailed = false;
+    let showRetryAudioBtn = false;
+
     if (isSilentSeal) {
       nextStage = 4; stepIdx = 3;
       eyebrow = '落印归档 · 副模型结算';
@@ -9536,19 +9682,56 @@
       progText = bCnt > 0 ? ('本场 ' + bCnt + ' 拍 · 结算写入中') : '因果归档中';
     } else if (isPrewarmingFirstLine) {
       nextStage = 5; stepIdx = 3;
-      eyebrow = isFullAudioHold ? '满幕声韵 · 即刻揭幕' : '声韵初起 · 即刻揭幕';
-      title = '这一幕已成 · 正在备好声韵……';
-      sub = isFullAudioHold
-        ? '剧情与因果已全部定格，正在补齐本幕声韵以实现顺畅连播，也可直接揭幕。'
-        : '本幕对白已备妥，前序声韵就绪后即刻启幕（也可直接揭幕边播边缓）。';
-      if (matchedTts && matchedTts.free_total > 0) {
-        const tgt = activeAudioGate?.targetK ? Math.min(activeAudioGate.targetK, matchedTts.free_total) : matchedTts.free_total;
-        const doneN = isFullAudioHold ? matchedTts.free_ready : Math.min(tgt, matchedTts.free_head_ready_count ?? matchedTts.ready);
-        progText = isFullAudioHold
-          ? ('本幕声韵 ' + doneN + ' / ' + matchedTts.free_total + ' 句 · 即将启幕')
-          : ('前序声韵 ' + doneN + ' / ' + tgt + ' 句 · 即将启幕');
+      const reqTotal = Math.max(0, Number(matchedTts?.required_total ?? matchedTts?.free_total ?? 0));
+      const verReady = Math.max(0, Number(matchedTts?.verified_ready ?? matchedTts?.free_ready ?? 0));
+      const remCnt = Math.max(0, Number(matchedTts?.remaining ?? Math.max(0, reqTotal - verReady)));
+      const retryingCnt = Math.max(0, Number(matchedTts?.retrying ?? 0));
+      const reqFailedCnt = Math.max(0, Number(matchedTts?.required_failed ?? matchedTts?.failed ?? 0));
+      const coolSec = Math.max(0, Number(matchedTts?.cooldown_remaining_sec ?? 0));
+      const isFailedTerminal = Boolean(isFullAudioHold && matchedTts?.curtain_failed_terminal);
+      audioMeterVisible = true;
+      audioMeterHasFailed = isFailedTerminal;
+      showRetryAudioBtn = isFailedTerminal;
+
+      if (isFullAudioHold) {
+        eyebrow = isFailedTerminal ? '声韵部分受阻 · 待你选择' : '满幕声韵 · 验真备播';
+        title = isFailedTerminal ? '有 ' + reqFailedCnt + ' 句语音重试后仍未就绪' : '这一幕已成 · 正在备齐整幕声韵……';
+        sub = isFailedTerminal
+          ? '其余句子均已下载验真，可点击下方仅重试失败句，或直接揭幕进入游玩。'
+          : '剧情与因果已全部定格，所有主线语音验真就绪后将自动揭幕；也可随时直接揭幕，后台继续补齐。';
+        if (reqTotal > 0) {
+          audioMeterRatio = Math.max(0, Math.min(1, verReady / reqTotal));
+          progText = '本幕声韵 ' + verReady + ' / ' + reqTotal + ' 句';
+          if (isFailedTerminal) {
+            audioMeterText = '已就绪 ' + verReady + ' / ' + reqTotal + ' 句 · ' + reqFailedCnt + ' 句加载异常（可重试失败句或直接揭幕）';
+          } else if (coolSec > 0) {
+            audioMeterText = '已就绪 ' + verReady + ' / ' + reqTotal + ' 句 · 还剩 ' + remCnt + ' 句（限流冷却 ' + Math.ceil(coolSec) + 's 后继续）';
+          } else if (retryingCnt > 0) {
+            audioMeterText = '已就绪 ' + verReady + ' / ' + reqTotal + ' 句 · 还剩 ' + remCnt + ' 句未完成（' + retryingCnt + ' 句自动重试中）';
+          } else if (remCnt > 0) {
+            audioMeterText = '已就绪 ' + verReady + ' / ' + reqTotal + ' 句 · 还剩 ' + remCnt + ' 句未完成';
+          } else {
+            audioMeterText = '全部 ' + reqTotal + ' 句声韵已验真就绪 · 即将启幕';
+          }
+        } else {
+          progText = '整幕声韵同步中';
+          audioMeterText = '正在核对本幕语音队列……';
+        }
       } else {
-        progText = pvCount ? ('共 ' + pvCount + ' 句 · 声韵就绪中') : '声韵准备中';
+        eyebrow = '声韵初起 · 即刻揭幕';
+        title = '这一幕已成 · 正在备好声韵……';
+        sub = '本幕对白已备妥，前序声韵就绪后即刻启幕（也可直接揭幕边播边缓）。';
+        if (matchedTts && matchedTts.free_total > 0) {
+          const tgt = activeAudioGate?.targetK ? Math.min(activeAudioGate.targetK, matchedTts.free_total) : matchedTts.free_total;
+          const doneN = Math.min(tgt, matchedTts.free_head_ready_count ?? matchedTts.ready ?? 0);
+          const leftN = Math.max(0, tgt - doneN);
+          audioMeterRatio = tgt > 0 ? Math.max(0, Math.min(1, doneN / tgt)) : 0;
+          progText = '前序声韵 ' + doneN + ' / ' + tgt + ' 句 · 即将启幕';
+          audioMeterText = leftN > 0 ? ('还剩 ' + leftN + ' 句前序声韵待就绪') : '前序声韵已就绪 · 即将启幕';
+        } else {
+          progText = pvCount ? ('共 ' + pvCount + ' 句 · 声韵就绪中') : '声韵准备中';
+          audioMeterText = '正在准备开场声韵……';
+        }
       }
     } else if (stagedMode && (pvStage === 'settling' || pvStage === 'settling_retry') && streamPreview?.stage1_ready === false) {
       nextStage = 3; stepIdx = 2;
@@ -9610,12 +9793,28 @@
       }
     }
 
+    if (audioMeterEl) {
+      audioMeterEl.hidden = !audioMeterVisible;
+      audioMeterEl.classList.toggle('is-has-failed', audioMeterHasFailed);
+      if (audioMeterVisible) {
+        const pct = Math.max(0, Math.min(100, Math.round(audioMeterRatio * 100)));
+        if (audioTrackEl) audioTrackEl.setAttribute('aria-valuenow', String(pct));
+        if (audioBarFillEl) audioBarFillEl.style.transform = 'scaleX(' + audioMeterRatio.toFixed(4) + ')';
+        if (audioMetaEl && audioMetaEl.textContent !== audioMeterText) audioMetaEl.textContent = audioMeterText;
+      }
+    }
+
     if (cancelBtn) {
       cancelBtn.hidden = isFullAudioHold || !(isAct && task?.reservation);
       cancelBtn.disabled = posting || progressing;
     }
+    if (retryAudioBtn) {
+      retryAudioBtn.hidden = !showRetryAudioBtn;
+      retryAudioBtn.disabled = curtainRetryAudioBusy;
+      retryAudioBtn.textContent = curtainRetryAudioBusy ? '重新排队中…' : '重试失败句';
+    }
     if (skipAudioBtn) {
-      skipAudioBtn.hidden = !activeAudioGate;
+      skipAudioBtn.hidden = !(activeAudioGate || isPrewarmingFirstLine);
       skipAudioBtn.disabled = false;
     }
     if (retryBtn) retryBtn.hidden = true;
@@ -11284,10 +11483,18 @@
     try { audioEl.pause(); } catch (_) {}
   }
 
+  function clearAudioRetryTimer() {
+    if (audioRetryTimer !== null) {
+      clearTimeout(audioRetryTimer);
+      audioRetryTimer = null;
+    }
+  }
+
   function stopVoice() {
     audioSerial++;
     liveTtsFetching = false;
     clearLiveSlowStatusTimer();
+    clearAudioRetryTimer();
     isSpeaking = false;
     speakingMessageId = '';
     thoughtPopoverPlaying = false;
@@ -11638,13 +11845,23 @@
       const lbl = e.timeoutStage === 'ttfb' ? '首包超时' : (e.timeoutStage === 'chunk_idle' ? '流传输中断' : '生成超时');
       return { text: lbl + '，点此重试', retryable: true };
     }
-    if (code === 'mse_decode' || code === 'mse_open_timeout') {
-      return { text: '音频解码异常，点此重试', retryable: true };
+    if (code === 'mse_decode' || code === 'mse_open_timeout' || code === 'invalid_audio' || code === 'empty_audio' || code === 'mse_fallback_empty') {
+      return { text: '音频数据异常，点此重试', retryable: true };
     }
     if (code === 'network' || st === 502) {
       return { text: '语音网络异常，点此重试', retryable: true };
     }
     return { text: '语音暂不可用，点此重试', retryable: true };
+  }
+
+  function isAutoRetryableVoiceError(e) {
+    if (!e) return false;
+    if (e.name === 'AbortError' || e.name === 'NotAllowedError') return false;
+    const code = String(e.code || '');
+    const st = Number(e.status || 0);
+    if (code === 'missing_key' || code === 'auth' || code === 'quota' || code === 'upstream_400' || code === 'too_long' || code === 'empty_text') return false;
+    if ([400, 401, 402, 403, 413, 422, 503].includes(st)) return false;
+    return true;
   }
 
   function schedulePrefetch(m, id, opts = {}) {
@@ -11896,6 +12113,8 @@
       return;
     }
     const isRetake = opts && opts.retake === true;
+    const retryAttempt = Math.max(0, Math.trunc(Number(opts?._retryAttempt) || 0));
+    const paidCachePickupOnly = Boolean(opts && opts._paidCachePickupOnly);
     if (!fromThoughtPop) audioMessage = { m, id };
     if (fromThoughtPop) thoughtPopoverPlaying = true;
     if (!cache.voice || !gesture) {
@@ -11911,29 +12130,86 @@
     liveTtsFetching = true;
     clearLiveSlowStatusTimer();
     audioRetryable = false;
-    audioStatus = isRetake ? '重演语音中…' : (m.kind === 'thought' ? '心声合成中…' : '合成语音中…');
+    audioStatus = paidCachePickupOnly
+      ? '正在拾取已生成语音…'
+      : (retryAttempt > 0
+        ? ('语音重连中（第 ' + retryAttempt + '/2 次）…')
+        : (isRetake ? '重演语音中…' : (m.kind === 'thought' ? '心声合成中…' : '合成语音中…')));
     liveSlowStatusTimer = setTimeout(() => {
       liveSlowStatusTimer = null;
       if (serial !== audioSerial || isSpeaking || !liveTtsFetching) return;
-      audioStatus = isRetake ? '重演排队合成中…' : '排队合成中，请稍候…';
+      audioStatus = isRetake ? '重演排队合成中…' : (retryAttempt > 0 ? ('第 ' + retryAttempt + '/2 次重试排队中…') : '排队合成中，请稍候…');
       controls();
     }, 5500);
     controls();
     const audioEl = $('audio');
+    let speakIsPaidModel = false;
+    let speakCacheKey = '';
+    const scheduleAutoRetryForCurrent = (errObj) => {
+      if (serial !== audioSerial || !cache.voice || !gesture || document.hidden || isRetake) return false;
+      if (!isAutoRetryableVoiceError(errObj)) return false;
+      if (speakIsPaidModel) {
+        // 付费模型严禁超时重发扣费：仅允许 1 次 cache_only 拾取服务端可能刚落盘的缓存
+        if (paidCachePickupOnly || retryAttempt >= 1) return false;
+        if (speakCacheKey) {
+          const badUrl = audioCache.get(speakCacheKey);
+          audioCache.delete(speakCacheKey);
+          if (badUrl && typeof urls.remove === 'function') urls.remove(badUrl, { force: true });
+        }
+        const guardSerial = serial;
+        audioRetryable = false;
+        audioStatus = '正在核查已生成语音…';
+        controls();
+        clearAudioRetryTimer();
+        audioRetryTimer = setTimeout(() => {
+          audioRetryTimer = null;
+          if (guardSerial !== audioSerial || !cache.voice || !gesture || document.hidden) return;
+          void speak(m, id, { ...opts, _retryAttempt: retryAttempt + 1, _paidCachePickupOnly: true });
+        }, 1200);
+        return true;
+      }
+      if (retryAttempt >= 2) return false;
+      if (speakCacheKey) {
+        const badUrl = audioCache.get(speakCacheKey);
+        audioCache.delete(speakCacheKey);
+        if (badUrl && typeof urls.remove === 'function') urls.remove(badUrl, { force: true });
+      }
+      const nextAttempt = retryAttempt + 1;
+      const is429 = errObj?.status === 429 || errObj?.code === 'rate_limit';
+      const delayMs = is429
+        ? Math.min(15000, Math.max(1500, Math.round((Number(errObj?.retryAfter) || 3) * 1000)))
+        : (retryAttempt === 0 ? 1200 : 2500);
+      const guardSerial = serial;
+      audioRetryable = false;
+      audioStatus = is429
+        ? ('限流冷却，' + Math.ceil(delayMs / 1000) + 's 后自动重试（' + nextAttempt + '/2）…')
+        : ('单句异常，' + (delayMs / 1000).toFixed(1).replace(/\.0$/, '') + 's 后自动重试（' + nextAttempt + '/2）…');
+      controls();
+      clearAudioRetryTimer();
+      audioRetryTimer = setTimeout(() => {
+        audioRetryTimer = null;
+        if (guardSerial !== audioSerial || !cache.voice || !gesture || document.hidden) return;
+        void speak(m, id, { ...opts, _retryAttempt: nextAttempt });
+      }, delayMs);
+      return true;
+    };
     const bindEnded = () => {
-      const cleanupAudioState = (statusText, isErr = false, retryable = false) => {
+      const cleanupAudioState = (statusText, isErr = false, retryable = false, errObj = null) => {
         if (serial !== audioSerial) return;
         clearAudioWatchdog();
         isSpeaking = false;
         speakingMessageId = '';
-        audioRetryable = Boolean(retryable);
-        audioStatus = statusText;
         if (activeStream) {
           activeStream.dispose();
           activeStream = null;
         }
         resetAudioElement();
         updateSpeakingUI();
+        if (isErr && errObj && scheduleAutoRetryForCurrent(errObj)) {
+          return;
+        }
+        audioRetryable = Boolean(retryable);
+        audioStatus = statusText;
         if (fromThoughtPop) {
           const pop = $('thoughtPopover');
           if (!isErr && pop && !pop.hidden && thoughtPopoverQueueIdx + 1 < thoughtPopoverQueue.length) {
@@ -11963,10 +12239,22 @@
             stage: 'playback_stall',
             detail: 'audio element stalled >' + Math.round(stallMs / 1000) + 's at ' + startPos.toFixed(2) + 's'
           });
-          cleanupAudioState('播放缓冲停滞，点此重试', true, true);
+          const stallErr = new Error('播放缓冲停滞');
+          stallErr.code = 'playback_stall';
+          cleanupAudioState('播放缓冲停滞，点此重试', true, true, stallErr);
         }, stallMs);
       };
-      audioEl.onended = () => cleanupAudioState('已播完', false, false);
+      audioEl.onended = () => {
+        const dur = Number(audioEl.duration);
+        const pos = Number(audioEl.currentTime || 0);
+        if ((Number.isFinite(dur) && dur <= 0) || (!Number.isFinite(dur) && pos <= 0)) {
+          const emptyErr = new Error('音频时长为空');
+          emptyErr.code = 'invalid_audio';
+          cleanupAudioState('音频数据异常，点此重试', true, true, emptyErr);
+          return;
+        }
+        cleanupAudioState('已播完', false, false);
+      };
       audioEl.onerror = () => {
         const mediaErrCode = audioEl.error?.code || 0;
         VoiceClient.recordDiag({
@@ -11978,7 +12266,9 @@
           stage: 'audio_element',
           detail: audioEl.error?.message || ('HTMLAudioElement error code ' + mediaErrCode)
         });
-        cleanupAudioState('语音播放中断，点此重试', true, true);
+        const mediaErr = new Error(audioEl.error?.message || ('media_error_' + mediaErrCode));
+        mediaErr.code = 'media_error_' + mediaErrCode;
+        cleanupAudioState('语音播放中断，点此重试', true, true, mediaErr);
       };
       audioEl.onpause = () => {
         if (serial !== audioSerial || !isSpeaking || audioEl.ended) return;
@@ -12050,6 +12340,7 @@
       const isD3 = modelKey === 'drama-3';
       const isPaidModel = isPaidVoiceModelName(modelKey);
       const isThoughtLine = m.kind === 'thought';
+      speakIsPaidModel = isPaidModel && !isThoughtLine;
       if (isRetake && id) {
         prosodyModCache.delete(id);
       }
@@ -12058,6 +12349,7 @@
       const contextHint = effPolished ? '' : String(m.context_hint || '');
       const subtextHint = effPolished ? '' : String(m.subtext_hint || '');
       const cacheKey = audioCacheKey(id, who, cfg, config.__settings__ || {}, prosodyMod, contextHint, subtextHint, isThoughtLine, effScript, effPolished);
+      speakCacheKey = cacheKey;
       if (isRetake) {
         const prevRetakeUrl = audioCache.get(cacheKey);
         audioCache.delete(cacheKey);
@@ -12090,7 +12382,7 @@
         const label = isThoughtLine ? '心声轻语中' : (isRetake ? (isD3 ? 'D3 重演朗读中' : '重演朗读中') : (isD3 ? 'D3 朗读中' : '朗读中'));
         await startBlobPlayback(blobUrl, label);
       };
-      const cachedUrl = isRetake ? null : audioCache.get(cacheKey);
+      const cachedUrl = (isRetake || paidCachePickupOnly) ? null : audioCache.get(cacheKey);
       if (cachedUrl && urls.has(cachedUrl)) {
         markLiveTtsSettled(serial, true);
         VoiceClient.recordDiag({
@@ -12139,7 +12431,9 @@
         const thoughtEmo = (!isEdge && cfg._thoughtEmotion) ? cfg._thoughtEmotion : '';
         const payload = VoiceClient.buildPayload(effScript || m.text, cfg, config.__settings__ || {}, thoughtEmo, who, prosodyMod, extra);
         if (turnTag) payload.turn_id = turnTag;
-        if (isRetake) {
+        if (paidCachePickupOnly) {
+          await playBuffered(payload, { cacheOnly: true });
+        } else if (isRetake) {
           await playBuffered(payload);
         } else {
           let streamStarted = false;
@@ -12242,6 +12536,10 @@
         suspendInnerVoiceAudioFx(1500);
         if (e?.name === 'NotAllowedError') gesture = false;
         if (e?.name !== 'AbortError') {
+          if (scheduleAutoRetryForCurrent(e)) {
+            markLiveTtsSettled(serial, false);
+            return;
+          }
           const fmtErr = formatVoiceErrorStatus(e);
           audioStatus = fmtErr.text;
           audioRetryable = fmtErr.retryable;
@@ -22192,7 +22490,7 @@
     render();
     if (shouldArmStagedReveal && streamPreview) {
       armStagedReveal(streamPreview);
-    } else if (!freshActive && prevWasActive && fresh.playback?.segment_id && fresh.playback.segment_id !== prevSegmentId && !seamlessVoiceHandoff && !prevReader) {
+    } else if (!freshActive && prevWasActive && fresh.playback?.segment_id && fresh.playback.segment_id !== prevSegmentId && !seamlessVoiceHandoff && !prevReader && !fresh.task?.cluster_seal && !fresh.playback?.completed) {
       const committedTurn = history.find(t => t.id === fresh.playback.segment_id);
       const revCount = Math.min(committedTurn?.messages?.length || 0, fresh.playback.revealed || 1);
       const revIdx = committedTurn?.messages?.length ? resolveFocalAudioIndex(committedTurn.messages, revCount) : -1;
@@ -22212,22 +22510,24 @@
             try {
               const cfgNow = await loadVoiceConfig().catch(() => voiceConfigCache);
               if (holdToken !== fullCurtainAudioToken) return;
-              const targetK = countEligibleFreeHeadLines(committedTurn.messages, revIdx, cfgNow, null, 6);
-              if (targetK > 0) {
-                await waitCurtainAudioGate({
-                  turnId: committedTurn.id,
-                  mode: 'curtain',
-                  cursor: revIdx,
-                  targetK,
-                  softTimeoutMs: 8000,
-                  msgs: committedTurn.messages,
-                  config: cfgNow
-                });
-              }
+              const gateReason = await waitCurtainAudioGate({
+                turnId: committedTurn.id,
+                mode: 'curtain',
+                cursor: revIdx,
+                msgs: committedTurn.messages,
+                config: cfgNow
+              });
               if (holdToken !== fullCurtainAudioToken) return;
               const fm = withContextHint(committedTurn.messages[revIdx], committedTurn.messages, revIdx);
               if (cfgNow && fm && !isHiddenNpcThoughtMsg(fm)) {
-                await hydrateMessageBlobCacheOnly(fm, committedTurn.id + ':' + revIdx, cfgNow, committedTurn.id, 600);
+                await hydrateMessageBlobCacheOnly(
+                  fm,
+                  committedTurn.id + ':' + revIdx,
+                  cfgNow,
+                  committedTurn.id,
+                  gateReason === 'ready' ? 1200 : 600,
+                  { verifyPlayable: gateReason === 'ready' }
+                );
               }
             } catch (_) {} finally {
               if (holdToken === fullCurtainAudioToken) {
