@@ -3091,17 +3091,113 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
     return None
 
 
+_UNSPOKEN_THOUGHT_RE = re.compile(
+    r'[（(]\s*(?:心底暗忖|心底暗想|心下暗忖|内心独白|内心|暗忖|暗想|暗道|心想|心里想)\s*[:：][^）)]*[）)]'
+    r'|【\s*(?:内心|心声|暗忖)\s*[:：][^】]*】'
+)
+_PRIVACY_LOCK_CUE_RE = re.compile(
+    r'(?<!未)(?<!没)(?<!没有)(?<!并未)(?<!并没有)(?<!不)(?<!不要)(?<!不用)(?<!别)(?<!不可)(?<!切忌)'
+    r'(?:反锁|锁紧门|把门锁上|锁上门|落锁|插上门闩)'
+)
+_OFFROOM_COVERT_CUE_RE = re.compile(
+    r'(?<!未)(?<!没)(?<!没有)(?<!并未)(?<!并没有)(?<!不)(?<!不要)(?<!不用)(?<!别)(?<!不可)(?<!切忌)'
+    r'(?:背着.{0,6}(?:说|聊|告诉|问|提|找|给|碰|亲|抱|摸)|'
+    r'别让.{0,4}(?:知道|听见|发现)|别告诉|不要告诉|'
+    r'悄悄(?:说|道|告诉|问|碰|摸|拉|交代|嘱咐)|压低声音|附耳|贴近耳边|耳语|'
+    r'私下(?:商量|谈|聊|说|问|交代|约定)|亲吻|吻她|舌吻|爱抚|摸她|搂腰|揽腰|掀裙|伸进衣|揉捏)'
+)
+
+
+def _strip_unspoken_player_thoughts(text):
+    """Strip explicit unspoken inner-monologue brackets so private-taint detection only inspects overt actions/speech."""
+    return _UNSPOKEN_THOUGHT_RE.sub(' ', str(text or ''))
+
+
 def _delivery_scope(state, memory, text):
-    """Hash only hard session-rotation boundaries so KV prefix cache survives normal per-turn ticks and anchor adds."""
-    intl = state.get('intimate') or {}
-    room = save_store.room_actors(intl, state['cast'])
-    privacy_tier = 'private' if str(intl.get('privacy') or '') == 'locked_private' else 'non_private'
+    """Hash only hard session-rotation boundaries (location + canonical cast) so KV prefix cache survives room moves, lock flips, and intimate transitions."""
+    ordered_cast = list(dict.fromkeys((state or {}).get('cast') or ()))
     return rr._digest(rr._json([
-        state['location'],
-        room,
-        privacy_tier,
-        bool(intl.get('scene_active')),
+        (state or {}).get('location', ''),
+        ordered_cast,
     ]))
+
+
+def build_privacy_guard_meta(state, *, text='', op=None, resolution=None):
+    """Compute B2 eavesdrop-leak taint metadata for the current turn (single source for pre/post turn & cluster beats)."""
+    st = state if isinstance(state, dict) else {}
+    ordered_cast = list(dict.fromkeys(st.get('cast') or ()))
+    intl = st.get('intimate') if isinstance(st.get('intimate'), dict) else {}
+    room_now = save_store.room_actors(intl, ordered_cast)
+    room_set = set(room_now)
+    off_room = [c for c in ordered_cast if c not in room_set]
+    priv_code = str(intl.get('privacy') or 'open_public')
+
+    taints = []  # list of (reason, set_of_witnesses)
+    if priv_code == 'locked_private':
+        taints.append(('locked_private', set(room_set)))
+    if bool(intl.get('scene_active')):
+        raw_parts = [p for p in (intl.get('session_participants') or ()) if p in room_set]
+        taints.append(('intimate_active', set(raw_parts) if raw_parts else set(room_set)))
+
+    ops = []
+    if isinstance(op, dict):
+        if op.get('code') == 'batch_item_actions' and isinstance(op.get('actions'), list):
+            ops.extend(a for a in op['actions'] if isinstance(a, dict))
+        else:
+            ops.append(op)
+    for one_op in ops:
+        code = str(one_op.get('code') or '')
+        if code == 'inspect_deployed':
+            taints.append(('inspect_deployed', set()))
+        elif code == 'keepsake_action':
+            act_t = str(one_op.get('action_type') or '')
+            w_ks = set() if act_t in ('sniff_play', 'return_secret') else set(room_set)
+            taints.append(('keepsake_action', w_ks))
+        elif code == 'equip_wardrobe':
+            taints.append(('equip_wardrobe', set(room_set)))
+
+    if isinstance(resolution, dict):
+        ss = resolution.get('scene_state')
+        if isinstance(ss, dict):
+            if ss.get('privacy') == 'locked_private':
+                taints.append(('res_locked_private', set(room_set)))
+            if ss.get('intimate_active') is True:
+                taints.append(('res_intimate_active', set(room_set)))
+        evs = resolution.get('events')
+        if isinstance(evs, list):
+            ev_targets = set()
+            ev_hit = False
+            for ev in evs:
+                if not isinstance(ev, dict):
+                    continue
+                grp = str(ev.get('group') or '')
+                tags = ev.get('tags') or ()
+                if grp in ('shame_events', 'desire_events') and tags:
+                    ev_hit = True
+                    tgt = str(ev.get('target') or '').strip()
+                    if tgt in room_set:
+                        ev_targets.add(tgt)
+            if ev_hit:
+                taints.append(('intimate_events', ev_targets if ev_targets else set(room_set)))
+
+    txt = _strip_unspoken_player_thoughts(text)
+    if txt.strip():
+        if _PRIVACY_LOCK_CUE_RE.search(txt):
+            taints.append(('lock_cue', set(room_set)))
+        if off_room and _OFFROOM_COVERT_CUE_RE.search(txt):
+            taints.append(('offroom_covert', set(room_set)))
+
+    if not taints:
+        return {'sensitive': False, 'witnesses': list(room_now), 'reasons': []}
+    allowed = None
+    reasons = []
+    for reason, wset in taints:
+        if reason not in reasons:
+            reasons.append(reason)
+        allowed = set(wset) if allowed is None else (allowed & set(wset))
+    allowed = allowed or set()
+    ordered_w = [h for h in ordered_cast if h in allowed]
+    return {'sensitive': True, 'witnesses': ordered_w, 'reasons': reasons}
 
 
 def _trim_continuity_hook_tail(raw_hook, max_chars=360):
@@ -3494,7 +3590,7 @@ def packet(story, prepared, key, text, command=None, previous_error='', selected
             'allowed_archive': [*omitted_archive,archive_index,memory_index],
             'allowed_memory_reads':projection['all_refs']+projection['allowed'], 'required_memory_reads':projection['required'],
             'required_history_reads':required_history,
-            'command': resolved, 'cast': effective['cast'], 'location': effective['location'],
+            'command': resolved, 'cast': effective['cast'], 'room_actors': history_audience, 'location': effective['location'],
             'secrets_unlocked': all_unlocked_scope, 'intimate_active': intimate_mode_now,
             'references': refs, 'last_committed_sequence': last_seq, 'recent_sequences': recent_seqs,
             'archive_index': archive_index, 'memory_index': memory_index, 'omitted_archive': omitted_archive,
@@ -3695,11 +3791,16 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         effective_state['contact_stopped'] = True
         eff_intl_v2.update(scene_active=False,session_beats=0,agreed_methods={})
     pflags_now = sc.compute_zone1_persona_flags(effective_state, memory_text)
-    fresh_z1_flags = dict(pflags_now, vig=sc._needs_vigilance_rules(effective_state,memory_text),
-                          intl=sc._needs_intimate_zone1(effective_state,memory_text))
+    fresh_z1_flags = dict(
+        pflags_now,
+        vig=sc._needs_vigilance_rules(effective_state, memory_text),
+        intl=sc._needs_intimate_zone1(effective_state, memory_text),
+        info_gap=sc._needs_info_gap_zone1({**effective_state, 'cast': list(cast or ())}),
+    )
     synced_flags_opt = opts.get('synced_zone1_flags') if isinstance(opts.get('synced_zone1_flags'), dict) else None
     scope = _delivery_scope(effective_state,layers_bundle,text_input)
     prev_hashes_opt = opts.get('prev_state_hashes') if isinstance(opts.get('prev_state_hashes'), dict) else None
+    is_dual_v2 = (protocol_mode == 'dual_stream_v2')
     can_reuse_z1_flags = (
         not is_fresh
         and last_seen_seq > 0
@@ -3709,23 +3810,32 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
         and {h: (synced_flags_opt.get('char_stage') or {}).get(h) for h in cast if h in save_store.HEROINES}
             == {h: (pflags_now.get('char_stage') or {}).get(h) for h in cast if h in save_store.HEROINES}
         and list(synced_flags_opt.get('unlocked_secrets') or ()) == list(pflags_now.get('unlocked_secrets') or ())
-        and bool(synced_flags_opt.get('vig')) == bool(fresh_z1_flags['vig'])
-        and bool(synced_flags_opt.get('intl')) == bool(fresh_z1_flags['intl'])
+        and (
+            is_dual_v2
+            or (
+                bool(synced_flags_opt.get('vig')) == bool(fresh_z1_flags['vig'])
+                and bool(synced_flags_opt.get('intl')) == bool(fresh_z1_flags['intl'])
+            )
+        )
     )
-    zone1_flags = dict(synced_flags_opt) if can_reuse_z1_flags else fresh_z1_flags
+    if can_reuse_z1_flags:
+        zone1_flags = dict(synced_flags_opt)
+        if 'info_gap' not in zone1_flags:
+            zone1_flags['info_gap'] = fresh_z1_flags['info_gap']
+    else:
+        zone1_flags = fresh_z1_flags
     anchor_history_mode = story_prefs.get('anchor_history_mode', 'balanced')
 
     zone0_global = sc.build_zone0_global(
         story.root, mode=protocol_mode, protagonist_style=protagonist_style,
         custom_rules=story_prefs,
     )
-    # Freeze only within the current witness and continuity boundary.
+    # Freeze strictly within location + cast + persona stage; dynamic room/witness bounds live in Zone 2 room_scope.
     zone1_scene = sc.build_zone1_scene(
         story.root, effective_state, cast, (),
         memory_text=memory_text, extra_text='', mode=protocol_mode,
         protagonist_style=protagonist_style, frozen_flags=zone1_flags,
     )
-    zone1_scene += '\n当前房间知情范围为' + ('、'.join(audience) or '仅徐志北') + '。另室人员没有目击权限。'
     zone0_sha = rr._digest(zone0_global.encode('utf-8'))
     zone1_sha = rr._digest(zone1_scene.encode('utf-8'))
 
@@ -4177,6 +4287,7 @@ def material_delivery_v2(story, key, job, chat_id, participant_id, options=None)
             'injected_guides': merged_injected_guides,
             'memory_fps': merged_memory_fps,
             'state_hashes': {**(session_delta.get('state_hashes') or {}),'scope':scope},
+            'privacy_guard': build_privacy_guard_meta(effective_state, text=text_input, op=req_op_v2),
         },
         'delivery': {
             'id': record['id'],

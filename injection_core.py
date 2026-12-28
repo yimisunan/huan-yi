@@ -11780,7 +11780,16 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     if isinstance(ss.get('present_actors'), list):
         valid_pool = set(active_cast or ()) | set(building_cast or ())
         cleaned_pa = [a for a in ss['present_actors'] if isinstance(a, str) and (not valid_pool or a in valid_pool)]
-        intl['present_actors'] = list(dict.fromkeys(cleaned_pa))
+        canon_order = list(dict.fromkeys([*(active_cast or ()), *(building_cast or ())]))
+        if canon_order:
+            cleaned_set = set(cleaned_pa)
+            ordered_pa = [a for a in canon_order if a in cleaned_set]
+            for a in cleaned_pa:
+                if a not in ordered_pa:
+                    ordered_pa.append(a)
+            intl['present_actors'] = ordered_pa
+        else:
+            intl['present_actors'] = list(dict.fromkeys(cleaned_pa))
         intl['room_confirmed'] = True
     prev_privacy_before_ss = str(intl.get('privacy') or 'open_public')
     eff_room_priv = set(intl.get('present_actors') or ()) | set(current_room or ())

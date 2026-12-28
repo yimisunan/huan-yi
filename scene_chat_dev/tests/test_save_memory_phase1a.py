@@ -178,19 +178,30 @@ class Phase1ASaveMemoryTests(unittest.TestCase):
             txt_i = '停一下，别碰了' if step == 3 else '继续聊家常'
             self.assertEqual(ir._delivery_scope(st_i, mem_i, txt_i), base_scope, f'Unexpected scope churn at step={step}')
 
-        # Hard boundaries MUST rotate scope: room cast change, locked_private flip, scene_active flip, location change
+        # Same-location lock flips, intimate transitions, and room actor moves/reorders keep scope stable
+        # (private eavesdrop isolation is handled by B2 private_witness_set guard + Zone 2 room_scope).
         st_priv = copy.deepcopy(state)
         st_priv['intimate']['privacy'] = 'locked_private'
-        self.assertNotEqual(ir._delivery_scope(st_priv, mem, '关上门'), base_scope)
+        self.assertEqual(ir._delivery_scope(st_priv, mem, '关上门'), base_scope)
 
         st_act = copy.deepcopy(state)
         st_act['intimate']['scene_active'] = True
-        self.assertNotEqual(ir._delivery_scope(st_act, mem, '贴近'), base_scope)
+        self.assertEqual(ir._delivery_scope(st_act, mem, '贴近'), base_scope)
 
+        # Hard boundaries MUST rotate scope: broad cast change and location change
         st_cast = copy.deepcopy(state)
         st_cast['cast'] = ['沈知韫', '苏婉青']
         st_cast['intimate']['present_actors'] = ['沈知韫', '苏婉青']
-        self.assertNotEqual(ir._delivery_scope(st_cast, mem, '寒暄'), base_scope)
+        cast_scope = ir._delivery_scope(st_cast, mem, '寒暄')
+        self.assertNotEqual(cast_scope, base_scope)
+
+        # Same broad cast across rooms or reordered present_actors MUST keep scope stable
+        st_room_sub = copy.deepcopy(st_cast)
+        st_room_sub['intimate']['present_actors'] = ['苏婉青']
+        self.assertEqual(ir._delivery_scope(st_room_sub, mem, '回客厅'), cast_scope)
+        st_room_rev = copy.deepcopy(st_cast)
+        st_room_rev['intimate']['present_actors'] = ['苏婉青', '沈知韫']
+        self.assertEqual(ir._delivery_scope(st_room_rev, mem, '入餐厅'), cast_scope)
 
         st_loc = copy.deepcopy(state)
         st_loc['location'] = '公司'

@@ -785,17 +785,32 @@ _INFO_GAP_TRIGGER_RE = re.compile(r'信息差|遗嘱|继承|承邺.*秘密|唯�
 _INFO_GAP_LONG_PARA_RE = re.compile(r'\n*【表里定基】[^\n]*')
 
 
-def _needs_full_info_gap_rule(state, memory_text='', extra_text=''):
+def _needs_info_gap_zone1(state):
+    """Stable persistent-state gating for Zone 1 【表里定基】 (never regex-scans volatile rolling memory_text)."""
     st = state if isinstance(state, dict) else {}
     mech = st.get('mechanics') if isinstance(st.get('mechanics'), dict) else {}
     unlocked = {str(x).strip() for x in (mech.get('secrets_unlocked') or ()) if str(x).strip()}
     if {'K01', 'K01_PUBLIC', 'K01_EXPOSED_XCY'} & unlocked:
         return True
-    cast = set(st.get('cast') or ())
-    if '徐承邺' in cast:
+    return '徐承邺' in set(st.get('cast') or ())
+
+
+def _needs_full_info_gap_rule(state, memory_text='', extra_text=''):
+    if _needs_info_gap_zone1(state):
         return True
     probe = f'{memory_text or ""}\n{extra_text or ""}'
     return bool(probe.strip() and _INFO_GAP_TRIGGER_RE.search(probe))
+
+
+def _load_info_gap_body(root, *, mode='dual_stream_v2'):
+    """Load authoritative 【表里定基】 paragraph from 世界观类.json (single source for Zone 1 and Zone 2 delta)."""
+    for entry in _load_kb_entries(root, '世界观类'):
+        if entry.get('enabled', True) is True and _entry_key(entry) == 'lore.信息差':
+            m_base = _INFO_GAP_LONG_PARA_RE.search(_strip_kb_noise(entry['content'], mode='foreground', protocol_mode=mode))
+            if m_base and m_base.group(0).strip():
+                return m_base.group(0).strip()
+            break
+    return ''
 
 
 def compile_knowledge_rules(root, state, memory_text='', extra_text='', mode='foreground',
@@ -3239,12 +3254,18 @@ def build_zone1_scene(root, state, cast, references=(), memory_text='', extra_te
         intl_on = bool(frozen_flags.get('intl'))
         char_stage = frozen_flags.get('char_stage') if isinstance(frozen_flags.get('char_stage'), dict) else {}
         unlocked_secrets = tuple(frozen_flags.get('unlocked_secrets') or ())
+        info_gap_on = (
+            bool(frozen_flags.get('info_gap'))
+            if 'info_gap' in frozen_flags
+            else _needs_info_gap_zone1({**(state or {}), 'cast': list(cast or ())})
+        )
     else:
         vig_on = _needs_vigilance_rules(state, memory_text)
         intl_on = _needs_intimate_zone1(state, memory_text)
         pflags = compute_zone1_persona_flags(state, memory_text)
         char_stage = pflags['char_stage']
         unlocked_secrets = tuple(pflags['unlocked_secrets'])
+        info_gap_on = _needs_info_gap_zone1({**(state or {}), 'cast': list(cast or ())})
 
     chars = compile_characters(
         root, cast, references, include_host=False,
@@ -3294,15 +3315,10 @@ def build_zone1_scene(root, state, cast, references=(), memory_text='', extra_te
         if intimate_body:
             sections.append('【本场激活亲密与高压肢体描写技法】\n' + intimate_body)
 
-    if mode == 'single_prefix_v2' or _needs_full_info_gap_rule(
-        {**(state or {}), 'cast': list(cast or ())}, memory_text, extra_text,
-    ):
-        for entry in _load_kb_entries(root, '世界观类'):
-            if entry.get('enabled', True) is True and _entry_key(entry) == 'lore.信息差':
-                m_base = _INFO_GAP_LONG_PARA_RE.search(_strip_kb_noise(entry['content'], mode='foreground', protocol_mode=mode))
-                if m_base and m_base.group(0).strip():
-                    sections.append(m_base.group(0).strip())
-                break
+    if mode == 'single_prefix_v2' or info_gap_on:
+        ig_body = _load_info_gap_body(root, mode=mode)
+        if ig_body:
+            sections.append(ig_body)
 
     if mode == 'single_prefix_v2':
         sys_rules = compile_knowledge_rules(root, state, memory_text, extra_text, mode='single', protocol_mode=mode)
@@ -4920,6 +4936,30 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     can_diff_blocks = (not include_full_anchor) and (mode == 'dual_stream_v2') and isinstance(prev_state_hashes, dict)
     unchanged_blocks = []
 
+    room_now_top = save_store.room_actors(intl_now, cast)
+    room_now_set = set(room_now_top)
+    off_room_top = [c for c in dict.fromkeys(cast or ()) if c not in room_now_set]
+    priv_code_top = str(intl_now.get('privacy') or 'open_public')
+    priv_label_top = save_store.PRIVACY_LABELS.get(priv_code_top, '公共开放')
+    sub_loc_top = str(intl_now.get('sub_location') or '').strip()
+    if off_room_top:
+        in_room_label = '、'.join(room_now_top) if room_now_top else '仅徐志北独自'
+        witness_rule_top = (
+            f"当前房间知情范围为{in_room_label}；同地另室的{'、'.join(off_room_top)}不在眼前、无目击与听觉权限，"
+            "严禁凭空知晓或影射另室此前/此刻未当面发生的对话与举动；未写明跨房汇合前不可直接开口插话。"
+        )
+    elif room_now_top:
+        witness_rule_top = f"当前房间知情范围为{'、'.join(room_now_top)}。另室或场外人员没有目击权限。"
+    else:
+        witness_rule_top = '当前房间知情范围为仅徐志北。另室人员没有目击权限，未写明入房汇合前不可直接开口。'
+    room_scope_block = {
+        'in_room': room_now_top,
+        **({'other_room_same_building': off_room_top} if off_room_top else {}),
+        **({'sub_location': sub_loc_top} if sub_loc_top else {}),
+        'privacy': priv_label_top,
+        'witness_rule': witness_rule_top,
+    }
+
     delta = {
         'mode': mode,
         'anchor': 'full_scene_start' if include_full_anchor else 'incremental_delta',
@@ -4928,6 +4968,7 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
         'stamina_before': (preview_cost or {}).get('before'),
         'location': location,
         'cast': cast,
+        'room_scope': room_scope_block,
         'scene_turns_in_place': scene_turns,
     }
     # Deterministic heroine arrival signals (only emitted when something actually happens)
@@ -5220,6 +5261,11 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
     vig_probe_text = turn_probe_text + ('\n' + json.dumps(sd, ensure_ascii=False) if sd else '')
     z1_vig = bool(zone1_flags.get('vig')) if isinstance(zone1_flags, dict) else _needs_vigilance_rules(state, memory_text)
     z1_intl = bool(zone1_flags.get('intl')) if isinstance(zone1_flags, dict) else _needs_intimate_zone1(state, memory_text)
+    z1_info_gap = (
+        bool(zone1_flags.get('info_gap'))
+        if (isinstance(zone1_flags, dict) and 'info_gap' in zone1_flags)
+        else _needs_info_gap_zone1({**(state or {}), 'cast': list(cast or ())})
+    )
     need_vig_now = _needs_vigilance_rules(state, memory_text)
     mentions_vig_now = _mentions_vigilance(vig_probe_text)
     if mode in ('dual_stream_v2', 'single_prefix_v2') and (need_vig_now or mentions_vig_now) and not z1_vig and 'vigilance' not in seen_guides_set:
@@ -5229,6 +5275,16 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             newly_injected_guides.append('vigilance')
         elif mentions_vig_now:
             delta['vigilance_turn_note'] = '本轮玩家提及徐承邺或监视相关词：遵循信息差与真实证据原则，未实际目击或来电前不凭空制造撞见或实锤。'
+    if (
+        mode == 'dual_stream_v2'
+        and not z1_info_gap
+        and 'info_gap' not in seen_guides_set
+        and _needs_full_info_gap_rule({**(state or {}), 'cast': list(cast or ())}, memory_text, turn_probe_text)
+    ):
+        ig_body_z2 = _load_info_gap_body(root, mode=mode)
+        if ig_body_z2:
+            delta['info_gap_rule'] = ig_body_z2
+            newly_injected_guides.append('info_gap')
 
     if sd:
         delta['surprise_directive'] = sd

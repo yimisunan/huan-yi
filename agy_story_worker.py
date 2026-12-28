@@ -2193,11 +2193,13 @@ class AgyStoryWorker:
             'reset_reason': '',
             'last_committed_seq': 0,
             'last_tail_hook': '',
+            'last_tail_hook_witnesses': None,
             'zone1_flags': None,
             'injected_refs': [],
             'injected_guides': [],
             'memory_fps': [],
             'state_hashes': {},
+            'private_witness_set': None,
             'dirty': True,
         }
 
@@ -2344,8 +2346,10 @@ class AgyStoryWorker:
         self.live_meta['injected_guides'] = []
         self.live_meta['memory_fps'] = []
         self.live_meta['state_hashes'] = {}
+        self.live_meta['private_witness_set'] = None
         if not keep_tail_hook:
             self.live_meta['last_tail_hook'] = ''
+            self.live_meta['last_tail_hook_witnesses'] = None
         if clear_seq:
             self.live_meta['last_committed_seq'] = 0
         self.live_meta['dirty'] = True
@@ -2636,6 +2640,50 @@ class AgyStoryWorker:
                 cid, cerr = self._apply_control_command(cmd)
                 self.report_control(ack_id=cid, ack_error=cerr, allow_commands=True)
 
+    def _merge_privacy_guard(self, guard: dict | None) -> None:
+        """Accumulate session-level B2 eavesdrop-leak witness intersection for sensitive turns."""
+        if not isinstance(guard, dict) or not guard.get('sensitive'):
+            return
+        w_turn = {str(x).strip() for x in (guard.get('witnesses') or ()) if str(x).strip()}
+        prev = self.live_meta.get('private_witness_set')
+        merged = w_turn if prev is None else (set(prev) & w_turn)
+        self.live_meta['private_witness_set'] = merged
+        prev_thw = self.live_meta.get('last_tail_hook_witnesses')
+        if prev_thw is not None:
+            self.live_meta['last_tail_hook_witnesses'] = set(prev_thw) & merged
+        elif self.live_meta.get('last_tail_hook'):
+            self.live_meta['last_tail_hook_witnesses'] = set(merged)
+
+    def _can_forward_tail_hook(self, task: dict) -> bool:
+        """Return True iff last_tail_hook can safely bridge into `task`'s room without leaking to unseen actors."""
+        if not self.live_meta.get('last_tail_hook'):
+            return False
+        allowed = self.live_meta.get('last_tail_hook_witnesses')
+        if allowed is None:
+            return True
+        raw_room = task.get('room_actors')
+        if not isinstance(raw_room, list):
+            return False
+        next_room = {str(x).strip() for x in raw_room if str(x).strip()}
+        return not bool(next_room - set(allowed))
+
+    def _record_tail_hook(self, tail_hook: str, room_actors) -> None:
+        if not tail_hook:
+            return
+        self.live_meta['last_tail_hook'] = tail_hook
+        base_w = (
+            {str(x).strip() for x in room_actors if str(x).strip()}
+            if isinstance(room_actors, list)
+            else None
+        )
+        priv_w = self.live_meta.get('private_witness_set')
+        if priv_w is not None:
+            self.live_meta['last_tail_hook_witnesses'] = (
+                (base_w & set(priv_w)) if base_w is not None else set(priv_w)
+            )
+        else:
+            self.live_meta['last_tail_hook_witnesses'] = base_w
+
     def _ensure_session_for_task(self, task: dict) -> bool:
         """Check whether current Stage 1 session must be rotated before claiming material.
 
@@ -2670,11 +2718,32 @@ class AgyStoryWorker:
             if self.session is not None:
                 self.session.close()
                 self.session = None
+            prev_priv_guard = self.live_meta.get('private_witness_set')
+            raw_room_cold = task.get('room_actors')
+            next_room_cold = (
+                {str(x).strip() for x in raw_room_cold if str(x).strip()}
+                if isinstance(raw_room_cold, list) else None
+            )
+            eavesdrop_tail_block = (
+                (prev_priv_guard is not None and (next_room_cold is None or bool(next_room_cold - set(prev_priv_guard))))
+                or (not self._can_forward_tail_hook(task))
+            )
             if save_changed:
                 self.live_meta['last_tail_hook'] = ''
+                self.live_meta['last_tail_hook_witnesses'] = None
                 self.live_meta['last_committed_seq'] = 0
-            elif scope_changed or nonce_changed:
+            elif scope_changed or nonce_changed or eavesdrop_tail_block:
                 self.live_meta['last_tail_hook'] = ''
+                self.live_meta['last_tail_hook_witnesses'] = None
+            self.live_meta['zone0_sha'] = ''
+            self.live_meta['zone1_sha'] = ''
+            self.live_meta['turn_count'] = 0
+            self.live_meta['zone1_flags'] = None
+            self.live_meta['injected_refs'] = []
+            self.live_meta['injected_guides'] = []
+            self.live_meta['memory_fps'] = []
+            self.live_meta['state_hashes'] = {}
+            self.live_meta['private_witness_set'] = None
             self.live_meta['pending_rollover'] = False
             self.live_meta['save_epoch'] = save_epoch
             self.live_meta['interaction_scope'] = interaction_scope
@@ -2710,6 +2779,21 @@ class AgyStoryWorker:
             self.live_meta['session_nonce'] = session_nonce
             self.live_meta['identity'] = identity
             return True
+        priv_guard = self.live_meta.get('private_witness_set')
+        if priv_guard is not None:
+            raw_room = task.get('room_actors')
+            unseen_or_unknown = (
+                (not isinstance(raw_room, list))
+                or bool({str(x).strip() for x in raw_room if str(x).strip()} - set(priv_guard))
+            )
+            if unseen_or_unknown:
+                self._reset_session('私密互动后有新听众入场，防串听切干净会话', keep_tail_hook=False)
+                self.live_meta['pending_rollover'] = False
+                self.live_meta['save_epoch'] = save_epoch
+                self.live_meta['interaction_scope'] = interaction_scope
+                self.live_meta['session_nonce'] = session_nonce
+                self.live_meta['identity'] = identity
+                return True
         cur_turns = int(self.live_meta.get('turn_count') or 0)
         if cur_turns >= max_turns:
             cluster_pending = bool(task.get('cluster_pending'))
@@ -2796,7 +2880,7 @@ class AgyStoryWorker:
                     'last_committed_sequence': int(self.live_meta.get('last_committed_seq') or 0),
                     'is_fresh_session': fresh_flag,
                 }
-                if fresh_flag and (not is_stage2_only) and self.live_meta.get('last_tail_hook'):
+                if fresh_flag and (not is_stage2_only) and self._can_forward_tail_hook(task):
                     m_body['continuity_hook'] = self.live_meta['last_tail_hook']
                 if not fresh_flag:
                     if self.live_meta.get('zone1_flags') is not None:
@@ -3250,11 +3334,14 @@ class AgyStoryWorker:
                     self.live_meta['injected_guides'] = sm.get('injected_guides') or []
                     self.live_meta['memory_fps'] = sm.get('memory_fps') or []
                     self.live_meta['state_hashes'] = sm.get('state_hashes')
+                    self._merge_privacy_guard(sm.get('privacy_guard'))
+                if isinstance(cl_res, dict):
+                    self._merge_privacy_guard(cl_res.get('after_privacy_guard'))
                 self.live_meta['turn_count'] = int(self.live_meta.get('turn_count') or 0) + 1
                 # Do NOT advance last_committed_seq on unsealed cluster beats; keep it aligned with RoundStore ledger.
                 tail_hook_cl = build_tail_hook(final_msgs)
                 if tail_hook_cl:
-                    self.live_meta['last_tail_hook'] = tail_hook_cl
+                    self._record_tail_hook(tail_hook_cl, task.get('room_actors'))
                 self.live_meta['dirty'] = False
                 self.last_error = ''
                 return cl_res
@@ -3609,9 +3696,6 @@ class AgyStoryWorker:
                     if not is_cluster_seal_commit:
                         self.live_meta['turn_count'] = int(self.live_meta.get('turn_count') or 0) + 1
                     self.live_meta['last_committed_seq'] = seq
-                    tail_hook = build_tail_hook(final_msgs)
-                    if tail_hook:
-                        self.live_meta['last_tail_hook'] = tail_hook
                     if not is_cluster_seal_commit:
                         if 'zone1_flags' in smeta:
                             self.live_meta['zone1_flags'] = smeta['zone1_flags']
@@ -3623,6 +3707,15 @@ class AgyStoryWorker:
                             self.live_meta['memory_fps'] = smeta['memory_fps']
                         if isinstance(smeta.get('state_hashes'), dict):
                             self.live_meta['state_hashes'] = smeta['state_hashes']
+                        self._merge_privacy_guard(smeta.get('privacy_guard'))
+                        self._merge_privacy_guard(res.get('after_privacy_guard'))
+                    else:
+                        self._merge_privacy_guard(res.get('after_privacy_guard'))
+                    tail_hook = build_tail_hook(final_msgs)
+                    if tail_hook:
+                        after_pg_w = (res.get('after_privacy_guard') or {}).get('witnesses') if isinstance(res.get('after_privacy_guard'), dict) else None
+                        th_room = after_pg_w if isinstance(after_pg_w, list) else task.get('room_actors')
+                        self._record_tail_hook(tail_hook, th_room)
                     if is_cluster_seal_commit:
                         max_t = max(2, min(30, int(self.cfg['session'].get('max_turns') or 12)))
                         if self.live_meta.get('pending_rollover') or int(self.live_meta.get('turn_count') or 0) >= max_t:

@@ -3709,6 +3709,11 @@ class StoryService:
                               'entry_mode': job.get('entry_mode'), 'save_epoch': cur_epoch_claim,
                               'prefs_epoch': self._prefs_epoch(),
                               'interaction_scope': context.get('interaction_scope'),
+                              'room_actors': list(
+                                  context['room_actors']
+                                  if isinstance(context.get('room_actors'), list)
+                                  else (context.get('cast') or ())
+                              ),
                               'packet_bytes': self.store._path(context['packet']['path']).stat().st_size if context.get('packet') and self.store._path(context['packet']['path']).is_file() else 0,
                               'story_protocol': STORY_PROTOCOL, 'reading_preflight': 1,
                               'round_identity': {'schema_version': 1, **{field: job[field] for field in
@@ -4243,6 +4248,33 @@ class StoryService:
             ir.save_persona_correction(self.root, save_epoch=cur_epoch, hint=hint, source_request_id=key)
         return res
 
+    def _post_turn_privacy_guard(self, key, files, *, text='', op=None):
+        """Compute post-commit B2 privacy taint metadata from committed save state & assembled resolution."""
+        try:
+            post_state = ir.view(self.store, files)
+            res_obj = None
+            op_eff = op
+            txt_eff = str(text or '')
+            ap = self._blob(key, '.assembled.json')
+            if ap.is_file():
+                asm = json.loads(ap.read_bytes())
+                if isinstance(asm, dict):
+                    if isinstance(asm.get('resolution'), dict):
+                        res_obj = asm['resolution']
+                    if op_eff is None and isinstance(asm.get('operation'), dict):
+                        op_eff = asm['operation']
+            cp = self._blob(key, '.context.json')
+            if cp.is_file():
+                ctx = json.loads(cp.read_bytes())
+                if isinstance(ctx, dict):
+                    if op_eff is None and isinstance(ctx.get('command'), dict):
+                        op_eff = ctx['command']
+                    if not txt_eff:
+                        txt_eff = str(((ctx.get('v2_packet_meta') or {}).get('input')) or '')
+            return ir.build_privacy_guard_meta(post_state, text=txt_eff, op=op_eff, resolution=res_obj)
+        except Exception:
+            return None
+
     def _finish(self, key, stage1_fallback=None):
         with self.store._locked():
             existing=self._read()['jobs'][key]
@@ -4253,6 +4285,7 @@ class StoryService:
             with self.store._locked():
                 state = self._read()
                 current = state['jobs'][key]
+                after_privacy_guard = None
                 if current['status'] == 'committed':
                     ir.clear_stage1_checkpoint(self, key)
                     current['has_stage1_checkpoint'] = False
@@ -4272,9 +4305,12 @@ class StoryService:
                     mi.clear_micro_state(self.root)
                     self._write(state)
                     self._promote_pending_undo(key)
-                    self._gc_runtime_artifacts(state)
+                    cur_files_f = None
                     try:
                         cur_files_f = self.store._files()
+                        after_privacy_guard = self._post_turn_privacy_guard(
+                            key, cur_files_f, text=str(current.get('action') or ''), op=current.get('operation'),
+                        )
                         seg = ir.segment(self.root, cur_files_f)
                         if seg and seg.get('messages'):
                             committed_msgs = list(seg['messages'])
@@ -4296,6 +4332,7 @@ class StoryService:
                                 mi.sync_story_phone_events(self.root, cur_ep_f, [partial_seg_f], st_f)
                     except Exception:
                         committed_msgs = []
+                    self._gc_runtime_artifacts(state)
                 elif current['status'] == 'failed':
                     saved_cp = False
                     if stage1_fallback and ir.is_settlement_retryable_error(current.get('error', '')):
@@ -4322,7 +4359,10 @@ class StoryService:
                         key, stage='finish', status='conflict',
                         error=current.get('error', ''), job=current,
                     )
-                pub = {'task': self._public(current)}
+                pub = {
+                    'task': self._public(current),
+                    **({'after_privacy_guard': after_privacy_guard} if isinstance(after_privacy_guard, dict) else {}),
+                }
             self._clear_preview(key)
             if committed_msgs:
                 self._on_turn_committed_tts(key, committed_seg_id if current['status'] == 'committed' else '', committed_msgs)
@@ -4376,16 +4416,24 @@ class StoryService:
                     key, stage='commit', status=current['status'],
                     error=current.get('error', ''), job=current,
                 )
+            after_privacy_guard_nc = None
             if current['status'] == 'committed':
                 self._promote_pending_undo(key)
                 try:
-                    seg = ir.segment(self.root, self.store._files())
+                    cur_files_nc = self.store._files()
+                    seg = ir.segment(self.root, cur_files_nc)
                     if seg and seg.get('messages'):
                         committed_msgs = list(seg['messages'])
                         committed_seg_id = str(seg.get('id') or '')
+                    after_privacy_guard_nc = self._post_turn_privacy_guard(
+                        key, cur_files_nc, text=str(current.get('action') or ''), op=current.get('operation'),
+                    )
                 except Exception:
                     committed_msgs = []
-            pub = {'task': self._public(current)}
+            pub = {
+                'task': self._public(current),
+                **({'after_privacy_guard': after_privacy_guard_nc} if isinstance(after_privacy_guard_nc, dict) else {}),
+            }
         self._clear_preview(key)
         if committed_msgs:
             self._on_turn_committed_tts(key, committed_seg_id, committed_msgs)
@@ -4972,7 +5020,15 @@ class StoryService:
             mi.clear_micro_state(self.root)
             mi.consume_phone_bridge(self.root, cur_epoch, new_anchor_id=beat['id'])
             summary = scluster.cluster_summary(new_cl)
-            pub = {'task': self._public(job), 'cluster': summary, 'beat': scluster.public_beat_segment(beat, is_current=True)}
+            after_pg_cl = self._post_turn_privacy_guard(
+                key, files, text=str(job.get('action') or ''), op=job.get('operation'),
+            )
+            pub = {
+                'task': self._public(job),
+                'cluster': summary,
+                'beat': scluster.public_beat_segment(beat, is_current=True),
+                **({'after_privacy_guard': after_pg_cl} if isinstance(after_pg_cl, dict) else {}),
+            }
         self._clear_preview(key)
         if not interrupted_flag and messages:
             self._on_turn_committed_tts(key, str(beat['id']), list(messages))

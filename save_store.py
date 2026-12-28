@@ -238,7 +238,11 @@ def su_cover_confirmed(intel):
 
 def room_actors(intimate, cast):
     known = intimate.get('present_actors') or intimate.get('room_confirmed')
-    return [h for h in (intimate.get('present_actors', []) if known else cast) if h in cast]
+    ordered_cast = list(dict.fromkeys(cast or ()))
+    if not known:
+        return ordered_cast
+    present_set = set(intimate.get('present_actors') or ())
+    return [h for h in ordered_cast if h in present_set]
 
 
 def effective_npc_location(state, who):
