@@ -12510,7 +12510,8 @@
         const innerTxt = subMatch[2].trim();
         const subKey = `${speaker || ''}|${surfaceTxt}|${innerTxt}`;
         const startVeiled = allowVeil && !revealedSubtextKeys.has(subKey);
-        const ruby = node('ruby', 'subtext-ruby ' + (startVeiled ? 'is-veiled' : 'is-decoded'));
+        const isLongSub = surfaceTxt.length > 8 || innerTxt.length > 10;
+        const ruby = node('span', 'subtext-ruby ' + (startVeiled ? 'is-veiled' : 'is-decoded') + (isLongSub ? ' is-long-subtext' : ''));
         ruby.tabIndex = 0;
         ruby.setAttribute('role', 'button');
         ruby.setAttribute('aria-expanded', String(!startVeiled));
@@ -12518,7 +12519,7 @@
         ruby.title = startVeiled ? '轻划 / 按住 / 点按剥开潜台词' : '点击透视 / 收起潜台词';
         ruby.append(
           node('span', 'subtext-surface', surfaceTxt),
-          node('rt', 'subtext-rt', innerTxt)
+          node('span', 'subtext-rt', innerTxt)
         );
         const revealVeil = () => {
           if (!ruby.classList.contains('is-veiled')) return false;
@@ -17837,11 +17838,12 @@
       node('div', 'shop-balance-num', String(points)),
       node('div', 'shop-balance-sub', '商业嗅觉 ' + hostBiz + ' · 最高堕落 ' + maxDep + ' · 魅力 ' + hostCharm + discLabel + bizDiscLabel + ' · 免耗体力 · 即时入囊')
     );
-    const balActs = node('div', 'shop-context-btns');
+    const balActs = node('div', 'shop-context-btns shop-balance-acts');
     const shopUndoInfo = shopCatalog?.shop_undo;
     if (shopUndoInfo?.available) {
       const undoBuyBtn = node('button', 'btn-outline', '撤销购买·' + (shopUndoInfo.item_name || '').slice(0, 8));
       undoBuyBtn.type = 'button';
+      undoBuyBtn.title = '退回 ' + (shopUndoInfo.price_paid || 0) + ' 积分（不占用剧情撤回名额）';
       undoBuyBtn.disabled = shopBusy || !canTransactDeterministic();
       undoBuyBtn.onclick = () => void undoLastShopPurchase();
       balActs.append(undoBuyBtn);
@@ -17851,7 +17853,6 @@
     bagBtn.onclick = () => openHub('bag');
     balActs.append(bagBtn);
     balCard.append(balMain, balActs);
-    if (!shopUndoInfo?.available && shopUndoInfo?.reason) balCard.append(node('p','muted',shopUndoInfo.reason));
     pane.append(balCard);
     if (shopCatalog?.pending_proposals?.length) {
       const proposals = node('details', 'shop-context-card');

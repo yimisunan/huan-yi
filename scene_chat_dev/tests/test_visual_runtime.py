@@ -759,6 +759,7 @@ class Elem {
   querySelectorAll() { return []; }
   querySelector() { return null; }
   closest() { return null; }
+  contains() { return false; }
   cloneNode() { return new Elem(this.tagName); }
   setSelectionRange() {}
   getBoundingClientRect() { return { top: 0, bottom: 40, left: 0, right: 320, width: 320, height: 40 }; }
@@ -983,6 +984,325 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
         )
         self.assertEqual(proc.returncode, 0, f'Staged reveal E2E failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}')
         self.assertIn('STAGED_REVEAL_E2E_OK', proc.stdout)
+
+    def test_shop_balance_and_subtext_flow_layout(self):
+        import subprocess
+        css = (REPO / 'story_client.css').read_text(encoding='utf-8')
+        # 1. Subtext component must not use native <ruby> layout that overflows narrow viewports
+        self.assertNotIn('ruby-position:', css)
+        self.assertNotIn('-webkit-ruby-position:', css)
+        self.assertIn('.subtext-ruby.is-veiled', css)
+        self.assertIn('.subtext-ruby.is-long-subtext.is-decoded > .subtext-rt', css)
+        self.assertIn('.shop-balance-acts', css)
+        self.assertIn('.shop-balance-acts > .btn-outline', css)
+
+        # 2. Runtime DOM verification for subtext flow layout + shop balance card undo suppression
+        probe = r"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+const html = fs.readFileSync(process.argv[1], 'utf8');
+const js = fs.readFileSync(process.argv[2], 'utf8');
+const voiceJs = fs.readFileSync(process.argv[3], 'utf8');
+
+class Elem {
+  constructor(tag = 'div', id = '') {
+    this.tagName = tag.toUpperCase();
+    this.id = id;
+    this.children = [];
+    this.style = { setProperty() {}, removeProperty() {} };
+    this.dataset = {};
+    this.attributes = {};
+    this.listeners = {};
+    this.hidden = false;
+    this.disabled = false;
+    this.open = false;
+    this.value = '';
+    this.title = '';
+    this.tabIndex = 0;
+    this.scrollTop = 0;
+    this.scrollHeight = 400;
+    this.clientHeight = 400;
+    this.parentElement = null;
+    this._cls = new Set();
+    const self = this;
+    this.classList = {
+      add(...xs) { xs.forEach(x => x && self._cls.add(x)); },
+      remove(...xs) { xs.forEach(x => self._cls.delete(x)); },
+      toggle(x, f) { if (f === undefined) { if (self._cls.has(x)) { self._cls.delete(x); return false; } self._cls.add(x); return true; } if (f) self._cls.add(x); else self._cls.delete(x); return !!f; },
+      contains(x) { return self._cls.has(x); },
+    };
+  }
+  set className(v) { this._cls = new Set(String(v || '').split(/\s+/).filter(Boolean)); }
+  get className() { return [...this._cls].join(' '); }
+  set textContent(v) { this._txt = String(v ?? ''); this.children = []; }
+  get textContent() { return this.children.length ? this.children.map(c => c.textContent || '').join('') : (this._txt || ''); }
+  set innerHTML(v) { this._txt = String(v || ''); this.children = []; }
+  get innerHTML() { return this._txt || ''; }
+  get childElementCount() { return this.children.length; }
+  get options() { return this.children; }
+  get firstElementChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children[this.children.length - 1] || null; }
+  pause() {}
+  play() { return Promise.resolve(); }
+  load() {}
+  append(...xs) {
+    for (const x of xs) {
+      if (x == null) continue;
+      if (typeof x === 'string') { this.children.push({ textContent: x, nodeType: 3 }); continue; }
+      x.parentElement = this;
+      this.children.push(x);
+    }
+  }
+  insertBefore(n) { if (n && typeof n === 'object') { n.parentElement = this; this.children.unshift(n); } }
+  after(...nodes) {
+    if (!this.parentElement) return;
+    const idx = this.parentElement.children.indexOf(this);
+    const objs = nodes.filter(n => n && typeof n === 'object');
+    for (const n of objs) n.parentElement = this.parentElement;
+    if (idx >= 0) this.parentElement.children.splice(idx + 1, 0, ...objs);
+    else this.parentElement.children.push(...objs);
+  }
+  replaceChildren(...xs) { this.children = []; this.append(...xs); }
+  remove() {}
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  setSelectionRange() {}
+  cloneNode() { return new Elem(this.tagName); }
+  setAttribute(k, v) { this.attributes[k] = String(v); if (k === 'id') this.id = String(v); }
+  getAttribute(k) { return this.attributes[k] ?? null; }
+  removeAttribute(k) { delete this.attributes[k]; }
+  addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+  removeEventListener() {}
+  focus() {}
+  scrollTo() {}
+  scrollIntoView() {}
+  closest() { return null; }
+  contains() { return false; }
+  getBoundingClientRect() { return { top: 0, left: 0, width: 320, height: 44 }; }
+  _walk(pred, out = []) {
+    for (const c of this.children) {
+      if (!c || typeof c !== 'object') continue;
+      if (pred(c)) out.push(c);
+      if (typeof c._walk === 'function') c._walk(pred, out);
+    }
+    return out;
+  }
+  querySelectorAll(sel) {
+    if (sel.startsWith('.')) {
+      const cls = sel.slice(1);
+      return this._walk(c => c.classList && c.classList.contains(cls));
+    }
+    if (sel === 'button') return this._walk(c => c.tagName === 'BUTTON');
+    return [];
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+
+const byId = new Map();
+for (const m of html.matchAll(/\bid=["']([^"']+)["']/g)) {
+  if (!byId.has(m[1])) byId.set(m[1], new Elem('div', m[1]));
+}
+const shopTabBtn = new Elem('button');
+shopTabBtn.className = 'hub-tab';
+shopTabBtn.dataset.tab = 'shop';
+const hostTabBtn = new Elem('button');
+hostTabBtn.className = 'hub-tab';
+hostTabBtn.dataset.tab = 'host';
+const worldTabs = byId.get('worldTabs');
+if (worldTabs) worldTabs.append(hostTabBtn, shopTabBtn);
+
+const docEl = new Elem('html');
+const bodyEl = new Elem('body');
+const storage = new Map();
+
+let shopUndoPayload = {
+  available: false,
+  reason: '该笔购买之后已有新的剧情、转赠或存档改动，请先撤回相关剧情后再试',
+  item_name: '素银茶匙',
+  price_paid: 28,
+};
+let curRev = 'rev-ui-fix-1';
+
+const makeLivePayload = () => ({
+  interaction_protocol: 3,
+  state_version: curRev === 'rev-ui-fix-1' ? 3 : 4,
+  save_epoch: 'ep-ui-fix',
+  revision: curRev,
+  world: {
+    clock: { day: 1, time: '16:40', weekday: '周二' },
+    location: '徐家主宅',
+    sublocation: '二楼廊口',
+    privacy: '半私密',
+    cast: ['苏婉青'],
+    presence: { '徐志北': '徐家主宅', '苏婉青': '徐家主宅' },
+    interaction: { count: 3, actions: 3 },
+    panels: ['[系统宿主] 积分 108 | 商业嗅觉 12 | 魅力 70 | 体力 47/100'],
+    items: [],
+    characters: [],
+    host: { name: '徐志北', attributes: {} },
+    policy: { locations: ['徐家主宅', '公司'] },
+    progression: { stamina: 47, max_stamina: 100, points: 108, item_budget: 2, runtime: { phase: 'day', day: 1, time: '16:40', clock: { day: 1, time: '16:40' } }, costs: { A: 5, B: 10, C: 15 } },
+    visual_assets: { scenes: {}, characters: {} },
+    buffs: {},
+    physiology: {},
+  },
+  history: [{
+    id: 'seg-sub-1',
+    sequence: 1,
+    location: '徐家主宅',
+    messages: [
+      {
+        kind: 'dialogue',
+        speaker: '苏婉青',
+        text: '那就劳烦老周了。｛没关系｜其实在意｝｛承邺外头忙着谈事，寄东西回宅里都只顾着撑面子｜接过茶匙时指尖却微微发颤，被你近在咫尺的温热气息笼罩着，心口还扑通跳个不停｝',
+      },
+    ],
+    decision: { prompt: '此刻你打算？', options: [{ id: 'A', text: '继续' }] },
+  }],
+  playback: { segment_id: 'seg-sub-1', revealed: 1, total: 1, completed: true, bootstrap: false },
+  has_older: false,
+  bridge_connected: true,
+  bridge: {},
+  task: null,
+});
+
+const makeShopPayload = () => ({
+  revision: curRev,
+  save_epoch: 'ep-ui-fix',
+  points: 108,
+  host_biz: 12,
+  max_depravity: 10,
+  host_charm: 70,
+  charm_discount: 1,
+  concierge_biz_discount: 1,
+  unlocked_grade: 'T2',
+  items: [],
+  dynamic_items: [],
+  dynamic_count: 1,
+  dynamic_limit: 30,
+  recent: [],
+  pending_proposals: [],
+  can_transact: true,
+  busy: false,
+  shop_undo: shopUndoPayload,
+});
+
+let shopFetchCount = 0;
+const sandbox = {
+  console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
+  requestAnimationFrame: fn => fn(),
+  cancelAnimationFrame: () => {},
+  URL: { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} },
+  Blob: class {},
+  location: { origin: 'http://127.0.0.1:5000', href: 'http://127.0.0.1:5000/' },
+  navigator: { vibrate: () => {} },
+  innerHeight: 800,
+  matchMedia: () => ({ matches: false }),
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  localStorage: {
+    getItem: k => storage.has(k) ? storage.get(k) : null,
+    setItem: (k, v) => storage.set(k, String(v)),
+    removeItem: k => storage.delete(k),
+  },
+  document: {
+    hidden: false,
+    documentElement: docEl,
+    body: bodyEl,
+    getElementById: id => byId.get(id) || null,
+    createElement: tag => new Elem(tag),
+    createElementNS: (_ns, tag) => new Elem(tag),
+    createTextNode: txt => ({ nodeType: 3, textContent: String(txt) }),
+    querySelectorAll: sel => (sel === '#worldTabs .hub-tab' || sel === '.hub-tab') ? [hostTabBtn, shopTabBtn] : [],
+    querySelector: sel => (sel === '#worldTabs .hub-tab' || sel === '.hub-tab') ? shopTabBtn : null,
+    addEventListener: () => {},
+  },
+  fetch: async url => {
+    const u = String(url || '');
+    const mkHdrs = () => ({ get: k => String(k).toLowerCase() === 'content-type' ? 'application/json' : '' });
+    if (u.startsWith('/api/story/live')) {
+      const lp = makeLivePayload();
+      return { ok: true, status: 200, headers: mkHdrs(), json: async () => lp, text: async () => JSON.stringify(lp) };
+    }
+    if (u.startsWith('/api/story/shop')) {
+      shopFetchCount += 1;
+      const sp = makeShopPayload();
+      return { ok: true, status: 200, headers: mkHdrs(), json: async () => sp, text: async () => JSON.stringify(sp) };
+    }
+    return { ok: true, status: 200, headers: mkHdrs(), json: async () => ({}), text: async () => '{}' };
+  },
+  EventSource: undefined, AbortController,
+  Headers: typeof Headers !== 'undefined' ? Headers : class {},
+  Response: typeof Response !== 'undefined' ? Response : class {},
+};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+const ctx = vm.createContext(sandbox);
+vm.runInContext(voiceJs, ctx);
+vm.runInContext(js, ctx);
+
+const wait = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  await wait(80);
+  // 1. Check subtext nodes: both SPAN (not RUBY/RT), short vs long classification, veil -> decode -> collapse
+  const subs = byId.get('messages')._walk(c => c.classList && c.classList.contains('subtext-ruby'));
+  assert.strictEqual(subs.length, 2, 'Expected 2 subtext nodes, got ' + subs.length + ' | status=' + byId.get('status').textContent + ' | msgs=' + byId.get('messages').textContent);
+  for (const s of subs) {
+    assert.strictEqual(s.tagName, 'SPAN', 'Subtext wrapper must be SPAN, got ' + s.tagName);
+    const rt = s.querySelector('.subtext-rt');
+    assert.ok(rt, 'Missing .subtext-rt child');
+    assert.strictEqual(rt.tagName, 'SPAN', 'Subtext inner node must be SPAN, got ' + rt.tagName);
+    assert.ok(s.classList.contains('is-veiled'), 'Expected initial veiled state in veil mode');
+    assert.strictEqual(s.getAttribute('aria-expanded'), 'false');
+  }
+  assert.strictEqual(subs[0].classList.contains('is-long-subtext'), false, 'Short subtext must stay inline');
+  assert.strictEqual(subs[1].classList.contains('is-long-subtext'), true, 'Long subtext must carry is-long-subtext');
+  // Click long subtext to reveal -> then click again to collapse
+  subs[1].onclick({ stopPropagation() {} });
+  assert.strictEqual(subs[1].classList.contains('is-veiled'), false);
+  assert.strictEqual(subs[1].classList.contains('is-decoded'), true);
+  assert.strictEqual(subs[1].getAttribute('aria-expanded'), 'true');
+  subs[1].onclick({ stopPropagation() {} });
+  assert.strictEqual(subs[1].classList.contains('is-decoded'), false);
+  assert.strictEqual(subs[1].getAttribute('aria-expanded'), 'false');
+
+  // 2. Open World Hub dialog then switch to Shop tab with available=false + reason -> balance card MUST NOT display the stale reason
+  byId.get('world').onclick();
+  shopTabBtn.onclick();
+  await wait(80);
+  const pane = byId.get('worldContent');
+  const balCard1 = pane.querySelector('.shop-balance-card');
+  assert.ok(balCard1, 'Expected .shop-balance-card rendered');
+  assert.strictEqual(shopFetchCount, 1, 'Expected 1 shop fetch before refresh, got ' + shopFetchCount);
+  assert.strictEqual(balCard1.textContent.includes('该笔购买之后'), false, 'Stale shop_undo reason must not pollute balance card');
+  const acts1 = balCard1.querySelector('.shop-balance-acts');
+  assert.ok(acts1, 'Expected .shop-balance-acts wrapper');
+  assert.strictEqual(acts1.querySelectorAll('button').length, 1, 'Only 查看行囊 expected when undo unavailable');
+
+  // 3. Switch shop_undo to available=true (bump revision to refresh shop catalog) -> balance card renders undo + 查看行囊
+  curRev = 'rev-ui-fix-2';
+  shopUndoPayload = { available: true, reason: '', item_name: '素银茶匙', price_paid: 28, purchase_request_id: 'buy-1' };
+  await byId.get('refresh').onclick();
+  await wait(80);
+  assert.ok(shopFetchCount >= 2, 'Expected refreshed shop fetch, got ' + shopFetchCount);
+  const balCard2 = pane.querySelector('.shop-balance-card');
+  const btns2 = balCard2.querySelector('.shop-balance-acts').querySelectorAll('button');
+  assert.strictEqual(btns2.length, 2, 'Expected undo + bag buttons when undo available, got: ' + btns2.map(b => b.textContent).join(','));
+  assert.ok(btns2[0].textContent.includes('撤销购买·素银茶匙'));
+  console.log('SHOP_AND_SUBTEXT_UI_FIX_OK');
+  process.exit(0);
+})().catch(err => {
+  console.error('SHOP_AND_SUBTEXT_UI_FIX_FAIL', err);
+  process.exit(1);
+});
+"""
+        proc = subprocess.run(
+            ['node', '-e', probe, str(REPO / 'main_template.html'), str(REPO / 'story_client.js'), str(REPO / 'voice_client.js')],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, f'Shop & Subtext UI fix probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}')
+        self.assertIn('SHOP_AND_SUBTEXT_UI_FIX_OK', proc.stdout)
 
 
 if __name__ == '__main__':

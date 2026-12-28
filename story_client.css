@@ -1006,38 +1006,115 @@
     border-radius: 2px;
     padding: 0 1px;
   }
-  .subtext-ruby { ruby-position: over; -webkit-ruby-position: before; margin: 0 2px; cursor: pointer; touch-action: pan-y; }
-  .subtext-ruby > .subtext-surface { border-bottom: 1px dashed color-mix(in srgb, var(--gold) 55%, transparent); padding-bottom: 1px; transition: border-color 0.2s ease, color 0.2s ease; }
-  .subtext-ruby > .subtext-rt {
-    font: 500 10.5px/1.2 var(--font-sans);
-    color: var(--gold);
-    letter-spacing: 0.3px;
-    padding: 0 4px 2px;
-    opacity: 0.94;
-    clip-path: inset(0 0 0 0);
-    transition: clip-path 0.28s var(--ease-spring, cubic-bezier(0.22, 1, 0.36, 1)), opacity 0.24s ease;
+  .subtext-ruby {
+    display: inline;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    cursor: pointer;
+    touch-action: manipulation;
   }
-  .subtext-ruby:not(.is-decoded):not(.is-veiled) > .subtext-rt { opacity: 0; pointer-events: none; }
+  .subtext-ruby.is-veiled { touch-action: pan-y; }
+  .subtext-ruby > .subtext-surface {
+    display: inline;
+    border-bottom: 1px dashed color-mix(in srgb, var(--gold) 52%, transparent);
+    padding-bottom: 1px;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+    transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+  }
   .subtext-ruby.is-veiled > .subtext-surface {
     border-bottom-style: dotted;
-    border-bottom-color: color-mix(in srgb, var(--rose) 70%, var(--gold));
+    border-bottom-color: color-mix(in srgb, var(--rose) 58%, var(--gold));
+    background: color-mix(in srgb, var(--gold) 8%, transparent);
+    border-radius: 3px;
+    padding: 0 2px 1px;
   }
-  .subtext-ruby.is-veiled > .subtext-rt {
-    position: relative;
-    color: transparent;
-    background: linear-gradient(90deg,
-      color-mix(in srgb, var(--gold) 22%, var(--surface-2)),
-      color-mix(in srgb, var(--rose) 26%, var(--surface-3)),
-      color-mix(in srgb, var(--gold) 22%, var(--surface-2)));
-    border-radius: var(--r-xs, 2px);
-    opacity: 0.72;
+  .subtext-ruby.is-veiled > .subtext-surface::after {
+    content: "◈ 潜意";
+    display: inline-flex;
+    align-items: center;
+    vertical-align: 1px;
+    margin-left: 5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font: 500 10.5px/1.35 var(--font-sans);
+    letter-spacing: 0.35px;
+    color: var(--gold-bright);
+    background: color-mix(in srgb, var(--gold) 13%, var(--surface-2));
+    border: 1px solid color-mix(in srgb, var(--gold) 36%, transparent);
+    text-shadow: none;
+    white-space: nowrap;
     user-select: none;
     -webkit-user-select: none;
-    clip-path: inset(0 4% 0 4% round 2px);
+  }
+  .subtext-ruby:not(.is-decoded):not(.is-veiled) > .subtext-surface {
+    border-bottom-color: color-mix(in srgb, var(--gold) 36%, transparent);
+  }
+  .subtext-ruby:not(.is-decoded):not(.is-veiled) > .subtext-surface::after {
+    content: "◈";
+    display: inline-block;
+    margin-left: 3px;
+    font: 500 10px/1 var(--font-sans);
+    color: var(--gold);
+    opacity: 0.72;
+    vertical-align: 1px;
+    text-shadow: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .subtext-ruby > .subtext-rt {
+    display: none;
+    box-sizing: border-box;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-shadow: none;
+  }
+  .subtext-ruby.is-decoded > .subtext-rt {
+    display: inline;
+    margin: 0 3px;
+    padding: 1px 7px;
+    border-radius: 6px;
+    font: 500 11.5px/1.5 var(--font-sans);
+    letter-spacing: 0.25px;
+    color: var(--gold-bright);
+    background: color-mix(in srgb, var(--gold) 11%, var(--surface-2));
+    border: 1px solid color-mix(in srgb, var(--gold) 30%, transparent);
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+  .subtext-ruby.is-decoded > .subtext-rt::before {
+    content: "◈ ";
+    font-size: 0.9em;
+    color: var(--gold);
+  }
+  .subtext-ruby.is-long-subtext.is-decoded > .subtext-rt {
+    display: block;
+    width: 100%;
+    margin: 6px 0 8px;
+    padding: 7px 11px;
+    border: 0;
+    border-left: 2px solid color-mix(in srgb, var(--gold) 68%, transparent);
+    border-radius: 0 8px 8px 0;
+    background: color-mix(in srgb, var(--gold) 9%, var(--surface-2));
+    font: 450 12.5px/1.6 var(--font-sans);
+    letter-spacing: 0.2px;
+  }
+  .subtext-ruby.is-long-subtext.is-decoded > .subtext-rt::before {
+    content: "◈ 潜意 · ";
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    color: var(--gold);
   }
   .subtext-ruby.is-peel-flash > .subtext-rt {
-    color: var(--gold-bright, var(--gold));
-    opacity: 1;
+    animation: subtext-peel-in 0.22s var(--ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+  @keyframes subtext-peel-in {
+    from { opacity: 0; transform: translateY(-3px); }
+    to { opacity: 1; transform: translateY(0); }
   }
   .msg:not(.thought)[data-arousal="high"] > .text {
     border-left-color: color-mix(in srgb, var(--gold) 62%, transparent);
@@ -3407,10 +3484,25 @@
     background: linear-gradient(148deg, color-mix(in srgb, var(--gold) 14%, var(--surface-2)), var(--surface));
     border: 1px solid color-mix(in srgb, var(--gold) 36%, var(--line));
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px 12px;
     box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ink) 12%, transparent);
+  }
+  .shop-balance-main { flex: 1 1 190px; min-width: 0; }
+  .shop-balance-acts {
+    flex: 0 0 auto;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    max-width: 100%;
+  }
+  .shop-balance-acts > .btn-outline {
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .shop-balance-label { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); }
   .shop-balance-num { font: 700 28px/1.1 var(--font-sans); font-variant-numeric: tabular-nums; color: var(--gold-bright); }
@@ -7062,7 +7154,6 @@
   }
   @media (max-width: 600px) {
     .thought-peek-bar { width: 100%; justify-content: center; padding: 8px 12px; font-size: 12.5px; }
-    .subtext-ruby > .subtext-rt { font-size: 0.72em; line-height: 1.35; white-space: normal; }
   }
   @media (min-width: 560px) {
     .wardrobe-grid-8 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -7175,7 +7266,8 @@
   html[data-stage-motion="off"] .hud-cluster-dot,
   html[data-stage-motion="off"] .hud-cluster-pill.is-warm .hud-cluster-dot,
   html[data-stage-motion="off"] .hud-cluster-pill.is-full .hud-cluster-dot,
-  html[data-stage-motion="off"] .hud-cluster-pill.is-sealing .hud-cluster-dot { animation: none !important; }
+  html[data-stage-motion="off"] .hud-cluster-pill.is-sealing .hud-cluster-dot,
+  html[data-stage-motion="off"] .subtext-ruby.is-peel-flash > .subtext-rt { animation: none !important; }
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
