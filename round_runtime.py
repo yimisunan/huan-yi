@@ -596,6 +596,7 @@ def _validate_scene_state(raw, active_cast, building_cast=None, *, prose_text=''
         'attire_updates', 'trace_adds', 'trace_clears', 'inter_heroine_deltas',
         'body_acts', 'host_release', 'keepsake_adds', 'keepsake_updates',
         'shop_adds', 'unlock_secrets', 'gift_rejected', 'npc_moves', 'npc_arrivals',
+        'phone_events', 'spycam_clues',
     }
     _keys(raw, allowed_keys, 'scene_state')
     out = {}
@@ -840,6 +841,66 @@ def _validate_scene_state(raw, active_cast, building_cast=None, *, prose_text=''
             clean_na[who] = {'eta_min': eta, 'reason': reason}
         if clean_na:
             out['npc_arrivals'] = clean_na
+    if 'phone_events' in raw and raw['phone_events'] not in (None, ''):
+        pe_list = raw['phone_events']
+        if not isinstance(pe_list, list):
+            raise RoundError('scene_state.phone_events须为数组')
+        clean_pe = []
+        for item in pe_list[:2]:
+            if not isinstance(item, dict):
+                continue
+            ct = str(item.get('contact') or '').strip()
+            if ct not in CONDITION_NPCS:
+                continue
+            pk = str(item.get('kind') or 'text').strip().lower()
+            if pk not in ('call', 'text'):
+                pk = 'text'
+            pdir = str(item.get('direction') or 'incoming').strip().lower()
+            if pdir not in ('incoming', 'outgoing'):
+                pdir = 'incoming'
+            psum = re.sub(r'[\r\n]+', ' ', str(item.get('summary') or '').strip())[:120]
+            pevid = re.sub(r'[\r\n]+', ' ', str(item.get('evidence') or '').strip())[:120]
+            if not psum:
+                continue
+            clean_pe.append({
+                'contact': ct,
+                'kind': pk,
+                'direction': pdir,
+                'summary': psum,
+                'evidence': pevid,
+            })
+        if clean_pe:
+            out['phone_events'] = clean_pe
+    if 'spycam_clues' in raw and raw['spycam_clues'] not in (None, ''):
+        sc_list = raw['spycam_clues']
+        if not isinstance(sc_list, list):
+            raise RoundError('scene_state.spycam_clues须为数组')
+        clean_sc = []
+        for item in sc_list[:2]:
+            if not isinstance(item, dict):
+                continue
+            ckind = str(item.get('kind') or 'intel').strip().lower()
+            if ckind not in ('intel', 'vigilance'):
+                ckind = 'intel'
+            ctgt = str(item.get('target') or '').strip()
+            if ctgt not in CONDITION_NPCS:
+                continue
+            cintel = str(item.get('intel_id') or '').strip().upper()
+            if cintel and cintel not in ('INTEL-001', 'INTEL-002', 'INTEL-003'):
+                cintel = ''
+            csum = re.sub(r'[\r\n]+', ' ', str(item.get('summary') or '').strip())[:90]
+            cevid = re.sub(r'[\r\n]+', ' ', str(item.get('evidence') or '').strip())[:120]
+            if not csum:
+                continue
+            clean_sc.append({
+                'kind': ckind,
+                'intel_id': cintel,
+                'target': ctgt,
+                'summary': csum,
+                'evidence': cevid,
+            })
+        if clean_sc:
+            out['spycam_clues'] = clean_sc
     return out or None
 
 

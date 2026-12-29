@@ -5025,7 +5025,18 @@ def reconcile_offstage_presence(engine, memory_path, new_clock, weekday, player_
                     'action_index': int(action_index or 0),
                 })
 
+    move_locks_in = (arrival_cfg.get('move_locks') if isinstance(arrival_cfg, dict) and isinstance(arrival_cfg.get('move_locks'), dict) else {})
+    active_move_locks = {}
+    if not overnight and not day_crossed:
+        for lk_who, lk_spec in move_locks_in.items():
+            if not isinstance(lk_spec, dict):
+                continue
+            if int(lk_spec.get('until_min') or 0) > now_min:
+                active_move_locks[lk_who] = lk_spec
+
     for nm in ('沈知韫', '徐念薇', '苏婉青'):
+        if nm in active_move_locks and (presence.get(nm) or {}).get('location') == active_move_locks[nm].get('location'):
+            continue
         tgt = schedule_target(nm, weekday, hhmm, presence.get(nm) or {}, overnight=overnight, day_crossed=day_crossed)
         if tgt:
             plan_move(nm, tgt[0], tgt[1])
@@ -5074,6 +5085,10 @@ def reconcile_offstage_presence(engine, memory_path, new_clock, weekday, player_
     if isinstance(arrival_cfg, dict):
         arrival_cfg['pending'] = new_pending[-3:]
         arrival_cfg['landed'] = landed
+        if active_move_locks:
+            arrival_cfg['move_locks'] = active_move_locks
+        else:
+            arrival_cfg.pop('move_locks', None)
 
     if updates:
         rr._engine_call(engine.update_presence, updates)
@@ -8408,6 +8423,13 @@ def collect_state_deltas(st_before, st_after, *, intimate_meta=None):
                 'level': 'warn',
                 'text': f"装置暴露风险偏高：{dev['name']}（{loc_part}风险 {int(dev.get('detected_risk') or 0)}%）",
             })
+    for sdev in (im.get('seized_devices') or []):
+        if isinstance(sdev, dict) and sdev.get('name'):
+            notes.append({
+                'kind': 'device_seized',
+                'level': 'warn',
+                'text': f"监控装置已暴露没收：{sdev['name']}（{sdev.get('reason') or '已被发现拆除'}）",
+            })
 
     # 7. Attire changes, newly added body traces, inter-heroine awareness upgrades
     atb = ib.get('attire') if isinstance(ib.get('attire'), dict) else {}
@@ -9062,6 +9084,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
         _sh20_tag_st = engine._event_tag('SHAME_20')
         _is_inspect_op_st = bool(isinstance(op_now_all, dict) and op_now_all.get('code') == 'inspect_deployed')
         _spy_ev_pre = ((st_lc_pre.get('mechanics') or {}).get('spycam_evidence') or {}) if isinstance(st_lc_pre.get('mechanics'), dict) else {}
+        _spy_confront_re = re.compile(
+            r'(?:亮出|出示|递到[^\n。！？]{0,8}眼前|点开|打开|播放|放给[^\n。！？]{0,6}看|放给[^\n。！？]{0,6}听|举起手机|把手机屏幕转|把[^\n。！？]{0,8}(?:暗镜|监控|录像|视频|录音|留证|把柄)[^\n。！？]{0,8}(?:给她|亮|放|推到))'
+            r'[^\n。！？]{0,24}(?:暗镜|监控|录下|录像|私密画面|私密音频|视频|录音|留证|把柄)'
+            r'|(?:暗镜|留证|私密画面|私密音频|录下的)[^\n。！？]{0,16}(?:亮出|出示|播放|击穿|当面)'
+        )
+        _spy_confront_neg_re = re.compile(r'没(?:有)?(?:亮出|出示|播放|给她看|给她听)|别(?:亮出|播放)|收起手机没给|暂不(?:亮出|出示)')
         if _sh20_tag_st:
             for _h_s20 in list((events.get('shame_events') or {}).keys()):
                 _tlist_s20 = events['shame_events'].get(_h_s20) or []
@@ -9071,7 +9099,7 @@ def apply_staged(store,engine,stage,body,files,parsed):
             for _h_in in present_actors:
                 if _h_in in _spy_ev_pre and not (_spy_ev_pre[_h_in] or {}).get('used'):
                     _in_txt_ev = str(body.get('input') or '') + '\n' + prose_joined
-                    if re.search(r'暗镜|监控|录下|录像|画面|视频|录音|留证|播放|亮出', _in_txt_ev) and not re.search(r'没(?:有)?亮出|别播放|收起手机没给', _in_txt_ev):
+                    if _spy_confront_re.search(_in_txt_ev) and not _spy_confront_neg_re.search(_in_txt_ev):
                         events.setdefault('shame_events', {}).setdefault(_h_in, [])
                         if _sh20_tag_st not in events['shame_events'][_h_in]:
                             events['shame_events'][_h_in].append(_sh20_tag_st)
@@ -9527,9 +9555,11 @@ def apply_staged(store,engine,stage,body,files,parsed):
         cur_presence=engine.parse_presence_from_memory(memory_path.read_text(encoding='utf-8'))
         player_loc_now=cur_presence['徐志北']['location']
         # 3.9 先应用剧情明确交代的场外人物临时改地（scene_state.npc_moves，绝不瞬移同场人物）
+        arrivals_state=save_store.normalize_arrivals_state((st_pre.get('arrivals') if isinstance(st_pre,dict) else None))
         npc_moves_applied=[]
         if kind=='action' and isinstance(scene_state,dict) and isinstance(scene_state.get('npc_moves'),dict):
             nm_updates={}
+            now_min_nm = minute(new_clock)
             for nm_who, nm_spec in scene_state['npc_moves'].items():
                 info_cur=cur_presence.get(nm_who)
                 if not info_cur or info_cur.get('location')==player_loc_now:
@@ -9539,10 +9569,16 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 if dst_loc and dst_loc!=player_loc_now and info_cur.get('location')!=dst_loc:
                     nm_updates[nm_who]={'location':dst_loc,'reason':dst_reason}
                     npc_moves_applied.append({'name':nm_who,'from':info_cur.get('location'),'to':dst_loc,'reason':dst_reason})
+                    if nm_who in save_store.HEROINES:
+                        arrivals_state.setdefault('move_locks', {})[nm_who] = {
+                            'location': dst_loc,
+                            'until_min': now_min_nm + 120,
+                            'reason': dst_reason,
+                            'set_round': int(runtime.get('memory_round') or 1),
+                        }
             if nm_updates:
                 rr._engine_call(engine.update_presence, nm_updates)
         # 3.95 剧情约定到场 ETA 登记（scene_state.npc_arrivals，目的地固定为玩家当前所在地）
-        arrivals_state=save_store.normalize_arrivals_state((st_pre.get('arrivals') if isinstance(st_pre,dict) else None))
         _st_arr_ref = locals().get('st_post_t') if isinstance(locals().get('st_post_t'), dict) else st_pre
         if kind=='action' and isinstance(scene_state,dict) and isinstance(scene_state.get('npc_arrivals'),dict):
             for na_who, na_spec in scene_state['npc_arrivals'].items():
@@ -9882,10 +9918,19 @@ def apply_staged(store,engine,stage,body,files,parsed):
             extra_adr_sources.append('imminent_door')
         try:
             import micro_interaction as _mi_adr
-            _prt_adr = _mi_adr.load_phone_runtime(store.root)
+            _ep_file_adr = store.root / '.round-runtime/save-epoch.json'
+            _cur_ep_adr = ''
+            if _ep_file_adr.is_file():
+                try:
+                    _cur_ep_adr = str(json.loads(_ep_file_adr.read_bytes()).get('epoch') or '')
+                except Exception:
+                    _cur_ep_adr = ''
+            _prt_adr = _mi_adr.load_phone_runtime(store.root, save_epoch=_cur_ep_adr or None)
             if _prt_adr.get('pending_mute_flip_adr'):
                 extra_adr_sources.append('phone_mute_flip')
                 _prt_adr['pending_mute_flip_adr'] = False
+                if _cur_ep_adr:
+                    _prt_adr['save_epoch'] = _cur_ep_adr
                 # Stage updated phone_store so interaction_runtime.settle commits it atomically inside RoundStore 2PC WAL
                 _staged_phone = stage / save_store.PHONE_STORE_PATH
                 _staged_phone.parent.mkdir(parents=True, exist_ok=True)
@@ -9955,27 +10000,163 @@ def apply_staged(store,engine,stage,body,files,parsed):
             extra_adrenaline_sources=extra_adr_sources or None,
             calc_notes_out=ev_calc_notes,
         )
-        # 落地远程暗镜留证沉淀与正面出示核销
+        # 落地远程暗镜留证沉淀、商业/眼线线索留证、没收通知与正面出示核销
         _spy_map_fin = st_final.setdefault('mechanics', save_store.default_mechanics()).setdefault('spycam_evidence', {})
         for _h_rem20 in locals().get('remote_spycam_sh20_hits') or ():
             _dev_id_20 = str((op_now_all or {}).get('item_id') or '')
             _dev_obj_20 = next((d for d in ((st_final.get('items') or {}).get('deployed') or ()) if isinstance(d, dict) and d.get('id') == _dev_id_20), {})
+            _ch_20 = save_store.device_channel(_dev_obj_20) or 'video'
+            _med_20 = '私密音频' if _ch_20 == 'audio' else '私密画面'
             _spy_map_fin[_h_rem20] = {
                 'item_id': _dev_id_20,
                 'location': str(_dev_obj_20.get('location') or ''),
                 'spot': str(_dev_obj_20.get('spot') or '隐蔽角落'),
-                'channel': save_store.device_channel(_dev_obj_20) or 'video',
+                'channel': _ch_20,
                 'day': max(1, int((parsed.get('clock') or {}).get('day') or 1)),
                 'round': max(1, int(runtime.get('memory_round') or 1)),
-                'summary': f'暗镜录下{_h_rem20}私下失态把柄（当面出示可彻底击穿心防）',
+                'summary': f'暗镜录下{_h_rem20}私下失态{_med_20}把柄（当面出示可彻底击穿心防）',
                 'used': False,
             }
             _mast_map_fin = st_final['mechanics'].setdefault('masturbation_trace', {h: 0 for h in save_store.HEROINES})
             _mast_map_fin[_h_rem20] = max(2, int(_mast_map_fin.get(_h_rem20, 0) or 0))
-            ev_calc_notes.append(dict(scope='stealth', target=_h_rem20, text=f'暗镜留证已沉淀：录下{_h_rem20}私下失态把柄，当面出示可引爆心防击穿', level='positive'))
+            ev_calc_notes.append(dict(scope='stealth', target=_h_rem20, text=f'暗镜留证已沉淀：录下{_h_rem20}私下失态{_med_20}把柄，当面出示可引爆心防击穿', level='positive'))
         for _h_use20 in locals().get('consumed_spycam_ev_targets') or ():
             _spy_map_fin.pop(_h_use20, None)
             ev_calc_notes.append(dict(scope='shame', target=_h_use20, text=f'当面亮出暗镜留证：{_h_use20}心理防线彻底失守', level='positive'))
+
+        newly_recorded_spycam_clues = []
+        if (
+            kind == 'action'
+            and isinstance(op_now_all, dict)
+            and op_now_all.get('code') == 'inspect_deployed'
+            and isinstance(scene_state, dict)
+            and isinstance(scene_state.get('spycam_clues'), list)
+        ):
+            _dev_id_cl = str(op_now_all.get('item_id') or '')
+            _dev_obj_cl = next(
+                (d for d in ((st_pre_snap.get('items') or {}).get('deployed') or ()) if isinstance(d, dict) and d.get('id') == _dev_id_cl),
+                None,
+            ) or next(
+                (d for d in ((st_final.get('items') or {}).get('deployed') or ()) if isinstance(d, dict) and d.get('id') == _dev_id_cl),
+                {},
+            )
+            _dev_loc_cl = str(_dev_obj_cl.get('location') or '')
+            _dev_spot_cl = str(_dev_obj_cl.get('spot') or '隐蔽角落')
+            _dev_ch_cl = save_store.device_channel(_dev_obj_cl) or 'video'
+            _intl_pre_cl = st_pre_snap.get('intimate') if isinstance(st_pre_snap.get('intimate'), dict) else {}
+            _sub_pre_cl = str(_intl_pre_cl.get('sub_location') or '')
+            _same_room_cl = bool(
+                player_loc_now == _dev_loc_cl
+                and _intl_pre_cl.get('room_confirmed')
+                and engine.zone_matches_scene(_dev_obj_cl, _dev_loc_cl, _sub_pre_cl)
+                and engine.spot_matches_sub_location(_dev_obj_cl.get('spot'), _sub_pre_cl)
+            )
+            _rem_cast_cl = set(save_store.resolve_device_remote_cast(
+                st_pre_snap, st_pre_snap.get('presence') or {}, player_loc_now, _dev_obj_cl, same_room=_same_room_cl,
+            ))
+            _clues_list_fin = st_final['mechanics'].setdefault('spycam_clues', [])
+            _opp_intel_fin = st_final['mechanics'].setdefault('host_opportunities', save_store._host_opportunities({})).setdefault('intel', {})
+            _intel_box_fin = st_final.setdefault('intel', save_store.default_state()['intel'])
+            _intel_done_fin = set(_intel_box_fin.get('held') or ()) | set(_intel_box_fin.get('consumed') or ())
+            _visible_prose_cl = '\n'.join(str(m.get('text') or '') for m in _visible_prose_messages(body.get('messages') or []))
+            for _raw_cl in scene_state['spycam_clues'][:2]:
+                if not isinstance(_raw_cl, dict):
+                    continue
+                _ctgt = str(_raw_cl.get('target') or '').strip()
+                _csum = str(_raw_cl.get('summary') or '').strip()[:90]
+                _cevid = str(_raw_cl.get('evidence') or '').strip()
+                if not _csum or not _cevid or not _evidence_matches(_cevid, _visible_prose_cl, allow_subtext=False):
+                    continue
+                if _ctgt not in _rem_cast_cl:
+                    continue
+                _cintel = str(_raw_cl.get('intel_id') or '').strip()
+                _ckind = str(_raw_cl.get('kind') or 'intel').strip()
+                # Validate intel_id matches its owner
+                _intel_owner_map = {'INTEL-001': '沈知韫', 'INTEL-002': '苏婉青', 'INTEL-003': '徐承邺'}
+                if _cintel and _intel_owner_map.get(_cintel) and _ctgt != _intel_owner_map[_cintel]:
+                    _cintel = ''
+                _cid = f"clue-{_cintel or _ckind}-{_ctgt}"
+                _entry_cl = {
+                    'id': _cid,
+                    'kind': _ckind,
+                    'target': _ctgt,
+                    'intel_id': _cintel,
+                    'location': _dev_loc_cl,
+                    'spot': _dev_spot_cl,
+                    'channel': _dev_ch_cl,
+                    'day': max(1, int((parsed.get('clock') or {}).get('day') or 1)),
+                    'round': max(1, int(runtime.get('memory_round') or 1)),
+                    'summary': _csum,
+                    'claimed': False,
+                }
+                _clues_list_fin[:] = [x for x in _clues_list_fin if not (isinstance(x, dict) and x.get('id') == _cid)]
+                _clues_list_fin.append(_entry_cl)
+                del _clues_list_fin[:-12]
+                newly_recorded_spycam_clues.append(_entry_cl)
+                if _cintel and _cintel not in _intel_done_fin:
+                    _opp_intel_fin.setdefault(_cintel, action)
+                    if _cintel == 'INTEL-002':
+                        _intel_box_fin['su_ab_contacts'] = max(3, int(_intel_box_fin.get('su_ab_contacts') or 0))
+                    ev_calc_notes.append(dict(scope='intel', target=_ctgt, text=f'暗镜截获关键线索（{_cintel}）：{_csum}（可前往商业情报面板核验入库）', level='positive'))
+                else:
+                    ev_calc_notes.append(dict(scope='stealth', target=_ctgt, text=f'暗镜截获异常动向：{_csum}', level='info'))
+
+        # 将 100% 没收告警同步写入 staged 存档/phone_store.json（同进 RoundStore 2PC WAL）
+        _seized_now_list = list((intimate_meta or {}).get('seized_devices') or ())
+        if _seized_now_list:
+            try:
+                import micro_interaction as _mi_sz
+                _staged_phone_sz = stage / save_store.PHONE_STORE_PATH
+                _ep_file_sz = store.root / '.round-runtime/save-epoch.json'
+                _cur_ep_sz = ''
+                if _ep_file_sz.is_file():
+                    try:
+                        _cur_ep_sz = str(json.loads(_ep_file_sz.read_bytes()).get('epoch') or '')
+                    except Exception:
+                        _cur_ep_sz = ''
+                if _staged_phone_sz.is_file():
+                    _prt_sz = json.loads(_staged_phone_sz.read_text(encoding='utf-8'))
+                    if _cur_ep_sz and str(_prt_sz.get('save_epoch') or '') != _cur_ep_sz:
+                        _prt_sz['save_epoch'] = _cur_ep_sz
+                        _prt_sz['pending_bridge'] = []
+                        _prt_sz['sent_in_gap'] = 0
+                        _prt_sz['pending_sends'] = 0
+                        _prt_sz['pending_send_locks'] = []
+                        _prt_sz['gap_anchor_id'] = ''
+                        _prt_sz['meetup_gap_anchor_id'] = ''
+                        _prt_sz['pending_mute_flip_adr'] = False
+                else:
+                    _prt_sz = _mi_sz.load_phone_runtime(store.root, save_epoch=_cur_ep_sz or None)
+                _notices_sz = list(_prt_sz.get('seized_notices') or [])
+                for _sd in _seized_now_list:
+                    _notices_sz.append({
+                        'id': str(_sd.get('id') or ''),
+                        'name': str(_sd.get('name') or '隐蔽装置'),
+                        'location': str(_sd.get('location') or ''),
+                        'spot': str(_sd.get('spot') or ''),
+                        'finder': str(_sd.get('finder') or ''),
+                        'clock': str(_sd.get('clock') or ''),
+                        'reason': str(_sd.get('reason') or '已被察觉拆除'),
+                    })
+                _prt_sz['seized_notices'] = _notices_sz[-4:]
+                _prt_sz['version'] = save_store.PHONE_SCHEMA_VERSION
+                _prt_sz['updated_at'] = time.time()
+                _staged_phone_sz.parent.mkdir(parents=True, exist_ok=True)
+                rr._atomic(_staged_phone_sz, rr._json(_prt_sz))
+            except Exception:
+                pass
+
+        # 核验 Stage 2 结构化 phone_events（仅允许正文可见子串实证，零旁白误抓）
+        verified_phone_events = []
+        if kind == 'action' and isinstance(scene_state, dict) and isinstance(scene_state.get('phone_events'), list):
+            _vis_phone_txt = '\n'.join(str(m.get('text') or '') for m in _visible_prose_messages(body.get('messages') or []))
+            for _pev in scene_state['phone_events'][:2]:
+                if not isinstance(_pev, dict):
+                    continue
+                _pevid = str(_pev.get('evidence') or '').strip()
+                if not _pevid or not _evidence_matches(_pevid, _vis_phone_txt, allow_subtext=False):
+                    continue
+                verified_phone_events.append(dict(_pev))
         # 消费隔墙异响同栋嫌疑女主：写入导演隔墙疑心种子与暗箱心事线索
         for _off_h in (intimate_meta.get('offroom_noise_suspects') or ()):
             if _off_h in save_store.HEROINES:
@@ -10383,10 +10564,12 @@ def apply_staged(store,engine,stage,body,files,parsed):
             })
         for h_spy in (locals().get('remote_spycam_sh20_hits') or ()):
             if h_spy in save_store.HEROINES:
+                _ev_m_rec = ((st_final.get('mechanics') or {}).get('spycam_evidence') or {}).get(h_spy) or {}
+                _med_lbl = '音频' if str(_ev_m_rec.get('channel') or '') == 'audio' else '影像'
                 det_anchor_ops.append({
                     'op': 'add', 'kind': 'secret', 'importance': 5, 'pinned': True, 'private_host': True,
                     'topic_key': f'spycam.ev.{h_spy}',
-                    'text': f'暗镜已留存{h_spy}私下失态影像把柄（待当面出示）',
+                    'text': f'暗镜已留存{h_spy}私下失态{_med_lbl}把柄（待当面出示）',
                     'known_by': ['徐志北'], 'entities': ['徐志北', h_spy],
                     'keywords': [h_spy, '暗镜', '把柄'],
                 })
@@ -10395,9 +10578,31 @@ def apply_staged(store,engine,stage,body,files,parsed):
                 det_anchor_ops.append({
                     'op': 'add', 'kind': 'milestone', 'importance': 5, 'pinned': True,
                     'topic_key': f'spycam.exposed.{h_spy_u}',
-                    'text': f'已向{h_spy_u}当面出示暗镜影像把柄，击穿其防线',
+                    'text': f'已向{h_spy_u}当面出示暗镜留证把柄，击穿其防线',
                     'known_by': ['徐志北', h_spy_u], 'entities': ['徐志北', h_spy_u],
                     'keywords': [h_spy_u, '暗镜', '亮牌'],
+                })
+        for _sc_a in (locals().get('newly_recorded_spycam_clues') or ()):
+            if isinstance(_sc_a, dict) and _sc_a.get('summary'):
+                _sc_tgt = str(_sc_a.get('target') or '')
+                _sc_iid = str(_sc_a.get('intel_id') or '')
+                det_anchor_ops.append({
+                    'op': 'add', 'kind': 'clue', 'importance': 4, 'pinned': bool(_sc_iid), 'private_host': True,
+                    'topic_key': f"spycam.clue.{_sc_iid or _sc_a.get('kind')}.{_sc_tgt}",
+                    'text': f"暗镜截获线索：{_sc_a['summary']}"[:100],
+                    'known_by': ['徐志北'], 'entities': sorted({'徐志北', _sc_tgt} & set(save_store._VALID_MEMORY_ACTORS)),
+                    'keywords': [x for x in (_sc_iid, _sc_tgt, '暗镜线索') if x],
+                })
+        for _sz_a in ((intimate_meta or {}).get('seized_devices') or ()):
+            if isinstance(_sz_a, dict) and _sz_a.get('finder'):
+                _sz_f = str(_sz_a['finder'])
+                _sz_kb = sorted({'徐志北', _sz_f} & set(save_store._VALID_MEMORY_ACTORS)) or ['徐志北']
+                det_anchor_ops.append({
+                    'op': 'add', 'kind': 'milestone', 'importance': 5, 'pinned': True,
+                    'topic_key': f"spycam.seized.{_sz_a.get('id') or _sz_f}",
+                    'text': f"部署于{_sz_a.get('location')}的监控装置「{_sz_a.get('name')}」已被{_sz_f}发现没收"[:100],
+                    'known_by': _sz_kb, 'entities': _sz_kb,
+                    'keywords': [_sz_f, '监控没收', str(_sz_a.get('location') or '')[:6]],
                 })
         vig_pre_pos = str(((st_pre_snap.get('vigilance') or {}).get('位置')) or '外地').strip()
         vig_fin_pos = str(((st_final.get('vigilance') or {}).get('位置')) or '外地').strip()
@@ -10675,6 +10880,8 @@ def apply_staged(store,engine,stage,body,files,parsed):
              'gift_results':gifts, 'gift_bonuses':gift_bonuses, 'target_item_results':parsed['uses'],
              'consent':parsed.get('consent') or {}, 'evidence_grades':parsed.get('evidence_grades') or {},
              'disputes':parsed.get('disputes') or [],
+             'phone_events':locals().get('verified_phone_events') or [],
+             'spycam_clues':locals().get('newly_recorded_spycam_clues') or [],
              'action_evidence':dict(request_id=body['request_id'],selection=body.get('selection'),
                                     operation=op_now_all, facts=facts)}
     return runtime,receipt
@@ -10820,7 +11027,7 @@ def create(service,body,retry_key=None,resume_stage2=False,*,bypass_cluster=Fals
             pending_cluster_meta = scluster.collect_cluster_director_meta(cur_cluster)
         if not local and not bypass_cluster:
             micro_beat_bridge = mi.build_micro_bridge_for_zone2(service.root, body['save_epoch'], location=cur_loc) or None
-            phone_bridge = mi.peek_phone_bridge(service.root, body['save_epoch']) or None
+            phone_bridge = mi.peek_phone_bridge_raw(service.root, body['save_epoch']) or None
         act_sig = ''
         if wager_id and not local:
             act_sig = rr._digest(rr._json({'action': action, 'selection': selected, 'operation': command}))[:24]
@@ -12909,6 +13116,9 @@ def acquire_intel(service,body):
                 raise rr.RoundError(f"与苏婉青的A/B级接触次数不足（需 ≥ {item['min_su_ab_contacts']}，当前 {istate['su_ab_contacts']}）")
             istate['held'].append(intel_id)
             st_ai['intel'].update(istate)
+            for _cl_ai in (st_ai.get('mechanics') or {}).get('spycam_clues') or ():
+                if isinstance(_cl_ai, dict) and _cl_ai.get('intel_id') == intel_id:
+                    _cl_ai['claimed'] = True
             _append_state_echo(
                 st_ai,'intel_acquired',intel_id,
                 f"整理掌握商业情报「{item['name']}」（一次性筹码）",

@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import unittest
@@ -1083,6 +1085,837 @@ vm.runInNewContext(code, sandbox);
             self.assertIn(f'id="{dom_id}"', html, f'Missing unified model center DOM #{dom_id}')
         self.assertIn("['bridge', '模型与连接']", js)
         self.assertIn('phoneOpenModelCfgBtn', js)
+
+    # ---------------- Phone System Overhaul: Boundary & Adversarial Tests ----------------
+
+    def test_phone_narration_false_positive_and_stage2_structured_events(self):
+        import story_progression as sp
+        epoch = self.svc._save_epoch()
+        st, _, _ = save_store.load_bundle(self.ws, self.svc.store._files())
+        mi.clear_phone_runtime(self.ws)
+
+        # 1) Real-world narration bug repro: third-party relay mentioning "发来消息" with 沈知韫 present must produce 0 capture
+        rt = mi.sync_story_phone_events(self.ws, epoch, [{
+            'id': 'seg-chenyi-relay',
+            'audit': {},
+            'messages': [{
+                'kind': 'narration',
+                'speaker': '',
+                'text': '陈姨匆匆回禀，说外头司机老李刚发来消息报备路况。茶几旁，沈知韫端着白瓷杯，指尖仍静静压在杯沿上，并未抬头。',
+            }],
+        }], st)
+        self.assertEqual(mi.phone_badge_summary(self.ws, epoch, st)['unread'], 0)
+        self.assertEqual(rt['threads'].get('沈知韫', []), [])
+
+        # 2) [T:] thought message & heroine-owned device beat must NOT enter protagonist phone
+        rt = mi.sync_story_phone_events(self.ws, epoch, [
+            {
+                'id': 'seg-thought-phone',
+                'audit': {'director_roll': {'channel': 'phone_msg'}},
+                'messages': [{
+                    'kind': 'thought',
+                    'speaker': '沈知韫',
+                    'text': '口袋里的手机震动，苏婉青发来消息说今晚见。',
+                }],
+            },
+            {
+                'id': 'seg-tablet-ping',
+                'audit': {'director_roll': {'event_id': 'BEAT-T1-SHEN-TABLET-PING', 'channel': 'phone_msg', 'triggered': True}},
+                'messages': [{
+                    'kind': 'narration',
+                    'speaker': '',
+                    'text': '茶几上沈知韫的平板屏幕突然亮起，弹出一条工作消息提示。',
+                }],
+            },
+        ], st)
+        self.assertEqual(mi.phone_badge_summary(self.ws, epoch, st)['unread'], 0)
+
+        # 3) Stage 2 structured phone_events: partial sync hides unrevealed evidence; full sync ingests with historical clock & sentence clip
+        long_summary = '第一句先交代清楚今晚临时加班的缘由。第二句再提醒你把门窗关好并按时吃晚饭不要等她太晚。' + '补充说明' * 30 + '结尾句。'
+        seg_struct = {
+            'id': 'seg-struct-phone-1',
+            'clock': {'day': 2, 'time': '21:15'},
+            'audit': {
+                'phone_events': [{
+                    'contact': '沈知韫',
+                    'kind': 'text',
+                    'direction': 'incoming',
+                    'summary': long_summary,
+                    'evidence': '屏幕上跳出沈知韫发来的微信',
+                }],
+            },
+            'messages': [
+                {'kind': 'narration', 'speaker': '', 'text': '客厅灯影安静。'},
+                {'kind': 'narration', 'speaker': '', 'text': '口袋里的手机震了震，屏幕上跳出沈知韫发来的微信。'},
+            ],
+        }
+        # Partial sync with only line 0 revealed -> 0 capture (no spoiler)
+        rt_part = mi.sync_story_phone_events(self.ws, epoch, [{
+            **seg_struct,
+            'messages': seg_struct['messages'][:1],
+            '_partial_sync': True,
+        }], st)
+        self.assertEqual(rt_part['threads'].get('沈知韫', []), [])
+
+        # Full sync -> ingests accurately with historical clock and clean sentence boundary clip
+        rt_full = mi.sync_story_phone_events(self.ws, epoch, [seg_struct], st)
+        shen_msgs = rt_full['threads'].get('沈知韫', [])
+        self.assertEqual(len(shen_msgs), 1)
+        self.assertEqual(shen_msgs[0]['clock'], '第2天 21:15')
+        self.assertEqual(shen_msgs[0]['kind'], 'text')
+        self.assertLessEqual(len(shen_msgs[0]['text']), 141)
+        self.assertTrue(shen_msgs[0]['text'].endswith(('。', '…')))
+
+        # 4) mute_flip rejects text-only unread thread & invalid contact; accepts unread call; epoch change clears pending_mute_flip_adr
+        with self.assertRaises(rr.RoundError):
+            self.svc.phone_disposition({'save_epoch': epoch, 'contact': '沈知韫', 'disposition': 'mute_flip'})
+        with self.assertRaises(rr.RoundError):
+            self.svc.phone_disposition({'save_epoch': epoch, 'contact': '陈姨', 'disposition': 'read'})
+
+        # Add an incoming call from 徐承邺 -> mute_flip succeeds and writes pending_mute_flip_adr
+        mi.sync_story_phone_events(self.ws, epoch, [{
+            'id': 'seg-xcy-call-1',
+            'audit': {'phone_events': [{
+                'contact': '徐承邺', 'kind': 'call', 'direction': 'incoming',
+                'summary': '徐承邺打来查岗电话', 'evidence': '徐承邺的来电',
+            }]},
+            'messages': [{'kind': 'narration', 'speaker': '', 'text': '手机骤然响起徐承邺的来电。'}],
+        }], st)
+        disp_ok = self.svc.phone_disposition({'save_epoch': epoch, 'contact': '徐承邺', 'disposition': 'mute_flip'})
+        self.assertTrue(disp_ok['ok'])
+        self.assertTrue(mi.load_phone_runtime(self.ws, save_epoch=epoch).get('pending_mute_flip_adr'))
+        # Loading phone runtime under a different save_epoch clears stale pending_mute_flip_adr
+        rt_other_ep = mi.load_phone_runtime(self.ws, save_epoch='other-epoch-xyz')
+        self.assertFalse(rt_other_ep.get('pending_mute_flip_adr'))
+
+    def test_phone_fast_lane_context_intent_bridge_isolation_and_locks(self):
+        import time as _time
+        import agy_story_worker as asw
+        import scene_cluster as scluster
+
+        # 1) Independent AGY fast-lane lock (decoupled from FUSION_RUNTIME_LOCK_TEXT)
+        self.assertNotEqual(asw.MICRO_CWD, asw.FUSION_CWD)
+        self.assertNotIn('item fusion', asw.PHONE_REPLY_RUNTIME_LOCK_TEXT.lower())
+        self.assertNotEqual(asw.PHONE_REPLY_RUNTIME_LOCK_TEXT, asw.FUSION_RUNTIME_LOCK_TEXT)
+
+        # 2) Context enrichment: 4-tier voice anchor, actor_private_memory, recent_story_lines, XCY co_located_warning
+        st, ly, rc = save_store.load_bundle(self.ws)
+        p_loc = str(((st.get('presence') or {}).get('徐志北') or {}).get('location') or '徐家主宅')
+        off_loc = '市中心顶层公寓' if p_loc != '市中心顶层公寓' else '工作室'
+        st['presence']['苏婉青']['location'] = off_loc
+        st['vigilance']['位置'] = off_loc
+        st['panels']['苏婉青']['好感'] = 30
+        st['panels']['苏婉青']['被动'] = 0
+        s_low, u_low = mi.build_phone_reply_prompt(
+            '苏婉青', off_loc, st['runtime']['clock'], '晚点有空吗？', [],
+            root=self.ws, state=st, mem_store=ly, recent_story_lines=['客厅灯光微暗'], xcy_co_located=True,
+        )
+        p_low = json.loads(u_low)
+        self.assertIn('徐承邺', p_low.get('co_located_warning', ''))
+        self.assertEqual(p_low.get('recent_story_context'), ['客厅灯光微暗'])
+
+        st['panels']['苏婉青']['好感'] = 90
+        st['panels']['苏婉青']['被动'] = 4
+        st['panels']['苏婉青']['羞耻'] = 10
+        st['panels']['苏婉青']['堕落'] = 85
+        s_abyss, u_abyss = mi.build_phone_reply_prompt(
+            '苏婉青', off_loc, st['runtime']['clock'], '晚点有空吗？', [],
+            root=self.ws, state=st, mem_store=ly, allow_meetup_intent=True, player_location=p_loc,
+        )
+        self.assertNotEqual(s_low, s_abyss)
+        self.assertIn('"kind":"promise|meetup"', s_abyss)
+        self.assertIn('不可填 meetup', s_low)
+
+        # 3) Dynamic showdown escalation unlock when secrets/intel held
+        self.assertTrue(mi.detect_phone_escalation_intent('今晚我们直接摊牌吧', secrets_unlocked=(), held_intel=())['escalate'])
+        self.assertFalse(mi.detect_phone_escalation_intent('今晚我们直接摊牌吧', secrets_unlocked=('SECRET-XNW-PAINTING',), held_intel=())['escalate'])
+
+        # 4) WeChat intent: promise -> memory_store anchor; meetup -> arrivals.pending with guardrails
+        epoch = self.svc._save_epoch()
+        st['vigilance']['位置'] = '外地'
+        st['panels']['苏婉青']['好感'] = 80
+        st['panels']['苏婉青']['被动'] = 2
+        st['panels']['苏婉青']['反感'] = 0
+        save_store.save_bundle(self.ws, st, ly, rc)
+        mi.clear_phone_runtime(self.ws)
+
+        orig_dispatch = self.svc._dispatch_aux_to_worker
+        try:
+            # First message: meetup intent succeeds & writes arrivals.pending + promise anchor
+            self.svc._dispatch_aux_to_worker = lambda *a, **kw: {
+                'claimed': True,
+                'text': json.dumps({
+                    'reply': '嗯，我换身衣服就过去主宅找你，大概半小时到。',
+                    'mood': 'warm',
+                    'intent': {'kind': 'meetup', 'eta_min': 30, 'summary': '苏婉青答应半小时后赶来主宅见徐志北'},
+                }, ensure_ascii=False),
+            }
+            r1 = self.svc.phone_message({'save_epoch': epoch, 'contact': '苏婉青', 'text': '今晚方便过来主宅一趟吗？'})
+            self.assertTrue(r1['ok'])
+            self.assertEqual((r1.get('intent') or {}).get('kind'), 'meetup')
+            st_after1, ly_after1, _ = save_store.load_bundle(self.ws)
+            pend_arr = (st_after1.get('arrivals') or {}).get('pending') or []
+            self.assertTrue(any(x.get('who') == '苏婉青' and x.get('source') == 'phone_meetup' for x in pend_arr))
+
+            # Second message in same gap: meetup is rejected by same-gap guardrail, promise still writes memory_store anchor
+            self.svc._dispatch_aux_to_worker = lambda *a, **kw: {
+                'claimed': True,
+                'text': json.dumps({
+                    'reply': '放心，明早把那盒乌龙茶给你捎去。',
+                    'mood': 'warm',
+                    'intent': {'kind': 'promise', 'summary': '苏婉青约定明早把乌龙茶捎给徐志北'},
+                }, ensure_ascii=False),
+            }
+            r2 = self.svc.phone_message({'save_epoch': epoch, 'contact': '苏婉青', 'text': '记得顺便带那盒茶。'})
+            self.assertTrue(r2['ok'])
+            self.assertEqual((r2.get('intent') or {}).get('kind'), 'promise')
+            _, ly_after2, _ = save_store.load_bundle(self.ws)
+            anchors2 = (ly_after2.get('memory_store') or ly_after2).get('anchors') or []
+            self.assertTrue(any('乌龙茶' in str(a.get('text') or a.get('fact') or '') and '苏婉青' in (a.get('known_by') or []) for a in anchors2))
+
+            # 5) phone_bridge dual-scope isolation & single_prefix_v2 parity
+            raw_bridge = mi.peek_phone_bridge_raw(self.ws, epoch)
+            self.assertTrue(raw_bridge)
+            st_iso, _, _ = save_store.load_bundle(self.ws)
+            st_iso['location'] = '徐家主宅'
+            st_iso['cast'] = ['沈知韫']
+            for pmode in ('dual_stream_v2', 'single_prefix_v2'):
+                delta_other = json.loads(sc.build_user_delta(
+                    self.ws, st_iso, {'text': '', 'entries': []}, [], [], '喝茶', {'option_id': 'A'}, None, None, {}, {'clock': {'day': 1, 'time': '20:00'}}, '',
+                    mode=pmode, phone_bridge=raw_bridge,
+                ))
+                pb_other = delta_other.get('phone_bridge') or {}
+                self.assertFalse(pb_other.get('shared_with_counterpart'), f'{pmode}: bystander must not receive counterpart phone_bridge')
+                self.assertTrue(pb_other.get('private_host_only'), f'{pmode}: host private phone_bridge missing')
+
+            st_iso['cast'] = ['苏婉青']
+            st_iso.setdefault('intimate', {})['present_actors'] = ['苏婉青']
+            st_iso['intimate']['room_confirmed'] = True
+            delta_self = json.loads(sc.build_user_delta(
+                self.ws, st_iso, {'text': '', 'entries': []}, [], [], '等她进门', {'option_id': 'A'}, None, None, {}, {'clock': {'day': 1, 'time': '20:00'}}, '',
+                mode='dual_stream_v2', phone_bridge=raw_bridge,
+            ))
+            self.assertTrue((delta_self.get('phone_bridge') or {}).get('shared_with_counterpart'))
+
+            # 6) cluster_pop restores bridge & sent_in_gap (cannot farm send quota)
+            rt_pre_pop = mi.load_phone_runtime(self.ws, save_epoch=epoch)
+            self.assertEqual(rt_pre_pop['sent_in_gap'], 2)
+            rev_pop = rr._revision(self.svc.store._files())
+            scluster.append_beat(
+                self.ws, save_epoch=epoch, base_revision=rev_pop, location=p_loc, cast=[],
+                last_committed_sequence=1, request_id='pop-bridge-b1', player_input='继续等',
+                selection={'option_id': 'A'}, provisional_cost=3, provisional_vigor=0,
+                foreground_text='[N] 客厅钟声轻响。',
+                messages=[{'kind': 'narration', 'speaker': '', 'text': '客厅钟声轻响。'}],
+                decision={'prompt': '？', 'options': [{'id': 'A', 'label': '等'}, {'id': 'B', 'label': '走'}, {'id': 'C', 'label': '看'}]},
+                consumed_phone_meta={
+                    'bridge': list(rt_pre_pop.get('pending_bridge') or []),
+                    'sent_in_gap': int(rt_pre_pop.get('sent_in_gap') or 0),
+                    'gap_anchor_id': str(rt_pre_pop.get('gap_anchor_id') or ''),
+                },
+            )
+            mi.consume_phone_bridge(self.ws, epoch, new_anchor_id='pop-bridge-b1')
+            self.assertEqual(mi.load_phone_runtime(self.ws, save_epoch=epoch)['sent_in_gap'], 0)
+            pop_res = self.svc.undo_last_turn({'save_epoch': epoch, 'confirm': 'undo_last_turn', 'request_id': 'undo-pop-1'})
+            self.assertEqual(pop_res['mode'], 'cluster_pop')
+            rt_restored = mi.load_phone_runtime(self.ws, save_epoch=epoch)
+            self.assertEqual(rt_restored['sent_in_gap'], 2)
+            self.assertTrue(rt_restored['pending_bridge'])
+
+            # 7) pending_send_locks 60s TTL recovery & writeback co_present race guard
+            rt_lk = mi.load_phone_runtime(self.ws, save_epoch=epoch)
+            rt_lk['sent_in_gap'] = 0
+            rt_lk['pending_send_locks'] = [{'id': 'stale-1', 'ts': _time.time() - 120}, {'id': 'stale-2', 'ts': _time.time() - 120}]
+            rt_lk['pending_sends'] = 2
+            mi.save_phone_runtime(self.ws, rt_lk)
+            rt_pruned = mi.load_phone_runtime(self.ws, save_epoch=epoch)
+            self.assertEqual(rt_pruned['pending_sends'], 0)
+            self.assertEqual(rt_pruned['pending_send_locks'], [])
+
+            # Simulate heroine arriving at player's location mid-flight -> writeback rejects with ConflictError without charging quota
+            def _mock_arrive_midflight(*a, **kw):
+                st_m, ly_m, rc_m = save_store.load_bundle(self.ws)
+                st_m['presence']['苏婉青']['location'] = p_loc
+                save_store.save_bundle(self.ws, st_m, ly_m, rc_m)
+                return {'claimed': True, 'text': '{"reply":"我已经到门口了。","mood":"calm"}'}
+
+            self.svc._dispatch_aux_to_worker = _mock_arrive_midflight
+            with self.assertRaises(rr.ConflictError):
+                self.svc.phone_message({'save_epoch': epoch, 'contact': '苏婉青', 'text': '你到哪了？'})
+            rt_race = mi.load_phone_runtime(self.ws, save_epoch=epoch)
+            self.assertEqual(rt_race['sent_in_gap'], 0)
+            self.assertEqual(rt_race['pending_sends'], 0)
+        finally:
+            self.svc._dispatch_aux_to_worker = orig_dispatch
+
+    def test_phone_playback_compact_and_cluster_badge_sync(self):
+        import scene_cluster as scluster
+
+        ir.save_story_prefs(self.ws, {'settlement_cadence': 'per_turn'})
+        st0, _, _ = save_store.load_bundle(self.ws)
+        cur_loc = str(((st0.get('presence') or {}).get('徐志北') or {}).get('location') or '徐家主宅')
+        epoch = self.svc._save_epoch()
+        files = self.svc.store._files()
+        rev = rr._revision(files)
+        seg0 = ir.segment(self.ws, files)
+
+        self.svc.create({
+            'request_id': 'pb-badge-turn',
+            'base_revision': rev,
+            'action': '静静听雨',
+            'entry_mode': ir.MODE,
+            'save_epoch': epoch,
+            'selection': {'segment_id': seg0['id'], 'option_id': 'CUSTOM'},
+        })
+        clm = self.svc.claim({})
+        lease = clm['task']['lease']
+        mat = self.svc.material('pb-badge-turn', {
+            'lease': lease, 'chat_id': 'c-pb', 'participant_id': 'agy_stage1',
+            'delivery_version': 2, 'protocol_mode': 'dual_stream_v2', 'is_fresh_session': True,
+        })
+        dlv = dict(mat['delivery'])
+        dlv['user_message_timestamp'] = 1000
+        out = {'type': 'committed', 'status': 'completed', 'userMessageTimestamp': 1000, 'assistant': {'messageTimestamp': 2000}}
+        fg = (
+            '[N] 窗外细雨绵绵。\n'
+            '[N] 茶香缓缓散开。\n'
+            '[N] 口袋里的手机突然震动，屏幕上跳出徐承邺的查岗来电。\n'
+            '---DECISION---\nPROMPT: 怎么处理？\nA: 接听\nB: 静音\nC: 挂断'
+        )
+        self.svc.result('pb-badge-turn', {
+            'lease': lease,
+            'text': self._build_dual_json(fg, category='A', location=cur_loc, npc=None),
+            'conversation_audit': {
+                'api': 'agy_local_worker', 'chat_id': 'c-pb', 'participant_id': 'agy_stage1',
+                'outcome': out, 'snapshot_message_timestamp': 2000, 'tools': [],
+                'read_passes': [{'outcome': out, 'snapshot_message_timestamp': 2000, 'tool_start': 0, 'tool_count': 0}],
+                'delivery': dlv,
+            },
+            'timing': {'generation_ms': 10, 'settlement_ms': 10, 'preflight_ms': 0, 'generation_passes': 1, 'settlement_passes': 1},
+        })
+        seg_new = ir.segment(self.ws, self.svc.store._files())
+        # Revealed line 1 (before phone call at line 3): compact playback returns phone_badge unread=0
+        r_p1 = self.svc.playback_progress({
+            'save_epoch': epoch, 'segment_id': seg_new['id'], 'revealed': 1, 'completed': False, 'compact': True,
+        })
+        self.assertEqual((r_p1.get('phone_badge') or {}).get('unread'), 0)
+
+        # Revealed line 2 -> line 3 (revealed=3, completed=False) -> completed=True: compact playback lights up phone_badge!
+        r_p2 = self.svc.playback_progress({
+            'save_epoch': epoch, 'segment_id': seg_new['id'], 'revealed': 2, 'completed': False, 'compact': True,
+        })
+        self.assertEqual((r_p2.get('phone_badge') or {}).get('unread'), 0)
+        r_p3_rev = self.svc.playback_progress({
+            'save_epoch': epoch, 'segment_id': seg_new['id'], 'revealed': 3, 'completed': False, 'compact': True,
+        })
+        self.assertEqual((r_p3_rev.get('phone_badge') or {}).get('unread'), 1)
+        self.assertTrue((r_p3_rev.get('phone_badge') or {}).get('has_incoming_call'))
+        r_p3 = self.svc.playback_progress({
+            'save_epoch': epoch, 'segment_id': seg_new['id'], 'revealed': 3, 'completed': True, 'compact': True,
+        })
+        self.assertEqual((r_p3.get('phone_badge') or {}).get('unread'), 1)
+        self.assertTrue((r_p3.get('phone_badge') or {}).get('has_incoming_call'))
+
+        # Unsealed cluster beat with incoming text -> synced when beat revealed reaches line 2
+        mi.clear_phone_runtime(self.ws)
+        rev_cl = rr._revision(self.svc.store._files())
+        _, b_cl = scluster.append_beat(
+            self.ws, save_epoch=epoch, base_revision=rev_cl, location=cur_loc, cast=[],
+            last_committed_sequence=int(seg_new.get('sequence') or 1),
+            request_id='cl-badge-b1', player_input='放下茶杯', selection={'option_id': 'A'},
+            provisional_cost=3, provisional_vigor=0,
+            foreground_text='[N] 客厅一静。\n[N] 口袋里的手机亮起，苏婉青发来一条微信询问晚餐。',
+            messages=[
+                {'kind': 'narration', 'speaker': '', 'text': '客厅一静。'},
+                {'kind': 'narration', 'speaker': '', 'text': '口袋里的手机亮起，苏婉青发来一条微信询问晚餐。'},
+            ],
+            decision={'prompt': '？', 'options': [{'id': 'A', 'label': '看'}, {'id': 'B', 'label': '等'}, {'id': 'C', 'label': '走'}]},
+        )
+        # Before revealing line 2 (beat starts at revealed=1) -> 苏婉青 thread must NOT leak unrevealed line 2!
+        pv_before_b2 = self.svc.phone_view()
+        su_th_before = next(t for t in pv_before_b2['threads'] if t['contact'] == '苏婉青')
+        self.assertEqual(su_th_before['messages'], [])
+        # Advance cluster beat playback to 2 (revealed=2, completed=False) -> compact playback_progress syncs 苏婉青 message & updates phone_badge!
+        r_cl = self.svc.playback_progress({
+            'save_epoch': epoch, 'segment_id': b_cl['id'], 'revealed': 2, 'completed': False, 'compact': True,
+        })
+        self.assertGreaterEqual((r_cl.get('phone_badge') or {}).get('unread', 0), 1)
+        su_th_after = next(t for t in self.svc.phone_view()['threads'] if t['contact'] == '苏婉青')
+        self.assertEqual(len(su_th_after['messages']), 1)
+
+    def test_dark_mirror_alerts_seepage_seizure_clues_and_confront_guard(self):
+        import injection_core as ic
+        import story_progression as sp
+
+        st, ly, rc = save_store.load_bundle(self.ws)
+        st['presence']['徐志北']['location'] = '市中心顶层公寓'
+        st['presence']['沈知韫']['location'] = '徐家主宅'
+        st['presence']['苏婉青']['location'] = '工作室'
+        st['presence']['徐念薇']['location'] = '大学'
+        st['vigilance']['位置'] = '徐家主宅'
+        st['vigilance']['目标']['徐志北']['警惕'] = 10
+        st['items']['deployed'] = [{
+            'id': 'cam-manor-1',
+            'name': '微型针孔摄像头',
+            'status': '已部署',
+            'system_effect': 'deploy_device:camera',
+            'location': '徐家主宅',
+            'sub_location': '客厅',
+            'spot': '吊灯暗格',
+            'remaining_turns': 4,
+            'detected_risk': 82,
+            'signal_live': True,
+        }]
+        save_store.save_bundle(self.ws, st, ly, rc)
+
+        # 1) Unified resolve_device_remote_cast SSOT matches phone_view cameras & mainline _operation_detail
+        dev = st['items']['deployed'][0]
+        ssot_cast = save_store.resolve_device_remote_cast(st, st['presence'], '市中心顶层公寓', dev)
+        self.assertIn('沈知韫', ssot_cast)
+        self.assertIn('徐承邺', ssot_cast)
+        pv_ssot = self.svc.phone_view()
+        self.assertEqual(pv_ssot['cameras'][0]['remote_cast'], ssot_cast)
+        op_det = ir._describe_operation_context(
+            {'code': 'inspect_deployed', 'item_id': 'cam-manor-1'},
+            {'location': '市中心顶层公寓'}, st, '',
+        )
+        self.assertIn('徐承邺', op_det['instruction'])
+        self.assertIn('沈知韫', op_det['instruction'])
+
+        # 2) 0-stamina offline_alert + >=80% cross-building vigilance seepage
+        adv1 = ic.advance_intimate_state(
+            st, [], location='市中心顶层公寓', active_cast=[], building_cast=[],
+            clock_str='第1天 19:30', player_input='在公寓喝水', prose_text='在公寓喝水',
+        )
+        dep_after1 = st['items']['deployed'][0]
+        self.assertIn((dep_after1.get('offline_alert') or {}).get('level'), ('hot', 'info'))
+        vig_before = int(st['vigilance']['目标']['徐志北']['警惕'])
+        ic.reconcile_post_intimate_vigilance(
+            st, adv1, [], location='市中心顶层公寓', privacy='open_public', present_actors=[],
+        )
+        vig_after = int(st['vigilance']['目标']['徐志北']['警惕'])
+        self.assertGreater(vig_after, vig_before, '>=80% risk device must seep vigilance across buildings')
+
+        # 3) >=100% exposure seizure -> deployed -> history (survives normalize_state!), signal_live=False, device_channel==''
+        st['items']['deployed'][0]['detected_risk'] = 98
+        adv2 = ic.advance_intimate_state(
+            st, [], location='市中心顶层公寓', active_cast=[], building_cast=[],
+            clock_str='第1天 20:00', player_input='在公寓休息', prose_text='在公寓休息',
+        )
+        self.assertTrue(adv2.get('seized_devices'), '100% exposure must seize device')
+        self.assertEqual(len(st['items']['deployed']), 0)
+        st_norm_sz = save_store.normalize_state(st)
+        seized_cam = next((d for d in (st_norm_sz['items'].get('history') or []) if d.get('id') == 'cam-manor-1'), None)
+        self.assertIsNotNone(seized_cam)
+        self.assertFalse(seized_cam.get('signal_live', True))
+        self.assertEqual(seized_cam.get('status'), '已没收')
+        self.assertEqual(save_store.device_channel(seized_cam), '')
+
+        # 4) Audio vs video spycam_confront differentiation & tightened SHAME_20 confront regex
+        st_aud = copy.deepcopy(st)
+        st_aud['presence']['徐志北']['location'] = '徐家主宅'
+        st_aud['presence']['沈知韫']['location'] = '徐家主宅'
+        st_aud['mechanics']['spycam_evidence'] = {'沈知韫': {'day': 1, 'round': 1, 'location': '徐家主宅', 'spot': '书桌底', 'channel': 'audio'}}
+        prof_aud = ir._compute_tension_from_bundle(ic, st_aud, '沈知韫', cur_day=1, privacy='locked_private')
+        plan_aud = ic.relation_options(
+            '沈知韫', prof_aud, affection=50, shame=80, depravity=10, passive=0, energy=80,
+            privacy='locked_private', room=['沈知韫'], mind=st_aud['npc_mind']['沈知韫'],
+            mechanics=st_aud['mechanics'], intimate=st_aud['intimate'], location='徐家主宅',
+        )
+        opts_aud = plan_aud.get('options') or []
+        confront_opt = next((o for o in opts_aud if o.get('id') == 'spycam_confront'), None)
+        self.assertIsNotNone(confront_opt)
+        self.assertIn('音频', confront_opt['snippet'])
+        self.assertNotIn('画面', confront_opt['snippet'])
+
+        # Casual mention of "视频/画面" must NOT trigger spycam confront regex
+        spy_re = re.compile(r'(?:(?:掏出|拿出|亮出|翻出|播放|点开|调出|给她看|逼她看|放到她面前|举到她眼前).{0,16}(?:手机|屏幕|视频|画面|录像|录音|照片|留证|暗镜|针孔)|(?:暗镜|针孔|偷拍|偷录|私密录像|私密录音|把柄|留证).{0,12}(?:给.{0,4}看|放给|亮|出示|质问|威胁|摊牌))')
+        self.assertIsNone(spy_re.search('我随口聊起昨晚看的一段风景视频和画面。'))
+        self.assertIsNotNone(spy_re.search('我掏出手机点开针孔拍下的私密画面，举到她眼前。'))
+
+        # 5) End-to-end Stage 2 spycam_clues unlock INTEL-001 & WAL seized_notices on fresh phone_store
+        ir.save_story_prefs(self.ws, {'settlement_cadence': 'per_turn'})
+        st_e2e, ly_e2e, rc_e2e = save_store.load_bundle(self.ws)
+        st_e2e['presence']['徐志北']['location'] = '市中心顶层公寓'
+        st_e2e['presence']['沈知韫']['location'] = '徐家主宅'
+        st_e2e['vigilance']['位置'] = '外地'
+        st_e2e['items']['deployed'] = [{
+            'id': 'ITEM-901',
+            'name': '微型针孔摄像头',
+            'status': '已部署',
+            'system_effect': 'deploy_device:camera',
+            'location': '徐家主宅',
+            'spot': '书房文件柜顶',
+            'remaining_turns': 5,
+            'detected_risk': 20,
+            'signal_live': True,
+        }, {
+            'id': 'ITEM-902',
+            'name': '隐蔽录音器',
+            'status': '已部署',
+            'system_effect': 'deploy_device:audio',
+            'location': '徐家主宅',
+            'spot': '书桌底',
+            'remaining_turns': 3,
+            'detected_risk': 98,
+            'signal_live': True,
+        }]
+        save_store.save_bundle(self.ws, st_e2e, ly_e2e, rc_e2e)
+        mi.clear_phone_runtime(self.ws)  # ensure phone_store.json does not exist beforehand!
+
+        epoch_e = self.svc._save_epoch()
+        files_e = self.svc.store._files()
+        rev_e = rr._revision(files_e)
+        seg_e = ir.segment(self.ws, files_e)
+        self.svc.create({
+            'request_id': 'spycam-clue-seize-turn',
+            'base_revision': rev_e,
+            'action': '远程查看公司暗镜',
+            'entry_mode': ir.MODE,
+            'save_epoch': epoch_e,
+            'selection': {'segment_id': seg_e['id'], 'option_id': 'CUSTOM'},
+            'operation': {'code': 'inspect_deployed', 'item_id': 'ITEM-901'},
+        })
+        clm_e = self.svc.claim({})
+        lease_e = clm_e['task']['lease']
+        mat_e = self.svc.material('spycam-clue-seize-turn', {
+            'lease': lease_e, 'chat_id': 'c-sc', 'participant_id': 'agy_stage1',
+            'delivery_version': 2, 'protocol_mode': 'dual_stream_v2', 'is_fresh_session': True,
+        })
+        # Dynamic Stage 2 spycam_clues_rule must be injected on inspect_deployed
+        self.assertIn('spycam_clues_rule', (mat_e.get('settlement_spec') or {}).get('user_context') or {})
+        dlv_e = dict(mat_e['delivery'])
+        dlv_e['user_message_timestamp'] = 1000
+        out_e = {'type': 'committed', 'status': 'completed', 'userMessageTimestamp': 1000, 'assistant': {'messageTimestamp': 2000}}
+        dual_e = json.loads(self._build_dual_json(
+            '[N] 画面里，沈知韫独自将一份离岸资金账目放进碎纸机旁，神色凝重。\n---DECISION---\nPROMPT: 下一步？\nA: 退出画面\nB: 继续观察\nC: 记下编号',
+            category='A', location='市中心顶层公寓', npc=None,
+        ))
+        dual_e['settlement']['operation'] = {'code': 'inspect_deployed', 'item_id': 'ITEM-901'}
+        dual_e['settlement']['resolution']['scene_state'] = {
+            'spycam_clues': [
+                {
+                    'kind': 'intel', 'intel_id': 'INTEL-001', 'target': '沈知韫',
+                    'summary': '拍到沈知韫核对离岸资金账目准备销毁', 'evidence': '离岸资金账目放进碎纸机旁',
+                },
+                {
+                    # Fabricated clue for absent heroine must be dropped!
+                    'kind': 'intel', 'intel_id': 'INTEL-002', 'target': '苏婉青',
+                    'summary': '伪造线索', 'evidence': '离岸资金账目放进碎纸机旁',
+                },
+            ],
+        }
+        res_e = self.svc.result('spycam-clue-seize-turn', {
+            'lease': lease_e,
+            'text': json.dumps(dual_e, ensure_ascii=False),
+            'conversation_audit': {
+                'api': 'agy_local_worker', 'chat_id': 'c-sc', 'participant_id': 'agy_stage1',
+                'outcome': out_e, 'snapshot_message_timestamp': 2000, 'tools': [],
+                'read_passes': [{'outcome': out_e, 'snapshot_message_timestamp': 2000, 'tool_start': 0, 'tool_count': 0}],
+                'delivery': dlv_e,
+            },
+            'timing': {'generation_ms': 10, 'settlement_ms': 10, 'preflight_ms': 0, 'generation_passes': 1, 'settlement_passes': 1},
+        })
+        self.assertEqual(res_e['task']['status'], 'committed')
+        st_post, ly_post, _ = save_store.load_bundle(self.ws)
+        # Valid INTEL-001 clue persisted & unlocked host_opportunities['intel']; fabricated 苏婉青 clue dropped!
+        clues_post = (st_post.get('mechanics') or {}).get('spycam_clues') or []
+        self.assertEqual(len(clues_post), 1)
+        self.assertEqual(clues_post[0]['intel_id'], 'INTEL-001')
+        self.assertIn('INTEL-001', ((st_post.get('mechanics') or {}).get('host_opportunities') or {}).get('intel') or {})
+        self.assertNotIn('INTEL-002', ((st_post.get('mechanics') or {}).get('host_opportunities') or {}).get('intel') or {})
+        # WAL seized_notices survived on fresh phone_store & can be dismissed cleanly
+        pv_seized = self.svc.phone_view()
+        self.assertGreaterEqual(len(pv_seized.get('seized_notices') or []), 1)
+        self.assertGreaterEqual(pv_seized['badge'].get('seized_count', 0), 1)
+        self.svc.phone_disposition({'save_epoch': epoch_e, 'contact': '沈知韫', 'disposition': 'dismiss_seized'})
+        self.assertEqual(self.svc.phone_view()['badge'].get('seized_count', 0), 0)
+
+    def test_schedule_radar_lightweight_fog_redaction_and_move_locks(self):
+        import story_progression as sp
+
+        st, ly, rc = save_store.load_bundle(self.ws)
+        st['runtime']['clock'] = {'day': 2, 'time': '14:00'}  # 周二下午
+        st['panels']['系统宿主']['人脉'] = 10
+        st['presence']['徐志北']['location'] = '徐家主宅'
+        st['vigilance']['位置'] = '外地'
+        for h in save_store.HEROINES:
+            st['panels'][h]['好感'] = 20
+            st['panels'][h]['被动'] = 0
+        st['presence']['沈知韫']['location'] = '公司'
+        st['presence']['苏婉青']['location'] = '市中心顶层公寓'
+        st['presence']['徐念薇']['location'] = '大学'
+        st['items']['deployed'] = []
+        save_store.save_bundle(self.ws, st, ly, rc)
+
+        # 1) All 3 in fog -> slots[1..3] redacted to None, next_shift leaks no dest/time, 0 opportunity_windows
+        r0 = ir.build_schedule_radar(st, st['presence'], st['runtime']['clock'], '周二', '徐家主宅')
+        self.assertEqual(r0['opportunity_windows'], [])
+        for hrow in r0['heroines']:
+            self.assertEqual(hrow['clarity'], 'fog')
+            if hrow['next_shift'] is not None:
+                self.assertIsNone(hrow['next_shift']['destination'])
+                self.assertIsNone(hrow['next_shift']['time'])
+                self.assertIsNone(hrow['next_shift']['in_min'])
+            self.assertIsNotNone(hrow['slots'][0]['location'])
+            for future_sl in hrow['slots'][1:]:
+                self.assertIsNone(future_sl['location'])
+
+        # 2) 4-way fog clearing: affection >= 65 (沈知韫), passive >= 1 (苏婉青), live camera (徐念薇)
+        st['panels']['沈知韫']['好感'] = 68
+        st['panels']['苏婉青']['被动'] = 1
+        st['items']['deployed'] = [{
+            'id': 'cam-xnw-1', 'name': '微型针孔摄像头', 'status': '已部署',
+            'system_effect': 'deploy_device:camera', 'location': '大学', 'spot': '画架旁',
+            'remaining_turns': 4, 'signal_live': True,
+        }]
+        r1 = ir.build_schedule_radar(st, st['presence'], st['runtime']['clock'], '周二', '徐家主宅')
+        by_name = {h['name']: h for h in r1['heroines']}
+        self.assertEqual(by_name['沈知韫']['clarity'], 'clear')
+        self.assertEqual(by_name['苏婉青']['clarity'], 'clear')
+        self.assertEqual(by_name['徐念薇']['clarity'], 'clear')
+        for hrow in r1['heroines']:
+            for future_sl in hrow['slots'][1:]:
+                self.assertIsNotNone(future_sl['location'])
+
+        # Seized device (signal_live=False) does NOT clear fog
+        st['items']['deployed'][0]['signal_live'] = False
+        r_seized = ir.build_schedule_radar(st, st['presence'], st['runtime']['clock'], '周二', '徐家主宅')
+        self.assertEqual({h['name']: h for h in r_seized['heroines']}['徐念薇']['clarity'], 'fog')
+
+        # 3) opportunity_windows: kind='solo', time_label/slot_label, excludes Xu Chengye co-located slots
+        st['vigilance']['位置'] = '市中心顶层公寓'
+        r2 = ir.build_schedule_radar(st, st['presence'], st['runtime']['clock'], '周二', '徐家主宅')
+        for ow in r2['opportunity_windows']:
+            self.assertEqual(ow['kind'], 'solo')
+            self.assertTrue(ow.get('time_label'))
+            self.assertTrue(ow.get('slot_label'))
+            self.assertNotEqual(ow['location'], '市中心顶层公寓', 'Must not recommend solo window where Xu Chengye is present')
+
+        # 4) arrivals.move_locks protects npc_moves from same-turn reconcile_offstage_presence overwrite
+        st['presence']['沈知韫'] = {'location': '工作室', 'reason': '临时外出处理画廊事务'}
+        st['arrivals']['move_locks'] = {
+            '沈知韫': {'location': '工作室', 'until_min': sp.minute({'day': 2, 'time': '16:00'}), 'reason': '临时外出处理画廊事务'},
+        }
+        save_store.save_bundle(self.ws, st, ly, rc)
+        eng_lk = rr._engine(self.ws, self.ws)
+        mem_lk_path = self.ws / rr.FILES[0]
+        sp.reconcile_offstage_presence(
+            eng_lk, mem_lk_path, {'day': 2, 'time': '14:30'}, '周二', '徐家主宅',
+            arrivals=st['arrivals'],
+        )
+        pres_after_lk = eng_lk.parse_presence_from_memory(mem_lk_path.read_text(encoding='utf-8'))
+        self.assertEqual(pres_after_lk['沈知韫']['location'], '工作室', 'Active move_lock must prevent schedule overwrite')
+
+    def test_phone_overhaul_frontend_contracts(self):
+        js = (REPO / 'story_client.js').read_text(encoding='utf-8')
+        css = (REPO / 'story_client.css').read_text(encoding='utf-8')
+
+        for marker in (
+            'PHONE_MOOD_LABELS',
+            'lst.scrollTop = lst.scrollHeight',
+            "disposition: 'dismiss_seized'",
+            "code: 'retrieve_item'",
+            "isFogSlot ? '？'",
+            'pending_arrivals',
+            'fresh.phone_badge',
+            'hot_camera_alerts',
+            "if (optionId === 'CUSTOM' && !op)",
+            'preserveScroll',
+            'ev.keyCode !== 229',
+            '✓ 已核验入库',
+            "pa.source === 'vigilance_roll'",
+        ):
+            self.assertIn(marker, js, f'Missing phone overhaul JS contract: {marker}')
+        self.assertIn('font-size: 16px;', css)
+        self.assertIn('.phone-cam-alert.is-hot', css)
+        self.assertIn('.phone-opp-row > button', css)
+        self.assertLess(len(css.splitlines()), 7500)
+        self.assertLessEqual(css.count('!important'), 20)
+
+    def test_phone_adversarial_audit_hardening(self):
+        """Regression locks for all 12 independent adversarial audit findings (P0-1/2, P1-1..6, P2-1..4)."""
+        import time as _time
+        import scene_cluster as scluster
+        import story_progression as sp
+
+        epoch = self.svc._save_epoch()
+        st, ly, rc = save_store.load_bundle(self.ws)
+        p_loc = str(((st.get('presence') or {}).get('徐志北') or {}).get('location') or '徐家主宅')
+        off_loc = '市中心顶层公寓' if p_loc != '市中心顶层公寓' else '工作室'
+        st['presence']['苏婉青']['location'] = off_loc
+        st['vigilance']['位置'] = '外地'
+        st['panels']['苏婉青'].update({'好感': 80, '被动': 2, '羞耻': 35})
+        st['npc_mind']['苏婉青']['resentment'] = 0
+        save_store.save_bundle(self.ws, st, ly, rc)
+        mi.clear_phone_runtime(self.ws)
+
+        # 1) P0-1: Lock 2 skips intent save_state write when an ACTIVE mainline job starts mid-flight,
+        #    AND skips meetup if player moved mid-flight, AND rejects expired lock when quota is already full
+        orig_dispatch = self.svc._dispatch_aux_to_worker
+        try:
+            def _mock_active_midflight(*a, **kw):
+                with self.svc.store._locked():
+                    st_j = self.svc._read()
+                    st_j['jobs']['midflight-main'] = {'request_id': 'midflight-main', 'status': 'generating', 'lease_until': _time.time() + 60}
+                    self.svc._write(st_j)
+                return {
+                    'claimed': True,
+                    'text': json.dumps({
+                        'reply': '好，我收拾一下就赶过去。',
+                        'mood': 'warm',
+                        'intent': {'kind': 'meetup', 'eta_min': 25, 'summary': '苏婉青赶来'},
+                    }, ensure_ascii=False),
+                }
+
+            self.svc._dispatch_aux_to_worker = _mock_active_midflight
+            r_mid = self.svc.phone_message({'save_epoch': epoch, 'contact': '苏婉青', 'text': '能过来一趟吗？'})
+            self.assertTrue(r_mid['ok'])
+            self.assertNotIn('intent', r_mid, 'Must NOT mutate save_state/arrivals while a mainline task is ACTIVE')
+            st_chk, _, _ = save_store.load_bundle(self.ws)
+            self.assertFalse(any(p.get('source') == 'phone_meetup' for p in (st_chk.get('arrivals') or {}).get('pending') or []))
+            with self.svc.store._locked():
+                st_j = self.svc._read()
+                st_j['jobs'].pop('midflight-main', None)
+                self.svc._write(st_j)
+
+            # Expired lock_id when sent_in_gap >= 2 must raise ValueError (no quota overflow to 3)
+            rt_ov = mi.load_phone_runtime(self.ws, save_epoch=epoch)
+            rt_ov['sent_in_gap'] = mi.MAX_PHONE_MESSAGES_PER_GAP
+            rt_ov['pending_send_locks'] = []
+            rt_ov['pending_sends'] = 0
+            mi.save_phone_runtime(self.ws, rt_ov)
+            with self.assertRaises(ValueError):
+                mi.record_phone_exchange(
+                    self.ws, epoch, contact='苏婉青', player_text='迟到请求', reply_text='嗯',
+                    clock_label='第1天 12:00', anchor_id=rt_ov.get('gap_anchor_id') or '',
+                    current_anchor_id=rt_ov.get('gap_anchor_id') or '', lock_id='expired-lock-xyz',
+                )
+        finally:
+            self.svc._dispatch_aux_to_worker = orig_dispatch
+
+        # 2) P0-2: consume_phone_bridge is idempotent on same new_anchor_id
+        mi.clear_phone_runtime(self.ws)
+        mi.consume_phone_bridge(self.ws, epoch, new_anchor_id='anchor-idem-1')
+        rt_i = mi.load_phone_runtime(self.ws, save_epoch=epoch)
+        rt_i['pending_bridge'].append({'contact': '苏婉青', 'kind': 'chat', 'text': '【手机微信】新消息'})
+        rt_i['sent_in_gap'] = 1
+        mi.save_phone_runtime(self.ws, rt_i)
+        mi.consume_phone_bridge(self.ws, epoch, new_anchor_id='anchor-idem-1')
+        rt_i2 = mi.load_phone_runtime(self.ws, save_epoch=epoch)
+        self.assertEqual(rt_i2['sent_in_gap'], 1, 'Duplicate consume_phone_bridge on same anchor must NOT wipe new gap writes')
+        self.assertEqual(len(rt_i2['pending_bridge']), 1)
+
+        # 3) P1-3: cluster_pop purges ghost beat messages & restores meetup_gap_anchor_id;
+        #    cluster_seal replaces fallback story-{beat_id} in place & preserves read state
+        mi.clear_phone_runtime(self.ws)
+        rev_c = rr._revision(self.svc.store._files())
+        _, beat_p = scluster.append_beat(
+            self.ws, save_epoch=epoch, base_revision=rev_c, location=p_loc, cast=[],
+            last_committed_sequence=1, request_id='req-ghost-pop', player_input='看看手机',
+            selection={'option_id': 'A'}, provisional_cost=3, provisional_vigor=0,
+            foreground_text='[N] 口袋里的手机震动，徐承邺打来查岗来电。',
+            messages=[{'kind': 'narration', 'speaker': '', 'text': '口袋里的手机震动，徐承邺打来查岗来电。'}],
+            decision={'prompt': '？', 'options': [{'id': 'A', 'label': 'a'}, {'id': 'B', 'label': 'b'}, {'id': 'C', 'label': 'c'}]},
+            consumed_phone_meta={'bridge': [], 'sent_in_gap': 1, 'gap_anchor_id': 'old-anc', 'meetup_gap_anchor_id': 'old-anc'},
+        )
+        mi.sync_story_phone_events(self.ws, epoch, [{'id': beat_p['id'], 'messages': beat_p['messages'], 'audit': {}}], st)
+        self.assertEqual(len(mi.load_phone_runtime(self.ws, save_epoch=epoch)['threads'].get('徐承邺', [])), 1)
+        self.svc.undo_last_turn({'save_epoch': epoch, 'confirm': 'undo_last_turn', 'request_id': 'undo-ghost-1'})
+        rt_after_pop = mi.load_phone_runtime(self.ws, save_epoch=epoch)
+        self.assertEqual(rt_after_pop['threads'].get('徐承邺', []), [], 'cluster_pop must purge popped beat inbox messages')
+        self.assertEqual(rt_after_pop['meetup_gap_anchor_id'], 'old-anc', 'cluster_pop must restore meetup_gap_anchor_id')
+
+        # Cluster seal replaces fallback story-{beat_id} without duplicating & inherits disposition
+        mi.sync_story_phone_events(self.ws, epoch, [{'id': 'beat-seal-1', 'messages': beat_p['messages'], 'audit': {}}], st)
+        mi.record_phone_disposition(self.ws, epoch, contact='徐承邺', disposition='mark_read')
+        mi.sync_story_phone_events(self.ws, epoch, [{
+            'id': 'seal-req-1',
+            'messages': beat_p['messages'],
+            'audit': {
+                'cluster_batch': {'beat_ids': ['beat-seal-1']},
+                'phone_events': [{
+                    'contact': '徐承邺', 'kind': 'call', 'direction': 'incoming',
+                    'summary': '徐承邺打来查岗电话确认行程', 'evidence': '徐承邺打来查岗来电',
+                }],
+            },
+        }], st)
+        xcy_th = mi.load_phone_runtime(self.ws, save_epoch=epoch)['threads'].get('徐承邺', [])
+        self.assertEqual(len(xcy_th), 1, 'cluster_seal structured sync must replace fallback beat entry without duplicate')
+        self.assertEqual(xcy_th[0]['id'], 'story-seal-req-1')
+        self.assertFalse(xcy_th[0]['unread'], 'replaced entry must inherit already-read state')
+
+        # 4) P1-4: Tightened fallback regex blocks other-owner phone screen & monitor/PC screen false positives
+        mi.clear_phone_runtime(self.ws)
+        mi.sync_story_phone_events(self.ws, epoch, [
+            {
+                'id': 'seg-other-screen-1', 'audit': {},
+                'messages': [{'kind': 'narration', 'speaker': '', 'text': '沈知韫的手机屏幕亮了一瞬，徐承邺的名字一闪而过。'}],
+            },
+            {
+                'id': 'seg-cam-screen-2', 'audit': {},
+                'messages': [{'kind': 'narration', 'speaker': '', 'text': '暗镜监控屏幕一亮，画面里苏婉青正坐在沙发上。'}],
+            },
+        ], st)
+        self.assertEqual(mi.phone_badge_summary(self.ws, epoch, st)['unread'], 0)
+
+        # 5) P1-5: Stripped-audit recent segment falls back to settlement.phone_events & single_prefix_v2 injects dynamic rules
+        mi.clear_phone_runtime(self.ws)
+        mi.sync_story_phone_events(self.ws, epoch, [{
+            'id': 'seg-recent-no-audit',
+            'messages': [{'kind': 'narration', 'speaker': '', 'text': '手机轻震，沈知韫发来简短交代。'}],
+            'settlement': {
+                'clock': {'day': 3, 'time': '09:40'},
+                'phone_events': [{
+                    'contact': '沈知韫', 'kind': 'text', 'direction': 'incoming',
+                    'summary': '沈知韫提醒上午十点到集团报到', 'evidence': '沈知韫发来简短交代',
+                }],
+            },
+        }], st)
+        shen_recent = mi.load_phone_runtime(self.ws, save_epoch=epoch)['threads'].get('沈知韫', [])
+        self.assertEqual(len(shen_recent), 1)
+        self.assertEqual(shen_recent[0]['clock'], '第3天 09:40')
+
+        delta_s1 = json.loads(sc.build_user_delta(
+            self.ws, {**st, 'location': p_loc, 'cast': []}, {'text': '', 'entries': []}, [], [], '远程查探',
+            {'option_id': 'CUSTOM'}, None, None, {}, {'clock': {'day': 1, 'time': '12:00'}}, '',
+            mode='single_prefix_v2',
+            operation_context={'kind': 'inspect_deployed'},
+            director_roll={'channel_hint': 'phone_msg', 'triggered': True},
+        ))
+        self.assertIn('spycam_clues_rule', delta_s1)
+        self.assertIn('phone_events_rule', delta_s1)
+
+        # 6) P2-1 / P2-3 / P2-4: spycam_clues claimed sync, imminent XCY blocks idx=0 solo window, retrieve_item blocks seized device
+        st_p2 = copy.deepcopy(st)
+        st_p2['mechanics']['spycam_clues'] = [{
+            'id': 'clue-INTEL-001-沈知韫', 'kind': 'intel', 'target': '沈知韫', 'intel_id': 'INTEL-001',
+            'summary': '拍到离岸账目', 'claimed': False,
+        }]
+        st_p2['intel']['held'] = ['INTEL-001']
+        st_p2_norm = save_store.normalize_state(st_p2)
+        self.assertTrue(st_p2_norm['mechanics']['spycam_clues'][0]['claimed'])
+
+        st_p2['runtime']['clock'] = {'day': 2, 'time': '14:00'}
+        st_p2['panels']['苏婉青']['好感'] = 70
+        st_p2['presence']['苏婉青']['location'] = '市中心顶层公寓'
+        st_p2['vigilance']['位置'] = '外地'
+        st_p2['arrivals']['pending'] = [{
+            'who': '徐承邺', 'dest': '市中心顶层公寓', 'eta': {'day': 2, 'time': '14:05'},
+            'reason': '提前折返', 'source': 'vigilance_roll',
+        }]
+        rad_im = ir.build_schedule_radar(st_p2, st_p2['presence'], st_p2['runtime']['clock'], '周二', '徐家主宅')
+        self.assertFalse(any(w['is_now'] and w['location'] == '市中心顶层公寓' for w in rad_im['opportunity_windows']))
+
+        # retrieve_item upfront rejects seized/signal_live=False device
+        st_ret, ly_ret, rc_ret = save_store.load_bundle(self.ws)
+        st_ret['items']['deployed'] = [{
+            'id': 'ITEM-999', 'name': '微型针孔摄像头', 'status': '已部署', 'signal_live': False,
+            'system_effect': 'deploy_device:camera', 'location': p_loc, 'spot': '吊灯',
+        }]
+        save_store.save_bundle(self.ws, st_ret, ly_ret, rc_ret)
+        with self.assertRaises(rr.RoundError):
+            ir.operation(self.ws, self.svc.store._files(), {'code': 'retrieve_item', 'item_id': 'ITEM-999'}, '取回摄像头', True)
 
 
 if __name__ == '__main__':

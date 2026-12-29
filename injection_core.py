@@ -6188,7 +6188,13 @@ def relation_options(name, profile, *, affection, shame, depravity, passive, ene
                 offer('masturbation_tease', '若无其事点破余韵', '不动声色地放慢语速贴近半步，借着若有似无的暗示试探她藏不住的心虚与余韵')
             _spy_ev_ro = (mechanics.get('spycam_evidence') or {}).get(name) if isinstance(mechanics.get('spycam_evidence'), dict) else None
             if isinstance(_spy_ev_ro, dict) and not _spy_ev_ro.get('used'):
-                offer('spycam_confront', '亮出暗镜留证 · 当面击穿', f'凑近她耳侧低声亮出暗镜录下的私密画面，看她强端着的体面瞬间血色尽褪')
+                _spy_is_audio_ro = str(_spy_ev_ro.get('channel') or '') == 'audio'
+                _spy_act_ro = (
+                    '凑近她耳侧低声播放暗镜录下的私密音频，看她强端着的体面瞬间血色尽褪'
+                    if _spy_is_audio_ro
+                    else '凑近她耳侧低声亮出暗镜录下的私密画面，看她强端着的体面瞬间血色尽褪'
+                )
+                offer('spycam_confront', '亮出暗镜留证 · 当面击穿', _spy_act_ro)
             if confusion_debt_ro:
                 offer('dissonance_press', '趁心虚步步紧逼', '趁她大脑正忙着替方才的动摇找借口、耳根发烫尚未回神，缓步逼近半寸直接戳破她的嘴硬')
             des_val_ro = int(desire or 0)
@@ -8093,6 +8099,44 @@ def reconcile_post_intimate_vigilance(
                 if new_p != old_p:
                     targets_map['徐志北']['发现几率'] = new_p
                     changed = True
+
+    # 3. 跨栋高危暴露装置（>=80%）风声渗透：即便徐承邺未与玩家同栋，远端高危装置所在楼栋有人且高警惕或含徐承邺时持续渗险
+    hi_devs_all = (intimate_meta or {}).get('high_risk_devices') if isinstance(intimate_meta, dict) else []
+    if hi_devs_all and '徐志北' in targets_map:
+        h_skills_cross = set(host_skills or ((state.get('mechanics') or {}).get('host_skills') or ()))
+        pres_cross = state.get('presence') or {}
+        cross_hit = False
+        for d_c in hi_devs_all:
+            if not isinstance(d_c, dict) or int(d_c.get('detected_risk') or 0) < 80:
+                continue
+            d_loc_c = str(d_c.get('location') or '').strip()
+            if not d_loc_c:
+                continue
+            if vig_loc == d_loc_c:
+                cross_hit = True
+                break
+            if any(
+                str((pres_cross.get(h) or {}).get('location') or '').strip() == d_loc_c
+                and int((targets_map.get(h) or {}).get('警惕', 0) or 0) >= 30
+                for h in save_store.HEROINES
+            ):
+                cross_hit = True
+                break
+        if cross_hit:
+            prob_inc = 4 if 'stealth_cover' in h_skills_cross else 8
+            vig_inc = 1 if 'stealth_cover' in h_skills_cross else 2
+            zb_slot = targets_map['徐志北']
+            old_p_c = int(zb_slot.get('发现几率', 0) or 0)
+            old_v_c = int(zb_slot.get('警惕', 0) or 0)
+            zb_slot['发现几率'] = min(100, old_p_c + prob_inc)
+            zb_slot['警惕'] = min(100, old_v_c + vig_inc)
+            if zb_slot['发现'] == 0 and zb_slot['警惕'] >= 20:
+                zb_slot['发现'] = 1
+            if not zb_slot.get('动因'):
+                zb_slot['动因'] = '远端暗镜装置风声外泄'
+            if zb_slot['发现几率'] > old_p_c or zb_slot['警惕'] > old_v_c:
+                changed = True
+                _append_calc_note(calc_notes_out, 'vigilance', '徐志北', f'高危监控装置暴露风险≥80%引发风声外泄：徐志北警惕 +{zb_slot["警惕"] - old_v_c}', 'warn')
 
     return changed
 
@@ -11077,6 +11121,7 @@ def apply_interaction_operation(operation, *, clock_str=''):
         rec['location'] = '随身'
         rec['spot'] = ''
         rec.pop('sub_location',None)
+        rec.pop('offline_alert', None)
         rec['target'] = '未使用'
         rec['installed_clock'] = ''
         rec['detected_risk'] = 0
@@ -13023,29 +13068,42 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
     if intl.get('privacy') in ('thin_wall', 'under_cover'):
         stealth_alert = int(intl.get('noise_risk', 0) or 0) >= noise_threshold
 
-    # 已部署隐藏音视频装置自然活动暴露漂移（保持单次手动查看契约不变，避免 camera_pro 永不触危）
-    if sleep_kind != 'overnight':
-        _h_sk_dev = set(((state.get('mechanics') or {}).get('host_skills') or ()))
-        _vig_t_dev = ((state.get('vigilance') or {}).get('目标') or {})
-        _xcy_loc_dev = save_store.effective_npc_location(state, '徐承邺')
-        _pres_dev = state.get('presence') or {}
-        for dev in (state.get('items', {}).get('deployed') or []):
-            if not isinstance(dev, dict) or not dev.get('hidden', True):
-                continue
-            d_ch = save_store.device_channel(dev)
-            if d_ch not in ('video', 'audio'):
-                continue
-            d_loc = str(dev.get('location') or '').strip()
-            if not d_loc:
-                continue
-            occ_dev = [
-                h for h in save_store.HEROINES
-                if str((_pres_dev.get(h) or {}).get('location') or '').strip() == d_loc
-            ]
-            if _xcy_loc_dev == d_loc:
-                occ_dev.append('徐承邺')
-            if not occ_dev:
-                continue
+    # 已部署隐藏音视频装置：自然暴露漂移 + 0体力离线异常提示 + 100% 暴露没收失效状态机
+    seized_devices = []
+    _h_sk_dev = set(((state.get('mechanics') or {}).get('host_skills') or ()))
+    _vig_t_dev = ((state.get('vigilance') or {}).get('目标') or {})
+    _xcy_loc_dev = save_store.effective_npc_location(state, '徐承邺')
+    _pres_dev = state.get('presence') or {}
+    _panels_dev = state.get('panels') or {}
+    _ctrs_dev = state.get('counters') or {}
+    _mech_dev = state.get('mechanics') or {}
+    _mast_dev = _mech_dev.get('masturbation_trace') if isinstance(_mech_dev.get('masturbation_trace'), dict) else {}
+    _buffs_act_dev = ((state.get('buffs') or {}).get('actors') or {}) if isinstance(state.get('buffs'), dict) else {}
+    _intel_dev = state.get('intel') if isinstance(state.get('intel'), dict) else {}
+    _intel_done_dev = set(_intel_dev.get('held') or ()) | set(_intel_dev.get('consumed') or ())
+    _intel_proof_dev = ((_mech_dev.get('host_opportunities') or {}).get('intel') or {}) if isinstance(_mech_dev.get('host_opportunities'), dict) else {}
+    _cur_round_dev = max(0, int(((state.get('runtime') or {}).get('memory_round')) or 0))
+    _deployed_list_dev = state.setdefault('items', {}).setdefault('deployed', [])
+    _history_list_dev = state.setdefault('items', {}).setdefault('history', [])
+    _kept_deployed = []
+    for dev in _deployed_list_dev:
+        if not isinstance(dev, dict):
+            continue
+        d_ch = save_store.device_channel(dev)
+        if d_ch not in ('video', 'audio'):
+            _kept_deployed.append(dev)
+            continue
+        d_loc = str(dev.get('location') or '').strip()
+        if not d_loc:
+            _kept_deployed.append(dev)
+            continue
+        occ_dev = [
+            h for h in save_store.HEROINES
+            if str((_pres_dev.get(h) or {}).get('location') or '').strip() == d_loc
+        ]
+        if _xcy_loc_dev == d_loc:
+            occ_dev.append('徐承邺')
+        if sleep_kind != 'overnight' and dev.get('hidden', True) and occ_dev:
             is_pro_d = str(dev.get('system_effect') or '').strip() == 'deploy_device:camera_pro'
             base_drift = 1 if is_pro_d else 2
             high_vig_occ = any(int((_vig_t_dev.get(w) or {}).get('警惕', 0) or 0) >= 40 for w in occ_dev if w in _vig_t_dev) or ('徐承邺' in occ_dev)
@@ -13054,9 +13112,115 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
                 drift_step = max(1, drift_step // 2)
             dev['detected_risk'] = min(100, int(dev.get('detected_risk') or 0) + drift_step * step_n)
 
+        # 100% 暴露没收失效：从 deployed 移除入 archived，推高发现者怨怼与徐承邺警惕
+        if int(dev.get('detected_risk') or 0) >= 100 and occ_dev:
+            finder = '徐承邺' if '徐承邺' in occ_dev else max(
+                occ_dev,
+                key=lambda w: int((_vig_t_dev.get(w) or {}).get('警惕', 0) or 0),
+            )
+            spot_s = str(dev.get('spot') or '隐蔽角落')
+            seized_rec = copy.deepcopy(dev)
+            seized_rec['status'] = '已没收'
+            seized_rec['signal_live'] = False
+            seized_rec['seized_clock'] = str(clock_str or '').strip()[:32]
+            seized_rec['seized_reason'] = f'在{d_loc}·{spot_s}被{finder}察觉拆除'
+            seized_rec['usage_record'] = _merge_usage(
+                seized_rec.get('usage_record'),
+                f"[{str(clock_str or '').strip()}] 暴露风险达100%，于{d_loc}·{spot_s}被{finder}发现没收",
+            )
+            _history_list_dev.insert(0, save_store.normalize_item_dict(seized_rec))
+            if '徐志北' in _vig_t_dev:
+                zb_s = _vig_t_dev['徐志北']
+                if finder == '徐承邺':
+                    zb_s['警惕'] = min(100, int(zb_s.get('警惕', 0) or 0) + 12)
+                    zb_s['发现'] = max(1, int(zb_s.get('发现', 0) or 0))
+                    zb_s['发现几率'] = min(100, int(zb_s.get('发现几率', 0) or 0) + 25)
+                    zb_s['动因'] = f'在{d_loc}查获隐蔽监控装置'
+                else:
+                    zb_s['警惕'] = min(100, int(zb_s.get('警惕', 0) or 0) + 6)
+                    zb_s['发现几率'] = min(100, int(zb_s.get('发现几率', 0) or 0) + 15)
+                    zb_s['动因'] = f'{finder}在{d_loc}察觉隐蔽装置风声外泄'
+            if finder in save_store.HEROINES:
+                f_mind = state.setdefault('npc_mind', {}).setdefault(finder, {})
+                if isinstance(f_mind, dict):
+                    f_mind['resentment'] = min(100, int(f_mind.get('resentment', 0) or 0) + 18)
+                    f_mind['preoccupation'] = f'方才在{spot_s}发现可疑监控装置，心头震怒戒备'[:64]
+                if finder in _vig_t_dev:
+                    _vig_t_dev[finder]['警惕'] = min(100, int(_vig_t_dev[finder].get('警惕', 0) or 0) + 6)
+            seized_devices.append({
+                'id': str(dev.get('id') or ''),
+                'name': str(dev.get('name') or '隐蔽装置'),
+                'location': d_loc,
+                'spot': spot_s,
+                'finder': finder,
+                'clock': str(clock_str or '').strip()[:32],
+                'reason': seized_rec['seized_reason'],
+            })
+            _append_calc_note(
+                calc_notes_out, 'stealth', finder,
+                f"暗镜装置「{dev.get('name')}」暴露风险达 100%，已在{d_loc}·{spot_s}被{finder}发现没收！",
+                'warn',
+            )
+            continue
+
+        # 0 体力离线异常提示（纯确定性探测，帮助玩家决策是否花 8 体力切入主线深查）
+        alert_obj = None
+        if occ_dev:
+            hot_summary = ''
+            hot_kind = ''
+            for h_o in occ_dev:
+                if h_o not in save_store.HEROINES:
+                    continue
+                hp_o = _panels_dev.get(h_o) if isinstance(_panels_dev.get(h_o), dict) else {}
+                des_o = int(hp_o.get('欲望', 0) or 0)
+                unrel_o = int(_ctrs_dev.get(f'空耗_连续未纾解_{h_o}', 0) or 0)
+                mast_o = int(_mast_dev.get(h_o, 0) or 0)
+                has_vibe_o = any(
+                    isinstance(b, dict) and b.get('modifier') == 'remote_vibe' and int(b.get('turns') or 0) > 0 and not b.get('spent')
+                    for b in (_buffs_act_dev.get(h_o) or ())
+                )
+                if mast_o > 0 or des_o >= 60 or unrel_o >= 1 or has_vibe_o:
+                    hot_kind = 'intimate'
+                    hot_summary = (
+                        f'拾获{h_o}压抑急促的异常喘息与细碎声响'
+                        if d_ch == 'audio'
+                        else f'探测到{h_o}独处举止异常躁动、呼吸紊乱'
+                    )
+                    break
+            if not hot_summary:
+                if '苏婉青' in occ_dev and 'INTEL-002' not in _intel_done_dev and 'INTEL-002' not in _intel_proof_dev:
+                    hot_kind = 'intel'
+                    hot_summary = '拾获苏婉青压低声音向外界汇报动向的通话声' if d_ch == 'audio' else '探测到苏婉青独自查看手机并记录主宅动向'
+                elif '沈知韫' in occ_dev and 'INTEL-001' not in _intel_done_dev and 'INTEL-001' not in _intel_proof_dev:
+                    hot_kind = 'intel'
+                    hot_summary = '拾获沈知韫低声核对分部账目缺口的通话动静' if d_ch == 'audio' else '探测到沈知韫正在密查分部异常对账单据'
+                elif '徐承邺' in occ_dev:
+                    hot_kind = 'vigilance'
+                    hot_summary = (
+                        '探测到徐承邺正在此地核查并购/家宅动向'
+                        if ('INTEL-003' not in _intel_done_dev and 'INTEL-003' not in _intel_proof_dev)
+                        else '警报：探测到徐承邺已进入该区域活动'
+                    )
+            if hot_summary:
+                alert_obj = {'level': 'hot', 'kind': hot_kind, 'summary': hot_summary[:80], 'clock': str(clock_str or '').strip()[:32], 'round': _cur_round_dev}
+            else:
+                who_s = '、'.join(occ_dev[:3])
+                alert_obj = {
+                    'level': 'info',
+                    'kind': 'presence',
+                    'summary': f'检测到{who_s}正在此区域活动',
+                    'clock': str(clock_str or '').strip()[:32],
+                    'round': _cur_round_dev,
+                }
+        else:
+            alert_obj = {'level': 'idle', 'kind': 'quiet', 'summary': '室内静默无异常', 'clock': str(clock_str or '').strip()[:32], 'round': _cur_round_dev}
+        dev['offline_alert'] = alert_obj
+        _kept_deployed.append(dev)
+    state['items']['deployed'] = _kept_deployed
+
     high_risk_devices = [
         {'id': d.get('id'), 'name': d.get('name'), 'location': d.get('location'), 'spot': d.get('spot'), 'detected_risk': int(d.get('detected_risk') or 0)}
-        for d in (state.get('items', {}).get('deployed') or [])
+        for d in _kept_deployed
         if isinstance(d, dict) and int(d.get('detected_risk') or 0) >= 60
     ]
 
@@ -13876,6 +14040,7 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         'ih_upgraded_pairs': ih_upgraded_pairs,
         'ks_owner_aware_revealed': sorted(ks_owner_aware_revealed),
         'high_risk_devices': high_risk_devices,
+        'seized_devices': seized_devices,
         'dev_milestones': dev_milestones,
         'synced_climax': synced_climax,
         'synced_climax_partners': sorted(synced_climax_partners),

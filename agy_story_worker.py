@@ -51,8 +51,10 @@ STAGE2_CWD = ROOT / '.round-runtime' / 'agy-stage2-cwd'
 STAGE2_FAILED_DUMP_DIR = ROOT / '日志' / 'stage2_failed_raw'
 STAGE2_FAILED_DUMP_KEEP = 30
 FUSION_CWD = ROOT / '.round-runtime' / 'agy-fusion-cwd'
+MICRO_CWD = ROOT / '.round-runtime' / 'agy-micro-cwd'
 VOICE_DIRECTOR_CWD = ROOT / '.round-runtime' / 'agy-voice-director-cwd'
 _FUSION_AGY_LOCK = threading.Lock()
+_MICRO_AGY_LOCK = threading.Lock()
 _VOICE_DIRECTOR_AGY_LOCK = threading.Lock()
 QUOTA_AUTO_COOLDOWN_SECONDS = 120.0
 QUOTA_MANUAL_COOLDOWN_SECONDS = 30.0
@@ -130,6 +132,22 @@ You are executing a stateless voice-direction polishing request for a live inter
 Follow these runtime constraints with zero exceptions:
 1. NEVER invoke any tools (no file reading, no shell commands, no web search, no subagents). All dialogue context and target Fish TTS tier rules are already provided in your system rules and user JSON payload.
 2. Output ONLY ONE raw, valid JSON object matching `{"scripts":[{"idx":int,"voice_script":"..."}]}`. NEVER wrap it in markdown code fences (```), NEVER alter spoken words, and NEVER add prose before or after the JSON object.
+"""
+
+PHONE_REPLY_RUNTIME_LOCK_TEXT = """# Diegetic Phone Fast Reply JSON Lock
+
+You are executing a stateless fast WeChat reply request for a live interactive theater engine.
+Follow these runtime constraints with zero exceptions:
+1. NEVER invoke any tools (no file reading, no shell commands, no web search, no subagents). All persona, memory, location, and guardrail context are already provided in your system rules and user JSON payload.
+2. Output ONLY ONE raw, valid JSON object matching `{"reply":"...","mood":"calm|warm|guarded|flustered","intent":null or object}`. NEVER wrap it in markdown code fences (```), and NEVER add explanations or prose before or after the JSON object.
+"""
+
+MICRO_BEAT_RUNTIME_LOCK_TEXT = """# System 1 Fast Micro-Beat JSON Lock
+
+You are executing a stateless fast in-scene micro-beat reaction for a live interactive theater engine.
+Follow these runtime constraints with zero exceptions:
+1. NEVER invoke any tools (no file reading, no shell commands, no web search, no subagents). All scene, persona, wardrobe, and guardrail context are already provided in your system rules and user JSON payload.
+2. Output ONLY ONE raw, valid JSON object matching `{"messages":[{"kind":"action|dialogue|narration","speaker":"...","text":"..."}],"hint_escalate":false}`. NEVER wrap it in markdown code fences (```), and NEVER add explanations or prose before or after the JSON object.
 """
 
 _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
@@ -1387,6 +1405,12 @@ def refresh_settlement_anchors_post_stage1(settle_spec: dict, fg_text: str) -> d
             mem_ctx['anchor_catalog_index'] = catalog
         else:
             mem_ctx.pop('anchor_catalog_index', None)
+    if (
+        'phone_events_rule' not in user_ctx
+        and fg_text
+        and re.search(r'手机|来电|微信|短信|消息|查岗|电话|响铃|亮屏', str(fg_text))
+    ):
+        user_ctx['phone_events_rule'] = sc.STAGE2_PHONE_EVENTS_RULE
     return {'refreshed': True, 'selected_count': len(selected), 'catalog_count': len(catalog)}
 
 
@@ -1720,6 +1744,35 @@ def call_fusion_via_agy_oneshot(
         )
         prompt = f'{overflow}\n\n{user_content}' if overflow else user_content
         sess = AgyPersistentSession(agy_bin, model_id, cwd=FUSION_CWD, label=sess_label)
+        try:
+            sess.start()
+            res = sess.send_turn(prompt, timeout=timeout)
+            return str(res.get('text') or '')
+        finally:
+            sess.close()
+
+
+def call_micro_via_agy_oneshot(
+    agy_bin: str,
+    model_id: str,
+    system_prompt: str,
+    user_content: str,
+    *,
+    timeout: float = 32.0,
+    kind: str = 'phone_reply',
+) -> str:
+    """Run an isolated Antigravity CLI fast-lane call (phone_reply / micro_beat) with its own JSON lock and lock mutex."""
+    is_phone = str(kind or '').strip() == 'phone_reply'
+    lock_txt = PHONE_REPLY_RUNTIME_LOCK_TEXT if is_phone else MICRO_BEAT_RUNTIME_LOCK_TEXT
+    sess_label = 'Phone Reply' if is_phone else 'Micro Beat'
+    with _MICRO_AGY_LOCK:
+        overflow, _stats = prepare_stage2_rules(
+            system_prompt,
+            cwd=MICRO_CWD,
+            lock_text=lock_txt,
+        )
+        prompt = f'{overflow}\n\n{user_content}' if overflow else user_content
+        sess = AgyPersistentSession(agy_bin, model_id, cwd=MICRO_CWD, label=sess_label)
         try:
             sess.start()
             res = sess.send_turn(prompt, timeout=timeout)
@@ -3837,7 +3890,7 @@ class AgyStoryWorker:
                 model_id = str(ch.get('model_id') or '').strip()
                 if ch.get('kind') == 'antigravity':
                     _log(f'System 1 轻通道[{kind}] -> antigravity/{model_id}')
-                    text = call_fusion_via_agy_oneshot(
+                    text = call_micro_via_agy_oneshot(
                         self.agy_bin,
                         model_id,
                         sys_prompt,

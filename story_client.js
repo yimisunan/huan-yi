@@ -16736,21 +16736,24 @@
 
         for (let idx = 0; idx < (h.slots || []).length; idx++) {
           const sl = h.slots[idx];
-          const loc = sl.location || '';
-          const isCurLoc = loc === currentLoc;
-          const isPicked = loc === selectedMapPlace;
+          const isFogSlot = h.clarity === 'fog' && idx > 0;
+          const loc = isFogSlot ? '' : (sl.location || '');
+          const isCurLoc = Boolean(loc) && loc === currentLoc;
+          const isPicked = Boolean(loc) && loc === selectedMapPlace;
           const cell = node(
             'button',
             'radar-slot'
               + (idx === 0 ? ' is-now' : '')
               + (isCurLoc ? ' is-here' : '')
               + (isPicked ? ' is-selected' : '')
-              + (h.clarity === 'fog' && idx > 0 ? ' is-fog' : ''),
-            loc ? placeShortLabel(loc) : '—'
+              + (isFogSlot ? ' is-fog' : ''),
+            isFogSlot ? '？' : (loc ? placeShortLabel(loc) : '—')
           );
           cell.type = 'button';
           cell.disabled = !loc;
-          cell.title = loc ? `${h.name} · ${radar.slot_labels?.[idx] || ''} · ${loc}` : '行程未明';
+          cell.title = isFogSlot
+            ? (h.unlock_hint || radar.fog_hint || '行程迷雾中（好感≥65、被动Lv.1、局势斡旋或暗镜部署后可见规律）')
+            : (loc ? `${h.name} · ${radar.slot_labels?.[idx] || ''} · ${loc}` : '行程未明');
           cell.onclick = () => {
             if (!loc) return;
             haptic(8);
@@ -22198,6 +22201,7 @@
         world: (fresh.world !== undefined && fresh.world !== null) ? fresh.world : snapshot.world,
         settlement: fresh.settlement !== undefined ? fresh.settlement : snapshot.settlement,
         cluster: fresh.cluster !== undefined ? fresh.cluster : snapshot.cluster,
+        phone_badge: fresh.phone_badge !== undefined ? fresh.phone_badge : snapshot.phone_badge,
         revision: fresh.revision ?? snapshot.revision,
         state_version: fresh.state_version ?? snapshot.state_version,
         save_epoch: fresh.save_epoch,
@@ -22555,6 +22559,22 @@
     }
     if ($('worldDialog')?.open && activeHubTab === 'shop' && (!shopCatalog || shopCatalog.revision !== fresh.revision)) {
       void loadShop();
+    }
+    if ($('phoneDialog')?.open && !phoneBusy) {
+      const phoneSnapSig = [
+        fresh.revision || '',
+        fresh.playback?.segment_id || '',
+        fresh.playback?.completed ? '1' : '0',
+        fresh.cluster?.count || 0,
+        fresh.bridge_connected === false ? '0' : '1',
+        fresh.phone_badge?.unread || 0,
+        fresh.phone_badge?.hot_camera_alerts || 0,
+        fresh.phone_badge?.seized_count || 0,
+      ].join('|');
+      if (phoneSnapSig !== lastPhoneAutoRefreshSig) {
+        lastPhoneAutoRefreshSig = phoneSnapSig;
+        void refreshOpenPhoneDialogSilent();
+      }
     }
     if (fresh.playback?.segment_id && (catchUpTarget > (fresh.playback.revealed || 0) || catchUpAutoComplete)) {
       void catchUpPlayback(
@@ -23209,13 +23229,13 @@
         return;
       }
       shouldRestoreCustomOnExit = false;
-      if (optionId === 'CUSTOM') {
+      if (optionId === 'CUSTOM' && !op) {
         clearCustomOptionBase();
         syncDraftInputs(keepDraft ? cache.draft : '');
         if ($('input')) $('input').style.height = 'auto';
         if ($('sheetInput')) $('sheetInput').style.height = 'auto';
         if (composerSheetOpen) closeComposerSheet();
-      } else if (customOptionBase) {
+      } else if (customOptionBase && !op) {
         clearCustomOptionBase();
       }
       await dispatch();
@@ -26120,14 +26140,19 @@
     const pb = snapshot?.phone_badge;
     const hasUnreadPhone = Boolean(pb && Number(pb.unread || 0) > 0);
     const hasIncomingCall = Boolean(pb && pb.has_incoming_call);
+    const hasHotCamAlert = Boolean(pb && (Number(pb.hot_camera_alerts || 0) > 0 || Number(pb.seized_count || 0) > 0));
     if ($('hudPhoneDot')) {
-      $('hudPhoneDot').hidden = !(hasUnreadPhone || hasIncomingCall);
+      $('hudPhoneDot').hidden = !(hasUnreadPhone || hasIncomingCall || hasHotCamAlert);
     }
     if ($('hudPhoneBtn')) {
       $('hudPhoneBtn').classList.toggle('is-ringing', hasIncomingCall);
       $('hudPhoneBtn').title = hasIncomingCall
         ? '随身手机 · 有未接来电'
-        : (hasUnreadPhone ? ('随身手机 · ' + pb.unread + ' 条未读消息') : '随身手机');
+        : (hasUnreadPhone
+          ? ('随身手机 · ' + pb.unread + ' 条未读消息')
+          : (pb?.seized_count > 0
+            ? ('随身手机 · ' + pb.seized_count + ' 台装置暴露没收')
+            : (pb?.hot_camera_alerts > 0 ? ('随身手机 · ' + pb.hot_camera_alerts + ' 处暗镜异常动静') : '随身手机')));
       $('hudPhoneBtn').setAttribute('aria-label', $('hudPhoneBtn').title);
     }
 
@@ -26310,6 +26335,8 @@
 
   let phoneReqSeq = 0;
   let phoneOpSeq = 0;
+  let lastPhoneAutoRefreshSig = '';
+  const PHONE_MOOD_LABELS = { calm: '沉静', warm: '温软', guarded: '戒备', flustered: '慌乱' };
 
   async function refreshOpenPhoneDialogSilent() {
     const dlg = $('phoneDialog');
@@ -26330,7 +26357,7 @@
       const data = await api('phone');
       if (seq !== phoneReqSeq || reqEpoch !== cache.epoch || !dlg.open || phoneBusy) return;
       phoneCacheData = data;
-      if (!hasActiveDraft()) renderPhoneDialog();
+      if (!hasActiveDraft()) renderPhoneDialog({ preserveScroll: true });
     } catch (_) {}
   }
 
@@ -26355,13 +26382,23 @@
     }
   }
 
-  function renderPhoneDialog() {
+  function renderPhoneDialog({ preserveScroll = false } = {}) {
     const d = phoneCacheData;
     const body = $('phoneBody');
     if (!d || !body) return;
+    const prevBodyScrollTop = preserveScroll ? body.scrollTop : 0;
+    const prevListScrollMap = new Map();
+    if (preserveScroll) {
+      body.querySelectorAll('.phone-msg-list[data-phone-contact]').forEach(el => {
+        const nearBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) <= 24;
+        prevListScrollMap.set(el.dataset.phoneContact, { top: el.scrollTop, nearBottom });
+      });
+    }
     if ($('phoneClockText')) {
       const ck = d.clock || {};
-      $('phoneClockText').textContent = '第' + (ck.day || 1) + '天 ' + (ck.time || '12:00') + (d.weekday ? (' · ' + d.weekday) : '');
+      $('phoneClockText').textContent = '第' + (ck.day || 1) + '天 ' + (ck.time || '12:00')
+        + (d.weekday ? (' · ' + d.weekday) : '')
+        + (d.clock_is_shadow ? ' · 连拍估时' : '');
     }
     const linkBtn = $('phoneOpenModelCfgBtn');
     const linkDot = $('phoneLinkDot');
@@ -26369,13 +26406,13 @@
     const engineOffline = snapshot?.bridge_connected === false;
     const phoneChannelReady = Boolean(d.fast_lane_available) && !engineOffline;
     if (linkBtn && linkDot && linkTxt) {
-      linkBtn.hidden = true;
+      linkBtn.hidden = phoneChannelReady;
       linkDot.className = 'mot-dot ' + (phoneChannelReady ? 'is-ready' : 'is-warn');
       linkBtn.classList.toggle('is-warn', !phoneChannelReady);
-      linkTxt.textContent = phoneChannelReady ? '已连通' : (engineOffline ? '已断连' : '未配置');
+      linkTxt.textContent = phoneChannelReady ? '已连通' : (engineOffline ? '引擎离线' : '模型设置');
       linkBtn.onclick = () => {
         haptic(8);
-        $('phoneDialog')?.close();
+        closeSheetDialog($('phoneDialog'));
         openConnectionDialog({ tab: 'models', focusCard: 'micro_beat' });
       };
     }
@@ -26383,6 +26420,7 @@
       const activeTab = btn.dataset.phoneTab === phoneActiveTab;
       btn.classList.toggle('is-active', activeTab);
       btn.setAttribute('aria-selected', String(activeTab));
+      btn.disabled = phoneBusy;
     });
     body.textContent = '';
 
@@ -26394,12 +26432,16 @@
         cfgGo.type = 'button';
         cfgGo.onclick = () => {
           haptic(8);
-          $('phoneDialog')?.close();
+          closeSheetDialog($('phoneDialog'));
           openConnectionDialog({ tab: 'models', focusCard: 'micro_beat' });
         };
         offBanner.append(cfgGo);
         body.append(offBanner);
       }
+      const msgListsToScroll = [];
+      const remainSends = typeof d.remaining_sends === 'number'
+        ? Math.max(0, d.remaining_sends)
+        : Math.max(0, (d.max_send_per_gap || 2) - (d.sent_in_gap || 0));
       for (const th of (d.threads || [])) {
         const card = node('div', 'phone-thread-card' + (th.unread > 0 ? ' has-unread' : ''));
         const top = node('div', 'phone-thread-top');
@@ -26409,22 +26451,32 @@
         );
         card.append(top);
         const list = node('div', 'phone-msg-list');
+        list.dataset.phoneContact = th.contact;
         if (!th.messages?.length) {
           list.append(node('div', 'phone-msg-row', '暂无加密消息记录'));
         } else {
           for (const m of th.messages) {
             const cls = 'phone-msg-row' + (m.sender === '徐志北' ? ' is-me' : '') + (m.kind === 'call' ? ' is-call' : '');
             const row = node('div', cls, (m.kind === 'call' ? '【来电】' : '') + (m.sender === '徐志北' ? '我：' : (m.sender + '：')) + (m.text || ''));
-            if (m.mood && m.sender !== '徐志北') row.append(node('span', 'phone-msg-mood', m.mood));
+            if (m.mood && m.sender !== '徐志北') {
+              row.append(node('span', 'phone-msg-mood', PHONE_MOOD_LABELS[m.mood] || m.mood));
+            }
+            if (m.intent_note) {
+              row.append(node('span', 'phone-msg-clock', '✦ ' + m.intent_note));
+            }
             if (m.clock) row.append(node('span', 'phone-msg-clock', m.clock));
             list.append(row);
           }
+          msgListsToScroll.push(list);
         }
         card.append(list);
 
         if (th.unread > 0) {
           const dispRow = node('div', 'phone-actions-row');
-          for (const [dispKey, lbl] of [['ignore_read', '已读不回'], ['mute_flip', '静音反扣'], ['mark_read', '标为已读']]) {
+          const dispOpts = th.has_unread_call
+            ? [['mute_flip', '静音反扣'], ['ignore_read', '已读不回'], ['mark_read', '标为已读']]
+            : [['ignore_read', '已读不回'], ['mark_read', '标为已读']];
+          for (const [dispKey, lbl] of dispOpts) {
             const b = node('button', 'btn-outline compact-btn', lbl);
             b.type = 'button';
             b.disabled = phoneBusy;
@@ -26433,8 +26485,9 @@
               const myOp = ++phoneOpSeq;
               phoneBusy = true;
               const reqEpoch = cache.epoch;
-              const sibs = body.querySelectorAll('.phone-actions-row button, .interrupt-input-row button');
+              const sibs = body.querySelectorAll('.phone-actions-row button, .interrupt-input-row button, .interrupt-input-row input');
               sibs.forEach(sb => { sb.disabled = true; });
+              $('phoneTabBar')?.querySelectorAll('[data-phone-tab]').forEach(tb => { tb.disabled = true; });
               const prevLbl = b.textContent;
               b.textContent = '处理中…';
               try {
@@ -26447,9 +26500,9 @@
                 toast('已记录手机处置：' + lbl);
               } catch (e) {
                 if (phoneOpSeq === myOp && reqEpoch === cache.epoch) {
+                  phoneBusy = false;
                   toast(e?.message || String(e));
-                  sibs.forEach(sb => { sb.disabled = false; });
-                  b.textContent = prevLbl;
+                  renderPhoneDialog({ preserveScroll: true });
                 }
               } finally {
                 if (phoneOpSeq === myOp) phoneBusy = false;
@@ -26466,16 +26519,16 @@
           inp.type = 'text';
           inp.maxLength = 160;
           inp.placeholder = d.fast_lane_available
-            ? ('给场外的' + th.contact + '发消息（剩 ' + Math.max(0, (d.max_send_per_gap || 2) - (d.sent_in_gap || 0)) + ' 条）…')
+            ? ('给场外的' + th.contact + '发消息（剩 ' + remainSends + ' 条）…')
             : '当前离线，前往系统设定接通信号后可发信';
-          inp.disabled = !d.fast_lane_available;
+          inp.disabled = !d.fast_lane_available || phoneBusy;
           const btn = node('button', 'btn-outline compact-btn', d.fast_lane_available ? '发送' : '去配置');
           btn.type = 'button';
           btn.disabled = phoneBusy && d.fast_lane_available;
-          btn.onclick = async () => {
+          const doSendMsg = async () => {
             if (!d.fast_lane_available) {
               haptic(8);
-              $('phoneDialog')?.close();
+              closeSheetDialog($('phoneDialog'));
               openConnectionDialog({ tab: 'models', focusCard: 'micro_beat' });
               return;
             }
@@ -26484,8 +26537,9 @@
             const myOp = ++phoneOpSeq;
             phoneBusy = true;
             const prevBtnText = btn.textContent;
-            const sibs = body.querySelectorAll('.phone-actions-row button, .interrupt-input-row button');
+            const sibs = body.querySelectorAll('.phone-actions-row button, .interrupt-input-row button, .interrupt-input-row input');
             sibs.forEach(sb => { sb.disabled = true; });
+            $('phoneTabBar')?.querySelectorAll('[data-phone-tab]').forEach(tb => { tb.disabled = true; });
             btn.textContent = '发送中…';
             const reqEpoch = cache.epoch;
             try {
@@ -26495,6 +26549,7 @@
                 if (!sealed) {
                   if (phoneOpSeq === myOp && reqEpoch === cache.epoch) {
                     sibs.forEach(sb => { sb.disabled = false; });
+                    $('phoneTabBar')?.querySelectorAll('[data-phone-tab]').forEach(tb => { tb.disabled = false; });
                     btn.textContent = prevBtnText;
                   }
                   return;
@@ -26506,34 +26561,139 @@
               phoneCacheData = res.phone || phoneCacheData;
               renderPhoneDialog();
               void restore();
-              toast(th.contact + '已回复');
+              if (res?.intent?.kind === 'meetup') {
+                toast(th.contact + '已应约，约 ' + (res.intent.eta_min || 30) + ' 分钟后赶来');
+              } else if (res?.intent?.kind === 'promise') {
+                toast(th.contact + '已回复，约定已同步记入档案');
+              } else {
+                toast(th.contact + '已回复');
+              }
             } catch (e) {
               if (phoneOpSeq === myOp && reqEpoch === cache.epoch) {
                 toast(e?.message || String(e));
                 sibs.forEach(sb => { sb.disabled = false; });
+                $('phoneTabBar')?.querySelectorAll('[data-phone-tab]').forEach(tb => { tb.disabled = false; });
                 btn.textContent = prevBtnText;
               }
             } finally {
               if (phoneOpSeq === myOp) phoneBusy = false;
             }
           };
+          btn.onclick = doSendMsg;
+          inp.addEventListener('keydown', ev => {
+            if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) {
+              ev.preventDefault();
+              void doSendMsg();
+            }
+          });
           sendRow.append(inp, btn);
           card.append(sendRow);
         }
         body.append(card);
       }
+      if (msgListsToScroll.length) {
+        requestAnimationFrame(() => {
+          for (const lst of msgListsToScroll) {
+            const saved = prevListScrollMap.get(lst.dataset.phoneContact);
+            if (preserveScroll && saved && !saved.nearBottom) {
+              lst.scrollTop = saved.top;
+            } else {
+              lst.scrollTop = lst.scrollHeight;
+            }
+          }
+          if (preserveScroll) body.scrollTop = prevBodyScrollTop;
+        });
+      } else if (preserveScroll) {
+        requestAnimationFrame(() => { body.scrollTop = prevBodyScrollTop; });
+      }
     } else if (phoneActiveTab === 'cameras') {
       const wLiveCam = snapshot?.world;
       const camCost = wLiveCam ? customReserveCost(wLiveCam) : 0;
       const camCanPay = !ordinaryBlocked() && afford(camCost);
-      const spyEvidence = Array.isArray(wLiveCam?.spycam_evidence) ? wLiveCam.spycam_evidence : [];
+      const seizedNotices = Array.isArray(d.seized_notices) ? d.seized_notices : [];
+      if (seizedNotices.length) {
+        const szCard = node('div', 'phone-cam-card is-seized');
+        const szTop = node('div', 'phone-thread-top');
+        szTop.append(
+          node('span', 'phone-contact-name', '⚠️ 信号彻底中断 · 装置暴露没收'),
+          node('span', 'phone-contact-meta is-warn', seizedNotices.length + ' 项警报')
+        );
+        szCard.append(szTop);
+        for (const sz of seizedNotices) {
+          szCard.append(node('div', 'phone-msg-row', `「${sz.name || '隐蔽装置'}」：${sz.reason || '暴露风险达100%，已被拆除没收'}${sz.clock ? (' · ' + sz.clock) : ''}`));
+        }
+        const ackBtn = node('button', 'btn-outline compact-btn', '已知悉并清除警报');
+        ackBtn.type = 'button';
+        ackBtn.disabled = phoneBusy;
+        ackBtn.onclick = async () => {
+          if (phoneBusy) return;
+          const myOp = ++phoneOpSeq;
+          phoneBusy = true;
+          const reqEpoch = cache.epoch;
+          ackBtn.disabled = true;
+          ackBtn.textContent = '清除中…';
+          $('phoneTabBar')?.querySelectorAll('[data-phone-tab]').forEach(tb => { tb.disabled = true; });
+          try {
+            const res = await api('phone/disposition', { save_epoch: reqEpoch, contact: '', disposition: 'dismiss_seized' });
+            if (phoneOpSeq !== myOp || reqEpoch !== cache.epoch) return;
+            phoneBusy = false;
+            phoneCacheData = res.phone || phoneCacheData;
+            renderPhoneDialog({ preserveScroll: true });
+            void restore();
+          } catch (e) {
+            if (phoneOpSeq === myOp && reqEpoch === cache.epoch) {
+              phoneBusy = false;
+              toast(e?.message || String(e));
+              renderPhoneDialog({ preserveScroll: true });
+            }
+          } finally {
+            if (phoneOpSeq === myOp) phoneBusy = false;
+          }
+        };
+        const szAct = node('div', 'phone-actions-row');
+        szAct.append(ackBtn);
+        szCard.append(szAct);
+        body.append(szCard);
+      }
+      const spyEvidence = Array.isArray(d.spycam_evidence)
+        ? d.spycam_evidence
+        : (Array.isArray(wLiveCam?.spycam_evidence) ? wLiveCam.spycam_evidence : []);
       if (spyEvidence.length) {
         for (const ev of spyEvidence) {
           const evCard = node('div', 'phone-cam-card is-evidence');
           const evTop = node('div', 'phone-thread-top');
-          evTop.append(node('span', 'phone-contact-name', '🎞 暗镜留证 · ' + ev.heroine), node('span', 'phone-contact-meta', (ev.location || '') + (ev.spot ? ' · ' + ev.spot : '')));
+          const evIcon = ev.channel === 'audio' ? '🎙' : '🎞';
+          evTop.append(node('span', 'phone-contact-name', evIcon + ' 暗镜留证 · ' + ev.heroine), node('span', 'phone-contact-meta', (ev.location || '') + (ev.spot ? ' · ' + ev.spot : '')));
           evCard.append(evTop, node('div', 'phone-msg-row', ev.summary || '已录下私下失态把柄，同室当面亮出可彻底击穿心防。'));
           body.append(evCard);
+        }
+      }
+      const spyClues = Array.isArray(d.spycam_clues) ? d.spycam_clues : [];
+      if (spyClues.length) {
+        for (const cl of spyClues) {
+          const isClaimedClue = Boolean(cl.claimed);
+          const clCard = node('div', 'phone-cam-card' + (isClaimedClue ? '' : ' is-clue'));
+          const clTop = node('div', 'phone-thread-top');
+          const clTag = cl.intel_id ? ('商业/眼线实证 · ' + cl.intel_id) : ('暗镜动向 · ' + (cl.target || '未知'));
+          const clMeta = (cl.location || '') + (cl.spot ? ' · ' + cl.spot : '') + (isClaimedClue ? ' · ✓ 已核验入库' : '');
+          clTop.append(
+            node('span', 'phone-contact-name', '🔎 ' + clTag),
+            node('span', 'phone-contact-meta', clMeta)
+          );
+          clCard.append(clTop, node('div', 'phone-msg-row', cl.summary || '已截获关键暗线线索。'));
+          if (cl.can_acquire_intel && !isClaimedClue) {
+            const goIntelBtn = node('button', 'btn-outline compact-btn', '前往情报入库');
+            goIntelBtn.type = 'button';
+            goIntelBtn.onclick = () => {
+              haptic(8);
+              closeSheetDialog($('phoneDialog'));
+              openHub('host');
+            };
+            const clAct = node('div', 'phone-actions-row');
+            clAct.append(goIntelBtn);
+            clCard.append(clAct);
+          }
+          body.append(clCard);
         }
       }
       const cams = (d.cameras || []).filter(cam => !cam.channel || cam.channel === 'video' || cam.channel === 'audio');
@@ -26543,13 +26703,14 @@
         for (const cam of cams) {
           const isVideo = cam.channel === 'video';
           const riskVal = Math.max(0, Math.min(100, Number(cam.detected_risk || 0)));
-          const riskLabel = riskVal >= 60 ? `高危 ${riskVal}%` : (riskVal >= 30 ? `略高 ${riskVal}%` : `隐蔽 ${riskVal}%`);
+          const riskLabel = riskVal >= 80 ? `极危 ${riskVal}%` : (riskVal >= 60 ? `高危 ${riskVal}%` : (riskVal >= 30 ? `略高 ${riskVal}%` : `隐蔽 ${riskVal}%`));
           const card = node('div', 'phone-cam-card');
           const top = node('div', 'phone-thread-top');
+          const spotDesc = (cam.sub_location ? (cam.sub_location + '·') : '') + (cam.spot || '隐蔽点位');
           const installedNote = cam.installed_at ? (' · 布设于 ' + cam.installed_at) : '';
           top.append(
             node('span', 'phone-contact-name', cam.name + ' · ' + cam.location),
-            node('span', 'phone-contact-meta' + (riskVal >= 60 ? ' is-warn' : ''), (cam.spot || '隐蔽点位') + ' · ' + riskLabel + installedNote)
+            node('span', 'phone-contact-meta' + (riskVal >= 60 ? ' is-warn' : ''), spotDesc + ' · ' + riskLabel + installedNote)
           );
           const vp = node('div', 'phone-cam-viewport');
           vp.append(
@@ -26559,6 +26720,16 @@
               + (cam.remote_cast?.length ? cam.remote_cast.join('、') : (isVideo ? '室内静默无人' : '室内静默无声'))
             )
           );
+          card.append(top, vp);
+          const oa = cam.offline_alert;
+          if (oa && oa.summary) {
+            const alertLine = node(
+              'div',
+              'phone-cam-alert' + (oa.level === 'hot' ? ' is-hot' : ''),
+              (oa.level === 'hot' ? '● 异常动静：' : '○ 离线简报：') + oa.summary + (oa.clock ? ('（' + oa.clock + '）') : '')
+            );
+            card.append(alertLine);
+          }
           const actRow = node('div', 'phone-actions-row');
           const btn = node('button', 'cta-gold compact-btn', (isVideo ? '远程窥探此刻画面' : '远程窃听此刻动静') + (camCost > 0 ? ` (-${camCost}体)` : ''));
           btn.type = 'button';
@@ -26573,7 +26744,19 @@
             void enqueue(actionText, { code: 'inspect_deployed', item_id: cam.item_id }, 'CUSTOM');
           };
           actRow.append(btn);
-          card.append(top, vp, actRow);
+          if (cam.can_retrieve_here) {
+            const retBtn = node('button', 'btn-outline compact-btn', '拆除回收');
+            retBtn.type = 'button';
+            retBtn.disabled = !camCanPay;
+            retBtn.onclick = () => {
+              if (!camCanPay) return;
+              closeSheetDialog($('phoneDialog'));
+              const retTxt = '趁无人注意，从「' + (cam.spot || '隐蔽点位') + '」取回' + cam.name + '收进随身口袋。';
+              void enqueue(retTxt, { code: 'retrieve_item', item_id: cam.item_id }, 'CUSTOM');
+            };
+            actRow.append(retBtn);
+          }
+          card.append(actRow);
           body.append(card);
         }
       }
@@ -26582,16 +26765,53 @@
       const rows = radar?.heroines || [];
       const slotLabels = Array.isArray(radar?.slot_labels) ? radar.slot_labels : [];
       const oppWins = Array.isArray(radar?.opportunity_windows) ? radar.opportunity_windows : [];
+      const pendArr = Array.isArray(radar?.pending_arrivals) ? radar.pending_arrivals : [];
+      const wLiveSch = snapshot?.world;
+      const moveCost = wLiveSch ? customReserveCost(wLiveSch) : 0;
+      const canMoveNow = !ordinaryBlocked() && afford(moveCost);
+
+      if (pendArr.length) {
+        const arrCard = node('div', 'phone-thread-card');
+        arrCard.append(node('span', 'phone-contact-name', '近期赴约 / 即将抵达'));
+        for (const pa of pendArr) {
+          const etaPart = typeof pa.in_minutes === 'number'
+            ? ('约 ' + pa.in_minutes + ' 分钟后' + (pa.eta_time ? (' · ' + pa.eta_time) : ''))
+            : (pa.eta_time || '稍后');
+          const srcTag = pa.source === 'vigilance_roll' ? '【预警】' : (pa.source === 'phone_meetup' ? '【微信约见】' : '【赴约】');
+          arrCard.append(node('div', 'phone-msg-row', `${srcTag}${pa.who} · ${etaPart} → ${pa.dest}${pa.reason ? ('（' + pa.reason + '）') : ''}`));
+        }
+        body.append(arrCard);
+      }
+
       if (oppWins.length) {
         const oppCard = node('div', 'phone-thread-card');
-        oppCard.append(node('span', 'phone-contact-name', '近期独处 / 撞见窗口'));
+        oppCard.append(node('span', 'phone-contact-name', '近期独处窗口'));
         for (const ow of oppWins.slice(0, 4)) {
           const tag = ow.kind === 'solo' ? '独处' : '交汇';
+          const timeTxt = ow.time_label || ow.slot_label || '';
           const whoTxt = Array.isArray(ow.heroines) ? ow.heroines.join('、') : (ow.heroine || '');
-          oppCard.append(node('div', 'phone-msg-row', `【${tag}】${ow.slot_label || ''} · ${ow.location || ''}${whoTxt ? ('（' + whoTxt + '）') : ''}`));
+          const row = node('div', 'phone-msg-row phone-opp-row');
+          row.append(node('span', '', `【${tag}】${timeTxt}${timeTxt ? ' · ' : ''}${ow.location || ''}${whoTxt ? ('（' + whoTxt + '）') : ''}`));
+          if (ow.location && !ow.is_here) {
+            const goBtn = node('button', 'btn-text compact-btn', canMoveNow ? '前往' : '看地图');
+            goBtn.type = 'button';
+            goBtn.onclick = () => {
+              haptic(8);
+              closeSheetDialog($('phoneDialog'));
+              if (canMoveNow) {
+                void enqueue('前往' + ow.location, { code: 'move_player', destination: ow.location });
+              } else {
+                selectedMapPlace = ow.location;
+                openHub('map');
+              }
+            };
+            row.append(goBtn);
+          }
+          oppCard.append(row);
         }
         body.append(oppCard);
       }
+
       if (!rows.length) {
         body.append(node('div', 'phone-thread-card', '暂无行程情报。'));
       } else {
@@ -26602,16 +26822,26 @@
             node('span', 'phone-contact-name', h.name),
             node('span', 'phone-contact-meta', h.co_present ? '此刻同场' : ('现处：' + (h.current_location || '未知')))
           );
-          const slots = h.clarity === 'fog'
-            ? '行程迷雾中（提升情报或亲近度后可见规律）'
-            : (h.slots || []).map((s, idx) => {
-              const lbl = slotLabels[idx] || (typeof s.offset_min === 'number' ? ('+' + Math.round(s.offset_min / 60) + 'h') : '');
-              return (lbl ? (lbl + '：') : '') + (s.location || '—');
-            }).join('  |  ');
-          card.append(top, node('div', 'phone-msg-row', slots || '行程迷雾中'));
+          let detailLine = '';
+          if (h.clarity === 'fog') {
+            detailLine = '行程迷雾中（' + (h.unlock_hint || radar?.fog_hint || '好感≥65、被动Lv.1、局势斡旋或暗镜部署后可见规律') + '）';
+          } else {
+            const shiftPart = h.next_shift?.destination
+              ? ('预计 ' + h.next_shift.time + ' → ' + h.next_shift.destination + '；')
+              : '';
+            const slotsTxt = (h.slots || []).slice(1).map((s, idx) => {
+              const lbl = slotLabels[idx + 1] || ('+' + Math.round((s.offset_min || 60) / 60) + 'h');
+              return lbl + ' ' + (s.location || '—');
+            }).join(' · ');
+            detailLine = shiftPart + (slotsTxt || '暂留当前地点');
+          }
+          card.append(top, node('div', 'phone-msg-row', detailLine));
           body.append(card);
         }
       }
+    }
+    if (preserveScroll && phoneActiveTab !== 'messages') {
+      requestAnimationFrame(() => { body.scrollTop = prevBodyScrollTop; });
     }
   }
 
@@ -26843,6 +27073,7 @@
   }
   $('phoneTabBar')?.querySelectorAll('[data-phone-tab]').forEach(btn => {
     btn.onclick = () => {
+      if (phoneBusy) return;
       haptic(6);
       phoneActiveTab = btn.dataset.phoneTab || 'messages';
       renderPhoneDialog();

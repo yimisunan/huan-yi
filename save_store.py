@@ -50,9 +50,12 @@ def default_phone_store(save_epoch=''):
         'pending_bridge': [],
         'sent_in_gap': 0,
         'pending_sends': 0,
+        'pending_send_locks': [],
         'gap_anchor_id': '',
+        'meetup_gap_anchor_id': '',
         'synced_seg_ids': [],
         'pending_mute_flip_adr': False,
+        'seized_notices': [],
         'updated_at': 0,
     }
 
@@ -243,6 +246,43 @@ def room_actors(intimate, cast):
         return ordered_cast
     present_set = set(intimate.get('present_actors') or ())
     return [h for h in ordered_cast if h in present_set]
+
+
+def resolve_device_remote_cast(state, presence, player_location, dev, *, same_room=False):
+    """Canonical SSOT for which characters a deployed video/audio device can observe (shared by Phone UI & Mainline)."""
+    if not isinstance(dev, dict) or not device_channel(dev):
+        return []
+    d_loc = str(dev.get('location') or '').strip()
+    if not d_loc:
+        return []
+    st = state if isinstance(state, dict) else {}
+    pres = presence if isinstance(presence, dict) else (st.get('presence') or {})
+    intl = st.get('intimate') if isinstance(st.get('intimate'), dict) else {}
+    vig_loc = effective_npc_location(st, '徐承邺')
+    if d_loc == player_location:
+        cast_at_player = [
+            h for h in HEROINES
+            if str((pres.get(h) or {}).get('location') or '') == player_location
+        ]
+        if vig_loc == player_location:
+            cast_at_player.append('徐承邺')
+        room_here = set(room_actors(intl, cast_at_player))
+        if same_room:
+            return [h for h in cast_at_player if h in room_here]
+        out = [
+            h for h in HEROINES
+            if str((pres.get(h) or {}).get('location') or '') == d_loc and h not in room_here
+        ]
+        if vig_loc == d_loc and '徐承邺' not in room_here:
+            out.append('徐承邺')
+        return out
+    out = [
+        h for h in HEROINES
+        if str((pres.get(h) or {}).get('location') or '') == d_loc
+    ]
+    if vig_loc == d_loc:
+        out.append('徐承邺')
+    return out
 
 
 def effective_npc_location(state, who):
@@ -1918,6 +1958,7 @@ def default_mechanics():
         'pregnancy_latent_until': {name: 0 for name in HEROINES},
         'masturbation_trace': {name: 0 for name in HEROINES},
         'spycam_evidence': {},
+        'spycam_clues': [],
         'shame19_last_action': {},
         'charm_scene_used': False,
         'host_law_vigor_day': 0,
@@ -1976,7 +2017,9 @@ def usable_item(row):
 
 
 def device_channel(row):
-    if (row.get('status') != '已部署' or not row.get('location') or row.get('remaining_turns') == 0
+    if (row.get('status') != '已部署' or row.get('signal_live') is False
+            or row.get('status') in ('已失效', '已没收')
+            or not row.get('location') or row.get('remaining_turns') == 0
             or row.get('target') not in (None,'','未使用','徐志北','系统宿主','无')):
         return ''
     return {'deploy_device:camera':'video', 'deploy_device:camera_pro':'video',
@@ -3737,7 +3780,7 @@ def _norm_arrival_clock(raw):
 
 
 def normalize_arrivals_state(raw):
-    """Whitelist-normalize arrivals (pending ETA / landed this turn); missing or legacy data yields empty queues."""
+    """Whitelist-normalize arrivals (pending ETA / landed this turn / temporary npc_move locks)."""
     base = default_arrivals()
     if not isinstance(raw, dict):
         return base
@@ -3781,6 +3824,23 @@ def normalize_arrivals_state(raw):
             'action_index': max(0, _parse_int(entry.get('action_index'), 0)),
         })
     base['landed'] = landed[:6]
+    raw_locks = raw.get('move_locks') if isinstance(raw.get('move_locks'), dict) else {}
+    clean_locks = {}
+    for who, spec in raw_locks.items():
+        if who not in HEROINES or not isinstance(spec, dict):
+            continue
+        loc_l = str(spec.get('location') or '').strip()
+        until_m = _parse_int(spec.get('until_min'), 0)
+        if loc_l not in _ARRIVAL_LOCS or until_m <= 0:
+            continue
+        clean_locks[who] = {
+            'location': loc_l,
+            'until_min': until_m,
+            'reason': str(spec.get('reason') or '临时外出安排').strip()[:40] or '临时外出安排',
+            'set_round': max(0, _parse_int(spec.get('set_round'), 0)),
+        }
+    if clean_locks:
+        base['move_locks'] = clean_locks
     return base
 
 
@@ -3947,6 +4007,45 @@ def normalize_state(raw):
                     'used': False,
                 }
     mech['spycam_evidence'] = clean_spy_ev
+    raw_spy_clues = raw_mech.get('spycam_clues')
+    clean_spy_clues = []
+    seen_clue_ids = set()
+    if isinstance(raw_spy_clues, list):
+        for rec in raw_spy_clues[-16:]:
+            if not isinstance(rec, dict):
+                continue
+            cid = str(rec.get('id') or '').strip()[:40]
+            ckind = str(rec.get('kind') or 'intel').strip()
+            if ckind not in ('intel', 'vigilance'):
+                ckind = 'intel'
+            ctgt = str(rec.get('target') or '').strip()
+            if ctgt not in (*HEROINES, '徐承邺'):
+                continue
+            csum = str(rec.get('summary') or '').strip()[:90]
+            if not csum:
+                continue
+            cintel = str(rec.get('intel_id') or '').strip()[:16]
+            if cintel and cintel not in ('INTEL-001', 'INTEL-002', 'INTEL-003'):
+                cintel = ''
+            if not cid:
+                cid = f'clue-{cintel or ckind}-{ctgt}'
+            if cid in seen_clue_ids:
+                continue
+            seen_clue_ids.add(cid)
+            clean_spy_clues.append({
+                'id': cid,
+                'kind': ckind,
+                'target': ctgt,
+                'intel_id': cintel,
+                'location': str(rec.get('location') or '').strip()[:32],
+                'spot': str(rec.get('spot') or '').strip()[:32],
+                'channel': str(rec.get('channel') or 'video').strip()[:16],
+                'day': max(1, _parse_int(rec.get('day'), 1)),
+                'round': max(1, _parse_int(rec.get('round'), 1)),
+                'summary': csum,
+                'claimed': bool(rec.get('claimed', False)),
+            })
+    mech['spycam_clues'] = clean_spy_clues[-12:]
     mech['charm_scene_used'] = bool(raw_mech.get('charm_scene_used', False))
     # Intimate / Privacy / Attire / Traces / Inter-Heroine
     raw_int = raw.get('intimate') if isinstance(raw.get('intimate'), dict) else {}
@@ -4483,6 +4582,10 @@ def normalize_state(raw):
         ri = raw['intel']
         base['intel']['held'] = list(dict.fromkeys(str(x) for x in (ri.get('held') or []) if str(x)))
         base['intel']['consumed'] = list(dict.fromkeys(str(x) for x in (ri.get('consumed') or []) if str(x) and str(x) not in base['intel']['held']))
+        _owned_intel_norm = set(base['intel']['held']) | set(base['intel']['consumed'])
+        for _cl_n in mech.get('spycam_clues') or ():
+            if isinstance(_cl_n, dict) and _cl_n.get('intel_id') and _cl_n['intel_id'] in _owned_intel_norm:
+                _cl_n['claimed'] = True
         base['intel']['su_defection_confirmed'] = ri.get('su_defection_confirmed') is True and 'INTEL-002' in mech['secrets_unlocked']
         base['intel']['su_ab_contacts'] = max(0, _parse_int(ri.get('su_ab_contacts'), 0))
         armed = str(ri.get('leverage_armed') or '')
@@ -4859,6 +4962,26 @@ def normalize_item_dict(it):
     }
     if 'sub_location' in it and out['status']=='已部署':
         out['sub_location'] = str(it['sub_location'] or '')[:48]
+    if 'signal_live' in it:
+        out['signal_live'] = bool(it.get('signal_live', True))
+    if it.get('seized_reason'):
+        out['seized_reason'] = str(it.get('seized_reason') or '').strip()[:80]
+    if it.get('seized_clock'):
+        out['seized_clock'] = str(it.get('seized_clock') or '').strip()[:32]
+    if isinstance(it.get('offline_alert'), dict) and out['status'] == '已部署':
+        oa = it['offline_alert']
+        lvl = str(oa.get('level') or 'idle').strip()
+        if lvl not in ('hot', 'info', 'idle'):
+            lvl = 'idle'
+        oa_sum = str(oa.get('summary') or '').strip()[:80]
+        if oa_sum:
+            out['offline_alert'] = {
+                'level': lvl,
+                'kind': str(oa.get('kind') or '').strip()[:24],
+                'summary': oa_sum,
+                'clock': str(oa.get('clock') or '').strip()[:32],
+                'round': max(0, _parse_int(oa.get('round'), 0)),
+            }
     if re.fullmatch(r'(?:SHOP|DYN)-[0-9]+', str(it.get('catalog_id') or '')):
         out['catalog_id'] = it['catalog_id']
     paid_p = _parse_int(it.get('paid_price'), 0)

@@ -267,6 +267,7 @@ def append_beat(
     operation: dict | None = None,
     director_roll: dict | None = None,
     delivered_echo_ids: list[str] | None = None,
+    consumed_phone_meta: dict | None = None,
 ) -> tuple[dict, dict]:
     """Append one Stage-1-only beat to the durable cluster buffer (idempotent by request_id)."""
     cl = load_cluster(root, save_epoch=save_epoch)
@@ -305,6 +306,7 @@ def append_beat(
         'wager_stakes': copy.deepcopy(wager_stakes) if isinstance(wager_stakes, dict) else None,
         **({'director_roll': copy.deepcopy(director_roll)} if isinstance(director_roll, dict) else {}),
         **({'delivered_echo_ids': [str(x).strip() for x in delivered_echo_ids if str(x).strip()]} if delivered_echo_ids else {}),
+        **({'consumed_phone_meta': copy.deepcopy(consumed_phone_meta)} if isinstance(consumed_phone_meta, dict) else {}),
         'revealed': 1 if total_msgs > 0 else 0,
         'completed': total_msgs == 0,
         'cluster_buffered': True,

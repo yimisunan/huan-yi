@@ -2852,6 +2852,18 @@ class StoryService:
                     self._clear_tts_prewarm_state()
                     mi.clear_micro_state(self.root)
                     sw.clear_tickets(self.root)
+                    popped_pm = (popped or {}).get('consumed_phone_meta') if isinstance(popped, dict) else None
+                    popped_bid = str((popped or {}).get('id') or '') if isinstance(popped, dict) else ''
+                    if isinstance(popped_pm, dict) or popped_bid:
+                        mi.restore_phone_bridge_on_pop(
+                            self.root,
+                            epoch,
+                            restored_bridge=(popped_pm.get('bridge') if isinstance(popped_pm, dict) else None),
+                            restored_sent_in_gap=(popped_pm.get('sent_in_gap') if isinstance(popped_pm, dict) else None),
+                            restored_anchor_id=str((popped_pm.get('gap_anchor_id') if isinstance(popped_pm, dict) else '') or ''),
+                            restored_meetup_anchor_id=str((popped_pm.get('meetup_gap_anchor_id') if isinstance(popped_pm, dict) else '') or ''),
+                            purge_beat_id=popped_bid,
+                        )
                     res_pop = {
                         'status': 'undone',
                         'mode': 'cluster_pop',
@@ -3055,9 +3067,25 @@ class StoryService:
                     )
                 except ValueError as exc:
                     raise rr.ConflictError(str(exc)) from exc
+                bundle_state_pb, _, _ = save_store.load_bundle(self.root, files)
+                beat_msgs_all = list(upd_beat.get('messages') or [])
+                beat_rev_pb = max(0, min(len(beat_msgs_all), int(progress.get('revealed') or 0)))
+                if progress.get('completed'):
+                    mi.sync_story_phone_events(self.root, cur_epoch, [{
+                        'id': upd_beat['id'],
+                        'messages': beat_msgs_all,
+                        'audit': {'director_roll': upd_beat.get('director_roll') or {}},
+                    }], bundle_state_pb)
+                elif beat_rev_pb > 0:
+                    mi.sync_story_phone_events(self.root, cur_epoch, [{
+                        'id': upd_beat['id'],
+                        'messages': beat_msgs_all[:beat_rev_pb],
+                        'audit': {'director_roll': upd_beat.get('director_roll') or {}},
+                        '_partial_sync': True,
+                    }], bundle_state_pb)
                 if not progress.get('completed'):
-                    beat_msgs = list(upd_beat.get('messages') or [])
-                    beat_rev = int(progress.get('revealed') or 0)
+                    beat_msgs = beat_msgs_all
+                    beat_rev = beat_rev_pb
                     if beat_rev < len(beat_msgs):
                         prewarm_args = (
                             beat_msgs,
@@ -3075,6 +3103,7 @@ class StoryService:
                         'world': ir.view(self.store, files) if progress['completed'] else None,
                         'settlement': None,
                         'cluster': scluster.cluster_summary(new_cl),
+                        'phone_badge': mi.phone_badge_summary(self.root, cur_epoch, bundle_state_pb),
                         'revision': rr._revision(files),
                         'state_version': self.store._ledger()['sequence'],
                         **self._status(state),
@@ -3084,9 +3113,20 @@ class StoryService:
                 if not row or row['id'] != body['segment_id']:
                     raise rr.ConflictError('本段已更新，旧演播进度无效')
                 progress = ir.update_playback(self.store, row, body['revealed'], body['completed'], allow_catchup=catchup)
+                bundle_state_pb, _, _ = save_store.load_bundle(self.root, files)
+                row_msgs_all = list(row.get('messages') or [])
+                row_rev_pb = max(0, min(len(row_msgs_all), int(progress.get('revealed') or 0)))
+                if progress.get('completed'):
+                    mi.sync_story_phone_events(self.root, cur_epoch, [row], bundle_state_pb)
+                elif row_rev_pb > 0:
+                    mi.sync_story_phone_events(self.root, cur_epoch, [{
+                        **row,
+                        'messages': row_msgs_all[:row_rev_pb],
+                        '_partial_sync': True,
+                    }], bundle_state_pb)
                 if not progress.get('completed'):
-                    row_msgs = list(row.get('messages') or [])
-                    row_rev = int(progress.get('revealed') or 0)
+                    row_msgs = row_msgs_all
+                    row_rev = row_rev_pb
                     if row_rev < len(row_msgs):
                         prewarm_args = (
                             row_msgs,
@@ -3105,6 +3145,7 @@ class StoryService:
                         'history': [public_seg],
                         'world': world,
                         'settlement': settlement,
+                        'phone_badge': mi.phone_badge_summary(self.root, cur_epoch, bundle_state_pb),
                         'revision': rr._revision(files),
                         'state_version': self.store._ledger()['sequence'],
                         **self._status(state),
@@ -4325,21 +4366,6 @@ class StoryService:
                         if seg and seg.get('messages'):
                             committed_msgs = list(seg['messages'])
                             committed_seg_id = str(seg.get('id') or '')
-                        if seg:
-                            cur_ep_f = self._save_epoch()
-                            if not current.get('cluster_seal'):
-                                mi.consume_phone_bridge(self.root, cur_ep_f, new_anchor_id=str(seg.get('id') or ''))
-                            st_f, _, _ = save_store.load_bundle(self.root, cur_files_f)
-                            pb_seg_f = ir.playback(self.root, seg)
-                            if pb_seg_f.get('completed'):
-                                mi.sync_story_phone_events(self.root, cur_ep_f, [seg], st_f)
-                            elif int(pb_seg_f.get('revealed') or 0) > 0:
-                                partial_seg_f = {
-                                    **seg,
-                                    'messages': list(seg.get('messages') or [])[:int(pb_seg_f['revealed'])],
-                                    '_partial_sync': True,
-                                }
-                                mi.sync_story_phone_events(self.root, cur_ep_f, [partial_seg_f], st_f)
                     except Exception:
                         committed_msgs = []
                     self._gc_runtime_artifacts(state)
@@ -5007,6 +5033,13 @@ class StoryService:
             prov_vigor = wager_vig + scene_vig
             norm_fg = scluster.rebuild_foreground_script(messages, decision)
 
+            pre_phone_rt = mi.load_phone_runtime(self.root, save_epoch=cur_epoch)
+            consumed_phone_meta = {
+                'bridge': list(pre_phone_rt.get('pending_bridge') or []),
+                'sent_in_gap': int(pre_phone_rt.get('sent_in_gap') or 0),
+                'gap_anchor_id': str(pre_phone_rt.get('gap_anchor_id') or ''),
+                'meetup_gap_anchor_id': str(pre_phone_rt.get('meetup_gap_anchor_id') or ''),
+            }
             new_cl, beat = scluster.append_beat(
                 self.root,
                 save_epoch=cur_epoch,
@@ -5030,6 +5063,7 @@ class StoryService:
                 operation=job.get('operation'),
                 director_roll=context.get('director_roll'),
                 delivered_echo_ids=context.get('delivered_echo_ids'),
+                consumed_phone_meta=consumed_phone_meta,
             )
             if interrupted_flag:
                 new_cl, beat, _ = scluster.update_beat_playback(
@@ -5039,6 +5073,24 @@ class StoryService:
             self._discard_pending_undo(key)
             mi.clear_micro_state(self.root)
             mi.consume_phone_bridge(self.root, cur_epoch, new_anchor_id=beat['id'])
+            try:
+                st_b_ph, _, _ = save_store.load_bundle(self.root, files)
+                b_rev_init = max(0, min(len(messages), int(beat.get('revealed') or 0)))
+                if beat.get('completed'):
+                    mi.sync_story_phone_events(self.root, cur_epoch, [{
+                        'id': beat['id'],
+                        'messages': messages,
+                        'audit': {'director_roll': context.get('director_roll') or {}},
+                    }], st_b_ph)
+                elif b_rev_init > 0:
+                    mi.sync_story_phone_events(self.root, cur_epoch, [{
+                        'id': beat['id'],
+                        'messages': messages[:b_rev_init],
+                        'audit': {'director_roll': context.get('director_roll') or {}},
+                        '_partial_sync': True,
+                    }], st_b_ph)
+            except Exception:
+                pass
             summary = scluster.cluster_summary(new_cl)
             after_pg_cl = self._post_turn_privacy_guard(
                 key, files, text=str(job.get('action') or ''), op=job.get('operation'),
@@ -5821,6 +5873,25 @@ class StoryService:
                         'messages': list(cur_seg.get('messages') or [])[:int(pb_pv['revealed'])],
                         '_partial_sync': True,
                     })
+            cl_pv = scluster.load_cluster(self.root, save_epoch=cur_epoch)
+            for cb in (cl_pv.get('beats') or []):
+                if not isinstance(cb, dict) or not cb.get('id'):
+                    continue
+                cb_msgs = list(cb.get('messages') or [])
+                cb_rev = len(cb_msgs) if cb.get('completed') else max(0, min(len(cb_msgs), int(cb.get('revealed') or 0)))
+                if cb.get('completed'):
+                    segs_to_sync.append({
+                        'id': cb['id'],
+                        'messages': cb_msgs,
+                        'audit': {'director_roll': cb.get('director_roll') or {}},
+                    })
+                elif cb_rev > 0:
+                    segs_to_sync.append({
+                        'id': cb['id'],
+                        'messages': cb_msgs[:cb_rev],
+                        'audit': {'director_roll': cb.get('director_roll') or {}},
+                        '_partial_sync': True,
+                    })
             if segs_to_sync:
                 mi.sync_story_phone_events(self.root, cur_epoch, segs_to_sync, bundle_state)
             pres = bundle_state.get('presence') or {}
@@ -5830,7 +5901,6 @@ class StoryService:
             # Keep schedule_radar strictly anchored to authoritative clock/weekday (no speculative flicker),
             # while displaying optimistic shadow clock/weekday in the phone header when beats are pending.
             radar = ir.build_schedule_radar(bundle_state, pres, rt_clock, weekday, p_loc)
-            cl_pv = scluster.load_cluster(self.root, save_epoch=cur_epoch)
             shadow_pv = scluster.compute_shadow_clock(rt_clock, len(cl_pv.get('beats') or []), weekday=weekday)
             if shadow_pv:
                 bundle_state = dict(bundle_state)
@@ -5839,6 +5909,8 @@ class StoryService:
                     'clock': shadow_pv,
                     'weekday': shadow_pv.get('weekday') or weekday,
                 }
+            c_last_pv = scluster.latest_beat(cl_pv)
+            cur_anchor_pv = str((c_last_pv['id'] if c_last_pv else (cur_seg['id'] if cur_seg else '')) or '')
             fast_ch = self._fast_lane_channel()
             return mi.build_phone_view(
                 self.root,
@@ -5851,6 +5923,8 @@ class StoryService:
                 fast_lane_kind=str(fast_ch.get('kind') or 'none'),
                 fast_lane_model=str(fast_ch.get('model_id') or ''),
                 fast_lane_reason=str(fast_ch.get('reason') or ''),
+                current_anchor_id=cur_anchor_pv,
+                clock_is_shadow=bool(shadow_pv),
             )
 
     def phone_message(self, body):
@@ -5862,12 +5936,12 @@ class StoryService:
         rr._text(text, 'text', 160)
         if contact not in save_store.HEROINES:
             raise rr.RoundError('当前仅支持给场外女主主动发微信')
-        esc_phone = mi.detect_phone_escalation_intent(text)
-        if esc_phone.get('escalate'):
-            raise rr.RoundError(esc_phone['reason'])
         slot_reserved = False
         cur_epoch = ''
         anchor_id = ''
+        lock_id = 'ph-' + secrets.token_hex(6)
+        allow_meetup_intent = False
+        intent_committed_sse = False
         with self.store._locked():
             cur_epoch = self._save_epoch()
             if body['save_epoch'] != cur_epoch:
@@ -5877,7 +5951,14 @@ class StoryService:
             if any(j['status'] in ACTIVE for j in state_jobs['jobs'].values()):
                 raise rr.ConflictError('当前有主线行动处理中，请稍候发信')
             files = self.store._files()
-            bundle_state, bundle_mem_ph, _ = save_store.load_bundle(self.root, files)
+            bundle_state, bundle_mem_ph, recent_ph = save_store.load_bundle(self.root, files)
+            secrets_unlocked = tuple((bundle_state.get('mechanics') or {}).get('secrets_unlocked') or ())
+            held_intel_ph = tuple(((bundle_state.get('intel') or {}).get('held')) or ())
+            esc_phone = mi.detect_phone_escalation_intent(
+                text, secrets_unlocked=secrets_unlocked, held_intel=held_intel_ph,
+            )
+            if esc_phone.get('escalate'):
+                raise rr.RoundError(esc_phone['reason'])
             pres = bundle_state.get('presence') or {}
             p_loc = str((pres.get('徐志北') or {}).get('location') or '')
             c_loc = str((pres.get(contact) or {}).get('location') or '')
@@ -5888,19 +5969,47 @@ class StoryService:
             cur_seg = ir.segment(self.root, files)
             anchor_id = str((c_last['id'] if c_last else (cur_seg['id'] if cur_seg else '')) or '')
             try:
-                prt = mi.reserve_phone_send_slot(self.root, cur_epoch, anchor_id=anchor_id)
+                prt = mi.reserve_phone_send_slot(self.root, cur_epoch, anchor_id=anchor_id, lock_id=lock_id)
                 slot_reserved = True
             except ValueError as exc:
                 raise rr.RoundError(str(exc)) from exc
             clock = (bundle_state.get('runtime') or {}).get('clock') or {'day': 1, 'time': '12:00'}
             clock_label = f"第{clock.get('day', 1)}天 {clock.get('time', '12:00')}"
             recent_thread = list((prt.get('threads') or {}).get(contact) or [])
-            secrets_unlocked = tuple((bundle_state.get('mechanics') or {}).get('secrets_unlocked') or ())
             tp_phone = ((bundle_state.get('panels') or {}).get(contact) or {}) if isinstance(bundle_state.get('panels'), dict) else {}
+            _ph_aff = int(tp_phone.get('好感', 0) or 0)
             _ph_pas = int(tp_phone.get('被动', 0) or 0)
             _ph_sha = int(tp_phone.get('羞耻', 70) or 0)
-            _ph_res = int((((bundle_state.get('npc_mind') or {}).get(contact) or {}).get('resentment')) or 0)
+            _ph_mind = ((bundle_state.get('npc_mind') or {}).get(contact) or {})
+            _ph_res = int(_ph_mind.get('resentment') or 0)
+            _ph_space_pend = '空间' in (((_ph_mind.get('relations') or {}).get('pending') or {}))
             defense_intact = (_ph_res >= 30) or not ((_ph_pas >= 4 and _ph_sha < 65) or (_ph_pas >= 3 and _ph_sha < 60))
+            xcy_co_located = bool(c_loc and save_store.effective_npc_location(bundle_state, '徐承邺') == c_loc)
+            in_glass_wall = ir.sc.is_in_early_glass_wall(contact, tp_phone) if isinstance(tp_phone, dict) and tp_phone else True
+            meetup_already_used = bool(anchor_id and prt.get('meetup_gap_anchor_id') == anchor_id)
+            allow_meetup_intent = bool(
+                (not in_glass_wall or _ph_aff >= 55 or not defense_intact)
+                and _ph_res < 30
+                and not _ph_space_pend
+                and not xcy_co_located
+                and not meetup_already_used
+                and p_loc in {'徐家主宅', '公司', '大学', '工作室', '市中心顶层公寓'}
+            )
+            recent_story_lines = []
+            for rseg in reversed((recent_ph or {}).get('segments') or []):
+                if not isinstance(rseg, dict):
+                    continue
+                kb_r = rseg.get('messages_known_by') or rseg.get('known_by') or []
+                if contact not in kb_r:
+                    continue
+                vis_r = [
+                    ir.sc.strip_dialogue_subtext(str(m.get('text') or '')).strip()
+                    for m in (rseg.get('messages') or [])
+                    if isinstance(m, dict) and m.get('kind') != 'thought' and str(m.get('text') or '').strip()
+                ]
+                if vis_r:
+                    recent_story_lines = vis_r[-2:]
+                    break
             pflags_ph = ir.sc.compute_zone1_persona_flags(bundle_state)
             stage_labels_ph = {'stage1': '高墙（严守礼法边界）', 'stage2': '撕扯（理智与悸动拉锯）', 'stage3': '深渊共犯（人前克制、私下深陷）'}
             stage_hint_ph = stage_labels_ph.get((pflags_ph.get('char_stage') or {}).get(contact, 'stage1'), '高墙')
@@ -5914,11 +6023,15 @@ class StoryService:
                 state=bundle_state,
                 hidden_hint=hidden_hint_ph,
                 mem_store=bundle_mem_ph,
+                recent_story_lines=recent_story_lines,
+                xcy_co_located=xcy_co_located,
+                allow_meetup_intent=allow_meetup_intent,
+                player_location=p_loc,
             )
         fast_ch = self._fast_lane_channel()
         try:
             if self._agy_config_path().is_file() and not fast_ch.get('ready'):
-                raise rr.RoundError(str(fast_ch.get('reason') or '请点击手机上方「模型设置」配置反重力或外部 API 后即可实时收信'))
+                raise rr.RoundError(str(fast_ch.get('reason') or '请点击页面内「前往设定」配置反重力或外部 API 后即可实时收信'))
             aux_res = self._dispatch_aux_to_worker(
                 'phone_reply',
                 'secondary',
@@ -5932,35 +6045,148 @@ class StoryService:
                 raise rr.ConflictError('快探通道 Worker 离线，暂无法实时收到微信回复')
             if aux_res.get('error'):
                 if 'fast_api_unconfigured' in str(aux_res['error']):
-                    raise rr.RoundError('请点击手机上方「模型设置」配置反重力或外部 API 后即可实时收信')
+                    raise rr.RoundError('请点击页面内「前往设定」配置反重力或外部 API 后即可实时收信')
                 raise rr.RoundError(str(aux_res['error']))
             try:
-                parsed = mi.parse_phone_reply(self.root, contact, c_loc, aux_res.get('text') or '', secrets_unlocked=secrets_unlocked)
+                parsed = mi.parse_phone_reply(
+                    self.root, contact, c_loc, aux_res.get('text') or '',
+                    secrets_unlocked=secrets_unlocked,
+                    allow_meetup_intent=allow_meetup_intent,
+                )
             except ValueError as exc:
                 raise rr.RoundError(str(exc)) from exc
+            intent_note = ''
+            intent_out = None
             with self.store._locked():
                 if self._save_epoch() != cur_epoch:
                     raise rr.ConflictError('发信期间存档已切换')
+                state_l2 = self._read()
+                self._expire(state_l2)
+                has_active_l2 = any(j['status'] in ACTIVE for j in state_l2['jobs'].values())
                 cur_files_ph = self.store._files()
+                cur_st_ph, cur_ms_ph, _ = save_store.load_bundle(self.root, cur_files_ph)
+                cur_pres_ph = cur_st_ph.get('presence') or {}
+                p_loc_now = str((cur_pres_ph.get('徐志北') or {}).get('location') or '')
+                c_loc_now = str((cur_pres_ph.get(contact) or {}).get('location') or '')
+                if c_loc_now and p_loc_now and c_loc_now == p_loc_now:
+                    raise rr.ConflictError(f'发信期间{contact}已与你同处一地，请改为当面交流')
                 cur_cl_ph = scluster.load_cluster(self.root, save_epoch=cur_epoch)
                 cur_c_last_ph = scluster.latest_beat(cur_cl_ph)
                 cur_seg_ph = ir.segment(self.root, cur_files_ph)
                 cur_anchor_ph = str((cur_c_last_ph['id'] if cur_c_last_ph else (cur_seg_ph['id'] if cur_seg_ph else '')) or '')
-                mi.record_phone_exchange(
-                    self.root, cur_epoch,
-                    contact=contact, player_text=text, reply_text=parsed['reply'],
-                    clock_label=clock_label, anchor_id=anchor_id,
-                    current_anchor_id=cur_anchor_ph,
-                    mood=parsed.get('mood') or '',
-                )
+                same_gap_l2 = (not anchor_id) or (cur_anchor_ph == anchor_id)
+                cur_prt_l2 = mi.load_phone_runtime(self.root, save_epoch=cur_epoch)
+                ck_now = (cur_st_ph.get('runtime') or {}).get('clock') or clock
+                ck_label_now = f"第{ck_now.get('day', 1)}天 {ck_now.get('time', '12:00')}"
+                intent_obj = parsed.get('intent')
+                intent_applied = False
+                mark_meetup_used = False
+                if (not has_active_l2) and same_gap_l2 and isinstance(intent_obj, dict) and intent_obj.get('kind') in ('promise', 'meetup'):
+                    ikind = intent_obj['kind']
+                    isum = str(intent_obj.get('summary') or '').strip()[:48]
+                    # Re-verify all meetup guardrails fresh inside Lock 2 (prevents concurrent double-meetup & stale state)
+                    tp_l2 = (cur_st_ph.get('panels') or {}).get(contact) or {}
+                    aff_l2 = int(tp_l2.get('好感', 0) or 0)
+                    pas_l2 = int(tp_l2.get('被动', 0) or 0)
+                    sha_l2 = int(tp_l2.get('羞耻', 100) or 100)
+                    mind_l2 = (cur_st_ph.get('npc_mind') or {}).get(contact) or {}
+                    res_l2 = int(mind_l2.get('resentment') or 0)
+                    space_pend_l2 = '空间' in (((mind_l2.get('relations') or {}).get('pending') or {}))
+                    def_intact_l2 = (res_l2 >= 30) or not ((pas_l2 >= 4 and sha_l2 < 65) or (pas_l2 >= 3 and sha_l2 < 60))
+                    xcy_co_l2 = bool(c_loc_now and save_store.effective_npc_location(cur_st_ph, '徐承邺') == c_loc_now)
+                    glass_l2 = ir.sc.is_in_early_glass_wall(contact, tp_l2) if isinstance(tp_l2, dict) and tp_l2 else True
+                    meetup_used_l2 = bool(cur_anchor_ph and cur_prt_l2.get('meetup_gap_anchor_id') == cur_anchor_ph)
+                    allow_meetup_l2 = bool(
+                        allow_meetup_intent
+                        and (not glass_l2 or aff_l2 >= 55 or not def_intact_l2)
+                        and res_l2 < 30
+                        and not space_pend_l2
+                        and not xcy_co_l2
+                        and not meetup_used_l2
+                        and p_loc_now == p_loc
+                        and p_loc_now in {'徐家主宅', '公司', '大学', '工作室', '市中心顶层公寓'}
+                    )
+                    if ikind == 'meetup' and allow_meetup_l2:
+                        eta_m = max(20, min(60, int(intent_obj.get('eta_min') or 30)))
+                        eta_ck = sp._clock_after_minutes(ck_now, eta_m)
+                        arr_ph = save_store.normalize_arrivals_state(cur_st_ph.get('arrivals'))
+                        pend_ph = [p for p in (arr_ph.get('pending') or []) if p.get('who') != contact]
+                        pend_ph.append({
+                            'who': contact,
+                            'dest': p_loc_now,
+                            'eta': eta_ck,
+                            'reason': isum[:40] or '微信约见赶来',
+                            'source': 'phone_meetup',
+                            'set_at': copy.deepcopy(ck_now),
+                        })
+                        arr_ph['pending'] = pend_ph[-3:]
+                        cur_st_ph['arrivals'] = arr_ph
+                        intent_note = f'已约定约{eta_m}分钟后赶来{p_loc_now}：{isum[:28]}'
+                        mark_meetup_used = True
+                        intent_applied = True
+                        intent_out = {'kind': 'meetup', 'eta_min': eta_m, 'dest': p_loc_now, 'summary': isum}
+                    elif ikind == 'promise' and isum:
+                        intent_note = f'已记入约定：{isum[:32]}'
+                        intent_applied = True
+                        intent_out = {'kind': 'promise', 'summary': isum}
+                    if intent_applied and isinstance(cur_ms_ph, dict) and isinstance(cur_ms_ph.get('anchors'), list):
+                        cur_ms_ph = save_store.record_memory_turn(
+                            cur_ms_ph,
+                            fact='',
+                            anchor_ops=[{
+                                'op': 'add',
+                                'kind': 'promise',
+                                'importance': 3,
+                                'topic_key': f'phone.{ikind}.{contact}',
+                                'text': f"微信约定（{contact}）：{isum}"[:100],
+                                'known_by': ['徐志北', contact],
+                                'entities': ['徐志北', contact],
+                                'keywords': [contact, '微信约定', ikind],
+                                'trusted_known_by': True,
+                            }],
+                            day=max(1, int(ck_now.get('day') or 1)),
+                            time_str=str(ck_now.get('time') or ''),
+                            location=p_loc_now,
+                            known_by=['徐志北', contact],
+                            entities=['徐志北', contact],
+                        )
+                try:
+                    updated_prt = mi.record_phone_exchange(
+                        self.root, cur_epoch,
+                        contact=contact, player_text=text, reply_text=parsed['reply'],
+                        clock_label=ck_label_now, anchor_id=anchor_id,
+                        current_anchor_id=cur_anchor_ph,
+                        mood=parsed.get('mood') or '',
+                        lock_id=lock_id,
+                        intent_note=intent_note,
+                        mark_meetup_used=mark_meetup_used,
+                        persist=(not intent_applied),
+                        rt_in=cur_prt_l2,
+                    )
+                except ValueError as exc:
+                    raise rr.ConflictError(str(exc)) from exc
+                if intent_applied:
+                    data_ph = json.loads(cur_files_ph.get('data.json') or b'{}')
+                    after_ph = {save_store.PHONE_STORE_PATH: rr._json(updated_prt)}
+                    after_ph.update(save_store.render_bundle_bytes(cur_st_ph, cur_ms_ph, data_dict=data_ph))
+                    self.store._commit_files(after_ph)
+                    intent_committed_sse = True
                 slot_reserved = False
-            return {'ok': True, 'reply': parsed['reply'], 'mood': parsed['mood'], 'phone': self.phone_view()}
+            if intent_committed_sse:
+                self.hub.publish('committed', {'kind': 'phone_intent', 'contact': contact})
+            return {
+                'ok': True,
+                'reply': parsed['reply'],
+                'mood': parsed['mood'],
+                **({'intent': intent_out} if intent_out else {}),
+                'phone': self.phone_view(),
+            }
         finally:
             if slot_reserved and cur_epoch:
                 try:
                     with self.store._locked():
                         if self._save_epoch() == cur_epoch:
-                            mi.release_phone_send_slot(self.root, cur_epoch, anchor_id=anchor_id)
+                            mi.release_phone_send_slot(self.root, cur_epoch, anchor_id=anchor_id, lock_id=lock_id)
                 except Exception:
                     pass
 

@@ -1024,7 +1024,13 @@ def _display_cost(cost, tier, parsed):
 def build_schedule_radar(bundle_state, presence, clock, weekday, player_location):
     """Read-only deterministic schedule radar derived directly from sp.schedule_target (SSOT).
 
-    Never mutates state and never exposes hidden resentment, discovery odds, or locked secrets.
+    Unified lightweight fog policy (shared by Phone Memo & World Map):
+    - A heroine's future schedule clears when ANY of 4 conditions holds:
+      1) 好感 >= 65; 2) 被动 >= Lv.1; 3) host skill `social_insight`;
+      4) a live deployed video/audio device covers her current or home location.
+    - While in fog, future slots[1..3] are strictly redacted to None and next_shift exposes no
+      destination/time/in_min so neither Phone Memo nor World Map leaks unrevealed routines, and
+      fog heroines are excluded from opportunity_windows.
     """
     if not weekday or weekday not in sp.WEEKDAYS or not isinstance(clock, dict):
         return None
@@ -1037,10 +1043,18 @@ def build_schedule_radar(bundle_state, presence, clock, weekday, player_location
     panels_dict = bundle_state.get('panels') or {}
     mech = bundle_state.get('mechanics') or {}
     has_social_insight = 'social_insight' in (mech.get('host_skills') or [])
-    pending_arrivals = [
-        e for e in ((bundle_state.get('arrivals') or {}).get('pending') or [])
-        if isinstance(e, dict)
-    ]
+    raw_arrivals = bundle_state.get('arrivals') if isinstance(bundle_state.get('arrivals'), dict) else {}
+    arrivals_norm = save_store.normalize_arrivals_state(raw_arrivals)
+    raw_pending = [e for e in (raw_arrivals.get('pending') or []) if isinstance(e, dict)]
+    pending_arrivals = raw_pending if raw_pending else [e for e in (arrivals_norm.get('pending') or []) if isinstance(e, dict)]
+    move_locks = arrivals_norm.get('move_locks') if isinstance(arrivals_norm.get('move_locks'), dict) else {}
+    deployed_list = ((bundle_state.get('items') or {}).get('deployed') or [])
+    live_cam_locs = {
+        str(d.get('location') or '').strip()
+        for d in deployed_list
+        if isinstance(d, dict) and save_store.device_channel(d) in ('video', 'audio') and str(d.get('location') or '').strip()
+    }
+    home_loc_by_heroine = {'沈知韫': '徐家主宅', '苏婉青': '市中心顶层公寓', '徐念薇': '工作室'}
 
     offsets = [0, 60, 120, 180]
     slot_labels = []
@@ -1049,74 +1063,138 @@ def build_schedule_radar(bundle_state, presence, clock, weekday, player_location
         t_str = f'{(tot // 60) % 24:02d}:{tot % 60:02d}'
         slot_labels.append('当下 ' + t_str if off == 0 else f'+{off // 60}h {t_str}')
 
+    def _eta_abs_min(entry):
+        raw_eta = entry.get('eta') if isinstance(entry, dict) else None
+        if isinstance(raw_eta, dict):
+            try:
+                return sp.minute(raw_eta)
+            except Exception:
+                return None
+        if isinstance(raw_eta, int):
+            return int(raw_eta)
+        return None
+
     heroines_out = []
     slot_occupants = [{} for _ in offsets]
     clarity_by_heroine = {}
+    fog_hint_text = '好感≥65、被动Lv.1、局势斡旋或暗镜部署后可见规律'
 
     for hname in save_store.HEROINES:
         hp = panels_dict.get(hname) or {}
+        aff_lv = int(hp.get('好感', 0) or 0)
         passive_lv = int(hp.get('被动', 0) or 0)
-        clear = bool(passive_lv >= 1 or has_social_insight)
-        clarity_by_heroine[hname] = clear
         cur_info = presence.get(hname) if isinstance(presence.get(hname), dict) else {}
         cur_loc = str(cur_info.get('location') or '')
+        cur_reason = str(cur_info.get('reason') or '')
+        has_cam_cover = bool({cur_loc, home_loc_by_heroine.get(hname, '')} & live_cam_locs)
+        clear = bool(aff_lv >= 65 or passive_lv >= 1 or has_social_insight or has_cam_cover)
+        clarity_by_heroine[hname] = clear
+
+        # Internal simulation ALWAYS uses authoritative reason, move_locks, and pending arrivals (redacted only at output)
+        lock_row = move_locks.get(hname) if isinstance(move_locks.get(hname), dict) else None
+        pend_for_h = [e for e in pending_arrivals if e.get('who') == hname]
         sim_loc = cur_loc
-        sim_info = {'location': cur_loc, 'reason': str(cur_info.get('reason') or '') if clear else ''}
-        slots = []
+        sim_info = {'location': cur_loc, 'reason': cur_reason}
+        slots_out = []
         for idx, off in enumerate(offsets):
             if off == 0:
                 loc_val = cur_loc
             else:
+                abs_m = base_min + off
                 tot = hhmm_now + off
                 day_off = tot // 1440
                 wd_slot = sp.WEEKDAYS[(base_wd_idx + day_off) % 7]
-                tgt = sp.schedule_target(
-                    hname, wd_slot, tot % 1440, sim_info,
-                    overnight=False, day_crossed=bool(day_off),
-                )
-                loc_val = tgt[0] if tgt else sim_loc
-                sim_loc = loc_val
-                sim_info = {'location': loc_val, 'reason': tgt[1] if (tgt and clear) else ''}
-            slots.append({'offset_min': off, 'location': loc_val})
+                arr_override = None
+                for pe in pend_for_h:
+                    eta_m = _eta_abs_min(pe)
+                    if eta_m is not None and base_min < eta_m <= abs_m:
+                        arr_override = (str(pe.get('dest') or ''), str(pe.get('reason') or '赶赴约定'))
+                if arr_override and arr_override[0]:
+                    loc_val = arr_override[0]
+                    sim_loc = loc_val
+                    sim_info = {'location': loc_val, 'reason': arr_override[1]}
+                elif (
+                    not day_off
+                    and lock_row
+                    and int(lock_row.get('until_min') or 0) > abs_m
+                    and lock_row.get('location')
+                ):
+                    loc_val = str(lock_row['location'])
+                    sim_loc = loc_val
+                    sim_info = {'location': loc_val, 'reason': str(lock_row.get('reason') or cur_reason)}
+                else:
+                    tgt = sp.schedule_target(
+                        hname, wd_slot, tot % 1440, sim_info,
+                        overnight=False, day_crossed=bool(day_off),
+                    )
+                    loc_val = tgt[0] if tgt else sim_loc
+                    sim_loc = loc_val
+                    sim_info = {'location': loc_val, 'reason': tgt[1] if tgt else sim_info.get('reason', '')}
             if loc_val:
                 slot_occupants[idx].setdefault(loc_val, []).append(hname)
+            # Strict fog redaction: slots[1..3] are redacted to None when not clear
+            slots_out.append({
+                'offset_min': off,
+                'location': loc_val if (idx == 0 or clear) else None,
+            })
 
-        # Find next routine transition within 240 min
+        # Next transition within 240 min (honors pending arrivals & move_locks; redacted to generic marker in fog)
         next_shift = None
-        probe_info = {'location': cur_loc, 'reason': str(cur_info.get('reason') or '') if clear else ''}
+        probe_info = {'location': cur_loc, 'reason': cur_reason}
         for delta in range(15, 241, 15):
+            abs_p = base_min + delta
             tot = hhmm_now + delta
             day_off = tot // 1440
             wd_p = sp.WEEKDAYS[(base_wd_idx + day_off) % 7]
+            if not day_off and lock_row and int(lock_row.get('until_min') or 0) > abs_p and lock_row.get('location') == cur_loc:
+                continue
             tgt = sp.schedule_target(
                 hname, wd_p, tot % 1440, probe_info,
                 overnight=False, day_crossed=bool(day_off),
             )
             if tgt and tgt[0] and tgt[0] != cur_loc:
-                next_shift = {
-                    'in_min': delta if clear else None,
-                    'time': f'{(tot // 60) % 24:02d}:{tot % 60:02d}' if clear else '',
-                    'destination': tgt[0],
-                    'reason': tgt[1] if clear else '常规时段转场',
-                }
+                if clear:
+                    next_shift = {
+                        'in_min': delta,
+                        'time': f'{(tot // 60) % 24:02d}:{tot % 60:02d}',
+                        'destination': tgt[0],
+                        'reason': tgt[1],
+                    }
+                else:
+                    next_shift = {
+                        'in_min': None,
+                        'time': None,
+                        'destination': None,
+                        'reason': '常规时段转场',
+                    }
                 break
+        if clear and pend_for_h:
+            for pe in pend_for_h:
+                pe_dest = str(pe.get('dest') or '').strip()
+                eta_m = _eta_abs_min(pe)
+                if not pe_dest or pe_dest == cur_loc or eta_m is None:
+                    continue
+                diff_pe = eta_m - base_min
+                if 0 < diff_pe <= 240 and (next_shift is None or diff_pe < int(next_shift.get('in_min') or 999)):
+                    tot_pe = hhmm_now + diff_pe
+                    next_shift = {
+                        'in_min': diff_pe,
+                        'time': f'{(tot_pe // 60) % 24:02d}:{tot_pe % 60:02d}',
+                        'destination': pe_dest,
+                        'reason': str(pe.get('reason') or '赶赴约定'),
+                    }
 
-        arr_min = sp.next_arrival_minutes(hname, weekday, hhmm_now, probe_info, player_location, limit=90)
+        probe_arr = {'location': cur_loc, 'reason': cur_reason}
+        arr_min = sp.next_arrival_minutes(hname, weekday, hhmm_now, probe_arr, player_location, limit=90)
+        if arr_min is not None and lock_row and lock_row.get('location') == cur_loc and int(lock_row.get('until_min') or 0) > base_min + arr_min:
+            arr_min = None
         story_arr = next(
             (e for e in pending_arrivals if e.get('who') == hname and e.get('dest') == player_location and cur_loc != player_location),
             None,
         )
         story_eta_min = None
-        if story_arr and story_arr.get('eta') is not None:
-            raw_eta = story_arr.get('eta')
-            eta_abs = None
-            if isinstance(raw_eta, dict):
-                try:
-                    eta_abs = sp.minute(raw_eta)
-                except Exception:
-                    eta_abs = None
-            elif isinstance(raw_eta, int):
-                eta_abs = int(raw_eta)
+        if story_arr:
+            eta_abs = _eta_abs_min(story_arr)
             if eta_abs is not None:
                 diff_m = eta_abs - base_min
                 if 0 <= diff_m <= 120:
@@ -1125,9 +1203,10 @@ def build_schedule_radar(bundle_state, presence, clock, weekday, player_location
         heroines_out.append({
             'name': hname,
             'clarity': 'clear' if clear else 'fog',
+            'unlock_hint': '' if clear else fog_hint_text,
             'current_location': cur_loc,
             'co_present': bool(cur_loc and cur_loc == player_location),
-            'slots': slots,
+            'slots': slots_out,
             'next_shift': next_shift,
             'arriving_here_min': story_eta_min if story_eta_min is not None else (arr_min if clear else None),
             'arriving_soon': bool(story_eta_min is not None or (arr_min is not None and arr_min <= 60)),
@@ -1141,41 +1220,72 @@ def build_schedule_radar(bundle_state, presence, clock, weekday, player_location
         xcy_loc = save_store.effective_npc_location(bundle_state, '徐承邺')
     if xcy_loc == '外地':
         xcy_loc = ''
+    xcy_pending_locs = set()
+    xcy_imminent_locs = set()
+    for _xe in pending_arrivals:
+        if _xe.get('who') != '徐承邺':
+            continue
+        _xdest = str(_xe.get('dest') or '').strip()
+        if not _xdest:
+            continue
+        xcy_pending_locs.add(_xdest)
+        _xeta = _eta_abs_min(_xe)
+        if _xeta is not None and (_xeta - base_min) <= 30:
+            xcy_imminent_locs.add(_xdest)
     opportunity_windows = []
     seen_win = set()
     for idx, occ_map in enumerate(slot_occupants):
         for loc_name, who_list in occ_map.items():
             if len(who_list) != 1:
                 continue
-            if idx == 0 and xcy_loc and loc_name == xcy_loc:
+            if (xcy_loc and loc_name == xcy_loc) or (loc_name in xcy_imminent_locs) or (idx > 0 and loc_name in xcy_pending_locs):
                 continue
             solo_who = who_list[0]
-            if idx > 0 and not clarity_by_heroine.get(solo_who):
+            # Strict consistency: fog heroines NEVER leak into opportunity_windows
+            if not clarity_by_heroine.get(solo_who):
                 continue
             win_key = (loc_name, solo_who)
             if win_key in seen_win:
                 continue
             seen_win.add(win_key)
             opportunity_windows.append({
+                'kind': 'solo',
                 'slot_index': idx,
                 'time_label': slot_labels[idx],
+                'slot_label': slot_labels[idx],
                 'location': loc_name,
                 'heroine': solo_who,
                 'is_now': idx == 0,
                 'is_here': loc_name == player_location,
             })
-            if len(opportunity_windows) >= 3:
+            if len(opportunity_windows) >= 4:
                 break
-        if len(opportunity_windows) >= 3:
+        if len(opportunity_windows) >= 4:
             break
+
+    pending_arrivals_out = []
+    for pa in pending_arrivals[:4]:
+        eta_abs = _eta_abs_min(pa)
+        in_min = max(0, eta_abs - base_min) if eta_abs is not None else None
+        eta_d = pa.get('eta') if isinstance(pa.get('eta'), dict) else {}
+        pending_arrivals_out.append({
+            'who': str(pa.get('who') or ''),
+            'dest': str(pa.get('dest') or ''),
+            'eta_time': str(eta_d.get('time') or ''),
+            'in_minutes': in_min,
+            'reason': str(pa.get('reason') or ''),
+            'source': str(pa.get('source') or 'story'),
+        })
 
     return {
         'weekday': weekday,
         'current_time': f'{hhmm_now // 60:02d}:{hhmm_now % 60:02d}',
         'slot_labels': slot_labels,
         'has_social_insight': has_social_insight,
+        'fog_hint': fog_hint_text,
         'heroines': heroines_out,
         'opportunity_windows': opportunity_windows,
+        'pending_arrivals': pending_arrivals_out,
     }
 
 
@@ -1233,10 +1343,13 @@ def view(store, files=None):
             'usage_mode': it.get('usage_mode', 'deployable_device'),
             'category': it.get('category', 'covert'),
             'location': it.get('location', ''),
+            'sub_location': it.get('sub_location', ''),
             'spot': it.get('spot', '隐蔽角落'),
             'hidden': bool(it.get('hidden', True)),
             'installed_clock': it.get('installed_clock', ''),
             'detected_risk': int(it.get('detected_risk', 0) or 0),
+            'signal_live': bool(it.get('signal_live', True)),
+            'offline_alert': copy.deepcopy(it.get('offline_alert')) if isinstance(it.get('offline_alert'), dict) else None,
             'desc': it.get('desc', ''),
             'system_effect': it.get('system_effect', ''),
             'usage_record': it.get('usage_record', ''),
@@ -1621,10 +1734,14 @@ def view(store, files=None):
             'social_insight_hints': social_insight_hints,
             'secrets_unlocked': list(mech.get('secrets_unlocked', [])),
             'spycam_evidence': [
-                {'heroine': h, 'location': str(rec.get('location') or ''), 'spot': str(rec.get('spot') or ''), 'summary': str(rec.get('summary') or '')}
+                {'heroine': h, 'location': str(rec.get('location') or ''), 'spot': str(rec.get('spot') or ''), 'channel': str(rec.get('channel') or 'video'), 'summary': str(rec.get('summary') or '')}
                 for h, rec in ((mech.get('spycam_evidence') or {}).items() if isinstance(mech.get('spycam_evidence'), dict) else ())
                 if isinstance(rec, dict) and not rec.get('used')
             ],
+            'spycam_clues': [
+                dict(c) for c in (mech.get('spycam_clues') or ())
+                if isinstance(c, dict) and c.get('summary')
+            ][-8:],
             'intel': {
                 **intel_state,
                 'su_defection_confirmed': save_store.su_cover_confirmed(bundle_state.get('intel')),
@@ -2185,8 +2302,8 @@ def operation(root, files, proposed, text='', explicit=False):
         bundle_state, _, _ = save_store.load_bundle(root, files)
         deployed_list = bundle_state['items'].get('deployed', [])
         dev = next((it for it in deployed_list if it.get('id') == proposed['item_id']), None)
-        if dev is None:
-            raise rr.RoundError('未找到该已部署装置')
+        if dev is None or not save_store.device_channel(dev):
+            raise rr.RoundError('未找到可回收的已部署装置')
         if dev.get('location') != player_place:
             raise rr.RoundError(f"须先回到装置所在地点（{dev.get('location')}）才能拆除回收")
         if not explicit:
@@ -2461,6 +2578,11 @@ def settle(store, body, files, sequence, request_id):
         if isinstance(slim_audit, dict) and isinstance(slim_audit.get('reservation'), dict):
             slim_audit['reservation'].pop('before_memory', None)
             slim_audit['reservation'].pop('before_save_state', None)
+        if charged and isinstance(settlement, dict):
+            if settlement.get('phone_events'):
+                slim_audit['phone_events'] = list(settlement['phone_events'])
+            if isinstance(settlement.get('clock'), dict):
+                slim_audit['clock'] = dict(settlement['clock'])
         accepted = {'version': 1, 'id': request_id, 'sequence': sequence, 'count': count,
                     'input': body['input'], 'input_kind': 'action' if op else 'dialogue',
                     'messages': body['messages'], 'handoff': body['handoff'], 'operation': op,
@@ -2468,6 +2590,7 @@ def settle(store, body, files, sequence, request_id):
                     'input_known_by': listeners, 'messages_known_by': reply_listeners,
                     'location': before_presence['徐志北']['location'],
                     'after_location': presence['徐志北']['location'],
+                    **({'clock': dict(settlement['clock'])} if (charged and isinstance(settlement, dict) and isinstance(settlement.get('clock'), dict)) else {}),
                     'created_at': time.time(), 'cost': cost, 'audit': slim_audit}
         pb_obj = None
         if modern:
@@ -2509,10 +2632,71 @@ def settle(store, body, files, sequence, request_id):
                 existing_recent = save_store.default_recent()
         updated_recent = save_store.append_recent_segment(existing_recent, accepted, playback_state=pb_obj)
         after[rr.RECENT_PLAYBACK] = rr._json(updated_recent)
-        # Fold staged phone_store mutations & cluster/micro cleanup atomically into the same RoundStore 2PC WAL.
+        # Fold staged phone_store mutations (mute_flip / seized / bridge consume / initial phone sync) & cluster/micro cleanup atomically into the same RoundStore 2PC WAL.
         staged_phone = stage / save_store.PHONE_STORE_PATH
-        if staged_phone.is_file():
-            after[save_store.PHONE_STORE_PATH] = staged_phone.read_bytes()
+        try:
+            import micro_interaction as _mi_wal
+            ep_file_w = store.root / '.round-runtime/save-epoch.json'
+            cur_ep_w = ''
+            if ep_file_w.is_file():
+                try:
+                    cur_ep_w = str(json.loads(ep_file_w.read_bytes()).get('epoch') or '')
+                except Exception:
+                    cur_ep_w = ''
+            if staged_phone.is_file():
+                rt_wal = json.loads(staged_phone.read_text(encoding='utf-8'))
+                if cur_ep_w and str(rt_wal.get('save_epoch') or '') != cur_ep_w:
+                    rt_wal['save_epoch'] = cur_ep_w
+                    rt_wal['pending_bridge'] = []
+                    rt_wal['sent_in_gap'] = 0
+                    rt_wal['pending_sends'] = 0
+                    rt_wal['pending_send_locks'] = []
+                    rt_wal['gap_anchor_id'] = ''
+                    rt_wal['meetup_gap_anchor_id'] = ''
+                    rt_wal['pending_mute_flip_adr'] = False
+            else:
+                rt_wal = _mi_wal.load_phone_runtime(store.root, save_epoch=cur_ep_w or None)
+            phone_wal_dirty = staged_phone.is_file()
+            is_seal_w = bool((body.get('audit') or {}).get('cluster_seal'))
+            cost_kind_w = str((cost or {}).get('kind') or '') if isinstance(cost, dict) else ''
+            if modern and not is_seal_w and cost_kind_w not in ('item', 'pause'):
+                _mi_wal.consume_phone_bridge(
+                    store.root, cur_ep_w, new_anchor_id=str(accepted.get('id') or ''), persist=False, rt_in=rt_wal,
+                )
+                phone_wal_dirty = True
+            elif modern and is_seal_w:
+                sealed_ids_w = {
+                    str(bid) for bid in ((((body.get('audit') or {}).get('cluster_batch') or {}).get('beat_ids')) or ())
+                    if str(bid)
+                }
+                new_seal_id = str(accepted.get('id') or '')
+                if new_seal_id and sealed_ids_w:
+                    if str(rt_wal.get('gap_anchor_id') or '') in sealed_ids_w:
+                        rt_wal['gap_anchor_id'] = new_seal_id
+                        phone_wal_dirty = True
+                    if str(rt_wal.get('meetup_gap_anchor_id') or '') in sealed_ids_w:
+                        rt_wal['meetup_gap_anchor_id'] = new_seal_id
+                        phone_wal_dirty = True
+            if modern and isinstance(pb_obj, dict):
+                st_for_phone = st_bundle if 'st_bundle' in locals() and isinstance(st_bundle, dict) else save_store.load_bundle(stage)[0]
+                if pb_obj.get('completed'):
+                    _mi_wal.sync_story_phone_events(store.root, cur_ep_w, [accepted], st_for_phone, persist=False, rt_in=rt_wal)
+                    phone_wal_dirty = True
+                elif int(pb_obj.get('revealed') or 0) > 0:
+                    partial_acc = {
+                        **accepted,
+                        'messages': list(accepted.get('messages') or [])[:int(pb_obj['revealed'])],
+                        '_partial_sync': True,
+                    }
+                    _mi_wal.sync_story_phone_events(store.root, cur_ep_w, [partial_acc], st_for_phone, persist=False, rt_in=rt_wal)
+                    phone_wal_dirty = True
+            if phone_wal_dirty:
+                rt_wal['version'] = save_store.PHONE_SCHEMA_VERSION
+                rt_wal['updated_at'] = time.time()
+                after[save_store.PHONE_STORE_PATH] = rr._json(rt_wal)
+        except Exception:
+            if staged_phone.is_file():
+                after[save_store.PHONE_STORE_PATH] = staged_phone.read_bytes()
         if modern:
             if (store.root / '.round-runtime/story/micro-beats.json').exists():
                 after['.round-runtime/story/micro-beats.json'] = None
@@ -2761,27 +2945,15 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
         intl = bundle_state.get('intimate') or {}
         sub = intl.get('sub_location','')
         pres_map = bundle_state.get('presence') or {}
-        if state.get('location') == dev_loc:
-            room_here_d = set(save_store.room_actors(intl, state.get('cast', [])))
-            same_room_dev = bool(intl.get('room_confirmed') and ic.zone_matches_scene(dev, dev_loc, sub) and ic.spot_matches_sub_location(dev.get('spot'), sub))
-            if same_room_dev:
-                remote_cast = [h for h in state.get('cast', []) if h in room_here_d]
-            else:
-                # 同栋异室跨房查看暗镜：解析同栋楼中不在玩家当前房间内的可观测名单（含徐承邺）
-                remote_cast = [
-                    h for h in save_store.HEROINES
-                    if str((pres_map.get(h) or {}).get('location') or '') == dev_loc and h not in room_here_d
-                ]
-                if save_store.effective_npc_location(bundle_state, '徐承邺') == dev_loc and '徐承邺' not in room_here_d:
-                    remote_cast.append('徐承邺')
-        else:
-            # 跨地点远程查看已部署音视频装置：按设备所在地的真实人物分布解析可观测名单（含徐承邺）
-            remote_cast = [
-                h for h in save_store.HEROINES
-                if str((pres_map.get(h) or {}).get('location') or '') == dev_loc
-            ]
-            if save_store.effective_npc_location(bundle_state, '徐承邺') == dev_loc:
-                remote_cast.append('徐承邺')
+        same_room_dev = bool(
+            state.get('location') == dev_loc
+            and intl.get('room_confirmed')
+            and ic.zone_matches_scene(dev, dev_loc, sub)
+            and ic.spot_matches_sub_location(dev.get('spot'), sub)
+        )
+        remote_cast = save_store.resolve_device_remote_cast(
+            bundle_state, pres_map, state.get('location', ''), dev, same_room=same_room_dev,
+        )
         eff = dev['system_effect']
         if 'aroma' in eff:
             instr = (
@@ -2800,10 +2972,12 @@ def _describe_operation_context(resolved, state, bundle_state, mem_text, *, orig
                 'instruction': instr,
             }
         rule = '只描述已确认的声音，禁止画面或视觉推断' if channel=='audio' else '只描述已确认的可见动作，禁止声音或台词'
+        sub_hint_d = str(dev.get('sub_location') or '').strip()
+        spot_scope = f"{dev_loc}·{sub_hint_d + '·' if sub_hint_d else ''}{dev.get('spot') or '隐蔽角落'}"
         return {'kind':'inspect_deployed', 'channel':channel,
-                'device':{k:dev.get(k) for k in ('id','name','location','spot','hidden','installed_clock')},
+                'device':{k:dev.get(k) for k in ('id','name','location','sub_location','spot','hidden','installed_clock')},
                 'remote_location':dev_loc,'remote_cast':remote_cast,
-                'instruction': f'检查{dev["name"]}。{rule}。人物范围限于已确认同室的名单。'
+                'instruction': f'检查部署于【{spot_scope}】的{dev["name"]}。{rule}。画面/声场仅覆盖该具体点位，勿把同栋其他房间的无关人员硬塞入镜。可观测候选名单：'
                                + ('、'.join(remote_cast) if remote_cast else '缺少同室依据，只描述设备状态，不能推断无人。')}
     if code == 'deploy_item':
         item = next((it for it in active_list if it.get('id') == resolved.get('item_id')), None)

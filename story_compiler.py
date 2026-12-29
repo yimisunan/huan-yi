@@ -2113,7 +2113,8 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 core_parts.append(f"【失物悄然归位悬念】{_ks_ret_seed.get('summary', '曾不见的贴身衣物悄然回到原处，令她心底惊惶心虚又无从质问')}（她暗自惊疑打量你的神色，除非你主动挑破否则只能强装无事）")
             _spy_ev_sc = (mech.get('spycam_evidence') or {}).get(name) if isinstance(mech.get('spycam_evidence'), dict) else None
             if isinstance(_spy_ev_sc, dict) and not _spy_ev_sc.get('used') and (name in room_now):
-                core_parts.append('【暗镜留证在握】你手机里暗存着此前暗镜录下她私下失态的实锤片段（她此刻毫不知情；除非你主动亮出播放，否则严禁她凭空察觉，一旦当面出示必将彻底击穿体面）')
+                _spy_med_sc = '私密录音' if str(_spy_ev_sc.get('channel') or '') == 'audio' else '私密画面'
+                core_parts.append(f'【暗镜留证在握】你手机里暗存着此前暗镜录下她私下失态的{_spy_med_sc}实锤（她此刻毫不知情；除非你主动亮出播放，否则严禁她凭空察觉，一旦当面出示必将彻底击穿体面）')
 
         flags = []
         if not remote and lv_num >= 1:
@@ -2167,6 +2168,13 @@ def compile_state_qualitative_brief(state, memory_text='', include_tasks=False, 
                 rem_obs.append('微醺泛红、举止比平日松弛懒散')
             if _safe_int(((intl.get('afterglow_window') or {}).get(name) or {}).get('turns'), 0) > 0:
                 rem_obs.append('绝顶余韵未消、身姿微软')
+            _intel_s_sc = (state or {}).get('intel') if isinstance((state or {}).get('intel'), dict) else {}
+            _intel_done_sc = set(_intel_s_sc.get('held') or ()) | set(_intel_s_sc.get('consumed') or ())
+            _intel_proof_sc = ((mech.get('host_opportunities') or {}).get('intel') or {}) if isinstance(mech.get('host_opportunities'), dict) else {}
+            if name == '苏婉青' and 'INTEL-002' not in _intel_done_sc and 'INTEL-002' not in _intel_proof_sc:
+                rem_obs.append('若她独自在通话或整理便签，可能暗中向承邺汇报主宅近况（仅在通道权限内如实呈现，禁硬写未发生台词）')
+            elif name == '沈知韫' and 'INTEL-001' not in _intel_done_sc and 'INTEL-001' not in _intel_proof_sc:
+                rem_obs.append('若她在翻核文件/通话，可能涉及深圳分部账目异动（未直曝数字，仅呈可辨线索迹象）')
             if rem_obs:
                 flags.append('【暗镜远距可观测细节（女主毫不知情，严禁隔空对话或未出示前凭空点破；纯音频通道仅描声息禁画）】：' + '；'.join(rem_obs))
         if (not remote) and (name in room_now):
@@ -3243,7 +3251,7 @@ def build_zone0_global(root, mode='dual_stream_v2', protagonist_style='natural',
                 '若cost_preview.kind=="action"且tasks.current为空或status=="已完成"，结合task_whitelist_current按task_schema六键续接新任务（value严格大于当前值）；进行中或SYSTEM时resolution.task写""。'
                 '仅当玩家在正文中明确亮牌动用 delta.held_intel 中某条情报时才填 resolution.intel_used；action回合可选填 resolution.director_echo 维护未完线头、暗钟与角色心绪印象(mind_updates)，不编造。'
                 '身体互动与偏好改口均按本幕可见实况逐人核实，署名、计划、否定、旧事、心声与普通照料不能证明触碰；玩家明确叫停或收束立即生效，已发生事实照实保留；主动破锁只报当前一阶并引用她清醒主动的实际行为；听闻不作目击，目击不作共谋；body_acts仅报实际亲密部位；道具收礼、穿用与消耗各自核实，未使用不提交操作。'
-                '可选填 resolution.scene_state（无变化省略或写""）：{"intimate_active":true/false,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["当前房内实际在场女主"],"npc_arrivals":[],"npc_moves":{},"attire_updates":{},"trace_adds":{},"trace_clears":{},"inter_heroine_deltas":{},"body_acts":{},"host_release":true,"gift_rejected":false,"keepsake_adds":[],"keepsake_updates":[],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"]}（所有子键可选；shop_adds 仅当 delta.shop_custom_directive 生效时按定制诉求填写；unlock_secrets 仅当徐念薇在场（工作室或好感≥70）且正文确已揭破蒙布旧画线索时填写）。'
+                '可选填 resolution.scene_state（无变化省略或写""）：{"intimate_active":true/false,"privacy":"open_public|semi_open|thin_wall|under_cover|locked_private","sub_location":"<=48字","present_actors":["当前房内实际在场女主"],"npc_arrivals":[],"npc_moves":{},"attire_updates":{},"trace_adds":{},"trace_clears":{},"inter_heroine_deltas":{},"body_acts":{},"host_release":true,"gift_rejected":false,"keepsake_adds":[],"keepsake_updates":[],"shop_adds":[],"unlock_secrets":["SECRET-XNW-PAINTING"],"phone_events":[],"spycam_clues":[]}（所有子键可选；shop_adds 仅当 delta.shop_custom_directive 生效时按定制诉求填写；unlock_secrets 仅当徐念薇在场（工作室或好感≥70）且正文确已揭破蒙布旧画线索时填写；phone_events/spycam_clues 按需据正文实证填写）。'
             )
 
         parts = [protocol, codex, global_kb]
@@ -6687,13 +6695,52 @@ def build_user_delta(root, state, projection, history, new_history_only, text, s
             delta['interrupt_context'] = interrupt_context
         if isinstance(micro_beat_bridge, list) and micro_beat_bridge:
             delta['micro_beat_bridge'] = micro_beat_bridge
-        if isinstance(phone_bridge, list) and phone_bridge:
-            delta['phone_bridge'] = {
-                'entries': phone_bridge,
-                'rule': '以上为徐志北私下手机收发与处置记录，仅徐志北本人知晓，在场NPC严禁凭空察觉、听见或接话。',
-            }
         if isinstance(pre_turn_verdict, dict) and pre_turn_verdict.get('outcome'):
             delta['pre_turn_verdict'] = pre_turn_verdict
+    else:
+        if isinstance(operation_context, dict) and operation_context.get('kind') == 'inspect_deployed':
+            delta['spycam_clues_rule'] = STAGE2_SPYCAM_CLUES_RULE
+        if isinstance(director_roll, dict) and str(director_roll.get('channel_hint') or director_roll.get('channel') or '') == 'phone_msg':
+            delta['phone_events_rule'] = STAGE2_PHONE_EVENTS_RULE
+
+    if isinstance(phone_bridge, list) and phone_bridge:
+        shared_counterpart = []
+        private_only = []
+        all_entries = []
+        for raw_pb in phone_bridge:
+            if isinstance(raw_pb, dict):
+                pb_txt = str(raw_pb.get('text') or '').strip()
+                pb_ct = str(raw_pb.get('contact') or '').strip()
+                pb_kind = str(raw_pb.get('kind') or 'disposition').strip()
+            else:
+                pb_txt = str(raw_pb or '').strip()
+                pb_kind = 'chat' if pb_txt.startswith('【手机微信】') else 'disposition'
+                m_ct = re.match(r'^【手机微信】徐志北给(沈知韫|苏婉青|徐念薇|徐承邺)', pb_txt)
+                pb_ct = m_ct.group(1) if m_ct else ''
+            if not pb_txt:
+                continue
+            all_entries.append(pb_txt)
+            if pb_kind == 'chat' and pb_ct and pb_ct in room_now_set:
+                shared_counterpart.append({'contact': pb_ct, 'text': pb_txt})
+            else:
+                private_only.append(pb_txt)
+        if all_entries:
+            if shared_counterpart:
+                delta['phone_bridge'] = {
+                    'entries': all_entries,
+                    'shared_with_counterpart': shared_counterpart,
+                    **({'private_host_only': private_only} if private_only else {}),
+                    'rule': (
+                        'shared_with_counterpart 中对应联系人为微信对话当事人，知晓自己与徐志北刚收发的微信内容，其他在场旁人严禁凭空察觉；'
+                        'private_host_only 仅徐志北本人知晓，所有在场NPC严禁察觉、听见或接话。'
+                    ),
+                }
+            else:
+                delta['phone_bridge'] = {
+                    'entries': all_entries,
+                    'private_host_only': private_only,
+                    'rule': '以上为徐志北私下手机收发与处置记录，仅徐志北本人知晓，在场NPC严禁凭空察觉、听见或接话。',
+                }
 
     raw_delta = json.dumps(delta, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
     return _apply_custom_rules_user_tail(
@@ -7307,6 +7354,18 @@ def build_vigilance_gate_hint(state, memory_text=''):
     return out
 
 
+STAGE2_PHONE_EVENTS_RULE = (
+    '仅当正文明确发生发往或发自「徐志北本人手机」的真实来电/微信/短信（发信或收信对象为沈知韫/苏婉青/徐念薇/徐承邺）时，'
+    '填 resolution.scene_state.phone_events=[{"contact":"沈知韫|苏婉青|徐念薇|徐承邺","kind":"call|text","direction":"incoming|outgoing","summary":"<=80字简明消息内容","evidence":"正文逐字子串"}]；'
+    '严禁把旁人转述（如老李/管家消息）、女主自己平板/工作手机响起或心声填入；无则省略或[]。'
+)
+STAGE2_SPYCAM_CLUES_RULE = (
+    '本轮为暗镜远程查探（inspect_deployed）：仅当正文在对应装置通道权限内确已拍到/录到明确商业或眼线/返程线索时，'
+    '填 resolution.scene_state.spycam_clues=[{"kind":"intel|vigilance","intel_id":"INTEL-001|INTEL-002|INTEL-003或空串","target":"角色名","summary":"<=70字实证摘要","evidence":"正文逐字子串"}]'
+    '（INTEL-001=沈知韫深圳走账异常，INTEL-002=苏婉青向承邺通风眼线，INTEL-003=徐承邺并购漏洞，vigilance=徐承邺返程/查岗动向）；无实证写[]。'
+)
+
+
 def build_settlement_spec(root, state, projection, text, selected, resolved_op, intent_evidence,
                           preview_cost, runtime, memory_text, resolution_policy, output_contract,
                           operation_context, required_sources=(), intel_catalog=None, director_roll=None,
@@ -7720,6 +7779,15 @@ def build_settlement_spec(root, state, projection, text, selected, resolved_op, 
             for c in (free_text_hint.get('candidates') or ()) if isinstance(c, dict)
         )
     )
+    if (
+        isinstance(operation_context, dict)
+        and isinstance(operation_context.get('detail'), dict)
+        and operation_context['detail'].get('kind') == 'inspect_deployed'
+        and operation_context['detail'].get('channel') in ('video', 'audio')
+    ):
+        user_context['spycam_clues_rule'] = STAGE2_SPYCAM_CLUES_RULE
+    if isinstance(director_roll, dict) and str(director_roll.get('channel_hint') or director_roll.get('channel') or '') == 'phone_msg':
+        user_context['phone_events_rule'] = STAGE2_PHONE_EVENTS_RULE
     has_resolved_transfer = bool(
         isinstance(resolved_op, dict) and (
             resolved_op.get('code') == 'transfer_item'
