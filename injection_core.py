@@ -3553,10 +3553,24 @@ _PEAK_HARMLESS_MOD_RE = re.compile(
     r'毫不犹豫地?|毫不|不由得|不禁|被.{0,8}淹没|淹没|没入|'
     r'仿佛(?:失控|坠入|浸在|被.{0,6})[^，,。；;！!\n]{0,8}(?:般|似的)'
 )
+_PEAK_NON_SEX_RE = re.compile(
+    r'泄了(?:气|底|劲|密|秘|露|嘴|漏|火)|'
+    r'(?:泄出|喷涌而出)[^\n，,。；;！!]{0,14}(?:情绪|叹息|轻叹|笑意|委屈|软意|破绽|秘密|真话|哭声|哽咽|冷气|暖气|热气|灯光|光影|香气|香味|茶香|酒气|泪|水汽)|'
+    r'(?:情绪|叹息|委屈|泪水|眼泪|灯光|香气|热气)[^\n，,。；;！!]{0,8}(?:泄出|喷涌而出)'
+)
+_PEAK_STRICT_RE = re.compile(
+    r'迎向.{0,4}高潮|迎来.{0,4}高潮|攀上.{0,4}高潮|高潮迭起|'
+    r'(?:达到|到达|攀上|迎来|失控|彻底)绝顶|绝顶了|绝顶喷|高潮痉挛|高潮了|潮吹|泄身|彻底泄(?:身|了|出)?|'
+    r'(?:失控|颤抖着?|痉挛着?|绷直着?|高潮|绝顶|花心|小穴|穴口|蜜穴|花穴|嫩逼|骚逼|下身|腿心|阴蒂|股间).{0,10}(?:喷水|喷涌而出|泄出|泄了(?!气|底|劲|密|秘|露|嘴|漏|火))|'
+    r'(?:喷水|喷涌而出|泄出).{0,8}(?:爱液|淫水|花液|蜜液|热液|春水|潮水|清液|白浊)|'
+    r'(?:彻底|失控|真的|终于还是|一下子|猛地|颤着)泄了(?!气|底|劲|密|秘|露|嘴|漏|火)'
+)
 _PEAK_CONCESSIVE_RE = re.compile(
     r'(?:却|但|仍|还是|终究|最终|依然)[^\n。！？]{0,24}'
     r'(?:迎向.{0,4}高潮|迎来.{0,4}高潮|攀上.{0,4}高潮|高潮迭起|高潮痉挛|高潮了|'
-    r'(?:达到|到达|攀上|迎来|失控|彻底)绝顶|绝顶了|潮吹|喷水|喷涌而出|泄身|泄出|泄了|彻底泄|'
+    r'(?:达到|到达|攀上|迎来|失控|彻底)绝顶|绝顶了|潮吹|泄身|彻底泄(?:身|了|出)?|'
+    r'(?:喷水|喷涌而出|泄出).{0,8}(?:爱液|淫水|花液|蜜液|热液|春水|潮水|清液|白浊)|'
+    r'(?:失控|彻底|颤着)泄了(?!气|底|劲|密|秘|露|嘴|漏|火)|'
     r'内射|外射|射进|射在|射出|释放了)'
 )
 
@@ -3607,18 +3621,64 @@ _CARE_PHYSICAL_ACCEPT = re.compile(
 )
 _CARE_NO = re.compile(r'婉拒|不用|不必|不要|拒绝|没接|没喝|不喝|推开|摇头|自己来|放着吧')
 _PROVEN_SENSE = (
-    r'目光(?:停|落|黏)在|扫过.{0,6}(?:锁骨|腰线|腿|胸|黑丝|裙摆|颈侧)|看得.{0,6}(?:脸热|心跳|失神)|看红了脸|撞见|走光|看见.{0,8}(?:裸露|春光)|半敞',
-    r'闻到|嗅到|(?:体香|幽香|暗香|香氛|馨香|香气).{0,8}(?:鼻|扑面|萦绕|袭来|钻进|漫开)|贴(?:近|在).{0,4}(?:颈|锁骨|发间).{0,8}(?:嗅|闻|气息)|气息.{0,5}鼻',
-    r'听见|听到|(?:贴着|凑到|俯身).{0,8}耳[畔边侧]?.{0,10}(?:低语|轻语|呢喃|喘息|吐气|呼气|唤)|低语.{0,6}耳|耳[畔边侧].{0,8}(?:喘息|低语|轻语|呢喃|吐息|呼气)|温热.{0,4}(?:喘息|呼吸|吐息).{0,6}耳',
+    r'目光(?:停|落|黏|定|盯)在?'
+    r'|(?:视线|目光|余光|眼神)(?:无意间|不受控制地|下意识|直直|缓缓|顺着|悄然|避无可避地)?(?:扫过|掠过|落在|停在|黏在|撞上|定在|盯住|滑过).{0,16}(?:锁骨|腰线|腿|胸|乳|沟|黑丝|丝袜|裙摆|裙沿|颈|肩|脚踝|足弓|曲线|白腻|腻白|领口|安全带|轮廓)'
+    r'|扫过.{0,6}(?:锁骨|腰线|腿|胸|黑丝|裙摆|颈侧)'
+    r'|看得.{0,6}(?:脸热|心跳|失神|发紧|口干|发干|喉结)|看红了脸|撞见|走光|看见.{0,8}(?:裸露|春光)|半敞'
+    r'|(?:上胸|乳沟|胸乳|双乳|乳肉|奶子|雪白沟壑|白腻|腻白|雪白春光|春光|脚踝|足弓|肩窝|嫩肉|丰腴弧线).{0,24}(?:晃进|落进|露进|映进|闯进|直白露|直白落|毫无遮拦|敞露|展露|无所遁形|托出|撑开|撑得紧绷|绷紧)'
+    r'|(?:领口|肩带|衣襟|开衫|针织|真丝|蕾丝|衣料).{0,18}(?:滑开|滑落|溜滑|歪|塌开|斜斜敞着|敞开|绷紧|撑得紧绷|撑开|发鼓).{0,26}(?:锁骨|肩窝|上胸|胸前|胸口|胸乳|双乳|乳沟|乳肉|雪白|奶白|白腻|腻白|春光|弧度|弧线|轮廓|起伏)'
+    r'|(?:真丝|针织|开衫|蕾丝|衣料|领口|肩带).{0,16}(?:胸前|胸口|双乳|胸乳|丰腴|饱满).{0,12}(?:绷紧|紧绷|撑得|托出|勾勒)',
+    r'闻到|嗅到'
+    r'|(?:体香|幽香|暗香|香氛|馨香|香气|浴香|冷香|发香|甜香|奶香).{0,18}(?:鼻|扑面|扑在|扑来|萦绕|袭来|钻进|漫开|漾开|拂过|交织|弥漫|散开|压来|掠过)'
+    r'|(?:迎面|扑面|拂过鼻端|掠过鼻端|钻进鼻尖|漫去|压过来).{0,12}(?:体香|幽香|暗香|香氛|馨香|浴香|冷香|发香|甜香|奶香)'
+    r'|(?:男人气息|男性气息|阳刚气息|温热气息|湿暖气息|清冽温热).{0,18}(?:压过来|漫去|扑在|扑面|交织|袭来|萦绕|拂过|扫过)'
+    r'|贴(?:近|在).{0,4}(?:颈|锁骨|发间).{0,8}(?:嗅|闻|气息)|气息.{0,5}鼻',
+    r'(?:听见|听到).{0,14}(?:低语|轻语|呢喃|喘息|轻喘|低喘|娇喘|呻吟|水声|心跳|耳畔|耳边|耳膜|嗓音|声线|压低|暗哑|沙哑|吐息|呼气)'
+    r'|(?:落进|钻进|传进|撞进)耳[畔边侧膜]'
+    r'|(?:贴着|凑到|俯身).{0,8}耳[畔边侧]?.{0,10}(?:低语|轻语|呢喃|喘息|吐气|呼气|唤)|低语.{0,6}耳|耳[畔边侧].{0,8}(?:喘息|低语|轻语|呢喃|吐息|呼气|热气)|温热.{0,4}(?:喘息|呼吸|吐息).{0,6}(?:耳|颈|喉结|下颌)',
 )
 _SENSE_REACTION_RE = re.compile(
-    r'裸露|春光|走光|心跳|脸热|耳热|脸红|耳根.{0,2}红|泛红|失神|发烫|酥麻|一颤|微颤|呼吸一滞|气息一乱|喉间.{0,2}轻颤|指尖微蜷|喘息|滚烫'
+    r'裸露|春光|走光|心跳(?:加快|加速|漏拍|骤快|紊乱|乱了|沉跳)?|脸热|耳热|脸红|'
+    r'(?:耳根|耳尖|耳垂|脸颊|双颊|脸上|眼尾|颈窝|锁骨).{0,8}(?:一红|红了|泛红|发红|薄红|微红|淡粉|薄粉|泛粉|发粉|潮红|绯红|红透|红得|染红|滚烫|发烫)|'
+    r'泛红|潮红|绯红|羞红|失神|发烫|酥麻|一颤|微颤|轻颤|'
+    r'(?:呼吸|气息).{0,4}(?:一滞|一乱|微乱|乱了|微促|急促|卡住|卡在|发紧|发重|发软)|'
+    r'胸口.{0,6}(?:急促|剧烈)起伏|'
+    r'(?:后背|背脊|脊背|浑身|身子).{0,8}(?:沁出|渗出|泛起|窜起|涌起).{0,6}(?:薄热|细汗|热意|电流|酥麻)|'
+    r'双腿.{0,12}并拢|脚趾.{0,10}蜷紧|烘软|软了骨头|指尖微蜷|喘息|滚烫|燥热'
+)
+_HEROINE_REACT_STRICT_RE = re.compile(
+    r'脸热|耳热|脸红|'
+    r'(?:耳根|耳尖|耳垂|脸颊|双颊|脸上|眼尾|颈窝|锁骨).{0,8}(?:一红|红了|泛红|发红|薄红|微红|淡粉|薄粉|泛粉|发粉|潮红|绯红|红透|红得|染红|滚烫|发烫)|'
+    r'泛红|潮红|绯红|羞红|失神|酥麻|一颤|微颤|轻颤|'
+    r'(?:呼吸|气息).{0,4}(?:一滞|一乱|微乱|乱了|微促|急促|卡住|卡在|发软)|'
+    r'胸口.{0,6}(?:急促|剧烈)起伏|'
+    r'(?:后背|背脊|脊背).{0,8}(?:沁出|渗出|泛起).{0,6}(?:薄热|细汗|热意)|'
+    r'双腿.{0,12}并拢|脚趾.{0,10}蜷紧|烘软|软了骨头|指尖微蜷|喘息'
+)
+_HOST_AROUSAL_RE = re.compile(
+    r'(?:小腹|下腹|腹底).{0,14}(?:燥热|燥意|发烫|滚烫|发紧|发胀|发硬|滞胀|滞意|灼热|火热|窜起|涌起|一紧|一热|一滚|绷紧|绷得|发沉)'
+    r'|(?:燥热|燥意|滚烫|灼热|滞意|滞胀|冲动).{0,10}(?:小腹|下腹|腹底|直冲脑门|窜起|涌起)'
+    r'|喉结.{0,6}(?:滚|动|发干|微紧)'
+    r'|心口.{0,4}(?:一紧|沉跳|猛跳|发烫)'
+    r'|呼吸.{0,4}(?:重了半拍|沉了半拍|一重|一滞|发沉)'
+    r'|血脉偾张|理智.{0,4}(?:绷紧|发紧|差点绷断)|压(?:不太)?住.{0,6}(?:燥热|冲动|火气|燥意)'
+    r'|(?:胯下|腿间|裤裆|阳物|肉棒).{0,8}(?:发硬|发胀|硬起|顶起|滚烫|绷紧)'
+)
+_HOST_AROUSAL_NON_SEX_RE = re.compile(
+    r'痛经|经期|生理期|胃痛|肚子痛|腹痛|吃坏|着凉|冷饮|气得|怒火|生病|发烧|受伤|伤口|中暑|紧张得胃'
+)
+_HOST_CLAUSE_STRIP_RE = re.compile(
+    r'(?:让你|令你|叫你|使你|你|我|徐志北|志北)[^\n，,。；;！!]{0,18}'
+    r'(?:小腹|下腹|腹底|喉结|心口|呼吸|发烫|滚烫|燥热|燥意|滞意|滞胀|发紧|发胀|发沉)'
+    r'[^\n，,。；;！!]{0,16}'
 )
 _SENSE_POLITE_SCENT_RE = re.compile(r'茶香|饭香|菜香|咖啡香|墨香|书香|递茶|递水|沏茶|泡茶|端茶|倒水')
 _SENSE_NEG_OR_HEARSAY_RE = re.compile(
-    r'提到|闻说|听说|打听|回想|想象|谈论|别人|她的朋友|照片|说(?:起|道|到|过|着)|'
-    r'(?:没|未|并未|不曾|并不)(?:脸热|脸红|耳热|耳根红|心跳|发烫|一颤|呼吸一滞|在意|动容|反应)|神色如常|毫无波澜'
+    r'提到|闻说|听说|打听|回想|想象|谈论|别人|她的朋友|照片|画中|画上|说(?:起|道|到|过|着)|'
+    r'(?:没|未|并未|不曾|并不)(?:脸热|脸红|耳热|耳根红|心跳|发烫|一颤|呼吸一滞|在意|动容|反应)|'
+    r'心跳平稳|呼吸平稳'
 )
+_SENSE_CALM_MASK_RE = re.compile(r'神色如常|神色平静|毫无波澜|面不改色')
 
 
 def _person_refs(text, cast, speaker=''):
@@ -3742,7 +3802,8 @@ def _contact_details(text, speaker, cast):
             if not _heroine_poss and (
                 _has_non_hand_part
                 or re.search(r'(?:用|以|伸出|抬起|将|把|借)?(?:自己|我|你|徐志北|志北)的?$', _pre6)
-                or re.match(r'(?:用力|缓缓|轻轻|慢慢|隔着|直接|顺势|反复|重重|狠狠|细细)?(?:按|贴|揉|捏|摸|抚|搓|掐|擦|划|滑|探|游走|摩挲|磨蹭|压|抵|托|捧|扣|抓|搅|刮|碾|戳|伸)', _post8)
+                or re.match(r'(?:用力|缓缓|轻轻|慢慢|稳稳|顺手|隔着|直接|顺势|反复|重重|狠狠|细细)?(?:按|贴|揉|捏|摸|抚|搓|掐|擦|划|滑|探|游走|摩挲|磨蹭|压|抵|托|捧|扣|抓|搅|刮|碾|戳|伸)', _post8)
+                or re.search(r'杯壁|杯身|茶杯|瓷杯|门框|桌沿|棱角|扶手|靠垫|抱枕|方向盘|手机|水杯|纸袋|门把手', text[part.end():])
             ):
                 continue
         owners = [(i,h) for i,h in refs if i < part.start()]
@@ -3803,6 +3864,10 @@ def action_facts(messages, active_cast, *, player_input=''):
     """Ordered transaction-local facts. Offsets refer to message text, never to the decision or a model tag."""
     cast = sorted(set(active_cast or ()) & set(save_store.HEROINES))
     result, seen, stopped, pending = [], {}, set(), {}
+    recent_host_stim = None
+    recent_heroine_stim = {}
+    seen_host_sense = set()
+    seen_sense_global = set()
     exclusions = []
     for fragment in re.split(r'[，,。；;！!\n]',str(player_input or '')):
         if re.search(r'(?:不|没|未|别|禁止|拒绝|避免)(?:会|再|有|要|去|想|敢)?(?:触|碰|亲|吻|摸|按|靠|揉|握|抚|蹭|伸手|接触)',fragment):
@@ -3816,6 +3881,27 @@ def action_facts(messages, active_cast, *, player_input=''):
                                occurred=True,result='stopped'))
     for index, msg in enumerate(messages or ()):
         kind = msg.get('kind')
+        if kind == 'thought':
+            # 主角内心独白严禁生成任何 NPC 接触/羞耻/目击事实，仅可在紧邻可见春光/体香后佐证主角自身生理躁动 (host_sense)
+            if (msg.get('speaker') == _HOST
+                    and recent_host_stim is not None
+                    and index - recent_host_stim[0] <= 2
+                    and recent_host_stim[1] not in stopped):
+                t_txt = str(msg.get('text') or '')
+                if (_HOST_AROUSAL_RE.search(t_txt)
+                        and not _HOST_AROUSAL_NON_SEX_RE.search(t_txt)
+                        and not re.search(r'如果|假如|假设|要是|回忆|昨天|上次|照片|画中', t_txt)):
+                    hs_key = (recent_host_stim[1], recent_host_stim[2])
+                    if hs_key not in seen_host_sense:
+                        seen_host_sense.add(hs_key)
+                        result.append(dict(
+                            order=len(result), message_index=index, offset=0,
+                            evidence=recent_host_stim[3][:160],
+                            kind='host_sense', heroine=recent_host_stim[1], initiator=_HOST,
+                            target=recent_host_stim[1], region='', observers=[],
+                            occurred=True, result='confirmed', channel=recent_host_stim[2],
+                        ))
+            continue
         if kind not in ('action', 'narration', 'dialogue'):
             continue
         speaker = msg.get('speaker') if kind != 'narration' else ''
@@ -3836,6 +3922,29 @@ def action_facts(messages, active_cast, *, player_input=''):
         prior_owner = ''
         clean = re.sub(r'(?<=[踝颈唇腕垂指手腿骨角部])(?=但|却|而没|然后|接着|随后|(?:后|就|才|随即|立即|便|立刻){0,3}(?:停下|停手|松开|收回))', '\x1e', clean)
         clause_matches = [m for m in re.finditer(r'[^，,。；;！!\n\x1e]+', clean) if m[0].strip()]
+        # Group clauses into sentences so sense cues can corroborate physiological reactions in the same or adjacent sentence.
+        # Keep non-_NOT_FACT clauses per sentence separately so negated/hypothetical subclauses never leak into cross-comma sense matching.
+        sent_texts = []
+        sent_fact_texts = []
+        clause_sent_idx = []
+        cur_sent_parts = []
+        cur_fact_parts = []
+        for ci_s, m_s in enumerate(clause_matches):
+            if ci_s > 0:
+                gap_s = clean[clause_matches[ci_s - 1].end():m_s.start()]
+                if any(sep in gap_s for sep in '。；;！!\n'):
+                    sent_texts.append('，'.join(cur_sent_parts))
+                    sent_fact_texts.append('，'.join(cur_fact_parts))
+                    cur_sent_parts = []
+                    cur_fact_parts = []
+            clause_sent_idx.append(len(sent_texts))
+            cl_s = m_s[0].strip()
+            cur_sent_parts.append(cl_s)
+            if not _NOT_FACT.search(_PEAK_HARMLESS_MOD_RE.sub('', cl_s)):
+                cur_fact_parts.append(cl_s)
+        if cur_sent_parts:
+            sent_texts.append('，'.join(cur_sent_parts))
+            sent_fact_texts.append('，'.join(cur_fact_parts))
         seen_sense_msg = set()
         for ci, match in enumerate(clause_matches):
             clause = match[0].strip()
@@ -3873,17 +3982,35 @@ def action_facts(messages, active_cast, *, player_input=''):
                     if old['kind']=='touch' and old['heroine'] in {h for _,h in refs} and old['region'] in clause:
                         old.update(result='conflict',occurred=False)
                 continue
-            everyday = re.search(r'推开(?:了)?(?:那扇|一扇|房|车|玻璃|木|窗|大)?(?:门|窗)|避开(?:了)?(?:视线|目光|人群)|撤回(?:了)?(?:消息|报价)|(?:收回手|松开手)(?:去|拿|把|关|开|端|翻)|停下(?:了)?(?:脚步|车|工作|手里的活)', clause)
+            everyday = re.search(
+                r'推开(?:了)?[^\n，,。；;！!]{0,12}(?:门|窗|帘|椅子|茶盏|茶杯|杯子|碗|文件|文件夹|箱子|抽屉|纸袋|盒子|书|餐盘)'
+                r'|(?:门|窗|木门|房门|车门|玻璃门|门扉|纱帘|文件|文件夹|茶盏|茶杯|杯子|椅子)[^\n，,。；;！!]{0,16}(?:被[^\n，,。；;！!]{0,8})?推开'
+                r'|避开(?:了)?[^\n，,。；;！!]{0,14}(?:视线|目光|眼神|对视|直视|注视|人群|人流|耳目|监控|秘书|佣人|保姆|宾客|记者|晚高峰|早高峰|高峰|车流|拥堵|争斗|纷争|是非|雨|风|凉意|冷风|水渍|伤口|痛处|话题|问题|锋芒)'
+                r'|撤回(?:了)?[^\n，,。；;！!]{0,8}(?:消息|报价|短信|文件|方案|申请)'
+                r'|(?:收回手|松开手)(?:指)?(?:去|拿|把|关|开|端|翻|靠|落|搭|放|插|揣|垂|顺势)'
+                r'|(?:极有分寸地|克制地|自然地|顺势|礼貌地|规矩地)[^\n，,。；;！!]{0,4}(?:收回手(?:指)?|松开手|避开)'
+                r'|(?:刻意|特意|规矩地|礼貌地|小心|注意)[^\n，,。；;！!]{0,4}避开(?:了)?[^\n，,。；;！!]{0,12}(?:肩|肌肤|皮肤|胸|领口|手指|手背|指尖|指背|触碰|碰)'
+                r'|停下(?:了)?[^\n，,。；;！!]{0,8}(?:脚步|车|工作|手里的活|动作去|话头)',
+                clause,
+            )
             # Separating a hand from a load says nothing about willingness to touch.
             stop_text = re.sub(r'(?:抽回|收回)(?:了)?(?:原本)?(?:承重|托着画框|撑着支架|扶着画框)的(?:那只)?手|(?:把|将)(?:原本)?(?:承重|托着画框|撑着支架|扶着画框)的(?:那只)?手(?:抽回|收回)', '', clause)
-            stop_neg = bool(re.search(r'没(?:有)?(?:停|推开|躲开|避开|抽回|收回|挣开|挣脱|松开|甩开|反抗|拒绝)|未(?:推开|躲开|避开|抽回|收回|挣开|拒绝)|并未(?:推开|躲开|避开|抽回|拒绝)|不曾(?:推开|躲开|避开|拒绝)|别停|不要停|说过|差点|险些|想起|假设|回忆|曾经|转述|听说|提到', clause))
+            stop_neg = bool(re.search(
+                r'没(?:有)?(?:停|推开|躲开|避开|抽回|收回|挣开|挣脱|松开|甩开|反抗|拒绝)|未(?:推开|躲开|避开|抽回|收回|挣开|拒绝)|并未(?:推开|躲开|避开|抽回|拒绝)|不曾(?:推开|躲开|避开|拒绝)|'
+                r'别停|不要停|说过|差点|险些|想起|假设|回忆|曾经|转述|听说|提到|'
+                r'(?:刚才|方才|此前|先前)[^\n，,。；;！!]{0,10}(?:推开|避开|躲开|抽回|撤回)的',
+                clause,
+            ))
             if _STOP.search(stop_text) and (not everyday or re.search('别碰|住手|停手|放开我|喊停|叫停',clause)) and not stop_neg:
                 targets = [subject] if subject in cast else cast
                 for who in targets:
                     stopped.add(who)
                     # Physical withdrawal is immediate. Persist a pause only for explicit personal boundaries.
-                    boundary = bool(re.search(r'停一下$|停下来?$|停手|住手|到此为止$|不要了$|叫停|喊停|说停|别继续$|别再?[碰摸吻按]|放开我|^停[吧啊呀了]*$',clause))
+                    boundary = bool(re.search(r'停一下$|停下来?$|停手|住手|到此为止$|不要了$|叫停|喊停|说停|别继续$|别再?[碰摸吻按]|放开我|^停[吧啊呀了！!。]*$',clause))
                     record('stop',who,subject,'stopped',boundary=boundary)
+                recent_host_stim = None
+                for who_s in targets:
+                    recent_heroine_stim.pop(who_s, None)
                 continue
             care_no_neg = bool(re.search(r'(?:没|没有|未|并未|不曾|并不)(?:拒绝|婉拒|推辞|推开|躲开)|没说不要|不是不要', clause))
             if subject in cast and _CARE_NO.search(clause) and not care_no_neg and not _NOT_FACT.search(clause) and (subject in pending or _CARE_OBJECT.search(clause)):
@@ -3966,37 +4093,111 @@ def action_facts(messages, active_cast, *, player_input=''):
                 next(iter(named)) if (subject == _HOST and len(named) == 1) else ''
             )
             if _peak_owner and _peak_owner not in stopped and not re.search('提到|闻说|打听|说|回想|想象|谈论|别人|她的朋友|照片',_clause_no_mod):
-                if (not re.search(r'没|未|不|将|快要|即将|能否|是否|接近|临近|差一|差半|几乎|边缘|前夕|之前|忍住|快.{0,3}了|以为|担心|期待|看见|看着|听到|目睹|形容|表演|假装|演技|聪明|[（(]',_clause_no_mod)
-                        and re.search(r'迎向.{0,4}高潮|迎来.{0,4}高潮|攀上.{0,4}高潮|高潮迭起|(?:达到|到达|攀上|迎来|失控|彻底)绝顶|绝顶了|绝顶喷|高潮痉挛|高潮了|潮吹|喷水|喷涌而出|泄身|泄出|彻底泄|泄了',_clause_no_mod)):
+                if (not _PEAK_NON_SEX_RE.search(_clause_no_mod)
+                        and not re.search(r'没|未|不|将|快要|即将|能否|是否|接近|临近|差一|差半|几乎|边缘|前夕|之前|忍住|快.{0,3}了|以为|担心|期待|看见|看着|听到|目睹|形容|表演|假装|演技|聪明|[（(]',_clause_no_mod)
+                        and _PEAK_STRICT_RE.search(_clause_no_mod)):
                     record('peak',_peak_owner,subject or _peak_owner,'confirmed')
-            # 轻感官刺激（视/嗅/听）：支持女主自感、主角施与（如耳畔低语）及环境触发（如体香扑面），
-            # 允许同句逗号内后续从句证明女主生理反应，同时严防否定、转述与日常茶饭礼仪误判。
-            sent_parts = [clause]
-            for cj in range(ci + 1, min(len(clause_matches), ci + 3)):
-                gap = clean[clause_matches[cj - 1].end():clause_matches[cj].start()]
-                if any(sep in gap for sep in '。；;！!\n'):
-                    break
-                sent_parts.append(clause_matches[cj][0].strip())
-            sense_window = '，'.join(sent_parts)
-            if not _SENSE_NEG_OR_HEARSAY_RE.search(sense_window):
+            # 轻感官刺激（视/嗅/听）：
+            # 1) 女主感官受激 (kind='sense')：允许同句、同条消息相邻一句或紧邻消息互证女主生理反应，严防否定、转述、假设与日常茶饭礼仪误判；
+            # 2) 主角单侧感官悸动 (kind='host_sense')：主角目睹在场女主春光/体香并伴随明确下腹燥热/喉结滚动等生理反应时独立入账宿主欲火，不虚涨毫不知情女主的欲望。
+            cur_sidx = clause_sent_idx[ci]
+            same_sent = sent_texts[cur_sidx] if cur_sidx < len(sent_texts) else clause
+            same_fact_sent = sent_fact_texts[cur_sidx] if cur_sidx < len(sent_fact_texts) else clause
+            adj_sents = [same_fact_sent] if same_fact_sent else []
+            for off_s in (-1, 1):
+                nb_idx = cur_sidx + off_s
+                if 0 <= nb_idx < len(sent_fact_texts):
+                    nb_txt = sent_fact_texts[nb_idx]
+                    nb_raw = sent_texts[nb_idx]
+                    if nb_txt and not _SENSE_NEG_OR_HEARSAY_RE.search(nb_raw) and not re.search(r'如果|假如|假设|要是|倘若|回想起|回忆起|昨天|上次|当年|梦里|想象|[？?]', nb_raw):
+                        adj_sents.append(nb_txt)
+            sense_window = '。'.join(adj_sents)
+            _same_has_calm_only = bool(
+                _SENSE_CALM_MASK_RE.search(same_sent)
+                and not _HEROINE_REACT_STRICT_RE.search(_HOST_CLAUSE_STRIP_RE.sub('', same_fact_sent))
+                and not _HOST_AROUSAL_RE.search(same_fact_sent)
+            )
+            if same_fact_sent and not _SENSE_NEG_OR_HEARSAY_RE.search(same_sent) and not _same_has_calm_only:
                 sense_targets = [subject] if subject in cast else []
                 if not sense_targets:
                     win_refs = [h for _, h in _person_refs(sense_window, cast, acting) if h in cast]
                     sense_targets = list(dict.fromkeys(win_refs))
+                if not sense_targets and len(cast) == 1:
+                    sense_targets = [cast[0]]
                 sense_targets = [h for h in sense_targets if h not in stopped]
                 if sense_targets:
+                    # 同一句按非否定子句拼接匹配通道（防止跨逗号视觉句被截断，也防止险些/否定子句渗入）
                     for channel, pattern in enumerate(_PROVEN_SENSE, 1):
-                        if not re.search(pattern, clause):
+                        m_ch_cl = re.search(pattern, clause)
+                        m_ch_sent = m_ch_cl or re.search(pattern, same_fact_sent)
+                        if not m_ch_sent:
                             continue
-                        if channel == 2 and _SENSE_POLITE_SCENT_RE.search(sense_window) and not re.search(r'体香|幽香|暗香|香氛|馨香', sense_window):
+                        if not m_ch_cl:
+                            if ci > 0 and clause_sent_idx[ci - 1] == cur_sidx:
+                                continue
+                        if channel == 2 and _SENSE_POLITE_SCENT_RE.search(same_sent) and not re.search(
+                            r'体香|幽香|暗香|香氛|馨香|浴香|冷香|发香|甜香|奶香|男人气息|男性气息|阳刚气息', same_fact_sent
+                        ):
                             continue
-                        if not _SENSE_REACTION_RE.search(sense_window):
+                        ev_span = m_ch_sent.group(0)
+                        recent_host_stim = (index, sense_targets[0], channel, ev_span[:160])
+                        for st_who in sense_targets:
+                            recent_heroine_stim[st_who] = (index, channel, ev_span[:160], subject or _HOST)
+                        if _HOST_AROUSAL_RE.search(sense_window) and not _HOST_AROUSAL_NON_SEX_RE.search(sense_window):
+                            hs_key = (sense_targets[0], channel)
+                            if hs_key not in seen_host_sense:
+                                seen_host_sense.add(hs_key)
+                                record('host_sense', sense_targets[0], _HOST, 'confirmed', channel=channel)
+                        # 女主侧 sense：先剥离明确归属主角的生理反应子句，再验证剩余文本中是否存在女主生理反应
+                        has_heroine_react = False
+                        for seg_r in adj_sents:
+                            seg_no_host = _HOST_CLAUSE_STRIP_RE.sub('', seg_r)
+                            if _SENSE_CALM_MASK_RE.search(seg_no_host) and not _HEROINE_REACT_STRICT_RE.search(seg_no_host):
+                                continue
+                            if _HEROINE_REACT_STRICT_RE.search(seg_no_host):
+                                has_heroine_react = True
+                                break
+                            if _SENSE_REACTION_RE.search(seg_no_host) and not _HOST_AROUSAL_RE.search(seg_r):
+                                has_heroine_react = True
+                                break
+                        if not has_heroine_react:
                             continue
                         for st_who in sense_targets:
                             skey = (st_who, channel)
                             if skey not in seen_sense_msg:
                                 seen_sense_msg.add(skey)
-                                record('sense', st_who, subject or _HOST, 'confirmed', channel=channel)
+                                seen_sense_global.add(skey)
+                                row_s = record('sense', st_who, subject or _HOST, 'confirmed', channel=channel)
+                                row_s['evidence'] = ev_span[:160]
+            # 跨紧邻可见消息闭环（1）：前 1~2 条可见消息中女主走光/体香，本条紧邻消息中女主明确羞窘/生理反应
+            if not _SENSE_NEG_OR_HEARSAY_RE.search(same_sent):
+                _cl_no_host = _HOST_CLAUSE_STRIP_RE.sub('', clause)
+                if _HEROINE_REACT_STRICT_RE.search(_cl_no_host) and not (_SENSE_CALM_MASK_RE.search(_cl_no_host) and not _HEROINE_REACT_STRICT_RE.search(_cl_no_host)):
+                    react_targets = [subject] if subject in cast else ([h for _, h in refs if h in cast] or ([cast[0]] if len(cast) == 1 else []))
+                    for r_who in react_targets:
+                        if r_who in stopped or r_who not in recent_heroine_stim:
+                            continue
+                        prev_idx, prev_ch, prev_ev, prev_by = recent_heroine_stim[r_who]
+                        if 0 < index - prev_idx <= 3 and (r_who, prev_ch) not in seen_sense_global:
+                            seen_sense_global.add((r_who, prev_ch))
+                            result.append(dict(
+                                order=len(result), message_index=prev_idx, offset=0,
+                                evidence=prev_ev[:160], kind='sense', heroine=r_who,
+                                initiator=prev_by, target=r_who, region='', observers=observers,
+                                occurred=True, result='confirmed', channel=prev_ch,
+                            ))
+            # 跨紧邻可见消息闭环（2）：前 1~2 条可见消息出现春光/体香，本条紧邻主角动作句出现明确下腹燥热/喉结滚动
+            if (recent_host_stim is not None
+                    and index - recent_host_stim[0] <= 2
+                    and recent_host_stim[1] not in stopped
+                    and (subject == _HOST or speaker == _HOST or re.search(r'(?:你|我|徐志北|志北)[^\n，,。；;！!]{0,10}(?:小腹|下腹|腹底|心口|喉结|呼吸|胯下)', clause))
+                    and _HOST_AROUSAL_RE.search(clause)
+                    and not _HOST_AROUSAL_NON_SEX_RE.search(same_sent)
+                    and not _SENSE_NEG_OR_HEARSAY_RE.search(same_sent)):
+                hs_key = (recent_host_stim[1], recent_host_stim[2])
+                if hs_key not in seen_host_sense:
+                    seen_host_sense.add(hs_key)
+                    record('host_sense', recent_host_stim[1], _HOST, 'confirmed', channel=recent_host_stim[2])
             for by, who, part, zone, stim, rank in _contact_details(action_text,acting,cast):
                 prior_actor, prior_owner = by, who
                 region_key = next((cid for cid,pattern in _CUE_PARTS.items() if re.fullmatch(pattern,part)),part)
@@ -5541,7 +5742,19 @@ def process_desire_stamina_system(
                     _append_calc_note(calc_notes_out, 'ds', char_name, f'{char_name} 深渊鎏金支配神匣锁温保欲：屏蔽非亲密自然降温', 'positive')
             else:
                 cat_up_cool = str(action_category or 'A').upper()
-                cool_a_des = 5 if cat_up_cool == 'A' else 3
+                is_low_warm_keep = (
+                    0 < cur_des < 35
+                    and int(elapsed_hours or 0) == 0
+                    and cur_sta > 15
+                    and not ag_grace
+                )
+                if is_low_warm_keep:
+                    if _event_tag('SHAME_19') in char_shame_tags:
+                        cool_a_des = 0
+                    else:
+                        cool_a_des = 2 if cat_up_cool == 'A' else 1
+                else:
+                    cool_a_des = 5 if cat_up_cool == 'A' else 3
                 cool_h_des = min(25, max(0, int(elapsed_hours or 0)) * 5)
                 cool_exh_des = 10 if cur_sta <= 15 else 0
                 cool_des_total = cool_a_des + cool_h_des + cool_exh_des
@@ -12719,7 +12932,22 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
         hp['session_releases'] = 0
     else:
         cluster_scale_h = min(1.6, 1.0 + 0.25 * max(0, int(beat_steps or 1) - 1)) if (intl.get('scene_active') or was_scene_active) else 1.0
-        des_gain = max_desire_c_gain + (3 if sensory_hit else 0) + service_desire_bonus
+        host_sense_rows = [
+            r for r in (facts or ())
+            if r.get('kind') == 'host_sense' and r.get('occurred') and r.get('heroine') in current_room
+        ]
+        host_sense_hit = bool(host_sense_rows)
+        if host_sense_hit:
+            sensory_host_gain = 4
+        elif sensory_hit:
+            sensory_host_gain = 3
+        else:
+            sensory_host_gain = 0
+        des_gain = max_desire_c_gain + sensory_host_gain + service_desire_bonus
+        if host_sense_hit and max_desire_c_gain == 0:
+            hs_channels = {int(r.get('channel') or 1) for r in host_sense_rows}
+            hs_lbl = '春光撩拨' if 1 in hs_channels else ('近距体香' if 2 in hs_channels else '耳畔撩拨')
+            _append_calc_note(calc_notes_out, 'host_phys', '系统宿主', f'感官悸动（{hs_lbl}）：宿主欲火 +{sensory_host_gain}', 'positive')
         if keepsakes_added and any(k.get('method') == 'stolen' for k in keepsakes_added):
             des_gain += 10
         if (op_code == 'keepsake_action' and (operation or {}).get('action_type') == 'sniff_play'
@@ -12736,7 +12964,8 @@ def advance_intimate_state(state, events, *, scene_state=None, active_cast=None,
             if int(elapsed_hours or 0) >= 2:
                 cur_h_des = max(0, cur_h_des - min(30, int(elapsed_hours) * 5))
             elif category == 'A':
-                cur_h_des = max(0, cur_h_des - 6)
+                h_cool_a = 2 if cur_h_des < 35 else 6
+                cur_h_des = max(0, cur_h_des - h_cool_a)
 
         # 仅针对主角下身的实质性刺激（核心性交/对方口手胸足直接侍奉）显著推进射精临界 climax；
         # 单方面亲吻或爱抚女主胸/足/锁骨高欲下仅微幅抬升且封顶 25/40，彻底根除「早泄男」体感。

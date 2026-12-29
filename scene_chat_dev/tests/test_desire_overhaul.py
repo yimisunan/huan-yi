@@ -339,6 +339,180 @@ class DesireOverhaulTests(unittest.TestCase):
         self.assertLess(len(z1), 6400)
         self.assertLess(len(s2_sys), 10600, f'Stage 2 static system_prompt exceeded 10600: {len(s2_sys)}')
 
+    # ── P3: Natural Sensory Prose, Host Desire Independence, Stop/Peak False-Positive Guards & Gentle Low Cooling ──
+
+    def test_11_natural_prose_sensory_and_host_sense_isolation(self):
+        # 1) Cross-sentence & cross-message heroine visual + olfactory arousal + host arousal
+        msgs_both = [
+            {
+                'kind': 'action', 'speaker': '苏婉青',
+                'text': '刚提上去没多久的浅黄蕾丝细肩带顿时又顺着柔白肩头溜滑开一截，一大片晃眼的奶白上胸与紧挤出来的深邃乳沟在暖黄落地灯下几乎毫无遮拦地晃进你眼底。',
+            },
+            {
+                'kind': 'action', 'speaker': '徐志北',
+                'text': '你心口一紧，下腹那股滚烫的燥意几乎直冲脑门，温热的指背刻意避开了她赤裸的柔白肩头，把羊绒开衫轻轻搭上去。',
+            },
+            {
+                'kind': 'action', 'speaker': '苏婉青',
+                'text': '骤然拉近的距离让苏婉青呼吸明显一乱。身旁青年身上那股干燥炙热的男人气息沉沉压过来，混着她自己身上甜暖的奶白浴香交织在方寸空气里，叫她后背沁出一层细密薄热。双腿在裙摆下不自觉微微并拢，白嫩脚趾也悄悄蜷紧了几分。',
+            },
+        ]
+        f_both = ic.action_facts(msgs_both, ['苏婉青'])
+        self.assertFalse(any(r['kind'] == 'stop' for r in f_both), f'刻意避开肩头不应触发 stop: {f_both}')
+        self.assertTrue(any(r['kind'] == 'sense' and r['channel'] == 2 and r['heroine'] == '苏婉青' for r in f_both), f_both)
+        self.assertTrue(any(r['kind'] == 'host_sense' and r['channel'] == 1 and r['heroine'] == '苏婉青' for r in f_both), f_both)
+        ev_smell = '身旁青年身上那股干燥炙热的男人气息沉沉压过来，混着她自己身上甜暖的奶白浴香交织在方寸空气里，叫她后背沁出一层细密薄热'
+        self.assertEqual(sp._admit_tags(ic, ['刺激_嗅觉'], '苏婉青', ev_smell, f_both, 'B', False), ['刺激_嗅觉'])
+
+        # 2) Host-only accidental glimpse (heroine unaware; host masks expression "神色如常") -> host_sense ONLY, NO heroine sense!
+        msgs_host_only = [
+            {
+                'kind': 'action', 'speaker': '徐志北',
+                'text': '余光避无可避地撞上针织开衫敞开处那片明晃晃的温软白腻，鼻端又正好掠过她俯身时散开的暖甜浴香。小腹深处骤然涌起一股沉实的燥热，呼吸跟着重了半拍，却迅速移开视线，神色如常地靠回椅背。',
+            },
+            {
+                'kind': 'action', 'speaker': '苏婉青',
+                'text': '苏婉青全然没察觉，只顺手捻起一块核桃酥咬了一小口。',
+            },
+        ]
+        f_host = ic.action_facts(msgs_host_only, ['苏婉青'])
+        self.assertFalse(any(r['kind'] == 'sense' for r in f_host), f'女主毫无察觉时不应虚涨女主 sense: {f_host}')
+        self.assertTrue(any(r['kind'] == 'host_sense' and r['heroine'] == '苏婉青' for r in f_host), f_host)
+
+        # advance_intimate_state independently raises host_phys.desire (+4) via host_sense even when ds_events is empty
+        st = save_store.default_state()
+        st['intimate']['scene_active'] = False
+        st['intimate']['host_phys']['desire'] = 0
+        notes_h = []
+        ic.advance_intimate_state(
+            st, {'shame_events': {}, 'ds_events': {}, 'host_events': []},
+            active_cast=['苏婉青'], category='B', facts=f_host, calc_notes_out=notes_h,
+        )
+        self.assertEqual(st['intimate']['host_phys']['desire'], 4)
+        self.assertTrue(any(n.get('scope') == 'host_phys' for n in notes_h), notes_h)
+
+        # 3) Cross-message heroine blush after wardrobe slip + thought corroboration of host arousal
+        msgs_cross = [
+            {
+                'kind': 'action', 'speaker': '苏婉青',
+                'text': '薄软蕾丝领口登时向左侧一歪，大片晃眼的奶白上胸肌肤与细腻浅陷的肩窝在暖黄落地灯下直白露进你眼底，连左侧饱满浑圆的胸乳上半截都险些跟着晃出领沿。',
+            },
+            {
+                'kind': 'thought', 'speaker': '徐志北',
+                'text': '离我不过半臂远，小腹下头彻底绷得发沉发紧。',
+            },
+            {
+                'kind': 'action', 'speaker': '苏婉青',
+                'text': '她白皙的胸口随之急促起伏，慌慌张张攥住滑落臂弯的细肩带往上提拢，脸上红得几乎能滴出血来。',
+            },
+        ]
+        f_cross = ic.action_facts(msgs_cross, ['苏婉青'])
+        self.assertTrue(any(r['kind'] == 'sense' and r['channel'] == 1 and r['heroine'] == '苏婉青' for r in f_cross), f_cross)
+        self.assertTrue(any(r['kind'] == 'host_sense' and r['heroine'] == '苏婉青' for r in f_cross), f_cross)
+        self.assertEqual(
+            sp._admit_tags(ic, ['刺激_视觉'], '苏婉青', msgs_cross[0]['text'], f_cross, 'B', False),
+            ['刺激_视觉'],
+        )
+        self.assertEqual(
+            sp._admit_tags(ic, ['心理破冰_暧昧试探'], '苏婉青', msgs_cross[2]['text'], f_cross, 'B', False),
+            ['心理破冰_暧昧试探'],
+        )
+
+        # 4) Negative guards: footsteps / non-sexual belly ache / ungrounded thought MUST NOT emit sense or host_sense
+        neg_cases = [
+            [{'kind': 'action', 'speaker': '苏婉青', 'text': '苏婉青听见你从容走近的脚步声，耳根泛红地抬头。'}],
+            [{'kind': 'action', 'speaker': '徐志北', 'text': '你喝了半杯冰镇冷饮，小腹深处涌起一阵发紧发胀的不适。'}],
+            [{'kind': 'action', 'speaker': '徐志北', 'text': '你听完报价气得怒火中烧，小腹发紧，喉结微滚。'}],
+            [{'kind': 'thought', 'speaker': '徐志北', 'text': '我只是自己胡思乱想，小腹下头绷得发沉发紧。'}],
+        ]
+        for nm in neg_cases:
+            nf = ic.action_facts(nm, ['苏婉青'])
+            self.assertFalse(any(r['kind'] in ('sense', 'host_sense') for r in nf), f'False positive sense/host_sense: {nm} -> {nf}')
+
+    def test_12_stop_and_peak_false_positive_guards(self):
+        # 1) Everyday prose that must NEVER emit stop
+        non_stop_lines = [
+            '厚重的雕花木门被人从外侧轻轻推开。',
+            '厚重的入户木门向内推开。',
+            '她垂眸避开你近在咫尺的视线。',
+            '她轻轻别过半张脸避开你过于专注的目光。',
+            '你这会儿回去还能避开晚高峰。',
+            '你一路避开走廊里走动的秘书。',
+            '她缩回脚避开硬木地板的凉意。',
+            '你极有分寸地收回手指。',
+            '你顺势收回手靠回椅背。',
+            '温热的指背刻意避开了她赤裸的柔白肩头。',
+            '刚才那点被她推开的微妙挫败在腹底轻轻一滚。',
+        ]
+        for line in non_stop_lines:
+            f = ic.action_facts([{'kind': 'action', 'speaker': '徐志北', 'text': line}], ['苏婉青'])
+            self.assertFalse(any(r['kind'] == 'stop' for r in f), f'False stop on: {line} -> {f}')
+
+        # 2) Genuine rejection / boundary MUST still emit stop
+        real_stop_lines = [
+            ('沈知韫', '她冷着脸一把推开你，厉声喝道别碰我。'),
+            ('沈知韫', '沈知韫冷着脸抽回手，退后两步。'),
+            ('苏婉青', '苏婉青喊道：停下来，到此为止！'),
+        ]
+        for spk, line in real_stop_lines:
+            f = ic.action_facts([{'kind': 'action', 'speaker': spk, 'text': line}], [spk])
+            self.assertTrue(any(r['kind'] == 'stop' and r['heroine'] == spk for r in f), f'Missed real stop: {line}')
+
+        # 3) Non-sexual "泄出/泄了/喷涌而出" MUST NEVER emit peak
+        non_peak_lines = [
+            '苏婉青轻轻叹气，竟罕见地泄出一丝藏在端庄壳子底下的真情绪。',
+            '苏婉青像是泄了气一般靠回沙发。',
+            '她眼底泄出一丝委屈与叹息。',
+            '泪水瞬间从她眼眶喷涌而出。',
+        ]
+        for line in non_peak_lines:
+            f = ic.action_facts([{'kind': 'action', 'speaker': '苏婉青', 'text': line}], ['苏婉青'])
+            self.assertFalse(any(r['kind'] == 'peak' for r in f), f'False peak on: {line} -> {f}')
+
+        # 4) Genuine peak climax MUST still emit peak
+        for line in ('沈知韫不受控制地彻底泄了。', '沈知韫腰肢骤绷失控喷水泄出爱液。'):
+            f = ic.action_facts([{'kind': 'action', 'speaker': '沈知韫', 'text': line}], ['沈知韫'])
+            self.assertTrue(any(r['kind'] == 'peak' and r['heroine'] == '沈知韫' for r in f), f'Missed real peak: {line}')
+
+    def test_13_low_desire_gentle_cooling_preserves_high_desire_contract(self):
+        st = save_store.default_state()
+        st['cast'] = ['苏婉青']
+        st['panels']['苏婉青'].update({'好感': 64, '羞耻': 90, '堕落': 4, '欲望': 6, '体力': 89})
+        with tempfile.TemporaryDirectory() as td:
+            mf = self._mem_file(td, st)
+            # Same-scene low desire (0 < des < 35, 0h): B cools -1, A cools -2, SHAME_19 cools 0
+            r_b = ic.process_desire_stamina_system(
+                {}, mf, active_cast=['苏婉青'], allow_natural_cooling=True, action_category='B', elapsed_hours=0,
+            )['苏婉青']['欲望']
+            r_a = ic.process_desire_stamina_system(
+                {}, mf, active_cast=['苏婉青'], allow_natural_cooling=True, action_category='A', elapsed_hours=0,
+            )['苏婉青']['欲望']
+            r_sh19 = ic.process_desire_stamina_system(
+                {}, mf, active_cast=['苏婉青'], shame_events={'苏婉青': ['心理破冰_暧昧试探']},
+                allow_natural_cooling=True, action_category='B', elapsed_hours=0,
+            )['苏婉青']['欲望']
+            self.assertEqual(r_b, 5)
+            self.assertEqual(r_a, 4)
+            self.assertEqual(r_sh19, 6)
+
+            # High desire (>=35) or elapsed_hours >= 1 keeps original full cooling (-5 A / -3 B / -5 per hour)
+            st['panels']['苏婉青']['欲望'] = 50
+            mf2 = self._mem_file(td, st)
+            r_hi_a = ic.process_desire_stamina_system(
+                {}, mf2, active_cast=['苏婉青'], allow_natural_cooling=True, action_category='A', elapsed_hours=0,
+            )['苏婉青']['欲望']
+            self.assertEqual(r_hi_a, 45)
+
+        # Host low desire (<35, same location, 0h) cools gently (-2 on A); >=35 keeps -6 on A
+        st_h = save_store.default_state()
+        st_h['intimate']['scene_active'] = False
+        st_h['intimate']['host_phys']['desire'] = 8
+        ic.advance_intimate_state(st_h, {}, active_cast=['苏婉青'], category='A', elapsed_hours=0)
+        self.assertEqual(st_h['intimate']['host_phys']['desire'], 6)
+        st_h['intimate']['host_phys']['desire'] = 40
+        ic.advance_intimate_state(st_h, {}, active_cast=['苏婉青'], category='A', elapsed_hours=0)
+        self.assertEqual(st_h['intimate']['host_phys']['desire'], 34)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
